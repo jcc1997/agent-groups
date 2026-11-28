@@ -2762,6 +2762,8 @@ html[data-theme="dark"] .select {
 .config-tab.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1.5px; background: var(--copper); }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 18px; }
 .form-grid .field { margin: 0; }
+.check-line { display:flex; align-items:center; gap:8px; border:1px solid var(--hair); background:var(--sheet-2); padding:9px 11px; border-radius:6px; font-size:12px; color:var(--ink-2); }
+.check-line input { margin:0; }
 .check-row { display: flex; gap: 18px; flex-wrap: wrap; padding: 14px 0 4px; font-size: 12.5px; color: var(--muted); }
 .check-row label { display: inline-flex; align-items: center; gap: 7px; }
 .config-lede { color: var(--muted); font-size: 12.5px; margin-bottom: 14px; }
@@ -3403,6 +3405,7 @@ button.evidence-row:hover .e-title { color: var(--copper); }
     mobileDetail: false,
     demoState: 'normal',
     demoOffline: false,
+    gitManaged: false,
     lang: 'zh',
     onboardStep: 0,
     settingsSection: 'set-access',
@@ -4288,10 +4291,10 @@ button.evidence-row:hover .e-title { color: var(--copper); }
       `</div></section>` +
 
       `<section class="set-section" id="set-data">` +
-      sectionHead('06', '数据', '固定目录；版本管理由你用自己的 git / 文件快照。') +
+      sectionHead('06', '数据', '固定目录；可选开启平台托管的 git 版本管理，不上传云端。') +
       `<div class="set-body">` +
       `<div class="def-row"><div><div class="def-k">数据目录</div><div class="def-d">只读展示。</div></div><div class="def-v"><span class="mono" style="font-size:11px;color:var(--muted)">~/.agent-groups</span></div></div>` +
-      `<div class="def-row"><div><div class="def-k">版本管理</div><div class="def-d">用 git / 文件快照管理数据目录；平台不内置备份。</div></div><div class="def-v"><span class="mono" style="font-size:9.5px;color:var(--muted)">git</span></div></div>` +
+      `<div class="def-row"><div><div class="def-k">数据版本管理</div><div class="def-d">平台可代你用 git 记录数据目录；关闭也能正常使用。</div></div><div class="def-v"><span class="mono" style="font-size:10px;color:var(--muted)">${state.gitManaged ? '已启用' : '未启用'}</span><button class="btn btn-sm" data-action="toggle-git">${state.gitManaged ? '关闭' : '启用'}</button></div></div>` +
       `<div class="def-row"><div><div class="def-k">演示数据</div><div class="def-d">重置原型待办 / 会议 / 验收状态。</div></div><div class="def-v"><button class="btn btn-sm" data-action="reset-demo">重置</button></div></div>` +
       `</div></section>` +
 
@@ -4412,6 +4415,7 @@ button.evidence-row:hover .e-title { color: var(--copper); }
       `<label class="field"><span class="field-label">项目名</span><input class="input" id="onboard-project" value="我的第一个项目" /></label>` +
       `<label class="field"><span class="field-label">第一个 leader</span><input class="input" id="onboard-leader" value="leader" /></label>` +
       `<label class="field full"><span class="field-label">leader 的 runtime</span><select class="select" id="onboard-runtime"><option>DSH</option><option>Codex</option><option>Claude Code</option><option>Pi</option></select></label>` +
+      `<label class="field full"><span class="field-label">数据版本管理（可选）</span><span class="check-line"><input type="checkbox" id="onboard-git" /> 用 git 自动记录 ~/.agent-groups；本机保存，不上传云端</span></label>` +
       `</div></div>`
     return (
       `<div class="ob-slide">` +
@@ -4485,6 +4489,8 @@ button.evidence-row:hover .e-title { color: var(--copper); }
     const projectName = (($('#onboard-project') || {}).value || '').trim() || '我的第一个项目'
     const leaderName = (($('#onboard-leader') || {}).value || '').trim() || 'leader'
     const runtime = (($('#onboard-runtime') || {}).value || 'DSH') || 'DSH'
+    const gitEnabled = !!($('#onboard-git') || {}).checked
+    state.gitManaged = gitEnabled
     if (DATA.projects.length === 0) {
       DATA.projects.unshift({ id: uid('p'), name: projectName, requirements: [], knowledge: [] })
     }
@@ -4509,7 +4515,7 @@ button.evidence-row:hover .e-title { color: var(--copper); }
     state.selectedKnowledgeName = null
     state.roomScroll = 'top'
     render()
-    toast('设置完成，开始使用')
+    toast(gitEnabled ? '设置完成；已启用 git 数据版本管理' : '设置完成，开始使用')
   }
 
   function replayOnboarding() {
@@ -5431,6 +5437,10 @@ button.evidence-row:hover .e-title { color: var(--copper); }
         return confirmReject()
       case 'decide-approval':
         return decideApproval(el.getAttribute('data-decision'))
+      case 'toggle-git':
+        state.gitManaged = !state.gitManaged
+        toast(state.gitManaged ? '已启用 git 数据版本管理' : '已关闭 git 数据版本管理')
+        return render()
       case 'open-create-leader':
         return openCreateLeader()
       case 'open-evidence':
