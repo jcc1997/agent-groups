@@ -2,6 +2,23 @@ import type { Route, RoomKind } from './types'
 
 const rooms: RoomKind[] = ['direct', 'meeting', 'acceptance']
 
+export type NavSection = 'leaders' | 'projects' | 'settings'
+export type RouteView = 'root' | 'detail'
+
+/**
+ * Navigation metadata for the two shells:
+ * - desktop keeps the global left nav and a master/detail layout;
+ * - mobile only gives the app tabbar to root pages, details are a page stack.
+ */
+export interface RouteMeta {
+  section: NavSection
+  view: RouteView
+  depth: number
+  title: string
+  backPath?: string
+  backLabel?: string
+}
+
 export function parseRoute(hash = location.hash): Route {
   const path = (hash || '#/leaders').replace(/^#\/?/, '')
   const parts = path.split('/').filter(Boolean)
@@ -35,4 +52,51 @@ export function navigate(route: Route | string) {
   const path = typeof route === 'string' ? route : routePath(route)
   if (location.hash === path) return
   location.hash = path
+}
+
+export function routeMeta(route: Route): RouteMeta {
+  switch (route.name) {
+    case 'leaders':
+      return { section: 'leaders', view: 'root', depth: 0, title: 'Leader' }
+    case 'leader':
+      return {
+        section: 'leaders',
+        view: 'detail',
+        depth: 1,
+        title: 'Leader',
+        backPath: '#/leaders',
+        backLabel: 'Leader 列表',
+      }
+    case 'leader-config':
+      return {
+        section: 'leaders',
+        view: 'detail',
+        depth: 2,
+        title: 'Leader 配置',
+        backPath: `#/leaders/${route.leaderId}/direct`,
+        backLabel: 'Leader 房间',
+      }
+    case 'projects':
+      return { section: 'projects', view: 'root', depth: 0, title: '项目' }
+    case 'project':
+      return {
+        section: 'projects',
+        view: 'detail',
+        depth: 1,
+        title: '项目',
+        backPath: '#/projects',
+        backLabel: '项目列表',
+      }
+    case 'project-settings':
+      return {
+        section: 'projects',
+        view: 'detail',
+        depth: 2,
+        title: '项目设置',
+        backPath: `#/projects/${route.projectId}`,
+        backLabel: '项目',
+      }
+    case 'settings':
+      return { section: 'settings', view: 'root', depth: 0, title: '设置' }
+  }
 }

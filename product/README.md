@@ -54,6 +54,7 @@
 | [review/product-gap-review.md](review/product-gap-review.md) | 产品完备性 review（当前缺口清单） |
 | [review/doc-review-v3.md](review/doc-review-v3.md) | v3.0 文档一致性 review（已修/未修） |
 | [review/ia-review-v1.md](review/ia-review-v1.md) | 信息架构 review：会议/白板/配置层级问题与目标模型 |
+| [review/html-fidelity-checklist.md](review/html-fidelity-checklist.md) | Vue 原型对原 HTML 的还原验收清单 |
 
 ## v1.5 完成度
 

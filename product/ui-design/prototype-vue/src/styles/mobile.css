@@ -1,0 +1,684 @@
+/* ==========================================================================
+   Mobile / responsive shell — loaded after app.css on purpose.
+
+   Two navigation models:
+   - >= 721px (PC): persistent global nav + master/detail (leader list stays);
+   - <= 720px: root pages own the APP tabbar; details are a page stack with a
+     contextual topbar and no bottom app nav.
+   ========================================================================== */
+
+:root {
+  --tabbar-h: 56px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* --- PC: keep the master list visible while the workspace changes --------- */
+@media (min-width: 721px) {
+  .leader-layout.collapsed {
+    grid-template-columns: 280px minmax(0, 1fr);
+    gap: 24px;
+  }
+  .leader-layout.collapsed .leader-index {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  /* The list is already on screen, so the workspace back chip is redundant. */
+  .room-head .room-title-row > .icon-btn {
+    display: none;
+  }
+}
+@media (min-width: 721px) and (max-width: 980px) {
+  .leader-layout.collapsed {
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: 16px;
+  }
+}
+
+/* --- Shell chrome -------------------------------------------------------- */
+.app-topbar {
+  position: relative;
+  z-index: 70;
+}
+.topbar-back,
+.topbar-context {
+  display: none;
+}
+.topbar-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* --- Onboarding: shared visual language ---------------------------------- */
+/* Desktop is a split view; step 5's setup form sits under the copy while the
+   visual stays in the right column. Mobile reflows the same three blocks in
+   DOM order: copy -> visual -> setup. */
+.ob-shell {
+  grid-template-columns: 1.05fr 0.95fr;
+  grid-template-areas: "intro visual";
+  align-items: center;
+  gap: 0 72px;
+  margin: auto;
+}
+.ob-shell.has-setup {
+  grid-template-areas: "intro visual" "setup visual";
+  align-items: start;
+  gap: 6px 72px;
+}
+.ob-main {
+  grid-area: intro;
+}
+.ob-visual {
+  grid-area: visual;
+  align-self: center;
+}
+.ob-setup {
+  grid-area: setup;
+  display: grid;
+  gap: 22px;
+  margin-top: 24px;
+}
+.ob-setup-block {
+  display: grid;
+  gap: 2px;
+}
+.ob-setup-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--hair);
+  padding-bottom: 8px;
+}
+.ob-setup-meta {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.ob-setup .runtime-table {
+  margin: 0;
+}
+.ob-setup .runtime-row {
+  padding: 8px 0;
+}
+.ob-setup .runtime-row:last-child {
+  border-bottom: 0;
+}
+.ob-setup .form-grid {
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 16px;
+  padding-top: 10px;
+}
+.tag.tag-off {
+  color: var(--muted);
+  border-color: var(--hair);
+}
+
+/* Welcome plate */
+.ob-welcome-lede {
+  display: grid;
+  gap: 4px;
+  padding: 18px 0 14px;
+}
+.ob-welcome-kicker {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.1em;
+  color: var(--copper);
+  text-transform: uppercase;
+}
+.ob-welcome-lede b {
+  font-family: var(--serif);
+  font-size: 28px;
+  font-weight: 500;
+  line-height: 1.1;
+}
+.ob-welcome-lede span:last-child {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.ob-stat-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-top: 1px solid var(--hair);
+  border-bottom: 1px solid var(--hair);
+}
+.ob-stat-row > div {
+  display: grid;
+  gap: 2px;
+  padding: 12px 10px 12px 0;
+  border-right: 1px solid var(--hair);
+}
+.ob-stat-row > div:last-child {
+  border-right: 0;
+}
+.ob-stat-row b {
+  font-family: var(--serif);
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 1;
+}
+.ob-stat-row span {
+  font-family: var(--mono);
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.ob-welcome-list {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+/* Roles plate */
+.ob-chain {
+  display: grid;
+  padding: 14px 0 4px;
+}
+.ob-chain-node {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--hair);
+  background: var(--sheet-2);
+  padding: 10px 11px;
+}
+.ob-chain-node .avatar {
+  width: 26px;
+  height: 26px;
+  font-size: 11px;
+}
+.ob-chain-node > div {
+  flex: 1;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.ob-chain-node b {
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.ob-chain-node div span {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.ob-chain-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0 5px 13px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 8.5px;
+}
+.ob-chain-link span {
+  width: 1px;
+  height: 14px;
+  background: var(--hair-strong);
+}
+
+/* Rooms plate */
+.ob-mini-record {
+  display: grid;
+  gap: 2px;
+  border-left: 2px solid var(--hair-strong);
+  padding: 4px 0 4px 10px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.ob-mini-record b {
+  font-family: var(--mono);
+  font-size: 8px;
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  color: var(--copper);
+}
+
+/* Attention plate */
+.ob-attention-foot {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-top: 12px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+/* Initialize plate */
+.ob-init-list {
+  display: grid;
+  padding-top: 10px;
+}
+.ob-init-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--hair);
+}
+.ob-init-row:last-child {
+  border-bottom: 0;
+}
+.ob-init-check {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  border: 1px solid var(--hair-strong);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--muted);
+}
+.ob-init-row.done .ob-init-check {
+  border-color: var(--copper);
+  color: var(--copper);
+}
+.ob-init-row > div {
+  flex: 1;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.ob-init-row b {
+  font-size: 12px;
+  font-weight: 500;
+}
+.ob-init-row div span {
+  font-size: 10px;
+  color: var(--muted);
+}
+.ob-init-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  font-size: 10px;
+  color: var(--muted);
+}
+.ob-init-foot .mono {
+  font-size: 9px;
+}
+
+/* --- Mobile shell -------------------------------------------------------- */
+@media (max-width: 720px) {
+  .app {
+    height: 100dvh;
+    padding-bottom: 0;
+  }
+  .app.has-tabbar {
+    padding-bottom: calc(var(--tabbar-h) + var(--safe-bottom));
+  }
+  .app .main {
+    padding: 18px 16px 24px;
+  }
+  .app.has-tabbar .main {
+    padding-bottom: 24px;
+  }
+  .app[data-view="detail"] .main {
+    padding-top: 14px;
+    padding-bottom: 20px;
+  }
+
+  /* App topbar: brand on roots, contextual back + title on detail pages. */
+  .app-topbar {
+    height: 52px;
+    flex: 0 0 52px;
+    padding: 0 12px;
+    gap: 4px;
+  }
+  .topbar-tools {
+    display: none;
+  }
+  .app-topbar .conn {
+    margin-left: auto;
+    font-size: 8.5px;
+    gap: 5px;
+  }
+  .app-topbar.is-detail .conn,
+  .app-topbar.is-detail .brand {
+    display: none;
+  }
+  .app-topbar .brand {
+    gap: 7px;
+    min-width: 0;
+  }
+  .app-topbar .brand-name {
+    display: inline !important;
+    font-size: 15px;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+  }
+  .app-topbar .brand-mark {
+    width: 20px;
+    height: 20px;
+  }
+  .topbar-back {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    flex: 0 0 36px;
+    margin-left: -6px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--ink);
+  }
+  .topbar-back:active {
+    background: var(--sheet-2);
+  }
+  .topbar-context {
+    display: grid;
+    gap: 1px;
+    min-width: 0;
+    padding-right: 6px;
+  }
+  .topbar-title {
+    font-size: 14.5px;
+    font-weight: 500;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .topbar-sub {
+    max-width: 58vw;
+    font-family: var(--mono);
+    font-size: 8.5px;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* One bottom bar, and only on root pages. */
+  .mobile-tabbar {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 90;
+    height: calc(var(--tabbar-h) + var(--safe-bottom));
+    padding-bottom: var(--safe-bottom);
+    background: var(--sheet);
+    border-top: 1px solid var(--hair);
+  }
+  .mobile-tabbar button {
+    position: relative;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 6px 0 4px;
+    font-size: 10.5px;
+    letter-spacing: 0.01em;
+  }
+  .mobile-tabbar button.active {
+    color: var(--ink);
+    font-weight: 500;
+  }
+  .mobile-tabbar button.active::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 20px;
+    height: 2px;
+    background: var(--copper);
+  }
+  .mobile-tabbar button svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  /* Detail pages replace the page header with the topbar context. */
+  .app[data-view="detail"] .page-head,
+  .app[data-view="detail"] .detail-bar {
+    display: none;
+  }
+  .app[data-view="detail"] .room-head .room-title-row > .icon-btn,
+  .app[data-view="detail"] .config-head > .icon-btn {
+    display: none;
+  }
+  .app[data-view="detail"] .room {
+    min-height: calc(100dvh - 108px);
+  }
+
+  /* LeaderConfig is a detail page, but the route does not collapse the index by
+     itself; force the page-stack shape without touching LeaderPage. */
+  .app[data-page="leader-config"] .leader-index {
+    display: none;
+  }
+  .app[data-page="leader-config"] .room {
+    display: flex;
+  }
+
+  /* Projects: root is a list; detail is a pushed page with no list strip. */
+  .app[data-section="projects"][data-view="root"] .project-page {
+    display: block;
+  }
+  .app[data-section="projects"][data-view="root"] .project-list {
+    display: block;
+    border-right: 0;
+    border-bottom: 0;
+    padding: 0 0 8px;
+  }
+  .app[data-section="projects"][data-view="root"] .project-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    padding: 15px 6px;
+    border-left: 0;
+    border-bottom: 1px solid var(--hair);
+    font-size: 14px;
+    text-align: left;
+  }
+  .app[data-section="projects"][data-view="root"] .project-item::after {
+    content: "›";
+    font-family: var(--sans);
+    font-size: 16px;
+    color: var(--muted);
+  }
+  .app[data-section="projects"][data-view="root"] .project-item.active {
+    background: transparent;
+    box-shadow: none;
+  }
+  .app[data-section="projects"][data-view="root"] .project-pane {
+    display: none;
+  }
+  .app[data-section="projects"][data-view="detail"] .project-page {
+    display: block;
+  }
+  .app[data-section="projects"][data-view="detail"] .project-list {
+    display: none;
+  }
+
+  /* Settings stays a root page: horizontal section index + content. */
+  .app[data-section="settings"] .split-page {
+    display: block;
+  }
+}
+
+/* --- Gate: single column on mobile --------------------------------------- */
+@media (max-width: 720px) {
+  .gate {
+    display: flex;
+    flex-direction: column;
+    min-height: 100dvh;
+  }
+  .gate-cover {
+    flex: 0 0 auto;
+    min-height: 44dvh;
+    padding: 28px 22px 30px;
+  }
+  .gate-cover .brand-name {
+    display: inline;
+  }
+  .gate-copy h1 {
+    font-size: 36px;
+    line-height: 1.16;
+    margin: 10px 0 14px;
+  }
+  .gate-copy p {
+    font-size: 12.5px;
+    line-height: 1.7;
+  }
+  .gate-facts {
+    gap: 16px;
+    font-size: 8.5px;
+  }
+  .gate-panel {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    min-height: 0;
+    padding: 28px 22px calc(34px + var(--safe-bottom));
+  }
+  .gate-form {
+    width: 100%;
+  }
+  .gate-form h2 {
+    font-size: 30px;
+    margin: 5px 0 8px;
+  }
+  .gate-form p {
+    font-size: 12px;
+    margin-bottom: 16px;
+  }
+  .gate-form .input {
+    min-height: 46px;
+    font-size: 16px;
+  }
+  .gate-enter {
+    min-height: 44px;
+  }
+  .gate-hint {
+    margin-top: 10px;
+  }
+}
+
+/* --- Onboarding: single column on mobile, split on desktop ---------------- */
+@media (max-width: 720px) {
+  .onboard {
+    height: 100dvh;
+    min-height: 0;
+  }
+  .ob-top {
+    height: 54px;
+    flex: 0 0 54px;
+    padding: 0 16px;
+    gap: 10px;
+  }
+  .ob-top .brand-name {
+    display: inline;
+    font-size: 15px;
+  }
+  .ob-skip {
+    min-height: 36px;
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+  .ob-progress {
+    flex: 0 0 2px;
+  }
+  .ob-scroll {
+    flex: 1;
+    flex-direction: column;
+    align-items: stretch;
+    overflow: auto;
+  }
+  .ob-shell {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 26px;
+    width: 100%;
+    margin: 0;
+    padding: 26px 18px 30px;
+  }
+  .ob-main,
+  .ob-visual,
+  .ob-setup {
+    grid-area: auto;
+  }
+  .ob-main .kicker {
+    margin-bottom: 8px;
+  }
+  .ob-title {
+    font-size: 34px;
+    line-height: 1.14;
+    margin-bottom: 14px;
+  }
+  .ob-title.compact {
+    font-size: 30px;
+  }
+  .ob-body {
+    font-size: 12.5px;
+    line-height: 1.72;
+  }
+  .ob-plate {
+    padding: 15px;
+  }
+  .ob-visual {
+    margin-top: 0;
+  }
+  .ob-setup {
+    gap: 18px;
+    margin-top: 0;
+  }
+  .ob-setup .form-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .ob-setup .runtime-row {
+    padding: 8px 0;
+  }
+  .ob-foot {
+    height: auto;
+    flex: 0 0 auto;
+    min-height: 64px;
+    padding: 9px 16px calc(9px + var(--safe-bottom));
+    gap: 12px;
+  }
+  .ob-foot-meta {
+    display: none;
+  }
+  .ob-actions {
+    margin-left: auto;
+  }
+  .ob-actions .btn {
+    min-height: 40px;
+  }
+  .ob-actions .btn-solid {
+    min-width: 124px;
+    justify-content: center;
+  }
+  .ob-actions .btn[disabled] {
+    opacity: 0.45;
+  }
+  .ob-welcome-lede b {
+    font-size: 25px;
+  }
+  .ob-stat-row > div {
+    padding: 10px 8px 10px 0;
+  }
+  .ob-stat-row b {
+    font-size: 20px;
+  }
+}

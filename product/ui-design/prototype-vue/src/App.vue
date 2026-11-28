@@ -2,10 +2,11 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import type { Leader, Project, Route } from './types'
 import { leaders as initialLeaders, projects as initialProjects } from './data'
-import { navigate, parseRoute } from './router'
+import { navigate, parseRoute, routeMeta } from './router'
 import GlobalNav from './components/GlobalNav.vue'
 import Icon from './components/Icon.vue'
 import LeaderPage from './components/LeaderPage.vue'
+import MobileTabbar from './components/MobileTabbar.vue'
 import ProjectPage from './components/ProjectPage.vue'
 import SettingsPage from './components/SettingsPage.vue'
 import AccessGate from './components/AccessGate.vue'
@@ -19,17 +20,55 @@ const route = ref<Route>(parseRoute())
 const leaders = ref<Leader[]>(initialLeaders)
 const projects = ref<Project[]>(initialProjects)
 
-const activeNav = computed(() => {
-  if (route.value.name === 'projects' || route.value.name === 'project' || route.value.name === 'project-settings') return 'projects' as const
-  if (route.value.name === 'settings') return 'settings' as const
-  return 'leaders' as const
+const meta = computed(() => routeMeta(route.value))
+const isDetail = computed(() => meta.value.view === 'detail')
+const activeNav = computed(() => meta.value.section)
+
+const activeLeader = computed(() => {
+  const current = route.value
+  if (current.name === 'leader' || current.name === 'leader-config') {
+    return leaders.value.find((item) => item.id === current.leaderId) ?? null
+  }
+  return null
+})
+const activeProject = computed(() => {
+  const current = route.value
+  if (current.name === 'project' || current.name === 'project-settings') {
+    return projects.value.find((item) => item.id === current.projectId) ?? null
+  }
+  return null
+})
+
+/** Mobile page-stack topbar: section title + the entity being opened. */
+const topbarTitle = computed(() => meta.value.title)
+const topbarSubtitle = computed(() => {
+  const current = route.value
+  if (current.name === 'leader') {
+    const leader = activeLeader.value
+    return leader ? [leader.name, leader.runtime, leader.status].filter(Boolean).join(' · ') : ''
+  }
+  if (current.name === 'leader-config') {
+    return activeLeader.value ? `${activeLeader.value.name} · 配置` : ''
+  }
+  if (current.name === 'project' || current.name === 'project-settings') {
+    return activeProject.value?.name || ''
+  }
+  return ''
 })
 
 function syncRoute() {
   route.value = parseRoute()
+  window.requestAnimationFrame(() => {
+    const main = document.querySelector<HTMLElement>('.main')
+    if (main) main.scrollTop = 0
+  })
 }
 function go(path: string) {
   navigate(path)
+}
+function goBack() {
+  const parent = meta.value.backPath
+  if (parent) go(parent)
 }
 function decideCard(id: string, status: 'approved' | 'rejected') {
   for (const leader of leaders.value) {
@@ -58,8 +97,26 @@ onUnmounted(() => window.removeEventListener('hashchange', syncRoute))
 <template>
   <AccessGate v-if="!entered" :on-enter="onEnter" />
   <Onboarding v-else-if="!onboarded" :on-finish="onFinishOnboarding" />
-  <div v-else class="app">
-    <header class="topbar">
+  <div
+    v-else
+    class="app"
+    :class="{ 'has-tabbar': !isDetail }"
+    :data-view="isDetail ? 'detail' : 'root'"
+    :data-section="meta.section"
+    :data-page="route.name"
+  >
+    <header class="topbar app-topbar" :class="{ 'is-detail': isDetail }">
+      <button
+        v-if="isDetail"
+        type="button"
+        class="topbar-back"
+        :title="'返回' + (meta.backLabel || '上一页')"
+        :aria-label="'返回' + (meta.backLabel || '上一页')"
+        @click="goBack"
+      >
+        <Icon name="arrow-left" :size="18" />
+      </button>
+
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">
           <svg width="22" height="22" viewBox="0 0 28 28" fill="none">
@@ -68,13 +125,22 @@ onUnmounted(() => window.removeEventListener('hashchange', syncRoute))
             <circle cx="14" cy="14" r="1.6" fill="currentColor" />
             <circle cx="17.2" cy="14" r="1.25" fill="currentColor" />
           </svg>
-        </span><span>Agent Groups</span>
+        </span>
+        <span class="brand-name">Agent Groups</span>
       </div>
+
+      <div v-if="isDetail" class="topbar-context">
+        <span class="topbar-title">{{ topbarTitle }}</span>
+        <span v-if="topbarSubtitle" class="topbar-sub">{{ topbarSubtitle }}</span>
+      </div>
+
       <span class="topbar-spacer"></span>
       <span class="conn"><span class="dot"></span>已连接</span>
-      <button class="icon-btn" title="搜索"><Icon name="search" /></button>
-      <button class="icon-btn" title="主题"><Icon name="sun" /></button>
-      <button class="icon-btn" title="设置" @click="go('#/settings/access')"><Icon name="settings" /></button>
+      <div class="topbar-tools">
+        <button class="icon-btn" title="搜索"><Icon name="search" /></button>
+        <button class="icon-btn" title="主题"><Icon name="sun" /></button>
+        <button class="icon-btn" title="设置" @click="go('#/settings')"><Icon name="settings" /></button>
+      </div>
     </header>
 
     <div class="workspace">
@@ -103,10 +169,6 @@ onUnmounted(() => window.removeEventListener('hashchange', syncRoute))
       </main>
     </div>
 
-    <nav class="mobile-tabbar">
-      <button :class="{ active: activeNav === 'leaders' }" @click="go('#/leaders')"><Icon name="leader" /><span>Leader</span></button>
-      <button :class="{ active: activeNav === 'projects' }" @click="go('#/projects')"><Icon name="projects" /><span>项目</span></button>
-      <button :class="{ active: activeNav === 'settings' }" @click="go('#/settings/access')"><Icon name="settings" /><span>设置</span></button>
-    </nav>
+    <MobileTabbar v-if="!isDetail" :active="activeNav" :on-navigate="go" />
   </div>
 </template>

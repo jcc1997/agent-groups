@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { Leader, Route } from '../types'
+import '../styles/settings.css'
 
 const props = defineProps<{
   route: Route
@@ -9,20 +10,156 @@ const props = defineProps<{
 }>()
 
 const sections = [
-  ['access', '访问'],
-  ['runtime', '运行时'],
-  ['agents', 'Agents'],
-  ['appearance', '外观'],
-  ['data', '数据'],
-  ['about', '关于'],
+  { id: 'access', anchor: 'set-access', num: '01', label: '访问' },
+  { id: 'runtime', anchor: 'set-runtime', num: '02', label: '运行时' },
+  { id: 'agents', anchor: 'set-agents', num: '03', label: 'Agents' },
+  { id: 'appearance', anchor: 'set-appearance', num: '04', label: '外观' },
+  { id: 'prototype', anchor: 'set-proto', num: '05', label: '原型' },
+  { id: 'data', anchor: 'set-data', num: '06', label: '数据' },
+  { id: 'about', anchor: 'set-about', num: '07', label: '关于' },
 ] as const
 
-const active = computed(() => (props.route.name === 'settings' ? props.route.section || 'access' : 'access'))
-const niuma = [
-  { name: '阿岚', runtime: 'DSH', role: '开发', status: '运行中', path: '~/.agent-groups/agents/l1/n1' },
-  { name: '小北', runtime: 'DSH', role: 'QA', status: '空闲', path: '~/.agent-groups/agents/l1/n2' },
-  { name: '木木', runtime: 'Claude Code', role: '开发', status: '空闲', path: '~/.agent-groups/agents/l3/n3' },
+type SectionId = (typeof sections)[number]['id']
+
+const runtimes = [
+  { name: 'DSH', note: '版本 0.2.2', label: '可用', ready: true },
+  { name: 'Codex', note: '版本 0.4.1', label: '可用', ready: true },
+  { name: 'Claude Code', note: '未检测到', label: '未安装', ready: false },
+  { name: 'Pi', note: '版本不在支持范围', label: '版本不支持', ready: false },
 ]
+
+const niuma: { name: string; runtime: string; role: string; status: Leader['status']; path: string }[] = [
+  { name: '阿岚', runtime: 'DSH', role: '开发', status: 'busy', path: '~/.agent-groups/agents/l1/n1' },
+  { name: '小北', runtime: 'DSH', role: 'QA', status: 'idle', path: '~/.agent-groups/agents/l1/n2' },
+  { name: '木木', runtime: 'Claude Code', role: '开发', status: 'idle', path: '~/.agent-groups/agents/l3/n3' },
+]
+
+const dark = ref(false)
+const offline = ref(false)
+const managed = ref(false)
+
+function normalizeSection(section?: string): SectionId {
+  const id = (section || '').replace(/^set-/, '')
+  const found = sections.find((item) => item.id === id)
+  return found ? found.id : 'access'
+}
+
+const activeId = ref<SectionId>(
+  props.route.name === 'settings' ? normalizeSection(props.route.section) : 'access',
+)
+
+let scroller: HTMLElement | null = null
+let raf = 0
+let suppressUntil = 0
+let pendingScroll: { id: SectionId; from: number } | null = null
+
+function sectionElement(id: SectionId): HTMLElement | null {
+  const section = sections.find((item) => item.id === id)
+  return section ? document.getElementById(section.anchor) : null
+}
+
+function statusText(status: Leader['status']): string {
+  return status === 'busy' ? '忙碌' : status === 'stalled' ? '无响应' : '空闲'
+}
+
+function statusClass(status: Leader['status']): string {
+  return 'status-inline' + (status === 'busy' ? ' ok' : '')
+}
+
+function readActive(): SectionId {
+  if (!scroller) return activeId.value
+  const line = scroller.getBoundingClientRect().top + 56
+  let current: SectionId = 'access'
+  for (const section of sections) {
+    const el = document.getElementById(section.anchor)
+    if (el && el.getBoundingClientRect().top <= line) current = section.id
+  }
+  const atBottom =
+    scroller.scrollHeight > scroller.clientHeight + 4 &&
+    scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2
+  return atBottom ? 'about' : current
+}
+
+function syncActive() {
+  if (performance.now() < suppressUntil) return
+  activeId.value = readActive()
+}
+
+function onScroll() {
+  if (performance.now() < suppressUntil || raf) return
+  raf = requestAnimationFrame(() => {
+    raf = 0
+    syncActive()
+  })
+}
+
+function scrollToSection(id: SectionId, behavior: ScrollBehavior = 'smooth') {
+  suppressUntil = performance.now() + 900
+  sectionElement(id)?.scrollIntoView({ behavior, block: 'start' })
+}
+
+function selectSection(id: SectionId) {
+  activeId.value = id
+  const current = props.route.name === 'settings' ? props.route.section : undefined
+  if (current === id) {
+    scrollToSection(id)
+    return
+  }
+  // App.vue resets .main's scroll position in a rAF after every hash change;
+  // remember where we were so the watcher can restore it before scrolling.
+  pendingScroll = { id, from: scroller ? scroller.scrollTop : 0 }
+  props.onNavigate(`#/settings/${id}`)
+}
+
+function toggleDark() {
+  dark.value = !dark.value
+}
+
+function toggleOffline() {
+  offline.value = !offline.value
+}
+
+function toggleManaged() {
+  managed.value = !managed.value
+}
+
+watch(
+  () => (props.route.name === 'settings' ? normalizeSection(props.route.section) : null),
+  (next, prev) => {
+    if (!next || next === prev) return
+    activeId.value = next
+    const pending = pendingScroll && pendingScroll.id === next ? pendingScroll : null
+    pendingScroll = null
+    // Wait for App.vue's own rAF scroll reset, then undo it and scroll to the section.
+    requestAnimationFrame(() => {
+      if (pending && scroller) scroller.scrollTop = pending.from
+      scrollToSection(next)
+    })
+  },
+)
+
+onMounted(() => {
+  scroller = document.querySelector<HTMLElement>('.main')
+  scroller?.addEventListener('scroll', onScroll, { passive: true })
+  window.addEventListener('resize', onScroll, { passive: true })
+
+  const initial =
+    props.route.name === 'settings' && props.route.section
+      ? normalizeSection(props.route.section)
+      : null
+  if (initial && initial !== 'access') {
+    nextTick(() => scrollToSection(initial, 'auto'))
+    return
+  }
+  if (scroller) scroller.scrollTop = 0
+  nextTick(syncActive)
+})
+
+onUnmounted(() => {
+  scroller?.removeEventListener('scroll', onScroll)
+  window.removeEventListener('resize', onScroll)
+  if (raf) cancelAnimationFrame(raf)
+})
 </script>
 
 <template>
@@ -34,64 +171,266 @@ const niuma = [
       </div>
     </div>
 
-    <div class="split-page">
-      <aside class="split-index">
+    <div class="settings-wrap">
+      <aside class="settings-index" aria-label="设置分区">
+        <div class="nav-label">设置</div>
         <button
-          v-for="([id, label], i) in sections"
-          :key="id"
-          class="split-link"
-          :class="{ active: active === id }"
-          @click="props.onNavigate(`#/settings/${id}`)"
+          v-for="section in sections"
+          :key="section.id"
+          type="button"
+          class="settings-link"
+          :class="{ active: activeId === section.id }"
+          @click="selectSection(section.id)"
         >
-          <span class="n">0{{ i + 1 }}</span><span>{{ label }}</span>
+          <span class="n">{{ section.num }}</span><span>{{ section.label }}</span>
         </button>
       </aside>
 
-      <div>
-        <div v-if="active === 'access'" class="set-section">
-          <div class="set-head"><span class="set-num">01</span><h2 class="set-title">访问</h2></div>
-          <p class="set-desc">刷新后旧链接立即失效；其他设备需要新链接。</p>
-          <div class="def-row"><div><div class="def-k">访问链接</div><div class="def-d">demo-token</div></div><button class="btn btn-sm">复制链接</button></div>
-          <div class="def-row"><div><div class="def-k">刷新 token</div><div class="def-d">旧链接立即失效</div></div><button class="btn btn-sm">刷新</button></div>
-        </div>
-
-        <div v-else-if="active === 'runtime'" class="set-section">
-          <div class="set-head"><span class="set-num">02</span><h2 class="set-title">Agent 运行时</h2></div>
-          <div v-for="r in [['DSH', '0.2.2', '可用'], ['Codex', '0.4.1', '可用'], ['Claude Code', '—', '未安装'], ['Pi', '—', '版本不支持']]" :key="r[0]" class="def-row">
-            <div><div class="def-k">{{ r[0] }}</div><div class="def-d">版本 {{ r[1] }}</div></div>
-            <span class="tag">{{ r[2] }}</span>
+      <div class="settings-content">
+        <section id="set-access" class="set-section">
+          <div class="set-head">
+            <span class="set-num">01</span>
+            <h2 class="set-title">访问</h2>
+            <p class="set-desc">刷新后旧链接立即失效；其他设备需要新链接。</p>
           </div>
-        </div>
-
-        <div v-else-if="active === 'agents'" class="set-section">
-          <div class="set-head"><span class="set-num">03</span><h2 class="set-title">Agents</h2></div>
-          <p class="set-desc">所有 leader / niuma 的状态、runtime 和数据目录。</p>
-          <div v-for="l in props.leaders" :key="l.id" class="def-row">
-            <div class="agent-row"><span class="avatar">{{ l.name.slice(0, 1) }}</span><div><div class="def-k">{{ l.name }} <span class="tag">leader</span></div><div class="def-d">{{ l.runtime }} · ~/.agent-groups/agents/{{ l.id }}</div></div></div>
-            <span class="tag">{{ l.status }}</span>
+          <div class="set-body">
+            <div class="def-k set-token-label">访问链接</div>
+            <div class="token-box"><span class="token-value">demo-token</span></div>
+            <div class="token-actions">
+              <button class="btn btn-sm" type="button">
+                <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="8.5" y="8.5" width="11" height="11" rx="2" />
+                  <path d="M15.5 8.5v-3a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3" />
+                </svg>
+                复制链接
+              </button>
+              <button class="btn btn-danger btn-sm" type="button">刷新 token</button>
+            </div>
           </div>
-          <div v-for="n in niuma" :key="n.name" class="def-row">
-            <div class="agent-row"><span class="avatar">{{ n.name.slice(0, 1) }}</span><div><div class="def-k">{{ n.name }} <span class="tag">niuma · {{ n.role }}</span></div><div class="def-d">{{ n.runtime }} · {{ n.path }}</div></div></div>
-            <span class="tag">{{ n.status }}</span>
+        </section>
+
+        <section id="set-runtime" class="set-section">
+          <div class="set-head">
+            <span class="set-num">02</span>
+            <h2 class="set-title">Agent 运行时</h2>
+            <p class="set-desc">平台只检测安装与版本；登录与环境由你自行准备。</p>
           </div>
-        </div>
+          <div class="set-body">
+            <div class="runtime-table">
+              <div v-for="runtime in runtimes" :key="runtime.name" class="rt-row">
+                <div>
+                  <div class="rt-name">{{ runtime.name }}</div>
+                  <div class="rt-version">{{ runtime.note }}</div>
+                </div>
+                <span class="rt-status" :class="runtime.ready ? 'ready' : 'warn'">
+                  <span class="dot"></span>{{ runtime.label }}
+                </span>
+                <button class="btn btn-quiet btn-sm rt-action" type="button" :aria-label="'重新检测 ' + runtime.name">
+                  重新检测
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
 
-        <div v-else-if="active === 'appearance'" class="set-section">
-          <div class="set-head"><span class="set-num">04</span><h2 class="set-title">外观</h2></div>
-          <div class="def-row"><div><div class="def-k">暗色模式</div><div class="def-d">跟随此方向切换纸面与墨色。</div></div><button class="switch"></button></div>
-          <div class="def-row"><div><div class="def-k">语言</div><div class="def-d">中文 / English</div></div><select class="select" style="width:120px"><option>中文</option><option>English</option></select></div>
-        </div>
+        <section id="set-agents" class="set-section">
+          <div class="set-head">
+            <span class="set-num">03</span>
+            <h2 class="set-title">Agents</h2>
+            <p class="set-desc">所有 leader 与 niuma 的当前状态、runtime 和数据目录。</p>
+          </div>
+          <div class="set-body">
+            <div v-for="leader in props.leaders" :key="leader.id" class="def-row agent-row">
+              <div class="agent-main">
+                <span class="avatar">{{ leader.name.slice(0, 1) }}</span>
+                <div>
+                  <div class="def-k">{{ leader.name }}<span class="tag set-tag">leader</span></div>
+                  <div class="def-d">{{ leader.runtime }} · <span class="mono">~/.agent-groups/agents/{{ leader.id }}</span></div>
+                </div>
+              </div>
+              <div class="def-v">
+                <span :class="statusClass(leader.status)">{{ statusText(leader.status) }}</span>
+              </div>
+            </div>
+            <div v-for="member in niuma" :key="member.name" class="def-row agent-row">
+              <div class="agent-main">
+                <span class="avatar">{{ member.name.slice(0, 1) }}</span>
+                <div>
+                  <div class="def-k">{{ member.name }}<span class="tag set-tag">niuma · {{ member.role }}</span></div>
+                  <div class="def-d">{{ member.runtime }} · <span class="mono">{{ member.path }}</span></div>
+                </div>
+              </div>
+              <div class="def-v">
+                <span :class="statusClass(member.status)">{{ statusText(member.status) }}</span>
+              </div>
+            </div>
+          </div>
+        </section>
 
-        <div v-else-if="active === 'data'" class="set-section">
-          <div class="set-head"><span class="set-num">05</span><h2 class="set-title">数据</h2></div>
-          <div class="def-row"><div><div class="def-k">数据目录</div><div class="def-d">~/.agent-groups</div></div></div>
-          <div class="def-row"><div><div class="def-k">数据版本管理</div><div class="def-d">平台可选托管 git；关闭也能正常使用。</div></div><button class="switch"></button></div>
-        </div>
+        <section id="set-appearance" class="set-section">
+          <div class="set-head">
+            <span class="set-num">04</span>
+            <h2 class="set-title">外观 / 语言</h2>
+            <p class="set-desc">只改展示，不改结构。</p>
+          </div>
+          <div class="set-body">
+            <div class="def-row">
+              <div>
+                <div class="def-k">暗色模式</div>
+                <div class="def-d">跟随此方向切换纸面与墨色。</div>
+              </div>
+              <div class="def-v">
+                <button
+                  class="switch"
+                  type="button"
+                  role="switch"
+                  :aria-checked="dark ? 'true' : 'false'"
+                  aria-label="暗色模式"
+                  @click="toggleDark"
+                ></button>
+              </div>
+            </div>
+            <div class="def-row">
+              <div>
+                <div class="def-k">语言</div>
+                <div class="def-d">中文 / English。原型仅切换提示。</div>
+              </div>
+              <div class="def-v">
+                <select class="select set-select" aria-label="语言">
+                  <option value="zh">中文</option>
+                  <option value="en">English</option>
+                </select>
+              </div>
+            </div>
+            <div class="def-row">
+              <div>
+                <div class="def-k">PWA</div>
+                <div class="def-d">可安装到主屏；原型不实际注册。</div>
+              </div>
+              <div class="def-v">
+                <span class="style-value">支持</span>
+                <button class="btn btn-sm" type="button">
+                  <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 4v10M8 10l4 4 4-4M5 18.5h14" />
+                  </svg>
+                  安装
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
 
-        <div v-else class="set-section">
-          <div class="set-head"><span class="set-num">06</span><h2 class="set-title">关于</h2></div>
-          <div class="def-row"><div><div class="def-k">Agent Groups</div><div class="def-d">MIT · 开源自托管</div></div><span class="mono small muted">v0.1</span></div>
-        </div>
+        <section id="set-proto" class="set-section proto-section">
+          <div class="set-head">
+            <span class="set-num">05</span>
+            <h2 class="set-title">原型演示<span class="proto-kicker">ONLY</span></h2>
+            <p class="set-desc">用于 review 空 / 载入 / 错误状态。</p>
+          </div>
+          <div class="set-body">
+            <div class="def-row">
+              <div>
+                <div class="def-k">页面状态</div>
+                <div class="def-d">只作用于 Leader 页。</div>
+              </div>
+              <div class="def-v">
+                <select class="select set-select set-select-wide" aria-label="页面状态">
+                  <option value="normal">正常</option>
+                  <option value="loading">载入中</option>
+                  <option value="error">加载失败</option>
+                  <option value="empty">空状态</option>
+                </select>
+              </div>
+            </div>
+            <div class="def-row">
+              <div>
+                <div class="def-k">连接状态</div>
+                <div class="def-d">模拟离线顶部条。</div>
+              </div>
+              <div class="def-v">
+                <button
+                  class="switch"
+                  type="button"
+                  role="switch"
+                  :aria-checked="offline ? 'true' : 'false'"
+                  aria-label="模拟离线"
+                  @click="toggleOffline"
+                ></button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="set-data" class="set-section">
+          <div class="set-head">
+            <span class="set-num">06</span>
+            <h2 class="set-title">数据</h2>
+            <p class="set-desc">固定目录；可选开启平台托管的 git 版本管理，不上传云端。</p>
+          </div>
+          <div class="set-body">
+            <div class="def-row">
+              <div>
+                <div class="def-k">数据目录</div>
+                <div class="def-d">只读展示。</div>
+              </div>
+              <div class="def-v"><span class="set-mono">~/.agent-groups</span></div>
+            </div>
+            <div class="def-row">
+              <div>
+                <div class="def-k">数据版本管理</div>
+                <div class="def-d">平台可代你用 git 记录数据目录；关闭也能正常使用。</div>
+              </div>
+              <div class="def-v">
+                <span class="set-mono-sm">{{ managed ? '已启用' : '未启用' }}</span>
+                <button class="btn btn-sm" type="button" @click="toggleManaged">{{ managed ? '关闭' : '启用' }}</button>
+              </div>
+            </div>
+            <div class="def-row">
+              <div>
+                <div class="def-k">演示数据</div>
+                <div class="def-d">重置原型待办 / 会议 / 验收状态。</div>
+              </div>
+              <div class="def-v"><button class="btn btn-sm" type="button">重置</button></div>
+            </div>
+          </div>
+        </section>
+
+        <section id="set-about" class="set-section">
+          <div class="set-head">
+            <span class="set-num">07</span>
+            <h2 class="set-title">关于</h2>
+            <p class="set-desc">MIT · 开源自托管 · 单二进制</p>
+          </div>
+          <div class="set-body">
+            <div class="def-row">
+              <div>
+                <div class="def-k">Agent Groups</div>
+                <div class="def-d">产品原型 · 纯前端 mock。</div>
+              </div>
+              <div class="def-v"><span class="set-mono-sm">v3.0 原型</span></div>
+            </div>
+            <div class="def-row">
+              <div>
+                <div class="def-k">版本</div>
+                <div class="def-d">当前 v1.5 · 1.0 前不承诺升级。</div>
+              </div>
+              <div class="def-v"><button class="btn btn-sm" type="button">检查更新</button></div>
+            </div>
+            <div class="def-row">
+              <div>
+                <div class="def-k">开源</div>
+                <div class="def-d">MIT · 仓库与 issue 链接。</div>
+              </div>
+              <div class="def-v"><button class="btn btn-sm" type="button">查看仓库</button></div>
+            </div>
+            <div class="def-row">
+              <div>
+                <div class="def-k">首次引导</div>
+                <div class="def-d">重新走一遍品牌 + 教育 + 初始化。</div>
+              </div>
+              <div class="def-v"><button class="btn btn-sm" type="button">重新查看引导</button></div>
+            </div>
+          </div>
+        </section>
       </div>
     </div>
   </section>

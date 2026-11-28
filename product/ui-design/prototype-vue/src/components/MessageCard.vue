@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import type { MessageCard } from '../types'
+import Button from './ui/Button.vue'
+
 const props = defineProps<{
   card: MessageCard
   onDecide: (id: string, status: 'approved' | 'rejected') => void
@@ -22,8 +24,8 @@ const props = defineProps<{
       <div class="msg-card-row"><span>要做什么</span><span>{{ props.card.why }}</span></div>
       <div class="msg-card-row"><span>风险</span><span>{{ props.card.risk }}</span></div>
       <div v-if="props.card.status === 'pending'" class="msg-card-actions">
-        <button class="btn btn-sm" @click="props.onDecide(props.card.id, 'rejected')">拒绝</button>
-        <button class="btn btn-solid btn-sm" @click="props.onDecide(props.card.id, 'approved')">同意</button>
+        <Button size="sm" :on-click="() => props.onDecide(props.card.id, 'rejected')">拒绝</Button>
+        <Button variant="solid" size="sm" :on-click="() => props.onDecide(props.card.id, 'approved')">同意</Button>
       </div>
     </template>
     <template v-else>

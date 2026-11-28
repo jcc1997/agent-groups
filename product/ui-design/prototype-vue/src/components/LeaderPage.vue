@@ -3,8 +3,22 @@ import { computed, ref } from 'vue'
 import type { Leader, Message, RoomKind, Route } from '../types'
 import { acceptance } from '../data'
 import BoardWorkspace from './BoardWorkspace.vue'
+import Icon from './Icon.vue'
 import LeaderConfig from './LeaderConfig.vue'
 import MessageCard from './MessageCard.vue'
+import Tabs from './ui/Tabs.vue'
+import Avatar from './ui/Avatar.vue'
+import Button from './ui/Button.vue'
+import Composer from './ui/Composer.vue'
+import EmptyState from './ui/EmptyState.vue'
+import IconButton from './ui/IconButton.vue'
+import ListRow from './ui/ListRow.vue'
+import MessageBubble from './ui/MessageBubble.vue'
+import PageHeader from './ui/PageHeader.vue'
+import SectionHeader from './ui/SectionHeader.vue'
+import SplitLayout from './ui/SplitLayout.vue'
+import StatusDot from './ui/StatusDot.vue'
+import Tag from './ui/Tag.vue'
 
 const props = defineProps<{
   route: Route
@@ -66,6 +80,9 @@ function selectLeader(leaderItem: Leader) {
 function roomLabel(value: RoomKind) {
   return value === 'direct' ? '直聊' : value === 'meeting' ? '会议' : '验收'
 }
+function updateDraft(value: string) {
+  draft.value = value
+}
 function send() {
   if (!leader.value || !draft.value.trim()) return
   const id = `${leader.value.id}-${Date.now()}`
@@ -87,66 +104,61 @@ function backToDirect() {
 
 <template>
   <section class="leader-page">
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">Leader</h1>
-        <p class="page-sub">{{ props.leaders.length }} 个 leader；房间是交互载体。</p>
-      </div>
-      <div class="page-actions"><button class="btn">＋ 创建 leader</button></div>
-    </div>
+    <PageHeader title="Leader" :sub="props.leaders.length + ' 个 leader；房间是交互载体。'">
+      <template #actions>
+        <Button>＋ 创建 leader</Button>
+      </template>
+    </PageHeader>
 
-    <div class="leader-layout" :class="{ collapsed }">
-      <aside class="leader-index">
+    <SplitLayout variant="leader" :collapsed="collapsed">
+      <template #index>
         <div class="index-head"><span>列表</span><span>{{ String(props.leaders.length).padStart(2, '0') }}</span></div>
-        <button
+        <ListRow
           v-for="item in props.leaders"
           :key="item.id"
-          class="leader-row"
-          :class="{ active: item.id === selectedId }"
-          @click="selectLeader(item)"
+          variant="leader"
+          :active="item.id === selectedId"
+          :on-click="() => selectLeader(item)"
         >
-          <span class="avatar">{{ item.name.slice(0, 1) }}</span>
-          <span class="leader-main">
-            <span class="leader-top">
-              <span class="leader-name">{{ item.name }}</span>
-              <span v-if="unread(item)" class="unread-dot"></span>
-              <span v-if="tagOf(item)" class="tag" :class="{ alert: tagAlert(item) }">{{ tagOf(item) }}</span>
-            </span>
-            <span class="leader-desc">{{ summaryOf(item) }}</span>
-            <span class="leader-meta">
-              {{ item.runtime }} · <span class="dot" :class="item.status"></span>{{ item.status }}
-            </span>
+          <template #leading><Avatar :name="item.name" /></template>
+          <span class="leader-top">
+            <span class="leader-name">{{ item.name }}</span>
+            <span v-if="unread(item)" class="unread-dot"></span>
+            <Tag v-if="tagOf(item)" :alert="tagAlert(item)">{{ tagOf(item) }}</Tag>
           </span>
-        </button>
-      </aside>
+          <span class="leader-desc">{{ summaryOf(item) }}</span>
+          <span class="leader-meta">
+            {{ item.runtime }} · <StatusDot :status="item.status" />{{ item.status }}
+          </span>
+        </ListRow>
+      </template>
 
       <section v-if="!leader" class="room empty-room">
         <div class="room-body">
-          <p class="muted">选择左侧一个 leader，进入它的房间。</p>
+          <EmptyState title="还没有选择 leader" description="选择左侧一个 leader，进入它的房间。" />
         </div>
       </section>
 
       <section v-else class="room">
         <header class="room-head">
           <div class="room-title-row">
-            <button class="icon-btn" title="返回全部 leader" @click="props.onNavigate('#/leaders')">←</button>
+            <IconButton label="返回全部 leader" :on-click="() => props.onNavigate('#/leaders')">
+              <Icon name="arrow-left" :size="15" />
+            </IconButton>
             <div>
               <div class="room-name">{{ leader.name }}</div>
               <div class="room-meta">
                 <span>{{ leader.runtime }}</span><span>·</span>
-                <span class="dot" :class="leader.status"></span><span>{{ leader.status }}</span>
+                <StatusDot :status="leader.status" /><span>{{ leader.status }}</span>
               </div>
             </div>
           </div>
-          <div v-if="!isConfig" class="room-tabs">
-            <button
-              v-for="r in roomsFor(leader)"
-              :key="r"
-              class="room-tab"
-              :class="{ active: room === r }"
-              @click="navigateRoom(r)"
-            >{{ roomLabel(r) }}</button>
-          </div>
+          <Tabs
+            v-if="!isConfig"
+            :items="roomsFor(leader).map((r) => ({ id: r, label: roomLabel(r) }))"
+            :model-value="room"
+            :on-select="(id) => navigateRoom(id as RoomKind)"
+          />
         </header>
 
         <div class="room-body">
@@ -162,9 +174,12 @@ function backToDirect() {
 
           <template v-else-if="room === 'acceptance'">
             <div class="brief">
-              <div class="kicker">验收 · 已自验</div>
-              <div class="brief-title">{{ acceptance.title }}</div>
-              <p class="brief-lede">{{ acceptance.summary }}</p>
+              <SectionHeader
+                layout="stacked"
+                num="验收 · 已自验"
+                :title="acceptance.title"
+                :description="acceptance.summary"
+              />
               <div class="brief-label">怎么验证</div>
               <ol class="brief-list"><li v-for="step in acceptance.verify" :key="step">{{ step }}</li></ol>
               <div class="brief-label">证据</div>
@@ -172,39 +187,38 @@ function backToDirect() {
               <div class="brief-label">已知限制</div>
               <p class="brief-lede">{{ acceptance.limits }}</p>
               <div class="brief-actions">
-                <button class="btn">打回</button><button class="btn btn-solid">通过</button>
+                <Button>打回</Button><Button variant="solid">通过</Button>
               </div>
             </div>
           </template>
 
           <template v-else>
             <div class="timeline">
-              <div
+              <MessageBubble
                 v-for="message in messages"
                 :key="message.id"
-                class="msg"
-                :class="{ boss: message.from === 'boss' }"
+                :name="message.name"
+                :role="message.from === 'boss' ? 'boss' : 'leader'"
+                :text="message.text"
+                :tone="message.from"
               >
-                <span class="msg-avatar">{{ message.name.slice(0, 1) }}</span>
-                <div>
-                  <div class="msg-meta"><span>{{ message.name }}</span><span>{{ message.from === 'boss' ? 'boss' : 'leader' }}</span></div>
-                  <div class="msg-text">{{ message.text }}</div>
-                  <MessageCard
-                    v-if="message.card"
-                    :card="message.card"
-                    :on-decide="props.onDecide"
-                  />
-                </div>
-              </div>
+                <MessageCard
+                  v-if="message.card"
+                  :card="message.card"
+                  :on-decide="props.onDecide"
+                />
+              </MessageBubble>
             </div>
           </template>
         </div>
 
-        <div v-if="!isConfig && room === 'direct'" class="composer">
-          <input v-model="draft" placeholder="说点什么…" @keydown.enter="send" />
-          <button class="btn btn-solid" @click="send">发送</button>
-        </div>
+        <Composer
+          v-if="!isConfig && room === 'direct'"
+          :model-value="draft"
+          :on-update="updateDraft"
+          :on-send="send"
+        />
       </section>
-    </div>
+    </SplitLayout>
   </section>
 </template>
