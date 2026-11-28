@@ -13,7 +13,8 @@ import AccessGate from './components/AccessGate.vue'
 import Onboarding from './components/Onboarding.vue'
 
 const params = new URLSearchParams(location.search)
-const token = params.get('token') || sessionStorage.getItem('ag_token') || ''
+// Base entry always shows the gate. Deep links for review/diff can pass ?token=demo-token.
+const token = params.get('token') || ''
 const entered = ref(Boolean(token))
 const onboarded = ref(localStorage.getItem('ag_onboarded') === 'done')
 const dark = ref(localStorage.getItem('ag_theme') === 'dark')

@@ -14,6 +14,10 @@ npm run dev
 ```
 
 首次进入：token gate（`demo-token`）→ 5 步引导 → 主应用。
+
+- 裸访问 `/` 始终显示 token gate；
+- 直接深链验收可用 `?token=demo-token#/...` 跳过 gate；
+- 视觉回归脚本用带 token 的深链，不受此影响。
 引导完成状态存 localStorage；可在设置 → 关于重新查看。
 
 ## 2. 路由与页面

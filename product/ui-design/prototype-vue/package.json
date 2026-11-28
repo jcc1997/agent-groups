@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1",
+    "dev": "vite --host 0.0.0.0",
     "build": "vue-tsc --noEmit && vite build",
-    "preview": "vite preview --host 127.0.0.1",
+    "preview": "vite preview --host 0.0.0.0",
     "visual-diff": "node scripts/visual-diff.mjs",
     "check": "npm run audit:spacing && npm run build && npm run visual-diff",
     "audit:spacing": "node scripts/audit-spacing.mjs"
