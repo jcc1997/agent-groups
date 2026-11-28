@@ -72,7 +72,7 @@ Button、IconButton、Avatar、Tag、StatusDot、Field、Composer、PageHeader�
 
 - SettingsPage / ProjectPage / LeaderConfig 尚未全部换成 UI kit 组合；
 - BoardBlock 仍内联；
-- 创建 leader / 创建项目 / 设置页按钮部分还是原型占位；
+- 创建 leader / 创建项目 / 搜索部分仍是原型占位；Leader 配置入口已补；
 - 搜索、语言切换、PWA 仍是原型示意；
 - 逐屏像素级对照未全部完成。
 

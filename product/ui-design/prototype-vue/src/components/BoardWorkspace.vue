@@ -4,7 +4,9 @@ import Tabs from './ui/Tabs.vue'
 import Composer from './ui/Composer.vue'
 import MessageBubble from './ui/MessageBubble.vue'
 import PageHeader from './ui/PageHeader.vue'
+import BoardBlock from './domain/BoardBlock.vue'
 import { boardPages, meetingMessages } from '../data'
+import '../styles/board.css'
 
 const pageId = ref('p1')
 const mobileTab = ref<'board' | 'chat'>('board')
@@ -17,15 +19,9 @@ const mobileTabs = [
   { id: 'board', label: '白板' },
   { id: 'chat', label: '讨论' },
 ]
-
-function tableRows(text: string): string[][] {
-  return text
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .map((l) => l.replace(/^\||\|$/g, '').split('|').map((c) => c.trim()))
-    .filter((cells, i) => i === 0 || !cells.every((c) => /^-{2,}$/.test(c)))
-}
+const participants = computed(() => {
+  return new Set([...messages.value.map((message) => message.name), '你']).size
+})
 
 function updateDraft(value: string) {
   draft.value = value
@@ -47,6 +43,7 @@ function send() {
       variant="segmented"
       :on-select="(id) => mobileTab = id as 'board' | 'chat'"
     />
+
     <div class="board-layout">
       <div class="board-board-area">
         <PageHeader variant="board" kicker="需求决议白板" title="支付对账" sub="所有会议共用 · 当前最新结论" />
@@ -58,42 +55,16 @@ function send() {
           :on-select="(id) => pageId = id"
         />
 
-        <div class="board-main">
-          <div class="board-blocks">
-            <template v-for="block in page.blocks" :key="block.id">
-              <div class="board-block">
-                <h2 v-if="block.type === 'heading'" class="board-h2">{{ block.text }}</h2>
-                <p v-else-if="block.type === 'paragraph'" class="board-p">{{ block.text }}</p>
-                <ul v-else-if="block.type === 'list'" class="board-ul">
-                  <li v-for="line in block.text.split('\n')" :key="line" class="board-li">{{ line.replace(/^\s*[-*]\s*/, '') }}</li>
-                </ul>
-                <table v-else-if="block.type === 'table'" class="board-table">
-                  <thead>
-                    <tr><th v-for="cell in tableRows(block.text)[0]" :key="cell">{{ cell }}</th></tr>
-                  </thead>
-                  <tbody>
-                    <tr v-for="(row, i) in tableRows(block.text).slice(1)" :key="i">
-                      <td v-for="(cell, j) in row" :key="j">{{ cell }}</td>
-                    </tr>
-                  </tbody>
-                </table>
-                <div v-else-if="block.type === 'diagram'" class="board-diagram">
-                  <template v-for="(node, i) in block.text.split('→')" :key="i">
-                    <span v-if="i" class="board-arrow">→</span>
-                    <span class="board-node">{{ node.trim() }}</span>
-                  </template>
-                </div>
-              </div>
-            </template>
-          </div>
+        <div class="board-blocks" role="document" aria-label="白板正文">
+          <BoardBlock v-for="block in page.blocks" :key="block.id" :block="block" />
         </div>
       </div>
 
-      <aside class="discussion desktop-discussion">
+      <aside class="discussion desktop-discussion" aria-label="讨论">
         <div class="discussion-head">
-          <b>讨论</b><span class="small muted">3 人</span>
+          <b>讨论</b><span class="small muted">{{ participants }} 人</span>
         </div>
-        <div class="discussion-body">
+        <div class="discussion-body" role="log" aria-live="polite">
           <MessageBubble
             v-for="m in messages"
             :key="m.id"
@@ -104,6 +75,7 @@ function send() {
         </div>
         <Composer
           compact
+          placeholder="说点什么…"
           :model-value="draft"
           :on-update="updateDraft"
           :on-send="send"

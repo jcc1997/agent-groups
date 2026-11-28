@@ -96,6 +96,9 @@ function navigateRoom(value: RoomKind) {
   if (!leader.value) return
   props.onNavigate(`#/leaders/${leader.value.id}/${value}`)
 }
+function openConfig() {
+  if (leader.value) props.onNavigate(`#/leaders/${leader.value.id}/config`)
+}
 function backToDirect() {
   if (leader.value) props.onNavigate(`#/leaders/${leader.value.id}/direct`)
   else props.onNavigate('#/leaders')
@@ -159,6 +162,14 @@ function backToDirect() {
             :model-value="room"
             :on-select="(id) => navigateRoom(id as RoomKind)"
           />
+          <IconButton
+            v-if="!isConfig"
+            class="room-config-entry"
+            label="Leader 配置"
+            :on-click="openConfig"
+          >
+            <Icon name="settings" :size="15" />
+          </IconButton>
         </header>
 
         <div class="room-body">

@@ -1,0 +1,213 @@
+/* ==========================================================================
+   Board / discussion — meeting room content.
+
+   BoardWorkspace lays the whiteboard and its discussion sidebar out; the
+   block typography lives here so BoardBlock is the only block renderer.
+   The 760px measure, 320px desktop discussion rail and the block rhythm are
+   kept from the original whiteboard (app.css), then repaired for the newer
+   room shell: the discussion rail follows the board height instead of a
+   fixed short card, and the mobile chat state fills the remaining viewport
+   with its composer in reach.
+   ========================================================================== */
+
+.board-workspace {
+  --board-measure: 760px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 460px;
+}
+
+.board-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 24px;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.board-board-area {
+  min-width: 0;
+}
+
+/* The measure is the block column itself; the 34px gutter keeps the board's
+   old hang width while the prose/table stays on the 760px grid. */
+.board-blocks {
+  width: 100%;
+  max-width: var(--board-measure);
+  padding-left: 34px;
+}
+
+.board-block {
+  padding: 7px 0 9px;
+}
+
+.board-h2 {
+  font-family: var(--serif);
+  font-size: 26px;
+  font-weight: 500;
+  line-height: 1.25;
+  margin: 2px 0 8px;
+}
+
+.board-p,
+.board-li {
+  font-size: 13px;
+  line-height: 1.75;
+}
+
+.board-p {
+  margin: 0;
+}
+
+.board-ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.board-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.board-table {
+  width: 100%;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.board-table th,
+.board-table td {
+  border-bottom: 1px solid var(--hair);
+  padding: 7px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.board-table th {
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.board-diagram {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  border: 1px solid var(--hair);
+  padding: 12px;
+  border-radius: 6px;
+}
+
+.board-node {
+  border: 1px solid var(--hair-strong);
+  padding: 6px 10px;
+  background: var(--paper);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.board-arrow {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+/* Board header belongs to the page, not the block grid: keep the compact
+   header tight and let the tabs sit directly under it. */
+.board-board-area .ui-page-head--board {
+  margin-bottom: 12px;
+}
+
+.board-board-area .ui-page-head--board .ui-page-head__copy {
+  min-width: 0;
+}
+
+.board-board-area .ui-page-head--board .ui-page-head__title {
+  line-height: 1.2;
+}
+
+.board-board-area .ui-page-head--board .ui-page-head__sub {
+  margin-top: 4px;
+}
+
+/* --- Discussion rail ------------------------------------------------------ */
+.discussion {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 300px;
+  max-height: min(520px, calc(100dvh - 160px));
+  border: 1px solid var(--hair-strong);
+  border-radius: 10px;
+  background: var(--sheet-2);
+  overflow: hidden;
+  position: sticky;
+  top: 0;
+}
+
+.discussion-head {
+  flex: 0 0 auto;
+}
+
+/* Messages sit at the top of the rail. The rail itself may be taller than
+   its content; the body scrolls while the composer stays pinned below. */
+.discussion-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-content: flex-start;
+  justify-content: flex-start;
+  gap: 14px;
+  padding: 10px 12px;
+}
+
+.discussion-body > * {
+  flex: 0 0 auto;
+}
+
+.discussion-msg {
+  margin: 0;
+}
+
+.discussion .ui-message__text {
+  overflow-wrap: anywhere;
+}
+
+.discussion-composer {
+  flex: 0 0 auto;
+}
+
+/* --- Mobile: board / chat is a local switch, never a second tab bar ------- */
+@media (max-width: 720px) {
+  .board-workspace {
+    min-height: 0;
+  }
+
+  .board-layout {
+    display: block;
+  }
+
+  .board-blocks {
+    max-width: none;
+    padding-left: 20px;
+  }
+
+  .board-workspace.mobile-chat .board-board-area {
+    display: none;
+  }
+
+  .board-workspace.mobile-chat .desktop-discussion {
+    display: flex !important;
+    position: static;
+    height: min(720px, calc(100dvh - 280px - env(safe-area-inset-bottom, 0px)));
+    min-height: 320px;
+    max-height: none;
+    margin-top: 0;
+  }
+}

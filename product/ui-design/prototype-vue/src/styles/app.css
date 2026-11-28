@@ -409,3 +409,10 @@ html[data-theme="dark"] {
   --green: #7fbda0; --amber: #d6ae6f; --red: #e28c82; --red-soft: #3a2220;
 }
 html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
+
+/* Leader settings entry: replaces chat content in the right workspace */
+.room-head { position: relative; }
+.room-config-entry { position: absolute; right: 22px; top: 15px; }
+@media (max-width: 720px) {
+  .room-config-entry { right: 14px; top: 12px; }
+}
