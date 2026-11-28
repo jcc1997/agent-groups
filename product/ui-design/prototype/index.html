@@ -4288,11 +4288,10 @@ button.evidence-row:hover .e-title { color: var(--copper); }
       `</div></section>` +
 
       `<section class="set-section" id="set-data">` +
-      sectionHead('06', '数据', '固定目录，备份 = 复制整个目录。') +
+      sectionHead('06', '数据', '固定目录；版本管理由你用自己的 git / 文件快照。') +
       `<div class="set-body">` +
       `<div class="def-row"><div><div class="def-k">数据目录</div><div class="def-d">只读展示。</div></div><div class="def-v"><span class="mono" style="font-size:11px;color:var(--muted)">~/.agent-groups</span></div></div>` +
-      `<div class="def-row"><div><div class="def-k">备份 / 导出</div><div class="def-d">备份包含数据库、知识库、工作区与配置。</div></div><div class="def-v"><button class="btn btn-sm" data-action="backup-data">备份</button><button class="btn btn-sm" data-action="export-data">导出</button></div></div>` +
-      `<div class="def-row"><div><div class="def-k">恢复</div><div class="def-d">从备份目录恢复；会覆盖当前数据。</div></div><div class="def-v"><button class="btn btn-danger btn-sm" data-action="restore-data">恢复</button></div></div>` +
+      `<div class="def-row"><div><div class="def-k">版本管理</div><div class="def-d">用 git / 文件快照管理数据目录；平台不内置备份。</div></div><div class="def-v"><span class="mono" style="font-size:9.5px;color:var(--muted)">git</span></div></div>` +
       `<div class="def-row"><div><div class="def-k">演示数据</div><div class="def-d">重置原型待办 / 会议 / 验收状态。</div></div><div class="def-v"><button class="btn btn-sm" data-action="reset-demo">重置</button></div></div>` +
       `</div></section>` +
 
