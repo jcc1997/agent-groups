@@ -1,0 +1,158 @@
+/*
+ * Page-level adoptions of the shared UI kit.
+ *
+ * Only the structural glue the kit cannot know about lives here. Base tokens,
+ * page shells and leaf primitives stay in app.css / ui-kit.css, and the
+ * restored settings layer stays in settings.css. No new visual language.
+ */
+
+/* --- Settings: restored 176 / 720 / 48 directory rail -------------------- */
+.settings-page .ui-split {
+  grid-template-columns: 176px minmax(0, 720px);
+  gap: 48px;
+  align-items: start;
+}
+.settings-page .ui-split__index {
+  border-right: 0;
+  padding-right: 0;
+}
+.settings-page .ui-section-head {
+  padding-bottom: 4px;
+}
+.settings-page .ui-section-head > .set-desc {
+  margin-top: 12px;
+  margin-left: 46px;
+}
+
+@media (max-width: 1180px) {
+  .settings-page .ui-split {
+    grid-template-columns: 160px minmax(0, 1fr);
+    gap: 36px;
+  }
+}
+@media (max-width: 980px) {
+  .settings-page .ui-split {
+    display: block;
+  }
+  .settings-page .ui-split__index {
+    display: none;
+  }
+}
+
+/* SectionHeader puts the description outside .set-head; the proto section
+   still needs the ONLY badge on the title line. */
+.settings-page .proto-section .ui-section-head {
+  display: grid;
+  grid-template-columns: 34px auto minmax(0, 1fr);
+  column-gap: 12px;
+  row-gap: 12px;
+  align-items: baseline;
+  padding: 20px 0 4px;
+}
+.settings-page .proto-section .ui-section-head .set-head {
+  display: contents;
+}
+.settings-page .proto-section .set-num {
+  grid-column: 1;
+  grid-row: 1;
+}
+.settings-page .proto-section .set-title {
+  grid-column: 2;
+  grid-row: 1;
+}
+.settings-page .proto-section .proto-kicker {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: start;
+  align-self: center;
+  margin-left: 8px;
+}
+.settings-page .proto-section .ui-section-head > .set-desc {
+  grid-column: 2 / 4;
+  grid-row: 2;
+  margin-top: 4px;
+  margin-left: 0;
+}
+
+@media (max-width: 720px) {
+  .settings-page .ui-section-head > .set-desc {
+    margin-top: 8px;
+    margin-left: 36px;
+  }
+  .settings-page .proto-section .ui-section-head {
+    grid-template-columns: 28px auto minmax(0, 1fr);
+    column-gap: 8px;
+    row-gap: 8px;
+    padding: 16px 0 4px;
+  }
+  .settings-page .proto-section .ui-section-head > .set-desc {
+    margin-top: 4px;
+  }
+}
+
+/* ListRow always renders a leading slot; in the setting shape it must not
+   occupy a grid column when the page does not pass one. */
+.settings-page .ui-row--setting > .ui-row__leading:empty,
+.project-page .ui-row--setting > .ui-row__leading:empty,
+.leader-config .ui-row--setting > .ui-row__leading:empty {
+  display: none;
+}
+
+/* --- Projects: keep the 220px index rail and the read-only task rows ----- */
+.project-page.ui-split {
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 36px;
+}
+.project-page .ui-split__index {
+  display: flex;
+  flex-direction: column;
+  padding-right: 0;
+  border-right: 0;
+}
+.project-page .project-list {
+  flex: 1;
+}
+.project-page .task-list .ui-row--setting {
+  padding: 9px 0;
+  gap: 12px;
+}
+.project-page .task-list .ui-row__main {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-page .task-list .ui-row__trailing {
+  display: grid;
+  grid-template-columns: 80px auto 60px;
+  gap: 12px;
+  align-items: center;
+  margin-left: 0;
+}
+
+@media (max-width: 720px) {
+  .project-page .ui-split__index {
+    display: block;
+    padding: 0;
+    border: 0;
+    overflow: visible;
+  }
+  .project-page .task-list .ui-row__trailing {
+    grid-template-columns: auto;
+  }
+}
+
+/* --- Leader config: switch rows reuse ListRow's setting shape ------------ */
+.leader-config .switch-copy b {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.leader-config .switch-copy span {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
+.leader-config .config-field {
+  margin-top: 14px;
+}

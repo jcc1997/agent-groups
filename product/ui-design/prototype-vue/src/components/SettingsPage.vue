@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { Leader, Route } from '../types'
+import Avatar from './ui/Avatar.vue'
+import Button from './ui/Button.vue'
+import ListRow from './ui/ListRow.vue'
+import PageHeader from './ui/PageHeader.vue'
+import SectionHeader from './ui/SectionHeader.vue'
+import SplitLayout from './ui/SplitLayout.vue'
+import Tag from './ui/Tag.vue'
 import '../styles/settings.css'
 
 const props = defineProps<{
@@ -166,57 +173,55 @@ onUnmounted(() => {
 
 <template>
   <section class="settings-page">
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">设置</h1>
-        <p class="page-sub">只放必要配置，不做复杂后台。</p>
-      </div>
-    </div>
+    <PageHeader title="设置" sub="只放必要配置，不做复杂后台。" />
 
-    <div class="settings-wrap">
-      <aside class="settings-index" aria-label="设置分区">
-        <div class="nav-label">设置</div>
-        <button
-          v-for="section in sections"
-          :key="section.id"
-          type="button"
-          class="settings-link"
-          :class="{ active: activeId === section.id }"
-          @click="selectSection(section.id)"
-        >
-          <span class="n">{{ section.num }}</span><span>{{ section.label }}</span>
-        </button>
-      </aside>
+    <SplitLayout variant="directory">
+      <template #index>
+        <div class="settings-index" role="navigation" aria-label="设置分区">
+          <div class="nav-label">设置</div>
+          <button
+            v-for="section in sections"
+            :key="section.id"
+            type="button"
+            class="settings-link"
+            :class="{ active: activeId === section.id }"
+            :aria-current="activeId === section.id ? 'true' : undefined"
+            @click="selectSection(section.id)"
+          >
+            <span class="n">{{ section.num }}</span><span>{{ section.label }}</span>
+          </button>
+        </div>
+      </template>
 
       <div class="settings-content">
         <section id="set-access" class="set-section">
-          <div class="set-head">
-            <span class="set-num">01</span>
-            <h2 class="set-title">访问</h2>
-            <p class="set-desc">刷新后旧链接立即失效；其他设备需要新链接。</p>
-          </div>
+          <SectionHeader
+            num="01"
+            title="访问"
+            description="刷新后旧链接立即失效；其他设备需要新链接。"
+          />
           <div class="set-body">
             <div class="def-k set-token-label">访问链接</div>
             <div class="token-box"><span class="token-value">demo-token</span></div>
             <div class="token-actions">
-              <button class="btn btn-sm" type="button">
+              <Button size="sm">
                 <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
                   <rect x="8.5" y="8.5" width="11" height="11" rx="2" />
                   <path d="M15.5 8.5v-3a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3" />
                 </svg>
                 复制链接
-              </button>
-              <button class="btn btn-danger btn-sm" type="button">刷新 token</button>
+              </Button>
+              <Button variant="quiet" size="sm" class="btn-danger">刷新 token</Button>
             </div>
           </div>
         </section>
 
         <section id="set-runtime" class="set-section">
-          <div class="set-head">
-            <span class="set-num">02</span>
-            <h2 class="set-title">Agent 运行时</h2>
-            <p class="set-desc">平台只检测安装与版本；登录与环境由你自行准备。</p>
-          </div>
+          <SectionHeader
+            num="02"
+            title="Agent 运行时"
+            description="平台只检测安装与版本；登录与环境由你自行准备。"
+          />
           <div class="set-body">
             <div class="runtime-table">
               <div v-for="runtime in runtimes" :key="runtime.name" class="rt-row">
@@ -227,213 +232,217 @@ onUnmounted(() => {
                 <span class="rt-status" :class="runtime.ready ? 'ready' : 'warn'">
                   <span class="dot"></span>{{ runtime.label }}
                 </span>
-                <button class="btn btn-quiet btn-sm rt-action" type="button" :aria-label="'重新检测 ' + runtime.name">
-                  重新检测
-                </button>
+                <span class="rt-action">
+                  <Button variant="quiet" size="sm" :title="'重新检测 ' + runtime.name">
+                    重新检测
+                  </Button>
+                </span>
               </div>
             </div>
           </div>
         </section>
 
         <section id="set-agents" class="set-section">
-          <div class="set-head">
-            <span class="set-num">03</span>
-            <h2 class="set-title">Agents</h2>
-            <p class="set-desc">所有 leader 与 niuma 的当前状态、runtime 和数据目录。</p>
-          </div>
+          <SectionHeader
+            num="03"
+            title="Agents"
+            description="所有 leader 与 niuma 的当前状态、runtime 和数据目录。"
+          />
           <div class="set-body">
-            <div v-for="leader in props.leaders" :key="leader.id" class="def-row agent-row">
+            <ListRow v-for="leader in props.leaders" :key="leader.id" variant="setting">
               <div class="agent-main">
-                <span class="avatar">{{ leader.name.slice(0, 1) }}</span>
+                <Avatar :name="leader.name" />
                 <div>
-                  <div class="def-k">{{ leader.name }}<span class="tag set-tag">leader</span></div>
-                  <div class="def-d">{{ leader.runtime }} · <span class="mono">~/.agent-groups/agents/{{ leader.id }}</span></div>
+                  <div class="def-k">
+                    {{ leader.name }}<Tag class="set-tag">leader</Tag>
+                  </div>
+                  <div class="def-d">
+                    {{ leader.runtime }} · <span class="mono">~/.agent-groups/agents/{{ leader.id }}</span>
+                  </div>
                 </div>
               </div>
-              <div class="def-v">
-                <span :class="statusClass(leader.status)">{{ statusText(leader.status) }}</span>
-              </div>
-            </div>
-            <div v-for="member in niuma" :key="member.name" class="def-row agent-row">
+              <template #trailing>
+                <div class="def-v">
+                  <span :class="statusClass(leader.status)">{{ statusText(leader.status) }}</span>
+                </div>
+              </template>
+            </ListRow>
+            <ListRow v-for="member in niuma" :key="member.name" variant="setting">
               <div class="agent-main">
-                <span class="avatar">{{ member.name.slice(0, 1) }}</span>
+                <Avatar :name="member.name" />
                 <div>
-                  <div class="def-k">{{ member.name }}<span class="tag set-tag">niuma · {{ member.role }}</span></div>
-                  <div class="def-d">{{ member.runtime }} · <span class="mono">{{ member.path }}</span></div>
+                  <div class="def-k">
+                    {{ member.name }}<Tag class="set-tag">niuma · {{ member.role }}</Tag>
+                  </div>
+                  <div class="def-d">
+                    {{ member.runtime }} · <span class="mono">{{ member.path }}</span>
+                  </div>
                 </div>
               </div>
-              <div class="def-v">
-                <span :class="statusClass(member.status)">{{ statusText(member.status) }}</span>
-              </div>
-            </div>
+              <template #trailing>
+                <div class="def-v">
+                  <span :class="statusClass(member.status)">{{ statusText(member.status) }}</span>
+                </div>
+              </template>
+            </ListRow>
           </div>
         </section>
 
         <section id="set-appearance" class="set-section">
-          <div class="set-head">
-            <span class="set-num">04</span>
-            <h2 class="set-title">外观 / 语言</h2>
-            <p class="set-desc">只改展示，不改结构。</p>
-          </div>
+          <SectionHeader num="04" title="外观 / 语言" description="只改展示，不改结构。" />
           <div class="set-body">
-            <div class="def-row">
-              <div>
-                <div class="def-k">暗色模式</div>
-                <div class="def-d">跟随此方向切换纸面与墨色。</div>
-              </div>
-              <div class="def-v">
-                <button
-                  class="switch"
-                  type="button"
-                  role="switch"
-                  :aria-checked="dark ? 'true' : 'false'"
-                  aria-label="暗色模式"
-                  @click="toggleDark"
-                ></button>
-              </div>
-            </div>
-            <div class="def-row">
-              <div>
-                <div class="def-k">语言</div>
-                <div class="def-d">中文 / English。原型仅切换提示。</div>
-              </div>
-              <div class="def-v">
-                <select class="select set-select" aria-label="语言">
-                  <option value="zh">中文</option>
-                  <option value="en">English</option>
-                </select>
-              </div>
-            </div>
-            <div class="def-row">
-              <div>
-                <div class="def-k">PWA</div>
-                <div class="def-d">可安装到主屏；原型不实际注册。</div>
-              </div>
-              <div class="def-v">
-                <span class="style-value">支持</span>
-                <button class="btn btn-sm" type="button">
-                  <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M12 4v10M8 10l4 4 4-4M5 18.5h14" />
-                  </svg>
-                  安装
-                </button>
-              </div>
-            </div>
+            <ListRow variant="setting">
+              <div class="def-k">暗色模式</div>
+              <div class="def-d">跟随此方向切换纸面与墨色。</div>
+              <template #trailing>
+                <div class="def-v">
+                  <button
+                    class="switch"
+                    type="button"
+                    role="switch"
+                    :aria-checked="dark ? 'true' : 'false'"
+                    aria-label="暗色模式"
+                    @click="toggleDark"
+                  ></button>
+                </div>
+              </template>
+            </ListRow>
+            <ListRow variant="setting">
+              <div class="def-k">语言</div>
+              <div class="def-d">中文 / English。原型仅切换提示。</div>
+              <template #trailing>
+                <div class="def-v">
+                  <select class="select set-select" aria-label="语言">
+                    <option value="zh">中文</option>
+                    <option value="en">English</option>
+                  </select>
+                </div>
+              </template>
+            </ListRow>
+            <ListRow variant="setting">
+              <div class="def-k">PWA</div>
+              <div class="def-d">可安装到主屏；原型不实际注册。</div>
+              <template #trailing>
+                <div class="def-v">
+                  <span class="style-value">支持</span>
+                  <Button size="sm">
+                    <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M12 4v10M8 10l4 4 4-4M5 18.5h14" />
+                    </svg>
+                    安装
+                  </Button>
+                </div>
+              </template>
+            </ListRow>
           </div>
         </section>
 
         <section id="set-proto" class="set-section proto-section">
-          <div class="set-head">
-            <span class="set-num">05</span>
-            <h2 class="set-title">原型演示<span class="proto-kicker">ONLY</span></h2>
-            <p class="set-desc">用于 review 空 / 载入 / 错误状态。</p>
-          </div>
+          <SectionHeader num="05" title="原型演示" description="用于 review 空 / 载入 / 错误状态。">
+            <span class="proto-kicker">ONLY</span>
+          </SectionHeader>
           <div class="set-body">
-            <div class="def-row">
-              <div>
-                <div class="def-k">页面状态</div>
-                <div class="def-d">只作用于 Leader 页。</div>
-              </div>
-              <div class="def-v">
-                <select class="select set-select set-select-wide" aria-label="页面状态">
-                  <option value="normal">正常</option>
-                  <option value="loading">载入中</option>
-                  <option value="error">加载失败</option>
-                  <option value="empty">空状态</option>
-                </select>
-              </div>
-            </div>
-            <div class="def-row">
-              <div>
-                <div class="def-k">连接状态</div>
-                <div class="def-d">模拟离线顶部条。</div>
-              </div>
-              <div class="def-v">
-                <button
-                  class="switch"
-                  type="button"
-                  role="switch"
-                  :aria-checked="offline ? 'true' : 'false'"
-                  aria-label="模拟离线"
-                  @click="toggleOffline"
-                ></button>
-              </div>
-            </div>
+            <ListRow variant="setting">
+              <div class="def-k">页面状态</div>
+              <div class="def-d">只作用于 Leader 页。</div>
+              <template #trailing>
+                <div class="def-v">
+                  <select class="select set-select set-select-wide" aria-label="页面状态">
+                    <option value="normal">正常</option>
+                    <option value="loading">载入中</option>
+                    <option value="error">加载失败</option>
+                    <option value="empty">空状态</option>
+                  </select>
+                </div>
+              </template>
+            </ListRow>
+            <ListRow variant="setting">
+              <div class="def-k">连接状态</div>
+              <div class="def-d">模拟离线顶部条。</div>
+              <template #trailing>
+                <div class="def-v">
+                  <button
+                    class="switch"
+                    type="button"
+                    role="switch"
+                    :aria-checked="offline ? 'true' : 'false'"
+                    aria-label="模拟离线"
+                    @click="toggleOffline"
+                  ></button>
+                </div>
+              </template>
+            </ListRow>
           </div>
         </section>
 
         <section id="set-data" class="set-section">
-          <div class="set-head">
-            <span class="set-num">06</span>
-            <h2 class="set-title">数据</h2>
-            <p class="set-desc">固定目录；可选开启平台托管的 git 版本管理，不上传云端。</p>
-          </div>
+          <SectionHeader
+            num="06"
+            title="数据"
+            description="固定目录；可选开启平台托管的 git 版本管理，不上传云端。"
+          />
           <div class="set-body">
-            <div class="def-row">
-              <div>
-                <div class="def-k">数据目录</div>
-                <div class="def-d">只读展示。</div>
-              </div>
-              <div class="def-v"><span class="set-mono">~/.agent-groups</span></div>
-            </div>
-            <div class="def-row">
-              <div>
-                <div class="def-k">数据版本管理</div>
-                <div class="def-d">平台可代你用 git 记录数据目录；关闭也能正常使用。</div>
-              </div>
-              <div class="def-v">
-                <span class="set-mono-sm">{{ managed ? '已启用' : '未启用' }}</span>
-                <button class="btn btn-sm" type="button" @click="toggleManaged">{{ managed ? '关闭' : '启用' }}</button>
-              </div>
-            </div>
-            <div class="def-row">
-              <div>
-                <div class="def-k">演示数据</div>
-                <div class="def-d">重置原型待办 / 会议 / 验收状态。</div>
-              </div>
-              <div class="def-v"><button class="btn btn-sm" type="button">重置</button></div>
-            </div>
+            <ListRow variant="setting">
+              <div class="def-k">数据目录</div>
+              <div class="def-d">只读展示。</div>
+              <template #trailing>
+                <div class="def-v"><span class="set-mono">~/.agent-groups</span></div>
+              </template>
+            </ListRow>
+            <ListRow variant="setting">
+              <div class="def-k">数据版本管理</div>
+              <div class="def-d">平台可代你用 git 记录数据目录；关闭也能正常使用。</div>
+              <template #trailing>
+                <div class="def-v">
+                  <span class="set-mono-sm">{{ managed ? '已启用' : '未启用' }}</span>
+                  <Button size="sm" :on-click="toggleManaged">{{ managed ? '关闭' : '启用' }}</Button>
+                </div>
+              </template>
+            </ListRow>
+            <ListRow variant="setting">
+              <div class="def-k">演示数据</div>
+              <div class="def-d">重置原型待办 / 会议 / 验收状态。</div>
+              <template #trailing>
+                <div class="def-v"><Button size="sm">重置</Button></div>
+              </template>
+            </ListRow>
           </div>
         </section>
 
         <section id="set-about" class="set-section">
-          <div class="set-head">
-            <span class="set-num">07</span>
-            <h2 class="set-title">关于</h2>
-            <p class="set-desc">MIT · 开源自托管 · 单二进制</p>
-          </div>
+          <SectionHeader num="07" title="关于" description="MIT · 开源自托管 · 单二进制" />
           <div class="set-body">
-            <div class="def-row">
-              <div>
-                <div class="def-k">Agent Groups</div>
-                <div class="def-d">产品原型 · 纯前端 mock。</div>
-              </div>
-              <div class="def-v"><span class="set-mono-sm">v3.0 原型</span></div>
-            </div>
-            <div class="def-row">
-              <div>
-                <div class="def-k">版本</div>
-                <div class="def-d">当前 v1.5 · 1.0 前不承诺升级。</div>
-              </div>
-              <div class="def-v"><button class="btn btn-sm" type="button">检查更新</button></div>
-            </div>
-            <div class="def-row">
-              <div>
-                <div class="def-k">开源</div>
-                <div class="def-d">MIT · 仓库与 issue 链接。</div>
-              </div>
-              <div class="def-v"><button class="btn btn-sm" type="button">查看仓库</button></div>
-            </div>
-            <div class="def-row">
-              <div>
-                <div class="def-k">首次引导</div>
-                <div class="def-d">重新走一遍品牌 + 教育 + 初始化。</div>
-              </div>
-              <div class="def-v"><button class="btn btn-sm" type="button">重新查看引导</button></div>
-            </div>
+            <ListRow variant="setting">
+              <div class="def-k">Agent Groups</div>
+              <div class="def-d">产品原型 · 纯前端 mock。</div>
+              <template #trailing>
+                <div class="def-v"><span class="set-mono-sm">v3.0 原型</span></div>
+              </template>
+            </ListRow>
+            <ListRow variant="setting">
+              <div class="def-k">版本</div>
+              <div class="def-d">当前 v1.5 · 1.0 前不承诺升级。</div>
+              <template #trailing>
+                <div class="def-v"><Button size="sm">检查更新</Button></div>
+              </template>
+            </ListRow>
+            <ListRow variant="setting">
+              <div class="def-k">开源</div>
+              <div class="def-d">MIT · 仓库与 issue 链接。</div>
+              <template #trailing>
+                <div class="def-v"><Button size="sm">查看仓库</Button></div>
+              </template>
+            </ListRow>
+            <ListRow variant="setting">
+              <div class="def-k">首次引导</div>
+              <div class="def-d">重新走一遍品牌 + 教育 + 初始化。</div>
+              <template #trailing>
+                <div class="def-v"><Button size="sm">重新查看引导</Button></div>
+              </template>
+            </ListRow>
           </div>
         </section>
       </div>
-    </div>
+    </SplitLayout>
   </section>
 </template>

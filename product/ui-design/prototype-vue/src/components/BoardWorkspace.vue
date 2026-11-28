@@ -6,7 +6,6 @@ import MessageBubble from './ui/MessageBubble.vue'
 import PageHeader from './ui/PageHeader.vue'
 import BoardBlock from './domain/BoardBlock.vue'
 import { boardPages, meetingMessages } from '../data'
-import '../styles/board.css'
 
 const pageId = ref('p1')
 const mobileTab = ref<'board' | 'chat'>('board')

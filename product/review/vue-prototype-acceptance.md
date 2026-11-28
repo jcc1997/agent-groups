@@ -66,7 +66,9 @@ Button、IconButton、Avatar、Tag、StatusDot、Field、Composer、PageHeader�
 - console/page error 0；
 - PC/mobile 导航规则；
 - 设置页 7 section / scroll spy / active 状态；
-- UI kit 已接入 LeaderPage / BoardWorkspace / MessageCard。
+- UI kit 已接入 LeaderPage / BoardWorkspace / MessageCard / SettingsPage / ProjectPage / LeaderConfig；
+- BoardBlock 已抽成独立组件；
+- 1440 白板正文实测 760px；桌面讨论改为底部悬浮，不再挤压白板。
 
 待收口：
 

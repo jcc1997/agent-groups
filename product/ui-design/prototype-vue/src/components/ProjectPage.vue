@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { Project, Route } from '../types'
+import Icon from './Icon.vue'
+import Button from './ui/Button.vue'
+import Field from './ui/Field.vue'
+import IconButton from './ui/IconButton.vue'
+import ListRow from './ui/ListRow.vue'
+import PageHeader from './ui/PageHeader.vue'
+import SplitLayout from './ui/SplitLayout.vue'
 
 const props = defineProps<{
   route: Route
@@ -24,38 +31,41 @@ function taskLabel(status: string) {
 
 <template>
   <section>
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">项目</h1>
-        <p class="page-sub">项目、需求、任务只读；白板在需求里。</p>
-      </div>
-      <div class="page-actions"><button class="btn">＋ 创建项目</button></div>
-    </div>
+    <PageHeader title="项目" sub="项目、需求、任务只读；白板在需求里。">
+      <template #actions><Button>＋ 创建项目</Button></template>
+    </PageHeader>
 
-    <div class="project-page">
-      <aside class="project-list">
-        <button
-          v-for="p in props.projects"
-          :key="p.id"
-          class="project-item"
-          :class="{ active: p.id === projectId }"
-          @click="props.onNavigate(`#/projects/${p.id}`)"
-        >{{ p.name }}</button>
-      </aside>
+    <SplitLayout variant="directory" class="project-page">
+      <template #index>
+        <div class="project-list">
+          <button
+            v-for="p in props.projects"
+            :key="p.id"
+            type="button"
+            class="project-item"
+            :class="{ active: p.id === projectId }"
+            @click="props.onNavigate(`#/projects/${p.id}`)"
+          >{{ p.name }}</button>
+        </div>
+      </template>
 
       <div v-if="project" class="project-pane">
         <template v-if="isSettings">
           <div class="detail-bar" style="margin-bottom: 16px">
-            <button class="icon-btn" title="返回项目" @click="props.onNavigate(`#/projects/${project.id}`)">←</button>
+            <IconButton label="返回项目" :on-click="() => props.onNavigate(`#/projects/${project.id}`)">
+              <Icon name="arrow-left" :size="15" />
+            </IconButton>
             <span class="kicker">项目设置</span>
           </div>
           <h2 class="project-title">{{ project.name }}</h2>
           <p class="project-sub">设置只影响这个项目；归档后从列表隐藏。</p>
           <div class="form-grid" style="margin-top:20px">
-            <label class="field"><span class="field-label">项目名</span><input class="input" :value="project.name" /></label>
-            <label class="field"><span class="field-label">描述</span><input class="input" :value="project.description || ''" /></label>
+            <Field label="项目名"><input class="input" :value="project.name" /></Field>
+            <Field label="描述"><input class="input" :value="project.description || ''" /></Field>
           </div>
-          <div class="brief-actions"><button class="btn">取消</button><button class="btn btn-solid">保存</button></div>
+          <div class="brief-actions">
+            <Button>取消</Button><Button variant="solid">保存</Button>
+          </div>
         </template>
 
         <template v-else>
@@ -64,7 +74,9 @@ function taskLabel(status: string) {
               <h2 class="project-title">{{ project.name }}</h2>
               <p class="project-sub">{{ project.description }}</p>
             </div>
-            <button class="btn btn-sm" @click="props.onNavigate(`#/projects/${project.id}/settings`)">项目设置</button>
+            <Button size="sm" :on-click="() => props.onNavigate(`#/projects/${project.id}/settings`)">
+              项目设置
+            </Button>
           </div>
 
           <template v-if="requirement">
@@ -74,17 +86,21 @@ function taskLabel(status: string) {
             <div class="doc-section"><div class="doc-label">硬约束</div><div class="doc-text">{{ requirement.constraints }}</div></div>
             <div class="doc-section">
               <div class="doc-label">任务（只读）</div>
-              <div v-for="task in requirement.tasks" :key="task.id" class="task-row">
-                <span>{{ task.title }}</span>
-                <span class="task-owner">{{ task.owner }}</span>
-                <span class="task-status" :class="task.status">{{ taskLabel(task.status) }}</span>
-                <span class="task-time">{{ task.at }}</span>
+              <div class="task-list">
+                <ListRow v-for="task in requirement.tasks" :key="task.id" variant="setting">
+                  <span class="task-title">{{ task.title }}</span>
+                  <template #trailing>
+                    <span class="task-owner">{{ task.owner }}</span>
+                    <span class="task-status" :class="task.status">{{ taskLabel(task.status) }}</span>
+                    <span class="task-time">{{ task.at }}</span>
+                  </template>
+                </ListRow>
               </div>
             </div>
           </template>
           <div v-else class="doc-section"><div class="doc-text muted">还没有需求。</div></div>
         </template>
       </div>
-    </div>
+    </SplitLayout>
   </section>
 </template>

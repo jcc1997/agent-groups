@@ -15,9 +15,8 @@ const props = defineProps<{
 const listItems = computed(() => {
   return props.block.text
     .split('\n')
-    .map((line) => line.trim())
+    .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim())
     .filter(Boolean)
-    .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, ''))
 })
 
 const tableRows = computed(() => {
@@ -58,7 +57,7 @@ const diagramNodes = computed(() => {
       <table v-if="tableRows.length" class="board-table">
         <thead>
           <tr>
-            <th v-for="(cell, i) in tableRows[0]" :key="i">{{ cell }}</th>
+            <th v-for="(cell, i) in tableRows[0]" :key="i" scope="col">{{ cell }}</th>
           </tr>
         </thead>
         <tbody>
