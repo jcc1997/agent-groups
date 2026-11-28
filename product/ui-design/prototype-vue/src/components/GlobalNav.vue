@@ -23,5 +23,12 @@ const items = [
     >
       <Icon :name="item.id" :size="16" /><span>{{ item.label }}</span>
     </button>
+
+    <footer class="side-foot">
+      <div class="foot-kicker">Runtime</div>
+      <div class="foot-row"><span>可用</span><b class="mono">2 / 4</b></div>
+      <div class="foot-row"><span>数据</span><b class="mono">~/.agent-groups</b></div>
+      <div class="foot-path">本地模式 · 127.0.0.1</div>
+    </footer>
   </aside>
 </template>
