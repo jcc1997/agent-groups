@@ -26,7 +26,6 @@ function taskLabel(status: string) {
   <section>
     <div class="page-head">
       <div>
-        <div class="kicker">工作区</div>
         <h1 class="page-title">项目</h1>
         <p class="page-sub">项目、需求、任务只读；白板在需求里。</p>
       </div>

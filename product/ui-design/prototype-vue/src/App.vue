@@ -4,10 +4,17 @@ import type { Leader, Project, Route } from './types'
 import { leaders as initialLeaders, projects as initialProjects } from './data'
 import { navigate, parseRoute } from './router'
 import GlobalNav from './components/GlobalNav.vue'
+import Icon from './components/Icon.vue'
 import LeaderPage from './components/LeaderPage.vue'
 import ProjectPage from './components/ProjectPage.vue'
 import SettingsPage from './components/SettingsPage.vue'
+import AccessGate from './components/AccessGate.vue'
+import Onboarding from './components/Onboarding.vue'
 
+const params = new URLSearchParams(location.search)
+const token = params.get('token') || sessionStorage.getItem('ag_token') || ''
+const entered = ref(Boolean(token))
+const onboarded = ref(localStorage.getItem('ag_onboarded') === 'done')
 const route = ref<Route>(parseRoute())
 const leaders = ref<Leader[]>(initialLeaders)
 const projects = ref<Project[]>(initialProjects)
@@ -34,19 +41,40 @@ function decideCard(id: string, status: 'approved' | 'rejected') {
   }
 }
 
+function onEnter(value: string) {
+  if (!value.trim()) return
+  sessionStorage.setItem('ag_token', value.trim())
+  entered.value = true
+}
+function onFinishOnboarding() {
+  localStorage.setItem('ag_onboarded', 'done')
+  onboarded.value = true
+}
+
 onMounted(() => window.addEventListener('hashchange', syncRoute))
 onUnmounted(() => window.removeEventListener('hashchange', syncRoute))
 </script>
 
 <template>
-  <div class="app">
+  <AccessGate v-if="!entered" :on-enter="onEnter" />
+  <Onboarding v-else-if="!onboarded" :on-finish="onFinishOnboarding" />
+  <div v-else class="app">
     <header class="topbar">
-      <div class="brand"><span class="brand-mark">AG</span><span>Agent Groups</span></div>
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 28 28" fill="none">
+            <path d="M7.5 5.5h-3v17h3M20.5 5.5h3v17h-3" stroke="currentColor" stroke-width="1.4" />
+            <circle cx="10.8" cy="14" r="1.25" fill="currentColor" />
+            <circle cx="14" cy="14" r="1.6" fill="currentColor" />
+            <circle cx="17.2" cy="14" r="1.25" fill="currentColor" />
+          </svg>
+        </span><span>Agent Groups</span>
+      </div>
       <span class="topbar-spacer"></span>
       <span class="conn"><span class="dot"></span>已连接</span>
-      <button class="icon-btn" title="搜索">⌕</button>
-      <button class="icon-btn" title="主题">◐</button>
-      <button class="icon-btn" title="设置" @click="go('#/settings/access')">⚙</button>
+      <button class="icon-btn" title="搜索"><Icon name="search" /></button>
+      <button class="icon-btn" title="主题"><Icon name="sun" /></button>
+      <button class="icon-btn" title="设置" @click="go('#/settings/access')"><Icon name="settings" /></button>
     </header>
 
     <div class="workspace">
@@ -74,5 +102,11 @@ onUnmounted(() => window.removeEventListener('hashchange', syncRoute))
         />
       </main>
     </div>
+
+    <nav class="mobile-tabbar">
+      <button :class="{ active: activeNav === 'leaders' }" @click="go('#/leaders')"><Icon name="leader" /><span>Leader</span></button>
+      <button :class="{ active: activeNav === 'projects' }" @click="go('#/projects')"><Icon name="projects" /><span>项目</span></button>
+      <button :class="{ active: activeNav === 'settings' }" @click="go('#/settings/access')"><Icon name="settings" /><span>设置</span></button>
+    </nav>
   </div>
 </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Icon from './Icon.vue'
 const props = defineProps<{
   active: 'leaders' | 'projects' | 'settings'
   onNavigate: (path: string) => void
@@ -20,7 +21,7 @@ const items = [
       :class="{ active: props.active === item.id }"
       @click="props.onNavigate(item.path)"
     >
-      <span>{{ item.label.slice(0, 1) }}</span><span>{{ item.label }}</span>
+      <Icon :name="item.id" :size="16" /><span>{{ item.label }}</span>
     </button>
   </aside>
 </template>

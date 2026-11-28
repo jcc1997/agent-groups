@@ -29,7 +29,6 @@ const niuma = [
   <section class="settings-page">
     <div class="page-head">
       <div>
-        <div class="kicker">App</div>
         <h1 class="page-title">设置</h1>
         <p class="page-sub">只放必要配置，不做复杂后台。</p>
       </div>

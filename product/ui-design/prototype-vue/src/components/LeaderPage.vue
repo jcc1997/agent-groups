@@ -89,7 +89,6 @@ function backToDirect() {
   <section class="leader-page">
     <div class="page-head">
       <div>
-        <div class="kicker">工作区</div>
         <h1 class="page-title">Leader</h1>
         <p class="page-sub">{{ props.leaders.length }} 个 leader；房间是交互载体。</p>
       </div>
