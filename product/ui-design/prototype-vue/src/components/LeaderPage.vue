@@ -52,6 +52,9 @@ function approvalPending(leaderItem: Leader) {
 function noticeUnread(leaderItem: Leader) {
   return leaderItem.messages.some((m) => m.card?.kind === 'notice' && m.unread)
 }
+function statusLabel(status: Leader['status']) {
+  return status === 'busy' ? '忙碌' : status === 'idle' ? '空闲' : status === 'stalled' ? '停滞' : '离线'
+}
 function tagOf(leaderItem: Leader) {
   if (leaderItem.pending) return leaderItem.pending.type === 'meeting' ? '会议' : '验收'
   if (approvalPending(leaderItem)) return '审批'
@@ -144,15 +147,17 @@ function backToDirect() {
 
       <section v-else class="room">
         <header class="room-head">
+          <div class="room-head-inner">
           <div class="room-title-row">
             <IconButton label="返回全部 leader" :on-click="() => props.onNavigate('#/leaders')">
               <Icon name="arrow-left" :size="15" />
             </IconButton>
+            <Avatar :name="leader.name" size="md" />
             <div>
               <div class="room-name">{{ leader.name }}</div>
               <div class="room-meta">
                 <span>{{ leader.runtime }}</span><span>·</span>
-                <StatusDot :status="leader.status" /><span>{{ leader.status }}</span>
+                <StatusDot :status="leader.status" /><span>{{ statusLabel(leader.status) }}</span>
               </div>
             </div>
           </div>
@@ -170,9 +175,11 @@ function backToDirect() {
           >
             <Icon name="settings" :size="15" />
           </IconButton>
+          </div>
         </header>
 
         <div class="room-body">
+          <div class="room-inner">
           <LeaderConfig
             v-if="isConfig"
             :leader-name="leader.name"
@@ -221,6 +228,7 @@ function backToDirect() {
               </MessageBubble>
             </div>
           </template>
+          </div>
         </div>
 
         <Composer

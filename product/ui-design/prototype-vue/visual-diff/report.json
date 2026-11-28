@@ -1,0 +1,360 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-11-28T16:07:57.901Z",
+  "generatedAtLocal": "2026/11/29 00:07:57",
+  "command": "node scripts/visual-diff.mjs",
+  "threshold": 0.1,
+  "settleMs": 350,
+  "stabilityCheck": true,
+  "environment": {
+    "node": "v24.21.0",
+    "platform": "darwin arm64",
+    "chromeVersion": "Chrome/158.0.8127.88",
+    "chromePath": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "originalBase": "file:///Users/jinchao.chen/Desktop/agent/agent-group/product/ui-design/prototype/index.html",
+    "vueBase": "http://127.0.0.1:5174/",
+    "devServer": {
+      "mode": "reused",
+      "port": 5174,
+      "pid": null,
+      "log": null
+    },
+    "packages": {
+      "puppeteer-core": "^25.19.0",
+      "pixelmatch": "^8.0.0",
+      "pngjs": "^7.0.0"
+    }
+  },
+  "pages": [
+    {
+      "id": "direct-l2",
+      "label": "直聊 · 周 leader（l2）",
+      "originalRoute": "#/leaders/l2/direct",
+      "vueRoute": "#/leaders/l2/direct",
+      "originalUrl": "file:///Users/jinchao.chen/Desktop/agent/agent-group/product/ui-design/prototype/index.html?token=demo-token#/leaders/l2/direct",
+      "vueUrl": "http://127.0.0.1:5174/?token=demo-token#/leaders/l2/direct",
+      "comparability": "comparable",
+      "viewportComparability": null,
+      "expectedDifferences": "同一个 leader（l2）的同一个 direct room，消息与审批卡内容一致。桌面端原 HTML 深链加载时会把 leader 列表折叠（list-collapsed），房间占满内容区（1152px）；Vue 深链仍显示 280px 的 leader 列表，房间只有 860px，这是最明显的布局差异。房间头也不同：原 HTML 带头像和中文状态 meta，Vue 无头像且直接显示 idle；Vue 缺附件按钮与 Enter/Shift 快捷键提示。移动端原 HTML 详情页仍保留底部 tabbar，Vue 详情页改为隐藏 tabbar 的页面栈。",
+      "verdict": "可比：聊天消息与审批卡内容一致，适合作为聊天页回归基线；桌面房间宽度和移动端导航的差异属于已知差异。"
+    }
+  ],
+  "viewports": [
+    {
+      "id": "1440x1000",
+      "width": 1440,
+      "height": 1000,
+      "mobile": false
+    },
+    {
+      "id": "390x844",
+      "width": 390,
+      "height": 844,
+      "mobile": true
+    }
+  ],
+  "summary": {
+    "comparisons": 2,
+    "failures": 0,
+    "comparable": 2,
+    "partial": 0,
+    "structural": 0,
+    "meanRatio": 0.04206725477984364
+  },
+  "results": [
+    {
+      "pageId": "direct-l2",
+      "pageLabel": "直聊 · 周 leader（l2）",
+      "viewport": "1440x1000",
+      "width": 1440,
+      "height": 1000,
+      "comparability": "comparable",
+      "originalFinalHash": "#/leaders/l2/direct",
+      "vueFinalHash": "#/leaders/l2/direct",
+      "files": {
+        "original": "visual-diff/1440x1000/direct-l2-original.png",
+        "vue": "visual-diff/1440x1000/direct-l2-vue.png",
+        "diff": "visual-diff/1440x1000/direct-l2-diff.png"
+      },
+      "metrics": {
+        "diffPixels": 31274,
+        "totalPixels": 1440000,
+        "ratio": 0.021718055555555556,
+        "ratioPercent": 2.1718,
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 1440,
+          "height": 1000
+        },
+        "bboxArea": 1440000,
+        "bboxDensity": 0.021718055555555556,
+        "grid": {
+          "size": 24,
+          "changedCells": 576,
+          "totalCells": 576,
+          "coverage": 1
+        }
+      },
+      "stability": {
+        "original": {
+          "enabled": true,
+          "driftPixels": 0,
+          "driftTotalPixels": null,
+          "retried": false
+        },
+        "vue": {
+          "enabled": true,
+          "driftPixels": 0,
+          "driftTotalPixels": null,
+          "retried": false
+        }
+      },
+      "layout": {
+        "original": {
+          "title": "Leader · Agent Groups",
+          "scrollHeight": 1000,
+          "mainScrollHeight": 944,
+          "viewport": [
+            1440,
+            1000
+          ],
+          "landmarks": {
+            "topbar": [
+              0,
+              0,
+              1440,
+              56
+            ],
+            "sidebar": [
+              0,
+              56,
+              208,
+              944
+            ],
+            "tabbar": null,
+            "main": [
+              208,
+              56,
+              1232,
+              944
+            ],
+            "leaderIndex": [
+              248,
+              183,
+              0,
+              789
+            ],
+            "room": [
+              248,
+              183,
+              1152,
+              789
+            ],
+            "board": null,
+            "settingsContent": null
+          }
+        },
+        "vue": {
+          "title": "Agent Groups · Vue Prototype",
+          "scrollHeight": 1000,
+          "mainScrollHeight": 1020,
+          "viewport": [
+            1440,
+            1000
+          ],
+          "landmarks": {
+            "topbar": [
+              0,
+              0,
+              1440,
+              56
+            ],
+            "sidebar": [
+              0,
+              56,
+              208,
+              944
+            ],
+            "tabbar": null,
+            "main": [
+              208,
+              56,
+              1232,
+              944
+            ],
+            "leaderIndex": [
+              248,
+              181,
+              0,
+              620
+            ],
+            "room": [
+              248,
+              181,
+              1152,
+              620
+            ],
+            "board": null,
+            "settingsContent": null
+          }
+        }
+      },
+      "diagnostics": {
+        "original": {
+          "consoleErrors": [],
+          "pageErrors": [],
+          "requestFailures": [],
+          "warnings": []
+        },
+        "vue": {
+          "consoleErrors": [],
+          "pageErrors": [],
+          "requestFailures": [],
+          "warnings": []
+        }
+      },
+      "elapsedMs": 3578
+    },
+    {
+      "pageId": "direct-l2",
+      "pageLabel": "直聊 · 周 leader（l2）",
+      "viewport": "390x844",
+      "width": 390,
+      "height": 844,
+      "comparability": "comparable",
+      "originalFinalHash": "#/leaders/l2/direct",
+      "vueFinalHash": "#/leaders/l2/direct",
+      "files": {
+        "original": "visual-diff/390x844/direct-l2-original.png",
+        "vue": "visual-diff/390x844/direct-l2-vue.png",
+        "diff": "visual-diff/390x844/direct-l2-diff.png"
+      },
+      "metrics": {
+        "diffPixels": 20545,
+        "totalPixels": 329160,
+        "ratio": 0.062416454004131726,
+        "ratioPercent": 6.2416,
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 390,
+          "height": 844
+        },
+        "bboxArea": 329160,
+        "bboxDensity": 0.062416454004131726,
+        "grid": {
+          "size": 24,
+          "changedCells": 576,
+          "totalCells": 576,
+          "coverage": 1
+        }
+      },
+      "stability": {
+        "original": {
+          "enabled": true,
+          "driftPixels": 0,
+          "driftTotalPixels": null,
+          "retried": false
+        },
+        "vue": {
+          "enabled": true,
+          "driftPixels": 0,
+          "driftTotalPixels": null,
+          "retried": false
+        }
+      },
+      "layout": {
+        "original": {
+          "title": "Leader · Agent Groups",
+          "scrollHeight": 844,
+          "mainScrollHeight": 735,
+          "viewport": [
+            390,
+            844
+          ],
+          "landmarks": {
+            "topbar": [
+              0,
+              0,
+              390,
+              54
+            ],
+            "sidebar": null,
+            "tabbar": [
+              0,
+              789,
+              390,
+              55
+            ],
+            "main": [
+              0,
+              54,
+              390,
+              735
+            ],
+            "leaderIndex": null,
+            "room": [
+              0,
+              54,
+              390,
+              735
+            ],
+            "board": null,
+            "settingsContent": null
+          }
+        },
+        "vue": {
+          "title": "Agent Groups · Vue Prototype",
+          "scrollHeight": 844,
+          "mainScrollHeight": 822,
+          "viewport": [
+            390,
+            844
+          ],
+          "landmarks": {
+            "topbar": [
+              0,
+              0,
+              390,
+              52
+            ],
+            "sidebar": null,
+            "tabbar": null,
+            "main": [
+              0,
+              52,
+              390,
+              792
+            ],
+            "leaderIndex": null,
+            "room": [
+              16,
+              66,
+              358,
+              736
+            ],
+            "board": null,
+            "settingsContent": null
+          }
+        }
+      },
+      "diagnostics": {
+        "original": {
+          "consoleErrors": [],
+          "pageErrors": [],
+          "requestFailures": [],
+          "warnings": []
+        },
+        "vue": {
+          "consoleErrors": [],
+          "pageErrors": [],
+          "requestFailures": [],
+          "warnings": []
+        }
+      },
+      "elapsedMs": 3077
+    }
+  ],
+  "failures": []
+}

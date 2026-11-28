@@ -12,27 +12,9 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-/* --- PC: keep the master list visible while the workspace changes --------- */
-@media (min-width: 721px) {
-  .leader-layout.collapsed {
-    grid-template-columns: 280px minmax(0, 1fr);
-    gap: 24px;
-  }
-  .leader-layout.collapsed .leader-index {
-    opacity: 1;
-    pointer-events: auto;
-  }
-  /* The list is already on screen, so the workspace back chip is redundant. */
-  .room-head .room-title-row > .icon-btn {
-    display: none;
-  }
-}
-@media (min-width: 721px) and (max-width: 980px) {
-  .leader-layout.collapsed {
-    grid-template-columns: 220px minmax(0, 1fr);
-    gap: 16px;
-  }
-}
+/* --- PC: restore the original master-detail behavior --------------------- */
+/* In the source prototype, opening a leader collapses the index and lets the
+   room take the full content width; config keeps the index visible. */
 
 /* --- Shell chrome -------------------------------------------------------- */
 .app-topbar {

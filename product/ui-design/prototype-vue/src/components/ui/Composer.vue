@@ -17,6 +17,7 @@ function handleInput(event: Event) {
 
 <template>
   <div :class="['ui-composer', props.compact ? 'discussion-composer' : 'composer']">
+    <div class="composer-inner">
     <input
       :value="props.modelValue"
       :placeholder="props.placeholder || '说点什么…'"
@@ -27,5 +28,6 @@ function handleInput(event: Event) {
     <Button variant="solid" :size="props.compact ? 'sm' : 'md'" :on-click="props.onSend">
       {{ props.sendLabel || '发送' }}
     </Button>
+    </div>
   </div>
 </template>
