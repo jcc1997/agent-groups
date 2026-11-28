@@ -1,6 +1,6 @@
 # Visual Regression Report — 原 HTML vs Vue 原型
 
-- 生成时间：2026/11/29 01:45:40（2026-11-28T17:45:40.269Z）
+- 生成时间：2026/11/29 01:54:29（2026-11-28T17:54:29.970Z）
 - 运行命令：`node scripts/visual-diff.mjs`
 - 输出目录：`visual-diff/`
 - 浏览器：Chrome/158.0.8127.88（headless，deviceScaleFactor=1）
@@ -8,7 +8,7 @@
 - 视口：1440x1000、390x844；每页额外等待 350ms
 - 稳定性自检：开（间隔 160ms 连拍两张，差异应为 0）
 - Dev server：复用 127.0.0.1:5174 上已运行的 Vite
-- 门禁处理：预置 `sessionStorage.ag_token=demo-token` 与 onboarding 完成标记（原 HTML `ag_onboard_done` / Vue `ag_onboarded`），再整页 reload。原 HTML 的 `#/leaders` 会把 hash 改写为 `#/leaders/l1/direct`，报告记录的是页面最后一次渲染的 hash。
+- 门禁处理：原 HTML 预置 `sessionStorage.ag_token` 与 `localStorage.ag_onboard_done`；Vue 使用 `?token=demo-token&skipOnboarding=1` 深链，不依赖持久化。原 HTML 的 `#/leaders` 会改写 hash，报告记录最后渲染的 hash。
 - diff 图读法：底图是淡化后的原 HTML 截图；洋红为差异像素，琥珀为 pixelmatch 判定的抗锯齿差异。
 
 > 基线：本次运行结果为基线。ratio = diff pixels / total pixels；结构性差异页面不要求像素一致。
@@ -59,50 +59,58 @@
 ### settings-access · 设置 · 访问分区
 
 - 原 HTML：`file:///Users/jinchao.chen/Desktop/agent/agent-group/product/ui-design/prototype/index.html?token=demo-token#/settings`
-- Vue：`http://127.0.0.1:5174/?token=demo-token#/settings/access`
+- Vue：`http://127.0.0.1:5174/?token=demo-token&skipOnboarding=1#/settings/access`
 - 预期差异：同一套设置 IA：都是单页滚动 + 左侧分区索引，并定位在「01 访问」。原 HTML 侧栏 208px、Vue 196px，导致内容整体左移约 8–12px，这是文字区域成片差异的主因；此外 Vue 组件化后字号、行高、间距、边框有轻微变化，Agents 列表里原 HTML 用中文状态（忙碌/空闲）和等待 meta，Vue 用 busy/idle 且省略等待文案；移动端原 HTML 顶栏保留搜索/主题/设置图标，Vue 移动端只保留品牌与连接状态。
 - 判定：可比：建议把 ratio 波动当作样式回归信号，不要求像素一致。
 
 | 视口 | 可比性 | Diff / Total | Ratio | 稳定性 drift（原始 / Vue） | 耗时 | 文件 |
 | --- | --- | --- | ---: | --- | ---: | --- |
-| 1440x1000 | 可比 | 10,666 / 1,440,000 | 0.74% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/settings-access-original.png) / [vue](1440x1000/settings-access-vue.png) / [diff](1440x1000/settings-access-diff.png) |
-| 390x844 | 可比 | 9,388 / 329,160 | 2.85% | 0 px / 0 px ✓ | 3.0s | [original](390x844/settings-access-original.png) / [vue](390x844/settings-access-vue.png) / [diff](390x844/settings-access-diff.png) |
+| 1440x1000 | 可比 | 10,666 / 1,440,000 | 0.74% | 0 px / 0 px ✓ | 4.0s | [original](1440x1000/settings-access-original.png) / [vue](1440x1000/settings-access-vue.png) / [diff](1440x1000/settings-access-diff.png) |
+| 390x844 | 可比 | 9,388 / 329,160 | 2.85% | 0 px / 0 px ✓ | 3.4s | [original](390x844/settings-access-original.png) / [vue](390x844/settings-access-vue.png) / [diff](390x844/settings-access-diff.png) |
+
+- 运行警告：1440x1000 警告：onboarding overlay was visible; clicked skip；390x844 警告：onboarding overlay was visible; clicked skip
 
 ### leaders-root · Leader 根页面
 
 - 原 HTML：`file:///Users/jinchao.chen/Desktop/agent/agent-group/product/ui-design/prototype/index.html?token=demo-token#/leaders`
-- Vue：`http://127.0.0.1:5174/?token=demo-token#/leaders`
+- Vue：`http://127.0.0.1:5174/?token=demo-token&skipOnboarding=1#/leaders`
 - 预期差异：桌面端 IA 不同：原 HTML 的 #/leaders 会自动选中第一个 leader 并展开 master-detail 房间（hash 被改写为 #/leaders/l1/direct），Vue 根页只渲染 leader 列表 +「还没有选择 leader」空占位。移动端两侧都是列表根页，可比性提高，但行内容不同：原 HTML 有等待时长与中文状态，Vue 省略等待并直接显示 busy/idle。
 - 判定：桌面端不可比（结构性差异）；移动端部分可比。
 
 | 视口 | 可比性 | Diff / Total | Ratio | 稳定性 drift（原始 / Vue） | 耗时 | 文件 |
 | --- | --- | --- | ---: | --- | ---: | --- |
-| 1440x1000 | 不可比（结构性） | 28,278 / 1,440,000 | 1.96% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/leaders-root-original.png) / [vue](1440x1000/leaders-root-vue.png) / [diff](1440x1000/leaders-root-diff.png) |
-| 390x844 | 部分可比 | 13,259 / 329,160 | 4.03% | 0 px / 0 px ✓ | 3.0s | [original](390x844/leaders-root-original.png) / [vue](390x844/leaders-root-vue.png) / [diff](390x844/leaders-root-diff.png) |
+| 1440x1000 | 不可比（结构性） | 28,278 / 1,440,000 | 1.96% | 0 px / 0 px ✓ | 3.9s | [original](1440x1000/leaders-root-original.png) / [vue](1440x1000/leaders-root-vue.png) / [diff](1440x1000/leaders-root-diff.png) |
+| 390x844 | 部分可比 | 13,259 / 329,160 | 4.03% | 0 px / 0 px ✓ | 3.4s | [original](390x844/leaders-root-original.png) / [vue](390x844/leaders-root-vue.png) / [diff](390x844/leaders-root-diff.png) |
+
+- 运行警告：1440x1000 警告：onboarding overlay was visible; clicked skip；390x844 警告：onboarding overlay was visible; clicked skip
 
 ### direct-l2 · 直聊 · 周 leader（l2）
 
 - 原 HTML：`file:///Users/jinchao.chen/Desktop/agent/agent-group/product/ui-design/prototype/index.html?token=demo-token#/leaders/l2/direct`
-- Vue：`http://127.0.0.1:5174/?token=demo-token#/leaders/l2/direct`
+- Vue：`http://127.0.0.1:5174/?token=demo-token&skipOnboarding=1#/leaders/l2/direct`
 - 预期差异：同一个 leader（l2）的同一个 direct room，消息与审批卡内容一致。桌面端原 HTML 深链加载时会把 leader 列表折叠（list-collapsed），房间占满内容区（1152px）；Vue 深链仍显示 280px 的 leader 列表，房间只有 860px，这是最明显的布局差异。房间头也不同：原 HTML 带头像和中文状态 meta，Vue 无头像且直接显示 idle；Vue 缺附件按钮与 Enter/Shift 快捷键提示。移动端原 HTML 详情页仍保留底部 tabbar，Vue 详情页改为隐藏 tabbar 的页面栈。
 - 判定：可比：聊天消息与审批卡内容一致，适合作为聊天页回归基线；桌面房间宽度和移动端导航的差异属于已知差异。
 
 | 视口 | 可比性 | Diff / Total | Ratio | 稳定性 drift（原始 / Vue） | 耗时 | 文件 |
 | --- | --- | --- | ---: | --- | ---: | --- |
-| 1440x1000 | 可比 | 29,206 / 1,440,000 | 2.03% | 0 px / 0 px ✓ | 3.5s | [original](1440x1000/direct-l2-original.png) / [vue](1440x1000/direct-l2-vue.png) / [diff](1440x1000/direct-l2-diff.png) |
-| 390x844 | 可比 | 20,352 / 329,160 | 6.18% | 0 px / 0 px ✓ | 3.0s | [original](390x844/direct-l2-original.png) / [vue](390x844/direct-l2-vue.png) / [diff](390x844/direct-l2-diff.png) |
+| 1440x1000 | 可比 | 29,206 / 1,440,000 | 2.03% | 0 px / 0 px ✓ | 3.9s | [original](1440x1000/direct-l2-original.png) / [vue](1440x1000/direct-l2-vue.png) / [diff](1440x1000/direct-l2-diff.png) |
+| 390x844 | 可比 | 20,352 / 329,160 | 6.18% | 0 px / 0 px ✓ | 3.4s | [original](390x844/direct-l2-original.png) / [vue](390x844/direct-l2-vue.png) / [diff](390x844/direct-l2-diff.png) |
+
+- 运行警告：1440x1000 警告：onboarding overlay was visible; clicked skip；390x844 警告：onboarding overlay was visible; clicked skip
 
 ### meeting-l1 · 会议 / 白板 · 林 leader（l1）
 
 - 原 HTML：`file:///Users/jinchao.chen/Desktop/agent/agent-group/product/ui-design/prototype/index.html?token=demo-token#/leaders/l1/meeting`
-- Vue：`http://127.0.0.1:5174/?token=demo-token#/leaders/l1/meeting`
+- Vue：`http://127.0.0.1:5174/?token=demo-token&skipOnboarding=1#/leaders/l1/meeting`
 - 预期差异：IA 已变：原 HTML 的会议是内容区里的独立整页白板（保留全局左栏，但没有 leader 列表/房间头，讨论浮层固定在右下，移动端用底部「白板/讨论」tabbar）；Vue 的会议在 workspace 房间内，保留全局左栏、leader 列表、房间头和白板/讨论切换，移动端是详情页栈且隐藏底部 tabbar。布局、容器宽度、讨论区位置均不同。
 - 判定：不可比（结构性差异）：diff 仅记录内容迁移状态，不作为像素一致性目标。
 
 | 视口 | 可比性 | Diff / Total | Ratio | 稳定性 drift（原始 / Vue） | 耗时 | 文件 |
 | --- | --- | --- | ---: | --- | ---: | --- |
-| 1440x1000 | 不可比（结构性） | 32,505 / 1,440,000 | 2.26% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/meeting-l1-original.png) / [vue](1440x1000/meeting-l1-vue.png) / [diff](1440x1000/meeting-l1-diff.png) |
-| 390x844 | 不可比（结构性） | 16,005 / 329,160 | 4.86% | 0 px / 0 px ✓ | 3.0s | [original](390x844/meeting-l1-original.png) / [vue](390x844/meeting-l1-vue.png) / [diff](390x844/meeting-l1-diff.png) |
+| 1440x1000 | 不可比（结构性） | 32,505 / 1,440,000 | 2.26% | 0 px / 0 px ✓ | 4.0s | [original](1440x1000/meeting-l1-original.png) / [vue](1440x1000/meeting-l1-vue.png) / [diff](1440x1000/meeting-l1-diff.png) |
+| 390x844 | 不可比（结构性） | 16,005 / 329,160 | 4.86% | 0 px / 0 px ✓ | 3.4s | [original](390x844/meeting-l1-original.png) / [vue](390x844/meeting-l1-vue.png) / [diff](390x844/meeting-l1-diff.png) |
+
+- 运行警告：1440x1000 警告：onboarding overlay was visible; clicked skip；390x844 警告：onboarding overlay was visible; clicked skip
 
 ## 布局特征（辅助判断结构性差异）
 

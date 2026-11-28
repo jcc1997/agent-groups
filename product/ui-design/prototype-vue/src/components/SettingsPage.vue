@@ -41,7 +41,7 @@ const niuma: { name: string; runtime: string; role: string; status: Leader['stat
   { name: '木木', runtime: 'Claude Code', role: '开发', status: 'idle', path: '~/.agent-groups/agents/l3/n3' },
 ]
 
-const dark = ref(localStorage.getItem('ag_theme') === 'dark')
+const dark = ref(document.documentElement.dataset.theme === 'dark')
 const offline = ref(false)
 const managed = ref(false)
 
@@ -121,7 +121,6 @@ function selectSection(id: SectionId) {
 function toggleDark() {
   dark.value = !dark.value
   document.documentElement.dataset.theme = dark.value ? 'dark' : 'light'
-  localStorage.setItem('ag_theme', dark.value ? 'dark' : 'light')
 }
 
 function toggleOffline() {

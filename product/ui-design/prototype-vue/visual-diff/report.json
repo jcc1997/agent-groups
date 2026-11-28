@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-28T17:45:40.269Z",
-  "generatedAtLocal": "2026/11/29 01:45:40",
+  "generatedAt": "2026-11-28T17:54:29.970Z",
+  "generatedAtLocal": "2026/11/29 01:54:29",
   "command": "node scripts/visual-diff.mjs",
   "threshold": 0.1,
   "settleMs": 350,
@@ -32,7 +32,7 @@
       "originalRoute": "#/settings",
       "vueRoute": "#/settings/access",
       "originalUrl": "file:///Users/jinchao.chen/Desktop/agent/agent-group/product/ui-design/prototype/index.html?token=demo-token#/settings",
-      "vueUrl": "http://127.0.0.1:5174/?token=demo-token#/settings/access",
+      "vueUrl": "http://127.0.0.1:5174/?token=demo-token&skipOnboarding=1#/settings/access",
       "comparability": "comparable",
       "viewportComparability": null,
       "expectedDifferences": "同一套设置 IA：都是单页滚动 + 左侧分区索引，并定位在「01 访问」。原 HTML 侧栏 208px、Vue 196px，导致内容整体左移约 8–12px，这是文字区域成片差异的主因；此外 Vue 组件化后字号、行高、间距、边框有轻微变化，Agents 列表里原 HTML 用中文状态（忙碌/空闲）和等待 meta，Vue 用 busy/idle 且省略等待文案；移动端原 HTML 顶栏保留搜索/主题/设置图标，Vue 移动端只保留品牌与连接状态。",
@@ -44,7 +44,7 @@
       "originalRoute": "#/leaders",
       "vueRoute": "#/leaders",
       "originalUrl": "file:///Users/jinchao.chen/Desktop/agent/agent-group/product/ui-design/prototype/index.html?token=demo-token#/leaders",
-      "vueUrl": "http://127.0.0.1:5174/?token=demo-token#/leaders",
+      "vueUrl": "http://127.0.0.1:5174/?token=demo-token&skipOnboarding=1#/leaders",
       "comparability": "structural",
       "viewportComparability": {
         "390x844": "partial"
@@ -58,7 +58,7 @@
       "originalRoute": "#/leaders/l2/direct",
       "vueRoute": "#/leaders/l2/direct",
       "originalUrl": "file:///Users/jinchao.chen/Desktop/agent/agent-group/product/ui-design/prototype/index.html?token=demo-token#/leaders/l2/direct",
-      "vueUrl": "http://127.0.0.1:5174/?token=demo-token#/leaders/l2/direct",
+      "vueUrl": "http://127.0.0.1:5174/?token=demo-token&skipOnboarding=1#/leaders/l2/direct",
       "comparability": "comparable",
       "viewportComparability": null,
       "expectedDifferences": "同一个 leader（l2）的同一个 direct room，消息与审批卡内容一致。桌面端原 HTML 深链加载时会把 leader 列表折叠（list-collapsed），房间占满内容区（1152px）；Vue 深链仍显示 280px 的 leader 列表，房间只有 860px，这是最明显的布局差异。房间头也不同：原 HTML 带头像和中文状态 meta，Vue 无头像且直接显示 idle；Vue 缺附件按钮与 Enter/Shift 快捷键提示。移动端原 HTML 详情页仍保留底部 tabbar，Vue 详情页改为隐藏 tabbar 的页面栈。",
@@ -70,7 +70,7 @@
       "originalRoute": "#/leaders/l1/meeting",
       "vueRoute": "#/leaders/l1/meeting",
       "originalUrl": "file:///Users/jinchao.chen/Desktop/agent/agent-group/product/ui-design/prototype/index.html?token=demo-token#/leaders/l1/meeting",
-      "vueUrl": "http://127.0.0.1:5174/?token=demo-token#/leaders/l1/meeting",
+      "vueUrl": "http://127.0.0.1:5174/?token=demo-token&skipOnboarding=1#/leaders/l1/meeting",
       "comparability": "structural",
       "viewportComparability": null,
       "expectedDifferences": "IA 已变：原 HTML 的会议是内容区里的独立整页白板（保留全局左栏，但没有 leader 列表/房间头，讨论浮层固定在右下，移动端用底部「白板/讨论」tabbar）；Vue 的会议在 workspace 房间内，保留全局左栏、leader 列表、房间头和白板/讨论切换，移动端是详情页栈且隐藏底部 tabbar。布局、容器宽度、讨论区位置均不同。",
@@ -239,10 +239,12 @@
           "consoleErrors": [],
           "pageErrors": [],
           "requestFailures": [],
-          "warnings": []
+          "warnings": [
+            "onboarding overlay was visible; clicked skip"
+          ]
         }
       },
-      "elapsedMs": 3572
+      "elapsedMs": 3958
     },
     {
       "pageId": "settings-access",
@@ -383,10 +385,12 @@
           "consoleErrors": [],
           "pageErrors": [],
           "requestFailures": [],
-          "warnings": []
+          "warnings": [
+            "onboarding overlay was visible; clicked skip"
+          ]
         }
       },
-      "elapsedMs": 3024
+      "elapsedMs": 3421
     },
     {
       "pageId": "leaders-root",
@@ -537,10 +541,12 @@
           "consoleErrors": [],
           "pageErrors": [],
           "requestFailures": [],
-          "warnings": []
+          "warnings": [
+            "onboarding overlay was visible; clicked skip"
+          ]
         }
       },
-      "elapsedMs": 3563
+      "elapsedMs": 3948
     },
     {
       "pageId": "leaders-root",
@@ -681,10 +687,12 @@
           "consoleErrors": [],
           "pageErrors": [],
           "requestFailures": [],
-          "warnings": []
+          "warnings": [
+            "onboarding overlay was visible; clicked skip"
+          ]
         }
       },
-      "elapsedMs": 2971
+      "elapsedMs": 3412
     },
     {
       "pageId": "direct-l2",
@@ -835,10 +843,12 @@
           "consoleErrors": [],
           "pageErrors": [],
           "requestFailures": [],
-          "warnings": []
+          "warnings": [
+            "onboarding overlay was visible; clicked skip"
+          ]
         }
       },
-      "elapsedMs": 3529
+      "elapsedMs": 3941
     },
     {
       "pageId": "direct-l2",
@@ -974,10 +984,12 @@
           "consoleErrors": [],
           "pageErrors": [],
           "requestFailures": [],
-          "warnings": []
+          "warnings": [
+            "onboarding overlay was visible; clicked skip"
+          ]
         }
       },
-      "elapsedMs": 2976
+      "elapsedMs": 3393
     },
     {
       "pageId": "meeting-l1",
@@ -1128,10 +1140,12 @@
           "consoleErrors": [],
           "pageErrors": [],
           "requestFailures": [],
-          "warnings": []
+          "warnings": [
+            "onboarding overlay was visible; clicked skip"
+          ]
         }
       },
-      "elapsedMs": 3565
+      "elapsedMs": 3980
     },
     {
       "pageId": "meeting-l1",
@@ -1272,10 +1286,12 @@
           "consoleErrors": [],
           "pageErrors": [],
           "requestFailures": [],
-          "warnings": []
+          "warnings": [
+            "onboarding overlay was visible; clicked skip"
+          ]
         }
       },
-      "elapsedMs": 2975
+      "elapsedMs": 3378
     }
   ],
   "failures": []

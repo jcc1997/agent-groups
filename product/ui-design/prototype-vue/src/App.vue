@@ -19,7 +19,7 @@ const entered = ref(Boolean(token))
 // A bare entry always runs the full first-run flow; explicit token deep links
 // restore the saved onboarding state for review/regression screenshots.
 const onboarded = ref(Boolean(token) && localStorage.getItem('ag_onboarded') === 'done')
-const dark = ref(localStorage.getItem('ag_theme') === 'dark')
+const dark = ref(false)
 const route = ref<Route>(parseRoute())
 const leaders = ref<Leader[]>(initialLeaders)
 const projects = ref<Project[]>(initialProjects)
@@ -86,16 +86,13 @@ function decideCard(id: string, status: 'approved' | 'rejected') {
 
 function onEnter(value: string) {
   if (!value.trim()) return
-  sessionStorage.setItem('ag_token', value.trim())
   entered.value = true
 }
 function toggleTheme() {
   dark.value = !dark.value
   document.documentElement.dataset.theme = dark.value ? 'dark' : 'light'
-  localStorage.setItem('ag_theme', dark.value ? 'dark' : 'light')
 }
 function onFinishOnboarding() {
-  localStorage.setItem('ag_onboarded', 'done')
   onboarded.value = true
   if (!location.hash) navigate('#/leaders')
 }

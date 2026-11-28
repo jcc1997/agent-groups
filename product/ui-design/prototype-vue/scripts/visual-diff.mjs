@@ -174,7 +174,7 @@ function pageOriginalUrl(page) {
 }
 
 function pageVueUrl(page) {
-  return `http://127.0.0.1:${DEV_SERVER_PORT}/?token=${TOKEN}${page.vueRoute}`
+  return `http://127.0.0.1:${DEV_SERVER_PORT}/?token=${TOKEN}&skipOnboarding=1${page.vueRoute}`
 }
 
 async function checkDevServer() {
@@ -379,8 +379,6 @@ function applyPersistentState(appKind) {
   put(sessionStorage, 'ag_token', 'demo-token')
   if (appKind === 'original') {
     put(localStorage, 'ag_onboard_done', 'done')
-  } else {
-    put(localStorage, 'ag_onboarded', 'done')
   }
 }
 
@@ -756,7 +754,7 @@ function buildReport({ results, failures, environment, meta, pages, viewports, t
   lines.push(`- 视口：${viewports.map((viewport) => viewport.id).join('、')}；每页额外等待 ${settleMs}ms`)
   lines.push(`- 稳定性自检：${stability ? '开（间隔 160ms 连拍两张，差异应为 0）' : '关'}`)
   lines.push(`- Dev server：${environment.devServer.mode === 'started' ? `本次由脚本启动（pid ${environment.devServer.pid}，日志 \`${environment.devServer.log}\`）` : `复用 127.0.0.1:${environment.devServer.port} 上已运行的 Vite`}`)
-  lines.push('- 门禁处理：预置 `sessionStorage.ag_token=demo-token` 与 onboarding 完成标记（原 HTML `ag_onboard_done` / Vue `ag_onboarded`），再整页 reload。原 HTML 的 `#/leaders` 会把 hash 改写为 `#/leaders/l1/direct`，报告记录的是页面最后一次渲染的 hash。')
+  lines.push('- 门禁处理：原 HTML 预置 `sessionStorage.ag_token` 与 `localStorage.ag_onboard_done`；Vue 使用 `?token=demo-token&skipOnboarding=1` 深链，不依赖持久化。原 HTML 的 `#/leaders` 会改写 hash，报告记录最后渲染的 hash。')
   lines.push('- diff 图读法：底图是淡化后的原 HTML 截图；洋红为差异像素，琥珀为 pixelmatch 判定的抗锯齿差异。')
   lines.push('')
   lines.push('> 基线：本次运行结果为基线。ratio = diff pixels / total pixels；结构性差异页面不要求像素一致。')
