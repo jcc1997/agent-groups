@@ -651,7 +651,10 @@ html[data-theme="dark"] .select {
   display: grid;
   grid-template-columns: 280px minmax(0, 1fr);
   gap: 24px;
+  transition: grid-template-columns .28s var(--ease), gap .28s var(--ease);
 }
+
+.leader-index { transition: opacity .18s var(--ease); }
 
 .leader-index {
   min-height: 0;
@@ -2886,10 +2889,11 @@ button.evidence-row:hover .e-title { color: var(--copper); }
   .wb-actions { width: 100%; justify-content: flex-start; }
 }
 
-.leader-layout.list-collapsed { grid-template-columns: 1fr; }
-.leader-layout.list-collapsed .leader-index { display: none; }
+@keyframes leaderCollapse { from { grid-template-columns:280px minmax(0,1fr); gap:24px; } to { grid-template-columns:0 minmax(0,1fr); gap:0; } }
+.leader-layout.list-collapsed { grid-template-columns: 0 minmax(0, 1fr); gap: 0; animation:leaderCollapse .28s var(--ease); }
+.leader-layout.list-collapsed .leader-index { opacity: 0; pointer-events: none; overflow: hidden; }
 .room-list-back { display: none; margin-right: 4px; }
-.leader-layout.list-collapsed .room-list-back { display: inline-flex; }
+.leader-layout.list-collapsed .room-list-back { display: inline-grid; }
 @media (max-width: 980px) {
   .room-list-back { display: none !important; }
 }
@@ -2905,6 +2909,26 @@ button.evidence-row:hover .e-title { color: var(--copper); }
 .task-owner, .task-time { color: var(--muted); font-family: var(--mono); font-size: 9.5px; }
 .task-time { text-align: right; }
 @media (max-width: 700px) { .task-row { grid-template-columns: minmax(0,1fr) auto; } .task-owner, .task-time { display: none; } }
+@keyframes roomInRight { from { opacity:0; transform:translateX(22px); } to { opacity:1; transform:none; } }
+@keyframes roomInLeft { from { opacity:0; transform:translateX(-22px); } to { opacity:1; transform:none; } }
+.room-inner.slide-right { animation:roomInRight .26s var(--ease); }
+.room-inner.slide-left { animation:roomInLeft .26s var(--ease); }
+@media (prefers-reduced-motion: reduce) { .leader-layout, .leader-index, .room-inner { transition:none !important; animation:none !important; } }
+.msg-card { margin-top:9px; max-width:440px; border:1px solid var(--hair-strong); background:var(--sheet); border-radius:8px; padding:11px 13px; }
+.msg-card-head { display:flex; align-items:center; gap:7px; font-family:var(--mono); font-size:9px; letter-spacing:.08em; color:var(--muted); }
+.msg-card-head .i { width:13px; height:13px; }
+.msg-card-status { margin-left:auto; color:var(--muted); }
+.approval-card { border-left:2px solid var(--copper); }
+.approval-card.approved { border-left-color:var(--green); }
+.approval-card.rejected { border-left-color:var(--red); }
+.msg-card-title { margin-top:6px; font-family:var(--serif); font-size:17px; line-height:1.3; }
+.msg-card-row { display:grid; grid-template-columns:58px 1fr; gap:8px; margin-top:7px; font-size:11.5px; line-height:1.55; }
+.msg-card-row span { color:var(--muted); }
+.msg-card-row b { font-weight:400; color:var(--ink-2); }
+.msg-card-actions { display:flex; gap:7px; justify-content:flex-end; margin-top:10px; }
+.notice-message-card { border-left:2px solid var(--hair-strong); }
+.type.alert { color:var(--red); border-color:var(--red); background:var(--red-soft); }
+.unread-dot { width:5px; height:5px; border-radius:50%; background:var(--red); display:inline-block; margin-left:2px; }
 </style>
   </head>
   <body>
@@ -3289,7 +3313,7 @@ button.evidence-row:hover .e-title { color: var(--copper); }
         name: '周 leader',
         runtime: 'Codex',
         status: 'idle',
-        pending: { type: 'approval', id: 'a2', title: '申请一次越界操作', summary: '迁移脚本需要写工作区之外的目录', wait: '1 小时' },
+        pending: null,
         notice: null,
       },
       {
@@ -3306,7 +3330,7 @@ button.evidence-row:hover .e-title { color: var(--copper); }
         runtime: 'Pi',
         status: 'idle',
         pending: null,
-        notice: '办公室已交付第一版，今晚会继续验证。',
+        notice: null,
       },
     ],
     chats: {
@@ -3316,9 +3340,13 @@ button.evidence-row:hover .e-title { color: var(--copper); }
         { role: 'leader', name: '林 leader', text: '收到。那这一轮只做白天对账，验收标准我按「同一交易日、不跨零点」写；跨零点进下一轮需求。' },
         { role: 'card', card: { title: '需求已更新', lines: ['范围：仅白天对账', '验收：同一交易日、不跨零点', '下一步：拆任务并开办公室'], action: 'projects' } },
       ],
-      l2: [{ role: 'leader', name: '周 leader', text: '迁移脚本需要写工作区之外的目录，我判断需要你批一次越界操作。' }],
+      l2: [
+        { role: 'leader', name: '周 leader', text: '迁移脚本需要写工作区之外的目录，我判断需要你批一次越界操作。', card: { kind: 'approval', id: 'a2', status: 'pending', unread: true } },
+      ],
       l3: [{ role: 'leader', name: '陈 leader', text: 'R2 已自验完成，提交验收。证据和已知限制都在验收卡里。' }],
-      l4: [{ role: 'leader', name: '赵 leader', text: '第一版已交付到办公室，今晚继续跑验证。' }],
+      l4: [
+        { role: 'leader', name: '赵 leader', text: '第一版已交付到办公室，今晚继续跑验证。', card: { kind: 'notice', unread: true, text: '办公室已交付第一版，今晚会继续验证。' } },
+      ],
     },
     meeting: {
       id: 'm1',
@@ -3401,7 +3429,6 @@ button.evidence-row:hover .e-title { color: var(--copper); }
     dark: false,
     notifications: true,
     quiet: true,
-    filterNeeds: true,
     mobileDetail: false,
     demoState: 'normal',
     demoOffline: false,
@@ -3410,6 +3437,7 @@ button.evidence-row:hover .e-title { color: var(--copper); }
     onboardStep: 0,
     settingsSection: 'set-access',
     roomScroll: null,
+    roomSlide: null,
     leaderListOpen: true,
     configLeaderId: null,
     configTab: 'basic',
@@ -3422,7 +3450,9 @@ button.evidence-row:hover .e-title { color: var(--copper); }
   const leaderById = (id) => DATA.leaders.find((l) => l.id === id)
   const projectById = (id) => DATA.projects.find((p) => p.id === id) || DATA.projects[0]
   const nestedLeaders = () => DATA.leaders.filter((l) => l.pending || l.notice)
-  const todoCount = () => DATA.leaders.filter((l) => l.pending).length
+  const unreadMessages = (leader) => (DATA.chats[leader.id] || []).filter((m) => m.unread || (m.card && m.card.unread))
+  const hasUnread = (leader) => unreadMessages(leader).length > 0
+  const todoCount = () => DATA.leaders.filter((l) => l.pending || hasUnread(l)).length
   const statusText = (s) => (s === 'busy' ? '忙碌' : s === 'stalled' ? '无响应' : '空闲')
   const statusDot = (s) => (s === 'busy' ? 'busy' : s === 'stalled' ? 'off' : 'idle')
 
@@ -3648,8 +3678,7 @@ button.evidence-row:hover .e-title { color: var(--copper); }
         ? options.actionsHtml
         : options.actions === false
           ? ''
-          : `<button class="btn btn-quiet" data-action="toggle-filter">${state.filterNeeds ? '查看全部 leader' : '只看需要我'}</button>` +
-            `<button class="btn" data-action="open-create-leader">${ICON('plus')}创建 leader</button>`
+          : `<button class="btn" data-action="open-create-leader">${ICON('plus')}创建 leader</button>`
     return (
       `<div class="page-head">` +
       `<div><h1 class="page-title">${options.title || 'Leader'}</h1>` +
@@ -3665,7 +3694,6 @@ button.evidence-row:hover .e-title { color: var(--copper); }
       `<h1 class="page-title">Leader</h1>` +
       `<p class="page-sub">${todoCount()} 个 leader 需要你拍板；所有交互都在房间里。</p>` +
       `<div class="mobile-actions">` +
-      `<button class="btn btn-quiet" data-action="toggle-filter">${state.filterNeeds ? '查看全部 leader' : '只看需要我'}</button>` +
       `<button class="btn" data-action="open-create-leader">${ICON('plus')}创建 leader</button>` +
       `</div></div>`
     )
@@ -3680,7 +3708,7 @@ button.evidence-row:hover .e-title { color: var(--copper); }
   }
 
   function viewLeaders() {
-    let visible = state.filterNeeds ? nestedLeaders() : DATA.leaders
+    let visible = DATA.leaders
     // Keep the room you are in stable after its pending item is handled: the
     // leader should not disappear from the index and swap the room underneath you.
     const current = leaderById(state.leaderId)
@@ -3747,16 +3775,19 @@ button.evidence-row:hover .e-title { color: var(--copper); }
     const indexRows = visible
       .map((l) => {
         const pending = l.pending
-        const isNotice = !pending && !!l.notice
-        const type = pending ? pending.type : isNotice ? 'notice' : ''
-        const summary = pending ? pending.summary : l.notice || '暂时不需要你处理。'
-        const wait = pending ? pending.wait : isNotice ? '仅知会' : '无待办'
-        const tag = type ? typeTag(type) : ''
+        const msgs = DATA.chats[l.id] || []
+        const approvalMsg = msgs.find((m) => m.card && m.card.kind === 'approval' && m.card.status === 'pending')
+        const noticeMsg = msgs.find((m) => m.card && m.card.kind === 'notice' && (m.card.unread || m.unread))
+        const unread = hasUnread(l)
+        const type = pending ? pending.type : approvalMsg ? 'approval' : noticeMsg ? 'notice' : ''
+        const summary = pending ? pending.summary : approvalMsg ? DATA.approval.title : noticeMsg ? (noticeMsg.card.text || '知会') : '直接消息'
+        const wait = pending ? pending.wait : approvalMsg ? '待审批' : noticeMsg ? '未读知会' : '无待办'
+        const tag = type ? typeTag(type, type === 'approval' || type === 'notice' ? 'alert' : '') : ''
         return (
-          `<button class="leader-row ${isNotice ? 'notice-only' : ''} ${l.id === leader.id ? 'active' : ''}" data-action="select-leader" data-leader="${l.id}" aria-current="${l.id === leader.id ? 'true' : 'false'}">` +
+          `<button class="leader-row ${unread ? 'has-unread' : ''} ${l.id === leader.id ? 'active' : ''}" data-action="select-leader" data-leader="${l.id}" aria-current="${l.id === leader.id ? 'true' : 'false'}">` +
           `<span class="avatar">${esc(l.name.slice(0, 1))}</span>` +
           `<span class="leader-main">` +
-          `<span class="leader-top"><span class="leader-name">${esc(l.name)}</span>${tag}</span>` +
+          `<span class="leader-top"><span class="leader-name">${esc(l.name)}</span>${unread ? `<span class="unread-dot" aria-label="有未读"></span>` : '' }${tag}</span>` +
           `<span class="leader-desc">${esc(summary)}</span>` +
           `<span class="leader-meta">${esc(l.runtime)}<span class="sep">·</span><span class="dot ${statusDot(l.status)}"></span><span>${statusText(l.status)}</span><span class="sep">·</span><span>${esc(wait)}</span></span>` +
           `</span></button>`
@@ -3792,7 +3823,7 @@ button.evidence-row:hover .e-title { color: var(--copper); }
       `<section class="room" aria-label="${esc(leader.name)} 的房间">` +
       `<div class="room-head"><div class="room-head-inner">` +
       `<div class="room-id">` +
-      `<button class="btn btn-quiet btn-sm room-list-back" data-action="show-leader-list">${ICON('arrow-left')}全部 leader</button>` +
+      `<button class="icon-btn room-list-back" data-action="show-leader-list" aria-label="返回全部 leader" title="返回全部 leader">${ICON('arrow-left')}</button>` +
       `<button class="mobile-back" data-action="mobile-back" aria-label="返回列表">${ICON('arrow-left')}</button>` +
       `<span class="avatar">${esc(leader.name.slice(0, 1))}</span>` +
       `<div style="min-width:0"><div class="room-name">${esc(leader.name)}</div>` +
@@ -3803,7 +3834,7 @@ button.evidence-row:hover .e-title { color: var(--copper); }
       `<button class="icon-btn room-config" data-action="open-leader-config" data-leader="${leader.id}" aria-label="Leader 配置" title="Leader 配置">${ICON('settings')}</button>` + `<div class="room-tabs" role="navigation" aria-label="房间切换">${tabs}</div>` +
       `</div></div>` +
       `<div class="room-body">` +
-      `<div class="room-scroll" id="room-scroll"><div class="room-inner">${brief}${timeline}</div></div>` +
+      `<div class="room-scroll" id="room-scroll"><div class="room-inner ${state.roomSlide ? 'slide-' + state.roomSlide : ''}">${brief}${timeline}</div></div>` +
       `<div class="composer"><div class="composer-inner">` +
       `<div class="composer-box"><button class="icon-btn composer-attach" data-action="attach-file" aria-label="添加附件" title="添加附件">${ICON('paperclip')}</button><textarea id="chat-input" rows="1" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}"></textarea><button class="btn btn-solid composer-send" data-action="send-message">发送</button></div>` +
       `<div class="composer-hint"><span class="kbd">Enter</span> 发送 <span class="kbd">Shift</span> + <span class="kbd">Enter</span> 换行</div>` +
@@ -3823,8 +3854,6 @@ button.evidence-row:hover .e-title { color: var(--copper); }
   function renderBrief(leader, room) {
     if (room === 'meeting') return briefMeeting(leader)
     if (room === 'acceptance') return briefAcceptance(leader)
-    if (leader.pending && leader.pending.type === 'approval') return briefApproval(leader)
-    if (leader.notice) return briefNotice(leader)
     return ''
   }
 
@@ -3912,6 +3941,29 @@ button.evidence-row:hover .e-title { color: var(--copper); }
     )
   }
 
+  function renderMessageCard(card) {
+    if (!card) return ''
+    if (card.kind === 'approval') {
+      const a = DATA.approval
+      const status = card.status || 'pending'
+      const statusText = status === 'approved' ? '已同意' : status === 'rejected' ? '已拒绝' : '等待你审批'
+      return `<div class="msg-card approval-card ${status}">
+        <div class="msg-card-head">${ICON('shield')}<span>审批</span><span class="msg-card-status">${statusText}</span></div>
+        <div class="msg-card-title">${esc(a.title)}</div>
+        <div class="msg-card-row"><span>要做什么</span><b>${esc(a.why)}</b></div>
+        <div class="msg-card-row"><span>风险</span><b>${esc(a.risk)}</b></div>
+        ${status === 'pending' ? `<div class="msg-card-actions"><button class="btn btn-sm" data-action="decide-approval" data-decision="reject" data-id="${esc(card.id || 'a2')}">拒绝</button><button class="btn btn-solid btn-sm" data-action="decide-approval" data-decision="approve" data-id="${esc(card.id || 'a2')}">同意</button></div>` : ''}
+      </div>`
+    }
+    if (card.kind === 'notice') {
+      return `<div class="msg-card notice-message-card">
+        <div class="msg-card-head">${ICON('bell')}<span>知会</span></div>
+        <div class="msg-card-title">${esc(card.text || '')}</div>
+      </div>`
+    }
+    return ''
+  }
+
   /* ---------------- timeline ---------------- */
   function renderTimeline(messages) {
     if (!messages || !messages.length) {
@@ -3947,6 +3999,7 @@ button.evidence-row:hover .e-title { color: var(--copper); }
           `<div class="msg-content">` +
           `<div class="msg-meta"><span class="msg-name">${esc(meta.label)}</span><span class="msg-role">${esc(meta.role)}</span></div>` +
           `<div class="msg-text">${esc(m.text)}</div>` +
+          `${m.card ? renderMessageCard(m.card) : ''}` +
           `</div></div>`
         )
       })
@@ -4536,15 +4589,15 @@ button.evidence-row:hover .e-title { color: var(--copper); }
   }
 
   function selectRoom(room) {
+    const order = ['direct', 'meeting', 'acceptance']
+    const oldIndex = order.indexOf(state.room)
+    const newIndex = order.indexOf(room)
+    state.roomSlide = newIndex === oldIndex ? null : newIndex > oldIndex ? 'right' : 'left'
     state.room = room
     state.roomScroll = 'top'
     render()
   }
 
-  function toggleFilter() {
-    state.filterNeeds = !state.filterNeeds
-    render()
-  }
 
   function sendMessage() {
     const input = $('#chat-input')
@@ -4665,10 +4718,11 @@ button.evidence-row:hover .e-title { color: var(--copper); }
     render()
   }
 
-  function decideApproval(decision) {
+  function decideApproval(decision, id) {
     const a = DATA.approval
-    const leader = leaderById(a.leaderId)
-    if (leader) leader.pending = null
+    let found = null
+    Object.keys(DATA.chats).forEach((lid) => { (DATA.chats[lid] || []).forEach((m) => { if (m.card && m.card.kind === 'approval' && (!id || m.card.id === id || m.card.id === 'a2')) found = m }) })
+    if (found) { found.card.status = decision === 'approve' ? 'approved' : 'rejected'; found.card.unread = false; found.unread = false }
     DATA.done.unshift({ label: '审批', text: a.title + ' · ' + (decision === 'approve' ? '同意' : '拒绝'), at: '刚刚' })
     toast(decision === 'approve' ? '已同意，leader 会继续' : '已拒绝，leader 会收到')
     render()
@@ -5411,8 +5465,6 @@ button.evidence-row:hover .e-title { color: var(--copper); }
         return selectLeader(el.getAttribute('data-leader'))
       case 'select-room':
         return selectRoom(el.getAttribute('data-room'))
-      case 'toggle-filter':
-        return toggleFilter()
       case 'mobile-back':
         state.mobileDetail = false
         state.leaderListOpen = true
@@ -5436,7 +5488,7 @@ button.evidence-row:hover .e-title { color: var(--copper); }
       case 'confirm-reject':
         return confirmReject()
       case 'decide-approval':
-        return decideApproval(el.getAttribute('data-decision'))
+        return decideApproval(el.getAttribute('data-decision'), el.getAttribute('data-id'))
       case 'toggle-git':
         state.gitManaged = !state.gitManaged
         toast(state.gitManaged ? '已启用 git 数据版本管理' : '已关闭 git 数据版本管理')
