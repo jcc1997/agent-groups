@@ -4679,6 +4679,7 @@ button.evidence-row:hover .e-title { color: var(--copper); }
             <label class="field"><span class="field-label">名字 *</span><input class="input" id="create-leader-name" value="新 leader" data-autofocus /></label>
             <label class="field"><span class="field-label">runtime *</span><select class="select" id="create-leader-runtime"><option>DSH</option><option>Codex</option><option>Claude Code</option><option>Pi</option></select></label>
             <label class="field"><span class="field-label">模型</span><select class="select" id="create-leader-model"><option>runtime 默认</option><option>deepseek-v4.1-flash</option><option>claude-sonnet</option><option>gpt-5</option></select></label>
+            <label class="field"><span class="field-label">思考深度</span><select class="select" id="create-leader-depth"><option>中</option><option>低</option><option>高</option></select></label>
             <label class="field"><span class="field-label">角色模板</span><select class="select" id="create-leader-template"><option>通用管理者</option><option>技术型 leader</option><option>产品型 leader</option></select></label>
             <label class="field"><span class="field-label">默认项目</span><select class="select" id="create-leader-project">${projectOptions}</select></label>
             <label class="field"><span class="field-label">最多下属数</span><input class="input" id="create-leader-max" type="number" min="1" max="20" value="5" /></label>
@@ -4709,6 +4710,7 @@ button.evidence-row:hover .e-title { color: var(--copper); }
       color: ($('#create-leader-color') || {}).value || '',
       config: {
         model: ($('#create-leader-model') || {}).value,
+        reasoningDepth: ($('#create-leader-depth') || {}).value,
         template: ($('#create-leader-template') || {}).value,
         defaultProjectId: ($('#create-leader-project') || {}).value,
         maxNiuma: max,
@@ -5207,6 +5209,7 @@ button.evidence-row:hover .e-title { color: var(--copper); }
   ]
   const defaultLeaderConfig = () => ({
     model: 'runtime 默认',
+    reasoningDepth: '中',
     template: '通用管理者',
     defaultProjectId: 'p1',
     maxNiuma: 5,
@@ -5233,6 +5236,7 @@ button.evidence-row:hover .e-title { color: var(--copper); }
     read('cfg-name', 'name')
     read('cfg-runtime', 'runtime')
     read('cfg-model', 'model')
+    read('cfg-depth', 'reasoningDepth')
     read('cfg-template', 'template')
     read('cfg-project', 'defaultProjectId')
     read('cfg-lang', 'lang')
@@ -5259,6 +5263,7 @@ button.evidence-row:hover .e-title { color: var(--copper); }
         <label class="field"><span class="field-label">名字</span><input class="input" id="cfg-name" value="${esc(leader.name)}" /></label>
         <label class="field"><span class="field-label">runtime</span><select class="select" id="cfg-runtime"><option ${leader.runtime === 'DSH' ? 'selected' : ''}>DSH</option><option ${leader.runtime === 'Codex' ? 'selected' : ''}>Codex</option><option ${leader.runtime === 'Claude Code' ? 'selected' : ''}>Claude Code</option><option ${leader.runtime === 'Pi' ? 'selected' : ''}>Pi</option></select></label>
         <label class="field"><span class="field-label">模型</span><select class="select" id="cfg-model"><option ${cfg.model === 'runtime 默认' ? 'selected' : ''}>runtime 默认</option><option>deepseek-v4.1-flash</option><option>claude-sonnet</option><option>gpt-5</option></select></label>
+        <label class="field"><span class="field-label">思考深度</span><select class="select" id="cfg-depth"><option ${cfg.reasoningDepth === '中' ? 'selected' : ''}>中</option><option ${cfg.reasoningDepth === '低' ? 'selected' : ''}>低</option><option ${cfg.reasoningDepth === '高' ? 'selected' : ''}>高</option></select></label>
         <label class="field"><span class="field-label">角色模板</span><select class="select" id="cfg-template"><option ${cfg.template === '通用管理者' ? 'selected' : ''}>通用管理者</option><option ${cfg.template === '技术型 leader' ? 'selected' : ''}>技术型 leader</option><option ${cfg.template === '产品型 leader' ? 'selected' : ''}>产品型 leader</option></select></label>
         <label class="field"><span class="field-label">默认项目</span><select class="select" id="cfg-project">${projectOpts}</select></label>
         <label class="field"><span class="field-label">工作语言</span><select class="select" id="cfg-lang"><option ${cfg.lang === '中文' ? 'selected' : ''}>中文</option><option ${cfg.lang === 'English' ? 'selected' : ''}>English</option></select></label>
