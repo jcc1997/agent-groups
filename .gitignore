@@ -13,3 +13,6 @@ spike/
 # 嵌套的测试仓库，不纳入父仓库
 samples/kb-aigc/
 samples/kb-demo/
+
+# Vue prototype build output
+product/ui-design/prototype-vue/dist/

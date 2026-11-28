@@ -7,7 +7,8 @@
 - 机器可读 token：[`theme-tokens.json`](theme-tokens.json)
 
 - [design-brief.md](design-brief.md)：诊断、参考、方向、取舍（32KB）
-- [prototype/index.html](prototype/index.html)：单文件视觉原型（v3.0，已合并最新结构；会议页原生渲染需求决议白板，不再用 iframe）
+- [prototype-vue/](prototype-vue/)：**新 canonical 原型**（Vue 3.6 Vapor + TS + Vite，显式路由/嵌套层级）
+- [prototype/index.html](prototype/index.html)：旧单文件视觉参考（会议页原生白板，不再继续改）
 - [screenshots/](screenshots/)：设计版截图
 - [screenshots-v1.5/](screenshots-v1.5/)：配置页/创建 leader/提亮背景后的补充截图
 - [screenshots-v2/](screenshots-v2/)：搜索/通知/团队/项目设置/诊断/附件/白板整合截图

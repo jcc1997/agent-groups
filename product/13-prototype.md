@@ -1,7 +1,8 @@
 # 可点击原型（v3.0）
 
 - 状态：可 review
-- **canonical 主原型**：[`../ui-design/prototype/index.html`](../ui-design/prototype/index.html)
+- **canonical 主原型（新）**：[`../ui-design/prototype-vue/`](../ui-design/prototype-vue/)（Vue 3.6 Vapor + TS + Vite）
+- HTML 版原型（视觉/交互参考）：[`../ui-design/prototype/index.html`](../ui-design/prototype/index.html)
 - **白板设计源**：[`../ui-design/whiteboard/index.html`](../ui-design/whiteboard/index.html)
 - 性质：纯前端 mock，无后端、无真实 agent；用于验证信息架构、房间交互、配置、白板、文案与视觉。
 - 视觉：Layer 2 [`../ui-design/visual-system.md`](../ui-design/visual-system.md)；通用方法见 [`../ui-design/ui-framework.md`](../ui-design/ui-framework.md)。
@@ -9,8 +10,12 @@
 ## 如何打开
 
 ```bash
-open product/ui-design/prototype/index.html
+cd product/ui-design/prototype-vue
+npm install
+npm run dev
 ```
+
+HTML 版仅作参考：`open product/ui-design/prototype/index.html`。
 
 - 演示 token：`demo-token`（URL 可带 `?token=demo-token`）；
 - 首次进入出现全屏引导，可跳过；

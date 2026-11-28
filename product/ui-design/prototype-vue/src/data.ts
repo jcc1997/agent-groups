@@ -1,0 +1,120 @@
+import type { BoardPage, Leader, Project } from './types'
+
+export const leaders: Leader[] = [
+  {
+    id: 'l1',
+    name: '林 leader',
+    runtime: 'DSH',
+    status: 'busy',
+    pending: { type: 'meeting', title: '支付对账跨零点范围', summary: '需要你定：这一轮是否包含跨零点对账' },
+    messages: [
+      { id: 'm1', from: 'leader', name: '林 leader', text: '早上好。支付对账的需求我已经和林组对齐，需要你定一个范围。' },
+      { id: 'm2', from: 'boss', name: '你', text: '先不包含，跨零点放下一轮。' },
+      { id: 'm3', from: 'leader', name: '林 leader', text: '收到，我把结论放到白板。' },
+    ],
+  },
+  {
+    id: 'l2',
+    name: '周 leader',
+    runtime: 'Codex',
+    status: 'idle',
+    messages: [
+      {
+        id: 'm4', from: 'leader', name: '周 leader', unread: true,
+        text: '迁移脚本需要写工作区之外的目录，我判断需要你批一次越界操作。',
+        card: { kind: 'approval', id: 'a1', title: '申请一次越界操作', why: '迁移脚本需要写工作区之外的目录，否则旧数据无法导入。', risk: '低：只写临时目录，执行完删除；需要授权一次。', status: 'pending' },
+      },
+    ],
+  },
+  {
+    id: 'l3',
+    name: '陈 leader',
+    runtime: 'Claude Code',
+    status: 'idle',
+    pending: { type: 'acceptance', title: 'R2：每月预算 + 月报', summary: '已自验，等待你验收' },
+    messages: [
+      { id: 'm5', from: 'leader', name: '陈 leader', text: 'R2 已自验完成，提交验收。证据和已知限制都在验收卡里。' },
+    ],
+  },
+  {
+    id: 'l4',
+    name: '赵 leader',
+    runtime: 'Pi',
+    status: 'idle',
+    messages: [
+      {
+        id: 'm6', from: 'leader', name: '赵 leader', unread: true,
+        text: '办公室第一版已交付，今晚继续验证。',
+        card: { kind: 'notice', id: 'n1', text: '办公室已交付第一版，今晚会继续验证。' },
+      },
+    ],
+  },
+]
+
+export const projects: Project[] = [
+  {
+    id: 'p1',
+    name: '家庭账本',
+    description: '三个人用的家庭记账工具。',
+    requirements: [
+      {
+        id: 'r2',
+        title: 'R2：每月预算 + 月报',
+        status: 'open',
+        goal: '按类别设月度预算，超支当场提示；月报含两个图表和 JSON 导出。',
+        criteria: '预算可设/可改；超支提示与首页标红；月报总计正确；导出 JSON 可用。',
+        constraints: '零第三方依赖；图表自己画。',
+        tasks: [
+          { id: 't1', title: '预算数据模型', status: 'done', owner: '阿岚', at: '昨天' },
+          { id: 't2', title: '超支提示与首页标红', status: 'in_progress', owner: '小北', at: '今天 09:40' },
+          { id: 't3', title: '月报图表', status: 'blocked', owner: '木木', at: '今天 10:10' },
+          { id: 't4', title: 'JSON 导出', status: 'backlog', owner: '未分配', at: '—' },
+        ],
+      },
+    ],
+  },
+  { id: 'p2', name: '个人站点', description: '个人作品和文章。', requirements: [] },
+]
+
+export const boardPages: BoardPage[] = [
+  {
+    id: 'p1', title: '范围', blocks: [
+      { id: 'b1', type: 'heading', text: '这一轮只做白天对账' },
+      { id: 'b2', type: 'paragraph', text: '跨零点对账的成本主要在时区边界测试和财务口径确认；放到下一轮。' },
+      { id: 'b3', type: 'table', text: '| 选项 | 成本 | 风险 |\n| --- | --- | --- |\n| A 只做白天 | 低 | 下一轮还要再改 |\n| B 一起做跨零点 | 高 | 财务口径未确认 |' },
+      { id: 'b4', type: 'list', text: '- 范围：白天对账\n- 验收：同一交易日\n- 不做：跨零点、时区边界' },
+    ],
+  },
+  {
+    id: 'p2', title: '方案', blocks: [
+      { id: 'b5', type: 'paragraph', text: '对账流程先收单、再按交易日汇总，最后生成日结；跨零点由下一轮单独处理。' },
+      { id: 'b6', type: 'diagram', text: '收单 → 对账 → 生成日结' },
+    ],
+  },
+  {
+    id: 'p3', title: '风险', blocks: [
+      { id: 'b7', type: 'paragraph', text: '当前最大风险是财务口径未确认；另外跨零点测试需要额外一轮。' },
+      { id: 'b8', type: 'list', text: '- 口径：等财务确认\n- 测试：时区边界下一轮\n- 回滚：保留上一版日结' },
+    ],
+  },
+  {
+    id: 'p4', title: '待讨论', blocks: [
+      { id: 'b9', type: 'paragraph', text: '待讨论：跨零点对账是否纳入下一轮；财务口径确认前不进入方案。' },
+      { id: 'b10', type: 'list', text: '- 等财务确认口径\n- 评估时区边界测试成本\n- 决定下一轮范围' },
+    ],
+  },
+]
+
+export const meetingMessages = [
+  { id: 'mm1', name: '林 leader', text: '跨零点对账有两处成本：时区边界测试、财务口径确认。' },
+  { id: 'mm2', name: '林 leader', text: 'A：这一轮只做白天，快；B：一起做，慢但完整。我建议 A，风险是下一轮还要再改一次。' },
+  { id: 'mm3', name: '阿岚（niuma）', text: '时区边界测试我估 1 天；如果只做白天，这轮可以省掉。' },
+]
+
+export const acceptance = {
+  title: 'R2：每月预算 + 月报',
+  summary: '按类别设置月度预算；超支在记账当场提示并在首页标红；月报含两个内联 SVG 图表；支持 JSON 导出。',
+  verify: ['打开首页，设置「餐饮」预算 1000；', '记一笔 1200，确认当场提示超支；', '进入月报页，确认两个图表与总计正确。'],
+  evidence: ['部署地址 http://10.53.44.15:41001/', 'main @ 1a9bdee', 'QA 报告：API 78/78、UI 36/36'],
+  limits: '仅内网地址，出门打不开；未上真机。',
+}

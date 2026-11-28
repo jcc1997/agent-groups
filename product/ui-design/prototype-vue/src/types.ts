@@ -1,0 +1,84 @@
+export type RoomKind = 'direct' | 'meeting' | 'acceptance'
+export type PageKind = 'leaders' | 'leader' | 'leader-config' | 'projects' | 'project' | 'project-settings' | 'settings'
+
+export type Route =
+  | { name: 'leaders' }
+  | { name: 'leader'; leaderId: string; room: RoomKind }
+  | { name: 'leader-config'; leaderId: string }
+  | { name: 'projects' }
+  | { name: 'project'; projectId: string }
+  | { name: 'project-settings'; projectId: string }
+  | { name: 'settings'; section?: string }
+
+export interface ApprovalCard {
+  kind: 'approval'
+  id: string
+  title: string
+  why: string
+  risk: string
+  status: 'pending' | 'approved' | 'rejected'
+}
+
+export interface NoticeCard {
+  kind: 'notice'
+  id: string
+  text: string
+}
+
+export type MessageCard = ApprovalCard | NoticeCard
+
+export interface Message {
+  id: string
+  from: 'leader' | 'boss'
+  name: string
+  text: string
+  card?: MessageCard
+  unread?: boolean
+  at?: string
+}
+
+export interface Leader {
+  id: string
+  name: string
+  runtime: string
+  status: 'busy' | 'idle' | 'stalled'
+  pending?: { type: 'meeting' | 'acceptance'; title: string; summary: string }
+  messages: Message[]
+}
+
+export interface Task {
+  id: string
+  title: string
+  status: 'done' | 'in_progress' | 'blocked' | 'backlog'
+  owner: string
+  at: string
+}
+
+export interface Requirement {
+  id: string
+  title: string
+  status: string
+  goal: string
+  criteria: string
+  constraints: string
+  tasks: Task[]
+}
+
+export interface Project {
+  id: string
+  name: string
+  description?: string
+  requirements: Requirement[]
+}
+
+export interface BoardBlock {
+  id: string
+  type: 'heading' | 'paragraph' | 'list' | 'table' | 'diagram'
+  text: string
+}
+
+export interface BoardPage {
+  id: string
+  title: string
+  blocks: BoardBlock[]
+}
