@@ -2,7 +2,7 @@
 
 - 状态：可 review
 - **canonical 主原型**：[`../ui-design/prototype/index.html`](../ui-design/prototype/index.html)
-- **白板实现源**：[`../ui-design/whiteboard/index.html`](../ui-design/whiteboard/index.html)
+- **白板设计源**：[`../ui-design/whiteboard/index.html`](../ui-design/whiteboard/index.html)
 - 性质：纯前端 mock，无后端、无真实 agent；用于验证信息架构、房间交互、配置、白板、文案与视觉。
 - 视觉：Layer 2 [`../ui-design/visual-system.md`](../ui-design/visual-system.md)；通用方法见 [`../ui-design/ui-framework.md`](../ui-design/ui-framework.md)。
 
@@ -17,7 +17,7 @@ open product/ui-design/prototype/index.html
 - 数据在内存里，刷新即重置；
 - 不需要起服务；主原型与白板源在同一个目录层级，会议房间点「白板」会全屏嵌入白板源。
 
-> 主原型现在是**真正的单文件**：白板 HTML 以 base64 内联进 `prototype/index.html`，通过 iframe `srcdoc` 运行，不依赖外部文件。白板源仍保留在 `whiteboard/index.html`，方便单独维护；改完运行 `node scripts/bundle-ui-prototype.mjs` 重新打包。
+> 主原型现在是**真正的单文件**：会议页直接原生渲染需求决议白板，不再使用 iframe。白板独立源仍保留在 `whiteboard/index.html`，作为设计与交互参考。
 
 ## 核心结构
 

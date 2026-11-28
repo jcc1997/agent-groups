@@ -136,8 +136,8 @@
 
 ## 10. 原型
 
-- 主原型已整合单文件：[`../ui-design/prototype/index.html`](../ui-design/prototype/index.html) 会议房间点「白板」全屏打开；白板 HTML 已内联；
-- 白板实现源：[`../ui-design/whiteboard/index.html`](../ui-design/whiteboard/index.html)；
+- 主原型已整合：[`../ui-design/prototype/index.html`](../ui-design/prototype/index.html) 进入会议直接原生渲染白板；不再用 iframe；
+- 白板设计源：[`../ui-design/whiteboard/index.html`](../ui-design/whiteboard/index.html)；主原型是简化 native 版。
 - 已实现：需求级上下文、4 个页 tab（范围/方案/风险/待讨论）、页切换、PC 居中悬浮讨论（hover 3 人看参会人、focus 输入框自动展开、收起只剩输入+发送）、手机白板/讨论 tab、真实 mermaid、简单文本编辑、左侧 handler、选中背景、远程更新自动同步演示。
 - 页的创建/排序/重命名仍未在原型暴露，留给 leader/agent 工具。
 
