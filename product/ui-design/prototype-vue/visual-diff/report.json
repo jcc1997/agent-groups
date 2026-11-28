@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-28T16:08:42.905Z",
-  "generatedAtLocal": "2026/11/29 00:08:42",
+  "generatedAt": "2026-11-28T16:42:18.552Z",
+  "generatedAtLocal": "2026/11/29 00:42:18",
   "command": "node scripts/visual-diff.mjs",
   "threshold": 0.1,
   "settleMs": 350,
@@ -97,7 +97,7 @@
     "comparable": 4,
     "partial": 1,
     "structural": 3,
-    "meanRatio": 0.031162590033469037
+    "meanRatio": 0.031147487322528054
   },
   "results": [
     {
@@ -242,7 +242,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3565
+      "elapsedMs": 3545
     },
     {
       "pageId": "settings-access",
@@ -386,7 +386,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3032
+      "elapsedMs": 3076
     },
     {
       "pageId": "leaders-root",
@@ -403,10 +403,10 @@
         "diff": "visual-diff/1440x1000/leaders-root-diff.png"
       },
       "metrics": {
-        "diffPixels": 29209,
+        "diffPixels": 28278,
         "totalPixels": 1440000,
-        "ratio": 0.02028402777777778,
-        "ratioPercent": 2.0284,
+        "ratio": 0.0196375,
+        "ratioPercent": 1.9637,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -414,7 +414,7 @@
           "height": 1000
         },
         "bboxArea": 1440000,
-        "bboxDensity": 0.02028402777777778,
+        "bboxDensity": 0.0196375,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -484,7 +484,7 @@
         "vue": {
           "title": "Agent Groups · Vue Prototype",
           "scrollHeight": 1000,
-          "mainScrollHeight": 1020,
+          "mainScrollHeight": 960,
           "viewport": [
             1440,
             1000
@@ -513,13 +513,13 @@
               248,
               181,
               280,
-              620
+              791
             ],
             "room": [
               552,
               181,
               848,
-              620
+              791
             ],
             "board": null,
             "settingsContent": null
@@ -540,7 +540,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3581
+      "elapsedMs": 3544
     },
     {
       "pageId": "leaders-root",
@@ -557,10 +557,10 @@
         "diff": "visual-diff/390x844/leaders-root-diff.png"
       },
       "metrics": {
-        "diffPixels": 12809,
+        "diffPixels": 13259,
         "totalPixels": 329160,
-        "ratio": 0.03891420585733382,
-        "ratioPercent": 3.8914,
+        "ratio": 0.04028132215336007,
+        "ratioPercent": 4.0281,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -568,7 +568,7 @@
           "height": 844
         },
         "bboxArea": 329160,
-        "bboxDensity": 0.03891420585733382,
+        "bboxDensity": 0.04028132215336007,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -633,7 +633,7 @@
         "vue": {
           "title": "Agent Groups · Vue Prototype",
           "scrollHeight": 844,
-          "mainScrollHeight": 830,
+          "mainScrollHeight": 1111,
           "viewport": [
             390,
             844
@@ -660,7 +660,7 @@
             ],
             "leaderIndex": [
               16,
-              151,
+              171,
               358,
               365
             ],
@@ -684,7 +684,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2969
+      "elapsedMs": 3036
     },
     {
       "pageId": "direct-l2",
@@ -701,10 +701,10 @@
         "diff": "visual-diff/1440x1000/direct-l2-diff.png"
       },
       "metrics": {
-        "diffPixels": 31274,
+        "diffPixels": 29206,
         "totalPixels": 1440000,
-        "ratio": 0.021718055555555556,
-        "ratioPercent": 2.1718,
+        "ratio": 0.020281944444444443,
+        "ratioPercent": 2.0282,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -712,7 +712,7 @@
           "height": 1000
         },
         "bboxArea": 1440000,
-        "bboxDensity": 0.021718055555555556,
+        "bboxDensity": 0.020281944444444443,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -782,7 +782,7 @@
         "vue": {
           "title": "Agent Groups · Vue Prototype",
           "scrollHeight": 1000,
-          "mainScrollHeight": 1020,
+          "mainScrollHeight": 960,
           "viewport": [
             1440,
             1000
@@ -811,13 +811,13 @@
               248,
               181,
               0,
-              620
+              791
             ],
             "room": [
               248,
               181,
               1152,
-              620
+              791
             ],
             "board": null,
             "settingsContent": null
@@ -838,7 +838,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3535
+      "elapsedMs": 3525
     },
     {
       "pageId": "direct-l2",
@@ -855,10 +855,10 @@
         "diff": "visual-diff/390x844/direct-l2-diff.png"
       },
       "metrics": {
-        "diffPixels": 20545,
+        "diffPixels": 20356,
         "totalPixels": 329160,
-        "ratio": 0.062416454004131726,
-        "ratioPercent": 6.2416,
+        "ratio": 0.06184226515980071,
+        "ratioPercent": 6.1842,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -866,7 +866,7 @@
           "height": 844
         },
         "bboxArea": 329160,
-        "bboxDensity": 0.062416454004131726,
+        "bboxDensity": 0.06184226515980071,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -931,7 +931,7 @@
         "vue": {
           "title": "Agent Groups · Vue Prototype",
           "scrollHeight": 844,
-          "mainScrollHeight": 822,
+          "mainScrollHeight": 792,
           "viewport": [
             390,
             844
@@ -977,7 +977,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2996
+      "elapsedMs": 2987
     },
     {
       "pageId": "meeting-l1",
@@ -994,10 +994,10 @@
         "diff": "visual-diff/1440x1000/meeting-l1-diff.png"
       },
       "metrics": {
-        "diffPixels": 31758,
+        "diffPixels": 32505,
         "totalPixels": 1440000,
-        "ratio": 0.022054166666666666,
-        "ratioPercent": 2.2054,
+        "ratio": 0.022572916666666668,
+        "ratioPercent": 2.2573,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -1005,7 +1005,7 @@
           "height": 1000
         },
         "bboxArea": 1440000,
-        "bboxDensity": 0.022054166666666666,
+        "bboxDensity": 0.022572916666666668,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -1070,7 +1070,7 @@
         "vue": {
           "title": "Agent Groups · Vue Prototype",
           "scrollHeight": 1000,
-          "mainScrollHeight": 1020,
+          "mainScrollHeight": 960,
           "viewport": [
             1440,
             1000
@@ -1099,17 +1099,17 @@
               248,
               181,
               0,
-              623
+              791
             ],
             "room": [
               248,
               181,
               1152,
-              623
+              791
             ],
             "board": [
               374,
-              317,
+              309,
               900,
               460
             ],
@@ -1131,7 +1131,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3569
+      "elapsedMs": 3530
     },
     {
       "pageId": "meeting-l1",
@@ -1148,10 +1148,10 @@
         "diff": "visual-diff/390x844/meeting-l1-diff.png"
       },
       "metrics": {
-        "diffPixels": 15795,
+        "diffPixels": 16009,
         "totalPixels": 329160,
-        "ratio": 0.04798578199052133,
-        "ratioPercent": 4.7986,
+        "ratio": 0.048635921740187146,
+        "ratioPercent": 4.8636,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -1159,7 +1159,7 @@
           "height": 844
         },
         "bboxArea": 329160,
-        "bboxDensity": 0.04798578199052133,
+        "bboxDensity": 0.048635921740187146,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -1224,7 +1224,7 @@
         "vue": {
           "title": "Agent Groups · Vue Prototype",
           "scrollHeight": 844,
-          "mainScrollHeight": 822,
+          "mainScrollHeight": 792,
           "viewport": [
             390,
             844
@@ -1253,9 +1253,9 @@
             ],
             "board": [
               45,
-              202,
+              194,
               300,
-              504
+              505
             ],
             "settingsContent": null
           }
@@ -1275,7 +1275,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2994
+      "elapsedMs": 2999
     }
   ],
   "failures": []

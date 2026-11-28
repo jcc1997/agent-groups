@@ -110,7 +110,7 @@ function backToDirect() {
 
 <template>
   <section class="leader-page">
-    <PageHeader title="Leader" :sub="props.leaders.length + ' 个 leader；房间是交互载体。'">
+    <PageHeader title="Leader" :sub="props.leaders.length + ' 个 leader 需要你拍板；所有交互都在房间里。'">
       <template #actions>
         <Button>＋ 创建 leader</Button>
       </template>

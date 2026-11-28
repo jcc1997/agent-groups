@@ -1,0 +1,67 @@
+/* Single source of truth for design decisions. Values are lifted from the
+   original HTML prototype, not invented here. */
+@layer tokens, base, components, pages, utilities;
+
+@layer tokens {
+  :root {
+    /* spacing scale */
+    --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+    --space-5: 20px; --space-6: 24px; --space-8: 32px; --space-10: 40px;
+    --space-12: 48px; --space-14: 56px;
+
+    /* shell */
+    --layout-topbar: 56px;
+    --layout-sidebar: 208px;
+    --layout-page-x: 40px;
+    --layout-page-y: 32px;
+    --layout-page-bottom: 44px;
+    --layout-content-max: 1240px;
+    --layout-leader-index: 280px;
+    --nav-pad-x: 14px;
+    --nav-pad-top: 26px;
+    --nav-pad-bottom: 18px;
+    --nav-item-height: 34px;
+
+    /* page header */
+    --page-head-gap: 28px;
+    --page-head-mb: 24px;
+    --page-title-size: 40px;
+    --page-title-lh: 1.05;
+    --page-sub-mt: 9px;
+    --page-sub-size: 13px;
+    --page-sub-lh: 1.55;
+
+    /* room */
+    --room-head-px: 28px;
+    --room-head-pt: 17px;
+    --room-head-gap: 12px;
+    --room-inner-max: 900px;
+    --room-body-px: 28px;
+    --room-body-pt: 24px;
+    --room-body-pb: 26px;
+    --room-name-size: 21px;
+    --room-meta-size: 10px;
+    --room-tabs-gap: 24px;
+    --room-tabs-mt: 14px;
+    --room-tab-pad: 8px 0 12px;
+    --composer-px: 28px;
+    --composer-pt: 12px;
+    --composer-pb: 14px;
+    --msg-gap: 18px;
+    --msg-card-max: 440px;
+
+    /* settings */
+    --settings-index: 176px;
+    --settings-gap: 48px;
+    --settings-content: 720px;
+    --settings-head-num: 34px;
+    --settings-head-gap: 12px;
+    --settings-title: 22px;
+
+    /* board */
+    --board-measure: 760px;
+    --board-gutter: 34px;
+    --board-block-pt: 7px;
+    --board-block-pb: 9px;
+  }
+}

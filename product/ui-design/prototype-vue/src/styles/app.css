@@ -1,3 +1,4 @@
+@layer base {
 :root {
   color-scheme: light;
   --paper: #f8f6f1; --sheet: #fffdf9; --sheet-2: #f9f6ef; --sheet-3: #f1ece2;
@@ -10,19 +11,6 @@
   --ease: cubic-bezier(.2,.7,.2,1);
   --shadow: 0 18px 48px -18px rgba(27,26,23,.22);
 
-  /* Spacing / layout tokens — single source for shell dimensions. */
-  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
-  --space-5: 20px; --space-6: 24px; --space-8: 32px; --space-10: 40px;
-  --space-12: 48px; --space-14: 56px;
-  --layout-topbar: 56px;
-  --layout-sidebar: 208px;
-  --layout-page-x: 40px;
-  --layout-page-y: 32px;
-  --layout-content-max: 1240px;
-  --layout-settings-index: 176px;
-  --layout-settings-gap: 48px;
-  --layout-settings-content: 720px;
-  --layout-leader-index: 280px;
 }
 * { box-sizing: border-box; }
 html, body, #app { height: 100%; }
@@ -55,7 +43,7 @@ h1, h2, h3, p { margin: 0; }
 .nav-item.active .ui-icon, .nav-item.active svg { color: var(--ink); }
 .nav-item.active::before { content: ""; position: absolute; left: -6px; top: 7px; bottom: 7px; width: 2px; border-radius: 2px; background: var(--copper); }
 .main { flex: 1; min-width: 0; overflow: auto; padding: var(--layout-page-y) var(--layout-page-x) 44px; }
-.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 24px; }
+.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--page-head-gap); margin-bottom: var(--page-head-mb); }
 .page-title { font-family: var(--serif); font-size: 40px; line-height: 1.05; font-weight: 500; letter-spacing: -.02em; }
 .page-sub { color: var(--muted); font-size: 13px; line-height: 1.55; margin-top: 9px; max-width: 560px; }
 .page-actions { display: flex; gap: 7px; }
@@ -72,7 +60,7 @@ h1, h2, h3, p { margin: 0; }
 
 /* leader layout */
 .leader-page { display: flex; flex-direction: column; min-height: 100%; }
-.leader-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 24px; min-height: 560px; transition: grid-template-columns .28s var(--ease), gap .28s var(--ease); }
+.leader-layout { display: grid; grid-template-columns: var(--layout-leader-index) minmax(0, 1fr); gap: var(--space-6); min-height: 560px; transition: grid-template-columns .28s var(--ease), gap .28s var(--ease); }
 .leader-layout.collapsed { grid-template-columns: 0 minmax(0, 1fr); gap: 0; }
 .leader-index { overflow: hidden; opacity: 1; transition: opacity .18s var(--ease); }
 .leader-layout.collapsed .leader-index { opacity: 0; pointer-events: none; }
@@ -94,8 +82,8 @@ h1, h2, h3, p { margin: 0; }
 .room { background: var(--sheet); border: 1px solid var(--hair); border-radius: 12px; display: flex; flex-direction: column; min-height: 560px; height: 100%; overflow: hidden; }
 .room-head { border-bottom: 1px solid var(--hair); padding: 15px 22px 0; }
 .room-title-row { display: flex; align-items: center; gap: 10px; }
-.room-name { font-family: var(--serif); font-size: 24px; font-weight: 500; }
-.room-meta { font-family: var(--mono); font-size: 9px; color: var(--muted); display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.room-name { font-family: var(--serif); font-size: var(--room-name-size); line-height: 1.15; font-weight: 500; letter-spacing: -.01em; }
+.room-meta { font-family: var(--mono); font-size: var(--room-meta-size); color: var(--muted); display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 4px; letter-spacing: .03em; }
 .room-tabs { display: flex; gap: 22px; margin-top: 12px; overflow-x: auto; }
 .room-tab { border: 0; background: none; color: var(--muted); font-size: 12px; padding: 7px 0 10px; border-bottom: 2px solid transparent; white-space: nowrap; }
 .room-tab.active { color: var(--ink); border-color: var(--copper); }
@@ -448,3 +436,32 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .ui-split__main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .ui-split__main > .room { flex: 1; }
 .room-body { flex: 1; min-height: 0; overflow: auto; }
+
+/* Original room geometry and type */
+.leader-page { height: calc(100vh - var(--layout-topbar) - var(--layout-page-y) - 28px); min-height: 0; }
+.leader-layout { min-height: 0; }
+.leader-layout .ui-split__main { height: 100%; }
+.room-title-row { gap: 12px; }
+.room-title-row .avatar { width: 34px; height: 34px; font-size: 15px; }
+.room-name { font-size: 21px; line-height: 1.15; letter-spacing: -.01em; }
+.room-meta { font-size: 10px; gap: 7px; letter-spacing: .03em; }
+.msg > .avatar, .msg-avatar { width: 24px; height: 24px; border-radius: 5px; font-size: 11.5px; }
+.composer-hint { display: flex; justify-content: flex-end; gap: 5px; align-items: center; padding-top: 8px; font-family: var(--mono); font-size: 9px; color: var(--muted); }
+.composer-hint kbd { border: 1px solid var(--hair); border-radius: 3px; padding: 1px 4px; background: var(--sheet-2); font: inherit; color: var(--ink-2); }
+.composer-hint .sep { color: var(--hair-strong); margin: 0 4px; }
+/* Tabs: original room tab rhythm */
+.ui-tabs { gap: 24px; }
+.ui-tab { padding: 8px 0 12px; font-size: 12.5px; font-weight: 500; }
+.ui-tab.active { font-weight: 600; border-bottom-color: var(--ink); }
+.ui-tabs.ui-page-tabs { gap: 2px; }
+.ui-tabs.ui-page-tabs .ui-tab { padding: 7px 11px 9px; font-weight: 400; }
+.ui-tabs.ui-page-tabs .ui-tab.active { border-bottom-color: var(--copper); }
+
+/* Let the room fill the page shell instead of stopping at its content height. */
+.leader-layout { flex: 1; min-height: 0; }
+.room { min-height: 0; }
+@media (max-width: 720px) {
+  .room { min-height: calc(100vh - 140px); }
+}
+
+}

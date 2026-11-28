@@ -1,3 +1,4 @@
+@layer components {
 /*
  * Shared UI kit (prototype layer).
  *
@@ -190,4 +191,6 @@
 .ui-row--setting .ui-row__leading:empty,
 .ui-row--setting .ui-row__trailing:empty {
   display: none;
+}
+
 }

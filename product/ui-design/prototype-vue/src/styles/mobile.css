@@ -1,3 +1,4 @@
+@layer utilities {
 /* ==========================================================================
    Mobile / responsive shell — loaded after app.css on purpose.
 
@@ -686,4 +687,6 @@
   .ob-stat-row b {
     font-size: 20px;
   }
+}
+
 }

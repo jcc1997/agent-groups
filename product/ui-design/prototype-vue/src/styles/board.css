@@ -1,3 +1,4 @@
+@layer pages {
 /* ==========================================================================
    Board / discussion — meeting room content.
 
@@ -11,7 +12,6 @@
    ========================================================================== */
 
 .board-workspace {
-  --board-measure: 760px;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -35,7 +35,7 @@
 .board-blocks {
   width: 100%;
   max-width: var(--board-measure);
-  padding-left: 34px;
+  padding-left: var(--board-gutter);
 }
 
 .board-block {
@@ -220,4 +220,6 @@
     max-height: none;
     margin-top: 0;
   }
+}
+
 }

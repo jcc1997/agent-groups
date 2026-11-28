@@ -1,3 +1,4 @@
+@layer pages {
 /*
  * Page-level adoptions of the shared UI kit.
  *
@@ -8,15 +9,15 @@
 
 /* --- Settings: restored 176 / 720 / 48 directory rail -------------------- */
 .settings-page .ui-split {
-  grid-template-columns: 176px minmax(0, 720px);
-  gap: 48px;
+  grid-template-columns: var(--settings-index) minmax(0, var(--settings-content));
+  gap: var(--settings-gap);
 }
 .settings-page .ui-split__index {
   border-right: 0;
   padding-right: 0;
 }
 .settings-page .ui-section-head {
-  padding-bottom: 4px;
+  padding-bottom: var(--space-1);
 }
 .settings-page .ui-section-head > .set-desc {
   margin-top: 12px;
@@ -166,4 +167,6 @@
 }
 .leader-config .config-field {
   margin-top: 14px;
+}
+
 }

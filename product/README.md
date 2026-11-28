@@ -56,6 +56,8 @@
 | [review/ia-review-v1.md](review/ia-review-v1.md) | 信息架构 review：会议/白板/配置层级问题与目标模型 |
 | [review/html-fidelity-checklist.md](review/html-fidelity-checklist.md) | Vue 原型对原 HTML 的还原验收清单 |
 | [review/vue-prototype-acceptance.md](review/vue-prototype-acceptance.md) | Vue 原型验收说明：路由/双端/组件/状态 |
+| [ui-design/spacing-system.md](ui-design/spacing-system.md) | 间距/布局 token、CSS 分层、组件间距表与视觉回归 |
+| [review/vue-prototype-acceptance.md](review/vue-prototype-acceptance.md) | Vue 原型验收入口 |
 
 ## v1.5 完成度
 
