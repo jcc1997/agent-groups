@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1700" height="1020" viewBox="0 0 1700 1020">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#4a5160"/></marker><marker id="c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2f5bdb"/></marker></defs>
+<rect width="100%" height="100%" fill="#f5f6f8"/>
+<text x="40" y="44" text-anchor="start" font-family="PingFang SC" font-size="19" font-weight="600" fill="#14161b">时序：你在会上说一句，到三个人各自回应</text>
+<text x="40" y="70" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#6d7280">同一条消息只追加一次；每个成员的水位各自推进；谁不在场就地停住</text>
+<rect x="72" y="100" width="156" height="46" rx="9" fill="#fff" stroke="#e6e8ee"/>
+<text x="150" y="128" text-anchor="middle" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">你（网页）</text>
+<line x1="150" y1="146" x2="150" y2="960" stroke="#dfe3ec" stroke-width="1.2" stroke-dasharray="4 5"/>
+<rect x="352" y="100" width="156" height="46" rx="9" fill="#fff" stroke="#e6e8ee"/>
+<text x="430" y="128" text-anchor="middle" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">消息总线</text>
+<line x1="430" y1="146" x2="430" y2="960" stroke="#dfe3ec" stroke-width="1.2" stroke-dasharray="4 5"/>
+<rect x="632" y="100" width="156" height="46" rx="9" fill="#fff" stroke="#e6e8ee"/>
+<text x="710" y="128" text-anchor="middle" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">分发器</text>
+<line x1="710" y1="146" x2="710" y2="960" stroke="#dfe3ec" stroke-width="1.2" stroke-dasharray="4 5"/>
+<rect x="932" y="100" width="156" height="46" rx="9" fill="#fff" stroke="#e6e8ee"/>
+<text x="1010" y="128" text-anchor="middle" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">leader 会话</text>
+<line x1="1010" y1="146" x2="1010" y2="960" stroke="#dfe3ec" stroke-width="1.2" stroke-dasharray="4 5"/>
+<rect x="1212" y="100" width="156" height="46" rx="9" fill="#fff" stroke="#e6e8ee"/>
+<text x="1290" y="128" text-anchor="middle" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">阿岚 会话</text>
+<line x1="1290" y1="146" x2="1290" y2="960" stroke="#dfe3ec" stroke-width="1.2" stroke-dasharray="4 5"/>
+<rect x="1462" y="100" width="156" height="46" rx="9" fill="#fff" stroke="#e6e8ee"/>
+<text x="1540" y="128" text-anchor="middle" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">平台 MCP</text>
+<line x1="1540" y1="146" x2="1540" y2="960" stroke="#dfe3ec" stroke-width="1.2" stroke-dasharray="4 5"/>
+<path d="M150,200 L430,200" fill="none" stroke="#4a5160" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="290.0" y="192" text-anchor="middle" font-family="PingFang SC" font-size="11.5" font-weight="500" fill="#4a5160">① 发言：先看方案 A</text>
+<path d="M430,258 L710,258" fill="none" stroke="#4a5160" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="570.0" y="250" text-anchor="middle" font-family="PingFang SC" font-size="11.5" font-weight="500" fill="#4a5160">② 有新条目 seq=40</text>
+<rect x="614" y="292" width="192" height="34" rx="7" fill="#f7f9ff" stroke="#dbe6ff"/>
+<text x="710" y="314" text-anchor="middle" font-family="PingFang SC" font-size="11.5" fill="#2f5bdb">③ 查水位，算目标＝全体</text>
+<path d="M710,374 L1010,374" fill="none" stroke="#4a5160" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="860.0" y="366" text-anchor="middle" font-family="PingFang SC" font-size="11.5" font-weight="500" fill="#4a5160">④ deliver(queue) m40</text>
+<path d="M710,422 L1290,422" fill="none" stroke="#4a5160" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="1000.0" y="414" text-anchor="middle" font-family="PingFang SC" font-size="11.5" font-weight="500" fill="#4a5160">④ deliver(queue) m40</text>
+<path d="M1290,480 L710,480" fill="none" stroke="#8a93a3" stroke-width="1.5" marker-end="url(#a)" stroke-dasharray="5 4"/>
+<text x="1000.0" y="472" text-anchor="middle" font-family="PingFang SC" font-size="11.5" font-weight="500" fill="#8a93a3">⑤ 回执：收到（还不答）</text>
+<path d="M710,532 L430,532" fill="none" stroke="#4a5160" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="570.0" y="524" text-anchor="middle" font-family="PingFang SC" font-size="11.5" font-weight="500" fill="#4a5160">⑥ 水位前移：阿岚→40</text>
+<path d="M1290,590 L1540,590" fill="none" stroke="#2f5bdb" stroke-width="1.5" marker-end="url(#c)"/>
+<text x="1415.0" y="582" text-anchor="middle" font-family="PingFang SC" font-size="11.5" font-weight="500" fill="#2f5bdb">⑦ room.say：我去看 A 的成本</text>
+<path d="M1540,642 L430,642" fill="none" stroke="#2f5bdb" stroke-width="1.5" marker-end="url(#c)"/>
+<text x="985.0" y="634" text-anchor="middle" font-family="PingFang SC" font-size="11.5" font-weight="500" fill="#2f5bdb">⑧ append seq=41（replyTo=40）</text>
+<path d="M430,700 L710,700" fill="none" stroke="#4a5160" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="570.0" y="692" text-anchor="middle" font-family="PingFang SC" font-size="11.5" font-weight="500" fill="#4a5160">⑨ 有新条目 seq=41</text>
+<path d="M710,758 L1010,758" fill="none" stroke="#4a5160" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="860.0" y="750" text-anchor="middle" font-family="PingFang SC" font-size="11.5" font-weight="500" fill="#4a5160">⑩ deliver m41（锚点指到板上）</text>
+<rect x="60" y="860" width="1580" height="76" rx="10" fill="#ffffff" stroke="#e6e8ee"/>
+<text x="80" y="888" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">注意三件事：</text>
+<text x="80" y="912" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d7280">④ 只拿到回执，不等答案，所以谁慢都不拖累别人；⑤ 水位按人推进，所以线程可以只推两个人的；⑥ 不在场的人水位不动，消息就攒着。</text>
+</svg>

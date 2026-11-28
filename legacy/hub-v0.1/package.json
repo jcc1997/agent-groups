@@ -1,0 +1,14 @@
+{
+  "name": "agent-groups-hub",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Agent Groups 本地 hub：项目 / 需求 / 房间（会议）/ 消息 / 批准 / SSE",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "smoke": "bash scripts/smoke.sh"
+  }
+}

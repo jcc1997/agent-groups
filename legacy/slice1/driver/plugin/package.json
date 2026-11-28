@@ -1,0 +1,16 @@
+{
+  "name": "ag-driver-host",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Agent Groups driver: Host-only DSH bundle that attaches one DSH agent to the platform hub over a unix socket",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

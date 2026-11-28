@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1180" viewBox="0 0 1600 1180">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#4a5160"/></marker><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2f5bdb"/></marker><marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#0d8050"/></marker><marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#b26a00"/></marker></defs>
+<rect width="100%" height="100%" fill="#f5f6f8"/>
+<text x="44" y="46" font-family="PingFang SC" font-size="19" font-weight="600" fill="#14161b">流程一：一条消息怎么进房间</text>
+<text x="44" y="72" font-family="PingFang SC" font-size="12.5" fill="#6d7280">从谁发，到它落在每个该收到的人的通道里</text>
+<rect x="90" y="120" width="900" height="96" rx="12" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<circle cx="60" cy="168" r="13" fill="#14161b"/>
+<text x="60" y="173" text-anchor="middle" font-family="PingFang SC" font-size="12" font-weight="700" fill="#ffffff">1</text>
+<text x="116" y="154" text-anchor="start" font-family="PingFang SC" font-size="14" font-weight="600" fill="#14161b">发起</text>
+<text x="116" y="182" text-anchor="start" font-family="PingFang SC" font-size="12" font-weight="400" fill="#3c414d">你在网页说一句；或 agent 调 room.say / thread.say 发一条。</text>
+<path d="M540.0,216 L540.0,246" fill="none" stroke="#4a5160" stroke-width="1.7" marker-end="url(#a)"/>
+<rect x="90" y="246" width="900" height="96" rx="12" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<circle cx="60" cy="294" r="13" fill="#14161b"/>
+<text x="60" y="299" text-anchor="middle" font-family="PingFang SC" font-size="12" font-weight="700" fill="#ffffff">2</text>
+<text x="116" y="280" text-anchor="start" font-family="PingFang SC" font-size="14" font-weight="600" fill="#14161b">校验</text>
+<text x="116" y="308" text-anchor="start" font-family="PingFang SC" font-size="12" font-weight="400" fill="#3c414d">是不是这个房间的成员；这种消息类型它能不能发（派活只有 leader、报错只能上报）；工作房间里 boss 只能读。</text>
+<path d="M540.0,342 L540.0,372" fill="none" stroke="#4a5160" stroke-width="1.7" marker-end="url(#a)"/>
+<rect x="90" y="372" width="900" height="96" rx="12" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<circle cx="60" cy="420" r="13" fill="#14161b"/>
+<text x="60" y="425" text-anchor="middle" font-family="PingFang SC" font-size="12" font-weight="700" fill="#ffffff">3</text>
+<text x="116" y="406" text-anchor="start" font-family="PingFang SC" font-size="14" font-weight="600" fill="#14161b">追加</text>
+<text x="116" y="434" text-anchor="start" font-family="PingFang SC" font-size="12" font-weight="400" fill="#3c414d">写进房间的消息列表，分配序号。只追加，不修改，全局单调。</text>
+<path d="M540.0,468 L540.0,498" fill="none" stroke="#4a5160" stroke-width="1.7" marker-end="url(#a)"/>
+<rect x="90" y="498" width="900" height="96" rx="12" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<circle cx="60" cy="546" r="13" fill="#14161b"/>
+<text x="60" y="551" text-anchor="middle" font-family="PingFang SC" font-size="12" font-weight="700" fill="#ffffff">4</text>
+<text x="116" y="532" text-anchor="start" font-family="PingFang SC" font-size="14" font-weight="600" fill="#14161b">归属</text>
+<text x="116" y="560" text-anchor="start" font-family="PingFang SC" font-size="12" font-weight="400" fill="#3c414d">如果是被某批投递触发后说的话，记下 replyTo 指向触发它的那条消息。</text>
+<path d="M540.0,594 L540.0,624" fill="none" stroke="#4a5160" stroke-width="1.7" marker-end="url(#a)"/>
+<rect x="90" y="624" width="900" height="96" rx="12" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<circle cx="60" cy="672" r="13" fill="#14161b"/>
+<text x="60" y="677" text-anchor="middle" font-family="PingFang SC" font-size="12" font-weight="700" fill="#ffffff">5</text>
+<text x="116" y="658" text-anchor="start" font-family="PingFang SC" font-size="14" font-weight="600" fill="#14161b">算目标</text>
+<text x="116" y="686" text-anchor="start" font-family="PingFang SC" font-size="12" font-weight="400" fill="#3c414d">房间消息 → 除发送者外的全体成员；线程消息 → 该线程的关注用户（除发送者）。</text>
+<path d="M540.0,720 L540.0,750" fill="none" stroke="#4a5160" stroke-width="1.7" marker-end="url(#a)"/>
+<rect x="90" y="750" width="900" height="96" rx="12" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<circle cx="60" cy="798" r="13" fill="#14161b"/>
+<text x="60" y="803" text-anchor="middle" font-family="PingFang SC" font-size="12" font-weight="700" fill="#ffffff">6</text>
+<text x="116" y="784" text-anchor="start" font-family="PingFang SC" font-size="14" font-weight="600" fill="#14161b">落 inbox</text>
+<text x="116" y="812" text-anchor="start" font-family="PingFang SC" font-size="12" font-weight="400" fill="#3c414d">对每个目标成员，把这条消息放进它在这个房间的通道。到此为止，发送结束。</text>
+<path d="M540.0,846 L540.0,876" fill="none" stroke="#4a5160" stroke-width="1.7" marker-end="url(#a)"/>
+<rect x="90" y="876" width="900" height="96" rx="12" fill="#f5fbf8" stroke="#d9efe4" stroke-width="1"/>
+<circle cx="60" cy="924" r="13" fill="#14161b"/>
+<text x="60" y="929" text-anchor="middle" font-family="PingFang SC" font-size="12" font-weight="700" fill="#ffffff">7</text>
+<text x="116" y="910" text-anchor="start" font-family="PingFang SC" font-size="14" font-weight="600" fill="#14161b">返回</text>
+<text x="116" y="938" text-anchor="start" font-family="PingFang SC" font-size="12" font-weight="400" fill="#3c414d">给发送方一个消息编号（网页是一次 HTTP 响应，agent 是一次工具返回）。</text>
+<rect x="1050" y="120" width="480" height="200" rx="12" fill="#fffdf8" stroke="#f6e3c4" stroke-width="1"/>
+<text x="1068" y="150" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#b26a00">发送方不关心谁收到了</text>
+<text x="1068" y="178" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d6455">发送只做两件事：写进房间、放进通道。</text>
+<text x="1068" y="202" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d6455">此后谁先看到、谁慢谁快，都不影响发送成功。</text>
+<text x="1068" y="238" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="600" fill="#b26a00">这样做的原因：</text>
+<text x="1068" y="262" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d6455">发送方如果等接收方，一个慢会话就能卡死整条</text>
+<text x="1068" y="286" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d6455">链路。写和收必须解耦。</text>
+<rect x="1050" y="350" width="480" height="300" rx="12" fill="#f7f9ff" stroke="#dbe6ff" stroke-width="1"/>
+<text x="1068" y="380" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#2f5bdb">三种消息类型</text>
+<text x="1068" y="408" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#3c414d">说话 utterance：对白，房间成员都能发</text>
+<text x="1068" y="432" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#3c414d">派活 assignment：只有工作房间的 leader 能发</text>
+<text x="1068" y="456" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#3c414d">报错 error：会话或平台上报失败</text>
+<text x="1068" y="492" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#2f5bdb">两条硬规矩</text>
+<text x="1068" y="520" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#3c414d">① 不把消息投回发送者自己</text>
+<text x="1068" y="544" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#3c414d">② 一个回合最多产生一条自动归属消息</text>
+<text x="1068" y="580" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#3c414d">线程不会因为一条消息自动产生：</text>
+<text x="1068" y="604" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#3c414d">必须有人在某条消息下发出第一条线程消息。</text>
+<text x="1068" y="628" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#3c414d">@ 只把人加进关注名单，不创线程。</text>
+<rect x="90" y="1030" width="900" height="110" rx="12" fill="#fcfcfd" stroke="#e6e8ee" stroke-width="1"/>
+<text x="110" y="1062" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">一句话：发送 = 落库 + 分发到通道。它在毫秒级完成，不等任何人回应。</text>
+<text x="110" y="1090" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d7280">真正会慢的部分（会话跑一轮、模型思考）全在接收流程里。</text>
+<text x="110" y="1116" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#9aa0ab">所以网页上你发完立刻能看到自己的消息，不必等 leader 回话。</text>
+</svg>

@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1720" height="1060" viewBox="0 0 1720 1060">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#7d8696"/></marker><marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#b26a00"/></marker></defs>
+<rect width="100%" height="100%" fill="#f5f6f8"/>
+<text x="40" y="44" text-anchor="start" font-family="PingFang SC" font-size="19" font-weight="600" fill="#14161b">房间里面有什么：一群人、一条时间线、每人一条通道和一条水位</text>
+<text x="40" y="70" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#6d7280">房间消息叫醒全体；线程消息只叫醒这条线的关注用户</text>
+<rect x="40" y="96" width="1640" height="920" rx="18" fill="#ffffff" stroke="#c9d3ea" stroke-width="1.5"/>
+<text x="60" y="128" text-anchor="start" font-family="PingFang SC" font-size="14" font-weight="650" fill="#2f5bdb">房间（聚合根）</text>
+<rect x="60" y="146" width="1600" height="50" rx="10" fill="#fbfcff" stroke="#dbe6ff" stroke-width="1"/>
+<text x="78" y="177" text-anchor="start" font-family="PingFang SC" font-size="12" font-weight="400" fill="#3c414d">房间信息：编号 r_7 · 类型 工作房间 · 标题「底稿那一档怎么走」 · 挂在需求「素材批量出图」下 · 开着</text>
+<text x="80" y="238" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#3c414d">消息列表（房间这一层）</text>
+<rect x="80" y="248" width="520" height="58" rx="10" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="96" y="271" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="600" fill="#2f5bdb">m_38 · leader · 说话</text>
+<text x="96" y="293" text-anchor="start" font-family="PingFang SC" font-size="12" font-weight="400" fill="#3c414d">图生图稳，但贵四成</text>
+<rect x="80" y="318" width="520" height="58" rx="10" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="96" y="341" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="600" fill="#2f5bdb">m_39 · 你 · 说话</text>
+<text x="96" y="363" text-anchor="start" font-family="PingFang SC" font-size="12" font-weight="400" fill="#3c414d">@阿禾 四成是按现价算的？</text>
+<rect x="80" y="388" width="520" height="58" rx="10" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="96" y="411" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="600" fill="#2f5bdb">m_40 · leader · 派活</text>
+<text x="96" y="433" text-anchor="start" font-family="PingFang SC" font-size="12" font-weight="400" fill="#3c414d">阿岚，把成本那张表摆上来</text>
+<rect x="80" y="458" width="520" height="58" rx="10" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="96" y="481" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="600" fill="#2f5bdb">m_41 · 阿岚 · 说话</text>
+<text x="96" y="503" text-anchor="start" font-family="PingFang SC" font-size="12" font-weight="400" fill="#3c414d">摆好了，一万张差 1200 块</text>
+<text x="80" y="542" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#8a93a3">消息只往后加，不修改；每条可以带一个画布锚点</text>
+<rect x="650" y="248" width="440" height="300" rx="12" fill="#fffdf8" stroke="#f6e3c4" stroke-width="1"/>
+<text x="670" y="278" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#8a5a00">线程（挂在 m_40 上）</text>
+<text x="670" y="304" text-anchor="start" font-family="PingFang SC" font-size="12" font-weight="400" fill="#6d6455">关注用户：leader、阿岚</text>
+<line x1="670" y1="316" x2="1070" y2="316" stroke="#f3e3c6"/>
+<text x="670" y="342" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d6455">m_42  leader：这张表按哪档价算的</text>
+<text x="670" y="366" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d6455">m_43  阿岚：按当前单价</text>
+<text x="670" y="390" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d6455">m_44  leader：好，收到</text>
+<text x="670" y="424" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#8a7a5f">只有主动开才有：开线的人 + 被 @ 的人 = 关注用户</text>
+<text x="670" y="448" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#8a7a5f">线里说什么，只叫醒名单上的人</text>
+<text x="670" y="472" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#b4a184">其他人翻得到，但不会被打断</text>
+<text x="670" y="506" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#b4a184">线程有自己的消息列表和一条自己的水位</text>
+<path d="M602,417 L650,417" fill="none" stroke="#b26a00" stroke-width="1.6" marker-end="url(#o)" stroke-dasharray="6 5"/>
+<text x="608" y="404" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="500" fill="#b26a00">开了线 →</text>
+<rect x="1140" y="248" width="520" height="300" rx="12" fill="#fcfcfd" stroke="#e6e8ee" stroke-width="1"/>
+<text x="1160" y="278" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">消息只有三种</text>
+<text x="1160" y="306" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d7280">说话 utterance：对白，谁都可能发</text>
+<text x="1160" y="330" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d7280">派活 assignment：只有工作房间的 leader 能发</text>
+<text x="1160" y="354" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d7280">报错 error：会话或平台上报失败</text>
+<text x="1160" y="392" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">消息落在哪</text>
+<text x="1160" y="420" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d7280">房间这一层：全体成员都被叫醒</text>
+<text x="1160" y="444" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d7280">某条线程里：只叫醒这条线的关注用户</text>
+<text x="1160" y="482" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="600" fill="#14161b">谁能读？</text>
+<text x="1160" y="506" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#8a93a3">全体成员都能读；不被叫醒 ≠ 看不到</text>
+<path d="M340,520 L340,600 L800,600" fill="none" stroke="#7d8696" stroke-width="1.6"/>
+<path d="M300,600 L300,672" fill="none" stroke="#7d8696" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M800,600 L800,672" fill="none" stroke="#7d8696" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M1300,600 L1300,672" fill="none" stroke="#7d8696" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M870,548 L870,620 L1310,620" fill="none" stroke="#b26a00" stroke-width="1.6" stroke-dasharray="6 5"/>
+<path d="M1310,620 L1310,672" fill="none" stroke="#b26a00" stroke-width="1.6" marker-end="url(#o)" stroke-dasharray="6 5"/>
+<text x="360" y="592" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="500" fill="#7d8696">房间消息 → 叫醒全体</text>
+<text x="880" y="638" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="500" fill="#b26a00">线程消息 → 只叫醒关注用户</text>
+<rect x="80" y="672" width="500" height="180" rx="12" fill="#fbfcff" stroke="#dbe6ff" stroke-width="1"/>
+<text x="100" y="704" text-anchor="start" font-family="PingFang SC" font-size="14" font-weight="650" fill="#14161b">你</text>
+<text x="100" y="728" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#8a93a3">boss · 工作房间只读</text>
+<rect x="100" y="744" width="460" height="28" rx="7" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="112" y="763" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#3c414d">通道：空</text>
+<rect x="100" y="780" width="460" height="28" rx="7" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="112" y="799" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#3c414d">水位 m_41</text>
+<text x="100" y="834" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#8a93a3">被叫醒：房间消息</text>
+<rect x="560" y="672" width="500" height="180" rx="12" fill="#fbfcff" stroke="#dbe6ff" stroke-width="1"/>
+<text x="580" y="704" text-anchor="start" font-family="PingFang SC" font-size="14" font-weight="650" fill="#14161b">leader</text>
+<text x="580" y="728" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#8a93a3">leader</text>
+<rect x="580" y="744" width="460" height="28" rx="7" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="592" y="763" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#3c414d">通道：排队 1 条</text>
+<rect x="580" y="780" width="460" height="28" rx="7" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="592" y="799" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#3c414d">水位 m_41</text>
+<text x="580" y="834" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#8a93a3">被叫醒：房间消息 + 线程</text>
+<rect x="1040" y="672" width="500" height="180" rx="12" fill="#fbfcff" stroke="#dbe6ff" stroke-width="1"/>
+<text x="1060" y="704" text-anchor="start" font-family="PingFang SC" font-size="14" font-weight="650" fill="#14161b">阿岚</text>
+<text x="1060" y="728" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#8a93a3">worker</text>
+<rect x="1060" y="744" width="460" height="28" rx="7" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="1072" y="763" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#3c414d">通道：正在投 m_40</text>
+<rect x="1060" y="780" width="460" height="28" rx="7" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="1072" y="799" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#3c414d">水位 m_41</text>
+<text x="1060" y="834" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#8a93a3">被叫醒：房间消息 + 线程</text>
+<text x="80" y="900" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d7280">一条消息的一生：追加一次 → 算出该叫醒谁 → 放进对应成员的通道 → 会话闲就批量喂进去、忙就排队 → 拿回执 → 水位前移</text>
+<text x="80" y="926" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d7280">谁不在，水位就停住；回来时把积压攒成一条摘要补给它，不逐条补</text>
+<text x="80" y="960" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#2f5bdb">一句话：房间算「该谁」；通道管「怎么送」；水位记「送到哪」</text>
+</svg>

@@ -1,0 +1,807 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Agent Groups</title>
+<style>
+  :root{
+    --bg:#f2f3f6; --surface:#fff; --ink:#14161b; --ink2:#3c414d;
+    --muted:#6d7280; --faint:#9aa0ab; --line:#e6e8ee; --line2:#eef0f4;
+    --accent:#2f5bdb; --accent-bg:#eef3ff;
+    --m:#2f6feb; --m-bg:#f3f7ff; --m-line:#dbe6ff;
+    --a:#b26a00; --a-bg:#fffaf1; --a-line:#f6e3c4;
+    --v:#0d8050; --v-bg:#f3fbf7; --v-line:#d5eee1;
+    --r:12px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%}
+  body{
+    background:var(--bg);color:var(--ink);
+    font:14px/22px -apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased;letter-spacing:.1px;
+  }
+  button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
+
+  .app{display:flex;height:100dvh;overflow:hidden}
+
+  /* rail */
+  .rail{
+    width:64px;flex:0 0 64px;display:flex;flex-direction:column;align-items:center;
+    padding:16px 0 14px;gap:6px;border-right:1px solid var(--line);background:rgba(255,255,255,.6);
+  }
+  .logo{
+    width:30px;height:30px;border-radius:9px;background:var(--ink);color:#fff;
+    display:grid;place-items:center;font-size:13px;font-weight:700;margin-bottom:14px;
+  }
+  .rail button{
+    width:40px;height:40px;border-radius:11px;display:grid;place-items:center;
+    font-size:12.5px;color:var(--muted);
+  }
+  .rail button:hover{background:#fff}
+  .rail button.on{background:#fff;color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(20,22,27,.08)}
+  .rail .grow{flex:1}
+  .avatar{width:29px;height:29px;border-radius:50%;background:#eae5da;color:#7b6440;display:grid;place-items:center;font-size:11.5px}
+
+  /* main */
+  .main{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+  .view{display:none;flex:1;min-height:0;flex-direction:column;background:var(--surface)}
+  .view.on{display:flex}
+
+  .head{
+    flex:0 0 auto;display:flex;align-items:center;gap:12px;
+    padding:18px 26px 14px;border-bottom:1px solid var(--line2);
+  }
+  .head h1{font-size:16px;font-weight:650;letter-spacing:-.01em}
+  .head .sub{font-size:11.5px;color:var(--faint);margin-top:2px}
+  .head .right{margin-left:auto;display:flex;gap:8px}
+  .icon-btn{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;color:var(--muted);border:1px solid var(--line);background:#fff}
+  .back{display:none;width:32px;height:32px;border-radius:9px;color:var(--muted);font-size:20px;line-height:1}
+
+  /* buttons */
+  .btn{border-radius:9px;padding:8px 16px;font-size:13px;font-weight:600;border:1px solid transparent}
+  .btn.primary{background:var(--ink);color:#fff}
+  .btn.ghost{background:#fff;border-color:var(--line);color:var(--ink2);font-weight:500}
+  .btn.sm{padding:6px 12px;font-size:12.5px}
+
+  /* ---------- todo ---------- */
+  .scroll{flex:1;overflow-y:auto;padding:20px 26px 40px}
+  .stack{display:flex;flex-direction:column;gap:12px;max-width:880px}
+  .card{
+    position:relative;border:1px solid var(--line);border-radius:var(--r);background:#fff;
+    padding:18px 20px 16px;display:flex;flex-direction:column;gap:14px;
+    transition:box-shadow .16s ease,border-color .16s ease;
+  }
+  .card:hover{box-shadow:0 10px 30px -24px rgba(20,22,27,.6);border-color:#d9dde6}
+  .card.m{background:var(--m-bg);border-color:var(--m-line)}
+  .card.a{background:var(--a-bg);border-color:var(--a-line)}
+  .card.v{background:var(--v-bg);border-color:var(--v-line)}
+  .card.m:hover{border-color:#c3d6ff}
+  .card.a:hover{border-color:#efd2a4}
+  .card.v:hover{border-color:#bfe4d2}
+
+  .crow{display:flex;align-items:flex-start;gap:12px}
+  .who{display:flex;align-items:center;gap:10px;min-width:0;flex:1}
+  .av{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:10px;font-weight:600;flex:0 0 24px}
+  .av.big{width:34px;height:34px;flex:0 0 34px;font-size:12.5px}
+  .av.lead{background:var(--ink);color:#fff}
+  .av.you{background:#eae5da;color:#7b6440}
+  .av.w1{background:#e7edff;color:#2f52b8}
+  .av.w2{background:#e4f5ec;color:#0d7a4c}
+  .who .nm{font-size:13.5px;font-weight:650;letter-spacing:-.005em}
+  .who .pj{font-size:11.5px;color:var(--faint);margin-top:1px}
+
+  .kind{
+    font-size:11.5px;font-weight:650;letter-spacing:.08em;padding:5px 10px;border-radius:7px;flex:0 0 auto;
+  }
+  .kind.m{background:var(--m);color:#fff}
+  .kind.a{background:var(--a);color:#fff}
+  .kind.v{background:var(--v);color:#fff}
+
+  .card h3{font-size:15px;font-weight:650;letter-spacing:-.01em;line-height:1.45}
+  .facts{display:flex;flex-direction:column;gap:6px}
+  .fact{display:flex;gap:12px;align-items:baseline;min-width:0}
+  .fact .k{flex:0 0 54px;font-size:11.5px;color:var(--faint)}
+  .fact .v{flex:1;min-width:0;font-size:12.5px;color:var(--ink2);line-height:20px}
+  .cfoot{display:flex;justify-content:flex-end;align-items:center;gap:10px;
+    padding-top:12px;border-top:1px solid rgba(20,22,27,.055)}
+  .cfoot .note{font-size:11.5px;color:var(--faint);margin-right:auto}
+
+  /* ---------- chat ---------- */
+  .body{flex:1;display:flex;min-height:0}
+  .chat{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+  .stream{flex:1;overflow-y:auto;padding:22px 26px 6px;display:flex;flex-direction:column;gap:22px}
+  .msg{display:flex;gap:11px;min-width:0}
+  .msg .b{flex:1;min-width:0}
+  .mh{display:flex;align-items:baseline;gap:8px;margin-bottom:5px}
+  .mh b{font-size:12.5px;font-weight:650}
+  .mh time{font-size:11px;color:#b8bdc7}
+  .txt{font-size:14px;line-height:22px;color:#20242c;max-width:600px;overflow-wrap:anywhere}
+  .txt .at{color:var(--accent);font-weight:500}
+  .jump{
+    display:inline-flex;align-items:center;gap:5px;margin-top:7px;
+    font-size:11.5px;color:var(--accent);background:var(--accent-bg);
+    border:1px solid #dde6ff;border-radius:6px;padding:3px 8px;
+  }
+  .jump:hover{background:#e4ecff}
+
+  .composer{flex:0 0 auto;padding:10px 26px calc(18px + env(safe-area-inset-bottom))}
+  .inputbox{
+    border:1px solid var(--line);border-radius:14px;background:#fff;padding:12px 14px;
+    box-shadow:0 1px 2px rgba(20,22,27,.04);
+  }
+  .inputbox:focus-within{border-color:#c9d3ea;box-shadow:0 0 0 3px rgba(47,91,219,.08)}
+  .inputbox input{width:100%;border:none;outline:none;font:inherit;color:var(--ink);background:none}
+  .inputbox input::placeholder{color:#b4b9c3}
+  .ibrow{display:flex;align-items:center;justify-content:space-between;margin-top:8px}
+  .tools{display:flex;gap:14px;color:#b4b9c3;font-size:13px}
+  .send{background:var(--ink);color:#fff;font-size:12px;font-weight:600;border-radius:8px;padding:5px 13px}
+
+  /* ---------- canvas ---------- */
+  .board{
+    width:46%;min-width:380px;flex:0 0 auto;border-left:1px solid var(--line2);
+    position:relative;background:#fbfbfc;overflow:hidden;display:flex;flex-direction:column;
+  }
+  .cv{flex:1;position:relative;overflow:hidden;cursor:grab}
+  .cv.drag{cursor:grabbing}
+  .world{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
+  .node{
+    position:absolute;background:#fff;border:1px solid var(--line);border-radius:12px;
+    padding:14px 16px;box-shadow:0 2px 10px -8px rgba(20,22,27,.5);
+  }
+  .node h4{font-size:12.5px;font-weight:650;margin-bottom:8px;color:var(--ink)}
+  .node p{font-size:11.5px;line-height:18px;color:var(--ink2)}
+  .node .tag{font-size:10.5px;color:var(--faint);margin-bottom:6px;letter-spacing:.04em}
+  .node.c1{border-color:var(--m-line);background:#fbfcff}
+  .node.c2{border-color:var(--a-line);background:#fffdf9}
+  pre{
+    font:10.5px/17px "SF Mono",Menlo,Consolas,monospace;color:#4a5160;
+    background:#f7f8fa;border:1px solid var(--line2);border-radius:7px;padding:8px 10px;margin-top:8px;overflow:hidden;
+  }
+  pre .k{color:#7c5cf0}pre .s{color:#0d8050}
+
+  .cvbar{
+    position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:6px;
+    padding:10px 12px;background:linear-gradient(transparent,rgba(251,251,252,.92) 40%);
+  }
+  .cbtn{
+    width:30px;height:30px;border-radius:8px;border:1px solid var(--line);background:#fff;
+    display:grid;place-items:center;font-size:13px;color:var(--ink2);
+  }
+  .cbtn:hover{border-color:#cdd3e0}
+  .cbtn.wide{width:auto;padding:0 10px;font-size:11.5px}
+  .zoominfo{font-size:11px;color:var(--faint);margin-left:auto}
+
+  /* mobile board drawer */
+  @media (max-width: 900px){
+    .rail{display:none}
+    .head{padding:14px 16px 12px}
+    .back{display:grid}
+    .scroll{padding:14px 14px 40px}
+    .stream{padding:16px 16px 4px;gap:18px}
+    .composer{padding:8px 16px calc(14px + env(safe-area-inset-bottom))}
+    .txt{max-width:none}
+    .body{position:relative}
+    .board{
+      position:absolute;left:0;right:0;bottom:0;top:100%;width:auto;min-width:0;
+      border-left:none;border-top:1px solid var(--line);
+      border-radius:16px 16px 0 0;background:#fbfbfc;z-index:30;
+      transition:top .24s cubic-bezier(.2,.8,.2,1);
+      box-shadow:0 -16px 40px -24px rgba(20,22,27,.5);max-height:76%;
+    }
+    .body.open .board{top:24%}
+    .grab{display:block;width:38px;height:4px;border-radius:2px;background:#dfe3ec;margin:8px auto 4px}
+    .cards{max-width:none}
+  }
+  .grab{display:none}
+
+  /* modal */
+  .modal{position:fixed;inset:0;background:rgba(20,22,27,.35);display:none;align-items:center;justify-content:center;z-index:60;padding:20px}
+  .modal.on{display:flex}
+  .sheet{background:#fff;border-radius:16px;width:min(520px,100%);padding:22px 24px;box-shadow:0 30px 60px -30px rgba(20,22,27,.5)}
+  .sheet h3{font-size:15px;font-weight:650;margin-bottom:4px}
+  .sheet .sub{font-size:12px;color:var(--muted);margin-bottom:16px}
+  .klist{display:flex;flex-direction:column;gap:10px;margin-bottom:18px}
+  .kitem{border:1px solid var(--line);border-radius:10px;padding:11px 13px;font-size:12.5px;line-height:19px;color:var(--ink2)}
+  .kitem b{display:block;font-size:12px;color:var(--ink);margin-bottom:3px}
+  .sheet .acts{display:flex;justify-content:flex-end;gap:10px}
+
+  /* leader page */
+  .lrow{
+    display:flex;align-items:center;gap:14px;padding:16px 18px;border:1px solid var(--line);
+    border-radius:var(--r);background:#fff;margin-bottom:10px;max-width:880px;
+  }
+  .lrow .lm{flex:1;min-width:0}
+  .lrow .lm .n{font-size:14px;font-weight:650}
+  .lrow .lm .d{font-size:12px;color:var(--muted);margin-top:3px}
+  .lrow .lm .p{font-size:11.5px;color:var(--faint);margin-top:2px}
+  .stat{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted)}
+  .dot{width:6px;height:6px;border-radius:50%;background:#c6cbd5}
+  .dot.on{background:#12a35f;box-shadow:0 0 0 3px rgba(18,163,95,.14)}
+  .dot.busy{background:var(--accent);box-shadow:0 0 0 3px rgba(47,91,219,.14)}
+  .sect{font-size:11px;letter-spacing:.1em;color:var(--faint);margin:18px 0 10px}
+  .claim{border:1px solid var(--a-line);background:var(--a-bg);border-radius:var(--r);padding:16px 18px;max-width:880px;margin-bottom:22px}
+
+  /* project page */
+  .prow{display:flex;align-items:center;gap:14px;padding:14px 16px;border:1px solid var(--line);border-radius:var(--r);background:#fff;margin-bottom:8px;max-width:880px}
+  .prow .pn{flex:1;min-width:0}
+  .prow .pn b{font-size:13.5px;font-weight:650;display:block}
+  .prow .pn span{font-size:11.5px;color:var(--faint)}
+  .pill{font-size:11px;padding:3px 9px;border-radius:999px;background:#f3f4f7;color:var(--muted)}
+  .prow{cursor:pointer;transition:border-color .15s,box-shadow .15s}
+  .prow:hover{border-color:#d9dde6;box-shadow:0 8px 24px -22px rgba(20,22,27,.6)}
+  .prow.sub{margin-left:18px;background:#fcfcfd}
+  .prow.sub2{margin-left:36px;background:#fbfbfc;border-style:dashed}
+  .chev{color:#c2c7d1;font-size:16px;margin-left:2px}
+  .crumb{font-size:11.5px;color:var(--faint);margin-bottom:14px}
+  .crumb b{color:var(--ink2);font-weight:600}
+  .crumb span{margin:0 6px;color:#c9ced8}
+  .prow .tick{font-size:11px;padding:2px 8px;border-radius:999px;background:#f0fbf5;color:#0d8050;border:1px solid #d5eee1}
+  .prow .todo{font-size:11px;padding:2px 8px;border-radius:999px;background:#f6f7f9;color:var(--muted);border:1px solid var(--line)}
+</style>
+</head>
+<body>
+<div class="app">
+
+  <aside class="rail">
+    <div class="logo">A</div>
+    <button data-go="todo" class="on" title="待办">待办</button>
+    <button data-go="projects" title="项目">项目</button>
+    <button data-go="leaders" title="leader">人员</button>
+    <div class="grow"></div>
+    <div class="avatar">陈</div>
+  </aside>
+
+  <main class="main">
+
+    <!-- ========== 待办 ========== -->
+    <section class="view on" id="v-todo">
+      <header class="head">
+        <div><h1>待办</h1><div class="sub">三个 leader，各有一件在等你</div></div>
+      </header>
+      <div class="scroll">
+        <div class="stack">
+
+          <article class="card m">
+            <div class="crow">
+              <div class="who"><span class="av lead big">A</span>
+                <div><div class="nm">A · leader</div><div class="pj">游戏素材生成</div></div>
+              </div>
+              <span class="kind m">会 议</span>
+            </div>
+            <h3>底稿那一档怎么走</h3>
+            <div class="facts">
+              <div class="fact"><span class="k">它倾向</span><span class="v">底稿走文生图，定稿那步再回风格库</span></div>
+              <div class="fact"><span class="k">卡在哪</span><span class="v">成本比纯文生图高四成，它没把握</span></div>
+              <div class="fact"><span class="k">画布</span><span class="v">4 个节点：问题 · 两条路 · 代价 · 它的收敛</span></div>
+            </div>
+            <div class="cfoot">
+              <button class="btn primary sm" data-go="meeting">进入会场</button>
+            </div>
+          </article>
+
+          <article class="card a">
+            <div class="crow">
+              <div class="who"><span class="av lead big">B</span>
+                <div><div class="nm">B · leader</div><div class="pj">官网改版</div></div>
+              </div>
+              <span class="kind a">批 准</span>
+            </div>
+            <h3>要在生产库上动一次索引</h3>
+            <div class="facts">
+              <div class="fact"><span class="k">要破的</span><span class="v">这个项目定的规矩：动线上必须先问</span></div>
+              <div class="fact"><span class="k">代价</span><span class="v">重建 40 秒，那 40 秒列表页会慢；夜里两点并发不超过三个</span></div>
+              <div class="fact"><span class="k">它想</span><span class="v">今晚做，先跑影子表验证</span></div>
+            </div>
+            <div class="cfoot">
+              <button class="btn primary sm" data-go="approval">去批</button>
+            </div>
+          </article>
+
+          <article class="card v">
+            <div class="crow">
+              <div class="who"><span class="av lead big">C</span>
+                <div><div class="nm">C · leader</div><div class="pj">支付对账</div></div>
+              </div>
+              <span class="kind v">验 收</span>
+            </div>
+            <h3>对账批次功能做完了</h3>
+            <div class="facts">
+              <div class="fact"><span class="k">跑过</span><span class="v">18 万笔两分四十秒，比原来快三倍；37 笔脏数据全进异常表</span></div>
+              <div class="fact"><span class="k">没底</span><span class="v">跨零点那一批没测到，它自己写在报告里了</span></div>
+            </div>
+            <div class="cfoot">
+              <button class="btn ghost sm" data-go="accept">看报告</button>
+            </div>
+          </article>
+
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== 会议 ========== -->
+    <section class="view" id="v-meeting">
+      <header class="head">
+        <button class="back" data-go="todo">‹</button>
+        <div><h1>底稿那一档怎么走</h1><div class="sub">游戏素材生成 · A · 你、leader、阿岚、阿禾</div></div>
+        <div class="right"><button class="icon-btn" id="open-board" title="白板">▤</button></div>
+      </header>
+
+      <div class="body" id="meeting-body">
+        <div class="chat">
+          <div class="stream" id="stream">
+            <div class="msg">
+              <span class="av lead">L</span>
+              <div class="b">
+                <div class="mh"><b>leader</b><time>21:02</time></div>
+                <div class="txt">这会要定一件事：底稿用图生图还是文生图。我倾向混合，但成本那块我没有把握。</div>
+                <button class="jump" data-focus="n1">↗ 问题</button>
+              </div>
+            </div>
+
+            <div class="msg">
+              <span class="av w1">岚</span>
+              <div class="b">
+                <div class="mh"><b>阿岚</b><time>21:03</time></div>
+                <div class="txt">图生图稳、返工少。代价是每张多一次底稿生成，成本高四成。</div>
+                <button class="jump" data-focus="n2">↗ 两条路</button>
+              </div>
+            </div>
+
+            <div class="msg">
+              <span class="av w2">禾</span>
+              <div class="b">
+                <div class="mh"><b>阿禾</b><time>21:04</time></div>
+                <div class="txt">文生图便宜、快，但风格得靠提示词反复磨，不稳的那批要人工挑。我把两档的差别摆到板上了。</div>
+                <button class="jump" data-focus="n3">↗ 两档的差别</button>
+              </div>
+            </div>
+
+            <div class="msg">
+              <span class="av you">陈</span>
+              <div class="b">
+                <div class="mh"><b>你</b><time>21:06</time></div>
+                <div class="txt"><span class="at">@阿禾</span> 四成是按现在的价算的？</div>
+              </div>
+            </div>
+
+            <div class="msg">
+              <span class="av w2">禾</span>
+              <div class="b">
+                <div class="mh"><b>阿禾</b><time>21:06</time></div>
+                <div class="txt">是。按当前单价，一万张差 1200 块左右。</div>
+              </div>
+            </div>
+
+            <div class="msg">
+              <span class="av lead">L</span>
+              <div class="b">
+                <div class="mh"><b>leader</b><time>21:07</time></div>
+                <div class="txt">那不用二选一。底稿走文生图，定稿再走图生图回风格库。代价我算到板上那张表里了。</div>
+                <button class="jump" data-focus="n4">↗ 它的收敛</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="composer">
+            <div class="inputbox">
+              <input id="say" placeholder="说你的判断，@某人 让他补充……" />
+              <div class="ibrow"><div class="tools"><span>＋</span><span>@</span></div><button class="send" id="say-send">发送</button></div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="board" id="board">
+          <div class="grab"></div>
+          <div class="cv" id="cv">
+            <div class="world" id="world">
+
+              <div class="node c1" id="n1" style="left:0;top:0;width:280px">
+                <div class="tag">问题</div>
+                <h4>底稿这一档怎么走</h4>
+                <p>美术那边常规素材要快，风格不能跑。现在两条路，成本和稳定度是反着的。</p>
+              </div>
+
+              <div class="node" id="n2" style="left:300px;top:0;width:280px">
+                <div class="tag">阿岚 · 立场</div>
+                <h4>图生图</h4>
+                <p>吃现有风格库，出图稳、返工少。<br>每张多一次底稿生成，贵四成。</p>
+              </div>
+
+              <div class="node" id="n3" style="left:0;top:175px;width:280px">
+                <div class="tag">阿禾 · 证据</div>
+                <h4>两档的差别</h4>
+<pre><span class="k">const</span> draft = strategy === <span class="s">"img2img"</span>
+  ? <span class="k">await</span> refine(styleRef, seed)
+  : <span class="k">await</span> generate(prompt, seed);</pre>
+              </div>
+
+              <div class="node c2" id="n4" style="left:300px;top:180px;width:280px">
+                <div class="tag">leader · 收敛</div>
+                <h4>拆成两段</h4>
+                <p>底稿走文生图，定稿那一步再回风格库。</p>
+                <p style="margin-top:6px">一万张多花约 300 块，换来返工少一半。</p>
+              </div>
+
+            </div>
+            <div class="cvbar">
+              <button class="cbtn" id="z-out">−</button>
+              <span class="zoominfo" id="zoom">100%</span>
+              <button class="cbtn" id="z-in">＋</button>
+              <button class="cbtn wide" id="fit" style="margin-left:8px">适配</button>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ========== 批准 ========== -->
+    <section class="view" id="v-approval">
+      <header class="head">
+        <button class="back" data-go="todo">‹</button>
+        <div><h1>要在生产库上动一次索引</h1><div class="sub">官网改版 · B · 越界申请</div></div>
+      </header>
+      <div class="chat">
+        <div class="stream">
+          <div class="msg"><span class="av lead">L</span><div class="b">
+            <div class="mh"><b>leader</b><time>22:41</time></div>
+            <div class="txt">这个项目定的规矩是「动线上必须先问」。我现在要做的这件事正好在这条线上，所以来问你。</div>
+          </div></div>
+          <div class="msg"><span class="av lead">L</span><div class="b">
+            <div class="mh"><b>leader</b><time>22:41</time></div>
+            <div class="txt">要加的索引只读不写，重建大概 40 秒，那 40 秒里列表页会慢。我想今晚做，明天就不用手忙脚乱。</div>
+          </div></div>
+          <div class="msg"><span class="av you">陈</span><div class="b">
+            <div class="mh"><b>你</b><time>22:44</time></div>
+            <div class="txt">40 秒有人在线吗？</div>
+          </div></div>
+          <div class="msg"><span class="av lead">L</span><div class="b">
+            <div class="mh"><b>leader</b><time>22:44</time></div>
+            <div class="txt">夜里两点，最近一周这个点并发不超过三个。我可以在你批之前先跑一遍影子表验证。</div>
+          </div></div>
+        </div>
+        <div class="composer">
+          <div class="inputbox">
+            <input placeholder="回一句，或者直接批……" />
+            <div class="ibrow"><div class="tools"><span>＋</span></div><button class="send">发送</button></div>
+          </div>
+        </div>
+        <div class="cfoot" style="padding:14px 26px calc(18px + env(safe-area-inset-bottom));border-top:1px solid var(--line2)">
+          <button class="btn primary">批准</button>
+          <button class="btn ghost">不批</button>
+          <span class="note">批了它才动手；不批它会把理由记下来</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== 验收 ========== -->
+    <section class="view" id="v-accept">
+      <header class="head">
+        <button class="back" data-go="todo">‹</button>
+        <div><h1>对账批次功能做完了</h1><div class="sub">支付对账 · C · 它认为可以交，等你验</div></div>
+      </header>
+      <div class="body">
+        <div class="chat" style="overflow-y:auto">
+          <div style="padding:24px 28px;max-width:640px">
+            <h2 style="font-size:17px;font-weight:650;letter-spacing:-.01em">对账批次 · 验收报告</h2>
+            <div style="font-size:11.5px;color:var(--faint);margin:4px 0 18px">2026-11-19 · 需求「对账批次化」</div>
+
+            <h4 style="font-size:12px;color:var(--ink2);margin:0 0 6px">做了什么</h4>
+            <p style="font-size:13px;line-height:22px;color:#2b3038">原来逐笔对账改成按批做，一批最多两千条，跑完落一张对账结果表。接口没变，老调用方不用改。</p>
+
+            <h4 style="font-size:12px;color:var(--ink2);margin:16px 0 6px">跑过的真数据</h4>
+            <ul style="margin-left:18px;font-size:13px;line-height:23px;color:#2b3038">
+              <li>昨天全量 18 万笔，跑完 2 分 40 秒，比原来快三倍</li>
+              <li>故意塞了 37 笔脏数据，全部进了异常表，没有静默丢</li>
+              <li>中途杀进程两次，重跑不重复入账</li>
+            </ul>
+
+            <div style="background:var(--m-bg);border:1px solid var(--m-line);border-radius:10px;padding:12px 14px;font-size:12.5px;line-height:20px;color:#3a4152;margin-top:16px">
+              我知道你可能要问的那件事：<b>跨零点的那一批</b>我没测到，昨晚恰好没有跨零点的数据。这是我这次唯一没底的地方。
+            </div>
+          </div>
+        </div>
+        <aside class="board" style="width:340px;min-width:300px">
+          <div class="chat">
+            <div class="stream" style="padding:16px 16px 4px;gap:16px">
+              <div class="msg"><span class="av you">陈</span><div class="b">
+                <div class="mh"><b>你</b></div><div class="txt" style="font-size:13px">跨零点那批怎么办？</div>
+              </div></div>
+              <div class="msg"><span class="av lead">L</span><div class="b">
+                <div class="mh"><b>leader</b></div>
+                <div class="txt" style="font-size:13px">我可以造一批跨零点的数据补测，大概二十分钟。你要是觉得不急，也可以先上，我盯着第一晚。</div>
+              </div></div>
+            </div>
+            <div class="composer">
+              <div class="inputbox"><input placeholder="说说你的判断……" /></div>
+            </div>
+          </div>
+        </aside>
+      </div>
+      <div class="cfoot" style="padding:14px 26px calc(18px + env(safe-area-inset-bottom));border-top:1px solid var(--line2)">
+        <button class="btn primary">验收通过</button>
+        <button class="btn ghost">打回去</button>
+        <span class="note">过不过都由你定</span>
+      </div>
+    </section>
+
+    <!-- ========== leader ========== -->
+    <section class="view" id="v-leaders">
+      <header class="head">
+        <button class="back" data-go="todo">‹</button>
+        <div><h1>人员</h1><div class="sub">三个在，一个掉了</div></div>
+        <div class="right"><button class="btn primary sm">新增 leader</button></div>
+      </header>
+      <div class="scroll">
+        <div class="claim">
+          <h3 style="font-size:14px;font-weight:650;margin-bottom:10px">有个会话申请接管「B · leader」</h3>
+          <div class="facts">
+            <div class="fact"><span class="k">从哪来</span><span class="v">本机 · ~/work/site · codex</span></div>
+            <div class="fact"><span class="k">为什么</span><span class="v">原来那个会话三分钟前断了，手上还有一件事卡着</span></div>
+            <div class="fact"><span class="k">接过来</span><span class="v">它会拿到 B 名下全部笔记和项目知识</span></div>
+          </div>
+          <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px">
+            <button class="btn ghost sm">拒绝</button>
+            <button class="btn primary sm">确认接管</button>
+          </div>
+        </div>
+
+        <div class="sect">在的</div>
+        <div class="lrow">
+          <span class="av lead big">A</span>
+          <div class="lm"><div class="n">A · leader</div><div class="d">在开会 · 底稿那一档怎么走</div><div class="p">游戏素材生成 · 2 个下属</div></div>
+          <div class="stat"><span class="dot busy"></span>会议中</div>
+        </div>
+        <div class="lrow">
+          <span class="av lead big">C</span>
+          <div class="lm"><div class="n">C · leader</div><div class="d">在干活 · 对账批次，跨零点补测</div><div class="p">支付对账 · 1 个下属</div></div>
+          <div class="stat"><span class="dot on"></span>在线</div>
+        </div>
+
+        <div class="sect">不在的</div>
+        <div class="lrow" style="opacity:.6">
+          <span class="av lead big">B</span>
+          <div class="lm"><div class="n">B · leader</div><div class="d">会话断了 · 三分钟前</div><div class="p">官网改版 · 有一件事卡着</div></div>
+          <div class="stat"><span class="dot"></span>离线</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== 项目 ========== -->
+    <section class="view" id="v-projects">
+      <header class="head">
+        <button class="back" data-go="todo">‹</button>
+        <div><h1 id="p-title">项目</h1><div class="sub" id="p-sub">三个项目，一直在长</div></div>
+      </header>
+      <div class="scroll"><div id="p-body" class="stack" style="gap:8px"></div></div>
+    </section>
+
+  </main>
+</div>
+
+<!-- 新增 leader -->
+<div class="modal" id="newleader">
+  <div class="sheet">
+    <h3>新增一个 leader</h3>
+    <div class="sub">给它一个名字，选个运行时，平台会把会话拉起来等它认领。</div>
+    <div class="klist">
+      <div class="kitem"><b>名字</b>D · leader</div>
+      <div class="kitem"><b>运行时</b>DSH ‹ 或者 Codex ›</div>
+      <div class="kitem"><b>工作目录</b>~/work/pay</div>
+    </div>
+    <div class="acts">
+      <button class="btn ghost" id="nl-cancel">取消</button>
+      <button class="btn primary" id="nl-ok">创建</button>
+    </div>
+  </div>
+</div>
+
+<!-- 结束会议 -->
+<div class="modal" id="modal">
+  <div class="sheet">
+    <h3>结束这场会</h3>
+    <div class="sub">它打算往项目知识里补这三条，你过一眼，点确认它才写。</div>
+    <div class="klist">
+      <div class="kitem"><b>底稿走文生图，定稿回风格库</b>一万张大约多 300 块，返工少一半。这条进项目知识。</div>
+      <div class="kitem"><b>单价按当前计费，不是档位价</b>以后算成本都用这个口径。</div>
+      <div class="kitem"><b>风格库暂时不动</b>要动得单独开需求，别混进这条。</div>
+    </div>
+    <div class="acts">
+      <button class="btn ghost" id="modal-cancel">再想想</button>
+      <button class="btn primary" id="modal-ok">确认，写进去</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  /* ---------- 路由 ---------- */
+  const views = ['todo','meeting','approval','accept','leaders','projects'];
+  function show(name){
+    views.forEach(v=>document.getElementById('v-'+v).classList.toggle('on', v===name));
+    document.querySelectorAll('.rail button').forEach(b=>b.classList.toggle('on', b.dataset.go===name));
+    document.getElementById('meeting-body').classList.remove('open');
+    history.replaceState(null,'','#'+name);
+    if(name==='meeting') requestAnimationFrame(()=>fitNow(false));
+  }
+  document.querySelectorAll('[data-go]').forEach(el=>el.addEventListener('click',()=>show(el.dataset.go)));
+  if (views.includes(location.hash.slice(1))) show(location.hash.slice(1));
+
+  /* ---------- 无限画布 ---------- */
+  const cv = document.getElementById('cv');
+  const world = document.getElementById('world');
+  let cam = {x:-40, y:-40, z:1};
+  function apply(){
+    world.style.transform = `translate(${cam.x}px,${cam.y}px) scale(${cam.z})`;
+    document.getElementById('zoom').textContent = Math.round(cam.z*100)+'%';
+  }
+  function centerOn(id, z){
+    const el = document.getElementById(id);
+    if(!el) return;
+    const r = el.getBoundingClientRect();
+    const cr = cv.getBoundingClientRect();
+    const wantZ = z || Math.max(cam.z, 0.9);
+    const wx = (r.left - cr.left - cam.x)/cam.z + r.width/(2*cam.z);
+    const wy = (r.top - cr.top - cam.y)/cam.z + r.height/(2*cam.z);
+    const from = {...cam};
+    const to = {x: cr.width/2 - wx*wantZ, y: cr.height/2 - wy*wantZ, z: wantZ};
+    animate(from, to);
+  }
+  let raf;
+  function animate(from,to){
+    cancelAnimationFrame(raf);
+    const t0 = performance.now(), d = 420;
+    (function step(t){
+      const k = Math.min(1,(t-t0)/d), e = 1-Math.pow(1-k,3);
+      cam = {x:from.x+(to.x-from.x)*e, y:from.y+(to.y-from.y)*e, z:from.z+(to.z-from.z)*e};
+      apply();
+      if(k<1) raf = requestAnimationFrame(step);
+    })(t0);
+  }
+  function snap(){ apply(); }
+  function fitNow(animateIt){
+    const nodes=[...world.children];
+    if(!nodes.length) return;
+    let x1=1e9,y1=1e9,x2=-1e9,y2=-1e9;
+    nodes.forEach(n=>{
+      const l=parseFloat(n.style.left), t=parseFloat(n.style.top);
+      x1=Math.min(x1,l); y1=Math.min(y1,t);
+      x2=Math.max(x2,l+n.offsetWidth); y2=Math.max(y2,t+n.offsetHeight);
+    });
+    const cr = cv.getBoundingClientRect();
+    const pad = 34;
+    const z = Math.min((cr.width-pad*2)/(x2-x1), (cr.height-pad*2-40)/(y2-y1), 1.1);
+    const nx = pad - x1*z + (cr.width - pad*2 - (x2-x1)*z)/2;
+    const ny = pad - y1*z + (cr.height - pad*2 - 40 - (y2-y1)*z)/2;
+    if(animateIt===false){ cam={x:nx,y:ny,z}; apply(); } else { animate(cam, {x:nx, y:ny, z}); }
+  }
+
+  let drag=null;
+  cv.addEventListener('pointerdown', e=>{
+    if(e.target.closest('.cbtn')) return;
+    drag={x:e.clientX,y:e.clientY,cx:cam.x,cy:cam.y};
+    cv.classList.add('drag'); cv.setPointerCapture(e.pointerId);
+  });
+  cv.addEventListener('pointermove', e=>{
+    if(!drag) return;
+    cam.x = drag.cx + (e.clientX-drag.x);
+    cam.y = drag.cy + (e.clientY-drag.y);
+    apply();
+  });
+  cv.addEventListener('pointerup', ()=>{drag=null; cv.classList.remove('drag');});
+  cv.addEventListener('wheel', e=>{
+    e.preventDefault();
+    if(e.ctrlKey || e.metaKey){
+      const r = cv.getBoundingClientRect();
+      const mx = e.clientX-r.left, my = e.clientY-r.top;
+      const nz = Math.min(2, Math.max(0.32, cam.z * (1 - e.deltaY*0.01)));
+      cam.x = mx - (mx-cam.x)*(nz/cam.z);
+      cam.y = my - (my-cam.y)*(nz/cam.z);
+      cam.z = nz;
+    } else {
+      cam.x -= e.deltaX; cam.y -= e.deltaY;
+    }
+    apply();
+  }, {passive:false});
+
+  document.getElementById('z-in').onclick = ()=>{cam.z=Math.min(2,cam.z*1.2); apply();};
+  document.getElementById('z-out').onclick = ()=>{cam.z=Math.max(0.32,cam.z/1.2); apply();};
+  document.getElementById('fit').onclick = ()=>fitNow(true);
+  document.querySelectorAll('[data-focus]').forEach(b=>b.addEventListener('click',()=>centerOn(b.dataset.focus)));
+
+  /* 手机：白板抽屉 */
+  document.getElementById('open-board').onclick = ()=>{
+    const b = document.getElementById('meeting-body');
+    b.classList.toggle('open');
+    if(b.classList.contains('open')) setTimeout(()=>fitNow(true), 260);
+  };
+
+  /* 发言 -> 追加到对话 */
+  const say = document.getElementById('say');
+  function send(){
+    const v = say.value.trim(); if(!v) return;
+    const el = document.createElement('div');
+    el.className='msg';
+    el.innerHTML = '<span class="av you">陈</span><div class="b"><div class="mh"><b>你</b><time>刚刚</time></div><div class="txt"></div></div>';
+    el.querySelector('.txt').textContent = v;
+    document.getElementById('stream').appendChild(el);
+    say.value='';
+    el.scrollIntoView({behavior:'smooth', block:'end'});
+  }
+  document.getElementById('say-send').onclick = send;
+  say.addEventListener('keydown', e=>{ if(e.key==='Enter') send(); });
+
+  /* ---------- 项目下钻 ---------- */
+  const P = {
+    '游戏素材生成': {owner:'A', items:[
+      {t:'素材批量出图', s:'开着 · 4 个子任务，2 个完成', kids:[
+        ['底稿链路','完成'],['风格库接入','完成'],['批量调度','在做'],['失败重试','排队']
+      ]},
+      {t:'风格一致性合格线', s:'开着 · 等你定口径', kids:[]}
+    ]},
+    '官网改版': {owner:'B', items:[
+      {t:'首页只动首屏', s:'开着 · 等一次生产库批准', kids:[['首屏栅格','在做']]}
+    ]},
+    '支付对账': {owner:'C', items:[
+      {t:'对账批次化', s:'开着 · 等你验收', kids:[['批次切分','完成'],['异常表','完成'],['跨零点补测','排队']]}
+    ]}
+  };
+  let pPath = [];
+  function renderP(){
+    const body = document.getElementById('p-body');
+    const title = document.getElementById('p-title');
+    const sub = document.getElementById('p-sub');
+    if(pPath.length===0){
+      title.textContent='项目'; sub.textContent='三个项目，一直在长';
+      body.innerHTML = Object.keys(P).map(k=>{
+        const p=P[k];
+        return `<div class="prow" data-proj="${k}">
+          <div class="pn"><b>${k}</b><span>${p.items.length} 条需求 · ${p.owner}</span></div>
+          <span class="chev">›</span></div>`;
+      }).join('');
+    } else if(pPath.length===1){
+      const k=pPath[0], p=P[k];
+      title.textContent=k; sub.textContent=`${p.items.length} 条需求 · ${p.owner}`;
+      body.innerHTML = `<div class="crumb"><b>项目</b><span>/</span>${k}</div>` + p.items.map((it,i)=>
+        `<div class="prow" data-req="${i}">
+          <div class="pn"><b>${it.t}</b><span>${it.s}</span></div><span class="chev">›</span></div>`).join('');
+    } else {
+      const k=pPath[0], it=P[k].items[pPath[1]];
+      title.textContent=it.t; sub.textContent=`${k} · ${it.kids.length} 个子任务`;
+      body.innerHTML = `<div class="crumb"><b>项目</b><span>/</span>${k}<span>/</span><b>${it.t}</b></div>` +
+        (it.kids.length? it.kids.map(([n,st])=>
+          `<div class="prow sub2" style="cursor:default">
+             <div class="pn"><b style="font-weight:500">${n}</b></div>
+             <span class="${st==='完成'?'tick':'todo'}">${st}</span></div>`).join('')
+          : `<div style="color:#9aa0ab;font-size:12.5px">还没有子任务</div>`);
+    }
+    body.querySelectorAll('[data-proj]').forEach(el=>el.onclick=()=>{pPath=[el.dataset.proj];renderP();});
+    body.querySelectorAll('[data-req]').forEach(el=>el.onclick=()=>{pPath=[pPath[0], +el.dataset.req];renderP();});
+  }
+  renderP();
+
+  /* ---------- 新增 leader ---------- */
+  const nl = document.getElementById('newleader');
+  document.getElementById('nl-cancel').onclick=()=>nl.classList.remove('on');
+  document.getElementById('nl-ok').onclick=()=>{nl.classList.remove('on'); nlDone();};
+  document.addEventListener('click', e=>{
+    const b = e.target.closest('#v-leaders .head .btn');
+    if(b) nl.classList.add('on');
+  });
+  function nlDone(){
+    const list = document.querySelector('#v-leaders .scroll');
+    const d = document.createElement('div');
+    d.className='lrow'; d.style.borderColor='#d5e2ff'; d.style.background='#f7f9ff';
+    d.innerHTML = '<span class="av lead big">D</span><div class="lm"><div class="n">D · leader</div><div class="d">已发出认领 · 等你确认</div><div class="p">新会话 · DSH · ~/work/pay</div></div><div class="stat" style="color:var(--accent)">待确认</div>';
+    list.insertBefore(d, list.querySelector('.sect'));
+  }
+
+  /* 结束会议 */
+  const modal = document.getElementById('modal');
+  document.getElementById('modal-cancel').onclick = ()=>modal.classList.remove('on');
+  document.getElementById('modal-ok').onclick = ()=>{modal.classList.remove('on'); show('todo');};
+
+  window.addEventListener('resize', ()=>{ if(document.getElementById('v-meeting').classList.contains('on')) fitNow(false); });
+  if(document.getElementById('v-meeting').classList.contains('on')) fitNow(false);
+</script>
+</body>
+</html>

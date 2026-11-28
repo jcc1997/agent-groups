@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="980" viewBox="0 0 1500 980">
+<rect width="100%" height="100%" fill="#f4f5f7"/>
+<rect x="0" y="0" width="196" height="980" rx="0" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="24" y="44" font-family="PingFang SC" font-size="15" font-weight="600" fill="#14161b" text-anchor="start">Agent Groups</text>
+<text x="24" y="66" font-family="PingFang SC" font-size="11" font-weight="400" fill="#9aa0ab" text-anchor="start">boss视角</text>
+<rect x="12" y="92" width="172" height="36" rx="8" fill="#f2f6ff" stroke="#d8e3ff" stroke-width="1"/>
+<text x="32" y="114" font-family="PingFang SC" font-size="13" font-weight="600" fill="#2f5bdb" text-anchor="start">待办</text>
+<rect x="146" y="100" width="24" height="20" rx="10" fill="#2f5bdb" stroke="#2f5bdb" stroke-width="1"/>
+<text x="158" y="114" font-family="PingFang SC" font-size="11" font-weight="600" fill="#ffffff" text-anchor="middle">3</text>
+<text x="32" y="158" font-family="PingFang SC" font-size="13" font-weight="400" fill="#3c414d" text-anchor="start">项目</text>
+<text x="32" y="202" font-family="PingFang SC" font-size="13" font-weight="400" fill="#3c414d" text-anchor="start">团队</text>
+<text x="32" y="246" font-family="PingFang SC" font-size="13" font-weight="400" fill="#3c414d" text-anchor="start">会议</text>
+<rect x="146" y="232" width="24" height="20" rx="10" fill="#e9ebf0" stroke="#e9ebf0" stroke-width="1"/>
+<text x="158" y="246" font-family="PingFang SC" font-size="11" font-weight="600" fill="#6d7280" text-anchor="middle">2</text>
+<text x="32" y="290" font-family="PingFang SC" font-size="13" font-weight="400" fill="#3c414d" text-anchor="start">设置</text>
+<rect x="12" y="884" width="172" height="1" rx="0" fill="#e6e8ee" stroke="#e6e8ee" stroke-width="1"/>
+<text x="24" y="910" font-family="PingFang SC" font-size="11" font-weight="400" fill="#6d7280" text-anchor="start">ada · leader 运行中</text>
+<text x="24" y="930" font-family="PingFang SC" font-size="11" font-weight="400" fill="#6d7280" text-anchor="start">小周 · niuma 运行中</text>
+<text x="24" y="950" font-family="PingFang SC" font-size="11" font-weight="400" fill="#9aa0ab" text-anchor="start">阿岚 · niuma 空闲</text>
+<rect x="196" y="0" width="1304" height="60" rx="0" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="224" y="37" font-family="PingFang SC" font-size="17" font-weight="600" fill="#14161b" text-anchor="start">待办</text>
+<text x="284" y="37" font-family="PingFang SC" font-size="12" font-weight="400" fill="#9aa0ab" text-anchor="start">7 条</text>
+<rect x="1010" y="16" width="260" height="28" rx="8" fill="#f7f8fa" stroke="#e6e8ee" stroke-width="1"/>
+<text x="1024" y="35" font-family="PingFang SC" font-size="11" font-weight="400" fill="#9aa0ab" text-anchor="start">搜索房间、需求、知识库…</text>
+<text x="1300" y="35" font-family="PingFang SC" font-size="14" font-weight="400" fill="#6d7280" text-anchor="start">🔔</text>
+<text x="1340" y="35" font-family="PingFang SC" font-size="12" font-weight="400" fill="#6d7280" text-anchor="start">boss</text>
+<rect x="224" y="84" width="1052" height="64" rx="10" fill="#f2f6ff" stroke="#d8e3ff" stroke-width="1"/>
+<text x="244" y="108" font-family="PingFang SC" font-size="12" font-weight="600" fill="#2f5bdb" text-anchor="start">你正在 2 场会议中</text>
+<text x="244" y="130" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d" text-anchor="start">底稿那一档怎么走 · ada、小周 在等   ｜   支付对账口径 · ada 在等</text>
+<rect x="1130" y="98" width="124" height="36" rx="8" fill="#ffffff" stroke="#d8e3ff" stroke-width="1"/>
+<text x="1192" y="121" font-family="PingFang SC" font-size="11" font-weight="500" fill="#2f5bdb" text-anchor="middle">进入最近一场</text>
+<text x="224" y="186" font-family="PingFang SC" font-size="13" font-weight="600" fill="#14161b" text-anchor="start">待办</text>
+<text x="262" y="186" font-family="PingFang SC" font-size="11" font-weight="400" fill="#9aa0ab" text-anchor="start">按优先级：会议邀请 → 审批 → 验收 → 知会</text>
+<rect x="224" y="206" width="1052" height="86" rx="10" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<rect x="224" y="216" width="4" height="66" rx="2" fill="#b26a00"/>
+<rect x="244" y="222" width="64" height="22" rx="6" fill="#fffdf6" stroke="#f3e3c2" stroke-width="1"/>
+<text x="276" y="237" font-family="PingFang SC" font-size="10.5" font-weight="600" fill="#b26a00" text-anchor="middle">会议邀请</text>
+<text x="322" y="237" font-family="PingFang SC" font-size="13" font-weight="600" fill="#14161b" text-anchor="start">「底稿那一档怎么走」开始了</text>
+<text x="322" y="260" font-family="PingFang SC" font-size="11" font-weight="400" fill="#6d7280" text-anchor="start">项目：游戏素材生成 ｜ ada 邀请你 ｜ 小周也在</text>
+<rect x="1046" y="232" width="84" height="32" rx="8" fill="#fffdf6" stroke="#f3e3c2" stroke-width="1"/>
+<text x="1088.0" y="252" font-family="PingFang SC" font-size="11" font-weight="600" fill="#b26a00" text-anchor="middle">进入会议</text>
+<rect x="1240" y="232" width="76" height="32" rx="8" fill="#f7f8fa" stroke="#e6e8ee" stroke-width="1"/>
+<text x="1278" y="252" font-family="PingFang SC" font-size="11" font-weight="400" fill="#6d7280" text-anchor="middle">稍后</text>
+<rect x="224" y="304" width="1052" height="86" rx="10" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<rect x="224" y="314" width="4" height="66" rx="2" fill="#c4320a"/>
+<rect x="244" y="320" width="64" height="22" rx="6" fill="#fff6f3" stroke="#f6d9cd" stroke-width="1"/>
+<text x="276" y="335" font-family="PingFang SC" font-size="10.5" font-weight="600" fill="#c4320a" text-anchor="middle">审批</text>
+<text x="322" y="335" font-family="PingFang SC" font-size="13" font-weight="600" fill="#14161b" text-anchor="start">ada 申请写入项目目录之外的文件</text>
+<text x="322" y="358" font-family="PingFang SC" font-size="11" font-weight="400" fill="#6d7280" text-anchor="start">项目：支付对账重构 ｜ req-21 ｜ ada 正在等待，工具调用已挂起</text>
+<rect x="1046" y="330" width="84" height="32" rx="8" fill="#fff6f3" stroke="#f6d9cd" stroke-width="1"/>
+<text x="1088.0" y="350" font-family="PingFang SC" font-size="11" font-weight="600" fill="#c4320a" text-anchor="middle">批准一次</text>
+<rect x="1240" y="330" width="76" height="32" rx="8" fill="#f7f8fa" stroke="#e6e8ee" stroke-width="1"/>
+<text x="1278" y="350" font-family="PingFang SC" font-size="11" font-weight="400" fill="#6d7280" text-anchor="middle">拒绝</text>
+<rect x="224" y="402" width="1052" height="86" rx="10" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<rect x="224" y="412" width="4" height="66" rx="2" fill="#c4320a"/>
+<rect x="244" y="418" width="64" height="22" rx="6" fill="#fff6f3" stroke="#f6d9cd" stroke-width="1"/>
+<text x="276" y="433" font-family="PingFang SC" font-size="10.5" font-weight="600" fill="#c4320a" text-anchor="middle">审批</text>
+<text x="322" y="433" font-family="PingFang SC" font-size="13" font-weight="600" fill="#14161b" text-anchor="start">小周 申请执行数据库迁移脚本</text>
+<text x="322" y="456" font-family="PingFang SC" font-size="11" font-weight="400" fill="#6d7280" text-anchor="start">项目：支付对账重构 ｜ req-21 ｜ 卡在权限上，无法继续</text>
+<rect x="1046" y="428" width="84" height="32" rx="8" fill="#fff6f3" stroke="#f6d9cd" stroke-width="1"/>
+<text x="1088.0" y="448" font-family="PingFang SC" font-size="11" font-weight="600" fill="#c4320a" text-anchor="middle">批准一次</text>
+<rect x="1240" y="428" width="76" height="32" rx="8" fill="#f7f8fa" stroke="#e6e8ee" stroke-width="1"/>
+<text x="1278" y="448" font-family="PingFang SC" font-size="11" font-weight="400" fill="#6d7280" text-anchor="middle">拒绝</text>
+<rect x="224" y="500" width="1052" height="86" rx="10" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<rect x="224" y="510" width="4" height="66" rx="2" fill="#0d8050"/>
+<rect x="244" y="516" width="64" height="22" rx="6" fill="#f4fbf7" stroke="#d6efe2" stroke-width="1"/>
+<text x="276" y="531" font-family="PingFang SC" font-size="10.5" font-weight="600" fill="#0d8050" text-anchor="middle">验收</text>
+<text x="322" y="531" font-family="PingFang SC" font-size="13" font-weight="600" fill="#14161b" text-anchor="start">req-21 跨零点批次对账，提交验收</text>
+<text x="322" y="554" font-family="PingFang SC" font-size="11" font-weight="400" fill="#6d7280" text-anchor="start">项目：支付对账重构 ｜ ada 提交 ｜ 报告和回放数据都在</text>
+<rect x="1046" y="526" width="84" height="32" rx="8" fill="#f4fbf7" stroke="#d6efe2" stroke-width="1"/>
+<text x="1088.0" y="546" font-family="PingFang SC" font-size="11" font-weight="600" fill="#0d8050" text-anchor="middle">查看验收</text>
+<rect x="1240" y="526" width="76" height="32" rx="8" fill="#f7f8fa" stroke="#e6e8ee" stroke-width="1"/>
+<text x="1278" y="546" font-family="PingFang SC" font-size="11" font-weight="400" fill="#6d7280" text-anchor="middle">打回</text>
+<rect x="224" y="598" width="1052" height="86" rx="10" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<rect x="224" y="608" width="4" height="66" rx="2" fill="#6b4fd8"/>
+<rect x="244" y="614" width="64" height="22" rx="6" fill="#f7f4ff" stroke="#e3dcff" stroke-width="1"/>
+<text x="276" y="629" font-family="PingFang SC" font-size="10.5" font-weight="600" fill="#6b4fd8" text-anchor="middle">知会</text>
+<text x="322" y="629" font-family="PingFang SC" font-size="13" font-weight="600" fill="#14161b" text-anchor="start">限流口径已调整：免费用户改为每 10 分钟 30 个</text>
+<text x="322" y="652" font-family="PingFang SC" font-size="11" font-weight="400" fill="#6d7280" text-anchor="start">项目：支付对账重构 ｜ req-21 ｜ 旧口径已标作废</text>
+<rect x="1057" y="624" width="73" height="32" rx="8" fill="#f7f4ff" stroke="#e3dcff" stroke-width="1"/>
+<text x="1093.5" y="644" font-family="PingFang SC" font-size="11" font-weight="600" fill="#6b4fd8" text-anchor="middle">知道了</text>
+<rect x="1240" y="624" width="76" height="32" rx="8" fill="#f7f8fa" stroke="#e6e8ee" stroke-width="1"/>
+<text x="1278" y="644" font-family="PingFang SC" font-size="11" font-weight="400" fill="#6d7280" text-anchor="middle">说两句</text>
+<text x="224" y="702" font-family="PingFang SC" font-size="11" font-weight="400" fill="#9aa0ab" text-anchor="start">还有 2 条知会（折叠）</text>
+<rect x="224" y="726" width="1052" height="1" rx="0" fill="#e6e8ee" stroke="#e6e8ee" stroke-width="1"/>
+<text x="224" y="760" font-family="PingFang SC" font-size="13" font-weight="600" fill="#14161b" text-anchor="start">已完成</text>
+<text x="292" y="760" font-family="PingFang SC" font-size="11" font-weight="400" fill="#9aa0ab" text-anchor="start">最近五条，只写结果</text>
+<text x="228" y="802" font-family="PingFang SC" font-size="11" font-weight="600" fill="#0d8050" text-anchor="start">✓</text>
+<text x="246" y="802" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#3c414d" text-anchor="start">req-21 验收通过，需求已关闭</text>
+<text x="1180" y="802" font-family="PingFang SC" font-size="10.5" font-weight="400" fill="#9aa0ab" text-anchor="end">支付对账重构 · 20 分钟前</text>
+<text x="228" y="832" font-family="PingFang SC" font-size="11" font-weight="600" fill="#0d8050" text-anchor="start">✓</text>
+<text x="246" y="832" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#3c414d" text-anchor="start">「底稿那一档怎么走」会议结束，产出 3 条记忆 + 1 份会议记录</text>
+<text x="1180" y="832" font-family="PingFang SC" font-size="10.5" font-weight="400" fill="#9aa0ab" text-anchor="end">游戏素材生成 · 1 小时前</text>
+<text x="228" y="862" font-family="PingFang SC" font-size="11" font-weight="600" fill="#0d8050" text-anchor="start">✓</text>
+<text x="246" y="862" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#3c414d" text-anchor="start">审批已批：小周 写临时文件（一次）</text>
+<text x="1180" y="862" font-family="PingFang SC" font-size="10.5" font-weight="400" fill="#9aa0ab" text-anchor="end">支付对账重构 · 2 小时前</text>
+<text x="228" y="892" font-family="PingFang SC" font-size="11" font-weight="600" fill="#0d8050" text-anchor="start">✓</text>
+<text x="246" y="892" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#3c414d" text-anchor="start">req-20 需求关闭，ada 的下属进程已停</text>
+<text x="1180" y="892" font-family="PingFang SC" font-size="10.5" font-weight="400" fill="#9aa0ab" text-anchor="end">官网改版 · 昨天</text>
+<text x="228" y="922" font-family="PingFang SC" font-size="11" font-weight="600" fill="#0d8050" text-anchor="start">✓</text>
+<text x="246" y="922" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#3c414d" text-anchor="start">知会已读：限流口径调整</text>
+<text x="1180" y="922" font-family="PingFang SC" font-size="10.5" font-weight="400" fill="#9aa0ab" text-anchor="end">支付对账重构 · 昨天</text>
+</svg>

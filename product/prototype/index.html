@@ -1,0 +1,1149 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Agent Groups · 产品原型</title>
+    <style>
+:root {
+  --bg: #f4f6f9;
+  --surface: #ffffff;
+  --surface-2: #f8fafc;
+  --ink: #17202e;
+  --muted: #64748b;
+  --line: #e2e8f0;
+  --line-strong: #cbd5e1;
+  --brand: #2563eb;
+  --brand-soft: #e8f0fe;
+  --green: #12805c;
+  --green-soft: #e7f7ef;
+  --amber: #a15c00;
+  --amber-soft: #fff4e0;
+  --red: #b42318;
+  --red-soft: #feeceb;
+  --purple: #6d28d9;
+  --purple-soft: #f1ebff;
+  --shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+  --radius: 14px;
+  --radius-sm: 10px;
+  --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+}
+[data-theme="dark"] {
+  --bg: #0f141c;
+  --surface: #161d28;
+  --surface-2: #1b2432;
+  --ink: #e7edf5;
+  --muted: #9aa8bb;
+  --line: #263244;
+  --line-strong: #34445c;
+  --brand: #6ea0ff;
+  --brand-soft: #1b2d4d;
+  --green: #5dd3a3;
+  --green-soft: #17352a;
+  --amber: #f0be74;
+  --amber-soft: #3a2a12;
+  --red: #ff9b92;
+  --red-soft: #3b1d1d;
+  --purple: #c4a7ff;
+  --purple-soft: #2a2140;
+  --shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+h1, h2, h3, h4 { margin: 0; line-height: 1.25; }
+p { margin: 0; }
+[hidden] { display: none !important; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.block { width: 100%; }
+
+/* gate */
+.gate { min-height: 100%; display: grid; place-items: center; padding: 24px; background: radial-gradient(1200px 600px at 20% 0%, var(--brand-soft), transparent 55%), var(--bg); }
+.gate-card { width: min(420px, 100%); background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 28px; box-shadow: var(--shadow); }
+.gate-card h1 { margin: 14px 0 4px; font-size: 26px; }
+.brand-mark { width: 44px; height: 44px; border-radius: 12px; background: var(--brand); color: #fff; display: grid; place-items: center; font-weight: 800; letter-spacing: .5px; }
+.brand-mark.small { width: 28px; height: 28px; border-radius: 8px; font-size: 12px; }
+.field { display: grid; gap: 6px; margin: 18px 0 12px; }
+.field span { font-size: 13px; color: var(--muted); }
+.field input, .field select, .field textarea { width: 100%; border: 1px solid var(--line-strong); background: var(--surface-2); border-radius: 10px; padding: 10px 12px; outline: none; }
+.field input:focus, .field textarea:focus, .field select:focus { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+.hint { margin-top: 12px; font-size: 12px; color: var(--muted); }
+
+/* shell */
+.app { min-height: 100%; display: flex; flex-direction: column; }
+.topbar { height: 58px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 18px; background: var(--surface); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 20; }
+.topbar-left, .topbar-right { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.brand { display: flex; align-items: center; gap: 9px; margin-right: 6px; }
+.brand-name { font-weight: 750; font-size: 15px; white-space: nowrap; }
+.project-switcher { border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); padding: 6px 10px; max-width: 220px; }
+.connection { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.dot.ok { background: #22c55e; }
+.dot.warn { background: #f59e0b; }
+.icon-btn { border: 1px solid transparent; background: transparent; width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; font-size: 16px; }
+.icon-btn:hover { background: var(--surface-2); border-color: var(--line); }
+.shell { flex: 1; display: flex; min-height: 0; }
+.sidebar { width: 224px; flex: 0 0 224px; background: var(--surface); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 14px 10px; position: sticky; top: 58px; height: calc(100vh - 58px); }
+.nav { display: grid; gap: 4px; }
+.nav-item { display: flex; align-items: center; gap: 10px; text-align: left; border: 0; background: transparent; border-radius: 10px; padding: 10px 12px; color: var(--muted); font-weight: 600; }
+.nav-item:hover { background: var(--surface-2); color: var(--ink); }
+.nav-item.active { background: var(--brand-soft); color: var(--brand); }
+.nav-ico { width: 18px; text-align: center; }
+.nav-count { margin-left: auto; min-width: 20px; height: 20px; border-radius: 999px; background: var(--brand); color: #fff; display: grid; place-items: center; font-size: 11px; padding: 0 6px; }
+.sidebar-foot { margin-top: auto; padding: 12px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.runtime-summary { display: grid; gap: 6px; }
+.runtime-line { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted); }
+.runtime-line b { color: var(--ink); font-weight: 600; }
+.main { flex: 1; min-width: 0; padding: 26px clamp(16px, 3vw, 44px) 92px; }
+.bottom-nav { display: none; }
+
+/* pages */
+.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+.page-title { font-size: 26px; font-weight: 780; letter-spacing: -.3px; }
+.page-sub { color: var(--muted); margin-top: 6px; font-size: 14px; }
+.page-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.section-title { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 22px 0 10px; font-weight: 700; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 1px 2px rgba(15,23,42,.03); }
+.card + .card { margin-top: 10px; }
+.row { display: flex; align-items: center; gap: 12px; }
+.spacer { flex: 1; }
+.badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 650; background: var(--surface-2); color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }
+.badge.meeting { background: var(--amber-soft); color: var(--amber); border-color: transparent; }
+.badge.approval { background: var(--purple-soft); color: var(--purple); border-color: transparent; }
+.badge.acceptance { background: var(--green-soft); color: var(--green); border-color: transparent; }
+.badge.notice { background: var(--brand-soft); color: var(--brand); border-color: transparent; }
+.badge.done { background: var(--surface-2); color: var(--muted); }
+.btn { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 10px; padding: 8px 13px; font-weight: 650; font-size: 14px; display: inline-flex; align-items: center; gap: 7px; }
+.btn:hover { border-color: var(--brand); color: var(--brand); }
+.btn.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+.btn.primary:hover { filter: brightness(.95); color: #fff; }
+.btn.ghost { background: transparent; }
+.btn.danger { background: var(--red-soft); border-color: transparent; color: var(--red); }
+.btn.small { padding: 5px 10px; font-size: 13px; border-radius: 8px; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+
+/* todos */
+.leader-list { display: grid; gap: 10px; }
+.leader-row { display: grid; grid-template-columns: 44px minmax(0,1fr) auto; gap: 14px; align-items: center; padding: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.leader-row:hover { border-color: var(--line-strong); }
+.avatar { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; font-weight: 750; color: #fff; background: var(--brand); }
+.avatar.green { background: var(--green); }
+.avatar.amber { background: #d97706; }
+.avatar.purple { background: var(--purple); }
+.leader-main { min-width: 0; display: grid; gap: 5px; }
+.leader-name { font-weight: 700; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.leader-desc { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.leader-meta { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+.leader-action { display: flex; align-items: center; gap: 8px; }
+.leader-row.notice-only { background: linear-gradient(90deg, var(--surface), var(--surface-2)); }
+.empty { padding: 48px 24px; text-align: center; color: var(--muted); display: grid; gap: 8px; place-items: center; }
+.empty h3 { color: var(--ink); font-size: 18px; }
+
+/* chat */
+.chat-layout { display: grid; grid-template-columns: 280px minmax(0,1fr); gap: 14px; height: calc(100vh - 190px); min-height: 460px; }
+.chat-list { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: auto; padding: 8px; }
+.chat-list-item { width: 100%; text-align: left; border: 0; background: transparent; border-radius: 10px; padding: 11px; display: grid; gap: 4px; }
+.chat-list-item:hover { background: var(--surface-2); }
+.chat-list-item.active { background: var(--brand-soft); }
+.chat-list-item .name { font-weight: 700; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.chat-panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); display: flex; flex-direction: column; min-height: 0; }
+.chat-head { padding: 14px 16px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; }
+.chat-body { flex: 1; overflow: auto; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+.msg { max-width: min(640px, 86%); display: grid; gap: 4px; }
+.msg .bubble { padding: 10px 13px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line); white-space: pre-wrap; }
+.msg.me { align-self: flex-end; }
+.msg.me .bubble { background: var(--brand); border-color: var(--brand); color: #fff; }
+.msg .who { font-size: 11px; color: var(--muted); }
+.msg.me .who { text-align: right; }
+.card-msg { border: 1px solid var(--line); background: var(--surface-2); border-radius: 12px; padding: 12px 14px; display: grid; gap: 6px; max-width: min(640px, 90%); }
+.card-msg h4 { font-size: 14px; }
+.chat-input { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--line); }
+.chat-input input { flex: 1; border: 1px solid var(--line-strong); background: var(--surface-2); border-radius: 10px; padding: 10px 12px; outline: none; }
+.chat-input input:focus { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+
+/* meeting / acceptance */
+.detail-grid { display: grid; grid-template-columns: minmax(0,1fr) 320px; gap: 16px; align-items: start; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
+.panel h3 { font-size: 16px; margin-bottom: 10px; }
+.agenda { display: grid; gap: 8px; }
+.agenda-item { display: flex; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
+.agenda-item .n { width: 22px; height: 22px; border-radius: 50%; background: var(--brand-soft); color: var(--brand); display: grid; place-items: center; font-size: 12px; font-weight: 700; flex: 0 0 auto; }
+.members { display: flex; flex-wrap: wrap; gap: 6px; }
+.member { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); font-size: 12px; }
+.discussion { display: grid; gap: 10px; margin-top: 12px; }
+.evidence { display: grid; gap: 8px; }
+.evidence-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
+.evidence-item .ico { flex: 0 0 auto; }
+.kv { display: grid; gap: 10px; }
+.kv-row { display: grid; gap: 2px; }
+.kv-row .k { color: var(--muted); font-size: 12px; }
+.kv-row .v { white-space: pre-wrap; }
+.callout { border: 1px solid var(--line); border-left: 4px solid var(--brand); background: var(--surface-2); border-radius: 10px; padding: 12px 14px; }
+.callout.warn { border-left-color: #d97706; }
+
+/* projects */
+.project-grid { display: grid; grid-template-columns: 280px minmax(0,1fr); gap: 16px; align-items: start; }
+.project-list { display: grid; gap: 8px; }
+.project-item { text-align: left; border: 1px solid var(--line); background: var(--surface); border-radius: 12px; padding: 13px 14px; display: grid; gap: 5px; }
+.project-item.active { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+.req-list { display: grid; gap: 10px; }
+.req-card { border: 1px solid var(--line); background: var(--surface); border-radius: 12px; padding: 14px; display: grid; gap: 8px; }
+.req-card h4 { font-size: 15px; }
+.knowledge { display: grid; gap: 6px; margin-top: 14px; }
+.knowledge-item { display: flex; align-items: center; gap: 8px; padding: 9px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); font-size: 13px; }
+
+/* settings */
+.settings-grid { display: grid; gap: 14px; max-width: 860px; }
+.setting-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; display: grid; gap: 12px; }
+.setting-card h3 { font-size: 16px; }
+.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 0; border-top: 1px solid var(--line); }
+.setting-row:first-of-type { border-top: 0; padding-top: 0; }
+.setting-row .desc { color: var(--muted); font-size: 12px; margin-top: 3px; }
+.runtime-pill { font-size: 12px; padding: 3px 8px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); }
+.runtime-pill.ready { color: var(--green); background: var(--green-soft); border-color: transparent; }
+.runtime-pill.warn { color: var(--amber); background: var(--amber-soft); border-color: transparent; }
+.token-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.token-value { flex: 1; min-width: 200px; border: 1px solid var(--line); background: var(--surface-2); border-radius: 9px; padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.switch { width: 44px; height: 26px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--surface-2); position: relative; flex: 0 0 auto; }
+.switch::after { content: ""; position: absolute; width: 20px; height: 20px; border-radius: 50%; background: #fff; top: 2px; left: 2px; transition: .18s; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
+.switch.on { background: var(--brand); border-color: var(--brand); }
+.switch.on::after { left: 20px; }
+
+/* modal / toast */
+.modal-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, .45); display: grid; place-items: center; padding: 18px; z-index: 50; }
+.modal { width: min(560px, 100%); max-height: min(86vh, 720px); overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow); padding: 22px; }
+.modal h3 { margin-bottom: 8px; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.toast-root { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); display: grid; gap: 8px; z-index: 60; width: min(420px, calc(100% - 32px)); }
+.toast { background: var(--ink); color: var(--bg); border-radius: 10px; padding: 10px 14px; box-shadow: var(--shadow); font-size: 13px; text-align: center; animation: toast-in .18s ease-out; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+
+/* setup */
+.setup { display: grid; gap: 16px; }
+.setup-step { display: grid; gap: 10px; }
+.runtime-detect { display: grid; gap: 8px; }
+.runtime-detect-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--surface-2); }
+
+/* responsive */
+.mobile-only { display: none; }
+@media (max-width: 980px) {
+  .mobile-only { display: inline-grid; }
+  .sidebar { position: fixed; left: 0; top: 58px; bottom: 0; z-index: 30; transform: translateX(-105%); transition: transform .18s ease; box-shadow: var(--shadow); height: auto; }
+  .sidebar.open { transform: translateX(0); }
+  .shell { display: block; }
+  .main { padding: 18px 14px 88px; }
+  .bottom-nav { position: fixed; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(4, 1fr); background: var(--surface); border-top: 1px solid var(--line); padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); z-index: 40; }
+  .bottom-item { border: 0; background: transparent; padding: 6px 0; display: grid; gap: 2px; justify-items: center; font-size: 11px; color: var(--muted); }
+  .bottom-item.active { color: var(--brand); font-weight: 700; }
+  .chat-layout { grid-template-columns: 1fr; height: auto; min-height: 0; }
+  .chat-list { max-height: 200px; }
+  .chat-panel { min-height: 60vh; }
+  .detail-grid, .project-grid { grid-template-columns: 1fr; }
+  .leader-row { grid-template-columns: 36px minmax(0,1fr); }
+  .leader-action { grid-column: 1 / -1; justify-content: flex-end; }
+  .page-title { font-size: 23px; }
+  .brand-name { display: none; }
+}
+
+/* room-based Leader page */
+.leader-layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 14px; height: calc(100vh - 210px); min-height: 560px; }
+.leader-list { display: grid; align-content: start; gap: 8px; overflow: auto; }
+.leader-row-select { text-align: left; display: grid; grid-template-columns: 38px minmax(0,1fr); gap: 11px; align-items: start; width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.leader-row-select:hover { border-color: var(--line-strong); }
+.leader-row-select.active { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+.leader-row-select .avatar { width: 36px; height: 36px; border-radius: 10px; font-size: 14px; }
+.leader-row-select .leader-main { gap: 4px; }
+.leader-row-select .leader-name { font-size: 14px; }
+.leader-row-select .leader-desc { white-space: normal; line-height: 1.4; }
+.leader-row-select .leader-meta { font-size: 11px; }
+.room-panel { min-width: 0; min-height: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); display: flex; flex-direction: column; overflow: hidden; }
+.room-head { display: flex; align-items: center; gap: 11px; padding: 12px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.room-head .avatar { width: 36px; height: 36px; border-radius: 10px; font-size: 14px; }
+.room-head > div:nth-child(2) { min-width: 0; }
+.room-tabs { display: flex; gap: 3px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 3px; margin-left: auto; }
+.room-tab { border: 0; background: transparent; border-radius: 8px; padding: 6px 11px; font-size: 13px; color: var(--muted); font-weight: 600; display: inline-flex; align-items: center; gap: 5px; }
+.room-tab:hover { color: var(--ink); }
+.room-tab.active { background: var(--surface); color: var(--brand); box-shadow: 0 1px 2px rgba(15,23,42,.08); }
+.room-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--brand); display: inline-block; }
+.room-scroll { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.room-scroll .chat-body { flex: none; overflow: visible; padding: 0; gap: 12px; }
+.context-card { border: 1px solid var(--line); background: var(--surface-2); border-radius: 12px; padding: 14px; border-left: 4px solid var(--brand); }
+.context-card .row { gap: 8px; }
+.context-card h3 { font-size: 16px; }
+.context-card .agenda { gap: 6px; }
+.context-card .agenda-item { padding: 8px 10px; background: var(--surface); }
+.context-card .evidence-item { background: var(--surface); }
+.decision-select { border: 1px solid var(--line-strong); border-radius: 9px; padding: 8px 10px; background: var(--surface); min-width: 200px; }
+.notice-card { border-left-color: var(--line-strong); }
+.room-scroll .msg { max-width: min(680px, 92%); }
+
+/* style variants */
+html[data-style="dense"] { --radius: 8px; --radius-sm: 6px; }
+html[data-style="dense"] body { font-size: 14px; }
+html[data-style="dense"] .main { padding: 18px clamp(14px, 2vw, 28px) 84px; }
+html[data-style="dense"] .page-title { font-size: 22px; }
+html[data-style="dense"] .leader-row-select { padding: 9px; }
+html[data-style="dense"] .room-head { padding: 9px 12px; }
+html[data-style="dense"] .room-scroll { padding: 10px 12px; gap: 8px; }
+html[data-style="dense"] .context-card { padding: 10px; }
+html[data-style="dense"] .leader-layout { gap: 8px; }
+html[data-style="warm"] { --bg: #fbf7f0; --surface: #fffdf8; --surface-2: #fbf3e6; --line: #eadfce; --line-strong: #d9c8af; --brand: #b45309; --brand-soft: #fde8d5; --radius: 18px; --radius-sm: 12px; --ink: #2d241b; --muted: #7c6a58; }
+html[data-style="warm"] .leader-row-select, html[data-style="warm"] .room-panel, html[data-style="warm"] .card, html[data-style="warm"] .panel { border-radius: 18px; }
+html[data-style="warm"] .avatar { border-radius: 14px; }
+
+@media (max-width: 980px) {
+  .leader-layout { grid-template-columns: 1fr; height: auto; min-height: 0; }
+  .leader-list { max-height: 230px; }
+  .room-panel { min-height: 62vh; }
+  .room-head { align-items: flex-start; }
+  .room-tabs { margin-left: 0; width: 100%; justify-content: flex-start; }
+  .room-scroll { padding: 10px 12px; }
+  .context-card { padding: 12px; }
+}
+
+/* make dense visibly distinct from calm */
+html[data-style="dense"] { --bg: #edf1f6; --surface: #ffffff; --surface-2: #f1f5f9; --ink: #0f172a; --muted: #475569; --line: #cbd5e1; --line-strong: #94a3b8; --brand: #0f766e; --brand-soft: #ccfbf1; --radius: 6px; --radius-sm: 4px; }
+html[data-style="dense"] body { font-size: 13px; line-height: 1.45; }
+html[data-style="dense"] .topbar { height: 50px; }
+html[data-style="dense"] .sidebar { width: 190px; flex-basis: 190px; padding: 8px 6px; }
+html[data-style="dense"] .main { padding: 14px 18px 80px; }
+html[data-style="dense"] .page-title { font-size: 19px; letter-spacing: -.2px; }
+html[data-style="dense"] .page-sub { font-size: 12px; }
+html[data-style="dense"] .leader-layout { grid-template-columns: 250px minmax(0,1fr); gap: 6px; }
+html[data-style="dense"] .leader-row-select { padding: 7px; gap: 8px; grid-template-columns: 28px minmax(0,1fr); border-radius: 6px; }
+html[data-style="dense"] .leader-row-select .avatar { width: 28px; height: 28px; border-radius: 6px; font-size: 12px; }
+html[data-style="dense"] .leader-row-select .leader-name { font-size: 12.5px; }
+html[data-style="dense"] .leader-row-select .leader-desc { font-size: 11.5px; }
+html[data-style="dense"] .leader-row-select .leader-meta { font-size: 10.5px; }
+html[data-style="dense"] .room-head { padding: 7px 10px; gap: 8px; }
+html[data-style="dense"] .room-head .avatar { width: 28px; height: 28px; border-radius: 6px; font-size: 12px; }
+html[data-style="dense"] .room-scroll { padding: 8px 10px; gap: 7px; }
+html[data-style="dense"] .context-card { padding: 9px; border-radius: 6px; }
+html[data-style="dense"] .context-card h3 { font-size: 13.5px; }
+html[data-style="dense"] .agenda-item { padding: 6px 8px; border-radius: 4px; }
+html[data-style="dense"] .msg .bubble { font-size: 12.5px; padding: 7px 10px; border-radius: 6px; }
+html[data-style="dense"] .btn { padding: 5px 9px; border-radius: 5px; font-size: 12px; }
+html[data-style="dense"] .badge { font-size: 10.5px; padding: 2px 6px; }
+html[data-style="dense"] .chat-input input { padding: 7px 9px; }
+
+/* onboarding */
+.onboard-overlay { position: fixed; inset: 0; z-index: 70; background: radial-gradient(900px 500px at 15% 0%, var(--brand-soft), transparent 60%), var(--bg); display: grid; place-items: center; padding: 20px; }
+.onboard-card { width: min(560px, 100%); max-height: min(760px, 92vh); overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 22px; box-shadow: var(--shadow); padding: 22px; display: flex; flex-direction: column; gap: 18px; }
+.onboard-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.onboard-body { min-height: 330px; display: flex; flex-direction: column; gap: 10px; justify-content: center; }
+.onboard-kicker { font-size: 12px; font-weight: 700; letter-spacing: .12em; color: var(--brand); text-transform: uppercase; }
+.onboard-body h2 { font-size: 26px; letter-spacing: -.3px; }
+.onboard-body p { line-height: 1.6; }
+.onboard-visual { margin-top: 8px; padding: 18px; border: 1px solid var(--line); background: var(--surface-2); border-radius: 16px; min-height: 120px; display: grid; align-content: center; gap: 10px; }
+.onboard-brand { display: flex; align-items: center; gap: 14px; }
+.onboard-brand .brand-mark { width: 52px; height: 52px; border-radius: 14px; }
+.onboard-flow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.onboard-flow .node { padding: 10px 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); font-weight: 700; }
+.onboard-flow .node.boss { background: var(--amber-soft); border-color: transparent; }
+.onboard-flow .node.leader { background: var(--blue-soft, var(--brand-soft)); border-color: transparent; color: var(--brand); }
+.onboard-flow .node.niuma { background: var(--green-soft); border-color: transparent; color: var(--green); }
+.onboard-flow .arrow { color: var(--muted); }
+.onboard-rooms { display: flex; gap: 8px; flex-wrap: wrap; }
+.room-pill { padding: 7px 13px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); font-size: 13px; font-weight: 600; }
+.room-pill.active { background: var(--brand); border-color: var(--brand); color: #fff; }
+.onboard-todo { display: flex; align-items: center; gap: 9px; padding: 9px 11px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.onboard-form { display: grid; gap: 4px; margin-top: 6px; }
+.onboard-form .field { margin: 6px 0; }
+.onboard-bottom { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--line); padding-top: 14px; }
+.onboard-dots { display: flex; gap: 6px; }
+.onboard-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); }
+.onboard-dot.active { background: var(--brand); width: 18px; border-radius: 999px; }
+@media (max-width: 640px) { .onboard-card { padding: 18px; } .onboard-body h2 { font-size: 22px; } .onboard-body { min-height: 300px; } }
+
+/* demo states / knowledge / mobile navigation */
+.offline-banner { background: var(--amber-soft); color: var(--amber); border: 1px solid var(--amber); border-radius: 10px; padding: 8px 12px; font-size: 13px; margin-bottom: 12px; }
+.skeleton-list { display: grid; gap: 10px; }
+.skeleton-row { height: 72px; border-radius: 12px; background: linear-gradient(90deg, var(--surface-2) 25%, var(--line) 37%, var(--surface-2) 63%); background-size: 600px 100%; animation: shimmer 1.4s infinite linear; }
+.skeleton-row.tall { height: 300px; }
+@keyframes shimmer { from { background-position: -600px 0; } to { background-position: 600px 0; } }
+.knowledge-preview { white-space: pre-wrap; font-family: inherit; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 12px 0 0; line-height: 1.6; font-size: 13px; }
+button.knowledge-item { text-align: left; width: 100%; cursor: pointer; }
+@media (max-width: 980px) {
+  .leader-layout:not(.mobile-detail) .room-panel { display: none; }
+  .leader-layout.mobile-detail .leader-list { display: none; }
+  .leader-layout.mobile-detail .room-panel { min-height: calc(100vh - 200px); }
+}
+
+    
+/* create leader form */
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+.form-grid .field { margin: 2px 0; }
+.check-row { display: flex; gap: 16px; flex-wrap: wrap; padding: 10px 0 4px; font-size: 13px; color: var(--muted); }
+.check-row label { display: inline-flex; align-items: center; gap: 6px; }
+@media (max-width: 640px) { .form-grid { grid-template-columns: 1fr; } }
+</style>
+  </head>
+  <body>
+    <div id="access-gate" class="gate" hidden>
+      <div class="gate-card">
+        <div class="brand-mark">AG</div>
+        <h1>Agent Groups</h1>
+        <p class="muted">产品原型 · 需要访问 token</p>
+        <label class="field">
+          <span>访问 token</span>
+          <input id="gate-token" value="demo-token" autocomplete="off" />
+        </label>
+        <button class="btn primary block" data-action="gate-enter">进入</button>
+        <p class="hint">真实产品中，首次 URL 会带 token；这里用演示 token 模拟。</p>
+      </div>
+    </div>
+
+    <div id="app" class="app" hidden>
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn mobile-only" data-action="toggle-nav" aria-label="菜单">☰</button>
+          <div class="brand"><span class="brand-mark small">AG</span><span class="brand-name">Agent Groups</span></div>
+        </div>
+        <div class="topbar-right">
+          <span id="connection" class="connection"><span class="dot ok"></span>已连接</span>
+          <button class="icon-btn" data-action="toggle-theme" title="切换主题">◐</button>
+          <button class="icon-btn" data-action="open-settings" title="设置">⚙</button>
+        </div>
+      </header>
+
+      <div class="shell">
+        <aside id="sidebar" class="sidebar">
+          <nav class="nav">
+            <button class="nav-item" data-view="leaders"><span class="nav-ico">☰</span><span>Leader</span><span id="nav-todo-count" class="nav-count"></span></button>
+            <button class="nav-item" data-view="projects"><span class="nav-ico">▤</span><span>项目</span></button>
+            <button class="nav-item" data-view="settings"><span class="nav-ico">⚙</span><span>设置</span></button>
+          </nav>
+          <div class="sidebar-foot">
+            <div id="runtime-summary" class="runtime-summary"></div>
+            <div class="muted small">本地模式 · 127.0.0.1</div>
+          </div>
+        </aside>
+
+        <main id="main" class="main" aria-live="polite"></main>
+      </div>
+
+      <nav class="bottom-nav">
+        <button class="bottom-item" data-view="leaders"><span>☰</span><span>Leader</span></button>
+        <button class="bottom-item" data-view="projects"><span>▤</span><span>项目</span></button>
+        <button class="bottom-item" data-view="settings"><span>⚙</span><span>设置</span></button>
+      </nav>
+    </div>
+
+    <div id="onboarding-root"></div>
+    <div id="modal-root"></div>
+    <div id="toast-root" class="toast-root"></div>
+
+    <script>
+/* Agent Groups 产品原型 · 纯前端 mock，无后端依赖。 */
+;(function () {
+  'use strict'
+
+  const STORAGE = { token: 'ag_token', theme: 'ag_theme', setup: 'ag_setup_done', style: 'ag_style' }
+  const $ = (sel, root) => (root || document).querySelector(sel)
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+  const uid = (p) => p + Math.random().toString(36).slice(2, 8)
+
+  const TYPE = {
+    meeting: { label: '会议', cls: 'meeting' },
+    approval: { label: '审批', cls: 'approval' },
+    acceptance: { label: '验收', cls: 'acceptance' },
+    notice: { label: '知会', cls: 'notice' },
+  }
+  const STYLE_LABELS = { calm: '安静编辑风', dense: '高密度工作台风', warm: '温暖助理风' }
+
+  const DATA = {
+    projects: [
+      {
+        id: 'p1', name: '家庭账本',
+        requirements: [
+          { id: 'r1', title: '家庭账本 R1：三人记账 + 家庭月度汇总', status: 'closed', acceptance: 'accepted', goal: '三个人各自记账，首页能看到「我这个月」和「全家这个月」。', criteria: '1) 选人进入无需密码；2) 一笔金额/分类/日期；3) 双汇总正确；4) 只能删自己的账。', constraints: '手机网页、零第三方依赖、SQLite 单文件。', updatedAt: '11-26 19:56', history: [{ at: '11-26 19:56', text: '验收通过，需求关闭' }] },
+          { id: 'r2', title: 'R2：每月预算 + 月报', status: 'open', acceptance: 'submitted', goal: '按类别设月度预算，超支当场提示；月报含两个图表和 JSON 导出。', criteria: '1) 预算可设/可改；2) 超支提示与首页标红；3) 月报总计正确；4) 导出 JSON 可被其他工具导入。', constraints: '零第三方依赖；图表自己画。', updatedAt: '今天 10:20', history: [{ at: '今天 10:20', text: 'leader 提交验收，等待 boss 裁决' }] },
+          { id: 'r3', title: 'R3：找账 + 标签', status: 'open', acceptance: null, goal: '关键词/分类/人/月筛选，支持 #标签 和建议标签。', criteria: '筛选组合正确；标签只改自己的；建议标签需确认。', constraints: '不做拼音/同义词联想。', updatedAt: '昨天 18:20', history: [] },
+        ],
+        knowledge: [
+          { name: 'profile.md', content: '# 项目 profile\n\n目标：家庭账本，三个人用。\n硬约束：手机网页、无注册、三人共享、零第三方依赖。\n当前口径：邀请码加入，最多 6 人。' },
+          { name: 'memory/m-001-需求验收.md', content: '# 需求验收通过\n\nR1 验收通过：三人记账 + 月度汇总 + 聊天式输入。\n证据：main @ 5000ab5、e2e 报告。' },
+          { name: 'memory/m-002-决策.md', content: '# 决策\n\nR1 改口径：成员不写死三人，改邀请码加入，最多 6 人。' },
+          { name: 'notes/术语表.md', content: '# 术语表\n\n- boss：唯一人类\n- leader：AI 管理者\n- niuma：AI 执行者\n- 房间：所有交互的载体' },
+        ],
+      },
+      { id: 'p2', name: '个人站点', requirements: [], knowledge: [] },
+    ],
+    leaders: [
+      {
+        id: 'l1', name: '林 leader', runtime: 'DSH', status: 'busy', color: '',
+        pending: { type: 'meeting', id: 'm1', title: '支付对账跨零点范围', summary: '需要你定：这一轮是否包含跨零点对账', wait: '20 分钟' },
+        notice: null,
+      },
+      {
+        id: 'l2', name: '周 leader', runtime: 'Codex', status: 'idle', color: 'amber',
+        pending: { type: 'approval', id: 'a2', title: '申请一次越界操作', summary: '迁移脚本需要写工作区之外的目录', wait: '1 小时' },
+        notice: null,
+      },
+      {
+        id: 'l3', name: '陈 leader', runtime: 'Claude Code', status: 'idle', color: 'green',
+        pending: { type: 'acceptance', id: 'ac1', title: '需求「R2：每月预算 + 月报」', summary: '已自验，等待你验收', wait: '2 小时' },
+        notice: null,
+      },
+      {
+        id: 'l4', name: '赵 leader', runtime: 'Pi', status: 'idle', color: 'purple',
+        pending: null, notice: '办公室已交付第一版，今晚会继续验证。',
+      },
+    ],
+    chats: {
+      l1: [
+        { role: 'leader', name: '林 leader', text: '早上好。支付对账的需求我已经和林组对齐，需要你定一个范围：这一轮是否包含跨零点对账？' },
+        { role: 'me', text: '先不包含，跨零点放下一轮。' },
+        { role: 'leader', name: '林 leader', text: '收到。那这一轮只做白天对账，验收标准我按「同一交易日、不跨零点」写；跨零点进下一轮需求。' },
+        { role: 'card', card: { title: '需求已更新', lines: ['范围：仅白天对账', '验收：同一交易日、不跨零点', '下一步：拆任务并开办公室'], action: 'projects' } },
+      ],
+      l2: [{ role: 'leader', name: '周 leader', text: '迁移脚本需要写工作区之外的目录，我判断需要你批一次越界操作。' }],
+      l3: [{ role: 'leader', name: '陈 leader', text: 'R2 已自验完成，提交验收。证据和已知限制都在验收卡里。' }],
+      l4: [{ role: 'leader', name: '赵 leader', text: '第一版已交付到办公室，今晚继续跑验证。' }],
+    },
+    meeting: {
+      id: 'm1', leaderId: 'l1',
+      title: '支付对账跨零点范围',
+      eta: '20 分钟',
+      members: ['boss', '林 leader', '阿岚（niuma）'],
+      agenda: [
+        { title: '背景', by: '林 leader' },
+        { title: '选项与风险', by: '林 leader' },
+        { title: '你来决定', by: 'boss' },
+      ],
+      messages: [
+        { role: 'leader', name: '林 leader', text: '跨零点对账有两处成本：时区边界测试、财务口径确认。' },
+        { role: 'leader', name: '林 leader', text: 'A：这一轮只做白天，快；B：一起做，慢但完整。我建议 A，风险是下一轮还要再改一次。' },
+        { role: 'leader', name: '阿岚（niuma）', text: '时区边界测试我估 1 天；如果只做白天，这轮可以省掉。' },
+      ],
+      decision: null, done: false,
+    },
+    acceptance: {
+      id: 'ac1', leaderId: 'l3',
+      title: 'R2：每月预算 + 月报',
+      summary: '按类别设置月度预算；超支在记账当场提示并在首页标红；月报含两个内联 SVG 图表；支持 JSON 导出。',
+      verify: ['打开首页，设置「餐饮」预算 1000；', '记一笔 1200，确认当场提示超支；', '进入月报页，确认两个图表与总计正确。'],
+      evidence: [
+        { title: '部署地址', detail: 'http://10.53.44.15:41001/' },
+        { title: 'main @ 1a9bdee', detail: 'T3 部署 + T6 跨月提示' },
+        { title: 'QA 报告', detail: 'API 78/78、UI 36/36，无阻塞项' },
+        { title: '自测记录', detail: 'docs/t3-selftest.md（容器 32/32）' },
+      ],
+      limits: ['仅内网地址，出门打不开', '未上真机，只做了 Chromium 移动仿真'],
+      status: 'submitted',
+      messages: [{ role: 'leader', name: '陈 leader', text: 'R2 已自验完成，提交验收。证据和已知限制都在验收卡里。' }],
+      history: [{ at: '昨天 18:20', status: '打回', reason: '预算超支提示不明显' }],
+      reasons: ['质量不达标', '范围不符', '证据不足', '其他'],
+    },
+    approval: {
+      id: 'a2', leaderId: 'l2', title: '申请一次越界操作',
+      why: '迁移脚本需要写工作区之外的目录，否则旧数据无法导入。',
+      risk: '低：只写临时目录，脚本执行完删除；需要你授权一次。',
+    },
+    done: [],
+  }
+
+  const state = {
+    token: null, view: 'leaders', leaderId: null, room: 'direct', projectId: 'p1',
+    dark: false, style: 'calm', notifications: true, filterNeeds: true, showSidebar: false,
+    mobileDetail: false, demoState: 'normal', demoOffline: false, lang: 'zh', projectView: 'overview', selectedRequirementId: null, selectedKnowledgeName: null,
+  }
+
+  /* ---------- token gate ---------- */
+  function initToken() {
+    const params = new URLSearchParams(location.search)
+    const fromUrl = params.get('token')
+    const stored = sessionStorage.getItem(STORAGE.token)
+    if (fromUrl) {
+      sessionStorage.setItem(STORAGE.token, fromUrl)
+      params.delete('token')
+      const qs = params.toString()
+      history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash)
+      state.token = fromUrl
+    } else state.token = stored
+    if (!state.token) { $('#access-gate').hidden = false; return false }
+    $('#access-gate').hidden = true
+    $('#app').hidden = false
+    return true
+  }
+  function enterGate() {
+    const value = ($('#gate-token').value || '').trim()
+    if (!value) return toast('请输入 token')
+    sessionStorage.setItem(STORAGE.token, value)
+    state.token = value
+    $('#access-gate').hidden = true
+    $('#app').hidden = false
+    render(); maybeSetup()
+  }
+  function maybeSetup() {
+    maybeOnboarding()
+  }
+
+  /* ---------- helpers ---------- */
+  function leaderById(id) { return DATA.leaders.find((l) => l.id === id) }
+  function projectById(id) { return DATA.projects.find((p) => p.id === id) || DATA.projects[0] }
+  function nestedLeaders() { return DATA.leaders.filter((l) => l.pending || l.notice) }
+  function todoCount() { return DATA.leaders.filter((l) => l.pending).length }
+  function styleLabel(s) { return STYLE_LABELS[s] || STYLE_LABELS.calm }
+  function typeBadge(type) { const t = TYPE[type]; return `<span class="badge ${t.cls}">${t.label}</span>` }
+  function runtimeLabel(status) { return status === 'ready' ? '可用' : status === 'missing' ? '未安装' : status === 'unsupported' ? '版本不支持' : '启动失败' }
+  function runtimeClass(status) { return status === 'ready' ? 'ready' : 'warn' }
+  function toast(message) {
+    const root = $('#toast-root'); const el = document.createElement('div')
+    el.className = 'toast'; el.textContent = message; root.appendChild(el)
+    setTimeout(() => el.remove(), 2600)
+  }
+  function openModal(html) { $('#modal-root').innerHTML = `<div class="modal-backdrop" data-action="modal-backdrop"><div class="modal" role="dialog" aria-modal="true">${html}</div></div>` }
+  function closeModal() { $('#modal-root').innerHTML = '' }
+  function setHash(view, extra) {
+    const hash = '#/' + view + (extra ? '/' + extra : '')
+    if (location.hash !== hash) history.replaceState(null, '', hash)
+  }
+
+  function roomsFor(leader) {
+    const rooms = ['direct']
+    if (leader.id === DATA.meeting.leaderId && !DATA.meeting.done) rooms.push('meeting')
+    if (leader.id === DATA.acceptance.leaderId && DATA.acceptance.status === 'submitted') rooms.push('acceptance')
+    return rooms
+  }
+  function defaultRoom(leader) {
+    if (leader.pending?.type === 'meeting' && !DATA.meeting.done) return 'meeting'
+    if (leader.pending?.type === 'acceptance' && DATA.acceptance.status === 'submitted') return 'acceptance'
+    return 'direct'
+  }
+  function roomMessages(leader, room) {
+    if (room === 'meeting') return DATA.meeting.messages
+    if (room === 'acceptance') return DATA.acceptance.messages
+    return DATA.chats[leader.id] || []
+  }
+  function roomLabel(room) { return room === 'meeting' ? '会议' : room === 'acceptance' ? '验收' : '直聊' }
+  function roomMembers(leader, room) {
+    if (room === 'meeting') return DATA.meeting.members
+    if (room === 'acceptance') return ['boss', leader.name]
+    return ['boss', leader.name]
+  }
+
+  /* ---------- views ---------- */
+  function demoShell(content) {
+    return `${state.demoOffline ? '<div class="offline-banner">连接已断开，正在重连…（原型演示）</div>' : ''}<div class="page-head"><div><h2 class="page-title">Leader</h2><p class="page-sub">原型演示状态</p></div><div class="page-actions"><button class="btn small" data-action="demo-reset">回到正常状态</button></div></div>${content}`
+  }
+
+  function viewLeaders() {
+    if (state.demoState === 'loading') return demoShell('<div class="skeleton-list"><div class="skeleton-row tall"></div><div class="skeleton-row"></div><div class="skeleton-row"></div><div class="skeleton-row"></div></div>')
+    if (state.demoState === 'error') return demoShell('<div class="card empty"><h3>Leader 加载失败</h3><p>连接正常，但接口返回了错误。请重试。</p><button class="btn primary" data-action="demo-retry">重试</button></div>')
+    if (state.demoState === 'empty') return demoShell('<div class="card empty"><h3>现在没有需要你处理的事</h3><p>Leader 列表为空；可以创建 leader，或休息一下。</p><button class="btn" data-action="open-create-leader">创建 leader</button></div>')
+    const visible = state.filterNeeds ? nestedLeaders() : DATA.leaders
+    const previousLeaderId = state.leaderId
+    let leader = leaderById(state.leaderId)
+    if (!leader) leader = visible[0] || DATA.leaders[0]
+    if (!leader) return `<div class="empty"><h3>还没有 leader</h3><p>先创建一个 leader，或检查 runtime。</p><button class="btn" data-action="replay-onboarding">去设置</button></div>`
+    if (previousLeaderId !== leader.id) state.room = defaultRoom(leader)
+    state.leaderId = leader.id
+    const rooms = roomsFor(leader)
+    if (!rooms.includes(state.room)) state.room = defaultRoom(leader)
+    if (!rooms.includes(state.room)) state.room = 'direct'
+
+    const list = visible.map((l) => {
+      const badge = l.pending ? typeBadge(l.pending.type) : l.notice ? typeBadge('notice') : '<span class="badge done">空闲</span>'
+      const summary = l.pending ? l.pending.summary : l.notice || '暂时不需要你处理。'
+      return `<button class="leader-row-select ${l.id === leader.id ? 'active' : ''}" data-action="select-leader" data-leader="${l.id}">
+        <div class="avatar ${l.color || ''}">${l.name.slice(0, 1)}</div>
+        <div class="leader-main"><div class="leader-name">${l.name} ${badge}</div><div class="leader-desc">${esc(summary)}</div><div class="leader-meta">${l.pending ? l.pending.wait : '仅知会'}</div></div>
+      </button>`
+    }).join('')
+
+    const tabs = rooms.map((room) => `<button class="room-tab ${room === state.room ? 'active' : ''}" data-action="select-room" data-room="${room}">${roomLabel(room)}${room !== 'direct' ? '<span class="room-dot"></span>' : ''}</button>`).join('')
+    const messages = roomMessages(leader, state.room)
+    const timeline = messages.length ? messages.map(renderMessage).join('') : `<div class="empty" style="padding:22px"><p>还没有消息。</p></div>`
+    const context = renderContext(leader, state.room)
+    const statusText = leader.status === 'busy' ? '忙碌' : leader.status === 'idle' ? '空闲' : '无响应'
+    const placeholder = state.room === 'meeting' ? '在会议里说点什么…' : state.room === 'acceptance' ? '对验收有疑问？直接问…' : '说点什么…'
+    return `${state.demoOffline ? '<div class="offline-banner">连接已断开，正在重连…（原型演示）</div>' : ''}<div class="page-head"><div><h2 class="page-title">Leader</h2><p class="page-sub">${todoCount()} 个 leader 需要你拍板；所有交互都在房间里。</p></div><div class="page-actions"><button class="btn small" data-action="toggle-filter">${state.filterNeeds ? '查看全部 leader' : '只看需要我'}</button><button class="btn small" data-action="open-create-leader">＋ 创建 leader</button></div></div>
+      <div class="leader-layout ${state.mobileDetail ? 'mobile-detail' : ''}">
+        <div class="leader-list">${list || `<div class="empty"><p>没有需要处理的 leader。</p><button class="btn small" data-action="toggle-filter">查看全部</button></div>`}</div>
+        <div class="room-panel">
+          <div class="room-head">
+            <button class="btn small mobile-only" data-action="mobile-back" style="margin-right:2px">← 全部</button>
+            <div class="avatar ${leader.color || ''}">${leader.name.slice(0, 1)}</div>
+            <div><div class="leader-name">${leader.name}</div><div class="muted small">${leader.runtime} · ${statusText}${state.room !== 'direct' ? ' · ' + roomMembers(leader, state.room).join(' / ') : ''}</div></div>
+            <span class="spacer"></span>
+            <div class="room-tabs">${tabs}</div>
+          </div>
+          <div class="room-scroll" id="room-scroll">${context}<div class="chat-body" id="chat-body">${timeline}</div></div>
+          <div class="chat-input"><input id="chat-input" placeholder="${placeholder}" autocomplete="off" /><button class="btn primary" data-action="send-message">发送</button></div>
+        </div>
+      </div>`
+  }
+
+  function renderMessage(m) {
+    if (m.role === 'card') {
+      return `<div class="card-msg"><h4>${esc(m.card.title)}</h4>${m.card.lines.map((x) => `<div class="muted small">${esc(x)}</div>`).join('')}<div><button class="btn small" data-view="${m.card.action}">查看</button></div></div>`
+    }
+    const mine = m.role === 'me'
+    return `<div class="msg ${mine ? 'me' : ''}"><div class="who">${mine ? '你' : esc(m.name || 'leader')}</div><div class="bubble">${esc(m.text)}</div></div>`
+  }
+
+  function renderContext(leader, room) {
+    if (room === 'meeting') {
+      const m = DATA.meeting
+      const agenda = m.agenda.map((a, i) => `<div class="agenda-item"><span class="n">${i + 1}</span><div><b>${esc(a.title)}</b><div class="muted small">${esc(a.by)}</div></div></div>`).join('')
+      return `<div class="context-card">
+        <div class="row"><h3>${esc(m.title)}</h3><span class="badge meeting">会议</span><span class="spacer"></span><span class="muted small">预计 ${m.eta}</span></div>
+        <div class="agenda" style="margin-top:10px">${agenda}</div>
+        <div class="callout warn" style="margin-top:12px"><b>需要你定：</b>这一轮是否包含跨零点对账？</div>
+        <div class="row" style="margin-top:10px;flex-wrap:wrap">
+          <select id="meeting-decision" class="decision-select"><option value="">请选择…</option><option>A：这一轮只做白天</option><option>B：一起做跨零点</option></select>
+          <button class="btn ghost small" data-action="cancel-meeting">取消会议</button>
+          <button class="btn primary small" data-action="close-meeting">结束会议</button>
+        </div>
+      </div>`
+    }
+    if (room === 'acceptance') {
+      const a = DATA.acceptance
+      const evidence = a.evidence.slice(0, 3).map((e) => `<div class="evidence-item"><span class="ico">▤</span><div><b>${esc(e.title)}</b><div class="muted small">${esc(e.detail)}</div></div></div>`).join('')
+      return `<div class="context-card">
+        <div class="row"><h3>${esc(a.title)}</h3><span class="badge acceptance">验收</span></div>
+        <p class="muted" style="margin-top:8px">${esc(a.summary)}</p>
+        <div class="muted small" style="margin-top:8px">怎么验证：${a.verify.map((x) => esc(x)).join(' ')}</div>
+        <div class="evidence" style="margin-top:10px">${evidence}</div>
+        <div class="callout warn" style="margin-top:10px">已知限制：${a.limits.map((x) => esc(x)).join('；')}</div>
+        <div class="row" style="margin-top:10px"><button class="btn danger small" data-action="reject-acceptance">打回</button><button class="btn primary small" data-action="accept-acceptance">通过</button></div>
+      </div>`
+    }
+    if (leader.pending?.type === 'approval') {
+      const a = DATA.approval
+      return `<div class="context-card">
+        <div class="row"><h3>${esc(a.title)}</h3><span class="badge approval">审批</span></div>
+        <div class="kv" style="margin-top:8px"><div class="kv-row"><span class="k">要做什么</span><span class="v">${esc(a.why)}</span></div><div class="kv-row"><span class="k">风险</span><span class="v">${esc(a.risk)}</span></div></div>
+        <div class="row" style="margin-top:10px"><button class="btn danger small" data-action="decide-approval" data-decision="reject">拒绝</button><button class="btn primary small" data-action="decide-approval" data-decision="approve">同意</button></div>
+      </div>`
+    }
+    if (leader.notice) {
+      return `<div class="context-card notice-card"><b>知会</b><p class="muted" style="margin-top:6px">${esc(leader.notice)}</p><p class="muted small" style="margin-top:4px">知会不进入待办，只在直聊里出现。</p></div>`
+    }
+    return ''
+  }
+
+  function viewProjects() {
+    const project = projectById(state.projectId)
+    const products = DATA.projects.map((p) => `<button class="project-item ${p.id === project.id ? 'active' : ''}" data-action="switch-project" data-project="${p.id}"><b>${esc(p.name)}</b><span class="muted small">${p.requirements.length} 个需求 · ${p.knowledge.length} 个文件</span></button>`).join('')
+    let right = ''
+    if (state.projectView === 'requirement') {
+      const req = project.requirements.find((r) => r.id === state.selectedRequirementId)
+      right = req
+        ? `<div class="row" style="margin-bottom:14px"><button class="btn small" data-action="project-back">← 返回项目</button><span class="spacer"></span><span class="badge ${req.status === 'closed' ? 'done' : ''}">${req.status === 'closed' ? '已关闭' : '开着'}</span></div>
+          <h3 style="font-size:20px">${esc(req.title)}</h3>
+          <div class="muted small" style="margin-top:4px">最近更新：${esc(req.updatedAt)} · 验收：${req.acceptance === 'accepted' ? '已通过' : req.acceptance === 'submitted' ? '待裁决' : '未提交'}</div>
+          <div class="kv" style="margin-top:16px">
+            <div class="kv-row"><span class="k">目标</span><span class="v">${esc(req.goal)}</span></div>
+            <div class="kv-row"><span class="k">验收标准</span><span class="v">${esc(req.criteria)}</span></div>
+            <div class="kv-row"><span class="k">硬约束 / 不做什么</span><span class="v">${esc(req.constraints)}</span></div>
+          </div>
+          <h3 style="margin-top:18px">状态历史</h3>
+          ${req.history.length ? req.history.map((h) => `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--line)"><span class="muted small">${esc(h.at)}</span><span>${esc(h.text)}</span></div>`).join('') : '<p class="muted small">暂无记录。</p>'}
+          ${req.acceptance ? `<div class="callout" style="margin-top:16px">验收记录：${req.acceptance === 'accepted' ? '已通过' : req.acceptance === 'submitted' ? '等待裁决' : '未提交'}</div>` : ''}`
+        : `<div class="empty"><p>需求不存在。</p><button class="btn" data-action="project-back">返回</button></div>`
+    } else if (state.projectView === 'knowledge') {
+      const file = project.knowledge.find((k) => k.name === state.selectedKnowledgeName)
+      right = file
+        ? `<div class="row" style="margin-bottom:14px"><button class="btn small" data-action="project-back">← 返回项目</button></div><h3>${esc(file.name)}</h3><pre class="knowledge-preview">${esc(file.content)}</pre>`
+        : `<div class="empty"><p>文件不存在。</p><button class="btn" data-action="project-back">返回</button></div>`
+    } else {
+      const reqs = project.requirements.length
+        ? project.requirements.map((r) => `<button class="req-card" data-action="open-requirement" data-req="${r.id}" style="text-align:left"><div class="row"><h4>${esc(r.title)}</h4><span class="spacer"></span><span class="badge ${r.status === 'closed' ? 'done' : ''}">${r.status === 'closed' ? '已关闭' : '开着'}</span></div><div class="muted small">验收：${r.acceptance === 'accepted' ? '已通过' : r.acceptance === 'submitted' ? '待裁决' : '未提交'} · ${esc(r.updatedAt)}</div></button>`).join('')
+        : '<div class="empty"><p>还没有需求。</p></div>'
+      const knowledge = project.knowledge.length
+        ? project.knowledge.map((k) => `<button class="knowledge-item" data-action="open-knowledge" data-file="${esc(k.name)}">▤ ${esc(k.name)}</button>`).join('')
+        : '<div class="muted small">暂无知识库文件。</div>'
+      right = `<div class="row"><h3>${esc(project.name)}</h3><span class="spacer"></span><span class="badge">${project.requirements.length} 个需求</span></div>
+        <div class="req-list" style="margin-top:12px">${reqs}</div>
+        <h3 style="margin-top:18px">知识库</h3><div class="knowledge">${knowledge}</div>`
+    }
+    return `<div class="page-head"><div><h2 class="page-title">项目</h2><p class="page-sub">全部可见；需求/知识库点进去看详情。</p></div><div class="page-actions"><button class="btn primary" data-action="open-create-project">＋ 创建项目</button></div></div>
+      <div class="project-grid"><div class="project-list">${products}</div><div class="panel">${right}</div></div>`
+  }
+
+  function viewSettings() {
+    const runtime = [
+      { name: 'DSH', version: '0.2.2', status: 'ready' },
+      { name: 'Codex', version: '0.4.1', status: 'ready' },
+      { name: 'Claude Code', version: '—', status: 'missing' },
+      { name: 'Pi', version: '—', status: 'unsupported' },
+    ]
+    const runtimeHtml = runtime.map((r) => `<div class="runtime-detect-row"><div><b>${r.name}</b><div class="muted small">${r.status === 'ready' ? '版本 ' + r.version : r.status === 'missing' ? '未检测到' : '版本不在支持范围'}</div></div><span class="runtime-pill ${runtimeClass(r.status)}">${runtimeLabel(r.status)}</span><button class="btn small" data-action="runtime-recheck">重新检测</button></div>`).join('')
+    return `<div class="page-head"><div><h2 class="page-title">设置</h2><p class="page-sub">只放必要配置，不做复杂后台。</p></div></div>
+      <div class="settings-grid">
+        <div class="setting-card"><h3>访问</h3><div class="token-row"><div class="token-value" id="token-value">${esc(sessionStorage.getItem(STORAGE.token) || 'demo-token')}</div><button class="btn" data-action="copy-token">复制链接</button><button class="btn danger" data-action="refresh-token">刷新 token</button></div><p class="muted small">刷新后旧链接立即失效；其他设备需要新链接。</p></div>
+        <div class="setting-card"><h3>Agent 运行时</h3><div class="runtime-detect">${runtimeHtml}</div><p class="muted small">平台只检测安装与版本；登录与环境由你自行准备。</p></div>
+        <div class="setting-card"><h3>通知</h3><div class="setting-row"><div><b>浏览器通知</b><div class="desc">新待办出现时提醒；默认开。</div></div><div class="row"><button class="btn small" data-action="test-notification">发送测试通知</button><button class="switch ${state.notifications ? 'on' : ''}" data-action="toggle-notifications" aria-label="通知开关"></button></div></div></div>
+        <div class="setting-card"><h3>外观 / 语言 / 风格</h3><div class="setting-row"><div><b>暗色模式</b><div class="desc">跟随系统或手动切换。</div></div><button class="switch ${state.dark ? 'on' : ''}" data-action="toggle-theme"></button></div>
+          <div class="setting-row"><div><b>界面风格</b><div class="desc">只改展示，不改结构；当前：${styleLabel(state.style)}</div></div><select id="style-select"><option value="calm" ${state.style === 'calm' ? 'selected' : ''}>A 安静编辑风</option><option value="dense" ${state.style === 'dense' ? 'selected' : ''}>B 高密度工作台风</option><option value="warm" ${state.style === 'warm' ? 'selected' : ''}>C 温暖助理风</option></select></div>
+          <div class="setting-row"><div><b>语言</b><div class="desc">中文 / English</div></div><select id="language-select"><option value="zh">中文</option><option value="en">English</option></select></div>
+          <div class="setting-row"><div><b>PWA</b><div class="desc">可安装到主屏；原型不实际注册。</div></div><div class="row"><span class="badge">支持</span><button class="btn small" data-action="install-pwa">安装</button></div></div></div>
+        <div class="setting-card"><h3>原型演示（仅原型）</h3><div class="setting-row"><div><b>页面状态</b><div class="desc">用于 review 空/载入/错误状态。</div></div><select id="demo-state"><option value="normal" ${state.demoState === 'normal' ? 'selected' : ''}>正常</option><option value="loading" ${state.demoState === 'loading' ? 'selected' : ''}>载入中</option><option value="error" ${state.demoState === 'error' ? 'selected' : ''}>加载失败</option><option value="empty" ${state.demoState === 'empty' ? 'selected' : ''}>空状态</option></select></div><div class="setting-row"><div><b>连接状态</b><div class="desc">模拟离线顶部条。</div></div><button class="switch ${state.demoOffline ? 'on' : ''}" data-action="toggle-offline" aria-label="离线开关"></button></div></div>
+        <div class="setting-card"><h3>数据</h3><div class="setting-row"><div><b>数据目录</b><div class="desc">固定目录，备份 = 复制整个目录。</div></div><span class="muted small">~/.agent-groups</span></div><div class="setting-row"><div><b>演示数据</b><div class="desc">重置原型待办/会议/验收状态。</div></div><button class="btn small" data-action="reset-demo">重置</button></div></div>
+        <div class="setting-card"><h3>关于</h3><div class="setting-row"><div><b>Agent Groups</b><div class="desc">MIT · 开源自托管 · 单二进制</div></div><span class="muted small">v1.4 原型</span></div><div class="setting-row"><div><b>首次引导</b><div class="desc">重新走一遍品牌 + 教育 + 初始化。</div></div><button class="btn small" data-action="replay-onboarding">重新查看引导</button></div></div>
+      </div>`
+  }
+
+  const ROUTES = { leaders: viewLeaders, projects: viewProjects, settings: viewSettings }
+
+  function render() {
+    if (!state.token) return
+    const view = ROUTES[state.view] ? state.view : 'leaders'
+    $('#main').innerHTML = ROUTES[view]()
+    document.querySelectorAll('.nav-item, .bottom-item').forEach((el) => el.classList.toggle('active', el.getAttribute('data-view') === state.view))
+    const count = $('#nav-todo-count'); if (count) { count.textContent = String(todoCount()); count.hidden = todoCount() === 0 }
+    $('#runtime-summary').innerHTML = '<div class="runtime-line"><span>runtime</span><b>2 / 4 可用</b></div><div class="runtime-line"><span>数据</span><b>~/.agent-groups</b></div>'
+    document.documentElement.dataset.theme = state.dark ? 'dark' : 'light'
+    setHash(state.view, state.view === 'leaders' ? state.leaderId + '/' + state.room : '')
+    const scroll = $('#room-scroll'); if (scroll) scroll.scrollTop = scroll.scrollHeight
+  }
+
+  /* ---------- actions ---------- */
+  function selectLeader(id) {
+    const leader = leaderById(id); if (!leader) return
+    state.leaderId = id; state.room = defaultRoom(leader); state.mobileDetail = true; render()
+  }
+  function selectRoom(room) { state.room = room; render() }
+  function toggleFilter() { state.filterNeeds = !state.filterNeeds; render() }
+  function sendMessage() {
+    const input = $('#chat-input'); if (!input) return
+    const text = input.value.trim(); if (!text) return
+    const leader = leaderById(state.leaderId)
+    const messages = roomMessages(leader, state.room)
+    messages.push({ role: 'me', text }); input.value = ''; render()
+    const replies = {
+      direct: { l1: '收到，我会按这个口径更新需求，并把跨零点放进下一轮。', l2: '明白，我继续推进。', l3: '收到，我会补充证据后再提交。', l4: '好，我继续验证。' },
+      meeting: '收到。我会把这一点写进会议结论，结束前再和你确认一次。',
+      acceptance: '收到，我会补充证据或调整，再重新提交。',
+    }
+    setTimeout(() => {
+      const reply = state.room === 'direct' ? replies.direct[leader.id] || '收到。' : replies[state.room]
+      roomMessages(leader, state.room).push({ role: 'leader', name: leader.name, text: reply })
+      if (state.leaderId === leader.id) render()
+    }, 650)
+  }
+  function closeMeeting() {
+    const decision = ($('#meeting-decision') || {}).value
+    if (!decision) return toast('请先选择一个决定')
+    DATA.meeting.decision = decision; DATA.meeting.done = true
+    const leader = leaderById(DATA.meeting.leaderId); leader.pending = null
+    DATA.done.unshift({ label: '会议', text: DATA.meeting.title + ' · ' + decision, at: '刚刚' })
+    state.room = 'direct'; toast('会议结束，结论已写回'); render()
+  }
+  function cancelMeeting() {
+    DATA.meeting.done = true; DATA.meeting.decision = '已取消'
+    const leader = leaderById(DATA.meeting.leaderId); leader.pending = null
+    DATA.done.unshift({ label: '会议', text: DATA.meeting.title + ' · 已取消', at: '刚刚' })
+    state.room = 'direct'; toast('会议已取消'); render()
+  }
+  function acceptAcceptance() {
+    openModal(`<h3>验收通过？</h3><p>通过后需求将关闭，leader 的团队会停止。</p><div class="modal-actions"><button class="btn" data-action="modal-close">取消</button><button class="btn primary" data-action="confirm-accept">确认通过</button></div>`)
+  }
+  function confirmAccept() {
+    DATA.acceptance.status = 'accepted'
+    const leader = leaderById(DATA.acceptance.leaderId); leader.pending = null
+    DATA.done.unshift({ label: '验收', text: DATA.acceptance.title + ' · 通过', at: '刚刚' })
+    state.room = 'direct'; closeModal(); toast('验收通过，需求已关闭'); render()
+  }
+  function rejectAcceptance() {
+    openModal(`<h3>打回验收</h3><p class="muted small">请说明需要修改什么，leader 会收到。</p>
+      <div class="field"><label class="muted small">原因分类</label><select id="reject-reason">${DATA.acceptance.reasons.map((r) => `<option>${r}</option>`).join('')}</select></div>
+      <div class="field"><label class="muted small">补充说明</label><textarea id="reject-text" rows="3" placeholder="例如：超支提示太弱，需要更明显"></textarea></div>
+      <div class="modal-actions"><button class="btn" data-action="modal-close">取消</button><button class="btn danger" data-action="confirm-reject">确认打回</button></div>`)
+  }
+  function confirmReject() {
+    const reason = ($('#reject-reason') || {}).value || '其他'
+    const text = ($('#reject-text') || {}).value || ''
+    DATA.acceptance.status = 'rejected'; DATA.acceptance.rejectReason = `${reason}${text ? '：' + text : ''}`
+    const leader = leaderById(DATA.acceptance.leaderId); leader.pending = null
+    DATA.done.unshift({ label: '验收', text: DATA.acceptance.title + ' · 打回', at: '刚刚' })
+    state.room = 'direct'; closeModal(); toast('已打回，leader 会收到'); render()
+  }
+  function decideApproval(decision) {
+    const a = DATA.approval
+    const leader = leaderById(a.leaderId); leader.pending = null
+    DATA.done.unshift({ label: '审批', text: `${a.title} · ${decision === 'approve' ? '同意' : '拒绝'}`, at: '刚刚' })
+    toast(decision === 'approve' ? '已同意，leader 会继续' : '已拒绝，leader 会收到'); render()
+  }
+  /* ---------- onboarding ---------- */
+  const ONBOARD_KEY = 'ag_onboard_done'
+  const ONBOARD_SLIDES = [
+    {
+      kicker: '欢迎',
+      title: '让一个人管理一支 AI 团队',
+      body: 'Agent Groups 是一个开源自托管的单机平台。你给目标和判断，AI leader 接住细节、组织 niuma 交付。',
+      visual: `<div class="onboard-brand"><div class="brand-mark">AG</div><div><b>Agent Groups</b><div class="muted small">MIT · 自托管 · 多 runtime</div></div></div>`,
+    },
+    {
+      kicker: '角色',
+      title: 'leader 接住细节',
+      body: '你只和 leader 打交道；niuma 的进度、卡点、产出都到 leader 那里。leader 自己先验收，再把结论和选择递给你。',
+      visual: `<div class="onboard-flow"><span class="node boss">boss</span><span class="arrow">→</span><span class="node leader">leader</span><span class="arrow">→</span><span class="node niuma">niuma</span></div>`,
+    },
+    {
+      kicker: '房间',
+      title: '一切都在房间里',
+      body: '直聊、会议、验收都是聊天室；会议/验收只是多一张上下文卡。Leader 页按 leader 组织所有房间。',
+      visual: `<div class="onboard-rooms"><span class="room-pill active">直聊</span><span class="room-pill">会议</span><span class="room-pill">验收</span></div>`,
+    },
+    {
+      kicker: '注意力',
+      title: '只处理需要你的事',
+      body: '有 leader 需要你时，Leader 页会标出来；知会不打扰你，证据按需展开。',
+      visual: `<div class="onboard-todo"><span class="badge meeting">会议</span><span class="muted">跨零点范围 · 20 分钟</span></div><div class="onboard-todo"><span class="badge acceptance">验收</span><span class="muted">R2 月报 · 2 小时</span></div>`,
+    },
+  ]
+
+  function renderOnboarding() {
+    const root = $('#onboarding-root')
+    const step = state.onboardStep || 0
+    const isFinal = step >= ONBOARD_SLIDES.length
+    const dots = ONBOARD_SLIDES.map((_, i) => `<span class="onboard-dot ${i === step ? 'active' : ''}"></span>`).join('')
+    const slide = isFinal
+      ? `<div class="onboard-step"><p class="onboard-kicker">准备开始</p><h2>检测 runtime，创建第一个项目和 leader</h2><p class="muted">runtime 由你自行安装/登录；平台只负责检测和接入。</p>
+          <div class="runtime-detect" style="margin-top:14px">
+            <div class="runtime-detect-row"><div><b>DSH</b><div class="muted small">版本 0.2.2</div></div><span class="runtime-pill ready">可用</span></div>
+            <div class="runtime-detect-row"><div><b>Codex</b><div class="muted small">版本 0.4.1</div></div><span class="runtime-pill ready">可用</span></div>
+            <div class="runtime-detect-row"><div><b>Claude Code</b><div class="muted small">未检测到</div></div><span class="runtime-pill warn">未安装</span></div>
+            <div class="runtime-detect-row"><div><b>Pi</b><div class="muted small">版本不在支持范围</div></div><span class="runtime-pill warn">版本不支持</span></div>
+          </div>
+          <div class="onboard-form"><label class="field"><span>项目名</span><input id="onboard-project" value="我的第一个项目" /></label><label class="field"><span>第一个 leader</span><input id="onboard-leader" value="leader" /></label><label class="field"><span>leader 的 runtime</span><select id="onboard-runtime"><option>DSH</option><option>Codex</option><option>Claude Code</option><option>Pi</option></select></label></div>
+        </div>`
+      : `<div class="onboard-step"><p class="onboard-kicker">${ONBOARD_SLIDES[step].kicker}</p><h2>${ONBOARD_SLIDES[step].title}</h2><p class="muted">${ONBOARD_SLIDES[step].body}</p><div class="onboard-visual">${ONBOARD_SLIDES[step].visual}</div></div>`
+    root.innerHTML = `<div class="onboard-overlay"><div class="onboard-card">
+      <div class="onboard-top"><div class="brand"><span class="brand-mark small">AG</span><span class="brand-name">Agent Groups</span></div><button class="btn ghost small" data-action="onboard-skip">跳过</button></div>
+      <div class="onboard-body">${slide}</div>
+      <div class="onboard-bottom"><div class="onboard-dots">${dots}</div><div class="row"><button class="btn small" data-action="onboard-prev" ${step === 0 ? 'disabled' : ''}>上一步</button>${isFinal ? '<button class="btn primary" data-action="onboard-finish">进入 Agent Groups</button>' : '<button class="btn primary" data-action="onboard-next">下一步</button>'}</div></div>
+    </div></div>`
+  }
+  function maybeOnboarding() {
+    if (localStorage.getItem(ONBOARD_KEY) === 'done') return
+    state.onboardStep = 0
+    renderOnboarding()
+  }
+  function onboardNext() { state.onboardStep = Math.min(ONBOARD_SLIDES.length, (state.onboardStep || 0) + 1); renderOnboarding() }
+  function onboardPrev() { state.onboardStep = Math.max(0, (state.onboardStep || 0) - 1); renderOnboarding() }
+  function onboardSkip() { localStorage.setItem(ONBOARD_KEY, 'done'); $('#onboarding-root').innerHTML = ''; render(); toast('可以随时在设置里重新查看引导') }
+  function onboardFinish() {
+    const projectName = ($('#onboard-project') || {}).value || '我的第一个项目'
+    const leaderName = ($('#onboard-leader') || {}).value || 'leader'
+    const runtime = ($('#onboard-runtime') || {}).value || 'DSH'
+    // 演示数据不为空时不造重复数据；真实首次启动时数据为空，会创建。
+    if (DATA.projects.length === 0) DATA.projects.unshift({ id: uid('p'), name: projectName, requirements: [], knowledge: [] })
+    if (DATA.leaders.length === 0) DATA.leaders.unshift({ id: uid('l'), name: leaderName, runtime, status: 'idle', color: '', pending: null, notice: '已创建，等待你提第一个需求。' })
+    localStorage.setItem(ONBOARD_KEY, 'done')
+    $('#onboarding-root').innerHTML = ''
+    state.leaderId = DATA.leaders[0].id
+    state.room = defaultRoom(DATA.leaders[0])
+    render(); toast('设置完成，开始使用')
+  }
+  function replayOnboarding() { state.onboardStep = 0; renderOnboarding() }
+
+  function openSetup() {
+    openModal(`<div class="setup"><h3>首次设置</h3><p class="muted small">检测 runtime，创建第一个项目和 leader。</p>
+      <div class="runtime-detect">
+        <div class="runtime-detect-row"><div><b>DSH</b><div class="muted small">版本 0.2.2</div></div><span class="runtime-pill ready">可用</span></div>
+        <div class="runtime-detect-row"><div><b>Codex</b><div class="muted small">版本 0.4.1</div></div><span class="runtime-pill ready">可用</span></div>
+        <div class="runtime-detect-row"><div><b>Claude Code</b><div class="muted small">未检测到</div></div><span class="runtime-pill warn">未安装</span></div>
+        <div class="runtime-detect-row"><div><b>Pi</b><div class="muted small">版本不在支持范围</div></div><span class="runtime-pill warn">版本不支持</span></div>
+      </div>
+      <div class="field"><label class="muted small">项目名</label><input id="setup-project" value="家庭账本" /></div>
+      <div class="field"><label class="muted small">第一个 leader 名字</label><input id="setup-leader" value="林 leader" /></div>
+      <div class="modal-actions"><button class="btn" data-action="skip-setup">跳过</button><button class="btn primary" data-action="finish-setup">开始使用</button></div></div>`)
+  }
+  function finishSetup() {
+    const projectName = ($('#setup-project') || {}).value || '我的项目'
+    const leaderName = ($('#setup-leader') || {}).value || 'leader'
+    if (!DATA.projects.some((p) => p.name === projectName)) DATA.projects.push({ id: uid('p'), name: projectName, requirements: [], knowledge: [] })
+    if (!DATA.leaders.some((l) => l.name === leaderName)) DATA.leaders.push({ id: uid('l'), name: leaderName, runtime: 'DSH', status: 'idle', color: '', pending: null, notice: '已创建，等待你提第一个需求。' })
+    localStorage.setItem(STORAGE.setup, 'done'); closeModal(); toast('设置完成'); state.view = 'leaders'; render()
+  }
+  function openCreateProject() {
+    openModal(`<h3>创建项目</h3><div class="field"><label class="muted small">项目名</label><input id="create-project-name" placeholder="例如：个人站点" /></div><div class="modal-actions"><button class="btn" data-action="modal-close">取消</button><button class="btn primary" data-action="create-project">创建</button></div>`)
+  }
+  function createProject() {
+    const name = ($('#create-project-name') || {}).value.trim(); if (!name) return toast('请输入项目名')
+    DATA.projects.push({ id: uid('p'), name, requirements: [], knowledge: [] }); state.projectId = DATA.projects[DATA.projects.length - 1].id; state.projectView = 'overview'; closeModal(); toast('项目已创建'); render()
+  }
+  function openCreateLeader() {
+    const projectOptions = DATA.projects.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')
+    openModal(`<h3>创建 leader</h3><p class="muted small" style="margin-bottom:12px">配置运行方式和基本权限；高级项可以先用默认。</p>
+      <div class="form-grid">
+        <label class="field"><span>名字 *</span><input id="cl-name" value="新 leader" /></label>
+        <label class="field"><span>runtime *</span><select id="cl-runtime"><option>DSH</option><option>Codex</option><option>Claude Code</option><option>Pi</option></select></label>
+        <label class="field"><span>模型</span><select id="cl-model"><option>runtime 默认</option><option>deepseek-v4.1-flash</option><option>claude-sonnet</option><option>gpt-5</option></select></label>
+        <label class="field"><span>角色模板</span><select id="cl-template"><option>通用管理者</option><option>技术型 leader</option><option>产品型 leader</option></select></label>
+        <label class="field"><span>默认项目</span><select id="cl-project">${projectOptions}</select></label>
+        <label class="field"><span>最多下属数</span><input id="cl-max" type="number" min="1" max="20" value="5" /></label>
+        <label class="field"><span>工作语言</span><select id="cl-lang"><option>中文</option><option>English</option></select></label>
+        <label class="field"><span>头像颜色</span><select id="cl-color"><option value="">蓝</option><option value="green">绿</option><option value="amber">橙</option><option value="purple">紫</option></select></label>
+      </div>
+      <div class="check-row"><label><input type="checkbox" id="cl-can-spawn" checked /> 允许创建 niuma</label><label><input type="checkbox" id="cl-approval" checked /> 越界操作需审批</label></div>
+      <label class="field"><span>角色补充说明（可选）</span><textarea id="cl-note" rows="2" placeholder="例如：汇报优先给结论和风险，不要贴实现细节。"></textarea></label>
+      <div class="modal-actions"><button class="btn" data-action="modal-close">取消</button><button class="btn primary" data-action="create-leader">创建</button></div>`)
+  }
+  function createLeader() {
+    const name = ($('#cl-name') || {}).value.trim()
+    if (!name) return toast('请输入名字')
+    if (DATA.leaders.some((l) => l.name === name)) return toast('名字已被占用')
+    const max = Number(($('#cl-max') || {}).value || 5)
+    if (!Number.isInteger(max) || max < 1 || max > 20) return toast('最多下属数需在 1–20')
+    DATA.leaders.push({
+      id: uid('l'), name, runtime: ($('#cl-runtime') || {}).value || 'DSH', status: 'idle', color: ($('#cl-color') || {}).value || '',
+      pending: null, notice: '已创建，等待你提第一个需求。',
+      config: {
+        model: ($('#cl-model') || {}).value,
+        template: ($('#cl-template') || {}).value,
+        defaultProjectId: ($('#cl-project') || {}).value,
+        maxNiuma: max,
+        lang: ($('#cl-lang') || {}).value,
+        canSpawn: ($('#cl-can-spawn') || {}).checked,
+        approval: ($('#cl-approval') || {}).checked,
+        note: ($('#cl-note') || {}).value,
+      },
+    })
+    closeModal(); toast('leader 已创建'); render()
+  }
+
+  function copyToken() {
+    const token = sessionStorage.getItem(STORAGE.token) || 'demo-token'
+    const url = location.origin + location.pathname + '?token=' + encodeURIComponent(token)
+    const done = () => toast('访问链接已复制')
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(done).catch(fallback)
+    else fallback()
+    function fallback() {
+      const input = document.createElement('textarea'); input.value = url; document.body.appendChild(input); input.select()
+      try { document.execCommand('copy'); done() } catch { toast('复制失败，请手动复制：' + url) }
+      input.remove()
+    }
+  }
+  function refreshToken() {
+    openModal(`<h3>刷新 token？</h3><p>刷新后旧链接立即失效，其他设备需要重新获取新链接。</p><div class="modal-actions"><button class="btn" data-action="modal-close">取消</button><button class="btn danger" data-action="confirm-refresh">刷新</button></div>`)
+  }
+  function confirmRefresh() {
+    sessionStorage.setItem(STORAGE.token, 'tok_' + Math.random().toString(36).slice(2, 10)); closeModal(); toast('token 已刷新'); render()
+  }
+  function toggleTheme() { state.dark = !state.dark; localStorage.setItem(STORAGE.theme, state.dark ? 'dark' : 'light'); render() }
+  function applyStyle(style) {
+    state.style = style; localStorage.setItem(STORAGE.style, style)
+    document.documentElement.dataset.style = style
+    toast('界面风格已切换：' + styleLabel(style)); render()
+  }
+  function toggleNotifications() { state.notifications = !state.notifications; render(); toast(state.notifications ? '浏览器通知已开启' : '浏览器通知已关闭') }
+
+  function runtimeRecheck(el) {
+    if (el.disabled) return
+    el.disabled = true
+    const original = el.textContent
+    el.textContent = '检测中…'
+    setTimeout(() => { el.disabled = false; el.textContent = original; toast('已重新检测（原型模拟）') }, 800)
+  }
+  function testNotification() {
+    if (!state.notifications) return toast('请先开启浏览器通知')
+    toast('测试通知已发送（原型模拟）')
+  }
+  function installPwa() { toast('已触发安装提示（原型模拟）') }
+  function previewKnowledge(file) {
+    const content = file.includes('profile')
+      ? '# 项目 profile\n\n目标：家庭账本\n硬约束：手机网页、无注册、三人共享\n当前口径：邀请码加入，最多 6 人'
+      : file.includes('验收')
+        ? '# 需求验收通过\n\nR1 验收通过：三件事记账 + 月度汇总 + 聊天式输入。\n证据：main @ 5000ab5、e2e 报告。'
+        : '# 术语表\n\n- boss：唯一人类\n- leader：AI 管理者\n- niuma：AI 执行者\n- 房间：所有交互的载体'
+    openModal(`<h3>${esc(file)}</h3><pre class="knowledge-preview">${esc(content)}</pre><div class="modal-actions"><button class="btn" data-action="modal-close">关闭</button></div>`)
+  }
+
+  /* ---------- events ---------- */
+  document.addEventListener('click', (event) => {
+    const nav = event.target.closest('[data-view]')
+    if (nav) { state.view = nav.getAttribute('data-view'); state.showSidebar = false; render(); return }
+    const el = event.target.closest('[data-action]')
+    if (!el) return
+    const action = el.getAttribute('data-action')
+    switch (action) {
+      case 'gate-enter': return enterGate()
+      case 'toggle-nav': state.showSidebar = !state.showSidebar; $('#sidebar').classList.toggle('open', state.showSidebar); return
+      case 'open-settings': state.view = 'settings'; return render()
+      case 'open-setup': return openSetup()
+      case 'replay-onboarding': return replayOnboarding()
+      case 'onboard-next': return onboardNext()
+      case 'onboard-prev': return onboardPrev()
+      case 'onboard-skip': return onboardSkip()
+      case 'onboard-finish': return onboardFinish()
+      case 'skip-setup': localStorage.setItem(STORAGE.setup, 'done'); closeModal(); return
+      case 'finish-setup': return finishSetup()
+      case 'select-leader': return selectLeader(el.getAttribute('data-leader'))
+      case 'select-room': return selectRoom(el.getAttribute('data-room'))
+      case 'toggle-filter': return toggleFilter()
+      case 'send-message': return sendMessage()
+      case 'close-meeting': return closeMeeting()
+      case 'cancel-meeting': return cancelMeeting()
+      case 'accept-acceptance': return acceptAcceptance()
+      case 'confirm-accept': return confirmAccept()
+      case 'reject-acceptance': return rejectAcceptance()
+      case 'confirm-reject': return confirmReject()
+      case 'decide-approval': return decideApproval(el.getAttribute('data-decision'))
+      case 'open-create-leader': return openCreateLeader()
+      case 'create-leader': return createLeader()
+      case 'open-create-project': return openCreateProject()
+      case 'create-project': return createProject()
+      case 'switch-project': state.projectId = el.getAttribute('data-project'); state.projectView = 'overview'; return render()
+      case 'open-requirement': state.selectedRequirementId = el.getAttribute('data-req'); state.projectView = 'requirement'; return render()
+      case 'open-knowledge': state.selectedKnowledgeName = el.getAttribute('data-file'); state.projectView = 'knowledge'; return render()
+      case 'project-back': state.projectView = 'overview'; return render()
+      case 'copy-token': return copyToken()
+      case 'refresh-token': return refreshToken()
+      case 'confirm-refresh': return confirmRefresh()
+      case 'toggle-notifications': return toggleNotifications()
+      case 'toggle-theme': return toggleTheme()
+      case 'runtime-recheck': return runtimeRecheck(el)
+      case 'test-notification': return testNotification()
+      case 'install-pwa': return installPwa()
+      case 'preview-knowledge': return previewKnowledge(el.getAttribute('data-file'))
+      case 'mobile-back': state.mobileDetail = false; return render()
+      case 'demo-retry': state.demoState = 'normal'; return render()
+      case 'demo-reset': state.demoState = 'normal'; state.demoOffline = false; return render()
+      case 'toggle-offline': state.demoOffline = !state.demoOffline; return render()
+      case 'reset-demo': return location.reload()
+      case 'modal-close': return closeModal()
+      case 'modal-backdrop': if (event.target === el) closeModal(); return
+      default: return
+    }
+  })
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeModal()
+    if (event.key === 'Enter' && event.target.id === 'chat-input') { event.preventDefault(); sendMessage() }
+  })
+  document.addEventListener('change', (event) => {
+    if (event.target.id === 'style-select') applyStyle(event.target.value)
+    if (event.target.id === 'demo-state') { state.demoState = event.target.value; toast('演示状态：' + event.target.value) }
+    if (event.target.id === 'language-select') { state.lang = event.target.value; toast(state.lang === 'zh' ? '语言：中文（原型演示）' : 'Language: English (prototype shell only)') }
+  })
+
+  function boot() {
+    state.dark = localStorage.getItem(STORAGE.theme) === 'dark'
+    state.style = localStorage.getItem(STORAGE.style) || 'calm'
+    document.documentElement.dataset.theme = state.dark ? 'dark' : 'light'
+    document.documentElement.dataset.style = state.style
+    if (!initToken()) return
+    render(); maybeSetup()
+  }
+  boot()
+})()
+
+    </script>
+  </body>
+</html>

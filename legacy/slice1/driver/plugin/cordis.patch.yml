@@ -1,0 +1,7 @@
+# Host-only bundle patch for the Agent Groups driver (slice-1).
+# One row; the whole configuration comes from AG_* environment variables that
+# driver/launch.mjs injects, so one installed bundle serves every agent Host.
+- insert:
+    - id: ag-driver-host
+      name: ag-driver-host
+      config: {}

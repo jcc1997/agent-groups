@@ -1,0 +1,41 @@
+flowchart LR
+  work["work 工作项<br/>项目 / 需求 / 任务 / 知识库"]:::work
+  rooms["rooms 房间（基础能力）<br/>消息 · 线程 · 成员 · 水位"]:::orch
+  delivery["delivery 推送<br/>connector · 信封 · 追平"]:::orch
+  todos["todos 待办<br/>会议 / 审批 / 验收 / 知会"]:::orch
+  inbox["inbox 通知<br/>agent 级事件"]:::orch
+
+  agent["agent 本体<br/>生命周期 / 配置 / 说明书 / private-note / 团队关系"]:::team
+  workspace["workspace 工作区<br/>git / worktree / 合并"]:::work
+  containers["containers 容器服务"]:::work
+
+  work --> agent
+
+  rooms --> work
+  rooms --> agent
+  rooms --> inbox
+
+  delivery --> rooms
+  delivery --> inbox
+  delivery --> agent
+
+  todos --> rooms
+  todos --> work
+  todos --> agent
+  todos --> inbox
+
+  inbox --> delivery
+
+  workspace --> work
+  workspace --> agent
+
+  containers --> work
+  containers --> agent
+  containers --> workspace
+
+  work --> inbox
+  agent --> inbox
+
+  classDef orch fill:#e8f0ff,stroke:#b9ccff,color:#23408f
+  classDef work fill:#f2fbf6,stroke:#cfe9da,color:#0d6b45
+  classDef team fill:#fffaf0,stroke:#f0dfbc,color:#8a5a00

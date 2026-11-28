@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1760" height="1150" viewBox="0 0 1760 1150">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#4a5160"/></marker><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#4a5160"/></marker><marker id="d" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2f5bdb"/></marker></defs>
+<rect width="100%" height="100%" fill="#f5f6f8"/>
+<text x="44" y="46" text-anchor="start" font-family="PingFang SC" font-size="19" font-weight="600" fill="#14161b">架构：边界、组件、依赖方向</text>
+<text x="44" y="72" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#6d7280">架构图不回答「消息怎么走」（那是流程图），而是回答：哪里是边界、里面有哪些组件、谁依赖谁、跨边界靠什么契约</text>
+<rect x="60" y="110" width="1120" height="860" rx="18" fill="#ffffff" stroke="#c9d3ea" stroke-width="1.6"/>
+<text x="84" y="142" text-anchor="start" font-family="PingFang SC" font-size="14" font-weight="650" fill="#2f5bdb">Hub 进程（单机 · 127.0.0.1:7701）</text>
+<text x="1156" y="142" text-anchor="end" font-family="PingFang SC" font-size="11.5" font-weight="500" fill="#8a93a3">依赖只能向下：上层依赖下层，下层不知道上层</text>
+<rect x="90" y="170" width="1060" height="130" rx="14" fill="#f7f9ff" stroke="#dbe6ff" stroke-width="1.2"/>
+<text x="112" y="200" text-anchor="start" font-family="PingFang SC" font-size="13" font-weight="650" fill="#2f5bdb">① 接入层</text>
+<rect x="110" y="210" width="320" height="74" rx="10" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="126" y="236" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">HTTP + SSE</text>
+<text x="126" y="260" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d">网页的看与发</text>
+<text x="126" y="280" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d">一次请求、一条推送流</text>
+<rect x="450" y="210" width="320" height="74" rx="10" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="466" y="236" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">MCP server</text>
+<text x="466" y="260" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d">agent 的工具入口</text>
+<text x="466" y="280" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d">发言、交活、建下属、读房间</text>
+<rect x="790" y="210" width="320" height="74" rx="10" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="806" y="236" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">鉴权与身份</text>
+<text x="806" y="260" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d">你是谁、属于哪个会话</text>
+<text x="806" y="280" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d"></text>
+<rect x="90" y="322" width="1060" height="130" rx="14" fill="#ffffff" stroke="#dbe6ff" stroke-width="1.2"/>
+<text x="112" y="352" text-anchor="start" font-family="PingFang SC" font-size="13" font-weight="650" fill="#2f5bdb">② 应用层</text>
+<rect x="110" y="362" width="320" height="74" rx="10" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="126" y="388" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">房间编排</text>
+<text x="126" y="412" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d">开会、散会、成员进出</text>
+<text x="126" y="432" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d"></text>
+<rect x="450" y="362" width="320" height="74" rx="10" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="466" y="388" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">投递编排</text>
+<text x="466" y="412" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d">分批、选投递方式、补发摘要</text>
+<text x="466" y="432" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d"></text>
+<rect x="790" y="362" width="320" height="74" rx="10" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="806" y="388" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">会话编排</text>
+<text x="806" y="412" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d">建/恢复/关闭会话，回复归属</text>
+<text x="806" y="432" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d"></text>
+<rect x="90" y="474" width="1060" height="170" rx="14" fill="#fbfcff" stroke="#dbe6ff" stroke-width="1.2"/>
+<text x="112" y="504" text-anchor="start" font-family="PingFang SC" font-size="13" font-weight="650" fill="#2f5bdb">③ 领域层（核心，不认识任何运行时）</text>
+<rect x="110" y="514" width="320" height="114" rx="10" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="126" y="540" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">房间聚合根</text>
+<text x="126" y="564" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d">房间信息 · 成员 · 消息 · 线程</text>
+<text x="126" y="584" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d">线程挂在首层消息上，有关注用户</text>
+<rect x="450" y="514" width="320" height="114" rx="10" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="466" y="540" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">水位与分发</text>
+<text x="466" y="564" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d">算该通知谁 · 推进水位 · 去重</text>
+<text x="466" y="584" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d">房间消息→全体；线程消息→关注用户</text>
+<rect x="790" y="514" width="320" height="114" rx="10" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="806" y="540" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">通道</text>
+<text x="806" y="564" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d">每个成员一个：inbox + 状态机</text>
+<text x="806" y="584" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d">空闲 / 在跑 / 断线</text>
+<rect x="90" y="666" width="1060" height="150" rx="14" fill="#fcfcfd" stroke="#e6e8ee" stroke-width="1.2"/>
+<text x="112" y="696" text-anchor="start" font-family="PingFang SC" font-size="13" font-weight="650" fill="#6d7280">④ 基础设施</text>
+<rect x="110" y="706" width="320" height="94" rx="10" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="126" y="732" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">存储</text>
+<text x="126" y="756" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d">事件日志只追加 + 快照</text>
+<text x="126" y="776" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d">重启按日志和水位恢复，不重投</text>
+<rect x="450" y="706" width="320" height="94" rx="10" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="466" y="732" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">运行时 SPI</text>
+<text x="466" y="756" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d">create / deliver / interrupt / close / status / events</text>
+<text x="466" y="776" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d">能力声明：支持哪些投递方式</text>
+<rect x="790" y="706" width="320" height="94" rx="10" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="806" y="732" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">进程管理</text>
+<text x="806" y="756" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d">起停子进程 · 抓启动参数 · 崩溃重启</text>
+<text x="806" y="776" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d"></text>
+<rect x="90" y="838" width="1060" height="110" rx="14" fill="#fcfcfd" stroke="#e6e8ee" stroke-width="1.2"/>
+<text x="112" y="868" text-anchor="start" font-family="PingFang SC" font-size="13" font-weight="650" fill="#6d7280">⑤ 适配器（实现上层的 SPI；依赖倒置，换它不动领域）</text>
+<rect x="110" y="874" width="500" height="54" rx="10" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="126" y="900" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">DSH 适配器</text>
+<text x="126" y="924" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d">ACP 或它自己的网关；网关可 steer</text>
+<text x="126" y="944" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d"></text>
+<rect x="630" y="874" width="500" height="54" rx="10" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="646" y="900" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">Codex 适配器</text>
+<text x="646" y="924" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d">app-server：turn/start、turn/steer</text>
+<text x="646" y="944" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#3c414d"></text>
+<path d="M620,300 L620,322" fill="none" stroke="#4a5160" stroke-width="1.5" marker-end="url(#b)"/>
+<path d="M620,452 L620,474" fill="none" stroke="#4a5160" stroke-width="1.5" marker-end="url(#b)"/>
+<path d="M620,644 L620,666" fill="none" stroke="#4a5160" stroke-width="1.5" marker-end="url(#b)"/>
+
+<rect x="1240" y="190" width="460" height="90" rx="12" fill="#fffdf8" stroke="#f6e3c4" stroke-width="1"/>
+<text x="1258" y="222" text-anchor="start" font-family="PingFang SC" font-size="13" font-weight="600" fill="#14161b">浏览器（人）</text>
+<text x="1258" y="246" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#8a7a5f">待办 / 会议 / 画布 / 批准</text>
+<text x="1258" y="268" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#9aa0ab">只走 HTTP 和 SSE</text>
+<path d="M1240,235 L1180,235" fill="none" stroke="#4a5160" stroke-width="1.7" marker-end="url(#a)"/>
+<text x="1188" y="228" text-anchor="start" font-family="PingFang SC" font-size="10" font-weight="400" fill="#14161b"></text>
+<rect x="1240" y="700" width="460" height="110" rx="12" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="1258" y="732" text-anchor="start" font-family="PingFang SC" font-size="13" font-weight="600" fill="#14161b">磁盘</text>
+<text x="1258" y="756" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#3c414d">事件日志、快照、leader 的笔记目录（markdown）</text>
+<text x="1258" y="778" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#9aa0ab">换机器带走这一份就够了</text>
+<path d="M1180,755 L1240,755" fill="none" stroke="#4a5160" stroke-width="1.7" marker-end="url(#a)" stroke-dasharray="6 5"/>
+<rect x="1240" y="858" width="460" height="112" rx="12" fill="#f7f9ff" stroke="#dbe6ff" stroke-width="1"/>
+<text x="1258" y="890" text-anchor="start" font-family="PingFang SC" font-size="13" font-weight="600" fill="#14161b">运行时子进程（dsh / codex）</text>
+<text x="1258" y="914" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#3c414d">每个会话一份上下文 + LLM</text>
+<text x="1258" y="936" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#9aa0ab">它不知道房间、线程、水位</text>
+<text x="1258" y="958" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#9aa0ab">只接受「一段文本 + 一种投递方式」</text>
+<path d="M1180,905 L1240,905" fill="none" stroke="#4a5160" stroke-width="1.7" marker-end="url(#a)"/>
+<rect x="1240" y="330" width="460" height="330" rx="12" fill="#ffffff" stroke="#e6e8ee" stroke-width="1"/>
+<text x="1258" y="362" text-anchor="start" font-family="PingFang SC" font-size="13" font-weight="600" fill="#14161b">跨边界的三条契约</text>
+<text x="1258" y="392" text-anchor="start" font-family="PingFang SC" font-size="12" font-weight="500" fill="#2f5bdb">① 人 ↔ 平台：HTTP + SSE</text>
+<text x="1258" y="414" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#6d7280">   看和发都是它；没有别的入口</text>
+<text x="1258" y="446" text-anchor="start" font-family="PingFang SC" font-size="12" font-weight="500" fill="#2f5bdb">② agent ↔ 平台：MCP 工具</text>
+<text x="1258" y="468" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#6d7280">   身份靠会话 id；工具就是平台能力</text>
+<text x="1258" y="500" text-anchor="start" font-family="PingFang SC" font-size="12" font-weight="500" fill="#2f5bdb">③ 平台 ↔ 运行时：Runtime SPI</text>
+<text x="1258" y="522" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#6d7280">   六个动作 + 一条事件流；能力显式声明</text>
+<text x="1258" y="560" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="600" fill="#14161b">三条契约是稳定面。</text>
+<text x="1258" y="584" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#6d7280">换运行时只改第三条的实现，</text>
+<text x="1258" y="606" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="400" fill="#6d7280">前两条对使用者和 agent 都不变。</text>
+<text x="1258" y="638" text-anchor="start" font-family="PingFang SC" font-size="11" font-weight="500" fill="#2f5bdb">领域层不认识 DSH、Codex，也不认识 HTTP。</text>
+<rect x="60" y="1000" width="1640" height="110" rx="12" fill="#fcfcfd" stroke="#e6e8ee" stroke-width="1"/>
+<text x="82" y="1030" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#14161b">这张图怎么读</text>
+<text x="82" y="1056" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#3c414d">竖着：五层。越往下越稳定、越不认识业务；依赖只允许向下，所以换底层不会牵动上层。</text>
+<text x="82" y="1080" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#3c414d">横着：右边是外部——人、磁盘、子进程。每个跨边界处只有一个契约，没有偷偷的第二条路。</text>
+<text x="82" y="1104" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#9aa0ab">没有画进去的：具体数据库、具体 HTTP 路由、具体协议报文——那些是实现细节，不是架构。</text>
+<path d="M620,838 L620,818" fill="none" stroke="#2f5bdb" stroke-width="1.7" marker-end="url(#d)" stroke-dasharray="5 4"/><text x="634" y="834" font-family="PingFang SC" font-size="10.5" font-weight="500" fill="#2f5bdb">实现</text><text x="1150" y="946" text-anchor="end" font-family="PingFang SC" font-size="10.5" fill="#8a93a3">适配器在进程内，是平台代码；被驱动的会话才在子进程里</text></svg>

@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Agent Groups</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<!-- hub 连不上时的顶部提示：不白屏，保留上一次缓存的数据 -->
+<div id="offline-banner" role="status" aria-live="polite">
+  <span class="bdot"></span>
+  <span class="btxt">正在连接 hub…</span>
+  <button type="button" id="retry-btn">重试</button>
+</div>
+
+<div class="app">
+
+  <aside class="rail">
+    <div class="logo">A</div>
+    <button data-go="todo" class="on" title="待办">待办</button>
+    <button data-go="projects" title="项目">项目</button>
+    <button data-go="leaders" title="人员">人员</button>
+    <div class="grow"></div>
+    <div class="avatar" title="你">陈</div>
+  </aside>
+
+  <main class="main">
+
+    <!-- ========== 待办 ========== -->
+    <section class="view on" id="v-todo">
+      <header class="head">
+        <div><h1>待办</h1><div class="sub" id="todo-sub">正在连接…</div></div>
+        <div class="right"><button class="icon-btn" id="todo-refresh" title="刷新">↻</button></div>
+      </header>
+      <div class="scroll"><div class="stack" id="todo-list"></div></div>
+    </section>
+
+    <!-- ========== 会议（对话 + 无限画布） ========== -->
+    <section class="view" id="v-meeting">
+      <header class="head">
+        <button class="back" data-go="todo" title="返回">‹</button>
+        <div><h1 id="meeting-title">会议</h1><div class="sub" id="meeting-sub"></div></div>
+        <div class="right">
+          <button class="icon-btn" id="open-board" title="白板">▤</button>
+          <button class="btn ghost sm" id="close-meeting">结束会议</button>
+        </div>
+      </header>
+
+      <div class="body" id="meeting-body">
+        <div class="chat">
+          <div class="stream" id="stream"></div>
+          <div class="composer">
+            <div class="inputbox">
+              <input id="say" placeholder="说你的判断，@某人 让他补充……" autocomplete="off" />
+              <div class="ibrow"><div class="tools"><span>＋</span><span>@</span></div><button class="send" id="say-send">发送</button></div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="board" id="board">
+          <div class="grab"></div>
+          <div class="cv" id="cv">
+            <div class="world" id="world"></div>
+            <div class="cvbar">
+              <button class="cbtn" id="z-out" title="缩小">−</button>
+              <span class="zoominfo" id="zoom">100%</span>
+              <button class="cbtn" id="z-in" title="放大">＋</button>
+              <button class="cbtn wide" id="fit" style="margin-left:8px">适配</button>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ========== 批准 ========== -->
+    <section class="view" id="v-approval">
+      <header class="head">
+        <button class="back" data-go="todo" title="返回">‹</button>
+        <div><h1 id="approval-title">批准</h1><div class="sub" id="approval-sub"></div></div>
+      </header>
+      <div class="chat">
+        <div class="stream" id="approval-stream"></div>
+        <div class="composer">
+          <div class="inputbox">
+            <input id="approval-say" placeholder="回一句，或者直接批……" autocomplete="off" />
+            <div class="ibrow"><div class="tools"><span>＋</span></div><button class="send" id="approval-send">发送</button></div>
+          </div>
+        </div>
+        <div class="cfoot" id="approval-actions"></div>
+      </div>
+    </section>
+
+    <!-- ========== 验收（v0.1 契约还没有验收对象，保留视图 + 空态） ========== -->
+    <section class="view" id="v-accept">
+      <header class="head">
+        <button class="back" data-go="todo" title="返回">‹</button>
+        <div><h1 id="accept-title">验收</h1><div class="sub" id="accept-sub"></div></div>
+      </header>
+      <div class="body">
+        <div class="chat" style="overflow-y:auto">
+          <div id="accept-report" style="padding:24px 28px;max-width:640px"></div>
+        </div>
+        <aside class="board" style="width:340px;min-width:300px">
+          <div class="chat">
+            <div class="stream" id="accept-chat" style="padding:16px 16px 4px;gap:16px"></div>
+            <div class="composer">
+              <div class="inputbox"><input id="accept-say" placeholder="说说你的判断……" disabled /></div>
+            </div>
+          </div>
+        </aside>
+      </div>
+      <div class="cfoot" id="accept-actions"></div>
+    </section>
+
+    <!-- ========== 人员 ========== -->
+    <section class="view" id="v-leaders">
+      <header class="head">
+        <button class="back" data-go="todo" title="返回">‹</button>
+        <div><h1>人员</h1><div class="sub" id="leaders-sub">正在连接…</div></div>
+        <div class="right"><button class="btn primary sm" id="new-leader">新增 leader</button></div>
+      </header>
+      <div class="scroll"><div id="leaders-body"></div></div>
+    </section>
+
+    <!-- ========== 项目 ========== -->
+    <section class="view" id="v-projects">
+      <header class="head">
+        <button class="back" data-go="todo" title="返回">‹</button>
+        <div><h1 id="p-title">项目</h1><div class="sub" id="p-sub">正在连接…</div></div>
+        <div class="right" id="p-actions"></div>
+      </header>
+      <div class="scroll"><div id="p-body" class="stack" style="gap:8px"></div></div>
+    </section>
+
+  </main>
+</div>
+
+<!-- ========== 弹窗 ========== -->
+
+<!-- 新增 leader -->
+<div class="modal" id="newleader" role="dialog" aria-modal="true">
+  <div class="sheet">
+    <h3>新增一个 leader</h3>
+    <div class="sub">给它一个名字，选个运行时，平台会把会话拉起来等它认领。</div>
+    <div class="field"><label for="nl-name">名字</label><input id="nl-name" placeholder="D · leader" autocomplete="off" /></div>
+    <div class="field"><label for="nl-runtime">运行时</label>
+      <select id="nl-runtime"><option value="dsh">DSH</option><option value="codex">Codex</option></select>
+    </div>
+    <div class="field"><label for="nl-cwd">工作目录</label><input id="nl-cwd" placeholder="~/work/pay" autocomplete="off" />
+      <div class="hint">只给会话用的目录，平台不会去读写里面的文件。</div>
+    </div>
+    <div class="acts">
+      <button class="btn ghost" data-close="newleader">取消</button>
+      <button class="btn primary" id="nl-ok">创建</button>
+    </div>
+  </div>
+</div>
+
+<!-- 结束会议：提交打算补进项目知识的条目 -->
+<div class="modal" id="modal" role="dialog" aria-modal="true">
+  <div class="sheet">
+    <h3>结束这场会</h3>
+    <div class="sub">这些是它打算往项目知识里补的条目，你过一眼（可改可勾掉），点确认它才写。</div>
+    <div class="klist" id="close-list"></div>
+    <div class="acts">
+      <span class="note">确认后房间关闭，回到待办</span>
+      <button class="btn ghost" data-close="modal">再想想</button>
+      <button class="btn primary" id="modal-ok">确认，写进去</button>
+    </div>
+  </div>
+</div>
+
+<!-- 新建项目 -->
+<div class="modal" id="newproject" role="dialog" aria-modal="true">
+  <div class="sheet">
+    <h3>新建项目</h3>
+    <div class="sub">项目只有你能建，建完让 leader 挂需求。</div>
+    <div class="field"><label for="np-name">项目名</label><input id="np-name" placeholder="比如：游戏素材生成" autocomplete="off" /></div>
+    <div class="acts">
+      <button class="btn ghost" data-close="newproject">取消</button>
+      <button class="btn primary" id="np-ok">创建</button>
+    </div>
+  </div>
+</div>
+
+<!-- 新建需求 -->
+<div class="modal" id="newreq" role="dialog" aria-modal="true">
+  <div class="sheet">
+    <h3>新建需求</h3>
+    <div class="sub">一条需求一块板，会开完了板还在。</div>
+    <div class="field"><label for="nr-title">需求标题</label><input id="nr-title" placeholder="比如：素材批量出图" autocomplete="off" /></div>
+    <div class="field"><label for="nr-leader">挂给哪个 leader（可选）</label><select id="nr-leader"></select></div>
+    <div class="acts">
+      <button class="btn ghost" data-close="newreq">取消</button>
+      <button class="btn primary" id="nr-ok">创建</button>
+    </div>
+  </div>
+</div>
+
+<!-- 开一场会 -->
+<div class="modal" id="newroom" role="dialog" aria-modal="true">
+  <div class="sheet">
+    <h3>开一场会</h3>
+    <div class="sub">会一定挂在某条需求上。开会前它得先把板摆出来。</div>
+    <div class="field"><label for="nr-topic">这会要谈什么</label><input id="nr-topic" placeholder="比如：底稿那一档怎么走" autocomplete="off" /></div>
+    <div class="field"><label for="nr-parts">拉谁进来（可选，逗号分隔）</label><input id="nr-parts" placeholder="阿岚, 阿禾" autocomplete="off" />
+      <div class="hint">你和这条需求的 leader 会自动拉进来。</div>
+    </div>
+    <div class="acts">
+      <button class="btn ghost" data-close="newroom">取消</button>
+      <button class="btn primary" id="nr-room-ok">开会</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

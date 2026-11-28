@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="980" viewBox="0 0 1600 980">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#7d8696"/></marker></defs>
+<rect width="100%" height="100%" fill="#f5f6f8"/>
+<text x="50" y="52" font-family="PingFang SC" font-size="21" font-weight="600" fill="#14161b">信息怎么走：你说一句话，三个 agent 各自收到、各自回</text>
+<text x="50" y="76" font-family="PingFang SC" font-size="12.5" fill="#6d7280">agent 之间不共享上下文，只共享平台转述的文字</text>
+<rect x="50" y="330" width="180" height="96" rx="12" fill="#ffffff" stroke="#e6e8ee"/>
+<text x="68" y="364" text-anchor="start" font-family="PingFang SC" font-size="14" font-weight="600" fill="#14161b">你（boss）</text>
+<text x="68" y="390" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#6d7280">在网页里打一句</text>
+<text x="68" y="410" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#6d7280">「先看方案 A」</text>
+<rect x="300" y="300" width="230" height="156" rx="12" fill="#ffffff" stroke="#e6e8ee"/>
+<text x="318" y="330" text-anchor="start" font-family="PingFang SC" font-size="14" font-weight="600" fill="#14161b">房间日志</text>
+<line x1="318" y1="342" x2="512" y2="342" stroke="#eef0f4"/>
+<text x="318" y="366" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#8a93a3">seq=39  阿岚：图生图稳</text>
+<rect x="310" y="376" width="210" height="26" rx="6" fill="#eef3ff"/>
+<text x="318" y="394" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="600" fill="#2f5bdb">seq=40  你：先看方案 A</text>
+<text x="318" y="422" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#8a93a3">seq=41  ⋯</text>
+<path d="M230,378 L300,378" fill="none" stroke="#7d8696" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="600" y="300" width="220" height="156" rx="12" fill="#fbfcff" stroke="#dbe6ff"/>
+<text x="618" y="330" text-anchor="start" font-family="PingFang SC" font-size="14" font-weight="600" fill="#14161b">平台</text>
+<text x="618" y="356" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#6d7280">算该通知谁</text>
+<text x="618" y="378" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#6d7280">主线 → 全体成员</text>
+<text x="618" y="400" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#6d7280">每条记一个水位线</text>
+<text x="618" y="422" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#6d7280">送出去只回「收到」</text>
+<path d="M530,378 L600,378" fill="none" stroke="#7d8696" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="880" y="60" width="360" height="170" rx="12" fill="#ffffff" stroke="#e6e8ee"/>
+<text x="900" y="86" text-anchor="start" font-family="PingFang SC" font-size="13.5" font-weight="600" fill="#14161b">阿岚 的 agent</text>
+<rect x="898" y="100" width="150" height="52" rx="8" fill="#f8f9fb" stroke="#eef0f4"/>
+<text x="912" y="122" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#8a93a3">上下文</text>
+<text x="912" y="140" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#8a93a3">+ 这句新话</text>
+<rect x="1066" y="100" width="156" height="52" rx="8" fill="#f7f9ff" stroke="#dbe6ff"/>
+<text x="1080" y="122" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="500" fill="#2f5bdb">交给 LLM</text>
+<text x="1080" y="140" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d7280">文字进、文字出</text>
+<path d="M1048,126 L1066,126" stroke="#7d8696" stroke-width="1.4" marker-end="url(#a)"/>
+<text x="900" y="182" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d7280">吐出来：一句回复，或者要调工具</text>
+<text x="900" y="206" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#b4b9c3">（工具结果也是文字，再喂回去）</text>
+<path d="M820,378 L850,378 L850,150 L880,150" fill="none" stroke="#7d8696" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="880" y="300" width="360" height="170" rx="12" fill="#ffffff" stroke="#e6e8ee"/>
+<text x="900" y="326" text-anchor="start" font-family="PingFang SC" font-size="13.5" font-weight="600" fill="#14161b">阿禾 的 agent</text>
+<rect x="898" y="340" width="150" height="52" rx="8" fill="#f8f9fb" stroke="#eef0f4"/>
+<text x="912" y="362" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#8a93a3">上下文</text>
+<text x="912" y="380" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#8a93a3">+ 这句新话</text>
+<rect x="1066" y="340" width="156" height="52" rx="8" fill="#f7f9ff" stroke="#dbe6ff"/>
+<text x="1080" y="362" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="500" fill="#2f5bdb">交给 LLM</text>
+<text x="1080" y="380" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d7280">文字进、文字出</text>
+<path d="M1048,366 L1066,366" stroke="#7d8696" stroke-width="1.4" marker-end="url(#a)"/>
+<text x="900" y="422" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d7280">吐出来：一句回复，或者要调工具</text>
+<text x="900" y="446" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#b4b9c3">（工具结果也是文字，再喂回去）</text>
+<path d="M820,378 L850,378 L850,390 L880,390" fill="none" stroke="#7d8696" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="880" y="540" width="360" height="170" rx="12" fill="#ffffff" stroke="#e6e8ee"/>
+<text x="900" y="566" text-anchor="start" font-family="PingFang SC" font-size="13.5" font-weight="600" fill="#14161b">leader 的 agent</text>
+<rect x="898" y="580" width="150" height="52" rx="8" fill="#f8f9fb" stroke="#eef0f4"/>
+<text x="912" y="602" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#8a93a3">上下文</text>
+<text x="912" y="620" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#8a93a3">+ 这句新话</text>
+<rect x="1066" y="580" width="156" height="52" rx="8" fill="#f7f9ff" stroke="#dbe6ff"/>
+<text x="1080" y="602" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="500" fill="#2f5bdb">交给 LLM</text>
+<text x="1080" y="620" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d7280">文字进、文字出</text>
+<path d="M1048,606 L1066,606" stroke="#7d8696" stroke-width="1.4" marker-end="url(#a)"/>
+<text x="900" y="662" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d7280">吐出来：一句回复，或者要调工具</text>
+<text x="900" y="686" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#b4b9c3">（工具结果也是文字，再喂回去）</text>
+<path d="M820,378 L850,378 L850,630 L880,630" fill="none" stroke="#7d8696" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M1240,230 L1240,860" fill="none" stroke="#7d8696" stroke-width="1.6" stroke-dasharray="5 4"/>
+<path d="M1240,470 L1240,860" fill="none" stroke="#7d8696" stroke-width="1.6" stroke-dasharray="5 4"/>
+<path d="M1240,710 L1240,860" fill="none" stroke="#7d8696" stroke-width="1.6" stroke-dasharray="5 4"/>
+<path d="M1240,860 L415,860" fill="none" stroke="#7d8696" stroke-width="1.6" stroke-dasharray="5 4"/>
+<path d="M415,860 L415,456" fill="none" stroke="#7d8696" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="600" y="846" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#6d7280">各自把回复交回平台 → 写成新消息 seq=41、42、43 → 按规则再通知其他人</text>
+<rect x="50" y="560" width="240" height="166" rx="12" fill="#fffdf8" stroke="#f6e3c4"/>
+<text x="68" y="588" text-anchor="start" font-family="PingFang SC" font-size="12.5" font-weight="600" fill="#8a5a00">三个例外</text>
+<text x="68" y="614" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d6455">① 线上消息只叫对面那一个</text>
+<text x="68" y="640" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d6455">② 你不在的房间先积着</text>
+<text x="68" y="666" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d6455">    leader 进房时合成一条摘要</text>
+<text x="68" y="692" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d6455">    不拆成一堆回合</text>
+<text x="68" y="712" text-anchor="start" font-family="PingFang SC" font-size="11.5" font-weight="400" fill="#6d6455">③ 送出去只回执，不等答案</text>
+</svg>

@@ -1,0 +1,15 @@
+node_modules/
+data/
+web/dist/
+*.log
+*.pid
+.DS_Store
+
+# 大型运行证据 / 技术 spike，不纳入日常知识仓库
+runs/
+spike/
+.dsh-session-repair/
+
+# 嵌套的测试仓库，不纳入父仓库
+samples/kb-aigc/
+samples/kb-demo/

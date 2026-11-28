@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<style>
+  :root{
+    --bg:#eef0f4;
+    --surface:#ffffff;
+    --line:#e4e7ee;
+    --line-soft:#eef0f5;
+    --text:#171a20;
+    --muted:#6b7280;
+    --faint:#9aa1ae;
+    --accent:#3d5afe;
+    --accent-soft:#eef1ff;
+    --green:#12b76a;
+    --amber:#f79009;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    background:var(--bg);
+    font-family:-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    color:var(--text);
+    padding:34px 36px;
+    -webkit-font-smoothing:antialiased;
+  }
+  .stage{display:flex;gap:34px;align-items:flex-start;justify-content:center}
+
+  .col{width:880px}
+  .caption{
+    font-size:15px;color:#5b6373;letter-spacing:.5px;
+    margin:0 0 10px 4px;display:flex;align-items:center;gap:8px;
+  }
+  .caption b{color:#171a20;font-weight:600;font-size:16px}
+  .caption span{color:#9aa1ae}
+
+  .app{
+    background:var(--surface);
+    border-radius:18px;
+    border:1px solid #dfe3ec;
+    box-shadow:0 18px 40px -22px rgba(23,26,32,.30), 0 2px 6px rgba(23,26,32,.04);
+    overflow:hidden;
+    display:flex;
+    height:880px;
+  }
+
+  /* ---------- left rail ---------- */
+  .rail{
+    width:62px;flex:0 0 62px;background:#fafbfc;border-right:1px solid var(--line-soft);
+    display:flex;flex-direction:column;align-items:center;padding:16px 0;gap:22px;
+  }
+  .logo{
+    width:30px;height:30px;border-radius:9px;background:#171a20;color:#fff;
+    display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;
+  }
+  .nav{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+  .nav i{
+    width:38px;height:38px;border-radius:11px;display:flex;align-items:center;justify-content:center;
+    color:#9aa1ae;font-size:16px;font-style:normal;
+  }
+  .nav i.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+  .rail .spacer{flex:1}
+  .me{
+    width:30px;height:30px;border-radius:50%;background:#f0e9dd;color:#8a6a3a;
+    display:flex;align-items:center;justify-content:center;font-size:12px;
+  }
+
+  /* ---------- main ---------- */
+  .main{flex:1;display:flex;flex-direction:column;min-width:0}
+
+  .top{
+    padding:20px 26px 14px;border-bottom:1px solid var(--line-soft);
+    display:flex;align-items:flex-start;justify-content:space-between;
+  }
+  .top h1{font-size:19px;font-weight:650;letter-spacing:.2px}
+  .top p{font-size:12.5px;color:var(--muted);margin-top:5px}
+  .live{
+    display:flex;align-items:center;gap:7px;font-size:12px;color:#4a5160;
+    background:#f6f8f7;border:1px solid #e6ebe8;border-radius:999px;padding:6px 12px;
+  }
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 0 3px rgba(18,183,106,.13)}
+
+  .scroll{padding:20px 26px;overflow:hidden;display:flex;flex-direction:column;gap:12px}
+  .group-label{font-size:11.5px;color:var(--faint);letter-spacing:1.2px;margin:4px 0 -2px}
+
+  .card{
+    border:1px solid var(--line);border-radius:14px;background:#fff;padding:16px 18px;
+    display:flex;flex-direction:column;gap:8px;
+  }
+  .card.hot{border-color:#c9d2ff;background:linear-gradient(180deg,#fbfcff,#fff);box-shadow:0 10px 24px -20px rgba(61,90,254,.55)}
+  .tagrow{display:flex;align-items:center;gap:8px}
+  .tag{font-size:11px;padding:3px 8px;border-radius:6px;background:#f3f4f7;color:#666e7d;font-weight:500}
+  .tag.blue{background:var(--accent-soft);color:var(--accent)}
+  .tag.amber{background:#fff6e8;color:#b25e00}
+  .card h3{font-size:15px;font-weight:600;letter-spacing:.1px}
+  .card .sub{font-size:12.5px;color:var(--muted);line-height:1.55}
+  .foot{display:flex;align-items:center;justify-content:space-between;margin-top:4px}
+  .who{font-size:11.5px;color:var(--faint)}
+  .btn{
+    font-size:12.5px;font-weight:600;color:#fff;background:var(--accent);
+    border-radius:9px;padding:7px 14px;
+  }
+  .btn.ghost{background:#fff;color:#4a5160;border:1px solid var(--line);font-weight:500}
+
+  .done{opacity:.55;border-style:dashed}
+
+  /* ---------- room ---------- */
+  .participants{display:flex;align-items:center;gap:-6px;margin-top:10px}
+  .p{
+    display:flex;align-items:center;gap:7px;background:#f7f8fa;border:1px solid var(--line-soft);
+    border-radius:999px;padding:4px 10px 4px 5px;margin-right:6px;font-size:12px;color:#3d4453;
+  }
+  .av{width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:600}
+  .av.you{background:#e9e3d6;color:#7a6136}
+  .av.lead{background:#171a20;color:#fff}
+  .av.w1{background:#e5edff;color:#3355cc}
+  .av.w2{background:#e6f6ee;color:#0f8a52}
+
+  .room{display:flex;flex:1;min-height:0}
+  .board{flex:1;padding:18px 22px;display:flex;flex-direction:column;gap:12px;overflow:hidden;background:#fcfcfd}
+  .item{background:#fff;border:1px solid var(--line);border-radius:13px;padding:13px 15px}
+  .item .h{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--muted);margin-bottom:7px}
+  .item .h b{color:#3d4453;font-weight:600;font-size:12px}
+  .item p{font-size:13px;line-height:1.62;color:#2b3038}
+  pre{
+    background:#f7f8fa;border:1px solid var(--line-soft);border-radius:9px;
+    padding:10px 12px;font-size:11.5px;line-height:1.72;color:#4a5160;overflow:hidden;
+    font-family:"SF Mono",Menlo,Consolas,monospace;margin-top:8px;
+  }
+  pre .k{color:#8b5cf6}pre .s{color:#0f8a52}pre .c{color:#9aa1ae}
+  .split{
+    display:flex;align-items:center;gap:9px;background:#fff8ec;border:1px solid #f7e3bf;
+    border-radius:11px;padding:10px 14px;font-size:12.5px;color:#8a5a00;
+  }
+  .split b{font-weight:600}
+
+  .side{width:266px;flex:0 0 266px;border-left:1px solid var(--line-soft);padding:18px 18px;display:flex;flex-direction:column;gap:14px;background:#fff}
+  .side h4{font-size:11.5px;letter-spacing:1px;color:var(--faint);font-weight:600}
+  .advice{background:#f7f8ff;border:1px solid #e2e7ff;border-radius:12px;padding:13px 14px;font-size:12.5px;line-height:1.65;color:#3a4152}
+  .advice b{color:#2b3ba8}
+  .actions{display:flex;flex-direction:column;gap:8px;margin-top:2px}
+  .act{border:1px solid var(--line);border-radius:10px;padding:10px 13px;font-size:12.5px;color:#3d4453;background:#fff}
+  .act.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;text-align:center}
+  .input{
+    margin-top:auto;border:1px solid var(--line);border-radius:11px;padding:11px 13px;
+    font-size:12.5px;color:var(--faint);background:#fbfbfc;line-height:1.5;
+  }
+  .mention{display:flex;gap:6px;margin-top:9px}
+  .chip{font-size:11.5px;border:1px solid var(--line);border-radius:999px;padding:5px 11px;color:#4a5160;background:#fff}
+</style>
+</head>
+<body>
+<div class="stage">
+
+  <!-- ============ 一 · 决策台 ============ -->
+  <div class="col">
+    <div class="caption"><b>一 · 决策台</b><span>你每天打开的那一页</span></div>
+    <div class="app">
+      <div class="rail">
+        <div class="logo">A</div>
+        <div class="nav">
+          <i class="on">≡</i>
+          <i>◷</i>
+          <i>▤</i>
+        </div>
+        <div class="spacer"></div>
+        <div class="me">陈</div>
+      </div>
+      <div class="main">
+        <div class="top">
+          <div>
+            <h1>决策台</h1>
+            <p>三件事等你，都不急；一件是 leader 拉的会</p>
+          </div>
+          <div class="live"><span class="dot"></span>3 个下属在跑 · 1 个卡住</div>
+        </div>
+        <div class="scroll">
+          <div class="group-label">等你决定</div>
+
+          <div class="card hot">
+            <div class="tagrow">
+              <span class="tag blue">会 · leader 发起</span>
+              <span class="tag">游戏素材生成</span>
+            </div>
+            <h3>底稿用图生图还是文生图</h3>
+            <div class="sub">阿岚和阿禾各做了一版，风格和成本上各有取舍。leader 说它自己定不下来，拉你十来分钟。</div>
+            <div class="foot">
+              <span class="who">3 人在场 · 已等 12 分钟</span>
+              <span class="btn">进入会场</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="tagrow"><span class="tag amber">需要你定口径</span><span class="tag">游戏素材生成</span></div>
+            <h3>素材质量谁说了算</h3>
+            <div class="sub">leader 倾向：先人工抽检 20 张，定一条底线，之后交给自动评分。</div>
+            <div class="foot">
+              <span class="who">主流程之外 · 卡着验收</span>
+              <span class="btn ghost">同意这条</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="tagrow"><span class="tag">澄清 · 一句话就够</span><span class="tag">官网改版</span></div>
+            <h3>风格统一优先，还是出图速度优先</h3>
+            <div class="sub">两个方向下去，后面要拆的活完全不一样。</div>
+            <div class="foot">
+              <span class="who">等你回一句</span>
+              <span class="btn ghost">回一句</span>
+            </div>
+          </div>
+
+          <div class="group-label">今天已过</div>
+          <div class="card done">
+            <div class="tagrow"><span class="tag">已拍板</span><span class="tag">game-assets</span></div>
+            <h3>素材接口：先接自家网关</h3>
+            <div class="foot"><span class="who">10:24 · 结论已进账本</span><span class="who">查看决议</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 二 · 会场 ============ -->
+  <div class="col">
+    <div class="caption"><b>二 · 会场</b><span>点开就是一间备好的房间，走的时候留一条决议</span></div>
+    <div class="app">
+      <div class="rail">
+        <div class="logo">A</div>
+        <div class="nav">
+          <i>≡</i>
+          <i class="on">◷</i>
+          <i>▤</i>
+        </div>
+        <div class="spacer"></div>
+        <div class="me">陈</div>
+      </div>
+      <div class="main">
+        <div class="top">
+          <div>
+            <h1>底稿用图生图还是文生图</h1>
+            <div class="participants">
+              <span class="p"><span class="av you">陈</span>你</span>
+              <span class="p"><span class="av lead">L</span>leader</span>
+              <span class="p"><span class="av w1">岚</span>阿岚</span>
+              <span class="p"><span class="av w2">禾</span>阿禾</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="room">
+          <div class="board">
+            <div class="item">
+              <div class="h"><b>阿岚 的立场</b>· 图生图 · 33 秒前</div>
+              <p>图生图能吃到我们已有的风格库，出图稳定；缺点是每张要多一次底稿生成，成本大概高四成。</p>
+            </div>
+
+            <div class="item">
+              <div class="h"><b>阿禾 摆上来的一段代码</b>· 只截了相关的那一段</div>
+<pre><span class="c">// worker/plan.ts: 两档底稿策略</span>
+<span class="k">const</span> draft = strategy === <span class="s">"img2img"</span>
+  ? <span class="k">await</span> refine(styleRef, seed)
+  : <span class="k">await</span> generate(prompt, seed);
+<span class="c">// 差别只在 refine 这一步多一次调用</span></pre>
+            </div>
+
+            <div class="split"><b>分歧</b>图生图风格稳但贵，文生图便宜但要靠提示词反复调。</div>
+
+            <div class="item">
+              <div class="h"><b>你</b>· 追问阿禾 · 2 分钟前</div>
+              <p>「四成」是跟现在这个价算的吗？阿禾：按当前单价，跑一万张差 1200 块左右。</p>
+            </div>
+
+            <div class="item">
+              <div class="h"><b>leader 的收敛</b>· 5 秒前</div>
+              <p>不用二选一。底稿走文生图，定稿那一步再走图生图回风格库。代价是链路长一段，但成本压在可接受区间。</p>
+            </div>
+          </div>
+
+          <div class="side">
+            <h4>LEADER 的建议</h4>
+            <div class="advice">
+              混合：<b>底稿文生图 + 定稿图生图</b>。<br>
+              我判断这个选择三个月内不用再回头改。
+            </div>
+            <div class="actions">
+              <div class="act primary">就按这个定</div>
+              <div class="act">再收敛一轮</div>
+              <div class="act">先不做，等等看</div>
+            </div>
+            <div class="input">
+              或者直接说你的想法……<br>
+              <span style="color:#c3c8d2">决议会落进账本，会议记录不必再看</span>
+            </div>
+            <div class="mention">
+              <span class="chip">@阿岚 追问</span>
+              <span class="chip">@阿禾 追问</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>

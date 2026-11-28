@@ -1,0 +1,8 @@
+# 给独立 agent profile 启用 opencode-go 路由（llm-pi-ai 默认 dormant）。
+# 由 AG_PROFILE_PATCH 指向本文件；launch 会在 profile 物化后写入 cordis.patch.yml。
+- id: llm-pi-ai
+  name: '@deepseek-ai/dsh-llm-pi-ai'
+  config:
+    providers:
+      opencode-go:
+        apiKeyEnv: OPENCODE_GO_API_KEY
