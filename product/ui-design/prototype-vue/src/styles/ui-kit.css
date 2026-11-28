@@ -185,3 +185,9 @@
 .ui-tabs.ui-page-tabs .ui-tab {
   padding: 7px 11px 9px;
 }
+
+/* Empty-slot rule must win over the setting-row display:flex rule. */
+.ui-row--setting .ui-row__leading:empty,
+.ui-row--setting .ui-row__trailing:empty {
+  display: none;
+}

@@ -10,7 +10,6 @@
 .settings-page .ui-split {
   grid-template-columns: 176px minmax(0, 720px);
   gap: 48px;
-  align-items: start;
 }
 .settings-page .ui-split__index {
   border-right: 0;
@@ -61,11 +60,14 @@
   grid-row: 1;
 }
 .settings-page .proto-section .proto-kicker {
+  position: relative;
+  top: -2px;
   grid-column: 3;
   grid-row: 1;
   justify-self: start;
-  align-self: center;
-  margin-left: 8px;
+  align-self: baseline;
+  line-height: 1.2;
+  margin-left: -4px;
 }
 .settings-page .proto-section .ui-section-head > .set-desc {
   grid-column: 2 / 4;
@@ -88,6 +90,13 @@
   .settings-page .proto-section .ui-section-head > .set-desc {
     margin-top: 4px;
   }
+  .settings-page .proto-section .proto-kicker {
+    margin-left: 0;
+  }
+}
+
+.settings-page .ui-row--setting > .ui-row__trailing {
+  margin-left: 0;
 }
 
 /* ListRow always renders a leading slot; in the setting shape it must not
@@ -143,13 +152,15 @@
 }
 
 /* --- Leader config: switch rows reuse ListRow's setting shape ------------ */
+.leader-config .ui-row--setting {
+  padding: 13px 0;
+}
 .leader-config .switch-copy b {
   display: block;
   font-size: 12.5px;
   font-weight: 500;
 }
 .leader-config .switch-copy span {
-  display: block;
   font-size: 11px;
   color: var(--muted);
 }
