@@ -348,8 +348,8 @@
     gap: 7px;
     min-width: 0;
   }
-  .app-topbar .brand-name {
-    display: inline !important;
+  .app .app-topbar .brand .brand-name {
+    display: inline;
     font-size: 15px;
     letter-spacing: -0.01em;
     white-space: nowrap;
@@ -527,7 +527,7 @@
     min-height: 44dvh;
     padding: 28px 22px 30px;
   }
-  .gate-cover .brand-name {
+  .gate .gate-cover .brand .brand-name {
     display: inline;
   }
   .gate-copy h1 {
@@ -585,7 +585,7 @@
     padding: 0 16px;
     gap: 10px;
   }
-  .ob-top .brand-name {
+  .onboard .ob-top .brand .brand-name {
     display: inline;
     font-size: 15px;
   }
@@ -609,7 +609,8 @@
     align-items: stretch;
     gap: 26px;
     width: 100%;
-    margin: 0;
+    /* auto margins center short steps; tall steps (05) start at the top */
+    margin: auto 0;
     padding: 26px 18px 30px;
   }
   .ob-main,
