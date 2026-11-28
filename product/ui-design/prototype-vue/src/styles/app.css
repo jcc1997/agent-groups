@@ -350,3 +350,12 @@ h1, h2, h3, p { margin: 0; }
   .mobile-tabbar button.active { color: var(--ink); font-weight: 600; }
   .nboard-tabs, .mobile-tabs { bottom: 52px !important; }
 }
+
+/* one bottom bar: app tabbar only; meeting local switch lives above content */
+.board-view-switch { display: none; }
+@media (max-width: 720px) {
+  .board-view-switch { display: inline-flex; border: 1px solid var(--hair-strong); border-radius: 6px; background: var(--sheet); margin: 0 0 12px; align-self: flex-start; }
+  .board-view-switch button { border: 0; background: none; padding: 7px 14px; font-size: 11.5px; color: var(--muted); }
+  .board-view-switch button.active { color: var(--ink); background: var(--sheet-2); }
+  .mobile-tabs { display: none !important; }
+}

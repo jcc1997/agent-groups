@@ -28,6 +28,10 @@ function send() {
 
 <template>
   <div class="board-workspace" :class="{ 'mobile-chat': mobileTab === 'chat' }">
+    <div class="board-view-switch">
+      <button :class="{ active: mobileTab === 'board' }" @click="mobileTab = 'board'">白板</button>
+      <button :class="{ active: mobileTab === 'chat' }" @click="mobileTab = 'chat'">讨论</button>
+    </div>
     <div class="board-layout">
     <div class="board-board-area">
       <div class="board-toolbar">
@@ -98,9 +102,5 @@ function send() {
     </aside>
     </div>
 
-    <nav class="mobile-tabs">
-      <button :class="{ active: mobileTab === 'board' }" @click="mobileTab = 'board'">白板</button>
-      <button :class="{ active: mobileTab === 'chat' }" @click="mobileTab = 'chat'">讨论</button>
-    </nav>
   </div>
 </template>
