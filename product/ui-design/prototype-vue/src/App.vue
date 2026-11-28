@@ -16,7 +16,9 @@ const params = new URLSearchParams(location.search)
 // Base entry always shows the gate. Deep links for review/diff can pass ?token=demo-token.
 const token = params.get('token') || ''
 const entered = ref(Boolean(token))
-const onboarded = ref(localStorage.getItem('ag_onboarded') === 'done')
+// A bare entry always runs the full first-run flow; explicit token deep links
+// restore the saved onboarding state for review/regression screenshots.
+const onboarded = ref(Boolean(token) && localStorage.getItem('ag_onboarded') === 'done')
 const dark = ref(localStorage.getItem('ag_theme') === 'dark')
 const route = ref<Route>(parseRoute())
 const leaders = ref<Leader[]>(initialLeaders)
@@ -95,6 +97,7 @@ function toggleTheme() {
 function onFinishOnboarding() {
   localStorage.setItem('ag_onboarded', 'done')
   onboarded.value = true
+  if (!location.hash) navigate('#/leaders')
 }
 
 onMounted(() => {
