@@ -49,6 +49,13 @@
   gap: 2px;
 }
 
+/* The access cover is a fixed dark brand panel (its copy is hard-coded light),
+   independent of the light/dark app theme. */
+.gate-cover {
+  background: #1b1a17;
+  color: #f3eee4;
+}
+
 /* --- Onboarding: shared visual language ---------------------------------- */
 /* Desktop is a split view; step 5's setup form sits under the copy while the
    visual stays in the right column. Mobile reflows the same three blocks in
@@ -465,6 +472,21 @@
   }
   .app[data-page="leader-config"] .room {
     display: flex;
+  }
+  /* On the config page the topbar already owns the title; keep only the
+     actions + section tabs so the phone stack is not three titles deep. */
+  .app[data-page="leader-config"] .room-head {
+    display: none;
+  }
+  .app[data-page="leader-config"] .config-head > div:not(.config-actions) {
+    display: none;
+  }
+  .app[data-page="leader-config"] .config-head {
+    justify-content: flex-end;
+    margin-bottom: 12px;
+  }
+  .app[data-page="leader-config"] .config-actions {
+    margin-left: 0;
   }
 
   /* Projects: root is a list; detail is a pushed page with no list strip. */

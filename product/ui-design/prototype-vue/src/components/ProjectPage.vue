@@ -59,9 +59,6 @@ function taskLabel(status: string) {
         </template>
 
         <template v-else>
-          <div class="detail-bar project-back-row">
-            <button class="icon-btn" title="返回项目列表" @click="props.onNavigate('#/projects')">←</button>
-          </div>
           <div class="project-head">
             <div>
               <h2 class="project-title">{{ project.name }}</h2>

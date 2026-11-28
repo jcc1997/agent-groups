@@ -1,0 +1,86 @@
+# Vue 原型验收说明（v0.5）
+
+- 原型：`product/ui-design/prototype-vue/`
+- 技术：Vue 3.6.0-rc.17 Vapor + TypeScript + Vite
+- 目标：可进入 review 的完整原型，不是最终工程代码
+
+## 1. 运行
+
+```bash
+cd product/ui-design/prototype-vue
+npm install
+npm run dev
+# http://127.0.0.1:5174/
+```
+
+首次进入：token gate（`demo-token`）→ 5 步引导 → 主应用。
+引导完成状态存 localStorage；可在设置 → 关于重新查看。
+
+## 2. 路由与页面
+
+| 路由 | 页面 | 验收要点 |
+|---|---|---|
+| `#/leaders` | Leader 根页面 | 列表、APP 底部 tab；创建 leader |
+| `#/leaders/:id/direct` | 直聊 | 消息、审批/知会消息卡、发送 |
+| `#/leaders/:id/meeting` | 会议 | 会议内容 = 需求白板；页 tabs；白板/讨论切换 |
+| `#/leaders/:id/acceptance` | 验收 | 目标/步骤/证据/限制；通过/打回 |
+| `#/leaders/:id/config` | Leader 配置 | 子页面，左右目录+内容，返回聊天 |
+| `#/projects` | 项目根 | 列表、APP 底部 tab |
+| `#/projects/:id` | 项目详情 | 需求/目标/验收/任务只读；项目设置入口 |
+| `#/projects/:id/settings` | 项目设置 | 子页面，返回项目 |
+| `#/settings/:section` | 设置 | 左目录 sticky、7 section 纵向堆叠、scroll spy |
+| gate / onboarding | 首次进入 | 5 步、跳过、上一步/下一步、runtime/项目/leader/git |
+
+## 3. PC / mobile 两套 IA
+
+- PC：主从结构；全局左导航常驻；点 leader 只换右侧 workspace；room tabs 在 workspace 内；config/project settings 是右侧子页面。
+- Mobile：页面栈；根页面显示 APP 底部 tab（Leader/项目/设置）；进入 leader/config/project 等 detail 隐藏 APP tabbar；顶部返回 + 标题；会议内白板/讨论是内容层局部切换，不叠第二条底栏。
+- Mobile 设置：目录隐藏，7 个 section 单列。
+
+## 4. 组件库
+
+`src/components/ui/`：
+
+Button、IconButton、Avatar、Tag、StatusDot、Field、Composer、PageHeader、SectionHeader、SplitLayout、ListRow、EmptyState、MessageBubble、Tabs。
+领域组合：MessageCard（审批/知会）。
+
+规则：页面只组合组件；一个视觉模式只有一个实现；状态/尺寸用 variant，不复制 CSS。
+
+## 5. 视觉还原基线
+
+- 设置：176px 目录 + gap 48 + 内容 max 720；目录 hairline + 铜色 active；7 section 全量堆叠；
+- 全局导航 active：浅底 + 左侧铜线；
+- Leader：列表 280 + workspace；列表收起动画；room tabs；直聊 timeline 760；
+- 会议：白板在 room 内容内，discussion 桌面 320 侧栏；
+- 页面标题 40px serif；section 标题 22px serif；正文 12–14px。
+
+验收清单：[`html-fidelity-checklist.md`](html-fidelity-checklist.md)
+
+## 6. 当前验收状态
+
+已通过：
+
+- build：`npm run build` 成功；
+- gate / onboarding / leader list / leader direct / approval card / meeting board / discussion / acceptance / leader config / project detail / project settings / settings；
+- 1440 与 390 无横向溢出；
+- console/page error 0；
+- PC/mobile 导航规则；
+- 设置页 7 section / scroll spy / active 状态；
+- UI kit 已接入 LeaderPage / BoardWorkspace / MessageCard。
+
+待收口：
+
+- SettingsPage / ProjectPage / LeaderConfig 尚未全部换成 UI kit 组合；
+- BoardBlock 仍内联；
+- 创建 leader / 创建项目 / 设置页按钮部分还是原型占位；
+- 搜索、语言切换、PWA 仍是原型示意；
+- 逐屏像素级对照未全部完成。
+
+## 7. 验收方式
+
+1. 打开 `http://127.0.0.1:5174/`；
+2. 先用 `demo-token` 走 gate + onboarding；
+3. PC 1440 检查：Leader 根 → 林 leader → 直聊/会议/验收 → 配置；项目 → 设置；
+4. mobile 390 检查：根 tabbar → leader 页面栈 → 会议白板/讨论；设置根 → section；
+5. 对照 `product/ui-design/screenshots/` 原 HTML 截图与 `prototype-vue/screenshots/` 新截图；
+6. 所有问题按页面/端/严重级别记录，不再用“差不多”关闭。

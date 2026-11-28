@@ -16,6 +16,7 @@ const params = new URLSearchParams(location.search)
 const token = params.get('token') || sessionStorage.getItem('ag_token') || ''
 const entered = ref(Boolean(token))
 const onboarded = ref(localStorage.getItem('ag_onboarded') === 'done')
+const dark = ref(localStorage.getItem('ag_theme') === 'dark')
 const route = ref<Route>(parseRoute())
 const leaders = ref<Leader[]>(initialLeaders)
 const projects = ref<Project[]>(initialProjects)
@@ -85,12 +86,20 @@ function onEnter(value: string) {
   sessionStorage.setItem('ag_token', value.trim())
   entered.value = true
 }
+function toggleTheme() {
+  dark.value = !dark.value
+  document.documentElement.dataset.theme = dark.value ? 'dark' : 'light'
+  localStorage.setItem('ag_theme', dark.value ? 'dark' : 'light')
+}
 function onFinishOnboarding() {
   localStorage.setItem('ag_onboarded', 'done')
   onboarded.value = true
 }
 
-onMounted(() => window.addEventListener('hashchange', syncRoute))
+onMounted(() => {
+  document.documentElement.dataset.theme = dark.value ? 'dark' : 'light'
+  window.addEventListener('hashchange', syncRoute)
+})
 onUnmounted(() => window.removeEventListener('hashchange', syncRoute))
 </script>
 
@@ -110,8 +119,8 @@ onUnmounted(() => window.removeEventListener('hashchange', syncRoute))
         v-if="isDetail"
         type="button"
         class="topbar-back"
-        :title="'返回' + (meta.backLabel || '上一页')"
-        :aria-label="'返回' + (meta.backLabel || '上一页')"
+        :title="'返回 ' + (meta.backLabel || '上一页')"
+        :aria-label="'返回 ' + (meta.backLabel || '上一页')"
         @click="goBack"
       >
         <Icon name="arrow-left" :size="18" />
@@ -138,7 +147,7 @@ onUnmounted(() => window.removeEventListener('hashchange', syncRoute))
       <span class="conn"><span class="dot"></span>已连接</span>
       <div class="topbar-tools">
         <button class="icon-btn" title="搜索"><Icon name="search" /></button>
-        <button class="icon-btn" title="主题"><Icon name="sun" /></button>
+        <button class="icon-btn" title="切换主题" @click="toggleTheme"><Icon name="sun" /></button>
         <button class="icon-btn" title="设置" @click="go('#/settings')"><Icon name="settings" /></button>
       </div>
     </header>
