@@ -6,9 +6,15 @@ import MessageBubble from './ui/MessageBubble.vue'
 import PageHeader from './ui/PageHeader.vue'
 import BoardBlock from './domain/BoardBlock.vue'
 import { boardPages, meetingMessages } from '../data'
+import type { BoardViewKind } from '../types'
+
+const props = defineProps<{
+  view?: BoardViewKind
+  onViewChange: (view: BoardViewKind) => void
+}>()
 
 const pageId = ref('p1')
-const mobileTab = ref<'board' | 'chat'>('board')
+const view = computed(() => props.view || 'board')
 const messages = ref([...meetingMessages])
 const draft = ref('')
 
@@ -34,13 +40,12 @@ function send() {
 </script>
 
 <template>
-  <div class="board-workspace" :class="{ 'mobile-chat': mobileTab === 'chat' }">
+  <div class="board-workspace" :class="{ 'mobile-chat': view === 'chat' }">
     <Tabs
       class="board-view-switch"
       :items="mobileTabs"
-      :model-value="mobileTab"
-      variant="segmented"
-      :on-select="(id) => mobileTab = id as 'board' | 'chat'"
+      :model-value="view"
+      :on-select="(id) => props.onViewChange(id as BoardViewKind)"
     />
 
     <div class="board-layout">
@@ -80,6 +85,16 @@ function send() {
           :on-send="send"
         />
       </aside>
+    </div>
+
+    <div class="mobile-board-composer">
+      <Composer
+        compact
+        placeholder="说点什么…"
+        :model-value="draft"
+        :on-update="updateDraft"
+        :on-send="send"
+      />
     </div>
   </div>
 </template>

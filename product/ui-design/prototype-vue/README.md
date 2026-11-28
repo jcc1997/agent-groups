@@ -18,7 +18,10 @@ npm run dev
 
 ```
 #/leaders
-#/leaders/:leaderId/:room        direct | meeting | acceptance
+#/leaders/:leaderId/direct
+#/leaders/:leaderId/meeting/board
+#/leaders/:leaderId/meeting/chat
+#/leaders/:leaderId/acceptance
 #/leaders/:leaderId/config
 #/projects
 #/projects/:projectId

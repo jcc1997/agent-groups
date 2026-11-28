@@ -26,7 +26,8 @@ npm run dev
 |---|---|---|
 | `#/leaders` | Leader 根页面 | 列表、APP 底部 tab；创建 leader |
 | `#/leaders/:id/direct` | 直聊 | 消息、审批/知会消息卡、发送 |
-| `#/leaders/:id/meeting` | 会议 | 会议内容 = 需求白板；页 tabs；白板/讨论切换 |
+| `#/leaders/:id/meeting/board` | 会议 · 白板 | 会议内容 = 需求白板；页 tabs；固定输入框 |
+| `#/leaders/:id/meeting/chat` | 会议 · 讨论 | 讨论消息；固定输入框；URL 可刷新 |
 | `#/leaders/:id/acceptance` | 验收 | 目标/步骤/证据/限制；通过/打回 |
 | `#/leaders/:id/config` | Leader 配置 | 子页面，左右目录+内容，返回聊天 |
 | `#/projects` | 项目根 | 列表、APP 底部 tab |
@@ -38,7 +39,10 @@ npm run dev
 ## 3. PC / mobile 两套 IA
 
 - PC：主从结构；全局左导航常驻；点 leader 只换右侧 workspace；room tabs 在 workspace 内；config/project settings 是右侧子页面。
-- Mobile：页面栈；根页面显示 APP 底部 tab（Leader/项目/设置）；进入 leader/config/project 等 detail 隐藏 APP tabbar；顶部返回 + 标题；会议内白板/讨论是内容层局部切换，不叠第二条底栏。
+- Mobile：页面栈；根页面显示 APP 底部 tab（Leader/项目/设置）；进入 leader/config/project 等 detail 隐藏 APP tabbar。
+- Mobile 顶部是一条上下文栏：返回 + 头像 + leader 名 + 当前 room/runtime/status + 设置入口；不再重复第二遍标题/头像。
+- Mobile room 无卡片外壳；直聊和会议共用固定底部输入框；白板/讨论和房间 tabs 使用同一套 line tab。
+- 会议 URL 编码当前子视图：`meeting/board` / `meeting/chat`；刷新可恢复。
 - Mobile 设置：目录隐藏，7 个 section 单列。
 
 ## 4. 组件库

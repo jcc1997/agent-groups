@@ -1,6 +1,7 @@
-import type { Route, RoomKind } from './types'
+import type { BoardViewKind, Route, RoomKind } from './types'
 
 const rooms: RoomKind[] = ['direct', 'meeting', 'acceptance']
+const boardViews: BoardViewKind[] = ['board', 'chat']
 
 export type NavSection = 'leaders' | 'projects' | 'settings'
 export type RouteView = 'root' | 'detail'
@@ -24,7 +25,13 @@ export function parseRoute(hash = location.hash): Route {
   const parts = path.split('/').filter(Boolean)
   if (parts[0] === 'leaders') {
     if (parts[1] && parts[2] === 'config') return { name: 'leader-config', leaderId: parts[1] }
-    if (parts[1]) return { name: 'leader', leaderId: parts[1], room: (rooms.includes(parts[2] as RoomKind) ? parts[2] : 'direct') as RoomKind }
+    if (parts[1]) {
+      const room = (rooms.includes(parts[2] as RoomKind) ? parts[2] : 'direct') as RoomKind
+      const boardView = room === 'meeting' && boardViews.includes(parts[3] as BoardViewKind)
+        ? (parts[3] as BoardViewKind)
+        : room === 'meeting' ? 'board' : undefined
+      return { name: 'leader', leaderId: parts[1], room, boardView }
+    }
     return { name: 'leaders' }
   }
   if (parts[0] === 'projects') {
@@ -39,7 +46,9 @@ export function parseRoute(hash = location.hash): Route {
 export function routePath(route: Route): string {
   switch (route.name) {
     case 'leaders': return '#/leaders'
-    case 'leader': return `#/leaders/${route.leaderId}/${route.room}`
+    case 'leader': return route.room === 'meeting'
+      ? `#/leaders/${route.leaderId}/meeting/${route.boardView || 'board'}`
+      : `#/leaders/${route.leaderId}/${route.room}`
     case 'leader-config': return `#/leaders/${route.leaderId}/config`
     case 'projects': return '#/projects'
     case 'project': return `#/projects/${route.projectId}`

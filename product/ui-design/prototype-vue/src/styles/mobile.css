@@ -690,3 +690,114 @@
 }
 
 }
+
+/* ---------------------------------------------------------------------------
+   Mobile review pass: one contextual topbar, borderless room, fixed composer,
+   and a single tab language for room + board subview.
+   --------------------------------------------------------------------------- */
+@media (max-width: 720px) {
+  /* Topbar carries identity + room + settings; content does not repeat it. */
+  .topbar-avatar {
+    display: grid;
+    place-items: center;
+    width: var(--space-6-5);
+    height: var(--space-6-5);
+    font-size: var(--space-2-5);
+  }
+  .topbar-config {
+    display: grid;
+    place-items: center;
+    width: var(--space-8);
+    height: var(--space-8);
+    margin-right: var(--space-1);
+    border: 0;
+    border-radius: var(--space-1-5);
+    background: none;
+    color: var(--muted);
+  }
+  .topbar-config:active { background: var(--sheet-2); color: var(--ink); }
+  .app-topbar.is-detail .topbar-context { padding-right: var(--space-1); }
+  .app-topbar .topbar-title { font-size: var(--space-3-5); }
+  .app-topbar .topbar-sub { font-size: var(--space-2-25); }
+
+  .app[data-view="detail"] .page-head { display: none; }
+  .app[data-view="detail"] .room {
+    min-height: calc(100dvh - 52px);
+    border: 0;
+    border-radius: 0;
+    background: var(--paper);
+  }
+  .app[data-view="detail"] .room-head {
+    padding: 0 var(--space-3-5);
+    background: var(--paper);
+    border-bottom: 0;
+  }
+  .app[data-view="detail"] .room-title-row { display: none; }
+  .app[data-view="detail"] .room-tabs,
+  .app[data-view="detail"] .ui-tabs {
+    margin-top: 0;
+    gap: var(--space-6);
+    border-bottom: 1px solid var(--hair);
+  }
+  .app[data-view="detail"] .ui-tab {
+    padding: var(--space-2-5) 0 var(--space-2-75);
+    font-size: var(--space-3-5);
+  }
+  .app[data-view="detail"] .room-body {
+    padding: var(--space-4) var(--space-3-5) calc(var(--space-14) + var(--space-8));
+    background: var(--paper);
+  }
+  .app[data-view="detail"] .room-inner { max-width: none; }
+  .app[data-view="detail"] .room-config-entry { display: none; }
+
+  /* Direct chat: one fixed input bar, same position as the meeting board. */
+  .app[data-view="detail"] .room > .composer {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 60;
+    padding: var(--space-2) var(--space-3) calc(var(--space-2) + var(--safe-bottom));
+    background: var(--paper);
+    border-top: 1px solid var(--hair);
+  }
+  .app[data-view="detail"] .composer-hint { display: none; }
+
+  /* Meeting: board / discussion switch uses the same line-tab language. */
+  .board-workspace { min-height: calc(100dvh - 180px); }
+  .board-view-switch {
+    display: flex;
+    width: 100%;
+    margin: 0;
+    padding: 0 var(--space-3-5);
+    border: 0;
+    border-bottom: 1px solid var(--hair);
+    border-radius: 0;
+    background: var(--paper);
+    gap: var(--space-6);
+  }
+  .board-view-switch .ui-tab {
+    padding: var(--space-2-5) 0 var(--space-2-75);
+    font-size: var(--space-3-5);
+  }
+  .board-workspace .board-board-area,
+  .board-workspace .desktop-discussion {
+    padding-left: var(--space-3-5);
+    padding-right: var(--space-3-5);
+    padding-bottom: calc(var(--space-14) + var(--space-6));
+  }
+  .board-workspace .ui-page-head--board { border-bottom: 0; }
+  .board-workspace .desktop-discussion { border: 0; border-radius: 0; background: var(--paper); }
+  .desktop-discussion .discussion-composer { display: none; }
+
+  .mobile-board-composer {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 60;
+    padding: var(--space-2) var(--space-3) calc(var(--space-2) + var(--safe-bottom));
+    background: var(--paper);
+    border-top: 1px solid var(--hair);
+  }
+}

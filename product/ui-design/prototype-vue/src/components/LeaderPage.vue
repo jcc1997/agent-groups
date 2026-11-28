@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { Leader, Message, RoomKind, Route } from '../types'
+import type { BoardViewKind, Leader, Message, RoomKind, Route } from '../types'
 import { acceptance } from '../data'
 import BoardWorkspace from './BoardWorkspace.vue'
 import Icon from './Icon.vue'
@@ -37,6 +37,7 @@ const selectedId = computed(() => {
 const leader = computed(() => props.leaders.find((l) => l.id === selectedId.value))
 const isConfig = computed(() => props.route.name === 'leader-config')
 const room = computed<RoomKind>(() => (props.route.name === 'leader' ? props.route.room : 'direct'))
+const boardView = computed<BoardViewKind>(() => (props.route.name === 'leader' && props.route.room === 'meeting' ? props.route.boardView || 'board' : 'board'))
 const collapsed = computed(() => props.route.name === 'leader')
 const messages = computed(() => {
   if (!leader.value) return []
@@ -97,7 +98,12 @@ function send() {
 }
 function navigateRoom(value: RoomKind) {
   if (!leader.value) return
-  props.onNavigate(`#/leaders/${leader.value.id}/${value}`)
+  props.onNavigate(value === 'meeting'
+    ? `#/leaders/${leader.value.id}/meeting/board`
+    : `#/leaders/${leader.value.id}/${value}`)
+}
+function navigateBoardView(value: BoardViewKind) {
+  if (leader.value) props.onNavigate(`#/leaders/${leader.value.id}/meeting/${value}`)
 }
 function openConfig() {
   if (leader.value) props.onNavigate(`#/leaders/${leader.value.id}/config`)
@@ -187,7 +193,7 @@ function backToDirect() {
           />
 
           <template v-else-if="room === 'meeting'">
-            <BoardWorkspace />
+            <BoardWorkspace :view="boardView" :on-view-change="navigateBoardView" />
           </template>
 
           <template v-else-if="room === 'acceptance'">

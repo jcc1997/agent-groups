@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-28T17:54:29.970Z",
-  "generatedAtLocal": "2026/11/29 01:54:29",
+  "generatedAt": "2026-11-28T18:01:38.165Z",
+  "generatedAtLocal": "2026/11/29 02:01:38",
   "command": "node scripts/visual-diff.mjs",
   "threshold": 0.1,
   "settleMs": 350,
@@ -97,7 +97,7 @@
     "comparable": 4,
     "partial": 1,
     "structural": 3,
-    "meanRatio": 0.03114444928631466
+    "meanRatio": 0.030570029836047313
   },
   "results": [
     {
@@ -239,12 +239,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "requestFailures": [],
-          "warnings": [
-            "onboarding overlay was visible; clicked skip"
-          ]
+          "warnings": []
         }
       },
-      "elapsedMs": 3958
+      "elapsedMs": 3533
     },
     {
       "pageId": "settings-access",
@@ -385,12 +383,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "requestFailures": [],
-          "warnings": [
-            "onboarding overlay was visible; clicked skip"
-          ]
+          "warnings": []
         }
       },
-      "elapsedMs": 3421
+      "elapsedMs": 3042
     },
     {
       "pageId": "leaders-root",
@@ -541,12 +537,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "requestFailures": [],
-          "warnings": [
-            "onboarding overlay was visible; clicked skip"
-          ]
+          "warnings": []
         }
       },
-      "elapsedMs": 3948
+      "elapsedMs": 3559
     },
     {
       "pageId": "leaders-root",
@@ -687,12 +681,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "requestFailures": [],
-          "warnings": [
-            "onboarding overlay was visible; clicked skip"
-          ]
+          "warnings": []
         }
       },
-      "elapsedMs": 3412
+      "elapsedMs": 3018
     },
     {
       "pageId": "direct-l2",
@@ -843,12 +835,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "requestFailures": [],
-          "warnings": [
-            "onboarding overlay was visible; clicked skip"
-          ]
+          "warnings": []
         }
       },
-      "elapsedMs": 3941
+      "elapsedMs": 3537
     },
     {
       "pageId": "direct-l2",
@@ -865,10 +855,10 @@
         "diff": "visual-diff/390x844/direct-l2-diff.png"
       },
       "metrics": {
-        "diffPixels": 20352,
+        "diffPixels": 19665,
         "totalPixels": 329160,
-        "ratio": 0.06183011301494714,
-        "ratioPercent": 6.183,
+        "ratio": 0.059742982136347066,
+        "ratioPercent": 5.9743,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -876,7 +866,7 @@
           "height": 844
         },
         "bboxArea": 329160,
-        "bboxDensity": 0.06183011301494714,
+        "bboxDensity": 0.059742982136347066,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -941,7 +931,7 @@
         "vue": {
           "title": "Agent Groups · Vue Prototype",
           "scrollHeight": 844,
-          "mainScrollHeight": 792,
+          "mainScrollHeight": 806,
           "viewport": [
             390,
             844
@@ -966,7 +956,7 @@
               16,
               66,
               358,
-              736
+              792
             ],
             "board": null,
             "settingsContent": null
@@ -984,12 +974,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "requestFailures": [],
-          "warnings": [
-            "onboarding overlay was visible; clicked skip"
-          ]
+          "warnings": []
         }
       },
-      "elapsedMs": 3393
+      "elapsedMs": 3007
     },
     {
       "pageId": "meeting-l1",
@@ -1006,10 +994,10 @@
         "diff": "visual-diff/1440x1000/meeting-l1-diff.png"
       },
       "metrics": {
-        "diffPixels": 32505,
+        "diffPixels": 34296,
         "totalPixels": 1440000,
-        "ratio": 0.022572916666666668,
-        "ratioPercent": 2.2573,
+        "ratio": 0.023816666666666667,
+        "ratioPercent": 2.3817,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -1017,7 +1005,7 @@
           "height": 1000
         },
         "bboxArea": 1440000,
-        "bboxDensity": 0.022572916666666668,
+        "bboxDensity": 0.023816666666666667,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -1123,7 +1111,7 @@
               374,
               309,
               900,
-              460
+              486
             ],
             "settingsContent": null
           }
@@ -1140,12 +1128,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "requestFailures": [],
-          "warnings": [
-            "onboarding overlay was visible; clicked skip"
-          ]
+          "warnings": []
         }
       },
-      "elapsedMs": 3980
+      "elapsedMs": 3562
     },
     {
       "pageId": "meeting-l1",
@@ -1162,10 +1148,10 @@
         "diff": "visual-diff/390x844/meeting-l1-diff.png"
       },
       "metrics": {
-        "diffPixels": 16005,
+        "diffPixels": 14770,
         "totalPixels": 329160,
-        "ratio": 0.04862376959533358,
-        "ratioPercent": 4.8624,
+        "ratio": 0.04487179487179487,
+        "ratioPercent": 4.4872,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -1173,7 +1159,7 @@
           "height": 844
         },
         "bboxArea": 329160,
-        "bboxDensity": 0.04862376959533358,
+        "bboxDensity": 0.04487179487179487,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -1238,7 +1224,7 @@
         "vue": {
           "title": "Agent Groups · Vue Prototype",
           "scrollHeight": 844,
-          "mainScrollHeight": 792,
+          "mainScrollHeight": 806,
           "viewport": [
             390,
             844
@@ -1263,13 +1249,13 @@
               16,
               66,
               358,
-              736
+              792
             ],
             "board": [
-              45,
-              194,
-              300,
-              505
+              30,
+              128,
+              330,
+              664
             ],
             "settingsContent": null
           }
@@ -1286,12 +1272,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "requestFailures": [],
-          "warnings": [
-            "onboarding overlay was visible; clicked skip"
-          ]
+          "warnings": []
         }
       },
-      "elapsedMs": 3378
+      "elapsedMs": 2988
     }
   ],
   "failures": []

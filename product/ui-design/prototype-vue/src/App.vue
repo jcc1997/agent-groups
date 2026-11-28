@@ -5,6 +5,7 @@ import { leaders as initialLeaders, projects as initialProjects } from './data'
 import { navigate, parseRoute, routeMeta } from './router'
 import GlobalNav from './components/GlobalNav.vue'
 import Icon from './components/Icon.vue'
+import Avatar from './components/ui/Avatar.vue'
 import LeaderPage from './components/LeaderPage.vue'
 import MobileTabbar from './components/MobileTabbar.vue'
 import ProjectPage from './components/ProjectPage.vue'
@@ -15,10 +16,11 @@ import Onboarding from './components/Onboarding.vue'
 const params = new URLSearchParams(location.search)
 // Base entry always shows the gate. Deep links for review/diff can pass ?token=demo-token.
 const token = params.get('token') || ''
+const skipOnboarding = params.get('skipOnboarding') === '1'
 const entered = ref(Boolean(token))
-// A bare entry always runs the full first-run flow; explicit token deep links
-// restore the saved onboarding state for review/regression screenshots.
-const onboarded = ref(Boolean(token) && localStorage.getItem('ag_onboarded') === 'done')
+// In-memory prototype flow: bare entry always runs gate + onboarding;
+// review deep links can pass skipOnboarding=1.
+const onboarded = ref(Boolean(token) && skipOnboarding)
 const dark = ref(false)
 const route = ref<Route>(parseRoute())
 const leaders = ref<Leader[]>(initialLeaders)
@@ -43,22 +45,30 @@ const activeProject = computed(() => {
   return null
 })
 
-/** Mobile page-stack topbar: section title + the entity being opened. */
-const topbarTitle = computed(() => meta.value.title)
+/** Mobile page-stack topbar: one contextual header, no duplicate room header. */
+const topbarTitle = computed(() => {
+  const current = route.value
+  if (current.name === 'leader') return activeLeader.value?.name || 'Leader'
+  if (current.name === 'leader-config') return 'Leader 配置'
+  if (current.name === 'project' || current.name === 'project-settings') return activeProject.value?.name || '项目'
+  return meta.value.title
+})
 const topbarSubtitle = computed(() => {
   const current = route.value
   if (current.name === 'leader') {
     const leader = activeLeader.value
-    return leader ? [leader.name, leader.runtime, leader.status].filter(Boolean).join(' · ') : ''
+    if (!leader) return ''
+    const roomLabel = current.room === 'direct' ? '直聊' : current.room === 'meeting' ? '会议' : '验收'
+    const status = leader.status === 'busy' ? '忙碌' : leader.status === 'idle' ? '空闲' : leader.status === 'stalled' ? '停滞' : '离线'
+    return `${roomLabel} · ${leader.runtime} · ${status}`
   }
-  if (current.name === 'leader-config') {
-    return activeLeader.value ? `${activeLeader.value.name} · 配置` : ''
-  }
-  if (current.name === 'project' || current.name === 'project-settings') {
-    return activeProject.value?.name || ''
-  }
+  if (current.name === 'leader-config') return activeLeader.value?.name || ''
+  if (current.name === 'project' || current.name === 'project-settings') return activeProject.value?.description || '项目'
   return ''
 })
+function openLeaderConfig() {
+  if (activeLeader.value) go(`#/leaders/${activeLeader.value.id}/config`)
+}
 
 function syncRoute() {
   route.value = parseRoute()
@@ -139,10 +149,21 @@ onUnmounted(() => window.removeEventListener('hashchange', syncRoute))
         <span class="brand-name">Agent Groups</span>
       </div>
 
+      <Avatar v-if="isDetail && activeLeader && route.name === 'leader'" :name="activeLeader.name" size="sm" class="topbar-avatar" />
+
       <div v-if="isDetail" class="topbar-context">
         <span class="topbar-title">{{ topbarTitle }}</span>
         <span v-if="topbarSubtitle" class="topbar-sub">{{ topbarSubtitle }}</span>
       </div>
+
+      <button
+        v-if="isDetail && route.name === 'leader'"
+        type="button"
+        class="topbar-config"
+        title="Leader 配置"
+        aria-label="Leader 配置"
+        @click="openLeaderConfig"
+      ><Icon name="settings" :size="17" /></button>
 
       <span class="topbar-spacer"></span>
       <span class="conn"><span class="dot"></span>已连接</span>

@@ -1,9 +1,10 @@
 export type RoomKind = 'direct' | 'meeting' | 'acceptance'
+export type BoardViewKind = 'board' | 'chat'
 export type PageKind = 'leaders' | 'leader' | 'leader-config' | 'projects' | 'project' | 'project-settings' | 'settings'
 
 export type Route =
   | { name: 'leaders' }
-  | { name: 'leader'; leaderId: string; room: RoomKind }
+  | { name: 'leader'; leaderId: string; room: RoomKind; boardView?: BoardViewKind }
   | { name: 'leader-config'; leaderId: string }
   | { name: 'projects' }
   | { name: 'project'; projectId: string }
