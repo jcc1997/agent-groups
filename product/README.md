@@ -27,7 +27,6 @@
 | [screens/approval-card.md](screens/approval-card.md) | 直聊里的审批卡片 |
 | [screens/whiteboard.md](screens/whiteboard.md) | 需求决议白板（多页 / 所有会议共用 / 块 + markdown + mermaid） |
 | [screens/search.md](screens/search.md) | 全局搜索 |
-| [screens/notifications.md](screens/notifications.md) | 通知中心 |
 | [screens/team.md](screens/team.md) | 团队 / niuma 管理 |
 | [screens/project-requirement.md](screens/project-requirement.md) | 项目/需求页 |
 | [screens/settings.md](screens/settings.md) | 设置页 |
@@ -63,7 +62,7 @@
 - 首次引导含品牌露出 + 4 步基础教育 + runtime/项目/leader 初始化；
 - 创建 leader 支持 runtime/模型/角色模板/权限等配置；
 - Leader 配置：提示词/Skills/团队/工具权限；
-- 全局搜索、通知中心、niuma 团队管理、项目设置、数据/诊断/更新等系统设置；
+- 全局搜索、niuma 团队管理、设置页 Agents 列表/状态/目录、数据/版本管理等系统设置；
 - 需求决议白板：多页、所有会议共用、当前最新决议，含技术调研/验证引用。
 - Leader 配置页覆盖提示词分层、skills、工具与权限；
 - 项目页需求/知识库可点击进入详情，不再用弹窗；

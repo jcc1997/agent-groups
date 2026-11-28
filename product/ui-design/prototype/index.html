@@ -2929,6 +2929,19 @@ button.evidence-row:hover .e-title { color: var(--copper); }
 .notice-message-card { border-left:2px solid var(--hair-strong); }
 .type.alert { color:var(--red); border-color:var(--red); background:var(--red-soft); }
 .unread-dot { width:5px; height:5px; border-radius:50%; background:var(--red); display:inline-block; margin-left:2px; }
+.agent-main { display:flex; align-items:center; gap:10px; }
+.agent-main .avatar { width:28px; height:28px; font-size:12px; }
+.config-title-row { display:flex; align-items:center; gap:8px; }
+.config-title-row .page-title { margin:0; }
+.config-room { padding: 18px 24px; overflow: auto; }
+.config-pane-head { display:flex; align-items:center; gap:10px; padding-bottom:16px; border-bottom:1px solid var(--hair); margin-bottom:18px; }
+.config-pane-head .icon-btn { margin-right:2px; }
+.config-pane-title { font-family:var(--serif); font-size:24px; font-weight:500; margin:0; }
+.config-pane-sub { margin:4px 0 0; color:var(--muted); font-size:11px; }
+.config-pane-actions { margin-left:auto; display:flex; gap:7px; }
+.config-room .settings-wrap { grid-template-columns:180px minmax(0,1fr); gap:28px; }
+.settings-form { margin-top: 20px; }
+.settings-actions { display:flex; align-items:center; gap:8px; margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--hair); }
 </style>
   </head>
   <body>
@@ -3121,9 +3134,6 @@ button.evidence-row:hover .e-title { color: var(--copper); }
         <div class="topbar-right">
           <button class="icon-btn" data-action="open-search" aria-label="搜索" title="搜索（⌘K）">
             <svg class="i" aria-hidden="true"><use href="#i-search"></use></svg>
-          </button>
-          <button class="icon-btn top-bell" data-action="open-notifications" aria-label="通知" title="通知">
-            <svg class="i" aria-hidden="true"><use href="#i-bell"></use></svg><span class="bell-dot" id="bell-dot"></span>
           </button>
           <span id="connection" class="conn"><span class="dot" id="conn-dot"></span><span class="conn-label">已连接</span></span>
           <button class="icon-btn" id="theme-btn" data-action="toggle-theme" aria-label="切换到暗色模式" title="切换主题">
@@ -3407,12 +3417,6 @@ button.evidence-row:hover .e-title { color: var(--copper); }
       { id: 'n2', leaderId: 'l1', name: '小北', runtime: 'DSH', status: 'idle', role: 'QA', task: '等待验收', color: 'amber' },
       { id: 'n3', leaderId: 'l3', name: '木木', runtime: 'Claude Code', status: 'idle', role: '开发', task: 'R2 月报收尾', color: 'purple' },
     ],
-    notifications: [
-      { id: 'nt1', type: 'meeting', leaderId: 'l1', title: '林 leader 发起会议', body: '支付对账跨零点范围 · 预计 20 分钟', at: '12 分钟前', unread: true, room: 'meeting' },
-      { id: 'nt2', type: 'acceptance', leaderId: 'l3', title: '陈 leader 提交验收', body: 'R2：每月预算 + 月报', at: '2 小时前', unread: true, room: 'acceptance' },
-      { id: 'nt3', type: 'approval', leaderId: 'l2', title: '周 leader 申请审批', body: '迁移脚本需要写工作区之外的目录', at: '1 小时前', unread: true, room: 'direct' },
-      { id: 'nt4', type: 'notice', leaderId: 'l4', title: '赵 leader 知会', body: '第一版已交付，今晚继续验证', at: '昨天', unread: false, room: 'direct' },
-    ],
     done: [],
   }
 
@@ -3427,8 +3431,6 @@ button.evidence-row:hover .e-title { color: var(--copper); }
     selectedKnowledgeName: null,
     scrollMainTop: false,
     dark: false,
-    notifications: true,
-    quiet: true,
     mobileDetail: false,
     demoState: 'normal',
     demoOffline: false,
@@ -3442,6 +3444,7 @@ button.evidence-row:hover .e-title { color: var(--copper); }
     configLeaderId: null,
     configTab: 'basic',
     configDraft: null,
+    leaderConfigPane: false,
   }
 
   let lastFocus = null
@@ -3651,9 +3654,6 @@ button.evidence-row:hover .e-title { color: var(--copper); }
       conn.title = state.demoOffline ? '连接已断开' : '已连接'
     }
 
-    const bellDot = $('#bell-dot')
-    if (bellDot) bellDot.classList.toggle('on', DATA.notifications.some((n) => n.unread))
-
     const offline = $('#offline-bar')
     if (offline) offline.hidden = !state.demoOffline
 
@@ -3795,6 +3795,12 @@ button.evidence-row:hover .e-title { color: var(--copper); }
       })
       .join('')
 
+    if (state.leaderConfigPane) {
+      return pageHead({ actions: false }) + `<div class="leader-layout ${state.leaderListOpen ? '' : 'list-collapsed'}">` +
+        `<div class="leader-index">${mobileHead()}<div class="index-head"><span>列表</span><span class="count">${String(visible.length).padStart(2, '0')}</span></div>${indexRows}</div>` +
+        `<section class="room config-room" aria-label="Leader 配置">${viewLeaderConfig(true)}</section></div>`
+    }
+
     const tabs = rooms
       .map((room) => {
         const live = room !== 'direct'
@@ -3878,7 +3884,7 @@ button.evidence-row:hover .e-title { color: var(--copper); }
       `<label class="option"><input type="radio" name="meeting-decision" value="A：这一轮只做白天" /><span class="radio"></span><span class="opt-body"><span class="opt-title">A：这一轮只做白天</span><span class="opt-desc">快；跨零点放到下一轮</span></span></label>` +
       `<label class="option"><input type="radio" name="meeting-decision" value="B：一起做跨零点" /><span class="radio"></span><span class="opt-body"><span class="opt-title">B：一起做跨零点</span><span class="opt-desc">慢但完整；需要时区边界测试</span></span></label>` +
       `</div></div>` +
-      `<div class="brief-actions"><button class="btn btn-quiet" data-action="open-whiteboard">${ICON('file')}白板</button><button class="btn btn-quiet" data-action="cancel-meeting">取消会议</button><button class="btn btn-solid" data-action="close-meeting">结束会议</button></div>` +
+      `<div class="brief-actions"><button class="btn btn-quiet" data-action="cancel-meeting">取消会议</button><button class="btn btn-solid" data-action="close-meeting">结束会议</button></div>` +
       `</section>`
     )
   }
@@ -4193,13 +4199,21 @@ button.evidence-row:hover .e-title { color: var(--copper); }
   function openProjectSettings() {
     const p = projectById(state.projectId)
     if (!p) return
-    openModal(modalShell('项目设置', `<div class="form-grid">
-      <label class="field"><span class="field-label">项目名</span><input class="input" id="project-name" value="${esc(p.name)}" /></label>
-      <label class="field"><span class="field-label">颜色</span><select class="select" id="project-color"><option>默认</option><option>绿</option><option>橙</option><option>紫</option></select></label>
-    </div><label class="field"><span class="field-label">描述</span><textarea class="textarea" rows="3" id="project-desc" placeholder="可选，一句话说明项目目标。">${esc(p.description || '')}</textarea></label>
-    <p class="muted small" style="margin-top:6px">归档后项目从列表隐藏，数据保留（产品行为）。</p>`,
-      `<button class="btn btn-danger" data-action="archive-project">归档项目</button><button class="btn" data-action="modal-close">取消</button><button class="btn btn-solid" data-action="save-project-settings">保存</button>`), { label: '项目设置' })
+    state.projectView = 'settings'
+    state.scrollMainTop = true
+    render()
   }
+
+  function renderProjectSettings(project) {
+    return `<div class="detail-bar"><button class="icon-btn" data-action="project-back" aria-label="返回项目" title="返回项目">${ICON('arrow-left')}</button><span class="kicker">项目设置</span></div>` +
+      `<div class="doc-head"><h2 class="project-title">${esc(project.name)}</h2><div class="project-sub">设置只影响这个项目；归档后从列表隐藏，数据保留。</div></div>` +
+      `<div class="settings-form">` +
+      `<div class="form-grid"><label class="field"><span class="field-label">项目名</span><input class="input" id="project-name" value="${esc(project.name)}" /></label>` +
+      `<label class="field"><span class="field-label">描述</span><input class="input" id="project-desc" value="${esc(project.description || '')}" placeholder="可选，一句话说明项目目标。" /></label></div>` +
+      `</div>` +
+      `<div class="settings-actions"><button class="btn btn-danger" data-action="archive-project">归档项目</button><span class="spacer"></span><button class="btn" data-action="project-back">取消</button><button class="btn btn-solid" data-action="save-project-settings">保存</button></div>`
+  }
+
   function saveProjectSettings() {
     const p = projectById(state.projectId)
     if (!p) return
@@ -4207,8 +4221,11 @@ button.evidence-row:hover .e-title { color: var(--copper); }
     if (!name) return toast('请输入项目名')
     p.name = name
     p.description = (($('#project-desc') || {}).value || '').trim()
-    closeModal(); toast('项目已更新'); render()
+    state.projectView = 'overview'
+    toast('项目已更新')
+    render()
   }
+
   function archiveProject() {
     const p = projectById(state.projectId)
     if (!p) return
@@ -4236,7 +4253,9 @@ button.evidence-row:hover .e-title { color: var(--copper); }
         ? renderRequirementDetail(project)
         : state.projectView === 'knowledge'
           ? renderKnowledgeDetail(project)
-          : renderProjectOverview(project)
+          : state.projectView === 'settings'
+            ? renderProjectSettings(project)
+            : renderProjectOverview(project)
 
     return (
       pageHead({
@@ -4252,12 +4271,11 @@ button.evidence-row:hover .e-title { color: var(--copper); }
   const SETTINGS_SECTIONS = [
     ['set-access', '访问', '01'],
     ['set-runtime', '运行时', '02'],
-    ['set-notify', '通知', '03'],
+    ['set-agents', 'Agents', '03'],
     ['set-appearance', '外观', '04'],
     ['set-proto', '原型', '05'],
     ['set-data', '数据', '06'],
-    ['set-diag', '诊断', '07'],
-    ['set-about', '关于', '08'],
+    ['set-about', '关于', '07'],
   ]
 
   function runtimeRows(mode) {
@@ -4284,6 +4302,13 @@ button.evidence-row:hover .e-title { color: var(--copper); }
         )
       })
       .join('')
+  }
+
+  function agentRows() {
+    const rows = []
+    DATA.leaders.forEach((l) => rows.push({ name: l.name, kind: 'leader', runtime: l.runtime, status: l.status, path: '~/.agent-groups/agents/' + l.id }))
+    DATA.niuma.forEach((n) => rows.push({ name: n.name, kind: 'niuma · ' + (n.role || ''), runtime: n.runtime, status: n.status === 'running' ? 'busy' : 'idle', path: '~/.agent-groups/agents/' + n.leaderId + '/' + n.id }))
+    return rows.map((r) => `<div class="def-row agent-row"><div class="agent-main"><span class="avatar">${esc(r.name.slice(0, 1))}</span><div><div class="def-k">${esc(r.name)}<span class="tag" style="margin-left:7px">${esc(r.kind)}</span></div><div class="def-d">${esc(r.runtime)} · <span class="mono">${esc(r.path)}</span></div></div></div><div class="def-v"><span class="status-inline ${r.status === 'busy' ? 'ok' : ''}">${r.status === 'busy' ? '忙碌' : r.status === 'stalled' ? '无响应' : '空闲'}</span></div></div>`).join('')
   }
 
   function viewSettings() {
@@ -4315,18 +4340,14 @@ button.evidence-row:hover .e-title { color: var(--copper); }
       sectionHead('02', 'Agent 运行时', '平台只检测安装与版本；登录与环境由你自行准备。') +
       `<div class="set-body"><div class="runtime-table">${runtimeRows()}</div></div></section>` +
 
-      `<section class="set-section" id="set-notify">` +
-      sectionHead('03', '通知', '新待办出现时提醒；默认开。') +
-      `<div class="set-body"><div class="def-row"><div><div class="def-k">浏览器通知</div><div class="def-d">只在有 leader 需要你时提醒。</div></div><div class="def-v">` +
-      `<button class="btn btn-quiet btn-sm" data-action="test-notification">发送测试通知</button>` +
-      `<button class="switch" role="switch" aria-checked="${state.notifications}" aria-label="浏览器通知" data-action="toggle-notifications"></button>` +
-      `</div></div><div class="def-row"><div><div class="def-k">免打扰</div><div class="def-d">22:00–08:00 不推送，只进通知中心。</div></div><div class="def-v"><button class="switch" role="switch" aria-checked="${state.quiet}" aria-label="免打扰" data-action="toggle-quiet"></button></div></div></div></section>` +
+      `<section class="set-section" id="set-agents">` +
+      sectionHead('03', 'Agents', '所有 leader 与 niuma 的当前状态、runtime 和数据目录。') +
+      `<div class="set-body">${agentRows()}</div></section>` +
 
       `<section class="set-section" id="set-appearance">` +
       sectionHead('04', '外观 / 语言', '只改展示，不改结构。') +
       `<div class="set-body">` +
       `<div class="def-row"><div><div class="def-k">暗色模式</div><div class="def-d">跟随此方向切换纸面与墨色。</div></div><div class="def-v"><button class="switch" role="switch" aria-checked="${state.dark}" aria-label="暗色模式" data-action="toggle-theme"></button></div></div>` +
-      `<div class="def-row"><div><div class="def-k">界面风格</div><div class="def-d">简报台 · The Brief。单一方向，已定稿。</div></div><div class="def-v"><span class="style-value">简报台<span class="tag">已定稿</span></span></div></div>` +
       `<div class="def-row"><div><div class="def-k">语言</div><div class="def-d">中文 / English。原型仅切换提示。</div></div><div class="def-v"><select class="select" id="language-select" aria-label="语言" style="width:120px;height:30px"><option value="zh" ${state.lang === 'zh' ? 'selected' : ''}>中文</option><option value="en" ${state.lang === 'en' ? 'selected' : ''}>English</option></select></div></div>` +
       `<div class="def-row"><div><div class="def-k">PWA</div><div class="def-d">可安装到主屏；原型不实际注册。</div></div><div class="def-v"><span class="style-value">支持</span><button class="btn btn-sm" data-action="install-pwa">${ICON('download')}安装</button></div></div>` +
       `</div></section>` +
@@ -4349,14 +4370,6 @@ button.evidence-row:hover .e-title { color: var(--copper); }
       `<div class="def-row"><div><div class="def-k">数据目录</div><div class="def-d">只读展示。</div></div><div class="def-v"><span class="mono" style="font-size:11px;color:var(--muted)">~/.agent-groups</span></div></div>` +
       `<div class="def-row"><div><div class="def-k">数据版本管理</div><div class="def-d">平台可代你用 git 记录数据目录；关闭也能正常使用。</div></div><div class="def-v"><span class="mono" style="font-size:10px;color:var(--muted)">${state.gitManaged ? '已启用' : '未启用'}</span><button class="btn btn-sm" data-action="toggle-git">${state.gitManaged ? '关闭' : '启用'}</button></div></div>` +
       `<div class="def-row"><div><div class="def-k">演示数据</div><div class="def-d">重置原型待办 / 会议 / 验收状态。</div></div><div class="def-v"><button class="btn btn-sm" data-action="reset-demo">重置</button></div></div>` +
-      `</div></section>` +
-
-      `<section class="set-section" id="set-diag">` +
-      sectionHead('07', '诊断', '本地诊断；不上报任何数据。') +
-      `<div class="set-body">` +
-      `<div class="def-row"><div><div class="def-k">健康状态</div><div class="def-d">hub / agent / runtime。</div></div><div class="def-v"><span class="status-inline ok">hub 正常</span><span class="status-inline warn">1 个 runtime 不可用</span></div></div>` +
-      `<div class="def-row"><div><div class="def-k">日志</div><div class="def-d">最近 500 行，可复制。</div></div><div class="def-v"><button class="btn btn-sm" data-action="open-logs">查看日志</button></div></div>` +
-      `<div class="def-row"><div><div class="def-k">诊断包</div><div class="def-d">版本、配置、日志、运行记录摘要。</div></div><div class="def-v"><button class="btn btn-sm" data-action="download-diagnostics">下载诊断包</button></div></div>` +
       `</div></section>` +
 
       `<section class="set-section" id="set-about">` +
@@ -4580,12 +4593,14 @@ button.evidence-row:hover .e-title { color: var(--copper); }
   function selectLeader(id) {
     const leader = leaderById(id)
     if (!leader) return
+    state.leaderConfigPane = false
     state.leaderId = id
     state.room = defaultRoom(leader)
     state.mobileDetail = true
     state.leaderListOpen = false
     state.roomScroll = 'top'
     render()
+    if (state.room === 'meeting') setTimeout(() => openBoardEmbed(), 30)
   }
 
   function selectRoom(room) {
@@ -4596,6 +4611,7 @@ button.evidence-row:hover .e-title { color: var(--copper); }
     state.room = room
     state.roomScroll = 'top'
     render()
+    if (room === 'meeting') setTimeout(() => openBoardEmbed(), 30)
   }
 
 
@@ -4868,12 +4884,6 @@ button.evidence-row:hover .e-title { color: var(--copper); }
     render()
   }
 
-  function toggleNotifications() {
-    state.notifications = !state.notifications
-    render()
-    toast(state.notifications ? '浏览器通知已开启' : '浏览器通知已关闭')
-  }
-
   function runtimeRecheck(el) {
     if (!el || el.disabled) return
     el.disabled = true
@@ -4887,11 +4897,6 @@ button.evidence-row:hover .e-title { color: var(--copper); }
     }, 800)
   }
 
-  function testNotification() {
-    if (!state.notifications) return toast('请先开启浏览器通知')
-    toast('测试通知已发送（原型模拟）')
-  }
-
   function installPwa() {
     toast('已触发安装提示（原型模拟）')
   }
@@ -4903,13 +4908,6 @@ button.evidence-row:hover .e-title { color: var(--copper); }
     if (section) section.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
-  function toggleQuiet() { state.quiet = !state.quiet; toast(state.quiet ? '免打扰已开启' : '免打扰已关闭'); render() }
-  function backupData() { toast('备份已开始（原型模拟）：~/.agent-groups/backups/') }
-  function exportData() { toast('导出已开始（原型模拟）：agent-groups-export.zip') }
-  function restoreData() {
-    openModal(modalShell('恢复数据？', `<p>恢复会覆盖当前数据库、知识库与配置。建议先备份。</p><p class="muted small">原型不执行真实恢复。</p>`, `<button class="btn" data-action="modal-close">取消</button><button class="btn btn-danger" data-action="confirm-restore">确认恢复</button>`), { label: '恢复数据' })
-  }
-  function confirmRestore() { closeModal(); toast('恢复已开始（原型模拟）') }
   function openLogs() {
     const lines = [
       '12:04:31 hub  started  profile=default port=4517',
@@ -5044,6 +5042,7 @@ button.evidence-row:hover .e-title { color: var(--copper); }
     const wrap = $('#board-embed')
     if (wrap) wrap.hidden = true
     document.body.classList.remove('board-embed-open')
+    if (state.room === 'meeting') { state.room = 'direct'; render() }
   }
   window.addEventListener('message', (e) => { if (e.data && e.data.type === 'close-whiteboard') closeBoardEmbed() })
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#board-embed')?.hidden) closeBoardEmbed() })
@@ -5107,17 +5106,16 @@ button.evidence-row:hover .e-title { color: var(--copper); }
       ;(p.requirements || []).forEach((r) => list.push({ kind: 'requirement', title: r.title, sub: `${p.name} · 需求`, project: p.id, req: r.id }))
       ;(p.knowledge || []).forEach((k) => list.push({ kind: 'knowledge', title: k.name, sub: `${p.name} · 知识库`, project: p.id, file: k.name }))
     })
-    DATA.notifications.forEach((n) => list.push({ kind: 'notice', title: n.title, sub: n.body, notice: n.id }))
     return list
   }
-  const KIND_LABEL = { leader: 'Leader', project: '项目', requirement: '需求', knowledge: '知识库', notice: '通知' }
+  const KIND_LABEL = { leader: 'Leader', project: '项目', requirement: '需求', knowledge: '知识库' }
 
   function openSearch() {
     const rows = searchEntries()
       .map((e) => `<button class="search-result" data-action="search-jump" data-kind="${e.kind}" data-id="${esc(e.leader || e.project || e.req || e.file || e.notice || '')}" data-project="${esc(e.project || '')}" data-file="${esc(e.file || '')}" data-title="${esc(e.title)}" data-sub="${esc(e.sub)}">
         <span class="sr-kind">${KIND_LABEL[e.kind]}</span><span class="sr-body"><b>${esc(e.title)}</b><span>${esc(e.sub)}</span></span><span class="sr-arrow">${ICON('chevron-right')}</span></button>`)
       .join('')
-    openModal(modalShell('搜索', `<div class="search-box">${ICON('search')}<input id="global-search" class="input" placeholder="搜索 leader、项目、需求、知识库、通知…" data-autofocus autocomplete="off" /></div><div class="search-results" id="search-results">${rows || '<p class="muted small">没有可搜索内容。</p>'}</div>`, '<button class="btn" data-action="modal-close">关闭</button>'), { label: '搜索' })
+    openModal(modalShell('搜索', `<div class="search-box">${ICON('search')}<input id="global-search" class="input" placeholder="搜索 leader、项目、需求、知识库…" data-autofocus autocomplete="off" /></div><div class="search-results" id="search-results">${rows || '<p class="muted small">没有可搜索内容。</p>'}</div>`, '<button class="btn" data-action="modal-close">关闭</button>'), { label: '搜索' })
     const input = $('#global-search')
     if (input) input.addEventListener('input', () => {
       const q = input.value.trim().toLowerCase()
@@ -5135,7 +5133,6 @@ button.evidence-row:hover .e-title { color: var(--copper); }
     const file = el.getAttribute('data-file')
     closeModal()
     if (kind === 'leader') { state.view = 'leaders'; state.leaderId = id; state.room = 'direct'; state.mobileDetail = true; state.leaderListOpen = false; return render() }
-    if (kind === 'notice') { return openNotification(id) }
     state.view = 'projects'
     if (project) state.projectId = project
     if (kind === 'project') { state.projectView = 'overview'; state.scrollMainTop = true; return render() }
@@ -5143,32 +5140,6 @@ button.evidence-row:hover .e-title { color: var(--copper); }
     state.selectedKnowledgeName = kind === 'knowledge' ? file : null
     state.projectView = kind === 'requirement' ? 'requirement' : kind === 'knowledge' ? 'knowledge' : 'overview'
     state.scrollMainTop = true
-    render()
-  }
-
-  function openNotifications() {
-    const rows = DATA.notifications.map((n) => `<button class="notif-row ${n.unread ? 'unread' : ''}" data-action="notification-open" data-id="${n.id}">
-      <span class="notif-mark"></span><span class="notif-body"><b>${esc(n.title)}</b><span>${esc(n.body)}</span></span><span class="notif-time">${esc(n.at)}</span></button>`).join('')
-    openModal(modalShell('通知', `<div class="notif-list">${rows || '<p class="muted small">没有通知。</p>'}</div>`, '<button class="btn" data-action="mark-all-notifications">全部已读</button><button class="btn btn-solid" data-action="modal-close">关闭</button>'), { label: '通知' })
-  }
-
-  function openNotification(id) {
-    const n = DATA.notifications.find((x) => x.id === id)
-    if (!n) return
-    n.unread = false
-    closeModal()
-    state.view = 'leaders'
-    state.leaderId = n.leaderId
-    state.room = n.room || 'direct'
-    state.mobileDetail = true
-    state.leaderListOpen = false
-    render()
-  }
-
-  function markAllNotifications() {
-    DATA.notifications.forEach((n) => { n.unread = false })
-    closeModal()
-    toast('通知已全部标记为已读')
     render()
   }
 
@@ -5307,14 +5278,13 @@ button.evidence-row:hover .e-title { color: var(--copper); }
     if (Number.isFinite(max)) draft.maxNiuma = Math.max(1, Math.min(20, Math.floor(max)))
   }
 
-  function viewLeaderConfig() {
+  function viewLeaderConfig(pane) {
     const leader = leaderById(state.configLeaderId) || DATA.leaders[0]
     if (!leader) return `<div class="state-page"><h2>leader 不存在</h2><button class="btn" data-action="config-back">返回</button></div>`
     state.configLeaderId = leader.id
     const cfg = state.configDraft || leaderConfig(leader)
     const tabs = [['basic', '基础'], ['prompt', '提示词'], ['skills', 'Skills'], ['tools', '工具与权限'], ['team', '团队']]
-      .map(([id, label]) => `<button class="config-tab ${state.configTab === id ? 'active' : ''}" data-action="config-tab" data-tab="${id}">${label}</button>`)
-      .join('')
+    const index = tabs.map(([id, label], i) => `<button class="settings-link ${state.configTab === id ? 'active' : ''}" data-action="config-tab" data-tab="${id}"><span class="n">${String(i + 1).padStart(2, '0')}</span><span>${label}</span></button>`).join('')
     let body = ''
     if (state.configTab === 'basic') {
       const projectOpts = DATA.projects.map((p) => `<option value="${p.id}" ${p.id === cfg.defaultProjectId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')
@@ -5357,8 +5327,9 @@ button.evidence-row:hover .e-title { color: var(--copper); }
         <div class="config-row"><div><div class="config-k">最大下属数</div><div class="config-d">软限制，1–20。</div></div><input class="input config-number" id="cfg-max" type="number" min="1" max="20" value="${cfg.maxNiuma}" /></div>
       </div>`
     }
-    return `<div class="page-head"><div><button class="btn btn-quiet btn-sm" data-action="config-back">${ICON('arrow-left')}返回 Leader</button><h1 class="page-title" style="margin-top:14px">Leader 配置</h1><p class="page-sub">${esc(leader.name)} · 只影响该 leader；下一次对话生效。</p></div><div class="page-actions"><button class="btn" data-action="config-back">取消</button><button class="btn btn-solid" data-action="save-config">保存</button></div></div>
-      <div class="config-tabs">${tabs}</div>${body}`
+    const content = `<div class="settings-wrap"><aside class="settings-index" aria-label="Leader 配置分区"><div class="nav-label">Leader 配置</div>${index}</aside><div class="settings-content"><div class="set-section"><div class="set-body">${body}</div></div></div></div>`
+    if (pane) return `<div class="config-pane-head"><button class="icon-btn" data-action="config-back" aria-label="返回聊天" title="返回聊天">${ICON('arrow-left')}</button><div><h2 class="config-pane-title">Leader 配置</h2><p class="config-pane-sub">${esc(leader.name)} · 下一次对话生效</p></div><div class="config-pane-actions"><button class="btn" data-action="config-back">取消</button><button class="btn btn-solid" data-action="save-config">保存</button></div></div>${content}`
+    return `<div class="page-head"><div class="config-title-row"><button class="icon-btn" data-action="config-back" aria-label="返回 Leader" title="返回 Leader">${ICON('arrow-left')}</button><h1 class="page-title">Leader 配置</h1></div><p class="page-sub">${esc(leader.name)} · 只影响该 leader；下一次对话生效。</p><div class="page-actions"><button class="btn" data-action="config-back">取消</button><button class="btn btn-solid" data-action="save-config">保存</button></div></div>${content}`
   }
 
   function openLeaderConfig(leaderId) {
@@ -5371,11 +5342,12 @@ button.evidence-row:hover .e-title { color: var(--copper); }
     state.configDraft.runtime = leader.runtime
     state.configDraft.personal = state.configDraft.personal || ''
     state.configDraft.note = state.configDraft.note || ''
-    state.view = 'config'
-    state.mobileDetail = true
+    state.leaderConfigPane = true
+    state.view = 'leaders'
+    state.leaderListOpen = true
     render()
   }
-  function configBack() { state.view = 'leaders'; state.configDraft = null; render() }
+  function configBack() { state.leaderConfigPane = false; state.view = 'leaders'; state.configDraft = null; render() }
   function configTab(tab) {
     configCapture()
     state.configTab = tab
@@ -5403,6 +5375,7 @@ button.evidence-row:hover .e-title { color: var(--copper); }
     if (draft.color !== undefined) leader.color = draft.color
     leader.config = draft
     toast('配置已保存，下一次对话生效')
+    state.leaderConfigPane = false
     state.view = 'leaders'
     state.configDraft = null
     render()
@@ -5531,14 +5504,8 @@ button.evidence-row:hover .e-title { color: var(--copper); }
         return wbCopyRef(el.getAttribute('data-id'))
       case 'open-search':
         return openSearch()
-      case 'open-notifications':
-        return openNotifications()
       case 'search-jump':
         return searchJump(el)
-      case 'notification-open':
-        return openNotification(el.getAttribute('data-id'))
-      case 'mark-all-notifications':
-        return markAllNotifications()
       case 'open-leader-config':
         return openLeaderConfig(el.getAttribute('data-leader'))
       case 'open-create-niuma':
@@ -5569,8 +5536,6 @@ button.evidence-row:hover .e-title { color: var(--copper); }
         return previewPrompt()
       case 'create-leader':
         return createLeader()
-      case 'toggle-quiet':
-        return toggleQuiet()
       case 'backup-data':
         return backupData()
       case 'export-data':
@@ -5628,14 +5593,10 @@ button.evidence-row:hover .e-title { color: var(--copper); }
         return refreshToken()
       case 'confirm-refresh':
         return confirmRefresh()
-      case 'toggle-notifications':
-        return toggleNotifications()
       case 'toggle-theme':
         return toggleTheme()
       case 'runtime-recheck':
         return runtimeRecheck(el)
-      case 'test-notification':
-        return testNotification()
       case 'install-pwa':
         return installPwa()
       case 'scroll-settings':
