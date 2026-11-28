@@ -18,8 +18,8 @@
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 28px;
-  margin-bottom: 24px;
+  gap: var(--space-7);
+  margin-bottom: var(--space-6);
 }
 .settings-page .page-title {
   font-family: var(--serif);
@@ -49,17 +49,17 @@
   top: 0;
   align-self: start;
   display: grid;
-  gap: 1px;
-  padding-top: 4px;
+  gap: var(--space-0-25);
+  padding-top: var(--space-1);
 }
 .settings-page .settings-index .nav-label {
-  padding: 0 10px 9px;
+  padding: 0 var(--space-2-5) var(--space-2-25);
 }
 .settings-page .settings-link {
   display: flex;
   align-items: baseline;
-  gap: 8px;
-  padding: 6px 10px;
+  gap: var(--space-2);
+  padding: var(--space-1-5) var(--space-2-5);
   border: 0;
   border-left: 1px solid var(--hair);
   background: none;
@@ -93,11 +93,11 @@
 
 /* ---------------- sections ---------------- */
 .settings-page .set-section {
-  scroll-margin-top: 24px;
-  padding: 0 0 30px;
+  scroll-margin-top: var(--space-6);
+  padding: 0 0 var(--space-7-5);
   border: 0;
   border-top: 1px solid var(--hair);
-  margin-bottom: 30px;
+  margin-bottom: var(--space-7-5);
 }
 .settings-page .set-section:last-child {
   margin-bottom: 0;
@@ -111,7 +111,7 @@
   grid-template-columns: var(--settings-head-num) minmax(0, 1fr);
   gap: var(--settings-head-gap);
   align-items: baseline;
-  padding: 20px 0 4px;
+  padding: var(--space-5) 0 var(--space-1);
   margin-bottom: 0;
 }
 .settings-page .set-num {
@@ -119,7 +119,7 @@
   font-size: 9px;
   letter-spacing: 0.06em;
   color: var(--copper-ink);
-  padding-top: 4px;
+  padding-top: var(--space-1);
 }
 .settings-page .set-title {
   font-family: var(--serif);
@@ -131,7 +131,7 @@
 }
 .settings-page .set-desc {
   grid-column: 2;
-  margin-top: 4px;
+  margin-top: var(--space-1);
   font-size: 12px;
   line-height: 1.6;
   color: var(--muted);
@@ -140,8 +140,8 @@
 .settings-page .proto-kicker {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  margin-left: 8px;
+  gap: var(--space-1-5);
+  margin-left: var(--space-2);
   font-family: var(--mono);
   font-size: 8px;
   font-weight: 400;
@@ -149,21 +149,21 @@
   color: var(--muted);
   border: 1px solid var(--hair);
   border-radius: 3px;
-  padding: 1px 4px;
+  padding: var(--space-0-25) var(--space-1);
   vertical-align: 2px;
 }
 
 .settings-page .set-body {
-  margin-top: 12px;
+  margin-top: var(--space-3);
 }
 
 /* ---------------- definition rows ---------------- */
 .settings-page .def-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 24px;
+  gap: var(--space-6);
   align-items: center;
-  padding: 13px 0;
+  padding: var(--space-3-25) 0;
   border: 0;
   border-top: 1px solid var(--hair);
 }
@@ -172,7 +172,7 @@
 }
 .settings-page .set-body > .def-row:first-child {
   border-top: 0;
-  padding-top: 2px;
+  padding-top: var(--space-0-5);
 }
 .settings-page .def-k {
   font-size: 12.5px;
@@ -181,7 +181,7 @@
   line-height: 1.45;
 }
 .settings-page .def-d {
-  margin-top: 3px;
+  margin-top: var(--space-0-75);
   font-size: 11.5px;
   line-height: 1.55;
   color: var(--muted);
@@ -190,21 +190,21 @@
 .settings-page .def-v {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-1-75);
   flex-wrap: wrap;
   justify-content: flex-end;
 }
 
 /* ---------------- access / token ---------------- */
 .settings-page .set-token-label {
-  margin-bottom: 7px;
+  margin-bottom: var(--space-1-75);
 }
 .settings-page .token-box {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1-5);
   width: 100%;
-  padding: 8px 10px;
+  padding: var(--space-2) var(--space-2-5);
   border: 1px solid var(--hair);
   border-radius: var(--r-sm);
   background: var(--sheet-2);
@@ -222,10 +222,10 @@
 }
 .settings-page .token-actions {
   display: flex;
-  gap: 4px;
+  gap: var(--space-1);
   align-items: center;
   flex-wrap: wrap;
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 
 /* ---------------- buttons ---------------- */
@@ -243,9 +243,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--space-1-5);
   height: 32px;
-  padding: 0 11px;
+  padding: 0 var(--space-2-75);
   border: 1px solid var(--hair-strong);
   border-radius: var(--r-sm);
   background: var(--sheet);
@@ -266,7 +266,7 @@
   border-color: transparent;
   background: transparent;
   color: var(--ink-2);
-  padding: 0 8px;
+  padding: 0 var(--space-2);
 }
 .settings-page .btn-quiet:hover {
   background: var(--sheet-2);
@@ -277,7 +277,7 @@
   border-color: transparent;
   background: transparent;
   color: var(--red);
-  padding: 0 8px;
+  padding: 0 var(--space-2);
 }
 .settings-page .btn-danger:hover {
   background: var(--red-soft);
@@ -286,7 +286,7 @@
 }
 .settings-page .btn-sm {
   height: 28px;
-  padding: 0 9px;
+  padding: 0 var(--space-2-25);
   font-size: 12px;
 }
 .settings-page .btn .i {
@@ -303,9 +303,9 @@
 .settings-page .rt-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 94px 76px;
-  gap: 14px;
+  gap: var(--space-3-5);
   align-items: center;
-  padding: 10px 0;
+  padding: var(--space-2-5) 0;
   border-top: 1px solid var(--hair);
 }
 .settings-page .runtime-table .rt-row:first-child {
@@ -317,7 +317,7 @@
   color: var(--ink);
 }
 .settings-page .rt-version {
-  margin-top: 2px;
+  margin-top: var(--space-0-5);
   font-family: var(--mono);
   font-size: 9.5px;
   color: var(--muted);
@@ -326,7 +326,7 @@
 .settings-page .rt-status {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1-25);
   font-size: 10.5px;
   color: var(--muted);
   white-space: nowrap;
@@ -365,7 +365,7 @@
 .settings-page .agent-main {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2-5);
 }
 .settings-page .agent-main .avatar {
   width: 28px;
@@ -373,18 +373,18 @@
   font-size: 12px;
 }
 .settings-page .set-tag {
-  margin-left: 7px;
+  margin-left: var(--space-1-75);
 }
 .settings-page .status-inline {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1-25);
   font-family: var(--mono);
   font-size: 9.5px;
-  padding: 3px 7px;
+  padding: var(--space-0-75) var(--space-1-75);
   border: 1px solid var(--hair);
   border-radius: 3px;
-  margin-left: 6px;
+  margin-left: var(--space-1-5);
 }
 .settings-page .status-inline.ok {
   color: var(--green);
@@ -428,7 +428,7 @@
 .settings-page .set-select {
   width: 120px;
   height: 30px;
-  padding: 0 30px 0 11px;
+  padding: 0 var(--space-7-5) 0 var(--space-2-75);
   font-size: 13px;
 }
 .settings-page .set-select-wide {
@@ -437,7 +437,7 @@
 .settings-page .style-value {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-1-75);
   font-size: 11.5px;
   color: var(--ink-2);
 }
@@ -465,7 +465,7 @@
 @media (max-width: 1180px) {
   .settings-page .settings-wrap {
     grid-template-columns: 160px minmax(0, 1fr);
-    gap: 36px;
+    gap: var(--space-9);
   }
 }
 
@@ -473,7 +473,7 @@
   .settings-page .page-head {
     align-items: flex-start;
     flex-direction: column;
-    gap: 14px;
+    gap: var(--space-3-5);
   }
   .settings-page .page-title {
     font-size: 33px;
@@ -491,7 +491,7 @@
     font-size: 21px;
   }
   .settings-page .def-row {
-    gap: 16px;
+    gap: var(--space-4);
   }
 }
 
@@ -500,20 +500,20 @@
     font-size: 30px;
   }
   .settings-page .page-head {
-    margin-bottom: 18px;
+    margin-bottom: var(--space-4-5);
   }
   .settings-page .set-head {
     grid-template-columns: 28px minmax(0, 1fr);
-    gap: 8px;
-    padding-top: 16px;
+    gap: var(--space-2);
+    padding-top: var(--space-4);
   }
   .settings-page .set-title {
     font-size: 20px;
   }
   .settings-page .def-row {
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 14px;
-    padding: 12px 0;
+    gap: var(--space-3-5);
+    padding: var(--space-3) 0;
   }
   .settings-page .def-v {
     justify-content: flex-end;
@@ -521,8 +521,8 @@
   .settings-page .rt-row {
     display: flex;
     align-items: center;
-    gap: 4px 10px;
-    padding: 11px 0;
+    gap: var(--space-1) var(--space-2-5);
+    padding: var(--space-2-75) 0;
   }
   .settings-page .rt-row > div {
     flex: 1 1 auto;

@@ -51,7 +51,7 @@ function taskLabel(status: string) {
 
       <div v-if="project" class="project-pane">
         <template v-if="isSettings">
-          <div class="detail-bar" style="margin-bottom: 16px">
+          <div class="detail-bar project-detail-bar">
             <IconButton label="返回项目" :on-click="() => props.onNavigate(`#/projects/${project.id}`)">
               <Icon name="arrow-left" :size="15" />
             </IconButton>
@@ -59,7 +59,7 @@ function taskLabel(status: string) {
           </div>
           <h2 class="project-title">{{ project.name }}</h2>
           <p class="project-sub">设置只影响这个项目；归档后从列表隐藏。</p>
-          <div class="form-grid" style="margin-top:20px">
+          <div class="form-grid project-form-grid">
             <Field label="项目名"><input class="input" :value="project.name" /></Field>
             <Field label="描述"><input class="input" :value="project.description || ''" /></Field>
           </div>

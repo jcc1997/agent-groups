@@ -8,7 +8,8 @@
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "visual-diff": "node scripts/visual-diff.mjs",
-    "check": "npm run build && npm run visual-diff"
+    "check": "npm run audit:spacing && npm run build && npm run visual-diff",
+    "audit:spacing": "node scripts/audit-spacing.mjs"
   },
   "dependencies": {
     "@vue/runtime-vapor": "^3.6.0-rc.17",

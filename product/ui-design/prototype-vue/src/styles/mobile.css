@@ -29,7 +29,7 @@
 .topbar-tools {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-0-5);
 }
 
 /* The access cover is a fixed dark brand panel (its copy is hard-coded light),
@@ -47,13 +47,13 @@
   grid-template-columns: 1.05fr 0.95fr;
   grid-template-areas: "intro visual";
   align-items: center;
-  gap: 0 72px;
+  gap: 0 var(--space-18);
   margin: auto;
 }
 .ob-shell.has-setup {
   grid-template-areas: "intro visual" "setup visual";
   align-items: start;
-  gap: 6px 72px;
+  gap: var(--space-1-5) var(--space-18);
 }
 .ob-main {
   grid-area: intro;
@@ -65,20 +65,20 @@
 .ob-setup {
   grid-area: setup;
   display: grid;
-  gap: 22px;
-  margin-top: 24px;
+  gap: var(--space-5-5);
+  margin-top: var(--space-6);
 }
 .ob-setup-block {
   display: grid;
-  gap: 2px;
+  gap: var(--space-0-5);
 }
 .ob-setup-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-3);
   border-bottom: 1px solid var(--hair);
-  padding-bottom: 8px;
+  padding-bottom: var(--space-2);
 }
 .ob-setup-meta {
   font-family: var(--mono);
@@ -90,15 +90,15 @@
   margin: 0;
 }
 .ob-setup .runtime-row {
-  padding: 8px 0;
+  padding: var(--space-2) 0;
 }
 .ob-setup .runtime-row:last-child {
   border-bottom: 0;
 }
 .ob-setup .form-grid {
   grid-template-columns: 1fr 1fr;
-  gap: 12px 16px;
-  padding-top: 10px;
+  gap: var(--space-3) var(--space-4);
+  padding-top: var(--space-2-5);
 }
 .tag.tag-off {
   color: var(--muted);
@@ -108,8 +108,8 @@
 /* Welcome plate */
 .ob-welcome-lede {
   display: grid;
-  gap: 4px;
-  padding: 18px 0 14px;
+  gap: var(--space-1);
+  padding: var(--space-4-5) 0 var(--space-3-5);
 }
 .ob-welcome-kicker {
   font-family: var(--mono);
@@ -136,8 +136,8 @@
 }
 .ob-stat-row > div {
   display: grid;
-  gap: 2px;
-  padding: 12px 10px 12px 0;
+  gap: var(--space-0-5);
+  padding: var(--space-3) var(--space-2-5) var(--space-3) 0;
   border-right: 1px solid var(--hair);
 }
 .ob-stat-row > div:last-child {
@@ -158,8 +158,8 @@
 .ob-welcome-list {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
-  padding-top: 12px;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
   font-size: 10px;
   color: var(--muted);
 }
@@ -167,15 +167,15 @@
 /* Roles plate */
 .ob-chain {
   display: grid;
-  padding: 14px 0 4px;
+  padding: var(--space-3-5) 0 var(--space-1);
 }
 .ob-chain-node {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2-5);
   border: 1px solid var(--hair);
   background: var(--sheet-2);
-  padding: 10px 11px;
+  padding: var(--space-2-5) var(--space-2-75);
 }
 .ob-chain-node .avatar {
   width: 26px;
@@ -185,7 +185,7 @@
 .ob-chain-node > div {
   flex: 1;
   display: grid;
-  gap: 2px;
+  gap: var(--space-0-5);
   min-width: 0;
 }
 .ob-chain-node b {
@@ -199,8 +199,8 @@
 .ob-chain-link {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 5px 0 5px 13px;
+  gap: var(--space-2);
+  padding: var(--space-1-25) 0 var(--space-1-25) var(--space-3-25);
   color: var(--muted);
   font-family: var(--mono);
   font-size: 8.5px;
@@ -214,9 +214,9 @@
 /* Rooms plate */
 .ob-mini-record {
   display: grid;
-  gap: 2px;
+  gap: var(--space-0-5);
   border-left: 2px solid var(--hair-strong);
-  padding: 4px 0 4px 10px;
+  padding: var(--space-1) 0 var(--space-1) var(--space-2-5);
   font-size: 11px;
   color: var(--muted);
 }
@@ -232,8 +232,8 @@
 .ob-attention-foot {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding-top: 12px;
+  gap: var(--space-1-75);
+  padding-top: var(--space-3);
   font-size: 10px;
   color: var(--muted);
 }
@@ -241,13 +241,13 @@
 /* Initialize plate */
 .ob-init-list {
   display: grid;
-  padding-top: 10px;
+  padding-top: var(--space-2-5);
 }
 .ob-init-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 11px 0;
+  gap: var(--space-2-5);
+  padding: var(--space-2-75) 0;
   border-bottom: 1px solid var(--hair);
 }
 .ob-init-row:last-child {
@@ -272,7 +272,7 @@
 .ob-init-row > div {
   flex: 1;
   display: grid;
-  gap: 2px;
+  gap: var(--space-0-5);
   min-width: 0;
 }
 .ob-init-row b {
@@ -286,8 +286,8 @@
 .ob-init-foot {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
-  padding-top: 12px;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
   font-size: 10px;
   color: var(--muted);
 }
@@ -305,22 +305,22 @@
     padding-bottom: calc(var(--tabbar-h) + var(--safe-bottom));
   }
   .app .main {
-    padding: 18px 16px 24px;
+    padding: var(--space-4-5) var(--space-4) var(--space-6);
   }
   .app.has-tabbar .main {
-    padding-bottom: 24px;
+    padding-bottom: var(--space-6);
   }
   .app[data-view="detail"] .main {
-    padding-top: 14px;
-    padding-bottom: 20px;
+    padding-top: var(--space-3-5);
+    padding-bottom: var(--space-5);
   }
 
   /* App topbar: brand on roots, contextual back + title on detail pages. */
   .app-topbar {
     height: 52px;
     flex: 0 0 52px;
-    padding: 0 12px;
-    gap: 4px;
+    padding: 0 var(--space-3);
+    gap: var(--space-1);
   }
   .topbar-tools {
     display: none;
@@ -328,14 +328,14 @@
   .app-topbar .conn {
     margin-left: auto;
     font-size: 8.5px;
-    gap: 5px;
+    gap: var(--space-1-25);
   }
   .app-topbar.is-detail .conn,
   .app-topbar.is-detail .brand {
     display: none;
   }
   .app-topbar .brand {
-    gap: 7px;
+    gap: var(--space-1-75);
     min-width: 0;
   }
   .app .app-topbar .brand .brand-name {
@@ -354,7 +354,7 @@
     width: 36px;
     height: 36px;
     flex: 0 0 36px;
-    margin-left: -6px;
+    margin-left: -var(--space-1-5);
     border: 0;
     border-radius: 8px;
     background: none;
@@ -365,9 +365,9 @@
   }
   .topbar-context {
     display: grid;
-    gap: 1px;
+    gap: var(--space-0-25);
     min-width: 0;
-    padding-right: 6px;
+    padding-right: var(--space-1-5);
   }
   .topbar-title {
     font-size: 14.5px;
@@ -411,8 +411,8 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 3px;
-    padding: 6px 0 4px;
+    gap: var(--space-0-75);
+    padding: var(--space-1-5) 0 var(--space-1);
     font-size: 10.5px;
     letter-spacing: 0.01em;
   }
@@ -466,7 +466,7 @@
   }
   .app[data-page="leader-config"] .config-head {
     justify-content: flex-end;
-    margin-bottom: 12px;
+    margin-bottom: var(--space-3);
   }
   .app[data-page="leader-config"] .config-actions {
     margin-left: 0;
@@ -480,15 +480,15 @@
     display: block;
     border-right: 0;
     border-bottom: 0;
-    padding: 0 0 8px;
+    padding: 0 0 var(--space-2);
   }
   .app[data-section="projects"][data-view="root"] .project-item {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: var(--space-3);
     width: 100%;
-    padding: 15px 6px;
+    padding: var(--space-3-75) var(--space-1-5);
     border-left: 0;
     border-bottom: 1px solid var(--hair);
     font-size: 14px;
@@ -530,7 +530,7 @@
   .gate-cover {
     flex: 0 0 auto;
     min-height: 44dvh;
-    padding: 28px 22px 30px;
+    padding: var(--space-7) var(--space-5-5) var(--space-7-5);
   }
   .gate .gate-cover .brand .brand-name {
     display: inline;
@@ -538,14 +538,14 @@
   .gate-copy h1 {
     font-size: 36px;
     line-height: 1.16;
-    margin: 10px 0 14px;
+    margin: var(--space-2-5) 0 var(--space-3-5);
   }
   .gate-copy p {
     font-size: 12.5px;
     line-height: 1.7;
   }
   .gate-facts {
-    gap: 16px;
+    gap: var(--space-4);
     font-size: 8.5px;
   }
   .gate-panel {
@@ -553,18 +553,18 @@
     align-items: center;
     flex: 1;
     min-height: 0;
-    padding: 28px 22px calc(34px + var(--safe-bottom));
+    padding: var(--space-7) var(--space-5-5) calc(var(--space-8-5) + var(--safe-bottom));
   }
   .gate-form {
     width: 100%;
   }
   .gate-form h2 {
     font-size: 30px;
-    margin: 5px 0 8px;
+    margin: var(--space-1-25) 0 var(--space-2);
   }
   .gate-form p {
     font-size: 12px;
-    margin-bottom: 16px;
+    margin-bottom: var(--space-4);
   }
   .gate-form .input {
     min-height: 46px;
@@ -574,7 +574,7 @@
     min-height: 44px;
   }
   .gate-hint {
-    margin-top: 10px;
+    margin-top: var(--space-2-5);
   }
 }
 
@@ -587,8 +587,8 @@
   .ob-top {
     height: 54px;
     flex: 0 0 54px;
-    padding: 0 16px;
-    gap: 10px;
+    padding: 0 var(--space-4);
+    gap: var(--space-2-5);
   }
   .onboard .ob-top .brand .brand-name {
     display: inline;
@@ -596,8 +596,8 @@
   }
   .ob-skip {
     min-height: 36px;
-    padding-left: 10px;
-    padding-right: 10px;
+    padding-left: var(--space-2-5);
+    padding-right: var(--space-2-5);
   }
   .ob-progress {
     flex: 0 0 2px;
@@ -612,11 +612,11 @@
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    gap: 26px;
+    gap: var(--space-6-5);
     width: 100%;
     /* auto margins center short steps; tall steps (05) start at the top */
     margin: auto 0;
-    padding: 26px 18px 30px;
+    padding: var(--space-6-5) var(--space-4-5) var(--space-7-5);
   }
   .ob-main,
   .ob-visual,
@@ -624,12 +624,12 @@
     grid-area: auto;
   }
   .ob-main .kicker {
-    margin-bottom: 8px;
+    margin-bottom: var(--space-2);
   }
   .ob-title {
     font-size: 34px;
     line-height: 1.14;
-    margin-bottom: 14px;
+    margin-bottom: var(--space-3-5);
   }
   .ob-title.compact {
     font-size: 30px;
@@ -639,28 +639,28 @@
     line-height: 1.72;
   }
   .ob-plate {
-    padding: 15px;
+    padding: var(--space-3-75);
   }
   .ob-visual {
     margin-top: 0;
   }
   .ob-setup {
-    gap: 18px;
+    gap: var(--space-4-5);
     margin-top: 0;
   }
   .ob-setup .form-grid {
     grid-template-columns: 1fr;
-    gap: 12px;
+    gap: var(--space-3);
   }
   .ob-setup .runtime-row {
-    padding: 8px 0;
+    padding: var(--space-2) 0;
   }
   .ob-foot {
     height: auto;
     flex: 0 0 auto;
     min-height: 64px;
-    padding: 9px 16px calc(9px + var(--safe-bottom));
-    gap: 12px;
+    padding: var(--space-2-25) var(--space-4) calc(var(--space-2-25) + var(--safe-bottom));
+    gap: var(--space-3);
   }
   .ob-foot-meta {
     display: none;
@@ -682,7 +682,7 @@
     font-size: 25px;
   }
   .ob-stat-row > div {
-    padding: 10px 8px 10px 0;
+    padding: var(--space-2-5) var(--space-2) var(--space-2-5) 0;
   }
   .ob-stat-row b {
     font-size: 20px;

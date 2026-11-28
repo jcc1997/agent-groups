@@ -21,7 +21,7 @@
 .board-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;
-  gap: 24px;
+  gap: var(--space-6);
   align-items: stretch;
   min-width: 0;
 }
@@ -39,7 +39,7 @@
 }
 
 .board-block {
-  padding: 7px 0 9px;
+  padding: var(--space-1-75) 0 var(--space-2-25);
 }
 
 .board-h2 {
@@ -47,7 +47,7 @@
   font-size: 26px;
   font-weight: 500;
   line-height: 1.25;
-  margin: 2px 0 8px;
+  margin: var(--space-0-5) 0 var(--space-2);
 }
 
 .board-p,
@@ -62,7 +62,7 @@
 
 .board-ul {
   margin: 0;
-  padding-left: 18px;
+  padding-left: var(--space-4-5);
 }
 
 .board-table-wrap {
@@ -80,7 +80,7 @@
 .board-table th,
 .board-table td {
   border-bottom: 1px solid var(--hair);
-  padding: 7px 8px;
+  padding: var(--space-1-75) var(--space-2);
   text-align: left;
   vertical-align: top;
 }
@@ -95,16 +95,16 @@
 .board-diagram {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
   border: 1px solid var(--hair);
-  padding: 12px;
+  padding: var(--space-3);
   border-radius: 6px;
 }
 
 .board-node {
   border: 1px solid var(--hair-strong);
-  padding: 6px 10px;
+  padding: var(--space-1-5) var(--space-2-5);
   background: var(--paper);
   font-size: 11px;
 }
@@ -116,7 +116,7 @@
 /* Board header belongs to the page, not the block grid: keep the compact
    header tight and let the tabs sit directly under it. */
 .board-board-area .ui-page-head--board {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 
 .board-board-area .ui-page-head--board .ui-page-head__copy {
@@ -128,7 +128,7 @@
 }
 
 .board-board-area .ui-page-head--board .ui-page-head__sub {
-  margin-top: 4px;
+  margin-top: var(--space-1);
 }
 
 /* --- Discussion rail ------------------------------------------------------ */
@@ -160,8 +160,8 @@
   flex-direction: column;
   align-content: flex-start;
   justify-content: flex-start;
-  gap: 14px;
-  padding: 10px 12px;
+  gap: var(--space-3-5);
+  padding: var(--space-2-5) var(--space-3);
 }
 
 .discussion-body > * {
@@ -205,7 +205,7 @@
 
   .board-blocks {
     max-width: none;
-    padding-left: 20px;
+    padding-left: var(--space-5);
   }
 
   .board-workspace.mobile-chat .board-board-area {

@@ -1,4 +1,7 @@
 @layer pages {
+.project-detail-bar { margin-bottom: var(--space-4); }
+.project-form-grid { margin-top: var(--space-5); }
+
 /*
  * Page-level adoptions of the shared UI kit.
  *
@@ -20,14 +23,14 @@
   padding-bottom: var(--space-1);
 }
 .settings-page .ui-section-head > .set-desc {
-  margin-top: 12px;
-  margin-left: 46px;
+  margin-top: var(--space-3);
+  margin-left: var(--space-11-5);
 }
 
 @media (max-width: 1180px) {
   .settings-page .ui-split {
     grid-template-columns: 160px minmax(0, 1fr);
-    gap: 36px;
+    gap: var(--space-9);
   }
 }
 @media (max-width: 980px) {
@@ -44,10 +47,10 @@
 .settings-page .proto-section .ui-section-head {
   display: grid;
   grid-template-columns: 34px auto minmax(0, 1fr);
-  column-gap: 12px;
-  row-gap: 12px;
+  column-gap: var(--space-3);
+  row-gap: var(--space-3);
   align-items: baseline;
-  padding: 20px 0 4px;
+  padding: var(--space-5) 0 var(--space-1);
 }
 .settings-page .proto-section .ui-section-head .set-head {
   display: contents;
@@ -68,28 +71,28 @@
   justify-self: start;
   align-self: baseline;
   line-height: 1.2;
-  margin-left: -4px;
+  margin-left: -var(--space-1);
 }
 .settings-page .proto-section .ui-section-head > .set-desc {
   grid-column: 2 / 4;
   grid-row: 2;
-  margin-top: 4px;
+  margin-top: var(--space-1);
   margin-left: 0;
 }
 
 @media (max-width: 720px) {
   .settings-page .ui-section-head > .set-desc {
-    margin-top: 8px;
-    margin-left: 36px;
+    margin-top: var(--space-2);
+    margin-left: var(--space-9);
   }
   .settings-page .proto-section .ui-section-head {
     grid-template-columns: 28px auto minmax(0, 1fr);
-    column-gap: 8px;
-    row-gap: 8px;
-    padding: 16px 0 4px;
+    column-gap: var(--space-2);
+    row-gap: var(--space-2);
+    padding: var(--space-4) 0 var(--space-1);
   }
   .settings-page .proto-section .ui-section-head > .set-desc {
-    margin-top: 4px;
+    margin-top: var(--space-1);
   }
   .settings-page .proto-section .proto-kicker {
     margin-left: 0;
@@ -111,7 +114,7 @@
 /* --- Projects: keep the 220px index rail and the read-only task rows ----- */
 .project-page.ui-split {
   grid-template-columns: 220px minmax(0, 1fr);
-  gap: 36px;
+  gap: var(--space-9);
 }
 .project-page .ui-split__index {
   display: flex;
@@ -123,8 +126,8 @@
   flex: 1;
 }
 .project-page .task-list .ui-row--setting {
-  padding: 9px 0;
-  gap: 12px;
+  padding: var(--space-2-25) 0;
+  gap: var(--space-3);
 }
 .project-page .task-list .ui-row__main {
   font-size: 12px;
@@ -135,7 +138,7 @@
 .project-page .task-list .ui-row__trailing {
   display: grid;
   grid-template-columns: 80px auto 60px;
-  gap: 12px;
+  gap: var(--space-3);
   align-items: center;
   margin-left: 0;
 }
@@ -154,7 +157,7 @@
 
 /* --- Leader config: switch rows reuse ListRow's setting shape ------------ */
 .leader-config .ui-row--setting {
-  padding: 13px 0;
+  padding: var(--space-3-25) 0;
 }
 .leader-config .switch-copy b {
   display: block;
@@ -166,7 +169,7 @@
   color: var(--muted);
 }
 .leader-config .config-field {
-  margin-top: 14px;
+  margin-top: var(--space-3-5);
 }
 
 }

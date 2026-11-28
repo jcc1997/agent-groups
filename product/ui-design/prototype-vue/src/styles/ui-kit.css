@@ -60,10 +60,10 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--space-4);
   border-bottom: 1px solid var(--hair);
-  padding-bottom: 10px;
-  margin-bottom: 12px;
+  padding-bottom: var(--space-2-5);
+  margin-bottom: var(--space-3);
 }
 .ui-page-head--board .ui-page-head__title {
   font-family: var(--serif);
@@ -99,13 +99,13 @@
 .ui-row--setting .ui-row__leading {
   display: flex;
   align-items: center;
-  margin-right: 10px;
+  margin-right: var(--space-2-5);
 }
 .ui-row--setting .ui-row__trailing {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-left: 20px;
+  gap: var(--space-2);
+  margin-left: var(--space-5);
 }
 .ui-row--setting.ui-row--clickable {
   cursor: pointer;
@@ -118,11 +118,11 @@
 }
 .ui-section-head--stacked .set-num {
   display: block;
-  margin-bottom: 4px;
+  margin-bottom: var(--space-1);
   letter-spacing: .1em;
 }
 .brief .ui-section-head .set-desc {
-  margin-top: 8px;
+  margin-top: var(--space-2);
   color: var(--ink-2);
   font-size: 12.5px;
   line-height: 1.7;
@@ -132,9 +132,9 @@
 .ui-empty {
   display: grid;
   justify-items: start;
-  gap: 7px;
+  gap: var(--space-1-75);
   max-width: 460px;
-  padding: 4px 2px 0;
+  padding: var(--space-1) var(--space-0-5) 0;
 }
 .ui-empty__title {
   font-family: var(--serif);
@@ -149,8 +149,8 @@
 }
 .ui-empty__actions {
   display: flex;
-  gap: 7px;
-  margin-top: 8px;
+  gap: var(--space-1-75);
+  margin-top: var(--space-2);
 }
 .ui-empty__actions:empty {
   display: none;
@@ -179,12 +179,12 @@
 
 /* Tabs: board page strip density on top of the shared line variant */
 .ui-tabs.ui-page-tabs {
-  gap: 2px;
+  gap: var(--space-0-5);
   border-bottom: 1px solid var(--hair);
-  margin-bottom: 14px;
+  margin-bottom: var(--space-3-5);
 }
 .ui-tabs.ui-page-tabs .ui-tab {
-  padding: 7px 11px 9px;
+  padding: var(--space-1-75) var(--space-2-75) var(--space-2-25);
 }
 
 /* Empty-slot rule must win over the setting-row display:flex rule. */

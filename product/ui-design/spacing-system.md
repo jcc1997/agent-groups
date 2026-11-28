@@ -33,6 +33,8 @@
 | `--space-12` | 48px | 设置目录 gap |
 | `--space-14` | 56px | 顶栏高度 |
 
+原 HTML 还使用 1/2/3/5/6/7/9/10/11/13/14/15/17/18/22/26/28/30/34/36/44/46/52/54/64/72px；这些值保留为精确 token（`--space-0-25`、`--space-1-5`、`--space-7` 等），不强行归并到 4/8 网格，避免还原失真。
+
 ## 3. layout token
 
 | token | 值 | 对应原 HTML |
@@ -77,6 +79,8 @@
 ## 5. 规则
 
 1. 页面 CSS 不写组件内部 `padding/gap/margin`；只写 grid/flex 布局。
+2. 所有 `padding/margin/gap` 必须使用 token；`npm run audit:spacing` 会扫描裸 px 和未定义 token，发现即失败。
+3. 当前审计结果：0 个裸 spacing，全部引用 token 已定义。
 2. 新值先进 token，再进组件；不允许在页面里出现 magic number。
 3. 组件 variant 只暴露尺寸/状态，不暴露间距。
 4. 修改 token 后必须跑 `npm run visual-diff`，可比页面 ratio 不得回退超过 0.5%。
@@ -86,7 +90,7 @@
 
 ```bash
 cd product/ui-design/prototype-vue
-npm run visual-diff
+npm run check   # audit:spacing + build + visual-diff
 ```
 
 - 原 HTML vs Vue，1440×1000 / 390×844；

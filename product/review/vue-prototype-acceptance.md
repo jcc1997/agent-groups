@@ -61,7 +61,7 @@ Button、IconButton、Avatar、Tag、StatusDot、Field、Composer、PageHeader�
 已通过：
 
 - build：`npm run build` 成功；
-- `npm run check` = build + visual diff，8 组对比 0 failure；
+- `npm run check` = spacing audit + build + visual diff；spacing audit 0 裸值，8 组对比 0 failure；
 - gate / onboarding / leader list / leader direct / approval card / meeting board / discussion / acceptance / leader config / project detail / project settings / settings；
 - 1440 与 390 无横向溢出；
 - console/page error 0；
@@ -70,7 +70,7 @@ Button、IconButton、Avatar、Tag、StatusDot、Field、Composer、PageHeader�
 - UI kit 已接入 LeaderPage / BoardWorkspace / MessageCard / SettingsPage / ProjectPage / LeaderConfig；
 - BoardBlock 已抽成独立组件；
 - 1440 白板正文实测 760px；桌面讨论改为底部悬浮，不再挤压白板；
-- spacing/layout token 与 CSS `@layer` 已建立；布局尺寸开始消费 token；
+- spacing/layout token 与 CSS `@layer` 已建立；`padding/margin/gap` 已全部 token 化，audit 通过；
 - 视觉回归基线：settings 0.74%（1440）/ 2.85%（390），direct 2.03%（1440）/ 6.18%（390）。
 
 待收口：
