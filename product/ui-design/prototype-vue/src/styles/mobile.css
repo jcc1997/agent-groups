@@ -733,16 +733,6 @@
     border-bottom: 0;
   }
   .app[data-view="detail"] .room-title-row { display: none; }
-  .app[data-view="detail"] .room-tabs,
-  .app[data-view="detail"] .ui-tabs {
-    margin-top: 0;
-    gap: var(--space-6);
-    border-bottom: 1px solid var(--hair);
-  }
-  .app[data-view="detail"] .ui-tab {
-    padding: var(--space-2-5) 0 var(--space-2-75);
-    font-size: var(--space-3-5);
-  }
   .app[data-view="detail"] .room-body {
     padding: var(--space-4) var(--space-3-5) calc(var(--space-14) + var(--space-8));
     background: var(--paper);

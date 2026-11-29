@@ -32,6 +32,7 @@ const VUE_TITLE_MARKER = 'Agent Groups · Vue Prototype'
 
 const VIEWPORTS = [
   { id: '1440x1000', width: 1440, height: 1000, mobile: false },
+  { id: '1024x900', width: 1024, height: 900, mobile: false },
   { id: '390x844', width: 390, height: 844, mobile: true },
 ]
 

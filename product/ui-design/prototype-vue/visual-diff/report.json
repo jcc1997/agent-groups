@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-29T07:43:17.321Z",
-  "generatedAtLocal": "2026/11/29 15:43:17",
+  "generatedAt": "2026-11-29T07:55:46.943Z",
+  "generatedAtLocal": "2026/11/29 15:55:46",
   "command": "node scripts/visual-diff.mjs",
   "threshold": 0.1,
   "settleMs": 350,
@@ -85,6 +85,12 @@
       "mobile": false
     },
     {
+      "id": "1024x900",
+      "width": 1024,
+      "height": 900,
+      "mobile": false
+    },
+    {
       "id": "390x844",
       "width": 390,
       "height": 844,
@@ -92,12 +98,12 @@
     }
   ],
   "summary": {
-    "comparisons": 8,
+    "comparisons": 12,
     "failures": 0,
-    "comparable": 4,
+    "comparable": 6,
     "partial": 1,
-    "structural": 3,
-    "meanRatio": 0.034764187344300645
+    "structural": 5,
+    "meanRatio": 0.0335924672551385
   },
   "results": [
     {
@@ -242,7 +248,151 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3528
+      "elapsedMs": 3582
+    },
+    {
+      "pageId": "settings-access",
+      "pageLabel": "设置 · 访问分区",
+      "viewport": "1024x900",
+      "width": 1024,
+      "height": 900,
+      "comparability": "comparable",
+      "originalFinalHash": "#/settings",
+      "vueFinalHash": "#/settings/access",
+      "files": {
+        "original": "visual-diff/1024x900/settings-access-original.png",
+        "vue": "visual-diff/1024x900/settings-access-vue.png",
+        "diff": "visual-diff/1024x900/settings-access-diff.png"
+      },
+      "metrics": {
+        "diffPixels": 19502,
+        "totalPixels": 921600,
+        "ratio": 0.021161024305555557,
+        "ratioPercent": 2.1161,
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 1024,
+          "height": 900
+        },
+        "bboxArea": 921600,
+        "bboxDensity": 0.021161024305555557,
+        "grid": {
+          "size": 24,
+          "changedCells": 576,
+          "totalCells": 576,
+          "coverage": 1
+        }
+      },
+      "stability": {
+        "original": {
+          "enabled": true,
+          "driftPixels": 0,
+          "driftTotalPixels": null,
+          "retried": false
+        },
+        "vue": {
+          "enabled": true,
+          "driftPixels": 0,
+          "driftTotalPixels": null,
+          "retried": false
+        }
+      },
+      "layout": {
+        "original": {
+          "title": "设置 · Agent Groups",
+          "scrollHeight": 900,
+          "mainScrollHeight": 2771,
+          "viewport": [
+            1024,
+            900
+          ],
+          "landmarks": {
+            "topbar": [
+              0,
+              0,
+              1024,
+              56
+            ],
+            "sidebar": [
+              0,
+              56,
+              188,
+              844
+            ],
+            "tabbar": null,
+            "main": [
+              188,
+              56,
+              836,
+              844
+            ],
+            "leaderIndex": null,
+            "room": null,
+            "board": null,
+            "settingsContent": [
+              416,
+              183,
+              576,
+              2599
+            ]
+          }
+        },
+        "vue": {
+          "title": "Agent Groups · Vue Prototype",
+          "scrollHeight": 900,
+          "mainScrollHeight": 2733,
+          "viewport": [
+            1024,
+            900
+          ],
+          "landmarks": {
+            "topbar": [
+              0,
+              0,
+              1024,
+              56
+            ],
+            "sidebar": [
+              0,
+              56,
+              208,
+              844
+            ],
+            "tabbar": null,
+            "main": [
+              208,
+              56,
+              816,
+              844
+            ],
+            "leaderIndex": null,
+            "room": null,
+            "board": null,
+            "settingsContent": [
+              444,
+              139,
+              540,
+              2606
+            ]
+          }
+        }
+      },
+      "diagnostics": {
+        "original": {
+          "consoleErrors": [],
+          "pageErrors": [],
+          "requestFailures": [],
+          "warnings": []
+        },
+        "vue": {
+          "consoleErrors": [],
+          "pageErrors": [],
+          "requestFailures": [],
+          "warnings": []
+        }
+      },
+      "elapsedMs": 3537
     },
     {
       "pageId": "settings-access",
@@ -386,7 +536,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3057
+      "elapsedMs": 3011
     },
     {
       "pageId": "leaders-root",
@@ -540,7 +690,161 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3570
+      "elapsedMs": 3569
+    },
+    {
+      "pageId": "leaders-root",
+      "pageLabel": "Leader 根页面",
+      "viewport": "1024x900",
+      "width": 1024,
+      "height": 900,
+      "comparability": "structural",
+      "originalFinalHash": "#/leaders/l1/direct",
+      "vueFinalHash": "#/leaders",
+      "files": {
+        "original": "visual-diff/1024x900/leaders-root-original.png",
+        "vue": "visual-diff/1024x900/leaders-root-vue.png",
+        "diff": "visual-diff/1024x900/leaders-root-diff.png"
+      },
+      "metrics": {
+        "diffPixels": 34596,
+        "totalPixels": 921600,
+        "ratio": 0.0375390625,
+        "ratioPercent": 3.7539,
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 1024,
+          "height": 900
+        },
+        "bboxArea": 921600,
+        "bboxDensity": 0.0375390625,
+        "grid": {
+          "size": 24,
+          "changedCells": 576,
+          "totalCells": 576,
+          "coverage": 1
+        }
+      },
+      "stability": {
+        "original": {
+          "enabled": true,
+          "driftPixels": 0,
+          "driftTotalPixels": null,
+          "retried": false
+        },
+        "vue": {
+          "enabled": true,
+          "driftPixels": 0,
+          "driftTotalPixels": null,
+          "retried": false
+        }
+      },
+      "layout": {
+        "original": {
+          "title": "Leader · Agent Groups",
+          "scrollHeight": 900,
+          "mainScrollHeight": 844,
+          "viewport": [
+            1024,
+            900
+          ],
+          "landmarks": {
+            "topbar": [
+              0,
+              0,
+              1024,
+              56
+            ],
+            "sidebar": [
+              0,
+              56,
+              188,
+              844
+            ],
+            "tabbar": null,
+            "main": [
+              188,
+              56,
+              836,
+              844
+            ],
+            "leaderIndex": [
+              220,
+              183,
+              260,
+              689
+            ],
+            "room": [
+              500,
+              183,
+              492,
+              689
+            ],
+            "board": null,
+            "settingsContent": null
+          }
+        },
+        "vue": {
+          "title": "Agent Groups · Vue Prototype",
+          "scrollHeight": 900,
+          "mainScrollHeight": 860,
+          "viewport": [
+            1024,
+            900
+          ],
+          "landmarks": {
+            "topbar": [
+              0,
+              0,
+              1024,
+              56
+            ],
+            "sidebar": [
+              0,
+              56,
+              208,
+              844
+            ],
+            "tabbar": null,
+            "main": [
+              208,
+              56,
+              816,
+              844
+            ],
+            "leaderIndex": [
+              248,
+              139,
+              309,
+              733
+            ],
+            "room": [
+              573,
+              139,
+              411,
+              733
+            ],
+            "board": null,
+            "settingsContent": null
+          }
+        }
+      },
+      "diagnostics": {
+        "original": {
+          "consoleErrors": [],
+          "pageErrors": [],
+          "requestFailures": [],
+          "warnings": []
+        },
+        "vue": {
+          "consoleErrors": [],
+          "pageErrors": [],
+          "requestFailures": [],
+          "warnings": []
+        }
+      },
+      "elapsedMs": 3521
     },
     {
       "pageId": "leaders-root",
@@ -684,7 +988,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2972
+      "elapsedMs": 2990
     },
     {
       "pageId": "direct-l2",
@@ -838,7 +1142,161 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3510
+      "elapsedMs": 3572
+    },
+    {
+      "pageId": "direct-l2",
+      "pageLabel": "直聊 · 周 leader（l2）",
+      "viewport": "1024x900",
+      "width": 1024,
+      "height": 900,
+      "comparability": "comparable",
+      "originalFinalHash": "#/leaders/l2/direct",
+      "vueFinalHash": "#/leaders/l2/direct",
+      "files": {
+        "original": "visual-diff/1024x900/direct-l2-original.png",
+        "vue": "visual-diff/1024x900/direct-l2-vue.png",
+        "diff": "visual-diff/1024x900/direct-l2-diff.png"
+      },
+      "metrics": {
+        "diffPixels": 30937,
+        "totalPixels": 921600,
+        "ratio": 0.033568793402777776,
+        "ratioPercent": 3.3569,
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 1024,
+          "height": 900
+        },
+        "bboxArea": 921600,
+        "bboxDensity": 0.033568793402777776,
+        "grid": {
+          "size": 24,
+          "changedCells": 576,
+          "totalCells": 576,
+          "coverage": 1
+        }
+      },
+      "stability": {
+        "original": {
+          "enabled": true,
+          "driftPixels": 0,
+          "driftTotalPixels": null,
+          "retried": false
+        },
+        "vue": {
+          "enabled": true,
+          "driftPixels": 0,
+          "driftTotalPixels": null,
+          "retried": false
+        }
+      },
+      "layout": {
+        "original": {
+          "title": "Leader · Agent Groups",
+          "scrollHeight": 900,
+          "mainScrollHeight": 844,
+          "viewport": [
+            1024,
+            900
+          ],
+          "landmarks": {
+            "topbar": [
+              0,
+              0,
+              1024,
+              56
+            ],
+            "sidebar": [
+              0,
+              56,
+              188,
+              844
+            ],
+            "tabbar": null,
+            "main": [
+              188,
+              56,
+              836,
+              844
+            ],
+            "leaderIndex": [
+              220,
+              183,
+              0,
+              689
+            ],
+            "room": [
+              220,
+              183,
+              772,
+              689
+            ],
+            "board": null,
+            "settingsContent": null
+          }
+        },
+        "vue": {
+          "title": "Agent Groups · Vue Prototype",
+          "scrollHeight": 900,
+          "mainScrollHeight": 860,
+          "viewport": [
+            1024,
+            900
+          ],
+          "landmarks": {
+            "topbar": [
+              0,
+              0,
+              1024,
+              56
+            ],
+            "sidebar": [
+              0,
+              56,
+              208,
+              844
+            ],
+            "tabbar": null,
+            "main": [
+              208,
+              56,
+              816,
+              844
+            ],
+            "leaderIndex": [
+              248,
+              139,
+              64,
+              733
+            ],
+            "room": [
+              328,
+              139,
+              656,
+              733
+            ],
+            "board": null,
+            "settingsContent": null
+          }
+        }
+      },
+      "diagnostics": {
+        "original": {
+          "consoleErrors": [],
+          "pageErrors": [],
+          "requestFailures": [],
+          "warnings": []
+        },
+        "vue": {
+          "consoleErrors": [],
+          "pageErrors": [],
+          "requestFailures": [],
+          "warnings": []
+        }
+      },
+      "elapsedMs": 3507
     },
     {
       "pageId": "direct-l2",
@@ -977,7 +1435,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3019
+      "elapsedMs": 2970
     },
     {
       "pageId": "meeting-l1",
@@ -1131,7 +1589,161 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3571
+      "elapsedMs": 3569
+    },
+    {
+      "pageId": "meeting-l1",
+      "pageLabel": "会议 / 白板 · 林 leader（l1）",
+      "viewport": "1024x900",
+      "width": 1024,
+      "height": 900,
+      "comparability": "structural",
+      "originalFinalHash": "#/leaders/l1/meeting",
+      "vueFinalHash": "#/leaders/l1/meeting",
+      "files": {
+        "original": "visual-diff/1024x900/meeting-l1-original.png",
+        "vue": "visual-diff/1024x900/meeting-l1-vue.png",
+        "diff": "visual-diff/1024x900/meeting-l1-diff.png"
+      },
+      "metrics": {
+        "diffPixels": 30419,
+        "totalPixels": 921600,
+        "ratio": 0.033006727430555556,
+        "ratioPercent": 3.3007,
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 1024,
+          "height": 900
+        },
+        "bboxArea": 921600,
+        "bboxDensity": 0.033006727430555556,
+        "grid": {
+          "size": 24,
+          "changedCells": 576,
+          "totalCells": 576,
+          "coverage": 1
+        }
+      },
+      "stability": {
+        "original": {
+          "enabled": true,
+          "driftPixels": 0,
+          "driftTotalPixels": null,
+          "retried": false
+        },
+        "vue": {
+          "enabled": true,
+          "driftPixels": 0,
+          "driftTotalPixels": null,
+          "retried": false
+        }
+      },
+      "layout": {
+        "original": {
+          "title": "Leader · Agent Groups",
+          "scrollHeight": 900,
+          "mainScrollHeight": 850,
+          "viewport": [
+            1024,
+            900
+          ],
+          "landmarks": {
+            "topbar": [
+              0,
+              0,
+              1024,
+              56
+            ],
+            "sidebar": [
+              0,
+              56,
+              188,
+              844
+            ],
+            "tabbar": null,
+            "main": [
+              188,
+              56,
+              836,
+              844
+            ],
+            "leaderIndex": null,
+            "room": null,
+            "board": [
+              220,
+              88,
+              772,
+              790
+            ],
+            "settingsContent": null
+          }
+        },
+        "vue": {
+          "title": "Agent Groups · Vue Prototype",
+          "scrollHeight": 900,
+          "mainScrollHeight": 860,
+          "viewport": [
+            1024,
+            900
+          ],
+          "landmarks": {
+            "topbar": [
+              0,
+              0,
+              1024,
+              56
+            ],
+            "sidebar": [
+              0,
+              56,
+              208,
+              844
+            ],
+            "tabbar": null,
+            "main": [
+              208,
+              56,
+              816,
+              844
+            ],
+            "leaderIndex": [
+              248,
+              139,
+              64,
+              733
+            ],
+            "room": [
+              328,
+              139,
+              656,
+              733
+            ],
+            "board": [
+              349,
+              241,
+              614,
+              610
+            ],
+            "settingsContent": null
+          }
+        }
+      },
+      "diagnostics": {
+        "original": {
+          "consoleErrors": [],
+          "pageErrors": [],
+          "requestFailures": [],
+          "warnings": []
+        },
+        "vue": {
+          "consoleErrors": [],
+          "pageErrors": [],
+          "requestFailures": [],
+          "warnings": []
+        }
+      },
+      "elapsedMs": 3537
     },
     {
       "pageId": "meeting-l1",
@@ -1148,10 +1760,10 @@
         "diff": "visual-diff/390x844/meeting-l1-diff.png"
       },
       "metrics": {
-        "diffPixels": 15043,
+        "diffPixels": 14951,
         "totalPixels": 329160,
-        "ratio": 0.0457011787580508,
-        "ratioPercent": 4.5701,
+        "ratio": 0.04542167942641876,
+        "ratioPercent": 4.5422,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -1159,7 +1771,7 @@
           "height": 844
         },
         "bboxArea": 329160,
-        "bboxDensity": 0.0457011787580508,
+        "bboxDensity": 0.04542167942641876,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -1275,7 +1887,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3037
+      "elapsedMs": 2975
     }
   ],
   "failures": []

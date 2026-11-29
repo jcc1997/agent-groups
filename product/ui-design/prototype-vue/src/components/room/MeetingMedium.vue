@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { ref } from 'vue'
 import BoardContent from './BoardContent.vue'
 import Composer from '../ui/Composer.vue'
 import MessageList from './MessageList.vue'
@@ -11,17 +10,17 @@ const props = defineProps<{
   draft: string
   onUpdate: (value: string) => void
   onSend: () => void
+  chatOpen: boolean
+  onChatOpenChange: (value: boolean) => void
 }>()
-
-const chatOpen = ref(false)
 </script>
 
 <template>
   <div class="meeting-medium" :class="{ 'chat-open': chatOpen }">
     <BoardContent :page-id="props.pageId" :on-page-change="props.onPageChange" />
 
-    <div class="medium-panel" :class="{ 'is-open': chatOpen }" @focusin="chatOpen = true" @click="chatOpen = true">
-      <div v-if="chatOpen" class="medium-chat-body" aria-live="polite">
+    <div class="medium-panel" :class="{ 'is-open': props.chatOpen }" @focusin="props.onChatOpenChange(true)" @click="props.onChatOpenChange(true)">
+      <div v-if="props.chatOpen" class="medium-chat-body" aria-live="polite">
         <MessageList :messages="props.messages" />
       </div>
       <div class="medium-composer">

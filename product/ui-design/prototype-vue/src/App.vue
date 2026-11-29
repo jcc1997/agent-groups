@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import type { Leader, Project, Route } from './types'
-import { leaders as initialLeaders, projects as initialProjects } from './data'
+import type { MeetingState } from './composables/useMeetingStore'
+import { leaders as initialLeaders, meetingMessages, projects as initialProjects } from './data'
 import { navigate, parseRoute, routeMeta } from './router'
 import GlobalNav from './components/GlobalNav.vue'
 import Icon from './components/Icon.vue'
@@ -25,6 +26,10 @@ const dark = ref(false)
 const route = ref<Route>(parseRoute())
 const leaders = ref<Leader[]>(initialLeaders)
 const projects = ref<Project[]>(initialProjects)
+const meetingStates = reactive<Record<string, MeetingState>>({})
+for (const leader of initialLeaders) {
+  meetingStates[leader.id] = { pageId: 'p1', messages: [...meetingMessages], draft: '', chatOpen: false }
+}
 
 const meta = computed(() => routeMeta(route.value))
 const isDetail = computed(() => meta.value.view === 'detail')
@@ -189,6 +194,7 @@ onUnmounted(() => window.removeEventListener('hashchange', syncRoute))
           v-if="route.name === 'leaders' || route.name === 'leader' || route.name === 'leader-config'"
           :route="route"
           :leaders="leaders"
+          :meeting-states="meetingStates"
           :on-navigate="go"
           :on-decide="decideCard"
         />
@@ -202,6 +208,7 @@ onUnmounted(() => window.removeEventListener('hashchange', syncRoute))
           v-else
           :route="route"
           :leaders="leaders"
+          :meeting-states="meetingStates"
           :on-navigate="go"
         />
       </main>

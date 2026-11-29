@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import type { BoardViewKind, Leader, Message, RoomKind, Route } from '../types'
 import { acceptance } from '../data'
 import { useViewport } from '../composables/useViewport'
+import type { MeetingState } from '../composables/useMeetingStore'
 import BoardWorkspace from './BoardWorkspace.vue'
 import Icon from './Icon.vue'
 import LeaderConfig from './LeaderConfig.vue'
@@ -24,6 +25,7 @@ import Tag from './ui/Tag.vue'
 const props = defineProps<{
   route: Route
   leaders: Leader[]
+  meetingStates: Record<string, MeetingState>
   onNavigate: (path: string) => void
   onDecide: (id: string, status: 'approved' | 'rejected') => void
 }>()
@@ -36,46 +38,46 @@ const isDesktop = computed(() => size.value !== 'small')
 const initialDesktop = isDesktop.value
 const routeLeaderId = props.route.name === 'leader' || props.route.name === 'leader-config' ? props.route.leaderId : ''
 const activeId = ref(routeLeaderId || (initialDesktop ? props.leaders[0]?.id || '' : ''))
-const paneOpen = ref(Boolean(activeId.value))
-const roomExpanded = ref(props.route.name === 'leader' || props.route.name === 'leader-config')
+const paneMode = ref<'closed' | 'narrow' | 'open'>(
+  routeLeaderId ? 'open' : activeId.value ? 'narrow' : 'closed',
+)
 const selectedId = computed(() => activeId.value)
 const leader = computed(() => props.leaders.find((l) => l.id === selectedId.value))
 const isConfig = computed(() => props.route.name === 'leader-config')
 const isSmall = computed(() => size.value === 'small')
 const room = computed<RoomKind>(() => (props.route.name === 'leader' ? props.route.room : 'direct'))
 const boardView = computed<BoardViewKind>(() => (props.route.name === 'leader' && props.route.room === 'meeting' ? props.route.boardView || 'board' : 'board'))
-const paneState = computed<'closed' | 'narrow' | 'open'>(() => {
-  if (!leader.value || !paneOpen.value) return 'closed'
-  return roomExpanded.value ? 'open' : 'narrow'
-})
+const paneOpen = computed(() => paneMode.value !== 'closed')
+const paneState = computed<'closed' | 'narrow' | 'open'>(() => (leader.value ? paneMode.value : 'closed'))
 
 watch(size, (next) => {
   if (next !== 'small' && !activeId.value) {
     activeId.value = props.leaders[0]?.id || ''
-    paneOpen.value = Boolean(activeId.value)
-    roomExpanded.value = false
+    paneMode.value = activeId.value ? 'narrow' : 'closed'
   }
   if (next === 'small' && props.route.name === 'leaders') {
     activeId.value = ''
-    paneOpen.value = false
+    paneMode.value = 'closed'
   }
 })
 
 watch(() => props.route, (next) => {
   if (next.name === 'leader' || next.name === 'leader-config') {
     activeId.value = next.leaderId
-    paneOpen.value = true
-    roomExpanded.value = true
+    paneMode.value = 'open'
   } else if (next.name === 'leaders') {
     // Desktop keeps the selected room as a narrow pane. Mobile stays a list.
     if (isDesktop.value && activeId.value) {
-      paneOpen.value = true
-      roomExpanded.value = false
+      paneMode.value = 'narrow'
     } else {
-      paneOpen.value = false
       activeId.value = ''
+      paneMode.value = 'closed'
     }
   }
+})
+const meetingState = computed(() => {
+  if (!leader.value) return null
+  return props.meetingStates[leader.value.id] ?? null
 })
 const messages = computed(() => {
   if (!leader.value) return []
@@ -116,19 +118,24 @@ function roomsFor(leaderItem: Leader): RoomKind[] {
   if (leaderItem.pending?.type === 'acceptance') rooms.push('acceptance')
   return rooms
 }
-function focusList() {
-  if (paneOpen.value) roomExpanded.value = false
+function focusList(event: FocusEvent) {
+  if (paneMode.value !== 'open') return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('.leader-row')) return
+  paneMode.value = 'narrow'
+}
+function clickIndex(event: MouseEvent) {
+  if (paneMode.value !== 'open') return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('.leader-row')) return
+  paneMode.value = 'narrow'
 }
 function focusRoom() {
-  if (paneOpen.value) roomExpanded.value = true
+  if (paneMode.value !== 'closed') paneMode.value = 'open'
 }
 function selectLeader(leaderItem: Leader) {
-  // Clicking the already-selected leader while the list has focus should keep
-  // the list expanded; it must not trigger the open/collapse animation again.
-  if (leaderItem.id === activeId.value && !roomExpanded.value) return
   activeId.value = leaderItem.id
-  paneOpen.value = true
-  roomExpanded.value = true
+  paneMode.value = 'open'
   props.onNavigate(`#/leaders/${leaderItem.id}/direct`)
 }
 
@@ -175,7 +182,7 @@ function backToDirect() {
 
     <SplitLayout variant="leader" :state="paneState">
       <template #index>
-        <div class="leader-index-inner" @focusin="focusList" @click="focusList">
+        <div class="leader-index-inner" tabindex="0" @focusin="focusList" @click="clickIndex">
         <div class="index-head"><span>列表</span><span>{{ String(props.leaders.length).padStart(2, '0') }}</span></div>
         <ListRow
           v-for="item in props.leaders"
@@ -253,7 +260,7 @@ function backToDirect() {
           />
 
           <template v-else-if="room === 'meeting'">
-            <BoardWorkspace :view="boardView" />
+            <BoardWorkspace v-if="meetingState" :meeting-state="meetingState" :view="boardView" />
           </template>
 
           <template v-else-if="room === 'acceptance'">
