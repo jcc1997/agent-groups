@@ -90,3 +90,11 @@
   .meeting-mobile .board-content { padding: var(--space-4) var(--space-3-5) 0; }
 }
 }
+
+/* The mobile composer wrapper owns the separation line; the inner
+   Composer must not draw a second border-top. */
+.mobile-meeting-composer .composer,
+.mobile-meeting-composer .ui-composer {
+  border-top: 0;
+  padding: 0;
+}
