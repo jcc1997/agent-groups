@@ -482,7 +482,7 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .leader-layout.is-closed .ui-split__main { display: none; }
 .leader-layout.is-open { grid-template-columns: 64px minmax(0, 1fr); gap: var(--space-4); }
 .leader-layout.is-open .leader-index { opacity: 1; pointer-events: auto; }
-.leader-layout.is-open .index-head { display: none; }
+.leader-layout.is-open .index-head { visibility: hidden; }
 .leader-layout.is-open .leader-row {
   grid-template-columns: 1fr;
   justify-items: center;
@@ -560,5 +560,17 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
     opacity: 0;
     transform: translateX(-6px);
     pointer-events: none;
+  }
+}
+
+/* Narrow room keeps roughly half the workspace; it is not a hidden pane. */
+@media (min-width: 721px) {
+  .leader-layout { --room-narrow: clamp(360px, 48%, 560px); }
+  .leader-layout.is-narrow .leader-index {
+    width: calc(100% - var(--room-narrow) - var(--space-4));
+    flex-basis: calc(100% - var(--room-narrow) - var(--space-4));
+  }
+  .leader-layout.is-narrow .ui-split__main {
+    flex: 0 0 var(--room-narrow);
   }
 }

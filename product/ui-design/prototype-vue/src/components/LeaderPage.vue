@@ -148,7 +148,7 @@ function backToDirect() {
 
     <SplitLayout variant="leader" :state="paneState">
       <template #index>
-        <div class="leader-index-inner" @focusin="focusList">
+        <div class="leader-index-inner" @focusin="focusList" @click="focusList">
         <div class="index-head"><span>列表</span><span>{{ String(props.leaders.length).padStart(2, '0') }}</span></div>
         <ListRow
           v-for="item in props.leaders"
