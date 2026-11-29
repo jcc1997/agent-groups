@@ -2,6 +2,8 @@
   .ui-composer { padding: 0; border: 0; background: none; }
   .composer-box {
     position: relative;
+    width: 100%;
+    flex: 1 1 auto;
     display: flex;
     align-items: flex-end;
     border: 1px solid var(--hair-strong);
