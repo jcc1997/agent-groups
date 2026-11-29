@@ -790,3 +790,9 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .nested-with-sub > .nested-tab.active { border-bottom-color: transparent; }
 .nested-tabs__secondary .nested-subtab.active { border-bottom-color: var(--copper); }
 .nested-tabs__secondary { gap: var(--space-4); }
+
+/* The nested tab baseline must span the full room width. */
+.nested-tabs {
+  width: 100%;
+  align-self: stretch;
+}

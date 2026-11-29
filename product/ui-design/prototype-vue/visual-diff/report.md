@@ -1,6 +1,6 @@
 # Visual Regression Report — 原 HTML vs Vue 原型
 
-- 生成时间：2026/11/29 21:40:30（2026-11-29T13:40:30.889Z）
+- 生成时间：2026/11/29 21:44:10（2026-11-29T13:44:10.009Z）
 - 运行命令：`node scripts/visual-diff.mjs`
 - 输出目录：`visual-diff/`
 - 浏览器：Chrome/158.0.8127.88（headless，deviceScaleFactor=1）
@@ -47,7 +47,7 @@
 | Leader 根页面 | 390x844 | 部分可比 | 13,028 | 329,160 | 3.96% | 0 px / 0 px ✓ |
 | 直聊 · 周 leader（l2） | 1440x1000 | 可比 | 33,428 | 1,440,000 | 2.32% | 0 px / 0 px ✓ |
 | 直聊 · 周 leader（l2） | 1024x900 | 可比 | 30,937 | 921,600 | 3.36% | 0 px / 0 px ✓ |
-| 直聊 · 周 leader（l2） | 390x844 | 可比 | 19,237 | 329,160 | 5.84% | 0 px / 0 px ✓ |
+| 直聊 · 周 leader（l2） | 390x844 | 可比 | 19,238 | 329,160 | 5.84% | 0 px / 0 px ✓ |
 | 会议 / 白板 · 林 leader（l1） | 1440x1000 | 不可比（结构性） | 35,354 | 1,440,000 | 2.46% | 0 px / 0 px ✓ |
 | 会议 / 白板 · 林 leader（l1） | 1024x900 | 不可比（结构性） | 30,419 | 921,600 | 3.30% | 0 px / 0 px ✓ |
 | 会议 / 白板 · 林 leader（l1） | 390x844 | 不可比（结构性） | 15,135 | 329,160 | 4.60% | 0 px / 0 px ✓ |
@@ -69,7 +69,7 @@
 
 | 视口 | 可比性 | Diff / Total | Ratio | 稳定性 drift（原始 / Vue） | 耗时 | 文件 |
 | --- | --- | --- | ---: | --- | ---: | --- |
-| 1440x1000 | 可比 | 22,054 / 1,440,000 | 1.53% | 0 px / 0 px ✓ | 3.5s | [original](1440x1000/settings-access-original.png) / [vue](1440x1000/settings-access-vue.png) / [diff](1440x1000/settings-access-diff.png) |
+| 1440x1000 | 可比 | 22,054 / 1,440,000 | 1.53% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/settings-access-original.png) / [vue](1440x1000/settings-access-vue.png) / [diff](1440x1000/settings-access-diff.png) |
 | 1024x900 | 可比 | 19,502 / 921,600 | 2.12% | 0 px / 0 px ✓ | 3.5s | [original](1024x900/settings-access-original.png) / [vue](1024x900/settings-access-vue.png) / [diff](1024x900/settings-access-diff.png) |
 | 390x844 | 可比 | 14,859 / 329,160 | 4.51% | 0 px / 0 px ✓ | 3.0s | [original](390x844/settings-access-original.png) / [vue](390x844/settings-access-vue.png) / [diff](390x844/settings-access-diff.png) |
 
@@ -95,9 +95,9 @@
 
 | 视口 | 可比性 | Diff / Total | Ratio | 稳定性 drift（原始 / Vue） | 耗时 | 文件 |
 | --- | --- | --- | ---: | --- | ---: | --- |
-| 1440x1000 | 可比 | 33,428 / 1,440,000 | 2.32% | 0 px / 0 px ✓ | 3.5s | [original](1440x1000/direct-l2-original.png) / [vue](1440x1000/direct-l2-vue.png) / [diff](1440x1000/direct-l2-diff.png) |
+| 1440x1000 | 可比 | 33,428 / 1,440,000 | 2.32% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/direct-l2-original.png) / [vue](1440x1000/direct-l2-vue.png) / [diff](1440x1000/direct-l2-diff.png) |
 | 1024x900 | 可比 | 30,937 / 921,600 | 3.36% | 0 px / 0 px ✓ | 3.5s | [original](1024x900/direct-l2-original.png) / [vue](1024x900/direct-l2-vue.png) / [diff](1024x900/direct-l2-diff.png) |
-| 390x844 | 可比 | 19,237 / 329,160 | 5.84% | 0 px / 0 px ✓ | 3.0s | [original](390x844/direct-l2-original.png) / [vue](390x844/direct-l2-vue.png) / [diff](390x844/direct-l2-diff.png) |
+| 390x844 | 可比 | 19,238 / 329,160 | 5.84% | 0 px / 0 px ✓ | 3.0s | [original](390x844/direct-l2-original.png) / [vue](390x844/direct-l2-vue.png) / [diff](390x844/direct-l2-diff.png) |
 
 ### meeting-l1 · 会议 / 白板 · 林 leader（l1）
 
