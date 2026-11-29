@@ -796,3 +796,8 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   width: 100%;
   align-self: stretch;
 }
+
+/* One horizontal rhythm across primary and secondary tabs. */
+.nested-tabs { gap: var(--space-6); }
+.nested-with-sub { gap: var(--space-6); }
+.nested-tabs__secondary { gap: var(--space-6); }

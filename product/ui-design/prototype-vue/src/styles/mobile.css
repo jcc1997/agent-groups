@@ -897,3 +897,12 @@
     padding: var(--space-2-5) var(--space-3-5) 0;
   }
 }
+
+@media (max-width: 720px) {
+  .app[data-view="detail"] .room-body {
+    padding-top: var(--space-2);
+  }
+  .meeting-mobile .board-content {
+    padding-top: var(--space-1);
+  }
+}
