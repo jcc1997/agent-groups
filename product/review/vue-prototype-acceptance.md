@@ -41,7 +41,8 @@ npm run dev
 - PC：主从结构；全局左导航常驻；点 leader 只换右侧 workspace；room tabs 在 workspace 内；config/project settings 是右侧子页面。
 - Mobile：页面栈；根页面显示 APP 底部 tab（Leader/项目/设置）；进入 leader/config/project 等 detail 隐藏 APP tabbar。
 - Mobile 顶部是一条上下文栏：返回 + 头像 + leader 名 + 当前 room/runtime/status + 设置入口；不再重复第二遍标题/头像。
-- Mobile room 无卡片外壳；直聊和会议共用固定底部输入框；白板/讨论和房间 tabs 使用同一套 line tab。
+- Mobile room 无卡片外壳；直聊和会议共用固定底部输入框。
+- Meeting 的「白板/讨论」是「会议」右侧的小一号次级 tab，不再单独占一行。
 - 会议 URL 编码当前子视图：`meeting/board` / `meeting/chat`；刷新可恢复。
 - Mobile 设置：目录隐藏，7 个 section 单列。
 

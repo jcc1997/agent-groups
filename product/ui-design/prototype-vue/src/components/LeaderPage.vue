@@ -167,12 +167,20 @@ function backToDirect() {
               </div>
             </div>
           </div>
-          <Tabs
-            v-if="!isConfig"
-            :items="roomsFor(leader).map((r) => ({ id: r, label: roomLabel(r) }))"
-            :model-value="room"
-            :on-select="(id) => navigateRoom(id as RoomKind)"
-          />
+          <div v-if="!isConfig" class="room-tabs-row">
+            <Tabs
+              :items="roomsFor(leader).map((r) => ({ id: r, label: roomLabel(r) }))"
+              :model-value="room"
+              :on-select="(id) => navigateRoom(id as RoomKind)"
+            />
+            <Tabs
+              v-if="room === 'meeting'"
+              class="room-subtabs"
+              :items="[{ id: 'board', label: '白板' }, { id: 'chat', label: '讨论' }]"
+              :model-value="boardView"
+              :on-select="(id) => navigateBoardView(id as BoardViewKind)"
+            />
+          </div>
           <IconButton
             v-if="!isConfig"
             class="room-config-entry"
@@ -193,7 +201,7 @@ function backToDirect() {
           />
 
           <template v-else-if="room === 'meeting'">
-            <BoardWorkspace :view="boardView" :on-view-change="navigateBoardView" />
+            <BoardWorkspace :view="boardView" />
           </template>
 
           <template v-else-if="room === 'acceptance'">

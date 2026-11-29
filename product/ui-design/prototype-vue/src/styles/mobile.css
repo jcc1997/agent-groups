@@ -838,3 +838,27 @@
     background: var(--paper);
   }
 }
+
+/* Meeting mobile: full-bleed room + secondary tabs in the room header. */
+@media (max-width: 720px) {
+  .app[data-view="detail"] .main { padding: 0; }
+  .app[data-view="detail"] .leader-page { height: calc(100dvh - 52px); min-height: 0; }
+  .app[data-view="detail"] .leader-layout { min-height: 0; }
+  .app[data-view="detail"] .room {
+    width: 100%;
+    min-height: calc(100dvh - 52px);
+    border: 0;
+    border-radius: 0;
+    background: var(--paper);
+  }
+  .app[data-view="detail"] .room-head { padding: 0 var(--space-3-5); background: var(--paper); }
+  .room-tabs-row { gap: var(--space-5); border-bottom: 1px solid var(--hair); }
+  .room-tabs-row > .ui-tabs:first-child { border-bottom: 0; }
+  .room-subtabs { gap: var(--space-3); margin-left: var(--space-1); padding-left: var(--space-3); border-left: 1px solid var(--hair); }
+  .room-subtabs .ui-tab { color: var(--muted); font-size: 11px; }
+  .room-subtabs .ui-tab.active { color: var(--ink); }
+  .app[data-view="detail"] .room-body { padding: var(--space-4) var(--space-3-5) calc(var(--space-14) + var(--space-8)); }
+  .app[data-view="detail"] .board-board-area { padding-left: 0; padding-right: 0; }
+  .app[data-view="detail"] .board-workspace { min-height: calc(100dvh - 140px); }
+  .app[data-view="detail"] .discussion { padding-left: 0; padding-right: 0; }
+}

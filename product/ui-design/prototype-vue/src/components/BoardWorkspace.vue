@@ -10,7 +10,6 @@ import type { BoardViewKind } from '../types'
 
 const props = defineProps<{
   view?: BoardViewKind
-  onViewChange: (view: BoardViewKind) => void
 }>()
 
 const pageId = ref('p1')
@@ -20,10 +19,6 @@ const draft = ref('')
 
 const page = computed(() => boardPages.find((p) => p.id === pageId.value) || boardPages[0])
 const pageTabs = computed(() => boardPages.map((p) => ({ id: p.id, label: p.title })))
-const mobileTabs = [
-  { id: 'board', label: '白板' },
-  { id: 'chat', label: '讨论' },
-]
 const participants = computed(() => {
   return new Set([...messages.value.map((message) => message.name), '你']).size
 })
@@ -41,13 +36,6 @@ function send() {
 
 <template>
   <div class="board-workspace" :class="{ 'mobile-chat': view === 'chat' }">
-    <Tabs
-      class="board-view-switch"
-      :items="mobileTabs"
-      :model-value="view"
-      :on-select="(id) => props.onViewChange(id as BoardViewKind)"
-    />
-
     <div class="board-layout">
       <div class="board-board-area">
         <PageHeader variant="board" kicker="需求决议白板" title="支付对账" sub="所有会议共用 · 当前最新结论" />

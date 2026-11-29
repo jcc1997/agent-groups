@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-29T02:16:38.455Z",
-  "generatedAtLocal": "2026/11/29 10:16:38",
+  "generatedAt": "2026-11-29T02:24:00.252Z",
+  "generatedAtLocal": "2026/11/29 10:24:00",
   "command": "node scripts/visual-diff.mjs",
   "threshold": 0.1,
   "settleMs": 350,
@@ -97,7 +97,7 @@
     "comparable": 4,
     "partial": 1,
     "structural": 3,
-    "meanRatio": 0.030570029836047313
+    "meanRatio": 0.030633189374721516
   },
   "results": [
     {
@@ -242,7 +242,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3559
+      "elapsedMs": 3542
     },
     {
       "pageId": "settings-access",
@@ -386,7 +386,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3052
+      "elapsedMs": 3011
     },
     {
       "pageId": "leaders-root",
@@ -540,7 +540,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3568
+      "elapsedMs": 3583
     },
     {
       "pageId": "leaders-root",
@@ -684,7 +684,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3015
+      "elapsedMs": 2986
     },
     {
       "pageId": "direct-l2",
@@ -838,7 +838,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3545
+      "elapsedMs": 3535
     },
     {
       "pageId": "direct-l2",
@@ -855,10 +855,10 @@
         "diff": "visual-diff/390x844/direct-l2-diff.png"
       },
       "metrics": {
-        "diffPixels": 19665,
+        "diffPixels": 19745,
         "totalPixels": 329160,
-        "ratio": 0.059742982136347066,
-        "ratioPercent": 5.9743,
+        "ratio": 0.0599860250334184,
+        "ratioPercent": 5.9986,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -866,7 +866,7 @@
           "height": 844
         },
         "bboxArea": 329160,
-        "bboxDensity": 0.059742982136347066,
+        "bboxDensity": 0.0599860250334184,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -931,7 +931,7 @@
         "vue": {
           "title": "Agent Groups · Vue Prototype",
           "scrollHeight": 844,
-          "mainScrollHeight": 806,
+          "mainScrollHeight": 792,
           "viewport": [
             390,
             844
@@ -953,9 +953,9 @@
             ],
             "leaderIndex": null,
             "room": [
-              16,
-              66,
-              358,
+              0,
+              52,
+              390,
               792
             ],
             "board": null,
@@ -994,10 +994,10 @@
         "diff": "visual-diff/1440x1000/meeting-l1-diff.png"
       },
       "metrics": {
-        "diffPixels": 34296,
+        "diffPixels": 34503,
         "totalPixels": 1440000,
-        "ratio": 0.023816666666666667,
-        "ratioPercent": 2.3817,
+        "ratio": 0.023960416666666668,
+        "ratioPercent": 2.396,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -1005,7 +1005,7 @@
           "height": 1000
         },
         "bboxArea": 1440000,
-        "bboxDensity": 0.023816666666666667,
+        "bboxDensity": 0.023960416666666668,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -1131,7 +1131,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3579
+      "elapsedMs": 3578
     },
     {
       "pageId": "meeting-l1",
@@ -1148,10 +1148,10 @@
         "diff": "visual-diff/390x844/meeting-l1-diff.png"
       },
       "metrics": {
-        "diffPixels": 14770,
+        "diffPixels": 14809,
         "totalPixels": 329160,
-        "ratio": 0.04487179487179487,
-        "ratioPercent": 4.4872,
+        "ratio": 0.04499027828411715,
+        "ratioPercent": 4.499,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -1159,7 +1159,7 @@
           "height": 844
         },
         "bboxArea": 329160,
-        "bboxDensity": 0.04487179487179487,
+        "bboxDensity": 0.04499027828411715,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -1224,7 +1224,7 @@
         "vue": {
           "title": "Agent Groups · Vue Prototype",
           "scrollHeight": 844,
-          "mainScrollHeight": 806,
+          "mainScrollHeight": 792,
           "viewport": [
             390,
             844
@@ -1246,16 +1246,16 @@
             ],
             "leaderIndex": null,
             "room": [
-              16,
-              66,
-              358,
+              0,
+              52,
+              390,
               792
             ],
             "board": [
-              30,
-              128,
-              330,
-              664
+              14,
+              115,
+              362,
+              704
             ],
             "settingsContent": null
           }
@@ -1275,7 +1275,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2997
+      "elapsedMs": 3126
     }
   ],
   "failures": []

@@ -468,3 +468,8 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 
 /* Contextual topbar affordances: mobile only. */
 .topbar-avatar, .topbar-config { display: none; }
+
+/* Room tabs: meeting derives a smaller whiteboard/discussion sub-tab on the right. */
+.room-tabs-row { display: flex; align-items: baseline; gap: var(--space-4-5); }
+.room-subtabs { gap: var(--space-3-5); padding-left: var(--space-4); border-left: 1px solid var(--hair); }
+.room-subtabs .ui-tab { font-size: 11.5px; padding: var(--space-1-75) 0 var(--space-2-75); }
