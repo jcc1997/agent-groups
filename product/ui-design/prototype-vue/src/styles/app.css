@@ -760,3 +760,12 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 }
 .nested-tabs > .nested-tab.active { border-bottom-color: var(--copper); }
 .nested-with-sub { align-items: flex-end; }
+
+/* Secondary tabs keep the same bottom baseline without adding top padding;
+   this keeps the tab row height identical between direct and meeting. */
+.nested-tabs__secondary .nested-subtab {
+  padding: 0 0 var(--space-2);
+}
+.nested-with-sub {
+  min-height: 24px;
+}
