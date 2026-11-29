@@ -3,6 +3,7 @@ import Avatar from './Avatar.vue'
 
 const props = defineProps<{
   name: string
+  seed?: string | number
   text: string
   role?: string
   tone?: 'leader' | 'boss'
@@ -16,7 +17,7 @@ const props = defineProps<{
     class="msg ui-message"
     :class="{ boss: props.tone === 'boss' }"
   >
-    <Avatar :name="props.name" size="sm" class="msg-avatar" />
+    <Avatar :name="props.name" :seed="props.seed ?? props.name" size="sm" class="msg-avatar" />
     <div class="ui-message__body">
       <div class="msg-meta">
         <span>{{ props.name }}</span><span v-if="props.role">{{ props.role }}</span>

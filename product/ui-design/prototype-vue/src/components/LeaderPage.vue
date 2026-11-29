@@ -274,6 +274,7 @@ function backToDirect() {
                 v-for="message in messages"
                 :key="message.id"
                 :name="message.name"
+                :seed="message.from === 'boss' ? '你' : message.name === leader.name ? leader.id : message.name"
                 :role="message.from === 'boss' ? 'boss' : 'leader'"
                 :text="message.text"
                 :tone="message.from"

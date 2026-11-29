@@ -250,7 +250,7 @@ onUnmounted(() => {
           <div class="set-body">
             <ListRow v-for="leader in props.leaders" :key="leader.id" variant="setting">
               <div class="agent-main">
-                <Avatar :name="leader.name" />
+                <Avatar :name="leader.name" :seed="leader.id" />
                 <div>
                   <div class="def-k">
                     {{ leader.name }}<Tag class="set-tag">leader</Tag>
@@ -268,7 +268,7 @@ onUnmounted(() => {
             </ListRow>
             <ListRow v-for="member in niuma" :key="member.name" variant="setting">
               <div class="agent-main">
-                <Avatar :name="member.name" />
+                <Avatar :name="member.name" :seed="member.name" />
                 <div>
                   <div class="def-k">
                     {{ member.name }}<Tag class="set-tag">niuma · {{ member.role }}</Tag>
