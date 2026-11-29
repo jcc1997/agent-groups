@@ -37,7 +37,7 @@
     height: 30px;
     border: 0;
     border-radius: 50%;
-    background: var(--ink);
+    background: var(--copper);
     color: var(--sheet);
   }
   .composer-send:disabled { background: var(--hair-strong); color: var(--sheet); cursor: default; }
@@ -126,3 +126,11 @@
   line-height: 1;
 }
 .composer-file { display: none; }
+
+/* Attachments stack above the input row, never beside it. */
+.composer-box {
+  flex-direction: column;
+  align-items: stretch;
+}
+.composer-input-row { width: 100%; }
+.composer-attachments { width: 100%; }
