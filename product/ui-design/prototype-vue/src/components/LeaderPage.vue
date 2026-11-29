@@ -214,11 +214,15 @@ function backToDirect() {
           <div v-if="!isConfig" class="room-tabs-row">
             <NestedTabs
               v-if="isSmall"
-              :items="roomsFor(leader).map((r) => ({ id: r, label: roomLabel(r) }))"
+              :items="roomsFor(leader).map((r) => ({
+                id: r,
+                label: roomLabel(r),
+                children: r === 'meeting'
+                  ? [{ id: 'board', label: '白板' }, { id: 'chat', label: '讨论' }]
+                  : undefined,
+              }))"
               :model-value="room"
               :on-select="(id) => navigateRoom(id as RoomKind)"
-              sub-parent-id="meeting"
-              :sub-items="[{ id: 'board', label: '白板' }, { id: 'chat', label: '讨论' }]"
               :sub-value="boardView"
               :on-sub-select="(id) => navigateBoardView(id as BoardViewKind)"
             />

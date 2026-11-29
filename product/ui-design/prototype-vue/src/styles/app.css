@@ -743,3 +743,20 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .nested-tabs__secondary { position: relative; z-index: 1; }
 .nested-subtab { position: relative; z-index: 2; }
 .nested-subtab.active { z-index: 3; }
+
+/* Align every primary tab on the same text baseline and use copper for
+   primary selection when it has no nested children. */
+.nested-tabs > .nested-tab,
+.nested-tabs > .nested-with-sub,
+.nested-with-sub > .nested-tab,
+.nested-tabs__secondary .nested-subtab {
+  line-height: 1;
+}
+.nested-tabs > .nested-tab,
+.nested-with-sub > .nested-tab {
+  padding-top: 0;
+  padding-bottom: var(--space-2);
+  border-bottom: 2px solid transparent;
+}
+.nested-tabs > .nested-tab.active { border-bottom-color: var(--copper); }
+.nested-with-sub { align-items: flex-end; }

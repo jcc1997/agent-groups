@@ -1,36 +1,36 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+export interface NestedTabItem {
+  id: string
+  label: string
+  children?: { id: string; label: string }[]
+}
 
 const props = defineProps<{
-  items: { id: string; label: string }[]
+  items: NestedTabItem[]
   modelValue: string
   onSelect: (id: string) => void
-  subParentId?: string
-  subItems?: { id: string; label: string }[]
   subValue?: string
   onSubSelect?: (id: string) => void
 }>()
-
-const groupActive = computed(() => props.subParentId === props.modelValue)
 </script>
 
 <template>
   <div class="nested-tabs" role="tablist">
     <template v-for="item in props.items" :key="item.id">
       <div
-        v-if="item.id === props.subParentId && props.subItems?.length"
+        v-if="item.children?.length"
         class="nested-with-sub"
-        :class="{ 'is-active': groupActive }"
+        :class="{ 'is-active': item.id === props.modelValue }"
       >
         <button
           type="button"
           class="nested-tab nested-tab--parent"
-          :class="{ active: groupActive }"
+          :class="{ active: item.id === props.modelValue }"
           @click="props.onSelect(item.id)"
         >{{ item.label }}</button>
-        <div v-if="groupActive" class="nested-tabs__secondary">
+        <div v-if="item.id === props.modelValue" class="nested-tabs__secondary">
           <button
-            v-for="sub in props.subItems"
+            v-for="sub in item.children"
             :key="sub.id"
             type="button"
             class="nested-subtab"
