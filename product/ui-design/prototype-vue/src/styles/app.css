@@ -694,3 +694,45 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 
 /* The nested tab group draws only active underlines; no parent baseline. */
 .room-tabs-row:has(.nested-tabs) { border-bottom: 0; }
+
+/* Nested tab states:
+   - primary with secondary: thin line spans the whole group
+   - selected secondary: thick line under its own label
+   - primary without secondary: thick line under its label */
+.nested-tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-6);
+  border-bottom: 0;
+}
+.nested-tabs > .nested-tab,
+.nested-with-sub > .nested-tab {
+  border-bottom: 3px solid transparent;
+}
+.nested-tabs > .nested-tab.active { border-bottom-color: var(--ink); }
+.nested-with-sub {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-4);
+  padding-bottom: var(--space-0-5);
+}
+.nested-with-sub::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--ink);
+  opacity: 0;
+}
+.nested-with-sub.is-active::after { opacity: 1; }
+.nested-with-sub > .nested-tab,
+.nested-tabs__secondary .nested-subtab {
+  line-height: 1;
+  padding-bottom: var(--space-2);
+}
+.nested-with-sub > .nested-tab { font-size: 14px; }
+.nested-tabs__secondary .nested-subtab { font-size: 12px; border-bottom-width: 3px; }
+.nested-tabs__secondary .nested-subtab.active { border-bottom-color: var(--ink); }
