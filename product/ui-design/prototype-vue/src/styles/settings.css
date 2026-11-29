@@ -542,3 +542,11 @@
 }
 
 }
+
+/* Tighten section title -> description gap. */
+.settings-page .ui-section-head .set-head {
+  padding-bottom: 0;
+}
+.settings-page .ui-section-head > .set-desc {
+  margin-top: var(--space-1);
+}
