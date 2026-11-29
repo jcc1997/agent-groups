@@ -890,3 +890,10 @@
     padding: var(--space-2) var(--space-3) calc(var(--space-2) + var(--safe-bottom));
   }
 }
+
+@media (max-width: 720px) {
+  /* Keep the same breathing room under the contextual topbar for every room. */
+  .app[data-view="detail"] .room-head {
+    padding: var(--space-2-5) var(--space-3-5) 0;
+  }
+}
