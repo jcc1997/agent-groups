@@ -801,3 +801,15 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .nested-tabs { gap: var(--space-6); }
 .nested-with-sub { gap: var(--space-6); }
 .nested-tabs__secondary { gap: var(--space-6); }
+
+/* Secondary tabs sit closer to their parent than the primary gap. */
+.nested-with-sub { gap: var(--space-3); }
+.nested-tabs__secondary { gap: var(--space-3); }
+
+.msg-text-rich { font-size: 13px; line-height: 1.7; }
+.msg-text-rich p { margin: 0 0 var(--space-1); }
+.msg-text-rich p:last-child { margin-bottom: 0; }
+.msg-text-rich ul, .msg-text-rich ol { margin: var(--space-1) 0; padding-left: var(--space-5); }
+.msg-images { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
+.msg-images img { max-width: 220px; max-height: 180px; border-radius: 8px; border: 1px solid var(--hair); display: block; }
+.msg.boss .msg-images { justify-content: flex-end; }

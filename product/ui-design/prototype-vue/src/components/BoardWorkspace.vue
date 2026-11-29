@@ -4,7 +4,7 @@ import type { MeetingState } from '../composables/useMeetingStore'
 import MeetingDesktop from './room/MeetingDesktop.vue'
 import MeetingMedium from './room/MeetingMedium.vue'
 import MeetingMobile from './room/MeetingMobile.vue'
-import type { BoardViewKind } from '../types'
+import type { BoardViewKind, ComposerPayload } from '../types'
 
 const props = defineProps<{
   meetingState: MeetingState
@@ -17,10 +17,15 @@ const state = props.meetingState
 function onPageChange(id: string) { state.pageId = id }
 function updateDraft(value: string) { state.draft = value }
 function setChatOpen(value: boolean) { state.chatOpen = value }
-function send() {
-  const text = state.draft.trim()
-  if (!text) return
-  state.messages.push({ id: String(Date.now()), name: '你', text })
+function send(payload: ComposerPayload) {
+  if (!payload.text.trim() && !payload.images.length) return
+  state.messages.push({
+    id: String(Date.now()),
+    name: '你',
+    text: payload.text.trim(),
+    html: payload.html,
+    images: payload.images,
+  })
   state.draft = ''
 }
 </script>

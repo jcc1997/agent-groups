@@ -1,13 +1,14 @@
 <script setup lang="ts">
+import type { ChatMessage, ComposerPayload } from '../../types'
 import { computed } from 'vue'
 import Composer from '../ui/Composer.vue'
 import MessageList from './MessageList.vue'
 
 const props = defineProps<{
-  messages: { id: string; name: string; text: string }[]
+  messages: ChatMessage[]
   draft: string
   onUpdate: (value: string) => void
-  onSend: () => void
+  onSend: (payload: ComposerPayload) => void
 }>()
 
 const participants = computed(() => new Set([...props.messages.map((m) => m.name), '你']).size)

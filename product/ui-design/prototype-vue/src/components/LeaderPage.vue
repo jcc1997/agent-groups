@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { BoardViewKind, Leader, Message, RoomKind, Route } from '../types'
+import type { BoardViewKind, ComposerPayload, Leader, Message, RoomKind, Route } from '../types'
 import { acceptance } from '../data'
 import { useViewport } from '../composables/useViewport'
 import type { MeetingState } from '../composables/useMeetingStore'
@@ -145,12 +145,15 @@ function roomLabel(value: RoomKind) {
 function updateDraft(value: string) {
   draft.value = value
 }
-function send() {
-  if (!leader.value || !draft.value.trim()) return
+function send(payload: ComposerPayload) {
+  if (!leader.value || (!payload.text.trim() && !payload.images.length)) return
   const id = `${leader.value.id}-${Date.now()}`
   extraMessages.value = {
     ...extraMessages.value,
-    [leader.value.id]: [...(extraMessages.value[leader.value.id] || []), { id, from: 'boss', name: '你', text: draft.value.trim() }],
+    [leader.value.id]: [
+      ...(extraMessages.value[leader.value.id] || []),
+      { id, from: 'boss', name: '你', text: payload.text.trim(), html: payload.html, images: payload.images },
+    ],
   }
   draft.value = ''
 }
@@ -292,6 +295,8 @@ function backToDirect() {
                 :seed="message.from === 'boss' ? '你' : message.name === leader.name ? leader.id : message.name"
                 :role="message.from === 'boss' ? 'boss' : 'leader'"
                 :text="message.text"
+                :html="message.html"
+                :images="message.images"
                 :tone="message.from"
               >
                 <MessageCard

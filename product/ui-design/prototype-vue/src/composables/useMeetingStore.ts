@@ -1,8 +1,9 @@
 import { reactive } from 'vue'
+import type { ChatMessage } from '../types'
 
 export interface MeetingState {
   pageId: string
-  messages: { id: string; name: string; text: string }[]
+  messages: ChatMessage[]
   draft: string
   chatOpen: boolean
 }

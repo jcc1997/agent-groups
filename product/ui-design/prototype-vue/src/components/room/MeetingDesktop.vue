@@ -1,14 +1,15 @@
 <script setup lang="ts">
+import type { ChatMessage, ComposerPayload } from '../../types'
 import BoardContent from './BoardContent.vue'
 import Conversation from './Conversation.vue'
 
 defineProps<{
   pageId: string
   onPageChange: (id: string) => void
-  messages: { id: string; name: string; text: string }[]
+  messages: ChatMessage[]
   draft: string
   onUpdate: (value: string) => void
-  onSend: () => void
+  onSend: (payload: ComposerPayload) => void
 }>()
 </script>
 

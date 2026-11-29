@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import MessageBubble from '../ui/MessageBubble.vue'
+import type { ChatMessage } from '../../types'
 
 defineProps<{
-  messages: { id: string; name: string; text: string }[]
+  messages: ChatMessage[]
 }>()
 </script>
 
@@ -14,6 +15,8 @@ defineProps<{
       :name="message.name"
       :seed="message.name"
       :text="message.text"
+      :html="message.html"
+      :images="message.images"
       :role="message.name === '你' ? 'boss' : 'leader'"
       :tone="message.name === '你' ? 'boss' : 'leader'"
     />

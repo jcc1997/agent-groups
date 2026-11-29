@@ -33,9 +33,25 @@ export interface Message {
   from: 'leader' | 'boss'
   name: string
   text: string
+  html?: string
+  images?: string[]
   card?: MessageCard
   unread?: boolean
   at?: string
+}
+
+export interface ChatMessage {
+  id: string
+  name: string
+  text: string
+  html?: string
+  images?: string[]
+}
+
+export interface ComposerPayload {
+  html: string
+  text: string
+  images: string[]
 }
 
 export interface Leader {
