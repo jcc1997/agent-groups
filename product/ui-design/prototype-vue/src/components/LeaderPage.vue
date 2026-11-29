@@ -47,7 +47,8 @@ watch(() => props.route, (next) => {
     activeId.value = next.leaderId
     paneOpen.value = true
   } else if (next.name === 'leaders') {
-    activeId.value = ''
+    // Coming back to the list expands it again, but keep the row selected so
+    // the focus rail still has context.
     paneOpen.value = false
   }
 })
@@ -93,6 +94,11 @@ function roomsFor(leaderItem: Leader): RoomKind[] {
 function isMobileViewport() {
   return typeof window !== 'undefined' && window.matchMedia('(max-width: 720px)').matches
 }
+function focusList() {
+  if (!paneOpen.value) return
+  paneOpen.value = false
+  props.onNavigate('#/leaders')
+}
 function selectLeader(leaderItem: Leader) {
   activeId.value = leaderItem.id
   if (isMobileViewport()) {
@@ -101,6 +107,7 @@ function selectLeader(leaderItem: Leader) {
   } else {
     // Desktop: click only focuses the row. The right pane opens on its own focus.
     paneOpen.value = false
+    if (props.route.name !== 'leaders') props.onNavigate('#/leaders')
   }
 }
 function openPane() {
@@ -153,6 +160,7 @@ function backToDirect() {
 
     <SplitLayout variant="leader" :state="paneState">
       <template #index>
+        <div class="leader-index-inner" @focusin="focusList">
         <div class="index-head"><span>列表</span><span>{{ String(props.leaders.length).padStart(2, '0') }}</span></div>
         <ListRow
           v-for="item in props.leaders"
@@ -172,6 +180,7 @@ function backToDirect() {
             {{ item.runtime }} · <StatusDot :status="item.status" />{{ item.status }}
           </span>
         </ListRow>
+        </div>
       </template>
 
       <button

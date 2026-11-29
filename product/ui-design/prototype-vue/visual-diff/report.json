@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-29T02:41:03.356Z",
-  "generatedAtLocal": "2026/11/29 10:41:03",
+  "generatedAt": "2026-11-29T03:11:32.134Z",
+  "generatedAtLocal": "2026/11/29 11:11:32",
   "command": "node scripts/visual-diff.mjs",
   "threshold": 0.1,
   "settleMs": 350,
@@ -242,7 +242,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3547
+      "elapsedMs": 3564
     },
     {
       "pageId": "settings-access",
@@ -386,7 +386,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3059
+      "elapsedMs": 3062
     },
     {
       "pageId": "leaders-root",
@@ -535,7 +535,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3554
+      "elapsedMs": 3531
     },
     {
       "pageId": "leaders-root",
@@ -679,7 +679,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2986
+      "elapsedMs": 3005
     },
     {
       "pageId": "direct-l2",
@@ -833,7 +833,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3510
+      "elapsedMs": 3578
     },
     {
       "pageId": "direct-l2",
@@ -972,7 +972,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2974
+      "elapsedMs": 3047
     },
     {
       "pageId": "meeting-l1",
@@ -1126,7 +1126,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3565
+      "elapsedMs": 3639
     },
     {
       "pageId": "meeting-l1",
@@ -1270,7 +1270,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2977
+      "elapsedMs": 3044
     }
   ],
   "failures": []
