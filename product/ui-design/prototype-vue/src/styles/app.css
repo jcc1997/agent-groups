@@ -471,5 +471,7 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 
 /* Room tabs: meeting derives a smaller whiteboard/discussion sub-tab on the right. */
 .room-tabs-row { display: flex; align-items: baseline; gap: var(--space-4-5); }
-.room-subtabs { gap: var(--space-3-5); padding-left: var(--space-4); border-left: 1px solid var(--hair); }
-.room-subtabs .ui-tab { font-size: 11.5px; padding: var(--space-1-75) 0 var(--space-2-75); }
+.room-subtabs { gap: var(--space-4); padding-left: 0; border-left: 0; }
+.room-subtabs .ui-tab { font-size: 10.5px; padding: var(--space-1-5) 0 var(--space-1-25); color: var(--muted); }
+.room-subtabs .ui-tab.active { color: var(--ink); }
+.room-tabs-row .ui-tabs:first-child .ui-tab { font-size: 13px; padding-bottom: var(--space-1-5); }
