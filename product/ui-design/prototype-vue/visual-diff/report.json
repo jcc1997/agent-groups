@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-29T07:19:28.268Z",
-  "generatedAtLocal": "2026/11/29 15:19:28",
+  "generatedAt": "2026-11-29T07:20:51.592Z",
+  "generatedAtLocal": "2026/11/29 15:20:51",
   "command": "node scripts/visual-diff.mjs",
   "threshold": 0.1,
   "settleMs": 350,
@@ -97,7 +97,7 @@
     "comparable": 4,
     "partial": 1,
     "structural": 3,
-    "meanRatio": 0.0348625437667092
+    "meanRatio": 0.034842796531322155
   },
   "results": [
     {
@@ -242,7 +242,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3600
+      "elapsedMs": 3562
     },
     {
       "pageId": "settings-access",
@@ -386,7 +386,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3007
+      "elapsedMs": 3028
     },
     {
       "pageId": "leaders-root",
@@ -540,7 +540,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3566
+      "elapsedMs": 3560
     },
     {
       "pageId": "leaders-root",
@@ -838,7 +838,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3524
+      "elapsedMs": 3523
     },
     {
       "pageId": "direct-l2",
@@ -977,7 +977,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2992
+      "elapsedMs": 3000
     },
     {
       "pageId": "meeting-l1",
@@ -1131,7 +1131,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3572
+      "elapsedMs": 3565
     },
     {
       "pageId": "meeting-l1",
@@ -1148,10 +1148,10 @@
         "diff": "visual-diff/390x844/meeting-l1-diff.png"
       },
       "metrics": {
-        "diffPixels": 15275,
+        "diffPixels": 15223,
         "totalPixels": 329160,
-        "ratio": 0.04640600315955766,
-        "ratioPercent": 4.6406,
+        "ratio": 0.046248025276461296,
+        "ratioPercent": 4.6248,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -1159,7 +1159,7 @@
           "height": 844
         },
         "bboxArea": 329160,
-        "bboxDensity": 0.04640600315955766,
+        "bboxDensity": 0.046248025276461296,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -1275,7 +1275,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2995
+      "elapsedMs": 2996
     }
   ],
   "failures": []

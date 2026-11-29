@@ -723,7 +723,7 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   left: 0;
   right: 0;
   bottom: 0;
-  height: 2px;
+  height: 1px;
   background: var(--ink);
   opacity: 0;
 }
