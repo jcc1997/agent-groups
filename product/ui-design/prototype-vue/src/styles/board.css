@@ -21,10 +21,13 @@
 .board-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;
-  gap: var(--space-6);
+  gap: var(--space-4);
   align-items: stretch;
   min-width: 0;
 }
+
+.room-inner:has(.board-workspace) { max-width: 1096px; }
+.mobile-board-composer { display: none; }
 
 .board-board-area {
   min-width: 0;
@@ -183,13 +186,16 @@
 /* --- Narrow desktop / tablet ---------------------------------------------
    The discussion rail only exists as a 320px desktop sidebar; below 980 the
    board takes the full room and the phone breakpoint owns the switch. */
-@media (max-width: 980px) {
+@media (min-width: 721px) and (max-width: 980px) {
   .board-layout {
     display: block;
   }
 
   .desktop-discussion {
-    display: none;
+    display: flex;
+    position: static;
+    margin-top: var(--space-6);
+    max-height: none;
   }
 }
 

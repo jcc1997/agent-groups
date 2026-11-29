@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-29T02:28:16.666Z",
-  "generatedAtLocal": "2026/11/29 10:28:16",
+  "generatedAt": "2026-11-29T02:37:57.647Z",
+  "generatedAtLocal": "2026/11/29 10:37:57",
   "command": "node scripts/visual-diff.mjs",
   "threshold": 0.1,
   "settleMs": 350,
@@ -97,7 +97,7 @@
     "comparable": 4,
     "partial": 1,
     "structural": 3,
-    "meanRatio": 0.030494228743873295
+    "meanRatio": 0.030557944021651073
   },
   "results": [
     {
@@ -242,7 +242,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3566
+      "elapsedMs": 3543
     },
     {
       "pageId": "settings-access",
@@ -386,7 +386,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3021
+      "elapsedMs": 3037
     },
     {
       "pageId": "leaders-root",
@@ -540,7 +540,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3571
+      "elapsedMs": 3573
     },
     {
       "pageId": "leaders-root",
@@ -684,7 +684,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2973
+      "elapsedMs": 3017
     },
     {
       "pageId": "direct-l2",
@@ -838,7 +838,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3526
+      "elapsedMs": 3542
     },
     {
       "pageId": "direct-l2",
@@ -977,7 +977,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3059
+      "elapsedMs": 2997
     },
     {
       "pageId": "meeting-l1",
@@ -994,10 +994,10 @@
         "diff": "visual-diff/1440x1000/meeting-l1-diff.png"
       },
       "metrics": {
-        "diffPixels": 33700,
+        "diffPixels": 34434,
         "totalPixels": 1440000,
-        "ratio": 0.02340277777777778,
-        "ratioPercent": 2.3403,
+        "ratio": 0.0239125,
+        "ratioPercent": 2.3912,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -1005,7 +1005,7 @@
           "height": 1000
         },
         "bboxArea": 1440000,
-        "bboxDensity": 0.02340277777777778,
+        "bboxDensity": 0.0239125,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -1108,10 +1108,10 @@
               791
             ],
             "board": [
-              374,
+              277,
               304,
-              900,
-              486
+              1094,
+              460
             ],
             "settingsContent": null
           }
@@ -1131,7 +1131,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3573
+      "elapsedMs": 3544
     },
     {
       "pageId": "meeting-l1",
@@ -1275,7 +1275,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3018
+      "elapsedMs": 2996
     }
   ],
   "failures": []

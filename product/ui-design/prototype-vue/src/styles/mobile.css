@@ -791,6 +791,7 @@
   .desktop-discussion .discussion-composer { display: none; }
 
   .mobile-board-composer {
+    display: block;
     position: fixed;
     left: 0;
     right: 0;
