@@ -666,3 +666,31 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   max-width: 100%;
   text-align: left;
 }
+
+/* Nested tabs: no full-width baseline; only active short underlines. */
+.nested-tabs {
+  border-bottom: 0;
+  gap: var(--space-5);
+}
+.nested-tabs__primary {
+  gap: var(--space-6);
+}
+.nested-tabs__secondary {
+  gap: var(--space-4);
+  margin-left: var(--space-1);
+}
+.nested-tab {
+  padding-bottom: var(--space-2);
+  font-size: 14px;
+  border-bottom-width: 2px;
+}
+.nested-tab.active { border-bottom-color: var(--ink); }
+.nested-subtab {
+  padding-bottom: var(--space-1-75);
+  font-size: 12px;
+  border-bottom-width: 2px;
+}
+.nested-subtab.active { border-bottom-color: var(--ink); }
+
+/* The nested tab group draws only active underlines; no parent baseline. */
+.room-tabs-row:has(.nested-tabs) { border-bottom: 0; }
