@@ -182,9 +182,6 @@ function backToDirect() {
         <header class="room-head">
           <div class="room-head-inner">
           <div class="room-title-row">
-            <IconButton label="返回全部 leader" :on-click="() => props.onNavigate('#/leaders')">
-              <Icon name="arrow-left" :size="15" />
-            </IconButton>
             <Avatar :name="leader.name" :seed="leader.id" size="md" />
             <div>
               <div class="room-name">{{ leader.name }}</div>
