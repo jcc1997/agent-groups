@@ -44,3 +44,15 @@
   .discussion-composer .composer-box { border-radius: 10px; }
   .discussion-composer .composer-box input { min-height: 30px; font-size: 12px; }
 }
+
+/* One surface, one focus ring. Kill legacy composer/input borders. */
+.ui-composer .composer-box input {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.ui-composer .composer-box input:focus {
+  border: 0;
+  box-shadow: none;
+  outline: none;
+}

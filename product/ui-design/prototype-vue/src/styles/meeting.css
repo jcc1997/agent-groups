@@ -172,3 +172,28 @@
   padding: var(--space-2);
 }
 .medium-panel .medium-composer .composer-box { width: 100%; }
+
+/* Medium panel owns the surface only when the discussion is open. */
+.medium-panel:not(.is-open) {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  overflow: visible;
+}
+.medium-panel.is-open {
+  border: 1px solid var(--hair-strong);
+  background: var(--sheet);
+  box-shadow: 0 18px 48px -18px rgba(27, 26, 23, .26);
+  overflow: hidden;
+}
+.medium-panel.is-open .composer-box {
+  border: 0;
+  box-shadow: none;
+  border-radius: 0;
+  background: transparent;
+}
+.medium-panel.is-open .composer-box:focus-within { box-shadow: none; }
+.medium-panel.is-open:focus-within {
+  border-color: var(--copper);
+  box-shadow: 0 0 0 3px rgba(160, 78, 44, .1), 0 18px 48px -18px rgba(27, 26, 23, .26);
+}
