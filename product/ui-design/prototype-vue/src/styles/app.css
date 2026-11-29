@@ -769,3 +769,24 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .nested-with-sub {
   min-height: 24px;
 }
+
+/* Simplify nested tabs to the same language as board page tabs:
+   one light baseline + one copper line under the actual selected item. */
+.nested-tabs {
+  border-bottom: 1px solid var(--hair);
+  gap: var(--space-6);
+}
+.nested-with-sub {
+  min-height: 24px;
+  padding-bottom: 0;
+}
+.nested-with-sub::after { display: none; }
+.nested-tabs > .nested-tab,
+.nested-with-sub > .nested-tab,
+.nested-tabs__secondary .nested-subtab {
+  border-bottom: 2px solid transparent;
+}
+.nested-tabs > .nested-tab.active { border-bottom-color: var(--copper); }
+.nested-with-sub > .nested-tab.active { border-bottom-color: transparent; }
+.nested-tabs__secondary .nested-subtab.active { border-bottom-color: var(--copper); }
+.nested-tabs__secondary { gap: var(--space-4); }
