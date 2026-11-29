@@ -5,5 +5,6 @@ import './styles/app.css'
 import './styles/ui-kit.css'
 import './styles/mobile.css'
 import './styles/board.css'
+import './styles/meeting.css'
 import './styles/pages.css'
 createVaporApp(App as any).mount('#app')

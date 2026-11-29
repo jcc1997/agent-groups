@@ -2,11 +2,13 @@
 import { computed, ref, watch } from 'vue'
 import type { BoardViewKind, Leader, Message, RoomKind, Route } from '../types'
 import { acceptance } from '../data'
+import { useViewport } from '../composables/useViewport'
 import BoardWorkspace from './BoardWorkspace.vue'
 import Icon from './Icon.vue'
 import LeaderConfig from './LeaderConfig.vue'
 import MessageCard from './MessageCard.vue'
 import Tabs from './ui/Tabs.vue'
+import NestedTabs from './ui/NestedTabs.vue'
 import Avatar from './ui/Avatar.vue'
 import Button from './ui/Button.vue'
 import Composer from './ui/Composer.vue'
@@ -37,6 +39,8 @@ const roomExpanded = ref(props.route.name === 'leader' || props.route.name === '
 const selectedId = computed(() => activeId.value)
 const leader = computed(() => props.leaders.find((l) => l.id === selectedId.value))
 const isConfig = computed(() => props.route.name === 'leader-config')
+const { size } = useViewport()
+const isSmall = computed(() => size.value === 'small')
 const room = computed<RoomKind>(() => (props.route.name === 'leader' ? props.route.room : 'direct'))
 const boardView = computed<BoardViewKind>(() => (props.route.name === 'leader' && props.route.room === 'meeting' ? props.route.boardView || 'board' : 'board'))
 const paneState = computed<'closed' | 'narrow' | 'open'>(() => {
@@ -106,6 +110,9 @@ function focusRoom() {
   if (paneOpen.value) roomExpanded.value = true
 }
 function selectLeader(leaderItem: Leader) {
+  // Clicking the already-selected leader while the list has focus should keep
+  // the list expanded; it must not trigger the open/collapse animation again.
+  if (leaderItem.id === activeId.value && !roomExpanded.value) return
   activeId.value = leaderItem.id
   paneOpen.value = true
   roomExpanded.value = true
@@ -192,17 +199,20 @@ function backToDirect() {
             </div>
           </div>
           <div v-if="!isConfig" class="room-tabs-row">
-            <Tabs
+            <NestedTabs
+              v-if="isSmall"
               :items="roomsFor(leader).map((r) => ({ id: r, label: roomLabel(r) }))"
               :model-value="room"
               :on-select="(id) => navigateRoom(id as RoomKind)"
+              :sub-items="room === 'meeting' ? [{ id: 'board', label: '白板' }, { id: 'chat', label: '讨论' }] : []"
+              :sub-value="boardView"
+              :on-sub-select="(id) => navigateBoardView(id as BoardViewKind)"
             />
             <Tabs
-              v-if="room === 'meeting'"
-              class="room-subtabs"
-              :items="[{ id: 'board', label: '白板' }, { id: 'chat', label: '讨论' }]"
-              :model-value="boardView"
-              :on-select="(id) => navigateBoardView(id as BoardViewKind)"
+              v-else
+              :items="roomsFor(leader).map((r) => ({ id: r, label: roomLabel(r) }))"
+              :model-value="room"
+              :on-select="(id) => navigateRoom(id as RoomKind)"
             />
           </div>
           <IconButton

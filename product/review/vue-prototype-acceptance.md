@@ -42,7 +42,10 @@ npm run dev
 - Mobile：页面栈；根页面显示 APP 底部 tab（Leader/项目/设置）；进入 leader/config/project 等 detail 隐藏 APP tabbar。
 - Mobile 顶部是一条上下文栏：返回 + 头像 + leader 名 + 当前 room/runtime/status + 设置入口；不再重复第二遍标题/头像。
 - Mobile room 无卡片外壳；直聊和会议共用固定底部输入框。
-- Meeting 的「白板/讨论」是「会议」右侧的小一号次级 tab，不再单独占一行。
+- Meeting 按屏宽三种实现：
+  - 大宽度 ≥1200：无白板/讨论 tab，白板与讨论左右分栏、竖线分隔；讨论复用普通聊天消息组件；
+  - 中宽度 721–1199：无 tab，白板为主，底部悬浮输入框，focus/点击输入框向上展开讨论；
+  - 小宽度 ≤720：嵌套 tab，`直聊/会议` 与右侧小号 `白板/讨论` 属同一个组件。
 - 会议 URL 编码当前子视图：`meeting/board` / `meeting/chat`；刷新可恢复。
 - Mobile 设置：目录隐藏，7 个 section 单列。
 
