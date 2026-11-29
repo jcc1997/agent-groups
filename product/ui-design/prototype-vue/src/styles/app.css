@@ -644,3 +644,25 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .nested-tab.active { color: var(--ink); font-weight: 600; border-bottom-color: var(--ink); }
 .nested-subtab { border: 0; background: none; padding: var(--space-1-5) 0 var(--space-2); font-size: 10.5px; color: var(--muted); border-bottom: 2px solid transparent; }
 .nested-subtab.active { color: var(--ink); border-bottom-color: var(--ink); }
+
+/* Boss messages mirror leader messages: avatar on the right, text right-aligned. */
+.msg.boss {
+  grid-template-columns: minmax(0, 1fr) 26px;
+}
+.msg.boss > .avatar {
+  order: 2;
+}
+.msg.boss .ui-message__body {
+  order: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.msg.boss .msg-meta {
+  justify-content: flex-end;
+  width: 100%;
+}
+.msg.boss .msg-text {
+  max-width: 100%;
+  text-align: left;
+}
