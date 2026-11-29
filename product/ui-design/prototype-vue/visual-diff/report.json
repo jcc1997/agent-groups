@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-29T07:24:52.135Z",
-  "generatedAtLocal": "2026/11/29 15:24:52",
+  "generatedAt": "2026-11-29T07:26:00.459Z",
+  "generatedAtLocal": "2026/11/29 15:26:00",
   "command": "node scripts/visual-diff.mjs",
   "threshold": 0.1,
   "settleMs": 350,
@@ -97,7 +97,7 @@
     "comparable": 4,
     "partial": 1,
     "structural": 3,
-    "meanRatio": 0.034769883662200754
+    "meanRatio": 0.034770263416727426
   },
   "results": [
     {
@@ -242,7 +242,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3608
+      "elapsedMs": 3553
     },
     {
       "pageId": "settings-access",
@@ -386,7 +386,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3023
+      "elapsedMs": 3039
     },
     {
       "pageId": "leaders-root",
@@ -540,7 +540,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3568
+      "elapsedMs": 3559
     },
     {
       "pageId": "leaders-root",
@@ -684,7 +684,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2976
+      "elapsedMs": 2984
     },
     {
       "pageId": "direct-l2",
@@ -838,7 +838,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3537
+      "elapsedMs": 3520
     },
     {
       "pageId": "direct-l2",
@@ -977,7 +977,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3002
+      "elapsedMs": 3049
     },
     {
       "pageId": "meeting-l1",
@@ -1131,7 +1131,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3576
+      "elapsedMs": 3596
     },
     {
       "pageId": "meeting-l1",
@@ -1148,10 +1148,10 @@
         "diff": "visual-diff/390x844/meeting-l1-diff.png"
       },
       "metrics": {
-        "diffPixels": 15216,
+        "diffPixels": 15217,
         "totalPixels": 329160,
-        "ratio": 0.04622675902296755,
-        "ratioPercent": 4.6227,
+        "ratio": 0.04622979705918095,
+        "ratioPercent": 4.623,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -1159,7 +1159,7 @@
           "height": 844
         },
         "bboxArea": 329160,
-        "bboxDensity": 0.04622675902296755,
+        "bboxDensity": 0.04622979705918095,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -1275,7 +1275,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2977
+      "elapsedMs": 2990
     }
   ],
   "failures": []

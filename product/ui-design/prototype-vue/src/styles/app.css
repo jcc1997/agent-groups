@@ -737,3 +737,9 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .nested-with-sub > .nested-tab { font-size: 14px; }
 .nested-tabs__secondary .nested-subtab { font-size: 12px; border-bottom-width: 2px; }
 .nested-tabs__secondary .nested-subtab.active { border-bottom-color: var(--copper); }
+
+/* The active secondary underline must paint above the 1px group rail. */
+.nested-with-sub::after { z-index: 0; }
+.nested-tabs__secondary { position: relative; z-index: 1; }
+.nested-subtab { position: relative; z-index: 2; }
+.nested-subtab.active { z-index: 3; }
