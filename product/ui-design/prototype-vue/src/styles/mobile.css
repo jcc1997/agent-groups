@@ -887,3 +887,8 @@
   .leader-row .ui-row__leading { position: static; left: auto; top: auto; margin: 0; transform: none; }
   .leader-row .leader-main { position: static; left: auto; right: auto; top: auto; opacity: 1; transform: none; pointer-events: auto; }
 }
+
+@media (max-width: 720px) {
+  .app[data-page="leaders"] .leader-layout.is-narrow .leader-index { display: block; }
+  .app[data-page="leaders"] .leader-layout.is-narrow .ui-split__main { display: none; }
+}

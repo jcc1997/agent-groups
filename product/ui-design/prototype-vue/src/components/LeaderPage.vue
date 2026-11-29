@@ -29,9 +29,11 @@ const props = defineProps<{
 const draft = ref('')
 const extraMessages = ref<Record<string, Message[]>>({})
 
-const activeId = ref(props.route.name === 'leader' || props.route.name === 'leader-config' ? props.route.leaderId : '')
-const paneOpen = ref(props.route.name === 'leader' || props.route.name === 'leader-config')
-const roomExpanded = ref(true)
+const isDesktop = typeof window !== 'undefined' && window.matchMedia('(min-width: 721px)').matches
+const routeLeaderId = props.route.name === 'leader' || props.route.name === 'leader-config' ? props.route.leaderId : ''
+const activeId = ref(routeLeaderId || (isDesktop ? props.leaders[0]?.id || '' : ''))
+const paneOpen = ref(Boolean(activeId.value))
+const roomExpanded = ref(props.route.name === 'leader' || props.route.name === 'leader-config')
 const selectedId = computed(() => activeId.value)
 const leader = computed(() => props.leaders.find((l) => l.id === selectedId.value))
 const isConfig = computed(() => props.route.name === 'leader-config')
@@ -48,9 +50,14 @@ watch(() => props.route, (next) => {
     paneOpen.value = true
     roomExpanded.value = true
   } else if (next.name === 'leaders') {
-    // Explicit back closes the room; focus-return only narrows it.
-    paneOpen.value = false
-    activeId.value = ''
+    // Desktop keeps the selected room as a narrow pane. Mobile stays a list.
+    if (isDesktop && activeId.value) {
+      paneOpen.value = true
+      roomExpanded.value = false
+    } else {
+      paneOpen.value = false
+      activeId.value = ''
+    }
   }
 })
 const messages = computed(() => {
