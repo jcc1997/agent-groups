@@ -168,6 +168,7 @@ onUnmounted(() => window.removeEventListener('hashchange', syncRoute))
         <span v-if="topbarSubtitle" class="topbar-sub">{{ topbarSubtitle }}</span>
       </div>
 
+      <span class="topbar-spacer"></span>
       <button
         v-if="isDetail && route.name === 'leader'"
         type="button"
@@ -176,8 +177,6 @@ onUnmounted(() => window.removeEventListener('hashchange', syncRoute))
         aria-label="Leader 配置"
         @click="openLeaderConfig"
       ><Icon name="settings" :size="17" /></button>
-
-      <span class="topbar-spacer"></span>
       <span class="conn"><span class="dot"></span>已连接</span>
       <div class="topbar-tools">
         <button class="icon-btn" title="搜索"><Icon name="search" /></button>
