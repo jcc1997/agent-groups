@@ -31,21 +31,26 @@ const extraMessages = ref<Record<string, Message[]>>({})
 
 const activeId = ref(props.route.name === 'leader' || props.route.name === 'leader-config' ? props.route.leaderId : '')
 const paneOpen = ref(props.route.name === 'leader' || props.route.name === 'leader-config')
+const roomExpanded = ref(true)
 const selectedId = computed(() => activeId.value)
 const leader = computed(() => props.leaders.find((l) => l.id === selectedId.value))
 const isConfig = computed(() => props.route.name === 'leader-config')
 const room = computed<RoomKind>(() => (props.route.name === 'leader' ? props.route.room : 'direct'))
 const boardView = computed<BoardViewKind>(() => (props.route.name === 'leader' && props.route.room === 'meeting' ? props.route.boardView || 'board' : 'board'))
-const paneState = computed<'closed' | 'open'>(() => (leader.value && paneOpen.value ? 'open' : 'closed'))
+const paneState = computed<'closed' | 'narrow' | 'open'>(() => {
+  if (!leader.value || !paneOpen.value) return 'closed'
+  return roomExpanded.value ? 'open' : 'narrow'
+})
 
 watch(() => props.route, (next) => {
   if (next.name === 'leader' || next.name === 'leader-config') {
     activeId.value = next.leaderId
     paneOpen.value = true
+    roomExpanded.value = true
   } else if (next.name === 'leaders') {
-    // Coming back to the list expands it again, but keep the row selected so
-    // the focus rail still has context.
+    // Explicit back closes the room; focus-return only narrows it.
     paneOpen.value = false
+    activeId.value = ''
   }
 })
 const messages = computed(() => {
@@ -87,9 +92,13 @@ function roomsFor(leaderItem: Leader): RoomKind[] {
   if (leaderItem.pending?.type === 'acceptance') rooms.push('acceptance')
   return rooms
 }
+function focusList() {
+  if (paneOpen.value) roomExpanded.value = false
+}
 function selectLeader(leaderItem: Leader) {
   activeId.value = leaderItem.id
   paneOpen.value = true
+  roomExpanded.value = true
   props.onNavigate(`#/leaders/${leaderItem.id}/direct`)
 }
 

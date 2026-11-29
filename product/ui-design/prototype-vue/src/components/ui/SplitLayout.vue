@@ -2,7 +2,7 @@
 const props = defineProps<{
   variant?: 'directory' | 'leader'
   collapsed?: boolean
-  state?: 'closed' | 'peek' | 'open'
+  state?: 'closed' | 'narrow' | 'open'
 }>()
 </script>
 
