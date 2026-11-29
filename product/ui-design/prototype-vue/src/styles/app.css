@@ -618,3 +618,20 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
     padding-left: var(--space-3-5);
   }
 }
+
+/* Compact desktop page header and room chrome. */
+.page-title { font-size: 32px; line-height: 1.1; }
+.page-head { margin-bottom: var(--space-4); }
+
+@media (min-width: 721px) {
+  .room-head { padding: var(--space-1-5) var(--space-5) 0; }
+  .room-body { padding: var(--space-3-5) var(--space-5) var(--space-5); }
+  .room-head-inner { max-width: 900px; }
+
+  /* Focus-left state: list is a comfortable column, not half the page. */
+  .leader-layout.is-narrow .leader-index {
+    width: min(420px, 42%);
+    flex-basis: min(420px, 42%);
+  }
+  .leader-layout.is-narrow .ui-split__main { flex: 1 1 auto; }
+}

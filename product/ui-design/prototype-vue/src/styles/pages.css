@@ -173,3 +173,29 @@
 }
 
 }
+
+/* Leader config uses the same directory + stacked sections as Settings. */
+.leader-config .split-page {
+  grid-template-columns: var(--settings-index) minmax(0, var(--settings-content));
+  gap: var(--settings-gap);
+}
+.leader-config .settings-index {
+  display: grid;
+  gap: var(--space-0-25);
+  padding-top: var(--space-1);
+  position: sticky;
+  top: 0;
+}
+.leader-config .set-section {
+  scroll-margin-top: var(--space-6);
+  padding-bottom: var(--space-7-5);
+  border-top: 1px solid var(--hair);
+  margin-bottom: var(--space-7-5);
+}
+.leader-config .set-section:last-child { margin-bottom: 0; }
+.leader-config .config-field { margin-top: var(--space-3-5); }
+.leader-config .config-head { margin-bottom: var(--space-6); }
+@media (max-width: 980px) {
+  .leader-config .split-page { display: block; }
+  .leader-config .settings-index { display: none; }
+}
