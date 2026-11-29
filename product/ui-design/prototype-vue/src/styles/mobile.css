@@ -909,3 +909,39 @@
     padding-top: var(--space-1);
   }
 }
+
+/* Persistent AppShell chrome: brand and connection stay mounted on detail. */
+@media (max-width: 720px) {
+  .app-topbar.is-detail .brand,
+  .app-topbar.is-detail .conn {
+    display: flex;
+  }
+  .app-topbar.is-detail .topbar-sub {
+    display: none;
+  }
+  .app-topbar.is-detail .brand-name {
+    display: inline !important;
+    font-size: 14px;
+  }
+  .app-topbar.is-detail .topbar-context {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .app-topbar.is-detail .topbar-title {
+    font-size: 14px;
+  }
+  .app-topbar.is-detail .topbar-avatar {
+    flex: 0 0 auto;
+  }
+  .app-topbar.is-detail .topbar-config {
+    flex: 0 0 auto;
+  }
+  .app-topbar.is-detail .conn {
+    margin-left: 0;
+    flex: 0 0 auto;
+  }
+}
+
+@media (max-width: 360px) {
+  .app-topbar.is-detail .brand-name { display: none !important; }
+}
