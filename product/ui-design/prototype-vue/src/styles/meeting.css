@@ -98,3 +98,60 @@
   border-top: 0;
   padding: 0;
 }
+
+/* Final meeting layout / unified floating composer. */
+.room-inner { display: flex; flex-direction: column; height: 100%; }
+.room-inner:has(.meeting-desktop),
+.room-inner:has(.meeting-medium) { max-width: 1096px; }
+.meeting-desktop, .meeting-medium, .meeting-mobile { flex: 1; min-height: 0; height: 100%; }
+
+.meeting-desktop { grid-template-columns: minmax(0, 1fr) 360px; align-items: stretch; }
+.meeting-desktop .board-content { overflow: auto; padding-right: var(--space-6); }
+.meeting-desktop .conversation { height: 100%; }
+.meeting-desktop .conversation-body { flex: 1; min-height: 0; overflow: auto; }
+.meeting-desktop .composer { padding: var(--space-3) 0 0; border: 0; }
+.meeting-desktop .composer .composer-box { border-radius: 12px; }
+
+/* Medium: one floating panel. Messages and composer share the same card;
+   no gap is inserted above the input. */
+.meeting-medium { position: relative; padding-bottom: 0; }
+.meeting-medium .board-content { height: 100%; overflow: auto; padding-bottom: var(--space-30); }
+.medium-panel {
+  position: absolute;
+  left: 50%;
+  bottom: var(--space-4);
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  width: min(640px, calc(100% - 48px));
+  max-height: min(560px, calc(100% - 32px));
+  background: var(--sheet);
+  border: 1px solid var(--hair-strong);
+  border-radius: 14px;
+  box-shadow: 0 18px 48px -18px rgba(27, 26, 23, .26);
+  overflow: hidden;
+  z-index: 2;
+}
+.medium-chat-body {
+  min-height: 0;
+  max-height: 360px;
+  overflow: auto;
+  padding: var(--space-4) var(--space-4) var(--space-3);
+  border-bottom: 1px solid var(--hair);
+}
+.medium-chat-body .meeting-timeline { max-width: none; }
+.medium-composer { padding: var(--space-2); }
+.medium-composer .composer-box { box-shadow: none; border-radius: 10px; }
+
+/* Mobile: no wrapper border; the floating composer itself owns the surface. */
+.mobile-meeting-composer {
+  padding: var(--space-2) var(--space-3) calc(var(--space-2) + var(--safe-bottom));
+  border-top: 0;
+  background: transparent;
+}
+.meeting-mobile { padding-bottom: calc(var(--space-14) + var(--space-6)); }
+.mobile-chat-view { padding: var(--space-4) var(--space-3-5); }
+
+@media (max-width: 720px) {
+  .medium-panel { display: none; }
+}

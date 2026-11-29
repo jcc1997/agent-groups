@@ -892,3 +892,11 @@
   .app[data-page="leaders"] .leader-layout.is-narrow .leader-index { display: block; }
   .app[data-page="leaders"] .leader-layout.is-narrow .ui-split__main { display: none; }
 }
+
+@media (max-width: 720px) {
+  .app[data-view="detail"] .room > .composer {
+    border-top: 0;
+    background: transparent;
+    padding: var(--space-2) var(--space-3) calc(var(--space-2) + var(--safe-bottom));
+  }
+}

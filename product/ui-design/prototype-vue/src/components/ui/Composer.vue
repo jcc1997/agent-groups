@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import Button from './Button.vue'
+import Icon from '../Icon.vue'
 
 const props = defineProps<{
   modelValue: string
@@ -17,17 +17,23 @@ function handleInput(event: Event) {
 
 <template>
   <div :class="['ui-composer', props.compact ? 'discussion-composer' : 'composer']">
-    <div class="composer-inner">
-    <input
-      :value="props.modelValue"
-      :placeholder="props.placeholder || '说点什么…'"
-      :aria-label="props.placeholder || '消息'"
-      @input="handleInput"
-      @keydown.enter="props.onSend"
-    />
-    <Button variant="solid" :size="props.compact ? 'sm' : 'md'" :on-click="props.onSend">
-      {{ props.sendLabel || '发送' }}
-    </Button>
+    <div class="composer-box">
+      <input
+        :value="props.modelValue"
+        :placeholder="props.placeholder || '说点什么…'"
+        :aria-label="props.placeholder || '消息'"
+        @input="handleInput"
+        @keydown.enter="props.onSend"
+      />
+      <button
+        class="composer-send"
+        type="button"
+        :aria-label="props.sendLabel || '发送'"
+        :disabled="!props.modelValue.trim()"
+        @click="props.onSend"
+      >
+        <Icon name="arrow-up" :size="15" />
+      </button>
     </div>
   </div>
 </template>

@@ -1,0 +1,44 @@
+@layer components {
+  .ui-composer { padding: 0; border: 0; background: none; }
+  .composer-box {
+    position: relative;
+    display: flex;
+    align-items: flex-end;
+    border: 1px solid var(--hair-strong);
+    border-radius: 12px;
+    background: var(--sheet);
+    box-shadow: 0 8px 28px -20px rgba(27, 26, 23, .3);
+    padding: var(--space-1-25) var(--space-1-5);
+    transition: border-color .15s var(--ease), box-shadow .15s var(--ease);
+  }
+  .composer-box:focus-within {
+    border-color: var(--copper);
+    box-shadow: 0 0 0 3px rgba(160, 78, 44, .1), 0 8px 28px -20px rgba(27, 26, 23, .3);
+  }
+  .composer-box input {
+    flex: 1;
+    min-width: 0;
+    min-height: 34px;
+    border: 0;
+    background: transparent;
+    padding: var(--space-1-5) var(--space-8) var(--space-1-5) var(--space-2);
+    font-size: 13px;
+    outline: none;
+  }
+  .composer-send {
+    position: absolute;
+    right: var(--space-1-5);
+    bottom: var(--space-1-5);
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--ink);
+    color: var(--sheet);
+  }
+  .composer-send:disabled { background: var(--hair-strong); color: var(--sheet); cursor: default; }
+  .discussion-composer .composer-box { border-radius: 10px; }
+  .discussion-composer .composer-box input { min-height: 30px; font-size: 12px; }
+}

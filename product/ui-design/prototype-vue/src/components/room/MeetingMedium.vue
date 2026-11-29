@@ -20,13 +20,13 @@ const chatOpen = ref(false)
   <div class="meeting-medium" :class="{ 'chat-open': chatOpen }">
     <BoardContent :page-id="props.pageId" :on-page-change="props.onPageChange" />
 
-    <div v-if="chatOpen" class="medium-chat" aria-live="polite">
-      <div class="medium-chat-head"><b>讨论</b><button type="button" @click="chatOpen = false">收起</button></div>
-      <div class="medium-chat-body"><MessageList :messages="props.messages" /></div>
-    </div>
-
-    <div class="medium-composer" @focusin="chatOpen = true" @click="chatOpen = true">
-      <Composer placeholder="说点什么…" :model-value="props.draft" :on-update="props.onUpdate" :on-send="props.onSend" />
+    <div class="medium-panel" :class="{ 'is-open': chatOpen }" @focusin="chatOpen = true" @click="chatOpen = true">
+      <div v-if="chatOpen" class="medium-chat-body" aria-live="polite">
+        <MessageList :messages="props.messages" />
+      </div>
+      <div class="medium-composer">
+        <Composer placeholder="说点什么…" :model-value="props.draft" :on-update="props.onUpdate" :on-send="props.onSend" />
+      </div>
     </div>
   </div>
 </template>
