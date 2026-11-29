@@ -2,11 +2,12 @@
 const props = defineProps<{
   variant?: 'directory' | 'leader'
   collapsed?: boolean
+  state?: 'closed' | 'peek' | 'open'
 }>()
 </script>
 
 <template>
-  <div :class="[props.variant === 'leader' ? 'leader-layout' : 'split-page', 'ui-split', { collapsed: props.collapsed }]">
+  <div :class="[props.variant === 'leader' ? 'leader-layout' : 'split-page', 'ui-split', props.state ? 'is-' + props.state : '', { collapsed: props.collapsed }]">
     <aside :class="[props.variant === 'leader' ? 'leader-index' : 'split-index', 'ui-split__index']">
       <slot name="index" />
     </aside>

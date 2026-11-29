@@ -864,3 +864,13 @@
   .app[data-view="detail"] .board-workspace { min-height: calc(100dvh - 140px); }
   .app[data-view="detail"] .discussion { padding-left: 0; padding-right: 0; }
 }
+
+@media (max-width: 720px) {
+  .leader-layout.is-closed .ui-split__main { display: none; }
+  .leader-layout.is-open { display: block; }
+  .leader-layout.is-open .leader-index { display: none; }
+  .leader-layout.is-open .ui-split__main { display: flex; }
+  .leader-layout.is-open .room { display: flex; }
+  .leader-layout.is-peek .ui-split__main { display: none; }
+  .pane-focus { display: none; }
+}

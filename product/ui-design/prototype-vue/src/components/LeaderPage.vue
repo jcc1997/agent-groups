@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { BoardViewKind, Leader, Message, RoomKind, Route } from '../types'
 import { acceptance } from '../data'
 import BoardWorkspace from './BoardWorkspace.vue'
@@ -30,15 +30,27 @@ const props = defineProps<{
 const draft = ref('')
 const extraMessages = ref<Record<string, Message[]>>({})
 
-const selectedId = computed(() => {
-  if (props.route.name === 'leader' || props.route.name === 'leader-config') return props.route.leaderId
-  return ''
-})
+const activeId = ref(props.route.name === 'leader' || props.route.name === 'leader-config' ? props.route.leaderId : '')
+const paneOpen = ref(props.route.name === 'leader' || props.route.name === 'leader-config')
+const selectedId = computed(() => activeId.value)
 const leader = computed(() => props.leaders.find((l) => l.id === selectedId.value))
 const isConfig = computed(() => props.route.name === 'leader-config')
 const room = computed<RoomKind>(() => (props.route.name === 'leader' ? props.route.room : 'direct'))
 const boardView = computed<BoardViewKind>(() => (props.route.name === 'leader' && props.route.room === 'meeting' ? props.route.boardView || 'board' : 'board'))
-const collapsed = computed(() => props.route.name === 'leader')
+const paneState = computed<'closed' | 'peek' | 'open'>(() => {
+  if (!leader.value) return 'closed'
+  return paneOpen.value ? 'open' : 'peek'
+})
+
+watch(() => props.route, (next) => {
+  if (next.name === 'leader' || next.name === 'leader-config') {
+    activeId.value = next.leaderId
+    paneOpen.value = true
+  } else if (next.name === 'leaders') {
+    activeId.value = ''
+    paneOpen.value = false
+  }
+})
 const messages = computed(() => {
   if (!leader.value) return []
   return [...leader.value.messages, ...(extraMessages.value[leader.value.id] || [])]
@@ -78,8 +90,25 @@ function roomsFor(leaderItem: Leader): RoomKind[] {
   if (leaderItem.pending?.type === 'acceptance') rooms.push('acceptance')
   return rooms
 }
+function isMobileViewport() {
+  return typeof window !== 'undefined' && window.matchMedia('(max-width: 720px)').matches
+}
 function selectLeader(leaderItem: Leader) {
-  props.onNavigate(`#/leaders/${leaderItem.id}/direct`)
+  activeId.value = leaderItem.id
+  if (isMobileViewport()) {
+    paneOpen.value = true
+    props.onNavigate(`#/leaders/${leaderItem.id}/direct`)
+  } else {
+    // Desktop: click only focuses the row. The right pane opens on its own focus.
+    paneOpen.value = false
+  }
+}
+function openPane() {
+  if (!leader.value) return
+  paneOpen.value = true
+  if (props.route.name !== 'leader' && props.route.name !== 'leader-config') {
+    props.onNavigate(`#/leaders/${leader.value.id}/direct`)
+  }
 }
 function roomLabel(value: RoomKind) {
   return value === 'direct' ? '直聊' : value === 'meeting' ? '会议' : '验收'
@@ -116,13 +145,13 @@ function backToDirect() {
 
 <template>
   <section class="leader-page">
-    <PageHeader title="Leader" :sub="props.leaders.length + ' 个 leader 需要你拍板；所有交互都在房间里。'">
+    <PageHeader title="Leader">
       <template #actions>
         <Button>＋ 创建 leader</Button>
       </template>
     </PageHeader>
 
-    <SplitLayout variant="leader" :collapsed="collapsed">
+    <SplitLayout variant="leader" :state="paneState">
       <template #index>
         <div class="index-head"><span>列表</span><span>{{ String(props.leaders.length).padStart(2, '0') }}</span></div>
         <ListRow
@@ -132,7 +161,7 @@ function backToDirect() {
           :active="item.id === selectedId"
           :on-click="() => selectLeader(item)"
         >
-          <template #leading><Avatar :name="item.name" /></template>
+          <template #leading><Avatar :name="item.name" :seed="item.id" /></template>
           <span class="leader-top">
             <span class="leader-name">{{ item.name }}</span>
             <span v-if="unread(item)" class="unread-dot"></span>
@@ -145,20 +174,26 @@ function backToDirect() {
         </ListRow>
       </template>
 
-      <section v-if="!leader" class="room empty-room">
-        <div class="room-body">
-          <EmptyState title="还没有选择 leader" description="选择左侧一个 leader，进入它的房间。" />
-        </div>
-      </section>
+      <button
+        v-if="leader && !paneOpen"
+        class="pane-focus"
+        type="button"
+        @click="openPane"
+        @focus="openPane"
+      >
+        <Avatar :name="leader.name" :seed="leader.id" size="md" />
+        <span class="pane-focus-label">打开房间</span>
+        <span class="pane-focus-arrow">→</span>
+      </button>
 
-      <section v-else class="room">
+      <section v-else-if="leader" class="room">
         <header class="room-head">
           <div class="room-head-inner">
           <div class="room-title-row">
             <IconButton label="返回全部 leader" :on-click="() => props.onNavigate('#/leaders')">
               <Icon name="arrow-left" :size="15" />
             </IconButton>
-            <Avatar :name="leader.name" size="md" />
+            <Avatar :name="leader.name" :seed="leader.id" size="md" />
             <div>
               <div class="room-name">{{ leader.name }}</div>
               <div class="room-meta">

@@ -172,7 +172,7 @@ onUnmounted(() => {
 
 <template>
   <section class="settings-page">
-    <PageHeader title="设置" sub="只放必要配置，不做复杂后台。" />
+    <PageHeader title="设置" />
 
     <SplitLayout variant="directory">
       <template #index>

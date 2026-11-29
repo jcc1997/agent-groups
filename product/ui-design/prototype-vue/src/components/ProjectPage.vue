@@ -31,7 +31,7 @@ function taskLabel(status: string) {
 
 <template>
   <section>
-    <PageHeader title="项目" sub="项目、需求、任务只读；白板在需求里。">
+    <PageHeader title="项目">
       <template #actions><Button>＋ 创建项目</Button></template>
     </PageHeader>
 

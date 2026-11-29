@@ -156,7 +156,7 @@ onUnmounted(() => window.removeEventListener('hashchange', syncRoute))
         <span class="brand-name">Agent Groups</span>
       </div>
 
-      <Avatar v-if="isDetail && activeLeader && route.name === 'leader'" :name="activeLeader.name" size="sm" class="topbar-avatar" />
+      <Avatar v-if="isDetail && activeLeader && route.name === 'leader'" :name="activeLeader.name" :seed="activeLeader.id" size="sm" class="topbar-avatar" />
 
       <div v-if="isDetail" class="topbar-context">
         <span class="topbar-title">{{ topbarTitle }}</span>
