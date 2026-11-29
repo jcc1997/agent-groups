@@ -95,6 +95,9 @@ function roomsFor(leaderItem: Leader): RoomKind[] {
 function focusList() {
   if (paneOpen.value) roomExpanded.value = false
 }
+function focusRoom() {
+  if (paneOpen.value) roomExpanded.value = true
+}
 function selectLeader(leaderItem: Leader) {
   activeId.value = leaderItem.id
   paneOpen.value = true
@@ -168,7 +171,7 @@ function backToDirect() {
         </div>
       </template>
 
-      <section v-if="leader && paneOpen" class="room">
+      <section v-if="leader && paneOpen" class="room" @focusin="focusRoom" @click="focusRoom">
         <header class="room-head">
           <div class="room-head-inner">
           <div class="room-title-row">
