@@ -801,3 +801,40 @@
     border-top: 1px solid var(--hair);
   }
 }
+
+/* Onboarding mobile: top-align the step, full-width visual, no floating card. */
+@media (max-width: 720px) {
+  .ob-scroll {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+  }
+  .ob-shell,
+  .ob-shell.has-setup {
+    margin: 0;
+    padding: var(--space-6) var(--space-4-5) var(--space-8);
+    gap: var(--space-6);
+    align-items: stretch;
+  }
+  .ob-visual {
+    align-self: stretch;
+    width: 100%;
+    margin-top: 0;
+  }
+  .ob-plate {
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+  .ob-plate-top {
+    padding-bottom: var(--space-3);
+    margin-bottom: var(--space-1);
+  }
+  .ob-foot {
+    min-height: var(--space-14);
+    padding: 0 var(--space-4-5) var(--safe-bottom);
+    background: var(--paper);
+  }
+}
