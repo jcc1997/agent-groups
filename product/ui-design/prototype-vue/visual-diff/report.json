@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-29T05:44:54.312Z",
-  "generatedAtLocal": "2026/11/29 13:44:54",
+  "generatedAt": "2026-11-29T05:45:37.711Z",
+  "generatedAtLocal": "2026/11/29 13:45:37",
   "command": "node scripts/visual-diff.mjs",
   "threshold": 0.1,
   "settleMs": 350,
@@ -92,12 +92,12 @@
     }
   ],
   "summary": {
-    "comparisons": 6,
-    "failures": 2,
+    "comparisons": 8,
+    "failures": 0,
     "comparable": 4,
     "partial": 1,
-    "structural": 1,
-    "meanRatio": 0.03521004965501411
+    "structural": 3,
+    "meanRatio": 0.03543080948474906
   },
   "results": [
     {
@@ -242,7 +242,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3589
+      "elapsedMs": 3534
     },
     {
       "pageId": "settings-access",
@@ -386,7 +386,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3062
+      "elapsedMs": 3017
     },
     {
       "pageId": "leaders-root",
@@ -540,7 +540,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3572
+      "elapsedMs": 3560
     },
     {
       "pageId": "leaders-root",
@@ -684,7 +684,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2986
+      "elapsedMs": 3018
     },
     {
       "pageId": "direct-l2",
@@ -838,7 +838,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3506
+      "elapsedMs": 3529
     },
     {
       "pageId": "direct-l2",
@@ -977,19 +977,306 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2993
-    }
-  ],
-  "failures": [
-    {
-      "pageId": "meeting-l1",
-      "viewport": "1440x1000",
-      "error": "vue: TimeoutError: Waiting for selector `.board-workspace` failed"
+      "elapsedMs": 2971
     },
     {
       "pageId": "meeting-l1",
+      "pageLabel": "会议 / 白板 · 林 leader（l1）",
+      "viewport": "1440x1000",
+      "width": 1440,
+      "height": 1000,
+      "comparability": "structural",
+      "originalFinalHash": "#/leaders/l1/meeting",
+      "vueFinalHash": "#/leaders/l1/meeting",
+      "files": {
+        "original": "visual-diff/1440x1000/meeting-l1-original.png",
+        "vue": "visual-diff/1440x1000/meeting-l1-vue.png",
+        "diff": "visual-diff/1440x1000/meeting-l1-diff.png"
+      },
+      "metrics": {
+        "diffPixels": 36196,
+        "totalPixels": 1440000,
+        "ratio": 0.025136111111111113,
+        "ratioPercent": 2.5136,
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 1440,
+          "height": 1000
+        },
+        "bboxArea": 1440000,
+        "bboxDensity": 0.025136111111111113,
+        "grid": {
+          "size": 24,
+          "changedCells": 576,
+          "totalCells": 576,
+          "coverage": 1
+        }
+      },
+      "stability": {
+        "original": {
+          "enabled": true,
+          "driftPixels": 0,
+          "driftTotalPixels": null,
+          "retried": false
+        },
+        "vue": {
+          "enabled": true,
+          "driftPixels": 0,
+          "driftTotalPixels": null,
+          "retried": false
+        }
+      },
+      "layout": {
+        "original": {
+          "title": "Leader · Agent Groups",
+          "scrollHeight": 1000,
+          "mainScrollHeight": 950,
+          "viewport": [
+            1440,
+            1000
+          ],
+          "landmarks": {
+            "topbar": [
+              0,
+              0,
+              1440,
+              56
+            ],
+            "sidebar": [
+              0,
+              56,
+              208,
+              944
+            ],
+            "tabbar": null,
+            "main": [
+              208,
+              56,
+              1232,
+              944
+            ],
+            "leaderIndex": null,
+            "room": null,
+            "board": [
+              248,
+              88,
+              1152,
+              890
+            ],
+            "settingsContent": null
+          }
+        },
+        "vue": {
+          "title": "Agent Groups · Vue Prototype",
+          "scrollHeight": 1000,
+          "mainScrollHeight": 960,
+          "viewport": [
+            1440,
+            1000
+          ],
+          "landmarks": {
+            "topbar": [
+              0,
+              0,
+              1440,
+              56
+            ],
+            "sidebar": [
+              0,
+              56,
+              208,
+              944
+            ],
+            "tabbar": null,
+            "main": [
+              208,
+              56,
+              1232,
+              944
+            ],
+            "leaderIndex": [
+              248,
+              139,
+              64,
+              833
+            ],
+            "room": [
+              328,
+              139,
+              1072,
+              833
+            ],
+            "board": [
+              414,
+              241,
+              900,
+              443
+            ],
+            "settingsContent": null
+          }
+        }
+      },
+      "diagnostics": {
+        "original": {
+          "consoleErrors": [],
+          "pageErrors": [],
+          "requestFailures": [],
+          "warnings": []
+        },
+        "vue": {
+          "consoleErrors": [],
+          "pageErrors": [],
+          "requestFailures": [],
+          "warnings": []
+        }
+      },
+      "elapsedMs": 3568
+    },
+    {
+      "pageId": "meeting-l1",
+      "pageLabel": "会议 / 白板 · 林 leader（l1）",
       "viewport": "390x844",
-      "error": "vue: TimeoutError: Waiting for selector `.board-workspace` failed"
+      "width": 390,
+      "height": 844,
+      "comparability": "structural",
+      "originalFinalHash": "#/leaders/l1/meeting",
+      "vueFinalHash": "#/leaders/l1/meeting",
+      "files": {
+        "original": "visual-diff/390x844/meeting-l1-original.png",
+        "vue": "visual-diff/390x844/meeting-l1-vue.png",
+        "diff": "visual-diff/390x844/meeting-l1-diff.png"
+      },
+      "metrics": {
+        "diffPixels": 15487,
+        "totalPixels": 329160,
+        "ratio": 0.047050066836796696,
+        "ratioPercent": 4.705,
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 390,
+          "height": 844
+        },
+        "bboxArea": 329160,
+        "bboxDensity": 0.047050066836796696,
+        "grid": {
+          "size": 24,
+          "changedCells": 576,
+          "totalCells": 576,
+          "coverage": 1
+        }
+      },
+      "stability": {
+        "original": {
+          "enabled": true,
+          "driftPixels": 0,
+          "driftTotalPixels": null,
+          "retried": false
+        },
+        "vue": {
+          "enabled": true,
+          "driftPixels": 0,
+          "driftTotalPixels": null,
+          "retried": false
+        }
+      },
+      "layout": {
+        "original": {
+          "title": "Leader · Agent Groups",
+          "scrollHeight": 844,
+          "mainScrollHeight": 735,
+          "viewport": [
+            390,
+            844
+          ],
+          "landmarks": {
+            "topbar": [
+              0,
+              0,
+              390,
+              54
+            ],
+            "sidebar": null,
+            "tabbar": [
+              0,
+              789,
+              390,
+              55
+            ],
+            "main": [
+              0,
+              54,
+              390,
+              735
+            ],
+            "leaderIndex": null,
+            "room": null,
+            "board": [
+              0,
+              54,
+              390,
+              724
+            ],
+            "settingsContent": null
+          }
+        },
+        "vue": {
+          "title": "Agent Groups · Vue Prototype",
+          "scrollHeight": 844,
+          "mainScrollHeight": 792,
+          "viewport": [
+            390,
+            844
+          ],
+          "landmarks": {
+            "topbar": [
+              0,
+              0,
+              390,
+              52
+            ],
+            "sidebar": null,
+            "tabbar": null,
+            "main": [
+              0,
+              52,
+              390,
+              792
+            ],
+            "leaderIndex": null,
+            "room": [
+              0,
+              52,
+              390,
+              792
+            ],
+            "board": [
+              14,
+              113,
+              362,
+              569
+            ],
+            "settingsContent": null
+          }
+        }
+      },
+      "diagnostics": {
+        "original": {
+          "consoleErrors": [],
+          "pageErrors": [],
+          "requestFailures": [],
+          "warnings": []
+        },
+        "vue": {
+          "consoleErrors": [],
+          "pageErrors": [],
+          "requestFailures": [],
+          "warnings": []
+        }
+      },
+      "elapsedMs": 3006
     }
-  ]
+  ],
+  "failures": []
 }

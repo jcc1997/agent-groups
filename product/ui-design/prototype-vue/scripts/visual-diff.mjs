@@ -82,7 +82,7 @@ const PAGES = [
     label: '会议 / 白板 · 林 leader（l1）',
     originalRoute: '#/leaders/l1/meeting',
     vueRoute: '#/leaders/l1/meeting',
-    waitFor: { original: '.nboard', vue: '.board-workspace' },
+    waitFor: { original: '.nboard', vue: '.meeting-desktop, .meeting-medium, .meeting-mobile, .board-workspace' },
     comparability: 'structural',
     expected:
       'IA 已变：原 HTML 的会议是内容区里的独立整页白板（保留全局左栏，但没有 leader 列表/房间头，讨论浮层固定在右下，移动端用底部「白板/讨论」tabbar）；Vue 的会议在 workspace 房间内，保留全局左栏、leader 列表、房间头和白板/讨论切换，移动端是详情页栈且隐藏底部 tabbar。布局、容器宽度、讨论区位置均不同。',
@@ -490,7 +490,7 @@ async function readLayout(page) {
         main: rect('main'),
         leaderIndex: rect('.leader-index'),
         room: rect('.room'),
-        board: rect('.board-workspace, .nboard'),
+        board: rect('.meeting-desktop, .meeting-medium, .meeting-mobile, .board-workspace, .nboard'),
         settingsContent: rect('.settings-content'),
       },
     }
