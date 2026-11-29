@@ -155,3 +155,20 @@
 @media (max-width: 720px) {
   .medium-panel { display: none; }
 }
+
+/* The composer is a normal child of the medium panel; old absolute-position
+   rules must not remove it from the panel's height. */
+.medium-panel .medium-composer {
+  position: static;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  transform: none;
+  width: auto;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: var(--space-2);
+}
+.medium-panel .medium-composer .composer-box { width: 100%; }

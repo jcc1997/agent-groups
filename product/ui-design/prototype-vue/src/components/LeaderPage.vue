@@ -31,21 +31,34 @@ const props = defineProps<{
 const draft = ref('')
 const extraMessages = ref<Record<string, Message[]>>({})
 
-const isDesktop = typeof window !== 'undefined' && window.matchMedia('(min-width: 721px)').matches
+const { size } = useViewport()
+const isDesktop = computed(() => size.value !== 'small')
+const initialDesktop = isDesktop.value
 const routeLeaderId = props.route.name === 'leader' || props.route.name === 'leader-config' ? props.route.leaderId : ''
-const activeId = ref(routeLeaderId || (isDesktop ? props.leaders[0]?.id || '' : ''))
+const activeId = ref(routeLeaderId || (initialDesktop ? props.leaders[0]?.id || '' : ''))
 const paneOpen = ref(Boolean(activeId.value))
 const roomExpanded = ref(props.route.name === 'leader' || props.route.name === 'leader-config')
 const selectedId = computed(() => activeId.value)
 const leader = computed(() => props.leaders.find((l) => l.id === selectedId.value))
 const isConfig = computed(() => props.route.name === 'leader-config')
-const { size } = useViewport()
 const isSmall = computed(() => size.value === 'small')
 const room = computed<RoomKind>(() => (props.route.name === 'leader' ? props.route.room : 'direct'))
 const boardView = computed<BoardViewKind>(() => (props.route.name === 'leader' && props.route.room === 'meeting' ? props.route.boardView || 'board' : 'board'))
 const paneState = computed<'closed' | 'narrow' | 'open'>(() => {
   if (!leader.value || !paneOpen.value) return 'closed'
   return roomExpanded.value ? 'open' : 'narrow'
+})
+
+watch(size, (next) => {
+  if (next !== 'small' && !activeId.value) {
+    activeId.value = props.leaders[0]?.id || ''
+    paneOpen.value = Boolean(activeId.value)
+    roomExpanded.value = false
+  }
+  if (next === 'small' && props.route.name === 'leaders') {
+    activeId.value = ''
+    paneOpen.value = false
+  }
 })
 
 watch(() => props.route, (next) => {
@@ -55,7 +68,7 @@ watch(() => props.route, (next) => {
     roomExpanded.value = true
   } else if (next.name === 'leaders') {
     // Desktop keeps the selected room as a narrow pane. Mobile stays a list.
-    if (isDesktop && activeId.value) {
+    if (isDesktop.value && activeId.value) {
       paneOpen.value = true
       roomExpanded.value = false
     } else {
