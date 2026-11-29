@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { Project, Route } from '../types'
 import Icon from './Icon.vue'
 import Button from './ui/Button.vue'
@@ -22,7 +22,18 @@ const projectId = computed(() => {
 })
 const project = computed(() => props.projects.find((p) => p.id === projectId.value) || props.projects[0])
 const isSettings = computed(() => props.route.name === 'project-settings')
-const requirement = computed(() => project.value?.requirements[0])
+const expandedId = ref(project.value?.requirements[0]?.id || '')
+watch(projectId, () => {
+  expandedId.value = project.value?.requirements[0]?.id || ''
+})
+
+function toggleRequirement(id: string) {
+  expandedId.value = expandedId.value === id ? '' : id
+}
+
+function requirementStatusLabel(status: string) {
+  return status === 'done' ? '已完成' : status === 'closed' ? '已归档' : '进行中'
+}
 
 function taskLabel(status: string) {
   return status === 'done' ? '已完成' : status === 'in_progress' ? '进行中' : status === 'blocked' ? '阻塞' : '待开始'
@@ -78,26 +89,40 @@ function taskLabel(status: string) {
             </Button>
           </div>
 
-          <template v-if="requirement">
-            <div class="doc-section"><div class="doc-label">需求</div><div class="doc-text">{{ requirement.title }}</div></div>
-            <div class="doc-section"><div class="doc-label">目标</div><div class="doc-text">{{ requirement.goal }}</div></div>
-            <div class="doc-section"><div class="doc-label">验收标准</div><div class="doc-text">{{ requirement.criteria }}</div></div>
-            <div class="doc-section"><div class="doc-label">硬约束</div><div class="doc-text">{{ requirement.constraints }}</div></div>
-            <div class="doc-section">
-              <div class="doc-label">任务（只读）</div>
-              <div class="task-list">
-                <ListRow v-for="task in requirement.tasks" :key="task.id" variant="setting">
-                  <span class="task-title">{{ task.title }}</span>
-                  <template #trailing>
-                    <span class="task-owner">{{ task.owner }}</span>
-                    <span class="task-status" :class="task.status">{{ taskLabel(task.status) }}</span>
-                    <span class="task-time">{{ task.at }}</span>
-                  </template>
-                </ListRow>
+          <div class="requirement-list">
+            <article
+              v-for="req in project.requirements"
+              :key="req.id"
+              class="requirement-item"
+              :class="{ expanded: expandedId === req.id }"
+            >
+              <button type="button" class="requirement-summary" @click="toggleRequirement(req.id)">
+                <span class="requirement-title">{{ req.title }}</span>
+                <span class="requirement-meta">
+                  <span class="requirement-status" :class="{ done: req.status === 'done' }">{{ requirementStatusLabel(req.status) }}</span>
+                  <span class="requirement-count">{{ req.tasks.length }} 个任务</span>
+                  <Icon name="chevron-right" :size="14" class="requirement-chevron" />
+                </span>
+              </button>
+              <div v-if="expandedId === req.id" class="requirement-detail">
+                <div class="doc-section"><div class="doc-label">目标</div><div class="doc-text">{{ req.goal }}</div></div>
+                <div class="doc-section"><div class="doc-label">验收标准</div><div class="doc-text">{{ req.criteria }}</div></div>
+                <div class="doc-section"><div class="doc-label">硬约束</div><div class="doc-text">{{ req.constraints }}</div></div>
+                <div class="doc-section">
+                  <div class="doc-label">任务（只读）</div>
+                  <ListRow v-for="task in req.tasks" :key="task.id" variant="setting">
+                    <span class="task-title">{{ task.title }}</span>
+                    <template #trailing>
+                      <span class="task-owner">{{ task.owner }}</span>
+                      <span class="task-status" :class="task.status">{{ taskLabel(task.status) }}</span>
+                      <span class="task-time">{{ task.at }}</span>
+                    </template>
+                  </ListRow>
+                </div>
               </div>
-            </div>
-          </template>
-          <div v-else class="doc-section"><div class="doc-text muted">还没有需求。</div></div>
+            </article>
+          </div>
+          <div v-if="!project.requirements.length" class="doc-section"><div class="doc-text muted">还没有需求。</div></div>
         </template>
       </div>
     </SplitLayout>

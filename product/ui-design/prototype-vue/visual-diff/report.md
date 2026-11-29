@@ -1,6 +1,6 @@
 # Visual Regression Report — 原 HTML vs Vue 原型
 
-- 生成时间：2026/11/29 22:41:53（2026-11-29T14:41:53.888Z）
+- 生成时间：2026/11/29 22:49:41（2026-11-29T14:49:41.478Z）
 - 运行命令：`node scripts/visual-diff.mjs`
 - 输出目录：`visual-diff/`
 - 浏览器：Chrome/158.0.8127.88（headless，deviceScaleFactor=1）
@@ -82,7 +82,7 @@
 
 | 视口 | 可比性 | Diff / Total | Ratio | 稳定性 drift（原始 / Vue） | 耗时 | 文件 |
 | --- | --- | --- | ---: | --- | ---: | --- |
-| 1440x1000 | 不可比（结构性） | 37,211 / 1,440,000 | 2.58% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/leaders-root-original.png) / [vue](1440x1000/leaders-root-vue.png) / [diff](1440x1000/leaders-root-diff.png) |
+| 1440x1000 | 不可比（结构性） | 37,211 / 1,440,000 | 2.58% | 0 px / 0 px ✓ | 3.5s | [original](1440x1000/leaders-root-original.png) / [vue](1440x1000/leaders-root-vue.png) / [diff](1440x1000/leaders-root-diff.png) |
 | 1024x900 | 不可比（结构性） | 34,542 / 921,600 | 3.75% | 0 px / 0 px ✓ | 3.5s | [original](1024x900/leaders-root-original.png) / [vue](1024x900/leaders-root-vue.png) / [diff](1024x900/leaders-root-diff.png) |
 | 390x844 | 部分可比 | 13,028 / 329,160 | 3.96% | 0 px / 0 px ✓ | 3.0s | [original](390x844/leaders-root-original.png) / [vue](390x844/leaders-root-vue.png) / [diff](390x844/leaders-root-diff.png) |
 
@@ -97,7 +97,7 @@
 | --- | --- | --- | ---: | --- | ---: | --- |
 | 1440x1000 | 可比 | 33,433 / 1,440,000 | 2.32% | 0 px / 0 px ✓ | 3.5s | [original](1440x1000/direct-l2-original.png) / [vue](1440x1000/direct-l2-vue.png) / [diff](1440x1000/direct-l2-diff.png) |
 | 1024x900 | 可比 | 30,890 / 921,600 | 3.35% | 0 px / 0 px ✓ | 3.5s | [original](1024x900/direct-l2-original.png) / [vue](1024x900/direct-l2-vue.png) / [diff](1024x900/direct-l2-diff.png) |
-| 390x844 | 可比 | 19,433 / 329,160 | 5.90% | 0 px / 0 px ✓ | 2.9s | [original](390x844/direct-l2-original.png) / [vue](390x844/direct-l2-vue.png) / [diff](390x844/direct-l2-diff.png) |
+| 390x844 | 可比 | 19,433 / 329,160 | 5.90% | 0 px / 0 px ✓ | 3.0s | [original](390x844/direct-l2-original.png) / [vue](390x844/direct-l2-vue.png) / [diff](390x844/direct-l2-diff.png) |
 
 ### meeting-l1 · 会议 / 白板 · 林 leader（l1）
 

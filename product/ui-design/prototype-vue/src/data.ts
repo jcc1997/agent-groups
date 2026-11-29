@@ -58,6 +58,19 @@ export const projects: Project[] = [
     description: '三个人用的家庭记账工具。',
     requirements: [
       {
+        id: 'r1',
+        title: 'R1：Excel 导入',
+        status: 'done',
+        goal: '把旧账本 Excel 导入为交易记录，字段不丢，导入前可预览。',
+        criteria: '支持 .xlsx；字段映射可调整；重复行提示；导入后可回滚。',
+        constraints: '只读导入，不改原文件。',
+        tasks: [
+          { id: 't0a', title: 'Excel 解析', status: 'done', owner: '阿岚', at: '3 天前' },
+          { id: 't0b', title: '字段映射预览', status: 'done', owner: '小北', at: '2 天前' },
+          { id: 't0c', title: '重复行检测', status: 'done', owner: '木木', at: '昨天' },
+        ],
+      },
+      {
         id: 'r2',
         title: 'R2：每月预算 + 月报',
         status: 'open',
@@ -69,6 +82,19 @@ export const projects: Project[] = [
           { id: 't2', title: '超支提示与首页标红', status: 'in_progress', owner: '小北', at: '今天 09:40' },
           { id: 't3', title: '月报图表', status: 'blocked', owner: '木木', at: '今天 10:10' },
           { id: 't4', title: 'JSON 导出', status: 'backlog', owner: '未分配', at: '—' },
+        ],
+      },
+      {
+        id: 'r3',
+        title: 'R3：家庭共享',
+        status: 'open',
+        goal: '允许家庭成员加入同一本账，按人区分记录并共享分类。',
+        criteria: '可邀请成员；成员记账有署名；分类共享；权限只读/可写可控。',
+        constraints: '不做实时同步；先做同一局域网。',
+        tasks: [
+          { id: 't5', title: '成员邀请', status: 'backlog', owner: '未分配', at: '—' },
+          { id: 't6', title: '记录署名', status: 'backlog', owner: '未分配', at: '—' },
+          { id: 't7', title: '共享分类', status: 'backlog', owner: '未分配', at: '—' },
         ],
       },
     ],

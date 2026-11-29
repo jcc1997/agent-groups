@@ -813,3 +813,31 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .msg-images { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
 .msg-images img { max-width: 220px; max-height: 180px; border-radius: 8px; border: 1px solid var(--hair); display: block; }
 .msg.boss .msg-images { justify-content: flex-end; }
+
+/* Project overview: expandable requirement list. */
+.requirement-list { margin-top: var(--space-5); border-top: 1px solid var(--hair); }
+.requirement-item { border-bottom: 1px solid var(--hair); }
+.requirement-summary {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  border: 0;
+  background: none;
+  padding: var(--space-4) 0;
+  text-align: left;
+}
+.requirement-summary:hover { background: var(--sheet-2); }
+.requirement-title { font-family: var(--serif); font-size: var(--space-5); font-weight: 500; }
+.requirement-meta { display: flex; align-items: center; gap: var(--space-3); flex: 0 0 auto; }
+.requirement-status, .requirement-count { font-family: var(--mono); font-size: 9px; color: var(--muted); }
+.requirement-status.done { color: var(--green); }
+.requirement-chevron { color: var(--muted); transition: transform .18s var(--ease); }
+.requirement-item.expanded .requirement-chevron { transform: rotate(90deg); }
+.requirement-detail { padding-bottom: var(--space-3); }
+@media (max-width: 720px) {
+  .requirement-title { font-size: 17px; }
+  .requirement-meta { gap: var(--space-2); }
+  .requirement-count { display: none; }
+}
