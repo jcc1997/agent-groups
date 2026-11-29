@@ -707,9 +707,10 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 }
 .nested-tabs > .nested-tab,
 .nested-with-sub > .nested-tab {
-  border-bottom: 3px solid transparent;
+  border-bottom: 2px solid transparent;
 }
 .nested-tabs > .nested-tab.active { border-bottom-color: var(--ink); }
+.nested-tabs { padding-bottom: 0; }
 .nested-with-sub {
   position: relative;
   display: flex;
@@ -734,5 +735,5 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   padding-bottom: var(--space-2);
 }
 .nested-with-sub > .nested-tab { font-size: 14px; }
-.nested-tabs__secondary .nested-subtab { font-size: 12px; border-bottom-width: 3px; }
-.nested-tabs__secondary .nested-subtab.active { border-bottom-color: var(--ink); }
+.nested-tabs__secondary .nested-subtab { font-size: 12px; border-bottom-width: 2px; }
+.nested-tabs__secondary .nested-subtab.active { border-bottom-color: var(--copper); }
