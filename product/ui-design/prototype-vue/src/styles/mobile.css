@@ -871,6 +871,4 @@
   .leader-layout.is-open .leader-index { display: none; }
   .leader-layout.is-open .ui-split__main { display: flex; }
   .leader-layout.is-open .room { display: flex; }
-  .leader-layout.is-peek .ui-split__main { display: none; }
-  .pane-focus { display: none; }
 }

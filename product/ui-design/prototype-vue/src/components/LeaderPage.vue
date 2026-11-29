@@ -10,7 +10,6 @@ import Tabs from './ui/Tabs.vue'
 import Avatar from './ui/Avatar.vue'
 import Button from './ui/Button.vue'
 import Composer from './ui/Composer.vue'
-import EmptyState from './ui/EmptyState.vue'
 import IconButton from './ui/IconButton.vue'
 import ListRow from './ui/ListRow.vue'
 import MessageBubble from './ui/MessageBubble.vue'
@@ -37,10 +36,7 @@ const leader = computed(() => props.leaders.find((l) => l.id === selectedId.valu
 const isConfig = computed(() => props.route.name === 'leader-config')
 const room = computed<RoomKind>(() => (props.route.name === 'leader' ? props.route.room : 'direct'))
 const boardView = computed<BoardViewKind>(() => (props.route.name === 'leader' && props.route.room === 'meeting' ? props.route.boardView || 'board' : 'board'))
-const paneState = computed<'closed' | 'peek' | 'open'>(() => {
-  if (!leader.value) return 'closed'
-  return paneOpen.value ? 'open' : 'peek'
-})
+const paneState = computed<'closed' | 'open'>(() => (leader.value && paneOpen.value ? 'open' : 'closed'))
 
 watch(() => props.route, (next) => {
   if (next.name === 'leader' || next.name === 'leader-config') {
@@ -91,32 +87,12 @@ function roomsFor(leaderItem: Leader): RoomKind[] {
   if (leaderItem.pending?.type === 'acceptance') rooms.push('acceptance')
   return rooms
 }
-function isMobileViewport() {
-  return typeof window !== 'undefined' && window.matchMedia('(max-width: 720px)').matches
-}
-function focusList() {
-  if (!paneOpen.value) return
-  paneOpen.value = false
-  props.onNavigate('#/leaders')
-}
 function selectLeader(leaderItem: Leader) {
   activeId.value = leaderItem.id
-  if (isMobileViewport()) {
-    paneOpen.value = true
-    props.onNavigate(`#/leaders/${leaderItem.id}/direct`)
-  } else {
-    // Desktop: click only focuses the row. The right pane opens on its own focus.
-    paneOpen.value = false
-    if (props.route.name !== 'leaders') props.onNavigate('#/leaders')
-  }
-}
-function openPane() {
-  if (!leader.value) return
   paneOpen.value = true
-  if (props.route.name !== 'leader' && props.route.name !== 'leader-config') {
-    props.onNavigate(`#/leaders/${leader.value.id}/direct`)
-  }
+  props.onNavigate(`#/leaders/${leaderItem.id}/direct`)
 }
+
 function roomLabel(value: RoomKind) {
   return value === 'direct' ? '直聊' : value === 'meeting' ? '会议' : '验收'
 }
@@ -183,19 +159,7 @@ function backToDirect() {
         </div>
       </template>
 
-      <button
-        v-if="leader && !paneOpen"
-        class="pane-focus"
-        type="button"
-        @click="openPane"
-        @focus="openPane"
-      >
-        <Avatar :name="leader.name" :seed="leader.id" size="md" />
-        <span class="pane-focus-label">打开房间</span>
-        <span class="pane-focus-arrow">→</span>
-      </button>
-
-      <section v-else-if="leader" class="room">
+      <section v-if="leader && paneOpen" class="room">
         <header class="room-head">
           <div class="room-head-inner">
           <div class="room-title-row">
