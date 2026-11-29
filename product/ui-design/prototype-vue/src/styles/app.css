@@ -501,3 +501,64 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .leader-layout.is-narrow { grid-template-columns: minmax(0, 1fr) 420px; gap: var(--space-4); }
 .leader-layout.is-narrow .leader-index { opacity: 1; pointer-events: auto; }
 .leader-layout.is-narrow .ui-split__main { min-width: 0; }
+
+/* Leader list collapse animation: width transitions, row height stays fixed,
+   text fades/slides, avatar moves down into the row center. */
+@media (min-width: 721px) {
+  .leader-layout {
+    display: flex;
+    gap: var(--space-6);
+    transition: gap .32s var(--ease);
+  }
+  .leader-index {
+    flex: 0 0 var(--layout-leader-index);
+    width: var(--layout-leader-index);
+    transition: width .32s var(--ease), flex-basis .32s var(--ease), opacity .18s var(--ease);
+  }
+  .leader-layout .ui-split__main {
+    flex: 1 1 auto;
+    min-width: 0;
+    transition: flex-basis .32s var(--ease);
+  }
+  .leader-layout.is-closed .leader-index { width: 100%; flex-basis: 100%; }
+  .leader-layout.is-closed .ui-split__main { display: none; }
+  .leader-layout.is-open .leader-index { width: 64px; flex-basis: 64px; }
+  .leader-layout.is-narrow .leader-index { width: calc(100% - 444px); flex-basis: calc(100% - 444px); }
+  .leader-layout.is-narrow .ui-split__main { flex: 0 0 420px; }
+
+  .leader-row {
+    position: relative;
+    display: block;
+    height: 90px;
+    padding: 0;
+    overflow: hidden;
+  }
+  .leader-row .ui-row__leading {
+    position: absolute;
+    left: var(--space-3-5);
+    top: var(--space-3-5);
+    margin: 0;
+    transition: left .32s var(--ease), top .32s var(--ease), transform .32s var(--ease);
+  }
+  .leader-row .leader-main {
+    position: absolute;
+    left: var(--space-14);
+    right: var(--space-3);
+    top: var(--space-3-5);
+    display: grid;
+    opacity: 1;
+    transform: translateX(0);
+    transition: opacity .18s var(--ease), transform .24s var(--ease);
+  }
+  .leader-layout.is-open .leader-row .ui-row__leading {
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+  }
+  .leader-layout.is-open .leader-row .leader-main {
+    display: grid;
+    opacity: 0;
+    transform: translateX(-6px);
+    pointer-events: none;
+  }
+}
