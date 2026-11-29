@@ -841,3 +841,6 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   .requirement-meta { gap: var(--space-2); }
   .requirement-count { display: none; }
 }
+
+/* Leader page fills the main content box; subtract only real chrome. */
+.leader-page { height: 100%; min-height: 0; }

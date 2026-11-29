@@ -945,3 +945,7 @@
 @media (max-width: 360px) {
   .app-topbar.is-detail .brand-name { display: none !important; }
 }
+
+@media (max-width: 720px) {
+  .app[data-view="detail"] .leader-page { height: 100%; }
+}
