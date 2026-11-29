@@ -72,7 +72,6 @@ function taskLabel(status: string) {
           <div class="project-head">
             <div>
               <h2 class="project-title">{{ project.name }}</h2>
-              <p class="project-sub">{{ project.description }}</p>
             </div>
             <Button size="sm" :on-click="() => props.onNavigate(`#/projects/${project.id}/settings`)">
               项目设置

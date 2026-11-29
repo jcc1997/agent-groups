@@ -16,7 +16,7 @@ const pageTabs = computed(() => boardPages.map((p) => ({ id: p.id, label: p.titl
 
 <template>
   <section class="board-content" aria-label="需求白板">
-    <PageHeader variant="board" kicker="需求决议白板" title="支付对账" sub="所有会议共用 · 当前最新结论" />
+    <PageHeader variant="board" title="支付对账" />
     <Tabs class="ui-page-tabs" :items="pageTabs" :model-value="props.pageId" :on-select="props.onPageChange" />
     <div class="board-blocks" role="document" aria-label="白板正文">
       <BoardBlock v-for="block in page.blocks" :key="block.id" :block="block" />

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-29T14:24:03.797Z",
-  "generatedAtLocal": "2026/11/29 22:24:03",
+  "generatedAt": "2026-11-29T14:30:02.308Z",
+  "generatedAtLocal": "2026/11/29 22:30:02",
   "command": "node scripts/visual-diff.mjs",
   "threshold": 0.1,
   "settleMs": 350,
@@ -103,7 +103,7 @@
     "comparable": 6,
     "partial": 1,
     "structural": 5,
-    "meanRatio": 0.03369600233069066
+    "meanRatio": 0.033438092597708725
   },
   "results": [
     {
@@ -248,7 +248,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3566
+      "elapsedMs": 3559
     },
     {
       "pageId": "settings-access",
@@ -392,7 +392,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3524
+      "elapsedMs": 3492
     },
     {
       "pageId": "settings-access",
@@ -536,7 +536,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3000
+      "elapsedMs": 2988
     },
     {
       "pageId": "leaders-root",
@@ -690,7 +690,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3576
+      "elapsedMs": 3559
     },
     {
       "pageId": "leaders-root",
@@ -988,7 +988,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2967
+      "elapsedMs": 2983
     },
     {
       "pageId": "direct-l2",
@@ -1142,7 +1142,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3535
+      "elapsedMs": 3540
     },
     {
       "pageId": "direct-l2",
@@ -1296,7 +1296,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3518
+      "elapsedMs": 3530
     },
     {
       "pageId": "direct-l2",
@@ -1435,7 +1435,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2977
+      "elapsedMs": 2973
     },
     {
       "pageId": "meeting-l1",
@@ -1452,10 +1452,10 @@
         "diff": "visual-diff/1440x1000/meeting-l1-diff.png"
       },
       "metrics": {
-        "diffPixels": 35371,
+        "diffPixels": 35036,
         "totalPixels": 1440000,
-        "ratio": 0.024563194444444443,
-        "ratioPercent": 2.4563,
+        "ratio": 0.024330555555555557,
+        "ratioPercent": 2.4331,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -1463,7 +1463,7 @@
           "height": 1000
         },
         "bboxArea": 1440000,
-        "bboxDensity": 0.024563194444444443,
+        "bboxDensity": 0.024330555555555557,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -1589,7 +1589,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3575
+      "elapsedMs": 3582
     },
     {
       "pageId": "meeting-l1",
@@ -1606,10 +1606,10 @@
         "diff": "visual-diff/1024x900/meeting-l1-diff.png"
       },
       "metrics": {
-        "diffPixels": 30437,
+        "diffPixels": 30193,
         "totalPixels": 921600,
-        "ratio": 0.03302625868055555,
-        "ratioPercent": 3.3026,
+        "ratio": 0.03276150173611111,
+        "ratioPercent": 3.2762,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -1617,7 +1617,7 @@
           "height": 900
         },
         "bboxArea": 921600,
-        "bboxDensity": 0.03302625868055555,
+        "bboxDensity": 0.03276150173611111,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -1743,7 +1743,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3506
+      "elapsedMs": 3532
     },
     {
       "pageId": "meeting-l1",
@@ -1760,10 +1760,10 @@
         "diff": "visual-diff/390x844/meeting-l1-diff.png"
       },
       "metrics": {
-        "diffPixels": 15291,
+        "diffPixels": 14436,
         "totalPixels": 329160,
-        "ratio": 0.046454611738971925,
-        "ratioPercent": 4.6455,
+        "ratio": 0.043857090776522056,
+        "ratioPercent": 4.3857,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -1771,7 +1771,7 @@
           "height": 844
         },
         "bboxArea": 329160,
-        "bboxDensity": 0.046454611738971925,
+        "bboxDensity": 0.043857090776522056,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -1887,7 +1887,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2976
+      "elapsedMs": 3012
     }
   ],
   "failures": []

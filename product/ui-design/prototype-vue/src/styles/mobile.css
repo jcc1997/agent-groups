@@ -832,7 +832,7 @@
 
 /* Meeting mobile: full-bleed room + secondary tabs in the room header. */
 @media (max-width: 720px) {
-  .app[data-view="detail"] .main { padding: 0; }
+  .app[data-section="leaders"][data-view="detail"] .main { padding: 0; }
   .app[data-view="detail"] .leader-page { height: calc(100dvh - 52px); min-height: 0; }
   .app[data-view="detail"] .leader-layout { min-height: 0; }
   .app[data-view="detail"] .room {
@@ -856,6 +856,9 @@
 }
 
 @media (max-width: 720px) {
+  .app[data-section="projects"][data-view="detail"] .main {
+    padding: var(--space-4) var(--space-3-5) var(--space-8);
+  }
   .leader-layout.is-closed .ui-split__main { display: none; }
   .leader-layout.is-open { display: block; }
   .leader-layout.is-open .leader-index { display: none; }

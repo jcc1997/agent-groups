@@ -68,7 +68,7 @@ const topbarSubtitle = computed(() => {
     return `${roomLabel} · ${leader.runtime} · ${status}`
   }
   if (current.name === 'leader-config') return activeLeader.value?.name || ''
-  if (current.name === 'project' || current.name === 'project-settings') return activeProject.value?.description || '项目'
+  if (current.name === 'project' || current.name === 'project-settings') return ''
   return ''
 })
 function openLeaderConfig() {
