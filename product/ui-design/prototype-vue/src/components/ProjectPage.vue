@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { Project, Route } from '../types'
-import Icon from './Icon.vue'
+import type { Project, Requirement, Route, Task } from '../types'
+import { boardPages } from '../data'
+import BoardContent from './room/BoardContent.vue'
 import Button from './ui/Button.vue'
 import Field from './ui/Field.vue'
+import Icon from './Icon.vue'
 import IconButton from './ui/IconButton.vue'
 import ListRow from './ui/ListRow.vue'
 import PageHeader from './ui/PageHeader.vue'
@@ -22,21 +24,47 @@ const projectId = computed(() => {
 })
 const project = computed(() => props.projects.find((p) => p.id === projectId.value) || props.projects[0])
 const isSettings = computed(() => props.route.name === 'project-settings')
-const expandedId = ref(project.value?.requirements[0]?.id || '')
+const view = ref<'overview' | 'requirement' | 'board'>('overview')
+const selectedReqId = ref('')
+const expandedTaskId = ref('')
+const boardPageId = ref('p1')
+
+const selectedReq = computed<Requirement | undefined>(() =>
+  project.value?.requirements.find((req) => req.id === selectedReqId.value),
+)
+
 watch(projectId, () => {
-  expandedId.value = project.value?.requirements[0]?.id || ''
+  view.value = 'overview'
+  selectedReqId.value = ''
+  expandedTaskId.value = ''
+})
+watch(selectedReqId, () => {
+  expandedTaskId.value = ''
+  boardPageId.value = boardPages[0]?.id || 'p1'
 })
 
-function toggleRequirement(id: string) {
-  expandedId.value = expandedId.value === id ? '' : id
+function openRequirement(req: Requirement) {
+  selectedReqId.value = req.id
+  view.value = 'requirement'
 }
-
-function requirementStatusLabel(status: string) {
-  return status === 'done' ? '已完成' : status === 'closed' ? '已归档' : '进行中'
+function openBoard() {
+  view.value = 'board'
 }
-
-function taskLabel(status: string) {
+function backToOverview() {
+  view.value = 'overview'
+  selectedReqId.value = ''
+}
+function backToRequirement() {
+  view.value = 'requirement'
+}
+function toggleTask(id: string) {
+  expandedTaskId.value = expandedTaskId.value === id ? '' : id
+}
+function taskLabel(status: Task['status']) {
   return status === 'done' ? '已完成' : status === 'in_progress' ? '进行中' : status === 'blocked' ? '阻塞' : '待开始'
+}
+function requirementStatus(status: string) {
+  return status === 'done' ? '已完成' : '进行中'
 }
 </script>
 
@@ -79,7 +107,7 @@ function taskLabel(status: string) {
           </div>
         </template>
 
-        <template v-else>
+        <template v-else-if="view === 'overview'">
           <div class="project-head">
             <div>
               <h2 class="project-title">{{ project.name }}</h2>
@@ -89,40 +117,104 @@ function taskLabel(status: string) {
             </Button>
           </div>
 
-          <div class="requirement-list">
-            <article
+          <div class="requirement-grid">
+            <button
               v-for="req in project.requirements"
               :key="req.id"
-              class="requirement-item"
-              :class="{ expanded: expandedId === req.id }"
+              type="button"
+              class="requirement-card"
+              @click="openRequirement(req)"
             >
-              <button type="button" class="requirement-summary" @click="toggleRequirement(req.id)">
+              <div class="requirement-card-top">
                 <span class="requirement-title">{{ req.title }}</span>
-                <span class="requirement-meta">
-                  <span class="requirement-status" :class="{ done: req.status === 'done' }">{{ requirementStatusLabel(req.status) }}</span>
-                  <span class="requirement-count">{{ req.tasks.length }} 个任务</span>
-                  <Icon name="chevron-right" :size="14" class="requirement-chevron" />
-                </span>
-              </button>
-              <div v-if="expandedId === req.id" class="requirement-detail">
-                <div class="doc-section"><div class="doc-label">目标</div><div class="doc-text">{{ req.goal }}</div></div>
-                <div class="doc-section"><div class="doc-label">验收标准</div><div class="doc-text">{{ req.criteria }}</div></div>
-                <div class="doc-section"><div class="doc-label">硬约束</div><div class="doc-text">{{ req.constraints }}</div></div>
-                <div class="doc-section">
-                  <div class="doc-label">任务（只读）</div>
-                  <ListRow v-for="task in req.tasks" :key="task.id" variant="setting">
-                    <span class="task-title">{{ task.title }}</span>
-                    <template #trailing>
-                      <span class="task-owner">{{ task.owner }}</span>
-                      <span class="task-status" :class="task.status">{{ taskLabel(task.status) }}</span>
-                      <span class="task-time">{{ task.at }}</span>
-                    </template>
-                  </ListRow>
-                </div>
+                <span class="requirement-status" :class="{ done: req.status === 'done' }">{{ requirementStatus(req.status) }}</span>
               </div>
-            </article>
+              <p class="requirement-card-goal">{{ req.goal }}</p>
+              <div class="requirement-card-foot">
+                <span>{{ req.tasks.length }} 个任务</span>
+                <span>查看详情 <Icon name="chevron-right" :size="13" /></span>
+              </div>
+            </button>
           </div>
           <div v-if="!project.requirements.length" class="doc-section"><div class="doc-text muted">还没有需求。</div></div>
+
+          <div class="knowledge-section">
+            <div class="doc-label">知识库</div>
+            <div class="knowledge-row">README.md <span>项目说明与运行方式</span></div>
+            <div class="knowledge-row">决策记录.md <span>预算/导入相关决策</span></div>
+          </div>
+        </template>
+
+        <template v-else-if="view === 'requirement' && selectedReq">
+          <div class="detail-bar project-detail-bar">
+            <IconButton label="返回项目" :on-click="backToOverview">
+              <Icon name="arrow-left" :size="15" />
+            </IconButton>
+            <span class="kicker">需求</span>
+          </div>
+          <div class="project-head">
+            <div>
+              <div class="kicker">{{ selectedReq.id.toUpperCase() }}</div>
+              <h2 class="project-title">{{ selectedReq.title }}</h2>
+            </div>
+            <span class="requirement-status" :class="{ done: selectedReq.status === 'done' }">{{ requirementStatus(selectedReq.status) }}</span>
+          </div>
+
+          <div class="doc-section"><div class="doc-label">目标</div><div class="doc-text">{{ selectedReq.goal }}</div></div>
+          <div class="doc-section"><div class="doc-label">验收标准</div><div class="doc-text">{{ selectedReq.criteria }}</div></div>
+          <div class="doc-section"><div class="doc-label">硬约束</div><div class="doc-text">{{ selectedReq.constraints }}</div></div>
+
+          <div class="doc-section">
+            <div class="doc-label">任务（只读）</div>
+            <div class="task-list">
+              <article v-for="task in selectedReq.tasks" :key="task.id" class="task-item">
+                <button type="button" class="task-summary" @click="toggleTask(task.id)">
+                  <span class="task-title">{{ task.title }}</span>
+                  <span class="task-meta">
+                    <span>{{ task.owner }}</span>
+                    <span class="task-status" :class="task.status">{{ taskLabel(task.status) }}</span>
+                    <Icon name="chevron-right" :size="13" class="task-chevron" />
+                  </span>
+                </button>
+                <div v-if="expandedTaskId === task.id" class="task-detail">
+                  <div class="task-detail-grid">
+                    <span>负责人</span><b>{{ task.owner }}</b>
+                    <span>更新时间</span><b>{{ task.at }}</b>
+                    <span v-if="task.mr">MR</span><b v-if="task.mr">{{ task.mr }}</b>
+                    <span v-if="task.branch">分支</span><b v-if="task.branch" class="mono">{{ task.branch }}</b>
+                  </div>
+                  <p v-if="task.detail" class="task-detail-text">{{ task.detail }}</p>
+                </div>
+              </article>
+            </div>
+          </div>
+
+          <div class="doc-section">
+            <div class="doc-label">验收记录</div>
+            <div class="doc-text muted">尚未验收；leader 自验后在这里生成记录。</div>
+          </div>
+
+          <div class="requirement-board-card">
+            <div>
+              <div class="doc-label">需求决议白板</div>
+              <div class="doc-text">所有会议共享 · 范围 / 方案 / 风险 / 待讨论</div>
+            </div>
+            <Button size="sm" :on-click="openBoard">打开白板</Button>
+          </div>
+        </template>
+
+        <template v-else-if="view === 'board' && selectedReq">
+          <div class="detail-bar project-detail-bar">
+            <IconButton label="返回需求" :on-click="backToRequirement">
+              <Icon name="arrow-left" :size="15" />
+            </IconButton>
+            <span class="kicker">{{ selectedReq.title }}</span>
+          </div>
+          <BoardContent
+            :page-id="boardPageId"
+            :title="selectedReq.title + ' · 决议白板'"
+            :on-page-change="(id) => boardPageId = id"
+          />
         </template>
       </div>
     </SplitLayout>

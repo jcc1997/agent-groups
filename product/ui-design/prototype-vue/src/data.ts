@@ -65,9 +65,9 @@ export const projects: Project[] = [
         criteria: '支持 .xlsx；字段映射可调整；重复行提示；导入后可回滚。',
         constraints: '只读导入，不改原文件。',
         tasks: [
-          { id: 't0a', title: 'Excel 解析', status: 'done', owner: '阿岚', at: '3 天前' },
-          { id: 't0b', title: '字段映射预览', status: 'done', owner: '小北', at: '2 天前' },
-          { id: 't0c', title: '重复行检测', status: 'done', owner: '木木', at: '昨天' },
+          { id: 't0a', title: 'Excel 解析', status: 'done', owner: '阿岚', at: '3 天前', mr: 'MR !101', branch: 'main @ 0f2a1c3', detail: '解析 .xlsx 的 sheet/列头，保留原始行号；空行和合并单元格已在导入时提示。' },
+          { id: 't0b', title: '字段映射预览', status: 'done', owner: '小北', at: '2 天前', mr: 'MR !104', branch: 'main @ 7b3d9e1', detail: '导入前展示字段映射和样例数据，可手动改目标字段。' },
+          { id: 't0c', title: '重复行检测', status: 'done', owner: '木木', at: '昨天', mr: 'MR !108', branch: 'main @ 1a9bdee', detail: '按日期+金额+备注判重，重复行高亮但不阻塞导入。' },
         ],
       },
       {
@@ -78,10 +78,10 @@ export const projects: Project[] = [
         criteria: '预算可设/可改；超支提示与首页标红；月报总计正确；导出 JSON 可用。',
         constraints: '零第三方依赖；图表自己画。',
         tasks: [
-          { id: 't1', title: '预算数据模型', status: 'done', owner: '阿岚', at: '昨天' },
-          { id: 't2', title: '超支提示与首页标红', status: 'in_progress', owner: '小北', at: '今天 09:40' },
-          { id: 't3', title: '月报图表', status: 'blocked', owner: '木木', at: '今天 10:10' },
-          { id: 't4', title: 'JSON 导出', status: 'backlog', owner: '未分配', at: '—' },
+          { id: 't1', title: '预算数据模型', status: 'done', owner: '阿岚', at: '昨天', mr: 'MR !112', branch: 'main @ 3c8f2b0', detail: '预算按 category + month 建唯一键，支持软删除和历史版本。' },
+          { id: 't2', title: '超支提示与首页标红', status: 'in_progress', owner: '小北', at: '今天 09:40', mr: 'MR !116 (draft)', branch: 'feat/budget-overrun', detail: '记一笔后按 category 累计当月支出，超过预算时在表单和首页同时提示。' },
+          { id: 't3', title: '月报图表', status: 'blocked', owner: '木木', at: '今天 10:10', detail: '图表数据已齐，但月报导出格式未定；等财务口径确认后继续。' },
+          { id: 't4', title: 'JSON 导出', status: 'backlog', owner: '未分配', at: '—', detail: '按需求导出月报 JSON，包含 budget、actual、variance 三个字段。' },
         ],
       },
       {
@@ -92,9 +92,9 @@ export const projects: Project[] = [
         criteria: '可邀请成员；成员记账有署名；分类共享；权限只读/可写可控。',
         constraints: '不做实时同步；先做同一局域网。',
         tasks: [
-          { id: 't5', title: '成员邀请', status: 'backlog', owner: '未分配', at: '—' },
-          { id: 't6', title: '记录署名', status: 'backlog', owner: '未分配', at: '—' },
-          { id: 't7', title: '共享分类', status: 'backlog', owner: '未分配', at: '—' },
+          { id: 't5', title: '成员邀请', status: 'backlog', owner: '未分配', at: '—', detail: '生成一次性邀请链接，成员接受后加入同一本账。' },
+          { id: 't6', title: '记录署名', status: 'backlog', owner: '未分配', at: '—', detail: '每条记录展示记账人；成员只能改自己的记录。' },
+          { id: 't7', title: '共享分类', status: 'backlog', owner: '未分配', at: '—', detail: '分类对全体成员可见，新增分类需要 owner 确认。' },
         ],
       },
     ],

@@ -69,6 +69,9 @@ export interface Task {
   status: 'done' | 'in_progress' | 'blocked' | 'backlog'
   owner: string
   at: string
+  detail?: string
+  mr?: string
+  branch?: string
 }
 
 export interface Requirement {

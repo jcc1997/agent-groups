@@ -8,6 +8,7 @@ import { boardPages } from '../../data'
 const props = defineProps<{
   pageId: string
   onPageChange: (id: string) => void
+  title?: string
 }>()
 
 const page = computed(() => boardPages.find((p) => p.id === props.pageId) || boardPages[0])
@@ -16,7 +17,7 @@ const pageTabs = computed(() => boardPages.map((p) => ({ id: p.id, label: p.titl
 
 <template>
   <section class="board-content" aria-label="需求白板">
-    <PageHeader variant="board" title="支付对账" />
+    <PageHeader variant="board" :title="props.title || '支付对账'" />
     <Tabs class="ui-page-tabs" :items="pageTabs" :model-value="props.pageId" :on-select="props.onPageChange" />
     <div class="board-blocks" role="document" aria-label="白板正文">
       <BoardBlock v-for="block in page.blocks" :key="block.id" :block="block" />
