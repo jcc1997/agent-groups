@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
+import { useEventListener } from '@vueuse/core'
 import Button from './ui/Button.vue'
 import Field from './ui/Field.vue'
 import ListRow from './ui/ListRow.vue'
@@ -28,7 +29,7 @@ const team = [
 
 const active = ref<string>('basic')
 const root = ref<HTMLElement | null>(null)
-let scroller: HTMLElement | null = null
+const scroller = ref<HTMLElement | null>(null)
 
 function scrollTo(id: string, anchor: string) {
   active.value = id
@@ -36,8 +37,8 @@ function scrollTo(id: string, anchor: string) {
 }
 
 function onScroll() {
-  if (!scroller) return
-  const top = scroller.getBoundingClientRect().top + 88
+  if (!scroller.value) return
+  const top = scroller.value.getBoundingClientRect().top + 88
   let current: string = sections[0].id
   for (const section of sections) {
     const el = document.getElementById(section.anchor)
@@ -47,11 +48,11 @@ function onScroll() {
 }
 
 onMounted(() => {
-  scroller = root.value?.closest<HTMLElement>('.room-body') ?? null
-  scroller?.addEventListener('scroll', onScroll, { passive: true })
+  scroller.value = root.value?.closest<HTMLElement>('.room-body') ?? null
   onScroll()
 })
-onUnmounted(() => scroller?.removeEventListener('scroll', onScroll))
+
+useEventListener(scroller, 'scroll', onScroll, { passive: true })
 </script>
 
 <template>

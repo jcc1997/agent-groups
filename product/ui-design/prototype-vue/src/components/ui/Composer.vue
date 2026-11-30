@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useFileDialog } from '@vueuse/core'
 import Icon from '../Icon.vue'
 import type { ComposerPayload } from '../../types'
 
@@ -12,8 +13,12 @@ const props = defineProps<{
 }>()
 
 const editor = ref<HTMLElement | null>(null)
-const fileInput = ref<HTMLInputElement | null>(null)
 const images = ref<string[]>([])
+const { open: openFileDialog, onChange: onFileDialogChange } = useFileDialog({
+  multiple: true,
+  accept: 'image/*',
+  reset: true,
+})
 
 const hasText = computed(() => props.modelValue.replace(/<[^>]*>/g, '').trim().length > 0)
 const canSend = computed(() => hasText.value || images.value.length > 0)
@@ -44,7 +49,7 @@ function onKeydown(event: KeyboardEvent) {
   }
 }
 function pickFiles() {
-  fileInput.value?.click()
+  openFileDialog()
 }
 function addFiles(files: FileList | null) {
   if (!files) return
@@ -53,10 +58,9 @@ function addFiles(files: FileList | null) {
     images.value.push(URL.createObjectURL(file))
   }
 }
-function onFileChange(event: Event) {
-  addFiles((event.target as HTMLInputElement).files)
-  ;(event.target as HTMLInputElement).value = ''
-}
+onFileDialogChange((files) => {
+  addFiles(files)
+})
 function onPaste(event: ClipboardEvent) {
   const files = event.clipboardData?.files
   if (files?.length) {
@@ -109,7 +113,6 @@ onBeforeUnmount(() => {
           <Icon name="arrow-up" :size="15" />
         </button>
       </div>
-      <input ref="fileInput" class="composer-file" type="file" accept="image/*" multiple @change="onFileChange" />
     </div>
   </div>
 </template>

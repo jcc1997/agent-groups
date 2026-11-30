@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, ref } from 'vue'
+import { useEventListener } from '@vueuse/core'
 import type { Route } from '../types'
 import type { NavSection } from '../router'
 import AppTopbar from './AppTopbar.vue'
@@ -20,22 +21,24 @@ const compact = computed(() => navWidth.value < 104)
 
 let startX = 0
 let startWidth = 0
+let dragging = false
+
 function onPointerMove(event: PointerEvent) {
+  if (!dragging) return
   navWidth.value = Math.min(320, Math.max(56, startWidth + event.clientX - startX))
 }
 function onPointerUp() {
-  window.removeEventListener('pointermove', onPointerMove)
-  window.removeEventListener('pointerup', onPointerUp)
+  if (!dragging) return
+  dragging = false
   document.body.style.userSelect = ''
   document.body.style.cursor = ''
 }
 function startResize(event: PointerEvent) {
+  dragging = true
   startX = event.clientX
   startWidth = navWidth.value
   document.body.style.userSelect = 'none'
   document.body.style.cursor = 'col-resize'
-  window.addEventListener('pointermove', onPointerMove)
-  window.addEventListener('pointerup', onPointerUp)
 }
 function resizeBy(delta: number) {
   navWidth.value = Math.min(320, Math.max(56, navWidth.value + delta))
@@ -44,7 +47,9 @@ function onResizerKeydown(event: KeyboardEvent) {
   if (event.key === 'ArrowLeft') { event.preventDefault(); resizeBy(-16) }
   if (event.key === 'ArrowRight') { event.preventDefault(); resizeBy(16) }
 }
-onBeforeUnmount(onPointerUp)
+useEventListener(window, 'pointermove', onPointerMove, { passive: true })
+useEventListener(window, 'pointerup', onPointerUp)
+useEventListener(window, 'blur', onPointerUp)
 </script>
 
 <template>

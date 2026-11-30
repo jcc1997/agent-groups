@@ -1,14 +1,21 @@
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed } from 'vue'
+import { useMediaQuery, useWindowSize } from '@vueuse/core'
 
 export type ViewportSize = 'small' | 'medium' | 'large'
 
+/**
+ * Single viewport source. Media queries are the truth for layout mode;
+ * useWindowSize is kept only for callers that need the raw width.
+ */
 export function useViewport() {
-  const width = ref(typeof window !== 'undefined' ? window.innerWidth : 1440)
-  function update() {
-    width.value = window.innerWidth
-  }
-  onMounted(() => window.addEventListener('resize', update))
-  onUnmounted(() => window.removeEventListener('resize', update))
-  const size = computed<ViewportSize>(() => (width.value <= 720 ? 'small' : width.value < 1200 ? 'medium' : 'large'))
+  const isSmall = useMediaQuery('(max-width: 720px)')
+  const isMedium = useMediaQuery('(min-width: 721px) and (max-width: 1199px)')
+  const { width } = useWindowSize()
+  const size = computed<ViewportSize>(() => {
+    // Media queries are authoritative; width is the pre-mount/first-paint fallback.
+    if (isSmall.value || width.value <= 720) return 'small'
+    if (isMedium.value || width.value < 1200) return 'medium'
+    return 'large'
+  })
   return { width, size }
 }

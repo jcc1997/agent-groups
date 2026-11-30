@@ -102,7 +102,6 @@
   font-size: 12px;
   line-height: 1;
 }
-.composer-file { display: none; }
 
 /* Mobile composers: give the send action a real inset from the box edge. */
 @media (max-width: 720px) {

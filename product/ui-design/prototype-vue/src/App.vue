@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, reactive, ref, watchEffect } from 'vue'
 import type { Leader, MeetingState, Project, Route } from './types'
 import { leaders as initialLeaders, meetingMessages, projects as initialProjects } from './data'
 import { navigate, parseRoute, routeMeta, routePath } from './router'
+import { useEventListener, useRafFn, useToggle } from '@vueuse/core'
 import { useViewport } from './composables/useViewport'
 import { leaderStatusLabel, roomLabel } from './lib/leader'
 import AccessGate from './components/AccessGate.vue'
@@ -19,7 +20,7 @@ const entered = ref(Boolean(token))
 // In-memory prototype flow, but the current step is carried by the URL so a
 // refresh/deep link can restore the same screen. No localStorage.
 const onboarded = ref(Boolean(token) && (skipOnboarding || params.get('onboarded') === '1'))
-const dark = ref(false)
+const [dark, toggleDark] = useToggle(false)
 const route = ref<Route>(parseRoute())
 const leaders = ref<Leader[]>(initialLeaders)
 const projects = ref<Project[]>(initialProjects)
@@ -72,12 +73,18 @@ function openLeaderConfig() {
   if (activeLeader.value) go(routePath({ name: 'leader-config', leaderId: activeLeader.value.id }))
 }
 
-function syncRoute() {
-  route.value = parseRoute()
-  window.requestAnimationFrame(() => {
+const { resume: scheduleScrollReset, pause: pauseScrollReset } = useRafFn(
+  () => {
     const main = document.querySelector<HTMLElement>('.main')
     if (main) main.scrollTop = 0
-  })
+    pauseScrollReset()
+  },
+  { immediate: false },
+)
+
+function syncRoute() {
+  route.value = parseRoute()
+  scheduleScrollReset()
 }
 function go(path: string) {
   navigate(path)
@@ -107,8 +114,7 @@ function onEnter(value: string) {
   replaceQuery({ token: value.trim() })
 }
 function toggleTheme() {
-  dark.value = !dark.value
-  document.documentElement.dataset.theme = dark.value ? 'dark' : 'light'
+  toggleDark()
 }
 function onFinishOnboarding() {
   onboarded.value = true
@@ -116,11 +122,11 @@ function onFinishOnboarding() {
   if (!location.hash) navigate(routePath({ name: 'leaders' }))
 }
 
-onMounted(() => {
+watchEffect(() => {
   document.documentElement.dataset.theme = dark.value ? 'dark' : 'light'
-  window.addEventListener('hashchange', syncRoute)
 })
-onUnmounted(() => window.removeEventListener('hashchange', syncRoute))
+
+useEventListener(window, 'hashchange', syncRoute)
 </script>
 
 <template>

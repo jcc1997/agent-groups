@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useEventListener } from '@vueuse/core'
 import type { Leader, Route } from '../types'
 import Avatar from './ui/Avatar.vue'
 import Button from './ui/Button.vue'
@@ -56,7 +57,7 @@ const activeId = ref<SectionId>(
   props.route.name === 'settings' ? normalizeSection(props.route.section) : 'access',
 )
 
-let scroller: HTMLElement | null = null
+const scroller = ref<HTMLElement | null>(null)
 let raf = 0
 let suppressUntil = 0
 let pendingScroll: { id: SectionId; from: number } | null = null
@@ -75,16 +76,16 @@ function statusClass(status: Leader['status']): string {
 }
 
 function readActive(): SectionId {
-  if (!scroller) return activeId.value
-  const line = scroller.getBoundingClientRect().top + 56
+  if (!scroller.value) return activeId.value
+  const line = scroller.value.getBoundingClientRect().top + 56
   let current: SectionId = 'access'
   for (const section of sections) {
     const el = document.getElementById(section.anchor)
     if (el && el.getBoundingClientRect().top <= line) current = section.id
   }
   const atBottom =
-    scroller.scrollHeight > scroller.clientHeight + 4 &&
-    scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2
+    scroller.value.scrollHeight > scroller.value.clientHeight + 4 &&
+    scroller.value.scrollTop + scroller.value.clientHeight >= scroller.value.scrollHeight - 2
   return atBottom ? 'about' : current
 }
 
@@ -115,7 +116,7 @@ function selectSection(id: SectionId) {
   }
   // App.vue resets .main's scroll position in a rAF after every hash change;
   // remember where we were so the watcher can restore it before scrolling.
-  pendingScroll = { id, from: scroller ? scroller.scrollTop : 0 }
+  pendingScroll = { id, from: scroller.value ? scroller.value.scrollTop : 0 }
   props.onNavigate(routePath({ name: 'settings', section: id }))
 }
 
@@ -141,16 +142,14 @@ watch(
     pendingScroll = null
     // Wait for App.vue's own rAF scroll reset, then undo it and scroll to the section.
     requestAnimationFrame(() => {
-      if (pending && scroller) scroller.scrollTop = pending.from
+      if (pending && scroller.value) scroller.value.scrollTop = pending.from
       scrollToSection(next)
     })
   },
 )
 
 onMounted(() => {
-  scroller = document.querySelector<HTMLElement>('.main')
-  scroller?.addEventListener('scroll', onScroll, { passive: true })
-  window.addEventListener('resize', onScroll, { passive: true })
+  scroller.value = document.querySelector<HTMLElement>('.main')
 
   const initial =
     props.route.name === 'settings' && props.route.section
@@ -160,13 +159,14 @@ onMounted(() => {
     nextTick(() => scrollToSection(initial, 'auto'))
     return
   }
-  if (scroller) scroller.scrollTop = 0
+  if (scroller.value) scroller.value.scrollTop = 0
   nextTick(syncActive)
 })
 
+useEventListener(scroller, 'scroll', onScroll, { passive: true })
+useEventListener(window, 'resize', onScroll, { passive: true })
+
 onUnmounted(() => {
-  scroller?.removeEventListener('scroll', onScroll)
-  window.removeEventListener('resize', onScroll)
   if (raf) cancelAnimationFrame(raf)
 })
 </script>
