@@ -895,3 +895,19 @@
     text-overflow: ellipsis;
   }
 }
+
+/* Align the detail back arrow's visual left edge with the global brand mark. */
+@media (max-width: 720px) {
+  .contextbar {
+    padding-left: var(--space-3);
+  }
+  .contextbar-back {
+    width: var(--space-8);
+    margin-left: calc(var(--space-1) * -1);
+    justify-items: start;
+  }
+}
+
+@media (max-width: 720px) {
+  .contextbar-back svg { transform: translateX(-2px); }
+}

@@ -9,7 +9,6 @@ import Icon from './Icon.vue'
 import LeaderConfig from './LeaderConfig.vue'
 import MessageCard from './MessageCard.vue'
 import Tabs from './ui/Tabs.vue'
-import NestedTabs from './ui/NestedTabs.vue'
 import Avatar from './ui/Avatar.vue'
 import Button from './ui/Button.vue'
 import Composer from './ui/Composer.vue'
@@ -222,8 +221,9 @@ function backToDirect() {
             </div>
           </div>
           <div v-if="!isConfig" class="room-tabs-row">
-            <NestedTabs
+            <Tabs
               v-if="isSmall"
+              variant="nested"
               :items="roomsFor(leader).map((r) => ({
                 id: r,
                 label: roomLabel(r),

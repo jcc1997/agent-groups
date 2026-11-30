@@ -842,3 +842,11 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 
 /* Leader page fills the main content box; subtract only real chrome. */
 .leader-page { height: 100%; min-height: 0; }
+
+/* Parent group and active subtab both show a border; subtab is lighter. */
+.nested-with-sub > .nested-tab.active {
+  border-bottom-color: var(--copper);
+}
+.nested-tabs__secondary .nested-subtab.active {
+  border-bottom-color: rgba(160, 78, 44, .42);
+}
