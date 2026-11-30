@@ -114,3 +114,10 @@
     padding-right: var(--space-3-5);
   }
 }
+
+/* Desktop rooms: the floating composer needs a gutter inside the room card. */
+@media (min-width: 721px) {
+  .room > .composer {
+    padding: var(--space-3) var(--space-7) var(--space-4-5);
+  }
+}
