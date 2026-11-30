@@ -1,6 +1,5 @@
 export type RoomKind = 'direct' | 'meeting' | 'acceptance'
 export type BoardViewKind = 'board' | 'chat'
-export type PageKind = 'leaders' | 'leader' | 'leader-config' | 'projects' | 'project' | 'project-settings' | 'settings'
 
 export type Route =
   | { name: 'leaders' }
@@ -52,6 +51,25 @@ export interface ComposerPayload {
   html: string
   text: string
   images: string[]
+}
+
+/** Mobile page-stack contextbar payload. */
+export interface DetailContext {
+  title: string
+  subtitle?: string
+  backLabel?: string
+  avatarName?: string
+  avatarSeed?: string
+  onBack: () => void
+  onConfig?: () => void
+}
+
+/** Per-leader meeting room state (board page, discussion, draft). */
+export interface MeetingState {
+  pageId: string
+  messages: ChatMessage[]
+  draft: string
+  chatOpen: boolean
 }
 
 export interface Leader {

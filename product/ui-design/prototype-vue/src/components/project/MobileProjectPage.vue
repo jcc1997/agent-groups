@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { Leader, Project, Requirement, Route, Task } from '../../types'
+import type { Leader, Project, Requirement, Route } from '../../types'
 import { boardPages } from '../../data'
+import { findLeader, requirementStatusLabel, taskStatusLabel } from '../../lib/project'
+import { routePath } from '../../router'
 import BoardContent from '../room/BoardContent.vue'
 import Avatar from '../ui/Avatar.vue'
 import Button from '../ui/Button.vue'
@@ -34,14 +36,12 @@ const boardPageId = ref(boardPages[0]?.id || 'p1')
 const selectedReq = computed<Requirement | undefined>(() =>
   project.value?.requirements.find((req) => req.id === selectedReqId.value),
 )
-const reqLeader = computed(() =>
-  selectedReq.value?.leaderId ? props.leaders.find((leader) => leader.id === selectedReq.value?.leaderId) : undefined,
-)
+const reqLeader = computed(() => findLeader(props.leaders, selectedReq.value?.leaderId))
 function leaderOf(req: Requirement) {
-  return req.leaderId ? props.leaders.find((leader) => leader.id === req.leaderId) : undefined
+  return findLeader(props.leaders, req.leaderId)
 }
 function openLeader(leaderId?: string) {
-  if (leaderId) props.onNavigate(`#/leaders/${leaderId}/direct`)
+  if (leaderId) props.onNavigate(routePath({ name: 'leader', leaderId, room: 'direct' }))
 }
 
 /** A route change means a new page in the stack; internal views reset. */
@@ -61,13 +61,13 @@ watch(selectedReqId, () => {
 })
 
 function openProject(p: Project) {
-  props.onNavigate(`#/projects/${p.id}`)
+  props.onNavigate(routePath({ name: 'project', projectId: p.id }))
 }
 function backToProject() {
-  if (project.value) props.onNavigate(`#/projects/${project.value.id}`)
+  if (project.value) props.onNavigate(routePath({ name: 'project', projectId: project.value.id }))
 }
 function openProjectSettings() {
-  if (project.value) props.onNavigate(`#/projects/${project.value.id}/settings`)
+  if (project.value) props.onNavigate(routePath({ name: 'project-settings', projectId: project.value.id }))
 }
 function openRequirement(req: Requirement) {
   selectedReqId.value = req.id
@@ -85,12 +85,6 @@ function backToRequirement() {
 }
 function toggleTask(id: string) {
   expandedTaskId.value = expandedTaskId.value === id ? '' : id
-}
-function taskLabel(status: Task['status']) {
-  return status === 'done' ? '已完成' : status === 'in_progress' ? '进行中' : status === 'blocked' ? '阻塞' : '待开始'
-}
-function requirementStatus(status: string) {
-  return status === 'done' ? '已完成' : '进行中'
 }
 function doneCount(p: Project) {
   return p.requirements.filter((req) => req.status === 'done').length
@@ -164,7 +158,7 @@ function doneCount(p: Project) {
               </span>
               <span class="requirement-leader-go">打开房间 <Icon name="chevron-right" :size="13" /></span>
             </button>
-            <span class="requirement-status-pill" :class="{ done: selectedReq.status === 'done' }">{{ requirementStatus(selectedReq.status) }}</span>
+            <span class="requirement-status-pill" :class="{ done: selectedReq.status === 'done' }">{{ requirementStatusLabel(selectedReq.status) }}</span>
           </div>
         </header>
 
@@ -189,7 +183,7 @@ function doneCount(p: Project) {
                 <span class="task-title">{{ task.title }}</span>
                 <span class="task-meta">
                   <span>{{ task.owner }}</span>
-                  <span class="task-status" :class="task.status">{{ taskLabel(task.status) }}</span>
+                  <span class="task-status" :class="task.status">{{ taskStatusLabel(task.status) }}</span>
                   <Icon name="chevron-right" :size="13" class="task-chevron" />
                 </span>
               </button>
@@ -254,7 +248,7 @@ function doneCount(p: Project) {
           >
             <div class="requirement-card-top">
               <span class="requirement-title">{{ req.title }}</span>
-              <span class="requirement-status" :class="{ done: req.status === 'done' }">{{ requirementStatus(req.status) }}</span>
+              <span class="requirement-status" :class="{ done: req.status === 'done' }">{{ requirementStatusLabel(req.status) }}</span>
             </div>
             <p class="requirement-card-goal">{{ req.goal }}</p>
             <div class="requirement-card-foot">
@@ -279,7 +273,7 @@ function doneCount(p: Project) {
     <div v-else class="doc-section">
       <div class="doc-text muted">没有找到这个项目。</div>
       <div class="brief-actions">
-        <Button :on-click="() => props.onNavigate('#/projects')">返回项目列表</Button>
+        <Button :on-click="() => props.onNavigate(routePath({ name: 'projects' }))">返回项目列表</Button>
       </div>
     </div>
   </section>

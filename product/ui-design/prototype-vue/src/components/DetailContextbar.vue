@@ -1,16 +1,9 @@
 <script setup lang="ts">
+import type { DetailContext } from '../types'
 import Icon from './Icon.vue'
 import Avatar from './ui/Avatar.vue'
 
-const props = defineProps<{
-  title: string
-  subtitle?: string
-  backLabel?: string
-  avatarName?: string
-  avatarSeed?: string
-  onBack: () => void
-  onConfig?: () => void
-}>()
+const props = defineProps<DetailContext>()
 </script>
 
 <template>

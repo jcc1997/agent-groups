@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import type { Leader, Project, Route } from './types'
-import type { MeetingState } from './composables/useMeetingStore'
+import type { Leader, MeetingState, Project, Route } from './types'
 import { leaders as initialLeaders, meetingMessages, projects as initialProjects } from './data'
-import { navigate, parseRoute, routeMeta } from './router'
+import { navigate, parseRoute, routeMeta, routePath } from './router'
 import { useViewport } from './composables/useViewport'
+import { leaderStatusLabel, roomLabel } from './lib/leader'
 import AccessGate from './components/AccessGate.vue'
 import Onboarding from './components/Onboarding.vue'
 import DesktopShell from './components/DesktopShell.vue'
@@ -62,16 +62,14 @@ const topbarSubtitle = computed(() => {
   if (current.name === 'leader') {
     const leader = activeLeader.value
     if (!leader) return ''
-    const roomLabel = current.room === 'direct' ? '直聊' : current.room === 'meeting' ? '会议' : '验收'
-    const status = leader.status === 'busy' ? '忙碌' : leader.status === 'idle' ? '空闲' : leader.status === 'stalled' ? '停滞' : '离线'
-    return `${roomLabel} · ${leader.runtime} · ${status}`
+    return `${roomLabel(current.room)} · ${leader.runtime} · ${leaderStatusLabel(leader.status)}`
   }
   if (current.name === 'leader-config') return activeLeader.value?.name || ''
   if (current.name === 'project' || current.name === 'project-settings') return ''
   return ''
 })
 function openLeaderConfig() {
-  if (activeLeader.value) go(`#/leaders/${activeLeader.value.id}/config`)
+  if (activeLeader.value) go(routePath({ name: 'leader-config', leaderId: activeLeader.value.id }))
 }
 
 function syncRoute() {
@@ -115,7 +113,7 @@ function toggleTheme() {
 function onFinishOnboarding() {
   onboarded.value = true
   replaceQuery({ onboarded: '1' })
-  if (!location.hash) navigate('#/leaders')
+  if (!location.hash) navigate(routePath({ name: 'leaders' }))
 }
 
 onMounted(() => {
@@ -135,7 +133,7 @@ onUnmounted(() => window.removeEventListener('hashchange', syncRoute))
     :section="meta.section"
     :active="activeNav"
     :on-theme="toggleTheme"
-    :on-settings="() => go('#/settings/access')"
+    :on-settings="() => go(routePath({ name: 'settings', section: 'access' }))"
     :on-navigate="go"
   >
     <RouteContent

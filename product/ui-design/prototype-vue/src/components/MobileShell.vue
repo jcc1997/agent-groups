@@ -1,14 +1,16 @@
 <script setup lang="ts">
+import type { DetailContext, Route } from '../types'
+import type { NavSection } from '../router'
 import DetailContextbar from './DetailContextbar.vue'
 import MobileTabbar from './MobileTabbar.vue'
 import MobileTopbar from './MobileTopbar.vue'
 
 const props = defineProps<{
-  active: 'leaders' | 'projects' | 'settings'
+  active: NavSection
   detail: boolean
-  page: string
-  section: string
-  context: { title: string; subtitle?: string; backLabel?: string; avatarName?: string; avatarSeed?: string; onBack: () => void; onConfig?: () => void }
+  page: Route['name']
+  section: NavSection
+  context: DetailContext
   onNavigate: (path: string) => void
   dark?: boolean
   onTheme: () => void

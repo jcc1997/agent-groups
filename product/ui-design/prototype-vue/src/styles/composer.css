@@ -1,70 +1,45 @@
 @layer components {
   .ui-composer { padding: 0; border: 0; background: none; }
   .composer-box {
-    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
     width: 100%;
     flex: 1 1 auto;
-    display: flex;
-    align-items: flex-end;
+    padding: var(--space-1-5);
     border: 1px solid var(--hair-strong);
     border-radius: 12px;
     background: var(--sheet);
     box-shadow: 0 8px 28px -20px rgba(27, 26, 23, .3);
-    padding: var(--space-1-25) var(--space-1-5);
     transition: border-color .15s var(--ease), box-shadow .15s var(--ease);
   }
   .composer-box:focus-within {
     border-color: var(--copper);
     box-shadow: 0 0 0 3px rgba(160, 78, 44, .1), 0 8px 28px -20px rgba(27, 26, 23, .3);
   }
-  .composer-box input {
-    flex: 1;
-    min-width: 0;
-    min-height: 34px;
-    border: 0;
-    background: transparent;
-    padding: var(--space-1-5) var(--space-8) var(--space-1-5) var(--space-2);
-    font-size: 13px;
-    outline: none;
-  }
+  /* The send action belongs to the input row, not to an absolute overlay. */
   .composer-send {
-    position: absolute;
-    right: var(--space-1-5);
-    bottom: var(--space-1-5);
+    position: static;
+    flex: 0 0 auto;
     display: grid;
     place-items: center;
     width: 30px;
     height: 30px;
+    margin: 0 0 var(--space-0-5) var(--space-1);
     border: 0;
     border-radius: 50%;
     background: var(--copper);
     color: var(--sheet);
   }
   .composer-send:disabled { background: var(--hair-strong); color: var(--sheet); cursor: default; }
-  .discussion-composer .composer-box { border-radius: 10px; }
-  .discussion-composer .composer-box input { min-height: 30px; font-size: 12px; }
-}
-
-/* One surface, one focus ring. Kill legacy composer/input borders. */
-.ui-composer .composer-box input {
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-}
-.ui-composer .composer-box input:focus {
-  border: 0;
-  box-shadow: none;
-  outline: none;
 }
 
 /* Rich editor + attachments (Codex-like composer). */
-.composer-box { padding: var(--space-1-5); }
 .composer-input-row {
   display: flex;
   align-items: flex-end;
   gap: var(--space-1);
   width: 100%;
-  position: relative;
 }
 .composer-attach {
   flex: 0 0 auto;
@@ -84,7 +59,7 @@
   min-height: 30px;
   max-height: 160px;
   overflow: auto;
-  padding: var(--space-1-5) var(--space-8) var(--space-1-5) var(--space-1);
+  padding: var(--space-1-5) var(--space-1) var(--space-1-5) var(--space-1);
   font-size: 13px;
   line-height: 1.5;
   outline: none;
@@ -96,10 +71,12 @@
   color: var(--muted);
   pointer-events: none;
 }
+/* Attachments stack above the input row, never beside it. */
 .composer-attachments {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+  width: 100%;
   padding: 0 var(--space-2) var(--space-2) var(--space-9);
 }
 .composer-attachment {
@@ -127,34 +104,13 @@
 }
 .composer-file { display: none; }
 
-/* Attachments stack above the input row, never beside it. */
-.composer-box {
-  flex-direction: column;
-  align-items: stretch;
-}
-.composer-input-row { width: 100%; }
-.composer-attachments { width: 100%; }
-
 /* Mobile composers: give the send action a real inset from the box edge. */
 @media (max-width: 720px) {
   .room > .composer { padding-left: var(--space-3-5); padding-right: var(--space-3-5); }
   .room > .composer .composer-box { padding: var(--space-2); }
-  .room > .composer .composer-send { right: var(--space-2-5); bottom: var(--space-2); }
-  .room > .composer .composer-editor { padding-right: var(--space-10); }
-}
-
-@media (max-width: 720px) {
+  /* mobile.css sets a higher-specificity 12px gutter; keep the room gutter at 14px. */
   .app[data-view="detail"] .room > .composer {
     padding-left: var(--space-3-5);
     padding-right: var(--space-3-5);
   }
 }
-
-/* The send action belongs to the input row, not to an absolute overlay. */
-.composer-input-row { align-items: flex-end; }
-.composer-send {
-  position: static;
-  flex: 0 0 auto;
-  margin: 0 0 var(--space-0-5) var(--space-1);
-}
-.composer-editor { padding-right: var(--space-1); }

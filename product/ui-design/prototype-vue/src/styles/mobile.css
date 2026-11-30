@@ -679,7 +679,6 @@
     background: var(--paper);
     border-top: 1px solid var(--hair);
   }
-  .app[data-view="detail"] .composer-hint { display: none; }
 
   /* Meeting: board / discussion switch uses the same line-tab language. */
   .board-workspace { min-height: calc(100dvh - 180px); }
@@ -706,7 +705,6 @@
   }
   .board-workspace .ui-page-head--board { border-bottom: 0; }
   .board-workspace .desktop-discussion { border: 0; border-radius: 0; background: var(--paper); }
-  .desktop-discussion .discussion-composer { display: none; }
 
   .mobile-board-composer {
     display: block;
@@ -836,8 +834,6 @@
   .meeting-mobile .board-content {
     padding-top: var(--space-1);
   }
-}
-
 }
 
 @media (max-width: 720px) {

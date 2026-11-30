@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import type { Leader, Project, Route, Message } from '../types'
-import type { MeetingState } from '../composables/useMeetingStore'
+import type { Leader, MeetingState, Project, Route } from '../types'
 import DesktopLeaderPage from './leader/DesktopLeaderPage.vue'
 import MobileLeaderPage from './leader/MobileLeaderPage.vue'
 import DesktopProjectPage from './project/DesktopProjectPage.vue'

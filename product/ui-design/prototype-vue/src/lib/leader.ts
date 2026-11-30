@@ -1,0 +1,51 @@
+import type { Leader, RoomKind } from '../types'
+
+/** Shared leader list/room view helpers used by both shells. */
+
+export function leaderStatusLabel(status: Leader['status']): string {
+  return status === 'busy' ? '忙碌' : status === 'idle' ? '空闲' : status === 'stalled' ? '停滞' : '离线'
+}
+
+export function roomLabel(room: RoomKind): string {
+  return room === 'direct' ? '直聊' : room === 'meeting' ? '会议' : '验收'
+}
+
+/** Rooms a leader currently exposes: direct chat plus any pending room. */
+export function roomsForLeader(leader: Leader): RoomKind[] {
+  const rooms: RoomKind[] = ['direct']
+  if (leader.pending?.type === 'meeting') rooms.push('meeting')
+  if (leader.pending?.type === 'acceptance') rooms.push('acceptance')
+  return rooms
+}
+
+export function hasUnreadMessage(leader: Leader): boolean {
+  return leader.messages.some((message) => message.unread)
+}
+
+function hasPendingApproval(leader: Leader): boolean {
+  return leader.messages.some((message) => message.card?.kind === 'approval' && message.card.status === 'pending')
+}
+
+function hasUnreadNotice(leader: Leader): boolean {
+  return leader.messages.some((message) => message.card?.kind === 'notice' && message.unread)
+}
+
+/** Attention tag shown on a leader row: pending room first, then cards. */
+export function leaderTag(leader: Leader): string {
+  if (leader.pending) return leader.pending.type === 'meeting' ? '会议' : '验收'
+  if (hasPendingApproval(leader)) return '审批'
+  if (hasUnreadNotice(leader)) return '知会'
+  return ''
+}
+
+export function leaderTagAlert(leader: Leader): boolean {
+  return hasPendingApproval(leader) || hasUnreadNotice(leader)
+}
+
+export function leaderSummary(leader: Leader): string {
+  if (leader.pending) return leader.pending.summary
+  const card = leader.messages.find((message) => message.card)?.card
+  if (card?.kind === 'approval') return card.title
+  if (card?.kind === 'notice') return card.text
+  return '直接消息'
+}

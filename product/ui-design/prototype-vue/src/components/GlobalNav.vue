@@ -1,25 +1,22 @@
 <script setup lang="ts">
+import type { NavSection } from '../router'
+import { navItems } from '../lib/nav'
 import NavItem from './ui/NavItem.vue'
 const props = defineProps<{
-  active: 'leaders' | 'projects' | 'settings'
+  active: NavSection
   compact?: boolean
   onNavigate: (path: string) => void
 }>()
-const items = [
-  { id: 'leaders', label: 'Leader', path: '#/leaders' },
-  { id: 'projects', label: '项目', path: '#/projects' },
-  { id: 'settings', label: '设置', path: '#/settings' },
-] as const
 </script>
 
 <template>
   <aside class="global-nav" :class="{ compact: props.compact }">
     <div class="nav-label">工作区</div>
     <NavItem
-      v-for="item in items"
+      v-for="item in navItems"
       :key="item.id"
       :label="item.label"
-      :icon="item.id"
+      :icon="item.icon"
       :active="props.active === item.id"
       :on-click="() => props.onNavigate(item.path)"
     />

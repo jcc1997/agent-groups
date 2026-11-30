@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { BoardViewKind, ComposerPayload, Leader, Message, RoomKind, Route } from '../../types'
+import type { Leader, MeetingState, RoomKind, Route } from '../../types'
 import { acceptance } from '../../data'
-import type { MeetingState } from '../../composables/useMeetingStore'
+import { useLeaderRoom } from '../../composables/useLeaderRoom'
+import { leaderStatusLabel, roomLabel } from '../../lib/leader'
+import { routePath } from '../../router'
 import BoardWorkspace from '../BoardWorkspace.vue'
 import Icon from '../Icon.vue'
 import LeaderConfig from '../LeaderConfig.vue'
@@ -16,7 +18,6 @@ import Composer from '../ui/Composer.vue'
 import IconButton from '../ui/IconButton.vue'
 import MessageBubble from '../ui/MessageBubble.vue'
 import PageHeader from '../ui/PageHeader.vue'
-import SectionHeader from '../ui/SectionHeader.vue'
 import SplitLayout from '../ui/SplitLayout.vue'
 import StatusDot from '../ui/StatusDot.vue'
 
@@ -28,11 +29,6 @@ const props = defineProps<{
   onDecide: (id: string, status: 'approved' | 'rejected') => void
 }>()
 
-const draft = ref('')
-const extraMessages = ref<Record<string, Message[]>>({})
-const acceptanceDraft = ref('')
-const extraAcceptanceMessages = ref<Record<string, Message[]>>({})
-
 const routeLeaderId = props.route.name === 'leader' || props.route.name === 'leader-config' ? props.route.leaderId : ''
 const activeId = ref(routeLeaderId || props.leaders[0]?.id || '')
 const paneMode = ref<'closed' | 'narrow' | 'open'>(
@@ -40,11 +36,32 @@ const paneMode = ref<'closed' | 'narrow' | 'open'>(
 )
 const selectedId = computed(() => activeId.value)
 const leader = computed(() => props.leaders.find((l) => l.id === selectedId.value))
-const isConfig = computed(() => props.route.name === 'leader-config')
-const room = computed<RoomKind>(() => (props.route.name === 'leader' ? props.route.room : 'direct'))
-const boardView = computed<BoardViewKind>(() => (props.route.name === 'leader' && props.route.room === 'meeting' ? props.route.boardView || 'board' : 'board'))
 const paneOpen = computed(() => paneMode.value !== 'closed')
 const paneState = computed<'closed' | 'narrow' | 'open'>(() => (leader.value ? paneMode.value : 'closed'))
+
+const {
+  isConfig,
+  room,
+  boardView,
+  meetingState,
+  rooms,
+  draft,
+  acceptanceDraft,
+  messages,
+  acceptanceMessages,
+  updateDraft,
+  updateAcceptanceDraft,
+  send,
+  sendAcceptance,
+  navigateRoom,
+  openConfig,
+  backToDirect,
+} = useLeaderRoom({
+  route: () => props.route,
+  leader: () => leader.value,
+  meetingStates: props.meetingStates,
+  navigate: props.onNavigate,
+})
 
 watch(() => props.route, (next) => {
   if (next.name === 'leader' || next.name === 'leader-config') {
@@ -56,28 +73,6 @@ watch(() => props.route, (next) => {
   }
 })
 
-const meetingState = computed(() => {
-  if (!leader.value) return null
-  return props.meetingStates[leader.value.id] ?? null
-})
-const messages = computed(() => {
-  if (!leader.value) return []
-  return [...leader.value.messages, ...(extraMessages.value[leader.value.id] || [])]
-})
-const acceptanceMessages = computed(() => {
-  if (!leader.value) return []
-  return extraAcceptanceMessages.value[leader.value.id] || []
-})
-
-function statusLabel(status: Leader['status']) {
-  return status === 'busy' ? '忙碌' : status === 'idle' ? '空闲' : status === 'stalled' ? '停滞' : '离线'
-}
-function roomsFor(leaderItem: Leader): RoomKind[] {
-  const rooms: RoomKind[] = ['direct']
-  if (leaderItem.pending?.type === 'meeting') rooms.push('meeting')
-  if (leaderItem.pending?.type === 'acceptance') rooms.push('acceptance')
-  return rooms
-}
 function focusList(event: FocusEvent) {
   if (paneMode.value !== 'open') return
   const target = event.target as HTMLElement | null
@@ -94,63 +89,13 @@ function focusRoom() {
   if (paneMode.value === 'closed') return
   paneMode.value = 'open'
   if (props.route.name === 'leaders') {
-    props.onNavigate(`#/leaders/${activeId.value}/direct`)
+    props.onNavigate(routePath({ name: 'leader', leaderId: activeId.value, room: 'direct' }))
   }
 }
 function selectLeader(leaderItem: Leader) {
   activeId.value = leaderItem.id
   // Row click only selects; the pane opens when the room receives focus.
   paneMode.value = 'narrow'
-}
-
-function roomLabel(value: RoomKind) {
-  return value === 'direct' ? '直聊' : value === 'meeting' ? '会议' : '验收'
-}
-function updateDraft(value: string) {
-  draft.value = value
-}
-function updateAcceptanceDraft(value: string) {
-  acceptanceDraft.value = value
-}
-function sendAcceptance(payload: ComposerPayload) {
-  if (!leader.value || (!payload.text.trim() && !payload.images.length)) return
-  const id = `${leader.value.id}-acceptance-${Date.now()}`
-  extraAcceptanceMessages.value = {
-    ...extraAcceptanceMessages.value,
-    [leader.value.id]: [
-      ...(extraAcceptanceMessages.value[leader.value.id] || []),
-      { id, from: 'boss', name: '你', text: payload.text.trim(), html: payload.html, images: payload.images },
-    ],
-  }
-  acceptanceDraft.value = ''
-}
-function send(payload: ComposerPayload) {
-  if (!leader.value || (!payload.text.trim() && !payload.images.length)) return
-  const id = `${leader.value.id}-${Date.now()}`
-  extraMessages.value = {
-    ...extraMessages.value,
-    [leader.value.id]: [
-      ...(extraMessages.value[leader.value.id] || []),
-      { id, from: 'boss', name: '你', text: payload.text.trim(), html: payload.html, images: payload.images },
-    ],
-  }
-  draft.value = ''
-}
-function navigateRoom(value: RoomKind) {
-  if (!leader.value) return
-  props.onNavigate(value === 'meeting'
-    ? `#/leaders/${leader.value.id}/meeting/board`
-    : `#/leaders/${leader.value.id}/${value}`)
-}
-function navigateBoardView(value: BoardViewKind) {
-  if (leader.value) props.onNavigate(`#/leaders/${leader.value.id}/meeting/${value}`)
-}
-function openConfig() {
-  if (leader.value) props.onNavigate(`#/leaders/${leader.value.id}/config`)
-}
-function backToDirect() {
-  if (leader.value) props.onNavigate(`#/leaders/${leader.value.id}/direct`)
-  else props.onNavigate('#/leaders')
 }
 </script>
 
@@ -182,13 +127,13 @@ function backToDirect() {
               <div class="room-name">{{ leader.name }}</div>
               <div class="room-meta">
                 <span>{{ leader.runtime }}</span><span>·</span>
-                <StatusDot :status="leader.status" /><span>{{ statusLabel(leader.status) }}</span>
+                <StatusDot :status="leader.status" /><span>{{ leaderStatusLabel(leader.status) }}</span>
               </div>
             </div>
           </div>
           <div v-if="!isConfig" class="room-tabs-row">
             <Tabs
-              :items="roomsFor(leader).map((r) => ({ id: r, label: roomLabel(r) }))"
+              :items="rooms.map((r) => ({ id: r, label: roomLabel(r) }))"
               :model-value="room"
               :on-select="(id) => navigateRoom(id as RoomKind)"
             />

@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
+import type { Route } from '../types'
+import type { NavSection } from '../router'
 import AppTopbar from './AppTopbar.vue'
 import GlobalNav from './GlobalNav.vue'
 
 const props = defineProps<{
   detail: boolean
-  page: string
-  section: string
-  active: 'leaders' | 'projects' | 'settings'
+  page: Route['name']
+  section: NavSection
+  active: NavSection
   onTheme: () => void
   onSettings: () => void
   onNavigate: (path: string) => void

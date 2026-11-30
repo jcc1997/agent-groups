@@ -26,7 +26,7 @@
 | `ListRow.vue` | `variant: leader \| setting`、`active`、`onClick`；`#leading` 放头像，设置行还可用 `#trailing`。 |
 | `SectionHeader.vue` | `num`、`title`、`description`、`layout: inline \| stacked`。 |
 | `EmptyState.vue` | `title`、`description`；默认 slot 放下一步动作。 |
-| `Composer.vue` | `modelValue`、`onUpdate(value)`、`onSend()`、`placeholder`、`sendLabel`、`compact`。 |
+| `Composer.vue` | `modelValue`、`onUpdate(value)`、`onSend()`、`placeholder`、`sendLabel`。 |
 | `MessageBubble.vue` | `name`、`text`、`role`、`tone: leader \| boss`、`variant: timeline \| compact`；默认 slot 放消息卡。 |
 | `StatusDot.vue` | `status: busy \| idle \| off \| stalled`（`stalled` 归为 off），`label`。 |
 | `Tabs.vue` | `items: { id, label }[]`、`modelValue`、`onSelect`、`variant: line \| segmented`。 |

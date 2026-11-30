@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { useViewport } from '../composables/useViewport'
-import type { MeetingState } from '../composables/useMeetingStore'
 import MeetingDesktop from './room/MeetingDesktop.vue'
 import MeetingMedium from './room/MeetingMedium.vue'
 import MeetingMobile from './room/MeetingMobile.vue'
-import type { BoardViewKind, ComposerPayload } from '../types'
+import type { BoardViewKind, ComposerPayload, MeetingState } from '../types'
 
 const props = defineProps<{
   meetingState: MeetingState

@@ -8,6 +8,7 @@ import PageHeader from './ui/PageHeader.vue'
 import SectionHeader from './ui/SectionHeader.vue'
 import SplitLayout from './ui/SplitLayout.vue'
 import Tag from './ui/Tag.vue'
+import { routePath } from '../router'
 import '../styles/settings.css'
 
 const props = defineProps<{
@@ -115,7 +116,7 @@ function selectSection(id: SectionId) {
   // App.vue resets .main's scroll position in a rAF after every hash change;
   // remember where we were so the watcher can restore it before scrolling.
   pendingScroll = { id, from: scroller ? scroller.scrollTop : 0 }
-  props.onNavigate(`#/settings/${id}`)
+  props.onNavigate(routePath({ name: 'settings', section: id }))
 }
 
 function toggleDark() {

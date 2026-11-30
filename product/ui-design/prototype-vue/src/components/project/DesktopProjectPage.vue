@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { Leader, Project, Requirement, Route, Task } from '../../types'
+import type { Leader, Project, Requirement, Route } from '../../types'
 import { boardPages } from '../../data'
+import { findLeader, requirementStatusLabel, taskStatusLabel } from '../../lib/project'
+import { routePath } from '../../router'
 import BoardContent from '../room/BoardContent.vue'
 import Avatar from '../ui/Avatar.vue'
 import Button from '../ui/Button.vue'
@@ -36,14 +38,18 @@ const boardPageId = ref('p1')
 const selectedReq = computed<Requirement | undefined>(() =>
   project.value?.requirements.find((req) => req.id === selectedReqId.value),
 )
-const reqLeader = computed(() =>
-  selectedReq.value?.leaderId ? props.leaders.find((leader) => leader.id === selectedReq.value?.leaderId) : undefined,
-)
+const reqLeader = computed(() => findLeader(props.leaders, selectedReq.value?.leaderId))
 function leaderOf(req: Requirement) {
-  return req.leaderId ? props.leaders.find((leader) => leader.id === req.leaderId) : undefined
+  return findLeader(props.leaders, req.leaderId)
 }
 function openLeader(leaderId?: string) {
-  if (leaderId) props.onNavigate(`#/leaders/${leaderId}/direct`)
+  if (leaderId) props.onNavigate(routePath({ name: 'leader', leaderId, room: 'direct' }))
+}
+function openProjectSettings() {
+  if (project.value) props.onNavigate(routePath({ name: 'project-settings', projectId: project.value.id }))
+}
+function backToProject() {
+  if (project.value) props.onNavigate(routePath({ name: 'project', projectId: project.value.id }))
 }
 
 watch(projectId, (id) => {
@@ -66,7 +72,7 @@ watch(selectedReqId, () => {
 
 function selectProject(p: Project) {
   expandedProjects.value[p.id] = true
-  props.onNavigate(`#/projects/${p.id}`)
+  props.onNavigate(routePath({ name: 'project', projectId: p.id }))
 }
 function toggleProject(id: string) {
   expandedProjects.value[id] = !expandedProjects.value[id]
@@ -75,7 +81,7 @@ function openRequirementFromList(p: Project, req: Requirement) {
   expandedProjects.value[p.id] = true
   if (p.id !== projectId.value) {
     pendingReqId.value = req.id
-    props.onNavigate(`#/projects/${p.id}`)
+    props.onNavigate(routePath({ name: 'project', projectId: p.id }))
     return
   }
   selectedReqId.value = req.id
@@ -97,12 +103,6 @@ function backToRequirement() {
 }
 function toggleTask(id: string) {
   expandedTaskId.value = expandedTaskId.value === id ? '' : id
-}
-function taskLabel(status: Task['status']) {
-  return status === 'done' ? '已完成' : status === 'in_progress' ? '进行中' : status === 'blocked' ? '阻塞' : '待开始'
-}
-function requirementStatus(status: string) {
-  return status === 'done' ? '已完成' : '进行中'
 }
 </script>
 
@@ -153,7 +153,7 @@ function requirementStatus(status: string) {
       <div v-if="project" class="project-pane">
         <template v-if="isSettings">
           <div class="detail-bar project-detail-bar">
-            <IconButton label="返回项目" :on-click="() => props.onNavigate(`#/projects/${project.id}`)">
+            <IconButton label="返回项目" :on-click="backToProject">
               <Icon name="arrow-left" :size="15" />
             </IconButton>
             <span class="kicker">项目设置</span>
@@ -174,7 +174,7 @@ function requirementStatus(status: string) {
             <div>
               <h2 class="project-title">{{ project.name }}</h2>
             </div>
-            <Button size="sm" :on-click="() => props.onNavigate(`#/projects/${project.id}/settings`)">
+            <Button size="sm" :on-click="openProjectSettings">
               项目设置
             </Button>
           </div>
@@ -189,7 +189,7 @@ function requirementStatus(status: string) {
             >
               <div class="requirement-card-top">
                 <span class="requirement-title">{{ req.title }}</span>
-                <span class="requirement-status" :class="{ done: req.status === 'done' }">{{ requirementStatus(req.status) }}</span>
+                <span class="requirement-status" :class="{ done: req.status === 'done' }">{{ requirementStatusLabel(req.status) }}</span>
               </div>
               <p class="requirement-card-goal">{{ req.goal }}</p>
               <div class="requirement-card-foot">
@@ -230,7 +230,7 @@ function requirementStatus(status: string) {
                 </span>
                 <span class="requirement-leader-go">打开房间 <Icon name="chevron-right" :size="13" /></span>
               </button>
-              <span class="requirement-status-pill" :class="{ done: selectedReq.status === 'done' }">{{ requirementStatus(selectedReq.status) }}</span>
+              <span class="requirement-status-pill" :class="{ done: selectedReq.status === 'done' }">{{ requirementStatusLabel(selectedReq.status) }}</span>
             </div>
           </header>
 
@@ -255,7 +255,7 @@ function requirementStatus(status: string) {
                   <span class="task-title">{{ task.title }}</span>
                   <span class="task-meta">
                     <span>{{ task.owner }}</span>
-                    <span class="task-status" :class="task.status">{{ taskLabel(task.status) }}</span>
+                    <span class="task-status" :class="task.status">{{ taskStatusLabel(task.status) }}</span>
                     <Icon name="chevron-right" :size="13" class="task-chevron" />
                   </span>
                 </button>

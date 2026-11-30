@@ -31,7 +31,6 @@
 .conversation-body { flex: 1; min-height: 0; overflow: auto; padding: var(--space-4) 0; }
 .meeting-timeline { max-width: none; }
 .meeting-desktop .composer { padding: var(--space-3) 0 0; border-top: 1px solid var(--hair); }
-.meeting-desktop .composer-inner { max-width: none; }
 
 .meeting-medium { position: relative; min-height: 520px; padding-bottom: var(--space-18); }
 .meeting-medium .board-content { padding-bottom: var(--space-18); }
@@ -49,7 +48,6 @@
 }
 .medium-composer .composer,
 .medium-composer .ui-composer { border: 0; padding: 0; }
-.medium-composer .composer-inner { max-width: none; }
 .medium-chat {
   position: absolute;
   left: 50%;

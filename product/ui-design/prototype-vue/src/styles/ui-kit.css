@@ -156,13 +156,6 @@
   display: none;
 }
 
-/* Composer: shared focus ring for both room and discussion inputs */
-.composer input:focus,
-.discussion-composer input:focus {
-  border-color: var(--copper);
-  box-shadow: 0 0 0 3px rgba(160, 78, 44, .12);
-}
-
 /* MessageBubble: keep compact discussion messages at their natural height */
 .ui-message,
 .ui-message__body,

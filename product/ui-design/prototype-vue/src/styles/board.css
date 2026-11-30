@@ -179,10 +179,6 @@
   overflow-wrap: anywhere;
 }
 
-.discussion-composer {
-  flex: 0 0 auto;
-}
-
 /* --- Narrow desktop / tablet ---------------------------------------------
    The discussion rail only exists as a 320px desktop sidebar; below 980 the
    board takes the full room and the phone breakpoint owns the switch. */

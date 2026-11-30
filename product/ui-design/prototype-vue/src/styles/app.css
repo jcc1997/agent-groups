@@ -113,7 +113,6 @@ h1, h2, h3, p { margin: 0; }
 .msg-card-row span { color: var(--muted); }
 .msg-card-actions { display: flex; justify-content: flex-end; gap: var(--space-1-5); margin-top: var(--space-2-25); }
 .composer { border-top: 1px solid var(--hair); padding: var(--space-2-5) var(--space-4-5); display: flex; gap: var(--space-1-75); }
-.composer input { flex: 1; border: 1px solid var(--hair-strong); background: var(--paper); border-radius: 6px; padding: var(--space-2) var(--space-2-5); outline: none; font-size: 12px; }
 
 /* board inside meeting */
 .board-workspace { display: flex; flex-direction: column; min-height: 460px; }
@@ -141,8 +140,6 @@ h1, h2, h3, p { margin: 0; }
 .discussion-body { flex: 1; overflow: auto; padding: var(--space-2-5) var(--space-3); display: grid; gap: var(--space-2-5); }
 .discussion-msg { font-size: 11.5px; line-height: 1.6; }
 .discussion-who { font-family: var(--mono); font-size: 8px; color: var(--muted); margin-bottom: var(--space-0-5); }
-.discussion-composer { display: flex; gap: var(--space-1-5); padding: var(--space-2) var(--space-2-5); border-top: 1px solid var(--hair); }
-.discussion-composer input { flex: 1; min-width: 0; border: 1px solid var(--hair-strong); background: var(--sheet); border-radius: 5px; padding: var(--space-1-75) var(--space-2); outline: none; font-size: 11px; }
 .mobile-tabs { display: none; }
 
 /* acceptance */
@@ -426,14 +423,12 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   .room-config-entry { right: 14px; top: 12px; }
 }
 
-/* Room inner measure — matches the original room-inner / composer-inner */
+/* Room inner measure — matches the original room-inner width */
 .room-head { padding: var(--space-4-25) var(--space-7) 0; }
 .room-head-inner { width: 100%; max-width: 900px; margin: 0 auto; }
 .room-body { padding: var(--space-6) var(--space-7) var(--space-6-5); }
 .room-inner { width: 100%; max-width: 900px; margin: 0 auto; }
 .composer { padding: var(--space-3) var(--space-7) var(--space-3-5); }
-.composer-inner { width: 100%; display: flex; gap: var(--space-1-75); align-items: center; max-width: 900px; margin: 0 auto; }
-.composer-inner input { flex: 1; }
 .ui-split__main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .ui-split__main > .room { flex: 1; }
 .room-body { flex: 1; min-height: 0; overflow: auto; }
@@ -447,9 +442,6 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .room-name { font-size: 21px; line-height: 1.15; letter-spacing: -.01em; }
 .room-meta { font-size: 10px; gap: var(--space-1-75); letter-spacing: .03em; }
 .msg > .avatar, .msg-avatar { width: 24px; height: 24px; border-radius: 5px; font-size: 11.5px; }
-.composer-hint { display: flex; justify-content: flex-end; gap: var(--space-1-25); align-items: center; padding-top: var(--space-2); font-family: var(--mono); font-size: 9px; color: var(--muted); }
-.composer-hint kbd { border: 1px solid var(--hair); border-radius: 3px; padding: var(--space-0-25) var(--space-1); background: var(--sheet-2); font: inherit; color: var(--ink-2); }
-.composer-hint .sep { color: var(--hair-strong); margin: 0 var(--space-1); }
 /* Tabs: original room tab rhythm */
 .ui-tabs { gap: var(--space-6); }
 .ui-tab { padding: var(--space-2) 0 var(--space-3); font-size: 12.5px; font-weight: 500; }

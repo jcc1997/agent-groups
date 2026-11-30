@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import Icon from '../Icon.vue'
 import type { ComposerPayload } from '../../types'
 
@@ -9,7 +9,6 @@ const props = defineProps<{
   onSend: (payload: ComposerPayload) => void
   placeholder?: string
   sendLabel?: string
-  compact?: boolean
 }>()
 
 const editor = ref<HTMLElement | null>(null)
@@ -65,12 +64,18 @@ function onPaste(event: ClipboardEvent) {
   }
 }
 function removeImage(index: number) {
-  images.value.splice(index, 1)
+  const [src] = images.value.splice(index, 1)
+  if (src) URL.revokeObjectURL(src)
 }
+onBeforeUnmount(() => {
+  // Sent previews were handed to the message list and must stay alive; only
+  // the still-unsent ones are unreachable once the composer unmounts.
+  for (const src of images.value) URL.revokeObjectURL(src)
+})
 </script>
 
 <template>
-  <div :class="['ui-composer', props.compact ? 'discussion-composer' : 'composer']">
+  <div class="ui-composer composer">
     <div class="composer-box">
       <div v-if="images.length" class="composer-attachments">
         <div v-for="(src, index) in images" :key="src" class="composer-attachment">

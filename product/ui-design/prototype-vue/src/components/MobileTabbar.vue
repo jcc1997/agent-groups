@@ -1,22 +1,18 @@
 <script setup lang="ts">
+import type { NavSection } from '../router'
+import { navItems } from '../lib/nav'
 import Icon from './Icon.vue'
 
 const props = defineProps<{
-  active: 'leaders' | 'projects' | 'settings'
+  active: NavSection
   onNavigate: (path: string) => void
 }>()
-
-const items = [
-  { id: 'leaders', label: 'Leader', icon: 'leader', path: '#/leaders' },
-  { id: 'projects', label: '项目', icon: 'projects', path: '#/projects' },
-  { id: 'settings', label: '设置', icon: 'settings', path: '#/settings' },
-] as const
 </script>
 
 <template>
   <nav class="mobile-tabbar" aria-label="应用主导航">
     <button
-      v-for="item in items"
+      v-for="item in navItems"
       :key="item.id"
       type="button"
       :class="{ active: props.active === item.id }"
