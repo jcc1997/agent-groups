@@ -12,6 +12,7 @@ const props = defineProps<{ name: string; size?: number }>()
     <template v-else-if="props.name === 'sun'"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.2 5.2l1.4 1.4M17.4 17.4l1.4 1.4M18.8 5.2l-1.4 1.4M6.6 17.4l-1.4 1.4"/></template>
     <template v-else-if="props.name === 'arrow-left'"><path d="M19 12H5M11 6l-6 6 6 6"/></template>
     <template v-else-if="props.name === 'arrow-up'"><path d="M12 19V5M6 11l6-6 6 6"/></template>
+    <template v-else-if="props.name === 'file'"><path d="M6 3.5h7l5 5v12H6z"/><path d="M13 3.5v5h5"/></template>
     <template v-else-if="props.name === 'chevron-right'"><path d="m9 6 6 6-6 6"/></template>
     <template v-else-if="props.name === 'plus'"><path d="M12 5v14M5 12h14"/></template>
     <template v-else><circle cx="12" cy="12" r="8"/></template>

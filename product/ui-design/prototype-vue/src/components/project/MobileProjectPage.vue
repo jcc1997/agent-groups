@@ -11,6 +11,7 @@ import Field from '../ui/Field.vue'
 import Icon from '../Icon.vue'
 import IconButton from '../ui/IconButton.vue'
 import PageHeader from '../ui/PageHeader.vue'
+import KnowledgeTree from './KnowledgeTree.vue'
 
 const props = defineProps<{
   route: Route
@@ -262,9 +263,11 @@ function doneCount(p: Project) {
         <div v-if="!project.requirements.length" class="doc-section"><div class="doc-text muted">还没有需求。</div></div>
 
         <div class="knowledge-section">
-          <div class="doc-label">知识库</div>
-          <div class="knowledge-row">README.md <span>项目说明与运行方式</span></div>
-          <div class="knowledge-row">决策记录.md <span>预算/导入相关决策</span></div>
+          <div class="knowledge-head">
+            <div class="doc-label">知识库</div>
+            <span>项目文档与决策记录</span>
+          </div>
+          <KnowledgeTree />
         </div>
       </template>
     </template>
