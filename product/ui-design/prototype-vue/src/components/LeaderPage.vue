@@ -30,6 +30,8 @@ const props = defineProps<{
 
 const draft = ref('')
 const extraMessages = ref<Record<string, Message[]>>({})
+const acceptanceDraft = ref('')
+const extraAcceptanceMessages = ref<Record<string, Message[]>>({})
 
 const { size } = useViewport()
 const isDesktop = computed(() => size.value !== 'small')
@@ -81,6 +83,10 @@ const messages = computed(() => {
   if (!leader.value) return []
   return [...leader.value.messages, ...(extraMessages.value[leader.value.id] || [])]
 })
+const acceptanceMessages = computed(() => {
+  if (!leader.value) return []
+  return [...leader.value.messages, ...(extraAcceptanceMessages.value[leader.value.id] || [])]
+})
 
 function statusLabel(status: Leader['status']) {
   return status === 'busy' ? '忙碌' : status === 'idle' ? '空闲' : status === 'stalled' ? '停滞' : '离线'
@@ -117,6 +123,21 @@ function roomLabel(value: RoomKind) {
 }
 function updateDraft(value: string) {
   draft.value = value
+}
+function updateAcceptanceDraft(value: string) {
+  acceptanceDraft.value = value
+}
+function sendAcceptance(payload: ComposerPayload) {
+  if (!leader.value || (!payload.text.trim() && !payload.images.length)) return
+  const id = `${leader.value.id}-acceptance-${Date.now()}`
+  extraAcceptanceMessages.value = {
+    ...extraAcceptanceMessages.value,
+    [leader.value.id]: [
+      ...(extraAcceptanceMessages.value[leader.value.id] || []),
+      { id, from: 'boss', name: '你', text: payload.text.trim(), html: payload.html, images: payload.images },
+    ],
+  }
+  acceptanceDraft.value = ''
 }
 function send(payload: ComposerPayload) {
   if (!leader.value || (!payload.text.trim() && !payload.images.length)) return
@@ -227,21 +248,36 @@ function backToDirect() {
           </template>
 
           <template v-else-if="room === 'acceptance'">
-            <div class="brief">
-              <SectionHeader
-                layout="stacked"
-                num="验收 · 已自验"
-                :title="acceptance.title"
-                :description="acceptance.summary"
-              />
-              <div class="brief-label">怎么验证</div>
-              <ol class="brief-list"><li v-for="step in acceptance.verify" :key="step">{{ step }}</li></ol>
-              <div class="brief-label">证据</div>
-              <ul class="brief-list"><li v-for="item in acceptance.evidence" :key="item">{{ item }}</li></ul>
-              <div class="brief-label">已知限制</div>
-              <p class="brief-lede">{{ acceptance.limits }}</p>
-              <div class="brief-actions">
-                <Button>打回</Button><Button variant="solid">通过</Button>
+            <div class="acceptance-room">
+              <div class="brief acceptance-context">
+                <SectionHeader
+                  layout="stacked"
+                  num="验收 · 已自验"
+                  :title="acceptance.title"
+                  :description="acceptance.summary"
+                />
+                <div class="brief-label">怎么验证</div>
+                <ol class="brief-list"><li v-for="step in acceptance.verify" :key="step">{{ step }}</li></ol>
+                <div class="brief-label">证据</div>
+                <ul class="brief-list"><li v-for="item in acceptance.evidence" :key="item">{{ item }}</li></ul>
+                <div class="brief-label">已知限制</div>
+                <p class="brief-lede">{{ acceptance.limits }}</p>
+                <div class="brief-actions">
+                  <Button>打回</Button><Button variant="solid">通过</Button>
+                </div>
+              </div>
+              <div class="timeline acceptance-timeline">
+                <MessageBubble
+                  v-for="message in acceptanceMessages"
+                  :key="message.id"
+                  :name="message.name"
+                  :seed="message.from === 'boss' ? '你' : message.name === leader.name ? leader.id : message.name"
+                  :role="message.from === 'boss' ? 'boss' : 'leader'"
+                  :text="message.text"
+                  :html="message.html"
+                  :images="message.images"
+                  :tone="message.from"
+                />
               </div>
             </div>
           </template>
@@ -275,6 +311,12 @@ function backToDirect() {
           :model-value="draft"
           :on-update="updateDraft"
           :on-send="send"
+        />
+        <Composer
+          v-else-if="!isConfig && room === 'acceptance'"
+          :model-value="acceptanceDraft"
+          :on-update="updateAcceptanceDraft"
+          :on-send="sendAcceptance"
         />
       </section>
     </SplitLayout>
