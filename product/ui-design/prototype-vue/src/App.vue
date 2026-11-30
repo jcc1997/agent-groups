@@ -5,6 +5,8 @@ import type { MeetingState } from './composables/useMeetingStore'
 import { leaders as initialLeaders, meetingMessages, projects as initialProjects } from './data'
 import { navigate, parseRoute, routeMeta } from './router'
 import GlobalNav from './components/GlobalNav.vue'
+import AppTopbar from './components/AppTopbar.vue'
+import DetailContextbar from './components/DetailContextbar.vue'
 import Icon from './components/Icon.vue'
 import Avatar from './components/ui/Avatar.vue'
 import LeaderPage from './components/LeaderPage.vue'
@@ -137,58 +139,21 @@ onUnmounted(() => window.removeEventListener('hashchange', syncRoute))
     :data-section="meta.section"
     :data-page="route.name"
   >
-    <header class="topbar app-topbar" :class="{ 'is-detail': isDetail }">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true">
-          <svg width="22" height="22" viewBox="0 0 28 28" fill="none">
-            <path d="M7.5 5.5h-3v17h3M20.5 5.5h3v17h-3" stroke="currentColor" stroke-width="1.4" />
-            <circle cx="10.8" cy="14" r="1.25" fill="currentColor" />
-            <circle cx="14" cy="14" r="1.6" fill="currentColor" />
-            <circle cx="17.2" cy="14" r="1.25" fill="currentColor" />
-          </svg>
-        </span>
-        <span class="brand-name">Agent Groups</span>
-      </div>
+    <AppTopbar
+      :on-theme="toggleTheme"
+      :on-settings="() => go('#/settings/access')"
+    />
 
-      <span class="topbar-spacer"></span>
-      <span class="conn"><span class="dot"></span>已连接</span>
-      <div class="topbar-tools">
-        <button class="icon-btn" title="搜索"><Icon name="search" /></button>
-        <button class="icon-btn" title="切换主题" @click="toggleTheme"><Icon name="sun" /></button>
-        <button class="icon-btn" title="设置" @click="go('#/settings')"><Icon name="settings" /></button>
-      </div>
-    </header>
-
-    <div v-if="isDetail" class="contextbar">
-      <button
-        type="button"
-        class="contextbar-back"
-        :title="'返回 ' + (meta.backLabel || '上一页')"
-        :aria-label="'返回 ' + (meta.backLabel || '上一页')"
-        @click="goBack"
-      >
-        <Icon name="arrow-left" :size="18" />
-      </button>
-      <Avatar
-        v-if="activeLeader && route.name === 'leader'"
-        :name="activeLeader.name"
-        :seed="activeLeader.id"
-        size="sm"
-        class="contextbar-avatar"
-      />
-      <div class="contextbar-copy">
-        <span class="contextbar-title">{{ topbarTitle }}</span>
-        <span v-if="topbarSubtitle" class="contextbar-sub">{{ topbarSubtitle }}</span>
-      </div>
-      <button
-        v-if="route.name === 'leader'"
-        type="button"
-        class="contextbar-action"
-        title="Leader 配置"
-        aria-label="Leader 配置"
-        @click="openLeaderConfig"
-      ><Icon name="settings" :size="17" /></button>
-    </div>
+    <DetailContextbar
+      v-if="isDetail"
+      :title="topbarTitle"
+      :subtitle="topbarSubtitle"
+      :back-label="meta.backLabel"
+      :avatar-name="activeLeader && route.name === 'leader' ? activeLeader.name : ''"
+      :avatar-seed="activeLeader?.id"
+      :on-back="goBack"
+      :on-config="route.name === 'leader' ? openLeaderConfig : undefined"
+    />
 
     <div class="workspace">
       <GlobalNav :active="activeNav" :on-navigate="go" />

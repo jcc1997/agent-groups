@@ -467,8 +467,6 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 
 }
 
-/* Contextual topbar affordances: mobile only. */
-.topbar-avatar, .topbar-config { display: none; }
 
 /* Room tabs: meeting derives a smaller whiteboard/discussion sub-tab on the right. */
 .room-tabs-row { display: flex; align-items: baseline; gap: var(--space-4-5); }
