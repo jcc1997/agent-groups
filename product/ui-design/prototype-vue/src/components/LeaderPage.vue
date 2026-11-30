@@ -10,16 +10,15 @@ import LeaderConfig from './LeaderConfig.vue'
 import MessageCard from './MessageCard.vue'
 import Tabs from './ui/Tabs.vue'
 import Avatar from './ui/Avatar.vue'
+import LeaderIndex from './LeaderIndex.vue'
 import Button from './ui/Button.vue'
 import Composer from './ui/Composer.vue'
 import IconButton from './ui/IconButton.vue'
-import ListRow from './ui/ListRow.vue'
 import MessageBubble from './ui/MessageBubble.vue'
 import PageHeader from './ui/PageHeader.vue'
 import SectionHeader from './ui/SectionHeader.vue'
 import SplitLayout from './ui/SplitLayout.vue'
 import StatusDot from './ui/StatusDot.vue'
-import Tag from './ui/Tag.vue'
 
 const props = defineProps<{
   route: Route
@@ -83,33 +82,8 @@ const messages = computed(() => {
   return [...leader.value.messages, ...(extraMessages.value[leader.value.id] || [])]
 })
 
-function unread(leaderItem: Leader) {
-  return leaderItem.messages.some((m) => m.unread)
-}
-function approvalPending(leaderItem: Leader) {
-  return leaderItem.messages.some((m) => m.card?.kind === 'approval' && m.card.status === 'pending')
-}
-function noticeUnread(leaderItem: Leader) {
-  return leaderItem.messages.some((m) => m.card?.kind === 'notice' && m.unread)
-}
 function statusLabel(status: Leader['status']) {
   return status === 'busy' ? '忙碌' : status === 'idle' ? '空闲' : status === 'stalled' ? '停滞' : '离线'
-}
-function tagOf(leaderItem: Leader) {
-  if (leaderItem.pending) return leaderItem.pending.type === 'meeting' ? '会议' : '验收'
-  if (approvalPending(leaderItem)) return '审批'
-  if (noticeUnread(leaderItem)) return '知会'
-  return ''
-}
-function tagAlert(leaderItem: Leader) {
-  return approvalPending(leaderItem) || noticeUnread(leaderItem)
-}
-function summaryOf(leaderItem: Leader) {
-  if (leaderItem.pending) return leaderItem.pending.summary
-  const card = leaderItem.messages.find((m) => m.card)?.card
-  if (card?.kind === 'approval') return card.title
-  if (card?.kind === 'notice') return card.text
-  return '直接消息'
 }
 function roomsFor(leaderItem: Leader): RoomKind[] {
   const rooms: RoomKind[] = ['direct']
@@ -184,27 +158,13 @@ function backToDirect() {
 
     <SplitLayout variant="leader" :state="paneState">
       <template #index>
-        <div class="leader-index-inner" tabindex="0" @focusin="focusList" @click="clickIndex">
-        <div class="index-head"><span>列表</span><span>{{ String(props.leaders.length).padStart(2, '0') }}</span></div>
-        <ListRow
-          v-for="item in props.leaders"
-          :key="item.id"
-          variant="leader"
-          :active="item.id === selectedId"
-          :on-click="() => selectLeader(item)"
-        >
-          <template #leading><Avatar :name="item.name" :seed="item.id" /></template>
-          <span class="leader-top">
-            <span class="leader-name">{{ item.name }}</span>
-            <span v-if="unread(item)" class="unread-dot"></span>
-            <Tag v-if="tagOf(item)" :alert="tagAlert(item)">{{ tagOf(item) }}</Tag>
-          </span>
-          <span class="leader-desc">{{ summaryOf(item) }}</span>
-          <span class="leader-meta">
-            {{ item.runtime }} · <StatusDot :status="item.status" />{{ item.status }}
-          </span>
-        </ListRow>
-        </div>
+        <LeaderIndex
+          :leaders="props.leaders"
+          :active-id="selectedId"
+          :on-select="selectLeader"
+          :on-focus-list="focusList"
+          :on-click-index="clickIndex"
+        />
       </template>
 
       <section v-if="leader && paneOpen" class="room" @focusin="focusRoom" @click="focusRoom">

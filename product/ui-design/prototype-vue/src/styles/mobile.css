@@ -911,3 +911,7 @@
 @media (max-width: 720px) {
   .contextbar-back svg { transform: translateX(-2px); }
 }
+
+@media (max-width: 720px) {
+  .contextbar { padding-right: var(--space-1-25); }
+}
