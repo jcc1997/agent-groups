@@ -915,3 +915,9 @@
 @media (max-width: 720px) {
   .contextbar { padding-right: var(--space-1-25); }
 }
+
+@media (max-width: 720px) {
+  .app[data-section="projects"][data-view="root"] .project-list { display: block; overflow: visible; }
+  .app[data-section="projects"][data-view="root"] .project-row .project-item { border-bottom: 0; }
+  .app[data-section="projects"][data-view="root"] .project-item::after { display: none; }
+}

@@ -27,6 +27,8 @@ const projectId = computed(() => {
 const project = computed(() => props.projects.find((p) => p.id === projectId.value) || props.projects[0])
 const isSettings = computed(() => props.route.name === 'project-settings')
 const view = ref<'overview' | 'requirement' | 'board'>('overview')
+const expandedProjects = ref<Record<string, boolean>>({})
+const pendingReqId = ref('')
 const selectedReqId = ref('')
 const expandedTaskId = ref('')
 const boardPageId = ref('p1')
@@ -44,16 +46,41 @@ function openLeader(leaderId?: string) {
   if (leaderId) props.onNavigate(`#/leaders/${leaderId}/direct`)
 }
 
-watch(projectId, () => {
-  view.value = 'overview'
-  selectedReqId.value = ''
+watch(projectId, (id) => {
+  if (id) expandedProjects.value[id] = true
+  const pending = pendingReqId.value
+  pendingReqId.value = ''
   expandedTaskId.value = ''
-})
+  if (pending && project.value?.requirements.some((req) => req.id === pending)) {
+    selectedReqId.value = pending
+    view.value = 'requirement'
+  } else {
+    view.value = 'overview'
+    selectedReqId.value = ''
+  }
+}, { immediate: true })
 watch(selectedReqId, () => {
   expandedTaskId.value = ''
   boardPageId.value = boardPages[0]?.id || 'p1'
 })
 
+function selectProject(p: Project) {
+  expandedProjects.value[p.id] = true
+  props.onNavigate(`#/projects/${p.id}`)
+}
+function toggleProject(id: string) {
+  expandedProjects.value[id] = !expandedProjects.value[id]
+}
+function openRequirementFromList(p: Project, req: Requirement) {
+  expandedProjects.value[p.id] = true
+  if (p.id !== projectId.value) {
+    pendingReqId.value = req.id
+    props.onNavigate(`#/projects/${p.id}`)
+    return
+  }
+  selectedReqId.value = req.id
+  view.value = 'requirement'
+}
 function openRequirement(req: Requirement) {
   selectedReqId.value = req.id
   view.value = 'requirement'
@@ -88,14 +115,33 @@ function requirementStatus(status: string) {
     <SplitLayout variant="directory" class="project-page">
       <template #index>
         <div class="project-list">
-          <button
-            v-for="p in props.projects"
-            :key="p.id"
-            type="button"
-            class="project-item"
-            :class="{ active: p.id === projectId }"
-            @click="props.onNavigate(`#/projects/${p.id}`)"
-          >{{ p.name }}</button>
+          <div v-for="p in props.projects" :key="p.id" class="project-group">
+            <div class="project-row" :class="{ active: p.id === projectId }">
+              <button type="button" class="project-item" @click="selectProject(p)">{{ p.name }}</button>
+              <button
+                type="button"
+                class="project-expand"
+                :class="{ open: expandedProjects[p.id] }"
+                :aria-label="expandedProjects[p.id] ? '收起需求列表' : '展开需求列表'"
+                @click="toggleProject(p.id)"
+              >
+                <Icon name="chevron-right" :size="13" />
+              </button>
+            </div>
+            <div v-if="expandedProjects[p.id]" class="project-requirements">
+              <button
+                v-for="req in p.requirements"
+                :key="req.id"
+                type="button"
+                class="project-req"
+                :class="{ active: p.id === projectId && view === 'requirement' && selectedReqId === req.id }"
+                @click="openRequirementFromList(p, req)"
+              >
+                <span class="project-req-dot" :class="{ done: req.status === 'done' }"></span>
+                <span>{{ req.title }}</span>
+              </button>
+            </div>
+          </div>
         </div>
       </template>
 
