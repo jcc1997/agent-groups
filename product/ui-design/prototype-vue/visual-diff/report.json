@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-30T09:22:59.640Z",
-  "generatedAtLocal": "2026/11/30 17:22:59",
+  "generatedAt": "2026-11-30T09:25:07.356Z",
+  "generatedAtLocal": "2026/11/30 17:25:07",
   "command": "node scripts/visual-diff.mjs",
   "threshold": 0.1,
   "settleMs": 350,
@@ -103,7 +103,7 @@
     "comparable": 6,
     "partial": 1,
     "structural": 5,
-    "meanRatio": 0.03408432585870937
+    "meanRatio": 0.03393767842529089
   },
   "results": [
     {
@@ -248,7 +248,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3598
+      "elapsedMs": 3602
     },
     {
       "pageId": "settings-access",
@@ -392,7 +392,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3610
+      "elapsedMs": 3569
     },
     {
       "pageId": "settings-access",
@@ -536,7 +536,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3041
+      "elapsedMs": 3033
     },
     {
       "pageId": "leaders-root",
@@ -553,10 +553,10 @@
         "diff": "visual-diff/1440x1000/leaders-root-diff.png"
       },
       "metrics": {
-        "diffPixels": 38672,
+        "diffPixels": 38364,
         "totalPixels": 1440000,
-        "ratio": 0.026855555555555556,
-        "ratioPercent": 2.6856,
+        "ratio": 0.026641666666666668,
+        "ratioPercent": 2.6642,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -564,7 +564,7 @@
           "height": 1000
         },
         "bboxArea": 1440000,
-        "bboxDensity": 0.026855555555555556,
+        "bboxDensity": 0.026641666666666668,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -690,7 +690,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3600
+      "elapsedMs": 3632
     },
     {
       "pageId": "leaders-root",
@@ -707,10 +707,10 @@
         "diff": "visual-diff/1024x900/leaders-root-diff.png"
       },
       "metrics": {
-        "diffPixels": 35464,
+        "diffPixels": 35221,
         "totalPixels": 921600,
-        "ratio": 0.03848090277777778,
-        "ratioPercent": 3.8481,
+        "ratio": 0.03821723090277778,
+        "ratioPercent": 3.8217,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -718,7 +718,7 @@
           "height": 900
         },
         "bboxArea": 921600,
-        "bboxDensity": 0.03848090277777778,
+        "bboxDensity": 0.03821723090277778,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -844,7 +844,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3581
+      "elapsedMs": 3592
     },
     {
       "pageId": "leaders-root",
@@ -861,10 +861,10 @@
         "diff": "visual-diff/390x844/leaders-root-diff.png"
       },
       "metrics": {
-        "diffPixels": 13040,
+        "diffPixels": 12514,
         "totalPixels": 329160,
-        "ratio": 0.039615992222627294,
-        "ratioPercent": 3.9616,
+        "ratio": 0.038017985174383276,
+        "ratioPercent": 3.8018,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -872,7 +872,7 @@
           "height": 844
         },
         "bboxArea": 329160,
-        "bboxDensity": 0.039615992222627294,
+        "bboxDensity": 0.038017985174383276,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -966,7 +966,7 @@
               16,
               121,
               358,
-              365
+              369
             ],
             "room": null,
             "board": null,
@@ -988,7 +988,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2994
+      "elapsedMs": 3071
     },
     {
       "pageId": "direct-l2",
@@ -1005,10 +1005,10 @@
         "diff": "visual-diff/1440x1000/direct-l2-diff.png"
       },
       "metrics": {
-        "diffPixels": 34467,
+        "diffPixels": 34500,
         "totalPixels": 1440000,
-        "ratio": 0.023935416666666667,
-        "ratioPercent": 2.3935,
+        "ratio": 0.023958333333333335,
+        "ratioPercent": 2.3958,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -1016,7 +1016,7 @@
           "height": 1000
         },
         "bboxArea": 1440000,
-        "bboxDensity": 0.023935416666666667,
+        "bboxDensity": 0.023958333333333335,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -1142,7 +1142,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3569
+      "elapsedMs": 3587
     },
     {
       "pageId": "direct-l2",
@@ -1159,10 +1159,10 @@
         "diff": "visual-diff/1024x900/direct-l2-diff.png"
       },
       "metrics": {
-        "diffPixels": 31373,
+        "diffPixels": 31395,
         "totalPixels": 921600,
-        "ratio": 0.03404188368055556,
-        "ratioPercent": 3.4042,
+        "ratio": 0.03406575520833333,
+        "ratioPercent": 3.4066,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -1170,7 +1170,7 @@
           "height": 900
         },
         "bboxArea": 921600,
-        "bboxDensity": 0.03404188368055556,
+        "bboxDensity": 0.03406575520833333,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -1296,7 +1296,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3582
+      "elapsedMs": 3574
     },
     {
       "pageId": "direct-l2",
@@ -1435,7 +1435,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3013
+      "elapsedMs": 3028
     },
     {
       "pageId": "meeting-l1",
@@ -1452,10 +1452,10 @@
         "diff": "visual-diff/1440x1000/meeting-l1-diff.png"
       },
       "metrics": {
-        "diffPixels": 35505,
+        "diffPixels": 35633,
         "totalPixels": 1440000,
-        "ratio": 0.02465625,
-        "ratioPercent": 2.4656,
+        "ratio": 0.02474513888888889,
+        "ratioPercent": 2.4745,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -1463,7 +1463,7 @@
           "height": 1000
         },
         "bboxArea": 1440000,
-        "bboxDensity": 0.02465625,
+        "bboxDensity": 0.02474513888888889,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -1589,7 +1589,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3579
+      "elapsedMs": 3602
     },
     {
       "pageId": "meeting-l1",
@@ -1606,10 +1606,10 @@
         "diff": "visual-diff/1024x900/meeting-l1-diff.png"
       },
       "metrics": {
-        "diffPixels": 30529,
+        "diffPixels": 30695,
         "totalPixels": 921600,
-        "ratio": 0.03312608506944444,
-        "ratioPercent": 3.3126,
+        "ratio": 0.03330620659722222,
+        "ratioPercent": 3.3306,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -1617,7 +1617,7 @@
           "height": 900
         },
         "bboxArea": 921600,
-        "bboxDensity": 0.03312608506944444,
+        "bboxDensity": 0.03330620659722222,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -1743,7 +1743,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3597
+      "elapsedMs": 3569
     },
     {
       "pageId": "meeting-l1",
@@ -1887,7 +1887,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3006
+      "elapsedMs": 3079
     }
   ],
   "failures": []
