@@ -1047,3 +1047,10 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .project-expand svg { transition: transform .18s var(--ease); }
 .project-expand.open svg { transform: rotate(90deg); }
 
+
+/* Desktop shell: tighter outer gutters; mobile has its own shell padding. */
+@media (min-width: 721px) {
+  .main {
+    padding: var(--space-6) var(--space-7) var(--space-8);
+  }
+}

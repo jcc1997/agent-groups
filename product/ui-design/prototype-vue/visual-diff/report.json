@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-30T09:14:25.244Z",
-  "generatedAtLocal": "2026/11/30 17:14:25",
+  "generatedAt": "2026-11-30T09:18:05.248Z",
+  "generatedAtLocal": "2026/11/30 17:18:05",
   "command": "node scripts/visual-diff.mjs",
   "threshold": 0.1,
   "settleMs": 350,
@@ -103,7 +103,7 @@
     "comparable": 6,
     "partial": 1,
     "structural": 5,
-    "meanRatio": 0.033824296200144564
+    "meanRatio": 0.03408432585870937
   },
   "results": [
     {
@@ -121,10 +121,10 @@
         "diff": "visual-diff/1440x1000/settings-access-diff.png"
       },
       "metrics": {
-        "diffPixels": 22661,
+        "diffPixels": 23023,
         "totalPixels": 1440000,
-        "ratio": 0.015736805555555556,
-        "ratioPercent": 1.5737,
+        "ratio": 0.015988194444444444,
+        "ratioPercent": 1.5988,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -132,7 +132,7 @@
           "height": 1000
         },
         "bboxArea": 1440000,
-        "bboxDensity": 0.015736805555555556,
+        "bboxDensity": 0.015988194444444444,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -197,7 +197,7 @@
         "vue": {
           "title": "Agent Groups · Vue Prototype",
           "scrollHeight": 1000,
-          "mainScrollHeight": 2661,
+          "mainScrollHeight": 2641,
           "viewport": [
             1440,
             1000
@@ -226,8 +226,8 @@
             "room": null,
             "board": null,
             "settingsContent": [
-              472,
-              139,
+              460,
+              131,
               720,
               2534
             ]
@@ -248,7 +248,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3624
+      "elapsedMs": 3595
     },
     {
       "pageId": "settings-access",
@@ -265,10 +265,10 @@
         "diff": "visual-diff/1024x900/settings-access-diff.png"
       },
       "metrics": {
-        "diffPixels": 20345,
+        "diffPixels": 20526,
         "totalPixels": 921600,
-        "ratio": 0.02207573784722222,
-        "ratioPercent": 2.2076,
+        "ratio": 0.02227213541666667,
+        "ratioPercent": 2.2272,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -276,7 +276,7 @@
           "height": 900
         },
         "bboxArea": 921600,
-        "bboxDensity": 0.02207573784722222,
+        "bboxDensity": 0.02227213541666667,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -341,7 +341,7 @@
         "vue": {
           "title": "Agent Groups · Vue Prototype",
           "scrollHeight": 900,
-          "mainScrollHeight": 2661,
+          "mainScrollHeight": 2641,
           "viewport": [
             1024,
             900
@@ -370,9 +370,9 @@
             "room": null,
             "board": null,
             "settingsContent": [
-              444,
-              139,
-              540,
+              432,
+              131,
+              564,
               2534
             ]
           }
@@ -392,7 +392,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3568
+      "elapsedMs": 3577
     },
     {
       "pageId": "settings-access",
@@ -536,7 +536,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3054
+      "elapsedMs": 3005
     },
     {
       "pageId": "leaders-root",
@@ -553,10 +553,10 @@
         "diff": "visual-diff/1440x1000/leaders-root-diff.png"
       },
       "metrics": {
-        "diffPixels": 37541,
+        "diffPixels": 38672,
         "totalPixels": 1440000,
-        "ratio": 0.02607013888888889,
-        "ratioPercent": 2.607,
+        "ratio": 0.026855555555555556,
+        "ratioPercent": 2.6856,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -564,7 +564,7 @@
           "height": 1000
         },
         "bboxArea": 1440000,
-        "bboxDensity": 0.02607013888888889,
+        "bboxDensity": 0.026855555555555556,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -660,16 +660,16 @@
               944
             ],
             "leaderIndex": [
-              248,
-              139,
+              236,
+              131,
               420,
-              817
+              837
             ],
             "room": [
-              684,
-              139,
-              716,
-              817
+              672,
+              131,
+              740,
+              837
             ],
             "board": null,
             "settingsContent": null
@@ -690,7 +690,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3606
+      "elapsedMs": 3630
     },
     {
       "pageId": "leaders-root",
@@ -707,10 +707,10 @@
         "diff": "visual-diff/1024x900/leaders-root-diff.png"
       },
       "metrics": {
-        "diffPixels": 34855,
+        "diffPixels": 35464,
         "totalPixels": 921600,
-        "ratio": 0.03782009548611111,
-        "ratioPercent": 3.782,
+        "ratio": 0.03848090277777778,
+        "ratioPercent": 3.8481,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -718,7 +718,7 @@
           "height": 900
         },
         "bboxArea": 921600,
-        "bboxDensity": 0.03782009548611111,
+        "bboxDensity": 0.03848090277777778,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -814,16 +814,16 @@
               844
             ],
             "leaderIndex": [
-              248,
-              139,
-              309,
-              717
+              236,
+              131,
+              319,
+              737
             ],
             "room": [
-              573,
-              139,
-              411,
-              717
+              571,
+              131,
+              425,
+              737
             ],
             "board": null,
             "settingsContent": null
@@ -844,7 +844,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3541
+      "elapsedMs": 3583
     },
     {
       "pageId": "leaders-root",
@@ -988,7 +988,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3019
+      "elapsedMs": 2984
     },
     {
       "pageId": "direct-l2",
@@ -1005,10 +1005,10 @@
         "diff": "visual-diff/1440x1000/direct-l2-diff.png"
       },
       "metrics": {
-        "diffPixels": 33891,
+        "diffPixels": 34467,
         "totalPixels": 1440000,
-        "ratio": 0.023535416666666666,
-        "ratioPercent": 2.3535,
+        "ratio": 0.023935416666666667,
+        "ratioPercent": 2.3935,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -1016,7 +1016,7 @@
           "height": 1000
         },
         "bboxArea": 1440000,
-        "bboxDensity": 0.023535416666666666,
+        "bboxDensity": 0.023935416666666667,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -1112,16 +1112,16 @@
               944
             ],
             "leaderIndex": [
-              248,
-              139,
+              236,
+              131,
               64,
-              817
+              837
             ],
             "room": [
-              328,
-              139,
-              1072,
-              817
+              316,
+              131,
+              1096,
+              837
             ],
             "board": null,
             "settingsContent": null
@@ -1142,7 +1142,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3587
+      "elapsedMs": 3593
     },
     {
       "pageId": "direct-l2",
@@ -1159,10 +1159,10 @@
         "diff": "visual-diff/1024x900/direct-l2-diff.png"
       },
       "metrics": {
-        "diffPixels": 31251,
+        "diffPixels": 31373,
         "totalPixels": 921600,
-        "ratio": 0.033909505208333336,
-        "ratioPercent": 3.391,
+        "ratio": 0.03404188368055556,
+        "ratioPercent": 3.4042,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -1170,7 +1170,7 @@
           "height": 900
         },
         "bboxArea": 921600,
-        "bboxDensity": 0.033909505208333336,
+        "bboxDensity": 0.03404188368055556,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -1266,16 +1266,16 @@
               844
             ],
             "leaderIndex": [
-              248,
-              139,
+              236,
+              131,
               64,
-              717
+              737
             ],
             "room": [
-              328,
-              139,
-              656,
-              717
+              316,
+              131,
+              680,
+              737
             ],
             "board": null,
             "settingsContent": null
@@ -1296,7 +1296,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3561
+      "elapsedMs": 3539
     },
     {
       "pageId": "direct-l2",
@@ -1435,7 +1435,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3037
+      "elapsedMs": 2997
     },
     {
       "pageId": "meeting-l1",
@@ -1452,10 +1452,10 @@
         "diff": "visual-diff/1440x1000/meeting-l1-diff.png"
       },
       "metrics": {
-        "diffPixels": 35001,
+        "diffPixels": 35505,
         "totalPixels": 1440000,
-        "ratio": 0.02430625,
-        "ratioPercent": 2.4306,
+        "ratio": 0.02465625,
+        "ratioPercent": 2.4656,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -1463,7 +1463,7 @@
           "height": 1000
         },
         "bboxArea": 1440000,
-        "bboxDensity": 0.02430625,
+        "bboxDensity": 0.02465625,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -1554,22 +1554,22 @@
               944
             ],
             "leaderIndex": [
-              248,
-              139,
+              236,
+              131,
               64,
-              817
+              837
             ],
             "room": [
-              328,
-              139,
-              1072,
-              817
+              316,
+              131,
+              1096,
+              837
             ],
             "board": [
-              349,
-              241,
-              1030,
-              694
+              337,
+              233,
+              1054,
+              714
             ],
             "settingsContent": null
           }
@@ -1589,7 +1589,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3603
+      "elapsedMs": 3598
     },
     {
       "pageId": "meeting-l1",
@@ -1606,10 +1606,10 @@
         "diff": "visual-diff/1024x900/meeting-l1-diff.png"
       },
       "metrics": {
-        "diffPixels": 30212,
+        "diffPixels": 30529,
         "totalPixels": 921600,
-        "ratio": 0.03278211805555555,
-        "ratioPercent": 3.2782,
+        "ratio": 0.03312608506944444,
+        "ratioPercent": 3.3126,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -1617,7 +1617,7 @@
           "height": 900
         },
         "bboxArea": 921600,
-        "bboxDensity": 0.03278211805555555,
+        "bboxDensity": 0.03312608506944444,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -1708,22 +1708,22 @@
               844
             ],
             "leaderIndex": [
-              248,
-              139,
+              236,
+              131,
               64,
-              717
+              737
             ],
             "room": [
-              328,
-              139,
-              656,
-              717
+              316,
+              131,
+              680,
+              737
             ],
             "board": [
-              349,
-              241,
-              614,
-              594
+              337,
+              233,
+              638,
+              614
             ],
             "settingsContent": null
           }
@@ -1743,7 +1743,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3583
+      "elapsedMs": 3550
     },
     {
       "pageId": "meeting-l1",
@@ -1887,7 +1887,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3046
+      "elapsedMs": 2987
     }
   ],
   "failures": []
