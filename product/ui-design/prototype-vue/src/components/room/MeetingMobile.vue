@@ -19,7 +19,6 @@ defineProps<{
   <div class="meeting-mobile" :class="{ 'is-chat': view === 'chat' }">
     <BoardContent v-if="view === 'board'" :page-id="pageId" :on-page-change="onPageChange" />
     <div v-else class="mobile-chat-view">
-      <div class="conversation-head"><b>讨论</b></div>
       <MessageList :messages="messages" />
     </div>
     <div class="mobile-meeting-composer">
