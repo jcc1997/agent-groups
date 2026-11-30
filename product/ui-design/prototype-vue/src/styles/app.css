@@ -1147,3 +1147,33 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   border-bottom: 0;
   padding-bottom: var(--space-1-5);
 }
+
+/* Requirement detail header: one breadcrumb line, then leader/status line. */
+.requirement-crumb {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .03em;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.requirement-detail-head { padding-bottom: var(--space-4); margin-bottom: var(--space-4); }
+.requirement-detail-meta { flex-wrap: wrap; gap: var(--space-2-5); }
+.requirement-detail-meta .requirement-status-pill { margin-left: auto; }
+.requirement-task-count { font-family: var(--mono); font-size: 9px; color: var(--muted); }
+@media (max-width: 720px) {
+  .requirement-detail-meta { flex-direction: row; align-items: center; }
+  .requirement-detail-meta .requirement-status-pill { margin-left: 0; }
+  .requirement-leader { flex: 1 1 100%; }
+  .requirement-task-count { display: none; }
+  .requirement-crumb { font-size: 9px; }
+}
+
+@media (max-width: 720px) {
+  .requirement-detail-meta { flex-wrap: nowrap; align-items: center; }
+  .requirement-detail-meta .requirement-leader { flex: 1 1 auto; min-width: 0; }
+  .requirement-detail-meta .requirement-status-pill { flex: 0 0 auto; margin-left: 0; }
+  .requirement-leader-go { display: none; }
+  .requirement-leader-copy small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}

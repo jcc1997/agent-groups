@@ -211,16 +211,14 @@ function toggleTask(id: string) {
         </template>
 
         <template v-else-if="view === 'requirement' && selectedReq">
-          <div class="detail-bar project-detail-bar">
+          <div class="detail-bar project-detail-bar requirement-detail-bar">
             <IconButton label="返回项目" :on-click="backToOverview">
               <Icon name="arrow-left" :size="15" />
             </IconButton>
-            <span class="kicker">{{ project.name }} / {{ selectedReq.id.toUpperCase() }}</span>
+            <span class="requirement-crumb">需求：{{ project.name }} / {{ selectedReq.title }}</span>
           </div>
 
           <header class="requirement-detail-head">
-            <div class="kicker">需求</div>
-            <h2 class="requirement-detail-title">{{ selectedReq.title }}</h2>
             <div class="requirement-detail-meta">
               <button v-if="reqLeader" type="button" class="requirement-leader" @click="openLeader(reqLeader.id)">
                 <Avatar :name="reqLeader.name" :seed="reqLeader.id" size="md" />
@@ -231,6 +229,7 @@ function toggleTask(id: string) {
                 <span class="requirement-leader-go">打开房间 <Icon name="chevron-right" :size="13" /></span>
               </button>
               <span class="requirement-status-pill" :class="{ done: selectedReq.status === 'done' }">{{ requirementStatusLabel(selectedReq.status) }}</span>
+              <span class="requirement-task-count">{{ selectedReq.tasks.length }} 个任务</span>
             </div>
           </header>
 
