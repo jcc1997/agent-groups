@@ -6,6 +6,7 @@ import BoardContent from './room/BoardContent.vue'
 import Button from './ui/Button.vue'
 import Field from './ui/Field.vue'
 import Icon from './Icon.vue'
+import NavItem from './ui/NavItem.vue'
 import Avatar from './ui/Avatar.vue'
 import IconButton from './ui/IconButton.vue'
 import ListRow from './ui/ListRow.vue'
@@ -116,8 +117,12 @@ function requirementStatus(status: string) {
       <template #index>
         <div class="project-list">
           <div v-for="p in props.projects" :key="p.id" class="project-group">
-            <div class="project-row" :class="{ active: p.id === projectId }">
-              <button type="button" class="project-item" @click="selectProject(p)">{{ p.name }}</button>
+            <NavItem
+              :label="p.name"
+              icon="projects"
+              :active="p.id === projectId"
+              :on-click="() => selectProject(p)"
+            >
               <button
                 type="button"
                 class="project-expand"
@@ -127,7 +132,7 @@ function requirementStatus(status: string) {
               >
                 <Icon name="chevron-right" :size="13" />
               </button>
-            </div>
+            </NavItem>
             <div v-if="expandedProjects[p.id]" class="project-requirements">
               <button
                 v-for="req in p.requirements"

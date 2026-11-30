@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import Icon from './Icon.vue'
+import NavItem from './ui/NavItem.vue'
 const props = defineProps<{
   active: 'leaders' | 'projects' | 'settings'
   onNavigate: (path: string) => void
@@ -14,16 +14,14 @@ const items = [
 <template>
   <aside class="global-nav">
     <div class="nav-label">工作区</div>
-    <button
+    <NavItem
       v-for="item in items"
       :key="item.id"
-      class="nav-item"
-      :class="{ active: props.active === item.id }"
-      @click="props.onNavigate(item.path)"
-    >
-      <Icon :name="item.id" :size="16" /><span>{{ item.label }}</span>
-    </button>
-
+      :label="item.label"
+      :icon="item.id"
+      :active="props.active === item.id"
+      :on-click="() => props.onNavigate(item.path)"
+    />
     <footer class="side-foot">
       <div class="foot-kicker">Runtime</div>
       <div class="foot-row"><span>可用</span><b class="mono">2 / 4</b></div>

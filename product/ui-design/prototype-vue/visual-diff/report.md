@@ -1,6 +1,6 @@
 # Visual Regression Report — 原 HTML vs Vue 原型
 
-- 生成时间：2026/11/30 17:05:48（2026-11-30T09:05:48.023Z）
+- 生成时间：2026/11/30 17:09:42（2026-11-30T09:09:42.843Z）
 - 运行命令：`node scripts/visual-diff.mjs`
 - 输出目录：`visual-diff/`
 - 浏览器：Chrome/158.0.8127.88（headless，deviceScaleFactor=1）
@@ -30,26 +30,26 @@
 
 | 页面 | 1440x1000 | 1024x900 | 390x844 |
 | --- | --- | --- | --- |
-| 设置 · 访问分区 | 1.54% | 2.16% | 4.53% |
-| Leader 根页面 | 2.58% | 3.73% | 3.96% |
-| 直聊 · 周 leader（l2） | 2.32% | 3.34% | 5.89% |
-| 会议 / 白板 · 林 leader（l1） | 2.40% | 3.23% | 4.58% |
+| 设置 · 访问分区 | 1.57% | 2.21% | 4.53% |
+| Leader 根页面 | 2.61% | 3.78% | 3.96% |
+| 直聊 · 周 leader（l2） | 2.35% | 3.39% | 5.89% |
+| 会议 / 白板 · 林 leader（l1） | 2.43% | 3.28% | 4.58% |
 
 ## 详细数值
 
 | 页面 | 视口 | 可比性 | Diff px | Total px | Ratio | 稳定性 drift（原始 / Vue） |
 | --- | --- | --- | ---: | ---: | ---: | --- |
-| 设置 · 访问分区 | 1440x1000 | 可比 | 22,227 | 1,440,000 | 1.54% | 0 px / 0 px ✓ |
-| 设置 · 访问分区 | 1024x900 | 可比 | 19,911 | 921,600 | 2.16% | 0 px / 0 px ✓ |
+| 设置 · 访问分区 | 1440x1000 | 可比 | 22,661 | 1,440,000 | 1.57% | 0 px / 0 px ✓ |
+| 设置 · 访问分区 | 1024x900 | 可比 | 20,345 | 921,600 | 2.21% | 0 px / 0 px ✓ |
 | 设置 · 访问分区 | 390x844 | 可比 | 14,912 | 329,160 | 4.53% | 0 px / 0 px ✓ |
-| Leader 根页面 | 1440x1000 | 不可比（结构性） | 37,102 | 1,440,000 | 2.58% | 0 px / 0 px ✓ |
-| Leader 根页面 | 1024x900 | 不可比（结构性） | 34,416 | 921,600 | 3.73% | 0 px / 0 px ✓ |
+| Leader 根页面 | 1440x1000 | 不可比（结构性） | 37,541 | 1,440,000 | 2.61% | 0 px / 0 px ✓ |
+| Leader 根页面 | 1024x900 | 不可比（结构性） | 34,855 | 921,600 | 3.78% | 0 px / 0 px ✓ |
 | Leader 根页面 | 390x844 | 部分可比 | 13,040 | 329,160 | 3.96% | 0 px / 0 px ✓ |
-| 直聊 · 周 leader（l2） | 1440x1000 | 可比 | 33,452 | 1,440,000 | 2.32% | 0 px / 0 px ✓ |
-| 直聊 · 周 leader（l2） | 1024x900 | 可比 | 30,812 | 921,600 | 3.34% | 0 px / 0 px ✓ |
+| 直聊 · 周 leader（l2） | 1440x1000 | 可比 | 33,891 | 1,440,000 | 2.35% | 0 px / 0 px ✓ |
+| 直聊 · 周 leader（l2） | 1024x900 | 可比 | 31,251 | 921,600 | 3.39% | 0 px / 0 px ✓ |
 | 直聊 · 周 leader（l2） | 390x844 | 可比 | 19,390 | 329,160 | 5.89% | 0 px / 0 px ✓ |
-| 会议 / 白板 · 林 leader（l1） | 1440x1000 | 不可比（结构性） | 34,562 | 1,440,000 | 2.40% | 0 px / 0 px ✓ |
-| 会议 / 白板 · 林 leader（l1） | 1024x900 | 不可比（结构性） | 29,773 | 921,600 | 3.23% | 0 px / 0 px ✓ |
+| 会议 / 白板 · 林 leader（l1） | 1440x1000 | 不可比（结构性） | 35,001 | 1,440,000 | 2.43% | 0 px / 0 px ✓ |
+| 会议 / 白板 · 林 leader（l1） | 1024x900 | 不可比（结构性） | 30,212 | 921,600 | 3.28% | 0 px / 0 px ✓ |
 | 会议 / 白板 · 林 leader（l1） | 390x844 | 不可比（结构性） | 15,085 | 329,160 | 4.58% | 0 px / 0 px ✓ |
 
 稳定性列是同一页面间隔 160ms 连拍两张的 drift（原始 / Vue）；数值为 0 说明截图可复现，ratio 不是动画噪声造成的。
@@ -69,8 +69,8 @@
 
 | 视口 | 可比性 | Diff / Total | Ratio | 稳定性 drift（原始 / Vue） | 耗时 | 文件 |
 | --- | --- | --- | ---: | --- | ---: | --- |
-| 1440x1000 | 可比 | 22,227 / 1,440,000 | 1.54% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/settings-access-original.png) / [vue](1440x1000/settings-access-vue.png) / [diff](1440x1000/settings-access-diff.png) |
-| 1024x900 | 可比 | 19,911 / 921,600 | 2.16% | 0 px / 0 px ✓ | 3.5s | [original](1024x900/settings-access-original.png) / [vue](1024x900/settings-access-vue.png) / [diff](1024x900/settings-access-diff.png) |
+| 1440x1000 | 可比 | 22,661 / 1,440,000 | 1.57% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/settings-access-original.png) / [vue](1440x1000/settings-access-vue.png) / [diff](1440x1000/settings-access-diff.png) |
+| 1024x900 | 可比 | 20,345 / 921,600 | 2.21% | 0 px / 0 px ✓ | 3.5s | [original](1024x900/settings-access-original.png) / [vue](1024x900/settings-access-vue.png) / [diff](1024x900/settings-access-diff.png) |
 | 390x844 | 可比 | 14,912 / 329,160 | 4.53% | 0 px / 0 px ✓ | 3.1s | [original](390x844/settings-access-original.png) / [vue](390x844/settings-access-vue.png) / [diff](390x844/settings-access-diff.png) |
 
 ### leaders-root · Leader 根页面
@@ -82,8 +82,8 @@
 
 | 视口 | 可比性 | Diff / Total | Ratio | 稳定性 drift（原始 / Vue） | 耗时 | 文件 |
 | --- | --- | --- | ---: | --- | ---: | --- |
-| 1440x1000 | 不可比（结构性） | 37,102 / 1,440,000 | 2.58% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/leaders-root-original.png) / [vue](1440x1000/leaders-root-vue.png) / [diff](1440x1000/leaders-root-diff.png) |
-| 1024x900 | 不可比（结构性） | 34,416 / 921,600 | 3.73% | 0 px / 0 px ✓ | 3.6s | [original](1024x900/leaders-root-original.png) / [vue](1024x900/leaders-root-vue.png) / [diff](1024x900/leaders-root-diff.png) |
+| 1440x1000 | 不可比（结构性） | 37,541 / 1,440,000 | 2.61% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/leaders-root-original.png) / [vue](1440x1000/leaders-root-vue.png) / [diff](1440x1000/leaders-root-diff.png) |
+| 1024x900 | 不可比（结构性） | 34,855 / 921,600 | 3.78% | 0 px / 0 px ✓ | 3.6s | [original](1024x900/leaders-root-original.png) / [vue](1024x900/leaders-root-vue.png) / [diff](1024x900/leaders-root-diff.png) |
 | 390x844 | 部分可比 | 13,040 / 329,160 | 3.96% | 0 px / 0 px ✓ | 3.0s | [original](390x844/leaders-root-original.png) / [vue](390x844/leaders-root-vue.png) / [diff](390x844/leaders-root-diff.png) |
 
 ### direct-l2 · 直聊 · 周 leader（l2）
@@ -95,9 +95,9 @@
 
 | 视口 | 可比性 | Diff / Total | Ratio | 稳定性 drift（原始 / Vue） | 耗时 | 文件 |
 | --- | --- | --- | ---: | --- | ---: | --- |
-| 1440x1000 | 可比 | 33,452 / 1,440,000 | 2.32% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/direct-l2-original.png) / [vue](1440x1000/direct-l2-vue.png) / [diff](1440x1000/direct-l2-diff.png) |
-| 1024x900 | 可比 | 30,812 / 921,600 | 3.34% | 0 px / 0 px ✓ | 3.5s | [original](1024x900/direct-l2-original.png) / [vue](1024x900/direct-l2-vue.png) / [diff](1024x900/direct-l2-diff.png) |
-| 390x844 | 可比 | 19,390 / 329,160 | 5.89% | 0 px / 0 px ✓ | 3.0s | [original](390x844/direct-l2-original.png) / [vue](390x844/direct-l2-vue.png) / [diff](390x844/direct-l2-diff.png) |
+| 1440x1000 | 可比 | 33,891 / 1,440,000 | 2.35% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/direct-l2-original.png) / [vue](1440x1000/direct-l2-vue.png) / [diff](1440x1000/direct-l2-diff.png) |
+| 1024x900 | 可比 | 31,251 / 921,600 | 3.39% | 0 px / 0 px ✓ | 3.5s | [original](1024x900/direct-l2-original.png) / [vue](1024x900/direct-l2-vue.png) / [diff](1024x900/direct-l2-diff.png) |
+| 390x844 | 可比 | 19,390 / 329,160 | 5.89% | 0 px / 0 px ✓ | 3.1s | [original](390x844/direct-l2-original.png) / [vue](390x844/direct-l2-vue.png) / [diff](390x844/direct-l2-diff.png) |
 
 ### meeting-l1 · 会议 / 白板 · 林 leader（l1）
 
@@ -108,8 +108,8 @@
 
 | 视口 | 可比性 | Diff / Total | Ratio | 稳定性 drift（原始 / Vue） | 耗时 | 文件 |
 | --- | --- | --- | ---: | --- | ---: | --- |
-| 1440x1000 | 不可比（结构性） | 34,562 / 1,440,000 | 2.40% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/meeting-l1-original.png) / [vue](1440x1000/meeting-l1-vue.png) / [diff](1440x1000/meeting-l1-diff.png) |
-| 1024x900 | 不可比（结构性） | 29,773 / 921,600 | 3.23% | 0 px / 0 px ✓ | 3.6s | [original](1024x900/meeting-l1-original.png) / [vue](1024x900/meeting-l1-vue.png) / [diff](1024x900/meeting-l1-diff.png) |
+| 1440x1000 | 不可比（结构性） | 35,001 / 1,440,000 | 2.43% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/meeting-l1-original.png) / [vue](1440x1000/meeting-l1-vue.png) / [diff](1440x1000/meeting-l1-diff.png) |
+| 1024x900 | 不可比（结构性） | 30,212 / 921,600 | 3.28% | 0 px / 0 px ✓ | 3.6s | [original](1024x900/meeting-l1-original.png) / [vue](1024x900/meeting-l1-vue.png) / [diff](1024x900/meeting-l1-diff.png) |
 | 390x844 | 不可比（结构性） | 15,085 / 329,160 | 4.58% | 0 px / 0 px ✓ | 3.0s | [original](390x844/meeting-l1-original.png) / [vue](390x844/meeting-l1-vue.png) / [diff](390x844/meeting-l1-diff.png) |
 
 ## 布局特征（辅助判断结构性差异）

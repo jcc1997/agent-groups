@@ -991,3 +991,59 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .project-req.active { background: var(--sheet-2); color: var(--ink); }
 .project-req-dot { width: 5px; height: 5px; flex: 0 0 auto; border-radius: 50%; background: var(--amber); }
 .project-req-dot.done { background: var(--green); }
+
+/* Shared nav item: workspace nav and project nav use one treatment. */
+.nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 34px;
+  border-radius: var(--space-1-5);
+  color: var(--ink-2);
+  transition: background .12s var(--ease), color .12s var(--ease);
+}
+.nav-item:hover { background: var(--sheet-2); color: var(--ink); }
+.nav-item-main {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  border: 0;
+  background: none;
+  padding: 0 var(--space-2-5);
+  color: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+}
+.nav-item-main span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-item.active { background: var(--sheet); color: var(--ink); font-weight: 600; }
+.nav-item.active .nav-item-main { font-weight: 600; }
+.nav-item.active::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--space-1-5) * -1);
+  top: var(--space-1-75);
+  bottom: var(--space-1-75);
+  width: 2px;
+  border-radius: 2px;
+  background: var(--copper);
+}
+.project-group .nav-item { margin-bottom: var(--space-0-5); }
+.project-expand {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: var(--space-7);
+  height: var(--space-7);
+  margin-right: var(--space-1);
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+.project-expand svg { transition: transform .18s var(--ease); }
+.project-expand.open svg { transform: rotate(90deg); }
+
