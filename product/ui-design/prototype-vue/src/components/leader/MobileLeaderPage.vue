@@ -7,6 +7,7 @@ import BoardWorkspace from '../BoardWorkspace.vue'
 import Icon from '../Icon.vue'
 import LeaderConfig from '../LeaderConfig.vue'
 import MessageCard from '../MessageCard.vue'
+import AcceptanceCard from '../room/AcceptanceCard.vue'
 import MobileLeaderIndex from './MobileLeaderIndex.vue'
 import Tabs from '../ui/Tabs.vue'
 import Avatar from '../ui/Avatar.vue'
@@ -47,7 +48,7 @@ const messages = computed(() => {
 })
 const acceptanceMessages = computed(() => {
   if (!leader.value) return []
-  return [...leader.value.messages, ...(extraAcceptanceMessages.value[leader.value.id] || [])]
+  return extraAcceptanceMessages.value[leader.value.id] || []
 })
 
 function statusLabel(status: Leader['status']) {
@@ -180,39 +181,31 @@ function backToDirect() {
         </template>
 
         <template v-else-if="room === 'acceptance'">
-          <div class="acceptance-room">
-            <div class="brief acceptance-context">
-              <SectionHeader
-                layout="stacked"
-                num="验收 · 已自验"
-                :title="acceptance.title"
-                :description="acceptance.summary"
-              />
-              <div class="brief-label">怎么验证</div>
-              <ol class="brief-list"><li v-for="step in acceptance.verify" :key="step">{{ step }}</li></ol>
-              <div class="brief-label">证据</div>
-              <ul class="brief-list"><li v-for="item in acceptance.evidence" :key="item">{{ item }}</li></ul>
-              <div class="brief-label">已知限制</div>
-              <p class="brief-lede">{{ acceptance.limits }}</p>
-              <div class="brief-actions">
-                <Button>打回</Button><Button variant="solid">通过</Button>
+            <div class="acceptance-room">
+              <div class="timeline acceptance-timeline">
+                <MessageBubble
+                  :name="leader.name"
+                  :seed="leader.id"
+                  role="leader"
+                  text=""
+                  tone="leader"
+                >
+                  <AcceptanceCard :acceptance="acceptance" />
+                </MessageBubble>
+                <MessageBubble
+                  v-for="message in acceptanceMessages"
+                  :key="message.id"
+                  :name="message.name"
+                  :seed="message.from === 'boss' ? '你' : leader.id"
+                  :role="message.from === 'boss' ? 'boss' : 'leader'"
+                  :text="message.text"
+                  :html="message.html"
+                  :images="message.images"
+                  :tone="message.from"
+                />
               </div>
             </div>
-            <div class="timeline acceptance-timeline">
-              <MessageBubble
-                v-for="message in acceptanceMessages"
-                :key="message.id"
-                :name="message.name"
-                :seed="message.from === 'boss' ? '你' : message.name === leader.name ? leader.id : message.name"
-                :role="message.from === 'boss' ? 'boss' : 'leader'"
-                :text="message.text"
-                :html="message.html"
-                :images="message.images"
-                :tone="message.from"
-              />
-            </div>
-          </div>
-        </template>
+          </template>
 
         <template v-else>
           <div class="timeline">
