@@ -1,5 +1,10 @@
 <script setup lang="ts">
-const props = defineProps<{ onSettings?: () => void }>()
+import Icon from './Icon.vue'
+
+const props = defineProps<{
+  dark?: boolean
+  onTheme: () => void
+}>()
 </script>
 
 <template>
@@ -17,5 +22,12 @@ const props = defineProps<{ onSettings?: () => void }>()
     </div>
     <span class="topbar-spacer"></span>
     <span class="conn"><span class="dot"></span>已连接</span>
+    <button
+      type="button"
+      class="icon-btn mobile-theme"
+      :title="props.dark ? '切换到浅色' : '切换到暗黑'"
+      :aria-label="props.dark ? '切换到浅色' : '切换到暗黑'"
+      @click="props.onTheme"
+    ><Icon :name="props.dark ? 'sun' : 'moon'" :size="15" /></button>
   </header>
 </template>

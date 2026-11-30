@@ -8,6 +8,7 @@ const props = defineProps<{ name: string; size?: number }>()
     <template v-else-if="props.name === 'projects'"><path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l1.8 2H19a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 19 18H5a1.5 1.5 0 0 1-1.5-1.5v-9Z"/></template>
     <template v-else-if="props.name === 'settings'"><path d="M4 7h8M17.5 7H20M4 17h4.5M14 17h6"/><circle cx="14.75" cy="7" r="2.25"/><circle cx="11.25" cy="17" r="2.25"/></template>
     <template v-else-if="props.name === 'search'"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.3 15.3 5 5"/></template>
+    <template v-else-if="props.name === 'moon'"><path d="M20 14.5A8 8 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></template>
     <template v-else-if="props.name === 'sun'"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.2 5.2l1.4 1.4M17.4 17.4l1.4 1.4M18.8 5.2l-1.4 1.4M6.6 17.4l-1.4 1.4"/></template>
     <template v-else-if="props.name === 'arrow-left'"><path d="M19 12H5M11 6l-6 6 6 6"/></template>
     <template v-else-if="props.name === 'arrow-up'"><path d="M12 19V5M6 11l6-6 6 6"/></template>

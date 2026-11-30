@@ -10,6 +10,8 @@ const props = defineProps<{
   section: string
   context: { title: string; subtitle?: string; backLabel?: string; avatarName?: string; avatarSeed?: string; onBack: () => void; onConfig?: () => void }
   onNavigate: (path: string) => void
+  dark?: boolean
+  onTheme: () => void
 }>()
 </script>
 
@@ -21,7 +23,7 @@ const props = defineProps<{
     :data-section="props.section"
     :data-page="props.page"
   >
-    <MobileTopbar />
+    <MobileTopbar :dark="props.dark" :on-theme="props.onTheme" />
     <DetailContextbar v-if="props.detail" v-bind="props.context" />
     <main class="main"><slot /></main>
     <MobileTabbar v-if="!props.detail" :active="props.active" :on-navigate="props.onNavigate" />

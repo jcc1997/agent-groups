@@ -164,6 +164,8 @@ onUnmounted(() => window.removeEventListener('hashchange', syncRoute))
       onConfig: route.name === 'leader' ? openLeaderConfig : undefined,
     }"
     :on-navigate="go"
+    :dark="dark"
+    :on-theme="toggleTheme"
   >
     <RouteContent
       :route="route"

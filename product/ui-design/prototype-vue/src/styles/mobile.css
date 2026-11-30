@@ -921,3 +921,14 @@
   .app[data-section="projects"][data-view="root"] .project-row .project-item { border-bottom: 0; }
   .app[data-section="projects"][data-view="root"] .project-item::after { display: none; }
 }
+
+@media (max-width: 720px) {
+  .mobile-topbar .mobile-theme {
+    flex: 0 0 auto;
+    width: 30px;
+    height: 30px;
+    margin-left: var(--space-1);
+    border-radius: 50%;
+  }
+  .mobile-topbar .mobile-theme:hover { background: var(--sheet-2); }
+}
