@@ -110,10 +110,19 @@ function clickIndex(event: MouseEvent) {
   paneMode.value = 'narrow'
 }
 function focusRoom() {
-  if (paneMode.value !== 'closed') paneMode.value = 'open'
+  if (paneMode.value === 'closed') return
+  paneMode.value = 'open'
+  if (isDesktop.value && props.route.name === 'leaders') {
+    props.onNavigate(`#/leaders/${activeId.value}/direct`)
+  }
 }
 function selectLeader(leaderItem: Leader) {
   activeId.value = leaderItem.id
+  if (isDesktop.value) {
+    // Row click only selects; the pane opens when the room receives focus.
+    paneMode.value = 'narrow'
+    return
+  }
   paneMode.value = 'open'
   props.onNavigate(`#/leaders/${leaderItem.id}/direct`)
 }
