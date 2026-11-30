@@ -134,3 +134,18 @@
 }
 .composer-input-row { width: 100%; }
 .composer-attachments { width: 100%; }
+
+/* Mobile composers: give the send action a real inset from the box edge. */
+@media (max-width: 720px) {
+  .room > .composer { padding-left: var(--space-3-5); padding-right: var(--space-3-5); }
+  .room > .composer .composer-box { padding: var(--space-2); }
+  .room > .composer .composer-send { right: var(--space-2-5); bottom: var(--space-2); }
+  .room > .composer .composer-editor { padding-right: var(--space-10); }
+}
+
+@media (max-width: 720px) {
+  .app[data-view="detail"] .room > .composer {
+    padding-left: var(--space-3-5);
+    padding-right: var(--space-3-5);
+  }
+}
