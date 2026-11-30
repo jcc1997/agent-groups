@@ -1,6 +1,6 @@
 # Visual Regression Report — 原 HTML vs Vue 原型
 
-- 生成时间：2026/11/30 19:40:20（2026-11-30T11:40:20.555Z）
+- 生成时间：2026/11/30 19:42:15（2026-11-30T11:42:15.719Z）
 - 运行命令：`node scripts/visual-diff.mjs`
 - 输出目录：`visual-diff/`
 - 浏览器：Chrome/158.0.8127.88（headless，deviceScaleFactor=1）
@@ -70,7 +70,7 @@
 | 视口 | 可比性 | Diff / Total | Ratio | 稳定性 drift（原始 / Vue） | 耗时 | 文件 |
 | --- | --- | --- | ---: | --- | ---: | --- |
 | 1440x1000 | 可比 | 23,020 / 1,440,000 | 1.60% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/settings-access-original.png) / [vue](1440x1000/settings-access-vue.png) / [diff](1440x1000/settings-access-diff.png) |
-| 1024x900 | 可比 | 20,523 / 921,600 | 2.23% | 0 px / 0 px ✓ | 3.5s | [original](1024x900/settings-access-original.png) / [vue](1024x900/settings-access-vue.png) / [diff](1024x900/settings-access-diff.png) |
+| 1024x900 | 可比 | 20,523 / 921,600 | 2.23% | 0 px / 0 px ✓ | 3.6s | [original](1024x900/settings-access-original.png) / [vue](1024x900/settings-access-vue.png) / [diff](1024x900/settings-access-diff.png) |
 | 390x844 | 可比 | 14,911 / 329,160 | 4.53% | 0 px / 0 px ✓ | 3.0s | [original](390x844/settings-access-original.png) / [vue](390x844/settings-access-vue.png) / [diff](390x844/settings-access-diff.png) |
 
 ### leaders-root · Leader 根页面
@@ -82,8 +82,8 @@
 
 | 视口 | 可比性 | Diff / Total | Ratio | 稳定性 drift（原始 / Vue） | 耗时 | 文件 |
 | --- | --- | --- | ---: | --- | ---: | --- |
-| 1440x1000 | 不可比（结构性） | 38,306 / 1,440,000 | 2.66% | 0 px / 0 px ✓ | 3.5s | [original](1440x1000/leaders-root-original.png) / [vue](1440x1000/leaders-root-vue.png) / [diff](1440x1000/leaders-root-diff.png) |
-| 1024x900 | 不可比（结构性） | 35,319 / 921,600 | 3.83% | 0 px / 0 px ✓ | 3.5s | [original](1024x900/leaders-root-original.png) / [vue](1024x900/leaders-root-vue.png) / [diff](1024x900/leaders-root-diff.png) |
+| 1440x1000 | 不可比（结构性） | 38,306 / 1,440,000 | 2.66% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/leaders-root-original.png) / [vue](1440x1000/leaders-root-vue.png) / [diff](1440x1000/leaders-root-diff.png) |
+| 1024x900 | 不可比（结构性） | 35,319 / 921,600 | 3.83% | 0 px / 0 px ✓ | 3.6s | [original](1024x900/leaders-root-original.png) / [vue](1024x900/leaders-root-vue.png) / [diff](1024x900/leaders-root-diff.png) |
 | 390x844 | 部分可比 | 13,022 / 329,160 | 3.96% | 0 px / 0 px ✓ | 3.0s | [original](390x844/leaders-root-original.png) / [vue](390x844/leaders-root-vue.png) / [diff](390x844/leaders-root-diff.png) |
 
 ### direct-l2 · 直聊 · 周 leader（l2）

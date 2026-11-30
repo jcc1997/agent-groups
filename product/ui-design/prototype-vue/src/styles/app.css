@@ -1141,3 +1141,9 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 @media (min-width: 721px) {
   .leader-layout.is-open .leader-row .leader-main { display: none; }
 }
+
+/* Project groups are separated by spacing, not extra rules. */
+.project-group {
+  border-bottom: 0;
+  padding-bottom: var(--space-1-5);
+}
