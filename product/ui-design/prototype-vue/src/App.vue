@@ -4,17 +4,12 @@ import type { Leader, Project, Route } from './types'
 import type { MeetingState } from './composables/useMeetingStore'
 import { leaders as initialLeaders, meetingMessages, projects as initialProjects } from './data'
 import { navigate, parseRoute, routeMeta } from './router'
-import GlobalNav from './components/GlobalNav.vue'
-import AppTopbar from './components/AppTopbar.vue'
-import DetailContextbar from './components/DetailContextbar.vue'
-import Icon from './components/Icon.vue'
-import Avatar from './components/ui/Avatar.vue'
-import LeaderPage from './components/LeaderPage.vue'
-import MobileTabbar from './components/MobileTabbar.vue'
-import ProjectPage from './components/ProjectPage.vue'
-import SettingsPage from './components/SettingsPage.vue'
+import { useViewport } from './composables/useViewport'
 import AccessGate from './components/AccessGate.vue'
 import Onboarding from './components/Onboarding.vue'
+import DesktopShell from './components/DesktopShell.vue'
+import MobileShell from './components/MobileShell.vue'
+import RouteContent from './components/RouteContent.vue'
 
 const params = new URLSearchParams(location.search)
 // Base entry always shows the gate. Deep links for review/diff can pass ?token=demo-token.
@@ -33,6 +28,8 @@ for (const leader of initialLeaders) {
   meetingStates[leader.id] = { pageId: 'p1', messages: [...meetingMessages], draft: '', chatOpen: false }
 }
 
+const { size } = useViewport()
+const isMobile = computed(() => size.value === 'small')
 const meta = computed(() => routeMeta(route.value))
 const isDetail = computed(() => meta.value.view === 'detail')
 const activeNav = computed(() => meta.value.section)
@@ -131,59 +128,50 @@ onUnmounted(() => window.removeEventListener('hashchange', syncRoute))
 <template>
   <AccessGate v-if="!entered" :on-enter="onEnter" />
   <Onboarding v-else-if="!onboarded" :on-finish="onFinishOnboarding" />
-  <div
-    v-else
-    class="app"
-    :class="{ 'has-tabbar': !isDetail }"
-    :data-view="isDetail ? 'detail' : 'root'"
-    :data-section="meta.section"
-    :data-page="route.name"
+  <DesktopShell
+    v-else-if="!isMobile"
+    :detail="isDetail"
+    :page="route.name"
+    :section="meta.section"
+    :active="activeNav"
+    :on-theme="toggleTheme"
+    :on-settings="() => go('#/settings/access')"
+    :on-navigate="go"
   >
-    <AppTopbar
-      :on-theme="toggleTheme"
-      :on-settings="() => go('#/settings/access')"
+    <RouteContent
+      :route="route"
+      :leaders="leaders"
+      :projects="projects"
+      :meeting-states="meetingStates"
+      :on-navigate="go"
+      :on-decide="decideCard"
     />
+  </DesktopShell>
 
-    <DetailContextbar
-      v-if="isDetail"
-      :title="topbarTitle"
-      :subtitle="topbarSubtitle"
-      :back-label="meta.backLabel"
-      :avatar-name="activeLeader && route.name === 'leader' ? activeLeader.name : ''"
-      :avatar-seed="activeLeader?.id"
-      :on-back="goBack"
-      :on-config="route.name === 'leader' ? openLeaderConfig : undefined"
+  <MobileShell
+    v-else
+    :detail="isDetail"
+    :page="route.name"
+    :section="meta.section"
+    :active="activeNav"
+    :context="{
+      title: topbarTitle,
+      subtitle: topbarSubtitle,
+      backLabel: meta.backLabel,
+      avatarName: activeLeader && route.name === 'leader' ? activeLeader.name : '',
+      avatarSeed: activeLeader?.id,
+      onBack: goBack,
+      onConfig: route.name === 'leader' ? openLeaderConfig : undefined,
+    }"
+    :on-navigate="go"
+  >
+    <RouteContent
+      :route="route"
+      :leaders="leaders"
+      :projects="projects"
+      :meeting-states="meetingStates"
+      :on-navigate="go"
+      :on-decide="decideCard"
     />
-
-    <div class="workspace">
-      <GlobalNav :active="activeNav" :on-navigate="go" />
-
-      <main class="main">
-        <LeaderPage
-          v-if="route.name === 'leaders' || route.name === 'leader' || route.name === 'leader-config'"
-          :route="route"
-          :leaders="leaders"
-          :meeting-states="meetingStates"
-          :on-navigate="go"
-          :on-decide="decideCard"
-        />
-        <ProjectPage
-          v-else-if="route.name === 'projects' || route.name === 'project' || route.name === 'project-settings'"
-          :route="route"
-          :projects="projects"
-          :leaders="leaders"
-          :on-navigate="go"
-        />
-        <SettingsPage
-          v-else
-          :route="route"
-          :leaders="leaders"
-          :meeting-states="meetingStates"
-          :on-navigate="go"
-        />
-      </main>
-    </div>
-
-    <MobileTabbar v-if="!isDetail" :active="activeNav" :on-navigate="go" />
-  </div>
+  </MobileShell>
 </template>
