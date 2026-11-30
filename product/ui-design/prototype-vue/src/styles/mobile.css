@@ -949,3 +949,55 @@
 @media (max-width: 720px) {
   .app[data-view="detail"] .leader-page { height: 100%; }
 }
+
+/* Detail context lives on its own row; the global topbar never changes. */
+.contextbar { display: none; }
+@media (max-width: 720px) {
+  .contextbar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex: 0 0 54px;
+    min-height: 54px;
+    padding: var(--space-1) var(--space-3-5);
+    border-bottom: 1px solid var(--hair);
+    background: var(--paper);
+  }
+  .contextbar-back,
+  .contextbar-action {
+    flex: 0 0 auto;
+    width: var(--space-8);
+    height: var(--space-8);
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: var(--space-1-5);
+    background: none;
+    color: var(--ink);
+  }
+  .contextbar-back:active,
+  .contextbar-action:active { background: var(--sheet-2); }
+  .contextbar-avatar { width: var(--space-6-5); height: var(--space-6-5); }
+  .contextbar-copy {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    gap: 0;
+  }
+  .contextbar-title {
+    font-size: var(--space-3-5);
+    font-weight: 600;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .contextbar-sub {
+    font-family: var(--mono);
+    font-size: var(--space-2-25);
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
