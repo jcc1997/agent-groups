@@ -932,3 +932,20 @@
   }
   .mobile-topbar .mobile-theme:hover { background: var(--sheet-2); }
 }
+
+/* Mobile overlays scroll rather than showing desktop scrollbars. */
+@media (max-width: 720px) {
+  html, body, .main, .room-body, .mobile-chat-view {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar,
+  .main::-webkit-scrollbar,
+  .room-body::-webkit-scrollbar,
+  .mobile-chat-view::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+}

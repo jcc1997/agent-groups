@@ -149,3 +149,12 @@
     padding-right: var(--space-3-5);
   }
 }
+
+/* The send action belongs to the input row, not to an absolute overlay. */
+.composer-input-row { align-items: flex-end; }
+.composer-send {
+  position: static;
+  flex: 0 0 auto;
+  margin: 0 0 var(--space-0-5) var(--space-1);
+}
+.composer-editor { padding-right: var(--space-1); }
