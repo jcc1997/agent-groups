@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { toRef } from 'vue'
 import { useViewport } from '../composables/useViewport'
 import MeetingDesktop from './room/MeetingDesktop.vue'
 import MeetingMedium from './room/MeetingMedium.vue'
@@ -11,21 +12,23 @@ const props = defineProps<{
 }>()
 
 const { size } = useViewport()
-const state = props.meetingState
+// Keep a live reference: switching leaders must swap the whole meeting state,
+// not keep the first leader's captured object.
+const state = toRef(props, 'meetingState')
 
-function onPageChange(id: string) { state.pageId = id }
-function updateDraft(value: string) { state.draft = value }
-function setChatOpen(value: boolean) { state.chatOpen = value }
+function onPageChange(id: string) { state.value.pageId = id }
+function updateDraft(value: string) { state.value.draft = value }
+function setChatOpen(value: boolean) { state.value.chatOpen = value }
 function send(payload: ComposerPayload) {
   if (!payload.text.trim() && !payload.images.length) return
-  state.messages.push({
+  state.value.messages.push({
     id: String(Date.now()),
     name: '你',
     text: payload.text.trim(),
     html: payload.html,
     images: payload.images,
   })
-  state.draft = ''
+  state.value.draft = ''
 }
 </script>
 

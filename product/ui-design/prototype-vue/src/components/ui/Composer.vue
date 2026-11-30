@@ -37,6 +37,7 @@ function send() {
   props.onUpdate('')
 }
 function onKeydown(event: KeyboardEvent) {
+  if (event.isComposing) return
   if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault()
     send()
