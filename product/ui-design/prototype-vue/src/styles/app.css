@@ -1123,3 +1123,21 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 }
 
 .leader-row.active::before { left: calc(var(--space-2-5) * -1); }
+
+/* Keep the selected indicator outside the row and center compact avatars. */
+@media (min-width: 721px) {
+  .leader-row { overflow: visible; }
+  .leader-layout.is-open .leader-row {
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .room-head { padding-top: var(--space-5); }
+}
+
+@media (min-width: 721px) {
+  .leader-layout.is-open .leader-row { justify-content: center; }
+}
+
+@media (min-width: 721px) {
+  .leader-layout.is-open .leader-row .leader-main { display: none; }
+}
