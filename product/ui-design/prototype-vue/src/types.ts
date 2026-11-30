@@ -78,6 +78,7 @@ export interface Requirement {
   id: string
   title: string
   status: string
+  leaderId?: string
   goal: string
   criteria: string
   constraints: string

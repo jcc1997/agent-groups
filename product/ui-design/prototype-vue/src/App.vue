@@ -171,6 +171,7 @@ onUnmounted(() => window.removeEventListener('hashchange', syncRoute))
           v-else-if="route.name === 'projects' || route.name === 'project' || route.name === 'project-settings'"
           :route="route"
           :projects="projects"
+          :leaders="leaders"
           :on-navigate="go"
         />
         <SettingsPage

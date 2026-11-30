@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { Project, Requirement, Route, Task } from '../types'
+import type { Leader, Project, Requirement, Route, Task } from '../types'
 import { boardPages } from '../data'
 import BoardContent from './room/BoardContent.vue'
 import Button from './ui/Button.vue'
 import Field from './ui/Field.vue'
 import Icon from './Icon.vue'
+import Avatar from './ui/Avatar.vue'
 import IconButton from './ui/IconButton.vue'
 import ListRow from './ui/ListRow.vue'
 import PageHeader from './ui/PageHeader.vue'
@@ -14,6 +15,7 @@ import SplitLayout from './ui/SplitLayout.vue'
 const props = defineProps<{
   route: Route
   projects: Project[]
+  leaders: Leader[]
   onNavigate: (path: string) => void
 }>()
 
@@ -32,6 +34,15 @@ const boardPageId = ref('p1')
 const selectedReq = computed<Requirement | undefined>(() =>
   project.value?.requirements.find((req) => req.id === selectedReqId.value),
 )
+const reqLeader = computed(() =>
+  selectedReq.value?.leaderId ? props.leaders.find((leader) => leader.id === selectedReq.value?.leaderId) : undefined,
+)
+function leaderOf(req: Requirement) {
+  return req.leaderId ? props.leaders.find((leader) => leader.id === req.leaderId) : undefined
+}
+function openLeader(leaderId?: string) {
+  if (leaderId) props.onNavigate(`#/leaders/${leaderId}/direct`)
+}
 
 watch(projectId, () => {
   view.value = 'overview'
@@ -131,7 +142,10 @@ function requirementStatus(status: string) {
               </div>
               <p class="requirement-card-goal">{{ req.goal }}</p>
               <div class="requirement-card-foot">
-                <span>{{ req.tasks.length }} 个任务</span>
+                <span class="requirement-card-owner">
+                  <Avatar v-if="leaderOf(req)" :name="leaderOf(req)!.name" :seed="leaderOf(req)!.id" size="sm" />
+                  {{ leaderOf(req)?.name || '未分配 leader' }} · {{ req.tasks.length }} 个任务
+                </span>
                 <span>查看详情 <Icon name="chevron-right" :size="13" /></span>
               </div>
             </button>
@@ -150,22 +164,35 @@ function requirementStatus(status: string) {
             <IconButton label="返回项目" :on-click="backToOverview">
               <Icon name="arrow-left" :size="15" />
             </IconButton>
-            <span class="kicker">需求</span>
+            <span class="kicker">{{ project.name }} / {{ selectedReq.id.toUpperCase() }}</span>
           </div>
-          <div class="project-head">
-            <div>
-              <div class="kicker">{{ selectedReq.id.toUpperCase() }}</div>
-              <h2 class="project-title">{{ selectedReq.title }}</h2>
+
+          <header class="requirement-detail-head">
+            <div class="kicker">需求</div>
+            <h2 class="requirement-detail-title">{{ selectedReq.title }}</h2>
+            <div class="requirement-detail-meta">
+              <button v-if="reqLeader" type="button" class="requirement-leader" @click="openLeader(reqLeader.id)">
+                <Avatar :name="reqLeader.name" :seed="reqLeader.id" size="md" />
+                <span class="requirement-leader-copy">
+                  <b>{{ reqLeader.name }}</b>
+                  <small>负责 leader · {{ reqLeader.runtime }} · {{ reqLeader.status }}</small>
+                </span>
+                <span class="requirement-leader-go">打开房间 <Icon name="chevron-right" :size="13" /></span>
+              </button>
+              <span class="requirement-status-pill" :class="{ done: selectedReq.status === 'done' }">{{ requirementStatus(selectedReq.status) }}</span>
             </div>
-            <span class="requirement-status" :class="{ done: selectedReq.status === 'done' }">{{ requirementStatus(selectedReq.status) }}</span>
+          </header>
+
+          <div class="requirement-facts">
+            <section class="requirement-fact"><div class="requirement-fact-label">目标</div><p>{{ selectedReq.goal }}</p></section>
+            <section class="requirement-fact"><div class="requirement-fact-label">验收标准</div><p>{{ selectedReq.criteria }}</p></section>
+            <section class="requirement-fact"><div class="requirement-fact-label">硬约束</div><p>{{ selectedReq.constraints }}</p></section>
           </div>
 
-          <div class="doc-section"><div class="doc-label">目标</div><div class="doc-text">{{ selectedReq.goal }}</div></div>
-          <div class="doc-section"><div class="doc-label">验收标准</div><div class="doc-text">{{ selectedReq.criteria }}</div></div>
-          <div class="doc-section"><div class="doc-label">硬约束</div><div class="doc-text">{{ selectedReq.constraints }}</div></div>
-
-          <div class="doc-section">
-            <div class="doc-label">任务（只读）</div>
+          <section class="requirement-block">
+            <div class="requirement-block-head">
+              <h3>任务</h3><span>{{ selectedReq.tasks.length }} 个</span>
+            </div>
             <div class="task-list">
               <article v-for="task in selectedReq.tasks" :key="task.id" class="task-item">
                 <button type="button" class="task-summary" @click="toggleTask(task.id)">
@@ -187,20 +214,20 @@ function requirementStatus(status: string) {
                 </div>
               </article>
             </div>
-          </div>
+          </section>
 
-          <div class="doc-section">
-            <div class="doc-label">验收记录</div>
-            <div class="doc-text muted">尚未验收；leader 自验后在这里生成记录。</div>
-          </div>
+          <section class="requirement-block">
+            <div class="requirement-block-head"><h3>验收记录</h3></div>
+            <p class="requirement-empty">尚未验收；leader 自验后在这里生成记录。</p>
+          </section>
 
-          <div class="requirement-board-card">
+          <section class="requirement-block requirement-board-card">
             <div>
-              <div class="doc-label">需求决议白板</div>
-              <div class="doc-text">所有会议共享 · 范围 / 方案 / 风险 / 待讨论</div>
+              <div class="requirement-block-head"><h3>需求决议白板</h3></div>
+              <p class="requirement-empty">所有会议共享 · 范围 / 方案 / 风险 / 待讨论</p>
             </div>
             <Button size="sm" :on-click="openBoard">打开白板</Button>
-          </div>
+          </section>
         </template>
 
         <template v-else-if="view === 'board' && selectedReq">

@@ -59,6 +59,7 @@ export const projects: Project[] = [
     requirements: [
       {
         id: 'r1',
+        leaderId: 'l1',
         title: 'R1：Excel 导入',
         status: 'done',
         goal: '把旧账本 Excel 导入为交易记录，字段不丢，导入前可预览。',
@@ -72,6 +73,7 @@ export const projects: Project[] = [
       },
       {
         id: 'r2',
+        leaderId: 'l1',
         title: 'R2：每月预算 + 月报',
         status: 'open',
         goal: '按类别设月度预算，超支当场提示；月报含两个图表和 JSON 导出。',
@@ -86,6 +88,7 @@ export const projects: Project[] = [
       },
       {
         id: 'r3',
+        leaderId: 'l2',
         title: 'R3：家庭共享',
         status: 'open',
         goal: '允许家庭成员加入同一本账，按人区分记录并共享分类。',
