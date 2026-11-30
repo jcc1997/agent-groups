@@ -2,6 +2,7 @@
 import NavItem from './ui/NavItem.vue'
 const props = defineProps<{
   active: 'leaders' | 'projects' | 'settings'
+  compact?: boolean
   onNavigate: (path: string) => void
 }>()
 const items = [
@@ -12,7 +13,7 @@ const items = [
 </script>
 
 <template>
-  <aside class="global-nav">
+  <aside class="global-nav" :class="{ compact: props.compact }">
     <div class="nav-label">工作区</div>
     <NavItem
       v-for="item in items"

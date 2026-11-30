@@ -1054,3 +1054,39 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
     padding: var(--space-6) var(--space-7) var(--space-8);
   }
 }
+
+/* Resizable desktop sidebar; collapses to icon-only. */
+.app-desktop .workspace { position: relative; }
+.app-desktop .global-nav {
+  width: var(--layout-sidebar);
+  flex: 0 0 var(--layout-sidebar);
+  transition: width .12s var(--ease), flex-basis .12s var(--ease);
+}
+.app-desktop .nav-resizer {
+  position: absolute;
+  z-index: 5;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--layout-sidebar) - 4px);
+  width: 8px;
+  border: 0;
+  background: none;
+  cursor: col-resize;
+  padding: 0;
+}
+.app-desktop .nav-resizer::after {
+  content: "";
+  position: absolute;
+  inset: 0 3px;
+  background: transparent;
+  transition: background .12s var(--ease);
+}
+.app-desktop .nav-resizer:hover::after,
+.app-desktop .nav-resizer:focus-visible::after { background: var(--copper); }
+.app-desktop .global-nav.compact { padding-left: var(--space-2); padding-right: var(--space-2); }
+.app-desktop .global-nav.compact .nav-label,
+.app-desktop .global-nav.compact .side-foot,
+.app-desktop .global-nav.compact .nav-item-main span { display: none; }
+.app-desktop .global-nav.compact .nav-item-main { justify-content: center; padding: 0; }
+.app-desktop .global-nav.compact .nav-item.active::before { left: 0; }
+.app-desktop .global-nav.compact .nav-item { height: 38px; }

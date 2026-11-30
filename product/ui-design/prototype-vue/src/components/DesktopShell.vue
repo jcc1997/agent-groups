@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed, onBeforeUnmount, ref } from 'vue'
 import AppTopbar from './AppTopbar.vue'
 import GlobalNav from './GlobalNav.vue'
 
@@ -11,13 +12,63 @@ const props = defineProps<{
   onSettings: () => void
   onNavigate: (path: string) => void
 }>()
+
+const navWidth = ref(208)
+const compact = computed(() => navWidth.value < 104)
+
+let startX = 0
+let startWidth = 0
+function onPointerMove(event: PointerEvent) {
+  navWidth.value = Math.min(320, Math.max(56, startWidth + event.clientX - startX))
+}
+function onPointerUp() {
+  window.removeEventListener('pointermove', onPointerMove)
+  window.removeEventListener('pointerup', onPointerUp)
+  document.body.style.userSelect = ''
+  document.body.style.cursor = ''
+}
+function startResize(event: PointerEvent) {
+  startX = event.clientX
+  startWidth = navWidth.value
+  document.body.style.userSelect = 'none'
+  document.body.style.cursor = 'col-resize'
+  window.addEventListener('pointermove', onPointerMove)
+  window.addEventListener('pointerup', onPointerUp)
+}
+function resizeBy(delta: number) {
+  navWidth.value = Math.min(320, Math.max(56, navWidth.value + delta))
+}
+function onResizerKeydown(event: KeyboardEvent) {
+  if (event.key === 'ArrowLeft') { event.preventDefault(); resizeBy(-16) }
+  if (event.key === 'ArrowRight') { event.preventDefault(); resizeBy(16) }
+}
+onBeforeUnmount(onPointerUp)
 </script>
 
 <template>
-  <div class="app app-desktop" :data-view="props.detail ? 'detail' : 'root'" :data-section="props.section" :data-page="props.page">
+  <div
+    class="app app-desktop"
+    :class="{ 'nav-compact': compact }"
+    :style="{ '--layout-sidebar': navWidth + 'px' }"
+    :data-view="props.detail ? 'detail' : 'root'"
+    :data-section="props.section"
+    :data-page="props.page"
+  >
     <AppTopbar :on-theme="props.onTheme" :on-settings="props.onSettings" />
     <div class="workspace">
-      <GlobalNav :active="props.active" :on-navigate="props.onNavigate" />
+      <GlobalNav :active="props.active" :on-navigate="props.onNavigate" :compact="compact" />
+      <button
+        type="button"
+        class="nav-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        :aria-valuenow="navWidth"
+        aria-valuemin="56"
+        aria-valuemax="320"
+        aria-label="调整侧栏宽度"
+        @pointerdown="startResize"
+        @keydown="onResizerKeydown"
+      ></button>
       <main class="main"><slot /></main>
     </div>
   </div>
