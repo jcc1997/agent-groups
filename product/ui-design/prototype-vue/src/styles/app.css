@@ -1112,3 +1112,22 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   border-radius: 2px;
   background: var(--copper);
 }
+
+/* Leader list spacing / selected indicator: mirror the workspace nav gutter. */
+.index-head { margin-bottom: var(--space-2); }
+.leader-index { overflow: visible; }
+.leader-row { padding-top: var(--space-2-5); padding-bottom: var(--space-2-5); }
+.leader-row.active::before {
+  left: calc(var(--space-1-5) * -1);
+  top: var(--space-2-5);
+  bottom: var(--space-2-5);
+}
+
+@media (min-width: 721px) {
+  .leader-row { height: var(--space-18); }
+  .leader-row .ui-row__leading { top: var(--space-2-5); }
+  .leader-row .leader-main { top: var(--space-2-5); }
+  .leader-row.active::before { top: var(--space-2-5); bottom: var(--space-2-5); }
+}
+
+.leader-row.active::before { left: calc(var(--space-2-5) * -1); }
