@@ -1,24 +1,23 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { BoardViewKind, ComposerPayload, Leader, Message, RoomKind, Route } from '../types'
-import { acceptance } from '../data'
-import { useViewport } from '../composables/useViewport'
-import type { MeetingState } from '../composables/useMeetingStore'
-import BoardWorkspace from './BoardWorkspace.vue'
-import Icon from './Icon.vue'
-import LeaderConfig from './LeaderConfig.vue'
-import MessageCard from './MessageCard.vue'
-import Tabs from './ui/Tabs.vue'
-import Avatar from './ui/Avatar.vue'
-import LeaderIndex from './LeaderIndex.vue'
-import Button from './ui/Button.vue'
-import Composer from './ui/Composer.vue'
-import IconButton from './ui/IconButton.vue'
-import MessageBubble from './ui/MessageBubble.vue'
-import PageHeader from './ui/PageHeader.vue'
-import SectionHeader from './ui/SectionHeader.vue'
-import SplitLayout from './ui/SplitLayout.vue'
-import StatusDot from './ui/StatusDot.vue'
+import type { BoardViewKind, ComposerPayload, Leader, Message, RoomKind, Route } from '../../types'
+import { acceptance } from '../../data'
+import type { MeetingState } from '../../composables/useMeetingStore'
+import BoardWorkspace from '../BoardWorkspace.vue'
+import Icon from '../Icon.vue'
+import LeaderConfig from '../LeaderConfig.vue'
+import MessageCard from '../MessageCard.vue'
+import Tabs from '../ui/Tabs.vue'
+import Avatar from '../ui/Avatar.vue'
+import DesktopLeaderIndex from './DesktopLeaderIndex.vue'
+import Button from '../ui/Button.vue'
+import Composer from '../ui/Composer.vue'
+import IconButton from '../ui/IconButton.vue'
+import MessageBubble from '../ui/MessageBubble.vue'
+import PageHeader from '../ui/PageHeader.vue'
+import SectionHeader from '../ui/SectionHeader.vue'
+import SplitLayout from '../ui/SplitLayout.vue'
+import StatusDot from '../ui/StatusDot.vue'
 
 const props = defineProps<{
   route: Route
@@ -33,48 +32,29 @@ const extraMessages = ref<Record<string, Message[]>>({})
 const acceptanceDraft = ref('')
 const extraAcceptanceMessages = ref<Record<string, Message[]>>({})
 
-const { size } = useViewport()
-const isDesktop = computed(() => size.value !== 'small')
-const initialDesktop = isDesktop.value
 const routeLeaderId = props.route.name === 'leader' || props.route.name === 'leader-config' ? props.route.leaderId : ''
-const activeId = ref(routeLeaderId || (initialDesktop ? props.leaders[0]?.id || '' : ''))
+const activeId = ref(routeLeaderId || props.leaders[0]?.id || '')
 const paneMode = ref<'closed' | 'narrow' | 'open'>(
   routeLeaderId ? 'open' : activeId.value ? 'narrow' : 'closed',
 )
 const selectedId = computed(() => activeId.value)
 const leader = computed(() => props.leaders.find((l) => l.id === selectedId.value))
 const isConfig = computed(() => props.route.name === 'leader-config')
-const isSmall = computed(() => size.value === 'small')
 const room = computed<RoomKind>(() => (props.route.name === 'leader' ? props.route.room : 'direct'))
 const boardView = computed<BoardViewKind>(() => (props.route.name === 'leader' && props.route.room === 'meeting' ? props.route.boardView || 'board' : 'board'))
 const paneOpen = computed(() => paneMode.value !== 'closed')
 const paneState = computed<'closed' | 'narrow' | 'open'>(() => (leader.value ? paneMode.value : 'closed'))
-
-watch(size, (next) => {
-  if (next !== 'small' && !activeId.value) {
-    activeId.value = props.leaders[0]?.id || ''
-    paneMode.value = activeId.value ? 'narrow' : 'closed'
-  }
-  if (next === 'small' && props.route.name === 'leaders') {
-    activeId.value = ''
-    paneMode.value = 'closed'
-  }
-})
 
 watch(() => props.route, (next) => {
   if (next.name === 'leader' || next.name === 'leader-config') {
     activeId.value = next.leaderId
     paneMode.value = 'open'
   } else if (next.name === 'leaders') {
-    // Desktop keeps the selected room as a narrow pane. Mobile stays a list.
-    if (isDesktop.value && activeId.value) {
-      paneMode.value = 'narrow'
-    } else {
-      activeId.value = ''
-      paneMode.value = 'closed'
-    }
+    // Desktop keeps the selected room as a narrow pane while the list regains focus.
+    paneMode.value = activeId.value ? 'narrow' : 'closed'
   }
 })
+
 const meetingState = computed(() => {
   if (!leader.value) return null
   return props.meetingStates[leader.value.id] ?? null
@@ -112,19 +92,14 @@ function clickIndex(event: MouseEvent) {
 function focusRoom() {
   if (paneMode.value === 'closed') return
   paneMode.value = 'open'
-  if (isDesktop.value && props.route.name === 'leaders') {
+  if (props.route.name === 'leaders') {
     props.onNavigate(`#/leaders/${activeId.value}/direct`)
   }
 }
 function selectLeader(leaderItem: Leader) {
   activeId.value = leaderItem.id
-  if (isDesktop.value) {
-    // Row click only selects; the pane opens when the room receives focus.
-    paneMode.value = 'narrow'
-    return
-  }
-  paneMode.value = 'open'
-  props.onNavigate(`#/leaders/${leaderItem.id}/direct`)
+  // Row click only selects; the pane opens when the room receives focus.
+  paneMode.value = 'narrow'
 }
 
 function roomLabel(value: RoomKind) {
@@ -188,7 +163,7 @@ function backToDirect() {
 
     <SplitLayout variant="leader" :state="paneState">
       <template #index>
-        <LeaderIndex
+        <DesktopLeaderIndex
           :leaders="props.leaders"
           :active-id="selectedId"
           :on-select="selectLeader"
@@ -212,22 +187,6 @@ function backToDirect() {
           </div>
           <div v-if="!isConfig" class="room-tabs-row">
             <Tabs
-              v-if="isSmall"
-              variant="nested"
-              :items="roomsFor(leader).map((r) => ({
-                id: r,
-                label: roomLabel(r),
-                children: r === 'meeting'
-                  ? [{ id: 'board', label: '白板' }, { id: 'chat', label: '讨论' }]
-                  : undefined,
-              }))"
-              :model-value="room"
-              :on-select="(id) => navigateRoom(id as RoomKind)"
-              :sub-value="boardView"
-              :on-sub-select="(id) => navigateBoardView(id as BoardViewKind)"
-            />
-            <Tabs
-              v-else
               :items="roomsFor(leader).map((r) => ({ id: r, label: roomLabel(r) }))"
               :model-value="room"
               :on-select="(id) => navigateRoom(id as RoomKind)"

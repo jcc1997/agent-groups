@@ -143,6 +143,7 @@ onUnmounted(() => window.removeEventListener('hashchange', syncRoute))
       :leaders="leaders"
       :projects="projects"
       :meeting-states="meetingStates"
+      :mobile="isMobile"
       :on-navigate="go"
       :on-decide="decideCard"
     />
@@ -172,6 +173,7 @@ onUnmounted(() => window.removeEventListener('hashchange', syncRoute))
       :leaders="leaders"
       :projects="projects"
       :meeting-states="meetingStates"
+      :mobile="isMobile"
       :on-navigate="go"
       :on-decide="decideCard"
     />

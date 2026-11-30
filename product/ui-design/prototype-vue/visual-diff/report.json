@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-30T09:28:20.979Z",
-  "generatedAtLocal": "2026/11/30 17:28:20",
+  "generatedAt": "2026-11-30T09:48:39.150Z",
+  "generatedAtLocal": "2026/11/30 17:48:39",
   "command": "node scripts/visual-diff.mjs",
   "threshold": 0.1,
   "settleMs": 350,
@@ -103,7 +103,7 @@
     "comparable": 6,
     "partial": 1,
     "structural": 5,
-    "meanRatio": 0.033936665746553095
+    "meanRatio": 0.03403565509317277
   },
   "results": [
     {
@@ -248,7 +248,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3574
+      "elapsedMs": 3591
     },
     {
       "pageId": "settings-access",
@@ -392,7 +392,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3506
+      "elapsedMs": 3513
     },
     {
       "pageId": "settings-access",
@@ -536,7 +536,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3011
+      "elapsedMs": 3007
     },
     {
       "pageId": "leaders-root",
@@ -690,7 +690,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3587
+      "elapsedMs": 3594
     },
     {
       "pageId": "leaders-root",
@@ -844,7 +844,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3566
+      "elapsedMs": 3573
     },
     {
       "pageId": "leaders-root",
@@ -861,10 +861,10 @@
         "diff": "visual-diff/390x844/leaders-root-diff.png"
       },
       "metrics": {
-        "diffPixels": 12513,
+        "diffPixels": 12904,
         "totalPixels": 329160,
-        "ratio": 0.038014947138169886,
-        "ratioPercent": 3.8015,
+        "ratio": 0.03920281929760603,
+        "ratioPercent": 3.9203,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -872,7 +872,7 @@
           "height": 844
         },
         "bboxArea": 329160,
-        "bboxDensity": 0.038014947138169886,
+        "bboxDensity": 0.03920281929760603,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -966,7 +966,7 @@
               16,
               121,
               358,
-              369
+              372
             ],
             "room": null,
             "board": null,
@@ -988,7 +988,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2998
+      "elapsedMs": 2980
     },
     {
       "pageId": "direct-l2",
@@ -1142,7 +1142,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3590
+      "elapsedMs": 3565
     },
     {
       "pageId": "direct-l2",
@@ -1296,7 +1296,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3512
+      "elapsedMs": 3541
     },
     {
       "pageId": "direct-l2",
@@ -1435,7 +1435,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2981
+      "elapsedMs": 2976
     },
     {
       "pageId": "meeting-l1",
@@ -1589,7 +1589,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3583
+      "elapsedMs": 3593
     },
     {
       "pageId": "meeting-l1",
@@ -1743,7 +1743,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3547
+      "elapsedMs": 3539
     },
     {
       "pageId": "meeting-l1",
@@ -1887,7 +1887,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3018
+      "elapsedMs": 2995
     }
   ],
   "failures": []

@@ -1,17 +1,16 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { Leader, Project, Requirement, Route, Task } from '../types'
-import { boardPages } from '../data'
-import BoardContent from './room/BoardContent.vue'
-import Button from './ui/Button.vue'
-import Field from './ui/Field.vue'
-import Icon from './Icon.vue'
-import NavItem from './ui/NavItem.vue'
-import Avatar from './ui/Avatar.vue'
-import IconButton from './ui/IconButton.vue'
-import ListRow from './ui/ListRow.vue'
-import PageHeader from './ui/PageHeader.vue'
-import SplitLayout from './ui/SplitLayout.vue'
+import type { Leader, Project, Requirement, Route, Task } from '../../types'
+import { boardPages } from '../../data'
+import BoardContent from '../room/BoardContent.vue'
+import Avatar from '../ui/Avatar.vue'
+import Button from '../ui/Button.vue'
+import Field from '../ui/Field.vue'
+import Icon from '../Icon.vue'
+import IconButton from '../ui/IconButton.vue'
+import NavItem from '../ui/NavItem.vue'
+import PageHeader from '../ui/PageHeader.vue'
+import SplitLayout from '../ui/SplitLayout.vue'
 
 const props = defineProps<{
   route: Route
@@ -108,7 +107,7 @@ function requirementStatus(status: string) {
 </script>
 
 <template>
-  <section>
+  <section class="desktop-project-page">
     <PageHeader title="项目">
       <template #actions><Button>＋ 创建项目</Button></template>
     </PageHeader>
@@ -128,6 +127,7 @@ function requirementStatus(status: string) {
                 class="project-expand"
                 :class="{ open: expandedProjects[p.id] }"
                 :aria-label="expandedProjects[p.id] ? '收起需求列表' : '展开需求列表'"
+                :aria-expanded="!!expandedProjects[p.id]"
                 @click="toggleProject(p.id)"
               >
                 <Icon name="chevron-right" :size="13" />
@@ -246,7 +246,12 @@ function requirementStatus(status: string) {
             </div>
             <div class="task-list">
               <article v-for="task in selectedReq.tasks" :key="task.id" class="task-item">
-                <button type="button" class="task-summary" @click="toggleTask(task.id)">
+                <button
+                  type="button"
+                  class="task-summary"
+                  :aria-expanded="expandedTaskId === task.id"
+                  @click="toggleTask(task.id)"
+                >
                   <span class="task-title">{{ task.title }}</span>
                   <span class="task-meta">
                     <span>{{ task.owner }}</span>
@@ -298,3 +303,16 @@ function requirementStatus(status: string) {
     </SplitLayout>
   </section>
 </template>
+
+<style scoped>
+/* Desktop only: pointer feedback for rows that are not already covered by the
+   shared project/nav hover rules. */
+.desktop-project-page .project-req,
+.desktop-project-page .requirement-card,
+.desktop-project-page .task-summary {
+  transition: background .12s var(--ease), border-color .12s var(--ease);
+}
+.desktop-project-page .task-summary:hover {
+  background: var(--sheet-2);
+}
+</style>

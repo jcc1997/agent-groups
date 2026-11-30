@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import type { Leader } from '../types'
-import Avatar from './ui/Avatar.vue'
-import ListRow from './ui/ListRow.vue'
-import Tag from './ui/Tag.vue'
+import type { Leader } from '../../types'
+import Avatar from '../ui/Avatar.vue'
+import ListRow from '../ui/ListRow.vue'
+import Tag from '../ui/Tag.vue'
 
 const props = defineProps<{
   leaders: Leader[]

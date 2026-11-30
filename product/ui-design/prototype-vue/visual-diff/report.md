@@ -1,6 +1,6 @@
 # Visual Regression Report — 原 HTML vs Vue 原型
 
-- 生成时间：2026/11/30 17:28:20（2026-11-30T09:28:20.979Z）
+- 生成时间：2026/11/30 17:48:39（2026-11-30T09:48:39.150Z）
 - 运行命令：`node scripts/visual-diff.mjs`
 - 输出目录：`visual-diff/`
 - 浏览器：Chrome/158.0.8127.88（headless，deviceScaleFactor=1）
@@ -31,7 +31,7 @@
 | 页面 | 1440x1000 | 1024x900 | 390x844 |
 | --- | --- | --- | --- |
 | 设置 · 访问分区 | 1.60% | 2.23% | 4.53% |
-| Leader 根页面 | 2.66% | 3.82% | 3.80% |
+| Leader 根页面 | 2.66% | 3.82% | 3.92% |
 | 直聊 · 周 leader（l2） | 2.40% | 3.41% | 5.89% |
 | 会议 / 白板 · 林 leader（l1） | 2.47% | 3.33% | 4.58% |
 
@@ -44,7 +44,7 @@
 | 设置 · 访问分区 | 390x844 | 可比 | 14,911 | 329,160 | 4.53% | 0 px / 0 px ✓ |
 | Leader 根页面 | 1440x1000 | 不可比（结构性） | 38,364 | 1,440,000 | 2.66% | 0 px / 0 px ✓ |
 | Leader 根页面 | 1024x900 | 不可比（结构性） | 35,221 | 921,600 | 3.82% | 0 px / 0 px ✓ |
-| Leader 根页面 | 390x844 | 部分可比 | 12,513 | 329,160 | 3.80% | 0 px / 0 px ✓ |
+| Leader 根页面 | 390x844 | 部分可比 | 12,904 | 329,160 | 3.92% | 0 px / 0 px ✓ |
 | 直聊 · 周 leader（l2） | 1440x1000 | 可比 | 34,500 | 1,440,000 | 2.40% | 0 px / 0 px ✓ |
 | 直聊 · 周 leader（l2） | 1024x900 | 可比 | 31,395 | 921,600 | 3.41% | 0 px / 0 px ✓ |
 | 直聊 · 周 leader（l2） | 390x844 | 可比 | 19,389 | 329,160 | 5.89% | 0 px / 0 px ✓ |
@@ -84,7 +84,7 @@
 | --- | --- | --- | ---: | --- | ---: | --- |
 | 1440x1000 | 不可比（结构性） | 38,364 / 1,440,000 | 2.66% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/leaders-root-original.png) / [vue](1440x1000/leaders-root-vue.png) / [diff](1440x1000/leaders-root-diff.png) |
 | 1024x900 | 不可比（结构性） | 35,221 / 921,600 | 3.82% | 0 px / 0 px ✓ | 3.6s | [original](1024x900/leaders-root-original.png) / [vue](1024x900/leaders-root-vue.png) / [diff](1024x900/leaders-root-diff.png) |
-| 390x844 | 部分可比 | 12,513 / 329,160 | 3.80% | 0 px / 0 px ✓ | 3.0s | [original](390x844/leaders-root-original.png) / [vue](390x844/leaders-root-vue.png) / [diff](390x844/leaders-root-diff.png) |
+| 390x844 | 部分可比 | 12,904 / 329,160 | 3.92% | 0 px / 0 px ✓ | 3.0s | [original](390x844/leaders-root-original.png) / [vue](390x844/leaders-root-vue.png) / [diff](390x844/leaders-root-diff.png) |
 
 ### direct-l2 · 直聊 · 周 leader（l2）
 
@@ -121,7 +121,7 @@
 | 设置 · 访问分区 | 390x844 | h=844 tabbar:[0,789,390,55] | h=844 tabbar:[0,788,390,56] |
 | Leader 根页面 | 1440x1000 | h=1000 sidebar:[0,56,208,944] leaderIndex:[248,183,280,789] room:[552,183,848,789] | h=1000 sidebar:[0,56,208,944] leaderIndex:[236,131,420,837] room:[672,131,740,837] |
 | Leader 根页面 | 1024x900 | h=900 sidebar:[0,56,188,844] leaderIndex:[220,183,260,689] room:[500,183,492,689] | h=900 sidebar:[0,56,208,844] leaderIndex:[236,131,319,737] room:[571,131,425,737] |
-| Leader 根页面 | 390x844 | h=844 leaderIndex:[0,54,390,563] tabbar:[0,789,390,55] | h=844 leaderIndex:[16,121,358,369] tabbar:[0,788,390,56] |
+| Leader 根页面 | 390x844 | h=844 leaderIndex:[0,54,390,563] tabbar:[0,789,390,55] | h=844 leaderIndex:[16,121,358,372] tabbar:[0,788,390,56] |
 | 直聊 · 周 leader（l2） | 1440x1000 | h=1000 sidebar:[0,56,208,944] leaderIndex:[248,183,0,789] room:[248,183,1152,789] | h=1000 sidebar:[0,56,208,944] leaderIndex:[236,131,64,837] room:[316,131,1096,837] |
 | 直聊 · 周 leader（l2） | 1024x900 | h=900 sidebar:[0,56,188,844] leaderIndex:[220,183,0,689] room:[220,183,772,689] | h=900 sidebar:[0,56,208,844] leaderIndex:[236,131,64,737] room:[316,131,680,737] |
 | 直聊 · 周 leader（l2） | 390x844 | h=844 room:[0,54,390,735] tabbar:[0,789,390,55] | h=844 room:[0,106,390,792] |
