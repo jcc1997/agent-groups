@@ -1301,3 +1301,19 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   .project-head .project-title { font-size: 24px; }
   .requirement-card .requirement-title { font-size: 16px; }
 }
+
+@media (min-width: 721px) {
+  /* Animate the avatar's vertical shift only; keep row layout stable. */
+  .leader-row,
+  .leader-layout.is-open .leader-row {
+    align-items: flex-start;
+    padding-top: var(--space-2-5);
+  }
+  .leader-row .ui-row__leading {
+    transform: translateY(0);
+    transition: transform .32s var(--ease);
+  }
+  .leader-layout.is-open .leader-row .ui-row__leading {
+    transform: translateY(12px);
+  }
+}
