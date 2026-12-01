@@ -1259,3 +1259,17 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
     padding-right: var(--space-5);
   }
 }
+
+@media (min-width: 721px) {
+  /* Wide list: avatar aligns to the leader name, not the row center. */
+  .leader-row {
+    align-items: flex-start;
+    padding-top: var(--space-2-5);
+    padding-bottom: 0;
+  }
+  .leader-layout.is-open .leader-row {
+    align-items: center;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+}
