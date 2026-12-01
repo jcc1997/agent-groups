@@ -1317,3 +1317,6 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
     transform: translateY(12px);
   }
 }
+
+/* Slightly larger breathing room above the owner row. */
+.requirement-card-foot { margin-top: var(--space-1); }
