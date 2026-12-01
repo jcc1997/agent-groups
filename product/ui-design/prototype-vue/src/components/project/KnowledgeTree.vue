@@ -1,39 +1,22 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import Icon from '../Icon.vue'
+import { knowledgeTree, type KnowledgeNode } from '../../lib/knowledge'
 
-interface KnowledgeItem {
-  id: string
-  name: string
-  type: 'folder' | 'file'
-  depth: number
-  meta?: string
-  parent?: string
-}
-
-const items: KnowledgeItem[] = [
-  { id: 'docs', name: 'docs', type: 'folder', depth: 0 },
-  { id: 'readme', name: 'README.md', type: 'file', depth: 1, parent: 'docs', meta: '项目说明与运行方式' },
-  { id: 'decisions', name: '决策记录.md', type: 'file', depth: 1, parent: 'docs', meta: '预算/导入相关决策' },
-  { id: 'requirements', name: 'requirements', type: 'folder', depth: 1, parent: 'docs' },
-  { id: 'r2', name: 'R2-预算与月报.md', type: 'file', depth: 2, parent: 'requirements' },
-  { id: 'r3', name: 'R3-家庭共享.md', type: 'file', depth: 2, parent: 'requirements' },
-  { id: 'data', name: 'data', type: 'folder', depth: 0 },
-  { id: 'import-map', name: '导入字段映射.csv', type: 'file', depth: 1, parent: 'data' },
-  { id: 'acceptance', name: 'acceptance', type: 'folder', depth: 0 },
-  { id: 'qa-report', name: 'R2-QA报告.pdf', type: 'file', depth: 1, parent: 'acceptance' },
-]
+const props = defineProps<{
+  selectedId?: string
+  onSelectFile: (id: string) => void
+}>()
 
 const expanded = ref<Record<string, boolean>>({ docs: true, requirements: true })
-const selected = ref('')
 
-function toggle(item: KnowledgeItem) {
+function toggle(item: KnowledgeNode) {
   expanded.value[item.id] = !expanded.value[item.id]
 }
-function selectFile(item: KnowledgeItem) {
-  if (item.type === 'file') selected.value = item.id
+function selectFile(item: KnowledgeNode) {
+  if (item.type === 'file') props.onSelectFile(item.id)
 }
-function visible(item: KnowledgeItem) {
+function visible(item: KnowledgeNode) {
   return !item.parent || (expanded.value[item.parent] && (item.depth < 2 || expanded.value['requirements']))
 }
 </script>
@@ -41,11 +24,11 @@ function visible(item: KnowledgeItem) {
 <template>
   <div class="knowledge-tree">
     <button
-      v-for="item in items.filter(visible)"
+      v-for="item in knowledgeTree.filter(visible)"
       :key="item.id"
       type="button"
       class="knowledge-node"
-      :class="{ folder: item.type === 'folder', selected: selected === item.id }"
+      :class="{ folder: item.type === 'folder', selected: props.selectedId === item.id }"
       :style="{ paddingLeft: `calc(var(--space-2) + ${item.depth} * var(--space-5))` }"
       :aria-expanded="item.type === 'folder' ? Boolean(expanded[item.id]) : undefined"
       @click="item.type === 'folder' ? toggle(item) : selectFile(item)"

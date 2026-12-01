@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import type { Leader, Project, Requirement, Route } from '../../types'
 import { boardPages } from '../../data'
 import { findLeader, requirementStatusLabel, taskStatusLabel } from '../../lib/project'
+import { findKnowledgeFile } from '../../lib/knowledge'
 import { routePath } from '../../router'
 import BoardContent from '../room/BoardContent.vue'
 import Avatar from '../ui/Avatar.vue'
@@ -12,6 +13,7 @@ import Icon from '../Icon.vue'
 import IconButton from '../ui/IconButton.vue'
 import NavItem from '../ui/NavItem.vue'
 import KnowledgeTree from './KnowledgeTree.vue'
+import KnowledgeFileView from './KnowledgeFileView.vue'
 import PageHeader from '../ui/PageHeader.vue'
 import SplitLayout from '../ui/SplitLayout.vue'
 
@@ -25,10 +27,17 @@ const props = defineProps<{
 const projectId = computed(() => {
   if (props.route.name === 'project') return props.route.projectId
   if (props.route.name === 'project-settings') return props.route.projectId
+  if (props.route.name === 'project-knowledge') return props.route.projectId
   return props.projects[0]?.id || ''
 })
 const project = computed(() => props.projects.find((p) => p.id === projectId.value) || props.projects[0])
 const isSettings = computed(() => props.route.name === 'project-settings')
+const knowledgeFile = computed(() =>
+  props.route.name === 'project-knowledge' ? findKnowledgeFile(props.route.fileId) : undefined,
+)
+function openKnowledge(fileId: string) {
+  if (project.value) props.onNavigate(routePath({ name: 'project-knowledge', projectId: project.value.id, fileId }))
+}
 const view = ref<'overview' | 'requirement' | 'board'>('overview')
 const expandedProjects = ref<Record<string, boolean>>({})
 const pendingReqId = ref('')
@@ -152,7 +161,17 @@ function toggleTask(id: string) {
       </template>
 
       <div v-if="project" class="project-pane">
-        <template v-if="isSettings">
+        <template v-if="knowledgeFile">
+          <div class="detail-bar project-detail-bar">
+            <IconButton label="返回项目" :on-click="backToProject">
+              <Icon name="arrow-left" :size="15" />
+            </IconButton>
+            <span class="kicker">知识库</span>
+          </div>
+          <KnowledgeFileView :file="knowledgeFile" />
+        </template>
+
+        <template v-else-if="isSettings">
           <div class="detail-bar project-detail-bar">
             <IconButton label="返回项目" :on-click="backToProject">
               <Icon name="arrow-left" :size="15" />
@@ -209,7 +228,7 @@ function toggleTask(id: string) {
               <div class="doc-label">知识库</div>
               <span>项目文档与决策记录</span>
             </div>
-            <KnowledgeTree />
+            <KnowledgeTree :selected-id="route.name === 'project-knowledge' ? route.fileId : ''" :on-select-file="openKnowledge" />
           </div>
         </template>
 

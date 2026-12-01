@@ -947,5 +947,5 @@
 }
 
 @media (max-width: 720px) {
-  .requirement-card .requirement-title { font-size: 18px; }
+  .requirement-card .requirement-title { font-size: 16px; }
 }

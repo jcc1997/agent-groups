@@ -1273,3 +1273,31 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
     padding-bottom: 0;
   }
 }
+
+/* Knowledge file viewer */
+.knowledge-file { min-width: 0; }
+.knowledge-file-head { padding-bottom: var(--space-3); border-bottom: 1px solid var(--hair); margin-bottom: var(--space-4); }
+.knowledge-file-head h2 { font-family: var(--serif); font-size: 26px; font-weight: 500; margin-top: var(--space-1); }
+.knowledge-file-body { max-width: 720px; font-size: 13px; line-height: 1.8; color: var(--ink-2); }
+.knowledge-file-body h1 { font-family: var(--serif); font-size: 24px; color: var(--ink); margin: 0 0 var(--space-3); }
+.knowledge-file-body h2 { font-family: var(--serif); font-size: 18px; color: var(--ink); margin: var(--space-5) 0 var(--space-2); }
+.knowledge-file-body p { margin: 0 0 var(--space-3); }
+.knowledge-file-body ul, .knowledge-file-body ol { margin: 0 0 var(--space-3); padding-left: var(--space-5); }
+.knowledge-file-body li { margin-bottom: var(--space-1); }
+.knowledge-file-body code { font-family: var(--mono); font-size: 11px; background: var(--sheet-2); padding: var(--space-0-5) var(--space-1); border-radius: 3px; }
+.knowledge-file-body pre { background: var(--sheet-2); border: 1px solid var(--hair); border-radius: 7px; padding: var(--space-3); overflow: auto; }
+.knowledge-file-body pre code { background: none; padding: 0; }
+.knowledge-file-body table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.knowledge-file-body th, .knowledge-file-body td { border-bottom: 1px solid var(--hair); padding: var(--space-2); text-align: left; }
+.knowledge-file-body th { font-family: var(--mono); font-size: 9px; color: var(--muted); font-weight: 400; }
+
+/* Project detail hierarchy: page title > project title > requirement card. */
+.project-head .project-title { font-size: 26px; line-height: 1.2; }
+.requirement-card .requirement-title { font-size: 18px; }
+.requirement-card-foot { align-items: center; }
+.requirement-card-owner { display: inline-flex; align-items: center; gap: var(--space-1-5); line-height: 1.2; }
+.requirement-card-owner .avatar { flex: 0 0 22px; width: 22px; height: 22px; }
+@media (max-width: 720px) {
+  .project-head .project-title { font-size: 24px; }
+  .requirement-card .requirement-title { font-size: 16px; }
+}

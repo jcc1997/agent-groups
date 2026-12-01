@@ -8,6 +8,7 @@ export type Route =
   | { name: 'projects' }
   | { name: 'project'; projectId: string }
   | { name: 'project-settings'; projectId: string }
+  | { name: 'project-knowledge'; projectId: string; fileId: string }
   | { name: 'settings'; section?: string }
 
 export interface ApprovalCard {

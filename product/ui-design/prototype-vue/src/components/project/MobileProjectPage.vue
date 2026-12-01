@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import type { Leader, Project, Requirement, Route } from '../../types'
 import { boardPages } from '../../data'
 import { findLeader, requirementStatusLabel, taskStatusLabel } from '../../lib/project'
+import { findKnowledgeFile } from '../../lib/knowledge'
 import { routePath } from '../../router'
 import BoardContent from '../room/BoardContent.vue'
 import Avatar from '../ui/Avatar.vue'
@@ -12,6 +13,7 @@ import Icon from '../Icon.vue'
 import IconButton from '../ui/IconButton.vue'
 import PageHeader from '../ui/PageHeader.vue'
 import KnowledgeTree from './KnowledgeTree.vue'
+import KnowledgeFileView from './KnowledgeFileView.vue'
 
 const props = defineProps<{
   route: Route
@@ -24,11 +26,18 @@ const props = defineProps<{
 const projectId = computed(() => {
   if (props.route.name === 'project') return props.route.projectId
   if (props.route.name === 'project-settings') return props.route.projectId
+  if (props.route.name === 'project-knowledge') return props.route.projectId
   return ''
 })
 const isRoot = computed(() => props.route.name === 'projects')
 const project = computed(() => props.projects.find((p) => p.id === projectId.value))
 const isSettings = computed(() => props.route.name === 'project-settings')
+const knowledgeFile = computed(() =>
+  props.route.name === 'project-knowledge' ? findKnowledgeFile(props.route.fileId) : undefined,
+)
+function openKnowledge(fileId: string) {
+  if (project.value) props.onNavigate(routePath({ name: 'project-knowledge', projectId: project.value.id, fileId }))
+}
 const view = ref<'overview' | 'requirement' | 'board'>('overview')
 const selectedReqId = ref('')
 const expandedTaskId = ref('')
@@ -121,7 +130,17 @@ function doneCount(p: Project) {
     </template>
 
     <template v-else-if="project">
-      <template v-if="isSettings">
+      <template v-if="knowledgeFile">
+        <div class="mobile-project-back">
+          <IconButton label="返回项目" :on-click="backToProject">
+            <Icon name="arrow-left" :size="15" />
+          </IconButton>
+          <span class="kicker mobile-project-back-label">知识库 / {{ knowledgeFile.name }}</span>
+        </div>
+        <KnowledgeFileView :file="knowledgeFile" />
+      </template>
+
+      <template v-else-if="isSettings">
         <div class="mobile-project-back">
           <IconButton label="返回项目" :on-click="backToProject">
             <Icon name="arrow-left" :size="15" />
@@ -267,7 +286,7 @@ function doneCount(p: Project) {
             <div class="doc-label">知识库</div>
             <span>项目文档与决策记录</span>
           </div>
-          <KnowledgeTree />
+          <KnowledgeTree :selected-id="route.name === 'project-knowledge' ? route.fileId : ''" :on-select-file="openKnowledge" />
         </div>
       </template>
     </template>
@@ -366,7 +385,7 @@ function doneCount(p: Project) {
   margin-bottom: var(--space-2);
 }
 .mobile-project-head .project-title {
-  font-size: 30px;
+  font-size: 24px;
   line-height: 1.15;
 }
 .mobile-project-page .requirement-card:active,
