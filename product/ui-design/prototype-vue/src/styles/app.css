@@ -1208,3 +1208,54 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 @media (max-width: 720px) {
   .knowledge-meta { display: none; }
 }
+
+/* Stable leader row geometry: avatar always left, centered, same gutter. */
+@media (min-width: 721px) {
+  .leader-row {
+    display: flex;
+    align-items: center;
+    height: var(--space-18);
+    padding: 0 var(--space-3);
+    overflow: visible;
+  }
+  .leader-row .ui-row__leading {
+    position: static;
+    flex: 0 0 30px;
+    margin: 0;
+    transform: none;
+  }
+  .leader-row .leader-main {
+    position: static;
+    flex: 1 1 auto;
+    min-width: 0;
+    display: grid;
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+  }
+  .leader-layout.is-open .leader-index {
+    width: var(--space-18);
+    flex-basis: var(--space-18);
+  }
+  .leader-layout.is-open .leader-row {
+    justify-content: flex-start;
+    width: 100%;
+    height: var(--space-18);
+    padding: 0 var(--space-3);
+  }
+  .leader-layout.is-open .leader-row .ui-row__leading {
+    position: static;
+    left: auto;
+    top: auto;
+    transform: none;
+  }
+  .leader-layout.is-open .leader-row .leader-main { display: none; }
+}
+
+@media (min-width: 721px) {
+  .leader-row,
+  .leader-layout.is-open .leader-row {
+    padding-left: var(--space-5);
+    padding-right: var(--space-5);
+  }
+}
