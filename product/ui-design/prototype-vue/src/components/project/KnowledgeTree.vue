@@ -9,15 +9,39 @@ const props = defineProps<{
 }>()
 
 const expanded = ref<Record<string, boolean>>({ docs: true, requirements: true })
+const byId = new Map(knowledgeTree.map((item) => [item.id, item]))
+
+function ancestorsExpanded(item: KnowledgeNode): boolean {
+  let parentId = item.parent
+  while (parentId) {
+    if (!expanded.value[parentId]) return false
+    parentId = byId.get(parentId)?.parent
+  }
+  return true
+}
+
+function collapseDescendants(id: string) {
+  for (const item of knowledgeTree) {
+    if (item.parent === id) {
+      expanded.value[item.id] = false
+      collapseDescendants(item.id)
+    }
+  }
+}
 
 function toggle(item: KnowledgeNode) {
-  expanded.value[item.id] = !expanded.value[item.id]
+  if (expanded.value[item.id]) {
+    expanded.value[item.id] = false
+    collapseDescendants(item.id)
+  } else {
+    expanded.value[item.id] = true
+  }
 }
 function selectFile(item: KnowledgeNode) {
   if (item.type === 'file') props.onSelectFile(item.id)
 }
 function visible(item: KnowledgeNode) {
-  return !item.parent || (expanded.value[item.parent] && (item.depth < 2 || expanded.value['requirements']))
+  return ancestorsExpanded(item)
 }
 </script>
 
