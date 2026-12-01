@@ -1320,3 +1320,76 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 
 /* Slightly larger breathing room above the owner row. */
 .requirement-card-foot { margin-top: var(--space-1); }
+
+/* Desktop requirement tree: expandable requirement -> task list. */
+.requirement-tree { margin-top: var(--space-4); border-top: 1px solid var(--hair); }
+.requirement-tree-item { border-bottom: 1px solid var(--hair); }
+.requirement-tree-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  min-height: 54px;
+  padding: var(--space-1) 0;
+}
+.requirement-tree-toggle {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: var(--space-6);
+  height: var(--space-6);
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--muted);
+}
+.requirement-tree-toggle:hover { background: var(--sheet-2); color: var(--ink); }
+.requirement-tree-toggle svg { transition: transform .16s var(--ease); }
+.requirement-tree-item.expanded .requirement-tree-toggle svg { transform: rotate(90deg); }
+.requirement-tree-title {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  font-family: var(--serif);
+  font-size: 17px;
+  font-weight: 500;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.requirement-tree-title:hover { color: var(--copper); }
+.requirement-tree-owner { display: inline-flex; align-items: center; gap: var(--space-1-5); color: var(--muted); font-size: 11px; }
+.requirement-tree-owner .avatar { width: 20px; height: 20px; }
+.requirement-tree-count { font-family: var(--mono); font-size: 9px; color: var(--muted); white-space: nowrap; }
+.requirement-tree-detail {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 9px;
+  white-space: nowrap;
+}
+.requirement-tree-detail:hover { color: var(--copper); }
+.requirement-tree-body { padding: 0 0 var(--space-4) var(--space-8-5); }
+.requirement-tree-goal { margin: 0 0 var(--space-2); color: var(--muted); font-size: 12px; line-height: 1.6; }
+.requirement-tree-tasks { border-top: 1px solid var(--hair); }
+.requirement-tree-task {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 80px 64px;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--hair);
+  font-size: 12px;
+}
+.requirement-tree-task-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.requirement-tree-task-owner { color: var(--muted); font-size: 11px; }
+.requirement-tree-task .task-status { justify-self: end; }
+@media (max-width: 980px) {
+  .requirement-tree-owner, .requirement-tree-count { display: none; }
+}

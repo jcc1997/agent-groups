@@ -43,6 +43,7 @@ const expandedProjects = ref<Record<string, boolean>>({})
 const pendingReqId = ref('')
 const selectedReqId = ref('')
 const expandedTaskId = ref('')
+const expandedReqId = ref('')
 const boardPageId = ref('p1')
 
 const selectedReq = computed<Requirement | undefined>(() =>
@@ -74,6 +75,7 @@ watch(projectId, (id) => {
     view.value = 'overview'
     selectedReqId.value = ''
   }
+  expandedReqId.value = project.value?.requirements[0]?.id || ''
 }, { immediate: true })
 watch(selectedReqId, () => {
   expandedTaskId.value = ''
@@ -96,6 +98,9 @@ function openRequirementFromList(p: Project, req: Requirement) {
   }
   selectedReqId.value = req.id
   view.value = 'requirement'
+}
+function toggleRequirement(id: string) {
+  expandedReqId.value = expandedReqId.value === id ? '' : id
 }
 function openRequirement(req: Requirement) {
   selectedReqId.value = req.id
@@ -199,27 +204,45 @@ function toggleTask(id: string) {
             </Button>
           </div>
 
-          <div class="requirement-grid">
-            <button
+          <div class="requirement-tree">
+            <article
               v-for="req in project.requirements"
               :key="req.id"
-              type="button"
-              class="requirement-card"
-              @click="openRequirement(req)"
+              class="requirement-tree-item"
+              :class="{ expanded: expandedReqId === req.id }"
             >
-              <div class="requirement-card-top">
-                <span class="requirement-title">{{ req.title }}</span>
+              <div class="requirement-tree-row">
+                <button
+                  type="button"
+                  class="requirement-tree-toggle"
+                  :aria-expanded="expandedReqId === req.id"
+                  aria-label="展开任务"
+                  @click="toggleRequirement(req.id)"
+                ><Icon name="chevron-right" :size="13" /></button>
+                <button type="button" class="requirement-tree-title" @click="openRequirement(req)">
+                  {{ req.title }}
+                </button>
                 <span class="requirement-status" :class="{ done: req.status === 'done' }">{{ requirementStatusLabel(req.status) }}</span>
-              </div>
-              <p class="requirement-card-goal">{{ req.goal }}</p>
-              <div class="requirement-card-foot">
-                <span class="requirement-card-owner">
-                  <Avatar v-if="leaderOf(req)" :name="leaderOf(req)!.name" :seed="leaderOf(req)!.id" size="sm" />
-                  {{ leaderOf(req)?.name || '未分配 leader' }} · {{ req.tasks.length }} 个任务
+                <span v-if="leaderOf(req)" class="requirement-tree-owner">
+                  <Avatar :name="leaderOf(req)!.name" :seed="leaderOf(req)!.id" size="sm" />
+                  {{ leaderOf(req)!.name }}
                 </span>
-                <span>查看详情 <Icon name="chevron-right" :size="13" /></span>
+                <span class="requirement-tree-count">{{ req.tasks.length }} 个任务</span>
+                <button type="button" class="requirement-tree-detail" @click="openRequirement(req)">
+                  详情 <Icon name="chevron-right" :size="13" />
+                </button>
               </div>
-            </button>
+              <div v-if="expandedReqId === req.id" class="requirement-tree-body">
+                <p class="requirement-tree-goal">{{ req.goal }}</p>
+                <div class="requirement-tree-tasks">
+                  <div v-for="task in req.tasks" :key="task.id" class="requirement-tree-task">
+                    <span class="requirement-tree-task-title">{{ task.title }}</span>
+                    <span class="requirement-tree-task-owner">{{ task.owner }}</span>
+                    <span class="task-status" :class="task.status">{{ taskStatusLabel(task.status) }}</span>
+                  </div>
+                </div>
+              </div>
+            </article>
           </div>
           <div v-if="!project.requirements.length" class="doc-section"><div class="doc-text muted">还没有需求。</div></div>
 
