@@ -53,7 +53,10 @@ function visible(item: KnowledgeNode) {
       type="button"
       class="knowledge-node"
       :class="{ folder: item.type === 'folder', selected: props.selectedId === item.id }"
-      :style="{ paddingLeft: `calc(var(--space-2) + ${item.depth} * var(--space-5))` }"
+      :style="{
+        paddingLeft: `calc(var(--space-2) + ${item.depth} * var(--space-5))`,
+        '--knowledge-line-left': `calc(var(--space-2) + ${item.depth} * var(--space-5) + var(--space-4-5))`,
+      }"
       :aria-expanded="item.type === 'folder' ? Boolean(expanded[item.id]) : undefined"
       @click="item.type === 'folder' ? toggle(item) : selectFile(item)"
     >
