@@ -1468,3 +1468,14 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .thread-role { color: var(--muted); font-family: var(--mono); font-size: 8px; }
 .thread-time { margin-left: auto; font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
 .thread-reply-meta { width: 100%; }
+
+/* Boss messages: identity and time stay together on the right. */
+.msg.boss .msg-meta { justify-content: flex-end; }
+.msg.boss .msg-time { margin-left: var(--space-2); }
+
+/* Top-level and thread metadata are grouped, not split left/right. */
+.msg-time,
+.thread-time {
+  margin-left: 0;
+}
+.thread-reply-meta { width: auto; }
