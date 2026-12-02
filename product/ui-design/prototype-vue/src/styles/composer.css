@@ -120,3 +120,20 @@
     padding: var(--space-3) var(--space-7) var(--space-4-5);
   }
 }
+
+/* Thread reply mode: quoted parent above the input row. */
+.composer-reply-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin: 0 var(--space-1) var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-left: 2px solid var(--copper);
+  border-radius: 0 5px 5px 0;
+  background: var(--sheet-2);
+  font-size: 10px;
+  color: var(--muted);
+}
+.composer-reply-label { flex: 0 0 auto; color: var(--copper); font-family: var(--mono); font-size: 8.5px; }
+.composer-reply-quote { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-reply-chip button { margin-left: auto; border: 0; background: none; color: var(--muted); font-size: 14px; line-height: 1; }

@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import type { BoardViewKind, ComposerPayload, Leader, MeetingState, Message, RoomKind, Route } from '../types'
+import type { BoardViewKind, ComposerPayload, Leader, MeetingState, Message, RoomKind, Route, ThreadReply } from '../types'
 import { routePath } from '../router'
 import { roomsForLeader } from '../lib/leader'
 
@@ -41,6 +41,8 @@ export function useLeaderRoom(options: {
   const acceptanceDraft = ref('')
   const extraMessages = ref<Record<string, Message[]>>({})
   const extraAcceptanceMessages = ref<Record<string, Message[]>>({})
+  const threadTarget = ref<Message | null>(null)
+  const extraThreadReplies = ref<Record<string, ThreadReply[]>>({})
 
   const messages = computed(() => {
     const current = leader()
@@ -78,15 +80,53 @@ export function useLeaderRoom(options: {
   function updateAcceptanceDraft(value: string) {
     acceptanceDraft.value = value
   }
+  function startThread(message: Message) {
+    threadTarget.value = message
+    draft.value = ''
+  }
+  function cancelThread() {
+    threadTarget.value = null
+  }
+  function repliesFor(message: Message): ThreadReply[] {
+    return [...(message.replies || []), ...(extraThreadReplies.value[message.id] || [])]
+  }
+  function appendThreadReply(current: Leader, payload: ComposerPayload) {
+    const target = threadTarget.value
+    if (!target) return false
+    extraThreadReplies.value = {
+      ...extraThreadReplies.value,
+      [target.id]: [
+        ...(extraThreadReplies.value[target.id] || []),
+        {
+          id: `${current.id}-${target.id}-${Date.now()}`,
+          name: '你',
+          text: payload.text.trim(),
+          images: payload.images,
+          at: '现在',
+        },
+      ],
+    }
+    return true
+  }
   function send(payload: ComposerPayload) {
     const current = leader()
     if (!current || (!payload.text.trim() && !payload.images.length)) return
+    if (appendThreadReply(current, payload)) {
+      threadTarget.value = null
+      draft.value = ''
+      return
+    }
     append(extraMessages, current, '', payload)
     draft.value = ''
   }
   function sendAcceptance(payload: ComposerPayload) {
     const current = leader()
     if (!current || (!payload.text.trim() && !payload.images.length)) return
+    if (appendThreadReply(current, payload)) {
+      threadTarget.value = null
+      acceptanceDraft.value = ''
+      return
+    }
     append(extraAcceptanceMessages, current, '-acceptance', payload)
     acceptanceDraft.value = ''
   }
@@ -118,6 +158,10 @@ export function useLeaderRoom(options: {
     acceptanceDraft,
     messages,
     acceptanceMessages,
+    threadTarget,
+    startThread,
+    cancelThread,
+    repliesFor,
     updateDraft,
     updateAcceptanceDraft,
     send,

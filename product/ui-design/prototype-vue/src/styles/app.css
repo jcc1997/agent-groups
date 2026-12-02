@@ -1455,3 +1455,10 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   font-size: 9.5px;
 }
 .msg-thread-toggle:hover { border-color: var(--copper); color: var(--copper); }
+
+/* Thread container: rail outside, user block aligned with the toggle. */
+.msg-thread {
+  margin-left: calc(var(--space-2) * -1);
+  padding-left: var(--space-2);
+}
+.msg-thread-toggle { margin-left: 0; }

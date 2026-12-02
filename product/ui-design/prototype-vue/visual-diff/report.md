@@ -1,6 +1,6 @@
 # Visual Regression Report — 原 HTML vs Vue 原型
 
-- 生成时间：2026/12/2 19:57:53（2026-12-02T11:57:53.386Z）
+- 生成时间：2026/12/2 20:01:57（2026-12-02T12:01:57.605Z）
 - 运行命令：`node scripts/visual-diff.mjs`
 - 输出目录：`visual-diff/`
 - 浏览器：Chrome/158.0.8127.89（headless，deviceScaleFactor=1）
@@ -82,7 +82,7 @@
 
 | 视口 | 可比性 | Diff / Total | Ratio | 稳定性 drift（原始 / Vue） | 耗时 | 文件 |
 | --- | --- | --- | ---: | --- | ---: | --- |
-| 1440x1000 | 不可比（结构性） | 38,838 / 1,440,000 | 2.70% | 0 px / 0 px ✓ | 3.4s | [original](1440x1000/leaders-root-original.png) / [vue](1440x1000/leaders-root-vue.png) / [diff](1440x1000/leaders-root-diff.png) |
+| 1440x1000 | 不可比（结构性） | 38,838 / 1,440,000 | 2.70% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/leaders-root-original.png) / [vue](1440x1000/leaders-root-vue.png) / [diff](1440x1000/leaders-root-diff.png) |
 | 1024x900 | 不可比（结构性） | 35,451 / 921,600 | 3.85% | 0 px / 0 px ✓ | 3.5s | [original](1024x900/leaders-root-original.png) / [vue](1024x900/leaders-root-vue.png) / [diff](1024x900/leaders-root-diff.png) |
 | 390x844 | 部分可比 | 13,022 / 329,160 | 3.96% | 0 px / 0 px ✓ | 3.0s | [original](390x844/leaders-root-original.png) / [vue](390x844/leaders-root-vue.png) / [diff](390x844/leaders-root-diff.png) |
 
@@ -108,8 +108,8 @@
 
 | 视口 | 可比性 | Diff / Total | Ratio | 稳定性 drift（原始 / Vue） | 耗时 | 文件 |
 | --- | --- | --- | ---: | --- | ---: | --- |
-| 1440x1000 | 不可比（结构性） | 35,764 / 1,440,000 | 2.48% | 0 px / 0 px ✓ | 3.5s | [original](1440x1000/meeting-l1-original.png) / [vue](1440x1000/meeting-l1-vue.png) / [diff](1440x1000/meeting-l1-diff.png) |
-| 1024x900 | 不可比（结构性） | 30,563 / 921,600 | 3.32% | 0 px / 0 px ✓ | 3.2s | [original](1024x900/meeting-l1-original.png) / [vue](1024x900/meeting-l1-vue.png) / [diff](1024x900/meeting-l1-diff.png) |
+| 1440x1000 | 不可比（结构性） | 35,764 / 1,440,000 | 2.48% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/meeting-l1-original.png) / [vue](1440x1000/meeting-l1-vue.png) / [diff](1440x1000/meeting-l1-diff.png) |
+| 1024x900 | 不可比（结构性） | 30,563 / 921,600 | 3.32% | 0 px / 0 px ✓ | 3.6s | [original](1024x900/meeting-l1-original.png) / [vue](1024x900/meeting-l1-vue.png) / [diff](1024x900/meeting-l1-diff.png) |
 | 390x844 | 不可比（结构性） | 15,093 / 329,160 | 4.59% | 0 px / 0 px ✓ | 3.0s | [original](390x844/meeting-l1-original.png) / [vue](390x844/meeting-l1-vue.png) / [diff](390x844/meeting-l1-diff.png) |
 
 ## 布局特征（辅助判断结构性差异）

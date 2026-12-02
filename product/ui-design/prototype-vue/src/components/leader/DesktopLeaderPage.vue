@@ -54,6 +54,10 @@ const {
   acceptanceDraft,
   messages,
   acceptanceMessages,
+  threadTarget,
+  startThread,
+  cancelThread,
+  repliesFor,
   updateDraft,
   updateAcceptanceDraft,
   send,
@@ -188,7 +192,8 @@ function selectLeader(leaderItem: Leader) {
                   :text="message.text"
                   :html="message.html"
                   :images="message.images"
-              :replies="message.replies"
+              :replies="repliesFor(message)"
+                :on-start-thread="() => startThread(message)"
                   :tone="message.from"
                 />
               </div>
@@ -206,7 +211,8 @@ function selectLeader(leaderItem: Leader) {
                 :text="message.text"
                 :html="message.html"
                 :images="message.images"
-              :replies="message.replies"
+              :replies="repliesFor(message)"
+                :on-start-thread="() => startThread(message)"
                 :tone="message.from"
               >
                 <MessageCard
@@ -225,12 +231,14 @@ function selectLeader(leaderItem: Leader) {
           :model-value="draft"
           :on-update="updateDraft"
           :on-send="send"
+          :reply-to="threadTarget ? { name: threadTarget.name, excerpt: threadTarget.text, onCancel: cancelThread } : undefined"
         />
         <Composer
           v-else-if="!isConfig && room === 'acceptance'"
           :model-value="acceptanceDraft"
           :on-update="updateAcceptanceDraft"
           :on-send="sendAcceptance"
+          :reply-to="threadTarget ? { name: threadTarget.name, excerpt: threadTarget.text, onCancel: cancelThread } : undefined"
         />
       </section>
     </SplitLayout>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import type { ThreadReply } from '../../types'
 import Avatar from './Avatar.vue'
 import Icon from '../Icon.vue'
@@ -15,12 +15,50 @@ const props = defineProps<{
   tone?: 'leader' | 'boss'
   variant?: 'timeline' | 'compact'
   replies?: ThreadReply[]
+  onStartThread?: () => void
 }>()
 
 const threadOpen = ref(false)
+const longPressed = ref(false)
+let pressTimer: ReturnType<typeof setTimeout> | null = null
+let startX = 0
+let startY = 0
 function toggleThread() {
   if (props.replies?.length) threadOpen.value = !threadOpen.value
 }
+function startLongPress(event: PointerEvent) {
+  if (!props.onStartThread) return
+  longPressed.value = false
+  startX = event.clientX
+  startY = event.clientY
+  pressTimer = setTimeout(() => {
+    pressTimer = null
+    longPressed.value = true
+    props.onStartThread?.()
+  }, 480)
+}
+function moveLongPress(event: PointerEvent) {
+  if (!pressTimer) return
+  if (Math.abs(event.clientX - startX) > 8 || Math.abs(event.clientY - startY) > 8) cancelLongPress()
+}
+function cancelLongPress() {
+  if (pressTimer) clearTimeout(pressTimer)
+  pressTimer = null
+}
+function handleClick() {
+  if (longPressed.value) {
+    longPressed.value = false
+    return
+  }
+  toggleThread()
+}
+watch(
+  () => props.replies?.length || 0,
+  (next, prev) => {
+    if (next > prev) threadOpen.value = true
+  },
+)
+onBeforeUnmount(cancelLongPress)
 </script>
 
 <template>
@@ -28,7 +66,12 @@ function toggleThread() {
     v-if="props.variant !== 'compact'"
     class="msg ui-message"
     :class="{ boss: props.tone === 'boss', 'has-thread': Boolean(props.replies?.length), 'thread-open': threadOpen }"
-    @click="toggleThread"
+    @click="handleClick"
+    @pointerdown="startLongPress"
+    @pointermove="moveLongPress"
+    @pointerup="cancelLongPress"
+    @pointercancel="cancelLongPress"
+    @pointerleave="cancelLongPress"
   >
     <Avatar :name="props.name" :seed="props.seed ?? props.name" size="sm" class="msg-avatar" />
     <div class="ui-message__body">
