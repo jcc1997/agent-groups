@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-02T11:43:11.505Z",
-  "generatedAtLocal": "2026/12/2 19:43:11",
+  "generatedAt": "2026-12-02T11:47:18.258Z",
+  "generatedAtLocal": "2026/12/2 19:47:18",
   "command": "node scripts/visual-diff.mjs",
   "threshold": 0.1,
   "settleMs": 350,
@@ -103,7 +103,7 @@
     "comparable": 6,
     "partial": 1,
     "structural": 5,
-    "meanRatio": 0.03425247103633323
+    "meanRatio": 0.03425221786664878
   },
   "results": [
     {
@@ -248,7 +248,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3544
+      "elapsedMs": 3546
     },
     {
       "pageId": "settings-access",
@@ -392,7 +392,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3549
+      "elapsedMs": 3531
     },
     {
       "pageId": "settings-access",
@@ -536,7 +536,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2969
+      "elapsedMs": 3034
     },
     {
       "pageId": "leaders-root",
@@ -690,7 +690,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3551
+      "elapsedMs": 3611
     },
     {
       "pageId": "leaders-root",
@@ -844,7 +844,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3555
+      "elapsedMs": 3570
     },
     {
       "pageId": "leaders-root",
@@ -988,7 +988,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2995
+      "elapsedMs": 3060
     },
     {
       "pageId": "direct-l2",
@@ -1142,7 +1142,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3553
+      "elapsedMs": 3606
     },
     {
       "pageId": "direct-l2",
@@ -1296,7 +1296,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3545
+      "elapsedMs": 3520
     },
     {
       "pageId": "direct-l2",
@@ -1313,10 +1313,10 @@
         "diff": "visual-diff/390x844/direct-l2-diff.png"
       },
       "metrics": {
-        "diffPixels": 19736,
+        "diffPixels": 19735,
         "totalPixels": 329160,
-        "ratio": 0.05995868270749787,
-        "ratioPercent": 5.9959,
+        "ratio": 0.05995564467128448,
+        "ratioPercent": 5.9956,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -1324,7 +1324,7 @@
           "height": 844
         },
         "bboxArea": 329160,
-        "bboxDensity": 0.05995868270749787,
+        "bboxDensity": 0.05995564467128448,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -1389,7 +1389,7 @@
         "vue": {
           "title": "Agent Groups · Vue Prototype",
           "scrollHeight": 844,
-          "mainScrollHeight": 792,
+          "mainScrollHeight": 738,
           "viewport": [
             390,
             844
@@ -1414,7 +1414,7 @@
               0,
               106,
               390,
-              792
+              738
             ],
             "board": null,
             "settingsContent": null
@@ -1435,7 +1435,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3040
+      "elapsedMs": 3073
     },
     {
       "pageId": "meeting-l1",
@@ -1589,7 +1589,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3458
+      "elapsedMs": 3592
     },
     {
       "pageId": "meeting-l1",
@@ -1743,7 +1743,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3576
+      "elapsedMs": 3621
     },
     {
       "pageId": "meeting-l1",
@@ -1836,7 +1836,7 @@
         "vue": {
           "title": "Agent Groups · Vue Prototype",
           "scrollHeight": 844,
-          "mainScrollHeight": 792,
+          "mainScrollHeight": 738,
           "viewport": [
             390,
             844
@@ -1861,13 +1861,13 @@
               0,
               106,
               390,
-              792
+              738
             ],
             "board": [
               14,
               149,
               362,
-              661
+              607
             ],
             "settingsContent": null
           }
@@ -1887,7 +1887,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3017
+      "elapsedMs": 3013
     }
   ],
   "failures": []

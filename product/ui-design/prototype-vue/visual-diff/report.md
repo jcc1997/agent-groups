@@ -1,6 +1,6 @@
 # Visual Regression Report — 原 HTML vs Vue 原型
 
-- 生成时间：2026/12/2 19:43:11（2026-12-02T11:43:11.505Z）
+- 生成时间：2026/12/2 19:47:18（2026-12-02T11:47:18.258Z）
 - 运行命令：`node scripts/visual-diff.mjs`
 - 输出目录：`visual-diff/`
 - 浏览器：Chrome/158.0.8127.89（headless，deviceScaleFactor=1）
@@ -47,7 +47,7 @@
 | Leader 根页面 | 390x844 | 部分可比 | 13,022 | 329,160 | 3.96% | 0 px / 0 px ✓ |
 | 直聊 · 周 leader（l2） | 1440x1000 | 可比 | 35,833 | 1,440,000 | 2.49% | 0 px / 0 px ✓ |
 | 直聊 · 周 leader（l2） | 1024x900 | 可比 | 31,620 | 921,600 | 3.43% | 0 px / 0 px ✓ |
-| 直聊 · 周 leader（l2） | 390x844 | 可比 | 19,736 | 329,160 | 6.00% | 0 px / 0 px ✓ |
+| 直聊 · 周 leader（l2） | 390x844 | 可比 | 19,735 | 329,160 | 6.00% | 0 px / 0 px ✓ |
 | 会议 / 白板 · 林 leader（l1） | 1440x1000 | 不可比（结构性） | 35,558 | 1,440,000 | 2.47% | 0 px / 0 px ✓ |
 | 会议 / 白板 · 林 leader（l1） | 1024x900 | 不可比（结构性） | 30,563 | 921,600 | 3.32% | 0 px / 0 px ✓ |
 | 会议 / 白板 · 林 leader（l1） | 390x844 | 不可比（结构性） | 15,093 | 329,160 | 4.59% | 0 px / 0 px ✓ |
@@ -84,7 +84,7 @@
 | --- | --- | --- | ---: | --- | ---: | --- |
 | 1440x1000 | 不可比（结构性） | 38,646 / 1,440,000 | 2.68% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/leaders-root-original.png) / [vue](1440x1000/leaders-root-vue.png) / [diff](1440x1000/leaders-root-diff.png) |
 | 1024x900 | 不可比（结构性） | 35,218 / 921,600 | 3.82% | 0 px / 0 px ✓ | 3.6s | [original](1024x900/leaders-root-original.png) / [vue](1024x900/leaders-root-vue.png) / [diff](1024x900/leaders-root-diff.png) |
-| 390x844 | 部分可比 | 13,022 / 329,160 | 3.96% | 0 px / 0 px ✓ | 3.0s | [original](390x844/leaders-root-original.png) / [vue](390x844/leaders-root-vue.png) / [diff](390x844/leaders-root-diff.png) |
+| 390x844 | 部分可比 | 13,022 / 329,160 | 3.96% | 0 px / 0 px ✓ | 3.1s | [original](390x844/leaders-root-original.png) / [vue](390x844/leaders-root-vue.png) / [diff](390x844/leaders-root-diff.png) |
 
 ### direct-l2 · 直聊 · 周 leader（l2）
 
@@ -97,7 +97,7 @@
 | --- | --- | --- | ---: | --- | ---: | --- |
 | 1440x1000 | 可比 | 35,833 / 1,440,000 | 2.49% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/direct-l2-original.png) / [vue](1440x1000/direct-l2-vue.png) / [diff](1440x1000/direct-l2-diff.png) |
 | 1024x900 | 可比 | 31,620 / 921,600 | 3.43% | 0 px / 0 px ✓ | 3.5s | [original](1024x900/direct-l2-original.png) / [vue](1024x900/direct-l2-vue.png) / [diff](1024x900/direct-l2-diff.png) |
-| 390x844 | 可比 | 19,736 / 329,160 | 6.00% | 0 px / 0 px ✓ | 3.0s | [original](390x844/direct-l2-original.png) / [vue](390x844/direct-l2-vue.png) / [diff](390x844/direct-l2-diff.png) |
+| 390x844 | 可比 | 19,735 / 329,160 | 6.00% | 0 px / 0 px ✓ | 3.1s | [original](390x844/direct-l2-original.png) / [vue](390x844/direct-l2-vue.png) / [diff](390x844/direct-l2-diff.png) |
 
 ### meeting-l1 · 会议 / 白板 · 林 leader（l1）
 
@@ -108,7 +108,7 @@
 
 | 视口 | 可比性 | Diff / Total | Ratio | 稳定性 drift（原始 / Vue） | 耗时 | 文件 |
 | --- | --- | --- | ---: | --- | ---: | --- |
-| 1440x1000 | 不可比（结构性） | 35,558 / 1,440,000 | 2.47% | 0 px / 0 px ✓ | 3.5s | [original](1440x1000/meeting-l1-original.png) / [vue](1440x1000/meeting-l1-vue.png) / [diff](1440x1000/meeting-l1-diff.png) |
+| 1440x1000 | 不可比（结构性） | 35,558 / 1,440,000 | 2.47% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/meeting-l1-original.png) / [vue](1440x1000/meeting-l1-vue.png) / [diff](1440x1000/meeting-l1-diff.png) |
 | 1024x900 | 不可比（结构性） | 30,563 / 921,600 | 3.32% | 0 px / 0 px ✓ | 3.6s | [original](1024x900/meeting-l1-original.png) / [vue](1024x900/meeting-l1-vue.png) / [diff](1024x900/meeting-l1-diff.png) |
 | 390x844 | 不可比（结构性） | 15,093 / 329,160 | 4.59% | 0 px / 0 px ✓ | 3.0s | [original](390x844/meeting-l1-original.png) / [vue](390x844/meeting-l1-vue.png) / [diff](390x844/meeting-l1-diff.png) |
 
@@ -124,10 +124,10 @@
 | Leader 根页面 | 390x844 | h=844 leaderIndex:[0,54,390,563] tabbar:[0,789,390,55] | h=844 leaderIndex:[16,121,358,380] tabbar:[0,788,390,56] |
 | 直聊 · 周 leader（l2） | 1440x1000 | h=1000 sidebar:[0,56,208,944] leaderIndex:[248,183,0,789] room:[248,183,1152,789] | h=1000 sidebar:[0,56,208,944] leaderIndex:[236,131,72,837] room:[324,131,1088,837] |
 | 直聊 · 周 leader（l2） | 1024x900 | h=900 sidebar:[0,56,188,844] leaderIndex:[220,183,0,689] room:[220,183,772,689] | h=900 sidebar:[0,56,208,844] leaderIndex:[236,131,72,737] room:[324,131,672,737] |
-| 直聊 · 周 leader（l2） | 390x844 | h=844 room:[0,54,390,735] tabbar:[0,789,390,55] | h=844 room:[0,106,390,792] |
+| 直聊 · 周 leader（l2） | 390x844 | h=844 room:[0,54,390,735] tabbar:[0,789,390,55] | h=844 room:[0,106,390,738] |
 | 会议 / 白板 · 林 leader（l1） | 1440x1000 | h=1000 sidebar:[0,56,208,944] board:[248,88,1152,890] | h=1000 sidebar:[0,56,208,944] leaderIndex:[236,131,72,837] room:[324,131,1088,837] board:[345,247,1046,700] |
 | 会议 / 白板 · 林 leader（l1） | 1024x900 | h=900 sidebar:[0,56,188,844] board:[220,88,772,790] | h=900 sidebar:[0,56,208,844] leaderIndex:[236,131,72,737] room:[324,131,672,737] board:[345,247,630,600] |
-| 会议 / 白板 · 林 leader（l1） | 390x844 | h=844 board:[0,54,390,724] tabbar:[0,789,390,55] | h=844 room:[0,106,390,792] board:[14,149,362,661] |
+| 会议 / 白板 · 林 leader（l1） | 390x844 | h=844 board:[0,54,390,724] tabbar:[0,789,390,55] | h=844 room:[0,106,390,738] board:[14,149,362,607] |
 
 landmark 格式为 `[x,y,width,height]`。例如 meeting-l1 的原 HTML 没有 leaderIndex/room（白板是独立整页），而 Vue 两者都有，这是 IA 变化的直接证据。
 

@@ -949,3 +949,16 @@
 @media (max-width: 720px) {
   .requirement-card .requirement-title { font-size: 16px; }
 }
+
+@media (max-width: 720px) {
+  .app[data-section="leaders"][data-view="detail"] .main {
+    overflow: hidden;
+  }
+  .app[data-section="leaders"][data-view="detail"] .room {
+    height: 100%;
+    min-height: 0;
+  }
+  .app[data-section="leaders"][data-view="detail"] .room-body {
+    min-height: 0;
+  }
+}
