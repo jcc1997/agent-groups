@@ -236,15 +236,6 @@ function doneCount(p: Project) {
       </template>
 
       <template v-else>
-        <div class="project-head mobile-project-head">
-          <div>
-            <h2 class="project-title">{{ project.name }}</h2>
-          </div>
-          <Button size="sm" :on-click="openProjectSettings">
-            项目设置
-          </Button>
-        </div>
-
         <div class="requirement-grid">
           <button
             v-for="req in project.requirements"

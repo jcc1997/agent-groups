@@ -64,6 +64,7 @@ export interface DetailContext {
   avatarSeed?: string
   onBack: () => void
   onConfig?: () => void
+  actionLabel?: string
 }
 
 /** Per-leader meeting room state (board page, discussion, draft). */

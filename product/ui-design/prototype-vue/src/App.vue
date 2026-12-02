@@ -86,6 +86,10 @@ const topbarSubtitle = computed(() => {
 function openLeaderConfig() {
   if (activeLeader.value) go(routePath({ name: 'leader-config', leaderId: activeLeader.value.id }))
 }
+function openProjectSettings() {
+  const current = route.value
+  if (current.name === 'project') go(routePath({ name: 'project-settings', projectId: current.projectId }))
+}
 
 const { resume: scheduleScrollReset, pause: pauseScrollReset } = useRafFn(
   () => {
@@ -186,7 +190,12 @@ useEventListener(window, 'hashchange', syncRoute)
       avatarName: activeLeader && route.name === 'leader' ? activeLeader.name : '',
       avatarSeed: activeLeader?.id,
       onBack: goBack,
-      onConfig: route.name === 'leader' ? openLeaderConfig : undefined,
+      onConfig: route.name === 'leader'
+        ? openLeaderConfig
+        : route.name === 'project'
+          ? openProjectSettings
+          : undefined,
+      actionLabel: route.name === 'project' ? '项目设置' : 'Leader 配置',
     }"
     :on-navigate="go"
     :dark="dark"

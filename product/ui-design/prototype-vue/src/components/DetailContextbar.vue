@@ -32,8 +32,8 @@ const props = defineProps<DetailContext>()
       v-if="props.onConfig"
       type="button"
       class="contextbar-action"
-      title="Leader 配置"
-      aria-label="Leader 配置"
+      :title="props.actionLabel || '设置'"
+      :aria-label="props.actionLabel || '设置'"
       @click="props.onConfig"
     ><Icon name="settings" :size="17" /></button>
   </div>
