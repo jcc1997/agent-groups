@@ -36,7 +36,7 @@ const props = defineProps<{
       :on-decide="props.onDecide"
     />
   </template>
-  <template v-else-if="props.route.name === 'projects' || props.route.name === 'project' || props.route.name === 'project-settings' || props.route.name === 'project-knowledge'">
+  <template v-else-if="props.route.name === 'projects' || props.route.name === 'project' || props.route.name === 'project-settings' || props.route.name === 'project-knowledge' || props.route.name === 'project-requirement'">
     <MobileProjectPage
       v-if="props.mobile"
       :route="props.route"

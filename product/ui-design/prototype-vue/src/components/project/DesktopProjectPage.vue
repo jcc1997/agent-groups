@@ -28,6 +28,7 @@ const projectId = computed(() => {
   if (props.route.name === 'project') return props.route.projectId
   if (props.route.name === 'project-settings') return props.route.projectId
   if (props.route.name === 'project-knowledge') return props.route.projectId
+  if (props.route.name === 'project-requirement') return props.route.projectId
   return props.projects[0]?.id || ''
 })
 const project = computed(() => props.projects.find((p) => p.id === projectId.value) || props.projects[0])

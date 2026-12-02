@@ -22,6 +22,7 @@ const entered = ref(Boolean(token))
 const onboarded = ref(Boolean(token) && (skipOnboarding || params.get('onboarded') === '1'))
 const [dark, toggleDark] = useToggle(false)
 const route = ref<Route>(parseRoute())
+const previousRoute = ref<Route | null>(null)
 const leaders = ref<Leader[]>(initialLeaders)
 const projects = ref<Project[]>(initialProjects)
 const meetingStates = reactive<Record<string, MeetingState>>({})
@@ -44,7 +45,7 @@ const activeLeader = computed(() => {
 })
 const activeProject = computed(() => {
   const current = route.value
-  if (current.name === 'project' || current.name === 'project-settings' || current.name === 'project-knowledge') {
+  if (current.name === 'project' || current.name === 'project-settings' || current.name === 'project-knowledge' || current.name === 'project-requirement') {
     return projects.value.find((item) => item.id === current.projectId) ?? null
   }
   return null
@@ -52,6 +53,7 @@ const activeProject = computed(() => {
 
 /** Mobile page-stack topbar: one contextual header, no duplicate room header. */
 const topbarTitle = computed(() => {
+  if (route.value.name === 'project-requirement') return '需求'
   const current = route.value
   if (current.name === 'leader') return activeLeader.value?.name || 'Leader'
   if (current.name === 'leader-config') return 'Leader 配置'
@@ -67,6 +69,7 @@ const topbarSubtitle = computed(() => {
   }
   if (current.name === 'leader-config') return activeLeader.value?.name || ''
   if (current.name === 'project-knowledge') return '知识库'
+  if (current.name === 'project-requirement') return ''
   if (current.name === 'project' || current.name === 'project-settings') return ''
   return ''
 })
@@ -84,13 +87,19 @@ const { resume: scheduleScrollReset, pause: pauseScrollReset } = useRafFn(
 )
 
 function syncRoute() {
-  route.value = parseRoute()
+  const next = parseRoute()
+  if (routePath(route.value) !== routePath(next)) previousRoute.value = route.value
+  route.value = next
   scheduleScrollReset()
 }
 function go(path: string) {
   navigate(path)
 }
 function goBack() {
+  if (isMobile.value && previousRoute.value?.name === 'project-requirement') {
+    go(routePath(previousRoute.value))
+    return
+  }
   const parent = meta.value.backPath
   if (parent) go(parent)
 }

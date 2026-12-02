@@ -1,9 +1,9 @@
 # Visual Regression Report — 原 HTML vs Vue 原型
 
-- 生成时间：2026/12/1 18:00:52（2026-12-01T10:00:52.691Z）
+- 生成时间：2026/12/2 17:34:14（2026-12-02T09:34:14.944Z）
 - 运行命令：`node scripts/visual-diff.mjs`
 - 输出目录：`visual-diff/`
-- 浏览器：Chrome/158.0.8127.88（headless，deviceScaleFactor=1）
+- 浏览器：Chrome/158.0.8127.89（headless，deviceScaleFactor=1）
 - 像素阈值：pixelmatch threshold=0.1（includeAA=false）
 - 视口：1440x1000、1024x900、390x844；每页额外等待 350ms
 - 稳定性自检：开（间隔 160ms 连拍两张，差异应为 0）
@@ -71,7 +71,7 @@
 | --- | --- | --- | ---: | --- | ---: | --- |
 | 1440x1000 | 可比 | 23,020 / 1,440,000 | 1.60% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/settings-access-original.png) / [vue](1440x1000/settings-access-vue.png) / [diff](1440x1000/settings-access-diff.png) |
 | 1024x900 | 可比 | 20,523 / 921,600 | 2.23% | 0 px / 0 px ✓ | 3.6s | [original](1024x900/settings-access-original.png) / [vue](1024x900/settings-access-vue.png) / [diff](1024x900/settings-access-diff.png) |
-| 390x844 | 可比 | 14,911 / 329,160 | 4.53% | 0 px / 0 px ✓ | 3.1s | [original](390x844/settings-access-original.png) / [vue](390x844/settings-access-vue.png) / [diff](390x844/settings-access-diff.png) |
+| 390x844 | 可比 | 14,911 / 329,160 | 4.53% | 0 px / 0 px ✓ | 3.0s | [original](390x844/settings-access-original.png) / [vue](390x844/settings-access-vue.png) / [diff](390x844/settings-access-diff.png) |
 
 ### leaders-root · Leader 根页面
 
@@ -96,7 +96,7 @@
 | 视口 | 可比性 | Diff / Total | Ratio | 稳定性 drift（原始 / Vue） | 耗时 | 文件 |
 | --- | --- | --- | ---: | --- | ---: | --- |
 | 1440x1000 | 可比 | 35,833 / 1,440,000 | 2.49% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/direct-l2-original.png) / [vue](1440x1000/direct-l2-vue.png) / [diff](1440x1000/direct-l2-diff.png) |
-| 1024x900 | 可比 | 31,620 / 921,600 | 3.43% | 0 px / 0 px ✓ | 3.6s | [original](1024x900/direct-l2-original.png) / [vue](1024x900/direct-l2-vue.png) / [diff](1024x900/direct-l2-diff.png) |
+| 1024x900 | 可比 | 31,620 / 921,600 | 3.43% | 0 px / 0 px ✓ | 3.5s | [original](1024x900/direct-l2-original.png) / [vue](1024x900/direct-l2-vue.png) / [diff](1024x900/direct-l2-diff.png) |
 | 390x844 | 可比 | 19,736 / 329,160 | 6.00% | 0 px / 0 px ✓ | 3.0s | [original](390x844/direct-l2-original.png) / [vue](390x844/direct-l2-vue.png) / [diff](390x844/direct-l2-diff.png) |
 
 ### meeting-l1 · 会议 / 白板 · 林 leader（l1）
@@ -143,7 +143,7 @@ landmark 格式为 `[x,y,width,height]`。例如 meeting-l1 的原 HTML 没有 l
 
 - Node：v24.21.0
 - 平台：darwin arm64
-- Chrome：Chrome/158.0.8127.88
+- Chrome：Chrome/158.0.8127.89
 - 原始文件：`/Users/jinchao.chen/Desktop/agent/agent-group/product/ui-design/prototype/index.html`
 - Vue 基址：`http://127.0.0.1:5174`
 - 依赖版本：puppeteer-core ^25.19.0、pixelmatch ^8.0.0、pngjs ^7.0.0

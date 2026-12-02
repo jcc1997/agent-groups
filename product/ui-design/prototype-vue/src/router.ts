@@ -37,6 +37,7 @@ export function parseRoute(hash = location.hash): Route {
   if (parts[0] === 'projects') {
     if (parts[1] && parts[2] === 'settings') return { name: 'project-settings', projectId: parts[1] }
     if (parts[1] && parts[2] === 'knowledge' && parts[3]) return { name: 'project-knowledge', projectId: parts[1], fileId: parts[3] }
+    if (parts[1] && parts[2] === 'requirement' && parts[3]) return { name: 'project-requirement', projectId: parts[1], requirementId: parts[3] }
     if (parts[1]) return { name: 'project', projectId: parts[1] }
     return { name: 'projects' }
   }
@@ -55,6 +56,7 @@ export function routePath(route: Route): string {
     case 'project': return `#/projects/${route.projectId}`
     case 'project-settings': return `#/projects/${route.projectId}/settings`
     case 'project-knowledge': return `#/projects/${route.projectId}/knowledge/${route.fileId}`
+    case 'project-requirement': return `#/projects/${route.projectId}/requirement/${route.requirementId}`
     case 'settings': return `#/settings${route.section ? '/' + route.section : ''}`
   }
 }
@@ -113,6 +115,15 @@ export function routeMeta(route: Route): RouteMeta {
         view: 'detail',
         depth: 2,
         title: '知识库',
+        backPath: `#/projects/${route.projectId}`,
+        backLabel: '项目',
+      }
+    case 'project-requirement':
+      return {
+        section: 'projects',
+        view: 'detail',
+        depth: 2,
+        title: '需求',
         backPath: `#/projects/${route.projectId}`,
         backLabel: '项目',
       }

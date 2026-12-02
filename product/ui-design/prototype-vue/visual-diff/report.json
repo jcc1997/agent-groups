@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-01T10:00:52.691Z",
-  "generatedAtLocal": "2026/12/1 18:00:52",
+  "generatedAt": "2026-12-02T09:34:14.944Z",
+  "generatedAtLocal": "2026/12/2 17:34:14",
   "command": "node scripts/visual-diff.mjs",
   "threshold": 0.1,
   "settleMs": 350,
@@ -9,7 +9,7 @@
   "environment": {
     "node": "v24.21.0",
     "platform": "darwin arm64",
-    "chromeVersion": "Chrome/158.0.8127.88",
+    "chromeVersion": "Chrome/158.0.8127.89",
     "chromePath": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "originalBase": "file:///Users/jinchao.chen/Desktop/agent/agent-group/product/ui-design/prototype/index.html",
     "vueBase": "http://127.0.0.1:5174/",
@@ -248,7 +248,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3579
+      "elapsedMs": 3559
     },
     {
       "pageId": "settings-access",
@@ -392,7 +392,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3586
+      "elapsedMs": 3578
     },
     {
       "pageId": "settings-access",
@@ -536,7 +536,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3072
+      "elapsedMs": 3004
     },
     {
       "pageId": "leaders-root",
@@ -690,7 +690,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3608
+      "elapsedMs": 3581
     },
     {
       "pageId": "leaders-root",
@@ -844,7 +844,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3558
+      "elapsedMs": 3565
     },
     {
       "pageId": "leaders-root",
@@ -988,7 +988,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2987
+      "elapsedMs": 2991
     },
     {
       "pageId": "direct-l2",
@@ -1142,7 +1142,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3556
+      "elapsedMs": 3572
     },
     {
       "pageId": "direct-l2",
@@ -1296,7 +1296,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3577
+      "elapsedMs": 3523
     },
     {
       "pageId": "direct-l2",
@@ -1435,7 +1435,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2988
+      "elapsedMs": 2997
     },
     {
       "pageId": "meeting-l1",
@@ -1589,7 +1589,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3618
+      "elapsedMs": 3565
     },
     {
       "pageId": "meeting-l1",
@@ -1743,7 +1743,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3589
+      "elapsedMs": 3551
     },
     {
       "pageId": "meeting-l1",
@@ -1887,7 +1887,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3000
+      "elapsedMs": 2979
     }
   ],
   "failures": []

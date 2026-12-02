@@ -27,6 +27,7 @@ const projectId = computed(() => {
   if (props.route.name === 'project') return props.route.projectId
   if (props.route.name === 'project-settings') return props.route.projectId
   if (props.route.name === 'project-knowledge') return props.route.projectId
+  if (props.route.name === 'project-requirement') return props.route.projectId
   return ''
 })
 const isRoot = computed(() => props.route.name === 'projects')
@@ -56,10 +57,11 @@ function openLeader(leaderId?: string) {
 
 /** A route change means a new page in the stack; internal views reset. */
 watch(
-  () => [props.route.name, projectId.value] as const,
+  () => [props.route.name, projectId.value, props.route.name === 'project-requirement' ? props.route.requirementId : ''] as const,
   () => {
-    view.value = 'overview'
-    selectedReqId.value = ''
+    const requirementId = props.route.name === 'project-requirement' ? props.route.requirementId : ''
+    view.value = requirementId ? 'requirement' : 'overview'
+    selectedReqId.value = requirementId
     expandedTaskId.value = ''
     boardPageId.value = boardPages[0]?.id || 'p1'
   },
@@ -80,15 +82,14 @@ function openProjectSettings() {
   if (project.value) props.onNavigate(routePath({ name: 'project-settings', projectId: project.value.id }))
 }
 function openRequirement(req: Requirement) {
-  selectedReqId.value = req.id
-  view.value = 'requirement'
+  if (!project.value) return
+  props.onNavigate(routePath({ name: 'project-requirement', projectId: project.value.id, requirementId: req.id }))
 }
 function openBoard() {
   view.value = 'board'
 }
 function backToOverview() {
-  view.value = 'overview'
-  selectedReqId.value = ''
+  if (project.value) props.onNavigate(routePath({ name: 'project', projectId: project.value.id }))
 }
 function backToRequirement() {
   view.value = 'requirement'
