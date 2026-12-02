@@ -182,6 +182,7 @@ function selectLeader(leaderItem: Leader) {
                   :text="message.text"
                   :html="message.html"
                   :images="message.images"
+              :replies="message.replies"
                   :tone="message.from"
                 />
               </div>
@@ -199,6 +200,7 @@ function selectLeader(leaderItem: Leader) {
                 :text="message.text"
                 :html="message.html"
                 :images="message.images"
+              :replies="message.replies"
                 :tone="message.from"
               >
                 <MessageCard

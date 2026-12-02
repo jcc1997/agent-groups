@@ -1408,3 +1408,38 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   border-bottom: 1px solid var(--hair);
   pointer-events: none;
 }
+
+/* Threads: lazy-rendered reply block under a message. */
+.msg.has-thread { cursor: pointer; }
+.msg-thread-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-1-5);
+  border: 0;
+  background: none;
+  color: var(--copper);
+  font-family: var(--mono);
+  font-size: 9px;
+  padding: 0;
+}
+.msg-thread-toggle svg { transition: transform .16s var(--ease); }
+.msg.thread-open .msg-thread-toggle svg { transform: rotate(90deg); }
+.msg-thread {
+  margin-top: var(--space-2);
+  padding: var(--space-2-5) var(--space-3);
+  border-left: 2px solid var(--copper);
+  border-radius: 0 7px 7px 0;
+  background: var(--sheet-2);
+  display: grid;
+  gap: var(--space-2-5);
+}
+.thread-reply { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: var(--space-2); }
+.thread-avatar { width: 22px; height: 22px; }
+.thread-reply-meta { display: flex; align-items: baseline; gap: var(--space-2); margin-bottom: var(--space-0-5); font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
+.thread-reply-meta span:first-child { color: var(--ink-2); font-family: var(--sans); font-size: 11px; font-weight: 500; }
+.thread-reply-text { font-size: 12px; line-height: 1.65; color: var(--ink-2); }
+.msg.boss .msg-thread { margin-left: auto; }
+@media (max-width: 720px) {
+  .msg-thread { padding: var(--space-2) var(--space-2-5); }
+}
