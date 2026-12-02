@@ -132,21 +132,15 @@ function doneCount(p: Project) {
 
     <template v-else-if="project">
       <template v-if="knowledgeFile">
-        <div class="mobile-project-back">
-          <IconButton label="返回项目" :on-click="backToProject">
-            <Icon name="arrow-left" :size="15" />
-          </IconButton>
-          <span class="kicker mobile-project-back-label">知识库 / {{ knowledgeFile.name }}</span>
+        <div class="mobile-project-crumb">
+          <span class="kicker">知识库 / {{ knowledgeFile.name }}</span>
         </div>
         <KnowledgeFileView :file="knowledgeFile" />
       </template>
 
       <template v-else-if="isSettings">
-        <div class="mobile-project-back">
-          <IconButton label="返回项目" :on-click="backToProject">
-            <Icon name="arrow-left" :size="15" />
-          </IconButton>
-          <span class="kicker mobile-project-back-label">项目设置</span>
+        <div class="mobile-project-crumb">
+          <span class="kicker">项目设置</span>
         </div>
         <h2 class="project-title">{{ project.name }}</h2>
         <p class="project-sub">设置只影响这个项目；归档后从列表隐藏。</p>
@@ -160,11 +154,8 @@ function doneCount(p: Project) {
       </template>
 
       <template v-else-if="view === 'requirement' && selectedReq">
-        <div class="mobile-project-back">
-          <IconButton label="返回项目" :on-click="backToOverview">
-            <Icon name="arrow-left" :size="15" />
-          </IconButton>
-          <span class="requirement-crumb mobile-project-back-label">需求：{{ project.name }} / {{ selectedReq.title }}</span>
+        <div class="mobile-project-crumb">
+          <span class="requirement-crumb">需求：{{ project.name }} / {{ selectedReq.title }}</span>
         </div>
 
         <header class="requirement-detail-head">
@@ -371,6 +362,11 @@ function doneCount(p: Project) {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  margin-bottom: var(--space-4);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--hair);
+}
+.mobile-project-crumb {
   margin-bottom: var(--space-4);
   padding-bottom: var(--space-3);
   border-bottom: 1px solid var(--hair);
