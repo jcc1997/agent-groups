@@ -150,6 +150,7 @@ function selectLeader(leaderItem: Leader) {
                   text=""
                   tone="leader"
                   :replies="acceptanceThread"
+                  at="今天 10:15"
                 >
                   <AcceptanceCard :acceptance="acceptance" />
                 </MessageBubble>
@@ -163,6 +164,7 @@ function selectLeader(leaderItem: Leader) {
                   :html="message.html"
                   :images="message.images"
               :replies="repliesFor(message)"
+              :at="message.at"
                 :on-start-thread="() => startThread(message)"
                   :tone="message.from"
                 />
@@ -182,6 +184,7 @@ function selectLeader(leaderItem: Leader) {
               :html="message.html"
               :images="message.images"
               :replies="repliesFor(message)"
+              :at="message.at"
                 :on-start-thread="() => startThread(message)"
               :tone="message.from"
             >

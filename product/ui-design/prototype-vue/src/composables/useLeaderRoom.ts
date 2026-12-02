@@ -70,6 +70,7 @@ export function useLeaderRoom(options: {
           text: payload.text.trim(),
           html: payload.html,
           images: payload.images,
+          at: '现在',
         },
       ],
     }
@@ -100,6 +101,7 @@ export function useLeaderRoom(options: {
         {
           id: `${current.id}-${target.id}-${Date.now()}`,
           name: '你',
+          role: 'boss',
           text: payload.text.trim(),
           images: payload.images,
           at: '现在',

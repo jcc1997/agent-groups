@@ -13,6 +13,7 @@ const props = defineProps<{
   images?: string[]
   role?: string
   tone?: 'leader' | 'boss'
+  at?: string
   variant?: 'timeline' | 'compact'
   replies?: ThreadReply[]
   onStartThread?: () => void
@@ -76,7 +77,7 @@ onBeforeUnmount(cancelLongPress)
     <Avatar :name="props.name" :seed="props.seed ?? props.name" size="sm" class="msg-avatar" />
     <div class="ui-message__body">
       <div class="msg-meta">
-        <span>{{ props.name }}</span><span v-if="props.role">{{ props.role }}</span>
+        <span>{{ props.name }}</span><span v-if="props.role">{{ props.role }}</span><span v-if="props.at" class="msg-time">{{ props.at }}</span>
       </div>
       <div v-if="props.html" class="msg-text-rich" v-html="props.html"></div>
       <div v-else class="msg-text">{{ props.text }}</div>

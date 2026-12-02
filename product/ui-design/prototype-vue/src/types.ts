@@ -32,6 +32,7 @@ export type MessageCard = ApprovalCard | NoticeCard
 export interface ThreadReply {
   id: string
   name: string
+  role?: string
   text: string
   html?: string
   images?: string[]
@@ -46,9 +47,9 @@ export interface Message {
   html?: string
   images?: string[]
   replies?: ThreadReply[]
+  at?: string
   card?: MessageCard
   unread?: boolean
-  at?: string
 }
 
 export interface ChatMessage {
@@ -58,6 +59,7 @@ export interface ChatMessage {
   html?: string
   images?: string[]
   replies?: ThreadReply[]
+  at?: string
 }
 
 export interface ComposerPayload {

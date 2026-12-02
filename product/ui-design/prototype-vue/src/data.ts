@@ -8,12 +8,12 @@ export const leaders: Leader[] = [
     status: 'busy',
     pending: { type: 'meeting', title: '支付对账跨零点范围', summary: '需要你定：这一轮是否包含跨零点对账' },
     messages: [
-      { id: 'm1', from: 'leader', name: '林 leader', text: '早上好。支付对账的需求我已经和林组对齐，需要你定一个范围。', replies: [
+      { id: 'm1', from: 'leader', name: '林 leader', text: '早上好。支付对账的需求我已经和林组对齐，需要你定一个范围。', at: '09:08', replies: [
         { id: 'm1-r1', name: '阿岚（niuma）', text: '范围建议先锁白天账，跨零点单独开一轮。', at: '09:12' },
         { id: 'm1-r2', name: '小北', text: '白天账的测试用例我这边齐了，可以随时跑。', at: '09:15' },
       ] },
-      { id: 'm2', from: 'boss', name: '你', text: '先不包含，跨零点放下一轮。' },
-      { id: 'm3', from: 'leader', name: '林 leader', text: '收到，我把结论放到白板。' },
+      { id: 'm2', from: 'boss', name: '你', text: '先不包含，跨零点放下一轮。', at: '09:20' },
+      { id: 'm3', from: 'leader', name: '林 leader', text: '收到，我把结论放到白板。', at: '09:21' },
     ],
   },
   {
@@ -23,7 +23,7 @@ export const leaders: Leader[] = [
     status: 'idle',
     messages: [
       {
-        id: 'm4', from: 'leader', name: '周 leader', unread: true,
+        id: 'm4', from: 'leader', name: '周 leader', unread: true, at: '11:00',
         text: '迁移脚本需要写工作区之外的目录，我判断需要你批一次越界操作。',
         card: { kind: 'approval', id: 'a1', title: '申请一次越界操作', why: '迁移脚本需要写工作区之外的目录，否则旧数据无法导入。', risk: '低：只写临时目录，执行完删除；需要授权一次。', status: 'pending' },
         replies: [
@@ -40,7 +40,7 @@ export const leaders: Leader[] = [
     status: 'idle',
     pending: { type: 'acceptance', title: 'R2：每月预算 + 月报', summary: '已自验，等待你验收' },
     messages: [
-      { id: 'm5', from: 'leader', name: '陈 leader', text: 'R2 已自验完成，提交验收。证据和已知限制都在验收卡里。' },
+      { id: 'm5', from: 'leader', name: '陈 leader', text: 'R2 已自验完成，提交验收。证据和已知限制都在验收卡里。', at: '10:15' },
     ],
   },
   {
@@ -50,7 +50,7 @@ export const leaders: Leader[] = [
     status: 'idle',
     messages: [
       {
-        id: 'm6', from: 'leader', name: '赵 leader', unread: true,
+        id: 'm6', from: 'leader', name: '赵 leader', unread: true, at: '昨天',
         text: '办公室第一版已交付，今晚继续验证。',
         card: { kind: 'notice', id: 'n1', text: '办公室已交付第一版，今晚会继续验证。' },
       },
@@ -142,12 +142,12 @@ export const boardPages: BoardPage[] = [
 ]
 
 export const meetingMessages = [
-  { id: 'mm1', name: '林 leader', text: '跨零点对账有两处成本：时区边界测试、财务口径确认。', replies: [
+  { id: 'mm1', name: '林 leader', text: '跨零点对账有两处成本：时区边界测试、财务口径确认。', at: '10:00', replies: [
     { id: 'mm1-r1', name: '小北', text: '时区边界可以补两组用例，成本约半天。', at: '10:02' },
     { id: 'mm1-r2', name: '木木', text: '财务口径要等月底对账，今天定不了。', at: '10:04' },
   ] },
-  { id: 'mm2', name: '林 leader', text: 'A：这一轮只做白天，快；B：一起做，慢但完整。我建议 A，风险是下一轮还要再改一次。' },
-  { id: 'mm3', name: '阿岚（niuma）', text: '时区边界测试我估 1 天；如果只做白天，这轮可以省掉。' },
+  { id: 'mm2', name: '林 leader', text: 'A：这一轮只做白天，快；B：一起做，慢但完整。我建议 A，风险是下一轮还要再改一次。', at: '10:01' },
+  { id: 'mm3', name: '阿岚（niuma）', text: '时区边界测试我估 1 天；如果只做白天，这轮可以省掉。', at: '10:03' },
 ]
 
 export const acceptance = {

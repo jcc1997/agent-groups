@@ -1462,3 +1462,9 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   padding-left: var(--space-2);
 }
 .msg-thread-toggle { margin-left: 0; }
+
+/* Message metadata is consistent across top-level and thread replies. */
+.msg-time { margin-left: auto; font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
+.thread-role { color: var(--muted); font-family: var(--mono); font-size: 8px; }
+.thread-time { margin-left: auto; font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
+.thread-reply-meta { width: 100%; }

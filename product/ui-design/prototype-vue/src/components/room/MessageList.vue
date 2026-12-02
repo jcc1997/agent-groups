@@ -18,6 +18,7 @@ defineProps<{
       :html="message.html"
       :images="message.images"
       :replies="message.replies"
+      :at="message.at"
       :role="message.name === '你' ? 'boss' : 'leader'"
       :tone="message.name === '你' ? 'boss' : 'leader'"
     />
