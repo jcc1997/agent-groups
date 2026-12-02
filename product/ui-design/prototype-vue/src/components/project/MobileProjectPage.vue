@@ -154,10 +154,6 @@ function doneCount(p: Project) {
       </template>
 
       <template v-else-if="view === 'requirement' && selectedReq">
-        <div class="mobile-project-crumb">
-          <span class="requirement-crumb">需求：{{ project.name }} / {{ selectedReq.title }}</span>
-        </div>
-
         <header class="requirement-detail-head">
           <div class="requirement-detail-meta">
             <button v-if="reqLeader" type="button" class="requirement-leader" @click="openLeader(reqLeader.id)">

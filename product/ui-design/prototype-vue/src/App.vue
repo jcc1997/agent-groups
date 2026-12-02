@@ -43,6 +43,12 @@ const activeLeader = computed(() => {
   }
   return null
 })
+const activeRequirement = computed(() => {
+  const current = route.value
+  if (current.name !== 'project-requirement') return null
+  const project = projects.value.find((item) => item.id === current.projectId)
+  return project?.requirements.find((item) => item.id === current.requirementId) ?? null
+})
 const activeProject = computed(() => {
   const current = route.value
   if (current.name === 'project' || current.name === 'project-settings' || current.name === 'project-knowledge' || current.name === 'project-requirement') {
@@ -69,7 +75,11 @@ const topbarSubtitle = computed(() => {
   }
   if (current.name === 'leader-config') return activeLeader.value?.name || ''
   if (current.name === 'project-knowledge') return '知识库'
-  if (current.name === 'project-requirement') return ''
+  if (current.name === 'project-requirement') {
+    return activeProject.value && activeRequirement.value
+      ? `${activeProject.value.name} / ${activeRequirement.value.title}`
+      : ''
+  }
   if (current.name === 'project' || current.name === 'project-settings') return ''
   return ''
 })
