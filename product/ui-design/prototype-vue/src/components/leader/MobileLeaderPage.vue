@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { BoardViewKind, Leader, MeetingState, RoomKind, Route } from '../../types'
+import type { BoardViewKind, Leader, MeetingState, RoomKind, Route, ThreadReply } from '../../types'
 import { acceptance } from '../../data'
 import { useLeaderRoom } from '../../composables/useLeaderRoom'
 import { leaderStatusLabel, roomLabel } from '../../lib/leader'
@@ -34,6 +34,11 @@ const props = defineProps<{
 const isList = computed(() => props.route.name === 'leaders')
 const routeLeaderId = computed(() => (props.route.name === 'leader' || props.route.name === 'leader-config' ? props.route.leaderId : ''))
 const leader = computed(() => props.leaders.find((item) => item.id === routeLeaderId.value))
+
+const acceptanceThread: ThreadReply[] = [
+  { id: 'acceptance-r1', name: '小北', text: 'QA 已按这三步跑完，API 78/78、UI 36/36 都通过。', at: '今天 10:20' },
+  { id: 'acceptance-r2', name: '阿岚', text: '内网地址我在工位能访问，出门打不开属于已知限制。', at: '今天 10:26' },
+]
 
 const {
   isConfig,
@@ -140,6 +145,7 @@ function selectLeader(leaderItem: Leader) {
                   role="leader"
                   text=""
                   tone="leader"
+                  :replies="acceptanceThread"
                 >
                   <AcceptanceCard :acceptance="acceptance" />
                 </MessageBubble>

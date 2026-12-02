@@ -1443,3 +1443,15 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 @media (max-width: 720px) {
   .msg-thread { padding: var(--space-2) var(--space-2-5); }
 }
+
+/* Make the thread affordance visible without opening it. */
+.msg-thread-toggle {
+  padding: var(--space-0-5) var(--space-2);
+  margin-top: var(--space-1-5);
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: var(--sheet-2);
+  color: var(--ink-2);
+  font-size: 9.5px;
+}
+.msg-thread-toggle:hover { border-color: var(--copper); color: var(--copper); }

@@ -26,6 +26,10 @@ export const leaders: Leader[] = [
         id: 'm4', from: 'leader', name: '周 leader', unread: true,
         text: '迁移脚本需要写工作区之外的目录，我判断需要你批一次越界操作。',
         card: { kind: 'approval', id: 'a1', title: '申请一次越界操作', why: '迁移脚本需要写工作区之外的目录，否则旧数据无法导入。', risk: '低：只写临时目录，执行完删除；需要授权一次。', status: 'pending' },
+        replies: [
+          { id: 'm4-r1', name: '小北', text: '只写临时目录的话风险可控，建议批准一次。', at: '11:02' },
+          { id: 'm4-r2', name: '阿岚', text: '脚本会先 dry-run 一遍，确认路径再实际写入。', at: '11:06' },
+        ],
       },
     ],
   },
