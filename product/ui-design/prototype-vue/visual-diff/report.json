@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-03T08:33:46.898Z",
-  "generatedAtLocal": "2026/12/3 16:33:46",
+  "generatedAt": "2026-12-03T09:33:10.718Z",
+  "generatedAtLocal": "2026/12/3 17:33:10",
   "command": "node scripts/visual-diff.mjs",
   "threshold": 0.1,
   "settleMs": 350,
@@ -248,7 +248,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3592
+      "elapsedMs": 3593
     },
     {
       "pageId": "settings-access",
@@ -392,7 +392,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3572
+      "elapsedMs": 3583
     },
     {
       "pageId": "settings-access",
@@ -536,7 +536,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2986
+      "elapsedMs": 3006
     },
     {
       "pageId": "leaders-root",
@@ -690,7 +690,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3573
+      "elapsedMs": 3576
     },
     {
       "pageId": "leaders-root",
@@ -844,7 +844,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3573
+      "elapsedMs": 3563
     },
     {
       "pageId": "leaders-root",
@@ -988,7 +988,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2969
+      "elapsedMs": 2973
     },
     {
       "pageId": "direct-l2",
@@ -1142,7 +1142,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3580
+      "elapsedMs": 3535
     },
     {
       "pageId": "direct-l2",
@@ -1296,7 +1296,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3574
+      "elapsedMs": 3519
     },
     {
       "pageId": "direct-l2",
@@ -1435,7 +1435,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2995
+      "elapsedMs": 2974
     },
     {
       "pageId": "meeting-l1",
@@ -1589,7 +1589,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3604
+      "elapsedMs": 3590
     },
     {
       "pageId": "meeting-l1",
@@ -1743,7 +1743,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3569
+      "elapsedMs": 3557
     },
     {
       "pageId": "meeting-l1",
@@ -1887,7 +1887,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 2995
+      "elapsedMs": 3008
     }
   ],
   "failures": []

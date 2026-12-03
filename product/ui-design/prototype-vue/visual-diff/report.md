@@ -1,6 +1,6 @@
 # Visual Regression Report — 原 HTML vs Vue 原型
 
-- 生成时间：2026/12/3 16:33:46（2026-12-03T08:33:46.898Z）
+- 生成时间：2026/12/3 17:33:10（2026-12-03T09:33:10.718Z）
 - 运行命令：`node scripts/visual-diff.mjs`
 - 输出目录：`visual-diff/`
 - 浏览器：Chrome/158.0.8127.89（headless，deviceScaleFactor=1）
@@ -95,8 +95,8 @@
 
 | 视口 | 可比性 | Diff / Total | Ratio | 稳定性 drift（原始 / Vue） | 耗时 | 文件 |
 | --- | --- | --- | ---: | --- | ---: | --- |
-| 1440x1000 | 可比 | 36,130 / 1,440,000 | 2.51% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/direct-l2-original.png) / [vue](1440x1000/direct-l2-vue.png) / [diff](1440x1000/direct-l2-diff.png) |
-| 1024x900 | 可比 | 31,862 / 921,600 | 3.46% | 0 px / 0 px ✓ | 3.6s | [original](1024x900/direct-l2-original.png) / [vue](1024x900/direct-l2-vue.png) / [diff](1024x900/direct-l2-diff.png) |
+| 1440x1000 | 可比 | 36,130 / 1,440,000 | 2.51% | 0 px / 0 px ✓ | 3.5s | [original](1440x1000/direct-l2-original.png) / [vue](1440x1000/direct-l2-vue.png) / [diff](1440x1000/direct-l2-diff.png) |
+| 1024x900 | 可比 | 31,862 / 921,600 | 3.46% | 0 px / 0 px ✓ | 3.5s | [original](1024x900/direct-l2-original.png) / [vue](1024x900/direct-l2-vue.png) / [diff](1024x900/direct-l2-diff.png) |
 | 390x844 | 可比 | 20,026 / 329,160 | 6.08% | 0 px / 0 px ✓ | 3.0s | [original](390x844/direct-l2-original.png) / [vue](390x844/direct-l2-vue.png) / [diff](390x844/direct-l2-diff.png) |
 
 ### meeting-l1 · 会议 / 白板 · 林 leader（l1）

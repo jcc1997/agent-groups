@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useClipboard } from '@vueuse/core'
+import { useClipboard, useEventListener } from '@vueuse/core'
 import PageHeader from '../ui/PageHeader.vue'
 import Tabs from '../ui/Tabs.vue'
 import Icon from '../Icon.vue'
@@ -21,20 +21,42 @@ const blocksByPage = ref<Record<string, BoardBlockData[]>>(
 )
 const blocks = computed(() => blocksByPage.value[page.value.id] || [])
 const draggingId = ref('')
+const dropTargetId = ref('')
 const copiedId = ref('')
 const { copy } = useClipboard()
 
-function onDrop(targetId: string) {
-  if (!draggingId.value || draggingId.value === targetId) return
+function finishDrag() {
   const list = blocksByPage.value[page.value.id]
-  if (!list) return
-  const from = list.findIndex((block) => block.id === draggingId.value)
-  const to = list.findIndex((block) => block.id === targetId)
-  if (from < 0 || to < 0) return
-  const [moved] = list.splice(from, 1)
-  list.splice(to, 0, moved)
+  if (!list || !draggingId.value || !dropTargetId.value || draggingId.value === dropTargetId.value) {
+    draggingId.value = ''
+    dropTargetId.value = ''
+    document.body.style.userSelect = ''
+    return
+  }
+  const [moved] = list.splice(list.findIndex((block) => block.id === draggingId.value), 1)
+  const targetIndex = list.findIndex((block) => block.id === dropTargetId.value)
+  list.splice(targetIndex < 0 ? list.length : targetIndex, 0, moved)
   draggingId.value = ''
+  dropTargetId.value = ''
+  document.body.style.userSelect = ''
 }
+function startDrag(block: BoardBlockData, event: PointerEvent) {
+  if (event.pointerType === 'mouse' && event.button !== 0) return
+  event.preventDefault()
+  draggingId.value = block.id
+  dropTargetId.value = ''
+  document.body.style.userSelect = 'none'
+  ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
+}
+function onPointerMove(event: PointerEvent) {
+  if (!draggingId.value) return
+  const row = (document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null)?.closest<HTMLElement>('.board-node-row')
+  const target = row?.dataset.nodeId || ''
+  if (target && target !== draggingId.value) dropTargetId.value = target
+}
+useEventListener(window, 'pointermove', onPointerMove, { passive: true })
+useEventListener(window, 'pointerup', finishDrag)
+useEventListener(window, 'pointercancel', finishDrag)
 
 async function copyReference(block: BoardBlockData) {
   const reference = `[[白板#${page.value.id}#^${block.id}]]`
@@ -57,19 +79,16 @@ async function copyReference(block: BoardBlockData) {
         v-for="block in blocks"
         :key="block.id"
         class="board-node-row"
-        :class="{ 'is-copied': copiedId === block.id }"
-        @dragover.prevent
-        @drop="onDrop(block.id)"
+        :class="{ 'is-copied': copiedId === block.id, 'is-dragging': draggingId === block.id, 'is-drop-target': dropTargetId === block.id }"
+        :data-node-id="block.id"
       >
         <div class="board-node-gutter">
           <button
             type="button"
             class="board-node-handle"
-            draggable="true"
             title="拖拽排序"
             aria-label="拖拽排序"
-            @dragstart="draggingId = block.id"
-            @dragend="draggingId = ''"
+            @pointerdown="(event) => startDrag(block, event)"
           ><Icon name="grip" :size="14" /></button>
           <button
             type="button"
