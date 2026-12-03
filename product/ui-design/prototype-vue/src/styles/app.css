@@ -1481,3 +1481,7 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .thread-reply-meta { width: auto; }
 
 .msg-avatar-wrap { display: inline-flex; align-self: start; }
+
+/* Avatar wrapper must participate in the boss grid just like the avatar did. */
+.msg.boss > .msg-avatar-wrap { order: 2; }
+.msg.boss > .ui-message__body { order: 1; }
