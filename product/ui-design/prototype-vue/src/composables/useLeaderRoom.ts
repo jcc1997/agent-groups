@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import type { BoardViewKind, ComposerPayload, Leader, MeetingState, Message, RoomKind, Route, ThreadReply } from '../types'
 import { routePath } from '../router'
 import { roomsForLeader } from '../lib/leader'
+import { getDraft, setDraft } from '../lib/drafts'
 
 /**
  * Room state shared by the desktop and mobile leader pages: the active room,
@@ -37,8 +38,16 @@ export function useLeaderRoom(options: {
     return current ? roomsForLeader(current) : ['direct']
   })
 
-  const draft = ref('')
-  const acceptanceDraft = ref('')
+  const directKey = computed(() => (leader() ? `${leader()!.id}:direct` : ''))
+  const acceptanceKey = computed(() => (leader() ? `${leader()!.id}:acceptance` : ''))
+  const draft = computed({
+    get: () => getDraft(directKey.value),
+    set: (value: string) => setDraft(directKey.value, value),
+  })
+  const acceptanceDraft = computed({
+    get: () => getDraft(acceptanceKey.value),
+    set: (value: string) => setDraft(acceptanceKey.value, value),
+  })
   const extraMessages = ref<Record<string, Message[]>>({})
   const extraAcceptanceMessages = ref<Record<string, Message[]>>({})
   const threadTarget = ref<Message | null>(null)

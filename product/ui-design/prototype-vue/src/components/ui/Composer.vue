@@ -38,6 +38,12 @@ const canSend = computed(() => hasText.value || images.value.length > 0)
 onMounted(() => {
   if (editor.value) editor.value.innerHTML = props.modelValue
 })
+watch(
+  () => props.modelValue,
+  (value) => {
+    if (editor.value && editor.value.innerHTML !== value) editor.value.innerHTML = value
+  },
+)
 
 function sync() {
   props.onUpdate(editor.value?.innerHTML ?? '')
