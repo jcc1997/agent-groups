@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useFileDialog } from '@vueuse/core'
 import Icon from '../Icon.vue'
 import type { ComposerPayload, ComposerToken } from '../../types'
-import { createTokenElement, readTokens, tokenText, type ComposerTokenSource } from '../../lib/composerTokens'
+import { boardReferenceId, createTokenElement, parseBoardReference, readTokens, tokenText, type ComposerTokenSource } from '../../lib/composerTokens'
 
 const props = defineProps<{
   modelValue: string
@@ -82,7 +82,17 @@ function onPaste(event: ClipboardEvent) {
   if (files?.length) {
     event.preventDefault()
     addFiles(files)
+    return
   }
+  const text = event.clipboardData?.getData('text/plain') || ''
+  const reference = parseBoardReference(text)
+  if (!reference) return
+  const token = (props.tokenSources || [])
+    .flatMap((source) => source.items)
+    .find((item) => item.id === boardReferenceId(reference))
+  if (!token) return
+  event.preventDefault()
+  insertToken(token)
 }
 function removeImage(index: number) {
   const [src] = images.value.splice(index, 1)

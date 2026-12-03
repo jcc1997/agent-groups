@@ -1,6 +1,6 @@
 # Visual Regression Report — 原 HTML vs Vue 原型
 
-- 生成时间：2026/12/3 17:40:24（2026-12-03T09:40:24.013Z）
+- 生成时间：2026/12/3 17:45:33（2026-12-03T09:45:33.862Z）
 - 运行命令：`node scripts/visual-diff.mjs`
 - 输出目录：`visual-diff/`
 - 浏览器：Chrome/158.0.8127.89（headless，deviceScaleFactor=1）

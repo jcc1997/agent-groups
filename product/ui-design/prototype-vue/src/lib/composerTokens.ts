@@ -36,3 +36,19 @@ export function readTokens(editor: HTMLElement | null): ComposerToken[] {
     label: node.dataset.tokenLabel || '',
   }))
 }
+
+export interface ParsedBoardReference {
+  pageId: string
+  blockId: string
+}
+
+/** Parse [[白板#page#^block]] into the same id format used by page tokens. */
+export function parseBoardReference(value: string): ParsedBoardReference | null {
+  const match = value.trim().match(/^\[\[白板#([^#\]]+)#\^([^\]]+)\]\]$/)
+  if (!match) return null
+  return { pageId: match[1], blockId: match[2] }
+}
+
+export function boardReferenceId(ref: ParsedBoardReference): string {
+  return `${ref.pageId}#^${ref.blockId}`
+}
