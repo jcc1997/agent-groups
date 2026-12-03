@@ -11,7 +11,7 @@
 不改变：
 - DesktopShell / MobileShell 的平台拆分；
 - 路由、文案、视觉、响应式断点；
-- 原型不持久化的约束（不使用 localStorage/sessionStorage）；
+- 原型不持久化的约束（不使用 localStorage/sessionStorage）；最终产品要求草稿刷新保留，原型用内存级按房间缓存验证切页不丢；
 - 不引入 vue-router 或新的 UI 依赖。
 
 ## 2. 现状审计

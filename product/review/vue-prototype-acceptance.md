@@ -18,7 +18,7 @@ npm run dev
 - 裸访问 `/` 始终显示 token gate；
 - 直接深链验收可用 `?token=demo-token#/...` 跳过 gate；
 - 视觉回归脚本用带 token 的深链，不受此影响。
-原型不写 localStorage / sessionStorage。当前步骤由 URL 承载：裸访问走 gate → onboarding；完成后 URL 带 `?token=demo-token&onboarded=1#/...`，刷新可恢复；深链验收可用 `?token=demo-token&skipOnboarding=1#/...`。
+原型不写 localStorage / sessionStorage（草稿用内存级按房间缓存；最终产品要求刷新保留，见 `15-ui-interaction-spec.md`）。当前步骤由 URL 承载：裸访问走 gate → onboarding；完成后 URL 带 `?token=demo-token&onboarded=1#/...`，刷新可恢复；深链验收可用 `?token=demo-token&skipOnboarding=1#/...`。
 
 ## 2. 路由与页面
 

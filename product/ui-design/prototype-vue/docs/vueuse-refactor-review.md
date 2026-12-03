@@ -72,7 +72,7 @@
 ## 4. 验收
 
 - [x] 仅新增 `@vueuse/core`；
-- [x] 无 localStorage/sessionStorage；
+- [x] 无 localStorage/sessionStorage（原型约束；最终产品草稿刷新保留见产品文档）；
 - [x] 桌面/移动 shell 与交互保持；
 - [x] 12 组视觉对比 0 failure；
 - [x] 手写 window/document 监听器清零。
