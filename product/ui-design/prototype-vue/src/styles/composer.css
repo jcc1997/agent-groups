@@ -160,7 +160,7 @@
 /* Mention tokens are structured, atomic, and visibly highlighted. */
 .composer-mention {
   display: inline-block;
-  margin: 0 1px;
+  margin: 0 var(--space-0-25);
   padding: 0 var(--space-1);
   border-radius: 4px;
   background: var(--copper-soft);
