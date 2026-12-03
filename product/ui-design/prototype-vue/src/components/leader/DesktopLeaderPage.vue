@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { Leader, MeetingState, Message, RoomKind, Route, ThreadReply } from '../../types'
+import type { ComposerToken, Leader, MeetingState, Message, RoomKind, Route, ThreadReply } from '../../types'
 import { acceptance } from '../../data'
 import { useLeaderRoom } from '../../composables/useLeaderRoom'
 import { leaderStatusLabel, roomLabel } from '../../lib/leader'
@@ -110,9 +110,9 @@ function selectLeader(leaderItem: Leader) {
   paneMode.value = 'narrow'
 }
 
-const mentionRequest = ref<{ name: string; token: number } | null>(null)
+const tokenRequest = ref<{ token: ComposerToken; nonce: number } | null>(null)
 function mention(name: string) {
-  mentionRequest.value = { name, token: Date.now() }
+  tokenRequest.value = { token: { type: 'mention', id: name, label: name }, nonce: Date.now() }
 }
 const chatMembers = computed(() => {
   const names = new Set<string>()
@@ -123,6 +123,11 @@ const chatMembers = computed(() => {
   }
   return [...names]
 })
+const composerTokenSources = computed(() => [{
+  type: 'mention',
+  label: '成员',
+  items: chatMembers.value.filter((name) => name !== '你').map((name) => ({ type: 'mention', id: name, label: name })),
+}])
 const acceptanceCardMessage = computed<Message>(() => ({
   id: 'acceptance-card',
   from: 'leader',
@@ -271,8 +276,8 @@ function handleThreadToggle(message: Message, open: boolean) {
           :on-update="updateDraft"
           :on-send="send"
           :reply-to="threadTarget ? { name: threadTarget.name, excerpt: threadTarget.text, onCancel: cancelThread } : undefined"
-          :members="chatMembers"
-          :mention-request="mentionRequest || undefined"
+          :token-sources="composerTokenSources"
+          :token-request="tokenRequest || undefined"
         />
         <Composer
           v-else-if="!isConfig && room === 'acceptance'"
@@ -280,8 +285,8 @@ function handleThreadToggle(message: Message, open: boolean) {
           :on-update="updateAcceptanceDraft"
           :on-send="sendAcceptance"
           :reply-to="threadTarget ? { name: threadTarget.name, excerpt: threadTarget.text, onCancel: cancelThread } : undefined"
-          :members="chatMembers"
-          :mention-request="mentionRequest || undefined"
+          :token-sources="composerTokenSources"
+          :token-request="tokenRequest || undefined"
         />
       </section>
     </SplitLayout>

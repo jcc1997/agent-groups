@@ -36,7 +36,7 @@ export interface ThreadReply {
   text: string
   html?: string
   images?: string[]
-  mentions?: string[]
+  tokens?: ComposerToken[]
   at?: string
 }
 
@@ -49,7 +49,7 @@ export interface Message {
   images?: string[]
   replies?: ThreadReply[]
   at?: string
-  mentions?: string[]
+  tokens?: ComposerToken[]
   card?: MessageCard
   unread?: boolean
 }
@@ -62,14 +62,21 @@ export interface ChatMessage {
   images?: string[]
   replies?: ThreadReply[]
   at?: string
-  mentions?: string[]
+  tokens?: ComposerToken[]
+}
+
+export interface ComposerToken {
+  type: string
+  id: string
+  label: string
+  description?: string
 }
 
 export interface ComposerPayload {
   html: string
   text: string
   images: string[]
-  mentions?: string[]
+  tokens?: ComposerToken[]
 }
 
 /** Mobile page-stack contextbar payload. */

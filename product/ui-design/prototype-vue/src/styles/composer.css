@@ -139,7 +139,7 @@
 .composer-reply-chip button { margin-left: auto; border: 0; background: none; color: var(--muted); font-size: 14px; line-height: 1; }
 
 /* @ mention member list, above the input row. */
-.composer-mentions {
+.composer-tokens {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1-5);
@@ -147,7 +147,7 @@
   border-bottom: 1px solid var(--hair);
   margin-bottom: var(--space-1);
 }
-.composer-mentions button {
+.composer-token-option {
   border: 1px solid var(--hair);
   border-radius: 999px;
   background: var(--sheet-2);
@@ -155,10 +155,10 @@
   font-size: 11px;
   padding: var(--space-0-5) var(--space-2);
 }
-.composer-mentions button:hover { border-color: var(--copper); color: var(--copper); }
+.composer-token-option:hover { border-color: var(--copper); color: var(--copper); }
 
 /* Mention tokens are structured, atomic, and visibly highlighted. */
-.composer-mention {
+.composer-token {
   display: inline-block;
   margin: 0 var(--space-0-25);
   padding: 0 var(--space-1);
@@ -168,4 +168,14 @@
   font-weight: 500;
   user-select: all;
   white-space: nowrap;
+}
+
+/* Generic token types: mention today, page nodes later. */
+.composer-token--page { background: var(--sheet-2); color: var(--ink); border: 1px solid var(--hair); }
+.composer-token-kind {
+  font-family: var(--mono);
+  font-size: 8px;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-right: var(--space-1);
 }

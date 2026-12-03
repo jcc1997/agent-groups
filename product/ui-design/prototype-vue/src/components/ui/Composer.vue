@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useFileDialog } from '@vueuse/core'
 import Icon from '../Icon.vue'
-import type { ComposerPayload } from '../../types'
+import type { ComposerPayload, ComposerToken } from '../../types'
+import { createTokenElement, readTokens, tokenText, type ComposerTokenSource } from '../../lib/composerTokens'
 
 const props = defineProps<{
   modelValue: string
@@ -11,17 +12,19 @@ const props = defineProps<{
   placeholder?: string
   sendLabel?: string
   replyTo?: { name: string; excerpt: string; onCancel: () => void }
-  members?: string[]
-  mentionRequest?: { name: string; token: number }
+  tokenSources?: ComposerTokenSource[]
+  tokenRequest?: { token: ComposerToken; nonce: number }
 }>()
 
 const editor = ref<HTMLElement | null>(null)
 const images = ref<string[]>([])
-const mentionQuery = ref<string | null>(null)
-const mentionMembers = computed(() =>
-  (props.members || [])
-    .filter((member) => member !== '你')
-    .filter((member) => !mentionQuery.value || member.toLowerCase().includes(mentionQuery.value.toLowerCase())),
+const triggerQuery = ref<string | null>(null)
+const tokenItems = computed(() =>
+  (props.tokenSources || []).flatMap((source) =>
+    source.items
+      .filter((item) => !triggerQuery.value || item.label.toLowerCase().includes(triggerQuery.value.toLowerCase()))
+      .map((item) => ({ ...item, sourceLabel: source.label || source.type })),
+  ),
 )
 const { open: openFileDialog, onChange: onFileDialogChange } = useFileDialog({
   multiple: true,
@@ -40,18 +43,15 @@ function sync() {
   props.onUpdate(editor.value?.innerHTML ?? '')
   const text = editor.value?.innerText ?? ''
   const match = text.match(/@([^\s@]*)$/)
-  mentionQuery.value = match ? match[1] : null
+  triggerQuery.value = match ? match[1] : null
 }
 function send() {
   if (!canSend.value) return
-  const mentions = editor.value
-    ? [...editor.value.querySelectorAll<HTMLElement>('[data-mention]')].map((node) => node.dataset.mention || '')
-    : []
   props.onSend({
     html: editor.value?.innerHTML ?? '',
     text: editor.value?.innerText ?? '',
     images: [...images.value],
-    mentions: mentions.filter(Boolean),
+    tokens: readTokens(editor.value),
   })
   if (editor.value) editor.value.innerHTML = ''
   images.value = []
@@ -64,47 +64,6 @@ function onKeydown(event: KeyboardEvent) {
     send()
   }
 }
-function focusEditorAtEnd() {
-  if (!editor.value) return
-  editor.value.focus()
-  const range = document.createRange()
-  range.selectNodeContents(editor.value)
-  range.collapse(false)
-  const selection = window.getSelection()
-  selection?.removeAllRanges()
-  selection?.addRange(range)
-}
-function insertMention(name: string) {
-  if (!editor.value) return
-  focusEditorAtEnd()
-  const matches = (editor.value.innerText || '').match(/@([^\s@]*)$/)
-  if (matches) {
-    for (let i = 0; i < matches[1].length + 1; i += 1) document.execCommand('delete', false)
-  }
-  const span = document.createElement('span')
-  span.className = 'composer-mention'
-  span.contentEditable = 'false'
-  span.dataset.mention = name
-  span.textContent = `@${name} `
-  const selection = window.getSelection()
-  if (!selection?.rangeCount) return
-  const range = selection.getRangeAt(0)
-  range.deleteContents()
-  range.insertNode(span)
-  range.setStartAfter(span)
-  range.collapse(true)
-  selection.removeAllRanges()
-  selection.addRange(range)
-  mentionQuery.value = null
-  sync()
-  mentionQuery.value = null
-}
-watch(
-  () => props.mentionRequest?.token,
-  () => {
-    if (props.mentionRequest?.name) insertMention(props.mentionRequest.name)
-  },
-)
 function pickFiles() {
   openFileDialog()
 }
@@ -130,23 +89,62 @@ function removeImage(index: number) {
   if (src) URL.revokeObjectURL(src)
 }
 onBeforeUnmount(() => {
-  // Sent previews were handed to the message list and must stay alive; only
-  // the still-unsent ones are unreachable once the composer unmounts.
   for (const src of images.value) URL.revokeObjectURL(src)
 })
+
+function focusEditorAtEnd() {
+  if (!editor.value) return
+  editor.value.focus()
+  const range = document.createRange()
+  range.selectNodeContents(editor.value)
+  range.collapse(false)
+  const selection = window.getSelection()
+  selection?.removeAllRanges()
+  selection?.addRange(range)
+}
+function insertToken(token: ComposerToken) {
+  if (!editor.value) return
+  focusEditorAtEnd()
+  const matches = (editor.value.innerText || '').match(/@([^\s@]*)$/)
+  if (matches) {
+    for (let i = 0; i < matches[1].length + 1; i += 1) document.execCommand('delete', false)
+  }
+  const selection = window.getSelection()
+  if (!selection?.rangeCount) return
+  const range = selection.getRangeAt(0)
+  range.deleteContents()
+  range.insertNode(createTokenElement(token))
+  range.collapse(false)
+  selection.removeAllRanges()
+  selection.addRange(range)
+  triggerQuery.value = null
+  sync()
+  triggerQuery.value = null
+}
+watch(
+  () => props.tokenRequest?.nonce,
+  () => {
+    if (props.tokenRequest?.token) insertToken(props.tokenRequest.token)
+  },
+)
 </script>
 
 <template>
   <div class="ui-composer composer">
     <div class="composer-box">
-      <div v-if="mentionQuery !== null && mentionMembers.length" class="composer-mentions">
+      <div v-if="triggerQuery !== null && tokenItems.length" class="composer-tokens">
         <button
-          v-for="member in mentionMembers"
-          :key="member"
+          v-for="item in tokenItems"
+          :key="`${item.type}-${item.id}`"
           type="button"
+          class="composer-token-option"
+          :data-token-type="item.type"
           @mousedown.prevent
-          @click.prevent="insertMention(member)"
-        >@{{ member }}</button>
+          @click.prevent="insertToken(item)"
+        >
+          <span class="composer-token-kind">{{ item.type }}</span>
+          <span>{{ tokenText(item) }}</span>
+        </button>
       </div>
       <div v-if="props.replyTo" class="composer-reply-chip">
         <span class="composer-reply-label">回复 Thread</span>
