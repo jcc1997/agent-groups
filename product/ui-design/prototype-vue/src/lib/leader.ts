@@ -43,9 +43,7 @@ export function leaderTagAlert(leader: Leader): boolean {
 }
 
 export function leaderSummary(leader: Leader): string {
-  if (leader.pending) return leader.pending.summary
-  const card = leader.messages.find((message) => message.card)?.card
-  if (card?.kind === 'approval') return card.title
-  if (card?.kind === 'notice') return card.text
-  return '直接消息'
+  const latest = leader.messages[leader.messages.length - 1]
+  if (!latest) return leader.pending?.summary || '还没有消息'
+  return latest.text || (latest.card?.kind === 'approval' ? latest.card.title : latest.card?.kind === 'notice' ? latest.card.text : '')
 }

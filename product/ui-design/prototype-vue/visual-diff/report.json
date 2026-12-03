@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-03T11:11:39.219Z",
-  "generatedAtLocal": "2026/12/3 19:11:39",
+  "generatedAt": "2026-12-03T11:38:09.939Z",
+  "generatedAtLocal": "2026/12/3 19:38:09",
   "command": "node scripts/visual-diff.mjs",
   "threshold": 0.1,
   "settleMs": 350,
@@ -103,7 +103,7 @@
     "comparable": 6,
     "partial": 1,
     "structural": 5,
-    "meanRatio": 0.03446641220476196
+    "meanRatio": 0.03487472736394029
   },
   "results": [
     {
@@ -248,7 +248,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3531
+      "elapsedMs": 3586
     },
     {
       "pageId": "settings-access",
@@ -392,7 +392,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3577
+      "elapsedMs": 3534
     },
     {
       "pageId": "settings-access",
@@ -536,7 +536,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3084
+      "elapsedMs": 2994
     },
     {
       "pageId": "leaders-root",
@@ -553,10 +553,10 @@
         "diff": "visual-diff/1440x1000/leaders-root-diff.png"
       },
       "metrics": {
-        "diffPixels": 38960,
+        "diffPixels": 40175,
         "totalPixels": 1440000,
-        "ratio": 0.027055555555555555,
-        "ratioPercent": 2.7056,
+        "ratio": 0.027899305555555556,
+        "ratioPercent": 2.7899,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -564,7 +564,7 @@
           "height": 1000
         },
         "bboxArea": 1440000,
-        "bboxDensity": 0.027055555555555555,
+        "bboxDensity": 0.027899305555555556,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -690,7 +690,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3609
+      "elapsedMs": 3592
     },
     {
       "pageId": "leaders-root",
@@ -707,10 +707,10 @@
         "diff": "visual-diff/1024x900/leaders-root-diff.png"
       },
       "metrics": {
-        "diffPixels": 35568,
+        "diffPixels": 36215,
         "totalPixels": 921600,
-        "ratio": 0.03859375,
-        "ratioPercent": 3.8594,
+        "ratio": 0.039295789930555554,
+        "ratioPercent": 3.9296,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -718,7 +718,7 @@
           "height": 900
         },
         "bboxArea": 921600,
-        "bboxDensity": 0.03859375,
+        "bboxDensity": 0.039295789930555554,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -844,7 +844,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3711
+      "elapsedMs": 3559
     },
     {
       "pageId": "leaders-root",
@@ -861,10 +861,10 @@
         "diff": "visual-diff/390x844/leaders-root-diff.png"
       },
       "metrics": {
-        "diffPixels": 13022,
+        "diffPixels": 14126,
         "totalPixels": 329160,
-        "ratio": 0.03956130757078624,
-        "ratioPercent": 3.9561,
+        "ratio": 0.04291529955037064,
+        "ratioPercent": 4.2915,
         "bbox": {
           "x": 0,
           "y": 0,
@@ -872,7 +872,7 @@
           "height": 844
         },
         "bboxArea": 329160,
-        "bboxDensity": 0.03956130757078624,
+        "bboxDensity": 0.04291529955037064,
         "grid": {
           "size": 24,
           "changedCells": 576,
@@ -988,7 +988,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3207
+      "elapsedMs": 2996
     },
     {
       "pageId": "direct-l2",
@@ -1142,7 +1142,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3731
+      "elapsedMs": 3603
     },
     {
       "pageId": "direct-l2",
@@ -1296,7 +1296,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3552
+      "elapsedMs": 3530
     },
     {
       "pageId": "direct-l2",
@@ -1435,7 +1435,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3112
+      "elapsedMs": 2999
     },
     {
       "pageId": "meeting-l1",
@@ -1589,7 +1589,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3597
+      "elapsedMs": 3586
     },
     {
       "pageId": "meeting-l1",
@@ -1743,7 +1743,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3531
+      "elapsedMs": 3545
     },
     {
       "pageId": "meeting-l1",
@@ -1887,7 +1887,7 @@
           "warnings": []
         }
       },
-      "elapsedMs": 3083
+      "elapsedMs": 2990
     }
   ],
   "failures": []
