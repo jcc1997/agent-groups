@@ -36,6 +36,7 @@ export interface ThreadReply {
   text: string
   html?: string
   images?: string[]
+  mentions?: string[]
   at?: string
 }
 
@@ -48,6 +49,7 @@ export interface Message {
   images?: string[]
   replies?: ThreadReply[]
   at?: string
+  mentions?: string[]
   card?: MessageCard
   unread?: boolean
 }
@@ -60,12 +62,14 @@ export interface ChatMessage {
   images?: string[]
   replies?: ThreadReply[]
   at?: string
+  mentions?: string[]
 }
 
 export interface ComposerPayload {
   html: string
   text: string
   images: string[]
+  mentions?: string[]
 }
 
 /** Mobile page-stack contextbar payload. */

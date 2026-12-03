@@ -27,6 +27,7 @@ function send(payload: ComposerPayload) {
     text: payload.text.trim(),
     html: payload.html,
     images: payload.images,
+    mentions: payload.mentions,
     at: '现在',
   })
   state.value.draft = ''

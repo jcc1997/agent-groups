@@ -156,3 +156,16 @@
   padding: var(--space-0-5) var(--space-2);
 }
 .composer-mentions button:hover { border-color: var(--copper); color: var(--copper); }
+
+/* Mention tokens are structured, atomic, and visibly highlighted. */
+.composer-mention {
+  display: inline-block;
+  margin: 0 1px;
+  padding: 0 var(--space-1);
+  border-radius: 4px;
+  background: var(--copper-soft);
+  color: var(--copper);
+  font-weight: 500;
+  user-select: all;
+  white-space: nowrap;
+}

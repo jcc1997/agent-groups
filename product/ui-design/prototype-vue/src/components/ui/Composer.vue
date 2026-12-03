@@ -44,10 +44,14 @@ function sync() {
 }
 function send() {
   if (!canSend.value) return
+  const mentions = editor.value
+    ? [...editor.value.querySelectorAll<HTMLElement>('[data-mention]')].map((node) => node.dataset.mention || '')
+    : []
   props.onSend({
     html: editor.value?.innerHTML ?? '',
     text: editor.value?.innerText ?? '',
     images: [...images.value],
+    mentions: mentions.filter(Boolean),
   })
   if (editor.value) editor.value.innerHTML = ''
   images.value = []
@@ -77,9 +81,23 @@ function insertMention(name: string) {
   if (matches) {
     for (let i = 0; i < matches[1].length + 1; i += 1) document.execCommand('delete', false)
   }
-  document.execCommand('insertText', false, `@${name} `)
+  const span = document.createElement('span')
+  span.className = 'composer-mention'
+  span.contentEditable = 'false'
+  span.dataset.mention = name
+  span.textContent = `@${name} `
+  const selection = window.getSelection()
+  if (!selection?.rangeCount) return
+  const range = selection.getRangeAt(0)
+  range.deleteContents()
+  range.insertNode(span)
+  range.setStartAfter(span)
+  range.collapse(true)
+  selection.removeAllRanges()
+  selection.addRange(range)
   mentionQuery.value = null
   sync()
+  mentionQuery.value = null
 }
 watch(
   () => props.mentionRequest?.token,
