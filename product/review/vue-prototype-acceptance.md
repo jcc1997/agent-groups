@@ -32,7 +32,7 @@ npm run dev
 | `#/leaders/:id/config` | Leader 配置 | 子页面，左右目录+内容，返回聊天 |
 | `#/projects` | 项目根 | 列表、APP 底部 tab |
 | `#/projects/:id` | 项目详情 | 需求 tree/卡片、知识库文件树；项目设置入口 |
-| `#/projects/:id/requirement/:reqId` | 需求详情 | 目标/验收/任务/MR/白板入口 |
+| `#/projects/:id/requirement/:reqId` | 需求详情（mobile 路由；PC 为右侧面板状态） | 目标/验收/任务/MR/白板入口 |
 | `#/projects/:id/knowledge/:fileId` | 知识库文件 | markdown/csv/pdf 阅读（PC 右侧 / mobile 路由） |
 | `#/projects/:id/settings` | 项目设置 | 子页面，返回项目 |
 | `#/settings/:section` | 设置 | 左目录 sticky、7 section 纵向堆叠、scroll spy |
@@ -88,13 +88,12 @@ Button、IconButton、Avatar、Tag、StatusDot、Field、Composer、PageHeader�
 - BoardBlock 已抽成独立组件；
 - 1440 白板正文实测 760px；桌面讨论改为底部悬浮，不再挤压白板；
 - spacing/layout token 与 CSS `@layer` 已建立；`padding/margin/gap` 已全部 token 化，audit 通过；
-- 视觉回归基线：settings 0.74%（1440）/ 2.85%（390），direct 2.03%（1440）/ 6.18%（390）。
+- 视觉回归基线（2026-12-03）：settings 1.60% / 2.23% / 4.53%，direct 2.51% / 3.46% / 6.08%，meeting 2.49% / 3.32% / 4.63%（1440 / 1024 / 390）；12 组中部分页面标注「结构性不可比」。
 
 待收口：
 
 - SettingsPage / ProjectPage / LeaderConfig 尚未全部换成 UI kit 组合；
-- BoardBlock 仍内联；
-- 创建 leader / 创建项目 / 搜索部分仍是原型占位；Leader 配置入口已补；
+- 搜索仍是原型占位；创建 leader / 创建项目弹窗已实现；
 - 搜索、语言切换、PWA 仍是原型示意；
 - 逐屏像素级对照未全部完成。
 

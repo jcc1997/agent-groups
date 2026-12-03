@@ -1,7 +1,7 @@
-# Agent Groups 产品定义（v2.1）
+# Agent Groups 产品定义（v1.6）
 
-- 状态：v3.0，需求决议白板 + 主原型整合；视觉规范沿用
-- 日期：2026-11-27
+- 状态：v1.6，Vue 原型交互同步完成；视觉规范沿用
+- 日期：2026-12-03
 - 说明：本目录只描述**产品行为**（形态、交互、体验、文案、状态），不写版本范围、里程碑与技术实现。
   - 版本范围/推进节奏：见 [`docs/roadmap-v2.md`](../docs/roadmap-v2.md)
   - MVP 结论与资产：见 [`docs/mvp-final/`](../docs/mvp-final/README.md)
@@ -58,7 +58,6 @@
 | [review/html-fidelity-checklist.md](review/html-fidelity-checklist.md) | Vue 原型对原 HTML 的还原验收清单 |
 | [review/vue-prototype-acceptance.md](review/vue-prototype-acceptance.md) | Vue 原型验收说明：路由/双端/组件/状态 |
 | [ui-design/spacing-system.md](ui-design/spacing-system.md) | 间距/布局 token、CSS 分层、组件间距表与视觉回归 |
-| [review/vue-prototype-acceptance.md](review/vue-prototype-acceptance.md) | Vue 原型验收入口 |
 
 ## v1.6 完成度
 
@@ -68,7 +67,7 @@
 - 首次引导含品牌露出 + 4 步基础教育 + runtime/项目/leader 初始化；
 - 创建 leader 支持 runtime/模型/角色模板/权限等配置；
 - Leader 配置：提示词/Skills/团队/工具权限；
-- 全局搜索、niuma 团队管理、设置页 Agents 列表/状态/目录、数据/版本管理等系统设置；
+- niuma 团队管理、设置页 Agents 列表/状态/目录、数据/版本管理等系统设置；全局搜索仍是占位；
 - 需求决议白板：多页、所有会议共用、当前最新决议，含技术调研/验证引用。
 - Leader 配置页覆盖提示词分层、skills、工具与权限；
 - 项目页需求/知识库可点击进入详情；Vue 原型已有需求详情路由、知识库文件阅读、需求白板；

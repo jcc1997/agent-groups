@@ -1,5 +1,8 @@
 # Agent Groups 视觉系统（Layer 2 · 项目层）
 
+> 说明：本文保留首版视觉系统事实值；其中「上下文卡 / 议程 / 会议卡」等交互已由当前 Vue 原型和 `15-ui-interaction-spec.md` 取代。
+
+
 - 状态：已定稿，后续所有产品页面沿用
 - 通用方法：见 [`ui-framework.md`](ui-framework.md)（Layer 1）
 - 机器可读 token：[`theme-tokens.json`](theme-tokens.json)

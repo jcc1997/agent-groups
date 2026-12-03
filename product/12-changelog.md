@@ -2,7 +2,7 @@
 
 ## v1.6（2026-12-03，Vue 原型交互补齐）
 
-- 项目：需求详情路由、需求 tree/卡片、任务 MR/分支/说明、知识库文件树与文件阅读路由、创建项目弹窗；
+- 项目：mobile 需求详情路由、需求 tree/卡片、任务 MR/分支/说明、知识库文件树与文件阅读路由、创建项目弹窗；
 - Leader：桌面点击只选中、focus 右侧展开；mobile contextbar；创建 leader 弹窗；
 - Composer：结构化 mention/page token、粘贴白板引用转 token、thread 回复、@ 成员列表、图片附件；
 - 验收：验收卡作为聊天流中的 leader 消息，不再使用页面级大卡；

@@ -40,7 +40,7 @@
 | token | 值 | 对应原 HTML |
 |---|---:|---|
 | `--layout-topbar` | 56px | `.topbar` |
-| `--layout-sidebar` | 208px | `.sidebar` |
+| `--layout-sidebar` | 208px | `.sidebar`；桌面可拖拽覆盖 56–320px |
 | `--layout-page-x` | 40px | `.main` padding-left/right |
 | `--layout-page-y` | 32px | `.main` padding-top |
 | `--layout-content-max` | 1240px | 内容最大宽 |

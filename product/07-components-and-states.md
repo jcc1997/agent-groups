@@ -6,7 +6,8 @@
 |---|---|---|
 | `LeaderRow` | leader 列表行 | 默认 / 选中 / 待办 / 知会 |
 | `RoomTabs` | 房间切换 | 直聊 / 会议 / 验收 / 关闭 |
-| `RoomContextCard` | 房间上下文卡 | 会议 / 验收 / 审批 / 知会 |
+| `MessageCard` | 直聊审批/知会消息卡 | 审批 / 知会 |
+| `AcceptanceCard` | 验收聊天流卡片 | 待裁决 / 通过 / 打回 |
 | `ProjectTree` | 项目/需求/知识库文件树 | 展开 / 收起 / 选中 |
 | `CreateDialog` | 创建 leader / 项目 | 默认 / 校验错误 / 提交中 |
 | `AgentStatus` | leader/agent 状态 | idle / busy / stalled / offline |
@@ -18,11 +19,9 @@
 | `TokenField` | 访问 token | 隐藏/显示、复制成功 |
 | `ComposerToken` | @成员 / 白板节点 | mention / page / 原子删除 / 高亮 |
 | `ThreadBlock` | 消息线程 | 收起 / 展开 / 懒渲染 |
-| `AcceptanceCard` | 验收消息卡 | 待裁决 / 通过 / 打回 |
 | `RuntimeBadge` | runtime 状态 | ready / missing / unauthenticated / unsupported / error |
 | `PageHeader` | 页面标题/操作 | 普通 / sticky |
 | `BottomNav` | 手机底部导航 | Leader/项目/设置 |
-| `ProjectSwitcher` | 顶部项目切换 | 当前项目/下拉 |
 
 ## 2. 通用状态矩阵
 

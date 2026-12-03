@@ -86,7 +86,7 @@
 - 只编辑简单文本：标题、段落；
 - 不暴露添加/删除块、改块类型、表格结构、mermaid 源码、页管理；
 - 复制块引用；
-- 左侧 gutter 有拖拽排序和复制链接，handler 相对 block 垂直居中；
+- 左侧 gutter 有拖拽排序和复制引用，gutter 挂在块外左侧、顶部对齐，hover/focus 显示，≤720 常驻；
 - 选中用整块背景变化，不用左侧棕色装饰线；
 - 点击空白/失焦取消选中。
 
@@ -140,7 +140,6 @@
 - 当前 Vue 原型：[`../ui-design/prototype-vue/`](../ui-design/prototype-vue/)，会议/需求详情共用白板组件；
 - 白板设计源：[`../ui-design/whiteboard/index.html`](../ui-design/whiteboard/index.html)。
 - 旧 HTML 原型已实现：需求级上下文、4 个页 tab、页切换、PC 居中悬浮讨论、手机白板/讨论 tab、mermaid、简单文本编辑、左侧 handler、选中背景、远程更新演示；
-- Vue 原型当前覆盖：多页 tab、块渲染、左侧 gutter 整行拖拽排序、复制节点引用、会议讨论 @ 白板节点；
 - 页的创建/排序/重命名仍未在原型暴露，留给 leader/agent 工具；
 - Vue 原型已覆盖：多页 tab、块渲染、左侧 gutter 整行拖拽排序、复制节点引用 `[[白板#页#^块]]`、会议讨论 @ 白板节点。
 

@@ -95,7 +95,7 @@ closed --boss 重开--> open（明确确认，保留历史验收）
 | 创建 | direct 随 leader；meeting/acceptance 由 leader 发起 |
 | 状态 | `open` → `closed` / `cancelled` |
 | 关闭 | leader 结束；验收通过/打回后关闭 |
-| boss 操作 | 发言、审批、验收、结束会议 |
+| boss 操作 | 发言、审批、验收、验收卡操作；会议结束由 leader/agent 触发，当前 boss UI 不暴露结束入口 |
 | 归档 | 随 leader/需求归档；历史消息保留 |
 | 删除 | 不提供 |
 
