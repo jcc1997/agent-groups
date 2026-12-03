@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { useClipboard } from '@vueuse/core'
 import PageHeader from '../ui/PageHeader.vue'
 import Tabs from '../ui/Tabs.vue'
+import Icon from '../Icon.vue'
 import BoardBlock from '../domain/BoardBlock.vue'
 import { boardPages } from '../../data'
+import type { BoardBlock as BoardBlockData } from '../../types'
 
 const props = defineProps<{
   pageId: string
@@ -13,6 +16,36 @@ const props = defineProps<{
 
 const page = computed(() => boardPages.find((p) => p.id === props.pageId) || boardPages[0])
 const pageTabs = computed(() => boardPages.map((p) => ({ id: p.id, label: p.title })))
+const blocksByPage = ref<Record<string, BoardBlockData[]>>(
+  Object.fromEntries(boardPages.map((p) => [p.id, p.blocks.map((block) => ({ ...block }))])),
+)
+const blocks = computed(() => blocksByPage.value[page.value.id] || [])
+const draggingId = ref('')
+const copiedId = ref('')
+const { copy } = useClipboard()
+
+function onDrop(targetId: string) {
+  if (!draggingId.value || draggingId.value === targetId) return
+  const list = blocksByPage.value[page.value.id]
+  if (!list) return
+  const from = list.findIndex((block) => block.id === draggingId.value)
+  const to = list.findIndex((block) => block.id === targetId)
+  if (from < 0 || to < 0) return
+  const [moved] = list.splice(from, 1)
+  list.splice(to, 0, moved)
+  draggingId.value = ''
+}
+
+async function copyReference(block: BoardBlockData) {
+  const reference = `[[白板#${page.value.id}#^${block.id}]]`
+  try {
+    await copy(reference)
+    copiedId.value = block.id
+    window.setTimeout(() => { copiedId.value = '' }, 1200)
+  } catch {
+    copiedId.value = ''
+  }
+}
 </script>
 
 <template>
@@ -20,7 +53,35 @@ const pageTabs = computed(() => boardPages.map((p) => ({ id: p.id, label: p.titl
     <PageHeader variant="board" :title="props.title || '支付对账'" />
     <Tabs class="ui-page-tabs" :items="pageTabs" :model-value="props.pageId" :on-select="props.onPageChange" />
     <div class="board-blocks" role="document" aria-label="白板正文">
-      <BoardBlock v-for="block in page.blocks" :key="block.id" :block="block" />
+      <div
+        v-for="block in blocks"
+        :key="block.id"
+        class="board-node-row"
+        :class="{ 'is-copied': copiedId === block.id }"
+        @dragover.prevent
+        @drop="onDrop(block.id)"
+      >
+        <div class="board-node-gutter">
+          <button
+            type="button"
+            class="board-node-handle"
+            draggable="true"
+            title="拖拽排序"
+            aria-label="拖拽排序"
+            @dragstart="draggingId = block.id"
+            @dragend="draggingId = ''"
+          ><Icon name="grip" :size="14" /></button>
+          <button
+            type="button"
+            class="board-node-copy"
+            title="复制节点引用"
+            aria-label="复制节点引用"
+            @click="copyReference(block)"
+          ><Icon name="link" :size="14" /></button>
+        </div>
+        <BoardBlock :block="block" />
+        <span v-if="copiedId === block.id" class="board-node-copied">已复制引用</span>
+      </div>
     </div>
   </section>
 </template>

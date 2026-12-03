@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { toRef } from 'vue'
+import { computed, toRef } from 'vue'
 import { useViewport } from '../composables/useViewport'
 import MeetingDesktop from './room/MeetingDesktop.vue'
 import MeetingMedium from './room/MeetingMedium.vue'
 import MeetingMobile from './room/MeetingMobile.vue'
 import type { BoardViewKind, ComposerPayload, MeetingState } from '../types'
+import type { ComposerTokenSource } from '../lib/composerTokens'
+import { boardPages } from '../data'
+import { boardBlockLabel } from '../lib/board'
 
 const props = defineProps<{
   meetingState: MeetingState
@@ -15,6 +18,19 @@ const { size } = useViewport()
 // Keep a live reference: switching leaders must swap the whole meeting state,
 // not keep the first leader's captured object.
 const state = toRef(props, 'meetingState')
+const pageTokenSources = computed<ComposerTokenSource[]>(() => {
+  const page = boardPages.find((item) => item.id === state.value.pageId) || boardPages[0]
+  return [{
+    type: 'page',
+    label: '白板节点',
+    items: page.blocks.map((block) => ({
+      type: 'page',
+      id: `${page.id}#^${block.id}`,
+      label: `${page.title} · ${boardBlockLabel(block).slice(0, 26)}`,
+      description: `白板#${page.id}#^${block.id}`,
+    })),
+  }]
+})
 
 function onPageChange(id: string) { state.value.pageId = id }
 function updateDraft(value: string) { state.value.draft = value }
@@ -43,6 +59,7 @@ function send(payload: ComposerPayload) {
     :draft="state.draft"
     :on-update="updateDraft"
     :on-send="send"
+    :token-sources="pageTokenSources"
   />
   <MeetingMedium
     v-else-if="size === 'medium'"
@@ -54,6 +71,7 @@ function send(payload: ComposerPayload) {
     :on-send="send"
     :chat-open="state.chatOpen"
     :on-chat-open-change="setChatOpen"
+    :token-sources="pageTokenSources"
   />
   <MeetingMobile
     v-else
@@ -64,5 +82,6 @@ function send(payload: ComposerPayload) {
     :draft="state.draft"
     :on-update="updateDraft"
     :on-send="send"
+    :token-sources="pageTokenSources"
   />
 </template>

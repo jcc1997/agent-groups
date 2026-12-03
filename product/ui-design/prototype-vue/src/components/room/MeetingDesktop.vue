@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ChatMessage, ComposerPayload } from '../../types'
+import type { ComposerTokenSource } from '../../lib/composerTokens'
 import BoardContent from './BoardContent.vue'
 import Conversation from './Conversation.vue'
 
@@ -10,12 +11,13 @@ defineProps<{
   draft: string
   onUpdate: (value: string) => void
   onSend: (payload: ComposerPayload) => void
+  tokenSources?: ComposerTokenSource[]
 }>()
 </script>
 
 <template>
   <div class="meeting-desktop">
     <BoardContent :page-id="pageId" :on-page-change="onPageChange" />
-    <Conversation :messages="messages" :draft="draft" :on-update="onUpdate" :on-send="onSend" />
+    <Conversation :messages="messages" :draft="draft" :on-update="onUpdate" :on-send="onSend" :token-sources="tokenSources" />
   </div>
 </template>

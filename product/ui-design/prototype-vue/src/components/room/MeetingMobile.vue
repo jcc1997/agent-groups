@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ChatMessage, ComposerPayload } from '../../types'
+import type { ComposerTokenSource } from '../../lib/composerTokens'
 import BoardContent from './BoardContent.vue'
 import Composer from '../ui/Composer.vue'
 import MessageList from './MessageList.vue'
@@ -12,6 +13,7 @@ defineProps<{
   draft: string
   onUpdate: (value: string) => void
   onSend: (payload: ComposerPayload) => void
+  tokenSources?: ComposerTokenSource[]
 }>()
 </script>
 
@@ -22,7 +24,7 @@ defineProps<{
       <MessageList :messages="messages" />
     </div>
     <div class="mobile-meeting-composer">
-      <Composer placeholder="说点什么…" :model-value="draft" :on-update="onUpdate" :on-send="onSend" />
+      <Composer placeholder="说点什么…" :model-value="draft" :on-update="onUpdate" :on-send="onSend" :token-sources="tokenSources" />
     </div>
   </div>
 </template>

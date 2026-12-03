@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ChatMessage, ComposerPayload } from '../../types'
+import type { ComposerTokenSource } from '../../lib/composerTokens'
 import BoardContent from './BoardContent.vue'
 import Composer from '../ui/Composer.vue'
 import MessageList from './MessageList.vue'
@@ -13,6 +14,7 @@ const props = defineProps<{
   onSend: (payload: ComposerPayload) => void
   chatOpen: boolean
   onChatOpenChange: (value: boolean) => void
+  tokenSources?: ComposerTokenSource[]
 }>()
 </script>
 
@@ -25,7 +27,7 @@ const props = defineProps<{
         <MessageList :messages="props.messages" />
       </div>
       <div class="medium-composer">
-        <Composer placeholder="说点什么…" :model-value="props.draft" :on-update="props.onUpdate" :on-send="props.onSend" />
+        <Composer placeholder="说点什么…" :model-value="props.draft" :on-update="props.onUpdate" :on-send="props.onSend" :token-sources="props.tokenSources" />
       </div>
     </div>
   </div>
