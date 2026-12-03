@@ -22,6 +22,8 @@ const blocksByPage = ref<Record<string, BoardBlockData[]>>(
 const blocks = computed(() => blocksByPage.value[page.value.id] || [])
 const draggingId = ref('')
 const dropTargetId = ref('')
+const dragOffset = ref(0)
+let dragStartY = 0
 const copiedId = ref('')
 const { copy } = useClipboard()
 
@@ -31,6 +33,7 @@ function finishDrag() {
     draggingId.value = ''
     dropTargetId.value = ''
     document.body.style.userSelect = ''
+    dragOffset.value = 0
     return
   }
   const [moved] = list.splice(list.findIndex((block) => block.id === draggingId.value), 1)
@@ -38,6 +41,7 @@ function finishDrag() {
   list.splice(targetIndex < 0 ? list.length : targetIndex, 0, moved)
   draggingId.value = ''
   dropTargetId.value = ''
+  dragOffset.value = 0
   document.body.style.userSelect = ''
 }
 function startDrag(block: BoardBlockData, event: PointerEvent) {
@@ -45,14 +49,21 @@ function startDrag(block: BoardBlockData, event: PointerEvent) {
   event.preventDefault()
   draggingId.value = block.id
   dropTargetId.value = ''
+  dragOffset.value = 0
+  dragStartY = event.clientY
   document.body.style.userSelect = 'none'
   ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
 }
 function onPointerMove(event: PointerEvent) {
   if (!draggingId.value) return
-  const row = (document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null)?.closest<HTMLElement>('.board-node-row')
-  const target = row?.dataset.nodeId || ''
-  if (target && target !== draggingId.value) dropTargetId.value = target
+  dragOffset.value = event.clientY - dragStartY
+  const rows = [...document.querySelectorAll<HTMLElement>('.board-node-row')]
+  const target = rows.find((row) => {
+    if (row.dataset.nodeId === draggingId.value) return false
+    const rect = row.getBoundingClientRect()
+    return event.clientY >= rect.top && event.clientY <= rect.bottom
+  })
+  if (target?.dataset.nodeId) dropTargetId.value = target.dataset.nodeId
 }
 useEventListener(window, 'pointermove', onPointerMove, { passive: true })
 useEventListener(window, 'pointerup', finishDrag)
@@ -80,6 +91,7 @@ async function copyReference(block: BoardBlockData) {
         :key="block.id"
         class="board-node-row"
         :class="{ 'is-copied': copiedId === block.id, 'is-dragging': draggingId === block.id, 'is-drop-target': dropTargetId === block.id }"
+        :style="draggingId === block.id ? { transform: `translateY(${dragOffset}px)` } : undefined"
         :data-node-id="block.id"
       >
         <div class="board-node-gutter">
