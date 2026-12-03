@@ -114,6 +114,11 @@ function focusEditorAtEnd() {
 }
 function insertToken(token: ComposerToken) {
   if (!editor.value) return
+  // A focused empty contenteditable can contain a stray <br>; do not let it
+  // turn into a leading blank line before the inserted token.
+  if (!(editor.value.innerText || '').trim()) {
+    editor.value.innerHTML = ''
+  }
   focusEditorAtEnd()
   const matches = (editor.value.innerText || '').match(/@([^\s@]*)$/)
   if (matches) {

@@ -70,7 +70,7 @@ useEventListener(window, 'pointerup', finishDrag)
 useEventListener(window, 'pointercancel', finishDrag)
 
 async function copyReference(block: BoardBlockData) {
-  const reference = `[[白板#${page.value.id}#^${block.id}]]`
+  const reference = `[[白板#${page.value.id}#^${block.id}]]`.trim()
   try {
     await copy(reference)
     copiedId.value = block.id
