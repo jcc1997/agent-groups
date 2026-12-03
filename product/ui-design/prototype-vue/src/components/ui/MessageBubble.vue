@@ -17,6 +17,8 @@ const props = defineProps<{
   variant?: 'timeline' | 'compact'
   replies?: ThreadReply[]
   onStartThread?: () => void
+  onThreadToggle?: (open: boolean) => void
+  onMention?: (name: string) => void
 }>()
 
 const threadOpen = ref(false)
@@ -25,7 +27,9 @@ let pressTimer: ReturnType<typeof setTimeout> | null = null
 let startX = 0
 let startY = 0
 function toggleThread() {
-  if (props.replies?.length) threadOpen.value = !threadOpen.value
+  if (!props.replies?.length) return
+  threadOpen.value = !threadOpen.value
+  props.onThreadToggle?.(threadOpen.value)
 }
 function startLongPress(event: PointerEvent) {
   if (!props.onStartThread) return
@@ -46,6 +50,19 @@ function cancelLongPress() {
   if (pressTimer) clearTimeout(pressTimer)
   pressTimer = null
 }
+let avatarTimer: ReturnType<typeof setTimeout> | null = null
+function startAvatarPress() {
+  if (!props.onMention) return
+  avatarTimer = setTimeout(() => {
+    avatarTimer = null
+    longPressed.value = true
+    props.onMention?.(props.name)
+  }, 480)
+}
+function cancelAvatarPress() {
+  if (avatarTimer) clearTimeout(avatarTimer)
+  avatarTimer = null
+}
 function handleClick() {
   if (longPressed.value) {
     longPressed.value = false
@@ -59,7 +76,10 @@ watch(
     if (next > prev) threadOpen.value = true
   },
 )
-onBeforeUnmount(cancelLongPress)
+onBeforeUnmount(() => {
+  cancelLongPress()
+  cancelAvatarPress()
+})
 </script>
 
 <template>
@@ -74,7 +94,13 @@ onBeforeUnmount(cancelLongPress)
     @pointercancel="cancelLongPress"
     @pointerleave="cancelLongPress"
   >
-    <Avatar :name="props.name" :seed="props.seed ?? props.name" size="sm" class="msg-avatar" />
+    <span
+      class="msg-avatar-wrap"
+      @pointerdown.stop="startAvatarPress"
+      @pointerup.stop="cancelAvatarPress"
+      @pointerleave.stop="cancelAvatarPress"
+      @pointercancel.stop="cancelAvatarPress"
+    ><Avatar :name="props.name" :seed="props.seed ?? props.name" size="sm" class="msg-avatar" /></span>
     <div class="ui-message__body">
       <div class="msg-meta">
         <span>{{ props.name }}</span><span v-if="props.role">{{ props.role }}</span><span v-if="props.at" class="msg-time">{{ props.at }}</span>

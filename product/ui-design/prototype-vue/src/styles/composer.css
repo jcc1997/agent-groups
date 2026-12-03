@@ -137,3 +137,22 @@
 .composer-reply-label { flex: 0 0 auto; color: var(--copper); font-family: var(--mono); font-size: 8.5px; }
 .composer-reply-quote { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-reply-chip button { margin-left: auto; border: 0; background: none; color: var(--muted); font-size: 14px; line-height: 1; }
+
+/* @ mention member list, above the input row. */
+.composer-mentions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  padding: 0 var(--space-2) var(--space-2);
+  border-bottom: 1px solid var(--hair);
+  margin-bottom: var(--space-1);
+}
+.composer-mentions button {
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: var(--sheet-2);
+  color: var(--ink-2);
+  font-size: 11px;
+  padding: var(--space-0-5) var(--space-2);
+}
+.composer-mentions button:hover { border-color: var(--copper); color: var(--copper); }

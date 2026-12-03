@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useFileDialog } from '@vueuse/core'
 import Icon from '../Icon.vue'
 import type { ComposerPayload } from '../../types'
@@ -11,10 +11,18 @@ const props = defineProps<{
   placeholder?: string
   sendLabel?: string
   replyTo?: { name: string; excerpt: string; onCancel: () => void }
+  members?: string[]
+  mentionRequest?: { name: string; token: number }
 }>()
 
 const editor = ref<HTMLElement | null>(null)
 const images = ref<string[]>([])
+const mentionQuery = ref<string | null>(null)
+const mentionMembers = computed(() =>
+  (props.members || [])
+    .filter((member) => member !== '你')
+    .filter((member) => !mentionQuery.value || member.toLowerCase().includes(mentionQuery.value.toLowerCase())),
+)
 const { open: openFileDialog, onChange: onFileDialogChange } = useFileDialog({
   multiple: true,
   accept: 'image/*',
@@ -30,6 +38,9 @@ onMounted(() => {
 
 function sync() {
   props.onUpdate(editor.value?.innerHTML ?? '')
+  const text = editor.value?.innerText ?? ''
+  const match = text.match(/@([^\s@]*)$/)
+  mentionQuery.value = match ? match[1] : null
 }
 function send() {
   if (!canSend.value) return
@@ -49,6 +60,33 @@ function onKeydown(event: KeyboardEvent) {
     send()
   }
 }
+function focusEditorAtEnd() {
+  if (!editor.value) return
+  editor.value.focus()
+  const range = document.createRange()
+  range.selectNodeContents(editor.value)
+  range.collapse(false)
+  const selection = window.getSelection()
+  selection?.removeAllRanges()
+  selection?.addRange(range)
+}
+function insertMention(name: string) {
+  if (!editor.value) return
+  focusEditorAtEnd()
+  const matches = (editor.value.innerText || '').match(/@([^\s@]*)$/)
+  if (matches) {
+    for (let i = 0; i < matches[1].length + 1; i += 1) document.execCommand('delete', false)
+  }
+  document.execCommand('insertText', false, `@${name} `)
+  mentionQuery.value = null
+  sync()
+}
+watch(
+  () => props.mentionRequest?.token,
+  () => {
+    if (props.mentionRequest?.name) insertMention(props.mentionRequest.name)
+  },
+)
 function pickFiles() {
   openFileDialog()
 }
@@ -83,6 +121,15 @@ onBeforeUnmount(() => {
 <template>
   <div class="ui-composer composer">
     <div class="composer-box">
+      <div v-if="mentionQuery !== null && mentionMembers.length" class="composer-mentions">
+        <button
+          v-for="member in mentionMembers"
+          :key="member"
+          type="button"
+          @mousedown.prevent
+          @click.prevent="insertMention(member)"
+        >@{{ member }}</button>
+      </div>
       <div v-if="props.replyTo" class="composer-reply-chip">
         <span class="composer-reply-label">回复 Thread</span>
         <span class="composer-reply-quote">“{{ props.replyTo.excerpt }}”</span>

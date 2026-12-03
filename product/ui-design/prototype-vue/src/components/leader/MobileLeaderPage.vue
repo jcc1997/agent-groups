@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import type { BoardViewKind, Leader, MeetingState, RoomKind, Route, ThreadReply } from '../../types'
+import { computed, ref } from 'vue'
+import type { BoardViewKind, Leader, MeetingState, Message, RoomKind, Route, ThreadReply } from '../../types'
 import { acceptance } from '../../data'
 import { useLeaderRoom } from '../../composables/useLeaderRoom'
 import { leaderStatusLabel, roomLabel } from '../../lib/leader'
@@ -71,6 +71,32 @@ const {
 
 function selectLeader(leaderItem: Leader) {
   props.onNavigate(routePath({ name: 'leader', leaderId: leaderItem.id, room: 'direct' }))
+}
+
+const mentionRequest = ref<{ name: string; token: number } | null>(null)
+function mention(name: string) {
+  mentionRequest.value = { name, token: Date.now() }
+}
+const chatMembers = computed(() => {
+  const names = new Set<string>()
+  if (leader.value) names.add(leader.value.name)
+  for (const message of [...messages.value, ...acceptanceMessages.value]) {
+    names.add(message.name)
+    for (const reply of message.replies || []) names.add(reply.name)
+  }
+  return [...names]
+})
+const acceptanceCardMessage = computed<Message>(() => ({
+  id: 'acceptance-card',
+  from: 'leader',
+  name: leader.value?.name || 'leader',
+  text: acceptance.summary,
+  at: '今天 10:15',
+  replies: acceptanceThread,
+}))
+function handleThreadToggle(message: Message, open: boolean) {
+  if (open) startThread(message)
+  else if (threadTarget.value?.id === message.id) cancelThread()
 }
 </script>
 
@@ -144,13 +170,16 @@ function selectLeader(leaderItem: Leader) {
             <div class="acceptance-room">
               <div class="timeline acceptance-timeline">
                 <MessageBubble
-                  :name="leader.name"
+                  :name="acceptanceCardMessage.name"
                   :seed="leader.id"
                   role="leader"
                   text=""
                   tone="leader"
-                  :replies="acceptanceThread"
-                  at="今天 10:15"
+                  :replies="repliesFor(acceptanceCardMessage)"
+                  :at="acceptanceCardMessage.at"
+                  :on-start-thread="() => startThread(acceptanceCardMessage)"
+                  :on-thread-toggle="(open) => handleThreadToggle(acceptanceCardMessage, open)"
+                  :on-mention="mention"
                 >
                   <AcceptanceCard :acceptance="acceptance" />
                 </MessageBubble>
@@ -166,6 +195,8 @@ function selectLeader(leaderItem: Leader) {
               :replies="repliesFor(message)"
               :at="message.at"
                 :on-start-thread="() => startThread(message)"
+                :on-thread-toggle="(open) => handleThreadToggle(message, open)"
+                :on-mention="mention"
                   :tone="message.from"
                 />
               </div>
@@ -186,6 +217,8 @@ function selectLeader(leaderItem: Leader) {
               :replies="repliesFor(message)"
               :at="message.at"
                 :on-start-thread="() => startThread(message)"
+                :on-thread-toggle="(open) => handleThreadToggle(message, open)"
+                :on-mention="mention"
               :tone="message.from"
             >
               <MessageCard
@@ -205,6 +238,8 @@ function selectLeader(leaderItem: Leader) {
         :on-update="updateDraft"
         :on-send="send"
         :reply-to="threadTarget ? { name: threadTarget.name, excerpt: threadTarget.text, onCancel: cancelThread } : undefined"
+        :members="chatMembers"
+        :mention-request="mentionRequest || undefined"
       />
       <Composer
         v-else-if="!isConfig && room === 'acceptance'"
@@ -212,6 +247,8 @@ function selectLeader(leaderItem: Leader) {
         :on-update="updateAcceptanceDraft"
         :on-send="sendAcceptance"
         :reply-to="threadTarget ? { name: threadTarget.name, excerpt: threadTarget.text, onCancel: cancelThread } : undefined"
+        :members="chatMembers"
+        :mention-request="mentionRequest || undefined"
       />
     </section>
 
