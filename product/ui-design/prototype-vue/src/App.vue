@@ -140,6 +140,17 @@ function onEnter(value: string) {
 function toggleTheme() {
   toggleDark()
 }
+function createLeader(value: { name: string; runtime: string }) {
+  const id = `l${Date.now()}`
+  leaders.value.push({ id, name: value.name, runtime: value.runtime, status: 'idle', messages: [] })
+  meetingStates[id] = { pageId: 'p1', messages: [...meetingMessages], draft: '', chatOpen: false }
+  go(routePath({ name: 'leader', leaderId: id, room: 'direct' }))
+}
+function createProject(value: { name: string }) {
+  const id = `p${Date.now()}`
+  projects.value.push({ id, name: value.name, description: '', requirements: [] })
+  go(routePath({ name: 'project', projectId: id }))
+}
 function onFinishOnboarding() {
   onboarded.value = true
   replaceQuery({ onboarded: '1' })
@@ -174,6 +185,8 @@ useEventListener(window, 'hashchange', syncRoute)
       :mobile="isMobile"
       :on-navigate="go"
       :on-decide="decideCard"
+      :on-create-leader="createLeader"
+      :on-create-project="createProject"
     />
   </DesktopShell>
 
@@ -209,6 +222,8 @@ useEventListener(window, 'hashchange', syncRoute)
       :mobile="isMobile"
       :on-navigate="go"
       :on-decide="decideCard"
+      :on-create-leader="createLeader"
+      :on-create-project="createProject"
     />
   </MobileShell>
 </template>

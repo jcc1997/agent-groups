@@ -8,6 +8,7 @@ import { routePath } from '../../router'
 import BoardContent from '../room/BoardContent.vue'
 import Avatar from '../ui/Avatar.vue'
 import Button from '../ui/Button.vue'
+import CreateDialog from '../ui/CreateDialog.vue'
 import Field from '../ui/Field.vue'
 import Icon from '../Icon.vue'
 import IconButton from '../ui/IconButton.vue'
@@ -20,9 +21,11 @@ const props = defineProps<{
   projects: Project[]
   leaders: Leader[]
   onNavigate: (path: string) => void
+  onCreateProject: (value: { name: string }) => void
 }>()
 
 /** Mobile is a page stack: `#/projects` is the list, `#/projects/:id` is detail. */
+const showCreate = ref(false)
 const projectId = computed(() => {
   if (props.route.name === 'project') return props.route.projectId
   if (props.route.name === 'project-settings') return props.route.projectId
@@ -105,7 +108,7 @@ function doneCount(p: Project) {
 <template>
   <section class="mobile-project-page">
     <PageHeader v-if="isRoot" title="项目">
-      <template #actions><Button>＋ 创建项目</Button></template>
+      <template #actions><Button :on-click="() => showCreate = true">＋ 创建项目</Button></template>
     </PageHeader>
 
     <template v-if="isRoot">
@@ -276,6 +279,12 @@ function doneCount(p: Project) {
         <Button :on-click="() => props.onNavigate(routePath({ name: 'projects' }))">返回项目列表</Button>
       </div>
     </div>
+    <CreateDialog
+    v-if="showCreate"
+    kind="project"
+    :on-close="() => showCreate = false"
+    :on-submit="(value) => { props.onCreateProject(value); showCreate = false }"
+  />
   </section>
 </template>
 

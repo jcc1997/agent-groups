@@ -14,6 +14,7 @@ import Tabs from '../ui/Tabs.vue'
 import Avatar from '../ui/Avatar.vue'
 import DesktopLeaderIndex from './DesktopLeaderIndex.vue'
 import Button from '../ui/Button.vue'
+import CreateDialog from '../ui/CreateDialog.vue'
 import Composer from '../ui/Composer.vue'
 import IconButton from '../ui/IconButton.vue'
 import MessageBubble from '../ui/MessageBubble.vue'
@@ -27,6 +28,7 @@ const props = defineProps<{
   meetingStates: Record<string, MeetingState>
   onNavigate: (path: string) => void
   onDecide: (id: string, status: 'approved' | 'rejected') => void
+  onCreateLeader: (value: { name: string; runtime: string }) => void
 }>()
 
 const routeLeaderId = props.route.name === 'leader' || props.route.name === 'leader-config' ? props.route.leaderId : ''
@@ -39,6 +41,7 @@ const leader = computed(() => props.leaders.find((l) => l.id === selectedId.valu
 const paneOpen = computed(() => paneMode.value !== 'closed')
 const paneState = computed<'closed' | 'narrow' | 'open'>(() => (leader.value ? paneMode.value : 'closed'))
 
+const showCreate = ref(false)
 const acceptanceThread: ThreadReply[] = [
   { id: 'acceptance-r1', name: '小北', text: 'QA 已按这三步跑完，API 78/78、UI 36/36 都通过。', at: '今天 10:20' },
   { id: 'acceptance-r2', name: '阿岚', text: '内网地址我在工位能访问，出门打不开属于已知限制。', at: '今天 10:26' },
@@ -138,7 +141,7 @@ function handleThreadToggle(message: Message, open: boolean) {
   <section class="leader-page">
     <PageHeader title="Leader">
       <template #actions>
-        <Button>＋ 创建 leader</Button>
+        <Button :on-click="() => showCreate = true">＋ 创建 leader</Button>
       </template>
     </PageHeader>
 
@@ -282,5 +285,11 @@ function handleThreadToggle(message: Message, open: boolean) {
         />
       </section>
     </SplitLayout>
+    <CreateDialog
+    v-if="showCreate"
+    kind="leader"
+    :on-close="() => showCreate = false"
+    :on-submit="(value) => { props.onCreateLeader(value); showCreate = false }"
+  />
   </section>
 </template>

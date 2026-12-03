@@ -14,6 +14,7 @@ import MobileLeaderIndex from './MobileLeaderIndex.vue'
 import Tabs from '../ui/Tabs.vue'
 import Avatar from '../ui/Avatar.vue'
 import Button from '../ui/Button.vue'
+import CreateDialog from '../ui/CreateDialog.vue'
 import Composer from '../ui/Composer.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import IconButton from '../ui/IconButton.vue'
@@ -27,6 +28,7 @@ const props = defineProps<{
   meetingStates: Record<string, MeetingState>
   onNavigate: (path: string) => void
   onDecide: (id: string, status: 'approved' | 'rejected') => void
+  onCreateLeader: (value: { name: string; runtime: string }) => void
 }>()
 
 // Mobile is a route-driven page stack: the list is the root page, every room is
@@ -35,6 +37,7 @@ const isList = computed(() => props.route.name === 'leaders')
 const routeLeaderId = computed(() => (props.route.name === 'leader' || props.route.name === 'leader-config' ? props.route.leaderId : ''))
 const leader = computed(() => props.leaders.find((item) => item.id === routeLeaderId.value))
 
+const showCreate = ref(false)
 const acceptanceThread: ThreadReply[] = [
   { id: 'acceptance-r1', name: '小北', text: 'QA 已按这三步跑完，API 78/78、UI 36/36 都通过。', at: '今天 10:20' },
   { id: 'acceptance-r2', name: '阿岚', text: '内网地址我在工位能访问，出门打不开属于已知限制。', at: '今天 10:26' },
@@ -105,7 +108,7 @@ function handleThreadToggle(message: Message, open: boolean) {
     <template v-if="isList">
       <PageHeader title="Leader">
         <template #actions>
-          <Button>＋ 创建 leader</Button>
+          <Button :on-click="() => showCreate = true">＋ 创建 leader</Button>
         </template>
       </PageHeader>
       <MobileLeaderIndex
@@ -255,6 +258,12 @@ function handleThreadToggle(message: Message, open: boolean) {
     <EmptyState v-else title="没有找到这个 leader" description="返回列表重新选择。">
       <Button :on-click="() => props.onNavigate(routePath({ name: 'leaders' }))">返回列表</Button>
     </EmptyState>
+    <CreateDialog
+    v-if="showCreate"
+    kind="leader"
+    :on-close="() => showCreate = false"
+    :on-submit="(value) => { props.onCreateLeader(value); showCreate = false }"
+  />
   </section>
 </template>
 

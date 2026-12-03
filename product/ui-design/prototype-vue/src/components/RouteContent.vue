@@ -14,6 +14,8 @@ const props = defineProps<{
   mobile: boolean
   onNavigate: (path: string) => void
   onDecide: (id: string, status: 'approved' | 'rejected') => void
+  onCreateLeader: (value: { name: string; runtime: string }) => void
+  onCreateProject: (value: { name: string }) => void
 }>()
 </script>
 
@@ -26,6 +28,7 @@ const props = defineProps<{
       :meeting-states="props.meetingStates"
       :on-navigate="props.onNavigate"
       :on-decide="props.onDecide"
+      :on-create-leader="props.onCreateLeader"
     />
     <DesktopLeaderPage
       v-else
@@ -34,6 +37,7 @@ const props = defineProps<{
       :meeting-states="props.meetingStates"
       :on-navigate="props.onNavigate"
       :on-decide="props.onDecide"
+      :on-create-leader="props.onCreateLeader"
     />
   </template>
   <template v-else-if="props.route.name === 'projects' || props.route.name === 'project' || props.route.name === 'project-settings' || props.route.name === 'project-knowledge' || props.route.name === 'project-requirement'">
@@ -43,6 +47,7 @@ const props = defineProps<{
       :projects="props.projects"
       :leaders="props.leaders"
       :on-navigate="props.onNavigate"
+      :on-create-project="props.onCreateProject"
     />
     <DesktopProjectPage
       v-else
@@ -50,6 +55,7 @@ const props = defineProps<{
       :projects="props.projects"
       :leaders="props.leaders"
       :on-navigate="props.onNavigate"
+      :on-create-project="props.onCreateProject"
     />
   </template>
   <SettingsPage

@@ -1,0 +1,47 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import Button from './Button.vue'
+
+const props = defineProps<{
+  kind: 'leader' | 'project'
+  onClose: () => void
+  onSubmit: (value: { name: string; runtime: string }) => void
+}>()
+
+const name = ref('')
+const runtime = ref('DSH')
+
+function submit() {
+  const value = name.value.trim()
+  if (!value) return
+  props.onSubmit({ name: value, runtime: runtime.value })
+}
+</script>
+
+<template>
+  <div class="create-backdrop" @click.self="props.onClose">
+    <form class="create-dialog" @submit.prevent="submit">
+      <div class="create-dialog-head">
+        <div>
+          <div class="kicker">{{ props.kind === 'leader' ? 'LEADER' : 'PROJECT' }}</div>
+          <h2>{{ props.kind === 'leader' ? '创建 leader' : '创建项目' }}</h2>
+        </div>
+        <button type="button" class="create-close" aria-label="关闭" @click="props.onClose">×</button>
+      </div>
+      <label class="field">
+        <span class="field-label">{{ props.kind === 'leader' ? 'Leader 名字' : '项目名字' }}</span>
+        <input v-model="name" class="input" :placeholder="props.kind === 'leader' ? '例如：周 leader' : '例如：家庭账本'" autofocus />
+      </label>
+      <label v-if="props.kind === 'leader'" class="field">
+        <span class="field-label">Runtime</span>
+        <select v-model="runtime" class="select">
+          <option>DSH</option><option>Codex</option><option>Claude Code</option><option>Pi</option>
+        </select>
+      </label>
+      <div class="create-actions">
+        <Button type="button" :on-click="props.onClose">取消</Button>
+        <Button type="submit" variant="solid" :disabled="!name.trim()">创建</Button>
+      </div>
+    </form>
+  </div>
+</template>

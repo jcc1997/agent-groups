@@ -8,6 +8,7 @@ import { routePath } from '../../router'
 import BoardContent from '../room/BoardContent.vue'
 import Avatar from '../ui/Avatar.vue'
 import Button from '../ui/Button.vue'
+import CreateDialog from '../ui/CreateDialog.vue'
 import Field from '../ui/Field.vue'
 import Icon from '../Icon.vue'
 import IconButton from '../ui/IconButton.vue'
@@ -22,8 +23,10 @@ const props = defineProps<{
   projects: Project[]
   leaders: Leader[]
   onNavigate: (path: string) => void
+  onCreateProject: (value: { name: string }) => void
 }>()
 
+const showCreate = ref(false)
 const projectId = computed(() => {
   if (props.route.name === 'project') return props.route.projectId
   if (props.route.name === 'project-settings') return props.route.projectId
@@ -125,7 +128,7 @@ function toggleTask(id: string) {
 <template>
   <section class="desktop-project-page">
     <PageHeader title="项目">
-      <template #actions><Button>＋ 创建项目</Button></template>
+      <template #actions><Button :on-click="() => showCreate = true">＋ 创建项目</Button></template>
     </PageHeader>
 
     <SplitLayout variant="directory" class="project-page">
@@ -346,6 +349,12 @@ function toggleTask(id: string) {
         </template>
       </div>
     </SplitLayout>
+    <CreateDialog
+    v-if="showCreate"
+    kind="project"
+    :on-close="() => showCreate = false"
+    :on-submit="(value) => { props.onCreateProject(value); showCreate = false }"
+  />
   </section>
 </template>
 

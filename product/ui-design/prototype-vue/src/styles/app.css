@@ -1485,3 +1485,32 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 /* Avatar wrapper must participate in the boss grid just like the avatar did. */
 .msg.boss > .msg-avatar-wrap { order: 2; }
 .msg.boss > .ui-message__body { order: 1; }
+
+/* Shared create dialog */
+.create-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: grid;
+  place-items: center;
+  padding: var(--space-4);
+  background: rgba(27, 26, 23, .38);
+}
+.create-dialog {
+  width: min(420px, 100%);
+  background: var(--sheet);
+  border: 1px solid var(--hair-strong);
+  border-radius: 12px;
+  padding: var(--space-5);
+  display: grid;
+  gap: var(--space-4);
+  box-shadow: 0 24px 60px -28px rgba(0, 0, 0, .45);
+}
+.create-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); }
+.create-dialog-head h2 { font-family: var(--serif); font-size: 24px; font-weight: 500; margin-top: var(--space-1); }
+.create-close { border: 0; background: none; color: var(--muted); font-size: 22px; line-height: 1; }
+.create-actions { display: flex; justify-content: flex-end; gap: var(--space-1-5); }
+@media (max-width: 720px) {
+  .create-backdrop { align-items: end; padding: 0; }
+  .create-dialog { width: 100%; border-radius: 14px 14px 0 0; padding: var(--space-5) var(--space-4) calc(var(--space-5) + var(--safe-bottom)); }
+}
