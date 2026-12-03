@@ -5,7 +5,7 @@
 - 机器可读 token：[`theme-tokens.json`](theme-tokens.json)
 - 方向：「简报台 / The Brief」
 - 参考：Linear / Vercel Geist / Stripe / Raycast / Notion
-- 实现载体：单文件 HTML 原型 `prototype/index.html`
+- 实现载体：当前 Vue 原型 `prototype-vue/`；旧单文件 `prototype/index.html` 保留为视觉基准
 - 原则：只改视觉表达，不改信息架构、功能与交互流程
 
 ## 1. 气质

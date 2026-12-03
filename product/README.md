@@ -44,9 +44,10 @@
 | [10-metrics-and-acceptance.md](10-metrics-and-acceptance.md) | 产品指标与流程验收 |
 | [11-open-questions.md](11-open-questions.md) | 产品决策与剩余待定 |
 | [12-changelog.md](12-changelog.md) | 版本与决策记录 |
-| [13-prototype.md](13-prototype.md) | 可点击原型说明与入口（canonical 在 ui-design/prototype） |
+| [13-prototype.md](13-prototype.md) | 可点击原型说明与入口（canonical 在 ui-design/prototype-vue） |
 | [prototype/](prototype/) | 历史功能原型（旧视觉） |
-| [../ui-design/prototype/](../ui-design/prototype/index.html) | 当前 canonical 单文件原型 |
+| [../ui-design/prototype/](../ui-design/prototype/index.html) | 旧单文件 HTML 原型（视觉/fidelity 参考） |
+| [../ui-design/prototype-vue/](../ui-design/prototype-vue/) | 当前 canonical Vue 原型（Desktop/Mobile Shell 拆分） |
 | [../ui-design/ui-framework.md](../ui-design/ui-framework.md) | Layer 1 通用 UI 设计框架 |
 | [../ui-design/visual-system.md](../ui-design/visual-system.md) | Layer 2 项目视觉系统 |
 | [../ui-design/theme-tokens.json](../ui-design/theme-tokens.json) | 项目主题 token（机器可读） |
@@ -59,7 +60,7 @@
 | [ui-design/spacing-system.md](ui-design/spacing-system.md) | 间距/布局 token、CSS 分层、组件间距表与视觉回归 |
 | [review/vue-prototype-acceptance.md](review/vue-prototype-acceptance.md) | Vue 原型验收入口 |
 
-## v1.5 完成度
+## v1.6 完成度
 
 
 - 产品形态、访问方式、安装/runtime、信息架构、核心流程已成型；
@@ -70,6 +71,6 @@
 - 全局搜索、niuma 团队管理、设置页 Agents 列表/状态/目录、数据/版本管理等系统设置；
 - 需求决议白板：多页、所有会议共用、当前最新决议，含技术调研/验证引用。
 - Leader 配置页覆盖提示词分层、skills、工具与权限；
-- 项目页需求/知识库可点击进入详情，不再用弹窗；
-- 可点击原型：单文件 `product/prototype/index.html`（含引导、设置、状态演示、截图，说明见 13）；
+- 项目页需求/知识库可点击进入详情；Vue 原型已有需求详情路由、知识库文件阅读、需求白板；
+- 可点击原型：`product/ui-design/prototype-vue/`（Vue 3.6 Vapor；旧单文件 HTML 原型保留为视觉参考）；
 - 产品决策与剩余待定记录在 11；UI 风格候选在 14。

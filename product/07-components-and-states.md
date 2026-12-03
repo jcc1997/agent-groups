@@ -7,8 +7,8 @@
 | `LeaderRow` | leader 列表行 | 默认 / 选中 / 待办 / 知会 |
 | `RoomTabs` | 房间切换 | 直聊 / 会议 / 验收 / 关闭 |
 | `RoomContextCard` | 房间上下文卡 | 会议 / 验收 / 审批 / 知会 |
-| `ProjectNav` | 项目页内切换 | 项目列表 / 需求详情 / 知识库详情 |
-| `CreateLeaderForm` | 创建 leader | 默认 / 校验错误 / 提交中 / runtime 不可用 |
+| `ProjectTree` | 项目/需求/知识库文件树 | 展开 / 收起 / 选中 |
+| `CreateDialog` | 创建 leader / 项目 | 默认 / 校验错误 / 提交中 |
 | `AgentStatus` | leader/agent 状态 | idle / busy / stalled / offline |
 | `EvidenceList` | 验收证据 | 可打开 / 链接失效 / 加载中 |
 | `DecisionBlock` | 选项与风险 | 单选 / 已决定 / 已取消 |
@@ -16,6 +16,9 @@
 | `EmptyState` | 空页面 | 有引导 / 无引导 |
 | `ErrorBanner` | 连接/接口错误 | 重试中 / 已恢复 |
 | `TokenField` | 访问 token | 隐藏/显示、复制成功 |
+| `ComposerToken` | @成员 / 白板节点 | mention / page / 原子删除 / 高亮 |
+| `ThreadBlock` | 消息线程 | 收起 / 展开 / 懒渲染 |
+| `AcceptanceCard` | 验收消息卡 | 待裁决 / 通过 / 打回 |
 | `RuntimeBadge` | runtime 状态 | ready / missing / unauthenticated / unsupported / error |
 | `PageHeader` | 页面标题/操作 | 普通 / sticky |
 | `BottomNav` | 手机底部导航 | Leader/项目/设置 |
@@ -50,9 +53,9 @@
 
 | 断点 | 行为 |
 |---|---|
-| ≥ 1024px | 左侧导航 + 主内容 |
-| 768–1023px | 收起导航为图标/抽屉 |
-| < 768px | 单列；列表进入详情；按钮全宽 |
+| ≥ 1200px | 桌面 shell：全局左导航 + 主内容 |
+| 721–1199px | 中间宽度：桌面 shell / 会议浮层布局 |
+| ≤ 720px | mobile shell：页面栈、底部 tab、contextbar |
 
 手机与桌面功能完全一致：Leader、直聊/会议/验收房间、项目、设置都可操作。
 

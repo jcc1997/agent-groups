@@ -29,9 +29,9 @@ Leader（默认首页）
 ### 左侧 leader 列表
 
 - 每个 leader 一行；
-- 显示名字、runtime、状态、待办类型/知会、一句话摘要、等待时长；
+- 显示名字、runtime、状态、待办类型/知会、最后一条消息摘要；
 - 有待办的 leader 在前；只有知会的 leader 也在列表；
-- 点击 leader：打开该 leader 的当前房间。
+- 桌面：点击只选中 leader；点击/focus 右侧房间才展开。mobile：点击进入房间详情。
 
 ### 右侧：房间
 
@@ -69,9 +69,10 @@ Leader（默认）
 项目
 ├─ 项目列表
 └─ 项目详情
-   ├─ 需求列表
+   ├─ 需求列表（桌面 tree / mobile 卡片）
    ├─ 需求详情
-   └─ 知识库（全部可见）
+   ├─ 需求白板
+   └─ 知识库文件树 / 文件阅读
 设置
 ├─ 访问（token）
 ├─ Agent 运行时
@@ -91,14 +92,17 @@ Leader（默认）
 ## 6. 导航与深链
 
 - 深链包含 leader 和房间：`#/leaders/<leaderId>/<room>`
+- 需求详情：`#/projects/<projectId>/requirement/<requirementId>`
+- 知识库文件：`#/projects/<projectId>/knowledge/<fileId>`
 - 会议/验收关闭后深链回落到直聊；
 - 无 token/失效 token 跳访问页。
 
 ## 7. 响应式
 
 - 手机与桌面功能完全一致；
-- 桌面：leader 列表 + 房间；
-- 手机：列表 → 房间详情（返回）；底部 tab：Leader / 项目 / 设置。
+- 桌面：全局左导航 + leader 列表/房间 master-detail；点击 leader 只选中，focus 右侧才展开；
+- 手机：页面栈；列表 → 房间详情（contextbar 返回）；底部 tab：Leader / 项目 / 设置；
+- 会议按宽度三套：≥1200 分栏、721–1199 浮层、≤720 页面栈 + tabs。
 
 ## 8. 主题、语言、PWA、风格
 

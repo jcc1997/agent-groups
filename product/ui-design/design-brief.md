@@ -1,5 +1,8 @@
 # Agent Groups 视觉设计说明
 
+> 说明：本文是首版 HTML 原型的视觉基准，部分交互字段（如等待时长、验收无评论线程）已被当前 Vue 原型取代；交互真相以 `product/screens/*` 与 `15-ui-interaction-spec.md` 为准。
+
+
 - 版本：v1.0（2026-11-27）
 - 范围：只做视觉与表达，不改信息架构、页面结构、功能与交互流程
 - 交付：`product/ui-design/prototype/index.html`（单文件，可直接双击打开）
