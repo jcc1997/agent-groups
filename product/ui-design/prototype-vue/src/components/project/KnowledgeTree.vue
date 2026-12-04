@@ -8,7 +8,7 @@ const props = defineProps<{
   onSelectFile: (id: string) => void
 }>()
 
-const expanded = ref<Record<string, boolean>>({ docs: true, requirements: true })
+const expanded = ref<Record<string, boolean>>({})
 const byId = new Map(knowledgeTree.map((item) => [item.id, item]))
 
 function ancestorsExpanded(item: KnowledgeNode): boolean {
