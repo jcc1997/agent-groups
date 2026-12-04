@@ -3,6 +3,16 @@
 - 日期：2026-12-04 · 状态：未决（待 spike + boss 确认）
 - 先读：[MVP 技术基线](MVP-BASELINE.md)
 
+## 需要你拍板
+
+**hub 用 Node/TypeScript 继续，还是用 Go/Rust 重写？**
+
+- Node：复用 MVP 领域代码/测试，最快；风险是单二进制与分发。
+- Go：单二进制和进程管理更自然；需要重写 hub。
+- Rust：收益不确定，成本最高。
+
+建议：先做 Node 单二进制 spike；如果 Node SEA 不能接受，再迁 Go。不要在没有打包证据前直接重写。
+
 ## MVP 实现事实
 
 - hub 是 Node.js + TypeScript ESM，Node `>=24.9`；

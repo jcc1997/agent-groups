@@ -3,6 +3,12 @@
 - 日期：2026-12-04 · 状态：提议（待 spike + boss 确认）
 - 先读：[MVP 技术基线](MVP-BASELINE.md)
 
+## 需要你拍板
+
+**v2 是否继续 SQLite？**
+
+建议继续 SQLite，按新对象模型重做 schema；不把 MVP 的表结构当产品 schema。
+
 ## MVP 实现事实
 
 - 单文件 SQLite：`<AG_HOME>/hub.db`（默认 `~/.agent-groups/hub.db`）；

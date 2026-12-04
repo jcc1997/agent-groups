@@ -3,6 +3,16 @@
 - 日期：2026-12-04 · 状态：未决（待 spike）
 - 上游：Stage 2 架构与选型
 
+## 需要你拍板
+
+**hub 与 adapter 用哪种本地传输？**
+
+- unix socket + JSONL 帧（MVP 已实现，DSH 插件要求）；
+- stdio + JSON-RPC（更适合独立 adapter 子进程）；
+- HTTP/SSE（更适合远程，但首版增加端口/鉴权复杂度）。
+
+建议：首版沿用 unix socket + JSONL；为后续 adapter 预留协议版本，不要同时维护两套。
+
 ## 先澄清事实
 
 MVP 的 hub ↔ DSH 插件通道是 **unix socket + 每行一个 JSON 帧（JSONL frames）**（`platform/runtime-client.ts`），不是 stdio JSON-RPC。Stage 2 还没有决定沿用哪条协议。

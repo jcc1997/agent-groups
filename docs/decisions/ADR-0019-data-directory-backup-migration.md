@@ -3,6 +3,12 @@
 - 日期：2026-12-04 · 状态：提议（待 spike + boss 确认）
 - 先读：[MVP 技术基线](MVP-BASELINE.md)
 
+## 需要你拍板
+
+**备份/迁移首版做到什么程度？**
+
+建议：保持 `~/.agent-groups` 目录结构；提供手动 `backup/restore/export`；迁移事务化；不做自动定时备份。
+
 ## MVP 实现事实
 
 - 固定根目录 `~/.agent-groups`（`AG_HOME` 可覆盖）；

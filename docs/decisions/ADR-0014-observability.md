@@ -3,6 +3,12 @@
 - 日期：2026-12-04 · 状态：提议（待 spike + boss 确认）
 - 先读：[MVP 技术基线](MVP-BASELINE.md)
 
+## 需要你拍板
+
+**默认可观测做到哪一层？**
+
+建议：本地 trace/log + 健康摘要；OTel/远程导出可选，不默认开启；不做云端遥测。
+
 ## MVP 实现事实
 
 - hub 侧 `Trace` 追加 `<AG_HOME>/trace.jsonl`，写入前对 token/API key 等字段脱敏；

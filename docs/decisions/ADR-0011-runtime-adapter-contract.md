@@ -3,6 +3,17 @@
 - 日期：2026-12-04 · 状态：提议（待 spike + boss 确认）
 - 先读：[MVP 技术基线](MVP-BASELINE.md)
 
+## 需要你拍板
+
+这不是让你决定“DSH 插件怎么写”，而是要定四条产品级运行时策略：
+
+1. v1 支持哪些 runtime：只 DSH / DSH + Codex / 四个全做；
+2. agent 创建后能否换 runtime：不允许热换（换 = 新 agent/新会话）/ 允许热换；
+3. runtime 能力不足（例如没有 steer）怎么处理：显式报错 / 平台降级并标记；
+4. 适配器契约：沿用 `AgentRuntime`/`AgentHandle` 原生原语，还是改成统一 `send(mode)`。
+
+建议：v1 先 DSH + 稳定适配器契约；不支持热换 runtime；能力不足显式标记；沿用原生原语。
+
 ## 先澄清概念
 
 “runtime”不是某个具体产品，也不是平台领域对象。按既有架构：

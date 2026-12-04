@@ -1,6 +1,7 @@
-# ADR-0003：DSH 用它自己的网关驱动，不用 ACP
+# ADR-0003：DSH Web 网关（MVP 历史废弃）
 
-- 日期：2026-11-22 · 状态：已定
+- 日期：2026-11-22 · 状态：**历史废弃，不是当前实现**
+- 说明：MVP 后续验证认为网关是 Web UI 内部 API，正式实现改用 Host-only 插件 + unix socket。当前不要按本 ADR 实施；见 `docs/validation.md`、`docs/decisions/MVP-BASELINE.md`。
 
 ## 背景
 
