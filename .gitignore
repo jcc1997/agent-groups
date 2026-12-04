@@ -18,4 +18,4 @@ mvp/samples/kb-aigc/
 mvp/samples/kb-demo/
 
 # Vue prototype build output
-product/ui-design/prototype-vue/dist/
+docs/stage1/ui-design/prototype-vue/dist/

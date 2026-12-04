@@ -1,6 +1,6 @@
 # Agent Groups · MVP（单一文档）
 
-> **历史文档（2026-11-27 冻结）**：MVP 仅用于验证，代码与本文都不再演进。结论与 v2 输入见 [`docs/mvp-final/`](mvp-final/README.md)。
+> **历史文档（2026-11-27 冻结）**：MVP 仅用于验证，代码与本文都不再演进。结论与 v2 输入见 [`mvp-final/`](mvp-final/README.md)。
 
 
 > 实施状态（2026-11-25）：
