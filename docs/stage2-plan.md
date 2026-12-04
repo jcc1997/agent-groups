@@ -68,7 +68,7 @@ docs/decisions/v2/
 
 已产出 v2 ADR 初稿：[`docs/decisions/v2/`](../decisions/v2/README.md)。
 
-- [x] 第一批 ADR 初稿（001/002/003）；ADR-v2-002 基于 MVP 插件路径提议，ADR-v2-003 未决，均待 spike；
+- [x] 第一批 ADR 初稿（001/002/003）；已补 MVP 技术基线，ADR-v2-001/002/003 均待 spike；
 - [ ] spike 实施与证据（Go 二进制/DSH 网关/adapter 协议）；
 - [ ] 结论落档；
 - [ ] boss 评审。
