@@ -1,6 +1,6 @@
 # Visual Regression Report — 原 HTML vs Vue 原型
 
-- 生成时间：2026/12/4 14:20:05（2026-12-04T06:20:05.363Z）
+- 生成时间：2026/12/4 14:22:39（2026-12-04T06:22:39.552Z）
 - 运行命令：`node scripts/visual-diff.mjs`
 - 输出目录：`visual-diff/`
 - 浏览器：Chrome/158.0.8127.108（headless，deviceScaleFactor=1）
@@ -95,7 +95,7 @@
 
 | 视口 | 可比性 | Diff / Total | Ratio | 稳定性 drift（原始 / Vue） | 耗时 | 文件 |
 | --- | --- | --- | ---: | --- | ---: | --- |
-| 1440x1000 | 可比 | 36,130 / 1,440,000 | 2.51% | 0 px / 0 px ✓ | 3.5s | [original](1440x1000/direct-l2-original.png) / [vue](1440x1000/direct-l2-vue.png) / [diff](1440x1000/direct-l2-diff.png) |
+| 1440x1000 | 可比 | 36,130 / 1,440,000 | 2.51% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/direct-l2-original.png) / [vue](1440x1000/direct-l2-vue.png) / [diff](1440x1000/direct-l2-diff.png) |
 | 1024x900 | 可比 | 31,862 / 921,600 | 3.46% | 0 px / 0 px ✓ | 3.5s | [original](1024x900/direct-l2-original.png) / [vue](1024x900/direct-l2-vue.png) / [diff](1024x900/direct-l2-diff.png) |
 | 390x844 | 可比 | 20,082 / 329,160 | 6.10% | 0 px / 0 px ✓ | 3.0s | [original](390x844/direct-l2-original.png) / [vue](390x844/direct-l2-vue.png) / [diff](390x844/direct-l2-diff.png) |
 
@@ -109,7 +109,7 @@
 | 视口 | 可比性 | Diff / Total | Ratio | 稳定性 drift（原始 / Vue） | 耗时 | 文件 |
 | --- | --- | --- | ---: | --- | ---: | --- |
 | 1440x1000 | 不可比（结构性） | 35,864 / 1,440,000 | 2.49% | 0 px / 0 px ✓ | 3.6s | [original](1440x1000/meeting-l1-original.png) / [vue](1440x1000/meeting-l1-vue.png) / [diff](1440x1000/meeting-l1-diff.png) |
-| 1024x900 | 不可比（结构性） | 30,563 / 921,600 | 3.32% | 0 px / 0 px ✓ | 3.6s | [original](1024x900/meeting-l1-original.png) / [vue](1024x900/meeting-l1-vue.png) / [diff](1024x900/meeting-l1-diff.png) |
+| 1024x900 | 不可比（结构性） | 30,563 / 921,600 | 3.32% | 0 px / 0 px ✓ | 3.5s | [original](1024x900/meeting-l1-original.png) / [vue](1024x900/meeting-l1-vue.png) / [diff](1024x900/meeting-l1-diff.png) |
 | 390x844 | 不可比（结构性） | 15,283 / 329,160 | 4.64% | 0 px / 0 px ✓ | 3.0s | [original](390x844/meeting-l1-original.png) / [vue](390x844/meeting-l1-vue.png) / [diff](390x844/meeting-l1-diff.png) |
 
 ## 布局特征（辅助判断结构性差异）

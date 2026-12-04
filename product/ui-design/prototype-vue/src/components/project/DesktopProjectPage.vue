@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { Leader, Project, Requirement, Route } from '../../types'
 import { boardPages } from '../../data'
 import { findLeader, requirementStatusLabel, taskStatusLabel } from '../../lib/project'
@@ -39,15 +39,6 @@ const isSettings = computed(() => props.route.name === 'project-settings')
 const routeRequirementId = computed(() =>
   props.route.name === 'project-requirement' ? props.route.requirementId : '',
 )
-watch(routeRequirementId, (id) => {
-  if (id) {
-    selectedReqId.value = id
-    view.value = 'requirement'
-  } else if (props.route.name === 'project') {
-    selectedReqId.value = ''
-    view.value = 'overview'
-  }
-}, { immediate: true })
 const knowledgeFile = computed(() =>
   props.route.name === 'project-knowledge' ? findKnowledgeFile(props.route.fileId) : undefined,
 )
@@ -61,6 +52,17 @@ const selectedReqId = ref('')
 const expandedTaskId = ref('')
 const expandedReqId = ref('')
 const boardPageId = ref('p1')
+
+watch(routeRequirementId, (id) => {
+  if (id) {
+    selectedReqId.value = id
+    view.value = 'requirement'
+  } else if (props.route.name === 'project') {
+    selectedReqId.value = ''
+    view.value = 'overview'
+  }
+}, { immediate: true })
+
 
 const selectedReq = computed<Requirement | undefined>(() =>
   project.value?.requirements.find((req) => req.id === selectedReqId.value),
@@ -134,6 +136,13 @@ function backToRequirement() {
 }
 function toggleTask(id: string) {
   expandedTaskId.value = expandedTaskId.value === id ? '' : id
+}
+function openTaskFromTree(req: Requirement, task: Requirement['tasks'][number]) {
+  selectedReqId.value = req.id
+  view.value = 'requirement'
+  nextTick(() => {
+    expandedTaskId.value = task.id
+  })
 }
 </script>
 
@@ -251,11 +260,17 @@ function toggleTask(id: string) {
               <div v-if="expandedReqId === req.id" class="requirement-tree-body">
                 <p class="requirement-tree-goal">{{ req.goal }}</p>
                 <div class="requirement-tree-tasks">
-                  <div v-for="task in req.tasks" :key="task.id" class="requirement-tree-task">
+                  <button
+                    v-for="task in req.tasks"
+                    :key="task.id"
+                    type="button"
+                    class="requirement-tree-task"
+                    @click="openTaskFromTree(req, task)"
+                  >
                     <span class="requirement-tree-task-title">{{ task.title }}</span>
                     <span class="requirement-tree-task-owner">{{ task.owner }}</span>
                     <span class="task-status" :class="task.status">{{ taskStatusLabel(task.status) }}</span>
-                  </div>
+                  </button>
                 </div>
               </div>
             </article>
