@@ -6,9 +6,9 @@
 ## MVP 实现事实
 
 - 平台不管理模型 key、不代用户配置 runtime；
-- `scripts/run-metrics.mjs` 是 run 级统计脚本，覆盖需求/任务/验收/房间/线程/对话字数/工具调用/空档/知识库，**没有 token 或 cost 统计**；
-- 没有在线预算、限额、告警或强制停止；
-- 运行记录里可能有 runtime usage 原始数据，但平台尚未聚合，不能假设已有成本能力。
+- `scripts/run-metrics.mjs` 是 run 级统计脚本，覆盖需求/任务/验收/房间/线程/对话字数/工具调用/空档/知识库；
+- MVP 没有 token/cost 统计、预算或限额，这是验证版本的预期范围，不是缺陷发现；
+- 运行记录里可能有 runtime usage 原始数据，但平台尚未聚合；ADR 要决定 v2 是否提供、以及提供到什么程度。
 
 证据：`scripts/run-metrics.mjs`、`product/10-metrics-and-acceptance.md`、`platform/trace.ts`。
 

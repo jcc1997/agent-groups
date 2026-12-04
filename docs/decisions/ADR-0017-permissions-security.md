@@ -7,7 +7,7 @@
 
 - 默认只监听 `127.0.0.1`；
 - 产品文档要求 token 保护访问，token 启动时生成、前端存 sessionStorage、可刷新；
-- **MVP hub HTTP API 实际未做 token 鉴权**（`hub/api.ts` 未见 token 校验）；这是已知缺口，不能当成 Stage 2 设计；
+- MVP 是验证版本，HTTP API 未完成 token 鉴权属于预期内的未完成项；这里记录它是为了说明**不能把 MVP 现状当成 v2 的安全设计**，不是把缺口当发现；
 - agent ↔ hub 的 unix socket 有 `hubToken` 握手校验；
 - 运行时权限模式默认 `danger-full-access`（`AG_PERMISSION_MODE`），审批桥接存在；
 - 没有账号/角色/多租户/RBAC。

@@ -4,6 +4,8 @@ MVP 决策编号：`ADR-0001`–`ADR-0009`。Stage 2 技术决策从 `ADR-0010` 
 
 所有 Stage 2 技术 ADR 必须先对照 [MVP 技术基线](MVP-BASELINE.md)，并在开头写「MVP 实现事实」。
 
+MVP 是验证版本，不是完整产品；ADR 不把 MVP 未完成项当发现，也不以 MVP 为功能清单，只把已验证的机制和硬约束作为输入。
+
 | ADR | 主题 | 状态 |
 |---|---|---|
 | [ADR-0010](ADR-0010-hub-runtime.md) | hub runtime 选型 | 未决，待 spike |
