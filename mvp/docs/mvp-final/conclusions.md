@@ -1,7 +1,7 @@
 # Agent Groups MVP 报告
 
 > 本文是 **MVP 阶段唯一参考文档**：从「完全不了解这个项目」开始，读完应知道我们在做什么、MVP 做了什么、验证了什么、结论是什么、后续大致怎么走。
-> 历史设计稿 [`docs/mvp.md`](../mvp.md) 仅作存档，不再维护；本文与 [`v2-inputs.md`](v2-inputs.md)、[`../roadmap-v2.md`](../roadmap-v2.md) 共同构成 MVP 收口。
+> 历史设计稿 [`docs/mvp.md`](../mvp.md) 仅作存档，不再维护；本文与 [`v2-inputs.md`](v2-inputs.md)、[`../../../docs/roadmap-v2.md`](../../../docs/roadmap-v2.md) 共同构成 MVP 收口。
 
 - 阶段：MVP（验证原型）
 - 状态：已冻结（2026-11-27）
@@ -507,7 +507,7 @@ MVP 代码只作为参考，不作为 v2 代码基础。
 
 ### 8.4 阶段路线
 
-Stage 1 产品定义 → Stage 2 架构选型 → Stage 3 工程底座 → Stage 4 按里程碑重建 → Stage 5 真实使用发布。详见 [`docs/roadmap-v2.md`](../roadmap-v2.md)。
+Stage 1 产品定义 → Stage 2 架构选型 → Stage 3 工程底座 → Stage 4 按里程碑重建 → Stage 5 真实使用发布。详见 [`docs/roadmap-v2.md`](../../../docs/roadmap-v2.md)。
 
 ---
 

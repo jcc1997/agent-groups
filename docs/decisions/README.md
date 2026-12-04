@@ -1,6 +1,6 @@
 # ADR 索引（Stage 2）
 
-本目录只放当前 Stage 2 决策；MVP 历史决策和实现基线在 [`docs/mvp-final/decisions/`](../mvp-final/decisions/README.md)，不属于当前决策。
+本目录只放当前 Stage 2 决策；MVP 历史决策和实现基线在 [`docs/mvp-final/decisions/`](../../mvp/docs/mvp-final/decisions/README.md)，不属于当前决策。
 
 每个 ADR 都包含「需要你拍板」；没有明确决策点的不进入本目录。
 

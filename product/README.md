@@ -4,7 +4,7 @@
 - 日期：2026-12-03
 - 说明：本目录只描述**产品行为**（形态、交互、体验、文案、状态），不写版本范围、里程碑与技术实现。
   - 版本范围/推进节奏：见 [`docs/roadmap-v2.md`](../docs/roadmap-v2.md)
-  - MVP 结论与资产：见 [`docs/mvp-final/`](../docs/mvp-final/README.md)
+  - MVP 结论与资产：见 [`mvp/docs/mvp-final/`](../mvp/docs/mvp-final/README.md)
 
 ## 文档索引
 

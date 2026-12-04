@@ -15,7 +15,7 @@
 
 ## 参考
 
-MVP 验证证据见 [`docs/mvp-final/decisions/MVP-BASELINE.md`](../mvp-final/decisions/MVP-BASELINE.md)；本 ADR 只记录 Stage 2 决策，不复述 MVP 实现。
+MVP 验证证据见 [`mvp/docs/mvp-final/decisions/MVP-BASELINE.md`](../../mvp/docs/mvp-final/decisions/MVP-BASELINE.md)；本 ADR 只记录 Stage 2 决策，不复述 MVP 实现。
 
 ## 选项
 

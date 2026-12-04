@@ -11,7 +11,7 @@
 
 ## ADR 编号约定
 
-MVP 历史决策归档在 `docs/mvp-final/decisions/`；当前 Stage 2 ADR 从 `ADR-0001` 重新编号，目录只放当前决策。
+MVP 历史决策归档在 `mvp/docs/mvp-final/decisions/`；当前 Stage 2 ADR 从 `ADR-0001` 重新编号，目录只放当前决策。
 
 Stage 2 新建：
 

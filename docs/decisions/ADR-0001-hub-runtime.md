@@ -1,7 +1,7 @@
 # ADR-0001：hub runtime 选型（未决）
 
 - 日期：2026-12-04 · 状态：未决（待 spike + boss 确认）
-- 先读：[MVP 技术基线](../mvp-final/decisions/MVP-BASELINE.md)
+- 先读：[MVP 技术基线](../../mvp/docs/mvp-final/decisions/MVP-BASELINE.md)
 
 ## 需要你拍板
 
@@ -15,7 +15,7 @@
 
 ## 参考
 
-MVP 验证证据见 [`docs/mvp-final/decisions/MVP-BASELINE.md`](../mvp-final/decisions/MVP-BASELINE.md)；本 ADR 只记录 Stage 2 决策，不复述 MVP 实现。
+MVP 验证证据见 [`mvp/docs/mvp-final/decisions/MVP-BASELINE.md`](../../mvp/docs/mvp-final/decisions/MVP-BASELINE.md)；本 ADR 只记录 Stage 2 决策，不复述 MVP 实现。
 
 ## 选项（必须对照 MVP）
 

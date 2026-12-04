@@ -146,8 +146,8 @@
 ## 11. 技术路线
 
 - 方向：块 + markdown，Milkdown Crepe；
-- 调研：[`docs/research-whiteboard.md`](../../docs/research-whiteboard.md)、[`docs/design-whiteboard.md`](../../docs/design-whiteboard.md)；
-- spike：[`docs/validation-whiteboard.md`](../../docs/validation-whiteboard.md)：规范形态下 0-diff、`^id` 保真、局部写、mermaid 通过；
+- 调研：[`docs/research-whiteboard.md`](../../mvp/docs/research-whiteboard.md)、[`docs/design-whiteboard.md`](../../mvp/docs/design-whiteboard.md)；
+- spike：[`docs/validation-whiteboard.md`](../../mvp/docs/validation-whiteboard.md)：规范形态下 0-diff、`^id` 保真、局部写、mermaid 通过；
 - 多页建议：`board/manifest.json` + `pages/p1-范围.md`… 每页独立 markdown，保留页级局部写与幂等保存；
 - 约束：平台序列化器唯一写入口、代码块 id 写块内末行注释、冲突 compare-and-swap；
 - 多页/共享白板的产品级验证待补。

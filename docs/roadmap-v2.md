@@ -21,10 +21,10 @@
 
 产出：
 
-- [`docs/mvp-final/README.md`](mvp-final/README.md)
-- [`docs/mvp-final/conclusions.md`](mvp-final/conclusions.md)
-- [`docs/mvp-final/v2-inputs.md`](mvp-final/v2-inputs.md)
-- [`docs/mvp-final/evidence.md`](mvp-final/evidence.md)
+- [`mvp/docs/mvp-final/README.md`](../mvp/docs/mvp-final/README.md)
+- [`mvp/docs/mvp-final/conclusions.md`](../mvp/docs/mvp-final/conclusions.md)
+- [`mvp/docs/mvp-final/v2-inputs.md`](../mvp/docs/mvp-final/v2-inputs.md)
+- [`mvp/docs/mvp-final/evidence.md`](../mvp/docs/mvp-final/evidence.md)
 
 结论：MVP 验证了核心链路和角色模型；代码冻结，不作为 v2 基础。
 

@@ -5,14 +5,17 @@ web/dist/
 *.pid
 .DS_Store
 
-# 大型运行证据 / 技术 spike，不纳入日常知识仓库
-runs/
-spike/
+# MVP 大型运行证据 / 技术 spike
+mvp/runs/
+mvp/spike/
+mvp/logs/
+mvp/data/
+mvp/web/dist/
 .dsh-session-repair/
 
-# 嵌套的测试仓库，不纳入父仓库
-samples/kb-aigc/
-samples/kb-demo/
+# 嵌套的测试仓库
+mvp/samples/kb-aigc/
+mvp/samples/kb-demo/
 
 # Vue prototype build output
 product/ui-design/prototype-vue/dist/
