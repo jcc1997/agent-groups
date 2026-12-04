@@ -66,7 +66,9 @@ docs/decisions/v2/
 
 ## 当前状态
 
-- [ ] 第一批 ADR 启动；
-- [ ] spike 计划与负责人/环境确定；
+已产出 v2 ADR 初稿：[`docs/decisions/v2/`](../decisions/v2/README.md)。
+
+- [x] 第一批 ADR 初稿（001/002/003）；
+- [ ] spike 实施与证据（Go 二进制/DSH 网关/adapter 协议）；
 - [ ] 结论落档；
 - [ ] boss 评审。
