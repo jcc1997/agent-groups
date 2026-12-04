@@ -1,7 +1,7 @@
-# ADR-0018：成本核算与控制（提议）
+# ADR-0009：成本核算与控制（提议）
 
 - 日期：2026-12-04 · 状态：提议（待 spike + boss 确认）
-- 先读：[MVP 技术基线](MVP-BASELINE.md)
+- 先读：[MVP 技术基线](../mvp-final/decisions/MVP-BASELINE.md)
 
 ## 需要你拍板
 
@@ -9,14 +9,9 @@
 
 建议：先记录和展示 usage/cost，做异常提示；不做预算硬限额；后续再加预算告警。
 
-## MVP 实现事实
+## 参考
 
-- 平台不管理模型 key、不代用户配置 runtime；
-- `scripts/run-metrics.mjs` 是 run 级统计脚本，覆盖需求/任务/验收/房间/线程/对话字数/工具调用/空档/知识库；
-- MVP 没有 token/cost 统计、预算或限额，这是验证版本的预期范围，不是缺陷发现；
-- 运行记录里可能有 runtime usage 原始数据，但平台尚未聚合；ADR 要决定 v2 是否提供、以及提供到什么程度。
-
-证据：`scripts/run-metrics.mjs`、`product/10-metrics-and-acceptance.md`、`platform/trace.ts`。
+MVP 验证证据见 [`docs/mvp-final/decisions/MVP-BASELINE.md`](../mvp-final/decisions/MVP-BASELINE.md)；本 ADR 只记录 Stage 2 决策，不复述 MVP 实现。
 
 ## 目标
 

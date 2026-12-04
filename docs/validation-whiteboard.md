@@ -1,7 +1,7 @@
 # 验证：白板（Crepe + 行尾 `^id` + markdown 真源）
 
 - 日期：2026-11-25
-- 对应：`docs/design-whiteboard.md` §5 最小验证、`docs/decisions/ADR-0009-whiteboard-block-markdown.md`「待验证（头号风险）」
+- 对应：`docs/design-whiteboard.md` §5 最小验证、`docs/mvp-final/decisions/MVP-ADR-0009-whiteboard-block-markdown.md`「待验证（头号风险）」
 - 目的：白板方向目前最大的未验证风险是「Crepe 打开 md 再保存，能不能保住 `^id` 和字节」。这份文档用可复跑的 spike 回答「**Crepe + `^id` + markdown 真源这条路线能不能走**」。
 - 产出：`spike/whiteboard/`（样本、可复跑脚本、每项证据）+ 本文
 - 环境：Node v24.21.0、`@milkdown/crepe@7.23.0`、`@milkdown/kit@7.23.0`、`mermaid@11.12.0`、`vite@6.3.5`、headless Chrome（`/Applications/Google Chrome.app`，`--remote-debugging-pipe`，零依赖 CDP 客户端）

@@ -1,7 +1,7 @@
-# ADR-0010：hub runtime 选型（未决）
+# ADR-0001：hub runtime 选型（未决）
 
 - 日期：2026-12-04 · 状态：未决（待 spike + boss 确认）
-- 先读：[MVP 技术基线](MVP-BASELINE.md)
+- 先读：[MVP 技术基线](../mvp-final/decisions/MVP-BASELINE.md)
 
 ## 需要你拍板
 
@@ -13,16 +13,9 @@
 
 建议：先做 Node 单二进制 spike；如果 Node SEA 不能接受，再迁 Go。不要在没有打包证据前直接重写。
 
-## MVP 实现事实
+## 参考
 
-- hub 是 Node.js + TypeScript ESM，Node `>=24.9`；
-- 使用 Node `http` 提供 JSON API、静态资源和 SSE；
-- 使用 Node `node:sqlite`（`DatabaseSync`，WAL）持久化；
-- 通过 unix socket 与 DSH Host-only 插件通信；
-- 启动/停止由 `hub/main.ts` 管理，`scripts/run-node.sh` 解析 Node；
-- 没有单二进制、没有桌面壳、没有签名/自动更新。
-
-证据：`package.json`、`hub/main.ts`、`hub/server.ts`、`platform/store.ts`、`platform/runtime-client.ts`、`scripts/run-node.sh`。
+MVP 验证证据见 [`docs/mvp-final/decisions/MVP-BASELINE.md`](../mvp-final/decisions/MVP-BASELINE.md)；本 ADR 只记录 Stage 2 决策，不复述 MVP 实现。
 
 ## 选项（必须对照 MVP）
 
@@ -52,4 +45,4 @@
 - hub 语言；
 - 单二进制打包方案；
 - 是否继续使用 Node `node:sqlite`；
-- 桌面壳与 hub 进程关系（见 ADR-0015）。
+- 桌面壳与 hub 进程关系（见 ADR-0006）。

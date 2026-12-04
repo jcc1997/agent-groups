@@ -1,7 +1,7 @@
-# ADR-0019：数据目录 / 备份 / 迁移（提议）
+# ADR-0010：数据目录 / 备份 / 迁移（提议）
 
 - 日期：2026-12-04 · 状态：提议（待 spike + boss 确认）
-- 先读：[MVP 技术基线](MVP-BASELINE.md)
+- 先读：[MVP 技术基线](../mvp-final/decisions/MVP-BASELINE.md)
 
 ## 需要你拍板
 
@@ -9,16 +9,9 @@
 
 建议：保持 `~/.agent-groups` 目录结构；提供手动 `backup/restore/export`；迁移事务化；不做自动定时备份。
 
-## MVP 实现事实
+## 参考
 
-- 固定根目录 `~/.agent-groups`（`AG_HOME` 可覆盖）；
-- 子目录：`agents/`、`workspaces/`、`projects/`、`roles/`、`skills/`、`logs/`；
-- DB：`<home>/hub.db`；socket/pid：`hub.sock`、`hub.pid`；
-- SQLite 迁移用 `user_version`，只追加；
-- 产品文档：备份 = 复制整个目录；首版不提供自动升级/迁移；1.0 后数据向前兼容；
-- 没有内置备份/恢复/迁移命令。
-
-证据：`platform/config.ts`、`platform/store.ts`、`product/03-install-and-runtime.md`、`product/02-product-form.md`。
+MVP 验证证据见 [`docs/mvp-final/decisions/MVP-BASELINE.md`](../mvp-final/decisions/MVP-BASELINE.md)；本 ADR 只记录 Stage 2 决策，不复述 MVP 实现。
 
 ## 目标
 

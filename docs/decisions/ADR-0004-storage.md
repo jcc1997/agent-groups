@@ -1,7 +1,7 @@
-# ADR-0013：存储（提议：继续 SQLite）
+# ADR-0004：存储（提议：继续 SQLite）
 
 - 日期：2026-12-04 · 状态：提议（待 spike + boss 确认）
-- 先读：[MVP 技术基线](MVP-BASELINE.md)
+- 先读：[MVP 技术基线](../mvp-final/decisions/MVP-BASELINE.md)
 
 ## 需要你拍板
 
@@ -9,15 +9,9 @@
 
 建议继续 SQLite，按新对象模型重做 schema；不把 MVP 的表结构当产品 schema。
 
-## MVP 实现事实
+## 参考
 
-- 单文件 SQLite：`<AG_HOME>/hub.db`（默认 `~/.agent-groups/hub.db`）；
-- 驱动：Node `node:sqlite` `DatabaseSync`；
-- WAL、`user_version` 迁移、事务、索引；
-- 已有 10 版迁移，覆盖 project/requirement/task/room/member/message/thread/cursor/agent/todo/delivery/approval/acceptance/image/container/worktree/audit/workspace_repo/subscription/meeting/boss_memory/agent_health/curator_job 等表；
-- ID 为 `前缀_时间base36+随机hex`；时间戳 ISO-8601 UTC。
-
-证据：`platform/store.ts`、`platform/config.ts`、`docs/decisions/ADR-0005-persistence.md`。
+MVP 验证证据见 [`docs/mvp-final/decisions/MVP-BASELINE.md`](../mvp-final/decisions/MVP-BASELINE.md)；本 ADR 只记录 Stage 2 决策，不复述 MVP 实现。
 
 ## 选项
 

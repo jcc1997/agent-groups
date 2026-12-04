@@ -1,7 +1,7 @@
-# ADR-0011：运行时适配器契约（提议）
+# ADR-0002：运行时适配器契约（提议）
 
 - 日期：2026-12-04 · 状态：提议（待 spike + boss 确认）
-- 先读：[MVP 技术基线](MVP-BASELINE.md)
+- 先读：[MVP 技术基线](../mvp-final/decisions/MVP-BASELINE.md)
 
 ## 需要你拍板
 
@@ -25,35 +25,9 @@
 
 所以本 ADR 决定的是 **AgentRuntime 适配器契约和能力模型**，不是“DSH runtime 用什么”。
 
-## MVP 架构事实
+## 参考
 
-`docs/td-runtime.md` 已经定义了运行时接口：
-
-```ts
-interface AgentRuntime {
-  spawn(spec: AgentSpec): Promise<AgentHandle>
-  attach(spec: AgentSpec): Promise<AgentHandle>
-}
-interface AgentHandle {
-  followup(input): Promise<void>
-  steer(input): Promise<void>
-  cancel(opts?): Promise<void>
-  decideApproval(requestId, outcome): Promise<void>
-  status(): 'starting'|'idle'|'running'|'offline'|'error'
-  onEvent(cb): () => void
-  stop(): Promise<void>
-}
-```
-
-设计原则（MVP 文档）：
-
-- 和运行时原生原语对齐，不把三种投递折叠成一个 `send(mode)`；
-- 适配器显式声明能力，不支持就报错，不静默降级；
-- 房间域只依赖端口，不依赖具体 runtime；
-- DSH 插件适配器、Codex app-server、Pi RPC 都是这个端口的实现；
-- DSH Host-only 插件是**已实现的一个适配器**，不是 runtime 架构本身。
-
-证据：`docs/td-runtime.md` §4、`docs/decisions/ADR-0001`、`ADR-0002`、`driver/plugin/`、`docs/validation-pi-agent.md`。
+MVP 验证证据见 [`docs/mvp-final/decisions/MVP-BASELINE.md`](../mvp-final/decisions/MVP-BASELINE.md)；本 ADR 只记录 Stage 2 决策，不复述 MVP 实现。
 
 ## 选项
 
@@ -72,7 +46,7 @@ interface AgentHandle {
 - 事件归一化为统一 `AgentEvent`；
 - DSH 适配器先实现，但只作为第一个适配器，不在领域层出现 DSH 概念；
 - 运行时不可用/能力不支持时结构化报错，平台显式降级并留痕；
-- 适配器进程边界/传输另见 ADR-0012。
+- 适配器进程边界/传输另见 ADR-0003。
 
 ## Spike 必须验证
 
@@ -84,7 +58,7 @@ interface AgentHandle {
 
 ## 未决
 
-- 适配器是进程内还是独立进程（ADR-0012）；
+- 适配器是进程内还是独立进程（ADR-0003）；
 - 是否保留多 runtime 同时运行；
 - 恢复与能力协商的具体字段；
 - DSH 插件之外的其他适配器优先级。

@@ -1,7 +1,7 @@
-# ADR-0016：安装 / 签名 / 升级（未决）
+# ADR-0007：安装 / 签名 / 升级（未决）
 
 - 日期：2026-12-04 · 状态：未决（待 spike + boss 确认）
-- 先读：[MVP 技术基线](MVP-BASELINE.md)
+- 先读：[MVP 技术基线](../mvp-final/decisions/MVP-BASELINE.md)
 
 ## 需要你拍板
 
@@ -9,15 +9,9 @@
 
 建议：单二进制 + 安装脚本；首版手动更新/检查更新，不自动替换；签名/公证在发布前补。
 
-## MVP 实现事实
+## 参考
 
-- 安装：用户准备 Node ≥24.9，`scripts/run-node.sh` 启动；
-- 没有单二进制、没有安装包、没有签名/公证、没有自动更新；
-- Web 构建产物在 `web/dist`，hub 从磁盘读取；
-- 数据目录固定，迁移靠 SQLite `user_version`；
-- CLI 由 Node 运行。
-
-证据：`package.json`、`scripts/run-node.sh`、`hub/server.ts`、`platform/store.ts`。
+MVP 验证证据见 [`docs/mvp-final/decisions/MVP-BASELINE.md`](../mvp-final/decisions/MVP-BASELINE.md)；本 ADR 只记录 Stage 2 决策，不复述 MVP 实现。
 
 ## 目标（产品文档）
 
@@ -38,7 +32,7 @@
 
 ## Spike 必须验证
 
-1. 单二进制构建与安装脚本（依赖 ADR-0010 结论）；
+1. 单二进制构建与安装脚本（依赖 ADR-0001 结论）；
 2. macOS 签名/公证、Linux 分发；
 3. 升级时数据迁移与回滚；
 4. 版本检查/更新提示（不自动替换）；

@@ -1,7 +1,7 @@
-# ADR-0014：日志 / trace / metrics（提议）
+# ADR-0005：日志 / trace / metrics（提议）
 
 - 日期：2026-12-04 · 状态：提议（待 spike + boss 确认）
-- 先读：[MVP 技术基线](MVP-BASELINE.md)
+- 先读：[MVP 技术基线](../mvp-final/decisions/MVP-BASELINE.md)
 
 ## 需要你拍板
 
@@ -9,16 +9,9 @@
 
 建议：本地 trace/log + 健康摘要；OTel/远程导出可选，不默认开启；不做云端遥测。
 
-## MVP 实现事实
+## 参考
 
-- hub 侧 `Trace` 追加 `<AG_HOME>/trace.jsonl`，写入前对 token/API key 等字段脱敏；
-- 每个 `/api` 请求记录 method/path/status/ms；
-- 通过 `Bus` + `/api/events` SSE 推送事件；
-- `agent_health` 表、`agent.stalled` trace、agent `host.log` / `plugin.jsonl`；
-- 有 run 级指标脚本（`scripts/run-metrics.mjs`），不是在线 metrics 系统；
-- 没有 OpenTelemetry、集中日志、指标端点。
-
-证据：`platform/trace.ts`、`hub/server.ts`、`hub/health.ts`、`scripts/run-metrics.mjs`。
+MVP 验证证据见 [`docs/mvp-final/decisions/MVP-BASELINE.md`](../mvp-final/decisions/MVP-BASELINE.md)；本 ADR 只记录 Stage 2 决策，不复述 MVP 实现。
 
 ## 选项
 

@@ -11,41 +11,41 @@
 
 ## ADR 编号约定
 
-MVP 已有 `docs/decisions/ADR-0001..0009`，是 MVP 历史决策；Stage 2 从 ADR-0010 继续编号，不另起 v2 命名空间。
+MVP 历史决策归档在 `docs/mvp-final/decisions/`；当前 Stage 2 ADR 从 `ADR-0001` 重新编号，目录只放当前决策。
 
 Stage 2 新建：
 
 ```text
 docs/decisions/
-  ADR-0010-hub-runtime.md
-  ADR-0011-runtime-adapter-contract.md
-  ADR-0012-hub-agent-transport.md
-  ADR-0013-storage.md
-  ADR-0014-observability.md
-  ADR-0015-desktop-shell.md
-  ADR-0016-install-upgrade.md
-  ADR-0017-permissions-security.md
-  ADR-0018-cost-control.md
-  ADR-0019-data-directory-backup-migration.md
+  ADR-0001-hub-runtime.md
+  ADR-0002-runtime-adapter-contract.md
+  ADR-0003-hub-agent-transport.md
+  ADR-0004-storage.md
+  ADR-0005-observability.md
+  ADR-0006-desktop-shell.md
+  ADR-0007-install-upgrade.md
+  ADR-0008-permissions-security.md
+  ADR-0009-cost-control.md
+  ADR-0010-data-directory-backup-migration.md
 ```
 
 ## 优先级与顺序
 
 第一批（必须先有结论）：
 
-1. ADR-0010 hub runtime；
-2. ADR-0011 运行时适配器契约；
-3. ADR-0012 hub ↔ agent 传输；
-4. ADR-0013 存储；
-5. ADR-0015 桌面外壳；
-6. ADR-0016 安装/签名/升级。
+1. ADR-0001 hub runtime；
+2. ADR-0002 运行时适配器契约；
+3. ADR-0003 hub ↔ agent 传输；
+4. ADR-0004 存储；
+5. ADR-0006 桌面外壳；
+6. ADR-0007 安装/签名/升级。
 
 第二批（可与第一批并行）：
 
-- ADR-0014 日志/trace/metrics；
-- ADR-0017 权限与安全；
-- ADR-0018 成本核算；
-- ADR-0019 数据目录/备份/迁移。
+- ADR-0005 日志/trace/metrics；
+- ADR-0008 权限与安全；
+- ADR-0009 成本核算；
+- ADR-0010 数据目录/备份/迁移。
 
 ## 需要重点验证的 spike
 
@@ -59,7 +59,7 @@ docs/decisions/
 
 ## 出口
 
-- ADR-0010/0011/0012/0013/0015/0016 有明确结论或 spike 证据；
+- ADR-0001/0002/0003/0004/0006/0007 有明确结论或 spike 证据；
 - 关键 spike 可复现、记录命令与结果；
 - 更新 `docs/roadmap-v2.md` 决策日志；
 - 经 boss 确认后进入 Stage 3 工程底座。
@@ -68,7 +68,7 @@ docs/decisions/
 
 已产出 Stage 2 ADR 初稿：[`docs/decisions/README.md`](decisions/README.md)。
 
-- [x] ADR-0010..0019 初稿全部落档；均补 MVP 实现事实，待 spike/评审；
+- [x] ADR-0001..0010 初稿全部落档；每份有明确需要拍板项；
 - [ ] spike 实施与证据（hub 语言打包 / 适配器传输 / 存储与安装）；
 - [ ] 结论落档；
 - [ ] boss 评审。

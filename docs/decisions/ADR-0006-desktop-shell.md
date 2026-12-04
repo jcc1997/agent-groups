@@ -1,7 +1,7 @@
-# ADR-0015：桌面外壳（提议：首版浏览器）
+# ADR-0006：桌面外壳（提议：首版浏览器）
 
 - 日期：2026-12-04 · 状态：提议（待 spike + boss 确认）
-- 先读：[MVP 技术基线](MVP-BASELINE.md)
+- 先读：[MVP 技术基线](../mvp-final/decisions/MVP-BASELINE.md)
 
 ## 需要你拍板
 
@@ -9,14 +9,9 @@
 
 建议：首版浏览器 + 本地服务；Tauri/原生壳不进入 Stage 3/4，后续再评估。
 
-## MVP 实现事实
+## 参考
 
-- hub 在本地启动 HTTP 服务，用户用浏览器访问；
-- Web 是 Vue + Vite 构建产物，由 hub 静态服务；
-- 没有 Tauri/Electron/原生壳；
-- 产品文档明确「响应式 Web，不做原生 App、不做小程序；PWA 后续」。
-
-证据：`hub/server.ts`、`product/02-product-form.md`、`product/03-install-and-runtime.md`。
+MVP 验证证据见 [`docs/mvp-final/decisions/MVP-BASELINE.md`](../mvp-final/decisions/MVP-BASELINE.md)；本 ADR 只记录 Stage 2 决策，不复述 MVP 实现。
 
 ## 选项
 

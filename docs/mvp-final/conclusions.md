@@ -585,15 +585,15 @@ Stage 1 产品定义 → Stage 2 架构选型 → Stage 3 工程底座 → Stage
 | [`docs/design-runtime-env.md`](../design-runtime-env.md) | agent 运行环境、worktree/端口/容器 | 部分落地（每 agent DSH_HOME、Docker） |
 | [`docs/run-recording.md`](../run-recording.md) | 真实运行必须采集的 raw 数据与 transcript | 已落地并用于三次运行记录 |
 | [`docs/methodology.md`](../methodology.md) | 需求 → 验证点 → 验证 → 回收 | 本次 MVP 的推进方法 |
-| [`docs/decisions/ADR-0001`](../decisions/ADR-0001-room-as-aggregate.md) | 房间是聚合根，会话只是成员 | 已定，并落地 |
-| [`docs/decisions/ADR-0002`](../decisions/ADR-0002-delivery-modes.md) | 投递只有排队/插入/打断，不静默降级 | 已定，并落地 |
-| [`docs/decisions/ADR-0003`](../decisions/ADR-0003-dsh-gateway.md) | DSH 用它自己的网关驱动，不用 ACP | 已定，并落地 |
-| [`docs/decisions/ADR-0004`](../decisions/ADR-0004-session-ownership.md) | 会话归平台，leader 工具是薄 RPC | 已定，并落地 |
-| [`docs/decisions/ADR-0005`](../decisions/ADR-0005-persistence.md) | SQLite（node:sqlite，WAL） | 已定，并落地 |
-| [`docs/decisions/ADR-0006`](../decisions/ADR-0006-leader-chat-native-ui.md) | 直聊走运行时原生界面 | **已被 ADR-0007 取代** |
-| [`docs/decisions/ADR-0007`](../decisions/ADR-0007-four-room-kinds.md) | 房间分四种；直聊复用房间机制 | 已定，并落地 |
-| [`docs/decisions/ADR-0008`](../decisions/ADR-0008-todo-types-and-notice.md) | 待办四类；审批来自运行时；知会 | 已定，并落地 |
-| [`docs/decisions/ADR-0009`](../decisions/ADR-0009-whiteboard-block-markdown.md) | 白板 = 块 + markdown | **未实现**（待验证） |
+| [`docs/decisions/ADR-0001`](decisions/MVP-ADR-0001-room-as-aggregate.md) | 房间是聚合根，会话只是成员 | 已定，并落地 |
+| [`docs/decisions/ADR-0002`](decisions/MVP-ADR-0002-delivery-modes.md) | 投递只有排队/插入/打断，不静默降级 | 已定，并落地 |
+| [`docs/decisions/ADR-0003`](decisions/MVP-ADR-0003-dsh-gateway.md) | DSH 用它自己的网关驱动，不用 ACP | 已定，并落地 |
+| [`docs/decisions/ADR-0004`](decisions/MVP-ADR-0004-session-ownership.md) | 会话归平台，leader 工具是薄 RPC | 已定，并落地 |
+| [`docs/decisions/ADR-0005`](decisions/MVP-ADR-0005-persistence.md) | SQLite（node:sqlite，WAL） | 已定，并落地 |
+| [`docs/decisions/ADR-0006`](decisions/MVP-ADR-0006-leader-chat-native-ui.md) | 直聊走运行时原生界面 | **已被 ADR-0007 取代** |
+| [`docs/decisions/ADR-0007`](decisions/MVP-ADR-0007-four-room-kinds.md) | 房间分四种；直聊复用房间机制 | 已定，并落地 |
+| [`docs/decisions/ADR-0008`](decisions/MVP-ADR-0008-todo-types-and-notice.md) | 待办四类；审批来自运行时；知会 | 已定，并落地 |
+| [`docs/decisions/ADR-0009`](decisions/MVP-ADR-0009-whiteboard-block-markdown.md) | 白板 = 块 + markdown | **未实现**（待验证） |
 | [`docs/diagrams/`](../diagrams/) | 图源与出图 | 旧图部分过时；当前图表为 `mvp-*.svg/png` |
 
 ### 11.3 验证与报告
