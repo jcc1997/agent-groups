@@ -92,7 +92,7 @@ function onKeydown(event: KeyboardEvent) {
         <input ref="input" v-model="query" class="search-input" placeholder="搜索 leader、项目、需求、知识库" />
         <button v-if="!props.mobile" type="button" class="search-close" aria-label="关闭" @click="props.onClose">Esc</button>
       </header>
-      <div class="search-results">
+      <div v-if="query.trim()" class="search-results">
         <section v-for="group in groups" :key="group.type" class="search-group">
           <template v-if="group.items.length">
             <div class="search-group-label">{{ group.label }}</div>
