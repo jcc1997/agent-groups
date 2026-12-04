@@ -1,56 +1,63 @@
-# ADR-v2-002：agent runtime 先做 DSH，接入优先走 DSH 网关
+# ADR-v2-002：agent runtime 接入方式（未决）
 
-- 日期：2026-12-04 · 状态：提议（待 spike + boss 确认）
+- 日期：2026-12-04 · 状态：未决（待 spike + boss 确认）
 - 上游：Stage 2 架构与选型
+
+## 先澄清
+
+MVP 的 `ADR-0003` 曾为了 steer 选择 DSH Web 网关，但那是 **MVP 验证阶段的决定**，不是 v2 的产品/架构结论。
+
+当前 Stage 2 尚未决定：
+
+- DSH 是否作为首个适配 runtime；
+- DSH 接入走 Web 网关、SDK stdio、ACP 还是其他通道；
+- 是否保留多 runtime 的适配优先级。
+
+因此本 ADR 只记录选项、证据和 spike 计划，不做决定。
 
 ## 背景
 
-产品首版支持 DSH / Codex / Claude Code / Pi，但房间交互需要 queue / steer / interrupt 三种投递语义。MVP 已验证：
+房间交互需要 queue / steer / interrupt 三种投递语义，同时要拿到事件流、回合状态、审批、恢复等能力。
 
-- ACP 没有 steer，回合中再 prompt 会被拒；
-- DSH Web 网关有 `session/prompt mode=queue|steer`，能长期驱动、多会话；
-- DSH SDK stdio 有完整事件流、resume、approval，但没有 steer/cancel/session-close；
-- 网关是 DSH 内部 API，需要 pin 版本和 contract 回归。
+现有证据：
 
-## 选项
+- ACP 没有 steer；回合中再 prompt 会被拒；有 queue/interrupt；
+- DSH Web 网关有 `session/prompt mode=queue|steer`，能长期驱动、多会话；但它是 Web UI 内部 API，鉴权是 token→cookie，没有 session close/delete；
+- DSH SDK stdio 有完整事件流、resume、approval、非阻塞投递；但没有 steer/cancel/session-close，回合中再 prompt 是排队到下一轮；
+- 以上证据来自 MVP 验证文档，需在 v2 版本上重跑，不能直接当 v2 结论。
 
-1. **DSH 网关优先**：拿到 steer，代价是内部 API/鉴权 cookie/无 session close；
-2. **DSH SDK stdio 优先**：进程和事件更规整，但没有 steer，不能满足房间的插入语义；
-3. **ACP**：标准，但缺少 steer，已被 MVP 否决；
-4. 同时维护三套：成本高。
+## 选项矩阵
 
-## 提议决定
+| 通道 | steer | queue | interrupt | 事件流 | resume | 风险 |
+|---|---|---|---|---|---|---|
+| DSH Web 网关 | 是 | 是 | 间接/待验 | 有（WS/SSE 未完整验） | 待验 | 内部 Web API、cookie、无 close、版本 pin |
+| DSH SDK stdio | 否（排队） | 是 | 无 cancel/close | 有 | 有 | 无 steer、无取消 |
+| ACP | 否 | 客户端排队 | 是 | 有 | 有 | 无 steer |
+| 直接 CLI | 否 | 外部排队 | 进程级 | 需解析 stdout | 弱 | 不适合常驻房间 |
 
-- 先做 **DSH 第一适配器**；
-- 对需要 steer 的房间，走 **DSH Web 网关**（pin 0.2.2-rc.5 或明确的版本区间）；
-- 适配器必须声明 `capabilities.delivery`，不支持的模式返回结构化错误，允许平台显式降级并留痕（沿用 ADR-0002 的原则）；
-- 其他 runtime 放到后续适配器，不阻塞首版；
-- AgentRuntime 抽象保留，不能让房间域直接依赖 DSH 网关。
+## 暂定原则（不是决定）
 
-## 证据与依据
+- AgentRuntime 必须是适配器抽象，房间域不能直接依赖任何一家通道；
+- 每种 runtime 必须声明 `capabilities.delivery` 等能力；
+- 不支持的模式必须返回结构化错误，平台显式降级并留痕；
+- DSH 只是候选的第一个适配器，不是默认结论。
 
-- `docs/runtime-gateway.md`：网关可长期外部驱动、steer 实测通过、多会话隔离；
-- `docs/validation-agent-process.md`：SDK 有事件流/复用/审批，但 steer 是排队到下一轮，不能替代网关；
-- `docs/decisions/ADR-0003-dsh-gateway.md`：MVP 已选网关而非 ACP；
-- 首版不需要同时打穿四家 runtime；先把最重要的 DSH 跑稳。
+## 需要先做的 spike
 
-## Spike 必须验证
+1. 在 v2 环境重跑 DSH Web 网关：长期驱动、steer、多步工具回合、事件流、重启/过期恢复、没有 close 的清理策略；
+2. 重跑 DSH SDK stdio：事件流、resume、approval、非阻塞投递、无 steer/取消的影响；
+3. 对比同样房间场景下的实现复杂度、稳定性、升级成本；
+4. 给出首适配 runtime 与通道的建议，再回到本 ADR 决定。
 
-1. 网关 token→cookie 的长期驱动、重启/过期后的恢复；
-2. `session/prompt` 的 queue / steer 在真实多步工具回合中可复现；
-3. 事件流（SSE/WS）在 hub 断线重连、重复投递下幂等；
-4. gateway 没有 close/delete 的后果：session 生命周期与 hub 清理策略；
-5. pin 版本后 contract fixture 能检测 breaking change；
-6. SDK 作为 DSH 的无 steer fallback 是否值得保留（若保留，需明确能力差异）。
+## 后果（暂不落定）
 
-## 后果
-
-- 升级 DSH 需要 contract 回归，不能随便跟最新版；
-- 网关鉴权 cookie 让 hub 必须以同一个 DSH_HOME/进程上下文运行；
-- 非 DSH runtime 的适配留到后续 ADR/阶段，首版范围需要明确。
+- 在 spike 结论出来前，不实现任何 runtime 适配器；
+- 不把 MVP 的 gateway/cookie 方案直接搬进 v2；
+- 不因为首版只做 DSH 就假设其他 runtime 可以后补而不设计能力模型。
 
 ## 未决
 
-- 是否把 SDK 作为 DSH fallback，还是首版只做网关；
-- gateway 的 session 清理/重启策略；
-- Codex / Claude Code / Pi 的适配优先级。
+- 首个适配 runtime；
+- DSH 接入通道；
+- 多 runtime 的优先级；
+- 是否接受 Web 网关的内部 API 风险。

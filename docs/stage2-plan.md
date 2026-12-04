@@ -68,7 +68,7 @@ docs/decisions/v2/
 
 已产出 v2 ADR 初稿：[`docs/decisions/v2/`](../decisions/v2/README.md)。
 
-- [x] 第一批 ADR 初稿（001/002/003）；
+- [x] 第一批 ADR 初稿（001/002/003）；其中 ADR-v2-002 仍未决，需 gateway/SDK/ACP 对比 spike；
 - [ ] spike 实施与证据（Go 二进制/DSH 网关/adapter 协议）；
 - [ ] 结论落档；
 - [ ] boss 评审。
