@@ -1,50 +1,44 @@
-# ADR-v2-003：hub ↔ agent adapter 用 JSON-RPC over stdio
+# ADR-v2-003：hub ↔ agent adapter 协议（未决）
 
-- 日期：2026-12-04 · 状态：提议（待 spike + boss 确认）
+- 日期：2026-12-04 · 状态：未决（待 spike）
 - 上游：Stage 2 架构与选型
 
-## 背景
+## 先澄清事实
 
-hub 要驱动不同 runtime，但每个 runtime 的传输不同：DSH 网关是 HTTP + cookie，Codex/Claude Code/Pi 可能是 CLI/API/stdio。需要一条稳定的内部协议，避免 hub 直接绑死每个 runtime 的细节。
+MVP 的 hub ↔ DSH 插件通道是 **unix socket + 每行一个 JSON 帧（JSONL frames）**（`platform/runtime-client.ts`），不是 stdio JSON-RPC。当前 v2 还没有决定沿用哪条协议。
 
 ## 选项
 
-1. **JSON-RPC 2.0 over stdio**：本地子进程、请求/响应/通知、易调试、跨语言；
-2. **HTTP/SSE**：适合远程，但首版本地单机，进程生命周期和端口管理更复杂；
-3. **Unix domain socket**：本地性能好，但跨平台（Windows）和调试麻烦；
-4. **直接复用各 runtime 原生协议**：会把差异泄漏进房间域。
+1. **Unix socket + JSONL 自定义帧（MVP 实证）**
+   - hub 监听 socket，插件/agent 连接；帧类型 hello/ready/deliver/tool_call/event；
+   - 适合本地单机、进程隔离清晰；
+   - 自定义契约需要版本化和兼容测试。
+2. **stdio + JSON-RPC 2.0**
+   - 子进程 stdin/stdout 请求响应，易调试；
+   - 适合 adapter 子进程模型，但 DSH 插件本身是 Host 内插件，不能直接 stdio 到 hub。
+3. **HTTP / SSE**
+   - 适合远程/多机，但首版本地单机增加端口、鉴权和生命周期复杂度。
+4. **各 runtime 原生协议直连**
+   - 会把差异泄漏进房间域，不选。
 
-## 提议决定
+## 暂定原则（不是决定）
 
-选 **JSON-RPC 2.0 over stdio** 作为 hub ↔ agent adapter 的边界协议。
-
-- hub spawn 本地 adapter 进程；
-- adapter 为每个 runtime 做翻译；
-- DSH adapter 内部可以继续调用 DSH Web 网关（HTTP），但 hub 只看到统一 JSON-RPC；
-- 事件用 JSON-RPC notification（turn/start、message、tool、turn/end、error、approval）；
-- 取消、恢复、能力声明进协议；
-- 消息带 idempotency key，重连可重放。
-
-## 为什么不是直接 HTTP
-
-首版是本地单机，stdio 子进程天然解决“谁负责启动/回收”和端口分配；代价是远程/多机留到未来。DSH 网关仍是 adapter 内部实现细节。
+- 协议边界必须稳定、可版本协商；
+- 房间域不直接依赖 runtime 协议；
+- 消息/事件要有幂等键；
+- 取消、恢复、能力声明必须在协议内表达；
+- 远程/多机不属于首版。
 
 ## Spike 必须验证
 
-1. Go hub spawn Node fake adapter，stdio JSON-RPC 握手、事件、取消；
-2. 真实 DSH adapter 通过 gateway 完成一个回合 + steer；
-3. adapter 崩溃/重启后 hub 的恢复与幂等；
-4. backpressure：高频事件下 stdio 不阻塞房间；
-5. 版本协商与 capability 不匹配的结构化错误。
-
-## 后果
-
-- 需要维护 adapter SDK / contract；
-- 远程 runtime 不是首版范围；
-- 每条 runtime 适配器都要实现事件映射。
+1. 在 v2 hub 中复刻 unix socket JSONL 通道（DSH 插件）；
+2. 对比 stdio JSON-RPC 的 adapter 模型（Codex/Pi 等）；
+3. 断线重连、半包、背压、重复投递、版本不匹配；
+4. 插件运行在独立 Host 时的 socket 生命周期与孤儿回收。
 
 ## 未决
 
-- stdio 上再包 HTTP 是否必要；
-- 多机/远程 runtime 的后续协议（HTTP/WS）；
-- adapter 的部署形态（内嵌 hub 还是外部可执行）。
+- 是否沿用 unix socket JSONL；
+- 是否为非 DSH runtime 增加 stdio JSON-RPC adapter；
+- 协议版本与兼容策略；
+- 远程/多机后续方案。

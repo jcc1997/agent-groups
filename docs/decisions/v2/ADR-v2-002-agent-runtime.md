@@ -1,63 +1,61 @@
-# ADR-v2-002：agent runtime 接入方式（未决）
+# ADR-v2-002：DSH runtime 接入方式（提议中）
 
-- 日期：2026-12-04 · 状态：未决（待 spike + boss 确认）
+- 日期：2026-12-04 · 状态：提议（基于 MVP 实证，待 v2 spike）
 - 上游：Stage 2 架构与选型
 
-## 先澄清
+## 先澄清事实
 
-MVP 的 `ADR-0003` 曾为了 steer 选择 DSH Web 网关，但那是 **MVP 验证阶段的决定**，不是 v2 的产品/架构结论。
-
-当前 Stage 2 尚未决定：
-
-- DSH 是否作为首个适配 runtime；
-- DSH 接入走 Web 网关、SDK stdio、ACP 还是其他通道；
-- 是否保留多 runtime 的适配优先级。
-
-因此本 ADR 只记录选项、证据和 spike 计划，不做决定。
+- **MVP 实现不是 DSH Web 网关**；
+- MVP 用的是 **Host-only DSH 插件**：插件随独立 DSH profile 启动，通过 **unix socket JSONL 帧**连接 hub（`driver/plugin/`、`platform/runtime-client.ts`）；
+- `docs/validation.md` 明确记录：steer 只有插件路径能拿到；**网关虽然能 steer，但已否决**；
+- `docs/decisions/ADR-0003` 是 MVP 历史决策，不能作为 v2 结论。
 
 ## 背景
 
-房间交互需要 queue / steer / interrupt 三种投递语义，同时要拿到事件流、回合状态、审批、恢复等能力。
+房间交互需要 queue / steer / interrupt，同时要事件流、恢复、审批。MVP 已验证插件路径可用，但 v2 仍需重新确认版本、安装方式、并发和恢复边界。
 
-现有证据：
+## 选项
 
-- ACP 没有 steer；回合中再 prompt 会被拒；有 queue/interrupt；
-- DSH Web 网关有 `session/prompt mode=queue|steer`，能长期驱动、多会话；但它是 Web UI 内部 API，鉴权是 token→cookie，没有 session close/delete；
-- DSH SDK stdio 有完整事件流、resume、approval、非阻塞投递；但没有 steer/cancel/session-close，回合中再 prompt 是排队到下一轮；
-- 以上证据来自 MVP 验证文档，需在 v2 版本上重跑，不能直接当 v2 结论。
+1. **Host-only DSH 插件 + unix socket JSONL（MVP 实证）**
+   - 能拿原生 `agent.steer()` / `followup()` / 事件 / 审批；
+   - 需要独立 DSH_HOST/profile；插件只能控制同 Host 进程内的 agent；
+   - 已有 driver/plugin 与 hub client 实现可作为参考，但 v2 要重写。
+2. **DSH SDK stdio**
+   - 有事件流、resume、approval；
+   - 没有 steer/cancel/session-close，回合中 prompt 是排队。
+3. **ACP**
+   - 标准协议，但没有 steer；MVP 已否决。
+4. **DSH Web 网关**
+   - 能 steer，但 MVP 已否决：内部 Web API、cookie、无 session close、版本风险。
 
-## 选项矩阵
+## 当前提议
 
-| 通道 | steer | queue | interrupt | 事件流 | resume | 风险 |
-|---|---|---|---|---|---|---|
-| DSH Web 网关 | 是 | 是 | 间接/待验 | 有（WS/SSE 未完整验） | 待验 | 内部 Web API、cookie、无 close、版本 pin |
-| DSH SDK stdio | 否（排队） | 是 | 无 cancel/close | 有 | 有 | 无 steer、无取消 |
-| ACP | 否 | 客户端排队 | 是 | 有 | 有 | 无 steer |
-| 直接 CLI | 否 | 外部排队 | 进程级 | 需解析 stdout | 弱 | 不适合常驻房间 |
+- DSH 适配**优先沿用 MVP 验证过的 Host-only 插件路径**（unix socket JSONL），不把 Web 网关作为主通道；
+- 先做 DSH，其他 runtime 后续适配；
+- `AgentRuntime` 仍是抽象，房间域不直接依赖 DSH 插件；
+- 适配器必须声明 delivery capabilities，不支持的模式显式报错/降级留痕；
+- 该提议需在 v2 当前 DSH 版本上重跑后再定。
 
-## 暂定原则（不是决定）
+## 证据
 
-- AgentRuntime 必须是适配器抽象，房间域不能直接依赖任何一家通道；
-- 每种 runtime 必须声明 `capabilities.delivery` 等能力；
-- 不支持的模式必须返回结构化错误，平台显式降级并留痕；
-- DSH 只是候选的第一个适配器，不是默认结论。
+- `driver/plugin/index.js`、`driver/plugin/package.json`：Host-only bundle；
+- `platform/runtime-client.ts`：hub ↔ agent unix socket JSONL 帧；
+- `hub/agent-manager.ts`：hub 侧帧处理；
+- `docs/validation-dsh-plugin.md`：插件 steer/审批/隔离 36/36；
+- `docs/validation.md`：steer 只有插件；网关已否决；
+- `docs/decisions/ADR-0003-dsh-gateway.md`：仅 MVP 历史背景，不是 v2 决定。
 
-## 需要先做的 spike
+## Spike 必须验证
 
-1. 在 v2 环境重跑 DSH Web 网关：长期驱动、steer、多步工具回合、事件流、重启/过期恢复、没有 close 的清理策略；
-2. 重跑 DSH SDK stdio：事件流、resume、approval、非阻塞投递、无 steer/取消的影响；
-3. 对比同样房间场景下的实现复杂度、稳定性、升级成本；
-4. 给出首适配 runtime 与通道的建议，再回到本 ADR 决定。
-
-## 后果（暂不落定）
-
-- 在 spike 结论出来前，不实现任何 runtime 适配器；
-- 不把 MVP 的 gateway/cookie 方案直接搬进 v2；
-- 不因为首版只做 DSH 就假设其他 runtime 可以后补而不设计能力模型。
+1. 当前 DSH 版本下 Host-only 插件安装、steer、followup、cancel、恢复；
+2. unix socket 的鉴权、断线重连、半包、背压、并发；
+3. 多 agent 一个 Host vs 一 agent 一 Host 的隔离/成本；
+4. 插件升级/DSH 版本 pin 的 contract 回归；
+5. 与 SDK 路径的能力/维护成本对比（仅作为备选）。
 
 ## 未决
 
-- 首个适配 runtime；
-- DSH 接入通道；
-- 多 runtime 的优先级；
-- 是否接受 Web 网关的内部 API 风险。
+- DSH 是否首适配 runtime；
+- 插件路径能否在 v2 的 Windows/Linux/桌面壳下稳定；
+- 是否还需要 SDK fallback；
+- 其他 runtime 的优先级。
