@@ -962,3 +962,7 @@
     min-height: 0;
   }
 }
+
+@media (max-width: 720px) {
+  .mobile-topbar .mobile-search { width: 30px; height: 30px; margin-left: var(--space-1); border-radius: 50%; }
+}

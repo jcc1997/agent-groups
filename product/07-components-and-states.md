@@ -18,6 +18,7 @@
 | `ErrorBanner` | 连接/接口错误 | 重试中 / 已恢复 |
 | `TokenField` | 访问 token | 隐藏/显示、复制成功 |
 | `ComposerToken` | @成员 / 白板节点 | mention / page / 原子删除 / 高亮 |
+| `SearchOverlay` | 全局搜索 | PC dialog / mobile 页面 / 分组结果 |
 | `ThreadBlock` | 消息线程 | 收起 / 展开 / 懒渲染 |
 | `RuntimeBadge` | runtime 状态 | ready / missing / unauthenticated / unsupported / error |
 | `PageHeader` | 页面标题/操作 | 普通 / sticky |

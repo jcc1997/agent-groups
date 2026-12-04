@@ -11,6 +11,8 @@ import Onboarding from './components/Onboarding.vue'
 import DesktopShell from './components/DesktopShell.vue'
 import MobileShell from './components/MobileShell.vue'
 import RouteContent from './components/RouteContent.vue'
+import SearchOverlay from './components/SearchOverlay.vue'
+import { getNotificationPermission, notifyNewMessage, requestNotificationPermission, type NotificationPermissionState } from './lib/browserNotifications'
 
 const params = new URLSearchParams(location.search)
 // Base entry always shows the gate. Deep links for review/diff can pass ?token=demo-token.
@@ -23,6 +25,8 @@ const onboarded = ref(Boolean(token) && (skipOnboarding || params.get('onboarded
 const [dark, toggleDark] = useToggle(false)
 const route = ref<Route>(parseRoute())
 const previousRoute = ref<Route | null>(null)
+const searchOpen = ref(false)
+const notificationPermission = ref<NotificationPermissionState>(getNotificationPermission())
 const leaders = ref<Leader[]>(initialLeaders)
 const projects = ref<Project[]>(initialProjects)
 const meetingStates = reactive<Record<string, MeetingState>>({})
@@ -109,6 +113,30 @@ function syncRoute() {
 function go(path: string) {
   navigate(path)
 }
+async function requestNotifications() {
+  notificationPermission.value = await requestNotificationPermission()
+}
+async function simulateIncomingMessage() {
+  if (notificationPermission.value === 'default') await requestNotifications()
+  const leader = leaders.value.find((item) => item.id === 'l1')
+  if (!leader) return
+  const text = '跨零点方案我补了一版，放在会议讨论里，请你确认。'
+  meetingStates.l1.messages.push({ id: `sim-${Date.now()}`, name: leader.name, text, at: '现在' })
+  notifyNewMessage({ title: `${leader.name} · 会议`, body: text, path: '#/leaders/l1/meeting/chat' })
+}
+function openSearch() {
+  searchOpen.value = true
+}
+function closeSearch() {
+  searchOpen.value = false
+}
+function onSearchKeydown(event: KeyboardEvent) {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    openSearch()
+  }
+}
+useEventListener(window, 'keydown', onSearchKeydown)
 function goBack() {
   if (isMobile.value && previousRoute.value?.name === 'project-requirement') {
     go(routePath(previousRoute.value))
@@ -175,6 +203,7 @@ useEventListener(window, 'hashchange', syncRoute)
     :active="activeNav"
     :on-theme="toggleTheme"
     :on-settings="() => go(routePath({ name: 'settings', section: 'access' }))"
+    :on-search="openSearch"
     :on-navigate="go"
   >
     <RouteContent
@@ -187,6 +216,9 @@ useEventListener(window, 'hashchange', syncRoute)
       :on-decide="decideCard"
       :on-create-leader="createLeader"
       :on-create-project="createProject"
+      :notification-permission="notificationPermission"
+      :on-request-notifications="requestNotifications"
+      :on-simulate-message="simulateIncomingMessage"
     />
   </DesktopShell>
 
@@ -213,6 +245,7 @@ useEventListener(window, 'hashchange', syncRoute)
     :on-navigate="go"
     :dark="dark"
     :on-theme="toggleTheme"
+    :on-search="openSearch"
   >
     <RouteContent
       :route="route"
@@ -224,6 +257,18 @@ useEventListener(window, 'hashchange', syncRoute)
       :on-decide="decideCard"
       :on-create-leader="createLeader"
       :on-create-project="createProject"
+      :notification-permission="notificationPermission"
+      :on-request-notifications="requestNotifications"
+      :on-simulate-message="simulateIncomingMessage"
     />
   </MobileShell>
+
+  <SearchOverlay
+    v-if="searchOpen"
+    :mobile="isMobile"
+    :leaders="leaders"
+    :projects="projects"
+    :on-close="closeSearch"
+    :on-navigate="go"
+  />
 </template>

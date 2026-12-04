@@ -13,6 +13,7 @@ const props = defineProps<{
   active: NavSection
   onTheme: () => void
   onSettings: () => void
+  onSearch: () => void
   onNavigate: (path: string) => void
 }>()
 
@@ -61,7 +62,7 @@ useEventListener(window, 'blur', onPointerUp)
     :data-section="props.section"
     :data-page="props.page"
   >
-    <AppTopbar :on-theme="props.onTheme" :on-settings="props.onSettings" />
+    <AppTopbar :on-theme="props.onTheme" :on-settings="props.onSettings" :on-search="props.onSearch" />
     <div class="workspace">
       <GlobalNav :active="props.active" :on-navigate="props.onNavigate" :compact="compact" />
       <button

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import type { Leader, Route } from '../types'
+import type { NotificationPermissionState } from '../lib/browserNotifications'
 import Avatar from './ui/Avatar.vue'
 import Button from './ui/Button.vue'
 import ListRow from './ui/ListRow.vue'
@@ -15,6 +16,9 @@ import '../styles/settings.css'
 const props = defineProps<{
   route: Route
   leaders: Leader[]
+  notificationPermission: NotificationPermissionState
+  onRequestNotifications: () => void
+  onSimulateMessage: () => void
   onNavigate: (path: string) => void
 }>()
 
@@ -23,9 +27,10 @@ const sections = [
   { id: 'runtime', anchor: 'set-runtime', num: '02', label: '运行时' },
   { id: 'agents', anchor: 'set-agents', num: '03', label: 'Agents' },
   { id: 'appearance', anchor: 'set-appearance', num: '04', label: '外观' },
-  { id: 'prototype', anchor: 'set-proto', num: '05', label: '原型' },
-  { id: 'data', anchor: 'set-data', num: '06', label: '数据' },
-  { id: 'about', anchor: 'set-about', num: '07', label: '关于' },
+  { id: 'notifications', anchor: 'set-notifications', num: '05', label: '通知' },
+  { id: 'prototype', anchor: 'set-proto', num: '06', label: '原型' },
+  { id: 'data', anchor: 'set-data', num: '07', label: '数据' },
+  { id: 'about', anchor: 'set-about', num: '08', label: '关于' },
 ] as const
 
 type SectionId = (typeof sections)[number]['id']
@@ -44,6 +49,12 @@ const niuma: { name: string; runtime: string; role: string; status: Leader['stat
 ]
 
 const dark = ref(document.documentElement.dataset.theme === 'dark')
+const notificationLabel = computed(() => ({
+  unsupported: '浏览器不支持',
+  default: '未授权',
+  granted: '已授权',
+  denied: '已拒绝',
+}[props.notificationPermission]))
 const offline = ref(false)
 const managed = ref(false)
 
@@ -337,8 +348,31 @@ onUnmounted(() => {
           </div>
         </section>
 
+        <section id="set-notifications" class="set-section">
+          <SectionHeader num="05" title="通知" description="浏览器通知；任何房间的新消息都会提醒。" />
+          <div class="set-body">
+            <ListRow variant="setting">
+              <div class="def-k">浏览器通知</div>
+              <div class="def-d">首次需要时请求权限；拒绝后仍可在这里重新请求。</div>
+              <template #trailing>
+                <div class="def-v">
+                  <span class="set-mono-sm">{{ notificationLabel }}</span>
+                  <Button size="sm" :on-click="props.onRequestNotifications">请求权限</Button>
+                </div>
+              </template>
+            </ListRow>
+            <ListRow variant="setting">
+              <div class="def-k">模拟新消息</div>
+              <div class="def-d">在会议房间收到一条消息并触发通知，用于原型验收。</div>
+              <template #trailing>
+                <div class="def-v"><Button size="sm" :on-click="props.onSimulateMessage">模拟</Button></div>
+              </template>
+            </ListRow>
+          </div>
+        </section>
+
         <section id="set-proto" class="set-section proto-section">
-          <SectionHeader num="05" title="原型演示" description="用于 review 空 / 载入 / 错误状态。">
+          <SectionHeader num="06" title="原型演示" description="用于 review 空 / 载入 / 错误状态。">
             <span class="proto-kicker">ONLY</span>
           </SectionHeader>
           <div class="set-body">
@@ -377,7 +411,7 @@ onUnmounted(() => {
 
         <section id="set-data" class="set-section">
           <SectionHeader
-            num="06"
+            num="07"
             title="数据"
             description="固定目录；可选开启平台托管的 git 版本管理，不上传云端。"
           />
@@ -410,7 +444,7 @@ onUnmounted(() => {
         </section>
 
         <section id="set-about" class="set-section">
-          <SectionHeader num="07" title="关于" description="MIT · 开源自托管 · 单二进制" />
+          <SectionHeader num="08" title="关于" description="MIT · 开源自托管 · 单二进制" />
           <div class="set-body">
             <ListRow variant="setting">
               <div class="def-k">Agent Groups</div>

@@ -4,6 +4,7 @@ import Icon from './Icon.vue'
 const props = defineProps<{
   dark?: boolean
   onTheme: () => void
+  onSearch: () => void
 }>()
 </script>
 
@@ -22,6 +23,13 @@ const props = defineProps<{
     </div>
     <span class="topbar-spacer"></span>
     <span class="conn"><span class="dot"></span>已连接</span>
+    <button
+      type="button"
+      class="icon-btn mobile-search"
+      title="搜索"
+      aria-label="搜索"
+      @click="props.onSearch"
+    ><Icon name="search" :size="15" /></button>
     <button
       type="button"
       class="icon-btn mobile-theme"

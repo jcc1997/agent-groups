@@ -36,6 +36,18 @@ const projectId = computed(() => {
 })
 const project = computed(() => props.projects.find((p) => p.id === projectId.value) || props.projects[0])
 const isSettings = computed(() => props.route.name === 'project-settings')
+const routeRequirementId = computed(() =>
+  props.route.name === 'project-requirement' ? props.route.requirementId : '',
+)
+watch(routeRequirementId, (id) => {
+  if (id) {
+    selectedReqId.value = id
+    view.value = 'requirement'
+  } else if (props.route.name === 'project') {
+    selectedReqId.value = ''
+    view.value = 'overview'
+  }
+}, { immediate: true })
 const knowledgeFile = computed(() =>
   props.route.name === 'project-knowledge' ? findKnowledgeFile(props.route.fileId) : undefined,
 )

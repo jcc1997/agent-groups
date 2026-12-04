@@ -4,6 +4,7 @@ import Icon from './Icon.vue'
 const props = defineProps<{
   onTheme: () => void
   onSettings: () => void
+  onSearch: () => void
 }>()
 </script>
 
@@ -24,7 +25,7 @@ const props = defineProps<{
     <span class="topbar-spacer"></span>
     <span class="conn"><span class="dot"></span>已连接</span>
     <div class="topbar-tools">
-      <button class="icon-btn" title="搜索"><Icon name="search" /></button>
+      <button class="icon-btn" title="搜索" @click="props.onSearch"><Icon name="search" /></button>
       <button class="icon-btn" title="切换主题" @click="props.onTheme"><Icon name="sun" /></button>
       <button class="icon-btn" title="设置" @click="props.onSettings"><Icon name="settings" /></button>
     </div>

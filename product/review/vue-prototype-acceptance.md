@@ -35,7 +35,7 @@ npm run dev
 | `#/projects/:id/requirement/:reqId` | 需求详情（mobile 路由；PC 为右侧面板状态） | 目标/验收/任务/MR/白板入口 |
 | `#/projects/:id/knowledge/:fileId` | 知识库文件 | markdown/csv/pdf 阅读（PC 右侧 / mobile 路由） |
 | `#/projects/:id/settings` | 项目设置 | 子页面，返回项目 |
-| `#/settings/:section` | 设置 | 左目录 sticky、7 section 纵向堆叠、scroll spy |
+| `#/settings/:section` | 设置 | 左目录 sticky、8 section 纵向堆叠、scroll spy |
 | gate / onboarding | 首次进入 | 5 步、跳过、上一步/下一步、runtime/项目/leader/git |
 
 ## 3. PC / mobile 两套 IA
@@ -49,7 +49,7 @@ npm run dev
   - 中宽度 721–1199：无 tab，白板为主，底部悬浮输入框，focus/点击输入框向上展开讨论；
   - 小宽度 ≤720：嵌套 tab，`直聊/会议` 与右侧小号 `白板/讨论` 属同一个组件。
 - 会议 URL 编码当前子视图：`meeting/board` / `meeting/chat`；刷新可恢复。
-- Mobile 设置：目录隐藏，7 个 section 单列。
+- Mobile 设置：目录隐藏，8 个 section 单列。
 
 ## 4. 组件库
 
@@ -62,7 +62,7 @@ Button、IconButton、Avatar、Tag、StatusDot、Field、Composer、PageHeader�
 
 ## 5. 视觉还原基线
 
-- 设置：176px 目录 + gap 48 + 内容 max 720；目录 hairline + 铜色 active；7 section 全量堆叠；
+- 设置：176px 目录 + gap 48 + 内容 max 720；目录 hairline + 铜色 active；8 section 全量堆叠；
 - 全局导航 active：浅底 + 左侧铜线；
 - Leader：列表宽度动态（宽列表 420 / compact 72）；头像垂直过渡；room tabs；直聊 timeline 760；
 - 会议：白板在 room 内容内；桌面讨论 z 轴浮层/侧栏按宽度变化；
@@ -79,11 +79,13 @@ Button、IconButton、Avatar、Tag、StatusDot、Field、Composer、PageHeader�
 - gate / onboarding / leader list / leader direct / approval card / meeting board / discussion / acceptance / leader config / project detail / project settings / settings；
 - 创建 leader / 创建项目弹窗；需求详情、任务详情、白板入口；知识库文件树/文件阅读；
 - composer：图片附件、thread、@成员、白板节点 token、粘贴引用转 token；
+- 搜索：PC dialog / mobile 页面，四类结果跳转；
+- 通知：权限请求、设置页模拟新消息、点击通知进入对应 room；
 - 草稿按 leader + 房间内存缓存。
 - 1440 与 390 无横向溢出；
 - console/page error 0；
 - PC/mobile 导航规则；
-- 设置页 7 section / scroll spy / active 状态；
+- 设置页 8 section / scroll spy / active 状态；
 - UI kit 已接入 LeaderPage / BoardWorkspace / MessageCard / SettingsPage / ProjectPage / LeaderConfig；
 - BoardBlock 已抽成独立组件；
 - 1440 白板正文实测 760px；桌面讨论改为底部悬浮，不再挤压白板；
