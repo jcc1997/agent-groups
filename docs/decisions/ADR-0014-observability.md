@@ -1,4 +1,4 @@
-# ADR-v2-005：日志 / trace / metrics（提议）
+# ADR-0014：日志 / trace / metrics（提议）
 
 - 日期：2026-12-04 · 状态：提议（待 spike + boss 确认）
 - 先读：[MVP 技术基线](MVP-BASELINE.md)

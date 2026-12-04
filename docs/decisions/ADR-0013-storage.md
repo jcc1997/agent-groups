@@ -1,4 +1,4 @@
-# ADR-v2-004：存储（提议：继续 SQLite）
+# ADR-0013：存储（提议：继续 SQLite）
 
 - 日期：2026-12-04 · 状态：提议（待 spike + boss 确认）
 - 先读：[MVP 技术基线](MVP-BASELINE.md)
@@ -25,7 +25,7 @@
 
 ## 提议
 
-- v2 继续 SQLite，但 schema 按 v2 对象模型重做，不直接沿用 MVP 表；
+- 新实现继续 SQLite，但 schema 按新对象模型重做，不直接沿用 MVP 表；
 - 迁移只追加、事务执行、失败回滚；
 - 事件/审计与业务投影分开；
 - 草稿、thread、board node、token reference、attachment 必须进入 schema 设计。

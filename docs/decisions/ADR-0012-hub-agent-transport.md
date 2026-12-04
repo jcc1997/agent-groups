@@ -1,11 +1,11 @@
-# ADR-v2-003：hub ↔ agent adapter 协议（未决）
+# ADR-0012：hub ↔ agent adapter 传输（未决）
 
 - 日期：2026-12-04 · 状态：未决（待 spike）
 - 上游：Stage 2 架构与选型
 
 ## 先澄清事实
 
-MVP 的 hub ↔ DSH 插件通道是 **unix socket + 每行一个 JSON 帧（JSONL frames）**（`platform/runtime-client.ts`），不是 stdio JSON-RPC。当前 v2 还没有决定沿用哪条协议。
+MVP 的 hub ↔ DSH 插件通道是 **unix socket + 每行一个 JSON 帧（JSONL frames）**（`platform/runtime-client.ts`），不是 stdio JSON-RPC。Stage 2 还没有决定沿用哪条协议。
 
 ## 选项
 
@@ -31,7 +31,7 @@ MVP 的 hub ↔ DSH 插件通道是 **unix socket + 每行一个 JSON 帧（JSON
 
 ## Spike 必须验证
 
-1. 在 v2 hub 中复刻 unix socket JSONL 通道（DSH 插件）；
+1. 在新 hub 中复刻 unix socket JSONL 通道（DSH 插件）；
 2. 对比 stdio JSON-RPC 的 adapter 模型（Codex/Pi 等）；
 3. 断线重连、半包、背压、重复投递、版本不匹配；
 4. 插件运行在独立 Host 时的 socket 生命周期与孤儿回收。

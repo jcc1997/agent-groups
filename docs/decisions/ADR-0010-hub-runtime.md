@@ -1,4 +1,4 @@
-# ADR-v2-001：hub runtime 选型（未决）
+# ADR-0010：hub runtime 选型（未决）
 
 - 日期：2026-12-04 · 状态：未决（待 spike + boss 确认）
 - 先读：[MVP 技术基线](MVP-BASELINE.md)
@@ -31,8 +31,8 @@
 
 ## Spike 必须验证
 
-1. Node v2：SEA/打包方案能否产出可接受体积的单文件，SQLite/静态资源/子进程是否正常；
-2. Go v2：最小 hub 能否复刻 unix socket 帧协议、SQLite、SSE、DSH 插件握手；
+1. Node 方案：SEA/打包方案能否产出可接受体积的单文件，SQLite/静态资源/子进程是否正常；
+2. Go 方案：最小 hub 能否复刻 unix socket 帧协议、SQLite、SSE、DSH 插件握手；
 3. 两条方案各自对 MVP 领域测试的复用程度；
 4. macOS 签名/公证、Linux 分发、升级路径；
 5. 启动时间、内存、二进制体积。
@@ -42,4 +42,4 @@
 - hub 语言；
 - 单二进制打包方案；
 - 是否继续使用 Node `node:sqlite`；
-- 桌面壳与 hub 进程关系（见 ADR-v2-006）。
+- 桌面壳与 hub 进程关系（见 ADR-0015）。
