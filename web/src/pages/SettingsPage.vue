@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { accessUrl, authToken, maskedToken } from '../api/auth'
 import type { RuntimeInfo } from '../api/types'
+import { agentStatusLabel } from '../lib/agent'
 import { useAgentsStore } from '../stores/agents'
 import { useEventsStore } from '../stores/events'
 import { useMetaStore } from '../stores/meta'
@@ -237,7 +238,7 @@ async function changeLogLevel(event: Event): Promise<void> {
               </div>
               <div class="def-v">
                 <span :class="'status-inline ' + (agent.status === 'idle' || agent.status === 'busy' ? 'ok' : '')">
-                  {{ agent.statusRaw || agent.status }}
+                  {{ agentStatusLabel(agent) }}
                 </span>
               </div>
             </div>

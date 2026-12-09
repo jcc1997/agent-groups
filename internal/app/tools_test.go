@@ -910,3 +910,159 @@ func TestWhiteboardToolsAndCrossPageRefs(t *testing.T) {
 		t.Fatalf("foreign leader board_read: want FORBIDDEN, got %v", toolErr)
 	}
 }
+
+func TestKnowledgeAndMemoryTools(t *testing.T) {
+	env := newAppEnv(t)
+	leaderID, _, _ := env.createLeader("周")
+	ctx := context.Background()
+	proj, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "kbproj"})
+	if toolErr != nil {
+		t.Fatalf("project_create: %v", toolErr)
+	}
+	projectID := proj.(map[string]any)["id"].(string)
+
+	// kb_write + kb_index + FTS search.
+	content := "# 认证方案\n\n使用 refresh token 轮换，避免长期 token。\n"
+	if _, toolErr := env.callTool(leaderID, "kb_write", map[string]any{
+		"projectId": projectID, "path": "decisions/auth.md", "content": content,
+	}); toolErr != nil {
+		t.Fatalf("kb_write: %v", toolErr)
+	}
+	indexed, toolErr := env.callTool(leaderID, "kb_index", map[string]any{"projectId": projectID})
+	if toolErr != nil {
+		t.Fatalf("kb_index: %v", toolErr)
+	}
+	if indexed.(map[string]any)["documents"].(float64) != 1 {
+		t.Fatalf("indexed = %v", indexed)
+	}
+	search, toolErr := env.callTool(leaderID, "kb_search", map[string]any{
+		"projectId": projectID, "query": "refresh",
+	})
+	if toolErr != nil {
+		t.Fatalf("kb_search: %v", toolErr)
+	}
+	hits := search.(map[string]any)["hits"].([]any)
+	if len(hits) != 1 || hits[0].(map[string]any)["path"] != "decisions/auth.md" {
+		t.Fatalf("kb_search hits = %v", hits)
+	}
+	// 2-char query falls back to LIKE.
+	short, toolErr := env.callTool(leaderID, "kb_search", map[string]any{
+		"projectId": projectID, "query": "认证",
+	})
+	if toolErr != nil || len(short.(map[string]any)["hits"].([]any)) != 1 {
+		t.Fatalf("kb_search short = %v err=%v", short, toolErr)
+	}
+
+	// kb_read inline for small files.
+	read, toolErr := env.callTool(leaderID, "kb_read", map[string]any{
+		"projectId": projectID, "path": "decisions/auth.md",
+	})
+	if toolErr != nil {
+		t.Fatalf("kb_read: %v", toolErr)
+	}
+	if read.(map[string]any)["truncated"] != false || !strings.Contains(read.(map[string]any)["content"].(string), "refresh token") {
+		t.Fatalf("kb_read = %v", read)
+	}
+
+	// Large output materializes under the agent cwd tmp dir (D3 §2.2).
+	var big strings.Builder
+	for i := 0; i < 300; i++ {
+		big.WriteString("line with enough content to exceed the inline limit\n")
+	}
+	if _, toolErr := env.callTool(leaderID, "kb_write", map[string]any{
+		"projectId": projectID, "path": "big.md", "content": big.String(),
+	}); toolErr != nil {
+		t.Fatalf("kb_write big: %v", toolErr)
+	}
+	bigRead, toolErr := env.callTool(leaderID, "kb_read", map[string]any{
+		"projectId": projectID, "path": "big.md",
+	})
+	if toolErr != nil {
+		t.Fatalf("kb_read big: %v", toolErr)
+	}
+	bigMap := bigRead.(map[string]any)
+	if bigMap["truncated"] != true || bigMap["tmpDir"] == "" {
+		t.Fatalf("big read = %v", bigMap)
+	}
+	tmpFile := filepath.Join(bigMap["tmpDir"].(string), "output.txt")
+	if raw, err := os.ReadFile(tmpFile); err != nil || len(raw) < 1000 {
+		t.Fatalf("materialized output = %d bytes err=%v", len(raw), err)
+	}
+
+	// kb_context assembles searched fragments with a budget.
+	kbctx, toolErr := env.callTool(leaderID, "kb_context", map[string]any{
+		"projectId": projectID, "query": "refresh",
+	})
+	if toolErr != nil {
+		t.Fatalf("kb_context: %v", toolErr)
+	}
+	if !strings.Contains(kbctx.(map[string]any)["context"].(string), "decisions/auth.md") {
+		t.Fatalf("kb_context = %v", kbctx)
+	}
+
+	// memory_capture writes a memory file.
+	mem, toolErr := env.callTool(leaderID, "memory_capture", map[string]any{
+		"projectId": projectID, "text": "boss 偏好小步提交", "category": "preference",
+	})
+	if toolErr != nil {
+		t.Fatalf("memory_capture: %v", toolErr)
+	}
+	memPath := mem.(map[string]any)["path"].(string)
+	if !strings.HasPrefix(memPath, "memory/preference/") {
+		t.Fatalf("memory path = %s", memPath)
+	}
+	if _, err := os.Stat(filepath.Join(env.dir, "projects", projectID, "knowledge", memPath)); err != nil {
+		t.Fatalf("memory file: %v", err)
+	}
+
+	// boss memories: add/read/update.
+	added, toolErr := env.callTool(leaderID, "boss_memory_add", map[string]any{
+		"projectId": projectID, "text": "boss 喜欢短回复", "category": "style", "importance": 7,
+	})
+	if toolErr != nil {
+		t.Fatalf("boss_memory_add: %v", toolErr)
+	}
+	memoryID := added.(map[string]any)["id"].(string)
+	memRead, toolErr := env.callTool(leaderID, "boss_memory_read", map[string]any{
+		"projectId": projectID, "status": "active",
+	})
+	if toolErr != nil || len(memRead.(map[string]any)["memories"].([]any)) != 1 {
+		t.Fatalf("boss_memory_read = %v err=%v", memRead, toolErr)
+	}
+	updated, toolErr := env.callTool(leaderID, "boss_memory_update", map[string]any{
+		"memoryId": memoryID, "text": "boss 喜欢一句话回复", "importance": 9,
+	})
+	if toolErr != nil {
+		t.Fatalf("boss_memory_update: %v", toolErr)
+	}
+	if updated.(map[string]any)["importance"].(float64) != 9 {
+		t.Fatalf("updated memory = %v", updated)
+	}
+
+	// niuma cannot write knowledge (D3 §2.7).
+	niuma := shared.Agent{
+		ID: "ag_kb_niuma", Role: shared.RoleNiuma, Name: "牛马", LeaderID: leaderID,
+		Status: shared.AgentIdle, Runtime: shared.RuntimeFake,
+		CreatedAt: nowString(), UpdatedAt: nowString(),
+	}
+	if err := env.store.CreateAgent(ctx, niuma, "{}"); err != nil {
+		t.Fatalf("create niuma: %v", err)
+	}
+	if _, toolErr := env.callTool(niuma.ID, "kb_write", map[string]any{
+		"projectId": projectID, "path": "n.md", "content": "x",
+	}); toolErr == nil || toolErr.Code != shared.CodeForbidden {
+		t.Fatalf("niuma kb_write: want FORBIDDEN, got %v", toolErr)
+	}
+
+	// kb_delete removes the file and read returns NOT_FOUND.
+	if _, toolErr := env.callTool(leaderID, "kb_delete", map[string]any{
+		"projectId": projectID, "path": "decisions/auth.md",
+	}); toolErr != nil {
+		t.Fatalf("kb_delete: %v", toolErr)
+	}
+	if _, toolErr := env.callTool(leaderID, "kb_read", map[string]any{
+		"projectId": projectID, "path": "decisions/auth.md",
+	}); toolErr == nil || toolErr.Code != shared.CodeNotFound {
+		t.Fatalf("kb_read deleted: want NOT_FOUND, got %v", toolErr)
+	}
+}

@@ -12,7 +12,7 @@
 | 1 | 产品定义 | ✅ 已完成（2026-12-04，boss 验收） | `docs/stage1/` |
 | 2 | 架构与选型 | ✅ 已完成（2026-12-07，ADR 全部定稿） | `docs/stage2/` |
 | 3 | 技术方案与工程架构设计 | ✅ 已完成（2026-12-09，boss 确认 D7） | `docs/stage3/` |
-| 4 | 按里程碑重建 | 🔧 进行中（M0 ✅ 2026-12-09 / M1 下一步） | 代码仓库根目录（`cmd/` `internal/` `web/` …） |
+| 4 | 按里程碑重建 | 🔧 进行中（M0–M3 ✅ 2026-12-09 / M4–M5 进行中） | 代码仓库根目录（`cmd/` `internal/` `web/` …） |
 | 5 | 真实使用与发布 | 未开始 | — |
 
 ## 当前 Handoff（Stage 3 → Stage 4）
@@ -22,7 +22,7 @@
 - Stage 1 已验收，Vue 原型冻结，不再改交互；
 - **Stage 2 已完成（2026-12-07）**：ADR-0001–0010 全部定稿并经 boss 确认；S1（单二进制/内存）、S2（4 runtime adapter 真机矩阵）证据在 `docs/stage2/spikes/`；
 - **Stage 3 已完成（2026-12-09）**：D1–D7 全部确认（架构 / runtime / 工具面 / 存储 / 观测 / 测试 / 汇总评审）。
-- **Stage 4 进行中（2026-12-09 起）**：M0 工程底座已完成（hub 可启动、/health、/meta、config.toml、SQLite 迁移、boss/agent token、MCP endpoint 骨架、单元测试绿）；下一步 M1（引导/设置 + DSH 路径首条真实回合）。
+- **Stage 4 进行中（2026-12-09 起）**：M0 工程底座 ✅；M1–M3 ✅（agents/rooms/delivery/SSE/MCP 工具面、审批/知会卡、通知 inbox、验收闭环；Vue UI；真实 DSH Host/插件/HTTP MCP 验证；E2E E1/E2/E4/E5 绿）。下一步 M4（项目/知识库/白板/容器 + 4 runtime adapter 收尾）→ M5（会议/自动 git/收尾）。
 
 ### 先读什么
 
@@ -64,6 +64,7 @@
 - 2026-12-09：**D6 通过**（只有单元测试 + E2E；main E2E 通过 = ready to use；前端无单测；nightly/release 延后到对外前）；D7 汇总评审材料提交。
 - 2026-12-09：**D7 通过，Stage 3 完成**；boss 确认 4 项：①Stage 4 真机资源用现有 4 runtime + 最便宜模型；②v1 容器工具依赖本机 docker，缺 docker 报 `CONTAINER_UNAVAILABLE` 可接受；③E2E 绿后 boss 手工走查 M2–M5 = ready to use；④签名/分发/升级演练/nightly 延后到 Stage 5。
 - 2026-12-09：**Stage 4 开始并完成 M0**：Go 工程骨架、config.toml、SQLite 27 表 + FTS5 迁移、boss/agent token 鉴权、/health、/meta、MCP endpoint 骨架；`make test` 绿。
+- 2026-12-09：**M1–M3 完成**：agents/rooms/delivery/SSE + MCP 工具面（whoami/room_read/room_say/no_reply/notice_*/acceptance_submit/work 工具）、审批/知会/验收卡与裁决、通知 inbox、Vue 前端（setup/直聊/验收/设置）；runtime manager + DSH 控制面（真实 DSH + plugins/dsh + HTTP MCP 验证通过）+ codex/claude/pi adapter；E2E E1/E2/E4/E5 绿。
 
 ### 不要做什么
 
