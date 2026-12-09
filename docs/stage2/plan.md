@@ -69,6 +69,8 @@ docs/stage2/decisions/
 已产出 Stage 2 ADR 初稿：[`docs/stage2/decisions/README.md`](decisions/README.md)。
 
 - [x] ADR-0001..0010 初稿全部落档；每份有明确需要拍板项；
-- [ ] spike 实施与证据（hub 语言打包 / 适配器传输 / 存储与安装）；
-- [ ] 结论落档；
-- [ ] boss 评审。
+- [x] ADR-0001 收敛 + S1 spike（Node vs Go：内存 / 打包 / 插件形态；见 [`spikes/S1-packaging-memory.md`](spikes/S1-packaging-memory.md)）；ADR-0001 已定 Go；
+- [x] S2 spike（统一 adapter 契约 + 4 runtime × 最便宜模型真机；见 [`spikes/S2-adapter-matrix.md`](spikes/S2-adapter-matrix.md)）；
+- [ ] S3 spike（安装 / 升级 / 数据）；
+- [x] 结论落档（ADR-0001–0010 全部已定，2026-12-07）；
+- [x] boss 评审（2026-12-07，ADR 完成）。

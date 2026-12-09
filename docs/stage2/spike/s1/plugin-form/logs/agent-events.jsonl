@@ -1,0 +1,73 @@
+{"event":"apply","version":"0.1.0","pid":19319,"ts":1796380790149}
+{"event":"get-before","version":"0.1.0","pid":19319,"ts":1796380790150,"id":"s1-agent-probe","attempt":1,"found":false,"status":null}
+{"event":"create-error","version":"0.1.0","pid":19319,"ts":1796380790152,"id":"s1-agent-probe","attempt":1,"error":"no agent factory registered (load an agent-loop plugin)"}
+{"event":"get-before","version":"0.1.0","pid":19319,"ts":1796380790653,"id":"s1-agent-probe","attempt":2,"found":false,"status":null}
+{"event":"created","version":"0.1.0","pid":19319,"ts":1796380790658,"id":"s1-agent-probe","status":"idle"}
+{"event":"cleanup-v1","version":"0.1.0","pid":19319,"ts":1796380811283,"id":"s1-agent-probe"}
+{"event":"apply","version":"0.2.0","pid":19319,"ts":1796380814843}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380814843,"id":"s1-agent-probe","attempt":1,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380814857,"id":"s1-agent-probe","attempt":1,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380815359,"id":"s1-agent-probe","attempt":2,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380815360,"id":"s1-agent-probe","attempt":2,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380815861,"id":"s1-agent-probe","attempt":3,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380815862,"id":"s1-agent-probe","attempt":3,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380816364,"id":"s1-agent-probe","attempt":4,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380816365,"id":"s1-agent-probe","attempt":4,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380816866,"id":"s1-agent-probe","attempt":5,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380816867,"id":"s1-agent-probe","attempt":5,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380817369,"id":"s1-agent-probe","attempt":6,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380817370,"id":"s1-agent-probe","attempt":6,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380817871,"id":"s1-agent-probe","attempt":7,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380817872,"id":"s1-agent-probe","attempt":7,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380818373,"id":"s1-agent-probe","attempt":8,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380818374,"id":"s1-agent-probe","attempt":8,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380818875,"id":"s1-agent-probe","attempt":9,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380818876,"id":"s1-agent-probe","attempt":9,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380819377,"id":"s1-agent-probe","attempt":10,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380819379,"id":"s1-agent-probe","attempt":10,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380819880,"id":"s1-agent-probe","attempt":11,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380819881,"id":"s1-agent-probe","attempt":11,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380820383,"id":"s1-agent-probe","attempt":12,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380820384,"id":"s1-agent-probe","attempt":12,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380820886,"id":"s1-agent-probe","attempt":13,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380820887,"id":"s1-agent-probe","attempt":13,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380821388,"id":"s1-agent-probe","attempt":14,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380821389,"id":"s1-agent-probe","attempt":14,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380821890,"id":"s1-agent-probe","attempt":15,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380821892,"id":"s1-agent-probe","attempt":15,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380822393,"id":"s1-agent-probe","attempt":16,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380822394,"id":"s1-agent-probe","attempt":16,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380822895,"id":"s1-agent-probe","attempt":17,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380822896,"id":"s1-agent-probe","attempt":17,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380823398,"id":"s1-agent-probe","attempt":18,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380823399,"id":"s1-agent-probe","attempt":18,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380823899,"id":"s1-agent-probe","attempt":19,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380823900,"id":"s1-agent-probe","attempt":19,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380824402,"id":"s1-agent-probe","attempt":20,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380824403,"id":"s1-agent-probe","attempt":20,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380824905,"id":"s1-agent-probe","attempt":21,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380824906,"id":"s1-agent-probe","attempt":21,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380825408,"id":"s1-agent-probe","attempt":22,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380825409,"id":"s1-agent-probe","attempt":22,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380825911,"id":"s1-agent-probe","attempt":23,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380825912,"id":"s1-agent-probe","attempt":23,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380826412,"id":"s1-agent-probe","attempt":24,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380826413,"id":"s1-agent-probe","attempt":24,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380826915,"id":"s1-agent-probe","attempt":25,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380826916,"id":"s1-agent-probe","attempt":25,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380827417,"id":"s1-agent-probe","attempt":26,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380827419,"id":"s1-agent-probe","attempt":26,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380827920,"id":"s1-agent-probe","attempt":27,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380827922,"id":"s1-agent-probe","attempt":27,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380828423,"id":"s1-agent-probe","attempt":28,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380828424,"id":"s1-agent-probe","attempt":28,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380828925,"id":"s1-agent-probe","attempt":29,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380828927,"id":"s1-agent-probe","attempt":29,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"get-before","version":"0.2.0","pid":19319,"ts":1796380829427,"id":"s1-agent-probe","attempt":30,"found":false,"status":null}
+{"event":"create-error","version":"0.2.0","pid":19319,"ts":1796380829452,"id":"s1-agent-probe","attempt":30,"error":"session \"s1-agent-probe\" already exists"}
+{"event":"cleanup-v2","version":"0.2.0","pid":19319,"ts":1796380853529,"id":"s1-agent-probe"}
+{"event":"apply","version":"0.3.0","pid":19319,"ts":1796380857080}
+{"event":"get-before","version":"0.3.0","pid":19319,"ts":1796380857080,"id":"s1-agent-probe","attempt":1,"found":false,"status":null}
+{"event":"resumed","version":"0.3.0","pid":19319,"ts":1796380857106,"id":"s1-agent-probe","status":"idle","after":"session \"s1-agent-probe\" already exists"}
+{"event":"cleanup-v2","version":"0.3.0","pid":19319,"ts":1796380873651,"id":"s1-agent-probe"}
+{"event":"agent-disposed","version":"0.3.0","pid":19319,"ts":1796380873660,"id":"s1-agent-probe"}

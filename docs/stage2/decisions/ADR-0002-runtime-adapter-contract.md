@@ -1,64 +1,82 @@
-# ADR-0002：运行时适配器契约（提议）
+# ADR-0002：runtime 适配器契约（提议）
 
-- 日期：2026-12-04 · 状态：提议（待 spike + boss 确认）
-- 先读：[MVP 技术基线](../../../mvp/docs/mvp-final/decisions/MVP-BASELINE.md)
+- 日期：2026-12-04 · 状态：**已定（boss，2026-12-07）：4 种 runtime + 统一 adapter 契约**；followup/steer/resume/cancel 为契约硬要求（不做 capabilities 声明）
+- S2 证据：[`../spikes/S2-adapter-matrix.md`](../spikes/S2-adapter-matrix.md)
+- 决策人：boss
+- 已定范围：DSH / Codex / Claude Code / Pi（4 种）；最便宜模型冒烟见 [`../spikes/S2-runtime-cheapest-matrix.md`](../spikes/S2-runtime-cheapest-matrix.md)
+- 依据：Stage 1 `03-install-and-runtime.md` / `09-agent-behavior.md` / `17-agent-configuration.md`；MVP 运行验证（DSH / Codex / Pi）
 
-## 需要你拍板
+## 决策问题
 
-这不是让你决定“DSH 插件怎么写”，而是要定四条产品级运行时策略：
+hub 用什么契约接入 runtime；v1 支持哪些 runtime；agent 创建后能否换 runtime。
 
-1. v1 支持哪些 runtime：只 DSH / DSH + Codex / 四个全做；
-2. agent 创建后能否换 runtime：不允许热换（换 = 新 agent/新会话）/ 允许热换；
-3. runtime 能力不足（例如没有 steer）怎么处理：显式报错 / 平台降级并标记；
-4. 适配器契约：沿用 `AgentRuntime`/`AgentHandle` 原生原语，还是改成统一 `send(mode)`。
+## 方案对比
 
-建议：v1 先 DSH + 稳定适配器契约；不支持热换 runtime；能力不足显式标记；沿用原生原语。
+### 方案 A（推荐）：统一适配器端口（契约硬要求）
 
-## 先澄清概念
+端口按 MVP 已验证原语重新定义（MVP 最终代码里没有现成的 `AgentRuntime/AgentHandle` 实现，不能写"沿用"）：
 
-“runtime”不是某个具体产品，也不是平台领域对象。按既有架构：
+- `spawn(agent) / resume(sessionId) / send(text, mode=steer|followup) / cancel() / onEvent(status,turn,tool)`
+- **契约硬要求**：每个 adapter 必须实现 followup、steer、resume、cancel；不满足即视为不支持该 runtime（不进入 v1）
+- 工具面统一走平台 MCP（4 runtime 均挂同一个 HTTP MCP endpoint；DSH 用 profile patch 配置）
+- 房间域只依赖端口，不出现 runtime 概念
 
-- 平台只有「agent」一层；
-- **runtime 是接入层**，负责把 agent 的目标/上下文/工具交给具体执行环境；
-- 任意 agent 可以选择任意已检测可用的 runtime；
-- 换 runtime 只换适配器，房间、线程、水位、投递规则不动。
+好处：与产品"任意 agent 可选任意 runtime"一致；换 runtime 不动房间；MVP 已分别验证三种接法。
+代价/问题：端口是重新设计；4 种 runtime 都要按契约实现；工具面统一为 MCP 是主要工作量。
 
-所以本 ADR 决定的是 **AgentRuntime 适配器契约和能力模型**，不是“DSH runtime 用什么”。
+### 方案 B（不推荐）：hub 内按 runtime 写分支 / 只做 DSH 单 runtime
 
-## 参考
+- 好处：初期快。
+- 问题：差异泄漏进房间域；与产品定义冲突；接第二种 runtime 要改房间层。
 
-MVP 验证证据见 [`mvp/docs/mvp-final/decisions/MVP-BASELINE.md`](../../../mvp/docs/mvp-final/decisions/MVP-BASELINE.md)；本 ADR 只记录 Stage 2 决策，不复述 MVP 实现。
+## 已确认的产品口径（不可动）
 
-## 选项
+- 平台只有「agent」一层，runtime 是接入层；
+- 任意 agent 可选择任意已检测可用的 runtime；不可用时显式报错，不自动降级/重试；
+- 投递三模式（排队/插入/打断）+ 降级必须标记，不静默（MVP-ADR-0002）；
+- agent 配置变更只影响下一次对话；换 runtime 不改变 boss 看到的产品行为。
 
-1. **采用 AgentRuntime/AgentHandle 端口 + 适配器实现**（MVP 设计目标）
-   - 领域稳定，换 runtime 不动房间；
-   - 需要定义能力协商、事件归一化、恢复语义。
-2. 在 hub 内直接为每个 runtime 写分支
-   - 初期快；会把差异泄漏进房间域，不选。
-3. 只做 DSH 单 runtime
-   - 与「任意 agent 可选任意 runtime」的产品定义冲突，不选。
+## 尚不明确
 
-## 提议
+### 已定（boss，2026-12-07）
 
-- 采用 MVP 已定义的 `AgentRuntime` / `AgentHandle` 作为稳定端口；
-- 每个适配器声明 `capabilities`（delivery / resume / approval / cancellation / events）；
-- 事件归一化为统一 `AgentEvent`；
-- DSH 适配器先实现，但只作为第一个适配器，不在领域层出现 DSH 概念；
-- 运行时不可用/能力不支持时结构化报错，平台显式降级并留痕；
-- 适配器进程边界/传输另见 ADR-0003。
+**v1 runtime 范围 = 4 种**：DSH / Codex / Claude Code / Pi。
+证据基线：DSH 已产品化验证；Codex 真机验证（MCP 工具 / 原生 steer / 审批回执 / 混合房间）；Pi 真机验证 79/79；Claude Code 本次原生 CLI 冒烟通过（haiku）；4 种都已用各自最便宜模型跑通一条真实回合（[S2 矩阵](../spikes/S2-runtime-cheapest-matrix.md)）。
+待 S2 验证的是**统一契约**和 4 种 runtime 的接入，不是“要不要支持”。
 
-## Spike 必须验证
+### 需要 spike（S2）
 
-1. FakeRuntime + 真实 DSH 适配器跑通同一套端口；
-2. 能力不匹配时房间层的行为；
-3. 运行时切换（同 agent 换 runtime）是否需要迁移会话；
-4. 事件归一化、错误恢复、审批回执；
-5. Codex/Pi 适配器能否复用同一契约，不出现 runtime 特判。
+0. 4 种 runtime 各一个 adapter：DSH（Host 插件 + socket）、Codex（app-server JSON-RPC）、Claude Code（stream-json）、Pi（rpc JSONL）；
+1. FakeRuntime + 真实 DSH 插件跑同一套端口；
+2. 断线重连 / 恢复；
+3. 工具面两种形态（插件内注册 vs MCP）映射到同一契约；
+4. Codex / Pi 用已有验证证据做契约映射，不重跑真机；
+5. 换 runtime 是否需要迁移会话（产品口径：不热换，换 = 新 agent/新会话）。
 
-## 未决
+## 确认规则
 
-- 适配器是进程内还是独立进程（ADR-0003）；
-- 是否保留多 runtime 同时运行；
-- 恢复与能力协商的具体字段；
-- DSH 插件之外的其他适配器优先级。
+- S2 通过 → 采用统一端口；v1 runtime 范围按你拍板执行。
+- S2 不通过（例如无法同时容纳两种工具面）→ 回退"单 runtime 先做 DSH + 最小端口"，多 runtime 推到后续版本。
+
+## 决策
+
+- 已定（boss，2026-12-07）：v1 支持 DSH / Codex / Claude Code / Pi 4 种 runtime；不热换；followup/steer/resume/cancel 为契约硬要求。
+- **2026-12-07 修订**：取消 capabilities 声明——4 种 runtime 都必须实现这 4 项，不做运行时能力声明/降级；未来若有 runtime 不满足，不接入 v1，回本 ADR 重议。
+- S2 已验证（2026-12-07）：统一 stdio JSONL adapter 契约可包住 4 种原生协议；4 种 runtime 各用最便宜模型跑通真实回合。
+
+### S2 接入矩阵（4 项能力均为契约要求）
+
+| runtime | 驱动 | 结论 |
+|---|---|---|
+| DSH | Host 插件 + socket（产品路径）；S2 spike 用 headless | 插件路径支持 steer/resume/cancel（MVP 已验证）；S2 headless 只验回合，插件路径 Stage 4 回归 |
+| Codex | app-server | followup / steer / resume / cancel 均已实测 |
+| Claude Code | stream-json | followup / steer（下一步边界插入）/ resume / cancel 均已实测 |
+| Pi | rpc | followup / steer / resume / cancel 均已实测 |
+
+- 待 Stage 4 工程化：adapter 进程生命周期/孤儿回收、工具面（共享 HTTP MCP）、并发与崩溃恢复。
+
+### 审批不在 adapter 契约内（2026-12-07）
+
+- 审批**不在 adapter 契约内**，adapter 不实现 hub↔adapter 审批回执通道；
+- v1 机制（2026-12-07 修订，见 D3 v0.2）：审批/知会是 **`room_say` 的房间消息卡**，boss 裁决是 `decision` 消息；没有 approvalId/异步句柄/独立审批工具族；
+- adapter 只负责把平台 MCP 配置挂到 runtime（DSH profile patch / Codex `mcp_servers` / Pi MCP / Claude `--mcp-config`）。

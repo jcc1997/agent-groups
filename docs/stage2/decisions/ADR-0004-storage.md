@@ -1,45 +1,57 @@
-# ADR-0004：存储（提议：继续 SQLite）
+# ADR-0004：存储（提议）
 
-- 日期：2026-12-04 · 状态：提议（待 spike + boss 确认）
-- 先读：[MVP 技术基线](../../../mvp/docs/mvp-final/decisions/MVP-BASELINE.md)
+- 日期：2026-12-04 · 状态：**已定（boss，2026-12-07）：继续 SQLite + schema 重做**
+- 决策人：boss
+- 依据：MVP `platform/store.ts`（SQLite / WAL / migration 已验证）；Stage 1 `16-object-model-and-lifecycle.md`、`18-system-capabilities.md`
 
-## 需要你拍板
+## 决策问题
 
-**v2 是否继续 SQLite？**
+v2 是否继续 SQLite；schema 怎么重做。
 
-建议继续 SQLite，按新对象模型重做 schema；不把 MVP 的表结构当产品 schema。
+## 方案对比
 
-## 参考
+### 方案 A（推荐）：继续 SQLite
 
-MVP 验证证据见 [`mvp/docs/mvp-final/decisions/MVP-BASELINE.md`](../../../mvp/docs/mvp-final/decisions/MVP-BASELINE.md)；本 ADR 只记录 Stage 2 决策，不复述 MVP 实现。
+- WAL、单文件、事务；MVP 已实测迁移（append-only、事务、user_version、失败回滚）；
+- schema 按 Stage 1 对象模型重做：room / message / thread / cursor / draft / board page+block / token reference / attachment / acceptance / audit 等，不沿用 MVP 表；
+- 事件表保留（审计 + 重放），业务投影同步维护；
+- 附件首版本地目录。
 
-## 选项
+好处：单文件好备份；查询够用；与 hub 语言无关（Node / Go 都可接）。
+代价/问题：schema 从零设计；SQLite 并发写受限（单进程 hub 可接受）；附件 / 备份另做。
 
-1. **继续 SQLite**（推荐）
-   - 单文件、事务、WAL、查询能力足够；MVP 已验证迁移/写入；
-   - 与 hub 语言无关（Node/Go 都可接 SQLite）。
-2. 文件 + 事件日志
-   - 易备份、可读；但查询/索引/事务需要自己实现，房间/线程/未读查询会变重。
-3. 嵌入式 KV
-   - 读写简单；复杂查询和关系约束不适合当前对象模型。
+### 方案 B：文件 + 事件日志 / 嵌入式 KV
 
-## 提议
+- 好处：可读、易备份。
+- 问题：查询 / 索引 / 事务要自己实现；房间 / 未读 / 线程查询变重。
 
-- 新实现继续 SQLite，但 schema 按新对象模型重做，不直接沿用 MVP 表；
-- 迁移只追加、事务执行、失败回滚；
-- 事件/审计与业务投影分开；
-- 草稿、thread、board node、token reference、attachment 必须进入 schema 设计。
+## 已确认口径
 
-## Spike 必须验证
+- 数据目录固定；备份 = 目录；1.0 后向前兼容；
+- 平台可选 git 托管（C1）。
 
-1. 目标 hub 语言下的 SQLite 驱动/WAL/迁移；
-2. 房间、线程、未读、草稿、白板节点引用的查询；
-3. 事件追加 + 投影的一致性与崩溃恢复；
-4. 备份/恢复和 schema 升级；
-5. 单文件锁与并发写行为。
+## 尚不明确
 
-## 未决
+- 是否把事件表作为唯一审计源；
+- 附件 / 工作区是否进备份与 git。
 
-- 驱动与 hub 语言绑定；
-- 是否保留事件表作为审计/重放；
-- 附件文件存目录还是对象存储（首版本地目录）。
+## 需要 spike
+
+不单独立项：SQLite / WAL / 迁移已被 MVP 验证；schema 设计原型进 Stage 3。
+
+## 已随 ADR-0001 确定
+
+- ADR-0001 已定 Go：SQLite 用 Go 驱动；S1 已验证 `modernc.org/sqlite`（CGO_ENABLED=0）可跑，生产选型（pure-Go vs cgo）Stage 3 定。
+
+## 确认规则
+
+你确认"继续 SQLite + schema 重做"即可；实现细节 Stage 3 落。
+
+## 决策
+
+已定（boss，2026-12-07）：继续 SQLite（WAL、单文件），schema 按 Stage 1 对象模型重做，不沿用 MVP 表。
+
+- 驱动：ADR-0001 已定 Go；S1 已验证 `modernc.org/sqlite`（CGO_ENABLED=0）可跑，生产选型（pure-Go vs cgo）Stage 3 定；
+- 事件表保留（审计 + 重放），业务投影同步维护；
+- 附件首版本地目录；
+- 迁移沿用 MVP 机制：append-only、事务、user_version、失败回滚。

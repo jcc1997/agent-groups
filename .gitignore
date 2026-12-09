@@ -19,3 +19,20 @@ mvp/samples/kb-demo/
 
 # Vue prototype build output
 docs/stage1/ui-design/prototype-vue/dist/
+
+# Stage 2 S1 spike artifacts
+docs/stage2/spike/s1/artifacts/
+docs/stage2/spike/s1/tools/node_modules/
+docs/stage2/spike/s1/tools/package*.json
+docs/stage2/spike/s1/node-hub/sea-prep.blob
+docs/stage2/spike/s1/plugin-form/tmp-dsh-home/
+
+# Stage 2 S2 spike artifacts
+docs/stage2/spike/s2/artifacts/
+docs/stage2/spike/s2/adapters/*/adapter
+docs/stage2/spike/s2/adapters/*/node_modules/
+docs/stage2/spike/s2/adapters/*/package*.json
+docs/stage2/spike/s2/hub/hub
+
+# Go build output
+bin/

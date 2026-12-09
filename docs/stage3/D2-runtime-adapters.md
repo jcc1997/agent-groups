@@ -1,0 +1,390 @@
+# D2 Runtime 层与 4 个 Adapter 技术方案
+
+- 版本：v0.2（已确认；含 2026-12-07 boss review 修订）
+- 日期：2026-12-07
+- 输入：D1 工程架构总览；ADR-0002/0003；Stage 2 S2 spike 证据（`docs/stage2/spikes/S2-adapter-matrix.md` 等）
+- 范围：RuntimePort、adapter 进程契约、manager、4 个 runtime adapter 的具体设计、能力/降级、错误/恢复、配置、观测
+- 不在本篇：MCP 工具 schema 明细（D3）、SQLite schema（D4）
+- v0.2 修订：审批/知会是 `room_say` 卡片消息（不经 adapter）；去掉独立 `mcp-server` 子命令（MCP endpoint 内置于 hub）；`thread_say` 合并进 `room_say`。
+
+## 1. 总体设计
+
+### 1.1 分层
+
+```
+agents 上下文（领域）
+   └─ RuntimePort（端口）
+        └─ runtime manager（internal/runtime）
+             ├─ DSH 控制面（hub 内，unix socket + Node 插件）
+             ├─ adapter 子进程（同二进制）：codex / claude / pi
+             └─ hub 内置 MCP HTTP endpoint /mcp（平台工具面，见 D3）
+```
+
+- **RuntimePort**：领域只关心 `spawn/resume/send(steer|followup)/cancel/stop/events`，不关心 runtime 细节。
+- **adapter**：把"统一命令"翻译成各 runtime 原生协议，把原生事件翻译成统一事件。
+- **MCP 工具面**：4 种 runtime 统一挂 hub 内置的 **共享 HTTP MCP endpoint**（D1 已确认），DSH 插件不再注册平台工具。
+- 单二进制：`agent-groups adapter --runtime <dsh|codex|claude|pi> --config <path>`；MCP 工具面由 hub 进程内置，没有独立 mcp-server 子命令。
+
+### 1.2 统一 adapter 进程契约（stdio JSONL）
+
+启动：hub spawn `agent-groups adapter --runtime <rt> --config <agent-config.json>`。
+
+**hub → adapter（stdin，一行一个 JSON）**
+
+| type | 字段 | 说明 |
+|---|---|---|
+| `send` | `requestId, text, mode: followup\|steer, traceparent?` | 投递一条消息 |
+| `cancel` | `requestId?, reason?` | 取消当前回合（不结束 agent） |
+| `stop` | — | 停止 agent，优雅退出（超时后 SIGKILL） |
+
+**adapter → hub（stdout，JSONL）**
+
+| type | 字段 | 说明 |
+|---|---|---|
+| `ready` | `protocol, runtime, sessionId, model, provider, runtimeVersion` | runtime 侧就绪；后续才接受 send |
+| `send_result` | `requestId, ok, appliedMode, degraded, error?` | 命令被接受/拒绝（不代表回合完成） |
+| `cancel_result` | `requestId?, ok, error?` | 取消结果 |
+| `event` | `event, data, traceparent?` | 回合事件（见下） |
+| `fatal` | `error` | 不可恢复错误，随后退出（hub 决定重启/标错） |
+
+事件类型：`turn.start`、`text`（data.text）、`turn.end`（data.reason、durationMs）、`status`（runtime 状态/idle/running/error）、`error`（结构化）。
+
+### 1.2.1 能力要求与 events 举例
+
+**不做 capabilities 声明**：followup / steer / resume / cancel 是契约硬要求，所有 adapter 必须实现；不满足即视为不支持该 runtime（不进入 v1），hub 在启动校验/契约测试阶段 fail fast，不做运行时降级。
+
+```json
+{"type":"ready","protocol":1,"runtime":"claude","sessionId":"788cce1f-…","model":"haiku","provider":"","runtimeVersion":"2.1.333"}
+```
+
+**events**：adapter 在一次回合中持续上报的统一事件流（runtime 不同、事件统一）：
+
+```json
+{"type":"event","event":"turn.start","data":{"turn":1}}
+{"type":"event","event":"status","data":{"status":"running"}}
+{"type":"event","event":"text","data":{"text":"PONG"}}
+{"type":"event","event":"turn.end","data":{"reason":{"kind":"completed"},"durationMs":1200}}
+{"type":"event","event":"error","data":{"code":"AUTH_REQUIRED","message":"claude not logged in","retryable":false}}
+```
+
+注意：**events 不是 boss 看到的 chat 数据流**。chat 数据是房间消息（agent 通过 MCP 工具如 `room_say` 产生），经 rooms → SSE 推给 boss；events 是 runtime 执行流（回合开始/结束、状态、错误），供 hub 更新 agent 状态、标消息投递结果、写运行记录与指标。`text` 事件默认关闭（见 §8，assistant text 不回传）。
+
+**规则**
+
+1. 一个 agent 同一时刻最多一个 active turn；followup 由 adapter 或 hub 排队。
+2. `requestId` 幂等：重复 send 不得产生重复回合；重连后按 requestId 去重。
+3. `steer` 是契约要求：adapter 返回 `UNSUPPORTED_MODE` 视为契约违约（bug/版本不兼容），hub 报错并标记 agent error；不做静默降级。
+4. `traceparent`（W3C）随每帧传播，adapter 为 runtime 调用建子 span。
+5. adapter 启动后 60s 内未 ready → hub 判 `READY_TIMEOUT`；崩溃由 manager 退避重启（上限 N 次），超过标 `error` 并向上暴露。
+6. 敏感信息（token/密钥）只经环境变量，不进 config/日志。
+
+### 1.3 能力要求（全部必须）
+
+| runtime | followup | steer | resume | cancel | 备注 |
+|---|---|---|---|---|---|
+| DSH | ✓ | ✓（插件路径） | ✓ | ✓ | steer 通过插件 `agent.steer()` |
+| Codex | ✓ | ✓（turn/steer） | ✓（thread/resume） | ✓（turn/interrupt） | app-server 实验性，pin 版本 |
+| Claude Code | ✓ | ✓（运行中消息在下一步边界注入） | ✓（--resume） | ✓（kill + resume，best-effort） | 无原生 interrupt 时用 kill |
+| Pi | ✓ | ✓ | ✓ | ✓（abort） | 无 session 所有权锁，需 hub 保证旧进程死亡 |
+
+规则：
+- 4 项能力全部是硬要求；当前 4 种 runtime 均满足（S2 证据；DSH steer 走插件路径，Stage 4 回归）。
+- 不满足的 runtime 不接入 v1；未来要加新 runtime 时回 ADR-0002 重议。
+- 运行中 followup 必须排队到下一回合，不得混成 steer。
+
+### 1.4 错误模型
+
+统一错误码（附 `retryable`）：
+
+| code | 场景 | 处理 |
+|---|---|---|
+| `RUNTIME_NOT_FOUND` | 二进制缺失 | 不自动装；agent 标不可用 + 指引 |
+| `RUNTIME_VERSION_UNSUPPORTED` | 版本不在支持范围 | 同上 |
+| `AUTH_REQUIRED` | 登录态缺失（Claude/Codex） | 报错 + 指引，不重试 |
+| `SPAWN_FAILED` | 进程拉不起来 | 退避重试；超限标 error |
+| `READY_TIMEOUT` | 就绪超时 | kill + 重试；超限标 error |
+| `BUSY` | 已有 active turn 且不能排队 | 由 hub 排队/报错 |
+| `UNSUPPORTED_MODE` | steer 不支持 | 结构化报错，不静默降级 |
+| `TURN_FAILED` | 回合失败 | 上报 event:error + turn.end(error)，消息标失败可重试 |
+| `DELIVER_TIMEOUT` | 投递无应答 | 不确定态，消息标未知，提示核对 |
+| `PROTOCOL_MISMATCH` | 协议版本不匹配 | 拒绝该 agent，要求升级 |
+| `PLUGIN_VERSION_MISMATCH` | DSH 插件不兼容 | 自动更新/报错（见 DSH 节） |
+
+## 2. Adapter Manager（internal/runtime）
+
+职责：
+
+- 每个 agent 一个 **supervisor**：状态机（spawning → ready → running/idle → stopping → stopped/crashed）、pid、socket、日志路径；
+- spawn：写入 agent config（0600）、启动子进程、等待 ready、记录 protocol/sessionId/runtimeVersion；
+- send/steer/cancel/stop：转发命令、匹配 requestId、超时控制、幂等去重；
+- 崩溃处理：退避重启（如 1s/2s/4s/…，上限 3–5 次）；超出后 agent 标 `error/stalled`；崩溃前后未完成回合标失败；
+- 孤儿回收：hub 启动扫描 `<data>/agents/<id>/` 下 pid/socket，清理死进程；hub 退出有序停止；
+- 恢复：hub 重启后按持久化 sessionId + runtime 能力 resume；
+- 背压：单 active turn；followup 队列上限（防无限堆积）；工具调用并发上限。
+
+## 3. 4 个 Adapter 设计
+
+### 3.1 DSH（插件控制面 + MCP 工具）
+
+**形态**：hub 与 DSH Host 的 Node 插件直连（unix socket JSONL），不起 adapter 子进程；工具走平台 MCP（profile patch 挂）。
+
+**进程与目录**
+
+- 每 agent：`<data>/agents/<id>/` 下 `dsh-home/`（独立 DSH_HOME）、`profile ag`、`host.log`、`host.pid`、`ready.json`；
+- hub 监听 `<data>/hub.sock`；插件 hello 带 `agentId + token + protocol` 鉴权。
+
+**握手与回合**
+
+```mermaid
+sequenceDiagram
+  participant HUB as hub
+  participant DSH as dsh Host + plugin
+  participant MCP as hub MCP endpoint
+  HUB->>DSH: spawn dsh --profile ag（env: DSH_HOME/AG_HUB_SOCKET/AG_AGENT_TOKEN/AG_SESSION_ID/...）
+  DSH->>HUB: hello {agentId, token, protocol}
+  HUB-->>DSH: hello_result {ok}
+  DSH->>HUB: ready {sessionId, resumed}
+  HUB-->>DSH: ready_result {ok}
+  HUB->>DSH: deliver {requestId, text, mode}
+  DSH->>MCP: 工具调用（room_say 等平台工具）
+  MCP->>HUB: ToolExecutor
+  HUB-->>MCP: result
+  DSH-->>HUB: deliver_result {ok, appliedMode}
+  DSH-->>HUB: event turn.started / status / turn.finished
+```
+
+**关键点**
+
+- 插件是 **Host-only**（DSH 要求 JS）；只做控制面：hello/ready、deliver（`agent.steer/followup`）、事件（turn/status）、session resume；
+- 不注册平台工具；平台工具由 profile patch 配置的 **hub HTTP MCP** 提供（`mcp__platform__*`）；DSH 的 HTTP MCP 支持需 Stage 4 验证，必要时用 DSH 专用 stdio→HTTP bridge；
+- session resume：`AG_SESSION_ID` + 插件 `ctx.agents.resume()`，失败按配置降级 create；
+- 版本：插件 bundle 独立版本；hub 查 `<DSH_HOME>/profiles/<p>/node_modules/<bundle>/package.json` 与 profile bundles；不匹配时 `remove`+`add` 热更新（S1 已验证同 pid 热替换）或重启 Host；
+- 权限：`DSH_PERMISSION_MODE` 显式传入，默认不能 danger-full-access（ADR-0008）；
+- 错误映射：`DSH_NOT_FOUND` / `PROFILE_INIT_FAILED` / `PLUGIN_INSTALL_FAILED` / `READY_TIMEOUT` / `DSH_EXITED`（带 host.log 尾部，脱敏）。
+
+**风险**：插件薄化后 steer/卡片消息路径要在 Stage 4 真机回归（MVP 插件是全功能版）；DSH 版本次轮改动（profile patch/MCP 加载）需 pin。
+
+### 3.2 Codex（app-server JSON-RPC）
+
+**形态**：adapter 子进程 spawn `codex app-server`，JSON-RPC over stdio；工具走 MCP（`CODEX_HOME/config.toml [mcp_servers]`）。
+
+**每 agent 环境**
+
+- 独立 `CODEX_HOME=<data>/agents/<id>/codex-home/`；
+- 写入 `config.toml`：model/provider、`[mcp_servers.platform]`（`url = "http://127.0.0.1:<port>/mcp"`、`bearer_token_env_var = "AG_AGENT_TOKEN"`）、sandbox/审批策略（native approval 关闭；审批/知会走 `room_say` 卡片消息）；
+- 登录态：从用户 `~/.codex/auth.json` **只读复制**到该 CODEX_HOME（0600）；不写用户目录。
+
+**协议流程**
+
+```mermaid
+sequenceDiagram
+  participant ADP as adapter(codex)
+  participant CX as codex app-server
+  ADP->>CX: initialize
+  ADP->>CX: thread/start {model, cwd, config}
+  ADP-->>HUB: ready {sessionId=threadId}
+  HUB->>ADP: send {mode}
+  ADP->>CX: turn/start {input}
+  CX-->>ADP: notifications（item/completed agent_message、turn/started/completed、mcpToolCall）
+  ADP-->>HUB: event turn.start/text/turn.end
+  Note over ADP,CX: steer → turn/steer {expectedTurnId}；cancel → turn/interrupt
+  ADP->>CX: thread/resume {threadId}（恢复）
+```
+
+**关键点**
+
+- `turn/steer` 同回合注入、`turn/interrupt`、跨进程 `thread/resume` 均已 S2 实测；
+- MCP 工具调用以 `mcpToolCall` 事件可见，工具结果由 MCP server 返回给 Codex；
+- 版本：app-server 为 experimental，pin `codex-cli 0.134.0`；启动检测版本，超出支持范围报 `RUNTIME_VERSION_UNSUPPORTED`；
+- 错误：JSON-RPC error → 统一错误码；进程退出→`DSH_EXITED` 类处理（`RUNTIME_EXITED`）。
+
+**风险**：app-server 协议可能变化（pin + 契约测试）；独立 CODEX_HOME 的 auth 复制策略需评审（隐私/刷新）。
+
+### 3.3 Claude Code（stream-json）
+
+**形态**：adapter 子进程 spawn 常驻 `claude -p --input-format stream-json --output-format stream-json --verbose`；工具走 MCP（`--mcp-config`）。
+
+**关键参数**
+
+```
+claude -p --input-format stream-json --output-format stream-json --verbose \
+  --model <model> --permission-mode <mode> \
+  --mcp-config <agent-dir>/mcp.json --strict-mcp-config \
+  [--resume <sessionId>] [--tools ...]
+```
+
+**输入/输出**
+
+- 输入：`{"type":"user","message":{"role":"user","content":[{"type":"text","text":"..."}]}}`；
+- 输出事件：`system/init(session_id)`、`assistant(content: text|tool_use)`、`user(tool_result)`、`result(subtype/usage)`；
+- `result` 视为回合结束。
+
+**steer / followup / cancel / resume（均已 S2 实测）**
+
+- 回合运行中写入 user message → 在**下一步边界注入当前回合**（steer；工具不打断）；
+- 回合运行中 `mode=followup` → adapter 排队，当前回合 `result` 后作为**独立下一回合**写入；
+- idle 的 steer → 按 followup 起新回合（平台层不应在 idle 要求 steer）；
+- `cancel`：优先发 control interrupt（如可用），否则 kill CLI + 下一回合 `--resume`（best-effort）；
+- `resume`：持久化 session_id，重启用 `--resume <id>`；CLI 意外退出时按 transcript 兜底。
+- 注意：steer 若晚于 CLI 已发出 `result` 才到达，会退化为新回合，adapter 需补隐式回合事件（S2 已验证）。
+
+**工具/审批/权限**
+
+- 平台工具经 `--mcp-config` 注入：`{"mcpServers":{"platform":{"type":"http","url":"http://127.0.0.1:<port>/mcp","headers":{"Authorization":"Bearer ${AG_AGENT_TOKEN}"}}}}`，`--strict-mcp-config` 只认平台 MCP；
+- 审批/知会走 `room_say` 卡片消息（D3 §2.4），不经过 adapter；
+- `--permission-mode` 显式配置（默认不用 bypassPermissions）。
+
+**风险**：Claude CLI flags 随版本变化（pin 2.1.333 + 启动自检）；`--tools` 与 MCP 组合需 Stage 4 全量验证。
+
+### 3.4 Pi（`--mode rpc`）
+
+**形态**：adapter 子进程 spawn 常驻 `pi --mode rpc`；工具走 MCP（agent 目录 `mcp.json`）。
+
+**每 agent 环境**
+
+- `PI_CODING_AGENT_DIR=<data>/agents/<id>/pi-agent/`（隔离 `~/.pi`）；
+- 写入 `mcp.json`：`platform`（`--url http://127.0.0.1:<port>/mcp --bearer-token-env-var AG_AGENT_TOKEN`）；
+- 安装：本地 npm `@earendil-works/pi-coding-agent@1.6.0`（随产品分发或首次安装，pin 版本）。
+
+**RPC**
+
+- 命令：`prompt` / `steer` / `abort` / `get_state` / `get_entries`；
+- 事件：`agent_start` / `agent_end` / 回合消息事件（以纯文本/工具事件归一化）；
+- resume：`--session-id` / `--session <file>`；**pi 无 session 所有权锁**，hub 必须保证旧进程已死再 resume。
+
+**关键点**
+
+- steer/cancel/resume 全部 S2 实测（16/16）；
+- 工具名 `mcp__platform__<tool>`；
+- 审批/知会走 `room_say` 卡片消息；pi 原生无权限系统，extension gate 在 Stage 4 再评估是否保留；
+- 版本 pin 1.6.0；启动检测版本。
+
+**风险**：pi 升级会改 RPC 帧格式（pin + 契约测试）；无所有权锁的恢复竞态。
+
+## 4. 配置（hub → adapter）
+
+`<data>/agents/<id>/adapter-config.json`（0600，一次写入、幂等）：
+
+```json
+{
+  "agentId": "ag_xxx",
+  "runtime": "codex",
+  "model": "gpt-5.6-luna",
+  "provider": "custom",
+  "cwd": "/abs/agent/work",
+  "sessionId": "thread-or-null",
+  "permissionMode": "workspace-write",
+  "mcp": {
+    "url": "http://127.0.0.1:18080/mcp",
+    "tokenEnv": "AG_AGENT_TOKEN"
+  },
+  "limits": { "turnIdleTimeoutMs": 1800000, "followupQueueMax": 20 }
+}
+```
+
+- 凭据只从进程环境读取（`OPENCODE_GO_API_KEY` / 用户登录态），不写 config；
+- adapter 不修改用户家目录（Codex/Claude/Pi 均为每 agent 独立目录）。
+
+## 5. 失败恢复矩阵
+
+| 故障 | 行为 |
+|---|---|
+| hub 崩溃 | 重启后清理孤儿、respawn adapter/DSH Host、按 sessionId resume；未完成投递标失败 |
+| adapter 崩溃 | manager 退避重启（上限 N）；重启后 resume；在途回合标 `TURN_FAILED` |
+| runtime 进程崩溃 | adapter 标 `error/stalled`，上报 hub；是否自动重启由策略决定（默认退避重启，超限标 error） |
+| MCP endpoint 不可用（hub 重启中） | 工具调用返回结构化错误并重试；不阻塞回合结束；hub 恢复后自愈 |
+| DSH 插件断开 | 重连（退避）；断线期间投递排队；超过阈值标 stalled |
+| DB 锁/写失败 | 写操作报错并保留本地状态，不丢编辑（沿用 Stage 1 异常规则） |
+
+## 6. 观测与安全
+
+- spans：`runtime.spawn`、`runtime.ready`、`runtime.send`、`runtime.turn`、`runtime.cancel`、`tool.call`（D3）；
+- attributes：runtime、agentId、model、provider、error.code；
+- metrics：ready 延迟、回合耗时、失败/取消率、重启次数、followup 队列长度；
+- 日志：adapter 日志按 agent 分文件、脱敏 token/密钥；`trace_id` 关联；
+- 安全：共享 MCP endpoint 按每 agent token 鉴权（只监听 127.0.0.1）；token 经 env 注入 runtime；子进程 env 白名单；数据目录 0700，config/log 0600。
+
+## 7. 版本与兼容
+
+| runtime | 本轮 pin | 检测 | 兼容策略 |
+|---|---|---|---|
+| DSH | 0.2.2-rc.5 | `dsh --version` | 超出范围拒绝启动，提示 |
+| Codex | codex-cli 0.134.0 | `codex --version` | app-server 实验性，契约测试 + pin |
+| Claude Code | 2.1.333 | `claude --version` | flags 自检（启动 probe） |
+| Pi | 1.6.0 | `pi --version` | RPC 契约测试 + pin |
+| adapter 协议 | v1 | ready.protocol | 不匹配拒绝该 agent |
+
+## 8. 关于 assistant text
+
+- **是什么**：模型在回合中输出的自然语言正文（assistant message），不是通过平台工具发送到房间的消息。
+- 产品语义：boss 在房间里看到的是 agent 通过 `room_say` 等工具产生的消息；assistant text 是执行过程的中间产物。
+- 默认处理：**不回传**（不进入统一事件、不落房间）；需要排障时可由显式开关把 `text` 事件写入运行记录。
+- 例外：如果以后要做"直聊直接显示 leader 原话"，才需要把 assistant text 作为正式事件回传；当前不做。
+
+### 8.1 风险：agent 只回 assistant text、不调 room_say
+
+**会发生**：assistant text 是模型最自然的输出方式，弱模型/新 agent/长上下文时可能直接"回答"而不调用 `room_say`，导致 boss 看不到回复。
+
+**为什么不能靠 expectReply 猜**：boss 发的消息也可能确实不需要回复；平台用投递来源猜"是否该回复"不可靠（上一版用 `expectReply` 已被否决）。**平台不猜**，改为让 agent 显式声明。
+
+**判据（按回合）**：回合结束检查两件事：
+
+1. 本回合是否产生了 **boss 可见的 outbound 消息**（`room_say`，含线程消息与审批/知会卡；验收卡等）；
+2. 是否调用了 **`no_reply(reason)`** 工具（显式声明"已读到，无需回复"）。
+
+| 情况 | 处理 |
+|---|---|
+| 有可见消息 | 回合完成；此后 assistant text 一律忽略 |
+| 无可见消息，但有 `no_reply` | 标"已读无需回复"，完成，不提醒 |
+| 无可见消息，也没有 `no_reply` | 进入提醒流程（最多一次） |
+
+`no_reply` 是平台工具面的一部分（D3 定义 schema）；agent 在确实无需回复时调用它，平台据此不再提醒、boss 也不会看到"未回复"提示。
+
+补充语义：
+- `no_reply` **只对当前回合有效**；下一次投递需要重新判断（该回就回、不回就再调一次 no_reply）。
+- 同一回合里既有可见消息又调了 `no_reply` → **以可见消息为准**（no_reply 视为冗余，忽略）。
+- `no_reply` 的 reason 记入审计/运行记录，boss 侧不弹提示（最多在运行记录里可查）。
+
+**提醒流程（最多一次，防悖论/防循环）**：
+
+1. 平台给 agent 发一条**系统提醒**（不进房间、boss 不可见）："你刚才没有向房间发送可见消息。需要回复请用 `room_say`；如果确实无需回复，请调用 `no_reply(reason)`；平台只提醒这一次。"
+2. 提醒后：仍未产生可见消息且未调 `no_reply` → 标 `deliveredNoReply`，agent 状态置"未回复"，boss 看到状态并可手动重试；**不再自动提醒**。
+3. 冷却窗：同一 agent 的提醒最多 N 分钟一次，避免连续投递刷提醒、刷模型成本。
+4. 悖论关闭：提醒只发一次 + 明确给出 `no_reply` 退出通道；agent 第二次即使仍只输出 assistant text 也不会再被提醒。
+
+**其他规则**：
+
+- 提示词硬约束：系统提示 + 投递信封写"回复必须通过 `room_say`；assistant text 不会送达 boss；无需回复时调用 `no_reply`"；工具描述同样写清。
+- **不做平台兜底转消息**（见 §8.2），平台不替 agent 说话。
+- **候选（不采用）**：完全不做提醒，仅标"未回复" + boss 手动重试——更安静，但 boss 需要自己发现；如果不想加 `no_reply` 工具，就退回这个方案。
+- **验收用例**：Stage 4 用弱模型构造三类回合——只输出 assistant text、有 room_say、调用 no_reply——验证提醒只发一次、no_reply 后不提醒、提醒后仍无消息时状态/重试链路；4 种 runtime 都要覆盖。
+
+### 8.2 已否决：平台把 assistant text 兜底发房间（不做）
+
+- 技术上可行（adapter 回传 finalText，hub 替 agent 发一条消息），但**产品上不对，已否决**：
+  1. 平台伪造 agent 消息，违背"平台提供工具、agent 决定怎么表达"的产品原则；
+  2. assistant text 常含内部推理/工具旁白，直接发房间会把不该暴露的过程给 boss（MVP 失败模式已有"不该暴露的暴露了"）；
+  3. 房间/线程归属、重复消息、会议/验收语义都会乱，且 boss 无法区分 agent 真发言与平台补发；
+  4. 会掩盖"模型不按工具约定回复"的问题，让问题静默化。
+- **替代做法**：按 §8.1 的检测 + 状态 + 重试——回合结束没有 outbound 房间消息 → 标 `deliveredNoReply`/stalled，boss 看到"未回复"并重试；平台不替 agent 说话。
+- 结论：不做平台兜底；assistant text 永远不转成 chat 消息。
+
+## 9. 待评审 / 风险
+
+1. **DSH 插件薄化**：从 MVP 全功能插件改为“控制面插件”，steer/卡片消息路径需 Stage 4 真机回归（MVP 有全功能版可对照）。
+2. **Codex 每 agent CODEX_HOME 的 auth 复制**：只读复制用户 auth 的策略（隐私、过期刷新）需要确认。
+3. **Claude interrupt 通道**：优先 control interrupt，失败 fallback kill+resume；需在 Stage 4 验证。
+4. **Pi 无 session 所有权锁**：hub 侧的恢复顺序约束。
+5. ~~每 agent 一个 MCP 进程~~ **已定（2026-12-07）**：改为共享 HTTP MCP endpoint（hub 内置，按 agent token 鉴权），无每 agent MCP 进程；DSH HTTP MCP 支持 Stage 4 验证。
+6. ~~统一事件里的 text~~ **已定（2026-12-07）**：默认**不回传 assistant text**（模型自然语言正文）；产品的房间消息以 agent 调用平台工具（room_say 等）产生的消息为准。assistant text 仅作为可选调试/运行记录事件，默认关闭。
+7. ~~capabilities 声明~~ **已定（2026-12-07，boss）**：取消 capabilities——followup/steer/resume/cancel 为契约硬要求，所有 adapter 必须实现；不做运行时能力声明/降级。
+
+## 10. ADR / D1 映射
+
+| 来源 | D2 落点 |
+|---|---|
+| ADR-0002 4 runtime/契约/能力 | §1.2 契约、§1.3 能力矩阵、§3 各 adapter |
+| ADR-0003 分层传输 | §1.1、§3.1 DSH 直连、§3.2–3.4 adapter 进程 |
+| ADR-0008 token-only | §4 配置、§6 socket/MCP token、权限模式 |
+| D1 §5 进程模型 | §1.1、§3 进程与目录 |
+| D1 §9 工具面统一 MCP | §3 各 adapter 的 MCP 挂载方式 |

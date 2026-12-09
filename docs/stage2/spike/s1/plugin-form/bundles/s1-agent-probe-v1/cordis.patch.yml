@@ -1,0 +1,5 @@
+# Host-only bundle patch: one row referencing this package by name.
+- insert:
+    - id: ag-s1-agent-probe
+      name: ag-s1-agent-probe
+      config: {}

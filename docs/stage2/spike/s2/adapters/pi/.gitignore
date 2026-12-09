@@ -1,0 +1,4 @@
+# build output
+/adapter
+# runtime agent dirs (PI_CODING_AGENT_DIR / sessions / work) - keep out of git
+/run/
