@@ -1,6 +1,6 @@
 # ADR-0003：hub ↔ runtime 传输（提议）
 
-- 日期：2026-12-04 · 状态：**已定（boss，2026-12-07）：分层传输**（hub↔adapter stdio JSONL；adapter↔runtime 原生协议；S2 真机验证）
+- 日期：2026-12-04 · 状态：**已定（boss，2026-12-07）：分层传输**；**2026-12-09 修订：进程边界**——只有 hub 进程 + agent 进程两类，取消 adapter 子进程（见文末修订）
 - S2 证据：[`../spikes/S2-adapter-matrix.md`](../spikes/S2-adapter-matrix.md)
 - 决策人：boss
 - 依据：MVP `platform/runtime-client.ts`（unix socket JSONL 实证）；Codex / Pi 真机验证（原生协议）
@@ -47,3 +47,18 @@ hub 与 adapter/runtime 之间用什么传输；协议边界怎么定。
 
 - S2（2026-12-07）已验证分层传输：hub ↔ adapter 走 stdio JSONL；adapter ↔ 各 runtime 用原生协议（DSH headless、Codex app-server、Claude stream-json、Pi rpc）。4 种 runtime 均跑通真实回合。
 - 已定；DSH 生产路径仍应回到 Host 插件 + unix socket（MVP 已验证，Stage 3 接）。
+
+### 进程边界修订（2026-12-09，boss review）
+
+**原记录的缺口**：上面的决策比较的是"传输协议"（分层传输 vs 统一 stdio JSON-RPC），但把"adapter 是一个独立进程"当成了前置假设，没有把**进程边界**作为决策单独披露方案与取舍（S2 待查项 3 只提了一句"adapter 进程模型：谁拉起、孤儿回收"）。这是 Stage 3 技术方案的披露缺口。
+
+**修订结论**
+
+- **命名统一**：只有两类进程——**hub 进程**（本平台）与 **agent 进程**（runtime 本体：dsh Host / codex app-server / claude / pi）。没有第三种进程。
+- **adapter 层保留，但不再是进程**：磨平 4 家差异的 driver 代码在 hub 进程内实现（库 + 每 agent 一个 goroutine）：
+  - DSH：hub 内控制面（unix socket server）+ dsh（agent 进程）内的 Node 插件，协议不变；
+  - codex / claude / pi：hub 内 driver goroutine 直接 spawn/驱动各自的 agent 进程，用原生协议；**取消 adapter 子进程与 `agent-groups adapter` 子命令**；
+  - manager ↔ driver 的统一帧协议保留（进程内 `io.Pipe`），保证可测试与统一事件模型。
+- **理由**：原方案每 agent 多一个 Go 进程（~15–20MB，非 DSH agent 的进程数近翻倍），换来的故障隔离对"本地单用户、个位数 agent"价值低；driver 是纯 Go 库代码，可用 recover + 单回合超时 + 有界帧读取 + kill agent 进程兜底。
+- **风险与回退**：driver 无进程隔离，其 bug/泄漏会影响 hub；若未来 agent 数量明显变大（如 >10）或需要按 runtime 独立升级/资源隔离，回退到"每 agent 一个 adapter 进程"——driver 已是库代码，加进程壳即可，帧协议与 supervisor 语义不变。
+- **落点**：D2 v0.3 §1.1/§1.1.1/§1.2、D1 §5.1 进程树、D7 §2 系统组成。

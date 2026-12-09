@@ -14,7 +14,7 @@
 **出口**：
 
 1. 设计文档全套完成并经 boss 评审通过；
-2. 关键契约定稿：HTTP API 表、adapter 协议、MCP 工具 schema、SQLite DDL、配置项表、错误码表；
+2. 关键契约定稿：HTTP API 表、driver 帧协议、MCP 工具 schema、SQLite DDL、配置项表、错误码表；
 3. 架构图 / 时序图 / 数据流图齐全；
 4. 每条 ADR 都能映射到具体设计与 Stage 4 施工项；
 5. 不写产品代码（可有接口定义 / DDL / mock 级别的草案，不算实现）。
@@ -100,9 +100,10 @@
 
 ## 四、出口标准
 
-- 关键契约可直接进入 Stage 4 施工：HTTP API 表、adapter 协议、MCP tool schema、DDL、配置项、错误码；
+- 关键契约可直接进入 Stage 4 施工：HTTP API 表、driver 帧协议、MCP tool schema、DDL、配置项、错误码；
 - DDD 领域模块划分与依赖图评审通过（bounded context、聚合根、依赖方向、禁止项）；
 - 每条 ADR 有对应设计，ADR 里的"待 Stage 3 定"项全部有结论；
+- **架构级选择必须披露 alternatives + trade-off + 结论**（如进程边界、传输、存储形态），不允许把选择当前置假设；
 - 风险与未决项显式记录（不允许"到时候再说"混过去）；
 - boss 评审通过。
 

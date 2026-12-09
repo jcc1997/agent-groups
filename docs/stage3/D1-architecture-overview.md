@@ -1,6 +1,6 @@
 # D1 工程架构总览
 
-- 版本：v0.4（已确认；含 2026-12-07/08 boss review 修订）
+- 版本：v0.5（已确认；含 2026-12-07/08/09 boss review 修订）
 - 日期：2026-12-07
 - 输入：ADR-0001–0010（Stage 2，已定）+ Stage 1 对象模型与流程
 - 范围：仓库布局、领域划分与关系、模块依赖图与边界规则、进程模型与生命周期、关键数据流、版本与兼容策略
@@ -8,10 +8,11 @@
 - v0.2 修订：取消 `mcp-server` 子命令（MCP endpoint 内置于 hub）；todos 领域只维护待办状态与卡片投影。
 - v0.3 修订（boss review）：取消**通用 job 概念**，但保留 **sync / async 工具**（async = `image_build`、`container_exec`，返回领域句柄，状态用 `image_list` / `container_logs` 查）；容器/镜像能力保留；repo 类工具（tree/log/read/search/diff/merge）**全部移出 v1**（原生 git 覆盖，boss 不看 diff）。
 - v0.4 修订（boss review）：恢复 agent inbox（`notices`）——平台→agent 跨房间通知通道，不占房间 seq/水位，delivery 合并推送；`notice_to_boss` 仍合并为 `room_say` 知会卡。补充 §3.4 领域关系图（只列领域清单 + 直接关系）。
+- v0.5 修订（boss 2026-12-09）：进程统一为 **hub 进程 + agent 进程** 两类；取消 adapter 子进程与 `agent-groups adapter` 子命令（协议 driver 在 hub 内，见 D2 v0.3 §1.1.1）。
 
 ## 1. 设计原则
 
-1. **单一 Go 二进制**：`agent-groups` 一个可执行文件，内含 `hub`（默认）、`adapter` 两个子命令（另有 `version` 等辅助命令）；MCP 工具面是 hub 内置的 HTTP endpoint，没有独立 MCP 进程（对应 ADR-0001/0007）。
+1. **单一 Go 二进制**：`agent-groups` 一个可执行文件，入口是 `hub`（默认，另有 `version` 等辅助命令）；MCP 工具面是 hub 内置的 HTTP endpoint，没有独立 MCP 进程（对应 ADR-0001/0007）。
 2. **端口与适配器（Hexagonal）**：领域层只依赖端口（repository / runtime / event / tool），不依赖 SQLite、HTTP、MCP、具体 runtime。
 3. **参照 DDD 按业务领域分包**：领域边界清晰；不按技术目录堆代码。
 4. **领域之间不直接依赖**：通过应用层编排 + 领域事件协作；禁止跨领域直接读表/改数据。
@@ -223,28 +224,28 @@ graph TD
 
 ```mermaid
 graph TD
-  HUB["agent-groups hub（主进程）<br/>HTTP/SSE + app + domain + store + obs"]
-  DSH["dsh --profile（每 agent 一个）<br/>Host 进程 + Node 插件（仅控制面）"]
-  ADP["agent-groups adapter（每 agent 一个）<br/>codex / claude / pi"]
+  HUB["agent-groups hub 进程<br/>HTTP/SSE + app + domain + store + obs<br/>runtime manager + 每 agent driver goroutine"]
+  DSH["agent 进程：dsh --profile（每 agent 一个）<br/>Host + Node 插件（仅控制面）"]
+  RT1["agent 进程：codex app-server"]
+  RT2["agent 进程：claude -p --input-format stream-json"]
+  RT3["agent 进程：pi --mode rpc"]
   MCP["hub 内置 MCP HTTP endpoint<br/>/mcp（平台工具，按 agent token 鉴权）"]
-  RT1["codex app-server"]
-  RT2["claude -p --input-format stream-json"]
-  RT3["pi --mode rpc"]
 
   HUB -- unix socket JSONL --> DSH
-  HUB -- stdio JSONL --> ADP
+  HUB -- 原生协议（hub 内 driver 直接驱动）--> RT1
+  HUB -- 原生协议 --> RT2
+  HUB -- 原生协议 --> RT3
   HUB -. 内置 .-> MCP
   DSH -- 配置 MCP URL --> MCP
-  ADP -- 原生协议 --> RT1
-  ADP -- 原生协议 --> RT2
-  ADP -- 原生协议 --> RT3
-  ADP -- 配置 MCP URL --> MCP
+  RT1 -- MCP URL --> MCP
+  RT2 -- MCP URL --> MCP
+  RT3 -- MCP URL --> MCP
 ```
 
-- **DSH 路径**（ADR-0003 定）：hub 直接与 DSH Host 的 Node 插件走 unix socket JSONL；不额外起 adapter 进程。**插件只做控制面**（投递/steer/事件/session），工具面与其它 runtime 一样走平台 MCP。
-- **其他 3 种 runtime**：hub spawn 同二进制的 `adapter` 子命令；adapter ↔ hub 走 stdio JSONL 契约；adapter ↔ runtime 用各自原生协议。
+- **DSH 路径**（ADR-0003 定）：hub 直接与 dsh（agent 进程）内的 Node 插件走 unix socket JSONL；没有 adapter 进程。**插件只做控制面**（投递/steer/事件/session），工具面与其它 runtime 一样走平台 MCP。
+- **其他 3 种 runtime**：hub 内 driver goroutine（库代码）直接 spawn 并驱动外部 agent 进程（codex app-server / claude / pi），用各自原生协议；manager ↔ driver 走进程内统一帧（D2 §1.2）。
 - **MCP 工具面（4 runtime 统一）**：hub 内置 **MCP HTTP endpoint `/mcp`**（streamable HTTP），按每 agent token 鉴权；各 runtime 通过 URL 挂载（Codex `mcp_servers` url / Claude `--transport http` + headers / Pi `--url` + bearer token / DSH profile patch MCP client）。**不再有每 agent 一个 MCP 子进程**。DSH 的 HTTP MCP 支持在 Stage 4 验证；若其版本不支持 HTTP，加一个仅 DSH 用的 stdio→HTTP bridge。
-- 同一二进制两个子命令（hub / adapter），发布仍是单文件。
+- 同一二进制只有 `hub` 子命令（另有 `version` 等辅助），发布仍是单文件；每个 agent 只有 1 个外部 agent 进程。
 
 ### 5.2 生命周期
 
@@ -252,12 +253,12 @@ graph TD
 |---|---|---|
 | hub | init → serving → shutting down | 启动加数据目录锁；端口/socket 冲突给可操作错误；SIGTERM 优雅退出 |
 | agent | created → starting → idle / running / stalled / stopped / error / archived | 由 agents 领域状态机约束 |
-| adapter 子进程 | spawning → ready → busy → exited/crashed | 崩溃由 manager 重启（有限退避）；超过阈值标 error |
+| agent 进程（codex/claude/pi） | spawning → ready → busy → exited/crashed | driver 在 hub 内；agent 进程崩溃由 manager 退避重启 + resume；超过阈值标 error |
 | DSH Host | spawning → ready → running → stopped/crashed | 启动等 `ready` 握手；插件断开按重连策略 |
 | MCP endpoint | — | hub 内置 HTTP；随 hub 生命周期；无独立进程 |
 
 孤儿回收：
-- hub 启动时扫描数据目录下 pid/socket 文件，清理已死的 Host/adapter/mcp 进程与残留 socket；
+- hub 启动时扫描数据目录下 pid/socket 文件，清理已死的 agent 进程（dsh/codex/claude/pi）与残留 socket；
 - hub 退出时按"先停 agent 运行时，再关 HTTP/DB"的顺序有序停止；
 - 崩溃恢复：hub 重启后从 SQLite 恢复 room/message/cursor/agent session，agent 按 sessionId resume（DSH/Codex/Pi/Claude 各自 resume 语义）。
 
@@ -329,9 +330,9 @@ sequenceDiagram
 | 边界 | 传播方式 |
 |---|---|
 | hub HTTP/SSE | 每个请求/turn 一个 root span |
-| hub → adapter（stdio JSONL） | 帧字段 `traceparent`（W3C 格式） |
-| adapter → runtime | 由 adapter 建子 span；不要求 runtime 原生 OTel |
-| runtime/adapter → hub MCP endpoint | MCP 请求带 `traceparent`（header/字段） |
+| hub manager → driver（进程内帧） | 帧字段 `traceparent`（W3C 格式） |
+| driver → agent 进程 | 由 driver 建子 span；不要求 runtime 原生 OTel |
+| runtime → hub MCP endpoint | MCP 请求带 `traceparent`（header/字段） |
 | hub MCP endpoint → hub app | 同进程内带 trace，子 span 关联 root |
 
 ## 7. 版本与兼容策略
@@ -351,7 +352,7 @@ sequenceDiagram
 |---|---|
 | 0001 Go/单二进制 | §2 仓库布局、§5 同一二进制两子命令 + 内置 MCP endpoint |
 | 0002 4 runtime/契约 | §3.2 agents、§5.1 进程树、§6.3 工具面 |
-| 0003 分层传输 | §5.1 DSH 直连 + 其他 adapter 进程 |
+| 0003 传输 + 进程边界 | §5.1 两类进程（hub + agent）+ DSH 直连 + hub 内 driver |
 | 0004 SQLite | §4.3 `*Repository`、§7 DB schema 版本 |
 | 0005 本地 OTel | §4.3 obs 端口、§6.5 trace 传播 |
 | 0006 不做桌面壳 | §2 `web/` 静态嵌入、无桌面进程 |
@@ -379,6 +380,12 @@ sequenceDiagram
 10. `room_say` 支持一次多条消息 + `threadRootId`（`thread_say` 合并）；待办派生自卡片消息（todos 只维护状态与投影），`acceptance_submit` 保留为平台状态操作。
 11. **恢复 agent inbox**：`notices` 通道保留（`notice_list` / `notice_read`）；notice 不占房间 seq/水位，delivery 把 pending 合并成一条推送；delivery 领域新增 `Notice`（通知队列）。
 
+### 已确认（2026-12-09 第三次 review：进程边界）
+
+12. **进程统一为两类**：hub 进程 + agent 进程（dsh / codex / claude / pi 本体）；取消 adapter 子进程与 `agent-groups adapter` 子命令。
+13. **adapter 层保留但不再是进程**：codex/claude/pi 的协议 driver 是 hub 内库 + 每 agent 一个 goroutine；DSH 仍为 hub 内控制面 + dsh 进程内插件。
+14. **记录原披露缺口**：v0.2 把"adapter 是独立进程"当前置假设，没有在 Stage 3 披露方案对比；本次补 D2 v0.3 §1.1.1 + ADR-0003 修订，并要求后续架构级选择必须写 alternatives + trade-off + 结论。
+
 ### 仍待确认 / 后续决策
 
 - ~~MCP server 进程模型~~ **已定（2026-12-07）**：共享 **HTTP MCP endpoint**（hub 内置，按 agent token 鉴权），不再每 agent 一个 MCP 进程。
@@ -391,7 +398,7 @@ sequenceDiagram
 - [ ] 仓库布局（当前根目录）是否 OK；
 - [ ] 9 个业务领域的职责/边界是否合理，是否有遗漏（如通知、审计、i18n、PWA 设置等是否需要独立领域）；
 - [ ] 依赖规则（零跨领域、app 编排、事件解耦）是否接受；
-- [ ] DSH 插件直连 + 其他 adapter 进程的进程模型是否接受；
+- [ ] 两类进程（hub + agent；codex/claude/pi 由 hub 内 driver 直接驱动）是否接受；
 - [ ] 版本/兼容策略是否接受；
 - [ ] 工具面收敛（无通用 job/artifact/approval/bash 工具；工具分 sync/async，async 仅 image_build/container_exec；审批/知会=消息卡；`room_say` 批量）是否接受；
 - [ ] 第 9 节未决点逐条给结论。

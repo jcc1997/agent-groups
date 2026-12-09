@@ -31,11 +31,10 @@ graph LR
     DB[("hub.db<br/>SQLite + FTS5")]
     FILES[("数据目录文件<br/>config.toml / knowledge / boards / workspaces")]
     GIT[("data-dir .git<br/>文件型数据自动 commit")]
-    DSH["DSH Host + Node 插件<br/>（仅控制面）"]
-    ADP["adapter 子进程<br/>codex / claude / pi"]
+    DSH["agent 进程：DSH Host + Node 插件<br/>（仅控制面）"]
   end
 
-  subgraph 外部运行时
+  subgraph 外部 agent 进程
     R1["codex app-server"]
     R2["claude CLI"]
     R3["pi --mode rpc"]
@@ -46,13 +45,14 @@ graph LR
   HUB --- FILES
   HUB --- GIT
   HUB -- "unix socket JSONL" --> DSH
-  HUB -- "stdio JSONL" --> ADP
+  HUB -- "原生协议（hub 内 driver 直接驱动）" --> R1 & R2 & R3
   DSH -- "MCP URL" --> HUB
-  ADP -- "MCP URL" --> HUB
-  ADP -- "原生协议" --> R1 & R2 & R3
+  R1 -- "MCP URL" --> HUB
+  R2 -- "MCP URL" --> HUB
+  R3 -- "MCP URL" --> HUB
 ```
 
-- DSH 路径：hub 直连 Host 插件（不额外起 adapter）；Codex/Claude/Pi 路径：hub spawn 同二进制 adapter 子进程；
+- 只有两类进程：hub 进程 + agent 进程；DSH 由 hub 内控制面直连 dsh 进程内插件；Codex/Claude/Pi 由 hub 内 driver goroutine 直接 spawn/驱动各自 agent 进程（没有 adapter 子进程）；
 - 工具面：所有 runtime 统一走 hub 内置 **HTTP MCP endpoint**；DSH 插件只做投递/steer/事件/session；
 - 存储：DB 是运行状态真源；知识库/白板/config.toml 是文件真源（进 git）；workspaces/logs/agents/tmp 不进 git。
 
@@ -179,7 +179,7 @@ sequenceDiagram
 | 决策 | 结论 |
 |---|---|
 | 语言/形态（ADR-0001/0006/0007） | Go 单二进制；浏览器 UI；不做桌面壳；安装脚本；无自动更新 |
-| runtime（ADR-0002/0003） | DSH / Codex / Claude Code / Pi 4 种；统一 adapter 契约（followup/steer/resume/cancel 硬要求）；DSH 插件只做控制面；分层传输（unix socket / stdio JSONL） |
+| runtime（ADR-0002/0003） | DSH / Codex / Claude Code / Pi 4 种；统一 driver 帧契约（followup/steer/resume/cancel 硬要求）；**只有 hub + agent 两类进程**：codex/claude/pi 由 hub 内 driver 直接驱动，DSH 插件只做控制面（unix socket） |
 | 工具面（D3） | 51 个工具；只有 `image_build` / `container_exec` 是 async（领域句柄，无 job 概念）；无 artifact/repo/bash 工具；大输出落 agent cwd 下 tmp 目录，agent 用原生工具读 |
 | 消息与卡片（D3） | `room_say` 支持批量 + 线程；审批/知会/验收都是消息卡；裁决 = boss 的 `decision` 消息；无 approvalId/状态机 |
 | 通知（D3） | agent inbox（`notice_list/read`）保留；不占房间 seq/水位，delivery 合并推送 |
@@ -195,7 +195,7 @@ sequenceDiagram
 |---|---|---|
 | 0001 Go/单二进制 | D1 §2/§5、D5 §9 | WS1 工程骨架 + 单二进制构建 |
 | 0002 4 runtime/契约 | D2、D6 §3.1 | WS2 DSH 插件 → Codex → Claude → Pi adapter | 
-| 0003 分层传输 | D2 §1、D1 §5 | WS2 unix socket / stdio JSONL |
+| 0003 传输 + 进程边界 | D2 §1.1/§1.1.1/§1.2、D1 §5.1 | WS2 两类进程 + hub 内 driver + unix socket（DSH） |
 | 0004 SQLite | D4 §2 | WS1 迁移 + repository |
 | 0005 本地 OTel | D5 §3–§5 | WS6 obs（trace/日志/turn 记录） |
 | 0006 不做桌面壳 | D1 §2、D5 §9 | WS5 Web UI embed |

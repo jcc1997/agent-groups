@@ -1,35 +1,82 @@
 # D2 Runtime 层与 4 个 Adapter 技术方案
 
-- 版本：v0.2（已确认；含 2026-12-07 boss review 修订）
+- 版本：v0.3（已确认；含 2026-12-09 boss review 进程边界修订）
 - 日期：2026-12-07
 - 输入：D1 工程架构总览；ADR-0002/0003；Stage 2 S2 spike 证据（`docs/stage2/spikes/S2-adapter-matrix.md` 等）
-- 范围：RuntimePort、adapter 进程契约、manager、4 个 runtime adapter 的具体设计、能力/降级、错误/恢复、配置、观测
+- 范围：RuntimePort、进程边界、统一 driver 帧协议、manager、4 个 runtime 的具体设计、能力/降级、错误/恢复、配置、观测
 - 不在本篇：MCP 工具 schema 明细（D3）、SQLite schema（D4）
 - v0.2 修订：审批/知会是 `room_say` 卡片消息（不经 adapter）；去掉独立 `mcp-server` 子命令（MCP endpoint 内置于 hub）；`thread_say` 合并进 `room_say`。
+- v0.3 修订（boss 2026-12-09）：**取消 adapter 子进程与 `agent-groups adapter` 子命令**；进程统一为 **hub 进程 + agent 进程** 两类。codex/claude/pi 的协议驱动以 **hub 内 driver goroutine（库代码）** 直接驱动各自的 agent 进程；DSH 仍为 hub 内控制面 + dsh（agent 进程）内插件。新增 §1.1.1 进程边界选型的方案对比与结论（原 v0.2 把“adapter 是独立进程”当成了未披露的前置假设，属设计披露缺口）。
 
 ## 1. 总体设计
 
-### 1.1 分层
+### 1.1 分层（只有 hub 进程 + agent 进程两类外部进程）
 
 ```
 agents 上下文（领域）
    └─ RuntimePort（端口）
-        └─ runtime manager（internal/runtime）
-             ├─ DSH 控制面（hub 内，unix socket + Node 插件）
-             ├─ adapter 子进程（同二进制）：codex / claude / pi
+        └─ runtime manager（internal/runtime，hub 进程内）
+             ├─ driver（每 agent 一个 goroutine，hub 内库代码）：codex / claude / pi
+             │    └─ 外部 agent 进程：codex app-server / claude / pi
+             ├─ DSH 控制面（hub 内 unix socket server）
+             │    └─ 外部 agent 进程：dsh（Host + plugins/dsh 插件，插件连回 hub）
              └─ hub 内置 MCP HTTP endpoint /mcp（平台工具面，见 D3）
 ```
 
+- **命名**：`hub 进程`（本平台）与 `agent 进程`（runtime 本体：dsh Host / codex app-server / claude / pi）。没有第三种进程。
 - **RuntimePort**：领域只关心 `spawn/resume/send(steer|followup)/cancel/stop/events`，不关心 runtime 细节。
-- **adapter**：把"统一命令"翻译成各 runtime 原生协议，把原生事件翻译成统一事件。
+- **driver**：hub 内的库代码（`internal/runtime/adapters/{codex,claude,pi}`），把统一命令翻译成原生协议、把原生事件翻译成统一事件；每个 agent 一个 driver goroutine，阻塞 I/O 不阻塞 hub 其他部分。
 - **MCP 工具面**：4 种 runtime 统一挂 hub 内置的 **共享 HTTP MCP endpoint**（D1 已确认），DSH 插件不再注册平台工具。
-- 单二进制：`agent-groups adapter --runtime <dsh|codex|claude|pi> --config <path>`；MCP 工具面由 hub 进程内置，没有独立 mcp-server 子命令。
+- 单二进制：**只有 `hub` 子命令**（另有 `version` 等辅助命令）；不再有 `adapter` 子命令，`cmd/agent-groups` 的 adapter 分支随实现删除。
+
+### 1.1.1 进程边界选型（v0.3 新增，原 v0.2 披露缺口）
+
+**约束**
+
+- 本地单用户产品；agent 规模通常为个位数（1 leader + 几个 niuma）；
+- 每个 runtime 本体天然是外部进程：dsh Host（Node）、codex app-server、claude、pi —— 平台必须 spawn 并管理它们；
+- 进程要求：**只有 hub 进程 + agent 进程两类**，不接受每 agent 额外多一个平台侧进程；
+- 必须磨平 4 家协议差异（统一 send/steer/cancel/resume/event），且可测试、可替换。
+
+**候选方案**
+
+| 方案 | 形态 | 每 agent 进程数 | driver 代码位置 |
+|---|---|---|---|
+| **A（选中）** | hub 内 driver goroutine 直接 spawn/驱动 agent 进程 | 1（agent 进程） | hub 进程内（库 + goroutine） |
+| B | 一个共享 adapter manager 进程，管理所有 agent 进程 | 1 + 共享 manager | manager 进程内 |
+| C（v0.2 原方案，撤销） | 每 agent 一个 adapter 进程，adapter 再 spawn agent 进程 | 2（adapter + agent） | adapter 进程内 |
+
+**评估**
+
+| 维度 | A | B | C |
+|---|---|---|---|
+| 进程数（N 个非 DSH agent） | 1+N | 2+N | 1+2N（约翻倍） |
+| 额外内存 | 0 | ~15–20MB（共享） | N × ~15–20MB（Go 空载体：S1 实测空闲 13.6MB、当前 hub ~21MB；agent 进程本身通常 60–300MB） |
+| 故障隔离 | driver bug/泄漏落在 hub（可 recover/超时/有界读兜底） | manager 崩 = 所有 agent 崩 | 单 agent 隔离 |
+| kill/重启粒度 | kill 该 agent 进程 + 重建该 driver goroutine | 重启 manager 影响全部 | 重启该 adapter 进程 |
+| hub 代码复杂度 | 增加 3 个 driver 库调用 + per-agent goroutine，减少“spawn 自己 + 帧管道 + pid 管理” | 多一套 hub↔manager IPC + manager 内 per-agent 状态 | 多进程监管/pid/日志，hub 侧仍要 supervisor |
+| 调试/运维 | 单一进程日志，无额外 pid | 两个进程日志 | 每 agent 多一个 pid/日志文件 |
+| 可替换性 | driver 是库，可被替换；回退 C 只是加进程壳 | 中 | 高（但代价是进程） |
+
+**结论：A**。B 比 A 和 C 都复杂（多一套 IPC + 共享单点故障），不选；C 的隔离收益对“本地单用户、个位数 agent”价值低，代价是进程数近翻倍与运维面扩大，撤销。
+
+**A 的风险与兜底**
+
+- driver 在 hub 进程内，panic 或资源泄漏会影响 hub：每 agent driver 用 recover + 单回合超时 + 有界帧读取兜住；回合一失败就 kill 该 agent 进程、重建 driver、按 session resume；
+- hub 最坏情况崩溃：单用户可重启；SQLite 持久化、agent 按 session resume，in-flight 回合标失败；
+- **回退条件**：agent 规模明显变大（如 >10）或需要按 runtime 独立升级/资源隔离时，重新评估 C（driver 已是库代码，加进程壳即可，帧协议与 supervisor 语义不变）。
+
+### 1.2 统一 driver 帧协议（manager ↔ driver；进程内 io.Pipe）
+
+- 非 DSH：manager 与 hub 内 driver 之间用下列统一帧（进程内 `io.Pipe`，非网络/非进程间）；driver 再与外部 agent 进程用该 runtime 原生协议（app-server JSON-RPC / stream-json / rpc）通信。
+- DSH：manager 与 dsh agent 进程内插件之间用 unix socket JSONL（帧语义与下表一致；D 的 ready/deliver/event 等见 §3.1）。
+- 启动：manager 为每 agent 创建 driver（库调用）并 spawn 外部 agent 进程；**不再 spawn `agent-groups adapter` 子进程**。
 
 ### 1.2 统一 adapter 进程契约（stdio JSONL）
 
 启动：hub spawn `agent-groups adapter --runtime <rt> --config <agent-config.json>`。
 
-**hub → adapter（stdin，一行一个 JSON）**
+**manager → driver（帧，一行一个 JSON；进程内 io.Pipe / DSH 为 unix socket）**
 
 | type | 字段 | 说明 |
 |---|---|---|
@@ -37,7 +84,7 @@ agents 上下文（领域）
 | `cancel` | `requestId?, reason?` | 取消当前回合（不结束 agent） |
 | `stop` | — | 停止 agent，优雅退出（超时后 SIGKILL） |
 
-**adapter → hub（stdout，JSONL）**
+**driver → manager（帧，JSONL）**
 
 | type | 字段 | 说明 |
 |---|---|---|
@@ -114,8 +161,8 @@ agents 上下文（领域）
 
 职责：
 
-- 每个 agent 一个 **supervisor**：状态机（spawning → ready → running/idle → stopping → stopped/crashed）、pid、socket、日志路径；
-- spawn：写入 agent config（0600）、启动子进程、等待 ready、记录 protocol/sessionId/runtimeVersion；
+- 每个 agent 一个 **supervisor**：状态机（spawning → ready → running/idle → stopping → stopped/crashed）、agent 进程 pid、socket、日志路径、driver goroutine 生命周期；
+- spawn：写入 agent config（0600）、创建 driver（DSH 为 socket 客户端）、spawn 外部 agent 进程、等待 ready、记录 protocol/sessionId/runtimeVersion；
 - send/steer/cancel/stop：转发命令、匹配 requestId、超时控制、幂等去重；
 - 崩溃处理：退避重启（如 1s/2s/4s/…，上限 3–5 次）；超出后 agent 标 `error/stalled`；崩溃前后未完成回合标失败；
 - 孤儿回收：hub 启动扫描 `<data>/agents/<id>/` 下 pid/socket，清理死进程；hub 退出有序停止；
@@ -126,7 +173,7 @@ agents 上下文（领域）
 
 ### 3.1 DSH（插件控制面 + MCP 工具）
 
-**形态**：hub 与 DSH Host 的 Node 插件直连（unix socket JSONL），不起 adapter 子进程；工具走平台 MCP（profile patch 挂）。
+**形态**：hub 进程内 DSH 控制面 + dsh（agent 进程）内的 Node 插件，unix socket JSONL；没有 adapter 进程/子命令；工具走平台 MCP（profile patch 挂）。
 
 **进程与目录**
 
@@ -166,7 +213,7 @@ sequenceDiagram
 
 ### 3.2 Codex（app-server JSON-RPC）
 
-**形态**：adapter 子进程 spawn `codex app-server`，JSON-RPC over stdio；工具走 MCP（`CODEX_HOME/config.toml [mcp_servers]`）。
+**形态**：hub 内 driver（goroutine）spawn 并驱动外部 `codex app-server`（agent 进程），JSON-RPC over stdio；工具走 MCP（`CODEX_HOME/config.toml [mcp_servers]`）。
 
 **每 agent 环境**
 
@@ -202,7 +249,7 @@ sequenceDiagram
 
 ### 3.3 Claude Code（stream-json）
 
-**形态**：adapter 子进程 spawn 常驻 `claude -p --input-format stream-json --output-format stream-json --verbose`；工具走 MCP（`--mcp-config`）。
+**形态**：hub 内 driver（goroutine）spawn 并驱动外部 `claude -p --input-format stream-json --output-format stream-json --verbose`（agent 进程）；工具走 MCP（`--mcp-config`）。
 
 **关键参数**
 
@@ -238,7 +285,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 
 ### 3.4 Pi（`--mode rpc`）
 
-**形态**：adapter 子进程 spawn 常驻 `pi --mode rpc`；工具走 MCP（agent 目录 `mcp.json`）。
+**形态**：hub 内 driver（goroutine）spawn 并驱动外部 `pi --mode rpc`（agent 进程）；工具走 MCP（agent 目录 `mcp.json`）。
 
 **每 agent 环境**
 
@@ -371,6 +418,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 
 ## 9. 待评审 / 风险
 
+0. **进程边界无隔离（v0.3 决策的代价）**：driver 在 hub 进程内，driver 的 panic/泄漏/阻塞会影响 hub；用 per-agent recover + 单回合超时 + 有界帧读取 + kill agent 进程兜底；若 agent 规模变大或需要按 runtime 独立升级/资源隔离，按 §1.1.1 回退到独立 adapter 进程。
 1. **DSH 插件薄化**：从 MVP 全功能插件改为“控制面插件”，steer/卡片消息路径需 Stage 4 真机回归（MVP 有全功能版可对照）。
 2. **Codex 每 agent CODEX_HOME 的 auth 复制**：只读复制用户 auth 的策略（隐私、过期刷新）需要确认。
 3. **Claude interrupt 通道**：优先 control interrupt，失败 fallback kill+resume；需在 Stage 4 验证。
@@ -384,7 +432,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 | 来源 | D2 落点 |
 |---|---|
 | ADR-0002 4 runtime/契约/能力 | §1.2 契约、§1.3 能力矩阵、§3 各 adapter |
-| ADR-0003 分层传输 | §1.1、§3.1 DSH 直连、§3.2–3.4 adapter 进程 |
+| ADR-0003 传输 + 进程边界 | §1.1 两类进程、§1.1.1 进程边界选型、§1.2 帧契约、§3.1 DSH 直连、§3.2–3.4 hub 内 driver |
 | ADR-0008 token-only | §4 配置、§6 socket/MCP token、权限模式 |
 | D1 §5 进程模型 | §1.1、§3 进程与目录 |
 | D1 §9 工具面统一 MCP | §3 各 adapter 的 MCP 挂载方式 |

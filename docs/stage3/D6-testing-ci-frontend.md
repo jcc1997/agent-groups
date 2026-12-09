@@ -35,13 +35,13 @@ Stage 4 是**内部开发、不发布**：没有外部用户、不需要发版�
 ### 3.1 单元测试（PR）
 
 - 一个函数 / 一个领域对象 / 一个适配器，不经过浏览器；外部依赖用 fake（DB 用临时 SQLite、runtime 用 fake 进程、git 用临时仓库、docker 用 fake runner）；
-- 覆盖：业务规则、状态机、卡片/权限规则、adapter 协议行为（4 个 adapter 用同一套 fake runtime 用例驱动）、DB repository、工具执行、autogit、迁移、错误映射；
+- 覆盖：业务规则、状态机、卡片/权限规则、driver 协议行为（hub 内 4 个 driver 用同一套 fake agent 进程用例驱动）、DB repository、工具执行、autogit、迁移、错误映射；
 - 目的：**在一个 MR 内把"接缝"测掉**——一个 feature 改完整条链路，模块间的接口/事务/顺序由单元测试直接覆盖，不需要单独的"集成测试阶段"。
 
 ### 3.2 为什么没有"集成测试 / 契约测试"
 
 - 传统集成测试解决的是"多个团队/多次交付分别开发，合到一起才发现对不上"；**我们一个 feature 一个 MR 改完整条链路**，不存在这个场景；
-- 4 个 adapter 的协议一致性，用**同一套单元测试用例**分别驱动 4 个实现即可（fake runtime 进程），不需要单列"契约测试"；
+- 4 个 driver 的协议一致性，用**同一套单元测试用例**分别驱动 4 个实现即可（fake agent 进程），不需要单列"契约测试"；
 - 组件真的接起来能不能走通，由 E2E 覆盖（真实前端 + 真实 hub/DB/git）。
 
 ### 3.3 端到端测试（main）
@@ -67,7 +67,7 @@ Stage 4 是**内部开发、不发布**：没有外部用户、不需要发版�
 | notices 合并推送、不占房间 seq、标已读 | 单元 + E2E（E3） |
 | autogit 触发/防抖/ignore/失败不阻塞/迁移前 commit | 单元 + E2E（E8） |
 | 迁移 append-only、事务回滚、`user_version` 过新拒绝、`.bak` | 单元 + E2E（E9） |
-| adapter 协议（4 实现 + DSH 插件） | 单元（fake runtime 进程） |
+| driver 协议（4 实现 + DSH 插件） | 单元（fake agent 进程） |
 | token 401/撤销、Origin/Host、SSE 带 Header、目录权限 | 单元 + E2E（E1） |
 | 前端页面/交互 | E2E + 里程碑人工视觉走查 |
 | 4 runtime 真机最小回合 | 里程碑手工（S2 脚本），不进 CI |
@@ -84,7 +84,7 @@ Stage 4 是**内部开发、不发布**：没有外部用户、不需要发版�
 ### 5.2 main：端到端测试 E1–E10（通过 = ready to use）
 
 - 位置：`test/e2e/`，`pnpm exec playwright test`；
-- 环境：真实 web 构建产物 + 真实 hub（临时数据目录、真实 SQLite、真实 git）+ **fake runtime**（脚本化 adapter）+ fake docker runner；浏览器 Chromium；
+- 环境：真实 web 构建产物 + 真实 hub（临时数据目录、真实 SQLite、真实 git）+ **fake runtime**（hub 内假 agent，脚本化）+ fake docker runner；浏览器 Chromium；
 - 组织：一个顺序 story（首次启动 → 建 leader → 业务闭环），子测试 E1–E10 顺序执行；
 - **E1–E10 全部绿 = 端到端测试通过 = ready to use**；红了当天修（不允许长期红）。
 
@@ -165,7 +165,7 @@ Stage 4 是**内部开发、不发布**：没有外部用户、不需要发版�
 - **错误码**：Go `internal/platform/errcode` 单一来源；API 返回 `code` 字符串；前端 union 手写、CI 比对（D3 §4）；
 - **日志字段**：按 D5 §4 固定字段；`turn`/`tool.call`/`delivery`/`autogit` 必须有 `trace_id`、`agent_id`；测试断言字段；
 - **配置**：`config.toml` 为准（D4）；解析失败启动即报错；未知字段忽略+警告；明确热加载/需重启边界；
-- **版本 fail-fast**：adapter `protocol`、MCP `apiVersion`、DB `user_version` 不匹配启动即报错，不静默降级。
+- **版本 fail-fast**：driver `protocol`、MCP `apiVersion`、DB `user_version` 不匹配启动即报错，不静默降级。
 
 ## 9. 延后到对外前（设计保留，不在 Stage 4 做）
 
@@ -181,7 +181,7 @@ Stage 4 是**内部开发、不发布**：没有外部用户、不需要发版�
 2. **E2E 稳定性**：Playwright + 真实 hub + fake runtime 会有 flaky 风险（端口/时序），用随机端口、等待条件、固定测试数据控制；
 3. **E2E 只覆盖 fake runtime**：测的是产品链路，不覆盖 4 种 runtime 原生行为（靠里程碑手工补）；
 4. **无前端单测**：组件逻辑回归只能靠 E2E 与人工走查，接受；
-5. **单元测试边界**：adapter 协议用 fake runtime 进程覆盖，fake 与真机行为不一致时只能靠手工 smoke 发现；
+5. **单元测试边界**：driver 协议用 fake agent 进程覆盖，fake 与真机行为不一致时只能靠手工 smoke 发现；
 6. **测试隔离**：端口/socket/数据目录并行冲突，用随机端口 + `t.TempDir()` + Playwright 串行。
 
 ## 11. ADR / D 映射
@@ -189,7 +189,7 @@ Stage 4 是**内部开发、不发布**：没有外部用户、不需要发版�
 | 来源 | D6 落点 |
 |---|---|
 | ADR-0001 单二进制 | §7.2 前端 embed |
-| ADR-0002 adapter 契约 | §3.1 adapter 单元测试（fake runtime 进程） |
+| ADR-0002 driver 契约 | §3.1 driver 单元测试（fake agent 进程） |
 | ADR-0003 分层传输 | §3.1 / §3.4 手工 smoke |
 | ADR-0004 SQLite / ADR-0010 自动 git | §4 单元覆盖、§5.2 E8/E9 |
 | ADR-0005 可观测 | §8 日志字段 |
