@@ -12,7 +12,7 @@
 | M4 | 项目/需求/任务/知识库/白板/容器 + Codex/Claude/Pi adapter | 未开始 |
 | M5 | 会议 + 细节收尾 | 未开始 |
 
-当前质量门槛：`make test`（单元测试）绿；main 端到端测试（E1–E10）：E1/E2/E4/E5 绿，其余随 M4/M5 补齐。
+当前质量门槛：`make test`（单元测试）绿；main 端到端测试（E1–E10）：E1–E7 绿（setup/chat/notice/approval/acceptance/tmp 输出/容器），E8–E10 随 M5 补齐。
 
 里程碑记录：
 

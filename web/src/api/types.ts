@@ -98,6 +98,8 @@ export interface MetaInfo {
   dataDir?: string
   startedAt?: string
   logPath?: string
+  logDir?: string
+  logs: Record<string, string>
   runtimes: RuntimeInfo[]
 }
 
@@ -194,4 +196,36 @@ export interface InstanceSettings {
   obs: { enabled: boolean; logLevel: string; retentionDays: number; maxTotalMB: number }
   mcp: { toolTimeoutMs: number }
   autogit: { enabled: boolean; debounceMs: number }
+}
+
+/** M4 whiteboard read model (GET /api/v1/boards/{requirementId}). */
+
+export interface BoardBlock {
+  id: string
+  text: string
+  index: number
+}
+
+export interface BoardPage {
+  pageId: string
+  title: string
+  path: string
+  updatedAt?: string
+  blocks: BoardBlock[]
+}
+
+export interface BoardWarning {
+  kind: string
+  pageId?: string
+  blockId?: string
+  targetPageId?: string
+  targetBlockId?: string
+  message?: string
+}
+
+export interface Board {
+  requirementId: string
+  readOnly: boolean
+  pages: BoardPage[]
+  warnings: BoardWarning[]
 }

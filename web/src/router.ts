@@ -28,12 +28,9 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/rooms/meeting/:id',
     name: 'meeting',
-    component: () => import('./pages/PlaceholderPage.vue'),
-    meta: {
-      title: '会议房间',
-      placeholder: '会议房间是 M5 里程碑。会议消息、白板讨论会在这里展开。',
-      milestone: 'M5',
-    },
+    component: () => import('./pages/MeetingRoomPage.vue'),
+    props: true,
+    meta: { title: '会议房间' },
   },
   {
     path: '/settings',

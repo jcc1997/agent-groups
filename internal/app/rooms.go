@@ -54,10 +54,18 @@ func (a *App) GetRoom(ctx context.Context, roomID string) (shared.RoomDetail, er
 	if err != nil {
 		return shared.RoomDetail{}, internal(err)
 	}
-	return shared.RoomDetail{
+	detail := shared.RoomDetail{
 		RoomSummary: shared.RoomSummary{Room: room, LatestSeq: seq},
 		Members:     members,
-	}, nil
+	}
+	if room.Kind == shared.RoomMeeting {
+		if meeting, ok, err := a.store.GetMeetingByRoom(ctx, roomID); err != nil {
+			return shared.RoomDetail{}, internal(err)
+		} else if ok {
+			detail.Meeting = &meeting
+		}
+	}
+	return detail, nil
 }
 
 // ListMessages implements GET /api/v1/rooms/{id}/messages.
@@ -104,6 +112,12 @@ func (a *App) CloseRoom(ctx context.Context, roomID string) (shared.Room, error)
 		return shared.Room{}, shared.BadArg("direct rooms cannot be closed")
 	}
 	if room.Status == shared.RoomClosed {
+		return room, nil
+	}
+	if room.Kind == shared.RoomMeeting {
+		if err := a.closeMeetingRoom(ctx, room); err != nil {
+			return shared.Room{}, err
+		}
 		return room, nil
 	}
 	now := nowString()

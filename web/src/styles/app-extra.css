@@ -313,6 +313,18 @@
   .dialog { width: 100%; border-radius: 14px 14px 0 0; padding: var(--space-5) var(--space-4) calc(var(--space-5) + var(--safe-bottom, 0px)); }
   .acceptance-page .room { min-height: calc(100dvh - 150px); }
 
+  /* M4 project/knowledge pages on phones: stack the header, keep actions nowrap. */
+  .page-head { flex-direction: column; align-items: flex-start; gap: var(--space-2); }
+  .page-actions { flex-wrap: wrap; gap: var(--space-1-5); }
+  .page-actions .btn,
+  .requirement-detail-head .btn,
+  .board-page-strip .btn { white-space: nowrap; }
+  .split-index .index-head { display: none; }
+  .project-list { align-items: center; }
+  .project-detail-page .project-req { width: auto; }
+  .requirement-detail-head { flex-direction: column; gap: var(--space-2); }
+  .board-page-meta { align-items: flex-start; }
+
   /* Mobile room detail: full-height chat with the composer pinned to the room,
      no bottom tabbar (Stage 1: detail pages are a page stack). */
   .app[data-page="leader"] .main { padding: 0; }

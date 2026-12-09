@@ -18,6 +18,7 @@ import (
 	"agent-groups/internal/app"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/infra/boards"
+	"agent-groups/internal/infra/docker"
 	"agent-groups/internal/infra/files"
 	"agent-groups/internal/infra/sqlite"
 	"agent-groups/internal/platform/config"
@@ -122,6 +123,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		DeliveryWindow: 20 * time.Millisecond,
 		Knowledge:      files.NewKnowledgeWriter(dir),
 		Boards:         boards.New(dir),
+		Docker:         docker.NewFake(),
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	a.Start(ctx)

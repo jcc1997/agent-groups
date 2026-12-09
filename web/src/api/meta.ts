@@ -121,6 +121,16 @@ export function normalizeRuntimes(payload: unknown): RuntimeInfo[] {
   })
 }
 
+function normalizeLogs(value: unknown): Record<string, string> {
+  const record = asRecord(value)
+  const logs: Record<string, string> = {}
+  for (const [key, item] of Object.entries(record)) {
+    const path = asString(item)
+    if (path) logs[key] = path
+  }
+  return logs
+}
+
 function normalizeMeta(payload: unknown): MetaInfo {
   const data = recordOf(payload)
   const runtimes = normalizeRuntimes(data)
@@ -131,6 +141,8 @@ function normalizeMeta(payload: unknown): MetaInfo {
     dataDir: pickString(data, 'dataDir', 'data_dir'),
     startedAt: pickString(data, 'startedAt', 'started_at'),
     logPath: pickString(data, 'logPath', 'log_path'),
+    logDir: pickString(data, 'logDir', 'log_dir'),
+    logs: normalizeLogs(pick(data, 'logs')),
     runtimes,
   }
 }

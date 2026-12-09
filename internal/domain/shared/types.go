@@ -344,6 +344,8 @@ type RoomSummary struct {
 type RoomDetail struct {
 	RoomSummary
 	Members []RoomMember `json:"members"`
+	// Meeting is set for kind=meeting rooms (M5 meeting page).
+	Meeting *Meeting `json:"meeting,omitempty"`
 }
 
 // MessagePage is a page of room messages plus the current latest room seq.
@@ -471,6 +473,7 @@ type Image struct {
 // Container is a project container (D4 containers).
 type Container struct {
 	ID        string `json:"id"`
+	DockerID  string `json:"dockerId,omitempty"`
 	ProjectID string `json:"projectId"`
 	ImageID   string `json:"imageId"`
 	Name      string `json:"name,omitempty"`
@@ -548,6 +551,34 @@ type Board struct {
 	ReadOnly      bool           `json:"readOnly"`
 	Pages         []BoardPage    `json:"pages"`
 	Warnings      []BoardWarning `json:"warnings"`
+}
+
+// Meeting is one meeting room lifecycle record (D4 meetings).
+type Meeting struct {
+	ID            string `json:"id"`
+	RoomID        string `json:"roomId"`
+	LeaderID      string `json:"leaderId"`
+	RequirementID string `json:"requirementId,omitempty"`
+	Title         string `json:"title"`
+	Status        string `json:"status"`
+	CreatedAt     string `json:"createdAt"`
+	ClosedAt      string `json:"closedAt,omitempty"`
+}
+
+// Meeting statuses.
+const (
+	MeetingOpen   = "open"
+	MeetingClosed = "closed"
+)
+
+// GitStatus is the auto-git committer status (D4 §3, /settings + E2E E8).
+type GitStatus struct {
+	Enabled           bool   `json:"enabled"`
+	Initialized       bool   `json:"initialized"`
+	DebounceMs        int    `json:"debounceMs"`
+	LastCommitAt      string `json:"lastCommitAt,omitempty"`
+	LastCommitMessage string `json:"lastCommitMessage,omitempty"`
+	LastError         string `json:"lastError,omitempty"`
 }
 
 // Envelope is the delivery envelope text rendered for one agent (D3 §2.6).

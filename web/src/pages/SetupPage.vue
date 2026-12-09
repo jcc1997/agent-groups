@@ -228,8 +228,13 @@ function goLeaders(): void {
               <label class="field">
                 <span class="field-label">Runtime</span>
                 <select v-model="runtimeId" class="select" data-testid="setup-runtime-select">
-                  <option v-for="runtime in options" :key="runtime.id" :value="runtime.id">
-                    {{ runtime.name }}{{ runtime.state === 'ready' ? ' · 可用' : runtime.state === 'missing' ? ' · 未安装' : '' }}
+                  <option
+                    v-for="runtime in options"
+                    :key="runtime.id"
+                    :value="runtime.id"
+                    :disabled="detectionKnown && runtime.state !== 'ready'"
+                  >
+                    {{ runtime.name }}{{ runtime.state === 'ready' ? ' · 可用' : runtime.state === 'missing' ? ' · 未安装' : runtime.state === 'unsupported' ? ' · 版本不支持' : '' }}
                   </option>
                 </select>
               </label>

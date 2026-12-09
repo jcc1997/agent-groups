@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { accessUrl, authToken, maskedToken } from '../api/auth'
 import type { RuntimeInfo } from '../api/types'
 import { agentStatusLabel } from '../lib/agent'
@@ -40,10 +40,28 @@ const saveMessage = ref('')
 const saveError = ref('')
 
 const dataDir = computed(() => meta.dataDir || '—')
-const logDir = computed(() => (meta.dataDir ? `${meta.dataDir}/logs` : ''))
+const logDir = computed(() => meta.meta?.logDir || meta.meta?.logs?.turns || (meta.dataDir ? `${meta.dataDir}/logs` : ''))
+const logFile = computed(() => meta.meta?.logs?.hub || (logDir.value ? `${logDir.value}/hub.log` : ''))
 const tokenPreview = computed(() => maskedToken(authToken.value))
 const runtimeRows = computed<RuntimeInfo[]>(() => meta.runtimes)
-const logLevel = computed(() => settings.settings?.obs.logLevel ?? 'info')
+const savedLogLevel = computed(() => settings.settings?.obs.logLevel ?? 'info')
+const savedAutoGit = computed(() => settings.settings?.autogit.enabled ?? true)
+
+// Explicit save (testid settings-save) keeps config edits reviewable before writing config.toml.
+const pendingLogLevel = ref('info')
+const pendingAutoGit = ref(true)
+watch(
+  () => settings.settings,
+  (value) => {
+    if (!value) return
+    pendingLogLevel.value = value.obs.logLevel
+    pendingAutoGit.value = value.autogit.enabled
+  },
+  { immediate: true },
+)
+const dirty = computed(
+  () => pendingLogLevel.value !== savedLogLevel.value || pendingAutoGit.value !== savedAutoGit.value,
+)
 
 function runtimeLabel(runtime: RuntimeInfo): string {
   switch (runtime.state) {
@@ -127,20 +145,26 @@ async function rotateToken(): Promise<void> {
   }
 }
 
-async function changeLogLevel(event: Event): Promise<void> {
-  const value = (event.target as HTMLSelectElement).value
-  if (!value || value === logLevel.value) return
+async function saveSettings(): Promise<void> {
+  if (!settings.settings) return
   saveMessage.value = ''
   saveError.value = ''
-  const outcome = await settings.patch({ obs: { logLevel: value } })
+  const patch: Record<string, unknown> = {}
+  if (pendingLogLevel.value !== savedLogLevel.value) patch.obs = { logLevel: pendingLogLevel.value }
+  if (pendingAutoGit.value !== savedAutoGit.value) patch.autogit = { enabled: pendingAutoGit.value }
+  if (!Object.keys(patch).length) {
+    saveMessage.value = '没有需要保存的修改。'
+    return
+  }
+  const outcome = await settings.patch(patch)
   if (outcome.error) {
     saveError.value = `保存失败：${outcome.error}`
     ui.toast(saveError.value, 'error')
     return
   }
   saveMessage.value = outcome.restartRequired
-    ? '已保存；server.host/port 变更需要重启 hub 后生效。'
-    : '日志级别已更新（下一次日志写入生效）。'
+    ? '已写入 config.toml；server.host/port 变更需要重启 hub 后生效。'
+    : '已写入 config.toml（下一次日志写入生效）。'
   ui.toast('设置已保存')
 }
 </script>
@@ -264,16 +288,22 @@ async function changeLogLevel(event: Event): Promise<void> {
             </div>
             <div class="def-row">
               <div>
+                <div class="def-k">hub 日志</div>
+                <div class="def-d">结构化 JSON lines；0600。</div>
+              </div>
+              <div class="def-v"><span class="set-mono">{{ logFile || '未提供' }}</span></div>
+            </div>
+            <div class="def-row">
+              <div>
                 <div class="def-k">日志级别</div>
                 <div class="def-d">debug 仅排障时临时开启（D5 §8）。</div>
               </div>
               <div class="def-v">
                 <select
+                  v-model="pendingLogLevel"
                   class="select set-select"
                   data-testid="settings-loglevel"
-                  :value="logLevel"
                   :disabled="settings.saving || !settings.settings"
-                  @change="changeLogLevel"
                 >
                   <option value="debug">debug</option>
                   <option value="info">info</option>
@@ -288,10 +318,28 @@ async function changeLogLevel(event: Event): Promise<void> {
                 <div class="def-d">平台托管的数据目录版本管理（ADR-0010）。</div>
               </div>
               <div class="def-v">
-                <span class="set-mono-sm">
-                  {{ settings.settings ? (settings.settings.autogit.enabled ? '已启用' : '未启用') : '未提供' }}
-                </span>
+                <button
+                  class="switch"
+                  type="button"
+                  role="switch"
+                  data-testid="settings-autogit"
+                  :aria-checked="pendingAutoGit ? 'true' : 'false'"
+                  aria-label="自动 git"
+                  :disabled="settings.saving || !settings.settings"
+                  @click="pendingAutoGit = !pendingAutoGit"
+                ></button>
               </div>
+            </div>
+            <div class="set-actions-row">
+              <Button
+                size="sm"
+                variant="solid"
+                data-testid="settings-save"
+                :disabled="!dirty || settings.saving || !settings.settings"
+                :loading="settings.saving"
+                :on-click="saveSettings"
+              >保存设置</Button>
+              <span class="set-mono-sm">{{ dirty ? '有未保存的修改' : '已与 config.toml 同步' }}</span>
             </div>
             <p v-if="saveError" class="set-inline-error" role="alert">{{ saveError }}</p>
             <p v-else-if="saveMessage" class="set-inline-note">{{ saveMessage }}</p>

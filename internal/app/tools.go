@@ -97,6 +97,8 @@ func init() {
 	registerWorkTools()
 	registerBoardTools()
 	registerKnowledgeTools()
+	registerContainerTools()
+	registerMeetingTools()
 }
 
 // ToolSpecs returns the MCP tools in a stable order (D3 §1.5 tools/list).

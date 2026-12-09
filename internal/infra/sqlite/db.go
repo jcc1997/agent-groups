@@ -14,6 +14,9 @@ import (
 //go:embed schema_v1.sql
 var schemaV1 string
 
+//go:embed schema_v2.sql
+var schemaV2 string
+
 // DB wraps *sql.DB with the app's migration rules.
 type DB struct {
 	*sql.DB
@@ -62,6 +65,7 @@ type migration struct {
 // append-only: never edit or remove past migrations.
 var migrations = []migration{
 	{version: 1, name: "init schema", sql: schemaV1},
+	{version: 2, name: "containers docker id", sql: schemaV2},
 }
 
 // LatestVersion is the schema version this binary expects.

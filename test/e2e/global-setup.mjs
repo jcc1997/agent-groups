@@ -24,7 +24,7 @@ export default async function globalSetup() {
   const hub = spawn(bin, ['hub', '--data-dir', dataDir, '--port', String(port)], {
     cwd: repoRoot,
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, AG_E2E_FAKE_RUNTIME: '1' },
+    env: { ...process.env, AG_E2E_FAKE_RUNTIME: '1', AG_FAKE_DOCKER: '1' },
   });
 
   let output = '';

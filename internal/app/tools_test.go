@@ -1066,3 +1066,163 @@ func TestKnowledgeAndMemoryTools(t *testing.T) {
 		t.Fatalf("kb_read deleted: want NOT_FOUND, got %v", toolErr)
 	}
 }
+
+func TestContainerAsyncStateMachine(t *testing.T) {
+	env := newAppEnv(t)
+	leaderID, _, _ := env.createLeader("周")
+	proj, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "containers"})
+	if toolErr != nil {
+		t.Fatalf("project_create: %v", toolErr)
+	}
+	projectID := proj.(map[string]any)["id"].(string)
+
+	// image_build is async: returns immediately, then becomes ready.
+	build, toolErr := env.callTool(leaderID, "image_build", map[string]any{
+		"projectId": projectID, "tag": "app:dev", "clientRequestId": "build-1",
+	})
+	if toolErr != nil {
+		t.Fatalf("image_build: %v", toolErr)
+	}
+	imageID := build.(map[string]any)["imageId"].(string)
+	if build.(map[string]any)["status"] != shared.ImageBuilding {
+		t.Fatalf("build = %v", build)
+	}
+	// Idempotent replay returns the same image id.
+	replay, toolErr := env.callTool(leaderID, "image_build", map[string]any{
+		"projectId": projectID, "tag": "app:dev", "clientRequestId": "build-1",
+	})
+	if toolErr != nil || replay.(map[string]any)["imageId"] != imageID {
+		t.Fatalf("image_build replay = %v err=%v", replay, toolErr)
+	}
+	waitImageStatus(t, env, projectID, imageID, shared.ImageReady)
+	images, toolErr := env.callTool(leaderID, "image_list", map[string]any{"projectId": projectID})
+	if toolErr != nil || len(images.(map[string]any)["images"].([]any)) != 1 {
+		t.Fatalf("image_list = %v err=%v", images, toolErr)
+	}
+	if env.docker.BuildCount() != 1 {
+		t.Fatalf("docker builds = %d, want 1", env.docker.BuildCount())
+	}
+
+	// Created → started → exec → logs → stopped → removed.
+	ctr, toolErr := env.callTool(leaderID, "container_create", map[string]any{
+		"projectId": projectID, "imageId": imageID, "mode": "mount", "name": "demo",
+	})
+	if toolErr != nil {
+		t.Fatalf("container_create: %v", toolErr)
+	}
+	containerID := ctr.(map[string]any)["id"].(string)
+	if ctr.(map[string]any)["status"] != shared.ContainerCreated {
+		t.Fatalf("container = %v", ctr)
+	}
+	started, toolErr := env.callTool(leaderID, "container_start", map[string]any{"containerId": containerID})
+	if toolErr != nil || started.(map[string]any)["status"] != shared.ContainerRunning {
+		t.Fatalf("container_start = %v err=%v", started, toolErr)
+	}
+
+	// Exec async: returns running, then succeeded with output.
+	execData, toolErr := env.callTool(leaderID, "container_exec", map[string]any{
+		"containerId": containerID, "command": "go test ./...", "clientRequestId": "exec-1",
+	})
+	if toolErr != nil {
+		t.Fatalf("container_exec: %v", toolErr)
+	}
+	execID := execData.(map[string]any)["execId"].(string)
+	waitExecStatus(t, env, containerID, execID, shared.ExecSucceeded)
+	logs, toolErr := env.callTool(leaderID, "container_logs", map[string]any{
+		"containerId": containerID, "execId": execID,
+	})
+	if toolErr != nil {
+		t.Fatalf("container_logs: %v", toolErr)
+	}
+	logsMap := logs.(map[string]any)
+	lines := logsMap["lines"].([]any)
+	if len(lines) == 0 || !strings.Contains(lines[0].(string), "go test") {
+		t.Fatalf("exec logs = %v", logsMap)
+	}
+	if logsMap["exitCode"].(float64) != 0 {
+		t.Fatalf("exec exitCode = %v", logsMap["exitCode"])
+	}
+
+	// Container logs without execId come from the docker runner.
+	ctrLogs, toolErr := env.callTool(leaderID, "container_logs", map[string]any{
+		"containerId": containerID, "tail": 1,
+	})
+	if toolErr != nil || len(ctrLogs.(map[string]any)["lines"].([]any)) != 1 {
+		t.Fatalf("container logs = %v err=%v", ctrLogs, toolErr)
+	}
+
+	stopped, toolErr := env.callTool(leaderID, "container_stop", map[string]any{"containerId": containerID})
+	if toolErr != nil || stopped.(map[string]any)["status"] != shared.ContainerStopped {
+		t.Fatalf("container_stop = %v err=%v", stopped, toolErr)
+	}
+	removed, toolErr := env.callTool(leaderID, "container_remove", map[string]any{"containerId": containerID})
+	if toolErr != nil || removed.(map[string]any)["status"] != shared.ContainerRemoved {
+		t.Fatalf("container_remove = %v err=%v", removed, toolErr)
+	}
+	// Exec on a stopped container is a conflict.
+	if _, toolErr := env.callTool(leaderID, "container_exec", map[string]any{
+		"containerId": containerID, "command": "true",
+	}); toolErr == nil || toolErr.Code != shared.CodeConflict {
+		t.Fatalf("exec stopped container: want CONFLICT, got %v", toolErr)
+	}
+
+	// Failed builds flip the image to failed.
+	failedBuild, toolErr := env.callTool(leaderID, "image_build", map[string]any{
+		"projectId": projectID, "tag": "broken:fail",
+	})
+	if toolErr != nil {
+		t.Fatalf("failed image_build: %v", toolErr)
+	}
+	failedID := failedBuild.(map[string]any)["imageId"].(string)
+	waitImageStatus(t, env, projectID, failedID, shared.ImageFailed)
+	// container_create on a failed image is a conflict.
+	if _, toolErr := env.callTool(leaderID, "container_create", map[string]any{
+		"projectId": projectID, "imageId": failedID,
+	}); toolErr == nil || toolErr.Code != shared.CodeConflict {
+		t.Fatalf("create from failed image: want CONFLICT, got %v", toolErr)
+	}
+}
+
+func TestContainerUnavailableWithoutDocker(t *testing.T) {
+	env := newAppEnv(t)
+	env.app.docker = nil
+	leaderID, _, _ := env.createLeader("周")
+	proj, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "nodocker"})
+	if toolErr != nil {
+		t.Fatalf("project_create: %v", toolErr)
+	}
+	projectID := proj.(map[string]any)["id"].(string)
+	if _, toolErr := env.callTool(leaderID, "image_build", map[string]any{
+		"projectId": projectID, "tag": "x:y",
+	}); toolErr == nil || toolErr.Code != shared.CodeContainerUnavailable {
+		t.Fatalf("image_build without docker: want CONTAINER_UNAVAILABLE, got %v", toolErr)
+	}
+}
+
+func waitImageStatus(t *testing.T, env *appEnv, projectID, imageID, want string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		image, found, err := env.store.GetImage(context.Background(), imageID)
+		if err == nil && found && image.Status == want {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	image, found, err := env.store.GetImage(context.Background(), imageID)
+	t.Fatalf("image %s status = %+v found=%v err=%v, want %s", imageID, image, found, err, want)
+}
+
+func waitExecStatus(t *testing.T, env *appEnv, containerID, execID, want string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		exec, found, err := env.store.GetContainerExec(context.Background(), execID)
+		if err == nil && found && exec.Status == want {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	exec, found, err := env.store.GetContainerExec(context.Background(), execID)
+	t.Fatalf("exec %s status = %+v found=%v err=%v, want %s", execID, exec, found, err, want)
+}

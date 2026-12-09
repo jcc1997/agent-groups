@@ -1,8 +1,11 @@
-.PHONY: build test fmt run clean
+.PHONY: build web test fmt run clean
 
 VERSION ?= 0.1.0-dev
 
-build:
+web:
+	cd web && pnpm install --frozen-lockfile && pnpm build
+
+build: web
 	go build -ldflags "-X main.version=$(VERSION)" -o bin/agent-groups ./cmd/agent-groups
 
 test:

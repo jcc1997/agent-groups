@@ -6,6 +6,7 @@ package ports
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"agent-groups/internal/domain/shared"
 )
@@ -82,6 +83,12 @@ type Queries interface {
 	// ----- knowledge / memory (M4) -----
 	KBIndexReplace(ctx context.Context, projectID string, docs []shared.KBDoc) error
 	KBSearch(ctx context.Context, projectID, query string, limit int) ([]shared.KBSearchHit, error)
+	// ----- meetings (M5) -----
+	CreateMeeting(ctx context.Context, m shared.Meeting) error
+	GetMeeting(ctx context.Context, id string) (shared.Meeting, bool, error)
+	GetMeetingByRoom(ctx context.Context, roomID string) (shared.Meeting, bool, error)
+	CloseMeetingByRoom(ctx context.Context, roomID, closedAt string) error
+
 	InsertBossMemory(ctx context.Context, m shared.BossMemory) error
 	ListBossMemories(ctx context.Context, projectID, status string, limit int) ([]shared.BossMemory, error)
 	GetBossMemory(ctx context.Context, id string) (shared.BossMemory, bool, error)
@@ -130,6 +137,14 @@ type RuntimeDetector interface {
 	Detect(ctx context.Context) shared.RuntimeDetection
 }
 
+// GitCommitter is the auto-git port (ADR-0010/D4 §3): debounced commits of
+// file-based data, no remote, failures never block business operations.
+type GitCommitter interface {
+	Trigger(trigger, summary string)
+	Checkpoint(ctx context.Context, trigger string) error
+	Status() shared.GitStatus
+}
+
 // BoardStore persists whiteboard markdown files below
 // <data>/boards/<requirementId> (content truth is markdown, D4 §2.2).
 type BoardStore interface {
@@ -137,6 +152,52 @@ type BoardStore interface {
 	ReadPage(ctx context.Context, requirementID, pageID string) (shared.BoardPage, bool, error)
 	WritePage(ctx context.Context, requirementID string, page shared.BoardPage) error
 	DeletePage(ctx context.Context, requirementID, pageID string) error
+}
+
+// DockerBuildRequest is one image build (async image_build).
+type DockerBuildRequest struct {
+	ProjectID   string
+	ImageID     string
+	Tag         string
+	Dockerfile  string
+	ContextPath string
+	Ref         string
+}
+
+// DockerRunRequest creates one container from an image.
+type DockerRunRequest struct {
+	ContainerID string
+	ImageRef    string
+	Name        string
+	Mode        string // mount|clone
+	Ref         string
+	Ports       []string
+}
+
+// DockerExecRequest runs one command in a container (async container_exec).
+type DockerExecRequest struct {
+	ContainerID string
+	Command     string
+	Timeout     time.Duration
+}
+
+// DockerExecResult is the captured exec result.
+type DockerExecResult struct {
+	ExitCode int
+	Output   string
+}
+
+// DockerRunner is the container/image execution port (D4 workspace tables).
+// A fake implementation is injectable for tests/E2E (AG_FAKE_DOCKER=1).
+type DockerRunner interface {
+	Available(ctx context.Context) bool
+	Build(ctx context.Context, req DockerBuildRequest) error
+	Run(ctx context.Context, req DockerRunRequest) (dockerID string, err error)
+	Start(ctx context.Context, dockerID string) error
+	Stop(ctx context.Context, dockerID string) error
+	Remove(ctx context.Context, dockerID string) error
+	Exec(ctx context.Context, req DockerExecRequest) (DockerExecResult, error)
+	Logs(ctx context.Context, dockerID string, tail int) ([]string, error)
 }
 
 // Knowledge stores markdown knowledge files below

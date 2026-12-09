@@ -211,12 +211,12 @@ func (c *conn) UpdateImageStatus(ctx context.Context, id, status, errMsg, logPat
 
 // ----- containers -----
 
-const containerColumns = `id, project_id, image_id, name, mode, ref, status, ports, created_by, created_at, updated_at`
+const containerColumns = `id, project_id, image_id, docker_id, name, mode, ref, status, ports, created_by, created_at, updated_at`
 
 func scanContainer(row scanner) (shared.Container, error) {
 	var ct shared.Container
 	var name, ref sql.NullString
-	err := row.Scan(&ct.ID, &ct.ProjectID, &ct.ImageID, &name, &ct.Mode, &ref, &ct.Status,
+	err := row.Scan(&ct.ID, &ct.ProjectID, &ct.ImageID, &ct.DockerID, &name, &ct.Mode, &ref, &ct.Status,
 		&ct.Ports, &ct.CreatedBy, &ct.CreatedAt, &ct.UpdatedAt)
 	if err != nil {
 		return ct, err
@@ -231,9 +231,9 @@ func (c *conn) CreateContainer(ctx context.Context, ct shared.Container) error {
 		ct.Ports = "[]"
 	}
 	_, err := c.exec(ctx,
-		`INSERT INTO containers (id, project_id, image_id, name, mode, ref, status, ports, created_by, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		ct.ID, ct.ProjectID, ct.ImageID, nullable(ct.Name), ct.Mode, nullable(ct.Ref), ct.Status,
+		`INSERT INTO containers (id, project_id, image_id, docker_id, name, mode, ref, status, ports, created_by, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		ct.ID, ct.ProjectID, ct.ImageID, ct.DockerID, nullable(ct.Name), ct.Mode, nullable(ct.Ref), ct.Status,
 		ct.Ports, ct.CreatedBy, ct.CreatedAt, ct.UpdatedAt)
 	return err
 }
@@ -348,3 +348,56 @@ func (c *conn) RecoverAsyncState(ctx context.Context, now string) error {
 
 // jsonValid is a small helper used by tests/scan paths needing JSON defaults.
 func jsonValid(raw string) bool { return json.Valid([]byte(raw)) }
+
+// ----- meetings -----
+
+const meetingColumns = `id, room_id, leader_id, requirement_id, title, status, created_at, closed_at`
+
+func scanMeeting(row scanner) (shared.Meeting, error) {
+	var m shared.Meeting
+	var requirementID, closedAt sql.NullString
+	err := row.Scan(&m.ID, &m.RoomID, &m.LeaderID, &requirementID, &m.Title, &m.Status, &m.CreatedAt, &closedAt)
+	if err != nil {
+		return m, err
+	}
+	m.RequirementID = nullString(requirementID)
+	m.ClosedAt = nullString(closedAt)
+	return m, nil
+}
+
+func (c *conn) CreateMeeting(ctx context.Context, m shared.Meeting) error {
+	_, err := c.exec(ctx,
+		`INSERT INTO meetings (id, room_id, leader_id, requirement_id, title, status, created_at, closed_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.ID, m.RoomID, m.LeaderID, nullable(m.RequirementID), m.Title, m.Status, m.CreatedAt, nullable(m.ClosedAt))
+	return err
+}
+
+func (c *conn) GetMeeting(ctx context.Context, id string) (shared.Meeting, bool, error) {
+	m, err := scanMeeting(c.queryRow(ctx, `SELECT `+meetingColumns+` FROM meetings WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return shared.Meeting{}, false, nil
+	}
+	if err != nil {
+		return shared.Meeting{}, false, err
+	}
+	return m, true, nil
+}
+
+func (c *conn) GetMeetingByRoom(ctx context.Context, roomID string) (shared.Meeting, bool, error) {
+	m, err := scanMeeting(c.queryRow(ctx, `SELECT `+meetingColumns+` FROM meetings WHERE room_id = ? LIMIT 1`, roomID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return shared.Meeting{}, false, nil
+	}
+	if err != nil {
+		return shared.Meeting{}, false, err
+	}
+	return m, true, nil
+}
+
+func (c *conn) CloseMeetingByRoom(ctx context.Context, roomID, closedAt string) error {
+	_, err := c.exec(ctx,
+		`UPDATE meetings SET status = ?, closed_at = ? WHERE room_id = ?`,
+		shared.MeetingClosed, closedAt, roomID)
+	return err
+}

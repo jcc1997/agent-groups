@@ -10,6 +10,7 @@ import (
 
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/infra/boards"
+	"agent-groups/internal/infra/docker"
 	"agent-groups/internal/infra/files"
 	"agent-groups/internal/infra/sqlite"
 	"agent-groups/internal/platform/config"
@@ -86,11 +87,12 @@ func (f *fakeRuntime) sendsFor(agentID string) []fakeSend {
 }
 
 type appEnv struct {
-	t     *testing.T
-	app   *App
-	store *sqlite.Store
-	rt    *fakeRuntime
-	dir   string
+	t      *testing.T
+	app    *App
+	store  *sqlite.Store
+	rt     *fakeRuntime
+	docker *docker.Fake
+	dir    string
 }
 
 func newAppEnv(t *testing.T) *appEnv {
@@ -111,6 +113,7 @@ func newAppEnvWindow(t *testing.T, window time.Duration) *appEnv {
 	t.Cleanup(func() { _ = db.Close() })
 	store := db.NewStore()
 	rt := newFakeRuntime()
+	fakeDocker := docker.NewFake()
 	a := New(Deps{
 		Store:          store,
 		Runtime:        rt,
@@ -120,6 +123,7 @@ func newAppEnvWindow(t *testing.T, window time.Duration) *appEnv {
 		DeliveryWindow: window,
 		Knowledge:      files.NewKnowledgeWriter(dir),
 		Boards:         boards.New(dir),
+		Docker:         fakeDocker,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	a.Start(ctx)
@@ -129,7 +133,7 @@ func newAppEnvWindow(t *testing.T, window time.Duration) *appEnv {
 		defer c()
 		a.Shutdown(shutdown)
 	})
-	return &appEnv{t: t, app: a, store: store, rt: rt, dir: dir}
+	return &appEnv{t: t, app: a, store: store, rt: rt, docker: fakeDocker, dir: dir}
 }
 
 func (e *appEnv) createLeader(name string) (agentID, token, roomID string) {
