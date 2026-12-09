@@ -509,8 +509,6 @@ func (a *Adapter) readStdin(r io.Reader) {
 	}
 }
 
-func (a *Adapter) doneCh() <-chan struct{} { return a.closed }
-
 // ensureClosedCh creates the shutdown channel lazily.
 func (a *Adapter) ensureClosedCh() chan struct{} {
 	if a.closed == nil {

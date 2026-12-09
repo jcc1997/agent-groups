@@ -122,7 +122,15 @@ async function send(): Promise<void> {
 </script>
 
 <template>
-  <section class="room" :class="{ 'room-closed': closed }" @click.stop>
+  <section
+    class="room"
+    :class="{ 'room-closed': closed }"
+    data-testid="chat-panel"
+    :data-room-id="props.room?.id ?? ''"
+    :data-agent-id="props.agent.id"
+    :data-room-kind="props.room?.kind ?? ''"
+    @click.stop
+  >
     <header class="room-head">
       <div class="room-head-inner">
         <div class="room-title-row">

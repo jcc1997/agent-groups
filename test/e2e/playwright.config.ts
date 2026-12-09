@@ -13,7 +13,7 @@ export default defineConfig({
   globalSetup: './global-setup.mjs',
   globalTeardown: './global-teardown.mjs',
   use: {
-    baseURL: process.env.E2E_WEB_URL || 'http://127.0.0.1:5173',
+    baseURL: process.env.E2E_WEB_URL || 'http://127.0.0.1:5273',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
@@ -24,9 +24,13 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'cd ../../web && pnpm dev --port 5173 --strictPort',
-    url: 'http://127.0.0.1:5173',
-    reuseExistingServer: true,
+    command: 'cd ../../web && pnpm dev --port 5273',
+    url: 'http://127.0.0.1:5273',
+    reuseExistingServer: false,
     timeout: 120_000,
+    env: {
+      ...process.env,
+      AG_HUB_ORIGIN: `http://127.0.0.1:${process.env.E2E_HUB_PORT || 45990}`,
+    },
   },
 });

@@ -95,6 +95,7 @@ func init() {
 		"required":["requirementId","summary"],
 		"additionalProperties":false}`, toolAcceptanceSubmit)
 	registerWorkTools()
+	registerBoardTools()
 }
 
 // ToolSpecs returns the MCP tools in a stable order (D3 §1.5 tools/list).
@@ -315,11 +316,12 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	clientIDs := make([]string, 0, len(batch.Messages))
 	if clientRequestID != "" {
 		for i := range batch.Messages {
-			clientIDs = append(clientIDs, clientMsgID(clientRequestID, i))
+			clientIDs = append(clientIDs, scopedClientID(agentID, clientRequestID, i))
 		}
 		if existing, err := a.messagesByClientIDs(ctx, clientIDs); err != nil {
 			return nil, err
 		} else if len(existing) == len(clientIDs) {
+			stripClientScope(existing, clientRequestID)
 			return map[string]any{"messages": existing}, nil
 		}
 	}
@@ -417,6 +419,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		}
 		if isUniqueViolation(err) && clientRequestID != "" {
 			if existing, derr := a.messagesByClientIDs(ctx, clientIDs); derr == nil && len(existing) == len(clientIDs) {
+				stripClientScope(existing, clientRequestID)
 				return map[string]any{"messages": existing}, nil
 			}
 			return nil, shared.Conflict("duplicate clientRequestId")
@@ -427,6 +430,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	for _, m := range createdMsgs {
 		a.publish("message.created", map[string]any{"roomId": room.ID, "message": m})
 	}
+	stripClientScope(createdMsgs, clientRequestID)
 	for _, t := range createdTodos {
 		a.publish("todo.created", map[string]any{"todo": t})
 	}
@@ -436,8 +440,24 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	return map[string]any{"messages": createdMsgs}, nil
 }
 
-func clientMsgID(clientRequestID string, i int) string {
-	return clientRequestID + "#" + itoa(i)
+// scopedClientID namespaces the idempotency key by actor so two agents (or the
+// boss) reusing the same clientRequestId never collide (D3 §1.5 dedupe key is
+// (actor, tool, clientRequestId)).
+func scopedClientID(actorID, clientRequestID string, i int) string {
+	if clientRequestID == "" {
+		return ""
+	}
+	return actorID + ":" + clientRequestID + "#" + itoa(i)
+}
+
+// stripClientScope rewrites the internal (actor-scoped) client id back to the
+// raw clientRequestId in API/MCP responses.
+func stripClientScope(msgs []shared.Message, clientRequestID string) {
+	for i := range msgs {
+		if msgs[i].ClientMsgID != "" {
+			msgs[i].ClientMsgID = clientRequestID
+		}
+	}
 }
 
 func itoa(i int) string {

@@ -164,6 +164,22 @@ func (c *conn) LookupToken(ctx context.Context, tokenHash string) (ports.TokenIn
 	return info, true, nil
 }
 
+// RevokeBossTokens revokes every active boss token.
+func (c *conn) RevokeBossTokens(ctx context.Context, revokedAt string) error {
+	_, err := c.exec(ctx,
+		`UPDATE access_tokens SET revoked_at = ? WHERE kind = ? AND revoked_at IS NULL`,
+		revokedAt, "boss")
+	return err
+}
+
+// InsertToken stores a new hashed access token.
+func (c *conn) InsertToken(ctx context.Context, id, tokenHash, kind, agentID, createdAt string) error {
+	_, err := c.exec(ctx,
+		`INSERT INTO access_tokens (id, token_hash, kind, agent_id, created_at) VALUES (?, ?, ?, ?, ?)`,
+		id, tokenHash, kind, nullable(agentID), createdAt)
+	return err
+}
+
 // ----- rooms -----
 
 const roomColumns = `id, kind, title, requirement_id, status, created_at, closed_at`

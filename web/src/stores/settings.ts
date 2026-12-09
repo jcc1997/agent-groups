@@ -1,16 +1,18 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
-import { getSettings, rotateToken, type RotateTokenResult } from '../api/settings'
+import { getSettings, patchSettings, rotateToken, type RotateTokenResult } from '../api/settings'
 import { errorMessage } from '../api/client'
-import type { SettingsInfo } from '../api/types'
+import type { InstanceSettings } from '../api/types'
 
 export const useSettingsStore = defineStore('settings', () => {
-  const settings = ref<SettingsInfo | null>(null)
+  const settings = ref<InstanceSettings | null>(null)
   const loading = ref(false)
-  const error = ref('')
+  const saving = ref(false)
   const rotating = ref(false)
+  const error = ref('')
+  const restartRequired = ref(false)
 
-  async function load(): Promise<SettingsInfo | null> {
+  async function load(): Promise<InstanceSettings | null> {
     loading.value = true
     error.value = ''
     try {
@@ -21,6 +23,20 @@ export const useSettingsStore = defineStore('settings', () => {
       return null
     } finally {
       loading.value = false
+    }
+  }
+
+  async function patch(patchBody: Record<string, unknown>): Promise<{ error?: string; restartRequired: boolean }> {
+    saving.value = true
+    try {
+      const result = await patchSettings(patchBody)
+      settings.value = result.settings
+      restartRequired.value = result.restartRequired
+      return { restartRequired: result.restartRequired }
+    } catch (cause) {
+      return { error: errorMessage(cause), restartRequired: false }
+    } finally {
+      saving.value = false
     }
   }
 
@@ -35,5 +51,5 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
-  return { settings, loading, error, rotating, load, rotate }
+  return { settings, loading, saving, rotating, error, restartRequired, load, patch, rotate }
 })

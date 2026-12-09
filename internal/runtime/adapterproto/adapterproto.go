@@ -91,6 +91,7 @@ type Frame struct {
 	Protocol       int             `json:"protocol,omitempty"`
 	Runtime        string          `json:"runtime,omitempty"`
 	SessionID      string          `json:"sessionId,omitempty"`
+	Resumed        bool            `json:"resumed,omitempty"`
 	Model          string          `json:"model,omitempty"`
 	Provider       string          `json:"provider,omitempty"`
 	RuntimeVersion string          `json:"runtimeVersion,omitempty"`

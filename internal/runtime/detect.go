@@ -2,8 +2,10 @@ package runtime
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"os/exec"
-	"sort"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -54,9 +56,9 @@ func detectOne(ctx context.Context, name string) RuntimeInfo {
 	if name == "fake" {
 		return RuntimeInfo{Name: name, Available: true, Version: "in-process"}
 	}
-	path, err := exec.LookPath(name)
+	path, err := findRuntimeBinary(name)
 	if err != nil {
-		return RuntimeInfo{Name: name, Available: false, Error: "not found in PATH"}
+		return RuntimeInfo{Name: name, Available: false, Error: err.Error()}
 	}
 	info := RuntimeInfo{Name: name, Available: true, Path: path}
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -79,6 +81,53 @@ func detectOne(ctx context.Context, name string) RuntimeInfo {
 	return info
 }
 
+// findRuntimeBinary looks the CLI up on PATH first, then in common install
+// locations. Some runtimes (pi in particular) are installed per-project or
+// under a local bin dir instead of PATH.
+func findRuntimeBinary(name string) (string, error) {
+	if path, err := exec.LookPath(name); err == nil {
+		return path, nil
+	}
+	for _, candidate := range runtimeBinaryCandidates(name) {
+		if candidate == "" {
+			continue
+		}
+		info, err := os.Stat(candidate)
+		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
+			continue
+		}
+		return candidate, nil
+	}
+	return "", fmt.Errorf("%s not found in PATH or common install locations", name)
+}
+
+func runtimeBinaryCandidates(name string) []string {
+	home, _ := os.UserHomeDir()
+	candidates := []string{
+		filepath.Join("/tmp", name+"-install", name),
+		filepath.Join("/tmp", name+"-install", "node_modules", ".bin", name),
+		filepath.Join("/opt/homebrew/bin", name),
+		filepath.Join("/usr/local/bin", name),
+	}
+	if home != "" {
+		candidates = append(candidates,
+			filepath.Join(home, ".local", "bin", name),
+			filepath.Join(home, ".npm-global", "bin", name),
+			filepath.Join(home, "node_modules", ".bin", name),
+			filepath.Join(home, ".agent-groups", "bin", name),
+		)
+	}
+	if name == "pi" {
+		if wd, err := os.Getwd(); err == nil {
+			candidates = append(candidates,
+				filepath.Join(wd, "docs", "stage2", "spike", "s2", "adapters", "pi", "node_modules", ".bin", "pi"),
+				filepath.Join(wd, "plugins", "pi", "node_modules", ".bin", "pi"),
+			)
+		}
+	}
+	return candidates
+}
+
 func indexByte(b []byte, c byte) int {
 	for i, value := range b {
 		if value == c {
@@ -86,12 +135,4 @@ func indexByte(b []byte, c byte) int {
 		}
 	}
 	return -1
-}
-
-// sortedRuntimeInfo is a small helper for deterministic JSON rendering.
-func sortedRuntimeInfo(items []RuntimeInfo) []RuntimeInfo {
-	out := make([]RuntimeInfo, len(items))
-	copy(out, items)
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
 }

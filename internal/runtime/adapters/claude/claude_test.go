@@ -1,0 +1,209 @@
+package claude_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"agent-groups/internal/runtime/adapterproto"
+	"agent-groups/internal/runtime/adapters/claude"
+	"agent-groups/internal/runtime/adapters/testutil"
+)
+
+func startClaude(t *testing.T, mutate func(*claude.Config)) (*testutil.Harness, string) {
+	t.Helper()
+	agentDir := t.TempDir()
+	t.Setenv("AG_AGENT_DIR", agentDir)
+	cfg := claude.Config{
+		Config: adapterproto.Config{
+			AgentID:        "ag-claude-test",
+			Runtime:        "claude",
+			Model:          "haiku",
+			Cwd:            agentDir,
+			SessionID:      "sess-claude-1",
+			PermissionMode: "workspace-write",
+		},
+	}
+	if mutate != nil {
+		mutate(&cfg)
+	}
+	adapter, err := claude.New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return testutil.StartAdapter(t, adapter.Run), agentDir
+}
+
+func waitReady(t *testing.T, harness *testutil.Harness, wantSession string) *adapterproto.Frame {
+	t.Helper()
+	ready := harness.WaitFrame(t, 15*time.Second, func(frame *adapterproto.Frame) bool { return frame.Type == "ready" })
+	if ready.Protocol != adapterproto.Protocol {
+		t.Fatalf("ready.protocol = %d, want %d", ready.Protocol, adapterproto.Protocol)
+	}
+	if ready.Runtime != "claude" {
+		t.Fatalf("ready.runtime = %q, want claude", ready.Runtime)
+	}
+	if wantSession != "" && ready.SessionID != wantSession {
+		t.Fatalf("ready.sessionId = %q, want %q", ready.SessionID, wantSession)
+	}
+	return ready
+}
+
+func decodeData(t *testing.T, raw json.RawMessage, target any) {
+	t.Helper()
+	if err := json.Unmarshal(raw, target); err != nil {
+		t.Fatalf("decode event data: %v (%s)", err, raw)
+	}
+}
+
+func TestClaudeFollowupSteerCancelRespawnStop(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/claude/testdata/fakeclaude")
+	testutil.InstallFakeCLI(t, fake, "claude")
+	recordPath := filepath.Join(t.TempDir(), "claude-records")
+	t.Setenv("FAKE_CLAUDE_RECORD", recordPath)
+	t.Setenv("FAKE_CLAUDE_TURN_MS", "900")
+
+	harness, _ := startClaude(t, nil)
+	waitReady(t, harness, "sess-claude-1")
+
+	// followup turn with a mid-turn steer injected into the same turn
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r1", Text: "first", Mode: "followup"})
+	if res := harness.WaitResult(t, "r1", 5*time.Second); !res.OKValue() || res.Mode() != "followup" {
+		t.Fatalf("followup result = ok:%v applied:%q err:%v", res.OKValue(), res.Mode(), res.Error)
+	}
+	harness.WaitFrame(t, 5*time.Second, func(frame *adapterproto.Frame) bool {
+		return frame.Type == "event" && frame.Event == "turn.start"
+	})
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r2", Text: "steer-mid", Mode: "steer"})
+	steerResult := harness.WaitResult(t, "r2", 5*time.Second)
+	if !steerResult.OKValue() || steerResult.Mode() != "steer" {
+		t.Fatalf("steer result = ok:%v applied:%q err:%v", steerResult.OKValue(), steerResult.Mode(), steerResult.Error)
+	}
+	turnEnd := harness.WaitFrame(t, 5*time.Second, func(frame *adapterproto.Frame) bool {
+		return frame.Type == "event" && frame.Event == "turn.end"
+	})
+	var endData struct {
+		Reason string `json:"reason"`
+		Steers int    `json:"steers"`
+	}
+	decodeData(t, turnEnd.Data, &endData)
+	if endData.Reason != "completed" {
+		t.Fatalf("turn.end reason = %q, want completed", endData.Reason)
+	}
+	if endData.Steers != 1 {
+		t.Fatalf("turn.end steers = %d, want 1", endData.Steers)
+	}
+
+	// cancel kills the CLI and reports a cancelled turn
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r3", Text: "long", Mode: "followup"})
+	if res := harness.WaitResult(t, "r3", 5*time.Second); !res.OKValue() {
+		t.Fatalf("r3 result not ok: %v", res.Error)
+	}
+	harness.WaitFrame(t, 5*time.Second, func(frame *adapterproto.Frame) bool {
+		return frame.Type == "event" && frame.Event == "turn.start"
+	})
+	harness.Send(t, adapterproto.Inbound{Type: "cancel", RequestID: "r4"})
+	cancelResult := harness.WaitResult(t, "r4", 5*time.Second)
+	if cancelResult.Type != "cancel_result" || !cancelResult.OKValue() {
+		t.Fatalf("cancel result = %v ok:%v", cancelResult.Type, cancelResult.OKValue())
+	}
+	if cancelResult.Cancelled == nil || !*cancelResult.Cancelled {
+		t.Fatalf("cancel_result.cancelled = %v, want true", cancelResult.Cancelled)
+	}
+	cancelledTurn := harness.WaitFrame(t, 5*time.Second, func(frame *adapterproto.Frame) bool {
+		return frame.Type == "event" && frame.Event == "turn.end"
+	})
+	decodeData(t, cancelledTurn.Data, &endData)
+	if endData.Reason != "cancelled" {
+		t.Fatalf("cancelled turn reason = %q, want cancelled", endData.Reason)
+	}
+
+	// the adapter must lazily respawn the CLI (with --resume) on the next send
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r5", Text: "after cancel", Mode: "followup"})
+	if res := harness.WaitResult(t, "r5", 10*time.Second); !res.OKValue() {
+		t.Fatalf("post-cancel send result not ok: %v", res.Error)
+	}
+	harness.WaitFrame(t, 10*time.Second, func(frame *adapterproto.Frame) bool {
+		return frame.Type == "event" && frame.Event == "turn.end"
+	})
+
+	records, err := os.ReadFile(recordPath)
+	if err != nil {
+		t.Fatalf("read fake claude records: %v", err)
+	}
+	if !strings.Contains(string(records), "user:first") || !strings.Contains(string(records), "user:steer-mid") {
+		t.Fatalf("fake claude did not observe both messages:\n%s", records)
+	}
+
+	harness.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := harness.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
+	}
+}
+
+func TestClaudeIdleSteerDegradesExplicitly(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/claude/testdata/fakeclaude")
+	testutil.InstallFakeCLI(t, fake, "claude")
+	harness, _ := startClaude(t, nil)
+	waitReady(t, harness, "sess-claude-1")
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "s1", Text: "idle steer", Mode: "steer"})
+	result := harness.WaitResult(t, "s1", 5*time.Second)
+	if !result.OKValue() {
+		t.Fatalf("idle steer result not ok: %v", result.Error)
+	}
+	if result.Mode() != "followup" {
+		t.Fatalf("idle steer appliedMode = %q, want followup", result.Mode())
+	}
+	if result.Degraded == nil || !*result.Degraded {
+		t.Fatalf("idle steer degraded = %v, want true (explicit degradation)", result.Degraded)
+	}
+	harness.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := harness.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
+	}
+}
+
+func TestClaudeResumeFailureIsFatal(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/claude/testdata/fakeclaude")
+	testutil.InstallFakeCLI(t, fake, "claude")
+	t.Setenv("FAKE_CLAUDE_RESUME_FAIL", "1")
+	harness, _ := startClaude(t, func(cfg *claude.Config) {
+		cfg.SessionID = "sess-gone"
+	})
+	fatal := harness.WaitFrame(t, 15*time.Second, func(frame *adapterproto.Frame) bool { return frame.Type == "fatal" })
+	if fatal.Error == nil || fatal.Error.Code != "RESUME_FAILED" {
+		t.Fatalf("fatal error = %v, want RESUME_FAILED", fatal.Error)
+	}
+	if err := harness.WaitExit(t, 10*time.Second); err == nil {
+		t.Fatalf("adapter should exit non-zero on resume failure")
+	}
+}
+
+func TestClaudeMissingBinaryIsRUNTIMENotFound(t *testing.T) {
+	agentDir := t.TempDir()
+	t.Setenv("AG_AGENT_DIR", agentDir)
+	cfg := claude.Config{
+		Config: adapterproto.Config{
+			AgentID: "ag-missing",
+			Runtime: "claude",
+			Model:   "haiku",
+			Cwd:     agentDir,
+		},
+		ClaudeBin: filepath.Join(agentDir, "definitely-not-a-claude-binary"),
+	}
+	adapter, err := claude.New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	harness := testutil.StartAdapter(t, adapter.Run)
+	fatal := harness.WaitFrame(t, 15*time.Second, func(frame *adapterproto.Frame) bool { return frame.Type == "fatal" })
+	if fatal.Error == nil || fatal.Error.Code != "RUNTIME_NOT_FOUND" {
+		t.Fatalf("fatal error = %v, want RUNTIME_NOT_FOUND", fatal.Error)
+	}
+	if err := harness.WaitExit(t, 10*time.Second); err == nil {
+		t.Fatalf("adapter should exit non-zero on missing binary")
+	}
+}

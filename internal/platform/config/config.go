@@ -14,35 +14,35 @@ import (
 
 // Config is the instance configuration.
 type Config struct {
-	Server  Server  `toml:"server"`
-	Obs     Obs     `toml:"obs"`
-	MCP     MCP     `toml:"mcp"`
-	Autogit Autogit `toml:"autogit"`
+	Server  Server  `toml:"server" json:"server"`
+	Obs     Obs     `toml:"obs" json:"obs"`
+	MCP     MCP     `toml:"mcp" json:"mcp"`
+	Autogit Autogit `toml:"autogit" json:"autogit"`
 }
 
 // Server holds the HTTP listener settings.
 type Server struct {
-	Host string `toml:"host"`
-	Port int    `toml:"port"`
+	Host string `toml:"host" json:"host"`
+	Port int    `toml:"port" json:"port"`
 }
 
 // Obs holds observability settings (D5: troubleshooting first, no perf metrics).
 type Obs struct {
-	Enabled       bool   `toml:"enabled"`
-	LogLevel      string `toml:"log_level"`
-	RetentionDays int    `toml:"retention_days"`
-	MaxTotalMB    int    `toml:"max_total_mb"`
+	Enabled       bool   `toml:"enabled" json:"enabled"`
+	LogLevel      string `toml:"log_level" json:"logLevel"`
+	RetentionDays int    `toml:"retention_days" json:"retentionDays"`
+	MaxTotalMB    int    `toml:"max_total_mb" json:"maxTotalMB"`
 }
 
 // MCP holds the shared MCP endpoint settings.
 type MCP struct {
-	ToolTimeoutMs int `toml:"tool_timeout_ms"`
+	ToolTimeoutMs int `toml:"tool_timeout_ms" json:"toolTimeoutMs"`
 }
 
 // Autogit holds auto-commit settings (ADR-0010).
 type Autogit struct {
-	Enabled    bool `toml:"enabled"`
-	DebounceMs int  `toml:"debounce_ms"`
+	Enabled    bool `toml:"enabled" json:"enabled"`
+	DebounceMs int  `toml:"debounce_ms" json:"debounceMs"`
 }
 
 // Default returns the default configuration.
@@ -89,6 +89,45 @@ func WriteDefault(path string) error {
 	}
 	if err := os.WriteFile(path, []byte(DefaultTOML), 0o600); err != nil {
 		return fmt.Errorf("write default config: %w", err)
+	}
+	return nil
+}
+
+// Save writes cfg to path atomically (tmp file in the same dir + rename, 0600).
+// config.toml is the single source of truth and is auto-git versioned (D4 §5.9).
+func Save(path string, cfg Config) error {
+	raw, err := toml.Marshal(cfg)
+	if err != nil {
+		return fmt.Errorf("encode config: %w", err)
+	}
+	content := []byte("# agent-groups instance config\n# 唯一真源：UI 修改会整文件重写；本文件会被自动 git 版本化。\n\n" + string(raw))
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create config dir: %w", err)
+	}
+	tmp, err := os.CreateTemp(dir, ".config-*.toml")
+	if err != nil {
+		return fmt.Errorf("create temp config: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("chmod temp config: %w", err)
+	}
+	if _, err := tmp.Write(content); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write temp config: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("sync temp config: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temp config: %w", err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return fmt.Errorf("replace config: %w", err)
 	}
 	return nil
 }

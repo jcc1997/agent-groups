@@ -129,3 +129,69 @@ export interface SseEvent {
   ts?: string
   data: Record<string, unknown>
 }
+
+/** M4 boss read models (D4 tables, hub camelCase). */
+
+export interface Project {
+  id: string
+  name: string
+  description?: string
+  status: string
+  containerConfig?: string
+  createdAt?: string
+  updatedAt?: string
+  archivedAt?: string
+}
+
+export interface Requirement {
+  id: string
+  projectId: string
+  title: string
+  goal: string
+  acceptance: string
+  constraints: string
+  ownerAgentId?: string
+  status: string
+  acceptanceRound: number
+  createdAt?: string
+  updatedAt?: string
+  closedAt?: string
+}
+
+export interface Task {
+  id: string
+  requirementId: string
+  title: string
+  description?: string
+  status: string
+  ownerAgentId?: string
+  branch?: string
+  mrUrl?: string
+  dependsOn?: string
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface KnowledgeFile {
+  path: string
+  bytes: number
+  modifiedAt?: string
+}
+
+export interface KnowledgeTree {
+  projectId: string
+  files: KnowledgeFile[]
+}
+
+export interface KnowledgeFileContent {
+  path: string
+  content: string
+  bytes: number
+}
+
+export interface InstanceSettings {
+  server: { host: string; port: number }
+  obs: { enabled: boolean; logLevel: string; retentionDays: number; maxTotalMB: number }
+  mcp: { toolTimeoutMs: number }
+  autogit: { enabled: boolean; debounceMs: number }
+}

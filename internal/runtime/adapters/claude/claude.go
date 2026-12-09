@@ -28,7 +28,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"unicode/utf8"
 
 	"agent-groups/internal/runtime/adapterproto"
 	"agent-groups/internal/runtime/adapters/adapterutil"
@@ -219,10 +218,6 @@ func New(cfg Config) (*Adapter, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve cwd: %w", err)
 	}
-	bin, err := resolveClaudeBin(cfg.ClaudeBin)
-	if err != nil {
-		return nil, fmt.Errorf("resolve claude binary: %w", err)
-	}
 	sessionID := strings.TrimSpace(cfg.SessionID)
 	resumeNext := sessionID != ""
 	if sessionID == "" {
@@ -239,7 +234,6 @@ func New(cfg Config) (*Adapter, error) {
 	}
 	return &Adapter{
 		cfg:         cfg,
-		bin:         bin,
 		cwd:         cwd,
 		sessionID:   sessionID,
 		resumeNext:  resumeNext,
@@ -260,9 +254,13 @@ func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Wr
 		stdin = os.Stdin
 	}
 	a.logf("start claude-adapter model=%s session=%s cwd=%s timeout=%s", a.cfg.Model, a.sessionID, a.cwd, a.turnTimeout)
-	if a.emitMCPConfig() {
-		// config written; handshake below
+	bin, err := resolveClaudeBin(a.cfg.ClaudeBin)
+	if err != nil {
+		a.fatalExit(ctx, "RUNTIME_NOT_FOUND", err.Error())
+		return a.exitErr()
 	}
+	a.bin = bin
+	a.emitMCPConfig()
 	if err := a.spawn(); err != nil {
 		a.fatalExit(ctx, "RUNTIME_UNAVAILABLE", err.Error())
 		return a.exitErr()
@@ -520,18 +518,86 @@ func (a *Adapter) waitStartup(ctx context.Context) {
 	if a.resumeNext {
 		grace = resumeStartupGrace
 	}
-	select {
-	case ev := <-a.procExits:
-		detail := a.describeExit(ev)
-		if isMissingSession(detail) {
-			a.fatalExit(ctx, "RESUME_FAILED", "configured sessionId cannot be resumed: "+detail)
+	// Watching the process' own done channel as well as the buffered exit event
+	// keeps a dying/resuming CLI from being reported as ready under load (the
+	// exit event is emitted only after both pipes reach EOF).
+	var exitEvent *procExitEvent
+	timer := time.NewTimer(grace)
+	defer timer.Stop()
+	if proc := a.proc; proc != nil {
+		select {
+		case ev := <-a.procExits:
+			exitEvent = &ev
+		case <-proc.done:
+			select {
+			case ev := <-a.procExits:
+				exitEvent = &ev
+			case <-time.After(5 * time.Second):
+			}
+		case <-timer.C:
+		case <-ctx.Done():
+			a.shutdown(0)
 			return
 		}
-		a.fatalExit(ctx, "RUNTIME_EXITED", "claude exited during startup: "+detail)
-	case <-time.After(grace):
-	case <-ctx.Done():
-		a.shutdown(0)
 	}
+	if exitEvent == nil {
+		return // still alive after the grace window: report ready
+	}
+	{
+		ev := *exitEvent
+		detail := a.describeExit(ev)
+		// The CLI's final result/error line may already be buffered; classify
+		// a dead session (RESUME_FAILED) or missing login (AUTH_REQUIRED) from it
+		// instead of only reporting a generic exit.
+		drained := a.drainStartupLines()
+		combined := detail
+		if drained != "" {
+			combined += "; " + drained
+		}
+		if isMissingSession(combined) {
+			a.fatalExit(ctx, "RESUME_FAILED", "configured sessionId cannot be resumed: "+combined)
+			return
+		}
+		if strings.Contains(strings.ToLower(combined), "auth") || strings.Contains(strings.ToLower(combined), "login") {
+			a.fatalExit(ctx, "AUTH_REQUIRED", "claude CLI is not authenticated: "+combined)
+			return
+		}
+		a.fatalExit(ctx, "RUNTIME_EXITED", "claude exited during startup: "+combined)
+	}
+}
+
+// drainStartupLines inspects already-buffered stream-json output for a final
+// error result (used to classify startup failures).
+func (a *Adapter) drainStartupLines() string {
+	var detail string
+	draining := true
+	for draining {
+		select {
+		case line := <-a.claudeLines:
+			if parsed := resultErrorDetail(line); parsed != "" {
+				detail = parsed
+			}
+		default:
+			draining = false
+		}
+	}
+	return detail
+}
+
+// resultErrorDetail returns the error text of a stream-json result line, if any.
+func resultErrorDetail(line []byte) string {
+	var ev claudeEvent
+	if err := json.Unmarshal(line, &ev); err != nil {
+		return ""
+	}
+	if ev.Type != "result" || (!ev.IsError && ev.Subtype != "error_during_execution") {
+		return ""
+	}
+	parts := append([]string{}, ev.Errors...)
+	if ev.Result != nil && strings.TrimSpace(*ev.Result) != "" {
+		parts = append(parts, *ev.Result)
+	}
+	return strings.Join(parts, "; ")
 }
 
 func (a *Adapter) run(ctx context.Context, stdin io.Reader) {
@@ -605,14 +671,12 @@ func (a *Adapter) handleSend(ctx context.Context, cmd adapterproto.Inbound) {
 		return
 	}
 	appliedAs := "followup"
-	if mode == "steer" {
+	degraded := mode == "steer"
+	if degraded {
 		// Idle steer starts a fresh turn; report the degradation explicitly.
-		a.emit.SendResult(cmd.RequestID, true, "followup", true, "", "")
 		a.logf("idle steer %s applied as followup", cmd.RequestID)
-	} else {
-		a.emit.SendResult(cmd.RequestID, true, appliedAs, false, "", "")
 	}
-	a.startTurn(ctx, cmd, appliedAs, false)
+	a.startTurn(ctx, cmd, appliedAs, degraded, false)
 }
 
 func (a *Adapter) injectSteer(cmd adapterproto.Inbound) bool {
@@ -631,7 +695,7 @@ func (a *Adapter) injectSteer(cmd adapterproto.Inbound) bool {
 	return true
 }
 
-func (a *Adapter) startTurn(ctx context.Context, cmd adapterproto.Inbound, appliedAs string, alreadyReported bool) {
+func (a *Adapter) startTurn(ctx context.Context, cmd adapterproto.Inbound, appliedAs string, degraded, alreadyReported bool) {
 	if a.proc == nil {
 		if err := a.spawn(); err != nil {
 			a.emit.SendResult(cmd.RequestID, false, "", false, "RUNTIME_UNAVAILABLE", err.Error())
@@ -655,7 +719,7 @@ func (a *Adapter) startTurn(ctx context.Context, cmd adapterproto.Inbound, appli
 		timer:     time.NewTimer(a.turnTimeout),
 	}
 	if !alreadyReported {
-		a.emit.SendResult(cmd.RequestID, true, appliedAs, false, "", "")
+		a.emit.SendResult(cmd.RequestID, true, appliedAs, degraded, "", "")
 	}
 	a.emit.Event("turn.start", map[string]any{"requestId": cmd.RequestID})
 }
@@ -664,7 +728,7 @@ func (a *Adapter) dispatchNextQueued() {
 	for a.turn == nil && len(a.queue) > 0 {
 		next := a.queue[0]
 		a.queue = a.queue[1:]
-		a.startTurn(context.Background(), next.cmd, next.appliedAs, true)
+		a.startTurn(context.Background(), next.cmd, next.appliedAs, false, true)
 	}
 }
 
@@ -833,10 +897,14 @@ func (a *Adapter) handleProcExit(ctx context.Context, ev procExitEvent) {
 		return
 	}
 	hadTurn := a.turn != nil
+	resultDetail := ""
 	draining := true
 	for draining {
 		select {
 		case line := <-a.claudeLines:
+			if parsed := resultErrorDetail(line); parsed != "" {
+				resultDetail = parsed
+			}
 			a.handleClaudeLine(ctx, line)
 		default:
 			draining = false
@@ -847,6 +915,9 @@ func (a *Adapter) handleProcExit(ctx context.Context, ev procExitEvent) {
 	}
 	a.proc = nil
 	detail := a.describeExit(ev)
+	if resultDetail != "" {
+		detail += "; result=" + resultDetail
+	}
 	switch {
 	case a.turn != nil:
 		a.finishTurn("error", map[string]any{"code": "RUNTIME_EXIT", "message": detail}, "")
@@ -981,10 +1052,19 @@ func resolveCwd(raw string) (string, error) {
 }
 
 func resolveClaudeBin(explicit string) (string, error) {
-	candidates := make([]string, 0, 6)
 	if v := strings.TrimSpace(explicit); v != "" {
-		candidates = append(candidates, v)
+		// An explicit path is authoritative: never silently fall back to a
+		// different CLI (that would hide a packaging error).
+		info, err := os.Stat(v)
+		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
+			return "", fmt.Errorf("configured claude binary %q is missing or not executable", v)
+		}
+		if abs, err := filepath.Abs(v); err == nil {
+			return abs, nil
+		}
+		return v, nil
 	}
+	candidates := make([]string, 0, 6)
 	if v := strings.TrimSpace(os.Getenv("CLAUDE_BIN")); v != "" {
 		candidates = append(candidates, v)
 	}
@@ -1054,6 +1134,3 @@ func redact(s string) string {
 func isMissingSession(message string) bool {
 	return strings.Contains(strings.ToLower(message), "no conversation found")
 }
-
-// keep utf8 referenced for truncation helpers
-var _ = utf8.RuneStart

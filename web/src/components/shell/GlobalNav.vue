@@ -33,7 +33,7 @@ const runtimeSummary = computed(() => {
       v-for="item in items"
       :key="item.id"
       :to="item.path"
-      class="nav-item nav-item-main"
+      class="nav-item"
       :class="{ active: active === item.id }"
       :aria-current="active === item.id ? 'page' : undefined"
     >

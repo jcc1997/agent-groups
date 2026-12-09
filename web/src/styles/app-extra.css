@@ -312,4 +312,36 @@
   .dialog-backdrop { align-items: end; padding: 0; }
   .dialog { width: 100%; border-radius: 14px 14px 0 0; padding: var(--space-5) var(--space-4) calc(var(--space-5) + var(--safe-bottom, 0px)); }
   .acceptance-page .room { min-height: calc(100dvh - 150px); }
+
+  /* Mobile room detail: full-height chat with the composer pinned to the room,
+     no bottom tabbar (Stage 1: detail pages are a page stack). */
+  .app[data-page="leader"] .main { padding: 0; }
+  .app[data-page="leader"] .page-head,
+  .app[data-page="leader"] .page-error,
+  .app[data-page="leader"] .page-conn-banner { margin: var(--space-3) var(--space-4) 0; }
+  .leader-page:has(.leader-layout.is-open) { min-height: 100dvh; }
+  .app[data-page="leader"] .leader-layout.is-open {
+    display: flex;
+    flex-direction: column;
+    height: calc(100dvh - 52px);
+    min-height: 0;
+  }
+  .app[data-page="leader"] .leader-layout.is-open .ui-split__main {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .app[data-page="leader"] .leader-layout.is-open .room {
+    flex: 1 1 auto;
+    height: 100%;
+    min-height: 0;
+    border: 0;
+    border-radius: 0;
+  }
+  .app[data-page="leader"] .leader-layout.is-open .room-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+  }
 }

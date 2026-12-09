@@ -20,6 +20,7 @@ import (
 
 	"agent-groups/internal/app"
 	"agent-groups/internal/hub"
+	"agent-groups/internal/infra/boards"
 	"agent-groups/internal/infra/detect"
 	"agent-groups/internal/infra/files"
 	"agent-groups/internal/infra/sqlite"
@@ -135,6 +136,7 @@ func runHub(args []string) error {
 		Runtime:        manager,
 		Detector:       detect.New(),
 		Knowledge:      files.NewKnowledgeWriter(dataDir),
+		Boards:         boards.New(dataDir),
 		DataDir:        dataDir,
 		Version:        version,
 		MCPURL:         mcpURL,

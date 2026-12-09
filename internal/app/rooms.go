@@ -158,9 +158,10 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 
 	clientMsgID := strings.TrimSpace(in.ClientRequestID)
 	if clientMsgID != "" {
-		if existing, err := a.messagesByClientIDs(ctx, []string{clientMsgID}); err != nil {
+		if existing, err := a.messagesByClientIDs(ctx, []string{scopedClientID(shared.BossMemberID, clientMsgID, 0)}); err != nil {
 			return shared.Message{}, err
 		} else if len(existing) == 1 {
+			existing[0].ClientMsgID = clientMsgID
 			return existing[0], nil
 		}
 	}
@@ -192,7 +193,7 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 			Kind:         shared.MessageText,
 			Data:         rooms.NormalizeData(in.Data),
 			Mentions:     json.RawMessage("[]"),
-			ClientMsgID:  clientMsgID,
+			ClientMsgID:  scopedClientID(shared.BossMemberID, clientMsgID, 0),
 			CreatedAt:    now,
 		}
 		if err := q.InsertMessage(ctx, msg); err != nil {
@@ -211,7 +212,8 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 			return shared.Message{}, e
 		}
 		if isUniqueViolation(err) {
-			if existing, derr := a.messagesByClientIDs(ctx, []string{clientMsgID}); derr == nil && len(existing) == 1 {
+			if existing, derr := a.messagesByClientIDs(ctx, []string{scopedClientID(shared.BossMemberID, clientMsgID, 0)}); derr == nil && len(existing) == 1 {
+				existing[0].ClientMsgID = clientMsgID
 				return existing[0], nil
 			}
 			return shared.Message{}, shared.Conflict("duplicate clientRequestId")
@@ -219,6 +221,9 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 		return shared.Message{}, internal(err)
 	}
 
+	if clientMsgID != "" {
+		msg.ClientMsgID = clientMsgID
+	}
 	a.publish("message.created", map[string]any{"roomId": roomID, "message": msg})
 	a.deliverToRoomAgents(ctx, roomID, "" /* exclude none */, msg)
 	return msg, nil
@@ -250,9 +255,10 @@ func (a *App) decide(ctx context.Context, roomID string, in shared.BossMessageIn
 
 	clientMsgID := strings.TrimSpace(in.ClientRequestID)
 	if clientMsgID != "" {
-		if existing, err := a.messagesByClientIDs(ctx, []string{clientMsgID}); err != nil {
+		if existing, err := a.messagesByClientIDs(ctx, []string{scopedClientID(shared.BossMemberID, clientMsgID, 0)}); err != nil {
 			return shared.Message{}, err
 		} else if len(existing) == 1 {
+			existing[0].ClientMsgID = clientMsgID
 			return existing[0], nil
 		}
 	}
@@ -340,7 +346,7 @@ func (a *App) decide(ctx context.Context, roomID string, in shared.BossMessageIn
 			Data:        rooms.NormalizeData(in.Data),
 			Mentions:    json.RawMessage("[]"),
 			Reference:   dd.RefMessageID,
-			ClientMsgID: clientMsgID,
+			ClientMsgID: scopedClientID(shared.BossMemberID, clientMsgID, 0),
 			CreatedAt:   now,
 		}
 		if err := q.InsertMessage(ctx, msg); err != nil {
@@ -388,6 +394,9 @@ func (a *App) decide(ctx context.Context, roomID string, in shared.BossMessageIn
 	}
 
 	// Post-commit side effects (published/delivered, not part of the DB tx).
+	if clientMsgID != "" {
+		msg.ClientMsgID = clientMsgID
+	}
 	a.publish("message.created", map[string]any{"roomId": roomID, "message": msg})
 	decidedTodo = todo
 	decidedTodo.Status = shared.TodoDone

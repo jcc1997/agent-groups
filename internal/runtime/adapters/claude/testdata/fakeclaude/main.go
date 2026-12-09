@@ -55,14 +55,14 @@ func main() {
 	}
 	if resumeID != "" && os.Getenv("FAKE_CLAUDE_RESUME_FAIL") == "1" {
 		emit(map[string]any{
-			"type":         "result",
-			"subtype":      "error_during_execution",
-			"is_error":     true,
-			"num_turns":    0,
-			"result":       "",
-			"errors":       []string{"No conversation found with session ID: " + resumeID},
-			"session_id":   resumeID,
-			"duration_ms":  1,
+			"type":           "result",
+			"subtype":        "error_during_execution",
+			"is_error":       true,
+			"num_turns":      0,
+			"result":         "",
+			"errors":         []string{"No conversation found with session ID: " + resumeID},
+			"session_id":     resumeID,
+			"duration_ms":    1,
 			"total_cost_usd": 0,
 		})
 		os.Exit(1)

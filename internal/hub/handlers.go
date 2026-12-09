@@ -141,8 +141,15 @@ func (s *Server) handleCloseRoom(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleListTodos(w http.ResponseWriter, r *http.Request) {
 	status := r.URL.Query().Get("status")
-	if status == "" {
+	switch status {
+	case "":
 		status = shared.TodoPending
+	case "all":
+		status = "" // no filter
+	case shared.TodoPending, shared.TodoDone:
+	default:
+		writeError(w, shared.BadArg("status must be pending|done|all"))
+		return
 	}
 	list, err := s.app.ListTodos(r.Context(), status, r.URL.Query().Get("leaderId"))
 	if err != nil {
@@ -150,4 +157,131 @@ func (s *Server) handleListTodos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeOK(w, map[string]any{"todos": list})
+}
+
+// ----- M4 boss read APIs -----
+
+func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
+	projects, err := s.app.BossProjects(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, map[string]any{"projects": projects})
+}
+
+func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
+	detail, err := s.app.BossProjectDetail(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, detail)
+}
+
+func (s *Server) handleListRequirements(w http.ResponseWriter, r *http.Request) {
+	list, err := s.app.BossRequirements(r.Context(), r.URL.Query().Get("projectId"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, map[string]any{"requirements": list})
+}
+
+func (s *Server) handleGetRequirement(w http.ResponseWriter, r *http.Request) {
+	detail, err := s.app.BossRequirementDetail(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, detail)
+}
+
+func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
+	list, err := s.app.BossTasks(r.Context(), r.URL.Query().Get("requirementId"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, map[string]any{"tasks": list})
+}
+
+func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
+	task, err := s.app.BossTask(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, task)
+}
+
+func (s *Server) handleKnowledgeTree(w http.ResponseWriter, r *http.Request) {
+	tree, err := s.app.KnowledgeTree(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, tree)
+}
+
+func (s *Server) handleKnowledgeFile(w http.ResponseWriter, r *http.Request) {
+	relPath := r.URL.Query().Get("path")
+	if strings.TrimSpace(relPath) == "" {
+		writeError(w, shared.BadArg("path is required"))
+		return
+	}
+	file, err := s.app.KnowledgeFile(r.Context(), r.PathValue("id"), relPath)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, file)
+}
+
+// ----- settings / token -----
+
+func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
+	cfg, err := s.app.Settings()
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, cfg)
+}
+
+func (s *Server) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
+	defer func() { _ = r.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeError(w, shared.BadArg("read request body failed"))
+		return
+	}
+	if !json.Valid(raw) {
+		writeError(w, shared.BadArg("settings patch must be valid JSON"))
+		return
+	}
+	cfg, restartRequired, serr := s.app.UpdateSettings(raw)
+	if serr != nil {
+		writeError(w, serr)
+		return
+	}
+	writeOK(w, map[string]any{"settings": cfg, "restartRequired": restartRequired})
+}
+
+func (s *Server) handleRotateToken(w http.ResponseWriter, r *http.Request) {
+	rotated, err := s.app.RotateBossToken(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, rotated)
+}
+
+func (s *Server) handleGetBoard(w http.ResponseWriter, r *http.Request) {
+	board, err := s.app.BossBoard(r.Context(), r.PathValue("requirementId"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, board)
 }

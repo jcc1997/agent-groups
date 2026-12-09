@@ -159,6 +159,8 @@ type Agent struct {
 	CreatedAt  string `json:"createdAt"`
 	UpdatedAt  string `json:"updatedAt"`
 	ArchivedAt string `json:"archivedAt,omitempty"`
+	// RoomID is filled by list/detail APIs (the leader's permanent direct room).
+	RoomID string `json:"roomId,omitempty"`
 }
 
 // Room is one room (D4 rooms).
@@ -303,6 +305,7 @@ type RuntimeInfo struct {
 	Bin       string `json:"bin,omitempty"`
 	Available bool   `json:"available"`
 	Version   string `json:"version,omitempty"`
+	State     string `json:"state,omitempty"`
 	Error     string `json:"error,omitempty"`
 }
 
@@ -367,11 +370,13 @@ type DecisionData struct {
 
 // MetaOutput is GET /api/v1/meta.
 type MetaOutput struct {
-	Version         string           `json:"version"`
-	DBSchemaVersion int              `json:"db_schema_version"`
-	DataDir         string           `json:"data_dir"`
-	StartedAt       string           `json:"started_at"`
-	Runtimes        RuntimeDetection `json:"runtimes"`
+	Version         string            `json:"version"`
+	DBSchemaVersion int               `json:"db_schema_version"`
+	DataDir         string            `json:"data_dir"`
+	LogDir          string            `json:"log_dir"`
+	Logs            map[string]string `json:"logs"`
+	StartedAt       string            `json:"started_at"`
+	Runtimes        RuntimeDetection  `json:"runtimes"`
 }
 
 // AcceptanceSubmitInput is the acceptance_submit tool arguments (D3 §2.4).
@@ -382,6 +387,167 @@ type AcceptanceSubmitInput struct {
 	HowVerified   string   `json:"howVerified,omitempty"`
 	Evidence      []string `json:"evidence,omitempty"`
 	KnownLimits   string   `json:"knownLimits,omitempty"`
+}
+
+// ProjectDetail is GET /api/v1/projects/{id}.
+type ProjectDetail struct {
+	Project      Project       `json:"project"`
+	Requirements []Requirement `json:"requirements"`
+}
+
+// RequirementDetail is GET /api/v1/requirements/{id}.
+type RequirementDetail struct {
+	Requirement Requirement `json:"requirement"`
+	Tasks       []Task      `json:"tasks"`
+}
+
+// KnowledgeFile is one file under projects/<id>/knowledge (M4 read API).
+type KnowledgeFile struct {
+	Path       string `json:"path"`
+	Bytes      int64  `json:"bytes"`
+	ModifiedAt string `json:"modifiedAt,omitempty"`
+}
+
+// KnowledgeTree is GET /api/v1/projects/{id}/knowledge/tree.
+type KnowledgeTree struct {
+	ProjectID string          `json:"projectId"`
+	Files     []KnowledgeFile `json:"files"`
+}
+
+// BossTokenRotated is POST /api/v1/token/rotate (raw token shown once).
+type BossTokenRotated struct {
+	Token     string `json:"token"`
+	CreatedAt string `json:"createdAt"`
+}
+
+// SettingsPatchResult is PATCH /api/v1/settings.
+type SettingsResult struct {
+	Settings        any  `json:"settings"`
+	RestartRequired bool `json:"restartRequired"`
+}
+
+// KBDoc is one knowledge document submitted to the derived FTS index.
+type KBDoc struct {
+	Path string
+	Text string
+}
+
+// KBSearchHit is one kb_search hit.
+type KBSearchHit struct {
+	Path    string `json:"path"`
+	Snippet string `json:"snippet,omitempty"`
+}
+
+// BossMemory is a boss-intent memory entry (D4 boss_memories).
+type BossMemory struct {
+	ID           string `json:"id"`
+	ProjectID    string `json:"projectId"`
+	Category     string `json:"category"`
+	Text         string `json:"text"`
+	Status       string `json:"status"`
+	SupersedesID string `json:"supersedesId,omitempty"`
+	Evidence     string `json:"evidence,omitempty"`
+	Importance   int    `json:"importance"`
+	UpdatedBy    string `json:"updatedBy,omitempty"`
+	CreatedAt    string `json:"createdAt"`
+	UpdatedAt    string `json:"updatedAt"`
+}
+
+// Image is a built project image (D4 images, async image_build state).
+type Image struct {
+	ID          string `json:"id"`
+	ProjectID   string `json:"projectId"`
+	Tag         string `json:"tag"`
+	Dockerfile  string `json:"dockerfile"`
+	ContextPath string `json:"contextPath"`
+	Ref         string `json:"ref,omitempty"`
+	Status      string `json:"status"`
+	Error       string `json:"error,omitempty"`
+	LogPath     string `json:"logPath,omitempty"`
+	CreatedAt   string `json:"createdAt"`
+	BuiltAt     string `json:"builtAt,omitempty"`
+}
+
+// Container is a project container (D4 containers).
+type Container struct {
+	ID        string `json:"id"`
+	ProjectID string `json:"projectId"`
+	ImageID   string `json:"imageId"`
+	Name      string `json:"name,omitempty"`
+	Mode      string `json:"mode"`
+	Ref       string `json:"ref,omitempty"`
+	Status    string `json:"status"`
+	Ports     string `json:"ports"`
+	CreatedBy string `json:"createdBy"`
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
+// ContainerExec is one async container_exec (D4 container_execs).
+type ContainerExec struct {
+	ID          string `json:"id"`
+	ContainerID string `json:"containerId"`
+	AgentID     string `json:"agentId"`
+	Command     string `json:"command"`
+	Status      string `json:"status"`
+	ExitCode    *int   `json:"exitCode,omitempty"`
+	OutputPath  string `json:"outputPath,omitempty"`
+	Error       string `json:"error,omitempty"`
+	CreatedAt   string `json:"createdAt"`
+	FinishedAt  string `json:"finishedAt,omitempty"`
+}
+
+// Image / container / exec statuses (D4).
+const (
+	ImageBuilding = "building"
+	ImageReady    = "ready"
+	ImageFailed   = "failed"
+
+	ContainerCreated = "created"
+	ContainerRunning = "running"
+	ContainerStopped = "stopped"
+	ContainerExited  = "exited"
+	ContainerRemoved = "removed"
+	ContainerFailed  = "failed"
+
+	ExecRunning   = "running"
+	ExecSucceeded = "succeeded"
+	ExecFailed    = "failed"
+	ExecUnknown   = "unknown"
+)
+
+// BoardBlock is one whiteboard block (content truth is markdown, D4 §2.2).
+type BoardBlock struct {
+	ID    string `json:"id"`
+	Text  string `json:"text"`
+	Index int    `json:"index"`
+}
+
+// BoardPage is one whiteboard page (one markdown file).
+type BoardPage struct {
+	ID        string       `json:"pageId"`
+	Title     string       `json:"title"`
+	Path      string       `json:"path,omitempty"`
+	UpdatedAt string       `json:"updatedAt,omitempty"`
+	Blocks    []BoardBlock `json:"blocks"`
+}
+
+// BoardWarning reports a dangling cross-page reference (D1: 跨页引用失效要提示).
+type BoardWarning struct {
+	Kind          string `json:"kind"`
+	PageID        string `json:"pageId"`
+	BlockID       string `json:"blockId"`
+	TargetPageID  string `json:"targetPageId"`
+	TargetBlockID string `json:"targetBlockId"`
+	Message       string `json:"message"`
+}
+
+// Board is GET /api/v1/boards/{requirementId} and board_read.
+type Board struct {
+	RequirementID string         `json:"requirementId"`
+	ReadOnly      bool           `json:"readOnly"`
+	Pages         []BoardPage    `json:"pages"`
+	Warnings      []BoardWarning `json:"warnings"`
 }
 
 // Envelope is the delivery envelope text rendered for one agent (D3 §2.6).

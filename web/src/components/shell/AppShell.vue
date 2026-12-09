@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
+import { computed as vueComputed } from 'vue'
 import AppTopbar from './AppTopbar.vue'
 import GlobalNav from './GlobalNav.vue'
 import MobileTabbar from './MobileTabbar.vue'
@@ -13,6 +14,13 @@ const events = useEventsStore()
 const { isMobile } = useViewport()
 
 /** data-page mirrors the Stage 1 shell semantics used by mobile.css. */
+const currentRoomId = vueComputed(() => {
+  const param = route.params.id
+  if (typeof param === 'string' && param) return param
+  const query = route.query.room
+  return typeof query === 'string' ? query : ''
+})
+
 const page = computed(() => {
   const name = String(route.name ?? '')
   if (name === 'leaders') return route.query.leader ? 'leader' : 'leaders'
@@ -20,9 +28,11 @@ const page = computed(() => {
   return name || 'leaders'
 })
 
-const hasTabbar = computed(
-  () => isMobile.value && ['leaders', 'projects', 'settings'].includes(String(route.name)),
-)
+const hasTabbar = computed(() => {
+  if (!isMobile.value) return false
+  if (route.name === 'leaders') return !route.query.leader
+  return route.name === 'projects' || route.name === 'settings'
+})
 
 const banner = computed(() => {
   if (events.status === 'reconnecting') {
@@ -46,6 +56,8 @@ const banner = computed(() => {
     class="app app-desktop"
     :class="{ 'has-tabbar': hasTabbar }"
     :data-page="page"
+    :data-route="String(route.name ?? '')"
+    :data-room-id="currentRoomId"
     data-view="root"
     data-testid="app-shell"
   >

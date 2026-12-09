@@ -17,6 +17,7 @@ import (
 
 	"agent-groups/internal/app"
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/infra/boards"
 	"agent-groups/internal/infra/files"
 	"agent-groups/internal/infra/sqlite"
 	"agent-groups/internal/platform/config"
@@ -93,6 +94,9 @@ type testEnv struct {
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
 	dir := t.TempDir()
+	if err := config.WriteDefault(filepath.Join(dir, "config.toml")); err != nil {
+		t.Fatalf("write default config: %v", err)
+	}
 	db, err := sqlite.Open(filepath.Join(dir, "hub.db"))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
@@ -117,6 +121,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		MCPURL:         "http://127.0.0.1:4517/mcp",
 		DeliveryWindow: 20 * time.Millisecond,
 		Knowledge:      files.NewKnowledgeWriter(dir),
+		Boards:         boards.New(dir),
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	a.Start(ctx)

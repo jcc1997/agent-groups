@@ -46,6 +46,13 @@ func TestMetaRequiresBossTokenAndReportsRuntimes(t *testing.T) {
 	if !ok || len(runtimes) != len(shared.Runtimes()) {
 		t.Fatalf("runtimes = %v, want one entry per supported runtime", data["runtimes"])
 	}
+	if logDir, _ := data["log_dir"].(string); !strings.HasSuffix(logDir, "logs") {
+		t.Fatalf("log_dir = %v", data["log_dir"])
+	}
+	logs, _ := data["logs"].(map[string]any)
+	if hubLog, _ := logs["hub"].(string); !strings.HasSuffix(hubLog, "logs/hub.log") {
+		t.Fatalf("logs.hub = %v", logs["hub"])
+	}
 }
 
 func TestCreateLeaderCreatesTokenAndDirectRoom(t *testing.T) {
@@ -578,5 +585,229 @@ func TestUnknownToolIsProtocolError(t *testing.T) {
 	errObj := payload["error"].(map[string]any)
 	if errObj["code"] != shared.CodeToolNotFound {
 		t.Fatalf("error code = %v", errObj["code"])
+	}
+}
+
+func TestMetaIncludesFakeRuntimeInE2EMode(t *testing.T) {
+	t.Setenv("AG_E2E_FAKE_RUNTIME", "1")
+	env := newTestEnv(t)
+	status, body := env.do(http.MethodGet, "/api/v1/meta", env.boss, nil)
+	if status != http.StatusOK {
+		t.Fatalf("meta status = %d", status)
+	}
+	runtimes := body["data"].(map[string]any)["runtimes"].(map[string]any)
+	fake, ok := runtimes["fake"].(map[string]any)
+	if !ok || fake["available"] != true || fake["state"] != "ready" {
+		t.Fatalf("fake runtime in meta = %v", runtimes["fake"])
+	}
+}
+
+func TestM4BossReadAPIsSettingsAndTokenRotate(t *testing.T) {
+	env := newTestEnv(t)
+	agentID, mcpToken, _ := env.createLeader("周", "dsh", "")
+
+	projData, errPayload := env.toolData(mcpToken, "project_create", map[string]any{"name": "demo"})
+	if errPayload != nil {
+		t.Fatalf("project_create: %v", errPayload)
+	}
+	projectID := projData.(map[string]any)["id"].(string)
+	reqData, errPayload := env.toolData(mcpToken, "requirement_create", map[string]any{
+		"projectId": projectID, "title": "需求A",
+	})
+	if errPayload != nil {
+		t.Fatalf("requirement_create: %v", errPayload)
+	}
+	requirementID := reqData.(map[string]any)["id"].(string)
+	taskData, errPayload := env.toolData(mcpToken, "task_create", map[string]any{
+		"requirementId": requirementID, "title": "任务A",
+	})
+	if errPayload != nil {
+		t.Fatalf("task_create: %v", errPayload)
+	}
+	taskID := taskData.(map[string]any)["id"].(string)
+
+	// Read APIs.
+	status, body := env.do(http.MethodGet, "/api/v1/projects", env.boss, nil)
+	if status != http.StatusOK || len(body["data"].(map[string]any)["projects"].([]any)) != 1 {
+		t.Fatalf("projects = %d %v", status, body)
+	}
+	status, body = env.do(http.MethodGet, "/api/v1/projects/"+projectID, env.boss, nil)
+	if status != http.StatusOK {
+		t.Fatalf("project detail = %d %v", status, body)
+	}
+	if got := len(body["data"].(map[string]any)["requirements"].([]any)); got != 1 {
+		t.Fatalf("project requirements = %d", got)
+	}
+	status, body = env.do(http.MethodGet, "/api/v1/requirements?projectId="+projectID, env.boss, nil)
+	if status != http.StatusOK || len(body["data"].(map[string]any)["requirements"].([]any)) != 1 {
+		t.Fatalf("requirements = %d %v", status, body)
+	}
+	status, body = env.do(http.MethodGet, "/api/v1/requirements/"+requirementID, env.boss, nil)
+	if status != http.StatusOK || len(body["data"].(map[string]any)["tasks"].([]any)) != 1 {
+		t.Fatalf("requirement detail = %d %v", status, body)
+	}
+	status, body = env.do(http.MethodGet, "/api/v1/tasks?requirementId="+requirementID, env.boss, nil)
+	if status != http.StatusOK || len(body["data"].(map[string]any)["tasks"].([]any)) != 1 {
+		t.Fatalf("tasks = %d %v", status, body)
+	}
+	status, body = env.do(http.MethodGet, "/api/v1/tasks/"+taskID, env.boss, nil)
+	if status != http.StatusOK {
+		t.Fatalf("task = %d %v", status, body)
+	}
+	if status, _ := env.do(http.MethodGet, "/api/v1/tasks", env.boss, nil); status != http.StatusBadRequest {
+		t.Fatalf("tasks without requirementId = %d, want 400", status)
+	}
+
+	// Knowledge tree/file (content truth is markdown on disk).
+	knowledgeDir := filepath.Join(env.dir, "projects", projectID, "knowledge", "decisions")
+	if err := os.MkdirAll(knowledgeDir, 0o700); err != nil {
+		t.Fatalf("mkdir knowledge: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(knowledgeDir, "auth.md"), []byte("# auth\nuse refresh tokens"), 0o600); err != nil {
+		t.Fatalf("write knowledge: %v", err)
+	}
+	status, body = env.do(http.MethodGet, "/api/v1/projects/"+projectID+"/knowledge/tree", env.boss, nil)
+	if status != http.StatusOK {
+		t.Fatalf("knowledge tree = %d %v", status, body)
+	}
+	files := body["data"].(map[string]any)["files"].([]any)
+	if len(files) != 1 || files[0].(map[string]any)["path"] != "decisions/auth.md" {
+		t.Fatalf("knowledge files = %v", files)
+	}
+	status, body = env.do(http.MethodGet, "/api/v1/projects/"+projectID+"/knowledge/file?path=decisions/auth.md", env.boss, nil)
+	if status != http.StatusOK || !strings.Contains(body["data"].(map[string]any)["content"].(string), "refresh tokens") {
+		t.Fatalf("knowledge file = %d %v", status, body)
+	}
+	if status, _ := env.do(http.MethodGet, "/api/v1/projects/"+projectID+"/knowledge/file?path=../../config.toml", env.boss, nil); status != http.StatusInternalServerError && status != http.StatusBadRequest {
+		t.Fatalf("traversal status = %d, want 400/500", status)
+	}
+
+	// Settings read/patch (atomic config.toml write + reload).
+	status, body = env.do(http.MethodGet, "/api/v1/settings", env.boss, nil)
+	if status != http.StatusOK {
+		t.Fatalf("settings = %d %v", status, body)
+	}
+	settings := body["data"].(map[string]any)
+	if settings["server"].(map[string]any)["port"].(float64) != 4517 {
+		t.Fatalf("settings = %v", settings)
+	}
+	status, body = env.do(http.MethodPatch, "/api/v1/settings", env.boss, map[string]any{"obs": map[string]any{"logLevel": "debug"}})
+	if status != http.StatusOK {
+		t.Fatalf("patch settings = %d %v", status, body)
+	}
+	if body["data"].(map[string]any)["restartRequired"] != false {
+		t.Fatalf("patch settings restartRequired = %v", body["data"])
+	}
+	status, body = env.do(http.MethodGet, "/api/v1/settings", env.boss, nil)
+	if status != http.StatusOK || body["data"].(map[string]any)["obs"].(map[string]any)["logLevel"] != "debug" {
+		t.Fatalf("settings after patch = %d %v", status, body)
+	}
+	if status, _ := env.do(http.MethodPatch, "/api/v1/settings", env.boss, map[string]any{"server": map[string]any{"port": 0}}); status != http.StatusBadRequest {
+		t.Fatalf("invalid settings status = %d, want 400", status)
+	}
+
+	// Todos: pending -> done transitions queryable via status=all|done|pending.
+	if _, toolErr := env.toolData(mcpToken, "room_say", map[string]any{
+		"roomId": "",
+		"messages": []map[string]any{
+			{"kind": "approval_request", "text": "审批", "data": map[string]any{"action": "a"}},
+		},
+	}); toolErr != nil {
+		t.Fatalf("approval card: %v", toolErr)
+	}
+	status, body = env.do(http.MethodGet, "/api/v1/todos?status=all", env.boss, nil)
+	if status != http.StatusOK || len(body["data"].(map[string]any)["todos"].([]any)) != 1 {
+		t.Fatalf("todos all = %d %v", status, body)
+	}
+	// The card lives in the leader's direct room.
+	_, roomsBody := env.do(http.MethodGet, "/api/v1/rooms?agentId="+agentID, env.boss, nil)
+	roomID := roomsBody["data"].(map[string]any)["rooms"].([]any)[0].(map[string]any)["room"].(map[string]any)["id"].(string)
+	_, msgsBody := env.do(http.MethodGet, "/api/v1/rooms/"+roomID+"/messages?afterSeq=0", env.boss, nil)
+	cardID := msgsBody["data"].(map[string]any)["messages"].([]any)[0].(map[string]any)["id"].(string)
+	if status, decBody := env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/messages", env.boss, map[string]any{
+		"kind": "decision", "data": map[string]any{"refMessageId": cardID, "decision": "approved"},
+	}); status != http.StatusOK {
+		t.Fatalf("decision = %d %v", status, decBody)
+	}
+	status, body = env.do(http.MethodGet, "/api/v1/todos?status=pending", env.boss, nil)
+	if status != http.StatusOK || len(body["data"].(map[string]any)["todos"].([]any)) != 0 {
+		t.Fatalf("pending todos = %d %v", status, body)
+	}
+	status, body = env.do(http.MethodGet, "/api/v1/todos?status=done", env.boss, nil)
+	if status != http.StatusOK || len(body["data"].(map[string]any)["todos"].([]any)) != 1 {
+		t.Fatalf("done todos = %d %v", status, body)
+	}
+	status, body = env.do(http.MethodGet, "/api/v1/todos?status=all", env.boss, nil)
+	if status != http.StatusOK || len(body["data"].(map[string]any)["todos"].([]any)) != 1 {
+		t.Fatalf("all todos = %d %v", status, body)
+	}
+	if status, _ := env.do(http.MethodGet, "/api/v1/todos?status=nope", env.boss, nil); status != http.StatusBadRequest {
+		t.Fatalf("invalid todo status = %d, want 400", status)
+	}
+
+	// Token rotate: old token dies immediately, new raw token works once returned.
+	status, body = env.do(http.MethodPost, "/api/v1/token/rotate", env.boss, nil)
+	if status != http.StatusOK {
+		t.Fatalf("rotate = %d %v", status, body)
+	}
+	newToken := body["data"].(map[string]any)["token"].(string)
+	if newToken == "" || newToken == env.boss {
+		t.Fatalf("rotated token = %q", newToken)
+	}
+	if status, _ := env.do(http.MethodGet, "/api/v1/meta", env.boss, nil); status != http.StatusUnauthorized {
+		t.Fatalf("old token after rotate = %d, want 401", status)
+	}
+	env.boss = newToken
+	if status, _ := env.do(http.MethodGet, "/api/v1/meta", env.boss, nil); status != http.StatusOK {
+		t.Fatalf("new token after rotate = %d, want 200", status)
+	}
+}
+
+func TestBossBoardReadAPI(t *testing.T) {
+	env := newTestEnv(t)
+	_, mcpToken, _ := env.createLeader("周", "dsh", "")
+	proj, errPayload := env.toolData(mcpToken, "project_create", map[string]any{"name": "wb"})
+	if errPayload != nil {
+		t.Fatalf("project_create: %v", errPayload)
+	}
+	req, errPayload := env.toolData(mcpToken, "requirement_create", map[string]any{
+		"projectId": proj.(map[string]any)["id"], "title": "白板需求",
+	})
+	if errPayload != nil {
+		t.Fatalf("requirement_create: %v", errPayload)
+	}
+	requirementID := req.(map[string]any)["id"].(string)
+	if _, errPayload := env.toolData(mcpToken, "block_insert", map[string]any{
+		"requirementId": requirementID, "pageId": "main", "text": "白板第一块",
+	}); errPayload != nil {
+		t.Fatalf("block_insert: %v", errPayload)
+	}
+
+	status, body := env.do(http.MethodGet, "/api/v1/boards/"+requirementID, env.boss, nil)
+	if status != http.StatusOK {
+		t.Fatalf("board read = %d %v", status, body)
+	}
+	board := body["data"].(map[string]any)
+	if board["requirementId"] != requirementID || board["readOnly"] != true {
+		t.Fatalf("board = %v", board)
+	}
+	pages := board["pages"].([]any)
+	if len(pages) != 1 {
+		t.Fatalf("board pages = %v", pages)
+	}
+	page := pages[0].(map[string]any)
+	if page["pageId"] != "main" || len(page["blocks"].([]any)) != 1 {
+		t.Fatalf("board page = %v", page)
+	}
+	block := page["blocks"].([]any)[0].(map[string]any)
+	if block["text"] != "白板第一块" || block["id"] == "" {
+		t.Fatalf("board block = %v", block)
+	}
+	// Markdown truth source exists on disk.
+	if _, err := os.Stat(filepath.Join(env.dir, "boards", requirementID, "main.md")); err != nil {
+		t.Fatalf("board markdown missing: %v", err)
+	}
+	if status, _ := env.do(http.MethodGet, "/api/v1/boards/req_missing", env.boss, nil); status != http.StatusNotFound {
+		t.Fatalf("missing board status = %d, want 404", status)
 	}
 }

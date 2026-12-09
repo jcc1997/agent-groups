@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -24,7 +26,8 @@ type Deps struct {
 	Runtime   runtime.Port // optional: falls back to a port returning RUNTIME_UNAVAILABLE
 	Bus       *events.Bus
 	Detector  ports.RuntimeDetector
-	Knowledge ports.KnowledgeWriter
+	Knowledge ports.Knowledge
+	Boards    ports.BoardStore
 	DataDir   string
 	Version   string
 	MCPURL    string
@@ -39,7 +42,8 @@ type App struct {
 	runtime   runtime.Port
 	bus       *events.Bus
 	detector  ports.RuntimeDetector
-	knowledge ports.KnowledgeWriter
+	knowledge ports.Knowledge
+	boards    ports.BoardStore
 	dataDir   string
 	version   string
 	mcpURL    string
@@ -54,6 +58,15 @@ type App struct {
 	// cursor catch-up is persisted right after Send returns.
 	inflightMu sync.Mutex
 	inflight   map[string]map[string]bool
+
+	// boardMu serialises whiteboard read-modify-write (content truth is markdown,
+	// D4 §2.2: single-process mutex is the serialization point).
+	boardMu sync.Mutex
+
+	// e2eFakeRuntime exposes the in-process fake runtime in GET /meta so the
+	// E2E harness can create the first leader through the UI. Env gated:
+	// AG_E2E_FAKE_RUNTIME=1 (never visible to normal users).
+	e2eFakeRuntime bool
 
 	mu     sync.Mutex
 	ctx    context.Context
@@ -80,18 +93,20 @@ func New(d Deps) *App {
 		logger = slog.Default()
 	}
 	a := &App{
-		store:     d.Store,
-		runtime:   rt,
-		bus:       bus,
-		detector:  d.Detector,
-		knowledge: d.Knowledge,
-		dataDir:   d.DataDir,
-		version:   d.Version,
-		mcpURL:    d.MCPURL,
-		window:    window,
-		startedAt: time.Now().UTC(),
-		log:       logger,
-		inflight:  map[string]map[string]bool{},
+		store:          d.Store,
+		runtime:        rt,
+		bus:            bus,
+		detector:       d.Detector,
+		knowledge:      d.Knowledge,
+		boards:         d.Boards,
+		dataDir:        d.DataDir,
+		version:        d.Version,
+		mcpURL:         d.MCPURL,
+		window:         window,
+		startedAt:      time.Now().UTC(),
+		log:            logger,
+		inflight:       map[string]map[string]bool{},
+		e2eFakeRuntime: os.Getenv("AG_E2E_FAKE_RUNTIME") == "1",
 	}
 	a.dispatcher = newDeliveryDispatcher(a)
 	return a
@@ -158,12 +173,21 @@ func (a *App) Meta(ctx context.Context) (shared.MetaOutput, error) {
 			runtimes[rt] = shared.RuntimeInfo{Available: false, Error: "runtime detector not configured"}
 		}
 	}
+	if a.e2eFakeRuntime {
+		runtimes[shared.RuntimeFake] = shared.RuntimeInfo{Available: true, Version: "fake", State: "ready"}
+	}
+	logDir := filepath.Join(a.dataDir, "logs")
 	return shared.MetaOutput{
 		Version:         a.version,
 		DBSchemaVersion: schemaVersion,
 		DataDir:         a.dataDir,
-		StartedAt:       a.startedAt.Format(time.RFC3339),
-		Runtimes:        runtimes,
+		LogDir:          logDir,
+		Logs: map[string]string{
+			"hub":   filepath.Join(logDir, "hub.log"),
+			"turns": filepath.Join(logDir, "turns"),
+		},
+		StartedAt: a.startedAt.Format(time.RFC3339),
+		Runtimes:  runtimes,
 	}, nil
 }
 

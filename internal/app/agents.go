@@ -83,11 +83,17 @@ func (a *App) CreateLeader(ctx context.Context, in shared.CreateAgentInput) (sha
 	return shared.CreateAgentResult{Agent: agent, Token: rawToken, RoomID: roomID}, nil
 }
 
-// ListAgents implements GET /api/v1/agents.
+// ListAgents implements GET /api/v1/agents. Each leader carries its permanent
+// direct room id so the UI does not need an N+1 /rooms call.
 func (a *App) ListAgents(ctx context.Context) ([]shared.Agent, error) {
 	list, err := a.store.ListAgents(ctx)
 	if err != nil {
 		return nil, internal(err)
+	}
+	for i := range list {
+		if room, ok, err := a.store.DirectRoomForAgent(ctx, list[i].ID); err == nil && ok {
+			list[i].RoomID = room.ID
+		}
 	}
 	return list, nil
 }

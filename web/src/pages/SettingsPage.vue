@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { accessUrl, authToken, maskedToken } from '../api/auth'
 import type { RuntimeInfo } from '../api/types'
 import { useAgentsStore } from '../stores/agents'
+import { useEventsStore } from '../stores/events'
 import { useMetaStore } from '../stores/meta'
 import { useSessionStore } from '../stores/session'
 import { useSettingsStore } from '../stores/settings'
@@ -18,6 +19,7 @@ const meta = useMetaStore()
 const agents = useAgentsStore()
 const settings = useSettingsStore()
 const session = useSessionStore()
+const events = useEventsStore()
 const ui = useUiStore()
 
 const sections = [
@@ -33,13 +35,14 @@ const activeId = ref<SectionId>('access')
 
 const rotateMessage = ref('')
 const rotateError = ref('')
-const settingsError = ref('')
+const saveMessage = ref('')
+const saveError = ref('')
 
-const dataDir = computed(() => settings.settings?.dataDir || meta.dataDir || '—')
-const logPath = computed(() => settings.settings?.logPath || meta.meta?.logPath || '')
+const dataDir = computed(() => meta.dataDir || '—')
+const logDir = computed(() => (meta.dataDir ? `${meta.dataDir}/logs` : ''))
 const tokenPreview = computed(() => maskedToken(authToken.value))
-
 const runtimeRows = computed<RuntimeInfo[]>(() => meta.runtimes)
+const logLevel = computed(() => settings.settings?.obs.logLevel ?? 'info')
 
 function runtimeLabel(runtime: RuntimeInfo): string {
   switch (runtime.state) {
@@ -67,10 +70,7 @@ function scrollTo(id: SectionId): void {
 }
 
 onMounted(async () => {
-  await Promise.all([meta.load(true), agents.load()])
-  settingsError.value = ''
-  await settings.load()
-  if (settings.error) settingsError.value = settings.error
+  await Promise.all([meta.load(true), agents.load(), settings.load()])
 })
 
 async function recheckRuntimes(): Promise<void> {
@@ -94,26 +94,53 @@ async function rotateToken(): Promise<void> {
   rotateError.value = ''
   const result = await ui.confirm({
     title: '刷新 token？',
-    body: '刷新后旧链接立即失效，其他设备需要重新获取新链接。',
+    body: '刷新后旧链接立即失效，其他设备需要重新获取新链接。当前页面会自动切换到新 token。',
     confirmLabel: '刷新 token',
     danger: true,
   })
   if (!result.ok) return
-  const outcome = await settings.rotate()
-  if (outcome.error) {
-    rotateError.value = outcome.error
-    ui.toast(`刷新失败：${outcome.error}`, 'error')
-    return
-  }
-  const next = outcome.result?.token
-  if (next) {
+  // The old token dies as soon as the rotate request succeeds: pause the event
+  // stream first, then swap the token in sessionStorage before anything else.
+  events.stop()
+  try {
+    const outcome = await settings.rotate()
+    if (outcome.error) {
+      rotateError.value = outcome.error
+      ui.toast(`刷新失败：${outcome.error}`, 'error')
+      events.start()
+      return
+    }
+    const next = outcome.result?.token
+    if (!next) {
+      rotateError.value = 'hub 未返回新 token，旧 token 仍然有效。'
+      ui.toast(rotateError.value, 'error')
+      events.start()
+      return
+    }
     session.replaceToken(next)
     rotateMessage.value = 'token 已刷新，本机已自动切换到新 token。'
     ui.toast('token 已刷新')
+    events.start()
+  } catch {
+    events.start()
+  }
+}
+
+async function changeLogLevel(event: Event): Promise<void> {
+  const value = (event.target as HTMLSelectElement).value
+  if (!value || value === logLevel.value) return
+  saveMessage.value = ''
+  saveError.value = ''
+  const outcome = await settings.patch({ obs: { logLevel: value } })
+  if (outcome.error) {
+    saveError.value = `保存失败：${outcome.error}`
+    ui.toast(saveError.value, 'error')
     return
   }
-  rotateMessage.value = 'hub 未返回新 token；token 刷新在 M4 前是占位能力。'
-  ui.toast(rotateMessage.value, 'info')
+  saveMessage.value = outcome.restartRequired
+    ? '已保存；server.host/port 变更需要重启 hub 后生效。'
+    : '日志级别已更新（下一次日志写入生效）。'
+  ui.toast('设置已保存')
 }
 </script>
 
@@ -206,7 +233,6 @@ async function rotateToken(): Promise<void> {
                 </div>
                 <div class="def-d">
                   {{ agent.runtime }}<span v-if="agent.model"> · {{ agent.model }}</span>
-                  <span v-if="agent.workspace"> · <span class="mono">{{ agent.workspace }}</span></span>
                 </div>
               </div>
               <div class="def-v">
@@ -219,23 +245,40 @@ async function rotateToken(): Promise<void> {
         </section>
 
         <section id="set-data" class="set-section">
-          <SectionHeader num="04" title="数据" description="固定目录；平台可代你用 git 记录数据目录，不上传云端。" />
+          <SectionHeader num="04" title="数据" description="固定目录；平台代你用 git 记录数据目录，不上传云端。" />
           <div class="set-body">
             <div class="def-row">
               <div>
                 <div class="def-k">数据目录</div>
-                <div class="def-d">只读展示，来自 hub /meta 或 /settings。</div>
+                <div class="def-d">只读展示，来自 hub /meta。</div>
               </div>
               <div class="def-v"><span class="set-mono">{{ dataDir }}</span></div>
             </div>
             <div class="def-row">
               <div>
-                <div class="def-k">日志路径</div>
-                <div class="def-d">{{ logPath ? 'hub 结构化日志（JSON）输出位置。' : 'hub 暂未上报日志路径字段。' }}</div>
+                <div class="def-k">日志目录</div>
+                <div class="def-d">D5 约定：hub.log / turns 记录都在数据目录下的 logs/。</div>
+              </div>
+              <div class="def-v"><span class="set-mono">{{ logDir || '未提供' }}</span></div>
+            </div>
+            <div class="def-row">
+              <div>
+                <div class="def-k">日志级别</div>
+                <div class="def-d">debug 仅排障时临时开启（D5 §8）。</div>
               </div>
               <div class="def-v">
-                <span v-if="logPath" class="set-mono">{{ logPath }}</span>
-                <span v-else class="set-mono-sm">未提供</span>
+                <select
+                  class="select set-select"
+                  data-testid="settings-loglevel"
+                  :value="logLevel"
+                  :disabled="settings.saving || !settings.settings"
+                  @change="changeLogLevel"
+                >
+                  <option value="debug">debug</option>
+                  <option value="info">info</option>
+                  <option value="warn">warn</option>
+                  <option value="error">error</option>
+                </select>
               </div>
             </div>
             <div class="def-row">
@@ -244,10 +287,17 @@ async function rotateToken(): Promise<void> {
                 <div class="def-d">平台托管的数据目录版本管理（ADR-0010）。</div>
               </div>
               <div class="def-v">
-                <span class="set-mono-sm">{{ settings.settings?.autoGit === undefined ? '后端未提供' : settings.settings.autoGit ? '已启用' : '未启用' }}</span>
+                <span class="set-mono-sm">
+                  {{ settings.settings ? (settings.settings.autogit.enabled ? '已启用' : '未启用') : '未提供' }}
+                </span>
               </div>
             </div>
-            <p v-if="settingsError" class="set-inline-note">设置接口暂不可用：{{ settingsError }}</p>
+            <p v-if="saveError" class="set-inline-error" role="alert">{{ saveError }}</p>
+            <p v-else-if="saveMessage" class="set-inline-note">{{ saveMessage }}</p>
+            <p v-if="settings.restartRequired" class="set-inline-note" data-testid="settings-restart-required">
+              部分设置需要重启 hub 后生效。
+            </p>
+            <p v-if="settings.error" class="set-inline-note">设置接口暂不可用：{{ settings.error }}</p>
           </div>
         </section>
 
@@ -267,8 +317,10 @@ async function rotateToken(): Promise<void> {
               </div>
             </div>
             <div class="def-row">
-              <div><div class="def-k">License</div><div class="def-d">MIT · 数据留在本地。</div></div>
-              <div class="def-v"><span class="set-mono-sm">MIT</span></div>
+              <div><div class="def-k">服务监听</div><div class="def-d">只监听本机；服务器模式由你反代。</div></div>
+              <div class="def-v">
+                <span class="set-mono-sm">{{ settings.settings ? `${settings.settings.server.host}:${settings.settings.server.port}` : '—' }}</span>
+              </div>
             </div>
           </div>
         </section>

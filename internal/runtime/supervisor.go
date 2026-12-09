@@ -33,11 +33,10 @@ type agentSupervisor struct {
 	spec AgentSpec
 	log  *slog.Logger
 
-	token        string
-	turnIDPrefix string
-	dir          string // <data>/agents/<id>
-	workDir      string
-	dshHome      string
+	token   string
+	dir     string // <data>/agents/<id>
+	workDir string
+	dshHome string
 
 	mu         sync.Mutex
 	state      State

@@ -78,6 +78,20 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/events", s.requireBoss(http.HandlerFunc(s.handleEvents)))
 	mux.Handle("GET /api/v1/todos", s.requireBoss(http.HandlerFunc(s.handleListTodos)))
 
+	// Boss read APIs + settings/token (M4).
+	mux.Handle("GET /api/v1/projects", s.requireBoss(http.HandlerFunc(s.handleListProjects)))
+	mux.Handle("GET /api/v1/projects/{id}", s.requireBoss(http.HandlerFunc(s.handleGetProject)))
+	mux.Handle("GET /api/v1/projects/{id}/knowledge/tree", s.requireBoss(http.HandlerFunc(s.handleKnowledgeTree)))
+	mux.Handle("GET /api/v1/projects/{id}/knowledge/file", s.requireBoss(http.HandlerFunc(s.handleKnowledgeFile)))
+	mux.Handle("GET /api/v1/requirements", s.requireBoss(http.HandlerFunc(s.handleListRequirements)))
+	mux.Handle("GET /api/v1/requirements/{id}", s.requireBoss(http.HandlerFunc(s.handleGetRequirement)))
+	mux.Handle("GET /api/v1/tasks", s.requireBoss(http.HandlerFunc(s.handleListTasks)))
+	mux.Handle("GET /api/v1/tasks/{id}", s.requireBoss(http.HandlerFunc(s.handleGetTask)))
+	mux.Handle("GET /api/v1/boards/{requirementId}", s.requireBoss(http.HandlerFunc(s.handleGetBoard)))
+	mux.Handle("GET /api/v1/settings", s.requireBoss(http.HandlerFunc(s.handleGetSettings)))
+	mux.Handle("PATCH /api/v1/settings", s.requireBoss(http.HandlerFunc(s.handlePatchSettings)))
+	mux.Handle("POST /api/v1/token/rotate", s.requireBoss(http.HandlerFunc(s.handleRotateToken)))
+
 	// Shared MCP endpoint for all runtimes (agent token, D3 §1).
 	mux.Handle("POST /mcp", s.requireAgent(http.HandlerFunc(s.handleMCP)))
 	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {

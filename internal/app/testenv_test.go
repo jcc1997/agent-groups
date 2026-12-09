@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/infra/boards"
 	"agent-groups/internal/infra/files"
 	"agent-groups/internal/infra/sqlite"
+	"agent-groups/internal/platform/config"
 	"agent-groups/internal/runtime"
 )
 
@@ -99,6 +101,9 @@ func newAppEnv(t *testing.T) *appEnv {
 func newAppEnvWindow(t *testing.T, window time.Duration) *appEnv {
 	t.Helper()
 	dir := t.TempDir()
+	if err := config.WriteDefault(filepath.Join(dir, "config.toml")); err != nil {
+		t.Fatalf("write default config: %v", err)
+	}
 	db, err := sqlite.Open(filepath.Join(dir, "hub.db"))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
@@ -114,6 +119,7 @@ func newAppEnvWindow(t *testing.T, window time.Duration) *appEnv {
 		MCPURL:         "http://127.0.0.1:4517/mcp",
 		DeliveryWindow: window,
 		Knowledge:      files.NewKnowledgeWriter(dir),
+		Boards:         boards.New(dir),
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	a.Start(ctx)

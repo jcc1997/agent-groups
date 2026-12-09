@@ -163,7 +163,7 @@ function goBack(): void {
       :on-retry="load"
     />
 
-    <div class="room acceptance-room">
+    <div class="room acceptance-room" data-testid="acceptance-room-panel" :data-room-id="roomId" :data-status="room?.status ?? ''">
       <header class="room-head">
         <div class="room-head-inner">
           <div class="room-title-row">

@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -654,5 +656,257 @@ func TestAcceptanceApprovedStopsNiuma(t *testing.T) {
 	}
 	if got := env.rt.stopsFor(niuma.ID); got != 1 {
 		t.Fatalf("runtime Stop calls for niuma = %d, want 1", got)
+	}
+}
+
+func TestMetaExposesFakeRuntimeOnlyWhenEnabled(t *testing.T) {
+	t.Setenv("AG_E2E_FAKE_RUNTIME", "1")
+	env := newAppEnv(t)
+	meta, err := env.app.Meta(context.Background())
+	if err != nil {
+		t.Fatalf("meta: %v", err)
+	}
+	fake, ok := meta.Runtimes[shared.RuntimeFake]
+	if !ok || !fake.Available || fake.State != "ready" {
+		t.Fatalf("fake runtime in meta = %+v ok=%v", fake, ok)
+	}
+}
+
+func TestTodosStatusAllFilter(t *testing.T) {
+	env := newAppEnv(t)
+	agentID, _, roomID := env.createLeader("周")
+	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
+		"roomId": roomID,
+		"messages": []map[string]any{
+			{"kind": "approval_request", "text": "审批", "data": map[string]any{"action": "a"}},
+		},
+	}); toolErr != nil {
+		t.Fatalf("approval card: %v", toolErr)
+	}
+	pending, err := env.app.ListTodos(context.Background(), shared.TodoPending, "")
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("pending todos = %+v err=%v", pending, err)
+	}
+	all, err := env.app.ListTodos(context.Background(), "", "")
+	if err != nil || len(all) != 1 {
+		t.Fatalf("all todos = %+v err=%v", all, err)
+	}
+	msg, err := env.app.ListMessagesPage(context.Background(), roomID, "", 0, 10)
+	if err != nil {
+		t.Fatalf("messages: %v", err)
+	}
+	if _, err := env.app.BossSendMessage(context.Background(), roomID, shared.BossMessageInput{
+		Kind: shared.MessageDecision,
+		Data: []byte(`{"refMessageId":"` + msg.Messages[0].ID + `","decision":"approved"}`),
+	}); err != nil {
+		t.Fatalf("decision: %v", err)
+	}
+	if pending, _ := env.app.ListTodos(context.Background(), shared.TodoPending, ""); len(pending) != 0 {
+		t.Fatalf("pending after decision = %+v", pending)
+	}
+	all, err = env.app.ListTodos(context.Background(), "", "")
+	if err != nil || len(all) != 1 || all[0].Status != shared.TodoDone {
+		t.Fatalf("all todos after decision = %+v err=%v", all, err)
+	}
+	done, err := env.app.ListTodos(context.Background(), shared.TodoDone, "")
+	if err != nil || len(done) != 1 {
+		t.Fatalf("done todos = %+v err=%v", done, err)
+	}
+}
+
+func TestClientRequestIDScopedPerActor(t *testing.T) {
+	env := newAppEnv(t)
+	aID, _, aRoom := env.createLeader("A")
+	bID, _, bRoom := env.createLeader("B")
+
+	say := func(agentID, roomID string) string {
+		t.Helper()
+		data, toolErr := env.callTool(agentID, "room_say", map[string]any{
+			"roomId":          roomID,
+			"messages":        []map[string]any{{"kind": "text", "text": "hello"}},
+			"clientRequestId": "same-request-id",
+		})
+		if toolErr != nil {
+			t.Fatalf("room_say %s: %v", agentID, toolErr)
+		}
+		return data.(map[string]any)["messages"].([]any)[0].(map[string]any)["id"].(string)
+	}
+	idA := say(aID, aRoom)
+	idB := say(bID, bRoom)
+	if idA == idB {
+		t.Fatalf("cross-agent clientRequestId collided: both returned %s", idA)
+	}
+	if replay := say(aID, aRoom); replay != idA {
+		t.Fatalf("agent A replay = %s, want %s", replay, idA)
+	}
+
+	// Boss uses the same request id without colliding with either agent.
+	bossMsg1, err := env.bossText(aRoom, "boss same id", "same-request-id")
+	if err != nil {
+		t.Fatalf("boss text: %v", err)
+	}
+	if bossMsg1.ID == idA || bossMsg1.ClientMsgID != "same-request-id" {
+		t.Fatalf("boss message = %+v", bossMsg1)
+	}
+	bossMsg2, err := env.bossText(aRoom, "boss same id", "same-request-id")
+	if err != nil || bossMsg2.ID != bossMsg1.ID {
+		t.Fatalf("boss replay = %+v err=%v", bossMsg2, err)
+	}
+}
+
+func TestWhiteboardToolsAndCrossPageRefs(t *testing.T) {
+	env := newAppEnv(t)
+	leaderID, _, _ := env.createLeader("周")
+	ctx := context.Background()
+
+	proj, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "wb"})
+	if toolErr != nil {
+		t.Fatalf("project_create: %v", toolErr)
+	}
+	req, toolErr := env.callTool(leaderID, "requirement_create", map[string]any{
+		"projectId": proj.(map[string]any)["id"], "title": "白板需求",
+	})
+	if toolErr != nil {
+		t.Fatalf("requirement_create: %v", toolErr)
+	}
+	requirementID := req.(map[string]any)["id"].(string)
+
+	// Pages + blocks.
+	if _, toolErr := env.callTool(leaderID, "page_create", map[string]any{
+		"requirementId": requirementID, "title": "设计", "pageId": "design",
+	}); toolErr != nil {
+		t.Fatalf("page_create: %v", toolErr)
+	}
+	if _, toolErr := env.callTool(leaderID, "page_create", map[string]any{
+		"requirementId": requirementID, "title": "引用页", "pageId": "refs",
+	}); toolErr != nil {
+		t.Fatalf("page_create refs: %v", toolErr)
+	}
+	first, toolErr := env.callTool(leaderID, "block_insert", map[string]any{
+		"requirementId": requirementID, "pageId": "design", "text": "第一块",
+	})
+	if toolErr != nil {
+		t.Fatalf("block_insert: %v", toolErr)
+	}
+	firstID := first.(map[string]any)["block"].(map[string]any)["id"].(string)
+	second, toolErr := env.callTool(leaderID, "block_insert", map[string]any{
+		"requirementId": requirementID, "pageId": "design", "afterBlockId": firstID, "text": "第二块",
+	})
+	if toolErr != nil {
+		t.Fatalf("block_insert after: %v", toolErr)
+	}
+	secondID := second.(map[string]any)["block"].(map[string]any)["id"].(string)
+
+	board, toolErr := env.callTool(leaderID, "board_read", map[string]any{"requirementId": requirementID})
+	if toolErr != nil {
+		t.Fatalf("board_read: %v", toolErr)
+	}
+	boardMap := board.(map[string]any)
+	pages := boardMap["pages"].([]any)
+	if len(pages) != 2 || boardMap["readOnly"] != false {
+		t.Fatalf("board = %v", boardMap)
+	}
+	var design map[string]any
+	for _, raw := range pages {
+		page := raw.(map[string]any)
+		if page["pageId"] == "design" {
+			design = page
+		}
+	}
+	if design == nil || len(design["blocks"].([]any)) != 2 {
+		t.Fatalf("design page = %v", design)
+	}
+	if design["path"] != "boards/"+requirementID+"/design.md" {
+		t.Fatalf("page path = %v", design["path"])
+	}
+	// Markdown is the truth source.
+	mdPath := filepath.Join(env.dir, "boards", requirementID, "design.md")
+	raw, err := os.ReadFile(mdPath)
+	if err != nil || !strings.Contains(string(raw), "^"+firstID) {
+		t.Fatalf("board markdown = %q err=%v", string(raw), err)
+	}
+
+	// Cross-page reference blocks deletion of the target block.
+	refBlock, toolErr := env.callTool(leaderID, "block_insert", map[string]any{
+		"requirementId": requirementID, "pageId": "refs", "text": "参见 ((design#" + secondID + "))",
+	})
+	if toolErr != nil {
+		t.Fatalf("ref block: %v", toolErr)
+	}
+	refBlockID := refBlock.(map[string]any)["block"].(map[string]any)["id"].(string)
+	if _, toolErr := env.callTool(leaderID, "block_delete", map[string]any{
+		"requirementId": requirementID, "pageId": "design", "blockId": secondID,
+	}); toolErr == nil || toolErr.Code != shared.CodeConflict {
+		t.Fatalf("delete referenced block: want CONFLICT, got %v", toolErr)
+	}
+	// Dangling reference shows up as a warning after the reference removal.
+	if _, toolErr := env.callTool(leaderID, "block_patch", map[string]any{
+		"requirementId": requirementID, "pageId": "refs", "blockId": refBlockID, "text": "no refs now",
+	}); toolErr != nil {
+		t.Fatalf("block_patch: %v", toolErr)
+	}
+	if _, toolErr := env.callTool(leaderID, "block_delete", map[string]any{
+		"requirementId": requirementID, "pageId": "design", "blockId": secondID,
+	}); toolErr != nil {
+		t.Fatalf("delete unreferenced block: %v", toolErr)
+	}
+
+	// Block move within and across pages keeps the id stable.
+	moved, toolErr := env.callTool(leaderID, "block_move", map[string]any{
+		"requirementId": requirementID, "pageId": "design", "blockId": firstID,
+		"targetPageId": "refs",
+	})
+	if toolErr != nil {
+		t.Fatalf("block_move: %v", toolErr)
+	}
+	if moved.(map[string]any)["pageId"] != "refs" {
+		t.Fatalf("moved = %v", moved)
+	}
+	board, _ = env.callTool(leaderID, "board_read", map[string]any{"requirementId": requirementID})
+	if got := len(board.(map[string]any)["pages"].([]any)); got != 2 {
+		t.Fatalf("pages after move = %d", got)
+	}
+
+	// page_delete refuses to orphan a referenced page.
+	if _, toolErr := env.callTool(leaderID, "page_create", map[string]any{
+		"requirementId": requirementID, "title": "Empty", "pageId": "empty",
+	}); toolErr != nil {
+		t.Fatalf("page_create empty: %v", toolErr)
+	}
+	if _, toolErr := env.callTool(leaderID, "page_delete", map[string]any{
+		"requirementId": requirementID, "pageId": "empty",
+	}); toolErr != nil {
+		t.Fatalf("page_delete: %v", toolErr)
+	}
+
+	// Closed requirements make the board read-only.
+	if err := env.store.SetRequirementStatus(ctx, requirementID, shared.RequirementAccepted, nowString(), nowString()); err != nil {
+		t.Fatalf("close requirement: %v", err)
+	}
+	if _, toolErr := env.callTool(leaderID, "block_insert", map[string]any{
+		"requirementId": requirementID, "pageId": "design", "text": "closed",
+	}); toolErr == nil || toolErr.Code != shared.CodeConflict {
+		t.Fatalf("write to closed requirement board: want CONFLICT, got %v", toolErr)
+	}
+	board, toolErr = env.callTool(leaderID, "board_read", map[string]any{"requirementId": requirementID})
+	if toolErr != nil || board.(map[string]any)["readOnly"] != true {
+		t.Fatalf("closed board = %v err=%v", board, toolErr)
+	}
+
+	// niuma of the owning leader can read; a foreign leader cannot.
+	niuma := shared.Agent{
+		ID: "ag_wb_niuma", Role: shared.RoleNiuma, Name: "牛马", LeaderID: leaderID,
+		Status: shared.AgentIdle, Runtime: shared.RuntimeFake,
+		CreatedAt: nowString(), UpdatedAt: nowString(),
+	}
+	if err := env.store.CreateAgent(ctx, niuma, "{}"); err != nil {
+		t.Fatalf("create niuma: %v", err)
+	}
+	if _, toolErr := env.callTool(niuma.ID, "board_read", map[string]any{"requirementId": requirementID}); toolErr != nil {
+		t.Fatalf("niuma board_read: %v", toolErr)
+	}
+	otherID, _, _ := env.createLeader("别人")
+	if _, toolErr := env.callTool(otherID, "board_read", map[string]any{"requirementId": requirementID}); toolErr == nil || toolErr.Code != shared.CodeForbidden {
+		t.Fatalf("foreign leader board_read: want FORBIDDEN, got %v", toolErr)
 	}
 }

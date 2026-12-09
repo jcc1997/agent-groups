@@ -79,11 +79,37 @@ type Queries interface {
 	SetAcceptanceStatus(ctx context.Context, id, status, resolvedAt string) error
 	InsertAudit(ctx context.Context, actorID, action, target, detail, createdAt string) error
 
+	// ----- knowledge / memory (M4) -----
+	KBIndexReplace(ctx context.Context, projectID string, docs []shared.KBDoc) error
+	KBSearch(ctx context.Context, projectID, query string, limit int) ([]shared.KBSearchHit, error)
+	InsertBossMemory(ctx context.Context, m shared.BossMemory) error
+	ListBossMemories(ctx context.Context, projectID, status string, limit int) ([]shared.BossMemory, error)
+	GetBossMemory(ctx context.Context, id string) (shared.BossMemory, bool, error)
+	UpdateBossMemory(ctx context.Context, m shared.BossMemory) error
+
+	// ----- containers / images / execs (M4 async domain state) -----
+	CreateImage(ctx context.Context, img shared.Image) error
+	GetImage(ctx context.Context, id string) (shared.Image, bool, error)
+	ListImages(ctx context.Context, projectID string) ([]shared.Image, error)
+	UpdateImageStatus(ctx context.Context, id, status, errMsg, logPath, builtAt string) error
+	CreateContainer(ctx context.Context, c shared.Container) error
+	GetContainer(ctx context.Context, id string) (shared.Container, bool, error)
+	ListContainers(ctx context.Context, projectID string) ([]shared.Container, error)
+	UpdateContainerStatus(ctx context.Context, id, status, updatedAt string) error
+	CreateContainerExec(ctx context.Context, e shared.ContainerExec) error
+	GetContainerExec(ctx context.Context, id string) (shared.ContainerExec, bool, error)
+	UpdateContainerExec(ctx context.Context, id, status string, exitCode *int, outputPath, errMsg, finishedAt string) error
+	RecoverAsyncState(ctx context.Context, now string) error
+
 	// SchemaVersion returns PRAGMA user_version (D3 /api/v1/meta).
 	SchemaVersion(ctx context.Context) (int, error)
 
 	// LookupToken resolves a bearer token hash to its identity (D3 §3.1/§1.2).
 	LookupToken(ctx context.Context, tokenHash string) (TokenInfo, bool, error)
+	// RevokeBossTokens revokes all active boss tokens (token rotate, D3 §3.2).
+	RevokeBossTokens(ctx context.Context, revokedAt string) error
+	// InsertToken stores a new hashed access token.
+	InsertToken(ctx context.Context, id, tokenHash, kind, agentID, createdAt string) error
 }
 
 // TokenInfo is the identity bound to one access token row.
@@ -104,8 +130,20 @@ type RuntimeDetector interface {
 	Detect(ctx context.Context) shared.RuntimeDetection
 }
 
-// KnowledgeWriter writes markdown knowledge files below
+// BoardStore persists whiteboard markdown files below
+// <data>/boards/<requirementId> (content truth is markdown, D4 §2.2).
+type BoardStore interface {
+	ListPages(ctx context.Context, requirementID string) ([]shared.BoardPage, error)
+	ReadPage(ctx context.Context, requirementID, pageID string) (shared.BoardPage, bool, error)
+	WritePage(ctx context.Context, requirementID string, page shared.BoardPage) error
+	DeletePage(ctx context.Context, requirementID, pageID string) error
+}
+
+// Knowledge stores markdown knowledge files below
 // <data>/projects/<projectId>/knowledge (D4 §1/§4).
-type KnowledgeWriter interface {
+type Knowledge interface {
 	WriteKnowledge(ctx context.Context, projectID, relPath, content string) (absPath string, err error)
+	ReadKnowledge(ctx context.Context, projectID, relPath string) ([]byte, error)
+	DeleteKnowledge(ctx context.Context, projectID, relPath string) error
+	KnowledgeTree(ctx context.Context, projectID string) ([]shared.KnowledgeFile, error)
 }

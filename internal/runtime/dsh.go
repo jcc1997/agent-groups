@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -587,8 +586,3 @@ var secretRe = regexp.MustCompile(`(?i)(sk-[A-Za-z0-9_-]{6,}|aga_[A-Za-z0-9_-]{6
 func redactSecrets(data []byte) []byte {
 	return secretRe.ReplaceAll(data, []byte("<redacted>"))
 }
-
-// ensure host bin resolution error surfaces the pinned-version expectation.
-var errDSHVersionUnsupported = newError(CodeRuntimeVersionUnsupported, false, "unsupported dsh version")
-
-var _ = errors.Is

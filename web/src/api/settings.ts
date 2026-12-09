@@ -1,39 +1,69 @@
 import { api } from './client'
-import { asRecord, pickBool, pickString } from './normalize'
-import type { SettingsInfo } from './types'
+import { asRecord, pick, pickNumber, pickString } from './normalize'
+import type { InstanceSettings } from './types'
 
-export async function getSettings(): Promise<SettingsInfo> {
-  const record = asRecord(await api.get<unknown>('/settings'))
+function normalizeInstanceSettings(payload: unknown): InstanceSettings {
+  const root = asRecord(payload)
+  const server = asRecord(pick(root, 'server'))
+  const obs = asRecord(pick(root, 'obs'))
+  const mcp = asRecord(pick(root, 'mcp'))
+  const autogit = asRecord(pick(root, 'autogit'))
   return {
-    dataDir:
-      pickString(record, 'dataDir', 'data_dir') ??
-      pickString(record, 'data', 'dir'),
-    logPath:
-      pickString(record, 'logPath', 'log_path') ??
-      pickString(record, 'log', 'path') ??
-      pickString(record, 'logDir', 'log_dir'),
-    tokenHash: pickString(record, 'tokenHash', 'token_hash'),
-    autoGit: pickBool(record, 'autoGit', 'auto_git', 'managedGit', 'managed_git'),
-    raw: record,
+    server: {
+      host: pickString(server, 'host') ?? '127.0.0.1',
+      port: pickNumber(server, 'port') ?? 4517,
+    },
+    obs: {
+      enabled: pick(obs, 'enabled') !== false,
+      logLevel: pickString(obs, 'logLevel', 'log_level') ?? 'info',
+      retentionDays: pickNumber(obs, 'retentionDays', 'retention_days') ?? 7,
+      maxTotalMB: pickNumber(obs, 'maxTotalMB', 'max_total_mb') ?? 500,
+    },
+    mcp: {
+      toolTimeoutMs: pickNumber(mcp, 'toolTimeoutMs', 'tool_timeout_ms') ?? 30000,
+    },
+    autogit: {
+      enabled: pick(autogit, 'enabled') !== false,
+      debounceMs: pickNumber(autogit, 'debounceMs', 'debounce_ms') ?? 5000,
+    },
+  }
+}
+
+export async function getSettings(): Promise<InstanceSettings> {
+  return normalizeInstanceSettings(await api.get<unknown>('/settings'))
+}
+
+export interface SettingsPatchResult {
+  settings: InstanceSettings
+  restartRequired: boolean
+}
+
+/** JSON merge-patch of the config (e.g. {"obs":{"logLevel":"debug"}}). */
+export async function patchSettings(patch: Record<string, unknown>): Promise<SettingsPatchResult> {
+  const data = asRecord(
+    await api.patch<unknown>('/settings', { body: patch, timeoutMs: 15_000 }),
+  )
+  return {
+    settings: normalizeInstanceSettings(pick(data, 'settings') ?? data),
+    restartRequired: pick(data, 'restartRequired', 'restart_required') === true,
   }
 }
 
 export interface RotateTokenResult {
   token?: string
-  accessUrl?: string
+  createdAt?: string
 }
 
 /**
- * POST /token/rotate (D3 §3.2). The old token dies immediately, so callers
- * must persist the new one before the next request. M1 may not implement this
- * endpoint yet — callers render a clear "not available yet" state.
+ * POST /token/rotate. The old boss token is revoked IMMEDIATELY, so callers
+ * must store the new token before issuing any other request.
  */
 export async function rotateToken(): Promise<RotateTokenResult> {
-  const record = asRecord(await api.post<unknown>('/token/rotate', { timeoutMs: 15_000 }))
+  const data = asRecord(await api.post<unknown>('/token/rotate', { timeoutMs: 15_000 }))
   return {
     token:
-      pickString(record, 'token', 'bossToken', 'boss_token', 'rawToken', 'raw_token') ??
-      pickString(record, 'accessToken', 'access_token'),
-    accessUrl: pickString(record, 'accessUrl', 'access_url', 'url'),
+      pickString(data, 'token', 'bossToken', 'boss_token', 'rawToken', 'raw_token') ??
+      pickString(data, 'accessToken', 'access_token'),
+    createdAt: pickString(data, 'createdAt', 'created_at'),
   }
 }
