@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { Agent, ChatMessage, Room } from '../api/types'
 import { errorMessage } from '../api/client'
-import { findDirectRoom } from '../lib/agent'
+import { findDirectRoom, todoLabel } from '../lib/agent'
 import { useAgentsStore } from '../stores/agents'
 import { useEventsStore } from '../stores/events'
 import { useRoomsStore } from '../stores/rooms'
@@ -50,6 +50,24 @@ const selectedId = computed(() => {
 const selectedAgent = computed<Agent | undefined>(() => agents.byId.get(selectedId.value))
 
 const agentRooms = computed<Room[]>(() => rooms.roomsOf(selectedId.value))
+
+/** Pending meeting/acceptance todo → "需要你处理" shortcut (Stage 1 leaders.md). */
+const pendingRoom = computed(() => {
+  const agent = selectedAgent.value
+  if (!agent) return null
+  const todo = todos.pendingForAgent(agent.id)
+  if (!todo || (todo.kind !== 'meeting' && todo.kind !== 'acceptance')) return null
+  const roomId = todo.roomId
+  if (!roomId) return null
+  return { kind: todo.kind, roomId, title: todo.title || todoLabel(todo.kind) }
+})
+
+function openPendingRoom(): void {
+  const pending = pendingRoom.value
+  if (!pending) return
+  if (pending.kind === 'meeting') void router.push({ name: 'meeting', params: { id: pending.roomId } })
+  else void router.push({ name: 'acceptance', params: { id: pending.roomId } })
+}
 
 const directRoom = computed<Room | undefined>(() => {
   const agent = selectedAgent.value
@@ -270,6 +288,14 @@ async function retryLoad(): Promise<void> {
       :on-retry="retryLoad"
       class="page-error"
     />
+
+    <div v-if="pendingRoom" class="pending-room-banner" data-testid="pending-room-banner">
+      <span class="pending-room-copy">
+        <span class="pending-room-kicker">待处理</span>
+        {{ todoLabel(pendingRoom.kind) }} · {{ pendingRoom.title }}
+      </span>
+      <Button size="sm" data-testid="pending-room-link" :on-click="openPendingRoom">前往处理</Button>
+    </div>
 
     <SplitLayout variant="leader" :state="paneState">
       <template #index>

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { accessUrl, authToken, maskedToken } from '../api/auth'
-import type { RuntimeInfo } from '../api/types'
+import { getAutoGitStatus } from '../api/autogit'
+import type { AutoGitStatus, RuntimeInfo } from '../api/types'
 import { agentStatusLabel } from '../lib/agent'
 import { useAgentsStore } from '../stores/agents'
 import { useEventsStore } from '../stores/events'
@@ -38,6 +39,7 @@ const rotateMessage = ref('')
 const rotateError = ref('')
 const saveMessage = ref('')
 const saveError = ref('')
+const autoGit = ref<AutoGitStatus | null>(null)
 
 const dataDir = computed(() => meta.dataDir || '—')
 const logDir = computed(() => meta.meta?.logDir || meta.meta?.logs?.turns || (meta.dataDir ? `${meta.dataDir}/logs` : ''))
@@ -90,6 +92,11 @@ function scrollTo(id: SectionId): void {
 
 onMounted(async () => {
   await Promise.all([meta.load(true), agents.load(), settings.load()])
+  try {
+    autoGit.value = await getAutoGitStatus()
+  } catch {
+    autoGit.value = null
+  }
 })
 
 async function recheckRuntimes(): Promise<void> {
@@ -347,6 +354,15 @@ async function saveSettings(): Promise<void> {
               部分设置需要重启 hub 后生效。
             </p>
             <p v-if="settings.error" class="set-inline-note">设置接口暂不可用：{{ settings.error }}</p>
+            <div v-if="autoGit" class="set-agent-card" data-testid="settings-autogit-status">
+              <div class="def-k">自动 git 状态</div>
+              <div class="def-d">
+                {{ autoGit.initialized ? '已初始化' : '未初始化' }}
+                <span v-if="autoGit.lastCommitAt"> · 最近提交 {{ autoGit.lastCommitAt }}</span>
+                <span v-if="autoGit.lastCommitMessage"> · {{ autoGit.lastCommitMessage }}</span>
+              </div>
+              <div v-if="autoGit.lastError" class="set-inline-error">最近错误：{{ autoGit.lastError }}</div>
+            </div>
           </div>
         </section>
 

@@ -37,8 +37,10 @@ const agent = computed<Agent | undefined>(() => {
 })
 const messages = computed<ChatMessage[]>(() => rooms.messagesOf(roomId.value))
 const decisions = computed(() => rooms.decisionsOf(roomId.value))
-const closed = computed(() => isRoomClosed(room.value))
-const title = computed(() => room.value?.title || '会议房间')
+const closed = computed(
+  () => isRoomClosed(room.value) || room.value?.meeting?.status === 'closed',
+)
+const title = computed(() => room.value?.title || room.value?.meeting?.title || '会议房间')
 const headerSub = computed(() => {
   if (closed.value) return '会议已结束 · 只读'
   return agent.value ? `${agent.value.name} · 进行中` : '会议进行中'
@@ -173,6 +175,7 @@ function goBack(): void {
               <div class="room-meta">
                 <span>会议房间</span><span>·</span>
                 <span>{{ closed ? '已结束' : '进行中' }}</span>
+                <span v-if="room?.meeting?.id" class="mono">· {{ room.meeting.id }}</span>
                 <span class="mono">· {{ roomId }}</span>
               </div>
             </div>

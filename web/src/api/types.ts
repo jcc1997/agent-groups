@@ -21,6 +21,17 @@ export interface Agent {
 
 export type RoomKind = 'direct' | 'meeting' | 'acceptance' | string
 
+export interface MeetingInfo {
+  id: string
+  roomId: string
+  leaderId?: string
+  requirementId?: string
+  title: string
+  status: string
+  createdAt?: string
+  closedAt?: string
+}
+
 export interface Room {
   id: string
   kind: RoomKind
@@ -29,6 +40,7 @@ export interface Room {
   title?: string
   latestSeq: number
   members: string[]
+  meeting?: MeetingInfo
 }
 
 export type MessageKind = 'text' | 'notice' | 'approval_request' | 'acceptance' | 'decision' | string
@@ -228,4 +240,13 @@ export interface Board {
   readOnly: boolean
   pages: BoardPage[]
   warnings: BoardWarning[]
+}
+
+export interface AutoGitStatus {
+  enabled: boolean
+  initialized: boolean
+  debounceMs?: number
+  lastCommitAt?: string
+  lastCommitMessage?: string
+  lastError?: string
 }

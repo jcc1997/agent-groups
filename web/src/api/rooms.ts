@@ -1,6 +1,6 @@
 import { api } from './client'
 import { asRecord, listOf, omitEmpty, pick, pickNumber, pickString } from './normalize'
-import type { Message, Room, RoomKind, SendMessageInput } from './types'
+import type { MeetingInfo, Message, Room, RoomKind, SendMessageInput } from './types'
 
 export const BOSS_AUTHOR = 'boss'
 
@@ -30,6 +30,22 @@ function normalizeMembers(record: Record<string, unknown>): string[] {
   return members
 }
 
+function normalizeMeeting(raw: unknown): MeetingInfo | undefined {
+  const record = asRecord(raw)
+  const id = pickString(record, 'id', 'meetingId', 'meeting_id')
+  if (!id) return undefined
+  return {
+    id,
+    roomId: pickString(record, 'roomId', 'room_id') ?? '',
+    leaderId: pickString(record, 'leaderId', 'leader_id'),
+    requirementId: pickString(record, 'requirementId', 'requirement_id'),
+    title: pickString(record, 'title', 'name') ?? '',
+    status: (pickString(record, 'status', 'state') ?? 'open').toLowerCase(),
+    createdAt: pickString(record, 'createdAt', 'created_at'),
+    closedAt: pickString(record, 'closedAt', 'closed_at'),
+  }
+}
+
 export function normalizeRoom(payload: unknown): Room {
   const record = asRecord(payload)
   const kind = normalizeRoomKind(pickString(record, 'kind', 'type', 'roomKind', 'room_kind') ?? 'direct')
@@ -43,6 +59,7 @@ export function normalizeRoom(payload: unknown): Room {
     title: pickString(record, 'title', 'name', 'subject'),
     latestSeq: pickNumber(record, 'latestSeq', 'latest_seq', 'lastSeq', 'last_seq', 'seq') ?? 0,
     members: normalizeMembers(record),
+    meeting: normalizeMeeting(pick(record, 'meeting')),
   }
 }
 
