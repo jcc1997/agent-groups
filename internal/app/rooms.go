@@ -118,7 +118,11 @@ func (a *App) CloseRoom(ctx context.Context, roomID string) (shared.Room, error)
 		if err := a.closeMeetingRoom(ctx, room); err != nil {
 			return shared.Room{}, err
 		}
-		return room, nil
+		closed, _, err := a.store.GetRoom(ctx, roomID)
+		if err != nil {
+			return shared.Room{}, internal(err)
+		}
+		return closed, nil
 	}
 	now := nowString()
 	if err := a.store.CloseRoom(ctx, roomID, now); err != nil {
@@ -453,6 +457,9 @@ func (a *App) decide(ctx context.Context, roomID string, in shared.BossMessageIn
 		a.publish("room.closed", map[string]any{"room": closed})
 	}
 
+	if isAcceptance {
+		a.gitTrigger("acceptance", requirement.ID+" "+dd.Decision)
+	}
 	if isAcceptance && dd.Decision == shared.DecisionApproved {
 		if acceptance.LeaderID != "" {
 			a.stopNiuma(ctx, acceptance.LeaderID)

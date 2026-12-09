@@ -42,3 +42,7 @@ test/e2e/.tmp/
 test/e2e/test-results/
 test/e2e/playwright-report/
 web/dist/
+
+# Generated web embed for the hub binary (make web)
+internal/hub/webdist/files/*
+!internal/hub/webdist/files/.gitkeep

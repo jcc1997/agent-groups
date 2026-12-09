@@ -1226,3 +1226,112 @@ func waitExecStatus(t *testing.T, env *appEnv, containerID, execID, want string)
 	exec, found, err := env.store.GetContainerExec(context.Background(), execID)
 	t.Fatalf("exec %s status = %+v found=%v err=%v, want %s", execID, exec, found, err, want)
 }
+
+func TestMeetingFlow(t *testing.T) {
+	env := newAppEnv(t)
+	leaderID, _, _ := env.createLeader("周")
+	ctx := context.Background()
+
+	requested, toolErr := env.callTool(leaderID, "meeting_request", map[string]any{"title": "设计评审"})
+	if toolErr != nil {
+		t.Fatalf("meeting_request: %v", toolErr)
+	}
+	requestedMap := requested.(map[string]any)
+	meetingID := requestedMap["meetingId"].(string)
+	roomID := requestedMap["roomId"].(string)
+	todos := env.pendingTodos(leaderID)
+	if len(todos) != 1 || todos[0].Kind != shared.TodoMeeting || todos[0].RefID != roomID {
+		t.Fatalf("meeting todos = %+v", todos)
+	}
+	detail, err := env.app.GetRoom(ctx, roomID)
+	if err != nil {
+		t.Fatalf("room detail: %v", err)
+	}
+	if detail.Room.Kind != shared.RoomMeeting || detail.Meeting == nil || detail.Meeting.ID != meetingID {
+		t.Fatalf("meeting room detail = %+v", detail)
+	}
+	// One pending todo at a time.
+	if _, toolErr := env.callTool(leaderID, "meeting_request", map[string]any{"title": "第二个会议"}); toolErr == nil || toolErr.Code != shared.CodeTodoExists {
+		t.Fatalf("second meeting_request: want TODO_EXISTS, got %v", toolErr)
+	}
+	// Boss closes the meeting room: room + meeting + todo all resolve.
+	closed, err := env.app.CloseRoom(ctx, roomID)
+	if err != nil || closed.Status != shared.RoomClosed {
+		t.Fatalf("boss close meeting = %+v err=%v", closed, err)
+	}
+	if todos := env.pendingTodos(leaderID); len(todos) != 0 {
+		t.Fatalf("pending todos after close = %+v", todos)
+	}
+	meeting, found, err := env.store.GetMeeting(ctx, meetingID)
+	if err != nil || !found || meeting.Status != shared.MeetingClosed {
+		t.Fatalf("meeting after close = %+v found=%v err=%v", meeting, found, err)
+	}
+	done, err := env.app.ListTodos(ctx, shared.TodoDone, leaderID)
+	if err != nil || len(done) != 1 {
+		t.Fatalf("done todos = %+v err=%v", done, err)
+	}
+
+	// The leader can close a meeting itself via the MCP tool.
+	again, toolErr := env.callTool(leaderID, "meeting_request", map[string]any{"title": "第二个会议"})
+	if toolErr != nil {
+		t.Fatalf("meeting_request again: %v", toolErr)
+	}
+	againMap := again.(map[string]any)
+	if _, toolErr := env.callTool(leaderID, "meeting_close", map[string]any{"meetingId": againMap["meetingId"]}); toolErr != nil {
+		t.Fatalf("meeting_close: %v", toolErr)
+	}
+	room, err := env.app.GetRoom(ctx, againMap["roomId"].(string))
+	if err != nil || room.Room.Status != shared.RoomClosed {
+		t.Fatalf("room after meeting_close = %+v err=%v", room.Room, err)
+	}
+
+	// niuma cannot request meetings.
+	niuma := shared.Agent{
+		ID: "ag_meeting_niuma", Role: shared.RoleNiuma, Name: "牛马", LeaderID: leaderID,
+		Status: shared.AgentIdle, Runtime: shared.RuntimeFake,
+		CreatedAt: nowString(), UpdatedAt: nowString(),
+	}
+	if err := env.store.CreateAgent(ctx, niuma, "{}"); err != nil {
+		t.Fatalf("create niuma: %v", err)
+	}
+	if _, toolErr := env.callTool(niuma.ID, "meeting_request", map[string]any{"title": "x"}); toolErr == nil || toolErr.Code != shared.CodeForbidden {
+		t.Fatalf("niuma meeting_request: want FORBIDDEN, got %v", toolErr)
+	}
+}
+
+func TestToolResultOverflowPolicy(t *testing.T) {
+	env := newAppEnv(t)
+	leaderID, _, roomID := env.createLeader("周")
+	longText := strings.Repeat("长消息内容 overflow test. ", 120) // > 1024 bytes
+	if _, err := env.bossText(roomID, longText, ""); err != nil {
+		t.Fatalf("boss text: %v", err)
+	}
+	// Small tool results stay inline.
+	who, toolErr := env.callTool(leaderID, "whoami", map[string]any{})
+	if toolErr != nil {
+		t.Fatalf("whoami: %v", toolErr)
+	}
+	if who.(map[string]any)["agentId"] != leaderID {
+		t.Fatalf("whoami = %v", who)
+	}
+	// Large room_read results are materialized under the agent cwd tmp dir.
+	page, toolErr := env.callTool(leaderID, "room_read", map[string]any{"roomId": roomID})
+	if toolErr != nil {
+		t.Fatalf("room_read: %v", toolErr)
+	}
+	pageMap := page.(map[string]any)
+	if pageMap["truncated"] != true || pageMap["tmpDir"] == "" || pageMap["file"] != "output.txt" {
+		t.Fatalf("overflow result = %v", pageMap)
+	}
+	outputFile := filepath.Join(pageMap["tmpDir"].(string), "output.txt")
+	raw, err := os.ReadFile(outputFile)
+	if err != nil {
+		t.Fatalf("read tmp output: %v", err)
+	}
+	if !strings.Contains(string(raw), "长消息内容") || !strings.Contains(string(raw), "messages") {
+		t.Fatalf("tmp output missing payload: %d bytes", len(raw))
+	}
+	if pageMap["bytes"] == nil || pageMap["lines"] == nil || pageMap["hint"] == nil {
+		t.Fatalf("overflow metadata = %v", pageMap)
+	}
+}

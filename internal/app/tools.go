@@ -129,7 +129,11 @@ func (a *App) CallTool(ctx context.Context, agentID, name string, args json.RawM
 	if agentID == "" {
 		return nil, shared.NewError(shared.CodeUnauthorized, "agent token is not bound to an agent")
 	}
-	return def.handler(ctx, a, agentID, args)
+	data, err := def.handler(ctx, a, agentID, args)
+	if err != nil {
+		return nil, err
+	}
+	return a.limitToolResult(agentID, name, data), nil
 }
 
 // ----- shared tool helpers -----

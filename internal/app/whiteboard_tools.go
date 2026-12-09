@@ -300,6 +300,7 @@ func toolBlockInsert(ctx context.Context, a *App, agentID string, raw json.RawMe
 	}
 	block = page.Blocks[blockIndex(page, block.ID)]
 	a.audit(ctx, a.store, agentID, "board.block_insert", req.ID, map[string]any{"pageId": page.ID, "blockId": block.ID})
+	a.gitTrigger("board-write", req.ID)
 	return map[string]any{"pageId": page.ID, "block": block}, nil
 }
 
@@ -335,6 +336,7 @@ func toolBlockPatch(ctx context.Context, a *App, agentID string, raw json.RawMes
 		return nil, internal(err)
 	}
 	a.audit(ctx, a.store, agentID, "board.block_patch", req.ID, map[string]any{"pageId": page.ID, "blockId": args.BlockID})
+	a.gitTrigger("board-write", req.ID)
 	return map[string]any{"pageId": page.ID, "block": page.Blocks[idx]}, nil
 }
 
@@ -393,6 +395,7 @@ func toolBlockMove(ctx context.Context, a *App, agentID string, raw json.RawMess
 		return nil, internal(err)
 	}
 	a.audit(ctx, a.store, agentID, "board.block_move", req.ID, map[string]any{"from": sourcePageID, "to": targetPageID, "blockId": block.ID})
+	a.gitTrigger("board-write", req.ID)
 	return map[string]any{"pageId": target.ID, "block": block}, nil
 }
 
@@ -437,6 +440,7 @@ func toolBlockDelete(ctx context.Context, a *App, agentID string, raw json.RawMe
 		return nil, internal(err)
 	}
 	a.audit(ctx, a.store, agentID, "board.block_delete", req.ID, map[string]any{"pageId": page.ID, "blockId": args.BlockID})
+	a.gitTrigger("board-write", req.ID)
 	return map[string]any{"deleted": args.BlockID, "pageId": page.ID}, nil
 }
 
@@ -478,6 +482,7 @@ func toolPageCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		return nil, internal(err)
 	}
 	a.audit(ctx, a.store, agentID, "board.page_create", req.ID, map[string]any{"pageId": pageID})
+	a.gitTrigger("board-write", req.ID)
 	return map[string]any{"pageId": page.ID, "title": page.Title}, nil
 }
 
@@ -511,6 +516,7 @@ func toolPageUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		return nil, internal(err)
 	}
 	a.audit(ctx, a.store, agentID, "board.page_update", req.ID, map[string]any{"pageId": page.ID})
+	a.gitTrigger("board-write", req.ID)
 	return map[string]any{"pageId": page.ID, "title": page.Title}, nil
 }
 
@@ -548,6 +554,7 @@ func toolPageDelete(ctx context.Context, a *App, agentID string, raw json.RawMes
 		return nil, internal(err)
 	}
 	a.audit(ctx, a.store, agentID, "board.page_delete", req.ID, map[string]any{"pageId": args.PageID})
+	a.gitTrigger("board-write", req.ID)
 	return map[string]any{"deleted": args.PageID}, nil
 }
 

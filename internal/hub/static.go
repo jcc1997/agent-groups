@@ -1,0 +1,93 @@
+package hub
+
+import (
+	"io/fs"
+	"net/http"
+	"path"
+	"strings"
+
+	"agent-groups/internal/hub/webdist"
+)
+
+// handleStatic serves the embedded SPA build (mounted on the method-agnostic
+// "/" catch-all so Go 1.22's ServeMux does not conflict with method+path API
+// patterns; the GET/HEAD check happens here).
+func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{
+			"ok": false, "error": map[string]any{"code": "METHOD_NOT_ALLOWED", "message": "GET/HEAD only"},
+		})
+		return
+	}
+	dist, err := webdist.FS()
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"ok":    false,
+			"error": map[string]any{"code": "WEB_NOT_BUILT", "message": "web UI is not embedded; run `make web` (or `make build`)"},
+		})
+		return
+	}
+	newSPAHandler(dist).ServeHTTP(w, r)
+}
+
+// newSPAHandler serves the embedded SPA build with index.html fallback for
+// client-side routes (D1 §2 single binary). API/MCP paths are never handled here.
+func newSPAHandler(dist fs.FS) http.Handler {
+	fileServer := http.FileServer(http.FS(dist))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{
+				"ok": false, "error": map[string]any{"code": "METHOD_NOT_ALLOWED", "message": "GET/HEAD only"},
+			})
+			return
+		}
+		clean := path.Clean("/" + strings.TrimPrefix(r.URL.Path, "/"))
+		rel := strings.TrimPrefix(clean, "/")
+		if rel == "" {
+			rel = "index.html"
+		}
+		// Never let the SPA fallback swallow API/MCP routes.
+		if rel == "api" || strings.HasPrefix(rel, "api/") || rel == "mcp" {
+			writeError(w, errNotFound())
+			return
+		}
+		if info, err := fs.Stat(dist, rel); err == nil && !info.IsDir() {
+			if strings.HasSuffix(rel, "index.html") {
+				w.Header().Set("Cache-Control", "no-store")
+			}
+			fileServer.ServeHTTP(w, r)
+			return
+		}
+		// Root or client-side route (no file extension): fall back to index.html.
+		if rel == "index.html" || !strings.Contains(path.Base(rel), ".") {
+			index, err := fs.ReadFile(dist, "index.html")
+			if err != nil {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+					"ok":    false,
+					"error": map[string]any{"code": "WEB_NOT_BUILT", "message": "web UI is not built into this binary; run `make web` (or `make build`)"},
+				})
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusOK)
+			if r.Method != http.MethodHead {
+				_, _ = w.Write(index)
+			}
+			return
+		}
+		writeError(w, errNotFound())
+	})
+}
+
+// attachStatic wires the embedded SPA as the fallback for non-API GET routes.
+func (s *Server) attachStatic(mux *http.ServeMux) {
+	dist, err := webdist.FS()
+	if err != nil {
+		s.log.Warn("web build not embedded", "error", err)
+		return
+	}
+	mux.Handle("/", newSPAHandler(dist))
+}

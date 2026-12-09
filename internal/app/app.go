@@ -29,6 +29,7 @@ type Deps struct {
 	Knowledge ports.Knowledge
 	Boards    ports.BoardStore
 	Docker    ports.DockerRunner
+	Git       ports.GitCommitter
 	DataDir   string
 	Version   string
 	MCPURL    string
@@ -46,6 +47,7 @@ type App struct {
 	knowledge ports.Knowledge
 	boards    ports.BoardStore
 	docker    ports.DockerRunner
+	git       ports.GitCommitter
 	buildSem  chan struct{}
 	execSem   chan struct{}
 	idemMu    sync.Mutex
@@ -106,6 +108,7 @@ func New(d Deps) *App {
 		knowledge:      d.Knowledge,
 		boards:         d.Boards,
 		docker:         d.Docker,
+		git:            d.Git,
 		buildSem:       make(chan struct{}, 1),
 		execSem:        make(chan struct{}, 2),
 		idem:           map[string]string{},
@@ -223,6 +226,22 @@ func (a *App) audit(ctx context.Context, q ports.Queries, actorID, action, targe
 	if err := q.InsertAudit(ctx, actorID, action, target, jsonString(detail), nowString()); err != nil {
 		a.log.Warn("audit write failed", "action", action, "error", err)
 	}
+}
+
+// gitTrigger schedules a debounced auto-git commit (non-blocking, ADR-0010).
+func (a *App) gitTrigger(trigger, summary string) {
+	if a.git == nil {
+		return
+	}
+	a.git.Trigger(trigger, summary)
+}
+
+// GitStatus returns the auto-git status for /settings and E2E E8.
+func (a *App) GitStatus() shared.GitStatus {
+	if a.git == nil {
+		return shared.GitStatus{Enabled: false}
+	}
+	return a.git.Status()
 }
 
 func (a *App) publish(typ string, data any) {

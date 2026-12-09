@@ -411,6 +411,7 @@ func toolRequirementCreate(ctx context.Context, a *App, agentID string, raw json
 		return nil, internal(err)
 	}
 	a.audit(ctx, a.store, agentID, "requirement.create", r.ID, map[string]any{"projectId": r.ProjectID})
+	a.gitTrigger("requirement-create", r.Title)
 	return r, nil
 }
 
@@ -492,6 +493,7 @@ func toolRequirementUpdate(ctx context.Context, a *App, agentID string, raw json
 	if err := a.store.UpdateRequirement(ctx, r); err != nil {
 		return nil, internal(err)
 	}
+	a.gitTrigger("requirement-update", r.ID)
 	return r, nil
 }
 

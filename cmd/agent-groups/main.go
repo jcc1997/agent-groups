@@ -21,6 +21,7 @@ import (
 	"agent-groups/internal/app"
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/hub"
+	"agent-groups/internal/infra/autogit"
 	"agent-groups/internal/infra/boards"
 	"agent-groups/internal/infra/detect"
 	infradocker "agent-groups/internal/infra/docker"
@@ -107,6 +108,15 @@ func runHub(args []string) error {
 	}
 	setupLogging(cfg)
 
+	// Auto-git (ADR-0010): debounced commits of file-based data. Created before
+	// the DB open so an upgrade/migration is preceded by a checkpoint commit
+	// (D4 §2.3/§3.4); a missing git binary only logs.
+	committer := autogit.New(dataDir, cfg.Autogit.Enabled, time.Duration(cfg.Autogit.DebounceMs)*time.Millisecond, slog.Default())
+	defer committer.Close()
+	if err := committer.Checkpoint(context.Background(), "pre-migration"); err != nil {
+		slog.Warn("pre-migration auto-git checkpoint failed", "error", err)
+	}
+
 	db, err := sqlite.Open(filepath.Join(dataDir, "hub.db"))
 	if err != nil {
 		return err
@@ -149,6 +159,7 @@ func runHub(args []string) error {
 		Knowledge:      files.NewKnowledgeWriter(dataDir),
 		Boards:         boards.New(dataDir),
 		Docker:         dockerRunner,
+		Git:            committer,
 		DataDir:        dataDir,
 		Version:        version,
 		MCPURL:         mcpURL,

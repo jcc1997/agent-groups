@@ -91,13 +91,12 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/settings", s.requireBoss(http.HandlerFunc(s.handleGetSettings)))
 	mux.Handle("PATCH /api/v1/settings", s.requireBoss(http.HandlerFunc(s.handlePatchSettings)))
 	mux.Handle("POST /api/v1/token/rotate", s.requireBoss(http.HandlerFunc(s.handleRotateToken)))
+	mux.Handle("GET /api/v1/autogit/status", s.requireBoss(http.HandlerFunc(s.handleGitStatus)))
 
 	// Shared MCP endpoint for all runtimes (agent token, D3 §1).
 	mux.Handle("POST /mcp", s.requireAgent(http.HandlerFunc(s.handleMCP)))
-	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Allow", http.MethodPost)
-		writeError(w, shared.BadArg("POST only"))
-	})
+
+	s.attachStatic(mux)
 
 	return s.guardLocalHost(mux)
 }
@@ -288,3 +287,5 @@ func queryInt(r *http.Request, key string, def int) int {
 }
 
 var errMethod = errors.New("method not allowed")
+
+func errNotFound() error { return shared.NotFound("not found") }

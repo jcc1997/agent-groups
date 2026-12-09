@@ -80,6 +80,7 @@ func (a *App) CreateLeader(ctx context.Context, in shared.CreateAgentInput) (sha
 		return shared.CreateAgentResult{}, internal(err)
 	}
 	a.publish("agent.status", map[string]any{"agent": agent, "reason": "created"})
+	a.gitTrigger("onboarding", agent.Name)
 	return shared.CreateAgentResult{Agent: agent, Token: rawToken, RoomID: roomID}, nil
 }
 

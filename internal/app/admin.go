@@ -79,6 +79,7 @@ func (a *App) UpdateSettings(patch json.RawMessage) (config.Config, bool, error)
 	}
 	restartRequired := reloaded.Server.Host != current.Server.Host || reloaded.Server.Port != current.Server.Port
 	a.audit(context.Background(), a.store, "boss", "settings.update", a.SettingsPath(), patchObj)
+	a.gitTrigger("config", "config.toml")
 	return reloaded, restartRequired, nil
 }
 

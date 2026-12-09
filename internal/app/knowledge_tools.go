@@ -270,6 +270,7 @@ func toolKBWrite(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		return nil, internal(err)
 	}
 	a.audit(ctx, a.store, agentID, "kb.write", args.Path, map[string]any{"projectId": args.ProjectID, "bytes": len(content)})
+	a.gitTrigger("kb-write", args.Path)
 	return map[string]any{"path": args.Path, "bytes": len(content), "absPath": abs}, nil
 }
 
@@ -297,6 +298,7 @@ func toolKBDelete(ctx context.Context, a *App, agentID string, raw json.RawMessa
 		return nil, internal(err)
 	}
 	a.audit(ctx, a.store, agentID, "kb.delete", args.Path, map[string]any{"projectId": args.ProjectID})
+	a.gitTrigger("kb-delete", args.Path)
 	return map[string]any{"deleted": args.Path}, nil
 }
 
@@ -364,6 +366,7 @@ func toolMemoryCapture(ctx context.Context, a *App, agentID string, raw json.Raw
 		return nil, internal(err)
 	}
 	a.audit(ctx, a.store, agentID, "memory.capture", relPath, map[string]any{"projectId": args.ProjectID})
+	a.gitTrigger("memory-capture", relPath)
 	return map[string]any{"path": relPath}, nil
 }
 
@@ -558,4 +561,29 @@ func (a *App) materializeOutput(agentID, tool, content string) (map[string]any, 
 		"file":      "output.txt",
 		"bytes":     len(content),
 	}, nil
+}
+
+// limitToolResult enforces the D3 §2.2 inline cap (1KB or 100 lines) for every
+// MCP tool result: larger payloads are materialized under the agent cwd tmp dir
+// and the handler returns {truncated,tmpDir,file,bytes,lines,hint,...}.
+func (a *App) limitToolResult(agentID, tool string, data any) any {
+	if data == nil {
+		return data
+	}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return data
+	}
+	lines := strings.Count(string(raw), "\n") + 1
+	if len(raw) <= maxInlineBytes && lines <= maxInlineLines {
+		return data
+	}
+	out, err := a.materializeOutput(agentID, tool, string(raw))
+	if err != nil {
+		return data
+	}
+	out["lines"] = lines
+	out["tool"] = tool
+	out["hint"] = "结果超过内联上限（1KB/100 行）；完整 JSON 在 tmpDir/output.txt，用你自己的文件/bash 工具按窗口读"
+	return out
 }

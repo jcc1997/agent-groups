@@ -4,6 +4,10 @@ VERSION ?= 0.1.0-dev
 
 web:
 	cd web && pnpm install --frozen-lockfile && pnpm build
+	mkdir -p internal/hub/webdist/files
+	find internal/hub/webdist/files -mindepth 1 ! -name '.gitkeep' -delete
+	cp -R web/dist/. internal/hub/webdist/files/
+	touch internal/hub/webdist/files/.gitkeep
 
 build: web
 	go build -ldflags "-X main.version=$(VERSION)" -o bin/agent-groups ./cmd/agent-groups

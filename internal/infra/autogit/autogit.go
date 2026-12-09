@@ -1,0 +1,236 @@
+// Package autogit implements ADR-0010 local auto-git: debounced commits of the
+// file-based data under the data directory. No remote, no manual backup,
+// failures never block business operations (D4 §3).
+package autogit
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"agent-groups/internal/domain/shared"
+)
+
+// DefaultDebounce is used when no debounce is configured (D4: 5–10s).
+const DefaultDebounce = 5 * time.Second
+
+// ignoreFile is the data-dir .gitignore written on repo initialization (D4 §3.2).
+const ignoreFile = `*.db
+*.db-wal
+*.db-shm
+*.db.bak
+*.lock
+logs/
+workspaces/
+agents/
+tmp/
+cache/
+.DS_Store
+`
+
+// Committer queues debounced auto commits.
+type Committer struct {
+	dir      string
+	enabled  bool
+	debounce time.Duration
+	log      *slog.Logger
+
+	mu      sync.Mutex
+	timer   *time.Timer
+	trigger string
+	summary string
+	status  shared.GitStatus
+
+	commitMu sync.Mutex // serialises actual git runs
+}
+
+// New builds a committer rooted at the data directory.
+func New(dir string, enabled bool, debounce time.Duration, logger *slog.Logger) *Committer {
+	if debounce <= 0 {
+		debounce = DefaultDebounce
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Committer{
+		dir:      dir,
+		enabled:  enabled,
+		debounce: debounce,
+		log:      logger,
+		status: shared.GitStatus{
+			Enabled:     enabled,
+			Initialized: isGitRepo(dir),
+			DebounceMs:  int(debounce / time.Millisecond),
+		},
+	}
+}
+
+// Trigger schedules one debounced commit (non-blocking, last trigger wins).
+func (c *Committer) Trigger(trigger, summary string) {
+	if !c.enabled {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.trigger = trigger
+	c.summary = summary
+	if c.timer == nil {
+		c.timer = time.AfterFunc(c.debounce, func() {
+			c.mu.Lock()
+			trigger, summary := c.trigger, c.summary
+			c.trigger, c.summary = "", ""
+			c.mu.Unlock()
+			if err := c.commit(context.Background(), trigger, summary); err != nil {
+				c.log.Warn("auto-git commit failed", "trigger", trigger, "error", err)
+			}
+		})
+		return
+	}
+	c.timer.Reset(c.debounce)
+}
+
+// Checkpoint commits synchronously (used before DB migrations/upgrades).
+func (c *Committer) Checkpoint(ctx context.Context, trigger string) error {
+	if !c.enabled {
+		return nil
+	}
+	return c.commit(ctx, trigger, "checkpoint")
+}
+
+// Close flushes a pending debounced commit (hub shutdown path).
+func (c *Committer) Close() {
+	c.mu.Lock()
+	timer := c.timer
+	trigger, summary := c.trigger, c.summary
+	c.trigger, c.summary = "", ""
+	c.mu.Unlock()
+	if timer != nil {
+		timer.Stop()
+	}
+	if trigger != "" {
+		if err := c.commit(context.Background(), trigger, summary); err != nil {
+			c.log.Warn("auto-git flush failed", "error", err)
+		}
+	}
+}
+
+// Status returns the current auto-git status for /settings and E2E E8.
+func (c *Committer) Status() shared.GitStatus {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	status := c.status
+	status.Enabled = c.enabled
+	status.Initialized = isGitRepo(c.dir)
+	status.DebounceMs = int(c.debounce / time.Millisecond)
+	return status
+}
+
+func isGitRepo(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(dir, ".git"))
+	return err == nil
+}
+
+func (c *Committer) gitPath() (string, error) {
+	return exec.LookPath("git")
+}
+
+func (c *Committer) runGit(ctx context.Context, git string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, git, args...)
+	cmd.Dir = c.dir
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	err := cmd.Run()
+	if err != nil {
+		return out.String(), fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(out.String()))
+	}
+	return out.String(), nil
+}
+
+// commit runs the actual add+commit; failures are recorded in status, not fatal.
+func (c *Committer) commit(ctx context.Context, trigger, summary string) error {
+	if !c.enabled {
+		return nil
+	}
+	c.commitMu.Lock()
+	defer c.commitMu.Unlock()
+
+	git, err := c.gitPath()
+	if err != nil {
+		c.setError("git binary not found in PATH")
+		return fmt.Errorf("git not found: %w", err)
+	}
+	if err := os.MkdirAll(c.dir, 0o700); err != nil {
+		c.setError(err.Error())
+		return err
+	}
+	if !isGitRepo(c.dir) {
+		if _, err := c.runGit(ctx, git, "init", "-q"); err != nil {
+			c.setError(err.Error())
+			return err
+		}
+	}
+	ignorePath := filepath.Join(c.dir, ".gitignore")
+	if _, err := os.Stat(ignorePath); os.IsNotExist(err) {
+		if err := os.WriteFile(ignorePath, []byte(ignoreFile), 0o600); err != nil {
+			c.setError(err.Error())
+			return err
+		}
+	}
+	runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if _, err := c.runGit(runCtx, git, "add", "-A"); err != nil {
+		c.setError(err.Error())
+		return err
+	}
+	out, err := c.runGit(runCtx, git, "status", "--porcelain")
+	if err != nil {
+		c.setError(err.Error())
+		return err
+	}
+	if strings.TrimSpace(out) == "" {
+		c.mu.Lock()
+		c.status.Initialized = true
+		c.status.LastError = ""
+		c.mu.Unlock()
+		return nil
+	}
+	message := "auto: " + trigger
+	if strings.TrimSpace(summary) != "" {
+		message += " " + strings.TrimSpace(summary)
+	}
+	if _, err := c.runGit(runCtx, git,
+		"-c", "user.name=Agent Groups", "-c", "user.email=local",
+		"commit", "-q", "-m", message); err != nil {
+		c.setError(err.Error())
+		return err
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	c.mu.Lock()
+	c.status.Initialized = true
+	c.status.LastError = ""
+	c.status.LastCommitAt = now
+	c.status.LastCommitMessage = message
+	c.mu.Unlock()
+	c.log.Info("auto-git commit", "message", message)
+	return nil
+}
+
+func (c *Committer) setError(msg string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.status.LastError = msg
+	if len(msg) > 500 {
+		c.status.LastError = msg[:500]
+	}
+}

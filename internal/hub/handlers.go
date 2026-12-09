@@ -285,3 +285,7 @@ func (s *Server) handleGetBoard(w http.ResponseWriter, r *http.Request) {
 	}
 	writeOK(w, board)
 }
+
+func (s *Server) handleGitStatus(w http.ResponseWriter, r *http.Request) {
+	writeOK(w, s.app.GitStatus())
+}
