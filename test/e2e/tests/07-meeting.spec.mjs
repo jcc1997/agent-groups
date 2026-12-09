@@ -11,7 +11,9 @@ test('E10 meeting room opens, receives boss messages and closes', async ({ page 
   expect(meeting.roomId).toBeTruthy();
 
   await openApp(page);
-  await page.goto(`/rooms/meeting/${meeting.roomId}`);
+  await page.locator(`[data-testid="leader-row"][data-agent-id="${leader.agentId}"]`).click();
+  await expect(page.getByTestId('pending-room-banner')).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId('pending-room-link').click();
   await expect(page.getByTestId('meeting-page')).toBeVisible({ timeout: 20_000 });
 
   await page.getByTestId('chat-composer').fill('会议开始，同步一下进度');
