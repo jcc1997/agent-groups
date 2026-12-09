@@ -300,6 +300,34 @@
   .set-empty-note { padding: var(--space-2) 0; font-size: 11px; color: var(--muted); line-height: 1.6; }
   .set-actions-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-top: var(--space-3); }
 
+  /* --- pending room shortcut + settings status cards ----------------------- */
+  .pending-room-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    margin-bottom: var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--copper);
+    border-radius: 8px;
+    background: var(--copper-soft);
+  }
+  .pending-room-copy { font-size: 12px; line-height: 1.5; color: var(--ink); min-width: 0; }
+  .pending-room-kicker {
+    font-family: var(--mono);
+    font-size: 8.5px;
+    letter-spacing: .08em;
+    color: var(--copper);
+    margin-right: var(--space-1-5);
+  }
+  .set-agent-card {
+    margin-top: var(--space-2);
+    padding: var(--space-2) var(--space-2-5);
+    border: 1px solid var(--hair);
+    border-radius: 6px;
+    background: var(--sheet-2);
+  }
+
   /* --- placeholders -------------------------------------------------------- */
   .placeholder-page { max-width: var(--layout-content-max); margin: 0 auto; }
   .placeholder-foot { margin-top: var(--space-5); font-size: 10px; color: var(--muted); }
