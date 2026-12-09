@@ -165,6 +165,7 @@ type Adapter struct {
 
 	stderrTail *tailBuffer
 	startedAt  time.Time
+	closed     chan struct{}
 }
 
 // New builds a Pi adapter from cfg.
@@ -498,20 +499,20 @@ func (a *Adapter) readStdin(r io.Reader) {
 	for in := range commands {
 		select {
 		case a.cmds <- in:
-		case <-a.done():
+		case <-a.closed:
 			return
 		}
 	}
 	select {
 	case a.cmds <- adapterproto.Inbound{Type: "__eof"}:
-	case <-a.done():
+	case <-a.closed:
 	}
 }
 
-func (a *Adapter) done() <-chan struct{} { return a.closedCh }
+func (a *Adapter) doneCh() <-chan struct{} { return a.closed }
 
-// closedCh is created lazily to avoid a nil channel in done().
-func (a *Adapter) closedCh() chan struct{} {
+// ensureClosedCh creates the shutdown channel lazily.
+func (a *Adapter) ensureClosedCh() chan struct{} {
 	if a.closed == nil {
 		a.closed = make(chan struct{})
 	}
@@ -934,7 +935,7 @@ func (a *Adapter) finish(code int, fatalMessage string) {
 	a.exitCode = code
 	a.fatalMsg = fatalMessage
 	a.shutdownStarted = true
-	close(a.closedCh())
+	close(a.ensureClosedCh())
 	for id, timer := range a.turnWatch {
 		timer.Stop()
 		delete(a.turnWatch, id)

@@ -100,6 +100,9 @@ func (a *App) CloseRoom(ctx context.Context, roomID string) (shared.Room, error)
 	if !found {
 		return shared.Room{}, mapNotFound("room not found")
 	}
+	if room.Kind == shared.RoomDirect {
+		return shared.Room{}, shared.BadArg("direct rooms cannot be closed")
+	}
 	if room.Status == shared.RoomClosed {
 		return room, nil
 	}

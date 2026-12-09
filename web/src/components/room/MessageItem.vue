@@ -1,0 +1,90 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import type { Agent, ChatMessage } from '../../api/types'
+import { bossAuthor, messageAuthorName, type CardDecision } from '../../lib/cards'
+import { formatClock } from '../../lib/format'
+import Avatar from '../ui/Avatar.vue'
+import AcceptanceCard from './AcceptanceCard.vue'
+import ApprovalCard from './ApprovalCard.vue'
+import DecisionCard from './DecisionCard.vue'
+import NoticeCard from './NoticeCard.vue'
+
+const props = defineProps<{
+  message: ChatMessage
+  agent: Agent
+  decisions: Map<string, CardDecision>
+  onDecide: (message: ChatMessage, decision: 'approved' | 'rejected') => void
+  onRetrySend: (localId: string) => void
+}>()
+
+const isBoss = computed(() => bossAuthor(props.message))
+const name = computed(() => messageAuthorName(props.message, props.agent.name, props.agent.id))
+const role = computed(() => {
+  if (isBoss.value) return 'boss'
+  if (props.message.author === 'system') return '系统'
+  return 'leader'
+})
+const clock = computed(() => formatClock(props.message.ts))
+const cardDecision = computed<CardDecision>(
+  () => props.decisions.get(props.message.id) ?? { status: 'pending' },
+)
+const isCardKind = computed(() =>
+  ['approval_request', 'notice', 'acceptance', 'decision'].includes(props.message.kind),
+)
+</script>
+
+<template>
+  <article
+    class="msg ui-message message-item"
+    :class="{
+      boss: isBoss,
+      pending: props.message.pending,
+      failed: props.message.failed,
+      'is-card': isCardKind,
+    }"
+    data-testid="message-item"
+    :data-message-id="props.message.id"
+    :data-kind="props.message.kind"
+  >
+    <span class="msg-avatar-wrap">
+      <Avatar :name="name" :seed="isBoss ? 'boss' : props.agent.id" size="sm" class="msg-avatar" />
+    </span>
+    <div class="ui-message__body">
+      <div class="msg-meta">
+        <span class="msg-author">{{ name }}</span>
+        <span class="msg-role">{{ role }}</span>
+        <span v-if="clock" class="msg-time">{{ clock }}</span>
+        <span v-if="props.message.pending" class="msg-state pending">发送中…</span>
+        <span v-else-if="props.message.failed" class="msg-state failed">发送失败</span>
+      </div>
+
+      <div v-if="props.message.kind === 'text'" class="msg-text">{{ props.message.text }}</div>
+
+      <ApprovalCard
+        v-else-if="props.message.kind === 'approval_request'"
+        :message="props.message"
+        :decision="cardDecision"
+        :on-decide="props.onDecide"
+        :on-retry-decision="props.onRetrySend"
+      />
+      <NoticeCard v-else-if="props.message.kind === 'notice'" :message="props.message" />
+      <AcceptanceCard
+        v-else-if="props.message.kind === 'acceptance'"
+        :message="props.message"
+        :decision="cardDecision"
+        :on-decide="props.onDecide"
+      />
+      <DecisionCard v-else-if="props.message.kind === 'decision'" :message="props.message" />
+
+      <div v-if="props.message.failed" class="msg-failure">
+        <span class="msg-failure-text">{{ props.message.errorText || '发送失败，请重试。' }}</span>
+        <button
+          class="btn btn-sm"
+          type="button"
+          data-testid="message-retry"
+          @click="props.onRetrySend(props.message.id)"
+        >重试</button>
+      </div>
+    </div>
+  </article>
+</template>

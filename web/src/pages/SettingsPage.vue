@@ -1,0 +1,278 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { accessUrl, authToken, maskedToken } from '../api/auth'
+import type { RuntimeInfo } from '../api/types'
+import { useAgentsStore } from '../stores/agents'
+import { useMetaStore } from '../stores/meta'
+import { useSessionStore } from '../stores/session'
+import { useSettingsStore } from '../stores/settings'
+import { useUiStore } from '../stores/ui'
+import Button from '../components/ui/Button.vue'
+import ErrorBanner from '../components/ui/ErrorBanner.vue'
+import PageHeader from '../components/ui/PageHeader.vue'
+import SectionHeader from '../components/ui/SectionHeader.vue'
+import SplitLayout from '../components/ui/SplitLayout.vue'
+import Tag from '../components/ui/Tag.vue'
+
+const meta = useMetaStore()
+const agents = useAgentsStore()
+const settings = useSettingsStore()
+const session = useSessionStore()
+const ui = useUiStore()
+
+const sections = [
+  { id: 'access', num: '01', label: '访问', anchor: 'set-access' },
+  { id: 'runtime', num: '02', label: '运行时', anchor: 'set-runtime' },
+  { id: 'agents', num: '03', label: 'Agents', anchor: 'set-agents' },
+  { id: 'data', num: '04', label: '数据', anchor: 'set-data' },
+  { id: 'about', num: '05', label: '关于', anchor: 'set-about' },
+] as const
+
+type SectionId = (typeof sections)[number]['id']
+const activeId = ref<SectionId>('access')
+
+const rotateMessage = ref('')
+const rotateError = ref('')
+const settingsError = ref('')
+
+const dataDir = computed(() => settings.settings?.dataDir || meta.dataDir || '—')
+const logPath = computed(() => settings.settings?.logPath || meta.meta?.logPath || '')
+const tokenPreview = computed(() => maskedToken(authToken.value))
+
+const runtimeRows = computed<RuntimeInfo[]>(() => meta.runtimes)
+
+function runtimeLabel(runtime: RuntimeInfo): string {
+  switch (runtime.state) {
+    case 'ready':
+      return '可用'
+    case 'missing':
+      return '未安装'
+    case 'unsupported':
+      return '版本不支持'
+    case 'error':
+      return '检测异常'
+    default:
+      return '未知'
+  }
+}
+
+function runtimeReady(runtime: RuntimeInfo): boolean {
+  return runtime.state === 'ready'
+}
+
+function scrollTo(id: SectionId): void {
+  activeId.value = id
+  const section = sections.find((item) => item.id === id)
+  if (section) document.getElementById(section.anchor)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+onMounted(async () => {
+  await Promise.all([meta.load(true), agents.load()])
+  settingsError.value = ''
+  await settings.load()
+  if (settings.error) settingsError.value = settings.error
+})
+
+async function recheckRuntimes(): Promise<void> {
+  await meta.load(true)
+  if (meta.error) ui.toast(`重新检测失败：${meta.error}`, 'error')
+  else ui.toast('已重新检测 runtime')
+}
+
+async function copyLink(): Promise<void> {
+  const url = accessUrl(authToken.value)
+  try {
+    await navigator.clipboard.writeText(url)
+    ui.toast('访问链接已复制。')
+  } catch {
+    ui.toast('复制失败，请手动从启动窗口复制带 token 的访问链接。', 'error')
+  }
+}
+
+async function rotateToken(): Promise<void> {
+  rotateMessage.value = ''
+  rotateError.value = ''
+  const result = await ui.confirm({
+    title: '刷新 token？',
+    body: '刷新后旧链接立即失效，其他设备需要重新获取新链接。',
+    confirmLabel: '刷新 token',
+    danger: true,
+  })
+  if (!result.ok) return
+  const outcome = await settings.rotate()
+  if (outcome.error) {
+    rotateError.value = outcome.error
+    ui.toast(`刷新失败：${outcome.error}`, 'error')
+    return
+  }
+  const next = outcome.result?.token
+  if (next) {
+    session.replaceToken(next)
+    rotateMessage.value = 'token 已刷新，本机已自动切换到新 token。'
+    ui.toast('token 已刷新')
+    return
+  }
+  rotateMessage.value = 'hub 未返回新 token；token 刷新在 M4 前是占位能力。'
+  ui.toast(rotateMessage.value, 'info')
+}
+</script>
+
+<template>
+  <section class="settings-page" data-testid="settings-panel">
+    <PageHeader title="设置" sub="runtime 状态、access token、数据目录与日志路径。" />
+
+    <ErrorBanner
+      v-if="meta.error"
+      :message="`runtime 检测失败：${meta.error}`"
+      hint="请确认 hub 正在运行。"
+      :on-retry="() => meta.load(true)"
+    />
+
+    <SplitLayout variant="directory">
+      <template #index>
+        <div class="settings-index" role="navigation" aria-label="设置分区">
+          <div class="nav-label">设置</div>
+          <button
+            v-for="section in sections"
+            :key="section.id"
+            type="button"
+            class="settings-link"
+            :class="{ active: activeId === section.id }"
+            :aria-current="activeId === section.id ? 'true' : undefined"
+            @click="scrollTo(section.id)"
+          >
+            <span class="n">{{ section.num }}</span><span>{{ section.label }}</span>
+          </button>
+        </div>
+      </template>
+
+      <div class="settings-content">
+        <section id="set-access" class="set-section">
+          <SectionHeader num="01" title="访问" description="刷新后旧链接立即失效；其他设备需要重新获取新链接。" />
+          <div class="set-body">
+            <div class="def-k set-token-label">访问 token</div>
+            <div class="token-box"><span class="token-value">{{ tokenPreview }}</span></div>
+            <div class="token-actions">
+              <Button size="sm" :on-click="copyLink">复制访问链接</Button>
+              <Button variant="quiet" size="sm" :loading="settings.rotating" :on-click="rotateToken">刷新 token</Button>
+            </div>
+            <p v-if="rotateError" class="set-inline-error" role="alert">刷新失败：{{ rotateError }}</p>
+            <p v-else-if="rotateMessage" class="set-inline-note">{{ rotateMessage }}</p>
+          </div>
+        </section>
+
+        <section id="set-runtime" class="set-section">
+          <SectionHeader num="02" title="Agent 运行时" description="平台只检测安装与版本；登录与环境由你自行准备。" />
+          <div class="set-body">
+            <div v-if="meta.loading && !runtimeRows.length" class="setup-skeleton" aria-hidden="true">
+              <div class="skeleton-line"></div>
+              <div class="skeleton-line short"></div>
+            </div>
+            <div v-else-if="!runtimeRows.length" class="set-empty-note">
+              当前 hub 未上报 runtime 检测结果（M1 接口未就绪）。检测到结果后会在这里显示。
+            </div>
+            <div v-else class="runtime-table">
+              <div v-for="runtime in runtimeRows" :key="runtime.id" class="rt-row">
+                <div>
+                  <div class="rt-name">{{ runtime.name }}</div>
+                  <div class="rt-version">{{ runtime.version || runtime.binPath || '版本未知' }}</div>
+                </div>
+                <span class="rt-status" :class="runtimeReady(runtime) ? 'ready' : 'warn'">
+                  <span class="dot"></span>{{ runtimeLabel(runtime) }}
+                </span>
+                <span class="rt-action">
+                  <Button variant="quiet" size="sm" :title="`重新检测 ${runtime.name}`" :on-click="recheckRuntimes">
+                    重新检测
+                  </Button>
+                </span>
+              </div>
+            </div>
+            <div class="set-actions-row">
+              <Button size="sm" :loading="meta.loading" :on-click="recheckRuntimes">重新检测全部</Button>
+              <span class="set-mono-sm">{{ meta.readyRuntimeCount }} / {{ runtimeRows.length || 0 }} 可用</span>
+            </div>
+          </div>
+        </section>
+
+        <section id="set-agents" class="set-section">
+          <SectionHeader num="03" title="Agents" description="所有 leader / niuma 的当前状态、runtime 和工作目录。" />
+          <div class="set-body">
+            <div v-if="!agents.agents.length" class="set-empty-note">还没有 agent；在初始化页或 Leader 页创建 leader。</div>
+            <div v-for="agent in agents.agents" :key="agent.id" class="def-row">
+              <div>
+                <div class="def-k">
+                  {{ agent.name }}
+                  <Tag class="set-tag">{{ agent.role === 'leader' ? 'leader' : agent.role }}</Tag>
+                </div>
+                <div class="def-d">
+                  {{ agent.runtime }}<span v-if="agent.model"> · {{ agent.model }}</span>
+                  <span v-if="agent.workspace"> · <span class="mono">{{ agent.workspace }}</span></span>
+                </div>
+              </div>
+              <div class="def-v">
+                <span :class="'status-inline ' + (agent.status === 'idle' || agent.status === 'busy' ? 'ok' : '')">
+                  {{ agent.statusRaw || agent.status }}
+                </span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="set-data" class="set-section">
+          <SectionHeader num="04" title="数据" description="固定目录；平台可代你用 git 记录数据目录，不上传云端。" />
+          <div class="set-body">
+            <div class="def-row">
+              <div>
+                <div class="def-k">数据目录</div>
+                <div class="def-d">只读展示，来自 hub /meta 或 /settings。</div>
+              </div>
+              <div class="def-v"><span class="set-mono">{{ dataDir }}</span></div>
+            </div>
+            <div class="def-row">
+              <div>
+                <div class="def-k">日志路径</div>
+                <div class="def-d">{{ logPath ? 'hub 结构化日志（JSON）输出位置。' : 'hub 暂未上报日志路径字段。' }}</div>
+              </div>
+              <div class="def-v">
+                <span v-if="logPath" class="set-mono">{{ logPath }}</span>
+                <span v-else class="set-mono-sm">未提供</span>
+              </div>
+            </div>
+            <div class="def-row">
+              <div>
+                <div class="def-k">自动 git</div>
+                <div class="def-d">平台托管的数据目录版本管理（ADR-0010）。</div>
+              </div>
+              <div class="def-v">
+                <span class="set-mono-sm">{{ settings.settings?.autoGit === undefined ? '后端未提供' : settings.settings.autoGit ? '已启用' : '未启用' }}</span>
+              </div>
+            </div>
+            <p v-if="settingsError" class="set-inline-note">设置接口暂不可用：{{ settingsError }}</p>
+          </div>
+        </section>
+
+        <section id="set-about" class="set-section">
+          <SectionHeader num="05" title="关于" description="MIT · 开源自托管 · 单二进制" />
+          <div class="set-body">
+            <div class="def-row">
+              <div><div class="def-k">Agent Groups</div><div class="def-d">让一个人管理一支 AI 团队。</div></div>
+              <div class="def-v"><span class="set-mono-sm">{{ meta.meta?.version ? `v${meta.meta.version}` : '版本未知' }}</span></div>
+            </div>
+            <div class="def-row">
+              <div><div class="def-k">API</div><div class="def-d">boss HTTP API + 共享 MCP endpoint。</div></div>
+              <div class="def-v">
+                <span class="set-mono-sm">
+                  api {{ meta.meta?.apiVersion || 'v1' }} · db schema {{ meta.meta?.dbSchemaVersion ?? '—' }}
+                </span>
+              </div>
+            </div>
+            <div class="def-row">
+              <div><div class="def-k">License</div><div class="def-d">MIT · 数据留在本地。</div></div>
+              <div class="def-v"><span class="set-mono-sm">MIT</span></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </SplitLayout>
+  </section>
+</template>

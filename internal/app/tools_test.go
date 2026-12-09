@@ -526,3 +526,133 @@ func waitStatus(t *testing.T, env *appEnv, agentID, want string) {
 	}
 	t.Fatalf("agent %s status = %s, want %s", agentID, env.agent(agentID).Status, want)
 }
+
+func TestNoticeCardCreatesNoTodo(t *testing.T) {
+	env := newAppEnv(t)
+	agentID, _, roomID := env.createLeader("周")
+
+	data, toolErr := env.callTool(agentID, "room_say", map[string]any{
+		"roomId": roomID,
+		"messages": []map[string]any{
+			{"kind": "notice", "text": "知会：我先去跑测试", "data": map[string]any{"topic": "progress"}},
+		},
+	})
+	if toolErr != nil {
+		t.Fatalf("notice card: %v", toolErr)
+	}
+	msg := data.(map[string]any)["messages"].([]any)[0].(map[string]any)
+	if msg["kind"] != shared.MessageNotice {
+		t.Fatalf("message kind = %v", msg["kind"])
+	}
+	if todos := env.pendingTodos(agentID); len(todos) != 0 {
+		t.Fatalf("notice must not create a todo, got %+v", todos)
+	}
+}
+
+func TestThreadMessages(t *testing.T) {
+	env := newAppEnv(t)
+	agentID, _, roomID := env.createLeader("周")
+
+	root, err := env.bossText(roomID, "thread root", "")
+	if err != nil {
+		t.Fatalf("boss root: %v", err)
+	}
+	// Wait until the root delivery advanced the agent cursor past the gate.
+	if sends := env.waitSends(agentID, 1); len(sends) != 1 {
+		t.Fatalf("root deliveries = %d, want 1", len(sends))
+	}
+
+	data, toolErr := env.callTool(agentID, "room_say", map[string]any{
+		"roomId":       roomID,
+		"threadRootId": root.ID,
+		"messages": []map[string]any{
+			{"kind": "text", "text": "线程第一条"},
+			{"kind": "text", "text": "线程第二条"},
+		},
+	})
+	if toolErr != nil {
+		t.Fatalf("thread room_say: %v", toolErr)
+	}
+	msgs := data.(map[string]any)["messages"].([]any)
+	if len(msgs) != 2 {
+		t.Fatalf("thread messages = %v", msgs)
+	}
+	for i, raw := range msgs {
+		msg := raw.(map[string]any)
+		if int(msg["seq"].(float64)) != i+1 {
+			t.Fatalf("thread seq[%d] = %v", i, msg["seq"])
+		}
+		if msg["threadRootId"] != root.ID {
+			t.Fatalf("threadRootId = %v", msg["threadRootId"])
+		}
+	}
+
+	// Thread read returns only thread messages; room page stays thread-free.
+	page, err := env.app.ListMessagesPage(context.Background(), roomID, root.ID, 0, 10)
+	if err != nil {
+		t.Fatalf("thread page: %v", err)
+	}
+	if len(page.Messages) != 2 || page.Messages[0].Text != "线程第一条" {
+		t.Fatalf("thread page = %+v", page.Messages)
+	}
+	roomPage, err := env.app.ListMessagesPage(context.Background(), roomID, "", 0, 10)
+	if err != nil || len(roomPage.Messages) != 1 {
+		t.Fatalf("room page = %+v err=%v", roomPage.Messages, err)
+	}
+
+	read, toolErr := env.callTool(agentID, "room_read", map[string]any{
+		"roomId": roomID, "threadRootId": root.ID,
+	})
+	if toolErr != nil {
+		t.Fatalf("room_read thread: %v", toolErr)
+	}
+	if got := len(read.(map[string]any)["messages"].([]any)); got != 2 {
+		t.Fatalf("room_read thread messages = %d, want 2", got)
+	}
+}
+
+func TestAcceptanceApprovedStopsNiuma(t *testing.T) {
+	env := newAppEnv(t)
+	leaderID, _, _ := env.createLeader("周")
+	ctx := context.Background()
+
+	niuma := shared.Agent{
+		ID: "ag_niuma_stop", Role: shared.RoleNiuma, Name: "牛马", LeaderID: leaderID,
+		Status: shared.AgentIdle, Runtime: shared.RuntimeFake,
+		CreatedAt: nowString(), UpdatedAt: nowString(),
+	}
+	if err := env.store.CreateAgent(ctx, niuma, "{}"); err != nil {
+		t.Fatalf("create niuma: %v", err)
+	}
+
+	project, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "demo"})
+	if toolErr != nil {
+		t.Fatalf("project_create: %v", toolErr)
+	}
+	req, toolErr := env.callTool(leaderID, "requirement_create", map[string]any{
+		"projectId": project.(map[string]any)["id"], "title": "需求",
+	})
+	if toolErr != nil {
+		t.Fatalf("requirement_create: %v", toolErr)
+	}
+	acc, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
+		"requirementId": req.(map[string]any)["id"], "summary": "做完了",
+	})
+	if toolErr != nil {
+		t.Fatalf("acceptance_submit: %v", toolErr)
+	}
+	accMap := acc.(map[string]any)
+	if _, err := env.app.BossSendMessage(ctx, accMap["roomId"].(string), shared.BossMessageInput{
+		Kind: shared.MessageDecision,
+		Data: []byte(`{"refMessageId":"` + accMap["messageId"].(string) + `","decision":"approved"}`),
+	}); err != nil {
+		t.Fatalf("accept decision: %v", err)
+	}
+
+	if got := env.agent(niuma.ID).Status; got != shared.AgentStopped {
+		t.Fatalf("niuma status = %v, want stopped", got)
+	}
+	if got := env.rt.stopsFor(niuma.ID); got != 1 {
+		t.Fatalf("runtime Stop calls for niuma = %d, want 1", got)
+	}
+}

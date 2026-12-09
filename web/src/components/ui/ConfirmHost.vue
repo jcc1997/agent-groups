@@ -1,0 +1,81 @@
+<script setup lang="ts">
+import { nextTick, ref, watch } from 'vue'
+import { useUiStore } from '../../stores/ui'
+import Button from './Button.vue'
+
+const ui = useUiStore()
+const note = ref('')
+const noteError = ref('')
+
+watch(
+  () => ui.confirmRequest?.id,
+  async () => {
+    note.value = ''
+    noteError.value = ''
+    await nextTick()
+    document.querySelector<HTMLElement>('[data-confirm-autofocus]')?.focus()
+  },
+)
+
+function cancel(): void {
+  ui.resolveConfirm({ ok: false })
+}
+
+function accept(): void {
+  const request = ui.confirmRequest
+  if (!request) return
+  if (request.note?.required && !note.value.trim()) {
+    noteError.value = '请填写说明后再确认。'
+    return
+  }
+  ui.resolveConfirm({ ok: true, note: note.value.trim() || undefined })
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    cancel()
+  }
+}
+</script>
+
+<template>
+  <Teleport to="body">
+    <div
+      v-if="ui.confirmRequest"
+      class="dialog-backdrop"
+      tabindex="-1"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="ui.confirmRequest.title"
+      @click.self="cancel"
+      @keydown="onKeydown"
+    >
+      <form class="dialog" @submit.prevent="accept">
+        <div class="dialog-head">
+          <h2 class="dialog-title">{{ ui.confirmRequest.title }}</h2>
+        </div>
+        <p v-if="ui.confirmRequest.body" class="dialog-body">{{ ui.confirmRequest.body }}</p>
+        <label v-if="ui.confirmRequest.note" class="field dialog-note">
+          <span class="field-label">{{ ui.confirmRequest.note.label }}</span>
+          <textarea
+            v-model="note"
+            class="textarea"
+            rows="3"
+            data-confirm-autofocus
+            :placeholder="ui.confirmRequest.note.placeholder"
+          ></textarea>
+          <span v-if="noteError" class="dialog-note-error">{{ noteError }}</span>
+        </label>
+        <div class="dialog-actions">
+          <Button type="button" :on-click="cancel">{{ ui.confirmRequest.cancelLabel || '取消' }}</Button>
+          <Button
+            type="submit"
+            variant="solid"
+            :class="{ 'btn-danger-solid': ui.confirmRequest.danger }"
+          >{{ ui.confirmRequest.confirmLabel || '确认' }}</Button>
+        </div>
+      </form>
+    </div>
+  </Teleport>
+</template>

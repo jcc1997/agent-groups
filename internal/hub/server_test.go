@@ -526,8 +526,24 @@ func TestAcceptanceFlowClosesRequirementAndRoom(t *testing.T) {
 
 func TestRoomClosedRejectsMessages(t *testing.T) {
 	env := newTestEnv(t)
-	_, mcpToken, roomID := env.createLeader("周", "dsh", "")
+	agentID, mcpToken, directRoomID := env.createLeader("周", "dsh", "")
 
+	// Direct rooms are permanent and cannot be closed via this endpoint.
+	if status, _ := env.do(http.MethodPost, "/api/v1/rooms/"+directRoomID+"/close", env.boss, nil); status != http.StatusBadRequest {
+		t.Fatalf("close direct room status = %d, want 400", status)
+	}
+
+	// Meeting/acceptance rooms can be closed.
+	now := time.Now().UTC().Format(time.RFC3339)
+	roomID := "room_meeting_test"
+	meeting := shared.Room{ID: roomID, Kind: shared.RoomMeeting, Title: "会议", Status: shared.RoomOpen, CreatedAt: now}
+	members := []shared.RoomMember{
+		{ID: "mbr_boss_1", RoomID: roomID, Role: shared.RoleBoss, DisplayName: "Boss", JoinedAt: now},
+		{ID: "mbr_leader_1", RoomID: roomID, AgentID: agentID, Role: shared.RoleLeader, DisplayName: "周", JoinedAt: now},
+	}
+	if err := env.store.CreateRoom(context.Background(), meeting, members); err != nil {
+		t.Fatalf("create meeting room: %v", err)
+	}
 	if status, body := env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/close", env.boss, nil); status != http.StatusOK {
 		t.Fatalf("close status = %d body=%v", status, body)
 	}

@@ -27,6 +27,7 @@ import (
 	"agent-groups/internal/platform/id"
 	"agent-groups/internal/platform/token"
 	runtimemgr "agent-groups/internal/runtime"
+	"agent-groups/internal/runtime/adapters"
 )
 
 var version = "0.1.0-dev"
@@ -44,7 +45,7 @@ func run(args []string) error {
 		case "hub":
 			return runHub(args[1:])
 		case "adapter":
-			return fmt.Errorf("adapter subcommand wiring lands with the runtime adapters (M1/M4)")
+			return adapters.Run(args[1:])
 		case "version":
 			fmt.Println(version)
 			return nil

@@ -1,0 +1,131 @@
+/**
+ * Boss-side domain view models (D3 §3). Hand-written per D6 §7.3; the API
+ * layer normalizes hub JSON into these shapes.
+ */
+
+export type AgentStatus = 'idle' | 'busy' | 'stalled' | 'offline' | 'starting' | 'stopped' | 'error' | 'unknown'
+
+export interface Agent {
+  id: string
+  name: string
+  role: string
+  runtime: string
+  model?: string
+  status: AgentStatus
+  statusRaw: string
+  /** Direct (boss↔leader) room id, when the hub reports it. */
+  directRoomId?: string
+  workspace?: string
+  createdAt?: string
+}
+
+export type RoomKind = 'direct' | 'meeting' | 'acceptance' | string
+
+export interface Room {
+  id: string
+  kind: RoomKind
+  status: string
+  agentId?: string
+  title?: string
+  latestSeq: number
+  members: string[]
+}
+
+export type MessageKind = 'text' | 'notice' | 'approval_request' | 'acceptance' | 'decision' | string
+
+export interface Message {
+  id: string
+  seq: number
+  author: string
+  authorName?: string
+  kind: MessageKind
+  text: string
+  data: Record<string, unknown>
+  ts?: string
+  threadRootId?: string
+  /** Echoed by the hub when it preserves idempotency keys. */
+  clientRequestId?: string
+}
+
+/** Client-side message wrapper: optimistic send + failure/retry state (D6 §7.5). */
+export interface ChatMessage extends Message {
+  clientRequestId?: string
+  pending?: boolean
+  failed?: boolean
+  errorText?: string
+}
+
+export interface DecisionInfo {
+  refMessageId: string
+  decision: 'approved' | 'rejected' | string
+  note?: string
+  messageId: string
+}
+
+export type TodoKind = 'meeting' | 'approval' | 'acceptance' | 'other'
+
+export interface Todo {
+  id: string
+  kind: TodoKind
+  kindRaw: string
+  status: 'pending' | 'done' | 'other'
+  agentId?: string
+  roomId?: string
+  messageId?: string
+  title?: string
+  createdAt?: string
+}
+
+export type RuntimeState = 'ready' | 'missing' | 'unsupported' | 'error' | 'unknown'
+
+export interface RuntimeInfo {
+  /** Stable id such as `dsh`, `codex`, `claude`, `pi`. */
+  id: string
+  /** Display name. */
+  name: string
+  state: RuntimeState
+  stateRaw: string
+  version?: string
+  binPath?: string
+  message?: string
+  models: string[]
+}
+
+export interface MetaInfo {
+  version: string
+  apiVersion?: string
+  dbSchemaVersion?: number
+  dataDir?: string
+  startedAt?: string
+  logPath?: string
+  runtimes: RuntimeInfo[]
+}
+
+export interface SettingsInfo {
+  dataDir?: string
+  logPath?: string
+  tokenHash?: string
+  autoGit?: boolean
+  raw: Record<string, unknown>
+}
+
+export interface CreateLeaderInput {
+  name: string
+  runtime: string
+  model?: string
+}
+
+export interface SendMessageInput {
+  kind: 'text' | 'decision'
+  text?: string
+  data?: Record<string, unknown>
+  threadRootId?: string
+  clientRequestId?: string
+}
+
+export interface SseEvent {
+  id?: string
+  type: string
+  ts?: string
+  data: Record<string, unknown>
+}

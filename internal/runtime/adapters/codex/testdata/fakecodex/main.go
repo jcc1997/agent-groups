@@ -1,0 +1,215 @@
+// Command fakecodex is a test double for `codex app-server` (JSON-RPC over
+// stdio). It implements just enough of codex-cli 0.134.0 for the adapter
+// contract tests: initialize, thread/start, thread/resume, turn/start,
+// turn/steer, turn/interrupt, plus turn/started, item/completed and
+// turn/completed notifications.
+//
+// Env knobs:
+//
+//	FAKE_CODEX_RESUME_FAIL=1   thread/resume returns a JSON-RPC error
+//	FAKE_CODEX_HOLD_MS=<n>     keep a turn open <=n ms (0 = complete at once)
+//	FAKE_CODEX_RECORD=<path>   append "turn:<id>"/"steer:<text>" records
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type rpcRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params"`
+}
+
+var (
+	writeMu    sync.Mutex
+	turnSeq    int
+	activeTurn string
+	holdUntil  time.Time
+	steered    bool
+)
+
+func main() {
+	if len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "version") {
+		fmt.Println("codex-cli 0.134.0")
+		return
+	}
+	logf("fakecodex app-server started args=%v", os.Args[1:])
+	scanner := bufio.NewScanner(os.Stdin)
+	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var req rpcRequest
+		if err := json.Unmarshal([]byte(line), &req); err != nil {
+			continue
+		}
+		if req.Method == "" {
+			continue // response frame from the client
+		}
+		handle(req)
+	}
+}
+
+func handle(req rpcRequest) {
+	switch req.Method {
+	case "initialize":
+		respond(req.ID, map[string]any{"userAgent": "fakecodex/0.134.0", "codexHome": "/tmp/fake-codex-home", "platformFamily": "unix", "platformOs": "macos"})
+	case "thread/start", "thread/resume":
+		if req.Method == "thread/resume" && os.Getenv("FAKE_CODEX_RESUME_FAIL") == "1" {
+			respondError(req.ID, -32602, "no rollout found for the given thread id")
+			return
+		}
+		var params struct {
+			ThreadID string `json:"threadId"`
+			Model    string `json:"model"`
+		}
+		_ = json.Unmarshal(req.Params, &params)
+		threadID := params.ThreadID
+		if threadID == "" {
+			threadID = "thread-1"
+		}
+		respond(req.ID, map[string]any{
+			"thread":        map[string]any{"id": threadID, "path": "/tmp/fake-rollout.jsonl"},
+			"model":         defaultString(params.Model, "gpt-5.6-luna"),
+			"modelProvider": "custom",
+		})
+	case "turn/start":
+		turnSeq++
+		turnID := fmt.Sprintf("turn-%d", turnSeq)
+		activeTurn = turnID
+		steered = false
+		record("turn:" + turnID)
+		respond(req.ID, map[string]any{"turn": map[string]any{"id": turnID}})
+		notify("turn/started", map[string]any{"threadId": "thread-1", "turn": map[string]any{"id": turnID}})
+		hold := holdDuration()
+		go completeTurn(turnID, hold)
+	case "turn/steer":
+		steered = true
+		var params struct {
+			ExpectedTurnID string `json:"expectedTurnId"`
+			Input          []struct {
+				Text string `json:"text"`
+			} `json:"input"`
+		}
+		_ = json.Unmarshal(req.Params, &params)
+		if params.ExpectedTurnID != activeTurn {
+			respondError(req.ID, -32602, "expectedTurnId does not match the active turn")
+			return
+		}
+		text := ""
+		if len(params.Input) > 0 {
+			text = params.Input[0].Text
+		}
+		record("steer:" + text)
+		respond(req.ID, map[string]any{"turnId": activeTurn})
+	case "turn/interrupt":
+		respond(req.ID, map[string]any{})
+		finishTurn(activeTurn, "interrupted")
+	default:
+		respondError(req.ID, -32601, "method not found: "+req.Method)
+	}
+}
+
+func completeTurn(turnID string, hold time.Duration) {
+	if hold > 0 {
+		deadline := time.Now().Add(hold)
+		for time.Now().Before(deadline) {
+			if activeTurn != turnID {
+				return // interrupted
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if activeTurn != turnID {
+			return
+		}
+	}
+	text := "PONG"
+	if steered {
+		text = "STEERED"
+	}
+	notify("item/completed", map[string]any{
+		"threadId": "thread-1",
+		"turnId":   turnID,
+		"item":     map[string]any{"type": "agentMessage", "id": "msg-1", "text": text, "phase": "final_answer"},
+	})
+	notify("thread/status/changed", map[string]any{"threadId": "thread-1", "status": map[string]any{"type": "idle"}})
+	finishTurn(turnID, "completed")
+}
+
+func finishTurn(turnID, status string) {
+	if activeTurn != turnID {
+		return
+	}
+	activeTurn = ""
+	notify("turn/completed", map[string]any{
+		"threadId": "thread-1",
+		"turn":     map[string]any{"id": turnID, "status": status, "durationMs": 1},
+	})
+}
+
+func respond(id json.RawMessage, result any) {
+	write(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "result": result})
+}
+
+func respondError(id json.RawMessage, code int, message string) {
+	write(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "error": map[string]any{"code": code, "message": message}})
+}
+
+func notify(method string, params map[string]any) {
+	write(map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
+}
+
+func write(v any) {
+	writeMu.Lock()
+	defer writeMu.Unlock()
+	data, err := json.Marshal(v)
+	if err != nil {
+		return
+	}
+	_, _ = os.Stdout.Write(append(data, '\n'))
+}
+
+func holdDuration() time.Duration {
+	ms, err := strconv.Atoi(os.Getenv("FAKE_CODEX_HOLD_MS"))
+	if err != nil || ms <= 0 {
+		return 0
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
+func record(entry string) {
+	path := os.Getenv("FAKE_CODEX_RECORD")
+	if path == "" {
+		return
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer func() { _ = file.Close() }()
+	_, _ = file.WriteString(entry + "\n")
+}
+
+func defaultString(value, fallback string) string {
+	if value != "" {
+		return value
+	}
+	return fallback
+}
+
+func logf(format string, args ...any) {
+	if os.Getenv("FAKE_CODEX_DEBUG") == "1" {
+		fmt.Fprintf(os.Stderr, "[fakecodex] "+format+"\n", args...)
+	}
+}

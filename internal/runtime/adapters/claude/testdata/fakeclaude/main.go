@@ -1,0 +1,195 @@
+// Command fakeclaude is a test double for the Claude Code CLI in stream-json
+// print mode. It implements the subset the adapter needs: system/init,
+// assistant text, result events, mid-turn user message injection and EOF
+// driven shutdown.
+//
+// Env knobs:
+//
+//	FAKE_CLAUDE_TURN_MS=<n>       keep a turn open <=n ms (collecting steers)
+//	FAKE_CLAUDE_RESUME_FAIL=1     --resume fails with "No conversation found"
+//	FAKE_CLAUDE_RECORD=<path>     append received message texts
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+var (
+	writeMu  sync.Mutex
+	session  = "sess-fake"
+	turnSeq  int
+	steersMu sync.Mutex
+	steers   []string
+	emitted  int32
+)
+
+func main() {
+	args := os.Args[1:]
+	if len(args) > 0 && (args[0] == "--version" || args[0] == "-v") {
+		fmt.Println("2.1.333 (Claude Code)")
+		return
+	}
+	logf("fakeclaude started args=%v", args)
+	resumeID := ""
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--session-id":
+			if i+1 < len(args) {
+				session = args[i+1]
+				i++
+			}
+		case "--resume":
+			if i+1 < len(args) {
+				resumeID = args[i+1]
+				session = resumeID
+				i++
+			}
+		}
+	}
+	if resumeID != "" && os.Getenv("FAKE_CLAUDE_RESUME_FAIL") == "1" {
+		emit(map[string]any{
+			"type":         "result",
+			"subtype":      "error_during_execution",
+			"is_error":     true,
+			"num_turns":    0,
+			"result":       "",
+			"errors":       []string{"No conversation found with session ID: " + resumeID},
+			"session_id":   resumeID,
+			"duration_ms":  1,
+			"total_cost_usd": 0,
+		})
+		os.Exit(1)
+	}
+
+	scanner := bufio.NewScanner(os.Stdin)
+	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	turnActive := false
+	var turnEnd chan struct{}
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var msg struct {
+			Type    string `json:"type"`
+			Message struct {
+				Content []struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"message"`
+		}
+		if err := json.Unmarshal([]byte(line), &msg); err != nil {
+			continue
+		}
+		if msg.Type != "user" {
+			continue
+		}
+		text := ""
+		for _, block := range msg.Message.Content {
+			if block.Type == "text" {
+				text = block.Text
+			}
+		}
+		record("user:" + text)
+		if turnActive {
+			// Mid-turn injection (steer): the turn keeps running; remember it.
+			steersMu.Lock()
+			steers = append(steers, text)
+			steersMu.Unlock()
+			logf("steer injected mid-turn: %q", text)
+			continue
+		}
+		turnActive = true
+		turnSeq++
+		steersMu.Lock()
+		steers = nil
+		steersMu.Unlock()
+		turnEnd = make(chan struct{})
+		done := turnEnd
+		go func(firstText string, seq int) {
+			emit(map[string]any{"type": "system", "subtype": "init", "session_id": session, "claude_code_version": "2.1.333", "model": "claude-haiku-5-5", "tools": []any{}, "mcp_servers": []any{}})
+			if hold := holdDuration(); hold > 0 {
+				time.Sleep(hold)
+			}
+			steersMu.Lock()
+			final := firstText
+			if len(steers) > 0 {
+				final = steers[len(steers)-1]
+			}
+			numSteers := len(steers)
+			steersMu.Unlock()
+			emit(map[string]any{
+				"type":       "assistant",
+				"session_id": session,
+				"message": map[string]any{
+					"role":    "assistant",
+					"content": []any{map[string]any{"type": "text", "text": final}},
+				},
+			})
+			emit(map[string]any{
+				"type":            "result",
+				"subtype":         "success",
+				"is_error":        false,
+				"result":          final,
+				"session_id":      session,
+				"duration_ms":     1,
+				"num_turns":       1 + numSteers,
+				"total_cost_usd":  0,
+				"terminal_reason": "completed",
+			})
+			close(done)
+		}(text, turnSeq)
+		// Wait for the turn to finish before accepting the next idle turn, but
+		// keep reading stdin meanwhile (steers are handled above).
+		go func(done chan struct{}) {
+			<-done
+			turnActive = false
+		}(done)
+	}
+	logf("stdin closed; exiting")
+}
+
+func emit(v any) {
+	writeMu.Lock()
+	defer writeMu.Unlock()
+	data, err := json.Marshal(v)
+	if err != nil {
+		return
+	}
+	_, _ = os.Stdout.Write(append(data, '\n'))
+}
+
+func holdDuration() time.Duration {
+	ms, err := strconv.Atoi(os.Getenv("FAKE_CLAUDE_TURN_MS"))
+	if err != nil || ms <= 0 {
+		return 0
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
+func record(entry string) {
+	path := os.Getenv("FAKE_CLAUDE_RECORD")
+	if path == "" {
+		return
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer func() { _ = file.Close() }()
+	_, _ = file.WriteString(entry + "\n")
+}
+
+func logf(format string, args ...any) {
+	if os.Getenv("FAKE_CLAUDE_DEBUG") == "1" {
+		fmt.Fprintf(os.Stderr, "[fakeclaude] "+format+"\n", args...)
+	}
+}

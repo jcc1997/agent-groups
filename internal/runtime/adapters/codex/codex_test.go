@@ -1,0 +1,194 @@
+package codex_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"agent-groups/internal/runtime/adapterproto"
+	"agent-groups/internal/runtime/adapters/codex"
+	"agent-groups/internal/runtime/adapters/testutil"
+)
+
+func startCodex(t *testing.T, mutate func(*codex.Config)) (*testutil.Harness, string) {
+	t.Helper()
+	agentDir := t.TempDir()
+	t.Setenv("AG_AGENT_DIR", agentDir)
+	cfg := codex.Config{
+		Config: adapterproto.Config{
+			AgentID:        "ag-codex-test",
+			Runtime:        "codex",
+			Model:          "gpt-5.6-luna",
+			Provider:       "custom",
+			Cwd:            agentDir,
+			PermissionMode: "workspace-write",
+		},
+		CodexHome: filepath.Join(agentDir, "codex-home"),
+	}
+	if mutate != nil {
+		mutate(&cfg)
+	}
+	adapter, err := codex.New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	harness := testutil.StartAdapter(t, adapter.Run)
+	return harness, agentDir
+}
+
+func waitReady(t *testing.T, harness *testutil.Harness, wantSession string) *adapterproto.Frame {
+	t.Helper()
+	ready := harness.WaitFrame(t, 10*time.Second, func(frame *adapterproto.Frame) bool { return frame.Type == "ready" })
+	if ready.Protocol != adapterproto.Protocol {
+		t.Fatalf("ready.protocol = %d, want %d", ready.Protocol, adapterproto.Protocol)
+	}
+	if ready.Runtime != "codex" {
+		t.Fatalf("ready.runtime = %q, want codex", ready.Runtime)
+	}
+	if wantSession != "" && ready.SessionID != wantSession {
+		t.Fatalf("ready.sessionId = %q, want %q", ready.SessionID, wantSession)
+	}
+	return ready
+}
+
+func TestCodexFollowupSteerCancelStop(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/codex/testdata/fakecodex")
+	testutil.InstallFakeCLI(t, fake, "codex")
+	recordPath := filepath.Join(t.TempDir(), "codex-records")
+	t.Setenv("FAKE_CODEX_RECORD", recordPath)
+	t.Setenv("FAKE_CODEX_HOLD_MS", "800")
+
+	harness, _ := startCodex(t, nil)
+	waitReady(t, harness, "thread-1")
+
+	// followup turn
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r1", Text: "hello", Mode: "followup"})
+	result := harness.WaitResult(t, "r1", 5*time.Second)
+	if !result.OKValue() || result.Mode() != "followup" {
+		t.Fatalf("followup result = ok:%v applied:%q", result.OKValue(), result.Mode())
+	}
+	harness.WaitFrame(t, 5*time.Second, func(frame *adapterproto.Frame) bool {
+		return frame.Type == "event" && frame.Event == "turn.start"
+	})
+
+	// mid-turn steer: accepted with appliedMode=steer, no separate turn.end
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r2", Text: "change direction", Mode: "steer"})
+	steerResult := harness.WaitResult(t, "r2", 5*time.Second)
+	if !steerResult.OKValue() || steerResult.Mode() != "steer" {
+		t.Fatalf("steer result = ok:%v applied:%q err:%v", steerResult.OKValue(), steerResult.Mode(), steerResult.Error)
+	}
+	harness.WaitFrame(t, 5*time.Second, func(frame *adapterproto.Frame) bool {
+		return frame.Type == "event" && frame.Event == "turn.end"
+	})
+
+	// cancel interrupts the next active turn
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r3", Text: "long task", Mode: "followup"})
+	if res := harness.WaitResult(t, "r3", 5*time.Second); !res.OKValue() {
+		t.Fatalf("r3 result not ok: %v", res.Error)
+	}
+	harness.WaitFrame(t, 5*time.Second, func(frame *adapterproto.Frame) bool {
+		return frame.Type == "event" && frame.Event == "turn.start"
+	})
+	harness.Send(t, adapterproto.Inbound{Type: "cancel", RequestID: "r4"})
+	cancelResult := harness.WaitResult(t, "r4", 5*time.Second)
+	if cancelResult.Type != "cancel_result" || !cancelResult.OKValue() {
+		t.Fatalf("cancel result = %v ok:%v", cancelResult.Type, cancelResult.OKValue())
+	}
+	if cancelResult.Cancelled == nil || !*cancelResult.Cancelled {
+		t.Fatalf("cancel_result.cancelled = %v, want true", cancelResult.Cancelled)
+	}
+	interrupted := harness.WaitFrame(t, 5*time.Second, func(frame *adapterproto.Frame) bool {
+		return frame.Type == "event" && frame.Event == "turn.end"
+	})
+	var data struct {
+		Reason string `json:"reason"`
+	}
+	if err := jsonUnmarshal(interrupted.Data, &data); err != nil || data.Reason != "interrupted" {
+		t.Fatalf("turn.end reason = %q (err=%v), want interrupted", data.Reason, err)
+	}
+
+	// steer with no active turn must be rejected, never silently degraded
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r5", Text: "steer idle", Mode: "steer"})
+	rejected := harness.WaitResult(t, "r5", 5*time.Second)
+	if rejected.OKValue() {
+		t.Fatalf("idle steer should be rejected, got ok=true")
+	}
+	if rejected.Error == nil || rejected.Error.Code != "UNSUPPORTED_MODE" {
+		t.Fatalf("idle steer error = %v, want UNSUPPORTED_MODE", rejected.Error)
+	}
+
+	records, err := os.ReadFile(recordPath)
+	if err != nil {
+		t.Fatalf("read fake codex records: %v", err)
+	}
+	if !strings.Contains(string(records), "turn:turn-1") || !strings.Contains(string(records), "steer:change direction") {
+		t.Fatalf("fake codex did not observe turn/steer traffic:\n%s", records)
+	}
+
+	// graceful stop via the adapter contract
+	harness.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := harness.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
+	}
+}
+
+func TestCodexResumeThread(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/codex/testdata/fakecodex")
+	testutil.InstallFakeCLI(t, fake, "codex")
+	harness, _ := startCodex(t, func(cfg *codex.Config) {
+		cfg.SessionID = "thread-existing"
+	})
+	waitReady(t, harness, "thread-existing")
+	harness.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := harness.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
+	}
+}
+
+func TestCodexResumeFailureFallsBackToNewThread(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/codex/testdata/fakecodex")
+	testutil.InstallFakeCLI(t, fake, "codex")
+	t.Setenv("FAKE_CODEX_RESUME_FAIL", "1")
+	harness, _ := startCodex(t, func(cfg *codex.Config) {
+		cfg.SessionID = "thread-gone"
+	})
+	ready := waitReady(t, harness, "")
+	if ready.SessionID != "thread-1" {
+		t.Fatalf("fallback ready.sessionId = %q, want thread-1", ready.SessionID)
+	}
+	harness.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := harness.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
+	}
+}
+
+func TestCodexMissingBinaryIsRUNTIMENotFound(t *testing.T) {
+	agentDir := t.TempDir()
+	t.Setenv("AG_AGENT_DIR", agentDir)
+	cfg := codex.Config{
+		Config: adapterproto.Config{
+			AgentID: "ag-missing",
+			Runtime: "codex",
+			Model:   "gpt-5.6-luna",
+			Cwd:     agentDir,
+		},
+		CodexBin: filepath.Join(agentDir, "definitely-not-a-codex-binary"),
+	}
+	adapter, err := codex.New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	harness := testutil.StartAdapter(t, adapter.Run)
+	fatal := harness.WaitFrame(t, 10*time.Second, func(frame *adapterproto.Frame) bool { return frame.Type == "fatal" })
+	if fatal.Error == nil || fatal.Error.Code != "RUNTIME_NOT_FOUND" {
+		t.Fatalf("fatal error = %v, want RUNTIME_NOT_FOUND", fatal.Error)
+	}
+	if exitErr := harness.WaitExit(t, 10*time.Second); exitErr == nil {
+		t.Fatalf("adapter should exit non-zero on fatal")
+	}
+}
+
+func jsonUnmarshal(raw []byte, target any) error { return json.Unmarshal(raw, target) }

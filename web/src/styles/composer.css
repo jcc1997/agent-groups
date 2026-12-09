@@ -1,0 +1,181 @@
+@layer components {
+  .ui-composer { padding: 0; border: 0; background: none; }
+  .composer-box {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    flex: 1 1 auto;
+    padding: var(--space-1-5);
+    border: 1px solid var(--hair-strong);
+    border-radius: 12px;
+    background: var(--sheet);
+    box-shadow: 0 8px 28px -20px rgba(27, 26, 23, .3);
+    transition: border-color .15s var(--ease), box-shadow .15s var(--ease);
+  }
+  .composer-box:focus-within {
+    border-color: var(--copper);
+    box-shadow: 0 0 0 3px rgba(160, 78, 44, .1), 0 8px 28px -20px rgba(27, 26, 23, .3);
+  }
+  /* The send action belongs to the input row, not to an absolute overlay. */
+  .composer-send {
+    position: static;
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    margin: 0 0 var(--space-0-5) var(--space-1);
+    border: 0;
+    border-radius: 50%;
+    background: var(--copper);
+    color: var(--sheet);
+  }
+  .composer-send:disabled { background: var(--hair-strong); color: var(--sheet); cursor: default; }
+}
+
+/* Rich editor + attachments (Codex-like composer). */
+.composer-input-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-1);
+  width: 100%;
+}
+.composer-attach {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+}
+.composer-attach:hover { background: var(--sheet-2); color: var(--ink); }
+.composer-editor {
+  flex: 1;
+  min-width: 0;
+  min-height: 30px;
+  max-height: 160px;
+  overflow: auto;
+  padding: var(--space-1-5) var(--space-1) var(--space-1-5) var(--space-1);
+  font-size: 13px;
+  line-height: 1.5;
+  outline: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.composer-editor:empty::before {
+  content: attr(data-placeholder);
+  color: var(--muted);
+  pointer-events: none;
+}
+/* Attachments stack above the input row, never beside it. */
+.composer-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 0 var(--space-2) var(--space-2) var(--space-9);
+}
+.composer-attachment {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--sheet-2);
+}
+.composer-attachment img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.composer-attachment button {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(27, 26, 23, .68);
+  color: var(--sheet);
+  font-size: 12px;
+  line-height: 1;
+}
+
+/* Mobile composers: give the send action a real inset from the box edge. */
+@media (max-width: 720px) {
+  .room > .composer { padding-left: var(--space-3-5); padding-right: var(--space-3-5); }
+  .room > .composer .composer-box { padding: var(--space-2); }
+  /* mobile.css sets a higher-specificity 12px gutter; keep the room gutter at 14px. */
+  .app[data-view="detail"] .room > .composer {
+    padding-left: var(--space-3-5);
+    padding-right: var(--space-3-5);
+  }
+}
+
+/* Desktop rooms: the floating composer needs a gutter inside the room card. */
+@media (min-width: 721px) {
+  .room > .composer {
+    padding: var(--space-3) var(--space-7) var(--space-4-5);
+  }
+}
+
+/* Thread reply mode: quoted parent above the input row. */
+.composer-reply-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin: 0 var(--space-1) var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-left: 2px solid var(--copper);
+  border-radius: 0 5px 5px 0;
+  background: var(--sheet-2);
+  font-size: 10px;
+  color: var(--muted);
+}
+.composer-reply-label { flex: 0 0 auto; color: var(--copper); font-family: var(--mono); font-size: 8.5px; }
+.composer-reply-quote { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-reply-chip button { margin-left: auto; border: 0; background: none; color: var(--muted); font-size: 14px; line-height: 1; }
+
+/* @ mention member list, above the input row. */
+.composer-tokens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  padding: 0 var(--space-2) var(--space-2);
+  border-bottom: 1px solid var(--hair);
+  margin-bottom: var(--space-1);
+}
+.composer-token-option {
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: var(--sheet-2);
+  color: var(--ink-2);
+  font-size: 11px;
+  padding: var(--space-0-5) var(--space-2);
+}
+.composer-token-option:hover { border-color: var(--copper); color: var(--copper); }
+
+/* Mention tokens are structured, atomic, and visibly highlighted. */
+.composer-token {
+  display: inline-block;
+  margin: 0 var(--space-0-25);
+  padding: 0 var(--space-1);
+  border-radius: 4px;
+  background: var(--copper-soft);
+  color: var(--copper);
+  font-weight: 500;
+  user-select: all;
+  white-space: nowrap;
+}
+
+/* Generic token types: mention today, page nodes later. */
+.composer-token--page { background: var(--sheet-2); color: var(--ink); border: 1px solid var(--hair); }
+.composer-token-kind {
+  font-family: var(--mono);
+  font-size: 8px;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-right: var(--space-1);
+}

@@ -324,20 +324,12 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		}
 	}
 
-	type todoDraft struct {
-		kind    string
-		title   string
-		refMsg  string
-		context json.RawMessage
-	}
 	var (
 		createdMsgs  []shared.Message
 		createdTodos []shared.Todo
 	)
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		now := nowString()
-		todoDrafts := make([]todoDraft, 0, 1)
-		cards := make([]rooms.SayInput, 0, 1)
 		for i, in := range batch.Messages {
 			kind := in.Kind
 			if kind == "" {
@@ -371,7 +363,6 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 				return err
 			}
 			createdMsgs = append(createdMsgs, msg)
-			cards = append(cards, in)
 			if todoKind, produces := rooms.CardTodoKind(kind); produces {
 				existing, ok, err := q.PendingTodo(ctx, agentID)
 				if err != nil {
@@ -405,7 +396,6 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 				if err := q.InsertTodo(ctx, t); err != nil {
 					return err
 				}
-				todoDrafts = append(todoDrafts, todoDraft{kind: todoKind, title: title, refMsg: msg.ID, context: t.Context})
 				createdTodos = append(createdTodos, t)
 			}
 		}

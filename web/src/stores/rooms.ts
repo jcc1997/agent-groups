@@ -1,0 +1,361 @@
+import { ref } from 'vue'
+import { defineStore } from 'pinia'
+import {
+  BOSS_AUTHOR,
+  closeRoom as apiCloseRoom,
+  getRoom,
+  listMessages,
+  listRooms,
+  normalizeMessage,
+  normalizeRoom,
+  sendDecision as apiSendDecision,
+  sendMessage as apiSendMessage,
+  type DecisionInput,
+  type MessagePage,
+} from '../api/rooms'
+import { errorMessage, newClientRequestId } from '../api/client'
+import { asRecord, pick, pickString } from '../api/normalize'
+import type { ChatMessage, Message, Room } from '../api/types'
+import { decisionsForRoom } from '../lib/cards'
+
+function sortMessages(list: ChatMessage[]): void {
+  // Stable sort: confirmed messages order by seq, optimistic (seq 0) keep arrival order.
+  list.sort((a, b) => (a.seq > 0 && b.seq > 0 ? a.seq - b.seq : 0))
+}
+
+export const useRoomsStore = defineStore('rooms', () => {
+  const roomsById = ref<Record<string, Room>>({})
+  const roomIdsByAgent = ref<Record<string, string[]>>({})
+  const messagesByRoom = ref<Record<string, ChatMessage[]>>({})
+  const latestSeqByRoom = ref<Record<string, number>>({})
+  const loadingRoom = ref<Record<string, boolean>>({})
+  const loadingMessages = ref<Record<string, boolean>>({})
+  const roomError = ref<Record<string, string>>({})
+  const messagesError = ref<Record<string, string>>({})
+  const agentRoomsLoading = ref<Record<string, boolean>>({})
+  const agentRoomsError = ref<Record<string, string>>({})
+
+  function messagesOf(roomId: string): ChatMessage[] {
+    return messagesByRoom.value[roomId] ?? []
+  }
+
+  function latestSeqOf(roomId: string): number {
+    return latestSeqByRoom.value[roomId] ?? 0
+  }
+
+  function upsertRoom(room: Room): void {
+    if (!room.id) return
+    const existing = roomsById.value[room.id]
+    roomsById.value[room.id] = existing ? { ...existing, ...room } : room
+    const owner = room.agentId
+    if (owner) {
+      const ids = roomIdsByAgent.value[owner] ?? (roomIdsByAgent.value[owner] = [])
+      if (!ids.includes(room.id)) ids.push(room.id)
+    }
+  }
+
+  function roomsOf(agentId: string | undefined): Room[] {
+    if (!agentId) return []
+    const ids = roomIdsByAgent.value[agentId] ?? []
+    return ids.map((id) => roomsById.value[id]).filter((room): room is Room => Boolean(room))
+  }
+
+  function noteLatestSeq(roomId: string, seq: number): void {
+    if (!seq) return
+    if (seq > latestSeqOf(roomId)) latestSeqByRoom.value[roomId] = seq
+  }
+
+  function mergeMessage(roomId: string, message: Message): void {
+    const list = messagesByRoom.value[roomId] ?? (messagesByRoom.value[roomId] = [])
+    const idIndex = list.findIndex((item) => item.id === message.id && !item.pending && !item.failed)
+    if (idIndex >= 0) {
+      list.splice(idIndex, 1, { ...list[idIndex], ...message, pending: false, failed: false, errorText: undefined })
+      noteLatestSeq(roomId, message.seq)
+      return
+    }
+    const incomingClientRequestId = message.clientRequestId
+    const pendingIndex = incomingClientRequestId
+      ? list.findIndex(
+          (item) =>
+            (item.pending || item.failed) &&
+            item.clientRequestId !== undefined &&
+            (incomingClientRequestId === item.clientRequestId ||
+              incomingClientRequestId.startsWith(`${item.clientRequestId}#`)),
+        )
+      : -1
+    if (pendingIndex >= 0) {
+      list.splice(pendingIndex, 1, { ...message, clientRequestId: message.clientRequestId })
+      noteLatestSeq(roomId, message.seq)
+      return
+    }
+    if (!message.id) return
+    list.push({ ...message })
+    sortMessages(list)
+    noteLatestSeq(roomId, message.seq)
+  }
+
+  async function loadAgentRooms(agentId: string, force = false): Promise<Room[]> {
+    const cached = roomIdsByAgent.value[agentId]
+    if (!force && cached && !agentRoomsError.value[agentId]) return roomsOf(agentId)
+    agentRoomsLoading.value[agentId] = true
+    agentRoomsError.value[agentId] = ''
+    try {
+      const rooms = await listRooms(agentId)
+      for (const room of rooms) upsertRoom(room.agentId ? room : { ...room, agentId })
+      // Keep the id list authoritative for this agent.
+      roomIdsByAgent.value[agentId] = rooms.filter((room) => Boolean(room.id)).map((room) => room.id)
+      return rooms
+    } catch (cause) {
+      agentRoomsError.value[agentId] = errorMessage(cause)
+      return roomsOf(agentId)
+    } finally {
+      agentRoomsLoading.value[agentId] = false
+    }
+  }
+
+  async function loadRoom(roomId: string): Promise<Room | undefined> {
+    loadingRoom.value[roomId] = true
+    roomError.value[roomId] = ''
+    try {
+      const room = await getRoom(roomId)
+      upsertRoom(room)
+      return room
+    } catch (cause) {
+      roomError.value[roomId] = errorMessage(cause)
+      return undefined
+    } finally {
+      loadingRoom.value[roomId] = false
+    }
+  }
+
+  /** REST catch-up. `afterSeq` keeps the page incremental after first load. */
+  async function loadMessages(
+    roomId: string,
+    options: { afterSeq?: number; limit?: number } = {},
+  ): Promise<MessagePage | undefined> {
+    loadingMessages.value[roomId] = true
+    messagesError.value[roomId] = ''
+    try {
+      const page = await listMessages(roomId, options)
+      const locals = messagesOf(roomId).filter((message) => message.pending || message.failed)
+      const merged: ChatMessage[] = [...page.messages, ...locals]
+      sortMessages(merged)
+      messagesByRoom.value[roomId] = merged
+      if (page.room) upsertRoom(page.room)
+      latestSeqByRoom.value[roomId] = Math.max(
+        latestSeqOf(roomId),
+        page.latestSeq,
+        ...page.messages.map((message) => message.seq),
+      )
+      return page
+    } catch (cause) {
+      messagesError.value[roomId] = errorMessage(cause)
+      return undefined
+    } finally {
+      loadingMessages.value[roomId] = false
+    }
+  }
+
+  /** Incremental refresh used by SSE reconnect catch-up. */
+  async function syncMessages(roomId: string, limit = 100): Promise<void> {
+    await loadMessages(roomId, { afterSeq: latestSeqOf(roomId), limit })
+  }
+
+  function applyIncomingMessage(data: Record<string, unknown>): void {
+    const roomId =
+      pickString(data, 'roomId', 'room_id') ?? pickString(pick(data, 'message') as Record<string, unknown>, 'roomId', 'room_id')
+    const rawMessage = pick(data, 'message') ?? pick(data, 'msg')
+    if (!roomId || !rawMessage) return
+    mergeMessage(roomId, normalizeMessage(rawMessage))
+  }
+
+  function applyRoomUpdate(data: Record<string, unknown>): void {
+    const rawRoom = pick(data, 'room') ?? data
+    const room = normalizeRoom(rawRoom)
+    if (room.id) upsertRoom(room)
+  }
+
+  function applyRoomClosed(data: Record<string, unknown>): void {
+    const rawRoom = pick(data, 'room')
+    if (rawRoom && typeof rawRoom === 'object') {
+      const room = normalizeRoom(rawRoom)
+      if (room.id) {
+        upsertRoom({ ...room, status: 'closed' })
+        return
+      }
+    }
+    const roomId = pickString(data, 'roomId', 'room_id', 'id')
+    if (!roomId) return
+    const existing = roomsById.value[roomId]
+    if (existing) roomsById.value[roomId] = { ...existing, status: 'closed' }
+  }
+
+  async function sendText(roomId: string, text: string): Promise<string | null> {
+    const trimmed = text.trim()
+    if (!trimmed) return null
+    const clientRequestId = newClientRequestId()
+    const optimistic: ChatMessage = {
+      id: `local_${clientRequestId}`,
+      seq: 0,
+      author: BOSS_AUTHOR,
+      authorName: '你',
+      kind: 'text',
+      text: trimmed,
+      data: {},
+      ts: new Date().toISOString(),
+      clientRequestId,
+      pending: true,
+    }
+    messagesByRoom.value[roomId] = [...messagesOf(roomId), optimistic]
+    try {
+      const message = await apiSendMessage(roomId, { kind: 'text', text: trimmed, clientRequestId })
+      confirmLocal(roomId, clientRequestId, message)
+      return null
+    } catch (cause) {
+      failLocal(roomId, clientRequestId, errorMessage(cause))
+      return errorMessage(cause)
+    }
+  }
+
+  async function sendDecision(roomId: string, input: Omit<DecisionInput, 'clientRequestId'>): Promise<string | null> {
+    const clientRequestId = newClientRequestId()
+    const optimistic: ChatMessage = {
+      id: `local_${clientRequestId}`,
+      seq: 0,
+      author: BOSS_AUTHOR,
+      authorName: '你',
+      kind: 'decision',
+      text: input.note ?? '',
+      data: {
+        refMessageId: input.refMessageId,
+        decision: input.decision,
+        ...(input.note ? { note: input.note } : {}),
+      },
+      ts: new Date().toISOString(),
+      clientRequestId,
+      pending: true,
+    }
+    messagesByRoom.value[roomId] = [...messagesOf(roomId), optimistic]
+    try {
+      const message = await apiSendDecision(roomId, { ...input, clientRequestId })
+      confirmLocal(roomId, clientRequestId, message)
+      return null
+    } catch (cause) {
+      failLocal(roomId, clientRequestId, errorMessage(cause))
+      return errorMessage(cause)
+    }
+  }
+
+  /** Retry a failed optimistic message with the SAME clientRequestId. */
+  async function retry(roomId: string, localId: string): Promise<string | null> {
+    const list = messagesOf(roomId)
+    const target = list.find((message) => message.id === localId)
+    if (!target?.clientRequestId) return '这条消息没有可重试的请求标识。'
+    target.pending = true
+    target.failed = false
+    target.errorText = undefined
+    try {
+      const message = await apiSendMessage(roomId, {
+        kind: target.kind === 'decision' ? 'decision' : 'text',
+        text: target.text,
+        data: asRecord(target.data),
+        clientRequestId: target.clientRequestId,
+      })
+      confirmLocal(roomId, target.clientRequestId, message)
+      return null
+    } catch (cause) {
+      failLocal(roomId, target.clientRequestId, errorMessage(cause))
+      return errorMessage(cause)
+    }
+  }
+
+  function confirmLocal(roomId: string, clientRequestId: string, message?: Message): void {
+    const list = messagesOf(roomId)
+    const index = list.findIndex(
+      (item) =>
+        (item.pending || item.failed) &&
+        item.clientRequestId !== undefined &&
+        (item.clientRequestId === clientRequestId || item.clientRequestId.startsWith(`${clientRequestId}#`)),
+    )
+    if (index < 0) {
+      if (message) mergeMessage(roomId, message)
+      return
+    }
+    if (message) {
+      list.splice(index, 1, { ...message, clientRequestId: message.clientRequestId ?? clientRequestId })
+      sortMessages(list)
+      noteLatestSeq(roomId, message.seq)
+      return
+    }
+    const local = list[index]
+    list.splice(index, 1, { ...local, pending: false, failed: false, errorText: undefined })
+  }
+
+  function failLocal(roomId: string, clientRequestId: string, errorText: string): void {
+    const list = messagesOf(roomId)
+    const target = list.find(
+      (item) =>
+        item.clientRequestId !== undefined &&
+        (item.clientRequestId === clientRequestId || item.clientRequestId.startsWith(`${clientRequestId}#`)),
+    )
+    if (!target) return
+    target.pending = false
+    target.failed = true
+    target.errorText = errorText
+  }
+
+  function decisionsOf(roomId: string): ReturnType<typeof decisionsForRoom> {
+    return decisionsForRoom(messagesOf(roomId))
+  }
+
+  async function closeRoom(roomId: string): Promise<string | null> {
+    try {
+      await apiCloseRoom(roomId)
+      const existing = roomsById.value[roomId]
+      if (existing) roomsById.value[roomId] = { ...existing, status: 'closed' }
+      return null
+    } catch (cause) {
+      return errorMessage(cause)
+    }
+  }
+
+  function reset(): void {
+    roomsById.value = {}
+    roomIdsByAgent.value = {}
+    messagesByRoom.value = {}
+    latestSeqByRoom.value = {}
+    roomError.value = {}
+    messagesError.value = {}
+    agentRoomsError.value = {}
+  }
+
+  return {
+    roomsById,
+    roomIdsByAgent,
+    messagesByRoom,
+    latestSeqByRoom,
+    loadingRoom,
+    loadingMessages,
+    roomError,
+    messagesError,
+    agentRoomsLoading,
+    agentRoomsError,
+    messagesOf,
+    latestSeqOf,
+    roomsOf,
+    upsertRoom,
+    loadAgentRooms,
+    loadRoom,
+    loadMessages,
+    syncMessages,
+    applyIncomingMessage,
+    applyRoomUpdate,
+    applyRoomClosed,
+    sendText,
+    sendDecision,
+    retry,
+    decisionsOf,
+    closeRoom,
+    reset,
+  }
+})

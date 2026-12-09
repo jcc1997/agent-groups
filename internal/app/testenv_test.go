@@ -19,6 +19,7 @@ type fakeRuntime struct {
 	mu     sync.Mutex
 	spawns map[string]runtime.AgentSpec
 	sends  []fakeSend
+	stops  []string
 	events chan runtime.Event
 }
 
@@ -48,8 +49,27 @@ func (f *fakeRuntime) Send(_ context.Context, agentID, text string, mode runtime
 }
 
 func (f *fakeRuntime) Cancel(context.Context, string) error { return nil }
-func (f *fakeRuntime) Stop(context.Context, string) error   { return nil }
-func (f *fakeRuntime) Events() <-chan runtime.Event         { return f.events }
+
+func (f *fakeRuntime) Stop(_ context.Context, agentID string) error {
+	f.mu.Lock()
+	f.stops = append(f.stops, agentID)
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeRuntime) Events() <-chan runtime.Event { return f.events }
+
+func (f *fakeRuntime) stopsFor(agentID string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, id := range f.stops {
+		if id == agentID {
+			n++
+		}
+	}
+	return n
+}
 
 func (f *fakeRuntime) sendsFor(agentID string) []fakeSend {
 	f.mu.Lock()
