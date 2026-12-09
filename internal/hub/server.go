@@ -1,62 +1,94 @@
-// Package hub exposes the boss HTTP API and the shared MCP endpoint.
+// Package hub exposes the boss HTTP API, the SSE event stream and the shared
+// MCP endpoint (D1 §4.1 inbound adapters).
 package hub
 
 import (
-	"database/sql"
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
-	"agent-groups/internal/infra/sqlite"
+	"agent-groups/internal/app"
+	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/platform/config"
 	"agent-groups/internal/platform/token"
 )
 
-// Deps are the hub server dependencies.
+// Deps are the hub inbound-layer dependencies.
 type Deps struct {
 	Config  config.Config
-	DB      *sqlite.DB
+	App     *app.App
 	DataDir string
 	Version string
+	Logger  *slog.Logger
 }
 
-// Server serves the boss API (/api/v1) and the MCP endpoint (/mcp).
+// Server serves the boss API (/api/v1), SSE (/api/v1/events) and MCP (/mcp).
 type Server struct {
 	cfg       config.Config
-	db        *sqlite.DB
+	app       *app.App
 	dataDir   string
 	version   string
 	startedAt time.Time
+	log       *slog.Logger
 }
 
 // New builds a hub server.
 func New(d Deps) *Server {
+	logger := d.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
 	return &Server{
 		cfg:       d.Config,
-		db:        d.DB,
+		app:       d.App,
 		dataDir:   d.DataDir,
 		version:   d.Version,
 		startedAt: time.Now().UTC(),
+		log:       logger,
 	}
 }
 
 // Handler returns the HTTP handler tree.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/v1/health", s.handleHealth)
-	mux.Handle("/api/v1/meta", s.requireKind(token.KindBoss, http.HandlerFunc(s.handleMeta)))
-	mux.Handle("/mcp", s.requireKind(token.KindAgent, http.HandlerFunc(s.handleMCP)))
-	return mux
+
+	// Public liveness probe (D3 §3.2).
+	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
+
+	// Boss API (boss token).
+	mux.Handle("GET /api/v1/meta", s.requireBoss(http.HandlerFunc(s.handleMeta)))
+	mux.Handle("GET /api/v1/agents", s.requireBoss(http.HandlerFunc(s.handleListAgents)))
+	mux.Handle("POST /api/v1/agents", s.requireBoss(http.HandlerFunc(s.handleCreateAgent)))
+	mux.Handle("GET /api/v1/agents/{id}", s.requireBoss(http.HandlerFunc(s.handleGetAgent)))
+	mux.Handle("POST /api/v1/agents/{id}/start", s.requireBoss(http.HandlerFunc(s.handleStartAgent)))
+	mux.Handle("POST /api/v1/agents/{id}/stop", s.requireBoss(http.HandlerFunc(s.handleStopAgent)))
+	mux.Handle("PATCH /api/v1/agents/{id}/config", s.requireBoss(http.HandlerFunc(s.handleUpdateAgentConfig)))
+	mux.Handle("GET /api/v1/rooms", s.requireBoss(http.HandlerFunc(s.handleListRooms)))
+	mux.Handle("GET /api/v1/rooms/{id}", s.requireBoss(http.HandlerFunc(s.handleGetRoom)))
+	mux.Handle("GET /api/v1/rooms/{id}/messages", s.requireBoss(http.HandlerFunc(s.handleListMessages)))
+	mux.Handle("POST /api/v1/rooms/{id}/messages", s.requireBoss(http.HandlerFunc(s.handlePostMessage)))
+	mux.Handle("POST /api/v1/rooms/{id}/close", s.requireBoss(http.HandlerFunc(s.handleCloseRoom)))
+	mux.Handle("GET /api/v1/events", s.requireBoss(http.HandlerFunc(s.handleEvents)))
+	mux.Handle("GET /api/v1/todos", s.requireBoss(http.HandlerFunc(s.handleListTodos)))
+
+	// Shared MCP endpoint for all runtimes (agent token, D3 §1).
+	mux.Handle("POST /mcp", s.requireAgent(http.HandlerFunc(s.handleMCP)))
+	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Allow", http.MethodPost)
+		writeError(w, shared.BadArg("POST only"))
+	})
+
+	return s.guardLocalHost(mux)
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", http.MethodGet)
-		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "GET only")
-		return
-	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true,
 		"data": map[string]any{
@@ -68,66 +100,116 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", http.MethodGet)
-		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "GET only")
-		return
-	}
-	schemaVersion, err := s.db.SchemaVersion()
+	out, err := s.app.Meta(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "INTERNAL", "read schema version")
+		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok": true,
-		"data": map[string]any{
-			"version":           s.version,
-			"db_schema_version": schemaVersion,
-			"data_dir":          s.dataDir,
-			"started_at":        s.startedAt.Format(time.RFC3339),
-			// runtime detection lands in M1.
-			"runtimes": map[string]any{},
-		},
-	})
+	writeOK(w, out)
 }
 
-// requireKind authenticates the bearer token and requires the given token kind.
+// ----- auth -----
+
+type identity struct {
+	Kind    string
+	AgentID string
+}
+
+type identityKey struct{}
+
+func identityFrom(ctx context.Context) (identity, bool) {
+	id, ok := ctx.Value(identityKey{}).(identity)
+	return id, ok
+}
+
+func (s *Server) requireBoss(next http.Handler) http.Handler {
+	return s.requireKind(token.KindBoss, next)
+}
+
+func (s *Server) requireAgent(next http.Handler) http.Handler {
+	return s.requireKind(token.KindAgent, next)
+}
+
 func (s *Server) requireKind(kind string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw := bearerToken(r)
 		if raw == "" {
-			writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing bearer token")
+			writeError(w, shared.NewError(shared.CodeUnauthorized, "missing bearer token"))
 			return
 		}
-		var gotKind string
-		var agentID sql.NullString
-		err := s.db.QueryRow(
-			`SELECT kind, agent_id FROM access_tokens WHERE token_hash = ? AND revoked_at IS NULL`,
-			token.Hash(raw),
-		).Scan(&gotKind, &agentID)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid or revoked token")
-			return
-		case err != nil:
-			writeError(w, http.StatusInternalServerError, "INTERNAL", "token lookup failed")
+		info, found, err := s.app.Store().LookupToken(r.Context(), token.Hash(raw))
+		if err != nil {
+			writeError(w, shared.InternalErr("token lookup failed"))
 			return
 		}
-		if gotKind != kind {
-			writeError(w, http.StatusForbidden, "FORBIDDEN", "token kind not allowed here")
+		if !found {
+			writeError(w, shared.NewError(shared.CodeUnauthorized, "invalid or revoked token"))
+			return
+		}
+		if info.Kind != kind {
+			writeError(w, shared.Forbidden("token kind not allowed here"))
+			return
+		}
+		if kind == token.KindAgent && info.AgentID == "" {
+			writeError(w, shared.NewError(shared.CodeUnauthorized, "agent token is not bound to an agent"))
+			return
+		}
+		ctx := context.WithValue(r.Context(), identityKey{}, identity{Kind: info.Kind, AgentID: info.AgentID})
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+// bearerToken reads the token from the Authorization header, falling back to
+// ?token= for browser EventSource-style consumers (D3 §3.1).
+func bearerToken(r *http.Request) string {
+	h := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if strings.HasPrefix(h, prefix) {
+		return strings.TrimSpace(strings.TrimPrefix(h, prefix))
+	}
+	if h == "" || h == "Bearer" {
+		return strings.TrimSpace(r.URL.Query().Get("token"))
+	}
+	return ""
+}
+
+// guardLocalHost blocks DNS-rebinding style requests when the hub binds to
+// loopback (D3 §3.2 "所有写操作校验 token + Origin/Host").
+func (s *Server) guardLocalHost(next http.Handler) http.Handler {
+	if !isLoopbackHost(s.cfg.Server.Host) {
+		return next // server mode: the reverse proxy owns host validation
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hostname := r.Host
+		if h, _, err := net.SplitHostPort(r.Host); err == nil {
+			hostname = h
+		}
+		hostname = strings.Trim(hostname, "[]")
+		if hostname != "" && !isLoopbackHost(hostname) {
+			writeError(w, shared.Forbidden("host is not allowed"))
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
-func bearerToken(r *http.Request) string {
-	h := r.Header.Get("Authorization")
-	const prefix = "Bearer "
-	if !strings.HasPrefix(h, prefix) {
-		return ""
+func isLoopbackHost(host string) bool {
+	if host == "" {
+		return false
 	}
-	return strings.TrimSpace(strings.TrimPrefix(h, prefix))
+	if host == "localhost" {
+		return true
+	}
+	if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil {
+		return ip.IsLoopback()
+	}
+	return false
+}
+
+// ----- transport helpers -----
+
+func writeOK(w http.ResponseWriter, data any) {
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "data": data})
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -136,9 +218,59 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, map[string]any{
+// writeError renders the unified error envelope (D3 §3.1/§4).
+func writeError(w http.ResponseWriter, err error) {
+	if e, ok := shared.AsError(err); ok {
+		writeJSON(w, shared.HTTPStatus(e.Code), map[string]any{"ok": false, "error": e})
+		return
+	}
+	writeJSON(w, http.StatusInternalServerError, map[string]any{
 		"ok":    false,
-		"error": map[string]any{"code": code, "message": message},
+		"error": shared.InternalErr("internal error"),
 	})
 }
+
+// decodeJSON decodes an optional JSON request body into dst.
+func decodeJSON(r *http.Request, dst any) error {
+	if r.Body == nil {
+		return shared.BadArg("request body is required")
+	}
+	defer func() { _ = r.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		return shared.BadArg("read request body failed")
+	}
+	if len(strings.TrimSpace(string(body))) == 0 {
+		return shared.BadArg("request body is required")
+	}
+	if err := json.Unmarshal(body, dst); err != nil {
+		return shared.BadArg("invalid JSON body: " + err.Error())
+	}
+	return nil
+}
+
+func queryInt64(r *http.Request, key string, def int64) int64 {
+	raw := r.URL.Query().Get(key)
+	if raw == "" {
+		return def
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return def
+	}
+	return v
+}
+
+func queryInt(r *http.Request, key string, def int) int {
+	raw := r.URL.Query().Get(key)
+	if raw == "" {
+		return def
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil {
+		return def
+	}
+	return v
+}
+
+var errMethod = errors.New("method not allowed")

@@ -1,5 +1,5 @@
-// Command agent-groups is the single binary: hub (default) and adapter
-// subcommands (D1 §2).
+// Command agent-groups is the single binary: hub (default), adapter and version
+// subcommands (D1 §2/§5).
 package main
 
 import (
@@ -18,11 +18,15 @@ import (
 	"syscall"
 	"time"
 
+	"agent-groups/internal/app"
 	"agent-groups/internal/hub"
+	"agent-groups/internal/infra/detect"
+	"agent-groups/internal/infra/files"
 	"agent-groups/internal/infra/sqlite"
 	"agent-groups/internal/platform/config"
 	"agent-groups/internal/platform/id"
 	"agent-groups/internal/platform/token"
+	runtimemgr "agent-groups/internal/runtime"
 )
 
 var version = "0.1.0-dev"
@@ -40,7 +44,7 @@ func run(args []string) error {
 		case "hub":
 			return runHub(args[1:])
 		case "adapter":
-			return fmt.Errorf("adapter subcommand is not implemented yet (M1)")
+			return fmt.Errorf("adapter subcommand wiring lands with the runtime adapters (M1/M4)")
 		case "version":
 			fmt.Println(version)
 			return nil
@@ -110,21 +114,49 @@ func runHub(args []string) error {
 		return err
 	}
 
-	srv := hub.New(hub.Deps{Config: cfg, DB: db, DataDir: dataDir, Version: version})
 	addr := net.JoinHostPort(cfg.Server.Host, fmt.Sprintf("%d", cfg.Server.Port))
+	mcpURL := mcpEndpointURL(cfg.Server.Host, cfg.Server.Port)
+
+	// runtime manager: one per hub, implements runtime.Port (D1 §5.1).
+	manager := runtimemgr.NewManager(runtimemgr.ManagerDeps{
+		DataDir: dataDir,
+		Version: version,
+		Logger:  slog.Default(),
+	})
+	if err := manager.Err(); err != nil {
+		return fmt.Errorf("runtime manager: %w", err)
+	}
+	defer func() { _ = manager.Close() }()
+
+	store := db.NewStore()
+	application := app.New(app.Deps{
+		Store:          store,
+		Runtime:        manager,
+		Detector:       detect.New(),
+		Knowledge:      files.NewKnowledgeWriter(dataDir),
+		DataDir:        dataDir,
+		Version:        version,
+		MCPURL:         mcpURL,
+		DeliveryWindow: 0, // default delivery.windowMs (1000ms)
+		Logger:         slog.Default(),
+	})
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	application.Start(ctx)
+
+	srv := hub.New(hub.Deps{Config: cfg, App: application, DataDir: dataDir, Version: version, Logger: slog.Default()})
 	httpSrv := &http.Server{
 		Addr:              addr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
 	errCh := make(chan error, 1)
 	go func() { errCh <- httpSrv.ListenAndServe() }()
 
 	fmt.Printf("agent-groups %s listening at http://%s\n", version, addr)
+	fmt.Printf("MCP endpoint: %s\n", mcpURL)
 	if rawBossToken != "" {
 		fmt.Printf("open: http://%s/?token=%s\n", addr, rawBossToken)
 		fmt.Println("(boss token is shown only once; keep it safe)")
@@ -132,9 +164,10 @@ func runHub(args []string) error {
 
 	select {
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = httpSrv.Shutdown(shutdownCtx)
+		application.Shutdown(shutdownCtx)
 		return nil
 	case err := <-errCh:
 		if errors.Is(err, http.ErrServerClosed) {
@@ -156,6 +189,14 @@ func resolveDataDir(flagValue string) (string, error) {
 		return "", fmt.Errorf("resolve home dir: %w", err)
 	}
 	return filepath.Join(home, ".agent-groups"), nil
+}
+
+// mcpEndpointURL is the shared MCP URL injected into every runtime (D3 §1.1).
+func mcpEndpointURL(host string, port int) string {
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, fmt.Sprintf("%d", port)) + "/mcp"
 }
 
 // ensureBossToken creates the first boss token on first run and returns the raw

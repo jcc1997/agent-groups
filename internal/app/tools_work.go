@@ -1,0 +1,664 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+
+	"agent-groups/internal/domain/ports"
+	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/domain/todos"
+	"agent-groups/internal/domain/work"
+	"agent-groups/internal/platform/id"
+)
+
+// registerWorkTools adds the M3 work-domain tools and project/requirement/task
+// read/create/update surface (D3 §2.1).
+func registerWorkTools() {
+	registerTool("project_create", "创建项目（leader 专用）。", `{
+		"type":"object","properties":{
+			"name":{"type":"string"},
+			"description":{"type":"string"}
+		},"required":["name"],"additionalProperties":false}`, toolProjectCreate)
+	registerTool("project_read", "读取项目详情（含需求列表）。", `{
+		"type":"object","properties":{"projectId":{"type":"string"}},"required":["projectId"],"additionalProperties":false}`, toolProjectRead)
+	registerTool("project_update", "更新项目（leader 专用）。", `{
+		"type":"object","properties":{
+			"projectId":{"type":"string"},
+			"name":{"type":"string"},
+			"description":{"type":"string"},
+			"status":{"type":"string","enum":["active","archived"]}
+		},"required":["projectId"],"additionalProperties":false}`, toolProjectUpdate)
+	registerTool("project_list", "列出项目。", `{"type":"object","properties":{},"additionalProperties":false}`, toolProjectList)
+	registerTool("requirement_create", "创建需求（leader 专用；owner 为当前 leader）。", `{
+		"type":"object","properties":{
+			"projectId":{"type":"string"},
+			"title":{"type":"string"},
+			"goal":{"type":"string"},
+			"acceptance":{"type":"string"},
+			"constraints":{"type":"string"}
+		},"required":["projectId","title"],"additionalProperties":false}`, toolRequirementCreate)
+	registerTool("requirement_read", "读取需求详情（含任务列表）。", `{
+		"type":"object","properties":{"requirementId":{"type":"string"}},"required":["requirementId"],"additionalProperties":false}`, toolRequirementRead)
+	registerTool("requirement_update", "更新需求（leader 专用）。", `{
+		"type":"object","properties":{
+			"requirementId":{"type":"string"},
+			"title":{"type":"string"},
+			"goal":{"type":"string"},
+			"acceptance":{"type":"string"},
+			"constraints":{"type":"string"},
+			"status":{"type":"string","enum":["draft","open","accepting","accepted","rejected","closed","cancelled"]}
+		},"required":["requirementId"],"additionalProperties":false}`, toolRequirementUpdate)
+	registerTool("task_create", "创建任务（leader 专用）。", `{
+		"type":"object","properties":{
+			"requirementId":{"type":"string"},
+			"title":{"type":"string"},
+			"description":{"type":"string"},
+			"ownerAgentId":{"type":"string"},
+			"branch":{"type":"string"}
+		},"required":["requirementId","title"],"additionalProperties":false}`, toolTaskCreate)
+	registerTool("task_read", "读取任务详情。", `{
+		"type":"object","properties":{"taskId":{"type":"string"}},"required":["taskId"],"additionalProperties":false}`, toolTaskRead)
+	registerTool("task_update", "更新任务（leader 或任务 owner）。", `{
+		"type":"object","properties":{
+			"taskId":{"type":"string"},
+			"title":{"type":"string"},
+			"description":{"type":"string"},
+			"status":{"type":"string","enum":["backlog","in_progress","blocked","done","cancelled"]},
+			"ownerAgentId":{"type":"string"},
+			"branch":{"type":"string"},
+			"mrUrl":{"type":"string"}
+		},"required":["taskId"],"additionalProperties":false}`, toolTaskUpdate)
+	registerTool("task_list", "列出某个需求下的任务。", `{
+		"type":"object","properties":{"requirementId":{"type":"string"}},"required":["requirementId"],"additionalProperties":false}`, toolTaskList)
+}
+
+// ----- acceptance -----
+
+// toolAcceptanceSubmit creates the acceptance room + first acceptance card +
+// todo in one transaction (M3, D3 §2.4 acceptance_submit).
+func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var in shared.AcceptanceSubmitInput
+	if derr := decodeArgs(raw, &in); derr != nil {
+		return nil, derr
+	}
+	if strings.TrimSpace(in.RequirementID) == "" {
+		return nil, shared.BadArg("requirementId is required")
+	}
+	if strings.TrimSpace(in.Summary) == "" {
+		return nil, shared.BadArg("summary is required")
+	}
+	agent, err := loadAgent(ctx, a, agentID)
+	if err != nil {
+		return nil, err
+	}
+	if agent.Role != shared.RoleLeader {
+		return nil, shared.Forbidden("acceptance_submit is only allowed for leaders")
+	}
+	req, found, err := a.store.GetRequirement(ctx, in.RequirementID)
+	if err != nil {
+		return nil, internal(err)
+	}
+	if !found {
+		return nil, shared.NotFound("requirement not found")
+	}
+	if work.RequirementClosed(req.Status) {
+		return nil, shared.Conflict("requirement is already closed or accepted")
+	}
+	if req.OwnerAgentID != "" && req.OwnerAgentID != agentID {
+		return nil, shared.Forbidden("requirement belongs to another leader")
+	}
+	if _, ok, err := a.store.GetProject(ctx, req.ProjectID); err != nil {
+		return nil, internal(err)
+	} else if !ok {
+		return nil, shared.NotFound("project not found")
+	}
+	if pending, ok, err := a.store.PendingTodo(ctx, agentID); err != nil {
+		return nil, internal(err)
+	} else if ok {
+		return nil, shared.NewError(shared.CodeTodoExists, "leader already has a pending todo").
+			WithHint("current todo: " + pending.Kind + "; resolve it before submitting acceptance")
+	}
+
+	evidenceJSON, _ := json.Marshal(in.Evidence)
+	if len(in.Evidence) == 0 {
+		evidenceJSON = []byte("[]")
+	}
+
+	var (
+		room       shared.Room
+		card       shared.Message
+		todo       shared.Todo
+		acceptance shared.Acceptance
+	)
+	now := nowString()
+	roomID := id.New("room")
+	cardID := id.New("msg")
+	round := req.AcceptanceRound + 1
+	room = shared.Room{
+		ID:            roomID,
+		Kind:          shared.RoomAcceptance,
+		Title:         "验收：" + req.Title,
+		RequirementID: req.ID,
+		Status:        shared.RoomOpen,
+		CreatedAt:     now,
+	}
+	card = shared.Message{
+		ID:         cardID,
+		RoomID:     roomID,
+		Seq:        1,
+		AuthorID:   agentID,
+		AuthorKind: shared.RoleLeader,
+		Text:       in.Summary,
+		Kind:       shared.MessageAcceptance,
+		Data: json.RawMessage(jsonString(map[string]any{
+			"requirementId": req.ID,
+			"summary":       in.Summary,
+			"howVerified":   in.HowVerified,
+			"evidence":      in.Evidence,
+			"knownLimits":   in.KnownLimits,
+			"branch":        in.Branch,
+			"round":         round,
+		})),
+		Mentions:  json.RawMessage("[]"),
+		CreatedAt: now,
+	}
+	acceptance = shared.Acceptance{
+		ID:            cardID,
+		RequirementID: req.ID,
+		LeaderID:      agentID,
+		RoomID:        roomID,
+		Summary:       in.Summary,
+		Branch:        in.Branch,
+		Evidence:      string(evidenceJSON),
+		Round:         round,
+		Status:        shared.AcceptanceSubmitted,
+		CreatedAt:     now,
+	}
+	todo = shared.Todo{
+		ID:       id.New("todo"),
+		LeaderID: agentID,
+		Kind:     shared.TodoAcceptance,
+		Title:    truncateTitle("验收：" + req.Title),
+		RefID:    cardID,
+		Context: todos.BuildContext(todos.CardContext{
+			RoomID:        roomID,
+			RoomKind:      shared.RoomAcceptance,
+			CardID:        cardID,
+			Kind:          shared.MessageAcceptance,
+			Summary:       in.Summary,
+			Branch:        in.Branch,
+			RequirementID: req.ID,
+		}),
+		Status:    shared.TodoPending,
+		CreatedAt: now,
+	}
+
+	err = a.store.WithTx(ctx, func(q ports.Queries) error {
+		members := []shared.RoomMember{
+			{ID: id.New("mbr"), RoomID: roomID, Role: shared.RoleBoss, DisplayName: "Boss", JoinedAt: now},
+			{ID: id.New("mbr"), RoomID: roomID, AgentID: agentID, Role: shared.RoleLeader, DisplayName: agent.Name, JoinedAt: now},
+		}
+		if err := q.CreateRoom(ctx, room, members); err != nil {
+			return err
+		}
+		if err := q.InsertMessage(ctx, card); err != nil {
+			return err
+		}
+		if err := q.InsertAcceptance(ctx, acceptance); err != nil {
+			return err
+		}
+		if err := q.InsertTodo(ctx, todo); err != nil {
+			return err
+		}
+		req.Status = shared.RequirementAccepting
+		req.AcceptanceRound = round
+		req.UpdatedAt = now
+		if err := q.UpdateRequirement(ctx, req); err != nil {
+			return err
+		}
+		return q.InsertAudit(ctx, agentID, "acceptance.submit", cardID,
+			jsonString(map[string]any{"requirementId": req.ID, "roomId": roomID, "round": round}), now)
+	})
+	if err != nil {
+		if e, ok := shared.AsError(err); ok {
+			return nil, e
+		}
+		return nil, internal(err)
+	}
+
+	a.publish("room.updated", map[string]any{"room": room})
+	a.publish("message.created", map[string]any{"roomId": roomID, "message": card})
+	a.publish("todo.created", map[string]any{"todo": todo})
+	return map[string]any{
+		"acceptanceId": cardID,
+		"roomId":       roomID,
+		"messageId":    cardID,
+		"round":        round,
+	}, nil
+}
+
+func truncateTitle(s string) string {
+	if len(s) <= todos.TitleMaxLen {
+		return s
+	}
+	return s[:todos.TitleMaxLen]
+}
+
+// ----- project tools -----
+
+func toolProjectCreate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	agent, err := loadAgent(ctx, a, agentID)
+	if err != nil {
+		return nil, err
+	}
+	if agent.Role != shared.RoleLeader {
+		return nil, shared.Forbidden("project_create is only allowed for leaders")
+	}
+	if verr := work.ValidateProjectCreate(args.Name); verr != nil {
+		return nil, verr
+	}
+	now := nowString()
+	p := shared.Project{
+		ID:          id.New("proj"),
+		Name:        strings.TrimSpace(args.Name),
+		Description: args.Description,
+		Status:      shared.ProjectActive,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if err := a.store.CreateProject(ctx, p); err != nil {
+		return nil, internal(err)
+	}
+	a.audit(ctx, a.store, agentID, "project.create", p.ID, map[string]any{"name": p.Name})
+	return p, nil
+}
+
+func toolProjectRead(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		ProjectID string `json:"projectId"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	if args.ProjectID == "" {
+		return nil, shared.BadArg("projectId is required")
+	}
+	if _, err := loadAgent(ctx, a, agentID); err != nil {
+		return nil, err
+	}
+	p, found, err := a.store.GetProject(ctx, args.ProjectID)
+	if err != nil {
+		return nil, internal(err)
+	}
+	if !found {
+		return nil, shared.NotFound("project not found")
+	}
+	requirements, err := a.store.ListRequirements(ctx, p.ID)
+	if err != nil {
+		return nil, internal(err)
+	}
+	return map[string]any{"project": p, "requirements": requirements}, nil
+}
+
+func toolProjectUpdate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		ProjectID   string  `json:"projectId"`
+		Name        *string `json:"name"`
+		Description *string `json:"description"`
+		Status      *string `json:"status"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	agent, err := loadAgent(ctx, a, agentID)
+	if err != nil {
+		return nil, err
+	}
+	if agent.Role != shared.RoleLeader {
+		return nil, shared.Forbidden("project_update is only allowed for leaders")
+	}
+	p, found, err := a.store.GetProject(ctx, args.ProjectID)
+	if err != nil {
+		return nil, internal(err)
+	}
+	if !found {
+		return nil, shared.NotFound("project not found")
+	}
+	if args.Name != nil {
+		if verr := work.ValidateProjectCreate(*args.Name); verr != nil {
+			return nil, verr
+		}
+		p.Name = *args.Name
+	}
+	if args.Description != nil {
+		p.Description = *args.Description
+	}
+	if args.Status != nil {
+		if verr := work.ValidateProjectPatch(true, *args.Status); verr != nil {
+			return nil, verr
+		}
+		p.Status = *args.Status
+	}
+	p.UpdatedAt = nowString()
+	if err := a.store.UpdateProject(ctx, p); err != nil {
+		return nil, internal(err)
+	}
+	return p, nil
+}
+
+func toolProjectList(ctx context.Context, a *App, agentID string, _ json.RawMessage) (any, error) {
+	if _, err := loadAgent(ctx, a, agentID); err != nil {
+		return nil, err
+	}
+	list, err := a.store.ListProjects(ctx)
+	if err != nil {
+		return nil, internal(err)
+	}
+	return map[string]any{"projects": list}, nil
+}
+
+// ----- requirement tools -----
+
+func toolRequirementCreate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		ProjectID   string `json:"projectId"`
+		Title       string `json:"title"`
+		Goal        string `json:"goal"`
+		Acceptance  string `json:"acceptance"`
+		Constraints string `json:"constraints"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	agent, err := loadAgent(ctx, a, agentID)
+	if err != nil {
+		return nil, err
+	}
+	if agent.Role != shared.RoleLeader {
+		return nil, shared.Forbidden("requirement_create is only allowed for leaders")
+	}
+	in := work.RequirementInput{ProjectID: args.ProjectID, Title: args.Title, Goal: args.Goal, Acceptance: args.Acceptance, Constraints: args.Constraints}
+	if verr := work.ValidateRequirementCreate(in); verr != nil {
+		return nil, verr
+	}
+	if _, found, err := a.store.GetProject(ctx, args.ProjectID); err != nil {
+		return nil, internal(err)
+	} else if !found {
+		return nil, shared.NotFound("project not found")
+	}
+	now := nowString()
+	r := shared.Requirement{
+		ID:           id.New("req"),
+		ProjectID:    args.ProjectID,
+		Title:        strings.TrimSpace(args.Title),
+		Goal:         args.Goal,
+		Acceptance:   args.Acceptance,
+		Constraints:  args.Constraints,
+		OwnerAgentID: agentID,
+		Status:       shared.RequirementOpen,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+	if err := a.store.CreateRequirement(ctx, r); err != nil {
+		return nil, internal(err)
+	}
+	a.audit(ctx, a.store, agentID, "requirement.create", r.ID, map[string]any{"projectId": r.ProjectID})
+	return r, nil
+}
+
+func toolRequirementRead(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		RequirementID string `json:"requirementId"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	if args.RequirementID == "" {
+		return nil, shared.BadArg("requirementId is required")
+	}
+	if _, err := loadAgent(ctx, a, agentID); err != nil {
+		return nil, err
+	}
+	r, found, err := a.store.GetRequirement(ctx, args.RequirementID)
+	if err != nil {
+		return nil, internal(err)
+	}
+	if !found {
+		return nil, shared.NotFound("requirement not found")
+	}
+	tasks, err := a.store.ListTasks(ctx, r.ID)
+	if err != nil {
+		return nil, internal(err)
+	}
+	return map[string]any{"requirement": r, "tasks": tasks}, nil
+}
+
+func toolRequirementUpdate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		RequirementID string  `json:"requirementId"`
+		Title         *string `json:"title"`
+		Goal          *string `json:"goal"`
+		Acceptance    *string `json:"acceptance"`
+		Constraints   *string `json:"constraints"`
+		Status        *string `json:"status"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	agent, err := loadAgent(ctx, a, agentID)
+	if err != nil {
+		return nil, err
+	}
+	r, found, err := a.store.GetRequirement(ctx, args.RequirementID)
+	if err != nil {
+		return nil, internal(err)
+	}
+	if !found {
+		return nil, shared.NotFound("requirement not found")
+	}
+	if !work.CanEdit(agent.Role, agentID, r.OwnerAgentID) {
+		return nil, shared.Forbidden("only the owning leader can update this requirement")
+	}
+	if args.Status != nil {
+		if verr := work.ValidateRequirementPatch(true, *args.Status, "", false); verr != nil {
+			return nil, verr
+		}
+		r.Status = *args.Status
+	}
+	if args.Title != nil {
+		if verr := work.ValidateRequirementPatch(false, "", *args.Title, true); verr != nil {
+			return nil, verr
+		}
+		r.Title = *args.Title
+	}
+	if args.Goal != nil {
+		r.Goal = *args.Goal
+	}
+	if args.Acceptance != nil {
+		r.Acceptance = *args.Acceptance
+	}
+	if args.Constraints != nil {
+		r.Constraints = *args.Constraints
+	}
+	r.UpdatedAt = nowString()
+	if err := a.store.UpdateRequirement(ctx, r); err != nil {
+		return nil, internal(err)
+	}
+	return r, nil
+}
+
+// ----- task tools -----
+
+func toolTaskCreate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		RequirementID string `json:"requirementId"`
+		Title         string `json:"title"`
+		Description   string `json:"description"`
+		OwnerAgentID  string `json:"ownerAgentId"`
+		Branch        string `json:"branch"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	agent, err := loadAgent(ctx, a, agentID)
+	if err != nil {
+		return nil, err
+	}
+	if agent.Role != shared.RoleLeader {
+		return nil, shared.Forbidden("task_create is only allowed for leaders")
+	}
+	if verr := work.ValidateTaskCreate(work.TaskInput{RequirementID: args.RequirementID, Title: args.Title, Description: args.Description}); verr != nil {
+		return nil, verr
+	}
+	if _, found, err := a.store.GetRequirement(ctx, args.RequirementID); err != nil {
+		return nil, internal(err)
+	} else if !found {
+		return nil, shared.NotFound("requirement not found")
+	}
+	owner := args.OwnerAgentID
+	if owner == "" {
+		owner = agentID
+	} else if _, found, err := a.store.GetAgent(ctx, owner); err != nil {
+		return nil, internal(err)
+	} else if !found {
+		return nil, shared.NotFound("owner agent not found")
+	}
+	now := nowString()
+	t := shared.Task{
+		ID:            id.New("task"),
+		RequirementID: args.RequirementID,
+		Title:         strings.TrimSpace(args.Title),
+		Description:   args.Description,
+		Status:        shared.TaskBacklog,
+		OwnerAgentID:  owner,
+		Branch:        args.Branch,
+		MRURL:         "",
+		DependsOn:     "[]",
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}
+	if err := a.store.CreateTask(ctx, t); err != nil {
+		return nil, internal(err)
+	}
+	a.audit(ctx, a.store, agentID, "task.create", t.ID, map[string]any{"requirementId": t.RequirementID})
+	return t, nil
+}
+
+func toolTaskRead(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		TaskID string `json:"taskId"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	if args.TaskID == "" {
+		return nil, shared.BadArg("taskId is required")
+	}
+	if _, err := loadAgent(ctx, a, agentID); err != nil {
+		return nil, err
+	}
+	t, found, err := a.store.GetTask(ctx, args.TaskID)
+	if err != nil {
+		return nil, internal(err)
+	}
+	if !found {
+		return nil, shared.NotFound("task not found")
+	}
+	return t, nil
+}
+
+func toolTaskUpdate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		TaskID       string  `json:"taskId"`
+		Title        *string `json:"title"`
+		Description  *string `json:"description"`
+		Status       *string `json:"status"`
+		OwnerAgentID *string `json:"ownerAgentId"`
+		Branch       *string `json:"branch"`
+		MRURL        *string `json:"mrUrl"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	agent, err := loadAgent(ctx, a, agentID)
+	if err != nil {
+		return nil, err
+	}
+	t, found, err := a.store.GetTask(ctx, args.TaskID)
+	if err != nil {
+		return nil, internal(err)
+	}
+	if !found {
+		return nil, shared.NotFound("task not found")
+	}
+	if !work.CanEdit(agent.Role, agentID, t.OwnerAgentID) {
+		return nil, shared.Forbidden("only the task owner or a leader can update this task")
+	}
+	if args.Status != nil {
+		if verr := work.ValidateTaskPatch(true, *args.Status, false, ""); verr != nil {
+			return nil, verr
+		}
+		t.Status = *args.Status
+	}
+	if args.Title != nil {
+		if verr := work.ValidateTaskPatch(false, "", true, *args.Title); verr != nil {
+			return nil, verr
+		}
+		t.Title = *args.Title
+	}
+	if args.Description != nil {
+		if len(*args.Description) > work.DescriptionMaxLen {
+			return nil, shared.BadArg("description is too long")
+		}
+		t.Description = *args.Description
+	}
+	if args.OwnerAgentID != nil {
+		if *args.OwnerAgentID != "" {
+			if _, found, err := a.store.GetAgent(ctx, *args.OwnerAgentID); err != nil {
+				return nil, internal(err)
+			} else if !found {
+				return nil, shared.NotFound("owner agent not found")
+			}
+		}
+		t.OwnerAgentID = *args.OwnerAgentID
+	}
+	if args.Branch != nil {
+		t.Branch = *args.Branch
+	}
+	if args.MRURL != nil {
+		t.MRURL = *args.MRURL
+	}
+	t.UpdatedAt = nowString()
+	if err := a.store.UpdateTask(ctx, t); err != nil {
+		return nil, internal(err)
+	}
+	return t, nil
+}
+
+func toolTaskList(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		RequirementID string `json:"requirementId"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	if args.RequirementID == "" {
+		return nil, shared.BadArg("requirementId is required")
+	}
+	if _, err := loadAgent(ctx, a, agentID); err != nil {
+		return nil, err
+	}
+	list, err := a.store.ListTasks(ctx, args.RequirementID)
+	if err != nil {
+		return nil, internal(err)
+	}
+	return map[string]any{"tasks": list}, nil
+}

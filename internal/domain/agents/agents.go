@@ -1,0 +1,123 @@
+// Package agents holds agent-domain rules: input validation, lifecycle
+// transitions and config merge semantics (D1 §3.2 agents, D4 agents tables).
+//
+// It does not touch storage, HTTP or runtimes; the application layer
+// orchestrates those through ports.
+package agents
+
+import (
+	"encoding/json"
+	"strings"
+
+	"agent-groups/internal/domain/shared"
+)
+
+// NameMaxLen is the maximum display name length.
+const NameMaxLen = 120
+
+// ValidateCreate validates POST /api/v1/agents input for a leader (M1).
+func ValidateCreate(in shared.CreateAgentInput) *shared.Error {
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return shared.BadArg("name is required")
+	}
+	if len(name) > NameMaxLen {
+		return shared.BadArg("name is too long")
+	}
+	if in.Runtime == "" {
+		return shared.BadArg("runtime is required (dsh|codex|claude|pi)")
+	}
+	if !shared.IsRuntime(in.Runtime) {
+		return shared.BadArg("unsupported runtime " + in.Runtime + " (want dsh|codex|claude|pi; fake for dev/E2E)")
+	}
+	if in.Config != nil && len(in.Config) > 0 && !json.Valid(in.Config) {
+		return shared.BadArg("config must be a JSON object")
+	}
+	return nil
+}
+
+// ValidStatus reports whether status is a known agent lifecycle state.
+func ValidStatus(status string) bool {
+	switch status {
+	case shared.AgentCreated, shared.AgentStarting, shared.AgentIdle, shared.AgentRunning,
+		shared.AgentStalled, shared.AgentStopped, shared.AgentError, shared.AgentArchived:
+		return true
+	}
+	return false
+}
+
+// CanTransition enforces the agent state machine (D1 §5.2).
+func CanTransition(from, to string) bool {
+	if from == to {
+		return true
+	}
+	switch from {
+	case shared.AgentCreated:
+		return to == shared.AgentStarting || to == shared.AgentStopped || to == shared.AgentArchived
+	case shared.AgentStarting:
+		return to == shared.AgentIdle || to == shared.AgentRunning || to == shared.AgentError || to == shared.AgentStopped
+	case shared.AgentIdle:
+		return to == shared.AgentRunning || to == shared.AgentStopped || to == shared.AgentError || to == shared.AgentStalled
+	case shared.AgentRunning:
+		return to == shared.AgentIdle || to == shared.AgentStopped || to == shared.AgentError || to == shared.AgentStalled
+	case shared.AgentStalled:
+		return to == shared.AgentIdle || to == shared.AgentRunning || to == shared.AgentStopped || to == shared.AgentError
+	case shared.AgentStopped:
+		return to == shared.AgentStarting || to == shared.AgentArchived
+	case shared.AgentError:
+		return to == shared.AgentStarting || to == shared.AgentStopped || to == shared.AgentArchived
+	case shared.AgentArchived:
+		return false
+	}
+	return false
+}
+
+// StatusFromRuntimeEvent maps a normalized runtime event to an agent status.
+// It returns "" when the event carries no status change.
+func StatusFromRuntimeEvent(typ, status string) string {
+	switch typ {
+	case "ready":
+		return shared.AgentIdle
+	case "turn.started":
+		return shared.AgentRunning
+	case "turn.finished":
+		return shared.AgentIdle
+	case "status":
+		if ValidStatus(status) {
+			return status
+		}
+		return ""
+	case "fatal":
+		return shared.AgentError
+	}
+	return ""
+}
+
+// MergeConfig shallow-merges patch over base; nil values in patch delete keys
+// (JSON merge-patch semantics). A nil/empty base starts from "{}".
+func MergeConfig(base, patch json.RawMessage) (json.RawMessage, *shared.Error) {
+	merged := map[string]json.RawMessage{}
+	if len(base) > 0 {
+		if err := json.Unmarshal(base, &merged); err != nil {
+			return nil, shared.InternalErr("stored agent config is not a JSON object")
+		}
+	}
+	if len(patch) > 0 {
+		var p map[string]json.RawMessage
+		if err := json.Unmarshal(patch, &p); err != nil {
+			return nil, shared.BadArg("config must be a JSON object")
+		}
+		for k, v := range p {
+			if len(v) == 0 || string(v) == "null" {
+				delete(merged, k)
+				continue
+			}
+			merged[k] = v
+		}
+	}
+	out, err := json.Marshal(merged)
+	if err != nil {
+		return nil, shared.InternalErr("encode agent config")
+	}
+	return out, nil
+}

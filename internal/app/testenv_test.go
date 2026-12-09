@@ -1,0 +1,181 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/infra/files"
+	"agent-groups/internal/infra/sqlite"
+	"agent-groups/internal/runtime"
+)
+
+// fakeRuntime implements runtime.Port for application-layer tests.
+type fakeRuntime struct {
+	mu     sync.Mutex
+	spawns map[string]runtime.AgentSpec
+	sends  []fakeSend
+	events chan runtime.Event
+}
+
+type fakeSend struct {
+	agentID string
+	text    string
+	mode    runtime.Mode
+}
+
+func newFakeRuntime() *fakeRuntime {
+	return &fakeRuntime{spawns: map[string]runtime.AgentSpec{}, events: make(chan runtime.Event, 64)}
+}
+
+func (f *fakeRuntime) Spawn(_ context.Context, spec runtime.AgentSpec) error {
+	f.mu.Lock()
+	f.spawns[spec.AgentID] = spec
+	f.mu.Unlock()
+	f.events <- runtime.Event{Type: runtime.EventReady, AgentID: spec.AgentID, Status: shared.AgentIdle}
+	return nil
+}
+
+func (f *fakeRuntime) Send(_ context.Context, agentID, text string, mode runtime.Mode) (runtime.Mode, error) {
+	f.mu.Lock()
+	f.sends = append(f.sends, fakeSend{agentID: agentID, text: text, mode: mode})
+	f.mu.Unlock()
+	return mode, nil
+}
+
+func (f *fakeRuntime) Cancel(context.Context, string) error { return nil }
+func (f *fakeRuntime) Stop(context.Context, string) error   { return nil }
+func (f *fakeRuntime) Events() <-chan runtime.Event         { return f.events }
+
+func (f *fakeRuntime) sendsFor(agentID string) []fakeSend {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]fakeSend, 0, len(f.sends))
+	for _, s := range f.sends {
+		if s.agentID == agentID {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+type appEnv struct {
+	t     *testing.T
+	app   *App
+	store *sqlite.Store
+	rt    *fakeRuntime
+	dir   string
+}
+
+func newAppEnv(t *testing.T) *appEnv {
+	t.Helper()
+	return newAppEnvWindow(t, 20*time.Millisecond)
+}
+
+func newAppEnvWindow(t *testing.T, window time.Duration) *appEnv {
+	t.Helper()
+	dir := t.TempDir()
+	db, err := sqlite.Open(filepath.Join(dir, "hub.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	store := db.NewStore()
+	rt := newFakeRuntime()
+	a := New(Deps{
+		Store:          store,
+		Runtime:        rt,
+		DataDir:        dir,
+		Version:        "test",
+		MCPURL:         "http://127.0.0.1:4517/mcp",
+		DeliveryWindow: window,
+		Knowledge:      files.NewKnowledgeWriter(dir),
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	a.Start(ctx)
+	t.Cleanup(func() {
+		cancel()
+		shutdown, c := context.WithTimeout(context.Background(), 2*time.Second)
+		defer c()
+		a.Shutdown(shutdown)
+	})
+	return &appEnv{t: t, app: a, store: store, rt: rt, dir: dir}
+}
+
+func (e *appEnv) createLeader(name string) (agentID, token, roomID string) {
+	e.t.Helper()
+	result, err := e.app.CreateLeader(context.Background(), shared.CreateAgentInput{
+		Name: name, Runtime: shared.RuntimeDSH, Model: "test-model",
+	})
+	if err != nil {
+		e.t.Fatalf("create leader: %v", err)
+	}
+	return result.Agent.ID, result.Token, result.RoomID
+}
+
+// callTool executes an MCP tool handler directly.
+func (e *appEnv) callTool(agentID, tool string, args any) (any, *shared.Error) {
+	e.t.Helper()
+	raw, err := json.Marshal(args)
+	if err != nil {
+		e.t.Fatalf("marshal args: %v", err)
+	}
+	data, cerr := e.app.CallTool(context.Background(), agentID, tool, raw)
+	if cerr != nil {
+		sharedErr, ok := shared.AsError(cerr)
+		if !ok {
+			e.t.Fatalf("tool %s returned non-domain error: %v", tool, cerr)
+		}
+		return nil, sharedErr
+	}
+	// Normalize through JSON to assert on the wire shape, not Go values.
+	encoded, err := json.Marshal(data)
+	if err != nil {
+		e.t.Fatalf("encode tool result: %v", err)
+	}
+	var normalized any
+	if err := json.Unmarshal(encoded, &normalized); err != nil {
+		e.t.Fatalf("decode tool result: %v", err)
+	}
+	return normalized, nil
+}
+
+func (e *appEnv) bossText(roomID, text, clientRequestID string) (shared.Message, error) {
+	return e.app.BossSendMessage(context.Background(), roomID, shared.BossMessageInput{
+		Kind: shared.MessageText, Text: text, ClientRequestID: clientRequestID,
+	})
+}
+
+func (e *appEnv) waitSends(agentID string, n int) []fakeSend {
+	e.t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if sends := e.rt.sendsFor(agentID); len(sends) >= n {
+			return sends
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return e.rt.sendsFor(agentID)
+}
+
+func (e *appEnv) pendingTodos(leaderID string) []shared.Todo {
+	e.t.Helper()
+	list, err := e.app.ListTodos(context.Background(), shared.TodoPending, leaderID)
+	if err != nil {
+		e.t.Fatalf("list todos: %v", err)
+	}
+	return list
+}
+
+func (e *appEnv) agent(agentID string) shared.Agent {
+	e.t.Helper()
+	agent, found, err := e.store.GetAgent(context.Background(), agentID)
+	if err != nil || !found {
+		e.t.Fatalf("get agent %s: found=%v err=%v", agentID, found, err)
+	}
+	return agent
+}

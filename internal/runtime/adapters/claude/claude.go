@@ -1,0 +1,1059 @@
+// Package claude is the Claude Code runtime adapter (D2 §3.3). It drives one
+// long-lived `claude -p --input-format stream-json --output-format stream-json
+// --verbose` child process and translates the hub's stdio JSONL contract
+// (D2 §1.2) into user messages, stream-json events and process control.
+//
+// Steering: a user message written while a turn is in flight is injected by
+// Claude Code at the next step boundary of that same turn (running tools are not
+// aborted). A mid-turn followup is queued by the adapter and runs as its own
+// next turn. A steer that arrives when idle starts a turn; the applied mode is
+// reported explicitly (never silently degraded).
+package claude
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+	"unicode/utf8"
+
+	"agent-groups/internal/runtime/adapterproto"
+	"agent-groups/internal/runtime/adapters/adapterutil"
+)
+
+// Name is the runtime id.
+const Name = "claude"
+
+const (
+	adapterVersion = "1.0.0"
+
+	defaultModel = "haiku"
+
+	defaultTurnTimeout = 175 * time.Second
+	maxTurnTimeout     = 180 * time.Second
+
+	startupGrace       = 250 * time.Millisecond
+	resumeStartupGrace = 1200 * time.Millisecond
+	shutdownGrace      = 2 * time.Second
+
+	maxQueuedSends = 8
+)
+
+// Config is the adapter config document: the D2 §4 base fields plus Claude
+// specific optional extensions.
+type Config struct {
+	adapterproto.Config
+	ClaudeBin     string   `json:"claudeBin,omitempty"`
+	TurnTimeoutMs int      `json:"turnTimeoutMs,omitempty"`
+	Tools         []string `json:"tools,omitempty"`
+	AllowedTools  []string `json:"allowedTools,omitempty"`
+	StreamDeltas  *bool    `json:"streamDeltas,omitempty"`
+}
+
+// claudeEvent is the subset of Claude Code stream-json output we understand.
+type claudeEvent struct {
+	Type              string   `json:"type"`
+	Subtype           string   `json:"subtype"`
+	SessionID         string   `json:"session_id"`
+	Result            *string  `json:"result"`
+	IsError           bool     `json:"is_error"`
+	TerminalReason    string   `json:"terminal_reason"`
+	DurationMs        int64    `json:"duration_ms"`
+	TotalCostUSD      *float64 `json:"total_cost_usd"`
+	APIErrorStatus    *int     `json:"api_error_status"`
+	Errors            []string `json:"errors"`
+	ClaudeCodeVersion string   `json:"claude_code_version"`
+	Message           *struct {
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	} `json:"message"`
+}
+
+type procExitEvent struct {
+	gen    int
+	err    error
+	stderr string
+}
+
+type turnState struct {
+	requestID     string
+	startedAt     time.Time
+	timer         *time.Timer
+	textSeen      bool
+	steerCount    int
+	pendingSteers []string
+	implicit      bool
+}
+
+type queuedSend struct {
+	cmd       adapterproto.Inbound
+	appliedAs string
+}
+
+type tailBuffer struct {
+	mu  sync.Mutex
+	max int
+	buf bytes.Buffer
+}
+
+func newTailBuffer(max int) *tailBuffer { return &tailBuffer{max: max} }
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	n := len(p)
+	if n >= t.max {
+		t.buf.Reset()
+		t.buf.Write(p[n-t.max:])
+		return n, nil
+	}
+	if t.buf.Len()+n > t.max {
+		drop := t.buf.Len() + n - t.max
+		keep := append([]byte(nil), t.buf.Bytes()[drop:]...)
+		t.buf.Reset()
+		t.buf.Write(keep)
+	}
+	t.buf.Write(p)
+	return n, nil
+}
+
+func (t *tailBuffer) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.buf.String()
+}
+
+type procHandle struct {
+	gen    int
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	stderr *tailBuffer
+	done   chan struct{}
+	once   sync.Once
+}
+
+func (p *procHandle) finish() { p.once.Do(func() { close(p.done) }) }
+
+func (p *procHandle) signal(sig syscall.Signal) {
+	if p.cmd.Process == nil {
+		return
+	}
+	_ = syscall.Kill(-p.cmd.Process.Pid, sig)
+	_ = p.cmd.Process.Signal(sig)
+}
+
+func (p *procHandle) stopAsync(grace time.Duration) {
+	_ = p.stdin.Close()
+	go func() {
+		select {
+		case <-p.done:
+			return
+		case <-time.After(grace):
+		}
+		p.signal(syscall.SIGTERM)
+		select {
+		case <-p.done:
+			return
+		case <-time.After(2 * time.Second):
+		}
+		p.signal(syscall.SIGKILL)
+	}()
+}
+
+// Adapter is one Claude Code adapter instance.
+type Adapter struct {
+	cfg         Config
+	emit        *adapterutil.Emitter
+	errWriter   io.Writer
+	bin         string
+	cwd         string
+	sessionID   string
+	resumeNext  bool
+	persisted   bool
+	sawRuntime  bool
+	turnTimeout time.Duration
+	mcpConfig   string
+
+	hubLines    chan []byte
+	claudeLines chan []byte
+	procExits   chan procExitEvent
+	hubEOF      chan struct{}
+	closed      chan struct{}
+
+	proc         *procHandle
+	gen          int
+	turn         *turnState
+	queue        []queuedSend
+	orphanSteers []string
+	stopping     bool
+	finished     bool
+	exitCode     int
+	fatalMsg     string
+}
+
+// New builds a Claude adapter from cfg.
+func New(cfg Config) (*Adapter, error) {
+	if cfg.Runtime != "" && !strings.EqualFold(cfg.Runtime, Name) {
+		return nil, fmt.Errorf("config runtime %q does not match claude adapter", cfg.Runtime)
+	}
+	cfg.Model = strings.TrimSpace(cfg.Model)
+	if cfg.Model == "" {
+		cfg.Model = defaultModel
+	}
+	cwd, err := resolveCwd(cfg.Cwd)
+	if err != nil {
+		return nil, fmt.Errorf("resolve cwd: %w", err)
+	}
+	bin, err := resolveClaudeBin(cfg.ClaudeBin)
+	if err != nil {
+		return nil, fmt.Errorf("resolve claude binary: %w", err)
+	}
+	sessionID := strings.TrimSpace(cfg.SessionID)
+	resumeNext := sessionID != ""
+	if sessionID == "" {
+		if sessionID, err = newUUID(); err != nil {
+			return nil, fmt.Errorf("generate session id: %w", err)
+		}
+	}
+	turnTimeout := defaultTurnTimeout
+	if cfg.TurnTimeoutMs > 0 {
+		turnTimeout = time.Duration(cfg.TurnTimeoutMs) * time.Millisecond
+	}
+	if turnTimeout <= 0 || turnTimeout > maxTurnTimeout {
+		turnTimeout = defaultTurnTimeout
+	}
+	return &Adapter{
+		cfg:         cfg,
+		bin:         bin,
+		cwd:         cwd,
+		sessionID:   sessionID,
+		resumeNext:  resumeNext,
+		turnTimeout: turnTimeout,
+		hubLines:    make(chan []byte, 64),
+		claudeLines: make(chan []byte, 1024),
+		procExits:   make(chan procExitEvent, 4),
+		hubEOF:      make(chan struct{}),
+		closed:      make(chan struct{}),
+	}, nil
+}
+
+// Run executes the adapter until the runtime stops.
+func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) error {
+	a.emit = adapterutil.NewEmitter(stdout)
+	a.errWriter = stderr
+	if stdin == nil {
+		stdin = os.Stdin
+	}
+	a.logf("start claude-adapter model=%s session=%s cwd=%s timeout=%s", a.cfg.Model, a.sessionID, a.cwd, a.turnTimeout)
+	if a.emitMCPConfig() {
+		// config written; handshake below
+	}
+	if err := a.spawn(); err != nil {
+		a.fatalExit(ctx, "RUNTIME_UNAVAILABLE", err.Error())
+		return a.exitErr()
+	}
+	a.waitStartup(ctx)
+	if a.finished {
+		return a.exitErr()
+	}
+	a.emit.Ready(adapterutil.ReadyFrame{
+		Runtime:        Name,
+		SessionID:      a.sessionID,
+		Resumed:        a.cfg.SessionID != "",
+		Model:          a.cfg.Model,
+		Provider:       a.cfg.Provider,
+		RuntimeVersion: a.claudeVersion(),
+	})
+	a.run(ctx, stdin)
+	return a.exitErr()
+}
+
+// Run is the production entry point used by `agent-groups adapter`.
+func Run(args []string) error {
+	configPath, err := adapterutil.ParseArgs(Name, args)
+	if err != nil {
+		return err
+	}
+	var cfg Config
+	if err := adapterutil.LoadConfig(configPath, &cfg); err != nil {
+		return err
+	}
+	a, err := New(cfg)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return a.Run(ctx, os.Stdin, os.Stdout, os.Stderr)
+}
+
+func (a *Adapter) exitErr() error {
+	if a.exitCode == 0 {
+		return nil
+	}
+	if a.fatalMsg == "" {
+		return errors.New("claude adapter exited with an error")
+	}
+	return errors.New(a.fatalMsg)
+}
+
+// emitMCPConfig writes the platform MCP config for --mcp-config (D2 §3.3).
+func (a *Adapter) emitMCPConfig() bool {
+	if a.cfg.MCP.URL == "" {
+		return false
+	}
+	agentDir := strings.TrimSpace(os.Getenv("AG_AGENT_DIR"))
+	if agentDir == "" {
+		agentDir = a.cwd
+	}
+	path := filepath.Join(agentDir, "mcp.json")
+	payload := map[string]any{
+		"mcpServers": map[string]any{
+			"platform": map[string]any{
+				"type": "http",
+				"url":  a.cfg.MCP.URL,
+				"headers": map[string]any{
+					"Authorization": "Bearer ${" + tokenEnv(a.cfg.MCP.TokenEnv, a.cfg.TokenEnv) + "}",
+				},
+			},
+		},
+	}
+	data, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return false
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return false
+	}
+	if err := os.WriteFile(path, append(data, '\n'), 0o600); err != nil {
+		return false
+	}
+	a.mcpConfig = path
+	return true
+}
+
+func tokenEnv(tokenEnvValue, fallback string) string {
+	if tokenEnvValue != "" {
+		return tokenEnvValue
+	}
+	if fallback != "" {
+		return fallback
+	}
+	return "AG_AGENT_TOKEN"
+}
+
+func (a *Adapter) claudeVersion() string {
+	out, err := exec.Command(a.bin, "--version").Output()
+	if err != nil {
+		return ""
+	}
+	line := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
+	return adapterutil.Truncate(line, 120)
+}
+
+// claudePermissionMode maps platform permission modes to Claude CLI values.
+// ADR-0008: never default to bypassPermissions.
+func claudePermissionMode(platformMode string) string {
+	switch strings.ToLower(strings.TrimSpace(platformMode)) {
+	case "", "workspace-write", "acceptedits":
+		return "acceptEdits"
+	case "read-only", "readonly", "plan":
+		return "plan"
+	case "danger-full-access", "bypasspermissions":
+		return "bypassPermissions"
+	case "default":
+		return "default"
+	case "dontask":
+		return "dontAsk"
+	default:
+		return "acceptEdits"
+	}
+}
+
+func (a *Adapter) spawn() error {
+	a.gen++
+	gen := a.gen
+	useResume := a.resumeNext || a.persisted || a.transcriptExists()
+
+	args := []string{
+		"-p",
+		"--input-format", "stream-json",
+		"--output-format", "stream-json",
+		"--verbose",
+		"--model", a.cfg.Model,
+		"--permission-mode", claudePermissionMode(a.cfg.PermissionMode),
+	}
+	if a.mcpConfig != "" {
+		args = append(args, "--mcp-config", a.mcpConfig, "--strict-mcp-config")
+		if len(a.cfg.Tools) > 0 {
+			args = append(args, "--tools")
+			args = append(args, a.cfg.Tools...)
+		}
+	} else {
+		// Hermetic pure-text mode: no built-in tools and no user MCP servers.
+		args = append(args, "--tools", "")
+		if len(a.cfg.Tools) > 0 {
+			args = append(args, "--tools")
+			args = append(args, a.cfg.Tools...)
+		}
+		if len(a.cfg.AllowedTools) > 0 {
+			args = append(args, "--allowedTools")
+			args = append(args, a.cfg.AllowedTools...)
+		}
+		args = append(args, "--strict-mcp-config")
+	}
+	if useResume {
+		args = append(args, "--resume", a.sessionID)
+	} else {
+		args = append(args, "--session-id", a.sessionID)
+	}
+
+	cmd := exec.Command(a.bin, args...)
+	cmd.Dir = a.cwd
+	cmd.Env = os.Environ()
+	pipeIn, err := cmd.StdinPipe()
+	if err != nil {
+		return fmt.Errorf("stdin pipe: %w", err)
+	}
+	pipeOut, err := cmd.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("stdout pipe: %w", err)
+	}
+	pipeErr, err := cmd.StderrPipe()
+	if err != nil {
+		return fmt.Errorf("stderr pipe: %w", err)
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start %s: %w", a.bin, err)
+	}
+	a.resumeNext = false
+	p := &procHandle{gen: gen, cmd: cmd, stdin: pipeIn, stderr: newTailBuffer(8 * 1024), done: make(chan struct{})}
+	a.proc = p
+	a.logf("spawned claude pid=%d resume=%v session=%s", cmd.Process.Pid, useResume, a.sessionID)
+
+	var readers sync.WaitGroup
+	readers.Add(2)
+	go func() { defer readers.Done(); a.pumpClaudeStdout(p, pipeOut) }()
+	go func() { defer readers.Done(); a.pumpClaudeStderr(p, pipeErr) }()
+	go func() {
+		readers.Wait()
+		waitErr := cmd.Wait()
+		p.finish()
+		select {
+		case a.procExits <- procExitEvent{gen: gen, err: waitErr, stderr: p.stderr.String()}:
+		case <-a.closed:
+		}
+	}()
+	return nil
+}
+
+func (a *Adapter) pumpClaudeStdout(p *procHandle, r io.Reader) {
+	br := bufio.NewReaderSize(r, 256*1024)
+	for {
+		line, err := br.ReadBytes('\n')
+		if trimmed := bytes.TrimSpace(line); len(trimmed) > 0 {
+			select {
+			case a.claudeLines <- trimmed:
+			case <-a.closed:
+				return
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func (a *Adapter) pumpClaudeStderr(p *procHandle, r io.Reader) {
+	buf := make([]byte, 4096)
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			_, _ = p.stderr.Write(buf[:n])
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func (a *Adapter) pumpHub(r io.Reader) {
+	br := bufio.NewReaderSize(r, 64*1024)
+	for {
+		line, err := br.ReadBytes('\n')
+		if trimmed := bytes.TrimSpace(line); len(trimmed) > 0 {
+			select {
+			case a.hubLines <- trimmed:
+			case <-a.closed:
+				return
+			}
+		}
+		if err != nil {
+			select {
+			case <-a.closed:
+			default:
+				close(a.hubEOF)
+			}
+			return
+		}
+	}
+}
+
+func (a *Adapter) waitStartup(ctx context.Context) {
+	grace := startupGrace
+	if a.resumeNext {
+		grace = resumeStartupGrace
+	}
+	select {
+	case ev := <-a.procExits:
+		detail := a.describeExit(ev)
+		if isMissingSession(detail) {
+			a.fatalExit(ctx, "RESUME_FAILED", "configured sessionId cannot be resumed: "+detail)
+			return
+		}
+		a.fatalExit(ctx, "RUNTIME_EXITED", "claude exited during startup: "+detail)
+	case <-time.After(grace):
+	case <-ctx.Done():
+		a.shutdown(0)
+	}
+}
+
+func (a *Adapter) run(ctx context.Context, stdin io.Reader) {
+	go a.pumpHub(stdin)
+	for !a.finished {
+		var turnC <-chan time.Time
+		if a.turn != nil && a.turn.timer != nil {
+			turnC = a.turn.timer.C
+		}
+		select {
+		case line := <-a.hubLines:
+			a.handleHubLine(ctx, line)
+		case <-a.hubEOF:
+			a.shutdown(0)
+		case line := <-a.claudeLines:
+			a.handleClaudeLine(ctx, line)
+		case ev := <-a.procExits:
+			a.handleProcExit(ctx, ev)
+		case <-turnC:
+			a.handleTurnTimeout(ctx)
+		case <-ctx.Done():
+			a.shutdown(0)
+		}
+	}
+}
+
+func (a *Adapter) handleHubLine(ctx context.Context, line []byte) {
+	var cmd adapterproto.Inbound
+	if err := json.Unmarshal(line, &cmd); err != nil {
+		a.logf("ignoring non-JSON hub line: %s", adapterutil.Truncate(redact(string(line)), 200))
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(cmd.Type)) {
+	case "send":
+		a.handleSend(ctx, cmd)
+	case "stop":
+		a.shutdown(0)
+	case "cancel", "interrupt":
+		a.handleCancel(cmd)
+	default:
+		a.logf("ignoring unknown hub command type=%q", cmd.Type)
+	}
+}
+
+func (a *Adapter) handleSend(ctx context.Context, cmd adapterproto.Inbound) {
+	mode := strings.ToLower(strings.TrimSpace(cmd.Mode))
+	switch mode {
+	case "", "followup", "steer":
+	default:
+		a.emit.SendResult(cmd.RequestID, false, "", false, "UNSUPPORTED_MODE",
+			fmt.Sprintf("mode %q is not supported by the claude adapter", mode))
+		return
+	}
+	if strings.TrimSpace(cmd.Text) == "" {
+		a.emit.SendResult(cmd.RequestID, false, "", false, "INVALID_ARGUMENT", "send.text must not be empty")
+		return
+	}
+	if mode == "steer" && a.turn != nil && a.proc != nil {
+		if a.injectSteer(cmd) {
+			return
+		}
+	}
+	if a.turn != nil || len(a.queue) > 0 {
+		if len(a.queue) >= maxQueuedSends {
+			a.emit.SendResult(cmd.RequestID, false, "", false, "QUEUE_FULL",
+				"too many queued sends; wait for the current turn to finish")
+			return
+		}
+		a.queue = append(a.queue, queuedSend{cmd: cmd, appliedAs: "followup"})
+		a.emit.SendResult(cmd.RequestID, true, "followup", false, "", "")
+		return
+	}
+	appliedAs := "followup"
+	if mode == "steer" {
+		// Idle steer starts a fresh turn; report the degradation explicitly.
+		a.emit.SendResult(cmd.RequestID, true, "followup", true, "", "")
+		a.logf("idle steer %s applied as followup", cmd.RequestID)
+	} else {
+		a.emit.SendResult(cmd.RequestID, true, appliedAs, false, "", "")
+	}
+	a.startTurn(ctx, cmd, appliedAs, false)
+}
+
+func (a *Adapter) injectSteer(cmd adapterproto.Inbound) bool {
+	line, err := userMessageLine(cmd.Text)
+	if err != nil {
+		a.emit.SendResult(cmd.RequestID, false, "", false, "INTERNAL_ERROR", "encode steer message: "+err.Error())
+		return true
+	}
+	if _, err := a.proc.stdin.Write(append(line, '\n')); err != nil {
+		a.logf("steer %s write failed: %v", cmd.RequestID, err)
+		return false
+	}
+	a.turn.pendingSteers = append(a.turn.pendingSteers, cmd.RequestID)
+	a.turn.steerCount++
+	a.emit.SendResult(cmd.RequestID, true, "steer", false, "", "")
+	return true
+}
+
+func (a *Adapter) startTurn(ctx context.Context, cmd adapterproto.Inbound, appliedAs string, alreadyReported bool) {
+	if a.proc == nil {
+		if err := a.spawn(); err != nil {
+			a.emit.SendResult(cmd.RequestID, false, "", false, "RUNTIME_UNAVAILABLE", err.Error())
+			return
+		}
+	}
+	line, err := userMessageLine(cmd.Text)
+	if err != nil {
+		a.emit.SendResult(cmd.RequestID, false, "", false, "INTERNAL_ERROR", "encode user message: "+err.Error())
+		return
+	}
+	if _, err := a.proc.stdin.Write(append(line, '\n')); err != nil {
+		a.dropCurrentProc()
+		a.emit.SendResult(cmd.RequestID, false, "", false, "WRITE_FAILED", "write to claude stdin: "+err.Error())
+		return
+	}
+	a.orphanSteers = nil
+	a.turn = &turnState{
+		requestID: cmd.RequestID,
+		startedAt: time.Now(),
+		timer:     time.NewTimer(a.turnTimeout),
+	}
+	if !alreadyReported {
+		a.emit.SendResult(cmd.RequestID, true, appliedAs, false, "", "")
+	}
+	a.emit.Event("turn.start", map[string]any{"requestId": cmd.RequestID})
+}
+
+func (a *Adapter) dispatchNextQueued() {
+	for a.turn == nil && len(a.queue) > 0 {
+		next := a.queue[0]
+		a.queue = a.queue[1:]
+		a.startTurn(context.Background(), next.cmd, next.appliedAs, true)
+	}
+}
+
+func (a *Adapter) handleCancel(cmd adapterproto.Inbound) {
+	active := a.turn != nil
+	a.emit.CancelResult(cmd.RequestID, true, active, "", "")
+	if !active {
+		return
+	}
+	a.dropCurrentProc()
+	a.finishTurn("cancelled", nil, "")
+}
+
+func (a *Adapter) handleClaudeLine(ctx context.Context, line []byte) {
+	var ev claudeEvent
+	if err := json.Unmarshal(line, &ev); err != nil {
+		a.logf("ignoring non-JSON claude output: %s", adapterutil.Truncate(redact(string(line)), 200))
+		return
+	}
+	a.sawRuntime = true
+	switch ev.Type {
+	case "system":
+		if ev.Subtype == "init" {
+			if ev.SessionID != "" && ev.SessionID != a.sessionID {
+				a.logf("claude session_id=%s (configured %s)", ev.SessionID, a.sessionID)
+				a.sessionID = ev.SessionID
+			}
+		}
+	case "assistant":
+		if a.turn == nil {
+			a.beginImplicitTurn()
+		}
+		if a.turn == nil || ev.Message == nil {
+			return
+		}
+		for _, block := range ev.Message.Content {
+			if block.Type != "text" || block.Text == "" {
+				continue
+			}
+			a.turn.textSeen = true
+			a.emit.Event("text", map[string]any{"text": block.Text})
+		}
+	case "result":
+		a.handleClaudeResult(ctx, &ev)
+	case "user", "stream_event":
+		// tool results / partial chunks: not needed by the hub event model
+	default:
+		// forward compatible: ignore unknown event types
+	}
+}
+
+func (a *Adapter) beginImplicitTurn() {
+	if a.turn != nil || len(a.orphanSteers) == 0 {
+		return
+	}
+	id := a.orphanSteers[0]
+	a.orphanSteers = a.orphanSteers[1:]
+	a.turn = &turnState{
+		requestID: id,
+		startedAt: time.Now(),
+		timer:     time.NewTimer(a.turnTimeout),
+		implicit:  true,
+	}
+	a.emit.Event("turn.start", map[string]any{"requestId": id})
+}
+
+func (a *Adapter) handleClaudeResult(ctx context.Context, ev *claudeEvent) {
+	if a.turn == nil {
+		a.beginImplicitTurn()
+	}
+	if a.turn == nil {
+		return
+	}
+	if ev.IsError {
+		message := ""
+		if ev.Result != nil {
+			message = *ev.Result
+		}
+		if strings.TrimSpace(message) == "" && len(ev.Errors) > 0 {
+			message = strings.Join(ev.Errors, "; ")
+		}
+		if strings.TrimSpace(message) == "" && ev.APIErrorStatus != nil {
+			message = fmt.Sprintf("api error status %d", *ev.APIErrorStatus)
+		}
+		code := strings.TrimSpace(ev.Subtype)
+		if code == "" {
+			code = "RUNTIME_ERROR"
+		}
+		a.finishTurn("error", map[string]any{"code": code, "message": adapterutil.Truncate(redact(message), 2000)}, "")
+		if isMissingSession(message) {
+			a.fatalExit(ctx, "RESUME_FAILED", "configured sessionId cannot be resumed: "+message)
+		}
+		if strings.Contains(strings.ToLower(message), "auth") || strings.Contains(strings.ToLower(message), "login") {
+			a.emit.ErrorEvent("AUTH_REQUIRED", adapterutil.Truncate(redact(message), 2000))
+		}
+		return
+	}
+	reason := "completed"
+	switch strings.ToLower(ev.TerminalReason) {
+	case "max_turns":
+		reason = "max_turns"
+	case "interrupted", "interrupt", "cancelled", "canceled", "aborted":
+		reason = "cancelled"
+	}
+	fallback := ""
+	if !a.turn.textSeen && ev.Result != nil {
+		fallback = *ev.Result
+	}
+	a.finishTurn(reason, nil, fallback)
+}
+
+func (a *Adapter) finishTurn(reason string, errInfo map[string]any, fallbackText string) {
+	t := a.turn
+	if t == nil {
+		return
+	}
+	if t.timer != nil {
+		if !t.timer.Stop() {
+			select {
+			case <-t.timer.C:
+			default:
+			}
+		}
+	}
+	a.turn = nil
+	if a.sawRuntime {
+		a.persisted = true
+	}
+	if len(t.pendingSteers) > 0 {
+		a.orphanSteers = append(a.orphanSteers, t.pendingSteers...)
+		if len(a.orphanSteers) > maxQueuedSends {
+			a.orphanSteers = a.orphanSteers[len(a.orphanSteers)-maxQueuedSends:]
+		}
+	}
+	if fallbackText != "" && !t.textSeen {
+		a.emit.Event("text", map[string]any{"text": fallbackText})
+	}
+	if errInfo != nil {
+		a.emit.Event("error", errInfo)
+	}
+	data := map[string]any{
+		"reason":     reason,
+		"requestId":  t.requestID,
+		"durationMs": time.Since(t.startedAt).Milliseconds(),
+	}
+	if t.steerCount > 0 {
+		data["steers"] = t.steerCount
+	}
+	a.emit.Event("turn.end", data)
+	a.dispatchNextQueued()
+}
+
+func (a *Adapter) handleTurnTimeout(ctx context.Context) {
+	if a.turn == nil {
+		return
+	}
+	a.dropCurrentProc()
+	a.finishTurn("timeout", map[string]any{
+		"code":    "TURN_TIMEOUT",
+		"message": fmt.Sprintf("turn exceeded %s", a.turnTimeout),
+	}, "")
+}
+
+func (a *Adapter) handleProcExit(ctx context.Context, ev procExitEvent) {
+	if a.proc == nil || ev.gen != a.proc.gen {
+		return
+	}
+	hadTurn := a.turn != nil
+	draining := true
+	for draining {
+		select {
+		case line := <-a.claudeLines:
+			a.handleClaudeLine(ctx, line)
+		default:
+			draining = false
+		}
+	}
+	if a.proc == nil || ev.gen != a.proc.gen {
+		return
+	}
+	a.proc = nil
+	detail := a.describeExit(ev)
+	switch {
+	case a.turn != nil:
+		a.finishTurn("error", map[string]any{"code": "RUNTIME_EXIT", "message": detail}, "")
+	case hadTurn:
+		a.logf("claude exited after finishing the turn; will respawn on next send")
+	default:
+		if isMissingSession(detail) {
+			a.fatalExit(ctx, "RESUME_FAILED", "configured sessionId cannot be resumed: "+detail)
+			return
+		}
+		a.fatalExit(ctx, "RUNTIME_EXITED", "claude exited outside an active turn: "+detail)
+	}
+}
+
+func (a *Adapter) dropCurrentProc() {
+	if a.proc == nil {
+		return
+	}
+	p := a.proc
+	a.proc = nil
+	p.stopAsync(shutdownGrace)
+}
+
+func (a *Adapter) describeExit(ev procExitEvent) string {
+	parts := make([]string, 0, 2)
+	if ev.err != nil {
+		parts = append(parts, "wait="+ev.err.Error())
+	}
+	if tail := strings.TrimSpace(redact(ev.stderr)); tail != "" {
+		parts = append(parts, "stderr="+adapterutil.Truncate(tail, 800))
+	}
+	if len(parts) == 0 {
+		return "exit status 0"
+	}
+	return strings.Join(parts, "; ")
+}
+
+func (a *Adapter) fatalExit(ctx context.Context, code, message string) {
+	message = adapterutil.Truncate(redact(message), 2000)
+	a.emit.Fatal(code, message)
+	a.logf("fatal %s: %s", code, message)
+	a.exitCode = 1
+	a.fatalMsg = code + ": " + message
+	if a.proc != nil {
+		a.proc.stopAsync(shutdownGrace)
+	}
+	a.finished = true
+	_ = ctx
+}
+
+func (a *Adapter) shutdown(code int) {
+	if a.stopping {
+		return
+	}
+	a.stopping = true
+	a.finished = true
+	a.exitCode = code
+	select {
+	case <-a.closed:
+	default:
+		close(a.closed)
+	}
+	if a.proc != nil {
+		p := a.proc
+		a.proc = nil
+		_ = p.stdin.Close() // stream-json print mode exits 0 on stdin EOF
+		select {
+		case <-p.done:
+		case <-time.After(shutdownGrace):
+			p.signal(syscall.SIGTERM)
+			select {
+			case <-p.done:
+			case <-time.After(time.Second):
+				p.signal(syscall.SIGKILL)
+			}
+		}
+	}
+}
+
+func (a *Adapter) logf(format string, args ...any) {
+	if a.errWriter != nil {
+		fmt.Fprintf(a.errWriter, "[claude-adapter] "+format+"\n", args...)
+		return
+	}
+	fmt.Fprintf(os.Stderr, "[claude-adapter] "+format+"\n", args...)
+}
+
+func userMessageLine(text string) ([]byte, error) {
+	payload := map[string]any{
+		"type": "user",
+		"message": map[string]any{
+			"role":    "user",
+			"content": []any{map[string]any{"type": "text", "text": text}},
+		},
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(payload); err != nil {
+		return nil, err
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n"), nil
+}
+
+func resolveCwd(raw string) (string, error) {
+	cwd := strings.TrimSpace(raw)
+	if cwd == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		cwd = wd
+	}
+	abs, err := filepath.Abs(cwd)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return "", fmt.Errorf("stat %s: %w", abs, err)
+		}
+		if err := os.MkdirAll(abs, 0o755); err != nil {
+			return "", fmt.Errorf("create cwd %s: %w", abs, err)
+		}
+		return abs, nil
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("cwd %s is not a directory", abs)
+	}
+	return abs, nil
+}
+
+func resolveClaudeBin(explicit string) (string, error) {
+	candidates := make([]string, 0, 6)
+	if v := strings.TrimSpace(explicit); v != "" {
+		candidates = append(candidates, v)
+	}
+	if v := strings.TrimSpace(os.Getenv("CLAUDE_BIN")); v != "" {
+		candidates = append(candidates, v)
+	}
+	if p, err := exec.LookPath("claude"); err == nil {
+		candidates = append(candidates, p)
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		candidates = append(candidates, filepath.Join(home, ".local", "bin", "claude"))
+	}
+	candidates = append(candidates, "/opt/homebrew/bin/claude", "/usr/local/bin/claude")
+	for _, cand := range candidates {
+		info, err := os.Stat(cand)
+		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
+			continue
+		}
+		if abs, err := filepath.Abs(cand); err == nil {
+			return abs, nil
+		}
+		return cand, nil
+	}
+	return "", errors.New("claude CLI not found: set config.claudeBin/CLAUDE_BIN or put claude on PATH")
+}
+
+func (a *Adapter) transcriptExists() bool {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	cwd := a.cwd
+	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
+		cwd = resolved
+	}
+	path := filepath.Join(home, ".claude", "projects", projectSlug(cwd), a.sessionID+".jsonl")
+	_, err = os.Stat(path)
+	return err == nil
+}
+
+func projectSlug(cwd string) string {
+	var b strings.Builder
+	for _, r := range cwd {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('-')
+		}
+	}
+	return b.String()
+}
+
+func newUUID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
+}
+
+var tokenPattern = regexp.MustCompile(`(?i)(sk-[a-z0-9_-]{8,}|bearer\s+[a-z0-9._~+/=-]+|x-api-key["'\s:=]+[a-z0-9._~+/=-]+|"(?:api[_-]?key|token|secret)"\s*:\s*"[^"]*")`)
+
+func redact(s string) string {
+	return tokenPattern.ReplaceAllString(s, "<redacted>")
+}
+
+func isMissingSession(message string) bool {
+	return strings.Contains(strings.ToLower(message), "no conversation found")
+}
+
+// keep utf8 referenced for truncation helpers
+var _ = utf8.RuneStart

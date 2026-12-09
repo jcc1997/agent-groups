@@ -1,0 +1,768 @@
+// Package runtime is the hub-side runtime layer (D2): it owns the DSH control
+// plane over a unix socket, the codex/claude/pi adapter subprocesses and the
+// per-agent supervision shared by all of them.
+//
+// The hub only talks to this package through Port (port.go). Manager adds a few
+// non-Port methods (SessionID/State/Close/Err) the hub needs for persistence,
+// status rendering and ordered shutdown.
+package runtime
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"agent-groups/internal/runtime/adapterproto"
+)
+
+// State is the lifecycle state of one supervised runtime agent (D2 §2).
+type State string
+
+const (
+	StateSpawning State = "spawning"
+	StateReady    State = "ready"
+	StateRunning  State = "running"
+	StateIdle     State = "idle"
+	StateStopping State = "stopping"
+	StateStopped  State = "stopped"
+	StateCrashed  State = "crashed"
+)
+
+// ManagerDeps configures a Manager. DataDir, Version and Logger are the fields
+// every caller supplies; the remaining fields are optional overrides used by
+// tests and by packaging.
+type ManagerDeps struct {
+	DataDir string
+	Version string
+	Logger  *slog.Logger
+
+	// DSHBin is the dsh launcher (default "dsh" from PATH).
+	DSHBin string
+	// DSHProfile is the DSH profile name used for every agent (default "ag").
+	DSHProfile string
+	// PluginDir is the absolute path of the Host-only DSH plugin bundle
+	// (default: $AG_PLUGIN_DIR, then <exe>/plugins/dsh, <exe>/../plugins/dsh,
+	// <cwd>/plugins/dsh).
+	PluginDir string
+	// AdapterCommand overrides the argv prefix used to spawn codex/claude/pi
+	// adapters (default: os.Executable() "adapter" --runtime <rt> --config <cfg>).
+	AdapterCommand []string
+	// SkipDSHInstall skips the dsh profile/plugin installation commands. The
+	// manager still writes the profile patch; packaging pipelines that ship a
+	// prebuilt DSH_HOME and unit tests use this.
+	SkipDSHInstall bool
+
+	// ReadyTimeout bounds how long Spawn waits for a runtime ready handshake
+	// (default 90s; D2 §1.2 asks adapters to be ready within 60s).
+	ReadyTimeout time.Duration
+	// PrepareTimeout bounds DSH profile init / plugin install commands (default 180s).
+	PrepareTimeout time.Duration
+	// StopTimeout is the graceful stop budget before SIGKILL (default 5s).
+	StopTimeout time.Duration
+	// RequestTimeout bounds deliver/send/cancel acknowledgement waits (default 20s).
+	RequestTimeout time.Duration
+	// RestartMax is the number of consecutive crash restarts before the agent is
+	// marked crashed (default 5, D2 §2: 3–5).
+	RestartMax int
+	// RestartBackoff is the first restart delay, doubled per attempt (default 1s).
+	RestartBackoff time.Duration
+	// EmitAssistantText enables turn.text events (default false, D2 §8).
+	EmitAssistantText bool
+}
+
+// Manager supervises every runtime agent of one hub process. It implements Port
+// and additionally exposes persistence/observability helpers.
+type Manager struct {
+	deps ManagerDeps
+	log  *slog.Logger
+
+	dataDir    string
+	socketPath string
+	// socketTempDir is set when the data-dir socket path exceeds the unix socket
+	// length limit; the listener then lives in a short temp dir.
+	socketTempDir string
+
+	eventsMu     sync.Mutex
+	events       chan Event
+	eventsClosed bool
+
+	mu     sync.Mutex
+	agents map[string]*agentSupervisor
+	ln     net.Listener
+	closed bool
+
+	initErr error
+
+	rootCtx context.Context
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
+
+	pluginDir     string
+	pluginName    string
+	pluginVersion string
+}
+
+// NewManager builds a manager bound to deps.DataDir. The returned manager is
+// always usable as a value; a hub-socket setup failure is reported by Err (and
+// by every Spawn). This keeps the constructor shape required by the project
+// (NewManager(ManagerDeps) *Manager); callers that prefer an error can use New.
+func NewManager(deps ManagerDeps) *Manager {
+	m := &Manager{
+		deps:   normalizeDeps(deps),
+		log:    deps.Logger,
+		agents: make(map[string]*agentSupervisor),
+		events: make(chan Event, 512),
+	}
+	if m.log == nil {
+		m.log = slog.Default()
+	}
+	if m.deps.Version == "" {
+		m.deps.Version = "0.0.0"
+	}
+
+	dataDir, err := filepath.Abs(m.deps.DataDir)
+	if err != nil {
+		m.initErr = newError(CodeInvalidSpec, false, "resolve data dir: %v", err)
+		return m
+	}
+	m.dataDir = dataDir
+	if err := os.MkdirAll(filepath.Join(dataDir, "agents"), 0o700); err != nil {
+		m.initErr = newError(CodeSpawnFailed, false, "create agents dir: %v", err)
+		return m
+	}
+	m.rootCtx, m.cancel = context.WithCancel(context.Background())
+	m.resolvePlugin()
+	m.cleanupOrphans()
+	if err := m.startListener(); err != nil {
+		m.initErr = newError(CodeSpawnFailed, false, "%v", err)
+		return m
+	}
+	m.wg.Add(1)
+	go m.acceptLoop()
+	return m
+}
+
+// New is the error-returning variant of NewManager. It is kept small on top of
+// NewManager so both call styles stay consistent.
+func New(deps ManagerDeps) (*Manager, error) {
+	m := NewManager(deps)
+	if err := m.Err(); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// Err reports a terminal initialization error (socket setup, data dir). A nil
+// manager is not returned by NewManager, so this is the only setup error path.
+func (m *Manager) Err() error {
+	if m == nil {
+		return newError(CodeInternal, false, "nil runtime manager")
+	}
+	return m.initErr
+}
+
+func normalizeDeps(deps ManagerDeps) ManagerDeps {
+	if deps.DSHBin == "" {
+		deps.DSHBin = "dsh"
+	}
+	if deps.DSHProfile == "" {
+		deps.DSHProfile = "ag"
+	}
+	if deps.ReadyTimeout <= 0 {
+		deps.ReadyTimeout = 90 * time.Second
+	}
+	if deps.PrepareTimeout <= 0 {
+		deps.PrepareTimeout = 180 * time.Second
+	}
+	if deps.StopTimeout <= 0 {
+		deps.StopTimeout = 5 * time.Second
+	}
+	if deps.RequestTimeout <= 0 {
+		deps.RequestTimeout = 20 * time.Second
+	}
+	if deps.RestartMax <= 0 {
+		deps.RestartMax = 5
+	}
+	if deps.RestartBackoff <= 0 {
+		deps.RestartBackoff = time.Second
+	}
+	return deps
+}
+
+// SocketPath returns the unix socket path the DSH plugins connect to (may be
+// empty when listener setup failed).
+func (m *Manager) SocketPath() string { return m.socketPath }
+
+// Events returns the normalized runtime event stream. The channel is closed by
+// Close after every agent has stopped.
+func (m *Manager) Events() <-chan Event { return m.events }
+
+func (m *Manager) emit(ev Event) {
+	m.eventsMu.Lock()
+	defer m.eventsMu.Unlock()
+	if m.eventsClosed {
+		return
+	}
+	select {
+	case m.events <- ev:
+	default:
+		m.log.Warn("runtime event dropped (consumer too slow)", "type", ev.Type, "agent", ev.AgentID)
+	}
+}
+
+func (m *Manager) isClosed() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.closed
+}
+
+func (m *Manager) agent(agentID string) *agentSupervisor {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.agents[agentID]
+}
+
+// Spawn starts (or reuses) the runtime process for spec. It returns once the
+// runtime reported ready, or with READY_TIMEOUT/SPAWN_FAILED on failure.
+func (m *Manager) Spawn(ctx context.Context, spec AgentSpec) error {
+	if err := m.Err(); err != nil {
+		return err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := m.validateSpec(&spec); err != nil {
+		return err
+	}
+	if existing := m.agent(spec.AgentID); existing != nil && existing.alive() {
+		return existing.waitReady(ctx)
+	} else if existing != nil {
+		stopCtx, cancel := context.WithTimeout(context.Background(), m.deps.StopTimeout)
+		_ = existing.stop(stopCtx, m.deps.StopTimeout)
+		cancel()
+	}
+	sup := newSupervisor(m, spec)
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return newError(CodeStopped, false, "runtime manager is closed")
+	}
+	m.agents[spec.AgentID] = sup
+	m.mu.Unlock()
+
+	if err := sup.start(ctx); err != nil {
+		stopCtx, cancel := context.WithTimeout(context.Background(), m.deps.StopTimeout)
+		_ = sup.stop(stopCtx, m.deps.StopTimeout)
+		cancel()
+		return err
+	}
+	return nil
+}
+
+// Send delivers text to the agent and returns the mode the runtime actually
+// applied (D2 §1.3: steer may degrade, never silently).
+func (m *Manager) Send(ctx context.Context, agentID, text string, mode Mode) (Mode, error) {
+	if mode != ModeSteer && mode != ModeFollowup {
+		return "", newError(CodeUnsupportedMode, false, "unknown delivery mode %q", string(mode))
+	}
+	sup := m.agent(agentID)
+	if sup == nil {
+		return "", newError(CodeAgentNotFound, false, "agent %s has no runtime", agentID)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return sup.send(ctx, text, mode)
+}
+
+// Cancel cancels the agent's active turn without stopping the runtime.
+func (m *Manager) Cancel(ctx context.Context, agentID string) error {
+	sup := m.agent(agentID)
+	if sup == nil {
+		return newError(CodeAgentNotFound, false, "agent %s has no runtime", agentID)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return sup.cancel(ctx)
+}
+
+// Stop gracefully stops the agent runtime. Stopping an unknown or already
+// stopped agent is a no-op so the hub can retry shutdown safely.
+func (m *Manager) Stop(ctx context.Context, agentID string) error {
+	sup := m.agent(agentID)
+	if sup == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return sup.stop(ctx, m.deps.StopTimeout)
+}
+
+// SessionID returns the runtime session id reported by the last ready
+// handshake (DSH sessionId, codex threadId, claude session id, ...). The hub
+// persists it on the agent record so a later Spawn resumes the conversation.
+func (m *Manager) SessionID(agentID string) string {
+	sup := m.agent(agentID)
+	if sup == nil {
+		return ""
+	}
+	return sup.currentSessionID()
+}
+
+// State returns the supervisor state of agentID.
+func (m *Manager) State(agentID string) (State, error) {
+	sup := m.agent(agentID)
+	if sup == nil {
+		return "", newError(CodeAgentNotFound, false, "agent %s has no runtime", agentID)
+	}
+	return sup.currentState(), nil
+}
+
+// Agents returns the runtime agent ids currently known to the manager.
+func (m *Manager) Agents() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ids := make([]string, 0, len(m.agents))
+	for id := range m.agents {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// Close stops every supervised runtime and closes the DSH socket server. It is
+// idempotent and intended for ordered hub shutdown.
+func (m *Manager) Close() error {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil
+	}
+	m.closed = true
+	agents := make([]*agentSupervisor, 0, len(m.agents))
+	for _, sup := range m.agents {
+		agents = append(agents, sup)
+	}
+	ln := m.ln
+	m.mu.Unlock()
+
+	if m.cancel != nil {
+		m.cancel()
+	}
+	if ln != nil {
+		_ = ln.Close()
+	}
+	var wg sync.WaitGroup
+	for _, sup := range agents {
+		wg.Add(1)
+		go func(sup *agentSupervisor) {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), m.deps.StopTimeout+2*time.Second)
+			defer cancel()
+			_ = sup.stop(ctx, m.deps.StopTimeout)
+		}(sup)
+	}
+	wg.Wait()
+	m.wg.Wait()
+
+	if m.socketPath != "" {
+		_ = os.Remove(m.socketPath)
+	}
+	if m.socketTempDir != "" {
+		_ = os.RemoveAll(m.socketTempDir)
+	}
+	m.eventsMu.Lock()
+	if !m.eventsClosed {
+		m.eventsClosed = true
+		close(m.events)
+	}
+	m.eventsMu.Unlock()
+	return nil
+}
+
+func (m *Manager) validateSpec(spec *AgentSpec) error {
+	if spec.AgentID == "" {
+		return newError(CodeInvalidSpec, false, "agent id is required")
+	}
+	switch spec.Runtime {
+	case "dsh", "codex", "claude", "pi", "fake":
+	default:
+		return newError(CodeInvalidSpec, false, "unknown runtime %q (want dsh|codex|claude|pi|fake)", spec.Runtime)
+	}
+	if spec.Env == nil {
+		spec.Env = make(map[string]string)
+	}
+	if spec.TokenEnv == "" {
+		spec.TokenEnv = "AG_AGENT_TOKEN"
+	}
+	if spec.Env[spec.TokenEnv] == "" {
+		spec.Env[spec.TokenEnv] = generateToken()
+	}
+	if spec.PermissionMode == "" {
+		// ADR-0008: never default to danger-full-access.
+		spec.PermissionMode = "workspace-write"
+	}
+	return nil
+}
+
+func generateToken() string {
+	buf := make([]byte, 24)
+	_, _ = rand.Read(buf)
+	return "aga_" + hex.EncodeToString(buf)
+}
+
+// ---------------------------------------------------------------------------
+// DSH unix socket control plane (D2 §3.1)
+// ---------------------------------------------------------------------------
+
+func (m *Manager) startListener() error {
+	path := filepath.Join(m.dataDir, "hub.sock")
+	// AF_UNIX sun_path is short on macOS (104 bytes); fall back to a short temp
+	// dir when the configured data dir is deep (e.g. a long test temp dir).
+	if len(path) > 100 {
+		dir, err := os.MkdirTemp("", "ag-hub-")
+		if err != nil {
+			return fmt.Errorf("create short socket dir: %w", err)
+		}
+		m.socketTempDir = dir
+		path = filepath.Join(dir, "hub.sock")
+	}
+	if _, err := os.Stat(path); err == nil {
+		// A stale socket file from a crashed hub must not block startup; a live
+		// one means another hub owns this data dir.
+		conn, dialErr := net.DialTimeout("unix", path, 250*time.Millisecond)
+		if dialErr == nil {
+			_ = conn.Close()
+			return fmt.Errorf("hub socket %s is already in use by another hub", path)
+		}
+		if removeErr := os.Remove(path); removeErr != nil {
+			return fmt.Errorf("remove stale hub socket %s: %w", path, removeErr)
+		}
+	}
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", path, err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		_ = ln.Close()
+		return fmt.Errorf("chmod hub socket: %w", err)
+	}
+	m.ln = ln
+	m.socketPath = path
+	m.log.Info("runtime hub socket listening", "socket", path)
+	return nil
+}
+
+func (m *Manager) acceptLoop() {
+	defer m.wg.Done()
+	for {
+		conn, err := m.ln.Accept()
+		if err != nil {
+			if m.isClosed() || errors.Is(err, net.ErrClosed) {
+				return
+			}
+			m.log.Warn("runtime hub socket accept failed", "error", err)
+			select {
+			case <-time.After(100 * time.Millisecond):
+			case <-m.rootCtx.Done():
+				return
+			}
+			continue
+		}
+		m.wg.Add(1)
+		go func() {
+			defer m.wg.Done()
+			m.handleDSHConn(conn)
+		}()
+	}
+}
+
+// dshConn is one accepted plugin connection.
+type dshConn struct {
+	conn   net.Conn
+	enc    *adapterproto.Encoder
+	mu     sync.Mutex
+	closed bool
+
+	agentID string
+	sup     *agentSupervisor
+}
+
+func newDSHConn(conn net.Conn) *dshConn {
+	return &dshConn{conn: conn, enc: adapterproto.NewEncoder(conn)}
+}
+
+func (c *dshConn) write(frame *dshFrame) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return newError(CodeNotReady, true, "dsh plugin connection is closed")
+	}
+	return c.enc.Encode(frame)
+}
+
+func (c *dshConn) close() {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	c.closed = true
+	c.mu.Unlock()
+	_ = c.conn.Close()
+}
+
+// handleDSHConn runs the hub side of D2 §3.1: the plugin connects, sends hello,
+// the hub authenticates it against the spawned spec (agentId + token), then the
+// plugin sends ready; afterwards deliver/event frames flow.
+func (m *Manager) handleDSHConn(conn net.Conn) {
+	c := newDSHConn(conn)
+	defer c.close()
+
+	// hello must arrive quickly; a connection that never identifies itself is
+	// dropped so stale sockets cannot pile up.
+	_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
+	reader := newDSHReader(conn)
+	hello, err := reader.next()
+	if err != nil {
+		m.log.Debug("dsh plugin closed before hello", "error", err)
+		return
+	}
+	if hello.Type != "hello" {
+		_ = c.write(&dshFrame{Type: "hello_result", OK: boolPtr(false), Error: &adapterproto.Error{
+			Code: CodeProtocolMismatch, Message: "first frame must be hello", Retryable: false,
+		}})
+		return
+	}
+	if err := m.authenticateDSHHello(c, hello); err != nil {
+		_ = c.write(&dshFrame{Type: "hello_result", OK: boolPtr(false), Error: &adapterproto.Error{
+			Code: CodeOf(err), Message: err.Error(), Retryable: true,
+		}})
+		m.log.Warn("rejected dsh plugin hello", "agent", hello.AgentID, "error", err)
+		return
+	}
+	if err := c.write(&dshFrame{Type: "hello_result", OK: boolPtr(true)}); err != nil {
+		return
+	}
+	_ = conn.SetReadDeadline(time.Time{})
+	m.log.Debug("dsh plugin hello accepted", "agent", c.agentID)
+
+	failed := false
+	for {
+		frame, err := reader.next()
+		if err != nil {
+			if !errors.Is(err, io.EOF) && !isClosedErr(err) && !failed {
+				m.log.Debug("dsh plugin connection ended", "agent", c.agentID, "error", err)
+			}
+			break
+		}
+		if c.sup.handleDSHFrame(c, frame) {
+			failed = true // protocol/auth failure: stop reading
+			break
+		}
+	}
+	if c.sup != nil {
+		c.sup.detachConn(c)
+	}
+}
+
+func (m *Manager) authenticateDSHHello(c *dshConn, hello *dshFrame) error {
+	if hello.AgentID == "" {
+		return newError(CodeProtocolMismatch, false, "hello.agentId is required")
+	}
+	sup := m.agent(hello.AgentID)
+	if sup == nil {
+		return newError(CodeAgentNotFound, false, "unknown agent %s", hello.AgentID)
+	}
+	if hello.Protocol != 0 && hello.Protocol != adapterproto.Protocol {
+		return newError(CodeProtocolMismatch, false, "plugin protocol %d, hub protocol %d", hello.Protocol, adapterproto.Protocol)
+	}
+	if subtle.ConstantTimeCompare([]byte(hello.Token), []byte(sup.token)) != 1 {
+		return newError(CodeAuthRequired, false, "invalid agent token")
+	}
+	c.agentID = hello.AgentID
+	c.sup = sup
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// Orphan cleanup (D2 §2)
+// ---------------------------------------------------------------------------
+
+// cleanupOrphans scans <data>/agents/<id>/ for pid files left by a previous hub
+// process and terminates runtime processes that are still alive.
+func (m *Manager) cleanupOrphans() {
+	agentsDir := filepath.Join(m.dataDir, "agents")
+	entries, err := os.ReadDir(agentsDir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		dir := filepath.Join(agentsDir, entry.Name())
+		for _, name := range []string{"host.pid", "adapter.pid"} {
+			pidPath := filepath.Join(dir, name)
+			data, err := os.ReadFile(pidPath)
+			if err != nil {
+				continue
+			}
+			pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+			if err != nil || pid <= 0 || pid == os.Getpid() {
+				_ = os.Remove(pidPath)
+				continue
+			}
+			if processAlive(pid) {
+				m.log.Warn("killing orphan runtime process from previous hub run", "agent", entry.Name(), "pid", pid)
+				terminateProcess(pid, 2*time.Second)
+			}
+			_ = os.Remove(pidPath)
+		}
+		_ = os.Remove(filepath.Join(dir, "ready.json"))
+	}
+}
+
+func processAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+// terminateProcess asks a runtime process (and its process group, which the
+// manager sets when spawning) to exit, then force-kills it.
+func terminateProcess(pid int, grace time.Duration) {
+	signalProcess(pid, syscall.SIGTERM)
+	deadline := time.Now().Add(grace)
+	for time.Now().Before(deadline) {
+		if !processAlive(pid) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	signalProcess(pid, syscall.SIGKILL)
+	deadline = time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if !processAlive(pid) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func signalProcess(pid int, sig syscall.Signal) {
+	if pid <= 0 {
+		return
+	}
+	// Managers spawn runtime processes as their own process-group leader, so
+	// signalling -pid reaches the launcher and every child it created.
+	if err := syscall.Kill(-pid, sig); err == nil {
+		return
+	}
+	_ = syscall.Kill(pid, sig)
+}
+
+// ---------------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------------
+
+func boolPtr(v bool) *bool { return &v }
+
+func newRequestID() string {
+	buf := make([]byte, 8)
+	_, _ = rand.Read(buf)
+	return "r_" + hex.EncodeToString(buf)
+}
+
+// tailString returns at most max trailing bytes of b (for actionable errors).
+func tailString(b []byte, max int) string {
+	s := strings.TrimSpace(string(b))
+	if len(s) <= max {
+		return s
+	}
+	return "…" + s[len(s)-max:]
+}
+
+func isClosedErr(err error) bool {
+	return errors.Is(err, net.ErrClosed) || strings.Contains(err.Error(), "use of closed network connection")
+}
+
+// writeFileAtomic writes data to path with mode, replacing it atomically.
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
+}
+
+// writeJSONLine is a tiny helper for adapter config files.
+func writeJSONLine(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	return writeFileAtomic(path, b, 0o600)
+}
+
+// ensure executable exists, returning a RUNTIME_NOT_FOUND structured error.
+func requireBinary(bin string) (string, error) {
+	path, err := exec.LookPath(bin)
+	if err != nil {
+		return "", newError(CodeRuntimeNotFound, false, "%s not found in PATH: %v", bin, err)
+	}
+	return path, nil
+}

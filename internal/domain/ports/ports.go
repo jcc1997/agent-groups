@@ -1,0 +1,111 @@
+// Package ports declares the persistence and infrastructure ports used by the
+// application layer (D1 §4.3). Implementations live in internal/infra; the
+// domain packages stay persistence-ignorant.
+package ports
+
+import (
+	"context"
+	"encoding/json"
+
+	"agent-groups/internal/domain/shared"
+)
+
+// Queries is the full persistence surface. Both the autocommit store and a
+// transaction implement it, so use cases can compose several aggregates inside
+// one SQL transaction via Store.WithTx.
+type Queries interface {
+	// ----- agents -----
+	CreateAgent(ctx context.Context, a shared.Agent, configJSON string) error
+	GetAgent(ctx context.Context, id string) (shared.Agent, bool, error)
+	ListAgents(ctx context.Context) ([]shared.Agent, error)
+	AgentsByLeader(ctx context.Context, leaderID string) ([]shared.Agent, error)
+	UpdateAgentStatus(ctx context.Context, id, status, sessionID, updatedAt string) error
+	UpdateAgentRuntimeModel(ctx context.Context, id, runtime, model, updatedAt string) error
+	GetAgentConfig(ctx context.Context, agentID string) (json.RawMessage, error)
+	PutAgentConfig(ctx context.Context, agentID, configJSON, changedBy, before, after, updatedAt string) error
+	ReplaceAgentToken(ctx context.Context, agentID, tokenHash, createdAt string) error
+
+	// ----- rooms -----
+	CreateRoom(ctx context.Context, room shared.Room, members []shared.RoomMember) error
+	GetRoom(ctx context.Context, id string) (shared.Room, bool, error)
+	ListRooms(ctx context.Context) ([]shared.Room, error)
+	ListRoomsByAgent(ctx context.Context, agentID string) ([]shared.Room, error)
+	RoomMembers(ctx context.Context, roomID string) ([]shared.RoomMember, error)
+	RoomAgentMembers(ctx context.Context, roomID string) ([]shared.RoomMember, error)
+	GetRoomMemberByAgent(ctx context.Context, roomID, agentID string) (shared.RoomMember, bool, error)
+	IsBossMember(ctx context.Context, roomID string) (bool, error)
+	DirectRoomForAgent(ctx context.Context, agentID string) (shared.Room, bool, error)
+	CloseRoom(ctx context.Context, roomID, closedAt string) error
+	LatestSeq(ctx context.Context, roomID, threadRootID string) (int64, error)
+	InsertMessage(ctx context.Context, m shared.Message) error
+	MessagesByClientIDs(ctx context.Context, ids []string) ([]shared.Message, error)
+	MessagesAfter(ctx context.Context, roomID, threadRootID string, afterSeq int64, limit int) ([]shared.Message, error)
+	GetMessage(ctx context.Context, id string) (shared.Message, bool, error)
+	DecisionForRef(ctx context.Context, refID string) (shared.Message, bool, error)
+	CursorGet(ctx context.Context, memberID, scope string) (int64, error)
+	CursorSet(ctx context.Context, memberID, scope string, seq int64, updatedAt string) error
+
+	// ----- todos / notices / deliveries -----
+	InsertTodo(ctx context.Context, t shared.Todo) error
+	PendingTodo(ctx context.Context, leaderID string) (shared.Todo, bool, error)
+	TodoByRef(ctx context.Context, refID string) (shared.Todo, bool, error)
+	CloseTodoByRef(ctx context.Context, refID, resolvedAt string) (int64, error)
+	ListTodos(ctx context.Context, status, leaderID string) ([]shared.Todo, error)
+	InsertNotice(ctx context.Context, n shared.Notice) error
+	ListNotices(ctx context.Context, agentID, status string, limit int) ([]shared.Notice, error)
+	PendingNotices(ctx context.Context, agentID string) ([]shared.Notice, error)
+	MarkNoticesDelivered(ctx context.Context, ids []string, deliveredAt string) error
+	InsertDelivery(ctx context.Context, d shared.Delivery) error
+	UpdateDelivery(ctx context.Context, id, status, appliedMode string, degraded bool, lastError string) error
+
+	// ----- work -----
+	CreateProject(ctx context.Context, p shared.Project) error
+	GetProject(ctx context.Context, id string) (shared.Project, bool, error)
+	ListProjects(ctx context.Context) ([]shared.Project, error)
+	UpdateProject(ctx context.Context, p shared.Project) error
+	CreateRequirement(ctx context.Context, r shared.Requirement) error
+	GetRequirement(ctx context.Context, id string) (shared.Requirement, bool, error)
+	ListRequirements(ctx context.Context, projectID string) ([]shared.Requirement, error)
+	UpdateRequirement(ctx context.Context, r shared.Requirement) error
+	SetRequirementStatus(ctx context.Context, id, status, closedAt, updatedAt string) error
+	CreateTask(ctx context.Context, t shared.Task) error
+	GetTask(ctx context.Context, id string) (shared.Task, bool, error)
+	ListTasks(ctx context.Context, requirementID string) ([]shared.Task, error)
+	UpdateTask(ctx context.Context, t shared.Task) error
+
+	// ----- acceptance / audit -----
+	InsertAcceptance(ctx context.Context, a shared.Acceptance) error
+	GetAcceptance(ctx context.Context, id string) (shared.Acceptance, bool, error)
+	SetAcceptanceStatus(ctx context.Context, id, status, resolvedAt string) error
+	InsertAudit(ctx context.Context, actorID, action, target, detail, createdAt string) error
+
+	// SchemaVersion returns PRAGMA user_version (D3 /api/v1/meta).
+	SchemaVersion(ctx context.Context) (int, error)
+
+	// LookupToken resolves a bearer token hash to its identity (D3 §3.1/§1.2).
+	LookupToken(ctx context.Context, tokenHash string) (TokenInfo, bool, error)
+}
+
+// TokenInfo is the identity bound to one access token row.
+type TokenInfo struct {
+	Kind    string
+	AgentID string
+}
+
+// Store is the transactional persistence root.
+type Store interface {
+	Queries
+	// WithTx runs fn in one transaction; any error rolls everything back.
+	WithTx(ctx context.Context, fn func(tx Queries) error) error
+}
+
+// RuntimeDetector detects installed runtimes for /api/v1/meta (D3 §3.2).
+type RuntimeDetector interface {
+	Detect(ctx context.Context) shared.RuntimeDetection
+}
+
+// KnowledgeWriter writes markdown knowledge files below
+// <data>/projects/<projectId>/knowledge (D4 §1/§4).
+type KnowledgeWriter interface {
+	WriteKnowledge(ctx context.Context, projectID, relPath, content string) (absPath string, err error)
+}

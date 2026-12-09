@@ -1,0 +1,528 @@
+package app
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/runtime"
+)
+
+func TestRoomSayBatchSeqContiguousAndIdempotent(t *testing.T) {
+	env := newAppEnv(t)
+	agentID, _, roomID := env.createLeader("周")
+
+	args := map[string]any{
+		"roomId": roomID,
+		"messages": []map[string]any{
+			{"kind": "text", "text": "我先说结论"},
+			{"kind": "text", "text": "分支已就绪"},
+			{"kind": "approval_request", "text": "想改部署配置", "data": map[string]any{
+				"action": "修改工作区外文件", "summary": "改部署配置", "risk": "影响线上",
+				"options": []string{"允许", "拒绝"},
+			}},
+		},
+		"clientRequestId": "batch-1",
+	}
+	data, toolErr := env.callTool(agentID, "room_say", args)
+	if toolErr != nil {
+		t.Fatalf("room_say: %v", toolErr)
+	}
+	msgs := data.(map[string]any)["messages"].([]any)
+	if len(msgs) != 3 {
+		t.Fatalf("messages = %v, want 3", msgs)
+	}
+	seen := map[string]bool{}
+	for i, raw := range msgs {
+		msg := raw.(map[string]any)
+		if int(msg["seq"].(float64)) != i+1 {
+			t.Fatalf("seq[%d] = %v, want %d (contiguous)", i, msg["seq"], i+1)
+		}
+		if seen[msg["id"].(string)] {
+			t.Fatalf("duplicate id %v", msg["id"])
+		}
+		seen[msg["id"].(string)] = true
+	}
+	cardID := msgs[2].(map[string]any)["id"].(string)
+
+	todos := env.pendingTodos(agentID)
+	if len(todos) != 1 || todos[0].Kind != shared.TodoApproval || todos[0].RefID != cardID {
+		t.Fatalf("todos = %+v, want one approval todo for the card", todos)
+	}
+
+	// Replay returns the exact same batch and does not duplicate rows.
+	replay, toolErr := env.callTool(agentID, "room_say", args)
+	if toolErr != nil {
+		t.Fatalf("room_say replay: %v", toolErr)
+	}
+	replayed := replay.(map[string]any)["messages"].([]any)
+	if len(replayed) != 3 {
+		t.Fatalf("replay messages = %v", replayed)
+	}
+	for i := range replayed {
+		if replayed[i].(map[string]any)["id"] != msgs[i].(map[string]any)["id"] {
+			t.Fatalf("replay[%d] = %v, want %v", i, replayed[i], msgs[i])
+		}
+	}
+	page, err := env.app.ListMessagesPage(context.Background(), roomID, "", 0, 50)
+	if err != nil {
+		t.Fatalf("list messages: %v", err)
+	}
+	if len(page.Messages) != 3 {
+		t.Fatalf("stored messages = %d, want 3", len(page.Messages))
+	}
+}
+
+func TestRoomSayBatchRollsBackOnTodoExists(t *testing.T) {
+	env := newAppEnv(t)
+	agentID, _, roomID := env.createLeader("周")
+
+	// First approval card opens the single pending todo.
+	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
+		"roomId": roomID,
+		"messages": []map[string]any{
+			{"kind": "approval_request", "text": "第一次审批", "data": map[string]any{"action": "a1"}},
+		},
+	}); toolErr != nil {
+		t.Fatalf("first approval: %v", toolErr)
+	}
+
+	// A second batch that would create another todo must fail atomically: the
+	// text message before the card must NOT be persisted either (D3 §2.5).
+	_, toolErr := env.callTool(agentID, "room_say", map[string]any{
+		"roomId": roomID,
+		"messages": []map[string]any{
+			{"kind": "text", "text": "这条不应该落库"},
+			{"kind": "approval_request", "text": "第二次审批", "data": map[string]any{"action": "a2"}},
+		},
+		"clientRequestId": "batch-doomed",
+	})
+	if toolErr == nil || toolErr.Code != shared.CodeTodoExists {
+		t.Fatalf("want TODO_EXISTS, got %v", toolErr)
+	}
+	page, err := env.app.ListMessagesPage(context.Background(), roomID, "", 0, 50)
+	if err != nil {
+		t.Fatalf("list messages: %v", err)
+	}
+	if len(page.Messages) != 1 {
+		t.Fatalf("messages after rolled-back batch = %d, want 1", len(page.Messages))
+	}
+	// The replay of the failed batch is not considered applied either.
+	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
+		"roomId": roomID,
+		"messages": []map[string]any{
+			{"kind": "text", "text": "这条不应该落库"},
+			{"kind": "approval_request", "text": "第二次审批", "data": map[string]any{"action": "a2"}},
+		},
+		"clientRequestId": "batch-doomed",
+	}); toolErr == nil || toolErr.Code != shared.CodeTodoExists {
+		t.Fatalf("replay of failed batch: want TODO_EXISTS, got %v", toolErr)
+	}
+}
+
+func TestRoomSayGateRequiresCaughtUp(t *testing.T) {
+	env := newAppEnv(t)
+	agentID, _, roomID := env.createLeader("周")
+
+	if _, err := env.bossText(roomID, "boss message", ""); err != nil {
+		t.Fatalf("boss text: %v", err)
+	}
+	// Before the delivery envelope is accepted, posting is blocked.
+	_, toolErr := env.callTool(agentID, "room_say", map[string]any{
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "reply"}},
+	})
+	if toolErr == nil || toolErr.Code != shared.CodeNotCaughtUp {
+		t.Fatalf("want NOT_CAUGHT_UP before delivery, got %v", toolErr)
+	}
+
+	sends := env.waitSends(agentID, 1)
+	if len(sends) != 1 {
+		t.Fatalf("deliveries = %d, want 1", len(sends))
+	}
+
+	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "reply"}},
+	}); toolErr != nil {
+		t.Fatalf("room_say after caught up: %v", toolErr)
+	}
+}
+
+func TestDeliveryCoalescesWindow(t *testing.T) {
+	env := newAppEnvWindow(t, 200*time.Millisecond)
+	agentID, _, roomID := env.createLeader("周")
+
+	for _, text := range []string{"第一条", "第二条", "第三条"} {
+		if _, err := env.bossText(roomID, text, ""); err != nil {
+			t.Fatalf("boss text: %v", err)
+		}
+	}
+	sends := env.waitSends(agentID, 1)
+	if len(sends) != 1 {
+		t.Fatalf("deliveries = %d, want exactly one coalesced send", len(sends))
+	}
+	envelope := sends[0].text
+	for _, want := range []string{"第一条", "第二条", "第三条", "#1", "#3", roomID, "room_say", "no_reply"} {
+		if !strings.Contains(envelope, want) {
+			t.Fatalf("envelope missing %q:\n%s", want, envelope)
+		}
+	}
+	if sends[0].mode != "followup" {
+		t.Fatalf("mode = %v", sends[0].mode)
+	}
+
+	// Wait a bit: no extra delivery should be produced for the same window.
+	time.Sleep(300 * time.Millisecond)
+	if got := len(env.rt.sendsFor(agentID)); got != 1 {
+		t.Fatalf("deliveries after window = %d, want 1", got)
+	}
+}
+
+func TestDecisionValidationAndDuplicate(t *testing.T) {
+	env := newAppEnv(t)
+	agentID, _, roomID := env.createLeader("周")
+
+	// Agent cannot send decision/acceptance kinds via room_say.
+	for _, kind := range []string{shared.MessageDecision, shared.MessageAcceptance} {
+		_, toolErr := env.callTool(agentID, "room_say", map[string]any{
+			"roomId": roomID,
+			"messages": []map[string]any{{"kind": kind, "text": "x",
+				"data": map[string]any{"refMessageId": "msg", "decision": "approved"}}},
+		})
+		if toolErr == nil || toolErr.Code != shared.CodeForbidden {
+			t.Fatalf("kind %s: want FORBIDDEN, got %v", kind, toolErr)
+		}
+	}
+
+	// Open an approval card (seq 1) and a boss text message (seq 2).
+	data, toolErr := env.callTool(agentID, "room_say", map[string]any{
+		"roomId": roomID,
+		"messages": []map[string]any{
+			{"kind": "approval_request", "text": "审批", "data": map[string]any{"action": "a"}},
+		},
+	})
+	if toolErr != nil {
+		t.Fatalf("approval card: %v", toolErr)
+	}
+	cardID := data.(map[string]any)["messages"].([]any)[0].(map[string]any)["id"].(string)
+	textMsg, err := env.bossText(roomID, "plain text", "")
+	if err != nil {
+		t.Fatalf("boss text: %v", err)
+	}
+
+	decide := func(ref, decision string) (shared.Message, *shared.Error) {
+		msg, err := env.app.BossSendMessage(context.Background(), roomID, shared.BossMessageInput{
+			Kind: shared.MessageDecision,
+			Data: []byte(`{"refMessageId":"` + ref + `","decision":"` + decision + `"}`),
+		})
+		if err != nil {
+			e, _ := shared.AsError(err)
+			return shared.Message{}, e
+		}
+		return msg, nil
+	}
+
+	if _, toolErr := decide(textMsg.ID, "approved"); toolErr == nil || toolErr.Code != shared.CodeBadArg {
+		t.Fatalf("decision on text message: want BAD_ARG, got %v", toolErr)
+	}
+	if _, toolErr := decide("msg_missing", "approved"); toolErr == nil || toolErr.Code != shared.CodeNotFound {
+		t.Fatalf("decision on missing card: want NOT_FOUND, got %v", toolErr)
+	}
+	msg, toolErr := decide(cardID, "approved")
+	if toolErr != nil {
+		t.Fatalf("valid decision: %v", toolErr)
+	}
+	if msg.Kind != shared.MessageDecision || msg.Reference != cardID {
+		t.Fatalf("decision message = %+v", msg)
+	}
+	if todos := env.pendingTodos(agentID); len(todos) != 0 {
+		t.Fatalf("pending todos after decision = %+v", todos)
+	}
+	if _, toolErr := decide(cardID, "rejected"); toolErr == nil || toolErr.Code != shared.CodeConflict {
+		t.Fatalf("duplicate decision: want CONFLICT, got %v", toolErr)
+	}
+}
+
+func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
+	env := newAppEnv(t)
+	leaderID, _, _ := env.createLeader("周")
+	ctx := context.Background()
+
+	projectData, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "demo"})
+	if toolErr != nil {
+		t.Fatalf("project_create: %v", toolErr)
+	}
+	projectID := projectData.(map[string]any)["id"].(string)
+	reqData, toolErr := env.callTool(leaderID, "requirement_create", map[string]any{
+		"projectId": projectID, "title": "登录改造", "acceptance": "能登录",
+	})
+	if toolErr != nil {
+		t.Fatalf("requirement_create: %v", toolErr)
+	}
+	requirementID := reqData.(map[string]any)["id"].(string)
+
+	// A niuma cannot submit acceptance.
+	niuma := shared.Agent{
+		ID: "ag_niuma_test", Role: shared.RoleNiuma, Name: "牛马", LeaderID: leaderID,
+		Status: shared.AgentIdle, Runtime: shared.RuntimeFake,
+		CreatedAt: nowString(), UpdatedAt: nowString(),
+	}
+	if err := env.store.CreateAgent(ctx, niuma, "{}"); err != nil {
+		t.Fatalf("create niuma: %v", err)
+	}
+	if _, toolErr := env.callTool(niuma.ID, "acceptance_submit", map[string]any{
+		"requirementId": requirementID, "summary": "x",
+	}); toolErr == nil || toolErr.Code != shared.CodeForbidden {
+		t.Fatalf("niuma acceptance_submit: want FORBIDDEN, got %v", toolErr)
+	}
+
+	accData, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
+		"requirementId": requirementID,
+		"branch":        "feat/login",
+		"summary":       "完成登录改造",
+		"howVerified":   "go test ./...",
+		"evidence":      []string{"commit:abc"},
+	})
+	if toolErr != nil {
+		t.Fatalf("acceptance_submit: %v", toolErr)
+	}
+	acc := accData.(map[string]any)
+	roomID := acc["roomId"].(string)
+	cardID := acc["messageId"].(string)
+
+	room, found, err := env.store.GetRoom(ctx, roomID)
+	if err != nil || !found {
+		t.Fatalf("acceptance room not found: %v", err)
+	}
+	if room.Kind != shared.RoomAcceptance || room.RequirementID != requirementID {
+		t.Fatalf("acceptance room = %+v", room)
+	}
+	todos := env.pendingTodos(leaderID)
+	if len(todos) != 1 || todos[0].Kind != shared.TodoAcceptance || todos[0].RefID != cardID {
+		t.Fatalf("acceptance todos = %+v", todos)
+	}
+
+	// A second acceptance submit is blocked by the pending todo.
+	if _, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
+		"requirementId": requirementID, "summary": "again",
+	}); toolErr == nil || toolErr.Code != shared.CodeTodoExists {
+		t.Fatalf("second acceptance_submit: want TODO_EXISTS, got %v", toolErr)
+	}
+
+	// Boss accepts: requirement accepted, room closed, memory written.
+	if _, err := env.app.BossSendMessage(ctx, roomID, shared.BossMessageInput{
+		Kind: shared.MessageDecision,
+		Data: []byte(`{"refMessageId":"` + cardID + `","decision":"approved","note":"通过"}`),
+	}); err != nil {
+		t.Fatalf("accept decision: %v", err)
+	}
+	req, found, err := env.store.GetRequirement(ctx, requirementID)
+	if err != nil || !found {
+		t.Fatalf("requirement: %v", err)
+	}
+	if req.Status != shared.RequirementAccepted || req.ClosedAt == "" {
+		t.Fatalf("requirement after accept = %+v", req)
+	}
+	room, _, _ = env.store.GetRoom(ctx, roomID)
+	if room.Status != shared.RoomClosed {
+		t.Fatalf("acceptance room status = %v", room.Status)
+	}
+	if todos := env.pendingTodos(leaderID); len(todos) != 0 {
+		t.Fatalf("todos after accept = %+v", todos)
+	}
+	// Rejected path: resubmission reopens the requirement.
+	req2, toolErr := env.callTool(leaderID, "requirement_create", map[string]any{
+		"projectId": projectID, "title": "第二个需求",
+	})
+	if toolErr != nil {
+		t.Fatalf("second requirement: %v", toolErr)
+	}
+	req2ID := req2.(map[string]any)["id"].(string)
+	acc2, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
+		"requirementId": req2ID, "summary": "第二轮验收",
+	})
+	if toolErr != nil {
+		t.Fatalf("second acceptance: %v", toolErr)
+	}
+	acc2Map := acc2.(map[string]any)
+	if _, err := env.app.BossSendMessage(ctx, acc2Map["roomId"].(string), shared.BossMessageInput{
+		Kind: shared.MessageDecision,
+		Data: []byte(`{"refMessageId":"` + acc2Map["messageId"].(string) + `","decision":"rejected"}`),
+	}); err != nil {
+		t.Fatalf("reject decision: %v", err)
+	}
+	req2Read, found, err := env.store.GetRequirement(ctx, req2ID)
+	if err != nil || !found {
+		t.Fatalf("requirement2: %v", err)
+	}
+	if req2Read.Status != shared.RequirementRejected {
+		t.Fatalf("requirement2 status after reject = %v", req2Read.Status)
+	}
+}
+
+func TestWorkToolsCRUDAndPermissions(t *testing.T) {
+	env := newAppEnv(t)
+	leaderID, _, _ := env.createLeader("周")
+	ctx := context.Background()
+
+	proj, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "demo", "description": "d"})
+	if toolErr != nil {
+		t.Fatalf("project_create: %v", toolErr)
+	}
+	projectID := proj.(map[string]any)["id"].(string)
+
+	read, toolErr := env.callTool(leaderID, "project_read", map[string]any{"projectId": projectID})
+	if toolErr != nil {
+		t.Fatalf("project_read: %v", toolErr)
+	}
+	if read.(map[string]any)["project"].(map[string]any)["name"] != "demo" {
+		t.Fatalf("project_read = %v", read)
+	}
+
+	updated, toolErr := env.callTool(leaderID, "project_update", map[string]any{
+		"projectId": projectID, "description": "updated",
+	})
+	if toolErr != nil || updated.(map[string]any)["description"] != "updated" {
+		t.Fatalf("project_update = %v err=%v", updated, toolErr)
+	}
+
+	req, toolErr := env.callTool(leaderID, "requirement_create", map[string]any{
+		"projectId": projectID, "title": "需求1", "goal": "g",
+	})
+	if toolErr != nil {
+		t.Fatalf("requirement_create: %v", toolErr)
+	}
+	requirementID := req.(map[string]any)["id"].(string)
+	reqUpdated, toolErr := env.callTool(leaderID, "requirement_update", map[string]any{
+		"requirementId": requirementID, "title": "需求1改", "status": shared.RequirementDraft,
+	})
+	if toolErr != nil {
+		t.Fatalf("requirement_update: %v", toolErr)
+	}
+	if reqUpdated.(map[string]any)["title"] != "需求1改" {
+		t.Fatalf("requirement_update = %v", reqUpdated)
+	}
+
+	task, toolErr := env.callTool(leaderID, "task_create", map[string]any{
+		"requirementId": requirementID, "title": "任务1", "branch": "feat/x",
+	})
+	if toolErr != nil {
+		t.Fatalf("task_create: %v", toolErr)
+	}
+	taskID := task.(map[string]any)["id"].(string)
+	taskUpdated, toolErr := env.callTool(leaderID, "task_update", map[string]any{
+		"taskId": taskID, "status": shared.TaskInProgress, "mrUrl": "http://mr/1",
+	})
+	if toolErr != nil {
+		t.Fatalf("task_update: %v", toolErr)
+	}
+	taskObj := taskUpdated.(map[string]any)
+	if taskObj["status"] != shared.TaskInProgress || taskObj["mrUrl"] != "http://mr/1" {
+		t.Fatalf("task_update = %v", taskObj)
+	}
+	if _, toolErr := env.callTool(leaderID, "task_read", map[string]any{"taskId": taskID}); toolErr != nil {
+		t.Fatalf("task_read: %v", toolErr)
+	}
+	list, toolErr := env.callTool(leaderID, "task_list", map[string]any{"requirementId": requirementID})
+	if toolErr != nil || len(list.(map[string]any)["tasks"].([]any)) != 1 {
+		t.Fatalf("task_list = %v err=%v", list, toolErr)
+	}
+
+	// niuma cannot create projects/requirements/tasks.
+	niuma := shared.Agent{
+		ID: "ag_niuma_work", Role: shared.RoleNiuma, Name: "牛马", LeaderID: leaderID,
+		Status: shared.AgentIdle, Runtime: shared.RuntimeFake,
+		CreatedAt: nowString(), UpdatedAt: nowString(),
+	}
+	if err := env.store.CreateAgent(ctx, niuma, "{}"); err != nil {
+		t.Fatalf("create niuma: %v", err)
+	}
+	if _, toolErr := env.callTool(niuma.ID, "project_create", map[string]any{"name": "x"}); toolErr == nil || toolErr.Code != shared.CodeForbidden {
+		t.Fatalf("niuma project_create: want FORBIDDEN, got %v", toolErr)
+	}
+}
+
+func TestNoticeInboxAndDeliveredMerge(t *testing.T) {
+	env := newAppEnv(t)
+	agentID, _, roomID := env.createLeader("周")
+
+	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
+		"roomId": roomID,
+		"messages": []map[string]any{
+			{"kind": "approval_request", "text": "审批", "data": map[string]any{"action": "a"}},
+		},
+	}); toolErr != nil {
+		t.Fatalf("approval card: %v", toolErr)
+	}
+	cardMsg, err := env.app.ListMessagesPage(context.Background(), roomID, "", 0, 50)
+	if err != nil {
+		t.Fatalf("list messages: %v", err)
+	}
+	cardID := cardMsg.Messages[0].ID
+	if _, err := env.app.BossSendMessage(context.Background(), roomID, shared.BossMessageInput{
+		Kind: shared.MessageDecision,
+		Data: []byte(`{"refMessageId":"` + cardID + `","decision":"approved"}`),
+	}); err != nil {
+		t.Fatalf("decision: %v", err)
+	}
+
+	// The decision + notice are coalesced into one envelope that includes the
+	// pending notice marker and marks it delivered.
+	sends := env.waitSends(agentID, 1)
+	if len(sends) != 1 || !strings.Contains(sends[0].text, "pending_notices") {
+		t.Fatalf("delivery envelope = %+v, want merged notice", sends)
+	}
+
+	list, toolErr := env.callTool(agentID, "notice_list", map[string]any{})
+	if toolErr != nil {
+		t.Fatalf("notice_list: %v", toolErr)
+	}
+	notices := list.(map[string]any)["notices"].([]any)
+	if len(notices) != 1 {
+		t.Fatalf("notices = %v", notices)
+	}
+	notice := notices[0].(map[string]any)
+	if notice["kind"] != "approval.resolved" || notice["status"] != shared.NoticeDelivered {
+		t.Fatalf("notice = %v", notice)
+	}
+	read, toolErr := env.callTool(agentID, "notice_read", map[string]any{"noticeId": notice["id"]})
+	if toolErr != nil {
+		t.Fatalf("notice_read: %v", toolErr)
+	}
+	if read.(map[string]any)["id"] != notice["id"] {
+		t.Fatalf("notice_read = %v", read)
+	}
+	if _, toolErr := env.callTool(agentID, "notice_read", map[string]any{"noticeId": "not_missing"}); toolErr == nil || toolErr.Code != shared.CodeNotFound {
+		t.Fatalf("notice_read missing: want NOT_FOUND, got %v", toolErr)
+	}
+}
+
+func TestAgentStatusFromRuntimeEvents(t *testing.T) {
+	env := newAppEnv(t)
+	agentID, _, _ := env.createLeader("周")
+	ctx := context.Background()
+
+	if _, err := env.app.StartAgent(ctx, agentID); err != nil {
+		t.Fatalf("start agent: %v", err)
+	}
+	if got := env.agent(agentID).Status; got != shared.AgentIdle {
+		t.Fatalf("status after start = %v, want idle", got)
+	}
+	env.rt.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: agentID, Status: shared.AgentRunning}
+	waitStatus(t, env, agentID, shared.AgentRunning)
+	env.rt.events <- runtime.Event{Type: runtime.EventTurnFinished, AgentID: agentID, Status: shared.AgentIdle}
+	waitStatus(t, env, agentID, shared.AgentIdle)
+}
+
+func waitStatus(t *testing.T, env *appEnv, agentID, want string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if env.agent(agentID).Status == want {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("agent %s status = %s, want %s", agentID, env.agent(agentID).Status, want)
+}

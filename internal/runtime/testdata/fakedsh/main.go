@@ -1,0 +1,316 @@
+// Command fakedsh is a test double for the DSH Host + ag-dsh-host plugin.
+//
+// The runtime manager spawns it as `fakedsh --profile ag` with the same env a
+// real DSH Host gets (DSH_HOME, AG_HUB_SOCKET, AG_AGENT_ID, AG_AGENT_TOKEN,
+// AG_SESSION_ID, AG_READY_FILE, ...). It connects to the hub unix socket and
+// speaks the D2 §1.2 / §3.1 frame contract:
+//
+//	plugin→hub: hello, ready, deliver_result, cancel_result, event, fatal, pong
+//	hub→plugin: hello_result, ready_result, deliver, cancel, ping, error
+//
+// Behavior knobs (all optional env vars):
+//
+//	FAKE_DSH_NO_CONNECT=1        run but never connect (READY_TIMEOUT tests)
+//	FAKE_DSH_FAIL_HELLO=1        reject hello, then exit
+//	FAKE_DSH_CRASH_FILE=path     append one line per start (crash counter)
+//	FAKE_DSH_CRASH_TIMES=N       exit(1) after ready for the first N starts
+//	FAKE_DSH_EXIT_AFTER_READY=1  exit(1) right after ready_result
+//	FAKE_DSH_EMIT_TEXT=1         also emit turn.text events
+//	FAKE_DSH_IGNORE_CANCEL=1     reply cancel_result ok:false UNSUPPORTED
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type frame struct {
+	Type string `json:"type"`
+
+	Protocol int    `json:"protocol,omitempty"`
+	AgentID  string `json:"agentId,omitempty"`
+	Token    string `json:"token,omitempty"`
+
+	SessionID string `json:"sessionId,omitempty"`
+	Resumed   bool   `json:"resumed,omitempty"`
+
+	RequestID   string `json:"requestId,omitempty"`
+	Text        string `json:"text,omitempty"`
+	Mode        string `json:"mode,omitempty"`
+	AppliedMode string `json:"appliedMode,omitempty"`
+	Applied     string `json:"applied,omitempty"`
+	Cancelled   *bool  `json:"cancelled,omitempty"`
+	OK          *bool  `json:"ok,omitempty"`
+
+	Event string         `json:"event,omitempty"`
+	Data  map[string]any `json:"data,omitempty"`
+
+	Error map[string]any `json:"error,omitempty"`
+	PID   int            `json:"pid,omitempty"`
+}
+
+var (
+	agentID      = envOr("AG_AGENT_ID", "agent-1")
+	token        = os.Getenv("AG_AGENT_TOKEN")
+	socketPath   = os.Getenv("AG_HUB_SOCKET")
+	readyFile    = os.Getenv("AG_READY_FILE")
+	resumeID     = os.Getenv("AG_SESSION_ID")
+	emitText     = os.Getenv("FAKE_DSH_EMIT_TEXT") == "1"
+	ignoreCancel = os.Getenv("FAKE_DSH_IGNORE_CANCEL") == "1"
+
+	writeMu sync.Mutex
+	conn    net.Conn
+	reader  *bufio.Reader
+
+	turnSeq int
+	running bool
+)
+
+func main() {
+	logf("fakedsh starting agent=%s pid=%d session=%q", agentID, os.Getpid(), resumeID)
+	if os.Getenv("FAKE_DSH_NO_CONNECT") == "1" {
+		logf("FAKE_DSH_NO_CONNECT set; sleeping without connecting")
+		time.Sleep(30 * time.Second)
+		return
+	}
+	if socketPath == "" {
+		logf("AG_HUB_SOCKET is required")
+		os.Exit(2)
+	}
+	startCount := crashTick()
+	connect()
+	send(&frame{Type: "hello", Protocol: 1, AgentID: agentID, Token: token, PID: os.Getpid()})
+	first, err := readFrame()
+	if err != nil || first.Type != "hello_result" {
+		logf("hello_result failed: %v", err)
+		os.Exit(1)
+	}
+	if first.OK != nil && !*first.OK {
+		logf("hello rejected by hub")
+		os.Exit(1)
+	}
+	if envOr("FAKE_DSH_FAIL_HELLO", "") == "1" {
+		logf("FAKE_DSH_FAIL_HELLO set; exiting after hello")
+		os.Exit(1)
+	}
+
+	session := resumeID
+	if session == "" {
+		session = "dsh-sess-" + agentID
+	}
+	send(&frame{Type: "ready", Protocol: 1, AgentID: agentID, SessionID: session, Resumed: resumeID != ""})
+	if _, err := readFrameExpect("ready_result"); err != nil {
+		logf("ready_result failed: %v", err)
+		os.Exit(1)
+	}
+	writeReadyFile(session)
+
+	if n := crashTimes(); n > 0 && startCount <= n {
+		logf("simulated crash after ready (start %d/%d)", startCount, n)
+		os.Exit(1)
+	}
+	if os.Getenv("FAKE_DSH_EXIT_AFTER_READY") == "1" {
+		logf("FAKE_DSH_EXIT_AFTER_READY set; exiting")
+		os.Exit(1)
+	}
+
+	for {
+		f, err := readFrame()
+		if err != nil {
+			if err != io.EOF {
+				logf("read frame: %v", err)
+			}
+			logf("hub connection closed")
+			return
+		}
+		switch f.Type {
+		case "deliver":
+			handleDeliver(f)
+		case "cancel":
+			handleCancel(f)
+		case "ping":
+			send(&frame{Type: "pong"})
+		case "error":
+			logf("hub error frame: %v", f.Error)
+		default:
+			logf("ignoring frame type %q", f.Type)
+		}
+	}
+}
+
+func handleDeliver(f *frame) {
+	mode := f.Mode
+	if mode == "" {
+		mode = "followup"
+	}
+	applied := mode
+	if mode == "steer" && !running {
+		// Match the real plugin: idle steer degrades to followup explicitly.
+		applied = "followup"
+	}
+	ok := true
+	send(&frame{Type: "deliver_result", RequestID: f.RequestID, OK: &ok, AppliedMode: applied, Applied: applied})
+	turnSeq++
+	if running {
+		logf("deliver while running: turn %d steer applied=%s", turnSeq, applied)
+		return
+	}
+	running = true
+	sendEvent("turn.started", map[string]any{"turn": turnSeq})
+	sendEvent("status", map[string]any{"status": "running"})
+	if emitText {
+		sendEvent("turn.text", map[string]any{"turn": turnSeq, "text": "fake assistant text"})
+	}
+	sendEvent("turn.finished", map[string]any{"turn": turnSeq, "reason": "completed", "durationMs": 1})
+	sendEvent("status", map[string]any{"status": "idle"})
+	running = false
+}
+
+func handleCancel(f *frame) {
+	cancelled := running
+	if ignoreCancel {
+		ok := false
+		send(&frame{Type: "cancel_result", RequestID: f.RequestID, OK: &ok, Error: map[string]any{"code": "UNSUPPORTED", "message": "cancel unsupported"}})
+		return
+	}
+	ok := true
+	send(&frame{Type: "cancel_result", RequestID: f.RequestID, OK: &ok, Cancelled: &cancelled})
+	if cancelled {
+		sendEvent("turn.finished", map[string]any{"turn": turnSeq, "reason": "aborted", "durationMs": 1})
+		sendEvent("status", map[string]any{"status": "idle"})
+		running = false
+	}
+}
+
+func sendEvent(name string, data map[string]any) {
+	send(&frame{Type: "event", Event: name, AgentID: agentID, Data: data})
+}
+
+func connect() {
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		c, err := net.DialTimeout("unix", socketPath, time.Second)
+		if err == nil {
+			conn = c
+			reader = bufio.NewReader(c)
+			logf("connected to hub socket %s", socketPath)
+			return
+		}
+		if time.Now().After(deadline) {
+			logf("connect to %s failed: %v", socketPath, err)
+			os.Exit(1)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func readFrame() (*frame, error) {
+	line, err := reader.ReadString('\n')
+	if err != nil {
+		return nil, err
+	}
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return readFrame()
+	}
+	var f frame
+	if err := json.Unmarshal([]byte(line), &f); err != nil {
+		return nil, fmt.Errorf("decode frame %q: %w", line, err)
+	}
+	return &f, nil
+}
+
+func readFrameExpect(typ string) (*frame, error) {
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("timeout waiting for %s", typ)
+		}
+		f, err := readFrame()
+		if err != nil {
+			return nil, err
+		}
+		if f.Type == typ {
+			return f, nil
+		}
+	}
+}
+
+func send(f *frame) {
+	writeMu.Lock()
+	defer writeMu.Unlock()
+	if conn == nil {
+		return
+	}
+	data, err := json.Marshal(f)
+	if err != nil {
+		return
+	}
+	_, _ = conn.Write(append(data, '\n'))
+}
+
+func writeReadyFile(session string) {
+	if readyFile == "" {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(readyFile), 0o700)
+	payload := map[string]any{
+		"agentId":   agentID,
+		"sessionId": session,
+		"resumed":   resumeID != "",
+		"status":    "idle",
+		"pid":       os.Getpid(),
+		"ts":        time.Now().UTC().Format(time.RFC3339),
+	}
+	data, _ := json.Marshal(payload)
+	_ = os.WriteFile(readyFile, data, 0o600)
+}
+
+func crashTick() int {
+	path := os.Getenv("FAKE_DSH_CRASH_FILE")
+	if path == "" {
+		return 1
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 1
+	}
+	defer func() { _ = file.Close() }()
+	count := 0
+	if data, err := os.ReadFile(path); err == nil {
+		count = len(strings.Split(strings.TrimSpace(string(data)), "\n"))
+		if strings.TrimSpace(string(data)) == "" {
+			count = 0
+		}
+	}
+	_, _ = file.WriteString("start\n")
+	return count + 1
+}
+
+func crashTimes() int {
+	value, err := strconv.Atoi(os.Getenv("FAKE_DSH_CRASH_TIMES"))
+	if err != nil {
+		return 0
+	}
+	return value
+}
+
+func logf(format string, args ...any) {
+	fmt.Fprintf(os.Stdout, "[fakedsh] "+format+"\n", args...)
+}
+
+func envOr(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
+}

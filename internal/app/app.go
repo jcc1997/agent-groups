@@ -1,0 +1,262 @@
+// Package app is the application layer: use-case orchestration across domains,
+// transactions, runtime port calls and event publication (D1 §3.3 / §4.1).
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"agent-groups/internal/domain/delivery"
+	"agent-groups/internal/domain/ports"
+	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/platform/events"
+	"agent-groups/internal/runtime"
+)
+
+// Deps are the application dependencies, assembled in cmd/agent-groups.
+type Deps struct {
+	Store     ports.Store
+	Runtime   runtime.Port // optional: falls back to a port returning RUNTIME_UNAVAILABLE
+	Bus       *events.Bus
+	Detector  ports.RuntimeDetector
+	Knowledge ports.KnowledgeWriter
+	DataDir   string
+	Version   string
+	MCPURL    string
+	// DeliveryWindow is the coalescing window (D3 delivery.windowMs, default 1s).
+	DeliveryWindow time.Duration
+	Logger         *slog.Logger
+}
+
+// App is the application service root.
+type App struct {
+	store     ports.Store
+	runtime   runtime.Port
+	bus       *events.Bus
+	detector  ports.RuntimeDetector
+	knowledge ports.KnowledgeWriter
+	dataDir   string
+	version   string
+	mcpURL    string
+	window    time.Duration
+	startedAt time.Time
+	log       *slog.Logger
+
+	dispatcher *deliveryDispatcher
+
+	// inflight tracks rooms whose delivery envelope is currently being handed
+	// to the runtime; agents may call room_say during that turn even though the
+	// cursor catch-up is persisted right after Send returns.
+	inflightMu sync.Mutex
+	inflight   map[string]map[string]bool
+
+	mu     sync.Mutex
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+}
+
+// New builds the application service root.
+func New(d Deps) *App {
+	rt := d.Runtime
+	if rt == nil {
+		rt = unavailableRuntime{}
+	}
+	bus := d.Bus
+	if bus == nil {
+		bus = events.New()
+	}
+	window := d.DeliveryWindow
+	if window <= 0 {
+		window = time.Duration(delivery.WindowMs) * time.Millisecond
+	}
+	logger := d.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	a := &App{
+		store:     d.Store,
+		runtime:   rt,
+		bus:       bus,
+		detector:  d.Detector,
+		knowledge: d.Knowledge,
+		dataDir:   d.DataDir,
+		version:   d.Version,
+		mcpURL:    d.MCPURL,
+		window:    window,
+		startedAt: time.Now().UTC(),
+		log:       logger,
+		inflight:  map[string]map[string]bool{},
+	}
+	a.dispatcher = newDeliveryDispatcher(a)
+	return a
+}
+
+// Bus exposes the SSE event bus to the hub inbound layer.
+func (a *App) Bus() *events.Bus { return a.bus }
+
+// Store exposes the persistence root (hub metadata/tests only).
+func (a *App) Store() ports.Store { return a.store }
+
+// Start launches background loops (delivery flush + runtime events).
+func (a *App) Start(ctx context.Context) {
+	a.mu.Lock()
+	if a.cancel != nil {
+		a.mu.Unlock()
+		return
+	}
+	a.ctx, a.cancel = context.WithCancel(ctx)
+	runCtx := a.ctx
+	a.mu.Unlock()
+
+	a.dispatcher.start(runCtx)
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		a.consumeRuntimeEvents(runCtx)
+	}()
+}
+
+// Shutdown stops background loops and waits for them (bounded by ctx).
+func (a *App) Shutdown(ctx context.Context) {
+	a.mu.Lock()
+	cancel := a.cancel
+	a.cancel = nil
+	a.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	a.dispatcher.stop()
+	done := make(chan struct{})
+	go func() {
+		a.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+// Meta implements GET /api/v1/meta.
+func (a *App) Meta(ctx context.Context) (shared.MetaOutput, error) {
+	schemaVersion, err := a.store.SchemaVersion(ctx)
+	if err != nil {
+		return shared.MetaOutput{}, shared.InternalErr("read schema version")
+	}
+	runtimes := shared.RuntimeDetection{}
+	if a.detector != nil {
+		runtimes = a.detector.Detect(ctx)
+	}
+	for _, rt := range shared.Runtimes() {
+		if _, ok := runtimes[rt]; !ok {
+			runtimes[rt] = shared.RuntimeInfo{Available: false, Error: "runtime detector not configured"}
+		}
+	}
+	return shared.MetaOutput{
+		Version:         a.version,
+		DBSchemaVersion: schemaVersion,
+		DataDir:         a.dataDir,
+		StartedAt:       a.startedAt.Format(time.RFC3339),
+		Runtimes:        runtimes,
+	}, nil
+}
+
+// ----- helpers -----
+
+func nowString() string { return time.Now().UTC().Format(time.RFC3339) }
+
+func jsonString(v any) string {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
+// audit writes one audit_log row inside q (tx or store).
+func (a *App) audit(ctx context.Context, q ports.Queries, actorID, action, target string, detail any) {
+	if err := q.InsertAudit(ctx, actorID, action, target, jsonString(detail), nowString()); err != nil {
+		a.log.Warn("audit write failed", "action", action, "error", err)
+	}
+}
+
+func (a *App) publish(typ string, data any) {
+	a.bus.Publish(typ, data)
+}
+
+// mapNotFound turns a boolean "not found" into a structured NOT_FOUND error.
+func mapNotFound(msg string) *shared.Error { return shared.NotFound(msg) }
+
+func internal(err error) *shared.Error {
+	return shared.NewError(shared.CodeInternal, err.Error())
+}
+
+// unavailableRuntime is the fallback runtime.Port used until the runtime
+// manager is wired in / when it is unavailable.
+type unavailableRuntime struct{}
+
+func (unavailableRuntime) Spawn(context.Context, runtime.AgentSpec) error {
+	return shared.NewError(shared.CodeRuntimeUnavailable, "runtime manager is not available yet").
+		WithHint("start the hub with a configured runtime manager (M1 wiring)")
+}
+
+func (unavailableRuntime) Send(context.Context, string, string, runtime.Mode) (runtime.Mode, error) {
+	return "", shared.NewError(shared.CodeRuntimeUnavailable, "runtime manager is not available yet")
+}
+
+func (unavailableRuntime) Cancel(context.Context, string) error {
+	return shared.NewError(shared.CodeRuntimeUnavailable, "runtime manager is not available yet")
+}
+
+func (unavailableRuntime) Stop(context.Context, string) error {
+	return shared.NewError(shared.CodeRuntimeUnavailable, "runtime manager is not available yet")
+}
+
+func (unavailableRuntime) Events() <-chan runtime.Event { return nil }
+
+var _ runtime.Port = unavailableRuntime{}
+
+func fmtErr(format string, args ...any) *shared.Error {
+	return shared.NewError(shared.CodeInternal, fmt.Sprintf(format, args...))
+}
+
+// setInflight marks rooms as being delivered to agentID right now.
+func (a *App) setInflight(agentID string, rooms ...string) {
+	a.inflightMu.Lock()
+	defer a.inflightMu.Unlock()
+	set := a.inflight[agentID]
+	if set == nil {
+		set = map[string]bool{}
+		a.inflight[agentID] = set
+	}
+	for _, roomID := range rooms {
+		if roomID != "" {
+			set[roomID] = true
+		}
+	}
+}
+
+func (a *App) clearInflight(agentID string) {
+	a.inflightMu.Lock()
+	delete(a.inflight, agentID)
+	a.inflightMu.Unlock()
+}
+
+// isInflight reports whether a delivery for roomID is being handed to agentID.
+func (a *App) isInflight(agentID, roomID string) bool {
+	a.inflightMu.Lock()
+	defer a.inflightMu.Unlock()
+	return a.inflight[agentID][roomID]
+}
+
+// isUniqueViolation reports a SQLite UNIQUE constraint failure without
+// importing the sqlite driver from the application layer.
+func isUniqueViolation(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
+}

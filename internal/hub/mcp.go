@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/platform/id"
 )
 
@@ -16,15 +17,20 @@ type rpcRequest struct {
 	Params  json.RawMessage `json:"params,omitempty"`
 }
 
+type rpcCallParams struct {
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments"`
+}
+
 // handleMCP serves the shared MCP endpoint (streamable HTTP, JSON responses
-// only). M0 registers no tools yet; the tool surface lands in M1+.
+// only, D3 §1). Identity is the agent bound to the bearer token.
 func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
-		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "POST only")
+	defer func() { _ = r.Body.Close() }()
+	ident, ok := identityFrom(r.Context())
+	if !ok || ident.Kind != "agent" || ident.AgentID == "" {
+		writeError(w, shared.NewError(shared.CodeUnauthorized, "agent token required"))
 		return
 	}
-	defer func() { _ = r.Body.Close() }()
 
 	var req rpcRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
@@ -60,19 +66,45 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 			},
 		})
 	case "tools/list":
-		writeRPCResult(w, req.ID, map[string]any{"tools": []any{}})
+		writeRPCResult(w, req.ID, map[string]any{"tools": s.app.ToolSpecs()})
 	case "tools/call":
-		writeRPCResult(w, req.ID, map[string]any{
-			"content": []any{map[string]any{
-				"type": "text",
-				"text": `{"ok":false,"error":{"code":"TOOL_NOT_FOUND","message":"no tools registered yet"}}`,
-			}},
-			"isError": true,
-		})
-	case "notifications/initialized":
+		var p rpcCallParams
+		if err := json.Unmarshal(req.Params, &p); err != nil || p.Name == "" {
+			writeRPCResult(w, req.ID, toolResult(map[string]any{
+				"ok":    false,
+				"error": shared.BadArg("tools/call requires params.name and params.arguments"),
+			}, true))
+			return
+		}
+		data, err := s.app.CallTool(r.Context(), ident.AgentID, p.Name, p.Arguments)
+		if err != nil {
+			e, isDomain := shared.AsError(err)
+			if !isDomain {
+				e = shared.InternalErr("tool execution failed")
+			}
+			protocol := e.Code == shared.CodeToolNotFound || e.Code == shared.CodeUnauthorized || e.Code == shared.CodeProtocolMismatch
+			writeRPCResult(w, req.ID, toolResult(map[string]any{"ok": false, "error": e}, protocol))
+			return
+		}
+		writeRPCResult(w, req.ID, toolResult(map[string]any{"ok": true, "data": data}, false))
+	case "notifications/initialized", "notifications/cancelled":
 		w.WriteHeader(http.StatusAccepted)
 	default:
 		writeRPCError(w, req.ID, -32601, "method not found: "+req.Method)
+	}
+}
+
+// toolResult wraps a tool payload as an MCP CallToolResult (D3 §1.5): the text
+// content is JSON carrying ok/data|error; isError only for protocol failures.
+func toolResult(payload map[string]any, isError bool) map[string]any {
+	text, err := json.Marshal(payload)
+	if err != nil {
+		text = []byte(`{"ok":false,"error":{"code":"INTERNAL","message":"encode tool result"}}`)
+	}
+	return map[string]any{
+		"content":           []any{map[string]any{"type": "text", "text": string(text)}},
+		"structuredContent": payload,
+		"isError":           isError,
 	}
 }
 
@@ -92,9 +124,9 @@ func writeRPCError(w http.ResponseWriter, reqID json.RawMessage, code int, messa
 	})
 }
 
-func rawID(id json.RawMessage) json.RawMessage {
-	if len(id) == 0 {
+func rawID(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
 		return json.RawMessage("null")
 	}
-	return id
+	return raw
 }

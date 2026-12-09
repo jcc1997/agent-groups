@@ -1,0 +1,409 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+
+	"agent-groups/internal/domain/ports"
+	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/platform/id"
+)
+
+// ----- agents -----
+
+const agentColumns = `id, role, name, leader_id, status, runtime, model, session_id, created_at, updated_at, archived_at`
+
+func scanAgent(row scanner) (shared.Agent, error) {
+	var a shared.Agent
+	var leaderID, model, sessionID, archivedAt sql.NullString
+	err := row.Scan(&a.ID, &a.Role, &a.Name, &leaderID, &a.Status, &a.Runtime, &model,
+		&sessionID, &a.CreatedAt, &a.UpdatedAt, &archivedAt)
+	if err != nil {
+		return a, err
+	}
+	a.LeaderID = nullString(leaderID)
+	a.Model = nullString(model)
+	a.SessionID = nullString(sessionID)
+	a.ArchivedAt = nullString(archivedAt)
+	return a, nil
+}
+
+func (c *conn) CreateAgent(ctx context.Context, a shared.Agent, configJSON string) error {
+	if _, err := c.exec(ctx,
+		`INSERT INTO agents (id, role, name, leader_id, status, runtime, model, session_id, created_at, updated_at, archived_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.ID, a.Role, a.Name, nullable(a.LeaderID), a.Status, a.Runtime, nullable(a.Model),
+		nullable(a.SessionID), a.CreatedAt, a.UpdatedAt, nullable(a.ArchivedAt),
+	); err != nil {
+		return err
+	}
+	if configJSON == "" {
+		configJSON = "{}"
+	}
+	_, err := c.exec(ctx,
+		`INSERT INTO agent_configs (agent_id, config, version, updated_at) VALUES (?, ?, 1, ?)`,
+		a.ID, configJSON, a.UpdatedAt)
+	return err
+}
+
+func (c *conn) GetAgent(ctx context.Context, id string) (shared.Agent, bool, error) {
+	row := c.queryRow(ctx, `SELECT `+agentColumns+` FROM agents WHERE id = ?`, id)
+	a, err := scanAgent(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return shared.Agent{}, false, nil
+	}
+	if err != nil {
+		return shared.Agent{}, false, err
+	}
+	return a, true, nil
+}
+
+func (c *conn) ListAgents(ctx context.Context) ([]shared.Agent, error) {
+	rows, err := c.query(ctx, `SELECT `+agentColumns+` FROM agents ORDER BY created_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []shared.Agent{}
+	for rows.Next() {
+		a, err := scanAgent(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (c *conn) AgentsByLeader(ctx context.Context, leaderID string) ([]shared.Agent, error) {
+	rows, err := c.query(ctx, `SELECT `+agentColumns+` FROM agents WHERE leader_id = ? ORDER BY created_at`, leaderID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []shared.Agent{}
+	for rows.Next() {
+		a, err := scanAgent(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (c *conn) UpdateAgentStatus(ctx context.Context, id, status, sessionID, updatedAt string) error {
+	_, err := c.exec(ctx,
+		`UPDATE agents SET status = ?, session_id = CASE WHEN ? = '' THEN session_id ELSE ? END, updated_at = ? WHERE id = ?`,
+		status, sessionID, sessionID, updatedAt, id)
+	return err
+}
+
+func (c *conn) UpdateAgentRuntimeModel(ctx context.Context, id, runtime, model, updatedAt string) error {
+	_, err := c.exec(ctx, `UPDATE agents SET runtime = ?, model = ?, updated_at = ? WHERE id = ?`,
+		runtime, nullable(model), updatedAt, id)
+	return err
+}
+
+func (c *conn) GetAgentConfig(ctx context.Context, agentID string) (json.RawMessage, error) {
+	var cfg string
+	err := c.queryRow(ctx, `SELECT config FROM agent_configs WHERE agent_id = ?`, agentID).Scan(&cfg)
+	if errors.Is(err, sql.ErrNoRows) {
+		return json.RawMessage("{}"), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !json.Valid([]byte(cfg)) {
+		cfg = "{}"
+	}
+	return json.RawMessage(cfg), nil
+}
+
+func (c *conn) PutAgentConfig(ctx context.Context, agentID, configJSON, changedBy, before, after, updatedAt string) error {
+	if _, err := c.exec(ctx,
+		`INSERT INTO agent_configs (agent_id, config, version, updated_at) VALUES (?, ?, 1, ?)
+		 ON CONFLICT(agent_id) DO UPDATE SET config = excluded.config, version = agent_configs.version + 1, updated_at = excluded.updated_at`,
+		agentID, configJSON, updatedAt); err != nil {
+		return err
+	}
+	_, err := c.exec(ctx,
+		`INSERT INTO agent_config_audits (id, agent_id, changed_by, before, after, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		id.New("ca"), agentID, changedBy, before, after, updatedAt)
+	return err
+}
+
+func (c *conn) ReplaceAgentToken(ctx context.Context, agentID, tokenHash, createdAt string) error {
+	if _, err := c.exec(ctx,
+		`UPDATE access_tokens SET revoked_at = ? WHERE agent_id = ? AND kind = ? AND revoked_at IS NULL`,
+		createdAt, agentID, "agent"); err != nil {
+		return err
+	}
+	_, err := c.exec(ctx,
+		`INSERT INTO access_tokens (id, token_hash, kind, agent_id, created_at) VALUES (?, ?, ?, ?, ?)`,
+		id.New("tok"), tokenHash, "agent", agentID, createdAt)
+	return err
+}
+
+// LookupToken resolves a token hash to its non-revoked identity.
+func (c *conn) LookupToken(ctx context.Context, tokenHash string) (ports.TokenInfo, bool, error) {
+	var info ports.TokenInfo
+	var agentID sql.NullString
+	err := c.queryRow(ctx,
+		`SELECT kind, agent_id FROM access_tokens WHERE token_hash = ? AND revoked_at IS NULL`, tokenHash).
+		Scan(&info.Kind, &agentID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ports.TokenInfo{}, false, nil
+	}
+	if err != nil {
+		return ports.TokenInfo{}, false, err
+	}
+	info.AgentID = nullString(agentID)
+	return info, true, nil
+}
+
+// ----- rooms -----
+
+const roomColumns = `id, kind, title, requirement_id, status, created_at, closed_at`
+
+func scanRoom(row scanner) (shared.Room, error) {
+	var r shared.Room
+	var requirementID, closedAt sql.NullString
+	err := row.Scan(&r.ID, &r.Kind, &r.Title, &requirementID, &r.Status, &r.CreatedAt, &closedAt)
+	if err != nil {
+		return r, err
+	}
+	r.RequirementID = nullString(requirementID)
+	r.ClosedAt = nullString(closedAt)
+	return r, nil
+}
+
+func (c *conn) CreateRoom(ctx context.Context, room shared.Room, members []shared.RoomMember) error {
+	if _, err := c.exec(ctx,
+		`INSERT INTO rooms (id, kind, title, requirement_id, status, created_at, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		room.ID, room.Kind, room.Title, nullable(room.RequirementID), room.Status, room.CreatedAt, nullable(room.ClosedAt)); err != nil {
+		return err
+	}
+	for _, m := range members {
+		if _, err := c.exec(ctx,
+			`INSERT INTO room_members (id, room_id, agent_id, role, display_name, joined_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			m.ID, m.RoomID, nullable(m.AgentID), m.Role, m.DisplayName, m.JoinedAt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *conn) GetRoom(ctx context.Context, id string) (shared.Room, bool, error) {
+	r, err := scanRoom(c.queryRow(ctx, `SELECT `+roomColumns+` FROM rooms WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return shared.Room{}, false, nil
+	}
+	if err != nil {
+		return shared.Room{}, false, err
+	}
+	return r, true, nil
+}
+
+func (c *conn) ListRooms(ctx context.Context) ([]shared.Room, error) {
+	rows, err := c.query(ctx, `SELECT `+roomColumns+` FROM rooms ORDER BY created_at`)
+	if err != nil {
+		return nil, err
+	}
+	return scanRooms(rows)
+}
+
+func (c *conn) ListRoomsByAgent(ctx context.Context, agentID string) ([]shared.Room, error) {
+	rows, err := c.query(ctx,
+		`SELECT DISTINCT r.id, r.kind, r.title, r.requirement_id, r.status, r.created_at, r.closed_at
+		 FROM rooms r JOIN room_members m ON m.room_id = r.id
+		 WHERE m.agent_id = ? ORDER BY r.created_at`, agentID)
+	if err != nil {
+		return nil, err
+	}
+	return scanRooms(rows)
+}
+
+func scanRooms(rows *sql.Rows) ([]shared.Room, error) {
+	defer func() { _ = rows.Close() }()
+	out := []shared.Room{}
+	for rows.Next() {
+		r, err := scanRoom(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+const memberColumns = `id, room_id, agent_id, role, display_name, joined_at`
+
+func scanMember(row scanner) (shared.RoomMember, error) {
+	var m shared.RoomMember
+	var agentID sql.NullString
+	err := row.Scan(&m.ID, &m.RoomID, &agentID, &m.Role, &m.DisplayName, &m.JoinedAt)
+	if err != nil {
+		return m, err
+	}
+	m.AgentID = nullString(agentID)
+	return m, nil
+}
+
+func (c *conn) roomMembers(ctx context.Context, query string, args ...any) ([]shared.RoomMember, error) {
+	rows, err := c.query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []shared.RoomMember{}
+	for rows.Next() {
+		m, err := scanMember(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (c *conn) RoomMembers(ctx context.Context, roomID string) ([]shared.RoomMember, error) {
+	return c.roomMembers(ctx, `SELECT `+memberColumns+` FROM room_members WHERE room_id = ? ORDER BY joined_at`, roomID)
+}
+
+func (c *conn) RoomAgentMembers(ctx context.Context, roomID string) ([]shared.RoomMember, error) {
+	return c.roomMembers(ctx,
+		`SELECT `+memberColumns+` FROM room_members WHERE room_id = ? AND agent_id IS NOT NULL AND agent_id <> '' ORDER BY joined_at`, roomID)
+}
+
+func (c *conn) GetRoomMemberByAgent(ctx context.Context, roomID, agentID string) (shared.RoomMember, bool, error) {
+	m, err := scanMember(c.queryRow(ctx,
+		`SELECT `+memberColumns+` FROM room_members WHERE room_id = ? AND agent_id = ? LIMIT 1`, roomID, agentID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return shared.RoomMember{}, false, nil
+	}
+	if err != nil {
+		return shared.RoomMember{}, false, err
+	}
+	return m, true, nil
+}
+
+func (c *conn) IsBossMember(ctx context.Context, roomID string) (bool, error) {
+	var n int
+	err := c.queryRow(ctx,
+		`SELECT COUNT(1) FROM room_members WHERE room_id = ? AND role = ?`, roomID, shared.RoleBoss).Scan(&n)
+	return n > 0, err
+}
+
+func (c *conn) DirectRoomForAgent(ctx context.Context, agentID string) (shared.Room, bool, error) {
+	r, err := scanRoom(c.queryRow(ctx,
+		`SELECT r.id, r.kind, r.title, r.requirement_id, r.status, r.created_at, r.closed_at
+		 FROM rooms r JOIN room_members m ON m.room_id = r.id
+		 WHERE r.kind = ? AND m.agent_id = ? ORDER BY r.created_at LIMIT 1`, shared.RoomDirect, agentID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return shared.Room{}, false, nil
+	}
+	if err != nil {
+		return shared.Room{}, false, err
+	}
+	return r, true, nil
+}
+
+func (c *conn) CloseRoom(ctx context.Context, roomID, closedAt string) error {
+	_, err := c.exec(ctx, `UPDATE rooms SET status = ?, closed_at = ? WHERE id = ?`, shared.RoomClosed, closedAt, roomID)
+	return err
+}
+
+func (c *conn) LatestSeq(ctx context.Context, roomID, threadRootID string) (int64, error) {
+	var seq int64
+	var err error
+	if threadRootID == "" {
+		err = c.queryRow(ctx,
+			`SELECT COALESCE(MAX(seq), 0) FROM messages WHERE room_id = ? AND thread_root_id IS NULL`, roomID).Scan(&seq)
+	} else {
+		err = c.queryRow(ctx,
+			`SELECT COALESCE(MAX(seq), 0) FROM messages WHERE room_id = ? AND thread_root_id = ?`, roomID, threadRootID).Scan(&seq)
+	}
+	return seq, err
+}
+
+func (c *conn) InsertMessage(ctx context.Context, m shared.Message) error {
+	_, err := c.exec(ctx,
+		`INSERT INTO messages (id, room_id, thread_root_id, seq, author_id, author_kind, text, kind, data, mentions, reference, client_msg_id, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.ID, m.RoomID, nullable(m.ThreadRootID), m.Seq, m.AuthorID, m.AuthorKind, m.Text, m.Kind,
+		jsonOrEmpty(m.Data), jsonOrEmpty(m.Mentions), nullable(m.Reference), nullable(m.ClientMsgID), m.CreatedAt)
+	return err
+}
+
+func (c *conn) MessagesByClientIDs(ctx context.Context, ids []string) ([]shared.Message, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	ph, args := inPlaceholders(ids)
+	rows, err := c.query(ctx, `SELECT `+messageColumns+` FROM messages WHERE client_msg_id IN (`+ph+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	return scanMessages(rows)
+}
+
+func (c *conn) MessagesAfter(ctx context.Context, roomID, threadRootID string, afterSeq int64, limit int) ([]shared.Message, error) {
+	var rows *sql.Rows
+	var err error
+	if threadRootID == "" {
+		rows, err = c.query(ctx,
+			`SELECT `+messageColumns+` FROM messages WHERE room_id = ? AND thread_root_id IS NULL AND seq > ? ORDER BY seq LIMIT ?`,
+			roomID, afterSeq, limit)
+	} else {
+		rows, err = c.query(ctx,
+			`SELECT `+messageColumns+` FROM messages WHERE room_id = ? AND thread_root_id = ? AND seq > ? ORDER BY seq LIMIT ?`,
+			roomID, threadRootID, afterSeq, limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return scanMessages(rows)
+}
+
+func (c *conn) GetMessage(ctx context.Context, id string) (shared.Message, bool, error) {
+	m, err := scanMessage(c.queryRow(ctx, `SELECT `+messageColumns+` FROM messages WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return shared.Message{}, false, nil
+	}
+	if err != nil {
+		return shared.Message{}, false, err
+	}
+	return m, true, nil
+}
+
+func (c *conn) DecisionForRef(ctx context.Context, refID string) (shared.Message, bool, error) {
+	m, err := scanMessage(c.queryRow(ctx,
+		`SELECT `+messageColumns+` FROM messages WHERE kind = ? AND reference = ? LIMIT 1`, shared.MessageDecision, refID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return shared.Message{}, false, nil
+	}
+	if err != nil {
+		return shared.Message{}, false, err
+	}
+	return m, true, nil
+}
+
+func (c *conn) CursorGet(ctx context.Context, memberID, scope string) (int64, error) {
+	var seq int64
+	err := c.queryRow(ctx, `SELECT last_seq FROM cursors WHERE member_id = ? AND scope = ?`, memberID, scope).Scan(&seq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return seq, err
+}
+
+func (c *conn) CursorSet(ctx context.Context, memberID, scope string, seq int64, updatedAt string) error {
+	_, err := c.exec(ctx,
+		`INSERT INTO cursors (member_id, scope, last_seq, updated_at) VALUES (?, ?, ?, ?)
+		 ON CONFLICT(member_id, scope) DO UPDATE SET last_seq = MAX(cursors.last_seq, excluded.last_seq), updated_at = excluded.updated_at`,
+		memberID, scope, seq, updatedAt)
+	return err
+}

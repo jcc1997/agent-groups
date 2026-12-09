@@ -1,0 +1,1245 @@
+// Package codex is the Codex runtime adapter (D2 §3.2). It drives a long-lived
+// `codex app-server` child over JSON-RPC stdio and translates the hub's stdio
+// JSONL contract (D2 §1.2) into turn/start, turn/steer, turn/interrupt,
+// thread/start and thread/resume.
+//
+// The manager spawns this package through the shared binary:
+//
+//	agent-groups adapter --runtime codex --config <adapter-config.json>
+//
+// Capabilities per D2 §1.3 are hard requirements: followup, steer, resume and
+// cancel are all implemented; a steer without an active turn is rejected with
+// UNSUPPORTED_MODE/ NO_ACTIVE_TURN instead of being silently degraded.
+package codex
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"agent-groups/internal/runtime/adapterproto"
+	"agent-groups/internal/runtime/adapters/adapterutil"
+)
+
+// Name is the runtime id.
+const Name = "codex"
+
+const (
+	adapterVersion = "1.0.0"
+	clientName     = "agent-groups-codex-adapter"
+
+	defaultModel   = "gpt-5.6-luna"
+	defaultEffort  = "low"
+	defaultSandbox = "read-only"
+	defaultPolicy  = "never"
+
+	initTimeout       = 30 * time.Second
+	threadTimeout     = 90 * time.Second
+	turnStartTimeout  = 45 * time.Second
+	steerTimeout      = 30 * time.Second
+	interruptTimeout  = 10 * time.Second
+	defaultTurnLimit  = 170 * time.Second
+	minTurnLimit      = 30 * time.Second
+	maxTurnLimit      = 175 * time.Second
+	shutdownGrace     = 4 * time.Second
+	processKillGrace  = 3 * time.Second
+	maxCodexLineBytes = 32 << 20
+)
+
+// Config is the adapter config document: the D2 §4 base fields plus codex
+// specific optional extensions.
+type Config struct {
+	adapterproto.Config
+	Effort         string   `json:"effort"`         // reasoning effort, default low
+	Sandbox        string   `json:"sandbox"`        // thread sandbox, default read-only
+	ApprovalPolicy string   `json:"approvalPolicy"` // thread approval policy, default never
+	ApprovalMode   string   `json:"approvalMode"`   // decline (default) | accept
+	CodexBin       string   `json:"codexBin"`       // default $CODEX_BIN or "codex"
+	CodexHome      string   `json:"codexHome"`      // default <AG_AGENT_DIR>/codex-home
+	CodexArgs      []string `json:"codexArgs"`      // extra `codex app-server` args
+	TurnTimeoutMs  int64    `json:"turnTimeoutMs"`  // hard per-turn timeout
+	StreamDeltas   *bool    `json:"streamDeltas"`   // emit text.delta extras
+	ExtraEvents    *bool    `json:"extraEvents"`    // emit text.delta/tool/approval extras
+	DisableUserMCP *bool    `json:"disableUserMcp"` // -c mcp_servers={} when no platform MCP
+	Debug          *bool    `json:"debug"`          // frame logging stderr
+}
+
+func (c *Config) normalize() error {
+	if c.Runtime != "" && c.Runtime != Name {
+		return fmt.Errorf("config runtime %q does not match codex adapter", c.Runtime)
+	}
+	if c.Model == "" {
+		c.Model = defaultModel
+	}
+	if c.Effort == "" {
+		c.Effort = defaultEffort
+	}
+	if c.Sandbox == "" {
+		c.Sandbox = defaultSandbox
+	}
+	if c.ApprovalPolicy == "" {
+		c.ApprovalPolicy = defaultPolicy
+	}
+	if c.ApprovalMode == "" {
+		c.ApprovalMode = "decline"
+	}
+	if c.ApprovalMode != "decline" && c.ApprovalMode != "accept" {
+		return fmt.Errorf("config approvalMode %q must be decline or accept", c.ApprovalMode)
+	}
+	if c.Cwd == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			return fmt.Errorf("config cwd empty and getwd failed: %w", err)
+		}
+		c.Cwd = wd
+	}
+	if err := os.MkdirAll(c.Cwd, 0o755); err != nil {
+		return fmt.Errorf("cannot create cwd %q: %w", c.Cwd, err)
+	}
+	if c.TurnTimeoutMs <= 0 {
+		c.TurnTimeoutMs = defaultTurnLimit.Milliseconds()
+	}
+	limit := time.Duration(c.TurnTimeoutMs) * time.Millisecond
+	if limit < minTurnLimit {
+		limit = minTurnLimit
+	}
+	if limit > maxTurnLimit {
+		limit = maxTurnLimit
+	}
+	c.TurnTimeoutMs = limit.Milliseconds()
+	if c.CodexBin == "" {
+		c.CodexBin = os.Getenv("CODEX_BIN")
+	}
+	if c.CodexBin == "" {
+		c.CodexBin = "codex"
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// JSON-RPC plumbing
+// ---------------------------------------------------------------------------
+
+type rpcError struct {
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data"`
+}
+
+type rpcMessage struct {
+	ID     json.RawMessage `json:"id"`
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params"`
+	Result json.RawMessage `json:"result"`
+	Error  *rpcError       `json:"error"`
+}
+
+type callResult struct {
+	result  json.RawMessage
+	rpcErr  *rpcError
+	errCode string
+	errMsg  string
+}
+
+func (c callResult) failed() bool { return c.rpcErr != nil || c.errCode != "" }
+
+func (c callResult) describe() string {
+	if c.rpcErr != nil {
+		msg := c.rpcErr.Message
+		if msg == "" {
+			msg = "json-rpc error"
+		}
+		return fmt.Sprintf("%s (code=%d)", adapterutil.Truncate(msg, 1500), c.rpcErr.Code)
+	}
+	if c.errCode != "" {
+		return c.errMsg + " (" + c.errCode + ")"
+	}
+	return "ok"
+}
+
+type pendingCall struct {
+	method string
+	cb     func(callResult)
+}
+
+type timerKind int
+
+const (
+	timerRPC timerKind = iota
+	timerTurnLimit
+	timerForceEnd
+	timerShutdown
+)
+
+type timerEvent struct {
+	kind  timerKind
+	token int64
+}
+
+type stdinLine []byte
+type stdinEOF struct{}
+type procExited struct{ err error }
+type rpcReceived struct{ msg *rpcMessage }
+
+type pendingSend struct {
+	requestID  string
+	text       string
+	mode       string
+	queued     bool
+	resultSent bool
+}
+
+// Adapter is one codex adapter instance.
+type Adapter struct {
+	cfg  Config
+	emit *adapterutil.Emitter
+	errs *adapterutil.StderrRing
+
+	stdin    io.WriteCloser
+	stdout   io.ReadCloser
+	stderr   io.ReadCloser
+	cmd      *exec.Cmd
+	exited   bool
+	procErr  error
+	procDone chan struct{}
+
+	nextID  int64
+	pending map[int64]pendingCall
+
+	threadID      string
+	model         string
+	modelProvider string
+	sessionArg    string
+	codexHome     string
+	version       string
+
+	activeTurn   string
+	turnStarting bool
+	current      *pendingSend
+	queuedSends  []*pendingSend
+	hasText      bool
+
+	stopping bool
+	finished bool
+	exitCode int
+	fatalMsg string
+
+	events  chan any
+	timerCh chan timerEvent
+	done    chan struct{}
+
+	startedAt time.Time
+}
+
+// New builds an adapter from cfg.
+func New(cfg Config) (*Adapter, error) {
+	if err := cfg.normalize(); err != nil {
+		return nil, err
+	}
+	a := &Adapter{
+		cfg:        cfg,
+		emit:       adapterutil.NewEmitter(os.Stdout),
+		errs:       adapterutil.NewStderrRing(40),
+		procDone:   make(chan struct{}),
+		pending:    make(map[int64]pendingCall),
+		events:     make(chan any, 4096),
+		timerCh:    make(chan timerEvent, 256),
+		done:       make(chan struct{}),
+		startedAt:  time.Now(),
+		sessionArg: strings.TrimSpace(cfg.SessionID),
+	}
+	return a, nil
+}
+
+func (a *Adapter) debugf(format string, args ...any) {
+	if a.cfg.Debug != nil && *a.cfg.Debug {
+		fmt.Fprintf(os.Stderr, "[%s +%dms] %s\n", clientName, time.Since(a.startedAt).Milliseconds(), fmt.Sprintf(format, args...))
+	}
+}
+
+func (a *Adapter) extraEvents() bool {
+	return a.cfg.ExtraEvents != nil && *a.cfg.ExtraEvents
+}
+
+func (a *Adapter) finish(code int, fatalMessage string) {
+	if a.finished {
+		return
+	}
+	a.finished = true
+	a.exitCode = code
+	a.fatalMsg = fatalMessage
+	close(a.done)
+	if a.stdin != nil {
+		_ = a.stdin.Close()
+	}
+	if a.cmd != nil && a.cmd.Process != nil && !a.exited {
+		_ = a.cmd.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-a.procDone:
+		case <-time.After(processKillGrace):
+			_ = a.cmd.Process.Kill()
+			select {
+			case <-a.procDone:
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}
+}
+
+func (a *Adapter) fatal(code, message string) {
+	message = adapterutil.Truncate(message, 4000)
+	a.emit.Fatal(code, message)
+	a.finish(1, code+": "+message)
+}
+
+// ---------------------------------------------------------------------------
+// Run entry points
+// ---------------------------------------------------------------------------
+
+// Run executes the adapter until the runtime stops. A nil error means a clean
+// (requested) shutdown; fatal contract errors surface as an error so the shared
+// binary can exit non-zero.
+func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) error {
+	if stdout != nil {
+		a.emit = adapterutil.NewEmitter(stdout)
+	}
+	if stdin == nil {
+		stdin = os.Stdin
+	}
+	if err := a.prepareCodexHome(); err != nil {
+		a.fatal("CODEX_HOME_FAILED", err.Error())
+	}
+	a.start(stdin)
+	for !a.finished {
+		select {
+		case ev := <-a.events:
+			a.dispatch(ev)
+		case t := <-a.timerCh:
+			a.onTimer(t)
+		case <-ctx.Done():
+			a.beginShutdown("context")
+		}
+	}
+	if a.exitCode != 0 {
+		msg := a.fatalMsg
+		if msg == "" {
+			msg = "adapter exited non-zero"
+		}
+		return errors.New(msg)
+	}
+	return nil
+}
+
+// Run is the production entry point used by `agent-groups adapter`.
+func Run(args []string) error {
+	configPath, err := adapterutil.ParseArgs(Name, args)
+	if err != nil {
+		return err
+	}
+	var cfg Config
+	if err := adapterutil.LoadConfig(configPath, &cfg); err != nil {
+		return err
+	}
+	a, err := New(cfg)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return a.Run(ctx, os.Stdin, os.Stdout, os.Stderr)
+}
+
+// ---------------------------------------------------------------------------
+// process lifecycle
+// ---------------------------------------------------------------------------
+
+func (a *Adapter) prepareCodexHome() error {
+	home := strings.TrimSpace(a.cfg.CodexHome)
+	if home == "" {
+		home = strings.TrimSpace(os.Getenv("CODEX_HOME"))
+	}
+	if home == "" {
+		if agentDir := strings.TrimSpace(os.Getenv("AG_AGENT_DIR")); agentDir != "" {
+			home = filepath.Join(agentDir, "codex-home")
+		}
+	}
+	if home == "" {
+		return nil
+	}
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return fmt.Errorf("create CODEX_HOME: %w", err)
+	}
+	a.codexHome = home
+	a.emitStatus(map[string]any{"phase": "codex_home", "path": home})
+	// D2 §3.2: copy the user's login state read-only into the per-agent home;
+	// never modify ~/.codex.
+	authPath := filepath.Join(home, "auth.json")
+	if _, err := os.Stat(authPath); errors.Is(err, os.ErrNotExist) {
+		if userHome, err := os.UserHomeDir(); err == nil {
+			src := filepath.Join(userHome, ".codex", "auth.json")
+			if data, err := os.ReadFile(src); err == nil {
+				_ = adapterutilWrite0600(authPath, data)
+			}
+		}
+	}
+	if a.cfg.MCP.URL != "" {
+		configToml := fmt.Sprintf(`# generated by agent-groups runtime manager: shared platform MCP endpoint
+[mcp_servers.platform]
+url = %q
+bearer_token_env_var = %q
+`, a.cfg.MCP.URL, tokenEnv(a.cfg.MCP.TokenEnv, a.cfg.TokenEnv))
+		configPath := filepath.Join(home, "config.toml")
+		if existing, err := os.ReadFile(configPath); err == nil {
+			if !strings.Contains(string(existing), "agent-groups runtime manager") {
+				a.debugf("not overwriting user-created codex config.toml")
+			}
+		}
+		if err := adapterutilWrite0600(configPath, []byte(configToml)); err != nil {
+			return fmt.Errorf("write CODEX_HOME/config.toml: %w", err)
+		}
+	}
+	return nil
+}
+
+func tokenEnv(tokenEnvValue, fallback string) string {
+	if tokenEnvValue != "" {
+		return tokenEnvValue
+	}
+	if fallback != "" {
+		return fallback
+	}
+	return "AG_AGENT_TOKEN"
+}
+
+func adapterutilWrite0600(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o600)
+}
+
+func (a *Adapter) codexVersion() string {
+	if a.version != "" {
+		return a.version
+	}
+	out, err := exec.Command(a.cfg.CodexBin, "--version").Output()
+	if err != nil {
+		return ""
+	}
+	line := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
+	a.version = adapterutil.Truncate(line, 120)
+	return a.version
+}
+
+func (a *Adapter) spawnCodex(stdin io.Reader) error {
+	if _, err := exec.LookPath(a.cfg.CodexBin); err != nil {
+		return fmt.Errorf("%s not found in PATH: %w", a.cfg.CodexBin, err)
+	}
+	args := []string{"app-server", "--disable", "multi_agent"}
+	disableMCP := true
+	if a.cfg.DisableUserMCP != nil {
+		disableMCP = *a.cfg.DisableUserMCP
+	}
+	if disableMCP && a.cfg.MCP.URL == "" {
+		args = append(args, "-c", "mcp_servers={}")
+	}
+	args = append(args, a.cfg.CodexArgs...)
+
+	cmd := exec.Command(a.cfg.CodexBin, args...)
+	cmd.Dir = a.cfg.Cwd
+	env := os.Environ()
+	if a.codexHome != "" {
+		env = append(env, "CODEX_HOME="+a.codexHome)
+	}
+	cmd.Env = env
+	pipeIn, err := cmd.StdinPipe()
+	if err != nil {
+		return fmt.Errorf("stdin pipe: %w", err)
+	}
+	pipeOut, err := cmd.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("stdout pipe: %w", err)
+	}
+	pipeErr, err := cmd.StderrPipe()
+	if err != nil {
+		return fmt.Errorf("stderr pipe: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start codex app-server: %w", err)
+	}
+	a.cmd = cmd
+	a.stdin = pipeIn
+	a.stdout = pipeOut
+	a.stderr = pipeErr
+
+	go a.readCodexStdout()
+	go a.errs.DrainStderr(pipeErr)
+	go a.readHubStdin(stdin)
+	go func() {
+		err := cmd.Wait()
+		a.procErr = err
+		close(a.procDone)
+		select {
+		case a.events <- procExited{err: err}:
+		case <-a.done:
+		}
+	}()
+	return nil
+}
+
+func (a *Adapter) readCodexStdout() {
+	scanner := bufio.NewScanner(a.stdout)
+	scanner.Buffer(make([]byte, 64*1024), maxCodexLineBytes)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var msg rpcMessage
+		if err := json.Unmarshal([]byte(line), &msg); err != nil {
+			a.debugf("codex stdout non-JSON: %s", adapterutil.Truncate(line, 300))
+			continue
+		}
+		a.debugf("<- %s", adapterutil.Truncate(line, 600))
+		select {
+		case a.events <- rpcReceived{msg: &msg}:
+		case <-a.done:
+			return
+		}
+	}
+}
+
+func (a *Adapter) readHubStdin(stdin io.Reader) {
+	commands := adapterutil.StreamInput(stdin)
+	for in := range commands {
+		select {
+		case a.events <- stdinLineFromFrame(in):
+		case <-a.done:
+			return
+		}
+	}
+	select {
+	case a.events <- stdinEOF{}:
+	case <-a.done:
+	}
+}
+
+// stdinLineFromFrame bridges the shared Inbound type into the local event loop.
+func stdinLineFromFrame(in adapterproto.Inbound) stdinLine {
+	raw, _ := json.Marshal(in)
+	return stdinLine(raw)
+}
+
+// ---------------------------------------------------------------------------
+// timers
+// ---------------------------------------------------------------------------
+
+func (a *Adapter) schedule(kind timerKind, token int64, d time.Duration) {
+	if d <= 0 {
+		d = time.Millisecond
+	}
+	time.AfterFunc(d, func() {
+		select {
+		case a.timerCh <- timerEvent{kind: kind, token: token}:
+		case <-a.done:
+		}
+	})
+}
+
+func (a *Adapter) onTimer(t timerEvent) {
+	switch t.kind {
+	case timerRPC:
+		call, ok := a.pending[t.token]
+		if !ok {
+			return
+		}
+		delete(a.pending, t.token)
+		a.debugf("rpc timeout method=%s id=%d", call.method, t.token)
+		call.cb(callResult{errCode: "RPC_TIMEOUT", errMsg: fmt.Sprintf("codex app-server request %q timed out", call.method)})
+	case timerTurnLimit:
+		if a.activeTurn == "" {
+			return
+		}
+		turnID := a.activeTurn
+		a.emit.ErrorEvent("TURN_TIMEOUT", fmt.Sprintf("turn %s exceeded the %dms adapter turn limit; interrupting", turnID, a.cfg.TurnTimeoutMs))
+		a.request("turn/interrupt", map[string]any{"threadId": a.threadID, "turnId": turnID}, interruptTimeout, func(callResult) {})
+		a.schedule(timerForceEnd, 0, 5*time.Second)
+	case timerForceEnd:
+		if a.activeTurn == "" {
+			return
+		}
+		a.emit.Event("turn.end", map[string]any{"turnId": a.activeTurn, "reason": "timeout"})
+		a.activeTurn = ""
+		a.current = nil
+		a.turnStarting = false
+		if a.stopping {
+			a.finish(0, "")
+			return
+		}
+		a.maybeStartNext()
+	case timerShutdown:
+		if !a.stopping {
+			return
+		}
+		if a.activeTurn != "" {
+			a.emit.Event("turn.end", map[string]any{"turnId": a.activeTurn, "reason": "interrupted"})
+			a.activeTurn = ""
+		}
+		a.finish(0, "")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// JSON-RPC client
+// ---------------------------------------------------------------------------
+
+func (a *Adapter) writeRPC(v any) {
+	if a.stdin == nil {
+		return
+	}
+	data, err := json.Marshal(v)
+	if err != nil {
+		a.debugf("marshal rpc frame: %v", err)
+		return
+	}
+	data = append(data, '\n')
+	a.debugf("-> %s", adapterutil.Truncate(string(data), 600))
+	if _, err := a.stdin.Write(data); err != nil {
+		a.debugf("write to codex stdin: %v", err)
+	}
+}
+
+func (a *Adapter) request(method string, params any, timeout time.Duration, cb func(callResult)) {
+	a.nextID++
+	id := a.nextID
+	a.pending[id] = pendingCall{method: method, cb: cb}
+	raw, err := json.Marshal(params)
+	if err != nil {
+		delete(a.pending, id)
+		cb(callResult{errCode: "BAD_REQUEST", errMsg: err.Error()})
+		return
+	}
+	a.writeRPC(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": json.RawMessage(raw)})
+	a.schedule(timerRPC, id, timeout)
+}
+
+func (a *Adapter) respondServerRequest(id json.RawMessage, result any) {
+	a.writeRPC(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+func (a *Adapter) respondServerRequestError(id json.RawMessage, code int, message string) {
+	a.writeRPC(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": code, "message": message}})
+}
+
+// ---------------------------------------------------------------------------
+// startup
+// ---------------------------------------------------------------------------
+
+func (a *Adapter) start(stdin io.Reader) {
+	if err := a.spawnCodex(stdin); err != nil {
+		code := "SPAWN_FAILED"
+		if IsNotFound(err) {
+			code = "RUNTIME_NOT_FOUND"
+		}
+		a.fatal(code, err.Error())
+		return
+	}
+	a.debugf("codex app-server started pid=%d", a.cmd.Process.Pid)
+	a.request("initialize", map[string]any{
+		"clientInfo": map[string]any{"name": clientName, "version": adapterVersion},
+	}, initTimeout, a.onInitialized)
+}
+
+// IsNotFound reports whether err is a missing-binary error.
+func IsNotFound(err error) bool {
+	return errors.Is(err, exec.ErrNotFound) || strings.Contains(err.Error(), "not found in PATH") || errors.Is(err, os.ErrNotExist)
+}
+
+func mapRuntimeErrorCode(message string) string {
+	lower := strings.ToLower(message)
+	switch {
+	case strings.Contains(lower, "not logged in"), strings.Contains(lower, "login"),
+		strings.Contains(lower, "auth"), strings.Contains(lower, "api key"), strings.Contains(lower, "unauthorized"):
+		return "AUTH_REQUIRED"
+	case strings.Contains(lower, "model_not_found"), strings.Contains(lower, "model not found"):
+		return "RUNTIME_VERSION_UNSUPPORTED"
+	default:
+		return "RUNTIME_ERROR"
+	}
+}
+
+func (a *Adapter) onInitialized(cr callResult) {
+	if cr.failed() {
+		describe := cr.describe()
+		a.fatal(mapRuntimeErrorCode(describe), "codex app-server initialize failed: "+describe)
+		return
+	}
+	if a.sessionArg != "" {
+		a.resumeThread()
+		return
+	}
+	a.startThread()
+}
+
+type threadInfo struct {
+	Thread struct {
+		ID   string `json:"id"`
+		Path string `json:"path"`
+	} `json:"thread"`
+	Model         string `json:"model"`
+	ModelProvider string `json:"modelProvider"`
+}
+
+func (a *Adapter) threadParams() map[string]any {
+	params := map[string]any{
+		"cwd":            a.cfg.Cwd,
+		"sandbox":        a.cfg.Sandbox,
+		"approvalPolicy": a.cfg.ApprovalPolicy,
+	}
+	if a.cfg.Provider != "" {
+		params["modelProvider"] = a.cfg.Provider
+	}
+	return params
+}
+
+func (a *Adapter) startThread() {
+	params := a.threadParams()
+	params["model"] = a.cfg.Model
+	a.request("thread/start", params, threadTimeout, func(cr callResult) {
+		if cr.failed() {
+			a.fatal("THREAD_START_FAILED", "codex thread/start failed: "+cr.describe())
+			return
+		}
+		a.onThreadReady(cr.result)
+	})
+}
+
+func (a *Adapter) resumeThread() {
+	params := a.threadParams()
+	params["threadId"] = a.sessionArg
+	params["model"] = a.cfg.Model
+	a.request("thread/resume", params, threadTimeout, func(cr callResult) {
+		if cr.failed() {
+			a.debugf("thread/resume %s failed: %s; starting a new thread", a.sessionArg, cr.describe())
+			a.emitStatus(map[string]any{"status": "warning", "message": "thread/resume failed for " + a.sessionArg + "; started a new thread instead"})
+			a.sessionArg = ""
+			a.startThread()
+			return
+		}
+		a.onThreadReady(cr.result)
+	})
+}
+
+func (a *Adapter) onThreadReady(raw json.RawMessage) {
+	var info threadInfo
+	if err := json.Unmarshal(raw, &info); err != nil || info.Thread.ID == "" {
+		a.fatal("THREAD_START_FAILED", "codex thread start/resume returned no thread id: "+adapterutil.Truncate(string(raw), 1500))
+		return
+	}
+	a.threadID = info.Thread.ID
+	a.model = info.Model
+	if a.model == "" {
+		a.model = a.cfg.Model
+	}
+	a.modelProvider = info.ModelProvider
+	if a.cfg.Provider != "" {
+		a.modelProvider = a.cfg.Provider
+	}
+	a.debugf("thread ready id=%s model=%s provider=%s", a.threadID, a.model, a.modelProvider)
+	a.emit.Ready(adapterutil.ReadyFrame{
+		Runtime:        Name,
+		SessionID:      a.threadID,
+		Model:          a.model,
+		Provider:       a.modelProvider,
+		RuntimeVersion: a.codexVersion(),
+	})
+}
+
+// ---------------------------------------------------------------------------
+// event loop / hub commands
+// ---------------------------------------------------------------------------
+
+func (a *Adapter) dispatch(ev any) {
+	switch e := ev.(type) {
+	case stdinLine:
+		a.onHubLine([]byte(e))
+	case stdinEOF:
+		a.debugf("hub stdin closed")
+		a.beginShutdown("stdin-eof")
+	case rpcReceived:
+		a.onCodexMessage(e.msg)
+	case procExited:
+		a.onProcExited()
+	case timerEvent:
+		a.onTimer(e)
+	}
+}
+
+func (a *Adapter) beginShutdown(reason string) {
+	if a.stopping {
+		return
+	}
+	a.stopping = true
+	a.debugf("shutdown requested reason=%s", reason)
+	if a.activeTurn == "" && !a.turnStarting {
+		a.finish(0, "")
+		return
+	}
+	if a.activeTurn != "" {
+		a.request("turn/interrupt", map[string]any{"threadId": a.threadID, "turnId": a.activeTurn}, interruptTimeout, func(callResult) {})
+	}
+	a.schedule(timerShutdown, 0, shutdownGrace)
+}
+
+func (a *Adapter) onHubLine(line []byte) {
+	var msg adapterproto.Inbound
+	if err := json.Unmarshal(line, &msg); err != nil {
+		a.debugf("invalid hub JSON: %s", adapterutil.Truncate(string(line), 300))
+		return
+	}
+	switch msg.Type {
+	case "send":
+		if a.stopping {
+			a.emit.SendResult(msg.RequestID, false, "", false, "SHUTTING_DOWN", "adapter is shutting down")
+			return
+		}
+		a.onSend(msg)
+	case "cancel":
+		a.onCancel(msg)
+	case "stop":
+		a.debugf("hub stop command")
+		a.beginShutdown("stop")
+	default:
+		a.debugf("unknown hub message type %q", msg.Type)
+	}
+}
+
+func (a *Adapter) onSend(msg adapterproto.Inbound) {
+	mode := msg.Mode
+	if mode == "" {
+		mode = "followup"
+	}
+	switch mode {
+	case "followup":
+		a.onFollowup(msg)
+	case "steer":
+		a.onSteer(msg)
+	default:
+		a.emit.SendResult(msg.RequestID, false, "", false, "UNSUPPORTED_MODE", "codex adapter does not support mode "+mode)
+	}
+}
+
+func (a *Adapter) onFollowup(msg adapterproto.Inbound) {
+	if a.threadID == "" {
+		a.emit.SendResult(msg.RequestID, false, "", false, "NO_SESSION", "codex thread is not ready yet")
+		return
+	}
+	if a.current != nil && a.current.requestID == msg.RequestID {
+		return // idempotent replay of an accepted send
+	}
+	ps := &pendingSend{requestID: msg.RequestID, text: msg.Text, mode: "followup"}
+	if a.activeTurn != "" || a.turnStarting {
+		ps.queued = true
+		a.queuedSends = append(a.queuedSends, ps)
+		a.debugf("followup requestId=%s queued (%d waiting)", msg.RequestID, len(a.queuedSends))
+		a.sendResultOnce(ps, true, "followup")
+		return
+	}
+	a.startTurn(ps)
+}
+
+func (a *Adapter) onSteer(msg adapterproto.Inbound) {
+	if a.threadID == "" {
+		a.emit.SendResult(msg.RequestID, false, "", false, "NO_SESSION", "codex thread is not ready yet")
+		return
+	}
+	if a.activeTurn == "" {
+		// Codex can only inject into an active turn; never silently degrade.
+		a.emit.SendResult(msg.RequestID, false, "", false, "UNSUPPORTED_MODE",
+			"turn/steer requires an active turn; send mode=followup to start one")
+		return
+	}
+	params := map[string]any{
+		"threadId":       a.threadID,
+		"expectedTurnId": a.activeTurn,
+		"input":          []any{map[string]any{"type": "text", "text": msg.Text, "text_elements": []any{}}},
+	}
+	a.request("turn/steer", params, steerTimeout, func(cr callResult) {
+		if cr.failed() {
+			a.emit.SendResult(msg.RequestID, false, "", false, "STEER_REJECTED", "codex turn/steer rejected: "+cr.describe())
+			return
+		}
+		a.emit.SendResult(msg.RequestID, true, "steer", false, "", "")
+	})
+}
+
+// onCancel interrupts the active turn; the runtime's turn/completed
+// (status=interrupted) produces the turn.end event.
+func (a *Adapter) onCancel(msg adapterproto.Inbound) {
+	if a.activeTurn == "" {
+		a.emit.CancelResult(msg.RequestID, true, false, "", "")
+		return
+	}
+	turnID := a.activeTurn
+	a.request("turn/interrupt", map[string]any{"threadId": a.threadID, "turnId": turnID}, interruptTimeout, func(cr callResult) {
+		if cr.failed() {
+			a.emit.CancelResult(msg.RequestID, false, false, "CANCEL_FAILED", "codex turn/interrupt failed: "+cr.describe())
+			return
+		}
+		a.emit.CancelResult(msg.RequestID, true, true, "", "")
+	})
+}
+
+// ---------------------------------------------------------------------------
+// turns
+// ---------------------------------------------------------------------------
+
+func (a *Adapter) startTurn(ps *pendingSend) {
+	a.current = ps
+	a.turnStarting = true
+	a.hasText = false
+	params := map[string]any{
+		"threadId": a.threadID,
+		"input":    []any{map[string]any{"type": "text", "text": ps.text, "text_elements": []any{}}},
+	}
+	if a.cfg.Effort != "" {
+		params["effort"] = a.cfg.Effort
+	}
+	a.request("turn/start", params, turnStartTimeout, func(cr callResult) {
+		a.turnStarting = false
+		if cr.failed() {
+			a.current = nil
+			a.emit.SendResult(ps.requestID, false, "", false, "TURN_START_FAILED", "codex turn/start failed: "+cr.describe())
+			if a.stopping {
+				a.finish(0, "")
+				return
+			}
+			a.maybeStartNext()
+			return
+		}
+		var res struct {
+			Turn struct {
+				ID string `json:"id"`
+			} `json:"turn"`
+		}
+		_ = json.Unmarshal(cr.result, &res)
+		if a.current != ps {
+			a.sendResultOnce(ps, true, "followup")
+			return
+		}
+		if res.Turn.ID != "" {
+			a.activeTurn = res.Turn.ID
+		}
+		a.schedule(timerTurnLimit, 0, time.Duration(a.cfg.TurnTimeoutMs)*time.Millisecond)
+		a.sendResultOnce(ps, true, "followup")
+	})
+}
+
+func (a *Adapter) sendResultOnce(ps *pendingSend, ok bool, appliedMode string) {
+	if ps.resultSent {
+		return
+	}
+	ps.resultSent = true
+	a.emit.SendResult(ps.requestID, ok, appliedMode, false, "", "")
+}
+
+func (a *Adapter) maybeStartNext() {
+	if a.stopping || a.activeTurn != "" || a.turnStarting || len(a.queuedSends) == 0 {
+		return
+	}
+	ps := a.queuedSends[0]
+	a.queuedSends = a.queuedSends[1:]
+	a.startTurn(ps)
+}
+
+func (a *Adapter) onTurnStarted(params json.RawMessage) {
+	var p struct {
+		ThreadID string `json:"threadId"`
+		Turn     struct {
+			ID string `json:"id"`
+		} `json:"turn"`
+	}
+	_ = json.Unmarshal(params, &p)
+	if p.Turn.ID != "" {
+		a.activeTurn = p.Turn.ID
+	}
+	a.schedule(timerTurnLimit, 0, time.Duration(a.cfg.TurnTimeoutMs)*time.Millisecond)
+	a.emit.Event("turn.start", map[string]any{"turnId": p.Turn.ID, "threadId": p.ThreadID})
+}
+
+func (a *Adapter) onTurnCompleted(params json.RawMessage) {
+	var p struct {
+		ThreadID string `json:"threadId"`
+		Turn     struct {
+			ID         string `json:"id"`
+			Status     string `json:"status"`
+			DurationMs *int64 `json:"durationMs"`
+			Error      *struct {
+				Message        string          `json:"message"`
+				CodexErrorInfo json.RawMessage `json:"codexErrorInfo"`
+			} `json:"error"`
+		} `json:"turn"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil {
+		a.debugf("bad turn/completed params: %v", err)
+		return
+	}
+	status := p.Turn.Status
+	if status == "" {
+		status = "completed"
+	}
+	data := map[string]any{"turnId": p.Turn.ID, "threadId": p.ThreadID, "reason": status}
+	if p.Turn.DurationMs != nil {
+		data["durationMs"] = *p.Turn.DurationMs
+	}
+	if p.Turn.Error != nil {
+		data["errorMessage"] = adapterutil.Truncate(p.Turn.Error.Message, 1500)
+		data["errorCode"] = rpcErrorCode(p.Turn.Error.CodexErrorInfo)
+	}
+	a.emit.Event("turn.end", data)
+	a.current = nil
+	a.activeTurn = ""
+	a.turnStarting = false
+	if a.stopping {
+		a.finish(0, "")
+		return
+	}
+	a.maybeStartNext()
+}
+
+func rpcErrorCode(raw json.RawMessage) string {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return ""
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err == nil {
+		for key := range obj {
+			return key
+		}
+	}
+	var str string
+	if err := json.Unmarshal(raw, &str); err == nil {
+		return str
+	}
+	return ""
+}
+
+// ---------------------------------------------------------------------------
+// codex notifications / server requests
+// ---------------------------------------------------------------------------
+
+func (a *Adapter) onCodexMessage(msg *rpcMessage) {
+	if msg.Method == "" {
+		if !rawIDPresent(msg.ID) {
+			return
+		}
+		id, ok := rawIDInt64(msg.ID)
+		if !ok {
+			return
+		}
+		call, found := a.pending[id]
+		if !found {
+			return
+		}
+		delete(a.pending, id)
+		if msg.Error != nil {
+			call.cb(callResult{rpcErr: msg.Error})
+			return
+		}
+		call.cb(callResult{result: msg.Result})
+		return
+	}
+	if rawIDPresent(msg.ID) {
+		a.onServerRequest(msg)
+		return
+	}
+	a.onNotification(msg)
+}
+
+func (a *Adapter) onNotification(msg *rpcMessage) {
+	switch msg.Method {
+	case "turn/started":
+		a.onTurnStarted(msg.Params)
+	case "turn/completed":
+		a.onTurnCompleted(msg.Params)
+	case "item/agentMessage/delta":
+		if a.extraEvents() {
+			var p struct {
+				ThreadID string `json:"threadId"`
+				TurnID   string `json:"turnId"`
+				Delta    string `json:"delta"`
+			}
+			_ = json.Unmarshal(msg.Params, &p)
+			a.hasText = true
+			a.emit.Event("text.delta", map[string]any{"text": p.Delta, "turnId": p.TurnID, "threadId": p.ThreadID})
+		}
+	case "item/completed":
+		a.onItemCompleted(msg.Params)
+	case "thread/status/changed":
+		var p struct {
+			ThreadID string `json:"threadId"`
+			Status   struct {
+				Type string `json:"type"`
+			} `json:"status"`
+		}
+		_ = json.Unmarshal(msg.Params, &p)
+		a.emitStatus(map[string]any{"status": p.Status.Type, "threadId": p.ThreadID})
+	case "error":
+		var p struct {
+			ThreadID  string `json:"threadId"`
+			TurnID    string `json:"turnId"`
+			WillRetry bool   `json:"willRetry"`
+			Error     struct {
+				Message        string          `json:"message"`
+				CodexErrorInfo json.RawMessage `json:"codexErrorInfo"`
+			} `json:"error"`
+		}
+		_ = json.Unmarshal(msg.Params, &p)
+		code := rpcErrorCode(p.Error.CodexErrorInfo)
+		if code == "" {
+			code = "RUNTIME_ERROR"
+		}
+		a.emit.Event("error", map[string]any{
+			"code": code, "message": adapterutil.Truncate(p.Error.Message, 2000),
+			"threadId": p.ThreadID, "turnId": p.TurnID, "willRetry": p.WillRetry,
+		})
+	case "warning", "configWarning":
+		var p struct {
+			Message string `json:"message"`
+			Summary string `json:"summary"`
+		}
+		_ = json.Unmarshal(msg.Params, &p)
+		text := p.Message
+		if text == "" {
+			text = p.Summary
+		}
+		a.emitStatus(map[string]any{"level": "warning", "message": adapterutil.Truncate(text, 1000)})
+	}
+}
+
+func (a *Adapter) onItemCompleted(params json.RawMessage) {
+	var p struct {
+		ThreadID string `json:"threadId"`
+		TurnID   string `json:"turnId"`
+		Item     struct {
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			ID       string `json:"id"`
+			Phase    string `json:"phase"`
+			Server   string `json:"server"`
+			Tool     string `json:"tool"`
+			Status   string `json:"status"`
+			Duration *int64 `json:"durationMs"`
+		} `json:"item"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil {
+		return
+	}
+	item := p.Item
+	switch item.Type {
+	case "agentMessage":
+		a.hasText = true
+		data := map[string]any{"text": item.Text, "itemId": item.ID, "turnId": p.TurnID, "threadId": p.ThreadID}
+		if item.Phase != "" {
+			data["phase"] = item.Phase
+		}
+		a.emit.Event("text", data)
+	case "mcpToolCall":
+		if !a.extraEvents() {
+			return
+		}
+		data := map[string]any{
+			"phase": "completed", "kind": item.Type, "itemId": item.ID,
+			"turnId": p.TurnID, "threadId": p.ThreadID,
+			"server": item.Server, "tool": item.Tool, "status": item.Status,
+		}
+		if item.Duration != nil {
+			data["durationMs"] = *item.Duration
+		}
+		a.emit.Event("tool", data)
+	}
+}
+
+func (a *Adapter) onServerRequest(msg *rpcMessage) {
+	// D2 v0.2 has no hub→adapter approval channel: answer fail-closed so the
+	// runtime never hangs on an approval prompt (approvals are room cards).
+	accept := a.cfg.ApprovalMode == "accept"
+	switch msg.Method {
+	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
+		decision := "decline"
+		if accept {
+			decision = "accept"
+		}
+		a.respondServerRequest(msg.ID, map[string]any{"decision": decision})
+	case "applyPatchApproval", "execCommandApproval":
+		decision := "denied"
+		if accept {
+			decision = "approved"
+		}
+		a.respondServerRequest(msg.ID, map[string]any{"decision": decision})
+	case "item/permissions/requestApproval":
+		a.respondServerRequest(msg.ID, map[string]any{"permissions": map[string]any{}})
+	case "item/tool/requestUserInput":
+		a.respondServerRequest(msg.ID, map[string]any{"answers": map[string]any{}})
+	case "mcpServer/elicitation/request":
+		a.respondServerRequest(msg.ID, map[string]any{"action": "decline"})
+	default:
+		a.respondServerRequestError(msg.ID, -32601, "adapter does not support server request "+msg.Method)
+	}
+}
+
+func (a *Adapter) onProcExited() {
+	a.exited = true
+	if a.stopping {
+		a.finish(0, "")
+		return
+	}
+	msg := "codex app-server exited unexpectedly"
+	if a.procErr != nil {
+		msg += ": " + a.procErr.Error()
+	}
+	if tail := a.errs.Tail(); tail != "" {
+		msg += "; stderr tail: " + tail
+	}
+	msg = adapterutil.Truncate(msg, 3000)
+	if a.activeTurn != "" {
+		a.emit.Event("turn.end", map[string]any{"turnId": a.activeTurn, "reason": "error", "errorMessage": msg})
+		a.activeTurn = ""
+	}
+	a.emit.ErrorEvent("RUNTIME_EXITED", msg)
+	a.fatal("RUNTIME_EXITED", msg)
+}
+
+func (a *Adapter) emitStatus(data map[string]any) { a.emit.Event("status", data) }
+
+// ---------------------------------------------------------------------------
+// small helpers
+// ---------------------------------------------------------------------------
+
+func rawIDPresent(raw json.RawMessage) bool {
+	s := strings.TrimSpace(string(raw))
+	return s != "" && s != "null"
+}
+
+func rawIDInt64(raw json.RawMessage) (int64, bool) {
+	var n json.Number
+	if err := json.Unmarshal(raw, &n); err != nil {
+		return 0, false
+	}
+	v, err := n.Int64()
+	if err != nil {
+		return 0, false
+	}
+	return v, true
+}

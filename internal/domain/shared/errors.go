@@ -1,0 +1,116 @@
+package shared
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+)
+
+// Error codes shared by the boss HTTP API and the MCP tool surface (D3 §4).
+const (
+	CodeBadArg                    = "BAD_ARG"
+	CodeUnauthorized              = "UNAUTHORIZED"
+	CodeTokenRevoked              = "TOKEN_REVOKED"
+	CodeForbidden                 = "FORBIDDEN"
+	CodeNotFound                  = "NOT_FOUND"
+	CodeConflict                  = "CONFLICT"
+	CodeRoomClosed                = "ROOM_CLOSED"
+	CodeNotCaughtUp               = "NOT_CAUGHT_UP"
+	CodeTodoExists                = "TODO_EXISTS"
+	CodeAsyncBusy                 = "ASYNC_BUSY"
+	CodeRateLimited               = "RATE_LIMITED"
+	CodeToolFailed                = "TOOL_FAILED"
+	CodeToolForbidden             = "TOOL_FORBIDDEN"
+	CodeToolNotFound              = "TOOL_NOT_FOUND"
+	CodeContainerUnavailable      = "CONTAINER_UNAVAILABLE"
+	CodeRuntimeUnavailable        = "RUNTIME_UNAVAILABLE"
+	CodeRuntimeVersionUnsupported = "RUNTIME_VERSION_UNSUPPORTED"
+	CodeProtocolMismatch          = "PROTOCOL_MISMATCH"
+	CodeInternal                  = "INTERNAL"
+)
+
+// Error is the structured error payload of the envelope (D3 §3.1).
+type Error struct {
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+	Hint      string `json:"hint,omitempty"`
+	Retryable bool   `json:"retryable,omitempty"`
+	Details   any    `json:"details,omitempty"`
+}
+
+// Error implements the error interface.
+func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+// NewError builds a structured domain error.
+func NewError(code, message string) *Error {
+	return &Error{Code: code, Message: message}
+}
+
+// Errorf builds a structured domain error with formatting.
+func Errorf(code, format string, args ...any) *Error {
+	return &Error{Code: code, Message: fmt.Sprintf(format, args...)}
+}
+
+// WithHint returns a copy carrying a user-facing hint.
+func (e *Error) WithHint(hint string) *Error {
+	c := *e
+	c.Hint = hint
+	return &c
+}
+
+// WithRetryable returns a copy marked retryable.
+func (e *Error) WithRetryable() *Error {
+	c := *e
+	c.Retryable = true
+	return &c
+}
+
+// AsError extracts a *Error from err, if any.
+func AsError(err error) (*Error, bool) {
+	var e *Error
+	if errors.As(err, &e) {
+		return e, true
+	}
+	return nil, false
+}
+
+// Convenience constructors (keep call sites short and consistent).
+
+// BadArg reports an invalid or missing argument.
+func BadArg(msg string) *Error { return NewError(CodeBadArg, msg) }
+
+// Forbidden reports an authorization failure for a valid identity.
+func Forbidden(msg string) *Error { return NewError(CodeForbidden, msg) }
+
+// NotFound reports a missing resource.
+func NotFound(msg string) *Error { return NewError(CodeNotFound, msg) }
+
+// Conflict reports a state conflict.
+func Conflict(msg string) *Error { return NewError(CodeConflict, msg) }
+
+// InternalErr reports an unexpected server-side failure.
+func InternalErr(msg string) *Error { return NewError(CodeInternal, msg) }
+
+// HTTPStatus maps an error code to the HTTP status from D3 §4.
+func HTTPStatus(code string) int {
+	switch code {
+	case CodeBadArg, CodeProtocolMismatch:
+		return http.StatusBadRequest
+	case CodeUnauthorized, CodeTokenRevoked:
+		return http.StatusUnauthorized
+	case CodeForbidden, CodeToolForbidden, CodeToolNotFound:
+		return http.StatusForbidden
+	case CodeNotFound:
+		return http.StatusNotFound
+	case CodeConflict, CodeRoomClosed, CodeNotCaughtUp, CodeTodoExists:
+		return http.StatusConflict
+	case CodeAsyncBusy, CodeRateLimited:
+		return http.StatusTooManyRequests
+	case CodeContainerUnavailable, CodeRuntimeUnavailable, CodeRuntimeVersionUnsupported:
+		return http.StatusServiceUnavailable
+	case CodeToolFailed:
+		return http.StatusInternalServerError
+	default:
+		return http.StatusInternalServerError
+	}
+}

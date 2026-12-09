@@ -1,0 +1,395 @@
+// Package shared is the minimal shared kernel: cross-domain data types, error
+// codes and DTOs used by the applications layer, the infrastructure adapters
+// and the hub HTTP layer (D1 §3.3 item 3/6).
+//
+// It carries no business rules and imports nothing from other domain packages.
+package shared
+
+import "encoding/json"
+
+// Runtime names supported by v1 (D2 §1.1).
+const (
+	RuntimeDSH    = "dsh"
+	RuntimeCodex  = "codex"
+	RuntimeClaude = "claude"
+	RuntimePi     = "pi"
+	// RuntimeFake is the in-process deterministic runtime used for dev/E2E.
+	RuntimeFake = "fake"
+)
+
+// Runtimes returns the supported runtimes in display order.
+func Runtimes() []string {
+	return []string{RuntimeDSH, RuntimeCodex, RuntimeClaude, RuntimePi}
+}
+
+// IsRuntime reports whether rt is an agent runtime accepted by the agents
+// domain (the four real runtimes plus the in-process fake used for dev/E2E).
+func IsRuntime(rt string) bool {
+	if rt == RuntimeFake {
+		return true
+	}
+	for _, r := range Runtimes() {
+		if r == rt {
+			return true
+		}
+	}
+	return false
+}
+
+// Agent roles (D4 agents.role).
+const (
+	RoleLeader = "leader"
+	RoleNiuma  = "niuma"
+	RoleBoss   = "boss" // room member role only
+)
+
+// Agent lifecycle states (D1 §5.2, D4 agents.status).
+const (
+	AgentCreated  = "created"
+	AgentStarting = "starting"
+	AgentIdle     = "idle"
+	AgentRunning  = "running"
+	AgentStalled  = "stalled"
+	AgentStopped  = "stopped"
+	AgentError    = "error"
+	AgentArchived = "archived"
+)
+
+// Room kinds (D4 rooms.kind).
+const (
+	RoomDirect     = "direct"
+	RoomMeeting    = "meeting"
+	RoomAcceptance = "acceptance"
+	RoomWork       = "work"
+)
+
+// Room statuses (D4 rooms.status).
+const (
+	RoomOpen    = "open"
+	RoomClosing = "closing"
+	RoomClosed  = "closed"
+)
+
+// Message kinds (D3 §2.5).
+const (
+	MessageText            = "text"
+	MessageNotice          = "notice"
+	MessageApprovalRequest = "approval_request"
+	MessageAcceptance      = "acceptance"
+	MessageDecision        = "decision"
+)
+
+// Author kinds (D4 messages.author_kind).
+const (
+	AuthorBoss   = "boss"
+	AuthorLeader = "leader"
+	AuthorNiuma  = "niuma"
+	AuthorSystem = "system"
+)
+
+// Todo kinds / statuses (D4 todos).
+const (
+	TodoMeeting    = "meeting"
+	TodoApproval   = "approval"
+	TodoAcceptance = "acceptance"
+
+	TodoPending = "pending"
+	TodoDone    = "done"
+)
+
+// Notice statuses (D4 notices).
+const (
+	NoticePending   = "pending"
+	NoticeDelivered = "delivered"
+)
+
+// Decision values carried by boss `decision` messages (D3 §2.5).
+const (
+	DecisionApproved = "approved"
+	DecisionRejected = "rejected"
+)
+
+// Requirement statuses (D4 requirements.status).
+const (
+	RequirementDraft     = "draft"
+	RequirementOpen      = "open"
+	RequirementAccepting = "accepting"
+	RequirementAccepted  = "accepted"
+	RequirementRejected  = "rejected"
+	RequirementClosed    = "closed"
+	RequirementCancelled = "cancelled"
+)
+
+// Task statuses (D4 tasks.status).
+const (
+	TaskBacklog    = "backlog"
+	TaskInProgress = "in_progress"
+	TaskBlocked    = "blocked"
+	TaskDone       = "done"
+	TaskCancelled  = "cancelled"
+)
+
+// Project statuses (D4 projects.status).
+const (
+	ProjectActive   = "active"
+	ProjectArchived = "archived"
+)
+
+// Acceptance statuses (D4 acceptances.status).
+const (
+	AcceptanceSubmitted = "submitted"
+	AcceptanceAccepted  = "accepted"
+	AcceptanceRejected  = "rejected"
+)
+
+// BossMemberID is the stable member_id used for boss cursors (the per-room
+// room_members row has its own id; cursors only need a stable actor key).
+const BossMemberID = "boss"
+
+// Agent is a leader or niuma (D4 agents).
+type Agent struct {
+	ID         string `json:"id"`
+	Role       string `json:"role"`
+	Name       string `json:"name"`
+	LeaderID   string `json:"leaderId,omitempty"`
+	Status     string `json:"status"`
+	Runtime    string `json:"runtime"`
+	Model      string `json:"model,omitempty"`
+	SessionID  string `json:"sessionId,omitempty"`
+	CreatedAt  string `json:"createdAt"`
+	UpdatedAt  string `json:"updatedAt"`
+	ArchivedAt string `json:"archivedAt,omitempty"`
+}
+
+// Room is one room (D4 rooms).
+type Room struct {
+	ID            string `json:"id"`
+	Kind          string `json:"kind"`
+	Title         string `json:"title"`
+	RequirementID string `json:"requirementId,omitempty"`
+	Status        string `json:"status"`
+	CreatedAt     string `json:"createdAt"`
+	ClosedAt      string `json:"closedAt,omitempty"`
+}
+
+// RoomMember is one room membership (D4 room_members).
+type RoomMember struct {
+	ID          string `json:"id"`
+	RoomID      string `json:"roomId"`
+	AgentID     string `json:"agentId,omitempty"`
+	Role        string `json:"role"`
+	DisplayName string `json:"displayName"`
+	JoinedAt    string `json:"joinedAt"`
+}
+
+// Message is one room message, including card payloads (D4 messages).
+type Message struct {
+	ID           string          `json:"id"`
+	RoomID       string          `json:"roomId"`
+	ThreadRootID string          `json:"threadRootId,omitempty"`
+	Seq          int64           `json:"seq"`
+	AuthorID     string          `json:"authorId"`
+	AuthorKind   string          `json:"authorKind"`
+	Text         string          `json:"text"`
+	Kind         string          `json:"kind"`
+	Data         json.RawMessage `json:"data,omitempty"`
+	Mentions     json.RawMessage `json:"mentions,omitempty"`
+	Reference    string          `json:"reference,omitempty"`
+	ClientMsgID  string          `json:"clientMsgId,omitempty"`
+	CreatedAt    string          `json:"createdAt"`
+}
+
+// Todo is a boss-facing todo projected from a card message (D4 todos).
+type Todo struct {
+	ID         string          `json:"id"`
+	LeaderID   string          `json:"leaderId"`
+	Kind       string          `json:"kind"`
+	Title      string          `json:"title"`
+	RefID      string          `json:"refId,omitempty"`
+	Context    json.RawMessage `json:"context,omitempty"`
+	Status     string          `json:"status"`
+	CreatedAt  string          `json:"createdAt"`
+	ResolvedAt string          `json:"resolvedAt,omitempty"`
+}
+
+// Notice is an agent-inbox entry (D4 notices).
+type Notice struct {
+	ID          string          `json:"id"`
+	AgentID     string          `json:"agentId"`
+	Kind        string          `json:"kind"`
+	Payload     json.RawMessage `json:"payload,omitempty"`
+	Priority    int             `json:"priority"`
+	Status      string          `json:"status"`
+	CreatedAt   string          `json:"createdAt"`
+	DeliveredAt string          `json:"deliveredAt,omitempty"`
+}
+
+// Delivery records one coalesced delivery batch (D4 deliveries).
+type Delivery struct {
+	ID            string `json:"id"`
+	AgentID       string `json:"agentId"`
+	RoomID        string `json:"roomId"`
+	ThreadRootID  string `json:"threadRootId,omitempty"`
+	MessageIDs    string `json:"messageIds"`
+	RequestedMode string `json:"requestedMode"`
+	AppliedMode   string `json:"appliedMode,omitempty"`
+	Degraded      bool   `json:"degraded"`
+	Status        string `json:"status"`
+	Attempts      int    `json:"attempts"`
+	LastError     string `json:"lastError,omitempty"`
+	CreatedAt     string `json:"createdAt"`
+}
+
+// Project is a work project (D4 projects).
+type Project struct {
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Description     string `json:"description"`
+	Status          string `json:"status"`
+	ContainerConfig string `json:"containerConfig"`
+	CreatedAt       string `json:"createdAt"`
+	UpdatedAt       string `json:"updatedAt"`
+	ArchivedAt      string `json:"archivedAt,omitempty"`
+}
+
+// Requirement is a work requirement (D4 requirements).
+type Requirement struct {
+	ID              string `json:"id"`
+	ProjectID       string `json:"projectId"`
+	Title           string `json:"title"`
+	Goal            string `json:"goal"`
+	Acceptance      string `json:"acceptance"`
+	Constraints     string `json:"constraints"`
+	OwnerAgentID    string `json:"ownerAgentId"`
+	Status          string `json:"status"`
+	AcceptanceRound int    `json:"acceptanceRound"`
+	CreatedAt       string `json:"createdAt"`
+	UpdatedAt       string `json:"updatedAt"`
+	ClosedAt        string `json:"closedAt,omitempty"`
+}
+
+// Task is a work task (D4 tasks).
+type Task struct {
+	ID            string `json:"id"`
+	RequirementID string `json:"requirementId"`
+	Title         string `json:"title"`
+	Description   string `json:"description"`
+	Status        string `json:"status"`
+	OwnerAgentID  string `json:"ownerAgentId,omitempty"`
+	Branch        string `json:"branch"`
+	MRURL         string `json:"mrUrl"`
+	DependsOn     string `json:"dependsOn"`
+	CreatedAt     string `json:"createdAt"`
+	UpdatedAt     string `json:"updatedAt"`
+}
+
+// Acceptance is one acceptance round (D4 acceptances; id = card message id).
+type Acceptance struct {
+	ID            string `json:"id"`
+	RequirementID string `json:"requirementId"`
+	LeaderID      string `json:"leaderId"`
+	RoomID        string `json:"roomId"`
+	Summary       string `json:"summary"`
+	Branch        string `json:"branch"`
+	Evidence      string `json:"evidence"`
+	Round         int    `json:"round"`
+	Status        string `json:"status"`
+	CreatedAt     string `json:"createdAt"`
+	ResolvedAt    string `json:"resolvedAt,omitempty"`
+}
+
+// RuntimeInfo is the detection result for one runtime (G3 /api/v1/meta).
+type RuntimeInfo struct {
+	Bin       string `json:"bin,omitempty"`
+	Available bool   `json:"available"`
+	Version   string `json:"version,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+// RuntimeDetection maps runtime name -> detection result.
+type RuntimeDetection map[string]RuntimeInfo
+
+// CreateAgentInput is the POST /api/v1/agents body (M1: leaders only).
+type CreateAgentInput struct {
+	Name    string          `json:"name"`
+	Runtime string          `json:"runtime"`
+	Model   string          `json:"model,omitempty"`
+	Config  json.RawMessage `json:"config,omitempty"`
+}
+
+// CreateAgentResult is returned once when an agent is created (token shown once).
+type CreateAgentResult struct {
+	Agent  Agent  `json:"agent"`
+	Token  string `json:"token"`
+	RoomID string `json:"roomId"`
+}
+
+// AgentDetail is GET /api/v1/agents/{id}.
+type AgentDetail struct {
+	Agent  Agent           `json:"agent"`
+	Config json.RawMessage `json:"config,omitempty"`
+	RoomID string          `json:"roomId,omitempty"`
+}
+
+// RoomSummary is room-list entry; RoomDetail adds member data and latest seq.
+type RoomSummary struct {
+	Room      Room  `json:"room"`
+	LatestSeq int64 `json:"latestSeq"`
+}
+
+// RoomDetail is GET /api/v1/rooms/{id}.
+type RoomDetail struct {
+	RoomSummary
+	Members []RoomMember `json:"members"`
+}
+
+// MessagePage is a page of room messages plus the current latest room seq.
+type MessagePage struct {
+	Messages  []Message `json:"messages"`
+	LatestSeq int64     `json:"latestSeq"`
+}
+
+// BossMessageInput is POST /api/v1/rooms/{id}/messages (D3 §3.2).
+type BossMessageInput struct {
+	Kind            string          `json:"kind"`
+	Text            string          `json:"text,omitempty"`
+	Data            json.RawMessage `json:"data,omitempty"`
+	ThreadRootID    string          `json:"threadRootId,omitempty"`
+	ClientRequestID string          `json:"clientRequestId,omitempty"`
+}
+
+// DecisionData is the payload of a boss decision message (D3 §2.5).
+type DecisionData struct {
+	RefMessageID string `json:"refMessageId"`
+	Decision     string `json:"decision"`
+	Note         string `json:"note,omitempty"`
+}
+
+// MetaOutput is GET /api/v1/meta.
+type MetaOutput struct {
+	Version         string           `json:"version"`
+	DBSchemaVersion int              `json:"db_schema_version"`
+	DataDir         string           `json:"data_dir"`
+	StartedAt       string           `json:"started_at"`
+	Runtimes        RuntimeDetection `json:"runtimes"`
+}
+
+// AcceptanceSubmitInput is the acceptance_submit tool arguments (D3 §2.4).
+type AcceptanceSubmitInput struct {
+	RequirementID string   `json:"requirementId"`
+	Branch        string   `json:"branch,omitempty"`
+	Summary       string   `json:"summary"`
+	HowVerified   string   `json:"howVerified,omitempty"`
+	Evidence      []string `json:"evidence,omitempty"`
+	KnownLimits   string   `json:"knownLimits,omitempty"`
+}
+
+// Envelope is the delivery envelope text rendered for one agent (D3 §2.6).
+type Envelope struct {
+	RoomID       string   `json:"roomId"`
+	RoomKind     string   `json:"roomKind"`
+	LatestSeq    int64    `json:"latestSeq"`
+	Unread       int      `json:"unread"`
+	PendingNotes []Notice `json:"pendingNotices,omitempty"`
+	PendingTodo  *Todo    `json:"pendingTodo,omitempty"`
+}

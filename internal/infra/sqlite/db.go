@@ -23,7 +23,7 @@ type DB struct {
 // latest schema version.
 func Open(path string) (*DB, error) {
 	dsn := "file:" + path +
-		"?_pragma=busy_timeout(5000)" +
+		"?_txlock=immediate&_pragma=busy_timeout(5000)" +
 		"&_pragma=journal_mode(WAL)" +
 		"&_pragma=synchronous(NORMAL)" +
 		"&_pragma=foreign_keys(ON)"

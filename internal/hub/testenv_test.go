@@ -1,0 +1,282 @@
+package hub
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"agent-groups/internal/app"
+	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/infra/files"
+	"agent-groups/internal/infra/sqlite"
+	"agent-groups/internal/platform/config"
+	"agent-groups/internal/platform/token"
+	"agent-groups/internal/runtime"
+)
+
+// fakeRuntime implements runtime.Port for HTTP/MCP tests.
+type fakeRuntime struct {
+	mu      sync.Mutex
+	spawns  map[string]runtime.AgentSpec
+	sends   []fakeSend
+	sendErr error
+	events  chan runtime.Event
+}
+
+type fakeSend struct {
+	agentID string
+	text    string
+	mode    runtime.Mode
+}
+
+func newFakeRuntime() *fakeRuntime {
+	return &fakeRuntime{spawns: map[string]runtime.AgentSpec{}, events: make(chan runtime.Event, 64)}
+}
+
+func (f *fakeRuntime) Spawn(_ context.Context, spec runtime.AgentSpec) error {
+	f.mu.Lock()
+	f.spawns[spec.AgentID] = spec
+	f.mu.Unlock()
+	f.events <- runtime.Event{Type: runtime.EventReady, AgentID: spec.AgentID, Status: shared.AgentIdle}
+	return nil
+}
+
+func (f *fakeRuntime) Send(_ context.Context, agentID, text string, mode runtime.Mode) (runtime.Mode, error) {
+	f.mu.Lock()
+	err := f.sendErr
+	if err == nil {
+		f.sends = append(f.sends, fakeSend{agentID: agentID, text: text, mode: mode})
+	}
+	f.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	return mode, nil
+}
+
+func (f *fakeRuntime) Cancel(context.Context, string) error { return nil }
+func (f *fakeRuntime) Stop(context.Context, string) error   { return nil }
+func (f *fakeRuntime) Events() <-chan runtime.Event         { return f.events }
+
+func (f *fakeRuntime) sendsFor(agentID string) []fakeSend {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]fakeSend, 0, len(f.sends))
+	for _, s := range f.sends {
+		if s.agentID == agentID {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+type testEnv struct {
+	t      *testing.T
+	server *httptest.Server
+	app    *app.App
+	store  *sqlite.Store
+	rt     *fakeRuntime
+	boss   string
+	dir    string
+}
+
+func newTestEnv(t *testing.T) *testEnv {
+	t.Helper()
+	dir := t.TempDir()
+	db, err := sqlite.Open(filepath.Join(dir, "hub.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	store := db.NewStore()
+
+	bossRaw, bossHash := token.Generate(token.KindBoss)
+	if _, err := db.Exec(
+		`INSERT INTO access_tokens (id, token_hash, kind, created_at) VALUES (?, ?, ?, ?)`,
+		"tok_boss_test", bossHash, token.KindBoss, time.Now().UTC().Format(time.RFC3339),
+	); err != nil {
+		t.Fatalf("insert boss token: %v", err)
+	}
+
+	rt := newFakeRuntime()
+	a := app.New(app.Deps{
+		Store:          store,
+		Runtime:        rt,
+		DataDir:        dir,
+		Version:        "test",
+		MCPURL:         "http://127.0.0.1:4517/mcp",
+		DeliveryWindow: 20 * time.Millisecond,
+		Knowledge:      files.NewKnowledgeWriter(dir),
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	a.Start(ctx)
+	t.Cleanup(func() {
+		cancel()
+		shutdown, c := context.WithTimeout(context.Background(), 2*time.Second)
+		defer c()
+		a.Shutdown(shutdown)
+	})
+
+	s := New(Deps{Config: config.Default(), App: a, DataDir: dir, Version: "test"})
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	return &testEnv{t: t, server: ts, app: a, store: store, rt: rt, boss: bossRaw, dir: dir}
+}
+
+// do performs one JSON request and returns the HTTP status and decoded body.
+func (e *testEnv) do(method, path, bearer string, body any) (int, map[string]any) {
+	e.t.Helper()
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			e.t.Fatalf("marshal body: %v", err)
+		}
+		reader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequest(method, e.server.URL+path, reader)
+	if err != nil {
+		e.t.Fatalf("new request: %v", err)
+	}
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatalf("do request: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, _ := io.ReadAll(resp.Body)
+	var decoded map[string]any
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			e.t.Fatalf("decode response %q: %v", raw, err)
+		}
+	}
+	return resp.StatusCode, decoded
+}
+
+func (e *testEnv) createLeader(name, runtimeName, model string) (agentID, mcpToken, roomID string) {
+	e.t.Helper()
+	status, body := e.do(http.MethodPost, "/api/v1/agents", e.boss, map[string]any{
+		"name": name, "runtime": runtimeName, "model": model,
+	})
+	if status != http.StatusOK {
+		e.t.Fatalf("create leader status = %d body=%v", status, body)
+	}
+	data := body["data"].(map[string]any)
+	agent := data["agent"].(map[string]any)
+	agentID = agent["id"].(string)
+	mcpToken = data["token"].(string)
+	roomID = data["roomId"].(string)
+	if agentID == "" || mcpToken == "" || roomID == "" {
+		e.t.Fatalf("incomplete create response: %v", data)
+	}
+	return agentID, mcpToken, roomID
+}
+
+// mcpCall performs one JSON-RPC call on /mcp with the agent token.
+func (e *testEnv) mcpCall(token, method string, params any) map[string]any {
+	e.t.Helper()
+	body := map[string]any{"jsonrpc": "2.0", "id": 1, "method": method}
+	if params != nil {
+		body["params"] = params
+	}
+	status, resp := e.do(http.MethodPost, "/mcp", token, body)
+	if status != http.StatusOK {
+		e.t.Fatalf("mcp %s status = %d resp=%v", method, status, resp)
+	}
+	if errObj, ok := resp["error"].(map[string]any); ok {
+		e.t.Fatalf("mcp %s rpc error: %v", method, errObj)
+	}
+	return resp
+}
+
+// toolData executes one MCP tool call and returns (data, toolErrorPayload).
+func (e *testEnv) toolData(token, tool string, args map[string]any) (any, map[string]any) {
+	e.t.Helper()
+	resp := e.mcpCall(token, "tools/call", map[string]any{"name": tool, "arguments": args})
+	result := resp["result"].(map[string]any)
+	content := result["content"].([]any)
+	payload := map[string]any{}
+	if len(content) > 0 {
+		item := content[0].(map[string]any)
+		text := item["text"].(string)
+		if err := json.Unmarshal([]byte(text), &payload); err != nil {
+			e.t.Fatalf("decode tool payload %q: %v", text, err)
+		}
+	}
+	if payload["ok"] == true {
+		return payload["data"], nil
+	}
+	errPayload, _ := payload["error"].(map[string]any)
+	return nil, errPayload
+}
+
+func (e *testEnv) waitSends(agentID string, n int) []fakeSend {
+	e.t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if sends := e.rt.sendsFor(agentID); len(sends) >= n {
+			return sends
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return e.rt.sendsFor(agentID)
+}
+
+// readSSEFrame reads one SSE frame (data line) from the stream.
+func readSSEFrame(t *testing.T, br *bufio.Reader, timeout time.Duration) (map[string]any, bool) {
+	t.Helper()
+	type result struct {
+		ev  map[string]any
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		var data string
+		for {
+			line, err := br.ReadString('\n')
+			if err != nil {
+				ch <- result{err: err}
+				return
+			}
+			line = strings.TrimRight(line, "\r\n")
+			if strings.HasPrefix(line, "data: ") {
+				data = strings.TrimPrefix(line, "data: ")
+				continue
+			}
+			if line == "" && data != "" {
+				var ev map[string]any
+				if err := json.Unmarshal([]byte(data), &ev); err != nil {
+					ch <- result{err: fmt.Errorf("decode sse data %q: %w", data, err)}
+					return
+				}
+				ch <- result{ev: ev}
+				return
+			}
+		}
+	}()
+	select {
+	case r := <-ch:
+		if r.err != nil {
+			t.Fatalf("read sse frame: %v", r.err)
+		}
+		return r.ev, true
+	case <-time.After(timeout):
+		return nil, false
+	}
+}
