@@ -9,6 +9,9 @@
 //	FAKE_CODEX_RESUME_FAIL=1   thread/resume returns a JSON-RPC error
 //	FAKE_CODEX_HOLD_MS=<n>     keep a turn open <=n ms (0 = complete at once)
 //	FAKE_CODEX_RECORD=<path>   append "turn:<id>"/"steer:<text>" records
+//	FAKE_CODEX_CRASH_FILE=<path> + FAKE_CODEX_CRASH_TIMES=<n>
+//	                           exit(1) right after the first n thread/start
+//	                           responses (drives manager restart/backoff tests)
 package main
 
 import (
@@ -35,6 +38,7 @@ var (
 	activeTurn string
 	holdUntil  time.Time
 	steered    bool
+	startCount int
 )
 
 func main() {
@@ -42,7 +46,8 @@ func main() {
 		fmt.Println("codex-cli 0.134.0")
 		return
 	}
-	logf("fakecodex app-server started args=%v", os.Args[1:])
+	startCount = crashTick()
+	logf("fakecodex app-server started args=%v start=%d", os.Args[1:], startCount)
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
 	for scanner.Scan() {
@@ -84,6 +89,10 @@ func handle(req rpcRequest) {
 			"model":         defaultString(params.Model, "gpt-5.6-luna"),
 			"modelProvider": "custom",
 		})
+		if n := crashTimes(); n > 0 && startCount <= n {
+			logf("simulated crash after ready (start %d/%d)", startCount, n)
+			os.Exit(1)
+		}
 	case "turn/start":
 		turnSeq++
 		turnID := fmt.Sprintf("turn-%d", turnSeq)
@@ -199,6 +208,34 @@ func record(entry string) {
 	}
 	defer func() { _ = file.Close() }()
 	_, _ = file.WriteString(entry + "\n")
+}
+
+func crashTick() int {
+	path := os.Getenv("FAKE_CODEX_CRASH_FILE")
+	if path == "" {
+		return 1
+	}
+	count := 0
+	if data, err := os.ReadFile(path); err == nil {
+		if strings.TrimSpace(string(data)) != "" {
+			count = len(strings.Split(strings.TrimSpace(string(data)), "\n"))
+		}
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 1
+	}
+	defer func() { _ = file.Close() }()
+	_, _ = file.WriteString("start\n")
+	return count + 1
+}
+
+func crashTimes() int {
+	value, err := strconv.Atoi(os.Getenv("FAKE_CODEX_CRASH_TIMES"))
+	if err != nil {
+		return 0
+	}
+	return value
 }
 
 func defaultString(value, fallback string) string {

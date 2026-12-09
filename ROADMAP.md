@@ -64,6 +64,7 @@
 - 2026-12-09：**D6 通过**（只有单元测试 + E2E；main E2E 通过 = ready to use；前端无单测；nightly/release 延后到对外前）；D7 汇总评审材料提交。
 - 2026-12-09：**D7 通过，Stage 3 完成**；boss 确认 4 项：①Stage 4 真机资源用现有 4 runtime + 最便宜模型；②v1 容器工具依赖本机 docker，缺 docker 报 `CONTAINER_UNAVAILABLE` 可接受；③E2E 绿后 boss 手工走查 M2–M5 = ready to use；④签名/分发/升级演练/nightly 延后到 Stage 5。
 - 2026-12-09：**Stage 4 开始并完成 M0**：Go 工程骨架、config.toml、SQLite 27 表 + FTS5 迁移、boss/agent token 鉴权、/health、/meta、MCP endpoint 骨架；`make test` 绿。
+- 2026-12-09：**进程边界修订（v0.3）**：取消 adapter 子进程/子命令，进程统一为 hub + agent 两类；driver 改为 hub 内 goroutine（D2 v0.3 §1.1.1、ADR-0003 修订）；单测/E2E E1–E10 重跑全绿。
 - 2026-12-09：**M4–M5 完成 + Stage 4 完成**：项目/需求/任务/知识库/白板/容器工具与前端页面、会议、自动 git、tmp 输出策略、SPA 内嵌单二进制；E2E E1–E10 全绿 = ready to use。
 - 2026-12-09：**M1–M3 完成**：agents/rooms/delivery/SSE + MCP 工具面（whoami/room_read/room_say/no_reply/notice_*/acceptance_submit/work 工具）、审批/知会/验收卡与裁决、通知 inbox、Vue 前端（setup/直聊/验收/设置）；runtime manager + DSH 控制面（真实 DSH + plugins/dsh + HTTP MCP 验证通过）+ codex/claude/pi adapter；E2E E1/E2/E4/E5 绿。
 

@@ -1,6 +1,9 @@
-// Package runtime is the hub-side runtime layer (D2): it owns the DSH control
-// plane over a unix socket, the codex/claude/pi adapter subprocesses and the
-// per-agent supervision shared by all of them.
+// Package runtime is the hub-side runtime layer (D2 v0.3): it owns the DSH
+// control plane over a unix socket, the in-process codex/claude/pi drivers (one
+// goroutine per agent inside the hub process) and the per-agent supervision
+// shared by all of them. There are only two process types: the hub process and
+// the external agent process (dsh Host / codex app-server / claude / pi); no
+// adapter subprocess exists.
 //
 // The hub only talks to this package through Port (port.go). Manager adds a few
 // non-Port methods (SessionID/State/Close/Err) the hub needs for persistence,
@@ -29,6 +32,7 @@ import (
 	"time"
 
 	"agent-groups/internal/runtime/adapterproto"
+	"agent-groups/internal/runtime/adapters"
 )
 
 // State is the lifecycle state of one supervised runtime agent (D2 §2).
@@ -60,9 +64,9 @@ type ManagerDeps struct {
 	// (default: $AG_PLUGIN_DIR, then <exe>/plugins/dsh, <exe>/../plugins/dsh,
 	// <cwd>/plugins/dsh).
 	PluginDir string
-	// AdapterCommand overrides the argv prefix used to spawn codex/claude/pi
-	// adapters (default: os.Executable() "adapter" --runtime <rt> --config <cfg>).
-	AdapterCommand []string
+	// DriverFactory overrides the in-process driver constructor for codex/
+	// claude/pi (tests only; nil uses adapters.NewDriver, D2 v0.3 §1.1).
+	DriverFactory func(runtimeName string, base adapterproto.Config) (adapterproto.Driver, error)
 	// SkipDSHInstall skips the dsh profile/plugin installation commands. The
 	// manager still writes the profile patch; packaging pipelines that ship a
 	// prebuilt DSH_HOME and unit tests use this.
@@ -116,6 +120,9 @@ type Manager struct {
 	pluginDir     string
 	pluginName    string
 	pluginVersion string
+
+	// newDriver builds the in-process driver for one agent (D2 v0.3 §1.1).
+	newDriver func(runtimeName string, base adapterproto.Config) (adapterproto.Driver, error)
 }
 
 // NewManager builds a manager bound to deps.DataDir. The returned manager is
@@ -134,6 +141,10 @@ func NewManager(deps ManagerDeps) *Manager {
 	}
 	if m.deps.Version == "" {
 		m.deps.Version = "0.0.0"
+	}
+	m.newDriver = m.deps.DriverFactory
+	if m.newDriver == nil {
+		m.newDriver = adapters.NewDriver
 	}
 
 	dataDir, err := filepath.Abs(m.deps.DataDir)
@@ -623,7 +634,12 @@ func (m *Manager) cleanupOrphans() {
 			continue
 		}
 		dir := filepath.Join(agentsDir, entry.Name())
-		for _, name := range []string{"host.pid", "adapter.pid"} {
+		// host.pid: DSH agent process (spawned by the hub).
+		// agent.pid: codex/claude/pi agent process (spawned by the in-process
+		//            driver, D2 v0.3).
+		// adapter.pid: legacy v0.2 adapter-subprocess marker; reaped so an
+		//              upgrade restart cannot leave a stale agent host behind.
+		for _, name := range []string{"host.pid", "agent.pid", "adapter.pid"} {
 			pidPath := filepath.Join(dir, name)
 			data, err := os.ReadFile(pidPath)
 			if err != nil {

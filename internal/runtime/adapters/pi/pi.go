@@ -16,7 +16,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -195,8 +194,18 @@ func New(cfg Config) (*Adapter, error) {
 }
 
 // Run executes the adapter until the runtime stops.
-func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) error {
+func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) (err error) {
 	a.emit = adapterutil.NewEmitter(stdout)
+	defer func() {
+		if r := recover(); r != nil {
+			// Contain a driver panic inside the hub process (D2 v0.3 §1.1.1):
+			// kill the pi agent process, drop its pid file and report the failure
+			// so the supervisor restarts the driver and resumes.
+			a.killAgentProcess()
+			err = fmt.Errorf("pi driver panic: %v", r)
+		}
+		adapterutil.RemoveAgentPID(a.agentDir, 0)
+	}()
 	a.errWriter = stderr
 	if stdin == nil {
 		stdin = os.Stdin
@@ -219,25 +228,6 @@ func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Wr
 	go a.readStdin(stdin)
 	a.loop(ctx, initTimer)
 	return a.exitErr()
-}
-
-// Run is the production entry point used by `agent-groups adapter`.
-func Run(args []string) error {
-	configPath, err := adapterutil.ParseArgs(Name, args)
-	if err != nil {
-		return err
-	}
-	var cfg Config
-	if err := adapterutil.LoadConfig(configPath, &cfg); err != nil {
-		return err
-	}
-	a, err := New(cfg)
-	if err != nil {
-		return err
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	return a.Run(ctx, os.Stdin, os.Stdout, os.Stderr)
 }
 
 func (a *Adapter) exitErr() error {
@@ -300,7 +290,10 @@ func sanitizeName(s string) string {
 }
 
 func (a *Adapter) setupPaths() error {
-	agentDir := strings.TrimSpace(os.Getenv("AG_AGENT_DIR"))
+	// The driver runs inside the hub process, so the per-agent directory comes
+	// from the manager-supplied config env (AG_AGENT_DIR), not the hub process
+	// environment (D2 v0.3 §1.2).
+	agentDir := adapterutil.AgentDir(a.cfg.Env, a.cfg.Cwd)
 	if agentDir == "" {
 		agentDir = "."
 	}
@@ -419,18 +412,18 @@ func (a *Adapter) spawnPi() error {
 	if err != nil {
 		return err
 	}
-	env := os.Environ()
+	overrides := map[string]string{
+		"PI_CODING_AGENT_DIR":   a.homeDir,
+		"PI_OFFLINE":            "1",
+		"PI_SKIP_VERSION_CHECK": "1",
+		"PI_TELEMETRY":          "0",
+	}
 	if credential := strings.TrimSpace(os.Getenv("OPENCODE_API_KEY")); credential == "" {
-		if inherited := strings.TrimSpace(os.Getenv("OPENCODE_GO_API_KEY")); inherited != "" {
-			env = append(env, "OPENCODE_API_KEY="+inherited)
+		if inherited := strings.TrimSpace(a.cfg.Env["OPENCODE_API_KEY"]); inherited != "" {
+			overrides["OPENCODE_API_KEY"] = inherited
 		}
 	}
-	env = append(env,
-		"PI_CODING_AGENT_DIR="+a.homeDir,
-		"PI_OFFLINE=1",
-		"PI_SKIP_VERSION_CHECK=1",
-		"PI_TELEMETRY=0",
-	)
+	env := adapterutil.ProcessEnv(a.cfg.Env, overrides)
 	cmd := exec.Command(name, args...)
 	cmd.Dir = a.cwd
 	cmd.Env = env
@@ -452,10 +445,16 @@ func (a *Adapter) spawnPi() error {
 	}
 	a.cmd = cmd
 	a.stdin = stdin
+	childPID := cmd.Process.Pid
+	adapterutil.WriteAgentPID(a.agentDir, childPID)
 	go a.readStdout(stdout)
 	go a.readStderr(stderr)
-	go func() { a.childExit <- cmd.Wait() }()
-	a.logf("pi spawned pid=%d model=%s provider=%s", cmd.Process.Pid, a.cfg.Model, a.cfg.Provider)
+	go func() {
+		err := cmd.Wait()
+		adapterutil.RemoveAgentPID(a.agentDir, childPID)
+		a.childExit <- err
+	}()
+	a.logf("pi spawned pid=%d model=%s provider=%s", childPID, a.cfg.Model, a.cfg.Provider)
 	return nil
 }
 
@@ -883,6 +882,19 @@ func (a *Adapter) onChildExit(err error) {
 	a.emit.ErrorEvent("RUNTIME_EXITED", fatalErr)
 	a.emit.Fatal("PI_EXITED", fatalErr)
 	a.finish(1, "PI_EXITED: "+fatalErr)
+}
+
+// killAgentProcess force-kills the pi agent process tree (panic containment and
+// manager stop watchdog).
+func (a *Adapter) killAgentProcess() {
+	if a.cmd == nil || a.cmd.Process == nil {
+		adapterutil.RemoveAgentPID(a.agentDir, 0)
+		return
+	}
+	pid := a.cmd.Process.Pid
+	adapterutil.RemoveAgentPID(a.agentDir, pid)
+	_ = syscall.Kill(-pid, syscall.SIGKILL)
+	_ = a.cmd.Process.Kill()
 }
 
 func (a *Adapter) stopChild() {

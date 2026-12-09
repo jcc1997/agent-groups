@@ -18,6 +18,13 @@
 
 - [M0-engineering-foundation.md](M0-engineering-foundation.md)
 
+## 进程模型变更（2026-12-09，v0.3）
+
+- 取消 adapter 子进程与 `agent-groups adapter` 子命令；进程只剩两类：**hub 进程 + agent 进程**（dsh / codex / claude / pi 本体）。
+- codex/claude/pi 的协议 driver 在 hub 进程内（每 agent 一个 goroutine，manager↔driver 走进程内 io.Pipe 帧）；DSH 仍是 hub 内控制面 + dsh 进程内插件。
+- 设计披露：D2 v0.3 §1.1/§1.1.1（三方案对比与结论）、ADR-0003 修订记录（含原决策缺口与回退条件）。
+- 验证：`go test ./...` 绿、`go test -race ./internal/runtime/...` 绿；E2E E1–E10 全绿；真实 Claude/Codex 单回合经 in-process driver 通过；真实 DSH+插件+HTTP MCP 回归通过。真实 Pi 仍待凭据。
+
 ## 已知限制（ready to use 后、Stage 5 前 hardening）
 
 1. 单实例数据目录锁（D1 §5.2）未实现——两个 hub 可同时打开同一数据目录；打包前补启动文件锁。

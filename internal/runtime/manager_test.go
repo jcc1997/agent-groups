@@ -9,22 +9,28 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
+
+	"agent-groups/internal/runtime/adapterproto"
 )
 
-// testBin holds helper binaries built once by TestMain (fake dsh Host and fake
-// adapter process). They live outside the product code so `go test` exercises
-// the real process/stdio/socket supervision paths without model calls.
+// testBin holds helper binaries built once by TestMain: the fake DSH Host
+// (socket control plane) and the fake vendor CLIs driven in-process by the
+// codex/claude/pi drivers. They live outside the product code so `go test`
+// exercises the real process/socket/guard paths without model calls.
 var (
-	testBinDir     string
-	fakeDSHBin     string
-	fakeAdapterBin string
-	nodePath       string
-	fakePluginMJS  string
+	testBinDir    string
+	fakeDSHBin    string
+	fakeCodexBin  string
+	fakeClaudeBin string
+	fakePiBin     string
+	nodePath      string
+	fakePluginMJS string
 )
 
 func TestMain(m *testing.M) {
@@ -34,7 +40,9 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	fakeDSHBin = filepath.Join(dir, "fakedsh")
-	fakeAdapterBin = filepath.Join(dir, "fakeadapter")
+	fakeCodexBin = filepath.Join(dir, "fakecodex")
+	fakeClaudeBin = filepath.Join(dir, "fakeclaude")
+	fakePiBin = filepath.Join(dir, "fakepi")
 	build := func(out, pkg string) {
 		cmd := exec.Command("go", "build", "-o", out, pkg)
 		cmd.Stdout = os.Stderr
@@ -46,7 +54,9 @@ func TestMain(m *testing.M) {
 		}
 	}
 	build(fakeDSHBin, "./testdata/fakedsh")
-	build(fakeAdapterBin, "./testdata/fakeadapter")
+	build(fakeCodexBin, "./adapters/codex/testdata/fakecodex")
+	build(fakeClaudeBin, "./adapters/claude/testdata/fakeclaude")
+	build(fakePiBin, "./adapters/pi/testdata/fakepi")
 	nodePath, _ = exec.LookPath("node")
 	if wd, err := os.Getwd(); err == nil {
 		fakePluginMJS = filepath.Join(wd, "testdata", "fake-plugin.mjs")
@@ -64,6 +74,37 @@ func TestMain(m *testing.M) {
 
 func testLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelError}))
+}
+
+// installFakeCLI copies a fake vendor CLI into a temp dir under the expected
+// name and prepends it to PATH for the test. The in-process driver resolves the
+// vendor binary at Run time via PATH.
+func installFakeCLI(t *testing.T, bin, name string) {
+	t.Helper()
+	dir := t.TempDir()
+	target := filepath.Join(dir, name)
+	data, err := os.ReadFile(bin)
+	if err != nil {
+		t.Fatalf("read fake cli %s: %v", bin, err)
+	}
+	if err := os.WriteFile(target, data, 0o700); err != nil {
+		t.Fatalf("install fake cli %s: %v", name, err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// readPidFile reads an integer pid file (0 when absent/unparsable).
+func readPidFile(t *testing.T, path string) int {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0
+	}
+	var pid int
+	if _, err := fmt.Sscanf(strings.TrimSpace(string(data)), "%d", &pid); err != nil {
+		return 0
+	}
+	return pid
 }
 
 // newTestManager creates a manager in a short temp data dir (unix socket paths
@@ -420,28 +461,44 @@ func TestDSHRestartExhaustedEmitsFatal(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// adapter subprocess path
+// in-process drivers (D2 v0.3: codex/claude/pi run as hub goroutines)
 // ---------------------------------------------------------------------------
 
-func TestAdapterProtocolSpawnSendCancelStop(t *testing.T) {
-	m := newTestManager(t, func(deps *ManagerDeps) {
-		deps.AdapterCommand = []string{fakeAdapterBin}
-	})
+func TestDriverCodexLifecycle(t *testing.T) {
+	installFakeCLI(t, fakeCodexBin, "codex")
+	goroutinesBefore := goruntime.NumGoroutine()
+	m := newTestManager(t, nil)
 	sink := newEventSink(m)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	spec := specFor("codex", "ag-codex1")
-	if err := m.Spawn(ctx, spec); err != nil {
+	if err := m.Spawn(ctx, specFor("codex", "ag-codex1")); err != nil {
 		t.Fatalf("Spawn: %v", err)
 	}
-	sink.waitFor(t, 2*time.Second, func(ev Event) bool { return ev.Type == EventReady && ev.AgentID == "ag-codex1" })
-	if got := m.SessionID("ag-codex1"); got != "adapter-sess-ag-codex1" {
-		t.Fatalf("SessionID = %q, want adapter-sess-ag-codex1", got)
+	sink.waitFor(t, 5*time.Second, func(ev Event) bool { return ev.Type == EventReady && ev.AgentID == "ag-codex1" })
+	if got := m.SessionID("ag-codex1"); got != "thread-1" {
+		t.Fatalf("SessionID = %q, want thread-1", got)
 	}
-	if _, err := os.Stat(filepath.Join(m.deps.DataDir, "agents", "ag-codex1", "adapter-config.json")); err != nil {
-		t.Fatalf("adapter config missing: %v", err)
+	agentDir := filepath.Join(m.deps.DataDir, "agents", "ag-codex1")
+	if _, err := os.Stat(filepath.Join(agentDir, "adapter-config.json")); err != nil {
+		t.Fatalf("driver config missing: %v", err)
 	}
+	if _, err := os.Stat(filepath.Join(agentDir, "driver.log")); err != nil {
+		t.Fatalf("driver log missing: %v", err)
+	}
+	// v0.3: no adapter subprocess pid file; the vendor agent process pid is
+	// tracked as agent.pid instead.
+	if _, err := os.Stat(filepath.Join(agentDir, "adapter.pid")); !os.IsNotExist(err) {
+		t.Fatalf("adapter.pid must not exist in the two-process model (err=%v)", err)
+	}
+	eventually(t, 5*time.Second, func() bool {
+		return readPidFile(t, filepath.Join(agentDir, "agent.pid")) > 0
+	})
+	vendorPID := readPidFile(t, filepath.Join(agentDir, "agent.pid"))
+	if vendorPID <= 0 || !processAlive(vendorPID) {
+		t.Fatalf("vendor agent process not tracked/alive, pid=%d", vendorPID)
+	}
+
 	applied, err := m.Send(ctx, "ag-codex1", "do something", ModeFollowup)
 	if err != nil {
 		t.Fatalf("Send: %v", err)
@@ -449,25 +506,95 @@ func TestAdapterProtocolSpawnSendCancelStop(t *testing.T) {
 	if applied != ModeFollowup {
 		t.Fatalf("applied = %q", applied)
 	}
-	sink.waitFor(t, 2*time.Second, func(ev Event) bool { return ev.Type == EventTurnStarted && ev.AgentID == "ag-codex1" })
-	sink.waitFor(t, 2*time.Second, func(ev Event) bool { return ev.Type == EventTurnFinished && ev.AgentID == "ag-codex1" })
+	sink.waitFor(t, 5*time.Second, func(ev Event) bool { return ev.Type == EventTurnStarted && ev.AgentID == "ag-codex1" })
+	sink.waitFor(t, 5*time.Second, func(ev Event) bool { return ev.Type == EventTurnFinished && ev.AgentID == "ag-codex1" })
+
 	if err := m.Cancel(ctx, "ag-codex1"); err != nil {
 		t.Fatalf("Cancel: %v", err)
 	}
 	if err := m.Stop(ctx, "ag-codex1"); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
-	eventually(t, 2*time.Second, func() bool {
+	eventually(t, 5*time.Second, func() bool {
 		state, _ := m.State("ag-codex1")
+		return state == StateStopped
+	})
+	eventually(t, 5*time.Second, func() bool { return !processAlive(vendorPID) })
+	if _, err := os.Stat(filepath.Join(agentDir, "agent.pid")); !os.IsNotExist(err) {
+		t.Fatalf("agent.pid should be removed after stop (err=%v)", err)
+	}
+	// No goroutine leak: stop+Close must release the driver goroutine, pipe
+	// readers and the event sink (D2 v0.3 acceptance).
+	if err := m.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	eventually(t, 5*time.Second, func() bool {
+		return goruntime.NumGoroutine() <= goroutinesBefore+3
+	})
+}
+
+func TestDriverClaudeLifecycle(t *testing.T) {
+	installFakeCLI(t, fakeClaudeBin, "claude")
+	m := newTestManager(t, nil)
+	sink := newEventSink(m)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	if err := m.Spawn(ctx, specFor("claude", "ag-claude1")); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	sink.waitFor(t, 10*time.Second, func(ev Event) bool { return ev.Type == EventReady && ev.AgentID == "ag-claude1" })
+	if m.SessionID("ag-claude1") == "" {
+		t.Fatalf("claude driver reported no session id")
+	}
+	applied, err := m.Send(ctx, "ag-claude1", "hello claude", ModeFollowup)
+	if err != nil || applied != ModeFollowup {
+		t.Fatalf("Send = %q, %v", applied, err)
+	}
+	sink.waitFor(t, 5*time.Second, func(ev Event) bool {
+		return ev.Type == EventTurnFinished && ev.AgentID == "ag-claude1"
+	})
+	if err := m.Stop(ctx, "ag-claude1"); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	eventually(t, 5*time.Second, func() bool {
+		state, _ := m.State("ag-claude1")
 		return state == StateStopped
 	})
 }
 
-func TestAdapterRejectsUnsupportedMode(t *testing.T) {
-	t.Setenv("FAKE_ADAPTER_REJECT_MODE", "steer")
-	m := newTestManager(t, func(deps *ManagerDeps) {
-		deps.AdapterCommand = []string{fakeAdapterBin}
+func TestDriverPiLifecycle(t *testing.T) {
+	installFakeCLI(t, fakePiBin, "pi")
+	m := newTestManager(t, nil)
+	sink := newEventSink(m)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	if err := m.Spawn(ctx, specFor("pi", "ag-pi1")); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	sink.waitFor(t, 10*time.Second, func(ev Event) bool { return ev.Type == EventReady && ev.AgentID == "ag-pi1" })
+	if got := m.SessionID("ag-pi1"); got != "ag-pi1" {
+		t.Fatalf("SessionID = %q, want ag-pi1", got)
+	}
+	if _, err := m.Send(ctx, "ag-pi1", "hello pi", ModeFollowup); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	sink.waitFor(t, 5*time.Second, func(ev Event) bool {
+		return ev.Type == EventTurnFinished && ev.AgentID == "ag-pi1"
 	})
+	if err := m.Stop(ctx, "ag-pi1"); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	eventually(t, 5*time.Second, func() bool {
+		state, _ := m.State("ag-pi1")
+		return state == StateStopped
+	})
+}
+
+func TestDriverIdleSteerIsRejected(t *testing.T) {
+	installFakeCLI(t, fakeCodexBin, "codex")
+	m := newTestManager(t, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := m.Spawn(ctx, specFor("codex", "ag-reject")); err != nil {
@@ -483,35 +610,147 @@ func TestAdapterRejectsUnsupportedMode(t *testing.T) {
 	}
 }
 
-func TestAdapterRestartWithBackoff(t *testing.T) {
-	crashFile := filepath.Join(t.TempDir(), "adapter-crash")
-	t.Setenv("FAKE_ADAPTER_CRASH_FILE", crashFile)
-	t.Setenv("FAKE_ADAPTER_CRASH_TIMES", "1")
-	m := newTestManager(t, func(deps *ManagerDeps) {
-		deps.AdapterCommand = []string{fakeAdapterBin}
-	})
+func TestDriverRestartWithBackoffAndResume(t *testing.T) {
+	installFakeCLI(t, fakeCodexBin, "codex")
+	crashFile := filepath.Join(t.TempDir(), "driver-crash")
+	t.Setenv("FAKE_CODEX_CRASH_FILE", crashFile)
+	t.Setenv("FAKE_CODEX_CRASH_TIMES", "1")
+	m := newTestManager(t, nil)
 	sink := newEventSink(m)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if err := m.Spawn(ctx, specFor("claude", "ag-arestart")); err != nil {
+
+	if err := m.Spawn(ctx, specFor("codex", "ag-drestart")); err != nil {
 		t.Fatalf("Spawn: %v", err)
 	}
-	first := m.SessionID("ag-arestart")
+	first := m.SessionID("ag-drestart")
 	sink.waitFor(t, 5*time.Second, func(ev Event) bool {
-		return ev.Type == EventStatus && ev.AgentID == "ag-arestart" && ev.Status == "restarting"
+		return ev.Type == EventStatus && ev.AgentID == "ag-drestart" && ev.Status == "restarting"
 	})
 	eventually(t, 5*time.Second, func() bool {
 		data, err := os.ReadFile(crashFile)
 		return err == nil && strings.Count(string(data), "start") >= 2
 	})
 	sink.waitFor(t, 5*time.Second, func(ev Event) bool {
-		return ev.Type == EventStatus && ev.AgentID == "ag-arestart" && ev.Status == "ready"
+		return ev.Type == EventStatus && ev.AgentID == "ag-drestart" && ev.Status == "ready"
 	})
-	if got := m.SessionID("ag-arestart"); got != first {
-		t.Fatalf("adapter session changed across restart: %q -> %q", first, got)
+	if got := m.SessionID("ag-drestart"); got != first {
+		t.Fatalf("session changed across driver restart: %q -> %q", first, got)
 	}
-	if err := m.Stop(ctx, "ag-arestart"); err != nil {
+	if err := m.Stop(ctx, "ag-drestart"); err != nil {
 		t.Fatalf("Stop: %v", err)
+	}
+}
+
+// panicDriver simulates a driver bug: it panics before ever reporting ready.
+type panicDriver struct{}
+
+func (panicDriver) Run(context.Context, io.Reader, io.Writer, io.Writer) error {
+	panic("simulated driver panic")
+}
+
+// hangDriver simulates a hung driver: it starts a fake vendor agent process,
+// records its pid, then ignores cancellation (the manager must contain it).
+// All fields are set by the factory before Run starts, so the test goroutine
+// never races with the driver goroutine.
+type hangDriver struct {
+	dir     string
+	release chan struct{}
+	waited  chan error
+}
+
+func (d *hangDriver) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) error {
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	pid := cmd.Process.Pid
+	if d.dir != "" {
+		_ = os.MkdirAll(d.dir, 0o700)
+		_ = os.WriteFile(filepath.Join(d.dir, "agent.pid"), []byte(fmt.Sprintf("%d\n", pid)), 0o600)
+	}
+	go func() { d.waited <- cmd.Wait() }()
+	<-d.release
+	_ = cmd.Process.Kill()
+	return nil
+}
+
+func TestDriverPanicIsContained(t *testing.T) {
+	m := newTestManager(t, func(deps *ManagerDeps) {
+		deps.RestartMax = 1
+		deps.RestartBackoff = 5 * time.Millisecond
+		deps.ReadyTimeout = 2 * time.Second
+		deps.DriverFactory = func(runtimeName string, base adapterproto.Config) (adapterproto.Driver, error) {
+			return panicDriver{}, nil
+		}
+	})
+	sink := newEventSink(m)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	err := m.Spawn(ctx, specFor("codex", "ag-panic"))
+	if err == nil {
+		t.Fatalf("Spawn with a panicking driver should fail")
+	}
+	sink.waitFor(t, 10*time.Second, func(ev Event) bool {
+		return ev.Type == EventFatal && ev.AgentID == "ag-panic"
+	})
+	eventually(t, 5*time.Second, func() bool {
+		state, _ := m.State("ag-panic")
+		return state == StateCrashed
+	})
+	// The hub process (manager) must still be fully operational.
+	if err := m.Spawn(ctx, specFor("fake", "ag-after-panic")); err != nil {
+		t.Fatalf("manager unusable after driver panic: %v", err)
+	}
+	if _, err := m.Send(ctx, "ag-after-panic", "still alive?", ModeFollowup); err != nil {
+		t.Fatalf("send after driver panic: %v", err)
+	}
+}
+
+func TestDriverHangIsContainedAndAgentProcessKilled(t *testing.T) {
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseNow := func() { releaseOnce.Do(func() { close(release) }) }
+	dirCh := make(chan string, 1)
+	waited := make(chan error, 1)
+	m := newTestManager(t, func(deps *ManagerDeps) {
+		deps.RestartMax = 1
+		deps.ReadyTimeout = 500 * time.Millisecond
+		deps.StopTimeout = 300 * time.Millisecond
+		deps.DriverFactory = func(runtimeName string, base adapterproto.Config) (adapterproto.Driver, error) {
+			driver := &hangDriver{dir: base.Env["AG_AGENT_DIR"], release: release, waited: waited}
+			dirCh <- driver.dir
+			return driver, nil
+		}
+	})
+	t.Cleanup(releaseNow)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	err := m.Spawn(ctx, specFor("codex", "ag-hang"))
+	if err == nil {
+		t.Fatalf("Spawn with a hung driver should fail with READY_TIMEOUT")
+	}
+	if !IsCode(err, CodeReadyTimeout) {
+		t.Fatalf("Spawn error = %v, want READY_TIMEOUT", err)
+	}
+	// The manager must have force-killed the vendor agent process recorded by
+	// the driver even though the driver goroutine ignored cancellation.
+	hangDir := <-dirCh
+	pidPath := filepath.Join(hangDir, "agent.pid")
+	eventually(t, 5*time.Second, func() bool { return !processAlive(readPidFile(t, pidPath)) })
+	releaseNow()
+	if waited != nil {
+		select {
+		case <-waited:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("fake vendor process was not reaped")
+		}
+	}
+	// The manager stays alive and can run new agents.
+	if err := m.Spawn(ctx, specFor("fake", "ag-after-hang")); err != nil {
+		t.Fatalf("manager unusable after hung driver: %v", err)
 	}
 }
 
@@ -585,15 +824,26 @@ func TestOrphanCleanupAndStaleSocket(t *testing.T) {
 	if err := os.MkdirAll(agentDir, 0o700); err != nil {
 		t.Fatalf("mkdir agent dir: %v", err)
 	}
-	sleep := exec.Command("sleep", "60")
-	if err := sleep.Start(); err != nil {
-		t.Fatalf("start orphan process: %v", err)
+	// Two orphan process kinds must be reaped at startup: host.pid (DSH agent
+	// process spawned by the hub) and agent.pid (codex/claude/pi agent process
+	// spawned by the in-process driver, D2 v0.3).
+	startSleep := func(name string) (int, chan error) {
+		cmd := exec.Command("sleep", "60")
+		if err := cmd.Start(); err != nil {
+			t.Fatalf("start orphan process %s: %v", name, err)
+		}
+		waited := make(chan error, 1)
+		go func() { waited <- cmd.Wait() }()
+		pid := cmd.Process.Pid
+		if err := os.WriteFile(filepath.Join(agentDir, name), []byte(fmt.Sprintf("%d\n", pid)), 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		return pid, waited
 	}
-	orphanPID := sleep.Process.Pid
-	waited := make(chan error, 1)
-	go func() { waited <- sleep.Wait() }()
-	if err := os.WriteFile(filepath.Join(agentDir, "host.pid"), []byte(fmt.Sprintf("%d\n", orphanPID)), 0o600); err != nil {
-		t.Fatalf("write pid file: %v", err)
+	hostPID, hostWaited := startSleep("host.pid")
+	agentPID, agentWaited := startSleep("agent.pid")
+	if err := os.WriteFile(filepath.Join(agentDir, "adapter.pid"), []byte("999999\n"), 0o600); err != nil {
+		t.Fatalf("write legacy adapter.pid: %v", err)
 	}
 	// A stale socket from a crashed hub must not block startup.
 	if err := os.WriteFile(filepath.Join(dataDir, "hub.sock"), []byte("stale"), 0o600); err != nil {
@@ -606,16 +856,27 @@ func TestOrphanCleanupAndStaleSocket(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = m.Close() })
 
-	select {
-	case <-waited:
-	case <-time.After(5 * time.Second):
-		if orphanPID > 0 {
-			_ = syscall.Kill(orphanPID, syscall.SIGKILL)
+	for _, orphan := range []struct {
+		name   string
+		pid    int
+		waited chan error
+	}{
+		{"host.pid", hostPID, hostWaited},
+		{"agent.pid", agentPID, agentWaited},
+	} {
+		name := orphan.name
+		select {
+		case <-orphan.waited:
+		case <-time.After(5 * time.Second):
+			_ = syscall.Kill(orphan.pid, syscall.SIGKILL)
+			t.Fatalf("%s orphan process was not terminated by startup cleanup", name)
 		}
-		t.Fatalf("orphan process was not terminated by startup cleanup")
+		if _, err := os.Stat(filepath.Join(agentDir, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s should be removed, err=%v", name, err)
+		}
 	}
-	if _, err := os.Stat(filepath.Join(agentDir, "host.pid")); !os.IsNotExist(err) {
-		t.Fatalf("orphan pid file should be removed, err=%v", err)
+	if _, err := os.Stat(filepath.Join(agentDir, "adapter.pid")); !os.IsNotExist(err) {
+		t.Fatalf("legacy adapter.pid marker should be removed, err=%v", err)
 	}
 	if info, err := os.Stat(m.SocketPath()); err != nil || info.Mode()&os.ModeSocket == 0 {
 		t.Fatalf("hub socket not created: %v", err)

@@ -1,8 +1,9 @@
-// Package runtime defines the hub ↔ runtime-agent boundary (D2).
+// Package runtime defines the hub ↔ agent-process boundary (D2 v0.3).
 //
-// A runtime agent is one agent process (DSH Host + plugin, or adapter subprocess
-// for codex/claude/pi). The hub only sees this Port; each runtime translates its
-// native protocol behind it.
+// There are only two process types: the hub process and agent processes (dsh
+// Host + plugin, or the codex/claude/pi CLIs). Protocol drivers for codex,
+// claude and pi run in the hub process (per-agent goroutine, see manager.go);
+// the hub only sees this Port and the driver translates the native protocol.
 package runtime
 
 import "context"

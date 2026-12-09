@@ -21,7 +21,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -181,6 +180,7 @@ type Adapter struct {
 	errWriter   io.Writer
 	bin         string
 	cwd         string
+	agentDir    string
 	sessionID   string
 	resumeNext  bool
 	persisted   bool
@@ -247,7 +247,18 @@ func New(cfg Config) (*Adapter, error) {
 }
 
 // Run executes the adapter until the runtime stops.
-func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) error {
+func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) (err error) {
+	a.agentDir = adapterutil.AgentDir(a.cfg.Env, a.cfg.Cwd)
+	defer func() {
+		if r := recover(); r != nil {
+			// Contain a driver panic inside the hub process (D2 v0.3 §1.1.1):
+			// kill the claude agent process, drop its pid file and report the
+			// failure so the supervisor restarts the driver and resumes.
+			a.killAgentProcess()
+			err = fmt.Errorf("claude driver panic: %v", r)
+		}
+		adapterutil.RemoveAgentPID(a.agentDir, 0)
+	}()
 	a.emit = adapterutil.NewEmitter(stdout)
 	a.errWriter = stderr
 	if stdin == nil {
@@ -281,25 +292,6 @@ func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Wr
 	return a.exitErr()
 }
 
-// Run is the production entry point used by `agent-groups adapter`.
-func Run(args []string) error {
-	configPath, err := adapterutil.ParseArgs(Name, args)
-	if err != nil {
-		return err
-	}
-	var cfg Config
-	if err := adapterutil.LoadConfig(configPath, &cfg); err != nil {
-		return err
-	}
-	a, err := New(cfg)
-	if err != nil {
-		return err
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	return a.Run(ctx, os.Stdin, os.Stdout, os.Stderr)
-}
-
 func (a *Adapter) exitErr() error {
 	if a.exitCode == 0 {
 		return nil
@@ -315,7 +307,10 @@ func (a *Adapter) emitMCPConfig() bool {
 	if a.cfg.MCP.URL == "" {
 		return false
 	}
-	agentDir := strings.TrimSpace(os.Getenv("AG_AGENT_DIR"))
+	agentDir := a.agentDir
+	if agentDir == "" {
+		agentDir = adapterutil.AgentDir(a.cfg.Env, a.cwd)
+	}
 	if agentDir == "" {
 		agentDir = a.cwd
 	}
@@ -423,7 +418,7 @@ func (a *Adapter) spawn() error {
 
 	cmd := exec.Command(a.bin, args...)
 	cmd.Dir = a.cwd
-	cmd.Env = os.Environ()
+	cmd.Env = adapterutil.ProcessEnv(a.cfg.Env, nil)
 	pipeIn, err := cmd.StdinPipe()
 	if err != nil {
 		return fmt.Errorf("stdin pipe: %w", err)
@@ -443,15 +438,18 @@ func (a *Adapter) spawn() error {
 	a.resumeNext = false
 	p := &procHandle{gen: gen, cmd: cmd, stdin: pipeIn, stderr: newTailBuffer(8 * 1024), done: make(chan struct{})}
 	a.proc = p
+	adapterutil.WriteAgentPID(a.agentDir, cmd.Process.Pid)
 	a.logf("spawned claude pid=%d resume=%v session=%s", cmd.Process.Pid, useResume, a.sessionID)
 
 	var readers sync.WaitGroup
 	readers.Add(2)
 	go func() { defer readers.Done(); a.pumpClaudeStdout(p, pipeOut) }()
 	go func() { defer readers.Done(); a.pumpClaudeStderr(p, pipeErr) }()
+	childPID := cmd.Process.Pid
 	go func() {
 		readers.Wait()
 		waitErr := cmd.Wait()
+		adapterutil.RemoveAgentPID(a.agentDir, childPID)
 		p.finish()
 		select {
 		case a.procExits <- procExitEvent{gen: gen, err: waitErr, stderr: p.stderr.String()}:
@@ -796,12 +794,6 @@ func (a *Adapter) beginImplicitTurn() {
 }
 
 func (a *Adapter) handleClaudeResult(ctx context.Context, ev *claudeEvent) {
-	if a.turn == nil {
-		a.beginImplicitTurn()
-	}
-	if a.turn == nil {
-		return
-	}
 	if ev.IsError {
 		message := ""
 		if ev.Result != nil {
@@ -813,17 +805,36 @@ func (a *Adapter) handleClaudeResult(ctx context.Context, ev *claudeEvent) {
 		if strings.TrimSpace(message) == "" && ev.APIErrorStatus != nil {
 			message = fmt.Sprintf("api error status %d", *ev.APIErrorStatus)
 		}
+		// Classify unrecoverable errors before the turn-nil guard: a resume
+		// failure arrives as a stray result when no turn exists, and must not be
+		// downgraded to a generic RUNTIME_EXITED.
+		if isMissingSession(message) {
+			a.fatalExit(ctx, "RESUME_FAILED", "configured sessionId cannot be resumed: "+message)
+			return
+		}
+		if a.turn == nil {
+			a.beginImplicitTurn()
+		}
+		if a.turn == nil {
+			if strings.Contains(strings.ToLower(message), "auth") || strings.Contains(strings.ToLower(message), "login") {
+				a.emit.ErrorEvent("AUTH_REQUIRED", adapterutil.Truncate(redact(message), 2000))
+			}
+			return
+		}
 		code := strings.TrimSpace(ev.Subtype)
 		if code == "" {
 			code = "RUNTIME_ERROR"
 		}
 		a.finishTurn("error", map[string]any{"code": code, "message": adapterutil.Truncate(redact(message), 2000)}, "")
-		if isMissingSession(message) {
-			a.fatalExit(ctx, "RESUME_FAILED", "configured sessionId cannot be resumed: "+message)
-		}
 		if strings.Contains(strings.ToLower(message), "auth") || strings.Contains(strings.ToLower(message), "login") {
 			a.emit.ErrorEvent("AUTH_REQUIRED", adapterutil.Truncate(redact(message), 2000))
 		}
+		return
+	}
+	if a.turn == nil {
+		a.beginImplicitTurn()
+	}
+	if a.turn == nil {
 		return
 	}
 	reason := "completed"
@@ -910,6 +921,9 @@ func (a *Adapter) handleProcExit(ctx context.Context, ev procExitEvent) {
 			draining = false
 		}
 	}
+	if a.finished {
+		return
+	}
 	if a.proc == nil || ev.gen != a.proc.gen {
 		return
 	}
@@ -930,6 +944,19 @@ func (a *Adapter) handleProcExit(ctx context.Context, ev procExitEvent) {
 		}
 		a.fatalExit(ctx, "RUNTIME_EXITED", "claude exited outside an active turn: "+detail)
 	}
+}
+
+// killAgentProcess force-kills the claude agent process tree (panic containment
+// and manager stop watchdog).
+func (a *Adapter) killAgentProcess() {
+	if a.proc == nil || a.proc.cmd == nil || a.proc.cmd.Process == nil {
+		adapterutil.RemoveAgentPID(a.agentDir, 0)
+		return
+	}
+	pid := a.proc.cmd.Process.Pid
+	adapterutil.RemoveAgentPID(a.agentDir, pid)
+	a.proc.signal(syscall.SIGKILL)
+	_ = a.proc.cmd.Process.Kill()
 }
 
 func (a *Adapter) dropCurrentProc() {
@@ -956,6 +983,9 @@ func (a *Adapter) describeExit(ev procExitEvent) string {
 }
 
 func (a *Adapter) fatalExit(ctx context.Context, code, message string) {
+	if a.finished {
+		return
+	}
 	message = adapterutil.Truncate(redact(message), 2000)
 	a.emit.Fatal(code, message)
 	a.logf("fatal %s: %s", code, message)

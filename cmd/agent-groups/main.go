@@ -1,5 +1,6 @@
-// Command agent-groups is the single binary: hub (default), adapter and version
-// subcommands (D1 §2/§5).
+// Command agent-groups is the single binary: hub (default) and version
+// subcommands (D1 §2/§5, v0.3: two-process model — hub process + agent processes;
+// there is no adapter subprocess).
 package main
 
 import (
@@ -31,7 +32,6 @@ import (
 	"agent-groups/internal/platform/id"
 	"agent-groups/internal/platform/token"
 	runtimemgr "agent-groups/internal/runtime"
-	"agent-groups/internal/runtime/adapters"
 )
 
 var version = "0.1.0-dev"
@@ -48,13 +48,11 @@ func run(args []string) error {
 		switch args[0] {
 		case "hub":
 			return runHub(args[1:])
-		case "adapter":
-			return adapters.Run(args[1:])
 		case "version":
 			fmt.Println(version)
 			return nil
 		default:
-			return fmt.Errorf("unknown subcommand %q (want hub|adapter|version)", args[0])
+			return fmt.Errorf("unknown subcommand %q (want hub|version)", args[0])
 		}
 	}
 	return runHub(args)

@@ -1,15 +1,17 @@
-// Package adapterutil holds the small shared pieces of the codex / claude / pi
-// adapters: the D2 §1.2 stdout emitter, hub stdin streaming, config loading and
-// diagnostics helpers.
+// Package adapterutil holds the small shared pieces of the in-process codex /
+// claude / pi drivers: the D2 §1.2 frame emitter, command streaming, per-agent
+// env/pid helpers and diagnostics helpers.
 package adapterutil
 
 import (
 	"bufio"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -162,40 +164,6 @@ func StreamInput(r io.Reader) <-chan adapterproto.Inbound {
 	return out
 }
 
-// LoadConfig reads and unmarshals a JSON adapter config document.
-func LoadConfig(path string, target any) error {
-	if path == "" {
-		return fmt.Errorf("missing --config <path>")
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return fmt.Errorf("read config: %w", err)
-	}
-	if err := json.Unmarshal(raw, target); err != nil {
-		return fmt.Errorf("parse config: %w", err)
-	}
-	return nil
-}
-
-// ParseArgs implements the shared `adapter --runtime <rt> --config <path>`
-// command grammar used by cmd/agent-groups (D2 §1.1).
-func ParseArgs(name string, args []string) (configPath string, err error) {
-	fs := flag.NewFlagSet(name+"-adapter", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	configPathFlag := fs.String("config", "", "path to the adapter config JSON")
-	runtimeFlag := fs.String("runtime", "", "runtime id (must match "+name+")")
-	if err := fs.Parse(args); err != nil {
-		return "", err
-	}
-	if *runtimeFlag != "" && *runtimeFlag != name {
-		return "", fmt.Errorf("adapter binary for %s was asked for runtime %q", name, *runtimeFlag)
-	}
-	if *configPathFlag == "" {
-		return "", fmt.Errorf("usage: adapter --runtime %s --config <path>", name)
-	}
-	return *configPathFlag, nil
-}
-
 // Truncate bounds a diagnostic string.
 func Truncate(s string, max int) string {
 	if max <= 0 || len(s) <= max {
@@ -257,4 +225,112 @@ func (r *StderrRing) DrainStderr(rc io.Reader) {
 	for scanner.Scan() {
 		r.Add(scanner.Text())
 	}
+}
+
+// ProcessEnv builds the environment of the external agent process (D2 v0.3:
+// the driver runs inside the hub, so it must pass the per-agent environment to
+// the vendor CLI explicitly). The hub environment is filtered to drop
+// platform/agent-specific variables that must not leak between agents; then
+// base (per-agent overrides from the manager, e.g. AG_AGENT_TOKEN) and finally
+// the driver's own overrides are applied.
+func ProcessEnv(base, overrides map[string]string) []string {
+	blocked := func(key string) bool {
+		switch {
+		case strings.HasPrefix(key, "AG_"):
+			return true
+		case key == "DSH_HOME", key == "DSH_AGENTS_HOME", key == "DSH_PROFILE", key == "DSH_PROFILE_DIR", key == "DSH_AGENT_PRESET":
+			return true
+		}
+		return false
+	}
+	merged := make(map[string]string, len(base)+len(overrides))
+	for key, value := range base {
+		if key == "" {
+			continue
+		}
+		merged[key] = value
+	}
+	for key, value := range overrides {
+		if key == "" {
+			continue
+		}
+		merged[key] = value
+	}
+
+	env := make([]string, 0, len(os.Environ())+len(merged))
+	for _, entry := range os.Environ() {
+		key, _, ok := strings.Cut(entry, "=")
+		if !ok || blocked(key) {
+			continue
+		}
+		if _, override := merged[key]; override {
+			continue
+		}
+		env = append(env, entry)
+	}
+	keys := make([]string, 0, len(merged))
+	for key := range merged {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		env = append(env, key+"="+merged[key])
+	}
+	return env
+}
+
+// AgentDir resolves the per-agent directory for pid files and diagnostics: the
+// manager forwards it as AG_AGENT_DIR in Config.Env; the work directory's parent
+// is the conventional fallback (<data>/agents/<id>/work -> <data>/agents/<id>).
+func AgentDir(cfgEnv map[string]string, fallbackCwd string) string {
+	if dir := strings.TrimSpace(cfgEnv["AG_AGENT_DIR"]); dir != "" {
+		return dir
+	}
+	if cwd := strings.TrimSpace(fallbackCwd); cwd != "" {
+		return filepath.Dir(cwd)
+	}
+	return strings.TrimSpace(os.Getenv("AG_AGENT_DIR"))
+}
+
+// AgentPIDPath returns the path of the external agent-process pid file for the
+// agent directory (empty when no directory is known).
+func AgentPIDPath(agentDir string) string {
+	agentDir = strings.TrimSpace(agentDir)
+	if agentDir == "" {
+		if envDir := strings.TrimSpace(os.Getenv("AG_AGENT_DIR")); envDir != "" {
+			agentDir = envDir
+		} else {
+			return ""
+		}
+	}
+	return filepath.Join(agentDir, "agent.pid")
+}
+
+// WriteAgentPID records the external agent-process pid so the manager can reap
+// orphans after a hub restart (D2 v0.3 §2: keep agent-process pid/orphan cleanup).
+func WriteAgentPID(agentDir string, pid int) {
+	path := AgentPIDPath(agentDir)
+	if path == "" || pid <= 0 {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(path), 0o700)
+	_ = os.WriteFile(path, []byte(strconv.Itoa(pid)+"\n"), 0o600)
+}
+
+// RemoveAgentPID removes the pid file only when it still describes pid (or when
+// pid is 0), so a restarted driver cannot delete the new process' record.
+func RemoveAgentPID(agentDir string, pid int) {
+	path := AgentPIDPath(agentDir)
+	if path == "" {
+		return
+	}
+	if pid > 0 {
+		if data, err := os.ReadFile(path); err == nil {
+			var recorded int
+			if _, scanErr := fmt.Sscanf(strings.TrimSpace(string(data)), "%d", &recorded); scanErr == nil && recorded != pid {
+				return
+			}
+		}
+	}
+	_ = os.Remove(path)
 }

@@ -26,8 +26,9 @@ type reply struct {
 	err         error
 }
 
-// agentSupervisor owns the lifecycle of one runtime agent process: spawn,
-// ready handshake, restart with backoff, delivery/cancel forwarding and stop.
+// agentSupervisor owns the lifecycle of one runtime agent: spawn (DSH Host
+// process or in-process driver + external agent process), ready handshake,
+// restart with backoff, delivery/cancel forwarding and stop.
 type agentSupervisor struct {
 	m    *Manager
 	spec AgentSpec
@@ -46,10 +47,11 @@ type agentSupervisor struct {
 	started    bool
 	prepared   bool
 
-	proc      *os.Process
-	adapterIn io.WriteCloser
-	conn      *dshConn
-	pending   map[string]chan reply
+	proc         *os.Process
+	driverIn     io.WriteCloser
+	driverCancel context.CancelFunc
+	conn         *dshConn
+	pending      map[string]chan reply
 
 	readyCh   chan struct{}
 	readyOnce sync.Once
@@ -63,7 +65,7 @@ type agentSupervisor struct {
 	stopCh     chan struct{}
 	stopOnce   sync.Once
 
-	writeMu sync.Mutex // serializes adapter stdin writes
+	writeMu sync.Mutex // serializes command writes to the driver pipe
 }
 
 func newSupervisor(m *Manager, spec AgentSpec) *agentSupervisor {
@@ -211,7 +213,7 @@ func (s *agentSupervisor) runOnce() error {
 	case "fake":
 		return s.runOnceFake()
 	default:
-		return s.runOnceAdapter()
+		return s.runOnceDriver()
 	}
 }
 
@@ -361,7 +363,8 @@ func (s *agentSupervisor) waitReply(ctx context.Context, ch chan reply) (reply, 
 	}
 }
 
-// send dispatches one delivery to the runtime appropriate for this agent.
+// send dispatches one delivery to the runtime appropriate for this agent
+// (in-process driver for codex/claude/pi; socket/plugin for DSH).
 func (s *agentSupervisor) send(ctx context.Context, text string, mode Mode) (Mode, error) {
 	if text == "" {
 		return "", newError(CodeUnsupportedMode, false, "empty message text")
@@ -372,7 +375,7 @@ func (s *agentSupervisor) send(ctx context.Context, text string, mode Mode) (Mod
 	case "fake":
 		return s.sendFake(ctx, text, mode)
 	default:
-		return s.sendAdapter(ctx, text, mode)
+		return s.sendDriver(ctx, text, mode)
 	}
 }
 
@@ -383,7 +386,7 @@ func (s *agentSupervisor) cancel(ctx context.Context) error {
 	case "fake":
 		return nil
 	default:
-		return s.cancelAdapter(ctx)
+		return s.cancelDriver(ctx)
 	}
 }
 
@@ -402,9 +405,12 @@ func (s *agentSupervisor) stop(ctx context.Context, grace time.Duration) error {
 	s.mu.Unlock()
 	s.stopOnce.Do(func() { close(s.stopCh) })
 
+	// In-process drivers (D2 v0.3): cancel the driver context; it kills its
+	// external agent process and returns. The supervisor's run loop then exits.
+	s.cancelDriverRuntime()
+
 	// The DSH plugin has no hub→plugin stop frame (D2 §3.1); the process group
-	// termination below is the contract. Adapter subprocesses get a graceful
-	// {"type":"stop"} frame from their run loop before termination.
+	// termination below is the contract.
 	if conn != nil {
 		_ = conn.write(&dshFrame{Type: "error", Error: &adapterproto.Error{Code: CodeStopped, Message: "hub is stopping this agent"}})
 	}

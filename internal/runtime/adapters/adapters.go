@@ -1,23 +1,23 @@
-// Package adapters is the single entry point for the shared binary's
-// `adapter` subcommand (D2 §1.1):
+// Package adapters is the hub-side driver registry for the non-DSH runtimes
+// (D2 v0.3 §1.1): codex / claude / pi are in-process library drivers, each one
+// goroutine per agent inside the hub process. There is no adapter subprocess and
+// no adapter CLI subcommand.
 //
-//	agent-groups adapter --runtime <codex|claude|pi> --config <path>
-//
-// The DSH runtime has no subprocess adapter: it is driven by the hub-side
-// unix-socket control plane in package runtime (plugins/dsh speaks it directly),
-// so asking for `--runtime dsh` here is an error rather than a silent no-op.
+// The manager calls NewDriver per agent, then runs the driver with the
+// normalized JSONL frame contract over an io.Pipe pair (adapterproto.Driver,
+// D2 §1.2); the driver itself spawns and supervises the external agent process.
 package adapters
 
 import (
 	"fmt"
-	"strings"
 
+	"agent-groups/internal/runtime/adapterproto"
 	"agent-groups/internal/runtime/adapters/claude"
 	"agent-groups/internal/runtime/adapters/codex"
 	"agent-groups/internal/runtime/adapters/pi"
 )
 
-// Supported runtime ids for the adapter subcommand.
+// Runtime ids with an in-process driver.
 const (
 	RuntimeCodex  = "codex"
 	RuntimeClaude = "claude"
@@ -25,36 +25,22 @@ const (
 	RuntimeDSH    = "dsh"
 )
 
-// Runtime returns the runtime id requested by args (`--runtime <id>`), or "".
-func Runtime(args []string) string {
-	for i := 0; i < len(args); i++ {
-		switch {
-		case args[i] == "--runtime" || args[i] == "-runtime":
-			if i+1 < len(args) {
-				return strings.TrimSpace(args[i+1])
-			}
-		case strings.HasPrefix(args[i], "--runtime="):
-			return strings.TrimSpace(strings.TrimPrefix(args[i], "--runtime="))
-		}
-	}
-	return ""
-}
+// Driver is the in-process driver contract shared with the manager (D2 v0.3 §1.1).
+type Driver = adapterproto.Driver
 
-// Run dispatches to the runtime adapter matching `--runtime`. cmd/agent-groups
-// wires its `adapter` subcommand to this function.
-func Run(args []string) error {
-	switch Runtime(args) {
+// NewDriver constructs the in-process driver for one agent. The manager calls it
+// per agent; dsh/fake have no driver here because DSH is a hub-side socket
+// control plane and the fake runtime is implemented directly in the runtime
+// package.
+func NewDriver(runtimeName string, base adapterproto.Config) (adapterproto.Driver, error) {
+	switch runtimeName {
 	case RuntimeCodex:
-		return codex.Run(args)
+		return codex.New(codex.Config{Config: base})
 	case RuntimeClaude:
-		return claude.Run(args)
+		return claude.New(claude.Config{Config: base})
 	case RuntimePi:
-		return pi.Run(args)
-	case RuntimeDSH:
-		return fmt.Errorf("runtime %q is not an adapter subprocess: the hub drives the DSH Host over its unix socket control plane", RuntimeDSH)
-	case "":
-		return fmt.Errorf("adapter: --runtime is required (want codex|claude|pi)")
+		return pi.New(pi.Config{Config: base})
 	default:
-		return fmt.Errorf("adapter: unsupported runtime %q (want codex|claude|pi)", Runtime(args))
+		return nil, fmt.Errorf("no in-process driver for runtime %q", runtimeName)
 	}
 }

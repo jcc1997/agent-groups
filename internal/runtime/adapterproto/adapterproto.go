@@ -21,14 +21,25 @@ package adapterproto
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"sync"
 )
 
-// Protocol is the adapter protocol version carried by ready.protocol.
+// Protocol is the driver protocol version carried by ready.protocol.
 const Protocol = 1
+
+// Driver is one in-process runtime driver (D2 v0.3 §1.1). The manager creates
+// it per agent, runs Run in a goroutine, and exchanges the normalized JSONL
+// frames (D2 §1.2) with it over an io.Pipe pair. The driver itself spawns and
+// supervises the external agent process (codex app-server / claude / pi).
+type Driver interface {
+	// Run drives the runtime until ctx is cancelled, stdin reaches EOF, or the
+	// runtime fails. It must kill the external agent process before returning.
+	Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) error
+}
 
 // Config is <data>/agents/<id>/adapter-config.json (D2 §4). Adapters may embed
 // it and add runtime-specific optional fields.
@@ -45,6 +56,12 @@ type Config struct {
 	TokenEnv       string   `json:"tokenEnv,omitempty"`
 	RuntimeBin     string   `json:"runtimeBin,omitempty"`
 	RuntimeArgs    []string `json:"runtimeArgs,omitempty"`
+
+	// Env carries per-agent environment overrides (agent token, provider
+	// credentials) from the manager to the in-process driver (D2 v0.3 §1.2).
+	// It is deliberately json:"-" so secrets never reach the on-disk
+	// adapter-config.json (D2 §6: secrets only through the process environment).
+	Env map[string]string `json:"-"`
 }
 
 // MCP describes the shared HTTP MCP endpoint the runtime should mount (D2 §4).

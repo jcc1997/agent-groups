@@ -1,0 +1,356 @@
+package runtime
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"agent-groups/internal/runtime/adapterproto"
+)
+
+// ---------------------------------------------------------------------------
+// In-process drivers (D2 v0.3 §1.1/§1.2): codex / claude / pi drivers are
+// library code running as one goroutine per agent inside the hub process. The
+// manager and the driver exchange the normalized JSONL frames over an io.Pipe
+// pair; the driver spawns and supervises the external agent process itself.
+// There is no adapter subprocess, no adapter pid file and no adapter stdio
+// process pipe.
+// ---------------------------------------------------------------------------
+
+// driverConfig builds the in-memory driver config from the agent spec, and the
+// on-disk copy used for diagnostics (D2 §4; secrets stay out of the file).
+func (s *agentSupervisor) driverConfig() adapterproto.Config {
+	env := make(map[string]string, len(s.spec.Env)+1)
+	for key, value := range s.spec.Env {
+		env[key] = value
+	}
+	// The driver runs inside the hub process; it needs the agent directory to
+	// place the external agent-process pid file and diagnostics.
+	env["AG_AGENT_DIR"] = s.dir
+	return adapterproto.Config{
+		AgentID:        s.spec.AgentID,
+		Runtime:        s.spec.Runtime,
+		Model:          s.spec.Model,
+		Provider:       s.spec.Provider,
+		Cwd:            s.workDir,
+		SessionID:      s.currentSessionID(),
+		PermissionMode: s.spec.PermissionMode,
+		MCP:            adapterproto.MCP{URL: s.spec.MCPURL, TokenEnv: s.spec.TokenEnv},
+		Limits:         adapterproto.Limits{TurnIdleTimeoutMs: 170000, FollowupQueueMax: 20},
+		TokenEnv:       s.spec.TokenEnv,
+		Env:            env,
+	}
+}
+
+// prepareDriver writes the per-agent config file (D2 §4, 0600) and returns the
+// in-memory config. The file omits the Env map (json:"-"), so no token or
+// credential ever lands on disk.
+func (s *agentSupervisor) prepareDriver() (adapterproto.Config, error) {
+	for _, dir := range []string{s.dir, s.workDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return adapterproto.Config{}, newError(CodeSpawnFailed, true, "create agent dir %s: %v", dir, err)
+		}
+	}
+	cfg := s.driverConfig()
+	path := filepath.Join(s.dir, "adapter-config.json")
+	if err := writeJSONLine(path, cfg); err != nil {
+		return adapterproto.Config{}, newError(CodeSpawnFailed, false, "write adapter config: %v", err)
+	}
+	return cfg, nil
+}
+
+// runOnceDriver runs one driver goroutine to completion. It returns an error
+// when the driver failed (the supervision loop decides about restart/backoff)
+// and errStopped when the supervisor is shutting down.
+func (s *agentSupervisor) runOnceDriver() error {
+	cfg, err := s.prepareDriver()
+	if err != nil {
+		return err
+	}
+	driver, err := s.m.newDriver(s.spec.Runtime, cfg)
+	if err != nil {
+		return newError(CodeSpawnFailed, false, "%s driver init failed: %v", s.spec.Runtime, err)
+	}
+
+	inR, inW := io.Pipe()   // manager → driver
+	outR, outW := io.Pipe() // driver → manager
+
+	logPath := filepath.Join(s.dir, "driver.log")
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		_ = inW.Close()
+		_ = outW.Close()
+		return newError(CodeSpawnFailed, true, "open driver log: %v", err)
+	}
+
+	driverCtx, cancelDriver := context.WithCancel(s.m.rootCtx)
+	s.mu.Lock()
+	s.driverIn = inW
+	s.driverCancel = cancelDriver
+	s.mu.Unlock()
+
+	done := make(chan error, 1)
+	go func() {
+		var runErr error
+		defer func() {
+			// Contain a driver panic: it must never take the hub down
+			// (D2 v0.3 §1.1.1). The adapters also self-recover to kill the agent
+			// process; this is the last-resort boundary.
+			if recovered := recover(); recovered != nil {
+				runErr = fmt.Errorf("%s driver panic: %v", s.spec.Runtime, recovered)
+			}
+			_ = outW.Close()
+			done <- runErr
+		}()
+		runErr = driver.Run(driverCtx, inR, outW, logFile)
+	}()
+
+	readerDone := make(chan struct{})
+	go func() {
+		defer close(readerDone)
+		s.readDriverFrames(outR)
+	}()
+
+	s.log.Info("in-process runtime driver started", "runtime", s.spec.Runtime)
+	_ = s.writeRunStatus()
+
+	finish := func() {
+		cancelDriver()
+		s.mu.Lock()
+		s.driverIn = nil
+		s.driverCancel = nil
+		s.mu.Unlock()
+		_ = inW.Close()
+		_ = outR.Close()
+		select {
+		case <-readerDone:
+		case <-time.After(2 * time.Second):
+		}
+		_ = logFile.Close()
+	}
+
+	select {
+	case err := <-done:
+		finish()
+		if s.isStopping() || s.m.isClosed() {
+			return errStopped
+		}
+		s.killAgentProcessFromPIDFile()
+		return newError(CodeSpawnFailed, true, "%s driver for agent %s exited: %v%s", s.spec.Runtime, s.spec.AgentID, err, driverLogTail(logPath))
+	case <-s.stopCh:
+		s.shutdownDriver(done)
+		finish()
+		return errStopped
+	case <-s.m.rootCtx.Done():
+		s.shutdownDriver(done)
+		finish()
+		return errStopped
+	}
+}
+
+// shutdownDriver cancels the driver context (the adapters kill their vendor
+// process and return) and waits it out. A driver that ignores cancellation is
+// contained: its agent process is force-killed from the pid file and the
+// supervisor stops waiting for the goroutine (D2 v0.3 §1.1.1), so the hub stays
+// responsive.
+func (s *agentSupervisor) shutdownDriver(done <-chan error) {
+	s.cancelDriverRuntime()
+	select {
+	case <-done:
+		s.killAgentProcessFromPIDFile()
+		return
+	case <-time.After(s.m.deps.StopTimeout):
+		s.log.Warn("driver did not exit after cancellation; force-killing agent process", "agent", s.spec.AgentID)
+		s.killAgentProcessFromPIDFile()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			s.log.Error("driver goroutine still running after force-kill; continuing shutdown", "agent", s.spec.AgentID)
+		}
+	}
+}
+
+// cancelDriverRuntime cancels the current driver goroutine, if any.
+func (s *agentSupervisor) cancelDriverRuntime() {
+	s.mu.Lock()
+	cancel := s.driverCancel
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// killAgentProcessFromPIDFile reaps the external agent process recorded by the
+// driver in <agentDir>/agent.pid. Used on driver hang/panic containment and when
+// a driver exits without cleaning up its child.
+func (s *agentSupervisor) killAgentProcessFromPIDFile() {
+	pidPath := filepath.Join(s.dir, "agent.pid")
+	data, err := os.ReadFile(pidPath)
+	if err != nil {
+		return
+	}
+	pid, parseErr := strconv.Atoi(strings.TrimSpace(string(data)))
+	_ = os.Remove(pidPath)
+	if parseErr != nil || pid <= 0 || pid == os.Getpid() {
+		return
+	}
+	if processAlive(pid) {
+		s.log.Warn("killing external agent process", "agent", s.spec.AgentID, "pid", pid)
+		terminateProcess(pid, 2*time.Second)
+	}
+}
+
+// readDriverFrames decodes driver → manager frames from the in-process pipe.
+func (s *agentSupervisor) readDriverFrames(r io.Reader) {
+	reader := adapterproto.NewReader(r)
+	reader.SetOnBadLine(func(line string, err error) {
+		s.log.Debug("discarding non-frame driver output line", "error", err)
+	})
+	for {
+		frame, err := reader.Next()
+		if err != nil {
+			if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrClosedPipe) {
+				s.log.Debug("driver frame stream closed", "error", err)
+			}
+			return
+		}
+		s.handleDriverFrame(frame)
+	}
+}
+
+// handleDriverFrame maps one normalized driver frame onto the supervisor state
+// (same frame semantics as the DSH plugin path, D2 §1.2).
+func (s *agentSupervisor) handleDriverFrame(frame *adapterproto.Frame) {
+	switch frame.Type {
+	case "ready":
+		if frame.Protocol != 0 && frame.Protocol != adapterproto.Protocol {
+			s.recordFatal(newError(CodeProtocolMismatch, false, "driver protocol %d, hub protocol %d", frame.Protocol, adapterproto.Protocol))
+			s.cancelDriverRuntime()
+			return
+		}
+		if frame.Runtime != "" && frame.Runtime != s.spec.Runtime {
+			s.log.Warn("driver runtime mismatch", "ready", frame.Runtime, "spec", s.spec.Runtime)
+		}
+		s.handleReady(frame.SessionID, frame.Resumed, s.spec.Runtime)
+	case "send_result", "deliver_result":
+		rep := reply{ok: frame.OKValue(), appliedMode: Mode(frame.Mode()), degraded: frame.Degraded != nil && *frame.Degraded}
+		if !rep.ok {
+			rep.err = errorFromProto(frame.Error)
+		}
+		s.completePending(frame.RequestID, rep)
+	case "cancel_result":
+		rep := reply{ok: frame.OKValue(), cancelled: frame.Cancelled != nil && *frame.Cancelled}
+		if !rep.ok {
+			rep.err = errorFromProto(frame.Error)
+		}
+		s.completePending(frame.RequestID, rep)
+	case "event":
+		var data map[string]any
+		if len(frame.Data) > 0 {
+			_ = json.Unmarshal(frame.Data, &data)
+		}
+		s.handleRuntimeEvent(frame.Event, data, nil)
+	case "fatal":
+		err := errorFromProto(frame.Error)
+		s.log.Error("driver reported a fatal error", "error", err)
+		s.m.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "error", Error: err.Error()})
+		s.recordFatal(err)
+		// The contract says the driver exits after a fatal frame; cancel its
+		// context as well so a misbehaving driver still terminates cleanly.
+		s.cancelDriverRuntime()
+	default:
+		s.log.Debug("ignoring unknown driver frame", "type", frame.Type)
+	}
+}
+
+// writeDriverFrame sends one command frame to the in-process driver.
+func (s *agentSupervisor) writeDriverFrame(frame *adapterproto.Inbound) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	s.mu.Lock()
+	writer := s.driverIn
+	s.mu.Unlock()
+	if writer == nil {
+		return newError(CodeNotReady, true, "agent %s driver is not running", s.spec.AgentID)
+	}
+	data, err := json.Marshal(frame)
+	if err != nil {
+		return newError(CodeInternal, false, "encode driver frame: %v", err)
+	}
+	data = append(data, '\n')
+	if _, err := writer.Write(data); err != nil {
+		return newError(CodeNotReady, true, "write driver frame: %v", err)
+	}
+	return nil
+}
+
+func (s *agentSupervisor) sendDriver(ctx context.Context, text string, mode Mode) (Mode, error) {
+	state := s.currentState()
+	if state == StateSpawning || state == StateStopping || state == StateStopped || state == StateCrashed {
+		return "", newError(CodeNotReady, true, "agent %s driver is %s", s.spec.AgentID, state)
+	}
+	rid, ch := s.addPending()
+	defer s.removePending(rid)
+	if err := s.writeDriverFrame(&adapterproto.Inbound{Type: "send", RequestID: rid, Text: text, Mode: string(mode)}); err != nil {
+		return "", err
+	}
+	rep, err := s.waitReply(ctx, ch)
+	if err != nil {
+		return "", err
+	}
+	if !rep.ok {
+		return "", rep.err
+	}
+	applied := rep.appliedMode
+	if applied == "" {
+		applied = mode
+	}
+	if applied != ModeSteer && applied != ModeFollowup {
+		return "", newError(CodeProtocolMismatch, false, "driver returned unknown applied mode %q", string(applied))
+	}
+	s.setState(StateRunning)
+	return applied, nil
+}
+
+func (s *agentSupervisor) cancelDriver(ctx context.Context) error {
+	rid, ch := s.addPending()
+	defer s.removePending(rid)
+	if err := s.writeDriverFrame(&adapterproto.Inbound{Type: "cancel", RequestID: rid}); err != nil {
+		return err
+	}
+	rep, err := s.waitReply(ctx, ch)
+	if err != nil {
+		return err
+	}
+	if !rep.ok {
+		return rep.err
+	}
+	return nil
+}
+
+// driverLogTail returns a redacted, bounded tail of the per-agent driver log
+// for actionable spawn/exit errors.
+func driverLogTail(path string) string {
+	return hostLogTail(path)
+}
+
+// writeRunStatus records the driver start in the agent dir for diagnostics.
+func (s *agentSupervisor) writeRunStatus() error {
+	data, err := json.Marshal(map[string]any{
+		"agentId":   s.spec.AgentID,
+		"runtime":   s.spec.Runtime,
+		"startedAt": time.Now().UTC().Format(time.RFC3339),
+		"driver":    "in-process",
+	})
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(filepath.Join(s.dir, "driver.json"), data, 0o600)
+}
