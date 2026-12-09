@@ -1,0 +1,81 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestWriteDefaultThenLoad(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	if err := WriteDefault(path); err != nil {
+		t.Fatalf("WriteDefault: %v", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("config perms = %o, want 600", perm)
+	}
+	cfg, unknown, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(unknown) != 0 {
+		t.Fatalf("unexpected unknown keys: %v", unknown)
+	}
+	want := Default()
+	if cfg != want {
+		t.Fatalf("loaded cfg = %+v, want %+v", cfg, want)
+	}
+}
+
+func TestLoadReportsUnknownKeys(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	if err := WriteDefault(path); err != nil {
+		t.Fatalf("WriteDefault: %v", err)
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	_, _ = f.WriteString("\n[future]\nflag = true\n")
+	_ = f.Close()
+
+	_, unknown, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	found := false
+	for _, key := range unknown {
+		if key == "future.flag" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("unknown = %v, want it to contain future.flag", unknown)
+	}
+}
+
+func TestValidateRejectsBadValues(t *testing.T) {
+	cases := map[string]func(*Config){
+		"empty host":   func(c *Config) { c.Server.Host = "" },
+		"bad port":     func(c *Config) { c.Server.Port = 70000 },
+		"bad loglevel": func(c *Config) { c.Obs.LogLevel = "loud" },
+		"bad retention": func(c *Config) {
+			c.Obs.RetentionDays = 0
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			cfg := Default()
+			mutate(&cfg)
+			if err := cfg.Validate(); err == nil {
+				t.Fatalf("Validate() = nil, want error")
+			}
+		})
+	}
+}

@@ -1,0 +1,137 @@
+// Package config loads and validates the instance configuration (config.toml).
+//
+// config.toml is the single source of truth for instance settings (D4 §1);
+// it lives in the data directory, is 0600, and is committed by auto-git.
+package config
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/BurntSushi/toml"
+)
+
+// Config is the instance configuration.
+type Config struct {
+	Server  Server  `toml:"server"`
+	Obs     Obs     `toml:"obs"`
+	MCP     MCP     `toml:"mcp"`
+	Autogit Autogit `toml:"autogit"`
+}
+
+// Server holds the HTTP listener settings.
+type Server struct {
+	Host string `toml:"host"`
+	Port int    `toml:"port"`
+}
+
+// Obs holds observability settings (D5: troubleshooting first, no perf metrics).
+type Obs struct {
+	Enabled       bool   `toml:"enabled"`
+	LogLevel      string `toml:"log_level"`
+	RetentionDays int    `toml:"retention_days"`
+	MaxTotalMB    int    `toml:"max_total_mb"`
+}
+
+// MCP holds the shared MCP endpoint settings.
+type MCP struct {
+	ToolTimeoutMs int `toml:"tool_timeout_ms"`
+}
+
+// Autogit holds auto-commit settings (ADR-0010).
+type Autogit struct {
+	Enabled    bool `toml:"enabled"`
+	DebounceMs int  `toml:"debounce_ms"`
+}
+
+// Default returns the default configuration.
+func Default() Config {
+	return Config{
+		Server: Server{Host: "127.0.0.1", Port: 4517},
+		Obs: Obs{
+			Enabled:       true,
+			LogLevel:      "info",
+			RetentionDays: 7,
+			MaxTotalMB:    500,
+		},
+		MCP:     MCP{ToolTimeoutMs: 30000},
+		Autogit: Autogit{Enabled: true, DebounceMs: 5000},
+	}
+}
+
+// DefaultTOML is the template written on first run.
+const DefaultTOML = `# agent-groups instance config
+# 唯一真源：UI 修改会整文件重写；本文件会被自动 git 版本化。
+
+[server]
+host = "127.0.0.1"
+port = 4517
+
+[obs]
+enabled = true
+log_level = "info"
+retention_days = 7
+max_total_mb = 500
+
+[mcp]
+tool_timeout_ms = 30000
+
+[autogit]
+enabled = true
+debounce_ms = 5000
+`
+
+// WriteDefault writes the default config template to path (0600).
+func WriteDefault(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return fmt.Errorf("create config dir: %w", err)
+	}
+	if err := os.WriteFile(path, []byte(DefaultTOML), 0o600); err != nil {
+		return fmt.Errorf("write default config: %w", err)
+	}
+	return nil
+}
+
+// Load reads config from path, filling missing fields with defaults.
+// It returns unrecognized keys so callers can warn (forward compatibility, D6 §8).
+func Load(path string) (Config, []string, error) {
+	cfg := Default()
+	md, err := toml.DecodeFile(path, &cfg)
+	if err != nil {
+		return cfg, nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	var unknown []string
+	for _, key := range md.Undecoded() {
+		unknown = append(unknown, key.String())
+	}
+	if err := cfg.Validate(); err != nil {
+		return cfg, unknown, err
+	}
+	return cfg, unknown, nil
+}
+
+// Validate checks ranges and enum values.
+func (c *Config) Validate() error {
+	if c.Server.Host == "" {
+		return fmt.Errorf("server.host must not be empty")
+	}
+	if c.Server.Port < 1 || c.Server.Port > 65535 {
+		return fmt.Errorf("server.port out of range: %d", c.Server.Port)
+	}
+	switch c.Obs.LogLevel {
+	case "debug", "info", "warn", "error":
+	default:
+		return fmt.Errorf("obs.log_level must be debug|info|warn|error, got %q", c.Obs.LogLevel)
+	}
+	if c.Obs.RetentionDays < 1 {
+		return fmt.Errorf("obs.retention_days must be >= 1")
+	}
+	if c.MCP.ToolTimeoutMs < 1 {
+		return fmt.Errorf("mcp.tool_timeout_ms must be >= 1")
+	}
+	if c.Autogit.DebounceMs < 0 {
+		return fmt.Errorf("autogit.debounce_ms must be >= 0")
+	}
+	return nil
+}

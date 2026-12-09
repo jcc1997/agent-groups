@@ -1,19 +1,34 @@
 # Agent Groups
 
-> 一个人管理一支 AI 团队的单机平台。MVP 已冻结，当前在做 Stage 2 架构与选型。
+> 一个人管理一支 AI 团队的单机平台。当前处于 Stage 4（按里程碑重建），M0 工程底座已完成。
 
 ## 目录
 
 ```text
 ROADMAP.md          阶段进度 + 当前 handoff（先读）
-mvp/                冻结的 MVP 代码、文档、验证证据
-docs/stage1/        Stage 1 产品定义、交互规范、Vue 原型
-docs/stage2/        Stage 2 计划与当前 ADR
+cmd/                入口（agent-groups hub / adapter / version）
+internal/           hub / 领域 / 平台 / infra（设计见 docs/stage3/D1）
+docs/stage1~3/      产品定义、ADR、技术方案（已确认）
+docs/stage4/        Stage 4 里程碑记录
+mvp/                冻结的 MVP（只读参考）
 ```
+
+## 开发
+
+```bash
+make build   # → bin/agent-groups
+make test    # go test ./...
+make run     # 本地启动 hub（数据目录 ./data）
+```
+
+首次启动会在数据目录生成 `config.toml`、初始化 `hub.db`，并打印带 boss token 的访问 URL（只显示一次）。
+设计依据：[docs/stage3/D7-review-summary.md](docs/stage3/D7-review-summary.md)。
 
 ## 入口
 
 - 路线图 / handoff：[ROADMAP.md](ROADMAP.md)
 - Stage 1：[docs/stage1/README.md](docs/stage1/README.md)
 - Stage 2 ADR：[docs/stage2/decisions/README.md](docs/stage2/decisions/README.md)
+- Stage 3 设计：[docs/stage3/README.md](docs/stage3/README.md)
+- Stage 4 里程碑：[docs/stage4/README.md](docs/stage4/README.md)
 - MVP：[mvp/README.md](mvp/README.md)
