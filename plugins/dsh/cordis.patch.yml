@@ -1,0 +1,8 @@
+# Host-only bundle patch: insert the Agent Groups control-plane plugin.
+# All configuration comes from AG_* environment variables injected by the hub
+# (see ../README.md); the row carries no config so one installed bundle can
+# serve any agent Host.
+- insert:
+    - id: ag-dsh-host
+      name: ag-dsh-host
+      config: {}

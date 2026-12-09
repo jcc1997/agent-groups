@@ -1,0 +1,29 @@
+{
+  "name": "ag-dsh-host",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Agent Groups DSH Host-only plugin: control plane over unix socket JSONL (hello/ready/deliver/events), no platform tools",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "lib/",
+    "cordis.patch.yml"
+  ],
+  "engines": {
+    "dsh": ">=0.2.2-rc.5 <0.3.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "test": "node --test test/protocol.test.mjs",
+    "smoke:dsh": "node test/dsh-load.mjs"
+  }
+}
