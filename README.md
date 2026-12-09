@@ -1,6 +1,6 @@
 # Agent Groups
 
-> 一个人管理一支 AI 团队的单机平台。当前处于 Stage 4（按里程碑重建），M0 工程底座已完成。
+> 一个人管理一支 AI 团队的单机平台。**Stage 4 已完成：单二进制可运行，E2E E1–E10 全绿（ready to use）**。
 
 ## 目录
 
@@ -21,7 +21,7 @@ make test    # go test ./...
 make run     # 本地启动 hub（数据目录 ./data）
 ```
 
-首次启动会在数据目录生成 `config.toml`、初始化 `hub.db`，并打印带 boss token 的访问 URL（只显示一次）。
+`make build` 会先构建 Vue 前端并内嵌进 Go 二进制。首次启动在数据目录生成 `config.toml`、初始化 `hub.db`，打印带 boss token 的访问 URL（只显示一次），浏览器打开即可使用。
 设计依据：[docs/stage3/D7-review-summary.md](docs/stage3/D7-review-summary.md)。
 
 ## 入口
