@@ -1,6 +1,6 @@
 # 27 · whiteboard 领域（需求白板 / 页 / 块 / 跨页引用）
 
-- 对应提交：`beedc49`
+- 对应提交：`1ffed9a`（整改更新（2026-12-10）见文末 §11）
 - 范围：`internal/domain/whiteboard`（markdown 解析/序列化/引用提取）、`internal/domain/ports/ports.go:BoardStore`、`internal/infra/boards`（文件存储）、`internal/app/whiteboard_tools.go`（9 个白板工具 + 单进程写锁）、`internal/app/admin.go:BossBoard`、`internal/hub/handlers.go:handleGetBoard`。
 - 相关存储：文件 `<data>/boards/<requirementId>/*.md`（内容真源，进自动 git）；无 DB 表（D4 v0.6 明确白板内容真源是 markdown）。
 
@@ -148,3 +148,13 @@ Boss HTTP（boss token）：
 - **页/块数量**：`ListPages` 全量读所有页（含正文解析）用于 warnings/引用扫描；大需求（几十页×多块）下拉全板成本上升，无分页/增量。
 - **需求状态旁路**：`requirement_update` 可直接置 accepted（见 20 域偏差），白板随即只读；若需求被错误关闭，白板写入被误拒（依赖 work 状态机修复）。
 - **文件格式演进**：块格式/引用语法一旦有真实数据即成为兼容契约（autogit 历史可回退）；后续若引入块类型需考虑向前兼容解析。
+
+## 11. 整改更新（2026-12-10，HEAD `1ffed9a`）
+
+本节覆盖前文「需求创建不自动建页」「跨页 move 无校验/非原子」的表述（X8）。
+
+- **需求自动 main 页（Stage1 16 §9）**：`internal/app/tools_work.go:toolRequirementCreate` 在需求创建成功后写 `boards/<requirementId>/main.md`（空页占位，`BoardStore.WritePage`；失败仅告警并继续），并触发 autogit `board-write`。boss/agent 后续 `page_create` 追加页，页数语义相应 +1（既有测试已适配）。
+- **block_move 引用校验**：`internal/app/whiteboard_tools.go:toolBlockMove` 跨页移动前调用 `refsToTarget(pages, sourcePageID, blockID)`；若块被其他页 `((page#block))` 引用 → 409 `CONFLICT` + hint（先改引用再移动）；同页移动不受限，块 id 稳定。
+- **两文件更新 best-effort 原子性**：跨页 move 先写目标页，源页写失败时用原内容回滚目标页；失败返回 `INTERNAL`（文件系统无事务，已在实现/文档标注）。
+- **写序列化**：仍由 `App.boardMu` 单进程互斥；页面=markdown 文件、块=带 `^id` 标记段落、引用=`((page#block))` 的自定义格式已在 `docs/stage4/remediation/audit-backend.md` §20 记录并交由 D4 as-built 固化。
+- **测试证据**：`internal/app/remediation_test.go:TestRequirementAutoBoardAndMoveReferenceValidation`、`internal/app/tools_test.go` 白板/跨页引用用例；E2E 团队/验收流程间接覆盖 board 自动建页。

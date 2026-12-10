@@ -1,6 +1,6 @@
 # 37 Flow：runtime 生命周期（agent 进程 spawn / ready / 崩溃重启 / 孤儿 / resume / stop）
 
-- 对应提交：`beedc49`
+- 对应提交：`1ffed9a`（Stage 4 整改后）
 - 范围：`internal/runtime/**`（manager/supervisor/driverproc/dsh/adapters/fake）+ `internal/app/agents.go`/`runtime_events.go`/`delivery.go` + `cmd/agent-groups/main.go` 启动/关闭顺序；进程模型 = hub 进程 + agent 进程（无 adapter 进程）。
 - 入口：boss `POST /api/v1/agents/{id}/start` / `.../stop`；进程内调用 `runtime.Port`（delivery 的 `Send`）；hub 启动/关闭；agent 进程崩溃由 supervisor 内部处理。
 - 结果：外部 agent 进程就绪（或 DSH Host + 插件握手完成）、DB `agents.status/session_id` 与 SSE 更新；崩溃按退避重启并 resume；hub 退出时有序停止。
@@ -161,3 +161,11 @@ sequenceDiagram
 10. **manager 运行状态与 DB 状态双真源**：`Runtime.State`（spawning/ready/.../crashed）与 `agents.status`（created/starting/idle/...）是两套枚举，映射只在 `StatusFromRuntimeEvent`；`Manager.State` 未暴露给 HTTP，UI 完全依赖事件投影。
 11. **fake runtime 的边界**：`RuntimeFake` 只在 `AG_E2E_FAKE_RUNTIME=1` 时出现在 `/meta`，但 `AgentSpec.Runtime=fake` 在 manager 层始终可用；生产误配置可直接创建 fake agent（无第二道防护）。
 12. **进程模型已按 D2 v0.3 实现（非偏差）**：无 adapter 子进程；driver 在 hub 内 goroutine（io.Pipe 帧），每 agent 只有 1 个外部 agent 进程；DSH 控制面在 hub 内 socket server。`runtime.Detect`（runtime 包）与 `infra/detect` 重复、前者的 `DetectRuntimes` 无调用（见 24 §9）。
+
+## 整改更新（2026-12-10，HEAD `1ffed9a`）
+
+- **manager 启动**：`Spawn` 构造 AgentSpec → 创建 `<agentDir>/prompt/*` 并写 adapter config（0600，prompt 不进 config）→ 非 DSH 走 `driverproc.go` io.Pipe + `go driver.Run`；DSH 走 per-agent DSH_HOME + 插件安装/版本校验 + socket 握手；
+- **发送**：`SendWithRequestID` → supervisor 有界 requestId 去重 → driver frame 带 traceparent；DSH 断线时入 bounded queue（超限 BUSY，grace 内重连 flush，否则 stalled）；
+- **回合/停止**：driver 自己 spawn vendor CLI（写 agent.pid）；stop 用 ctx 取消（in-process）；崩溃退避重启（上限）+ session resume；孤儿清理 host.pid/agent.pid/legacy adapter.pid；有界并发/队列；
+- **观测**：`runtime.send` span；事件带 SessionID/RuntimeVersion/TurnID/Traceparent；日志落 `logs/{adapter,dsh}-<agentId>.log`；
+- **真机结果**：Claude/Codex PASS（Claude 需 MCP allowlist；Codex 需 `default_tools_approval_mode=approve`），DSH 缺 model/provider 时 `RUNTIME_CONFIG_REQUIRED`，Pi 外部阻塞。

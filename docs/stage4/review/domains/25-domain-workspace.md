@@ -1,6 +1,6 @@
 # 25 · workspace 领域（项目仓库 / worktree / 容器与镜像）
 
-- 对应提交：`beedc49`
+- 对应提交：`1ffed9a`（Stage 4 整改后）
 - 范围：**实际实现**分布在 `internal/app/containers.go`（9 个 image/container 工具与 async 状态机）、`internal/infra/docker/{docker.go,fake.go}`（docker 端口真实/假实现）、`internal/domain/ports/ports.go`（`DockerRunner` 与请求/结果类型、images/containers/execs 仓储方法）、`internal/infra/sqlite/{m4.go,schema_v1.sql,schema_v2.sql}`（images/containers/container_execs SQL 与 `RecoverAsyncState`）、`internal/app/knowledge_tools.go:renderToolText`（大输出 tmp 物化）、`internal/app/tools.go:init`（工具注册，`registerContainerTools`）；`internal/domain/work`/`internal/app/tools_work.go` 仅提供项目载体（workspace 的 repo/worktree 子能力**未实现**，第 9 节）。
 - 相关表：`images`、`containers`、`container_execs`；相关目录：`<data>/logs/{images,execs}/`、`<data>/agents/<id>/work/.agent-groups/tmp/`；`<data>/workspaces/` 只在自动 git ignore 里出现（无创建代码）。
 
@@ -144,3 +144,13 @@ stateDiagram-v2
 - **镜像 tag 冲突**：同 tag 并发 build 由预查+内存幂等收敛，但多实例/重启后可能重复构建；docker build 失败信息只落 error 字段+日志文件。
 - **并发上限与背压**：build 1/exec 2 硬编码；ASYNC_BUSY 无排队，agent 需要重试；exec 输出全量读入内存后写文件（大输出内存风险）。
 - **fake 与真实的语义差**：E2E 全绿很大程度依赖 fake 的确定性（tag 含 fail、命令含 exit1），真实 docker 的失败模式（权限、镜像不存在、daemon 未启动）未在 CI 覆盖。
+
+## 整改更新（2026-12-10，HEAD `1ffed9a`）
+
+原"未实现"项已在整改变更中落地：
+
+- 新包 `internal/infra/workspace`（`workspace.go`）+ `ports.WorkspaceManager`：`EnsureRepo`（`<data>/workspaces/<projectId>/repo`：repo_url 存在则 clone，否则 git init+README 初始 commit，tmp+rename）、`EnsureWorktree`（`wt/<agentId>`，`git worktree add -b agent/<agentId>`，幂等/prune/复用）、`RemoveWorktree`/`RemoveProjectWorktrees`；
+- app 接线路：`project_create` 接受 `repoUrl/defaultBranch/containerConfig` 并先建 repo；`StartAgent`/`worker_spawn` 按 effective defaultProjectId ensure repo+worktree，`runtime.AgentSpec.WorktreePath/Branch`，cwd=worktree；`task_assign` 跨项目切 owner worktree（下一次 spawn 生效）；project archive 清理 worktree；requirement close 保留；
+- 读面：`GET /agents/{id}` 返回 `workspace{projectId,path,branch}`、顶层 `worktree/branch`、`effectiveConfig.workspace`；
+- 容器：`container_create` `mode=mount` bind 项目 repo → `/workspace`，`mode=clone` `docker cp` 进容器；宿主端口从项目 `container_config.ports` 分配（无则 OS 临时）并做项目内冲突 409，`containers.ports` 返回数组；Docker context/dockerfile 解析为项目 repo 绝对路径，构建失败日志含 docker 输出；
+- 真机：mount/clone 均 PASS（[`real-smoke.md`](../../remediation/real-smoke.md)）；**数据目录须在 Docker Desktop 共享路径**（默认 `~/.agent-groups` 可；`/tmp` 下 mount 为空目录）。

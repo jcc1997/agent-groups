@@ -1,6 +1,6 @@
 # 30 Flow：hub 启动
 
-- 对应提交：`beedc49`
+- 对应提交：`1ffed9a`（Stage 4 整改后）
 - 入口：`agent-groups`（默认）或 `agent-groups hub [--data-dir --host --port]`
 - 结果：进程监听 HTTP、MCP endpoint 可用、DB 就绪、后台循环启动、打印首次 token URL
 
@@ -89,3 +89,15 @@ sequenceDiagram
 - 无数据目录锁（设计有）；
 - `/meta` 的 `logs.turns` 路径没有写入者；
 - review 疑点：`ensureBossToken` 打印到 stdout（终端历史泄漏风险）；启动时 `Checkpoint` 与 DB 迁移失败后的恢复路径；`AG_FAKE_DOCKER`/`AG_E2E_FAKE_RUNTIME` 环境变量是否可能在正式环境被误用。
+
+## 整改更新（2026-12-10，HEAD `1ffed9a`）
+
+启动链新增/变更：
+
+1. `runHub` 先获取 `<data>/.lock` flock（`internal/platform/lock`；二次启动直接报错）；
+2. `sqlite.Open` 前：自动 git checkpoint，若 `0<user_version<Latest` 先 WAL checkpoint 并复制 `hub.db.bak`（0600）；
+3. 迁移到 v3（projects.repo_url/default_branch）；`obs.Setup` + `obs.NewTracer`（`<data>/obs/traces.jsonl`）；
+4. 日志：rotating `logs/hub.log`（+stderr），`/meta.obs` 暴露 hub/adapter/dsh/turns/traces/metrics 路径；
+5. app.Deps 接线：`Tracer/TurnRecords/Metrics`、`[delivery]`/`[tmp]` 配置、Workspace，`maintenance` 启动清理；
+6. autogit 每日 snapshot + `git gc --auto` 调度（`committer.StartScheduler`）；
+7. 关闭顺序：HTTP shutdown → app.Shutdown → manager.Close → DB close；obs shutdown flush。

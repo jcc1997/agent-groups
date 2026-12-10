@@ -1,6 +1,6 @@
 # 35 Flow：工具面（MCP tools/list / tools/call）与大输出 tmp
 
-- 对应提交：`beedc49`
+- 对应提交：`1ffed9a`（Stage 4 整改后）
 - 入口：agent runtime 的 MCP client → `POST /mcp`（agent token）
 - 结果：工具执行结果以 JSON 返回；超过内联上限时物化到 agent cwd 下 tmp 目录并只返回路径
 
@@ -95,3 +95,11 @@ sequenceDiagram
 - 无 30s 超时、无 QPS、无每工具限流；
 - tmp 目录无清理任务（D4/D5 设计 7 天/200MB 未实现）；
 - 疑点：工具注册用包级 init，工具清单顺序与 `ToolSpecs` 的稳定性；handler 内权限校验是否有遗漏（尤其 project/task 的 leader 限制）；大输出返回 `tmpDir` 后 agent 是否都能读（已在 4 runtime 契约测试与 E2E 验证 fake/真机部分）。
+
+## 整改更新（2026-12-10，HEAD `1ffed9a`）
+
+- 工具数 56（补齐 worker_*4/room_enter/task_assign/status/note，保留 project_*4/task_list；D3 as-built §11.1 已回写）；
+- 新工具组：团队（worker_*）、房间切换（room_enter，subscriptions 活跃房间）、任务备注（task_note → task_notes）；项目/需求/任务/知识/白板/容器不变；
+- MCP 协议：`initialize` 签发并绑定 `Mcp-Session-Id`（后续带则校验，缺省兼容）；sync 工具 30s 超时；每 agent 10 QPS → RATE_LIMITED；traceparent 提取/降级标记；
+- `CallTool` 结果内联上限仍 1KB/100 行 → tmp（`agents/<id>/work/.agent-groups/tmp/...`）+ 清理（7 天/200MB）；
+- 工具错误映射：角色/策略禁用 `TOOL_FORBIDDEN`，业务权限 `FORBIDDEN`，撤销 token `TOKEN_REVOKED`。

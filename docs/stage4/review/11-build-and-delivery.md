@@ -1,6 +1,6 @@
 # 11 构建与交付
 
-- 对应提交：`beedc49`
+- 对应提交：`1ffed9a`（Stage 4 整改后）
 - 范围：构建链、依赖、生成物/嵌入物、可复现性、运行配置、版本/迁移/升级、交付缺口
 - 相关：`Makefile`、`cmd/agent-groups/main.go`、`internal/hub/static.go`/`webdist`、`web/`、`docs/guide/operator.md`
 
@@ -92,3 +92,11 @@ flowchart LR
 3. 迁移 append-only 是否被遵守（`schema_v2.sql` 是否只加不改）；
 4. 预览/开发模式与生产 SPA fallback 的行为差异（Vite 代理 vs hub 静态）；
 5. 版本号只在链接期注入，`version` 子命令与 `/meta` 是否一致。
+
+## 整改更新（2026-12-10，HEAD `1ffed9a`）
+
+- 构建/嵌入链不变；`Makefile` 新增 `fmt-check`/`lint`/`web-check`/`check`（PR 门禁）/`e2e`（build + Playwright）；
+- go.mod 新增 OTel 依赖（otel + otel/sdk/trace；无网络 exporter）；
+- DB 迁移到 **v3**（`schema_v3.sql`：projects.repo_url/default_branch）；迁移前会写 `hub.db.bak`（0600）并做 WAL checkpoint；
+- 运行时新增 `obs/`（traces/metrics）、`logs/turns/`、`logs/{adapter,dsh}-<agent>.log`、`<data>/.lock`；
+- 已知构建/环境注意：Docker Desktop 下数据目录须在共享路径（默认 `~/.agent-groups` 可以；`/tmp` 下 mount 会空）；`make build` 仍是唯一正确构建方式（裸 `go build` 无 SPA）。

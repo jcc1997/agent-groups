@@ -1,6 +1,6 @@
 # Agent Groups
 
-> 一个人管理一支 AI 团队的单机平台。**Stage 4 未通过（整改中）**：代码 review 发现 D1–D6 规格未实现项，按 [`docs/stage4/remediation/gap-register.md`](docs/stage4/remediation/gap-register.md) 整改；review 材料见 [`docs/stage4/review/`](docs/stage4/review/README.md)。
+> 一个人管理一支 AI 团队的单机平台。**Stage 4 整改完成（待 boss review）**：E2E 16 用例全绿（含团队/内嵌 SPA/迁移/观测/管理员流程），真实 Claude/Codex 回合与 Docker mount/clone 验证通过；DSH/Pi 真机需凭据（外部阻塞）。问题清单与整改记录：[`docs/stage4/remediation/`](docs/stage4/remediation/gap-register.md)；review 材料：[`docs/stage4/review/`](docs/stage4/review/README.md)。
 
 ## 它是什么
 

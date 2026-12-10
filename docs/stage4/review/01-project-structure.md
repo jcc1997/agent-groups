@@ -1,6 +1,6 @@
 # 01 项目结构
 
-- 对应提交：`beedc49`
+- 对应提交：`1ffed9a`（Stage 4 整改后）
 - 范围：仓库目录、Go 包分层、前端/插件/测试结构、构建与生成物、数据目录、入口；附录 A 文件覆盖索引、附录 B 模块→review 文档映射
 
 ## 1. 仓库定位与形态
@@ -193,3 +193,17 @@ graph TD
 | `plugins/dsh` | domains/24-agents（runtime 部分）+ flows/37 |
 | `test/e2e` | [40-docs-and-tests.md](40-docs-and-tests.md) |
 | `docs/**`、Makefile、.gitignore | [40-docs-and-tests.md](40-docs-and-tests.md)、[11-build-and-delivery.md](11-build-and-delivery.md) |
+
+## 整改更新（2026-12-10，HEAD `1ffed9a`）
+
+新增/变更的包与文件（覆盖索引附录 A 未列出的均在此）：
+
+- `internal/app/team.go`：niuma 团队（worker_* 工具/创建/停止/继承/团队房间）；`agent_view.go`：agent 读模型（effectiveConfig/inherited/lastTurn/workspace）；
+- `internal/app/workspace.go`、`internal/infra/workspace/workspace.go`：项目 repo init/clone、worktree 生命周期；`internal/app/maintenance.go`：tmp/日志清理；
+- `internal/platform/lock/`：数据目录单实例锁；`internal/platform/obs/`：OTel tracer/exporter、turn 记录、metrics；
+- `internal/app/metrics.go`：span 包装与 metrics 写者；`internal/app/hardening.go`（MCP 超时/QPS/session、Origin 等）；
+- `internal/infra/sqlite/schema_v3.sql`：`projects.repo_url/default_branch`；`internal/domain/agents/skills/*.md`（go:embed 内置技能文本）；`internal/domain/agents/config.go`（继承/校验）；
+- 新测试：`team_test.go`、`workspace_test.go`、`hardening_test.go`、`obs_records_test.go`、`b7_smoke_test.go`、`driver_integration_test.go` 等；
+- E2E：`test/e2e/tests/{10-embedded-spa,11-migration-upgrade,12-team,13-team-ui,14-obs,15-admin-requirements}.spec.mjs`；Makefile 增加 `check/e2e/lint/fmt-check/web-check`。
+
+模块映射补充：`internal/platform/obs`、`internal/platform/lock` → `12-shared-platform.md`；`internal/infra/workspace`、`internal/app/workspace.go` → `domains/25-domain-workspace.md`；`internal/app/team.go`、`agent_view.go` → `domains/24-domain-agents.md` + flows/31。

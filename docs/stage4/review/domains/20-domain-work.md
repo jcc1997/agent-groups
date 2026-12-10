@@ -1,6 +1,6 @@
 # 20 · work 领域（项目 / 需求 / 任务）
 
-- 对应提交：`beedc49`
+- 对应提交：`1ffed9a`（整改更新（2026-12-10）见文末 §11）
 - 范围：`internal/domain/work`、`internal/app/tools_work.go` 的 work 类工具、`internal/app/admin.go` 的 boss 只读用例、`internal/infra/sqlite/work_acceptance.go` 的 projects/requirements/tasks 仓储、`internal/hub/handlers.go` 的 work 只读 HTTP API；验收裁决与验收记录见 `flows/34-flow-acceptance.md`。
 - 阅读约定：下文 `文件:函数` 均指仓库内相对路径；读/写/事件标记用于流程文档。
 
@@ -111,3 +111,16 @@ Boss HTTP（boss token；`{"ok":true,"data":…}`）：
 - **task_notes 表悬空**：schema 有表无写入/展示工具，后续接入时需补迁移或删除（D4 允许加表；删除需新表迁移）。
 - **`requirement_update` 会触发 autogit**（每个更新都 commit 一次 debounce 内合并），高频更新可能造成仓库提交噪声。
 - 需求列表无分页（`ListRequirements`/`ListTasks` 全量返回），大项目下 API 可能过大；MCP 结果有 1KB/100 行 tmp 溢出策略兜底（`internal/app/knowledge_tools.go:limitToolResult`）。
+
+## 11. 整改更新（2026-12-10，HEAD `1ffed9a`）
+
+本节覆盖前文相对 `beedc49` 的过时表述；未特别说明处前文仍有效。
+
+- **项目仓库字段（migration v3）**：`projects` 新增 `repo_url`、`default_branch`（`internal/infra/sqlite/schema_v3.sql`、`work_acceptance.go` 的 projectColumns/scan/Create/Update）；`shared.Project` 暴露 `repoUrl/defaultBranch`。`internal/app/tools_work.go:toolProjectCreate` 新增参数 `repoUrl/defaultBranch/containerConfig`：有仓库 URL 走 `internal/infra/workspace:Manager.EnsureRepo` clone，空则本地 `git init` + 初始 commit；`project_create`/`image_build`/`container_create` 前都会确保项目基仓存在。
+- **项目归档清理**：`internal/app/tools_work.go:toolProjectUpdate` 在 status=archived 后调用 `workspace.Manager.RemoveProjectWorktrees` 清理该项目所有 agent worktree；需求关闭不清理 worktree。
+- **需求状态机收口（B6/X1）**：`internal/app/tools_work.go:toolRequirementUpdate` 禁止直接置 `accepted/closed`（返回 `CONFLICT`）；accepted 只能经 `internal/app/rooms.go:decide`（验收 approved）；rejected 后需求回到 `open`（不再出现 `rejected` 终态，见 34 流程）。
+- **boss 需求运维 API（N14/N16）**：`internal/app/admin.go:BossCancelRequirement`/`BossReopenRequirement`（reopen 仅 accepted/closed，acceptance_round+1）；`internal/hub/server.go` 注册 `POST /api/v1/requirements/{id}/cancel|reopen`；`GET /api/v1/tasks?assigneeAgentId=` 过滤；配置审计/回滚见 28 域（N16）。
+- **任务工具补齐（B3）**：`internal/app/tools_work.go:toolTaskAssign`（leader-only；只能指派自己/自己的 niuma；空值清空 owner）、`toolTaskStatus`（leader 或 owner；blocked 必填 reason 并写 `task_notes`）、`toolTaskNote`（写 `task_notes` 返回 noteId）、`task_list`；`task_assign` 会调用 `internal/app/workspace.go:ensureTaskOwnerWorkspace` 将 owner worktree 切到任务需求项目（下一回合生效，运行中进程保持当前 cwd）。
+- **需求自动白板页（X8）**：`toolRequirementCreate` 创建需求后自动写 `boards/<requirementId>/main.md`（`BoardStore.WritePage`，失败仅告警），反映 Stage1 16 §9「平台随需求创建 board」。
+- **工具总数**：生产工具 56 = D3 51 + `project_*` 4（保留，lead Q8 回写 D3）+ `task_list`；`worker_*` 4 / `room_enter` / `task_*` 3 已含在 51 契约内。（`test_sleep` 仅测试注册，不计入。）
+- **测试证据**：`internal/app/tools_test.go`、`internal/app/team_test.go`（任务工具/需求生命周期/自动白板）、`internal/app/workspace_test.go`（项目仓库/worktree）、`internal/hub/team_test.go`（需求 cancel/reopen、任务过滤）；E2E `test/e2e/tests/12-team.spec.mjs`、`15-admin-requirements.spec.mjs`。

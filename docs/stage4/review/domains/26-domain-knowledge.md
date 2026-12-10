@@ -1,6 +1,6 @@
 # 26 · knowledge 领域（知识库 / 记忆 / 上下文）
 
-- 对应提交：`beedc49`
+- 对应提交：`1ffed9a`（整改更新（2026-12-10）见文末 §11）
 - 范围：`internal/domain/knowledge`（验收记忆渲染）、`internal/domain/ports/ports.go`（`Knowledge` 端口、`KBDoc`/`KBSearchHit`/`BossMemory` 类型）、`internal/infra/files`（markdown 文件读写/遍历）、`internal/infra/sqlite/m4.go`（kb_fts 派生索引、boss_memories）、`internal/app/knowledge_tools.go`（11 个知识/记忆工具、`limitToolResult`/`renderToolText`/`materializeOutput`）、`internal/app/rooms.go:writeAcceptanceKnowledge`（验收记忆写入）、`internal/app/admin.go:KnowledgeTree`/`KnowledgeFile`、`internal/hub/handlers.go`（boss 知识树/文件读）。
 - 相关存储：文件 `<data>/projects/<projectId>/knowledge/**`（内容真源，进自动 git）；DB 表 `kb_fts`（派生索引）、`boss_memories`；无 `kb_docs` 表（D4 v0.6）。
 
@@ -141,3 +141,12 @@ Boss HTTP（boss token）：
 - **tmp 输出清理**：`materializeOutput` 无 7 天/200MB 清理（D4 §2.2/§5.4），长期运行会累积；`output.txt` 包含完整工具结果（可能含敏感数据）。
 - **记忆写入无版本/证据约束**：`memory_capture` 任意文本直接落文件进 autogit；`boss_memory_add` 的 evidence/importance 无校验；后续 curator 需去重/收敛。
 - **验收记忆时序**：`writeAcceptanceKnowledge` 把 `acc.ResolvedAt` 覆写为当前时间（而非 DB 中 acceptance.resolved_at），若调度延迟两者可能不同；文件错误只 Warn，验收成功但记忆缺失可接受（可重放）。
+
+## 11. 整改更新（2026-12-10，HEAD `1ffed9a`）
+
+本节覆盖前文「FTS 只由 kb_index 全量重建」的表述（X7）。
+
+- **增量 FTS（D4 §2.4）**：`internal/app/knowledge_tools.go:toolKBWrite` 成功后调用 `refreshKnowledgeIndex`（读文件 → `ports.KBIndexUpsert`：按 project+path 先 DELETE 再 INSERT `kb_fts`）；`toolKBDelete` 成功后调用 `ports.KBIndexDelete`。`kb_write/kb_delete` 不再需要随后手动 `kb_index` 才能搜索；增量失败仅 Warn，不影响写文件/DB 真源。`kb_index` 全量重建（`ports.KBIndexReplace`）仍保留作修复/初始化。
+- **搜索/上下文行为不变**：`kb_search`（<3 字符 LIKE 兜底）、`kb_context` 预算、`kb_read` 路径穿越防护均沿用。
+- **验收知识记忆**：approved 仍由 `internal/app/rooms.go:writeAcceptanceKnowledge` 写入；boss 记忆 API 不变。
+- **测试证据**：`internal/app/remediation_test.go:TestKnowledgeIncrementalFTS`（写后即时可搜、删后不命中）；既有 knowledge 测试仍绿。

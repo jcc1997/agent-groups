@@ -1,6 +1,6 @@
 # 22 · delivery 领域（投递窗口 / 信封 / 通知合并）
 
-- 对应提交：`beedc49`
+- 对应提交：`1ffed9a`（整改更新（2026-12-10）见文末 §11）
 - 范围：`internal/domain/delivery`（信封渲染/批内消息 id）、`internal/app/delivery.go`（内存 coalescing 队列 + flush）、`internal/app/rooms.go:deliverToRoomAgents`（入队入口）、`internal/app/app.go`（`DeliveryWindow` 装配、inflight 标记）、`internal/infra/sqlite/todos_delivery.go`（deliveries/notices SQL）、`internal/hub/sse.go`（`delivery.failed` 出口）、`internal/runtime/port.go:Port.Send`（边界）。
 - 相关表：deliveries、notices、cursors（推进）；subscriptions 未使用（见第 9 节）。
 
@@ -113,3 +113,16 @@ notice：`pending` → `delivered`（合并进成功投递，或 `notice_read` �
 - **notices 合并语义**：`PendingNotices` 每次取最多 50 条；超过 50 的 pending notice 会在后续批次继续推送（符合“合并推送”），但 notice 只按创建顺序、priority 排序，无 per-agent 上限策略。
 - **多房间合并**：信封按 room 分组但 `deliveries.room_id` 只记最后一个房间；统计/审计（`idx_deliveries_agent`）会失真。
 - **no_reply 与投递的关系**：`no_reply` 只写 audit_log，不参与投递/提醒流程；D2 §8.1 的“无可见消息提醒”流程未实现（M1–M5 范围外，Stage 5 候选）。
+
+## 11. 整改更新（2026-12-10，HEAD `1ffed9a`）
+
+本节覆盖前文「内存 coalescing 队列 + flush」的简化描述；现实现已持久化/可重试。
+
+- **窗口与批次可配置（D3 §2.6）**：`config.toml` 新增 `[delivery] window_ms=1000 / batch_limit=20 / retry_max=3 / retry_backoff_ms=200`（`internal/platform/config/config.go`），main 映射到 `app.Deps.{DeliveryWindow,DeliveryBatchLimit,DeliveryRetryMax,DeliveryRetryBackoff}`（`cmd/agent-groups/main.go:runHub`）；`App.New` 缺省 batchLimit=20。
+- **batchLimit=20 拆批**：`internal/app/delivery.go:deliverBatch` 将超限批次按 20 条消息拆成多个信封依次投递；首块携带 pending notices/system，其余只含消息；每块独立 deliveries 行。
+- **重试与幂等**：`internal/app/delivery.go:deliverChunk`→`sendWithRetry`：优先 `Manager.SendWithRequestID(ctx,agent,text,mode,deliveryID)`（同一 requestId 重试不产生重复回合），失败按 retry_max/退避重试；每次失败 `UpdateDelivery(queued,last_error)` 累加 attempts，成功/最终失败 `FinalizeDelivery`（不重复累加）；最终失败发 `delivery.failed` SSE。
+- **重启恢复（H5）**：`internal/app/app.go:Start` → `internal/app/delivery.go:recoverQueuedDeliveries`：`ports.ListDeliveriesByStatus("queued")` + `MessagesByIDs` 按原顺序重建批次，旧行标 failed("recovered after hub restart: requeued") 后立即重投（at-least-once）；deliveries 表因此是真实 outbox，不是纯审计。
+- **系统投递**：`no_reply` 提醒走 `deliverBatch`→`deliverSystem`（`roomId="system"`，非房间消息，boss 不可见），同样带重试/requestId；stopped/error/archived agent 在窗口/系统两条路径都快速失败并发 `delivery.failed`，不再静默排队。
+- **状态门与游标**：agent 状态门保留；只有 runtime 接受批次后才推进 `cursors` 到批内最大 seq（`room_say` 的 NOT_CAUGHT_UP 依赖）；notices 成功后才标 delivered。
+- **可观测（B5）**：`deliverChunk` 记录 `delivery.flush` span（agent/room/batchSize/outcome/duration），成功后写 turn 记录 start 行并启动 `agent.turn` span（回合结束结束），失败不再写 start；`logs/turns/<agentId>/<date>.jsonl` 见 36 流程。
+- **测试证据**：`internal/app/delivery_test.go`（batchLimit 拆批/重试 attempts/failed 行/重启恢复）、`internal/app/team_test.go`（stopped 不投递/team 双向）、`internal/app/obs_records_test.go`（delivery.flush/agent.turn span）；E2E `01-setup-and-chat.spec.mjs` 等。

@@ -1,6 +1,6 @@
 # 23 · todos 领域（待办 / 会议 / 验收）
 
-- 对应提交：`beedc49`
+- 对应提交：`1ffed9a`（整改更新（2026-12-10）见文末 §11）
 - 范围：`internal/domain/todos`（待办规则）、`internal/app/tools.go:toolRoomSay`（审批卡→待办）、`internal/app/tools_work.go:toolAcceptanceSubmit`（验收→待办/验收记录）、`internal/app/meetings.go`（会议→待办/会议记录）、`internal/app/rooms.go:decide`/`CloseRoom`（裁决/关房→待办关闭）、`internal/infra/sqlite/todos_delivery.go`（todos SQL）、`internal/infra/sqlite/work_acceptance.go`（acceptances SQL）、`internal/infra/sqlite/m4.go`（meetings SQL）、`internal/hub/handlers.go:handleListTodos`（boss 待办列表）。
 - 相关表：todos、meetings、acceptances。
 
@@ -123,3 +123,14 @@
 - **meeting 关房的事务**：`closeMeetingRoom` 在同一事务关房/会议/待办/审计，正确；`CloseRoom` 通用路径（acceptance 手动关房）只关 rooms，不同步 todos/acceptances（见 21 第 9 节）。
 - **轮次与并发**：两次并发 `acceptance_submit` 由事务串行 + pending todo 预查收敛为一次成功；`acceptance_round` 只在该事务里 +1（`UpdateRequirement`），但若需求更新与验收提交交错，轮次可能落后于实际验收行（当前 API 场景下低风险）。
 - **缺少删除/取消**：无取消待办/会议/验收的 API；需求 cancelled 状态仅可经 `requirement_update`，不会清理 pending 待办（可能导致“已取消需求仍有 pending todo”）。
+
+## 11. 整改更新（2026-12-10，HEAD `1ffed9a`）
+
+本节覆盖前文验收 rejected 语义与「work 房不产生待办」等表述。
+
+- **验收裁决语义（lead Q11，34 流程同源）**：approved → acceptance accepted、requirement accepted+closed_at、关验收房、todo done、`internal/app/rooms.go:stopNiuma` 停 leader 名下 niuma 团队（状态 stopped，runtime.Stop，不 archive）、写验收知识记忆（`writeAcceptanceKnowledge`）；**rejected → requirement 回到 open（closed_at 空，不再是 rejected 终态）**、acceptance rejected、关验收房、todo done，下一轮可重新提交。boss 手动关闭验收房 = equivalent reject（note "closed by boss"，`CloseRoom` 委托 `decide`）。
+- **需求取消/重开（N14）**：`internal/app/admin.go:BossCancelRequirement`（cancelled+closed_at+audit+autogit）、`BossReopenRequirement`（仅 accepted/closed，acceptance_round+1）；`requirement_update` 不得直接置 accepted/closed（X1，CONFLICT）；meeting 关闭语义不变。
+- **任务 notes（B3）**：`internal/app/tools_work.go:toolTaskStatus`（blocked 必填 reason）与 `task_note` 写 `task_notes` 表并返回 noteId；任务 owner/status 变更影响 worker 投影 `currentTaskId/currentTaskTitle`（`internal/app/team.go:ListWorkers`），不改变 todos 状态机。
+- **no_reply 提醒**：D2 §8.1 未回复提醒是系统投递（`deliverSystem`），不是 todo 行；`lastTurn{status:replied|no_reply|deliveredNoReply}` + SSE `agent.status` reason 对外，手动重试=boss 重发消息（`internal/app/turns.go`）。
+- **待办/会议/验收写入与关闭路径**：其余沿用前文 `internal/app/tools.go:toolRoomSay`（审批卡）、`meetings.go`、`toolAcceptanceSubmit`、`decide`/`CloseRoom`；`todos` 仍「每 leader 至多一条 pending」。
+- **测试证据**：`internal/app/tools_test.go`（rejected→open、approved 关闭、手动关验收房）、`internal/app/team_test.go:TestAcceptanceApprovedStopsRealTeam`、`internal/hub/team_test.go:TestBossRequirementCancelReopenEndpoints`；E2E `03-acceptance.spec.mjs`、`15-admin-requirements.spec.mjs`。

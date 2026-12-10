@@ -1,6 +1,6 @@
 # 33 · 流程：审批 / 知会（直聊卡片 → 裁决 → 通知 inbox）
 
-- 对应提交：`beedc49`
+- 对应提交：`1ffed9a`（整改更新（2026-12-10）见文末 §11）
 - 范围：M2 直聊卡片闭环。leader 通过 MCP `room_say` 发 `notice` / `approval_request` 卡 → 平台落消息 + 待办 → SSE 推 boss → boss 通过 `POST /api/v1/rooms/{id}/messages` 的 `decision` 消息裁决 → 关待办 + 写通知 + 投递给 agent → agent 新回合 / 用 `notice_list`/`notice_read` 查看。代码入口：`internal/hub/mcp.go:handleMCP`（agent 侧）、`internal/hub/handlers.go:handlePostMessage`（boss 裁决）；不含验收卡（见 `34-flow-acceptance.md`）与会议（见 `23-domain-todos.md`）。
 - 阅读约定：R=读、W=写、E=事件/投递；所有 `文件:函数` 为仓库相对路径。
 
@@ -155,3 +155,13 @@ sequenceDiagram
 - approval 卡片的 `data.options/risk/expiresAt` 仅透传给前端，平台不校验/不生效（D3 设计如此：无 approvalId/状态机）。
 - 平台不做 fail-closed（D3 §2.5 明确审批是协作约定）；review 需确认弱模型下“先发卡再等裁决”的遵循度（E2E 用 fake runtime 覆盖）。
 - 知会（notice 卡）不产生待办已由测试覆盖；但 notice 卡是否有独立“已读/未读”语义（boss 侧）未实现（当前 notice 只是普通消息，无 boss 已读状态）。
+
+## 11. 整改更新（2026-12-10，HEAD `1ffed9a`）
+
+审批/知会业务路径未变，以下为跨域实现变化对本流程的影响。
+
+- **投递硬化（22 域）**：审批裁决后的 `notice`/决定卡投递现走 `deliverBatch`（窗口/批次可配、retry_max/backoff、请求 id 幂等、deliveries 持久化与重启恢复）；agent 已 stopped/error/archived 时快速失败并发 `delivery.failed`，不再排队。
+- **SSE 客户端契约（B4）**：`internal/hub/sse.go` 在 Last-Event-ID 超出 ring 时先发无 id 的 `system.notice{reason:"resync",...}` 提示前端通过 REST 重取；`internal/hub/server.go:originAllowed` 校验浏览器 Origin；客户端断线重连语义变化需前端按 resync 处理（E2E 已覆盖）。
+- **团队/work 房隔离（21 域）**：`room_say` 审批卡仍仅 leader+direct 房可发（niuma 发卡 → `TOOL_FORBIDDEN`）；团队 work 房消息不进 boss SSE/API，因此审批/知会通道不受 niuma 团队流量污染。
+- **错误码**：角色/策略拒绝统一 `TOOL_FORBIDDEN`；撤销 token → `TOKEN_REVOKED`（401）；业务权限（非房间成员等）→ `FORBIDDEN`。
+- **测试证据**：`internal/app/tools_test.go`（审批卡→待办→裁决→notice）、`internal/hub/server_test.go`（decision/notice inbox）、`internal/app/delivery_test.go`（投递重试/拆批）；E2E `02-approval.spec.mjs`、`04-notice-inbox.spec.mjs`、`14-obs.spec.mjs`（SSE/trace）。

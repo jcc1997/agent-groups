@@ -1,6 +1,6 @@
 # 12 共享底座（非 domain 部分）
 
-- 对应提交：`beedc49`
+- 对应提交：`1ffed9a`（Stage 4 整改后）
 - 范围：config、token/auth、event bus、SQLite 引擎/迁移/事务、HTTP API 传输、MCP 传输、日志与观测、id
 - 这些不属于任何一个业务 domain，被所有层共用；业务域自身的实现见 `domains/*`
 
@@ -75,3 +75,14 @@
 | 存储 | 迁移 append-only、WAL 合理；outbox 未用、单实例锁缺失 |
 | 传输 | HTTP/MCP 骨架完整；session/超时/限流/Origin 校验未实现 |
 | 观测 | 仅结构化日志；OTel/turn 记录未落地 |
+
+## 整改更新（2026-12-10，HEAD `1ffed9a`）
+
+- **config**：新增 `[delivery] window_ms/batch_limit/retry_max/retry_backoff_ms`、`[tmp] retention_days/max_per_agent_mb`，并接线到 app；
+- **token/auth**：撤销 token 返回 `TOKEN_REVOKED`；Origin/Host 校验（loopback/config host，跨源 403）；
+- **event bus/SSE**：Last-Event-ID 过旧/未知时返回合成 `system.notice{reason:"resync"}`（无 id），前端 REST 补拉；
+- **SQLite**：v3 迁移（projects.repo_url/default_branch）；迁移前 `.bak`；`agent_config_audits` 新增查询/回滚 API；
+- **MCP**：sync 工具 30s 超时、每 agent 10 QPS、`Mcp-Session-Id` 绑定校验；工具输出 tmp 契约不变；
+- **观测**：`platform/obs`（OTel JSONL exporter、turn 记录、metrics）、`logs/hub.log` rotating + 脱敏、`/meta.obs` 路径；
+- **锁**：`platform/lock` flock 单实例（二次启动 actionable error）；
+- **日志路径**：runtime 日志改为 `logs/adapter-<agentId>.log` / `logs/dsh-<agentId>.log`（agentDir 仅保留 pid/ready/prompt/config）。

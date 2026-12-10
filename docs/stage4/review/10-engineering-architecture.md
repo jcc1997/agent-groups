@@ -1,6 +1,6 @@
 # 10 工程架构
 
-- 对应提交：`beedc49`
+- 对应提交：`1ffed9a`（Stage 4 整改后）
 - 范围：分层与依赖规则、端口边界、进程模型、并发与锁、错误模型、数据所有权与事务边界、**设计 vs 实现偏差**、review 关注点
 - 不涉及：业务域内的细节（见 domains/*）、构建链（见 11）、共享底座实现（见 12）
 
@@ -137,3 +137,15 @@ graph LR
 6. 缺失工具（#1）是否影响产品验收口径（尤其 niuma 团队能力）；
 7. `/meta` 的 runtime 检测缓存 30s 与 UI "重新检测" 的交互；
 8. 依赖规则校验命令是否在 CI/本地跑过（当前无 CI，建议加入 `make lint-deps`）。
+
+## 整改更新（2026-12-10，HEAD `1ffed9a`）
+
+原 §7「设计 vs 实现偏差」大部分已消除，当前状态：
+
+- **工具面**：56 个（D3 51 + project_*4 + task_list 1；worker_*4/room_enter/task_*3 已补齐）；D3 as-built §11 已回写；
+- **进程模型**：不变（hub+agent 两类；无 adapter 进程）；
+- **可靠性**：数据目录锁 `<data>/.lock`、MCP 30s 超时 + 10 QPS + session 绑定、delivery 持久化/重试/batchLimit/窗口、SSE resync（system.notice）、Origin 校验、tmp/日志清理、git daily snapshot+gc、迁移前 `.bak`、`hub.log`；
+- **可观测**：OTel SDK（无网络 exporter）+ traces.jsonl、turn 记录、metrics.jsonl、`/meta.obs`；
+- **workspace**：`internal/infra/workspace` 实现 repo init/clone、worktree、runtime cwd、容器 mount/clone/端口分配（D3/D4 as-built 已回写）；
+- **未完成/外部阻塞**：Pi 真机（无 CLI/凭据）、DSH 真机（需 model/provider + 凭据；已 fail-fast `RUNTIME_CONFIG_REQUIRED`）；无远端 CI runner（本地 `make check`/`make e2e` 已就绪）；
+- 平台新增依赖：`go.opentelemetry.io/otel` + `otel/sdk/trace`（仅本地 JSONL exporter，无 OTLP）。

@@ -1,6 +1,6 @@
 # 32 Flow：一条消息回合（boss → agent → 回复 → SSE）
 
-- 对应提交：`beedc49`
+- 对应提交：`1ffed9a`（Stage 4 整改后）
 - 入口：`POST /api/v1/rooms/{id}/messages`（boss text）
 - 结果：消息落库并分配 seq；投递窗口合并后发给 agent runtime；agent 通过 MCP 工具 `room_say` 回复；boss 经 SSE 收到
 
@@ -91,3 +91,10 @@ sequenceDiagram
 - 投递始终用 `followup`（未实现 idle→steer 的区分；D2 允许 runtime 内部判定）——`RequestedMode` 固定 followup，实际 mode 由 runtime 返回；
 - 通知合并（notices）与投递窗口共用 batch，无独立 flush 定时（设计有"会议中攒着"更复杂策略，实现简化）；
 - 疑点：窗口 reset 是否可能无限推迟（持续发消息）、`deliverBatch` 中 cursor 推进失败只 warn（会导致后续 room_say 一直 NOT_CAUGHT_UP）、inflight 清理是否覆盖所有失败路径。
+
+## 整改更新（2026-12-10，HEAD `1ffed9a`）
+
+- 投递：窗口/批次从 `config.toml [delivery]` 生效（默认 1000ms/20 条）；批次按 batchLimit 拆分；投递用稳定 requestId + 退避重试（`Manager.SendWithRequestID`），记录 attempts；queued 记录在 hub 重启后恢复（at-least-once）；最终失败发 `delivery.failed`；
+- 回合：app 记录 `agent.turn` span + `logs/turns/<agentId>/<date>.jsonl` start/end（outcome completed/no_reply/deliveredNoReply/failed，toolCalls 摘要，不含正文）；D2 §8.1 未回复：无可见消息且无 no_reply → 系统提醒一次（非房间、冷却 10min）→ 仍无则 `lastTurn=deliveredNoReply` + SSE agent.status；
+- 工具调用带 trace（http.request→tool.call span）；MCP 入口按 token/session 校验、30s 超时/10 QPS；
+- 团队房间消息仅 leader↔niuma，boss 不可读（rooms/messages 403）。

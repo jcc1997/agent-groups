@@ -1,6 +1,6 @@
 # 21 · rooms 领域（房间 / 成员 / 消息 / 游标）
 
-- 对应提交：`beedc49`
+- 对应提交：`1ffed9a`（整改更新（2026-12-10）见文末 §11）
 - 范围：`internal/domain/rooms`（消息/卡片校验）、`internal/app/rooms.go`（boss 消息、决策、房间查询/关闭）、`internal/app/tools.go`（agent 侧 room 工具）、`internal/app/agents.go:CreateLeader`（直聊房间自动创建）、`internal/app/meetings.go` 与 `internal/app/tools_work.go:toolAcceptanceSubmit`（meeting/acceptance 房间创建）、`internal/infra/sqlite/agents_rooms.go` + `todos_delivery.go`（消息/游标/成员 SQL）、`internal/hub/handlers.go` + `internal/hub/sse.go`（HTTP/SSE 出口）。
 - 相关表：rooms、room_members、messages、cursors；threads/thread_followers 与 subscriptions 未使用（见第 9 节）。
 
@@ -123,3 +123,16 @@ SSE 事件（`internal/platform/events`，`event: message` + JSON `{type,ts,data
 - **manual close 与验收/会议状态不一致**：见第 9 节第 7 条；建议对 kind=acceptance 的 `CloseRoom` 也走完整验收关闭（或禁止 boss 手动关闭验收房）。
 - **SSE clientMsgId 语义**：见第 9 节第 4 条，需与前端确认去重键（建议统一为响应值“原始 clientRequestId”）。
 - **直聊房不可关闭**：实现限制，D3 只规定“关闭会议/验收房间”；若产品需要重置直聊需另设语义。
+
+## 11. 整改更新（2026-12-10，HEAD `1ffed9a`）
+
+本节覆盖前文相对 `beedc49` 的过时表述（尤其是「work 类型仅枚举保留」「subscriptions 未使用」「niuma role 保留」）。
+
+- **work 房正式启用（B1 niuma 团队）**：`internal/app/team.go:CreateNiuma` 为每个 leader↔niuma 创建 `kind=work` 团队房，成员仅 leader+niuma（boss 绝不加入）；`internal/app/tools.go:room_say` 在团队房双向投递（leader→niuma、niuma→leader）。niuma role 现为真实角色（`role=niuma`、`leader_id`、团队房）。
+- **boss 不可见 work 房（lead Q3）**：`internal/app/admin.go:BossRooms` 过滤 kind=work、`RoomVisibleToBoss` 判定；`internal/hub/handlers.go:bossRoomAllowed` 对 `GET /rooms/{id}`、`/messages`、`POST /messages`、`/close` 返回 403 `FORBIDDEN`；`internal/hub/sse.go` 对 `message.created`/`delivery.*` 等按 `BossEventVisible` 过滤 work 房事件；boss 只经 agents API 查看 niuma 团队与状态。
+- **room_enter + subscriptions 激活（B3/Q6）**：`internal/app/room_enter.go:RoomEnter` 写 `subscriptions`（active room 指针、state="pushing"、epoch+1、previous_room_id）；`internal/app/tools.go:currentRoom` 优先使用 subscription，再到 leader 直聊/团队房兜底；`whoami` 返回 `activeRoomId`、`rooms[]`、`leaderId`；进已关闭房返回 `ROOM_CLOSED`。`subscriptions` 表不再是未用表（X6 保留表清单相应更新：threads/thread_followers 仍 reserved）。
+- **关房语义（Q11）**：验收房 boss 手动关闭改为委托 `internal/app/rooms.go:CloseRoom` → `decide`（equivalent reject，note="closed by boss"），同时关需求房/待办并保持需求 open；meeting 房关闭逻辑不变。
+- **成员显示名同步**：agent 改名/配置更新时同步 `room_members.display_name`（`ports.UpdateRoomMemberDisplayName`、`internal/app/team.go:WorkerConfigPatch`、`internal/app/agents.go:UpdateAgentConfig`）。
+- **延迟投递与 SSE 硬化（B4/B5，跨域引用）**：投递窗口/批次/重试见 22 域；SSE 增加 Last-Event-ID 越界 resync（`internal/hub/sse.go:writeSSEResync` 发无 id 的 `system.notice{reason:"resync"}`）与 Origin 校验（`internal/hub/server.go:originAllowed`）；`room_say` 先剥客户端 scope 再发 `message.created`（SSE clientMsgId 为原始 clientRequestId，X3）。
+- **错误码**：角色/策略拒绝使用 `TOOL_FORBIDDEN`（`shared.ForbiddenTool`），业务权限用 `FORBIDDEN`，撤销 token 用 `TOKEN_REVOKED`（`internal/hub/server.go:requireKind`/`LookupTokenAny`）。
+- **测试证据**：`internal/app/team_test.go`（团队房成员/boss 不可见/room_enter/whoami/双向投递）、`internal/hub/team_test.go`（work 房 403、boss 房间列表排除）、`TestSSEFiltersWorkRoomMessages`；E2E `12-team.spec.mjs`、`13-team-ui.spec.mjs`。

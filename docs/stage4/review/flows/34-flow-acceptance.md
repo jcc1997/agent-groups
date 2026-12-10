@@ -1,6 +1,6 @@
 # 34 · 流程：验收（submit → boss 裁决 → 需求关闭 / 打回）
 
-- 对应提交：`beedc49`
+- 对应提交：`1ffed9a`（整改更新（2026-12-10）见文末 §11）
 - 范围：M3 验收闭环。leader 通过 MCP `acceptance_submit` 提交验收（建验收房 + 首条验收卡 + 验收记录 + 待办 + 需求转 accepting）→ boss 在验收房用 `decision` 消息裁决 → approved：关需求/停 niuma/写验收知识记忆/关验收房/关待办；rejected：需求打回（rejected）/关验收房/关待办。代码入口：`internal/hub/mcp.go:handleMCP`（submit）、`internal/hub/handlers.go:handlePostMessage`（decision）、核心 `internal/app/tools_work.go:toolAcceptanceSubmit` 与 `internal/app/rooms.go:decide`。
 - 阅读约定：R=读、W=写、E=事件/投递；`文件:函数` 为仓库相对路径。
 
@@ -154,3 +154,14 @@ sequenceDiagram
 - 事务外失败的可观测性：stopNiuma/knowledge 失败只写 slog，E2E 断言可覆盖但生产排障需 `/meta`/日志；建议把这些副作用写 audit/运行记录。
 - approval/acceptance decision 的 notice 插入失败不重试：agent 可能只看到 decision 消息（信封含 decision 文本）而没有 inbox 条目；语义可接受，但需在 UI/文档说明。
 - `acceptance_submit` 无幂等键：agent 重试（网络/超时）可能创建第二个验收房，但会被 `TODO_EXISTS` 挡住（若首个已建），风险低；若首请求失败在半路（事务回滚）则无残留。
+
+## 11. 整改更新（2026-12-10，HEAD `1ffed9a`）
+
+本节修正前文相对 `beedc49` 的验收语义（lead Q11 最终裁定）。
+
+- **approved（不变 + 明确团队）**：acceptance accepted、requirement accepted+closed_at、验收房 closed、todo done、写验收知识记忆；`internal/app/rooms.go:stopNiuma` 停该 leader 的全部 niuma（status=stopped，调用 runtime.Stop；**不是 archived**，worker_list 仍可见 stopped 成员）。
+- **rejected（变更）**：acceptance rejected、验收房 closed、todo done，**requirement 保持/回到 `open`（closed_at 为空，不再写 rejected 状态）**；下一轮可直接重新 `acceptance_submit`（acceptance_round 不变，重开才 +1）。
+- **boss 手动关验收房（等效 reject）**：`internal/app/rooms.go:CloseRoom` 的 acceptance 分支委托 `decide`，decision=rejected、note="closed by boss"，数据变更同 rejected（需求 open/关房/关 todo）。
+- **需求关闭唯一路径（X1）**：`internal/app/tools_work.go:toolRequirementUpdate` 禁止直接 accepted/closed（CONFLICT）；boss 运维 `POST /api/v1/requirements/{id}/cancel`（cancelled+closed_at）与 `/reopen`（仅 accepted/closed，acceptance_round+1，closed_at 清空），`internal/app/admin.go:BossCancelRequirement/BossReopenRequirement`。
+- **投递/审计**：裁决后 agent 收到 hardened delivery（重试/持久化，22 域）；每次 decide 写 audit 行并触发 autogit（36 流程）；approved 停团队后向被停 niuma 的投递快速失败。
+- **测试证据**：`internal/app/tools_test.go`（rejected→open、approved 闭环）、`internal/app/team_test.go:TestAcceptanceApprovedStopsRealTeam`、`internal/app/remediation_test.go`、`internal/hub/team_test.go:TestBossRequirementCancelReopenEndpoints`；E2E `03-acceptance.spec.mjs`、`12-team.spec.mjs`、`15-admin-requirements.spec.mjs`（16/16 通过）。

@@ -1,6 +1,6 @@
 # 24 · agents 领域（agent 生命周期 / 配置 / token / hub 内 runtime 层）
 
-- 对应提交：`beedc49`
+- 对应提交：`1ffed9a`（Stage 4 整改后）
 - 范围：本领域规则 `internal/domain/agents`；用例 `internal/app/agents.go`、`internal/app/runtime_events.go`；**hub 内 runtime 层** `internal/runtime/**`（manager / supervisor / driverproc / DSH 控制面 / in-process driver / fake）；HTTP `internal/hub/server.go:Handler` + `internal/hub/handlers.go` 的 agents 路由；SQL `internal/infra/sqlite/agents_rooms.go`；MCP `whoami`（`internal/app/tools.go`）；进程模型 = **hub 进程 + agent 进程**（v0.3，无 adapter 进程）；DSH 插件控制面（`plugins/dsh`，只读引用）。
 - 相关表：`agents`、`agent_configs`、`agent_config_audits`、`access_tokens`（kind=agent）、`audit_log`；相关文件：`<data>/agents/<id>/{agent.json,work/,dsh-home/|codex-home/|pi-agent/,host.log,host.pid,agent.pid,ready.json,driver.log,adapter-config.json}`、`<data>/hub.sock`。
 - 详细进程/重启/恢复过程见 [`flows/37-flow-runtime-lifecycle.md`](../flows/37-flow-runtime-lifecycle.md)。
@@ -169,3 +169,12 @@ stateDiagram-v2
 - **孤儿清理范围**：只按 `host.pid`/`agent.pid`（及 legacy `adapter.pid`）杀进程；若 pid 被复用可能误杀（README 未记录风险）；socket 陈旧文件有存在性/dial 校验。
 - **DSH 首次启动成本**：插件安装/`dsh plugin add` 在 ready 前执行，首次可能数十秒并受 pnpm/网络影响；失败会进入退避重启，最终 error（需要明确的操作指引）。
 - **fake runtime 仅 E2E**：`AG_E2E_FAKE_RUNTIME=1` 才在 `/meta` 暴露 fake；生产误设可创建假 agent，需在发布文档中强调（见 30 review 疑点）。
+
+## 整改更新（2026-12-10，HEAD `1ffed9a`）
+
+- **AgentSpec 增补**（`internal/runtime/port.go`，Port 不变）：`Role/LeaderID/RoleTemplate/ProjectID/MaxNiuma/WorktreePath/Branch/SystemPrompt/Skills[]/Guidance/TurnTimeoutMs/FollowupQueueMax`；env fallback 键（`AG_AGENT_*`）供 app 尚未接线时使用。
+- **提示词注入**（`internal/runtime/prompt.go`）：app 组合的 `SystemPrompt`+skills 写入 `<agentDir>/prompt/{system.md,skills.json,meta.json}`（0600）并按 runtime 注入：DSH per-agent `AGENTS.md`（marker-owned、resume 幂等）、Claude/Pi `--append-system-prompt`、Codex thread/resume `developerInstructions`；prompt 不写入 adapter-config.json。
+- **worktree cwd**：`WorktreePath` 必须存在（否则 INVALID_ARGUMENT），runtime 不创建/clone；driver 以 worktree 为 cwd；`Branch` 传入。
+- **可靠性**：`Manager.SendWithRequestID` + supervisor 有界 requestId 去重（last 256，重发不产生第二回合）；DSH 断线投递队列（bounded，超限 BUSY，重连 grace 后 DELIVER_TIMEOUT+stalled）；DSH 版本 minor pin（不兼容 fail-fast `RUNTIME_VERSION_UNSUPPORTED`）；runtimeVersion 记录并随事件上报。
+- **观测**：`runtime.send` span hook（`ManagerDeps.Tracer` 由 hub 注入 OTel）；帧/事件携带 traceparent；driver/DSH 日志路径 `logs/adapter-<id>.log` / `logs/dsh-<id>.log`。
+- **真机**（[`real-smoke.md`](../../remediation/real-smoke.md)）：Claude/Codex 真实回合 PASS（需 Claude MCP allowlist、Codex `default_tools_approval_mode=approve`）；DSH 真机需 model/provider + provider key（缺省 start 返回 RUNTIME_CONFIG_REQUIRED）；Pi 无 CLI/凭据（外部阻塞）。

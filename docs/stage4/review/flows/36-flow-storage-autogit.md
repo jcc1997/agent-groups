@@ -1,6 +1,6 @@
 # 36 · 流程：存储 / 迁移 / 自动 git / tmp 输出
 
-- 对应提交：`beedc49`
+- 对应提交：`1ffed9a`（整改更新（2026-12-10）见文末 §11）
 - 范围：文件与 DB 的持久化边界（D4）、hub 启动/迁移顺序、config.toml 原子写、自动 git（ADR-0010）触发与提交、工具大输出 tmp 目录策略（D3 §2.2）、数据目录布局。代码入口：`cmd/agent-groups/main.go:runHub`；实现：`internal/platform/config/config.go`、`internal/infra/sqlite/*`、`internal/infra/autogit/*`、`internal/infra/files`、`internal/infra/boards`、`internal/app/knowledge_tools.go:materializeOutput`/`limitToolResult`、`internal/app/admin.go:UpdateSettings`、`internal/app/app.go:Start`。
 - 阅读约定：R=读、W=写、E=事件/外部副作用；`文件:函数` 为仓库相对路径。
 
@@ -183,3 +183,15 @@ sequenceDiagram
 - **tmp 输出含敏感数据**：完整工具结果（可能含 token/环境敏感信息）写入 agent cwd 0600；需 EOF 清理与权限保持。
 - **启动失败路径的副作用**：runtime manager 初始化失败时 DB 已打开/迁移完成、pre-migration commit 已发生；无回滚（可接受，DB 迁移幂等）。
 - **未来接入 OTel/turn 记录**（D5 未实现）：日志/运行记录当前依赖 stderr + DB 状态；`logs/turns` 目录在 /meta 中声明但无生产者（同 hub.log 偏差）。
+
+## 11. 整改更新（2026-12-10，HEAD `1ffed9a`）
+
+本节覆盖前文启动顺序、数据目录、autogit/tmp 策略的变化（B2/B4/B5）。
+
+- **启动顺序（新）**：`cmd/agent-groups/main.go:runHub`：建数据目录 → **`internal/platform/lock:Acquire(<data>/.lock)` 单实例 flock（二次启动返回可操作错误）** → 首次生成/加载 config → `obs.Setup`（hub.log）→ pre-migration autogit checkpoint → `sqlite.Open`（**迁移前若 0<user_version<Latest 则 `PRAGMA wal_checkpoint(TRUNCATE)` + 复制 `<data>/hub.db.bak`（0600、非 git）**，再按 append-only migrations 升级，migration v3 增 projects.repo_url/default_branch）→ boss token → runtime manager（可选 Tracer/Traceparent 注入）→ app.Start（delivery 恢复、maintenance、metrics 循环、runtime 事件、SSE/HTTP 监听）。
+- **配置新增**：`[delivery] window_ms/batch_limit/retry_max/retry_backoff_ms`、`[tmp] retention_days/max_per_agent_mb`（默认 1000/20/3/200、7/200），`internal/platform/config/config.go` 校验；其它 `[server]/[obs]/[mcp]/[autogit]` 沿用。
+- **数据目录布局（更新）**：`<data>/workspaces/<projectId>/repo`（项目基仓：repo_url clone 或 git init）与 `wt/<agentId>`（每 agent worktree，分支 `agent/<agentId>`），由 `internal/infra/workspace:Manager` 管理；`<data>/logs/hub.log`（轮转 20MB×5/7 天/总 500MB）、`<data>/logs/turns/<agentId>/<date>.jsonl`、`<data>/obs/traces.jsonl`、`<data>/obs/metrics.jsonl`；`<data>/agents/<agentId>/work/.agent-groups/tmp` 大输出；`.gitignore` 增加 `hub.sock`、`*.sock`、`*.lock`、`*.db.bak`、`logs/`、`workspaces/`（`internal/infra/autogit:ignoreFile`）。
+- **autogit（D4 §3）**：debounce 提交仍由 `gitTrigger` 触发（config/kb/board/requirement/acceptance/memory/container 等）；新增 `internal/infra/autogit:StartScheduler(ctx,24h)` 每日快照（trigger="daily snapshot"）+ `git gc --auto`（`GCAuto`），main 启动并在 shutdown 等待；`autogit.commit` OTel span；pre-migration checkpoint 保留；`.bak`/sock/db/workspaces/logs 永不进 git。
+- **tmp/日志清理与诊断**：`internal/app/maintenance.go:RunMaintenance` 启动即跑 + 每小时：agent tmp 按 `tmp.retention_days` 整目录删除、单 agent `max_per_agent_mb` 最旧优先淘汰；`logs/images`、`logs/execs`、`obs/` 过期文件清理。`image_build` 的 docker 输出（stdout+stderr tail 16KB）写入 `logs/images/<id>.log` 便于排障（B7）。
+- **失败语义**：迁移失败留 `.bak` 供本地回滚；lock 冲突拒绝启动；hub.log 写失败不致命（文件+stderr MultiWriter）；autogit 失败记录 status 不影响业务写入。
+- **测试证据**：`internal/platform/lock`、`internal/infra/sqlite/migrations_test.go:TestMigrationCreatesDatabaseSnapshot`、`internal/infra/autogit/autogit_test.go`（日快照/gc/ignore）、`internal/app/maintenance_test.go`、`internal/app/b7_smoke_test.go`（docker context/诊断）、`internal/app/delivery_test.go`（重启恢复）；E2E `08-autogit.spec.mjs`、`09-restart.spec.mjs`、`11-migration-upgrade.spec.mjs`、`14-obs.spec.mjs`（obs 文件）。

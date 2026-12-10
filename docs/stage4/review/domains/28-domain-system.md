@@ -1,6 +1,6 @@
 # 28 · system 领域（设置 / token / runtime 检测 / 版本 / 自动 git 状态）
 
-- 对应提交：`beedc49`
+- 对应提交：`1ffed9a`（Stage 4 整改后）
 - 范围：设置 `internal/app/admin.go:Settings/UpdateSettings` + `internal/platform/config`（config.toml 加载/校验/原子保存/默认值）；token `internal/platform/token`、`internal/app/admin.go:RotateBossToken`、`cmd/agent-groups/main.go:ensureBossToken`、`internal/infra/sqlite/agents_rooms.go:LookupToken/RevokeBossTokens/InsertToken`、`internal/hub/server.go:requireKind`；runtime 检测 `internal/domain/ports/ports.go:RuntimeDetector` + `internal/infra/detect/detect.go` + `internal/app/app.go:Meta`；版本/升级 `cmd/agent-groups/main.go`（version/`version` 子命令）+ `internal/infra/sqlite/db.go:Migrate` + 自动 git 预 checkpoint；自动 git 状态 `internal/infra/autogit/autogit.go` + `internal/app/app.go:gitTrigger/GitStatus` + `internal/hub/handlers.go:handleGitStatus`；HTTP `internal/hub/server.go:Handler`（settings/token/autogit/meta 路由）。
 - 相关表：`access_tokens`、`meta`；相关文件：`<data>/config.toml`（0600，自动 git 版本化）、`<data>/.git/`、`<data>/hub.db`（`PRAGMA user_version`）。
 
@@ -130,3 +130,13 @@
 - **token rotate 的连锁影响**：撤销全部 boss token 会让已登录的 boss 前端（sessionStorage）立即 401，rotate 响应只给新 token；前端是否正确替换并提示（见前端文档）需核对。
 - **runtime 检测与真实启动不一致**：检测到 available 不代表能 ready（登录态/版本/插件安装都可能失败）；创建 leader 时的错误映射依赖 `StartAgent` 的 runtime 错误码（`RUNTIME_NOT_FOUND/AUTH_REQUIRED/READY_TIMEOUT` 透传），前端提示需核对。
 - **system 域代码分散**：`internal/app/admin.go` 同时承载 settings/token 与 boss 只读 API（knowledge/work 查询），边界与 D1 的“domain/system”划分不完全一致（无 `internal/domain/system` 包，规则散在 app/infra）。
+
+## 整改更新（2026-12-10，HEAD `1ffed9a`）
+
+- **设置**：config 新增 `[delivery]`/`[tmp]` 段并接线；`/meta.obs` 暴露 log/turn/trace/metrics 路径；PATCH 支持 provider/model/permissions 等；
+- **token**：撤销 token 返回 `TOKEN_REVOKED`；boss rotate 旧 token 立即失效；agent token 仍只存哈希 + agent.json 快照；
+- **数据目录锁**：`internal/platform/lock` flock `<data>/.lock`，二次启动 actionable error；
+- **观测**：`internal/platform/obs`（OTel provider + 本地 JSONL exporter、turn 记录、metrics writer）、`logs/hub.log` rotating+脱敏；
+- **配置审计/回滚**：`GET /agents/{id}/config/audits`、`POST /agents/{id}/config/rollback {auditId,confirm:true}`，回滚写新审计行；
+- **Origin/Host**：loopback/config host 白名单，跨源 403；**runtime 检测**：仍为 PATH+常见路径 + 30s 缓存；版本 pin：DSH minor 校验。
+- 未变/外部：安装脚本/签名/公证/自动更新仍延后（D5 §9）；Pi/DSH 真机凭据外部阻塞。
