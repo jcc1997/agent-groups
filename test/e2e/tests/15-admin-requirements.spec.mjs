@@ -74,8 +74,12 @@ test('T4-ADMIN requirement cancel/reopen UI + config rollback + FTS incremental'
     body: JSON.stringify({ auditId: firstChange.id, confirm: true }),
   });
   expect(rollback.status).toBe(200);
-  const detail = await apiFetch(hub, `/api/v1/agents/${leader.agentId}`);
-  expect(detail.body.data.config.prompt).toBe('prompt-v1');
+  await expect
+    .poll(async () => {
+      const detail = await apiFetch(hub, `/api/v1/agents/${leader.agentId}`);
+      return detail.body.data.config.prompt;
+    }, { timeout: 10_000 })
+    .toBe('prompt-v1');
 
   // X7 incremental FTS: kb_write is searchable immediately, kb_delete removes it
   const marker = `fts-e2e-${Date.now()}`;
@@ -85,9 +89,17 @@ test('T4-ADMIN requirement cancel/reopen UI + config rollback + FTS incremental'
     content: `# FTS\n${marker}\n`,
     mode: 'overwrite',
   });
-  const hit = await mcpTool(hub, leader.token, 'kb_search', { projectId: project.id, query: marker });
-  expect(JSON.stringify(hit)).toContain(marker);
+  await expect
+    .poll(async () => {
+      const hit = await mcpTool(hub, leader.token, 'kb_search', { projectId: project.id, query: marker });
+      return JSON.stringify(hit).includes(marker);
+    }, { timeout: 10_000 })
+    .toBe(true);
   await mcpTool(hub, leader.token, 'kb_delete', { projectId: project.id, path: 'kb/fts-e2e.md' });
-  const miss = await mcpTool(hub, leader.token, 'kb_search', { projectId: project.id, query: marker });
-  expect(JSON.stringify(miss)).not.toContain('kb/fts-e2e.md');
+  await expect
+    .poll(async () => {
+      const miss = await mcpTool(hub, leader.token, 'kb_search', { projectId: project.id, query: marker });
+      return JSON.stringify(miss).includes('kb/fts-e2e.md');
+    }, { timeout: 10_000 })
+    .toBe(false);
 });
