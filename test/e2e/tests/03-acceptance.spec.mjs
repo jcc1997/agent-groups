@@ -1,5 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { test, expect } from '@playwright/test';
-import { createLeaderApi, hubState, mcpTool, openApp } from '../helpers.mjs';
+import { apiFetch, createLeaderApi, hubState, mcpTool, openApp } from '../helpers.mjs';
 
 // E5: acceptance_submit -> acceptance room -> boss accepts -> requirement closed.
 test('E5 acceptance room is approved and closes the requirement', async ({ page }) => {
@@ -32,4 +34,21 @@ test('E5 acceptance room is approved and closes the requirement', async ({ page 
     requirementId: requirement.id,
   });
   expect(after.requirement.status).toBe('accepted');
+  expect(after.requirement.closedAt).toBeTruthy();
+
+  // D6 E5: acceptance room closed, todo done, acceptance knowledge memory written.
+  const room = await apiFetch(hub, `/api/v1/rooms/${acceptance.roomId}`);
+  expect(room.body.data.room.status).toBe('closed');
+  const todos = await apiFetch(hub, '/api/v1/todos?status=all');
+  expect((todos.body.data.todos || []).some((t) => t.kind === 'acceptance' && t.status === 'done' && [acceptance.roomId, acceptance.messageId].includes(t.refId))).toBe(true);
+  const memoryPath = path.join(
+    hub.dataDir,
+    'projects',
+    project.id,
+    'knowledge',
+    'acceptance',
+    `${requirement.id}.md`,
+  );
+  expect(fs.existsSync(memoryPath), `acceptance memory missing: ${memoryPath}`).toBe(true);
+  expect(fs.readFileSync(memoryPath, 'utf8').length).toBeGreaterThan(0);
 });
