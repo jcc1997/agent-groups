@@ -126,3 +126,37 @@
 | ADR-0008 token-only | §8 token/网络/权限 |
 | D1/D2 观测与 trace 传播 | §3 传播、§4 日志字段 |
 | D4 存储/迁移 | §9 升级与 `.bak`、§4 日志目录 |
+
+
+## 12. As-built 增补（Stage 4 整改，2026-12-10）
+
+> 实际实现与本文设计的差异/细化；执行契约见 `docs/stage4/remediation/obs-shape.md`。
+
+### 12.1 Trace（§3）
+
+- 使用 `go.opentelemetry.io/otel` + `otel/sdk/trace`（无 OTLP/网络 exporter，仅 2 个直接依赖）；AlwaysSample；
+- 导出器自实现 JSONL → `<data>/obs/traces.jsonl`（一行一个 span：trace_id/span_id/parent_span_id/name/start/end/attributes/status），0600，shutdown flush；
+- spans：`http.request`、`agent.turn`、`tool.call`、`runtime.send`、`delivery.flush`、`autogit.commit`；
+- 传播：HTTP/MCP 入口 W3C extract；delivery ctx inject → runtime 帧/事件携带 traceparent；vendor CLI 的 MCP 不带头时标 `trace.degraded=true`。
+
+### 12.2 日志与 turn 记录（§4）
+
+- `logs/hub.log`：rotating JSONL（20MB×5、7 天、500MB 上限），字段 ts/level/component/agent_id/trace_id/span_id/event/msg/error.code，token/secret/api_key/authorization/password/cookie 脱敏；同时写 stderr；
+- runtime：`logs/adapter-<agentId>.log`（codex/claude/pi driver）、`logs/dsh-<agentId>.log`（DSH Host）；
+- turn 记录：`logs/turns/<agentId>/<YYYY-MM-DD>.jsonl`，start/end 两行，含 delivery/mode/messages ids、toolCalls 摘要、outcome（completed/failed/cancelled/no_reply/deliveredNoReply）、duration、session、runtime/version、traceId；**不记正文**；
+- 保留/清理：`obs`/`logs` 过期文件 + agent tmp（7 天/单 agent 200MB）启动+每小时清理（`internal/app/maintenance.go`）。
+
+### 12.3 Metrics（§5）
+
+- `obs/metrics.jsonl`：启动立即 + 每 10s + shutdown flush；ts/agents{idle,running,stalled,error}/deliveryQueueDepth/errorsTotal{hub,app,runtime}/runtimeRestarts{dsh,codex,claude,pi}/sseConnections；无 HTTP 端点、无看板。
+
+### 12.4 安全（§8）落地
+
+- 数据目录锁 `<data>/.lock`（flock，二次启动 actionable error）；
+- MCP：sync 工具 30s 超时、每 agent 10 QPS、`Mcp-Session-Id` 绑定校验；
+- HTTP：Origin/Host 校验（loopback/config host；跨源 403）；
+- token：仅哈希入库；撤销 token 返回 `TOKEN_REVOKED`；文件权限沿用 0700/0600；日志脱敏。
+
+### 12.5 打包（§9）未变
+
+- 安装脚本/签名/公证/自动更新/nightly 仍按 D5 §9 延后到对外前；Stage 4 只做源码构建（`make build`）。
