@@ -1,0 +1,111 @@
+# Stage 4 整改：规格追溯矩阵（Gap Register）
+
+- 状态：**Stage 4 = 未通过，整改中**（2026-12-10 起）
+- 唯一范围源：stage1 产品定义 + stage2 ADR + stage3 **D1–D6 技术规格**；M0–M5 只是施工计划，**不得用里程碑范围裁剪规格**
+- 完成规则：本表所有条目 = ✅ 已实现且有对应测试（或 boss 批准的 ADR 变更明确不做），且 D6 质量门禁覆盖设计场景，代码 review 材料重出后 boss review 通过
+- 状态图例：✅ 符合规格 / 🟡 部分或偏差 / ❌ 未实现 / ⚪ 待审计（spec-clarify：规格执行细节待补）
+
+## 0. 方法
+
+1. 每个 owner 先产出自己的 **audit 切片**（`audit-backend.md` / `audit-runtime.md` / `audit-frontend.md`）：规格条目（出处章节）→ 实现位置 `文件:函数` → 测试（单元/E2E 编号）→ 状态；
+2. 本表汇总切片 + 已知 review 发现；新增条目必须带规格出处；
+3. 每批实现完成时更新本表并附证据（测试/命令），未 ✅ 不得宣布批次完成；
+4. 执行级细节不明确时列 → §6 `spec-clarify`，由 boss 拍板或 lead 给方案，不允许实现自行猜。
+
+## 1. 批次与顺序
+
+| 批次 | 内容 | 说明 |
+|---|---|---|
+| **B1 产品能力 A** | niuma 团队（worker_*、角色/配置/prompts/skills 继承、团队投递、验收停团队） | P0 第一 |
+| **B2 产品能力 B** | workspace 域（repo/worktree/branch 生命周期、agent worktree=cwd、容器 mount/clone 真实语义） | P0 |
+| **B3 产品能力 C** | 工具面补齐与对齐（room_enter、task_assign/status/note、project_* 契约回写、验收/需求关闭语义） | P0 |
+| **B4 可靠性硬化** | 数据目录锁、MCP 超时/QPS/session、delivery 持久化/重试/batchLimit/窗口、SSE resync、tmp/日志清理、git snapshot/gc、DB `.bak`、Origin 校验 | P0 |
+| **B5 可观测性** | D5 trace / turn 记录 / metrics / 日志落地（hub.log）/ 排障入口 | P0 |
+| **B6 Bug 与一致性** | requirement_update 绕过验收、验收 rejected/手动关房、SSE clientMsgId、pageId 错误码、autogit hub.sock、未用表处置、FTS 新鲜度、白板格式 | P1 |
+| **B7 真机验证** | Pi 凭据 smoke、4 runtime 真机矩阵、真实 docker mount/clone | P1 |
+| **B8 测试门禁与交付** | E2E 团队场景/内嵌 SPA/旧 fixture 迁移/D6 断言对齐、CI、文档 as-built、review 材料重出 | 收尾 |
+
+## 2. 产品能力（B1–B3）
+
+| # | 规格条目（出处） | 现状 | 完成定义 | 批次/任务 |
+|---|---|---|---|---|
+| N1 | `worker_spawn/list/stop/config` 团队工具（D3 §2.1 团队组；D1 §3.1/§3.2 agents） | ❌ 未实现（工具面缺 4 个，无 niuma 角色） | 4 工具可用；leader 可创建/列出/配置/停止 niuma；DB/domain/runtime/token/room 全链路；单测 | B1 / task-13 |
+| N2 | niuma 配置继承顺序（D1 §3.2 agents：niuma > leader > 角色模板 > 平台默认） | ❌ 未实现 | `agents.MergeConfig`/启动 spec 按优先级合并，测试覆盖 | B1 / task-13+14 |
+| N3 | 提示词 / skills 配置与注入（D1 agents；D2 §3 各 runtime 配置） | ❌ 未实现 | agent 配置含 prompts/skills；4 runtime 注入路径可测；文件布局在 §6 澄清 | B1 / task-13+14 |
+| N4 | 团队房间/投递/可见性（D1 rooms/delivery；D3 §2.5） | 🟡 单 leader 可用；团队场景未验证 | niuma 加入团队房间、投递到 niuma、boss 可见团队成员状态 | B1 / task-13+15 |
+| N5 | 验收通过 → 停 niuma 团队（D1 §3.3 编排例；D3 §2.4） | ❌ 无效（`stopNiuma` 无对象） | 验收 approved 后团队所有 niuma 停止且状态落库 | B1 / task-13 |
+| N6 | `room_enter`（D3 §2.1 身份/房间） | ❌ 未实现 | 工具可用：切换当前活跃房间/订阅，whoami/room_read 受影响 | B3 / task-13 |
+| N7 | `task_assign/status/note`（D3 §2.1 任务组） | 🟡 能力部分在 `task_update`，工具面不符 | 3 个工具按 D3 契约可用（或 boss 批准合并方案并改 D3） | B3 / task-13 |
+| N8 | project 工具契约回写（D3 无 project_*，实现多 4 个） | 🟡 实现超出 D3 | 要么 D3 回写 project_*（推荐），要么移除；boss 定 | B3 / §6 |
+| N9 | workspace：项目仓库 clone/init、worktree 生命周期（D1 §3.2 workspace；D3 §2.1.1 "infra 管理，不暴露工具"） | ❌ 未实现（无 workspace 包/端口/表） | `<data>/workspaces/<project>/<task>` worktree 创建/清理；agent cwd = worktree；失败语义+单测 | B2 / task-17 |
+| N10 | 一个 agent 一个 worktree；容器端口不冲突；容器/镜像 9 工具（D1 workspace） | 🟡 容器 9 工具在，worktree/端口管理缺失 | worktree 与容器/端口生命周期绑定；9 工具测试 | B2 / task-17 |
+| N11 | 容器 `mount/clone` 真实语义（D3 §2.1 container_create） | 🟡 只落库（mode/ref 存了不生效） | 真实 docker 下 mount（bind）与 clone（worktree）生效；fake 覆盖测试 | B2 / task-17 |
+| N12 | 前端：团队/niuma 管理、房间切换、workspace/branch 展示（D1 UI；D6 §7.4） | ❌ 缺失 | 页面/交互可用 + testid；E2E 可驱动 | B1/B2 / task-15 |
+
+## 3. 可靠性 / 硬化（B4）
+
+| # | 规格条目 | 现状 | 完成定义 |
+|---|---|---|---|
+| H1 | 数据目录单实例锁（D1 §5.2） | ❌ | 第二实例启动即报错；锁释放可重启；单测 |
+| H2 | MCP sync 工具 30s 超时（D3 §1.6） | ❌ | 超时返回结构化错误；测试 |
+| H3 | 每 agent QPS 限制 10（D3 §1.6） | ❌ | 超限 `RATE_LIMITED`；测试 |
+| H4 | MCP session 绑定 agentId（D3 §1.4/§1.5） | 🟡 只发 header 不校验 | 后续请求校验 session；错 session 拒绝 |
+| H5 | delivery：持久化 pending/重试、batchLimit（20）、窗口配置接线（D1 delivery；D3 §2.6） | 🟡 内存批次、固定 followup、配置未接线 | 重启不丢批次；失败重试；batchLimit/窗口生效；测试 |
+| H6 | SSE ring 溢出 resync（D3 §3.3） | ❌ | Last-Event-ID 过旧时显式 resync 信号；前端处理 |
+| H7 | tmp / 日志清理（D4 §2.2/§3；D5 §9） | ❌ | 7 天/200MB 策略按设计落地 |
+| H8 | 自动 git：每日 snapshot、git gc / 体积（D4 §3.1/§3.4） | ❌ | 每日快照 commit；gc 策略；状态可见 |
+| H9 | DB 迁移前 `.bak`（D4 §2.3/§3.4） | ❌ | 迁移前快照文件；失败恢复路径 |
+| H10 | Origin 校验（D5 §8） | ❌ | 浏览器请求 Origin 白名单；测试 |
+| H11 | `hub.log` 落地（D5 §4；`/meta` 声明） | 🟡 只 stderr | 日志文件真实写入且 `/meta` 路径正确 |
+| H12 | MCP 工具内联上限/ tmp 契约（D3 §2.2） | ✅ 已实现 | 保持（E6 覆盖） |
+
+## 4. 可观测性（B5）
+
+| # | 规格条目 | 现状 | 完成定义 |
+|---|---|---|---|
+| O1 | 轻量 OTel trace + traceparent 传播（D5 §3；D2 §6） | ❌ | root span/传播/落盘或导出按 D5 最小形态 |
+| O2 | turn 记录（D5 §4：请求/进度/结果） | ❌ | 每回合一条记录可排障；位置/字段按 D5 |
+| O3 | 少量 metrics/计数器（D5 §5） | ❌ | 设计定义的 5 类计数；`/meta` 或日志可见 |
+| O4 | 排障入口（D5 §6） | 🟡 `/meta` 部分字段 | 设计入口齐全（不建面板） |
+
+## 5. Bug / 一致性（B6）
+
+| # | 条目 | 处置 |
+|---|---|---|
+| X1 | `requirement_update` 可绕过验收置 accepted/closed（D1 work：关闭唯一途径=验收） | 状态机限制 + 测试 |
+| X2 | 验收 rejected 关房语义、手动关验收房不同步 acceptances/todos（D3 §2.5） | 对齐设计 + 测试 |
+| X3 | SSE `clientMsgId` 带内部 actor 前缀（D3 §3.3） | 返回原始 clientRequestId |
+| X4 | 非法 pageId 返回 INTERNAL（D3 §4） | BAD_ARG |
+| X5 | autogit `git add -A` 可能收录 `hub.sock`（D4 §3.2） | ignore 补 `*.sock` |
+| X6 | threads/thread_followers/subscriptions/closing 未使用（D4 §2.2） | 实现或明确 reserved（boss 批准 + 文档） |
+| X7 | kb 写入后 FTS 不自动更新（D4 §2.4） | kb_write/delete 触发增量索引或文档明确手动 |
+| X8 | 白板自定义 block 格式、跨页 move 非原子、需求不自动建白板（D1 whiteboard） | 按设计修正或文档说明 |
+
+## 6. 待澄清的规格执行细节（spec-clarify）
+
+| # | 问题 | 影响 | 需要 |
+|---|---|---|---|
+| Q1 | prompts/skills 的文件布局、来源、注入方式（D1/D2 只说继承顺序） | B1 | boss 拍板或 lead 方案 |
+| Q2 | workspace 的 repo 来源（项目本地路径？git URL？），worktree 与容器 mount 的关系 | B2 | boss/lead |
+| Q3 | D5 turn 记录字段/落盘格式、metrics 名称 | B5 | lead 按 D5 细化 |
+| Q4 | project_* 工具是否回写 D3（N8） | B3 | boss |
+| Q5 | 未用表（threads 等）保留还是删（X6） | B6 | boss |
+| Q6 | 容器 mount/clone 在真实 docker 下的精确语义（D3 只有记录） | B2 | lead 方案 + 验证 |
+
+## 7. 测试与交付门禁（B8）
+
+| # | 条目 | 现状 | 完成定义 |
+|---|---|---|---|
+| T1 | E2E 跑内嵌 SPA（D6 §5.2） | ❌ 现跑 Vite dev | 增加"hub 静态 SPA"项目/用例；通过 |
+| T2 | E2E 团队场景（D6 §5.2；D1） | ❌ 只有单 leader | 创建 niuma→团队任务→验收停团队 用例 |
+| T3 | E9 旧 fixture 迁移（D6 §5.2） | 🟡 同版本重启 | 旧 schema fixture → 升级 → 数据可用 |
+| T4 | E3/E4/E5/E10 断言对齐 D6 设计 | 🟡 有差异 | 逐条对齐 |
+| T5 | CI 两段门禁（D6 §5） | ❌ 无 | PR=单元；main=E2E（按 D6） |
+| T6 | 4 runtime 真机矩阵 + Pi 凭据（D6 §4） | 🟡 DSH/Claude/Codex 已；Pi 无 | 凭据可用后跑矩阵；阻断则记录 boss 批准 |
+| T7 | review 材料重出（Stage 4 交付物） | 🟡 基于 beedc49 | 基于整改后 commit 重出，boss review 通过 |
+
+## 8. 进度
+
+| 日期 | 事件 |
+|---|---|
+| 2026-12-10 | Stage 4 判定不通过；建立本 gap register；B1 派发；audit 切片进行中 |
