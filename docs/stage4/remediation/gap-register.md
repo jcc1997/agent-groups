@@ -68,12 +68,14 @@
 
 ## 4. 可观测性（B5）
 
+> 执行契约：[`obs-shape.md`](obs-shape.md)（2026-12-10 lead 裁定：路径/字段/span/turn 记录/metrics/分工）
+
 | # | 规格条目 | 现状 | 完成定义 |
 |---|---|---|---|
-| O1 | 轻量 OTel trace + traceparent 传播（D5 §3；D2 §6） | ❌ | root span/传播/落盘或导出按 D5 最小形态 |
-| O2 | turn 记录（D5 §4：请求/进度/结果） | ❌ | 每回合一条记录可排障；位置/字段按 D5 |
-| O3 | 少量 metrics/计数器（D5 §5） | ❌ | 设计定义的 5 类计数；`/meta` 或日志可见 |
-| O4 | 排障入口（D5 §6） | 🟡 `/meta` 部分字段 | 设计入口齐全（不建面板） |
+| O1 | 轻量 OTel trace + traceparent 传播（D5 §3；D2 §6） | ❌ 形状已定（obs-shape §3） | root span/传播/落盘按 obs-shape；一次回合 trace_id 串联 |
+| O2 | turn 记录（D5 §4） | ❌ 形状已定（obs-shape §4） | logs/turns JSONL start/end + toolCalls + outcome |
+| O3 | 少量 metrics（D5 §5） | ❌ 形状已定（obs-shape §5） | metrics.jsonl 周期快照 |
+| O4 | 排障入口（D5 §6） | 🟡 形状已定（obs-shape §1） | /meta obs 路径齐全 + 设置页展示 |
 
 ## 5. Bug / 一致性（B6）
 
@@ -142,4 +144,5 @@
 | 2026-12-10 | B8/T3 完成：v1 fixture→v2 迁移 E2E 通过 |
 | 2026-12-10 | audit 切片全部收到（backend/runtime/frontend）；Q1–Q16 裁定落表；B1 实现中 |
 | 2026-12-10 | B8/T4 进行：E1/E2/E4 断言补齐并绿（E2 加 seq/持久化、E4 加 decision 唯一与投递）；E3 主体对齐 |
+| 2026-12-10 | D5 obs 形状发布（[`obs-shape.md`](obs-shape.md)）；runtime Part2 落地（AgentSpec/prompt 注入/worktree cwd/requestId 去重/DSH 版本 pin，单测+race 绿） |
 | 2026-12-10 | **外部阻塞 Q7**：本机无 pi CLI 与 provider key，Pi 真机验证需 boss 提供环境或批准例外 |
