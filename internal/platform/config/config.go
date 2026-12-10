@@ -14,10 +14,19 @@ import (
 
 // Config is the instance configuration.
 type Config struct {
-	Server  Server  `toml:"server" json:"server"`
-	Obs     Obs     `toml:"obs" json:"obs"`
-	MCP     MCP     `toml:"mcp" json:"mcp"`
-	Autogit Autogit `toml:"autogit" json:"autogit"`
+	Server   Server   `toml:"server" json:"server"`
+	Obs      Obs      `toml:"obs" json:"obs"`
+	MCP      MCP      `toml:"mcp" json:"mcp"`
+	Delivery Delivery `toml:"delivery" json:"delivery"`
+	Autogit  Autogit  `toml:"autogit" json:"autogit"`
+}
+
+// Delivery holds delivery queue settings (D3 §5 delivery.windowMs/batchLimit).
+type Delivery struct {
+	WindowMs       int `toml:"window_ms" json:"windowMs"`
+	BatchLimit     int `toml:"batch_limit" json:"batchLimit"`
+	RetryMax       int `toml:"retry_max" json:"retryMax"`
+	RetryBackoffMs int `toml:"retry_backoff_ms" json:"retryBackoffMs"`
 }
 
 // Server holds the HTTP listener settings.
@@ -55,8 +64,9 @@ func Default() Config {
 			RetentionDays: 7,
 			MaxTotalMB:    500,
 		},
-		MCP:     MCP{ToolTimeoutMs: 30000},
-		Autogit: Autogit{Enabled: true, DebounceMs: 5000},
+		MCP:      MCP{ToolTimeoutMs: 30000},
+		Delivery: Delivery{WindowMs: 1000, BatchLimit: 20, RetryMax: 3, RetryBackoffMs: 200},
+		Autogit:  Autogit{Enabled: true, DebounceMs: 5000},
 	}
 }
 
@@ -76,6 +86,12 @@ max_total_mb = 500
 
 [mcp]
 tool_timeout_ms = 30000
+
+[delivery]
+window_ms = 1000
+batch_limit = 20
+retry_max = 3
+retry_backoff_ms = 200
 
 [autogit]
 enabled = true
@@ -171,6 +187,18 @@ func (c *Config) Validate() error {
 	}
 	if c.Autogit.DebounceMs < 0 {
 		return fmt.Errorf("autogit.debounce_ms must be >= 0")
+	}
+	if c.Delivery.WindowMs < 0 {
+		return fmt.Errorf("delivery.window_ms must be >= 0")
+	}
+	if c.Delivery.BatchLimit < 1 {
+		return fmt.Errorf("delivery.batch_limit must be >= 1")
+	}
+	if c.Delivery.RetryMax < 0 {
+		return fmt.Errorf("delivery.retry_max must be >= 0")
+	}
+	if c.Delivery.RetryBackoffMs < 0 {
+		return fmt.Errorf("delivery.retry_backoff_ms must be >= 0")
 	}
 	return nil
 }

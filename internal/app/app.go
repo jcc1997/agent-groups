@@ -42,36 +42,44 @@ type Deps struct {
 	MCPToolTimeout time.Duration
 	// MCPQPS is the per-agent tool-call rate limit (D3: 10 QPS default).
 	MCPQPS int
-	Logger *slog.Logger
+	// DeliveryBatchLimit / DeliveryRetryMax / DeliveryRetryBackoff implement
+	// D3 §2.6 delivery batching + retry (config [delivery]).
+	DeliveryBatchLimit   int
+	DeliveryRetryMax     int
+	DeliveryRetryBackoff time.Duration
+	Logger               *slog.Logger
 }
 
 // App is the application service root.
 type App struct {
-	store           ports.Store
-	runtime         runtime.Port
-	bus             *events.Bus
-	detector        ports.RuntimeDetector
-	knowledge       ports.Knowledge
-	boards          ports.BoardStore
-	docker          ports.DockerRunner
-	git             ports.GitCommitter
-	workspace       ports.WorkspaceManager
-	buildSem        chan struct{}
-	containerPortMu sync.Mutex
-	execSem         chan struct{}
-	idemMu          sync.Mutex
-	idem            map[string]string
-	dataDir         string
-	version         string
-	mcpURL          string
-	window          time.Duration
-	obsEnabled      bool
-	mcpToolTimeout  time.Duration
-	mcpQPS          int
-	rateMu          sync.Mutex
-	rateWindows     map[string][]time.Time
-	startedAt       time.Time
-	log             *slog.Logger
+	store                ports.Store
+	runtime              runtime.Port
+	bus                  *events.Bus
+	detector             ports.RuntimeDetector
+	knowledge            ports.Knowledge
+	boards               ports.BoardStore
+	docker               ports.DockerRunner
+	git                  ports.GitCommitter
+	workspace            ports.WorkspaceManager
+	buildSem             chan struct{}
+	containerPortMu      sync.Mutex
+	execSem              chan struct{}
+	idemMu               sync.Mutex
+	idem                 map[string]string
+	dataDir              string
+	version              string
+	mcpURL               string
+	window               time.Duration
+	obsEnabled           bool
+	mcpToolTimeout       time.Duration
+	mcpQPS               int
+	batchLimit           int
+	deliveryRetryMax     int
+	deliveryRetryBackoff time.Duration
+	rateMu               sync.Mutex
+	rateWindows          map[string][]time.Time
+	startedAt            time.Time
+	log                  *slog.Logger
 
 	dispatcher *deliveryDispatcher
 
@@ -119,31 +127,34 @@ func New(d Deps) *App {
 		logger = slog.Default()
 	}
 	a := &App{
-		store:          d.Store,
-		runtime:        rt,
-		bus:            bus,
-		detector:       d.Detector,
-		knowledge:      d.Knowledge,
-		boards:         d.Boards,
-		docker:         d.Docker,
-		git:            d.Git,
-		workspace:      d.Workspace,
-		buildSem:       make(chan struct{}, 1),
-		execSem:        make(chan struct{}, 2),
-		idem:           map[string]string{},
-		dataDir:        d.DataDir,
-		version:        d.Version,
-		mcpURL:         d.MCPURL,
-		window:         window,
-		obsEnabled:     d.ObsEnabled,
-		mcpToolTimeout: d.MCPToolTimeout,
-		mcpQPS:         d.MCPQPS,
-		rateWindows:    map[string][]time.Time{},
-		startedAt:      time.Now().UTC(),
-		log:            logger,
-		inflight:       map[string]map[string]bool{},
-		turns:          map[string]*turnState{},
-		e2eFakeRuntime: os.Getenv("AG_E2E_FAKE_RUNTIME") == "1",
+		store:                d.Store,
+		runtime:              rt,
+		bus:                  bus,
+		detector:             d.Detector,
+		knowledge:            d.Knowledge,
+		boards:               d.Boards,
+		docker:               d.Docker,
+		git:                  d.Git,
+		workspace:            d.Workspace,
+		buildSem:             make(chan struct{}, 1),
+		execSem:              make(chan struct{}, 2),
+		idem:                 map[string]string{},
+		dataDir:              d.DataDir,
+		version:              d.Version,
+		mcpURL:               d.MCPURL,
+		window:               window,
+		obsEnabled:           d.ObsEnabled,
+		mcpToolTimeout:       d.MCPToolTimeout,
+		mcpQPS:               d.MCPQPS,
+		batchLimit:           clampBatchLimit(d.DeliveryBatchLimit),
+		deliveryRetryMax:     d.DeliveryRetryMax,
+		deliveryRetryBackoff: d.DeliveryRetryBackoff,
+		rateWindows:          map[string][]time.Time{},
+		startedAt:            time.Now().UTC(),
+		log:                  logger,
+		inflight:             map[string]map[string]bool{},
+		turns:                map[string]*turnState{},
+		e2eFakeRuntime:       os.Getenv("AG_E2E_FAKE_RUNTIME") == "1",
 	}
 	a.dispatcher = newDeliveryDispatcher(a)
 	return a
@@ -249,6 +260,13 @@ func (a *App) Meta(ctx context.Context) (shared.MetaOutput, error) {
 // ----- helpers -----
 
 func nowString() string { return time.Now().UTC().Format(time.RFC3339) }
+
+func clampBatchLimit(limit int) int {
+	if limit <= 0 {
+		return 20
+	}
+	return limit
+}
 
 func jsonString(v any) string {
 	raw, err := json.Marshal(v)

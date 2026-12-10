@@ -40,13 +40,13 @@
 | N6 | `room_enter`（D3 §2.1） | ✅ subscriptions 活跃房间指针 + whoami/room_read/room_say 默认房间（team_test） | catchingUp 状态机归 H5 | B3 done |
 | N7 | `task_assign/status/note`（D3 §2.1） | ✅ 3 工具 + task_notes + blocked reason（app 测试） | 保持 | B3 done |
 | N8 | project 工具契约回写（D3 无 project_*，实现多 4 个） | 🟡 已裁定保留（Q8），D3 as-built 回写待做 | D3 文档更新 | 文档 / lead |
-| N9 | workspace：项目仓库 clone/init、worktree 生命周期（D1 §3.2 workspace；D3 §2.1.1 "infra 管理，不暴露工具"） | ❌ 未实现（无 workspace 包/端口/表） | `<data>/workspaces/<project>/<task>` worktree 创建/清理；agent cwd = worktree；失败语义+单测 | B2 / task-17 |
-| N10 | 一个 agent 一个 worktree；容器端口不冲突；容器/镜像 9 工具（D1 workspace） | 🟡 容器 9 工具在，worktree/端口管理缺失 | worktree 与容器/端口生命周期绑定；9 工具测试 | B2 / task-17 |
-| N11 | 容器 `mount/clone` 真实语义（D3 §2.1 container_create） | 🟡 只落库（mode/ref 存了不生效） | 真实 docker 下 mount（bind）与 clone（worktree）生效；fake 覆盖测试 | B2 / task-17 |
-| N12 | 前端：团队/niuma 管理、房间切换、workspace/branch 展示（D1 UI；D6 §7.4） | 🟡 前端已实现（mock 验证），待真实 hub 复跑（task-15 Part3） | 真实 hub 复跑 + E2E testid | task-15 |
-| N13 | Leader 配置页：runtime/model/角色模板/prompt/skills/工具与权限/团队（Stage1 leader-config） | 🟡 前端已实现 5 分区 + PATCH（mock 验证），待真实 hub 复跑 | 真实 hub 保存/继承显示 + testid | task-15 |
-| N14 | boss 取消/重开需求（Stage1 16；D3 §3.2） | ✅ cancel/reopen API + requirement_update 禁止直接置 accepted/closed（team_test/hub 测试） | 保持 | B3 done |
-| N15 | D2 §8.1 no_reply/未回复提醒链路 | 🟡 后端 lastTurn/提醒/状态完成（app 测试）；前端 badge/retry 已实现（mock），待真实 hub 复跑 | 真实链路 + 前端验证 | task-13 done / task-15 复跑 |
+| N9 | workspace：项目仓库 clone/init、worktree 生命周期（D1 §3.2；D3 §2.1.1） | ✅ v3 迁移 repo_url/default_branch；`internal/infra/workspace` init/clone、worktree agent/<id>、idempotent/prune/remove；StartAgent/worker_spawn cwd=worktree | archive 清理已覆盖 | B2 done |
+| N10 | 一个 agent 一个 worktree；容器端口不冲突；容器/镜像 9 工具（D1 workspace） | ✅ worktree 绑定 agent config/workspace 字段；container 端口从 project container_config 分配 + 冲突 409；9 工具测试 | 保持 | B2 done |
+| N11 | 容器 `mount/clone` 真实语义（D3 §2.1 container_create） | ✅ mount=bind repo；clone=docker cp 自包含；fake runs 记录 + real docker 校验；失败清理半成品 | 保持 | B2 done |
+| N12 | 前端：团队/niuma 管理、房间切换、workspace/branch 展示（D1 UI；D6 §7.4） | ✅ 真实 hub 验证 + E2E `13-team-ui.spec.mjs`（创建/停止/启动/配置/workspace）+ work 房隐藏 | 保持 | done |
+| N13 | Leader 配置页（Stage1 leader-config） | ✅ 真实 hub 验证：5 分区+8 skills+自定义 skill+权限+继承显示+保存（E2E 团队 UI 覆盖配置页入口/保存） | 保持 | done |
+| N14 | boss 取消/重开需求（Stage1 16；D3 §3.2） | 🟡 后端 API ✅；前端入口未做（task-23） | 前端 UI + E2E | task-23 |
+| N15 | D2 §8.1 未回复链路 | ✅ 后端 lastTurn/提醒（app 测试）+ 前端真实 hub 验证（SSE 驱动 badge/重试重发） | 保持 | done |
 | N16 | 配置审计/版本/回滚（Stage1 17 §8） | 🟡 `agent_config_audits` 有写入，无查询/回滚 API | 查询/回滚 API + 前端可见 | task-20 |
 
 ## 3. 可靠性 / 硬化（B4）
@@ -107,7 +107,7 @@
 | # | 条目 | 现状 | 完成定义 |
 |---|---|---|---|
 | T1 | E2E 跑内嵌 SPA（D6 §5.2） | ✅ `test/e2e/tests/10-embedded-spa.spec.mjs` 已验证 index/assets/深路由/API 404/真实浏览器登录 | 保持绿色 |
-| T2 | E2E 团队场景（D6 §5.2；D1） | ✅ `test/e2e/tests/12-team.spec.mjs` 通过（worker_spawn→双向投递→work 房 403→验收停团队→需求 accepted） | 保持 |
+| T2 | E2E 团队场景（D6 §5.2；D1） | ✅ `12-team.spec.mjs`（API/团队/验收停团队）+ `13-team-ui.spec.mjs`（配置页创建 niuma/停止/启动/配置保存）通过 | 保持 |
 | T3 | E9 旧 fixture 迁移（D6 §5.2） | ✅ `test/e2e/tests/11-migration-upgrade.spec.mjs`：v1 schema+user_version=1 fixture → 新二进制迁移 v2，旧项目数据可读 | 保持绿色 |
 | T4 | E3/E4/E5/E10 断言对齐 D6 设计 | 🟡 E1/E2/E4 已按 D6 补齐断言并通过；E3 主体对齐；E5 待团队场景；E10 已对齐 | 全部对齐并通过 |
 | T5 | CI 两段门禁（D6 §5） | 🟡 本地门禁已提供：`make check`（gofmt/vet/单元/前端 typecheck）、`make e2e`（build+Playwright）；无远端 CI runner | 接入任意 CI 平台即可复用这两个 target（需 boss 决定是否本轮接入） |
@@ -148,4 +148,5 @@
 | 2026-12-10 | B1/B3/B6 落地（团队/room_enter/task 工具/需求 cancel-reopen/未回复后端/小修）；runtime Part3（traceparent/日志路径/DSH 断线队列）绿；E2E 13/13（含 T2 团队、T1 内嵌 SPA、T3 迁移） |
 | 2026-12-10 | 下一步：B2 workspace（product）→ B4 硬化；frontend 真实 hub 复跑团队 UI |
 | 2026-12-10 | B4 快赢落地：H1 锁/H2 超时/H3 QPS/H4 session/H6 SSE resync/H10 Origin/H11 hub.log；PR gate+E2E 13 绿；B2 workspace 开工 |
+| 2026-12-10 | B2 workspace 完成（repo init/clone、worktree、runtime cwd、mount/clone、端口分配）；frontend 真实 hub 团队/配置/未回复验证完成；E2E 新增 12-team、13-team-ui（14 用例待全跑） |
 | 2026-12-10 | **外部阻塞 Q7**：本机无 pi CLI 与 provider key，Pi 真机验证需 boss 提供环境或批准例外 |

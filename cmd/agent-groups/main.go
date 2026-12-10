@@ -169,22 +169,25 @@ func runHub(args []string) error {
 
 	store := db.NewStore()
 	application := app.New(app.Deps{
-		Store:          store,
-		Runtime:        manager,
-		Detector:       detect.New(),
-		Knowledge:      files.NewKnowledgeWriter(dataDir),
-		Boards:         boards.New(dataDir),
-		Docker:         dockerRunner,
-		Git:            committer,
-		Workspace:      workspace.New(dataDir, slog.Default()),
-		ObsEnabled:     cfg.Obs.Enabled,
-		MCPToolTimeout: time.Duration(cfg.MCP.ToolTimeoutMs) * time.Millisecond,
-		MCPQPS:         defaultMCPQPS,
-		DataDir:        dataDir,
-		Version:        version,
-		MCPURL:         mcpURL,
-		DeliveryWindow: 0, // default delivery.windowMs (1000ms)
-		Logger:         slog.Default(),
+		Store:                store,
+		Runtime:              manager,
+		Detector:             detect.New(),
+		Knowledge:            files.NewKnowledgeWriter(dataDir),
+		Boards:               boards.New(dataDir),
+		Docker:               dockerRunner,
+		Git:                  committer,
+		Workspace:            workspace.New(dataDir, slog.Default()),
+		ObsEnabled:           cfg.Obs.Enabled,
+		MCPToolTimeout:       time.Duration(cfg.MCP.ToolTimeoutMs) * time.Millisecond,
+		MCPQPS:               defaultMCPQPS,
+		DataDir:              dataDir,
+		Version:              version,
+		MCPURL:               mcpURL,
+		DeliveryWindow:       time.Duration(cfg.Delivery.WindowMs) * time.Millisecond,
+		DeliveryBatchLimit:   cfg.Delivery.BatchLimit,
+		DeliveryRetryMax:     cfg.Delivery.RetryMax,
+		DeliveryRetryBackoff: time.Duration(cfg.Delivery.RetryBackoffMs) * time.Millisecond,
+		Logger:               slog.Default(),
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
