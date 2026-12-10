@@ -202,6 +202,45 @@ func (c *conn) UpdateDelivery(ctx context.Context, id, status, appliedMode strin
 	return err
 }
 
+// FinalizeDelivery sets the terminal status without incrementing attempts.
+func (c *conn) FinalizeDelivery(ctx context.Context, id, status, appliedMode, lastError string) error {
+	_, err := c.exec(ctx,
+		`UPDATE deliveries SET status = ?, applied_mode = CASE WHEN ? = '' THEN applied_mode ELSE ? END, last_error = ? WHERE id = ?`,
+		status, appliedMode, appliedMode, nullable(lastError), id)
+	return err
+}
+
+// ListDeliveriesByStatus returns deliveries for restart recovery (oldest first).
+func (c *conn) ListDeliveriesByStatus(ctx context.Context, status string, limit int) ([]shared.Delivery, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	rows, err := c.query(ctx,
+		`SELECT id, agent_id, room_id, thread_root_id, message_ids, requested_mode, applied_mode, degraded, status, attempts, last_error, created_at
+		 FROM deliveries WHERE status = ? ORDER BY created_at LIMIT ?`, status, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []shared.Delivery{}
+	for rows.Next() {
+		var d shared.Delivery
+		var threadRoot, applied, lastErr sql.NullString
+		var degraded int
+		err := rows.Scan(&d.ID, &d.AgentID, &d.RoomID, &threadRoot, &d.MessageIDs, &d.RequestedMode,
+			&applied, &degraded, &d.Status, &d.Attempts, &lastErr, &d.CreatedAt)
+		if err != nil {
+			return nil, err
+		}
+		d.ThreadRootID = nullString(threadRoot)
+		d.AppliedMode = nullString(applied)
+		d.Degraded = degraded != 0
+		d.LastError = nullString(lastErr)
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
 func boolInt(b bool) int {
 	if b {
 		return 1

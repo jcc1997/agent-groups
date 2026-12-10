@@ -106,6 +106,62 @@ func (c *Committer) Checkpoint(ctx context.Context, trigger string) error {
 	return c.commit(ctx, trigger, "checkpoint")
 }
 
+// StartScheduler runs the daily snapshot + `git gc --auto` maintenance loop
+// (D4 §3.1/§3.3; B4 H8). The goroutine stops when ctx is cancelled.
+func (c *Committer) StartScheduler(ctx context.Context, interval time.Duration) (wait func()) {
+	if !c.enabled {
+		return func() {}
+	}
+	if interval <= 0 {
+		interval = 24 * time.Hour
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := c.DailySnapshot(ctx); err != nil {
+					c.log.Warn("daily auto-git snapshot failed", "error", err)
+				}
+				if err := c.GCAuto(ctx); err != nil {
+					c.log.Warn("auto-git gc failed", "error", err)
+				}
+			}
+		}
+	}()
+	return func() { <-done }
+}
+
+// DailySnapshot commits file data with the daily trigger (D4 §3.1).
+func (c *Committer) DailySnapshot(ctx context.Context) error {
+	return c.commit(ctx, "daily snapshot", "")
+}
+
+// GCAuto runs `git gc --auto` in the data-dir repo (D4 §3.3).
+func (c *Committer) GCAuto(ctx context.Context) error {
+	if !c.enabled {
+		return nil
+	}
+	git, err := c.gitPath()
+	if err != nil {
+		return err
+	}
+	if !isGitRepo(c.dir) {
+		return nil
+	}
+	c.commitMu.Lock()
+	defer c.commitMu.Unlock()
+	runCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	_, err = c.runGit(runCtx, git, "gc", "--auto")
+	return err
+}
+
 // Close flushes a pending debounced commit (hub shutdown path).
 func (c *Committer) Close() {
 	c.mu.Lock()

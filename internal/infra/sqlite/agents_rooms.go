@@ -408,6 +408,19 @@ func (c *conn) MessagesByClientIDs(ctx context.Context, ids []string) ([]shared.
 	return scanMessages(rows)
 }
 
+// MessagesByIDs loads messages by id (delivery recovery path).
+func (c *conn) MessagesByIDs(ctx context.Context, ids []string) ([]shared.Message, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	ph, args := inPlaceholders(ids)
+	rows, err := c.query(ctx, `SELECT `+messageColumns+` FROM messages WHERE id IN (`+ph+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	return scanMessages(rows)
+}
+
 func (c *conn) MessagesAfter(ctx context.Context, roomID, threadRootID string, afterSeq int64, limit int) ([]shared.Message, error) {
 	var rows *sql.Rows
 	var err error

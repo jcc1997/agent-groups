@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -78,5 +79,30 @@ func TestSplitStatementsDropsCommentOnlyChunks(t *testing.T) {
 	stmts := splitStatements("-- header\n\nCREATE TABLE a (id TEXT);\n-- trailer\n")
 	if len(stmts) != 1 {
 		t.Fatalf("statements = %d, want 1 (%v)", len(stmts), stmts)
+	}
+}
+
+func TestMigrationCreatesDatabaseSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "hub.db")
+	db, err := openWithMigrations(path, migrations[:2])
+	if err != nil {
+		t.Fatalf("first open: %v", err)
+	}
+	if v, _ := db.SchemaVersion(); v != 2 {
+		t.Fatalf("fixture user_version = %d, want 2", v)
+	}
+	_ = db.Close()
+
+	upgraded, err := Open(path)
+	if err != nil {
+		t.Fatalf("upgrade open: %v", err)
+	}
+	if v, _ := upgraded.SchemaVersion(); v != LatestVersion {
+		t.Fatalf("user_version = %d, want %d", v, LatestVersion)
+	}
+	_ = upgraded.Close()
+	if _, err := os.Stat(path + ".bak"); err != nil {
+		t.Fatalf("pre-migration .bak missing: %v", err)
 	}
 }

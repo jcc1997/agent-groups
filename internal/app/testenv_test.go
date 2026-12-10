@@ -20,11 +20,13 @@ import (
 
 // fakeRuntime implements runtime.Port for application-layer tests.
 type fakeRuntime struct {
-	mu     sync.Mutex
-	spawns map[string]runtime.AgentSpec
-	sends  []fakeSend
-	stops  []string
-	events chan runtime.Event
+	mu       sync.Mutex
+	spawns   map[string]runtime.AgentSpec
+	sends    []fakeSend
+	stops    []string
+	events   chan runtime.Event
+	attempts map[string]int
+	sendErr  error
 }
 
 type fakeSend struct {
@@ -34,7 +36,19 @@ type fakeSend struct {
 }
 
 func newFakeRuntime() *fakeRuntime {
-	return &fakeRuntime{spawns: map[string]runtime.AgentSpec{}, events: make(chan runtime.Event, 64)}
+	return &fakeRuntime{spawns: map[string]runtime.AgentSpec{}, events: make(chan runtime.Event, 64), attempts: map[string]int{}}
+}
+
+func (f *fakeRuntime) setSendErr(err error) {
+	f.mu.Lock()
+	f.sendErr = err
+	f.mu.Unlock()
+}
+
+func (f *fakeRuntime) attemptsFor(agentID string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.attempts[agentID]
 }
 
 func (f *fakeRuntime) Spawn(_ context.Context, spec runtime.AgentSpec) error {
@@ -47,8 +61,15 @@ func (f *fakeRuntime) Spawn(_ context.Context, spec runtime.AgentSpec) error {
 
 func (f *fakeRuntime) Send(_ context.Context, agentID, text string, mode runtime.Mode) (runtime.Mode, error) {
 	f.mu.Lock()
-	f.sends = append(f.sends, fakeSend{agentID: agentID, text: text, mode: mode})
+	f.attempts[agentID]++
+	err := f.sendErr
+	if err == nil {
+		f.sends = append(f.sends, fakeSend{agentID: agentID, text: text, mode: mode})
+	}
 	f.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
 	return mode, nil
 }
 

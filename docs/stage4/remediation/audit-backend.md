@@ -255,3 +255,16 @@ D3 51 = 已实现 48 + 本轮补齐 8（worker_spawn/list/stop/config、room_ent
 - H10 Origin：`originAllowed`（loopback/配置 host；无 Origin 允许；跨域 403）；测试 `TestOriginCheckRejectsCrossOrigin`。
 - H11 hub.log：`internal/platform/obs`（RotatingWriter 20MB×5/7d/500MB、Handler 注入 component/agent_id/trace_id/span_id 并脱敏 token/secret/api_key/authorization/password/cookie；Setup 文件+stderr）；main 使用；`/meta.obs` 全路径（obs-shape §1）；测试 `obs_test.go` ×3 + `TestMetaObsBlock`。
 - 仍未完成：H5 delivery 持久化/重试/batchLimit/window 接线；H9 DB `.bak`；H7 tmp/log 清理；H8 git 每日快照/gc；B5 turn 记录/traces/metrics（obs-shape §3–§5）。
+
+## 17. 整改记录：H5 delivery 可靠性 + H9 DB `.bak` + H7 tmp/log 清理 + H8 git 快照/gc（2026-12-10）
+
+- H5 delivery（D1 delivery/D3 §2.6，gap H5）：
+  - 配置接线：`config.toml` 新增 `[delivery] window_ms=1000,batch_limit=20,retry_max=3,retry_backoff_ms=200`（`internal/platform/config`），main → `app.Deps.{DeliveryWindow,DeliveryBatchLimit,DeliveryRetryMax,DeliveryRetryBackoff}`。
+  - batchLimit：`internal/app/delivery.go:deliverBatch` 对超限批次按 20 拆分多个信封（首块携带 notices/system，其余仅消息）；测试 `internal/app/delivery_test.go:TestDeliveryBatchLimitSplitsEnvelopes`。
+  - 重试：`deliverChunk`→`sendWithRetry` 稳定 requestId（优先 `Manager.SendWithRequestID`，重试不产生重复回合），退避 `retry_backoff_ms*attempt`；每次失败 `UpdateDelivery(queued,last_error)` 累加 attempts，成功/最终失败 `FinalizeDelivery`（不重复累加）；最终失败发布 `delivery.failed`。测试 `TestDeliveryRetryFailsAfterAttempts`（attempts=2、status=failed、无成功 send）。
+  - 持久化/重启恢复：`App.Start` → `recoverQueuedDeliveries`（`ports.ListDeliveriesByStatus("queued")` + `MessagesByIDs` 按原顺序重建批次 → 旧行标 failed("recovered … requeued") → dispatcher 立即重投，at-least-once）。测试 `TestDeliveryRecoveredAfterRestart`。
+- H9 迁移前 DB `.bak`（D4 §2.3/§3.4）：`internal/infra/sqlite/db.go:openWithMigrations` 在 `current>0 && current<LatestVersion` 时 `PRAGMA wal_checkpoint(TRUNCATE)` 后复制 `hub.db`→`hub.db.bak`（0600，非 git；失败仅 Warn）；测试 `migrations_test.go:TestMigrationCreatesDatabaseSnapshot`（v2 fixture→Open→v3 且 .bak 存在）。
+- H7 tmp/日志清理（D3 §2.2/D4 §5.4）：`internal/app/maintenance.go`（启动即跑 + 每小时）：`<data>/agents/*/work/.agent-groups/tmp` 按 `[tmp] retention_days`（默认 7）整目录删除 + 单 agent `max_per_agent_mb`（默认 200，最旧优先）；`<data>/logs/{images,execs}` 与 `<data>/obs` 过期 `.log/.jsonl` 清理；测试 `maintenance_test.go`（旧 tmp 清理/新 tmp 保留/旧日志清理/200MB→1MB 预算淘汰最旧）。
+- H8 git 每日快照/gc（D4 §3.1/§3.3）：`internal/infra/autogit`：`DailySnapshot`（trigger=daily snapshot）、`GCAuto`（`git gc --auto`）、`StartScheduler(ctx,interval)`（24h，返回 wait；main 启动 + defer wait）；测试 `TestAutoGitDailySnapshotAndGC`（snapshot commit/ gc auto / 短间隔调度至少两次 daily commit；可停止避免 TempDir 竞态）。
+- B1/B2 投影修（frontend 反馈）：leader detail 顶层 `inherited`（`inheritedLeaderFlags`）与 `effectiveConfig.customSkills`（`applyConfig` 合并 customSkills，去掉 EffectiveNiuma 重复拼接）；`Agent` 投影新增顶层 `roleTemplate/language`（niuma 列表/详情对称）；`AgentDetail.Inherited` 始终按非空输出。
+- 仍缺（B5，需确认依赖路线）：obs-shape §3 traces（OTel SDK + `obs/traces.jsonl`，需 go.mod 依赖或自研 W3C trace JSONL exporter）、§4 turn 记录写盘（`logs/turns/<agentId>/<date>.jsonl` start/end + toolCalls 摘要）、§5 metrics 10s 快照（`obs/metrics.jsonl`）。/meta.obs 路径与 hub.log 已就绪。

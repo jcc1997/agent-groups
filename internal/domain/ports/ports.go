@@ -43,6 +43,7 @@ type Queries interface {
 	InsertMessage(ctx context.Context, m shared.Message) error
 	MessagesByClientIDs(ctx context.Context, ids []string) ([]shared.Message, error)
 	MessagesAfter(ctx context.Context, roomID, threadRootID string, afterSeq int64, limit int) ([]shared.Message, error)
+	MessagesByIDs(ctx context.Context, ids []string) ([]shared.Message, error)
 	GetMessage(ctx context.Context, id string) (shared.Message, bool, error)
 	DecisionForRef(ctx context.Context, refID string) (shared.Message, bool, error)
 	CursorGet(ctx context.Context, memberID, scope string) (int64, error)
@@ -65,6 +66,8 @@ type Queries interface {
 	MarkNoticesDelivered(ctx context.Context, ids []string, deliveredAt string) error
 	InsertDelivery(ctx context.Context, d shared.Delivery) error
 	UpdateDelivery(ctx context.Context, id, status, appliedMode string, degraded bool, lastError string) error
+	ListDeliveriesByStatus(ctx context.Context, status string, limit int) ([]shared.Delivery, error)
+	FinalizeDelivery(ctx context.Context, id, status, appliedMode, lastError string) error
 
 	// ----- work -----
 	CreateProject(ctx context.Context, p shared.Project) error

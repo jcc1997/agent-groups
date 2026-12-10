@@ -18,7 +18,14 @@ type Config struct {
 	Obs      Obs      `toml:"obs" json:"obs"`
 	MCP      MCP      `toml:"mcp" json:"mcp"`
 	Delivery Delivery `toml:"delivery" json:"delivery"`
+	Tmp      Tmp      `toml:"tmp" json:"tmp"`
 	Autogit  Autogit  `toml:"autogit" json:"autogit"`
+}
+
+// Tmp holds tool-output tmp directory retention (D3 §5 tmp.*).
+type Tmp struct {
+	RetentionDays int `toml:"retention_days" json:"retentionDays"`
+	MaxPerAgentMB int `toml:"max_per_agent_mb" json:"maxPerAgentMB"`
 }
 
 // Delivery holds delivery queue settings (D3 §5 delivery.windowMs/batchLimit).
@@ -66,6 +73,7 @@ func Default() Config {
 		},
 		MCP:      MCP{ToolTimeoutMs: 30000},
 		Delivery: Delivery{WindowMs: 1000, BatchLimit: 20, RetryMax: 3, RetryBackoffMs: 200},
+		Tmp:      Tmp{RetentionDays: 7, MaxPerAgentMB: 200},
 		Autogit:  Autogit{Enabled: true, DebounceMs: 5000},
 	}
 }
@@ -92,6 +100,10 @@ window_ms = 1000
 batch_limit = 20
 retry_max = 3
 retry_backoff_ms = 200
+
+[tmp]
+retention_days = 7
+max_per_agent_mb = 200
 
 [autogit]
 enabled = true
@@ -199,6 +211,12 @@ func (c *Config) Validate() error {
 	}
 	if c.Delivery.RetryBackoffMs < 0 {
 		return fmt.Errorf("delivery.retry_backoff_ms must be >= 0")
+	}
+	if c.Tmp.RetentionDays < 1 {
+		return fmt.Errorf("tmp.retention_days must be >= 1")
+	}
+	if c.Tmp.MaxPerAgentMB < 1 {
+		return fmt.Errorf("tmp.max_per_agent_mb must be >= 1")
 	}
 	return nil
 }

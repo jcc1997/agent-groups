@@ -32,6 +32,18 @@ func TestWriteDefaultThenLoad(t *testing.T) {
 	}
 }
 
+func TestDeliveryDefaultsAndValidation(t *testing.T) {
+	cfg := Default()
+	if cfg.Delivery.WindowMs != 1000 || cfg.Delivery.BatchLimit != 20 || cfg.Delivery.RetryMax != 3 || cfg.Delivery.RetryBackoffMs != 200 {
+		t.Fatalf("delivery defaults = %+v", cfg.Delivery)
+	}
+	bad := Default()
+	bad.Delivery.BatchLimit = 0
+	if err := bad.Validate(); err == nil {
+		t.Fatalf("batch_limit 0 must be rejected")
+	}
+}
+
 func TestLoadReportsUnknownKeys(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.toml")

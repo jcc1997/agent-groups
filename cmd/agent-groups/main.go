@@ -187,12 +187,16 @@ func runHub(args []string) error {
 		DeliveryBatchLimit:   cfg.Delivery.BatchLimit,
 		DeliveryRetryMax:     cfg.Delivery.RetryMax,
 		DeliveryRetryBackoff: time.Duration(cfg.Delivery.RetryBackoffMs) * time.Millisecond,
+		TmpRetentionDays:     cfg.Tmp.RetentionDays,
+		TmpMaxPerAgentMB:     cfg.Tmp.MaxPerAgentMB,
 		Logger:               slog.Default(),
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	application.Start(ctx)
+	stopAutoGitScheduler := committer.StartScheduler(ctx, 24*time.Hour)
+	defer stopAutoGitScheduler()
 
 	srv := hub.New(hub.Deps{Config: cfg, App: application, DataDir: dataDir, Version: version, Logger: slog.Default()})
 	httpSrv := &http.Server{

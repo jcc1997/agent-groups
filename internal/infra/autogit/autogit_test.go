@@ -143,3 +143,43 @@ func TestAutoGitCheckpointAndDisabled(t *testing.T) {
 		t.Fatalf("disabled committer created a git repo")
 	}
 }
+
+func TestAutoGitDailySnapshotAndGC(t *testing.T) {
+	gitAvailable(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a"), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	c := New(dir, true, 5*time.Millisecond, nil)
+	if err := c.DailySnapshot(context.Background()); err != nil {
+		t.Fatalf("daily snapshot: %v", err)
+	}
+	log := gitOut(t, dir, "log", "--oneline")
+	if !strings.Contains(log, "auto: daily snapshot") {
+		t.Fatalf("daily log = %q", log)
+	}
+	if err := c.GCAuto(context.Background()); err != nil {
+		t.Fatalf("gc auto: %v", err)
+	}
+	// Scheduler runs snapshot+gc with a short interval; at least one commit appears.
+	if err := os.WriteFile(filepath.Join(dir, "b.txt"), []byte("b"), 0o600); err != nil {
+		t.Fatalf("write b: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	waitScheduler := c.StartScheduler(ctx, 20*time.Millisecond)
+	defer waitScheduler()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		log = gitOut(t, dir, "log", "--oneline")
+		if strings.Contains(log, "b.txt") || strings.Count(log, "daily snapshot") >= 2 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if strings.Count(log, "daily snapshot") < 2 {
+		t.Fatalf("scheduler did not commit daily snapshot: %q", log)
+	}
+	cancel()
+	waitScheduler()
+}

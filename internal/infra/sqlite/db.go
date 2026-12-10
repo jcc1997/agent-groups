@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	_ "embed"
 	"fmt"
+	"log/slog"
+	"os"
 	"strconv"
 	"strings"
 
@@ -28,6 +30,12 @@ type DB struct {
 // Open opens (creating if needed) the database at path and migrates it to the
 // latest schema version.
 func Open(path string) (*DB, error) {
+	return openWithMigrations(path, migrations)
+}
+
+// openWithMigrations is the test seam for upgrade/rollback scenarios (applies
+// an explicit migration prefix).
+func openWithMigrations(path string, migs []migration) (*DB, error) {
 	dsn := "file:" + path +
 		"?_txlock=immediate&_pragma=busy_timeout(5000)" +
 		"&_pragma=journal_mode(WAL)" +
@@ -43,7 +51,14 @@ func Open(path string) (*DB, error) {
 		return nil, fmt.Errorf("ping sqlite: %w", err)
 	}
 	db := &DB{DB: raw}
-	if err := db.Migrate(); err != nil {
+	// H9/D4 §2.3: snapshot the DB file (.bak, not git) before applying pending
+	// migrations so a failed upgrade has a local rollback file.
+	if current, err := db.SchemaVersion(); err == nil && current > 0 && current < LatestVersion {
+		if err := db.snapshotBeforeMigration(path); err != nil {
+			slog.Warn("pre-migration DB snapshot failed", "path", path, "error", err)
+		}
+	}
+	if err := db.migrateWith(migs); err != nil {
 		_ = raw.Close()
 		return nil, err
 	}
@@ -57,6 +72,21 @@ func (db *DB) SchemaVersion() (int, error) {
 		return 0, fmt.Errorf("read user_version: %w", err)
 	}
 	return v, nil
+}
+
+// snapshotBeforeMigration checkpoints WAL and copies hub.db to hub.db.bak.
+func (db *DB) snapshotBeforeMigration(path string) error {
+	if _, err := db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		return fmt.Errorf("wal checkpoint: %w", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read db for snapshot: %w", err)
+	}
+	if err := os.WriteFile(path+".bak", raw, 0o600); err != nil {
+		return fmt.Errorf("write db snapshot: %w", err)
+	}
+	return nil
 }
 
 type migration struct {
@@ -78,6 +108,10 @@ var LatestVersion = migrations[len(migrations)-1].version
 // Migrate applies pending migrations. Each migration runs in a transaction and
 // only advances user_version on success (D4 §2.3).
 func (db *DB) Migrate() error {
+	return db.migrateWith(migrations)
+}
+
+func (db *DB) migrateWith(migs []migration) error {
 	current, err := db.SchemaVersion()
 	if err != nil {
 		return err
@@ -85,7 +119,7 @@ func (db *DB) Migrate() error {
 	if current > LatestVersion {
 		return fmt.Errorf("database schema v%d is newer than supported v%d: upgrade the binary", current, LatestVersion)
 	}
-	for _, m := range migrations {
+	for _, m := range migs {
 		if m.version <= current {
 			continue
 		}

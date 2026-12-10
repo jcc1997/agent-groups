@@ -47,7 +47,10 @@ type Deps struct {
 	DeliveryBatchLimit   int
 	DeliveryRetryMax     int
 	DeliveryRetryBackoff time.Duration
-	Logger               *slog.Logger
+	// TmpRetention / TmpMaxPerAgentMB clean tool-output tmp dirs (D3 §5 tmp.*).
+	TmpRetentionDays int
+	TmpMaxPerAgentMB int
+	Logger           *slog.Logger
 }
 
 // App is the application service root.
@@ -76,6 +79,8 @@ type App struct {
 	batchLimit           int
 	deliveryRetryMax     int
 	deliveryRetryBackoff time.Duration
+	tmpRetentionDays     int
+	tmpMaxPerAgentMB     int
 	rateMu               sync.Mutex
 	rateWindows          map[string][]time.Time
 	startedAt            time.Time
@@ -149,6 +154,8 @@ func New(d Deps) *App {
 		batchLimit:           clampBatchLimit(d.DeliveryBatchLimit),
 		deliveryRetryMax:     d.DeliveryRetryMax,
 		deliveryRetryBackoff: d.DeliveryRetryBackoff,
+		tmpRetentionDays:     d.TmpRetentionDays,
+		tmpMaxPerAgentMB:     d.TmpMaxPerAgentMB,
 		rateWindows:          map[string][]time.Time{},
 		startedAt:            time.Now().UTC(),
 		log:                  logger,
@@ -183,6 +190,12 @@ func (a *App) Start(ctx context.Context) {
 		a.log.Warn("recover async state failed", "error", err)
 	}
 	a.dispatcher.start(runCtx)
+	a.recoverQueuedDeliveries(runCtx)
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		a.maintenanceLoop(runCtx)
+	}()
 	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
