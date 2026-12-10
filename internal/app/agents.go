@@ -113,6 +113,8 @@ func (a *App) GetAgentDetail(ctx context.Context, agentID string) (shared.AgentD
 	}
 	if agent.EffectiveConfig != nil {
 		detail.EffectiveConfig = agent.EffectiveConfig
+	}
+	if len(agent.Inherited) > 0 {
 		detail.Inherited = agent.Inherited
 	}
 	return detail, nil

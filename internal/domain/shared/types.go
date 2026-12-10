@@ -176,6 +176,9 @@ type Agent struct {
 	LastTurn *LastTurn `json:"lastTurn,omitempty"`
 	// Workspace is the agent's project worktree binding (B2 projection).
 	Workspace *WorkspaceBinding `json:"workspace,omitempty"`
+	// RoleTemplate/Language are effective-config projections for list consumers.
+	RoleTemplate string `json:"roleTemplate,omitempty"`
+	Language     string `json:"language,omitempty"`
 }
 
 // WorkspaceBinding is one agent's project worktree binding (B2).
@@ -613,18 +616,18 @@ type Image struct {
 
 // Container is a project container (D4 containers).
 type Container struct {
-	ID        string `json:"id"`
-	DockerID  string `json:"dockerId,omitempty"`
-	ProjectID string `json:"projectId"`
-	ImageID   string `json:"imageId"`
-	Name      string `json:"name,omitempty"`
-	Mode      string `json:"mode"`
-	Ref       string `json:"ref,omitempty"`
-	Status    string `json:"status"`
-	Ports     string `json:"ports"`
-	CreatedBy string `json:"createdBy"`
-	CreatedAt string `json:"createdAt"`
-	UpdatedAt string `json:"updatedAt"`
+	ID        string          `json:"id"`
+	DockerID  string          `json:"dockerId,omitempty"`
+	ProjectID string          `json:"projectId"`
+	ImageID   string          `json:"imageId"`
+	Name      string          `json:"name,omitempty"`
+	Mode      string          `json:"mode"`
+	Ref       string          `json:"ref,omitempty"`
+	Status    string          `json:"status"`
+	Ports     json.RawMessage `json:"ports"`
+	CreatedBy string          `json:"createdBy"`
+	CreatedAt string          `json:"createdAt"`
+	UpdatedAt string          `json:"updatedAt"`
 }
 
 // ContainerExec is one async container_exec (D4 container_execs).

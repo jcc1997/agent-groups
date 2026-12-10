@@ -110,8 +110,21 @@ function applyDetail(detailAgent: Agent, rawConfig: Record<string, unknown>, eff
   prompt.value = effectiveConfig.prompt ?? (typeof rawConfig.prompt === 'string' ? rawConfig.prompt : '')
   roleTemplate.value = effectiveConfig.roleTemplate ?? (typeof rawConfig.roleTemplate === 'string' ? rawConfig.roleTemplate : '')
   inheritLeaderConfig.value = effectiveConfig.inheritLeaderConfig ?? true
-  skills.value = [...(effectiveConfig.skills ?? (Array.isArray(rawConfig.skills) ? rawConfig.skills as string[] : []))]
-  customSkills.value = (effectiveConfig.customSkills ?? []).map((item) => ({ name: item.name, description: item.description ?? '' }))
+  // Hub quirk (reported to backend): leader effectiveConfig may omit
+  // customSkills even though config.customSkills has them; fall back to the raw
+  // config so the editor never hides stored custom skills.
+  const rawSkills = Array.isArray(rawConfig.skills) ? (rawConfig.skills as unknown[]) : []
+  skills.value = [
+    ...(effectiveConfig.skills?.length ? effectiveConfig.skills : rawSkills.map((item) => String(item))),
+  ]
+  const effectiveCustom = effectiveConfig.customSkills ?? []
+  const rawCustom = Array.isArray(rawConfig.customSkills)
+    ? (rawConfig.customSkills as Array<{ name?: string; description?: string }>)
+    : []
+  const mergedCustom = (effectiveCustom.length ? effectiveCustom : rawCustom)
+    .map((item) => ({ name: item.name ?? '', description: item.description ?? '' }))
+    .filter((item) => item.name)
+  customSkills.value = mergedCustom
   const perms = effectiveConfig.permissions ?? {}
   permissions.value = {
     allowCreateNiuma: perms.allowCreateNiuma ?? permissionValue('allowCreateNiuma') ?? true,
@@ -130,7 +143,12 @@ async function load(): Promise<void> {
     await Promise.all([meta.load(), projects.loadProjects()])
     const data = await getAgentDetail(props.leader.id)
     agents.upsert(data.agent)
-    applyDetail(data.agent, data.config, data.effectiveConfig ?? normalizeEffectiveConfig(data.config) ?? {}, data.inherited ?? {})
+    applyDetail(
+      data.agent,
+      data.config,
+      data.effectiveConfig ?? normalizeEffectiveConfig(data.config) ?? {},
+      data.inherited ?? props.leader.inherited ?? {},
+    )
   } catch (cause) {
     error.value = errorMessage(cause)
   } finally {

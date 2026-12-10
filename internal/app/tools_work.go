@@ -757,9 +757,7 @@ func toolTaskAssign(ctx context.Context, a *App, agentID string, raw json.RawMes
 	if err := a.store.UpdateTask(ctx, task); err != nil {
 		return nil, internal(err)
 	}
-	if binding := a.ensureTaskOwnerWorkspace(ctx, owner, task.RequirementID); binding != nil {
-		task.WorkspaceHint = binding.Path
-	}
+	a.ensureTaskOwnerWorkspace(ctx, owner, task.RequirementID)
 	a.audit(ctx, a.store, agentID, "task.assign", task.ID, map[string]any{"ownerAgentId": owner})
 	return task, nil
 }

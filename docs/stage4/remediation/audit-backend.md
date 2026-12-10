@@ -231,3 +231,27 @@ D3 51 = 已实现 48 + 本轮补齐 8（worker_spawn/list/stop/config、room_ent
 - B5 可观测性：读 `docs/stage4/remediation/obs-shape.md` 落地（hub.log/turns/traces/metrics/lastTurn 已备）。
 - B6 剩余：X2 手动关验收房已对齐（本轮）；X6 未用表处置、X7 FTS 新鲜度、X8 白板格式/自动建板。
 - B2 workspace（task-17）：WorktreePath/Branch 字段未传（AgentSpec.WorktreePath 留空，runtime 用 Cwd）；mount/clone 真实语义。
+
+## 16. 整改记录：B2 workspace + B4 首批硬化（2026-12-10）
+
+### 16.1 B2 workspace（migration v3）
+
+- DB：`internal/infra/sqlite/schema_v3.sql`（append-only：`projects.repo_url`、`projects.default_branch`，migration v3）。
+- 仓储：`work_acceptance.go` projectColumns/scan/Create/Update 增加两列；`shared.Project` 增加 `repoUrl/defaultBranch`。
+- 仓库/worktree：`internal/infra/workspace/workspace.go`（`EnsureRepo`：repo_url→clone（tmp+rename）/空→git init+初始 commit；`EnsureWorktree`：`wt/<agentId>` + 分支 `agent/<agentId>`；`RemoveWorktree`/`RemoveProjectWorktrees`；git 命令 120s 超时、GIT_TERMINAL_PROMPT=0）。
+- 端口：`internal/domain/ports/ports.go:WorkspaceManager`。
+- app：`internal/app/workspace.go`（`ensureProjectRepo`、`ensureAgentWorkspace`、`ensureAgentWorkspaceForStart`、`ensureTaskOwnerWorkspace`、`worktreeProjection`、binding 写入 agent_config JSON `workspace{projectId,path,branch}`）；`project_create` 支持 `repoUrl/defaultBranch/containerConfig` 并先建 repo；`project_update archived` 清理项目 worktree；`task_assign` 切换 owner worktree 到任务需求项目（下一次对话生效，文档 hint）；`StartAgent` spawn 前确保 worktree 并传 `AgentSpec.WorktreePath/Branch`（runtime-layer 已支持并要求路径存在）。
+- 读面：`Agent`/`AgentDetail` 增加 `workspace{projectId,path,branch}` + detail 顶层 `workspace/worktree/branch`；`effectiveConfig.workspace` 同源。
+- 容器：`container_create` 按 D3 语义 mount（`-v <repo>:/workspace`）/clone（创建后 `docker cp <repo>/. <id>:/workspace`）；端口分配：项目 `container_config.ports` 或 OS ephemeral，host 端口项目内唯一（冲突 409 CONFLICT），最终映射写 `containers.ports`（JSON 数组）；`DockerRunRequest` 增加 `Mounts/CloneFrom`；fake runner 记录 Run 请求供测试。
+- 测试：`internal/infra/workspace/workspace_test.go`（git fixture：init/clone/worktree 幂等/移除/项目清理）；`internal/app/workspace_test.go`（clone+本地 init、leader/niuma worktree cwd+分支、detail workspace、task_assign 跨项目切换、archive 清理、mount/clone/端口冲突/ephemeral）；migration 测试随 v3 通过。
+
+### 16.2 B4 首批硬化（已完成项）
+
+- H1 `internal/platform/lock` + main 启动获取 `<data>/.lock`（双实例 actionable error）；测试 `lock_unix_test.go`。
+- H2 MCP sync 30s 超时（`app.Deps.MCPToolTimeout` ← `mcp.tool_timeout_ms`；超时 retryable TOOL_FAILED）；测试 `hardening_test.go:TestMCPToolTimeout`。
+- H3 per-agent 10 QPS（滑窗，`RATE_LIMITED` retryable；test env 提高上限）；测试 `TestMCPQPSLimit`。
+- H4 MCP session：initialize 绑定 `Mcp-Session-Id`→agentId；tools/call 带 session 时校验（错误/不匹配 401；缺省兼容旧客户端）；测试 `hub/hardening_test.go:TestMCPHardeningSessions`。
+- H6 SSE resync：Last-Event-ID 超出 ring（或新 server 上 id 更大）时先发送无 id 的 `system.notice{reason:"resync",...}`；测试 `TestSSEResyncOnStaleLastEventID`。
+- H10 Origin：`originAllowed`（loopback/配置 host；无 Origin 允许；跨域 403）；测试 `TestOriginCheckRejectsCrossOrigin`。
+- H11 hub.log：`internal/platform/obs`（RotatingWriter 20MB×5/7d/500MB、Handler 注入 component/agent_id/trace_id/span_id 并脱敏 token/secret/api_key/authorization/password/cookie；Setup 文件+stderr）；main 使用；`/meta.obs` 全路径（obs-shape §1）；测试 `obs_test.go` ×3 + `TestMetaObsBlock`。
+- 仍未完成：H5 delivery 持久化/重试/batchLimit/window 接线；H9 DB `.bak`；H7 tmp/log 清理；H8 git 每日快照/gc；B5 turn 记录/traces/metrics（obs-shape §3–§5）。

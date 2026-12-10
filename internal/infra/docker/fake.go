@@ -18,6 +18,7 @@ type Fake struct {
 	containers map[string]string // dockerID -> our container id
 	status     map[string]string // dockerID -> created|running|stopped|removed
 	execs      []ports.DockerExecRequest
+	runs       []ports.DockerRunRequest
 	nextID     int
 }
 
@@ -50,6 +51,7 @@ func (f *Fake) Run(_ context.Context, req ports.DockerRunRequest) (string, error
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.nextID++
+	f.runs = append(f.runs, req)
 	id := fmt.Sprintf("fake-ctr-%d", f.nextID)
 	f.containers[id] = req.ContainerID
 	f.status[id] = "created"
@@ -115,6 +117,15 @@ func (f *Fake) Logs(_ context.Context, dockerID string, tail int) ([]string, err
 		lines = lines[len(lines)-tail:]
 	}
 	return lines, nil
+}
+
+// Runs returns recorded docker create requests (mounts/clone/ports assertions).
+func (f *Fake) Runs() []ports.DockerRunRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]ports.DockerRunRequest, len(f.runs))
+	copy(out, f.runs)
+	return out
 }
 
 // BuildCount returns the number of builds started (tests).

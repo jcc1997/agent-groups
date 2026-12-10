@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -267,7 +269,8 @@ func toolContainerCreate(ctx context.Context, a *App, agentID string, raw json.R
 	if _, err := loadAgent(ctx, a, agentID); err != nil {
 		return nil, err
 	}
-	if _, err := a.requireProject(ctx, args.ProjectID); err != nil {
+	project, err := a.requireProject(ctx, args.ProjectID)
+	if err != nil {
 		return nil, err
 	}
 	image, found, err := a.store.GetImage(ctx, args.ImageID)
@@ -291,28 +294,53 @@ func toolContainerCreate(ctx context.Context, a *App, agentID string, raw json.R
 	if mode != "mount" && mode != "clone" {
 		return nil, shared.BadArg("mode must be mount|clone")
 	}
+	// B2: ensure the project base repo exists, then bind/clone it into the
+	// container (/workspace) per the D3 §2.1 mount/clone semantics.
+	if err := a.ensureProjectRepo(ctx, project); err != nil {
+		return nil, shared.NewError(shared.CodeToolFailed, err.Error()).
+			WithHint("containers need the project workspace repo (git in PATH)")
+	}
+	repoDir := a.workspace.RepoDirForMount(args.ProjectID)
+	runReq := ports.DockerRunRequest{
+		ContainerID: id.New("ct"), ImageRef: image.Tag, Name: args.Name,
+		Mode: mode, Ref: args.Ref,
+	}
+	if mode == "mount" {
+		runReq.Mounts = []string{repoDir + ":/workspace"}
+	} else {
+		runReq.CloneFrom = repoDir
+	}
+
+	// Port allocation from project container_config.ports (or OS ephemeral),
+	// uniqueness checked across the project's live containers.
+	a.containerPortMu.Lock()
+	allocatedPorts, perr := a.allocateContainerPorts(ctx, project, args.Ports)
+	if perr != nil {
+		a.containerPortMu.Unlock()
+		return nil, perr
+	}
+	a.containerPortMu.Unlock()
+	runReq.Ports = allocatedPorts
+
 	now := nowString()
 	container := shared.Container{
-		ID:        id.New("ct"),
+		ID:        runReq.ContainerID,
 		ProjectID: args.ProjectID,
 		ImageID:   image.ID,
 		Name:      args.Name,
 		Mode:      mode,
 		Ref:       args.Ref,
 		Status:    shared.ContainerCreated,
-		Ports:     "[]",
+		Ports:     json.RawMessage("[]"),
 		CreatedBy: agentID,
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	if len(args.Ports) > 0 {
-		portsJSON, _ := json.Marshal(args.Ports)
-		container.Ports = string(portsJSON)
+	if len(allocatedPorts) > 0 {
+		portsJSON, _ := json.Marshal(allocatedPorts)
+		container.Ports = json.RawMessage(portsJSON)
 	}
-	dockerID, err := docker.Run(ctx, ports.DockerRunRequest{
-		ContainerID: container.ID, ImageRef: image.Tag, Name: container.Name,
-		Mode: mode, Ref: args.Ref, Ports: args.Ports,
-	})
+	dockerID, err := docker.Run(ctx, runReq)
 	if err != nil {
 		return nil, shared.NewError(shared.CodeToolFailed, "docker create failed: "+err.Error()).WithRetryable()
 	}
@@ -602,4 +630,96 @@ func firstNonZero(values ...int) int {
 		}
 	}
 	return 0
+}
+
+// allocateContainerPorts resolves the requested port mappings against the
+// project container_config.ports defaults and other live containers (B2).
+// Accepted forms: "host:container", ":container"/"0:container" (ephemeral host),
+// "containerPort" (ephemeral host). Host ports must be unique per project.
+func (a *App) allocateContainerPorts(ctx context.Context, project shared.Project, requested []string) ([]string, error) {
+	existing, err := a.store.ListContainers(ctx, project.ID)
+	if err != nil {
+		return nil, internal(err)
+	}
+	used := map[int]bool{}
+	for _, ct := range existing {
+		if ct.Status == shared.ContainerRemoved || len(ct.Ports) == 0 {
+			continue
+		}
+		var mappings []string
+		if json.Unmarshal(ct.Ports, &mappings) != nil {
+			continue
+		}
+		for _, m := range mappings {
+			parts := strings.Split(m, ":")
+			if len(parts) >= 2 {
+				if host, err := strconv.Atoi(parts[len(parts)-2]); err == nil && host > 0 {
+					used[host] = true
+				}
+			}
+		}
+	}
+	specs := append([]string{}, requested...)
+	if len(specs) == 0 && project.ContainerConfig != "" {
+		var cfg struct {
+			Ports []string `json:"ports"`
+		}
+		if json.Unmarshal([]byte(project.ContainerConfig), &cfg) == nil {
+			specs = cfg.Ports
+		}
+	}
+	if len(specs) == 0 {
+		specs = []string{":8080"}
+	}
+	out := make([]string, 0, len(specs))
+	for _, spec := range specs {
+		spec = strings.TrimSpace(spec)
+		if spec == "" {
+			continue
+		}
+		var host, containerPort int
+		parts := strings.Split(spec, ":")
+		switch {
+		case len(parts) == 1:
+			containerPort, err = strconv.Atoi(strings.TrimSpace(parts[0]))
+			if err != nil || containerPort <= 0 {
+				return nil, shared.BadArg("invalid port mapping " + spec + " (want host:container or container)")
+			}
+		case len(parts) >= 2:
+			containerPort, err = strconv.Atoi(strings.TrimSpace(parts[len(parts)-1]))
+			if err != nil || containerPort <= 0 {
+				return nil, shared.BadArg("invalid port mapping " + spec + " (want host:container or container)")
+			}
+			if parsed, perr := strconv.Atoi(strings.TrimSpace(parts[len(parts)-2])); perr == nil {
+				host = parsed
+			}
+		}
+		if host > 0 {
+			if used[host] {
+				return nil, shared.Conflict("host port " + strconv.Itoa(host) + " is already used by another container in this project").
+					WithHint("omit the host port (use \":container\") or pick a free port")
+			}
+			used[host] = true
+			out = append(out, strconv.Itoa(host)+":"+strconv.Itoa(containerPort))
+			continue
+		}
+		// Allocate an OS ephemeral host port.
+		port, aerr := freeTCPPort()
+		if aerr != nil {
+			return nil, internal(aerr)
+		}
+		used[port] = true
+		out = append(out, strconv.Itoa(port)+":"+strconv.Itoa(containerPort))
+	}
+	return out, nil
+}
+
+// freeTCPPort asks the OS for a free 127.0.0.1 TCP port.
+func freeTCPPort() (int, error) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = l.Close() }()
+	return l.Addr().(*net.TCPAddr).Port, nil
 }

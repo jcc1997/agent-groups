@@ -216,25 +216,31 @@ const containerColumns = `id, project_id, image_id, docker_id, name, mode, ref, 
 func scanContainer(row scanner) (shared.Container, error) {
 	var ct shared.Container
 	var name, ref sql.NullString
+	var portsJSON string
 	err := row.Scan(&ct.ID, &ct.ProjectID, &ct.ImageID, &ct.DockerID, &name, &ct.Mode, &ref, &ct.Status,
-		&ct.Ports, &ct.CreatedBy, &ct.CreatedAt, &ct.UpdatedAt)
+		&portsJSON, &ct.CreatedBy, &ct.CreatedAt, &ct.UpdatedAt)
 	if err != nil {
 		return ct, err
 	}
+	if portsJSON == "" {
+		portsJSON = "[]"
+	}
+	ct.Ports = json.RawMessage(portsJSON)
 	ct.Name = nullString(name)
 	ct.Ref = nullString(ref)
 	return ct, nil
 }
 
 func (c *conn) CreateContainer(ctx context.Context, ct shared.Container) error {
-	if ct.Ports == "" {
-		ct.Ports = "[]"
+	ports := string(ct.Ports)
+	if ports == "" {
+		ports = "[]"
 	}
 	_, err := c.exec(ctx,
 		`INSERT INTO containers (id, project_id, image_id, docker_id, name, mode, ref, status, ports, created_by, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		ct.ID, ct.ProjectID, ct.ImageID, ct.DockerID, nullable(ct.Name), ct.Mode, nullable(ct.Ref), ct.Status,
-		ct.Ports, ct.CreatedBy, ct.CreatedAt, ct.UpdatedAt)
+		ports, ct.CreatedBy, ct.CreatedAt, ct.UpdatedAt)
 	return err
 }
 

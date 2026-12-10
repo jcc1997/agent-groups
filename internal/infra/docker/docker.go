@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -64,8 +65,15 @@ func (r *Runner) Build(ctx context.Context, req ports.DockerBuildRequest) error 
 	return err
 }
 
-// Run creates one container (not started).
+// Run creates one container (not started). mode=mount bind-mounts the project
+// repo into /workspace; mode=clone copies it into the container (docker cp).
 func (r *Runner) Run(ctx context.Context, req ports.DockerRunRequest) (string, error) {
+	for _, m := range req.Mounts {
+		host := strings.SplitN(m, ":", 2)[0]
+		if _, err := os.Stat(host); err != nil {
+			return "", fmt.Errorf("mount source missing %s: %w", host, err)
+		}
+	}
 	args := []string{"create"}
 	if req.Name != "" {
 		args = append(args, "--name", req.Name)
@@ -73,12 +81,28 @@ func (r *Runner) Run(ctx context.Context, req ports.DockerRunRequest) (string, e
 	for _, p := range req.Ports {
 		args = append(args, "-p", p)
 	}
+	for _, m := range req.Mounts {
+		args = append(args, "-v", m)
+	}
 	args = append(args, req.ImageRef, "sleep", "infinity")
 	out, _, err := r.run(ctx, args...)
 	if err != nil {
 		return "", fmt.Errorf("docker create: %w: %s", err, strings.TrimSpace(out))
 	}
-	return strings.TrimSpace(out), nil
+	dockerID := strings.TrimSpace(out)
+	if req.CloneFrom != "" {
+		// Clone semantics: populate /workspace inside the container so it is
+		// self-contained (D3 §2.1 container_create mode=clone).
+		if _, err := os.Stat(req.CloneFrom); err != nil {
+			_, _, _ = r.run(ctx, "rm", "-f", dockerID)
+			return "", fmt.Errorf("clone source missing %s: %w", req.CloneFrom, err)
+		}
+		if _, _, err := r.run(ctx, "cp", req.CloneFrom+"/.", dockerID+":/workspace"); err != nil {
+			_, _, _ = r.run(ctx, "rm", "-f", dockerID)
+			return "", fmt.Errorf("docker cp clone into container: %w", err)
+		}
+	}
+	return dockerID, nil
 }
 
 // Start starts a container.

@@ -125,6 +125,28 @@ func inheritedFlags(self agents.Config, leader agents.Config) map[string]bool {
 	return flags
 }
 
+// inheritedLeaderFlags marks leader fields that fall back to the platform/role
+// template defaults (frontend config page "继承" markers).
+func inheritedLeaderFlags(self agents.Config) map[string]bool {
+	flags := map[string]bool{}
+	if self.Prompt == "" {
+		flags["prompt"] = true
+	}
+	if len(self.Skills) == 0 {
+		flags["skills"] = true
+	}
+	if len(self.CustomSkills) == 0 {
+		flags["customSkills"] = true
+	}
+	if self.DefaultProjectID == "" {
+		flags["defaultProjectId"] = true
+	}
+	if self.Language == "" {
+		flags["language"] = true
+	}
+	return flags
+}
+
 // effectiveConfigJSON renders the resolved config for read APIs.
 func effectiveConfigJSON(role string, eff agents.Effective) json.RawMessage {
 	perms := map[string]any{
@@ -235,8 +257,12 @@ func (a *App) decorateAgent(ctx context.Context, agent shared.Agent) shared.Agen
 	eff, selfCfg, leaderCfg, derr := a.effectiveConfigFor(ctx, agent)
 	if derr == nil {
 		agent.EffectiveConfig = effectiveConfigJSON(agent.Role, eff)
+		agent.RoleTemplate = eff.RoleTemplate
+		agent.Language = eff.Language
 		if agent.Role == shared.RoleNiuma {
 			agent.Inherited = inheritedFlags(selfCfg, leaderCfg)
+		} else {
+			agent.Inherited = inheritedLeaderFlags(selfCfg)
 		}
 	}
 	if lt := a.lastTurn(agent.ID); lt != nil {

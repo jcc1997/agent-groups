@@ -40,6 +40,16 @@ function statusFor(worker: Agent): string {
   return agentStatusLabel({ ...worker, status: displayStatus(worker) })
 }
 
+/** Normalize a display runtime name ("Fake (dev/E2E)") back to its hub id ("fake"). */
+function runtimeIdOf(value: string | undefined): string {
+  if (!value || value === '—') return ''
+  const lower = value.toLowerCase()
+  const match = meta.runtimes.find(
+    (item) => item.name === value || item.id === lower || item.id === value,
+  )
+  return match?.id ?? value
+}
+
 function canStart(worker: Agent): boolean {
   return worker.status === 'stopped' || worker.status === 'error'
 }
@@ -80,18 +90,21 @@ async function openConfig(worker: Agent): Promise<void> {
   }
   editingId.value = worker.id
   editError.value = ''
-  editRuntime.value = worker.runtime && worker.runtime !== '—' ? worker.runtime : ''
+  editRuntime.value = runtimeIdOf(worker.effectiveConfig?.runtime ?? worker.runtime)
   editModel.value = worker.model ?? ''
   editRole.value =
-    worker.roleTemplate === 'dev' || worker.roleTemplate === 'qa' ? worker.roleTemplate : 'general'
-  editPrompt.value = ''
+    (worker.effectiveConfig?.roleTemplate ?? worker.roleTemplate) === 'dev' ||
+    (worker.effectiveConfig?.roleTemplate ?? worker.roleTemplate) === 'qa'
+      ? (worker.effectiveConfig?.roleTemplate ?? worker.roleTemplate) as 'dev' | 'qa'
+      : 'general'
+  editPrompt.value = worker.effectiveConfig?.prompt ?? ''
   editInherit.value = worker.inherited?.inheritLeaderConfig !== false
   await team.loadDetails(props.leader.id)
   const fresh = workers.value.find((item) => item.id === worker.id) ?? worker
-  editRuntime.value = fresh.runtime && fresh.runtime !== '—' ? fresh.runtime : ''
+  editRuntime.value = runtimeIdOf(fresh.effectiveConfig?.runtime ?? fresh.runtime)
   editModel.value = fresh.model ?? ''
-  editRole.value =
-    fresh.roleTemplate === 'dev' || fresh.roleTemplate === 'qa' ? fresh.roleTemplate : 'general'
+  const freshRole = fresh.effectiveConfig?.roleTemplate ?? fresh.roleTemplate
+  editRole.value = freshRole === 'dev' || freshRole === 'qa' ? freshRole : 'general'
   editPrompt.value = fresh.effectiveConfig?.prompt ?? ''
 }
 

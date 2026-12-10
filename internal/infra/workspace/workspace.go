@@ -143,7 +143,11 @@ func (m *Manager) EnsureWorktree(ctx context.Context, projectID, agentID, baseBr
 	// Drop stale registration (dir removed manually) before re-adding.
 	_, _ = m.runGit(ctx, repo, "worktree", "prune")
 	_ = os.RemoveAll(wt)
-	if _, err := m.runGit(ctx, repo, "worktree", "add", "-q", "-b", branch, wt, baseBranch); err == nil {
+	args := []string{"worktree", "add", "-q", "-b", branch, wt}
+	if strings.TrimSpace(baseBranch) != "" {
+		args = append(args, baseBranch)
+	}
+	if _, err := m.runGit(ctx, repo, args...); err == nil {
 		return wt, true, nil
 	}
 	// Branch already exists (e.g. worktree removed but branch kept): reuse it.

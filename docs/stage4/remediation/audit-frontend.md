@@ -168,3 +168,23 @@
 3. workspace/worktree 字段待 B2（task-17）；届时 `GET /agents/{id}` 返回后配置页/团队行自动显示，无需再改组件。
 4. 真实 hub 的团队 E2E 尚未跑（需 task-13 形状 + fake runtime；lead 拥有 test/e2e）；本文档列出的 testid 可直接用。
 5. mock 冒烟中发现两个 404 来自 mock 未实现 `/api/v1/projects`（配置页预取项目列表），非产品问题；真实 hub 已有该 API。
+
+### Part 3：真实 hub（B1/B3/B6 形状）联调结果（2026-12-10）
+
+环境：`bin/agent-groups` 当前工作树构建，临时数据目录 + `AG_E2E_FAKE_RUNTIME=1 AG_FAKE_DOCKER=1`，Vite dev；Playwright 驱动 UI。
+播种：leader `POST /agents(runtime=fake)` + start → leader MCP token 调 `project_create` / `requirement_create` / `meeting_request`（关闭腾出待办位）/ `worker_spawn(roleTemplate=dev, prompt, skills, customSkills)` / `acceptance_submit`。
+
+验证通过：
+
+- leader 列表不混入 niuma；TeamPanel 显示 MCP 创建的 niuma（角色「开发」、runtime、状态、当前任务/「暂无任务」、workspace 占位；`data-niuma-id` 可断言）。
+- `RoomTabs`：直聊 / 会议 / 验收 三类出现，`kind=work` 不可见；Boss `GET /rooms?agentId=<niuma>` 返回空（团队房间不泄漏）。
+- Leader 配置页：8 个内置 skill 渲染；保存 prompt + skill + 自定义 skill + 权限（networkAccess=false）→ `GET /agents/{id}` 的 `config`/`effectiveConfig` 更新；团队与 leader 配置均带 save/restart 提示。
+- 未回复（D2 §8.1）：撤销 leader agent token 使 fake runtime 回合静默 → SSE `agent.status reason=deliveredNoReply` 驱动 UI 显示「未回复」+ 重试（无需刷新）；REST `lastTurn` 投影 `deliveredNoReply`；点重试 = 重发最后一条 boss 消息并成功落消息。
+- 无 failed requests、无 console/page error；`pnpm typecheck`/`pnpm build` 绿。
+
+真实 hub 形状偏差（已反馈 hub-backend，前端已做兼容/降级）：
+
+1. `GET /agents/{id}`（leader）顶层只有 `{agent, config, roomId, effectiveConfig}`，消息约定的顶层 `inherited/currentRoomId/activeRoomId` 未出现（niuma 详情顶层有 `inherited`；`currentRoomId/activeRoomId` 为空时省略）；前端对 leader 用 `props.leader.inherited` 兜底。
+2. leader 自身 `effectiveConfig.customSkills = null`，但同一响应 `config.customSkills` 有值（niuma 的 effectiveConfig 会合并 leader 的自定义 skills）；配置页用 raw config 兜底，避免已存自定义 skill 不显示。
+3. niuma `GET /agents?leaderId&role` 列表项未含 `roleTemplate` 顶层字段（`effectiveConfig.roleTemplate=dev` 可用）；前端已从 effectiveConfig 兜底。
+4. 前端 bug（已修）：worker 配置保存曾把 display runtime（`Fake (dev/E2E)`）当 runtime id 发出导致 400；改为从 `effectiveConfig.runtime` 归一化为 `fake` 后 PATCH 成功。

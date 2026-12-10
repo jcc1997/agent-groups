@@ -47,29 +47,31 @@ type Deps struct {
 
 // App is the application service root.
 type App struct {
-	store          ports.Store
-	runtime        runtime.Port
-	bus            *events.Bus
-	detector       ports.RuntimeDetector
-	knowledge      ports.Knowledge
-	boards         ports.BoardStore
-	docker         ports.DockerRunner
-	git            ports.GitCommitter
-	buildSem       chan struct{}
-	execSem        chan struct{}
-	idemMu         sync.Mutex
-	idem           map[string]string
-	dataDir        string
-	version        string
-	mcpURL         string
-	window         time.Duration
-	obsEnabled     bool
-	mcpToolTimeout time.Duration
-	mcpQPS         int
-	rateMu         sync.Mutex
-	rateWindows    map[string][]time.Time
-	startedAt      time.Time
-	log            *slog.Logger
+	store           ports.Store
+	runtime         runtime.Port
+	bus             *events.Bus
+	detector        ports.RuntimeDetector
+	knowledge       ports.Knowledge
+	boards          ports.BoardStore
+	docker          ports.DockerRunner
+	git             ports.GitCommitter
+	workspace       ports.WorkspaceManager
+	buildSem        chan struct{}
+	containerPortMu sync.Mutex
+	execSem         chan struct{}
+	idemMu          sync.Mutex
+	idem            map[string]string
+	dataDir         string
+	version         string
+	mcpURL          string
+	window          time.Duration
+	obsEnabled      bool
+	mcpToolTimeout  time.Duration
+	mcpQPS          int
+	rateMu          sync.Mutex
+	rateWindows     map[string][]time.Time
+	startedAt       time.Time
+	log             *slog.Logger
 
 	dispatcher *deliveryDispatcher
 

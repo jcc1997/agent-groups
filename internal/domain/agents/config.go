@@ -286,15 +286,8 @@ func EffectiveNiuma(leader, niuma Config) Effective {
 		eff = platformDefaults(shared.RoleNiuma)
 	}
 	applyConfig(&eff, niuma)
-	// A niuma never creates niuma; skills union when inheriting.
+	// A niuma never creates niuma (layers above already unioned skills/custom).
 	eff.AllowCreateNiuma = false
-	if niuma.InheritLeaderConfig == nil || *niuma.InheritLeaderConfig {
-		eff.Skills = unionSkills(eff.Skills, resolveSkills(leader.Skills))
-		eff.Skills = unionSkills(eff.Skills, resolveSkills(niuma.Skills))
-		eff.CustomSkills = append(append([]CustomSkill{}, leader.CustomSkills...), niuma.CustomSkills...)
-	} else {
-		eff.CustomSkills = append([]CustomSkill{}, niuma.CustomSkills...)
-	}
 	eff.MaxNiuma = 0
 	return eff
 }
@@ -364,6 +357,9 @@ func applyConfig(eff *Effective, cfg Config) {
 		eff.Workspace = cfg.Workspace
 	}
 	eff.Skills = unionSkills(eff.Skills, resolveSkills(cfg.Skills))
+	if len(cfg.CustomSkills) > 0 {
+		eff.CustomSkills = append(eff.CustomSkills, cfg.CustomSkills...)
+	}
 }
 
 // unionSkills appends skills from src not yet present (stable order).
