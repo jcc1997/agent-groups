@@ -76,11 +76,28 @@ tool_timeout_ms = 30000
 [autogit]
 enabled = true
 debounce_ms = 5000
+
+[delivery]
+window_ms = 1000        # 投递合并窗口
+batch_limit = 20        # 单次投递信封消息上限
+retry_max = 3           # 投递失败重试次数
+retry_backoff_ms = 200
+
+[tmp]
+retention_days = 7      # agent tmp 输出保留
+max_per_agent_mb = 200  # 单 agent tmp 上限
 ```
 
 - `[server]` 修改需重启；其余多数即时生效（设置页会提示是否需要重启）；
 - 设置页修改 = 整文件重写（手工注释会丢），并用 tmp+rename 原子写；
 - 未知字段会忽略并打警告；解析失败启动即报错。
+
+## 5.1 团队（niuma）与工作区
+
+- leader 是团队负责人，可通过 UI（Leader 配置 → 团队）或 MCP 工具 `worker_spawn/list/stop/config` 管理 niuma；niuma 继承 leader 的 runtime/model/skills/权限（可覆盖），人数上限 `max_niuma`（默认 5，1–20）；
+- niuma 与 leader 的沟通在 kind=work 团队房间（boss 不可读，只可见 niuma 状态/任务）；
+- 项目仓库：项目可配置 `repo_url/default_branch`（创建时 clone；为空则本地 git init）；每个 agent 在其默认项目下有独立 worktree（`<data>/workspaces/<projectId>/wt/<agentId>`，分支 `agent/<agentId>`），runtime cwd = worktree；
+- 容器 `container_create` 支持 `mode=mount`（bind 项目仓库到 `/workspace`）或 `clone`（复制进容器，自包含）；宿主端口按项目 `container_config.ports` 分配，冲突 409。
 
 ## 6. Runtime 准备
 
@@ -113,16 +130,18 @@ debounce_ms = 5000
 
 ## 9. 升级 / 回滚 / 重置
 
-- **升级**：停 hub → 替换二进制 → 启动；DB 迁移 append-only、启动时自动执行（迁移前有自动 git checkpoint + DB `.bak` 临时文件）；
+- **升级**：停 hub → 替换二进制 → 启动；DB 迁移 append-only、启动时自动执行，迁移前自动 git checkpoint + `hub.db.bak`（0600、不进 git）；自动 git 每日 snapshot + `git gc --auto`；
 - **回滚**：旧二进制 + 文件型数据 `git checkout`；DB `.bak` 仅用于升级失败兜底（不是备份功能）；
 - **重置**（会丢数据）：停 hub → `rm -rf <data>` → 重新启动，重新走首次 token；
-- **避免多开**：当前未实现数据目录锁；同一数据目录只允许一个 hub 进程，否则 SQLite 会锁冲突。
+- **单实例**：启动时对 `<data>/.lock` 加 flock；同一数据目录第二次启动会直接报错退出（不会损坏 DB）。
 
 ## 10. 日志与排障入口
 
-- hub 结构化日志（JSON）输出到 **stderr**；后台运行时重定向到文件（§2）；
+- hub 结构化日志（JSON）**同时写 `<data>/logs/hub.log`（rotating：20MB×5、7 天、总上限 500MB）和 stderr**；后台运行时 stderr 可重定向（§2）；token/密钥/正文已脱敏；
+- 观测文件（B5）：`<data>/obs/traces.jsonl`（span JSONL）、`<data>/obs/metrics.jsonl`（10s 快照）、`<data>/logs/turns/<agentId>/<date>.jsonl`（回合记录，不含正文）；runtime 日志 `<data>/logs/{adapter,dsh}-<agentId>.log`；
 - `/api/v1/meta` 提供 `data_dir`、`log_dir`、`logs: {hub, turns}`、runtime 检测结果、DB schema 版本；
 - 异步构建/exec 日志：`<data>/logs/{images,execs}/<id>.log`；
-- D5 设计的 OTel trace / turn 记录 / 指标尚未在 Stage 4 落地（当前排障靠结构化日志 + meta + DB 状态），列入 Stage 5 hardening。
+- 排障顺序：找 agent/房间最近 turn 记录拿 traceId → 按 traceId grep hub.log/adapter 日志 → 看 tool.call/delivery 失败码；
+- 清理：启动+每小时清理 agent tmp（7 天/单 agent 200MB）与过期 logs/obs；
 
 排障见 [`troubleshooting.md`](troubleshooting.md)。
