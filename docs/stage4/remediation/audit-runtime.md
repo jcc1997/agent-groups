@@ -110,11 +110,41 @@
 
 | # | 问题 | 需谁定 |
 |---|---|---|
-| Q1 | **prompts/skills 文件布局与注入方式**：六层提示词由谁组合（app 解析后整串传入 AgentSpec，还是 runtime 读文件/DB？）；skills 表示（id+描述+正文？目录？）；DSH 用 systemPrompt section/profile 还是环境变量；Codex 用 `AGENTS.md`/config `instructions` 还是 thread 参数；Claude `--append-system-prompt`；Pi 用哪个入口；resume 时是否重复注入；预览/审计如何拿运行时有效提示词 | lead/boss |
-| Q2 | **workspace/worktree 生命周期**：项目 repo 来源（本地路径？git URL？项目表无字段）、`<data>/workspaces/<project>/<task>` 布局、branch 命名/创建者、一个 agent 一个 worktree 的绑定与清理、与容器 mount/clone 的关系、失败语义；AgentSpec 需哪些字段 | lead/task-17 |
-| Q3 | **niuma guidance/角色模板内容**：初始 guidance 是 system prompt 还是首条 user message；模板文案来源（产品文案文件？）；resume 后如何避免重复注入；max_niuma/团队限制在 runtime 侧是否只作为提示词文本 | lead + 产品文案 |
-| Q4 | **D5 obs 形状**：trace span/事件/metrics/turn 记录由谁定义与落盘；runtime 暴露何种 hook/事件；turn 记录字段/路径/轮转；traceparent 在 driver 帧与 MCP 请求中的传播边界 | lead/hub-backend |
-| Q5 | **版本 pin 策略**：支持版本范围/检测失败行为（拒启 `RUNTIME_VERSION_UNSUPPORTED` vs warn）；检测点在 spawn 还是启动一次；DSH 插件版本与 dsh 版本兼容矩阵 | lead |
-| Q6 | **no_reply/提醒归属**：per-turn outbound 可见消息与 no_reply 的计数在 app 层，runtime 需否新增 turn 结束原因/信号（如 `no_reply` 标记事件） | lead/hub-backend |
-| Q7 | **stop 帧语义**：driver 路径是否必须发 `{"type":"stop"}`（当前取消 ctx）；DSH 是否需要 stop 帧（D2 §3.1 未定义）；统一 graceful stop 语义 | lead |
-| Q8 | **requestId 重连幂等**：driver 进程内无重连；若 hub 重发同一 requestId，是否需要 adapter 缓存 replay（D2 §1.2 规则 2 的落点） | lead |
+| Q1 | **prompts/skills 文件布局与注入方式** | **已定（lead 2026-12-10）**：app 组合 FinalInstructions（角色 guidance + prompt + 内置 skill 正文 + D3 §2.6 信封 + D2 §8.1 硬规则）→ `AgentSpec.SystemPrompt`；runtime 只注入（DSH AGENTS.md / Claude·Pi append-system-prompt / Codex developerInstructions），resume 幂等；原生 skill 发现 deferred v1。兑现见 §12。 |
+| Q2 | **workspace/worktree 生命周期** | **已定（lead）**：创建/清理归 task-17（`<data>/workspaces/<projectId>/repo` + `wt/<agentId>`，branch `agent/<agentId>`；`projects.repo_url` 后续可选）；runtime 只消费 `WorktreePath/Branch/Cwd`，不创建 repo。兑现见 §12。 |
+| Q3 | **niuma guidance/角色模板内容** | **已定（lead）**：app 组合进 FinalInstructions；runtime 只注入；role template 文案归 app/domain。兑现见 §12。 |
+| Q4 | **D5 obs 形状** | **待定**（lead：Part 3 等 hub-backend/lead 定 obs 形状；runtime 保持现有 turn/status 事件，后加字段）。 |
+| Q5 | **版本 pin 策略** | **已定（lead）**：record runtimeVersion in ready + `Manager.RuntimeVersion`；DSH minor compat 校验（不符结构化拒绝）；Codex/Claude 探测+日志 fail-soft，仅协议不兼容报 `RUNTIME_VERSION_UNSUPPORTED`。兑现见 §12。 |
+| Q6 | **no_reply/提醒归属** | **已定（lead）**：app-owned；runtime 只需可靠发 turn.end、不自动重试投递（当前即如此；app 用 inflight set 统计）。 |
+| Q7 | **stop 帧语义** | **已定（lead）**：in-process driver 用 ctx 取消可接受（as-built，记录在案），不加假帧语义。兑现见 §12。 |
+| Q8 | **requestId 重连幂等** | **已定（lead）**：manager per-agent 有界（last 256）requestId 去重；`SendWithRequestID` 实现 + 测试。兑现见 §12。 |
+
+## 12. Part 2 整改结果（2026-12-10，本批已实现；未提交 git）
+
+Lead rulings Q1–Q8 已落定（见 §11 更新），本批实现范围 = AgentSpec 契约 + 4 runtime prompt 注入 + per-agent worktree/cwd 消费 + niuma 会话复用 + requestId 幂等 + DSH 版本 pin。插件 `plugins/dsh` 本批无改动（DSH 注入走 per-agent `$DSH_HOME/AGENTS.md`，dsh-base 的 agent-instructions 读取；真机 DSH Host 已验证带该文件可正常 ready）。
+
+| 条目 | 本批实现（file:func） | 测试 | 状态 |
+|---|---|---|---|
+| AgentSpec 契约（A） | `internal/runtime/port.go:AgentSpec`（新增 Role/LeaderID/RoleTemplate/ProjectID/MaxNiuma/WorktreePath/Branch/SystemPrompt/Skills/Guidance/TurnTimeoutMs/FollowupQueueMax；Port 签名不变） | 全量 runtime 测试 | ✅ |
+| AgentSpec 契约（B，Env fallback） | `internal/runtime/prompt.go:normalizeAgentSpec`（`AG_AGENT_ROLE/LEADER_ID/ROLE_TEMPLATE/PROJECT_ID/WORKTREE/BRANCH/SYSTEM_PROMPT(_FILE)/SKILLS/GUIDANCE/MAX_NIUMA`，显式字段优先；消费后从 Env 删除避免泄漏） | `remediation_test.go:TestEnvFallbackAgentSpec` | ✅ |
+| 提示词注入：DSH | `prompt.go:syncPromptArtifacts/syncDSHInstructions`（`<dshHome>/AGENTS.md`，marker 管理、幂等、foreign 文件 append 不覆盖）；`dsh.go:runOnceDSH` 调注入；`dsh.go:dshEnv` 增加 `AG_CWD/AG_PROMPT_DIR/AG_AGENT_ROLE/LEADER_ID/ROLE_TEMPLATE/PROJECT_ID/WORKTREE/BRANCH/MAX_NIUMA` | `TestPromptInjectionWorktreeDSH`（含 resume 幂等断言）；`TestRealDSHControlPlaneAndMCP`（真机带注入文件 boots+ready+MCP） | ✅ |
+| 提示词注入：Claude / Pi | `adapters/claude/claude.go:spawn`（`--append-system-prompt <SystemPrompt>`）；`adapters/pi/pi.go:piArgs`（同） | `TestPromptInjectionDrivers/claude`、`/pi`（fake CLI argv 断言）；真机 `TestRealDriverClaude` PASS | ✅ |
+| 提示词注入：Codex | `adapters/codex/codex.go:threadParams`（`developerInstructions`，thread/start 与 thread/resume 共用；schema 已核对 0.134.0） | `TestPromptInjectionDrivers/codex`（fake JSON-RPC params 断言）；真机 `TestRealDriverCodex` PASS | ✅ |
+| prompts/skills 所有权 | lead Q1/Q3：app 组合 FinalInstructions → `AgentSpec.SystemPrompt` 最终串；runtime 只注入、不重组；Skills/Guidance 为审计/过渡字段（Skills 内容已由 app 折入 SystemPrompt；GUIDANCE 仅当 SystemPrompt 为空时作过渡 fallback）；原生 skill 发现（Claude skills/DSH skill dirs/Pi --skill/Codex skills）deferred v1 | 同上 | ✅（native discovery = deferred，§11 Q1 关闭） |
+| per-agent worktree/cwd（B2） | `supervisor.go:runtimeCwd`（WorktreePath 非空则用，否则 legacy `Cwd/work`）；`manager.go:validateSpec` 要求 WorktreePath 已存在目录（否则 INVALID_ARGUMENT，runtime 绝不创建/克隆 repo）；driver `adapterproto.Config.Cwd`、DSH `cmd.Dir`/`AG_CWD` 均用 runtimeCwd | `TestPromptInjectionWorktreeDSH`（AG_CWD/thread params cwd）、`TestWorktreeMissingRejected`；真机 codex cwd 由 fake 断言 | ✅（repo/worktree 生命周期 = task-17，runtime 只消费；§11 Q2 关闭） |
+| niuma 会话（spawn/resume/stop） | 复用通用 supervisor：`AgentSpec.Role/LeaderID/Guidance` 注入 + `SessionID` resume 路径不变；stop 走 `Manager.Stop`；guidance 由 app 折入 SystemPrompt | `TestNiumaSessionResumeAndStop`（niuma role/leader + resume 后 session/AGENTS.md 稳定 + stop）、`TestPromptInjectionWorktreeDSH` | ✅（worker_* 工具/团队编排 = task-13；§11 Q3 关闭） |
+| requestId 幂等（Q8） | `manager.go:SendWithRequestID` + `supervisor.go:sendWithRequestID/rememberDelivery/lookupDelivery`（per-agent 最近 256 条，命中返回同一 appliedMode/error，不产生第二回合）；`Send` 生成唯一 id 复用同一路径 | `remediation_test.go:TestRequestIDDedupe`（同 id 只 1 个 turn、不同 id 2 个） | ✅ |
+| runtimeVersion 记录（Q5） | `supervisor.setRuntimeVersion/currentRuntimeVersion`；ready 帧记录（Codex/Claude）；DSH 用 `dsh --version` 探测记录；`Manager.RuntimeVersion(agentID)` 暴露 | `TestPromptInjectionDrivers/codex`（非空版本）、`TestDSHVersionPin/compatible`（0.2.2-rc.5） | ✅ |
+| DSH 版本 pin（Q5，B1 后） | `manager_internal.go:dshVersion`（缓存探测；可解析但 minor≠0.2 → `RUNTIME_VERSION_UNSUPPORTED` 结构化错误、fail-fast 不烧重启预算；不可解析 fail-soft 仅日志）；`supervisor.run` 对非重试版本错误快速失败 | `TestDSHVersionPin/incompatible`（0.3.0 → RUNTIME_VERSION_UNSUPPORTED、状态 crashed/stopped） | ✅ |
+| limits 接线（D2 §4） | `driverproc.go:driverConfig` 从 spec.TurnTimeoutMs/FollowupQueueMax 写 `adapterproto.Limits`；`adapters.NewDriver` 映射到 Codex/Claude/Pi 的 TurnTimeoutMs；三 driver 队列上限读取 `Limits.FollowupQueueMax`（默认 20），满则 `QUEUE_FULL` | `remediation_test.go:TestFollowupQueueLimit`（limit=1 → 第 3 条 QUEUE_FULL）；既有 driver 契约测试 | ✅ |
+| agent process env 隔离 | `driverproc.go:driverConfig`（`Env` `json:"-"` 不落盘；prompt 字段同样 `json:"-"`）；`adapterutil.ProcessEnv` 过滤 AG_*/DSH_*；prompt 文本只落 `prompt/system.md`/`AGENTS.md`（0600） | `TestPromptArtifactsDoNotLeakToConfigFile` | ✅ |
+| 停帧语义（Q7） | 保持 as-built：in-process driver stop 用 ctx 取消（adapter 杀 vendor CLI）；不新增假 stop 帧语义 | 既有 `TestDriver*Stop` | ✅（已记录 as-built） |
+
+**本批测试证据**：`go test ./internal/runtime/...` 绿（runtime 10.5s + adapters 各包）；`go test -race ./internal/runtime/...` 绿（runtime 10.1s）；`go build ./...`、`go vet ./internal/runtime/...`、`gofmt` 干净；`go test ./...` 全绿；真机：Claude（--append-system-prompt）、Codex（developerInstructions）单回合 completed，DSH（注入 AGENTS.md）Host ready+HTTP MCP 通过。
+
+**本批未覆盖 / 交接**：
+- 原生 skills 发现与 DSH skill dirs（§11 Q1 deferred v1，文档记录）；
+- DSH resume 时插件 `ctx.agents.resume()` 未显式传 `meta.cwd`（DSH 按 session 恢复 cwd；task-17 保证每 agent worktree 稳定即可，若 app 换 worktree 需重开会话 → 集成注意）；
+- Codex/Claude 版本兼容 fail-soft 只记录/日志（无范围拒绝；Q5 允许）；
+- DSH 断线排队投递（R10）仍为 🟡（manager 断线直接失败 pending，插件侧重连/事件队列已有），留 Part 3 或后续；
+- D5 trace/turn/metrics/logs（Part 3，待 obs 形状）。
