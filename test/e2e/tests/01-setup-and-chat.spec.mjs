@@ -1,5 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { test, expect } from '@playwright/test';
-import { openApp } from '../helpers.mjs';
+import { apiFetch, hubState, openApp } from '../helpers.mjs';
 
 // E1: first run -> setup -> create leader (fake runtime) -> leader page.
 test('E1 setup creates the first leader and lands on the leader page', async ({ page }) => {
@@ -11,6 +13,18 @@ test('E1 setup creates the first leader and lands on the leader page', async ({ 
   await page.getByTestId('setup-create-leader').click();
 
   await expect(page.getByTestId('leader-row').filter({ hasText: 'E2E 周' })).toBeVisible({ timeout: 20_000 });
+
+  // D6 E1 assertions: config.toml generated, no-token 401, token can read /meta.
+  const hub = hubState();
+  expect(fs.existsSync(path.join(hub.dataDir, 'config.toml'))).toBe(true);
+  expect(fs.existsSync(path.join(hub.dataDir, 'hub.db'))).toBe(true);
+  const anon = await fetch(`${hub.baseURL}/api/v1/meta`);
+  expect(anon.status).toBe(401);
+  const health = await fetch(`${hub.baseURL}/api/v1/health`);
+  expect(health.status).toBe(200);
+  const meta = await apiFetch(hub, '/api/v1/meta');
+  expect(meta.status).toBe(200);
+  expect(meta.body.data.db_schema_version).toBeGreaterThanOrEqual(2);
 });
 
 // E2: boss message -> delivery -> fake runtime room_say -> SSE live update.
@@ -24,4 +38,16 @@ test('E2 direct chat receives the fake runtime reply', async ({ page }) => {
 
   await expect(page.getByTestId('message-item')).toHaveCount(2, { timeout: 20_000 });
   await expect(page.getByText('收到:')).toBeVisible({ timeout: 20_000 });
+
+  // D6 E2 assertions: seq monotonic + persisted messages readable via API.
+  const hub = hubState();
+  const agents = await apiFetch(hub, '/api/v1/agents');
+  const agent = agents.body.data.agents[0];
+  const rooms = await apiFetch(hub, `/api/v1/rooms?agentId=${agent.id}`);
+  const room = rooms.body.data.rooms.find((r) => r.room.kind === 'direct');
+  const messages = await apiFetch(hub, `/api/v1/rooms/${room.room.id}/messages?afterSeq=0&limit=50`);
+  const seqs = messages.body.data.messages.map((m) => m.seq);
+  expect(seqs.length).toBeGreaterThanOrEqual(2);
+  expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
+  expect(messages.body.data.messages.some((m) => m.authorKind === 'leader')).toBe(true);
 });

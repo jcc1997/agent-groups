@@ -107,7 +107,7 @@
 | T1 | E2E 跑内嵌 SPA（D6 §5.2） | ✅ `test/e2e/tests/10-embedded-spa.spec.mjs` 已验证 index/assets/深路由/API 404/真实浏览器登录 | 保持绿色 |
 | T2 | E2E 团队场景（D6 §5.2；D1） | ❌ 只有单 leader | 创建 niuma→团队任务→验收停团队 用例 |
 | T3 | E9 旧 fixture 迁移（D6 §5.2） | ✅ `test/e2e/tests/11-migration-upgrade.spec.mjs`：v1 schema+user_version=1 fixture → 新二进制迁移 v2，旧项目数据可读 | 保持绿色 |
-| T4 | E3/E4/E5/E10 断言对齐 D6 设计 | 🟡 有差异 | 逐条对齐 |
+| T4 | E3/E4/E5/E10 断言对齐 D6 设计 | 🟡 E1/E2/E4 已按 D6 补齐断言并通过；E3 主体对齐；E5 待团队场景；E10 已对齐 | 全部对齐并通过 |
 | T5 | CI 两段门禁（D6 §5） | 🟡 本地门禁已提供：`make check`（gofmt/vet/单元/前端 typecheck）、`make e2e`（build+Playwright）；无远端 CI runner | 接入任意 CI 平台即可复用这两个 target（需 boss 决定是否本轮接入） |
 | T6 | 4 runtime 真机矩阵 + Pi 凭据（D6 §4） | 🟡 DSH/Claude/Codex 已；Pi 无 | 凭据可用后跑矩阵；阻断则记录 boss 批准 |
 | T7 | review 材料重出（Stage 4 交付物） | 🟡 基于 beedc49 | 基于整改后 commit 重出，boss review 通过 |
@@ -141,4 +141,5 @@
 | 2026-12-10 | B8/T1 完成：内嵌 SPA E2E 用例通过；T5 本地门禁就绪（`make check` / `make e2e`） |
 | 2026-12-10 | B8/T3 完成：v1 fixture→v2 迁移 E2E 通过 |
 | 2026-12-10 | audit 切片全部收到（backend/runtime/frontend）；Q1–Q16 裁定落表；B1 实现中 |
+| 2026-12-10 | B8/T4 进行：E1/E2/E4 断言补齐并绿（E2 加 seq/持久化、E4 加 decision 唯一与投递）；E3 主体对齐 |
 | 2026-12-10 | **外部阻塞 Q7**：本机无 pi CLI 与 provider key，Pi 真机验证需 boss 提供环境或批准例外 |
