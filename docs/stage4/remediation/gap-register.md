@@ -53,17 +53,17 @@
 
 | # | 规格条目 | 现状 | 完成定义 |
 |---|---|---|---|
-| H1 | 数据目录单实例锁（D1 §5.2） | ❌ | 第二实例启动即报错；锁释放可重启；单测 |
-| H2 | MCP sync 工具 30s 超时（D3 §1.6） | ❌ | 超时返回结构化错误；测试 |
-| H3 | 每 agent QPS 限制 10（D3 §1.6） | ❌ | 超限 `RATE_LIMITED`；测试 |
-| H4 | MCP session 绑定 agentId（D3 §1.4/§1.5） | 🟡 只发 header 不校验 | 后续请求校验 session；错 session 拒绝 |
+| H1 | 数据目录单实例锁（D1 §5.2） | ✅ `internal/platform/lock` flock + main 启动获取（测试双开 actionable error） | 保持 | B4 done |
+| H2 | MCP sync 工具 30s 超时（D3 §1.6） | ✅ `App.CallTool` 超时 ctx（`mcp.tool_timeout_ms`，可重试 TOOL_FAILED） | 保持 | B4 done |
+| H3 | 每 agent QPS 10（D3 §1.6） | ✅ 滑动窗口 → RATE_LIMITED（可重试） | 保持 | B4 done |
+| H4 | MCP session 绑定 agentId（D3 §1.4/§1.5） | ✅ initialize 绑定；头存在时校验（错/伪造/错配→401；缺省兼容 legacy） | 保持 | B4 done |
 | H5 | delivery：持久化 pending/重试、batchLimit（20）、窗口配置接线（D1 delivery；D3 §2.6） | 🟡 内存批次、固定 followup、配置未接线 | 重启不丢批次；失败重试；batchLimit/窗口生效；测试 |
-| H6 | SSE ring 溢出 resync（D3 §3.3） | ❌ | Last-Event-ID 过旧时显式 resync 信号；前端处理 |
+| H6 | SSE ring 溢出 resync（D3 §3.3） | ✅ Last-Event-ID 过旧/未知 → 合成 `system.notice{reason:"resync",...}` 无 id，前端 REST 补拉 | 保持 | B4 done |
 | H7 | tmp / 日志清理（D4 §2.2/§3；D5 §9） | ❌ | 7 天/200MB 策略按设计落地 |
 | H8 | 自动 git：每日 snapshot、git gc / 体积（D4 §3.1/§3.4） | ❌ | 每日快照 commit；gc 策略；状态可见 |
 | H9 | DB 迁移前 `.bak`（D4 §2.3/§3.4） | ❌ | 迁移前快照文件；失败恢复路径 |
-| H10 | Origin 校验（D5 §8） | ❌ | 浏览器请求 Origin 白名单；测试 |
-| H11 | `hub.log` 落地（D5 §4；`/meta` 声明） | 🟡 只 stderr | 日志文件真实写入且 `/meta` 路径正确 |
+| H10 | Origin 校验（D5 §8） | ✅ loopback/config host 白名单，跨源 403；非浏览器无 Origin 放行 | 保持 | B4 done |
+| H11 | `hub.log` 落地（D5 §4；`/meta` 声明） | ✅ rotating JSONL（20MB×5/7d/500MB）+ slog handler 注入 trace/span/component + 脱敏；`/meta.obs` 路径 | 保持 | B4 done |
 | H12 | MCP 工具内联上限/ tmp 契约（D3 §2.2） | ✅ 已实现 | 保持（E6 覆盖） |
 
 ## 4. 可观测性（B5）
@@ -147,4 +147,5 @@
 | 2026-12-10 | D5 obs 形状发布（[`obs-shape.md`](obs-shape.md)）；runtime Part2 落地（AgentSpec/prompt 注入/worktree cwd/requestId 去重/DSH 版本 pin，单测+race 绿） |
 | 2026-12-10 | B1/B3/B6 落地（团队/room_enter/task 工具/需求 cancel-reopen/未回复后端/小修）；runtime Part3（traceparent/日志路径/DSH 断线队列）绿；E2E 13/13（含 T2 团队、T1 内嵌 SPA、T3 迁移） |
 | 2026-12-10 | 下一步：B2 workspace（product）→ B4 硬化；frontend 真实 hub 复跑团队 UI |
+| 2026-12-10 | B4 快赢落地：H1 锁/H2 超时/H3 QPS/H4 session/H6 SSE resync/H10 Origin/H11 hub.log；PR gate+E2E 13 绿；B2 workspace 开工 |
 | 2026-12-10 | **外部阻塞 Q7**：本机无 pi CLI 与 provider key，Pi 真机验证需 boss 提供环境或批准例外 |
