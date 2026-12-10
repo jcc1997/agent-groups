@@ -39,7 +39,7 @@
 | N5 | 验收通过 → 停 niuma 团队（D1 §3.3；D3 §2.4） | ✅ stopNiuma 真实生效（TestAcceptanceApprovedStopsRealTeam + E2E T2） | 保持 | B1 done |
 | N6 | `room_enter`（D3 §2.1） | ✅ subscriptions 活跃房间指针 + whoami/room_read/room_say 默认房间（team_test） | catchingUp 状态机归 H5 | B3 done |
 | N7 | `task_assign/status/note`（D3 §2.1） | ✅ 3 工具 + task_notes + blocked reason（app 测试） | 保持 | B3 done |
-| N8 | project 工具契约回写（D3 无 project_*，实现多 4 个） | 🟡 已裁定保留（Q8），D3 as-built 回写待做 | D3 文档更新 | 文档 / lead |
+| N8 | project 工具契约回写（D3 无 project_*，实现多 4 个） | ✅ 已裁定保留（Q8），D3 as-built §11.1 已回写（56 工具） | 保持 | done |
 | N9 | workspace：项目仓库 clone/init、worktree 生命周期（D1 §3.2；D3 §2.1.1） | ✅ v3 迁移 repo_url/default_branch；`internal/infra/workspace` init/clone、worktree agent/<id>、idempotent/prune/remove；StartAgent/worker_spawn cwd=worktree | archive 清理已覆盖 | B2 done |
 | N10 | 一个 agent 一个 worktree；容器端口不冲突；容器/镜像 9 工具（D1 workspace） | ✅ worktree 绑定 agent config/workspace 字段；container 端口从 project container_config 分配 + 冲突 409；9 工具测试 | 保持 | B2 done |
 | N11 | 容器 `mount/clone` 真实语义（D3 §2.1 container_create） | ✅ mount=bind repo；clone=docker cp 自包含；fake runs 记录 + real docker 校验；失败清理半成品 | 保持 | B2 done |
@@ -112,7 +112,7 @@
 | T4 | E3/E4/E5/E10 断言对齐 D6 设计 | ✅ E1/E2/E4/E5 补齐；E10 对齐；新增 T4-OBS（traces/turn/metrics）与 T4-ADMIN（cancel/reopen、rollback、FTS）；E3 主体（merged-push 细项留 40 文档） | 保持 |
 | T5 | CI 两段门禁（D6 §5） | ✅ 本地门禁：`make check`、`make e2e` 并文档化（PR/main 两段可挂任意 CI；无远端 runner） | 接入 CI 平台（需 boss 决定） | 部分完成 |
 | T6 | 4 runtime 真机矩阵 + Pi 凭据（D6 §4） | 🟡 **Claude ✅（PONG 6s，补 allowlist）**；**Codex ✅（PONG 12s，default_tools_approval_mode=approve）**；DSH 校验已落地（缺 model/provider → RUNTIME_CONFIG_REQUIRED）但真机需 provider key（外部阻塞）；Pi 无 CLI/凭据（外部阻塞）；Docker mount/clone 真机 ✅ | 需要 boss 提供 DSH/Pi 凭据或批准例外；其余保持绿 | B7 完成（含阻塞记录） |
-| T7 | review 材料重出（Stage 4 交付物） | 🟡 基于 beedc49 | 基于整改后 commit 重出，boss review 通过 |
+| T7 | review 材料重出（Stage 4 交付物） | ✅ `docs/stage4/review/` 23 篇已按整改后实现更新（代码基线 1ffed9a；README 索引更新）；待 boss review 通过 | boss review | 材料完成 |
 
 ## 7.1 Lead 裁定（2026-12-10，待 boss 可推翻；将回写 D3/D4 as-built）
 
@@ -155,3 +155,15 @@
 | 2026-12-10 | B7 首轮真机：发现 Claude MCP 权限 bug、Docker context bug、DSH 无 model/provider 缺口、Pi 无凭据；证据见 [`real-smoke.md`](real-smoke.md)，修复派发中 |
 | 2026-12-10 | B7 复测：Claude PONG 6s ✅、Codex PONG 12s ✅（MCP auto-approve）、Docker mount/clone 真机 ✅；DSH 校验 fail-fast 生效但无 provider key、Pi 无 CLI/凭据（外部阻塞）；PR gate 3x 稳定、E2E 16/16 |
 | 2026-12-10 | **外部阻塞 Q7**：本机无 pi CLI 与 provider key，Pi 真机验证需 boss 提供环境或批准例外 |
+
+
+## 9. 剩余非绿项（2026-12-10 收尾）
+
+| 项 | 状态 | 说明 / 需要谁 |
+|---|---|---|
+| T6 DSH 真机 | 🟡 外部阻塞 | 代码 fail-fast 已就绪；需 provider key 凭据（`*_API_KEY`）与 model/provider 配置，boss 提供或批准例外 |
+| T6 Pi 真机 | 🟡 外部阻塞 | 需安装 `pi` CLI + 凭据，boss 提供或批准例外 |
+| T5 远端 CI | 🟡 待决策 | 本地两段门禁已就绪；是否接入远端 runner 由 boss 决定 |
+| Stage 4 完成 | ⏳ 待 boss review | 材料：`docs/stage4/review/README.md`；通过后标记 Stage 4 完成 |
+
+> 除上述外部/决策项外，gap register 其余条目均为 ✅（含真机 Claude/Codex/Docker、工具面 56、团队/workspace/硬化/观测/测试门禁/文档 as-built）。

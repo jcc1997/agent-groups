@@ -22,7 +22,7 @@
 - Stage 1 已验收，Vue 原型冻结，不再改交互；
 - **Stage 2 已完成（2026-12-07）**：ADR-0001–0010 全部定稿并经 boss 确认；S1（单二进制/内存）、S2（4 runtime adapter 真机矩阵）证据在 `docs/stage2/spikes/`；
 - **Stage 3 已完成（2026-12-09）**：D1–D7 全部确认（架构 / runtime / 工具面 / 存储 / 观测 / 测试 / 汇总评审）。
-- **Stage 4 整改完成（2026-12-10），待 boss review**：按 [`docs/stage4/remediation/gap-register.md`](docs/stage4/remediation/gap-register.md) 补齐 D1–D6 缺项（团队/workspace/工具面/硬化/观测/测试门禁）；review 材料已按最终实现更新（`docs/stage4/review/`，HEAD `1ffed9a`）。外部阻塞：DSH provider 凭据、Pi CLI/凭据。：M0–M5 全部完成；单二进制（Go hub + 内嵌 Vue SPA + DSH 插件）+ CLI adapters（codex/claude/pi）+ SQLite/config.toml + 自动 git；E2E E1–E10 全绿 = ready to use。已知待补：Pi 真机模型回合需凭据；签名/公证/分发渠道/升级演练/nightly 留到对外前（D5/D6）。
+- **Stage 4 整改完成（2026-12-10），待 boss review**：按 [`docs/stage4/remediation/gap-register.md`](docs/stage4/remediation/gap-register.md) 补齐 D1–D6 缺项（团队/workspace/工具面/硬化/观测/测试门禁）；E2E 16 用例绿 + Claude/Codex/Docker 真机 PASS；review 材料已按整改后实现更新（`docs/stage4/review/`，代码基线 `1ffed9a`）。外部阻塞：DSH provider 凭据、Pi CLI/凭据；远端 CI 未接入（本地 `make check`/`make e2e`）。
 
 ### 先读什么
 

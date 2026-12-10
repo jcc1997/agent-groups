@@ -1,6 +1,6 @@
 # Stage 4 代码 Review 材料（索引）
 
-- 对应提交：`1ffed9a`（Stage 4 整改后）（2026-12-10 工作区；代码状态 = Stage 4 交付）
+- 对应提交：`1ffed9a`（Stage 4 整改后代码基线；其后 `d926cbd` 仅 E2E 去 flake 测试改动）（2026-12-10 工作区；代码状态 = Stage 4 交付）
 - 用途：让 boss 在不逐行读完全部代码的情况下，能完成一次**有证据的代码 review**
 - 定位：本目录是 Stage 4 的一部分（实现 + review），不是产品文档；产品使用见 [`../../guide/boss-usage.md`](../../guide/boss-usage.md)
 

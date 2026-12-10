@@ -77,9 +77,11 @@ cd test/e2e && E2E_HUB_PORT=45990 npx playwright test
 
 ## 当前状态与已知限制
 
-Stage 4 已完成（M0–M5）：E2E E1–E10 全绿，单二进制可运行。已知限制（详见 [`docs/stage4/README.md`](docs/stage4/README.md) §已知限制）：
+**Stage 4 整改完成（待 boss review）**：E2E 15 个 spec / 16 用例全绿（含团队/内嵌 SPA/迁移/观测/管理员流程）；真实 Claude/Codex 回合与 Docker mount/clone 验证通过。完整记录：[`docs/stage4/remediation/gap-register.md`](docs/stage4/remediation/gap-register.md)。
 
-- 无数据目录单实例锁（避免同时开两个 hub）；token 丢失只能重置（Stage 5 补命令）；
-- 无 tmp/日志清理与 git gc 策略；自动 git 依赖本机 git，失败只记状态不阻塞业务；
-- 容器工具的 `mount/clone` 语义未完整实现；Pi 真机模型回合待凭据；
-- 未做安装脚本/签名/公证/自动更新（对外发布前补）；`make build` 才会内嵌前端（裸 `go build` 会提示 WEB_NOT_BUILT）。
+主要已知限制 / 外部阻塞（详见 [`docs/stage4/README.md`](docs/stage4/README.md)）：
+
+- DSH 真实模型回合需 provider 凭据；Pi 需 CLI+凭据（本机缺失，代码已完成/fail-fast）；
+- 远端 CI 未接入（本地 `make check` / `make e2e` 已就绪）；token 丢失只能重置数据目录；
+- 安装脚本/签名/公证/自动更新/nightly 延后；`make build` 才会内嵌前端；
+- 容器 exec 无取消/流式；数据目录须在 Docker Desktop 共享路径；原生 skill 发现未实现（skill 由平台注入）。

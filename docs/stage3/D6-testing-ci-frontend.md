@@ -198,3 +198,13 @@ Stage 4 是**内部开发、不发布**：没有外部用户、不需要发版�
 | D3 工具/API 契约 | §3.1 单元、§7.3 API client |
 | D4 存储/迁移 | §5.2 E9 |
 | D5 排障 | §8 日志字段 |
+
+
+## 12. As-built 增补（Stage 4 整改，2026-12-10）
+
+- **E2E 规模**：15 个 spec 文件 / 16 个用例（E1–E10 + E9 重启；T1 内嵌 SPA、T2 团队 API、T2-UI 团队 UI、T3 v1→v3 迁移、T4-OBS 观测、T4-ADMIN 需求管理/配置回滚/FTS）；主门禁改为"16 用例全绿"。
+- **单测**：37 个 Go `*_test.go` + 165 个测试函数 + 1 TestMain（含 team/workspace/hardening/maintenance/obs/B7）；`-race` 覆盖 `internal/runtime/...`。
+- **CI 现状**：无远端 runner；提供 `make check`（gofmt/vet/`go test ./...`/前端 typecheck）与 `make e2e`（`make build` + Playwright）两段本地门禁；§5.1 的 golangci-lint/前端 build/go build 目前不在 `make check`（`make build` 覆盖构建验证）。
+- **真机验证**：Claude/Codex 真实回合 PASS，Docker mount/clone PASS；DSH 需 model/provider 与凭据、Pi 无 CLI/凭据（外部阻塞，见 `docs/stage4/remediation/real-smoke.md`）。真机集成测试仍默认 skip（`AG_RUN_*`），不进 CI。
+- **错误码位置**：§8 写的 `internal/platform/errcode` 实际为 `internal/domain/shared/errors.go`（`shared.Code*`），以代码为准。
+- **前端**：仍无前端单测（D6 §7.7），E2E 覆盖页面；测试门禁不引入前端单测。

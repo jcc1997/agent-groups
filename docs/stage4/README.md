@@ -29,16 +29,13 @@ Stage 4 = 实现 + boss 代码 review。review 导航见 [`review/README.md`](re
 - 设计披露：D2 v0.3 §1.1/§1.1.1（三方案对比与结论）、ADR-0003 修订记录（含原决策缺口与回退条件）。
 - 验证：`go test ./...` 绿、`go test -race ./internal/runtime/...` 绿；E2E E1–E10 全绿；真实 Claude/Codex 单回合经 in-process driver 通过；真实 DSH+插件+HTTP MCP 回归通过。真实 Pi 仍待凭据。
 
-## 已知限制（ready to use 后、Stage 5 前 hardening）
+## 已知限制 / 外部阻塞（2026-12-10 整改后）
 
-1. 单实例数据目录锁（D1 §5.2）未实现——两个 hub 可同时打开同一数据目录；打包前补启动文件锁。
-2. 自动 git 依赖 host 的 `git` 二进制；缺失时只记 status.LastError，不影响业务；仓库无 `git gc`/体积保留策略。
-3. tmp 输出目录（7 天/200MB）与 `<data>/logs/{images,execs}` 清理任务未实现；workspace 的 `.git/info/exclude` 写入策略待补。
-4. 容器真实 docker 路径只在 fake runner 下验证；mount/clone 语义只记录未实现；exec 无取消/流式；无 docker 时已有 CONTAINER_UNAVAILABLE。
-5. 知识库 FTS 搜索新鲜度 = 上次 `kb_index`；kb_write 无后台增量索引（agent 需在批量写后调 kb_index）。
-6. MCP 硬化未做：无 30s sync-tool 超时强制、无每 agent QPS 限制；audit_log 覆盖业务操作但非每次工具调用。
-7. 4 runtime 真机矩阵未在本轮全跑：DSH 控制面/HTTP MCP、Claude、Codex 真机单回合 PASS；Pi 待凭据；/meta 检测为 PATH 基（缓存 30s）。
-8. SSE Last-Event-ID 超出 1024 事件环形缓冲时无显式 resync 信号（前端需补拉消息）；本地单用户风险低。
-9. `make build` 才会把 SPA 构建产物复制进 `internal/hub/webdist/files`（已 gitignore）；裸 `go build` 的二进制会返回 503 WEB_NOT_BUILT。
-10. token 丢失无 CLI 找回/重置（DB 只存哈希），只能重置数据目录；Stage 5 补 `agent-groups token` 类命令。
-11. D5 设计的 OTel trace / turn 记录 / 指标未在 Stage 4 落地（当前排障依赖结构化日志 + DB 状态 + `/meta`），列入 Stage 5 hardening。
+1. **DSH 真机**：代码已 fail-fast（缺 model/provider → `RUNTIME_CONFIG_REQUIRED`），但本机无 provider key 环境，真实模型回合无法验证——需 boss 提供凭据或批准例外；
+2. **Pi 真机**：本机无 `pi` CLI/凭据，未验证——需安装+凭据或批准例外；
+3. **远端 CI**：本地 `make check`（PR：gofmt/vet/单元/前端 typecheck）与 `make e2e`（main：build+Playwright 16 用例）已就绪，但未接远端 runner（是否本轮接入由 boss 决定）；
+4. token 丢失无 CLI 找回/重置（DB 只存哈希），只能重置数据目录（Stage 5 补 `agent-groups token` 类命令）；
+5. 安装脚本/签名/公证/自动更新/nightly 仍按 D5/D6 延后到对外前；
+6. `make build` 才会把 SPA 构建产物嵌入二进制（裸 `go build` 会 503 WEB_NOT_BUILT）；
+7. 容器工具真实 docker 已验证（mount/clone）；exec 无取消/流式；数据目录须在 Docker Desktop 共享路径（默认 `~/.agent-groups` 可以，`/tmp` 下 bind mount 为空）；workspace 的 `.git/info/exclude` 写入策略未实现（tmp 目录不进 git 由数据目录 .gitignore 覆盖）；
+8. 4 runtime 的「原生 skill 发现」未实现：skills 由平台组合进 system prompt 注入（as-built 设计，D2/D3 已记录）；DSH provider 目前只能通过 `PATCH /agents/{id}/config` 设置（UI 未暴露 provider 输入）。
