@@ -494,3 +494,37 @@ cache/
 - **迁移安全**：迁移前 WAL checkpoint + `hub.db.bak`（0600、不进 git、失败仅 warn）。
 - **清理**：启动 + 每小时清理 agent tmp（7 天/单 agent 200MB）、`logs/`、`obs/` 过期文件。
 - **FTS5 新鲜度**：kb_write/kb_delete 触发增量索引（整改项，待 B6 X7 完成后生效）。
+
+
+## 7. 整改收尾 As-built（2026-12-10，commit c68ef0d 前后）
+
+### 7.1 保留表（X6 裁定）
+
+以下表保留为 **reserved**（无代码路径，不做删除迁移；避免破坏 append-only 迁移与历史数据）：
+- `threads`、`thread_followers`：线程跟随/未读投影未实现（threads 由消息 `thread_root_id` 字段实际承载）；
+- `outbox`：进程内事件即可满足当前需求（重启不补发），保留备用；
+- `meta`：数据格式版本标记预留；
+- `closing` 状态：房间/需求关闭用 `closed_at`/`status=closed` 表达，保留枚举占位。
+
+在用表（不 reserved）：`subscriptions`（room_enter 活跃房间）、`task_notes`（task_note）、`agent_config_audits`（配置审计/回滚）。
+
+### 7.2 FTS5 增量（X7）
+
+- `kb_write` 成功后：读文件 → `KBIndexUpsert`（按 project+path 先删后插 `kb_fts`）；
+- `kb_delete` 成功后：`KBIndexDelete`；
+- 索引失败只 Warn，不影响工具结果；`kb_index` 仍保留作为全量重建兜底。
+
+### 7.3 白板格式与原子性（X8）
+
+- 页文件格式固定：首行 `# 标题`（可选）；每块以 `^<blockId>` 行开始，块内一行或多行正文，**空行结束块**（块内不能有空行）；跨页引用 `((pageId#blockId))`；
+- `requirement_create` 现在自动创建 `boards/<requirementId>/main.md`（空块占位，Warn 不阻塞）；
+- `block_move` 跨页移动：若该块被其他页引用 → `409 CONFLICT` + hint；两文件写入采用"先写目标、失败回滚目标原文件"的 best-effort 原子（非 DB 事务，文档化）。
+
+### 7.4 配置审计/回滚（N16）
+
+- `GET /api/v1/agents/{id}/config/audits?limit=`（默认 20，1..100，最新在前）；
+- `POST /api/v1/agents/{id}/config/rollback {auditId, confirm:true}`：恢复该审计行的 `after` 快照，事务写入并追加新的审计行；`confirm!==true → 400`；跨 agent/不存在 → 404。
+
+### 7.5 观测文件（B5）
+
+- `obs/traces.jsonl`、`obs/metrics.jsonl`、`logs/turns/<agentId>/<date>.jsonl`（见 D5 §12）；均为 0600、不进自动 git、按 retention 清理。
