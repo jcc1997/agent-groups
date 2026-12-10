@@ -32,22 +32,22 @@
 
 | # | 规格条目（出处） | 现状 | 完成定义 | 批次/任务 |
 |---|---|---|---|---|
-| N1 | `worker_spawn/list/stop/config` 团队工具（D3 §2.1 团队组；D1 §3.1/§3.2 agents） | ❌ 未实现（工具面缺 4 个，无 niuma 角色） | 4 工具可用；leader 可创建/列出/配置/停止 niuma；DB/domain/runtime/token/room 全链路；单测 | B1 / task-13 |
-| N2 | niuma 配置继承顺序（D1 §3.2 agents：niuma > leader > 角色模板 > 平台默认） | ❌ 未实现 | `agents.MergeConfig`/启动 spec 按优先级合并，测试覆盖 | B1 / task-13+14 |
-| N3 | 提示词 / skills 配置与注入（D1 agents；D2 §3 各 runtime 配置） | ❌ 未实现 | agent 配置含 prompts/skills；4 runtime 注入路径可测；文件布局在 §6 澄清 | B1 / task-13+14 |
-| N4 | 团队房间/投递/可见性（D1 rooms/delivery；D3 §2.5） | 🟡 单 leader 可用；团队场景未验证 | niuma 加入团队房间、投递到 niuma、boss 可见团队成员状态 | B1 / task-13+15 |
-| N5 | 验收通过 → 停 niuma 团队（D1 §3.3 编排例；D3 §2.4） | ❌ 无效（`stopNiuma` 无对象） | 验收 approved 后团队所有 niuma 停止且状态落库 | B1 / task-13 |
-| N6 | `room_enter`（D3 §2.1 身份/房间） | ❌ 未实现 | 工具可用：切换当前活跃房间/订阅，whoami/room_read 受影响 | B3 / task-13 |
-| N7 | `task_assign/status/note`（D3 §2.1 任务组） | 🟡 能力部分在 `task_update`，工具面不符 | 3 个工具按 D3 契约可用（或 boss 批准合并方案并改 D3） | B3 / task-13 |
-| N8 | project 工具契约回写（D3 无 project_*，实现多 4 个） | 🟡 实现超出 D3 | 要么 D3 回写 project_*（推荐），要么移除；boss 定 | B3 / §6 |
+| N1 | `worker_spawn/list/stop/config` 团队工具（D3 §2.1；D1 §3.1/§3.2） | ✅ 4 工具 + niuma 角色/team room/token/HTTP 过滤（app/team_test + hub/team_test；E2E T2） | 保持 | B1 done |
+| N2 | niuma 配置继承顺序（D1 §3.2：niuma > leader > 角色模板 > 平台默认） | ✅ app 解析继承（same-field + skills union + inheritLeaderConfig）+ runtime AgentSpec 消费（team_test/TestPrompt*） | 保持 | B1 done |
+| N3 | 提示词 / skills 配置与注入（D1 agents；D2 §3） | ✅ 内置 8 skills + 自定义 skill、FinalInstructions 组合、4 runtime 注入（prompt.go + 契约测试）；原生 skill 发现 v1 不做（as-built 记录） | 保持 | B1 done |
+| N4 | 团队房间/投递/可见性（D1 rooms/delivery；D3 §2.5） | ✅ kind=work 团队房间、双向投递、boss 不可读 work 房（E2E T2） | 保持 | B1 done |
+| N5 | 验收通过 → 停 niuma 团队（D1 §3.3；D3 §2.4） | ✅ stopNiuma 真实生效（TestAcceptanceApprovedStopsRealTeam + E2E T2） | 保持 | B1 done |
+| N6 | `room_enter`（D3 §2.1） | ✅ subscriptions 活跃房间指针 + whoami/room_read/room_say 默认房间（team_test） | catchingUp 状态机归 H5 | B3 done |
+| N7 | `task_assign/status/note`（D3 §2.1） | ✅ 3 工具 + task_notes + blocked reason（app 测试） | 保持 | B3 done |
+| N8 | project 工具契约回写（D3 无 project_*，实现多 4 个） | 🟡 已裁定保留（Q8），D3 as-built 回写待做 | D3 文档更新 | 文档 / lead |
 | N9 | workspace：项目仓库 clone/init、worktree 生命周期（D1 §3.2 workspace；D3 §2.1.1 "infra 管理，不暴露工具"） | ❌ 未实现（无 workspace 包/端口/表） | `<data>/workspaces/<project>/<task>` worktree 创建/清理；agent cwd = worktree；失败语义+单测 | B2 / task-17 |
 | N10 | 一个 agent 一个 worktree；容器端口不冲突；容器/镜像 9 工具（D1 workspace） | 🟡 容器 9 工具在，worktree/端口管理缺失 | worktree 与容器/端口生命周期绑定；9 工具测试 | B2 / task-17 |
 | N11 | 容器 `mount/clone` 真实语义（D3 §2.1 container_create） | 🟡 只落库（mode/ref 存了不生效） | 真实 docker 下 mount（bind）与 clone（worktree）生效；fake 覆盖测试 | B2 / task-17 |
-| N12 | 前端：团队/niuma 管理、房间切换、workspace/branch 展示（D1 UI；D6 §7.4） | ❌ 缺失 | 页面/交互可用 + testid；E2E 可驱动 | B1/B2 / task-15 |
-| N13 | Leader 配置页：runtime/model/角色模板/prompt/skills/工具与权限/团队（Stage1 leader-config；D1 agents 配置） | ❌ 缺失（API PATCH 已有，前端零调用） | 配置页可用：保存/继承显示/审计记录；testid | B1 / task-15 |
-| N14 | boss 取消/重开需求（Stage1 16 需求：boss 可取消、重开已关闭需求需确认；D3 §3.2 追加同风格 API） | ❌ 未实现 | `POST /requirements/{id}/cancel`、`/reopen` + 审计 + 测试；requirement_update 不得直接置 accepted/closed | B3 / task-13 |
-| N15 | D2 §8.1 no_reply/未回复提醒链路（系统提醒一次→deliveredNoReply/stalled→boss 状态+手动重试） | ❌ 未实现 | app 回合结束判定 + 提醒投递（非房间）+ 状态/事件 + 前端状态与重试 + 测试 | B3 / task-13+15 |
-| N16 | 配置审计/版本/回滚（Stage1 17 §8：保留最近 N 版本、可查看/回滚） | 🟡 `agent_config_audits` 有写入，无查询/回滚 API | 查询/回滚 API + 前端可见 + 测试 | B6 / task-20 |
+| N12 | 前端：团队/niuma 管理、房间切换、workspace/branch 展示（D1 UI；D6 §7.4） | 🟡 前端已实现（mock 验证），待真实 hub 复跑（task-15 Part3） | 真实 hub 复跑 + E2E testid | task-15 |
+| N13 | Leader 配置页：runtime/model/角色模板/prompt/skills/工具与权限/团队（Stage1 leader-config） | 🟡 前端已实现 5 分区 + PATCH（mock 验证），待真实 hub 复跑 | 真实 hub 保存/继承显示 + testid | task-15 |
+| N14 | boss 取消/重开需求（Stage1 16；D3 §3.2） | ✅ cancel/reopen API + requirement_update 禁止直接置 accepted/closed（team_test/hub 测试） | 保持 | B3 done |
+| N15 | D2 §8.1 no_reply/未回复提醒链路 | 🟡 后端 lastTurn/提醒/状态完成（app 测试）；前端 badge/retry 已实现（mock），待真实 hub 复跑 | 真实链路 + 前端验证 | task-13 done / task-15 复跑 |
+| N16 | 配置审计/版本/回滚（Stage1 17 §8） | 🟡 `agent_config_audits` 有写入，无查询/回滚 API | 查询/回滚 API + 前端可见 | task-20 |
 
 ## 3. 可靠性 / 硬化（B4）
 
@@ -107,7 +107,7 @@
 | # | 条目 | 现状 | 完成定义 |
 |---|---|---|---|
 | T1 | E2E 跑内嵌 SPA（D6 §5.2） | ✅ `test/e2e/tests/10-embedded-spa.spec.mjs` 已验证 index/assets/深路由/API 404/真实浏览器登录 | 保持绿色 |
-| T2 | E2E 团队场景（D6 §5.2；D1） | ❌ 只有单 leader | 创建 niuma→团队任务→验收停团队 用例 |
+| T2 | E2E 团队场景（D6 §5.2；D1） | ✅ `test/e2e/tests/12-team.spec.mjs` 通过（worker_spawn→双向投递→work 房 403→验收停团队→需求 accepted） | 保持 |
 | T3 | E9 旧 fixture 迁移（D6 §5.2） | ✅ `test/e2e/tests/11-migration-upgrade.spec.mjs`：v1 schema+user_version=1 fixture → 新二进制迁移 v2，旧项目数据可读 | 保持绿色 |
 | T4 | E3/E4/E5/E10 断言对齐 D6 设计 | 🟡 E1/E2/E4 已按 D6 补齐断言并通过；E3 主体对齐；E5 待团队场景；E10 已对齐 | 全部对齐并通过 |
 | T5 | CI 两段门禁（D6 §5） | 🟡 本地门禁已提供：`make check`（gofmt/vet/单元/前端 typecheck）、`make e2e`（build+Playwright）；无远端 CI runner | 接入任意 CI 平台即可复用这两个 target（需 boss 决定是否本轮接入） |
@@ -145,4 +145,6 @@
 | 2026-12-10 | audit 切片全部收到（backend/runtime/frontend）；Q1–Q16 裁定落表；B1 实现中 |
 | 2026-12-10 | B8/T4 进行：E1/E2/E4 断言补齐并绿（E2 加 seq/持久化、E4 加 decision 唯一与投递）；E3 主体对齐 |
 | 2026-12-10 | D5 obs 形状发布（[`obs-shape.md`](obs-shape.md)）；runtime Part2 落地（AgentSpec/prompt 注入/worktree cwd/requestId 去重/DSH 版本 pin，单测+race 绿） |
+| 2026-12-10 | B1/B3/B6 落地（团队/room_enter/task 工具/需求 cancel-reopen/未回复后端/小修）；runtime Part3（traceparent/日志路径/DSH 断线队列）绿；E2E 13/13（含 T2 团队、T1 内嵌 SPA、T3 迁移） |
+| 2026-12-10 | 下一步：B2 workspace（product）→ B4 硬化；frontend 真实 hub 复跑团队 UI |
 | 2026-12-10 | **外部阻塞 Q7**：本机无 pi CLI 与 provider key，Pi 真机验证需 boss 提供环境或批准例外 |

@@ -1,8 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import type { Agent, RuntimeInfo } from '../../api/types'
-import { getAgentDetail, patchAgentConfig } from '../../api/agents'
+import type {
+  Agent,
+  CustomSkill,
+  EffectiveAgentConfig,
+  EffectiveAgentPermissions,
+  RuntimeInfo,
+} from '../../api/types'
+import { getAgentDetail, normalizeEffectiveConfig, patchAgentConfig } from '../../api/agents'
 import { errorMessage } from '../../api/client'
+import { BUILTIN_SKILLS, BUILTIN_SKILL_IDS, ROLE_SKILL_PRESETS } from '../../lib/skills'
 import { useMetaStore } from '../../stores/meta'
 import { useProjectsStore } from '../../stores/projects'
 import { useAgentsStore } from '../../stores/agents'
@@ -12,21 +19,19 @@ import Field from '../ui/Field.vue'
 import Icon from '../ui/Icon.vue'
 import IconButton from '../ui/IconButton.vue'
 import RuntimeBadge from '../ui/RuntimeBadge.vue'
+import Tag from '../ui/Tag.vue'
 import TeamPanel from './TeamPanel.vue'
 
 /**
  * N13 Leader 配置页（Stage1 leader-config.md）：
  * 基础 / 提示词 / Skills / 工具与权限 / 团队。
  *
- * Config storage: PATCH /api/v1/agents/{id}/config merges top-level JSON keys
- * into the agent config (runtime/model also project to agent columns). Backend
- * "effective config + inherited flags" shape is landing in task-13; missing
- * fields render as `待核对` placeholders instead of guessing.
+ * Data source: GET /agents/{id} → {agent, config, effectiveConfig, inherited};
+ * saving uses PATCH /agents/{id}/config (merge-patch; canonical permission keys).
+ * `inherited[field]` flags show which fields still come from the parent layer
+ * (niuma > leader > role template > platform default, D1 §3.2).
  */
-const props = defineProps<{
-  leader: Agent
-  onBack: () => void
-}>()
+const props = defineProps<{ leader: Agent; onBack: () => void }>()
 
 const meta = useMetaStore()
 const projects = useProjectsStore()
@@ -42,8 +47,8 @@ const sections: Array<{ id: SectionId; num: string; label: string }> = [
   { id: 'team', num: '05', label: '团队' },
 ]
 const active = ref<SectionId>('basic')
-const detail = ref<Record<string, unknown>>({})
-const config = ref<Record<string, unknown>>({})
+const effective = ref<EffectiveAgentConfig>({})
+const inherited = ref<Record<string, boolean>>({})
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
@@ -55,13 +60,16 @@ const language = ref('')
 const projectId = ref('')
 const prompt = ref('')
 const roleTemplate = ref('')
-
-const permissions = ref({
+const skills = ref<string[]>([])
+const customSkills = ref<CustomSkill[]>([])
+const inheritLeaderConfig = ref(true)
+const permissions = ref<Required<Pick<EffectiveAgentPermissions,
+  'allowCreateNiuma' | 'requireApproval' | 'workspaceAccess' | 'containerAccess' | 'networkAccess'>> & { maxNiuma: number }>({
   allowCreateNiuma: true,
-  allowWorkspaceOps: true,
-  allowContainerOps: true,
-  allowNetwork: true,
-  dangerousNeedsApproval: true,
+  requireApproval: true,
+  workspaceAccess: true,
+  containerAccess: true,
+  networkAccess: true,
   maxNiuma: 5,
 })
 
@@ -73,45 +81,46 @@ const projectOptions = computed(() => projects.projects)
 const workspace = computed(() => props.leader.workspace)
 const worktree = computed(() => props.leader.worktree)
 const branch = computed(() => props.leader.branch)
-const skillList = computed<string[]>(() => {
-  const raw = config.value.skills ?? config.value.effectiveSkills
-  if (!Array.isArray(raw)) return []
-  return raw
-    .map((item) => (typeof item === 'string' ? item : String((item as Record<string, unknown>)?.name ?? '')))
-    .filter(Boolean)
-})
-const customSkills = computed<string[]>(() => {
-  const raw = config.value.customSkills
-  if (!Array.isArray(raw)) return []
-  return raw
-    .map((item) => (typeof item === 'string' ? item : String((item as Record<string, unknown>)?.name ?? '')))
-    .filter(Boolean)
-})
-const inheritedPrompt = computed(() => Boolean(config.value.inheritLeaderConfig))
+const currentRoomId = computed(() => props.leader.currentRoomId || props.leader.activeRoomId)
+const recommendedSkills = computed(() => ROLE_SKILL_PRESETS[roleTemplate.value] ?? ROLE_SKILL_PRESETS.general)
 
-function applyDetail(detailAgent: Agent, policy: Record<string, unknown>): void {
-  detail.value = policy
-  config.value = policy
-  runtime.value = detailAgent.runtime && detailAgent.runtime !== '—' ? runtimeIdOf(detailAgent.runtime) : ''
-  model.value = detailAgent.model ?? ''
-  language.value = typeof policy.language === 'string' ? policy.language : ''
-  projectId.value = typeof policy.defaultProjectId === 'string' ? policy.defaultProjectId : ''
-  prompt.value = typeof policy.prompt === 'string' ? policy.prompt : ''
-  roleTemplate.value = typeof policy.roleTemplate === 'string' ? policy.roleTemplate : ''
-  const perms = (policy.permissions ?? {}) as Record<string, unknown>
-  permissions.value = {
-    allowCreateNiuma: perms.allowCreateNiuma !== false,
-    allowWorkspaceOps: perms.allowWorkspaceOps !== false,
-    allowContainerOps: perms.allowContainerOps !== false,
-    allowNetwork: perms.allowNetwork !== false,
-    dangerousNeedsApproval: perms.dangerousNeedsApproval !== false,
-    maxNiuma: typeof perms.maxNiuma === 'number' ? perms.maxNiuma : 5,
-  }
+function isInherited(field: string): boolean {
+  return inherited.value[field] === true
 }
 
 function runtimeIdOf(displayName: string): string {
   const match = meta.runtimes.find((item) => item.name === displayName || item.id === displayName.toLowerCase())
   return match?.id ?? displayName.toLowerCase()
+}
+
+function permissionValue(key: keyof EffectiveAgentPermissions): boolean | undefined {
+  const value = effective.value.permissions?.[key]
+  return typeof value === 'boolean' ? value : undefined
+}
+
+function applyDetail(detailAgent: Agent, rawConfig: Record<string, unknown>, effectiveConfig: EffectiveAgentConfig, inheritedMap: Record<string, boolean>): void {
+  effective.value = effectiveConfig
+  inherited.value = inheritedMap
+  runtime.value = effectiveConfig.runtime && effectiveConfig.runtime !== '—'
+    ? runtimeIdOf(effectiveConfig.runtime)
+    : (detailAgent.runtime && detailAgent.runtime !== '—' ? runtimeIdOf(detailAgent.runtime) : '')
+  model.value = effectiveConfig.model ?? detailAgent.model ?? ''
+  language.value = effectiveConfig.language ?? (typeof rawConfig.language === 'string' ? rawConfig.language : '')
+  projectId.value = effectiveConfig.defaultProjectId ?? (typeof rawConfig.defaultProjectId === 'string' ? rawConfig.defaultProjectId : '')
+  prompt.value = effectiveConfig.prompt ?? (typeof rawConfig.prompt === 'string' ? rawConfig.prompt : '')
+  roleTemplate.value = effectiveConfig.roleTemplate ?? (typeof rawConfig.roleTemplate === 'string' ? rawConfig.roleTemplate : '')
+  inheritLeaderConfig.value = effectiveConfig.inheritLeaderConfig ?? true
+  skills.value = [...(effectiveConfig.skills ?? (Array.isArray(rawConfig.skills) ? rawConfig.skills as string[] : []))]
+  customSkills.value = (effectiveConfig.customSkills ?? []).map((item) => ({ name: item.name, description: item.description ?? '' }))
+  const perms = effectiveConfig.permissions ?? {}
+  permissions.value = {
+    allowCreateNiuma: perms.allowCreateNiuma ?? permissionValue('allowCreateNiuma') ?? true,
+    requireApproval: perms.requireApproval ?? perms.dangerousNeedsApproval ?? permissionValue('requireApproval') ?? true,
+    workspaceAccess: perms.workspaceAccess ?? perms.allowWorkspaceOps ?? permissionValue('workspaceAccess') ?? true,
+    containerAccess: perms.containerAccess ?? perms.allowContainerOps ?? permissionValue('containerAccess') ?? true,
+    networkAccess: perms.networkAccess ?? perms.allowNetwork ?? permissionValue('networkAccess') ?? true,
+    maxNiuma: typeof perms.maxNiuma === 'number' ? perms.maxNiuma : 5,
+  }
 }
 
 async function load(): Promise<void> {
@@ -121,7 +130,7 @@ async function load(): Promise<void> {
     await Promise.all([meta.load(), projects.loadProjects()])
     const data = await getAgentDetail(props.leader.id)
     agents.upsert(data.agent)
-    applyDetail(data.agent, data.config)
+    applyDetail(data.agent, data.config, data.effectiveConfig ?? normalizeEffectiveConfig(data.config) ?? {}, data.inherited ?? {})
   } catch (cause) {
     error.value = errorMessage(cause)
   } finally {
@@ -131,20 +140,51 @@ async function load(): Promise<void> {
 
 onMounted(load)
 
+function toggleSkill(id: string): void {
+  const index = skills.value.indexOf(id)
+  if (index >= 0) skills.value.splice(index, 1)
+  else skills.value.push(id)
+}
+
+function applyPreset(): void {
+  skills.value = [...recommendedSkills.value]
+}
+
+function addCustomSkill(): void {
+  customSkills.value.push({ name: '', description: '' })
+}
+
+function removeCustomSkill(index: number): void {
+  customSkills.value.splice(index, 1)
+}
+
 async function save(): Promise<void> {
   saving.value = true
   error.value = ''
   savedHint.value = ''
   try {
+    const cleanedCustomSkills = customSkills.value
+      .map((item) => ({ name: item.name.trim(), description: (item.description ?? '').trim() }))
+      .filter((item) => item.name)
     const patch: Record<string, unknown> = {
-      runtime: runtime.value || props.leader.runtime,
-      model: model.value.trim(),
       prompt: prompt.value,
-      permissions: permissions.value,
+      skills: skills.value.filter((id) => BUILTIN_SKILL_IDS.includes(id)),
+      customSkills: cleanedCustomSkills,
+      permissions: {
+        allowCreateNiuma: permissions.value.allowCreateNiuma,
+        maxNiuma: permissions.value.maxNiuma,
+        requireApproval: permissions.value.requireApproval,
+        workspaceAccess: permissions.value.workspaceAccess,
+        containerAccess: permissions.value.containerAccess,
+        networkAccess: permissions.value.networkAccess,
+      },
+      inheritLeaderConfig: inheritLeaderConfig.value,
     }
+    if (runtime.value) patch.runtime = runtime.value
+    patch.model = model.value.trim()
+    if (roleTemplate.value) patch.roleTemplate = roleTemplate.value
     if (language.value) patch.language = language.value
     if (projectId.value) patch.defaultProjectId = projectId.value
-    if (roleTemplate.value) patch.roleTemplate = roleTemplate.value
     const updated = await patchAgentConfig(props.leader.id, patch)
     if (updated) agents.upsert(updated)
     savedHint.value = '配置已保存，下一次对话生效。'
@@ -209,12 +249,13 @@ async function save(): Promise<void> {
             <div class="kicker">基础</div>
             <h3 class="config-title">运行时与默认值</h3>
             <div class="form-grid">
-              <Field label="Runtime" hint="不可用的 runtime 不可选。">
+              <Field label="Runtime" hint="不可用的 runtime 不可选；继承字段改后即覆盖继承。">
                 <select v-model="runtime" class="select" data-testid="config-runtime-select">
                   <option v-for="item in runtimeOptions" :key="item.id" :value="item.id" :disabled="item.state !== 'ready' && readyRuntimes.length > 0">
                     {{ item.name }}{{ item.state === 'ready' ? ' · 可用' : item.state === 'missing' ? ' · 未安装' : '' }}
                   </option>
                 </select>
+                <span v-if="isInherited('runtime')" class="config-inherit-tag" data-testid="config-inherited-runtime">继承</span>
               </Field>
               <Field label="模型">
                 <input v-model="model" class="input" data-testid="config-model-input" placeholder="runtime 默认（可留空）" />
@@ -240,14 +281,23 @@ async function save(): Promise<void> {
                   <option value="en">English</option>
                 </select>
               </Field>
+              <Field label="继承上级配置">
+                <button
+                  class="switch"
+                  type="button"
+                  role="switch"
+                  data-testid="config-inherit-toggle"
+                  :aria-checked="inheritLeaderConfig ? 'true' : 'false'"
+                  @click="inheritLeaderConfig = !inheritLeaderConfig"
+                ></button>
+              </Field>
             </div>
             <div class="config-readonly">
-              <div class="config-readonly-row"><span>workspace</span><b class="mono">{{ workspace || '待 GET /agents/{id} 返回' }}</b></div>
-              <div class="config-readonly-row"><span>worktree</span><b class="mono">{{ worktree || '待 workspace 配置落地（Q3）' }}</b></div>
+              <div class="config-readonly-row"><span>workspace</span><b class="mono">{{ workspace || '待 GET /agents/{id} 返回（B2）' }}</b></div>
+              <div class="config-readonly-row"><span>worktree</span><b class="mono">{{ worktree || '待 B2 workspace 落地' }}</b></div>
               <div class="config-readonly-row"><span>branch</span><b class="mono">{{ branch || '—' }}</b></div>
-              <div class="config-readonly-row"><span>继承 leader config</span><b>{{ inheritedPrompt ? '开' : '关' }}</b></div>
-              <div class="config-readonly-row"><span>当前活跃房间（只读）</span><b class="mono">{{ props.leader.currentRoomId || '—' }}</b></div>
-              <p class="config-note">workspace/worktree 只读展示；由后端 workspace 配置写入（lead ruling Q3）。</p>
+              <div class="config-readonly-row"><span>当前活跃房间（只读）</span><b class="mono">{{ currentRoomId || '—' }}</b></div>
+              <p class="config-note">`继承` 标记来自 GET /agents/{id} 的 inherited 映射；保存即覆盖对应字段的继承值。</p>
             </div>
           </section>
 
@@ -256,15 +306,15 @@ async function save(): Promise<void> {
             <h3 class="config-title">分层提示词</h3>
             <div class="config-layers">
               <div class="config-layer">
-                <div class="config-layer-head"><span>平台底稿</span><span class="tag">不可编辑</span></div>
+                <div class="config-layer-head"><span>平台底稿</span><Tag>不可编辑</Tag></div>
                 <p class="config-layer-body">产品是什么、平台边界、协作约定（产品内置）。</p>
               </div>
               <div class="config-layer">
-                <div class="config-layer-head"><span>角色职责</span><span class="tag">不可编辑</span></div>
-                <p class="config-layer-body">角色模板：{{ roleTemplate || '默认' }}；恢复默认请重新应用角色模板。</p>
+                <div class="config-layer-head"><span>角色职责</span><Tag>角色模板</Tag></div>
+                <p class="config-layer-body">角色模板：{{ roleTemplate || '默认' }}；skill 建议按角色模板预置。</p>
               </div>
               <div class="config-layer">
-                <div class="config-layer-head"><span>项目说明</span><span class="tag">项目上下文</span></div>
+                <div class="config-layer-head"><span>项目说明</span><Tag>项目上下文</Tag></div>
                 <p class="config-layer-body">项目目标/术语/AGENTS.md（由项目自动注入，不在本页编辑）。</p>
               </div>
             </div>
@@ -276,34 +326,70 @@ async function save(): Promise<void> {
           <section v-else-if="active === 'skills'" class="config-section" data-testid="config-section-skills">
             <div class="kicker">SKILLS</div>
             <h3 class="config-title">Skills（建议，不是硬规则）</h3>
-            <div v-if="skillList.length" class="config-chip-list">
-              <span v-for="skill in skillList" :key="skill" class="config-chip">{{ skill }}</span>
-            </div>
-            <p v-else class="config-note" data-testid="config-skills-readonly">
-              effective skills 需后端 config 返回（task-13 形状：effective config + inherited flags）；当前为空，待核对。
+            <p class="config-note">
+              {{ isInherited('skills') ? '当前继承自 leader/平台默认；勾选即覆盖。' : '当前为该 agent 的显式配置。' }}
             </p>
-            <div v-if="customSkills.length" class="config-chip-list">
-              <span class="config-chip-label">自定义</span>
-              <span v-for="skill in customSkills" :key="`custom-${skill}`" class="config-chip">{{ skill }}</span>
+            <div class="skill-list">
+              <label v-for="skill in BUILTIN_SKILLS" :key="skill.id" class="skill-row" :data-testid="`config-skill-${skill.id}`">
+                <input
+                  type="checkbox"
+                  :checked="skills.includes(skill.id)"
+                  @change="toggleSkill(skill.id)"
+                />
+                <span class="skill-copy">
+                  <span class="skill-name">{{ skill.label }}<span class="skill-id mono">{{ skill.id }}</span></span>
+                  <span class="skill-desc">{{ skill.description }}</span>
+                </span>
+              </label>
             </div>
-            <p class="config-note">Skill 开关/自定义编辑在后端 config schema（customSkills）发布后接线；当前只读展示。</p>
+            <div class="config-actions-row">
+              <Button size="sm" data-testid="config-skills-preset" :on-click="applyPreset">
+                应用角色推荐组合（{{ roleTemplate || 'general' }}）
+              </Button>
+              <span class="config-note">推荐：{{ recommendedSkills.length }} 个</span>
+            </div>
+
+            <h4 class="config-subtitle">自定义 skill</h4>
+            <div v-if="customSkills.length" class="custom-skill-list">
+              <div v-for="(skill, index) in customSkills" :key="index" class="custom-skill-row" data-testid="config-custom-skill-row">
+                <input v-model="skill.name" class="input" placeholder="名称" data-testid="config-custom-skill-name" />
+                <input v-model="skill.description" class="input" placeholder="一句话说明" data-testid="config-custom-skill-desc" />
+                <Button size="sm" variant="quiet" data-testid="config-custom-skill-remove" :on-click="() => removeCustomSkill(index)">移除</Button>
+              </div>
+            </div>
+            <Button size="sm" data-testid="config-custom-skill-add" :on-click="addCustomSkill">＋ 添加自定义 skill</Button>
           </section>
 
           <section v-else-if="active === 'tools'" class="config-section" data-testid="config-section-tools">
             <div class="kicker">工具与权限</div>
             <h3 class="config-title">工具与权限（只影响该 leader）</h3>
             <div class="config-toggles">
-              <div class="config-toggle-row"><span>允许创建 niuma</span><button class="switch" type="button" role="switch" data-testid="config-allow-create-niuma" :aria-checked="permissions.allowCreateNiuma ? 'true' : 'false'" @click="permissions.allowCreateNiuma = !permissions.allowCreateNiuma"></button></div>
-              <div class="config-toggle-row"><span>允许工作区操作（git/worktree）</span><button class="switch" type="button" role="switch" data-testid="config-allow-workspace" :aria-checked="permissions.allowWorkspaceOps ? 'true' : 'false'" @click="permissions.allowWorkspaceOps = !permissions.allowWorkspaceOps"></button></div>
-              <div class="config-toggle-row"><span>允许容器操作</span><button class="switch" type="button" role="switch" data-testid="config-allow-container" :aria-checked="permissions.allowContainerOps ? 'true' : 'false'" @click="permissions.allowContainerOps = !permissions.allowContainerOps"></button></div>
-              <div class="config-toggle-row"><span>允许网络访问</span><button class="switch" type="button" role="switch" data-testid="config-allow-network" :aria-checked="permissions.allowNetwork ? 'true' : 'false'" @click="permissions.allowNetwork = !permissions.allowNetwork"></button></div>
-              <div class="config-toggle-row"><span>危险操作需审批</span><button class="switch" type="button" role="switch" data-testid="config-allow-dangerous" :aria-checked="permissions.dangerousNeedsApproval ? 'true' : 'false'" @click="permissions.dangerousNeedsApproval = !permissions.dangerousNeedsApproval"></button></div>
               <div class="config-toggle-row">
-                <span>最大下属数</span>
-                <input v-model.number="permissions.maxNiuma" class="input config-num-input" type="number" min="0" max="20" data-testid="config-max-niuma" />
+                <span>允许创建 niuma<Tag v-if="isInherited('permissions.allowCreateNiuma')">继承</Tag></span>
+                <button class="switch" type="button" role="switch" data-testid="config-allow-create-niuma" :aria-checked="permissions.allowCreateNiuma ? 'true' : 'false'" @click="permissions.allowCreateNiuma = !permissions.allowCreateNiuma"></button>
+              </div>
+              <div class="config-toggle-row">
+                <span>允许工作区操作（git/worktree）<Tag v-if="isInherited('permissions.workspaceAccess')">继承</Tag></span>
+                <button class="switch" type="button" role="switch" data-testid="config-workspace-access" :aria-checked="permissions.workspaceAccess ? 'true' : 'false'" @click="permissions.workspaceAccess = !permissions.workspaceAccess"></button>
+              </div>
+              <div class="config-toggle-row">
+                <span>允许容器操作<Tag v-if="isInherited('permissions.containerAccess')">继承</Tag></span>
+                <button class="switch" type="button" role="switch" data-testid="config-container-access" :aria-checked="permissions.containerAccess ? 'true' : 'false'" @click="permissions.containerAccess = !permissions.containerAccess"></button>
+              </div>
+              <div class="config-toggle-row">
+                <span>允许网络访问<Tag v-if="isInherited('permissions.networkAccess')">继承</Tag></span>
+                <button class="switch" type="button" role="switch" data-testid="config-network-access" :aria-checked="permissions.networkAccess ? 'true' : 'false'" @click="permissions.networkAccess = !permissions.networkAccess"></button>
+              </div>
+              <div class="config-toggle-row">
+                <span>危险操作需审批<Tag v-if="isInherited('permissions.requireApproval')">继承</Tag></span>
+                <button class="switch" type="button" role="switch" data-testid="config-require-approval" :aria-checked="permissions.requireApproval ? 'true' : 'false'" @click="permissions.requireApproval = !permissions.requireApproval"></button>
+              </div>
+              <div class="config-toggle-row">
+                <span>最大下属数（maxNiuma）<Tag v-if="isInherited('permissions.maxNiuma')">继承</Tag></span>
+                <input v-model.number="permissions.maxNiuma" class="input config-num-input" type="number" min="1" max="20" data-testid="config-max-niuma" />
               </div>
             </div>
-            <p class="config-note">权限变更只影响该 leader，不改变平台安全边界；平台底稿/工具白名单编辑待后端到位。</p>
+            <p class="config-note">保存使用 canonical 权限键（requireApproval/workspaceAccess/containerAccess/networkAccess）；后端 effectiveConfig 同时输出别名键。</p>
           </section>
 
           <TeamPanel v-else-if="active === 'team'" :leader="props.leader" />
@@ -325,12 +411,14 @@ async function save(): Promise<void> {
 .config-tab:hover { background: var(--sheet-2); color: var(--ink); }
 .config-tab.active { background: var(--sheet-2); color: var(--ink); font-weight: 500; }
 .config-tab .n { font-family: var(--mono); font-size: 8.5px; color: var(--copper); }
-.config-content { min-width: 0; max-width: 760px; }
+.config-content { min-width: 0; max-width: 780px; }
 .config-section { display: grid; gap: var(--space-2-5); }
 .config-title { font-family: var(--serif); font-size: 20px; font-weight: 500; margin-bottom: var(--space-1); }
+.config-subtitle { font-family: var(--serif); font-size: 15px; font-weight: 500; margin-top: var(--space-2); }
 .config-error { color: var(--red); font-size: 11px; }
 .config-hint { color: var(--green); font-size: 11px; }
 .config-note { font-size: 10.5px; color: var(--muted); line-height: 1.6; }
+.config-inherit-tag { display: inline-block; margin-top: var(--space-0-5); font-family: var(--mono); font-size: 8px; color: var(--amber); border: 1px solid var(--amber); border-radius: 3px; padding: 0 3px; }
 .config-readonly { margin-top: var(--space-2); padding: var(--space-2-5) var(--space-3); border: 1px solid var(--hair); border-radius: 8px; background: var(--sheet-2); display: grid; gap: var(--space-1-5); }
 .config-readonly-row { display: flex; justify-content: space-between; gap: var(--space-4); font-size: 11px; }
 .config-readonly-row span { color: var(--muted); }
@@ -339,15 +427,25 @@ async function save(): Promise<void> {
 .config-layer { border: 1px solid var(--hair); border-radius: 8px; padding: var(--space-2) var(--space-2-5); background: var(--sheet-2); }
 .config-layer-head { display: flex; justify-content: space-between; gap: var(--space-2); font-size: 12px; font-weight: 500; }
 .config-layer-body { margin-top: var(--space-1); font-size: 10.5px; color: var(--muted); line-height: 1.6; }
-.config-chip-list { display: flex; flex-wrap: wrap; gap: var(--space-1-5); }
-.config-chip { border: 1px solid var(--hair-strong); border-radius: 999px; padding: var(--space-0-5) var(--space-2); font-size: 10.5px; color: var(--ink-2); background: var(--sheet); }
-.config-chip-label { font-family: var(--mono); font-size: 9px; color: var(--muted); align-self: center; }
+.skill-list { display: grid; gap: var(--space-1); }
+.skill-row { display: flex; gap: var(--space-2); align-items: flex-start; padding: var(--space-1-5) var(--space-2); border: 1px solid var(--hair); border-radius: 6px; background: var(--sheet); cursor: pointer; }
+.skill-row:hover { border-color: var(--hair-strong); }
+.skill-row input { margin-top: 2px; }
+.skill-copy { display: grid; gap: 1px; }
+.skill-name { font-size: 12px; font-weight: 500; }
+.skill-id { margin-left: var(--space-1-5); font-size: 8.5px; color: var(--muted); }
+.skill-desc { font-size: 10.5px; color: var(--muted); }
+.config-actions-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.custom-skill-list { display: grid; gap: var(--space-1-5); }
+.custom-skill-row { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; gap: var(--space-1-5); align-items: center; }
 .config-toggles { display: grid; gap: 0; border-top: 1px solid var(--hair); }
 .config-toggle-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding: var(--space-2-25) 0; border-bottom: 1px solid var(--hair); font-size: 12px; }
+.config-toggle-row > span { display: inline-flex; align-items: center; gap: var(--space-1-5); }
 .config-num-input { width: 84px; }
 @media (max-width: 720px) {
   .config-body { grid-template-columns: 1fr; gap: var(--space-3); }
   .config-index { display: flex; overflow-x: auto; gap: var(--space-1); border-bottom: 1px solid var(--hair); padding-bottom: var(--space-1); }
   .config-tab { white-space: nowrap; }
+  .custom-skill-row { grid-template-columns: 1fr; }
 }
 </style>
