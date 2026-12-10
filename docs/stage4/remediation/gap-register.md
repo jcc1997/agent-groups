@@ -45,9 +45,9 @@
 | N11 | 容器 `mount/clone` 真实语义（D3 §2.1 container_create） | ✅ mount=bind repo；clone=docker cp 自包含；fake runs 记录 + real docker 校验；失败清理半成品 | 保持 | B2 done |
 | N12 | 前端：团队/niuma 管理、房间切换、workspace/branch 展示（D1 UI；D6 §7.4） | ✅ 真实 hub 验证 + E2E `13-team-ui.spec.mjs`（创建/停止/启动/配置/workspace）+ work 房隐藏 | 保持 | done |
 | N13 | Leader 配置页（Stage1 leader-config） | ✅ 真实 hub 验证：5 分区+8 skills+自定义 skill+权限+继承显示+保存（E2E 团队 UI 覆盖配置页入口/保存） | 保持 | done |
-| N14 | boss 取消/重开需求（Stage1 16；D3 §3.2） | 🟡 后端 API ✅；前端入口未做（task-23） | 前端 UI + E2E | task-23 |
+| N14 | boss 取消/重开需求（Stage1 16；D3 §3.2） | ✅ 后端 API + 前端 UI + E2E T4-ADMIN（cancel reason、reopen round+1） | 保持 | done |
 | N15 | D2 §8.1 未回复链路 | ✅ 后端 lastTurn/提醒（app 测试）+ 前端真实 hub 验证（SSE 驱动 badge/重试重发） | 保持 | done |
-| N16 | 配置审计/版本/回滚（Stage1 17 §8） | 🟡 `agent_config_audits` 有写入，无查询/回滚 API | 查询/回滚 API + 前端可见 | task-20 |
+| N16 | 配置审计/版本/回滚（Stage1 17 §8） | ✅ GET /agents/{id}/config/audits + POST rollback(confirm) + 新审计行；E2E T4-ADMIN | 保持 | done |
 
 ## 3. 可靠性 / 硬化（B4）
 
@@ -86,9 +86,9 @@
 | X3 | SSE `clientMsgId` 带内部 actor 前缀（D3 §3.3） | 返回原始 clientRequestId |
 | X4 | 非法 pageId 返回 INTERNAL（D3 §4） | BAD_ARG |
 | X5 | autogit `git add -A` 可能收录 `hub.sock`（D4 §3.2） | ignore 补 `*.sock` |
-| X6 | threads/thread_followers/subscriptions/closing 未使用（D4 §2.2） | 实现或明确 reserved（boss 批准 + 文档） |
-| X7 | kb 写入后 FTS 不自动更新（D4 §2.4） | kb_write/delete 触发增量索引或文档明确手动 |
-| X8 | 白板自定义 block 格式、跨页 move 非原子、需求不自动建白板（D1 whiteboard） | 按设计修正或文档说明 |
+| X6 | threads/thread_followers/subscriptions/closing 未使用（D4 §2.2） | ✅ 裁定保留 reserved（subscriptions/task_notes/agent_config_audits 在用）；D4 as-built 记录 | 文档 | 文档 / lead |
+| X7 | kb 写入后 FTS 不自动更新（D4 §2.4） | ✅ kb_write/delete 增量 upsert/delete；E2E T4-ADMIN 搜索命中/删除失效 | 保持 | done |
+| X8 | 白板自定义 block 格式、跨页 move 非原子、需求不自动建白板（D1 whiteboard） | ✅ requirement_create 自动建 main 页；跨页 move 引用校验 409 + 两文件回滚；格式文档待 D4 as-built | 文档 | 文档 / lead |
 
 ## 6. 待澄清的规格执行细节（spec-clarify）
 
@@ -109,8 +109,8 @@
 | T1 | E2E 跑内嵌 SPA（D6 §5.2） | ✅ `test/e2e/tests/10-embedded-spa.spec.mjs` 已验证 index/assets/深路由/API 404/真实浏览器登录 | 保持绿色 |
 | T2 | E2E 团队场景（D6 §5.2；D1） | ✅ `12-team.spec.mjs`（API/团队/验收停团队）+ `13-team-ui.spec.mjs`（配置页创建 niuma/停止/启动/配置保存）通过 | 保持 |
 | T3 | E9 旧 fixture 迁移（D6 §5.2） | ✅ `test/e2e/tests/11-migration-upgrade.spec.mjs`：v1 schema+user_version=1 fixture → 新二进制迁移 v2，旧项目数据可读 | 保持绿色 |
-| T4 | E3/E4/E5/E10 断言对齐 D6 设计 | ✅ E1/E2/E4/E5 补齐（E5 含关房/todo/验收记忆）；E10 对齐；新增 T4-OBS（traces/turn records/metrics）；E3 主体对齐（merged-push 细项留 40 文档记录） | 保持 |
-| T5 | CI 两段门禁（D6 §5） | 🟡 本地门禁已提供：`make check`（gofmt/vet/单元/前端 typecheck）、`make e2e`（build+Playwright）；无远端 CI runner | 接入任意 CI 平台即可复用这两个 target（需 boss 决定是否本轮接入） |
+| T4 | E3/E4/E5/E10 断言对齐 D6 设计 | ✅ E1/E2/E4/E5 补齐；E10 对齐；新增 T4-OBS（traces/turn/metrics）与 T4-ADMIN（cancel/reopen、rollback、FTS）；E3 主体（merged-push 细项留 40 文档） | 保持 |
+| T5 | CI 两段门禁（D6 §5） | ✅ 本地门禁：`make check`、`make e2e` 并文档化（PR/main 两段可挂任意 CI；无远端 runner） | 接入 CI 平台（需 boss 决定） | 部分完成 |
 | T6 | 4 runtime 真机矩阵 + Pi 凭据（D6 §4） | 🟡 DSH/Claude/Codex 已；Pi 无 | 凭据可用后跑矩阵；阻断则记录 boss 批准 |
 | T7 | review 材料重出（Stage 4 交付物） | 🟡 基于 beedc49 | 基于整改后 commit 重出，boss review 通过 |
 
@@ -151,4 +151,5 @@
 | 2026-12-10 | B2 workspace 完成（repo init/clone、worktree、runtime cwd、mount/clone、端口分配）；frontend 真实 hub 团队/配置/未回复验证完成；E2E 新增 12-team、13-team-ui |
 | 2026-12-10 | B4 剩余完成：H5 投递持久化/重试/batchLimit/窗口、H9 DB .bak、H7 清理、H8 git snapshot/gc；B5 traces 决定 A（OTel SDK 精简依赖+本地 JSONL exporter）开工 |
 | 2026-12-10 | B5 可观测完成（traces/turn records/metrics）；修复 main 未注入 app Tracer/TurnRecords/Metrics 的集成 bug；E2E 15/15（新增 T4-OBS）；迁移 v3 后 E9 断言更新 |
+| 2026-12-10 | 收尾批：N16 配置审计/回滚、X7 FTS 增量、X8 自动 main 页/跨页 move 校验、X6 reserved 裁定；前端 N14 cancel/reopen UI；E2E 16/16（新增 T4-ADMIN）；make check/make e2e 门禁就绪 |
 | 2026-12-10 | **外部阻塞 Q7**：本机无 pi CLI 与 provider key，Pi 真机验证需 boss 提供环境或批准例外 |
