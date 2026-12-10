@@ -72,10 +72,10 @@
 
 | # | 规格条目 | 现状 | 完成定义 |
 |---|---|---|---|
-| O1 | 轻量 OTel trace + traceparent 传播（D5 §3；D2 §6） | ❌ 形状已定（obs-shape §3） | root span/传播/落盘按 obs-shape；一次回合 trace_id 串联 |
-| O2 | turn 记录（D5 §4） | ❌ 形状已定（obs-shape §4） | logs/turns JSONL start/end + toolCalls + outcome |
-| O3 | 少量 metrics（D5 §5） | ❌ 形状已定（obs-shape §5） | metrics.jsonl 周期快照 |
-| O4 | 排障入口（D5 §6） | 🟡 形状已定（obs-shape §1） | /meta obs 路径齐全 + 设置页展示 |
+| O1 | 轻量 OTel trace + traceparent 传播（D5 §3；D2 §6） | ✅ OTel SDK（无网络 exporter）+ `obs/traces.jsonl`；spans http.request/agent.turn/tool.call/runtime.send/delivery.flush/autogit.commit；W3C 提取/注入；E2E T4-OBS | 保持 | B5 done |
+| O2 | turn 记录（D5 §4） | ✅ `logs/turns/<agentId>/<date>.jsonl` start/end + toolCalls + outcome + traceId，无正文；E2E T4-OBS | 保持 | B5 done |
+| O3 | 少量 metrics（D5 §5） | ✅ `obs/metrics.jsonl` 10s+shutdown（agents/queueDepth/errors/restarts/sse），无 HTTP 端点；E2E T4-OBS | 保持 | B5 done |
+| O4 | 排障入口（D5 §6） | ✅ `/meta.obs` 路径 + 设置页展示日志路径（obs/turns/traces/metrics）；hub.log 已落盘 | 设置页可加 traces/metrics 展示（可选） | B5 done |
 
 ## 5. Bug / 一致性（B6）
 
@@ -109,7 +109,7 @@
 | T1 | E2E 跑内嵌 SPA（D6 §5.2） | ✅ `test/e2e/tests/10-embedded-spa.spec.mjs` 已验证 index/assets/深路由/API 404/真实浏览器登录 | 保持绿色 |
 | T2 | E2E 团队场景（D6 §5.2；D1） | ✅ `12-team.spec.mjs`（API/团队/验收停团队）+ `13-team-ui.spec.mjs`（配置页创建 niuma/停止/启动/配置保存）通过 | 保持 |
 | T3 | E9 旧 fixture 迁移（D6 §5.2） | ✅ `test/e2e/tests/11-migration-upgrade.spec.mjs`：v1 schema+user_version=1 fixture → 新二进制迁移 v2，旧项目数据可读 | 保持绿色 |
-| T4 | E3/E4/E5/E10 断言对齐 D6 设计 | 🟡 E1/E2/E4/E5 已按 D6 补齐并通过（E5 含关房/todo/验收记忆）；E10 已对齐；E3 主体对齐，merged-push 断言待 H5 | 全部对齐并通过 |
+| T4 | E3/E4/E5/E10 断言对齐 D6 设计 | ✅ E1/E2/E4/E5 补齐（E5 含关房/todo/验收记忆）；E10 对齐；新增 T4-OBS（traces/turn records/metrics）；E3 主体对齐（merged-push 细项留 40 文档记录） | 保持 |
 | T5 | CI 两段门禁（D6 §5） | 🟡 本地门禁已提供：`make check`（gofmt/vet/单元/前端 typecheck）、`make e2e`（build+Playwright）；无远端 CI runner | 接入任意 CI 平台即可复用这两个 target（需 boss 决定是否本轮接入） |
 | T6 | 4 runtime 真机矩阵 + Pi 凭据（D6 §4） | 🟡 DSH/Claude/Codex 已；Pi 无 | 凭据可用后跑矩阵；阻断则记录 boss 批准 |
 | T7 | review 材料重出（Stage 4 交付物） | 🟡 基于 beedc49 | 基于整改后 commit 重出，boss review 通过 |
@@ -150,4 +150,5 @@
 | 2026-12-10 | B4 快赢落地：H1 锁/H2 超时/H3 QPS/H4 session/H6 SSE resync/H10 Origin/H11 hub.log；PR gate+E2E 13 绿；B2 workspace 开工 |
 | 2026-12-10 | B2 workspace 完成（repo init/clone、worktree、runtime cwd、mount/clone、端口分配）；frontend 真实 hub 团队/配置/未回复验证完成；E2E 新增 12-team、13-team-ui |
 | 2026-12-10 | B4 剩余完成：H5 投递持久化/重试/batchLimit/窗口、H9 DB .bak、H7 清理、H8 git snapshot/gc；B5 traces 决定 A（OTel SDK 精简依赖+本地 JSONL exporter）开工 |
+| 2026-12-10 | B5 可观测完成（traces/turn records/metrics）；修复 main 未注入 app Tracer/TurnRecords/Metrics 的集成 bug；E2E 15/15（新增 T4-OBS）；迁移 v3 后 E9 断言更新 |
 | 2026-12-10 | **外部阻塞 Q7**：本机无 pi CLI 与 provider key，Pi 真机验证需 boss 提供环境或批准例外 |

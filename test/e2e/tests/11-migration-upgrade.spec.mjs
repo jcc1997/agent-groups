@@ -73,9 +73,11 @@ INSERT INTO projects (id, name, description, status, created_at, updated_at)
     const names = (projects.data.projects || []).map((p) => p.name);
     expect(names).toContain('旧版本项目');
 
-    expect(
+    const version = Number(
       execFileSync('sqlite3', [dbPath, 'PRAGMA user_version;'], { encoding: 'utf8' }).trim(),
-    ).toBe('2');
+    );
+    expect(version).toBeGreaterThanOrEqual(2);
+    expect(version).toBe(meta.data.db_schema_version);
   } finally {
     try { hub.kill('SIGTERM'); } catch {}
     await sleep(300);

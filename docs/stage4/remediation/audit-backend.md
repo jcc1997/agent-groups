@@ -268,3 +268,22 @@ D3 51 = 已实现 48 + 本轮补齐 8（worker_spawn/list/stop/config、room_ent
 - H8 git 每日快照/gc（D4 §3.1/§3.3）：`internal/infra/autogit`：`DailySnapshot`（trigger=daily snapshot）、`GCAuto`（`git gc --auto`）、`StartScheduler(ctx,interval)`（24h，返回 wait；main 启动 + defer wait）；测试 `TestAutoGitDailySnapshotAndGC`（snapshot commit/ gc auto / 短间隔调度至少两次 daily commit；可停止避免 TempDir 竞态）。
 - B1/B2 投影修（frontend 反馈）：leader detail 顶层 `inherited`（`inheritedLeaderFlags`）与 `effectiveConfig.customSkills`（`applyConfig` 合并 customSkills，去掉 EffectiveNiuma 重复拼接）；`Agent` 投影新增顶层 `roleTemplate/language`（niuma 列表/详情对称）；`AgentDetail.Inherited` 始终按非空输出。
 - 仍缺（B5，需确认依赖路线）：obs-shape §3 traces（OTel SDK + `obs/traces.jsonl`，需 go.mod 依赖或自研 W3C trace JSONL exporter）、§4 turn 记录写盘（`logs/turns/<agentId>/<date>.jsonl` start/end + toolCalls 摘要）、§5 metrics 10s 快照（`obs/metrics.jsonl`）。/meta.obs 路径与 hub.log 已就绪。
+
+## 18. 整改记录：B5 可观测性（obs-shape §1–§6，2026-12-10）
+
+- 依赖（lead 批准 A，紧预算）：go.mod 仅新增 `go.opentelemetry.io/otel` / `otel/sdk`（+ transitive `otel/trace`、`otel/metric`、`go-logr/logr`、`go-logr/stdr`）；无 OTLP/网络 exporter；`go mod tidy` 通过。
+- Traces（§3）：`internal/platform/obs/tracer.go`：`NewTracer(dataDir)` → `sdktrace.TracerProvider{AlwaysSample, SimpleSpanProcessor}` + 自定义 `jsonLineExporter`（每 span 一行 JSON：trace_id/span_id/parent_span_id/name/start/end/attributes/status，0600，`<data>/obs/traces.jsonl`，Shutdown flush）；W3C `propagation.TraceContext` Extract/Inject + `TraceparentFromContext`（runtime 帧传播）；`TraceIDFrom`。
+- Span 落点：`http.request`（hub `traceHTTP` 中间件，method/path/status/duration；statusRecorder 兼容 SSE Flush）；`tool.call`（`App.CallTool`，agent.id/tool.name/status/error.code/duration_ms/argsSummary≤200）；`delivery.flush`（`deliverChunk`，agent/room/batchSize/outcome/duration）；`agent.turn`（delivery 成功→回合结束，agent/room/delivery/mode/outcome/duration）；`runtime.send`（runtime-layer `ManagerDeps.Tracer` 由 main 用 adapter 注入 + `TraceparentFromContext`）；`autogit.commit`（autogit `SetTracer` 注入，trigger/duration）。
+- Turn records（§4）：`internal/platform/obs/records.go:TurnRecorder` → `<data>/logs/turns/<agentId>/<YYYY-MM-DD>.jsonl`（0600）；app：delivery 成功写 `phase:"start"`（deliveryId/agentId/roomId/mode/messages[{roomId,seq,kind}]/traceId），回合结束写 `phase:"end"`（turn{endedAt,outcome completed|no_reply,durationMs,roomId,deliveryIds,sessionId,runtime,runtimeVersion},toolCalls[{name,status,errorCode,durationMs,argsSummary}],deliveredNoReply）；不含消息正文；`Manager.RuntimeVersion` 可选接口。
+- Metrics（§5）：`obs.NewMetricsWriter(<data>/obs/metrics.jsonl)`；`App.metricsLoop` 立即+每 10s+shutdown flush；字段 ts/agents{idle,running,stalled,error}/deliveryQueueDepth(dispatcher pendingCount)/errorsTotal{hub:0,app:tool+delivery errors,runtime:0}/runtimeRestarts{dsh,codex,claude,pi:0（runtime 待接）}/sseConnections（hub SSE 连接计数）；无 HTTP 端点。
+- `/meta.obs`（§1）沿用：enabled/log_dir/logs{hub,adapter_tpl,dsh_tpl}/turns_dir/traces_file/metrics_file。
+- 测试：`internal/platform/obs/tracer_test.go:TestTracerExportsJSONLAndPropagatesTraceparent`（JSONL 字段/0600/traceparent extract 一致）；`internal/app/obs_records_test.go:TestTurnRecordsAndMetricsSnapshot`（start/end 两行、messages ids 不含正文、toolCalls room_say、traceId、metrics 字段）；`TestObsSpanNamesAndTraceIDs`（tool.call/delivery.flush/agent.turn span 出现 + trace_id）；obs handler/rotation、lastTurn/reminder（B1）已有测试。
+- 备注/偏差：runtime-layer 的 adapter 日志路径改造（`logs/adapter-*`/`dsh-*`）与 runtimeRestarts 计数属 runtime owner；当前 metrics 中 runtimeRestarts 恒 0（待 runtime 提供计数接口）；`agent.turn` span 依赖 runtime 回合事件（无 turn 事件的 fake 场景仅 delivery.flush/tool.call 被导出）。
+
+## 19. 当前剩余队列（供 lead 后续任务）
+
+- X6 未用表处置（threads/thread_followers/subscriptions（room_enter 已用）/task_notes（B3 已用）/outbox/meta）：建议按 lead 意见保留 reserved + 文档说明，不删除。
+- X7 FTS 增量索引：`kb_write`/`kb_delete` 后自动更新对应 path 的 kb_fts 行（或标脏 + 下次 kb_index）；需实现 + 测试（当前仅手动 kb_index）。
+- X8 白板：跨页 move 两文件非原子（建议 tmp/回滚）、需求创建自动建 main 页（D1 §3.4）；需 design 确认后实现 + 测试。
+- N16 config 审计查询/回滚 API：`agent_config_audits` 已写入（version/ before/after），缺 boss 读 API（GET /agents/{id}/config/audits + rollback 到指定版本）；需实现 + 测试。
+- 其他 owner：workspace runtime 联动（WorktreePath 已通）、runtime 真机矩阵/Pi 凭据、CI、文档 review 材料重出。

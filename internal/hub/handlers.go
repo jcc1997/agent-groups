@@ -400,3 +400,32 @@ func (s *Server) bossRoomAllowed(w http.ResponseWriter, r *http.Request) bool {
 	}
 	return true
 }
+
+// ----- N16 config audit query / rollback (boss API) -----
+
+func (s *Server) handleListConfigAudits(w http.ResponseWriter, r *http.Request) {
+	limit := queryInt(r, "limit", 20)
+	audits, err := s.app.BossConfigAudits(r.Context(), r.PathValue("id"), limit)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, map[string]any{"agentId": r.PathValue("id"), "audits": audits})
+}
+
+func (s *Server) handleRollbackConfig(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		AuditID string `json:"auditId"`
+		Confirm bool   `json:"confirm"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, err)
+		return
+	}
+	detail, cerr := s.app.BossConfigRollback(r.Context(), r.PathValue("id"), body.AuditID, body.Confirm)
+	if cerr != nil {
+		writeError(w, cerr)
+		return
+	}
+	writeOK(w, detail)
+}

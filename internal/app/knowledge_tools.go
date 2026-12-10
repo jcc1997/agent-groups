@@ -270,6 +270,7 @@ func toolKBWrite(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		return nil, internal(err)
 	}
 	a.audit(ctx, a.store, agentID, "kb.write", args.Path, map[string]any{"projectId": args.ProjectID, "bytes": len(content)})
+	a.refreshKnowledgeIndex(ctx, args.ProjectID, args.Path)
 	a.gitTrigger("kb-write", args.Path)
 	return map[string]any{"path": args.Path, "bytes": len(content), "absPath": abs}, nil
 }
@@ -298,6 +299,9 @@ func toolKBDelete(ctx context.Context, a *App, agentID string, raw json.RawMessa
 		return nil, internal(err)
 	}
 	a.audit(ctx, a.store, agentID, "kb.delete", args.Path, map[string]any{"projectId": args.ProjectID})
+	if err := a.store.KBIndexDelete(ctx, args.ProjectID, args.Path); err != nil {
+		a.log.Warn("kb fts incremental delete failed", "path", args.Path, "error", err)
+	}
 	a.gitTrigger("kb-delete", args.Path)
 	return map[string]any{"deleted": args.Path}, nil
 }
@@ -586,4 +590,20 @@ func (a *App) limitToolResult(agentID, tool string, data any) any {
 	out["tool"] = tool
 	out["hint"] = "结果超过内联上限（1KB/100 行）；完整 JSON 在 tmpDir/output.txt，用你自己的文件/bash 工具按窗口读"
 	return out
+}
+
+// refreshKnowledgeIndex updates the derived FTS row for one written knowledge
+// file so kb_search stays fresh without a full kb_index (X7/D4 §2.4).
+func (a *App) refreshKnowledgeIndex(ctx context.Context, projectID, relPath string) {
+	if a.knowledge == nil {
+		return
+	}
+	raw, err := a.knowledge.ReadKnowledge(ctx, projectID, relPath)
+	if err != nil {
+		a.log.Warn("kb fts incremental read failed", "path", relPath, "error", err)
+		return
+	}
+	if err := a.store.KBIndexUpsert(ctx, projectID, relPath, string(raw)); err != nil {
+		a.log.Warn("kb fts incremental upsert failed", "path", relPath, "error", err)
+	}
 }

@@ -20,6 +20,7 @@ import (
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/platform/config"
 	"agent-groups/internal/platform/id"
+	"agent-groups/internal/platform/obs"
 	"agent-groups/internal/platform/token"
 )
 
@@ -30,6 +31,7 @@ type Deps struct {
 	DataDir string
 	Version string
 	Logger  *slog.Logger
+	Tracer  *obs.Tracer
 }
 
 // Server serves the boss API (/api/v1), SSE (/api/v1/events) and MCP (/mcp).
@@ -40,6 +42,7 @@ type Server struct {
 	version   string
 	startedAt time.Time
 	log       *slog.Logger
+	tracer    *obs.Tracer
 
 	sessionsMu sync.Mutex
 	sessions   map[string]string // MCP session id -> agent id
@@ -58,6 +61,7 @@ func New(d Deps) *Server {
 		version:   d.Version,
 		startedAt: time.Now().UTC(),
 		log:       logger,
+		tracer:    d.Tracer,
 		sessions:  map[string]string{},
 	}
 }
@@ -79,6 +83,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/agents/{id}/start", s.requireBoss(http.HandlerFunc(s.handleStartAgent)))
 	mux.Handle("POST /api/v1/agents/{id}/stop", s.requireBoss(http.HandlerFunc(s.handleStopAgent)))
 	mux.Handle("PATCH /api/v1/agents/{id}/config", s.requireBoss(http.HandlerFunc(s.handleUpdateAgentConfig)))
+	mux.Handle("GET /api/v1/agents/{id}/config/audits", s.requireBoss(http.HandlerFunc(s.handleListConfigAudits)))
+	mux.Handle("POST /api/v1/agents/{id}/config/rollback", s.requireBoss(http.HandlerFunc(s.handleRollbackConfig)))
 	mux.Handle("GET /api/v1/rooms", s.requireBoss(http.HandlerFunc(s.handleListRooms)))
 	mux.Handle("GET /api/v1/rooms/{id}", s.requireBoss(http.HandlerFunc(s.handleGetRoom)))
 	mux.Handle("GET /api/v1/rooms/{id}/messages", s.requireBoss(http.HandlerFunc(s.handleListMessages)))
@@ -109,7 +115,7 @@ func (s *Server) Handler() http.Handler {
 
 	s.attachStatic(mux)
 
-	return s.guardLocalHost(mux)
+	return s.traceHTTP(s.guardLocalHost(mux))
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -361,3 +367,52 @@ func queryInt(r *http.Request, key string, def int) int {
 var errMethod = errors.New("method not allowed")
 
 func errNotFound() error { return shared.NotFound("not found") }
+
+// traceHTTP records one http.request span per inbound HTTP call (obs-shape §3).
+func (s *Server) traceHTTP(next http.Handler) http.Handler {
+	if s.tracer == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		ctx := s.tracer.Extract(r.Context(), r)
+		ctx, span := s.tracer.Start(ctx, "http.request", map[string]any{
+			"method": r.Method, "path": r.URL.Path,
+		})
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(rec, r.WithContext(ctx))
+		span.End(map[string]any{
+			"status":      rec.status,
+			"duration_ms": time.Since(start).Milliseconds(),
+		})
+	})
+}
+
+// statusRecorder captures the HTTP response status for spans.
+type statusRecorder struct {
+	http.ResponseWriter
+	status      int
+	wroteHeader bool
+}
+
+func (r *statusRecorder) WriteHeader(status int) {
+	if !r.wroteHeader {
+		r.status = status
+		r.wroteHeader = true
+	}
+	r.ResponseWriter.WriteHeader(status)
+}
+
+func (r *statusRecorder) Write(p []byte) (int, error) {
+	if !r.wroteHeader {
+		r.wroteHeader = true
+	}
+	return r.ResponseWriter.Write(p)
+}
+
+// Flush keeps SSE streaming working through the wrapper.
+func (r *statusRecorder) Flush() {
+	if f, ok := r.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}

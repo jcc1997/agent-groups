@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"agent-groups/internal/domain/agents"
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/platform/config"
@@ -430,4 +431,66 @@ func (a *App) BossReopenRequirement(ctx context.Context, requirementID string) (
 		map[string]any{"acceptanceRound": req.AcceptanceRound})
 	a.gitTrigger("requirement-update", req.ID+" reopened")
 	return req, nil
+}
+
+// BossConfigAudits lists agent config change records (N16).
+func (a *App) BossConfigAudits(ctx context.Context, agentID string, limit int) ([]shared.ConfigAudit, error) {
+	if _, found, err := a.store.GetAgent(ctx, agentID); err != nil {
+		return nil, internal(err)
+	} else if !found {
+		return nil, mapNotFound("agent not found")
+	}
+	audits, err := a.store.ListAgentConfigAudits(ctx, agentID, limit)
+	if err != nil {
+		return nil, internal(err)
+	}
+	return audits, nil
+}
+
+// BossConfigRollback restores an agent config to the state recorded in an audit
+// row ("after" snapshot) and writes a new audit row for the rollback (N16).
+func (a *App) BossConfigRollback(ctx context.Context, agentID, auditID string, confirm bool) (shared.AgentDetail, error) {
+	if !confirm {
+		return shared.AgentDetail{}, shared.BadArg("confirm:true is required for config rollback")
+	}
+	audit, found, err := a.store.GetAgentConfigAudit(ctx, auditID)
+	if err != nil {
+		return shared.AgentDetail{}, internal(err)
+	}
+	if !found || audit.AgentID != agentID {
+		return shared.AgentDetail{}, mapNotFound("config audit not found for this agent")
+	}
+	if len(audit.After) == 0 {
+		return shared.AgentDetail{}, shared.Conflict("audit has no config snapshot to roll back to")
+	}
+	cfg, derr := agents.Decode(audit.After)
+	if derr != nil {
+		return shared.AgentDetail{}, derr
+	}
+	if verr := agents.Validate(cfg); verr != nil {
+		return shared.AgentDetail{}, verr
+	}
+	agent, _, _ := a.store.GetAgent(ctx, agentID)
+	before, err := a.store.GetAgentConfig(ctx, agentID)
+	if err != nil {
+		return shared.AgentDetail{}, internal(err)
+	}
+	now := nowString()
+	err = a.store.WithTx(ctx, func(q ports.Queries) error {
+		if err := q.PutAgentConfig(ctx, agentID, string(audit.After), "boss", string(before), string(audit.After), now); err != nil {
+			return err
+		}
+		newRuntime := firstNonEmpty(cfg.Runtime, agent.Runtime)
+		newModel := cfg.Model
+		if newRuntime != agent.Runtime || newModel != agent.Model {
+			if err := q.UpdateAgentRuntimeModel(ctx, agentID, newRuntime, newModel, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return shared.AgentDetail{}, internal(err)
+	}
+	return a.GetAgentDetail(ctx, agentID)
 }

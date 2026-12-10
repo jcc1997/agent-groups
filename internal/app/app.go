@@ -11,12 +11,14 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"agent-groups/internal/domain/delivery"
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/platform/events"
+	"agent-groups/internal/platform/obs"
 	"agent-groups/internal/runtime"
 )
 
@@ -50,7 +52,12 @@ type Deps struct {
 	// TmpRetention / TmpMaxPerAgentMB clean tool-output tmp dirs (D3 §5 tmp.*).
 	TmpRetentionDays int
 	TmpMaxPerAgentMB int
-	Logger           *slog.Logger
+	// TurnRecords / Metrics enable obs-shape §4/§5 file writers.
+	TurnRecords bool
+	Metrics     bool
+	// Tracer is the OTel wrapper (obs-shape §3; optional).
+	Tracer *obs.Tracer
+	Logger *slog.Logger
 }
 
 // App is the application service root.
@@ -81,6 +88,13 @@ type App struct {
 	deliveryRetryBackoff time.Duration
 	tmpRetentionDays     int
 	tmpMaxPerAgentMB     int
+	tracer               *obs.Tracer
+	turnRecorder         *obs.TurnRecorder
+	metricsWriter        *obs.MetricsWriter
+	sseConnections       int64
+	errorCounter         int64
+	runtimeFatalMu       sync.Mutex
+	runtimeFatal         map[string]int64
 	rateMu               sync.Mutex
 	rateWindows          map[string][]time.Time
 	startedAt            time.Time
@@ -156,6 +170,10 @@ func New(d Deps) *App {
 		deliveryRetryBackoff: d.DeliveryRetryBackoff,
 		tmpRetentionDays:     d.TmpRetentionDays,
 		tmpMaxPerAgentMB:     d.TmpMaxPerAgentMB,
+		tracer:               d.Tracer,
+		turnRecorder:         obs.NewTurnRecorder(filepath.Join(d.DataDir, "logs")),
+		metricsWriter:        obs.NewMetricsWriter(d.DataDir),
+		runtimeFatal:         map[string]int64{},
 		rateWindows:          map[string][]time.Time{},
 		startedAt:            time.Now().UTC(),
 		log:                  logger,
@@ -195,6 +213,11 @@ func (a *App) Start(ctx context.Context) {
 	go func() {
 		defer a.wg.Done()
 		a.maintenanceLoop(runCtx)
+	}()
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		a.metricsLoop(runCtx)
 	}()
 	a.wg.Add(1)
 	go func() {
@@ -273,6 +296,13 @@ func (a *App) Meta(ctx context.Context) (shared.MetaOutput, error) {
 // ----- helpers -----
 
 func nowString() string { return time.Now().UTC().Format(time.RFC3339) }
+
+// SSEConnected/SSEDisconnected maintain the /metrics snapshot counter.
+func (a *App) SSEConnected()    { atomic.AddInt64(&a.sseConnections, 1) }
+func (a *App) SSEDisconnected() { atomic.AddInt64(&a.sseConnections, -1) }
+
+// countError increments the app error counter shown in metrics snapshots.
+func (a *App) countError() { atomic.AddInt64(&a.errorCounter, 1) }
 
 func clampBatchLimit(limit int) int {
 	if limit <= 0 {

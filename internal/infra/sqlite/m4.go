@@ -26,6 +26,21 @@ func (c *conn) KBIndexReplace(ctx context.Context, projectID string, docs []shar
 	return nil
 }
 
+// KBIndexUpsert refreshes the FTS row for one knowledge file (X7 incremental).
+func (c *conn) KBIndexUpsert(ctx context.Context, projectID, path, text string) error {
+	if _, err := c.exec(ctx, `DELETE FROM kb_fts WHERE project_id = ? AND path = ?`, projectID, path); err != nil {
+		return err
+	}
+	_, err := c.exec(ctx, `INSERT INTO kb_fts(text, path, project_id) VALUES (?, ?, ?)`, text, path, projectID)
+	return err
+}
+
+// KBIndexDelete removes the FTS row for one deleted knowledge file.
+func (c *conn) KBIndexDelete(ctx context.Context, projectID, path string) error {
+	_, err := c.exec(ctx, `DELETE FROM kb_fts WHERE project_id = ? AND path = ?`, projectID, path)
+	return err
+}
+
 func (c *conn) KBSearch(ctx context.Context, projectID, query string, limit int) ([]shared.KBSearchHit, error) {
 	query = strings.TrimSpace(query)
 	if limit <= 0 || limit > 100 {

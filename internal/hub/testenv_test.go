@@ -23,6 +23,7 @@ import (
 	"agent-groups/internal/infra/sqlite"
 	"agent-groups/internal/infra/workspace"
 	"agent-groups/internal/platform/config"
+	"agent-groups/internal/platform/obs"
 	"agent-groups/internal/platform/token"
 	"agent-groups/internal/runtime"
 )
@@ -115,6 +116,15 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 
 	rt := newFakeRuntime()
+	tracer, terr := obs.NewTracer(dir)
+	if terr != nil {
+		t.Fatalf("tracer: %v", terr)
+	}
+	t.Cleanup(func() {
+		shutdown, c := context.WithTimeout(context.Background(), 2*time.Second)
+		defer c()
+		_ = tracer.Shutdown(shutdown)
+	})
 	a := app.New(app.Deps{
 		Store:          store,
 		Runtime:        rt,
@@ -128,6 +138,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		Boards:         boards.New(dir),
 		Docker:         docker.NewFake(),
 		Workspace:      workspace.New(dir, nil),
+		Tracer:         tracer,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	a.Start(ctx)
@@ -138,7 +149,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		a.Shutdown(shutdown)
 	})
 
-	s := New(Deps{Config: config.Default(), App: a, DataDir: dir, Version: "test"})
+	s := New(Deps{Config: config.Default(), App: a, DataDir: dir, Version: "test", Tracer: tracer})
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	return &testEnv{t: t, server: ts, app: a, store: store, rt: rt, boss: bossRaw, dir: dir}

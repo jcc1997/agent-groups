@@ -159,6 +159,62 @@ func (c *conn) PutAgentConfig(ctx context.Context, agentID, configJSON, changedB
 	return err
 }
 
+// ListAgentConfigAudits returns config change records newest first (N16).
+func (c *conn) ListAgentConfigAudits(ctx context.Context, agentID string, limit int) ([]shared.ConfigAudit, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	rows, err := c.query(ctx,
+		`SELECT id, agent_id, changed_by, before, after, created_at FROM agent_config_audits
+		 WHERE agent_id = ? ORDER BY created_at DESC, id DESC LIMIT ?`, agentID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []shared.ConfigAudit{}
+	for rows.Next() {
+		var audit shared.ConfigAudit
+		var before, after string
+		var changedBy sql.NullString
+		if err := rows.Scan(&audit.ID, &audit.AgentID, &changedBy, &before, &after, &audit.CreatedAt); err != nil {
+			return nil, err
+		}
+		audit.ChangedBy = nullString(changedBy)
+		if json.Valid([]byte(before)) {
+			audit.Before = json.RawMessage(before)
+		}
+		if json.Valid([]byte(after)) {
+			audit.After = json.RawMessage(after)
+		}
+		out = append(out, audit)
+	}
+	return out, rows.Err()
+}
+
+// GetAgentConfigAudit loads one config audit row.
+func (c *conn) GetAgentConfigAudit(ctx context.Context, id string) (shared.ConfigAudit, bool, error) {
+	var audit shared.ConfigAudit
+	var before, after string
+	var changedBy sql.NullString
+	err := c.queryRow(ctx,
+		`SELECT id, agent_id, changed_by, before, after, created_at FROM agent_config_audits WHERE id = ?`, id).
+		Scan(&audit.ID, &audit.AgentID, &changedBy, &before, &after, &audit.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return shared.ConfigAudit{}, false, nil
+	}
+	if err != nil {
+		return shared.ConfigAudit{}, false, err
+	}
+	audit.ChangedBy = nullString(changedBy)
+	if json.Valid([]byte(before)) {
+		audit.Before = json.RawMessage(before)
+	}
+	if json.Valid([]byte(after)) {
+		audit.After = json.RawMessage(after)
+	}
+	return audit, true, nil
+}
+
 func (c *conn) ReplaceAgentToken(ctx context.Context, agentID, tokenHash, createdAt string) error {
 	if _, err := c.exec(ctx,
 		`UPDATE access_tokens SET revoked_at = ? WHERE agent_id = ? AND kind = ? AND revoked_at IS NULL`,

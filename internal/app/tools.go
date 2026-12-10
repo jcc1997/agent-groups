@@ -149,7 +149,16 @@ func (a *App) CallTool(ctx context.Context, agentID, name string, args json.RawM
 	}
 	toolCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	started := time.Now()
+	spanAttrs := map[string]any{"agent.id": agentID, "tool.name": name}
+	toolCtx, span := a.startSpan(toolCtx, "tool.call", spanAttrs)
 	data, err := def.handler(toolCtx, a, agentID, args)
+	a.recordToolCall(agentID, name, args, started, err)
+	endSpan(span, map[string]any{
+		"status":      toolCallStatus(err),
+		"error.code":  toolCallErrorCode(err),
+		"duration_ms": time.Since(started).Milliseconds(),
+	})
 	if err != nil {
 		if toolCtx.Err() != nil {
 			return nil, shared.NewError(shared.CodeToolFailed,
@@ -159,6 +168,42 @@ func (a *App) CallTool(ctx context.Context, agentID, name string, args json.RawM
 		return nil, err
 	}
 	return a.limitToolResult(agentID, name, data), nil
+}
+
+func toolCallStatus(err error) string {
+	if err != nil {
+		return "error"
+	}
+	return "ok"
+}
+
+func toolCallErrorCode(err error) string {
+	if err == nil {
+		return ""
+	}
+	if e, ok := shared.AsError(err); ok {
+		return e.Code
+	}
+	return shared.CodeInternal
+}
+
+// recordToolCall keeps the turn-record tool summary + error counter (obs §4/§5).
+func (a *App) recordToolCall(agentID, name string, args json.RawMessage, started time.Time, err error) {
+	summary := toolCallSummary{
+		Name:       name,
+		Status:     "ok",
+		DurationMs: time.Since(started).Milliseconds(),
+		ArgsShort:  toolArgsSummary(args),
+	}
+	if err != nil {
+		summary.Status = "error"
+		summary.ErrorCode = shared.CodeInternal
+		if e, ok := shared.AsError(err); ok {
+			summary.ErrorCode = e.Code
+		}
+		a.countError()
+	}
+	a.noteToolCall(agentID, summary)
 }
 
 // allowToolCall implements the per-agent sliding-window QPS limit (D3 §1.6).

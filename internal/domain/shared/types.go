@@ -181,6 +181,16 @@ type Agent struct {
 	Language     string `json:"language,omitempty"`
 }
 
+// ConfigAudit is one agent-config change record (agent_config_audits; N16).
+type ConfigAudit struct {
+	ID        string          `json:"id"`
+	AgentID   string          `json:"agentId"`
+	ChangedBy string          `json:"changedBy"`
+	Before    json.RawMessage `json:"before,omitempty"`
+	After     json.RawMessage `json:"after,omitempty"`
+	CreatedAt string          `json:"createdAt"`
+}
+
 // WorkspaceBinding is one agent's project worktree binding (B2).
 type WorkspaceBinding struct {
 	ProjectID string `json:"projectId"`

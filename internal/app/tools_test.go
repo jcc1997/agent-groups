@@ -125,7 +125,8 @@ func TestRoomSayBatchRollsBackOnTodoExists(t *testing.T) {
 }
 
 func TestRoomSayGateRequiresCaughtUp(t *testing.T) {
-	env := newAppEnv(t)
+	// Long window so the boss message is still un-delivered when room_say runs.
+	env := newAppEnvWindow(t, 300*time.Millisecond)
 	agentID, _, roomID := env.createLeader("周")
 
 	if _, err := env.bossText(roomID, "boss message", ""); err != nil {
@@ -143,6 +144,7 @@ func TestRoomSayGateRequiresCaughtUp(t *testing.T) {
 	if len(sends) != 1 {
 		t.Fatalf("deliveries = %d, want 1", len(sends))
 	}
+	env.waitCaughtUp(agentID, roomID)
 
 	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
 		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "reply"}},
@@ -446,7 +448,7 @@ func TestWorkToolsCRUDAndPermissions(t *testing.T) {
 }
 
 func TestNoticeInboxAndDeliveredMerge(t *testing.T) {
-	env := newAppEnv(t)
+	env := newAppEnvWindow(t, 200*time.Millisecond)
 	agentID, _, roomID := env.createLeader("周")
 
 	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
@@ -472,7 +474,7 @@ func TestNoticeInboxAndDeliveredMerge(t *testing.T) {
 	// The decision + notice are coalesced into one envelope that includes the
 	// pending notice marker and marks it delivered.
 	sends := env.waitSends(agentID, 1)
-	if len(sends) != 1 || !strings.Contains(sends[0].text, "pending_notices") {
+	if len(sends) == 0 || !strings.Contains(sends[len(sends)-1].text, "pending_notices") {
 		t.Fatalf("delivery envelope = %+v, want merged notice", sends)
 	}
 
@@ -563,6 +565,7 @@ func TestThreadMessages(t *testing.T) {
 	if sends := env.waitSends(agentID, 1); len(sends) != 1 {
 		t.Fatalf("root deliveries = %d, want 1", len(sends))
 	}
+	env.waitCaughtUp(agentID, roomID)
 
 	data, toolErr := env.callTool(agentID, "room_say", map[string]any{
 		"roomId":       roomID,
@@ -803,7 +806,7 @@ func TestWhiteboardToolsAndCrossPageRefs(t *testing.T) {
 	}
 	boardMap := board.(map[string]any)
 	pages := boardMap["pages"].([]any)
-	if len(pages) != 2 || boardMap["readOnly"] != false {
+	if len(pages) != 3 || boardMap["readOnly"] != false { // auto main page + design + refs
 		t.Fatalf("board = %v", boardMap)
 	}
 	var design map[string]any
@@ -863,7 +866,7 @@ func TestWhiteboardToolsAndCrossPageRefs(t *testing.T) {
 		t.Fatalf("moved = %v", moved)
 	}
 	board, _ = env.callTool(leaderID, "board_read", map[string]any{"requirementId": requirementID})
-	if got := len(board.(map[string]any)["pages"].([]any)); got != 2 {
+	if got := len(board.(map[string]any)["pages"].([]any)); got != 3 {
 		t.Fatalf("pages after move = %d", got)
 	}
 

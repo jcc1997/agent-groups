@@ -48,7 +48,11 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 	}
 	replay, ch, cancel := bus.Subscribe(after, 128)
-	defer cancel()
+	s.app.SSEConnected()
+	defer func() {
+		s.app.SSEDisconnected()
+		cancel()
+	}()
 	for _, ev := range replay {
 		if !s.app.BossEventVisible(ev.Type, ev.Data) {
 			continue

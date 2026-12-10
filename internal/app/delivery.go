@@ -182,6 +182,16 @@ func (a *App) deliverBatch(ctx context.Context, b *deliveryBatch) {
 // deliverChunk renders one envelope and pushes it to the runtime with retry
 // (D3 §2.6 + delivery retry policy from config [delivery]).
 func (a *App) deliverChunk(ctx context.Context, b *deliveryBatch) {
+	flushStart := time.Now()
+	ctx, flushSpan := a.startSpan(ctx, "delivery.flush", map[string]any{
+		"agent.id": b.agentID, "room.id": b.roomID, "batchSize": len(b.messages),
+	})
+	defer func() {
+		endSpan(flushSpan, map[string]any{
+			"outcome":     "flushed",
+			"duration_ms": time.Since(flushStart).Milliseconds(),
+		})
+	}()
 	if len(b.messages) == 0 && len(b.system) > 0 {
 		a.deliverSystem(ctx, b)
 		return
@@ -250,6 +260,21 @@ func (a *App) deliverChunk(ctx context.Context, b *deliveryBatch) {
 		return
 	}
 	_ = a.store.FinalizeDelivery(ctx, row.ID, "applied", string(applied), "")
+	a.noteDelivery(b.agentID, row.ID, roomID)
+	// agent.turn span spans delivery → runtime → turn finished (obs-shape §3).
+	_, turnSpan := a.startSpan(ctx, "agent.turn", map[string]any{
+		"agent.id": b.agentID, "room.id": roomID, "delivery.id": row.ID, "mode": "followup",
+	})
+	a.noteTurnSpan(b.agentID, turnSpan)
+	msgRefs := make([]map[string]any, 0, len(b.messages))
+	for _, m := range b.messages {
+		msgRefs = append(msgRefs, map[string]any{"roomId": m.RoomID, "seq": m.Seq, "kind": m.Kind})
+	}
+	traceID := ""
+	if a.tracer != nil {
+		traceID = a.tracer.TraceIDFrom(ctx)
+	}
+	a.turnRecordStart(row.ID, b.agentID, roomID, msgRefs, traceID)
 
 	// Advance the agent cursor only after the runtime accepted the batch; the
 	// room_say gate relies on it (NOT_CAUGHT_UP, D3 §2.5).
@@ -301,6 +326,17 @@ func (a *App) deliverSystem(ctx context.Context, b *deliveryBatch) {
 		return
 	}
 	_ = a.store.FinalizeDelivery(ctx, row.ID, "applied", string(applied), "")
+}
+
+// pendingCount returns the number of queued agent batches (metrics snapshot).
+func (d *deliveryDispatcher) pendingCount() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	count := 0
+	for _, b := range d.batches {
+		count += len(b.messages)
+	}
+	return count
 }
 
 // sendWithRetry sends one delivery with retry/backoff and a stable request id

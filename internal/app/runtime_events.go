@@ -56,6 +56,11 @@ func (a *App) handleRuntimeEvent(ctx context.Context, ev runtime.Event) {
 		}
 		// Fatal runtime errors always surface as error.
 	}
+	if ev.Type == runtime.EventFatal {
+		a.runtimeFatalMu.Lock()
+		a.runtimeFatal[agent.Runtime]++
+		a.runtimeFatalMu.Unlock()
+	}
 	sessionID := ""
 	if provider, ok := a.runtime.(interface{ SessionID(string) string }); ok {
 		sessionID = provider.SessionID(ev.AgentID)

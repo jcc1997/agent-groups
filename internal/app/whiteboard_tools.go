@@ -410,14 +410,28 @@ func toolBlockMove(ctx context.Context, a *App, agentID string, raw json.RawMess
 	if perr != nil {
 		return nil, perr
 	}
+	// Reference validation: moving a referenced block to another page would
+	// invalidate other pages' ((pageId#blockId)) references (X8).
+	if pages, lerr := a.boards.ListPages(ctx, req.ID); lerr == nil {
+		if refs := refsToTarget(pages, sourcePageID, block.ID); len(refs) > 0 {
+			return nil, shared.Conflict("block is referenced by other pages; update the references before moving it across pages").
+				WithHint(refsHint(refs))
+		}
+	}
+	sourceOriginal := source
+	targetOriginal := target
 	source.Blocks = append(source.Blocks[:idx], source.Blocks[idx+1:]...)
 	reindex(source.Blocks)
 	target.Blocks = insertAfter(target.Blocks, args.AfterBlockID, block)
 	reindex(target.Blocks)
+	// Two-file update with rollback: if the second write fails, restore the
+	// first file so the move is not half-applied (filesystem has no txn; X8).
 	if err := a.boards.WritePage(ctx, req.ID, target); err != nil {
 		return nil, internal(err)
 	}
 	if err := a.boards.WritePage(ctx, req.ID, source); err != nil {
+		_ = a.boards.WritePage(ctx, req.ID, targetOriginal)
+		_ = sourceOriginal
 		return nil, internal(err)
 	}
 	a.audit(ctx, a.store, agentID, "board.block_move", req.ID, map[string]any{"from": sourcePageID, "to": targetPageID, "blockId": block.ID})

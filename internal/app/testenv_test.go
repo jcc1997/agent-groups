@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-groups/internal/domain/rooms"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/infra/boards"
 	"agent-groups/internal/infra/docker"
@@ -15,6 +16,7 @@ import (
 	"agent-groups/internal/infra/sqlite"
 	"agent-groups/internal/infra/workspace"
 	"agent-groups/internal/platform/config"
+	"agent-groups/internal/platform/obs"
 	"agent-groups/internal/runtime"
 )
 
@@ -119,7 +121,7 @@ type appEnv struct {
 
 func newAppEnv(t *testing.T) *appEnv {
 	t.Helper()
-	return newAppEnvWindow(t, 20*time.Millisecond)
+	return newAppEnvWindow(t, 80*time.Millisecond)
 }
 
 func newAppEnvWindow(t *testing.T, window time.Duration) *appEnv {
@@ -148,7 +150,7 @@ func newAppEnvOpts(t *testing.T, mutate func(*Deps)) *appEnv {
 		DataDir:        dir,
 		Version:        "test",
 		MCPURL:         "http://127.0.0.1:4517/mcp",
-		DeliveryWindow: 20 * time.Millisecond,
+		DeliveryWindow: 80 * time.Millisecond,
 		Knowledge:      files.NewKnowledgeWriter(dir),
 		Boards:         boards.New(dir),
 		Docker:         fakeDocker,
@@ -158,10 +160,20 @@ func newAppEnvOpts(t *testing.T, mutate func(*Deps)) *appEnv {
 	if mutate != nil {
 		mutate(&deps)
 	}
+	if deps.Tracer == nil {
+		if tracer, terr := obs.NewTracer(dir); terr == nil {
+			deps.Tracer = tracer
+		}
+	}
 	a := New(deps)
 	ctx, cancel := context.WithCancel(context.Background())
 	a.Start(ctx)
 	t.Cleanup(func() {
+		if deps.Tracer != nil {
+			shutdown, c := context.WithTimeout(context.Background(), 2*time.Second)
+			defer c()
+			_ = deps.Tracer.Shutdown(shutdown)
+		}
 		cancel()
 		shutdown, c := context.WithTimeout(context.Background(), 2*time.Second)
 		defer c()
@@ -212,6 +224,22 @@ func (e *appEnv) bossText(roomID, text, clientRequestID string) (shared.Message,
 	return e.app.BossSendMessage(context.Background(), roomID, shared.BossMessageInput{
 		Kind: shared.MessageText, Text: text, ClientRequestID: clientRequestID,
 	})
+}
+
+// waitCaughtUp waits until the agent's room cursor reached the room latest seq
+// (delivery cursor advance happens after runtime.Send records the send).
+func (e *appEnv) waitCaughtUp(agentID, roomID string) {
+	e.t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		latest, lerr := e.store.LatestSeq(context.Background(), roomID, "")
+		cursor, cerr := e.store.CursorGet(context.Background(), agentID, rooms.RoomScope(roomID))
+		if lerr == nil && cerr == nil && cursor >= latest {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	e.t.Fatalf("agent %s did not catch up room %s", agentID, roomID)
 }
 
 func (e *appEnv) waitSends(agentID string, n int) []fakeSend {

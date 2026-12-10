@@ -248,3 +248,40 @@ func TestSSEFiltersWorkRoomMessages(t *testing.T) {
 
 var _ = strings.TrimSpace
 var _ = json.Marshal
+
+func TestConfigAuditAndRollbackEndpoints(t *testing.T) {
+	env := newTestEnv(t)
+	leaderID, _, _ := env.createLeader("周", "fake", "")
+
+	if status, body := env.do(http.MethodPatch, "/api/v1/agents/"+leaderID+"/config", env.boss,
+		map[string]any{"prompt": "版本一"}); status != http.StatusOK {
+		t.Fatalf("patch config = %d %v", status, body)
+	}
+	status, body := env.do(http.MethodGet, "/api/v1/agents/"+leaderID+"/config/audits?limit=10", env.boss, nil)
+	if status != http.StatusOK {
+		t.Fatalf("audits = %d %v", status, body)
+	}
+	audits := body["data"].(map[string]any)["audits"].([]any)
+	if len(audits) == 0 {
+		t.Fatalf("audits empty")
+	}
+	auditID := audits[0].(map[string]any)["id"].(string)
+
+	status, _ = env.do(http.MethodPost, "/api/v1/agents/"+leaderID+"/config/rollback", env.boss,
+		map[string]any{"auditId": auditID, "confirm": false})
+	if status != http.StatusBadRequest {
+		t.Fatalf("rollback without confirm = %d, want 400", status)
+	}
+	status, body = env.do(http.MethodPost, "/api/v1/agents/"+leaderID+"/config/rollback", env.boss,
+		map[string]any{"auditId": auditID, "confirm": true})
+	if status != http.StatusOK {
+		t.Fatalf("rollback = %d %v", status, body)
+	}
+	cfg := body["data"].(map[string]any)["config"].(map[string]any)
+	if cfg["prompt"] != "版本一" {
+		t.Fatalf("rolled-back config = %v", cfg)
+	}
+	if status, _ := env.do(http.MethodGet, "/api/v1/agents/agent_missing/config/audits", env.boss, nil); status != http.StatusNotFound {
+		t.Fatalf("unknown agent audits = %d, want 404", status)
+	}
+}

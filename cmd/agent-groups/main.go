@@ -147,12 +147,29 @@ func runHub(args []string) error {
 	addr := net.JoinHostPort(cfg.Server.Host, fmt.Sprintf("%d", cfg.Server.Port))
 	mcpURL := mcpEndpointURL(cfg.Server.Host, cfg.Server.Port)
 
+	// OTel tracer with local JSONL exporter (obs-shape §3; full sampling).
+	tracer, terr := obs.NewTracer(dataDir)
+	if terr != nil {
+		slog.Warn("tracer setup failed; traces disabled", "error", terr)
+	} else {
+		defer func() {
+			shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = tracer.Shutdown(shutdown)
+		}()
+	}
+
 	// runtime manager: one per hub, implements runtime.Port (D1 §5.1).
-	manager := runtimemgr.NewManager(runtimemgr.ManagerDeps{
+	managerDeps := runtimemgr.ManagerDeps{
 		DataDir: dataDir,
 		Version: version,
 		Logger:  slog.Default(),
-	})
+	}
+	if tracer != nil {
+		managerDeps.Tracer = runtimeTracerAdapter{tracer: tracer}
+		managerDeps.TraceparentFromContext = tracer.TraceparentFromContext
+	}
+	manager := runtimemgr.NewManager(managerDeps)
 	if err := manager.Err(); err != nil {
 		return fmt.Errorf("runtime manager: %w", err)
 	}
@@ -189,6 +206,9 @@ func runHub(args []string) error {
 		DeliveryRetryBackoff: time.Duration(cfg.Delivery.RetryBackoffMs) * time.Millisecond,
 		TmpRetentionDays:     cfg.Tmp.RetentionDays,
 		TmpMaxPerAgentMB:     cfg.Tmp.MaxPerAgentMB,
+		TurnRecords:          true,
+		Metrics:              true,
+		Tracer:               tracer,
 		Logger:               slog.Default(),
 	})
 
@@ -198,7 +218,10 @@ func runHub(args []string) error {
 	stopAutoGitScheduler := committer.StartScheduler(ctx, 24*time.Hour)
 	defer stopAutoGitScheduler()
 
-	srv := hub.New(hub.Deps{Config: cfg, App: application, DataDir: dataDir, Version: version, Logger: slog.Default()})
+	if tracer != nil {
+		committer.SetTracer(autogitTracerAdapter{tracer: tracer})
+	}
+	srv := hub.New(hub.Deps{Config: cfg, App: application, DataDir: dataDir, Version: version, Logger: slog.Default(), Tracer: tracer})
 	httpSrv := &http.Server{
 		Addr:              addr,
 		Handler:           srv.Handler(),
@@ -273,3 +296,27 @@ func ensureBossToken(db *sqlite.DB) (string, error) {
 	}
 	return raw, nil
 }
+
+// runtimeTracerAdapter exposes obs.Tracer to the runtime manager's Tracer port.
+type runtimeTracerAdapter struct{ tracer *obs.Tracer }
+
+func (a runtimeTracerAdapter) StartSpan(ctx context.Context, name string, attrs map[string]any) (context.Context, runtimemgr.Span) {
+	next, span := a.tracer.StartSpan(ctx, name, attrs)
+	return next, runtimeSpanAdapter{span: span}
+}
+
+type runtimeSpanAdapter struct{ span obs.Span }
+
+func (s runtimeSpanAdapter) End(attrs map[string]any) { s.span.End(attrs) }
+
+// autogitTracerAdapter exposes obs.Tracer to the autogit Tracer port.
+type autogitTracerAdapter struct{ tracer *obs.Tracer }
+
+func (a autogitTracerAdapter) StartSpan(ctx context.Context, name string, attrs map[string]any) (context.Context, autogit.Span) {
+	next, span := a.tracer.StartSpan(ctx, name, attrs)
+	return next, autogitSpanAdapter{span: span}
+}
+
+type autogitSpanAdapter struct{ span obs.Span }
+
+func (s autogitSpanAdapter) End(attrs map[string]any) { s.span.End(attrs) }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/platform/obs"
 )
 
 // Turn-end reply contract (D2 §8.1, lead ruling): a runtime turn must either
@@ -24,12 +25,21 @@ const (
 )
 
 type turnState struct {
-	visible    bool
-	noReply    bool
-	roomID     string
-	last       *shared.LastTurn
-	reminded   bool // reminder sent for the current no-reply streak
-	lastRemind time.Time
+	visible     bool
+	noReply     bool
+	roomID      string
+	last        *shared.LastTurn
+	reminded    bool // reminder sent for the current no-reply streak
+	lastRemind  time.Time
+	startedAt   time.Time
+	span        obs.Span
+	deliveryIDs []string
+	toolCalls   []toolCallSummary
+}
+
+// obsSpanHandle is an optional turn span handle (B5 agent.turn span).
+type obsSpanHandle struct {
+	end func(attrs map[string]any)
 }
 
 // turnStarted resets per-turn flags (called on runtime turn.started).
@@ -44,6 +54,7 @@ func (a *App) turnStarted(agentID string) {
 	st.visible = false
 	st.noReply = false
 	st.roomID = ""
+	st.startedAt = time.Now().UTC()
 }
 
 // markTurnVisible records a visible outbound message in the current turn.
@@ -88,6 +99,10 @@ func (a *App) turnFinished(ctx context.Context, agentID string) *shared.LastTurn
 	}
 	last := &shared.LastTurn{Status: status, RoomID: st.roomID, At: now.UTC().Format(time.RFC3339)}
 	st.last = last
+	startedAt := st.startedAt
+	deliveryIDs := append([]string{}, st.deliveryIDs...)
+	span := st.span
+	st.span = obs.Span{}
 	sendReminder := false
 	if !st.visible && !st.noReply {
 		if !st.reminded && (st.lastRemind.IsZero() || now.Sub(st.lastRemind) > reminderCooldown) {
@@ -100,6 +115,17 @@ func (a *App) turnFinished(ctx context.Context, agentID string) *shared.LastTurn
 	}
 	a.turnsMu.Unlock()
 
+	duration := time.Since(startedAt)
+	if !startedAt.IsZero() {
+		a.turnRecordEnd(ctx, agentID, last, deliveryIDs, duration)
+	}
+	if span.Valid() {
+		endSpan(span, map[string]any{
+			"outcome":     outcomeAttr(status),
+			"duration_ms": duration.Milliseconds(),
+			"room.id":     last.RoomID,
+		})
+	}
 	if sendReminder {
 		a.dispatcher.enqueueSystem(agentID, reminderText)
 		a.audit(ctx, a.store, "system", "turn.no_reply_reminder", agentID, map[string]any{"at": last.At})
@@ -136,4 +162,74 @@ func (a *App) currentRoomIDForTurn(ctx context.Context, agentID string) string {
 		return roomID
 	}
 	return strings.TrimSpace("")
+}
+
+// noteDelivery records a delivery id for the current turn record.
+func (a *App) noteDelivery(agentID, deliveryID, roomID string) {
+	a.turnsMu.Lock()
+	defer a.turnsMu.Unlock()
+	st := a.turns[agentID]
+	if st == nil {
+		st = &turnState{}
+		a.turns[agentID] = st
+	}
+	st.deliveryIDs = append(st.deliveryIDs, deliveryID)
+	if st.roomID == "" {
+		st.roomID = roomID
+	}
+}
+
+// noteToolCall records one tool-call summary for turn records (obs-shape §4).
+func (a *App) noteToolCall(agentID string, summary toolCallSummary) {
+	a.turnsMu.Lock()
+	defer a.turnsMu.Unlock()
+	st := a.turns[agentID]
+	if st == nil {
+		st = &turnState{}
+		a.turns[agentID] = st
+	}
+	st.toolCalls = append(st.toolCalls, summary)
+}
+
+// collectTurnToolCalls returns the current turn's tool call summaries.
+func (a *App) collectTurnToolCalls(agentID string) []map[string]any {
+	a.turnsMu.Lock()
+	defer a.turnsMu.Unlock()
+	st := a.turns[agentID]
+	if st == nil || len(st.toolCalls) == 0 {
+		return []map[string]any{}
+	}
+	out := make([]map[string]any, 0, len(st.toolCalls))
+	for _, tc := range st.toolCalls {
+		out = append(out, map[string]any{
+			"name": tc.Name, "status": tc.Status, "errorCode": tc.ErrorCode,
+			"durationMs": tc.DurationMs, "argsSummary": tc.ArgsShort,
+		})
+	}
+	st.toolCalls = nil
+	return out
+}
+
+// noteTurnSpan records the agent.turn span handle for the current turn.
+func (a *App) noteTurnSpan(agentID string, span obs.Span) {
+	a.turnsMu.Lock()
+	defer a.turnsMu.Unlock()
+	st := a.turns[agentID]
+	if st == nil {
+		st = &turnState{}
+		a.turns[agentID] = st
+	}
+	st.span = span
+}
+
+// outcomeAttr maps a turn status to the agent.turn span outcome attribute.
+func outcomeAttr(status string) string {
+	switch status {
+	case turnStatusNoReply:
+		return "no_reply"
+	case turnStatusDeliveredNoReply:
+		return "deliveredNoReply"
+	default:
+		return "completed"
+	}
 }

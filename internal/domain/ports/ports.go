@@ -25,6 +25,8 @@ type Queries interface {
 	UpdateAgentRuntimeModel(ctx context.Context, id, runtime, model, updatedAt string) error
 	GetAgentConfig(ctx context.Context, agentID string) (json.RawMessage, error)
 	PutAgentConfig(ctx context.Context, agentID, configJSON, changedBy, before, after, updatedAt string) error
+	ListAgentConfigAudits(ctx context.Context, agentID string, limit int) ([]shared.ConfigAudit, error)
+	GetAgentConfigAudit(ctx context.Context, id string) (shared.ConfigAudit, bool, error)
 	ReplaceAgentToken(ctx context.Context, agentID, tokenHash, createdAt string) error
 	UpdateAgentName(ctx context.Context, id, name, updatedAt string) error
 
@@ -95,6 +97,8 @@ type Queries interface {
 
 	// ----- knowledge / memory (M4) -----
 	KBIndexReplace(ctx context.Context, projectID string, docs []shared.KBDoc) error
+	KBIndexUpsert(ctx context.Context, projectID, path, text string) error
+	KBIndexDelete(ctx context.Context, projectID, path string) error
 	KBSearch(ctx context.Context, projectID, query string, limit int) ([]shared.KBSearchHit, error)
 	// ----- meetings (M5) -----
 	CreateMeeting(ctx context.Context, m shared.Meeting) error

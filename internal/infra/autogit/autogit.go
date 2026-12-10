@@ -37,6 +37,16 @@ cache/
 .DS_Store
 `
 
+// Tracer creates spans for auto-git operations (obs-shape §3 autogit.commit).
+type Tracer interface {
+	StartSpan(ctx context.Context, name string, attributes map[string]any) (context.Context, Span)
+}
+
+// Span is one observability span handle.
+type Span interface {
+	End(attributes map[string]any)
+}
+
 // Committer queues debounced auto commits.
 type Committer struct {
 	dir      string
@@ -51,6 +61,16 @@ type Committer struct {
 	status  shared.GitStatus
 
 	commitMu sync.Mutex // serialises actual git runs
+
+	tracerMu sync.Mutex
+	tracer   Tracer
+}
+
+// SetTracer wires the OTel tracer for autogit.commit spans (optional).
+func (c *Committer) SetTracer(t Tracer) {
+	c.tracerMu.Lock()
+	c.tracer = t
+	c.tracerMu.Unlock()
 }
 
 // New builds a committer rooted at the data directory.
@@ -220,6 +240,19 @@ func (c *Committer) commit(ctx context.Context, trigger, summary string) error {
 	if !c.enabled {
 		return nil
 	}
+	start := time.Now()
+	c.tracerMu.Lock()
+	tracer := c.tracer
+	c.tracerMu.Unlock()
+	var span Span
+	if tracer != nil {
+		_, span = tracer.StartSpan(ctx, "autogit.commit", map[string]any{"trigger": trigger})
+	}
+	defer func() {
+		if span != nil {
+			span.End(map[string]any{"trigger": trigger, "duration_ms": time.Since(start).Milliseconds()})
+		}
+	}()
 	c.commitMu.Lock()
 	defer c.commitMu.Unlock()
 
