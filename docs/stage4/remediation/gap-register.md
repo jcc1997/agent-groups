@@ -111,7 +111,7 @@
 | T3 | E9 旧 fixture 迁移（D6 §5.2） | ✅ `test/e2e/tests/11-migration-upgrade.spec.mjs`：v1 schema+user_version=1 fixture → 新二进制迁移 v2，旧项目数据可读 | 保持绿色 |
 | T4 | E3/E4/E5/E10 断言对齐 D6 设计 | ✅ E1/E2/E4/E5 补齐；E10 对齐；新增 T4-OBS（traces/turn/metrics）与 T4-ADMIN（cancel/reopen、rollback、FTS）；E3 主体（merged-push 细项留 40 文档） | 保持 |
 | T5 | CI 两段门禁（D6 §5） | ✅ 本地门禁：`make check`、`make e2e` 并文档化（PR/main 两段可挂任意 CI；无远端 runner） | 接入 CI 平台（需 boss 决定） | 部分完成 |
-| T6 | 4 runtime 真机矩阵 + Pi 凭据（D6 §4） | 🟡 DSH/Claude/Codex 已；Pi 无 | 凭据可用后跑矩阵；阻断则记录 boss 批准 |
+| T6 | 4 runtime 真机矩阵 + Pi 凭据（D6 §4） | 🟡 B7 首轮：Claude 权限 bug（修复中）、Codex text-only 待验证、DSH 缺 model/provider（产品缺口）、Pi 无 CLI/凭据（外部阻塞）、Docker 构建 context bug（修复中） | 修复后重跑矩阵；Pi/DSH 需 boss 环境或批准例外 | B7 |
 | T7 | review 材料重出（Stage 4 交付物） | 🟡 基于 beedc49 | 基于整改后 commit 重出，boss review 通过 |
 
 ## 7.1 Lead 裁定（2026-12-10，待 boss 可推翻；将回写 D3/D4 as-built）
@@ -152,4 +152,5 @@
 | 2026-12-10 | B4 剩余完成：H5 投递持久化/重试/batchLimit/窗口、H9 DB .bak、H7 清理、H8 git snapshot/gc；B5 traces 决定 A（OTel SDK 精简依赖+本地 JSONL exporter）开工 |
 | 2026-12-10 | B5 可观测完成（traces/turn records/metrics）；修复 main 未注入 app Tracer/TurnRecords/Metrics 的集成 bug；E2E 15/15（新增 T4-OBS）；迁移 v3 后 E9 断言更新 |
 | 2026-12-10 | 收尾批：N16 配置审计/回滚、X7 FTS 增量、X8 自动 main 页/跨页 move 校验、X6 reserved 裁定；前端 N14 cancel/reopen UI；E2E 16/16（新增 T4-ADMIN）；make check/make e2e 门禁就绪 |
+| 2026-12-10 | B7 首轮真机：发现 Claude MCP 权限 bug、Docker context bug、DSH 无 model/provider 缺口、Pi 无凭据；证据见 [`real-smoke.md`](real-smoke.md)，修复派发中 |
 | 2026-12-10 | **外部阻塞 Q7**：本机无 pi CLI 与 provider key，Pi 真机验证需 boss 提供环境或批准例外 |
