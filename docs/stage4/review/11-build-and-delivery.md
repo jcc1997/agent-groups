@@ -1,0 +1,94 @@
+# 11 构建与交付
+
+- 对应提交：`beedc49`
+- 范围：构建链、依赖、生成物/嵌入物、可复现性、运行配置、版本/迁移/升级、交付缺口
+- 相关：`Makefile`、`cmd/agent-groups/main.go`、`internal/hub/static.go`/`webdist`、`web/`、`docs/guide/operator.md`
+
+## 1. 构建链
+
+```
+make build
+ ├─ make web:
+ │   1) cd web && pnpm install --frozen-lockfile
+ │   2) pnpm build（vue-tsc + vite build → web/dist）
+ │   3) 复制 web/dist/* → internal/hub/webdist/files/（保留 .gitkeep）
+ └─ go build -ldflags "-X main.version=<VERSION>" -o bin/agent-groups ./cmd/agent-groups
+```
+
+- `internal/hub/webdist/embed.go` 用 `//go:embed all:files` 把前端嵌进二进制；
+- 启动时 `internal/hub/static.go:attachStatic` 挂 SPA（非 `/api/v1/*`、非 `/mcp` 的 GET）：
+  - 有产物：`index.html` + 静态资源 + 深路由 fallback；
+  - 无产物：`503 WEB_NOT_BUILT` 并提示 `make web`；
+- `make test` = `go test ./...`（不需要 web 产物）；`make run` = build + 以 `./data` 启动。
+
+## 2. 依赖与版本
+
+| 依赖 | 位置 | 说明 |
+|---|---|---|
+| Go 1.27+ | `go.mod` | 仅 `github.com/BurntSushi/toml` + `modernc.org/sqlite`（纯 Go，无 cgo） |
+| Node 24 + pnpm 10 | `web/package.json`、`pnpm-lock.yaml` | 构建期依赖：vue/pinia/router/vite/vue-tsc |
+| git | 运行时 | 自动 git 与代理 workspace；缺失只影响 autogit |
+| runtime CLI | 运行时 | dsh / codex / claude / pi，按官方方式安装/登录；平台只检测+spawn |
+| docker | 运行时（可选） | 容器工具；缺失返回 `CONTAINER_UNAVAILABLE` |
+
+## 3. 生成物与嵌入物
+
+| 路径 | 来源 | 是否提交 |
+|---|---|---|
+| `bin/agent-groups` | `go build` | 否（ignored） |
+| `web/dist/` | vite build | 否（ignored） |
+| `internal/hub/webdist/files/*` | `make web` 复制 | 否（仅 `.gitkeep` 提交；`.gitignore` 规则） |
+| `internal/infra/sqlite/schema_v1.sql` | 从 D4 文档人工同步（Stage 4 生成） | 是（手写维护） |
+| `plugins/dsh/` bundle | 手写 Node | 是 |
+| `internal/hub/webdist/embed.go` | 手写 | 是 |
+
+- 内嵌前端是**构建期产物**：裸 `go build` 会用占位 `.gitkeep` 启动并返回 503（设计如此，避免仓库提交构建产物）；
+- `.gitignore` 同时忽略 `web/dist/`、`webdist/files/*`、`bin/`、`node_modules`。
+
+## 4. 可复现性与环境
+
+- clean checkout 构建步骤：`make build`（需网络装 pnpm 依赖）；
+- 版本写入方式：`-ldflags "-X main.version=<VERSION>"`，`make build` 默认 `0.1.0-dev`；
+- 离线限制：首次 `pnpm install` 需网络；Go 依赖在 `go.sum` 锁定；
+- 已知构建陷阱（已写入 README/operator）：裸 `go build` 无前端、直接 `go run ./cmd/agent-groups` 同样无前端。
+
+## 5. 运行与配置加载顺序
+
+`cmd/agent-groups/main.go:runHub`：
+
+1. `syscall.Umask(0o077)`（数据目录/文件私有）；
+2. 解析 `--data-dir`/`--host`/`--port`；
+3. 数据目录：flag > `$AG_HOME` > `~/.agent-groups` → `os.MkdirAll(0700)`；
+4. `config.toml`：不存在则写默认（0600），存在则加载；未知字段警告；flag 覆盖 host/port；`config.Validate`；
+5. `setupLogging`（slog JSON 到 stderr，级别来自 `[obs]`）;
+6. autogit committer 创建 + 迁移前 checkpoint；
+7. `sqlite.Open`（WAL/PRAGMA/迁移）；
+8. `ensureBossToken`（首次生成并打印一次）；
+9. runtime manager / docker runner / store / app.New / app.Start；
+10. hub HTTP server 启动；打印监听地址、MCP endpoint、首次 token URL；
+11. SIGINT/SIGTERM → HTTP shutdown → app.Shutdown → manager.Close → DB close。
+
+## 6. 版本 / 迁移 / 升级
+
+- DB：append-only 迁移（`internal/infra/sqlite/db.go` 的 `migrations`，v1 schema + v2 增量）；`PRAGMA user_version`；失败不推进版本；
+- 升级前：autogit checkpoint `auto: pre-migration checkpoint` + DB `.bak`（临时文件，非备份功能）；
+- 升级方式（当前）：停 hub → 替换二进制 → 启动；
+- 回滚：旧二进制 + 文件型数据 `git checkout`；DB 无备份（ADR-0010）。
+
+## 7. 交付缺口（已记录到 stage4 已知限制）
+
+| 项 | 现状 | 影响 |
+|---|---|---|
+| 安装脚本 / 签名 / 公证 / 自动更新 | 未实现（D5/D6 对外前补） | 目前只能源码构建；macOS Gatekeeper 未处理 |
+| CI（PR/main 门禁） | 无远端 CI | 门禁靠本地 `make test` + E2E |
+| 跨平台产物 | 未做四平台交叉编译（D5 方案 A） | 当前仅本机构建 |
+| 版本检查/CHANGELOG | 未实现 | 无升级提示 |
+| `make build` 产物校验（checksum） | 无 | 发布前补 |
+
+## 8. Review 关注点
+
+1. `make build` 是否在 clean checkout 可复现（需确认 pnpm-lock 与 Node 版本约束）；
+2. `webdist/files` 生成/清理与 `.gitignore` 是否可能把旧前端误打进二进制（`make web` 先删除再复制，需 review 其 shell 命令）；
+3. 迁移 append-only 是否被遵守（`schema_v2.sql` 是否只加不改）；
+4. 预览/开发模式与生产 SPA fallback 的行为差异（Vite 代理 vs hub 静态）；
+5. 版本号只在链接期注入，`version` 子命令与 `/meta` 是否一致。

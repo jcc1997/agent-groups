@@ -1,6 +1,6 @@
 # Agent Groups
 
-> 一个人管理一支 AI 团队的单机平台。当前处于 **Stage 4 交付完成**：`make build` 产出单二进制，浏览器使用；E2E E1–E10 全绿（ready to use）。
+> 一个人管理一支 AI 团队的单机平台。**Stage 4 实现完成**：`make build` 产出单二进制，浏览器使用；E2E E1–E10 全绿（ready to use）。代码 review 材料：[`docs/stage4/review/`](docs/stage4/review/README.md)（待 boss review）。
 
 ## 它是什么
 

@@ -12,7 +12,7 @@
 | 1 | 产品定义 | ✅ 已完成（2026-12-04，boss 验收） | `docs/stage1/` |
 | 2 | 架构与选型 | ✅ 已完成（2026-12-07，ADR 全部定稿） | `docs/stage2/` |
 | 3 | 技术方案与工程架构设计 | ✅ 已完成（2026-12-09，boss 确认 D7） | `docs/stage3/` |
-| 4 | 按里程碑重建 | ✅ 已完成（2026-12-09，M0–M5；E2E E1–E10 绿 = ready to use） | 代码仓库根目录（`cmd/` `internal/` `web/` …） |
+| 4 | 按里程碑重建 | 🔧 实现完成（M0–M5，E2E E1–E10 绿）；代码 review 材料已产出，**待 boss review** | 代码仓库根目录（`cmd/` `internal/` `web/` …） |
 | 5 | 真实使用与发布 | 未开始 | — |
 
 ## 当前 Handoff（Stage 4 → Stage 5）
@@ -22,7 +22,7 @@
 - Stage 1 已验收，Vue 原型冻结，不再改交互；
 - **Stage 2 已完成（2026-12-07）**：ADR-0001–0010 全部定稿并经 boss 确认；S1（单二进制/内存）、S2（4 runtime adapter 真机矩阵）证据在 `docs/stage2/spikes/`；
 - **Stage 3 已完成（2026-12-09）**：D1–D7 全部确认（架构 / runtime / 工具面 / 存储 / 观测 / 测试 / 汇总评审）。
-- **Stage 4 已完成（2026-12-09）**：M0–M5 全部完成；单二进制（Go hub + 内嵌 Vue SPA + DSH 插件）+ CLI adapters（codex/claude/pi）+ SQLite/config.toml + 自动 git；E2E E1–E10 全绿 = ready to use。已知待补：Pi 真机模型回合需凭据；签名/公证/分发渠道/升级演练/nightly 留到对外前（D5/D6）。
+- **Stage 4 实现完成（2026-12-09）；代码 review 材料已产出（2026-12-10，`docs/stage4/review/`），待 boss review 通过后标记完成**：M0–M5 全部完成；单二进制（Go hub + 内嵌 Vue SPA + DSH 插件）+ CLI adapters（codex/claude/pi）+ SQLite/config.toml + 自动 git；E2E E1–E10 全绿 = ready to use。已知待补：Pi 真机模型回合需凭据；签名/公证/分发渠道/升级演练/nightly 留到对外前（D5/D6）。
 
 ### 先读什么
 
@@ -31,6 +31,8 @@
 3. [`docs/stage3/README.md`](docs/stage3/README.md)（设计 D1–D7）；
 4. [`docs/stage2/decisions/README.md`](docs/stage2/decisions/README.md)（已定 ADR）；
 5. 需要 MVP 证据时读 [`mvp/README.md`](mvp/README.md) 和 [`mvp/docs/mvp-final/decisions/MVP-BASELINE.md`](mvp/docs/mvp-final/decisions/MVP-BASELINE.md)。
+
+- **代码 review 材料（2026-12-10）**：`docs/stage4/review/` 23 篇（结构/架构/构建/共享底座 + 9 domain + 8 flow + 文档与测试），对应提交 `beedc49`；包含设计 vs 实现偏差与全部已知问题。
 
 ### 下一步（Stage 5）
 
@@ -65,6 +67,7 @@
 - 2026-12-09：**D6 通过**（只有单元测试 + E2E；main E2E 通过 = ready to use；前端无单测；nightly/release 延后到对外前）；D7 汇总评审材料提交。
 - 2026-12-09：**D7 通过，Stage 3 完成**；boss 确认 4 项：①Stage 4 真机资源用现有 4 runtime + 最便宜模型；②v1 容器工具依赖本机 docker，缺 docker 报 `CONTAINER_UNAVAILABLE` 可接受；③E2E 绿后 boss 手工走查 M2–M5 = ready to use；④签名/分发/升级演练/nightly 延后到 Stage 5。
 - 2026-12-09：**Stage 4 开始并完成 M0**：Go 工程骨架、config.toml、SQLite 27 表 + FTS5 迁移、boss/agent token 鉴权、/health、/meta、MCP endpoint 骨架；`make test` 绿。
+- 2026-12-10：**代码 review 材料产出**：`docs/stage4/review/`（23 篇，对应提交 beedc49），Stage 4 待 boss review 通过。
 - 2026-12-09：**进程边界修订（v0.3）**：取消 adapter 子进程/子命令，进程统一为 hub + agent 两类；driver 改为 hub 内 goroutine（D2 v0.3 §1.1.1、ADR-0003 修订）；单测/E2E E1–E10 重跑全绿。
 - 2026-12-09：**M4–M5 完成 + Stage 4 完成**：项目/需求/任务/知识库/白板/容器工具与前端页面、会议、自动 git、tmp 输出策略、SPA 内嵌单二进制；E2E E1–E10 全绿 = ready to use。
 - 2026-12-09：**M1–M3 完成**：agents/rooms/delivery/SSE + MCP 工具面（whoami/room_read/room_say/no_reply/notice_*/acceptance_submit/work 工具）、审批/知会/验收卡与裁决、通知 inbox、Vue 前端（setup/直聊/验收/设置）；runtime manager + DSH 控制面（真实 DSH + plugins/dsh + HTTP MCP 验证通过）+ codex/claude/pi adapter；E2E E1/E2/E4/E5 绿。

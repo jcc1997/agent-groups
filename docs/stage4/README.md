@@ -18,6 +18,10 @@
 
 - [M0-engineering-foundation.md](M0-engineering-foundation.md)
 
+## 代码 review 材料（review/）
+
+Stage 4 = 实现 + boss 代码 review。review 导航见 [`review/README.md`](review/README.md)：项目结构/文件覆盖索引、工程架构（含设计 vs 实现偏差）、构建与交付、共享底座、9 个业务域、8 条运行流程、文档与测试覆盖。对应提交 `beedc49`。
+
 ## 进程模型变更（2026-12-09，v0.3）
 
 - 取消 adapter 子进程与 `agent-groups adapter` 子命令；进程只剩两类：**hub 进程 + agent 进程**（dsh / codex / claude / pi 本体）。
