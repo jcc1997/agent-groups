@@ -6,12 +6,7 @@
 
 ## 1. 分层与依赖规则
 
-```
-cmd → hub → app → domain（+ ports/shared）
-                  ↳ infra 实现 ports；platform 全局工具库；runtime 实现 RuntimePort
-```
-
-规则（review 可用命令验证）：
+允许与禁止的依赖关系见下图与下表；每条规则都给出可执行的校验命令。
 
 | 允许 | 禁止 | 校验命令（期望输出） |
 |---|---|---|
