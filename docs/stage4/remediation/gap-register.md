@@ -7,7 +7,10 @@
 
 ## 0. 方法
 
-1. 每个 owner 先产出自己的 **audit 切片**（`audit-backend.md` / `audit-runtime.md` / `audit-frontend.md`）：规格条目（出处章节）→ 实现位置 `文件:函数` → 测试（单元/E2E 编号）→ 状态；
+1. 每个 owner 先产出自己的 **audit 切片**：规格条目（出处章节）→ 实现位置 `文件:函数` → 测试（单元/E2E 编号）→ 状态；
+   - [`audit-backend.md`](audit-backend.md)（188 行，D1/D3/D4 + Q1–Q14）
+   - [`audit-runtime.md`](audit-runtime.md)（120 行，D2/D5 + Q1–Q8）
+   - [`audit-frontend.md`](audit-frontend.md)（143 行，D1 UI/D3/D6 + Q1–Q6）
 2. 本表汇总切片 + 已知 review 发现；新增条目必须带规格出处；
 3. 每批实现完成时更新本表并附证据（测试/命令），未 ✅ 不得宣布批次完成；
 4. 执行级细节不明确时列 → §6 `spec-clarify`，由 boss 拍板或 lead 给方案，不允许实现自行猜。
@@ -41,6 +44,10 @@
 | N10 | 一个 agent 一个 worktree；容器端口不冲突；容器/镜像 9 工具（D1 workspace） | 🟡 容器 9 工具在，worktree/端口管理缺失 | worktree 与容器/端口生命周期绑定；9 工具测试 | B2 / task-17 |
 | N11 | 容器 `mount/clone` 真实语义（D3 §2.1 container_create） | 🟡 只落库（mode/ref 存了不生效） | 真实 docker 下 mount（bind）与 clone（worktree）生效；fake 覆盖测试 | B2 / task-17 |
 | N12 | 前端：团队/niuma 管理、房间切换、workspace/branch 展示（D1 UI；D6 §7.4） | ❌ 缺失 | 页面/交互可用 + testid；E2E 可驱动 | B1/B2 / task-15 |
+| N13 | Leader 配置页：runtime/model/角色模板/prompt/skills/工具与权限/团队（Stage1 leader-config；D1 agents 配置） | ❌ 缺失（API PATCH 已有，前端零调用） | 配置页可用：保存/继承显示/审计记录；testid | B1 / task-15 |
+| N14 | boss 取消/重开需求（Stage1 16 需求：boss 可取消、重开已关闭需求需确认；D3 §3.2 追加同风格 API） | ❌ 未实现 | `POST /requirements/{id}/cancel`、`/reopen` + 审计 + 测试；requirement_update 不得直接置 accepted/closed | B3 / task-13 |
+| N15 | D2 §8.1 no_reply/未回复提醒链路（系统提醒一次→deliveredNoReply/stalled→boss 状态+手动重试） | ❌ 未实现 | app 回合结束判定 + 提醒投递（非房间）+ 状态/事件 + 前端状态与重试 + 测试 | B3 / task-13+15 |
+| N16 | 配置审计/版本/回滚（Stage1 17 §8：保留最近 N 版本、可查看/回滚） | 🟡 `agent_config_audits` 有写入，无查询/回滚 API | 查询/回滚 API + 前端可见 + 测试 | B6 / task-20 |
 
 ## 3. 可靠性 / 硬化（B4）
 
@@ -105,6 +112,27 @@
 | T6 | 4 runtime 真机矩阵 + Pi 凭据（D6 §4） | 🟡 DSH/Claude/Codex 已；Pi 无 | 凭据可用后跑矩阵；阻断则记录 boss 批准 |
 | T7 | review 材料重出（Stage 4 交付物） | 🟡 基于 beedc49 | 基于整改后 commit 重出，boss review 通过 |
 
+## 7.1 Lead 裁定（2026-12-10，待 boss 可推翻；将回写 D3/D4 as-built）
+
+| # | 裁定 |
+|---|---|
+| Q1(prompts/skills) | app 组合 `FinalInstructions`（角色 guidance + prompt + 内置技能文本 + D3 §2.6 信封指引 + D2 §8.1 硬约束）；skills 为内置 8 个（Stage1 17 §3）id 集合 + customSkills；配置存 agent_configs JSON；runtime 只按 final 字符串注入（DSH AGENTS.md / Claude/Pi append-system-prompt / Codex developerInstructions）；原生 skill 发现 v1 不做 |
+| Q2(worker_*) | 按 backend provisional 实现：worker_spawn 返回 token 一次；worker_list 含 effective config+currentTask+roomId+status；worker_stop→stopped；worker_config 同字段覆盖；max_niuma 默认 5（1..20） |
+| Q3(niuma room) | kind=work，成员 leader+niuma；boss 非成员、不可读 work 房消息；boss 仅经 agents API 看 niuma 状态/任务 |
+| Q4(status) | D1 状态名 canonical；UI running→忙碌 |
+| Q5(permissions) | leader config permissions{allowCreateNiuma,maxNiuma,...}；禁用 FORBIDDEN，超限 CONFLICT+hint |
+| Q6(room_enter) | 复用 subscriptions 活跃房间指针；whoami 返回 activeRoomId；room_read/room_say 默认活跃房间；closed→ROOM_CLOSED；catchingUp 状态机归 H5 |
+| Q7(task_*) | backend provisional 通过；task_note 写 task_notes；blocked 必填 reason；assign 仅 leader、owner=自己的 niuma 或 self、可置空 |
+| Q8(project_*) | 保留 4 个 project 工具，回写 D3 as-built |
+| Q9(agent.json) | DB agent_configs 为配置唯一源；agent.json 只存 token 快照；无 profiles/prompts 文件 |
+| Q10(错误码) | 角色/策略禁止用 TOOL_FORBIDDEN；业务权限用 FORBIDDEN；revoked token → TOKEN_REVOKED |
+| Q11(验收语义) | approved→accepted+closed_at+关房+停团队+写记忆；rejected→requirement 回 open（closed_at 空）、关房、可重新提交；boss 手动关验收房视同 rejected（note="closed by boss"）；会议关闭不变 |
+| Q12(task owner) | 一任务一 owner；仅 leader 可 assign；owner 可更新自己任务 |
+| Q13(niuma 验后) | approved 停团队（stopped，不 archived）；rejected 继续；不自动重启已停止的 niuma |
+| Q14(delivery) | 保持 followup；delivery 到 stopped/error agent 记 failed；idle-only 闸门归 H5 delivery 状态机 |
+| Q15(pi) | 外部阻塞：本机无 pi CLI/key，真机验证需 boss 提供环境或批准例外 |
+| Q16(acceptance 房关闭) | 打回也关房（本轮结束），需求回 open；手动关房同步 acceptances/todos |
+
 ## 8. 进度
 
 | 日期 | 事件 |
@@ -112,4 +140,5 @@
 | 2026-12-10 | Stage 4 判定不通过；建立本 gap register；B1（niuma）B2/B4/B5/B6/B7/B8 任务建板；audit 切片进行中 |
 | 2026-12-10 | B8/T1 完成：内嵌 SPA E2E 用例通过；T5 本地门禁就绪（`make check` / `make e2e`） |
 | 2026-12-10 | B8/T3 完成：v1 fixture→v2 迁移 E2E 通过 |
+| 2026-12-10 | audit 切片全部收到（backend/runtime/frontend）；Q1–Q16 裁定落表；B1 实现中 |
 | 2026-12-10 | **外部阻塞 Q7**：本机无 pi CLI 与 provider key，Pi 真机验证需 boss 提供环境或批准例外 |
