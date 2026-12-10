@@ -63,15 +63,21 @@ function onKeydown(event: KeyboardEvent): void {
             class="textarea"
             rows="3"
             data-confirm-autofocus
+            :data-testid="ui.confirmRequest.noteTestId || 'confirm-note-input'"
             :placeholder="ui.confirmRequest.note.placeholder"
           ></textarea>
           <span v-if="noteError" class="dialog-note-error">{{ noteError }}</span>
         </label>
         <div class="dialog-actions">
-          <Button type="button" :on-click="cancel">{{ ui.confirmRequest.cancelLabel || '取消' }}</Button>
+          <Button
+            type="button"
+            :data-testid="ui.confirmRequest.cancelTestId || 'confirm-cancel'"
+            :on-click="cancel"
+          >{{ ui.confirmRequest.cancelLabel || '取消' }}</Button>
           <Button
             type="submit"
             variant="solid"
+            :data-testid="ui.confirmRequest.confirmTestId || 'confirm-submit'"
             :class="{ 'btn-danger-solid': ui.confirmRequest.danger }"
           >{{ ui.confirmRequest.confirmLabel || '确认' }}</Button>
         </div>

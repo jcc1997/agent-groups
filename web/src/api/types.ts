@@ -14,6 +14,13 @@ export type AgentStatus =
   | 'unreplied'
   | 'unknown'
 
+/** B2 worktree binding (GET /agents + /agents/{id}). */
+export interface WorkspaceBinding {
+  projectId?: string
+  path: string
+  branch?: string
+}
+
 /** stage1 17 §3 custom skill (name + description). */
 export interface CustomSkill {
   name: string
@@ -82,7 +89,10 @@ export interface Agent {
   /** D2 §8.1 last-turn outcome (未回复状态). */
   lastTurn?: AgentLastTurn
   roleTemplate?: string
+  language?: string
+  /** Convenience projection: workspace binding path. */
   workspace?: string
+  workspaceBinding?: WorkspaceBinding
   worktree?: string
   branch?: string
   createdAt?: string

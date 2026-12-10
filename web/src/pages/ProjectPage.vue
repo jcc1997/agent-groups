@@ -2,9 +2,12 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { Requirement, Task } from '../api/types'
+import { cancelRequirement, reopenRequirement } from '../api/projects'
+import { errorMessage } from '../api/client'
 import { requirementStatusLabel, requirementStatusTone, taskStatusLabel, taskStatusTone } from '../lib/status'
 import { useAgentsStore } from '../stores/agents'
 import { useProjectsStore } from '../stores/projects'
+import { useUiStore } from '../stores/ui'
 import Button from '../components/ui/Button.vue'
 import EmptyState from '../components/ui/EmptyState.vue'
 import ErrorBanner from '../components/ui/ErrorBanner.vue'
@@ -17,6 +20,7 @@ const route = useRoute()
 const router = useRouter()
 const store = useProjectsStore()
 const agents = useAgentsStore()
+const ui = useUiStore()
 
 const projectId = computed(() => String(route.params.id ?? ''))
 const project = computed(() => store.details[projectId.value]?.project ?? store.projects.find((item) => item.id === projectId.value))
@@ -45,6 +49,76 @@ const requirementError = computed(() =>
   selectedReqId.value ? store.requirementError[selectedReqId.value] ?? '' : '',
 )
 const expandedTaskId = ref('')
+const actionBusy = ref(false)
+const actionError = ref('')
+
+/** N14 boss requirement lifecycle (accepted/closed only can reopen). */
+const canCancel = computed(
+  () => Boolean(selectedRequirement.value) && selectedRequirement.value?.status !== 'cancelled',
+)
+const canReopen = computed(
+  () =>
+    selectedRequirement.value?.status === 'accepted' ||
+    selectedRequirement.value?.status === 'closed',
+)
+
+async function refreshRequirement(): Promise<void> {
+  await store.loadProject(projectId.value, true)
+  if (selectedReqId.value) await store.loadRequirement(selectedReqId.value, true)
+}
+
+async function cancelSelectedRequirement(): Promise<void> {
+  const requirement = selectedRequirement.value
+  if (!requirement || actionBusy.value) return
+  const result = await ui.confirm({
+    title: '取消需求？',
+    body: '取消后需求关闭（已取消的需求不能重开，只能新建需求）；原因会写入审计记录。',
+    confirmLabel: '取消需求',
+    danger: true,
+    note: { label: '取消原因（可选）', placeholder: '例如：需求方向调整', required: false },
+    noteTestId: 'requirement-reason-input',
+    confirmTestId: 'requirement-cancel-confirm',
+    cancelTestId: 'requirement-cancel-dismiss',
+  })
+  if (!result.ok) return
+  actionBusy.value = true
+  actionError.value = ''
+  try {
+    await cancelRequirement(requirement.id, result.note)
+    await refreshRequirement()
+    ui.toast('需求已取消')
+  } catch (cause) {
+    actionError.value = errorMessage(cause)
+    ui.toast(`取消失败：${actionError.value}`, 'error')
+  } finally {
+    actionBusy.value = false
+  }
+}
+
+async function reopenSelectedRequirement(): Promise<void> {
+  const requirement = selectedRequirement.value
+  if (!requirement || actionBusy.value) return
+  const result = await ui.confirm({
+    title: '重开需求？',
+    body: '重开会开启新一轮验收（验收轮次 +1），需求回到进行中；任务与知识库保留。',
+    confirmLabel: '重开需求',
+    confirmTestId: 'requirement-reopen-confirm',
+    cancelTestId: 'requirement-reopen-dismiss',
+  })
+  if (!result.ok) return
+  actionBusy.value = true
+  actionError.value = ''
+  try {
+    await reopenRequirement(requirement.id)
+    await refreshRequirement()
+    ui.toast('需求已重开，等待新一轮交付/验收')
+  } catch (cause) {
+    actionError.value = errorMessage(cause)
+    ui.toast(`重开失败：${actionError.value}`, 'error')
+  } finally {
+    actionBusy.value = false
+  }
+}
 
 function ownerName(agentId?: string): string {
   if (!agentId) return '未指派'
@@ -182,8 +256,31 @@ watch(selectedReqId, async (next, previous) => {
               </button>
             </div>
           </div>
-          <Button size="sm" :on-click="openBoard">打开白板</Button>
+          <div class="requirement-actions">
+            <Button
+              v-if="canCancel"
+              size="sm"
+              variant="quiet"
+              data-testid="requirement-cancel"
+              :disabled="actionBusy"
+              :on-click="cancelSelectedRequirement"
+            >取消需求</Button>
+            <Button
+              v-if="canReopen"
+              size="sm"
+              data-testid="requirement-reopen"
+              :disabled="actionBusy"
+              :on-click="reopenSelectedRequirement"
+            >重开需求</Button>
+            <Button size="sm" :on-click="openBoard">打开白板</Button>
+          </div>
         </div>
+
+        <ErrorBanner
+          v-if="actionError"
+          :message="actionError"
+          :on-retry="refreshRequirement"
+        />
 
         <div class="requirement-facts">
           <section class="requirement-fact">
@@ -277,6 +374,8 @@ watch(selectedReqId, async (next, previous) => {
 .requirement-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); margin-bottom: var(--space-3); }
 .requirement-detail-meta { display: flex; align-items: center; gap: var(--space-2-5); margin-top: var(--space-2); flex-wrap: wrap; font-size: 10px; color: var(--muted); }
 .requirement-owner { border: 0; background: none; padding: 0; font-size: 10.5px; color: var(--copper); }
+.requirement-actions { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; }
+[data-testid="requirement-cancel"] { color: var(--red); }
 .requirement-row-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-req { display: flex; align-items: center; gap: var(--space-2); width: 100%; }
 .task-chevron { transition: transform .16s var(--ease); }

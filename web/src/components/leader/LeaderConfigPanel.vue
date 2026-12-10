@@ -78,9 +78,12 @@ const runtimeOptions = computed<RuntimeInfo[]>(() =>
   readyRuntimes.value.length ? readyRuntimes.value : meta.runtimes,
 )
 const projectOptions = computed(() => projects.projects)
-const workspace = computed(() => props.leader.workspace)
-const worktree = computed(() => props.leader.worktree)
-const branch = computed(() => props.leader.branch)
+const workspaceBinding = computed(() => props.leader.workspaceBinding)
+/** Prefer the B2 binding path; fall back to legacy string project/worktree fields. */
+const workspace = computed(() => workspaceBinding.value?.path ?? props.leader.workspace)
+const workspaceProject = computed(() => workspaceBinding.value?.projectId)
+const worktree = computed(() => props.leader.worktree || workspace.value)
+const branch = computed(() => props.leader.branch ?? workspaceBinding.value?.branch)
 const currentRoomId = computed(() => props.leader.currentRoomId || props.leader.activeRoomId)
 const recommendedSkills = computed(() => ROLE_SKILL_PRESETS[roleTemplate.value] ?? ROLE_SKILL_PRESETS.general)
 
@@ -113,18 +116,22 @@ function applyDetail(detailAgent: Agent, rawConfig: Record<string, unknown>, eff
   // Hub quirk (reported to backend): leader effectiveConfig may omit
   // customSkills even though config.customSkills has them; fall back to the raw
   // config so the editor never hides stored custom skills.
+  // Backend fixed the leader effectiveConfig.customSkills projection (B1/B3
+  // remediation); prefer the effective value whenever the field is present,
+  // and fall back to raw config only when the projection omits it.
   const rawSkills = Array.isArray(rawConfig.skills) ? (rawConfig.skills as unknown[]) : []
   skills.value = [
-    ...(effectiveConfig.skills?.length ? effectiveConfig.skills : rawSkills.map((item) => String(item))),
+    ...(Array.isArray(effectiveConfig.skills)
+      ? effectiveConfig.skills
+      : rawSkills.map((item) => String(item))),
   ]
-  const effectiveCustom = effectiveConfig.customSkills ?? []
+  const effectiveCustom = effectiveConfig.customSkills
   const rawCustom = Array.isArray(rawConfig.customSkills)
     ? (rawConfig.customSkills as Array<{ name?: string; description?: string }>)
     : []
-  const mergedCustom = (effectiveCustom.length ? effectiveCustom : rawCustom)
+  customSkills.value = (Array.isArray(effectiveCustom) ? effectiveCustom : rawCustom)
     .map((item) => ({ name: item.name ?? '', description: item.description ?? '' }))
     .filter((item) => item.name)
-  customSkills.value = mergedCustom
   const perms = effectiveConfig.permissions ?? {}
   permissions.value = {
     allowCreateNiuma: perms.allowCreateNiuma ?? permissionValue('allowCreateNiuma') ?? true,
@@ -147,7 +154,9 @@ async function load(): Promise<void> {
       data.agent,
       data.config,
       data.effectiveConfig ?? normalizeEffectiveConfig(data.config) ?? {},
-      data.inherited ?? props.leader.inherited ?? {},
+      // Prefer the detail top-level map (backend projection fix), then the agent
+      // projection, then the list row already loaded by the leader page.
+      data.inherited ?? data.agent.inherited ?? props.leader.inherited ?? {},
     )
   } catch (cause) {
     error.value = errorMessage(cause)
@@ -311,9 +320,10 @@ async function save(): Promise<void> {
               </Field>
             </div>
             <div class="config-readonly">
-              <div class="config-readonly-row"><span>workspace</span><b class="mono">{{ workspace || '待 GET /agents/{id} 返回（B2）' }}</b></div>
-              <div class="config-readonly-row"><span>worktree</span><b class="mono">{{ worktree || '待 B2 workspace 落地' }}</b></div>
-              <div class="config-readonly-row"><span>branch</span><b class="mono">{{ branch || '—' }}</b></div>
+              <div class="config-readonly-row"><span>workspace</span><b class="mono" data-testid="config-workspace-path">{{ workspace || '未绑定工作区（任务分配/默认项目后生成）' }}</b></div>
+              <div class="config-readonly-row"><span>projectId</span><b class="mono" data-testid="config-workspace-project">{{ workspaceProject || '—' }}</b></div>
+              <div class="config-readonly-row"><span>worktree</span><b class="mono">{{ worktree || '未绑定工作区' }}</b></div>
+              <div class="config-readonly-row"><span>branch</span><b class="mono" data-testid="config-workspace-branch">{{ branch || '—' }}</b></div>
               <div class="config-readonly-row"><span>当前活跃房间（只读）</span><b class="mono">{{ currentRoomId || '—' }}</b></div>
               <p class="config-note">`继承` 标记来自 GET /agents/{id} 的 inherited 映射；保存即覆盖对应字段的继承值。</p>
             </div>

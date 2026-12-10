@@ -1,5 +1,5 @@
 import { api } from './client'
-import { asRecord, asNumber, asString, listOf, pick, pickString, pickNumber } from './normalize'
+import { asRecord, asNumber, asString, listOf, omitEmpty, pick, pickString, pickNumber } from './normalize'
 import type { Project, Requirement, Task } from './types'
 
 function normalizeProject(payload: unknown): Project {
@@ -105,6 +105,25 @@ export async function getTask(id: string): Promise<Task> {
   const data = await api.get<unknown>(`/tasks/${encodeURIComponent(id)}`)
   const record = asRecord(data)
   return normalizeTask(pick(record, 'task') ?? data)
+}
+
+/** POST /requirements/{id}/cancel {reason?} → {requirement} (N14 boss UI). */
+export async function cancelRequirement(id: string, reason?: string): Promise<Requirement> {
+  const data = await api.post<unknown>(`/requirements/${encodeURIComponent(id)}/cancel`, {
+    body: omitEmpty({ reason }),
+    timeoutMs: 20_000,
+  })
+  const record = asRecord(data)
+  return normalizeRequirement(pick(record, 'requirement') ?? data)
+}
+
+/** POST /requirements/{id}/reopen → {requirement} (accepted/closed only; round+1). */
+export async function reopenRequirement(id: string): Promise<Requirement> {
+  const data = await api.post<unknown>(`/requirements/${encodeURIComponent(id)}/reopen`, {
+    timeoutMs: 20_000,
+  })
+  const record = asRecord(data)
+  return normalizeRequirement(pick(record, 'requirement') ?? data)
 }
 
 /** Small helper used by list rows; keeps unknown status text visible. */

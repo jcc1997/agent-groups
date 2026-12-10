@@ -20,6 +20,10 @@ export interface ConfirmOptions {
   cancelLabel?: string
   danger?: boolean
   note?: ConfirmNoteOptions
+  /** Optional e2e hooks for host-rendered confirm controls. */
+  confirmTestId?: string
+  cancelTestId?: string
+  noteTestId?: string
 }
 
 export interface ConfirmResult {

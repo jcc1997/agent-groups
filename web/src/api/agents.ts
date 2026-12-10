@@ -9,6 +9,7 @@ import type {
   CustomSkill,
   EffectiveAgentConfig,
   EffectiveAgentPermissions,
+  WorkspaceBinding,
 } from './types'
 import { runtimeDisplayName } from './meta'
 
@@ -165,7 +166,22 @@ function normalizeInherited(raw: unknown): Record<string, boolean> | undefined {
   return out
 }
 
-export function normalizeAgent(payload: unknown): Agent {
+export function normalizeWorkspace(raw: unknown): WorkspaceBinding | undefined {
+  if (typeof raw === 'string') {
+    const path = raw.trim()
+    return path ? { path } : undefined
+  }
+  const record = asRecord(raw)
+  const path = pickString(record, 'path', 'dir', 'workspace')
+  if (!path) return undefined
+  return {
+    projectId: pickString(record, 'projectId', 'project_id'),
+    path,
+    branch: pickString(record, 'branch'),
+  }
+}
+
+function normalizeAgentBase(payload: unknown): Agent {
   const record = asRecord(payload)
   const statusRaw = pickString(record, 'status', 'state', 'agentStatus', 'agent_status') ?? ''
   return {
@@ -189,15 +205,36 @@ export function normalizeAgent(payload: unknown): Agent {
     roleTemplate:
       pickString(record, 'roleTemplate', 'role_template') ??
       pickString(asRecord(pick(record, 'effectiveConfig', 'effective_config')), 'roleTemplate', 'role_template'),
+    language:
+      pickString(record, 'language') ??
+      pickString(asRecord(pick(record, 'effectiveConfig', 'effective_config')), 'language'),
     worktree: pickString(record, 'worktree', 'worktreePath', 'worktree_path'),
     branch: pickString(record, 'branch', 'currentBranch', 'current_branch'),
-    workspace:
-      pickString(record, 'workspace', 'workspaceDir', 'workspace_dir', 'cwd', 'home', 'workdir') ?? undefined,
+    workspace: undefined,
+    workspaceBinding: undefined,
     createdAt: pickString(record, 'createdAt', 'created_at'),
   }
 }
 
-export function extractAgent(payload: unknown): Agent | undefined {
+function withWorkspace(agent: Agent, record: Record<string, unknown>): Agent {
+  const binding = normalizeWorkspace(pick(record, 'workspace', 'workspaceDir', 'workspace_dir'))
+  const worktree = pickString(record, 'worktree', 'worktreePath', 'worktree_path')
+  const branch = pickString(record, 'branch', 'currentBranch', 'current_branch')
+  return {
+    ...agent,
+    workspaceBinding: binding ?? agent.workspaceBinding,
+    workspace: binding?.path ?? worktree ?? agent.workspace,
+    branch: branch ?? binding?.branch ?? agent.branch,
+    worktree: worktree ?? agent.worktree,
+  }
+}
+
+export function normalizeAgent(payload: unknown): Agent {
+  const record = asRecord(payload)
+  return withWorkspace(normalizeAgentBase(payload), record)
+}
+
+function extractAgent(payload: unknown): Agent | undefined {
   const record = asRecord(payload)
   const candidate = pick(record, 'agent') ?? payload
   const agent = normalizeAgent(candidate)
@@ -231,33 +268,42 @@ export interface AgentDetail {
   activeRoomId?: string
   currentRoomId?: string
   workspace?: string
+  workspaceBinding?: WorkspaceBinding
   worktree?: string
   branch?: string
 }
 
-/** GET /api/v1/agents/{id} → {agent, config, roomId, currentRoomId, workspace...}. */
+/** GET /api/v1/agents/{id} → {agent, config, roomId, activeRoomId, currentRoomId, inherited, effectiveConfig, workspace, worktree, branch}. */
 export async function getAgentDetail(id: string): Promise<AgentDetail> {
   const data = await api.get<unknown>(`/agents/${encodeURIComponent(id)}`)
   const record = asRecord(data)
   const agent = normalizeAgent(pick(record, 'agent') ?? data)
   const roomId = pickString(record, 'roomId', 'room_id')
-  const currentRoomId = pickString(record, 'currentRoomId', 'current_room_id')
-  const effectiveConfig = normalizeEffectiveConfig(pick(record, 'effectiveConfig', 'effective_config')) ?? agent.effectiveConfig
-  const inherited = normalizeInherited(pick(record, 'inherited')) ?? agent.inherited
+  const currentRoomId = pickString(record, 'currentRoomId', 'current_room_id') ?? agent.currentRoomId
   const activeRoomId = pickString(record, 'activeRoomId', 'active_room_id') ?? agent.activeRoomId
-  const workspace =
-    pickString(record, 'workspace', 'workspaceDir', 'workspace_dir') ?? agent.workspace
+  const effectiveConfig =
+    normalizeEffectiveConfig(pick(record, 'effectiveConfig', 'effective_config')) ?? agent.effectiveConfig
+  // Prefer the top-level `inherited` (backend fixed per lead); fall back to the
+  // agent projection.
+  const inherited = normalizeInherited(pick(record, 'inherited')) ?? agent.inherited
+  const topWorkspace = normalizeWorkspace(pick(record, 'workspace'))
+  const workspace = topWorkspace?.path ?? agent.workspace
+  const workspaceBinding = topWorkspace ?? agent.workspaceBinding
   const worktree = pickString(record, 'worktree', 'worktreePath', 'worktree_path') ?? agent.worktree
-  const branch = pickString(record, 'branch', 'currentBranch', 'current_branch') ?? agent.branch
+  const branch =
+    pickString(record, 'branch', 'currentBranch', 'current_branch') ??
+    topWorkspace?.branch ??
+    agent.branch
   return {
     agent: {
       ...agent,
       directRoomId: agent.role === 'niuma' ? undefined : (agent.directRoomId ?? roomId),
-      currentRoomId: agent.currentRoomId ?? currentRoomId,
-      activeRoomId: agent.activeRoomId ?? activeRoomId,
+      currentRoomId,
+      activeRoomId,
       effectiveConfig,
       inherited,
       workspace,
+      workspaceBinding,
       worktree,
       branch,
     },
@@ -268,6 +314,7 @@ export async function getAgentDetail(id: string): Promise<AgentDetail> {
     activeRoomId,
     currentRoomId,
     workspace,
+    workspaceBinding,
     worktree,
     branch,
   }

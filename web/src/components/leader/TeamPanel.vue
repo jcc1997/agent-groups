@@ -186,13 +186,21 @@ async function reload(): Promise<void> {
             <span class="niuma-task" data-testid="niuma-task">
               当前任务：{{ worker.currentTask || '暂无任务' }}
             </span>
-            <span v-if="worker.workspace" class="niuma-workspace mono" data-testid="niuma-workspace">
-              workspace：{{ worker.workspace }}
+            <span
+              v-if="worker.workspaceBinding?.path || worker.workspace"
+              class="niuma-workspace mono"
+              data-testid="niuma-workspace"
+            >
+              workspace：{{ worker.workspaceBinding?.path || worker.workspace }}
+              <template v-if="worker.branch || worker.workspaceBinding?.branch">
+                · branch：{{ worker.branch || worker.workspaceBinding?.branch }}
+              </template>
             </span>
             <span v-else class="niuma-workspace niuma-workspace--pending mono" data-testid="niuma-workspace">
-              workspace/worktree：待 GET /agents/{id} 详情字段
+              未绑定工作区（分配任务后生成）
             </span>
             <span v-if="worker.currentRoomId" class="mono">当前房间：{{ worker.currentRoomId }}</span>
+            <span v-if="worker.language" class="mono">语言：{{ worker.language }}</span>
             <span v-if="worker.lastTurn?.status === 'deliveredNoReply'" class="niuma-unreplied">
               未回复
             </span>
