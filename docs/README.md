@@ -1,7 +1,8 @@
 # 文档目录
 
-按 stage 组织：
+使用文档 + 按 stage 组织的设计/交付文档：
 
+- [`guide/`](guide/operator.md)：使用与运维（boss 使用手册 / 安装运维 / 排障）
 - [`stage1/`](stage1/README.md)：产品定义、交互规范、Vue 原型
 - [`stage2/`](stage2/plan.md)：架构与选型计划、当前 ADR
 - [`stage3/`](stage3/README.md)：Stage 3 技术方案与工程架构设计（D1–D7，已确认）

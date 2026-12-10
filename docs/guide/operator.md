@@ -1,0 +1,128 @@
+# 安装与运维（Operator Guide）
+
+> 面向：把 Agent Groups 跑起来、升级、排障的人。产品使用见 [`boss-usage.md`](boss-usage.md)。
+
+## 1. 安装形态（当前）
+
+当前版本**从源码构建**（安装脚本 / 签名 / 公证 / 自动更新按 D5/D6 延后到对外发布前）：
+
+```bash
+# 依赖：Go 1.27+、Node 24 + pnpm、git
+make build          # 构建前端 → 内嵌进 Go 二进制 → bin/agent-groups
+make test           # 单元测试
+```
+
+产物是单文件 `bin/agent-groups`：包含 hub、内嵌 Web UI、DSH 插件的管理逻辑；运行时**只有两类进程**：hub 进程 + agent 进程（dsh / codex / claude / pi 本体）。
+
+> 不要用裸 `go build`：前端没有内嵌时 hub 仍能启动，但 `GET /` 返回 503 `WEB_NOT_BUILT`。
+
+## 2. 运行与停止
+
+```bash
+# 前台（推荐先用这种）
+./bin/agent-groups --data-dir ./data
+
+# 后台（hub 日志输出到 stderr，重定向保存）
+nohup ./bin/agent-groups --data-dir ./data >> ./data/stdout.log 2>&1 &
+```
+
+- 默认数据目录：`--data-dir` > `$AG_HOME` > `~/.agent-groups`；
+- 启动参数：`--host`（默认 127.0.0.1）、`--port`（默认 4517）、`--data-dir`；均为启动覆盖，不写回 `config.toml`；
+- 首次启动会生成 `config.toml`、初始化 `hub.db`，并打印**一次性 boss token URL**；之后启动不再打印 token（见 §4）；
+- 停止：前台 `Ctrl+C`；后台 `kill <pid>`（SIGTERM 优雅退出）。
+
+## 3. 数据目录
+
+```text
+<data>/
+├─ config.toml          # 唯一配置源（0600，进自动 git）
+├─ hub.db               # SQLite（WAL；不进 git）
+├─ .git/                # 文件型数据自动 commit（无 remote）
+├─ hub.sock             # hub ↔ agent 运行时控制通道（DSH）
+├─ agents/<agentId>/    # 每个 agent 的工作目录/会话/日志（不进 git）
+│  ├─ work/             # runtime cwd（代码/临时输出 .agent-groups/tmp/）
+│  ├─ dsh-home/         # DSH 独立 HOME（仅 DSH agent）
+│  ├─ host.log / driver.log / agent.pid / ready.json / agent.json
+├─ projects/<projectId>/knowledge/  # 知识库 markdown（进 git）
+├─ boards/<requirementId>/          # 需求白板 markdown（进 git）
+└─ logs/                # 异步构建/exec 日志（不进 git）
+```
+
+权限：数据目录 0700；`config.toml`/DB/agent 文件 0600。**只监听 127.0.0.1**，不要直接暴露公网；确需外部访问请自行反代 + HTTPS。
+
+## 4. Token 管理
+
+- **boss token**：首次启动打印一次，浏览器存 sessionStorage；设置页可轮换（旧 token 立即失效，浏览器会写入新 token）；
+- **agent token**：创建 leader 时自动生成，供该 agent 调 MCP；运行时由平台注入环境变量，人不需要管；
+- **token 丢失**：当前版本**没有 CLI 找回/重置**（只存哈希）；如果既无法登录也不记得 token，只能重置数据目录（见 §9）。Stage 5 会补 `agent-groups token` 命令。
+- token 不进日志、不写进 config.toml；自动 git 也不会提交它。
+
+## 5. 配置（config.toml）
+
+```toml
+[server]
+host = "127.0.0.1"
+port = 4517
+
+[obs]
+enabled = true
+log_level = "info"     # debug|info|warn|error
+retention_days = 7
+max_total_mb = 500
+
+[mcp]
+tool_timeout_ms = 30000
+
+[autogit]
+enabled = true
+debounce_ms = 5000
+```
+
+- `[server]` 修改需重启；其余多数即时生效（设置页会提示是否需要重启）；
+- 设置页修改 = 整文件重写（手工注释会丢），并用 tmp+rename 原子写；
+- 未知字段会忽略并打警告；解析失败启动即报错。
+
+## 6. Runtime 准备
+
+平台在 `/api/v1/meta` 与 `/setup` 页展示检测结果（PATH + 常见安装位置，缓存 30s；设置页可重新检测）。至少装一个：
+
+| runtime | 准备 | 备注 |
+|---|---|---|
+| **Claude Code** | 安装 `claude` CLI，并在终端完成登录（`claude` 首次登录） | 平台按 agent 隔离工作目录；使用本机已有登录态 |
+| **Codex** | 安装 `codex` CLI，`codex login` | 每 agent 独立 `CODEX_HOME`；只读复制用户 `~/.codex/config.toml`（provider 路由）+ 登录态，不写用户目录 |
+| **DSH** | 安装 `dsh` CLI | hub 直连 DSH Host + Node 插件（控制面）；需在环境中提供 provider 凭据：`opencode-go → OPENCODE_GO_API_KEY`、`opencode → OPENCODE_API_KEY`、`deepseek → DEEPSEEK_API_KEY`、`openai → OPENAI_API_KEY`、`anthropic → ANTHROPIC_API_KEY` 等；provider 名可在 agent 配置里指定（当前 UI 只暴露 model，provider 可通过 `PATCH /api/v1/agents/{id}/config` 的 `{"provider":"opencode-go"}` 设置） |
+| **Pi** | 安装 `pi` CLI + 提供 provider 凭据环境变量 | 当前开发机未安装/未配置，真机回合待补验收 |
+
+模型选择：创建 leader 时可填 model（留空用 runtime 默认）；每个 runtime 自己负责模型/provider 路由。
+
+**开发/演示**：`AG_E2E_FAKE_RUNTIME=1` 会在 `/meta` 暴露一个 `fake` runtime（进程内假 agent，走完整消息/审批/验收链路，不调模型）。`AG_FAKE_DOCKER=1` 用假 docker runner 跑容器工具。
+
+## 7. 容器 / Docker
+
+- 容器工具（`image_build` / `container_*` / `container_exec`）需要本机 docker；docker 不可用时返回 `CONTAINER_UNAVAILABLE`，不影响其他功能；
+- 异步任务状态在 DB（`images`/`containers`/`container_execs`）；构建/exec 日志在 `<data>/logs/{images,execs}/`；
+- hub 重启后：`building` 镜像标 failed、`running` exec 标 unknown，需要重跑。
+
+## 8. 自动 git 与数据恢复
+
+- 自动 git 覆盖**文件型数据**：`projects/`（知识库）、`boards/`（白板）、`config.toml`；**DB / workspaces / logs / agents / tmp 全部 ignore**；
+- 触发：配置保存、知识库/白板写入、需求创建/更新、验收裁决、agent 创建、迁移前 checkpoint、每日快照；防抖 5s，commit message `auto: <trigger> <summary>`；
+- 查看：`git -C <data> log --oneline`；状态：设置页或 `GET /api/v1/autogit/status`；
+- 恢复文件型数据：`git -C <data> checkout -- <path>`；**DB 无备份**（ADR-0010），DB 恢复只能靠重装/迁移脚本；
+- 依赖本机 `git`：缺失时自动 git 只记 `lastError`，业务不受影响。
+
+## 9. 升级 / 回滚 / 重置
+
+- **升级**：停 hub → 替换二进制 → 启动；DB 迁移 append-only、启动时自动执行（迁移前有自动 git checkpoint + DB `.bak` 临时文件）；
+- **回滚**：旧二进制 + 文件型数据 `git checkout`；DB `.bak` 仅用于升级失败兜底（不是备份功能）；
+- **重置**（会丢数据）：停 hub → `rm -rf <data>` → 重新启动，重新走首次 token；
+- **避免多开**：当前未实现数据目录锁；同一数据目录只允许一个 hub 进程，否则 SQLite 会锁冲突。
+
+## 10. 日志与排障入口
+
+- hub 结构化日志（JSON）输出到 **stderr**；后台运行时重定向到文件（§2）；
+- `/api/v1/meta` 提供 `data_dir`、`log_dir`、`logs: {hub, turns}`、runtime 检测结果、DB schema 版本；
+- 异步构建/exec 日志：`<data>/logs/{images,execs}/<id>.log`；
+- D5 设计的 OTel trace / turn 记录 / 指标尚未在 Stage 4 落地（当前排障靠结构化日志 + meta + DB 状态），列入 Stage 5 hardening。
+
+排障见 [`troubleshooting.md`](troubleshooting.md)。

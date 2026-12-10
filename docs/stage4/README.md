@@ -36,3 +36,5 @@
 7. 4 runtime 真机矩阵未在本轮全跑：DSH 控制面/HTTP MCP、Claude、Codex 真机单回合 PASS；Pi 待凭据；/meta 检测为 PATH 基（缓存 30s）。
 8. SSE Last-Event-ID 超出 1024 事件环形缓冲时无显式 resync 信号（前端需补拉消息）；本地单用户风险低。
 9. `make build` 才会把 SPA 构建产物复制进 `internal/hub/webdist/files`（已 gitignore）；裸 `go build` 的二进制会返回 503 WEB_NOT_BUILT。
+10. token 丢失无 CLI 找回/重置（DB 只存哈希），只能重置数据目录；Stage 5 补 `agent-groups token` 类命令。
+11. D5 设计的 OTel trace / turn 记录 / 指标未在 Stage 4 落地（当前排障依赖结构化日志 + DB 状态 + `/meta`），列入 Stage 5 hardening。

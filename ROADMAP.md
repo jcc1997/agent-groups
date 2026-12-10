@@ -27,9 +27,10 @@
 ### 先读什么
 
 1. 本文件；
-2. [`docs/stage3/README.md`](docs/stage3/README.md)（当前设计进度与 D1–D7）；
-3. [`docs/stage2/decisions/README.md`](docs/stage2/decisions/README.md)（已定 ADR）；
-4. 需要 MVP 证据时读 [`mvp/README.md`](mvp/README.md) 和 [`mvp/docs/mvp-final/decisions/MVP-BASELINE.md`](mvp/docs/mvp-final/decisions/MVP-BASELINE.md)。
+2. 使用与运维：[`docs/guide/operator.md`](docs/guide/operator.md)、[`docs/guide/boss-usage.md`](docs/guide/boss-usage.md)、[`docs/guide/troubleshooting.md`](docs/guide/troubleshooting.md)；
+3. [`docs/stage3/README.md`](docs/stage3/README.md)（设计 D1–D7）；
+4. [`docs/stage2/decisions/README.md`](docs/stage2/decisions/README.md)（已定 ADR）；
+5. 需要 MVP 证据时读 [`mvp/README.md`](mvp/README.md) 和 [`mvp/docs/mvp-final/decisions/MVP-BASELINE.md`](mvp/docs/mvp-final/decisions/MVP-BASELINE.md)。
 
 ### 下一步（Stage 5）
 

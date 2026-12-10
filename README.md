@@ -1,34 +1,85 @@
 # Agent Groups
 
-> 一个人管理一支 AI 团队的单机平台。**Stage 4 已完成：单二进制可运行，E2E E1–E10 全绿（ready to use）**。
+> 一个人管理一支 AI 团队的单机平台。当前处于 **Stage 4 交付完成**：`make build` 产出单二进制，浏览器使用；E2E E1–E10 全绿（ready to use）。
 
-## 目录
+## 它是什么
 
-```text
-ROADMAP.md          阶段进度 + 当前 handoff（先读）
-cmd/                入口（agent-groups hub / adapter / version）
-internal/           hub / 领域 / 平台 / infra（设计见 docs/stage3/D1）
-docs/stage1~3/      产品定义、ADR、技术方案（已确认）
-docs/stage4/        Stage 4 里程碑记录
-mvp/                冻结的 MVP（只读参考）
-```
+- 你是 boss：在浏览器里给 leader 派活、看汇报、做离散决策（审批 / 验收），不需要盯着 agent 执行过程；
+- 团队：leader（每个 leader 带若干 niuma）+ 房间（直聊 / 会议 / 验收）；
+- 4 种 runtime：DSH / Codex / Claude Code / Pi，按 agent 选择；
+- 本地运行：数据、日志、自动 git 全在本机，无云依赖、不上传。
 
-## 开发
+## 环境要求
+
+| 依赖 | 用途 | 说明 |
+|---|---|---|
+| Go 1.27+ | 构建 hub | `go version` |
+| Node 24 + pnpm | 构建内嵌前端 | `pnpm --version`；首次构建会装依赖 |
+| git | 自动 git、代码工作区 | `git --version` |
+| 至少一个 runtime | 真实 agent 回合 | DSH / Codex / Claude Code / Pi 按官方方式安装并登录/配置 |
+
+## 快速开始
 
 ```bash
-make build   # → bin/agent-groups
-make test    # go test ./...
-make run     # 本地启动 hub（数据目录 ./data）
+make build                         # 构建前端 + Go，产出 bin/agent-groups
+./bin/agent-groups --data-dir ./data
+# 输出示例：
+#   agent-groups 0.1.0-dev listening at http://127.0.0.1:4517
+#   open: http://127.0.0.1:4517/?token=agb_xxx   ← 只显示一次，请保存
 ```
 
-`make build` 会先构建 Vue 前端并内嵌进 Go 二进制。首次启动在数据目录生成 `config.toml`、初始化 `hub.db`，打印带 boss token 的访问 URL（只显示一次），浏览器打开即可使用。
-设计依据：[docs/stage3/D7-review-summary.md](docs/stage3/D7-review-summary.md)。
+1. 浏览器打开打印的 URL（token 会存入浏览器 sessionStorage，URL 自动清掉）；
+2. `/setup` 选 runtime、填名字、创建 leader（会自动启动）；
+3. 进入直聊发消息，leader 回复通过 SSE 实时出现；
+4. 审批 / 知会以卡片出现在直聊；验收在验收房间；项目 / 知识库 / 白板 / 会议在左侧导航；
+5. `/settings` 可看 runtime 状态、数据目录/日志路径、日志级别、自动 git、轮换 token。
 
-## 入口
+停止：`Ctrl+C`。数据在 `--data-dir` 指定的目录（不传时默认 `$AG_HOME` 或 `~/.agent-groups`）。
 
-- 路线图 / handoff：[ROADMAP.md](ROADMAP.md)
-- Stage 1：[docs/stage1/README.md](docs/stage1/README.md)
-- Stage 2 ADR：[docs/stage2/decisions/README.md](docs/stage2/decisions/README.md)
-- Stage 3 设计：[docs/stage3/README.md](docs/stage3/README.md)
-- Stage 4 里程碑：[docs/stage4/README.md](docs/stage4/README.md)
-- MVP：[mvp/README.md](mvp/README.md)
+**没有可用 runtime 时（演示/开发）**：
+
+```bash
+AG_E2E_FAKE_RUNTIME=1 AG_FAKE_DOCKER=1 ./bin/agent-groups --data-dir ./data
+```
+
+`fake` 是一个进程内假 agent，会正常收发消息、走审批/验收链路，但不会真的调用模型。
+
+## 常用命令
+
+```bash
+make build      # 构建（前端 + Go 单二进制）
+make test       # 单元测试（go test ./...）
+make web        # 只构建前端并复制进内嵌目录
+make run        # 构建后以 ./data 启动
+./bin/agent-groups version
+./bin/agent-groups hub --data-dir <dir> --host 127.0.0.1 --port 4517   # hub 为默认子命令
+
+# 端到端测试（先 make build）
+cd test/e2e && E2E_HUB_PORT=45990 npx playwright test
+```
+
+## 数据与配置
+
+- 默认数据目录：`--data-dir` > `$AG_HOME` > `~/.agent-groups`；目录 0700、配置/DB 0600；
+- 数据目录关键内容：`config.toml`（唯一配置源）、`hub.db`（SQLite）、`.git`（文件型数据自动 commit）、`agents/<id>/`（agent 工作目录/会话/日志）、`projects/<id>/knowledge/`（知识库 markdown）、`boards/<requirementId>/`（白板 markdown）、`logs/`（异步构建/exec 日志）；
+- `config.toml`：`[server]`（host/port）、`[obs]`（日志级别/保留）、`[mcp]`、`[autogit]`；UI 修改会整文件重写并触发自动 git；
+- **无备份**（ADR-0010）：文件型数据可用 `git -C <data> checkout` 回滚；DB 不在 git 里；
+- token：首次启动只显示一次；登录后可在设置页轮换。**丢失且无法登录时目前只能重置数据目录**（Stage 5 会补 token 命令）。
+
+## 文档
+
+- 使用手册（boss 视角）：[`docs/guide/boss-usage.md`](docs/guide/boss-usage.md)
+- 安装与运维：[`docs/guide/operator.md`](docs/guide/operator.md)
+- 排障：[`docs/guide/troubleshooting.md`](docs/guide/troubleshooting.md)
+- 产品定义：[`docs/stage1/`](docs/stage1/README.md)；架构决策：[`docs/stage2/decisions/README.md`](docs/stage2/decisions/README.md)
+- 技术方案：[`docs/stage3/`](docs/stage3/README.md)；Stage 4 交付记录：[`docs/stage4/`](docs/stage4/README.md)
+- 阶段进度 / handoff：[`ROADMAP.md`](ROADMAP.md)
+
+## 当前状态与已知限制
+
+Stage 4 已完成（M0–M5）：E2E E1–E10 全绿，单二进制可运行。已知限制（详见 [`docs/stage4/README.md`](docs/stage4/README.md) §已知限制）：
+
+- 无数据目录单实例锁（避免同时开两个 hub）；token 丢失只能重置（Stage 5 补命令）；
+- 无 tmp/日志清理与 git gc 策略；自动 git 依赖本机 git，失败只记状态不阻塞业务；
+- 容器工具的 `mount/clone` 语义未完整实现；Pi 真机模型回合待凭据；
+- 未做安装脚本/签名/公证/自动更新（对外发布前补）；`make build` 才会内嵌前端（裸 `go build` 会提示 WEB_NOT_BUILT）。

@@ -1,0 +1,67 @@
+# 排障（Troubleshooting）
+
+> 先看：`GET /api/v1/meta`（版本/DB schema/数据目录/日志路径/runtime 检测）、hub 的 stderr 日志、`<data>/logs/`。
+
+## 启动与访问
+
+| 现象 | 检查 | 处理 |
+|---|---|---|
+| 浏览器打不开 / 连接被拒绝 | hub 是否在运行、端口是否一致 | 重启 hub；`curl http://127.0.0.1:4517/api/v1/health` 应返回 `{"ok":true,...}` |
+| 端口被占用（EADDRINUSE） | 是否有旧 hub 进程 | 杀旧进程，或换端口：`--port 4518` |
+| `GET /` 返回 503 `WEB_NOT_BUILT` | 二进制是否用裸 `go build` 构建 | 用 `make build`（会构建前端并内嵌） |
+| 页面一直停在加载/登录页 | token 是否有效、是否被轮换过 | 用最新 token 重新打开；轮换后旧浏览器会 401 |
+
+## Token
+
+| 现象 | 处理 |
+|---|---|
+| 首次启动没记下 token | 当前无 CLI 找回（DB 只存哈希）；无法登录时只能重置数据目录（会丢数据） |
+| 轮换 token 后其他浏览器 401 | 旧 token 已失效；在发起轮换的浏览器里继续使用，或把新 token 复制到其他浏览器 |
+| 想重置 token | 已登录：设置页轮换；未登录：重置数据目录 |
+
+## Runtime / agent
+
+| 现象 | 检查 | 处理 |
+|---|---|---|
+| `/setup` 没有可用 runtime | `/meta` 的 `runtimes` 字段 | 安装并登录对应 CLI；点“重新检测”（检测缓存 30s） |
+| 创建 leader 后启动失败（RUNTIME_UNAVAILABLE / READY_TIMEOUT） | `<data>/agents/<id>/host.log`（DSH）或 `driver.log` / `agent.pid` | 确认 CLI 可执行、已登录/已配置 key；看日志尾部错误码 |
+| 发消息后 leader 一直不回 | leader 状态、是否 running；是否 fake runtime | 确认 leader 已启动；fake runtime 需 `AG_E2E_FAKE_RUNTIME=1`；看 hub 日志和该 agent 日志 |
+| 真实模型回合报鉴权错误 | provider 凭据环境变量 | DSH：`OPENCODE_GO_API_KEY` / `OPENCODE_API_KEY` / `DEEPSEEK_API_KEY` 等（provider 名 → `<PROVIDER>_API_KEY`）；Claude/Codex：先在终端完成登录 |
+| Pi 检测不到 | PATH / 安装位置 | 安装 `pi` CLI；平台会额外检查常见安装路径 |
+| agent 老崩溃 | 崩溃退避与 `fatal` 错误 | 看 agent 日志；修复后重新启动该 leader（状态 error/stalled 时可手动重启） |
+
+## 房间 / 卡片 / 验收
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| 看不到审批/知会卡 | leader 还没发；或卡片不在这个房间 | 确认在直聊；让 leader 重发 |
+| leader 发不了新卡（TODO_EXISTS） | 每个 leader 同时只有一条待办 | 先在直聊处理当前待办（审批/验收/会议） |
+| 验收卡不出现 | leader 未提交验收；或已有待处理待办 | 先处理当前待办；确认 leader 已调用验收提交 |
+| 房间只读/发不出消息 | 房间已关闭（会议结束/验收已裁决） | 关闭房间只能查看历史；回到直聊继续 |
+| 页面消息不同步 | SSE 断线（弱网/休眠） | 等自动重连；或刷新页面（会补拉缺失消息） |
+
+## 容器
+
+| 现象 | 检查 | 处理 |
+|---|---|---|
+| `CONTAINER_UNAVAILABLE` | 本机 docker 是否安装/运行 | 启动 docker；或开发时用 `AG_FAKE_DOCKER=1`（假 runner） |
+| 镜像一直是 building | `<data>/logs/images/*.log` | 重启 hub 后 building 会标 failed，需重新构建 |
+| exec 一直 running / 变 unknown | `<data>/logs/execs/*.log`；hub 是否重启过 | 重启过则旧 exec 标 unknown，需重跑 |
+
+## 数据 / 自动 git
+
+| 现象 | 处理 |
+|---|---|
+| 自动 git 不提交 | 确认本机有 `git`；看设置页或 `/api/v1/autogit/status` 的 `lastError`；`git -C <data> log --oneline` |
+| 想回滚文件型数据 | `git -C <data> checkout -- <path>`（DB 不在 git 里，不能回滚） |
+| `database is locked` | 同一数据目录开了两个 hub；只保留一个进程（当前未实现单实例锁） |
+| 升级后启动失败 | 看迁移错误；保留旧二进制 + 文件型数据用 git 回滚，DB 用迁移前 `.bak` 兜底 |
+| 想彻底重来 | 停 hub → `rm -rf <data>` → 重启（会丢数据，重新生成 token） |
+
+## 日志与进一步排障
+
+- hub 日志：stderr（后台运行时重定向到文件）；
+- agent 日志：`<data>/agents/<id>/host.log`（DSH）、`driver.log`、`agent.pid`；
+- 异步任务日志：`<data>/logs/images|execs/`；
+- `/meta` 里的 `log_dir` 与 `logs` 字段列出约定路径；
+- D5 设计的 OTel trace / turn 记录 / 指标尚未落地（Stage 5），当前以结构化日志 + DB 状态为准。
