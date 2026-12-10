@@ -436,3 +436,14 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 | ADR-0008 token-only | §4 配置、§6 socket/MCP token、权限模式 |
 | D1 §5 进程模型 | §1.1、§3 进程与目录 |
 | D1 §9 工具面统一 MCP | §3 各 adapter 的 MCP 挂载方式 |
+
+## 11. As-built 增补（Stage 4 整改，2026-12-10）
+
+- **AgentSpec（additive）**：`Role/LeaderID/RoleTemplate/ProjectID/MaxNiuma/WorktreePath/Branch/SystemPrompt/Skills/Guidance/TurnTimeoutMs/FollowupQueueMax`；`SystemPrompt` 由 app 组合（角色 guidance + prompt + 技能文本 + D3 §2.6 信封 + D2 §8.1 硬约束），runtime 只注入：
+  - DSH：`$DSH_HOME/AGENTS.md`（marker-owned、resume 幂等）；
+  - Claude/Pi：`--append-system-prompt`；Codex：thread/resume `developerInstructions`；
+  - 原生 skill 发现 v1 不做（平台组合注入），记录为差异。
+- **worktree/cwd**：`WorktreePath` 由 workspace 域创建后传入；runtime 校验存在（不存在 → INVALID_ARGUMENT），从不自行创建/clone；cwd = worktree。
+- **可靠性**：requestId 有界去重（last 256，重发不产生第二个回合）；DSH 断线投递队列（bounded 32，超限 BUSY，重连 30s 内恢复，超时 DELIVER_TIMEOUT+stalled）；`stop` 用 ctx 取消（进程内 driver），不单独发 stop 帧；runtimeVersion 记录并随事件上报；DSH 版本 minor 不匹配 fail-fast（`RUNTIME_VERSION_UNSUPPORTED`）。
+- **观测**：driver 日志 `<data>/logs/adapter-<agentId>.log`，DSH Host 日志 `<data>/logs/dsh-<agentId>.log`（agentDir 保留 pid/ready/prompt）；`runtime.send` span hook（`ManagerDeps.Tracer`，由 hub 注入 OTel）；driver/DSH 帧与事件携带 traceparent；事件带 `SessionID/RuntimeVersion/TurnID`。
+- **Prompt artifacts**：`<agentDir>/prompt/{system.md,skills.json,meta.json}` 0600；绝不写入 adapter-config.json 之外的敏感位置。

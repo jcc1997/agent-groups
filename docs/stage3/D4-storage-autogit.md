@@ -484,3 +484,13 @@ cache/
 7. **async 状态的重启语义**：hub 重启时 `images.status=building` / `container_execs.status=running` 的收尾处理（标 failed/unknown 并提示重试）；孤儿 docker 进程/容器的清理策略需 Stage 4 验证。
 8. **inbox 合并推送**：notices 的 flush 时机（会议中攒着 / 空闲合并）沿用 MVP 规则，需 Stage 4 在 4 runtime 下验证；notices 表量小，随 DB 保留。
 9. **config.toml 写入**：UI 修改会整文件重写（手工注释/格式可能丢失）；用 tmp+rename 原子写，手工编辑与 UI 并发冲突按 last-write-wins，auto-git 历史兜底。
+
+## 6. As-built 增补（Stage 4 整改，2026-12-10）
+
+- **迁移 v3（append-only）**：`projects` 增加 `repo_url`、`default_branch`（外部仓库克隆/初始分支）。
+- **workspaces 布局**：`<data>/workspaces/<projectId>/repo`（git clone 或 init+README 初始 commit）、`wt/<agentId>`（`git worktree add -b agent/<agentId>`，一 agent 一 worktree）；archive 清理 worktree；不进 git（沿用 ignore）。
+- **config 新增**：`[delivery] window_ms=1000 / batch_limit=20 / retry_max=3 / retry_backoff_ms=200`；`[tmp] retention_days=7 / max_per_agent_mb=200`；`[obs]` 增加 log/turn/trace/metrics 路径声明（见 D5）。
+- **自动 git**：每日 snapshot（`auto: daily snapshot`）+ `git gc --auto`；ignore 补 `*.sock`（hub.sock）；迁移前 checkpoint 保留；扫描体积策略沿用 500MB 目录上限外的清理由 maintenance 处理。
+- **迁移安全**：迁移前 WAL checkpoint + `hub.db.bak`（0600、不进 git、失败仅 warn）。
+- **清理**：启动 + 每小时清理 agent tmp（7 天/单 agent 200MB）、`logs/`、`obs/` 过期文件。
+- **FTS5 新鲜度**：kb_write/kb_delete 触发增量索引（整改项，待 B6 X7 完成后生效）。

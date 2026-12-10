@@ -531,3 +531,50 @@ data: {"type":"message.created","ts":"...","data":{"roomId":"room_x","message":{
 ## 10. 参考（外部方案）
 
 - SWE-agent ACI（Agent-Computer Interface）：文件查看器每轮只展示窗口、搜索只列命中文件——本方案沿用"小内联 + 大输出落文件、按需读"的纪律。https://swe-agent.com/latest/background/aci/
+
+## 11. As-built 增补（Stage 4 整改，2026-12-10）
+
+> 本节记录实施与本文设计的差异（以代码为准，D2/D4/D5 同理）；来源：`docs/stage4/remediation/gap-register.md` + 代码 review。
+
+### 11.1 工具面（最终 56 个）
+
+原设计 51 个；整改后实现 56 个：
+- **补齐设计缺项**：`worker_spawn/worker_list/worker_stop/worker_config`、`room_enter`、`task_assign/task_status/task_note`；
+- **保留并回写设计**（原 D3 未列）：`project_create/project_read/project_update/project_list`、`task_list`；
+- 其余 D3 工具不变；工具总数 56。
+
+新增工具 schema（简要）：`worker_spawn{name,runtime?,model?,roleTemplate?,projectId?,prompt?,skills?,customSkills?,inherit?,config?}→{agent,token,roomId}`；`worker_list{status?}→{leaderId,workers[]}`；`worker_stop{agentId}`；`worker_config{agentId,...}`；`room_enter{roomId}→{roomId,previousRoomId,state,epoch,room}`；`task_assign{taskId,ownerAgentId?}`；`task_status{taskId,status,reason?}`；`task_note{taskId,text}→{noteId,...}`。
+
+### 11.2 MCP 协议与限制（§1.4–1.7）
+
+- `initialize` 签发 `Mcp-Session-Id` 并绑定 agent；后续 `tools/call` 若带该头则校验（错/伪造/错配 agent → 401），不带则兼容 legacy 客户端；
+- sync 工具 30s 超时（`[mcp] tool_timeout_ms`）；每 agent 10 QPS（滑动窗口）→ `RATE_LIMITED`（retryable）；
+- traceparent：HTTP/MCP 入口提取；vendor CLI 无法带 header 时 `trace.degraded=true`（D5）。
+
+### 11.3 Boss HTTP 增补（§3.2）
+
+- `GET /agents?leaderId=&role=`；`POST /agents` 接受 `role:"niuma"+leaderId`（默认 leader 路径不变）；`GET /agents/{id}` 增加 `role/leaderId/roomId/currentRoomId/activeRoomId/lastTurn/effectiveConfig/inherited/workspace`；
+- `GET|POST /leaders/{id}/workers`；`GET /api/v1/tasks?requirementId=&assigneeAgentId=`；
+- `POST /requirements/{id}/cancel {reason?}`、`POST /requirements/{id}/reopen`（仅 accepted/closed，acceptance_round+1）；
+- **work 房对 boss 不可见**：`GET /rooms` 不含 kind=work；work 房 detail/messages/close → 403；SSE 过滤 work 房事件；
+- 错误码：角色/策略禁用工具 → `TOOL_FORBIDDEN`；业务权限 → `FORBIDDEN`；撤销 token → `TOKEN_REVOKED`。
+
+### 11.4 SSE（§3.3）
+
+- 实现事件：`message.created`、`room.updated`、`room.closed`、`agent.status`（含 reason、lastTurn）、`todo.created`、`todo.updated`、`delivery.failed`；
+- Last-Event-ID 超出 ring（1024）时返回合成 `system.notice{reason:"resync",...}`（无 id），前端据此 REST 补拉；
+- 含 `system.notice` 仅用于 resync（原设计泛化为通知事件，实际用途收窄，记录为差异）。
+
+### 11.5 房间/验收语义（§2.5）
+
+- 需求关闭唯一途径 = 验收通过（`requirement_update` 不再能置 accepted/closed）；
+- `accepted` → 需求 `accepted` + `closed_at` + 关验收房 + todo done + 停 niuma 团队 + 写验收记忆；
+- `rejected` → 需求回 `open`（closed_at 空）+ 关验收房 + todo done，可重新提交（acceptance_round+1）；
+- boss 手动关验收房视同 rejected（note="closed by boss"）；
+- 审批/验收裁决唯一性校验（重复 decision 409）。
+
+### 11.6 投递（§2.6）
+
+- `[delivery] window_ms/batch_limit/retry_max/retry_backoff_ms` 接线；批次 ≤ batch_limit 拆分；
+- 投递用稳定 requestId + 退避重试；queued 记录重启后恢复（at-least-once），最终失败 `delivery.failed`；
+- 未回复链路（D2 §8.1）落地：`lastTurn{status:replied|no_reply|deliveredNoReply}` + 系统提醒一次（非房间，冷却 10min）+ boss 重试=重发。
