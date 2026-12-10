@@ -62,6 +62,7 @@ type Config struct {
 	Role                string                   `json:"role,omitempty"`
 	Runtime             string                   `json:"runtime,omitempty"`
 	Model               string                   `json:"model,omitempty"`
+	Provider            string                   `json:"provider,omitempty"`
 	RoleTemplate        string                   `json:"roleTemplate,omitempty"`
 	Prompt              string                   `json:"prompt,omitempty"`
 	Skills              []string                 `json:"skills,omitempty"`
@@ -80,6 +81,7 @@ type Effective struct {
 	Role             string
 	Runtime          string
 	Model            string
+	Provider         string
 	RoleTemplate     string
 	Prompt           string // personal / dynamic notes (already composed for prompt)
 	Skills           []Skill
@@ -193,6 +195,7 @@ func DefaultLeaderConfig(in shared.CreateAgentInput) Config {
 		Role:         shared.RoleLeader,
 		Runtime:      in.Runtime,
 		Model:        in.Model,
+		Provider:     in.Provider,
 		RoleTemplate: NormalizeRoleTemplate(in.RoleTemplate),
 		Prompt:       strings.TrimSpace(in.Prompt),
 		Skills:       append([]string{}, in.Skills...),
@@ -240,6 +243,7 @@ func DefaultNiumaConfig(leader Config, in shared.WorkerCreateInput) Config {
 		Role:                shared.RoleNiuma,
 		Runtime:             firstNonEmpty(in.Runtime, leader.Runtime),
 		Model:               firstNonEmpty(in.Model, leader.Model),
+		Provider:            firstNonEmpty(in.Provider, leader.Provider),
 		RoleTemplate:        NormalizeRoleTemplate(firstNonEmpty(in.RoleTemplate, in.Role, leader.RoleTemplate)),
 		Prompt:              strings.TrimSpace(in.Prompt),
 		Skills:              append([]string{}, in.Skills...),
@@ -314,6 +318,9 @@ func applyConfig(eff *Effective, cfg Config) {
 	}
 	if cfg.Model != "" {
 		eff.Model = cfg.Model
+	}
+	if cfg.Provider != "" {
+		eff.Provider = cfg.Provider
 	}
 	if cfg.RoleTemplate != "" {
 		eff.RoleTemplate = cfg.RoleTemplate

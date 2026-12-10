@@ -4,16 +4,17 @@
 - 真实 runtime 版本：claude 2.1.333、codex-cli 0.134.0、dsh 0.2.2-rc.5；pi 未安装、无 provider key（外部阻塞）
 - 方法：每个 runtime 创建 leader → start → 等 idle → boss 发一条「请只回复 PONG」→ 轮询房间回复 120s
 
-## 结果总览
+## 结果总览（修复后复测，2026-12-10 20:12）
 
 | 项 | 结果 | 说明 |
 |---|---|---|
-| Claude 真机回合 | ❌ 失败 | 回合结束但无房间回复；adapter 日志显示 `permission_denied` 拒绝 `mcp__platform__room_say`（未执行工具） |
-| Codex 真机回合 | ⚠️ 未通过（行为待确认） | turn.end 正常（40s/15s），但 toolCalls=[]、无 outbound；模型只输出 assistant text（D2 §8.1 场景），需确认是模型行为还是 MCP 工具不可见 |
-| DSH 真机回合 | ❌ 阻塞 | plugin 投递成功、turn 结束 0–1s 无工具调用；per-agent profile `cordis.patch.yml` 无 model/provider（leader 创建时 model/provider 为空），无 provider key 环境；无法确认 Host 模型路径 |
+| Claude 真机回合 | ✅ PASS | 补 `--allowedTools mcp__platform__<tool>`（tools/list 动态获取）后：boss 发消息 → 模型调用 `room_say` → 房间收到 `PONG`（约 6s） |
+| Codex 真机回合 | ✅ PASS | 设置 `[mcp_servers.platform] default_tools_approval_mode = "approve"` 后：先 tools/list，模型调用 `room_say` → `PONG`（约 12s）；此前默认未批准策略导致 `user rejected MCP tool call` |
+| DSH 真机回合 | ⛔ 外部阻塞（产品校验已生效） | `start` 现在 fail-fast 返回 `RUNTIME_CONFIG_REQUIRED`（dsh 必须有 model+provider）。本机无 provider key 环境，无法跑真实模型回合；需 boss 提供凭据或批准例外 |
 | Pi | ⛔ 外部阻塞 | 本机无 `pi` CLI、无 provider key 环境 |
-| Docker 镜像构建 | ❌ 失败 | `docker build` exit 1；`image_build` 的 context/dockerfile 未按项目 workspace 绝对路径解析（在 hub 进程 cwd=repo 根执行），日志只有 `status=failed` 无构建输出 |
-| Docker mount/clone | ⏸ 未执行 | 依赖镜像构建先修复 |
+| Docker 镜像构建 | ✅ PASS | 修复 context/dockerfile 解析为项目 repo 绝对路径；镜像 `ready`，失败日志包含 docker 输出（修复前只 `exit status 1`） |
+| Docker mount/clone | ✅ PASS | 数据目录在 `$HOME`（Docker Desktop 共享路径）：mount 容器 `/workspace` 可见 repo 文件（Dockerfile/README/hello.txt）；clone 容器复制成功并 `cat hello.txt` → `hello-from-repo`；两者 exec 均 succeeded |
+| 备注 | ⚠️ | 数据目录放在 `/tmp` 时 Docker Desktop 不共享该路径，bind mount 会得到空目录——正式使用默认 `~/.agent-groups` 不受影响；容器工具文档应说明数据目录需在 Docker 共享路径下 |
 
 ## 证据
 
@@ -52,12 +53,12 @@ error=exit status 1
 
 代码证据：`internal/infra/docker/docker.go:Build` 直接用 `req.ContextPath`（默认 `"."`）执行 `docker build -f Dockerfile .`，进程 cwd 为 hub 启动目录（repo 根），而 Dockerfile 位于 `<data>/workspaces/<projectId>/repo/`；`app/containers.go:toolImageBuild` 未解析为绝对路径，且失败日志未记录 docker stdout/stderr。
 
-## 修复项（待办）
+## 修复项（已修复/状态）
 
-1. **Claude**（runtime-layer）：配置 MCP 时需把平台工具加入 `--allowedTools`（`mcp__platform__<tool>`，可通过 MCP `tools/list` 动态获取）；当前只在无 MCP 的 hermetic 模式设置 allowedTools。
-2. **Codex**（验证）：用显式指令「请调用 room_say 工具发送 PONG，不要只输出文本」重跑，并用 MCP 日志确认 tools/list 是否被 codex 加载；若仍 text-only，记录为模型行为并纳入 D2 §8.1 风险验证结论。
-3. **DSH**（产品/配置缺口）：leader 未指定 model/provider 时 per-agent profile 无模型；需定义「runtime 默认模型」来源（如全局配置 `[runtime]` 或创建时必填 + 明确报错），并记录 provider key 依赖；本机无 key 无法真机验证。
-4. **Docker**（hub-backend）：`image_build` 的 context/dockerfile 解析为项目 workspace 绝对路径；构建失败时把 docker 输出写入 `logs/images/<id>.log`（可诊断）。
+1. **Claude**（已修复）：MCP 模式下动态获取 tools/list 并写入 `--allowedTools mcp__platform__<tool>`（`internal/runtime/adapters/claude/claude.go`，含回归测试 `TestClaudeAllowlistsPlatformMCPTools`）。
+2. **Codex**（已修复）：managed `[mcp_servers.platform]` 增加 `default_tools_approval_mode = "approve"`（平台工具是 agent 唯一出口，沙箱/审批仍约束 shell/文件动作），并通过 `-c sandbox_workspace_write.network_access=true` 允许 loopback MCP；真机复测 PONG。
+3. **DSH**（产品校验已落地，真机待凭据）：`StartAgent` 对 dsh 缺 model/provider 返回 `RUNTIME_CONFIG_REQUIRED`（不再静默启动）；真实模型回合需 provider key 环境（`*_API_KEY`）——本机无凭据，外部阻塞。
+4. **Docker**（已修复）：`image_build` context/dockerfile 解析为 `<data>/workspaces/<projectId>/repo` 绝对路径；构建失败把 docker 输出写 `logs/images/<id>.log`；mount/clone 真机验证 PASS（数据目录需在 Docker 共享路径下）。
 5. Pi：外部阻塞（安装 + 凭据），需 boss 提供环境或批准例外。
 
 ## 附：验证命令

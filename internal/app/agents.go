@@ -136,6 +136,21 @@ func (a *App) StartAgent(ctx context.Context, agentID string) (shared.Agent, err
 		return agent, nil
 	}
 
+	// B7: DSH has no usable CLI default model — fail fast instead of a silent
+	// zero-tool deliveredNoReply turn. codex/claude/pi keep their CLI defaults.
+	if agent.Runtime == shared.RuntimeDSH {
+		eff, _, _, derr := a.effectiveConfigFor(ctx, agent)
+		if derr != nil {
+			return shared.Agent{}, derr
+		}
+		model := firstNonEmpty(eff.Model, agent.Model)
+		if model == "" {
+			return shared.Agent{}, shared.RuntimeConfigRequired(shared.RuntimeDSH, "model")
+		}
+		if eff.Provider == "" {
+			return shared.Agent{}, shared.RuntimeConfigRequired(shared.RuntimeDSH, "provider")
+		}
+	}
 	if _, werr := a.ensureAgentWorkspaceForStart(ctx, agent); werr != nil {
 		_ = a.store.UpdateAgentStatus(ctx, agentID, shared.AgentError, "", nowString())
 		a.publishAgentStatus(ctx, agentID, "workspace failed")

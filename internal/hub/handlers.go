@@ -41,7 +41,7 @@ func (s *Server) handleCreateAgent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		created, cerr := s.app.CreateNiuma(r.Context(), in.LeaderID, shared.WorkerCreateInput{
-			Name: in.Name, Runtime: in.Runtime, Model: in.Model,
+			Name: in.Name, Runtime: in.Runtime, Model: in.Model, Provider: in.Provider,
 			RoleTemplate: firstNonEmptyString(in.RoleTemplate), ProjectID: in.DefaultProjectID,
 			Prompt: in.Prompt, Skills: in.Skills, CustomSkills: in.CustomSkills,
 			Inherit: in.InheritLeaderConfig, Config: in.Config,

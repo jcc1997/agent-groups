@@ -41,7 +41,7 @@ func (f *Fake) Build(ctx context.Context, req ports.DockerBuildRequest) error {
 	f.builds = append(f.builds, req)
 	f.mu.Unlock()
 	if strings.Contains(req.Tag, "fail") {
-		return fmt.Errorf("fake docker build failed for %s", req.Tag)
+		return fmt.Errorf("docker build failed (exit 1): fake docker build failed for %s\nStep 1/2 : FROM scratch\nDockerfile not found: %s", req.Tag, req.Dockerfile)
 	}
 	return nil
 }
@@ -125,6 +125,15 @@ func (f *Fake) Runs() []ports.DockerRunRequest {
 	defer f.mu.Unlock()
 	out := make([]ports.DockerRunRequest, len(f.runs))
 	copy(out, f.runs)
+	return out
+}
+
+// Builds returns recorded docker build requests (tests).
+func (f *Fake) Builds() []ports.DockerBuildRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]ports.DockerBuildRequest, len(f.builds))
+	copy(out, f.builds)
 	return out
 }
 

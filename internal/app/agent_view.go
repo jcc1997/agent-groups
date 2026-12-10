@@ -316,6 +316,7 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 	env := map[string]string{
 		"AG_AGENT_TOKEN":         rawToken,
 		"AG_AGENT_ID":            agent.ID,
+		"AG_AGENT_PROVIDER":      eff.Provider,
 		"AG_AGENT_ROLE":          agent.Role,
 		"AG_AGENT_ROLE_TEMPLATE": eff.RoleTemplate,
 		"AG_AGENT_PROJECT_ID":    eff.DefaultProjectID,
@@ -344,8 +345,8 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 	spec := runtime.AgentSpec{
 		AgentID:        agent.ID,
 		Runtime:        firstNonEmpty(eff.Runtime, agent.Runtime),
-		Model:          eff.Model,
-		Provider:       provider,
+		Model:          firstNonEmpty(eff.Model, agent.Model),
+		Provider:       firstNonEmpty(eff.Provider, provider),
 		Cwd:            workDir,
 		SessionID:      agent.SessionID,
 		PermissionMode: permissionMode,

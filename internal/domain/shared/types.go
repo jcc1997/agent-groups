@@ -368,10 +368,11 @@ const DefaultMaxNiuma = 5
 
 // CreateAgentInput is the POST /api/v1/agents body (leader creation).
 type CreateAgentInput struct {
-	Name    string          `json:"name"`
-	Runtime string          `json:"runtime"`
-	Model   string          `json:"model,omitempty"`
-	Config  json.RawMessage `json:"config,omitempty"`
+	Name     string          `json:"name"`
+	Runtime  string          `json:"runtime"`
+	Model    string          `json:"model,omitempty"`
+	Provider string          `json:"provider,omitempty"`
+	Config   json.RawMessage `json:"config,omitempty"`
 	// Role/LeaderID allow the boss API to create a niuma (role=niuma + leaderId);
 	// empty role defaults to leader.
 	Role     string `json:"role,omitempty"`
@@ -399,6 +400,7 @@ type WorkerCreateInput struct {
 	Name         string          `json:"name"`
 	Runtime      string          `json:"runtime,omitempty"`
 	Model        string          `json:"model,omitempty"`
+	Provider     string          `json:"provider,omitempty"`
 	RoleTemplate string          `json:"roleTemplate,omitempty"`
 	Role         string          `json:"role,omitempty"` // alias for RoleTemplate (dev|qa|general)
 	ProjectID    string          `json:"projectId,omitempty"`

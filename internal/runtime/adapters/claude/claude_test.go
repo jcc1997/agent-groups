@@ -1,7 +1,10 @@
 package claude_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -205,5 +208,59 @@ func TestClaudeMissingBinaryIsRUNTIMENotFound(t *testing.T) {
 	}
 	if err := harness.WaitExit(t, 10*time.Second); err == nil {
 		t.Fatalf("adapter should exit non-zero on missing binary")
+	}
+}
+
+// Real-machine smoke regression: Claude denies MCP tool calls unless they are
+// allowlisted on the CLI; the adapter must pass --allowedTools for every tool
+// advertised by the platform MCP endpoint.
+func TestClaudeAllowlistsPlatformMCPTools(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/claude/testdata/fakeclaude")
+	testutil.InstallFakeCLI(t, fake, "claude")
+	dumpPath := filepath.Join(t.TempDir(), "claude-args.json")
+	t.Setenv("FAKE_CLAUDE_DUMP_ARGS", dumpPath)
+	t.Setenv("AG_AGENT_TOKEN", "test-agent-token")
+
+	mcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-agent-token" {
+			http.Error(w, `{"jsonrpc":"2.0","error":{"code":-32000,"message":"unauthorized"}}`, http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"room_say"},{"name":"room_read"}]}}`))
+	}))
+	defer mcp.Close()
+
+	harness, _ := startClaude(t, func(cfg *claude.Config) {
+		cfg.MCP.URL = mcp.URL
+		cfg.MCP.TokenEnv = "AG_AGENT_TOKEN"
+	})
+	waitReady(t, harness, "sess-claude-1")
+
+	data, err := os.ReadFile(dumpPath)
+	if err != nil {
+		t.Fatalf("read dumped claude args: %v", err)
+	}
+	var args []string
+	if err := json.Unmarshal(bytes.TrimSpace(data), &args); err != nil {
+		t.Fatalf("decode claude args: %v", err)
+	}
+	allowed := false
+	foundRoomSay := false
+	for i, arg := range args {
+		if arg == "--allowedTools" {
+			allowed = true
+			for _, next := range args[i+1:] {
+				if strings.HasPrefix(next, "--") {
+					break
+				}
+				if next == "mcp__platform__room_say" {
+					foundRoomSay = true
+				}
+			}
+		}
+	}
+	if !allowed || !foundRoomSay {
+		t.Fatalf("claude args missing MCP allowlist: %v", args)
 	}
 }

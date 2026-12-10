@@ -39,7 +39,7 @@ const (
 
 	defaultModel   = "gpt-5.6-luna"
 	defaultEffort  = "low"
-	defaultSandbox = "read-only"
+	defaultSandbox = "workspace-write"
 	defaultPolicy  = "never"
 
 	initTimeout       = 30 * time.Second
@@ -416,6 +416,10 @@ func (a *Adapter) prepareCodexHome() error {
 [mcp_servers.platform]
 url = %q
 bearer_token_env_var = %q
+# Auto-approve platform tools: they are the agent's only channel to the boss;
+# without this Codex non-interactive sessions reject MCP calls ("user rejected
+# MCP tool call"). Sandbox/approval controls for shell/file actions stay intact.
+default_tools_approval_mode = "approve"
 `, a.cfg.MCP.URL, tokenEnv(a.cfg.MCP.TokenEnv, a.cfg.TokenEnv))
 	}
 	if len(baseConfig) > 0 || managed != "" {
@@ -467,6 +471,11 @@ func (a *Adapter) spawnCodex(stdin io.Reader) error {
 		return fmt.Errorf("%s not found in PATH: %w", a.cfg.CodexBin, err)
 	}
 	args := []string{"app-server", "--disable", "multi_agent"}
+	if a.cfg.MCP.URL != "" {
+		// The platform MCP endpoint is a loopback HTTP service; allow sandboxed
+		// network so tool discovery/transport works (D5 §8 loopback only).
+		args = append(args, "-c", "sandbox_workspace_write.network_access=true")
+	}
 	disableMCP := true
 	if a.cfg.DisableUserMCP != nil {
 		disableMCP = *a.cfg.DisableUserMCP
@@ -1220,6 +1229,7 @@ func (a *Adapter) onServerRequest(msg *rpcMessage) {
 	// D2 v0.2 has no hub→adapter approval channel: answer fail-closed so the
 	// runtime never hangs on an approval prompt (approvals are room cards).
 	accept := a.cfg.ApprovalMode == "accept"
+	a.debugf("server request method=%s approvalMode=%s", msg.Method, a.cfg.ApprovalMode)
 	switch msg.Method {
 	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
 		decision := "decline"
@@ -1240,6 +1250,7 @@ func (a *Adapter) onServerRequest(msg *rpcMessage) {
 	case "mcpServer/elicitation/request":
 		a.respondServerRequest(msg.ID, map[string]any{"action": "decline"})
 	default:
+		a.debugf("unsupported server request method=%s params=%s", msg.Method, adapterutil.Truncate(string(msg.Params), 400))
 		a.respondServerRequestError(msg.ID, -32601, "adapter does not support server request "+msg.Method)
 	}
 }

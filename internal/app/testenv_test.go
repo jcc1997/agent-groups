@@ -185,7 +185,7 @@ func newAppEnvOpts(t *testing.T, mutate func(*Deps)) *appEnv {
 func (e *appEnv) createLeader(name string) (agentID, token, roomID string) {
 	e.t.Helper()
 	result, err := e.app.CreateLeader(context.Background(), shared.CreateAgentInput{
-		Name: name, Runtime: shared.RuntimeDSH, Model: "test-model",
+		Name: name, Runtime: shared.RuntimeDSH, Model: "test-model", Provider: "test-provider",
 	})
 	if err != nil {
 		e.t.Fatalf("create leader: %v", err)

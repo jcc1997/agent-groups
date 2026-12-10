@@ -58,7 +58,7 @@ func TestMetaRequiresBossTokenAndReportsRuntimes(t *testing.T) {
 func TestCreateLeaderCreatesTokenAndDirectRoom(t *testing.T) {
 	env := newTestEnv(t)
 	status, body := env.do(http.MethodPost, "/api/v1/agents", env.boss, map[string]any{
-		"name": "周", "runtime": "dsh", "model": "claude-haiku",
+		"name": "周", "runtime": "dsh", "model": "claude-haiku", "provider": "anthropic",
 	})
 	if status != http.StatusOK {
 		t.Fatalf("status = %d body=%v", status, body)

@@ -193,9 +193,16 @@ func (e *testEnv) do(method, path, bearer string, body any) (int, map[string]any
 
 func (e *testEnv) createLeader(name, runtimeName, model string) (agentID, mcpToken, roomID string) {
 	e.t.Helper()
-	status, body := e.do(http.MethodPost, "/api/v1/agents", e.boss, map[string]any{
-		"name": name, "runtime": runtimeName, "model": model,
-	})
+	createBody := map[string]any{"name": name, "runtime": runtimeName, "model": model}
+	if runtimeName == shared.RuntimeDSH {
+		// B7: DSH requires explicit model+provider; tests exercise the fake
+		// runtime, so supply deterministic values.
+		if model == "" {
+			createBody["model"] = "test-model-dsh"
+		}
+		createBody["provider"] = "test-provider"
+	}
+	status, body := e.do(http.MethodPost, "/api/v1/agents", e.boss, createBody)
 	if status != http.StatusOK {
 		e.t.Fatalf("create leader status = %d body=%v", status, body)
 	}

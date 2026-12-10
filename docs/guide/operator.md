@@ -107,7 +107,7 @@ max_per_agent_mb = 200  # 单 agent tmp 上限
 |---|---|---|
 | **Claude Code** | 安装 `claude` CLI，并在终端完成登录（`claude` 首次登录） | 平台按 agent 隔离工作目录；使用本机已有登录态 |
 | **Codex** | 安装 `codex` CLI，`codex login` | 每 agent 独立 `CODEX_HOME`；只读复制用户 `~/.codex/config.toml`（provider 路由）+ 登录态，不写用户目录 |
-| **DSH** | 安装 `dsh` CLI | hub 直连 DSH Host + Node 插件（控制面）；需在环境中提供 provider 凭据：`opencode-go → OPENCODE_GO_API_KEY`、`opencode → OPENCODE_API_KEY`、`deepseek → DEEPSEEK_API_KEY`、`openai → OPENAI_API_KEY`、`anthropic → ANTHROPIC_API_KEY` 等；provider 名可在 agent 配置里指定（当前 UI 只暴露 model，provider 可通过 `PATCH /api/v1/agents/{id}/config` 的 `{"provider":"opencode-go"}` 设置） |
+| **DSH** | 安装 `dsh` CLI；创建 leader 时**必须**配置 model + provider（缺省 start 返回 `RUNTIME_CONFIG_REQUIRED`），并在 hub 环境提供 provider 凭据 | hub 直连 DSH Host + Node 插件（控制面）；provider 凭据环境变量：`opencode-go → OPENCODE_GO_API_KEY`、`opencode → OPENCODE_API_KEY`、`deepseek → DEEPSEEK_API_KEY`、`openai → OPENAI_API_KEY`、`anthropic → ANTHROPIC_API_KEY` 等；provider 名可在 agent 配置里指定（当前 UI 只暴露 model，provider 可通过 `PATCH /api/v1/agents/{id}/config` 的 `{"provider":"opencode-go"}` 设置） |
 | **Pi** | 安装 `pi` CLI + 提供 provider 凭据环境变量 | 当前开发机未安装/未配置，真机回合待补验收 |
 
 模型选择：创建 leader 时可填 model（留空用 runtime 默认）；每个 runtime 自己负责模型/provider 路由。
@@ -117,6 +117,7 @@ max_per_agent_mb = 200  # 单 agent tmp 上限
 ## 7. 容器 / Docker
 
 - 容器工具（`image_build` / `container_*` / `container_exec`）需要本机 docker；docker 不可用时返回 `CONTAINER_UNAVAILABLE`，不影响其他功能；
+- **数据目录必须位于 Docker Desktop 的共享路径下**（默认 `~/.agent-groups` 可以；不要放 `/tmp`，否则 bind mount 会得到空目录）；
 - 异步任务状态在 DB（`images`/`containers`/`container_execs`）；构建/exec 日志在 `<data>/logs/{images,execs}/`；
 - hub 重启后：`building` 镜像标 failed、`running` exec 标 unknown，需要重跑。
 

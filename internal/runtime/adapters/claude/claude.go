@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -340,6 +341,87 @@ func (a *Adapter) emitMCPConfig() bool {
 	return true
 }
 
+// fallbackPlatformTools covers the core tool surface if tools/list is not
+// reachable at spawn time (the hub is normally up, so this is a safety net).
+var fallbackPlatformTools = []string{
+	"whoami", "room_read", "room_say", "room_enter", "no_reply",
+	"notice_list", "notice_read", "acceptance_submit",
+	"meeting_request", "meeting_close",
+	"worker_spawn", "worker_list", "worker_stop", "worker_config",
+	"project_list", "requirement_read", "task_list",
+	"kb_search", "kb_read", "kb_context", "memory_capture",
+	"board_read", "block_read",
+	"image_list", "container_list", "container_logs",
+}
+
+// platformToolAllowlist returns Claude Code `--allowedTools` entries for the
+// platform MCP server tools (mcp__platform__<tool>).
+func (a *Adapter) platformToolAllowlist() []string {
+	names := a.fetchPlatformToolNames()
+	if len(names) == 0 {
+		names = fallbackPlatformTools
+	}
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name != "" {
+			out = append(out, "mcp__platform__"+name)
+		}
+	}
+	return out
+}
+
+// fetchPlatformToolNames calls MCP tools/list with the agent token.
+func (a *Adapter) fetchPlatformToolNames() []string {
+	if a.cfg.MCP.URL == "" {
+		return nil
+	}
+	token := os.Getenv(tokenEnv(a.cfg.MCP.TokenEnv, a.cfg.TokenEnv))
+	if token == "" {
+		return nil
+	}
+	payload, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": map[string]any{},
+	})
+	if err != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.cfg.MCP.URL, bytes.NewReader(payload))
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil
+	}
+	var decoded struct {
+		Result struct {
+			Tools []struct {
+				Name string `json:"name"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&decoded); err != nil {
+		return nil
+	}
+	names := make([]string, 0, len(decoded.Result.Tools))
+	for _, tool := range decoded.Result.Tools {
+		if tool.Name != "" {
+			names = append(names, tool.Name)
+		}
+	}
+	return names
+}
+
 func tokenEnv(tokenEnvValue, fallback string) string {
 	if tokenEnvValue != "" {
 		return tokenEnvValue
@@ -396,6 +478,13 @@ func (a *Adapter) spawn() error {
 		if len(a.cfg.Tools) > 0 {
 			args = append(args, "--tools")
 			args = append(args, a.cfg.Tools...)
+		}
+		// Claude Code denies MCP tool calls unless they are explicitly allowed
+		// (real-machine smoke: permission_denied for mcp__platform__room_say).
+		// Allowlist every tool advertised by the platform MCP endpoint.
+		if allowed := a.platformToolAllowlist(); len(allowed) > 0 {
+			args = append(args, "--allowedTools")
+			args = append(args, allowed...)
 		}
 	} else {
 		// Hermetic pure-text mode: no built-in tools and no user MCP servers.

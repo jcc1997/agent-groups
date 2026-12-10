@@ -148,9 +148,21 @@ func toolImageBuild(ctx context.Context, a *App, agentID string, raw json.RawMes
 	if _, err := loadAgent(ctx, a, agentID); err != nil {
 		return nil, err
 	}
-	if _, err := a.requireProject(ctx, args.ProjectID); err != nil {
+	project, err := a.requireProject(ctx, args.ProjectID)
+	if err != nil {
 		return nil, err
 	}
+	// Resolve context/dockerfile against the project repo (B7 real smoke):
+	// docker runs with the hub's cwd, so relative paths must be absolute.
+	if a.workspace == nil {
+		return nil, shared.InternalErr("workspace manager is not configured")
+	}
+	if err := a.ensureProjectRepo(ctx, project); err != nil {
+		return nil, err
+	}
+	repoDir := a.workspace.RepoDirForMount(project.ID)
+	resolvedDockerfile := resolveRepoPath(repoDir, args.Dockerfile, "Dockerfile")
+	resolvedContext := resolveRepoPath(repoDir, args.Context, ".")
 	docker, derr := a.requireDocker(ctx)
 	if derr != nil {
 		return nil, derr
@@ -180,8 +192,8 @@ func toolImageBuild(ctx context.Context, a *App, agentID string, raw json.RawMes
 		ID:          id.New("img"),
 		ProjectID:   args.ProjectID,
 		Tag:         args.Tag,
-		Dockerfile:  firstNonEmpty(args.Dockerfile, "Dockerfile"),
-		ContextPath: firstNonEmpty(args.Context, "."),
+		Dockerfile:  resolvedDockerfile,
+		ContextPath: resolvedContext,
 		Ref:         args.Ref,
 		Status:      shared.ImageBuilding,
 		CreatedAt:   now,
@@ -722,4 +734,17 @@ func freeTCPPort() (int, error) {
 	}
 	defer func() { _ = l.Close() }()
 	return l.Addr().(*net.TCPAddr).Port, nil
+}
+
+// resolveRepoPath resolves a user-provided path against the project repo root;
+// absolute paths are kept as-is and empty values fall back to defaults.
+func resolveRepoPath(repoDir, userPath, defaultName string) string {
+	p := strings.TrimSpace(userPath)
+	if p == "" {
+		p = defaultName
+	}
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p)
+	}
+	return filepath.Clean(filepath.Join(repoDir, p))
 }

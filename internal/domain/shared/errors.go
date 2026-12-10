@@ -25,8 +25,11 @@ const (
 	CodeContainerUnavailable      = "CONTAINER_UNAVAILABLE"
 	CodeRuntimeUnavailable        = "RUNTIME_UNAVAILABLE"
 	CodeRuntimeVersionUnsupported = "RUNTIME_VERSION_UNSUPPORTED"
-	CodeProtocolMismatch          = "PROTOCOL_MISMATCH"
-	CodeInternal                  = "INTERNAL"
+	// CodeRuntimeConfigRequired means the runtime needs explicit model/provider
+	// configuration before it can start a turn (B7 real smoke: DSH).
+	CodeRuntimeConfigRequired = "RUNTIME_CONFIG_REQUIRED"
+	CodeProtocolMismatch      = "PROTOCOL_MISMATCH"
+	CodeInternal              = "INTERNAL"
 )
 
 // Error is the structured error payload of the envelope (D3 §3.1).
@@ -116,4 +119,13 @@ func HTTPStatus(code string) int {
 	default:
 		return http.StatusInternalServerError
 	}
+}
+
+// RuntimeConfigRequired is the actionable fail-fast error for runtimes that
+// cannot fall back to a CLI default model (DSH needs model + provider).
+func RuntimeConfigRequired(runtimeName, missing string) *Error {
+	return NewError(CodeRuntimeConfigRequired,
+		"runtime "+runtimeName+" requires explicit "+missing+" before start").
+		WithHint("PATCH /api/v1/agents/{id}/config with {\"model\":\"...\",\"provider\":\"...\"} (provider needs a *_API_KEY env), then start the agent").
+		WithRetryable()
 }

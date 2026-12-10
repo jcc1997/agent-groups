@@ -61,8 +61,21 @@ func (r *Runner) Build(ctx context.Context, req ports.DockerBuildRequest) error 
 	if contextPath == "" {
 		contextPath = "."
 	}
-	_, _, err := r.run(ctx, "build", "-t", req.Tag, "-f", dockerfile, contextPath)
-	return err
+	out, code, err := r.run(ctx, "build", "-t", req.Tag, "-f", dockerfile, contextPath)
+	if err != nil {
+		return fmt.Errorf("docker build failed (exit %d): %w\n%s", code, err, tailOutput(out))
+	}
+	return nil
+}
+
+// tailOutput keeps the last ~16KB of docker build output for diagnostics.
+func tailOutput(out string) string {
+	const max = 16 * 1024
+	out = strings.TrimSpace(out)
+	if len(out) > max {
+		return out[len(out)-max:]
+	}
+	return out
 }
 
 // Run creates one container (not started). mode=mount bind-mounts the project
