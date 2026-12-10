@@ -22,7 +22,9 @@ import (
 const DefaultDebounce = 5 * time.Second
 
 // ignoreFile is the data-dir .gitignore written on repo initialization (D4 §3.2).
-const ignoreFile = `*.db
+const ignoreFile = `hub.sock
+*.sock
+*.db
 *.db-wal
 *.db-shm
 *.db.bak

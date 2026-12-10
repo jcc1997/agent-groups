@@ -102,6 +102,12 @@ func newAppEnv(t *testing.T) *appEnv {
 
 func newAppEnvWindow(t *testing.T, window time.Duration) *appEnv {
 	t.Helper()
+	return newAppEnvOpts(t, func(d *Deps) { d.DeliveryWindow = window })
+}
+
+// newAppEnvOpts builds a test env and lets the test tweak Deps (QPS/timeout...).
+func newAppEnvOpts(t *testing.T, mutate func(*Deps)) *appEnv {
+	t.Helper()
 	dir := t.TempDir()
 	if err := config.WriteDefault(filepath.Join(dir, "config.toml")); err != nil {
 		t.Fatalf("write default config: %v", err)
@@ -114,17 +120,22 @@ func newAppEnvWindow(t *testing.T, window time.Duration) *appEnv {
 	store := db.NewStore()
 	rt := newFakeRuntime()
 	fakeDocker := docker.NewFake()
-	a := New(Deps{
+	deps := Deps{
 		Store:          store,
 		Runtime:        rt,
 		DataDir:        dir,
 		Version:        "test",
 		MCPURL:         "http://127.0.0.1:4517/mcp",
-		DeliveryWindow: window,
+		DeliveryWindow: 20 * time.Millisecond,
 		Knowledge:      files.NewKnowledgeWriter(dir),
 		Boards:         boards.New(dir),
 		Docker:         fakeDocker,
-	})
+		MCPQPS:         10000, // keep unit tests above the production 10 QPS limit
+	}
+	if mutate != nil {
+		mutate(&deps)
+	}
+	a := New(deps)
 	ctx, cancel := context.WithCancel(context.Background())
 	a.Start(ctx)
 	t.Cleanup(func() {

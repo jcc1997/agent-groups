@@ -193,6 +193,33 @@ func (c *conn) ListTasks(ctx context.Context, requirementID string) ([]shared.Ta
 	return out, rows.Err()
 }
 
+// ListTasksByOwner returns every task owned by an agent (current task lookup).
+func (c *conn) ListTasksByOwner(ctx context.Context, agentID string) ([]shared.Task, error) {
+	rows, err := c.query(ctx,
+		`SELECT `+taskColumns+` FROM tasks WHERE owner_agent_id = ? ORDER BY updated_at DESC`, agentID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []shared.Task{}
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// InsertTaskNote writes one task note (D4 task_notes).
+func (c *conn) InsertTaskNote(ctx context.Context, note shared.TaskNote) error {
+	_, err := c.exec(ctx,
+		`INSERT INTO task_notes (id, task_id, author_id, text, created_at) VALUES (?, ?, ?, ?, ?)`,
+		note.ID, note.TaskID, note.AuthorID, note.Text, note.CreatedAt)
+	return err
+}
+
 func (c *conn) UpdateTask(ctx context.Context, t shared.Task) error {
 	_, err := c.exec(ctx,
 		`UPDATE tasks SET title = ?, description = ?, status = ?, owner_agent_id = ?, branch = ?, mr_url = ?, depends_on = ?, updated_at = ? WHERE id = ?`,
@@ -231,6 +258,19 @@ func (c *conn) InsertAcceptance(ctx context.Context, a shared.Acceptance) error 
 
 func (c *conn) GetAcceptance(ctx context.Context, id string) (shared.Acceptance, bool, error) {
 	a, err := scanAcceptance(c.queryRow(ctx, `SELECT `+acceptanceColumns+` FROM acceptances WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return shared.Acceptance{}, false, nil
+	}
+	if err != nil {
+		return shared.Acceptance{}, false, err
+	}
+	return a, true, nil
+}
+
+// GetAcceptanceByRoom finds the acceptance record created for a room.
+func (c *conn) GetAcceptanceByRoom(ctx context.Context, roomID string) (shared.Acceptance, bool, error) {
+	a, err := scanAcceptance(c.queryRow(ctx,
+		`SELECT `+acceptanceColumns+` FROM acceptances WHERE room_id = ? ORDER BY created_at DESC LIMIT 1`, roomID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return shared.Acceptance{}, false, nil
 	}

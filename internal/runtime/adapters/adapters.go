@@ -35,11 +35,11 @@ type Driver = adapterproto.Driver
 func NewDriver(runtimeName string, base adapterproto.Config) (adapterproto.Driver, error) {
 	switch runtimeName {
 	case RuntimeCodex:
-		return codex.New(codex.Config{Config: base})
+		return codex.New(codex.Config{Config: base, TurnTimeoutMs: int64(base.Limits.TurnIdleTimeoutMs)})
 	case RuntimeClaude:
-		return claude.New(claude.Config{Config: base})
+		return claude.New(claude.Config{Config: base, TurnTimeoutMs: base.Limits.TurnIdleTimeoutMs})
 	case RuntimePi:
-		return pi.New(pi.Config{Config: base})
+		return pi.New(pi.Config{Config: base, TurnTimeoutMs: base.Limits.TurnIdleTimeoutMs})
 	default:
 		return nil, fmt.Errorf("no in-process driver for runtime %q", runtimeName)
 	}

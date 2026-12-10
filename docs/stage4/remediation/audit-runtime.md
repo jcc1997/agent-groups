@@ -148,3 +148,29 @@ Lead rulings Q1–Q8 已落定（见 §11 更新），本批实现范围 = Agent
 - Codex/Claude 版本兼容 fail-soft 只记录/日志（无范围拒绝；Q5 允许）；
 - DSH 断线排队投递（R10）仍为 🟡（manager 断线直接失败 pending，插件侧重连/事件队列已有），留 Part 3 或后续；
 - D5 trace/turn/metrics/logs（Part 3，待 obs 形状）。
+
+## 13. Part 3 整改结果（2026-12-10，D5 obs-shape 落地；runtime 侧）
+
+依据 `docs/stage4/remediation/obs-shape.md`（lead 裁定）。分工按该文档：hub-backend = OTel SDK/exporter、turn 记录 writer、metrics 快照、hub.log/轮转；runtime-layer = `runtime.send` 子 span 钩子、帧 traceparent 传播、turn/session/version 事件字段、runtime 日志路径、版本暴露；`agent.turn` span 与 turn 记录由 app 拥有（需要 room/delivery 语义）。
+
+| 条目 | 本批实现（file:func） | 测试 | 状态 |
+|---|---|---|---|
+| `runtime.send` span 钩子（obs-shape §3） | `obs.go:Tracer/Span/startSpan`；`manager.go:ManagerDeps.Tracer`；`supervisor.go:sendWithRequestID` 建 span，attrs `agent.id/runtime/delivery.id/mode`，End attrs `outcome/degraded/error.code`；nil = no-op（runtime 不引入 OTel SDK） | `obs_test.go:TestRuntimeSendSpanAndFakeTraceparent`（span 名/属性/End 属性断言） | ✅（exporter/父 span 由 hub-backend 的 Tracer 实现） |
+| `agent.turn` span | 归 app（需要 room.id/delivery.id/outcome）；runtime 通过事件提供 turn.start/turn.finished + session/version/trace，app 建 span 写 turn 记录 | `TestRuntimeSendSpan…`、`TestDriverTraceparentAndVersionRoundTrip` | 🟡 分工明确，**需要 hub-backend 在 app 建 span**（集成项） |
+| traceparent hub→runtime 帧传播（obs-shape §3） | `manager.go:ManagerDeps.TraceparentFromContext`；`supervisor.sendWithRequestID` 把 traceparent 放入 ctx；`driverproc.sendDriver`→`adapterproto.Inbound.Traceparent`；`dsh.sendDSH`→`dshFrame.Traceparent`；`plugins/dsh/lib/host-bridge.js` 在 deliver 记录并在 event 帧回显；`adapters/*` 收到帧后 `Emitter.SetTraceparent`，事件帧带 traceparent；`driverproc/dsh.handle*Event` → `Event.Traceparent` | `TestDriverTraceparentAndVersionRoundTrip`（codex）、`TestDSHTraceparentRoundTrip`（fake DSH host + 真插件同语义）、`TestRuntimeSendSpan…`（fake）；插件协议测试 19/19 | ✅（vendor CLI→MCP HTTP header 无法携带：trace.degraded 由 app 标注，obs-shape §3 允许） |
+| turn/session/runtimeVersion 事件字段（obs-shape §4） | `port.go:Event` 新增 `Traceparent/SessionID/RuntimeVersion`；`supervisor.go:emit` 统一补全（AgentID/session/version/traceparent）；`Manager.SessionID/RuntimeVersion` 仍是 canonical | `TestDriverTraceparentAndVersionRoundTrip`（codex runtimeVersion=`codex-cli 0.134.0`、session 非空）、`TestDSHTraceparentRoundTrip`（dsh version 0.2.2-rc.5）、`TestRuntimeSendSpan…`（fake session） | ✅（app turn 记录可直接用 Event 字段；agent 状态 API 由 hub-backend 接 `Manager.RuntimeVersion`） |
+| runtime 日志路径（obs-shape §1） | `manager.go:LogDir`（`<data>/logs`，0700）、`manager.adapterLogPath`/`dshLogPath`；`driverproc.go:runOnceDriver`→`logs/adapter-<agentId>.log`；`dsh.go:runOnceDSH`→`logs/dsh-<agentId>.log`；agentDir 保留 pid/ready/prompt/adapter-config；旧 `driver.log`/`host.log` 不再写 | `obs_test.go:TestRuntimeLogPaths`（两路径存在、agentDir 无旧文件）、既有 agent.pid/prompt 测试 | ✅ 路径落地；🟡 轮转（20MB×5/7 天）等 hub-backend 共享 rotating writer（当前 plain 0600 追加写，已注明） |
+| DSH 断线投递排队（D2 §5） | `supervisor.go:waitForConn/attachConn`（重连信号）；`dsh.sendDSH` 断线时计数排队（`ManagerDeps.DSHDisconnectQueueMax` 默认 32），超界→`BUSY`，超 `DSHReconnectGrace`（默认 30s）→`DELIVER_TIMEOUT`+`status=stalled`；ready_result 先回、再唤醒排队（避免 deliver 竞态） | fake DSH 支持 drop-once + reconnect：`TestDSHDisconnectQueue`（队列后重连成功、耗时证明排队）、`TestDSHDisconnectQueueOverflow`（超界 BUSY） | ✅ |
+| stop/close 顺序 | `manager.Close` 已有序停止（并发 stop→等 ended→关 socket→关 events）；测试补强 | `TestCloseOrderingStopsAllAgents`（两 agent 进程被回收、hub.sock 删除、events channel 关闭） | ✅ |
+| limits / queue（D2 §4） | 见 §12；专项测试 | `TestFollowupQueueLimit` | ✅ |
+| D5 metrics（obs-shape §5） | runtime 无 metrics writer（hub-backend 快照）；runtime 侧可提供：重启次数来自 `status=restarting` 事件、runtime 版本/状态来自 Event/Manager；无需新计数 API | `TestDSHRestartWithBackoffAndResume` 等既有事件测试 | 🟡 由 hub-backend 从事件聚合（集成项） |
+| `/meta` obs 字段/轮转/turn writer | hub-backend 职责（不在 runtime scope） | — | 交接 |
+
+**Part 3 测试证据**：`go test ./internal/runtime/...` 绿（runtime 18.3s，adapters 各包）；`go test -race ./internal/runtime/...` 绿（11.5s）；`go build ./...`、`go vet ./internal/runtime/...`、`gofmt` 干净；`go test ./...` 全绿；插件协议测试 `node --test plugins/dsh/test/protocol.test.mjs` 19/19（含 traceparent 回显改动）。
+
+**交接/集成需求（hub-backend）**：
+1. `ManagerDeps.Tracer` 实现（OTel SDK）：`StartSpan(ctx,"runtime.send", attrs)` 返回带父 span 的 ctx/span，`End(attrs)`；`RuntimeVersion(agentID)` 接 `/agents`/`/agents/{id}` 字段；
+2. `ManagerDeps.TraceparentFromContext`：从 delivery ctx 提取 W3C traceparent（otel propagator）；用于帧传播；
+3. `agent.turn` span + turn 记录（start/end 两行）由 app 写：用 `Event.{TurnID,Traceparent,SessionID,RuntimeVersion}` + delivery 上下文；`runtime.send` 子 span 由 runtime 已埋；
+4. 日志轮转共享 writer：runtime 当前 plain file 写 `<data>/logs/{adapter,dsh}-<agentId>.log`（0600），需要 hub-backend 提供 rotating writer 或接受 plain（obs-shape §1 写者归 runtime，轮转策略可后续共享）；
+5. MCP `traceparent` header：vendor CLI 不能注入，需 hub MCP handler 用 agent.id+当前 turn 关联并标 `trace.degraded=true`（obs-shape §3 兜底）。

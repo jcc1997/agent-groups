@@ -72,6 +72,20 @@ func CanTransition(from, to string) bool {
 	return false
 }
 
+// AllowedFrom returns every status that may transition to `to` (used for
+// atomic event-driven updates that must not overwrite a stop/archive racing in).
+func AllowedFrom(to string) []string {
+	all := []string{shared.AgentCreated, shared.AgentStarting, shared.AgentIdle, shared.AgentRunning,
+		shared.AgentStalled, shared.AgentStopped, shared.AgentError, shared.AgentArchived}
+	out := make([]string, 0, len(all))
+	for _, from := range all {
+		if CanTransition(from, to) {
+			out = append(out, from)
+		}
+	}
+	return out
+}
+
 // StatusFromRuntimeEvent maps a normalized runtime event to an agent status.
 // It returns "" when the event carries no status change.
 func StatusFromRuntimeEvent(typ, status string) string {

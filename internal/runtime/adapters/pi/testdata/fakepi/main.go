@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,6 +38,11 @@ type command struct {
 
 func main() {
 	args := os.Args[1:]
+	if path := os.Getenv("FAKE_PI_DUMP_ARGS"); path != "" {
+		data, _ := json.Marshal(args)
+		_ = os.MkdirAll(filepath.Dir(path), 0o700)
+		_ = os.WriteFile(path, append(data, '\n'), 0o600)
+	}
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--provider":

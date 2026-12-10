@@ -163,6 +163,10 @@ func TestRealDSHControlPlaneAndMCP(t *testing.T) {
 	spec.Model = ""    // do not require any model route/credentials for boot
 	spec.Provider = "" // dsh base default model config remains untouched
 	spec.MCPURL = mcpServer.URL
+	// Remediation B1: real dsh Host boots with the manager-injected
+	// <DSH_HOME>/AGENTS.md instruction file present.
+	spec.Role = "leader"
+	spec.SystemPrompt = "平台注入测试：AGENTS.md 指令文件。"
 	if err := m.Spawn(ctx, spec); err != nil {
 		t.Skipf("real dsh Host did not become ready in this environment: %v", err)
 	}

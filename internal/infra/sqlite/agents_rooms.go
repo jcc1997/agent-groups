@@ -101,6 +101,30 @@ func (c *conn) UpdateAgentStatus(ctx context.Context, id, status, sessionID, upd
 	return err
 }
 
+// UpdateAgentName updates the display name on the agents row.
+func (c *conn) UpdateAgentName(ctx context.Context, id, name, updatedAt string) error {
+	_, err := c.exec(ctx, `UPDATE agents SET name = ?, updated_at = ? WHERE id = ?`, name, updatedAt, id)
+	return err
+}
+
+// UpdateAgentStatusFrom applies a status change only when the current status is
+// one of `from` (atomic guard against late runtime events overwriting a stop).
+func (c *conn) UpdateAgentStatusFrom(ctx context.Context, id, status, sessionID, updatedAt string, from []string) (bool, error) {
+	if len(from) == 0 {
+		return false, nil
+	}
+	ph, args := inPlaceholders(from)
+	query := `UPDATE agents SET status = ?, session_id = CASE WHEN ? = '' THEN session_id ELSE ? END, updated_at = ? WHERE id = ? AND status IN (` + ph + `)`
+	queryArgs := []any{status, sessionID, sessionID, updatedAt, id}
+	queryArgs = append(queryArgs, args...)
+	res, err := c.exec(ctx, query, queryArgs...)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 func (c *conn) UpdateAgentRuntimeModel(ctx context.Context, id, runtime, model, updatedAt string) error {
 	_, err := c.exec(ctx, `UPDATE agents SET runtime = ?, model = ?, updated_at = ? WHERE id = ?`,
 		runtime, nullable(model), updatedAt, id)
@@ -162,6 +186,24 @@ func (c *conn) LookupToken(ctx context.Context, tokenHash string) (ports.TokenIn
 	}
 	info.AgentID = nullString(agentID)
 	return info, true, nil
+}
+
+// LookupTokenAny resolves a token hash even when revoked (for TOKEN_REVOKED).
+func (c *conn) LookupTokenAny(ctx context.Context, tokenHash string) (ports.TokenInfo, bool, bool, error) {
+	var info ports.TokenInfo
+	var agentID sql.NullString
+	var revoked sql.NullString
+	err := c.queryRow(ctx,
+		`SELECT kind, agent_id, revoked_at FROM access_tokens WHERE token_hash = ?`, tokenHash).
+		Scan(&info.Kind, &agentID, &revoked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ports.TokenInfo{}, false, false, nil
+	}
+	if err != nil {
+		return ports.TokenInfo{}, false, false, err
+	}
+	info.AgentID = nullString(agentID)
+	return info, revoked.Valid, true, nil
 }
 
 // RevokeBossTokens revokes every active boss token.
@@ -414,6 +456,57 @@ func (c *conn) CursorGet(ctx context.Context, memberID, scope string) (int64, er
 		return 0, nil
 	}
 	return seq, err
+}
+
+// UpdateRoomMemberDisplayName keeps room_members.display_name in sync with the
+// agent display name (team room UI/mention rendering).
+func (c *conn) UpdateRoomMemberDisplayName(ctx context.Context, roomID, agentID, displayName string) error {
+	_, err := c.exec(ctx,
+		`UPDATE room_members SET display_name = ? WHERE room_id = ? AND agent_id = ?`,
+		displayName, roomID, agentID)
+	return err
+}
+
+// GetSubscription loads the active-room pointer for an agent.
+func (c *conn) GetSubscription(ctx context.Context, agentID string) (shared.Subscription, bool, error) {
+	var sub shared.Subscription
+	var prevRoom, prevMember interface{}
+	err := c.queryRow(ctx,
+		`SELECT agent_id, member_id, room_id, state, epoch, previous_room_id, previous_member_id, entered_at, updated_at
+		 FROM subscriptions WHERE agent_id = ?`, agentID).
+		Scan(&sub.AgentID, &sub.MemberID, &sub.RoomID, &sub.State, &sub.Epoch, &prevRoom, &prevMember, &sub.EnteredAt, &sub.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return shared.Subscription{}, false, nil
+	}
+	if err != nil {
+		return shared.Subscription{}, false, err
+	}
+	if s, ok := prevRoom.(string); ok {
+		sub.PreviousRoomID = s
+	}
+	if s, ok := prevMember.(string); ok {
+		sub.PreviousMemberID = s
+	}
+	return sub, true, nil
+}
+
+// UpsertSubscription writes the active-room pointer (single row per agent).
+func (c *conn) UpsertSubscription(ctx context.Context, sub shared.Subscription) error {
+	_, err := c.exec(ctx,
+		`INSERT INTO subscriptions (agent_id, member_id, room_id, state, epoch, previous_room_id, previous_member_id, entered_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(agent_id) DO UPDATE SET
+		   member_id = excluded.member_id,
+		   room_id = excluded.room_id,
+		   state = excluded.state,
+		   epoch = excluded.epoch,
+		   previous_room_id = excluded.previous_room_id,
+		   previous_member_id = excluded.previous_member_id,
+		   entered_at = excluded.entered_at,
+		   updated_at = excluded.updated_at`,
+		sub.AgentID, sub.MemberID, sub.RoomID, sub.State, sub.Epoch,
+		nullable(sub.PreviousRoomID), nullable(sub.PreviousMemberID), sub.EnteredAt, sub.UpdatedAt)
+	return err
 }
 
 func (c *conn) CursorSet(ctx context.Context, memberID, scope string, seq int64, updatedAt string) error {

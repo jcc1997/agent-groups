@@ -84,6 +84,7 @@ func handle(req rpcRequest) {
 		if threadID == "" {
 			threadID = "thread-1"
 		}
+		recordParams(req.Method, req.Params)
 		respond(req.ID, map[string]any{
 			"thread":        map[string]any{"id": threadID, "path": "/tmp/fake-rollout.jsonl"},
 			"model":         defaultString(params.Model, "gpt-5.6-luna"),
@@ -195,6 +196,25 @@ func holdDuration() time.Duration {
 		return 0
 	}
 	return time.Duration(ms) * time.Millisecond
+}
+
+// recordParams appends {"method":..,"params":..} JSONL when
+// FAKE_CODEX_RECORD_PARAMS is set (prompt injection assertions).
+func recordParams(method string, params json.RawMessage) {
+	path := os.Getenv("FAKE_CODEX_RECORD_PARAMS")
+	if path == "" {
+		return
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer func() { _ = file.Close() }()
+	entry, err := json.Marshal(map[string]any{"method": method, "params": params})
+	if err != nil {
+		return
+	}
+	_, _ = file.Write(append(entry, '\n'))
 }
 
 func record(entry string) {

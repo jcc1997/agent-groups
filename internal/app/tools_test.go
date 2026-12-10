@@ -275,8 +275,8 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 	}
 	if _, toolErr := env.callTool(niuma.ID, "acceptance_submit", map[string]any{
 		"requirementId": requirementID, "summary": "x",
-	}); toolErr == nil || toolErr.Code != shared.CodeForbidden {
-		t.Fatalf("niuma acceptance_submit: want FORBIDDEN, got %v", toolErr)
+	}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
+		t.Fatalf("niuma acceptance_submit: want TOOL_FORBIDDEN, got %v", toolErr)
 	}
 
 	accData, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
@@ -358,8 +358,8 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("requirement2: %v", err)
 	}
-	if req2Read.Status != shared.RequirementRejected {
-		t.Fatalf("requirement2 status after reject = %v", req2Read.Status)
+	if req2Read.Status != shared.RequirementOpen {
+		t.Fatalf("requirement2 status after reject = %v, want open (rework)", req2Read.Status)
 	}
 }
 
@@ -440,8 +440,8 @@ func TestWorkToolsCRUDAndPermissions(t *testing.T) {
 	if err := env.store.CreateAgent(ctx, niuma, "{}"); err != nil {
 		t.Fatalf("create niuma: %v", err)
 	}
-	if _, toolErr := env.callTool(niuma.ID, "project_create", map[string]any{"name": "x"}); toolErr == nil || toolErr.Code != shared.CodeForbidden {
-		t.Fatalf("niuma project_create: want FORBIDDEN, got %v", toolErr)
+	if _, toolErr := env.callTool(niuma.ID, "project_create", map[string]any{"name": "x"}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
+		t.Fatalf("niuma project_create: want TOOL_FORBIDDEN, got %v", toolErr)
 	}
 }
 
@@ -1050,8 +1050,8 @@ func TestKnowledgeAndMemoryTools(t *testing.T) {
 	}
 	if _, toolErr := env.callTool(niuma.ID, "kb_write", map[string]any{
 		"projectId": projectID, "path": "n.md", "content": "x",
-	}); toolErr == nil || toolErr.Code != shared.CodeForbidden {
-		t.Fatalf("niuma kb_write: want FORBIDDEN, got %v", toolErr)
+	}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
+		t.Fatalf("niuma kb_write: want TOOL_FORBIDDEN, got %v", toolErr)
 	}
 
 	// kb_delete removes the file and read returns NOT_FOUND.
@@ -1294,8 +1294,8 @@ func TestMeetingFlow(t *testing.T) {
 	if err := env.store.CreateAgent(ctx, niuma, "{}"); err != nil {
 		t.Fatalf("create niuma: %v", err)
 	}
-	if _, toolErr := env.callTool(niuma.ID, "meeting_request", map[string]any{"title": "x"}); toolErr == nil || toolErr.Code != shared.CodeForbidden {
-		t.Fatalf("niuma meeting_request: want FORBIDDEN, got %v", toolErr)
+	if _, toolErr := env.callTool(niuma.ID, "meeting_request", map[string]any{"title": "x"}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
+		t.Fatalf("niuma meeting_request: want TOOL_FORBIDDEN, got %v", toolErr)
 	}
 }
 

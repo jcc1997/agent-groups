@@ -3,15 +3,13 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
+	"strings"
 
 	"agent-groups/internal/domain/agents"
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/platform/id"
 	"agent-groups/internal/platform/token"
-	"agent-groups/internal/runtime"
 )
 
 // CreateLeader creates a leader agent, its per-agent MCP token, its agent config
@@ -24,16 +22,11 @@ func (a *App) CreateLeader(ctx context.Context, in shared.CreateAgentInput) (sha
 	agentID := id.New("ag")
 	roomID := id.New("room")
 
-	defaultConfig := map[string]any{
-		"role":    shared.RoleLeader,
-		"runtime": in.Runtime,
-		"model":   in.Model,
+	cfg := agents.DefaultLeaderConfig(in)
+	if verr := agents.Validate(cfg); verr != nil {
+		return shared.CreateAgentResult{}, verr
 	}
-	baseRaw, _ := json.Marshal(defaultConfig)
-	cfg, cerr := agents.MergeConfig(baseRaw, in.Config)
-	if cerr != nil {
-		return shared.CreateAgentResult{}, cerr
-	}
+	cfgRaw := agents.Encode(cfg)
 
 	rawToken, hash := token.Generate(token.KindAgent)
 
@@ -60,7 +53,7 @@ func (a *App) CreateLeader(ctx context.Context, in shared.CreateAgentInput) (sha
 	}
 
 	err := a.store.WithTx(ctx, func(q ports.Queries) error {
-		if err := q.CreateAgent(ctx, agent, string(cfg)); err != nil {
+		if err := q.CreateAgent(ctx, agent, string(cfgRaw)); err != nil {
 			return err
 		}
 		if err := q.CreateRoom(ctx, room, members); err != nil {
@@ -70,7 +63,7 @@ func (a *App) CreateLeader(ctx context.Context, in shared.CreateAgentInput) (sha
 			return err
 		}
 		return q.InsertAudit(ctx, "boss", "agent.create", agentID,
-			jsonString(map[string]any{"role": shared.RoleLeader, "runtime": in.Runtime, "model": in.Model}), now)
+			jsonString(map[string]any{"role": shared.RoleLeader, "runtime": cfg.Runtime, "model": cfg.Model, "roleTemplate": cfg.RoleTemplate}), now)
 	})
 	if err != nil {
 		return shared.CreateAgentResult{}, internal(err)
@@ -81,7 +74,7 @@ func (a *App) CreateLeader(ctx context.Context, in shared.CreateAgentInput) (sha
 	}
 	a.publish("agent.status", map[string]any{"agent": agent, "reason": "created"})
 	a.gitTrigger("onboarding", agent.Name)
-	return shared.CreateAgentResult{Agent: agent, Token: rawToken, RoomID: roomID}, nil
+	return shared.CreateAgentResult{Agent: agent, Token: rawToken, RoomID: roomID, Config: cfgRaw}, nil
 }
 
 // ListAgents implements GET /api/v1/agents. Each leader carries its permanent
@@ -92,9 +85,7 @@ func (a *App) ListAgents(ctx context.Context) ([]shared.Agent, error) {
 		return nil, internal(err)
 	}
 	for i := range list {
-		if room, ok, err := a.store.DirectRoomForAgent(ctx, list[i].ID); err == nil && ok {
-			list[i].RoomID = room.ID
-		}
+		list[i] = a.decorateAgent(ctx, list[i])
 	}
 	return list, nil
 }
@@ -112,9 +103,12 @@ func (a *App) GetAgentDetail(ctx context.Context, agentID string) (shared.AgentD
 	if err != nil {
 		return shared.AgentDetail{}, internal(err)
 	}
-	detail := shared.AgentDetail{Agent: agent, Config: cfg}
-	if room, ok, rerr := a.store.DirectRoomForAgent(ctx, agentID); rerr == nil && ok {
-		detail.RoomID = room.ID
+	agent = a.decorateAgent(ctx, agent)
+	detail := shared.AgentDetail{Agent: agent, Config: cfg, RoomID: agent.RoomID,
+		ActiveRoomID: agent.ActiveRoomID, CurrentRoomID: agent.CurrentRoomID}
+	if agent.EffectiveConfig != nil {
+		detail.EffectiveConfig = agent.EffectiveConfig
+		detail.Inherited = agent.Inherited
 	}
 	return detail, nil
 }
@@ -135,48 +129,13 @@ func (a *App) StartAgent(ctx context.Context, agentID string) (shared.Agent, err
 		return agent, nil
 	}
 
-	workDir := filepath.Join(a.dataDir, "agents", agentID, "work")
-	if err := os.MkdirAll(workDir, 0o700); err != nil {
-		return shared.Agent{}, shared.InternalErr("create agent work dir: " + err.Error())
-	}
-
-	// The per-agent MCP token is minted once at creation and kept in
-	// agents/<id>/agent.json (0600, not in git); only its hash lives in the DB
-	// (D3 §1.2, ADR-0008). The raw value is handed to the runtime via env.
-	rawToken, ok := a.readAgentToken(agentID)
-	if !ok || rawToken == "" {
-		newToken, hash := token.Generate(token.KindAgent)
-		rawToken = newToken
-		if err := a.store.ReplaceAgentToken(ctx, agentID, hash, nowString()); err != nil {
-			return shared.Agent{}, internal(err)
-		}
-		if err := a.writeAgentFile(agent, rawToken); err != nil {
-			return shared.Agent{}, internal(err)
-		}
+	spec, serr := a.buildAgentSpec(ctx, agent)
+	if serr != nil {
+		return shared.Agent{}, serr
 	}
 	now := nowString()
 	if err := a.store.UpdateAgentStatus(ctx, agentID, shared.AgentStarting, "", now); err != nil {
 		return shared.Agent{}, internal(err)
-	}
-
-	cfg, _ := a.store.GetAgentConfig(ctx, agentID)
-	permissionMode := stringField(cfg, "permissionMode")
-	provider := stringField(cfg, "provider")
-
-	spec := runtime.AgentSpec{
-		AgentID:        agentID,
-		Runtime:        agent.Runtime,
-		Model:          agent.Model,
-		Provider:       provider,
-		Cwd:            workDir,
-		SessionID:      agent.SessionID,
-		PermissionMode: permissionMode,
-		MCPURL:         a.mcpURL,
-		TokenEnv:       "AG_AGENT_TOKEN",
-		Env: map[string]string{
-			"AG_AGENT_TOKEN": rawToken,
-			"AG_AGENT_ID":    agentID,
-		},
 	}
 	if err := a.runtime.Spawn(ctx, spec); err != nil {
 		_ = a.store.UpdateAgentStatus(ctx, agentID, shared.AgentError, "", nowString())
@@ -252,21 +211,45 @@ func (a *App) UpdateAgentConfig(ctx context.Context, agentID string, patch json.
 	if cerr != nil {
 		return shared.AgentDetail{}, cerr
 	}
+	mergedCfg, derr := agents.Decode(after)
+	if derr != nil {
+		return shared.AgentDetail{}, derr
+	}
+	if verr := agents.Validate(mergedCfg); verr != nil {
+		return shared.AgentDetail{}, verr
+	}
 	now := nowString()
+	newName := agent.Name
+	if raw, ok := p["name"]; ok {
+		var n string
+		if json.Unmarshal(raw, &n) == nil && strings.TrimSpace(n) != "" {
+			newName = strings.TrimSpace(n)
+		}
+	}
+	newRuntime, newModel := agent.Runtime, agent.Model
+	if mergedCfg.Runtime != "" {
+		newRuntime = mergedCfg.Runtime
+	}
+	if mergedCfg.Model != "" {
+		newModel = mergedCfg.Model
+	}
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		if err := q.PutAgentConfig(ctx, agentID, string(after), "boss", string(before), string(after), now); err != nil {
 			return err
 		}
-		newRuntime, newModel := agent.Runtime, agent.Model
-		if raw, ok := p["runtime"]; ok {
-			_ = json.Unmarshal(raw, &newRuntime)
-		}
-		if raw, ok := p["model"]; ok {
-			_ = json.Unmarshal(raw, &newModel)
-		}
 		if newRuntime != agent.Runtime || newModel != agent.Model {
 			if err := q.UpdateAgentRuntimeModel(ctx, agentID, newRuntime, newModel, now); err != nil {
 				return err
+			}
+		}
+		if newName != agent.Name {
+			if err := q.UpdateAgentName(ctx, agentID, newName, now); err != nil {
+				return err
+			}
+			if room, ok, err := a.teamOrDirectRoom(ctx, agent); err == nil && ok {
+				if err := q.UpdateRoomMemberDisplayName(ctx, room.ID, agentID, newName); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -330,50 +313,4 @@ func stringField(raw json.RawMessage, key string) string {
 		return ""
 	}
 	return s
-}
-
-// agentFile is agents/<id>/agent.json: identity/config snapshot (D4 §1, not in
-// git). It keeps the raw MCP token so the runtime can receive it via env.
-type agentFile struct {
-	AgentID string `json:"agentId"`
-	Role    string `json:"role"`
-	Name    string `json:"name"`
-	Runtime string `json:"runtime"`
-	Model   string `json:"model,omitempty"`
-	Token   string `json:"token"`
-}
-
-func (a *App) agentDir(agentID string) string {
-	return filepath.Join(a.dataDir, "agents", agentID)
-}
-
-func (a *App) writeAgentFile(agent shared.Agent, rawToken string) error {
-	dir := a.agentDir(agent.ID)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	raw, err := json.Marshal(agentFile{
-		AgentID: agent.ID,
-		Role:    agent.Role,
-		Name:    agent.Name,
-		Runtime: agent.Runtime,
-		Model:   agent.Model,
-		Token:   rawToken,
-	})
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(dir, "agent.json"), raw, 0o600)
-}
-
-func (a *App) readAgentToken(agentID string) (string, bool) {
-	raw, err := os.ReadFile(filepath.Join(a.agentDir(agentID), "agent.json"))
-	if err != nil {
-		return "", false
-	}
-	var f agentFile
-	if err := json.Unmarshal(raw, &f); err != nil {
-		return "", false
-	}
-	return f.Token, f.Token != ""
 }

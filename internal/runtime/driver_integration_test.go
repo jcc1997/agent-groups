@@ -60,6 +60,12 @@ func realDriverSelfTest(t *testing.T, runtimeName, prompt string) {
 	spec.Model = model
 	spec.Provider = ""
 	spec.MCPURL = ""
+	// Remediation B1: verify the real CLIs accept the app-composed prompt
+	// injection mechanism (Claude/Pi --append-system-prompt, Codex
+	// developerInstructions) while still completing a turn.
+	spec.Role = "leader"
+	spec.ProjectID = "proj-real"
+	spec.SystemPrompt = "平台注入测试：你是 agent-groups 的 leader，回复保持简短。"
 	if err := m.Spawn(ctx, spec); err != nil {
 		t.Skipf("real %s CLI could not become ready in this environment: %v", runtimeName, err)
 	}

@@ -71,6 +71,22 @@ func registerWorkTools() {
 		},"required":["taskId"],"additionalProperties":false}`, toolTaskUpdate)
 	registerTool("task_list", "列出某个需求下的任务。", `{
 		"type":"object","properties":{"requirementId":{"type":"string"}},"required":["requirementId"],"additionalProperties":false}`, toolTaskList)
+	registerTool("task_assign", "把任务指派给 leader 自己的 niuma（或自己/置空）；D3 §2.1 任务组。", `{
+		"type":"object","properties":{
+			"taskId":{"type":"string"},
+			"ownerAgentId":{"type":"string","description":"niuma agentId；空字符串/null 表示回收"}
+		},"required":["taskId"],"additionalProperties":false}`, toolTaskAssign)
+	registerTool("task_status", "更新任务状态（blocked 必须带原因，写入任务备注）。", `{
+		"type":"object","properties":{
+			"taskId":{"type":"string"},
+			"status":{"type":"string","enum":["backlog","in_progress","blocked","done","cancelled"]},
+			"reason":{"type":"string","description":"blocked 或状态变化说明"}
+		},"required":["taskId","status"],"additionalProperties":false}`, toolTaskStatus)
+	registerTool("task_note", "给任务追加一条备注（写 task_notes 表）。", `{
+		"type":"object","properties":{
+			"taskId":{"type":"string"},
+			"text":{"type":"string"}
+		},"required":["taskId","text"],"additionalProperties":false}`, toolTaskNote)
 }
 
 // ----- acceptance -----
@@ -93,7 +109,7 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 		return nil, err
 	}
 	if agent.Role != shared.RoleLeader {
-		return nil, shared.Forbidden("acceptance_submit is only allowed for leaders")
+		return nil, shared.ForbiddenTool("acceptance_submit is only allowed for leaders")
 	}
 	req, found, err := a.store.GetRequirement(ctx, in.RequirementID)
 	if err != nil {
@@ -260,7 +276,7 @@ func toolProjectCreate(ctx context.Context, a *App, agentID string, raw json.Raw
 		return nil, err
 	}
 	if agent.Role != shared.RoleLeader {
-		return nil, shared.Forbidden("project_create is only allowed for leaders")
+		return nil, shared.ForbiddenTool("project_create is only allowed for leaders")
 	}
 	if verr := work.ValidateProjectCreate(args.Name); verr != nil {
 		return nil, verr
@@ -323,7 +339,7 @@ func toolProjectUpdate(ctx context.Context, a *App, agentID string, raw json.Raw
 		return nil, err
 	}
 	if agent.Role != shared.RoleLeader {
-		return nil, shared.Forbidden("project_update is only allowed for leaders")
+		return nil, shared.ForbiddenTool("project_update is only allowed for leaders")
 	}
 	p, found, err := a.store.GetProject(ctx, args.ProjectID)
 	if err != nil {
@@ -383,7 +399,7 @@ func toolRequirementCreate(ctx context.Context, a *App, agentID string, raw json
 		return nil, err
 	}
 	if agent.Role != shared.RoleLeader {
-		return nil, shared.Forbidden("requirement_create is only allowed for leaders")
+		return nil, shared.ForbiddenTool("requirement_create is only allowed for leaders")
 	}
 	in := work.RequirementInput{ProjectID: args.ProjectID, Title: args.Title, Goal: args.Goal, Acceptance: args.Acceptance, Constraints: args.Constraints}
 	if verr := work.ValidateRequirementCreate(in); verr != nil {
@@ -472,6 +488,11 @@ func toolRequirementUpdate(ctx context.Context, a *App, agentID string, raw json
 		if verr := work.ValidateRequirementPatch(true, *args.Status, "", false); verr != nil {
 			return nil, verr
 		}
+		switch *args.Status {
+		case shared.RequirementAccepted, shared.RequirementClosed:
+			return nil, shared.Conflict("requirement closes only through acceptance (D1 §3.2)").
+				WithHint("submit acceptance via acceptance_submit, then boss decides; boss can cancel/reopen via HTTP API")
+		}
 		r.Status = *args.Status
 	}
 	if args.Title != nil {
@@ -515,7 +536,7 @@ func toolTaskCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		return nil, err
 	}
 	if agent.Role != shared.RoleLeader {
-		return nil, shared.Forbidden("task_create is only allowed for leaders")
+		return nil, shared.ForbiddenTool("task_create is only allowed for leaders")
 	}
 	if verr := work.ValidateTaskCreate(work.TaskInput{RequirementID: args.RequirementID, Title: args.Title, Description: args.Description}); verr != nil {
 		return nil, verr
@@ -663,4 +684,162 @@ func toolTaskList(ctx context.Context, a *App, agentID string, raw json.RawMessa
 		return nil, internal(err)
 	}
 	return map[string]any{"tasks": list}, nil
+}
+
+// ----- task_assign / task_status / task_note (D3 §2.1 任务组, B3) -----
+
+func toolTaskAssign(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		TaskID       string  `json:"taskId"`
+		OwnerAgentID *string `json:"ownerAgentId"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	if strings.TrimSpace(args.TaskID) == "" {
+		return nil, shared.BadArg("taskId is required")
+	}
+	actor, err := loadAgent(ctx, a, agentID)
+	if err != nil {
+		return nil, err
+	}
+	if actor.Role != shared.RoleLeader {
+		return nil, shared.ForbiddenTool("task_assign is leader-only")
+	}
+	task, found, err := a.store.GetTask(ctx, args.TaskID)
+	if err != nil {
+		return nil, internal(err)
+	}
+	if !found {
+		return nil, shared.NotFound("task not found")
+	}
+	owner := ""
+	if args.OwnerAgentID != nil {
+		owner = strings.TrimSpace(*args.OwnerAgentID)
+	}
+	if owner != "" && owner != agentID {
+		target, found, err := a.store.GetAgent(ctx, owner)
+		if err != nil {
+			return nil, internal(err)
+		}
+		if !found {
+			return nil, shared.NotFound("owner agent not found")
+		}
+		if target.Role != shared.RoleNiuma || target.LeaderID != agentID {
+			return nil, shared.Forbidden("task owner must be one of this leader's niuma (or the leader themself)")
+		}
+	}
+	now := nowString()
+	task.OwnerAgentID = owner
+	task.UpdatedAt = now
+	if err := a.store.UpdateTask(ctx, task); err != nil {
+		return nil, internal(err)
+	}
+	a.audit(ctx, a.store, agentID, "task.assign", task.ID, map[string]any{"ownerAgentId": owner})
+	return task, nil
+}
+
+func toolTaskStatus(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		TaskID string `json:"taskId"`
+		Status string `json:"status"`
+		Reason string `json:"reason"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	if strings.TrimSpace(args.TaskID) == "" || strings.TrimSpace(args.Status) == "" {
+		return nil, shared.BadArg("taskId and status are required")
+	}
+	if !work.ValidTaskStatus(args.Status) {
+		return nil, shared.BadArg("invalid task status")
+	}
+	actor, err := loadAgent(ctx, a, agentID)
+	if err != nil {
+		return nil, err
+	}
+	task, found, err := a.store.GetTask(ctx, args.TaskID)
+	if err != nil {
+		return nil, internal(err)
+	}
+	if !found {
+		return nil, shared.NotFound("task not found")
+	}
+	if !work.CanEdit(actor.Role, actor.ID, task.OwnerAgentID) {
+		return nil, shared.Forbidden("only the task owner or a leader can update this task")
+	}
+	reason := strings.TrimSpace(args.Reason)
+	if args.Status == shared.TaskBlocked && reason == "" {
+		return nil, shared.BadArg("blocked tasks require a reason (blocked 必须有原因和下一步)")
+	}
+	now := nowString()
+	var noteID string
+	err = a.store.WithTx(ctx, func(q ports.Queries) error {
+		task.Status = args.Status
+		task.UpdatedAt = now
+		if err := q.UpdateTask(ctx, task); err != nil {
+			return err
+		}
+		if reason != "" {
+			noteID = id.New("tnote")
+			text := reason
+			if args.Status == shared.TaskBlocked {
+				text = "blocked: " + reason
+			}
+			if err := q.InsertTaskNote(ctx, shared.TaskNote{
+				ID: noteID, TaskID: task.ID, AuthorID: actor.ID, Text: text, CreatedAt: now,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, internal(err)
+	}
+	a.audit(ctx, a.store, agentID, "task.status", task.ID, map[string]any{"status": args.Status, "reason": reason})
+	out := map[string]any{"task": task}
+	if noteID != "" {
+		out["noteId"] = noteID
+	}
+	return out, nil
+}
+
+func toolTaskNote(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		TaskID string `json:"taskId"`
+		Text   string `json:"text"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	if strings.TrimSpace(args.TaskID) == "" || strings.TrimSpace(args.Text) == "" {
+		return nil, shared.BadArg("taskId and text are required")
+	}
+	if len(args.Text) > work.DescriptionMaxLen {
+		return nil, shared.BadArg("note text is too long")
+	}
+	actor, err := loadAgent(ctx, a, agentID)
+	if err != nil {
+		return nil, err
+	}
+	task, found, err := a.store.GetTask(ctx, args.TaskID)
+	if err != nil {
+		return nil, internal(err)
+	}
+	if !found {
+		return nil, shared.NotFound("task not found")
+	}
+	if !work.CanEdit(actor.Role, actor.ID, task.OwnerAgentID) {
+		return nil, shared.Forbidden("only the task owner or a leader can note this task")
+	}
+	note := shared.TaskNote{
+		ID: id.New("tnote"), TaskID: task.ID, AuthorID: actor.ID,
+		Text: strings.TrimSpace(args.Text), CreatedAt: nowString(),
+	}
+	if err := a.store.InsertTaskNote(ctx, note); err != nil {
+		return nil, internal(err)
+	}
+	a.audit(ctx, a.store, agentID, "task.note", task.ID, map[string]any{"noteId": note.ID})
+	return note, nil
 }

@@ -3,7 +3,58 @@
  * layer normalizes hub JSON into these shapes.
  */
 
-export type AgentStatus = 'idle' | 'busy' | 'stalled' | 'offline' | 'starting' | 'stopped' | 'error' | 'unknown'
+export type AgentStatus =
+  | 'idle'
+  | 'busy'
+  | 'stalled'
+  | 'offline'
+  | 'starting'
+  | 'stopped'
+  | 'error'
+  | 'unreplied'
+  | 'unknown'
+
+/** stage1 17 §3 custom skill (name + description). */
+export interface CustomSkill {
+  name: string
+  description?: string
+}
+
+/** Effective (resolved) agent config from GET /agents + /agents/{id}. */
+export interface EffectiveAgentPermissions {
+  allowCreateNiuma?: boolean
+  maxNiuma?: number
+  requireApproval?: boolean
+  workspaceAccess?: boolean
+  containerAccess?: boolean
+  networkAccess?: boolean
+  // alias keys kept by the hub for compatibility
+  allowWorkspaceOps?: boolean
+  allowContainerOps?: boolean
+  allowNetwork?: boolean
+  dangerousNeedsApproval?: boolean
+}
+
+export interface EffectiveAgentConfig {
+  role?: string
+  runtime?: string
+  model?: string
+  roleTemplate?: string
+  prompt?: string
+  skills?: string[]
+  customSkills?: CustomSkill[]
+  permissions?: EffectiveAgentPermissions
+  defaultProjectId?: string
+  language?: string
+  inheritLeaderConfig?: boolean
+}
+
+/** D2 §8.1 last-turn outcome projection on agent list/detail. */
+export interface AgentLastTurn {
+  status: 'replied' | 'no_reply' | 'deliveredNoReply' | string
+  at?: string
+  roomId?: string
+}
 
 export interface Agent {
   id: string
@@ -15,7 +66,25 @@ export interface Agent {
   statusRaw: string
   /** Direct (boss↔leader) room id, when the hub reports it. */
   directRoomId?: string
+  /** Parent leader for role=niuma agents (team UI). */
+  leaderId?: string
+  /** Current assigned task summary/id, when the hub reports it. */
+  currentTask?: string
+  currentTaskId?: string
+  /** Agent's currently active room (room_enter), when reported. */
+  activeRoomId?: string
+  /** Read-only current room from GET /agents/{id} (lead ruling Q2). */
+  currentRoomId?: string
+  /** Boss-visible room id: leader=direct room, niuma=team room (kind=work). */
+  roomId?: string
+  effectiveConfig?: EffectiveAgentConfig
+  inherited?: Record<string, boolean>
+  /** D2 §8.1 last-turn outcome (未回复状态). */
+  lastTurn?: AgentLastTurn
+  roleTemplate?: string
   workspace?: string
+  worktree?: string
+  branch?: string
   createdAt?: string
 }
 
@@ -129,6 +198,23 @@ export interface CreateLeaderInput {
   model?: string
 }
 
+/** POST /api/v1/agents body (lead ruling: one generic endpoint for leader/niuma). */
+export interface CreateAgentInput extends CreateLeaderInput {
+  role?: 'leader' | 'niuma'
+  leaderId?: string
+  roleTemplate?: string
+  prompt?: string
+  skills?: string[]
+  customSkills?: CustomSkill[]
+  defaultProjectId?: string
+  projectId?: string
+  language?: string
+  inheritLeaderConfig?: boolean
+  maxNiuma?: number
+  allowCreateNiuma?: boolean
+  config?: Record<string, unknown>
+}
+
 export interface SendMessageInput {
   kind: 'text' | 'decision'
   text?: string
@@ -182,6 +268,7 @@ export interface Task {
   branch?: string
   mrUrl?: string
   dependsOn?: string
+  worktree?: string
   createdAt?: string
   updatedAt?: string
 }

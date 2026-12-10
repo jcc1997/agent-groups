@@ -248,3 +248,186 @@ func (a *App) BossTask(ctx context.Context, taskID string) (shared.Task, error) 
 	}
 	return task, nil
 }
+
+// ----- boss team / room visibility / requirement lifecycle (B1/B3 rulings) -----
+
+// BossRooms lists rooms for the boss, excluding agent-only work rooms (lead
+// ruling Q3: boss must not see leader↔niuma team rooms).
+func (a *App) BossRooms(ctx context.Context, agentID string) ([]shared.RoomSummary, error) {
+	var (
+		list []shared.Room
+		err  error
+	)
+	if agentID != "" {
+		list, err = a.store.ListRoomsByAgent(ctx, agentID)
+	} else {
+		list, err = a.store.ListRooms(ctx)
+	}
+	if err != nil {
+		return nil, internal(err)
+	}
+	out := make([]shared.RoomSummary, 0, len(list))
+	for _, room := range list {
+		if room.Kind == shared.RoomWork {
+			continue
+		}
+		seq, err := a.store.LatestSeq(ctx, room.ID, "")
+		if err != nil {
+			return nil, internal(err)
+		}
+		out = append(out, shared.RoomSummary{Room: room, LatestSeq: seq})
+	}
+	return out, nil
+}
+
+// RoomVisibleToBoss reports whether the boss may read the room (work rooms are
+// agent-only per lead ruling Q3).
+func (a *App) RoomVisibleToBoss(ctx context.Context, roomID string) (bool, error) {
+	room, found, err := a.store.GetRoom(ctx, roomID)
+	if err != nil {
+		return false, internal(err)
+	}
+	if !found {
+		return false, nil
+	}
+	return room.Kind != shared.RoomWork, nil
+}
+
+// BossEventVisible filters SSE events: workspace team-room events never reach the
+// boss stream (lead ruling Q3); events without a roomId pass through.
+func (a *App) BossEventVisible(typ string, data json.RawMessage) bool {
+	switch typ {
+	case "message.created", "room.updated", "room.closed", "delivery.failed", "todo.created", "todo.updated":
+	default:
+		return true
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return true
+	}
+	roomID, _ := payload["roomId"].(string)
+	if roomID == "" {
+		if msg, ok := payload["message"].(map[string]any); ok {
+			roomID, _ = msg["roomId"].(string)
+		}
+		if todo, ok := payload["todo"].(map[string]any); ok {
+			if ctx, ok := todo["context"].(map[string]any); ok {
+				roomID, _ = ctx["roomId"].(string)
+			}
+		}
+		if room, ok := payload["room"].(map[string]any); ok {
+			roomID, _ = room["id"].(string)
+		}
+	}
+	if roomID == "" || roomID == "system" {
+		return true
+	}
+	visible, err := a.RoomVisibleToBoss(context.Background(), roomID)
+	if err != nil {
+		return true
+	}
+	return visible
+}
+
+// ListAgentsFiltered supports GET /api/v1/agents?leaderId=&role=.
+func (a *App) ListAgentsFiltered(ctx context.Context, leaderID, role string) ([]shared.Agent, error) {
+	list, err := a.ListAgents(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]shared.Agent, 0, len(list))
+	for _, agent := range list {
+		if leaderID != "" && agent.LeaderID != leaderID {
+			continue
+		}
+		if role != "" && agent.Role != role {
+			continue
+		}
+		out = append(out, agent)
+	}
+	return out, nil
+}
+
+// BossTasksFiltered supports GET /api/v1/tasks?requirementId=&assigneeAgentId=.
+func (a *App) BossTasksFiltered(ctx context.Context, requirementID, assigneeAgentID string) ([]shared.Task, error) {
+	switch {
+	case assigneeAgentID != "":
+		if _, found, err := a.store.GetAgent(ctx, assigneeAgentID); err != nil {
+			return nil, internal(err)
+		} else if !found {
+			return nil, mapNotFound("agent not found")
+		}
+		tasks, err := a.store.ListTasksByOwner(ctx, assigneeAgentID)
+		if err != nil {
+			return nil, internal(err)
+		}
+		if requirementID == "" {
+			return tasks, nil
+		}
+		filtered := make([]shared.Task, 0, len(tasks))
+		for _, task := range tasks {
+			if task.RequirementID == requirementID {
+				filtered = append(filtered, task)
+			}
+		}
+		return filtered, nil
+	case requirementID != "":
+		return a.BossTasks(ctx, requirementID)
+	default:
+		return nil, shared.BadArg("requirementId or assigneeAgentId is required")
+	}
+}
+
+// BossCancelRequirement implements POST /api/v1/requirements/{id}/cancel
+// (Stage1 16 §2: boss can cancel; cancelled requirements are read-only).
+func (a *App) BossCancelRequirement(ctx context.Context, requirementID, reason string) (shared.Requirement, error) {
+	req, found, err := a.store.GetRequirement(ctx, requirementID)
+	if err != nil {
+		return shared.Requirement{}, internal(err)
+	}
+	if !found {
+		return shared.Requirement{}, mapNotFound("requirement not found")
+	}
+	if req.Status == shared.RequirementCancelled {
+		return req, nil
+	}
+	now := nowString()
+	req.Status = shared.RequirementCancelled
+	req.ClosedAt = now
+	req.UpdatedAt = now
+	if err := a.store.UpdateRequirement(ctx, req); err != nil {
+		return shared.Requirement{}, internal(err)
+	}
+	a.audit(ctx, a.store, shared.BossMemberID, "requirement.cancel", req.ID,
+		map[string]any{"reason": reason})
+	a.gitTrigger("requirement-update", req.ID+" cancelled")
+	return req, nil
+}
+
+// BossReopenRequirement implements POST /api/v1/requirements/{id}/reopen:
+// accepted/closed requirements only; starts a new acceptance round.
+func (a *App) BossReopenRequirement(ctx context.Context, requirementID string) (shared.Requirement, error) {
+	req, found, err := a.store.GetRequirement(ctx, requirementID)
+	if err != nil {
+		return shared.Requirement{}, internal(err)
+	}
+	if !found {
+		return shared.Requirement{}, mapNotFound("requirement not found")
+	}
+	if req.Status != shared.RequirementAccepted && req.Status != shared.RequirementClosed {
+		return shared.Requirement{}, shared.Conflict("only accepted/closed requirements can be reopened").
+			WithHint("current status: " + req.Status)
+	}
+	now := nowString()
+	req.Status = shared.RequirementOpen
+	req.ClosedAt = ""
+	req.AcceptanceRound++
+	req.UpdatedAt = now
+	if err := a.store.UpdateRequirement(ctx, req); err != nil {
+		return shared.Requirement{}, internal(err)
+	}
+	a.audit(ctx, a.store, shared.BossMemberID, "requirement.reopen", req.ID,
+		map[string]any{"acceptanceRound": req.AcceptanceRound})
+	a.gitTrigger("requirement-update", req.ID+" reopened")
+	return req, nil
+}

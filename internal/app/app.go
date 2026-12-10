@@ -35,29 +35,40 @@ type Deps struct {
 	MCPURL    string
 	// DeliveryWindow is the coalescing window (D3 delivery.windowMs, default 1s).
 	DeliveryWindow time.Duration
-	Logger         *slog.Logger
+	// ObsEnabled controls the /meta obs block (log paths).
+	ObsEnabled bool
+	// MCPToolTimeout bounds sync MCP tool calls (D3: 30s default).
+	MCPToolTimeout time.Duration
+	// MCPQPS is the per-agent tool-call rate limit (D3: 10 QPS default).
+	MCPQPS int
+	Logger *slog.Logger
 }
 
 // App is the application service root.
 type App struct {
-	store     ports.Store
-	runtime   runtime.Port
-	bus       *events.Bus
-	detector  ports.RuntimeDetector
-	knowledge ports.Knowledge
-	boards    ports.BoardStore
-	docker    ports.DockerRunner
-	git       ports.GitCommitter
-	buildSem  chan struct{}
-	execSem   chan struct{}
-	idemMu    sync.Mutex
-	idem      map[string]string
-	dataDir   string
-	version   string
-	mcpURL    string
-	window    time.Duration
-	startedAt time.Time
-	log       *slog.Logger
+	store          ports.Store
+	runtime        runtime.Port
+	bus            *events.Bus
+	detector       ports.RuntimeDetector
+	knowledge      ports.Knowledge
+	boards         ports.BoardStore
+	docker         ports.DockerRunner
+	git            ports.GitCommitter
+	buildSem       chan struct{}
+	execSem        chan struct{}
+	idemMu         sync.Mutex
+	idem           map[string]string
+	dataDir        string
+	version        string
+	mcpURL         string
+	window         time.Duration
+	obsEnabled     bool
+	mcpToolTimeout time.Duration
+	mcpQPS         int
+	rateMu         sync.Mutex
+	rateWindows    map[string][]time.Time
+	startedAt      time.Time
+	log            *slog.Logger
 
 	dispatcher *deliveryDispatcher
 
@@ -66,6 +77,10 @@ type App struct {
 	// cursor catch-up is persisted right after Send returns.
 	inflightMu sync.Mutex
 	inflight   map[string]map[string]bool
+
+	// turns tracks the per-agent current turn for the D2 §8.1 reply contract.
+	turnsMu sync.Mutex
+	turns   map[string]*turnState
 
 	// boardMu serialises whiteboard read-modify-write (content truth is markdown,
 	// D4 §2.2: single-process mutex is the serialization point).
@@ -116,9 +131,14 @@ func New(d Deps) *App {
 		version:        d.Version,
 		mcpURL:         d.MCPURL,
 		window:         window,
+		obsEnabled:     d.ObsEnabled,
+		mcpToolTimeout: d.MCPToolTimeout,
+		mcpQPS:         d.MCPQPS,
+		rateWindows:    map[string][]time.Time{},
 		startedAt:      time.Now().UTC(),
 		log:            logger,
 		inflight:       map[string]map[string]bool{},
+		turns:          map[string]*turnState{},
 		e2eFakeRuntime: os.Getenv("AG_E2E_FAKE_RUNTIME") == "1",
 	}
 	a.dispatcher = newDeliveryDispatcher(a)
@@ -195,6 +215,7 @@ func (a *App) Meta(ctx context.Context) (shared.MetaOutput, error) {
 		runtimes[shared.RuntimeFake] = shared.RuntimeInfo{Available: true, Version: "fake", State: "ready"}
 	}
 	logDir := filepath.Join(a.dataDir, "logs")
+	obsDir := filepath.Join(a.dataDir, "obs")
 	return shared.MetaOutput{
 		Version:         a.version,
 		DBSchemaVersion: schemaVersion,
@@ -206,6 +227,18 @@ func (a *App) Meta(ctx context.Context) (shared.MetaOutput, error) {
 		},
 		StartedAt: a.startedAt.Format(time.RFC3339),
 		Runtimes:  runtimes,
+		Obs: shared.ObsMeta{
+			Enabled: a.obsEnabled,
+			LogDir:  logDir,
+			Logs: map[string]string{
+				"hub":         filepath.Join(logDir, "hub.log"),
+				"adapter_tpl": filepath.Join(logDir, "adapter-<agentId>.log"),
+				"dsh_tpl":     filepath.Join(logDir, "dsh-<agentId>.log"),
+			},
+			TurnsDir:    filepath.Join(logDir, "turns"),
+			TracesFile:  filepath.Join(obsDir, "traces.jsonl"),
+			MetricsFile: filepath.Join(obsDir, "metrics.jsonl"),
+		},
 	}, nil
 }
 

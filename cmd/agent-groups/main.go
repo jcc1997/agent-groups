@@ -30,11 +30,16 @@ import (
 	"agent-groups/internal/infra/sqlite"
 	"agent-groups/internal/platform/config"
 	"agent-groups/internal/platform/id"
+	"agent-groups/internal/platform/lock"
+	"agent-groups/internal/platform/obs"
 	"agent-groups/internal/platform/token"
 	runtimemgr "agent-groups/internal/runtime"
 )
 
 var version = "0.1.0-dev"
+
+// defaultMCPQPS is the D3 §1.6 per-agent tool-call limit (config has no key yet).
+const defaultMCPQPS = 10
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -78,6 +83,13 @@ func runHub(args []string) error {
 		return fmt.Errorf("create data dir: %w", err)
 	}
 
+	// Single-instance data-dir lock (D1 §5.2): two hubs must never share one DB.
+	dataLock, err := lock.Acquire(filepath.Join(dataDir, ".lock"))
+	if err != nil {
+		return err
+	}
+	defer dataLock.Release()
+
 	cfgPath := filepath.Join(dataDir, "config.toml")
 	if _, err := os.Stat(cfgPath); errors.Is(err, os.ErrNotExist) {
 		if err := config.WriteDefault(cfgPath); err != nil {
@@ -104,7 +116,12 @@ func runHub(args []string) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
-	setupLogging(cfg)
+	obsRuntime, err := obs.Setup(cfg, dataDir)
+	if err != nil {
+		return fmt.Errorf("setup logging: %w", err)
+	}
+	defer func() { _ = obsRuntime.Close() }()
+	slog.SetDefault(obsRuntime.Logger)
 
 	// Auto-git (ADR-0010): debounced commits of file-based data. Created before
 	// the DB open so an upgrade/migration is preceded by a checkpoint commit
@@ -158,6 +175,9 @@ func runHub(args []string) error {
 		Boards:         boards.New(dataDir),
 		Docker:         dockerRunner,
 		Git:            committer,
+		ObsEnabled:     cfg.Obs.Enabled,
+		MCPToolTimeout: time.Duration(cfg.MCP.ToolTimeoutMs) * time.Millisecond,
+		MCPQPS:         defaultMCPQPS,
 		DataDir:        dataDir,
 		Version:        version,
 		MCPURL:         mcpURL,
@@ -243,17 +263,4 @@ func ensureBossToken(db *sqlite.DB) (string, error) {
 		return "", fmt.Errorf("store boss token: %w", err)
 	}
 	return raw, nil
-}
-
-func setupLogging(cfg config.Config) {
-	level := slog.LevelInfo
-	switch cfg.Obs.LogLevel {
-	case "debug":
-		level = slog.LevelDebug
-	case "warn":
-		level = slog.LevelWarn
-	case "error":
-		level = slog.LevelError
-	}
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
 }

@@ -266,6 +266,9 @@ async function saveSettings(): Promise<void> {
                 <div class="def-d">
                   {{ agent.runtime }}<span v-if="agent.model"> · {{ agent.model }}</span>
                 </div>
+                <div class="def-d" data-testid="agent-workspace">
+                  <span class="mono">{{ agent.workspace || 'workspace：在 leader 配置页查看（详情字段）' }}</span>
+                </div>
               </div>
               <div class="def-v">
                 <span :class="'status-inline ' + (agent.status === 'idle' || agent.status === 'busy' ? 'ok' : '')">

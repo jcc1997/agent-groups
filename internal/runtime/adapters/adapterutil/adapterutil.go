@@ -24,8 +24,24 @@ const Protocol = adapterproto.Protocol
 
 // Emitter serializes adapter → hub frames (one JSON per line, concurrent safe).
 type Emitter struct {
-	mu  sync.Mutex
-	enc *json.Encoder
+	mu          sync.Mutex
+	enc         *json.Encoder
+	traceparent string
+}
+
+// SetTraceparent records the traceparent of the delivery currently being
+// processed; subsequent event frames carry it for the hub's turn records
+// (obs-shape §3, hub→driver frame propagation).
+func (e *Emitter) SetTraceparent(traceparent string) {
+	e.mu.Lock()
+	e.traceparent = traceparent
+	e.mu.Unlock()
+}
+
+func (e *Emitter) currentTraceparent() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.traceparent
 }
 
 // NewEmitter returns an emitter writing to w.
@@ -74,9 +90,10 @@ type ResultFrame struct {
 
 // EventFrame is one normalized runtime event (D2 §1.2.1).
 type EventFrame struct {
-	Type  string         `json:"type"`
-	Event string         `json:"event"`
-	Data  map[string]any `json:"data"`
+	Type        string         `json:"type"`
+	Event       string         `json:"event"`
+	Data        map[string]any `json:"data"`
+	Traceparent string         `json:"traceparent,omitempty"`
 }
 
 // FatalFrame is a top-level unrecoverable error (D2 §1.2); the adapter exits
@@ -121,7 +138,7 @@ func (e *Emitter) Event(name string, data map[string]any) {
 	if data == nil {
 		data = map[string]any{}
 	}
-	e.Encode(EventFrame{Type: "event", Event: name, Data: data})
+	e.Encode(EventFrame{Type: "event", Event: name, Data: data, Traceparent: e.currentTraceparent()})
 }
 
 // ErrorEvent emits an event:error frame.

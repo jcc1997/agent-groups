@@ -371,6 +371,10 @@ func (a *Adapter) piArgs() []string {
 		"--model", a.cfg.Model,
 		"--session-dir", a.sessDir,
 	}
+	// Stage 4 remediation B1: inject the app-composed final instructions.
+	if prompt := strings.TrimSpace(a.cfg.SystemPrompt); prompt != "" {
+		args = append(args, "--append-system-prompt", prompt)
+	}
 	requested := strings.TrimSpace(a.cfg.SessionID)
 	if requested != "" {
 		if hint := a.readSessionHint(); hint != "" {
@@ -706,8 +710,11 @@ func (a *Adapter) onTurnTimeout(requestID string) {
 // ---------------------------------------------------------------------------
 
 func (a *Adapter) handleInbound(in adapterproto.Inbound) {
+	if in.Traceparent != "" {
+		a.emit.SetTraceparent(in.Traceparent)
+	}
 	if !a.ready && in.Type != "stop" && in.Type != "cancel" {
-		if len(a.queue) >= maxQueuedSends {
+		if len(a.queue) >= a.queueLimit() {
 			a.emit.SendResult(in.RequestID, false, "", false, "QUEUE_FULL", "too many queued sends")
 			return
 		}
@@ -726,6 +733,14 @@ func (a *Adapter) handleInbound(in adapterproto.Inbound) {
 	default:
 		a.logf("unknown hub command type=%q", in.Type)
 	}
+}
+
+// queueLimit bounds the adapter-side command queue (D2 §4 limits.followupQueueMax).
+func (a *Adapter) queueLimit() int {
+	if limit := a.cfg.Limits.FollowupQueueMax; limit > 0 {
+		return limit
+	}
+	return maxQueuedSends
 }
 
 func (a *Adapter) handleSend(in adapterproto.Inbound) {

@@ -733,7 +733,21 @@ func (a *Adapter) threadParams() map[string]any {
 	if a.cfg.Provider != "" {
 		params["modelProvider"] = a.cfg.Provider
 	}
+	// Stage 4 remediation B1: app-composed final instructions are injected via
+	// the app-server `developerInstructions` field (codex-cli 0.134.0 schema),
+	// applied for both thread/start and thread/resume.
+	if prompt := strings.TrimSpace(a.cfg.SystemPrompt); prompt != "" {
+		params["developerInstructions"] = prompt
+	}
 	return params
+}
+
+// queueLimit bounds the adapter-side follow-up queue (D2 §4 limits.followupQueueMax).
+func (a *Adapter) queueLimit() int {
+	if limit := a.cfg.Limits.FollowupQueueMax; limit > 0 {
+		return limit
+	}
+	return 20
 }
 
 func (a *Adapter) startThread() {
@@ -831,6 +845,9 @@ func (a *Adapter) onHubLine(line []byte) {
 		a.debugf("invalid hub JSON: %s", adapterutil.Truncate(string(line), 300))
 		return
 	}
+	if msg.Traceparent != "" {
+		a.emit.SetTraceparent(msg.Traceparent)
+	}
 	switch msg.Type {
 	case "send":
 		if a.stopping {
@@ -873,6 +890,10 @@ func (a *Adapter) onFollowup(msg adapterproto.Inbound) {
 	}
 	ps := &pendingSend{requestID: msg.RequestID, text: msg.Text, mode: "followup"}
 	if a.activeTurn != "" || a.turnStarting {
+		if len(a.queuedSends) >= a.queueLimit() {
+			a.emit.SendResult(msg.RequestID, false, "", false, "QUEUE_FULL", "follow-up queue is full")
+			return
+		}
 		ps.queued = true
 		a.queuedSends = append(a.queuedSends, ps)
 		a.debugf("followup requestId=%s queued (%d waiting)", msg.RequestID, len(a.queuedSends))

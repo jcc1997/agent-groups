@@ -108,6 +108,7 @@ export class HostBridge {
     this.outboxDropped = 0
     /** @type {Map<string, object>} */
     this.delivered = new Map()
+    this.currentTraceparent = '' 
     /** @type {Map<string, Promise<object>>} */
     this.inflightDeliveries = new Map()
     /** @type {Set<string>} */
@@ -789,6 +790,7 @@ export class HostBridge {
       ...(payload.status === undefined ? {} : { status: payload.status }),
       ...(payload.durationMs === undefined ? {} : { durationMs: payload.durationMs }),
       ...(payload.error === undefined ? {} : { error: payload.error }),
+      ...(this.currentTraceparent ? { traceparent: this.currentTraceparent } : {}),
       ts: Date.now(),
     }
     this.sendOrQueue(frame)

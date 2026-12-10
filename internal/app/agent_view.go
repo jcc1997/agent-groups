@@ -1,0 +1,347 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"agent-groups/internal/domain/agents"
+	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/platform/id"
+	"agent-groups/internal/platform/token"
+	"agent-groups/internal/runtime"
+)
+
+// agentFile is agents/<id>/agent.json: token only (lead ruling Q9: DB
+// agent_configs is the config source; this file carries identity + raw MCP token
+// needed for runtime env injection). Not in git.
+type agentFile struct {
+	AgentID string `json:"agentId"`
+	Role    string `json:"role"`
+	Token   string `json:"token"`
+}
+
+func (a *App) agentDir(agentID string) string {
+	return filepath.Join(a.dataDir, "agents", agentID)
+}
+
+func (a *App) writeAgentFile(agent shared.Agent, rawToken string) error {
+	dir := a.agentDir(agent.ID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(agentFile{AgentID: agent.ID, Role: agent.Role, Token: rawToken})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "agent.json"), raw, 0o600)
+}
+
+func (a *App) readAgentToken(agentID string) (string, bool) {
+	raw, err := os.ReadFile(filepath.Join(a.agentDir(agentID), "agent.json"))
+	if err != nil {
+		return "", false
+	}
+	var f agentFile
+	if err := json.Unmarshal(raw, &f); err != nil {
+		return "", false
+	}
+	return f.Token, f.Token != ""
+}
+
+// loadAgentConfig reads the DB config (single config source) as a typed Config.
+func (a *App) loadAgentConfig(ctx context.Context, agentID string) (agents.Config, *shared.Error) {
+	raw, err := a.store.GetAgentConfig(ctx, agentID)
+	if err != nil {
+		return agents.Config{}, internal(err)
+	}
+	return agents.Decode(raw)
+}
+
+// effectiveConfigFor resolves the effective config of one agent:
+// leaders against platform defaults; niuma against leader → role template →
+// platform defaults (D1 §3.2 inheritance order).
+func (a *App) effectiveConfigFor(ctx context.Context, agent shared.Agent) (agents.Effective, agents.Config, agents.Config, *shared.Error) {
+	selfCfg, derr := a.loadAgentConfig(ctx, agent.ID)
+	if derr != nil {
+		return agents.Effective{}, agents.Config{}, agents.Config{}, derr
+	}
+	if agent.Role != shared.RoleNiuma || agent.LeaderID == "" {
+		return agents.EffectiveLeader(selfCfg), selfCfg, agents.Config{}, nil
+	}
+	leaderRaw, err := a.store.GetAgentConfig(ctx, agent.LeaderID)
+	if err != nil {
+		return agents.Effective{}, agents.Config{}, agents.Config{}, internal(err)
+	}
+	leaderCfg, derr := agents.Decode(leaderRaw)
+	if derr != nil {
+		return agents.Effective{}, agents.Config{}, agents.Config{}, derr
+	}
+	return agents.EffectiveNiuma(leaderCfg, selfCfg), selfCfg, leaderCfg, nil
+}
+
+// inheritedFlags reports which fields currently come from the parent layer.
+func inheritedFlags(self agents.Config, leader agents.Config) map[string]bool {
+	flags := map[string]bool{}
+	inherit := self.InheritLeaderConfig == nil || *self.InheritLeaderConfig
+	if !inherit {
+		return flags
+	}
+	if self.Runtime == "" {
+		flags["runtime"] = leader.Runtime != ""
+	}
+	if self.Model == "" {
+		flags["model"] = leader.Model != ""
+	}
+	if self.RoleTemplate == "" {
+		flags["roleTemplate"] = true
+	}
+	if self.Prompt == "" {
+		flags["prompt"] = leader.Prompt != ""
+	}
+	if len(self.Skills) == 0 && len(leader.Skills) > 0 {
+		flags["skills"] = true
+	}
+	if self.DefaultProjectID == "" && leader.DefaultProjectID != "" {
+		flags["defaultProjectId"] = true
+	}
+	if self.Language == "" {
+		flags["language"] = true
+	}
+	if self.Permissions.RequireApproval == nil {
+		flags["permissions.requireApproval"] = true
+	}
+	if self.Permissions.WorkspaceAccess == nil {
+		flags["permissions.workspaceAccess"] = true
+	}
+	if self.Permissions.ContainerAccess == nil {
+		flags["permissions.containerAccess"] = true
+	}
+	if self.Permissions.NetworkAccess == nil {
+		flags["permissions.networkAccess"] = true
+	}
+	return flags
+}
+
+// effectiveConfigJSON renders the resolved config for read APIs.
+func effectiveConfigJSON(role string, eff agents.Effective) json.RawMessage {
+	perms := map[string]any{
+		"allowCreateNiuma": eff.AllowCreateNiuma,
+		"requireApproval":  eff.RequireApproval,
+		"workspaceAccess":  eff.WorkspaceAccess,
+		"containerAccess":  eff.ContainerAccess,
+		"networkAccess":    eff.NetworkAccess,
+		// UI aliases (same values, frontend field names).
+		"allowWorkspaceOps":      eff.WorkspaceAccess,
+		"allowContainerOps":      eff.ContainerAccess,
+		"allowNetwork":           eff.NetworkAccess,
+		"dangerousNeedsApproval": eff.RequireApproval,
+	}
+	if role == shared.RoleLeader {
+		perms["maxNiuma"] = eff.MaxNiuma
+	}
+	skills := make([]string, 0, len(eff.Skills))
+	for _, s := range eff.Skills {
+		skills = append(skills, s.ID)
+	}
+	payload := map[string]any{
+		"role":             role,
+		"runtime":          eff.Runtime,
+		"model":            eff.Model,
+		"roleTemplate":     eff.RoleTemplate,
+		"prompt":           eff.Prompt,
+		"skills":           skills,
+		"customSkills":     eff.CustomSkills,
+		"permissions":      perms,
+		"defaultProjectId": eff.DefaultProjectID,
+		"language":         eff.Language,
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return json.RawMessage("{}")
+	}
+	return raw
+}
+
+// roomForAgent returns the canonical room projection for an agent:
+// leader → permanent direct room; niuma → its team (work) room.
+func (a *App) roomForAgent(ctx context.Context, agent shared.Agent) (shared.Room, bool, error) {
+	if agent.Role == shared.RoleNiuma {
+		return a.teamRoomForAgent(ctx, agent.ID)
+	}
+	return a.store.DirectRoomForAgent(ctx, agent.ID)
+}
+
+// teamOrDirectRoom returns the agent's canonical room (niuma team room / leader direct).
+func (a *App) teamOrDirectRoom(ctx context.Context, agent shared.Agent) (shared.Room, bool, error) {
+	return a.roomForAgent(ctx, agent)
+}
+
+// teamRoomForAgent finds the work room the agent belongs to.
+func (a *App) teamRoomForAgent(ctx context.Context, agentID string) (shared.Room, bool, error) {
+	rooms, err := a.store.ListRoomsByAgent(ctx, agentID)
+	if err != nil {
+		return shared.Room{}, false, err
+	}
+	for _, room := range rooms {
+		if room.Kind == shared.RoomWork {
+			return room, true, nil
+		}
+	}
+	return shared.Room{}, false, nil
+}
+
+// currentTaskFor returns the agent's latest non-terminal owned task.
+func (a *App) currentTaskFor(ctx context.Context, agentID string) (shared.Task, bool, error) {
+	tasks, err := a.store.ListTasksByOwner(ctx, agentID)
+	if err != nil {
+		return shared.Task{}, false, err
+	}
+	for _, task := range tasks {
+		if task.Status == shared.TaskInProgress || task.Status == shared.TaskBlocked {
+			return task, true, nil
+		}
+	}
+	return shared.Task{}, false, nil
+}
+
+// activeRoomID returns the room_enter active room id (subscriptions pointer).
+func (a *App) activeRoomID(ctx context.Context, agentID string) string {
+	sub, ok, err := a.store.GetSubscription(ctx, agentID)
+	if err != nil || !ok {
+		return ""
+	}
+	return sub.RoomID
+}
+
+// decorateAgent fills read-only projection fields for APIs (list/detail/worker).
+func (a *App) decorateAgent(ctx context.Context, agent shared.Agent) shared.Agent {
+	if roomID := a.activeRoomID(ctx, agent.ID); roomID != "" {
+		agent.ActiveRoomID = roomID
+		agent.CurrentRoomID = roomID
+	}
+	if room, ok, err := a.roomForAgent(ctx, agent); err == nil && ok {
+		agent.RoomID = room.ID
+	}
+	if task, ok, err := a.currentTaskFor(ctx, agent.ID); err == nil && ok {
+		agent.CurrentTaskID = task.ID
+		agent.CurrentTaskTitle = task.Title
+	}
+	eff, selfCfg, leaderCfg, derr := a.effectiveConfigFor(ctx, agent)
+	if derr == nil {
+		agent.EffectiveConfig = effectiveConfigJSON(agent.Role, eff)
+		if agent.Role == shared.RoleNiuma {
+			agent.Inherited = inheritedFlags(selfCfg, leaderCfg)
+		}
+	}
+	if lt := a.lastTurn(agent.ID); lt != nil {
+		agent.LastTurn = lt
+	}
+	return agent
+}
+
+// buildAgentSpec maps the agent's DB config to a runtime.AgentSpec including the
+// composed FinalInstructions prompt, skills and team identity (A+B contract).
+func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.AgentSpec, error) {
+	workDir := filepath.Join(a.dataDir, "agents", agent.ID, "work")
+	if err := os.MkdirAll(workDir, 0o700); err != nil {
+		return runtime.AgentSpec{}, shared.InternalErr("create agent work dir: " + err.Error())
+	}
+
+	// The per-agent MCP token is minted once at creation and kept in
+	// agents/<id>/agent.json (0600); only its hash lives in the DB.
+	rawToken, ok := a.readAgentToken(agent.ID)
+	if !ok || rawToken == "" {
+		newToken, hash := token.Generate(token.KindAgent)
+		rawToken = newToken
+		if err := a.store.ReplaceAgentToken(ctx, agent.ID, hash, nowString()); err != nil {
+			return runtime.AgentSpec{}, internal(err)
+		}
+		if err := a.writeAgentFile(agent, rawToken); err != nil {
+			return runtime.AgentSpec{}, internal(err)
+		}
+	}
+
+	eff, _, _, derr := a.effectiveConfigFor(ctx, agent)
+	if derr != nil {
+		return runtime.AgentSpec{}, derr
+	}
+	rawCfg, err := a.store.GetAgentConfig(ctx, agent.ID)
+	if err != nil {
+		return runtime.AgentSpec{}, internal(err)
+	}
+	provider := stringField(rawCfg, "provider")
+	permissionMode := stringField(rawCfg, "permissionMode")
+
+	skillIDs := eff.SkillIDs()
+	skillsJSON, _ := json.Marshal(skillIDs)
+	env := map[string]string{
+		"AG_AGENT_TOKEN":         rawToken,
+		"AG_AGENT_ID":            agent.ID,
+		"AG_AGENT_ROLE":          agent.Role,
+		"AG_AGENT_ROLE_TEMPLATE": eff.RoleTemplate,
+		"AG_AGENT_PROJECT_ID":    eff.DefaultProjectID,
+		"AG_AGENT_SYSTEM_PROMPT": agents.FinalInstructions(eff),
+		"AG_AGENT_GUIDANCE":      agents.RoleGuidance(agent.Role),
+		"AG_AGENT_SKILLS":        string(skillsJSON),
+		"AG_AGENT_LANGUAGE":      eff.Language,
+	}
+	if agent.Role == shared.RoleNiuma {
+		env["AG_AGENT_LEADER_ID"] = agent.LeaderID
+	}
+	if agent.Role == shared.RoleLeader {
+		env["AG_AGENT_MAX_NIUMA"] = itoa(eff.MaxNiuma)
+	}
+
+	skills := make([]runtime.Skill, 0, len(eff.Skills))
+	for _, s := range eff.Skills {
+		skills = append(skills, runtime.Skill{ID: s.ID, Title: s.Title, Content: s.Content})
+	}
+	spec := runtime.AgentSpec{
+		AgentID:        agent.ID,
+		Runtime:        firstNonEmpty(eff.Runtime, agent.Runtime),
+		Model:          eff.Model,
+		Provider:       provider,
+		Cwd:            workDir,
+		SessionID:      agent.SessionID,
+		PermissionMode: permissionMode,
+		MCPURL:         a.mcpURL,
+		TokenEnv:       "AG_AGENT_TOKEN",
+		Env:            env,
+		// B1 identity/team + resolved prompt (runtime injects; A+B contract).
+		Role:         agent.Role,
+		LeaderID:     agent.LeaderID,
+		RoleTemplate: eff.RoleTemplate,
+		ProjectID:    eff.DefaultProjectID,
+		MaxNiuma:     maxNiumaOrZero(agent.Role, eff.MaxNiuma),
+		SystemPrompt: agents.FinalInstructions(eff),
+		Skills:       skills,
+		Guidance:     agents.RoleGuidance(agent.Role),
+	}
+	return spec, nil
+}
+
+// maxNiumaOrZero exposes the leader team limit to the runtime; niuma get 0.
+func maxNiumaOrZero(role string, max int) int {
+	if role != shared.RoleLeader {
+		return 0
+	}
+	return max
+}
+
+// refreshAgentFileToken regenerates the agent MCP token (missing/corrupt token).
+func (a *App) refreshAgentFileToken(ctx context.Context, agent shared.Agent) (string, error) {
+	rawToken, hash := token.Generate(token.KindAgent)
+	if err := a.store.ReplaceAgentToken(ctx, agent.ID, hash, nowString()); err != nil {
+		return "", err
+	}
+	if err := a.writeAgentFile(agent, rawToken); err != nil {
+		return "", err
+	}
+	return rawToken, nil
+}
+
+var _ = id.New
+var _ = strings.TrimSpace

@@ -34,18 +34,40 @@ func (s *agentSupervisor) driverConfig() adapterproto.Config {
 	// The driver runs inside the hub process; it needs the agent directory to
 	// place the external agent-process pid file and diagnostics.
 	env["AG_AGENT_DIR"] = s.dir
+	limits := adapterproto.Limits{TurnIdleTimeoutMs: 170000, FollowupQueueMax: 20}
+	if s.spec.TurnTimeoutMs > 0 {
+		limits.TurnIdleTimeoutMs = s.spec.TurnTimeoutMs
+	}
+	if s.spec.FollowupQueueMax > 0 {
+		limits.FollowupQueueMax = s.spec.FollowupQueueMax
+	}
+	skills := make([]adapterproto.Skill, 0, len(s.spec.Skills))
+	for _, skill := range s.spec.Skills {
+		skills = append(skills, adapterproto.Skill{ID: skill.ID, Title: skill.Title, Content: skill.Content})
+	}
 	return adapterproto.Config{
 		AgentID:        s.spec.AgentID,
 		Runtime:        s.spec.Runtime,
 		Model:          s.spec.Model,
 		Provider:       s.spec.Provider,
-		Cwd:            s.workDir,
+		Cwd:            s.runtimeCwd(),
 		SessionID:      s.currentSessionID(),
 		PermissionMode: s.spec.PermissionMode,
 		MCP:            adapterproto.MCP{URL: s.spec.MCPURL, TokenEnv: s.spec.TokenEnv},
-		Limits:         adapterproto.Limits{TurnIdleTimeoutMs: 170000, FollowupQueueMax: 20},
+		Limits:         limits,
 		TokenEnv:       s.spec.TokenEnv,
 		Env:            env,
+		// remediation B1/B2
+		Role:         s.spec.Role,
+		LeaderID:     s.spec.LeaderID,
+		RoleTemplate: s.spec.RoleTemplate,
+		ProjectID:    s.spec.ProjectID,
+		WorktreePath: s.spec.WorktreePath,
+		Branch:       s.spec.Branch,
+		MaxNiuma:     s.spec.MaxNiuma,
+		SystemPrompt: effectiveInstructions(s.spec),
+		Guidance:     s.spec.Guidance,
+		Skills:       skills,
 	}
 }
 
@@ -53,7 +75,10 @@ func (s *agentSupervisor) driverConfig() adapterproto.Config {
 // in-memory config. The file omits the Env map (json:"-"), so no token or
 // credential ever lands on disk.
 func (s *agentSupervisor) prepareDriver() (adapterproto.Config, error) {
-	for _, dir := range []string{s.dir, s.workDir} {
+	if err := s.syncPromptArtifacts(); err != nil {
+		return adapterproto.Config{}, err
+	}
+	for _, dir := range []string{s.dir, s.workDir, s.runtimeCwd()} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return adapterproto.Config{}, newError(CodeSpawnFailed, true, "create agent dir %s: %v", dir, err)
 		}
@@ -82,12 +107,12 @@ func (s *agentSupervisor) runOnceDriver() error {
 	inR, inW := io.Pipe()   // manager → driver
 	outR, outW := io.Pipe() // driver → manager
 
-	logPath := filepath.Join(s.dir, "driver.log")
+	logPath := s.m.adapterLogPath(s.spec.AgentID)
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		_ = inW.Close()
 		_ = outW.Close()
-		return newError(CodeSpawnFailed, true, "open driver log: %v", err)
+		return newError(CodeSpawnFailed, true, "open adapter log: %v", err)
 	}
 
 	driverCtx, cancelDriver := context.WithCancel(s.m.rootCtx)
@@ -230,6 +255,7 @@ func (s *agentSupervisor) readDriverFrames(r io.Reader) {
 func (s *agentSupervisor) handleDriverFrame(frame *adapterproto.Frame) {
 	switch frame.Type {
 	case "ready":
+		s.setRuntimeVersion(frame.RuntimeVersion)
 		if frame.Protocol != 0 && frame.Protocol != adapterproto.Protocol {
 			s.recordFatal(newError(CodeProtocolMismatch, false, "driver protocol %d, hub protocol %d", frame.Protocol, adapterproto.Protocol))
 			s.cancelDriverRuntime()
@@ -256,11 +282,11 @@ func (s *agentSupervisor) handleDriverFrame(frame *adapterproto.Frame) {
 		if len(frame.Data) > 0 {
 			_ = json.Unmarshal(frame.Data, &data)
 		}
-		s.handleRuntimeEvent(frame.Event, data, nil)
+		s.handleRuntimeEvent(frame.Event, data, nil, frame.Traceparent)
 	case "fatal":
 		err := errorFromProto(frame.Error)
 		s.log.Error("driver reported a fatal error", "error", err)
-		s.m.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "error", Error: err.Error()})
+		s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "error", Error: err.Error()})
 		s.recordFatal(err)
 		// The contract says the driver exits after a fatal frame; cancel its
 		// context as well so a misbehaving driver still terminates cleanly.
@@ -298,7 +324,8 @@ func (s *agentSupervisor) sendDriver(ctx context.Context, text string, mode Mode
 	}
 	rid, ch := s.addPending()
 	defer s.removePending(rid)
-	if err := s.writeDriverFrame(&adapterproto.Inbound{Type: "send", RequestID: rid, Text: text, Mode: string(mode)}); err != nil {
+	traceparent := traceparentFromContextValue(ctx)
+	if err := s.writeDriverFrame(&adapterproto.Inbound{Type: "send", RequestID: rid, Text: text, Mode: string(mode), Traceparent: traceparent}); err != nil {
 		return "", err
 	}
 	rep, err := s.waitReply(ctx, ch)

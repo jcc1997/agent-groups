@@ -186,3 +186,48 @@
 
 - 本切片只审计我负责的代码域；runtime 生命周期/session/孤儿清理、frontend、E2E 由对应 owner 的切片覆盖。
 - 所有状态判断均对照当前工作区代码（`2b98148`）与现有测试；`spec-clarify` 项未实现前不宣布 ✅。
+
+## 15. 整改记录：B1 niuma 团队 + B3 工具补齐 + B6 小修（2026-12-10，task-13）
+
+> 本节为审计之后的实现记录（代码状态在此后 head）；测试证据：`go test ./...`（全包）与 `go vet ./...` 绿。
+
+### 15.1 Lead rulings 落地对照
+
+| Ruling | 实现 | 测试 |
+|---|---|---|
+| Q1 prompts/skills：FinalInstructions=platform+roleTemplate+prompt+skills+customSkills+role guidance+D2 §8.1 硬规则；内置 skill 内容 `internal/domain/agents/skills/*.md`（go:embed）；AgentSpec.SystemPrompt 注入（DSH AGENTS.md / Claude/Pi --append-system-prompt / Codex developerInstructions）；native skill discovery 延后 | `internal/domain/agents/config.go:FinalInstructions/PlatformPrompt/RoleTemplatePrompt/RoleGuidance/SkillContent`；`internal/app/agent_view.go:buildAgentSpec`（AgentSpec.{Role,LeaderID,RoleTemplate,ProjectID,MaxNiuma,SystemPrompt,Skills,Guidance}） | `internal/app/team_test.go:TestWorkerLifecycleConfigInheritanceAndSpawnSpec`（SystemPrompt 含个人说明与 skill 文本） |
+| Q2 worker_* shapes（spawn 返回 token once；list 含 effective config/currentTask/room/status；stop→stopped；config 同字段合并；max_niuma 1..20 默认 5） | `internal/app/team.go`（toolWorkerSpawn/List/Stop/Config + CreateNiuma/ListWorkers/WorkerConfigPatch/WorkerStop） | `TestWorkerLifecycleConfigInheritanceAndSpawnSpec`、`TestWorkerPermissionsAndMaxNiuma`、`internal/hub/team_test.go:TestBossTeamEndpoints` |
+| Q3 niuma 团队房 kind=work（leader+niuma，无 boss）；boss 不可读 work room；boss 状态/任务走 agents API | `CreateNiuma` 建房；`internal/app/admin.go:BossRooms/RoomVisibleToBoss/BossEventVisible`；`internal/hub/handlers.go:bossRoomAllowed`；`internal/hub/sse.go` 过滤 | `team_test.go`（团队房成员/可见性）、`hub/team_test.go:TestBossTeamEndpoints`（403/房间列表）、`TestSSEFiltersWorkRoomMessages` |
+| Q4 状态命名 D4/D1；busy=UI 映射 running | 沿用 shared.Agent* 常量 | 既有 lifecycle 测试 |
+| Q5 权限（allowCreateNiuma=false→TOOL_FORBIDDEN；超 max→CONFLICT+hint；max 1..20） | `internal/app/team.go:CreateNiuma`；`internal/domain/agents/config.go:Validate` | `TestWorkerPermissionsAndMaxNiuma` |
+| Q6 room_enter = subscriptions active-room 指针；whoami 返回 activeRoomId/bossRoomId/rooms[]；room_read/room_say 默认活跃房；closed→ROOM_CLOSED；previous_room_id 记录 | `internal/app/room_enter.go:RoomEnter/toolRoomEnter`；`internal/app/tools.go:currentRoom` 优先 subscription；`toolWhoAmI` 扩展 | `TestTeamDeliveryAndRoomEnter`（room_enter/whoami/默认房间/投递） |
+| Q7 task_assign（leader-only，own niuma/self，null 清空）/task_status（blocked 需 reason→写 task_notes）/task_note（写 task_notes，返回 noteId） | `internal/app/tools_work.go:toolTaskAssign/toolTaskStatus/toolTaskNote`；`internal/app/ports`+`infra/sqlite`：`ListTasksByOwner/InsertTaskNote` | `TestTaskAssignStatusNote` |
+| Q8 project_* 保留（lead 回写 D3） | 保留 4 工具；工具总数 56（D3 51 + project_*4 + task_list） | 既有测试 |
+| Q9 agent_configs 为唯一配置源；agent.json 只存 token | `internal/app/agent_view.go:agentFile/writeAgentFile`（{agentId,role,token}） | `TestWorkerLifecycleConfigInheritanceAndSpawnSpec`（agent.json 不含 roleTemplate） |
+| Q10 错误码：TOOL_FORBIDDEN（角色/策略）/FORBIDDEN（业务权限）/TOKEN_REVOKED（撤销 token） | `internal/domain/shared/errors.go:ForbiddenTool`；角色拒绝点改用 TOOL_FORBIDDEN；`internal/hub/server.go:requireKind` 用 `LookupTokenAny` 区分撤销 | 既有权限测试更新 + `TestBossTeamEndpoints` |
+| Q11 验收裁决：approved→accepted+closed_at/关房/todo done/停团队/知识；reject→requirement **open**（closed_at 空）/关房/todo done/可重提交；boss 手关验收房=equivalent reject(note "closed by boss") | `internal/app/rooms.go:decide`（rejected→RequirementOpen）、`CloseRoom` acceptance 分支 | `tools_test.go:TestAcceptanceSubmitFlowAndLeaderOnly`（rejected→open）、`TestAcceptanceFlowClosesRequirementAndRoom`、`TestAcceptanceApprovedStopsRealTeam` |
+| 新增 boss requirement cancel/reopen | `internal/app/admin.go:BossCancelRequirement/BossReopenRequirement`；`internal/hub/server.go` 路由 POST /requirements/{id}/cancel|reopen | `hub/team_test.go:TestBossRequirementCancelReopenEndpoints` |
+| agent 读面：role/leaderId/roomId/currentRoomId/effectiveConfig/inherited/lastTurn；SSE agent.status reason；work room 排除 | `internal/app/agent_view.go:decorateAgent/effectiveConfigJSON/inheritedFlags`；`internal/app/turns.go`；`internal/hub/handlers.go` | `TestBossTeamEndpoints`、`TestTurnReplyContractLastTurnAndReminder` |
+| D2 §8.1 no_reply 提醒：turn-end 检查 visible/no_reply/否则提醒一次（system delivery，冷却窗），lastTurn status replied|no_reply|deliveredNoReply，SSE agent.status reason，手动重试=重发 boss 消息 | `internal/app/turns.go`（turnStarted/markTurnVisible/markTurnNoReply/turnFinished）；`internal/app/delivery.go:enqueueSystem`（system 投递 + SendWithRequestID 优先） | `TestTurnReplyContractLastTurnAndReminder` |
+| B6 X1/X3/X4/X5 | X1 `requirement_update` 禁 accepted/closed → CONFLICT；X3 room_say 先 strip scope 再 publish（SSE clientMsgId 原始值）；X4 非法 pageId→BAD_ARG（validatePageID）；X5 autogit ignore `hub.sock`/`*.sock` | 各专项测试/回归 |
+
+### 15.2 变更文件（task-13）
+
+- domain：`internal/domain/shared/{types,errors}.go`、`internal/domain/agents/{agents.go,config.go,skills/*.md}`、`internal/domain/ports/ports.go`
+- infra：`internal/infra/sqlite/{agents_rooms,work_acceptance}.go`、`internal/infra/autogit/autogit.go`（ignore sockets）
+- app：`agents.go`、`agent_view.go`（新）、`team.go`（新）、`room_enter.go`（新）、`turns.go`（新）、`tools.go`、`tools_work.go`、`rooms.go`、`admin.go`、`delivery.go`、`runtime_events.go`
+- hub：`server.go`、`handlers.go`、`sse.go`
+- tests：`internal/app/team_test.go`（新）、`internal/app/tools_test.go`（权限/验收语义更新）、`internal/hub/team_test.go`（新）
+- 无 DB 迁移：复用 agents/agent_configs/access_tokens/rooms/room_members/subscriptions/task_notes；`subscriptions` 由 room_enter 首次写入（此前未用）。
+
+### 15.3 工具面现状（56）
+
+D3 51 = 已实现 48 + 本轮补齐 8（worker_spawn/list/stop/config、room_enter、task_assign/task_status/task_note）− 5 extras？核对：现有 56 = 51 契约全集 + `project_create/list/read/update` + `task_list`（lead 批准保留并回写 D3）。
+新增工具参数/返回：见 `internal/app/team.go`、`internal/app/room_enter.go`、`internal/app/tools_work.go` 的 schema 与 handler；MCP 大输出 >1KB 仍走 tmp 目录（worker_* 已压缩 payload 避免误触）。
+
+### 15.4 仍未覆盖（后续批次）
+
+- B4 可靠性：数据目录锁 H1、MCP 超时 H2/QPS H3/session H4、delivery 持久化/重试/batchLimit/窗口 H5、SSE resync H6、tmp/日志清理 H7、git snapshot/gc H8、DB `.bak` H9、Origin H10、hub.log H11。
+- B5 可观测性：读 `docs/stage4/remediation/obs-shape.md` 落地（hub.log/turns/traces/metrics/lastTurn 已备）。
+- B6 剩余：X2 手动关验收房已对齐（本轮）；X6 未用表处置、X7 FTS 新鲜度、X8 白板格式/自动建板。
+- B2 workspace（task-17）：WorktreePath/Branch 字段未传（AgentSpec.WorktreePath 留空，runtime 用 Cwd）；mount/clone 真实语义。

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,6 +21,7 @@ type deliveryBatch struct {
 	roomID     string
 	messages   []shared.Message
 	hasNotices bool
+	system     []string // non-room platform messages (D2 §8.1 reminders)
 	timer      *time.Timer
 }
 
@@ -77,6 +79,25 @@ func (d *deliveryDispatcher) enqueue(agentID string, msgs []shared.Message, room
 	d.scheduleLocked(b)
 }
 
+// enqueueSystem queues a non-room platform message (e.g. no_reply reminder).
+func (d *deliveryDispatcher) enqueueSystem(agentID, text string) {
+	if text == "" {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.stopped {
+		return
+	}
+	b := d.batches[agentID]
+	if b == nil {
+		b = &deliveryBatch{agentID: agentID}
+		d.batches[agentID] = b
+	}
+	b.system = append(b.system, text)
+	d.scheduleLocked(b)
+}
+
 // enqueueNotices asks for an idle inbox flush (notices are merged into delivery).
 func (d *deliveryDispatcher) enqueueNotices(agentID string) {
 	d.mu.Lock()
@@ -129,7 +150,46 @@ func (d *deliveryDispatcher) flush(agentID string) {
 
 // deliverBatch renders one envelope and pushes it to the agent runtime.
 func (a *App) deliverBatch(ctx context.Context, b *deliveryBatch) {
-	if len(b.messages) == 0 && !b.hasNotices {
+	if len(b.messages) == 0 && !b.hasNotices && len(b.system) == 0 {
+		return
+	}
+	if len(b.messages) == 0 && len(b.system) > 0 {
+		// Reminder/system-only delivery: agent state gate (lead ruling B1: delivery
+		// to stopped/error/archived agents fails rather than sitting in the queue).
+		if agent, found, err := a.store.GetAgent(ctx, b.agentID); err == nil && found {
+			switch agent.Status {
+			case shared.AgentStopped, shared.AgentError, shared.AgentArchived:
+				a.publish("delivery.failed", map[string]any{
+					"agentId": b.agentID, "roomId": "system", "messages": 0,
+					"error": "agent is " + agent.Status,
+				})
+				return
+			}
+		}
+		now := nowString()
+		text := strings.Join(b.system, "\n\n")
+		row := shared.Delivery{ID: id.New("dlv"), AgentID: b.agentID, RoomID: "system",
+			MessageIDs: "[]", RequestedMode: string(runtime.ModeFollowup), Status: "queued", CreatedAt: now}
+		if err := a.store.InsertDelivery(ctx, row); err != nil {
+			a.log.Warn("insert system delivery failed", "agentId", b.agentID, "error", err)
+		}
+		var (
+			applied runtime.Mode
+			sendErr error
+		)
+		if sender, ok := a.runtime.(interface {
+			SendWithRequestID(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string) (runtime.Mode, error)
+		}); ok {
+			applied, sendErr = sender.SendWithRequestID(ctx, b.agentID, text, runtime.ModeFollowup, row.ID)
+		} else {
+			applied, sendErr = a.runtime.Send(ctx, b.agentID, text, runtime.ModeFollowup)
+		}
+		if sendErr != nil {
+			_ = a.store.UpdateDelivery(ctx, row.ID, "failed", "", false, sendErr.Error())
+			a.publish("delivery.failed", map[string]any{"agentId": b.agentID, "roomId": "system", "messages": 0, "error": sendErr.Error()})
+			return
+		}
+		_ = a.store.UpdateDelivery(ctx, row.ID, "applied", string(applied), false, "")
 		return
 	}
 	notices, err := a.store.PendingNotices(ctx, b.agentID)
@@ -144,6 +204,20 @@ func (a *App) deliverBatch(ctx context.Context, b *deliveryBatch) {
 		return
 	}
 	text := delivery.RenderEnvelope(b.messages, notices, pendingTodo)
+	if len(b.system) > 0 {
+		text += "\n" + strings.Join(b.system, "\n\n") + "\n"
+	}
+	// Lead ruling B1: stopped/error/archived agents must fail delivery, not queue.
+	if agent, found, err := a.store.GetAgent(ctx, b.agentID); err == nil && found {
+		switch agent.Status {
+		case shared.AgentStopped, shared.AgentError, shared.AgentArchived:
+			a.publish("delivery.failed", map[string]any{
+				"agentId": b.agentID, "roomId": b.roomID, "messages": len(b.messages),
+				"error": "agent is " + agent.Status,
+			})
+			return
+		}
+	}
 	ids := delivery.CoalesceMessageIDs(b.messages)
 	idsJSON, _ := json.Marshal(ids)
 	roomID := b.roomID
@@ -169,7 +243,19 @@ func (a *App) deliverBatch(ctx context.Context, b *deliveryBatch) {
 		inflightRooms = append(inflightRooms, m.RoomID)
 	}
 	a.setInflight(b.agentID, inflightRooms...)
-	applied, sendErr := a.runtime.Send(ctx, b.agentID, text, runtime.ModeFollowup)
+	var (
+		applied runtime.Mode
+		sendErr error
+	)
+	// Runtime managers expose an idempotent request-id send (runtim-layer
+	// contract); fall back to the plain Port.Send for minimal fakes.
+	if sender, ok := a.runtime.(interface {
+		SendWithRequestID(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string) (runtime.Mode, error)
+	}); ok {
+		applied, sendErr = sender.SendWithRequestID(ctx, b.agentID, text, runtime.ModeFollowup, row.ID)
+	} else {
+		applied, sendErr = a.runtime.Send(ctx, b.agentID, text, runtime.ModeFollowup)
+	}
 	a.clearInflight(b.agentID)
 	if sendErr != nil {
 		_ = a.store.UpdateDelivery(ctx, row.ID, "failed", "", false, sendErr.Error())

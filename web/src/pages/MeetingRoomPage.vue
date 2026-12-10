@@ -78,16 +78,12 @@ async function load(): Promise<void> {
 
 onMounted(load)
 
-let wasDisconnected = false
+// SSE resync hook (D6 §7.5).
 watch(
-  () => events.status,
-  async (status) => {
-    if (status === 'reconnecting' || status === 'offline') wasDisconnected = true
-    if (status === 'live' && wasDisconnected) {
-      wasDisconnected = false
-      await rooms.loadRoom(roomId.value)
-      await rooms.syncMessages(roomId.value)
-    }
+  () => events.resyncEpoch,
+  async () => {
+    await rooms.loadRoom(roomId.value)
+    await rooms.syncMessages(roomId.value)
   },
 )
 

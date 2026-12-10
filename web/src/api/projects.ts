@@ -46,6 +46,7 @@ export function normalizeTask(payload: unknown): Task {
     branch: pickString(record, 'branch'),
     mrUrl: pickString(record, 'mrUrl', 'mr_url', 'mr'),
     dependsOn: pickString(record, 'dependsOn', 'depends_on'),
+    worktree: pickString(record, 'worktree', 'worktreePath', 'worktree_path'),
     createdAt: pickString(record, 'createdAt', 'created_at'),
     updatedAt: pickString(record, 'updatedAt', 'updated_at'),
   }

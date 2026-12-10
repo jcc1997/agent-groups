@@ -43,6 +43,13 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.Method != "initialize" {
+		if err := s.checkMCPSession(r, ident.AgentID); err != nil {
+			writeError(w, err)
+			return
+		}
+	}
+
 	switch req.Method {
 	case "initialize":
 		var p struct {
@@ -53,7 +60,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		if protocol == "" {
 			protocol = mcpProtocolVersion
 		}
-		w.Header().Set("Mcp-Session-Id", id.New("sess"))
+		w.Header().Set("Mcp-Session-Id", s.newMCPSession(ident.AgentID))
 		writeRPCResult(w, req.ID, map[string]any{
 			"protocolVersion": protocol,
 			"capabilities": map[string]any{
@@ -88,6 +95,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		}
 		writeRPCResult(w, req.ID, toolResult(map[string]any{"ok": true, "data": data}, false))
 	case "notifications/initialized", "notifications/cancelled":
+		// session validated above
 		w.WriteHeader(http.StatusAccepted)
 	default:
 		writeRPCError(w, req.ID, -32601, "method not found: "+req.Method)

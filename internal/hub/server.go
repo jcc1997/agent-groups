@@ -10,13 +10,16 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"agent-groups/internal/app"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/platform/config"
+	"agent-groups/internal/platform/id"
 	"agent-groups/internal/platform/token"
 )
 
@@ -37,6 +40,9 @@ type Server struct {
 	version   string
 	startedAt time.Time
 	log       *slog.Logger
+
+	sessionsMu sync.Mutex
+	sessions   map[string]string // MCP session id -> agent id
 }
 
 // New builds a hub server.
@@ -52,6 +58,7 @@ func New(d Deps) *Server {
 		version:   d.Version,
 		startedAt: time.Now().UTC(),
 		log:       logger,
+		sessions:  map[string]string{},
 	}
 }
 
@@ -67,6 +74,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/agents", s.requireBoss(http.HandlerFunc(s.handleListAgents)))
 	mux.Handle("POST /api/v1/agents", s.requireBoss(http.HandlerFunc(s.handleCreateAgent)))
 	mux.Handle("GET /api/v1/agents/{id}", s.requireBoss(http.HandlerFunc(s.handleGetAgent)))
+	mux.Handle("GET /api/v1/leaders/{id}/workers", s.requireBoss(http.HandlerFunc(s.handleListWorkers)))
+	mux.Handle("POST /api/v1/leaders/{id}/workers", s.requireBoss(http.HandlerFunc(s.handleCreateWorker)))
 	mux.Handle("POST /api/v1/agents/{id}/start", s.requireBoss(http.HandlerFunc(s.handleStartAgent)))
 	mux.Handle("POST /api/v1/agents/{id}/stop", s.requireBoss(http.HandlerFunc(s.handleStopAgent)))
 	mux.Handle("PATCH /api/v1/agents/{id}/config", s.requireBoss(http.HandlerFunc(s.handleUpdateAgentConfig)))
@@ -87,6 +96,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/requirements/{id}", s.requireBoss(http.HandlerFunc(s.handleGetRequirement)))
 	mux.Handle("GET /api/v1/tasks", s.requireBoss(http.HandlerFunc(s.handleListTasks)))
 	mux.Handle("GET /api/v1/tasks/{id}", s.requireBoss(http.HandlerFunc(s.handleGetTask)))
+	mux.Handle("POST /api/v1/requirements/{id}/cancel", s.requireBoss(http.HandlerFunc(s.handleCancelRequirement)))
+	mux.Handle("POST /api/v1/requirements/{id}/reopen", s.requireBoss(http.HandlerFunc(s.handleReopenRequirement)))
 	mux.Handle("GET /api/v1/boards/{requirementId}", s.requireBoss(http.HandlerFunc(s.handleGetBoard)))
 	mux.Handle("GET /api/v1/settings", s.requireBoss(http.HandlerFunc(s.handleGetSettings)))
 	mux.Handle("PATCH /api/v1/settings", s.requireBoss(http.HandlerFunc(s.handlePatchSettings)))
@@ -150,13 +161,19 @@ func (s *Server) requireKind(kind string, next http.Handler) http.Handler {
 			writeError(w, shared.NewError(shared.CodeUnauthorized, "missing bearer token"))
 			return
 		}
-		info, found, err := s.app.Store().LookupToken(r.Context(), token.Hash(raw))
+		hash := token.Hash(raw)
+		info, revoked, found, err := s.app.Store().LookupTokenAny(r.Context(), hash)
 		if err != nil {
 			writeError(w, shared.InternalErr("token lookup failed"))
 			return
 		}
 		if !found {
-			writeError(w, shared.NewError(shared.CodeUnauthorized, "invalid or revoked token"))
+			writeError(w, shared.NewError(shared.CodeUnauthorized, "invalid token"))
+			return
+		}
+		if revoked {
+			writeError(w, shared.NewError(shared.CodeTokenRevoked, "token has been revoked").
+				WithHint("use the latest boss token (POST /api/v1/token/rotate returns it once)"))
 			return
 		}
 		if info.Kind != kind {
@@ -202,8 +219,63 @@ func (s *Server) guardLocalHost(next http.Handler) http.Handler {
 			writeError(w, shared.Forbidden("host is not allowed"))
 			return
 		}
+		if !s.originAllowed(r) {
+			writeError(w, shared.Forbidden("origin is not allowed (anti DNS-rebinding)"))
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// originAllowed validates the browser Origin header (D3 §3.2 "校验 Origin/Host"):
+// loopback origins (or the configured host) only; clients without Origin (curl,
+// agent MCP clients) are allowed.
+func (s *Server) originAllowed(r *http.Request) bool {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	host := strings.Trim(u.Hostname(), "[]")
+	if host == "" {
+		return false
+	}
+	if isLoopbackHost(host) {
+		return true
+	}
+	if s.cfg.Server.Host != "" && host == s.cfg.Server.Host {
+		return true
+	}
+	return false
+}
+
+// newMCPSession binds a fresh MCP session id to the authenticated agent.
+func (s *Server) newMCPSession(agentID string) string {
+	sessionID := id.New("sess")
+	s.sessionsMu.Lock()
+	s.sessions[sessionID] = agentID
+	s.sessionsMu.Unlock()
+	return sessionID
+}
+
+// checkMCPSession validates the Mcp-Session-Id header when the client sends one
+// (D3 §1.2/§1.5 session binds agentId). Missing header is tolerated for legacy
+// clients that only use the bearer token.
+func (s *Server) checkMCPSession(r *http.Request, agentID string) error {
+	sessionID := strings.TrimSpace(r.Header.Get("Mcp-Session-Id"))
+	if sessionID == "" {
+		return nil
+	}
+	s.sessionsMu.Lock()
+	boundAgent, ok := s.sessions[sessionID]
+	s.sessionsMu.Unlock()
+	if !ok || boundAgent != agentID {
+		return shared.NewError(shared.CodeUnauthorized, "invalid or mismatched MCP session")
+	}
+	return nil
 }
 
 func isLoopbackHost(host string) bool {

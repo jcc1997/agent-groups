@@ -69,7 +69,9 @@ const routes: RouteRecordRaw[] = [
 ]
 
 const router = createRouter({
-  history: createWebHistory(),
+  // BASE_URL is `/` for the embedded SPA served by the hub; using it keeps the
+  // router embedded-SPA-safe if the app is ever mounted under a sub-path.
+  history: createWebHistory(import.meta.env.BASE_URL),
   routes,
   scrollBehavior() {
     return { top: 0 }

@@ -37,7 +37,7 @@ func toolMeetingRequest(ctx context.Context, a *App, agentID string, raw json.Ra
 		return nil, err
 	}
 	if agent.Role != shared.RoleLeader {
-		return nil, shared.Forbidden("meeting_request is only allowed for leaders")
+		return nil, shared.ForbiddenTool("meeting_request is only allowed for leaders")
 	}
 	if pending, ok, err := a.store.PendingTodo(ctx, agentID); err != nil {
 		return nil, internal(err)
@@ -115,7 +115,7 @@ func toolMeetingClose(ctx context.Context, a *App, agentID string, raw json.RawM
 		return nil, err
 	}
 	if agent.Role != shared.RoleLeader {
-		return nil, shared.Forbidden("meeting_close is only allowed for leaders")
+		return nil, shared.ForbiddenTool("meeting_close is only allowed for leaders")
 	}
 	roomID := strings.TrimSpace(args.RoomID)
 	if roomID == "" && args.MeetingID != "" {

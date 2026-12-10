@@ -34,6 +34,12 @@ func (a *App) handleRuntimeEvent(ctx context.Context, ev runtime.Event) {
 	if ev.AgentID == "" {
 		return
 	}
+	switch ev.Type {
+	case runtime.EventTurnStarted:
+		a.turnStarted(ev.AgentID)
+	case runtime.EventTurnFinished:
+		defer func() { a.turnFinished(ctx, ev.AgentID) }()
+	}
 	status := agents.StatusFromRuntimeEvent(string(ev.Type), ev.Status)
 	if status == "" {
 		return
@@ -54,8 +60,13 @@ func (a *App) handleRuntimeEvent(ctx context.Context, ev runtime.Event) {
 	if provider, ok := a.runtime.(interface{ SessionID(string) string }); ok {
 		sessionID = provider.SessionID(ev.AgentID)
 	}
-	if err := a.store.UpdateAgentStatus(dbCtx, ev.AgentID, status, sessionID, nowString()); err != nil {
+	updated, err := a.store.UpdateAgentStatusFrom(dbCtx, ev.AgentID, status, sessionID, nowString(), agents.AllowedFrom(status))
+	if err != nil {
 		a.log.Warn("update agent status failed", "agentId", ev.AgentID, "error", err)
+		return
+	}
+	if !updated {
+		// A concurrent stop/archive won the race; late events must not revive it.
 		return
 	}
 	agent.Status = status

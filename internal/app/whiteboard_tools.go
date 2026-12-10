@@ -13,6 +13,14 @@ import (
 // defaultPageID is the implicit whiteboard page when the tool omits pageId.
 const defaultPageID = "main"
 
+// validatePageID rejects malformed page ids with BAD_ARG (D3 §4; X4 fix).
+func validatePageID(pageID string) *shared.Error {
+	if pageID != "" && !whiteboard.ValidPageID(pageID) {
+		return shared.BadArg("invalid pageId (want [a-z0-9][a-z0-9_-]{0,63})")
+	}
+	return nil
+}
+
 func registerBoardTools() {
 	registerTool("board_read", "读取需求白板（页/块 + 失效引用警告）。", `{
 		"type":"object","properties":{"requirementId":{"type":"string"}},"required":["requirementId"],"additionalProperties":false}`, toolBoardRead)
@@ -246,6 +254,9 @@ func toolBlockRead(ctx context.Context, a *App, agentID string, raw json.RawMess
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
 	}
+	if verr := validatePageID(args.PageID); verr != nil {
+		return nil, verr
+	}
 	req, _, err := a.boardRequirement(ctx, agentID, args.RequirementID)
 	if err != nil {
 		return nil, err
@@ -277,6 +288,12 @@ func toolBlockInsert(ctx context.Context, a *App, agentID string, raw json.RawMe
 	}
 	if strings.TrimSpace(args.Text) == "" {
 		return nil, shared.BadArg("text is required")
+	}
+	if verr := validatePageID(args.PageID); verr != nil {
+		return nil, verr
+	}
+	if verr := validatePageID(args.PageID); verr != nil {
+		return nil, verr
 	}
 	req, _, err := a.boardRequirement(ctx, agentID, args.RequirementID)
 	if err != nil {
@@ -314,6 +331,9 @@ func toolBlockPatch(ctx context.Context, a *App, agentID string, raw json.RawMes
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
 	}
+	if verr := validatePageID(args.PageID); verr != nil {
+		return nil, verr
+	}
 	req, _, err := a.boardRequirement(ctx, agentID, args.RequirementID)
 	if err != nil {
 		return nil, err
@@ -350,6 +370,12 @@ func toolBlockMove(ctx context.Context, a *App, agentID string, raw json.RawMess
 	}
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
+	}
+	if verr := validatePageID(args.PageID); verr != nil {
+		return nil, verr
+	}
+	if verr := validatePageID(args.TargetPageID); verr != nil {
+		return nil, verr
 	}
 	req, _, err := a.boardRequirement(ctx, agentID, args.RequirementID)
 	if err != nil {
@@ -456,6 +482,9 @@ func toolPageCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 	if strings.TrimSpace(args.Title) == "" {
 		return nil, shared.BadArg("title is required")
 	}
+	if verr := validatePageID(args.PageID); verr != nil {
+		return nil, verr
+	}
 	req, _, err := a.boardRequirement(ctx, agentID, args.RequirementID)
 	if err != nil {
 		return nil, err
@@ -498,6 +527,9 @@ func toolPageUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 	if strings.TrimSpace(args.Title) == "" {
 		return nil, shared.BadArg("title is required")
 	}
+	if verr := validatePageID(args.PageID); verr != nil {
+		return nil, verr
+	}
 	req, _, err := a.boardRequirement(ctx, agentID, args.RequirementID)
 	if err != nil {
 		return nil, err
@@ -527,6 +559,9 @@ func toolPageDelete(ctx context.Context, a *App, agentID string, raw json.RawMes
 	}
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
+	}
+	if verr := validatePageID(args.PageID); verr != nil {
+		return nil, verr
 	}
 	req, _, err := a.boardRequirement(ctx, agentID, args.RequirementID)
 	if err != nil {

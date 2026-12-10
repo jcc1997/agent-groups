@@ -9,10 +9,19 @@ import (
 	"agent-groups/internal/domain/shared"
 )
 
+func firstNonEmptyString(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
 // ----- agents -----
 
 func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
-	list, err := s.app.ListAgents(r.Context())
+	list, err := s.app.ListAgentsFiltered(r.Context(), r.URL.Query().Get("leaderId"), r.URL.Query().Get("role"))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -24,6 +33,31 @@ func (s *Server) handleCreateAgent(w http.ResponseWriter, r *http.Request) {
 	var in shared.CreateAgentInput
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, err)
+		return
+	}
+	if in.Role == shared.RoleNiuma {
+		if strings.TrimSpace(in.LeaderID) == "" {
+			writeError(w, shared.BadArg("leaderId is required when role=niuma"))
+			return
+		}
+		created, cerr := s.app.CreateNiuma(r.Context(), in.LeaderID, shared.WorkerCreateInput{
+			Name: in.Name, Runtime: in.Runtime, Model: in.Model,
+			RoleTemplate: firstNonEmptyString(in.RoleTemplate), ProjectID: in.DefaultProjectID,
+			Prompt: in.Prompt, Skills: in.Skills, CustomSkills: in.CustomSkills,
+			Inherit: in.InheritLeaderConfig, Config: in.Config,
+		}, shared.BossMemberID)
+		if cerr != nil {
+			writeError(w, cerr)
+			return
+		}
+		writeOK(w, shared.CreateAgentResult{
+			Agent: created.Agent, RoomID: created.RoomID, Config: created.Config,
+			EffectiveConfig: created.EffectiveConfig,
+		})
+		return
+	}
+	if in.Role != "" && in.Role != shared.RoleLeader {
+		writeError(w, shared.BadArg("role must be leader|niuma"))
 		return
 	}
 	result, err := s.app.CreateLeader(r.Context(), in)
@@ -87,7 +121,7 @@ func (s *Server) handleUpdateAgentConfig(w http.ResponseWriter, r *http.Request)
 // ----- rooms / messages -----
 
 func (s *Server) handleListRooms(w http.ResponseWriter, r *http.Request) {
-	rooms, err := s.app.ListRooms(r.Context(), r.URL.Query().Get("agentId"))
+	rooms, err := s.app.BossRooms(r.Context(), r.URL.Query().Get("agentId"))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -96,6 +130,9 @@ func (s *Server) handleListRooms(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetRoom(w http.ResponseWriter, r *http.Request) {
+	if !s.bossRoomAllowed(w, r) {
+		return
+	}
 	detail, err := s.app.GetRoom(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeError(w, err)
@@ -105,6 +142,9 @@ func (s *Server) handleGetRoom(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
+	if !s.bossRoomAllowed(w, r) {
+		return
+	}
 	afterSeq := queryInt64(r, "afterSeq", 0)
 	limit := queryInt(r, "limit", 50)
 	page, err := s.app.ListMessagesPage(r.Context(), r.PathValue("id"),
@@ -117,6 +157,9 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
+	if !s.bossRoomAllowed(w, r) {
+		return
+	}
 	var in shared.BossMessageInput
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, err)
@@ -131,6 +174,9 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCloseRoom(w http.ResponseWriter, r *http.Request) {
+	if !s.bossRoomAllowed(w, r) {
+		return
+	}
 	room, err := s.app.CloseRoom(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeError(w, err)
@@ -198,7 +244,7 @@ func (s *Server) handleGetRequirement(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
-	list, err := s.app.BossTasks(r.Context(), r.URL.Query().Get("requirementId"))
+	list, err := s.app.BossTasksFiltered(r.Context(), r.URL.Query().Get("requirementId"), r.URL.Query().Get("assigneeAgentId"))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -288,4 +334,69 @@ func (s *Server) handleGetBoard(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGitStatus(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, s.app.GitStatus())
+}
+
+// ----- B1 team + requirement lifecycle (boss API) -----
+
+func (s *Server) handleListWorkers(w http.ResponseWriter, r *http.Request) {
+	workers, err := s.app.ListWorkers(r.Context(), r.PathValue("id"), r.URL.Query().Get("status"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, map[string]any{"leaderId": r.PathValue("id"), "workers": workers})
+}
+
+func (s *Server) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
+	var in shared.WorkerCreateInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	created, cerr := s.app.CreateNiuma(r.Context(), r.PathValue("id"), in, shared.BossMemberID)
+	if cerr != nil {
+		writeError(w, cerr)
+		return
+	}
+	writeOK(w, map[string]any{
+		"agent":  created.Agent,
+		"roomId": created.RoomID,
+		"config": created.Config,
+	})
+}
+
+func (s *Server) handleCancelRequirement(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Reason string `json:"reason,omitempty"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body)
+	req, err := s.app.BossCancelRequirement(r.Context(), r.PathValue("id"), body.Reason)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, map[string]any{"requirement": req})
+}
+
+func (s *Server) handleReopenRequirement(w http.ResponseWriter, r *http.Request) {
+	req, err := s.app.BossReopenRequirement(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, map[string]any{"requirement": req})
+}
+
+// bossRoomAllowed guards boss access to agent-only work rooms (lead ruling Q3).
+func (s *Server) bossRoomAllowed(w http.ResponseWriter, r *http.Request) bool {
+	visible, err := s.app.RoomVisibleToBoss(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return false
+	}
+	if !visible {
+		writeError(w, shared.Forbidden("work rooms are agent-only (leader↔niuma); boss reads team state via /api/v1/agents"))
+		return false
+	}
+	return true
 }

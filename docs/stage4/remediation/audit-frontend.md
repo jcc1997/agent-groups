@@ -141,3 +141,30 @@
 
 - 前端主链路 M1–M5 可用且绿色构建；但按「D1–D6 是契约、缺项=Stage 4 未通过」口径，团队/niuma、房间切换、workspace、未回复、组件边界为**未通过项**。
 - 本审计已把每项落到文件与 testid/缺口，可直接并入 gap-register；Part 2 先做不依赖新后端的 P0-1/P0-2/P0-4 与 P1 组件/ssync，团队写操作等形状发布后接线。
+
+---
+
+## 附录：Part 2 实现状态（2026-12-10 晚，工作区改动；审计基线仍为 `2b98148`）
+
+依据 lead 对 6 个开放问题的裁定（Q1–Q6）实现，`pnpm typecheck` / `pnpm build` 绿；用 mock hub（按裁定形状）跑通 UI 冒烟。
+
+| 审计项 | 实现位置 | 状态更新 | 测试钩子 |
+|---|---|---|---|
+| D1-1 角色分离 | `pages/LeaderPage.vue:leaderAgents`、`lib/agent.ts:leadersOf` | ✅ 关闭：leader 列表只渲染 leader，niuma 不再混入 | `leader-row`（数量=leader 数） |
+| D1-2 Leader 配置页（N13） | `components/leader/LeaderConfigPanel.vue` | ✅ 新实现：基础/提示词/Skills/工具与权限/团队 5 分区，`PATCH /agents/{id}/config` 保存；workspace/worktree/branch/currentRoomId 只读展示 | `leader-config`、`leader-config-open`、`leader-config-panel`、`config-back`、`config-tab-{basic,prompt,skills,tools,team}`、`config-save`、`config-runtime-select`、`config-model-input`、`config-prompt-input`、`config-allow-*`、`config-max-niuma` |
+| D1-3 团队 / niuma（N12） | `components/leader/TeamPanel.vue`、`CreateWorkerDialog.vue`、`stores/team.ts`、`api/team.ts` | ✅ 新实现（按 Q1 通用 agents API）：列表/状态/角色模板/runtime/当前任务/workspace/currentRoomId/启停/配置/创建；`lastTurn=deliveredNoReply` 行内标「未回复」 | `team-panel`、`niuma-row[data-agent-id][data-status]`、`niuma-create`、`niuma-start`、`niuma-stop`、`niuma-config`、`niuma-config-panel`、`niuma-config-save`、`niuma-task`、`niuma-workspace`、`team-empty`、`team-error`、`worker-dialog`、`worker-name-input`、`worker-runtime-select`、`worker-role-select`、`worker-prompt-input`、`worker-inherit`、`worker-submit` |
+| D1-7 房间切换 | `components/room/RoomTabs.vue`、`DirectRoom.vue` | ✅ 关闭（boss 可见范围）：直聊/会议/验收统一选择器，多同 kind 房间不折叠；`kind=work` 全部隐藏（Q4）；无 boss 侧活跃房间写入口（Q2），`currentRoomId` 只读展示 | `room-tabs`、`room-option[data-room-id][data-room-kind]`、`room-switcher-open-count`、`leader-config-open` |
+| workspace/worktree | `LeaderConfigPanel` 只读区、`TeamPanel` 行、`SettingsPage` `agent-workspace`、`ProjectPage` task branch/MR/worktree | 🟡 展示层完成；数据来自 `GET /agents/{id}`（Q3，待后端 B2 返回；未返回时显示占位提示） | `agent-workspace`、`niuma-workspace`、`.task-link` |
+| D2 §8.1 未回复 | `api/agents.ts:lastTurn`、`lib/agent.ts:displayStatus`、`AgentStatus.vue`、`LeaderPage.retryUnreplied` | ✅ 关闭：列表/房间显示「未回复」+ 重试；重试 = 重发最后一条 boss 消息（Q6）；同时兼容 `agent.status=unreplied` 与 `lastTurn.status=deliveredNoReply` | `agent-status[data-status=unreplied]`、`unreplied-retry`、`message-retry` |
+| D6 组件边界 | `ui/AgentStatus.vue`、`ui/RuntimeBadge.vue`、`room/RoomTabs.vue` | ✅ AgentStatus/RuntimeBadge/RoomTabs 已抽组件并接入（MessageCard 仍保留 4 个卡片子组件，未合并） | 同各组件 testid |
+| D6 SSE resync | `stores/events.ts:resyncEpoch`、Leader/Acceptance/Meeting 页面 watcher | ✅ 统一 resync hook：重连恢复后递增 `resyncEpoch` + toast，三处房间页 REST 补拉；项目/知识/白板不订阅 SSE | `error-banner`（断线）、toast |
+| 内嵌 SPA 路由 | `router.ts:createWebHistory(import.meta.env.BASE_URL)` | ✅ 前端侧适配（hub `static.go` fallback 已由单测覆盖）；内嵌产物 E2E 由 lead task-16 负责 | 深链刷新断言（E2E 待补） |
+| D6 board 只读 | `BoardPage.vue` | ✅ 按 Q5 保持只读（D6「渲染」不含编辑） | `board-page[data-read-only=true]` |
+
+**仍需后端形状/待核对（不阻塞 UI 冒烟）**
+
+1. task-13 boss 侧团队形状上线顺序：`POST /agents {role:"niuma", leaderId,...}`、`GET /agents?leaderId=&role=`、`GET /agents/{id}` 的 effective config（含 inherited flags）、`currentTaskId/currentTaskTitle`、`currentRoomId`、`lastTurn`。旧 hub 会忽略 role 并创建 leader —— 前端已加 rollout guard，返回非 niuma 时提示「task-13 落地中」而不会污染列表。
+2. Skills 分区当前只读（effective skills/custom skills 形状未定）；工具与权限分区读取/写 `permissions` 对象（后端 config merge）。
+3. workspace/worktree 字段待 B2（task-17）；届时 `GET /agents/{id}` 返回后配置页/团队行自动显示，无需再改组件。
+4. 真实 hub 的团队 E2E 尚未跑（需 task-13 形状 + fake runtime；lead 拥有 test/e2e）；本文档列出的 testid 可直接用。
+5. mock 冒烟中发现两个 404 来自 mock 未实现 `/api/v1/projects`（配置页预取项目列表），非产品问题；真实 hub 已有该 API。

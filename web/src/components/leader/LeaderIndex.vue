@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { Agent, Todo } from '../../api/types'
-import { agentStatusDot, agentStatusLabel, todoLabel } from '../../lib/agent'
+import { agentStatusDot, agentStatusLabel, displayStatus, todoLabel } from '../../lib/agent'
+import AgentStatus from '../ui/AgentStatus.vue'
 import Avatar from '../ui/Avatar.vue'
 import Button from '../ui/Button.vue'
 import EmptyState from '../ui/EmptyState.vue'
-import StatusDot from '../ui/StatusDot.vue'
 import Tag from '../ui/Tag.vue'
 
 const props = defineProps<{
@@ -24,8 +24,9 @@ function todoFor(agentId: string): Todo | undefined {
 function summaryFor(agent: Agent): string {
   const todo = todoFor(agent.id)
   if (todo) return todo.title || `${todoLabel(todo.kind)}待处理`
-  if (agent.status === 'busy') return 'leader 正在处理，消息会排队。'
-  return agent.workspace || '暂无待办'
+  if (displayStatus(agent) === 'busy') return 'leader 正在处理，消息会排队。'
+  if (displayStatus(agent) === 'unreplied') return '上一条消息还没有得到回复。'
+  return '暂无待办'
 }
 
 const count = computed(() => props.agents.length)
@@ -70,8 +71,7 @@ const count = computed(() => props.agents.length)
         <span class="leader-desc">{{ summaryFor(agent) }}</span>
         <span class="leader-meta">
           {{ agent.runtime }} ·
-          <StatusDot :status="agentStatusDot(agent.status)" :label="agentStatusLabel(agent)" />
-          {{ agentStatusLabel(agent) }}
+          <AgentStatus :status="displayStatus(agent)" :raw="agent.statusRaw" :dot="agentStatusDot(displayStatus(agent))" :label="agentStatusLabel({ ...agent, status: displayStatus(agent) })" />
         </span>
       </span>
     </button>

@@ -124,6 +124,25 @@ func (a *App) CloseRoom(ctx context.Context, roomID string) (shared.Room, error)
 		}
 		return closed, nil
 	}
+	if room.Kind == shared.RoomAcceptance {
+		// Lead ruling Q11: boss manual close of an acceptance room = reject with
+		// note "closed by boss" (keeps acceptance/todo/requirement consistent).
+		if acceptance, found, err := a.store.GetAcceptanceByRoom(ctx, roomID); err != nil {
+			return shared.Room{}, internal(err)
+		} else if found && acceptance.Status == shared.AcceptanceSubmitted {
+			decisionData, _ := json.Marshal(shared.DecisionData{
+				RefMessageID: acceptance.ID, Decision: shared.DecisionRejected, Note: "closed by boss",
+			})
+			if _, derr := a.decide(ctx, roomID, shared.BossMessageInput{Kind: shared.MessageDecision, Data: decisionData}); derr != nil {
+				return shared.Room{}, derr
+			}
+			closed, _, err := a.store.GetRoom(ctx, roomID)
+			if err != nil {
+				return shared.Room{}, internal(err)
+			}
+			return closed, nil
+		}
+	}
 	now := nowString()
 	if err := a.store.CloseRoom(ctx, roomID, now); err != nil {
 		return shared.Room{}, internal(err)
@@ -378,7 +397,7 @@ func (a *App) decide(ctx context.Context, roomID string, in shared.BossMessageIn
 		}
 		if isAcceptance {
 			status := shared.AcceptanceRejected
-			reqStatus := shared.RequirementRejected
+			reqStatus := shared.RequirementOpen // lead ruling Q11: reject → rework (open)
 			if dd.Decision == shared.DecisionApproved {
 				status = shared.AcceptanceAccepted
 				reqStatus = shared.RequirementAccepted

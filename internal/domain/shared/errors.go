@@ -85,6 +85,9 @@ func Forbidden(msg string) *Error { return NewError(CodeForbidden, msg) }
 // NotFound reports a missing resource.
 func NotFound(msg string) *Error { return NewError(CodeNotFound, msg) }
 
+// ForbiddenTool reports a role/policy tool denial (D3 §4 TOOL_FORBIDDEN).
+func ForbiddenTool(msg string) *Error { return NewError(CodeToolForbidden, msg) }
+
 // Conflict reports a state conflict.
 func Conflict(msg string) *Error { return NewError(CodeConflict, msg) }
 

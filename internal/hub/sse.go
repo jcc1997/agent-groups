@@ -39,9 +39,20 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
-	replay, ch, cancel := s.app.Bus().Subscribe(after, 128)
+	bus := s.app.Bus()
+	lastID, oldestID := bus.LastID(), bus.OldestID()
+	if after > 0 && lastID > 0 && (after > lastID || after+1 < oldestID) {
+		// Ring no longer covers the client position: ask it to resync via REST
+		// before falling back to the retained tail (D3 §3.3 / H6).
+		_ = writeSSEResync(w, after, oldestID, lastID)
+		flusher.Flush()
+	}
+	replay, ch, cancel := bus.Subscribe(after, 128)
 	defer cancel()
 	for _, ev := range replay {
+		if !s.app.BossEventVisible(ev.Type, ev.Data) {
+			continue
+		}
 		if err := writeSSE(w, ev); err != nil {
 			return
 		}
@@ -55,6 +66,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case ev := <-ch:
+			if !s.app.BossEventVisible(ev.Type, ev.Data) {
+				continue
+			}
 			if err := writeSSE(w, ev); err != nil {
 				return
 			}
@@ -66,6 +80,28 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		}
 	}
+}
+
+// writeSSEResync emits a synthetic system.notice (no id, so the client's
+// Last-Event-ID is preserved) asking the client to refetch via the REST APIs.
+func writeSSEResync(w io.Writer, after, oldest, latest int64) error {
+	payload := map[string]any{
+		"type": "system.notice",
+		"ts":   time.Now().UTC().Format(time.RFC3339),
+		"data": map[string]any{
+			"reason":       "resync",
+			"after":        after,
+			"oldestRingId": oldest,
+			"latestId":     latest,
+			"hint":         "Last-Event-ID is outside the replay window; refetch messages/todos via REST",
+		},
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "event: message\ndata: %s\n\n", raw)
+	return err
 }
 
 // writeSSE writes one SSE frame: id + event + JSON data (D3 §3.3).

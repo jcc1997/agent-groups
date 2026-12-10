@@ -21,10 +21,12 @@ type Queries interface {
 	ListAgents(ctx context.Context) ([]shared.Agent, error)
 	AgentsByLeader(ctx context.Context, leaderID string) ([]shared.Agent, error)
 	UpdateAgentStatus(ctx context.Context, id, status, sessionID, updatedAt string) error
+	UpdateAgentStatusFrom(ctx context.Context, id, status, sessionID, updatedAt string, from []string) (bool, error)
 	UpdateAgentRuntimeModel(ctx context.Context, id, runtime, model, updatedAt string) error
 	GetAgentConfig(ctx context.Context, agentID string) (json.RawMessage, error)
 	PutAgentConfig(ctx context.Context, agentID, configJSON, changedBy, before, after, updatedAt string) error
 	ReplaceAgentToken(ctx context.Context, agentID, tokenHash, createdAt string) error
+	UpdateAgentName(ctx context.Context, id, name, updatedAt string) error
 
 	// ----- rooms -----
 	CreateRoom(ctx context.Context, room shared.Room, members []shared.RoomMember) error
@@ -45,6 +47,11 @@ type Queries interface {
 	DecisionForRef(ctx context.Context, refID string) (shared.Message, bool, error)
 	CursorGet(ctx context.Context, memberID, scope string) (int64, error)
 	CursorSet(ctx context.Context, memberID, scope string, seq int64, updatedAt string) error
+	UpdateRoomMemberDisplayName(ctx context.Context, roomID, agentID, displayName string) error
+
+	// ----- team / active room (B1/B3) -----
+	GetSubscription(ctx context.Context, agentID string) (shared.Subscription, bool, error)
+	UpsertSubscription(ctx context.Context, sub shared.Subscription) error
 
 	// ----- todos / notices / deliveries -----
 	InsertTodo(ctx context.Context, t shared.Todo) error
@@ -72,11 +79,14 @@ type Queries interface {
 	CreateTask(ctx context.Context, t shared.Task) error
 	GetTask(ctx context.Context, id string) (shared.Task, bool, error)
 	ListTasks(ctx context.Context, requirementID string) ([]shared.Task, error)
+	ListTasksByOwner(ctx context.Context, agentID string) ([]shared.Task, error)
 	UpdateTask(ctx context.Context, t shared.Task) error
+	InsertTaskNote(ctx context.Context, note shared.TaskNote) error
 
 	// ----- acceptance / audit -----
 	InsertAcceptance(ctx context.Context, a shared.Acceptance) error
 	GetAcceptance(ctx context.Context, id string) (shared.Acceptance, bool, error)
+	GetAcceptanceByRoom(ctx context.Context, roomID string) (shared.Acceptance, bool, error)
 	SetAcceptanceStatus(ctx context.Context, id, status, resolvedAt string) error
 	InsertAudit(ctx context.Context, actorID, action, target, detail, createdAt string) error
 
@@ -113,6 +123,7 @@ type Queries interface {
 
 	// LookupToken resolves a bearer token hash to its identity (D3 §3.1/§1.2).
 	LookupToken(ctx context.Context, tokenHash string) (TokenInfo, bool, error)
+	LookupTokenAny(ctx context.Context, tokenHash string) (TokenInfo, bool /*revoked*/, bool /*found*/, error)
 	// RevokeBossTokens revokes all active boss tokens (token rotate, D3 §3.2).
 	RevokeBossTokens(ctx context.Context, revokedAt string) error
 	// InsertToken stores a new hashed access token.

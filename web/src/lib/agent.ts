@@ -32,6 +32,8 @@ export function statusLabel(status: AgentStatus, raw?: string): string {
       return '无响应'
     case 'error':
       return '异常'
+    case 'unreplied':
+      return '未回复'
     default:
       return raw || '未知'
   }
@@ -40,8 +42,52 @@ export function statusLabel(status: AgentStatus, raw?: string): string {
 export function agentStatusDot(status: AgentStatus): 'busy' | 'idle' | 'off' | 'stalled' {
   if (status === 'busy' || status === 'starting') return 'busy'
   if (status === 'idle') return 'idle'
-  if (status === 'stalled') return 'stalled'
+  if (status === 'stalled' || status === 'unreplied') return 'stalled'
   return 'off'
+}
+
+export function agentStatusTone(status: AgentStatus): 'ok' | 'warn' | 'bad' | 'off' {
+  if (status === 'idle' || status === 'busy' || status === 'starting') return 'ok'
+  if (status === 'stalled' || status === 'unreplied') return 'warn'
+  if (status === 'error') return 'bad'
+  return 'off'
+}
+
+/** Niuma/worker rows for a leader (role != leader, leaderId matches). */
+export function workersOf(agents: Agent[], leaderId: string): Agent[] {
+  return agents.filter((agent) => agent.leaderId === leaderId && agent.role !== 'leader')
+}
+
+export function leadersOf(agents: Agent[]): Agent[] {
+  return agents.filter((agent) => agent.role !== 'niuma')
+}
+
+export function isWorker(agent: Agent): boolean {
+  return agent.role !== 'leader'
+}
+
+export const WORKER_ROLE_LABELS: Record<string, string> = {
+  dev: '开发',
+  qa: 'QA',
+  general: '通用',
+  niuma: 'niuma',
+}
+
+export function workerRoleLabel(role: string | undefined): string {
+  if (!role) return 'niuma'
+  return WORKER_ROLE_LABELS[role] ?? role
+}
+
+/** Human-readable team inheritance note (Stage1 team.md: niuma 继承 leader). */
+export const TEAM_INHERITANCE_NOTE =
+  'niuma 继承所属 leader 的 runtime 默认配置、skills 与权限；单独修改只影响该 niuma。'
+
+/** Agent.status may lag the D2 §8.1 lastTurn projection; prefer the explicit one. */
+export function displayStatus(agent: Agent): AgentStatus {
+  if (agent.lastTurn?.status === 'deliveredNoReply' || agent.lastTurn?.status === 'delivered_no_reply') {
+    return 'unreplied'
+  }
+  return agent.status
 }
 
 export function isRuntimeReadyStatus(status: AgentStatus): boolean {

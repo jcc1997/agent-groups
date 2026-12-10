@@ -88,6 +88,22 @@ type ManagerDeps struct {
 	RestartBackoff time.Duration
 	// EmitAssistantText enables turn.text events (default false, D2 §8).
 	EmitAssistantText bool
+
+	// Tracer creates runtime-layer spans (`runtime.send`, obs-shape §3). nil =
+	// no-op; the hub-backend owns the OTel SDK/exporter implementation. Optional.
+	Tracer Tracer
+	// TraceparentFromContext extracts the W3C traceparent the delivery layer put
+	// on ctx; it is forwarded in driver/DSH deliver frames and echoed on runtime
+	// events for turn records (obs-shape §3/§4). Optional.
+	TraceparentFromContext func(ctx context.Context) string
+
+	// DSHDisconnectQueueMax bounds deliveries queued while a DSH plugin is
+	// disconnected (D2 §5 失败恢复矩阵: 断线期间投递排队). Default 32.
+	DSHDisconnectQueueMax int
+	// DSHReconnectGrace bounds how long a delivery waits for the DSH plugin to
+	// reconnect before failing with DELIVER_TIMEOUT and emitting status=stalled.
+	// Default 30s.
+	DSHReconnectGrace time.Duration
 }
 
 // Manager supervises every runtime agent of one hub process. It implements Port
@@ -123,6 +139,12 @@ type Manager struct {
 
 	// newDriver builds the in-process driver for one agent (D2 v0.3 §1.1).
 	newDriver func(runtimeName string, base adapterproto.Config) (adapterproto.Driver, error)
+
+	// dsh version probe cache (Stage 4 remediation Q5: pin DSH minor version).
+	versionMu         sync.Mutex
+	dshVersionChecked bool
+	dshVersionValue   string
+	dshVersionErr     error
 }
 
 // NewManager builds a manager bound to deps.DataDir. The returned manager is
@@ -158,6 +180,12 @@ func NewManager(deps ManagerDeps) *Manager {
 		return m
 	}
 	m.rootCtx, m.cancel = context.WithCancel(context.Background())
+	// D5 obs-shape §1: runtime per-agent logs live under <data>/logs/
+	// (adapter-<agentId>.log / dsh-<agentId>.log); agentDir keeps pid/ready/prompt.
+	if err := os.MkdirAll(filepath.Join(dataDir, "logs"), 0o700); err != nil {
+		m.initErr = newError(CodeSpawnFailed, false, "create logs dir: %v", err)
+		return m
+	}
 	m.resolvePlugin()
 	m.cleanupOrphans()
 	if err := m.startListener(); err != nil {
@@ -213,12 +241,22 @@ func normalizeDeps(deps ManagerDeps) ManagerDeps {
 	if deps.RestartBackoff <= 0 {
 		deps.RestartBackoff = time.Second
 	}
+	if deps.DSHDisconnectQueueMax <= 0 {
+		deps.DSHDisconnectQueueMax = 32
+	}
+	if deps.DSHReconnectGrace <= 0 {
+		deps.DSHReconnectGrace = 30 * time.Second
+	}
 	return deps
 }
 
 // SocketPath returns the unix socket path the DSH plugins connect to (may be
 // empty when listener setup failed).
 func (m *Manager) SocketPath() string { return m.socketPath }
+
+// LogDir returns the runtime log directory (<data>/logs) where per-agent
+// adapter/dsh logs are written (D5 obs-shape §1).
+func (m *Manager) LogDir() string { return filepath.Join(m.dataDir, "logs") }
 
 // Events returns the normalized runtime event stream. The channel is closed by
 // Close after every agent has stopped.
@@ -289,6 +327,15 @@ func (m *Manager) Spawn(ctx context.Context, spec AgentSpec) error {
 // Send delivers text to the agent and returns the mode the runtime actually
 // applied (D2 §1.3: steer may degrade, never silently).
 func (m *Manager) Send(ctx context.Context, agentID, text string, mode Mode) (Mode, error) {
+	return m.SendWithRequestID(ctx, agentID, text, mode, newRequestID())
+}
+
+// SendWithRequestID delivers text with a caller-provided idempotency key (lead
+// ruling Q8, D2 §1.2 rule 2). A repeated requestId within the per-agent bounded
+// window (last 256) returns the previously applied mode/error without creating a
+// second turn. The hub delivery layer should pass its delivery/client request id
+// so retried deliveries are deduplicated at the runtime boundary.
+func (m *Manager) SendWithRequestID(ctx context.Context, agentID, text string, mode Mode, requestID string) (Mode, error) {
 	if mode != ModeSteer && mode != ModeFollowup {
 		return "", newError(CodeUnsupportedMode, false, "unknown delivery mode %q", string(mode))
 	}
@@ -299,7 +346,7 @@ func (m *Manager) Send(ctx context.Context, agentID, text string, mode Mode) (Mo
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return sup.send(ctx, text, mode)
+	return sup.sendWithRequestID(ctx, text, mode, strings.TrimSpace(requestID))
 }
 
 // Cancel cancels the agent's active turn without stopping the runtime.
@@ -336,6 +383,17 @@ func (m *Manager) SessionID(agentID string) string {
 		return ""
 	}
 	return sup.currentSessionID()
+}
+
+// RuntimeVersion returns the vendor runtime version reported by the ready
+// handshake (DSH: probed dsh version; Codex/Claude: CLI --version) for agentID
+// (empty when unknown). Stage 4 remediation lead ruling Q5.
+func (m *Manager) RuntimeVersion(agentID string) string {
+	sup := m.agent(agentID)
+	if sup == nil {
+		return ""
+	}
+	return sup.currentRuntimeVersion()
 }
 
 // State returns the supervisor state of agentID.
@@ -433,6 +491,44 @@ func (m *Manager) validateSpec(spec *AgentSpec) error {
 	if spec.PermissionMode == "" {
 		// ADR-0008: never default to danger-full-access.
 		spec.PermissionMode = "workspace-write"
+	}
+	// Stage 4 remediation (B1/B2): normalize the app-composed identity/prompt
+	// contract, accepting the documented AG_AGENT_* Env fallback keys.
+	normalizeAgentSpec(spec, func(format string, args ...any) {
+		m.log.Warn(fmt.Sprintf(format, args...), "agent", spec.AgentID)
+	})
+	if spec.WorktreePath != "" {
+		abs, err := filepath.Abs(spec.WorktreePath)
+		if err != nil {
+			return newError(CodeInvalidSpec, false, "resolve worktree path %q: %v", spec.WorktreePath, err)
+		}
+		info, err := os.Stat(abs)
+		if err != nil || !info.IsDir() {
+			// The worktree lifecycle belongs to the application (task-17); the
+			// runtime must never create/clone a repo, so a missing path is a
+			// caller error rather than something to materialize here.
+			return newError(CodeInvalidSpec, false, "worktree path %q does not exist or is not a directory", abs)
+		}
+		spec.WorktreePath = abs
+	}
+	if spec.Cwd != "" {
+		if abs, err := filepath.Abs(spec.Cwd); err == nil {
+			spec.Cwd = abs
+		}
+	}
+	if spec.TurnTimeoutMs > 0 {
+		if spec.TurnTimeoutMs < 30000 {
+			spec.TurnTimeoutMs = 30000
+		}
+		if spec.TurnTimeoutMs > 175000 {
+			spec.TurnTimeoutMs = 175000
+		}
+	}
+	if spec.FollowupQueueMax < 0 {
+		spec.FollowupQueueMax = 0
+	}
+	if spec.FollowupQueueMax > 100 {
+		spec.FollowupQueueMax = 100
 	}
 	return nil
 }

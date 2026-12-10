@@ -19,7 +19,9 @@ export const useEventsStore = defineStore('events', () => {
   const attempt = ref(0)
   const lastEventId = ref<string | undefined>(undefined)
   const liveCount = ref(0)
+  const resyncEpoch = ref(0)
   const lastError = ref('')
+  let wasDisconnected = false
 
   let connection: SseConnection | null = null
   let bound = false
@@ -53,11 +55,19 @@ export const useEventsStore = defineStore('events', () => {
       onState: (next, retryAttempt) => {
         status.value = next
         attempt.value = retryAttempt
+        if (next === 'reconnecting' || next === 'offline') {
+          wasDisconnected = true
+          lastError.value = '连接断开，正在重连…'
+        }
         if (next === 'live') {
           liveCount.value += 1
           lastError.value = ''
+          if (wasDisconnected) {
+            wasDisconnected = false
+            resyncEpoch.value += 1
+            useUiStore().toast('连接已恢复，正在补齐消息…', 'info')
+          }
         }
-        if (next === 'reconnecting') lastError.value = '连接断开，正在重连…'
       },
     })
     connection.start()
@@ -122,8 +132,10 @@ export const useEventsStore = defineStore('events', () => {
   function reset(): void {
     stop()
     liveCount.value = 0
+    resyncEpoch.value = 0
     lastError.value = ''
+    wasDisconnected = false
   }
 
-  return { status, attempt, lastEventId, liveCount, lastError, start, stop, restart, reset }
+  return { status, attempt, lastEventId, liveCount, resyncEpoch, lastError, start, stop, restart, reset }
 })

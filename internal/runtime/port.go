@@ -29,7 +29,10 @@ const (
 	EventFatal        EventType = "fatal"
 )
 
-// Event is one normalized runtime event.
+// Event is one normalized runtime event. Traceparent/SessionID/RuntimeVersion
+// are additive fields for D5 turn records (obs-shape §3/§4): app turn records can
+// use the trace id and the session/runtime version at turn end without extra
+// Manager calls (Manager.SessionID/RuntimeVersion remain the canonical source).
 type Event struct {
 	Type    EventType
 	AgentID string
@@ -37,10 +40,21 @@ type Event struct {
 	Text    string
 	Status  string
 	Error   string
+
+	Traceparent    string // W3C traceparent from the delivery frame (may be empty)
+	SessionID      string // runtime session/thread id at event time
+	RuntimeVersion string // vendor runtime version at event time
 }
 
 // AgentSpec is everything a runtime needs to spawn one agent (mapped from the
 // agents domain config).
+//
+// Stage 4 remediation (B1/B2): the fields below "identity / workspace /
+// prompts" are additive and optional; a spec without them keeps the legacy
+// behaviour. The application layer resolves the effective configuration
+// (inheritance niuma > leader > role template > platform default, prompt layer
+// composition, skills union) and passes the resolved result here; the runtime
+// layer never resolves inheritance itself.
 type AgentSpec struct {
 	AgentID        string
 	Runtime        string // dsh|codex|claude|pi
@@ -52,6 +66,38 @@ type AgentSpec struct {
 	MCPURL         string // shared HTTP MCP endpoint
 	TokenEnv       string // env var name holding the agent token
 	Env            map[string]string
+
+	// ----- identity / team (B1) -----
+	Role         string // leader|niuma (empty = unspecified; prompt/env only)
+	LeaderID     string // niuma's leader
+	RoleTemplate string // role template id (leader|dev-niuma|qa-niuma|...)
+	ProjectID    string // default project
+	MaxNiuma     int    // leader's team limit: prompt text only, not enforced here
+
+	// ----- workspace binding (B2; worktree lifecycle is owned by the app) -----
+	// WorktreePath is the resolved project worktree for this agent. When set it
+	// must already exist and becomes the runtime working directory; when empty the
+	// runtime keeps using Cwd (legacy <data>/agents/<id>/work).
+	WorktreePath string
+	Branch       string // current task branch (guidance/evidence only)
+
+	// ----- prompts / skills / guidance (B1; resolved by the app) -----
+	SystemPrompt string  // final composed system prompt (six layers already merged)
+	Skills       []Skill // resolved skills; Content may be empty (id/title only)
+	Guidance     string  // initial per-task/team guidance, injected as its own section
+	// TurnTimeoutMs / FollowupQueueMax optionally override per-runtime defaults.
+	TurnTimeoutMs    int
+	FollowupQueueMax int
+}
+
+// Skill is one resolved skill entry from the agent configuration (Stage1 17 §3:
+// built-in skill list + optional custom skill name/description). Content is the
+// resolved body text; when empty the runtime only renders the id/title (the
+// body copy is a product-copy decision, see spec-clarify Q1).
+type Skill struct {
+	ID      string `json:"id"`
+	Title   string `json:"title,omitempty"`
+	Content string `json:"content,omitempty"`
 }
 
 // Port is implemented by the runtime manager. Send returns the *applied* mode

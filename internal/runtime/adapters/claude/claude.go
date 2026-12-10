@@ -410,6 +410,10 @@ func (a *Adapter) spawn() error {
 		}
 		args = append(args, "--strict-mcp-config")
 	}
+	// Stage 4 remediation B1: inject the app-composed final instructions.
+	if prompt := strings.TrimSpace(a.cfg.SystemPrompt); prompt != "" {
+		args = append(args, "--append-system-prompt", prompt)
+	}
 	if useResume {
 		args = append(args, "--resume", a.sessionID)
 	} else {
@@ -628,6 +632,9 @@ func (a *Adapter) handleHubLine(ctx context.Context, line []byte) {
 		a.logf("ignoring non-JSON hub line: %s", adapterutil.Truncate(redact(string(line)), 200))
 		return
 	}
+	if cmd.Traceparent != "" {
+		a.emit.SetTraceparent(cmd.Traceparent)
+	}
 	switch strings.ToLower(strings.TrimSpace(cmd.Type)) {
 	case "send":
 		a.handleSend(ctx, cmd)
@@ -659,7 +666,7 @@ func (a *Adapter) handleSend(ctx context.Context, cmd adapterproto.Inbound) {
 		}
 	}
 	if a.turn != nil || len(a.queue) > 0 {
-		if len(a.queue) >= maxQueuedSends {
+		if len(a.queue) >= a.queueLimit() {
 			a.emit.SendResult(cmd.RequestID, false, "", false, "QUEUE_FULL",
 				"too many queued sends; wait for the current turn to finish")
 			return
@@ -675,6 +682,14 @@ func (a *Adapter) handleSend(ctx context.Context, cmd adapterproto.Inbound) {
 		a.logf("idle steer %s applied as followup", cmd.RequestID)
 	}
 	a.startTurn(ctx, cmd, appliedAs, degraded, false)
+}
+
+// queueLimit bounds the adapter-side follow-up queue (D2 §4 limits.followupQueueMax).
+func (a *Adapter) queueLimit() int {
+	if limit := a.cfg.Limits.FollowupQueueMax; limit > 0 {
+		return limit
+	}
+	return maxQueuedSends
 }
 
 func (a *Adapter) injectSteer(cmd adapterproto.Inbound) bool {

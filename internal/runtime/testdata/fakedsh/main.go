@@ -54,8 +54,9 @@ type frame struct {
 	Event string         `json:"event,omitempty"`
 	Data  map[string]any `json:"data,omitempty"`
 
-	Error map[string]any `json:"error,omitempty"`
-	PID   int            `json:"pid,omitempty"`
+	Error       map[string]any `json:"error,omitempty"`
+	PID         int            `json:"pid,omitempty"`
+	Traceparent string         `json:"traceparent,omitempty"`
 }
 
 var (
@@ -71,11 +72,18 @@ var (
 	conn    net.Conn
 	reader  *bufio.Reader
 
-	turnSeq int
-	running bool
+	turnSeq            int
+	running            bool
+	currentTraceparent string
+	droppedOnce        bool
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--version" {
+		version := envOr("FAKE_DSH_VERSION", "0.2.2-rc.5")
+		fmt.Printf("dsh %s\n", version)
+		return
+	}
 	logf("fakedsh starting agent=%s pid=%d session=%q", agentID, os.Getpid(), resumeID)
 	if os.Getenv("FAKE_DSH_NO_CONNECT") == "1" {
 		logf("FAKE_DSH_NO_CONNECT set; sleeping without connecting")
@@ -86,31 +94,57 @@ func main() {
 		logf("AG_HUB_SOCKET is required")
 		os.Exit(2)
 	}
+	dumpEnv()
 	startCount := crashTick()
-	connect()
+
+	for {
+		connect()
+		if err := handshake(startCount); err != nil {
+			logf("handshake failed: %v", err)
+			os.Exit(1)
+		}
+		if !droppedOnce {
+			if dropMs := envInt("FAKE_DSH_DROP_ONCE_MS"); dropMs > 0 {
+				droppedOnce = true
+				logf("simulating plugin disconnect for %dms", dropMs)
+				if conn != nil {
+					_ = conn.Close()
+				}
+				time.Sleep(time.Duration(dropMs) * time.Millisecond)
+				continue // reconnect and re-handshake
+			}
+		}
+		reconnect := readLoop()
+		if !reconnect {
+			return
+		}
+		logf("reconnecting to hub (FAKE_DSH_RECONNECT=1)")
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// handshake performs hello + ready and waits for both hub acknowledgements.
+func handshake(startCount int) error {
 	send(&frame{Type: "hello", Protocol: 1, AgentID: agentID, Token: token, PID: os.Getpid()})
 	first, err := readFrame()
 	if err != nil || first.Type != "hello_result" {
-		logf("hello_result failed: %v", err)
-		os.Exit(1)
+		return fmt.Errorf("hello_result: %v", err)
 	}
 	if first.OK != nil && !*first.OK {
-		logf("hello rejected by hub")
-		os.Exit(1)
+		return fmt.Errorf("hello rejected by hub")
 	}
 	if envOr("FAKE_DSH_FAIL_HELLO", "") == "1" {
-		logf("FAKE_DSH_FAIL_HELLO set; exiting after hello")
-		os.Exit(1)
+		return fmt.Errorf("FAKE_DSH_FAIL_HELLO set")
 	}
 
+	resumed := resumeID != "" || droppedOnce
 	session := resumeID
 	if session == "" {
 		session = "dsh-sess-" + agentID
 	}
-	send(&frame{Type: "ready", Protocol: 1, AgentID: agentID, SessionID: session, Resumed: resumeID != ""})
+	send(&frame{Type: "ready", Protocol: 1, AgentID: agentID, SessionID: session, Resumed: resumed})
 	if _, err := readFrameExpect("ready_result"); err != nil {
-		logf("ready_result failed: %v", err)
-		os.Exit(1)
+		return fmt.Errorf("ready_result: %w", err)
 	}
 	writeReadyFile(session)
 
@@ -122,7 +156,12 @@ func main() {
 		logf("FAKE_DSH_EXIT_AFTER_READY set; exiting")
 		os.Exit(1)
 	}
+	return nil
+}
 
+// readLoop consumes hub frames until the connection closes; it returns true when
+// the fake host should reconnect (FAKE_DSH_RECONNECT=1) and false on exit.
+func readLoop() bool {
 	for {
 		f, err := readFrame()
 		if err != nil {
@@ -130,7 +169,7 @@ func main() {
 				logf("read frame: %v", err)
 			}
 			logf("hub connection closed")
-			return
+			return os.Getenv("FAKE_DSH_RECONNECT") == "1"
 		}
 		switch f.Type {
 		case "deliver":
@@ -148,6 +187,9 @@ func main() {
 }
 
 func handleDeliver(f *frame) {
+	if f.Traceparent != "" {
+		currentTraceparent = f.Traceparent
+	}
 	mode := f.Mode
 	if mode == "" {
 		mode = "followup"
@@ -158,7 +200,7 @@ func handleDeliver(f *frame) {
 		applied = "followup"
 	}
 	ok := true
-	send(&frame{Type: "deliver_result", RequestID: f.RequestID, OK: &ok, AppliedMode: applied, Applied: applied})
+	send(&frame{Type: "deliver_result", RequestID: f.RequestID, OK: &ok, AppliedMode: applied, Applied: applied, Traceparent: currentTraceparent})
 	turnSeq++
 	if running {
 		logf("deliver while running: turn %d steer applied=%s", turnSeq, applied)
@@ -192,7 +234,7 @@ func handleCancel(f *frame) {
 }
 
 func sendEvent(name string, data map[string]any) {
-	send(&frame{Type: "event", Event: name, AgentID: agentID, Data: data})
+	send(&frame{Type: "event", Event: name, AgentID: agentID, Data: data, Traceparent: currentTraceparent})
 }
 
 func connect() {
@@ -304,8 +346,37 @@ func crashTimes() int {
 	return value
 }
 
+// dumpEnv records selected AG_* env for manager tests (prompt/worktree/identity
+// injection assertions) when FAKE_DSH_DUMP_ENV is set.
+func dumpEnv() {
+	path := os.Getenv("FAKE_DSH_DUMP_ENV")
+	if path == "" {
+		return
+	}
+	keys := []string{
+		"AG_CWD", "AG_AGENT_ROLE", "AG_AGENT_LEADER_ID", "AG_AGENT_ROLE_TEMPLATE",
+		"AG_AGENT_PROJECT_ID", "AG_AGENT_WORKTREE", "AG_AGENT_BRANCH",
+		"AG_AGENT_MAX_NIUMA", "AG_PROMPT_DIR", "AG_SESSION_ID", "AG_MODEL", "AG_PROVIDER",
+	}
+	values := map[string]string{}
+	for _, key := range keys {
+		values[key] = os.Getenv(key)
+	}
+	data, _ := json.MarshalIndent(values, "", "  ")
+	_ = os.MkdirAll(filepath.Dir(path), 0o700)
+	_ = os.WriteFile(path, append(data, '\n'), 0o600)
+}
+
 func logf(format string, args ...any) {
 	fmt.Fprintf(os.Stdout, "[fakedsh] "+format+"\n", args...)
+}
+
+func envInt(key string) int {
+	value, err := strconv.Atoi(os.Getenv(key))
+	if err != nil {
+		return 0
+	}
+	return value
 }
 
 func envOr(key, fallback string) string {

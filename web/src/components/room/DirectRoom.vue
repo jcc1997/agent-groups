@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import type { Agent, ChatMessage, Room } from '../../api/types'
-import { agentStatusDot, agentStatusLabel, isRoomClosed, roomKindLabel } from '../../lib/agent'
+import { agentStatusLabel, displayStatus, isRoomClosed } from '../../lib/agent'
 import { readDraft, writeDraft } from '../../lib/drafts'
 import type { CardDecision } from '../../lib/cards'
 import Avatar from '../ui/Avatar.vue'
+import AgentStatus from '../ui/AgentStatus.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import Icon from '../ui/Icon.vue'
-import StatusDot from '../ui/StatusDot.vue'
-import Tabs, { type TabItem } from '../ui/Tabs.vue'
+import IconButton from '../ui/IconButton.vue'
 import Composer from './Composer.vue'
 import MessageItem from './MessageItem.vue'
+import RoomTabs from './RoomTabs.vue'
 
 const props = defineProps<{
   agent: Agent
@@ -27,6 +28,9 @@ const props = defineProps<{
   onRetryLoad: () => void
   onOpenRoom: (room: Room) => void
   onBack?: () => void
+  onOpenConfig?: () => void
+  onRetryUnreplied?: () => void
+  retryingUnreplied?: boolean
 }>()
 
 const draftScope = computed(() => `agent:${props.agent.id}:direct`)
@@ -44,30 +48,13 @@ watch(draft, (value) => writeDraft(draftScope.value, value))
 
 const closed = computed(() => Boolean(props.room) && isRoomClosed(props.room))
 
-const tabs = computed<TabItem[]>(() => {
-  const items: TabItem[] = [{ id: 'direct', label: '直聊' }]
-  const kinds = new Map<string, Room>()
-  for (const room of props.rooms) {
-    if (room.kind === 'direct') continue
-    if (!kinds.has(room.kind)) kinds.set(room.kind, room)
-  }
-  for (const room of kinds.values()) {
-    const isClosed = isRoomClosed(room)
-    items.push({
-      id: room.kind,
-      label: roomKindLabel(room.kind),
-      badge: isClosed ? '已结束' : room.kind === 'acceptance' ? '待处理' : '进行中',
-      alert: !isClosed && room.kind === 'acceptance',
-    })
-  }
-  return items
-})
-
-function selectTab(id: string): void {
-  if (id === 'direct') return
-  const room = props.rooms.find((item) => item.kind === id)
-  if (room) props.onOpenRoom(room)
+function selectRoom(target: Room | 'direct'): void {
+  if (target === 'direct') return
+  props.onOpenRoom(target)
 }
+
+const effectiveStatus = computed(() => displayStatus(props.agent))
+const unreplied = computed(() => effectiveStatus.value === 'unreplied')
 
 function scrollToBottom(): void {
   const element = bodyRef.value
@@ -149,14 +136,28 @@ async function send(): Promise<void> {
             <div class="room-meta">
               <span>{{ agent.runtime }}</span>
               <span>·</span>
-              <StatusDot :status="agentStatusDot(agent.status)" :label="agentStatusLabel(agent)" />
-              <span>{{ agentStatusLabel(agent) }}</span>
+              <AgentStatus
+                :status="effectiveStatus"
+                :raw="agent.statusRaw"
+                :label="agentStatusLabel({ ...agent, status: effectiveStatus })"
+                :retrying="props.retryingUnreplied"
+                :on-retry="unreplied ? props.onRetryUnreplied : undefined"
+              />
               <span v-if="agent.model" class="room-model">· {{ agent.model }}</span>
             </div>
           </div>
+          <IconButton
+            v-if="props.onOpenConfig"
+            label="Leader 配置 / 团队"
+            data-testid="leader-config-open"
+            class="room-config-entry"
+            :on-click="props.onOpenConfig"
+          >
+            <Icon name="settings" :size="15" />
+          </IconButton>
         </div>
-        <div v-if="tabs.length > 1" class="room-tabs-row">
-          <Tabs :items="tabs" model-value="direct" :on-select="selectTab" />
+        <div class="room-tabs-row">
+          <RoomTabs :rooms="props.rooms" active-room-id="direct" :on-select="selectRoom" />
         </div>
       </div>
     </header>

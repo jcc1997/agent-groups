@@ -1,0 +1,454 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+
+	"agent-groups/internal/domain/agents"
+	"agent-groups/internal/domain/ports"
+	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/platform/id"
+	"agent-groups/internal/platform/token"
+)
+
+func registerWorkerTools() {
+	registerTool("worker_spawn", "创建并启动一个 niuma（leader 专用；受 max_niuma 限制）。", `{
+		"type":"object","properties":{
+			"name":{"type":"string"},
+			"runtime":{"type":"string"},
+			"model":{"type":"string"},
+			"roleTemplate":{"type":"string","enum":["general","dev","qa"]},
+			"role":{"type":"string","enum":["general","dev","qa"],"description":"roleTemplate 别名"},
+			"projectId":{"type":"string"},
+			"prompt":{"type":"string","description":"给该 niuma 的补充说明"},
+			"skills":{"type":"array","items":{"type":"string"}},
+			"inherit":{"type":"boolean","description":"是否继承 leader 配置（默认 true）"},
+			"config":{"type":"object"}
+		},"required":["name"],"additionalProperties":false}`, toolWorkerSpawn)
+	registerTool("worker_list", "列出该 leader 的 niuma（状态/配置/当前任务/房间）。", `{
+		"type":"object","properties":{"status":{"type":"string"}},"additionalProperties":false}`, toolWorkerList)
+	registerTool("worker_stop", "停止一个 niuma（leader 专用）。", `{
+		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolWorkerStop)
+	registerTool("worker_config", "修改一个 niuma 的配置（leader 专用；下一次对话生效）。", `{
+		"type":"object","properties":{
+			"agentId":{"type":"string"},
+			"name":{"type":"string"},
+			"runtime":{"type":"string"},
+			"model":{"type":"string"},
+			"roleTemplate":{"type":"string","enum":["general","dev","qa"]},
+			"projectId":{"type":"string"},
+			"prompt":{"type":"string"},
+			"skills":{"type":"array","items":{"type":"string"}},
+			"inherit":{"type":"boolean"},
+			"config":{"type":"object"}
+		},"required":["agentId"],"additionalProperties":false}`, toolWorkerConfig)
+}
+
+// loadLeaderForActor loads the caller and enforces the leader role.
+func (a *App) loadLeaderForActor(ctx context.Context, actorID string) (shared.Agent, agents.Effective, error) {
+	actor, found, err := a.store.GetAgent(ctx, actorID)
+	if err != nil {
+		return shared.Agent{}, agents.Effective{}, internal(err)
+	}
+	if !found {
+		return shared.Agent{}, agents.Effective{}, shared.NewError(shared.CodeUnauthorized, "agent not found for token")
+	}
+	if actor.Role != shared.RoleLeader {
+		return shared.Agent{}, agents.Effective{}, shared.ForbiddenTool("worker management tools are leader-only")
+	}
+	eff, _, _, derr := a.effectiveConfigFor(ctx, actor)
+	if derr != nil {
+		return shared.Agent{}, agents.Effective{}, derr
+	}
+	return actor, eff, nil
+}
+
+// CreateNiuma creates + starts one niuma for a leader (worker_spawn / boss HTTP).
+func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.WorkerCreateInput, actorID string) (shared.WorkerCreated, error) {
+	leader, found, err := a.store.GetAgent(ctx, leaderID)
+	if err != nil {
+		return shared.WorkerCreated{}, internal(err)
+	}
+	if !found || leader.Role != shared.RoleLeader {
+		return shared.WorkerCreated{}, shared.NotFound("leader not found")
+	}
+	leaderEff, leaderCfg, _, derr := a.effectiveConfigFor(ctx, leader)
+	if derr != nil {
+		return shared.WorkerCreated{}, derr
+	}
+	if !leaderEff.AllowCreateNiuma {
+		return shared.WorkerCreated{}, shared.NewError(shared.CodeToolForbidden, "leader is not allowed to create niuma").
+			WithHint("boss can enable permissions.allowCreateNiuma on the leader config")
+	}
+	children, err := a.store.AgentsByLeader(ctx, leaderID)
+	if err != nil {
+		return shared.WorkerCreated{}, internal(err)
+	}
+	count := 0
+	for _, child := range children {
+		if child.Role == shared.RoleNiuma && child.Status != shared.AgentArchived {
+			count++
+		}
+	}
+	if count >= leaderEff.MaxNiuma {
+		return shared.WorkerCreated{}, shared.Conflict("leader has reached max_niuma (" + itoa(leaderEff.MaxNiuma) + ")").
+			WithHint("stop/归档一个 niuma first, or raise permissions.maxNiuma on the leader config (1..20)")
+	}
+
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return shared.WorkerCreated{}, shared.BadArg("name is required")
+	}
+	if len(name) > agents.NameMaxLen {
+		return shared.WorkerCreated{}, shared.BadArg("name is too long")
+	}
+	rt := firstNonEmpty(in.Runtime, leaderEff.Runtime, leader.Runtime)
+	if !shared.IsRuntime(rt) {
+		return shared.WorkerCreated{}, shared.BadArg("unsupported runtime " + rt)
+	}
+	roleTemplate := firstNonEmpty(in.RoleTemplate, in.Role, leaderEff.RoleTemplate, shared.RoleTemplateGeneral)
+	niumaCfg := agents.DefaultNiumaConfig(leaderCfg, in)
+	niumaCfg.LeaderID = leaderID
+	niumaCfg.Runtime = rt
+	niumaCfg.RoleTemplate = roleTemplate
+	if in.Model == "" && in.Config == nil {
+		niumaCfg.Model = leaderEff.Model
+	}
+	if verr := agents.Validate(niumaCfg); verr != nil {
+		return shared.WorkerCreated{}, verr
+	}
+	if niumaCfg.DefaultProjectID != "" {
+		if _, ok, err := a.store.GetProject(ctx, niumaCfg.DefaultProjectID); err != nil {
+			return shared.WorkerCreated{}, internal(err)
+		} else if !ok {
+			return shared.WorkerCreated{}, shared.NotFound("project not found")
+		}
+	}
+
+	now := nowString()
+	niumaID := id.New("ag")
+	roomID := id.New("room")
+	rawToken, hash := token.Generate(token.KindAgent)
+	cfgRaw := agents.Encode(niumaCfg)
+
+	niuma := shared.Agent{
+		ID:        niumaID,
+		Role:      shared.RoleNiuma,
+		Name:      name,
+		LeaderID:  leaderID,
+		Status:    shared.AgentCreated,
+		Runtime:   rt,
+		Model:     niumaCfg.Model,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	room := shared.Room{
+		ID:        roomID,
+		Kind:      shared.RoomWork,
+		Title:     leader.Name + " ↔ " + name,
+		Status:    shared.RoomOpen,
+		CreatedAt: now,
+	}
+	members := []shared.RoomMember{
+		{ID: id.New("mbr"), RoomID: roomID, AgentID: leaderID, Role: shared.RoleLeader, DisplayName: leader.Name, JoinedAt: now},
+		{ID: id.New("mbr"), RoomID: roomID, AgentID: niumaID, Role: shared.RoleNiuma, DisplayName: name, JoinedAt: now},
+	}
+	err = a.store.WithTx(ctx, func(q ports.Queries) error {
+		if err := q.CreateAgent(ctx, niuma, string(cfgRaw)); err != nil {
+			return err
+		}
+		if err := q.CreateRoom(ctx, room, members); err != nil {
+			return err
+		}
+		if err := q.ReplaceAgentToken(ctx, niumaID, hash, now); err != nil {
+			return err
+		}
+		return q.InsertAudit(ctx, actorID, "worker.spawn", niumaID,
+			jsonString(map[string]any{"leaderId": leaderID, "roleTemplate": roleTemplate, "runtime": rt}), now)
+	})
+	if err != nil {
+		return shared.WorkerCreated{}, internal(err)
+	}
+	if err := a.writeAgentFile(niuma, rawToken); err != nil {
+		return shared.WorkerCreated{}, internal(err)
+	}
+	if _, err := a.StartAgent(ctx, niumaID); err != nil {
+		// The agent row exists (status error); worker_list shows it so the leader
+		// can retry/stop. Return the runtime error to the caller.
+		return shared.WorkerCreated{}, err
+	}
+	started, _, _ := a.store.GetAgent(ctx, niumaID)
+	started = a.decorateAgent(ctx, started)
+	eff, _, _, _ := a.effectiveConfigFor(ctx, started)
+	a.gitTrigger("onboarding", name)
+	return shared.WorkerCreated{
+		Agent:           started,
+		Token:           rawToken,
+		RoomID:          roomID,
+		Config:          cfgRaw,
+		EffectiveConfig: effectiveConfigJSON(shared.RoleNiuma, eff),
+	}, nil
+}
+
+// ListWorkers lists a leader's niuma with projections (MCP + boss HTTP).
+func (a *App) ListWorkers(ctx context.Context, leaderID, statusFilter string) ([]shared.WorkerSummary, error) {
+	if leaderID == "" {
+		return nil, shared.BadArg("leaderId is required")
+	}
+	if _, found, err := a.store.GetAgent(ctx, leaderID); err != nil {
+		return nil, internal(err)
+	} else if !found {
+		return nil, shared.NotFound("leader not found")
+	}
+	children, err := a.store.AgentsByLeader(ctx, leaderID)
+	if err != nil {
+		return nil, internal(err)
+	}
+	out := make([]shared.WorkerSummary, 0, len(children))
+	for _, child := range children {
+		if child.Role != shared.RoleNiuma {
+			continue
+		}
+		if statusFilter != "" && child.Status != statusFilter {
+			continue
+		}
+		decorated := a.decorateAgent(ctx, child)
+		cfg, _ := a.store.GetAgentConfig(ctx, child.ID)
+		out = append(out, shared.WorkerSummary{
+			Agent:            decorated,
+			RoomID:           decorated.RoomID,
+			Config:           cfg,
+			CurrentTaskID:    decorated.CurrentTaskID,
+			CurrentTaskTitle: decorated.CurrentTaskTitle,
+		})
+	}
+	return out, nil
+}
+
+// WorkerConfigPatch applies a config merge-patch to one niuma (owner-scoped).
+func (a *App) WorkerConfigPatch(ctx context.Context, actorID, niumaID string, patch json.RawMessage) (shared.AgentDetail, error) {
+	actor, found, err := a.store.GetAgent(ctx, actorID)
+	if err != nil {
+		return shared.AgentDetail{}, internal(err)
+	}
+	if !found {
+		return shared.AgentDetail{}, shared.NewError(shared.CodeUnauthorized, "agent not found for token")
+	}
+	if actor.Role != shared.RoleLeader {
+		return shared.AgentDetail{}, shared.ForbiddenTool("worker_config is leader-only")
+	}
+	niuma, found, err := a.store.GetAgent(ctx, niumaID)
+	if err != nil {
+		return shared.AgentDetail{}, internal(err)
+	}
+	if !found || niuma.Role != shared.RoleNiuma {
+		return shared.AgentDetail{}, shared.NotFound("niuma not found")
+	}
+	if niuma.LeaderID != actorID {
+		return shared.AgentDetail{}, shared.Forbidden("niuma belongs to another leader")
+	}
+	var patchObj map[string]json.RawMessage
+	if err := json.Unmarshal(patch, &patchObj); err != nil {
+		return shared.AgentDetail{}, shared.BadArg("config patch must be a JSON object")
+	}
+	before, err := a.store.GetAgentConfig(ctx, niumaID)
+	if err != nil {
+		return shared.AgentDetail{}, internal(err)
+	}
+	after, cerr := agents.MergeConfig(before, patch)
+	if cerr != nil {
+		return shared.AgentDetail{}, cerr
+	}
+	merged, derr := agents.Decode(after)
+	if derr != nil {
+		return shared.AgentDetail{}, derr
+	}
+	if verr := agents.Validate(merged); verr != nil {
+		return shared.AgentDetail{}, verr
+	}
+	now := nowString()
+	newName := niuma.Name
+	if raw, ok := patchObj["name"]; ok {
+		var n string
+		if json.Unmarshal(raw, &n) == nil && strings.TrimSpace(n) != "" {
+			newName = strings.TrimSpace(n)
+		}
+	}
+	newRuntime := firstNonEmpty(merged.Runtime, niuma.Runtime)
+	newModel := merged.Model
+	if !shared.IsRuntime(newRuntime) {
+		return shared.AgentDetail{}, shared.BadArg("unsupported runtime " + newRuntime)
+	}
+	err = a.store.WithTx(ctx, func(q ports.Queries) error {
+		if err := q.PutAgentConfig(ctx, niumaID, string(after), actorID, string(before), string(after), now); err != nil {
+			return err
+		}
+		if newRuntime != niuma.Runtime || newModel != niuma.Model || newName != niuma.Name {
+			if err := q.UpdateAgentRuntimeModel(ctx, niumaID, newRuntime, newModel, now); err != nil {
+				return err
+			}
+			if newName != niuma.Name {
+				if err := q.UpdateAgentName(ctx, niumaID, newName, now); err != nil {
+					return err
+				}
+			}
+		}
+		if room, ok, err := a.teamRoomForAgent(ctx, niumaID); err == nil && ok {
+			if err := q.UpdateRoomMemberDisplayName(ctx, room.ID, niumaID, newName); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return shared.AgentDetail{}, internal(err)
+	}
+	return a.GetAgentDetail(ctx, niumaID)
+}
+
+// WorkerStop stops one niuma owned by the actor (leader).
+func (a *App) WorkerStop(ctx context.Context, actorID, niumaID string) (shared.Agent, error) {
+	actor, found, err := a.store.GetAgent(ctx, actorID)
+	if err != nil {
+		return shared.Agent{}, internal(err)
+	}
+	if !found {
+		return shared.Agent{}, shared.NewError(shared.CodeUnauthorized, "agent not found for token")
+	}
+	if actor.Role != shared.RoleLeader {
+		return shared.Agent{}, shared.ForbiddenTool("worker_stop is leader-only")
+	}
+	niuma, found, err := a.store.GetAgent(ctx, niumaID)
+	if err != nil {
+		return shared.Agent{}, internal(err)
+	}
+	if !found || niuma.Role != shared.RoleNiuma {
+		return shared.Agent{}, shared.NotFound("niuma not found")
+	}
+	if niuma.LeaderID != actorID {
+		return shared.Agent{}, shared.Forbidden("niuma belongs to another leader")
+	}
+	return a.StopAgent(ctx, niumaID)
+}
+
+// ----- tool handlers -----
+
+func toolWorkerSpawn(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var in shared.WorkerCreateInput
+	if derr := decodeArgs(raw, &in); derr != nil {
+		return nil, derr
+	}
+	actor, _, err := a.loadLeaderForActor(ctx, agentID)
+	if err != nil {
+		return nil, err
+	}
+	created, cerr := a.CreateNiuma(ctx, actor.ID, in, agentID)
+	if cerr != nil {
+		return nil, cerr
+	}
+	// Keep the MCP payload compact (<1KB inline cap): full config is available
+	// via worker_list/worker_config; token is returned exactly once.
+	return map[string]any{
+		"agent":  compactAgent(created.Agent),
+		"token":  created.Token,
+		"roomId": created.RoomID,
+	}, nil
+}
+
+// compactAgent strips projection-heavy fields for MCP payloads under 1KB.
+func compactAgent(agent shared.Agent) map[string]any {
+	out := map[string]any{
+		"id": agent.ID, "role": agent.Role, "name": agent.Name, "status": agent.Status,
+		"runtime": agent.Runtime, "model": agent.Model, "roomId": agent.RoomID,
+	}
+	if agent.LeaderID != "" {
+		out["leaderId"] = agent.LeaderID
+	}
+	if agent.CurrentRoomID != "" {
+		out["currentRoomId"] = agent.CurrentRoomID
+	}
+	if agent.CurrentTaskID != "" {
+		out["currentTaskId"] = agent.CurrentTaskID
+		out["currentTaskTitle"] = agent.CurrentTaskTitle
+	}
+	return out
+}
+
+func toolWorkerList(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		Status string `json:"status"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	actor, _, err := a.loadLeaderForActor(ctx, agentID)
+	if err != nil {
+		return nil, err
+	}
+	workers, werr := a.ListWorkers(ctx, actor.ID, args.Status)
+	if werr != nil {
+		return nil, werr
+	}
+	// Compact list payload (effective config fields only, not full Agent projections).
+	items := make([]map[string]any, 0, len(workers))
+	for _, w := range workers {
+		item := map[string]any{"agent": compactAgent(w.Agent)}
+		if w.RoomID != "" {
+			item["roomId"] = w.RoomID
+		}
+		if len(w.Config) > 0 {
+			item["config"] = json.RawMessage(w.Config)
+		}
+		if w.CurrentTaskID != "" {
+			item["currentTaskId"] = w.CurrentTaskID
+			item["currentTaskTitle"] = w.CurrentTaskTitle
+		}
+		items = append(items, item)
+	}
+	return map[string]any{"leaderId": actor.ID, "workers": items}, nil
+}
+
+func toolWorkerStop(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		AgentID string `json:"agentId"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	if strings.TrimSpace(args.AgentID) == "" {
+		return nil, shared.BadArg("agentId is required")
+	}
+	agent, serr := a.WorkerStop(ctx, agentID, args.AgentID)
+	if serr != nil {
+		return nil, serr
+	}
+	agent = a.decorateAgent(ctx, agent)
+	return map[string]any{"agent": agent}, nil
+}
+
+func toolWorkerConfig(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args map[string]json.RawMessage
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	niumaID := strings.TrimSpace(stringField(raw, "agentId"))
+	if niumaID == "" {
+		return nil, shared.BadArg("agentId is required")
+	}
+	delete(args, "agentId")
+	patch, err := json.Marshal(args)
+	if err != nil {
+		return nil, shared.InternalErr("encode config patch")
+	}
+	detail, cerr := a.WorkerConfigPatch(ctx, agentID, niumaID, patch)
+	if cerr != nil {
+		return nil, cerr
+	}
+	// Compact MCP payload (<1KB); full detail is available via GET /agents/{id}.
+	item := map[string]any{"agent": compactAgent(detail.Agent), "config": json.RawMessage(detail.Config)}
+	if detail.RoomID != "" {
+		item["roomId"] = detail.RoomID
+	}
+	return item, nil
+}

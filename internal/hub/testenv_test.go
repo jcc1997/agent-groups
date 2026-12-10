@@ -121,6 +121,8 @@ func newTestEnv(t *testing.T) *testEnv {
 		Version:        "test",
 		MCPURL:         "http://127.0.0.1:4517/mcp",
 		DeliveryWindow: 20 * time.Millisecond,
+		MCPQPS:         10000,
+		ObsEnabled:     true,
 		Knowledge:      files.NewKnowledgeWriter(dir),
 		Boards:         boards.New(dir),
 		Docker:         docker.NewFake(),

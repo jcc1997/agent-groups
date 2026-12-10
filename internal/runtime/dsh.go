@@ -40,11 +40,12 @@ type dshFrame struct {
 
 	OK *bool `json:"ok,omitempty"`
 
-	Event      string         `json:"event,omitempty"`
-	Data       map[string]any `json:"data,omitempty"`
-	Reason     any            `json:"reason,omitempty"`
-	Turn       any            `json:"turn,omitempty"`
-	DurationMs int64          `json:"durationMs,omitempty"`
+	Event       string         `json:"event,omitempty"`
+	Data        map[string]any `json:"data,omitempty"`
+	Traceparent string         `json:"traceparent,omitempty"`
+	Reason      any            `json:"reason,omitempty"`
+	Turn        any            `json:"turn,omitempty"`
+	DurationMs  int64          `json:"durationMs,omitempty"`
 
 	Error *adapterproto.Error `json:"error,omitempty"`
 
@@ -117,9 +118,12 @@ func (s *agentSupervisor) handleDSHFrame(conn *dshConn, frame *dshFrame) bool {
 			s.terminateHost()
 			return true
 		}
+		// Reply ready_result first: the plugin only accepts deliveries after it
+		// has seen ready_result. Wake queued deliveries (attachConn) afterwards so
+		// a deliver cannot race ahead of the acknowledgement.
+		_ = conn.write(&dshFrame{Type: "ready_result", OK: boolPtr(true)})
 		s.attachConn(conn)
 		s.handleReady(frame.SessionID, frame.Resumed, "dsh")
-		_ = conn.write(&dshFrame{Type: "ready_result", OK: boolPtr(true)})
 	case "deliver_result":
 		rep := reply{ok: frame.okValue(), appliedMode: Mode(frame.applied()), degraded: frame.Degraded != nil && *frame.Degraded}
 		if !rep.ok {
@@ -133,11 +137,11 @@ func (s *agentSupervisor) handleDSHFrame(conn *dshConn, frame *dshFrame) bool {
 		}
 		s.completePending(frame.RequestID, rep)
 	case "event":
-		s.handleRuntimeEvent(frame.eventName(), frame.Data, frame)
+		s.handleRuntimeEvent(frame.eventName(), frame.Data, frame, frame.Traceparent)
 	case "fatal":
 		err := errorFromProto(frame.Error)
 		s.log.Error("dsh plugin reported a fatal error", "error", err)
-		s.m.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "error", Error: err.Error()})
+		s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "error", Error: err.Error()})
 		s.recordFatal(err)
 		// Per plugin contract the Host stays alive on fatal; the hub decides.
 		// Restart the Host so the supervision loop can retry/resume.
@@ -178,9 +182,32 @@ func (s *agentSupervisor) sendDSH(ctx context.Context, text string, mode Mode) (
 	if state == StateStopping || state == StateStopped || state == StateCrashed || state == StateSpawning {
 		return "", newError(CodeNotReady, true, "agent %s runtime is %s", s.spec.AgentID, state)
 	}
+	if s.getConn() == nil {
+		// D2 §5: queue deliveries while the plugin is disconnected; bound the
+		// queue and fail with DELIVER_TIMEOUT + status=stalled after the grace.
+		s.mu.Lock()
+		s.queued++
+		queued := s.queued
+		s.mu.Unlock()
+		defer func() {
+			s.mu.Lock()
+			s.queued--
+			s.mu.Unlock()
+		}()
+		if queued > s.m.deps.DSHDisconnectQueueMax {
+			return "", newError(CodeBusy, true, "dsh plugin disconnected and delivery queue is full (%d)", s.m.deps.DSHDisconnectQueueMax)
+		}
+		s.log.Warn("dsh plugin disconnected; queuing delivery", "queued", queued)
+		if err := s.waitForConn(ctx, s.m.deps.DSHReconnectGrace); err != nil {
+			s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "stalled", Error: err.Error()})
+			return "", err
+		}
+		s.log.Info("dsh plugin reconnected; flushing queued delivery", "queued", queued)
+	}
 	rid, ch := s.addPending()
 	defer s.removePending(rid)
-	err := s.writeConnFrame(&dshFrame{Type: "deliver", RequestID: rid, Text: text, Mode: string(mode)})
+	traceparent := traceparentFromContextValue(ctx)
+	err := s.writeConnFrame(&dshFrame{Type: "deliver", RequestID: rid, Text: text, Mode: string(mode), Traceparent: traceparent})
 	if err != nil {
 		return "", err
 	}
@@ -245,6 +272,14 @@ func (s *agentSupervisor) runOnceDSH() error {
 	if err != nil {
 		return err
 	}
+	// Stage 4 remediation lead ruling Q5: probe and pin the DSH minor version;
+	// an incompatible minor is rejected with a structured error (fail fast) so a
+	// profile/MCP-incompatible dsh cannot silently misbehave.
+	version, verr := s.m.dshVersion()
+	if verr != nil {
+		return verr
+	}
+	s.setRuntimeVersion(version)
 	for _, dir := range []string{s.dir, s.workDir, s.dshHome, filepath.Join(s.dshHome, "agents-home")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return newError(CodeSpawnFailed, true, "create agent dir %s: %v", dir, err)
@@ -252,16 +287,19 @@ func (s *agentSupervisor) runOnceDSH() error {
 	}
 	_ = os.Remove(filepath.Join(s.dir, "ready.json")) // stale marker from a previous Host
 	_ = s.writeDSHProfilePatch()
+	if err := s.syncPromptArtifacts(); err != nil {
+		return err
+	}
 
-	logPath := filepath.Join(s.dir, "host.log")
+	logPath := s.m.dshLogPath(s.spec.AgentID)
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
-		return newError(CodeSpawnFailed, true, "open host.log: %v", err)
+		return newError(CodeSpawnFailed, true, "open dsh log: %v", err)
 	}
 	defer func() { _ = logFile.Close() }()
 
 	cmd := exec.Command(dshBin, "--profile", s.m.deps.DSHProfile)
-	cmd.Dir = s.workDir
+	cmd.Dir = s.runtimeCwd()
 	cmd.Env = s.dshEnv()
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
@@ -306,7 +344,8 @@ func (s *agentSupervisor) dshEnv() []string {
 		"AG_AGENT_DIR":       s.dir,
 		"AG_AGENT_TOKEN":     s.token,
 		"AG_PROTOCOL":        strconv.Itoa(adapterproto.Protocol),
-		"AG_CWD":             s.workDir,
+		"AG_CWD":             s.runtimeCwd(),
+		"AG_PROMPT_DIR":      s.promptDir(),
 		"AG_READY_FILE":      filepath.Join(s.dir, "ready.json"),
 		"AG_PLUGIN_LOG":      filepath.Join(s.dir, "plugin.log"),
 		"AG_PLUGIN_QUIET":    "1",
@@ -333,6 +372,30 @@ func (s *agentSupervisor) dshEnv() []string {
 	}
 	if s.m.deps.EmitAssistantText {
 		extra["AG_EMIT_TEXT"] = "1"
+	}
+	// Stage 4 remediation B1/B2: identity/workspace metadata for the DSH plugin
+	// and any future runtime-side prompt handling. The composed prompt itself is
+	// delivered through <DSH_HOME>/AGENTS.md (see syncPromptArtifacts).
+	if s.spec.Role != "" {
+		extra["AG_AGENT_ROLE"] = s.spec.Role
+	}
+	if s.spec.LeaderID != "" {
+		extra["AG_AGENT_LEADER_ID"] = s.spec.LeaderID
+	}
+	if s.spec.RoleTemplate != "" {
+		extra["AG_AGENT_ROLE_TEMPLATE"] = s.spec.RoleTemplate
+	}
+	if s.spec.ProjectID != "" {
+		extra["AG_AGENT_PROJECT_ID"] = s.spec.ProjectID
+	}
+	if s.spec.WorktreePath != "" {
+		extra["AG_AGENT_WORKTREE"] = s.spec.WorktreePath
+	}
+	if s.spec.Branch != "" {
+		extra["AG_AGENT_BRANCH"] = s.spec.Branch
+	}
+	if s.spec.MaxNiuma > 0 {
+		extra["AG_AGENT_MAX_NIUMA"] = strconv.Itoa(s.spec.MaxNiuma)
 	}
 	return sanitizedEnv(extra)
 }
@@ -577,7 +640,7 @@ func hostLogTail(path string) string {
 	if tail == "" {
 		return ""
 	}
-	return " (host.log tail: " + tail + ")"
+	return " (dsh log tail: " + tail + ")"
 }
 
 var secretRe = regexp.MustCompile(`(?i)(sk-[A-Za-z0-9_-]{6,}|aga_[A-Za-z0-9_-]{6,}|agb_[A-Za-z0-9_-]{6,}|bearer\s+[A-Za-z0-9._~+/-]{8,}|token=[^\s&"']+)`)

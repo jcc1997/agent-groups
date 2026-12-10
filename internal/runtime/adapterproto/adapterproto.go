@@ -41,6 +41,14 @@ type Driver interface {
 	Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) error
 }
 
+// Skill is one resolved skill (metadata for audit; the composed prompt already
+// contains the skill text, so it is not injected separately).
+type Skill struct {
+	ID      string `json:"id"`
+	Title   string `json:"title,omitempty"`
+	Content string `json:"content,omitempty"`
+}
+
 // Config is <data>/agents/<id>/adapter-config.json (D2 §4). Adapters may embed
 // it and add runtime-specific optional fields.
 type Config struct {
@@ -62,6 +70,24 @@ type Config struct {
 	// It is deliberately json:"-" so secrets never reach the on-disk
 	// adapter-config.json (D2 §6: secrets only through the process environment).
 	Env map[string]string `json:"-"`
+
+	// ----- Stage 4 remediation (B1/B2): identity / workspace metadata -----
+	Role         string `json:"role,omitempty"`
+	LeaderID     string `json:"leaderId,omitempty"`
+	RoleTemplate string `json:"roleTemplate,omitempty"`
+	ProjectID    string `json:"projectId,omitempty"`
+	WorktreePath string `json:"worktreePath,omitempty"`
+	Branch       string `json:"branch,omitempty"`
+	MaxNiuma     int    `json:"maxNiuma,omitempty"`
+
+	// ----- prompt injection (lead ruling Q1/Q3): app-composed final text -----
+	// SystemPrompt is the FINAL composed instruction text (six layers + skill
+	// texts + guidance + envelope/hard rules). Drivers inject it verbatim:
+	// Claude/Pi --append-system-prompt, Codex developerInstructions. Same-shaped
+	// Cwd/WorktreePath is applied by the driver as the vendor CLI working dir.
+	SystemPrompt string  `json:"-"`
+	Guidance     string  `json:"-"`
+	Skills       []Skill `json:"-"`
 }
 
 // MCP describes the shared HTTP MCP endpoint the runtime should mount (D2 §4).
@@ -120,6 +146,7 @@ type Frame struct {
 	Degraded       *bool           `json:"degraded,omitempty"`
 	Event          string          `json:"event,omitempty"`
 	Data           json.RawMessage `json:"data,omitempty"`
+	Traceparent    string          `json:"traceparent,omitempty"`
 	Error          *Error          `json:"error,omitempty"`
 }
 

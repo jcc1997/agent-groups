@@ -237,7 +237,14 @@ watch(selectedReqId, async (next, previous) => {
                 <div class="task-detail-grid">
                   <span>负责人</span><b>{{ ownerName(task.ownerAgentId) }}</b>
                   <template v-if="task.branch"><span>分支</span><b class="mono">{{ task.branch }}</b></template>
-                  <template v-if="task.mrUrl"><span>MR</span><b class="mono">{{ task.mrUrl }}</b></template>
+                  <template v-if="task.mrUrl">
+                    <span>MR</span>
+                    <b class="mono">
+                      <a v-if="/^https?:\/\//.test(task.mrUrl)" :href="task.mrUrl" target="_blank" rel="noopener noreferrer" class="task-link">{{ task.mrUrl }}</a>
+                      <template v-else>{{ task.mrUrl }}</template>
+                    </b>
+                  </template>
+                  <template v-if="task.worktree"><span>worktree</span><b class="mono">{{ task.worktree }}</b></template>
                   <template v-if="task.updatedAt"><span>更新时间</span><b>{{ task.updatedAt }}</b></template>
                   <template v-if="task.dependsOn"><span>依赖</span><b class="mono">{{ task.dependsOn }}</b></template>
                 </div>

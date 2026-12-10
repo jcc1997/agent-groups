@@ -98,6 +98,17 @@ func (b *Bus) Subscribe(afterID int64, buffer int) (replay []Event, ch <-chan Ev
 	return replay, out, cancel
 }
 
+// OldestID returns the id of the oldest event still in the replay ring (0 when
+// the ring is empty).
+func (b *Bus) OldestID() int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.ring) == 0 {
+		return 0
+	}
+	return b.ring[0].ID
+}
+
 // LastID returns the id of the newest published event.
 func (b *Bus) LastID() int64 {
 	b.mu.Lock()

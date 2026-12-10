@@ -109,7 +109,7 @@ func requireKnowledge(ctx context.Context, a *App, agentID string, leaderOnly bo
 		return shared.Agent{}, err
 	}
 	if leaderOnly && agent.Role != shared.RoleLeader {
-		return shared.Agent{}, shared.Forbidden("this knowledge tool is only allowed for leaders")
+		return shared.Agent{}, shared.ForbiddenTool("this knowledge tool is only allowed for leaders")
 	}
 	if a.knowledge == nil {
 		return shared.Agent{}, shared.InternalErr("knowledge store is not configured")
@@ -414,7 +414,7 @@ func toolBossMemoryAdd(ctx context.Context, a *App, agentID string, raw json.Raw
 		return nil, err
 	}
 	if agent.Role != shared.RoleLeader {
-		return nil, shared.Forbidden("boss_memory_add is only allowed for leaders")
+		return nil, shared.ForbiddenTool("boss_memory_add is only allowed for leaders")
 	}
 	if _, err := a.requireProject(ctx, args.ProjectID); err != nil {
 		return nil, err
@@ -456,7 +456,7 @@ func toolBossMemoryUpdate(ctx context.Context, a *App, agentID string, raw json.
 		return nil, err
 	}
 	if agent.Role != shared.RoleLeader {
-		return nil, shared.Forbidden("boss_memory_update is only allowed for leaders")
+		return nil, shared.ForbiddenTool("boss_memory_update is only allowed for leaders")
 	}
 	memory, found, err := a.store.GetBossMemory(ctx, args.MemoryID)
 	if err != nil {

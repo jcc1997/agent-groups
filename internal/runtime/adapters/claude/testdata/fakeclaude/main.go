@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,6 +36,11 @@ func main() {
 	if len(args) > 0 && (args[0] == "--version" || args[0] == "-v") {
 		fmt.Println("2.1.333 (Claude Code)")
 		return
+	}
+	if path := os.Getenv("FAKE_CLAUDE_DUMP_ARGS"); path != "" {
+		data, _ := json.Marshal(args)
+		_ = os.MkdirAll(filepath.Dir(path), 0o700)
+		_ = os.WriteFile(path, append(data, '\n'), 0o600)
 	}
 	logf("fakeclaude started args=%v", args)
 	resumeID := ""

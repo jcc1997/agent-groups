@@ -159,8 +159,28 @@ type Agent struct {
 	CreatedAt  string `json:"createdAt"`
 	UpdatedAt  string `json:"updatedAt"`
 	ArchivedAt string `json:"archivedAt,omitempty"`
-	// RoomID is filled by list/detail APIs (the leader's permanent direct room).
+	// RoomID is filled by list/detail APIs (leader: direct room; niuma: team room).
 	RoomID string `json:"roomId,omitempty"`
+	// ActiveRoomID/CurrentRoomID are the room_enter active room projections
+	// (currentRoomId is the lead-approved field name; activeRoomId kept as alias).
+	ActiveRoomID  string `json:"activeRoomId,omitempty"`
+	CurrentRoomID string `json:"currentRoomId,omitempty"`
+	// CurrentTaskID/Title are projections of the agent's latest non-terminal task.
+	CurrentTaskID    string `json:"currentTaskId,omitempty"`
+	CurrentTaskTitle string `json:"currentTaskTitle,omitempty"`
+	// EffectiveConfig is the resolved config (projection, read APIs only).
+	EffectiveConfig json.RawMessage `json:"effectiveConfig,omitempty"`
+	// Inherited marks fields currently inherited from the parent layer.
+	Inherited map[string]bool `json:"inherited,omitempty"`
+	// LastTurn is the last runtime turn outcome (D2 §8.1; projection).
+	LastTurn *LastTurn `json:"lastTurn,omitempty"`
+}
+
+// LastTurn is the last turn outcome projected for boss UI / D2 §8.1.
+type LastTurn struct {
+	Status string `json:"status"` // replied|no_reply|deliveredNoReply
+	RoomID string `json:"roomId,omitempty"`
+	At     string `json:"at,omitempty"`
 }
 
 // Room is one room (D4 rooms).
@@ -312,19 +332,107 @@ type RuntimeInfo struct {
 // RuntimeDetection maps runtime name -> detection result.
 type RuntimeDetection map[string]RuntimeInfo
 
-// CreateAgentInput is the POST /api/v1/agents body (M1: leaders only).
+// Role template ids for agents (stage1 17-agent-configuration §1/§10).
+const (
+	RoleTemplateGeneral = "general"
+	RoleTemplateDev     = "dev"
+	RoleTemplateQA      = "qa"
+)
+
+// DefaultMaxNiuma is the platform default team limit (stage1 16 §6/17 §4).
+const DefaultMaxNiuma = 5
+
+// CreateAgentInput is the POST /api/v1/agents body (leader creation).
 type CreateAgentInput struct {
 	Name    string          `json:"name"`
 	Runtime string          `json:"runtime"`
 	Model   string          `json:"model,omitempty"`
 	Config  json.RawMessage `json:"config,omitempty"`
+	// Role/LeaderID allow the boss API to create a niuma (role=niuma + leaderId);
+	// empty role defaults to leader.
+	Role     string `json:"role,omitempty"`
+	LeaderID string `json:"leaderId,omitempty"`
+	// Typed convenience fields merged into Config (stage1 create-leader form).
+	RoleTemplate        string        `json:"roleTemplate,omitempty"`
+	Prompt              string        `json:"prompt,omitempty"`
+	Skills              []string      `json:"skills,omitempty"`
+	CustomSkills        []CustomSkill `json:"customSkills,omitempty"`
+	DefaultProjectID    string        `json:"defaultProjectId,omitempty"`
+	Language            string        `json:"language,omitempty"`
+	MaxNiuma            *int          `json:"maxNiuma,omitempty"`
+	AllowCreateNiuma    *bool         `json:"allowCreateNiuma,omitempty"`
+	InheritLeaderConfig *bool         `json:"inheritLeaderConfig,omitempty"`
+}
+
+// CustomSkill is an agent-defined skill (name + description), stage1 17 §3.
+type CustomSkill struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+// WorkerCreateInput is the worker_spawn / POST /leaders/{id}/workers body.
+type WorkerCreateInput struct {
+	Name         string          `json:"name"`
+	Runtime      string          `json:"runtime,omitempty"`
+	Model        string          `json:"model,omitempty"`
+	RoleTemplate string          `json:"roleTemplate,omitempty"`
+	Role         string          `json:"role,omitempty"` // alias for RoleTemplate (dev|qa|general)
+	ProjectID    string          `json:"projectId,omitempty"`
+	Prompt       string          `json:"prompt,omitempty"`
+	Skills       []string        `json:"skills,omitempty"`
+	CustomSkills []CustomSkill   `json:"customSkills,omitempty"`
+	Inherit      *bool           `json:"inherit,omitempty"`
+	Config       json.RawMessage `json:"config,omitempty"`
+}
+
+// WorkerCreated is the worker_spawn result (token shown once to the leader agent).
+type WorkerCreated struct {
+	Agent  Agent           `json:"agent"`
+	Token  string          `json:"token,omitempty"`
+	RoomID string          `json:"roomId"`
+	Config json.RawMessage `json:"config,omitempty"`
+	// EffectiveConfig is the resolved inherited config for display.
+	EffectiveConfig json.RawMessage `json:"effectiveConfig,omitempty"`
+}
+
+// WorkerSummary is worker_list / boss worker list item.
+type WorkerSummary struct {
+	Agent            Agent           `json:"agent"`
+	RoomID           string          `json:"roomId,omitempty"`
+	Config           json.RawMessage `json:"config,omitempty"`
+	CurrentTaskID    string          `json:"currentTaskId,omitempty"`
+	CurrentTaskTitle string          `json:"currentTaskTitle,omitempty"`
+}
+
+// Subscription is the room_enter active-room pointer (D4 subscriptions row).
+type Subscription struct {
+	AgentID          string `json:"agentId"`
+	MemberID         string `json:"memberId"`
+	RoomID           string `json:"roomId"`
+	State            string `json:"state"`
+	Epoch            int    `json:"epoch"`
+	PreviousRoomID   string `json:"previousRoomId,omitempty"`
+	PreviousMemberID string `json:"previousMemberId,omitempty"`
+	EnteredAt        string `json:"enteredAt"`
+	UpdatedAt        string `json:"updatedAt"`
+}
+
+// TaskNote is one task note (D4 task_notes).
+type TaskNote struct {
+	ID        string `json:"id"`
+	TaskID    string `json:"taskId"`
+	AuthorID  string `json:"authorId"`
+	Text      string `json:"text"`
+	CreatedAt string `json:"createdAt"`
 }
 
 // CreateAgentResult is returned once when an agent is created (token shown once).
 type CreateAgentResult struct {
-	Agent  Agent  `json:"agent"`
-	Token  string `json:"token"`
-	RoomID string `json:"roomId"`
+	Agent           Agent           `json:"agent"`
+	Token           string          `json:"token"`
+	RoomID          string          `json:"roomId"`
+	Config          json.RawMessage `json:"config,omitempty"`
+	EffectiveConfig json.RawMessage `json:"effectiveConfig,omitempty"`
 }
 
 // AgentDetail is GET /api/v1/agents/{id}.
@@ -332,6 +440,13 @@ type AgentDetail struct {
 	Agent  Agent           `json:"agent"`
 	Config json.RawMessage `json:"config,omitempty"`
 	RoomID string          `json:"roomId,omitempty"`
+	// ActiveRoomID mirrors the room_enter active room for the UI.
+	ActiveRoomID string `json:"activeRoomId,omitempty"`
+	// EffectiveConfig/Inherited expose the resolved config + inheritance flags.
+	EffectiveConfig json.RawMessage `json:"effectiveConfig,omitempty"`
+	Inherited       map[string]bool `json:"inherited,omitempty"`
+	// CurrentRoomID is the room_enter active room (top-level convenience).
+	CurrentRoomID string `json:"currentRoomId,omitempty"`
 }
 
 // RoomSummary is room-list entry; RoomDetail adds member data and latest seq.
@@ -370,6 +485,16 @@ type DecisionData struct {
 	Note         string `json:"note,omitempty"`
 }
 
+// ObsMeta is the /meta observability block (D5 / obs-shape §1).
+type ObsMeta struct {
+	Enabled     bool              `json:"enabled"`
+	LogDir      string            `json:"log_dir"`
+	Logs        map[string]string `json:"logs"`
+	TurnsDir    string            `json:"turns_dir"`
+	TracesFile  string            `json:"traces_file"`
+	MetricsFile string            `json:"metrics_file"`
+}
+
 // MetaOutput is GET /api/v1/meta.
 type MetaOutput struct {
 	Version         string            `json:"version"`
@@ -379,6 +504,7 @@ type MetaOutput struct {
 	Logs            map[string]string `json:"logs"`
 	StartedAt       string            `json:"started_at"`
 	Runtimes        RuntimeDetection  `json:"runtimes"`
+	Obs             ObsMeta           `json:"obs"`
 }
 
 // AcceptanceSubmitInput is the acceptance_submit tool arguments (D3 §2.4).

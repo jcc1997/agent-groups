@@ -1,6 +1,15 @@
 import { api } from './client'
-import { asRecord, listOf, pick, pickString } from './normalize'
-import type { Agent, AgentStatus, CreateLeaderInput } from './types'
+import { asRecord, asString, listOf, pick, pickBool, pickNumber, pickString } from './normalize'
+import type {
+  Agent,
+  AgentLastTurn,
+  AgentStatus,
+  CreateAgentInput,
+  CreateLeaderInput,
+  CustomSkill,
+  EffectiveAgentConfig,
+  EffectiveAgentPermissions,
+} from './types'
 import { runtimeDisplayName } from './meta'
 
 const STATUS_MAP: Record<string, AgentStatus> = {
@@ -18,6 +27,10 @@ const STATUS_MAP: Record<string, AgentStatus> = {
   stopped: 'stopped',
   stopped_by_user: 'stopped',
   archived: 'stopped',
+  unreplied: 'unreplied',
+  delivered_no_reply: 'unreplied',
+  deliverednoreply: 'unreplied',
+  no_reply: 'unreplied',
   offline: 'offline',
   disconnected: 'offline',
   stalled: 'stalled',
@@ -35,6 +48,14 @@ function normalizeAgentStatus(raw: string): AgentStatus {
 
 function agentIdCandidates(record: Record<string, unknown>): string {
   return pickString(record, 'id', 'agentId', 'agent_id') ?? ''
+}
+
+function currentTaskOf(record: Record<string, unknown>): string | undefined {
+  const direct =
+    pickString(record, 'currentTaskTitle', 'current_task_title', 'currentTask', 'current_task') ?? undefined
+  if (direct) return direct
+  const task = asRecord(pick(record, 'task', 'currentTask'))
+  return pickString(task, 'title', 'name', 'summary')
 }
 
 function normalizeRuntimeName(record: Record<string, unknown>): string {
@@ -71,6 +92,79 @@ function directRoomIdOf(record: Record<string, unknown>): string | undefined {
   return pickString(record, 'roomId', 'room_id')
 }
 
+function normalizeLastTurn(raw: unknown): AgentLastTurn | undefined {
+  const record = asRecord(raw)
+  const status = pickString(record, 'status', 'state')
+  if (!status) return undefined
+  return {
+    status,
+    at: pickString(record, 'at', 'ts', 'updatedAt', 'updated_at'),
+    roomId: pickString(record, 'roomId', 'room_id'),
+  }
+}
+
+function normalizeCustomSkills(raw: unknown): CustomSkill[] {
+  const list = Array.isArray(raw) ? raw : []
+  const out: CustomSkill[] = []
+  for (const item of list) {
+    if (typeof item === 'string') {
+      if (item.trim()) out.push({ name: item.trim() })
+      continue
+    }
+    const record = asRecord(item)
+    const name = pickString(record, 'name', 'id')
+    if (!name) continue
+    out.push({ name, description: pickString(record, 'description', 'desc') })
+  }
+  return out
+}
+
+export function normalizeEffectiveConfig(raw: unknown): EffectiveAgentConfig | undefined {
+  const record = asRecord(raw)
+  if (!Object.keys(record).length) return undefined
+  const permissionsRecord = asRecord(pick(record, 'permissions'))
+  const bool = (value: unknown): boolean | undefined =>
+    typeof value === 'boolean' ? value : undefined
+  const permissions: EffectiveAgentPermissions = {
+    allowCreateNiuma: bool(pick(permissionsRecord, 'allowCreateNiuma', 'allow_create_niuma')),
+    maxNiuma: pickNumber(permissionsRecord, 'maxNiuma', 'max_niuma'),
+    requireApproval: bool(pick(permissionsRecord, 'requireApproval', 'require_approval', 'dangerousNeedsApproval')),
+    workspaceAccess: bool(pick(permissionsRecord, 'workspaceAccess', 'workspace_access', 'allowWorkspaceOps')),
+    containerAccess: bool(pick(permissionsRecord, 'containerAccess', 'container_access', 'allowContainerOps')),
+    networkAccess: bool(pick(permissionsRecord, 'networkAccess', 'network_access', 'allowNetwork')),
+    allowWorkspaceOps: bool(pick(permissionsRecord, 'allowWorkspaceOps', 'allow_workspace_ops')),
+    allowContainerOps: bool(pick(permissionsRecord, 'allowContainerOps', 'allow_container_ops')),
+    allowNetwork: bool(pick(permissionsRecord, 'allowNetwork', 'allow_network')),
+    dangerousNeedsApproval: bool(pick(permissionsRecord, 'dangerousNeedsApproval', 'dangerous_needs_approval')),
+  }
+  const skills = Array.isArray(record.skills)
+    ? record.skills.map((item) => asString(item)).filter((item): item is string => Boolean(item))
+    : []
+  return {
+    role: pickString(record, 'role'),
+    runtime: pickString(record, 'runtime'),
+    model: pickString(record, 'model'),
+    roleTemplate: pickString(record, 'roleTemplate', 'role_template'),
+    prompt: pickString(record, 'prompt', 'instructions'),
+    skills,
+    customSkills: normalizeCustomSkills(record.customSkills ?? record.custom_skills),
+    permissions,
+    defaultProjectId: pickString(record, 'defaultProjectId', 'default_project_id'),
+    language: pickString(record, 'language'),
+    inheritLeaderConfig: pickBool(record, 'inheritLeaderConfig', 'inherit_leader_config'),
+  }
+}
+
+function normalizeInherited(raw: unknown): Record<string, boolean> | undefined {
+  const record = asRecord(raw)
+  if (!Object.keys(record).length) return undefined
+  const out: Record<string, boolean> = {}
+  for (const [key, value] of Object.entries(record)) {
+    if (typeof value === 'boolean') out[key] = value
+  }
+  return out
+}
+
 export function normalizeAgent(payload: unknown): Agent {
   const record = asRecord(payload)
   const statusRaw = pickString(record, 'status', 'state', 'agentStatus', 'agent_status') ?? ''
@@ -83,40 +177,130 @@ export function normalizeAgent(payload: unknown): Agent {
     status: normalizeAgentStatus(statusRaw),
     statusRaw: statusRaw || 'unknown',
     directRoomId: directRoomIdOf(record),
+    leaderId: pickString(record, 'leaderId', 'leader_id'),
+    currentTask: currentTaskOf(record),
+    currentTaskId: pickString(record, 'currentTaskId', 'current_task_id'),
+    activeRoomId: pickString(record, 'activeRoomId', 'active_room_id'),
+    currentRoomId: pickString(record, 'currentRoomId', 'current_room_id', 'activeRoomId', 'active_room_id'),
+    roomId: pickString(record, 'roomId', 'room_id'),
+    effectiveConfig: normalizeEffectiveConfig(pick(record, 'effectiveConfig', 'effective_config')),
+    inherited: normalizeInherited(pick(record, 'inherited')),
+    lastTurn: normalizeLastTurn(pick(record, 'lastTurn', 'last_turn')),
+    roleTemplate:
+      pickString(record, 'roleTemplate', 'role_template') ??
+      pickString(asRecord(pick(record, 'effectiveConfig', 'effective_config')), 'roleTemplate', 'role_template'),
+    worktree: pickString(record, 'worktree', 'worktreePath', 'worktree_path'),
+    branch: pickString(record, 'branch', 'currentBranch', 'current_branch'),
     workspace:
       pickString(record, 'workspace', 'workspaceDir', 'workspace_dir', 'cwd', 'home', 'workdir') ?? undefined,
     createdAt: pickString(record, 'createdAt', 'created_at'),
   }
 }
 
-function extractAgent(payload: unknown): Agent | undefined {
+export function extractAgent(payload: unknown): Agent | undefined {
   const record = asRecord(payload)
   const candidate = pick(record, 'agent') ?? payload
   const agent = normalizeAgent(candidate)
   return agent.id ? agent : undefined
 }
 
-export async function listAgents(): Promise<Agent[]> {
-  const data = await api.get<unknown>('/agents')
+export interface ListAgentsQuery {
+  leaderId?: string
+  role?: string
+}
+
+export async function listAgents(query: ListAgentsQuery = {}): Promise<Agent[]> {
+  const data = await api.get<unknown>('/agents', {
+    query: { leaderId: query.leaderId, role: query.role },
+  })
   return listOf(data, 'agents', 'items', 'list')
     .map(normalizeAgent)
     .filter((agent) => Boolean(agent.id))
 }
 
 export async function getAgent(id: string): Promise<Agent> {
+  return (await getAgentDetail(id)).agent
+}
+
+export interface AgentDetail {
+  agent: Agent
+  config: Record<string, unknown>
+  effectiveConfig?: EffectiveAgentConfig
+  inherited?: Record<string, boolean>
+  roomId?: string
+  activeRoomId?: string
+  currentRoomId?: string
+  workspace?: string
+  worktree?: string
+  branch?: string
+}
+
+/** GET /api/v1/agents/{id} → {agent, config, roomId, currentRoomId, workspace...}. */
+export async function getAgentDetail(id: string): Promise<AgentDetail> {
   const data = await api.get<unknown>(`/agents/${encodeURIComponent(id)}`)
   const record = asRecord(data)
   const agent = normalizeAgent(pick(record, 'agent') ?? data)
   const roomId = pickString(record, 'roomId', 'room_id')
-  return { ...agent, directRoomId: agent.directRoomId ?? roomId }
+  const currentRoomId = pickString(record, 'currentRoomId', 'current_room_id')
+  const effectiveConfig = normalizeEffectiveConfig(pick(record, 'effectiveConfig', 'effective_config')) ?? agent.effectiveConfig
+  const inherited = normalizeInherited(pick(record, 'inherited')) ?? agent.inherited
+  const activeRoomId = pickString(record, 'activeRoomId', 'active_room_id') ?? agent.activeRoomId
+  const workspace =
+    pickString(record, 'workspace', 'workspaceDir', 'workspace_dir') ?? agent.workspace
+  const worktree = pickString(record, 'worktree', 'worktreePath', 'worktree_path') ?? agent.worktree
+  const branch = pickString(record, 'branch', 'currentBranch', 'current_branch') ?? agent.branch
+  return {
+    agent: {
+      ...agent,
+      directRoomId: agent.role === 'niuma' ? undefined : (agent.directRoomId ?? roomId),
+      currentRoomId: agent.currentRoomId ?? currentRoomId,
+      activeRoomId: agent.activeRoomId ?? activeRoomId,
+      effectiveConfig,
+      inherited,
+      workspace,
+      worktree,
+      branch,
+    },
+    config: asRecord(pick(record, 'config')),
+    effectiveConfig,
+    inherited,
+    roomId,
+    activeRoomId,
+    currentRoomId,
+    workspace,
+    worktree,
+    branch,
+  }
 }
 
-export async function createAgent(input: CreateLeaderInput): Promise<Agent> {
+/** Boss manual retry for an unreplied turn (D2 §8.1; shape pending hub). */
+export async function retryAgent(id: string): Promise<Agent | undefined> {
+  return extractAgent(await api.post<unknown>(`/agents/${encodeURIComponent(id)}/retry`, { timeoutMs: 30_000 }))
+}
+
+export async function createAgent(input: CreateLeaderInput | CreateAgentInput): Promise<Agent> {
   const body: Record<string, unknown> = {
     name: input.name.trim(),
-    runtime: input.runtime,
-    role: 'leader',
   }
+  const extended = input as CreateAgentInput
+  if (input.runtime) body.runtime = input.runtime
+  body.role = extended.role ?? 'leader'
+  if (extended.leaderId) body.leaderId = extended.leaderId
+  if (extended.roleTemplate) body.roleTemplate = extended.roleTemplate
+  if (extended.prompt) body.prompt = extended.prompt
+  if (extended.skills?.length) body.skills = extended.skills
+  if (extended.customSkills?.length) {
+    body.customSkills = extended.customSkills.map((item) =>
+      typeof item === 'string' ? { name: item } : item,
+    )
+  }
+  if (extended.maxNiuma !== undefined) body.maxNiuma = extended.maxNiuma
+  if (extended.allowCreateNiuma !== undefined) body.allowCreateNiuma = extended.allowCreateNiuma
+  if (extended.projectId) body.projectId = extended.projectId
+  else if (extended.defaultProjectId) body.defaultProjectId = extended.defaultProjectId
+  if (extended.language) body.language = extended.language
+  if (extended.inheritLeaderConfig !== undefined) body.inheritLeaderConfig = extended.inheritLeaderConfig
+  if (extended.config) body.config = extended.config
   if (input.model) body.model = input.model
   const data = await api.post<unknown>('/agents', { body, timeoutMs: 30_000 })
   const record = asRecord(data)
@@ -128,12 +312,13 @@ export async function createAgent(input: CreateLeaderInput): Promise<Agent> {
   return {
     id,
     name: input.name.trim(),
-    role: 'leader',
+    role: extended.role ?? 'leader',
+    leaderId: extended.leaderId,
     runtime: runtimeDisplayName(input.runtime),
     model: input.model,
     status: 'idle',
     statusRaw: 'created',
-    directRoomId: roomId,
+    directRoomId: extended.role === 'niuma' ? undefined : roomId,
   }
 }
 

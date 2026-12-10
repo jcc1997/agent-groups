@@ -483,8 +483,8 @@ func TestDriverCodexLifecycle(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(agentDir, "adapter-config.json")); err != nil {
 		t.Fatalf("driver config missing: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(agentDir, "driver.log")); err != nil {
-		t.Fatalf("driver log missing: %v", err)
+	if _, err := os.Stat(filepath.Join(m.LogDir(), "adapter-ag-codex1.log")); err != nil {
+		t.Fatalf("adapter log missing under <data>/logs: %v", err)
 	}
 	// v0.3: no adapter subprocess pid file; the vendor agent process pid is
 	// tracked as agent.pid instead.

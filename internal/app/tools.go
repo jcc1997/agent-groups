@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/rooms"
@@ -99,6 +100,8 @@ func init() {
 	registerKnowledgeTools()
 	registerContainerTools()
 	registerMeetingTools()
+	registerWorkerTools()
+	registerRoomEnterTool()
 }
 
 // ToolSpecs returns the MCP tools in a stable order (D3 §1.5 tools/list).
@@ -120,7 +123,14 @@ func (a *App) ToolSpecs() []ToolSpec {
 	return out
 }
 
+// Defaults from D3 §1.6.
+const (
+	defaultMCPToolTimeout = 30 * time.Second
+	defaultMCPQPS         = 10
+)
+
 // CallTool executes one MCP tool call for the authenticated agent (D3 §1.5).
+// It enforces the per-agent QPS limit (D3 §1.6) and the sync-tool timeout.
 func (a *App) CallTool(ctx context.Context, agentID, name string, args json.RawMessage) (any, error) {
 	def, ok := toolRegistry[name]
 	if !ok {
@@ -129,11 +139,51 @@ func (a *App) CallTool(ctx context.Context, agentID, name string, args json.RawM
 	if agentID == "" {
 		return nil, shared.NewError(shared.CodeUnauthorized, "agent token is not bound to an agent")
 	}
-	data, err := def.handler(ctx, a, agentID, args)
+	if !a.allowToolCall(agentID) {
+		return nil, shared.NewError(shared.CodeRateLimited, "tool call rate limit exceeded (per-agent QPS)").
+			WithRetryable().WithHint("slow down and retry shortly")
+	}
+	timeout := a.mcpToolTimeout
+	if timeout <= 0 {
+		timeout = defaultMCPToolTimeout
+	}
+	toolCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	data, err := def.handler(toolCtx, a, agentID, args)
 	if err != nil {
+		if toolCtx.Err() != nil {
+			return nil, shared.NewError(shared.CodeToolFailed,
+				"tool "+name+" timed out after "+timeout.String()).WithRetryable().
+				WithHint("narrow the request (pagination/range) and retry")
+		}
 		return nil, err
 	}
 	return a.limitToolResult(agentID, name, data), nil
+}
+
+// allowToolCall implements the per-agent sliding-window QPS limit (D3 §1.6).
+func (a *App) allowToolCall(agentID string) bool {
+	limit := a.mcpQPS
+	if limit <= 0 {
+		limit = defaultMCPQPS
+	}
+	now := time.Now()
+	a.rateMu.Lock()
+	defer a.rateMu.Unlock()
+	window := a.rateWindows[agentID]
+	cut := now.Add(-time.Second)
+	kept := window[:0]
+	for _, ts := range window {
+		if ts.After(cut) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) >= limit {
+		a.rateWindows[agentID] = kept
+		return false
+	}
+	a.rateWindows[agentID] = append(kept, now)
+	return true
 }
 
 // ----- shared tool helpers -----
@@ -162,9 +212,25 @@ func decodeArgs(raw json.RawMessage, dst any) *shared.Error {
 // currentRoom resolves the room an agent is currently focused on (direct room
 // for leaders; first joined room otherwise).
 func (a *App) currentRoom(ctx context.Context, agent shared.Agent) (shared.Room, *shared.Error) {
-	if room, ok, err := a.store.DirectRoomForAgent(ctx, agent.ID); err != nil {
+	// room_enter active-room pointer wins (D3 §2.1); fall back to the leader's
+	// direct room and then the first joined room.
+	if sub, ok, err := a.store.GetSubscription(ctx, agent.ID); err != nil {
 		return shared.Room{}, internal(err)
-	} else if ok {
+	} else if ok && sub.RoomID != "" {
+		if room, found, rerr := a.store.GetRoom(ctx, sub.RoomID); rerr != nil {
+			return shared.Room{}, internal(rerr)
+		} else if found {
+			return room, nil
+		}
+	}
+	if agent.Role == shared.RoleLeader {
+		if room, ok, err := a.store.DirectRoomForAgent(ctx, agent.ID); err != nil {
+			return shared.Room{}, internal(err)
+		} else if ok {
+			return room, nil
+		}
+	}
+	if room, ok, err := a.teamRoomForAgent(ctx, agent.ID); err == nil && ok {
 		return room, nil
 	}
 	list, err := a.store.ListRoomsByAgent(ctx, agent.ID)
@@ -217,15 +283,29 @@ func toolWhoAmI(ctx context.Context, a *App, agentID string, _ json.RawMessage) 
 			bossRoomID = direct.ID
 		}
 	}
+	rooms, _ := a.store.ListRoomsByAgent(ctx, agentID)
+	roomList := make([]map[string]any, 0, len(rooms))
+	for _, rr := range rooms {
+		roomList = append(roomList, map[string]any{
+			"roomId": rr.ID, "kind": rr.Kind, "title": rr.Title, "status": rr.Status,
+		})
+	}
+	activeRoomID := room.ID
+	if sub, ok, err := a.store.GetSubscription(ctx, agentID); err == nil && ok {
+		activeRoomID = sub.RoomID
+	}
 	return map[string]any{
-		"agentId":     agent.ID,
-		"role":        agent.Role,
-		"displayName": agent.Name,
-		"roomId":      room.ID,
-		"bossRoomId":  bossRoomID,
-		"runtime":     agent.Runtime,
-		"model":       agent.Model,
-		"status":      agent.Status,
+		"agentId":      agent.ID,
+		"role":         agent.Role,
+		"displayName":  agent.Name,
+		"leaderId":     agent.LeaderID,
+		"roomId":       room.ID,
+		"activeRoomId": activeRoomID,
+		"bossRoomId":   bossRoomID,
+		"rooms":        roomList,
+		"runtime":      agent.Runtime,
+		"model":        agent.Model,
+		"status":       agent.Status,
 	}, nil
 }
 
@@ -434,13 +514,14 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		return nil, internal(err)
 	}
 
+	stripClientScope(createdMsgs, clientRequestID)
 	for _, m := range createdMsgs {
 		a.publish("message.created", map[string]any{"roomId": room.ID, "message": m})
 	}
-	stripClientScope(createdMsgs, clientRequestID)
 	for _, t := range createdTodos {
 		a.publish("todo.created", map[string]any{"todo": t})
 	}
+	a.markTurnVisible(agentID, room.ID)
 	for _, m := range createdMsgs {
 		a.deliverToRoomAgents(ctx, room.ID, agentID, m)
 	}
@@ -519,6 +600,7 @@ func toolNoReply(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		return nil, err
 	}
 	a.audit(ctx, a.store, agentID, "no_reply", "", map[string]any{"reason": args.Reason})
+	a.markTurnNoReply(agentID)
 	return map[string]any{"turnId": id.New("turn"), "marked": "no_reply"}, nil
 }
 

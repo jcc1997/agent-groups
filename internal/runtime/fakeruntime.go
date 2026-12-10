@@ -40,12 +40,14 @@ func (s *agentSupervisor) sendFake(ctx context.Context, text string, mode Mode) 
 		return "", newError(CodeNotReady, true, "agent %s fake runtime is %s", s.spec.AgentID, state)
 	}
 	turn := s.nextFakeTurn()
-	s.handleRuntimeEvent("turn.started", map[string]any{"turn": turn}, nil)
+	traceparent := traceparentFromContextValue(ctx)
+	s.setLastTraceparent(traceparent)
+	s.handleRuntimeEvent("turn.started", map[string]any{"turn": turn}, nil, traceparent)
 	replyText := s.fakeReplyText(text)
 	if err := s.fakeRoomSay(ctx, replyText); err != nil {
 		s.log.Warn("fake runtime could not deliver room_say", "error", err)
 	}
-	s.handleRuntimeEvent("turn.finished", map[string]any{"turn": turn, "reason": "completed"}, nil)
+	s.handleRuntimeEvent("turn.finished", map[string]any{"turn": turn, "reason": "completed"}, nil, traceparent)
 	return mode, nil
 }
 

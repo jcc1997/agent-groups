@@ -47,11 +47,19 @@ type agentSupervisor struct {
 	started    bool
 	prepared   bool
 
-	proc         *os.Process
-	driverIn     io.WriteCloser
-	driverCancel context.CancelFunc
-	conn         *dshConn
-	pending      map[string]chan reply
+	proc            *os.Process
+	driverIn        io.WriteCloser
+	driverCancel    context.CancelFunc
+	runtimeVersion  string
+	lastTraceparent string
+	conn            *dshConn
+	connCh          chan struct{}
+	queued          int
+	pending         map[string]chan reply
+
+	dedupeMu    sync.Mutex
+	dedupe      map[string]cachedDelivery
+	dedupeOrder []string
 
 	readyCh   chan struct{}
 	readyOnce sync.Once
@@ -94,7 +102,198 @@ func newSupervisor(m *Manager, spec AgentSpec) *agentSupervisor {
 		runReadyCh: make(chan struct{}, 1),
 		stopCh:     make(chan struct{}),
 		session:    spec.SessionID,
+		dedupe:     make(map[string]cachedDelivery),
+		connCh:     make(chan struct{}),
 	}
+}
+
+// runtimeCwd returns the working directory the runtime (and the agent's own
+// tools) operate in. Stage 4 remediation B2: when the application bound a
+// project worktree, the runtime uses it; otherwise the legacy per-agent work dir
+// is kept. The runtime never creates/clones worktrees (task-17 owns lifecycle).
+func (s *agentSupervisor) runtimeCwd() string {
+	if path := strings.TrimSpace(s.spec.WorktreePath); path != "" {
+		return path
+	}
+	return s.workDir
+}
+
+// cachedDelivery is one remembered send result for requestId idempotency (lead
+// ruling Q8): a retried delivery with the same requestId must not create a
+// second turn and must return the same applied mode/error.
+type cachedDelivery struct {
+	applied   Mode
+	errCode   string
+	errMsg    string
+	retryable bool
+	hasErr    bool
+}
+
+const requestDedupeCap = 256
+
+// rememberDelivery stores the terminal result of one requestId, bounded to the
+// last requestDedupeCap entries (oldest evicted first).
+func (s *agentSupervisor) rememberDelivery(requestID string, applied Mode, err error) {
+	if requestID == "" {
+		return
+	}
+	entry := cachedDelivery{applied: applied}
+	if err != nil {
+		entry.hasErr = true
+		entry.errCode = CodeOf(err)
+		if entry.errCode == "" {
+			entry.errCode = CodeTurnFailed
+		}
+		entry.errMsg = err.Error()
+		entry.retryable = IsCode(err, CodeDeliverTimeout, CodeTurnFailed, CodeNotReady)
+	}
+	s.dedupeMu.Lock()
+	defer s.dedupeMu.Unlock()
+	if _, exists := s.dedupe[requestID]; exists {
+		return
+	}
+	s.dedupe[requestID] = entry
+	s.dedupeOrder = append(s.dedupeOrder, requestID)
+	for len(s.dedupeOrder) > requestDedupeCap {
+		oldest := s.dedupeOrder[0]
+		s.dedupeOrder = s.dedupeOrder[1:]
+		delete(s.dedupe, oldest)
+	}
+}
+
+// lookupDelivery returns a cached terminal result for requestID.
+func (s *agentSupervisor) lookupDelivery(requestID string) (Mode, error, bool) {
+	if requestID == "" {
+		return "", nil, false
+	}
+	s.dedupeMu.Lock()
+	entry, ok := s.dedupe[requestID]
+	s.dedupeMu.Unlock()
+	if !ok {
+		return "", nil, false
+	}
+	if entry.hasErr {
+		return "", &Error{Code: entry.errCode, Message: entry.errMsg, Retryable: entry.retryable}, true
+	}
+	return entry.applied, nil, true
+}
+
+// sendWithRequestID is Send with caller-provided idempotency key (lead Q8).
+func (s *agentSupervisor) sendWithRequestID(ctx context.Context, text string, mode Mode, requestID string) (Mode, error) {
+	if applied, err, ok := s.lookupDelivery(requestID); ok {
+		s.log.Info("duplicate delivery requestId; returning cached result", "requestId", requestID, "applied", applied)
+		return applied, err
+	}
+	traceparent := s.m.traceparentFromContext(ctx)
+	s.setLastTraceparent(traceparent)
+	spanCtx, span := s.m.startSpan(ctx, "runtime.send", map[string]any{
+		"agent.id":    s.spec.AgentID,
+		"runtime":     s.spec.Runtime,
+		"delivery.id": requestID,
+		"mode":        string(mode),
+	})
+	if spanCtx != nil {
+		ctx = spanCtx
+	}
+	if traceparent != "" {
+		ctx = context.WithValue(ctx, traceparentContextKey{}, traceparent)
+	}
+	applied, err := s.send(ctx, text, mode)
+	endAttrs := map[string]any{
+		"degraded": applied != "" && applied != mode,
+		"outcome":  "ok",
+	}
+	if err != nil {
+		endAttrs["outcome"] = "error"
+		endAttrs["error.code"] = CodeOf(err)
+	}
+	span.End(endAttrs)
+	s.rememberDelivery(requestID, applied, err)
+	return applied, err
+}
+
+// setRuntimeVersion records the vendor runtime version reported by the ready
+// handshake (or probed by the manager for DSH).
+func (s *agentSupervisor) setRuntimeVersion(version string) {
+	version = strings.TrimSpace(version)
+	if version == "" {
+		return
+	}
+	s.mu.Lock()
+	s.runtimeVersion = version
+	s.mu.Unlock()
+}
+
+func (s *agentSupervisor) currentRuntimeVersion() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.runtimeVersion
+}
+
+// setLastTraceparent records the W3C traceparent of the delivery currently being
+// processed; runtime events emitted for that turn are tagged with it so the app
+// can write one trace id in the turn record (obs-shape §3/§4).
+func (s *agentSupervisor) setLastTraceparent(traceparent string) {
+	if traceparent == "" {
+		return
+	}
+	s.mu.Lock()
+	s.lastTraceparent = traceparent
+	s.mu.Unlock()
+}
+
+func (s *agentSupervisor) currentTraceparent() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastTraceparent
+}
+
+// waitForConn blocks until a DSH plugin connection is bound or the grace period
+// expires. Used by sendDSH to queue deliveries while the plugin is disconnected
+// (D2 §5 失败恢复矩阵: 断线期间投递排队).
+func (s *agentSupervisor) waitForConn(ctx context.Context, grace time.Duration) error {
+	if conn := s.getConn(); conn != nil {
+		return nil
+	}
+	timer := time.NewTimer(grace)
+	defer timer.Stop()
+	for {
+		s.mu.Lock()
+		conn := s.conn
+		wait := s.connCh
+		s.mu.Unlock()
+		if conn != nil {
+			return nil
+		}
+		select {
+		case <-wait:
+		case <-timer.C:
+			return newError(CodeDeliverTimeout, true, "dsh plugin did not reconnect within %s", grace)
+		case <-ctx.Done():
+			return newError(CodeDeliverTimeout, true, "delivery cancelled while dsh plugin was disconnected: %v", ctx.Err())
+		case <-s.endedCh:
+			return newError(CodeTurnFailed, true, "runtime exited while waiting for the dsh plugin to reconnect")
+		}
+	}
+}
+
+// emit publishes one normalized event, filling the additive D5 fields
+// (agent id/session/runtime version/traceparent) so the app does not need extra
+// Manager calls when writing turn records.
+func (s *agentSupervisor) emit(ev Event) {
+	if ev.AgentID == "" {
+		ev.AgentID = s.spec.AgentID
+	}
+	if ev.SessionID == "" {
+		ev.SessionID = s.currentSessionID()
+	}
+	if ev.RuntimeVersion == "" {
+		ev.RuntimeVersion = s.currentRuntimeVersion()
+	}
+	if ev.Traceparent == "" {
+		ev.Traceparent = s.currentTraceparent()
+	}
+	s.m.emit(ev)
 }
 
 // start launches the supervisor loop and waits until the runtime is ready.
@@ -152,6 +351,14 @@ func (s *agentSupervisor) run() {
 		}
 		err := s.runOnce()
 		s.failPending(newError(CodeTurnFailed, true, "agent %s runtime exited before acknowledging the request: %v", s.spec.AgentID, err))
+		// Non-retryable contract/compat failures fail fast instead of burning the
+		// restart budget (e.g. an unsupported dsh version, lead ruling Q5).
+		if IsCode(err, CodeRuntimeVersionUnsupported) {
+			s.setState(StateCrashed)
+			s.failReady(err)
+			s.emit(Event{Type: EventFatal, AgentID: s.spec.AgentID, Error: errString(err)})
+			return
+		}
 		if s.isStopping() || s.m.isClosed() {
 			s.setState(StateStopped)
 			return
@@ -175,12 +382,12 @@ func (s *agentSupervisor) run() {
 			s.log.Error("runtime giving up after restart limit", "attempts", attempts, "error", err)
 			s.setState(StateCrashed)
 			s.failReady(fatal)
-			s.m.emit(Event{Type: EventFatal, AgentID: s.spec.AgentID, Error: fatal.Error()})
+			s.emit(Event{Type: EventFatal, AgentID: s.spec.AgentID, Error: fatal.Error()})
 			return
 		}
 		s.log.Warn("runtime crashed; restarting", "attempt", attempts, "backoff", backoff, "error", err)
 		s.setState(StateSpawning)
-		s.m.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "restarting", Error: errString(err)})
+		s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "restarting", Error: errString(err)})
 		timer := time.NewTimer(backoff)
 		select {
 		case <-timer.C:
@@ -294,9 +501,9 @@ func (s *agentSupervisor) handleReady(sessionID string, resumed bool, runtimeNam
 		s.log.Info("runtime resumed session", "runtime", runtimeName, "session", session)
 	}
 	if first {
-		s.m.emit(Event{Type: EventReady, AgentID: s.spec.AgentID, Status: "ready"})
+		s.emit(Event{Type: EventReady, AgentID: s.spec.AgentID, Status: "ready"})
 	} else {
-		s.m.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "ready"})
+		s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "ready"})
 	}
 }
 
@@ -508,7 +715,7 @@ func (s *agentSupervisor) detachConn(conn *dshConn) {
 	conn.close()
 	if !stopping {
 		s.log.Warn("dsh plugin disconnected")
-		s.m.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "disconnected"})
+		s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "disconnected"})
 		s.failPending(newError(CodeDeliverTimeout, true, "dsh plugin disconnected before acknowledging the request (delivery unknown)"))
 	}
 }
@@ -519,6 +726,9 @@ func (s *agentSupervisor) attachConn(conn *dshConn) {
 	s.mu.Lock()
 	old := s.conn
 	s.conn = conn
+	wait := s.connCh
+	s.connCh = make(chan struct{}) // fresh channel for the next outage
+	close(wait)                    // wake deliveries queued during the outage
 	s.mu.Unlock()
 	if old != nil && old != conn {
 		old.close()
@@ -564,7 +774,7 @@ func normalizeEventName(name string) string {
 
 // handleRuntimeEvent maps one normalized runtime event into a Port event. Both
 // the DSH plugin and the adapter processes use the same D2 §1.2.1 shapes.
-func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, flat *dshFrame) {
+func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, flat *dshFrame, traceparent string) {
 	if data == nil {
 		data = map[string]any{}
 	}
@@ -598,6 +808,12 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 		}
 		return ""
 	}
+	if traceparent == "" && flat != nil {
+		traceparent = flat.Traceparent
+	}
+	if traceparent == "" {
+		traceparent = s.currentTraceparent()
+	}
 	turnID := dataString(data, "turnId", "turn")
 	if turnID == "" {
 		turnID = flatString("turnId")
@@ -605,14 +821,14 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 	switch normalizeEventName(name) {
 	case "turn.started":
 		s.setState(StateRunning)
-		s.m.emit(Event{Type: EventTurnStarted, AgentID: s.spec.AgentID, TurnID: turnID})
+		s.emit(Event{Type: EventTurnStarted, AgentID: s.spec.AgentID, TurnID: turnID})
 	case "turn.finished":
 		s.setState(StateIdle)
 		reason := dataString(data, "reason")
 		if reason == "" {
 			reason = flatString("reason")
 		}
-		s.m.emit(Event{Type: EventTurnFinished, AgentID: s.spec.AgentID, TurnID: turnID, Status: reason})
+		s.emit(Event{Type: EventTurnFinished, AgentID: s.spec.AgentID, TurnID: turnID, Status: reason})
 	case "status":
 		status := dataString(data, "status")
 		if status == "" {
@@ -628,7 +844,7 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 		if detail == "" {
 			detail = dataString(data, "message")
 		}
-		s.m.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: status, Error: detail})
+		s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: status, Error: detail})
 	case "text":
 		if !s.m.deps.EmitAssistantText {
 			return // D2 §8: assistant text is off by default
@@ -637,11 +853,11 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 		if text == "" {
 			return
 		}
-		s.m.emit(Event{Type: EventTurnText, AgentID: s.spec.AgentID, TurnID: turnID, Text: text})
+		s.emit(Event{Type: EventTurnText, AgentID: s.spec.AgentID, TurnID: turnID, Text: text})
 	case "error":
 		code := dataString(data, "code")
 		message := dataString(data, "message")
-		s.m.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "error", Error: strings.TrimSpace(code + ": " + message)})
+		s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "error", Error: strings.TrimSpace(code + ": " + message)})
 	default:
 		s.log.Debug("ignoring runtime event", "event", name)
 	}

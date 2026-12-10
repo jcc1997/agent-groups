@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { Agent, ChatMessage, Room } from '../api/types'
 import { errorMessage } from '../api/client'
-import { findDirectRoom, todoLabel } from '../lib/agent'
+import { findDirectRoom, leadersOf, todoLabel } from '../lib/agent'
 import { useAgentsStore } from '../stores/agents'
 import { useEventsStore } from '../stores/events'
 import { useRoomsStore } from '../stores/rooms'
@@ -12,6 +12,7 @@ import { useMetaStore } from '../stores/meta'
 import { useUiStore } from '../stores/ui'
 import { useViewport } from '../lib/useViewport'
 import CreateLeaderDialog from '../components/leader/CreateLeaderDialog.vue'
+import LeaderConfigPanel from '../components/leader/LeaderConfigPanel.vue'
 import LeaderIndex from '../components/leader/LeaderIndex.vue'
 import DirectRoom from '../components/room/DirectRoom.vue'
 import Button from '../components/ui/Button.vue'
@@ -35,16 +36,21 @@ const roomLoading = ref(false)
 const createOpen = ref(false)
 const createSubmitting = ref(false)
 const createError = ref('')
+const configOpen = ref(false)
+const retryingUnreplied = ref(false)
 
 const queryLeader = computed(() => {
   const value = route.query.leader
   return typeof value === 'string' ? value : ''
 })
 
+/** Leader rows only: niuma belong to a leader's team panel, not the top-level list. */
+const leaderAgents = computed<Agent[]>(() => leadersOf(agents.agents))
+
 const selectedId = computed(() => {
   if (queryLeader.value && agents.byId.has(queryLeader.value)) return queryLeader.value
-  if (queryLeader.value) return queryLeader.value
-  return agents.agents[0]?.id ?? ''
+  if (queryLeader.value && leaderAgents.value.some((agent) => agent.id === queryLeader.value)) return queryLeader.value
+  return leaderAgents.value[0]?.id ?? ''
 })
 
 const selectedAgent = computed<Agent | undefined>(() => agents.byId.get(selectedId.value))
@@ -97,12 +103,12 @@ const paneState = computed<'closed' | 'narrow' | 'open' | undefined>(() => {
   // Desktop always shows the full list + room (the Stage 1 focus-collapse
   // states are mobile-only in this Stage 4 shell).
   if (!isMobile.value) return undefined
-  if (!agents.agents.length) return 'closed'
+  if (!leaderAgents.value.length) return 'closed'
   return queryLeader.value ? 'open' : 'narrow'
 })
 
 const headerSub = computed(() => {
-  const count = agents.agents.length
+  const count = leaderAgents.value.length
   if (!count) return '还没有 leader，先创建一个开始协作。'
   const pending = todos.pending.length
   return pending ? `${count} 个 leader · ${pending} 件待处理` : `${count} 个 leader · 暂时不需要你处理`
@@ -147,34 +153,68 @@ async function loadPage(): Promise<void> {
   if (agents.error) pageError.value = agents.error
   void todos.load()
   if (!list.length) return
-  await Promise.all(list.map((agent) => rooms.loadAgentRooms(agent.id)))
-  const target = selectedId.value || list[0]?.id
+  const leaders = leaderAgents.value
+  await Promise.all(leaders.map((agent) => rooms.loadAgentRooms(agent.id)))
+  const target = selectedId.value || leaders[0]?.id
   if (target) await ensureRoom(target, true)
 }
 
 onMounted(async () => {
   await loadPage()
-  if (agents.agents.length && !queryLeader.value && !isMobile.value) {
+  if (leaderAgents.value.length && !queryLeader.value && !isMobile.value) {
     await router.replace({ query: { ...route.query, leader: selectedId.value } })
   }
 })
 
 watch(selectedId, async (next, previous) => {
   if (!next || next === previous) return
+  configOpen.value = false
   await ensureRoom(next, true)
 })
 
-let wasDisconnected = false
-watch(
-  () => events.status,
-  async (status) => {
-    if (status === 'reconnecting' || status === 'offline') wasDisconnected = true
-    if (status === 'live' && wasDisconnected) {
-      wasDisconnected = false
-      await agents.load(true)
-      void todos.load()
-      if (roomId.value) await rooms.syncMessages(roomId.value)
+function openConfig(): void {
+  if (!selectedAgent.value) return
+  configOpen.value = true
+}
+
+function closeConfig(): void {
+  configOpen.value = false
+}
+
+/**
+ * D2 §8.1 boss manual retry = resend the last boss message through the normal
+ * message API (lead ruling Q6); the platform then re-delivers a turn.
+ */
+async function retryUnreplied(): Promise<void> {
+  const agent = selectedAgent.value
+  const room = directRoom.value
+  if (!agent || !room || retryingUnreplied.value) return
+  retryingUnreplied.value = true
+  try {
+    await rooms.loadMessages(room.id, { limit: 100 })
+    const list = rooms.messagesOf(room.id)
+    const lastBoss = [...list]
+      .reverse()
+      .find((message) => (message.author === 'boss' || message.authorName === '你') && message.kind === 'text' && message.text.trim())
+    if (!lastBoss) {
+      ui.toast('没有可重发的上一条消息。', 'error')
+      return
     }
+    const sendError = await rooms.sendText(room.id, lastBoss.text)
+    if (sendError) ui.toast(`重试失败：${sendError}`, 'error')
+    else ui.toast('已重新发送上一条消息，等待 leader 回复')
+  } finally {
+    retryingUnreplied.value = false
+  }
+}
+
+// SSE resync hook (D6 §7.5): after a reconnect, REST catch-up for list/todos/room.
+watch(
+  () => events.resyncEpoch,
+  async () => {
+    await agents.load(true)
+    void todos.load()
+    if (roomId.value) await rooms.syncMessages(roomId.value)
   },
 )
 
@@ -271,6 +311,7 @@ async function retryLoad(): Promise<void> {
   <section class="leader-page">
     <PageHeader title="Leader" :sub="headerSub">
       <template #actions>
+        <Button size="sm" data-testid="leader-config" :disabled="!selectedAgent" :on-click="openConfig">配置 / 团队</Button>
         <Button data-testid="create-leader" :on-click="openCreate">＋ 创建 leader</Button>
       </template>
     </PageHeader>
@@ -300,7 +341,7 @@ async function retryLoad(): Promise<void> {
     <SplitLayout variant="leader" :state="paneState">
       <template #index>
         <LeaderIndex
-          :agents="agents.agents"
+          :agents="leaderAgents"
           :selected-id="selectedId"
           :todos="todos.todos"
           :loading="agents.loading"
@@ -309,8 +350,15 @@ async function retryLoad(): Promise<void> {
         />
       </template>
 
+      <LeaderConfigPanel
+        v-if="configOpen && selectedAgent"
+        :key="`config-${selectedAgent.id}`"
+        :leader="selectedAgent"
+        :on-back="closeConfig"
+      />
+
       <DirectRoom
-        v-if="selectedAgent"
+        v-else-if="selectedAgent"
         :key="selectedAgent.id"
         :agent="selectedAgent"
         :room="directRoom"
@@ -325,6 +373,9 @@ async function retryLoad(): Promise<void> {
         :on-retry-load="retryLoad"
         :on-open-room="openRoom"
         :on-back="isMobile ? backToList : undefined"
+        :on-open-config="openConfig"
+        :on-retry-unreplied="retryUnreplied"
+        :retrying-unreplied="retryingUnreplied"
       />
 
       <div v-else class="leader-room-empty">
