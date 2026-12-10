@@ -21,6 +21,7 @@ import (
 	"agent-groups/internal/infra/docker"
 	"agent-groups/internal/infra/files"
 	"agent-groups/internal/infra/sqlite"
+	"agent-groups/internal/infra/workspace"
 	"agent-groups/internal/platform/config"
 	"agent-groups/internal/platform/token"
 	"agent-groups/internal/runtime"
@@ -126,6 +127,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		Knowledge:      files.NewKnowledgeWriter(dir),
 		Boards:         boards.New(dir),
 		Docker:         docker.NewFake(),
+		Workspace:      workspace.New(dir, nil),
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	a.Start(ctx)
@@ -248,6 +250,12 @@ func (e *testEnv) waitSends(agentID string, n int) []fakeSend {
 }
 
 // readSSEFrame reads one SSE frame (data line) from the stream.
+func contextWithCancel() (context.Context, context.CancelFunc) {
+	return context.WithCancel(context.Background())
+}
+
+func newBufferedReader(resp *http.Response) *bufio.Reader { return bufio.NewReader(resp.Body) }
+
 func readSSEFrame(t *testing.T, br *bufio.Reader, timeout time.Duration) (map[string]any, bool) {
 	t.Helper()
 	type result struct {

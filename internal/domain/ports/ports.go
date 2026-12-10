@@ -156,6 +156,21 @@ type GitCommitter interface {
 	Status() shared.GitStatus
 }
 
+// WorkspaceManager owns project repos and per-agent worktrees (B2).
+type WorkspaceManager interface {
+	Available() bool
+	RepoPath(projectID string) string
+	WorktreePath(projectID, agentID string) string
+	BranchName(agentID string) string
+	EnsureRepo(ctx context.Context, project shared.Project) (path string, created bool, err error)
+	EnsureWorktree(ctx context.Context, projectID, agentID, baseBranch string) (path string, created bool, err error)
+	RemoveWorktree(ctx context.Context, projectID, agentID string) error
+	RemoveProjectWorktrees(ctx context.Context, projectID string) error
+	RepoExists(projectID string) bool
+	BindingExists(projectID, agentID string) bool
+	RepoDirForMount(projectID string) string
+}
+
 // BoardStore persists whiteboard markdown files below
 // <data>/boards/<requirementId> (content truth is markdown, D4 §2.2).
 type BoardStore interface {
@@ -183,6 +198,10 @@ type DockerRunRequest struct {
 	Mode        string // mount|clone
 	Ref         string
 	Ports       []string
+	// Mounts is a list of "host:container" bind mounts (mode=mount).
+	Mounts []string
+	// CloneFrom is the host directory copied into /workspace (mode=clone).
+	CloneFrom string
 }
 
 // DockerExecRequest runs one command in a container (async container_exec).

@@ -28,6 +28,7 @@ import (
 	infradocker "agent-groups/internal/infra/docker"
 	"agent-groups/internal/infra/files"
 	"agent-groups/internal/infra/sqlite"
+	"agent-groups/internal/infra/workspace"
 	"agent-groups/internal/platform/config"
 	"agent-groups/internal/platform/id"
 	"agent-groups/internal/platform/lock"
@@ -175,6 +176,7 @@ func runHub(args []string) error {
 		Boards:         boards.New(dataDir),
 		Docker:         dockerRunner,
 		Git:            committer,
+		Workspace:      workspace.New(dataDir, slog.Default()),
 		ObsEnabled:     cfg.Obs.Enabled,
 		MCPToolTimeout: time.Duration(cfg.MCP.ToolTimeoutMs) * time.Millisecond,
 		MCPQPS:         defaultMCPQPS,

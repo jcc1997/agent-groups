@@ -265,8 +265,11 @@ func truncateTitle(s string) string {
 
 func toolProjectCreate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var args struct {
-		Name        string `json:"name"`
-		Description string `json:"description"`
+		Name            string          `json:"name"`
+		Description     string          `json:"description"`
+		RepoURL         string          `json:"repoUrl"`
+		DefaultBranch   string          `json:"defaultBranch"`
+		ContainerConfig json.RawMessage `json:"containerConfig"`
 	}
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
@@ -283,12 +286,26 @@ func toolProjectCreate(ctx context.Context, a *App, agentID string, raw json.Raw
 	}
 	now := nowString()
 	p := shared.Project{
-		ID:          id.New("proj"),
-		Name:        strings.TrimSpace(args.Name),
-		Description: args.Description,
-		Status:      shared.ProjectActive,
-		CreatedAt:   now,
-		UpdatedAt:   now,
+		ID:              id.New("proj"),
+		Name:            strings.TrimSpace(args.Name),
+		Description:     args.Description,
+		RepoURL:         strings.TrimSpace(args.RepoURL),
+		DefaultBranch:   strings.TrimSpace(args.DefaultBranch),
+		Status:          shared.ProjectActive,
+		ContainerConfig: "{}",
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}
+	if len(args.ContainerConfig) > 0 {
+		if !json.Valid(args.ContainerConfig) {
+			return nil, shared.BadArg("containerConfig must be a JSON object")
+		}
+		p.ContainerConfig = string(args.ContainerConfig)
+	}
+	// Create the base repo first (clone when repo_url set, otherwise git init).
+	if err := a.ensureProjectRepo(ctx, p); err != nil {
+		return nil, shared.NewError(shared.CodeToolFailed, err.Error()).
+			WithHint("workspace needs git in PATH; a project cannot be created without its repo")
 	}
 	if err := a.store.CreateProject(ctx, p); err != nil {
 		return nil, internal(err)
@@ -366,6 +383,11 @@ func toolProjectUpdate(ctx context.Context, a *App, agentID string, raw json.Raw
 	p.UpdatedAt = nowString()
 	if err := a.store.UpdateProject(ctx, p); err != nil {
 		return nil, internal(err)
+	}
+	if p.Status == shared.ProjectArchived && a.workspace != nil {
+		if err := a.workspace.RemoveProjectWorktrees(ctx, p.ID); err != nil {
+			a.log.Warn("remove project worktrees failed", "projectId", p.ID, "error", err)
+		}
 	}
 	return p, nil
 }
@@ -734,6 +756,9 @@ func toolTaskAssign(ctx context.Context, a *App, agentID string, raw json.RawMes
 	task.UpdatedAt = now
 	if err := a.store.UpdateTask(ctx, task); err != nil {
 		return nil, internal(err)
+	}
+	if binding := a.ensureTaskOwnerWorkspace(ctx, owner, task.RequirementID); binding != nil {
+		task.WorkspaceHint = binding.Path
 	}
 	a.audit(ctx, a.store, agentID, "task.assign", task.ID, map[string]any{"ownerAgentId": owner})
 	return task, nil

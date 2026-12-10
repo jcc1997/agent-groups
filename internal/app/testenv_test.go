@@ -13,6 +13,7 @@ import (
 	"agent-groups/internal/infra/docker"
 	"agent-groups/internal/infra/files"
 	"agent-groups/internal/infra/sqlite"
+	"agent-groups/internal/infra/workspace"
 	"agent-groups/internal/platform/config"
 	"agent-groups/internal/runtime"
 )
@@ -130,6 +131,7 @@ func newAppEnvOpts(t *testing.T, mutate func(*Deps)) *appEnv {
 		Knowledge:      files.NewKnowledgeWriter(dir),
 		Boards:         boards.New(dir),
 		Docker:         fakeDocker,
+		Workspace:      workspace.New(dir, nil),
 		MCPQPS:         10000, // keep unit tests above the production 10 QPS limit
 	}
 	if mutate != nil {

@@ -79,12 +79,34 @@ export const useAgentsStore = defineStore('agents', () => {
     }
   }
 
-  /** SSE `agent.status`: {agentId,status} or a full agent object. */
+  /**
+   * SSE `agent.status`: {agent, reason} or {agentId,status}. `reason` carries the
+   * D2 §8.1 turn outcome (replied | no_reply | deliveredNoReply); the agent
+   * payload from the hub is the base projection, so merge the outcome locally.
+   */
   function applyStatusEvent(data: Record<string, unknown>): void {
+    const reason = pickString(data, 'reason') ?? ''
+    const outcome =
+      reason === 'deliveredNoReply'
+        ? 'deliveredNoReply'
+        : reason === 'no_reply'
+          ? 'no_reply'
+          : reason === 'replied'
+            ? 'replied'
+            : undefined
     const candidate = pick(data, 'agent')
     if (candidate && typeof candidate === 'object') {
       const agent = normalizeAgent(candidate)
-      if (agent.id) upsert(agent)
+      if (!agent.id) return
+      const existing = byId.value.get(agent.id)
+      if (outcome && !agent.lastTurn) {
+        agent.lastTurn = {
+          status: outcome,
+          roomId: agent.currentRoomId ?? existing?.currentRoomId,
+          at: new Date().toISOString(),
+        }
+      }
+      upsert({ ...existing, ...agent })
       return
     }
     const id = pickString(data, 'agentId', 'agent_id', 'id')
@@ -92,7 +114,16 @@ export const useAgentsStore = defineStore('agents', () => {
     const statusRaw = pickString(data, 'status', 'state') ?? ''
     const existing = byId.value.get(id)
     const agent = normalizeAgent({ ...asRecord(existing), id, status: statusRaw })
-    upsert({ ...agent, ...(existing ?? {}), id, status: agent.status, statusRaw })
+    upsert({
+      ...existing,
+      ...agent,
+      id,
+      status: agent.status,
+      statusRaw,
+      ...(outcome
+        ? { lastTurn: { status: outcome, roomId: agent.currentRoomId ?? existing?.currentRoomId, at: new Date().toISOString() } }
+        : {}),
+    })
   }
 
   function reset(): void {

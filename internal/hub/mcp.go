@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"agent-groups/internal/domain/shared"
-	"agent-groups/internal/platform/id"
 )
 
 const mcpProtocolVersion = "2025-06-18"

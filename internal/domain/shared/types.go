@@ -174,6 +174,15 @@ type Agent struct {
 	Inherited map[string]bool `json:"inherited,omitempty"`
 	// LastTurn is the last runtime turn outcome (D2 §8.1; projection).
 	LastTurn *LastTurn `json:"lastTurn,omitempty"`
+	// Workspace is the agent's project worktree binding (B2 projection).
+	Workspace *WorkspaceBinding `json:"workspace,omitempty"`
+}
+
+// WorkspaceBinding is one agent's project worktree binding (B2).
+type WorkspaceBinding struct {
+	ProjectID string `json:"projectId"`
+	Path      string `json:"path"`
+	Branch    string `json:"branch"`
 }
 
 // LastTurn is the last turn outcome projected for boss UI / D2 §8.1.
@@ -268,6 +277,8 @@ type Project struct {
 	Name            string `json:"name"`
 	Description     string `json:"description"`
 	Status          string `json:"status"`
+	RepoURL         string `json:"repoUrl,omitempty"`
+	DefaultBranch   string `json:"defaultBranch,omitempty"`
 	ContainerConfig string `json:"containerConfig"`
 	CreatedAt       string `json:"createdAt"`
 	UpdatedAt       string `json:"updatedAt"`
@@ -447,6 +458,10 @@ type AgentDetail struct {
 	Inherited       map[string]bool `json:"inherited,omitempty"`
 	// CurrentRoomID is the room_enter active room (top-level convenience).
 	CurrentRoomID string `json:"currentRoomId,omitempty"`
+	// Workspace/Worktree/Branch expose the B2 worktree binding (top-level).
+	Workspace *WorkspaceBinding `json:"workspace,omitempty"`
+	Worktree  string            `json:"worktree,omitempty"`
+	Branch    string            `json:"branch,omitempty"`
 }
 
 // RoomSummary is room-list entry; RoomDetail adds member data and latest seq.

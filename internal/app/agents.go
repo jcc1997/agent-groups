@@ -106,6 +106,11 @@ func (a *App) GetAgentDetail(ctx context.Context, agentID string) (shared.AgentD
 	agent = a.decorateAgent(ctx, agent)
 	detail := shared.AgentDetail{Agent: agent, Config: cfg, RoomID: agent.RoomID,
 		ActiveRoomID: agent.ActiveRoomID, CurrentRoomID: agent.CurrentRoomID}
+	if binding, wt, branch := a.worktreeProjection(ctx, agent); binding != nil {
+		detail.Workspace = binding
+		detail.Worktree = wt
+		detail.Branch = branch
+	}
 	if agent.EffectiveConfig != nil {
 		detail.EffectiveConfig = agent.EffectiveConfig
 		detail.Inherited = agent.Inherited
@@ -129,6 +134,11 @@ func (a *App) StartAgent(ctx context.Context, agentID string) (shared.Agent, err
 		return agent, nil
 	}
 
+	if _, werr := a.ensureAgentWorkspaceForStart(ctx, agent); werr != nil {
+		_ = a.store.UpdateAgentStatus(ctx, agentID, shared.AgentError, "", nowString())
+		a.publishAgentStatus(ctx, agentID, "workspace failed")
+		return shared.Agent{}, werr
+	}
 	spec, serr := a.buildAgentSpec(ctx, agent)
 	if serr != nil {
 		return shared.Agent{}, serr

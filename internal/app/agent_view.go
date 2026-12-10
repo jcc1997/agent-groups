@@ -158,6 +158,9 @@ func effectiveConfigJSON(role string, eff agents.Effective) json.RawMessage {
 		"defaultProjectId": eff.DefaultProjectID,
 		"language":         eff.Language,
 	}
+	if eff.Workspace != nil {
+		payload["workspace"] = eff.Workspace
+	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return json.RawMessage("{}")
@@ -239,6 +242,9 @@ func (a *App) decorateAgent(ctx context.Context, agent shared.Agent) shared.Agen
 	if lt := a.lastTurn(agent.ID); lt != nil {
 		agent.LastTurn = lt
 	}
+	if eff.Workspace != nil {
+		agent.Workspace = eff.Workspace
+	}
 	return agent
 }
 
@@ -275,6 +281,10 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 	provider := stringField(rawCfg, "provider")
 	permissionMode := stringField(rawCfg, "permissionMode")
 
+	worktreePath, branch := "", ""
+	if eff.Workspace != nil {
+		worktreePath, branch = eff.Workspace.Path, eff.Workspace.Branch
+	}
 	skillIDs := eff.SkillIDs()
 	skillsJSON, _ := json.Marshal(skillIDs)
 	env := map[string]string{
@@ -287,6 +297,12 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 		"AG_AGENT_GUIDANCE":      agents.RoleGuidance(agent.Role),
 		"AG_AGENT_SKILLS":        string(skillsJSON),
 		"AG_AGENT_LANGUAGE":      eff.Language,
+	}
+	if worktreePath != "" {
+		env["AG_AGENT_WORKTREE"] = worktreePath
+	}
+	if branch != "" {
+		env["AG_AGENT_BRANCH"] = branch
 	}
 	if agent.Role == shared.RoleNiuma {
 		env["AG_AGENT_LEADER_ID"] = agent.LeaderID
@@ -310,6 +326,8 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 		MCPURL:         a.mcpURL,
 		TokenEnv:       "AG_AGENT_TOKEN",
 		Env:            env,
+		WorktreePath:   worktreePath,
+		Branch:         branch,
 		// B1 identity/team + resolved prompt (runtime injects; A+B contract).
 		Role:         agent.Role,
 		LeaderID:     agent.LeaderID,

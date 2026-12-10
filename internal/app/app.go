@@ -30,6 +30,7 @@ type Deps struct {
 	Boards    ports.BoardStore
 	Docker    ports.DockerRunner
 	Git       ports.GitCommitter
+	Workspace ports.WorkspaceManager
 	DataDir   string
 	Version   string
 	MCPURL    string
@@ -124,6 +125,7 @@ func New(d Deps) *App {
 		boards:         d.Boards,
 		docker:         d.Docker,
 		git:            d.Git,
+		workspace:      d.Workspace,
 		buildSem:       make(chan struct{}, 1),
 		execSem:        make(chan struct{}, 2),
 		idem:           map[string]string{},
