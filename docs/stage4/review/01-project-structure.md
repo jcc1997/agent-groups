@@ -55,13 +55,35 @@
 
 ## 4. 依赖方向与规则
 
-```
-cmd → hub → app → domain
-                  ↳ ports（接口）
-infra → ports（实现）         platform ← 所有层（工具库）
-runtime → ports（RuntimePort 实现，被 app 调用）
-hub → app；hub 不直接访问 infra
-domain → shared/platform；domain 不依赖 app/infra/hub/runtime
+```mermaid
+graph TD
+  CMD["cmd/agent-groups<br/>入口 / 装配 / 生命周期"]
+  HUB["internal/hub<br/>HTTP API · SSE · MCP · 静态 SPA"]
+  APP["internal/app<br/>用例编排 · 工具注册/执行 · 投递调度"]
+  DOM["internal/domain/*<br/>业务规则（agents/rooms/delivery/todos/work/knowledge/whiteboard）"]
+  PORTS["internal/domain/ports<br/>端口接口（Store/RuntimeDetector/…）"]
+  SHARED["internal/domain/shared<br/>共享类型 / 错误码"]
+  INFRA["internal/infra/*<br/>端口实现（sqlite/files/boards/autogit/docker/detect）"]
+  RT["internal/runtime<br/>RuntimePort 实现（manager/supervisor/driver/DSH）"]
+  PLAT["internal/platform<br/>config · events · id · token"]
+
+  CMD --> HUB
+  HUB --> APP
+  APP --> DOM
+  APP --> PORTS
+  APP --> RT
+  APP --> PLAT
+  DOM --> SHARED
+  DOM --> PORTS
+  DOM --> PLAT
+  INFRA --> PORTS
+  INFRA --> PLAT
+  RT --> PLAT
+  HUB --> PLAT
+
+  HUB -. "禁止：直接访问 infra" .-> INFRA
+  DOM -. "禁止：反向依赖 app/hub/infra/runtime" .-> APP
+  INFRA -. "禁止：依赖 hub" .-> HUB
 ```
 
 - 允许：`app → domain/ports/shared/platform/runtime`；`hub → app/events/static`；`infra → ports/domain/shared/platform`；`runtime → adapterproto/adapters/platform`；

@@ -6,13 +6,13 @@
 
 ## 1. 构建链
 
-```
-make build
- ├─ make web:
- │   1) cd web && pnpm install --frozen-lockfile
- │   2) pnpm build（vue-tsc + vite build → web/dist）
- │   3) 复制 web/dist/* → internal/hub/webdist/files/（保留 .gitkeep）
- └─ go build -ldflags "-X main.version=<VERSION>" -o bin/agent-groups ./cmd/agent-groups
+```mermaid
+flowchart LR
+  A["web/ 源码"] --> B["pnpm install --frozen-lockfile"]
+  B --> C["pnpm build<br/>vue-tsc + vite → web/dist"]
+  C --> D["复制到<br/>internal/hub/webdist/files"]
+  D --> E["go:embed all:files<br/>（internal/hub/webdist/embed.go）"]
+  E --> F["go build -ldflags -X main.version<br/>→ bin/agent-groups（单二进制）"]
 ```
 
 - `internal/hub/webdist/embed.go` 用 `//go:embed all:files` 把前端嵌进二进制；

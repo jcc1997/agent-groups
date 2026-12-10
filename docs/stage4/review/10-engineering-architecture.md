@@ -20,6 +20,37 @@ cmd → hub → app → domain（+ ports/shared）
 | infra → ports/shared/platform | domain → app/infra/hub/runtime | `go list -deps ./internal/domain/... \| grep -E 'internal/(app\|infra\|hub\|runtime)'`（空） |
 | runtime → platform/adapters | 跨 domain 包互相 import | 人工检查 domain 目录 import（只允许 shared/ports） |
 
+```mermaid
+graph LR
+  subgraph 入口层
+    CMD["cmd/agent-groups"]
+    HUB["internal/hub"]
+  end
+  subgraph 应用层
+    APP["internal/app"]
+  end
+  subgraph 业务层
+    DOM["internal/domain/*"]
+    PORTS["internal/domain/ports"]
+    SHARED["internal/domain/shared"]
+  end
+  subgraph 实现层
+    INFRA["internal/infra/*"]
+    RT["internal/runtime"]
+  end
+  subgraph 底座
+    PLAT["internal/platform"]
+  end
+  CMD --> HUB --> APP
+  APP --> DOM & PORTS & RT & PLAT
+  DOM --> SHARED & PORTS & PLAT
+  INFRA --> PORTS & PLAT
+  RT --> PLAT
+  HUB --> PLAT
+  HUB -. "禁止直接依赖" .-> INFRA
+  DOM -. "禁止反向依赖" .-> APP
+```
+
 - domain 内不 import 其他 domain 包；跨域共享放 `domain/shared`（DTO/枚举）或 `domain/ports`（接口）；
 - 应用层编排跨域用例（例：验收裁决 = rooms + todos + work + agents + knowledge 的 app 编排），见 §6。
 
