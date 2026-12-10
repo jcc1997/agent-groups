@@ -478,15 +478,23 @@ func TestNoticeInboxAndDeliveredMerge(t *testing.T) {
 		t.Fatalf("delivery envelope = %+v, want merged notice", sends)
 	}
 
-	list, toolErr := env.callTool(agentID, "notice_list", map[string]any{})
-	if toolErr != nil {
-		t.Fatalf("notice_list: %v", toolErr)
+	var notice map[string]any
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		list, toolErr := env.callTool(agentID, "notice_list", map[string]any{})
+		if toolErr != nil {
+			t.Fatalf("notice_list: %v", toolErr)
+		}
+		notices := list.(map[string]any)["notices"].([]any)
+		if len(notices) != 1 {
+			t.Fatalf("notices = %v", notices)
+		}
+		notice = notices[0].(map[string]any)
+		if notice["status"] == shared.NoticeDelivered {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
-	notices := list.(map[string]any)["notices"].([]any)
-	if len(notices) != 1 {
-		t.Fatalf("notices = %v", notices)
-	}
-	notice := notices[0].(map[string]any)
 	if notice["kind"] != "approval.resolved" || notice["status"] != shared.NoticeDelivered {
 		t.Fatalf("notice = %v", notice)
 	}
