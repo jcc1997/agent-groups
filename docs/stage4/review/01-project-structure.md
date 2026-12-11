@@ -23,6 +23,7 @@
 | `web/` | Vue 3 + TS + Vite 前端（开发时 Vite，构建产物嵌入二进制） |
 | `plugins/dsh/` | DSH Host Node 插件（控制面：hello/ready/deliver/event/cancel/resume） |
 | `test/e2e/` | Playwright E2E（E1–E10）+ hub 启停 harness |
+| `scripts/` | 开发期脚本：`dev.sh`（Vite HMR + hub 热重载；数据在 `.dev/`） |
 | `docs/` | 产品/设计/交付文档（guide、stage1–4、review） |
 | `mvp/` | 冻结的 MVP（只读参考，不参与构建） |
 
@@ -30,7 +31,7 @@
 
 | 包 | 关键内容 | 职责 |
 |---|---|---|
-| `cmd/agent-groups` | `main.go`：`run`/`runHub`/`resolveDataDir`/`ensureBossToken`/`setupLogging` | 装配与生命周期 |
+| `cmd/agent-groups` | `main.go`：`run`/`runHub`/`resolveDataDir`/`resolveWebDir`/`ensureBossToken`/`setupLogging` | 装配与生命周期 |
 | `internal/app` | `app.go`（App/Deps/New/Start/Shutdown/Meta）、`agents.go`、`rooms.go`、`delivery.go`、`runtime_events.go`、`tools*.go`、`admin.go`、`containers.go`、`knowledge_tools.go`、`whiteboard_tools.go`、`meetings.go` | 跨域编排 + 工具面 + 投递 |
 | `internal/domain/agents` | `agents.go`（配置合并/校验） | agents 域规则 |
 | `internal/domain/rooms` | `rooms.go`（房间/消息/挂号规则） | rooms 域规则 |
@@ -205,5 +206,6 @@ graph TD
 - `internal/infra/sqlite/schema_v3.sql`：`projects.repo_url/default_branch`；`internal/domain/agents/skills/*.md`（go:embed 内置技能文本）；`internal/domain/agents/config.go`（继承/校验）；
 - 新测试：`team_test.go`、`workspace_test.go`、`hardening_test.go`、`obs_records_test.go`、`b7_smoke_test.go`、`driver_integration_test.go` 等；
 - E2E：`test/e2e/tests/{10-embedded-spa,11-migration-upgrade,12-team,13-team-ui,14-obs,15-admin-requirements}.spec.mjs`；Makefile 增加 `check/e2e/lint/fmt-check/web-check`。
+- 开发环（2026-12-11）：`scripts/dev.sh` + Makefile `dev`/`dev-hub`；hub 新增 `--web-dir`（磁盘直出 SPA，dev-only）与 `cmd/agent-groups/main_test.go`；`internal/hub/static.go` 的 `distFS()` 在嵌入产物与磁盘目录间切换。
 
 模块映射补充：`internal/platform/obs`、`internal/platform/lock` → `12-shared-platform.md`；`internal/infra/workspace`、`internal/app/workspace.go` → `domains/25-domain-workspace.md`；`internal/app/team.go`、`agent_view.go` → `domains/24-domain-agents.md` + flows/31。

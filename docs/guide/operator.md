@@ -31,6 +31,18 @@ nohup ./bin/agent-groups --data-dir ./data >> ./data/stdout.log 2>&1 &
 - 首次启动会生成 `config.toml`、初始化 `hub.db`，并打印**一次性 boss token URL**；之后启动不再打印 token（见 §4）；
 - 停止：前台 `Ctrl+C`；后台 `kill <pid>`（SIGTERM 优雅退出）。
 
+### 2.1 开发模式（Vite HMR + 热重载）
+
+```bash
+make dev        # Vite :5180 + hub :4517（改 .go 自动重建重启）
+make dev-hub    # 只起 hub（热重载），不开 Vite
+```
+
+- 实现：`scripts/dev.sh` 用 0.5s 轮询 `cmd/`、`internal/**/*.go` 的 mtime，变化后 `go build` 并重启 hub；构建失败保留旧进程；
+- 开发数据目录固定 `./.dev/data`（`DEV_DATA_DIR` 可覆盖），与 `make run` 的 `./data` 隔离；
+- 开发界面走 `http://127.0.0.1:5180/`（`DEV_WEB_PORT` 可覆盖），Vite 代理 `/api/v1`、`/events`；token 只在 hub 首次启动打印，浏览器 sessionStorage 丢了就重置 `.dev/data`；
+- 不开 Vite、只想验证构建产物时：`./bin/agent-groups --data-dir ./.dev/data --web-dir ./web/dist`（`--web-dir` 仅开发用；默认加载编译期 `go:embed` 的 SPA，不存在时返回 503 `WEB_NOT_BUILT`）。
+
 ## 3. 数据目录
 
 ```text

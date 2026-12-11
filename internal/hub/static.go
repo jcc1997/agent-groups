@@ -3,15 +3,26 @@ package hub
 import (
 	"io/fs"
 	"net/http"
+	"os"
 	"path"
 	"strings"
 
 	"agent-groups/internal/hub/webdist"
 )
 
-// handleStatic serves the embedded SPA build (mounted on the method-agnostic
-// "/" catch-all so Go 1.22's ServeMux does not conflict with method+path API
-// patterns; the GET/HEAD check happens here).
+// distFS returns the SPA filesystem: an operator-supplied directory in dev
+// (`--web-dir`), otherwise the build embedded at compile time.
+func (s *Server) distFS() (fs.FS, error) {
+	if s.webDir != "" {
+		return os.DirFS(s.webDir), nil
+	}
+	return webdist.FS()
+}
+
+// handleStatic serves the SPA (embedded build by default, or --web-dir in
+// development), mounted on the method-agnostic "/" catch-all so Go 1.22's
+// ServeMux does not conflict with method+path API patterns; the GET/HEAD check
+// happens here.
 func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
@@ -20,7 +31,7 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	dist, err := webdist.FS()
+	dist, err := s.distFS()
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
 			"ok":    false,
@@ -82,9 +93,10 @@ func newSPAHandler(dist fs.FS) http.Handler {
 	})
 }
 
-// attachStatic wires the embedded SPA as the fallback for non-API GET routes.
+// attachStatic wires the SPA (embedded or --web-dir) as the fallback for
+// non-API GET routes.
 func (s *Server) attachStatic(mux *http.ServeMux) {
-	dist, err := webdist.FS()
+	dist, err := s.distFS()
 	if err != nil {
 		s.log.Warn("web build not embedded", "error", err)
 		return

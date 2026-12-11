@@ -208,3 +208,4 @@ Stage 4 是**内部开发、不发布**：没有外部用户、不需要发版�
 - **真机验证**：Claude/Codex 真实回合 PASS，Docker mount/clone PASS；DSH 需 model/provider 与凭据、Pi 无 CLI/凭据（外部阻塞，见 `docs/stage4/remediation/real-smoke.md`）。真机集成测试仍默认 skip（`AG_RUN_*`），不进 CI。
 - **错误码位置**：§8 写的 `internal/platform/errcode` 实际为 `internal/domain/shared/errors.go`（`shared.Code*`），以代码为准。
 - **前端**：仍无前端单测（D6 §7.7），E2E 覆盖页面；测试门禁不引入前端单测。
+- **开发模式落地**（2026-12-11）：§7.2 的 "`pnpm dev` + Vite 代理" 之外补了后端热重载——`make dev`（`scripts/dev.sh`）并行起 Vite 5180 与 hub 4517，轮询 `cmd/`、`internal/*.go` 自动重建重启；`make dev-hub` 只起后端；hub 支持 `--web-dir` 从磁盘直出 `web/dist`（dev-only，默认仍 embed）。

@@ -37,6 +37,9 @@ docs/stage2/spike/s2/hub/hub
 # Go build output
 bin/
 
+# Development loop scratch space (make dev)
+.dev/
+
 # Stage 4 E2E artifacts
 test/e2e/.tmp/
 test/e2e/test-results/

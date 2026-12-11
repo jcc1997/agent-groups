@@ -72,11 +72,16 @@ func runHub(args []string) error {
 	dataDirFlag := fs.String("data-dir", "", "data directory (default $AG_HOME or ~/.agent-groups)")
 	hostFlag := fs.String("host", "", "override server.host")
 	portFlag := fs.Int("port", 0, "override server.port")
+	webDirFlag := fs.String("web-dir", "", "serve the SPA from this directory instead of the embedded build (development only)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
 	dataDir, err := resolveDataDir(*dataDirFlag)
+	if err != nil {
+		return err
+	}
+	webDir, err := resolveWebDir(*webDirFlag)
 	if err != nil {
 		return err
 	}
@@ -221,7 +226,7 @@ func runHub(args []string) error {
 	if tracer != nil {
 		committer.SetTracer(autogitTracerAdapter{tracer: tracer})
 	}
-	srv := hub.New(hub.Deps{Config: cfg, App: application, DataDir: dataDir, Version: version, Logger: slog.Default(), Tracer: tracer})
+	srv := hub.New(hub.Deps{Config: cfg, App: application, DataDir: dataDir, WebDir: webDir, Version: version, Logger: slog.Default(), Tracer: tracer})
 	httpSrv := &http.Server{
 		Addr:              addr,
 		Handler:           srv.Handler(),
@@ -233,6 +238,9 @@ func runHub(args []string) error {
 
 	fmt.Printf("agent-groups %s listening at http://%s\n", version, addr)
 	fmt.Printf("MCP endpoint: %s\n", mcpURL)
+	if webDir != "" {
+		fmt.Printf("web UI: serving %s (dev --web-dir, compiled-in build ignored)\n", webDir)
+	}
 	if rawBossToken != "" {
 		fmt.Printf("open: http://%s/?token=%s\n", addr, rawBossToken)
 		fmt.Println("(boss token is shown only once; keep it safe)")
@@ -251,6 +259,31 @@ func runHub(args []string) error {
 		}
 		return fmt.Errorf("http serve: %w", err)
 	}
+}
+
+// resolveWebDir validates the optional `--web-dir` escape hatch used in
+// development to serve web/dist straight from disk (Vite HMR is the usual dev
+// path; this keeps `go run` usable without `make web`). Production builds keep
+// serving the embedded SPA.
+func resolveWebDir(flagValue string) (string, error) {
+	if flagValue == "" {
+		return "", nil
+	}
+	abs, err := filepath.Abs(flagValue)
+	if err != nil {
+		return "", fmt.Errorf("resolve web dir: %w", err)
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return "", fmt.Errorf("web dir %s: %w", abs, err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("web dir %s is not a directory", abs)
+	}
+	if _, err := os.Stat(filepath.Join(abs, "index.html")); err != nil {
+		return "", fmt.Errorf("web dir %s has no index.html (run `make web` or `pnpm build` first): %w", abs, err)
+	}
+	return abs, nil
 }
 
 func resolveDataDir(flagValue string) (string, error) {

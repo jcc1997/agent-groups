@@ -7,8 +7,8 @@ const HUB = process.env.AG_HUB_ORIGIN ?? `http://127.0.0.1:${process.env.E2E_HUB
 
 // Dev server proxies the boss API (including the SSE stream under /api/v1/events)
 // to the local hub. The production build is served by the hub itself (go:embed).
-// Port + strictPort are fixed so the Playwright E2E harness (D6 §5.2) can rely
-// on a single dev URL.
+// 5173 is the default for a plain `pnpm dev`; `make dev` passes its own port
+// (DEV_WEB_PORT, default 5180) and the Playwright harness passes 5273.
 export default defineConfig({
   plugins: [vue()],
   server: {

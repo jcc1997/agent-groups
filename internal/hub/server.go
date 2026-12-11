@@ -29,6 +29,11 @@ type Deps struct {
 	Config  config.Config
 	App     *app.App
 	DataDir string
+	// WebDir, when set, serves the SPA from this directory on every request
+	// instead of the embedded build. Development only (`--web-dir`): it lets a
+	// hub started with `go run` serve `web/dist` without re-embedding, or stay
+	// unused entirely while Vite serves the UI with HMR.
+	WebDir  string
 	Version string
 	Logger  *slog.Logger
 	Tracer  *obs.Tracer
@@ -39,6 +44,7 @@ type Server struct {
 	cfg       config.Config
 	app       *app.App
 	dataDir   string
+	webDir    string
 	version   string
 	startedAt time.Time
 	log       *slog.Logger
@@ -58,6 +64,7 @@ func New(d Deps) *Server {
 		cfg:       d.Config,
 		app:       d.App,
 		dataDir:   d.DataDir,
+		webDir:    d.WebDir,
 		version:   d.Version,
 		startedAt: time.Now().UTC(),
 		log:       logger,

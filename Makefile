@@ -1,4 +1,4 @@
-.PHONY: build web test fmt run clean check lint fmt-check web-check e2e
+.PHONY: build web test fmt run dev dev-hub clean check lint fmt-check web-check e2e
 
 VERSION ?= 0.1.0-dev
 
@@ -38,6 +38,16 @@ e2e: build
 
 run: build
 	./bin/agent-groups hub --data-dir ./data
+
+# Development loop: Vite HMR for the SPA plus a hub that rebuilds and restarts
+# on Go changes (`.dev/` is gitignored; data goes to `.dev/data`).
+dev:
+	./scripts/dev.sh
+
+# Backend only: hot-reloaded hub, no Vite (open the page served by the hub, or
+# your own frontend build via `--web-dir`).
+dev-hub:
+	./scripts/dev.sh --hub-only
 
 clean:
 	rm -rf bin

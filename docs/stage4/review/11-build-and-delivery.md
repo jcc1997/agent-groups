@@ -100,3 +100,18 @@ flowchart LR
 - DB 迁移到 **v3**（`schema_v3.sql`：projects.repo_url/default_branch）；迁移前会写 `hub.db.bak`（0600）并做 WAL checkpoint；
 - 运行时新增 `obs/`（traces/metrics）、`logs/turns/`、`logs/{adapter,dsh}-<agent>.log`、`<data>/.lock`；
 - 已知构建/环境注意：Docker Desktop 下数据目录须在共享路径（默认 `~/.agent-groups` 可以；`/tmp` 下 mount 会空）；`make build` 仍是唯一正确构建方式（裸 `go build` 无 SPA）。
+
+## 9. 开发期工作流（2026-12-11）
+
+生产构建链不变；新增一条与 `make build` 解耦的本地开发环：
+
+| 入口 | 行为 |
+|---|---|
+| `make dev` → `scripts/dev.sh` | 并行起 Vite `127.0.0.1:5180`（HMR；`DEV_WEB_PORT` 可覆盖）与 hub `127.0.0.1:4517`；轮询 `cmd/`、`internal/**/*.go`（0.5s），变更后 `go build` 并重启 hub；构建失败保留旧进程 |
+| `make dev-hub` | 只起 hub（同样热重载）；适合配合 `--web-dir` 或纯 API 调试 |
+| `--web-dir <dir>` | hub 启动参数：静态 SPA 从磁盘目录读取（要求 `index.html`），默认仍读 `go:embed`；不改变生产二进制行为 |
+
+- 开发数据目录 `.dev/data`（已 gitignore），与 `make run` 的 `./data` 隔离；
+- `scripts/dev.sh` 不做 `pnpm build`/`make web`，前端由 Vite 提供，后端构建不再依赖前端产物；
+- token 仍只在 hub 首次启动打印；开发界面 origin 是 5180（避开本机 5173 常见的占用），需把打印 URL 的端口换过去（sessionStorage 丢失则重置 `.dev/data`）；
+- `make build` 每次都会重建前端，**不要**在 Go 热循环里用它；`make dev` 直接 `go build`。

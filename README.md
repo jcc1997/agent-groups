@@ -58,6 +58,22 @@ make run        # 构建后以 ./data 启动
 cd test/e2e && E2E_HUB_PORT=45990 npx playwright test
 ```
 
+## 开发期（Vite HMR + 后端热重载）
+
+```bash
+make dev        # Vite :5180（前端 HMR）+ hub :4517（改 .go 自动重建重启）
+make dev-hub    # 只起 hub，热重载同上；不开 Vite
+```
+
+- 浏览器开发时访问 `http://127.0.0.1:5180/`：Vite 把 `/api/v1`、`/events` 代理到 hub，前端改动即时生效（端口冲突时用 `DEV_WEB_PORT` 覆盖）；
+- 后端改动（`cmd/`、`internal/**/*.go`）由 `scripts/dev.sh` 每 0.5s 轮询检测，自动 `go build` 并重启 hub；构建失败时保留上一个 hub 进程，只打印错误；
+- 开发数据目录是 `./.dev/data`（已 gitignore），首次启动会打印一次性 `?token=` URL；把它换到 5180 端口（或复制 token 参数）即可登录开发界面；
+- 不想开 Vite 时，可用 `--web-dir` 让 hub 从磁盘直出 SPA（默认仍用 `go:embed` 的生产产物）：
+
+```bash
+./bin/agent-groups --data-dir ./.dev/data --web-dir ./web/dist
+```
+
 ## 数据与配置
 
 - 默认数据目录：`--data-dir` > `$AG_HOME` > `~/.agent-groups`；目录 0700、配置/DB 0600；
