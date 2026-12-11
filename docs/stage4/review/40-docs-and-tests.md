@@ -6,7 +6,7 @@
 
 ## 0. 摘要（当前事实）
 
-- **文档**：`docs/stage4/review/` 23 篇均已对齐 `1ffed9a`；D2/D3/D4/D5 已追加 **As-built 增补**（实现与设计差异以增补为准）；`docs/stage4/remediation/`（audit ×3、gap-register、obs-shape、real-smoke）是整改证据层；`docs/guide/` 内容已更新到 team/workspace/config/obs，但仍缺版本头。
+- **文档**：`docs/stage4/review/` 24 篇均已对齐 `1ffed9a`；D2/D3/D4/D5 已追加 **As-built 增补**（实现与设计差异以增补为准）；`docs/stage4/remediation/`（audit ×3、gap-register、obs-shape、real-smoke）是整改证据层；`docs/guide/` 内容已更新到 team/workspace/config/obs，但仍缺版本头。
 - **单元测试**：37 个 Go `*_test.go`（2 个纯 helper）＋ 1 个 DSH 插件 JS 协议测试；**165 个 Go 测试函数 + 1 个 TestMain**；新增 team/workspace/hardening/obs/maintenance/B7 单测；真机集成测试默认 skip。
 - **E2E**：15 个 spec 文件 / **16 个用例** = E1–E10 + T1（内嵌 SPA）+ T2（团队 API）+ T2-UI（团队 UI）+ T3（v1→v3 迁移）+ T4-OBS（trace/turn/metrics）+ T4-ADMIN（需求 admin/配置回滚/FTS）；`test/e2e/test-results/.last-run.json` = passed。
 - **门禁**：本地 `make check`（gofmt/vet + `go test ./...` + 前端 typecheck）与 `make e2e`（build + Playwright）；**无远端 CI runner**；`-race` 未进门禁（仅 README 手工记录）。
@@ -44,7 +44,7 @@
 - **logs.hub 已落地**：`internal/platform/obs/setup.go:Setup` 用 `io.MultiWriter` 同时写 rotating `<data>/logs/hub.log` 与 stderr（D5 §12.2、guide §10 一致）；旧 review 稿「/meta 只声明路径、无写入者」判断已过时；
 - **SSE resync**：`internal/hub/sse.go` 在 Last-Event-ID 过旧时发合成 `system.notice{reason:"resync"}`（无 id），D3 §11.4 已回写；前端 `stores/events.ts` 据此 REST 补拉；
 - **DB 现状**：迁移 v1→v2→v3（v3 为 project repo binding），28 张表（27 普通 + kb_fts）；`migrations_test.go` 覆盖 latest/FTS/幂等/split；E2E T3 用 v1 fixture 升到 v3；
-- **review 目录**：23 篇 header 均为 `1ffed9a`（含 README）；本目录相对链接解析 **0 broken**；`docs/README.md` 已收录 `stage4/review/`；
+- **review 目录**：24 篇 header 均为 `1ffed9a`（含 README；`flows/38` 为 2026-12-11 补写，header 仍标代码基线 `1ffed9a`）；本目录相对链接解析 **0 broken**；`docs/README.md` 已收录 `stage4/review/`；
 - **门禁可执行**：`make check` = `fmt-check + go vet + go test ./... + web pnpm typecheck`；`make e2e` = `build`（web + go 单二进制）+ `E2E_HUB_PORT=45990 npx playwright test`；E2E 最近一次 `.last-run.json = passed`（0 failed）；
 - **真实能力**：B7 `real-smoke.md` 记录 Claude/Codex 真机回合 PASS、真实 docker 镜像构建与 mount/clone PASS；DSH 因缺 provider 凭据 fail-fast（`RUNTIME_CONFIG_REQUIRED`）、Pi 无 CLI/凭据（外部阻塞）。
 

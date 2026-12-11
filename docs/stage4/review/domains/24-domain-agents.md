@@ -9,15 +9,15 @@
 
 做什么：
 - **agent 生命周期**：创建 leader（同时建常驻直聊房、agent token、agent config、审计、自动 git trigger）、启动（spawn runtime 并等 ready）、停止、列表/详情、配置 merge-patch；状态由 domain 状态机约束（`internal/domain/agents/agents.go:CanTransition`）。
-- **agent 配置**：`agent_configs.config` JSON + 版本 + 变更审计（before/after）；default 为 `{role,runtime,model}`（`internal/app/agents.go:CreateLeader`），PATCH 为 JSON merge-patch（`agents.MergeConfig`）。
+- **agent 配置**：`agent_configs.config` JSON + 版本 + 变更审计（before/after）；default 含 `role/runtime/model/roleTemplate/permissions/language`（`agents.DefaultLeaderConfig`），PATCH 为 JSON merge-patch（`agents.MergeConfig`）。
+- **提示词 / skill（B1–B3）**：内置 8 个 skill 目录（`internal/domain/agents/skills/*.md`，`go:embed`）+ `customSkills` 元数据；app 组合六层 `FinalInstructions`，runtime 落盘并注入（DSH `AGENTS.md`、Claude/Pi `--append-system-prompt`、Codex `developerInstructions`）。详见 [flows/38](../flows/38-flow-prompt-skill.md)。
 - **agent token**：每 agent 一把 MCP token；DB 只存 SHA-256 哈希（`access_tokens.kind=agent`、`agent_id` 绑定），明文写入 `agents/<id>/agent.json`（0600）供启动时通过 env 注入 runtime（`internal/app/agents.go:writeAgentFile/readAgentToken`）。
 - **hub 内 runtime 层**（v0.3 核心）：每 agent 一个 supervisor 管理 runtime 生命周期（spawn/ready/send/cancel/stop/事件归一化/退避重启/session resume/孤儿回收）；DSH 走 hub 内 unix socket 控制面 + `dsh` agent 进程内插件；codex/claude/pi 走 hub 内 driver goroutine（io.Pipe 帧）+ 外部 vendor CLI（agent 进程）；`fake` 为 dev/E2E 的进程内 runtime。
 - **状态投影**：runtime 统一事件（ready/turn.started/turn.finished/status/fatal）→ `agents.StatusFromRuntimeEvent` → DB `agents.status`/`session_id` + SSE `agent.status`（`internal/app/runtime_events.go:handleRuntimeEvent`）。
 
 不做什么：
-- 不实现 niuma 的创建/配置/停止工具（D3 `worker_spawn/worker_list/worker_stop/worker_config` 未实现，见第 9 节）；本域只有 leader 的 HTTP 创建入口，`niuma` 仅作为 DB 角色与 `stopNiuma` 的遍历对象。
-- 不实现提示词/skills 管理（D1 该域职责含“提示词/skills”，代码无任何 prompt/skills 逻辑；DSH 插件 `plugins/dsh/index.js` 仅 `inject=['agents']` 做控制面）。
-- 不实现配置继承顺序（niuma > leader > 角色模板 > 平台默认）；只有单 agent 配置。
+- 不做原生 skill 发现/CRUD/版本化：skill 内容编译期 embed，`customSkills` 仅 name/description；提示词由 app 组合，DSH 插件不注册 systemPrompt/skill（详见 §11）。
+- 不做运行中配置热更：PATCH 只改 config/审计，下一回合仍用旧 AgentSpec，下次 spawn 生效。
 - 不做 agent 删除/归档 API（`archived` 状态只有状态机定义）。
 - 不直接写房间消息/投递（分别见 21 rooms、22 delivery）；不决定验收后需求关闭（34）。
 - 不提供通用 shell/文件工具（工具面边界见 35 batch 文档；agent 的 cwd 边界 = `<data>/agents/<id>/work`）。
@@ -37,6 +37,10 @@
 | 启动 runtime | `internal/app/agents.go:StartAgent` → `runtime.Manager.Spawn` | agents.status=starting→idle、session_id；`agents/<id>/work`、pid/日志 | `POST /api/v1/agents/{id}/start` |
 | 停止 runtime | `internal/app/agents.go:StopAgent` → `runtime.Manager.Stop` | agents.status=stopped | `POST /api/v1/agents/{id}/stop` |
 | 配置 merge-patch | `internal/app/agents.go:UpdateAgentConfig`、`agents.MergeConfig` | agent_configs（version+1）、agent_config_audits、agents.runtime/model | `PATCH /api/v1/agents/{id}/config` |
+| skill 目录 / 校验 / 继承 | `agents.BuiltinSkills`/`SkillContent`/`ValidateSkillIDs`/`EffectiveLeader`/`EffectiveNiuma` | `internal/domain/agents/skills/*.md`（embed）；config.skills/customSkills | 创建 + PATCH 校验；`GET /agents/{id}` effectiveConfig |
+| 六层提示词组合 | `agents.FinalInstructions` + `internal/app/agent_view.go:buildAgentSpec` | `AgentSpec.SystemPrompt`；`AG_AGENT_SYSTEM_PROMPT/SKILLS` env | 内部（app 组合） |
+| 注入与 prompt 产物 | `internal/runtime/prompt.go:syncPromptArtifacts/syncDSHInstructions`；`adapters/{claude,pi,codex}` | `<agentDir>/prompt/{system.md,skills.json,meta.json}`、`dsh-home/AGENTS.md` | 内部（runtime 注入） |
+| Skills 编辑 UI | `web/src/components/leader/LeaderConfigPanel.vue`（Skills 区/preset/customSkills） | config PATCH | UI |
 | 状态机规则 | `internal/domain/agents/agents.go:ValidStatus/CanTransition` | — | — |
 | runtime 事件→状态 | `internal/app/runtime_events.go:consumeRuntimeEvents/handleRuntimeEvent` | agents.status/session_id；SSE `agent.status` | `GET /api/v1/events` |
 | 统一 runtime 端口 | `internal/runtime/port.go`（Port/AgentSpec/Event/Mode） | — | 内部（app 调 Port） |
@@ -140,13 +144,13 @@ stateDiagram-v2
 - `internal/runtime/adapters/{codex,claude,pi}/*_test.go`：驱动契约（ready/send/steer/cancel/stop、resume、缺失二进制、UNSUPPORTED_MODE 等）。
 - 环境门控真机测试：`TestRealDSHControlPlaneAndMCP`、`TestRealDriverClaude`、`TestRealDriverCodex`（默认 skip）。
 - E2E：`test/e2e/tests/01-setup-and-chat.spec.mjs`（E1 创建 leader 并自动 start）、`09-restart.spec.mjs`（重启后 schema/数据完好；agent 仍存在但未见 resume 断言）。
-- 缺口：`internal/domain/agents` 无独立单测（规则经 app/hub 用例间接覆盖）；无 agent 配置继承/worker/`archived` 测试（功能未实现）；runtime 事件通道丢弃/背压下状态漂移无测试。
+- 缺口：worker 生命周期、`archived` 无专项测试（`archived` 未使用）；runtime 事件通道丢弃/背压下状态漂移无测试；Leader 配置页 Skills 编辑无 E2E。
 
 ## 9. 设计 vs 实现偏差
 
-1. **niuma 管理工具缺失**：D3 §2.1 团队工具 `worker_spawn/worker_list/worker_stop/worker_config` 未实现，代码无任何 niuma 创建路径；`stopNiuma` 只能停 DB 已存在的 niuma（而当前无 niuma 写入路径，实际为空操作）。待核对是否 Stage 5。
-2. **提示词/skills 未实现**：D1 §3.1 定义 agents 域管“提示词/skills”，实现仅 config JSON 的 role/runtime/model 等键，无 prompt/skill 装载；DSH 插件不注册 systemPrompt（`plugins/dsh/index.js:inject=['agents']`）。
-3. **配置继承未实现**：D1 §3.2 要求 `niuma > leader > 角色模板 > 平台默认`，实现只有单 agent config + 硬编码默认 `{role,runtime,model}`（`internal/app/agents.go:CreateLeader`）。
+1. **niuma 管理工具已实现（原偏差关闭，B8）**：`internal/app/team.go` 提供 `worker_spawn/worker_list/worker_stop/worker_config`，niuma 创建后立即启动、团队房间隔离、验收通过统一停止。仍无 agent 删除/归档 API（见 #5）。
+2. **提示词/skills 已实现（原偏差关闭，B1–B3）**：`agents.FinalInstructions` 六层组合 + 8 个内置 skill embed + `customSkills` 元数据；app 组合、runtime 注入（DSH `AGENTS.md`、Claude/Pi `--append-system-prompt`、Codex `developerInstructions`）。剩余边界是“不做原生 skill 发现/CRUD/版本化”（D2 as-built 已登记；详见 §11 与 [flows/38](../flows/38-flow-prompt-skill.md)）。
+3. **配置继承已实现（原偏差关闭，B1/B3）**：`agents.EffectiveLeader/EffectiveNiuma`（平台默认 → 角色模板 → leader → niuma）+ app 的 `inheritedFlags` 投影；skills 按 id 并集、customSkills 追加。仍无运行中热更（见 #4）。
 4. **配置生效时机**：`UpdateAgentConfig` 注释“下一次对话生效”，但实现只改 DB/config，不重启/不重配运行中的 runtime；实际要等下一次 `StartAgent`/`Spawn` 才生效（待核对产品语义）。
 5. **`stalled`/`archived` 事实未使用**：状态机与 DDL 有，但无写入者/无归档 API；`ListAgents` 不隐藏 archived。
 6. **READY_TIMEOUT 语义与 D2 §1.2 规则 5 有差异**：Spawn 超时返回 `READY_TIMEOUT` 并 stop supervisor（由 app 置 error），不会在 manager 内部“kill+重试 N 次”；退避重启只发生在 `runOnce` 返回（agent 进程退出/driver 失败）之后（`supervisor.go:run`）。D2 §2 的“READY_TIMEOUT kill+retry；超限 error”目前只对进程退出路径成立。
@@ -170,6 +174,48 @@ stateDiagram-v2
 - **DSH 首次启动成本**：插件安装/`dsh plugin add` 在 ready 前执行，首次可能数十秒并受 pnpm/网络影响；失败会进入退避重启，最终 error（需要明确的操作指引）。
 - **fake runtime 仅 E2E**：`AG_E2E_FAKE_RUNTIME=1` 才在 `/meta` 暴露 fake；生产误设可创建假 agent，需在发布文档中强调（见 30 review 疑点）。
 
+## 11. 提示词与 skill 管理（B1–B3 落地）
+
+### 11.1 目录与内容
+
+- 内置 skill 固定 8 个，顺序由 `agents.BuiltinSkills` 定义：`platform-model`、`boss-alignment`、`team-delivery`、`task-execution`、`git-workflow`、`requirement-design`、`team-roles`、`review-practice`；
+- 正文在 `internal/domain/agents/skills/<id>.md`，`//go:embed skills/*.md` 进二进制；`agents.SkillContent` 把首行 `# 标题` 拆成 title，其余为 content；改内容/新增 skill 必须改代码并重新构建；
+- 没有 skill 文件存储、上传、市场、版本化或启用/停用开关。
+
+### 11.2 选择、校验与继承
+
+- `Config.Skills []string` 是 built-in id 列表；`agents.Validate` → `ValidateSkillIDs` 在创建与 PATCH 时拒绝未知 id（`BAD_ARG`，报错带合法 id 列表）；
+- `Config.CustomSkills []{name,description}` 只存元数据，不校验长度/空名（UI 会清空行；渲染时 `FinalInstructions` 跳过空 name）；
+- 继承：`agents.EffectiveLeader` / `EffectiveNiuma` 按“平台默认 → 角色模板 → leader → niuma”逐层套用；`skills` 用 `unionSkills` 按 id 去重，`customSkills` 直接追加；`inheritLeaderConfig=false` 时 niuma 不继承 leader 层；
+- 读投影：`app.agent_view.go:effectiveConfigJSON` 输出 `skills`（id 数组）与 `customSkills`；`inheritedFlags` 标出仍在继承的字段，供 UI 显示“继承自 leader/平台默认”。
+
+### 11.3 编辑通道与生效时机
+
+- UI：`web/src/components/leader/LeaderConfigPanel.vue` 的 Skills 区（勾选内置、按 roleTemplate 一键 preset、增删 custom skill 行）→ `PATCH /api/v1/agents/{id}/config`；
+- 后端：`app.UpdateAgentConfig`（merge-patch → `Decode` → `Validate`）→ 事务写 `agent_configs`（version+1）与 `agent_config_audits`（before/after）；
+- 生效：`StartAgent` → `buildAgentSpec` 读当前 config 组合 prompt；运行中的 agent 不重启、不换 prompt，下一回合仍用旧 AgentSpec，直到 stop/start 或下次 spawn。
+
+### 11.4 六层提示词
+
+`agents.FinalInstructions` 的固定顺序：
+
+1. 平台底稿（`PlatformPrompt`，安全边界，不可覆盖）；
+2. 角色模板（`RoleTemplatePrompt`：general/dev/qa）；
+3. 个人 prompt（leader/niuma 配置的 `prompt`）；
+4. skills：内置 skill 正文（`### <title>` + content）+ custom skill 的 `name — description`；
+5. 角色 guidance（`RoleGuidance`，团队/工具用法）；
+6. 硬规则（D2 §8.1：assistant text 不送达、只走 `room_say`、无需回复调 `no_reply`）。
+
+app 把结果写入 `AgentSpec.SystemPrompt`；runtime 只落盘/注入，不重排（详见 [flows/38](../flows/38-flow-prompt-skill.md)）。
+
+### 11.5 边界与风险
+
+- 原生 skill 发现未做（不扫描 DSH/Claude 的 skill 目录），v1 只做平台组合注入；
+- `customSkills` 无后端长度/空名校验，API 可直接写入异常值；
+- skill 内容变更需重新构建；`prompt/skills.json` 只是审计快照，当前没有读取者；
+- DSH 的 `<dshHome>/AGENTS.md` 若已有外部内容，`syncDSHInstructions` 会追加受管块，后续 spawn 可能重复追加（review 疑点）；
+- 配置 PATCH 与运行中 turn 存在竞态：改完不重启时，DB/config 与真实运行的 prompt 短暂不一致。
+
 ## 整改更新（2026-12-10，HEAD `1ffed9a`）
 
 - **AgentSpec 增补**（`internal/runtime/port.go`，Port 不变）：`Role/LeaderID/RoleTemplate/ProjectID/MaxNiuma/WorktreePath/Branch/SystemPrompt/Skills[]/Guidance/TurnTimeoutMs/FollowupQueueMax`；env fallback 键（`AG_AGENT_*`）供 app 尚未接线时使用。
@@ -178,3 +224,4 @@ stateDiagram-v2
 - **可靠性**：`Manager.SendWithRequestID` + supervisor 有界 requestId 去重（last 256，重发不产生第二回合）；DSH 断线投递队列（bounded，超限 BUSY，重连 grace 后 DELIVER_TIMEOUT+stalled）；DSH 版本 minor pin（不兼容 fail-fast `RUNTIME_VERSION_UNSUPPORTED`）；runtimeVersion 记录并随事件上报。
 - **观测**：`runtime.send` span hook（`ManagerDeps.Tracer` 由 hub 注入 OTel）；帧/事件携带 traceparent；driver/DSH 日志路径 `logs/adapter-<id>.log` / `logs/dsh-<id>.log`。
 - **真机**（[`real-smoke.md`](../../remediation/real-smoke.md)）：Claude/Codex 真实回合 PASS（需 Claude MCP allowlist、Codex `default_tools_approval_mode=approve`）；DSH 真机需 model/provider + provider key（缺省 start 返回 RUNTIME_CONFIG_REQUIRED）；Pi 无 CLI/凭据（外部阻塞）。
+- **提示词/skill 文档补齐（2026-12-11）**：修正本篇“未实现提示词/skills”的旧结论（B1–B3 已落地）；新增 §11 与 [flows/38](../flows/38-flow-prompt-skill.md)；补 `internal/domain/agents/config_test.go`。

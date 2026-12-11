@@ -1,6 +1,6 @@
 # Stage 4 代码 Review 材料（索引）
 
-- 对应提交：`1ffed9a`（Stage 4 整改后代码基线；其后 `d926cbd` 仅 E2E 去 flake 测试改动）（2026-12-10 工作区；代码状态 = Stage 4 交付）
+- 对应提交：`1ffed9a`（Stage 4 整改后代码基线；其后 `d926cbd` 仅 E2E 去 flake 测试改动）（2026-12-10 工作区；代码状态 = Stage 4 交付；2026-12-11 补 `flows/38` 与 `domains/24` §11，代码基线不变）
 - 用途：让 boss 在不逐行读完全部代码的情况下，能完成一次**有证据的代码 review**
 - 定位：本目录是 Stage 4 的一部分（实现 + review），不是产品文档；产品使用见 [`../../guide/boss-usage.md`](../../guide/boss-usage.md)
 
@@ -10,6 +10,7 @@
 2. 再读 [`10-engineering-architecture.md`](10-engineering-architecture.md)：分层/依赖/端口/进程/并发/错误/事务 + **设计 vs 实现偏差**（所有偏差集中在这里有索引）；
 3. 按兴趣看：
    - 运行主线：[`flows/30-flow-boot.md`](flows/30-flow-boot.md) → [`flows/31-flow-agent-create-start.md`](flows/31-flow-agent-create-start.md) → [`flows/32-flow-message-turn.md`](flows/32-flow-message-turn.md) → [`flows/35-flow-tools-mcp.md`](flows/35-flow-tools-mcp.md)；
+   - 提示词 / skill：[`flows/38-flow-prompt-skill.md`](flows/38-flow-prompt-skill.md)（配置 → 六层组合 → runtime 注入，含 skill 管理边界）；
    - 业务闭环：[`flows/33-flow-approval-notice.md`](flows/33-flow-approval-notice.md)、[`flows/34-flow-acceptance.md`](flows/34-flow-acceptance.md)；
    - 业务域：[`domains/`](domains/)（每篇含"能力→代码位置"映射，system/workspace 也按实际能力位置 review）；
    - 共享底座：[`12-shared-platform.md`](12-shared-platform.md)；构建交付：[`11-build-and-delivery.md`](11-build-and-delivery.md)；
@@ -32,7 +33,7 @@
 | [11-build-and-delivery.md](11-build-and-delivery.md) | 构建链、生成物/嵌入、可复现、运行配置、版本/迁移/升级、交付缺口 |
 | [12-shared-platform.md](12-shared-platform.md) | config、token/auth、eventbus、SQLite 引擎/迁移/事务、HTTP/SSE/MCP 传输、日志与观测、id |
 | domains/ | work / rooms / delivery / todos / agents / workspace / knowledge / whiteboard / system（9 篇） |
-| flows/ | boot / agent-create-start / message-turn / approval-notice / acceptance / tools-mcp / storage-autogit / runtime-lifecycle（8 篇） |
+| flows/ | boot / agent-create-start / message-turn / approval-notice / acceptance / tools-mcp / storage-autogit / runtime-lifecycle / prompt-skill（9 篇） |
 | [40-docs-and-tests.md](40-docs-and-tests.md) | 文档体系与一致性检查点、测试/E2E 覆盖、CI 现状与缺口 |
 
 ## 覆盖声明
@@ -52,3 +53,9 @@ Stage 4 曾于 review 时判定未通过（D1–D6 规格缺项）；已按 [`..
 - 文档：D2/D3/D4/D5 追加 as-built；本目录各篇对应代码更新为整改后实现（见每篇末尾"整改更新"）。
 
 真机验证（[`../remediation/real-smoke.md`](../remediation/real-smoke.md)）：Claude/Codex 真实回合 PASS（PONG），Docker mount/clone PASS；DSH 需 model/provider 与凭据、Pi 无 CLI/凭据（外部阻塞，待 boss 提供）。
+
+## 增补（2026-12-11）：提示词 / skill
+
+- 新增 [`flows/38-flow-prompt-skill.md`](flows/38-flow-prompt-skill.md)：配置 → effectiveConfig（继承/并集）→ 六层 `FinalInstructions` → `AgentSpec` → `prompt/` 产物 → DSH/Claude/Pi/Codex 注入，附 skill 管理边界与 review 疑点；
+- [`domains/24-domain-agents.md`](domains/24-domain-agents.md)：修正“提示词/skills 未实现”旧结论（B1–B3 已落地），增补 §11「提示词与 skill 管理」，同步“不做什么”与设计偏差 #1–#3（niuma/继承也已关闭）；
+- 测试补 `internal/domain/agents/config_test.go`（skill 校验/解析/继承/FinalInstructions 顺序）；E2E 未直接断言 prompt 内容，Skills 编辑无 E2E（已登记缺口）。

@@ -33,7 +33,7 @@
 |---|---|---|
 | `cmd/agent-groups` | `main.go`：`run`/`runHub`/`resolveDataDir`/`resolveWebDir`/`ensureBossToken`/`setupLogging` | 装配与生命周期 |
 | `internal/app` | `app.go`（App/Deps/New/Start/Shutdown/Meta）、`agents.go`、`rooms.go`、`delivery.go`、`runtime_events.go`、`tools*.go`、`admin.go`、`containers.go`、`knowledge_tools.go`、`whiteboard_tools.go`、`meetings.go` | 跨域编排 + 工具面 + 投递 |
-| `internal/domain/agents` | `agents.go`（配置合并/校验） | agents 域规则 |
+| `internal/domain/agents` | `agents.go`（状态机/校验）、`config.go`（配置继承/skill 目录/六层提示词）、`skills/*.md`（embed） | agents 域规则 |
 | `internal/domain/rooms` | `rooms.go`（房间/消息/挂号规则） | rooms 域规则 |
 | `internal/domain/delivery` | `delivery.go`（窗口/模式常量） | delivery 域规则 |
 | `internal/domain/todos` | `todos.go`（待办/卡片上下文） | todos 域规则 |
@@ -136,7 +136,7 @@ graph TD
 |---|---|
 | `cmd/agent-groups` | main.go |
 | `internal/app` | admin.go, agents.go, app.go, containers.go, delivery.go, knowledge_tools.go, meetings.go, rooms.go, runtime_events.go, tools.go, tools_work.go, whiteboard_tools.go（+ 测试：admin_test.go, testenv_test.go, tools_test.go） |
-| `internal/domain/agents` | agents.go |
+| `internal/domain/agents` | agents.go, config.go, config_test.go, skills/*.md（8 个内置 skill） |
 | `internal/domain/delivery` | delivery.go, delivery_test.go |
 | `internal/domain/knowledge` | knowledge.go |
 | `internal/domain/ports` | ports.go |
@@ -188,7 +188,7 @@ graph TD
 | `internal/infra/files`/`boards` | domains/26-knowledge、domains/27-whiteboard |
 | `internal/infra/autogit`/`detect`/`docker` | domains/28-system、domains/25-workspace、flows/36 |
 | `internal/platform/*` | [12-shared-platform.md](12-shared-platform.md) |
-| `internal/runtime/*` | domains/24-agents、flows/37 |
+| `internal/runtime/*` | domains/24-agents、flows/37、flows/38 |
 | `internal/hub/*` | [12-shared-platform.md](12-shared-platform.md)（传输）、flows/32/35 |
 | `web/**` | [40-docs-and-tests.md](40-docs-and-tests.md)（测试）+ 前端 reviewer 可对照 D3 §3/D6 §7；页面/交互在 boss-usage |
 | `plugins/dsh` | domains/24-agents（runtime 部分）+ flows/37 |
