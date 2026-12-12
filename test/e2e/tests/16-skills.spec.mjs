@@ -13,7 +13,7 @@ async function detailOf(hub, agentId) {
   return res.body.data;
 }
 
-test('T5 skill repository CRUD, independent leader/niuma selections, hot reload', async () => {
+test('S1 skill repository CRUD, independent leader/niuma selections, hot reload', async () => {
   const hub = hubState();
 
   // The repository is seeded with the platform skills.
@@ -112,7 +112,7 @@ test('T5 skill repository CRUD, independent leader/niuma selections, hot reload'
     .toBe('boss-alignment');
 });
 
-test('T5-UI skills repo editor and leader skill selection', async ({ page }) => {
+test('S1-UI skills repo editor and leader skill selection', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: 'E2E Skills UI' });
 

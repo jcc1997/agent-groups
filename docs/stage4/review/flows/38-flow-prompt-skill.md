@@ -109,7 +109,7 @@ sequenceDiagram
 - `internal/hub/skills_test.go`：HTTP CRUD/搜索/409/400/404、config PATCH 热更、MCP 工具 leader-only、tools/list 61；
 - `internal/infra/sqlite/migrations_test.go`：v4 seed/中文名/幂等修复；
 - `internal/runtime/reload_test.go`：Stop→Spawn 重写 fake/DSH/Codex prompt，清理 stale AGENTS.md；
-- E2E `test/e2e/tests/16-skills.spec.mjs`：T5 API + T5-UI（Settings 仓库/Leader 勾选）。
+- E2E `test/e2e/tests/16-skills.spec.mjs`：S1 API + S1-UI（Settings 仓库/Leader 勾选）。
 
 ## 9. review 疑点
 

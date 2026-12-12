@@ -1,4 +1,5 @@
 # 前端规格审计（audit-frontend）
+> 历史基线说明：本文是 2026-12-10 整改审计快照；2026-12-12 Skills v2 已实现统一仓库/选择/热更，当前行为见 `docs/stage4/review/domains/24-domain-agents.md` §11 与 `flows/38-flow-prompt-skill.md`。
 
 - 对应提交：`2b98148`（2026-12-10 工作区；Stage 4 remediation 起点）
 - 范围：`web/src/**`（Vue 3 + TS 前端）与 `test/e2e` 既有覆盖；只审计、不改代码

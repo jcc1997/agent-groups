@@ -1,6 +1,6 @@
 # Skills v2 implementation contract (Stage 4)
 
-Status: implemented 2026-12-12 (DB v4 + HTTP/MCP + hot reload + frontend + E2E T5); lead owns this file.
+Status: implemented 2026-12-12 (DB v4 + HTTP/MCP + hot reload + frontend + E2E S1); lead owns this file.
 Related requirements: `docs/stage1/17-agent-configuration.md` §3/§6/§7, `docs/stage1/21-open-decisions.md` B6–B13, `docs/stage1/22-skills-and-prompt-requirements.md`.
 
 ## 1. Product behavior

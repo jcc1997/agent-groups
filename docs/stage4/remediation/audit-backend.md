@@ -1,4 +1,5 @@
 # Stage 4 整改审计切片：hub-backend（后端 app/domain/hub/infra/platform）
+> 历史基线说明：本文是 2026-12-10 整改审计快照；2026-12-12 Skills v2 已实现统一仓库/选择/热更，当前行为见 `docs/stage4/review/domains/24-domain-agents.md` §11 与 `flows/38-flow-prompt-skill.md`。
 
 - 对应提交：`2b98148`（整改审计时工作区 HEAD；此后实现变更以新 head 为准）
 - Owner：hub-backend（task-13）

@@ -166,7 +166,7 @@
 | T5 远端 CI | 🟡 待决策 | 本地两段门禁已就绪；是否接入远端 runner 由 boss 决定 |
 | Stage 4 完成 | ⏳ 待 boss review | 材料：`docs/stage4/review/README.md`；通过后标记 Stage 4 完成 |
 
-> 除上述外部/决策项外，gap register 其余条目均为 ✅（含真机 Claude/Codex/Docker、工具面 56、团队/workspace/硬化/观测/测试门禁/文档 as-built）。
+> 除上述外部/决策项外，gap register 其余条目均为 ✅（含真机 Claude/Codex/Docker、工具面 61、团队/workspace/硬化/观测/测试门禁/文档 as-built）。
 
 ## 10. 后续需求变更（2026-12-12）
 

@@ -1,4 +1,5 @@
 # Stage 4 整改 · audit-runtime（runtime 层规格追溯切片）
+> 历史基线说明：本文是 2026-12-10 整改审计快照；2026-12-12 Skills v2 已实现统一仓库/选择/热更，当前行为见 `docs/stage4/review/domains/24-domain-agents.md` §11 与 `flows/38-flow-prompt-skill.md`。
 
 - 对应提交：`2b98148`（整改起点）
 - 范围：`internal/runtime/**`、`plugins/dsh/**`；规格源 = `docs/stage3/D1`（agents/workspace/进程/生命周期）、`D2 v0.3`、`D3`（团队工具/工具面边界）、`D4`（agent 配置/目录）、`D5 v0.2`（观测/安全/打包）、`docs/stage1/09,16,17`（agent 行为/对象/配置继承）；M0–M5 不作为范围依据。

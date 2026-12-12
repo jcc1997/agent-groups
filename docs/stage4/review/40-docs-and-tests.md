@@ -1,14 +1,14 @@
 # 40 文档与测试
 
 - 对应提交：`1ffed9a`（Stage 4 整改后，2026-12-10 工作区）
-- 范围：docs 文档体系与维护规则、文档 ↔ 代码一致性检查点、测试体系（单元 / 迁移 / E2E E1–E10 + T1–T5）、测试缺口、CI 现状与建议
+- 范围：docs 文档体系与维护规则、文档 ↔ 代码一致性检查点、测试体系（单元 / 迁移 / E2E E1–E10 + T1–T4 + S1）、测试缺口、CI 现状与建议
 - 方法：只读核对 `docs/` 全树、`README.md`、`ROADMAP.md`、`Makefile`、`cmd/`、`internal/**/*_test.go`、`plugins/dsh/test/`、`web/package.json`、`test/e2e/**`、`test/e2e/test-results/.last-run.json`；引用遵循本目录约定（代码 `文件:函数`，文档用路径，不写行号）；不确定处标 `待核对`
 
 ## 0. 摘要（当前事实）
 
 - **文档**：`docs/stage4/review/` 24 篇均已对齐 `1ffed9a`；D2/D3/D4/D5 已追加 **As-built 增补**（实现与设计差异以增补为准）；`docs/stage4/remediation/`（audit ×3、gap-register、obs-shape、real-smoke）是整改证据层；`docs/guide/` 内容已更新到 team/workspace/config/obs，但仍缺版本头。
 - **单元测试**：37 个 Go `*_test.go`（2 个纯 helper）＋ 1 个 DSH 插件 JS 协议测试；**165 个 Go 测试函数 + 1 个 TestMain**；新增 team/workspace/hardening/obs/maintenance/B7 单测；真机集成测试默认 skip。
-- **E2E**：16 个 spec 文件 / **18 个用例** = E1–E10 + T1（内嵌 SPA）+ T2（团队 API）+ T2-UI（团队 UI）+ T3（v1→v4 迁移）+ T4-OBS（trace/turn/metrics）+ T4-ADMIN（需求 admin/配置回滚/FTS）+ T5（Skills API + UI）；`test/e2e/test-results/.last-run.json` = passed。
+- **E2E**：16 个 spec 文件 / **18 个用例** = E1–E10 + T1（内嵌 SPA）+ T2（团队 API）+ T2-UI（团队 UI）+ T3（v1→v4 迁移）+ T4-OBS（trace/turn/metrics）+ T4-ADMIN（需求 admin/配置回滚/FTS）+ S1（Skills API + UI）；`test/e2e/test-results/.last-run.json` = passed。
 - **门禁**：本地 `make check`（gofmt/vet + `go test ./...` + 前端 typecheck）与 `make e2e`（build + Playwright）；**无远端 CI runner**；`-race` 未进门禁（仅 README 手工记录）。
 
 ## 1. 文档体系
@@ -52,8 +52,8 @@
 
 | # | 严重度 | 文档说法 | 当前事实 | 建议/owner |
 |---|---|---|---|---|
-| 1 | 高 | `docs/stage4/README.md`：质量门槛仅 E1–E10；review 对应提交 `beedc49`；§已知限制 1/2/3/5/6/8/11 仍写「未实现」 | E2E 已 18 用例（含 T1–T5/Skills v2）；review 已 `1ffed9a` + Skills v2 as-built；锁/清理/git gc+FTS 增量/MCP 超时+QPS/SSE resync/OTel+turn+metrics+hub.log 均已实现（D2/D4/D5 as-built、B4/B5） | lead 收尾重写 stage4 README/index；已知限制只保留仍成立项（token CLI、Pi/DSH 凭据、真实 docker 全链路等） |
-| 2 | 中 | D6 §5.2 只列 E1–E10 | 实际门禁 18 用例，追加 T1–T5（内嵌 SPA、团队、迁移、obs、admin、skills） | 给 D6 追加 As-built 章节（或独立 test-plan as-built），记录 T 系列与本地 `make check/e2e` |
+| 1 | 高 | `docs/stage4/README.md`：质量门槛仅 E1–E10；review 对应提交 `beedc49`；§已知限制 1/2/3/5/6/8/11 仍写「未实现」 | E2E 已 18 用例（含 T1–T4 + S1/Skills v2）；review 已 `1ffed9a` + Skills v2 as-built；锁/清理/git gc+FTS 增量/MCP 超时+QPS/SSE resync/OTel+turn+metrics+hub.log 均已实现（D2/D4/D5 as-built、B4/B5） | lead 收尾重写 stage4 README/index；已知限制只保留仍成立项（token CLI、Pi/DSH 凭据、真实 docker 全链路等） |
+| 2 | 中 | D6 §5.2 只列 E1–E10 | 实际门禁 18 用例，追加 T1–T4 + S1（内嵌 SPA、团队、迁移、obs、admin、skills） | 给 D6 追加 As-built 章节（或独立 test-plan as-built），记录 T 系列与本地 `make check/e2e` |
 | 3 | 中 | D6 §5.1 PR 门禁：gofmt/vet/lint + unit + 前端 typecheck+build + go build | `make check` 仅 gofmt/vet/unit/前端 typecheck（无前端 build、无 go build）；`make build` 在 `make e2e` 前置；无远端 runner | 若要完全对齐 §5.1，把 `web-check` 改为 `typecheck+build` 并加 `go build`；远端仓库确定后接 CI |
 | 4 | 中 | D6 §8：错误码单一来源 `internal/platform/errcode`；前端 union CI 比对 | 实际 `internal/domain/shared/errors.go`；前端 `web/src/api/client.ts:ApiErrorCode` 手写，无 CI 比对 | 改 D6 路径；CI 接入后加 codegen/比对（或删除该承诺） |
 | 5 | 中 | `README.md`「常用命令」/「已知限制」 | 未列 `make check`/`make e2e`；已知限制中锁/清理/gc 已实现；「E2E E1–E10」应为 18 用例 | lead 重写 README 入口时一并修 |
@@ -100,7 +100,7 @@
 
 ### 3.3 E2E 结构与断言覆盖（16 spec / 18 用例）
 
-`test/e2e/` 由 `global-setup.mjs` 启动真实 hub 单二进制（临时数据目录、`AG_E2E_FAKE_RUNTIME=1 AG_FAKE_DOCKER=1`），Playwright `webServer` 启动 Vite dev（5273）并代理到 `E2E_HUB_PORT`（默认 45990）；`workers: 1` 顺序执行（文件名 01→16）。T5 覆盖 skills 仓库 API/UI、leader/niuma 选择独立、热更与删除跳过。
+`test/e2e/` 由 `global-setup.mjs` 启动真实 hub 单二进制（临时数据目录、`AG_E2E_FAKE_RUNTIME=1 AG_FAKE_DOCKER=1`），Playwright `webServer` 启动 Vite dev（5273）并代理到 `E2E_HUB_PORT`（默认 45990）；`workers: 1` 顺序执行（文件名 01→16）。S1 覆盖 skills 仓库 API/UI、leader/niuma 选择独立、热更与删除跳过。
 
 | 文件 | 用例 | 路径 | 核心断言 |
 |---|---|---|---|
@@ -149,7 +149,7 @@
 
 ## 6. 建议与风险
 
-1. **文档收敛（优先）**：lead 重写 stage4 README/index 时更新 review 提交、质量门槛（18 用例）与已知限制（只留仍成立项）；给 D6 追加 As-built（T1–T5 + `make check/e2e`），修正 §5.1/§8（errcode 路径、前端 build）；同步 README 常用命令、ROADMAP 目录块、guide 版本头；D3/D4/D5 正文保持设计、差异只在 as-built。
+1. **文档收敛（优先）**：lead 重写 stage4 README/index 时更新 review 提交、质量门槛（18 用例）与已知限制（只留仍成立项）；给 D6 追加 As-built（T1–T4 + S1 + `make check/e2e`），修正 §5.1/§8（errcode 路径、前端 build）；同步 README 常用命令、ROADMAP 目录块、guide 版本头；D3/D4/D5 正文保持设计、差异只在 as-built。
 2. **门禁**：把 `web-check` 改为 `typecheck+build` 并加 `go build`/`plugins/dsh npm test`；远端仓库确定后接 D6 §5.1/§5.2 CI；`-race` 进 nightly。
 3. **测试**：真机矩阵用 B7 脚本固化（DSH/Pi 需 boss 提供凭据/环境后补）；E2E 增加 SSE 断线/重连补拉与真实 docker 的可选项目；保持 `make e2e` 顺序与临时数据目录隔离。
 4. **风险**：文档漂移集中在「数量型契约」（工具/端点/事件）与「交付状态」（stage4 README/README 滞后）——每次里程碑/整改收尾跑 §2.4 检查点；无远端 CI 时 E2E 证据依赖本地，跨环境不可复现。
