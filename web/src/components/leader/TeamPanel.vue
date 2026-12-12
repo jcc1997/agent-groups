@@ -38,6 +38,7 @@ const editPrompt = ref('')
 const editInherit = ref(true)
 const editError = ref('')
 const editSkills = ref<string[]>([])
+const editName = ref('')
 const skillsHint = ref('')
 
 const repoSkills = computed(() => skillsStore.selectable())
@@ -112,6 +113,7 @@ async function openConfig(worker: Agent): Promise<void> {
       ? (worker.effectiveConfig?.roleTemplate ?? worker.roleTemplate) as 'dev' | 'qa'
       : 'general'
   editPrompt.value = worker.effectiveConfig?.prompt ?? ''
+  editName.value = worker.name
   editInherit.value = worker.inherited?.inheritLeaderConfig !== false
   editSkills.value = [...(worker.effectiveConfig?.skills ?? [])]
   skillsHint.value = ''
@@ -122,6 +124,7 @@ async function openConfig(worker: Agent): Promise<void> {
   const freshRole = fresh.effectiveConfig?.roleTemplate ?? fresh.roleTemplate
   editRole.value = freshRole === 'dev' || freshRole === 'qa' ? freshRole : 'general'
   editPrompt.value = fresh.effectiveConfig?.prompt ?? ''
+  editName.value = fresh.name
 }
 
 async function saveConfig(worker: Agent): Promise<void> {
@@ -130,6 +133,10 @@ async function saveConfig(worker: Agent): Promise<void> {
     roleTemplate: editRole.value,
     inheritLeaderConfig: editInherit.value,
     prompt: editPrompt.value,
+  }
+  // Display name is editable; the slug id is immutable.
+  if (editName.value.trim() && editName.value.trim() !== worker.name) {
+    patch.name = editName.value.trim()
   }
   if (editRuntime.value) patch.runtime = editRuntime.value
   patch.model = editModel.value.trim()
@@ -158,6 +165,12 @@ async function saveSkillsOnly(worker: Agent): Promise<void> {
     ? '已热更：运行中的 niuma 已用新配置重启，下一条消息即生效。'
     : '已保存，下一次启动生效。'
   if (result.warning) skillsHint.value += `（${result.warning}）`
+}
+
+function onWorkerCreated(worker: Agent): void {
+  createOpen.value = false
+  ui.toast(`niuma「${worker.name}」已创建（id: ${worker.id}）`)
+  void loadTeam(true)
 }
 
 async function reload(): Promise<void> {
@@ -207,12 +220,14 @@ async function reload(): Promise<void> {
         data-testid="niuma-row"
         :data-agent-id="worker.id"
         :data-niuma-id="worker.id"
+        :data-agent-slug="worker.id"
         :data-status="worker.status"
       >
         <Avatar :name="worker.name" :seed="worker.id" size="md" />
         <div class="niuma-main">
           <div class="niuma-top">
             <span class="niuma-name">{{ worker.name }}</span>
+            <span class="niuma-slug mono" data-testid="niuma-slug">{{ worker.id }}</span>
             <Tag>{{ workerRoleLabel(worker.roleTemplate ?? worker.role) }}</Tag>
             <RuntimeBadge :runtime="worker.runtime" :model="worker.model" tone="niuma" />
             <AgentStatus :status="displayStatus(worker)" :raw="worker.statusRaw" :label="statusFor(worker)" />
@@ -256,6 +271,9 @@ async function reload(): Promise<void> {
           @submit.prevent="saveConfig(worker)"
         >
           <div v-if="detailLoading" class="setup-skeleton" aria-hidden="true"><div class="skeleton-line short"></div></div>
+          <Field label="显示名" hint="可改；slug id（如 brave-otter）不可改。">
+            <input v-model="editName" class="input" data-testid="niuma-config-name" maxlength="120" placeholder="显示名" />
+          </Field>
           <div class="form-grid">
             <Field label="Runtime">
               <select v-model="editRuntime" class="select" data-testid="niuma-config-runtime">
@@ -328,7 +346,7 @@ async function reload(): Promise<void> {
       :leader="props.leader"
       :runtimes="meta.runtimes"
       :on-close="() => (createOpen = false)"
-      :on-created="() => { createOpen = false; void loadTeam(true) }"
+      :on-created="onWorkerCreated"
     />
   </section>
 </template>
@@ -346,6 +364,7 @@ async function reload(): Promise<void> {
 .niuma-row { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: var(--space-2-5); align-items: start; padding: var(--space-2-5) var(--space-3); border: 1px solid var(--hair); border-radius: 8px; background: var(--sheet); }
 .niuma-main { min-width: 0; display: grid; gap: var(--space-1); }
 .niuma-top { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; min-width: 0; }
+.niuma-slug { font-size: 8.5px; color: var(--muted); }
 .niuma-name { font-size: 13px; font-weight: 500; }
 .niuma-meta { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2-5); font-size: 10px; color: var(--muted); }
 .niuma-workspace { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }

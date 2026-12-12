@@ -15,7 +15,7 @@ import (
 func registerWorkerTools() {
 	registerTool("worker_spawn", "创建并启动一个 niuma（leader 专用；受 max_niuma 限制）。", `{
 		"type":"object","properties":{
-			"name":{"type":"string"},
+			"name":{"type":"string","description":"可选；缺省按生成的 slug 展示名（如 Brave Otter）"},
 			"runtime":{"type":"string"},
 			"model":{"type":"string"},
 			"roleTemplate":{"type":"string","enum":["general","dev","qa"]},
@@ -25,7 +25,7 @@ func registerWorkerTools() {
 			"skills":{"type":"array","items":{"type":"string"}},
 			"inherit":{"type":"boolean","description":"是否继承 leader 配置（默认 true）"},
 			"config":{"type":"object"}
-		},"required":["name"],"additionalProperties":false}`, toolWorkerSpawn)
+		},"additionalProperties":false}`, toolWorkerSpawn)
 	registerTool("worker_list", "列出该 leader 的 niuma（状态/配置/当前任务/房间）。", `{
 		"type":"object","properties":{"status":{"type":"string"}},"additionalProperties":false}`, toolWorkerList)
 	registerTool("worker_stop", "停止一个 niuma（leader 专用）。", `{
@@ -33,7 +33,7 @@ func registerWorkerTools() {
 	registerTool("worker_config", "修改一个 niuma 的配置（leader 专用；下一次对话生效）。", `{
 		"type":"object","properties":{
 			"agentId":{"type":"string"},
-			"name":{"type":"string"},
+			"name":{"type":"string","description":"可选；缺省按生成的 slug 展示名（如 Brave Otter）"},
 			"runtime":{"type":"string"},
 			"model":{"type":"string"},
 			"roleTemplate":{"type":"string","enum":["general","dev","qa"]},
@@ -96,10 +96,13 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 			WithHint("stop/归档一个 niuma first, or raise permissions.maxNiuma on the leader config (1..20)")
 	}
 
-	name := strings.TrimSpace(in.Name)
-	if name == "" {
-		return shared.WorkerCreated{}, shared.BadArg("name is required")
+	// task-30: niuma id is the generated slug; the display name is optional and
+	// defaults to its title-cased form.
+	niumaID, idErr := a.newAgentID(ctx)
+	if idErr != nil {
+		return shared.WorkerCreated{}, idErr
 	}
+	name := agentDisplayName(in.Name, niumaID)
 	if len(name) > agents.NameMaxLen {
 		return shared.WorkerCreated{}, shared.BadArg("name is too long")
 	}
@@ -132,7 +135,6 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 	}
 
 	now := nowString()
-	niumaID := id.New("ag")
 	roomID := id.New("room")
 	rawToken, hash := token.Generate(token.KindAgent)
 	cfgRaw := agents.Encode(niumaCfg)

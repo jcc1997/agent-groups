@@ -9,6 +9,7 @@ import (
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/platform/id"
+	"agent-groups/internal/platform/names"
 	"agent-groups/internal/platform/token"
 )
 
@@ -19,8 +20,14 @@ func (a *App) CreateLeader(ctx context.Context, in shared.CreateAgentInput) (sha
 		return shared.CreateAgentResult{}, verr
 	}
 	now := nowString()
-	agentID := id.New("ag")
+	// task-30: the agent id is the slug itself (adjective-noun, globally unique);
+	// display name is provided or title-cased from the slug.
+	agentID, idErr := a.newAgentID(ctx)
+	if idErr != nil {
+		return shared.CreateAgentResult{}, idErr
+	}
 	roomID := id.New("room")
+	displayName := agentDisplayName(in.Name, agentID)
 
 	cfg := agents.DefaultLeaderConfig(in)
 	// Skills v2: empty selection means the repo entries marked defaultSelected.
@@ -46,7 +53,7 @@ func (a *App) CreateLeader(ctx context.Context, in shared.CreateAgentInput) (sha
 	agent := shared.Agent{
 		ID:        agentID,
 		Role:      shared.RoleLeader,
-		Name:      in.Name,
+		Name:      displayName,
 		Status:    shared.AgentCreated,
 		Runtime:   in.Runtime,
 		Model:     in.Model,
@@ -56,7 +63,7 @@ func (a *App) CreateLeader(ctx context.Context, in shared.CreateAgentInput) (sha
 	room := shared.Room{
 		ID:        roomID,
 		Kind:      shared.RoomDirect,
-		Title:     in.Name + " 直聊",
+		Title:     displayName + " 直聊",
 		Status:    shared.RoomOpen,
 		CreatedAt: now,
 	}
@@ -88,6 +95,28 @@ func (a *App) CreateLeader(ctx context.Context, in shared.CreateAgentInput) (sha
 	a.publish("agent.status", map[string]any{"agent": agent, "reason": "created"})
 	a.gitTrigger("onboarding", agent.Name)
 	return shared.CreateAgentResult{Agent: agent, Token: rawToken, RoomID: roomID, Config: cfgRaw}, nil
+}
+
+// newAgentID returns a globally unique slug id for a new agent (task-30). It
+// checks the current agent ids and retries on collision inside the generator.
+func (a *App) newAgentID(ctx context.Context) (string, error) {
+	list, err := a.store.ListAgents(ctx)
+	if err != nil {
+		return "", internal(err)
+	}
+	taken := make([]string, 0, len(list))
+	for _, agent := range list {
+		taken = append(taken, agent.ID)
+	}
+	return names.New(func() []string { return taken }).Next(), nil
+}
+
+// agentDisplayName returns the requested display name or the title-cased slug.
+func agentDisplayName(provided, slug string) string {
+	if name := strings.TrimSpace(provided); name != "" {
+		return name
+	}
+	return names.DisplayName(slug)
 }
 
 // ListAgents implements GET /api/v1/agents. Each leader carries its permanent

@@ -28,7 +28,8 @@ import type { Agent } from './types'
  */
 
 export interface WorkerInput {
-  name: string
+  /** Display name; omit/blank lets the hub generate one from the slug. */
+  name?: string
   runtime?: string
   model?: string
   roleTemplate?: 'general' | 'dev' | 'qa'
@@ -59,7 +60,7 @@ export async function listWorkers(leaderId: string): Promise<Agent[]> {
 /** Generic POST /agents with role=niuma + leaderId (lead ruling Q1). */
 export async function createWorker(leaderId: string, input: WorkerInput): Promise<Agent> {
   return createAgent({
-    name: input.name.trim(),
+    ...(input.name?.trim() ? { name: input.name.trim() } : {}),
     role: 'niuma',
     leaderId,
     runtime: input.runtime ?? '',

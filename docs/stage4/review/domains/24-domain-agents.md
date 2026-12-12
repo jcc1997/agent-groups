@@ -1,7 +1,7 @@
 # 24 · agents 领域（agent 生命周期 / 配置 / token / hub 内 runtime 层）
 
 - 对应提交：`1ffed9a`（Stage 4 整改后）
-- 范围：本领域规则 `internal/domain/agents`；用例 `internal/app/agents.go`、`internal/app/runtime_events.go`；**hub 内 runtime 层** `internal/runtime/**`（manager / supervisor / driverproc / DSH 控制面 / in-process driver / fake）；HTTP `internal/hub/server.go:Handler` + `internal/hub/handlers.go` 的 agents 路由；SQL `internal/infra/sqlite/agents_rooms.go`；MCP `whoami`（`internal/app/tools.go`）；进程模型 = **hub 进程 + agent 进程**（v0.3，无 adapter 进程）；DSH 插件控制面（`plugins/dsh`，只读引用）。
+- 范围：本领域规则 `internal/domain/agents`；用例 `internal/app/agents.go`、`internal/app/runtime_events.go`；agent 命名 `internal/platform/names/**`；**hub 内 runtime 层** `internal/runtime/**`（manager / supervisor / driverproc / DSH 控制面 / in-process driver / fake）；HTTP `internal/hub/server.go:Handler` + `internal/hub/handlers.go` 的 agents 路由；SQL `internal/infra/sqlite/agents_rooms.go`；MCP `whoami`（`internal/app/tools.go`）；进程模型 = **hub 进程 + agent 进程**（v0.3，无 adapter 进程）；DSH 插件控制面（`plugins/dsh`，只读引用）。
 - 相关表：`agents`、`agent_configs`、`agent_config_audits`、`access_tokens`（kind=agent）、`audit_log`；相关文件：`<data>/agents/<id>/{agent.json,work/,dsh-home/|codex-home/|pi-agent/,host.log,host.pid,agent.pid,ready.json,driver.log,adapter-config.json}`、`<data>/hub.sock`。
 - 详细进程/重启/恢复过程见 [`flows/37-flow-runtime-lifecycle.md`](../flows/37-flow-runtime-lifecycle.md)。
 
@@ -213,6 +213,14 @@ stateDiagram-v2
 - `skill_list` 为 1KB 上限只给摘要，读正文需 `skill_get`；
 - seed 名称修复只针对平台行，避免覆盖 boss 改名。
 
+## 12. Agent slug / 展示名（2026-12-12）
+
+- `agents.id` 就是 slug（如 `brave-otter`），全局唯一、不可变；用于 URL/API/文件目录/FK；
+- `agents.name` 是展示名（如 `Brave Otter`），可 PATCH 修改；
+- 生成器：MVP `mvp/platform/names.ts` + compadre v4.0.0 词表移植到 Go `internal/platform/names`（MIT notice）；创建 leader/niuma 时若 name 为空，生成 slug 并派生 title-case 展示名；
+- `CreateLeader`/`CreateNiuma` 不再使用 `id.New("ag")`；旧 `ag_...` 测试数据已清空，不做迁移；
+- 前端删除硬编码 `NAMES`，创建表单名字可留空；URL `?leader=<slug>`、配置/团队 API 全部用 `agent.id`。
+
 ## 整改更新（2026-12-10，HEAD `1ffed9a`）
 
 - **AgentSpec 增补**（`internal/runtime/port.go`，Port 不变）：`Role/LeaderID/RoleTemplate/ProjectID/MaxNiuma/WorktreePath/Branch/SystemPrompt/Skills[]/Guidance/TurnTimeoutMs/FollowupQueueMax`；env fallback 键（`AG_AGENT_*`）供 app 尚未接线时使用。
@@ -225,4 +233,5 @@ stateDiagram-v2
 - **Skills v2（2026-12-12）**：DB v4 `skills` 表 + 8 条中文 name seed；boss HTTP 仓库 CRUD + 5 个 leader MCP 工具（工具面 61）；leader/niuma skills 无继承、各自选择；创建 leader 默认 `default_selected`、niuma 由 leader `worker_spawn` 选；删除/停用 hydration 跳过；
 - **热更**：运行中 niuma 的 skills PATCH/`worker_config` 触发 Stop→Start（保留 session），prompt artifacts 在 `supervisor.start` 同步重写；失败返回 warning；leader 不热更；
 - **前端**：设置 → Skills 仓库（列表/搜索/Markdown 编辑/预览/启用/默认/删除）、Leader 配置 checkbox、创建 leader/niuma 选择、niuma 配置 + 热更提示；E2E 新增 `16-skills` 两个用例；
-- **测试**：app/hub/sqlite/domain/runtime 单测 + `make check` + E2E 18/18；详见 [D3 §11.7](../../../stage3/D3-tools-api-contracts.md)、[D4 §7.6](../../../stage3/D4-storage-autogit.md)、[D2 §12](../../../stage3/D2-runtime-adapters.md)、[D6 §13](../../../stage3/D6-testing-ci-frontend.md)。
+- **测试**：app/hub/sqlite/domain/runtime 单测 + `make check` + E2E 19/19；详见 [D3 §11.8](../../../stage3/D3-tools-api-contracts.md)、[D4 §7.7](../../../stage3/D4-storage-autogit.md)、[D2 §12](../../../stage3/D2-runtime-adapters.md)、[D6 §13/§14](../../../stage3/D6-testing-ci-frontend.md)。
+- **Agent 命名（2026-12-12）**：`agents.id=slug`、`agents.name=展示名`；MVP compadre 词表移植 + 生成器；前端留空自动生成；E2E `17-agent-names`。

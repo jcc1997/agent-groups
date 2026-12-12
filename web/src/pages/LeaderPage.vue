@@ -286,7 +286,7 @@ async function submitCreate(value: { name: string; runtime: string; model?: stri
     const agent = await agents.createLeader(value)
     try {
       await agents.start(agent.id)
-      ui.toast('leader 已创建并启动')
+      ui.toast(`leader「${agent.name}」已创建并启动（id: ${agent.id}）`)
     } catch (cause) {
       ui.toast(`leader 已创建，但启动失败：${errorMessage(cause)}`, 'error')
     }

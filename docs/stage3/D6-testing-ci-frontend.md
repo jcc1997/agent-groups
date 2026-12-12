@@ -212,8 +212,9 @@ Stage 4 是**内部开发、不发布**：没有外部用户、不需要发版�
 
 ## 13. Skills v2 As-built（2026-12-12）
 
-- E2E：16 个 spec 文件 / **18 个用例**；新增 `16-skills.spec.mjs`：
+- E2E：17 个 spec 文件 / **19 个用例**；新增 `16-skills.spec.mjs`、`17-agent-names.spec.mjs`：
   - `S1` API：仓库 seed/CRUD、两个 leader 选择互不影响、leader 创建 niuma 选 skills、`worker_config` 热更后 prompt artifacts 刷新、删除被引用 skill 后 effective 跳过；
   - `S1-UI`：设置 → Skills 仓库（搜索/新建/Markdown 预览/保存）、Leader 配置勾选并保存；
+- `T6`：agent id=slug（`^[a-z]+-[a-z]+$`）、展示名 title-case、显式名称保留、改名不改 slug；
 - 前端实现：`web/src/api/skills.ts`、`stores/skills.ts`、`components/settings/SkillsRepoSection.vue`、`components/ui/SkillChecklist.vue`、`lib/markdown.ts`；Leader 配置/创建 leader/创建 niuma/niuma 配置均从共享仓库选择；
 - 无前端单测（沿用 D6 §7.7），UI 由 E2E 覆盖；`pnpm typecheck`/`build` 在 `make check`/`make e2e` 中执行。

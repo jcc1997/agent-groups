@@ -59,6 +59,7 @@ const count = computed(() => props.agents.length)
       :class="{ active: agent.id === props.selectedId }"
       data-testid="leader-row"
       :data-agent-id="agent.id"
+      :data-agent-slug="agent.id"
       :aria-current="agent.id === props.selectedId ? 'true' : undefined"
       @click="props.onSelect(agent)"
     >
@@ -66,6 +67,7 @@ const count = computed(() => props.agents.length)
       <span class="leader-main ui-row__main">
         <span class="leader-top">
           <span class="leader-name">{{ agent.name }}</span>
+          <span class="leader-slug mono" data-testid="leader-slug">{{ agent.id }}</span>
           <Tag v-if="todoFor(agent.id)" :alert="true">{{ todoLabel(todoFor(agent.id)?.kind ?? 'other') }}</Tag>
         </span>
         <span class="leader-desc">{{ summaryFor(agent) }}</span>

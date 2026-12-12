@@ -19,8 +19,7 @@ const props = defineProps<{
 const team = useTeamStore()
 const skillsStore = useSkillsStore()
 const selectedSkills = ref<string[]>([])
-const NAMES = ['小北', '阿岚', '木木', '阿禾', '小满', '七月']
-const name = ref(`${NAMES[Math.floor(Math.random() * NAMES.length)]} niuma`)
+const name = ref('')
 
 const readyRuntimes = computed(() => props.runtimes.filter((runtime) => runtime.state === 'ready'))
 const options = computed<RuntimeInfo[]>(() => (readyRuntimes.value.length ? readyRuntimes.value : props.runtimes))
@@ -31,7 +30,7 @@ const prompt = ref('')
 const inherit = ref(true)
 const language = ref('')
 
-const canSubmit = computed(() => Boolean(name.value.trim()) && !team.creating)
+const canSubmit = computed(() => !team.creating)
 
 function updateSkills(ids: string[]): void {
   selectedSkills.value = ids
@@ -71,8 +70,8 @@ async function submit(): Promise<void> {
         <button type="button" class="create-close" aria-label="关闭" @click="props.onClose">×</button>
       </div>
 
-      <Field label="名字">
-        <input v-model="name" class="input" data-testid="worker-name-input" placeholder="例如：小北 niuma" autocomplete="off" />
+      <Field label="显示名（可选）" hint="留空由 hub 自动生成名字（如 Brave Otter）；id 为生成的 slug。">
+        <input v-model="name" class="input" data-testid="worker-name-input" maxlength="120" placeholder="留空自动生成名字" autocomplete="off" />
       </Field>
 
       <div class="form-grid">

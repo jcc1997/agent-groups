@@ -55,7 +55,7 @@
 
 ### 2.2 schema v1（DDL）
 
-> 只列 v1 核心表；字段命名 snake_case；时间统一 ISO-8601 UTC 字符串；id 为前缀 + 时间 + 随机（与 MVP 风格一致）。所有表带 `created_at`，可变表带 `updated_at`。
+> 只列 v1 核心表；字段命名 snake_case；时间统一 ISO-8601 UTC 字符串；一般 id 为前缀 + 时间 + 随机；**`agents.id` 例外：直接使用 slug（compadre 风格 `brave-otter`），展示名另存 `agents.name`（如 `Brave Otter`）**。所有表带 `created_at`，可变表带 `updated_at`。
 
 ```sql
 -- ===== 平台 =====
@@ -536,3 +536,9 @@ cache/
 - 删除为硬删除，不级联 agent config；prompt 解析时跳过缺失/停用 id；
 - 仓库 CRUD 写 `audit_log`（`skill.create|update|delete`），actor=boss 或 leader agent id；
 - 迁移前 `.bak`/WAL checkpoint 逻辑不变；v1–v3 fixture 升级到 v4 后仍可读。
+
+### 7.7 Agent 命名 As-built（2026-12-12）
+
+- `agents.id` = slug（`adjective-noun`，如 `brave-otter`；MVP `compadre` 词表移植到 Go `internal/platform/names`）；全局唯一、不可变，用于 URL/API/文件目录/外键；
+- `agents.name` = 展示名（如 `Brave Otter`），可由人 PATCH 修改；创建时留空则从 slug 派生 title-case；
+- 无 schema 变更；`id` 仍是主键，外键值自然变为 slug；旧测试数据已清空，不做旧 id 迁移。

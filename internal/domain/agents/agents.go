@@ -17,11 +17,10 @@ const NameMaxLen = 120
 
 // ValidateCreate validates POST /api/v1/agents input for a leader (M1).
 func ValidateCreate(in shared.CreateAgentInput) *shared.Error {
+	// Name is optional (task-30): when omitted the app derives a display name
+	// from the generated slug id (e.g. brave-otter -> Brave Otter).
 	name := strings.TrimSpace(in.Name)
-	if name == "" {
-		return shared.BadArg("name is required")
-	}
-	if len(name) > NameMaxLen {
+	if name != "" && len(name) > NameMaxLen {
 		return shared.BadArg("name is too long")
 	}
 	if in.Runtime == "" {

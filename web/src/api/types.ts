@@ -227,7 +227,8 @@ export interface SettingsInfo {
 }
 
 export interface CreateLeaderInput {
-  name: string
+  /** Display name; omit/blank lets the hub generate one (slug-as-id, task-30). */
+  name?: string
   runtime: string
   model?: string
 }

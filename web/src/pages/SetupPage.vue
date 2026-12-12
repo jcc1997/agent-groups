@@ -16,7 +16,6 @@ const agents = useAgentsStore()
 const skillsStore = useSkillsStore()
 const ui = useUiStore()
 
-const NAMES = ['林', '周', '赵', '沈', '顾', '程', '许', '陆']
 const FALLBACK_RUNTIMES: RuntimeInfo[] = [
   { id: 'dsh', name: 'DSH', state: 'unknown', stateRaw: 'unknown', models: [] },
   { id: 'codex', name: 'Codex', state: 'unknown', stateRaw: 'unknown', models: [] },
@@ -24,12 +23,13 @@ const FALLBACK_RUNTIMES: RuntimeInfo[] = [
   { id: 'pi', name: 'Pi', state: 'unknown', stateRaw: 'unknown', models: [] },
 ]
 
-const name = ref(`${NAMES[Math.floor(Math.random() * NAMES.length)]} leader`)
+const name = ref('')
 const runtimeId = ref('')
 const model = ref('')
 const submitting = ref(false)
 const submitError = ref('')
 const createdAgentId = ref('')
+const createdName = ref('')
 const selectedSkills = ref<string[]>([])
 const skillsTouched = ref(false)
 
@@ -101,8 +101,10 @@ async function createAndStart(): Promise<void> {
   if (submitting.value) return
   submitError.value = ''
   const trimmed = name.value.trim()
-  if (!trimmed) {
-    submitError.value = '请先给 leader 起一个名字。'
+  // Display name is optional (blank → hub generates from slug); keep only the
+  // backend-enforced length limit.
+  if (trimmed.length > 120) {
+    submitError.value = '名字过长（最多 120 字符）。'
     return
   }
   if (!runtimeId.value) {
@@ -114,13 +116,14 @@ async function createAndStart(): Promise<void> {
     let agentId = createdAgentId.value
     if (!agentId) {
       const agent = await agents.createLeader({
-        name: trimmed,
+        ...(trimmed ? { name: trimmed } : {}),
         runtime: runtimeId.value,
         model: model.value.trim() && model.value !== '__default__' ? model.value.trim() : undefined,
         ...(selectedSkills.value.length ? { skills: selectedSkills.value } : {}),
       })
       agentId = agent.id
       createdAgentId.value = agent.id
+      createdName.value = agent.name
       if (!agentId) {
         submitError.value = 'leader 已创建，但 hub 未返回 agentId；请刷新后到 Leader 页查看。'
         return
@@ -128,10 +131,10 @@ async function createAndStart(): Promise<void> {
     }
     try {
       await agents.start(agentId)
-      ui.toast('leader 已创建并启动')
+      ui.toast(`leader${createdName.value ? `「${createdName.value}」` : ''} 已创建并启动`)
       await router.push({ name: 'leaders' })
     } catch (cause) {
-      submitError.value = `leader 已创建，但启动失败：${errorMessage(cause)}。可以重试启动。`
+      submitError.value = `leader${createdName.value ? `「${createdName.value}」` : ''} 已创建，但启动失败：${errorMessage(cause)}。可以重试启动。`
     }
   } catch (cause) {
     submitError.value = errorMessage(cause)
@@ -240,8 +243,9 @@ function goLeaders(): void {
             </div>
             <div class="form-grid">
               <label class="field">
-                <span class="field-label">名字</span>
-                <input v-model="name" class="input" data-testid="setup-name-input" placeholder="例如：林 leader" autocomplete="off" />
+                <span class="field-label">显示名（可选）</span>
+                <input v-model="name" class="input" data-testid="setup-name-input" maxlength="120" placeholder="留空自动生成名字（如 Brave Otter）" autocomplete="off" />
+                <span class="ob-setup-meta">留空由 hub 自动生成；id 为生成的 slug（如 brave-otter）。</span>
               </label>
               <label class="field">
                 <span class="field-label">Runtime</span>

@@ -127,7 +127,7 @@ closed --boss 重开--> open（明确确认，保留历史验收）
 | 项 | 定义 |
 |---|---|
 | 类型 | leader / niuma |
-| 字段 | id、type、name、runtime、model、status、config、created_at、updated_at、archived_at |
+| 字段 | id（slug，如 `brave-otter`）、type、name（展示名 `Brave Otter`）、runtime、model、status、config、created_at、updated_at、archived_at |
 | 创建 | leader 由 boss 创建；niuma 由 leader 创建（受 max_niuma 限制） |
 | 状态 | `idle` / `busy` / `stalled` / `stopped` / `error` / `archived` |
 | 启停 | boss 可停 leader；leader 可停 niuma；恢复需 runtime 可用 |

@@ -1,5 +1,11 @@
 # 产品定义变更记录
 
+## v1.12（2026-12-12，agent slug id + 展示名）
+
+- 每个 agent（leader/niuma）的 `id` 就是 slug（如 `brave-otter`），全局唯一、不可变，用于 URL/API/目录；
+- 展示名独立（如 `Brave Otter`），可修改；创建时名字可留空，系统从 slug 派生；
+- 名字生成器沿用 MVP `platform/names.ts` + compadre 词表（移植到 Go），不再用前端硬编码姓氏。
+
 ## v1.11（2026-12-12，统一仓库 + 已选 skills 独立）
 
 - skill 仓库统一；leader 之间独立的是“已选 skills”——修改 A 的已选集合不影响 B；

@@ -115,6 +115,7 @@ async function send(): Promise<void> {
     data-testid="chat-panel"
     :data-room-id="props.room?.id ?? ''"
     :data-agent-id="props.agent.id"
+    :data-agent-slug="props.agent.id"
     :data-room-kind="props.room?.kind ?? ''"
     @click.stop
   >

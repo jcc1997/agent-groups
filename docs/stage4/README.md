@@ -12,7 +12,7 @@
 | M4 | 项目/需求/任务/知识库/白板/容器 + Codex/Claude/Pi adapter（DSH/Claude/Codex 真机单回合 smoke PASS；Pi 待凭据） | ✅ 2026-12-09 |
 | M5 | 会议 + 自动 git + tmp 输出策略 + SPA 内嵌 + 设置收尾（E2E E6–E10 绿） | ✅ 2026-12-09 |
 
-当前质量门槛：`make check`（gofmt/vet/单元/前端 typecheck）绿；`make e2e` **18 个用例全绿**（E1–E10 + T1–T4 + S1，含 Skills v2）→ ready to review。
+当前质量门槛：`make check`（gofmt/vet/单元/前端 typecheck）绿；`make e2e` **19 个用例全绿**（E1–E10 + T1–T4 + S1 + T6，含 Skills v2 与 agent slug/name）→ ready to review。
 
 里程碑记录：
 
@@ -33,7 +33,7 @@ Stage 4 = 实现 + boss 代码 review。review 导航见 [`review/README.md`](re
 
 1. **DSH 真机**：代码已 fail-fast（缺 model/provider → `RUNTIME_CONFIG_REQUIRED`），但本机无 provider key 环境，真实模型回合无法验证——需 boss 提供凭据或批准例外；
 2. **Pi 真机**：本机无 `pi` CLI/凭据，未验证——需安装+凭据或批准例外；
-3. **远端 CI**：本地 `make check`（PR：gofmt/vet/单元/前端 typecheck）与 `make e2e`（main：build+Playwright 18 用例）已就绪，但未接远端 runner（是否本轮接入由 boss 决定）；
+3. **远端 CI**：本地 `make check`（PR：gofmt/vet/单元/前端 typecheck）与 `make e2e`（main：build+Playwright 19 用例）已就绪，但未接远端 runner（是否本轮接入由 boss 决定）；
 4. token 丢失无 CLI 找回/重置（DB 只存哈希），只能重置数据目录（Stage 5 补 `agent-groups token` 类命令）；
 5. 安装脚本/签名/公证/自动更新/nightly 仍按 D5/D6 延后到对外前；
 6. `make build` 才会把 SPA 构建产物嵌入二进制（裸 `go build` 会 503 WEB_NOT_BUILT）；

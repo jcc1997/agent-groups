@@ -55,6 +55,7 @@ const saving = ref(false)
 const error = ref('')
 const savedHint = ref('')
 
+const nameValue = ref('')
 const runtime = ref('')
 const model = ref('')
 const language = ref('')
@@ -110,6 +111,7 @@ function permissionValue(key: keyof EffectiveAgentPermissions): boolean | undefi
 
 function applyDetail(detailAgent: Agent, rawConfig: Record<string, unknown>, effectiveConfig: EffectiveAgentConfig, inheritedMap: Record<string, boolean>): void {
   effective.value = effectiveConfig
+  nameValue.value = detailAgent.name
   inherited.value = inheritedMap
   runtime.value = effectiveConfig.runtime && effectiveConfig.runtime !== '—'
     ? runtimeIdOf(effectiveConfig.runtime)
@@ -199,6 +201,11 @@ async function save(): Promise<void> {
       },
       inheritLeaderConfig: inheritLeaderConfig.value,
     }
+    // Display name is editable; blank keeps the current name (hub also generates
+    // on create). The slug id is immutable.
+    if (nameValue.value.trim() && nameValue.value.trim() !== props.leader.name) {
+      patch.name = nameValue.value.trim()
+    }
     // Disabled/deleted ids must not be sent back (backend validates enabled repo
     // entries); leave the field untouched when the repo is unavailable.
     if (skillsAvailable.value && skillsLoaded.value) patch.skills = selectedEnabledSkills.value
@@ -231,6 +238,7 @@ async function save(): Promise<void> {
         <div class="kicker">LEADER 配置</div>
         <h2 class="config-head-title">{{ props.leader.name }}</h2>
         <div class="config-head-meta">
+          <span class="mono" data-testid="config-agent-slug" :data-agent-slug="props.leader.id">{{ props.leader.id }}</span>
           <RuntimeBadge :runtime="props.leader.runtime" :model="props.leader.model" tone="leader" />
           <span v-if="workspace" class="mono">workspace：{{ workspace }}</span>
           <span v-if="worktree" class="mono">worktree：{{ worktree }}</span>
@@ -271,6 +279,9 @@ async function save(): Promise<void> {
             <div class="kicker">基础</div>
             <h3 class="config-title">运行时与默认值</h3>
             <div class="form-grid">
+              <Field label="显示名" hint="可改；slug id（如 brave-otter）不可改。">
+                <input v-model="nameValue" class="input" data-testid="config-name-input" maxlength="120" placeholder="显示名（留空则保留）" />
+              </Field>
               <Field label="Runtime" hint="不可用的 runtime 不可选；继承字段改后即覆盖继承。">
                 <select v-model="runtime" class="select" data-testid="config-runtime-select">
                   <option v-for="item in runtimeOptions" :key="item.id" :value="item.id" :disabled="item.state !== 'ready' && readyRuntimes.length > 0">

@@ -589,3 +589,9 @@ data: {"type":"message.created","ts":"...","data":{"roomId":"room_x","message":{
 - `PATCH /agents/{id}/config` 与 `worker_config` 的 `skills`：leader 的已选集合由人配置；niuma 的由 leader 配置；无继承；niuma 变更触发 Stop→Start 热更（保留 session，失败返回 warning；配置已保存）；
 - `AgentDetail` 增加顶层 `hotReloaded`/`warning`（omitempty）；`effectiveConfig.skills` 为已过滤（删除/停用跳过）的 id 数组，`customSkills` 保留字段但不再渲染/生效；
 - 平台 seed：8 个内置 skill 以中文 name 落库（`平台模型`…`评审实践`），id 保持原 slug；默认选中 5 个。
+
+### 11.8 Agent slug/name（2026-12-12）
+
+- `Agent.id` 即 slug（`brave-otter`），`Agent.name` 为展示名（`Brave Otter`）；`POST /agents` 与 `worker_spawn` 的 `name` 可选，空则后端用 `internal/platform/names` 生成 slug 并派生展示名；
+- 显式 name 保留为展示名；`PATCH /agents/{id}/config {name}` 只改展示名，slug 不变；URL `?leader=<slug>`、API 路径 `{id}` 均使用 slug；
+- 旧 `ag_...` 测试数据已清空，不做迁移；新数据无 `ag_` 前缀。

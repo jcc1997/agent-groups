@@ -17,7 +17,7 @@
 | `internal/app/` | 应用层：用例编排、工具注册与执行、投递调度、事件消费、admin/settings |
 | `internal/domain/` | 业务域逻辑与共享类型：agents/rooms/delivery/todos/work/knowledge/whiteboard + ports（端口）+ shared（类型/错误） |
 | `internal/infra/` | 端口实现：sqlite（store/迁移）、files（知识库）、boards（白板）、autogit、docker、detect |
-| `internal/platform/` | 共享底座：config、events（SSE bus）、id、token |
+| `internal/platform/` | 共享底座：config、events（SSE bus）、id、token、names（agent slug 生成） |
 | `internal/runtime/` | agents 域的运行时实现：manager/supervisor/driverproc/dsh socket/4 个 driver/检测/fake |
 | `internal/hub/` | 入站层：HTTP API、SSE、MCP endpoint、静态 SPA、auth middleware |
 | `web/` | Vue 3 + TS + Vite 前端（开发时 Vite，构建产物嵌入二进制） |
@@ -50,7 +50,7 @@
 | `internal/infra/detect` | `detect.go`（4 runtime 检测，PATH+常见路径，30s 缓存） | RuntimeDetector 实现 |
 | `internal/platform/config` | `config.go`（config.toml 默认/加载/校验） | 配置 |
 | `internal/platform/events` | `bus.go`（进程内 SSE 事件广播，ring buffer） | 事件总线 |
-| `internal/platform/id` / `token` | `id.go`；`token.go`（生成/哈希） | id 与 token |
+| `internal/platform/id` / `token` / `names` | `id.go`（一般实体 id）；`token.go`（生成/哈希）；`names/`（compadre 词表 + `brave-otter` slug/`Brave Otter` 展示名） | id/token/命名 |
 | `internal/runtime` | `port.go`、`manager.go`、`manager_internal.go`、`supervisor.go`、`driverproc.go`、`dsh.go`、`detect.go`、`fakeruntime.go`、`errors.go`、`adapters/*` | RuntimePort 实现 |
 | `internal/hub` | `server.go`（路由/启动）、`handlers.go`（boss API 处理）、`sse.go`、`mcp.go`、`static.go`、`webdist` | 入站适配 |
 
@@ -205,7 +205,7 @@ graph TD
 - `internal/app/metrics.go`：span 包装与 metrics 写者；`internal/app/hardening.go`（MCP 超时/QPS/session、Origin 等）；
 - `internal/infra/sqlite/schema_v4.sql` + `skills.go`：`skills` 仓库表（种子/CRUD）；`internal/app/skills.go`：仓库权限/校验/hydrate/热更；`internal/domain/agents/skills/*.md` 仅作为 v4 seed 来源；工具面 61（新增 `skill_*` 5 个）；
 - 新测试：`team_test.go`、`workspace_test.go`、`hardening_test.go`、`obs_records_test.go`、`b7_smoke_test.go`、`driver_integration_test.go` 等；
-- E2E：`test/e2e/tests/{10-embedded-spa,11-migration-upgrade,12-team,13-team-ui,14-obs,15-admin-requirements}.spec.mjs`；Makefile 增加 `check/e2e/lint/fmt-check/web-check`。
+- E2E：`test/e2e/tests/{10-embedded-spa,11-migration-upgrade,12-team,13-team-ui,14-obs,15-admin-requirements,16-skills,17-agent-names}.spec.mjs`；Makefile 增加 `check/e2e/lint/fmt-check/web-check`。
 - 开发环（2026-12-11）：`scripts/dev.sh` + Makefile `dev`/`dev-hub`；hub 新增 `--web-dir`（磁盘直出 SPA，dev-only）与 `cmd/agent-groups/main_test.go`；`internal/hub/static.go` 的 `distFS()` 在嵌入产物与磁盘目录间切换。
 
 模块映射补充：`internal/platform/obs`、`internal/platform/lock` → `12-shared-platform.md`；`internal/infra/workspace`、`internal/app/workspace.go` → `domains/25-domain-workspace.md`；`internal/app/team.go`、`agent_view.go` → `domains/24-domain-agents.md` + flows/31。

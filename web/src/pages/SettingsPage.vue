@@ -266,6 +266,9 @@ async function saveSettings(): Promise<void> {
                   <Tag class="set-tag">{{ agent.role === 'leader' ? 'leader' : agent.role }}</Tag>
                 </div>
                 <div class="def-d">
+                  <span class="mono" data-testid="agent-slug" :data-agent-slug="agent.id">{{ agent.id }}</span>
+                </div>
+                <div class="def-d">
                   {{ agent.runtime }}<span v-if="agent.model"> · {{ agent.model }}</span>
                 </div>
                 <div class="def-d" data-testid="agent-workspace">

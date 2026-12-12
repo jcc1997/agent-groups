@@ -188,12 +188,23 @@ export function normalizeWorkspace(raw: unknown): WorkspaceBinding | undefined {
   }
 }
 
+/** `brave-otter` → `Brave Otter` (fallback for old/partial responses; the hub now owns names). */
+function displayNameFromSlug(slug: string): string {
+  if (!slug || slug.includes('_')) return slug || '未命名 agent'
+  return slug
+    .split('-')
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ')
+}
+
 function normalizeAgentBase(payload: unknown): Agent {
   const record = asRecord(payload)
   const statusRaw = pickString(record, 'status', 'state', 'agentStatus', 'agent_status') ?? ''
+  const id = agentIdCandidates(record)
   return {
-    id: agentIdCandidates(record),
-    name: pickString(record, 'name', 'displayName', 'display_name', 'title') ?? '未命名 leader',
+    id,
+    name: pickString(record, 'name', 'displayName', 'display_name', 'title') ?? displayNameFromSlug(id),
     role: pickString(record, 'role') ?? 'leader',
     runtime: normalizeRuntimeName(record),
     model: normalizeModel(record),
@@ -333,9 +344,10 @@ export async function retryAgent(id: string): Promise<Agent | undefined> {
 }
 
 export async function createAgent(input: CreateLeaderInput | CreateAgentInput): Promise<Agent> {
-  const body: Record<string, unknown> = {
-    name: input.name.trim(),
-  }
+  const body: Record<string, unknown> = {}
+  // Display name is optional: blank/omitted → hub generates a name from the slug.
+  const displayName = (input.name ?? '').trim()
+  if (displayName) body.name = displayName
   const extended = input as CreateAgentInput
   if (input.runtime) body.runtime = input.runtime
   body.role = extended.role ?? 'leader'
@@ -365,7 +377,7 @@ export async function createAgent(input: CreateLeaderInput | CreateAgentInput): 
   const id = pickString(record, 'agentId', 'agent_id', 'id') ?? ''
   return {
     id,
-    name: input.name.trim(),
+    name: displayName || displayNameFromSlug(id),
     role: extended.role ?? 'leader',
     leaderId: extended.leaderId,
     runtime: runtimeDisplayName(input.runtime),

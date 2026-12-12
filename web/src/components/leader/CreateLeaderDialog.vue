@@ -14,7 +14,6 @@ const props = defineProps<{
   onSubmit: (value: { name: string; runtime: string; model?: string; skills?: string[] }) => void
 }>()
 
-const NAMES = ['林', '周', '赵', '沈', '顾', '程', '许', '陆']
 const FALLBACK_RUNTIMES: RuntimeInfo[] = [
   { id: 'dsh', name: 'DSH', state: 'unknown', stateRaw: 'unknown', models: [] },
   { id: 'codex', name: 'Codex', state: 'unknown', stateRaw: 'unknown', models: [] },
@@ -22,8 +21,7 @@ const FALLBACK_RUNTIMES: RuntimeInfo[] = [
   { id: 'pi', name: 'Pi', state: 'unknown', stateRaw: 'unknown', models: [] },
 ]
 
-const suggestion = `${NAMES[Math.floor(Math.random() * NAMES.length)]} leader`
-const name = ref(suggestion)
+const name = ref('')
 
 const available = computed<RuntimeInfo[]>(() => {
   const ready = props.runtimes.filter((runtime) => runtime.state === 'ready')
@@ -70,7 +68,7 @@ const allUnavailable = computed(
   () => props.runtimes.length > 0 && props.runtimes.every((runtime) => runtime.state !== 'ready'),
 )
 const noDetection = computed(() => props.runtimes.length === 0)
-const canSubmit = computed(() => Boolean(name.value.trim()) && !props.submitting && !allUnavailable.value)
+const canSubmit = computed(() => !props.submitting && !allUnavailable.value)
 
 function submit(): void {
   if (!canSubmit.value) return
@@ -94,12 +92,13 @@ function submit(): void {
         <button type="button" class="create-close" aria-label="关闭" @click="props.onClose">×</button>
       </div>
 
-      <Field label="名字">
+      <Field label="显示名（可选）" hint="留空由 hub 自动生成名字（如 Brave Otter）；id 为生成的 slug。">
         <input
           v-model="name"
           class="input"
           data-testid="dialog-name-input"
-          placeholder="例如：林 leader"
+          maxlength="120"
+          placeholder="留空自动生成名字"
           autocomplete="off"
         />
       </Field>
