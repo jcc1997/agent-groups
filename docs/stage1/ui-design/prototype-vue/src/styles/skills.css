@@ -515,13 +515,13 @@
     margin-left: var(--space-1-5);
   }
   .settings-page .btn-solid {
-    background: var(--ink);
-    border-color: var(--ink);
+    background: var(--copper);
+    border-color: var(--copper);
     color: var(--sheet);
   }
   .settings-page .btn-solid:hover {
-    background: var(--ink-2);
-    border-color: var(--ink-2);
+    background: var(--copper-ink);
+    border-color: var(--copper-ink);
   }
   .settings-page .btn-solid:disabled { opacity: .45; }
 

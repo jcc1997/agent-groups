@@ -3,7 +3,7 @@
   color-scheme: light;
   --paper: #f8f6f1; --sheet: #fffdf9; --sheet-2: #f9f6ef; --sheet-3: #f1ece2;
   --ink: #1b1a17; --ink-2: #45413a; --muted: #6e6a62;
-  --hair: #e1dcd1; --hair-strong: #cbc5b7; --copper: #a04e2c; --copper-soft: #f3e4d9;
+  --hair: #e1dcd1; --hair-strong: #cbc5b7; --copper: #a04e2c; --copper-ink: #8c3f23; --copper-soft: #f3e4d9;
   --green: #2c6a4f; --amber: #8a6118; --red: #a03b30; --red-soft: #f5e3e0;
   --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Songti SC", "Noto Serif SC", serif;
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -49,7 +49,8 @@ h1, h2, h3, p { margin: 0; }
 .page-actions { display: flex; gap: var(--space-1-75); }
 .btn { border: 1px solid var(--hair-strong); background: transparent; border-radius: 6px; padding: var(--space-1-75) var(--space-2-75); font-size: 12px; display: inline-flex; align-items: center; gap: var(--space-1-5); color: var(--ink); }
 .btn:hover { border-color: var(--ink-2); }
-.btn-solid { background: var(--ink); border-color: var(--ink); color: var(--sheet); }
+.btn-solid { background: var(--copper); border-color: var(--copper); color: var(--sheet); }
+.btn-solid:hover { background: var(--copper-ink); border-color: var(--copper-ink); }
 .btn-quiet { border-color: transparent; color: var(--muted); }
 .btn-quiet:hover { color: var(--ink); background: var(--sheet-2); }
 .btn-sm { padding: var(--space-1-25) var(--space-2); font-size: 11px; }
@@ -171,7 +172,7 @@ h1, h2, h3, p { margin: 0; }
 .switch-row span { font-size: 11px; color: var(--muted); }
 .switch { width: 34px; height: 20px; border-radius: 999px; border: 1px solid var(--hair-strong); background: var(--sheet-3); position: relative; flex: 0 0 auto; }
 .switch::after { content: ""; position: absolute; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); top: 2px; left: 2px; transition: all .18s; }
-.switch.on { background: var(--ink); border-color: var(--ink); }
+.switch.on { background: var(--copper); border-color: var(--copper); }
 .switch.on::after { left: 16px; background: var(--sheet); }
 
 /* project */
@@ -411,7 +412,7 @@ html[data-theme="dark"] {
   --paper: #121210; --sheet: #1a1916; --sheet-2: #211f1b; --sheet-3: #28251f;
   --ink: #efeae0; --ink-2: #cfc8bb; --muted: #a49d90;
   --hair: #2c2a25; --hair-strong: #403c34;
-  --copper: #d68f63; --copper-soft: #3a281e;
+  --copper: #d68f63; --copper-ink: #e0a079; --copper-soft: #3a281e;
   --green: #7fbda0; --amber: #d6ae6f; --red: #e28c82; --red-soft: #3a2220;
 }
 html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }

@@ -418,8 +418,8 @@
   transition: transform 140ms var(--ease), background 140ms var(--ease);
 }
 .settings-page .switch[aria-checked="true"] {
-  background: var(--ink);
-  border-color: var(--ink);
+  background: var(--copper);
+  border-color: var(--copper);
 }
 .settings-page .switch[aria-checked="true"]::after {
   transform: translateX(16px);

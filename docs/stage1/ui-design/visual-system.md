@@ -53,6 +53,7 @@
 | `--muted` | `#a49d90` |
 | `--hair` | `#2c2a25` |
 | `--copper` | `#d68f63` |
+| `--copper-ink` | `#e0a079` |
 | `--green` | `#7fbda0` |
 | `--amber` | `#d6ae6f` |
 | `--red` | `#e28c82` |
@@ -121,7 +122,8 @@
 ### 按钮
 
 - `btn`：描边、透明底；
-- `btn-solid`：墨色实底、反白字；一屏一个主操作；
+- `btn-solid`：铜色实底、反白字；一屏一个主操作；
+- 开关（switch）选中态用铜色；
 - `btn-quiet`：无边框文字按钮；
 - `btn-danger`：红字/红边，用于打回/刷新 token；
 - 尺寸：sm / 默认；圆角 6px。
