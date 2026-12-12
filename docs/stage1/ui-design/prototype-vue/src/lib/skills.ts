@@ -161,15 +161,27 @@ export function defaultSkillIds(): string[] {
   return enabledSkills().filter((skill) => skill.defaultSelected).map((skill) => skill.id)
 }
 
-export function addSkill(input: Omit<SkillEntry, 'id' | 'updatedAt' | 'creator'> & { creator?: string }): SkillEntry {
+export function addSkill(input: Omit<SkillEntry, 'id' | 'updatedAt' | 'creator'> & { slug: string; creator?: string }): SkillEntry {
+  const base = input.slug.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || `skill-${Date.now()}`
+  let id = base
+  let suffix = 2
+  while (skillById(id)) {
+    id = `${base}-${suffix}`
+    suffix += 1
+  }
+  const { slug: _slug, ...rest } = input
   const entry: SkillEntry = {
-    ...input,
-    id: `skill-${Date.now()}`,
+    ...rest,
+    id,
     creator: input.creator || 'boss',
     updatedAt: '刚刚',
   }
   skillRepo.push(entry)
   return entry
+}
+
+export function isValidSlug(slug: string): boolean {
+  return /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)
 }
 
 export function updateSkill(id: string, patch: Partial<Omit<SkillEntry, 'id' | 'creator' | 'updatedAt'>>): void {

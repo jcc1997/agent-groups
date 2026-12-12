@@ -82,7 +82,7 @@ function closeSkillEditor() {
   editingSkill.value = null
 }
 
-function saveSkill(value: { name: string; description: string; body: string; defaultSelected: boolean; enabled: boolean }) {
+function saveSkill(value: { slug: string; name: string; description: string; body: string; defaultSelected: boolean; enabled: boolean }) {
   if (editingSkill.value) updateSkill(editingSkill.value.id, value)
   else addSkill({ ...value, creator: 'boss' })
   closeSkillEditor()
@@ -361,6 +361,7 @@ onUnmounted(() => {
                 <span class="skill-repo-main">
                   <span class="def-k">
                     {{ skill.name }}
+                    <span class="skill-slug">{{ skill.id }}</span>
                     <Tag>{{ skill.creator }}</Tag>
                     <Tag v-if="skill.defaultSelected">默认选中</Tag>
                     <Tag v-if="!skill.enabled">已停用</Tag>

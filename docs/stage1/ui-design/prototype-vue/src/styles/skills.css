@@ -235,3 +235,179 @@
     gap: var(--space-1);
     margin-top: var(--space-1);
   }
+
+  /* ---- document-style skill editor ---- */
+  .create-dialog.doc-editor {
+    width: min(860px, 100%);
+    height: min(880px, calc(100vh - var(--space-8)));
+    padding: 0;
+    gap: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .doc-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    padding: var(--space-3) var(--space-6);
+    border-bottom: 1px solid var(--hair);
+  }
+  .doc-kicker {
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: .14em;
+    color: var(--muted);
+  }
+  .doc-head-aside { display: flex; align-items: center; gap: var(--space-3); }
+  .doc-page {
+    flex: 1;
+    overflow: auto;
+    padding: var(--space-6);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .doc-title {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    font-family: var(--serif);
+    font-size: 36px;
+    line-height: 1.15;
+    font-weight: 500;
+    color: var(--ink);
+    padding: 0;
+    outline: none;
+  }
+  .doc-title::placeholder { color: var(--hair-strong); }
+  .doc-slug-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    min-height: var(--space-4);
+  }
+  .doc-slug { color: var(--ink-2); }
+  .doc-slug-input {
+    border: 0;
+    border-bottom: 1px dashed var(--hair-strong);
+    background: transparent;
+    padding: 0 0 var(--space-0-25);
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-2);
+    min-width: 160px;
+    outline: none;
+  }
+  .doc-error { color: var(--red); font-size: 10px; margin-left: var(--space-2); }
+  .doc-label {
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .doc-summary {
+    display: grid;
+    gap: var(--space-1);
+    padding: var(--space-2-5) var(--space-3);
+    border: 1px solid var(--hair);
+    border-radius: 6px;
+    background: var(--sheet-2);
+  }
+  .doc-summary-input {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    font-size: 13px;
+    color: var(--ink-2);
+    padding: 0;
+    outline: none;
+  }
+  .doc-summary-input::placeholder { color: var(--muted); }
+  .doc-content {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    gap: var(--space-1);
+    border-top: 1px solid var(--hair);
+    padding-top: var(--space-3);
+  }
+  .doc-body {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.85;
+    color: var(--ink-2);
+    padding: var(--space-3) 0;
+    outline: none;
+    resize: vertical;
+    flex: 1;
+    min-height: 280px;
+  }
+  .doc-meta-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-5);
+    flex-wrap: wrap;
+    padding: var(--space-3) var(--space-6);
+    border-top: 1px solid var(--hair);
+  }
+  .doc-switch {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .doc-meta {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--muted);
+    margin-left: auto;
+  }
+  .doc-footer {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-6);
+    border-top: 1px solid var(--hair);
+    background: var(--sheet);
+  }
+  .skill-slug {
+    font-family: var(--mono);
+    font-size: 9px;
+    font-weight: 400;
+    color: var(--muted);
+    margin-left: var(--space-1-5);
+  }
+  .settings-page .btn-solid {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: var(--sheet);
+  }
+  .settings-page .btn-solid:hover {
+    background: var(--ink-2);
+    border-color: var(--ink-2);
+  }
+  .settings-page .btn-solid:disabled { opacity: .45; }
+
+  @media (max-width: 720px) {
+    .create-dialog.doc-editor {
+      height: calc(100vh - var(--space-2));
+      border-radius: 14px 14px 0 0;
+    }
+    .doc-page { padding: var(--space-5) var(--space-4); }
+    .doc-head,
+    .doc-meta-row,
+    .doc-footer { padding-left: var(--space-4); padding-right: var(--space-4); }
+    .doc-title { font-size: 28px; }
+    .doc-body { min-height: 220px; }
+    .doc-meta { margin-left: 0; }
+  }
