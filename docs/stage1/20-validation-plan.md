@@ -56,10 +56,10 @@
 
 ## 2. Agent 配置
 
-### V-AC-1 skill 仓库与组合
+### V-AC-1 skill 仓库与已选 skills
 
-- 操作：人新增/编辑仓库中的 skill；创建 leader 时默认选中项可增删；leader 创建 niuma 时选择该 niuma 的 skills；
-- 预期：leader 的组合由人决定、niuma 的组合由 leader 决定；两者互不继承；没有推荐组合；变更下一次对话生效。
+- 操作：人在仓库列表搜索并点开编辑/删除 skill；创建 leader 时默认选中项可增删；leader 创建 niuma 时选择该 niuma 的 skills；创建后 leader 再改该 niuma 的 skills；
+- 预期：leader 的已选 skills 由人决定、niuma 的由 leader 决定；两者互不继承；没有推荐组合；删除后 agent 下次启动不再包含；niuma 的修改热更（下一次对话生效，不重启）；仓库编辑只影响下一次对话。
 
 ### V-AC-2 生效
 

@@ -196,6 +196,7 @@ function handleThreadToggle(message: Message, open: boolean) {
           <div class="room-inner">
           <LeaderConfig
             v-if="isConfig"
+            :leader-id="leader.id"
             :leader-name="leader.name"
             :on-back="backToDirect"
           />

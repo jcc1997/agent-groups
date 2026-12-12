@@ -1,9 +1,16 @@
 # 产品定义变更记录
 
-## v1.9（2026-12-12，skill 仓库与组合权）
+## v1.10（2026-12-12，skill 仓库管理与热更）
+
+- Skill 仓库：列表 + 基础搜索 + 点进详情编辑；删除允许，已选该 skill 的 agent 下次启动不再包含；
+- 权限：leader 只能编辑自己创建的 skill，boss 可编辑全部；
+- niuma 创建后 leader 仍可修改其 skills，并热更（下一次对话生效，不重启 niuma）；
+- 原型同步：设置 → Skills 仓库（搜索/详情/增删改）、创建 leader 默认选中、Leader 配置选择 skills、团队创建/配置 niuma 并热更。
+
+## v1.9（2026-12-12，skill 仓库与配置权）
 
 - 通用 **skill 仓库**：所有 skill 统一存放，人与 leader 共同管理（新增/修改/停用/删除）；
-- leader 的 skill 组合由**人**配置；niuma 的 skill 组合由 **leader 创建时**从仓库选择；两者无继承；
+- leader 的已选 skills 由**人**配置；niuma 的已选 skills 由 **leader 创建时**从仓库选择；两者无继承；
 - 取消“推荐组合”；创建 leader 时提供默认选中项，由人增删调整；
 - 需求方案 [`22-skills-and-prompt-requirements.md`](22-skills-and-prompt-requirements.md) 按此重写（待确认）。
 

@@ -1,6 +1,6 @@
-# Agent Groups 产品定义（v1.9）
+# Agent Groups 产品定义（v1.10）
 
-- 状态：v1.9，skill 仓库与组合权已确认（2026-12-12）；Vue 原型交互沿用 v1.6
+- 状态：v1.10，skill 仓库管理/已选 skills/热更已确认（2026-12-12）；Vue 原型已同步
 - 日期：2026-12-12
 - 说明：本目录只描述**产品行为**（形态、交互、体验、文案、状态），不写版本范围、里程碑与技术实现。
   - 版本范围/推进节奏：见 [`ROADMAP.md`](../../ROADMAP.md)
@@ -37,7 +37,7 @@
 | [19-i18n-accessibility-notifications.md](19-i18n-accessibility-notifications.md) | 国际化/可访问性/通知/PWA |
 | [20-validation-plan.md](20-validation-plan.md) | 产品级验证计划 |
 | [21-open-decisions.md](21-open-decisions.md) | 待定决策清单（A–F，含推荐值） |
-| [22-skills-and-prompt-requirements.md](22-skills-and-prompt-requirements.md) | Skills/提示词需求方案（待确认：仓库条目字段、管理权限、删除策略、默认选中、动态上下文） |
+| [22-skills-and-prompt-requirements.md](22-skills-and-prompt-requirements.md) | Skills/提示词需求方案（待确认：仓库条目字段、niuma 默认预选、停用语义、动态上下文、B2/B3） |
 | [07-components-and-states.md](07-components-and-states.md) | 状态矩阵、空/载入/错误、确认与撤销 |
 | [08-content-and-copy.md](08-content-and-copy.md) | 文案规范、leader 汇报格式、错误话术 |
 | [09-agent-behavior.md](09-agent-behavior.md) | leader/niuma 的产品行为约束 |

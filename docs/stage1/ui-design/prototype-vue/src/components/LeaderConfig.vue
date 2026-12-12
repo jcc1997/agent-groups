@@ -1,13 +1,18 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import Button from './ui/Button.vue'
 import Field from './ui/Field.vue'
 import ListRow from './ui/ListRow.vue'
 import SectionHeader from './ui/SectionHeader.vue'
 import SplitLayout from './ui/SplitLayout.vue'
+import Tag from './ui/Tag.vue'
+import NiumaDialog from './skills/NiumaDialog.vue'
+import { navigate } from '../router'
+import { agentSkills, niumaMembers, skillName, skillRepo, type NiumaMember } from '../lib/skills'
 
 const props = defineProps<{
+  leaderId: string
   leaderName: string
   onBack: () => void
 }>()
@@ -15,21 +20,74 @@ const props = defineProps<{
 const sections = [
   { id: 'basic', anchor: 'cfg-basic', num: '01', label: '基础', title: '基础', desc: '身份、runtime、模型与工作语言。' },
   { id: 'prompt', anchor: 'cfg-prompt', num: '02', label: '提示词', title: '提示词', desc: '平台底稿与角色职责只读；个人说明可编辑。' },
-  { id: 'skills', anchor: 'cfg-skills', num: '03', label: 'Skills', title: 'Skills', desc: '建议性 skill，不是硬规则。' },
+  { id: 'skills', anchor: 'cfg-skills', num: '03', label: 'Skills', title: 'Skills', desc: 'leader 的 skills 由人从通用仓库选择。' },
   { id: 'tools', anchor: 'cfg-tools', num: '04', label: '工具与权限', title: '工具与权限', desc: '危险操作默认需要 boss 审批。' },
-  { id: 'team', anchor: 'cfg-team', num: '05', label: '团队', title: '团队', desc: 'niuma 继承 leader 默认设置，可单独覆盖。' },
+  { id: 'team', anchor: 'cfg-team', num: '05', label: '团队', title: '团队', desc: 'niuma 的 skills 由 leader 决定，可随时热更。' },
 ] as const
 
-const skills = ['平台模型', 'boss 对齐', '团队交付', '任务执行', 'Git 工作流', '需求设计', '团队角色', '评审实践']
 const tools = ['允许创建 niuma', '工作区操作', '容器操作', '网络访问', '危险操作需审批']
-const team = [
-  { name: '阿岚', meta: 'DSH · 开发 · 运行中' },
-  { name: '小北', meta: 'DSH · QA · 空闲' },
-]
 
 const active = ref<string>('basic')
 const root = ref<HTMLElement | null>(null)
 const scroller = ref<HTMLElement | null>(null)
+const toast = ref('')
+const niumaDialogOpen = ref(false)
+const niumaDialogMode = ref<'create' | 'edit'>('create')
+const editingNiuma = ref<NiumaMember | null>(null)
+
+const leaderSkills = computed(() => agentSkills[props.leaderId] ?? [])
+
+function toggleLeaderSkill(id: string) {
+  const current = agentSkills[props.leaderId] ?? (agentSkills[props.leaderId] = [])
+  const index = current.indexOf(id)
+  if (index >= 0) current.splice(index, 1)
+  else current.push(id)
+}
+
+function openCreateNiuma() {
+  niumaDialogMode.value = 'create'
+  editingNiuma.value = null
+  niumaDialogOpen.value = true
+}
+
+function openEditNiuma(member: NiumaMember) {
+  niumaDialogMode.value = 'edit'
+  editingNiuma.value = member
+  niumaDialogOpen.value = true
+}
+
+function closeNiumaDialog() {
+  niumaDialogOpen.value = false
+  editingNiuma.value = null
+}
+
+function showToast(text: string) {
+  toast.value = text
+  window.setTimeout(() => { toast.value = '' }, 4200)
+}
+
+function saveNiuma(value: { name: string; skills: string[] }) {
+  if (niumaDialogMode.value === 'edit' && editingNiuma.value) {
+    editingNiuma.value.name = value.name
+    editingNiuma.value.skills = [...value.skills]
+    showToast(`已热更「${value.name}」的 skills：下一次对话生效，不重启该 niuma。`)
+  } else {
+    niumaMembers.push({
+      id: `n${Date.now()}`,
+      name: value.name,
+      runtime: 'DSH',
+      role: '通用',
+      status: 'idle',
+      skills: [...value.skills],
+    })
+    showToast(`已创建「${value.name}」：skills 只属于该 niuma，与 leader 无关。`)
+  }
+  closeNiumaDialog()
+}
+
+function niumaStatusLabel(status: NiumaMember['status']): string {
+  return status === 'busy' ? '运行中' : status === 'stalled' ? '无响应' : '空闲'
+}
 
 function scrollTo(id: string, anchor: string) {
   active.value = id
@@ -67,6 +125,8 @@ useEventListener(scroller, 'scroll', onScroll, { passive: true })
         <Button variant="solid" :on-click="props.onBack">保存</Button>
       </div>
     </div>
+
+    <div v-if="toast" class="config-toast">{{ toast }}</div>
 
     <SplitLayout variant="directory">
       <template #index>
@@ -118,11 +178,27 @@ useEventListener(scroller, 'scroll', onScroll, { passive: true })
         </section>
 
         <section id="cfg-skills" class="set-section">
-          <SectionHeader num="03" title="Skills" description="建议性 skill，不是硬规则。" />
-          <ListRow v-for="name in skills" :key="name" variant="setting">
-            <div class="switch-copy"><b>{{ name }}</b><span>建议性 skill，不是硬规则</span></div>
-            <template #trailing><button class="switch on" type="button"></button></template>
-          </ListRow>
+          <SectionHeader num="03" title="Skills" description="leader 的 skills 由人从通用仓库选择；不做推荐组合。" />
+          <div class="skill-cfg-list">
+            <label v-for="skill in skillRepo" :key="skill.id" class="skill-cfg-row" :class="{ disabled: !skill.enabled }">
+              <input
+                type="checkbox"
+                :checked="leaderSkills.includes(skill.id)"
+                :disabled="!skill.enabled"
+                @change="toggleLeaderSkill(skill.id)"
+              />
+              <span class="skill-picker-copy">
+                <span class="skill-picker-name">
+                  {{ skill.name }}<span class="skill-picker-tag">{{ skill.creator }}</span>
+                </span>
+                <span class="skill-picker-desc">{{ skill.description }}</span>
+              </span>
+            </label>
+          </div>
+          <div class="skill-cfg-actions">
+            <Button size="sm" variant="quiet" :on-click="() => navigate('#/settings/skills')">管理 skill 仓库</Button>
+            <span class="config-note">leader 不能改自己的 skills；由 boss 在此选择。</span>
+          </div>
         </section>
 
         <section id="cfg-tools" class="set-section">
@@ -134,13 +210,31 @@ useEventListener(scroller, 'scroll', onScroll, { passive: true })
         </section>
 
         <section id="cfg-team" class="set-section">
-          <SectionHeader num="05" title="团队" description="niuma 继承 leader 默认设置，可单独覆盖。" />
-          <ListRow v-for="member in team" :key="member.name" variant="setting">
-            <div class="switch-copy"><b>{{ member.name }}</b><span>{{ member.meta }}</span></div>
-            <template #trailing><Button size="sm">配置</Button></template>
+          <SectionHeader num="05" title="团队" description="niuma 的 skills 由 leader 决定；保存后热更，不重启 niuma。" />
+          <ListRow v-for="member in niumaMembers" :key="member.id" variant="setting">
+            <div class="switch-copy">
+              <b>{{ member.name }}<span class="niuma-meta">{{ member.runtime }} · {{ member.role }} · {{ niumaStatusLabel(member.status) }}</span></b>
+              <span class="niuma-skill-chips">
+                <Tag v-for="id in member.skills" :key="id">{{ skillName(id) }}</Tag>
+                <span v-if="!member.skills.length" class="config-note">未选择 skill</span>
+              </span>
+            </div>
+            <template #trailing><Button size="sm" :on-click="() => openEditNiuma(member)">配置</Button></template>
           </ListRow>
+          <div class="config-actions-row">
+            <Button size="sm" :on-click="openCreateNiuma">＋ 创建 niuma</Button>
+            <span class="config-note">创建时选择该 niuma 的 skills；之后可继续修改并热更。</span>
+          </div>
         </section>
       </div>
     </SplitLayout>
+
+    <NiumaDialog
+      v-if="niumaDialogOpen"
+      :mode="niumaDialogMode"
+      :member="editingNiuma"
+      :on-close="closeNiumaDialog"
+      :on-submit="saveNiuma"
+    />
   </div>
 </template>

@@ -1,0 +1,152 @@
+@layer components {
+  .config-note {
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  .config-actions-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2-5);
+    margin-top: var(--space-3);
+    flex-wrap: wrap;
+  }
+
+  .config-toast {
+    border: 1px solid var(--hair-strong);
+    background: var(--copper-soft);
+    color: var(--ink-2);
+    border-radius: 6px;
+    padding: var(--space-2) var(--space-3);
+    font-size: 12px;
+    margin-bottom: var(--space-3);
+  }
+
+  /* ---- shared skill repository (Settings) ---- */
+  .skill-repo-toolbar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin: var(--space-2) 0 var(--space-3);
+  }
+  .skill-repo-search { flex: 1; min-width: 0; }
+  .skill-repo-list { display: grid; gap: var(--space-1-5); }
+  .skill-repo-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    width: 100%;
+    text-align: left;
+    background: var(--sheet);
+    border: 1px solid var(--hair);
+    border-radius: 6px;
+    padding: var(--space-2-5) var(--space-3);
+    color: var(--ink);
+    font: inherit;
+  }
+  .skill-repo-row:hover {
+    border-color: var(--hair-strong);
+    background: var(--sheet-2);
+  }
+  .skill-repo-main { display: grid; gap: var(--space-0-75); min-width: 0; }
+  .skill-repo-meta {
+    font-size: 10px;
+    color: var(--muted);
+    white-space: nowrap;
+    align-self: center;
+  }
+  .skill-repo-empty { font-size: 12px; color: var(--muted); padding: var(--space-2); }
+
+  /* ---- skill lists / pickers ---- */
+  .skill-cfg-list,
+  .create-skill-list,
+  .skill-picker {
+    display: grid;
+    gap: var(--space-0-5);
+    border: 1px solid var(--hair);
+    border-radius: 6px;
+    padding: var(--space-1-5);
+    max-height: 280px;
+    overflow: auto;
+    background: var(--sheet);
+  }
+  .create-skill-list { max-height: 200px; }
+  .skill-picker { max-height: 240px; }
+  .skill-cfg-row,
+  .skill-picker-row {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    padding: var(--space-1-75) var(--space-1-5);
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .skill-cfg-row:hover,
+  .skill-picker-row:hover { background: var(--sheet-2); }
+  .skill-cfg-row input,
+  .skill-picker-row input { margin-top: var(--space-0-5); }
+  .skill-cfg-row.disabled,
+  .skill-picker-row.disabled { opacity: .5; cursor: not-allowed; }
+  .skill-picker-copy { display: grid; gap: var(--space-0-25); min-width: 0; }
+  .skill-picker-name { font-size: 12px; font-weight: 600; }
+  .skill-picker-tag {
+    font-family: var(--mono);
+    font-size: 9px;
+    font-weight: 400;
+    color: var(--muted);
+    border: 1px solid var(--hair);
+    border-radius: 3px;
+    padding: 0 var(--space-1);
+    margin-left: var(--space-1-5);
+  }
+  .skill-picker-desc { font-size: 11px; color: var(--muted); }
+  .skill-picker-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin-bottom: var(--space-1-5);
+  }
+  .skill-picker-search { max-width: 220px; }
+  .skill-cfg-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    margin-top: var(--space-3);
+    flex-wrap: wrap;
+  }
+
+  /* ---- repository editor dialog ---- */
+  .skill-editor { width: min(560px, 100%); }
+  .niuma-dialog { width: min(560px, 100%); }
+  .skill-editor-toggles {
+    display: flex;
+    gap: var(--space-4);
+    flex-wrap: wrap;
+  }
+  .skill-toggle {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    font-size: 12px;
+  }
+  .skill-editor-meta { font-size: 11px; color: var(--muted); }
+  .skill-editor-actions { justify-content: flex-end; }
+  .create-skills { display: grid; gap: var(--space-1-5); }
+
+  /* ---- niuma team rows ---- */
+  .niuma-meta {
+    margin-left: var(--space-1-5);
+    font-family: var(--mono);
+    font-size: 9px;
+    font-weight: 400;
+    color: var(--muted);
+  }
+  .niuma-skill-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    margin-top: var(--space-1);
+  }
+}

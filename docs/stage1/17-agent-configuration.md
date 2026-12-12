@@ -13,7 +13,7 @@
 | 平台默认 | 基础提示词、安全边界、默认工具 | 产品内置，不可改 |
 | 角色模板 | leader / 开发 niuma / QA niuma 的职责 | boss 选择，leader 可换 |
 | 个人配置 | runtime、模型、思考深度、语言、补充说明 | boss 改 leader；leader 改 niuma |
-| Skills | 建议性能力组合 | boss/leader 可开关 |
+| Skills | 建议性 skills | boss/leader 可开关 |
 | 工具与权限 | 工作区、容器、网络、危险操作审批、最大下属数 | boss 改 leader；leader 改 niuma |
 | 动态上下文 | 项目说明、需求说明、白板、AGENTS.md | 平台注入，不可手改 |
 
@@ -43,12 +43,13 @@
 - skills 是**建议和最佳实践**，不是硬规则；
 - 平台维护一个**通用 skill 仓库**：skill 条目统一存放，**人和 leader 共同管理**（新增/修改/停用/删除）；
 - 每个 skill 至少包含：名称、一句话说明、正文（建议内容）、创建者、更新时间；
-- **leader 的 skill 组合由人配置**：boss 在 Leader 配置中从仓库选择；
-- **niuma 的 skill 组合由 leader 在创建 niuma 时决定**：leader 从同一仓库选择（之后是否可改见 §11）；
+- 仓库以“列表 + 基础搜索 + 点进详情编辑”呈现；删除不阻断，已在用的 agent 下次启动时不再包含该 skill；
+- **leader 使用哪些 skill 由人配置**：boss 在 Leader 配置中从仓库选择（下文称该 agent 的“已选 skills”）；
+- **niuma 的已选 skills 由 leader 在创建 niuma 时决定**：leader 从同一仓库选择；创建后 leader 仍可修改，并热更到该 niuma（不重启）；
 - leader 与 niuma 的 skills **无继承关系**，各自独立（2026-12-12 boss 裁定）；
 - 创建 leader 时预选平台默认 skill，人可增删后再保存；**不做推荐组合/自动套用**；
 - skill 不改变权限，不替代工具审批；
-- 仓库变更、agent 的 skill 组合变更都写审计；
+- 仓库变更、agent 的已选 skills 变更都写审计；
 - 不做市场/远程安装；版本/来源、文件导入等待定（见 §11）。
 
 ## 4. 工具与权限
@@ -82,6 +83,7 @@
 
 - niuma 继承 leader 的 runtime/模型/权限默认；skills 不继承，按各自的配置生效；
 - niuma 的 skills 由 leader 创建时从通用仓库选择；
+- leader 可在 niuma 创建后继续修改其 skills；修改热更（下一次对话生效，不重启该 niuma）；
 - 可覆盖：名字、runtime、模型、角色（开发/QA/通用）、默认项目、当前任务、补充说明；
 - 不可覆盖：平台安全边界、leader 的 max_niuma 限制；
 - niuma 状态：idle / busy / stalled / stopped / error；
@@ -93,7 +95,7 @@
 - 优先级：个人配置 > 角色模板 > 平台默认；
 - niuma：niuma 配置 > leader 配置 > 角色模板 > 平台默认；
 - 同一字段只取最高优先级，不做深合并；
-- skills 不做继承/集合合并：leader 与 niuma 各自独立配置，互不影响；leader 的组合由人配置，niuma 的组合由 leader 配置；
+- skills 不做继承/集合合并：leader 与 niuma 各自独立配置，互不影响；leader 的已选 skills 由人配置，niuma 的由 leader 配置；
 - 冲突不静默：UI 显示“继承自 leader”或“已覆盖”。
 
 ## 8. 审计与版本
@@ -109,6 +111,7 @@
 
 - 保存后提示“下一次对话生效”；
 - 正在运行的会话不重启；如需立即生效，提供“重启 agent”动作；
+- niuma 的 skills 由 leader 修改后热更：下一次对话生效，不重启该 niuma；
 - 配置预览：展示分层结构，不展示安全底稿细节；
 - 验证：创建测试对话/让 leader 复述当前配置，不执行真实危险操作；
 - 保存失败保留编辑，不静默丢失。
@@ -117,8 +120,8 @@
 
 - 创建 leader：名字、runtime、模型、角色模板、默认项目、max_niuma、语言、权限、头像色、补充说明、**默认选中的 skills（可调整）**；
 - Leader 配置：基础 / 提示词 / Skills（人从仓库选择，不做推荐组合）/ 工具与权限 / 团队；
-- niuma 创建/配置：名字、runtime、模型、角色、默认项目、当前任务、**skills（leader 从仓库选择）**、补充说明；
-- 设置：**Skills 仓库管理**（人可新增/修改/停用/删除）；
+- niuma 创建/配置：名字、runtime、模型、角色、默认项目、当前任务、**skills（leader 从仓库选择，创建后可改并热更）**、补充说明；
+- 设置：**Skills 仓库管理**（列表 + 搜索 + 详情编辑；人可新增/修改/停用/删除）；
 - 未保存提示、保存/取消、保存后 toast。
 
 ## 11. 待定
@@ -126,7 +129,5 @@
 1. ~~模型参数是否暴露高级设置~~：已确认只选模型 + 思考深度；
 2. skills 是否需要版本/来源；
 3. skill 仓库是否允许导入文件；
-4. skill 仓库的编辑/删除权限（leader 能改哪些）、被引用 skill 的删除策略；
-5. leader 创建 niuma 后，是否允许继续修改该 niuma 的 skills；
-6. 配置模板是否支持复制到其他 leader；
-7. 审计保留数量和导出格式。
+4. 配置模板是否支持复制到其他 leader；
+5. 审计保留数量和导出格式。

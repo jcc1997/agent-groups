@@ -29,13 +29,13 @@ npm run dev
 | `#/leaders/:id/meeting/board` | 会议 · 白板 | 会议内容 = 需求白板；页 tabs；固定输入框 |
 | `#/leaders/:id/meeting/chat` | 会议 · 讨论 | 讨论消息；固定输入框；URL 可刷新 |
 | `#/leaders/:id/acceptance` | 验收 | 验收卡作为聊天消息；通过/打回；thread/输入框 |
-| `#/leaders/:id/config` | Leader 配置 | 子页面，左右目录+内容，返回聊天 |
+| `#/leaders/:id/config` | Leader 配置 | 子页面，左右目录+内容；Skills 从仓库选择；团队里创建/配置 niuma 并热更 |
 | `#/projects` | 项目根 | 列表、APP 底部 tab |
 | `#/projects/:id` | 项目详情 | 需求 tree/卡片、知识库文件树；项目设置入口 |
 | `#/projects/:id/requirement/:reqId` | 需求详情（mobile 路由；PC 为右侧面板状态） | 目标/验收/任务/MR/白板入口 |
 | `#/projects/:id/knowledge/:fileId` | 知识库文件 | markdown/csv/pdf 阅读（PC 右侧 / mobile 路由） |
 | `#/projects/:id/settings` | 项目设置 | 子页面，返回项目 |
-| `#/settings/:section` | 设置 | 左目录 sticky、8 section 纵向堆叠、scroll spy |
+| `#/settings/:section` | 设置 | 左目录 sticky、9 section 纵向堆叠、scroll spy；Skills 仓库支持列表/搜索/详情编辑 |
 | gate / onboarding | 首次进入 | 5 步、跳过、上一步/下一步、runtime/项目/leader/git |
 
 ## 3. PC / mobile 两套 IA

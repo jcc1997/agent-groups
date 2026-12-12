@@ -30,6 +30,7 @@ Leader 配置 · 团队
 
 - leader 默认最多 N 个 niuma（来自 leader 配置）；
 - leader 创建 niuma 时选择该 niuma 的 skills（可参考默认选中项，但由 leader 决定）；
+- leader 可在创建后继续修改 niuma 的 skills；保存后热更（下一次对话生效，不重启该 niuma）；
 - 启动/停止；
 - 配置修改只影响该 niuma；
 - 删除/归档（后续）。

@@ -9,7 +9,7 @@
 - 配置源：`agent_configs.config`（`prompt` / `skills` / `customSkills` / `roleTemplate` / `language` 等），由 `agents.Decode`/`MergeConfig` 解析；
 - 组合归属：**app 层组合**（lead ruling Q1）。`app.buildAgentSpec` 调 `agents.FinalInstructions` 生成最终文本，runtime 层只负责落盘/注入，不重排层级；
 - skill 内容来源：`internal/domain/agents/skills/*.md`（`go:embed`，8 个内置）；custom skill 只有 `name` + `description` 元数据，没有正文文件；
-- 生效时机：下一次 `Spawn`（含 resume）。运行中的 agent 不会因为 PATCH 立即换 prompt（见 §7）。
+- 生效时机：当前实现为下一次 `Spawn`（含 resume），运行中的 agent 不会因为 PATCH 立即换 prompt；**需求（2026-12-12）要求 niuma 的 skills 修改热更**（下一次对话生效、不重启），实现待补（见 §7/§9 #9）。
 
 ## 2. 时序图
 
@@ -77,7 +77,7 @@ sequenceDiagram
 ### 4.2 选择、校验与隔离（无继承；实现现状）
 
 - 选择：leader/niuma 的 `config.skills` 是 built-in id 列表；`agents.Validate` → `ValidateSkillIDs` 拒绝未知 id（`BAD_ARG`）；创建 agent（`DefaultLeaderConfig`）和 PATCH 都走校验；
-- **需求（2026-12-12）**：存在**通用 skill 仓库**（人与 leader 共同管理）；leader 的组合由人配置；leader 创建 niuma 时从同一仓库选择该 niuma 的 skills；leader/niuma 无继承、无推荐组合；创建 leader 时默认选中、由人调整；
+- **需求（2026-12-12）**：存在**通用 skill 仓库**（人与 leader 共同管理；列表 + 搜索 + 详情编辑；leader 只改自己创建的、boss 改所有；允许删除，启动时缺失即不再包含）；leader 的已选 skills 由人配置；leader 创建 niuma 时从同一仓库选择，创建后可改并热更（下一次对话生效，不重启）；leader/niuma 无继承、无推荐组合；创建 leader 时默认选中、由人调整；
 - **当前实现**：`EffectiveNiuma(leader, niuma)` 仍把 leader 的 `skills` 用 `unionSkills` 并集、`customSkills` 追加；与最新需求不一致，登记为 §9 #8 待修；
 - **当前差距**：没有通用仓库/仓库管理 UI 或工具、没有引用保护/停用；仍有 `ROLE_SKILL_PRESETS` 推荐组合；niuma 的 skills 选择链路不完整（见 §9 #9 与 24 §9 #15–#17）；
 - 读投影：`GET /api/v1/agents/{id}` 的 `effectiveConfig.skills` 返回 id 列表、`customSkills` 返回元数据；`inheritedFlags` 给 UI 标“继承自 leader/平台默认”；
@@ -125,7 +125,7 @@ sequenceDiagram
 | 内置 skill 文件缺失 | `SkillContent` 返回 `(id,"")`，不报错（只在改 `BuiltinSkills` 但漏文件时发生） |
 | prompt 为空 | 删除 `system.md`；`meta.Injected=false`；DSH 仅在 marker 归属时删除 `AGENTS.md` |
 | prompt 写盘失败 | Spawn 失败（`CodeSpawnFailed`），agent 置 error |
-| PATCH 后运行中 agent | 不热更；下一回合仍用旧 AgentSpec，重启/下次 start 才生效（review 疑点） |
+| PATCH 后运行中 agent | 不热更；下一回合仍用旧 AgentSpec，重启/下次 start 才生效（review 疑点）；niuma skills 热更为 2026-12-12 新增需求，当前未实现 |
 | DSH 外部 `AGENTS.md` | 追加受管块；若外部内容一直在，后续 spawn 会再次追加（见 review 疑点） |
 
 ## 8. 测试
@@ -144,7 +144,7 @@ sequenceDiagram
 6. **skills.json 仅审计**：目前没有读取者，也不是注入源；native discovery 若后续落地可复用。
 7. **需求措辞与实现**：`screens/leader-config.md` §3 写自定义 skill “名称 + 描述/正文”，实现只存 `description`；没有正文 `body`。属需求文案与实现的差异，需决定改文案还是补字段。
 8. **skills 继承与最新需求冲突**：2026-12-12 boss 裁定 leader/niuma skills 无继承；实现仍并集（见 §4.2）。本次只更新需求/文档，未改代码。
-9. **通用 skill 仓库/组合权与实现**：需求要求统一仓库、人与 leader 共同管理、leader 组合由人配置、niuma 组合由 leader 创建时决定、无推荐组合；当前实现无仓库/管理通道、仍保留推荐组合、niuma skills 并集，详见 24 §9 #15–#17。
+9. **通用 skill 仓库/已选 skills 与实现**：需求要求统一仓库（列表/搜索/详情编辑/权限/删除）、leader 的已选 skills 由人配置、niuma 由 leader 创建时决定并可热更、无推荐组合；当前实现无仓库/管理通道、仍保留推荐组合、niuma skills 并集、无热更，详见 24 §9 #15–#18。
 
 ## 整改更新（2026-12-11）
 

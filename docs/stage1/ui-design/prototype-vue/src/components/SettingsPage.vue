@@ -11,6 +11,8 @@ import SectionHeader from './ui/SectionHeader.vue'
 import SplitLayout from './ui/SplitLayout.vue'
 import Tag from './ui/Tag.vue'
 import { routePath } from '../router'
+import SkillEditorDialog from './skills/SkillEditorDialog.vue'
+import { addSkill, deleteSkill, skillRepo, skillUsageCount, updateSkill, type SkillEntry } from '../lib/skills'
 import '../styles/settings.css'
 
 const props = defineProps<{
@@ -26,11 +28,12 @@ const sections = [
   { id: 'access', anchor: 'set-access', num: '01', label: '访问' },
   { id: 'runtime', anchor: 'set-runtime', num: '02', label: '运行时' },
   { id: 'agents', anchor: 'set-agents', num: '03', label: 'Agents' },
-  { id: 'appearance', anchor: 'set-appearance', num: '04', label: '外观' },
-  { id: 'notifications', anchor: 'set-notifications', num: '05', label: '通知' },
-  { id: 'prototype', anchor: 'set-proto', num: '06', label: '原型' },
-  { id: 'data', anchor: 'set-data', num: '07', label: '数据' },
-  { id: 'about', anchor: 'set-about', num: '08', label: '关于' },
+  { id: 'skills', anchor: 'set-skills', num: '04', label: 'Skills 仓库' },
+  { id: 'appearance', anchor: 'set-appearance', num: '05', label: '外观' },
+  { id: 'notifications', anchor: 'set-notifications', num: '06', label: '通知' },
+  { id: 'prototype', anchor: 'set-proto', num: '07', label: '原型' },
+  { id: 'data', anchor: 'set-data', num: '08', label: '数据' },
+  { id: 'about', anchor: 'set-about', num: '09', label: '关于' },
 ] as const
 
 type SectionId = (typeof sections)[number]['id']
@@ -57,6 +60,38 @@ const notificationLabel = computed(() => ({
 }[props.notificationPermission]))
 const offline = ref(false)
 const managed = ref(false)
+const skillQuery = ref('')
+const skillEditorOpen = ref(false)
+const editingSkill = ref<SkillEntry | null>(null)
+
+const filteredSkills = computed(() => {
+  const q = skillQuery.value.trim().toLowerCase()
+  if (!q) return skillRepo
+  return skillRepo.filter((skill) =>
+    `${skill.name} ${skill.description} ${skill.creator}`.toLowerCase().includes(q),
+  )
+})
+
+function openSkillEditor(skill: SkillEntry | null) {
+  editingSkill.value = skill
+  skillEditorOpen.value = true
+}
+
+function closeSkillEditor() {
+  skillEditorOpen.value = false
+  editingSkill.value = null
+}
+
+function saveSkill(value: { name: string; description: string; body: string; defaultSelected: boolean; enabled: boolean }) {
+  if (editingSkill.value) updateSkill(editingSkill.value.id, value)
+  else addSkill({ ...value, creator: 'boss' })
+  closeSkillEditor()
+}
+
+function removeSkill(id: string) {
+  deleteSkill(id)
+  closeSkillEditor()
+}
 
 function normalizeSection(section?: string): SectionId {
   const id = (section || '').replace(/^set-/, '')
@@ -167,7 +202,13 @@ onMounted(() => {
       ? normalizeSection(props.route.section)
       : null
   if (initial && initial !== 'access') {
-    nextTick(() => scrollToSection(initial, 'auto'))
+    // App.vue resets .main's scroll in a rAF after the hash change; wait for
+    // it before scrolling to the deep-linked section.
+    nextTick(() => {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => scrollToSection(initial, 'auto'))
+      })
+    })
     return
   }
   if (scroller.value) scroller.value.scrollTop = 0
@@ -299,8 +340,48 @@ onUnmounted(() => {
           </div>
         </section>
 
+        <section id="set-skills" class="set-section">
+          <SectionHeader
+            num="04"
+            title="Skills 仓库"
+            description="通用仓库：人和 leader 共同管理；搜索、点进去编辑。"
+          />
+          <div class="set-body">
+            <div class="skill-repo-toolbar">
+              <input v-model="skillQuery" class="input skill-repo-search" placeholder="搜索名称 / 说明 / 创建者" />
+              <Button size="sm" :on-click="() => openSkillEditor(null)">＋ 新增 skill</Button>
+            </div>
+            <div class="skill-repo-list">
+              <button
+                v-for="skill in filteredSkills"
+                :key="skill.id"
+                type="button"
+                class="skill-repo-row"
+                @click="openSkillEditor(skill)"
+              >
+                <span class="skill-repo-main">
+                  <span class="def-k">
+                    {{ skill.name }}
+                    <Tag>{{ skill.creator }}</Tag>
+                    <Tag v-if="skill.defaultSelected">默认选中</Tag>
+                    <Tag v-if="!skill.enabled">已停用</Tag>
+                  </span>
+                  <span class="def-d">{{ skill.description }}</span>
+                </span>
+                <span class="skill-repo-meta">
+                  {{ skill.updatedAt }} · 已选 {{ skillUsageCount(skill.id) }} 个 agent
+                </span>
+              </button>
+              <div v-if="!filteredSkills.length" class="skill-repo-empty">没有匹配的 skill</div>
+            </div>
+            <p class="config-note">
+              boss 可编辑/删除全部；leader 只能编辑自己创建的。删除后被引用的 agent 下次启动不再包含该 skill。
+            </p>
+          </div>
+        </section>
+
         <section id="set-appearance" class="set-section">
-          <SectionHeader num="04" title="外观 / 语言" description="只改展示，不改结构。" />
+          <SectionHeader num="05" title="外观 / 语言" description="只改展示，不改结构。" />
           <div class="set-body">
             <ListRow variant="setting">
               <div class="def-k">暗色模式</div>
@@ -349,7 +430,7 @@ onUnmounted(() => {
         </section>
 
         <section id="set-notifications" class="set-section">
-          <SectionHeader num="05" title="通知" description="浏览器通知；任何房间的新消息都会提醒。" />
+          <SectionHeader num="06" title="通知" description="浏览器通知；任何房间的新消息都会提醒。" />
           <div class="set-body">
             <ListRow variant="setting">
               <div class="def-k">浏览器通知</div>
@@ -372,7 +453,7 @@ onUnmounted(() => {
         </section>
 
         <section id="set-proto" class="set-section proto-section">
-          <SectionHeader num="06" title="原型演示" description="用于 review 空 / 载入 / 错误状态。">
+          <SectionHeader num="07" title="原型演示" description="用于 review 空 / 载入 / 错误状态。">
             <span class="proto-kicker">ONLY</span>
           </SectionHeader>
           <div class="set-body">
@@ -411,7 +492,7 @@ onUnmounted(() => {
 
         <section id="set-data" class="set-section">
           <SectionHeader
-            num="07"
+            num="08"
             title="数据"
             description="固定目录；可选开启平台托管的 git 版本管理，不上传云端。"
           />
@@ -444,7 +525,7 @@ onUnmounted(() => {
         </section>
 
         <section id="set-about" class="set-section">
-          <SectionHeader num="08" title="关于" description="MIT · 开源自托管 · 单二进制" />
+          <SectionHeader num="09" title="关于" description="MIT · 开源自托管 · 单二进制" />
           <div class="set-body">
             <ListRow variant="setting">
               <div class="def-k">Agent Groups</div>
@@ -478,5 +559,13 @@ onUnmounted(() => {
         </section>
       </div>
     </SplitLayout>
+
+    <SkillEditorDialog
+      v-if="skillEditorOpen"
+      :skill="editingSkill"
+      :on-close="closeSkillEditor"
+      :on-save="saveSkill"
+      :on-delete="removeSkill"
+    />
   </section>
 </template>
