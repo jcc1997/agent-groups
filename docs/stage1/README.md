@@ -37,7 +37,7 @@
 | [19-i18n-accessibility-notifications.md](19-i18n-accessibility-notifications.md) | 国际化/可访问性/通知/PWA |
 | [20-validation-plan.md](20-validation-plan.md) | 产品级验证计划 |
 | [21-open-decisions.md](21-open-decisions.md) | 待定决策清单（A–F，含推荐值） |
-| [22-skills-and-prompt-requirements.md](22-skills-and-prompt-requirements.md) | Skills/提示词需求方案（待确认：仓库条目字段、niuma 默认预选、停用语义、动态上下文、B2/B3） |
+| [22-skills-and-prompt-requirements.md](22-skills-and-prompt-requirements.md) | Skills/提示词需求方案（已确认并实现；剩余 B2/B3 等非阻塞项见 §5） |
 | [07-components-and-states.md](07-components-and-states.md) | 状态矩阵、空/载入/错误、确认与撤销 |
 | [08-content-and-copy.md](08-content-and-copy.md) | 文案规范、leader 汇报格式、错误话术 |
 | [09-agent-behavior.md](09-agent-behavior.md) | leader/niuma 的产品行为约束 |

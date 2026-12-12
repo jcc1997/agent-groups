@@ -1,6 +1,6 @@
-# Skills 与提示词需求方案（待确认）
+# Skills 与提示词需求方案
 
-- 状态：需求方案，待 boss 确认；本方案只定义产品行为，不涉及开发/实现
+- 状态：已确认（2026-12-12）；Skills v2 已实现到 Stage 4（DB v4/HTTP/MCP/UI/热更）；剩余非阻塞项见 §5
 - 日期：2026-12-12
 - 依据：[`17-agent-configuration.md`](17-agent-configuration.md)、[`screens/leader-config.md`](screens/leader-config.md)、[`screens/team.md`](screens/team.md)、[`screens/create-leader.md`](screens/create-leader.md)、[`screens/settings.md`](screens/settings.md)、[`21-open-decisions.md`](21-open-decisions.md)、[`20-validation-plan.md`](20-validation-plan.md)、[`13-prototype.md`](13-prototype.md)
 - boss 已确认（2026-12-12）：**统一 skill 仓库**；leader 之间独立的是“已选 skills”，不是仓库；人与 leader 共同管理；leader 的已选 skills 由人配置；niuma 的已选 skills 由 leader 创建时决定、之后可改并热更；无继承；无推荐组合；创建 leader 默认选中、由人调整；仓库列表 + 搜索 + 详情编辑；leader 只改自己创建的、boss 改所有；允许删除，启动时缺失即不再包含
@@ -33,7 +33,7 @@
 - 仓库编辑、agent 的已选 skills 变更：下一次对话生效；运行中会话不重启；
 - niuma 的已选 skills 变更走热更，不重启该 niuma；
 - skill 不改变权限/工具 allowlist；
-- 项目/需求/动态上下文仍建议按轮注入（待确认项，见 §5）。
+- 项目/需求/动态上下文沿用 D2/D3 的按轮注入与投递信封；是否固化进 system prompt 仍待定（不影响已实现主体，见 §5）。
 
 ## 2. 原型处理
 
@@ -78,29 +78,28 @@
 
 - 用条目上的“默认选中”开关；创建 leader 时预选这些条目；
 - 不做角色模板推荐、不做自动套用；
-- 创建 niuma 时是否也预选默认项：建议预选，leader 可改（待确认）。
+- 创建 niuma 时当前**不预选**（leader 从空开始选择）；是否改为预选默认项留待后续决定。
 
 ### 3.4 热更
 
 - leader 修改 niuma 的已选 skills → 保存后标记该 niuma 的提示词失效 → 下一次对话使用新 skills；
-- 不重启 niuma、不打断进行中的回合；
+- 平台内部对该 niuma 执行 Stop→Start（保留 session），**不需要 boss/leader 手动重启**；会中断进行中的回合；
 - 删除/停用被引用的 skill 也按同一条路径处理：下一次对话不再包含；
 - leader 自己的已选 skills 由人修改，同样下一次对话生效（不重启）。
 
-## 4. 对现有实现的影响（仅登记，不开发）
+## 4. Stage 4 实现状态
 
-- 没有统一仓库/仓库管理 UI 或工具；当前是 8 个内置 embed + 每 agent 自定义 name/description；
-- 仍有 `ROLE_SKILL_PRESETS` 推荐组合，与“不做推荐组合”冲突；
-- `EffectiveNiuma` 仍把 leader 的 skills 并集进 niuma，与“无继承”冲突；
-- 没有 niuma skills 热更链路；删除/停用语义也未实现；
-- 以上不在本次需求修改中处理，待后续实现任务。
+- DB v4 统一 `skills` 仓库 + 8 个平台 seed（中文 name、原 slug id、默认选中 5 个）；
+- boss HTTP `/api/v1/skills` CRUD；leader MCP `skill_list/get/create/update/delete`（工具面 61）；
+- leader/niuma 的已选 skills 独立；niuma 由 `worker_spawn`/`worker_config` 选择，运行中热更为 Stop→Start（保留 session）；
+- 删除/停用条目在 hydration 时跳过；前端 Settings/Leader/Team 与 E2E `16-skills` 已落地；
+- 详见 review `domains/24` §11、`flows/38`、D2/D3/D4/D6 as-built。
 
-## 5. 需要 boss 拍板
+## 5. 剩余非阻塞待定
 
-1. 仓库条目字段：**名称 + 说明 + 正文（推荐）** / 只要名称 + 说明？
-2. 创建 niuma 时是否预选“默认选中”的 skills：**预选、leader 可改（推荐）** / 不预选？
-3. 停用被引用的 skill：**停用后 agent 下次对话不再注入（推荐）** / 已选的继续注入？
-4. 项目/需求/动态上下文：**按轮注入（推荐）** / 固化进系统提示词？
-5. skill 版本/来源（B2）与文件导入（B3）：维持“1.0 不做/只支持文本”，还是这次一起定？
+以下不影响已实现主体，可后续决定：
 
-确认后本方案转为 v1 需求；17/页面规格/原型已按已确认项更新，未确认项不改。
+1. 创建 niuma 时是否预选 `default_selected` skills（当前不预选）；
+2. 项目/需求/动态上下文是否按轮注入（当前沿用 D2/D3 现有行为）；
+3. skill 版本/来源（B2）与文件导入（B3）：当前维持“1.0 不做/只支持文本”；
+4. 热更是否改为进程内 prompt patch（当前为 Stop→Start 重建会话，保留 session id）。

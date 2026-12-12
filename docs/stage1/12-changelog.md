@@ -18,7 +18,7 @@
 - 通用 **skill 仓库**：所有 skill 统一存放，人与 leader 共同管理（新增/修改/停用/删除）；
 - leader 的已选 skills 由**人**配置；niuma 的已选 skills 由 **leader 创建时**从仓库选择；两者无继承；
 - 取消“推荐组合”；创建 leader 时提供默认选中项，由人增删调整；
-- 需求方案 [`22-skills-and-prompt-requirements.md`](22-skills-and-prompt-requirements.md) 按此重写（待确认）。
+- 需求方案 [`22-skills-and-prompt-requirements.md`](22-skills-and-prompt-requirements.md) 按此重写并确认，Stage 4 已实现。
 
 ## v1.8（2026-12-12，skills 独立配置）
 
