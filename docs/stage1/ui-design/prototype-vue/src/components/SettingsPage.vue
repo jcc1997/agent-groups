@@ -5,6 +5,7 @@ import type { Leader, Route } from '../types'
 import type { NotificationPermissionState } from '../lib/browserNotifications'
 import Avatar from './ui/Avatar.vue'
 import Button from './ui/Button.vue'
+import Icon from './Icon.vue'
 import ListRow from './ui/ListRow.vue'
 import PageHeader from './ui/PageHeader.vue'
 import SectionHeader from './ui/SectionHeader.vue'
@@ -347,7 +348,10 @@ onUnmounted(() => {
           />
           <div class="set-body">
             <div class="skill-repo-toolbar">
-              <input v-model="skillQuery" class="input skill-repo-search" placeholder="搜索名称 / 说明 / 创建者" />
+              <div class="skill-search">
+                <Icon name="search" :size="14" />
+                <input v-model="skillQuery" class="input skill-repo-search" placeholder="搜索名称 / 说明 / 创建者" />
+              </div>
               <Button size="sm" :on-click="() => openSkillEditor(null)">＋ 新增 skill</Button>
             </div>
             <div class="skill-repo-list">

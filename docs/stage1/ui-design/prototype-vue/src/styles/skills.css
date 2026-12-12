@@ -28,6 +28,24 @@
     gap: var(--space-2);
     margin: var(--space-2) 0 var(--space-3);
   }
+  .skill-search {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+  }
+  .skill-search > svg {
+    position: absolute;
+    left: var(--space-3);
+    color: var(--muted);
+    pointer-events: none;
+  }
+  .skill-search .input {
+    padding-left: var(--space-7);
+    height: 40px;
+  }
+  .settings-page .skill-repo-toolbar .btn { height: 40px; }
   .skill-repo-search { flex: 1; min-width: 0; }
   .skill-repo-list { display: grid; gap: var(--space-1-5); }
   .skill-repo-row {
