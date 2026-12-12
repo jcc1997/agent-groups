@@ -57,5 +57,5 @@ Stage 4 曾于 review 时判定未通过（D1–D6 规格缺项）；已按 [`..
 ## 增补（2026-12-11/12）：提示词 / skill
 
 - [`flows/38-flow-prompt-skill.md`](flows/38-flow-prompt-skill.md)：Skills v2 仓库/选择/默认项/删除 → hydration → 六层 `FinalInstructions` → `AgentSpec` → `prompt/` 产物 → 热更与 runtime 注入；
-- [`domains/24-domain-agents.md`](domains/24-domain-agents.md)：修正“提示词/skills 未实现”旧结论（B1–B3 已落地），增补 §11「提示词与 skill 管理」，同步“不做什么”与设计偏差 #1–#3（niuma 工具/一般配置继承已关闭；skills 继承按 2026-12-12 改为无继承，实现待修）；
+- [`domains/24-domain-agents.md`](domains/24-domain-agents.md)：§11 已重写为 Skills v2 实现（仓库/选择/默认/热更/边界），§9 #14–#18 关闭，补 app/sqlite/hub/runtime 测试；
 - 2026-12-12 **Skills v2 实现**：DB v4 `skills` 表（seed 8 个中文 name）、boss HTTP CRUD、leader MCP `skill_list/get/create/update/delete`（工具面 61）、统一仓库 + 每个 leader 的已选独立、niuma 由 leader 选择并可热更（Stop→Start 保留 session）、删除/停用 hydration 跳过、创建 leader 默认项；Settings/Leader/Team 前端与 E2E 16-skills 已落地。

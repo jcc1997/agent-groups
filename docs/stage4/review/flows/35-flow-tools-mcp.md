@@ -98,7 +98,7 @@ sequenceDiagram
 
 ## 整改更新（2026-12-10，HEAD `1ffed9a`）
 
-- 工具数 56（补齐 worker_*4/room_enter/task_assign/status/note，保留 project_*4/task_list；D3 as-built §11.1 已回写）；
+- 工具数 61（补齐 worker_*4/room_enter/task_assign/status/note，保留 project_*4/task_list，新增 skill_*5；D3 as-built §11.1/§11.7 已回写）；
 - 新工具组：团队（worker_*）、房间切换（room_enter，subscriptions 活跃房间）、任务备注（task_note → task_notes）；项目/需求/任务/知识/白板/容器不变；
 - MCP 协议：`initialize` 签发并绑定 `Mcp-Session-Id`（后续带则校验，缺省兼容）；sync 工具 30s 超时；每 agent 10 QPS → RATE_LIMITED；traceparent 提取/降级标记；
 - `CallTool` 结果内联上限仍 1KB/100 行 → tmp（`agents/<id>/work/.agent-groups/tmp/...`）+ 清理（7 天/200MB）；

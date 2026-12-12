@@ -81,7 +81,7 @@
 - **config**：新增 `[delivery] window_ms/batch_limit/retry_max/retry_backoff_ms`、`[tmp] retention_days/max_per_agent_mb`，并接线到 app；
 - **token/auth**：撤销 token 返回 `TOKEN_REVOKED`；Origin/Host 校验（loopback/config host，跨源 403）；
 - **event bus/SSE**：Last-Event-ID 过旧/未知时返回合成 `system.notice{reason:"resync"}`（无 id），前端 REST 补拉；
-- **SQLite**：v3 迁移（projects.repo_url/default_branch）；迁移前 `.bak`；`agent_config_audits` 新增查询/回滚 API；
+- **SQLite**：v4 迁移（v3 projects.repo_url/default_branch；v4 skills 仓库 + seed）；迁移前 `.bak`；`agent_config_audits` 查询/回滚；skills CRUD 审计；
 - **MCP**：sync 工具 30s 超时、每 agent 10 QPS、`Mcp-Session-Id` 绑定校验；工具输出 tmp 契约不变；
 - **观测**：`platform/obs`（OTel JSONL exporter、turn 记录、metrics）、`logs/hub.log` rotating + 脱敏、`/meta.obs` 路径；
 - **锁**：`platform/lock` flock 单实例（二次启动 actionable error）；

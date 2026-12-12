@@ -16,7 +16,7 @@
 - **状态投影**：runtime 统一事件（ready/turn.started/turn.finished/status/fatal）→ `agents.StatusFromRuntimeEvent` → DB `agents.status`/`session_id` + SSE `agent.status`（`internal/app/runtime_events.go:handleRuntimeEvent`）。
 
 不做什么：
-- 不做原生 skill 发现/CRUD/版本化：skill 内容编译期 embed，`customSkills` 仅 name/description；提示词由 app 组合，DSH 插件不注册 systemPrompt/skill（详见 §11）。
+- 不做原生 skill 发现/版本化：skill 来自共享 `skills` 仓库（boss HTTP + leader MCP 管理，app hydrate 后注入）；`customSkills` 仅为旧字段，不再渲染/生效；DSH 插件不注册 systemPrompt/skill（详见 §11）。
 - 不做运行中配置热更：PATCH 只改 config/审计，下一回合仍用旧 AgentSpec，下次 spawn 生效。
 - 不做 agent 删除/归档 API（`archived` 状态只有状态机定义）。
 - 不直接写房间消息/投递（分别见 21 rooms、22 delivery）；不决定验收后需求关闭（34）。

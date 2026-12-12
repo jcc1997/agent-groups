@@ -142,7 +142,7 @@ graph LR
 
 原 §7「设计 vs 实现偏差」大部分已消除，当前状态：
 
-- **工具面**：56 个（D3 51 + project_*4 + task_list 1；worker_*4/room_enter/task_*3 已补齐）；D3 as-built §11 已回写；
+- **工具面**：61 个（D3 51 + project_*4 + task_list 1 + worker_*/room_enter/task_* + skill_*5）；D3 as-built §11 已回写；
 - **进程模型**：不变（hub+agent 两类；无 adapter 进程）；
 - **可靠性**：数据目录锁 `<data>/.lock`、MCP 30s 超时 + 10 QPS + session 绑定、delivery 持久化/重试/batchLimit/窗口、SSE resync（system.notice）、Origin 校验、tmp/日志清理、git daily snapshot+gc、迁移前 `.bak`、`hub.log`；
 - **可观测**：OTel SDK（无网络 exporter）+ traces.jsonl、turn 记录、metrics.jsonl、`/meta.obs`；

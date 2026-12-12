@@ -30,7 +30,7 @@
 | 事实 | 文档来源 | 代码/实现来源 | 核对方式 |
 |---|---|---|---|
 | 构建/测试/门禁 | `README.md`「常用命令」、`Makefile`、D6 §5 | `Makefile`：build/web/test/fmt-check/lint/web-check/check/e2e | 目标定义与 README 命令比对 |
-| 工具面 | D3 §2.1 + §11 As-built | `internal/app/*.go:registerTool`（生产 56 个） | 名称集合；`test_sleep` 仅 `hardening_test.go` 注册/注销，剔除后 56 |
+| 工具面 | D3 §2.1 + §11 As-built | `internal/app/*.go:registerTool`（生产 61 个） | 名称集合；`test_sleep` 仅 `hardening_test.go` 注册/注销，剔除后 61 |
 | Boss HTTP API | D3 §3 + §11.3 | `internal/hub/server.go:Handler`（35 条 `mux.Handle`） | 路由集合与 as-built 增补比对 |
 | SSE | D3 §3.3 + §11.4 | `internal/app/*.go:publish`（7 类业务事件）+ `internal/hub/sse.go` 合成 `system.notice` resync | 事件名集合与前端 `stores/events.ts` |
 | DB/迁移 | D4 + §6/§7 As-built | `internal/infra/sqlite/{schema_v1..v4.sql,db.go:migrations,skills.go}`（29 表含 FTS；v1–v4）、`migrations_test.go` | `LatestVersion`、表数、迁移测试、E2E T3 |
@@ -40,7 +40,7 @@
 
 ### 2.2 已验证一致（抽查）
 
-- **工具面 56**：实际注册 57 个名字中含测试专用 `test_sleep`（`hardening_test.go` 内注册并 defer 删除），生产面 = 56，与 D3 §11.1「最终 56 个」一致；
+- **工具面 61**：实际注册 62 个名字中含测试专用 `test_sleep`（`hardening_test.go` 内注册并 defer 删除），生产面 = 61，与 D3 §11.7 一致；
 - **logs.hub 已落地**：`internal/platform/obs/setup.go:Setup` 用 `io.MultiWriter` 同时写 rotating `<data>/logs/hub.log` 与 stderr（D5 §12.2、guide §10 一致）；旧 review 稿「/meta 只声明路径、无写入者」判断已过时；
 - **SSE resync**：`internal/hub/sse.go` 在 Last-Event-ID 过旧时发合成 `system.notice{reason:"resync"}`（无 id），D3 §11.4 已回写；前端 `stores/events.ts` 据此 REST 补拉；
 - **DB 现状**：迁移 v1→v2→v3→v4（v3 为 project repo binding，v4 为 skills 仓库），29 张表（28 普通 + kb_fts）；`migrations_test.go` 覆盖 latest/FTS/幂等/split/seed；E2E T3 用 v1 fixture 升到 v4；
@@ -84,7 +84,7 @@
 | `internal/app` | admin(4)、b7_smoke(2)、delivery(3)、hardening(2)、maintenance(2)、obs_records(2)、remediation(4)、team(10)、tools(21)、workspace(2) | 卡/投递/闸门、验收编排、work/知识/白板/容器/团队/会议、tool 超时/QPS、delivery 持久化/重试、清理、obs turn 记录、workspace、config 审计/回滚、需求 cancel/reopen、B7 docker 诊断 |
 | `internal/domain` | delivery(3)、rooms(4)、whiteboard(4) | 投递信封、卡片校验/decision、白板解析/引用/序列化 |
 | `internal/hub` | hardening(4)、server(14)、static(4)、team(4) | 鉴权/健康/agents/rooms/SSE/MCP/M4 API、SPA 嵌入、锁/限流/超时、团队投影 |
-| `internal/infra` | autogit(4)、sqlite migrations(5)、workspace(1) | 自动 git/checkpoint/防抖、迁移 v1→v3/FTS/幂等、worktree 生命周期 |
+| `internal/infra` | autogit(4)、sqlite migrations(5)、workspace(1) | 自动 git/checkpoint/防抖、迁移 v1→v4/FTS/幂等/seed、worktree 生命周期 |
 | `internal/platform` | config(4)、events(3)、lock(1)、obs(3)、obs tracer(1)、token(2) | 配置、事件 ring/回放、flock、JSONL log/trace、metrics、token 哈希 |
 | `internal/runtime` | adapters(1)、claude(5)、codex(4)、pi(4)、driver 集成(2)、DSH 集成(1)、manager(19, 含 TestMain)、obs(8)、remediation(9) | fake/DSH/driver 生命周期、resume/退避、panic/hang、会话/投递队列、trace 传播、MCP 硬化、真机 env-gated |
 
@@ -149,7 +149,7 @@
 
 ## 6. 建议与风险
 
-1. **文档收敛（优先）**：lead 重写 stage4 README/index 时更新 review 提交、质量门槛（18 用例）与已知限制（只留仍成立项）；给 D6 追加 As-built（T1–T4 + `make check/e2e`），修正 §5.1/§8（errcode 路径、前端 build）；同步 README 常用命令、ROADMAP 目录块、guide 版本头；D3/D4/D5 正文保持设计、差异只在 as-built。
+1. **文档收敛（优先）**：lead 重写 stage4 README/index 时更新 review 提交、质量门槛（18 用例）与已知限制（只留仍成立项）；给 D6 追加 As-built（T1–T5 + `make check/e2e`），修正 §5.1/§8（errcode 路径、前端 build）；同步 README 常用命令、ROADMAP 目录块、guide 版本头；D3/D4/D5 正文保持设计、差异只在 as-built。
 2. **门禁**：把 `web-check` 改为 `typecheck+build` 并加 `go build`/`plugins/dsh npm test`；远端仓库确定后接 D6 §5.1/§5.2 CI；`-race` 进 nightly。
 3. **测试**：真机矩阵用 B7 脚本固化（DSH/Pi 需 boss 提供凭据/环境后补）；E2E 增加 SSE 断线/重连补拉与真实 docker 的可选项目；保持 `make e2e` 顺序与临时数据目录隔离。
 4. **风险**：文档漂移集中在「数量型契约」（工具/端点/事件）与「交付状态」（stage4 README/README 滞后）——每次里程碑/整改收尾跑 §2.4 检查点；无远端 CI 时 E2E 证据依赖本地，跨环境不可复现。

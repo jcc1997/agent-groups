@@ -97,7 +97,7 @@ flowchart LR
 
 - 构建/嵌入链不变；`Makefile` 新增 `fmt-check`/`lint`/`web-check`/`check`（PR 门禁）/`e2e`（build + Playwright）；
 - go.mod 新增 OTel 依赖（otel + otel/sdk/trace；无网络 exporter）；
-- DB 迁移到 **v3**（`schema_v3.sql`：projects.repo_url/default_branch）；迁移前会写 `hub.db.bak`（0600）并做 WAL checkpoint；
+- DB 迁移到 **v4**（v3：projects.repo_url/default_branch；v4：skills 仓库 + 8 个平台 seed）；迁移前会写 `hub.db.bak`（0600）并做 WAL checkpoint；
 - 运行时新增 `obs/`（traces/metrics）、`logs/turns/`、`logs/{adapter,dsh}-<agent>.log`、`<data>/.lock`；
 - 已知构建/环境注意：Docker Desktop 下数据目录须在共享路径（默认 `~/.agent-groups` 可以；`/tmp` 下 mount 会空）；`make build` 仍是唯一正确构建方式（裸 `go build` 无 SPA）。
 
