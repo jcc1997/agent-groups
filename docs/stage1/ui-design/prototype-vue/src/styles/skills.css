@@ -26,7 +26,12 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
+    flex-wrap: wrap;
     margin: var(--space-2) 0 var(--space-3);
+  }
+  .skill-repo-leader {
+    width: 180px;
+    flex: 0 0 180px;
   }
   .skill-search {
     position: relative;
@@ -45,7 +50,11 @@
     padding-left: var(--space-7);
     height: 40px;
   }
-  .settings-page .skill-repo-toolbar .btn { height: 40px; }
+  .settings-page .skill-repo-toolbar .btn {
+    height: 40px;
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
   .skill-repo-search { flex: 1; min-width: 0; }
   .skill-repo-list { display: grid; gap: var(--space-1-5); }
   .skill-repo-row {

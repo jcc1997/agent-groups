@@ -9,7 +9,14 @@ import SplitLayout from './ui/SplitLayout.vue'
 import Tag from './ui/Tag.vue'
 import NiumaDialog from './skills/NiumaDialog.vue'
 import { navigate } from '../router'
-import { agentSkills, niumaMembers, skillName, skillRepo, type NiumaMember } from '../lib/skills'
+import {
+  activeRepoLeader,
+  agentSkills,
+  niumaMembers,
+  repoFor,
+  skillName,
+  type NiumaMember,
+} from '../lib/skills'
 
 const props = defineProps<{
   leaderId: string
@@ -36,6 +43,8 @@ const niumaDialogMode = ref<'create' | 'edit'>('create')
 const editingNiuma = ref<NiumaMember | null>(null)
 
 const leaderSkills = computed(() => agentSkills[props.leaderId] ?? [])
+const repo = computed(() => repoFor(props.leaderId))
+const team = computed(() => niumaMembers.filter((member) => member.leaderId === props.leaderId))
 
 function toggleLeaderSkill(id: string) {
   const current = agentSkills[props.leaderId] ?? (agentSkills[props.leaderId] = [])
@@ -74,6 +83,7 @@ function saveNiuma(value: { name: string; skills: string[] }) {
   } else {
     niumaMembers.push({
       id: `n${Date.now()}`,
+      leaderId: props.leaderId,
       name: value.name,
       runtime: 'DSH',
       role: '通用',
@@ -87,6 +97,11 @@ function saveNiuma(value: { name: string; skills: string[] }) {
 
 function niumaStatusLabel(status: NiumaMember['status']): string {
   return status === 'busy' ? '运行中' : status === 'stalled' ? '无响应' : '空闲'
+}
+
+function openRepo() {
+  activeRepoLeader.value = props.leaderId
+  navigate('#/settings/skills')
 }
 
 function scrollTo(id: string, anchor: string) {
@@ -180,7 +195,7 @@ useEventListener(scroller, 'scroll', onScroll, { passive: true })
         <section id="cfg-skills" class="set-section">
           <SectionHeader num="03" title="Skills" />
           <div class="skill-cfg-list">
-            <label v-for="skill in skillRepo" :key="skill.id" class="skill-cfg-row" :class="{ disabled: !skill.enabled }">
+            <label v-for="skill in repo" :key="skill.id" class="skill-cfg-row" :class="{ disabled: !skill.enabled }">
               <input
                 type="checkbox"
                 :checked="leaderSkills.includes(skill.id)"
@@ -196,7 +211,7 @@ useEventListener(scroller, 'scroll', onScroll, { passive: true })
             </label>
           </div>
           <div class="skill-cfg-actions">
-            <Button size="sm" variant="quiet" :on-click="() => navigate('#/settings/skills')">管理 skill 仓库</Button>
+            <Button size="sm" variant="quiet" :on-click="openRepo">管理 skill 仓库</Button>
           </div>
         </section>
 
@@ -210,11 +225,11 @@ useEventListener(scroller, 'scroll', onScroll, { passive: true })
 
         <section id="cfg-team" class="set-section">
           <SectionHeader num="05" title="团队" />
-          <ListRow v-for="member in niumaMembers" :key="member.id" variant="setting">
+          <ListRow v-for="member in team" :key="member.id" variant="setting">
             <div class="switch-copy">
               <b>{{ member.name }}<span class="niuma-meta">{{ member.runtime }} · {{ member.role }} · {{ niumaStatusLabel(member.status) }}</span></b>
               <span class="niuma-skill-chips">
-                <Tag v-for="id in member.skills" :key="id">{{ skillName(id) }}</Tag>
+                <Tag v-for="id in member.skills" :key="id">{{ skillName(props.leaderId, id) }}</Tag>
                 <span v-if="!member.skills.length" class="config-note">未选择 skill</span>
               </span>
             </div>
@@ -229,6 +244,7 @@ useEventListener(scroller, 'scroll', onScroll, { passive: true })
 
     <NiumaDialog
       v-if="niumaDialogOpen"
+      :leader-id="props.leaderId"
       :mode="niumaDialogMode"
       :member="editingNiuma"
       :on-close="closeNiumaDialog"

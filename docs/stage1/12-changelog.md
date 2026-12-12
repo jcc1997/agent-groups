@@ -1,5 +1,11 @@
 # 产品定义变更记录
 
+## v1.11（2026-12-12，skill 仓库按 leader 隔离）
+
+- 每个 leader 一套独立 skill 仓库；创建 leader 时复制平台默认模板；leader 之间不共享；
+- boss 先选 leader 再管理其仓库；leader 只管理自己的仓库；niuma 只能从所属 leader 的仓库选择；
+- 原型：设置 → Skills 仓库增加 leader 选择器，使用数按该 leader 统计。
+
 ## v1.10（2026-12-12，skill 仓库管理与热更）
 
 - Skill 仓库：列表 + 基础搜索 + 点进详情编辑；删除允许，已选该 skill 的 agent 下次启动不再包含；
@@ -17,7 +23,7 @@
 ## v1.8（2026-12-12，skills 独立配置）
 
 - boss 裁定：leader 与 niuma 的 skills **无继承关系**，各自独立配置；修正 17 §3/§6/§7、团队页说明、验证计划 V-AC-1；
-- 新增 [`22-skills-and-prompt-requirements.md`](22-skills-and-prompt-requirements.md) 需求方案（后续 v1.9 已按“通用仓库/组合权”重写）。
+- 新增 [`22-skills-and-prompt-requirements.md`](22-skills-and-prompt-requirements.md) 需求方案（后续 v1.9/v1.11 已按“独立仓库/配置权”重写）。
 
 ## v1.7（2026-12-04，搜索与浏览器通知）
 

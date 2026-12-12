@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { defaultSkillIds, skillRepo } from '../../lib/skills'
+import { defaultSkillIds, platformDefaults } from '../../lib/skills'
 import Button from './Button.vue'
 
 const props = defineProps<{
@@ -51,7 +51,7 @@ function submit() {
           <span class="field-label">Skills</span>
         </div>
         <div class="create-skill-list">
-          <label v-for="skill in skillRepo" :key="skill.id" class="skill-picker-row" :class="{ disabled: !skill.enabled }">
+          <label v-for="skill in platformDefaults" :key="skill.id" class="skill-picker-row" :class="{ disabled: !skill.enabled }">
             <input
               type="checkbox"
               :checked="skills.includes(skill.id)"

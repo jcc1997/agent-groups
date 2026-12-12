@@ -3,15 +3,16 @@
 - 状态：需求方案，待 boss 确认；本方案只定义产品行为，不涉及开发/实现
 - 日期：2026-12-12
 - 依据：[`17-agent-configuration.md`](17-agent-configuration.md)、[`screens/leader-config.md`](screens/leader-config.md)、[`screens/team.md`](screens/team.md)、[`screens/create-leader.md`](screens/create-leader.md)、[`screens/settings.md`](screens/settings.md)、[`21-open-decisions.md`](21-open-decisions.md)、[`20-validation-plan.md`](20-validation-plan.md)、[`13-prototype.md`](13-prototype.md)
-- boss 已确认（2026-12-12）：通用 skill 仓库；人与 leader 共同管理；leader 的已选 skills 由人配置；niuma 的已选 skills 由 leader 创建时决定、之后可改并热更；无继承；无推荐组合；创建 leader 默认选中、由人调整；仓库列表 + 搜索 + 详情编辑；leader 只改自己创建的、boss 改所有；允许删除，启动时缺失即不再包含
+- boss 已确认（2026-12-12）：**每个 leader 一套独立 skill 仓库，leader 之间不共享**（创建时复制平台默认模板）；人与 leader 共同管理；leader 的已选 skills 由人配置；niuma 的已选 skills 由 leader 创建时决定、之后可改并热更；无继承；无推荐组合；创建 leader 默认选中、由人调整；仓库列表 + 搜索 + 详情编辑；leader 只改自己创建的、boss 改所有；允许删除，启动时缺失即不再包含
 
 ## 1. 需求口径
 
-### 1.1 通用 skill 仓库
+### 1.1 leader 独立的 skill 仓库
 
-- 平台只有一个**通用 skill 仓库**；skill 条目统一存放，人和 leader 共同管理；
+- **每个 leader 有独立的 skill 仓库**，leader 之间不共享；创建 leader 时从平台默认 skill 模板复制一份（含默认选中标记）；
+- 人和 leader 共同管理：boss 可切换/管理所有 leader 的仓库；leader 只管理自己的仓库；
 - 条目字段：标识（slug，如 `boss-in-sync`）、名称（中文展示名）、一句话说明、正文（被选中时注入提示词）、创建者、更新时间、状态（启用/停用）、是否默认选中；
-- 管理界面（boss）：**列表 + 基础搜索 + 点进详情编辑**；可新增、编辑、停用、删除；
+- 管理界面（boss）：先选 leader，再**列表 + 基础搜索 + 点进详情编辑**；可新增、编辑、停用、删除；
 - 权限：**leader 只能编辑/删除自己创建的 skill；boss 可编辑/删除所有**；
 - 删除：**允许直接删除**；已选该 skill 的 agent 不阻断删除，下次启动时发现它不存在就不再包含；停用只是不再被新选择，语义与删除不同；
 - 所有仓库变更写审计；仓库不做市场/远程安装，版本/来源、文件导入仍待定（B2/B3）。
@@ -19,7 +20,7 @@
 ### 1.2 已选 skills 的归属
 
 - **leader 的已选 skills 由人配置**：创建 leader 时默认选中一组、人可增删；之后在 Leader 配置里人可改；
-- **niuma 的已选 skills 由 leader 决定**：leader 创建 niuma 时从仓库选择；创建后 leader 仍可修改，并**热更**到该 niuma（下一次对话生效，不重启）；
+- **niuma 的已选 skills 由 leader 决定**：leader 创建 niuma 时从**所属 leader 的仓库**选择，不能跨 leader；创建后 leader 仍可修改，并**热更**到该 niuma（下一次对话生效，不重启）；
 - leader 与 niuma 的 skills **无继承关系**，各自独立；
 - **不做推荐组合**；角色模板不影响 skills；
 - 创建 leader 的默认选中项来自 skill 条目的“默认选中”标记，人可调整；不是按角色模板生成。
@@ -40,7 +41,7 @@
 
 | 页面 | 原型行为 |
 |---|---|
-| 设置 → Skills 仓库 | 列表 + 搜索（名称/说明/创建者）+ 点进详情编辑；新增/编辑/停用/删除；显示创建者、更新时间、被选 agent 数；默认选中开关 |
+| 设置 → Skills 仓库 | **先选 leader**；列表 + 搜索（名称/说明/创建者）+ 点进详情编辑；新增/编辑/停用/删除；显示创建者、更新时间、本 leader 下被选 agent 数；默认选中开关 |
 | Skill 编辑 | 文档式：大标题（中文名）、slug（如 `boss-in-sync`）、描述卡片、Markdown 正文（编辑/预览）；保存为深色主按钮 |
 | 创建 leader | 显示默认选中的 skills，可增删；无推荐组合 |
 | Leader 配置 → Skills | 从仓库勾选 leader 的已选 skills；入口“管理 skill 仓库”；不显示继承/推荐组合 |
@@ -52,6 +53,8 @@
 ## 3. 方案细节（建议）
 
 ### 3.1 仓库条目
+
+仓库归属：每个 leader 一套，创建 leader 时从平台模板克隆；leader A 的条目不会出现在 leader B 的仓库/选择器。
 
 | 字段 | 必填 | 说明 |
 |---|---|---|
@@ -66,14 +69,14 @@
 
 ### 3.2 编辑与删除
 
-- boss 打开任意条目编辑；leader 通过工具只能编辑/删除自己创建的（工具形态待 D3）；
-- 删除不检查引用，不弹“被使用”阻断；删除后，已选它的 agent 在下次启动时自然缺失；
+- boss 可切换任一 leader 的仓库并编辑；leader 通过工具只能管理自己仓库中自己创建的条目（工具形态待 D3）；
+- 删除只作用于当前 leader 的仓库；已选它的该 leader 下 agent 在下次启动时自然缺失；
 - 停用用于“先不让人选，但保留条目”；已选它的 agent 是否继续注入需要定（建议停用后不再注入）；
 - 审计记录 who/when/before/after；删除也记一条。
 
 ### 3.3 默认选中
 
-- 用条目上的“默认选中”开关；创建 leader 时预选所有启用且默认选中的条目；
+- 平台模板中用条目上的“默认选中”开关；创建 leader 时复制模板并预选这些条目；
 - 不做角色模板推荐、不做自动套用；
 - 创建 niuma 时是否也预选默认项：建议预选，leader 可改（待确认）。
 
@@ -86,7 +89,7 @@
 
 ## 4. 对现有实现的影响（仅登记，不开发）
 
-- 没有通用仓库/仓库管理 UI 或工具；当前是 8 个内置 embed + 每 agent 自定义 name/description；
+- 没有按 leader 隔离的仓库/仓库管理 UI 或工具；当前是 8 个内置 embed + 每 agent 自定义 name/description（全局模板，不区分 leader）；
 - 仍有 `ROLE_SKILL_PRESETS` 推荐组合，与“不做推荐组合”冲突；
 - `EffectiveNiuma` 仍把 leader 的 skills 并集进 niuma，与“无继承”冲突；
 - 没有 niuma skills 热更链路；删除/停用语义也未实现；

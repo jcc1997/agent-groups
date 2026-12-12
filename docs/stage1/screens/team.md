@@ -23,7 +23,7 @@ Leader 配置 · 团队
 
 - 名字、runtime、模型、角色（开发/QA/通用）、默认项目、当前任务；
 - 继承 leader runtime/权限（默认开）；
-- **skills：leader 创建 niuma 时从通用 skill 仓库选择**；与 leader 的 skills 无继承关系；
+- **skills：leader 创建 niuma 时从所属 leader 的 skill 仓库选择**；与 leader 的 skills 无继承关系，也不能跨 leader；
 - 补充说明。
 
 ## 行为
