@@ -33,7 +33,7 @@ npm run dev
 | 页面/流程 | 原型里可做什么 |
 |---|---|
 | 访问 gate | 输入 token 进入；URL token 模拟 |
-| 首次引导 | 品牌欢迎、leader/房间/注意力教育、runtime 检测、创建项目/leader |
+| 首次引导 | 品牌欢迎 + leader/房间/注意力教育 → runtime 检测 + 创建首个 leader（名称 refresh/默认 prompt/runtime，可跳过）→ 创建首个项目（可跳过） |
 | Leader 列表 | 会议/验收待办；审批/知会作为消息；切换 leader |
 | 直聊房间 | 聊天、模拟回复、结论卡片、审批卡、图片附件、thread、@成员/白板节点 token |
 | 会议房间 | 会议 = 需求白板；页切换、块渲染、节点拖拽排序/复制引用；讨论聊天 |

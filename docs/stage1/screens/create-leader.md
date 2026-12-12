@@ -8,6 +8,8 @@
 
 boss 创建一个新的 AI 管理者，并完成必要的运行配置；不是只填名字和 runtime。
 
+> 首次 setup 使用最小版：仅名称（可 refresh 自动生成）、默认 prompt、runtime；skills/角色模板/权限等使用默认，且可跳过。详见 [`onboarding.md`](onboarding.md) §05。
+
 ## 入口
 
 - Leader 页右上角「＋ 创建 leader」；

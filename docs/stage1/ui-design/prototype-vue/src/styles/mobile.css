@@ -600,6 +600,12 @@
     gap: var(--space-4-5);
     margin-top: 0;
   }
+  .ob-shell.has-setup .ob-setup {
+    order: 2;
+  }
+  .ob-shell.has-setup .ob-visual {
+    order: 3;
+  }
   .ob-setup .form-grid {
     grid-template-columns: 1fr;
     gap: var(--space-3);

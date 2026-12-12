@@ -7,7 +7,7 @@
 1. 用户执行启动命令；
 2. 命令行打印带 token 的访问 URL；
 3. 浏览器打开 URL：token 存入 sessionStorage，URL 中移除；
-4. 首次进入引导：品牌欢迎 + 基础教育 + 检测 runtime + 创建第一个项目和 leader；
+4. 首次进入引导：品牌欢迎 + 基础教育 + 检测 runtime + 可选创建首个 leader（名称/默认 prompt/runtime）+ 可选创建首个项目；
 5. 进入 Leader 页（默认选中第一个需要处理的 leader）。
 
 异常：

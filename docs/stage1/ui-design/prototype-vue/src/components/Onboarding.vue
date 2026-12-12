@@ -1,14 +1,46 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { generateAgentName } from '../lib/agentNames'
 
 const props = defineProps<{ onFinish: () => void }>()
-const step = ref(0)
-const project = ref('我的第一个项目')
-const leader = ref('leader')
-const runtime = ref('DSH')
-const git = ref(false)
 
-const slides = [
+const DEFAULT_PROMPT = '汇报先给结论、选择与风险；不确定时先确认目标和验收标准，不要自行扩大范围。'
+
+const step = ref(0)
+const totalSteps = 6
+
+const runtimes = [
+  { id: 'dsh', name: 'DSH', version: '0.2.2', label: '可用', state: 'on' },
+  { id: 'codex', name: 'Codex', version: '0.4.1', label: '可用', state: 'on' },
+  { id: 'claude', name: 'Claude Code', version: '2.1', label: '可用', state: 'on' },
+  { id: 'pi', name: 'Pi', version: '—', label: '未安装', state: 'off' },
+]
+
+const leaderRuntime = ref('dsh')
+const leaderPrompt = ref(DEFAULT_PROMPT)
+const leaderName = ref('')
+const leaderSlug = ref('')
+const skippedLeader = ref(false)
+const skippedProject = ref(false)
+const projectName = ref('我的第一个项目')
+const checking = ref(false)
+
+function regenerateName(): void {
+  const next = generateAgentName(leaderSlug.value)
+  leaderSlug.value = next.slug
+  leaderName.value = next.name
+}
+
+function recheck(): void {
+  if (checking.value) return
+  checking.value = true
+  window.setTimeout(() => {
+    checking.value = false
+  }, 600)
+}
+regenerateName()
+
+const introSlides = [
   {
     kicker: '欢迎',
     title: '把一支 AI 团队<br />放在一张桌子上',
@@ -33,33 +65,37 @@ const slides = [
     body: '有 leader 需要你时，Leader 页会标出来；审批和知会是消息，不再单独占待办。',
     visual: 'attention',
   },
-  {
-    kicker: '初始化',
-    title: '检测 runtime，<br />创建第一个项目和 leader',
-    body: 'runtime 由你自行安装/登录；平台只负责检测和接入。项目建好后再进入第一个房间。',
-    visual: 'initialize',
-  },
 ]
 
-const runtimes = [
-  { name: 'DSH', version: '0.2.2', label: '可用', state: 'on' },
-  { name: 'Codex', version: '0.4.1', label: '可用', state: 'on' },
-  { name: 'Claude Code', version: '—', label: '未安装', state: 'off' },
-  { name: 'Pi', version: '—', label: '版本不支持', state: 'off' },
-]
+const intro = computed(() => step.value < introSlides.length)
+const current = computed(() => introSlides[Math.min(step.value, introSlides.length - 1)])
+const readyRuntimes = computed(() => runtimes.filter((runtime) => runtime.state === 'on'))
+const leaderAvailable = computed(() => !skippedLeader.value && readyRuntimes.value.length > 0)
 
-const current = computed(() => slides[step.value])
-const stepLabel = computed(() => `${String(step.value + 1).padStart(2, '0')} / 05`)
-const progress = computed(() => ((step.value + 1) / 5) * 100)
+const stepLabel = computed(() => `${String(step.value + 1).padStart(2, '0')} / 0${totalSteps}`)
+const progress = computed(() => ((step.value + 1) / totalSteps) * 100)
 
-function next() {
-  if (step.value < slides.length - 1) step.value += 1
+function next(): void {
+  if (step.value < totalSteps - 1) step.value += 1
 }
-function prev() {
+function prev(): void {
   if (step.value > 0) step.value -= 1
 }
-function finish() {
+function finish(): void {
   props.onFinish()
+}
+function skipLeader(): void {
+  skippedLeader.value = true
+  next()
+}
+function skipProject(): void {
+  skippedProject.value = true
+  finish()
+}
+function createLeaderAndContinue(): void {
+  if (!leaderAvailable.value) return
+  skippedLeader.value = false
+  next()
 }
 </script>
 
@@ -87,21 +123,28 @@ function finish() {
       aria-label="引导进度"
       :aria-valuenow="step + 1"
       aria-valuemin="1"
-      aria-valuemax="5"
+      :aria-valuemax="totalSteps"
     >
       <span :style="{ width: progress + '%' }"></span>
     </div>
 
     <div class="ob-scroll">
-      <section class="ob-shell" :class="{ 'has-setup': step === 4 }">
+      <section class="ob-shell" :class="{ 'has-setup': step >= 4 }">
         <main class="ob-main">
-          <div class="kicker">{{ current.kicker }}</div>
-          <h1 class="ob-title" :class="{ compact: step === 4 }" v-html="current.title"></h1>
-          <p class="ob-body">{{ current.body }}</p>
-
+          <div class="kicker">{{ intro ? current.kicker : step === 4 ? '初始化' : '第一个项目' }}</div>
+          <h1 v-if="intro" class="ob-title" v-html="current.title"></h1>
+          <h1 v-else-if="step === 4" class="ob-title compact">检测 runtime，<br />创建第一个 leader</h1>
+          <h1 v-else class="ob-title compact">创建第一个项目</h1>
+          <p v-if="intro" class="ob-body">{{ current.body }}</p>
+          <p v-else-if="step === 4" class="ob-body">
+            runtime 由你自行安装/登录，平台只负责检测和接入。首个 leader 只需要名称、prompt 和 runtime，其余配置使用默认值。
+          </p>
+          <p v-else class="ob-body">
+            项目是需求、任务和知识库的容器。先建一个空项目也可以，之后随时可以补。
+          </p>
         </main>
 
-        <aside class="ob-visual" :data-visual="current.visual" aria-live="polite">
+        <aside class="ob-visual" :data-visual="intro ? current.visual : step === 4 ? 'leader' : 'project'" aria-live="polite">
           <div v-if="step === 0" class="ob-plate ob-welcome">
             <div class="ob-plate-top"><span>欢迎 / 01</span><span>V2.0</span></div>
             <div class="ob-welcome-lede">
@@ -161,65 +204,111 @@ function finish() {
             <div class="ob-attention-foot"><span class="dot"></span><span>审批 / 知会是消息；只有会议 / 验收占待办。</span></div>
           </div>
 
-          <div v-else class="ob-plate ob-init">
-            <div class="ob-plate-top"><span>初始化 / 05</span><span>{{ runtime }}</span></div>
-            <div class="ob-init-list">
-              <div class="ob-init-row done">
-                <span class="ob-init-check">1</span>
-                <div><b>检测 runtime</b><span>DSH 0.2.2 · Codex 0.4.1 可用</span></div>
-                <span class="tag">可用</span>
-              </div>
-              <div class="ob-init-row done">
-                <span class="ob-init-check">2</span>
-                <div><b>{{ project || '未命名项目' }}</b><span>项目目录写到 ~/.agent-groups</span></div>
-                <span class="tag">项目</span>
-              </div>
-              <div class="ob-init-row done">
-                <span class="ob-init-check">3</span>
-                <div><b>{{ leader || '未命名 leader' }}</b><span>{{ runtime }} · 接住第一个需求</span></div>
-                <span class="tag">leader</span>
-              </div>
-              <div class="ob-init-row">
-                <span class="ob-init-check">4</span>
-                <div><b>打开第一个房间</b><span>直聊 / 会议 / 验收都在 leader 下</span></div>
-                <span class="tag">等待</span>
+          <div v-else-if="step === 4" class="ob-plate ob-preview">
+            <div class="ob-plate-top"><span>leader / 05</span><span>{{ skippedLeader ? '已跳过' : '预览' }}</span></div>
+            <div class="ob-preview-agent">
+              <span class="avatar">{{ leaderName.charAt(0) || 'L' }}</span>
+              <div>
+                <b>{{ skippedLeader ? '不创建 leader' : leaderName || 'Brave Otter' }}</b>
+                <span class="mono">{{ skippedLeader ? '可稍后在 Leader 页创建' : leaderSlug || 'brave-otter' }}</span>
               </div>
             </div>
-            <div class="ob-init-foot">
-              <span class="mono">~/.agent-groups</span>
-              <span>{{ git ? 'git 记录已开启' : 'git 记录可选' }}</span>
+            <div class="ob-preview-meta">
+              <span>runtime</span>
+              <b>{{ runtimes.find((item) => item.id === leaderRuntime)?.name || '未选择' }}</b>
             </div>
+            <div class="ob-preview-prompt">
+              <span>prompt</span>
+              <p>{{ leaderPrompt || '（使用平台默认）' }}</p>
+            </div>
+            <div class="ob-note">skills 等配置使用仓库默认值，创建后可在 leader 配置页调整。</div>
+          </div>
+
+          <div v-else class="ob-plate ob-preview">
+            <div class="ob-plate-top"><span>项目 / 06</span><span>{{ skippedProject ? '已跳过' : '预览' }}</span></div>
+            <div class="ob-preview-project">
+              <span class="ob-project-mark">P</span>
+              <div>
+                <b>{{ skippedProject ? '不创建项目' : projectName || '我的第一个项目' }}</b>
+                <span>空项目 · 之后可添加需求 / 知识库</span>
+              </div>
+            </div>
+            <div class="ob-preview-meta">
+              <span>leader</span>
+              <b>{{ skippedLeader ? '未创建（可稍后补）' : `${leaderName} · ${leaderSlug}` }}</b>
+            </div>
+            <div class="ob-note">项目创建后若已有 leader，会自动设为其默认项目。</div>
           </div>
         </aside>
 
-          <div v-if="step === 4" class="ob-setup">
-            <div class="ob-setup-block">
-              <div class="ob-setup-head"><span class="kicker">runtime 检测</span><span class="ob-setup-meta">2 / 4 可用</span></div>
-              <div class="runtime-table">
-                <div v-for="r in runtimes" :key="r.name" class="runtime-row">
-                  <div>
-                    <b>{{ r.name }}</b>
-                    <span>版本 {{ r.version }}</span>
-                  </div>
-                  <span class="tag" :class="{ 'tag-off': r.state === 'off' }">{{ r.label }}</span>
+        <div v-if="step === 4" class="ob-setup">
+          <div class="ob-setup-block">
+            <div class="ob-setup-head">
+              <span class="kicker">runtime 检测</span>
+              <span class="ob-setup-meta">
+                {{ readyRuntimes.length }} / {{ runtimes.length }} 可用
+                <button class="btn btn-quiet btn-sm ob-recheck" type="button" :disabled="checking" @click="recheck">{{ checking ? '检测中…' : '重新检测' }}</button>
+              </span>
+            </div>
+            <div class="runtime-table">
+              <div v-for="runtime in runtimes" :key="runtime.id" class="runtime-row">
+                <div>
+                  <b>{{ runtime.name }}</b>
+                  <span>{{ runtime.version }}</span>
                 </div>
+                <span class="tag" :class="{ 'tag-off': runtime.state === 'off' }">{{ runtime.label }}</span>
               </div>
             </div>
-
-            <div class="ob-setup-block">
-              <div class="ob-setup-head"><span class="kicker">创建</span><span class="ob-setup-meta">~/.agent-groups</span></div>
-              <div class="form-grid">
-                <label class="field"><span class="field-label">项目名</span><input v-model="project" class="input" /></label>
-                <label class="field"><span class="field-label">第一个 leader</span><input v-model="leader" class="input" /></label>
-                <label class="field"><span class="field-label">leader 的 runtime</span><select v-model="runtime" class="select"><option>DSH</option><option>Codex</option><option>Claude Code</option><option>Pi</option></select></label>
-              </div>
-            </div>
-
-            <label class="ob-git">
-              <input v-model="git" type="checkbox" />
-              <span>用 git 自动记录 <span class="mono">~/.agent-groups</span>（可选，不上传云端）</span>
-            </label>
           </div>
+
+          <div class="ob-setup-block">
+            <div class="ob-setup-head">
+              <span class="kicker">创建第一个 leader</span>
+              <span class="ob-setup-meta">可跳过</span>
+            </div>
+            <div class="form-grid">
+              <label class="field ob-name-field">
+                <span class="field-label">名称</span>
+                <span class="ob-name-row">
+                  <input v-model="leaderName" class="input" maxlength="120" placeholder="留空自动生成名字" autocomplete="off" />
+                  <button class="btn btn-sm ob-refresh" type="button" title="重新生成名称" @click="regenerateName">↻</button>
+                </span>
+                <span class="ob-setup-meta">slug：<span class="mono">{{ leaderSlug }}</span>；刷新会同时重生成 slug 和展示名</span>
+              </label>
+              <label class="field">
+                <span class="field-label">Runtime</span>
+                <select v-model="leaderRuntime" class="select" :disabled="readyRuntimes.length === 0">
+                  <option v-for="runtime in runtimes" :key="runtime.id" :value="runtime.id" :disabled="runtime.state === 'off'">
+                    {{ runtime.name }}{{ runtime.state === 'on' ? ' · 可用' : ' · 未安装' }}
+                  </option>
+                </select>
+              </label>
+            </div>
+            <label class="field">
+              <span class="field-label">Prompt（默认已填）</span>
+              <textarea v-model="leaderPrompt" class="textarea" rows="4"></textarea>
+            </label>
+            <p v-if="readyRuntimes.length === 0" class="ob-setup-warn">
+              没有可用的 runtime。请先安装并登录任一 runtime 后重新检测；也可以跳过 leader，先进入产品。
+            </p>
+          </div>
+        </div>
+
+        <div v-else-if="step === 5" class="ob-setup">
+          <div class="ob-setup-block">
+            <div class="ob-setup-head">
+              <span class="kicker">创建第一个项目</span>
+              <span class="ob-setup-meta">可跳过</span>
+            </div>
+            <label class="field">
+              <span class="field-label">项目名</span>
+              <input v-model="projectName" class="input" maxlength="80" placeholder="我的第一个项目" autocomplete="off" />
+            </label>
+            <p class="ob-setup-meta">
+              {{ skippedLeader ? '没有创建 leader；项目仍可单独创建，之后再补 leader。' : '创建后会自动设为该 leader 的默认项目。' }}
+            </p>
+          </div>
+        </div>
       </section>
     </div>
 
@@ -227,8 +316,19 @@ function finish() {
       <span class="ob-foot-meta">MIT · 自托管 · 多 runtime</span>
       <div class="ob-actions">
         <button class="btn btn-quiet" :disabled="step === 0" @click="prev">上一步</button>
-        <button v-if="step < 4" class="btn btn-solid" @click="next">下一步</button>
-        <button v-else class="btn btn-solid" @click="finish">进入 Agent Groups</button>
+        <template v-if="step < 4">
+          <button class="btn btn-solid" @click="next">下一步</button>
+        </template>
+        <template v-else-if="step === 4">
+          <button class="btn" @click="skipLeader">跳过此步</button>
+          <button class="btn btn-solid" :disabled="!leaderAvailable" @click="createLeaderAndContinue">
+            创建并继续
+          </button>
+        </template>
+        <template v-else>
+          <button class="btn" @click="skipProject">跳过此步</button>
+          <button class="btn btn-solid" @click="finish">进入 Agent Groups</button>
+        </template>
       </div>
     </footer>
   </div>

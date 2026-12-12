@@ -26,9 +26,9 @@
 4. 用户用浏览器打开 URL；
 5. 首次访问进入引导（onboarding）：
    - 检测本机 agent runtime；
-   - 创建第一个项目；
-   - 创建第一个 leader；
-6. 进入 Leader 页。
+   - 创建第一个 leader（最小表单：名称 + 默认 prompt + runtime；可跳过）；
+   - 创建第一个项目（名称；可跳过）；
+6. 进入 Leader 页（全部跳过的空状态也允许）。
 
 用户不需要在命令行里配置模型、runtime 登录等；这些由用户自己的 agent 环境负责。
 
