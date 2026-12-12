@@ -42,7 +42,7 @@
 
 - skills 是**建议和最佳实践**，不是硬规则；
 - 内置 skill 列表：platform-model、boss-alignment、team-delivery、task-execution、git-workflow、requirement-design、team-roles、review-practice；
-- leader 可开关；niuma 默认继承 leader，可覆盖；
+- leader / niuma 各自独立开关，互不继承（2026-12-12 boss 裁定）；
 - 自定义 skill：名称 + 描述，仅对该 agent 生效；不做市场/远程安装；
 - skill 不改变权限，不替代工具审批。
 
@@ -75,7 +75,7 @@
 
 ## 6. niuma 配置
 
-- niuma 继承 leader 的 runtime/模型/skills/权限默认；
+- niuma 继承 leader 的 runtime/模型/权限默认；skills 不继承，按各自的配置生效；
 - 可覆盖：名字、runtime、模型、角色（开发/QA/通用）、默认项目、当前任务、补充说明；
 - 不可覆盖：平台安全边界、leader 的 max_niuma 限制；
 - niuma 状态：idle / busy / stalled / stopped / error；
@@ -87,7 +87,7 @@
 - 优先级：个人配置 > 角色模板 > 平台默认；
 - niuma：niuma 配置 > leader 配置 > 角色模板 > 平台默认；
 - 同一字段只取最高优先级，不做深合并；
-- skills 是集合合并（继承 + 覆盖开关）；
+- skills 不做继承/集合合并：leader 与 niuma 各自独立配置，互不影响；
 - 冲突不静默：UI 显示“继承自 leader”或“已覆盖”。
 
 ## 8. 审计与版本

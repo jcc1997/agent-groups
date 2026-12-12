@@ -1,7 +1,7 @@
-# Agent Groups 产品定义（v1.6）
+# Agent Groups 产品定义（v1.8）
 
-- 状态：v1.6，Vue 原型交互同步完成；视觉规范沿用
-- 日期：2026-12-03
+- 状态：v1.8，skills 独立配置已确认（2026-12-12）；Vue 原型交互沿用 v1.6
+- 日期：2026-12-12
 - 说明：本目录只描述**产品行为**（形态、交互、体验、文案、状态），不写版本范围、里程碑与技术实现。
   - 版本范围/推进节奏：见 [`ROADMAP.md`](../../ROADMAP.md)
   - MVP 结论与资产：见 [`mvp/docs/mvp-final/`](../../mvp/docs/mvp-final/README.md)
@@ -37,7 +37,7 @@
 | [19-i18n-accessibility-notifications.md](19-i18n-accessibility-notifications.md) | 国际化/可访问性/通知/PWA |
 | [20-validation-plan.md](20-validation-plan.md) | 产品级验证计划 |
 | [21-open-decisions.md](21-open-decisions.md) | 待定决策清单（A–F，含推荐值） |
-| [22-skills-and-prompt-requirements.md](22-skills-and-prompt-requirements.md) | Skills/提示词需求方案（待确认：自定义 skill 字段、继承、来源、动态上下文） |
+| [22-skills-and-prompt-requirements.md](22-skills-and-prompt-requirements.md) | Skills/提示词需求方案（待确认：自定义 skill 字段、niuma 初始 skills、来源、动态上下文） |
 | [07-components-and-states.md](07-components-and-states.md) | 状态矩阵、空/载入/错误、确认与撤销 |
 | [08-content-and-copy.md](08-content-and-copy.md) | 文案规范、leader 汇报格式、错误话术 |
 | [09-agent-behavior.md](09-agent-behavior.md) | leader/niuma 的产品行为约束 |
@@ -52,7 +52,7 @@
 | [review/vue-prototype-acceptance.md](review/vue-prototype-acceptance.md) | Vue 原型验收说明：路由/双端/组件/状态 |
 | [ui-design/spacing-system.md](ui-design/spacing-system.md) | 间距/布局 token、CSS 分层、组件间距表 |
 
-## v1.6 完成度
+## 当前完成度
 
 
 - 产品形态、访问方式、安装/runtime、信息架构、核心流程已成型；

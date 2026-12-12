@@ -88,6 +88,6 @@ sequenceDiagram
 ## 整改更新（2026-12-10，HEAD `1ffed9a`）
 
 - 创建：`POST /agents` 支持 `role:"niuma"+leaderId`（默认 leader 路径不变）；leader 默认配置写 permissions/roleTemplate/language/provider；`CreateLeader`/`CreateNiuma` 一个事务建 agent+房间+token+审计，写 agent.json（仅 token）；
-- 启动：`StartAgent` 解析 effectiveConfig（继承：niuma>leader>角色模板>平台默认，skills 并集）→ 组合 `SystemPrompt`（角色 guidance+prompt+内置技能+投递指引+D2 §8.1 硬约束）→ 若有默认项目 ensure repo + worktree（cwd=worktree/branch agent/<id>）→ `runtime.Spawn(AgentSpec{..., SystemPrompt, WorktreePath, Branch, Role, LeaderID, ...})`；提示词六层与 skill 管理细节见 [flows/38](38-flow-prompt-skill.md)；
+- 启动：`StartAgent` 解析 effectiveConfig（继承：niuma>leader>角色模板>平台默认；**skills 自 2026-12-12 需求改为无继承，当前实现仍并集**）→ 组合 `SystemPrompt`（角色 guidance+prompt+内置技能+投递指引+D2 §8.1 硬约束）→ 若有默认项目 ensure repo + worktree（cwd=worktree/branch agent/<id>）→ `runtime.Spawn(AgentSpec{..., SystemPrompt, WorktreePath, Branch, Role, LeaderID, ...})`；提示词六层与 skill 管理细节见 [flows/38](38-flow-prompt-skill.md)；
 - DSH：缺 model/provider → `RUNTIME_CONFIG_REQUIRED` fail-fast（提示 PATCH config + provider key）；codex/claude/pi 空 model 用 CLI 默认；
 - 团队：niuma 创建后立即启动，team room kind=work（boss 非成员），`worker_list` 见状态/当前任务/workspace；acceptance approved → 停全部 niuma（stopped）。

@@ -12,7 +12,7 @@ boss/leader 能查看和管理该 leader 的 niuma：状态、任务、配置、
 
 ```
 Leader 配置 · 团队
-├─ 说明：niuma 继承 leader 的 runtime/skills/权限
+├─ 说明：niuma 继承 leader 的 runtime/权限；skills 独立配置
 ├─ niuma 列表
 │  ├─ 头像/名字/角色/状态/当前任务
 │  └─ [启动/停止] [配置]
@@ -22,7 +22,7 @@ Leader 配置 · 团队
 ## 字段
 
 - 名字、runtime、模型、角色（开发/QA/通用）、默认项目、当前任务；
-- 继承 leader skills/权限（默认开）；
+- 继承 leader runtime/权限（默认开）；skills 独立配置；
 - 补充说明。
 
 ## 行为

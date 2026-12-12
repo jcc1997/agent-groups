@@ -33,7 +33,7 @@
 | # | 规格条目（出处） | 现状 | 完成定义 | 批次/任务 |
 |---|---|---|---|---|
 | N1 | `worker_spawn/list/stop/config` 团队工具（D3 §2.1；D1 §3.1/§3.2） | ✅ 4 工具 + niuma 角色/team room/token/HTTP 过滤（app/team_test + hub/team_test；E2E T2） | 保持 | B1 done |
-| N2 | niuma 配置继承顺序（D1 §3.2：niuma > leader > 角色模板 > 平台默认） | ✅ app 解析继承（same-field + skills union + inheritLeaderConfig）+ runtime AgentSpec 消费（team_test/TestPrompt*） | 保持 | B1 done |
+| N2 | niuma 配置继承顺序（D1 §3.2：niuma > leader > 角色模板 > 平台默认） | ✅ app 解析继承（same-field + inheritLeaderConfig）+ runtime AgentSpec 消费（team_test/TestPrompt*）；**skills 自 2026-12-12 改为无继承，见 §10** | 保持 | B1 done |
 | N3 | 提示词 / skills 配置与注入（D1 agents；D2 §3） | ✅ 内置 8 skills + 自定义 skill、FinalInstructions 组合、4 runtime 注入（prompt.go + 契约测试）；原生 skill 发现 v1 不做（as-built 记录） | 保持 | B1 done |
 | N4 | 团队房间/投递/可见性（D1 rooms/delivery；D3 §2.5） | ✅ kind=work 团队房间、双向投递、boss 不可读 work 房（E2E T2） | 保持 | B1 done |
 | N5 | 验收通过 → 停 niuma 团队（D1 §3.3；D3 §2.4） | ✅ stopNiuma 真实生效（TestAcceptanceApprovedStopsRealTeam + E2E T2） | 保持 | B1 done |
@@ -167,3 +167,9 @@
 | Stage 4 完成 | ⏳ 待 boss review | 材料：`docs/stage4/review/README.md`；通过后标记 Stage 4 完成 |
 
 > 除上述外部/决策项外，gap register 其余条目均为 ✅（含真机 Claude/Codex/Docker、工具面 56、团队/workspace/硬化/观测/测试门禁/文档 as-built）。
+
+## 10. 后续需求变更（2026-12-12）
+
+| 项 | 状态 | 说明 |
+|---|---|---|
+| skills 无继承 | ⏳ 待后续实现 | boss 裁定 leader/niuma 的 skills 无继承、各自独立；需求文档（17/团队页/20/21 B6）已更新。当前实现 `agents.EffectiveNiuma` 仍并集 leader skills，登记为 Stage 4 review [24-domain-agents §9 #14](../review/domains/24-domain-agents.md)；本次不改代码 |

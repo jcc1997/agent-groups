@@ -1,5 +1,10 @@
 # 产品定义变更记录
 
+## v1.8（2026-12-12，skills 独立配置）
+
+- boss 裁定：leader 与 niuma 的 skills **无继承关系**，各自独立配置；修正 17 §3/§6/§7、团队页说明、验证计划 V-AC-1；
+- 新增 [`22-skills-and-prompt-requirements.md`](22-skills-and-prompt-requirements.md) 需求方案（待确认：自定义 skill 字段、来源、推荐组合、提示词分层/注入）。
+
 ## v1.7（2026-12-04，搜索与浏览器通知）
 
 - 搜索：PC 居中 dialog / mobile 全屏页；Leader/项目/需求/知识库分组；

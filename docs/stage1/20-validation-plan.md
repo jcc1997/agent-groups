@@ -56,10 +56,10 @@
 
 ## 2. Agent 配置
 
-### V-AC-1 继承
+### V-AC-1 skills 独立
 
-- 操作：leader 关一个 skill；niuma 继承/覆盖；
-- 预期：niuma 默认跟随；覆盖后只影响该 niuma。
+- 操作：leader 关一个 skill；niuma 独立开关同一个/其它 skill；
+- 预期：两者互不影响（无继承/覆盖）；各自对下一次对话生效。
 
 ### V-AC-2 生效
 
