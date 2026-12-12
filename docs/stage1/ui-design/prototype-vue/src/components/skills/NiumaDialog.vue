@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { NiumaMember } from '../../lib/skills'
-import { repoFor } from '../../lib/skills'
+import { skillRepo } from '../../lib/skills'
 import Button from '../ui/Button.vue'
 
 const props = defineProps<{
-  leaderId: string
   mode: 'create' | 'edit'
   member: NiumaMember | null
   onClose: () => void
@@ -15,12 +14,11 @@ const props = defineProps<{
 const name = ref(props.member?.name ?? '')
 const query = ref('')
 const selected = ref<string[]>([...(props.member?.skills ?? [])])
-const repo = computed(() => repoFor(props.leaderId))
 
 const visible = computed(() => {
   const q = query.value.trim().toLowerCase()
-  if (!q) return repo.value
-  return repo.value.filter((skill) =>
+  if (!q) return skillRepo
+  return skillRepo.filter((skill) =>
     `${skill.name} ${skill.description} ${skill.creator}`.toLowerCase().includes(q),
   )
 })

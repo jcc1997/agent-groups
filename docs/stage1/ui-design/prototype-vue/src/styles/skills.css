@@ -29,10 +29,6 @@
     flex-wrap: wrap;
     margin: var(--space-2) 0 var(--space-3);
   }
-  .skill-repo-leader {
-    width: 180px;
-    flex: 0 0 180px;
-  }
   .skill-search {
     position: relative;
     flex: 1;

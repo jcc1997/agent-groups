@@ -13,7 +13,7 @@ import MobileShell from './components/MobileShell.vue'
 import RouteContent from './components/RouteContent.vue'
 import SearchOverlay from './components/SearchOverlay.vue'
 import { getNotificationPermission, notifyNewMessage, requestNotificationPermission, type NotificationPermissionState } from './lib/browserNotifications'
-import { agentSkills, clonePlatformDefaults, defaultSkillIds, leaderSkillRepo } from './lib/skills'
+import { agentSkills, defaultSkillIds } from './lib/skills'
 
 const params = new URLSearchParams(location.search)
 // Base entry always shows the gate. Deep links for review/diff can pass ?token=demo-token.
@@ -172,7 +172,6 @@ function toggleTheme() {
 function createLeader(value: { name: string; runtime: string; skills?: string[] }) {
   const id = `l${Date.now()}`
   leaders.value.push({ id, name: value.name, runtime: value.runtime, status: 'idle', messages: [] })
-  leaderSkillRepo[id] = clonePlatformDefaults()
   agentSkills[id] = [...(value.skills ?? defaultSkillIds())]
   meetingStates[id] = { pageId: 'p1', messages: [...meetingMessages], draft: '', chatOpen: false }
   go(routePath({ name: 'leader', leaderId: id, room: 'direct' }))

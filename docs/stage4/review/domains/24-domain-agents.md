@@ -162,7 +162,7 @@ stateDiagram-v2
 12. **DSH 停止方式**：hub→插件无 stop 帧，停 agent 靠 SIGTERM 进程组（`supervisor.go:stop`）；插件侧只做 dispose 清理，D2 §3.1 未定义 stop 帧，行为一致但依赖进程信号。
 13. **进程模型已按 v0.3 落地（非偏差）**：无 adapter 子进程/adapter 子命令/AdapterCommand；driver 在 hub 内 goroutine，manager↔driver 走 io.Pipe；每 agent 只有 1 个外部 agent 进程。
 14. **skills 继承与最新需求冲突（2026-12-12）**：boss 裁定 leader/niuma 的 skills 无继承关系；`agents.EffectiveNiuma` 仍把 leader 的 skills 按 id 并集、customSkills 追加，当前实现与需求不一致。本次只改需求/文档，未改代码；后续实现需去掉 skills 的继承与并集，并按“新建 niuma 初始 skills”决策补齐默认值。
-15. **按 leader 隔离的 skill 仓库未实现（2026-12-12 新需求）**：要求“每个 leader 独立仓库（创建时复制平台默认模板），leader 之间不共享 + 人与 leader 共同管理；先选 leader 再列表/搜索/详情编辑；leader 只改自己创建的、boss 改所有；允许删除（启动时缺失即不再包含）”；实现只有 8 个内置 embed + 每 agent `customSkills` 元数据，没有 leader 仓库实体、管理 UI/工具、权限、删除语义或仓库审计。
+15. **统一 skill 仓库未实现（2026-12-12 新需求）**：要求“统一仓库，人与 leader 共同管理；列表 + 搜索 + 详情编辑；leader 只改自己创建的、boss 改所有；允许删除（启动时缺失即不再包含）；每个 leader 的已选 skills 独立”；实现只有 8 个内置 embed + 每 agent `customSkills` 元数据，没有仓库实体、管理 UI/工具、权限、删除语义或仓库审计。
 16. **推荐组合仍存在（2026-12-12 需求取消）**：前端 `web/src/lib/skills.ts:ROLE_SKILL_PRESETS` + `LeaderConfigPanel` 的“应用角色推荐组合”仍在；新需求明确不做推荐组合，改为“创建 leader 时默认选中、由人调整”。
 17. **niuma 组合来源不完整（2026-12-12 需求）**：要求 leader 创建 niuma 时从仓库选择该 niuma 的 skills；`worker_spawn` 虽接受 `skills` 入参，但 `EffectiveNiuma` 仍并集 leader 的 skills，且 UI/仓库选择链路不完整。
 18. **niuma skills 热更未实现（2026-12-12 需求）**：要求 leader 创建后仍可修改 niuma 的 skills，并热更（下一次对话生效、不重启）；当前 PATCH config 只改 DB/审计，运行中 agent 仍用旧 AgentSpec，也没有面向 niuma 的 skills 更新通道。
@@ -186,7 +186,7 @@ stateDiagram-v2
 - 内置 skill 固定 8 个，顺序由 `agents.BuiltinSkills` 定义：`platform-model`、`boss-alignment`、`team-delivery`、`task-execution`、`git-workflow`、`requirement-design`、`team-roles`、`review-practice`；
 - 正文在 `internal/domain/agents/skills/<id>.md`，`//go:embed skills/*.md` 进二进制；`agents.SkillContent` 把首行 `# 标题` 拆成 title，其余为 content；改内容/新增 skill 必须改代码并重新构建；
 - 实现现状：没有全局 skill 仓库、仓库 CRUD 或管理通道；没有 skill 文件存储/上传/市场/版本化；启用/停用只发生在 agent 配置的勾选（不是全局目录开关）。
-- **需求（2026-12-12 boss 确认）**：**每个 leader 有独立 skill 仓库，leader 之间不共享**（创建时复制平台默认模板）；boss 选 leader 管理其仓库，leader 只管理自己的；niuma 从所属 leader 的仓库选择；leader/niuma 无继承；**不做推荐组合**，创建 leader 时提供默认选中、由人调整。当前实现没有按 leader 隔离的仓库，且仍保留“推荐组合”与 skills 并集，见 §9 #14/#15/#16。
+- **需求（2026-12-12 boss 确认）**：**统一 skill 仓库**；每个 leader 的**已选 skills 独立**（修改 A 不影响 B）；人与 leader 共同管理；niuma 从统一仓库选择；leader/niuma 无继承；**不做推荐组合**，创建 leader 时提供默认选中、由人调整。当前实现没有仓库，且仍保留“推荐组合”与 skills 并集，见 §9 #14/#15/#16。
 
 ### 11.2 选择、校验与继承
 
@@ -223,7 +223,7 @@ app 把结果写入 `AgentSpec.SystemPrompt`；runtime 只落盘/注入，不重
 - 配置 PATCH 与运行中 turn 存在竞态：改完不重启时，DB/config 与真实运行的 prompt 短暂不一致。
 - 需求措辞差异：`screens/leader-config.md` §3 写自定义 skill 为“名称 + 描述/正文”，实现只有 `description`，没有正文 `body` 字段；要么把文案收口为“描述”，要么新增 `body` 并纳入注入（需 boss 拍板）。
 - skills 继承已按 2026-12-12 裁定取消；实现仍并集，作为 §9 #14 的待修项，不在本次文档修改中处理。
-- 按 leader 隔离的 skill 仓库（人与 leader 共同管理）、仓库 CRUD/权限/删除语义/审计均未实现（§9 #15）；“推荐组合”与当前需求相反（#16）；leader 创建 niuma 选 skills 与热更链路不完整（#17/#18）。
+- 统一 skill 仓库（人与 leader 共同管理）、仓库 CRUD/权限/删除语义/审计均未实现（§9 #15）；“推荐组合”与当前需求相反（#16）；leader 创建 niuma 选 skills 与热更链路不完整（#17/#18）。
 - 仓库的搜索/详情编辑/权限（leader 仅 own）、删除语义（启动时缺失即无）与 niuma skills 热更均未实现（§9 #15/#18）；当前只有整 agent 的 PATCH，不触发热更。
 
 ## 整改更新（2026-12-10，HEAD `1ffed9a`）
@@ -236,5 +236,5 @@ app 把结果写入 `AgentSpec.SystemPrompt`；runtime 只落盘/注入，不重
 - **真机**（[`real-smoke.md`](../../remediation/real-smoke.md)）：Claude/Codex 真实回合 PASS（需 Claude MCP allowlist、Codex `default_tools_approval_mode=approve`）；DSH 真机需 model/provider + provider key（缺省 start 返回 RUNTIME_CONFIG_REQUIRED）；Pi 无 CLI/凭据（外部阻塞）。
 - **提示词/skill 文档补齐（2026-12-11）**：修正本篇“未实现提示词/skills”的旧结论（B1–B3 已落地）；新增 §11 与 [flows/38](../flows/38-flow-prompt-skill.md)；补 `internal/domain/agents/config_test.go`。
 - **2026-12-12 需求变更**：leader/niuma skills 改为无继承、各自独立（17 §3/§6/§7、团队页、20 V-AC-1、21 B6 已同步）；实现仍并集，登记为 §9 #14 待修。
-- **2026-12-12 需求再变更**：新增按 leader 隔离的 skill 仓库（创建时复制平台默认，leader 之间不共享）、leader 的已选 skills 由人配置、niuma 从所属 leader 仓库选择、取消推荐组合、创建 leader 默认选中（17/页面规格/20/21 B7–B11 已同步）；实现无仓库且仍保留推荐组合，登记为 §9 #15–#17 待修。
+- **2026-12-12 需求再变更**：新增统一 skill 仓库（人与 leader 共同管理）、每个 leader 的已选 skills 独立、niuma 从统一仓库选择、取消推荐组合、创建 leader 默认选中（17/页面规格/20/21 B7–B11 已同步）；实现无仓库且仍保留推荐组合，登记为 §9 #15–#17 待修。
 - **2026-12-12 需求再确认**：仓库管理形态（列表 + 搜索 + 详情编辑）、权限（leader own/boss all）、删除允许（启动时缺失即不再包含）、niuma 创建后可改并热更（21 B10–B13）；原型已同步；实现差距登记为 §9 #15–#18。

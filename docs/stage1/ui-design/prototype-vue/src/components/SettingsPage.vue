@@ -13,15 +13,7 @@ import SplitLayout from './ui/SplitLayout.vue'
 import Tag from './ui/Tag.vue'
 import { routePath } from '../router'
 import SkillEditorDialog from './skills/SkillEditorDialog.vue'
-import {
-  activeRepoLeader,
-  addSkill,
-  deleteSkill,
-  repoFor,
-  skillUsageCount,
-  updateSkill,
-  type SkillEntry,
-} from '../lib/skills'
+import { addSkill, deleteSkill, skillRepo, skillUsageCount, updateSkill, type SkillEntry } from '../lib/skills'
 import '../styles/settings.css'
 
 const props = defineProps<{
@@ -72,19 +64,11 @@ const managed = ref(false)
 const skillQuery = ref('')
 const skillEditorOpen = ref(false)
 const editingSkill = ref<SkillEntry | null>(null)
-const repoLeaderId = ref(activeRepoLeader.value)
-
-watch(repoLeaderId, (id) => { activeRepoLeader.value = id })
-watch(activeRepoLeader, (id) => {
-  if (repoLeaderId.value !== id) repoLeaderId.value = id
-})
-
-const repo = computed(() => repoFor(repoLeaderId.value))
 
 const filteredSkills = computed(() => {
   const q = skillQuery.value.trim().toLowerCase()
-  if (!q) return repo.value
-  return repo.value.filter((skill) =>
+  if (!q) return skillRepo
+  return skillRepo.filter((skill) =>
     `${skill.name} ${skill.description} ${skill.creator}`.toLowerCase().includes(q),
   )
 })
@@ -100,13 +84,13 @@ function closeSkillEditor() {
 }
 
 function saveSkill(value: { slug: string; name: string; description: string; body: string; defaultSelected: boolean; enabled: boolean }) {
-  if (editingSkill.value) updateSkill(repoLeaderId.value, editingSkill.value.id, value)
-  else addSkill(repoLeaderId.value, { ...value, creator: 'boss' })
+  if (editingSkill.value) updateSkill(editingSkill.value.id, value)
+  else addSkill({ ...value, creator: 'boss' })
   closeSkillEditor()
 }
 
 function removeSkill(id: string) {
-  deleteSkill(repoLeaderId.value, id)
+  deleteSkill(id)
   closeSkillEditor()
 }
 
@@ -364,9 +348,6 @@ onUnmounted(() => {
           />
           <div class="set-body">
             <div class="skill-repo-toolbar">
-              <select v-model="repoLeaderId" class="select skill-repo-leader" aria-label="Leader">
-                <option v-for="leader in props.leaders" :key="leader.id" :value="leader.id">{{ leader.name }}</option>
-              </select>
               <div class="skill-search">
                 <Icon name="search" :size="14" />
                 <input v-model="skillQuery" class="input skill-repo-search" placeholder="搜索名称 / 说明 / 创建者" />
@@ -392,7 +373,7 @@ onUnmounted(() => {
                   <span class="def-d">{{ skill.description }}</span>
                 </span>
                 <span class="skill-repo-meta">
-                  {{ skill.updatedAt }} · 本 leader 已选 {{ skillUsageCount(repoLeaderId, skill.id) }} 个 agent
+                  {{ skill.updatedAt }} · 已选 {{ skillUsageCount(skill.id) }} 个 agent
                 </span>
               </button>
               <div v-if="!filteredSkills.length" class="skill-repo-empty">没有匹配的 skill</div>
@@ -582,7 +563,6 @@ onUnmounted(() => {
 
     <SkillEditorDialog
       v-if="skillEditorOpen"
-      :leader-id="repoLeaderId"
       :skill="editingSkill"
       :on-close="closeSkillEditor"
       :on-save="saveSkill"

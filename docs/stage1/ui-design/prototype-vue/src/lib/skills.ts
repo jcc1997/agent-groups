@@ -1,6 +1,6 @@
-import { reactive, ref } from 'vue'
+import { reactive } from 'vue'
 
-/** One entry in a leader's own skill repository (prototype-local, in-memory). */
+/** One entry in the shared skill repository (prototype-local, in-memory). */
 export interface SkillEntry {
   id: string
   name: string
@@ -12,7 +12,11 @@ export interface SkillEntry {
   enabled: boolean
 }
 
-const PLATFORM_SKILLS: SkillEntry[] = [
+/**
+ * The repository is shared across leaders; what is independent is which
+ * skills each leader enables (agentSkills below).
+ */
+export const skillRepo = reactive<SkillEntry[]>([
   {
     id: 'platform-model',
     name: '平台模型',
@@ -93,43 +97,19 @@ const PLATFORM_SKILLS: SkillEntry[] = [
     defaultSelected: false,
     enabled: true,
   },
-]
+  {
+    id: 'acceptance-evidence',
+    name: '验收证据整理',
+    description: '把验证步骤、命令输出和风险整理成验收材料',
+    body: '## 验收标准\n\n- 每条验收标准至少对应一个证据\n- 证据要能被他人复现\n\n## 记录方式\n\n```\n命令 + 结果 + 已知限制\n```\n\n失败或限制单独列出，不混在结论里。',
+    creator: '林 leader',
+    updatedAt: '12-12 10:20',
+    defaultSelected: false,
+    enabled: true,
+  },
+])
 
-/** Platform defaults are only a seed; every leader gets an independent copy. */
-export const platformDefaults: SkillEntry[] = PLATFORM_SKILLS
-
-export function clonePlatformDefaults(): SkillEntry[] {
-  return PLATFORM_SKILLS.map((skill) => ({ ...skill }))
-}
-
-/** leaderId -> that leader's own skill repository. Never shared across leaders. */
-export const leaderSkillRepo = reactive<Record<string, SkillEntry[]>>({
-  l1: [
-    ...clonePlatformDefaults(),
-    {
-      id: 'acceptance-evidence',
-      name: '验收证据整理',
-      description: '把验证步骤、命令输出和风险整理成验收材料',
-      body: '## 验收标准\n\n- 每条验收标准至少对应一个证据\n- 证据要能被他人复现\n\n## 记录方式\n\n```\n命令 + 结果 + 已知限制\n```\n\n失败或限制单独列出，不混在结论里。',
-      creator: '林 leader',
-      updatedAt: '12-12 10:20',
-      defaultSelected: false,
-      enabled: true,
-    },
-  ],
-  l2: clonePlatformDefaults(),
-  l3: clonePlatformDefaults(),
-})
-
-/** The repository currently shown in Settings (per leader). */
-export const activeRepoLeader = ref('l1')
-
-export function repoFor(leaderId: string): SkillEntry[] {
-  if (!leaderSkillRepo[leaderId]) leaderSkillRepo[leaderId] = clonePlatformDefaults()
-  return leaderSkillRepo[leaderId]
-}
-
-/** Per-agent skill assignments. Only leader ids are stored here. */
+/** Per-agent skill assignments. Each leader's enabled set is independent. */
 export const agentSkills = reactive<Record<string, string[]>>({
   l1: ['platform-model', 'boss-alignment', 'team-delivery', 'task-execution', 'team-roles', 'git-workflow', 'requirement-design', 'acceptance-evidence'],
   l2: ['platform-model', 'boss-alignment', 'task-execution', 'review-practice'],
@@ -138,7 +118,6 @@ export const agentSkills = reactive<Record<string, string[]>>({
 
 export interface NiumaMember {
   id: string
-  leaderId: string
   name: string
   runtime: string
   role: string
@@ -149,7 +128,6 @@ export interface NiumaMember {
 export const niumaMembers = reactive<NiumaMember[]>([
   {
     id: 'n1',
-    leaderId: 'l1',
     name: '阿岚',
     runtime: 'DSH',
     role: '开发',
@@ -158,7 +136,6 @@ export const niumaMembers = reactive<NiumaMember[]>([
   },
   {
     id: 'n2',
-    leaderId: 'l1',
     name: '小北',
     runtime: 'DSH',
     role: 'QA',
@@ -167,27 +144,25 @@ export const niumaMembers = reactive<NiumaMember[]>([
   },
 ])
 
-export function skillById(leaderId: string, id: string): SkillEntry | undefined {
-  return repoFor(leaderId).find((skill) => skill.id === id)
+export function skillById(id: string): SkillEntry | undefined {
+  return skillRepo.find((skill) => skill.id === id)
 }
 
-export function skillName(leaderId: string, id: string): string {
-  return skillById(leaderId, id)?.name ?? id
+export function skillName(id: string): string {
+  return skillById(id)?.name ?? id
 }
 
 export function defaultSkillIds(): string[] {
-  return PLATFORM_SKILLS.filter((skill) => skill.defaultSelected && skill.enabled).map((skill) => skill.id)
+  return skillRepo.filter((skill) => skill.defaultSelected && skill.enabled).map((skill) => skill.id)
 }
 
 export function addSkill(
-  leaderId: string,
   input: Omit<SkillEntry, 'id' | 'updatedAt' | 'creator'> & { slug: string; creator?: string },
 ): SkillEntry {
-  const repo = repoFor(leaderId)
   const base = input.slug.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || `skill-${Date.now()}`
   let id = base
   let suffix = 2
-  while (repo.some((skill) => skill.id === id)) {
+  while (skillById(id)) {
     id = `${base}-${suffix}`
     suffix += 1
   }
@@ -198,39 +173,39 @@ export function addSkill(
     creator: input.creator || 'boss',
     updatedAt: '刚刚',
   }
-  repo.push(entry)
+  skillRepo.push(entry)
   return entry
 }
 
 export function updateSkill(
-  leaderId: string,
   id: string,
   patch: Partial<Omit<SkillEntry, 'id' | 'creator' | 'updatedAt'>>,
 ): void {
-  const entry = skillById(leaderId, id)
+  const entry = skillById(id)
   if (!entry) return
   Object.assign(entry, patch, { updatedAt: '刚刚' })
 }
 
-/** Deleting is allowed; only this leader's references are removed. */
-export function deleteSkill(leaderId: string, id: string): void {
-  const repo = repoFor(leaderId)
-  const index = repo.findIndex((skill) => skill.id === id)
+/** Deleting is allowed; referencing agents simply lose it on next start. */
+export function deleteSkill(id: string): void {
+  const index = skillRepo.findIndex((skill) => skill.id === id)
   if (index < 0) return
-  repo.splice(index, 1)
-  agentSkills[leaderId] = (agentSkills[leaderId] ?? []).filter((skillId) => skillId !== id)
+  skillRepo.splice(index, 1)
+  for (const key of Object.keys(agentSkills)) {
+    agentSkills[key] = agentSkills[key].filter((skillId) => skillId !== id)
+  }
   for (const member of niumaMembers) {
-    if (member.leaderId === leaderId) {
-      member.skills = member.skills.filter((skillId) => skillId !== id)
-    }
+    member.skills = member.skills.filter((skillId) => skillId !== id)
   }
 }
 
-export function skillUsageCount(leaderId: string, id: string): number {
+export function skillUsageCount(id: string): number {
   let count = 0
-  if ((agentSkills[leaderId] ?? []).includes(id)) count += 1
+  for (const ids of Object.values(agentSkills)) {
+    if (ids.includes(id)) count += 1
+  }
   for (const member of niumaMembers) {
-    if (member.leaderId === leaderId && member.skills.includes(id)) count += 1
+    if (member.skills.includes(id)) count += 1
   }
   return count
 }

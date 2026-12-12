@@ -41,12 +41,12 @@
 ## 3. Skills
 
 - skills 是**建议和最佳实践**，不是硬规则；
-- **每个 leader 有独立的 skill 仓库，leader 之间不共享**；创建 leader 时从平台默认 skill 模板复制一份；
-- 人与 leader 共同管理：boss 可管理所有 leader 的仓库，leader 只管理自己的仓库（新增/修改/停用/删除）；
+- 平台有**一个统一的 skill 仓库**（条目全局共享）；**leader 之间独立的是“已选 skills”，不是仓库**；
+- 人与 leader 共同管理：boss 可管理所有条目，leader 只能管理自己创建的条目（新增/修改/停用/删除）；
 - 每个 skill 至少包含：标识（slug，英文小写/连字符，如 `boss-in-sync`）、名称（中文展示名）、一句话说明、正文（Markdown，编辑/预览）、创建者、更新时间；
-- 仓库以“列表 + 基础搜索 + 点进详情编辑”呈现；删除不阻断，只影响该 leader 仓库及该 leader 下已在用的 agent（下次启动不再包含）；
-- **leader 使用哪些 skill 由人配置**：boss 在该 leader 的仓库中选择（下文称该 agent 的“已选 skills”）；
-- **niuma 的已选 skills 由 leader 在创建 niuma 时决定**：只能从**所属 leader 的仓库**选择，不能跨 leader；创建后 leader 仍可修改，并热更到该 niuma（不重启）；
+- 仓库以“列表 + 基础搜索 + 点进详情编辑”呈现；删除不阻断，所有正在引用它的 agent 下次启动时不再包含；
+- **每个 leader 启用哪些 skill 由人独立配置**：boss 在 Leader 配置中从统一仓库选择（下文称该 agent 的“已选 skills”）；改 A 的已选集合不影响 B；
+- **niuma 的已选 skills 由 leader 在创建 niuma 时决定**：leader 从统一仓库选择；创建后 leader 仍可修改，并热更到该 niuma（不重启）；
 - leader 与 niuma 的 skills **无继承关系**，各自独立（2026-12-12 boss 裁定）；
 - 创建 leader 时按模板预选 skill，人可增删后再保存；**不做推荐组合/自动套用**；
 - skill 不改变权限，不替代工具审批；
@@ -83,7 +83,7 @@
 ## 6. niuma 配置
 
 - niuma 继承 leader 的 runtime/模型/权限默认；skills 不继承，按各自的配置生效；
-- niuma 的 skills 由 leader 创建时从**所属 leader 的仓库**选择，不能跨 leader；
+- niuma 的 skills 由 leader 创建时从**统一仓库**选择；
 - leader 可在 niuma 创建后继续修改其 skills；修改热更（下一次对话生效，不重启该 niuma）；
 - 可覆盖：名字、runtime、模型、角色（开发/QA/通用）、默认项目、当前任务、补充说明；
 - 不可覆盖：平台安全边界、leader 的 max_niuma 限制；
@@ -122,7 +122,7 @@
 - 创建 leader：名字、runtime、模型、角色模板、默认项目、max_niuma、语言、权限、头像色、补充说明、**默认选中的 skills（可调整）**；
 - Leader 配置：基础 / 提示词 / Skills（人从仓库选择，不做推荐组合）/ 工具与权限 / 团队；
 - niuma 创建/配置：名字、runtime、模型、角色、默认项目、当前任务、**skills（leader 从仓库选择，创建后可改并热更）**、补充说明；
-- 设置：**Skills 仓库管理**（先选 leader，再列表/搜索/详情编辑；人可新增/修改/停用/删除）；
+- 设置：**Skills 仓库管理**（列表/搜索/详情编辑；人可新增/修改/停用/删除）；
 - 未保存提示、保存/取消、保存后 toast。
 
 ## 11. 待定

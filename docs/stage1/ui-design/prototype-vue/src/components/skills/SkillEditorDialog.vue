@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import type { SkillEntry } from '../../lib/skills'
-import { isValidSlug, repoFor } from '../../lib/skills'
+import { isValidSlug, skillRepo } from '../../lib/skills'
 import { renderMarkdown } from '../../lib/markdown'
 import Button from '../ui/Button.vue'
 
 const props = defineProps<{
-  leaderId: string
   skill: SkillEntry | null
   onClose: () => void
   onSave: (value: { slug: string; name: string; description: string; body: string; defaultSelected: boolean; enabled: boolean }) => void
@@ -29,7 +28,7 @@ const slugError = computed(() => {
   const value = slug.value.trim()
   if (!value) return '需要标识'
   if (!isValidSlug(value)) return '只用小写字母、数字和连字符'
-  if (repoFor(props.leaderId).some((skill) => skill.id === value)) return '标识已被使用'
+  if (skillRepo.some((skill) => skill.id === value)) return '标识已被使用'
   return ''
 })
 
