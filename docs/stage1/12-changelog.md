@@ -5,7 +5,7 @@
 - Skill 仓库：列表 + 基础搜索 + 点进详情编辑；删除允许，已选该 skill 的 agent 下次启动不再包含；
 - 权限：leader 只能编辑自己创建的 skill，boss 可编辑全部；
 - niuma 创建后 leader 仍可修改其 skills，并热更（下一次对话生效，不重启 niuma）；
-- 原型同步：设置 → Skills 仓库（搜索/详情/增删改）、创建 leader 默认选中、Leader 配置选择 skills、团队创建/配置 niuma 并热更。
+- 原型同步：设置 → Skills 仓库（搜索/详情/增删改，正文为 Markdown 编辑/预览）、创建 leader 默认选中、Leader 配置选择 skills、团队创建/配置 niuma 并热更。
 
 ## v1.9（2026-12-12，skill 仓库与配置权）
 

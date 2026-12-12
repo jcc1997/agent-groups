@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import type { SkillEntry } from '../../lib/skills'
 import { isValidSlug, skillRepo } from '../../lib/skills'
+import { renderMarkdown } from '../../lib/markdown'
 import Button from '../ui/Button.vue'
 
 const props = defineProps<{
@@ -17,6 +18,10 @@ const description = ref(props.skill?.description ?? '')
 const body = ref(props.skill?.body ?? '')
 const defaultSelected = ref(props.skill?.defaultSelected ?? false)
 const enabled = ref(props.skill?.enabled ?? true)
+const bodyMode = ref<'edit' | 'preview'>('edit')
+const bodyInput = ref<HTMLTextAreaElement | null>(null)
+
+const previewHtml = computed(() => renderMarkdown(body.value))
 
 const slugError = computed(() => {
   if (props.skill) return ''
@@ -45,6 +50,20 @@ function submit() {
 
 function remove() {
   if (props.skill) props.onDelete(props.skill.id)
+}
+
+function insertMarkdown(prefix: string, suffix = '', placeholder = '文字') {
+  const input = bodyInput.value
+  if (!input) return
+  const start = input.selectionStart
+  const end = input.selectionEnd
+  const selected = body.value.slice(start, end) || placeholder
+  body.value = `${body.value.slice(0, start)}${prefix}${selected}${suffix}${body.value.slice(end)}`
+  nextTick(() => {
+    input.focus()
+    const cursor = start + prefix.length + selected.length
+    input.setSelectionRange(cursor, cursor)
+  })
 }
 </script>
 
@@ -76,8 +95,33 @@ function remove() {
           <input v-model="description" class="doc-summary-input" placeholder="一句话说明" />
         </div>
         <div class="doc-content">
-          <span class="doc-label">正文</span>
-          <textarea v-model="body" class="doc-body" rows="12" placeholder="写正文…"></textarea>
+          <div class="md-bar">
+            <span class="doc-label">正文</span>
+            <div class="md-tabs">
+              <button type="button" :class="{ active: bodyMode === 'edit' }" @click="bodyMode = 'edit'">编辑</button>
+              <button type="button" :class="{ active: bodyMode === 'preview' }" @click="bodyMode = 'preview'">预览</button>
+            </div>
+            <div v-if="bodyMode === 'edit'" class="md-tools">
+              <button type="button" title="标题" @click="insertMarkdown('## ')">H</button>
+              <button type="button" title="加粗" @click="insertMarkdown('**', '**', '加粗')"><b>B</b></button>
+              <button type="button" title="列表" @click="insertMarkdown('- ', '', '列表项')">•</button>
+              <button type="button" title="代码" @click="insertMarkdown('`', '`', '代码')">`</button>
+              <button type="button" title="链接" @click="insertMarkdown('[', '](https://)', '链接')">↗</button>
+            </div>
+            <span class="md-mode">MARKDOWN</span>
+          </div>
+          <textarea
+            v-if="bodyMode === 'edit'"
+            ref="bodyInput"
+            v-model="body"
+            class="md-input"
+            rows="12"
+            placeholder="用 Markdown 写正文…"
+          ></textarea>
+          <div v-else class="md-preview">
+            <div v-if="body.trim()" v-html="previewHtml"></div>
+            <p v-else class="md-empty">还没有正文</p>
+          </div>
         </div>
       </div>
 
