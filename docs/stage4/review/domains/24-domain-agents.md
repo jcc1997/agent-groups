@@ -180,7 +180,8 @@ stateDiagram-v2
 
 - 内置 skill 固定 8 个，顺序由 `agents.BuiltinSkills` 定义：`platform-model`、`boss-alignment`、`team-delivery`、`task-execution`、`git-workflow`、`requirement-design`、`team-roles`、`review-practice`；
 - 正文在 `internal/domain/agents/skills/<id>.md`，`//go:embed skills/*.md` 进二进制；`agents.SkillContent` 把首行 `# 标题` 拆成 title，其余为 content；改内容/新增 skill 必须改代码并重新构建；
-- 没有 skill 文件存储、上传、市场、版本化或启用/停用开关。
+- 没有 skill 文件存储、上传、市场或版本化；启用/停用只发生在 agent 配置的勾选（不是全局 skill 目录开关）。
+- **需求依据**：Stage1 [`17-agent-configuration.md`](../../../stage1/17-agent-configuration.md) §3 只要求内置 8 个 + 自定义“名称 + 描述”、leader 开关/niuma 继承、不做市场/远程安装；[`21-open-decisions.md`](../../../stage1/21-open-decisions.md) B2（版本/来源 1.0 不做）、B3（自定义 skill 导入文件“只支持文本”）。没有“文件级/原生 skill 管理”的需求条目；原生发现是 D2 as-built 里的 v1 决策（见 §11.5）。
 
 ### 11.2 选择、校验与继承
 
@@ -215,6 +216,7 @@ app 把结果写入 `AgentSpec.SystemPrompt`；runtime 只落盘/注入，不重
 - skill 内容变更需重新构建；`prompt/skills.json` 只是审计快照，当前没有读取者；
 - DSH 的 `<dshHome>/AGENTS.md` 若已有外部内容，`syncDSHInstructions` 会追加受管块，后续 spawn 可能重复追加（review 疑点）；
 - 配置 PATCH 与运行中 turn 存在竞态：改完不重启时，DB/config 与真实运行的 prompt 短暂不一致。
+- 需求措辞差异：`screens/leader-config.md` §3 写自定义 skill 为“名称 + 描述/正文”，实现只有 `description`，没有正文 `body` 字段；要么把文案收口为“描述”，要么新增 `body` 并纳入注入（需 boss 拍板）。
 
 ## 整改更新（2026-12-10，HEAD `1ffed9a`）
 

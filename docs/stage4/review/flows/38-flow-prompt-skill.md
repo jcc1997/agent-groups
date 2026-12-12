@@ -82,10 +82,12 @@ sequenceDiagram
 
 ### 4.3 “管理”的边界
 
-- 没有 skill 的 CRUD/上传/版本化/启用停用；没有 skill 市场；
+- 没有 skill 目录的 CRUD/上传/版本化；启用/停用是按 agent 配置勾选（见 §4.2）；没有 skill 市场；
 - 没有原生 skill 发现（不扫描 DSH/Claude 的 skill 目录）：v1 明确由平台组合注入（D2 as-built 增补）；
 - skill 内容变更必须重新构建二进制；custom skill 只有名称/描述，不能附正文；
 - 无 skill 使用情况/命中率遥测。
+
+需求依据：Stage1 `17-agent-configuration.md` §3（8 内置 + 自定义名称/描述 + 开关/继承，不做市场/远程安装）；`21-open-decisions.md` B2（版本/来源 1.0 不做）、B3（导入文件只支持文本）。**“文件级/原生 skill 管理”没有对应的需求条目**；原生发现是 Stage 4 的 as-built 决策。另：`screens/leader-config.md` §3 写“名称 + 描述/正文”，实现只有 description（见 §9 第 7 条）。
 
 ## 5. 注入落点与产物
 
@@ -136,6 +138,7 @@ sequenceDiagram
 4. **配置生效时机**：`UpdateAgentConfig` 只改 DB/config 与审计，不重启 runtime；对运行中 agent 是“下次生效”，与 UI 暗示可能不一致；
 5. **DSH 外部内容追加**：`syncDSHInstructions` 的防御分支每次 spawn 都会追加受管块，若 `<dshHome>/AGENTS.md` 有外部内容可能重复膨胀；
 6. **skills.json 仅审计**：目前没有读取者，也不是注入源；native discovery 若后续落地可复用。
+7. **需求措辞与实现**：`screens/leader-config.md` §3 写自定义 skill “名称 + 描述/正文”，实现只存 `description`；没有正文 `body`。属需求文案与实现的差异，需决定改文案还是补字段。
 
 ## 整改更新（2026-12-11）
 
