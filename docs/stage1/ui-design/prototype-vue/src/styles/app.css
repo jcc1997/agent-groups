@@ -209,9 +209,6 @@ h1, h2, h3, p { margin: 0; }
 
 /* responsive */
 @media (max-width: 980px) {
-  .global-nav { width: 64px; flex-basis: 64px; padding: var(--space-4) var(--space-2); }
-  .nav-label, .nav-item span { display: none; }
-  .nav-item { justify-content: center; padding: var(--space-2-5); }
   .main { padding: var(--space-5-5) var(--space-5) var(--space-10); }
   .page-title { font-size: 32px; }
   .leader-layout { grid-template-columns: 220px minmax(0,1fr); gap: var(--space-4); }
