@@ -162,6 +162,9 @@ stateDiagram-v2
 12. **DSH 停止方式**：hub→插件无 stop 帧，停 agent 靠 SIGTERM 进程组（`supervisor.go:stop`）；插件侧只做 dispose 清理，D2 §3.1 未定义 stop 帧，行为一致但依赖进程信号。
 13. **进程模型已按 v0.3 落地（非偏差）**：无 adapter 子进程/adapter 子命令/AdapterCommand；driver 在 hub 内 goroutine，manager↔driver 走 io.Pipe；每 agent 只有 1 个外部 agent 进程。
 14. **skills 继承与最新需求冲突（2026-12-12）**：boss 裁定 leader/niuma 的 skills 无继承关系；`agents.EffectiveNiuma` 仍把 leader 的 skills 按 id 并集、customSkills 追加，当前实现与需求不一致。本次只改需求/文档，未改代码；后续实现需去掉 skills 的继承与并集，并按“新建 niuma 初始 skills”决策补齐默认值。
+15. **通用 skill 仓库未实现（2026-12-12 新需求）**：要求“统一仓库 + 人与 leader 共同管理（新增/修改/停用/删除）”；实现只有 8 个内置 embed + 每 agent `customSkills` 元数据，没有仓库实体、仓库管理 UI/工具、引用计数、停用/删除保护或仓库审计。
+16. **推荐组合仍存在（2026-12-12 需求取消）**：前端 `web/src/lib/skills.ts:ROLE_SKILL_PRESETS` + `LeaderConfigPanel` 的“应用角色推荐组合”仍在；新需求明确不做推荐组合，改为“创建 leader 时默认选中、由人调整”。
+17. **niuma 组合来源不完整（2026-12-12 需求）**：要求 leader 创建 niuma 时从仓库选择该 niuma 的 skills；`worker_spawn` 虽接受 `skills` 入参，但 `EffectiveNiuma` 仍并集 leader 的 skills，且 UI/仓库选择链路不完整。
 
 ## 10. review 关注点 / 风险
 
@@ -181,8 +184,8 @@ stateDiagram-v2
 
 - 内置 skill 固定 8 个，顺序由 `agents.BuiltinSkills` 定义：`platform-model`、`boss-alignment`、`team-delivery`、`task-execution`、`git-workflow`、`requirement-design`、`team-roles`、`review-practice`；
 - 正文在 `internal/domain/agents/skills/<id>.md`，`//go:embed skills/*.md` 进二进制；`agents.SkillContent` 把首行 `# 标题` 拆成 title，其余为 content；改内容/新增 skill 必须改代码并重新构建；
-- 没有 skill 文件存储、上传、市场或版本化；启用/停用只发生在 agent 配置的勾选（不是全局 skill 目录开关）。
-- **需求依据**：Stage1 [`17-agent-configuration.md`](../../../stage1/17-agent-configuration.md) §3 只要求内置 8 个 + 自定义“名称 + 描述”、leader/niuma **各自独立开关**（2026-12-12 boss 裁定无继承）、不做市场/远程安装；[`21-open-decisions.md`](../../../stage1/21-open-decisions.md) B2（版本/来源 1.0 不做）、B3（自定义 skill 导入文件“只支持文本”）、B6（skills 无继承）。没有“文件级/原生 skill 管理”的需求条目；原生发现是 D2 as-built 里的 v1 决策（见 §11.5）。
+- 实现现状：没有全局 skill 仓库、仓库 CRUD 或管理通道；没有 skill 文件存储/上传/市场/版本化；启用/停用只发生在 agent 配置的勾选（不是全局目录开关）。
+- **需求（2026-12-12 boss 确认）**：平台有**通用 skill 仓库**，人与 leader 共同管理；leader 的组合由人配置；niuma 的组合由 leader 创建时决定；leader/niuma 无继承；**不做推荐组合**，创建 leader 时提供默认选中、由人调整。当前实现没有仓库与仓库管理，且仍保留“推荐组合”与 skills 并集，见 §9 #14/#15/#16。
 
 ### 11.2 选择、校验与继承
 
@@ -193,7 +196,7 @@ stateDiagram-v2
 
 ### 11.3 编辑通道与生效时机
 
-- UI：`web/src/components/leader/LeaderConfigPanel.vue` 的 Skills 区（勾选内置、按 roleTemplate 一键 preset、增删 custom skill 行）→ `PATCH /api/v1/agents/{id}/config`；
+- UI：`web/src/components/leader/LeaderConfigPanel.vue` 的 Skills 区（勾选内置、按 roleTemplate 一键 preset、增删 custom skill 行）→ `PATCH /api/v1/agents/{id}/config`；**需求已取消 preset，改为从通用仓库选择**（实现待修）；
 - 后端：`app.UpdateAgentConfig`（merge-patch → `Decode` → `Validate`）→ 事务写 `agent_configs`（version+1）与 `agent_config_audits`（before/after）；
 - 生效：`StartAgent` → `buildAgentSpec` 读当前 config 组合 prompt；运行中的 agent 不重启、不换 prompt，下一回合仍用旧 AgentSpec，直到 stop/start 或下次 spawn。
 
@@ -219,6 +222,7 @@ app 把结果写入 `AgentSpec.SystemPrompt`；runtime 只落盘/注入，不重
 - 配置 PATCH 与运行中 turn 存在竞态：改完不重启时，DB/config 与真实运行的 prompt 短暂不一致。
 - 需求措辞差异：`screens/leader-config.md` §3 写自定义 skill 为“名称 + 描述/正文”，实现只有 `description`，没有正文 `body` 字段；要么把文案收口为“描述”，要么新增 `body` 并纳入注入（需 boss 拍板）。
 - skills 继承已按 2026-12-12 裁定取消；实现仍并集，作为 §9 #14 的待修项，不在本次文档修改中处理。
+- 通用 skill 仓库（人与 leader 共同管理）、仓库 CRUD 与审计、引用保护均未实现（§9 #15）；“推荐组合”与当前需求相反（#16）；leader 创建 niuma 选 skills 的链路不完整（#17）。
 
 ## 整改更新（2026-12-10，HEAD `1ffed9a`）
 
@@ -230,3 +234,4 @@ app 把结果写入 `AgentSpec.SystemPrompt`；runtime 只落盘/注入，不重
 - **真机**（[`real-smoke.md`](../../remediation/real-smoke.md)）：Claude/Codex 真实回合 PASS（需 Claude MCP allowlist、Codex `default_tools_approval_mode=approve`）；DSH 真机需 model/provider + provider key（缺省 start 返回 RUNTIME_CONFIG_REQUIRED）；Pi 无 CLI/凭据（外部阻塞）。
 - **提示词/skill 文档补齐（2026-12-11）**：修正本篇“未实现提示词/skills”的旧结论（B1–B3 已落地）；新增 §11 与 [flows/38](../flows/38-flow-prompt-skill.md)；补 `internal/domain/agents/config_test.go`。
 - **2026-12-12 需求变更**：leader/niuma skills 改为无继承、各自独立（17 §3/§6/§7、团队页、20 V-AC-1、21 B6 已同步）；实现仍并集，登记为 §9 #14 待修。
+- **2026-12-12 需求再变更**：新增通用 skill 仓库（人与 leader 共同管理）、leader 组合由人配置、niuma 组合由 leader 创建时决定、取消推荐组合、创建 leader 默认选中（17/页面规格/20/21 B7–B9 已同步）；实现无仓库且仍保留推荐组合，登记为 §9 #15–#17 待修。

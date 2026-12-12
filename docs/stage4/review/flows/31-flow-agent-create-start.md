@@ -81,7 +81,8 @@ sequenceDiagram
 
 ## 8. 设计偏差 / review 疑点
 
-- D1/D3 设计的 niuma（worker）创建工具未实现，`CreateLeader` 只能创建 leader；
+- D1/D3 的 niuma 创建工具已实现（`worker_spawn`/`CreateNiuma`，见 24 与整改更新）；`CreateLeader` 只创建 leader；
+- 2026-12-12 需求：leader 创建 niuma 时从通用 skill 仓库选择该 niuma 的 skills；实现 `worker_spawn` 接受 `skills`，但 `EffectiveNiuma` 仍并集 leader 的 skills（偏差，见 [flows/38](38-flow-prompt-skill.md) §9 #9）；
 - D3 说创建 agent 应返回 MCP token，实现是 leader 创建时生成（一致）；token 明文写 `agent.json` 是设计的（0600、非 git）；
 - 疑点：并发 start 幂等、agent.json 与 DB token 哈希的一致性、`provider` 只能通过 PATCH config 设置（UI 未暴露）、fake runtime 环境变量在生产勿开。
 

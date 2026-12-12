@@ -173,3 +173,6 @@
 | 项 | 状态 | 说明 |
 |---|---|---|
 | skills 无继承 | ⏳ 待后续实现 | boss 裁定 leader/niuma 的 skills 无继承、各自独立；需求文档（17/团队页/20/21 B6）已更新。当前实现 `agents.EffectiveNiuma` 仍并集 leader skills，登记为 Stage 4 review [24-domain-agents §9 #14](../review/domains/24-domain-agents.md)；本次不改代码 |
+| 通用 skill 仓库 | ⏳ 待后续实现 | 需求（21 B7）：统一仓库，人与 leader 共同管理；当前只有 8 个内置 embed + 每 agent customSkills，无仓库/管理通道/引用保护，见 [24 §9 #15](../review/domains/24-domain-agents.md) |
+| 取消推荐组合 | ⏳ 待后续实现 | 需求（21 B9）：不做推荐组合，创建 leader 默认选中、由人调整；实现仍有 `ROLE_SKILL_PRESETS` 与“应用推荐组合”，见 [24 §9 #16](../review/domains/24-domain-agents.md) |
+| niuma skills 由 leader 创建时选择 | ⏳ 待后续实现 | 需求（21 B8）：leader 创建 niuma 时从仓库选择；实现 `worker_spawn` 接受 skills 但仍并集 leader，且无仓库选择链路，见 [24 §9 #17](../review/domains/24-domain-agents.md) |

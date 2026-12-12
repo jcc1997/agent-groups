@@ -22,12 +22,14 @@ Leader 配置 · 团队
 ## 字段
 
 - 名字、runtime、模型、角色（开发/QA/通用）、默认项目、当前任务；
-- 继承 leader runtime/权限（默认开）；skills 独立配置；
+- 继承 leader runtime/权限（默认开）；
+- **skills：leader 创建 niuma 时从通用 skill 仓库选择**；与 leader 的 skills 无继承关系；
 - 补充说明。
 
 ## 行为
 
 - leader 默认最多 N 个 niuma（来自 leader 配置）；
+- leader 创建 niuma 时选择该 niuma 的 skills（可参考默认选中项，但由 leader 决定）；
 - 启动/停止；
 - 配置修改只影响该 niuma；
 - 删除/归档（后续）。

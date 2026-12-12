@@ -61,9 +61,11 @@ sequenceDiagram
 | Codex 注入 | `adapters/codex:threadParams` | `developerInstructions`，thread/start 与 thread/resume 都带 |
 | fake | `fakeruntime` | 忽略 prompt（仅 E2E/dev） |
 
-## 4. Skill 管理（目录、选择、继承）
+## 4. Skill 管理（实现现状与需求差距）
 
-### 4.1 目录（编译期）
+### 4.1 当前目录（编译期）
+
+> 需求（2026-12-12）要求“通用 skill 仓库 + 人与 leader 共同管理”；以下是当前实现，不是目标态。
 
 | 项 | 现状 |
 |---|---|
@@ -72,23 +74,24 @@ sequenceDiagram
 | 新增/修改 | 改 `.md` + 更新 `BuiltinSkills` + 重新构建；无运行时上传/编辑 |
 | 自定义 skill | `Config.CustomSkills: [{name,description}]`，只作为提示词里的元数据，不落独立文件 |
 
-### 4.2 选择、校验与隔离（无继承）
+### 4.2 选择、校验与隔离（无继承；实现现状）
 
 - 选择：leader/niuma 的 `config.skills` 是 built-in id 列表；`agents.Validate` → `ValidateSkillIDs` 拒绝未知 id（`BAD_ARG`）；创建 agent（`DefaultLeaderConfig`）和 PATCH 都走校验；
-- **需求（2026-12-12）**：leader 与 niuma 的 skills 完全独立，互不继承、互不影响；新建 niuma 的初始 skills 待定（平台推荐组合/空）；
+- **需求（2026-12-12）**：存在**通用 skill 仓库**（人与 leader 共同管理）；leader 的组合由人配置；leader 创建 niuma 时从同一仓库选择该 niuma 的 skills；leader/niuma 无继承、无推荐组合；创建 leader 时默认选中、由人调整；
 - **当前实现**：`EffectiveNiuma(leader, niuma)` 仍把 leader 的 `skills` 用 `unionSkills` 并集、`customSkills` 追加；与最新需求不一致，登记为 §9 #8 待修；
+- **当前差距**：没有通用仓库/仓库管理 UI 或工具、没有引用保护/停用；仍有 `ROLE_SKILL_PRESETS` 推荐组合；niuma 的 skills 选择链路不完整（见 §9 #9 与 24 §9 #15–#17）；
 - 读投影：`GET /api/v1/agents/{id}` 的 `effectiveConfig.skills` 返回 id 列表、`customSkills` 返回元数据；`inheritedFlags` 给 UI 标“继承自 leader/平台默认”；
 - UI：`LeaderConfigPanel.vue` 的 Skills 区（勾选内置、按 `roleTemplate` 推荐 preset、增删自定义 skill 行）→ 同一个 PATCH 接口；
 - 审计：config 每次变更写 `agent_config_audits`（before/after、版本 +1），可在配置历史/回滚接口看到。
 
 ### 4.3 “管理”的边界
 
-- 没有 skill 目录的 CRUD/上传/版本化；启用/停用是按 agent 配置勾选（见 §4.2）；没有 skill 市场；
+- **需求**：有通用 skill 仓库（人与 leader 共同管理）；**实现现状**没有仓库 CRUD/管理通道；启用/停用只发生在 agent 配置勾选（见 §4.2）；没有 skill 市场；
 - 没有原生 skill 发现（不扫描 DSH/Claude 的 skill 目录）：v1 明确由平台组合注入（D2 as-built 增补）；
-- skill 内容变更必须重新构建二进制；custom skill 只有名称/描述，不能附正文；
+- 实现现状：skill 内容变更必须重新构建二进制；custom skill 只有名称/描述，不能附正文；需求要求仓库条目有正文并可在线管理；
 - 无 skill 使用情况/命中率遥测。
 
-需求依据：Stage1 `17-agent-configuration.md` §3（8 内置 + 自定义名称/描述 + leader/niuma **各自独立开关**，不做市场/远程安装）；`21-open-decisions.md` B2（版本/来源 1.0 不做）、B3（导入文件只支持文本）、B6（skills 无继承）。**“文件级/原生 skill 管理”没有对应的需求条目**；原生发现是 Stage 4 的 as-built 决策。另：`screens/leader-config.md` §3 写“名称 + 描述/正文”，实现只有 description（见 §9 第 7 条）。
+需求依据：Stage1 `17-agent-configuration.md` §3（通用 skill 仓库、人与 leader 共同管理、leader 组合由人配置、niuma 组合由 leader 创建时决定、无继承、无推荐组合、创建 leader 默认选中）；`21-open-decisions.md` B6（skills 无继承）、B7（通用仓库）、B8（组合权）、B9（不做推荐组合）；B2（版本/来源）与 B3（导入文件）仍待确认。**“原生 skill 发现”没有需求条目**，是 Stage 4 的 as-built 决策；当前实现没有仓库，仍是内置 embed + 每 agent 自定义元数据。
 
 ## 5. 注入落点与产物
 
@@ -141,6 +144,7 @@ sequenceDiagram
 6. **skills.json 仅审计**：目前没有读取者，也不是注入源；native discovery 若后续落地可复用。
 7. **需求措辞与实现**：`screens/leader-config.md` §3 写自定义 skill “名称 + 描述/正文”，实现只存 `description`；没有正文 `body`。属需求文案与实现的差异，需决定改文案还是补字段。
 8. **skills 继承与最新需求冲突**：2026-12-12 boss 裁定 leader/niuma skills 无继承；实现仍并集（见 §4.2）。本次只更新需求/文档，未改代码。
+9. **通用 skill 仓库/组合权与实现**：需求要求统一仓库、人与 leader 共同管理、leader 组合由人配置、niuma 组合由 leader 创建时决定、无推荐组合；当前实现无仓库/管理通道、仍保留推荐组合、niuma skills 并集，详见 24 §9 #15–#17。
 
 ## 整改更新（2026-12-11）
 

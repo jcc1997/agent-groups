@@ -1,9 +1,16 @@
 # 产品定义变更记录
 
+## v1.9（2026-12-12，skill 仓库与组合权）
+
+- 通用 **skill 仓库**：所有 skill 统一存放，人与 leader 共同管理（新增/修改/停用/删除）；
+- leader 的 skill 组合由**人**配置；niuma 的 skill 组合由 **leader 创建时**从仓库选择；两者无继承；
+- 取消“推荐组合”；创建 leader 时提供默认选中项，由人增删调整；
+- 需求方案 [`22-skills-and-prompt-requirements.md`](22-skills-and-prompt-requirements.md) 按此重写（待确认）。
+
 ## v1.8（2026-12-12，skills 独立配置）
 
 - boss 裁定：leader 与 niuma 的 skills **无继承关系**，各自独立配置；修正 17 §3/§6/§7、团队页说明、验证计划 V-AC-1；
-- 新增 [`22-skills-and-prompt-requirements.md`](22-skills-and-prompt-requirements.md) 需求方案（待确认：自定义 skill 字段、来源、推荐组合、提示词分层/注入）。
+- 新增 [`22-skills-and-prompt-requirements.md`](22-skills-and-prompt-requirements.md) 需求方案（后续 v1.9 已按“通用仓库/组合权”重写）。
 
 ## v1.7（2026-12-04，搜索与浏览器通知）
 

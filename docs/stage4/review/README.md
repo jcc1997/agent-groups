@@ -54,9 +54,9 @@ Stage 4 曾于 review 时判定未通过（D1–D6 规格缺项）；已按 [`..
 
 真机验证（[`../remediation/real-smoke.md`](../remediation/real-smoke.md)）：Claude/Codex 真实回合 PASS（PONG），Docker mount/clone PASS；DSH 需 model/provider 与凭据、Pi 无 CLI/凭据（外部阻塞，待 boss 提供）。
 
-## 增补（2026-12-11）：提示词 / skill
+## 增补（2026-12-11/12）：提示词 / skill
 
 - 新增 [`flows/38-flow-prompt-skill.md`](flows/38-flow-prompt-skill.md)：配置 → effectiveConfig（一般字段继承；skills 当前实现仍并集，2026-12-12 需求已改无继承）→ 六层 `FinalInstructions` → `AgentSpec` → `prompt/` 产物 → DSH/Claude/Pi/Codex 注入，附 skill 管理边界与 review 疑点；
 - [`domains/24-domain-agents.md`](domains/24-domain-agents.md)：修正“提示词/skills 未实现”旧结论（B1–B3 已落地），增补 §11「提示词与 skill 管理」，同步“不做什么”与设计偏差 #1–#3（niuma 工具/一般配置继承已关闭；skills 继承按 2026-12-12 改为无继承，实现待修）；
 - 测试补 `internal/domain/agents/config_test.go`（skill 校验/解析/继承/FinalInstructions 顺序）；E2E 未直接断言 prompt 内容，Skills 编辑无 E2E（已登记缺口）。
-- 2026-12-12 boss 裁定：leader/niuma 的 skills **无继承关系**（各自独立）；需求文档已更新，当前实现仍并集，登记为 [24-domain-agents §9 #14](domains/24-domain-agents.md) 待修。
+- 2026-12-12 boss 裁定：leader/niuma 的 skills **无继承关系**（各自独立）；新增**通用 skill 仓库**（人与 leader 共同管理）、leader 组合由人配置、niuma 组合由 leader 创建时决定、取消推荐组合、创建 leader 默认选中（21 B6–B9）。需求文档已更新；实现无仓库、仍保留推荐组合与 skills 并集，登记为 [24-domain-agents §9 #14–#17](domains/24-domain-agents.md) 待修。

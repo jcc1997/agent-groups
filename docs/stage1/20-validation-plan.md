@@ -56,10 +56,10 @@
 
 ## 2. Agent 配置
 
-### V-AC-1 skills 独立
+### V-AC-1 skill 仓库与组合
 
-- 操作：leader 关一个 skill；niuma 独立开关同一个/其它 skill；
-- 预期：两者互不影响（无继承/覆盖）；各自对下一次对话生效。
+- 操作：人新增/编辑仓库中的 skill；创建 leader 时默认选中项可增删；leader 创建 niuma 时选择该 niuma 的 skills；
+- 预期：leader 的组合由人决定、niuma 的组合由 leader 决定；两者互不继承；没有推荐组合；变更下一次对话生效。
 
 ### V-AC-2 生效
 

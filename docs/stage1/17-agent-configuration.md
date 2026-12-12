@@ -41,10 +41,15 @@
 ## 3. Skills
 
 - skills 是**建议和最佳实践**，不是硬规则；
-- 内置 skill 列表：platform-model、boss-alignment、team-delivery、task-execution、git-workflow、requirement-design、team-roles、review-practice；
-- leader / niuma 各自独立开关，互不继承（2026-12-12 boss 裁定）；
-- 自定义 skill：名称 + 描述，仅对该 agent 生效；不做市场/远程安装；
-- skill 不改变权限，不替代工具审批。
+- 平台维护一个**通用 skill 仓库**：skill 条目统一存放，**人和 leader 共同管理**（新增/修改/停用/删除）；
+- 每个 skill 至少包含：名称、一句话说明、正文（建议内容）、创建者、更新时间；
+- **leader 的 skill 组合由人配置**：boss 在 Leader 配置中从仓库选择；
+- **niuma 的 skill 组合由 leader 在创建 niuma 时决定**：leader 从同一仓库选择（之后是否可改见 §11）；
+- leader 与 niuma 的 skills **无继承关系**，各自独立（2026-12-12 boss 裁定）；
+- 创建 leader 时预选平台默认 skill，人可增删后再保存；**不做推荐组合/自动套用**；
+- skill 不改变权限，不替代工具审批；
+- 仓库变更、agent 的 skill 组合变更都写审计；
+- 不做市场/远程安装；版本/来源、文件导入等待定（见 §11）。
 
 ## 4. 工具与权限
 
@@ -76,6 +81,7 @@
 ## 6. niuma 配置
 
 - niuma 继承 leader 的 runtime/模型/权限默认；skills 不继承，按各自的配置生效；
+- niuma 的 skills 由 leader 创建时从通用仓库选择；
 - 可覆盖：名字、runtime、模型、角色（开发/QA/通用）、默认项目、当前任务、补充说明；
 - 不可覆盖：平台安全边界、leader 的 max_niuma 限制；
 - niuma 状态：idle / busy / stalled / stopped / error；
@@ -87,7 +93,7 @@
 - 优先级：个人配置 > 角色模板 > 平台默认；
 - niuma：niuma 配置 > leader 配置 > 角色模板 > 平台默认；
 - 同一字段只取最高优先级，不做深合并；
-- skills 不做继承/集合合并：leader 与 niuma 各自独立配置，互不影响；
+- skills 不做继承/集合合并：leader 与 niuma 各自独立配置，互不影响；leader 的组合由人配置，niuma 的组合由 leader 配置；
 - 冲突不静默：UI 显示“继承自 leader”或“已覆盖”。
 
 ## 8. 审计与版本
@@ -109,15 +115,18 @@
 
 ## 10. UI 对应
 
-- 创建 leader：名字、runtime、模型、角色模板、默认项目、max_niuma、语言、权限、头像色、补充说明；
-- Leader 配置：基础 / 提示词 / Skills / 工具与权限 / 团队；
-- niuma 配置：名字、runtime、模型、角色、默认项目、当前任务、继承开关、补充说明；
+- 创建 leader：名字、runtime、模型、角色模板、默认项目、max_niuma、语言、权限、头像色、补充说明、**默认选中的 skills（可调整）**；
+- Leader 配置：基础 / 提示词 / Skills（人从仓库选择，不做推荐组合）/ 工具与权限 / 团队；
+- niuma 创建/配置：名字、runtime、模型、角色、默认项目、当前任务、**skills（leader 从仓库选择）**、补充说明；
+- 设置：**Skills 仓库管理**（人可新增/修改/停用/删除）；
 - 未保存提示、保存/取消、保存后 toast。
 
 ## 11. 待定
 
 1. ~~模型参数是否暴露高级设置~~：已确认只选模型 + 思考深度；
 2. skills 是否需要版本/来源；
-3. 自定义 skill 是否允许导入文件；
-4. 配置模板是否支持复制到其他 leader；
-5. 审计保留数量和导出格式。
+3. skill 仓库是否允许导入文件；
+4. skill 仓库的编辑/删除权限（leader 能改哪些）、被引用 skill 的删除策略；
+5. leader 创建 niuma 后，是否允许继续修改该 niuma 的 skills；
+6. 配置模板是否支持复制到其他 leader；
+7. 审计保留数量和导出格式。

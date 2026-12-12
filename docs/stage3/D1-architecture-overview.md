@@ -76,7 +76,7 @@ agent-group/                    # 当前仓库根目录（不另起仓库、不�
 
 **todos**：管待办、会议、验收。每个 leader 同时最多一条待办；验收通过/打回必须带结论；审批卡是 rooms 的消息，本领域只维护待办状态。
 
-**agents**：管 agent 生命周期、配置、提示词、skills。niuma 归属唯一 leader；配置继承顺序 niuma > leader > 角色模板 > 平台默认；**skills 例外：leader 与 niuma 无继承关系，各自独立配置（2026-12-12 boss 裁定）**；生命周期按状态机迁移。
+**agents**：管 agent 生命周期、配置、提示词、skills、通用 skill 仓库（需求 2026-12-12；仓库归本域，具体设计待补）。niuma 归属唯一 leader；配置继承顺序 niuma > leader > 角色模板 > 平台默认；**skills 例外：leader 与 niuma 无继承关系，各自独立配置；leader 组合由人配置，niuma 组合由 leader 创建时决定**；生命周期按状态机迁移。
 
 **workspace**：管项目仓库、worktree、容器与镜像。一个 agent 一个 worktree；容器端口不冲突；repo 类操作不暴露工具（agent 用原生 git）；容器/镜像 9 个工具，`image_build` / `container_exec` 是 async。
 
