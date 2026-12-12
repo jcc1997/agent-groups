@@ -307,6 +307,22 @@ func (s *agentSupervisor) start(ctx context.Context) error {
 	s.state = StateSpawning
 	s.mu.Unlock()
 
+	// Skills/prompt hot reload (skills v2 contract §6): the app reloads a running
+	// niuma as Stop then Spawn with the new AgentSpec. Each new supervisor owns a
+	// fresh spec, so render the prompt artifacts from THAT spec before the runtime
+	// starts; this also covers the in-process fake runtime (previously only
+	// driver/DSH spawns wrote artifacts). Rendering here guarantees artifacts are
+	// never stale after a successful reload, even if the runtime later fails to
+	// start (the failed start must not leave the previous spec's prompt visible).
+	if err := s.syncPromptArtifacts(); err != nil {
+		s.mu.Lock()
+		s.state = StateCrashed
+		s.mu.Unlock()
+		s.failReady(err)
+		s.markEnded()
+		return err
+	}
+
 	go s.run()
 
 	return s.waitReady(ctx)

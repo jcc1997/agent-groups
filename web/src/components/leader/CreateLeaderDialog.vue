@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import type { RuntimeInfo } from '../../api/types'
+import { useSkillsStore } from '../../stores/skills'
 import Button from '../ui/Button.vue'
 import Field from '../ui/Field.vue'
+import SkillChecklist from '../ui/SkillChecklist.vue'
 
 const props = defineProps<{
   runtimes: RuntimeInfo[]
   submitting: boolean
   error: string
   onClose: () => void
-  onSubmit: (value: { name: string; runtime: string; model?: string }) => void
+  onSubmit: (value: { name: string; runtime: string; model?: string; skills?: string[] }) => void
 }>()
 
 const NAMES = ['林', '周', '赵', '沈', '顾', '程', '许', '陆']
@@ -49,6 +51,21 @@ watch(
 const modelOptions = computed(() => activeRuntime.value?.models ?? [])
 const model = ref('')
 
+const skillsStore = useSkillsStore()
+const selectedSkills = ref<string[]>([])
+const skillsTouched = ref(false)
+
+function updateSkills(ids: string[]): void {
+  selectedSkills.value = ids
+  skillsTouched.value = true
+}
+
+onMounted(async () => {
+  await skillsStore.load(true)
+  // Default-check repo defaultSelected entries until the user changes them.
+  if (!skillsTouched.value) selectedSkills.value = [...skillsStore.defaultSelection]
+})
+
 const allUnavailable = computed(
   () => props.runtimes.length > 0 && props.runtimes.every((runtime) => runtime.state !== 'ready'),
 )
@@ -61,6 +78,7 @@ function submit(): void {
     name: name.value.trim(),
     runtime: runtimeValue.value,
     model: model.value.trim() && model.value !== '__default__' ? model.value.trim() : undefined,
+    ...(selectedSkills.value.length ? { skills: selectedSkills.value } : {}),
   })
 }
 </script>
@@ -109,8 +127,25 @@ function submit(): void {
         />
       </Field>
 
+      <div class="dialog-skills" data-testid="dialog-skills">
+        <div class="dialog-skills-head">
+          <span class="field-label">Skills（来自共享仓库）</span>
+          <span class="dialog-hint">默认已勾选仓库标记为默认的条目；可修改。</span>
+        </div>
+        <p v-if="skillsStore.available === false" class="dialog-hint">
+          Skills 暂不可用，可先创建 leader，稍后在配置页补选。
+        </p>
+        <SkillChecklist
+          v-else
+          :skills="skillsStore.selectable()"
+          :model-value="selectedSkills"
+          test-id-prefix="dialog-skill"
+          compact
+          :on-update="updateSkills"
+        />
+      </div>
       <p v-if="noDetection" class="dialog-hint">
-        后端暂未上报 runtime 检测结果（M1 接口未就绪），仍可先创建 leader。
+        暂无 runtime 检测结果，仍可先创建 leader。
       </p>
       <p v-else-if="allUnavailable" class="dialog-hint">
         没有可用的 runtime。请先安装并登录任一 runtime，然后在设置页重新检测。
@@ -129,5 +164,7 @@ function submit(): void {
 
 <style scoped>
 .dialog-hint { margin: 0; font-size: 11px; color: var(--amber); line-height: 1.6; }
+.dialog-skills { display: grid; gap: var(--space-1-5); }
+.dialog-skills-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
 .dialog-error { margin: 0; font-size: 11px; color: var(--red); line-height: 1.6; }
 </style>

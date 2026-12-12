@@ -48,12 +48,19 @@ export async function mcpCall(hub, agentToken, method, params) {
 
 // Calls one MCP tool and returns its `data` (throws on business error).
 export async function mcpTool(hub, agentToken, name, args = {}) {
-  const rpc = await mcpCall(hub, agentToken, 'tools/call', { name, arguments: args });
-  const sc = rpc.result?.structuredContent;
-  if (!sc || sc.ok !== true) {
-    throw new Error(`tool ${name} failed: ${JSON.stringify(rpc)}`);
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const rpc = await mcpCall(hub, agentToken, 'tools/call', { name, arguments: args });
+    const sc = rpc.result?.structuredContent;
+    if (sc?.error?.code === 'RATE_LIMITED' || rpc.error?.code === 'RATE_LIMITED') {
+      await new Promise((r) => setTimeout(r, 150 * (attempt + 1)));
+      continue;
+    }
+    if (!sc || sc.ok !== true) {
+      throw new Error(`tool ${name} failed: ${JSON.stringify(rpc)}`);
+    }
+    return sc.data;
   }
-  return sc.data;
+  throw new Error(`tool ${name} still rate limited after retries`);
 }
 
 // Creates + starts a leader through the boss API (returns agentId/roomId/agent token).

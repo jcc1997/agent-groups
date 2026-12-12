@@ -95,6 +95,14 @@ type Queries interface {
 	SetAcceptanceStatus(ctx context.Context, id, status, resolvedAt string) error
 	InsertAudit(ctx context.Context, actorID, action, target, detail, createdAt string) error
 
+	// ----- skills repository (v4) -----
+	ListSkills(ctx context.Context, q string, includeDisabled bool) ([]shared.Skill, error)
+	GetSkill(ctx context.Context, id string) (shared.Skill, bool, error)
+	SkillsByIDs(ctx context.Context, ids []string) ([]shared.Skill, error)
+	CreateSkill(ctx context.Context, s shared.Skill) error
+	UpdateSkill(ctx context.Context, id, name, description, body string, defaultSelected, enabled bool, updatedAt string) error
+	DeleteSkill(ctx context.Context, id string) error
+
 	// ----- knowledge / memory (M4) -----
 	KBIndexReplace(ctx context.Context, projectID string, docs []shared.KBDoc) error
 	KBIndexUpsert(ctx context.Context, projectID, path, text string) error

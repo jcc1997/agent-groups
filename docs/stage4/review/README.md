@@ -1,6 +1,6 @@
 # Stage 4 代码 Review 材料（索引）
 
-- 对应提交：`1ffed9a`（Stage 4 整改后代码基线；其后 `d926cbd` 仅 E2E 去 flake 测试改动）（2026-12-10 工作区；代码状态 = Stage 4 交付；2026-12-11 补 `flows/38` 与 `domains/24` §11，代码基线不变）
+- 对应提交：`1ffed9a`（Stage 4 整改后代码基线；其后 `d926cbd` 仅 E2E 去 flake 测试改动；2026-12-12 追加 Skills v2 实现，见各篇 as-built/flow 38）
 - 用途：让 boss 在不逐行读完全部代码的情况下，能完成一次**有证据的代码 review**
 - 定位：本目录是 Stage 4 的一部分（实现 + review），不是产品文档；产品使用见 [`../../guide/boss-usage.md`](../../guide/boss-usage.md)
 
@@ -49,14 +49,13 @@ Stage 4 曾于 review 时判定未通过（D1–D6 规格缺项）；已按 [`..
 - 产品能力：niuma 团队/worker_*、room_enter、task_*、workspace 域（repo/worktree/runtime cwd、容器 mount/clone/端口）、需求 cancel/reopen、Leader 配置页/团队 UI、未回复链路；
 - 可靠性：数据目录锁、MCP 超时/QPS/session、delivery 持久化/重试/batchLimit/窗口、SSE resync、Origin、tmp/日志清理、git 快照/gc、DB `.bak`；
 - 可观测：OTel spans/traceparent、turn 记录、metrics、`hub.log`、`/meta.obs`；
-- 测试：E2E 扩到 15 个 spec 文件 / 16 个用例（E1–E10 + T1 内嵌 SPA、T2 团队 API、T2-UI 团队 UI、T3 v1→v2 迁移、T4-OBS、T4-ADMIN），`make check`/`make e2e` 本地门禁；
+- 测试：E2E 扩到 16 个 spec 文件 / 18 个用例（E1–E10 + T1 内嵌 SPA、T2 团队 API、T2-UI 团队 UI、T3 v1→v4 迁移、T4-OBS、T4-ADMIN、T5 Skills API/UI），`make check`/`make e2e` 本地门禁；
 - 文档：D2/D3/D4/D5 追加 as-built；本目录各篇对应代码更新为整改后实现（见每篇末尾"整改更新"）。
 
 真机验证（[`../remediation/real-smoke.md`](../remediation/real-smoke.md)）：Claude/Codex 真实回合 PASS（PONG），Docker mount/clone PASS；DSH 需 model/provider 与凭据、Pi 无 CLI/凭据（外部阻塞，待 boss 提供）。
 
 ## 增补（2026-12-11/12）：提示词 / skill
 
-- 新增 [`flows/38-flow-prompt-skill.md`](flows/38-flow-prompt-skill.md)：配置 → effectiveConfig（一般字段继承；skills 当前实现仍并集，2026-12-12 需求已改无继承）→ 六层 `FinalInstructions` → `AgentSpec` → `prompt/` 产物 → DSH/Claude/Pi/Codex 注入，附 skill 管理边界与 review 疑点；
+- [`flows/38-flow-prompt-skill.md`](flows/38-flow-prompt-skill.md)：Skills v2 仓库/选择/默认项/删除 → hydration → 六层 `FinalInstructions` → `AgentSpec` → `prompt/` 产物 → 热更与 runtime 注入；
 - [`domains/24-domain-agents.md`](domains/24-domain-agents.md)：修正“提示词/skills 未实现”旧结论（B1–B3 已落地），增补 §11「提示词与 skill 管理」，同步“不做什么”与设计偏差 #1–#3（niuma 工具/一般配置继承已关闭；skills 继承按 2026-12-12 改为无继承，实现待修）；
-- 测试补 `internal/domain/agents/config_test.go`（skill 校验/解析/继承/FinalInstructions 顺序）；E2E 未直接断言 prompt 内容，Skills 编辑无 E2E（已登记缺口）。
-- 2026-12-12 boss 裁定：leader/niuma 的 skills **无继承关系**（各自独立）；**skill 仓库统一**，但**每个 leader 的已选 skills 独立**（列表 + 搜索 + 详情编辑；leader 只改自己创建的、boss 改所有；允许删除）、leader 的已选 skills 由人配置、niuma 从统一仓库选且可改并热更、取消推荐组合、创建 leader 默认选中（21 B6–B13）。需求文档与 stage1 原型已更新；实现无仓库/热更、仍保留推荐组合与 skills 并集，登记为 [24-domain-agents §9 #14–#18](domains/24-domain-agents.md) 待修。
+- 2026-12-12 **Skills v2 实现**：DB v4 `skills` 表（seed 8 个中文 name）、boss HTTP CRUD、leader MCP `skill_list/get/create/update/delete`（工具面 61）、统一仓库 + 每个 leader 的已选独立、niuma 由 leader 选择并可热更（Stop→Start 保留 session）、删除/停用 hydration 跳过、创建 leader 默认项；Settings/Leader/Team 前端与 E2E 16-skills 已落地。

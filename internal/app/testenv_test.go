@@ -22,13 +22,14 @@ import (
 
 // fakeRuntime implements runtime.Port for application-layer tests.
 type fakeRuntime struct {
-	mu       sync.Mutex
-	spawns   map[string]runtime.AgentSpec
-	sends    []fakeSend
-	stops    []string
-	events   chan runtime.Event
-	attempts map[string]int
-	sendErr  error
+	mu          sync.Mutex
+	spawns      map[string]runtime.AgentSpec
+	sends       []fakeSend
+	stops       []string
+	events      chan runtime.Event
+	attempts    map[string]int
+	spawnCounts map[string]int
+	sendErr     error
 }
 
 type fakeSend struct {
@@ -38,13 +39,19 @@ type fakeSend struct {
 }
 
 func newFakeRuntime() *fakeRuntime {
-	return &fakeRuntime{spawns: map[string]runtime.AgentSpec{}, events: make(chan runtime.Event, 64), attempts: map[string]int{}}
+	return &fakeRuntime{spawns: map[string]runtime.AgentSpec{}, events: make(chan runtime.Event, 64), attempts: map[string]int{}, spawnCounts: map[string]int{}}
 }
 
 func (f *fakeRuntime) setSendErr(err error) {
 	f.mu.Lock()
 	f.sendErr = err
 	f.mu.Unlock()
+}
+
+func (f *fakeRuntime) spawnCountFor(agentID string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.spawnCounts[agentID]
 }
 
 func (f *fakeRuntime) attemptsFor(agentID string) int {
@@ -56,6 +63,7 @@ func (f *fakeRuntime) attemptsFor(agentID string) int {
 func (f *fakeRuntime) Spawn(_ context.Context, spec runtime.AgentSpec) error {
 	f.mu.Lock()
 	f.spawns[spec.AgentID] = spec
+	f.spawnCounts[spec.AgentID]++
 	f.mu.Unlock()
 	f.events <- runtime.Event{Type: runtime.EventReady, AgentID: spec.AgentID, Status: shared.AgentIdle}
 	return nil
@@ -114,6 +122,7 @@ type appEnv struct {
 	t      *testing.T
 	app    *App
 	store  *sqlite.Store
+	db     *sqlite.DB
 	rt     *fakeRuntime
 	docker *docker.Fake
 	dir    string
@@ -179,7 +188,7 @@ func newAppEnvOpts(t *testing.T, mutate func(*Deps)) *appEnv {
 		defer c()
 		a.Shutdown(shutdown)
 	})
-	return &appEnv{t: t, app: a, store: store, rt: rt, docker: fakeDocker, dir: dir}
+	return &appEnv{t: t, app: a, store: store, db: db, rt: rt, docker: fakeDocker, dir: dir}
 }
 
 func (e *appEnv) createLeader(name string) (agentID, token, roomID string) {

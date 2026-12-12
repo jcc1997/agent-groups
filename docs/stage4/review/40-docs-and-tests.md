@@ -1,14 +1,14 @@
 # 40 文档与测试
 
 - 对应提交：`1ffed9a`（Stage 4 整改后，2026-12-10 工作区）
-- 范围：docs 文档体系与维护规则、文档 ↔ 代码一致性检查点、测试体系（单元 / 迁移 / E2E E1–E10 + T1–T4）、测试缺口、CI 现状与建议
+- 范围：docs 文档体系与维护规则、文档 ↔ 代码一致性检查点、测试体系（单元 / 迁移 / E2E E1–E10 + T1–T5）、测试缺口、CI 现状与建议
 - 方法：只读核对 `docs/` 全树、`README.md`、`ROADMAP.md`、`Makefile`、`cmd/`、`internal/**/*_test.go`、`plugins/dsh/test/`、`web/package.json`、`test/e2e/**`、`test/e2e/test-results/.last-run.json`；引用遵循本目录约定（代码 `文件:函数`，文档用路径，不写行号）；不确定处标 `待核对`
 
 ## 0. 摘要（当前事实）
 
 - **文档**：`docs/stage4/review/` 24 篇均已对齐 `1ffed9a`；D2/D3/D4/D5 已追加 **As-built 增补**（实现与设计差异以增补为准）；`docs/stage4/remediation/`（audit ×3、gap-register、obs-shape、real-smoke）是整改证据层；`docs/guide/` 内容已更新到 team/workspace/config/obs，但仍缺版本头。
 - **单元测试**：37 个 Go `*_test.go`（2 个纯 helper）＋ 1 个 DSH 插件 JS 协议测试；**165 个 Go 测试函数 + 1 个 TestMain**；新增 team/workspace/hardening/obs/maintenance/B7 单测；真机集成测试默认 skip。
-- **E2E**：15 个 spec 文件 / **16 个用例** = E1–E10 + T1（内嵌 SPA）+ T2（团队 API）+ T2-UI（团队 UI）+ T3（v1→v3 迁移）+ T4-OBS（trace/turn/metrics）+ T4-ADMIN（需求 admin/配置回滚/FTS）；`test/e2e/test-results/.last-run.json` = passed。
+- **E2E**：16 个 spec 文件 / **18 个用例** = E1–E10 + T1（内嵌 SPA）+ T2（团队 API）+ T2-UI（团队 UI）+ T3（v1→v4 迁移）+ T4-OBS（trace/turn/metrics）+ T4-ADMIN（需求 admin/配置回滚/FTS）+ T5（Skills API + UI）；`test/e2e/test-results/.last-run.json` = passed。
 - **门禁**：本地 `make check`（gofmt/vet + `go test ./...` + 前端 typecheck）与 `make e2e`（build + Playwright）；**无远端 CI runner**；`-race` 未进门禁（仅 README 手工记录）。
 
 ## 1. 文档体系
@@ -33,7 +33,7 @@
 | 工具面 | D3 §2.1 + §11 As-built | `internal/app/*.go:registerTool`（生产 56 个） | 名称集合；`test_sleep` 仅 `hardening_test.go` 注册/注销，剔除后 56 |
 | Boss HTTP API | D3 §3 + §11.3 | `internal/hub/server.go:Handler`（35 条 `mux.Handle`） | 路由集合与 as-built 增补比对 |
 | SSE | D3 §3.3 + §11.4 | `internal/app/*.go:publish`（7 类业务事件）+ `internal/hub/sse.go` 合成 `system.notice` resync | 事件名集合与前端 `stores/events.ts` |
-| DB/迁移 | D4 + §6/§7 As-built | `internal/infra/sqlite/{schema_v1.sql,db.go:migrations}`（28 表含 FTS；v1/v2/v3）、`migrations_test.go` | `LatestVersion`、表数、迁移测试、E2E T3 |
+| DB/迁移 | D4 + §6/§7 As-built | `internal/infra/sqlite/{schema_v1..v4.sql,db.go:migrations,skills.go}`（29 表含 FTS；v1–v4）、`migrations_test.go` | `LatestVersion`、表数、迁移测试、E2E T3 |
 | 运行时/观测 | D2 §11、D5 §12 As-built | `internal/runtime/**`、`internal/platform/obs/{setup,logfile,tracer}.go`、`internal/app/{maintenance,turns}.go` | 文件路径/字段/保留策略 |
 | workspace | D4 §6、D2 §11 | `internal/infra/workspace`、`internal/app/workspace.go`、`agent_view.go:buildAgentSpec` | worktree 布局、projection 字段 |
 | 已知限制 | `docs/stage4/README.md` §已知限制、`README.md` | 逐条 grep：lock/cleanup/gc/FTS/MCP hardening/OTel/logs | 见 §2.3 滞后项 |
@@ -43,7 +43,7 @@
 - **工具面 56**：实际注册 57 个名字中含测试专用 `test_sleep`（`hardening_test.go` 内注册并 defer 删除），生产面 = 56，与 D3 §11.1「最终 56 个」一致；
 - **logs.hub 已落地**：`internal/platform/obs/setup.go:Setup` 用 `io.MultiWriter` 同时写 rotating `<data>/logs/hub.log` 与 stderr（D5 §12.2、guide §10 一致）；旧 review 稿「/meta 只声明路径、无写入者」判断已过时；
 - **SSE resync**：`internal/hub/sse.go` 在 Last-Event-ID 过旧时发合成 `system.notice{reason:"resync"}`（无 id），D3 §11.4 已回写；前端 `stores/events.ts` 据此 REST 补拉；
-- **DB 现状**：迁移 v1→v2→v3（v3 为 project repo binding），28 张表（27 普通 + kb_fts）；`migrations_test.go` 覆盖 latest/FTS/幂等/split；E2E T3 用 v1 fixture 升到 v3；
+- **DB 现状**：迁移 v1→v2→v3→v4（v3 为 project repo binding，v4 为 skills 仓库），29 张表（28 普通 + kb_fts）；`migrations_test.go` 覆盖 latest/FTS/幂等/split/seed；E2E T3 用 v1 fixture 升到 v4；
 - **review 目录**：24 篇 header 均为 `1ffed9a`（含 README；`flows/38` 为 2026-12-11 补写，header 仍标代码基线 `1ffed9a`）；本目录相对链接解析 **0 broken**；`docs/README.md` 已收录 `stage4/review/`；
 - **门禁可执行**：`make check` = `fmt-check + go vet + go test ./... + web pnpm typecheck`；`make e2e` = `build`（web + go 单二进制）+ `E2E_HUB_PORT=45990 npx playwright test`；E2E 最近一次 `.last-run.json = passed`（0 failed）；
 - **真实能力**：B7 `real-smoke.md` 记录 Claude/Codex 真机回合 PASS、真实 docker 镜像构建与 mount/clone PASS；DSH 因缺 provider 凭据 fail-fast（`RUNTIME_CONFIG_REQUIRED`）、Pi 无 CLI/凭据（外部阻塞）。
@@ -52,11 +52,11 @@
 
 | # | 严重度 | 文档说法 | 当前事实 | 建议/owner |
 |---|---|---|---|---|
-| 1 | 高 | `docs/stage4/README.md`：质量门槛仅 E1–E10；review 对应提交 `beedc49`；§已知限制 1/2/3/5/6/8/11 仍写「未实现」 | E2E 已 16 用例（含 T1–T4）；review 已 `1ffed9a`；锁/清理/git gc+FTS 增量/MCP 超时+QPS/SSE resync/OTel+turn+metrics+hub.log 均已实现（D2/D4/D5 as-built、B4/B5） | lead 收尾重写 stage4 README/index；已知限制只保留仍成立项（token CLI、Pi/DSH 凭据、真实 docker 全链路等） |
-| 2 | 中 | D6 §5.2 只列 E1–E10 | 实际门禁 16 用例，追加 T1–T4（内嵌 SPA、团队、迁移、obs、admin） | 给 D6 追加 As-built 章节（或独立 test-plan as-built），记录 T 系列与本地 `make check/e2e` |
+| 1 | 高 | `docs/stage4/README.md`：质量门槛仅 E1–E10；review 对应提交 `beedc49`；§已知限制 1/2/3/5/6/8/11 仍写「未实现」 | E2E 已 18 用例（含 T1–T5/Skills v2）；review 已 `1ffed9a` + Skills v2 as-built；锁/清理/git gc+FTS 增量/MCP 超时+QPS/SSE resync/OTel+turn+metrics+hub.log 均已实现（D2/D4/D5 as-built、B4/B5） | lead 收尾重写 stage4 README/index；已知限制只保留仍成立项（token CLI、Pi/DSH 凭据、真实 docker 全链路等） |
+| 2 | 中 | D6 §5.2 只列 E1–E10 | 实际门禁 18 用例，追加 T1–T5（内嵌 SPA、团队、迁移、obs、admin、skills） | 给 D6 追加 As-built 章节（或独立 test-plan as-built），记录 T 系列与本地 `make check/e2e` |
 | 3 | 中 | D6 §5.1 PR 门禁：gofmt/vet/lint + unit + 前端 typecheck+build + go build | `make check` 仅 gofmt/vet/unit/前端 typecheck（无前端 build、无 go build）；`make build` 在 `make e2e` 前置；无远端 runner | 若要完全对齐 §5.1，把 `web-check` 改为 `typecheck+build` 并加 `go build`；远端仓库确定后接 CI |
 | 4 | 中 | D6 §8：错误码单一来源 `internal/platform/errcode`；前端 union CI 比对 | 实际 `internal/domain/shared/errors.go`；前端 `web/src/api/client.ts:ApiErrorCode` 手写，无 CI 比对 | 改 D6 路径；CI 接入后加 codegen/比对（或删除该承诺） |
-| 5 | 中 | `README.md`「常用命令」/「已知限制」 | 未列 `make check`/`make e2e`；已知限制中锁/清理/gc 已实现；「E2E E1–E10」应为 16 用例 | lead 重写 README 入口时一并修 |
+| 5 | 中 | `README.md`「常用命令」/「已知限制」 | 未列 `make check`/`make e2e`；已知限制中锁/清理/gc 已实现；「E2E E1–E10」应为 18 用例 | lead 重写 README 入口时一并修 |
 | 6 | 低 | `ROADMAP.md` 末尾「目录」块 | 缺 stage4、docs/guide、cmd/internal/web/test 等当前目录 | 收尾时同步 |
 | 7 | 低 | `docs/guide/` 三篇无版本/日期/对应提交头 | 内容已更新（team/workspace/obs/配置），仅缺头 | 统一补头，便于漂移定位 |
 | 8 | 低 | D6 §5.2 E3 举例 `task.assigned` 通知 | 实现产生 `approval.resolved`/`acceptance.resolved`；notice 通道与 seq 断言已覆盖 | 更新 D6 示例或补 task 通知类型（不阻塞） |
@@ -98,9 +98,9 @@
 - 真机集成测试默认 skip（不调模型），单测用 fake runtime 进程/fake docker runner 保持 hermetic；
 - **真实能力验证**：B7 `docs/stage4/remediation/real-smoke.md`（手工记录，2026-12-10）：Claude/Codex 真机回合 PASS，docker image build + mount/clone PASS；DSH `RUNTIME_CONFIG_REQUIRED`（缺 provider 凭据）、Pi 无 CLI/凭据 = 外部阻塞。
 
-### 3.3 E2E 结构与断言覆盖（15 spec / 16 用例）
+### 3.3 E2E 结构与断言覆盖（16 spec / 18 用例）
 
-`test/e2e/` 由 `global-setup.mjs` 启动真实 hub 单二进制（临时数据目录、`AG_E2E_FAKE_RUNTIME=1 AG_FAKE_DOCKER=1`），Playwright `webServer` 启动 Vite dev（5273）并代理到 `E2E_HUB_PORT`（默认 45990）；`workers: 1` 顺序执行（文件名 01→15）。
+`test/e2e/` 由 `global-setup.mjs` 启动真实 hub 单二进制（临时数据目录、`AG_E2E_FAKE_RUNTIME=1 AG_FAKE_DOCKER=1`），Playwright `webServer` 启动 Vite dev（5273）并代理到 `E2E_HUB_PORT`（默认 45990）；`workers: 1` 顺序执行（文件名 01→16）。T5 覆盖 skills 仓库 API/UI、leader/niuma 选择独立、热更与删除跳过。
 
 | 文件 | 用例 | 路径 | 核心断言 |
 |---|---|---|---|
@@ -143,13 +143,13 @@
 ## 5. CI 现状与缺口
 
 - **本地 PR 门禁（`make check`）**：`gofmt -l` 检查（`fmt-check`）+ `go vet`（`lint`）+ `go test ./...`（`test`）+ 前端 `pnpm typecheck`（`web-check`）；
-- **本地 main 门禁（`make e2e`）**：`make build`（`pnpm install --frozen-lockfile && pnpm build` → 复制 `web/dist` 进 `internal/hub/webdist/files` → `go build bin/agent-groups`）+ Playwright 16 用例；
+- **本地 main 门禁（`make e2e`）**：`make build`（`pnpm install --frozen-lockfile && pnpm build` → 复制 `web/dist` 进 `internal/hub/webdist/files` → `go build bin/agent-groups`）+ Playwright 18 用例；
 - **远端 CI**：无 `.github/workflows`、无 `.gitlab-ci.yml` —— D6 §5 的 PR/main 两段尚未接到远端 runner；nightly（4 runtime smoke、`-race`、崩溃恢复）按 D6 延后；
 - **缺口**：门禁结果只存在本地（`.last-run.json`、review/README 手工记录）；无 `-race`/前端 build/插件测试入口；E2E flaky 需固定数据与等待条件（D6 §10 风险）。
 
 ## 6. 建议与风险
 
-1. **文档收敛（优先）**：lead 重写 stage4 README/index 时更新 review 提交、质量门槛（16 用例）与已知限制（只留仍成立项）；给 D6 追加 As-built（T1–T4 + `make check/e2e`），修正 §5.1/§8（errcode 路径、前端 build）；同步 README 常用命令、ROADMAP 目录块、guide 版本头；D3/D4/D5 正文保持设计、差异只在 as-built。
+1. **文档收敛（优先）**：lead 重写 stage4 README/index 时更新 review 提交、质量门槛（18 用例）与已知限制（只留仍成立项）；给 D6 追加 As-built（T1–T4 + `make check/e2e`），修正 §5.1/§8（errcode 路径、前端 build）；同步 README 常用命令、ROADMAP 目录块、guide 版本头；D3/D4/D5 正文保持设计、差异只在 as-built。
 2. **门禁**：把 `web-check` 改为 `typecheck+build` 并加 `go build`/`plugins/dsh npm test`；远端仓库确定后接 D6 §5.1/§5.2 CI；`-race` 进 nightly。
 3. **测试**：真机矩阵用 B7 脚本固化（DSH/Pi 需 boss 提供凭据/环境后补）；E2E 增加 SSE 断线/重连补拉与真实 docker 的可选项目；保持 `make e2e` 顺序与临时数据目录隔离。
 4. **风险**：文档漂移集中在「数量型契约」（工具/端点/事件）与「交付状态」（stage4 README/README 滞后）——每次里程碑/整改收尾跑 §2.4 检查点；无远端 CI 时 E2E 证据依赖本地，跨环境不可复现。

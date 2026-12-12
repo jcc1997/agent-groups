@@ -23,6 +23,19 @@ func (a *App) CreateLeader(ctx context.Context, in shared.CreateAgentInput) (sha
 	roomID := id.New("room")
 
 	cfg := agents.DefaultLeaderConfig(in)
+	// Skills v2: empty selection means the repo entries marked defaultSelected.
+	if len(cfg.Skills) == 0 && !in.SkillsProvided() {
+		defaults, derr := a.defaultSkillSelection(ctx)
+		if derr != nil {
+			return shared.CreateAgentResult{}, internal(derr)
+		}
+		cfg.Skills = defaults
+	}
+	normalizedSkills, serr := a.validateSkillSelection(ctx, cfg.Skills)
+	if serr != nil {
+		return shared.CreateAgentResult{}, serr
+	}
+	cfg.Skills = normalizedSkills
 	if verr := agents.Validate(cfg); verr != nil {
 		return shared.CreateAgentResult{}, verr
 	}
@@ -242,6 +255,14 @@ func (a *App) UpdateAgentConfig(ctx context.Context, agentID string, patch json.
 	if derr != nil {
 		return shared.AgentDetail{}, derr
 	}
+	if _, ok := p["skills"]; ok {
+		normalized, serr := a.validateSkillSelection(ctx, mergedCfg.Skills)
+		if serr != nil {
+			return shared.AgentDetail{}, serr
+		}
+		mergedCfg.Skills = normalized
+		after = agents.Encode(mergedCfg)
+	}
 	if verr := agents.Validate(mergedCfg); verr != nil {
 		return shared.AgentDetail{}, verr
 	}
@@ -284,7 +305,18 @@ func (a *App) UpdateAgentConfig(ctx context.Context, agentID string, patch json.
 	if err != nil {
 		return shared.AgentDetail{}, internal(err)
 	}
-	return a.GetAgentDetail(ctx, agentID)
+	detail, detailErr := a.GetAgentDetail(ctx, agentID)
+	if detailErr != nil {
+		return shared.AgentDetail{}, detailErr
+	}
+	// Skills v2 hot reload: running niuma apply skill changes immediately.
+	if _, ok := p["skills"]; ok && agent.Role == shared.RoleNiuma {
+		if fresh, found, gerr := a.store.GetAgent(ctx, agentID); gerr == nil && found {
+			hot, warning := a.reloadNiumaAfterConfig(ctx, fresh)
+			detail.HotReloaded, detail.Warning = hot, warning
+		}
+	}
+	return detail, nil
 }
 
 func (a *App) publishAgentStatus(ctx context.Context, agentID, reason string) {

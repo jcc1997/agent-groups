@@ -147,9 +147,6 @@ func Validate(cfg Config) *shared.Error {
 	if cfg.Language != "" && cfg.Language != "zh" && cfg.Language != "en" {
 		return shared.BadArg("language must be zh|en")
 	}
-	if err := ValidateSkillIDs(cfg.Skills); err != nil {
-		return err
-	}
 	if cfg.Permissions.MaxNiuma != nil {
 		if *cfg.Permissions.MaxNiuma < 1 || *cfg.Permissions.MaxNiuma > 20 {
 			return shared.BadArg("permissions.maxNiuma must be 1..20")
@@ -173,20 +170,6 @@ func NormalizeRoleTemplate(t string) string {
 		return shared.RoleTemplateGeneral
 	}
 	return t
-}
-
-// ValidateSkillIDs validates built-in skill ids (custom skills live in CustomSkills).
-func ValidateSkillIDs(ids []string) *shared.Error {
-	known := map[string]bool{}
-	for _, id := range BuiltinSkills {
-		known[id] = true
-	}
-	for _, id := range ids {
-		if !known[id] {
-			return shared.BadArg("unknown built-in skill id " + id + " (want one of " + strings.Join(BuiltinSkills, ",") + ")")
-		}
-	}
-	return nil
 }
 
 // DefaultLeaderConfig builds the default leader config from creation input.
@@ -273,7 +256,7 @@ func toDomainCustomSkills(in []shared.CustomSkill) []CustomSkill {
 // EffectiveLeader resolves a leader config against platform defaults.
 func EffectiveLeader(cfg Config) Effective {
 	eff := platformDefaults(shared.RoleLeader)
-	applyConfig(&eff, cfg)
+	applyConfig(&eff, cfg, true)
 	if eff.MaxNiuma <= 0 {
 		eff.MaxNiuma = shared.DefaultMaxNiuma
 	}
@@ -283,13 +266,11 @@ func EffectiveLeader(cfg Config) Effective {
 // EffectiveNiuma resolves a niuma config against role template → leader → niuma.
 func EffectiveNiuma(leader, niuma Config) Effective {
 	eff := platformDefaults(shared.RoleNiuma)
-	applyConfig(&eff, leader)
 	if niuma.InheritLeaderConfig == nil || *niuma.InheritLeaderConfig {
-		// leader layer applied above; niuma layer below overrides same fields.
-	} else {
-		eff = platformDefaults(shared.RoleNiuma)
+		// Leader layer applies non-skill fields only: skills never inherit.
+		applyConfig(&eff, leader, false)
 	}
-	applyConfig(&eff, niuma)
+	applyConfig(&eff, niuma, true)
 	// A niuma never creates niuma (layers above already unioned skills/custom).
 	eff.AllowCreateNiuma = false
 	eff.MaxNiuma = 0
@@ -301,7 +282,6 @@ func platformDefaults(role string) Effective {
 		Role:             role,
 		RoleTemplate:     shared.RoleTemplateGeneral,
 		Language:         "zh",
-		Skills:           resolveSkills([]string{}),
 		AllowCreateNiuma: role == shared.RoleLeader,
 		MaxNiuma:         shared.DefaultMaxNiuma,
 		RequireApproval:  true,
@@ -312,7 +292,7 @@ func platformDefaults(role string) Effective {
 }
 
 // applyConfig overlays one config layer (same-field highest wins; skills union).
-func applyConfig(eff *Effective, cfg Config) {
+func applyConfig(eff *Effective, cfg Config, withSkills bool) {
 	if cfg.Runtime != "" {
 		eff.Runtime = cfg.Runtime
 	}
@@ -363,9 +343,8 @@ func applyConfig(eff *Effective, cfg Config) {
 	if cfg.Workspace != nil {
 		eff.Workspace = cfg.Workspace
 	}
-	eff.Skills = unionSkills(eff.Skills, resolveSkills(cfg.Skills))
-	if len(cfg.CustomSkills) > 0 {
-		eff.CustomSkills = append(eff.CustomSkills, cfg.CustomSkills...)
+	if withSkills {
+		eff.Skills = unionSkills(eff.Skills, resolveSkills(cfg.Skills))
 	}
 }
 
@@ -387,19 +366,19 @@ func unionSkills(dst, src []Skill) []Skill {
 	return out
 }
 
-// resolveSkills loads built-in skill contents in canonical order.
+// resolveSkills turns selected ids into unresolved skill entries in selection
+// order. Bodies/titles are hydrated from the shared repository by the app layer
+// (skills v2); unknown/disabled/deleted ids are skipped during hydration.
 func resolveSkills(ids []string) []Skill {
-	want := map[string]bool{}
-	for _, id := range ids {
-		want[id] = true
-	}
+	seen := map[string]bool{}
 	out := make([]Skill, 0, len(ids))
-	for _, id := range BuiltinSkills {
-		if !want[id] {
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
 			continue
 		}
-		title, content := SkillContent(id)
-		out = append(out, Skill{ID: id, Title: title, Content: content})
+		seen[id] = true
+		out = append(out, Skill{ID: id})
 	}
 	return out
 }
@@ -464,15 +443,6 @@ func FinalInstructions(eff Effective) string {
 		b.WriteString("\n\nSkills（建议性最佳实践）：")
 		for _, s := range eff.Skills {
 			b.WriteString("\n### " + s.Title + "\n" + s.Content)
-		}
-	}
-	for _, cs := range eff.CustomSkills {
-		if strings.TrimSpace(cs.Name) == "" {
-			continue
-		}
-		b.WriteString("\n\n自定义 skill：" + strings.TrimSpace(cs.Name))
-		if strings.TrimSpace(cs.Description) != "" {
-			b.WriteString(" — " + strings.TrimSpace(cs.Description))
 		}
 	}
 	b.WriteString("\n\n")

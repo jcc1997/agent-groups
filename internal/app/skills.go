@@ -1,0 +1,450 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"regexp"
+	"strings"
+
+	"agent-groups/internal/domain/agents"
+	"agent-groups/internal/domain/ports"
+	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/infra/sqlite"
+)
+
+// skillSlugRe is the repository entry id format (contract §4).
+var skillSlugRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+// SkillWriteInput is the boss HTTP / leader MCP write shape.
+type SkillWriteInput struct {
+	Slug            string `json:"slug"`
+	Name            string `json:"name"`
+	Description     string `json:"description"`
+	Body            string `json:"body"`
+	DefaultSelected *bool  `json:"defaultSelected"`
+	Enabled         *bool  `json:"enabled"`
+}
+
+// SkillPatchInput is the partial update shape (nil = unchanged).
+type SkillPatchInput struct {
+	Name            *string `json:"name"`
+	Description     *string `json:"description"`
+	Body            *string `json:"body"`
+	DefaultSelected *bool   `json:"defaultSelected"`
+	Enabled         *bool   `json:"enabled"`
+}
+
+func registerSkillTools() {
+	registerTool("skill_list", "列出共享技能仓库（leader 专用；可含禁用项）。", `{
+		"type":"object","properties":{
+			"q":{"type":"string"},
+			"includeDisabled":{"type":"boolean"}
+		},"additionalProperties":false}`, toolSkillList)
+	registerTool("skill_get", "读取共享技能仓库中一个条目的完整内容（leader 专用；编辑前先读 body）。", `{
+		"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`, toolSkillGet)
+	registerTool("skill_create", "在共享技能仓库创建一个技能（leader 专用，仅能管理自己创建的技能）。", `{
+		"type":"object","properties":{
+			"slug":{"type":"string"},
+			"name":{"type":"string"},
+			"description":{"type":"string"},
+			"body":{"type":"string"},
+			"defaultSelected":{"type":"boolean"},
+			"enabled":{"type":"boolean"}
+		},"required":["slug","name","body"],"additionalProperties":false}`, toolSkillCreate)
+	registerTool("skill_update", "更新一个自己创建的技能（leader 专用）。", `{
+		"type":"object","properties":{
+			"id":{"type":"string"},
+			"name":{"type":"string"},
+			"description":{"type":"string"},
+			"body":{"type":"string"},
+			"defaultSelected":{"type":"boolean"},
+			"enabled":{"type":"boolean"}
+		},"required":["id"],"additionalProperties":false}`, toolSkillUpdate)
+	registerTool("skill_delete", "删除一个自己创建的技能（leader 专用；引用方解析时跳过）。", `{
+		"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`, toolSkillDelete)
+}
+
+// ----- repository service (boss HTTP bypasses ownership) -----
+
+// ListSkillsRepo lists the shared repository.
+func (a *App) ListSkillsRepo(ctx context.Context, q string, includeDisabled bool) ([]shared.Skill, error) {
+	skills, err := a.store.ListSkills(ctx, q, includeDisabled)
+	if err != nil {
+		return nil, internal(err)
+	}
+	return skills, nil
+}
+
+// GetSkillRepo returns one repository entry.
+func (a *App) GetSkillRepo(ctx context.Context, id string) (shared.Skill, error) {
+	skill, found, err := a.store.GetSkill(ctx, id)
+	if err != nil {
+		return shared.Skill{}, internal(err)
+	}
+	if !found {
+		return shared.Skill{}, mapNotFound("skill not found")
+	}
+	return skill, nil
+}
+
+// CreateRepoSkill creates one repository entry with an audit row.
+func (a *App) CreateRepoSkill(ctx context.Context, actorID, actorKind string, in SkillWriteInput) (shared.Skill, error) {
+	slug := strings.TrimSpace(in.Slug)
+	if !skillSlugRe.MatchString(slug) {
+		return shared.Skill{}, shared.BadArg("slug must match ^[a-z0-9]+(-[a-z0-9]+)*$")
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return shared.Skill{}, shared.BadArg("name is required")
+	}
+	if strings.TrimSpace(in.Body) == "" {
+		return shared.Skill{}, shared.BadArg("body is required")
+	}
+	if _, found, err := a.store.GetSkill(ctx, slug); err != nil {
+		return shared.Skill{}, internal(err)
+	} else if found {
+		return shared.Skill{}, shared.Conflict("skill slug already exists: " + slug)
+	}
+	defaultSelected, enabled := false, true
+	if in.DefaultSelected != nil {
+		defaultSelected = *in.DefaultSelected
+	}
+	if in.Enabled != nil {
+		enabled = *in.Enabled
+	}
+	now := nowString()
+	skill := shared.Skill{
+		ID: slug, Name: name, Description: in.Description, Body: in.Body,
+		CreatedBy: actorID, CreatedByKind: actorKind,
+		DefaultSelected: defaultSelected, Enabled: enabled,
+		CreatedAt: now, UpdatedAt: now,
+	}
+	detail, _ := json.Marshal(map[string]any{"name": name, "enabled": enabled, "defaultSelected": defaultSelected})
+	err := a.store.WithTx(ctx, func(q ports.Queries) error {
+		if err := q.CreateSkill(ctx, skill); err != nil {
+			if sqlite.IsUniqueViolation(err) {
+				return shared.Conflict("skill slug already exists: " + slug)
+			}
+			return err
+		}
+		return q.InsertAudit(ctx, actorID, "skill.create", slug, string(detail), now)
+	})
+	if err != nil {
+		if e, ok := shared.AsError(err); ok {
+			return shared.Skill{}, e
+		}
+		return shared.Skill{}, internal(err)
+	}
+	return skill, nil
+}
+
+// UpdateRepoSkill applies a partial update with leader ownership enforcement.
+func (a *App) UpdateRepoSkill(ctx context.Context, actorID, actorKind, id string, in SkillPatchInput) (shared.Skill, error) {
+	current, found, err := a.store.GetSkill(ctx, id)
+	if err != nil {
+		return shared.Skill{}, internal(err)
+	}
+	if !found {
+		return shared.Skill{}, mapNotFound("skill not found")
+	}
+	if actorKind == "leader" && !(current.CreatedByKind == "leader" && current.CreatedBy == actorID) {
+		return shared.Skill{}, shared.ForbiddenTool("leader can only update skills it created")
+	}
+	name, description, body := current.Name, current.Description, current.Body
+	defaultSelected, enabled := current.DefaultSelected, current.Enabled
+	if in.Name != nil {
+		name = strings.TrimSpace(*in.Name)
+	}
+	if in.Description != nil {
+		description = *in.Description
+	}
+	if in.Body != nil {
+		body = *in.Body
+	}
+	if in.DefaultSelected != nil {
+		defaultSelected = *in.DefaultSelected
+	}
+	if in.Enabled != nil {
+		enabled = *in.Enabled
+	}
+	if name == "" {
+		return shared.Skill{}, shared.BadArg("name is required")
+	}
+	if strings.TrimSpace(body) == "" {
+		return shared.Skill{}, shared.BadArg("body is required")
+	}
+	now := nowString()
+	detail, _ := json.Marshal(map[string]any{"name": name, "enabled": enabled, "defaultSelected": defaultSelected})
+	err = a.store.WithTx(ctx, func(q ports.Queries) error {
+		if err := q.UpdateSkill(ctx, id, name, description, body, defaultSelected, enabled, now); err != nil {
+			return err
+		}
+		return q.InsertAudit(ctx, actorID, "skill.update", id, string(detail), now)
+	})
+	if err != nil {
+		return shared.Skill{}, internal(err)
+	}
+	return a.GetSkillRepo(ctx, id)
+}
+
+// DeleteRepoSkill removes one entry (agents keep stale ids and skip them).
+func (a *App) DeleteRepoSkill(ctx context.Context, actorID, actorKind, id string) error {
+	current, found, err := a.store.GetSkill(ctx, id)
+	if err != nil {
+		return internal(err)
+	}
+	if !found {
+		return mapNotFound("skill not found")
+	}
+	if actorKind == "leader" && !(current.CreatedByKind == "leader" && current.CreatedBy == actorID) {
+		return shared.ForbiddenTool("leader can only delete skills it created")
+	}
+	now := nowString()
+	detail, _ := json.Marshal(map[string]any{"name": current.Name})
+	err = a.store.WithTx(ctx, func(q ports.Queries) error {
+		if err := q.DeleteSkill(ctx, id); err != nil {
+			return err
+		}
+		return q.InsertAudit(ctx, actorID, "skill.delete", id, string(detail), now)
+	})
+	if err != nil {
+		return internal(err)
+	}
+	return nil
+}
+
+// ----- selection / hydration / hot reload -----
+
+// validateSkillSelection verifies requested ids exist and are enabled.
+func (a *App) validateSkillSelection(ctx context.Context, ids []string) ([]string, *shared.Error) {
+	seen := map[string]bool{}
+	normalized := make([]string, 0, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		normalized = append(normalized, id)
+	}
+	if len(normalized) == 0 {
+		return nil, nil
+	}
+	rows, err := a.store.SkillsByIDs(ctx, normalized)
+	if err != nil {
+		return nil, internal(err)
+	}
+	byID := map[string]shared.Skill{}
+	for _, row := range rows {
+		byID[row.ID] = row
+	}
+	for _, id := range normalized {
+		row, ok := byID[id]
+		if !ok {
+			return nil, shared.BadArg("unknown skill id " + id)
+		}
+		if !row.Enabled {
+			return nil, shared.BadArg("skill is disabled: " + id)
+		}
+	}
+	return normalized, nil
+}
+
+// defaultSkillSelection returns the enabled repo entries marked defaultSelected.
+func (a *App) defaultSkillSelection(ctx context.Context) ([]string, error) {
+	rows, err := a.store.ListSkills(ctx, "", false)
+	if err != nil {
+		return nil, internal(err)
+	}
+	out := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if row.DefaultSelected {
+			out = append(out, row.ID)
+		}
+	}
+	return out, nil
+}
+
+// hydrateEffectiveSkills fills titles/bodies from the shared repo, skipping
+// ids that were deleted/disabled after selection (skills v2).
+func (a *App) hydrateEffectiveSkills(ctx context.Context, eff *agents.Effective) *shared.Error {
+	ids := eff.SkillIDs()
+	if len(ids) == 0 {
+		eff.Skills = nil
+		return nil
+	}
+	rows, err := a.store.SkillsByIDs(ctx, ids)
+	if err != nil {
+		return internal(err)
+	}
+	byID := map[string]shared.Skill{}
+	for _, row := range rows {
+		byID[row.ID] = row
+	}
+	hydrated := make([]agents.Skill, 0, len(ids))
+	for _, id := range ids {
+		row, ok := byID[id]
+		if !ok || !row.Enabled {
+			continue
+		}
+		hydrated = append(hydrated, agents.Skill{ID: row.ID, Title: row.Name, Content: row.Body})
+	}
+	eff.Skills = hydrated
+	return nil
+}
+
+// reloadNiumaAfterConfig attempts the hot reload (stop+start, session kept) for
+// a running niuma whose skills changed; it never fails the config write.
+func (a *App) reloadNiumaAfterConfig(ctx context.Context, agent shared.Agent) (bool, string) {
+	switch agent.Status {
+	case shared.AgentIdle, shared.AgentRunning, shared.AgentStarting, shared.AgentStalled:
+	default:
+		return false, ""
+	}
+	if _, err := a.StopAgent(ctx, agent.ID); err != nil {
+		return false, "技能已保存，但热更停止失败（下一次启动生效）: " + err.Error()
+	}
+	if _, err := a.StartAgent(ctx, agent.ID); err != nil {
+		return false, "技能已保存，但热更启动失败（下一次启动生效）: " + err.Error()
+	}
+	return true, ""
+}
+
+// ----- MCP tool handlers -----
+
+func loadLeaderActor(ctx context.Context, a *App, actorID string) (shared.Agent, error) {
+	actor, found, err := a.store.GetAgent(ctx, actorID)
+	if err != nil {
+		return shared.Agent{}, internal(err)
+	}
+	if !found {
+		return shared.Agent{}, shared.NewError(shared.CodeUnauthorized, "agent not found for token")
+	}
+	if actor.Role != shared.RoleLeader {
+		return shared.Agent{}, shared.ForbiddenTool("skill repository tools are leader-only")
+	}
+	return actor, nil
+}
+
+func compactSkill(skill shared.Skill, includeBody bool) map[string]any {
+	out := map[string]any{
+		"id": skill.ID, "name": skill.Name, "description": skill.Description,
+		"createdBy": skill.CreatedBy, "createdByKind": skill.CreatedByKind,
+		"defaultSelected": skill.DefaultSelected, "enabled": skill.Enabled,
+		"createdAt": skill.CreatedAt, "updatedAt": skill.UpdatedAt,
+	}
+	if includeBody {
+		out["body"] = skill.Body
+	}
+	return out
+}
+
+// compactSkillList keeps skill_list under the 1KB MCP inline cap: ids/names and
+// flags only (descriptions/bodies are available from create/update responses and
+// the boss HTTP API).
+func compactSkillList(skill shared.Skill) map[string]any {
+	return map[string]any{
+		"id": skill.ID, "name": skill.Name,
+		"enabled": skill.Enabled, "defaultSelected": skill.DefaultSelected,
+	}
+}
+
+func toolSkillList(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		Q               string `json:"q"`
+		IncludeDisabled bool   `json:"includeDisabled"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	if _, err := loadLeaderActor(ctx, a, agentID); err != nil {
+		return nil, err
+	}
+	skills, err := a.ListSkillsRepo(ctx, args.Q, args.IncludeDisabled)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]map[string]any, 0, len(skills))
+	for _, skill := range skills {
+		items = append(items, compactSkillList(skill))
+	}
+	return map[string]any{"skills": items}, nil
+}
+
+func toolSkillGet(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		ID string `json:"id"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	if _, err := loadLeaderActor(ctx, a, agentID); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(args.ID) == "" {
+		return nil, shared.BadArg("id is required")
+	}
+	skill, err := a.GetSkillRepo(ctx, args.ID)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"skill": compactSkill(skill, true)}, nil
+}
+
+func toolSkillCreate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var in SkillWriteInput
+	if derr := decodeArgs(raw, &in); derr != nil {
+		return nil, derr
+	}
+	actor, err := loadLeaderActor(ctx, a, agentID)
+	if err != nil {
+		return nil, err
+	}
+	skill, cerr := a.CreateRepoSkill(ctx, actor.ID, "leader", in)
+	if cerr != nil {
+		return nil, cerr
+	}
+	return map[string]any{"skill": compactSkill(skill, true)}, nil
+}
+
+func toolSkillUpdate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		SkillPatchInput
+		ID string `json:"id"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	actor, err := loadLeaderActor(ctx, a, agentID)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(args.ID) == "" {
+		return nil, shared.BadArg("id is required")
+	}
+	skill, cerr := a.UpdateRepoSkill(ctx, actor.ID, "leader", args.ID, args.SkillPatchInput)
+	if cerr != nil {
+		return nil, cerr
+	}
+	return map[string]any{"skill": compactSkill(skill, true)}, nil
+}
+
+func toolSkillDelete(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		ID string `json:"id"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	actor, err := loadLeaderActor(ctx, a, agentID)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(args.ID) == "" {
+		return nil, shared.BadArg("id is required")
+	}
+	if derr := a.DeleteRepoSkill(ctx, actor.ID, "leader", args.ID); derr != nil {
+		return nil, derr
+	}
+	return map[string]any{"ok": true}, nil
+}

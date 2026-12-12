@@ -287,9 +287,6 @@ func (s *agentSupervisor) runOnceDSH() error {
 	}
 	_ = os.Remove(filepath.Join(s.dir, "ready.json")) // stale marker from a previous Host
 	_ = s.writeDSHProfilePatch()
-	if err := s.syncPromptArtifacts(); err != nil {
-		return err
-	}
 
 	logPath := s.m.dshLogPath(s.spec.AgentID)
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)

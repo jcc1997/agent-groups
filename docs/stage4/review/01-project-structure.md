@@ -32,8 +32,8 @@
 | 包 | 关键内容 | 职责 |
 |---|---|---|
 | `cmd/agent-groups` | `main.go`：`run`/`runHub`/`resolveDataDir`/`resolveWebDir`/`ensureBossToken`/`setupLogging` | 装配与生命周期 |
-| `internal/app` | `app.go`（App/Deps/New/Start/Shutdown/Meta）、`agents.go`、`rooms.go`、`delivery.go`、`runtime_events.go`、`tools*.go`、`admin.go`、`containers.go`、`knowledge_tools.go`、`whiteboard_tools.go`、`meetings.go` | 跨域编排 + 工具面 + 投递 |
-| `internal/domain/agents` | `agents.go`（状态机/校验）、`config.go`（配置继承/skill 目录/六层提示词）、`skills/*.md`（embed） | agents 域规则 |
+| `internal/app` | `app.go`（App/Deps/New/Start/Shutdown/Meta）、`agents.go`、`skills.go`（仓库/校验/hydrate/热更）、`rooms.go`、`delivery.go`、`runtime_events.go`、`tools*.go`、`team.go`、`admin.go`、`containers.go`、`knowledge_tools.go`、`whiteboard_tools.go`、`meetings.go` | 跨域编排 + 工具面 + 投递 |
+| `internal/domain/agents` | `agents.go`（状态机/校验）、`config.go`（继承/六层提示词/legacy custom）、`skills/*.md`（embed，仅作为 v4 seed 来源） | agents 域规则 |
 | `internal/domain/rooms` | `rooms.go`（房间/消息/挂号规则） | rooms 域规则 |
 | `internal/domain/delivery` | `delivery.go`（窗口/模式常量） | delivery 域规则 |
 | `internal/domain/todos` | `todos.go`（待办/卡片上下文） | todos 域规则 |
@@ -42,7 +42,7 @@
 | `internal/domain/whiteboard` | `whiteboard.go`（markdown 块解析/引用） | whiteboard 域规则 |
 | `internal/domain/ports` | `ports.go`（Queries/Store/RuntimeDetector/GitCommitter/BoardStore/DockerRunner/Knowledge） | 端口定义 |
 | `internal/domain/shared` | `types.go`（共享 DTO/状态常量/枚举）、`errors.go`（错误码） | 最小共享内核 |
-| `internal/infra/sqlite` | `db.go`（open/迁移）、`store.go`（Store 实现入口）、`agents_rooms.go`/`todos_delivery.go`/`work_acceptance.go`/`m4.go`（分域 queries）、`schema_v1.sql`/`schema_v2.sql` | 持久化 |
+| `internal/infra/sqlite` | `db.go`（open/迁移/seed）、`store.go`（Store 实现入口）、`agents_rooms.go`/`todos_delivery.go`/`work_acceptance.go`/`m4.go`/`skills.go`（分域 queries）、`schema_v1.sql`–`schema_v4.sql` | 持久化 |
 | `internal/infra/files` | `files.go`（知识库文件读写） | knowledge 端口实现 |
 | `internal/infra/boards` | `boards.go`（白板 markdown 读写/加锁） | whiteboard 端口实现 |
 | `internal/infra/autogit` | `autogit.go`（防抖提交/ignore/状态/checkpoint） | 自动 git |
@@ -135,7 +135,7 @@ graph TD
 | 目录 | 文件（← 该目录职责见 §3/§5/§6） |
 |---|---|
 | `cmd/agent-groups` | main.go |
-| `internal/app` | admin.go, agents.go, app.go, containers.go, delivery.go, knowledge_tools.go, meetings.go, rooms.go, runtime_events.go, tools.go, tools_work.go, whiteboard_tools.go（+ 测试：admin_test.go, testenv_test.go, tools_test.go） |
+| `internal/app` | admin.go, agents.go, app.go, containers.go, delivery.go, knowledge_tools.go, meetings.go, rooms.go, runtime_events.go, skills.go, team.go, tools.go, tools_work.go, whiteboard_tools.go（+ 测试：admin_test.go, skills_test.go, team_test.go, testenv_test.go, tools_test.go） |
 | `internal/domain/agents` | agents.go, config.go, config_test.go, skills/*.md（8 个内置 skill） |
 | `internal/domain/delivery` | delivery.go, delivery_test.go |
 | `internal/domain/knowledge` | knowledge.go |
@@ -152,7 +152,7 @@ graph TD
 | `internal/infra/detect` | detect.go |
 | `internal/infra/docker` | docker.go, fake.go |
 | `internal/infra/files` | files.go |
-| `internal/infra/sqlite` | db.go, store.go, agents_rooms.go, todos_delivery.go, work_acceptance.go, m4.go, schema_v1.sql, schema_v2.sql, migrations_test.go |
+| `internal/infra/sqlite` | db.go, store.go, agents_rooms.go, todos_delivery.go, work_acceptance.go, m4.go, skills.go, schema_v1.sql–schema_v4.sql, migrations_test.go |
 | `internal/platform/config` | config.go, config_test.go |
 | `internal/platform/events` | bus.go, bus_test.go |
 | `internal/platform/id` | id.go |
@@ -167,15 +167,15 @@ graph TD
 | `internal/runtime/adapters/testutil` | testutil.go |
 | `internal/runtime/testdata` | fake Host / fake plugin 等测试数据（非产品代码） |
 | `web/src`（根） | App.vue, main.ts, router.ts, env.d.ts |
-| `web/src/api` | agents.ts, auth.ts, autogit.ts, boards.ts, client.ts, index.ts, knowledge.ts, meta.ts, normalize.ts, projects.ts, rooms.ts, settings.ts, sse.ts, todos.ts, types.ts |
-| `web/src/stores` | agents.ts, events.ts, meta.ts, projects.ts, rooms.ts, session.ts, settings.ts, todos.ts, ui.ts |
-| `web/src/components` | AccessGate.vue；`ui/`：Avatar, Button, ConfirmHost, EmptyState, ErrorBanner, Field, Icon, IconButton, PageHeader, SectionHeader, SplitLayout, StatusDot, Tabs, Tag, ToastHost；`room/`：AcceptanceCard, ApprovalCard, Composer, DecisionCard, DirectRoom, MessageItem, NoticeCard；`leader/`：CreateLeaderDialog, LeaderIndex；`shell/`：AppShell, AppTopbar, BootSplash, GlobalNav, MobileTabbar |
+| `web/src/api` | agents.ts, auth.ts, autogit.ts, boards.ts, client.ts, index.ts, knowledge.ts, meta.ts, normalize.ts, projects.ts, rooms.ts, settings.ts, sse.ts, todos.ts, types.ts, skills.ts |
+| `web/src/stores` | agents.ts, events.ts, meta.ts, projects.ts, rooms.ts, session.ts, settings.ts, todos.ts, ui.ts, skills.ts |
+| `web/src/components` | AccessGate.vue；`ui/`：Avatar, Button, ConfirmHost, EmptyState, ErrorBanner, Field, Icon, IconButton, PageHeader, SectionHeader, SplitLayout, StatusDot, Tabs, Tag, ToastHost, SkillChecklist；`room/`：…；`leader/`：CreateLeaderDialog, CreateWorkerDialog, LeaderConfigPanel, LeaderIndex, TeamPanel；`settings/`：SkillsRepoSection；`shell/`：… |
 | `web/src/pages` | AcceptanceRoomPage.vue, BoardPage.vue, KnowledgePage.vue, LeaderPage.vue, MeetingRoomPage.vue, PlaceholderPage.vue, ProjectPage.vue, ProjectsPage.vue, SettingsPage.vue, SetupPage.vue |
-| `web/src/lib` | agent.ts, cards.ts, drafts.ts, format.ts, status.ts, useViewport.ts |
+| `web/src/lib` | agent.ts, cards.ts, drafts.ts, format.ts, markdown.ts, status.ts, useViewport.ts |
 | `web/src/styles` | app.css, app-extra.css, composer.css, mobile.css, pages.css, settings.css, tokens.css, ui-kit.css |
 | `web/src/assets` | avatars/*.svg（静态头像） |
 | `plugins/dsh` | index.js, package.json, cordis.patch.yml, README.md, `lib/`：frames.js, host-bridge.js, hub-socket.js, log.js, settings.js, `test/`：protocol.test.mjs, fake-hub.mjs, fake-host.mjs, dsh-load.mjs |
-| `test/e2e` | playwright.config.ts, package.json, global-setup.mjs, global-teardown.mjs, helpers.mjs, `tests/`：01-setup-and-chat, 02-approval, 03-acceptance, 04-notice-inbox, 05-tool-tmp-output, 06-containers, 07-meeting, 08-autogit, 09-restart |
+| `test/e2e` | playwright.config.ts, package.json, global-setup.mjs, global-teardown.mjs, helpers.mjs, `tests/`：01-setup-and-chat, …, 15-admin-requirements, 16-skills |
 
 ## 附录 B：模块 → review 文档映射
 
@@ -203,7 +203,7 @@ graph TD
 - `internal/app/workspace.go`、`internal/infra/workspace/workspace.go`：项目 repo init/clone、worktree 生命周期；`internal/app/maintenance.go`：tmp/日志清理；
 - `internal/platform/lock/`：数据目录单实例锁；`internal/platform/obs/`：OTel tracer/exporter、turn 记录、metrics；
 - `internal/app/metrics.go`：span 包装与 metrics 写者；`internal/app/hardening.go`（MCP 超时/QPS/session、Origin 等）；
-- `internal/infra/sqlite/schema_v3.sql`：`projects.repo_url/default_branch`；`internal/domain/agents/skills/*.md`（go:embed 内置技能文本）；`internal/domain/agents/config.go`（继承/校验）；
+- `internal/infra/sqlite/schema_v4.sql` + `skills.go`：`skills` 仓库表（种子/CRUD）；`internal/app/skills.go`：仓库权限/校验/hydrate/热更；`internal/domain/agents/skills/*.md` 仅作为 v4 seed 来源；工具面 61（新增 `skill_*` 5 个）；
 - 新测试：`team_test.go`、`workspace_test.go`、`hardening_test.go`、`obs_records_test.go`、`b7_smoke_test.go`、`driver_integration_test.go` 等；
 - E2E：`test/e2e/tests/{10-embedded-spa,11-migration-upgrade,12-team,13-team-ui,14-obs,15-admin-requirements}.spec.mjs`；Makefile 增加 `check/e2e/lint/fmt-check/web-check`。
 - 开发环（2026-12-11）：`scripts/dev.sh` + Makefile `dev`/`dev-hub`；hub 新增 `--web-dir`（磁盘直出 SPA，dev-only）与 `cmd/agent-groups/main_test.go`；`internal/hub/static.go` 的 `distFS()` 在嵌入产物与磁盘目录间切换。

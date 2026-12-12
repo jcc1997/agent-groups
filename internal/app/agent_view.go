@@ -69,7 +69,11 @@ func (a *App) effectiveConfigFor(ctx context.Context, agent shared.Agent) (agent
 		return agents.Effective{}, agents.Config{}, agents.Config{}, derr
 	}
 	if agent.Role != shared.RoleNiuma || agent.LeaderID == "" {
-		return agents.EffectiveLeader(selfCfg), selfCfg, agents.Config{}, nil
+		eff := agents.EffectiveLeader(selfCfg)
+		if derr := a.hydrateEffectiveSkills(ctx, &eff); derr != nil {
+			return agents.Effective{}, agents.Config{}, agents.Config{}, derr
+		}
+		return eff, selfCfg, agents.Config{}, nil
 	}
 	leaderRaw, err := a.store.GetAgentConfig(ctx, agent.LeaderID)
 	if err != nil {
@@ -79,7 +83,11 @@ func (a *App) effectiveConfigFor(ctx context.Context, agent shared.Agent) (agent
 	if derr != nil {
 		return agents.Effective{}, agents.Config{}, agents.Config{}, derr
 	}
-	return agents.EffectiveNiuma(leaderCfg, selfCfg), selfCfg, leaderCfg, nil
+	eff := agents.EffectiveNiuma(leaderCfg, selfCfg)
+	if derr := a.hydrateEffectiveSkills(ctx, &eff); derr != nil {
+		return agents.Effective{}, agents.Config{}, agents.Config{}, derr
+	}
+	return eff, selfCfg, leaderCfg, nil
 }
 
 // inheritedFlags reports which fields currently come from the parent layer.
@@ -100,9 +108,6 @@ func inheritedFlags(self agents.Config, leader agents.Config) map[string]bool {
 	}
 	if self.Prompt == "" {
 		flags["prompt"] = leader.Prompt != ""
-	}
-	if len(self.Skills) == 0 && len(leader.Skills) > 0 {
-		flags["skills"] = true
 	}
 	if self.DefaultProjectID == "" && leader.DefaultProjectID != "" {
 		flags["defaultProjectId"] = true
@@ -169,13 +174,14 @@ func effectiveConfigJSON(role string, eff agents.Effective) json.RawMessage {
 		skills = append(skills, s.ID)
 	}
 	payload := map[string]any{
-		"role":             role,
-		"runtime":          eff.Runtime,
-		"model":            eff.Model,
-		"roleTemplate":     eff.RoleTemplate,
-		"prompt":           eff.Prompt,
-		"skills":           skills,
-		"customSkills":     eff.CustomSkills,
+		"role":         role,
+		"runtime":      eff.Runtime,
+		"model":        eff.Model,
+		"roleTemplate": eff.RoleTemplate,
+		"prompt":       eff.Prompt,
+		"skills":       skills,
+		// Skills v2: customSkills are legacy-only and no longer rendered.
+		"customSkills":     []any{},
 		"permissions":      perms,
 		"defaultProjectId": eff.DefaultProjectID,
 		"language":         eff.Language,

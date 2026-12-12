@@ -1,6 +1,6 @@
 # Agent Groups
 
-> 一个人管理一支 AI 团队的单机平台。**Stage 4 整改完成（待 boss review）**：E2E 16 用例全绿（含团队/内嵌 SPA/迁移/观测/管理员流程），真实 Claude/Codex 回合与 Docker mount/clone 验证通过；DSH/Pi 真机需凭据（外部阻塞）。问题清单与整改记录：[`docs/stage4/remediation/`](docs/stage4/remediation/gap-register.md)；review 材料：[`docs/stage4/review/`](docs/stage4/review/README.md)。
+> 一个人管理一支 AI 团队的单机平台。**Stage 4 整改完成（待 boss review）**：E2E 18 用例全绿（含团队/内嵌 SPA/迁移/观测/管理员流程/Skills v2），真实 Claude/Codex 回合与 Docker mount/clone 验证通过；DSH/Pi 真机需凭据（外部阻塞）。问题清单与整改记录：[`docs/stage4/remediation/`](docs/stage4/remediation/gap-register.md)；review 材料：[`docs/stage4/review/`](docs/stage4/review/README.md)。
 
 ## 它是什么
 
@@ -93,7 +93,7 @@ make dev-hub    # 只起 hub，热重载同上；不开 Vite
 
 ## 当前状态与已知限制
 
-**Stage 4 整改完成（待 boss review）**：E2E 15 个 spec / 16 用例全绿（含团队/内嵌 SPA/迁移/观测/管理员流程）；真实 Claude/Codex 回合与 Docker mount/clone 验证通过。完整记录：[`docs/stage4/remediation/gap-register.md`](docs/stage4/remediation/gap-register.md)。
+**Stage 4 整改完成（待 boss review）**：E2E 16 个 spec / 18 用例全绿（含团队/内嵌 SPA/迁移/观测/管理员流程/Skills v2）；真实 Claude/Codex 回合与 Docker mount/clone 验证通过。完整记录：[`docs/stage4/remediation/gap-register.md`](docs/stage4/remediation/gap-register.md)。
 
 主要已知限制 / 外部阻塞（详见 [`docs/stage4/README.md`](docs/stage4/README.md)）：
 

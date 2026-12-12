@@ -9,6 +9,9 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
+
+	"agent-groups/internal/domain/agents"
 
 	_ "modernc.org/sqlite"
 )
@@ -21,6 +24,9 @@ var schemaV2 string
 
 //go:embed schema_v3.sql
 var schemaV3 string
+
+//go:embed schema_v4.sql
+var schemaV4 string
 
 // DB wraps *sql.DB with the app's migration rules.
 type DB struct {
@@ -62,6 +68,11 @@ func openWithMigrations(path string, migs []migration) (*DB, error) {
 		_ = raw.Close()
 		return nil, err
 	}
+	if version, err := db.SchemaVersion(); err == nil && version >= 4 {
+		if err := db.seedPlatformSkills(); err != nil {
+			slog.Warn("seed platform skills failed", "error", err)
+		}
+	}
 	return db, nil
 }
 
@@ -100,6 +111,7 @@ var migrations = []migration{
 	{version: 1, name: "init schema", sql: schemaV1},
 	{version: 2, name: "containers docker id", sql: schemaV2},
 	{version: 3, name: "project repo binding", sql: schemaV3},
+	{version: 4, name: "skills repository", sql: schemaV4},
 }
 
 // LatestVersion is the schema version this binary expects.
@@ -171,4 +183,81 @@ func splitStatements(script string) []string {
 		out = append(out, stmt)
 	}
 	return out
+}
+
+// seedPlatformSkills seeds the eight platform skills from the embedded markdown
+// bodies when the v4 table is still empty (idempotent via INSERT OR IGNORE).
+func (db *DB) seedPlatformSkills() error {
+	var count int
+	if err := db.QueryRow(`SELECT count(*) FROM skills`).Scan(&count); err != nil {
+		return err
+	}
+	defaultSelected := map[string]bool{
+		"platform-model": true, "boss-alignment": true, "team-delivery": true,
+		"task-execution": true, "team-roles": true,
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, id := range agents.BuiltinSkills {
+		title, body := agents.SkillContent(id)
+		name := platformSkillNames[id]
+		if name == "" {
+			name = title
+		}
+		if name == "" {
+			name = id
+		}
+		if count == 0 {
+			sel := 0
+			if defaultSelected[id] {
+				sel = 1
+			}
+			if _, err := db.Exec(
+				`INSERT OR IGNORE INTO skills (id, name, description, body, created_by, created_by_kind, default_selected, enabled, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, 'platform', 'platform', ?, 1, ?, ?)`,
+				id, name, seedSkillDescription(body), body, sel, now, now); err != nil {
+				return err
+			}
+		}
+		// Repair rows seeded before the Chinese title mapping existed (only when
+		// the boss has not renamed them: name still equals the id). E2E 16-skills
+		// asserts Chinese titles in prompt/system.md.
+		if name != id {
+			if _, err := db.Exec(
+				`UPDATE skills SET name = ? WHERE id = ? AND created_by_kind = 'platform' AND name = ?`,
+				name, id, id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// platformSkillNames are the human-readable (Chinese) titles for the eight
+// embedded platform skills; prompt artifacts render `### <name>`.
+var platformSkillNames = map[string]string{
+	"platform-model":     "平台模型",
+	"boss-alignment":     "老板对齐",
+	"team-delivery":      "团队交付",
+	"task-execution":     "任务执行",
+	"git-workflow":       "Git 工作流",
+	"requirement-design": "需求设计",
+	"team-roles":         "团队角色",
+	"review-practice":    "评审实践",
+}
+
+// seedSkillDescription derives a short description from the skill markdown
+// (first non-empty, non-heading line; 200 rune cap).
+func seedSkillDescription(body string) string {
+	for _, line := range strings.Split(body, "\n") {
+		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "- "))
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		runes := []rune(line)
+		if len(runes) > 200 {
+			line = string(runes[:200])
+		}
+		return line
+	}
+	return ""
 }

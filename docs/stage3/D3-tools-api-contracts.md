@@ -578,3 +578,14 @@ data: {"type":"message.created","ts":"...","data":{"roomId":"room_x","message":{
 - `[delivery] window_ms/batch_limit/retry_max/retry_backoff_ms` 接线；批次 ≤ batch_limit 拆分；
 - 投递用稳定 requestId + 退避重试；queued 记录重启后恢复（at-least-once），最终失败 `delivery.failed`；
 - 未回复链路（D2 §8.1）落地：`lastTurn{status:replied|no_reply|deliveredNoReply}` + 系统提醒一次（非房间，冷却 10min）+ boss 重试=重发。
+
+### 11.7 Skills v2（2026-12-12）
+
+- 工具面 56 → **61**：新增 leader-only `skill_list`、`skill_get`、`skill_create`、`skill_update`、`skill_delete`；
+  - `skill_list` 只返回 id/name/enabled/defaultSelected（1KB inline 上限）；详情用 `skill_get{id}`；
+  - create/update/delete 仅允许 leader 管理 `created_by_kind=leader && created_by=agentId` 的条目；niuma 调这些工具 → `TOOL_FORBIDDEN`；
+  - `worker_spawn`/`worker_config` 的 `skills` 从共享仓库校验（未知/停用 → `BAD_ARG`）；`worker_config` 返回值可带 `hotReloaded`/`warning`；
+- Boss HTTP 新增（§3.2）：`GET /skills?q=&includeDisabled=`、`POST /skills`、`GET|PATCH|DELETE /skills/{id}`；boss 可编辑所有条目，写审计 `skill.create|update|delete`；
+- `PATCH /agents/{id}/config` 与 `worker_config` 的 `skills`：leader 的已选集合由人配置；niuma 的由 leader 配置；无继承；niuma 变更触发 Stop→Start 热更（保留 session，失败返回 warning；配置已保存）；
+- `AgentDetail` 增加顶层 `hotReloaded`/`warning`（omitempty）；`effectiveConfig.skills` 为已过滤（删除/停用跳过）的 id 数组，`customSkills` 保留字段但不再渲染/生效；
+- 平台 seed：8 个内置 skill 以中文 name 落库（`平台模型`…`评审实践`），id 保持原 slug；默认选中 5 个。

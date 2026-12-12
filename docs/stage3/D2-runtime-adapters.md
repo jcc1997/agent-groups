@@ -447,3 +447,12 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 - **可靠性**：requestId 有界去重（last 256，重发不产生第二个回合）；DSH 断线投递队列（bounded 32，超限 BUSY，重连 30s 内恢复，超时 DELIVER_TIMEOUT+stalled）；`stop` 用 ctx 取消（进程内 driver），不单独发 stop 帧；runtimeVersion 记录并随事件上报；DSH 版本 minor 不匹配 fail-fast（`RUNTIME_VERSION_UNSUPPORTED`）。
 - **观测**：driver 日志 `<data>/logs/adapter-<agentId>.log`，DSH Host 日志 `<data>/logs/dsh-<agentId>.log`（agentDir 保留 pid/ready/prompt）；`runtime.send` span hook（`ManagerDeps.Tracer`，由 hub 注入 OTel）；driver/DSH 帧与事件携带 traceparent；事件带 `SessionID/RuntimeVersion/TurnID`。
 - **Prompt artifacts**：`<agentDir>/prompt/{system.md,skills.json,meta.json}` 0600；绝不写入 adapter-config.json 之外的敏感位置。
+
+## 12. Skills v2 / 热更 As-built（2026-12-12）
+
+- **仓库来源**：prompt 中的 `### <中文 name>` + Markdown body 来自 DB `skills`（app 在 `effectiveConfigFor` 中 hydrate），不再从内置 embed 直接取；
+- **选择语义**：leader 与 niuma 的 `skills` 各自独立，`EffectiveNiuma` 只继承 leader 的非 skill 字段；删除/停用 id 在 hydration 时跳过；
+- **热更路径**：app 对运行中的 niuma 先 `Stop` 再 `Spawn`（同 agent id、保留 `session_id`），由 runtime 用新 `AgentSpec` 重写 prompt artifacts，用户不需要手动重启；停止/启动失败只返回 warning，配置已保存；
+- **Prompt 渲染时机**：`supervisor.start` 同步渲染（所有 runtime 含 fake），而不是在 driver/DSH `runOnce` 内；渲染失败使 `Spawn` 失败，避免旧 prompt 残留；
+- **DSH 清理**：runtime 从 dsh 切到其它 runtime 或 prompt 为空时，删除 marker-owned `<dshHome>/AGENTS.md`；外部文件不覆盖；
+- 新增 runtime 测试：`reload_test.go` 覆盖 fake/DSH/Codex driver 的 Stop→Spawn 重写与清空场景。

@@ -75,9 +75,6 @@ func (s *agentSupervisor) driverConfig() adapterproto.Config {
 // in-memory config. The file omits the Env map (json:"-"), so no token or
 // credential ever lands on disk.
 func (s *agentSupervisor) prepareDriver() (adapterproto.Config, error) {
-	if err := s.syncPromptArtifacts(); err != nil {
-		return adapterproto.Config{}, err
-	}
 	for _, dir := range []string{s.dir, s.workDir, s.runtimeCwd()} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return adapterproto.Config{}, newError(CodeSpawnFailed, true, "create agent dir %s: %v", dir, err)

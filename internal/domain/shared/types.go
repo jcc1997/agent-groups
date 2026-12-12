@@ -181,6 +181,20 @@ type Agent struct {
 	Language     string `json:"language,omitempty"`
 }
 
+// Skill is one shared-repo skill row (Stage4 skills v2; schema v4).
+type Skill struct {
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Description     string `json:"description"`
+	Body            string `json:"body"`
+	CreatedBy       string `json:"createdBy"`
+	CreatedByKind   string `json:"createdByKind"`
+	DefaultSelected bool   `json:"defaultSelected"`
+	Enabled         bool   `json:"enabled"`
+	CreatedAt       string `json:"createdAt"`
+	UpdatedAt       string `json:"updatedAt"`
+}
+
 // ConfigAudit is one agent-config change record (agent_config_audits; N16).
 type ConfigAudit struct {
 	ID        string          `json:"id"`
@@ -367,6 +381,10 @@ const (
 const DefaultMaxNiuma = 5
 
 // CreateAgentInput is the POST /api/v1/agents body (leader creation).
+// CreateAgentInput is the boss POST /agents body.
+//
+// skillsSet distinguishes an omitted `skills` field (use repository defaults for
+// a new leader) from an explicitly empty list (the human deselected all).
 type CreateAgentInput struct {
 	Name     string          `json:"name"`
 	Runtime  string          `json:"runtime"`
@@ -387,6 +405,28 @@ type CreateAgentInput struct {
 	MaxNiuma            *int          `json:"maxNiuma,omitempty"`
 	AllowCreateNiuma    *bool         `json:"allowCreateNiuma,omitempty"`
 	InheritLeaderConfig *bool         `json:"inheritLeaderConfig,omitempty"`
+
+	skillsSet bool
+}
+
+// UnmarshalJSON records whether the request carried a `skills` key.
+func (in *CreateAgentInput) UnmarshalJSON(data []byte) error {
+	type plain CreateAgentInput
+	var decoded plain
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*in = CreateAgentInput(decoded)
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(data, &keys); err == nil {
+		_, in.skillsSet = keys["skills"]
+	}
+	return nil
+}
+
+// SkillsProvided reports whether the request explicitly supplied skills.
+func (in CreateAgentInput) SkillsProvided() bool {
+	return in.skillsSet || in.Skills != nil
 }
 
 // CustomSkill is an agent-defined skill (name + description), stage1 17 §3.
@@ -477,6 +517,10 @@ type AgentDetail struct {
 	Workspace *WorkspaceBinding `json:"workspace,omitempty"`
 	Worktree  string            `json:"worktree,omitempty"`
 	Branch    string            `json:"branch,omitempty"`
+	// HotReloaded reports a niuma skills change that was applied by
+	// stop+start (skills v2 hot reload); Warning explains a failed reload.
+	HotReloaded bool   `json:"hotReloaded,omitempty"`
+	Warning     string `json:"warning,omitempty"`
 }
 
 // RoomSummary is room-list entry; RoomDetail adds member data and latest seq.

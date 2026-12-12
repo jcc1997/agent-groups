@@ -209,3 +209,11 @@ Stage 4 是**内部开发、不发布**：没有外部用户、不需要发版�
 - **错误码位置**：§8 写的 `internal/platform/errcode` 实际为 `internal/domain/shared/errors.go`（`shared.Code*`），以代码为准。
 - **前端**：仍无前端单测（D6 §7.7），E2E 覆盖页面；测试门禁不引入前端单测。
 - **开发模式落地**（2026-12-11）：§7.2 的 "`pnpm dev` + Vite 代理" 之外补了后端热重载——`make dev`（`scripts/dev.sh`）并行起 Vite 5180 与 hub 4517，轮询 `cmd/`、`internal/*.go` 自动重建重启；`make dev-hub` 只起后端；hub 支持 `--web-dir` 从磁盘直出 `web/dist`（dev-only，默认仍 embed）。
+
+## 13. Skills v2 As-built（2026-12-12）
+
+- E2E：16 个 spec 文件 / **18 个用例**；新增 `16-skills.spec.mjs`：
+  - `T5` API：仓库 seed/CRUD、两个 leader 选择互不影响、leader 创建 niuma 选 skills、`worker_config` 热更后 prompt artifacts 刷新、删除被引用 skill 后 effective 跳过；
+  - `T5-UI`：设置 → Skills 仓库（搜索/新建/Markdown 预览/保存）、Leader 配置勾选并保存；
+- 前端实现：`web/src/api/skills.ts`、`stores/skills.ts`、`components/settings/SkillsRepoSection.vue`、`components/ui/SkillChecklist.vue`、`lib/markdown.ts`；Leader 配置/创建 leader/创建 niuma/niuma 配置均从共享仓库选择；
+- 无前端单测（沿用 D6 §7.7），UI 由 E2E 覆盖；`pnpm typecheck`/`build` 在 `make check`/`make e2e` 中执行。

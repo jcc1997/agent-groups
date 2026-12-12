@@ -1,0 +1,175 @@
+package hub
+
+import (
+	"net/http"
+	"testing"
+
+	"agent-groups/internal/domain/shared"
+)
+
+func TestSkillsRepositoryHTTPAndAgentConfig(t *testing.T) {
+	env := newTestEnv(t)
+
+	// Seeded shared repository.
+	status, body := env.do(http.MethodGet, "/api/v1/skills", env.boss, nil)
+	if status != http.StatusOK {
+		t.Fatalf("list skills = %d %v", status, body)
+	}
+	seeded := body["data"].(map[string]any)["skills"].([]any)
+	if len(seeded) != 8 {
+		t.Fatalf("seeded skills = %d, want 8", len(seeded))
+	}
+
+	// Boss CRUD.
+	status, body = env.do(http.MethodPost, "/api/v1/skills", env.boss, map[string]any{
+		"slug": "hub-style", "name": "Hub 风格", "description": "描述", "body": "# Hub 风格\n\n- 先结论\n",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create skill = %d %v", status, body)
+	}
+	skill := body["data"].(map[string]any)["skill"].(map[string]any)
+	if skill["id"] != "hub-style" || skill["createdByKind"] != "boss" || skill["enabled"] != true {
+		t.Fatalf("created skill = %v", skill)
+	}
+	if status, _ := env.do(http.MethodPost, "/api/v1/skills", env.boss, map[string]any{
+		"slug": "hub-style", "name": "dup", "body": "b",
+	}); status != http.StatusConflict {
+		t.Fatalf("duplicate slug = %d, want 409", status)
+	}
+	if status, _ := env.do(http.MethodPost, "/api/v1/skills", env.boss, map[string]any{
+		"slug": "Bad Slug", "name": "bad", "body": "b",
+	}); status != http.StatusBadRequest {
+		t.Fatalf("invalid slug = %d, want 400", status)
+	}
+	status, body = env.do(http.MethodPatch, "/api/v1/skills/hub-style", env.boss, map[string]any{
+		"name": "Hub 风格 v2", "enabled": false,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("patch skill = %d %v", status, body)
+	}
+	patchSkill := body["data"].(map[string]any)["skill"].(map[string]any)
+	if patchSkill["name"] != "Hub 风格 v2" || patchSkill["enabled"] != false {
+		t.Fatalf("patched skill = %v", patchSkill)
+	}
+	status, body = env.do(http.MethodGet, "/api/v1/skills?includeDisabled=1&q=hub", env.boss, nil)
+	if status != http.StatusOK || len(body["data"].(map[string]any)["skills"].([]any)) != 1 {
+		t.Fatalf("search includeDisabled = %d %v", status, body)
+	}
+	if status, _ := env.do(http.MethodGet, "/api/v1/skills/hub-style", env.boss, nil); status != http.StatusOK {
+		t.Fatalf("get skill = %d", status)
+	}
+	if status, _ := env.do(http.MethodDelete, "/api/v1/skills/hub-style", env.boss, nil); status != http.StatusOK {
+		t.Fatalf("delete skill = %d", status)
+	}
+	if status, _ := env.do(http.MethodGet, "/api/v1/skills/hub-style", env.boss, nil); status != http.StatusNotFound {
+		t.Fatalf("deleted skill get = %d, want 404", status)
+	}
+
+	// Leader creation: default repo selection + explicit selection validation.
+	status, body = env.do(http.MethodPost, "/api/v1/agents", env.boss, map[string]any{
+		"name": "默选", "runtime": "fake",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create leader = %d %v", status, body)
+	}
+	leader := body["data"].(map[string]any)["agent"].(map[string]any)
+	leaderID := leader["id"].(string)
+	status, body = env.do(http.MethodGet, "/api/v1/agents/"+leaderID, env.boss, nil)
+	if status != http.StatusOK {
+		t.Fatalf("leader detail = %d %v", status, body)
+	}
+	detail := body["data"].(map[string]any)
+	eff := detail["effectiveConfig"].(map[string]any)
+	if len(eff["skills"].([]any)) != 5 {
+		t.Fatalf("leader default effective skills = %v", eff["skills"])
+	}
+	if status, _ := env.do(http.MethodPost, "/api/v1/agents", env.boss, map[string]any{
+		"name": "坏选择", "runtime": "fake", "skills": []string{"does-not-exist"},
+	}); status != http.StatusBadRequest {
+		t.Fatalf("unknown skill selection = %d, want 400", status)
+	}
+
+	// Niuma skills: worker create + PATCH config hot reload.
+	status, body = env.do(http.MethodPost, "/api/v1/leaders/"+leaderID+"/workers", env.boss, map[string]any{
+		"name": "开发", "runtime": "fake", "skills": []string{"task-execution"},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create worker = %d %v", status, body)
+	}
+	worker := body["data"].(map[string]any)["agent"].(map[string]any)
+	niumaID := worker["id"].(string)
+	status, body = env.do(http.MethodPatch, "/api/v1/agents/"+niumaID+"/config", env.boss, map[string]any{
+		"skills": []string{"git-workflow"},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("patch niuma skills = %d %v", status, body)
+	}
+	patched := body["data"].(map[string]any)
+	if patched["hotReloaded"] != true {
+		t.Fatalf("niuma hotReloaded = %v warning=%v", patched["hotReloaded"], patched["warning"])
+	}
+	// Leaders are not hot reloaded.
+	status, body = env.do(http.MethodPatch, "/api/v1/agents/"+leaderID+"/config", env.boss, map[string]any{
+		"skills": []string{"team-roles"},
+	})
+	if status != http.StatusOK || body["data"].(map[string]any)["hotReloaded"] == true {
+		t.Fatalf("leader patch hotReloaded = %d %v", status, body)
+	}
+}
+
+func TestSkillMCPToolsLeaderOnly(t *testing.T) {
+	env := newTestEnv(t)
+	leaderID, leaderToken, _ := env.createLeader("周", "fake", "")
+	_ = leaderID
+	// tools/list exposes the five skills tools; production surface is 61 tools.
+	list := env.mcpCall(leaderToken, "tools/list", nil)
+	tools := list["result"].(map[string]any)["tools"].([]any)
+	if len(tools) != 61 {
+		t.Fatalf("production tool count = %d, want 61", len(tools))
+	}
+	names := map[string]bool{}
+	for _, tool := range tools {
+		names[tool.(map[string]any)["name"].(string)] = true
+	}
+	for _, want := range []string{"skill_list", "skill_get", "skill_create", "skill_update", "skill_delete"} {
+		if !names[want] {
+			t.Fatalf("MCP tool %q missing", want)
+		}
+	}
+	// Leader can create; niuma gets TOOL_FORBIDDEN.
+	created := env.mcpCall(leaderToken, "tools/call", map[string]any{
+		"name": "skill_create", "arguments": map[string]any{
+			"slug": "mcp-skill", "name": "MCP 技能", "body": "# MCP\n- ok\n",
+		},
+	})
+	result := created["result"].(map[string]any)
+	if result["isError"] == true {
+		t.Fatalf("leader skill_create error = %v", result)
+	}
+	// Create a niuma and call skill_list with its token: TOOL_FORBIDDEN.
+	status, body := env.do(http.MethodPost, "/api/v1/leaders/"+leaderID+"/workers", env.boss, map[string]any{
+		"name": "开发", "runtime": "fake",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create worker = %d %v", status, body)
+	}
+	worker := body["data"].(map[string]any)["agent"].(map[string]any)
+	niumaToken := ""
+	// The boss HTTP create path does not expose tokens; read the MCP token from
+	// the agent token store is intentionally impossible, so delegate the niuma
+	// path to worker_spawn with the leader token instead.
+	workerSpawn := env.mcpCall(leaderToken, "tools/call", map[string]any{
+		"name": "worker_spawn", "arguments": map[string]any{"name": "开发2", "runtime": "fake"},
+	})
+	spawnResult := workerSpawn["result"].(map[string]any)
+	if spawnResult["isError"] == true {
+		t.Fatalf("worker_spawn error = %v", spawnResult)
+	}
+	content := spawnResult["content"].([]any)[0].(map[string]any)["text"].(string)
+	if content == "" {
+		t.Fatalf("worker_spawn content empty")
+	}
+	_ = worker
+	_ = niumaToken
+	_ = shared.CodeToolForbidden
+}

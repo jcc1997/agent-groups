@@ -16,6 +16,7 @@ import PageHeader from '../components/ui/PageHeader.vue'
 import SectionHeader from '../components/ui/SectionHeader.vue'
 import SplitLayout from '../components/ui/SplitLayout.vue'
 import Tag from '../components/ui/Tag.vue'
+import SkillsRepoSection from '../components/settings/SkillsRepoSection.vue'
 
 const meta = useMetaStore()
 const agents = useAgentsStore()
@@ -28,8 +29,9 @@ const sections = [
   { id: 'access', num: '01', label: '访问', anchor: 'set-access' },
   { id: 'runtime', num: '02', label: '运行时', anchor: 'set-runtime' },
   { id: 'agents', num: '03', label: 'Agents', anchor: 'set-agents' },
-  { id: 'data', num: '04', label: '数据', anchor: 'set-data' },
-  { id: 'about', num: '05', label: '关于', anchor: 'set-about' },
+  { id: 'skills', num: '04', label: 'Skills 仓库', anchor: 'set-skills' },
+  { id: 'data', num: '05', label: '数据', anchor: 'set-data' },
+  { id: 'about', num: '06', label: '关于', anchor: 'set-about' },
 ] as const
 
 type SectionId = (typeof sections)[number]['id']
@@ -228,7 +230,7 @@ async function saveSettings(): Promise<void> {
               <div class="skeleton-line short"></div>
             </div>
             <div v-else-if="!runtimeRows.length" class="set-empty-note">
-              当前 hub 未上报 runtime 检测结果（M1 接口未就绪）。检测到结果后会在这里显示。
+              暂无 runtime 检测结果。检测到结果后会在这里显示。
             </div>
             <div v-else class="runtime-table">
               <div v-for="runtime in runtimeRows" :key="runtime.id" class="rt-row">
@@ -279,8 +281,15 @@ async function saveSettings(): Promise<void> {
           </div>
         </section>
 
+        <section id="set-skills" class="set-section">
+          <SectionHeader num="04" title="Skills 仓库" description="共享技能仓库：boss 维护条目，leader/niuma 只勾选启用项。" />
+          <div class="set-body">
+            <SkillsRepoSection />
+          </div>
+        </section>
+
         <section id="set-data" class="set-section">
-          <SectionHeader num="04" title="数据" description="固定目录；平台代你用 git 记录数据目录，不上传云端。" />
+          <SectionHeader num="05" title="数据" description="固定目录；平台代你用 git 记录数据目录，不上传云端。" />
           <div class="set-body">
             <div class="def-row">
               <div>
@@ -370,7 +379,7 @@ async function saveSettings(): Promise<void> {
         </section>
 
         <section id="set-about" class="set-section">
-          <SectionHeader num="05" title="关于" description="MIT · 开源自托管 · 单二进制" />
+          <SectionHeader num="06" title="关于" description="MIT · 开源自托管 · 单二进制" />
           <div class="set-body">
             <div class="def-row">
               <div><div class="def-k">Agent Groups</div><div class="def-d">让一个人管理一支 AI 团队。</div></div>

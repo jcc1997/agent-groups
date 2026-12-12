@@ -5,12 +5,15 @@ import type { RuntimeInfo } from '../api/types'
 import { errorMessage } from '../api/client'
 import { useAgentsStore } from '../stores/agents'
 import { useMetaStore } from '../stores/meta'
+import { useSkillsStore } from '../stores/skills'
 import { useUiStore } from '../stores/ui'
 import ErrorBanner from '../components/ui/ErrorBanner.vue'
+import SkillChecklist from '../components/ui/SkillChecklist.vue'
 
 const router = useRouter()
 const meta = useMetaStore()
 const agents = useAgentsStore()
+const skillsStore = useSkillsStore()
 const ui = useUiStore()
 
 const NAMES = ['林', '周', '赵', '沈', '顾', '程', '许', '陆']
@@ -27,6 +30,8 @@ const model = ref('')
 const submitting = ref(false)
 const submitError = ref('')
 const createdAgentId = ref('')
+const selectedSkills = ref<string[]>([])
+const skillsTouched = ref(false)
 
 const runtimes = computed<RuntimeInfo[]>(() => meta.runtimes)
 const readyRuntimes = computed(() => runtimes.value.filter((runtime) => runtime.state === 'ready'))
@@ -69,7 +74,19 @@ const stateTagClass = (runtime: RuntimeInfo): string => {
 }
 
 async function load(): Promise<void> {
-  await Promise.all([meta.load(true), agents.load()])
+  await Promise.all([meta.load(true), agents.load(), skillsStore.load(true)])
+  applyDefaultSkills()
+}
+
+/** Default-check repo skills marked defaultSelected until the user changes them (contract §7). */
+function applyDefaultSkills(): void {
+  if (skillsTouched.value) return
+  selectedSkills.value = [...skillsStore.defaultSelection]
+}
+
+function updateSkills(ids: string[]): void {
+  selectedSkills.value = ids
+  skillsTouched.value = true
 }
 
 onMounted(load)
@@ -100,6 +117,7 @@ async function createAndStart(): Promise<void> {
         name: trimmed,
         runtime: runtimeId.value,
         model: model.value.trim() && model.value !== '__default__' ? model.value.trim() : undefined,
+        ...(selectedSkills.value.length ? { skills: selectedSkills.value } : {}),
       })
       agentId = agent.id
       createdAgentId.value = agent.id
@@ -210,7 +228,7 @@ function goLeaders(): void {
                 <span class="tag" :class="stateTagClass(runtime)">{{ stateLabel(runtime) }}</span>
               </div>
               <p v-if="!detectionKnown" class="setup-note">
-                hub 尚未上报 runtime 检测结果（M1 接口未就绪）。仍可先创建 leader，检测结果就绪后可在设置页重新检测。
+                暂无 runtime 检测结果。仍可先创建 leader，稍后可在设置页重新检测。
               </p>
             </div>
           </div>
@@ -253,6 +271,27 @@ function goLeaders(): void {
                   autocomplete="off"
                 />
               </label>
+            </div>
+            <div class="setup-skills" data-testid="setup-skills">
+              <div class="setup-skills-head">
+                <span class="field-label">Skills（来自共享仓库）</span>
+                <span class="ob-setup-meta">创建后仍可在 leader 配置页调整</span>
+              </div>
+              <ErrorBanner
+                v-if="skillsStore.available === false"
+                :message="skillsStore.error || 'Skills 暂不可用'"
+                hint="可先创建 leader（不带 skills），接口上线后在 leader 配置页补选。"
+                :on-retry="() => skillsStore.load(true)"
+              />
+              <SkillChecklist
+                v-else
+                :skills="skillsStore.selectable()"
+                :model-value="selectedSkills"
+                test-id-prefix="setup-skill"
+                compact
+                empty-text="共享仓库暂无条目；可先创建 leader，稍后在设置 → Skills 仓库维护。"
+                :on-update="updateSkills"
+              />
             </div>
             <p v-if="allUnavailable" class="setup-warn">
               没有可用的 runtime。请先安装并登录任一 runtime 后重新检测；当前不能创建 leader。

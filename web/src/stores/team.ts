@@ -12,6 +12,7 @@ import {
   type WorkerInput,
 } from '../api/team'
 import type { Agent } from '../api/types'
+import type { AgentConfigPatchResult } from '../api/agents'
 import { useAgentsStore } from './agents'
 
 /**
@@ -34,6 +35,8 @@ export const useTeamStore = defineStore('team', () => {
   const actingId = ref('')
   const savingId = ref('')
   const actionError = ref('')
+  /** Last worker-config result, used to surface 已热更 / 下一次启动生效. */
+  const lastPatch = ref<{ agentId: string; hotReloaded: boolean; warning?: string } | null>(null)
 
   const workersOf = computed(() => (leaderId: string | undefined): Agent[] => {
     if (!leaderId) return []
@@ -167,13 +170,27 @@ export const useTeamStore = defineStore('team', () => {
     }
   }
 
-  async function configure(id: string, patch: Record<string, unknown>): Promise<Agent | undefined> {
+  async function configure(
+    id: string,
+    patch: Record<string, unknown>,
+  ): Promise<AgentConfigPatchResult | undefined> {
     savingId.value = id
     actionError.value = ''
     try {
-      const agent = await updateWorkerConfig(id, patch)
-      if (agent) agents.upsert(agent)
-      return agent
+      const result = await updateWorkerConfig(id, patch)
+      if (result.agent) {
+        agents.upsert({
+          ...result.agent,
+          effectiveConfig: result.effectiveConfig ?? result.agent.effectiveConfig,
+          inherited: result.inherited ?? result.agent.inherited,
+        })
+      }
+      lastPatch.value = {
+        agentId: id,
+        hotReloaded: result.hotReloaded === true,
+        warning: result.warning,
+      }
+      return result
     } catch (cause) {
       actionError.value = teamErrorText(cause)
       return undefined
@@ -200,6 +217,7 @@ export const useTeamStore = defineStore('team', () => {
     actingId,
     savingId,
     actionError,
+    lastPatch,
     workersFor,
     countFor,
     load,

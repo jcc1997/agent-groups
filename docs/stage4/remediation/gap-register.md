@@ -172,8 +172,8 @@
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-| skills 无继承 | ⏳ 待后续实现 | boss 裁定 leader/niuma 的 skills 无继承、各自独立；需求文档（17/团队页/20/21 B6）已更新。当前实现 `agents.EffectiveNiuma` 仍并集 leader skills，登记为 Stage 4 review [24-domain-agents §9 #14](../review/domains/24-domain-agents.md)；本次不改代码 |
-| 统一 skill 仓库 | ⏳ 待后续实现 | 需求（21 B7/B10–B12）：统一仓库、人与 leader 共同管理、列表 + 搜索 + 详情编辑、leader 只改自己创建的、允许删除（启动时缺失即不再包含）、每个 leader 的已选 skills 独立；当前只有 8 个内置 embed + 每 agent customSkills，无仓库/管理通道/权限/删除语义，见 [24 §9 #15](../review/domains/24-domain-agents.md) |
-| 取消推荐组合 | ⏳ 待后续实现 | 需求（21 B9）：不做推荐组合，创建 leader 默认选中、由人调整；实现仍有 `ROLE_SKILL_PRESETS` 与“应用推荐组合”，见 [24 §9 #16](../review/domains/24-domain-agents.md) |
-| niuma skills 由 leader 创建时选择 | ⏳ 待后续实现 | 需求（21 B8）：leader 创建 niuma 时从仓库选择；实现 `worker_spawn` 接受 skills 但仍并集 leader，且无仓库选择链路，见 [24 §9 #17](../review/domains/24-domain-agents.md) |
-| niuma skills 热更 | ⏳ 待后续实现 | 需求（21 B13）：创建后 leader 可改 niuma 的 skills，并热更（下一次对话生效，不重启）；当前 PATCH 只改 DB/审计，运行中 agent 仍用旧 AgentSpec，见 [24 §9 #18](../review/domains/24-domain-agents.md) |
+| skills 无继承 | ✅ 已实现 | `EffectiveNiuma` 只应用 leader 的非 skill 字段；leader/niuma 各自 `skills`；app/runtime 测试覆盖 |
+| 统一 skill 仓库 | ✅ 已实现 | DB v4 `skills` 表 + 8 中文 seed；boss HTTP CRUD；leader MCP `skill_list/get/create/update/delete`（61）；leader own/boss all；删除/停用 hydration 跳过 |
+| 取消推荐组合 | ✅ 已实现 | 前端移除 presets/customSkills；创建 leader 用 `default_selected`；leader config 只从共享仓库勾选 |
+| niuma skills 由 leader 创建时选择 | ✅ 已实现 | `worker_spawn`/`worker_config` 的 skills 校验共享仓库；无 leader 继承 |
+| niuma skills 热更 | ✅ 已实现 | 运行中 niuma 由 app Stop→Start（保留 session）；prompt artifacts 同步重写；失败返回 warning；UI 显示“已热更” |

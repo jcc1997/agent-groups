@@ -65,6 +65,9 @@ var (
 	_ ports.Store   = (*Store)(nil)
 )
 
+// isNoRows reports a "not found" query error.
+func isNoRows(err error) bool { return errors.Is(err, sql.ErrNoRows) }
+
 // IsUniqueViolation reports whether err is a SQLite UNIQUE constraint failure.
 func IsUniqueViolation(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")

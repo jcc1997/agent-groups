@@ -80,7 +80,7 @@ export function workerRoleLabel(role: string | undefined): string {
 
 /** Human-readable team inheritance note (Stage1 team.md: niuma 继承 leader). */
 export const TEAM_INHERITANCE_NOTE =
-  'niuma 继承所属 leader 的 runtime 默认配置、skills 与权限；单独修改只影响该 niuma。'
+  'niuma 继承所属 leader 的 runtime 默认配置与权限；Skills 由 leader 从共享仓库单独选择，不继承；单独修改只影响该 niuma。'
 
 /** Agent.status may lag the D2 §8.1 lastTurn projection; prefer the explicit one. */
 export function displayStatus(agent: Agent): AgentStatus {

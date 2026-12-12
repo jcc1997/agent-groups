@@ -21,10 +21,34 @@ export interface WorkspaceBinding {
   branch?: string
 }
 
-/** stage1 17 §3 custom skill (name + description). */
+/** Legacy custom skill (kept for old rows; the shared repo replaces it). */
 export interface CustomSkill {
   name: string
   description?: string
+}
+
+/** Shared skill repository entry (skills v2 contract §3). */
+export interface Skill {
+  id: string
+  slug: string
+  name: string
+  description: string
+  body: string
+  createdBy?: string
+  createdByKind?: string
+  defaultSelected: boolean
+  enabled: boolean
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface SkillInput {
+  slug?: string
+  name?: string
+  description?: string
+  body?: string
+  defaultSelected?: boolean
+  enabled?: boolean
 }
 
 /** Effective (resolved) agent config from GET /agents + /agents/{id}. */

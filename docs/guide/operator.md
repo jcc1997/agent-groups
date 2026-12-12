@@ -106,7 +106,7 @@ max_per_agent_mb = 200  # 单 agent tmp 上限
 
 ## 5.1 团队（niuma）与工作区
 
-- leader 是团队负责人，可通过 UI（Leader 配置 → 团队）或 MCP 工具 `worker_spawn/list/stop/config` 管理 niuma；niuma 继承 leader 的 runtime/model/skills/权限（可覆盖），人数上限 `max_niuma`（默认 5，1–20）；
+- leader 是团队负责人，可通过 UI（Leader 配置 → 团队）或 MCP 工具 `worker_spawn/list/stop/config` 管理 niuma；niuma 继承 leader 的 runtime/model/权限（可覆盖），**skills 不继承**，由 leader 在创建/配置 niuma 时从共享仓库选择，人数上限 `max_niuma`（默认 5，1–20）；
 - niuma 与 leader 的沟通在 kind=work 团队房间（boss 不可读，只可见 niuma 状态/任务）；
 - 项目仓库：项目可配置 `repo_url/default_branch`（创建时 clone；为空则本地 git init）；每个 agent 在其默认项目下有独立 worktree（`<data>/workspaces/<projectId>/wt/<agentId>`，分支 `agent/<agentId>`），runtime cwd = worktree；
 - 容器 `container_create` 支持 `mode=mount`（bind 项目仓库到 `/workspace`）或 `clone`（复制进容器，自包含）；宿主端口按项目 `container_config.ports` 分配，冲突 409。

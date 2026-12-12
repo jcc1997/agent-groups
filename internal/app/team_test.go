@@ -133,14 +133,12 @@ func TestWorkerLifecycleConfigInheritanceAndSpawnSpec(t *testing.T) {
 	if spec.MaxNiuma != 0 {
 		t.Fatalf("niuma MaxNiuma = %d, want 0", spec.MaxNiuma)
 	}
-	if !strings.Contains(spec.SystemPrompt, "niuma 的个人说明") || !strings.Contains(spec.SystemPrompt, "task-execution") {
+	if !strings.Contains(spec.SystemPrompt, "niuma 的个人说明") || !strings.Contains(spec.SystemPrompt, "### 任务执行") {
 		t.Fatalf("SystemPrompt not composed: %s", spec.SystemPrompt)
 	}
-	if len(spec.Skills) != 2 { // leader git-workflow + team-delivery + niuma task-execution => 3? union
-		// union: leader(team-delivery, git-workflow) + niuma(task-execution) = 3
-		if len(spec.Skills) != 3 {
-			t.Fatalf("spec skills = %+v", spec.Skills)
-		}
+	// Skills v2: no leader→niuma inheritance; only the niuma's own selection.
+	if len(spec.Skills) != 1 || spec.Skills[0].ID != "task-execution" || spec.Skills[0].Content == "" {
+		t.Fatalf("spec skills = %+v, want hydrated task-execution only", spec.Skills)
 	}
 	if spec.Env["AG_AGENT_ROLE"] != shared.RoleNiuma || spec.Env["AG_AGENT_LEADER_ID"] != leaderID {
 		t.Fatalf("spec env = %v", spec.Env)

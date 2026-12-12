@@ -3,9 +3,10 @@ import {
   createAgent,
   getAgentDetail,
   listAgents,
-  patchAgentConfig,
+  patchAgentConfigResult,
   startAgent,
   stopAgent,
+  type AgentConfigPatchResult,
   type AgentDetail,
 } from './agents'
 import type { Agent } from './types'
@@ -16,7 +17,7 @@ import type { Agent } from './types'
  *
  * - GET  /api/v1/agents?leaderId=&role=      → {agents:[Agent]}
  * - POST /api/v1/agents {name, role:"niuma", leaderId, runtime?, model?,
- *        roleTemplate?, prompt?, skills?, customSkills?, defaultProjectId?,
+ *        roleTemplate?, prompt?, skills?, defaultProjectId?,
  *        language?, inheritLeaderConfig?}    → {agent, token?, roomId}
  * - POST /api/v1/agents/{id}/start|stop     → {agent}   (generic, niuma too)
  * - PATCH /api/v1/agents/{id}/config        → {agent, config, roomId}
@@ -34,7 +35,6 @@ export interface WorkerInput {
   projectId?: string
   prompt?: string
   skills?: string[]
-  customSkills?: Array<Record<string, unknown> | string>
   inherit?: boolean
   language?: string
   config?: Record<string, unknown>
@@ -68,7 +68,6 @@ export async function createWorker(leaderId: string, input: WorkerInput): Promis
     ...(input.projectId ? { defaultProjectId: input.projectId } : {}),
     ...(input.prompt ? { prompt: input.prompt } : {}),
     ...(input.skills?.length ? { skills: input.skills } : {}),
-    ...(input.customSkills?.length ? { customSkills: input.customSkills } : {}),
     ...(input.inherit !== undefined ? { inheritLeaderConfig: input.inherit } : {}),
     ...(input.language ? { language: input.language } : {}),
     ...(input.config ? { config: input.config } : {}),
@@ -83,8 +82,11 @@ export async function stopWorker(id: string): Promise<Agent | undefined> {
   return stopAgent(id)
 }
 
-export async function updateWorkerConfig(id: string, patch: Record<string, unknown>): Promise<Agent | undefined> {
-  return patchAgentConfig(id, patch)
+export async function updateWorkerConfig(
+  id: string,
+  patch: Record<string, unknown>,
+): Promise<AgentConfigPatchResult> {
+  return patchAgentConfigResult(id, patch)
 }
 
 export async function getWorkerDetail(id: string): Promise<AgentDetail> {

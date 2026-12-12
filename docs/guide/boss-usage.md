@@ -28,7 +28,7 @@
 
 ## 2.2 Leader 配置
 
-- Leader 配置页（5 个分区）：基础（runtime/模型/工作语言/默认项目）、提示词、Skills（8 个内置 + 自定义）、工具与权限（含 max_niuma）、团队；
+- Leader 配置页（5 个分区）：基础（runtime/模型/工作语言/默认项目）、提示词、Skills（从设置 → Skills 仓库选择；leader 之间互不影响）、工具与权限（含 max_niuma）、团队；
 - 保存后下一次对话生效；配置变更有审计记录，可在 API `GET /agents/{id}/config/audits` 查看并回滚。
 
 ## 3. 和 agent 对话

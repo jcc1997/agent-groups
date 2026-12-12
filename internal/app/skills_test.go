@@ -1,0 +1,323 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"sort"
+	"strings"
+	"testing"
+
+	"agent-groups/internal/domain/shared"
+)
+
+// appSkillIDs decodes the effective-config skills ids.
+func appSkillIDs(t *testing.T, raw json.RawMessage) []string {
+	t.Helper()
+	var payload struct {
+		Skills []string `json:"skills"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatalf("decode effective config: %v", err)
+	}
+	sort.Strings(payload.Skills)
+	return payload.Skills
+}
+
+func TestSkillRepositoryOwnershipAndAudit(t *testing.T) {
+	env := newAppEnv(t)
+	leader1, _, _ := env.createLeader("leader-1")
+	leader2, _, _ := env.createLeader("leader-2")
+	niumaID, _, _ := env.spawnWorker(leader1, map[string]any{"name": "开发"})
+	ctx := context.Background()
+
+	// leader creates a repo entry (leader-owned).
+	created, toolErr := env.callTool(leader1, "skill_create", map[string]any{
+		"slug": "team-coding-style", "name": "团队编码风格", "description": "风格约束",
+		"body": "# 团队编码风格\n\n- 小步提交\n", "enabled": true,
+	})
+	if toolErr != nil {
+		t.Fatalf("skill_create: %v", toolErr)
+	}
+	skill := created.(map[string]any)["skill"].(map[string]any)
+	if skill["id"] != "team-coding-style" || skill["createdBy"] != leader1 || skill["createdByKind"] != "leader" || skill["body"] == nil {
+		t.Fatalf("created skill = %v", skill)
+	}
+
+	// skill_get returns the full entry (latest body) to any leader.
+	got, toolErr := env.callTool(leader1, "skill_get", map[string]any{"id": "team-coding-style"})
+	if toolErr != nil {
+		t.Fatalf("leader skill_get: %v", toolErr)
+	}
+	gotSkill := got.(map[string]any)["skill"].(map[string]any)
+	if gotSkill["body"] != "# 团队编码风格\n\n- 小步提交\n" || gotSkill["createdByKind"] != "leader" {
+		t.Fatalf("skill_get = %v", gotSkill)
+	}
+	seeded, toolErr := env.callTool(leader1, "skill_get", map[string]any{"id": "platform-model"})
+	if toolErr != nil || seeded.(map[string]any)["skill"].(map[string]any)["name"] != "平台模型" {
+		t.Fatalf("skill_get seeded = %v err=%v", seeded, toolErr)
+	}
+	if _, toolErr := env.callTool(leader1, "skill_get", map[string]any{"id": "missing-skill"}); toolErr == nil || toolErr.Code != shared.CodeNotFound {
+		t.Fatalf("skill_get unknown: want NOT_FOUND, got %v", toolErr)
+	}
+
+	// Other leader / niuma cannot mutate or even list/get via tools.
+	if _, toolErr := env.callTool(leader2, "skill_update", map[string]any{"id": "team-coding-style", "name": "x"}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
+		t.Fatalf("foreign skill_update: want TOOL_FORBIDDEN, got %v", toolErr)
+	}
+	if _, toolErr := env.callTool(leader2, "skill_delete", map[string]any{"id": "team-coding-style"}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
+		t.Fatalf("foreign skill_delete: want TOOL_FORBIDDEN, got %v", toolErr)
+	}
+	if _, toolErr := env.callTool(niumaID, "skill_list", map[string]any{}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
+		t.Fatalf("niuma skill_list: want TOOL_FORBIDDEN, got %v", toolErr)
+	}
+	if _, toolErr := env.callTool(niumaID, "skill_create", map[string]any{"slug": "n", "name": "n", "body": "b"}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
+		t.Fatalf("niuma skill_create: want TOOL_FORBIDDEN, got %v", toolErr)
+	}
+	if _, toolErr := env.callTool(niumaID, "skill_get", map[string]any{"id": "platform-model"}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
+		t.Fatalf("niuma skill_get: want TOOL_FORBIDDEN, got %v", toolErr)
+	}
+
+	// Tools surface includes skill_get (61 production tools).
+	if got := len(env.app.ToolSpecs()); got != 61 {
+		t.Fatalf("production tool count = %d, want 61", got)
+	}
+
+	// Owner can update; disabled entries stay out of enabled-only lists.
+	if _, toolErr := env.callTool(leader1, "skill_update", map[string]any{
+		"id": "team-coding-style", "name": "团队编码风格 v2", "enabled": false,
+	}); toolErr != nil {
+		t.Fatalf("owner skill_update: %v", toolErr)
+	}
+	list, toolErr := env.callTool(leader1, "skill_list", map[string]any{})
+	if toolErr != nil {
+		t.Fatalf("skill_list: %v", toolErr)
+	}
+	for _, item := range list.(map[string]any)["skills"].([]any) {
+		if item.(map[string]any)["id"] == "team-coding-style" {
+			t.Fatalf("disabled skill shown in enabled-only list: %v", item)
+		}
+	}
+	list, _ = env.callTool(leader1, "skill_list", map[string]any{"includeDisabled": true})
+	foundDisabled := false
+	for _, item := range list.(map[string]any)["skills"].([]any) {
+		if item.(map[string]any)["id"] == "team-coding-style" && item.(map[string]any)["enabled"] == false {
+			foundDisabled = true
+		}
+	}
+	if !foundDisabled {
+		t.Fatalf("disabled skill missing from includeDisabled list")
+	}
+
+	// Boss repository service: create/duplicate/invalid/unknown.
+	bossSkill, err := env.app.CreateRepoSkill(ctx, "boss", "boss", SkillWriteInput{
+		Slug: "boss-review", Name: "评审规范", Body: "# 评审\n- 先结论\n",
+	})
+	if err != nil || bossSkill.CreatedByKind != "boss" {
+		t.Fatalf("boss create = %+v err=%v", bossSkill, err)
+	}
+	if _, err := env.app.CreateRepoSkill(ctx, "boss", "boss", SkillWriteInput{Slug: "boss-review", Name: "x", Body: "b"}); err == nil {
+		t.Fatalf("duplicate slug must conflict")
+	}
+	if _, err := env.app.CreateRepoSkill(ctx, "boss", "boss", SkillWriteInput{Slug: "Bad Slug", Name: "x", Body: "b"}); err == nil {
+		t.Fatalf("invalid slug must be rejected")
+	}
+	if _, err := env.app.GetSkillRepo(ctx, "missing-skill"); err == nil {
+		t.Fatalf("unknown skill must be NOT_FOUND")
+	}
+	if err := env.app.DeleteRepoSkill(ctx, "boss", "boss", "boss-review"); err != nil {
+		t.Fatalf("boss delete: %v", err)
+	}
+
+	// All mutations wrote audit rows.
+	for _, action := range []string{"skill.create", "skill.update", "skill.delete"} {
+		var count int
+		if err := env.db.QueryRow(`SELECT count(*) FROM audit_log WHERE action = ?`, action).Scan(&count); err != nil {
+			t.Fatalf("audit query %s: %v", action, err)
+		}
+		if count == 0 {
+			t.Fatalf("audit action %q missing", action)
+		}
+	}
+}
+
+func TestLeaderSkillDefaultsNoInheritanceAndSkipsMissing(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	leader1, _, _ := env.createLeader("leader-1")
+
+	// Default selection = repo default_selected entries.
+	detail, err := env.app.GetAgentDetail(ctx, leader1)
+	if err != nil {
+		t.Fatalf("detail: %v", err)
+	}
+	var cfg struct {
+		Skills []string `json:"skills"`
+	}
+	if err := json.Unmarshal(detail.Config, &cfg); err != nil {
+		t.Fatalf("decode leader config: %v", err)
+	}
+	sort.Strings(cfg.Skills)
+	wantDefaults := []string{"boss-alignment", "platform-model", "task-execution", "team-delivery", "team-roles"}
+	sort.Strings(wantDefaults)
+	if strings.Join(cfg.Skills, ",") != strings.Join(wantDefaults, ",") {
+		t.Fatalf("leader default skills = %v, want %v", cfg.Skills, wantDefaults)
+	}
+	if got := appSkillIDs(t, detail.EffectiveConfig); strings.Join(got, ",") != strings.Join(wantDefaults, ",") {
+		t.Fatalf("leader effective skills = %v", got)
+	}
+
+	// An explicitly empty selection is honored (only omitted skills use defaults).
+	empty, cerr := env.app.CreateLeader(ctx, shared.CreateAgentInput{
+		Name: "explicit-empty", Runtime: shared.RuntimeFake, Model: "m", Provider: "p", Skills: []string{},
+	})
+	if cerr != nil {
+		t.Fatalf("create leader with empty skills: %v", cerr)
+	}
+	emptyDetail, cerr := env.app.GetAgentDetail(ctx, empty.Agent.ID)
+	if cerr != nil {
+		t.Fatalf("empty detail: %v", cerr)
+	}
+	var emptyCfg struct {
+		Skills []string `json:"skills"`
+	}
+	if err := json.Unmarshal(emptyDetail.Config, &emptyCfg); err != nil {
+		t.Fatalf("decode empty config: %v", err)
+	}
+	if len(emptyCfg.Skills) != 0 {
+		t.Fatalf("explicit empty skills = %v, want none", emptyCfg.Skills)
+	}
+
+	// Explicit selection replaces defaults; niuma inherits none of them.
+	if _, err := env.app.UpdateAgentConfig(ctx, leader1, []byte(`{"skills":["team-delivery"]}`)); err != nil {
+		t.Fatalf("patch leader skills: %v", err)
+	}
+	niumaID, _, _ := env.spawnWorker(leader1, map[string]any{"name": "开发", "skills": []string{"task-execution"}})
+	if _, err := env.app.StartAgent(ctx, leader1); err != nil {
+		t.Fatalf("start leader: %v", err)
+	}
+	// Prompt injection renders the repo name (Chinese title) as the heading.
+	if _, err := env.app.UpdateAgentConfig(ctx, leader1, []byte(`{"skills":["platform-model","review-practice"]}`)); err != nil {
+		t.Fatalf("patch leader skills for prompt: %v", err)
+	}
+	if _, err := env.app.StopAgent(ctx, leader1); err != nil {
+		t.Fatalf("stop leader: %v", err)
+	}
+	if _, err := env.app.StartAgent(ctx, leader1); err != nil {
+		t.Fatalf("start leader with prompt skills: %v", err)
+	}
+	leaderSpec := env.rt.spawns[leader1]
+	promptText := leaderSpec.SystemPrompt
+	for _, want := range []string{"### 平台模型", "### 评审实践"} {
+		if !strings.Contains(promptText, want) {
+			t.Fatalf("agent SystemPrompt missing %q:\n%s", want, promptText)
+		}
+	}
+	niumaSpec := env.rt.spawns[niumaID]
+	if len(niumaSpec.Skills) != 1 || niumaSpec.Skills[0].ID != "task-execution" || niumaSpec.Skills[0].Content == "" {
+		t.Fatalf("niuma spec skills = %+v (must not inherit leader)", niumaSpec.Skills)
+	}
+
+	// worker_spawn validates enabled repo ids too.
+	if _, toolErr := env.callTool(leader1, "worker_spawn", map[string]any{
+		"name": "bad-worker", "skills": []string{"missing-skill"},
+	}); toolErr == nil || toolErr.Code != shared.CodeBadArg {
+		t.Fatalf("worker_spawn unknown skill: want BAD_ARG, got %v", toolErr)
+	}
+
+	// Unknown / disabled selections are rejected.
+	if _, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{
+		Name: "bad", Runtime: shared.RuntimeDSH, Model: "m", Provider: "p", Skills: []string{"no-such-skill"},
+	}); err == nil {
+		t.Fatalf("unknown skill selection must fail")
+	}
+	disabled, err := env.app.CreateRepoSkill(ctx, "boss", "boss", SkillWriteInput{
+		Slug: "disabled-skill", Name: "禁用", Body: "b", Enabled: boolPtrTest(false),
+	})
+	if err != nil {
+		t.Fatalf("create disabled skill: %v", err)
+	}
+	if _, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{
+		Name: "disabled", Runtime: shared.RuntimeDSH, Model: "m", Provider: "p", Skills: []string{disabled.ID},
+	}); err == nil {
+		t.Fatalf("disabled skill selection must fail")
+	}
+	if _, err := env.app.UpdateAgentConfig(ctx, leader1, []byte(`{"skills":["`+disabled.ID+`"]}`)); err == nil {
+		t.Fatalf("disabled skill config patch must fail")
+	}
+
+	// Deleting a referenced skill is allowed; resolution skips the stale id.
+	if err := env.app.DeleteRepoSkill(ctx, "boss", "boss", "team-delivery"); err != nil {
+		t.Fatalf("delete referenced skill: %v", err)
+	}
+	detail, err = env.app.GetAgentDetail(ctx, leader1)
+	if err != nil {
+		t.Fatalf("detail after delete: %v", err)
+	}
+	got := appSkillIDs(t, detail.EffectiveConfig)
+	sort.Strings(got)
+	if strings.Join(got, ",") != "platform-model,review-practice" {
+		t.Fatalf("deleted skill resolution = %v, want remaining platform-model/review-practice", got)
+	}
+}
+
+func boolPtrTest(v bool) *bool { return &v }
+
+func TestNiumaSkillsHotReloadKeepsSession(t *testing.T) {
+	env := newAppEnv(t)
+	leader1, _, _ := env.createLeader("leader-1")
+	ctx := context.Background()
+	niumaID, _, _ := env.spawnWorker(leader1, map[string]any{"name": "开发", "skills": []string{"task-execution"}})
+	if got := env.rt.spawnCountFor(niumaID); got != 1 {
+		t.Fatalf("initial spawn count = %d", got)
+	}
+	// Simulate an existing runtime session that the reload must preserve.
+	if err := env.store.UpdateAgentStatus(ctx, niumaID, shared.AgentIdle, "sess-hot", nowString()); err != nil {
+		t.Fatalf("set session: %v", err)
+	}
+
+	updated, toolErr := env.callTool(leader1, "worker_config", map[string]any{
+		"agentId": niumaID, "skills": []string{"git-workflow"},
+	})
+	if toolErr != nil {
+		t.Fatalf("worker_config skills: %v", toolErr)
+	}
+	result := updated.(map[string]any)
+	if result["hotReloaded"] != true {
+		t.Fatalf("worker_config hotReloaded = %v (want true); warning=%v", result["hotReloaded"], result["warning"])
+	}
+	if got := env.rt.spawnCountFor(niumaID); got != 2 {
+		t.Fatalf("spawn count after hot reload = %d, want 2 (stop+start)", got)
+	}
+	spec := env.rt.spawns[niumaID]
+	if len(spec.Skills) != 1 || spec.Skills[0].ID != "git-workflow" || spec.Skills[0].Content == "" {
+		t.Fatalf("hot-reloaded spec skills = %+v", spec.Skills)
+	}
+	if spec.SessionID != "sess-hot" {
+		t.Fatalf("hot reload lost session: %q", spec.SessionID)
+	}
+	if got := env.agent(niumaID).Status; got != shared.AgentIdle {
+		t.Fatalf("niuma status after hot reload = %v", got)
+	}
+
+	// Disabled selection via worker_config is rejected and does not reload.
+	disabled, _ := env.app.CreateRepoSkill(ctx, "boss", "boss", SkillWriteInput{
+		Slug: "off-skill", Name: "禁用", Body: "b", Enabled: boolPtrTest(false),
+	})
+	if _, toolErr := env.callTool(leader1, "worker_config", map[string]any{
+		"agentId": niumaID, "skills": []string{disabled.ID},
+	}); toolErr == nil || toolErr.Code != shared.CodeBadArg {
+		t.Fatalf("disabled worker skill: want BAD_ARG, got %v", toolErr)
+	}
+	if got := env.rt.spawnCountFor(niumaID); got != 2 {
+		t.Fatalf("rejected config must not reload (spawns=%d)", got)
+	}
+
+	// Leaders are not hot reloaded (next start only), even though the API accepts skills.
+	detail, err := env.app.UpdateAgentConfig(ctx, leader1, []byte(`{"skills":["team-roles"]}`))
+	if err != nil {
+		t.Fatalf("leader skills patch: %v", err)
+	}
+	if detail.HotReloaded {
+		t.Fatalf("leader must not be hot reloaded")
+	}
+}

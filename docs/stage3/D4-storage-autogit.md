@@ -528,3 +528,11 @@ cache/
 ### 7.5 观测文件（B5）
 
 - `obs/traces.jsonl`、`obs/metrics.jsonl`、`logs/turns/<agentId>/<date>.jsonl`（见 D5 §12）；均为 0600、不进自动 git、按 retention 清理。
+
+### 7.6 Skills 仓库 v4（2026-12-12）
+
+- `schema_v4.sql` 新增 `skills` 表：`id,name,description,body,created_by,created_by_kind,default_selected,enabled,created_at,updated_at` + `idx_skills_created_by`；append-only，`LatestVersion=4`；
+- fresh DB 到 v4 后从 `agents.BuiltinSkills`/`SkillContent` seed 8 条平台 skill（中文 name、原 slug id；默认选中 5 条）；对修复前已 seed 成 id 的平台行做幂等修复（只改 `created_by_kind='platform' AND name=id`，不覆盖 boss 改名）；
+- 删除为硬删除，不级联 agent config；prompt 解析时跳过缺失/停用 id；
+- 仓库 CRUD 写 `audit_log`（`skill.create|update|delete`），actor=boss 或 leader agent id；
+- 迁移前 `.bak`/WAL checkpoint 逻辑不变；v1–v3 fixture 升级到 v4 后仍可读。

@@ -1,19 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import type {
-  Agent,
-  CustomSkill,
-  EffectiveAgentConfig,
-  EffectiveAgentPermissions,
-  RuntimeInfo,
-} from '../../api/types'
-import { getAgentDetail, normalizeEffectiveConfig, patchAgentConfig } from '../../api/agents'
+import type { Agent, EffectiveAgentConfig, EffectiveAgentPermissions, RuntimeInfo } from '../../api/types'
+import {
+  getAgentDetail,
+  normalizeEffectiveConfig,
+  patchAgentConfig,
+  patchAgentConfigResult,
+} from '../../api/agents'
 import { errorMessage } from '../../api/client'
-import { BUILTIN_SKILLS, BUILTIN_SKILL_IDS, ROLE_SKILL_PRESETS } from '../../lib/skills'
 import { useMetaStore } from '../../stores/meta'
 import { useProjectsStore } from '../../stores/projects'
 import { useAgentsStore } from '../../stores/agents'
+import { useSkillsStore } from '../../stores/skills'
 import { useUiStore } from '../../stores/ui'
+import SkillChecklist from '../ui/SkillChecklist.vue'
 import Button from '../ui/Button.vue'
 import Field from '../ui/Field.vue'
 import Icon from '../ui/Icon.vue'
@@ -36,6 +36,7 @@ const props = defineProps<{ leader: Agent; onBack: () => void }>()
 const meta = useMetaStore()
 const projects = useProjectsStore()
 const agents = useAgentsStore()
+const skillsStore = useSkillsStore()
 const ui = useUiStore()
 
 type SectionId = 'basic' | 'prompt' | 'skills' | 'tools' | 'team'
@@ -61,8 +62,9 @@ const projectId = ref('')
 const prompt = ref('')
 const roleTemplate = ref('')
 const skills = ref<string[]>([])
-const customSkills = ref<CustomSkill[]>([])
 const inheritLeaderConfig = ref(true)
+const savingSkills = ref(false)
+const skillsHint = ref('')
 const permissions = ref<Required<Pick<EffectiveAgentPermissions,
   'allowCreateNiuma' | 'requireApproval' | 'workspaceAccess' | 'containerAccess' | 'networkAccess'>> & { maxNiuma: number }>({
   allowCreateNiuma: true,
@@ -85,7 +87,12 @@ const workspaceProject = computed(() => workspaceBinding.value?.projectId)
 const worktree = computed(() => props.leader.worktree || workspace.value)
 const branch = computed(() => props.leader.branch ?? workspaceBinding.value?.branch)
 const currentRoomId = computed(() => props.leader.currentRoomId || props.leader.activeRoomId)
-const recommendedSkills = computed(() => ROLE_SKILL_PRESETS[roleTemplate.value] ?? ROLE_SKILL_PRESETS.general)
+const repoSkills = computed(() => skillsStore.selectable())
+const skillsAvailable = computed(() => skillsStore.available !== false)
+const skillsLoaded = computed(() => skillsStore.loaded)
+const selectedEnabledSkills = computed(() =>
+  skills.value.filter((id) => skillsStore.byId.get(id)?.enabled === true),
+)
 
 function isInherited(field: string): boolean {
   return inherited.value[field] === true
@@ -113,25 +120,12 @@ function applyDetail(detailAgent: Agent, rawConfig: Record<string, unknown>, eff
   prompt.value = effectiveConfig.prompt ?? (typeof rawConfig.prompt === 'string' ? rawConfig.prompt : '')
   roleTemplate.value = effectiveConfig.roleTemplate ?? (typeof rawConfig.roleTemplate === 'string' ? rawConfig.roleTemplate : '')
   inheritLeaderConfig.value = effectiveConfig.inheritLeaderConfig ?? true
-  // Hub quirk (reported to backend): leader effectiveConfig may omit
-  // customSkills even though config.customSkills has them; fall back to the raw
-  // config so the editor never hides stored custom skills.
-  // Backend fixed the leader effectiveConfig.customSkills projection (B1/B3
-  // remediation); prefer the effective value whenever the field is present,
-  // and fall back to raw config only when the projection omits it.
+  // Skills are ids from the shared repo (no inheritance markers, no legacy customSkills).
   const rawSkills = Array.isArray(rawConfig.skills) ? (rawConfig.skills as unknown[]) : []
-  skills.value = [
-    ...(Array.isArray(effectiveConfig.skills)
-      ? effectiveConfig.skills
-      : rawSkills.map((item) => String(item))),
-  ]
-  const effectiveCustom = effectiveConfig.customSkills
-  const rawCustom = Array.isArray(rawConfig.customSkills)
-    ? (rawConfig.customSkills as Array<{ name?: string; description?: string }>)
-    : []
-  customSkills.value = (Array.isArray(effectiveCustom) ? effectiveCustom : rawCustom)
-    .map((item) => ({ name: item.name ?? '', description: item.description ?? '' }))
-    .filter((item) => item.name)
+  const ids = Array.isArray(effectiveConfig.skills)
+    ? effectiveConfig.skills
+    : rawSkills.map((item) => String(item))
+  skills.value = [...new Set(ids.filter(Boolean))]
   const perms = effectiveConfig.permissions ?? {}
   permissions.value = {
     allowCreateNiuma: perms.allowCreateNiuma ?? permissionValue('allowCreateNiuma') ?? true,
@@ -147,7 +141,7 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    await Promise.all([meta.load(), projects.loadProjects()])
+    await Promise.all([meta.load(), projects.loadProjects(), skillsStore.load(true)])
     const data = await getAgentDetail(props.leader.id)
     agents.upsert(data.agent)
     applyDetail(
@@ -167,22 +161,25 @@ async function load(): Promise<void> {
 
 onMounted(load)
 
-function toggleSkill(id: string): void {
-  const index = skills.value.indexOf(id)
-  if (index >= 0) skills.value.splice(index, 1)
-  else skills.value.push(id)
-}
-
-function applyPreset(): void {
-  skills.value = [...recommendedSkills.value]
-}
-
-function addCustomSkill(): void {
-  customSkills.value.push({ name: '', description: '' })
-}
-
-function removeCustomSkill(index: number): void {
-  customSkills.value.splice(index, 1)
+/** Skills section saves PATCH `skills` only (contract §7). */
+async function saveSkillsOnly(): Promise<void> {
+  if (!skillsAvailable.value || !skillsLoaded.value) return
+  savingSkills.value = true
+  skillsHint.value = ''
+  try {
+    const result = await patchAgentConfigResult(props.leader.id, {
+      skills: selectedEnabledSkills.value,
+    })
+    if (result.agent) agents.upsert(result.agent)
+    skillsHint.value = 'Skills 已保存；leader 下一次对话生效。'
+    ui.toast('leader skills 已保存')
+    await load()
+  } catch (cause) {
+    skillsHint.value = `保存失败：${errorMessage(cause)}`
+    ui.toast('保存 skills 失败', 'error')
+  } finally {
+    savingSkills.value = false
+  }
 }
 
 async function save(): Promise<void> {
@@ -190,13 +187,8 @@ async function save(): Promise<void> {
   error.value = ''
   savedHint.value = ''
   try {
-    const cleanedCustomSkills = customSkills.value
-      .map((item) => ({ name: item.name.trim(), description: (item.description ?? '').trim() }))
-      .filter((item) => item.name)
     const patch: Record<string, unknown> = {
       prompt: prompt.value,
-      skills: skills.value.filter((id) => BUILTIN_SKILL_IDS.includes(id)),
-      customSkills: cleanedCustomSkills,
       permissions: {
         allowCreateNiuma: permissions.value.allowCreateNiuma,
         maxNiuma: permissions.value.maxNiuma,
@@ -207,6 +199,9 @@ async function save(): Promise<void> {
       },
       inheritLeaderConfig: inheritLeaderConfig.value,
     }
+    // Disabled/deleted ids must not be sent back (backend validates enabled repo
+    // entries); leave the field untouched when the repo is unavailable.
+    if (skillsAvailable.value && skillsLoaded.value) patch.skills = selectedEnabledSkills.value
     if (runtime.value) patch.runtime = runtime.value
     patch.model = model.value.trim()
     if (roleTemplate.value) patch.roleTemplate = roleTemplate.value
@@ -339,7 +334,7 @@ async function save(): Promise<void> {
               </div>
               <div class="config-layer">
                 <div class="config-layer-head"><span>角色职责</span><Tag>角色模板</Tag></div>
-                <p class="config-layer-body">角色模板：{{ roleTemplate || '默认' }}；skill 建议按角色模板预置。</p>
+                <p class="config-layer-body">角色模板：{{ roleTemplate || '默认' }}；Skills 在共享仓库中勾选，不继承。</p>
               </div>
               <div class="config-layer">
                 <div class="config-layer-head"><span>项目说明</span><Tag>项目上下文</Tag></div>
@@ -353,39 +348,37 @@ async function save(): Promise<void> {
 
           <section v-else-if="active === 'skills'" class="config-section" data-testid="config-section-skills">
             <div class="kicker">SKILLS</div>
-            <h3 class="config-title">Skills（建议，不是硬规则）</h3>
-            <p class="config-note">
-              {{ isInherited('skills') ? '当前继承自 leader/平台默认；勾选即覆盖。' : '当前为该 agent 的显式配置。' }}
-            </p>
-            <div class="skill-list">
-              <label v-for="skill in BUILTIN_SKILLS" :key="skill.id" class="skill-row" :data-testid="`config-skill-${skill.id}`">
-                <input
-                  type="checkbox"
-                  :checked="skills.includes(skill.id)"
-                  @change="toggleSkill(skill.id)"
-                />
-                <span class="skill-copy">
-                  <span class="skill-name">{{ skill.label }}<span class="skill-id mono">{{ skill.id }}</span></span>
-                  <span class="skill-desc">{{ skill.description }}</span>
-                </span>
-              </label>
+            <h3 class="config-title">Skills（来自共享仓库）</h3>
+            <ErrorBanner
+              v-if="!skillsAvailable || skillsStore.error"
+              :message="skillsStore.error || 'Skills 仓库暂不可用'"
+              hint="已选 id 会以只读方式保留。"
+              :on-retry="() => skillsStore.load(true)"
+            />
+            <div v-if="skillsStore.loading && !repoSkills.length" class="setup-skeleton" aria-hidden="true">
+              <div class="skeleton-line"></div>
+              <div class="skeleton-line short"></div>
             </div>
+            <SkillChecklist
+              v-else
+              :skills="repoSkills"
+              :model-value="skills"
+              :disabled="!skillsAvailable"
+              test-id-prefix="leader-skill"
+              empty-text="共享仓库暂无条目；请先在设置 → Skills 仓库创建。"
+              :on-update="(ids: string[]) => (skills = ids)"
+            />
             <div class="config-actions-row">
-              <Button size="sm" data-testid="config-skills-preset" :on-click="applyPreset">
-                应用角色推荐组合（{{ roleTemplate || 'general' }}）
-              </Button>
-              <span class="config-note">推荐：{{ recommendedSkills.length }} 个</span>
+              <Button
+                size="sm"
+                variant="solid"
+                data-testid="config-skills-save"
+                :disabled="!skillsAvailable || !skillsLoaded"
+                :loading="savingSkills"
+                :on-click="saveSkillsOnly"
+              >保存 Skills</Button>
+              <span v-if="skillsHint" class="config-note">{{ skillsHint }}</span>
             </div>
-
-            <h4 class="config-subtitle">自定义 skill</h4>
-            <div v-if="customSkills.length" class="custom-skill-list">
-              <div v-for="(skill, index) in customSkills" :key="index" class="custom-skill-row" data-testid="config-custom-skill-row">
-                <input v-model="skill.name" class="input" placeholder="名称" data-testid="config-custom-skill-name" />
-                <input v-model="skill.description" class="input" placeholder="一句话说明" data-testid="config-custom-skill-desc" />
-                <Button size="sm" variant="quiet" data-testid="config-custom-skill-remove" :on-click="() => removeCustomSkill(index)">移除</Button>
-              </div>
-            </div>
-            <Button size="sm" data-testid="config-custom-skill-add" :on-click="addCustomSkill">＋ 添加自定义 skill</Button>
           </section>
 
           <section v-else-if="active === 'tools'" class="config-section" data-testid="config-section-tools">
@@ -417,7 +410,6 @@ async function save(): Promise<void> {
                 <input v-model.number="permissions.maxNiuma" class="input config-num-input" type="number" min="1" max="20" data-testid="config-max-niuma" />
               </div>
             </div>
-            <p class="config-note">保存使用 canonical 权限键（requireApproval/workspaceAccess/containerAccess/networkAccess）；后端 effectiveConfig 同时输出别名键。</p>
           </section>
 
           <TeamPanel v-else-if="active === 'team'" :leader="props.leader" />

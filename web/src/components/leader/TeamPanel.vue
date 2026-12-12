@@ -3,7 +3,9 @@ import { computed, onMounted, ref, watch } from 'vue'
 import type { Agent } from '../../api/types'
 import { ROLE_TEMPLATE_OPTIONS } from '../../api/team'
 import { agentStatusLabel, displayStatus, TEAM_INHERITANCE_NOTE, workerRoleLabel } from '../../lib/agent'
+import { useUiStore } from '../../stores/ui'
 import { useMetaStore } from '../../stores/meta'
+import { useSkillsStore } from '../../stores/skills'
 import { useTeamStore } from '../../stores/team'
 import Avatar from '../ui/Avatar.vue'
 import AgentStatus from '../ui/AgentStatus.vue'
@@ -12,6 +14,7 @@ import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import Field from '../ui/Field.vue'
 import RuntimeBadge from '../ui/RuntimeBadge.vue'
+import SkillChecklist from '../ui/SkillChecklist.vue'
 import Tag from '../ui/Tag.vue'
 import CreateWorkerDialog from './CreateWorkerDialog.vue'
 
@@ -19,6 +22,8 @@ const props = defineProps<{ leader: Agent }>()
 
 const team = useTeamStore()
 const meta = useMetaStore()
+const skillsStore = useSkillsStore()
+const ui = useUiStore()
 
 const workers = computed(() => team.workersFor(props.leader.id))
 const loading = computed(() => Boolean(team.loadingByLeader[props.leader.id]))
@@ -32,6 +37,14 @@ const editRole = ref<'general' | 'dev' | 'qa'>('general')
 const editPrompt = ref('')
 const editInherit = ref(true)
 const editError = ref('')
+const editSkills = ref<string[]>([])
+const skillsHint = ref('')
+
+const repoSkills = computed(() => skillsStore.selectable())
+const skillsAvailable = computed(() => skillsStore.available !== false)
+const enabledEditSkills = computed(() =>
+  editSkills.value.filter((id) => skillsStore.byId.get(id)?.enabled === true),
+)
 
 const readyRuntimes = computed(() => meta.runtimes.filter((runtime) => runtime.state === 'ready'))
 const runtimeOptions = computed(() => (readyRuntimes.value.length ? readyRuntimes.value : meta.runtimes))
@@ -65,6 +78,7 @@ async function loadTeam(force = false): Promise<void> {
 
 onMounted(() => {
   void loadTeam(false)
+  void skillsStore.load(true)
 })
 
 watch(
@@ -99,6 +113,8 @@ async function openConfig(worker: Agent): Promise<void> {
       : 'general'
   editPrompt.value = worker.effectiveConfig?.prompt ?? ''
   editInherit.value = worker.inherited?.inheritLeaderConfig !== false
+  editSkills.value = [...(worker.effectiveConfig?.skills ?? [])]
+  skillsHint.value = ''
   await team.loadDetails(props.leader.id)
   const fresh = workers.value.find((item) => item.id === worker.id) ?? worker
   editRuntime.value = runtimeIdOf(fresh.effectiveConfig?.runtime ?? fresh.runtime)
@@ -117,12 +133,31 @@ async function saveConfig(worker: Agent): Promise<void> {
   }
   if (editRuntime.value) patch.runtime = editRuntime.value
   patch.model = editModel.value.trim()
+  if (skillsAvailable.value) patch.skills = enabledEditSkills.value
   const updated = await team.configure(worker.id, patch)
-  if (updated) {
+  if (updated?.agent) {
     editingId.value = ''
+    if (updated.hotReloaded) ui.toast('已热更：运行中的 niuma 已用新配置重启')
+    else ui.toast('已保存，下一次启动生效')
     return
   }
   editError.value = team.actionError || '保存失败，请重试。'
+}
+
+/** Skills-only save (contract §7); surfaces 已热更 / 下一次启动生效. */
+async function saveSkillsOnly(worker: Agent): Promise<void> {
+  editError.value = ''
+  skillsHint.value = ''
+  const result = await team.configure(worker.id, { skills: enabledEditSkills.value })
+  if (!result) {
+    editError.value = team.actionError || '保存失败，请重试。'
+    return
+  }
+  if (result.effectiveConfig?.skills) editSkills.value = [...result.effectiveConfig.skills]
+  skillsHint.value = result.hotReloaded
+    ? '已热更：运行中的 niuma 已用新配置重启，下一条消息即生效。'
+    : '已保存，下一次启动生效。'
+  if (result.warning) skillsHint.value += `（${result.warning}）`
 }
 
 async function reload(): Promise<void> {
@@ -238,7 +273,7 @@ async function reload(): Promise<void> {
                 <option v-for="item in ROLE_TEMPLATE_OPTIONS" :key="item.id" :value="item.id">{{ item.label }}</option>
               </select>
             </Field>
-            <Field label="继承 leader 配置">
+            <Field label="继承 leader 配置" hint="runtime/权限等；Skills 始终单独选择。">
               <button
                 class="switch"
                 type="button"
@@ -252,6 +287,33 @@ async function reload(): Promise<void> {
           <Field label="个人说明" hint="只影响这个 niuma；下一次对话生效。">
             <textarea v-model="editPrompt" class="textarea" rows="2" data-testid="niuma-config-prompt"></textarea>
           </Field>
+          <div class="niuma-skills" data-testid="niuma-skills">
+            <div class="niuma-skills-head">
+              <span class="field-label">Skills（来自共享仓库）</span>
+            </div>
+            <p v-if="!skillsAvailable" class="team-error">
+              Skills 暂不可用；已选 id 暂不可编辑。
+            </p>
+            <SkillChecklist
+              v-else
+              :skills="repoSkills"
+              :model-value="editSkills"
+              test-id-prefix="niuma-skill"
+              compact
+              :on-update="(ids: string[]) => (editSkills = ids)"
+            />
+            <div class="niuma-skills-actions">
+              <Button
+                type="button"
+                size="sm"
+                data-testid="niuma-skills-save"
+                :disabled="!skillsAvailable"
+                :loading="team.savingId === worker.id"
+                :on-click="() => saveSkillsOnly(worker)"
+              >保存 Skills</Button>
+              <span v-if="skillsHint" class="niuma-skills-hint" data-testid="niuma-skills-hint">{{ skillsHint }}</span>
+            </div>
+          </div>
           <p v-if="editError" class="team-error" role="alert">{{ editError }}</p>
           <div class="niuma-config-actions">
             <Button type="button" size="sm" :on-click="() => (editingId = '')">取消</Button>
@@ -291,6 +353,10 @@ async function reload(): Promise<void> {
 .niuma-unreplied { color: var(--amber); border: 1px solid var(--amber); border-radius: 3px; padding: 0 4px; font-size: 8.5px; }
 .niuma-actions { display: flex; gap: var(--space-1); flex-wrap: wrap; justify-content: flex-end; }
 .niuma-config { grid-column: 1 / -1; margin-top: var(--space-2); padding-top: var(--space-2); border-top: 1px dashed var(--hair); display: grid; gap: var(--space-2); }
+.niuma-skills { display: grid; gap: var(--space-1-5); border-top: 1px dashed var(--hair); padding-top: var(--space-2); }
+.niuma-skills-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
+.niuma-skills-actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.niuma-skills-hint { font-size: 10.5px; color: var(--green); line-height: 1.5; }
 .niuma-config-actions { display: flex; justify-content: flex-end; gap: var(--space-1-5); }
 @media (max-width: 720px) {
   .team-head { flex-direction: column; }

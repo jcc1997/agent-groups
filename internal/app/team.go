@@ -115,6 +115,11 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 	if in.Model == "" && in.Config == nil {
 		niumaCfg.Model = leaderEff.Model
 	}
+	normalizedSkills, serr := a.validateSkillSelection(ctx, niumaCfg.Skills)
+	if serr != nil {
+		return shared.WorkerCreated{}, serr
+	}
+	niumaCfg.Skills = normalizedSkills
 	if verr := agents.Validate(niumaCfg); verr != nil {
 		return shared.WorkerCreated{}, verr
 	}
@@ -264,6 +269,14 @@ func (a *App) WorkerConfigPatch(ctx context.Context, actorID, niumaID string, pa
 	if derr != nil {
 		return shared.AgentDetail{}, derr
 	}
+	if _, ok := patchObj["skills"]; ok {
+		normalized, serr := a.validateSkillSelection(ctx, merged.Skills)
+		if serr != nil {
+			return shared.AgentDetail{}, serr
+		}
+		merged.Skills = normalized
+		after = agents.Encode(merged)
+	}
 	if verr := agents.Validate(merged); verr != nil {
 		return shared.AgentDetail{}, verr
 	}
@@ -304,7 +317,17 @@ func (a *App) WorkerConfigPatch(ctx context.Context, actorID, niumaID string, pa
 	if err != nil {
 		return shared.AgentDetail{}, internal(err)
 	}
-	return a.GetAgentDetail(ctx, niumaID)
+	detail, detailErr := a.GetAgentDetail(ctx, niumaID)
+	if detailErr != nil {
+		return shared.AgentDetail{}, detailErr
+	}
+	if _, ok := patchObj["skills"]; ok {
+		if fresh, found, gerr := a.store.GetAgent(ctx, niumaID); gerr == nil && found {
+			hot, warning := a.reloadNiumaAfterConfig(ctx, fresh)
+			detail.HotReloaded, detail.Warning = hot, warning
+		}
+	}
+	return detail, nil
 }
 
 // WorkerStop stops one niuma owned by the actor (leader).
@@ -449,6 +472,12 @@ func toolWorkerConfig(ctx context.Context, a *App, agentID string, raw json.RawM
 	item := map[string]any{"agent": compactAgent(detail.Agent), "config": json.RawMessage(detail.Config)}
 	if detail.RoomID != "" {
 		item["roomId"] = detail.RoomID
+	}
+	if detail.HotReloaded {
+		item["hotReloaded"] = true
+	}
+	if detail.Warning != "" {
+		item["warning"] = detail.Warning
 	}
 	return item, nil
 }

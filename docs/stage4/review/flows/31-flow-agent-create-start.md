@@ -82,13 +82,13 @@ sequenceDiagram
 ## 8. 设计偏差 / review 疑点
 
 - D1/D3 的 niuma 创建工具已实现（`worker_spawn`/`CreateNiuma`，见 24 与整改更新）；`CreateLeader` 只创建 leader；
-- 2026-12-12 需求：leader 创建 niuma 时从**统一 skill 仓库**选择该 niuma 的 skills；实现 `worker_spawn` 接受 `skills`，但 `EffectiveNiuma` 仍并集 leader 的 skills（偏差，见 [flows/38](38-flow-prompt-skill.md) §9 #9）；
+- 2026-12-12 Skills v2：leader 创建 niuma 时从**统一 skill 仓库**选择该 niuma 的 skills；`worker_spawn`/`worker_config` 校验仓库 id，`EffectiveNiuma` 不继承 leader skills（见 [flows/38](38-flow-prompt-skill.md)）；
 - D3 说创建 agent 应返回 MCP token，实现是 leader 创建时生成（一致）；token 明文写 `agent.json` 是设计的（0600、非 git）；
 - 疑点：并发 start 幂等、agent.json 与 DB token 哈希的一致性、`provider` 只能通过 PATCH config 设置（UI 未暴露）、fake runtime 环境变量在生产勿开。
 
 ## 整改更新（2026-12-10，HEAD `1ffed9a`）
 
 - 创建：`POST /agents` 支持 `role:"niuma"+leaderId`（默认 leader 路径不变）；leader 默认配置写 permissions/roleTemplate/language/provider；`CreateLeader`/`CreateNiuma` 一个事务建 agent+房间+token+审计，写 agent.json（仅 token）；
-- 启动：`StartAgent` 解析 effectiveConfig（继承：niuma>leader>角色模板>平台默认；**skills 自 2026-12-12 需求改为无继承，当前实现仍并集**）→ 组合 `SystemPrompt`（角色 guidance+prompt+内置技能+投递指引+D2 §8.1 硬约束）→ 若有默认项目 ensure repo + worktree（cwd=worktree/branch agent/<id>）→ `runtime.Spawn(AgentSpec{..., SystemPrompt, WorktreePath, Branch, Role, LeaderID, ...})`；提示词六层与 skill 管理细节见 [flows/38](38-flow-prompt-skill.md)；
+- 启动：`StartAgent` 解析 effectiveConfig（继承：niuma>leader>角色模板>平台默认；**skills 不继承，按各自仓库选择 hydrate**）→ 组合 `SystemPrompt`（角色 guidance+prompt+技能正文+投递指引+D2 §8.1 硬约束）→ 若有默认项目 ensure repo + worktree（cwd=worktree/branch agent/<id>）→ `runtime.Spawn(AgentSpec{..., SystemPrompt, WorktreePath, Branch, Role, LeaderID, ...})`；提示词六层与 skill 管理细节见 [flows/38](38-flow-prompt-skill.md)；
 - DSH：缺 model/provider → `RUNTIME_CONFIG_REQUIRED` fail-fast（提示 PATCH config + provider key）；codex/claude/pi 空 model 用 CLI 默认；
 - 团队：niuma 创建后立即启动，team room kind=work（boss 非成员），`worker_list` 见状态/当前任务/workspace；acceptance approved → 停全部 niuma（stopped）。

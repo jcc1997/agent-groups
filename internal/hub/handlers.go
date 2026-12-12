@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"agent-groups/internal/app"
 	"agent-groups/internal/domain/shared"
 )
 
@@ -428,4 +429,61 @@ func (s *Server) handleRollbackConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeOK(w, detail)
+}
+
+// ----- shared skills repository (v4) -----
+
+func (s *Server) handleListSkills(w http.ResponseWriter, r *http.Request) {
+	includeDisabled := r.URL.Query().Get("includeDisabled") == "1" || r.URL.Query().Get("includeDisabled") == "true"
+	skills, err := s.app.ListSkillsRepo(r.Context(), r.URL.Query().Get("q"), includeDisabled)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, map[string]any{"skills": skills})
+}
+
+func (s *Server) handleCreateSkill(w http.ResponseWriter, r *http.Request) {
+	var in app.SkillWriteInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	skill, cerr := s.app.CreateRepoSkill(r.Context(), "boss", "boss", in)
+	if cerr != nil {
+		writeError(w, cerr)
+		return
+	}
+	writeOK(w, map[string]any{"skill": skill})
+}
+
+func (s *Server) handleGetSkill(w http.ResponseWriter, r *http.Request) {
+	skill, err := s.app.GetSkillRepo(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, map[string]any{"skill": skill})
+}
+
+func (s *Server) handlePatchSkill(w http.ResponseWriter, r *http.Request) {
+	var in app.SkillPatchInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	skill, cerr := s.app.UpdateRepoSkill(r.Context(), "boss", "boss", r.PathValue("id"), in)
+	if cerr != nil {
+		writeError(w, cerr)
+		return
+	}
+	writeOK(w, map[string]any{"skill": skill})
+}
+
+func (s *Server) handleDeleteSkill(w http.ResponseWriter, r *http.Request) {
+	if err := s.app.DeleteRepoSkill(r.Context(), "boss", "boss", r.PathValue("id")); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, map[string]any{"ok": true})
 }

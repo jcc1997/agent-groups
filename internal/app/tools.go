@@ -101,6 +101,7 @@ func init() {
 	registerContainerTools()
 	registerMeetingTools()
 	registerWorkerTools()
+	registerSkillTools()
 	registerRoomEnterTool()
 }
 

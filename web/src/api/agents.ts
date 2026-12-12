@@ -1,5 +1,5 @@
 import { api } from './client'
-import { asRecord, asString, listOf, pick, pickBool, pickNumber, pickString } from './normalize'
+import { asRecord, listOf, pick, pickBool, pickNumber, pickString } from './normalize'
 import type {
   Agent,
   AgentLastTurn,
@@ -138,8 +138,15 @@ export function normalizeEffectiveConfig(raw: unknown): EffectiveAgentConfig | u
     allowNetwork: bool(pick(permissionsRecord, 'allowNetwork', 'allow_network')),
     dangerousNeedsApproval: bool(pick(permissionsRecord, 'dangerousNeedsApproval', 'dangerous_needs_approval')),
   }
+  // Effective skills may be hydrated repo rows ({id,title/name}) or plain ids.
   const skills = Array.isArray(record.skills)
-    ? record.skills.map((item) => asString(item)).filter((item): item is string => Boolean(item))
+    ? record.skills
+        .map((item) => {
+          if (typeof item === 'string') return item.trim()
+          const row = asRecord(item)
+          return pickString(row, 'id', 'skillId', 'skill_id', 'slug') ?? undefined
+        })
+        .filter((item): item is string => Boolean(item))
     : []
   return {
     role: pickString(record, 'role'),
@@ -377,6 +384,36 @@ export async function stopAgent(id: string): Promise<Agent | undefined> {
   return extractAgent(await api.post<unknown>(`/agents/${encodeURIComponent(id)}/stop`, { timeoutMs: 60_000 }))
 }
 
+export interface AgentConfigPatchResult {
+  agent?: Agent
+  config: Record<string, unknown>
+  effectiveConfig?: EffectiveAgentConfig
+  inherited?: Record<string, boolean>
+  /** True when the hub hot-reloaded a running niuma (skills contract §6). */
+  hotReloaded?: boolean
+  warning?: string
+}
+
+/**
+ * PATCH /agents/{id}/config → detail + optional `hotReloaded` / `warning`
+ * (skills v2 contract §6; fields are optional and normalized defensively).
+ */
+export async function patchAgentConfigResult(
+  id: string,
+  patch: Record<string, unknown>,
+): Promise<AgentConfigPatchResult> {
+  const data = asRecord(await api.patch<unknown>(`/agents/${encodeURIComponent(id)}/config`, { body: patch }))
+  const agent = extractAgent(data)
+  return {
+    agent,
+    config: asRecord(pick(data, 'config')),
+    effectiveConfig: normalizeEffectiveConfig(pick(data, 'effectiveConfig', 'effective_config')) ?? agent?.effectiveConfig,
+    inherited: normalizeInherited(pick(data, 'inherited')) ?? agent?.inherited,
+    hotReloaded: pickBool(data, 'hotReloaded', 'hot_reloaded') ?? undefined,
+    warning: pickString(data, 'warning', 'hint') ?? undefined,
+  }
+}
+
 export async function patchAgentConfig(id: string, patch: Record<string, unknown>): Promise<Agent | undefined> {
-  return extractAgent(await api.patch<unknown>(`/agents/${encodeURIComponent(id)}/config`, { body: patch }))
+  return (await patchAgentConfigResult(id, patch)).agent
 }

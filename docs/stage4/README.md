@@ -12,7 +12,7 @@
 | M4 | 项目/需求/任务/知识库/白板/容器 + Codex/Claude/Pi adapter（DSH/Claude/Codex 真机单回合 smoke PASS；Pi 待凭据） | ✅ 2026-12-09 |
 | M5 | 会议 + 自动 git + tmp 输出策略 + SPA 内嵌 + 设置收尾（E2E E6–E10 绿） | ✅ 2026-12-09 |
 
-当前质量门槛：`make test`（单元测试）绿；main 端到端测试 **E1–E10 全绿**（setup/chat/notice/approval/acceptance/tmp 输出/容器/会议/自动 git/重启迁移）→ ready to use。
+当前质量门槛：`make check`（gofmt/vet/单元/前端 typecheck）绿；`make e2e` **18 个用例全绿**（E1–E10 + T1–T5，含 Skills v2）→ ready to review。
 
 里程碑记录：
 
@@ -20,7 +20,7 @@
 
 ## 代码 review 材料（review/）
 
-Stage 4 = 实现 + boss 代码 review。review 导航见 [`review/README.md`](review/README.md)：项目结构/文件覆盖索引、工程架构（含设计 vs 实现偏差）、构建与交付、共享底座、9 个业务域、8 条运行流程、文档与测试覆盖。对应提交 `beedc49`。
+Stage 4 = 实现 + boss 代码 review。review 导航见 [`review/README.md`](review/README.md)：项目结构/文件覆盖索引、工程架构（含设计 vs 实现偏差）、构建与交付、共享底座、9 个业务域、9 条运行流程、文档与测试覆盖。Skills v2 实现追加于 2026-12-12（DB v4/HTTP/MCP/UI/E2E）。
 
 ## 进程模型变更（2026-12-09，v0.3）
 
@@ -33,9 +33,9 @@ Stage 4 = 实现 + boss 代码 review。review 导航见 [`review/README.md`](re
 
 1. **DSH 真机**：代码已 fail-fast（缺 model/provider → `RUNTIME_CONFIG_REQUIRED`），但本机无 provider key 环境，真实模型回合无法验证——需 boss 提供凭据或批准例外；
 2. **Pi 真机**：本机无 `pi` CLI/凭据，未验证——需安装+凭据或批准例外；
-3. **远端 CI**：本地 `make check`（PR：gofmt/vet/单元/前端 typecheck）与 `make e2e`（main：build+Playwright 16 用例）已就绪，但未接远端 runner（是否本轮接入由 boss 决定）；
+3. **远端 CI**：本地 `make check`（PR：gofmt/vet/单元/前端 typecheck）与 `make e2e`（main：build+Playwright 18 用例）已就绪，但未接远端 runner（是否本轮接入由 boss 决定）；
 4. token 丢失无 CLI 找回/重置（DB 只存哈希），只能重置数据目录（Stage 5 补 `agent-groups token` 类命令）；
 5. 安装脚本/签名/公证/自动更新/nightly 仍按 D5/D6 延后到对外前；
 6. `make build` 才会把 SPA 构建产物嵌入二进制（裸 `go build` 会 503 WEB_NOT_BUILT）；
 7. 容器工具真实 docker 已验证（mount/clone）；exec 无取消/流式；数据目录须在 Docker Desktop 共享路径（默认 `~/.agent-groups` 可以，`/tmp` 下 bind mount 为空）；workspace 的 `.git/info/exclude` 写入策略未实现（tmp 目录不进 git 由数据目录 .gitignore 覆盖）；
-8. 4 runtime 的「原生 skill 发现」未实现：skills 由平台组合进 system prompt 注入（as-built 设计，D2/D3 已记录）；DSH provider 目前只能通过 `PATCH /agents/{id}/config` 设置（UI 未暴露 provider 输入）。
+8. 4 runtime 的「原生 skill 发现」未实现：Skills v2 由平台统一仓库选择并注入 system prompt（DB v4 + HTTP/MCP + UI，D2/D3/D4 已记录）；版本/来源、文件导入仍按 B2/B3 待确认；DSH provider 目前只能通过 `PATCH /agents/{id}/config` 设置（UI 未暴露 provider 输入）。

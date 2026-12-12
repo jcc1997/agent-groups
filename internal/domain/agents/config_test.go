@@ -7,16 +7,11 @@ import (
 	"agent-groups/internal/domain/shared"
 )
 
-func TestValidateSkillIDs(t *testing.T) {
-	if err := ValidateSkillIDs(BuiltinSkills); err != nil {
-		t.Fatalf("BuiltinSkills rejected: %v", err)
-	}
-	if err := ValidateSkillIDs(nil); err != nil {
-		t.Fatalf("empty skill list rejected: %v", err)
-	}
-	err := ValidateSkillIDs([]string{"not-a-skill"})
-	if err == nil || err.Code != shared.CodeBadArg || !strings.Contains(err.Message, "not-a-skill") {
-		t.Fatalf("unknown id error = %+v", err)
+func TestValidateDoesNotHardcodeSkillIDs(t *testing.T) {
+	// Skills v2: the shared repository validates ids at the app layer, not here.
+	cfg := Config{Skills: []string{"not-a-skill"}, RoleTemplate: shared.RoleTemplateGeneral}
+	if err := Validate(cfg); err != nil {
+		t.Fatalf("domain Validate must not reject repo skill ids: %v", err)
 	}
 }
 
@@ -33,26 +28,26 @@ func TestSkillContentAndResolution(t *testing.T) {
 	if title, content := SkillContent("missing"); title != "missing" || content != "" {
 		t.Fatalf("missing skill = (%q,%q)", title, content)
 	}
-	resolved := resolveSkills([]string{"git-workflow", "platform-model"})
-	if len(resolved) != 2 || resolved[0].ID != "platform-model" || resolved[1].ID != "git-workflow" {
-		t.Fatalf("resolveSkills order = %+v", resolved)
+	resolved := resolveSkills([]string{"git-workflow", "platform-model", "git-workflow", " "})
+	if len(resolved) != 2 || resolved[0].ID != "git-workflow" || resolved[1].ID != "platform-model" {
+		t.Fatalf("resolveSkills order/dedupe = %+v", resolved)
+	}
+	if resolved[0].Title != "" || resolved[0].Content != "" {
+		t.Fatalf("domain resolveSkills must not embed bodies (app hydrates): %+v", resolved[0])
 	}
 }
 
-func TestEffectiveNiumaUnionsSkills(t *testing.T) {
-	leader := Config{
-		Skills:       []string{"team-delivery"},
-		CustomSkills: []CustomSkill{{Name: "leader-custom", Description: "leader skill"}},
-	}
+func TestEffectiveNiumaDoesNotInheritSkills(t *testing.T) {
+	leader := Config{Skills: []string{"team-delivery"}}
 	niuma := Config{Skills: []string{"git-workflow"}}
 
 	eff := EffectiveNiuma(leader, niuma)
-	ids := eff.SkillIDs() // sorted
-	if len(ids) != 2 || ids[0] != "git-workflow" || ids[1] != "team-delivery" {
-		t.Fatalf("niuma skill union = %v", ids)
+	ids := eff.SkillIDs()
+	if len(ids) != 1 || ids[0] != "git-workflow" {
+		t.Fatalf("niuma skills must be its own selection only, got %v", ids)
 	}
-	if len(eff.CustomSkills) != 1 || eff.CustomSkills[0].Name != "leader-custom" {
-		t.Fatalf("niuma custom skills = %+v", eff.CustomSkills)
+	if len(eff.CustomSkills) != 0 {
+		t.Fatalf("legacy custom skills must not be rendered/inherited: %+v", eff.CustomSkills)
 	}
 }
 
@@ -62,7 +57,6 @@ func TestFinalInstructionsLayerOrder(t *testing.T) {
 		RoleTemplate: shared.RoleTemplateGeneral,
 		Prompt:       "PERSONAL-NOTE",
 		Skills:       []Skill{{ID: "platform-model", Title: "平台模型", Content: "SKILL-BODY-TEXT"}},
-		CustomSkills: []CustomSkill{{Name: "custom-x", Description: "CUSTOM-DESC"}},
 		MaxNiuma:     3,
 	}
 	text := FinalInstructions(eff)
@@ -72,7 +66,6 @@ func TestFinalInstructionsLayerOrder(t *testing.T) {
 		"个人说明（leader 配置）：PERSONAL-NOTE",
 		"Skills（建议性最佳实践）：",
 		"### 平台模型\nSKILL-BODY-TEXT",
-		"自定义 skill：custom-x — CUSTOM-DESC",
 		RoleGuidance(shared.RoleLeader),
 		"硬规则（D2 §8.1）",
 	}
@@ -89,10 +82,10 @@ func TestFinalInstructionsLayerOrder(t *testing.T) {
 	}
 }
 
-func TestFinalInstructionsSkipsEmptyCustomSkill(t *testing.T) {
-	eff := Effective{Role: shared.RoleLeader, CustomSkills: []CustomSkill{{Name: "  ", Description: "ignored"}}}
+func TestFinalInstructionsIgnoresLegacyCustomSkills(t *testing.T) {
+	eff := Effective{Role: shared.RoleLeader, CustomSkills: []CustomSkill{{Name: "custom-x", Description: "CUSTOM-DESC"}}}
 	text := FinalInstructions(eff)
-	if strings.Contains(text, "自定义 skill") {
-		t.Fatalf("empty custom skill rendered:\n%s", text)
+	if strings.Contains(text, "自定义 skill") || strings.Contains(text, "CUSTOM-DESC") {
+		t.Fatalf("legacy custom skills must not render:\n%s", text)
 	}
 }

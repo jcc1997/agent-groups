@@ -121,6 +121,10 @@ func (s *agentSupervisor) syncPromptArtifacts() error {
 		if err := syncDSHInstructions(s.dshHome, instructions); err != nil {
 			return err
 		}
+	} else {
+		// Runtime changed (or was never dsh): a previously injected manager-owned
+		// AGENTS.md in the per-agent DSH home is stale for the new spec.
+		removeManagedDSHInstructions(s.dshHome)
 	}
 	return nil
 }
@@ -149,6 +153,18 @@ func syncDSHInstructions(dshHome, instructions string) error {
 		return newError(CodeSpawnFailed, true, "create dsh home: %v", err)
 	}
 	return writeFileAtomic(path, []byte(promptMarker+"\n"+instructions+"\n"), 0o600)
+}
+
+// removeManagedDSHInstructions removes only a manager-owned AGENTS.md (marker
+// present); foreign content is never touched.
+func removeManagedDSHInstructions(dshHome string) {
+	if dshHome == "" {
+		return
+	}
+	path := filepath.Join(dshHome, "AGENTS.md")
+	if existing, err := os.ReadFile(path); err == nil && strings.HasPrefix(string(existing), promptMarker) {
+		_ = os.Remove(path)
+	}
 }
 
 // promptDir returns the per-agent prompt artifact directory.

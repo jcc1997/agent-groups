@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { createAgent, listAgents, normalizeAgent, startAgent, stopAgent } from '../api/agents'
 import { errorMessage } from '../api/client'
 import { asRecord, pick, pickString } from '../api/normalize'
-import type { Agent, CreateLeaderInput } from '../api/types'
+import type { Agent, CreateAgentInput } from '../api/types'
 
 export const useAgentsStore = defineStore('agents', () => {
   const agents = ref<Agent[]>([])
@@ -43,7 +43,7 @@ export const useAgentsStore = defineStore('agents', () => {
     }
   }
 
-  async function createLeader(input: CreateLeaderInput): Promise<Agent> {
+  async function createLeader(input: CreateAgentInput): Promise<Agent> {
     creating.value = true
     try {
       const agent = await createAgent(input)
