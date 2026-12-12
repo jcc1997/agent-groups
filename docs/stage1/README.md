@@ -37,6 +37,7 @@
 | [19-i18n-accessibility-notifications.md](19-i18n-accessibility-notifications.md) | 国际化/可访问性/通知/PWA |
 | [20-validation-plan.md](20-validation-plan.md) | 产品级验证计划 |
 | [21-open-decisions.md](21-open-decisions.md) | 待定决策清单（A–F，含推荐值） |
+| [22-skills-and-prompt-requirements.md](22-skills-and-prompt-requirements.md) | Skills/提示词需求方案（待确认：自定义 skill 字段、继承、来源、动态上下文） |
 | [07-components-and-states.md](07-components-and-states.md) | 状态矩阵、空/载入/错误、确认与撤销 |
 | [08-content-and-copy.md](08-content-and-copy.md) | 文案规范、leader 汇报格式、错误话术 |
 | [09-agent-behavior.md](09-agent-behavior.md) | leader/niuma 的产品行为约束 |
@@ -45,9 +46,9 @@
 | [12-changelog.md](12-changelog.md) | 版本与决策记录 |
 | [13-prototype.md](13-prototype.md) | 可点击原型说明与入口（canonical 在 ui-design/prototype-vue） |
 | [ui-design/prototype-vue/](ui-design/prototype-vue/) | canonical Vue 原型（Desktop/Mobile Shell 拆分） |
-| [../ui-design/ui-framework.md](../ui-design/ui-framework.md) | Layer 1 通用 UI 设计框架 |
-| [../ui-design/visual-system.md](../ui-design/visual-system.md) | Layer 2 项目视觉系统 |
-| [../ui-design/theme-tokens.json](../ui-design/theme-tokens.json) | 项目主题 token（机器可读） |
+| [ui-design/ui-framework.md](ui-design/ui-framework.md) | Layer 1 通用 UI 设计框架 |
+| [ui-design/visual-system.md](ui-design/visual-system.md) | Layer 2 项目视觉系统 |
+| [ui-design/theme-tokens.json](ui-design/theme-tokens.json) | 项目主题 token（机器可读） |
 | [review/vue-prototype-acceptance.md](review/vue-prototype-acceptance.md) | Vue 原型验收说明：路由/双端/组件/状态 |
 | [ui-design/spacing-system.md](ui-design/spacing-system.md) | 间距/布局 token、CSS 分层、组件间距表 |
 

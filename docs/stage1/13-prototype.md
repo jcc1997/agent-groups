@@ -1,9 +1,9 @@
 # 可点击原型（v3.0）
 
 - 状态：可 review
-- **canonical 主原型（新）**：[`../ui-design/prototype-vue/`](../ui-design/prototype-vue/)（Vue 3.6 Vapor + TS + Vite）
+- **canonical 主原型（新）**：[`ui-design/prototype-vue/`](ui-design/prototype-vue/)（Vue 3.6 Vapor + TS + Vite）
 - 性质：纯前端 mock，无后端、无真实 agent；用于验证信息架构、房间交互、配置、白板、文案与视觉。
-- 视觉：Layer 2 [`../ui-design/visual-system.md`](../ui-design/visual-system.md)；通用方法见 [`../ui-design/ui-framework.md`](../ui-design/ui-framework.md)。
+- 视觉：Layer 2 [`ui-design/visual-system.md`](ui-design/visual-system.md)；通用方法见 [`ui-design/ui-framework.md`](ui-design/ui-framework.md)。
 
 ## 如何打开
 
