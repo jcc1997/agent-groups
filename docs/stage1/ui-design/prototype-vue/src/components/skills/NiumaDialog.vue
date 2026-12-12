@@ -71,12 +71,6 @@ function submit() {
         <div v-if="!visible.length" class="skill-repo-empty">没有匹配的 skill</div>
       </div>
 
-      <p class="config-note">
-        {{ props.mode === 'edit'
-          ? '保存后热更：下一次对话生效，不重启该 niuma。'
-          : '创建后立即启动；skills 只属于该 niuma，与 leader 无关。' }}
-      </p>
-
       <div class="create-actions">
         <Button type="button" :on-click="props.onClose">取消</Button>
         <Button type="submit" variant="solid" :disabled="!name.trim()">

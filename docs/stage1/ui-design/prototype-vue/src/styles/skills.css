@@ -1,5 +1,4 @@
-@layer components {
-  .config-note {
+.config-note {
     font-size: 11px;
     color: var(--muted);
   }
@@ -118,22 +117,109 @@
   }
 
   /* ---- repository editor dialog ---- */
-  .skill-editor { width: min(560px, 100%); }
-  .niuma-dialog { width: min(560px, 100%); }
-  .skill-editor-toggles {
-    display: flex;
-    gap: var(--space-4);
-    flex-wrap: wrap;
+  .skill-backdrop { align-items: center; }
+  .skill-editor {
+    width: min(860px, 100%);
+    max-height: min(900px, calc(100vh - var(--space-8)));
+    overflow: auto;
+    padding: var(--space-6);
+    gap: var(--space-5);
   }
-  .skill-toggle {
+  .niuma-dialog {
+    width: min(640px, 100%);
+    max-height: min(820px, calc(100vh - var(--space-8)));
+    overflow: auto;
+  }
+  .skill-editor-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-4);
+  }
+  .skill-editor-heading h2 {
+    font-family: var(--serif);
+    font-size: 26px;
+    font-weight: 500;
+    margin-top: var(--space-1);
+  }
+  .skill-editor-head-aside {
     display: flex;
     align-items: center;
-    gap: var(--space-1-5);
-    font-size: 12px;
+    gap: var(--space-3);
   }
-  .skill-editor-meta { font-size: 11px; color: var(--muted); }
-  .skill-editor-actions { justify-content: flex-end; }
+  .skill-status {
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--green);
+    border: 1px solid var(--hair);
+    border-radius: 999px;
+    padding: var(--space-0-75) var(--space-2);
+  }
+  .skill-status.off { color: var(--muted); }
+  .skill-editor-form { display: grid; gap: var(--space-4); }
+  .skill-editor-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--space-3);
+  }
+  .skill-editor-body .textarea {
+    min-height: 220px;
+    resize: vertical;
+    line-height: 1.65;
+  }
+  .skill-editor-options {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-3);
+  }
+  .skill-switch-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    border: 1px solid var(--hair);
+    border-radius: 8px;
+    padding: var(--space-3);
+    background: var(--sheet-2);
+  }
+  .skill-switch-card > div { display: grid; gap: var(--space-0-5); }
+  .skill-switch-card b { font-size: 12px; font-weight: 600; }
+  .skill-switch-card span { font-size: 11px; color: var(--muted); }
+  .skill-editor-meta {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--muted);
+  }
+  .meta-divider {
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: var(--muted);
+  }
+  .skill-editor-footer {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    border-top: 1px solid var(--hair);
+    padding-top: var(--space-4);
+  }
   .create-skills { display: grid; gap: var(--space-1-5); }
+
+  @media (max-width: 720px) {
+    .skill-editor {
+      width: 100%;
+      max-height: calc(100vh - var(--space-2));
+      padding: var(--space-5) var(--space-4);
+    }
+    .skill-editor-grid,
+    .skill-editor-options { grid-template-columns: 1fr; }
+    .skill-editor-body .textarea { min-height: 180px; }
+  }
 
   /* ---- niuma team rows ---- */
   .niuma-meta {
@@ -149,4 +235,3 @@
     gap: var(--space-1);
     margin-top: var(--space-1);
   }
-}

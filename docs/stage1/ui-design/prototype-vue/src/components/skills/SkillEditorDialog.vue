@@ -33,55 +33,80 @@ function remove() {
 </script>
 
 <template>
-  <div class="create-backdrop" @click.self="props.onClose">
+  <div class="create-backdrop skill-backdrop" @click.self="props.onClose">
     <form class="create-dialog skill-editor" @submit.prevent="submit">
-      <div class="create-dialog-head">
-        <div>
-          <div class="kicker">SKILL 仓库</div>
+      <header class="skill-editor-head">
+        <div class="skill-editor-heading">
+          <div class="kicker">SKILL REPOSITORY</div>
           <h2>{{ props.skill ? '编辑 skill' : '新增 skill' }}</h2>
         </div>
-        <button type="button" class="create-close" aria-label="关闭" @click="props.onClose">×</button>
-      </div>
+        <div class="skill-editor-head-aside">
+          <span class="skill-status" :class="{ off: !enabled }">{{ enabled ? '启用' : '停用' }}</span>
+          <button type="button" class="create-close" aria-label="关闭" @click="props.onClose">×</button>
+        </div>
+      </header>
 
-      <label class="field">
-        <span class="field-label">名称</span>
-        <input v-model="name" class="input" placeholder="例如：验收证据整理" autofocus />
-      </label>
+      <div class="skill-editor-form">
+        <div class="skill-editor-grid">
+          <label class="field">
+            <span class="field-label">名称</span>
+            <input v-model="name" class="input" placeholder="例如：验收证据整理" autofocus />
+          </label>
+          <label class="field">
+            <span class="field-label">一句话说明</span>
+            <input v-model="description" class="input" placeholder="列表里看到的一句说明" />
+          </label>
+        </div>
 
-      <label class="field">
-        <span class="field-label">一句话说明</span>
-        <input v-model="description" class="input" placeholder="选择列表里展示的短说明" />
-      </label>
-
-      <label class="field">
-        <span class="field-label">正文（被选中时注入提示词）</span>
-        <textarea v-model="body" class="textarea" rows="5" placeholder="建议性内容，不是硬规则"></textarea>
-      </label>
-
-      <div class="skill-editor-toggles">
-        <label class="skill-toggle">
-          <input v-model="defaultSelected" type="checkbox" />
-          <span>默认选中（创建 leader 时预选）</span>
+        <label class="field skill-editor-body">
+          <span class="field-label">正文</span>
+          <textarea v-model="body" class="textarea" rows="9" placeholder="被选中时注入提示词的建议内容"></textarea>
         </label>
-        <label class="skill-toggle">
-          <input v-model="enabled" type="checkbox" />
-          <span>仓库内启用</span>
-        </label>
+
+        <div class="skill-editor-options">
+          <div class="skill-switch-card">
+            <div>
+              <b>默认选中</b>
+            </div>
+            <button
+              class="switch"
+              :class="{ on: defaultSelected }"
+              type="button"
+              role="switch"
+              :aria-checked="defaultSelected ? 'true' : 'false'"
+              @click="defaultSelected = !defaultSelected"
+            ></button>
+          </div>
+          <div class="skill-switch-card">
+            <div>
+              <b>在仓库启用</b>
+            </div>
+            <button
+              class="switch"
+              :class="{ on: enabled }"
+              type="button"
+              role="switch"
+              :aria-checked="enabled ? 'true' : 'false'"
+              @click="enabled = !enabled"
+            ></button>
+          </div>
+        </div>
+
+        <div v-if="props.skill" class="skill-editor-meta">
+          <span>{{ props.skill.creator }}</span>
+          <span class="meta-divider"></span>
+          <span>更新于 {{ props.skill.updatedAt }}</span>
+        </div>
       </div>
 
-      <div class="skill-editor-meta">
-        <span v-if="props.skill">创建者：{{ props.skill.creator }} · 更新于 {{ props.skill.updatedAt }}</span>
-        <span v-else>创建后归入通用仓库，人和 leader 都可引用。</span>
-      </div>
-
-      <div class="create-actions skill-editor-actions">
+      <footer class="skill-editor-footer">
         <Button v-if="props.skill" type="button" variant="quiet" class="btn-danger" :on-click="remove">删除</Button>
         <span class="topbar-spacer"></span>
         <Button type="button" :on-click="props.onClose">取消</Button>
         <Button type="submit" variant="solid" :disabled="!name.trim() || !description.trim() || !body.trim()">
           {{ props.skill ? '保存' : '创建' }}
         </Button>
-      </div>
+      </footer>
     </form>
   </div>
 </template>

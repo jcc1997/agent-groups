@@ -178,7 +178,7 @@ useEventListener(scroller, 'scroll', onScroll, { passive: true })
         </section>
 
         <section id="cfg-skills" class="set-section">
-          <SectionHeader num="03" title="Skills" description="leader 的 skills 由人从通用仓库选择；不做推荐组合。" />
+          <SectionHeader num="03" title="Skills" />
           <div class="skill-cfg-list">
             <label v-for="skill in skillRepo" :key="skill.id" class="skill-cfg-row" :class="{ disabled: !skill.enabled }">
               <input
@@ -197,7 +197,6 @@ useEventListener(scroller, 'scroll', onScroll, { passive: true })
           </div>
           <div class="skill-cfg-actions">
             <Button size="sm" variant="quiet" :on-click="() => navigate('#/settings/skills')">管理 skill 仓库</Button>
-            <span class="config-note">leader 不能改自己的 skills；由 boss 在此选择。</span>
           </div>
         </section>
 
@@ -210,7 +209,7 @@ useEventListener(scroller, 'scroll', onScroll, { passive: true })
         </section>
 
         <section id="cfg-team" class="set-section">
-          <SectionHeader num="05" title="团队" description="niuma 的 skills 由 leader 决定；保存后热更，不重启 niuma。" />
+          <SectionHeader num="05" title="团队" />
           <ListRow v-for="member in niumaMembers" :key="member.id" variant="setting">
             <div class="switch-copy">
               <b>{{ member.name }}<span class="niuma-meta">{{ member.runtime }} · {{ member.role }} · {{ niumaStatusLabel(member.status) }}</span></b>
@@ -223,7 +222,6 @@ useEventListener(scroller, 'scroll', onScroll, { passive: true })
           </ListRow>
           <div class="config-actions-row">
             <Button size="sm" :on-click="openCreateNiuma">＋ 创建 niuma</Button>
-            <span class="config-note">创建时选择该 niuma 的 skills；之后可继续修改并热更。</span>
           </div>
         </section>
       </div>

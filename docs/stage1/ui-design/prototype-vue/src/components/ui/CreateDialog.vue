@@ -48,8 +48,7 @@ function submit() {
       </label>
       <div v-if="props.kind === 'leader'" class="create-skills">
         <div class="skill-picker-head">
-          <span class="field-label">Skills（默认选中，可增删）</span>
-          <span class="config-note">来自通用仓库</span>
+          <span class="field-label">Skills</span>
         </div>
         <div class="create-skill-list">
           <label v-for="skill in skillRepo" :key="skill.id" class="skill-picker-row" :class="{ disabled: !skill.enabled }">

@@ -344,7 +344,6 @@ onUnmounted(() => {
           <SectionHeader
             num="04"
             title="Skills 仓库"
-            description="通用仓库：人和 leader 共同管理；搜索、点进去编辑。"
           />
           <div class="set-body">
             <div class="skill-repo-toolbar">
@@ -374,9 +373,6 @@ onUnmounted(() => {
               </button>
               <div v-if="!filteredSkills.length" class="skill-repo-empty">没有匹配的 skill</div>
             </div>
-            <p class="config-note">
-              boss 可编辑/删除全部；leader 只能编辑自己创建的。删除后被引用的 agent 下次启动不再包含该 skill。
-            </p>
           </div>
         </section>
 
