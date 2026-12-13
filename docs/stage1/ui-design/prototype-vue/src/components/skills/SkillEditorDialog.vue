@@ -92,7 +92,7 @@ function insertMarkdown(prefix: string, suffix = '', placeholder = '文字') {
         </div>
         <div class="doc-summary">
           <span class="doc-label">描述</span>
-          <input v-model="description" class="doc-summary-input" placeholder="一句话说明" />
+          <input v-model="description" class="doc-summary-input" placeholder="描述" />
         </div>
         <div class="doc-content">
           <div class="md-bar">

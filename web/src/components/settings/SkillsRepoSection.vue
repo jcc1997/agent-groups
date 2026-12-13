@@ -283,7 +283,7 @@ function availabilityText(): string {
               <TextInput v-model="name" data-testid="skill-name-input" placeholder="例如：回归测试清单" />
             </Field>
           </div>
-          <Field label="一句话说明">
+          <Field label="描述">
             <TextInput v-model="description" data-testid="skill-description-input" placeholder="列表里展示的摘要（可留空）" />
           </Field>
 

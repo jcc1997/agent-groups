@@ -43,7 +43,7 @@
 - skills 是**建议和最佳实践**，不是硬规则；
 - 平台有**一个统一的 skill 仓库**（条目全局共享）；**leader 之间独立的是“已选 skills”，不是仓库**；
 - 人与 leader 共同管理：boss 可管理所有条目，leader 只能管理自己创建的条目（新增/修改/停用/删除）；
-- 每个 skill 至少包含：标识（slug，英文小写/连字符，如 `boss-in-sync`）、名称（中文展示名）、一句话说明、正文（Markdown，编辑/预览）、创建者、更新时间；
+- 每个 skill 至少包含：标识（slug，英文小写/连字符，如 `boss-in-sync`）、名称（中文展示名）、描述（description）、正文（Markdown，编辑/预览）、创建者、更新时间；
 - 仓库以“列表 + 基础搜索 + 点进详情编辑”呈现；删除不阻断，所有正在引用它的 agent 下次启动时不再包含；
 - **每个 leader 启用哪些 skill 由人独立配置**：boss 在 Leader 配置中从统一仓库选择（下文称该 agent 的“已选 skills”）；改 A 的已选集合不影响 B；
 - **niuma 的已选 skills 由 leader 在创建 niuma 时决定**：leader 从统一仓库选择；创建后 leader 仍可修改，并热更到该 niuma（不重启）；
