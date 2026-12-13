@@ -490,21 +490,21 @@ onMounted(async () => {
                 </SelectInput>
               </label>
             </div>
-            <div v-if="isDsh" class="form-grid ob-leader-grid ob-dsh-grid">
-              <label class="field">
-                <span class="field-label">模型</span>
-                <TextInput v-model="dshModel" data-testid="setup-model-input" placeholder="DSH 模型，例如 deepseek-v4" autocomplete="off" />
-              </label>
-              <label class="field">
-                <span class="field-label">Provider</span>
-                <TextInput v-model="dshProvider" data-testid="setup-provider-input" placeholder="Provider，例如 deepseek" autocomplete="off" />
-              </label>
-            </div>
-            <p v-if="dshIncomplete" class="ob-setup-warn" data-testid="setup-dsh-hint">DSH 需要模型与 Provider 才能创建/启动。</p>
             <p class="ob-slug-line">
               <b class="mono" data-testid="setup-leader-slug">{{ previewSlug || '创建时生成' }}</b>
               <span v-if="suggestionError" class="ob-setup-warn">{{ suggestionError }}</span>
             </p>
+            <div v-if="isDsh" class="form-grid ob-leader-grid ob-dsh-grid">
+              <label class="field">
+                <span class="field-label">模型</span>
+                <TextInput v-model="dshModel" data-testid="setup-model-input" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span class="field-label">Provider</span>
+                <TextInput v-model="dshProvider" data-testid="setup-provider-input" autocomplete="off" />
+              </label>
+            </div>
+            <p v-if="dshIncomplete" class="ob-setup-warn" data-testid="setup-dsh-hint">DSH 需要模型与 Provider 才能创建/启动。</p>
             <label class="field ob-prompt-field">
               <span class="field-label">Prompt</span>
               <Textarea v-model="prompt" rows="4" data-testid="setup-leader-prompt"></Textarea>
