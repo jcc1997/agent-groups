@@ -173,3 +173,71 @@ func TestSkillMCPToolsLeaderOnly(t *testing.T) {
 	_ = niumaToken
 	_ = shared.CodeToolForbidden
 }
+
+func TestSkillSlugRenameHTTP(t *testing.T) {
+	env := newTestEnv(t)
+
+	status, body := env.do(http.MethodPost, "/api/v1/skills", env.boss, map[string]any{
+		"slug": "hub-old", "name": "旧", "body": "# old\n",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create skill = %d %v", status, body)
+	}
+	if status, _ := env.do(http.MethodPost, "/api/v1/skills", env.boss, map[string]any{
+		"slug": "hub-taken", "name": "占用", "body": "b",
+	}); status != http.StatusOK {
+		t.Fatalf("create taken skill = %d", status)
+	}
+	// Leader selects the skill before rename; after rename both config and
+	// effective hydration must carry the new id.
+	status, body = env.do(http.MethodPost, "/api/v1/agents", env.boss, map[string]any{
+		"name": "周", "runtime": "fake", "skills": []string{"hub-old"},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create leader = %d %v", status, body)
+	}
+	leaderID := body["data"].(map[string]any)["agent"].(map[string]any)["id"].(string)
+
+	status, body = env.do(http.MethodPatch, "/api/v1/skills/hub-old", env.boss, map[string]any{
+		"slug": "hub-new", "name": "新",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("rename skill = %d %v", status, body)
+	}
+	skill := body["data"].(map[string]any)["skill"].(map[string]any)
+	if skill["id"] != "hub-new" || skill["name"] != "新" {
+		t.Fatalf("renamed skill = %v", skill)
+	}
+	if status, _ := env.do(http.MethodGet, "/api/v1/skills/hub-old", env.boss, nil); status != http.StatusNotFound {
+		t.Fatalf("old id GET = %d, want 404", status)
+	}
+	if status, _ := env.do(http.MethodGet, "/api/v1/skills/hub-new", env.boss, nil); status != http.StatusOK {
+		t.Fatalf("new id GET = %d, want 200", status)
+	}
+	status, body = env.do(http.MethodGet, "/api/v1/agents/"+leaderID, env.boss, nil)
+	if status != http.StatusOK {
+		t.Fatalf("leader detail = %d %v", status, body)
+	}
+	detail := body["data"].(map[string]any)
+	cfg := detail["config"].(map[string]any)
+	skills := cfg["skills"].([]any)
+	if len(skills) != 1 || skills[0] != "hub-new" {
+		t.Fatalf("leader config skills after rename = %v", skills)
+	}
+	effSkills := detail["effectiveConfig"].(map[string]any)["skills"].([]any)
+	if len(effSkills) != 1 || effSkills[0] != "hub-new" {
+		t.Fatalf("leader effective skills after rename = %v", effSkills)
+	}
+
+	// Duplicate / invalid slug -> CONFLICT / BAD_ARG.
+	if status, _ := env.do(http.MethodPatch, "/api/v1/skills/hub-new", env.boss, map[string]any{"slug": "hub-taken"}); status != http.StatusConflict {
+		t.Fatalf("duplicate rename = %d, want 409", status)
+	}
+	if status, _ := env.do(http.MethodPatch, "/api/v1/skills/hub-new", env.boss, map[string]any{"slug": "Bad Slug"}); status != http.StatusBadRequest {
+		t.Fatalf("invalid rename = %d, want 400", status)
+	}
+	// Boss auth still required.
+	if status, _ := env.do(http.MethodPatch, "/api/v1/skills/hub-new", "", map[string]any{"slug": "hub-anon"}); status != http.StatusUnauthorized {
+		t.Fatalf("unauthorized rename = %d, want 401", status)
+	}
+}

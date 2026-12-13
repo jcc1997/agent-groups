@@ -27,6 +27,8 @@ type SkillWriteInput struct {
 
 // SkillPatchInput is the partial update shape (nil = unchanged).
 type SkillPatchInput struct {
+	// Slug allows renaming the skill id (PK) from settings; empty/omitted = keep.
+	Slug            *string `json:"slug"`
 	Name            *string `json:"name"`
 	Description     *string `json:"description"`
 	Body            *string `json:"body"`
@@ -54,6 +56,7 @@ func registerSkillTools() {
 	registerTool("skill_update", "更新一个自己创建的技能（leader 专用）。", `{
 		"type":"object","properties":{
 			"id":{"type":"string"},
+			"slug":{"type":"string","description":"可选：重命名技能 id（slug），仅能改自己创建的技能"},
 			"name":{"type":"string"},
 			"description":{"type":"string"},
 			"body":{"type":"string"},
@@ -139,6 +142,8 @@ func (a *App) CreateRepoSkill(ctx context.Context, actorID, actorKind string, in
 }
 
 // UpdateRepoSkill applies a partial update with leader ownership enforcement.
+// When Slug changes it renames the PK, rewrites every agent config reference and
+// writes both skill.update and skill.rename audit rows in one transaction.
 func (a *App) UpdateRepoSkill(ctx context.Context, actorID, actorKind, id string, in SkillPatchInput) (shared.Skill, error) {
 	current, found, err := a.store.GetSkill(ctx, id)
 	if err != nil {
@@ -173,18 +178,122 @@ func (a *App) UpdateRepoSkill(ctx context.Context, actorID, actorKind, id string
 	if strings.TrimSpace(body) == "" {
 		return shared.Skill{}, shared.BadArg("body is required")
 	}
+	newID := id
+	renaming := false
+	if in.Slug != nil {
+		slug := strings.TrimSpace(*in.Slug)
+		if slug == "" {
+			return shared.Skill{}, shared.BadArg("slug must not be empty")
+		}
+		if !skillSlugRe.MatchString(slug) {
+			return shared.Skill{}, shared.BadArg("slug must match ^[a-z0-9]+(-[a-z0-9]+)*$")
+		}
+		if slug != id {
+			if _, exists, gerr := a.store.GetSkill(ctx, slug); gerr != nil {
+				return shared.Skill{}, internal(gerr)
+			} else if exists {
+				return shared.Skill{}, shared.Conflict("skill slug already exists: " + slug)
+			}
+			newID = slug
+			renaming = true
+		}
+	}
 	now := nowString()
-	detail, _ := json.Marshal(map[string]any{"name": name, "enabled": enabled, "defaultSelected": defaultSelected})
+	updateDetail, _ := json.Marshal(map[string]any{
+		"name": name, "enabled": enabled, "defaultSelected": defaultSelected,
+		"oldId": id, "newId": newID,
+	})
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
-		if err := q.UpdateSkill(ctx, id, name, description, body, defaultSelected, enabled, now); err != nil {
+		if renaming {
+			if err := q.RenameSkill(ctx, id, newID, now); err != nil {
+				return err
+			}
+			// Rewrite every agent_configs JSON skills entry oldID -> newID.
+			agentsList, lerr := q.ListAgents(ctx)
+			if lerr != nil {
+				return lerr
+			}
+			affected := 0
+			for _, agent := range agentsList {
+				before, cerr := q.GetAgentConfig(ctx, agent.ID)
+				if cerr != nil {
+					return cerr
+				}
+				after, changed, rerr := rewriteSkillRefs(before, id, newID)
+				if rerr != nil {
+					a.log.Warn("rewrite skill ref skipped invalid agent config", "agentId", agent.ID, "error", rerr)
+					continue
+				}
+				if !changed {
+					continue
+				}
+				if err := q.PutAgentConfig(ctx, agent.ID, string(after), "system", string(before), string(after), now); err != nil {
+					return err
+				}
+				affected++
+			}
+			renameDetail, _ := json.Marshal(map[string]any{
+				"oldId": id, "newId": newID, "affectedAgents": affected,
+			})
+			if err := q.InsertAudit(ctx, actorID, "skill.rename", newID, string(renameDetail), now); err != nil {
+				return err
+			}
+		}
+		if err := q.UpdateSkill(ctx, newID, name, description, body, defaultSelected, enabled, now); err != nil {
 			return err
 		}
-		return q.InsertAudit(ctx, actorID, "skill.update", id, string(detail), now)
+		return q.InsertAudit(ctx, actorID, "skill.update", newID, string(updateDetail), now)
 	})
 	if err != nil {
+		if e, ok := shared.AsError(err); ok {
+			return shared.Skill{}, e
+		}
+		if sqlite.IsUniqueViolation(err) {
+			return shared.Skill{}, shared.Conflict("skill slug already exists: " + newID)
+		}
 		return shared.Skill{}, internal(err)
 	}
-	return a.GetSkillRepo(ctx, id)
+	return a.GetSkillRepo(ctx, newID)
+}
+
+// rewriteSkillRefs replaces one id inside an agent config's skills array while
+// preserving every other JSON field (unknown/legacy keys included).
+func rewriteSkillRefs(configJSON []byte, oldID, newID string) ([]byte, bool, error) {
+	if len(configJSON) == 0 {
+		return configJSON, false, nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(configJSON, &obj); err != nil {
+		return configJSON, false, err
+	}
+	rawSkills, ok := obj["skills"]
+	if !ok {
+		return configJSON, false, nil
+	}
+	var ids []string
+	if err := json.Unmarshal(rawSkills, &ids); err != nil {
+		return configJSON, false, err
+	}
+	changed := false
+	for i, id := range ids {
+		if id == oldID {
+			ids[i] = newID
+			changed = true
+		}
+	}
+	if !changed {
+		return configJSON, false, nil
+	}
+	replacement, err := json.Marshal(ids)
+	if err != nil {
+		return configJSON, false, err
+	}
+	obj["skills"] = replacement
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return configJSON, false, err
+	}
+	return out, true, nil
 }
 
 // DeleteRepoSkill removes one entry (agents keep stale ids and skip them).

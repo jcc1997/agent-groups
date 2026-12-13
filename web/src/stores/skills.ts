@@ -97,6 +97,7 @@ export const useSkillsStore = defineStore('skills', () => {
     error.value = ''
     try {
       const skill = await updateSkill(id, patch)
+      if (skill.id !== id) skills.value = skills.value.filter((item) => item.id !== id)
       upsert(skill)
       available.value = true
       return skill

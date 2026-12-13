@@ -139,6 +139,17 @@ test('S1-UI skills repo editor and leader skill selection', async ({ page }) => 
   const createdRow = page.locator('[data-testid="skill-row"][data-skill-id="e2e-ui-skill"]');
   await expect(createdRow).toBeVisible({ timeout: 15_000 });
 
+  // Slug (skill id) can be renamed from the editor.
+  await createdRow.click();
+  await expect(page.getByTestId('skill-slug-input')).toHaveValue('e2e-ui-skill');
+  await page.getByTestId('skill-slug-input').fill('e2e-ui-skill-renamed');
+  await page.getByTestId('skill-save').click();
+  const renamedRow = page.locator('[data-testid="skill-row"][data-skill-id="e2e-ui-skill-renamed"]');
+  await expect(renamedRow).toBeVisible({ timeout: 15_000 });
+  const renamed = await apiFetch(hub, '/api/v1/skills/e2e-ui-skill-renamed');
+  expect(renamed.status).toBe(200);
+  expect(renamed.body.data.skill.id).toBe('e2e-ui-skill-renamed');
+
   // Leader config: boss toggles this leader's skill set from the shared repo.
   await page.getByRole('link', { name: 'Leader' }).click();
   await page.locator(`[data-testid="leader-row"][data-agent-id="${leader.agentId}"]`).click();

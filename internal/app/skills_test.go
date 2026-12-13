@@ -321,3 +321,131 @@ func TestNiumaSkillsHotReloadKeepsSession(t *testing.T) {
 		t.Fatalf("leader must not be hot reloaded")
 	}
 }
+
+func stringPtrTest(v string) *string { return &v }
+
+func TestSkillSlugRenameUpdatesAgentConfigsAndAudit(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	leader1, _, _ := env.createLeader("leader-1")
+	leader2, _, _ := env.createLeader("leader-2")
+	created, err := env.app.CreateRepoSkill(ctx, "boss", "boss", SkillWriteInput{
+		Slug: "old-style", Name: "旧风格", Description: "desc", Body: "# 旧风格\n- body\n",
+	})
+	if err != nil {
+		t.Fatalf("create skill: %v", err)
+	}
+	if _, err := env.app.CreateRepoSkill(ctx, "boss", "boss", SkillWriteInput{
+		Slug: "taken-style", Name: "占用", Body: "b",
+	}); err != nil {
+		t.Fatalf("create taken skill: %v", err)
+	}
+	niumaID, _, _ := env.spawnWorker(leader1, map[string]any{"name": "开发", "skills": []string{"old-style"}})
+	for _, agentID := range []string{leader1, leader2, niumaID} {
+		if _, err := env.app.UpdateAgentConfig(ctx, agentID, []byte(`{"skills":["old-style"]}`)); err != nil {
+			t.Fatalf("assign skill to %s: %v", agentID, err)
+		}
+	}
+
+	renamed, err := env.app.UpdateRepoSkill(ctx, "boss", "boss", "old-style", SkillPatchInput{
+		Slug: stringPtrTest("new-style"), Name: stringPtrTest("新风格"),
+	})
+	if err != nil {
+		t.Fatalf("rename skill: %v", err)
+	}
+	if renamed.ID != "new-style" || renamed.Name != "新风格" || renamed.Body != created.Body || !renamed.Enabled {
+		t.Fatalf("renamed skill = %+v", renamed)
+	}
+	if _, err := env.app.GetSkillRepo(ctx, "old-style"); err == nil {
+		t.Fatalf("old skill id still resolvable")
+	}
+	if got, err := env.app.GetSkillRepo(ctx, "new-style"); err != nil || got.ID != "new-style" {
+		t.Fatalf("new skill id = %+v err=%v", got, err)
+	}
+
+	// Every referencing agent config was rewritten in place.
+	for _, agentID := range []string{leader1, leader2, niumaID} {
+		raw, err := env.store.GetAgentConfig(ctx, agentID)
+		if err != nil {
+			t.Fatalf("agent config %s: %v", agentID, err)
+		}
+		var cfg struct {
+			Skills []string `json:"skills"`
+		}
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			t.Fatalf("decode config %s: %v", agentID, err)
+		}
+		if len(cfg.Skills) != 1 || cfg.Skills[0] != "new-style" {
+			t.Fatalf("agent %s skills = %v, want [new-style]", agentID, cfg.Skills)
+		}
+	}
+	// Effective hydrate + prompt-relevant content follow the new id.
+	detail, err := env.app.GetAgentDetail(ctx, leader1)
+	if err != nil {
+		t.Fatalf("leader detail: %v", err)
+	}
+	if got := appSkillIDs(t, detail.EffectiveConfig); len(got) != 1 || got[0] != "new-style" {
+		t.Fatalf("effective skills after rename = %v", got)
+	}
+	// Config audits were written for the rewritten agents (changed_by=system).
+	var configAudits int
+	if err := env.db.QueryRow(`SELECT count(*) FROM agent_config_audits WHERE changed_by = 'system' AND after LIKE '%new-style%'`).Scan(&configAudits); err != nil {
+		t.Fatalf("config audit query: %v", err)
+	}
+	if configAudits < 3 {
+		t.Fatalf("config audits after rename = %d, want >=3", configAudits)
+	}
+	// skill.rename + skill.update audit rows (old/new captured).
+	var renameDetail string
+	if err := env.db.QueryRow(`SELECT detail FROM audit_log WHERE action = 'skill.rename' AND target = 'new-style'`).Scan(&renameDetail); err != nil {
+		t.Fatalf("skill.rename audit: %v", err)
+	}
+	if !strings.Contains(renameDetail, `"oldId":"old-style"`) || !strings.Contains(renameDetail, `"newId":"new-style"`) || !strings.Contains(renameDetail, `"affectedAgents":3`) {
+		t.Fatalf("skill.rename detail = %s", renameDetail)
+	}
+	var updateCount int
+	if err := env.db.QueryRow(`SELECT count(*) FROM audit_log WHERE action = 'skill.update' AND target = 'new-style'`).Scan(&updateCount); err != nil || updateCount == 0 {
+		t.Fatalf("skill.update audit after rename = %d err=%v", updateCount, err)
+	}
+
+	// Duplicate / invalid / empty slugs fail without touching data.
+	if _, err := env.app.UpdateRepoSkill(ctx, "boss", "boss", "new-style", SkillPatchInput{Slug: stringPtrTest("taken-style")}); err == nil {
+		t.Fatalf("duplicate rename must conflict")
+	}
+	if _, err := env.app.UpdateRepoSkill(ctx, "boss", "boss", "new-style", SkillPatchInput{Slug: stringPtrTest("Bad Slug")}); err == nil {
+		t.Fatalf("invalid slug must be rejected")
+	}
+	if _, err := env.app.UpdateRepoSkill(ctx, "boss", "boss", "new-style", SkillPatchInput{Slug: stringPtrTest("")}); err == nil {
+		t.Fatalf("empty slug must be rejected")
+	}
+	// Same slug is a normal update (no rename).
+	if _, err := env.app.UpdateRepoSkill(ctx, "boss", "boss", "new-style", SkillPatchInput{Slug: stringPtrTest("new-style"), Name: stringPtrTest("新风格 v2")}); err != nil {
+		t.Fatalf("same-slug update: %v", err)
+	}
+
+	// Leader MCP parity: own skill rename allowed, foreign/niuma forbidden.
+	if _, toolErr := env.callTool(leader1, "skill_create", map[string]any{
+		"slug": "leader-old", "name": "Leader 技能", "body": "# leader\n- own\n",
+	}); toolErr != nil {
+		t.Fatalf("leader skill_create: %v", toolErr)
+	}
+	updated, toolErr := env.callTool(leader1, "skill_update", map[string]any{
+		"id": "leader-old", "slug": "leader-new",
+	})
+	if toolErr != nil {
+		t.Fatalf("leader skill_update rename: %v", toolErr)
+	}
+	if updated.(map[string]any)["skill"].(map[string]any)["id"] != "leader-new" {
+		t.Fatalf("leader rename result = %v", updated)
+	}
+	if _, toolErr := env.callTool(leader2, "skill_update", map[string]any{
+		"id": "leader-new", "slug": "leader-stolen",
+	}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
+		t.Fatalf("foreign leader rename: want TOOL_FORBIDDEN, got %v", toolErr)
+	}
+	if _, toolErr := env.callTool(niumaID, "skill_update", map[string]any{
+		"id": "new-style", "slug": "niuma-rename",
+	}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
+		t.Fatalf("niuma skill_update: want TOOL_FORBIDDEN, got %v", toolErr)
+	}
+}

@@ -52,7 +52,7 @@ sequenceDiagram
 
 | 步骤 | 位置 | 说明 |
 |---|---|---|
-| 仓库 CRUD | `hub.handle*Skill` → `app.CreateRepoSkill/UpdateRepoSkill/DeleteRepoSkill/ListSkillsRepo/GetSkillRepo` | slug 正则、name/body 必填、重复 409；写 `skills` + `audit_log`；boss 可改所有 |
+| 仓库 CRUD | `hub.handle*Skill` → `app.CreateRepoSkill/UpdateRepoSkill/DeleteRepoSkill/ListSkillsRepo/GetSkillRepo` | slug 正则、name/body 必填、重复 409；PATCH `{slug}` 可重命名 id（同步 agent 配置引用 + `skill.rename` 审计）；写 `skills` + `audit_log`；boss 可改所有 |
 | leader 工具 | `internal/app/skills.go:registerSkillTools` → `toolSkill*` | `skill_list`（紧凑）/`skill_get`（全量）/`skill_create/update/delete`；仅 leader；只能改自己创建的 |
 | 选择校验 | `app.validateSkillSelection` | 未知/停用 → `BAD_ARG`；PATCH 仅请求含 `skills` 时校验 |
 | 默认选择 | `app.defaultSkillSelection` | 新建 leader 未传 skills 时取 `default_selected=1 AND enabled=1` |
@@ -96,6 +96,7 @@ sequenceDiagram
 | 情况 | 行为 |
 |---|---|
 | slug 非法/重复 | `BAD_ARG`/`CONFLICT` |
+| slug 重命名 | 同步所有 `agent_configs.config.skills` old→new；旧 id 404，新 id 生效 |
 | 未知/停用 skill 被新选择 | `BAD_ARG` |
 | 删除被引用 skill | 允许；config 保留 stale id，effective/prompt 跳过 |
 | niuma 热更 stop/start 失败 | config 已保存；`hotReloaded=false` + `warning`，下一次启动生效 |

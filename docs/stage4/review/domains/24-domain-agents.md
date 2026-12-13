@@ -182,7 +182,7 @@ stateDiagram-v2
 
 - 表：`skills(id PK, name, description, body, created_by, created_by_kind, default_selected, enabled, created_at, updated_at)`；`schema_v4.sql`、`LatestVersion=4`；
 - seed：fresh DB 到 v4 后从 `agents.BuiltinSkills`/`SkillContent` 写 8 条平台 skill；`platformSkillNames` 给中文 name（平台模型、老板对齐、团队交付、任务执行、Git 工作流、需求设计、团队角色、评审实践），id 保持 slug；默认选中 5 条；对旧数据中 `created_by_kind='platform' AND name=id` 的行做幂等修复，boss 改名不覆盖；
-- boss HTTP：`GET /api/v1/skills?q=&includeDisabled=`、`POST /skills`、`GET|PATCH|DELETE /skills/{id}`；slug 正则 `^[a-z0-9]+(-[a-z0-9]+)*$`、name/body 必填、重复 409；
+- boss HTTP：`GET /api/v1/skills?q=&includeDisabled=`、`POST /skills`、`GET|PATCH|DELETE /skills/{id}`；slug 正则 `^[a-z0-9]+(-[a-z0-9]+)*$`、name/body 必填、重复 409；PATCH `{slug}` 可重命名 id，事务内同步 agent 配置引用 + `skill.rename` 审计；
 - leader MCP：`skill_list`（紧凑：id/name/enabled/defaultSelected，适配 1KB inline 上限）、`skill_get{id}`（全量）、`skill_create`、`skill_update`、`skill_delete`；leader 只能改/删 `created_by_kind=leader && created_by=自己`，niuma 调用 → `TOOL_FORBIDDEN`；工具面 56→61；
 - 删除为硬删除，不级联 agent config；audit 写 `skill.create|update|delete`（actor boss/leader id）。
 

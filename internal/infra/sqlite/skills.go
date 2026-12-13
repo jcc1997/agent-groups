@@ -107,6 +107,13 @@ func (c *conn) UpdateSkill(ctx context.Context, id, name, description, body stri
 	return err
 }
 
+// RenameSkill changes the primary key (slug) of one entry; callers rewrite
+// agent_configs references in the same transaction.
+func (c *conn) RenameSkill(ctx context.Context, oldID, newID, updatedAt string) error {
+	_, err := c.exec(ctx, `UPDATE skills SET id = ?, updated_at = ? WHERE id = ?`, newID, updatedAt, oldID)
+	return err
+}
+
 // DeleteSkill removes one entry (agents referencing it skip it on resolution).
 func (c *conn) DeleteSkill(ctx context.Context, id string) error {
 	_, err := c.exec(ctx, `DELETE FROM skills WHERE id = ?`, id)

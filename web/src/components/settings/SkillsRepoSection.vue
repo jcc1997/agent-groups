@@ -48,7 +48,7 @@ const canSave = computed(
     !store.saving &&
     Boolean(name.value.trim()) &&
     Boolean(body.value.trim()) &&
-    (creating.value ? isValidSkillSlug(slug.value) : true),
+    isValidSkillSlug(slug.value),
 )
 
 function resetForm(): void {
@@ -123,7 +123,7 @@ async function save(): Promise<void> {
     formError.value = '请填写正文（Markdown）。'
     return
   }
-  if (creating.value && !isValidSkillSlug(slug.value)) {
+  if (!isValidSkillSlug(slug.value)) {
     formError.value = 'slug 只允许小写字母/数字/连字符，例如 my-skill。'
     return
   }
@@ -190,18 +190,15 @@ function availabilityText(): string {
 
 <template>
   <div class="skills-repo" data-testid="skills-repo">
-    <header class="skills-repo-head">
-      <div>
-        <div class="kicker">共享技能仓库</div>
-        <h3 class="skills-repo-title">Skills 仓库</h3>
-      </div>
+    <div class="skills-repo-toolbar">
+      <span></span>
       <div class="skills-repo-actions">
         <Button size="sm" data-testid="skills-refresh" :loading="store.loading" :on-click="retryLoad">刷新</Button>
         <Button size="sm" variant="solid" data-testid="skills-add" :disabled="store.available === false" :on-click="startCreate">
           ＋ 新建 skill
         </Button>
       </div>
-    </header>
+    </div>
 
     <ErrorBanner
       v-if="store.available === false || store.error"
@@ -279,8 +276,8 @@ function availabilityText(): string {
           </div>
 
           <div class="form-grid">
-            <Field label="slug" hint="仅新建可填：小写字母/数字/连字符（作为 skill id）。">
-              <TextInput v-model="slug" class="mono" data-testid="skill-slug-input" :disabled="!creating" placeholder="my-skill" autocomplete="off" />
+            <Field label="slug">
+              <TextInput v-model="slug" class="mono" data-testid="skill-slug-input" placeholder="my-skill" autocomplete="off" />
             </Field>
             <Field label="名称">
               <TextInput v-model="name" data-testid="skill-name-input" placeholder="例如：回归测试清单" />
@@ -352,14 +349,16 @@ function availabilityText(): string {
 
 <style scoped>
 .skills-repo { display: grid; gap: var(--space-3); }
-.skills-repo-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); }
-.skills-repo-title { font-family: var(--serif); font-size: 20px; font-weight: 500; margin-top: var(--space-1); }
-.skills-repo-note { margin-top: var(--space-1); font-size: 10.5px; color: var(--muted); line-height: 1.6; max-width: 560px; }
+.skills-repo-toolbar { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-4); }
 .skills-repo-actions { display: flex; gap: var(--space-1-5); flex: 0 0 auto; }
-.skills-repo-body { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: var(--space-4); align-items: start; }
-.skills-repo-list-pane { display: grid; gap: var(--space-2); min-width: 0; }
+.skills-repo-body { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: var(--space-4); align-items: stretch; height: min(640px, calc(100vh - 300px)); min-height: 480px; }
+.skills-repo-list-pane { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--space-2); min-width: 0; min-height: 0; }
 .skills-search-field { gap: var(--space-1); }
-.skills-list { display: grid; gap: var(--space-1); }
+.skills-list { display: grid; gap: var(--space-1); align-content: start; overflow-y: scroll; min-height: 0; padding-right: var(--space-1); scrollbar-width: auto; scrollbar-color: var(--hair-strong) var(--sheet-2); }
+.skills-list::-webkit-scrollbar { width: 8px; }
+.skills-list::-webkit-scrollbar-track { background: transparent; }
+.skills-list::-webkit-scrollbar-thumb { background: var(--hair-strong); border-radius: 4px; }
+.skills-list::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 .skill-list-row { display: flex; align-items: flex-start; gap: var(--space-2); width: 100%; text-align: left; border: 1px solid var(--hair); border-radius: 8px; background: var(--sheet); padding: var(--space-2); color: var(--ink); }
 .skill-list-row:hover { border-color: var(--hair-strong); }
 .skill-list-row.active { border-color: var(--copper); background: var(--sheet-2); }
@@ -371,8 +370,9 @@ function availabilityText(): string {
 .skill-list-meta { font-size: 8px; color: var(--muted); white-space: nowrap; }
 .skill-flag { font-size: 8px; }
 .skill-flag--off { color: var(--amber); }
-.skills-repo-editor-pane { min-width: 0; border-left: 1px solid var(--hair); padding-left: var(--space-4); }
-.skill-editor { display: grid; gap: var(--space-2-5); }
+.skills-repo-editor-pane { min-width: 0; height: 100%; min-height: 0; overflow-y: auto; border-left: 1px solid var(--hair); padding-left: var(--space-4); }
+.skill-editor { display: grid; gap: var(--space-2-5); align-content: start; }
+.skill-editor .form-grid { align-items: start; }
 .skill-editor-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
 .skill-editor-title { font-family: var(--serif); font-size: 19px; font-weight: 500; margin-top: var(--space-1); }
 .skill-editor-flags { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; }
@@ -400,7 +400,9 @@ function availabilityText(): string {
 .skill-editor-actions { display: flex; align-items: center; gap: var(--space-1-5); }
 .skills-editor-spacer { flex: 1; }
 @media (max-width: 900px) {
-  .skills-repo-body { grid-template-columns: 1fr; }
+  .skills-repo-body { grid-template-columns: 1fr; height: auto; min-height: 0; }
+  .skills-list { max-height: 360px; }
+  .skills-repo-editor-pane { height: auto; overflow: visible; }
   .skills-repo-editor-pane { border-left: 0; border-top: 1px solid var(--hair); padding-left: 0; padding-top: var(--space-3); }
 }
 </style>

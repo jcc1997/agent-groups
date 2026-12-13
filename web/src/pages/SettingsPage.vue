@@ -287,7 +287,7 @@ async function saveSettings(): Promise<void> {
         </section>
 
         <section id="set-skills" class="set-section">
-          <SectionHeader num="04" title="Skills 仓库" description="共享技能仓库：boss 维护条目，leader/niuma 只勾选启用项。" />
+          <SectionHeader num="04" title="Skills 仓库" />
           <div class="set-body">
             <SkillsRepoSection />
           </div>
