@@ -162,7 +162,7 @@ h1, h2, h3, p { margin: 0; }
 .config-sub { color: var(--muted); font-size: 11px; margin-top: var(--space-0-75); }
 .config-actions { margin-left: auto; display: flex; gap: var(--space-1-75); }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3-5) var(--space-4-5); }
-.field { display: grid; gap: var(--space-1-25); }
+.field { display: grid; gap: var(--space-1-25); min-width: 0; }
 .field-label { font-size: 11px; color: var(--muted); }
 .input, .select, .textarea { width: 100%; border: 1px solid var(--hair-strong); background: var(--paper); border-radius: 6px; padding: var(--space-2-25) var(--space-2-5); outline: none; font-size: 12.5px; }
 .input:focus, .select:focus, .textarea:focus { border-color: var(--copper); box-shadow: 0 0 0 3px rgba(160,78,44,.12); }
@@ -334,6 +334,9 @@ h1, h2, h3, p { margin: 0; }
 .ob-git input { margin: 0; }
 .ob-setup .field { gap: var(--space-1-5); }
 .ob-setup .field > .field-label { margin-bottom: 0; }
+.ob-leader-grid { align-items: start; }
+.ob-slug-line { margin-top: var(--space-2-5); line-height: 1.6; white-space: normal; overflow-wrap: anywhere; }
+.ob-prompt-field { margin-top: var(--space-2); border-top: 1px solid var(--hair); padding-top: var(--space-3-5); }
 .ob-setup .textarea { min-height: 92px; resize: vertical; }
 .ob-name-row { display: flex; align-items: center; gap: var(--space-2); }
 .ob-name-row .input { flex: 1; min-width: 0; }

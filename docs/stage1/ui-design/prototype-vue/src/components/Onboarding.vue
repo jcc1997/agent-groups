@@ -271,14 +271,13 @@ function createLeaderAndContinue(): void {
               <span class="kicker">创建第一个 leader</span>
               <span class="ob-setup-meta">可跳过</span>
             </div>
-            <div class="form-grid">
-              <label class="field ob-name-field">
+            <div class="form-grid ob-leader-grid">
+              <label class="field">
                 <span class="field-label">名称</span>
                 <span class="ob-name-row">
                   <input v-model="leaderName" class="input" maxlength="120" placeholder="留空自动生成名字" autocomplete="off" />
                   <button class="btn btn-sm ob-refresh" type="button" title="重新生成名称" @click="regenerateName">↻</button>
                 </span>
-                <span class="ob-setup-meta">slug：<span class="mono">{{ leaderSlug }}</span>；刷新会同时重生成 slug 和展示名</span>
               </label>
               <label class="field">
                 <span class="field-label">Runtime</span>
@@ -289,7 +288,10 @@ function createLeaderAndContinue(): void {
                 </select>
               </label>
             </div>
-            <label class="field">
+            <p class="ob-setup-meta ob-slug-line">
+              slug：<span class="mono">{{ leaderSlug }}</span>；刷新会同时重生成 slug 和展示名
+            </p>
+            <label class="field ob-prompt-field">
               <span class="field-label">Prompt（默认已填）</span>
               <textarea v-model="leaderPrompt" class="textarea" rows="4"></textarea>
             </label>
