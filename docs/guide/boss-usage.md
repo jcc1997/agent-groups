@@ -28,6 +28,7 @@
 
 ## 2.2 Leader 配置
 
+- 首次 setup：4 步介绍 → runtime 检测 → 可选创建首个 leader（名称/refresh、默认 prompt、runtime）→ 可选创建首个项目（默认名 + 自动 git）；全部可跳过。
 - Leader 配置页（5 个分区）：基础（runtime/模型/工作语言/默认项目）、提示词、Skills（从设置 → Skills 仓库选择；leader 之间互不影响）、工具与权限（含 max_niuma）、团队；
 - 保存后下一次对话生效；配置变更有审计记录，可在 API `GET /agents/{id}/config/audits` 查看并回滚。
 

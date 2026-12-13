@@ -8,7 +8,7 @@
 
 - **文档**：`docs/stage4/review/` 24 篇均已对齐 `1ffed9a`；D2/D3/D4/D5 已追加 **As-built 增补**（实现与设计差异以增补为准）；`docs/stage4/remediation/`（audit ×3、gap-register、obs-shape、real-smoke）是整改证据层；`docs/guide/` 内容已更新到 team/workspace/config/obs，但仍缺版本头。
 - **单元测试**：37 个 Go `*_test.go`（2 个纯 helper）＋ 1 个 DSH 插件 JS 协议测试；**165 个 Go 测试函数 + 1 个 TestMain**；新增 team/workspace/hardening/obs/maintenance/B7 单测；真机集成测试默认 skip。
-- **E2E**：17 个 spec 文件 / **19 个用例** = E1–E10 + T1（内嵌 SPA）+ T2（团队 API）+ T2-UI（团队 UI）+ T3（v1→v4 迁移）+ T4-OBS（trace/turn/metrics）+ T4-ADMIN（需求 admin/配置回滚/FTS）+ S1（Skills API + UI）+ T6（agent slug/name）；`test/e2e/test-results/.last-run.json` = passed。
+- **E2E**：17 个 spec 文件 / **19 个用例** = E1–E10 + T1（内嵌 SPA）+ T2（团队 API）+ T2-UI（团队 UI）+ T3（v1→v4 迁移）+ T4-OBS（trace/turn/metrics）+ T4-ADMIN（需求 admin/配置回滚/FTS）+ S1（Skills API + UI）+ T6（agent slug/name）；E1 走 6 步 setup（介绍 → leader → project）；`test/e2e/test-results/.last-run.json` = passed。
 - **门禁**：本地 `make check`（gofmt/vet + `go test ./...` + 前端 typecheck）与 `make e2e`（build + Playwright）；**无远端 CI runner**；`-race` 未进门禁（仅 README 手工记录）。
 
 ## 1. 文档体系
@@ -100,7 +100,7 @@
 
 ### 3.3 E2E 结构与断言覆盖（17 spec / 19 用例）
 
-`test/e2e/` 由 `global-setup.mjs` 启动真实 hub 单二进制（临时数据目录、`AG_E2E_FAKE_RUNTIME=1 AG_FAKE_DOCKER=1`），Playwright `webServer` 启动 Vite dev（5273）并代理到 `E2E_HUB_PORT`（默认 45990）；`workers: 1` 顺序执行（文件名 01→17）。S1 覆盖 skills 仓库 API/UI、leader/niuma 选择独立、热更与删除跳过；T6 覆盖 slug id / 展示名生成与改名。
+`test/e2e/` 由 `global-setup.mjs` 启动真实 hub 单二进制（临时数据目录、`AG_E2E_FAKE_RUNTIME=1 AG_FAKE_DOCKER=1`），Playwright `webServer` 启动 Vite dev（5273）并代理到 `E2E_HUB_PORT`（默认 45990）；`workers: 1` 顺序执行（文件名 01→17）。S1 覆盖 skills 仓库 API/UI、leader/niuma 选择独立、热更与删除跳过；T6 覆盖 slug id / 展示名生成与改名；E1 覆盖 01–04 介绍 → 05 创建 leader → 06 创建首项目。
 
 | 文件 | 用例 | 路径 | 核心断言 |
 |---|---|---|---|

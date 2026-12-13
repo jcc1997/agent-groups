@@ -20,6 +20,14 @@ type Config struct {
 	Delivery Delivery `toml:"delivery" json:"delivery"`
 	Tmp      Tmp      `toml:"tmp" json:"tmp"`
 	Autogit  Autogit  `toml:"autogit" json:"autogit"`
+	// Onboarding is the first-run setup completion flag (Stage 4 onboarding v2).
+	Onboarding Onboarding `toml:"onboarding" json:"onboarding"`
+}
+
+// Onboarding holds first-run setup state; the flag is written by the UI via
+// PATCH /api/v1/settings and surfaced by GET /api/v1/meta.
+type Onboarding struct {
+	Completed bool `toml:"completed" json:"completed"`
 }
 
 // Tmp holds tool-output tmp directory retention (D3 §5 tmp.*).
@@ -71,10 +79,11 @@ func Default() Config {
 			RetentionDays: 7,
 			MaxTotalMB:    500,
 		},
-		MCP:      MCP{ToolTimeoutMs: 30000},
-		Delivery: Delivery{WindowMs: 1000, BatchLimit: 20, RetryMax: 3, RetryBackoffMs: 200},
-		Tmp:      Tmp{RetentionDays: 7, MaxPerAgentMB: 200},
-		Autogit:  Autogit{Enabled: true, DebounceMs: 5000},
+		MCP:        MCP{ToolTimeoutMs: 30000},
+		Delivery:   Delivery{WindowMs: 1000, BatchLimit: 20, RetryMax: 3, RetryBackoffMs: 200},
+		Tmp:        Tmp{RetentionDays: 7, MaxPerAgentMB: 200},
+		Autogit:    Autogit{Enabled: true, DebounceMs: 5000},
+		Onboarding: Onboarding{Completed: false},
 	}
 }
 
@@ -108,6 +117,9 @@ max_per_agent_mb = 200
 [autogit]
 enabled = true
 debounce_ms = 5000
+
+[onboarding]
+completed = false
 `
 
 // WriteDefault writes the default config template to path (0600).

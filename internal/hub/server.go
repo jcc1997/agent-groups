@@ -82,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 
 	// Boss API (boss token).
 	mux.Handle("GET /api/v1/meta", s.requireBoss(http.HandlerFunc(s.handleMeta)))
+	mux.Handle("GET /api/v1/agents/name-suggestion", s.requireBoss(http.HandlerFunc(s.handleNameSuggestion)))
 	mux.Handle("GET /api/v1/agents", s.requireBoss(http.HandlerFunc(s.handleListAgents)))
 	mux.Handle("POST /api/v1/agents", s.requireBoss(http.HandlerFunc(s.handleCreateAgent)))
 	mux.Handle("GET /api/v1/agents/{id}", s.requireBoss(http.HandlerFunc(s.handleGetAgent)))
@@ -101,6 +102,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/todos", s.requireBoss(http.HandlerFunc(s.handleListTodos)))
 
 	// Boss read APIs + settings/token (M4).
+	mux.Handle("POST /api/v1/projects", s.requireBoss(http.HandlerFunc(s.handleCreateProject)))
 	mux.Handle("GET /api/v1/projects", s.requireBoss(http.HandlerFunc(s.handleListProjects)))
 	mux.Handle("GET /api/v1/projects/{id}", s.requireBoss(http.HandlerFunc(s.handleGetProject)))
 	mux.Handle("GET /api/v1/projects/{id}/knowledge/tree", s.requireBoss(http.HandlerFunc(s.handleKnowledgeTree)))

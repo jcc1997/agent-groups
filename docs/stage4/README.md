@@ -12,7 +12,7 @@
 | M4 | 项目/需求/任务/知识库/白板/容器 + Codex/Claude/Pi adapter（DSH/Claude/Codex 真机单回合 smoke PASS；Pi 待凭据） | ✅ 2026-12-09 |
 | M5 | 会议 + 自动 git + tmp 输出策略 + SPA 内嵌 + 设置收尾（E2E E6–E10 绿） | ✅ 2026-12-09 |
 
-当前质量门槛：`make check`（gofmt/vet/单元/前端 typecheck）绿；`make e2e` **19 个用例全绿**（E1–E10 + T1–T4 + S1 + T6，含 Skills v2 与 agent slug/name）→ ready to review。
+当前质量门槛：`make check`（gofmt/vet/单元/前端 typecheck）绿；`make e2e` **19 个用例全绿**（E1–E10 + T1–T4 + S1 + T6，含 6 步 setup、Skills v2 与 agent slug/name）→ ready to review。
 
 里程碑记录：
 

@@ -542,3 +542,9 @@ cache/
 - `agents.id` = slug（`adjective-noun`，如 `brave-otter`；MVP `compadre` 词表移植到 Go `internal/platform/names`）；全局唯一、不可变，用于 URL/API/文件目录/外键；
 - `agents.name` = 展示名（如 `Brave Otter`），可由人 PATCH 修改；创建时留空则从 slug 派生 title-case；
 - 无 schema 变更；`id` 仍是主键，外键值自然变为 slug；旧测试数据已清空，不做旧 id 迁移。
+
+### 7.8 Setup 状态 As-built（2026-12-13）
+
+- config.toml 新增 `[onboarding] completed = false`；设置 PATCH 深合并持久化；无 DB schema 变更；
+- 首次 setup 完成/跳过写 `onboarding.completed=true`；App boot 用 `/meta.onboardingCompleted` 判断是否强制进入 `/setup`（零数据但已完成时进入空 Leader 页）；
+- 首个项目由 boss `POST /api/v1/projects` 创建，复用 `ensureProjectRepo` 与 `project.create` 审计；项目 id 仍 `proj_*`。

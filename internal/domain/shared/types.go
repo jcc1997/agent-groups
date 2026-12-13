@@ -195,6 +195,13 @@ type Skill struct {
 	UpdatedAt       string `json:"updatedAt"`
 }
 
+// SuggestedName is GET /api/v1/agents/name-suggestion (onboarding setup v2):
+// slug is the would-be agent id, name its title-cased display form.
+type SuggestedName struct {
+	Slug string `json:"slug"`
+	Name string `json:"name"`
+}
+
 // ConfigAudit is one agent-config change record (agent_config_audits; N16).
 type ConfigAudit struct {
 	ID        string          `json:"id"`
@@ -579,6 +586,8 @@ type MetaOutput struct {
 	StartedAt       string            `json:"started_at"`
 	Runtimes        RuntimeDetection  `json:"runtimes"`
 	Obs             ObsMeta           `json:"obs"`
+	// OnboardingCompleted mirrors config [onboarding].completed for first-run UI.
+	OnboardingCompleted bool `json:"onboardingCompleted"`
 }
 
 // AcceptanceSubmitInput is the acceptance_submit tool arguments (D3 §2.4).

@@ -144,6 +144,11 @@ function normalizeMeta(payload: unknown): MetaInfo {
     logDir: pickString(data, 'logDir', 'log_dir'),
     logs: normalizeLogs(pick(data, 'logs')),
     runtimes,
+    // GET /meta gains onboardingCompleted (task-32); tolerate nested shapes.
+    onboardingCompleted:
+      pick(data, 'onboardingCompleted', 'onboarding_completed') === true ||
+      asRecord(pick(data, 'onboarding')).completed === true ||
+      pick(asRecord(pick(data, 'onboarding')), 'completed', 'onboardingCompleted') === true,
   }
 }
 

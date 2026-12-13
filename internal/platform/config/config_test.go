@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -89,5 +90,35 @@ func TestValidateRejectsBadValues(t *testing.T) {
 				t.Fatalf("Validate() = nil, want error")
 			}
 		})
+	}
+}
+
+func TestOnboardingDefaultsAndPersistence(t *testing.T) {
+	if Default().Onboarding.Completed {
+		t.Fatalf("onboarding must default to false")
+	}
+	if !strings.Contains(DefaultTOML, "[onboarding]") || !strings.Contains(DefaultTOML, "completed = false") {
+		t.Fatalf("DefaultTOML missing [onboarding] block")
+	}
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := WriteDefault(path); err != nil {
+		t.Fatalf("WriteDefault: %v", err)
+	}
+	loaded, _, err := Load(path)
+	if err != nil || loaded.Onboarding.Completed {
+		t.Fatalf("loaded default onboarding = %+v err=%v", loaded.Onboarding, err)
+	}
+	// Save + reload persists onboarding completion and the auto-git switch.
+	loaded.Onboarding.Completed = true
+	loaded.Autogit.Enabled = false
+	if err := Save(path, loaded); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	reloaded, unknown, err := Load(path)
+	if err != nil || len(unknown) != 0 {
+		t.Fatalf("reload: err=%v unknown=%v", err, unknown)
+	}
+	if !reloaded.Onboarding.Completed || reloaded.Autogit.Enabled {
+		t.Fatalf("reloaded config = onboarding:%+v autogit:%+v", reloaded.Onboarding, reloaded.Autogit)
 	}
 }

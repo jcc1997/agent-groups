@@ -6,7 +6,7 @@
 
 ## 1. config（`internal/platform/config`）
 
-- `Config` 结构：`[server] host/port`、`[obs] enabled/log_level/retention_days/max_total_mb`、`[mcp] tool_timeout_ms`、`[autogit] enabled/debounce_ms`；`Default()`、`DefaultTOML`、`Load()`（缺字段用默认值、未知字段返回给调用方警告）、`Validate()`；
+- `Config` 结构：`[server] host/port`、`[obs] enabled/log_level/retention_days/max_total_mb`、`[mcp] tool_timeout_ms`、`[autogit] enabled/debounce_ms`、`[onboarding] completed`（setup 完成/跳过标记）；`Default()`、`DefaultTOML`、`Load()`（缺字段用默认值、未知字段返回给调用方警告）、`Validate()`；
 - 位置：`<data>/config.toml`（0600、进自动 git）；首次启动由 main 写入默认模板；
 - 覆盖：`--host/--port` 只改内存配置不写回；`--data-dir` 决定配置文件位置；
 - 设置页修改：`app.ChangeSettings`（`internal/app/admin.go`）合并 patch、原子写文件、返回 `restartRequired`；

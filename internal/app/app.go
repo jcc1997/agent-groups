@@ -17,6 +17,7 @@ import (
 	"agent-groups/internal/domain/delivery"
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/platform/config"
 	"agent-groups/internal/platform/events"
 	"agent-groups/internal/platform/obs"
 	"agent-groups/internal/runtime"
@@ -265,6 +266,12 @@ func (a *App) Meta(ctx context.Context) (shared.MetaOutput, error) {
 	if a.e2eFakeRuntime {
 		runtimes[shared.RuntimeFake] = shared.RuntimeInfo{Available: true, Version: "fake", State: "ready"}
 	}
+	onboardingCompleted := false
+	if cfg, _, cerr := config.Load(a.SettingsPath()); cerr != nil {
+		a.log.Warn("load settings for meta failed", "error", cerr)
+	} else {
+		onboardingCompleted = cfg.Onboarding.Completed
+	}
 	logDir := filepath.Join(a.dataDir, "logs")
 	obsDir := filepath.Join(a.dataDir, "obs")
 	return shared.MetaOutput{
@@ -276,8 +283,9 @@ func (a *App) Meta(ctx context.Context) (shared.MetaOutput, error) {
 			"hub":   filepath.Join(logDir, "hub.log"),
 			"turns": filepath.Join(logDir, "turns"),
 		},
-		StartedAt: a.startedAt.Format(time.RFC3339),
-		Runtimes:  runtimes,
+		StartedAt:           a.startedAt.Format(time.RFC3339),
+		Runtimes:            runtimes,
+		OnboardingCompleted: onboardingCompleted,
 		Obs: shared.ObsMeta{
 			Enabled: a.obsEnabled,
 			LogDir:  logDir,

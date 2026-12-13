@@ -487,3 +487,35 @@ func (s *Server) handleDeleteSkill(w http.ResponseWriter, r *http.Request) {
 	}
 	writeOK(w, map[string]any{"ok": true})
 }
+
+// ----- first-run setup (onboarding v2) -----
+
+// handleNameSuggestion returns a fresh slug + display name for the setup form;
+// it does not create anything.
+func (s *Server) handleNameSuggestion(w http.ResponseWriter, r *http.Request) {
+	suggestion, err := s.app.SuggestAgentName(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, suggestion)
+}
+
+// handleCreateProject creates the first project via the boss API (onboarding
+// step 06): repo init/clone + row + boss audit.
+func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	project, cerr := s.app.CreateBossProject(r.Context(), in.Name, in.Description)
+	if cerr != nil {
+		writeError(w, cerr)
+		return
+	}
+	writeOK(w, map[string]any{"project": project})
+}

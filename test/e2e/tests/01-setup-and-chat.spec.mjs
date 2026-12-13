@@ -8,9 +8,20 @@ test('E1 setup creates the first leader and lands on the leader page', async ({ 
   await openApp(page);
   await expect(page.getByTestId('setup-page')).toBeVisible({ timeout: 15_000 });
 
+  // 01–04 are intro slides.
+  for (let step = 1; step <= 4; step += 1) {
+    await expect(page.getByTestId('setup-page')).toHaveAttribute('data-step', String(step));
+    await page.getByTestId('setup-next').click();
+  }
+  await expect(page.getByTestId('setup-page')).toHaveAttribute('data-step', '5');
+
   await page.getByTestId('setup-name-input').fill('E2E 周');
   await page.getByTestId('setup-runtime-select').selectOption('fake');
   await page.getByTestId('setup-create-leader').click();
+
+  // 06: first project is optional; create it with defaults.
+  await expect(page.getByTestId('setup-page')).toHaveAttribute('data-step', '6', { timeout: 20_000 });
+  await page.getByTestId('setup-create-project').click();
 
   await expect(page.getByTestId('leader-row').filter({ hasText: 'E2E 周' })).toBeVisible({ timeout: 20_000 });
 

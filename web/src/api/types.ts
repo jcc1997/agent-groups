@@ -216,6 +216,8 @@ export interface MetaInfo {
   logDir?: string
   logs: Record<string, string>
   runtimes: RuntimeInfo[]
+  /** First-run onboarding completed marker (GET /meta; task-32). */
+  onboardingCompleted?: boolean
 }
 
 export interface SettingsInfo {
@@ -330,6 +332,7 @@ export interface InstanceSettings {
   obs: { enabled: boolean; logLevel: string; retentionDays: number; maxTotalMB: number }
   mcp: { toolTimeoutMs: number }
   autogit: { enabled: boolean; debounceMs: number }
+  onboarding?: { completed: boolean }
 }
 
 /** M4 whiteboard read model (GET /api/v1/boards/{requirementId}). */

@@ -9,7 +9,8 @@
 1. 先读 [`01-project-structure.md`](01-project-structure.md)：建立地图（仓库/包/入口/构建物/数据目录 + 附录 A 文件覆盖索引 + 附录 B 模块→文档映射）；
 2. 再读 [`10-engineering-architecture.md`](10-engineering-architecture.md)：分层/依赖/端口/进程/并发/错误/事务 + **设计 vs 实现偏差**（所有偏差集中在这里有索引）；
 3. 按兴趣看：
-   - 运行主线：[`flows/30-flow-boot.md`](flows/30-flow-boot.md) → [`flows/31-flow-agent-create-start.md`](flows/31-flow-agent-create-start.md) → [`flows/32-flow-message-turn.md`](flows/32-flow-message-turn.md) → [`flows/35-flow-tools-mcp.md`](flows/35-flow-tools-mcp.md)；
+   - 首次进入：[`flows/39-flow-first-run-setup.md`](flows/39-flow-first-run-setup.md)（6 步引导 → 可选 leader/project → 完成标记）；
+  - 运行主线：[`flows/30-flow-boot.md`](flows/30-flow-boot.md) → [`flows/31-flow-agent-create-start.md`](flows/31-flow-agent-create-start.md) → [`flows/32-flow-message-turn.md`](flows/32-flow-message-turn.md) → [`flows/35-flow-tools-mcp.md`](flows/35-flow-tools-mcp.md)；
    - 提示词 / skill：[`flows/38-flow-prompt-skill.md`](flows/38-flow-prompt-skill.md)（配置 → 六层组合 → runtime 注入，含 skill 管理边界）；
    - 业务闭环：[`flows/33-flow-approval-notice.md`](flows/33-flow-approval-notice.md)、[`flows/34-flow-acceptance.md`](flows/34-flow-acceptance.md)；
    - 业务域：[`domains/`](domains/)（每篇含"能力→代码位置"映射，system/workspace 也按实际能力位置 review）；
@@ -33,7 +34,7 @@
 | [11-build-and-delivery.md](11-build-and-delivery.md) | 构建链、生成物/嵌入、可复现、运行配置、版本/迁移/升级、交付缺口 |
 | [12-shared-platform.md](12-shared-platform.md) | config、token/auth、eventbus、SQLite 引擎/迁移/事务、HTTP/SSE/MCP 传输、日志与观测、id |
 | domains/ | work / rooms / delivery / todos / agents / workspace / knowledge / whiteboard / system（9 篇） |
-| flows/ | boot / agent-create-start / message-turn / approval-notice / acceptance / tools-mcp / storage-autogit / runtime-lifecycle / prompt-skill（9 篇） |
+| flows/ | boot / agent-create-start / message-turn / approval-notice / acceptance / tools-mcp / storage-autogit / runtime-lifecycle / prompt-skill / first-run-setup（10 篇） |
 | [40-docs-and-tests.md](40-docs-and-tests.md) | 文档体系与一致性检查点、测试/E2E 覆盖、CI 现状与缺口 |
 
 ## 覆盖声明

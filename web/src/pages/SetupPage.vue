@@ -3,18 +3,29 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { RuntimeInfo } from '../api/types'
 import { errorMessage } from '../api/client'
+import { patchAgentConfig, suggestAgentName } from '../api/agents'
+import { createProject } from '../api/projects'
 import { useAgentsStore } from '../stores/agents'
 import { useMetaStore } from '../stores/meta'
-import { useSkillsStore } from '../stores/skills'
+import { useSettingsStore } from '../stores/settings'
 import { useUiStore } from '../stores/ui'
 import ErrorBanner from '../components/ui/ErrorBanner.vue'
-import SkillChecklist from '../components/ui/SkillChecklist.vue'
 
+/**
+ * 首次进入引导（onboarding.md v2.0）：6 步、全可跳过。
+ * 01–04 静态介绍；05 runtime 检测 + 可选首个 leader；06 可选首个项目。
+ * 完成/跳过介绍时写 settings {onboarding.completed, autogit.enabled}，然后进入 Leader 页。
+ */
 const router = useRouter()
 const meta = useMetaStore()
 const agents = useAgentsStore()
-const skillsStore = useSkillsStore()
+const settings = useSettingsStore()
 const ui = useUiStore()
+
+const DEFAULT_LEADER_PROMPT =
+  '汇报先给结论、选择与风险；不确定时先确认目标和验收标准，不要自行扩大范围。'
+const DEFAULT_PROJECT_NAME = '我的第一个项目'
+const TOTAL_STEPS = 6
 
 const FALLBACK_RUNTIMES: RuntimeInfo[] = [
   { id: 'dsh', name: 'DSH', state: 'unknown', stateRaw: 'unknown', models: [] },
@@ -23,36 +34,82 @@ const FALLBACK_RUNTIMES: RuntimeInfo[] = [
   { id: 'pi', name: 'Pi', state: 'unknown', stateRaw: 'unknown', models: [] },
 ]
 
-const name = ref('')
-const runtimeId = ref('')
-const model = ref('')
-const submitting = ref(false)
-const submitError = ref('')
-const createdAgentId = ref('')
-const createdName = ref('')
-const selectedSkills = ref<string[]>([])
-const skillsTouched = ref(false)
+const introSlides = [
+  {
+    kicker: '欢迎',
+    title: '让一个人<br />管理一支 AI 团队',
+    body: 'Agent Groups 是一个开源自托管的单机平台。你给目标和判断，AI leader 接住细节、组织 niuma 交付。',
+    visual: 'welcome',
+  },
+  {
+    kicker: '角色',
+    title: 'leader 接住细节',
+    body: '你只和 leader 打交道；niuma 的进度、卡点、产出都到 leader 那里。leader 自己先验收，再把结论和选择递给你。',
+    visual: 'roles',
+  },
+  {
+    kicker: '房间',
+    title: '一切都在房间里',
+    body: '直聊、会议、验收都是聊天室；会议和验收只是多一张上下文卡。Leader 页按 leader 组织所有房间。',
+    visual: 'rooms',
+  },
+  {
+    kicker: '注意力',
+    title: '只处理需要你的事',
+    body: '有 leader 需要你时，Leader 页会标出来；审批和知会是消息，不再单独占待办。',
+    visual: 'attention',
+  },
+]
 
-const runtimes = computed<RuntimeInfo[]>(() => meta.runtimes)
-const readyRuntimes = computed(() => runtimes.value.filter((runtime) => runtime.state === 'ready'))
-const detectionKnown = computed(() => runtimes.value.length > 0)
-const allUnavailable = computed(() => detectionKnown.value && readyRuntimes.value.length === 0)
-const options = computed<RuntimeInfo[]>(() => (detectionKnown.value ? runtimes.value : FALLBACK_RUNTIMES))
+const step = ref(1)
+const name = ref('')
+const suggestion = ref<{ slug: string; name: string } | null>(null)
+const suggesting = ref(false)
+const suggestionError = ref('')
+const prompt = ref(DEFAULT_LEADER_PROMPT)
+const runtimeId = ref('')
+const leaderCreating = ref(false)
+const leaderCreated = ref<{ id: string; name: string } | null>(null)
+const leaderError = ref('')
+const skippedLeader = ref(false)
+const projectName = ref(DEFAULT_PROJECT_NAME)
+const autoGit = ref(true)
+const projectCreating = ref(false)
+const projectCreated = ref(false)
+const projectError = ref('')
+const finishing = ref(false)
+const finishError = ref('')
+
+const runtimes = computed<RuntimeInfo[]>(() => (meta.runtimes.length ? meta.runtimes : FALLBACK_RUNTIMES))
+const readyRuntimes = computed(() => meta.runtimes.filter((runtime) => runtime.state === 'ready'))
+const intro = computed(() => step.value <= 4)
+const slide = computed(() => introSlides[Math.min(step.value, 4) - 1] ?? introSlides[0])
+const stepLabel = computed(() => `${String(step.value).padStart(2, '0')} / ${String(TOTAL_STEPS).padStart(2, '0')}`)
+const progress = computed(() => (step.value / TOTAL_STEPS) * 100)
+const previewSlug = computed(() => leaderCreated.value?.id || suggestion.value?.slug || '')
+const previewName = computed(
+  () => name.value.trim() || leaderCreated.value?.name || suggestion.value?.name || 'Brave Otter',
+)
+const canCreateLeader = computed(
+  () => readyRuntimes.value.length > 0 && !leaderCreating.value && !skippedLeader.value,
+)
+const currentError = computed(() => {
+  if (step.value === 5) return leaderError.value
+  if (step.value === 6) return projectError.value
+  return finishError.value
+})
 
 watch(
-  options,
+  readyRuntimes,
   (list) => {
     if (!list.some((runtime) => runtime.id === runtimeId.value)) {
-      runtimeId.value = (list.find((runtime) => runtime.state === 'ready') ?? list[0])?.id ?? ''
+      runtimeId.value = list[0]?.id ?? ''
     }
   },
   { immediate: true },
 )
 
-const activeRuntime = computed(() => options.value.find((runtime) => runtime.id === runtimeId.value))
-const modelOptions = computed(() => activeRuntime.value?.models ?? [])
-
-const stateLabel = (runtime: RuntimeInfo): string => {
+function runtimeStateLabel(runtime: RuntimeInfo): string {
   switch (runtime.state) {
     case 'ready':
       return runtime.version ? `可用 · ${runtime.version}` : '可用'
@@ -67,89 +124,156 @@ const stateLabel = (runtime: RuntimeInfo): string => {
   }
 }
 
-const stateTagClass = (runtime: RuntimeInfo): string => {
-  if (runtime.state === 'ready') return ''
-  if (runtime.state === 'unsupported' || runtime.state === 'error') return 'tag-off'
-  return 'tag-off'
+function runtimeTagClass(runtime: RuntimeInfo): string {
+  return runtime.state === 'ready' ? '' : 'tag-off'
 }
 
 async function load(): Promise<void> {
-  await Promise.all([meta.load(true), agents.load(), skillsStore.load(true)])
-  applyDefaultSkills()
+  await meta.load(true)
 }
 
-/** Default-check repo skills marked defaultSelected until the user changes them (contract §7). */
-function applyDefaultSkills(): void {
-  if (skillsTouched.value) return
-  selectedSkills.value = [...skillsStore.defaultSelection]
+async function refreshSuggestion(): Promise<void> {
+  if (suggesting.value) return
+  suggesting.value = true
+  suggestionError.value = ''
+  try {
+    const next = await suggestAgentName()
+    suggestion.value = next
+    if (next.name) name.value = next.name
+  } catch (cause) {
+    suggestionError.value = `名称建议暂不可用：${errorMessage(cause)}（可留空由 hub 创建时生成）`
+  } finally {
+    suggesting.value = false
+  }
 }
 
-function updateSkills(ids: string[]): void {
-  selectedSkills.value = ids
-  skillsTouched.value = true
-}
-
-onMounted(load)
-
-async function recheck(): Promise<void> {
+async function recheckRuntimes(): Promise<void> {
   await meta.load(true)
   if (meta.error) ui.toast(`重新检测失败：${meta.error}`, 'error')
   else ui.toast('已重新检测 runtime')
 }
 
-async function createAndStart(): Promise<void> {
-  if (submitting.value) return
-  submitError.value = ''
-  const trimmed = name.value.trim()
-  // Display name is optional (blank → hub generates from slug); keep only the
-  // backend-enforced length limit.
-  if (trimmed.length > 120) {
-    submitError.value = '名字过长（最多 120 字符）。'
+function next(): void {
+  if (step.value >= TOTAL_STEPS) return
+  if (step.value < 4) {
+    step.value += 1
     return
   }
-  if (!runtimeId.value) {
-    submitError.value = '没有可用的 runtime，请先安装并登录任一 runtime。'
-    return
-  }
-  submitting.value = true
+  // Entering the leader step: prefetch a name suggestion for the preview.
+  step.value = 5
+  if (!suggestion.value && !leaderCreated.value) void refreshSuggestion()
+}
+
+function prev(): void {
+  if (step.value > 1) step.value -= 1
+}
+
+async function startLeader(agentId: string): Promise<boolean> {
   try {
-    let agentId = createdAgentId.value
-    if (!agentId) {
+    await agents.start(agentId)
+    return true
+  } catch (cause) {
+    leaderError.value = `leader 已创建，但启动失败：${errorMessage(cause)}。可重试启动或跳过此步。`
+    return false
+  }
+}
+
+async function createLeaderAndContinue(): Promise<void> {
+  if (!canCreateLeader.value && !leaderCreated.value) return
+  leaderError.value = ''
+  leaderCreating.value = true
+  try {
+    if (!leaderCreated.value) {
       const agent = await agents.createLeader({
-        ...(trimmed ? { name: trimmed } : {}),
+        ...(name.value.trim() ? { name: name.value.trim() } : {}),
         runtime: runtimeId.value,
-        model: model.value.trim() && model.value !== '__default__' ? model.value.trim() : undefined,
-        ...(selectedSkills.value.length ? { skills: selectedSkills.value } : {}),
+        prompt: prompt.value.trim() || DEFAULT_LEADER_PROMPT,
       })
-      agentId = agent.id
-      createdAgentId.value = agent.id
-      createdName.value = agent.name
-      if (!agentId) {
-        submitError.value = 'leader 已创建，但 hub 未返回 agentId；请刷新后到 Leader 页查看。'
+      leaderCreated.value = { id: agent.id, name: agent.name }
+      if (!agent.id) {
+        leaderError.value = 'leader 已创建，但 hub 未返回 id；可稍后在 Leader 页查看。'
         return
       }
     }
-    try {
-      await agents.start(agentId)
-      ui.toast(`leader${createdName.value ? `「${createdName.value}」` : ''} 已创建并启动`)
-      await router.push({ name: 'leaders' })
-    } catch (cause) {
-      submitError.value = `leader${createdName.value ? `「${createdName.value}」` : ''} 已创建，但启动失败：${errorMessage(cause)}。可以重试启动。`
+    if (await startLeader(leaderCreated.value.id)) {
+      ui.toast(`leader「${leaderCreated.value.name}」已创建并启动`)
+      step.value = 6
     }
   } catch (cause) {
-    submitError.value = errorMessage(cause)
+    leaderError.value = errorMessage(cause)
   } finally {
-    submitting.value = false
+    leaderCreating.value = false
   }
 }
 
-function goLeaders(): void {
-  void router.push({ name: 'leaders' })
+function skipLeader(): void {
+  skippedLeader.value = true
+  leaderError.value = ''
+  step.value = 6
 }
+
+async function createProjectAndFinish(): Promise<void> {
+  if (projectCreating.value || finishing.value) return
+  projectError.value = ''
+  if (projectCreated.value) {
+    await finishOnboarding()
+    return
+  }
+  projectCreating.value = true
+  try {
+    const project = await createProject({ name: projectName.value.trim() || DEFAULT_PROJECT_NAME })
+    projectCreated.value = true
+    if (leaderCreated.value) {
+      try {
+        await patchAgentConfig(leaderCreated.value.id, { defaultProjectId: project.id })
+      } catch (cause) {
+        ui.toast(`项目已创建，但回填 leader 默认项目失败：${errorMessage(cause)}`, 'error')
+      }
+    }
+    await finishOnboarding()
+  } catch (cause) {
+    projectError.value = errorMessage(cause)
+  } finally {
+    projectCreating.value = false
+  }
+}
+
+async function skipProject(): Promise<void> {
+  await finishOnboarding()
+}
+
+/** The only terminal action: persist onboarding completed + auto-git, then leaders. */
+async function finishOnboarding(): Promise<void> {
+  if (finishing.value) return
+  finishing.value = true
+  finishError.value = ''
+  try {
+    const result = await settings.patch({
+      autogit: { enabled: autoGit.value },
+      onboarding: { completed: true },
+    })
+    if (result.error) {
+      finishError.value = `引导完成标记保存失败：${result.error}`
+      return
+    }
+    await meta.load(true)
+    ui.toast('引导已完成，欢迎使用 Agent Groups')
+    await router.replace({ name: 'leaders' })
+  } catch (cause) {
+    finishError.value = errorMessage(cause)
+  } finally {
+    finishing.value = false
+  }
+}
+
+onMounted(async () => {
+  await load()
+  void refreshSuggestion()
+})
 </script>
 
 <template>
-  <div class="onboard setup-onboard" data-testid="setup-page">
+  <div class="onboard setup-onboard" data-testid="setup-page" :data-step="step">
     <header class="ob-top">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">
@@ -162,52 +286,128 @@ function goLeaders(): void {
         </span>
         <span class="brand-name">Agent Groups</span>
       </div>
-      <span class="ob-step">M1 · 初始化</span>
+      <span class="ob-step" data-testid="setup-step-label">{{ stepLabel }}</span>
       <span class="topbar-spacer"></span>
-      <button v-if="agents.agents.length" class="btn btn-quiet btn-sm" type="button" @click="goLeaders">
-        返回 Leader 页
+      <button class="btn btn-quiet btn-sm ob-skip" type="button" data-testid="setup-skip" :disabled="finishing" @click="finishOnboarding">
+        {{ finishing ? '保存中…' : '跳过' }}
       </button>
     </header>
-    <div class="ob-progress" role="progressbar" aria-label="初始化进度" :aria-valuenow="1" :aria-valuemin="0" :aria-valuemax="1">
-      <span style="width: 100%"></span>
+    <div
+      class="ob-progress"
+      role="progressbar"
+      aria-label="引导进度"
+      :aria-valuenow="step"
+      aria-valuemin="1"
+      :aria-valuemax="TOTAL_STEPS"
+    >
+      <span :style="{ width: progress + '%' }"></span>
     </div>
 
     <div class="ob-scroll">
-      <section class="ob-shell has-setup">
+      <div v-if="currentError" class="setup-error-bar" data-testid="setup-error" role="alert">{{ currentError }}</div>
+      <section class="ob-shell" :class="{ 'has-setup': !intro }">
         <main class="ob-main">
-          <div class="kicker">自托管 · 单机 · 多 runtime</div>
-          <h1 class="ob-title compact">检测 runtime，<br />创建第一个 leader</h1>
-          <p class="ob-body">
-            runtime 由你自行安装/登录，平台只负责检测和接入。创建后 leader 会启动，直聊房间会自动准备好。
+          <div class="kicker">{{ intro ? slide.kicker : step === 5 ? '初始化' : '第一个项目' }}</div>
+          <h1 v-if="intro" class="ob-title" v-html="slide.title"></h1>
+          <h1 v-else-if="step === 5" class="ob-title compact">检测 runtime，<br />创建第一个 leader</h1>
+          <h1 v-else class="ob-title compact">创建第一个项目</h1>
+          <p v-if="intro" class="ob-body">{{ slide.body }}</p>
+          <p v-else-if="step === 5" class="ob-body">
+            runtime 由你自行安装/登录，平台只负责检测和接入。首个 leader 只需要名称、prompt 和 runtime。
+          </p>
+          <p v-else class="ob-body">
+            项目是需求、任务和知识库的容器。先建一个空项目也可以，之后随时可以补。
           </p>
         </main>
 
-        <aside class="ob-visual" aria-live="polite">
-          <div class="ob-plate ob-init">
-            <div class="ob-plate-top"><span>runtime / 检测</span><span>{{ readyRuntimes.length }} / {{ Math.max(runtimes.length, 4) }}</span></div>
-            <div class="ob-init-list">
-              <div v-for="runtime in (runtimes.length ? runtimes : FALLBACK_RUNTIMES)" :key="runtime.id" class="ob-init-row" :class="{ done: runtime.state === 'ready' }">
-                <span class="ob-init-check">{{ runtime.state === 'ready' ? '✓' : '·' }}</span>
-                <div>
-                  <b>{{ runtime.name }}</b>
-                  <span>{{ runtime.version || runtime.binPath || '检测结果来自 hub /meta' }}</span>
-                </div>
-                <span class="tag" :class="stateTagClass(runtime)">{{ stateLabel(runtime) }}</span>
+        <aside class="ob-visual" :data-visual="intro ? slide.visual : step === 5 ? 'leader' : 'project'" aria-live="polite">
+          <div v-if="step === 1" class="ob-plate ob-welcome">
+            <div class="ob-plate-top"><span>欢迎 / 01</span><span>V2.0</span></div>
+            <div class="ob-welcome-lede">
+              <span class="ob-welcome-kicker">自托管 · 单机</span>
+              <b>早上好。</b>
+              <span>你给目标，leader 接住人，niuma 干活。</span>
+            </div>
+            <div class="ob-stat-row">
+              <div><b>1</b><span>boss</span></div>
+              <div><b>4</b><span>leader</span></div>
+              <div><b>8</b><span>niuma</span></div>
+              <div><b>3</b><span>房间</span></div>
+            </div>
+            <div class="ob-welcome-list">
+              <span>直聊 · 会议 · 验收</span>
+              <span>数据留在本地</span>
+            </div>
+          </div>
+
+          <div v-else-if="step === 2" class="ob-plate ob-roles">
+            <div class="ob-plate-top"><span>角色 / 02</span><span>1 → 1 → N</span></div>
+            <div class="ob-role-stack">
+              <div class="ob-boss"><b>你 · boss</b><span>给目标、判断和验收结论</span></div>
+              <div class="ob-down">↓ 目标 / 判断</div>
+              <div class="ob-role-row">
+                <span class="avatar">L</span>
+                <div><b>leader</b><span>接住细节，先自验</span></div>
+              </div>
+              <div class="ob-down">↓ 拆任务 / 验收</div>
+              <div class="ob-role-row">
+                <span class="avatar">N</span>
+                <div><b>niuma</b><span>执行 / 交付 / 回报</span></div>
               </div>
             </div>
-            <div class="ob-init-foot">
-              <span class="mono">{{ meta.dataDir || '~/.agent-groups' }}</span>
-              <span>{{ meta.version ? `hub ${meta.version}` : 'hub 版本未知' }}</span>
+            <div class="ob-note">niuma 不直接找你；leader 先挡住细节。</div>
+          </div>
+
+          <div v-else-if="step === 3" class="ob-plate ob-rooms">
+            <div class="ob-plate-top"><span>房间 / 03</span><span>直聊 · 会议 · 验收</span></div>
+            <div class="ob-mini-tabs"><span>直聊</span><span class="on">会议</span><span>验收</span></div>
+            <div class="ob-mini-bubble"><b>林 leader</b><span>需要你定：这一轮是否包含跨零点对账？</span></div>
+            <div class="ob-mini-bubble me">先不包含，跨零点放下一轮。</div>
+            <div class="ob-mini-record"><b>上下文卡</b><span>需求已更新 · 范围 / 验收 / 下一步</span></div>
+          </div>
+
+          <div v-else-if="step === 4" class="ob-plate ob-attention">
+            <div class="ob-plate-top"><span>需要你的事 / 04</span><span>2 待处理</span></div>
+            <div class="ob-attention-row"><span class="avatar">林</span><div><b>林 leader</b><span>需要你定：这一轮是否包含跨零点对账</span></div><span class="tag alert">会议</span></div>
+            <div class="ob-attention-row"><span class="avatar">周</span><div><b>周 leader</b><span>申请一次越界操作</span></div><span class="tag alert">审批</span></div>
+            <div class="ob-attention-row"><span class="avatar">赵</span><div><b>赵 leader</b><span>办公室已交付第一版</span></div><span class="tag">知会</span></div>
+            <div class="ob-attention-foot"><span class="dot"></span><span>审批 / 知会是消息；只有会议 / 验收占待办。</span></div>
+          </div>
+
+          <div v-else-if="step === 5" class="ob-plate ob-preview">
+            <div class="ob-plate-top"><span>leader / 05</span><span>{{ skippedLeader ? '已跳过' : '预览' }}</span></div>
+            <div class="ob-preview-agent">
+              <span class="avatar">{{ previewName.charAt(0) || 'L' }}</span>
+              <div>
+                <b>{{ skippedLeader ? '不创建 leader' : previewName }}</b>
+                <span class="mono">{{ skippedLeader ? '可稍后在 Leader 页创建' : previewSlug || '（创建时生成）' }}</span>
+              </div>
             </div>
+            <div class="ob-preview-meta"><span>runtime</span><b>{{ runtimes.find((item) => item.id === runtimeId)?.name || '未选择' }}</b></div>
+            <div class="ob-preview-prompt"><span>prompt</span><p>{{ prompt || '（使用平台默认）' }}</p></div>
+          </div>
+
+          <div v-else class="ob-plate ob-preview">
+            <div class="ob-plate-top"><span>项目 / 06</span><span>预览</span></div>
+            <div class="ob-preview-agent">
+              <span class="avatar ob-project-mark">P</span>
+              <div>
+                <b>{{ projectName || DEFAULT_PROJECT_NAME }}</b>
+                <span>空项目 · 之后可添加需求 / 知识库</span>
+              </div>
+            </div>
+            <div class="ob-preview-meta"><span>leader</span><b>{{ leaderCreated ? `${leaderCreated.name} · ${leaderCreated.id}` : '未创建（可稍后补）' }}</b></div>
+            <div class="ob-preview-meta"><span>自动 git 记录</span><b>{{ autoGit ? '已开启（默认）' : '已关闭' }}</b></div>
           </div>
         </aside>
 
-        <div class="ob-setup">
+        <div v-if="step === 5" class="ob-setup">
           <div class="ob-setup-block">
             <div class="ob-setup-head">
               <span class="kicker">runtime 检测</span>
               <span class="ob-setup-meta">
-                <button class="btn btn-sm" type="button" :disabled="meta.loading" @click="recheck">
+                {{ readyRuntimes.length }} / {{ meta.runtimes.length || runtimes.length }} 可用
+                <button class="btn btn-quiet btn-sm ob-recheck" type="button" data-testid="setup-runtime-refresh" :disabled="meta.loading" @click="recheckRuntimes">
                   {{ meta.loading ? '检测中…' : '重新检测' }}
                 </button>
               </span>
@@ -217,108 +417,205 @@ function goLeaders(): void {
               :message="`runtime 检测失败：${meta.error}`"
               :on-retry="() => meta.load(true)"
             />
-            <div v-else-if="meta.loading && !detectionKnown" class="setup-skeleton">
-              <div class="skeleton-line"></div>
-              <div class="skeleton-line"></div>
-              <div class="skeleton-line short"></div>
-            </div>
-            <div v-else class="runtime-table">
-              <div v-for="runtime in (runtimes.length ? runtimes : FALLBACK_RUNTIMES)" :key="runtime.id" class="runtime-row">
+            <div class="runtime-table">
+              <div v-for="runtime in runtimes" :key="runtime.id" class="runtime-row">
                 <div>
                   <b>{{ runtime.name }}</b>
-                  <span>{{ runtime.binPath || runtime.version || '—' }}</span>
+                  <span>{{ runtime.version || runtime.binPath || '检测结果来自 hub /meta' }}</span>
                 </div>
-                <span class="tag" :class="stateTagClass(runtime)">{{ stateLabel(runtime) }}</span>
+                <span class="tag" :class="runtimeTagClass(runtime)">{{ runtimeStateLabel(runtime) }}</span>
               </div>
-              <p v-if="!detectionKnown" class="setup-note">
-                暂无 runtime 检测结果。仍可先创建 leader，稍后可在设置页重新检测。
-              </p>
             </div>
+            <p v-if="!readyRuntimes.length" class="ob-setup-warn">
+              没有可用的 runtime。请先安装并登录任一 runtime 后重新检测；也可以跳过 leader，先进入产品。
+            </p>
           </div>
 
           <div class="ob-setup-block">
             <div class="ob-setup-head">
-              <span class="kicker">创建 leader</span>
-              <span class="ob-setup-meta">创建后自动启动</span>
+              <span class="kicker">创建第一个 leader</span>
+              <span class="ob-setup-meta">可跳过</span>
             </div>
-            <div class="form-grid">
+            <div class="form-grid ob-leader-grid">
               <label class="field">
-                <span class="field-label">显示名（可选）</span>
-                <input v-model="name" class="input" data-testid="setup-name-input" maxlength="120" placeholder="留空自动生成名字（如 Brave Otter）" autocomplete="off" />
-                <span class="ob-setup-meta">留空由 hub 自动生成；id 为生成的 slug（如 brave-otter）。</span>
+                <span class="field-label">名称</span>
+                <span class="ob-name-row">
+                  <input
+                    v-model="name"
+                    class="input"
+                    data-testid="setup-name-input"
+                    maxlength="120"
+                    placeholder="留空自动生成名字"
+                    autocomplete="off"
+                  />
+                  <button
+                    class="btn btn-sm ob-refresh"
+                    type="button"
+                    data-testid="setup-leader-refresh"
+                    title="重新生成名称"
+                    aria-label="重新生成名称"
+                    :disabled="suggesting"
+                    @click="refreshSuggestion"
+                  >
+                    <svg v-if="!suggesting" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" />
+                      <path d="M13.5 3.5v3.2h-3.2" />
+                    </svg>
+                    <span v-else aria-hidden="true">…</span>
+                  </button>
+                </span>
+                <span class="ob-slug-line mono" data-testid="setup-leader-slug">{{ previewSlug || '创建时生成' }}</span>
+                <span v-if="suggestionError" class="ob-setup-warn">{{ suggestionError }}</span>
               </label>
               <label class="field">
                 <span class="field-label">Runtime</span>
-                <select v-model="runtimeId" class="select" data-testid="setup-runtime-select">
-                  <option
-                    v-for="runtime in options"
-                    :key="runtime.id"
-                    :value="runtime.id"
-                    :disabled="detectionKnown && runtime.state !== 'ready'"
-                  >
-                    {{ runtime.name }}{{ runtime.state === 'ready' ? ' · 可用' : runtime.state === 'missing' ? ' · 未安装' : runtime.state === 'unsupported' ? ' · 版本不支持' : '' }}
+                <select v-model="runtimeId" class="select" data-testid="setup-runtime-select" :disabled="!readyRuntimes.length">
+                  <option v-if="!readyRuntimes.length" value="">没有可用的 runtime</option>
+                  <option v-for="runtime in readyRuntimes" :key="runtime.id" :value="runtime.id">
+                    {{ runtime.name }}{{ runtime.version ? ` · ${runtime.version}` : ' · 可用' }}
                   </option>
                 </select>
               </label>
-              <label class="field">
-                <span class="field-label">模型</span>
-                <select v-if="modelOptions.length" v-model="model" class="select" data-testid="setup-model-select">
-                  <option value="__default__">runtime 默认</option>
-                  <option v-for="item in modelOptions" :key="item" :value="item">{{ item }}</option>
-                </select>
-                <input
-                  v-else
-                  v-model="model"
-                  class="input"
-                  data-testid="setup-model-input"
-                  placeholder="runtime 默认（可留空）"
-                  autocomplete="off"
-                />
-              </label>
             </div>
-            <div class="setup-skills" data-testid="setup-skills">
-              <div class="setup-skills-head">
-                <span class="field-label">Skills（来自共享仓库）</span>
-                <span class="ob-setup-meta">创建后仍可在 leader 配置页调整</span>
-              </div>
-              <ErrorBanner
-                v-if="skillsStore.available === false"
-                :message="skillsStore.error || 'Skills 暂不可用'"
-                hint="可先创建 leader（不带 skills），接口上线后在 leader 配置页补选。"
-                :on-retry="() => skillsStore.load(true)"
-              />
-              <SkillChecklist
-                v-else
-                :skills="skillsStore.selectable()"
-                :model-value="selectedSkills"
-                test-id-prefix="setup-skill"
-                compact
-                empty-text="共享仓库暂无条目；可先创建 leader，稍后在设置 → Skills 仓库维护。"
-                :on-update="updateSkills"
-              />
+            <label class="field ob-prompt-field">
+              <span class="field-label">Prompt</span>
+              <textarea v-model="prompt" class="textarea" rows="4" data-testid="setup-leader-prompt"></textarea>
+            </label>
+          </div>
+        </div>
+
+        <div v-else-if="step === 6" class="ob-setup">
+          <div class="ob-setup-block">
+            <div class="ob-setup-head">
+              <span class="kicker">创建第一个项目</span>
+              <span class="ob-setup-meta">可跳过</span>
             </div>
-            <p v-if="allUnavailable" class="setup-warn">
-              没有可用的 runtime。请先安装并登录任一 runtime 后重新检测；当前不能创建 leader。
-            </p>
-            <p v-if="submitError" class="setup-error" data-testid="setup-error" role="alert">{{ submitError }}</p>
+            <label class="field">
+              <span class="field-label">项目名</span>
+              <input
+                v-model="projectName"
+                class="input"
+                data-testid="setup-project-name"
+                maxlength="80"
+                :placeholder="DEFAULT_PROJECT_NAME"
+                autocomplete="off"
+              />
+            </label>
+            <label class="ob-git">
+              <input v-model="autoGit" type="checkbox" data-testid="setup-git" />
+              <span>用 git 自动记录数据目录（默认勾选，不上传云端）</span>
+            </label>
+            <p v-if="projectCreated" class="ob-setup-meta">项目已创建；可重试完成引导。</p>
           </div>
         </div>
       </section>
     </div>
 
     <footer class="ob-foot">
-      <span class="ob-foot-meta">MIT · 自托管 · {{ meta.version ? `hub ${meta.version}` : 'hub 未连接' }}</span>
+      <span class="ob-foot-meta">MIT · 自托管 · 多 runtime</span>
       <div class="ob-actions">
         <button
-          class="btn btn-solid"
+          class="btn btn-quiet"
           type="button"
-          data-testid="setup-create-leader"
-          :disabled="submitting || allUnavailable"
-          @click="createAndStart"
+          data-testid="setup-prev"
+          :disabled="step === 1 || finishing"
+          @click="prev"
         >
-          {{ submitting ? '处理中…' : createdAgentId ? '重试启动 leader' : '创建并启动 leader' }}
+          上一步
         </button>
+        <template v-if="intro">
+          <button class="btn btn-solid" type="button" data-testid="setup-next" :disabled="finishing" @click="next">
+            下一步
+          </button>
+        </template>
+        <template v-else-if="step === 5">
+          <button class="btn" type="button" data-testid="setup-skip-leader" :disabled="leaderCreating || finishing" @click="skipLeader">
+            跳过此步
+          </button>
+          <button
+            class="btn btn-solid"
+            type="button"
+            data-testid="setup-create-leader"
+            :disabled="(!canCreateLeader && !leaderCreated) || leaderCreating"
+            @click="createLeaderAndContinue"
+          >
+            {{ leaderCreating ? '创建中…' : leaderCreated ? '重试启动' : '创建并继续' }}
+          </button>
+        </template>
+        <template v-else>
+          <button class="btn" type="button" data-testid="setup-skip-project" :disabled="projectCreating || finishing" @click="skipProject">
+            跳过此步
+          </button>
+          <button
+            class="btn btn-solid"
+            type="button"
+            data-testid="setup-create-project"
+            :disabled="projectCreating || finishing"
+            @click="createProjectAndFinish"
+          >
+            {{ projectCreating ? '创建中…' : finishing ? '保存中…' : '进入 Agent Groups' }}
+          </button>
+        </template>
       </div>
     </footer>
   </div>
 </template>
+
+<style scoped>
+.setup-onboard .ob-shell.has-setup { grid-template-columns: 1fr 1fr; grid-template-areas: "intro visual" "setup visual"; align-items: start; padding-top: var(--space-9); padding-bottom: var(--space-6); }
+.setup-onboard .ob-setup { grid-area: setup; display: grid; grid-template-columns: 1fr; gap: var(--space-5-5); margin-top: var(--space-5); }
+.ob-setup-block { border-top: 1px solid var(--hair); padding-top: var(--space-4); min-width: 0; }
+.ob-setup-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-3); }
+.ob-setup-head .kicker { margin: 0; }
+.ob-setup-meta { display: inline-flex; align-items: baseline; gap: var(--space-2); font-size: 10.5px; color: var(--muted); flex-wrap: wrap; }
+.ob-recheck { padding: 1px 8px; font-size: 10px; }
+.ob-name-row { display: flex; gap: var(--space-1-5); align-items: stretch; }
+.ob-name-row .input { flex: 1; min-width: 0; }
+.ob-refresh { width: 32px; height: 38px; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
+.ob-slug-line { margin-top: var(--space-1); font-size: 9px; color: var(--muted); }
+.ob-leader-grid { margin-bottom: var(--space-3); }
+.ob-prompt-field { margin-top: var(--space-3); }
+.ob-setup-warn { margin-top: var(--space-2); font-size: 10.5px; line-height: 1.6; color: var(--amber); }
+.setup-error-bar {
+  width: min(1180px, calc(100% - var(--space-7)));
+  margin: var(--space-3) auto 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--red);
+  background: var(--red-soft);
+  color: var(--red);
+  font-size: 11px;
+  line-height: 1.6;
+  border-radius: 6px;
+}
+.ob-skip:disabled, .ob-actions button:disabled { opacity: .55; }
+.ob-welcome-lede { display: grid; gap: var(--space-1); padding: var(--space-3) 0; }
+.ob-welcome-kicker { font-family: var(--mono); font-size: 8.5px; color: var(--muted); letter-spacing: .08em; }
+.ob-welcome-lede b { font-family: var(--serif); font-size: 24px; font-weight: 500; }
+.ob-welcome-lede span { font-size: 11.5px; color: var(--muted); }
+.ob-stat-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-1-5); border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair); padding: var(--space-2-5) 0; }
+.ob-stat-row div { display: grid; gap: 1px; }
+.ob-stat-row b { font-family: var(--mono); font-size: 16px; font-weight: 500; }
+.ob-stat-row span { font-size: 8.5px; color: var(--muted); letter-spacing: .06em; }
+.ob-welcome-list { display: flex; justify-content: space-between; gap: var(--space-2); padding-top: var(--space-2-5); font-size: 10px; color: var(--muted); flex-wrap: wrap; }
+.ob-preview-agent { display: flex; align-items: center; gap: var(--space-2-5); padding: var(--space-3) 0; border-bottom: 1px solid var(--hair); }
+.ob-preview-agent > div { display: grid; gap: 1px; min-width: 0; }
+.ob-preview-agent b { font-size: 13px; font-weight: 500; }
+.ob-preview-agent span { font-size: 9px; color: var(--muted); }
+.ob-project-mark { background: var(--copper-soft); color: var(--copper); }
+.ob-preview-meta { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) 0; border-bottom: 1px solid var(--hair); font-size: 10.5px; }
+.ob-preview-meta span { color: var(--muted); }
+.ob-preview-meta b { font-weight: 500; text-align: right; overflow-wrap: anywhere; }
+.ob-preview-prompt { display: grid; gap: var(--space-1); padding-top: var(--space-2-5); }
+.ob-preview-prompt span { font-size: 9px; color: var(--muted); }
+.ob-preview-prompt p { margin: 0; font-size: 10.5px; line-height: 1.7; color: var(--ink-2); }
+.ob-attention-foot { display: flex; align-items: center; gap: var(--space-1-5); padding-top: var(--space-2-5); font-size: 10px; color: var(--muted); }
+.ob-attention-foot .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--green); }
+.ob-skip { margin-left: auto; }
+@media (max-width: 720px) {
+  .setup-onboard .ob-shell.has-setup { display: flex; padding-top: var(--space-7); }
+  .setup-onboard .ob-shell.has-setup .ob-setup { order: 2; display: block; margin-top: var(--space-4); }
+  .setup-onboard .ob-shell.has-setup .ob-visual { order: 3; }
+  .ob-setup-block + .ob-setup-block { margin-top: var(--space-5); }
+  .setup-error-bar { width: calc(100% - var(--space-8)); }
+}
+</style>

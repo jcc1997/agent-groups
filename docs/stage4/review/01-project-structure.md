@@ -167,7 +167,7 @@ graph TD
 | `internal/runtime/adapters/testutil` | testutil.go |
 | `internal/runtime/testdata` | fake Host / fake plugin 等测试数据（非产品代码） |
 | `web/src`（根） | App.vue, main.ts, router.ts, env.d.ts |
-| `web/src/api` | agents.ts, auth.ts, autogit.ts, boards.ts, client.ts, index.ts, knowledge.ts, meta.ts, normalize.ts, projects.ts, rooms.ts, settings.ts, sse.ts, todos.ts, types.ts, skills.ts |
+| `web/src/api` | agents.ts, auth.ts, autogit.ts, boards.ts, client.ts, index.ts, knowledge.ts, meta.ts, normalize.ts, projects.ts, rooms.ts, settings.ts, sse.ts, todos.ts, types.ts, skills.ts, projects.ts |
 | `web/src/stores` | agents.ts, events.ts, meta.ts, projects.ts, rooms.ts, session.ts, settings.ts, todos.ts, ui.ts, skills.ts |
 | `web/src/components` | AccessGate.vue；`ui/`：Avatar, Button, ConfirmHost, EmptyState, ErrorBanner, Field, Icon, IconButton, PageHeader, SectionHeader, SplitLayout, StatusDot, Tabs, Tag, ToastHost, SkillChecklist；`room/`：…；`leader/`：CreateLeaderDialog, CreateWorkerDialog, LeaderConfigPanel, LeaderIndex, TeamPanel；`settings/`：SkillsRepoSection；`shell/`：… |
 | `web/src/pages` | AcceptanceRoomPage.vue, BoardPage.vue, KnowledgePage.vue, LeaderPage.vue, MeetingRoomPage.vue, PlaceholderPage.vue, ProjectPage.vue, ProjectsPage.vue, SettingsPage.vue, SetupPage.vue |

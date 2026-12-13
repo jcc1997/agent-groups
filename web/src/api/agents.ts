@@ -388,6 +388,21 @@ export async function createAgent(input: CreateLeaderInput | CreateAgentInput): 
   }
 }
 
+export interface AgentNameSuggestion {
+  slug: string
+  name: string
+}
+
+/** GET /agents/name-suggestion (task-32): generated slug + display name preview. */
+export async function suggestAgentName(): Promise<AgentNameSuggestion> {
+  const data = asRecord(await api.get<unknown>('/agents/name-suggestion', { timeoutMs: 15_000 }))
+  const payload = asRecord(pick(data, 'suggestion') ?? data)
+  return {
+    slug: pickString(payload, 'slug', 'id') ?? '',
+    name: pickString(payload, 'name', 'displayName', 'display_name') ?? '',
+  }
+}
+
 export async function startAgent(id: string): Promise<Agent | undefined> {
   return extractAgent(await api.post<unknown>(`/agents/${encodeURIComponent(id)}/start`, { timeoutMs: 60_000 }))
 }

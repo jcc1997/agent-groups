@@ -212,7 +212,8 @@ Stage 4 是**内部开发、不发布**：没有外部用户、不需要发版�
 
 ## 13. Skills v2 As-built（2026-12-12）
 
-- E2E：17 个 spec 文件 / **19 个用例**；新增 `16-skills.spec.mjs`、`17-agent-names.spec.mjs`：
+- E2E：17 个 spec 文件 / **19 个用例**；新增 `16-skills.spec.mjs`、`17-agent-names.spec.mjs`；E1 覆盖 6 步 setup：
+  - E1：01–04 next → 05 创建 leader → 06 创建项目 → Leader 页；
   - `S1` API：仓库 seed/CRUD、两个 leader 选择互不影响、leader 创建 niuma 选 skills、`worker_config` 热更后 prompt artifacts 刷新、删除被引用 skill 后 effective 跳过；
   - `S1-UI`：设置 → Skills 仓库（搜索/新建/Markdown 预览/保存）、Leader 配置勾选并保存；
 - `T6`：agent id=slug（`^[a-z]+-[a-z]+$`）、展示名 title-case、显式名称保留、改名不改 slug；

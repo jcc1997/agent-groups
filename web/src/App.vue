@@ -10,6 +10,7 @@ import { onUnauthorized } from './api/client'
 import { useSessionStore } from './stores/session'
 import { useUiStore } from './stores/ui'
 import { useAgentsStore } from './stores/agents'
+import { useMetaStore } from './stores/meta'
 import { useTodosStore } from './stores/todos'
 import { useEventsStore } from './stores/events'
 import { useRoomsStore } from './stores/rooms'
@@ -19,6 +20,7 @@ const route = useRoute()
 const session = useSessionStore()
 const ui = useUiStore()
 const agents = useAgentsStore()
+const meta = useMetaStore()
 const todos = useTodosStore()
 const events = useEventsStore()
 const rooms = useRoomsStore()
@@ -42,11 +44,14 @@ async function bootAuthenticated(): Promise<void> {
   if (booted) return
   booted = true
   ui.applyTheme()
-  const list = await agents.load()
+  const [list] = await Promise.all([agents.load(), meta.load()])
   void todos.load()
   events.start()
   const current = router.currentRoute.value
-  if (!list.length && current.name !== 'setup') {
+  // Onboarding completed → an empty instance still lands on the (empty) Leader
+  // page instead of being forced back to setup (task-32/33).
+  const onboardingCompleted = meta.meta?.onboardingCompleted === true
+  if (!list.length && !onboardingCompleted && current.name !== 'setup') {
     await router.replace({ name: 'setup' })
   }
 }

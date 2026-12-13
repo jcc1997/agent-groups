@@ -302,16 +302,7 @@ func toolProjectCreate(ctx context.Context, a *App, agentID string, raw json.Raw
 		}
 		p.ContainerConfig = string(args.ContainerConfig)
 	}
-	// Create the base repo first (clone when repo_url set, otherwise git init).
-	if err := a.ensureProjectRepo(ctx, p); err != nil {
-		return nil, shared.NewError(shared.CodeToolFailed, err.Error()).
-			WithHint("workspace needs git in PATH; a project cannot be created without its repo")
-	}
-	if err := a.store.CreateProject(ctx, p); err != nil {
-		return nil, internal(err)
-	}
-	a.audit(ctx, a.store, agentID, "project.create", p.ID, map[string]any{"name": p.Name})
-	return p, nil
+	return a.createProjectRecord(ctx, agentID, p)
 }
 
 func toolProjectRead(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {

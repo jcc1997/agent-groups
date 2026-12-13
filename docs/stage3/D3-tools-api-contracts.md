@@ -595,3 +595,11 @@ data: {"type":"message.created","ts":"...","data":{"roomId":"room_x","message":{
 - `Agent.id` 即 slug（`brave-otter`），`Agent.name` 为展示名（`Brave Otter`）；`POST /agents` 与 `worker_spawn` 的 `name` 可选，空则后端用 `internal/platform/names` 生成 slug 并派生展示名；
 - 显式 name 保留为展示名；`PATCH /agents/{id}/config {name}` 只改展示名，slug 不变；URL `?leader=<slug>`、API 路径 `{id}` 均使用 slug；
 - 旧 `ag_...` 测试数据已清空，不做迁移；新数据无 `ag_` 前缀。
+
+### 11.9 Setup / onboarding APIs（2026-12-13）
+
+- `GET /api/v1/meta` 增 `onboardingCompleted`（读 config.toml `[onboarding].completed`）；
+- `GET /api/v1/agents/name-suggestion` → `{slug,name}`（boss；names 生成器，不写 DB，供 setup refresh）；
+- `POST /api/v1/projects {name,description?}`（boss）→ `{project}`；生成 `proj_*`、ensureProjectRepo、写 `project.create` 审计；与 leader MCP `project_create` 共用创建逻辑；
+- `PATCH /api/v1/settings` 接收 `onboarding:{completed}` 与 `autogit:{enabled}`，config.toml 原子保存并 reload；
+- 首个 leader 仍用 `POST /api/v1/agents`（name 可空、`prompt` 字段），setup 不传 skills（后端默认 `default_selected`）。

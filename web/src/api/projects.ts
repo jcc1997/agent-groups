@@ -52,6 +52,22 @@ export function normalizeTask(payload: unknown): Task {
   }
 }
 
+export interface CreateProjectInput {
+  name: string
+  description?: string
+}
+
+/** POST /api/v1/projects (boss; task-32 setup flow). */
+export async function createProject(input: CreateProjectInput): Promise<Project> {
+  const data = asRecord(
+    await api.post<unknown>('/projects', {
+      body: omitEmpty({ name: input.name.trim(), description: input.description?.trim() }),
+      timeoutMs: 30_000,
+    }),
+  )
+  return normalizeProject(pick(data, 'project') ?? data)
+}
+
 export async function listProjects(): Promise<Project[]> {
   const data = await api.get<unknown>('/projects')
   return listOf(data, 'projects', 'items', 'list')

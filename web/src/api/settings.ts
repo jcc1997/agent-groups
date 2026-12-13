@@ -8,6 +8,7 @@ function normalizeInstanceSettings(payload: unknown): InstanceSettings {
   const obs = asRecord(pick(root, 'obs'))
   const mcp = asRecord(pick(root, 'mcp'))
   const autogit = asRecord(pick(root, 'autogit'))
+  const onboarding = asRecord(pick(root, 'onboarding'))
   return {
     server: {
       host: pickString(server, 'host') ?? '127.0.0.1',
@@ -25,6 +26,9 @@ function normalizeInstanceSettings(payload: unknown): InstanceSettings {
     autogit: {
       enabled: pick(autogit, 'enabled') !== false,
       debounceMs: pickNumber(autogit, 'debounceMs', 'debounce_ms') ?? 5000,
+    },
+    onboarding: {
+      completed: pick(onboarding, 'completed') === true,
     },
   }
 }

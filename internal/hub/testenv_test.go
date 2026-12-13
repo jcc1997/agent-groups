@@ -92,6 +92,7 @@ type testEnv struct {
 	rt     *fakeRuntime
 	boss   string
 	dir    string
+	db     *sqlite.DB
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -152,7 +153,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	s := New(Deps{Config: config.Default(), App: a, DataDir: dir, Version: "test", Tracer: tracer})
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
-	return &testEnv{t: t, server: ts, app: a, store: store, rt: rt, boss: bossRaw, dir: dir}
+	return &testEnv{t: t, server: ts, app: a, store: store, rt: rt, boss: bossRaw, dir: dir, db: db}
 }
 
 // do performs one JSON request and returns the HTTP status and decoded body.
