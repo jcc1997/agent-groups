@@ -19,11 +19,6 @@ const active = computed(() => {
   return 'leaders'
 })
 
-const runtimeSummary = computed(() => {
-  const total = meta.runtimes.length
-  if (!total) return '未检测'
-  return `${meta.readyRuntimeCount} / ${total}`
-})
 </script>
 
 <template>
@@ -41,9 +36,7 @@ const runtimeSummary = computed(() => {
       <span>{{ item.label }}</span>
     </router-link>
     <footer class="side-foot">
-      <div class="foot-kicker">Runtime</div>
-      <div class="foot-row"><span>可用</span><b class="mono">{{ runtimeSummary }}</b></div>
-      <div class="foot-row"><span>数据</span><b class="mono">{{ meta.dataDir || '~/.agent-groups' }}</b></div>
+      <div class="foot-row"><span>数据</span><b class="mono" :title="meta.dataDir || '~/.agent-groups'">{{ meta.dataDir || '~/.agent-groups' }}</b></div>
       <div class="foot-path">本地模式 · 127.0.0.1</div>
     </footer>
   </aside>
