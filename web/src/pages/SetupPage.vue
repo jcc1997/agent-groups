@@ -571,7 +571,8 @@ onMounted(async () => {
 .ob-setup-meta { display: inline-flex; align-items: baseline; gap: var(--space-2); font-size: 10.5px; color: var(--muted); flex-wrap: wrap; }
 .ob-recheck { padding: 1px 8px; font-size: 10px; }
 .ob-name-row { display: flex; gap: var(--space-1-5); align-items: stretch; }
-.ob-name-row .input { flex: 1; min-width: 0; }
+.ob-name-row .ui-control { flex: 1; min-width: 0; }
+.ob-name-row :deep(.ui-icon-btn) { width: 38px; height: 38px; }
 .ob-refresh { width: 32px; height: 38px; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
 .ob-slug-line { margin-top: var(--space-1); font-size: 9px; color: var(--muted); }
 .ob-leader-grid { margin-bottom: var(--space-3); }
