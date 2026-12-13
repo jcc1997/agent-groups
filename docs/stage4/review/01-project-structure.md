@@ -169,7 +169,7 @@ graph TD
 | `web/src`（根） | App.vue, main.ts, router.ts, env.d.ts |
 | `web/src/api` | agents.ts, auth.ts, autogit.ts, boards.ts, client.ts, index.ts, knowledge.ts, meta.ts, normalize.ts, projects.ts, rooms.ts, settings.ts, sse.ts, todos.ts, types.ts, skills.ts, projects.ts |
 | `web/src/stores` | agents.ts, events.ts, meta.ts, projects.ts, rooms.ts, session.ts, settings.ts, todos.ts, ui.ts, skills.ts |
-| `web/src/components` | AccessGate.vue；`ui/`：Avatar, Button, ConfirmHost, EmptyState, ErrorBanner, Field, Icon, IconButton, PageHeader, SectionHeader, SplitLayout, StatusDot, Tabs, Tag, ToastHost, SkillChecklist；`room/`：…；`leader/`：CreateLeaderDialog, CreateWorkerDialog, LeaderConfigPanel, LeaderIndex, TeamPanel；`settings/`：SkillsRepoSection；`shell/`：… |
+| `web/src/components` | AccessGate.vue；`projects/`：CreateProjectDialog；`ui/`：Avatar, Button, Checkbox, ConfirmHost, EmptyState, ErrorBanner, Field, Icon, IconButton, PageHeader, SectionHeader, SelectInput, SplitLayout, StatusDot, Switch, Tabs, Tag, Textarea, TextInput, ToastHost, SkillChecklist；`room/`：…；`leader/`：CreateLeaderDialog, CreateWorkerDialog, LeaderConfigPanel, LeaderIndex, TeamPanel；`settings/`：SkillsRepoSection；`shell/`：… |
 | `web/src/pages` | AcceptanceRoomPage.vue, BoardPage.vue, KnowledgePage.vue, LeaderPage.vue, MeetingRoomPage.vue, PlaceholderPage.vue, ProjectPage.vue, ProjectsPage.vue, SettingsPage.vue, SetupPage.vue |
 | `web/src/lib` | agent.ts, cards.ts, drafts.ts, format.ts, markdown.ts, status.ts, useViewport.ts |
 | `web/src/styles` | app.css, app-extra.css, composer.css, mobile.css, pages.css, settings.css, tokens.css, ui-kit.css |

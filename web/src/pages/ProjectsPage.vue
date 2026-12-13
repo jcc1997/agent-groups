@@ -1,16 +1,21 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { projectStatusLabel } from '../lib/status'
 import { useProjectsStore } from '../stores/projects'
+import { useUiStore } from '../stores/ui'
 import Button from '../components/ui/Button.vue'
 import EmptyState from '../components/ui/EmptyState.vue'
 import ErrorBanner from '../components/ui/ErrorBanner.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import Tag from '../components/ui/Tag.vue'
+import CreateProjectDialog from '../components/projects/CreateProjectDialog.vue'
 
 const router = useRouter()
 const store = useProjectsStore()
+const ui = useUiStore()
+const createOpen = ref(false)
+const creating = ref(false)
 
 const projects = computed(() => store.projects)
 
@@ -27,14 +32,30 @@ async function load(): Promise<void> {
   if (store.projects.length) await store.prefetchDetails()
 }
 
+async function createProject(input: { name: string; description?: string }): Promise<string | undefined> {
+  creating.value = true
+  try {
+    const project = await store.create(input)
+    createOpen.value = false
+    ui.toast(`项目「${project.name}」已创建`)
+    void store.loadProject(project.id)
+    return undefined
+  } catch (cause) {
+    return cause instanceof Error ? cause.message : '创建失败，请重试。'
+  } finally {
+    creating.value = false
+  }
+}
+
 onMounted(load)
 </script>
 
 <template>
   <section class="projects-page" data-testid="projects-page">
-    <PageHeader title="项目" sub="leader 交付的需求与任务；当前版本只读。">
+    <PageHeader title="项目" sub="需求、任务与知识库的容器；可直接新建，或由 leader 创建。">
       <template #actions>
         <Button size="sm" :on-click="() => load()">刷新</Button>
+        <Button size="sm" variant="solid" data-testid="projects-create" :on-click="() => (createOpen = true)">＋ 新建项目</Button>
       </template>
     </PageHeader>
 
@@ -49,13 +70,15 @@ onMounted(load)
       <div v-for="index in 3" :key="index" class="skeleton-row tall"></div>
     </div>
 
-    <EmptyState
-      v-else-if="!projects.length && !store.error"
-      title="还没有项目"
-      description="leader 通过 requirement_create 建好项目后，会在这里出现需求树与任务列表。"
-    >
-      <Button size="sm" :on-click="() => router.push({ name: 'leaders' })">回到 Leader 直聊</Button>
-    </EmptyState>
+    <div v-else-if="!projects.length && !store.error" data-testid="projects-empty">
+      <EmptyState
+        title="还没有项目"
+        description="可以直接新建一个空项目，之后添加需求与任务；也可以让 leader 在直聊里创建。"
+      >
+        <Button size="sm" variant="solid" data-testid="projects-create-empty" :on-click="() => (createOpen = true)">＋ 新建项目</Button>
+        <Button size="sm" :on-click="() => router.push({ name: 'leaders' })">回到 Leader 直聊</Button>
+      </EmptyState>
+    </div>
 
     <div v-else class="project-card-list">
       <button
@@ -80,6 +103,13 @@ onMounted(load)
         </span>
       </button>
     </div>
+
+    <CreateProjectDialog
+      v-if="createOpen"
+      :submitting="creating"
+      :on-close="() => (createOpen = false)"
+      :on-submit="createProject"
+    />
   </section>
 </template>
 

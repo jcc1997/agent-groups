@@ -64,4 +64,4 @@
 - `internal/hub/setup_test.go`：name-suggestion、POST projects（repo/审计/400/401）、meta onboarding、settings patch；
 - `internal/platform/config/config_test.go`：onboarding/autogit 持久化；
 - E2E E1（`01-setup-and-chat.spec.mjs`）：01–04 next → 05 创建 leader → 06 创建项目 → Leader 页；
-- 前端 `pnpm typecheck/build`；移动端由前端开发阶段手工验证。
+- 前端 `pnpm typecheck/build`；E2E `18-project-create.spec.mjs` 覆盖 setup 跳过后在项目页手动建项目。

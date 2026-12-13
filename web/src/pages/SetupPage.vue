@@ -9,7 +9,13 @@ import { useAgentsStore } from '../stores/agents'
 import { useMetaStore } from '../stores/meta'
 import { useSettingsStore } from '../stores/settings'
 import { useUiStore } from '../stores/ui'
+import Checkbox from '../components/ui/Checkbox.vue'
 import ErrorBanner from '../components/ui/ErrorBanner.vue'
+import SelectInput from '../components/ui/SelectInput.vue'
+import Textarea from '../components/ui/Textarea.vue'
+import Icon from '../components/ui/Icon.vue'
+import IconButton from '../components/ui/IconButton.vue'
+import TextInput from '../components/ui/TextInput.vue'
 
 /**
  * 首次进入引导（onboarding.md v2.0）：6 步、全可跳过。
@@ -63,6 +69,7 @@ const introSlides = [
 
 const step = ref(1)
 const name = ref('')
+const nameTouched = ref(false)
 const suggestion = ref<{ slug: string; name: string } | null>(null)
 const suggesting = ref(false)
 const suggestionError = ref('')
@@ -132,16 +139,16 @@ async function load(): Promise<void> {
   await meta.load(true)
 }
 
-async function refreshSuggestion(): Promise<void> {
+async function refreshSuggestion(force = true): Promise<void> {
   if (suggesting.value) return
   suggesting.value = true
   suggestionError.value = ''
   try {
     const next = await suggestAgentName()
     suggestion.value = next
-    if (next.name) name.value = next.name
+    if (next.name && (force || !nameTouched.value)) name.value = next.name
   } catch (cause) {
-    suggestionError.value = `名称建议暂不可用：${errorMessage(cause)}（可留空由 hub 创建时生成）`
+    suggestionError.value = `名称建议暂不可用：${errorMessage(cause)}`
   } finally {
     suggesting.value = false
   }
@@ -161,7 +168,7 @@ function next(): void {
   }
   // Entering the leader step: prefetch a name suggestion for the preview.
   step.value = 5
-  if (!suggestion.value && !leaderCreated.value) void refreshSuggestion()
+  if (!suggestion.value && !leaderCreated.value) void refreshSuggestion(false)
 }
 
 function prev(): void {
@@ -268,7 +275,7 @@ async function finishOnboarding(): Promise<void> {
 
 onMounted(async () => {
   await load()
-  void refreshSuggestion()
+  void refreshSuggestion(false)
 })
 </script>
 
@@ -421,7 +428,7 @@ onMounted(async () => {
               <div v-for="runtime in runtimes" :key="runtime.id" class="runtime-row">
                 <div>
                   <b>{{ runtime.name }}</b>
-                  <span>{{ runtime.version || runtime.binPath || '检测结果来自 hub /meta' }}</span>
+                  <span>{{ runtime.version || runtime.binPath || '—' }}</span>
                 </div>
                 <span class="tag" :class="runtimeTagClass(runtime)">{{ runtimeStateLabel(runtime) }}</span>
               </div>
@@ -440,46 +447,41 @@ onMounted(async () => {
               <label class="field">
                 <span class="field-label">名称</span>
                 <span class="ob-name-row">
-                  <input
+                  <TextInput
                     v-model="name"
-                    class="input"
                     data-testid="setup-name-input"
                     maxlength="120"
                     placeholder="留空自动生成名字"
                     autocomplete="off"
+                    @input="nameTouched = true"
                   />
-                  <button
-                    class="btn btn-sm ob-refresh"
-                    type="button"
+                  <IconButton
+                    label="重新生成名称"
                     data-testid="setup-leader-refresh"
-                    title="重新生成名称"
-                    aria-label="重新生成名称"
                     :disabled="suggesting"
-                    @click="refreshSuggestion"
+                    :on-click="() => refreshSuggestion(true)"
                   >
-                    <svg v-if="!suggesting" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" />
-                      <path d="M13.5 3.5v3.2h-3.2" />
-                    </svg>
-                    <span v-else aria-hidden="true">…</span>
-                  </button>
+                    <Icon name="refresh" :size="14" />
+                  </IconButton>
                 </span>
-                <span class="ob-slug-line mono" data-testid="setup-leader-slug">{{ previewSlug || '创建时生成' }}</span>
-                <span v-if="suggestionError" class="ob-setup-warn">{{ suggestionError }}</span>
               </label>
               <label class="field">
                 <span class="field-label">Runtime</span>
-                <select v-model="runtimeId" class="select" data-testid="setup-runtime-select" :disabled="!readyRuntimes.length">
+                <SelectInput v-model="runtimeId" data-testid="setup-runtime-select" :disabled="!readyRuntimes.length">
                   <option v-if="!readyRuntimes.length" value="">没有可用的 runtime</option>
                   <option v-for="runtime in readyRuntimes" :key="runtime.id" :value="runtime.id">
                     {{ runtime.name }}{{ runtime.version ? ` · ${runtime.version}` : ' · 可用' }}
                   </option>
-                </select>
+                </SelectInput>
               </label>
             </div>
+            <p class="ob-slug-line">
+              <b class="mono" data-testid="setup-leader-slug">{{ previewSlug || '创建时生成' }}</b>
+              <span v-if="suggestionError" class="ob-setup-warn">{{ suggestionError }}</span>
+            </p>
             <label class="field ob-prompt-field">
               <span class="field-label">Prompt</span>
-              <textarea v-model="prompt" class="textarea" rows="4" data-testid="setup-leader-prompt"></textarea>
+              <Textarea v-model="prompt" rows="4" data-testid="setup-leader-prompt"></Textarea>
             </label>
           </div>
         </div>
@@ -492,9 +494,8 @@ onMounted(async () => {
             </div>
             <label class="field">
               <span class="field-label">项目名</span>
-              <input
+              <TextInput
                 v-model="projectName"
-                class="input"
                 data-testid="setup-project-name"
                 maxlength="80"
                 :placeholder="DEFAULT_PROJECT_NAME"
@@ -502,7 +503,7 @@ onMounted(async () => {
               />
             </label>
             <label class="ob-git">
-              <input v-model="autoGit" type="checkbox" data-testid="setup-git" />
+              <Checkbox v-model="autoGit" data-testid="setup-git" />
               <span>用 git 自动记录数据目录（默认勾选，不上传云端）</span>
             </label>
             <p v-if="projectCreated" class="ob-setup-meta">项目已创建；可重试完成引导。</p>

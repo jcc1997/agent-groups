@@ -12,7 +12,7 @@
 | 1 | 产品定义 | ✅ 已完成（2026-12-04，boss 验收） | `docs/stage1/` |
 | 2 | 架构与选型 | ✅ 已完成（2026-12-07，ADR 全部定稿） | `docs/stage2/` |
 | 3 | 技术方案与工程架构设计 | ✅ 已完成（2026-12-09，boss 确认 D7） | `docs/stage3/` |
-| 4 | 按里程碑重建 | 🔧 **整改完成（2026-12-10）+ Skills v2 + agent slug 命名（2026-12-12），待 boss review**：review 缺项已按 gap register 补齐；E2E 19 用例绿 + Claude/Codex/Docker 真机 PASS；DSH/Pi 凭据外部阻塞 | 代码仓库根目录（`cmd/` `internal/` `web/` …） |
+| 4 | 按里程碑重建 | 🔧 **整改完成（2026-12-10）+ Skills v2 + agent slug 命名（2026-12-12），待 boss review**：review 缺项已按 gap register 补齐；E2E 20 用例绿 + Claude/Codex/Docker 真机 PASS；DSH/Pi 凭据外部阻塞 | 代码仓库根目录（`cmd/` `internal/` `web/` …） |
 | 5 | 真实使用与发布 | 未开始 | — |
 
 ## 当前 Handoff（Stage 4 → Stage 5）
@@ -22,7 +22,7 @@
 - Stage 1 已验收，Vue 原型冻结，不再改交互；
 - **Stage 2 已完成（2026-12-07）**：ADR-0001–0010 全部定稿并经 boss 确认；S1（单二进制/内存）、S2（4 runtime adapter 真机矩阵）证据在 `docs/stage2/spikes/`；
 - **Stage 3 已完成（2026-12-09）**：D1–D7 全部确认（架构 / runtime / 工具面 / 存储 / 观测 / 测试 / 汇总评审）。
-- **Stage 4 整改完成（2026-12-10），2026-12-12 追加 Skills v2 + agent slug 命名，待 boss review**：按 [`docs/stage4/remediation/gap-register.md`](docs/stage4/remediation/gap-register.md) 补齐 D1–D6 缺项（团队/workspace/工具面/硬化/观测/测试门禁）；Skills v2 落地（DB v4 仓库 + HTTP/MCP + 选择/热更 + 前端）；agent id 改为 slug（`brave-otter`）+ 展示名（`Brave Otter`）；E2E 19 用例绿 + Claude/Codex/Docker 真机 PASS；review 材料已更新（`docs/stage4/review/`）。外部阻塞：DSH provider 凭据、Pi CLI/凭据；远端 CI 未接入（本地 `make check`/`make e2e`）。
+- **Stage 4 整改完成（2026-12-10），2026-12-12 追加 Skills v2 + agent slug 命名，待 boss review**：按 [`docs/stage4/remediation/gap-register.md`](docs/stage4/remediation/gap-register.md) 补齐 D1–D6 缺项（团队/workspace/工具面/硬化/观测/测试门禁）；Skills v2 落地（DB v4 仓库 + HTTP/MCP + 选择/热更 + 前端）；agent id 改为 slug（`brave-otter`）+ 展示名（`Brave Otter`）；E2E 20 用例绿 + Claude/Codex/Docker 真机 PASS；review 材料已更新（`docs/stage4/review/`）。外部阻塞：DSH provider 凭据、Pi CLI/凭据；远端 CI 未接入（本地 `make check`/`make e2e`）。
 
 ### 先读什么
 
@@ -69,7 +69,7 @@
 - 2026-12-09：**Stage 4 开始并完成 M0**：Go 工程骨架、config.toml、SQLite 27 表 + FTS5 迁移、boss/agent token 鉴权、/health、/meta、MCP endpoint 骨架；`make test` 绿。
 - 2026-12-10：**Stage 4 整改完成**：gap register 全部条目落地（团队/workspace/工具面/可靠性/观测/E2E 16 用例/文档 as-built），review 材料按最终实现重出，待 boss review；DSH/Pi 真机凭据外部阻塞。
 - 2026-12-10：**Stage 4 判定不通过**：review 发现 D1–D6 规格未实现（niuma/workspace/硬化/观测/工具面等）；建立 gap register，按批次整改。
-- 2026-12-12：**Skills v2 + agent slug 实现**：DB v4 `skills` 仓库、boss HTTP CRUD、leader MCP 5 工具（工具面 61）、每 leader 已选独立、niuma 创建/修改选 skills 并热更、删除/停用跳过、Markdown 编辑前端；agent id 改为 slug（`brave-otter`）+ 展示名（`Brave Otter`）；E2E 扩到 19 用例，`make check` 绿。
+- 2026-12-12：**Skills v2 + agent slug 实现**：DB v4 `skills` 仓库、boss HTTP CRUD、leader MCP 5 工具（工具面 61）、每 leader 已选独立、niuma 创建/修改选 skills 并热更、删除/停用跳过、Markdown 编辑前端；agent id 改为 slug（`brave-otter`）+ 展示名（`Brave Otter`）；E2E 扩到 20 用例，`make check` 绿。
 - 2026-12-10：**代码 review 材料产出**：`docs/stage4/review/`（23 篇，对应提交 beedc49），Stage 4 待 boss review 通过。
 - 2026-12-09：**进程边界修订（v0.3）**：取消 adapter 子进程/子命令，进程统一为 hub + agent 两类；driver 改为 hub 内 goroutine（D2 v0.3 §1.1.1、ADR-0003 修订）；单测/E2E E1–E10 重跑全绿。
 - 2026-12-09：**M4–M5 完成 + Stage 4 完成**：项目/需求/任务/知识库/白板/容器工具与前端页面、会议、自动 git、tmp 输出策略、SPA 内嵌单二进制；E2E E1–E10 全绿 = ready to use。

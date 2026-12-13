@@ -50,7 +50,7 @@ Stage 4 曾于 review 时判定未通过（D1–D6 规格缺项）；已按 [`..
 - 产品能力：niuma 团队/worker_*、room_enter、task_*、workspace 域（repo/worktree/runtime cwd、容器 mount/clone/端口）、需求 cancel/reopen、Leader 配置页/团队 UI、未回复链路；
 - 可靠性：数据目录锁、MCP 超时/QPS/session、delivery 持久化/重试/batchLimit/窗口、SSE resync、Origin、tmp/日志清理、git 快照/gc、DB `.bak`；
 - 可观测：OTel spans/traceparent、turn 记录、metrics、`hub.log`、`/meta.obs`；
-- 测试：E2E 扩到 17 个 spec 文件 / 19 个用例（E1–E10 + T1 内嵌 SPA、T2 团队 API、T2-UI 团队 UI、T3 v1→v4 迁移、T4-OBS、T4-ADMIN、S1 Skills API/UI、T6 agent slug/name），`make check`/`make e2e` 本地门禁；
+- 测试：E2E 扩到 18 个 spec 文件 / 20 个用例（E1–E10 + T1 内嵌 SPA、T2 团队 API、T2-UI 团队 UI、T3 v1→v4 迁移、T4-OBS、T4-ADMIN、S1 Skills API/UI、T6 agent slug/name、T7 手动建项目），`make check`/`make e2e` 本地门禁；
 - 文档：D2/D3/D4/D5 追加 as-built；本目录各篇对应代码更新为整改后实现（见每篇末尾"整改更新"）。
 
 真机验证（[`../remediation/real-smoke.md`](../remediation/real-smoke.md)）：Claude/Codex 真实回合 PASS（PONG），Docker mount/clone PASS；DSH 需 model/provider 与凭据、Pi 无 CLI/凭据（外部阻塞，待 boss 提供）。

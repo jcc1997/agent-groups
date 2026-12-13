@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import type { RuntimeInfo } from '../../api/types'
+import { suggestAgentName } from '../../api/agents'
 import { useSkillsStore } from '../../stores/skills'
 import Button from '../ui/Button.vue'
 import Field from '../ui/Field.vue'
+import Icon from '../ui/Icon.vue'
+import IconButton from '../ui/IconButton.vue'
+import SelectInput from '../ui/SelectInput.vue'
 import SkillChecklist from '../ui/SkillChecklist.vue'
+import TextInput from '../ui/TextInput.vue'
 
 const props = defineProps<{
   runtimes: RuntimeInfo[]
@@ -22,6 +27,7 @@ const FALLBACK_RUNTIMES: RuntimeInfo[] = [
 ]
 
 const name = ref('')
+const nameTouched = ref(false)
 
 const available = computed<RuntimeInfo[]>(() => {
   const ready = props.runtimes.filter((runtime) => runtime.state === 'ready')
@@ -52,6 +58,21 @@ const model = ref('')
 const skillsStore = useSkillsStore()
 const selectedSkills = ref<string[]>([])
 const skillsTouched = ref(false)
+const nameRefreshing = ref(false)
+
+/** Auto-generate a display name on open (blank on submit still lets the hub generate). */
+async function refreshName(force = true): Promise<void> {
+  if (nameRefreshing.value) return
+  nameRefreshing.value = true
+  try {
+    const suggestion = await suggestAgentName()
+    if (suggestion.name && (force || !nameTouched.value)) name.value = suggestion.name
+  } catch {
+    // Keep manual/blank entry usable; explicit refresh failures are non-fatal.
+  } finally {
+    nameRefreshing.value = false
+  }
+}
 
 function updateSkills(ids: string[]): void {
   selectedSkills.value = ids
@@ -59,6 +80,7 @@ function updateSkills(ids: string[]): void {
 }
 
 onMounted(async () => {
+  void refreshName(false)
   await skillsStore.load(true)
   // Default-check repo defaultSelected entries until the user changes them.
   if (!skillsTouched.value) selectedSkills.value = [...skillsStore.defaultSelection]
@@ -92,34 +114,38 @@ function submit(): void {
         <button type="button" class="create-close" aria-label="关闭" @click="props.onClose">×</button>
       </div>
 
-      <Field label="显示名（可选）" hint="留空由 hub 自动生成名字（如 Brave Otter）；id 为生成的 slug。">
-        <input
-          v-model="name"
-          class="input"
-          data-testid="dialog-name-input"
-          maxlength="120"
-          placeholder="留空自动生成名字"
-          autocomplete="off"
-        />
+      <Field label="名称">
+        <div class="dialog-name-row">
+          <TextInput
+            v-model="name"
+            data-testid="dialog-name-input"
+            maxlength="120"
+            placeholder="留空自动生成名字"
+            autocomplete="off"
+            @input="nameTouched = true"
+          />
+          <IconButton label="重新生成名称" data-testid="dialog-name-refresh" :on-click="() => refreshName(true)">
+            <Icon name="refresh" :size="14" />
+          </IconButton>
+        </div>
       </Field>
 
-      <Field label="Runtime" hint="不可用的 runtime 不可选；检测结果来自 hub /meta。">
-        <select v-model="runtimeId" class="select" data-testid="dialog-runtime-select">
+      <Field label="Runtime">
+        <SelectInput v-model="runtimeId" data-testid="dialog-runtime-select">
           <option v-for="runtime in options" :key="runtime.id" :value="runtime.id" :disabled="runtime.state !== 'ready' && !noDetection">
             {{ runtime.name }}{{ runtime.state === 'ready' ? ` · ${runtime.version || '可用'}` : runtime.state === 'missing' ? ' · 未安装' : runtime.state === 'unsupported' ? ' · 版本不支持' : runtime.state === 'error' ? ' · 异常' : ' · 状态未知' }}
           </option>
-        </select>
+        </SelectInput>
       </Field>
 
-      <Field label="模型" :hint="modelOptions.length ? '默认使用 runtime 默认模型。' : '留空即使用 runtime 默认模型。'">
-        <select v-if="modelOptions.length" v-model="model" class="select" data-testid="dialog-model-select">
+      <Field label="模型">
+        <SelectInput v-if="modelOptions.length" v-model="model" data-testid="dialog-model-select">
           <option value="__default__">runtime 默认</option>
           <option v-for="item in modelOptions" :key="item" :value="item">{{ item }}</option>
-        </select>
-        <input
+        </SelectInput>
+        <TextInput
           v-else
           v-model="model"
-          class="input"
           data-testid="dialog-model-input"
           placeholder="runtime 默认（可留空）"
           autocomplete="off"
@@ -128,11 +154,10 @@ function submit(): void {
 
       <div class="dialog-skills" data-testid="dialog-skills">
         <div class="dialog-skills-head">
-          <span class="field-label">Skills（来自共享仓库）</span>
-          <span class="dialog-hint">默认已勾选仓库标记为默认的条目；可修改。</span>
+          <span class="field-label">Skills</span>
         </div>
         <p v-if="skillsStore.available === false" class="dialog-hint">
-          Skills 暂不可用，可先创建 leader，稍后在配置页补选。
+          Skills 暂不可用，可稍后补选。
         </p>
         <SkillChecklist
           v-else
@@ -163,6 +188,9 @@ function submit(): void {
 
 <style scoped>
 .dialog-hint { margin: 0; font-size: 11px; color: var(--amber); line-height: 1.6; }
+.dialog-name-row { display: flex; gap: var(--space-1-5); align-items: stretch; }
+.dialog-name-row .input { flex: 1; min-width: 0; }
+.dialog-name-row :deep(.icon-btn) { width: 38px; height: 38px; flex: 0 0 auto; }
 .dialog-skills { display: grid; gap: var(--space-1-5); }
 .dialog-skills-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
 .dialog-error { margin: 0; font-size: 11px; color: var(--red); line-height: 1.6; }

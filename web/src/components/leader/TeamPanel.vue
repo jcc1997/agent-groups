@@ -14,8 +14,12 @@ import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import Field from '../ui/Field.vue'
 import RuntimeBadge from '../ui/RuntimeBadge.vue'
+import SelectInput from '../ui/SelectInput.vue'
 import SkillChecklist from '../ui/SkillChecklist.vue'
+import Switch from '../ui/Switch.vue'
 import Tag from '../ui/Tag.vue'
+import Textarea from '../ui/Textarea.vue'
+import TextInput from '../ui/TextInput.vue'
 import CreateWorkerDialog from './CreateWorkerDialog.vue'
 
 const props = defineProps<{ leader: Agent }>()
@@ -272,38 +276,31 @@ async function reload(): Promise<void> {
         >
           <div v-if="detailLoading" class="setup-skeleton" aria-hidden="true"><div class="skeleton-line short"></div></div>
           <Field label="显示名" hint="可改；slug id（如 brave-otter）不可改。">
-            <input v-model="editName" class="input" data-testid="niuma-config-name" maxlength="120" placeholder="显示名" />
+            <TextInput v-model="editName" data-testid="niuma-config-name" maxlength="120" placeholder="显示名" />
           </Field>
           <div class="form-grid">
             <Field label="Runtime">
-              <select v-model="editRuntime" class="select" data-testid="niuma-config-runtime">
+              <SelectInput v-model="editRuntime" data-testid="niuma-config-runtime">
                 <option value="">继承 leader</option>
                 <option v-for="runtime in runtimeOptions" :key="runtime.id" :value="runtime.id" :disabled="runtime.state !== 'ready' && readyRuntimes.length > 0">
                   {{ runtime.name }}
                 </option>
-              </select>
+              </SelectInput>
             </Field>
             <Field label="模型">
-              <input v-model="editModel" class="input" data-testid="niuma-config-model" placeholder="留空继承 leader" />
+              <TextInput v-model="editModel" data-testid="niuma-config-model" placeholder="留空继承 leader" />
             </Field>
             <Field label="角色模板">
-              <select v-model="editRole" class="select" data-testid="niuma-config-role">
+              <SelectInput v-model="editRole" data-testid="niuma-config-role">
                 <option v-for="item in ROLE_TEMPLATE_OPTIONS" :key="item.id" :value="item.id">{{ item.label }}</option>
-              </select>
+              </SelectInput>
             </Field>
             <Field label="继承 leader 配置" hint="runtime/权限等；Skills 始终单独选择。">
-              <button
-                class="switch"
-                type="button"
-                role="switch"
-                data-testid="niuma-config-inherit"
-                :aria-checked="editInherit ? 'true' : 'false'"
-                @click="editInherit = !editInherit"
-              ></button>
+              <Switch v-model="editInherit" data-testid="niuma-config-inherit" />
             </Field>
           </div>
           <Field label="个人说明" hint="只影响这个 niuma；下一次对话生效。">
-            <textarea v-model="editPrompt" class="textarea" rows="2" data-testid="niuma-config-prompt"></textarea>
+            <Textarea v-model="editPrompt" rows="2" data-testid="niuma-config-prompt" />
           </Field>
           <div class="niuma-skills" data-testid="niuma-skills">
             <div class="niuma-skills-head">

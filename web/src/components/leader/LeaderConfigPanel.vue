@@ -19,7 +19,11 @@ import Field from '../ui/Field.vue'
 import Icon from '../ui/Icon.vue'
 import IconButton from '../ui/IconButton.vue'
 import RuntimeBadge from '../ui/RuntimeBadge.vue'
+import SelectInput from '../ui/SelectInput.vue'
+import Switch from '../ui/Switch.vue'
 import Tag from '../ui/Tag.vue'
+import Textarea from '../ui/Textarea.vue'
+import TextInput from '../ui/TextInput.vue'
 import TeamPanel from './TeamPanel.vue'
 
 /**
@@ -280,49 +284,42 @@ async function save(): Promise<void> {
             <h3 class="config-title">运行时与默认值</h3>
             <div class="form-grid">
               <Field label="显示名" hint="可改；slug id（如 brave-otter）不可改。">
-                <input v-model="nameValue" class="input" data-testid="config-name-input" maxlength="120" placeholder="显示名（留空则保留）" />
+                <TextInput v-model="nameValue" data-testid="config-name-input" maxlength="120" placeholder="显示名（留空则保留）" />
               </Field>
               <Field label="Runtime" hint="不可用的 runtime 不可选；继承字段改后即覆盖继承。">
-                <select v-model="runtime" class="select" data-testid="config-runtime-select">
+                <SelectInput v-model="runtime" data-testid="config-runtime-select">
                   <option v-for="item in runtimeOptions" :key="item.id" :value="item.id" :disabled="item.state !== 'ready' && readyRuntimes.length > 0">
                     {{ item.name }}{{ item.state === 'ready' ? ' · 可用' : item.state === 'missing' ? ' · 未安装' : '' }}
                   </option>
-                </select>
+                </SelectInput>
                 <span v-if="isInherited('runtime')" class="config-inherit-tag" data-testid="config-inherited-runtime">继承</span>
               </Field>
               <Field label="模型">
-                <input v-model="model" class="input" data-testid="config-model-input" placeholder="runtime 默认（可留空）" />
+                <TextInput v-model="model" data-testid="config-model-input" placeholder="runtime 默认（可留空）" />
               </Field>
               <Field label="角色模板">
-                <select v-model="roleTemplate" class="select" data-testid="config-role-select">
+                <SelectInput v-model="roleTemplate" data-testid="config-role-select">
                   <option value="">默认</option>
                   <option value="general">通用管理者</option>
                   <option value="dev">技术型</option>
                   <option value="qa">产品/QA</option>
-                </select>
+                </SelectInput>
               </Field>
               <Field label="默认项目">
-                <select v-model="projectId" class="select" data-testid="config-project-select">
+                <SelectInput v-model="projectId" data-testid="config-project-select">
                   <option value="">不指定</option>
                   <option v-for="project in projectOptions" :key="project.id" :value="project.id">{{ project.name }}</option>
-                </select>
+                </SelectInput>
               </Field>
               <Field label="工作语言">
-                <select v-model="language" class="select" data-testid="config-language-select">
+                <SelectInput v-model="language" data-testid="config-language-select">
                   <option value="">默认（中文）</option>
                   <option value="zh">中文</option>
                   <option value="en">English</option>
-                </select>
+                </SelectInput>
               </Field>
               <Field label="继承上级配置">
-                <button
-                  class="switch"
-                  type="button"
-                  role="switch"
-                  data-testid="config-inherit-toggle"
-                  :aria-checked="inheritLeaderConfig ? 'true' : 'false'"
-                  @click="inheritLeaderConfig = !inheritLeaderConfig"
-                ></button>
+                <Switch v-model="inheritLeaderConfig" data-testid="config-inherit-toggle" />
               </Field>
             </div>
             <div class="config-readonly">
@@ -353,7 +350,7 @@ async function save(): Promise<void> {
               </div>
             </div>
             <Field label="个人说明" hint="只对该 leader 生效；保存后下一次对话生效。">
-              <textarea v-model="prompt" class="textarea" rows="5" data-testid="config-prompt-input" placeholder="汇报方式、偏好、工作习惯"></textarea>
+              <Textarea v-model="prompt" rows="5" data-testid="config-prompt-input" placeholder="汇报方式、偏好、工作习惯" />
             </Field>
           </section>
 
@@ -398,27 +395,27 @@ async function save(): Promise<void> {
             <div class="config-toggles">
               <div class="config-toggle-row">
                 <span>允许创建 niuma<Tag v-if="isInherited('permissions.allowCreateNiuma')">继承</Tag></span>
-                <button class="switch" type="button" role="switch" data-testid="config-allow-create-niuma" :aria-checked="permissions.allowCreateNiuma ? 'true' : 'false'" @click="permissions.allowCreateNiuma = !permissions.allowCreateNiuma"></button>
+                <Switch v-model="permissions.allowCreateNiuma" data-testid="config-allow-create-niuma" />
               </div>
               <div class="config-toggle-row">
                 <span>允许工作区操作（git/worktree）<Tag v-if="isInherited('permissions.workspaceAccess')">继承</Tag></span>
-                <button class="switch" type="button" role="switch" data-testid="config-workspace-access" :aria-checked="permissions.workspaceAccess ? 'true' : 'false'" @click="permissions.workspaceAccess = !permissions.workspaceAccess"></button>
+                <Switch v-model="permissions.workspaceAccess" data-testid="config-workspace-access" />
               </div>
               <div class="config-toggle-row">
                 <span>允许容器操作<Tag v-if="isInherited('permissions.containerAccess')">继承</Tag></span>
-                <button class="switch" type="button" role="switch" data-testid="config-container-access" :aria-checked="permissions.containerAccess ? 'true' : 'false'" @click="permissions.containerAccess = !permissions.containerAccess"></button>
+                <Switch v-model="permissions.containerAccess" data-testid="config-container-access" />
               </div>
               <div class="config-toggle-row">
                 <span>允许网络访问<Tag v-if="isInherited('permissions.networkAccess')">继承</Tag></span>
-                <button class="switch" type="button" role="switch" data-testid="config-network-access" :aria-checked="permissions.networkAccess ? 'true' : 'false'" @click="permissions.networkAccess = !permissions.networkAccess"></button>
+                <Switch v-model="permissions.networkAccess" data-testid="config-network-access" />
               </div>
               <div class="config-toggle-row">
                 <span>危险操作需审批<Tag v-if="isInherited('permissions.requireApproval')">继承</Tag></span>
-                <button class="switch" type="button" role="switch" data-testid="config-require-approval" :aria-checked="permissions.requireApproval ? 'true' : 'false'" @click="permissions.requireApproval = !permissions.requireApproval"></button>
+                <Switch v-model="permissions.requireApproval" data-testid="config-require-approval" />
               </div>
               <div class="config-toggle-row">
                 <span>最大下属数（maxNiuma）<Tag v-if="isInherited('permissions.maxNiuma')">继承</Tag></span>
-                <input v-model.number="permissions.maxNiuma" class="input config-num-input" type="number" min="1" max="20" data-testid="config-max-niuma" />
+                <TextInput v-model="permissions.maxNiuma" class="config-num-input" type="number" min="1" max="20" data-testid="config-max-niuma" />
               </div>
             </div>
           </section>

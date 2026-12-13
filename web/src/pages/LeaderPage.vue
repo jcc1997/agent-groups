@@ -381,10 +381,8 @@ async function retryLoad(): Promise<void> {
       <div v-else class="leader-room-empty">
         <EmptyState
           title="先创建一个 leader"
-          description="创建后会启动 leader，并自动打开直聊房间。"
-        >
-          <Button variant="solid" size="sm" :on-click="openCreate">＋ 创建 leader</Button>
-        </EmptyState>
+          description="创建后会启动 leader，并自动打开直聊房间；也可以从左上角「＋ 创建 leader」开始。"
+        />
       </div>
     </SplitLayout>
 
@@ -398,3 +396,18 @@ async function retryLoad(): Promise<void> {
     />
   </section>
 </template>
+
+<style scoped>
+.leader-room-empty {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed var(--hair-strong);
+  border-radius: 12px;
+  background: var(--sheet);
+}
+.leader-room-empty :deep(.empty-state) { margin: 0; max-width: 340px; }
+</style>

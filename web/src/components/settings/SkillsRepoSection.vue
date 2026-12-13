@@ -10,7 +10,10 @@ import Button from '../ui/Button.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import Field from '../ui/Field.vue'
+import Switch from '../ui/Switch.vue'
 import Tag from '../ui/Tag.vue'
+import Textarea from '../ui/Textarea.vue'
+import TextInput from '../ui/TextInput.vue'
 
 /**
  * Settings → Skills 仓库（contract §7）：
@@ -96,14 +99,6 @@ function cancelEdit(): void {
   }
   const skill = current.value
   if (skill) fillForm(skill)
-}
-
-function toggleEnabled(): void {
-  enabled.value = !enabled.value
-}
-
-function toggleDefault(): void {
-  defaultSelected.value = !defaultSelected.value
 }
 
 function buildInput(): SkillInput {
@@ -220,13 +215,7 @@ function availabilityText(): string {
       <aside class="skills-repo-list-pane">
         <label class="field skills-search-field">
           <span class="field-label">搜索</span>
-          <input
-            v-model="store.query"
-            class="input"
-            type="search"
-            data-testid="skills-search"
-            placeholder="按名称 / id / 描述过滤"
-          />
+          <TextInput v-model="store.query" type="search" data-testid="skills-search" placeholder="按名称 / id / 描述过滤" />
         </label>
         <div v-if="store.loading && !list.length" class="setup-skeleton" aria-hidden="true">
           <div class="skeleton-line"></div>
@@ -283,43 +272,22 @@ function availabilityText(): string {
             </div>
             <div class="skill-editor-flags">
               <span class="skill-toggle-label">启用</span>
-              <button
-                class="switch"
-                type="button"
-                role="switch"
-                data-testid="skill-enabled"
-                :aria-checked="enabled ? 'true' : 'false'"
-                @click="toggleEnabled"
-              ></button>
+              <Switch v-model="enabled" data-testid="skill-enabled" />
               <span class="skill-toggle-label">创建 leader 时默认选中</span>
-              <button
-                class="switch"
-                type="button"
-                role="switch"
-                data-testid="skill-default"
-                :aria-checked="defaultSelected ? 'true' : 'false'"
-                @click="toggleDefault"
-              ></button>
+              <Switch v-model="defaultSelected" data-testid="skill-default" />
             </div>
           </div>
 
           <div class="form-grid">
             <Field label="slug" hint="仅新建可填：小写字母/数字/连字符（作为 skill id）。">
-              <input
-                v-model="slug"
-                class="input mono"
-                data-testid="skill-slug-input"
-                :disabled="!creating"
-                placeholder="my-skill"
-                autocomplete="off"
-              />
+              <TextInput v-model="slug" class="mono" data-testid="skill-slug-input" :disabled="!creating" placeholder="my-skill" autocomplete="off" />
             </Field>
             <Field label="名称">
-              <input v-model="name" class="input" data-testid="skill-name-input" placeholder="例如：回归测试清单" />
+              <TextInput v-model="name" data-testid="skill-name-input" placeholder="例如：回归测试清单" />
             </Field>
           </div>
           <Field label="一句话说明">
-            <input v-model="description" class="input" data-testid="skill-description-input" placeholder="列表里展示的摘要（可留空）" />
+            <TextInput v-model="description" data-testid="skill-description-input" placeholder="列表里展示的摘要（可留空）" />
           </Field>
 
           <div class="skill-body-block">
@@ -342,14 +310,14 @@ function availabilityText(): string {
                 >预览</button>
               </div>
             </div>
-            <textarea
+            <Textarea
               v-if="!previewMode"
               v-model="body"
-              class="textarea skill-body-input"
+              class="skill-body-input"
               data-testid="skill-body-input"
               rows="10"
               placeholder="# 标题&#10;&#10;- 要点&#10;- 代码示例：`go test ./...`"
-            ></textarea>
+            />
             <div
               v-else
               class="skill-preview markdown-preview"

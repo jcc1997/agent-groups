@@ -14,6 +14,8 @@ import Button from '../components/ui/Button.vue'
 import ErrorBanner from '../components/ui/ErrorBanner.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import SectionHeader from '../components/ui/SectionHeader.vue'
+import SelectInput from '../components/ui/SelectInput.vue'
+import Switch from '../components/ui/Switch.vue'
 import SplitLayout from '../components/ui/SplitLayout.vue'
 import Tag from '../components/ui/Tag.vue'
 import SkillsRepoSection from '../components/settings/SkillsRepoSection.vue'
@@ -321,9 +323,9 @@ async function saveSettings(): Promise<void> {
                 <div class="def-d">debug 仅排障时临时开启（D5 §8）。</div>
               </div>
               <div class="def-v">
-                <select
+                <SelectInput
                   v-model="pendingLogLevel"
-                  class="select set-select"
+                  class="set-select"
                   data-testid="settings-loglevel"
                   :disabled="settings.saving || !settings.settings"
                 >
@@ -331,7 +333,7 @@ async function saveSettings(): Promise<void> {
                   <option value="info">info</option>
                   <option value="warn">warn</option>
                   <option value="error">error</option>
-                </select>
+                </SelectInput>
               </div>
             </div>
             <div class="def-row">
@@ -340,16 +342,12 @@ async function saveSettings(): Promise<void> {
                 <div class="def-d">平台托管的数据目录版本管理（ADR-0010）。</div>
               </div>
               <div class="def-v">
-                <button
-                  class="switch"
-                  type="button"
-                  role="switch"
+                <Switch
+                  v-model="pendingAutoGit"
                   data-testid="settings-autogit"
-                  :aria-checked="pendingAutoGit ? 'true' : 'false'"
                   aria-label="自动 git"
                   :disabled="settings.saving || !settings.settings"
-                  @click="pendingAutoGit = !pendingAutoGit"
-                ></button>
+                />
               </div>
             </div>
             <div class="set-actions-row">

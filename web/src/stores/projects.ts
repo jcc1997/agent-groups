@@ -1,9 +1,11 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import {
+  createProject,
   getProject,
   getRequirement,
   listProjects,
+  type CreateProjectInput,
   type ProjectDetail,
   type RequirementDetail,
 } from '../api/projects'
@@ -40,6 +42,14 @@ export const useProjectsStore = defineStore('projects', () => {
     } finally {
       loading.value = false
     }
+  }
+
+  /** POST /projects then prepends the new project to the list. */
+  async function create(input: CreateProjectInput): Promise<Project> {
+    const project = await createProject(input)
+    projects.value = [project, ...projects.value.filter((item) => item.id !== project.id)]
+    loaded.value = true
+    return project
   }
 
   /** Loads every project detail so the list can show requirement counts. */
@@ -112,6 +122,7 @@ export const useProjectsStore = defineStore('projects', () => {
     requirementError,
     byId,
     loadProjects,
+    create,
     prefetchDetails,
     loadProject,
     loadRequirement,

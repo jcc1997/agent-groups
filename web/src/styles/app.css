@@ -172,8 +172,11 @@ h1, h2, h3, p { margin: 0; }
 .switch-row span { font-size: 11px; color: var(--muted); }
 .switch { width: 34px; height: 20px; border-radius: 999px; border: 1px solid var(--hair-strong); background: var(--sheet-3); position: relative; flex: 0 0 auto; }
 .switch::after { content: ""; position: absolute; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); top: 2px; left: 2px; transition: all .18s; }
-.switch.on { background: var(--ink); border-color: var(--ink); }
-.switch.on::after { left: 16px; background: var(--sheet); }
+.switch.on,
+.switch[aria-checked="true"] { background: var(--copper-soft); border-color: var(--copper); }
+.switch.on::after,
+.switch[aria-checked="true"]::after { left: 16px; background: var(--copper); }
+.switch:disabled { opacity: .55; cursor: not-allowed; }
 
 /* project */
 .project-page { display: grid; grid-template-columns: 220px minmax(0,1fr); gap: var(--space-9); }
@@ -1498,7 +1501,7 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   background: rgba(27, 26, 23, .38);
 }
 .create-dialog {
-  width: min(420px, 100%);
+  width: min(640px, 100%);
   background: var(--sheet);
   border: 1px solid var(--hair-strong);
   border-radius: 12px;
