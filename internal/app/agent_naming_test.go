@@ -108,3 +108,77 @@ func TestCreateNiumaGeneratesSlugIDAndDisplayName(t *testing.T) {
 		t.Fatalf("oversized niuma name: want BAD_ARG, got %v", toolErr)
 	}
 }
+
+func TestCreateLeaderExplicitSlug(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+
+	// Explicit slug is honored; display name derives from it when omitted.
+	result, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{
+		Slug: "setup-preview", Runtime: shared.RuntimeDSH, Model: "m", Provider: "p",
+	})
+	if err != nil {
+		t.Fatalf("CreateLeader with slug: %v", err)
+	}
+	if result.Agent.ID != "setup-preview" || result.Agent.Name != "Setup Preview" {
+		t.Fatalf("explicit-slug leader = id:%q name:%q", result.Agent.ID, result.Agent.Name)
+	}
+	// Explicit name wins over the slug-derived display name.
+	named, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{
+		Slug: "custom-slug", Name: "周", Runtime: shared.RuntimeDSH, Model: "m", Provider: "p",
+	})
+	if err != nil || named.Agent.ID != "custom-slug" || named.Agent.Name != "周" {
+		t.Fatalf("explicit slug+name = %+v err=%v", named.Agent, err)
+	}
+	// Surrounding whitespace is trimmed.
+	padded, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{
+		Slug: "  padded-slug  ", Runtime: shared.RuntimeDSH, Model: "m", Provider: "p",
+	})
+	if err != nil || padded.Agent.ID != "padded-slug" {
+		t.Fatalf("trimmed slug = %+v err=%v", padded.Agent, err)
+	}
+
+	// Duplicate slug -> CONFLICT; invalid / oversized slugs -> BAD_ARG.
+	if _, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{
+		Slug: "setup-preview", Runtime: shared.RuntimeDSH, Model: "m", Provider: "p",
+	}); err == nil {
+		t.Fatalf("duplicate slug must conflict")
+	} else if e, ok := shared.AsError(err); !ok || e.Code != shared.CodeConflict {
+		t.Fatalf("duplicate slug error = %v, want CONFLICT", err)
+	}
+	for _, bad := range []string{"Bad Slug", "UPPER", "-leading", "trailing-", "a--b", "a_b"} {
+		if _, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{
+			Slug: bad, Runtime: shared.RuntimeDSH, Model: "m", Provider: "p",
+		}); err == nil {
+			t.Fatalf("invalid slug %q accepted", bad)
+		} else if e, ok := shared.AsError(err); !ok || e.Code != shared.CodeBadArg {
+			t.Fatalf("invalid slug %q error = %v, want BAD_ARG", bad, err)
+		}
+	}
+	longSlug := strings.Repeat("a", 130)
+	if _, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{
+		Slug: longSlug, Runtime: shared.RuntimeDSH, Model: "m", Provider: "p",
+	}); err == nil {
+		t.Fatalf("oversized slug-derived name accepted")
+	}
+
+	// Omitted slug still generates a valid id (regression guard).
+	generated, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{
+		Runtime: shared.RuntimeDSH, Model: "m", Provider: "p",
+	})
+	if err != nil || !names.ValidSlug(generated.Agent.ID) {
+		t.Fatalf("generated leader = %+v err=%v", generated.Agent, err)
+	}
+
+	// Setup preview round-trip: suggestion slug can be used verbatim on create.
+	suggestion, err := env.app.SuggestAgentName(ctx)
+	if err != nil {
+		t.Fatalf("SuggestAgentName: %v", err)
+	}
+	fromSuggestion, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{
+		Slug: suggestion.Slug, Runtime: shared.RuntimeDSH, Model: "m", Provider: "p",
+	})
+	if err != nil || fromSuggestion.Agent.ID != suggestion.Slug || fromSuggestion.Agent.Name != suggestion.Name {
+		t.Fatalf("suggestion round-trip = %+v err=%v (suggestion %+v)", fromSuggestion.Agent, err, suggestion)
+	}
+}

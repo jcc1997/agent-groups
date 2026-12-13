@@ -107,25 +107,26 @@ const visible = computed(() => (expanded.value ? items.value : items.value.slice
 .room-tabs {
   display: flex;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: var(--space-5-5);
+  margin-top: var(--space-3);
   overflow-x: auto;
-  padding-bottom: var(--space-1);
+  padding-bottom: 0;
 }
 .room-switch-pill {
   display: inline-flex;
   align-items: baseline;
   gap: var(--space-1);
-  border: 1px solid transparent;
-  border-radius: 999px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
   background: none;
   color: var(--muted);
   font-size: 12px;
-  padding: var(--space-1) var(--space-2);
+  padding: var(--space-1-75) 0 var(--space-2-5);
   white-space: nowrap;
-  border-bottom: 2px solid transparent;
 }
-.room-switch-pill:hover { background: var(--sheet-2); color: var(--ink); }
-.room-switch-pill.active { color: var(--ink); border-color: var(--copper); font-weight: 500; }
+.room-switch-pill:hover { color: var(--ink); }
+.room-switch-pill.active { color: var(--ink); border-color: var(--copper); }
 .room-switch-pill.closed { opacity: .62; }
 .room-switch-kind { font-size: 12px; }
 .room-switch-badge { font-family: var(--mono); font-size: 8px; color: var(--muted); }

@@ -231,8 +231,11 @@ export interface SettingsInfo {
 export interface CreateLeaderInput {
   /** Display name; omit/blank lets the hub generate one (slug-as-id, task-30). */
   name?: string
+  /** Optional client-previewed slug; the hub uses it as agent.id when free (task-37). */
+  slug?: string
   runtime: string
   model?: string
+  provider?: string
 }
 
 /** POST /api/v1/agents body (lead ruling: one generic endpoint for leader/niuma). */

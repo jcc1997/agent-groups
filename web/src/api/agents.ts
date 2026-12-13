@@ -350,6 +350,8 @@ export async function createAgent(input: CreateLeaderInput | CreateAgentInput): 
   if (displayName) body.name = displayName
   const extended = input as CreateAgentInput
   if (input.runtime) body.runtime = input.runtime
+  if (input.slug?.trim()) body.slug = input.slug.trim()
+  if (input.provider?.trim()) body.provider = input.provider.trim()
   body.role = extended.role ?? 'leader'
   if (extended.leaderId) body.leaderId = extended.leaderId
   if (extended.roleTemplate) body.roleTemplate = extended.roleTemplate

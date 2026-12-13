@@ -101,3 +101,66 @@ func TestMCPWorkerSpawnNameOptional(t *testing.T) {
 		t.Fatalf("niuma = %+v", niuma)
 	}
 }
+
+func TestHTTPCreateLeaderWithExplicitSlug(t *testing.T) {
+	env := newTestEnv(t)
+
+	// Client-provided slug is used as the agent id (setup preview parity).
+	status, body := env.do(http.MethodPost, "/api/v1/agents", env.boss, map[string]any{
+		"slug": "setup-preview", "runtime": "fake",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create with slug = %d %v", status, body)
+	}
+	agent := body["data"].(map[string]any)["agent"].(map[string]any)
+	if agent["id"] != "setup-preview" || agent["name"] != "Setup Preview" {
+		t.Fatalf("explicit-slug agent = %v", agent)
+	}
+	if status, _ := env.do(http.MethodGet, "/api/v1/agents/setup-preview", env.boss, nil); status != http.StatusOK {
+		t.Fatalf("GET explicit-slug agent = %d", status)
+	}
+
+	// Duplicate slug -> 409; invalid -> 400.
+	if status, resp := env.do(http.MethodPost, "/api/v1/agents", env.boss, map[string]any{
+		"slug": "setup-preview", "runtime": "fake",
+	}); status != http.StatusConflict {
+		t.Fatalf("duplicate slug = %d %v, want 409", status, resp)
+	}
+	if status, _ := env.do(http.MethodPost, "/api/v1/agents", env.boss, map[string]any{
+		"slug": "Bad Slug", "runtime": "fake",
+	}); status != http.StatusBadRequest {
+		t.Fatalf("invalid slug = %d, want 400", status)
+	}
+	// Explicit name still wins; omitted slug keeps generating.
+	status, body = env.do(http.MethodPost, "/api/v1/agents", env.boss, map[string]any{
+		"slug": "padded-slug", "name": "周", "runtime": "fake",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("named explicit slug = %d %v", status, body)
+	}
+	named := body["data"].(map[string]any)["agent"].(map[string]any)
+	if named["id"] != "padded-slug" || named["name"] != "周" {
+		t.Fatalf("named explicit slug agent = %v", named)
+	}
+	status, body = env.do(http.MethodPost, "/api/v1/agents", env.boss, map[string]any{"runtime": "fake"})
+	if status != http.StatusOK || !names.ValidSlug(body["data"].(map[string]any)["agent"].(map[string]any)["id"].(string)) {
+		t.Fatalf("generated slug regression = %d %v", status, body)
+	}
+
+	// Setup flow: suggested slug can be submitted verbatim and is preserved.
+	status, body = env.do(http.MethodGet, "/api/v1/agents/name-suggestion", env.boss, nil)
+	if status != http.StatusOK {
+		t.Fatalf("suggestion = %d", status)
+	}
+	suggestion := body["data"].(map[string]any)
+	status, body = env.do(http.MethodPost, "/api/v1/agents", env.boss, map[string]any{
+		"slug": suggestion["slug"], "runtime": "fake",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create from suggestion = %d %v", status, body)
+	}
+	created := body["data"].(map[string]any)["agent"].(map[string]any)
+	if created["id"] != suggestion["slug"] || created["name"] != suggestion["name"] {
+		t.Fatalf("suggestion round-trip = %v vs %v", created, suggestion)
+	}
+}

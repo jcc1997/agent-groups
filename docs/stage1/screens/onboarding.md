@@ -80,9 +80,11 @@
 | 名称 | 否 | 展示名（如 `Brave Otter`）；旁边有 **refresh 按钮**，重新生成 slug + 展示名；手工改名不改变 slug |
 | Prompt | 否 | 预填**默认 prompt**，可编辑；作为 leader 的个人说明 |
 | Runtime | 是（有可用 runtime 时） | 只列可用 runtime；默认第一个可用项 |
+| 模型 / Provider | 条件 | 仅当所选 runtime 需要显式配置时显示（当前 DSH）；两者必填，否则不能创建/启动；其他 runtime 保持最小表单 |
 
 - slug 由系统生成并只读展示（如 `brave-otter`），创建后不可改；
 - 默认 prompt（可编辑）：`汇报先给结论、选择与风险；不确定时先确认目标和验收标准，不要自行扩大范围。`
+- 名称下方显示的 slug（如 `brave-otter`）就是创建时提交的 agent id；refresh 同时刷新 name+slug；
 - skills、角色模板、权限、max_niuma、语言、默认项目等其他配置不在 setup 展示，使用平台默认：
   - skills = 仓库 `default_selected`；
   - 角色模板 general；语言 zh；max_niuma 默认；权限默认；

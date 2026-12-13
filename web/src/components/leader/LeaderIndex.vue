@@ -67,9 +67,9 @@ const count = computed(() => props.agents.length)
       <span class="leader-main ui-row__main">
         <span class="leader-top">
           <span class="leader-name">{{ agent.name }}</span>
-          <span class="leader-slug mono" data-testid="leader-slug">{{ agent.id }}</span>
           <Tag v-if="todoFor(agent.id)" :alert="true">{{ todoLabel(todoFor(agent.id)?.kind ?? 'other') }}</Tag>
         </span>
+        <span class="leader-slug mono" data-testid="leader-slug">{{ agent.id }}</span>
         <span class="leader-desc">{{ summaryFor(agent) }}</span>
         <span class="leader-meta">
           {{ agent.runtime }} ·
@@ -79,3 +79,18 @@ const count = computed(() => props.agents.length)
     </button>
   </div>
 </template>
+
+<style scoped>
+.leader-top .leader-name { flex: 1; min-width: 0; }
+.leader-slug {
+  display: block;
+  max-width: 100%;
+  margin-top: 1px;
+  font-size: 8.5px;
+  line-height: 1.3;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+</style>

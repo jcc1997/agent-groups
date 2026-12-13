@@ -8,6 +8,7 @@ import (
 	"agent-groups/internal/domain/agents"
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/infra/sqlite"
 	"agent-groups/internal/platform/id"
 	"agent-groups/internal/platform/names"
 	"agent-groups/internal/platform/token"
@@ -20,14 +21,30 @@ func (a *App) CreateLeader(ctx context.Context, in shared.CreateAgentInput) (sha
 		return shared.CreateAgentResult{}, verr
 	}
 	now := nowString()
-	// task-30: the agent id is the slug itself (adjective-noun, globally unique);
-	// display name is provided or title-cased from the slug.
-	agentID, idErr := a.newAgentID(ctx)
-	if idErr != nil {
-		return shared.CreateAgentResult{}, idErr
+	// task-30/37: the agent id is the slug itself. A client-provided slug (setup
+	// preview) is honored when valid and free; otherwise one is generated.
+	agentID := strings.TrimSpace(in.Slug)
+	if agentID != "" {
+		if !names.ValidSlug(agentID) {
+			return shared.CreateAgentResult{}, shared.BadArg("slug must match ^[a-z0-9]+(-[a-z0-9]+)*$")
+		}
+		if _, found, err := a.store.GetAgent(ctx, agentID); err != nil {
+			return shared.CreateAgentResult{}, internal(err)
+		} else if found {
+			return shared.CreateAgentResult{}, shared.Conflict("agent id already exists: " + agentID)
+		}
+	} else {
+		generatedID, idErr := a.newAgentID(ctx)
+		if idErr != nil {
+			return shared.CreateAgentResult{}, idErr
+		}
+		agentID = generatedID
 	}
 	roomID := id.New("room")
 	displayName := agentDisplayName(in.Name, agentID)
+	if len(displayName) > agents.NameMaxLen {
+		return shared.CreateAgentResult{}, shared.BadArg("name is too long (derived from slug; pass an explicit name)")
+	}
 
 	cfg := agents.DefaultLeaderConfig(in)
 	// Skills v2: empty selection means the repo entries marked defaultSelected.
@@ -86,6 +103,9 @@ func (a *App) CreateLeader(ctx context.Context, in shared.CreateAgentInput) (sha
 			jsonString(map[string]any{"role": shared.RoleLeader, "runtime": cfg.Runtime, "model": cfg.Model, "roleTemplate": cfg.RoleTemplate}), now)
 	})
 	if err != nil {
+		if sqlite.IsUniqueViolation(err) {
+			return shared.CreateAgentResult{}, shared.Conflict("agent id already exists: " + agentID)
+		}
 		return shared.CreateAgentResult{}, internal(err)
 	}
 

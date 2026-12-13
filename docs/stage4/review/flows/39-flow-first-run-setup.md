@@ -14,7 +14,7 @@
 ```
 
 - 01–04 静态介绍，`setup-next` 推进；
-- 05 单一面板展示 runtime 检测 + 最小 leader 表单：名称（可选，refresh 调 `GET /agents/name-suggestion`）、prompt（预填默认）、runtime（仅 ready）；创建后自动 start；
+- 05 单一面板展示 runtime 检测 + 最小 leader 表单：名称（可选，refresh 调 `GET /agents/name-suggestion`）、prompt（预填默认）、runtime（仅 ready）；若选 DSH 额外显示 model/provider（必填）；创建时提交预览 slug（agent id 与预览一致），随后自动 start；
 - 06 项目名（默认「我的第一个项目」）+ 自动 git（默认勾选）；创建后若有 leader，PATCH `defaultProjectId`；
 - 顶部 skip / skip-leader / skip-project 都不创建对应数据；
 - 完成或任一 skip 最终都 `PATCH /settings {autogit:{enabled}, onboarding:{completed:true}}`，然后 `router.replace(leaders)`；

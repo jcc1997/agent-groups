@@ -75,6 +75,8 @@ const suggesting = ref(false)
 const suggestionError = ref('')
 const prompt = ref(DEFAULT_LEADER_PROMPT)
 const runtimeId = ref('')
+const dshModel = ref('')
+const dshProvider = ref('')
 const leaderCreating = ref(false)
 const leaderCreated = ref<{ id: string; name: string } | null>(null)
 const leaderError = ref('')
@@ -97,8 +99,12 @@ const previewSlug = computed(() => leaderCreated.value?.id || suggestion.value?.
 const previewName = computed(
   () => name.value.trim() || leaderCreated.value?.name || suggestion.value?.name || 'Brave Otter',
 )
+const isDsh = computed(() => runtimeId.value === 'dsh')
+const dshIncomplete = computed(
+  () => isDsh.value && (!dshModel.value.trim() || !dshProvider.value.trim()),
+)
 const canCreateLeader = computed(
-  () => readyRuntimes.value.length > 0 && !leaderCreating.value && !skippedLeader.value,
+  () => readyRuntimes.value.length > 0 && !leaderCreating.value && !skippedLeader.value && !dshIncomplete.value,
 )
 const currentError = computed(() => {
   if (step.value === 5) return leaderError.value
@@ -193,7 +199,12 @@ async function createLeaderAndContinue(): Promise<void> {
     if (!leaderCreated.value) {
       const agent = await agents.createLeader({
         ...(name.value.trim() ? { name: name.value.trim() } : {}),
+        // Keep preview and actual id in sync (task-37 accepts an explicit slug).
+        ...(previewSlug.value ? { slug: previewSlug.value } : {}),
         runtime: runtimeId.value,
+        ...(isDsh.value
+          ? { model: dshModel.value.trim(), provider: dshProvider.value.trim() }
+          : {}),
         prompt: prompt.value.trim() || DEFAULT_LEADER_PROMPT,
       })
       leaderCreated.value = { id: agent.id, name: agent.name }
@@ -391,6 +402,10 @@ onMounted(async () => {
               </div>
             </div>
             <div class="ob-preview-meta"><span>runtime</span><b>{{ runtimes.find((item) => item.id === runtimeId)?.name || '未选择' }}</b></div>
+            <template v-if="isDsh">
+              <div class="ob-preview-meta"><span>model</span><b>{{ dshModel || '未填写' }}</b></div>
+              <div class="ob-preview-meta"><span>provider</span><b>{{ dshProvider || '未填写' }}</b></div>
+            </template>
             <div class="ob-preview-prompt"><span>prompt</span><p>{{ prompt || '（使用平台默认）' }}</p></div>
           </div>
 
@@ -475,6 +490,17 @@ onMounted(async () => {
                 </SelectInput>
               </label>
             </div>
+            <div v-if="isDsh" class="form-grid ob-leader-grid ob-dsh-grid">
+              <label class="field">
+                <span class="field-label">模型</span>
+                <TextInput v-model="dshModel" data-testid="setup-model-input" placeholder="DSH 模型，例如 deepseek-v4" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span class="field-label">Provider</span>
+                <TextInput v-model="dshProvider" data-testid="setup-provider-input" placeholder="Provider，例如 deepseek" autocomplete="off" />
+              </label>
+            </div>
+            <p v-if="dshIncomplete" class="ob-setup-warn" data-testid="setup-dsh-hint">DSH 需要模型与 Provider 才能创建/启动。</p>
             <p class="ob-slug-line">
               <b class="mono" data-testid="setup-leader-slug">{{ previewSlug || '创建时生成' }}</b>
               <span v-if="suggestionError" class="ob-setup-warn">{{ suggestionError }}</span>

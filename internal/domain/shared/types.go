@@ -393,7 +393,11 @@ const DefaultMaxNiuma = 5
 // skillsSet distinguishes an omitted `skills` field (use repository defaults for
 // a new leader) from an explicitly empty list (the human deselected all).
 type CreateAgentInput struct {
-	Name     string          `json:"name"`
+	Name string `json:"name"`
+	// Slug is an optional client-provided agent id (setup preview): validated by
+	// the app (^[a-z0-9]+(-[a-z0-9]+)*$) and used as agents.id when free; omitted
+	// means the platform generates one.
+	Slug     string          `json:"slug,omitempty"`
 	Runtime  string          `json:"runtime"`
 	Model    string          `json:"model,omitempty"`
 	Provider string          `json:"provider,omitempty"`
