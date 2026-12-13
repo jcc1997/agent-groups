@@ -77,6 +77,7 @@ const prompt = ref(DEFAULT_LEADER_PROMPT)
 const runtimeId = ref('')
 const dshModel = ref('')
 const dshProvider = ref('')
+const dshTouched = ref(false)
 const leaderCreating = ref(false)
 const leaderCreated = ref<{ id: string; name: string } | null>(null)
 const leaderError = ref('')
@@ -100,6 +101,22 @@ const previewName = computed(
   () => name.value.trim() || leaderCreated.value?.name || suggestion.value?.name || 'Brave Otter',
 )
 const isDsh = computed(() => runtimeId.value === 'dsh')
+const dshDefaults = computed(() => meta.meta?.dshDefaults)
+
+// Inherit local DSH CLI defaults once they are known; manual edits win.
+watch(
+  [isDsh, dshDefaults],
+  () => {
+    if (!isDsh.value || dshTouched.value) return
+    if (!dshModel.value && dshDefaults.value?.model) dshModel.value = dshDefaults.value.model
+    if (!dshProvider.value && dshDefaults.value?.provider) dshProvider.value = dshDefaults.value.provider
+  },
+  { immediate: true },
+)
+
+function markDshTouched(): void {
+  dshTouched.value = true
+}
 const dshIncomplete = computed(
   () => isDsh.value && (!dshModel.value.trim() || !dshProvider.value.trim()),
 )
@@ -497,14 +514,17 @@ onMounted(async () => {
             <div v-if="isDsh" class="form-grid ob-leader-grid ob-dsh-grid">
               <label class="field">
                 <span class="field-label">模型</span>
-                <TextInput v-model="dshModel" data-testid="setup-model-input" autocomplete="off" />
+                <TextInput v-model="dshModel" data-testid="setup-model-input" autocomplete="off" @input="markDshTouched" />
               </label>
               <label class="field">
                 <span class="field-label">Provider</span>
-                <TextInput v-model="dshProvider" data-testid="setup-provider-input" autocomplete="off" />
+                <TextInput v-model="dshProvider" data-testid="setup-provider-input" autocomplete="off" @input="markDshTouched" />
               </label>
             </div>
-            <p v-if="dshIncomplete" class="ob-setup-warn" data-testid="setup-dsh-hint">DSH 需要模型与 Provider 才能创建/启动。</p>
+            <p v-if="dshDefaults?.model && dshDefaults?.provider" class="ob-setup-meta" data-testid="setup-dsh-source">
+              默认继承本机 DSH 配置：{{ dshDefaults.provider }} / {{ dshDefaults.model }}{{ dshDefaults.credentialsAvailable ? '（凭据已继承）' : '（未找到本机凭据，请确保 hub 环境有 provider key）' }}；可修改。
+            </p>
+            <p v-else-if="dshIncomplete" class="ob-setup-warn" data-testid="setup-dsh-hint">DSH 需要模型与 Provider 才能创建/启动。</p>
             <label class="field ob-prompt-field">
               <span class="field-label">Prompt</span>
               <Textarea v-model="prompt" rows="4" data-testid="setup-leader-prompt"></Textarea>

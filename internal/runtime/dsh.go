@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 
+	"agent-groups/internal/platform/dshconfig"
 	"agent-groups/internal/runtime/adapterproto"
 )
 
@@ -424,6 +425,12 @@ func (s *agentSupervisor) prepareDSH() error {
 	profileDir := filepath.Join(s.dshHome, "profiles", s.m.deps.DSHProfile)
 	if err := os.MkdirAll(profileDir, 0o700); err != nil {
 		return newError(CodeSpawnFailed, true, "create dsh profile dir: %v", err)
+	}
+	// Inherit the local DSH CLI credentials into the isolated per-agent home so
+	// provider logins work without putting secrets into config or the hub env.
+	// A missing host credentials file is fine (provider env fallback remains).
+	if err := dshconfig.CopyCredentials(s.dshHome); err != nil {
+		s.log.Warn("copy local DSH credentials failed", "error", err)
 	}
 	// The patch must be seeded before `dsh plugin ...` initializes the profile
 	// (initialization writes a default empty cordis.patch.yml and will not

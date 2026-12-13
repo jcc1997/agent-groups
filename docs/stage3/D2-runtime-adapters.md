@@ -456,3 +456,11 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 - **Prompt 渲染时机**：`supervisor.start` 同步渲染（所有 runtime 含 fake），而不是在 driver/DSH `runOnce` 内；渲染失败使 `Spawn` 失败，避免旧 prompt 残留；
 - **DSH 清理**：runtime 从 dsh 切到其它 runtime 或 prompt 为空时，删除 marker-owned `<dshHome>/AGENTS.md`；外部文件不覆盖；
 - 新增 runtime 测试：`reload_test.go` 覆盖 fake/DSH/Codex driver 的 Stop→Spawn 重写与清空场景。
+
+## 13. DSH 本机配置继承 As-built（2026-12-13）
+
+- 每个 agent 仍使用独立 `<data>/agents/<id>/dsh-home`，不共享用户 `~/.dsh` 的 session/cache/profile；
+- hub 启动时读取本机 DSH 配置（`AG_DSH_HOST_HOME` → `DSH_HOME` → `~/.dsh`，profile 默认 `web`，可用 `AG_DSH_PROFILE` 覆盖）的 `agent-default-model`，得到默认 model/provider；
+- `GET /meta` 暴露 `dshDefaults{model,provider,profile,source,credentialsAvailable}`（绝不含密钥）；
+- DSH `StartAgent` 在 agent 未显式配置 model/provider 时回退到本机默认值；setup 会预填；
+- runtime 在启动前把本机 `.credentials.yaml` 复制到 per-agent `dsh-home/.credentials.yaml`（0600）；数据目录 `agents/` 已被 `.gitignore` 排除，密钥不进 config/log、不写日志。

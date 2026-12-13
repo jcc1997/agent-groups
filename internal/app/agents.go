@@ -206,10 +206,12 @@ func (a *App) StartAgent(ctx context.Context, agentID string) (shared.Agent, err
 			return shared.Agent{}, derr
 		}
 		model := firstNonEmpty(eff.Model, agent.Model)
+		provider := eff.Provider
+		model, provider = dshDefaults(shared.RuntimeDSH, model, provider)
 		if model == "" {
 			return shared.Agent{}, shared.RuntimeConfigRequired(shared.RuntimeDSH, "model")
 		}
-		if eff.Provider == "" {
+		if provider == "" {
 			return shared.Agent{}, shared.RuntimeConfigRequired(shared.RuntimeDSH, "provider")
 		}
 	}

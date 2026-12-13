@@ -218,6 +218,16 @@ export interface MetaInfo {
   runtimes: RuntimeInfo[]
   /** First-run onboarding completed marker (GET /meta; task-32). */
   onboardingCompleted?: boolean
+  /** Local DSH CLI defaults inherited by the hub (no secrets). */
+  dshDefaults?: DshDefaults
+}
+
+export interface DshDefaults {
+  model?: string
+  provider?: string
+  profile?: string
+  source?: string
+  credentialsAvailable?: boolean
 }
 
 export interface SettingsInfo {

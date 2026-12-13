@@ -119,7 +119,7 @@ max_per_agent_mb = 200  # 单 agent tmp 上限
 |---|---|---|
 | **Claude Code** | 安装 `claude` CLI，并在终端完成登录（`claude` 首次登录） | 平台按 agent 隔离工作目录；使用本机已有登录态 |
 | **Codex** | 安装 `codex` CLI，`codex login` | 每 agent 独立 `CODEX_HOME`；只读复制用户 `~/.codex/config.toml`（provider 路由）+ 登录态，不写用户目录 |
-| **DSH** | 安装 `dsh` CLI；创建 leader 时**必须**配置 model + provider（缺省 start 返回 `RUNTIME_CONFIG_REQUIRED`），并在 hub 环境提供 provider 凭据 | hub 直连 DSH Host + Node 插件（控制面）；provider 凭据环境变量：`opencode-go → OPENCODE_GO_API_KEY`、`opencode → OPENCODE_API_KEY`、`deepseek → DEEPSEEK_API_KEY`、`openai → OPENAI_API_KEY`、`anthropic → ANTHROPIC_API_KEY` 等；provider 名可在 agent 配置里指定（当前 UI 只暴露 model，provider 可通过 `PATCH /api/v1/agents/{id}/config` 的 `{"provider":"opencode-go"}` 设置） |
+| **DSH** | 安装 `dsh` CLI；创建 leader 时默认继承本机 DSH 的 model/provider 与凭据（per-agent DSH_HOME 隔离）；也可显式覆盖 model/provider，并在 hub 环境提供 provider 凭据 | hub 直连 DSH Host + Node 插件（控制面）；provider 凭据环境变量：`opencode-go → OPENCODE_GO_API_KEY`、`opencode → OPENCODE_API_KEY`、`deepseek → DEEPSEEK_API_KEY`、`openai → OPENAI_API_KEY`、`anthropic → ANTHROPIC_API_KEY` 等；provider 名可在 agent 配置里指定（当前 UI 只暴露 model，provider 可通过 `PATCH /api/v1/agents/{id}/config` 的 `{"provider":"opencode-go"}` 设置） |
 | **Pi** | 安装 `pi` CLI + 提供 provider 凭据环境变量 | 当前开发机未安装/未配置，真机回合待补验收 |
 
 模型选择：创建 leader 时可填 model（留空用 runtime 默认）；每个 runtime 自己负责模型/provider 路由。

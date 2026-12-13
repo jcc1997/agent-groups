@@ -548,3 +548,9 @@ cache/
 - config.toml 新增 `[onboarding] completed = false`；设置 PATCH 深合并持久化；无 DB schema 变更；
 - 首次 setup 完成/跳过写 `onboarding.completed=true`；App boot 用 `/meta.onboardingCompleted` 判断是否强制进入 `/setup`（零数据但已完成时进入空 Leader 页）；
 - 首个项目由 boss `POST /api/v1/projects` 创建，复用 `ensureProjectRepo` 与 `project.create` 审计；项目 id 仍 `proj_*`。
+
+### 7.9 DSH 凭据继承（2026-12-13）
+
+- 不新增 DB 表；本机 DSH 的 `.credentials.yaml` 在 agent 启动前复制到 `<data>/agents/<id>/dsh-home/.credentials.yaml`（0600）；
+- `agents/` 已在数据目录 `.gitignore` 中，凭据不进入自动 git；不写 config.toml/日志；
+- 默认 model/provider 来自本机 DSH profile 的 `agent-default-model`，只读解析，不修改用户 DSH 配置。

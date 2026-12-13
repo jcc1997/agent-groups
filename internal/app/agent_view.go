@@ -9,6 +9,7 @@ import (
 
 	"agent-groups/internal/domain/agents"
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/platform/dshconfig"
 	"agent-groups/internal/platform/id"
 	"agent-groups/internal/platform/token"
 	"agent-groups/internal/runtime"
@@ -282,6 +283,23 @@ func (a *App) decorateAgent(ctx context.Context, agent shared.Agent) shared.Agen
 
 // buildAgentSpec maps the agent's DB config to a runtime.AgentSpec including the
 // composed FinalInstructions prompt, skills and team identity (A+B contract).
+// dshDefaults fills a missing DSH model/provider from the local DSH CLI config.
+// The agent keeps its isolated per-agent DSH_HOME; only the safe defaults are
+// inherited (credentials are copied separately by the runtime prepare step).
+func dshDefaults(runtimeName, model, provider string) (string, string) {
+	if runtimeName != shared.RuntimeDSH {
+		return model, provider
+	}
+	defaults := dshconfig.Read()
+	if model == "" {
+		model = defaults.Model
+	}
+	if provider == "" {
+		provider = defaults.Provider
+	}
+	return model, provider
+}
+
 func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.AgentSpec, error) {
 	workDir := filepath.Join(a.dataDir, "agents", agent.ID, "work")
 	if err := os.MkdirAll(workDir, 0o700); err != nil {
@@ -312,6 +330,10 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 	}
 	provider := stringField(rawCfg, "provider")
 	permissionMode := stringField(rawCfg, "permissionMode")
+	effectiveRuntime := firstNonEmpty(eff.Runtime, agent.Runtime)
+	effectiveModel := firstNonEmpty(eff.Model, agent.Model)
+	effectiveProvider := firstNonEmpty(eff.Provider, provider)
+	effectiveModel, effectiveProvider = dshDefaults(effectiveRuntime, effectiveModel, effectiveProvider)
 
 	worktreePath, branch := "", ""
 	if eff.Workspace != nil {
@@ -322,7 +344,7 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 	env := map[string]string{
 		"AG_AGENT_TOKEN":         rawToken,
 		"AG_AGENT_ID":            agent.ID,
-		"AG_AGENT_PROVIDER":      eff.Provider,
+		"AG_AGENT_PROVIDER":      effectiveProvider,
 		"AG_AGENT_ROLE":          agent.Role,
 		"AG_AGENT_ROLE_TEMPLATE": eff.RoleTemplate,
 		"AG_AGENT_PROJECT_ID":    eff.DefaultProjectID,
@@ -350,9 +372,9 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 	}
 	spec := runtime.AgentSpec{
 		AgentID:        agent.ID,
-		Runtime:        firstNonEmpty(eff.Runtime, agent.Runtime),
-		Model:          firstNonEmpty(eff.Model, agent.Model),
-		Provider:       firstNonEmpty(eff.Provider, provider),
+		Runtime:        effectiveRuntime,
+		Model:          effectiveModel,
+		Provider:       effectiveProvider,
 		Cwd:            workDir,
 		SessionID:      agent.SessionID,
 		PermissionMode: permissionMode,

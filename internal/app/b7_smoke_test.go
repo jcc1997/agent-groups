@@ -105,6 +105,7 @@ func TestImageBuildResolvesProjectRepoPathsAndLogsDiagnostics(t *testing.T) {
 }
 
 func TestDSHStartRequiresModelAndProvider(t *testing.T) {
+	t.Setenv("AG_DSH_HOST_HOME", t.TempDir())
 	env := newAppEnv(t)
 	ctx := context.Background()
 	result, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{
@@ -147,4 +148,34 @@ func TestDSHStartRequiresModelAndProvider(t *testing.T) {
 		t.Fatalf("dsh start without model must fail")
 	}
 	_ = time.Second
+}
+
+func TestDSHStartInheritsLocalDefaults(t *testing.T) {
+	home := t.TempDir()
+	profileDir := filepath.Join(home, "profiles", "web")
+	if err := os.MkdirAll(profileDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	patch := "- id: agent-default-model\n  config:\n    provider: opencode-go\n    model: deepseek-v4.1-flash\n"
+	if err := os.WriteFile(filepath.Join(profileDir, "cordis.patch.yml"), []byte(patch), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AG_DSH_HOST_HOME", home)
+	t.Setenv("AG_DSH_PROFILE", "web")
+
+	env := newAppEnv(t)
+	ctx := context.Background()
+	result, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{
+		Name: "继承默认", Runtime: shared.RuntimeDSH,
+	})
+	if err != nil {
+		t.Fatalf("create leader: %v", err)
+	}
+	if _, err := env.app.StartAgent(ctx, result.Agent.ID); err != nil {
+		t.Fatalf("start with local DSH defaults: %v", err)
+	}
+	spec := env.rt.spawns[result.Agent.ID]
+	if spec.Provider != "opencode-go" || spec.Model != "deepseek-v4.1-flash" {
+		t.Fatalf("spec model/provider = %q/%q", spec.Model, spec.Provider)
+	}
 }

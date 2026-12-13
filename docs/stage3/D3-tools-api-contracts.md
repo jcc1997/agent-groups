@@ -598,7 +598,7 @@ data: {"type":"message.created","ts":"...","data":{"roomId":"room_x","message":{
 
 ### 11.9 Setup / onboarding APIs（2026-12-13）
 
-- `GET /api/v1/meta` 增 `onboardingCompleted`（读 config.toml `[onboarding].completed`）；
+- `GET /api/v1/meta` 增 `onboardingCompleted`（读 config.toml `[onboarding].completed`）与 `dshDefaults`（本机 DSH 默认 model/provider/profile/credentialsAvailable，无密钥）；
 - `GET /api/v1/agents/name-suggestion` → `{slug,name}`（boss；names 生成器，不写 DB，供 setup refresh）；
 - `POST /api/v1/projects {name,description?}`（boss）→ `{project}`；生成 `proj_*`、ensureProjectRepo、写 `project.create` 审计；与 leader MCP `project_create` 共用创建逻辑；
 - `PATCH /api/v1/settings` 接收 `onboarding:{completed}` 与 `autogit:{enabled}`，config.toml 原子保存并 reload；

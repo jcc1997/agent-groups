@@ -18,6 +18,7 @@ import (
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/platform/config"
+	"agent-groups/internal/platform/dshconfig"
 	"agent-groups/internal/platform/events"
 	"agent-groups/internal/platform/obs"
 	"agent-groups/internal/runtime"
@@ -272,6 +273,7 @@ func (a *App) Meta(ctx context.Context) (shared.MetaOutput, error) {
 	} else {
 		onboardingCompleted = cfg.Onboarding.Completed
 	}
+	localDSH := dshconfig.Read()
 	logDir := filepath.Join(a.dataDir, "logs")
 	obsDir := filepath.Join(a.dataDir, "obs")
 	return shared.MetaOutput{
@@ -286,6 +288,13 @@ func (a *App) Meta(ctx context.Context) (shared.MetaOutput, error) {
 		StartedAt:           a.startedAt.Format(time.RFC3339),
 		Runtimes:            runtimes,
 		OnboardingCompleted: onboardingCompleted,
+		DshDefaults: &shared.DshDefaults{
+			Model:                localDSH.Model,
+			Provider:             localDSH.Provider,
+			Profile:              localDSH.Profile,
+			Source:               localDSH.Source,
+			CredentialsAvailable: localDSH.CredentialsAvailable,
+		},
 		Obs: shared.ObsMeta{
 			Enabled: a.obsEnabled,
 			LogDir:  logDir,

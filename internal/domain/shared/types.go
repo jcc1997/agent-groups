@@ -592,6 +592,19 @@ type MetaOutput struct {
 	Obs             ObsMeta           `json:"obs"`
 	// OnboardingCompleted mirrors config [onboarding].completed for first-run UI.
 	OnboardingCompleted bool `json:"onboardingCompleted"`
+	// DshDefaults mirrors the local DSH CLI default model/provider; secrets are
+	// never included, only whether a credentials file exists.
+	DshDefaults *DshDefaults `json:"dshDefaults,omitempty"`
+}
+
+// DshDefaults is the safe subset of local DSH CLI configuration exposed to the
+// first-run UI. Credential values never leave the host DSH home.
+type DshDefaults struct {
+	Model                string `json:"model,omitempty"`
+	Provider             string `json:"provider,omitempty"`
+	Profile              string `json:"profile,omitempty"`
+	Source               string `json:"source,omitempty"`
+	CredentialsAvailable bool   `json:"credentialsAvailable"`
 }
 
 // AcceptanceSubmitInput is the acceptance_submit tool arguments (D3 §2.4).
