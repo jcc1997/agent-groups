@@ -36,7 +36,7 @@ npm run dev
 | `#/projects/:id/knowledge/:fileId` | 知识库文件 | markdown/csv/pdf 阅读（PC 右侧 / mobile 路由） |
 | `#/projects/:id/settings` | 项目设置 | 子页面，返回项目 |
 | `#/settings/:section` | 设置 | 左目录 sticky、9 section 纵向堆叠、scroll spy；Skills 仓库支持列表/搜索/详情编辑 |
-| gate / onboarding | 首次进入 | 6 步：4 步介绍 + runtime 检测/创建首个 leader（名称 refresh、默认 prompt、runtime，可跳过）+ 创建首个项目（可跳过） |
+| gate / onboarding | 首次进入 | 6 步：4 步介绍 + runtime 检测/创建首个 leader（名称 refresh、默认 prompt、runtime，可跳过）+ 创建首个项目（名称 + 自动 git 默认勾选，可跳过） |
 
 ## 3. PC / mobile 两套 IA
 

@@ -23,6 +23,7 @@ const leaderSlug = ref('')
 const skippedLeader = ref(false)
 const skippedProject = ref(false)
 const projectName = ref('我的第一个项目')
+const git = ref(true)
 const checking = ref(false)
 
 function regenerateName(): void {
@@ -237,6 +238,10 @@ function createLeaderAndContinue(): void {
               <span>leader</span>
               <b>{{ skippedLeader ? '未创建（可稍后补）' : `${leaderName} · ${leaderSlug}` }}</b>
             </div>
+            <div class="ob-preview-meta">
+              <span>自动 git 记录</span>
+              <b>{{ git ? '已开启（默认）' : '已关闭' }}</b>
+            </div>
             <div class="ob-note">项目创建后若已有 leader，会自动设为其默认项目。</div>
           </div>
         </aside>
@@ -307,6 +312,10 @@ function createLeaderAndContinue(): void {
             <p class="ob-setup-meta">
               {{ skippedLeader ? '没有创建 leader；项目仍可单独创建，之后再补 leader。' : '创建后会自动设为该 leader 的默认项目。' }}
             </p>
+            <label class="ob-git">
+              <input v-model="git" type="checkbox" />
+              <span>用 git 自动记录数据目录（默认勾选，不上传云端）</span>
+            </label>
           </div>
         </div>
       </section>
