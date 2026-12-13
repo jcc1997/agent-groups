@@ -107,13 +107,6 @@ const paneState = computed<'closed' | 'narrow' | 'open' | undefined>(() => {
   return queryLeader.value ? 'open' : 'narrow'
 })
 
-const headerSub = computed(() => {
-  const count = leaderAgents.value.length
-  if (!count) return '还没有 leader，先创建一个开始协作。'
-  const pending = todos.pending.length
-  return pending ? `${count} 个 leader · ${pending} 件待处理` : `${count} 个 leader · 暂时不需要你处理`
-})
-
 async function ensureRoom(agentId: string, forceMessages = false): Promise<void> {
   const agent = agents.byId.get(agentId)
   if (!agent) return
@@ -309,9 +302,8 @@ async function retryLoad(): Promise<void> {
 
 <template>
   <section class="leader-page">
-    <PageHeader title="Leader" :sub="headerSub">
+    <PageHeader title="Leader">
       <template #actions>
-        <Button size="sm" data-testid="leader-config" :disabled="!selectedAgent" :on-click="openConfig">配置 / 团队</Button>
         <Button data-testid="create-leader" :on-click="openCreate">＋ 创建 leader</Button>
       </template>
     </PageHeader>
