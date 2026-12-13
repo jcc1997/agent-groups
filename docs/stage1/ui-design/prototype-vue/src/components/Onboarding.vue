@@ -222,7 +222,6 @@ function createLeaderAndContinue(): void {
               <span>prompt</span>
               <p>{{ leaderPrompt || '（使用平台默认）' }}</p>
             </div>
-            <div class="ob-note">skills 等配置使用仓库默认值，创建后可在 leader 配置页调整。</div>
           </div>
 
           <div v-else class="ob-plate ob-preview">
@@ -242,7 +241,6 @@ function createLeaderAndContinue(): void {
               <span>自动 git 记录</span>
               <b>{{ git ? '已开启（默认）' : '已关闭' }}</b>
             </div>
-            <div class="ob-note">项目创建后若已有 leader，会自动设为其默认项目。</div>
           </div>
         </aside>
 
@@ -276,7 +274,12 @@ function createLeaderAndContinue(): void {
                 <span class="field-label">名称</span>
                 <span class="ob-name-row">
                   <input v-model="leaderName" class="input" maxlength="120" placeholder="留空自动生成名字" autocomplete="off" />
-                  <button class="btn btn-sm ob-refresh" type="button" title="重新生成名称" @click="regenerateName">↻</button>
+                  <button class="btn btn-sm ob-refresh" type="button" title="重新生成名称" aria-label="重新生成名称" @click="regenerateName">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" />
+                      <path d="M13.5 3.5v3.2h-3.2" />
+                    </svg>
+                  </button>
                 </span>
               </label>
               <label class="field">
@@ -288,11 +291,9 @@ function createLeaderAndContinue(): void {
                 </select>
               </label>
             </div>
-            <p class="ob-setup-meta ob-slug-line">
-              slug：<span class="mono">{{ leaderSlug }}</span>；刷新会同时重生成 slug 和展示名
-            </p>
+            <p class="ob-slug-line mono">{{ leaderSlug }}</p>
             <label class="field ob-prompt-field">
-              <span class="field-label">Prompt（默认已填）</span>
+              <span class="field-label">Prompt</span>
               <textarea v-model="leaderPrompt" class="textarea" rows="4"></textarea>
             </label>
             <p v-if="readyRuntimes.length === 0" class="ob-setup-warn">
@@ -311,9 +312,6 @@ function createLeaderAndContinue(): void {
               <span class="field-label">项目名</span>
               <input v-model="projectName" class="input" maxlength="80" placeholder="我的第一个项目" autocomplete="off" />
             </label>
-            <p class="ob-setup-meta">
-              {{ skippedLeader ? '没有创建 leader；项目仍可单独创建，之后再补 leader。' : '创建后会自动设为该 leader 的默认项目。' }}
-            </p>
             <label class="ob-git">
               <input v-model="git" type="checkbox" />
               <span>用 git 自动记录数据目录（默认勾选，不上传云端）</span>

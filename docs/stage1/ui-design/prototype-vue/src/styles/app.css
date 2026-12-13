@@ -335,12 +335,12 @@ h1, h2, h3, p { margin: 0; }
 .ob-setup .field { gap: var(--space-1-5); }
 .ob-setup .field > .field-label { margin-bottom: 0; }
 .ob-leader-grid { align-items: start; }
-.ob-slug-line { margin-top: var(--space-2-5); line-height: 1.6; white-space: normal; overflow-wrap: anywhere; }
+.ob-slug-line { margin-top: var(--space-2); font-size: 9.5px; line-height: 1.4; color: var(--muted); letter-spacing: .02em; }
 .ob-prompt-field { margin-top: var(--space-2); border-top: 1px solid var(--hair); padding-top: var(--space-3-5); }
 .ob-setup .textarea { min-height: 92px; resize: vertical; }
 .ob-name-row { display: flex; align-items: center; gap: var(--space-2); }
 .ob-name-row .input { flex: 1; min-width: 0; }
-.ob-refresh { width: 34px; flex: 0 0 34px; padding: 0; font-size: 15px; line-height: 1; }
+.ob-refresh { width: 34px; height: 34px; flex: 0 0 34px; padding: 0; justify-content: center; color: var(--muted); }
 .ob-recheck { margin-left: var(--space-2); }
 .ob-setup-warn { margin-top: var(--space-2); font-size: 11px; line-height: 1.7; color: var(--amber); }
 .ob-preview-agent { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4-5) 0 var(--space-3-5); border-bottom: 1px solid var(--hair); }
