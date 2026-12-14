@@ -23,6 +23,7 @@ const props = defineProps<{
   leaderName: string
   leaderRuntime?: string
   leaderModel?: string
+  leaderPrompt?: string
   leaderNodeId?: string
   onBack: () => void
 }>()
@@ -278,7 +279,7 @@ useEventListener(scroller, 'scroll', onScroll, { passive: true })
               <p>理解目标、拆分任务、协调团队、跟踪风险；向 boss 递结论、选择与风险；一次只提一条待办。</p>
             </div>
             <Field class="config-field" label="专属 prompt">
-              <textarea class="textarea" placeholder="例如：汇报优先给结论和风险，不要贴实现细节。"></textarea>
+              <textarea class="textarea" :value="props.leaderPrompt || ''" placeholder="例如：汇报优先给结论和风险，不要贴实现细节。"></textarea>
             </Field>
           </div>
         </section>

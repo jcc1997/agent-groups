@@ -13,7 +13,7 @@ import Button from './Button.vue'
 const props = defineProps<{
   kind: 'leader' | 'project'
   onClose: () => void
-  onSubmit: (value: { name: string; runtime: string; model?: string; nodeId?: string; skills: string[] }) => void
+  onSubmit: (value: { name: string; runtime: string; model?: string; nodeId?: string; prompt?: string; skills: string[] }) => void
 }>()
 
 const initialNode = defaultNode()
@@ -21,6 +21,7 @@ const name = ref('')
 const nodeId = ref(initialNode?.id ?? '')
 const runtime = ref(initialNode?.runtimes[0]?.id ?? '')
 const model = ref(initialNode?.runtimes[0]?.models[0] ?? 'runtime 默认')
+const prompt = ref('汇报先给结论、选择与风险；不确定时先确认目标和验收标准，不要自行扩大范围。')
 const skills = ref<string[]>(defaultSkillIds())
 
 const selectedNode = computed(() => nodes.find((node) => node.id === nodeId.value))
@@ -60,6 +61,7 @@ function submit() {
     runtime: runtimeName,
     model: model.value,
     nodeId: nodeId.value,
+    prompt: prompt.value.trim(),
     skills: props.kind === 'leader' ? [...skills.value] : [],
   })
 }
@@ -107,6 +109,11 @@ function submit() {
           <select v-model="model" class="select" :disabled="!nodeUsable || !selectedRuntime">
             <option v-for="item in modelOptions" :key="item" :value="item">{{ item }}</option>
           </select>
+        </label>
+        <label class="field">
+          <span class="field-label">专属 prompt</span>
+          <textarea v-model="prompt" class="textarea" rows="3" placeholder="会写入该 leader 的 system prompt；只对该 leader 生效。"></textarea>
+          <span class="ui-field__hint">会写入 system prompt；之后的个人配置仍可修改。</span>
         </label>
         <p v-if="!nodeUsable" class="node-inline-warn">
           该节点当前不可用，不能在这里创建 leader；先恢复节点心跳或接入新节点。

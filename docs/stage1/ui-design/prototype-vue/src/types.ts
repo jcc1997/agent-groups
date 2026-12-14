@@ -108,6 +108,8 @@ export interface Leader {
   nodeId?: string
   /** Model selected for the leader on that node. */
   model?: string
+  /** Per-agent system prompt (专属 prompt). */
+  prompt?: string
   status: 'busy' | 'idle' | 'stalled'
   pending?: { type: 'meeting' | 'acceptance'; title: string; summary: string }
   messages: Message[]

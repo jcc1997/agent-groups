@@ -199,6 +199,7 @@ function handleThreadToggle(message: Message, open: boolean) {
             :leader-name="leader.name"
             :leader-runtime="leader.runtime"
             :leader-model="leader.model"
+            :leader-prompt="leader.prompt"
             :leader-node-id="leader.nodeId"
             :on-back="backToDirect"
           />

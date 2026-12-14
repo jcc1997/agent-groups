@@ -171,7 +171,7 @@ function onEnter(value: string) {
 function toggleTheme() {
   toggleDark()
 }
-function createLeader(value: { name: string; runtime: string; model?: string; nodeId?: string; skills?: string[] }) {
+function createLeader(value: { name: string; runtime: string; model?: string; nodeId?: string; prompt?: string; skills?: string[] }) {
   const id = `l${Date.now()}`
   const slug = generateAgentName().slug
   leaders.value.push({
@@ -180,6 +180,7 @@ function createLeader(value: { name: string; runtime: string; model?: string; no
     name: value.name,
     runtime: value.runtime,
     model: value.model,
+    prompt: value.prompt,
     nodeId: value.nodeId ?? defaultNode()?.id,
     status: 'idle',
     messages: [],
