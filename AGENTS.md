@@ -1,0 +1,30 @@
+# AGENTS.md — Agent Groups 仓库约定
+
+## 数据目录：测试 vs 正式（最重要）
+
+| 目录 | 用途 | 能否随意操作 |
+|---|---|---|
+| `.dev/data` | 开发 / 调试 / 验收用的**测试数据** | ✅ 可以随意删除、重建、灌数据 |
+| `~/.agent-groups` | **正式使用**时的数据目录；构建出的 `ag` / `agent-groups` 不带 `--data-dir` 时默认使用它 | ❌ 未经 boss 明确确认，禁止删除、重建、迁移、覆盖 |
+| E2E 临时目录（`/tmp/ag-e2e-*` 等） | 自动化测试一次性数据 | ✅ 测试结束自动清理 |
+| `./data` | `make run` 的项目内临时数据，不是正式目录 | ✅ 开发用途 |
+
+- 开发、E2E、调试、清理脚本只允许作用于 `.dev/`、E2E 临时目录和项目内 `./data`。
+- 不要执行 `rm -rf ~/.agent-groups`，也不要用测试数据覆盖它。
+- 正式运行由 boss 自己用构建出的 binary 启动；不要在日常开发中顺手启动正式目录。
+- 需要操作 `~/.agent-groups` 前，必须先向 boss 确认。
+- 测试数据可以随时重建，因此不要把需要保留的真实工作数据放进 `.dev/data`。
+- 凭据类文件（如 DSH `.credentials.yaml`）不得进入 git / 日志 / 截图；`.dev/data` 本身也不提交。
+
+## 开发入口
+
+- `make dev`：启动 Vite + hub，固定使用 `.dev/data`（test only）。
+- `make e2e`：构建后用一次性临时数据目录跑 Playwright。
+- `make check`：gofmt / vet / 单元测试 / 前端 typecheck。
+- 正式使用：构建出的 binary 默认读 `~/.agent-groups`；不要用 `make dev` 对着正式目录跑。
+
+## 仓库工作习惯
+
+- 不提交构建产物、测试结果、`.dev/` 数据和密钥。
+- 改动后至少跑 `make check`；涉及 UI/流程时再跑 `make e2e`。
+- 文档（需求 / review / 使用指南）与代码行为同步更新。
