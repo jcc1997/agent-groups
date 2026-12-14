@@ -1618,3 +1618,30 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   cursor: pointer;
 }
 .requirement-tree-task:hover { background: var(--sheet-2); }
+
+/* Final leader-row layout: one title line (status right), slug, last message.
+   Keep the title line on one row; long names truncate before tags/status. */
+.leader-row {
+  height: auto;
+  min-height: var(--space-18);
+  overflow: visible;
+}
+.leader-row .leader-main { display: block; }
+.leader-top { flex-wrap: nowrap; }
+.leader-top .leader-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.leader-top .tag { flex: 0 0 auto; }
+.leader-top .leader-presence { flex: 0 0 auto; margin-left: auto; }
+
+@media (min-width: 721px) {
+  .leader-row,
+  .leader-layout.is-open .leader-row {
+    height: auto;
+    min-height: var(--space-18);
+  }
+}

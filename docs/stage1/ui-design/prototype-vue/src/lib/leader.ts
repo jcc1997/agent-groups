@@ -7,10 +7,14 @@ export function leaderStatusLabel(status: Leader['status']): string {
 }
 
 /** Compact presence shown in the leader row / room header. */
-export type LeaderPresence = 'idle' | 'working' | 'meeting'
+export type LeaderPresence = 'idle' | 'working'
 
+/**
+ * Presence is the agent's actual activity, not the pending-room type.
+ * "meeting" belongs to the attention tag (会议), not to agent status; keeping it
+ * in both places produced duplicate "会议 meeting" rows.
+ */
 export function leaderPresence(leader: Leader): LeaderPresence {
-  if (leader.pending?.type === 'meeting') return 'meeting'
   return leader.status === 'busy' ? 'working' : 'idle'
 }
 
