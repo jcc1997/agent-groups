@@ -470,3 +470,5 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 - config.toml 新增 `[prompts] platform_leader / platform_niuma / role_general / role_dev / role_qa`，空值回退内置文案；平台底稿按 leader/niuma 分别覆盖；
 - `FinalInstructionsWith` 在六层组合中用全局覆盖替换平台底稿/角色职责层，硬规则层仍固定；
 - `GET /meta.promptDefaults` 返回内置文案，Settings → 提示词 可编辑；保存后下一次 agent start 生效。
+
+- 提示词/技能生命周期与配置盘点：[`stage4/remediation/prompt-skill-lifecycle.md`](../stage4/remediation/prompt-skill-lifecycle.md)

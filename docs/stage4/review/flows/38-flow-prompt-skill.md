@@ -124,3 +124,5 @@ sequenceDiagram
 
 - 按 Stage 1 skills 需求实现仓库、选择、默认项、删除/停用、niuma 热更与真实 UI；
 - 新增/更新 D2/D3/D4/D6 As-built；新增 E2E 16-skills（2 用例）；工具面 61。
+
+- 生命周期/配置模型补充：[`../../remediation/prompt-skill-lifecycle.md`](../../remediation/prompt-skill-lifecycle.md)
