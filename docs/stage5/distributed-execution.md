@@ -25,7 +25,7 @@ agent 仍是长期存在的 leader/niuma 身份；节点只是它的物理执行
 4. 在 Mac 上运行的 agent 使用 Mac 本机的 CLI、登录凭据、文件和 CPU/GPU 等资源；
 5. hub 重启、节点断线重连后状态可恢复；
 6. 单机开发/使用也走 hub + node 两个进程，不保留 hub 内嵌执行路径；
-7. agent 进程可以按 idle 超时休眠，消息到达时再唤醒；chat session 不随进程退出而丢失。
+7. agent 进程可以按 idle 超时休眠，消息到达时再唤醒；runtime 原生 session 不随进程退出而丢失。
 
 ### 1.2 明确不做
 
@@ -60,8 +60,9 @@ agent 仍是长期存在的 leader/niuma 身份；节点只是它的物理执行
 | Node Daemon / ag-node | 运行在 Node 上的执行守护进程；连接 Hub、管理本机 agent 进程 |
 | Runtime | 某个 Node 上的具体 CLI 能力：DSH / Codex / Claude / Pi |
 | Agent | 长期存在的 leader/niuma 身份；不是一次执行进程 |
-| Session | runtime 自己的会话；在 Node 上持久化，可 resume |
+| Session | runtime 原生对话 session（含 session id）；持久化在 Node，可跨进程 resume |
 | Delivery | hub 向某个 agent 投递的一个回合/消息批次 |
+| Chat transcript | Hub 保存的房间消息/turn；用于 UI、审计和协作，不是 runtime context 的唯一来源 |
 
 ### 2.1 daemon 到底是什么
 
@@ -192,7 +193,7 @@ Node 启动时和心跳中上报：
 
 ## 7. Agent 生命周期（会话持久、进程可休眠）
 
-保持 AG 现有语义：leader/niuma 是长期 agent，不是一次 run；agent chat session 持久存在，进程可以休眠/唤醒。
+保持 AG 现有语义：leader/niuma 是长期 agent，不是一次 run；runtime 原生 session 持久存在，进程可以休眠/唤醒。
 
 ```mermaid
 stateDiagram-v2
@@ -247,11 +248,12 @@ stateDiagram-v2
 
 这里不是“进程永不退出”，也不是“每条消息起一个新进程”，而是：
 
-- **agent chat session 持久化在 Hub**（房间消息、turn、seq、状态）；进程关闭不影响 chat session，这是 continuity 的最终事实源；
-- Node 保存 runtime session id 仅作为 **快速恢复优化**，不是连续性的唯一来源；
+- **continuity 来自 runtime 原生 session**：DSH/Codex/Claude/Pi 自己持久化 chat session，并提供 session id；
+- Node 保存每个 agent 的 runtime session id 和该 runtime 的本地 home/session 数据；进程关闭后 session 仍在；
+- Hub 保存房间消息/turn transcript，用于 UI、审计和协作，**不作为自动恢复 runtime context 的来源**；
 - Node daemon 启动 agent 进程后，可以在 **idle 超时** 后主动关闭它，释放内存/进程/CLI 资源；
-- 有新消息时，Node daemon **先唤醒/重启进程**，再投递消息；
-- 唤醒时优先 resume runtime session；如果 runtime session 不可用，进程仍可启动，agent 通过 Hub 的 `room_read` 读取聊天室历史继续工作；
+- 有新消息时，Node daemon **先唤醒/重启进程**，用同一 session id resume，再投递消息；
+- 如果 runtime 无法 resume（session 被清理/版本不兼容），进程可以启动新 session，但这是明确的降级，需要上报状态；不保证从 Hub transcript 自动重建上下文；
 - Node daemon 自身仍是常驻系统服务；agent 进程是弹性子进程。
 
 对比：
@@ -266,17 +268,19 @@ stateDiagram-v2
 
 ### 7.5 休眠 / 唤醒语义
 
-- `idle` 且超过 TTL：Node 结束进程，session id、chat session 保留；
-- 新 delivery 到达：Hub 将消息入队，Node `agent.wake` -> `starting` -> ready -> deliver；
+- `idle` 且超过 TTL：Node 结束进程，**runtime session id 与本地 session 数据保留**；
+- 新 delivery 到达：Hub 将消息入队，Node `agent.wake` -> 用 session id resume -> ready -> deliver；
 - 多条消息在唤醒期间到达：按 delivery 顺序排队，不丢；
 - 进程 sleep 不是 agent stop：Hub 的 desired state 仍是 idle，不把 agent 标记 stopped；
 - 只有显式 `agent.stop`、崩溃、节点撤销才改变 desired state；
-- Node 重启后，所有 agent 进程丢失，但 chat session 和 session id 仍在；新消息按需唤醒。
+- Node daemon 重启/机器重启后，agent 进程丢失，但本地 session 数据仍在；新消息按需 resume；
+- runtime session 被清理或版本不兼容时，标记 degraded/wake-failed，由 boss 决定是否新开会话；
+- session 清理策略由 Node 配置（默认不主动清理；runtime 自身 TTL 除外）。
 
 ### 7.6 与 Multica run 的区别
 
 - 不采用 task queue/claim/run 作为调度单位；
-- leader/niuma 身份和 chat session 长期存在；进程可按 idle 超时休眠、消息到达再唤醒；
+- leader/niuma 身份和 runtime session 长期存在；进程可按 idle 超时休眠、消息到达再唤醒；
 - 可以保留现有 `turns` 记录用于观测/成本，但 turn 不是身份，也不是调度单位；
 - 不实现每消息新建进程的 run 调度。
 
@@ -347,8 +351,10 @@ CREATE TABLE nodes (
 - v1 不改 node_id after start（API 校验）；
 - `GET /agents` 增加 `nodeId/nodeName/nodeStatus` 投影。
 
-### 9.3 Delivery
+### 9.3 Session 与 Delivery
 
+- `agents.session_id` 保留为“最后一次已知 runtime session id”（Hub 侧投影/希望 resume 的指针）；真正的 session 数据在 Node；
+- Node 在 ready/每次 session 变化时上报 session id；Hub 只做展示和 reconcile；
 - 复用现有 `deliveries` 表；
 - 通过 agent 推导 node，不需要改投递语义；
 - 节点离线时 delivery 保持 pending，worker 只在 node online 时发；
@@ -392,7 +398,8 @@ type Broker interface {
 ### 10.3 状态归一
 
 - DB `agents.status` 仍是 agent 生命周期；
-- API 增加 `processState` 投影：`active | sleeping | waking`；`idle` + processState=sleeping 表示进程已回收但 agent 仍在；
+- API 增加 `processState` 投影：`active | sleeping | waking`；`idle` + processState=sleeping 表示进程已回收但 runtime session 仍在；
+- API 增加 `sessionState` 投影：`live | resumable | missing`，用于显示会话是否可恢复；
 - Node 离线不强行改 DB 状态，API 投影 `nodeStatus`；UI 显示 offline；
 - start 前校验 node online；离线返回明确 `NODE_OFFLINE` 错误，不自动排队启动（消息可排队）；
 - 消息可以触发 sleeping agent 自动唤醒；
@@ -450,7 +457,8 @@ GET    /api/v1/nodes/ws            Node daemon WS（token 握手）
 - niuma 创建成功后 Node 只读；
 - 团队列表显示每个 niuma 的 Node；不同 Node 的 niuma 仍只通过 Hub 房间协作；
 - Node 离线时行显示 offline，启动按钮禁用，消息可排队；
-- `sleeping` 显示为“休眠”（进程已回收，消息到达会自动唤醒）；`waking` 显示“唤醒中”。
+- `sleeping` 显示为“休眠”（进程已回收，runtime session 可恢复，消息到达会自动唤醒）；`waking` 显示“唤醒中”；
+- `sessionState=missing` 时显示会话不可恢复，需 boss 决定是否开新会话。
 
 #### Setup
 
@@ -547,7 +555,8 @@ Stage 4 尚未发布，因此本方案不做兼容层、不做旧数据回填：
 - 远程 Hub + Mac node 可以让 agent 在 Mac 启动并聊天；
 - Mac 上 CLI 凭据/文件被使用，Hub 不读取；
 - 节点断线期间 boss 消息排队，恢复后投递；
-- sleeping agent 收到消息后自动唤醒并继续 chat session；
+- sleeping agent 收到消息后用同一 runtime session id 唤醒并继续对话；
+- runtime session 丢失时唤醒降级行为明确可见；
 - 单机 hub+node 组合仍可完整使用；
 - 所有操作有明确状态/错误提示。
 
