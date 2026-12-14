@@ -228,9 +228,9 @@ stateDiagram-v2
 ### 7.2 deliver
 
 1. Hub 的 delivery 记录持久化（现有 deliveries 表）；
-2. Hub 找到 agent 的 node，若在线：
-   - 进程 active：直接发 `agent.deliver{deliveryId, text, mode}`；
-   - 进程 sleeping：Node 先 `agent.wake`，ready 后立即 deliver；
+2. Hub 找到 agent 的 node，若在线：发 `agent.deliver{deliveryId, text, mode}`；Node 内部保证进程存在：
+   - 进程 active：直接投递；
+   - 进程 sleeping：Node 先 resume，再投递；
 3. Node 将消息送入对应 runtime，返回 ack；
 4. Node 上报 turn.started / turn.finished / status；
 5. Hub 更新 delivery/turn metadata（状态、时间、usage），不保存 runtime transcript；
@@ -286,9 +286,116 @@ stateDiagram-v2
 
 ---
 
-## 8. Hub ↔ Node 协议
+## 8. 生命周期补充流程图
 
-### 8.1 连接与鉴权
+以下流程都是 Node/Hub 状态机的一部分；图中的 `sleeping/waking` 是 `processState` 投影，不改变 Hub 的 `agents.status`（仍然是 idle）。
+
+### 8.1 新消息到达：active / sleeping / stopped
+
+```mermaid
+flowchart TD
+  A[Boss/agent 发消息] --> B{Hub: node online?}
+  B -- 否 --> Q[delivery 保持 pending<br/>agent 投影 offline]
+  B -- 是 --> C{Hub: agent 进程状态?}
+  C -- active --> D[Hub 下发 agent.deliver]
+  C -- sleeping --> E[Hub 下发 agent.deliver<br/>Node 检测到进程不在]
+  C -- stopped/error --> R[返回 AGENT_NOT_RUNNING<br/>消息保留 pending<br/>需显式 start]
+  E --> H[Node 用 session id resume]
+  H --> I{resume 成功?}
+  I -- 是 --> D
+  I -- 否 --> J[Node 上报 sessionState=missing<br/>degraded/error]
+  D --> L[Node 投递并回 ack]
+  L --> M[turn.started → running]
+```
+
+原则：**deliver 命令本身触发唤醒**，不需要 Hub 额外发 wake 命令；多条消息在唤醒期间排队，按 delivery 顺序投递。
+
+### 8.2 turn 完成后的 idle 休眠
+
+```mermaid
+flowchart TD
+  A[turn.finished] --> B[Hub: running → idle]
+  B --> C{仍有待投递 delivery?}
+  C -- 是 --> D[保持进程 active]
+  C -- 否 --> E[Node 启动 idle 计时器]
+  E --> F{TTL 到期?}
+  F -- 否 --> E
+  F -- 是 --> G[Node 停止 agent 进程]
+  G --> H[保留 runtime session 数据 + session id]
+  H --> I[Hub 投影 processState=sleeping]
+  I --> J[新消息到达 → 8.1 唤醒]
+```
+
+不触发休眠：当前 turn 运行中、有 pending delivery、审批/会议正在等待当前回合、Node 正在关闭/升级。
+
+### 8.3 Node 断线与重连
+
+```mermaid
+flowchart TD
+  A[Node 心跳/WS 丢失] --> B[Hub: recently_lost]
+  B --> C{重连宽限内?}
+  C -- 是 --> D[等待 Node hello]
+  C -- 否 --> E[Hub: offline<br/>该 Node 上 agent 投影 offline]
+  E --> F[新 delivery 在 Hub 排队<br/>不自动迁移]
+  D --> G[Node hello + runningAgents 快照]
+  F --> G
+  G --> H[Hub reconcile]
+  H --> I[更新 agent 状态/session/processState]
+  I --> J[flush pending deliveries]
+  J --> K[正常投递/唤醒]
+```
+
+关键：Hub 不因为短暂断线就把 agent 标记 stopped；Node 上进程可能仍在运行，重连后以快照为准。
+
+### 8.4 Agent 进程崩溃
+
+```mermaid
+flowchart TD
+  A[Node 检测到 agent 进程退出] --> B{是主动 stop?}
+  B -- 是 --> C[上报 stopped<br/>保留 session]
+  B -- 否 --> D{重启预算内?}
+  D -- 是 --> E[Node 重启进程<br/>用 session id resume]
+  E --> F{ready?}
+  F -- 是 --> G[上报 ready<br/>Hub 保持 idle]
+  F -- 否 --> H[上报 error]
+  D -- 否 --> H
+  H --> I[Hub: error/stalled<br/>消息保留 pending]
+  I --> J[由 boss/leader 显式重试]
+```
+
+崩溃恢复只做有限次重启，避免崩溃循环；不自动在别的 Node 上重建。
+
+### 8.5 Node 重启 / Hub 重启后的 reconcile
+
+```mermaid
+flowchart TD
+  A[Node 或 Hub 重启] --> B[Node 重新 hello<br/>携带运行中 agent 快照]
+  B --> C[Hub 读 DB: agent 期望状态]
+  C --> D{期望 idle/sleeping}
+  D -- 是 --> E[Node 无进程：标 sleeping<br/>不主动拉起，等消息]
+  D --> F{期望 running}
+  F -- 是 --> G{Node 有运行中进程?}
+  G -- 是 --> H[adopt session/status<br/>继续]
+  G -- 否 --> I[标 stalled/error<br/>保留可恢复 session]
+  C --> J{期望 stopped}
+  J -- 是 --> K[Node 停止残留进程]
+  E --> L[flush pending delivery]
+  I --> L
+```
+
+这条流程确保：
+
+- Hub 重启不会丢掉 agent 的期望状态；
+- Node 重启不会让空闲 agent 全部被拉起；
+- running 中的 agent 若进程真的丢失，不会被假装“仍在运行”；
+- 所有待投递消息在 reconcile 后继续。
+
+
+---
+
+## 9. Hub ↔ Node 协议
+
+### 9.1 连接与鉴权
 
 - WSS + TLS；Node 全出站；
 - 首次 `node.hello{joinToken, nodeId?, version, capabilities}`；
@@ -297,7 +404,7 @@ stateDiagram-v2
 - 所有帧带 `id`/`ts`/`type`，命令带幂等 `commandId`；
 - 协议版本不匹配：拒绝连接并提示升级。
 
-### 8.2 帧类型（v1）
+### 9.2 帧类型（v1）
 
 ```text
 node.hello                 Node → Hub 注册/重连
@@ -314,7 +421,7 @@ hub.agent.stop             Hub → Node 停止 agent
 hub.node.revoke            Hub → Node 撤销/断开
 ```
 
-### 8.3 传输语义
+### 9.3 传输语义
 
 - 同一 agent 的消息按 delivery 顺序串行；
 - 命令至少一次，Node 通过 commandId 去重；
@@ -325,9 +432,9 @@ hub.node.revoke            Hub → Node 撤销/断开
 
 ---
 
-## 9. 数据模型
+## 10. 数据模型
 
-### 9.1 新增 `nodes`
+### 10.1 新增 `nodes`
 
 ```sql
 CREATE TABLE nodes (
@@ -345,13 +452,13 @@ CREATE TABLE nodes (
 );
 ```
 
-### 9.2 `agents.node_id`
+### 10.2 `agents.node_id`
 
 - 新 schema 直接 `node_id TEXT NOT NULL`；没有 built-in local node，也不做旧表回填；开发数据可清空。
 - v1 不改 node_id after start（API 校验）；
 - `GET /agents` 增加 `nodeId/nodeName/nodeStatus` 投影。
 
-### 9.3 Session 与 Delivery
+### 10.3 Session 与 Delivery
 
 - `agents.session_id` 保留为“最后一次已知 runtime session id”（Hub 侧投影/希望 resume 的指针）；真正的 session 数据在 Node；
 - Node 在 ready/每次 session 变化时上报 session id；Hub 只做展示和 reconcile；
@@ -360,7 +467,7 @@ CREATE TABLE nodes (
 - 节点离线时 delivery 保持 pending，worker 只在 node online 时发；
 - 重连 reconcile 后 flush。
 
-### 9.4 不新增
+### 10.4 不新增
 
 - 不新增 project_node_binding；
 - 不新增 repo/worktree 表；
@@ -368,9 +475,9 @@ CREATE TABLE nodes (
 
 ---
 
-## 10. Hub 后端改造
+## 11. Hub 后端改造
 
-### 10.1 抽出 Broker
+### 11.1 抽出 Broker
 
 新增接口：
 
@@ -389,13 +496,13 @@ type Broker interface {
 - Hub 进程内不再保留 `runtime.Manager` 或直连执行路径；
 - 同机开发也启动一个真实 node 进程，通过同一协议连接。
 
-### 10.2 Node registry
+### 11.2 Node registry
 
 - 管理 join token、node token hash、心跳、能力缓存、SSE 事件；
 - 节点上线/离线触发 agent 状态投影；
 - `/meta` 的 runtimes/dshDefaults 改为选中 Node 的投影。
 
-### 10.3 状态归一
+### 11.3 状态归一
 
 - DB `agents.status` 仍是 agent 生命周期；
 - API 增加 `processState` 投影：`active | sleeping | waking`；`idle` + processState=sleeping 表示进程已回收但 runtime session 仍在；
@@ -407,9 +514,9 @@ type Broker interface {
 
 ---
 
-## 11. API / UI
+## 12. API / UI
 
-### 11.1 API
+### 12.1 API
 
 ```text
 GET    /api/v1/nodes
@@ -425,7 +532,7 @@ GET    /api/v1/nodes/ws            Node daemon WS（token 握手）
 - setup 的 runtime 检测改为查节点能力；
 - `/meta` 不再代表全局机器能力，只返回 Hub 信息和可选节点摘要。
 
-### 11.2 UI 模块
+### 12.2 UI 模块
 
 #### 执行节点管理
 
@@ -478,9 +585,9 @@ GET    /api/v1/nodes/ws            Node daemon WS（token 握手）
 
 ---
 
-## 12. 部署与安全
+## 13. 部署与安全
 
-### 12.1 部署
+### 13.1 部署
 
 - 一个二进制两种角色：
   - `ag hub --data-dir ~/.agent-groups --listen :4517 --public-url https://...`
@@ -492,7 +599,7 @@ GET    /api/v1/nodes/ws            Node daemon WS（token 握手）
 - Node 数据目录独立，绝不与 Hub 的 `~/.agent-groups` 混用；
 - Hub SQLite 备份即完整控制面；Node 不持有业务 DB。
 
-### 12.2 安全
+### 13.2 安全
 
 - join token 一次性、短有效期；node token 可撤销/轮换；
 - Node 只接受已注册 Hub 的受控 agent 指令，不暴露 shell API；
@@ -503,7 +610,7 @@ GET    /api/v1/nodes/ws            Node daemon WS（token 握手）
 
 ---
 
-## 13. 失败与恢复
+## 14. 失败与恢复
 
 | 场景 | 行为 |
 |---|---|
@@ -518,7 +625,7 @@ GET    /api/v1/nodes/ws            Node daemon WS（token 握手）
 
 ---
 
-## 14. 切换策略（不做兼容）
+## 15. 切换策略（不做兼容）
 
 Stage 4 尚未发布，因此本方案不做兼容层、不做旧数据回填：
 
@@ -530,9 +637,9 @@ Stage 4 尚未发布，因此本方案不做兼容层、不做旧数据回填：
 
 ---
 
-## 15. 测试与验收
+## 16. 测试与验收
 
-### 15.1 单元/集成
+### 16.1 单元/集成
 
 - Node registry：join token、token hash、心跳状态、撤销；
 - Broker：Node 断开/重连/命令幂等；
@@ -541,7 +648,7 @@ Stage 4 尚未发布，因此本方案不做兼容层、不做旧数据回填：
 - delivery 离线排队/恢复 flush；
 - Node 版本不兼容。
 
-### 15.2 E2E
+### 16.2 E2E
 
 1. Hub + 同机 node 进程：核心流程 E2E 全过；
 2. Hub + 外部 ag-node 进程（同机）：创建 leader 指定 node、启动、聊天、停止；
@@ -550,7 +657,7 @@ Stage 4 尚未发布，因此本方案不做兼容层、不做旧数据回填：
 5. 两个 node：两个 agent 分别放置，互不影响；
 6. 安全：错误 token 无法加入、撤销后无法重连。
 
-### 15.3 验收标准
+### 16.3 验收标准
 
 - 远程 Hub + Mac node 可以让 agent 在 Mac 启动并聊天；
 - Mac 上 CLI 凭据/文件被使用，Hub 不读取；
@@ -562,7 +669,7 @@ Stage 4 尚未发布，因此本方案不做兼容层、不做旧数据回填：
 
 ---
 
-## 16. 实施阶段
+## 17. 实施阶段
 
 ### Phase 0：契约与原型
 
@@ -602,7 +709,7 @@ Stage 4 尚未发布，因此本方案不做兼容层、不做旧数据回填：
 
 ---
 
-## 17. 需要确认的产品决策
+## 18. 需要确认的产品决策
 
 1. 是否提供 `ag up` 之类的开发便捷命令同时拉起 hub+node（不是兼容执行路径）；
 2. agent 采用“会话持久 + idle 休眠”：默认 10 分钟，可配置；
@@ -616,7 +723,7 @@ Stage 4 尚未发布，因此本方案不做兼容层、不做旧数据回填：
 
 ---
 
-## 18. 结论
+## 19. 结论
 
 这套方案保留 AG 的核心产品模型（leader/niuma 长期团队、房间、任务、prompt/skills），把执行完全拆到 Node：
 
