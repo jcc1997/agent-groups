@@ -13,7 +13,7 @@
 | 2 | 架构与选型 | 🔁 **2026-12-14 重新打开**：ADR-0011 + S4/S5 待执行（原 ADR-0001–0010 已定） | `docs/stage2/` |
 | 3 | 技术方案与工程架构设计 | 🔁 **2026-12-14 重新打开**：新增 D8，待评审（D1–D7 已确认） | `docs/stage3/` |
 | 4 | 按里程碑重建 | 🔧 **M0–M5 完成（2026-12-10/12）+ Skills v2 + 提示词 4 层；M6 分布式执行待启动（2026-12-14）**；M0–M5 E2E 21 用例绿 | 代码仓库根目录（`cmd/` `internal/` `web/` …） |
-| 5 | 真实使用与发布 | 未开始（依赖 Stage4 M0–M6） | — |
+| 5 | v1 发布与持续交付 | 目标已确认（2026-12-14）；依赖 Stage4 M6；含文档重建/远程部署/自举迭代 | `docs/stage5/` |
 
 ## 当前 Handoff（Stage 4 → Stage 5）
 
@@ -34,14 +34,14 @@
 
 - **代码 review 材料（2026-12-10）**：`docs/stage4/review/` 23 篇（结构/架构/构建/共享底座 + 9 domain + 8 flow + 文档与测试），对应提交 `beedc49`；包含设计 vs 实现偏差与全部已知问题。
 
-### 下一步（Stage 4 M6 → Stage 5）
+### 下一步（Stage 4 M6 → Stage 5 v1）
 
 - **2026-12-14 变更 CR-001**：异地部署/多执行节点；文档拆入 Stage1 25 + ADR-0011 + D8 + M6；详见 [`docs/changes/CR-001-distributed-execution.md`](docs/changes/CR-001-distributed-execution.md)；
 - 先完成 S4（Node transport）/S5（session sleep-resume）spike，再评审 D8；
 - M6 完成前 Stage 4 不关闭，Stage 5 不开始。
 
 - Stage 4 M0–M5 已完成；M6 按 [`docs/stage4/M6-distributed-execution.md`](docs/stage4/M6-distributed-execution.md) 执行；完成后才进入 Stage 5。
-- Stage 5：真实使用与发布——用真实 runtime/模型跑真实工作；补 Pi 真机凭据 smoke；对外前补签名/公证/分发渠道/升级演练/nightly（D5/D6 延后清单）；
+- Stage 5：v1 发布与持续交付——移除过程文档、重建对外/开发文档、GitHub tag 自动部署到 43.153.79.19、生产自举迭代；详见 [`docs/stage5/README.md`](docs/stage5/README.md)；
 - 完成标准：PR 单元测试绿 + 现有 UI E2E 回归绿 + M6 分布式 flow（Node/放置/休眠/replay/重启）绿；4 runtime 真机 smoke 里程碑手工跑；
 - 设计依据：[`docs/stage3/README.md`](docs/stage3/README.md)（D1–D7 已确认；D8 待评审）+ [`docs/stage2/decisions/README.md`](docs/stage2/decisions/README.md)（ADR-0001–0011）。
 
