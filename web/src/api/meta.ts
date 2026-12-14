@@ -139,6 +139,7 @@ function normalizeMeta(payload: unknown): MetaInfo {
     apiVersion: pickString(data, 'apiVersion', 'api_version'),
     dbSchemaVersion: pickNumber(data, 'dbSchemaVersion', 'db_schema_version', 'schemaVersion'),
     dataDir: pickString(data, 'dataDir', 'data_dir'),
+    publicUrl: pickString(data, 'publicUrl', 'public_url'),
     startedAt: pickString(data, 'startedAt', 'started_at'),
     logPath: pickString(data, 'logPath', 'log_path'),
     logDir: pickString(data, 'logDir', 'log_dir'),

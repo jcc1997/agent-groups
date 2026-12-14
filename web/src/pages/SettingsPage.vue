@@ -19,6 +19,7 @@ import Switch from '../components/ui/Switch.vue'
 import SplitLayout from '../components/ui/SplitLayout.vue'
 import Tag from '../components/ui/Tag.vue'
 import Textarea from '../components/ui/Textarea.vue'
+import NodesSection from '../components/settings/NodesSection.vue'
 import SkillsRepoSection from '../components/settings/SkillsRepoSection.vue'
 
 const meta = useMetaStore()
@@ -32,10 +33,11 @@ const sections = [
   { id: 'access', num: '01', label: '访问', anchor: 'set-access' },
   { id: 'runtime', num: '02', label: '运行时', anchor: 'set-runtime' },
   { id: 'agents', num: '03', label: 'Agents', anchor: 'set-agents' },
-  { id: 'prompts', num: '04', label: '提示词', anchor: 'set-prompts' },
-  { id: 'skills', num: '05', label: 'Skills 仓库', anchor: 'set-skills' },
-  { id: 'data', num: '06', label: '数据', anchor: 'set-data' },
-  { id: 'about', num: '07', label: '关于', anchor: 'set-about' },
+  { id: 'nodes', num: '04', label: '执行节点', anchor: 'set-nodes' },
+  { id: 'prompts', num: '05', label: '提示词', anchor: 'set-prompts' },
+  { id: 'skills', num: '06', label: 'Skills 仓库', anchor: 'set-skills' },
+  { id: 'data', num: '07', label: '数据', anchor: 'set-data' },
+  { id: 'about', num: '08', label: '关于', anchor: 'set-about' },
 ] as const
 
 type SectionId = (typeof sections)[number]['id']
@@ -312,8 +314,15 @@ async function saveSettings(): Promise<void> {
           </div>
         </section>
 
+        <section id="set-nodes" class="set-section">
+          <SectionHeader num="04" title="执行节点" description="Hub 接入多台执行节点；leader / niuma 在节点上运行，runtime 与工作区留在本机。" />
+          <div class="set-body">
+            <NodesSection />
+          </div>
+        </section>
+
         <section id="set-prompts" class="set-section">
-          <SectionHeader num="04" title="提示词" description="平台介绍固定；leader / niuma 通用职责全局生效。专属 prompt 在 Agent 配置中编辑。" />
+          <SectionHeader num="05" title="提示词" description="平台介绍固定；leader / niuma 通用职责全局生效。专属 prompt 在 Agent 配置中编辑。" />
           <div class="set-body prompt-fields">
             <div class="prompt-layer">
               <div class="prompt-layer-head"><span>平台介绍</span><Tag>产品固定</Tag></div>
@@ -332,14 +341,14 @@ async function saveSettings(): Promise<void> {
         </section>
 
         <section id="set-skills" class="set-section">
-          <SectionHeader num="05" title="Skills 仓库" />
+          <SectionHeader num="06" title="Skills 仓库" />
           <div class="set-body">
             <SkillsRepoSection />
           </div>
         </section>
 
         <section id="set-data" class="set-section">
-          <SectionHeader num="06" title="数据" description="固定目录；平台代你用 git 记录数据目录，不上传云端。" />
+          <SectionHeader num="07" title="数据" description="固定目录；平台代你用 git 记录数据目录，不上传云端。" />
           <div class="set-body">
             <div class="def-row">
               <div>
@@ -425,7 +434,7 @@ async function saveSettings(): Promise<void> {
         </section>
 
         <section id="set-about" class="set-section">
-          <SectionHeader num="07" title="关于" description="MIT · 开源自托管 · 单二进制" />
+          <SectionHeader num="08" title="关于" description="MIT · 开源自托管 · 单二进制" />
           <div class="set-body">
             <div class="def-row">
               <div><div class="def-k">Agent Groups</div><div class="def-d">让一个人管理一支 AI 团队。</div></div>

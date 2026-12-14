@@ -39,6 +39,7 @@ type Deps struct {
 	DataDir   string
 	Version   string
 	MCPURL    string
+	PublicURL string
 	// DeliveryWindow is the coalescing window (D3 delivery.windowMs, default 1s).
 	DeliveryWindow time.Duration
 	// ObsEnabled controls the /meta obs block (log paths).
@@ -82,6 +83,7 @@ type App struct {
 	dataDir              string
 	version              string
 	mcpURL               string
+	publicURL            string
 	window               time.Duration
 	obsEnabled           bool
 	mcpToolTimeout       time.Duration
@@ -164,6 +166,7 @@ func New(d Deps) *App {
 		dataDir:              d.DataDir,
 		version:              d.Version,
 		mcpURL:               d.MCPURL,
+		publicURL:            d.PublicURL,
 		window:               window,
 		obsEnabled:           d.ObsEnabled,
 		mcpToolTimeout:       d.MCPToolTimeout,
@@ -280,6 +283,7 @@ func (a *App) Meta(ctx context.Context) (shared.MetaOutput, error) {
 	return shared.MetaOutput{
 		Version:         a.version,
 		DBSchemaVersion: schemaVersion,
+		PublicURL:       a.publicURL,
 		DataDir:         a.dataDir,
 		LogDir:          logDir,
 		Logs: map[string]string{

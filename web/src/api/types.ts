@@ -215,6 +215,7 @@ export interface MetaInfo {
   apiVersion?: string
   dbSchemaVersion?: number
   dataDir?: string
+  publicUrl?: string
   startedAt?: string
   logPath?: string
   logDir?: string

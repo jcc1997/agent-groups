@@ -74,6 +74,7 @@ func runHub(args []string) error {
 	dataDirFlag := fs.String("data-dir", "", "data directory (default $AG_HOME or ~/.agent-groups)")
 	hostFlag := fs.String("host", "", "override server.host")
 	portFlag := fs.Int("port", 0, "override server.port")
+	publicURLFlag := fs.String("public-url", "", "externally reachable hub URL (e.g. https://hub.example.com)")
 	webDirFlag := fs.String("web-dir", "", "serve the SPA from this directory instead of the embedded build (development only)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -120,6 +121,9 @@ func runHub(args []string) error {
 	}
 	if *portFlag != 0 {
 		cfg.Server.Port = *portFlag
+	}
+	if *publicURLFlag != "" {
+		cfg.Server.PublicURL = *publicURLFlag
 	}
 	if err := cfg.Validate(); err != nil {
 		return err
@@ -207,6 +211,7 @@ func runHub(args []string) error {
 		DataDir:              dataDir,
 		Version:              version,
 		MCPURL:               mcpURL,
+		PublicURL:            cfg.Server.PublicURL,
 		DeliveryWindow:       time.Duration(cfg.Delivery.WindowMs) * time.Millisecond,
 		DeliveryBatchLimit:   cfg.Delivery.BatchLimit,
 		DeliveryRetryMax:     cfg.Delivery.RetryMax,

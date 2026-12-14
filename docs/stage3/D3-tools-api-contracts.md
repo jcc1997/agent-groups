@@ -605,7 +605,7 @@ data: {"type":"message.created","ts":"...","data":{"roomId":"room_x","message":{
 - 首个 leader 仍用 `POST /api/v1/agents`（name 可空、`prompt` 字段），setup 不传 skills（后端默认 `default_selected`）。
 
 
-## 12. D8 增量：Nodes / Node placement API（2026-12-14，**部分实现**：join token/join/list/rename/revoke/heartbeat/capabilities；WSS/placement 待实现）
+## 12. D8 增量：Nodes / Node placement API（2026-12-14，**部分实现**：join token/join/list/rename/revoke/heartbeat/capabilities + Settings UI；WSS/placement 待实现）
 
 ```text
 GET    /api/v1/nodes

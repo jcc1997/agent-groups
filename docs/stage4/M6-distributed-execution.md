@@ -20,6 +20,7 @@
 - ✅ Node 注册、join token 换 node token；
 - ✅ HTTP heartbeat、能力上报（本机 CLI 检测）；
 - ✅ 节点撤销/重命名/能力 API；
+- ✅ 设置 → 执行节点 UI（列表/状态/添加节点/join 命令/重命名/撤销/刷新/轮询）；
 - ✅ `ag node join/run/status`，node.json 0600，workspace root；
 - ⬜ WSS 帧/心跳/版本协商（当前 heartbeat 暂走 HTTP，WSS 待接）；
 - ⬜ 断线重连/节点快照。
@@ -99,7 +100,7 @@
 ## 当前进度
 
 - 2026-12-14：schema v5（nodes/node_join_tokens/agents.node_id）、Node API、`ag node` join/heartbeat/status、node token、能力检测已提交 `d754f03`；
-- 已在 Mac 本机 + 远程 Linux（SSH tunnel）验证 join/heartbeat/list/capabilities；
+- 已在 Mac 本机 + 远程 Linux（SSH tunnel）验证 join/heartbeat/list/capabilities；Settings 执行节点 UI 已接真实 API，E2E N1 覆盖；
 - 下一步：WSS 连接 + Broker + Node 侧 runtime supervisor，再做放置/投递。
 
 ## 交付物

@@ -635,6 +635,7 @@ type MetaOutput struct {
 	LogDir          string            `json:"log_dir"`
 	Logs            map[string]string `json:"logs"`
 	StartedAt       string            `json:"started_at"`
+	PublicURL       string            `json:"publicUrl,omitempty"`
 	Runtimes        RuntimeDetection  `json:"runtimes"`
 	Obs             ObsMeta           `json:"obs"`
 	// OnboardingCompleted mirrors config [onboarding].completed for first-run UI.

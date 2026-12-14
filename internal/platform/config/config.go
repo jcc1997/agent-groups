@@ -56,6 +56,9 @@ type Delivery struct {
 type Server struct {
 	Host string `toml:"host" json:"host"`
 	Port int    `toml:"port" json:"port"`
+	// PublicURL is the externally reachable origin (e.g. https://hub.example.com)
+	// used for node join commands when the UI is served through a proxy.
+	PublicURL string `toml:"public_url" json:"publicUrl"`
 }
 
 // Obs holds observability settings (D5: troubleshooting first, no perf metrics).
@@ -102,6 +105,7 @@ const DefaultTOML = `# agent-groups instance config
 [server]
 host = "127.0.0.1"
 port = 4517
+public_url = ""
 
 [obs]
 enabled = true
