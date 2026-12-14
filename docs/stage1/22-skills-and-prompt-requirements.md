@@ -1,8 +1,8 @@
 # Skills 与提示词需求方案
 
-- 状态：已确认（2026-12-12）；Skills v2 已实现到 Stage 4（DB v4/HTTP/MCP/UI/热更）；剩余非阻塞项见 §5
+- 状态：Skills v2 已实现（2026-12-12）；提示词 4 层 + skills hybrid 重构已确认（2026-12-14，待实现）；剩余非阻塞项见 §5
 - 日期：2026-12-12
-- 依据：[`17-agent-configuration.md`](17-agent-configuration.md)、[`screens/leader-config.md`](screens/leader-config.md)、[`screens/team.md`](screens/team.md)、[`screens/create-leader.md`](screens/create-leader.md)、[`screens/settings.md`](screens/settings.md)、[`21-open-decisions.md`](21-open-decisions.md)、[`20-validation-plan.md`](20-validation-plan.md)、[`13-prototype.md`](13-prototype.md)
+- 依据：[`17-agent-configuration.md`](17-agent-configuration.md)、[`../stage4/remediation/prompt-skill-refactor.md`](../stage4/remediation/prompt-skill-refactor.md)、[`screens/leader-config.md`](screens/leader-config.md)、[`screens/team.md`](screens/team.md)、[`screens/create-leader.md`](screens/create-leader.md)、[`screens/settings.md`](screens/settings.md)、[`21-open-decisions.md`](21-open-decisions.md)、[`20-validation-plan.md`](20-validation-plan.md)、[`13-prototype.md`](13-prototype.md)
 - boss 已确认（2026-12-12）：**统一 skill 仓库**；leader 之间独立的是“已选 skills”，不是仓库；人与 leader 共同管理；leader 的已选 skills 由人配置；niuma 的已选 skills 由 leader 创建时决定、之后可改并热更；无继承；无推荐组合；创建 leader 默认选中、由人调整；仓库列表 + 搜索 + 详情编辑；leader 只改自己创建的、boss 改所有；允许删除，启动时缺失即不再包含
 
 ## 1. 需求口径
@@ -22,18 +22,23 @@
 - **leader 的已选 skills 由人配置**：创建 leader 时默认选中一组、人可增删；之后在 Leader 配置里人可改；
 - **niuma 的已选 skills 由 leader 决定**：leader 创建 niuma 时从统一仓库选择；创建后 leader 仍可修改，并**热更**到该 niuma（下一次对话生效，不重启）；
 - leader 与 niuma 的 skills **无继承关系**，各自独立；
-- **不做推荐组合**；角色模板不影响 skills；
-- 创建 leader 的默认选中项来自 skill 条目的“默认选中”标记，人可调整；不是按角色模板生成。
+- **不做推荐组合**；角色通用职责/专属 prompt 不影响 skills；
+- 创建 leader 的默认选中项来自 skill 条目的“默认选中”标记，人可调整；不按角色或 prompt 生成。
 
-### 1.3 提示词注入
+### 1.3 提示词注入（hybrid）
 
-- 稳定前缀：平台底稿 → 角色模板 → 个人说明 → **skills 块** → 角色工作方式 → 回复硬规则；
-- skills 块只包含该 agent 当前已选且启用的 skill 正文；开头写“建议性最佳实践，不是硬规则”；
+- 稳定顺序（2026-12-14 确认）：**平台介绍 → 角色通用职责 → Agent 专属 prompt → Skills → 固定硬规则**；
+- **不再有角色模板层**；
+- Skills 采用 hybrid：
+  - runtime 有原生 skill 发现能力时，把该 agent 已选且启用的条目物化到 runtime skill 目录，由 runtime 自己发现；不把正文折进 prompt；
+  - runtime 无原生能力时，才把已选且启用的 skill 正文折进 prompt（开头写“建议性最佳实践，不是硬规则”）；
+  - 同一 agent 同一轮只能 native 或 fallback 二选一，禁止重复注入；
+- 当前确认 DSH 原生可用；Claude/Codex/Pi 待逐个验证，未验证前使用 fallback；
 - leader 与 niuma 各自注入自己的已选 skills，互不拼接；
-- 仓库编辑、agent 的已选 skills 变更：下一次对话生效；运行中会话不重启；
-- niuma 的已选 skills 变更走热更，不重启该 niuma；
+- 仓库编辑、agent 的已选 skills 变更：下一次 start 生效；运行中会话不重启；
+- niuma 的已选 skills 变更走 Stop→Start 热更，不重启该 niuma；
 - skill 不改变权限/工具 allowlist；
-- 项目/需求/动态上下文沿用 D2/D3 的按轮注入与投递信封；是否固化进 system prompt 仍待定（不影响已实现主体，见 §5）。
+- 项目/需求/动态上下文不注入系统提示词；leader 进入项目时自行查询。
 
 ## 2. 原型处理
 
@@ -41,12 +46,13 @@
 
 | 页面 | 原型行为 |
 |---|---|
+| 设置 → 提示词 | 平台介绍只读；leader / niuma 通用职责可编辑；专属 prompt 不在此页 |
 | 设置 → Skills 仓库 | 列表 + 搜索（名称/说明/创建者）+ 点进详情编辑；新增/编辑/停用/删除；显示创建者、更新时间、被选 agent 数；默认选中开关 |
 | Skill 编辑 | 文档式：大标题（中文名）、slug（如 `boss-in-sync`）、描述卡片、Markdown 正文（编辑/预览）；保存为深色主按钮 |
-| 创建 leader | 显示默认选中的 skills，可增删；无推荐组合 |
+| 创建 leader | 显示默认选中的 skills，可增删；无推荐组合；不再显示角色模板 |
 | Leader 配置 → Skills | 从仓库勾选 leader 的已选 skills；入口“管理 skill 仓库”；不显示继承/推荐组合 |
-| 团队 → 创建 niuma | 选择名字 + 该 niuma 的 skills |
-| 团队 → 配置 niuma | 修改 skills 后保存并热更，提示“下一次对话生效，不重启该 niuma” |
+| 团队 → 创建 niuma | 填写名字、专属 prompt（必填）+ 该 niuma 的 skills |
+| 团队 → 配置 niuma | 修改专属 prompt / skills 后保存并热更，提示“下一次对话生效，不重启该 niuma” |
 
 原型是内存 mock：刷新会回到初始数据，不接真实 API/审计。
 
@@ -77,14 +83,14 @@
 ### 3.3 默认选中
 
 - 用条目上的“默认选中”开关；创建 leader 时预选这些条目；
-- 不做角色模板推荐、不做自动套用；
+- 不做 prompt/角色推荐、不做自动套用；
 - 创建 niuma 时当前**不预选**（leader 从空开始选择）；是否改为预选默认项留待后续决定。
 
 ### 3.4 热更
 
 - leader 修改 niuma 的已选 skills → 保存后标记该 niuma 的提示词失效 → 下一次对话使用新 skills；
 - 平台内部对该 niuma 执行 Stop→Start（保留 session），**不需要 boss/leader 手动重启**；会中断进行中的回合；
-- 删除/停用被引用的 skill 也按同一条路径处理：下一次对话不再包含；
+- 删除/停用被引用的 skill 也按同一条路径处理：下一次 start 不再包含；
 - leader 自己的已选 skills 由人修改，同样下一次对话生效（不重启）。
 
 ## 4. Stage 4 实现状态
@@ -93,6 +99,7 @@
 - boss HTTP `/api/v1/skills` CRUD；leader MCP `skill_list/get/create/update/delete`（工具面 61）；
 - leader/niuma 的已选 skills 独立；niuma 由 `worker_spawn`/`worker_config` 选择，运行中热更为 Stop→Start（保留 session）；
 - 删除/停用条目在 hydration 时跳过；前端 Settings/Leader/Team 与 E2E `16-skills` 已落地；
+- 2026-12-14 新方向：提示词层由“平台底稿/角色模板/个人说明/skills/角色工作方式/硬规则”收敛为 4 层 + 硬规则；角色模板删除；skills 改 hybrid（DSH 原生优先，其他 runtime 待验证/fallback）。该重构待实现，详见 `stage4/remediation/prompt-skill-refactor.md`；
 - 详见 review `domains/24` §11、`flows/38`、D2/D3/D4/D6 as-built。
 
 ## 5. 剩余非阻塞待定
@@ -102,4 +109,5 @@
 1. 创建 niuma 时是否预选 `default_selected` skills（当前不预选）；
 2. 项目/需求/动态上下文是否按轮注入（当前沿用 D2/D3 现有行为）；
 3. skill 版本/来源（B2）与文件导入（B3）：当前维持“1.0 不做/只支持文本”；
-4. 热更是否改为进程内 prompt patch（当前为 Stop→Start 重建会话，保留 session id）。
+4. 热更是否改为进程内 prompt patch（当前为 Stop→Start 重建会话，保留 session id）；
+5. Claude/Codex/Pi 原生 skill 能力验证（hybrid 的原生分支范围）。

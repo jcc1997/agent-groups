@@ -1,5 +1,13 @@
 # 产品定义变更记录
 
+## v1.14（2026-12-14，提示词 4 层 + 删除角色模板 + skills hybrid）
+
+- 提示词收敛为：平台介绍 → 角色通用职责（leader/niuma）→ Agent 专属 prompt → Skills → 固定硬规则；
+- 删除 `roleTemplate` 角色模板层与 general/dev/qa 选择；开发/QA 分工写进 niuma 专属 prompt；
+- 全局设置只保留 leader/niuma 通用职责；平台介绍产品固定只读；
+- skills 改为 hybrid：runtime 原生发现优先，无原生能力时 fallback 折进 prompt；当前确认 DSH 原生；
+- 详见 `17-agent-configuration.md` v2.0、`22-skills-and-prompt-requirements.md`、`stage4/remediation/prompt-skill-refactor.md`。
+
 ## v1.13（2026-12-12，setup 流程重梳理）
 
 - 01–04 保持品牌/角色/房间/注意力教育；

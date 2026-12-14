@@ -9,7 +9,7 @@
 
 做什么：
 - **agent 生命周期**：创建 leader（同时建常驻直聊房、agent token、agent config、审计、自动 git trigger）、启动（spawn runtime 并等 ready）、停止、列表/详情、配置 merge-patch；状态由 domain 状态机约束（`internal/domain/agents/agents.go:CanTransition`）。
-- **agent 配置**：`agent_configs.config` JSON + 版本 + 变更审计（before/after）；default 含 `role/runtime/model/roleTemplate/permissions/language`（`agents.DefaultLeaderConfig`），PATCH 为 JSON merge-patch（`agents.MergeConfig`）。
+- **agent 配置**：`agent_configs.config` JSON + 版本 + 变更审计（before/after）；default 含 `role/runtime/model/roleTemplate/permissions/language`（`agents.DefaultLeaderConfig`），PATCH 为 JSON merge-patch（`agents.MergeConfig`）。2026-12-14 已确认删除 roleTemplate 提示词层（待实现，兼容读取）。
 - **提示词 / skill（Skills v2）**：统一 `skills` 仓库（DB v4，boss HTTP CRUD + leader MCP 工具）；agent config 存已选 skill id；app hydrate 后组合六层 `FinalInstructions`，runtime 落盘并注入（DSH `AGENTS.md`、Claude/Pi `--append-system-prompt`、Codex `developerInstructions`）。详见 [flows/38](../flows/38-flow-prompt-skill.md)。
 - **agent token**：每 agent 一把 MCP token；DB 只存 SHA-256 哈希（`access_tokens.kind=agent`、`agent_id` 绑定），明文写入 `agents/<id>/agent.json`（0600）供启动时通过 env 注入 runtime（`internal/app/agents.go:writeAgentFile/readAgentToken`）。
 - **hub 内 runtime 层**（v0.3 核心）：每 agent 一个 supervisor 管理 runtime 生命周期（spawn/ready/send/cancel/stop/事件归一化/退避重启/session resume/孤儿回收）；DSH 走 hub 内 unix socket 控制面 + `dsh` agent 进程内插件；codex/claude/pi 走 hub 内 driver goroutine（io.Pipe 帧）+ 外部 vendor CLI（agent 进程）；`fake` 为 dev/E2E 的进程内 runtime。
@@ -203,7 +203,7 @@ stateDiagram-v2
 
 ### 11.4 六层提示词
 
-`agents.FinalInstructions` 顺序不变：平台底稿 → 角色模板 → 个人说明 → skills 块 → 角色 guidance → 硬规则。skills 块由 hydrated `Skill.Title`（仓库 name）和 `Content`（Markdown body）组成；不再渲染 `customSkills`。
+`agents.FinalInstructions` 当前顺序（重构前）：平台底稿 → 角色模板 → 个人说明 → skills 块 → 角色 guidance → 硬规则。2026-12-14 已确认目标 4 层 + 硬规则，见 `stage4/remediation/prompt-skill-refactor.md`。skills 块由 hydrated `Skill.Title`（仓库 name）和 `Content`（Markdown body）组成；不再渲染 `customSkills`。
 
 ### 11.5 边界与风险
 

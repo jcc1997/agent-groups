@@ -465,10 +465,11 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 - DSH `StartAgent` 在 agent 未显式配置 model/provider 时回退到本机默认值；setup 会预填；
 - runtime 在启动前把本机 `.credentials.yaml` 复制到 per-agent `dsh-home/.credentials.yaml`（0600）；数据目录 `agents/` 已被 `.gitignore` 排除，密钥不进 config/log、不写日志。
 
-## 14. 全局提示词覆盖 As-built（2026-12-14）
+## 14. 全局提示词覆盖 As-built（2026-12-14，重构前）
 
 - config.toml 新增 `[prompts] platform_leader / platform_niuma / role_general / role_dev / role_qa`，空值回退内置文案；平台底稿按 leader/niuma 分别覆盖；
 - `FinalInstructionsWith` 在六层组合中用全局覆盖替换平台底稿/角色职责层，硬规则层仍固定；
 - `GET /meta.promptDefaults` 返回内置文案，Settings → 提示词 可编辑；保存后下一次 agent start 生效。
+- **2026-12-14 已确认重构（待实现）**：收敛为 4 层（平台介绍 → leader/niuma 通用职责 → 专属 prompt → skills）+ 固定硬规则；删除角色模板层；skills 改 hybrid（DSH 原生优先，其他 runtime 验证/fallback）。见 [`prompt-skill-refactor.md`](../stage4/remediation/prompt-skill-refactor.md)。
 
 - 提示词/技能生命周期与配置盘点：[`stage4/remediation/prompt-skill-lifecycle.md`](../stage4/remediation/prompt-skill-lifecycle.md)

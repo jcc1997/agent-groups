@@ -1,6 +1,6 @@
 # Prompt / Skill 生命周期与配置模型（2026-12-14）
 
-- 状态：as-built 记录 + 目标模型待确认
+- 状态：as-built 记录 + 目标模型已确认（2026-12-14，待实现）
 - 对应代码：`internal/domain/agents/config.go`、`internal/app/agent_view.go`、`internal/runtime/prompt.go`、`internal/runtime/dsh.go`、`internal/platform/dshconfig`
 - 关联：[D2 §12–§14](../../stage3/D2-runtime-adapters.md)、[flows/38](../review/flows/38-flow-prompt-skill.md)
 
@@ -119,7 +119,7 @@ sequenceDiagram
 | 停止 | boss | leader / 验收后团队停止 |
 | Prompt 差异 | leader 版平台底稿/guidance | niuma 版平台底稿/guidance |
 
-## 6. 目标模型（boss 2026-12-14 提议，待确认）
+## 6. 目标模型（2026-12-14 boss 已确认）
 
 ```mermaid
 flowchart TD
@@ -129,26 +129,40 @@ flowchart TD
   D --> E[硬规则<br/>固定安全边界]
 ```
 
+目标配置：
+
+```toml
+[prompts]
+role_leader = ""
+role_niuma = ""
+```
+
+- 平台介绍产品固定，不进 config.toml；
+- 专属 prompt 仍在 per-agent config；
+- `roleTemplate` 废弃，不参与提示词；
+- skills 由账户选择 + runtime native/fallback。
+
 目标与现状差异：
 
 | 目标层 | 现状 | 差异 |
 |---|---|---|
-| 1 平台介绍 | 平台底稿混合产品介绍 + 安全边界 | 需要拆出独立“产品介绍”层 |
-| 2 角色通用职责 | PlatformPrompt(role) + RoleGuidance(role) + general/dev/qa 角色模板 | 角色模板是额外第四套语义，和“只有 leader/niuma 两种通用职责”冲突 |
-| 3 专属 prompt | `agent_configs.prompt` 已实现 | leader 可配；niuma 创建时由 leader 写，基本满足 |
-| 4 Skills | 当前平台折进 prompt | DSH `ag` profile 已启用 `skill-filesystem`/`tool-skill`，会扫描 `<dshHome>/skills`；把共享仓库物化成 `<dshHome>/skills/<id>/SKILL.md` 即可原生发现。Claude/Codex/Pi 支持程度不同，需要 fallback |
+| 1 平台介绍 | 平台底稿混合产品介绍 + 安全边界 | 已确认拆为产品固定“平台介绍” |
+| 2 角色通用职责 | PlatformPrompt(role) + RoleGuidance(role) + general/dev/qa 角色模板 | 已确认删除角色模板，只保留 leader/niuma 两份通用职责 |
+| 3 专属 prompt | `agent_configs.prompt` 已实现 | leader 可配；niuma 创建时必须由 leader 填写，基本满足 |
+| 4 Skills | 当前平台折进 prompt | 已确认 hybrid：DSH 原生优先；Claude/Codex/Pi 验证后启用，否则 fallback |
 | 硬规则 | 固定层 | 保持 |
 
-### 待确认的设计点
+### 已确认决策（2026-12-14）
 
-1. **角色模板 general/dev/qa 是否保留**：目标只提 leader/niuma 通用职责；如果保留，需定义它是“职责细分”还是“专属 prompt 模板”。
-2. **skills 原生发现范围**：DSH 的 `ag` profile 已包含并启用 `@deepseek-ai/dsh-skill-filesystem` + `@deepseek-ai/dsh-tool-skill`，默认扫描 `<dshHome>/skills`；skill 格式为 `<name>/SKILL.md` 或 `<name>.md`（YAML frontmatter 必填 `name`/`description`）。Claude/Codex/Pi 是否统一支持未知。建议采用“原生优先 + 无原生能力时折进 prompt”的 hybrid，保证 4 runtime 一致。
-3. **平台介绍层**是否全局可编辑，还是产品固定文案、只允许覆盖角色职责。
-4. 平台底稿拆分后，现有 `platform_leader/platform_niuma` 的迁移方式。
+1. **删除角色模板层**：不再有 general/dev/qa 提示词层；开发/QA 分工写进 niuma 专属 prompt；旧字段兼容读取但不参与组合。
+2. **skills 走 hybrid**：DSH 原生优先（`<dshHome>/skills/<id>/SKILL.md`）；Claude/Codex/Pi 验证后启用；无原生能力 fallback 折进 prompt；同一轮不得双注入。
+3. **平台介绍产品固定**：不进 config.toml，不可编辑；全局只编辑 leader/niuma 通用职责。
+4. **旧字段迁移**：`platform_*`/`role_*` 不自动映射，避免安全文案混层；正式数据目录未经 boss 确认不迁移。
 
 ## 7. 当前结论
 
-- 现状是：**4 个配置来源（全局 prompts、内置默认、per-agent config、skills 仓库）+ 6 层 prompt 组合**；
+- 重构前现状：**4 个配置来源（全局 prompts、内置默认、per-agent config、skills 仓库）+ 6 层 prompt 组合**；
+- 重构后目标：全局 `role_leader/role_niuma` + 产品固定平台介绍 + per-agent prompt；提示词 4 层 + 硬规则；skills 按 runtime 能力 native/fallback；
 - 提示词只在 start 时组合，运行中不重读；
 - DSH 的自身 system prompt 与我们的 `AGENTS.md` 是两层，先 DSH profile、后我们的 instructions；
-- 目标 4 层模型需要一次重构，不能只改文案；skills 原生发现需要先做 runtime 能力矩阵再定。
+- skills 原生发现需要先做 runtime 能力矩阵再定；当前仅 DSH 已确认。

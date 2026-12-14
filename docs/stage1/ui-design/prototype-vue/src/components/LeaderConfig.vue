@@ -19,7 +19,7 @@ const props = defineProps<{
 
 const sections = [
   { id: 'basic', anchor: 'cfg-basic', num: '01', label: '基础', title: '基础', desc: '身份、runtime、模型与工作语言。' },
-  { id: 'prompt', anchor: 'cfg-prompt', num: '02', label: '提示词', title: '提示词', desc: '平台底稿与角色职责只读；个人说明可编辑。' },
+  { id: 'prompt', anchor: 'cfg-prompt', num: '02', label: '提示词', title: '提示词', desc: '平台介绍与 leader 通用职责只读；专属 prompt 可编辑。' },
   { id: 'skills', anchor: 'cfg-skills', num: '03', label: 'Skills', title: 'Skills', desc: 'leader 的 skills 由人从通用仓库选择。' },
   { id: 'tools', anchor: 'cfg-tools', num: '04', label: '工具与权限', title: '工具与权限', desc: '危险操作默认需要 boss 审批。' },
   { id: 'team', anchor: 'cfg-team', num: '05', label: '团队', title: '团队', desc: 'niuma 的 skills 由 leader 决定，可随时热更。' },
@@ -66,11 +66,12 @@ function showToast(text: string) {
   window.setTimeout(() => { toast.value = '' }, 4200)
 }
 
-function saveNiuma(value: { name: string; skills: string[] }) {
+function saveNiuma(value: { name: string; prompt: string; skills: string[] }) {
   if (niumaDialogMode.value === 'edit' && editingNiuma.value) {
     editingNiuma.value.name = value.name
+    editingNiuma.value.prompt = value.prompt
     editingNiuma.value.skills = [...value.skills]
-    showToast(`已热更「${value.name}」的 skills：下一次对话生效，不重启该 niuma。`)
+    showToast(`已热更「${value.name}」：专属 prompt / skills 下一次对话生效，不重启该 niuma。`)
   } else {
     niumaMembers.push({
       id: `n${Date.now()}`,
@@ -78,9 +79,10 @@ function saveNiuma(value: { name: string; skills: string[] }) {
       runtime: 'DSH',
       role: '通用',
       status: 'idle',
+      prompt: value.prompt,
       skills: [...value.skills],
     })
-    showToast(`已创建「${value.name}」：skills 只属于该 niuma，与 leader 无关。`)
+    showToast(`已创建「${value.name}」：专属 prompt 与 skills 只属于该 niuma。`)
   }
   closeNiumaDialog()
 }
@@ -161,9 +163,6 @@ useEventListener(scroller, 'scroll', onScroll, { passive: true })
             <Field label="思考深度">
               <select class="select"><option>中</option><option>低</option><option>高</option></select>
             </Field>
-            <Field label="角色模板">
-              <select class="select"><option>通用管理者</option><option>技术型 leader</option></select>
-            </Field>
             <Field label="工作语言">
               <select class="select"><option>中文</option><option>English</option></select>
             </Field>
@@ -171,10 +170,20 @@ useEventListener(scroller, 'scroll', onScroll, { passive: true })
         </section>
 
         <section id="cfg-prompt" class="set-section">
-          <SectionHeader num="02" title="提示词" description="平台底稿 / 角色职责只读；项目、需求说明动态注入。" />
-          <Field class="config-field" label="个人说明">
-            <textarea class="textarea" placeholder="例如：汇报优先给结论和风险，不要贴实现细节。"></textarea>
-          </Field>
+          <SectionHeader num="02" title="提示词" description="平台介绍与 leader 通用职责只读；专属 prompt 可编辑。" />
+          <div class="prompt-fields">
+            <div class="prompt-layer">
+              <div class="prompt-layer-head"><span>平台介绍</span><Tag>产品固定</Tag></div>
+              <p>Agent Groups 是自托管、单机的 AI 团队平台：boss 给目标和判断，leader 负责拆解与协调，niuma 负责执行；对外回复只走 room_say。</p>
+            </div>
+            <div class="prompt-layer">
+              <div class="prompt-layer-head"><span>leader 通用职责</span><Tag>全局配置</Tag></div>
+              <p>理解目标、拆分任务、协调团队、跟踪风险；向 boss 递结论、选择与风险；一次只提一条待办。</p>
+            </div>
+            <Field class="config-field" label="专属 prompt">
+              <textarea class="textarea" placeholder="例如：汇报优先给结论和风险，不要贴实现细节。"></textarea>
+            </Field>
+          </div>
         </section>
 
         <section id="cfg-skills" class="set-section">
@@ -212,7 +221,7 @@ useEventListener(scroller, 'scroll', onScroll, { passive: true })
           <SectionHeader num="05" title="团队" />
           <ListRow v-for="member in niumaMembers" :key="member.id" variant="setting">
             <div class="switch-copy">
-              <b>{{ member.name }}<span class="niuma-meta">{{ member.runtime }} · {{ member.role }} · {{ niumaStatusLabel(member.status) }}</span></b>
+              <b>{{ member.name }}<span class="niuma-meta">{{ member.runtime }} · {{ niumaStatusLabel(member.status) }}</span></b>
               <span class="niuma-skill-chips">
                 <Tag v-for="id in member.skills" :key="id">{{ skillName(id) }}</Tag>
                 <span v-if="!member.skills.length" class="config-note">未选择 skill</span>

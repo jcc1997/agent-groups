@@ -86,9 +86,9 @@
 - 默认 prompt（可编辑）：`汇报先给结论、选择与风险；不确定时先确认目标和验收标准，不要自行扩大范围。`
 - 名称下方显示的 slug（如 `brave-otter`）就是创建时提交的 agent id；refresh 同时刷新 name+slug；
 - 本机 DSH 配置中的默认 model/provider 与凭据会继承到该 agent（per-agent DSH_HOME 隔离不变）；DSH 字段旁显示继承说明；
-- skills、角色模板、权限、max_niuma、语言、默认项目等其他配置不在 setup 展示，使用平台默认：
+- skills、权限、max_niuma、语言、默认项目等其他配置不在 setup 展示，使用平台默认：
   - skills = 仓库 `default_selected`；
-  - 角色模板 general；语言 zh；max_niuma 默认；权限默认；
+  - 角色通用职责使用平台默认；语言 zh；max_niuma 默认；权限默认；
   - 首个项目若在下一步创建，创建成功后自动设为该 leader 的默认项目。
 - 按钮：`创建并继续` / `跳过此步`；
 - 没有可用 runtime：创建按钮禁用，只保留「跳过此步」。

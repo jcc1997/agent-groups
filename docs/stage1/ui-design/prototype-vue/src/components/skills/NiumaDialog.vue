@@ -8,10 +8,11 @@ const props = defineProps<{
   mode: 'create' | 'edit'
   member: NiumaMember | null
   onClose: () => void
-  onSubmit: (value: { name: string; skills: string[] }) => void
+  onSubmit: (value: { name: string; prompt: string; skills: string[] }) => void
 }>()
 
 const name = ref(props.member?.name ?? '')
+const prompt = ref(props.member?.prompt ?? '')
 const query = ref('')
 const selected = ref<string[]>([...(props.member?.skills ?? [])])
 
@@ -30,8 +31,8 @@ function toggle(id: string) {
 }
 
 function submit() {
-  if (!name.value.trim()) return
-  props.onSubmit({ name: name.value.trim(), skills: [...selected.value] })
+  if (!name.value.trim() || !prompt.value.trim()) return
+  props.onSubmit({ name: name.value.trim(), prompt: prompt.value.trim(), skills: [...selected.value] })
 }
 </script>
 
@@ -49,6 +50,11 @@ function submit() {
       <label class="field">
         <span class="field-label">名字</span>
         <input v-model="name" class="input" placeholder="例如：阿岚" autofocus />
+      </label>
+
+      <label class="field">
+        <span class="field-label">专属 prompt</span>
+        <textarea v-model="prompt" class="textarea" rows="3" placeholder="这个 niuma 的职责与工作方式，例如：负责实现与自测，小步提交，交付可运行代码和证据"></textarea>
       </label>
 
       <div class="skill-picker-head">
@@ -73,7 +79,7 @@ function submit() {
 
       <div class="create-actions">
         <Button type="button" :on-click="props.onClose">取消</Button>
-        <Button type="submit" variant="solid" :disabled="!name.trim()">
+        <Button type="submit" variant="solid" :disabled="!name.trim() || !prompt.trim()">
           {{ props.mode === 'create' ? '创建' : '保存并热更' }}
         </Button>
       </div>

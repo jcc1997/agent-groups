@@ -60,7 +60,7 @@ export const skillRepo = reactive<SkillEntry[]>([
   {
     id: 'team-roles',
     name: '团队角色',
-    description: '角色模板与 niuma 分工',
+    description: 'leader 与 niuma 的分工',
     body: '按开发/QA/通用角色分工；niuma 只对 leader 负责，不直接联系 boss。',
     creator: '平台',
     updatedAt: '12-12 09:10',
@@ -122,6 +122,7 @@ export interface NiumaMember {
   runtime: string
   role: string
   status: 'busy' | 'idle' | 'stalled'
+  prompt: string
   skills: string[]
 }
 
@@ -132,6 +133,7 @@ export const niumaMembers = reactive<NiumaMember[]>([
     runtime: 'DSH',
     role: '开发',
     status: 'busy',
+    prompt: '负责实现与自测：先设计后开发，小步提交，交付可运行代码与证据。',
     skills: ['platform-model', 'team-delivery', 'task-execution', 'git-workflow'],
   },
   {
@@ -140,6 +142,7 @@ export const niumaMembers = reactive<NiumaMember[]>([
     runtime: 'DSH',
     role: 'QA',
     status: 'idle',
+    prompt: '负责验证验收口径、复现缺陷、给出证据与风险结论。',
     skills: ['platform-model', 'task-execution', 'review-practice'],
   },
 ])

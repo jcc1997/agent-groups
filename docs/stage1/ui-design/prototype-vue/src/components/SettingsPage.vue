@@ -29,12 +29,13 @@ const sections = [
   { id: 'access', anchor: 'set-access', num: '01', label: '访问' },
   { id: 'runtime', anchor: 'set-runtime', num: '02', label: '运行时' },
   { id: 'agents', anchor: 'set-agents', num: '03', label: 'Agents' },
-  { id: 'skills', anchor: 'set-skills', num: '04', label: 'Skills 仓库' },
-  { id: 'appearance', anchor: 'set-appearance', num: '05', label: '外观' },
-  { id: 'notifications', anchor: 'set-notifications', num: '06', label: '通知' },
-  { id: 'prototype', anchor: 'set-proto', num: '07', label: '原型' },
-  { id: 'data', anchor: 'set-data', num: '08', label: '数据' },
-  { id: 'about', anchor: 'set-about', num: '09', label: '关于' },
+  { id: 'prompts', anchor: 'set-prompts', num: '04', label: '提示词' },
+  { id: 'skills', anchor: 'set-skills', num: '05', label: 'Skills 仓库' },
+  { id: 'appearance', anchor: 'set-appearance', num: '06', label: '外观' },
+  { id: 'notifications', anchor: 'set-notifications', num: '07', label: '通知' },
+  { id: 'prototype', anchor: 'set-proto', num: '08', label: '原型' },
+  { id: 'data', anchor: 'set-data', num: '09', label: '数据' },
+  { id: 'about', anchor: 'set-about', num: '10', label: '关于' },
 ] as const
 
 type SectionId = (typeof sections)[number]['id']
@@ -341,9 +342,31 @@ onUnmounted(() => {
           </div>
         </section>
 
-        <section id="set-skills" class="set-section">
+        <section id="set-prompts" class="set-section">
           <SectionHeader
             num="04"
+            title="提示词"
+            description="平台介绍固定；leader / niuma 通用职责全局生效。专属 prompt 在 Agent 配置中编辑。"
+          />
+          <div class="set-body prompt-fields">
+            <div class="prompt-layer">
+              <div class="prompt-layer-head"><span>平台介绍</span><Tag>产品固定</Tag></div>
+              <p>Agent Groups 是自托管、单机的 AI 团队平台：boss 给目标和判断，leader 负责拆解与协调，niuma 负责执行；对外回复只走 room_say。</p>
+            </div>
+            <div class="field">
+              <span class="field-label">leader 通用职责</span>
+              <textarea class="textarea" rows="3">理解目标、拆分任务、协调团队、跟踪风险；向 boss 递结论、选择与风险；一次只提一条待办。</textarea>
+            </div>
+            <div class="field">
+              <span class="field-label">niuma 通用职责</span>
+              <textarea class="textarea" rows="3">执行 leader 分配的任务；在团队房间汇报结论和证据；不直接联系 boss；越界/危险操作先由 leader 发审批卡。</textarea>
+            </div>
+          </div>
+        </section>
+
+        <section id="set-skills" class="set-section">
+          <SectionHeader
+            num="05"
             title="Skills 仓库"
           />
           <div class="set-body">
@@ -382,7 +405,7 @@ onUnmounted(() => {
         </section>
 
         <section id="set-appearance" class="set-section">
-          <SectionHeader num="05" title="外观 / 语言" description="只改展示，不改结构。" />
+          <SectionHeader num="06" title="外观 / 语言" description="只改展示，不改结构。" />
           <div class="set-body">
             <ListRow variant="setting">
               <div class="def-k">暗色模式</div>
@@ -431,7 +454,7 @@ onUnmounted(() => {
         </section>
 
         <section id="set-notifications" class="set-section">
-          <SectionHeader num="06" title="通知" description="浏览器通知；任何房间的新消息都会提醒。" />
+          <SectionHeader num="07" title="通知" description="浏览器通知；任何房间的新消息都会提醒。" />
           <div class="set-body">
             <ListRow variant="setting">
               <div class="def-k">浏览器通知</div>
@@ -526,7 +549,7 @@ onUnmounted(() => {
         </section>
 
         <section id="set-about" class="set-section">
-          <SectionHeader num="09" title="关于" description="MIT · 开源自托管 · 单二进制" />
+          <SectionHeader num="10" title="关于" description="MIT · 开源自托管 · 单二进制" />
           <div class="set-body">
             <ListRow variant="setting">
               <div class="def-k">Agent Groups</div>

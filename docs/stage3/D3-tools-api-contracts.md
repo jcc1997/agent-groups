@@ -543,7 +543,7 @@ data: {"type":"message.created","ts":"...","data":{"roomId":"room_x","message":{
 - **保留并回写设计**（原 D3 未列）：`project_create/project_read/project_update/project_list`、`task_list`；
 - 其余 D3 工具不变；工具总数 56。
 
-新增工具 schema（简要）：`worker_spawn{name,runtime?,model?,roleTemplate?,projectId?,prompt?,skills?,customSkills?,inherit?,config?}→{agent,token,roomId}`；`worker_list{status?}→{leaderId,workers[]}`；`worker_stop{agentId}`；`worker_config{agentId,...}`；`room_enter{roomId}→{roomId,previousRoomId,state,epoch,room}`；`task_assign{taskId,ownerAgentId?}`；`task_status{taskId,status,reason?}`；`task_note{taskId,text}→{noteId,...}`。
+新增工具 schema（简要）：`worker_spawn{name,runtime?,model?,projectId,prompt,skills?,inherit?,config?}→{agent,token,roomId}`；`prompt` 必填；`roleTemplate` deprecated/不参与提示词；`worker_list{status?}→{leaderId,workers[]}`；`worker_stop{agentId}`；`worker_config{agentId,...}`；`room_enter{roomId}→{roomId,previousRoomId,state,epoch,room}`；`task_assign{taskId,ownerAgentId?}`；`task_status{taskId,status,reason?}`；`task_note{taskId,text}→{noteId,...}`。
 
 ### 11.2 MCP 协议与限制（§1.4–1.7）
 
@@ -553,7 +553,7 @@ data: {"type":"message.created","ts":"...","data":{"roomId":"room_x","message":{
 
 ### 11.3 Boss HTTP 增补（§3.2）
 
-- `GET /agents?leaderId=&role=` 返回 `lastMessage`（房间最后一条可见消息）与 `unreadCount`（boss 未读游标之后）；`POST /agents` 接受 `role:"niuma"+leaderId`（默认 leader 路径不变）；`GET /agents/{id}` 增加 `role/leaderId/roomId/currentRoomId/activeRoomId/lastTurn/effectiveConfig/inherited/workspace`；
+- `GET /agents?leaderId=&role=` 返回 `lastMessage`（房间最后一条可见消息）与 `unreadCount`（boss 未读游标之后）；`POST /agents` 接受 `role:"niuma"+leaderId`（默认 leader 路径不变；`prompt` 对 niuma 必填，`roleTemplate` deprecated）；`GET /agents/{id}` 增加 `role/leaderId/roomId/currentRoomId/activeRoomId/lastTurn/effectiveConfig/inherited/workspace`；
 - `GET|POST /leaders/{id}/workers`；`GET /api/v1/tasks?requirementId=&assigneeAgentId=`；
 - `POST /requirements/{id}/cancel {reason?}`、`POST /requirements/{id}/reopen`（仅 accepted/closed，acceptance_round+1）；
 - **work 房对 boss 不可见**：`GET /rooms` 不含 kind=work；work 房 detail/messages/close → 403；SSE 过滤 work 房事件；
@@ -598,8 +598,8 @@ data: {"type":"message.created","ts":"...","data":{"roomId":"room_x","message":{
 
 ### 11.9 Setup / onboarding APIs（2026-12-13）
 
-- `GET /api/v1/meta` 增 `onboardingCompleted`、`dshDefaults`（本机 DSH 默认值，无密钥）与 `promptDefaults`（内置平台/角色提示词）；
+- `GET /api/v1/meta` 增 `onboardingCompleted`、`dshDefaults`（本机 DSH 默认值，无密钥）与 `promptDefaults`；2026-12-14 目标改为 `platformIntro/roleLeader/roleNiuma`。
 - `GET /api/v1/agents/name-suggestion` → `{slug,name}`（boss；names 生成器，不写 DB，供 setup refresh）；
 - `POST /api/v1/projects {name,description?}`（boss）→ `{project}`；生成 `proj_*`、ensureProjectRepo、写 `project.create` 审计；与 leader MCP `project_create` 共用创建逻辑；
-- `PATCH /api/v1/settings` 接收 `onboarding:{completed}` 与 `autogit:{enabled}`，config.toml 原子保存并 reload；
+- `PATCH /api/v1/settings` 接收 `onboarding:{completed}`、`autogit:{enabled}` 与 `prompts`；2026-12-14 目标 `prompts` 为 `{roleLeader,roleNiuma}`，平台介绍不可配；config.toml 原子保存并 reload；
 - 首个 leader 仍用 `POST /api/v1/agents`（name 可空、`prompt` 字段），setup 不传 skills（后端默认 `default_selected`）。
