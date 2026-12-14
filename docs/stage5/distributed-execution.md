@@ -712,35 +712,183 @@ Stage 4 尚未发布，因此本方案不做兼容层、不做旧数据回填：
 
 ## 16. 测试与验收
 
-### 16.1 单元/集成
+### 16.1 核心验证问题
 
-- Node registry：join token、token hash、心跳状态、撤销；
-- Broker：Node 断开/重连/命令幂等；
-- 协议：重连、重复命令、重复 delivery、乱序防护；
-- reconcile：Hub 期望/Node 快照各组合；
-- delivery 离线排队/恢复 flush；
-- Node 版本不兼容。
+分布式执行真正要证明的是下面这些问题，而不是“接口返回 200”：
 
-### 16.2 E2E
+| ID | 要验证的核心问题 |
+|---|---|
+| Q1 | 远程 Hub 能否把 leader/niuma 真正跑在 Mac Node 上，并使用 Mac 的 CLI/凭据/文件 |
+| Q2 | Node 的注册、心跳、能力上报、撤销是否安全可靠 |
+| Q3 | 创建 leader 是否必须选 Node；niuma 是否默认 leader 的 Node，且允许选其他 Node |
+| Q4 | agent 进程 idle 后能否关闭；新消息到达能否用同一个 runtime session 唤醒 |
+| Q5 | Node 重启后，pending delivery 是否按 seq 恢复，且不丢、不重复 |
+| Q6 | Hub 重启 / Node 重启 / 两者同时重启后，agent、delivery、session 状态是否正确 |
+| Q7 | Node 离线期间消息是否排队；恢复后是否按序投递；是否绝不自动迁移 |
+| Q8 | 所有 agent 是否只通过 Hub 交互，Node 不提供 agent 间直连 |
+| Q9 | Hub 是否完全不管理代码来源/仓库/worktree |
+| Q10 | runtime session 丢失、Node 版本不兼容、撤销节点时，是否有明确降级/错误 |
+| Q11 | 多 Node、跨 Node 团队、UI 状态是否可用且不误导 |
+| Q12 | 长稳：多 agent 空闲、批量 backlog、反复休眠/唤醒是否泄漏资源 |
 
-1. Hub + 同机 node 进程：核心流程 E2E 全过；
-2. Hub + 外部 ag-node 进程（同机）：创建 leader 指定 node、启动、聊天、停止；
-3. 断开 node 再恢复：消息不丢、agent 状态恢复；
-4. Hub 重启：node 自动重连、agent 列表正确；
-5. 两个 node：两个 agent 分别放置，互不影响；
-6. 安全：错误 token 无法加入、撤销后无法重连。
+### 16.2 测试分层
 
-### 16.3 验收标准
+| 层 | 目标 | 运行频率 |
+|---|---|---|
+| L0 Go 单测 | 状态机、token、seq、reconcile、broker 纯逻辑 | 每次提交 |
+| L1 协议/集成 | 真 WS、真 HTTP、Hub+Node 两进程、fake runtime | 每次提交 |
+| L2 分布式 E2E | Playwright + Hub + Node + fake runtime | 每次 PR |
+| L3 故障注入 | kill Node/Hub/runtime、断网、丢 ack、删 session | PR / nightly |
+| L4 真实 runtime | DSH/Claude/Codex/Pi 真实 CLI + session resume | nightly / release |
+| L5 远程验收 | 远程 VPS Hub + Mac Node + 浏览器 | release |
+| L6 长稳/压测 | 多 agent、多消息、反复休眠/唤醒 | nightly / release |
 
-- 远程 Hub + Mac node 可以让 agent 在 Mac 启动并聊天；
-- Mac 上 CLI 凭据/文件被使用，Hub 不读取；
-- 节点断线期间 boss 消息排队，恢复后投递；
-- sleeping agent 收到消息后用同一 runtime session id 唤醒并继续对话；
-- runtime session 丢失时唤醒降级行为明确可见；
-- 单机 hub+node 组合仍可完整使用；
+L0–L3 必须进 CI；L4 可按已安装 runtime 条件运行；L5 是发布前人工验收；L6 至少在 release 前跑一次。
+
+### 16.3 测试矩阵
+
+#### Node / 安全
+
+| 用例 | 场景 | 期望 |
+|---|---|---|
+| NODE-1 | 用 join token 添加 Node | Node online，capabilities 正确，UI 出现 |
+| NODE-2 | join token 过期/重复使用 | 拒绝，不泄露 token |
+| NODE-3 | 错误 node token 重连 | 拒绝，Hub 不执行任何命令 |
+| NODE-4 | 撤销 Node | WS 断开，运行中 agent 停止，Node 不能再连接 |
+| NODE-5 | Node 版本不兼容 | hello 被拒，UI 显示升级提示 |
+| NODE-6 | 能力刷新 | 安装/升级 CLI 后 Node 重新上报，runtime/model 选项更新 |
+
+#### Agent 放置 / UI
+
+| 用例 | 场景 | 期望 |
+|---|---|---|
+| PLACE-1 | 创建 leader 选 Node | 启动在该 Node；Hub 不本地 spawn |
+| PLACE-2 | 只有一个 Node | UI 自动选中，但不隐式创建 local node |
+| PLACE-3 | leader 创建 niuma | niuma Node 默认等于 leader Node |
+| PLACE-4 | leader 为 niuma 选其他 Node | 允许；runtime/model 按新 Node 刷新 |
+| PLACE-5 | agent 启动后 PATCH nodeId | 拒绝（NODE_IMMUTABLE） |
+| PLACE-6 | Node 离线 | agent 显示 offline，启动按钮禁用 |
+| PLACE-7 | UI 节点管理 | 列表、状态、版本、能力、添加/重命名/撤销可用 |
+
+#### 启动 / 投递 / 唤醒
+
+| 用例 | 场景 | 期望 |
+|---|---|---|
+| RUN-1 | start leader on Node | Node 启动 runtime，Hub 收到 ready，本地无 CLI 进程 |
+| RUN-2 | 发送消息 | Node 收到 delivery，turn 事件回传，ack applied |
+| RUN-3 | 多条消息 | 按 per-agent seq 串行，不并发插入 |
+| RUN-4 | 重复 deliveryId/commandId | Node 幂等，不重复执行 |
+| RUN-5 | 进程崩溃 | 有限重启；失败上报 error，不假装 running |
+| RUN-6 | 显式 stop 后发消息 | 不自动启动；delivery pending，返回 AGENT_NOT_RUNNING |
+
+#### 休眠 / 唤醒 / session
+
+| 用例 | 场景 | 期望 |
+|---|---|---|
+| SLEEP-1 | idle 超过 TTL | Node 进程消失，Hub processState=sleeping，agent 仍 idle |
+| SLEEP-2 | 新消息到达 | Node 自动 resume，同一 session id，消息继续 |
+| SLEEP-3 | 唤醒期间多条消息 | 全部按序处理，不丢 |
+| SLEEP-4 | runtime session 被删/不兼容 | sessionState=missing/degraded，行为明确，不伪造上下文 |
+| SLEEP-5 | Node 重启后空闲 agent | 不会主动拉起；有消息再唤醒 |
+| SLEEP-6 | 运行中/待审批/待投递 | 不触发休眠 |
+
+#### Delivery 恢复 / 重启
+
+| 用例 | 场景 | 期望 |
+|---|---|---|
+| REC-1 | Node 下线，发送 3 条消息 | delivery pending；Node 恢复后按序投递 |
+| REC-2 | Node 收到但未 ack 就重启 | hello lastAppliedSeq 对齐；Hub 不重复投递已应用记录 |
+| REC-3 | ack 丢失但 Node 已应用 | Hub 根据 lastAppliedSeq 标 applied，不重发 |
+| REC-4 | Hub 重启 | 加载 pending/dispatched；Node 重连后 replay |
+| REC-5 | Hub+Node 同时重启 | 状态、session、pending 不丢 |
+| REC-6 | Node 离线超过业务截止时间 | 按显式策略失败，不静默丢消息 |
+| REC-7 | 跨 Node 多 agent | 各自独立 seq/backlog，互不阻塞 |
+
+#### Hub-only 协作 / 代码边界
+
+| 用例 | 场景 | 期望 |
+|---|---|---|
+| HUB-1 | 同 Node 的 leader/niuma 通信 | 仍通过 Hub 房间消息；Node 无直连 |
+| HUB-2 | 跨 Node 团队 | 消息经 Hub；不依赖共享文件 |
+| HUB-3 | 阻止 Node 间网络 | 不影响房间协作（Hub 通） |
+| HUB-4 | 代码目录 | Hub 不 clone/不读取/不创建 repo/worktree |
+| HUB-5 | Node workspace root | daemon 创建 `~/.agent-groups-workspace/<agent-id>`，Hub 不知情 |
+
+#### 安全 / 真实 runtime
+
+| 用例 | 场景 | 期望 |
+|---|---|---|
+| SEC-1 | MCP 请求无 agent token/错 token | 401/403 |
+| SEC-2 | Node 尝试未授权 agent 指令 | 拒绝，不执行 |
+| SEC-3 | node token 轮换/撤销 | 旧 token 失效 |
+| RT-1 | DSH 真实 session resume | 休眠后恢复同一会话 |
+| RT-2 | Claude/Codex/Pi session 行为 | 按各 runtime 能力验证，失败降级明确 |
+| RT-3 | 真实 CLI 使用本机凭据 | 不上传 Hub；Hub 不读取 |
+
+### 16.4 测试环境与夹具
+
+- Hub、Node、E2E 全部使用临时数据目录；绝不使用 `~/.agent-groups`；
+- 端口动态分配；Node join 用临时 token；
+- 默认用 fake runtime 保证确定性；fake 必须模拟：
+  - session id 持久化；
+  - 进程可 stop/start；
+  - turn 延迟；
+  - 可注入 ack 丢失、进程崩溃；
+- 测试专用环境变量只影响测试构建：
+  - `AG_E2E_FAKE_RUNTIME=1`
+  - `AG_E2E_IDLE_TTL=1s`（缩短休眠时间）
+  - `AG_E2E_DROP_ACK_ONCE=1`（模拟 ack 丢失）
+  - `AG_E2E_SESSION_DIR` / 可删除 session 路径
+- Node 进程、Hub 进程分别启动/终止，不能用 mocks 替代重启测试；
+- 每次失败保存：Hub/Node 日志、delivery 表快照、agent session/seq、Playwright trace、截图。
+
+### 16.5 故障注入
+
+| 注入 | 方式 | 验证 |
+|---|---|---|
+| WS 断开 | kill Node / 代理断链 | 离线状态、排队、重连 |
+| ack 丢失 | Node 在持久化后、发送 ack 前断开 | lastAppliedSeq 对齐、不重复 |
+| Node 崩溃 | SIGKILL Node | 进程清理、hello 快照、replay |
+| Hub 崩溃 | SIGKILL Hub | 重启恢复 pending、Node 重连 |
+| Runtime 崩溃 | kill CLI 子进程 | 有限重启/error |
+| Session 丢失 | 删除 Node 本地 session 目录 | degraded 状态，不伪造上下文 |
+| 重复帧/乱序 | 测试代理重发/调序 | 幂等、按 seq 处理 |
+| 版本不匹配 | Node 报错版本 | 拒绝连接/提示升级 |
+
+### 16.6 CI / 发布门禁
+
+- 每次提交：`go test` / 前端 typecheck / L1 协议测试；
+- 每次 PR：L2 分布式 E2E（Hub + Node + fake runtime + Playwright）；
+- nightly：L3 故障注入 + L4 已安装 runtime 的真实 resume；
+- release 前：
+  - L5 远程 VPS + Mac 实机验收；
+  - L6 长稳（至少 20 agent、1000 条 backlog、多轮 sleep/wake）；
+  - 无数据丢失/重复投递/错误迁移；
+- 分布式相关失败不得以“环境问题”跳过；必须有日志/DB/trace 证据。
+
+### 16.7 远程实机验收脚本
+
+1. VPS 以 TLS 启动 Hub；Mac 启动 Node 并 join；
+2. UI 看到 Mac Node online，capabilities 包含本机 runtime；
+3. 在 Mac Node 创建 leader，聊天成功；确认 CLI 在 Mac 运行、Mac 凭据/目录被使用；
+4. 创建 niuma 不指定 Node → 默认 leader Node；指定另一 Node → 成功；
+5. 停止 Mac Node，发送 3 条消息 → UI offline，消息不丢；
+6. 重启 Node → 按序投递；若 ack 被构造丢失，不重复；
+7. 降低 idle TTL → 进程休眠；发消息 → 同一 session 唤醒；
+8. 删除 session 目录 → 唤醒降级明确；
+9. 重启 Hub → Node 重连，pending 恢复；
+10. 撤销 Node → 无法再连接，运行中 agent 停止；
+11. 两台 Node 各跑一个 agent → 消息都只经 Hub，Node 间无直连也正常。
+
+### 16.8 验收标准
+
+- Q1–Q12 全部有自动化或明确人工证据；
+- Node 重启/ack 丢失/Hub 重启三种场景不丢消息、不重复执行；
+- sleeping agent 能用同一 runtime session 唤醒；
+- session 丢失时明确降级，不伪造上下文；
+- Hub 不读取代码目录，不创建 repo/worktree；
+- 单机 hub+node 与远程 hub+Mac node 都通过；
 - 所有操作有明确状态/错误提示。
-
----
 
 ## 17. 实施阶段
 
