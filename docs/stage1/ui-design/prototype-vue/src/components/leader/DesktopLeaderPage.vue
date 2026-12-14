@@ -169,7 +169,7 @@ function handleThreadToggle(message: Message, open: boolean) {
             <div>
               <div class="room-name">{{ leader.name }}</div>
               <div class="room-meta">
-                <span>{{ leader.runtime }}</span><span>·</span>
+                <span>{{ leader.runtime }}</span>
                 <StatusDot :status="leader.status" /><span>{{ leaderPresence(leader) }}</span>
               </div>
             </div>

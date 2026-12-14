@@ -78,7 +78,10 @@ h1, h2, h3, p { margin: 0; }
 .tag { font-family: var(--mono); font-size: 8.5px; border: 1px solid var(--hair); border-radius: 3px; padding: var(--space-0-25) var(--space-1); color: var(--muted); display: inline-flex; align-items: center; gap: var(--space-0-75); }
 .tag.alert { border-color: var(--red); color: var(--red); background: var(--red-soft); }
 .leader-desc { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.leader-meta { font-family: var(--mono); font-size: 8.5px; color: var(--muted); display: flex; align-items: center; gap: var(--space-1-25); flex-wrap: wrap; }
+.leader-meta { font-family: var(--mono); font-size: 8.5px; color: var(--muted); display: flex; align-items: center; gap: var(--space-2-5); flex-wrap: wrap; }
+.leader-runtime { color: var(--muted); }
+.leader-presence { display: inline-flex; align-items: center; gap: var(--space-1); }
+.leader-presence .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--muted); }
 
 /* room */
 .room { background: var(--sheet); border: 1px solid var(--hair); border-radius: 12px; display: flex; flex-direction: column; min-height: 560px; height: 100%; overflow: hidden; }

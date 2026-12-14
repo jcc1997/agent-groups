@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Leader } from '../../types'
-import { hasUnreadMessage, leaderLastMessage, leaderPresence, leaderTag, leaderTagAlert } from '../../lib/leader'
+import { hasUnreadMessage, leaderLastMessage, leaderPresence, leaderTag } from '../../lib/leader'
 import Avatar from '../ui/Avatar.vue'
 import ListRow from '../ui/ListRow.vue'
 import Tag from '../ui/Tag.vue'
@@ -27,11 +27,14 @@ const props = defineProps<{
       <template #leading><Avatar :name="item.name" :seed="item.id" /></template>
       <span class="leader-top">
         <span class="leader-name">{{ item.name }}</span>
-        <span v-if="hasUnreadMessage(item)" class="unread-dot"></span>
-        <Tag v-if="leaderTag(item)" :alert="leaderTagAlert(item)">{{ leaderTag(item) }}</Tag>
+        <span v-if="hasUnreadMessage(item)" class="unread-dot" title="有未读消息" aria-label="有未读消息"></span>
+        <Tag v-if="leaderTag(item)">{{ leaderTag(item) }}</Tag>
       </span>
       <span class="leader-meta">
-        {{ item.runtime }} · <span class="dot" :class="leaderPresence(item) === 'idle' ? 'idle' : 'busy'"></span>{{ leaderPresence(item) }}
+        <span class="leader-runtime">{{ item.runtime }}</span>
+        <span class="leader-presence">
+          <span class="dot" :class="leaderPresence(item) === 'idle' ? 'idle' : 'busy'"></span>{{ leaderPresence(item) }}
+        </span>
       </span>
       <span class="leader-desc" :title="leaderLastMessage(item)">{{ leaderLastMessage(item) }}</span>
     </ListRow>
