@@ -78,7 +78,15 @@ h1, h2, h3, p { margin: 0; }
 .tag { font-family: var(--mono); font-size: 8.5px; border: 1px solid var(--hair); border-radius: 3px; padding: var(--space-0-25) var(--space-1); color: var(--muted); display: inline-flex; align-items: center; gap: var(--space-0-75); }
 .tag.alert { border-color: var(--red); color: var(--red); background: var(--red-soft); }
 .leader-desc { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.leader-meta { font-family: var(--mono); font-size: 8.5px; color: var(--muted); display: flex; align-items: center; gap: var(--space-2-5); flex-wrap: wrap; }
+.leader-row .leader-main { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
+.leader-copy { display: grid; gap: var(--space-0-5); min-width: 0; flex: 1; }
+.leader-side { display: grid; justify-items: end; gap: var(--space-1); flex: 0 0 auto; font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
+.leader-slug { font-family: var(--mono); font-size: 8.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.leader-presence { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
+.leader-presence .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--muted); }
+.leader-presence .dot.idle { background: var(--green); }
+.leader-presence .dot.busy { background: var(--copper); }
+.leader-runtime { color: var(--muted); }
 .leader-runtime { color: var(--muted); }
 .leader-presence { display: inline-flex; align-items: center; gap: var(--space-1); }
 .leader-presence .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--muted); }

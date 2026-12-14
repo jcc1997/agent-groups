@@ -101,6 +101,7 @@ export interface MeetingState {
 
 export interface Leader {
   id: string
+  slug: string
   name: string
   runtime: string
   status: 'busy' | 'idle' | 'stalled'

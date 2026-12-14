@@ -5,6 +5,7 @@ import { leaders as initialLeaders, meetingMessages, projects as initialProjects
 import { navigate, parseRoute, routeMeta, routePath } from './router'
 import { useEventListener, useRafFn, useToggle } from '@vueuse/core'
 import { useViewport } from './composables/useViewport'
+import { generateAgentName } from './lib/agentNames'
 import { leaderPresence, roomLabel } from './lib/leader'
 import AccessGate from './components/AccessGate.vue'
 import Onboarding from './components/Onboarding.vue'
@@ -171,7 +172,8 @@ function toggleTheme() {
 }
 function createLeader(value: { name: string; runtime: string; skills?: string[] }) {
   const id = `l${Date.now()}`
-  leaders.value.push({ id, name: value.name, runtime: value.runtime, status: 'idle', messages: [] })
+  const slug = generateAgentName().slug
+  leaders.value.push({ id, slug, name: value.name, runtime: value.runtime, status: 'idle', messages: [] })
   agentSkills[id] = [...(value.skills ?? defaultSkillIds())]
   meetingStates[id] = { pageId: 'p1', messages: [...meetingMessages], draft: '', chatOpen: false }
   go(routePath({ name: 'leader', leaderId: id, room: 'direct' }))

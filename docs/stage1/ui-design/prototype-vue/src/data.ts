@@ -3,6 +3,7 @@ import type { BoardPage, Leader, Project } from './types'
 export const leaders: Leader[] = [
   {
     id: 'l1',
+    slug: 'brave-otter',
     name: '林 leader',
     runtime: 'DSH',
     status: 'busy',
@@ -18,6 +19,7 @@ export const leaders: Leader[] = [
   },
   {
     id: 'l2',
+    slug: 'calm-panda',
     name: '周 leader',
     runtime: 'Codex',
     status: 'busy',
@@ -35,6 +37,7 @@ export const leaders: Leader[] = [
   },
   {
     id: 'l3',
+    slug: 'quiet-heron',
     name: '陈 leader',
     runtime: 'Claude Code',
     status: 'idle',
@@ -45,6 +48,7 @@ export const leaders: Leader[] = [
   },
   {
     id: 'l4',
+    slug: 'sunny-fox',
     name: '赵 leader',
     runtime: 'Pi',
     status: 'idle',

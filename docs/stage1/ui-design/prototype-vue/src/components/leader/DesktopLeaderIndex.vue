@@ -27,18 +27,21 @@ const props = defineProps<{
       :on-click="() => props.onSelect(item)"
     >
       <template #leading><Avatar :name="item.name" :seed="item.id" /></template>
-      <span class="leader-top">
-        <span class="leader-name">{{ item.name }}</span>
-        <span v-if="hasUnreadMessage(item)" class="unread-dot" title="有未读消息" aria-label="有未读消息"></span>
-        <Tag v-if="leaderTag(item)">{{ leaderTag(item) }}</Tag>
+      <span class="leader-copy">
+        <span class="leader-top">
+          <span class="leader-name">{{ item.name }}</span>
+          <span v-if="hasUnreadMessage(item)" class="unread-dot" title="有未读消息" aria-label="有未读消息"></span>
+          <Tag v-if="leaderTag(item)">{{ leaderTag(item) }}</Tag>
+        </span>
+        <span class="leader-slug mono">{{ item.slug }}</span>
+        <span class="leader-desc" :title="leaderLastMessage(item)">{{ leaderLastMessage(item) }}</span>
       </span>
-      <span class="leader-meta">
+      <span class="leader-side">
         <span class="leader-runtime">{{ item.runtime }}</span>
         <span class="leader-presence">
           <span class="dot" :class="leaderPresence(item) === 'idle' ? 'idle' : 'busy'"></span>{{ leaderPresence(item) }}
         </span>
       </span>
-      <span class="leader-desc" :title="leaderLastMessage(item)">{{ leaderLastMessage(item) }}</span>
     </ListRow>
   </div>
 </template>
