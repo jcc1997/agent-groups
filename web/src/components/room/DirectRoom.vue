@@ -193,13 +193,6 @@ async function send(): Promise<void> {
           <button class="btn btn-sm" type="button" @click="props.onRetryLoad">重试加载</button>
         </div>
 
-        <div v-else-if="!props.messages.length && !props.loading" class="room-empty">
-          <EmptyState
-            title="还没有对话"
-            description="leader 会在直聊里汇报进展、发起审批或知会。先发一条消息，或在 setup 里创建 leader。"
-          />
-        </div>
-
         <div v-else class="timeline">
           <MessageItem
             v-for="message in props.messages"
