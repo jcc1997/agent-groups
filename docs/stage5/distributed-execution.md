@@ -62,7 +62,7 @@ agent 仍是长期存在的 leader/niuma 身份；节点只是它的物理执行
 | Agent | 长期存在的 leader/niuma 身份；不是一次执行进程 |
 | Session | runtime 原生对话 session（含 session id）；持久化在 Node，可跨进程 resume |
 | Delivery | hub 向某个 agent 投递的一个回合/消息批次 |
-| Chat transcript | Hub 保存的房间消息/turn；用于 UI、审计和协作，不是 runtime context 的唯一来源 |
+| Room messages | Hub 保存 boss/agent 在房间里的协作消息、卡片和投递状态；这是协作数据，不是 runtime transcript |
 
 ### 2.1 daemon 到底是什么
 
@@ -233,7 +233,7 @@ stateDiagram-v2
    - 进程 sleeping：Node 先 `agent.wake`，ready 后立即 deliver；
 3. Node 将消息送入对应 runtime，返回 ack；
 4. Node 上报 turn.started / turn.finished / status；
-5. Hub 记录 turn，投递状态标记完成。
+5. Hub 更新 delivery/turn metadata（状态、时间、usage），不保存 runtime transcript；
 
 ### 7.3 stop / 重启
 
@@ -250,10 +250,10 @@ stateDiagram-v2
 
 - **continuity 来自 runtime 原生 session**：DSH/Codex/Claude/Pi 自己持久化 chat session，并提供 session id；
 - Node 保存每个 agent 的 runtime session id 和该 runtime 的本地 home/session 数据；进程关闭后 session 仍在；
-- Hub 保存房间消息/turn transcript，用于 UI、审计和协作，**不作为自动恢复 runtime context 的来源**；
+- Hub 只保存房间协作消息（boss/agent 可见的 room_say、卡片、投递状态），用于 UI、审计和协作；**不保存 runtime transcript**，也不用它恢复 runtime context；
 - Node daemon 启动 agent 进程后，可以在 **idle 超时** 后主动关闭它，释放内存/进程/CLI 资源；
 - 有新消息时，Node daemon **先唤醒/重启进程**，用同一 session id resume，再投递消息；
-- 如果 runtime 无法 resume（session 被清理/版本不兼容），进程可以启动新 session，但这是明确的降级，需要上报状态；不保证从 Hub transcript 自动重建上下文；
+- 如果 runtime 无法 resume（session 被清理/版本不兼容），进程可以启动新 session，但这是明确的降级，需要上报状态；不保证从 Hub 房间消息自动重建 runtime 上下文；
 - Node daemon 自身仍是常驻系统服务；agent 进程是弹性子进程。
 
 对比：
@@ -281,7 +281,7 @@ stateDiagram-v2
 
 - 不采用 task queue/claim/run 作为调度单位；
 - leader/niuma 身份和 runtime session 长期存在；进程可按 idle 超时休眠、消息到达再唤醒；
-- 可以保留现有 `turns` 记录用于观测/成本，但 turn 不是身份，也不是调度单位；
+- 可以保留现有 turns 日志作为观测/成本元数据，但不保存 runtime transcript，turn 也不是身份/调度单位；
 - 不实现每消息新建进程的 run 调度。
 
 ---
@@ -364,7 +364,7 @@ CREATE TABLE nodes (
 
 - 不新增 project_node_binding；
 - 不新增 repo/worktree 表；
-- 不新增 run 表（turn 仍用现有 turns）。
+- 不新增 run 表；turn 只保留观测/成本元数据（如已有），不保存 runtime transcript。
 
 ---
 
