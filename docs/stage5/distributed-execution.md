@@ -157,12 +157,21 @@ Node 启动时和心跳中上报：
 - DSH 默认 model/provider 从 **Node 本机** DSH 配置读取，Hub 不再使用自己机器上的 DSH 配置；
 - CLI 登录/凭据始终留在 Node，不上传 Hub。
 
-### 5.4 本机工作目录
+### 5.4 本机工作目录（由 Node daemon 管理）
 
-- Node 运营者在 Node 配置中设置 `workdir`（可选，默认当前用户主目录或 Node 数据根）；
-- Hub 不发送 repo 路径，不做 clone/worktree；
-- 所有在该 Node 上启动的 agent 使用 Node 提供的 cwd；如果将来需要 per-agent cwd，也在 Node 本地配置层解决，不进入 Hub 产品模型；
-- 不依赖任何 hub 端 workspace/repo 逻辑；Node 的 cwd 是执行环境配置，不是 AG 的项目代码模型。
+- Node daemon 启动时使用默认 workspace root：
+  ```
+  ~/.agent-groups-workspace
+  ```
+- Node 配置可覆盖 `workspaceRoot`；这是 Node 本地配置，不进入 Hub/项目模型；
+- 每个 agent 默认使用 root 下的独立目录：
+  ```
+  <workspaceRoot>/<agent-id>/
+  ```
+  daemon 负责创建、权限、清理；Hub 不读取内容；
+- Hub 不发送 repo 路径，不做 clone/worktree/分支同步；
+- 如果运营者要让 agent 处理某个本地代码目录，由其在 Node 上准备/链接到该位置；
+- Node 的 workspace 是“执行目录”，不是 AG 的项目代码来源模型。
 
 ---
 
@@ -170,10 +179,12 @@ Node 启动时和心跳中上报：
 
 - `agents` 增加 `node_id`；
 - `nodeId` 必填；仅剩一个在线节点时 UI 可自动选中，但不做隐式 local node；
-- 创建 leader/niuma 时选择 Node；
-- runtime 选择受该 Node 能力约束；
+- 创建 leader 时选择 Node；
+- **leader 创建 niuma 时默认选择 leader 当前 Node，但允许选择其他 Node**；
+- runtime 选择受所选 Node 能力约束；
 - v1 **agent 一旦启动过，不允许直接改 node**；要换机器只能停止后重新创建（v1 不实现迁移）；
-- 同一团队可以跨 Node（消息仍由 Hub 转发），但代码/文件不会跨 Node 共享；需要共享代码时由用户自己解决；
+- **所有 agent 之间的交互都只通过 Hub**：房间消息、任务、审批、知会无论同 Node 还是跨 Node 一律走 Hub，Node 不提供 agent 间直连通道；
+- Node 位置只决定执行资源；不保证代码/文件共享。agent 之间通过本机或 git 协作，是后续在 boss 许可下另行设计的能力；
 - Node 离线时该 Node 上的 agent 显示 `offline`，消息在 Hub 排队，不自动切到其他 Node。
 
 ---
@@ -225,7 +236,26 @@ stateDiagram-v2
   - Node 有但 Hub 期望停止：下发 stop；
   - session id 以 Node 上报为准。
 
-### 7.4 与 Multica run 的区别
+### 7.4 “常驻进程”具体指什么
+
+本方案的常驻不是“OS 服务永久不退出”，而是：
+
+- agent 第一次 `start` 时，Node 启动一个 CLI/runtime 进程；
+- 该进程在 **多次消息/多个 turn 之间保持存活**，空闲时等待下一次 delivery；
+- session 由该进程/运行时维护，`deliver` 直接送到同一个会话；
+- 只有 `stop`、进程崩溃、Node 重启或撤销时才结束；
+- Node daemon 本身是系统服务；agent 进程是它管理的子进程，不是系统 daemon。
+
+对比：
+
+| 模型 | 进程生命周期 | 适用 |
+|---|---|---|
+| 常驻进程（本方案） | 跨消息/turn 存活，直到 stop/crash | leader/niuma 长期团队、房间/会议、实时 presence |
+| 按需进程（Multica 风格） | 每次触发启动，run 结束退出 | 以 run/task 为中心、弹性执行 |
+
+它不是“每个消息起一个进程”，也不是“进程永不重启”；崩溃后由 Node reconcile，session 可 resume。
+
+### 7.5 与 Multica run 的区别
 
 - 不采用 task queue/claim/run 作为调度单位；
 - leader/niuma 进程常驻，消息进入常驻 session；
@@ -368,20 +398,53 @@ GET    /api/v1/nodes/ws            Node daemon WS（token 握手）
 - setup 的 runtime 检测改为查节点能力；
 - `/meta` 不再代表全局机器能力，只返回 Hub 信息和可选节点摘要。
 
-### 11.2 UI
+### 11.2 UI 模块
 
-- 设置新增「执行节点」：
-  - 节点名、状态、最近心跳、版本、平台、可用 runtime/model；
-  - 添加节点命令（join token + `ag-node join ...`）；
-  - 重命名、撤销；
-- Leader 创建/配置、niuma 创建：
-  - Node 选择器；
-  - runtime/model 按节点能力过滤；
-  - 显示 offline 时禁用启动；
-- Leader 列表/团队行增加 Node 标识；
-- Setup：
-  - 远程 Hub 可显示“连接执行机”步骤；Mac 加入后可选择 Mac 节点创建 leader；
-  - 没有可用节点时允许跳过 leader，后续补。
+#### 执行节点管理
+
+新增「设置 → 执行节点」（或独立 Nodes 模块，原型阶段定；默认放设置内，避免主导航膨胀）：
+
+- 列表列：名称、状态（online/recently lost/offline/revoked）、平台/架构、daemon 版本、可用 runtime/版本、当前 agent 数、最近心跳；
+- 行操作：重命名、撤销、复制节点 ID；
+- 顶部「添加节点」：
+  - 生成一次性 join token；
+  - 展示 `ag node join --hub ... --token ... --name ...` 命令 + 复制；
+  - 监听节点上线，成功后关闭；
+- 空状态：显示添加节点命令；没有节点时不能创建/启动 agent；
+- 撤销节点：确认框说明会停止该节点上的运行中 agent。
+
+#### Leader 创建 / 配置
+
+- 创建 leader 基础区先选 Node，再选 runtime/model；
+- runtime/model 选项来自该 Node 能力，不在线/不可用的 runtime 禁用；
+- 只有一个在线 Node 时默认选中；
+- 已启动的 leader Node 只读，显示锁定说明；未启动前可改；
+- Leader 列表/配置页显示 Node 名称与小状态点。
+
+#### niuma 创建 / 团队
+
+- leader 创建 niuma 时，Node 默认 = leader 当前 Node；
+- 允许 leader 选择其他在线 Node（产品允许，不限制）；
+- 选择其他 Node 后 runtime/model 按新 Node 能力刷新；
+- niuma 创建成功后 Node 只读；
+- 团队列表显示每个 niuma 的 Node；不同 Node 的 niuma 仍只通过 Hub 房间协作；
+- Node 离线时行显示 offline，启动按钮禁用，消息可排队。
+
+#### Setup
+
+- 原 05 步改为「选择执行机」：
+  - 无节点：显示添加节点命令 + 跳过；
+  - 有节点：选择 Node、检测 runtime、创建 leader；
+  - 没有节点时不能创建 leader，但可以跳过进入产品；
+- Leader 创建后自动把该 Node 写入 agent；
+- 项目步骤仍只创建逻辑项目，不询问代码目录。
+
+#### 状态与文案
+
+- Node offline：`该执行节点离线，启动需等待节点恢复；消息会排队。`
+- 无节点：`还没有执行节点。先在 Mac/服务器上运行 ag node。`
+- Node 锁定：`agent 启动后不能再换执行节点。`
+- 撤销节点：`撤销后该节点上的运行中 agent 会停止，未投递消息保留在 Hub。`
 
 ---
 
@@ -392,7 +455,7 @@ GET    /api/v1/nodes/ws            Node daemon WS（token 握手）
 - 一个二进制两种角色：
   - `ag hub --data-dir ~/.agent-groups --listen :4517 --public-url https://...`
   - `ag node join --hub https://... --token <join-token> --name mac-laptop`
-  - `ag node run --data-dir ~/.agent-groups-node`
+  - `ag node run --data-dir ~/.agent-groups-node --workspace-root ~/.agent-groups-workspace`
 - Hub 前面放 Caddy/Nginx 提供 TLS + WSS；
 - 只有 Hub 需要公网/内网可达；Node 全出站；
 - Mac Node 可用 launchd 常驻（可选），Linux systemd；
@@ -510,11 +573,12 @@ Stage 4 尚未发布，因此本方案不做兼容层、不做旧数据回填：
 
 1. 是否提供 `ag up` 之类的开发便捷命令同时拉起 hub+node（不是兼容执行路径）；
 2. 是否接受“agent 常驻进程”而不是每次触发新进程：建议是；
-3. Node 的 working directory 是否只由 Node 本地配置：建议是（代码来源不属于 AG）；
-4. v1 是否禁止 agent 启动后换 node：建议是；
-5. 跨 Node 团队是否允许：允许消息协作，但不保证代码/文件共享；
-6. MCP 是直接访问 Hub HTTPS，还是 Node 本地代理：建议 v1 直接 HTTPS，后续按网络环境加代理；
-7. 是否在 Phase 1 直接删掉 workspace.Manager/repo 字段，而不是留着不用：建议直接删。
+3. Node workspace root 默认 `~/.agent-groups-workspace`，由 daemon 管理：已确认；
+4. v1 禁止 agent 启动后换 node：已确认；
+5. 所有 agent 交互只走 Hub；Node 位置只决定执行资源；代码/文件共享不保证：已确认；
+6. MCP 直接访问 Hub HTTPS：已确认；
+7. Phase 1 直接删掉 workspace.Manager/repo 字段：已确认；
+8. Node 管理模块默认放「设置 → 执行节点」：待原型确认。
 
 ---
 
