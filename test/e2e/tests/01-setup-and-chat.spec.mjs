@@ -14,13 +14,17 @@ test('E1 setup creates the first leader and lands on the leader page', async ({ 
     await page.getByTestId('setup-next').click();
   }
   await expect(page.getByTestId('setup-page')).toHaveAttribute('data-step', '5');
+  // E1 uses the skip path for node onboarding; node API/UI is covered by N1.
+  await expect(page.getByTestId('setup-node-step')).toBeVisible();
+  await page.getByTestId('setup-skip-node').click();
+  await expect(page.getByTestId('setup-page')).toHaveAttribute('data-step', '6');
 
   await page.getByTestId('setup-name-input').fill('E2E 周');
   await page.getByTestId('setup-runtime-select').selectOption('fake');
   await page.getByTestId('setup-create-leader').click();
 
   // 06: first project is optional; create it with defaults.
-  await expect(page.getByTestId('setup-page')).toHaveAttribute('data-step', '6', { timeout: 20_000 });
+  await expect(page.getByTestId('setup-page')).toHaveAttribute('data-step', '7', { timeout: 20_000 });
   await page.getByTestId('setup-create-project').click();
 
   await expect(page.getByTestId('leader-row').filter({ hasText: 'E2E 周' })).toBeVisible({ timeout: 20_000 });

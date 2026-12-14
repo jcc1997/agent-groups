@@ -21,6 +21,7 @@
 - ✅ HTTP heartbeat、能力上报（本机 CLI 检测）；
 - ✅ 节点撤销/重命名/能力 API；
 - ✅ 设置 → 执行节点 UI（列表/状态/添加节点/join 命令/重命名/撤销/刷新/轮询）；
+- ✅ Setup 05 当前设备接入节点（token/命令/心跳轮询/跳过），06 leader，07 项目；
 - ✅ `ag node join/run/status`，node.json 0600，workspace root；
 - ⬜ WSS 帧/心跳/版本协商（当前 heartbeat 暂走 HTTP，WSS 待接）；
 - ⬜ 断线重连/节点快照。

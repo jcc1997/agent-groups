@@ -1688,3 +1688,17 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }
+
+.ob-node-skip {
+  justify-self: start;
+  margin-top: var(--space-3);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 10px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.ob-node-skip:hover { color: var(--ink); }

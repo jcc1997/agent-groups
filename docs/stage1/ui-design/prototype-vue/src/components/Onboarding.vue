@@ -8,7 +8,7 @@ const props = defineProps<{ onFinish: () => void }>()
 const DEFAULT_PROMPT = '汇报先给结论、选择与风险；不确定时先确认目标和验收标准，不要自行扩大范围。'
 
 const step = ref(0)
-const totalSteps = 6
+const totalSteps = 7
 
 const initialNode = defaultNode()
 const nodeId = ref(initialNode?.id ?? '')
@@ -99,9 +99,16 @@ function prev(): void {
 function finish(): void {
   props.onFinish()
 }
+function skipNode(): void {
+  step.value += 1
+}
+function continueNode(): void {
+  if (!nodeUsable.value) return
+  step.value += 1
+}
 function skipLeader(): void {
   skippedLeader.value = true
-  next()
+  step.value += 1
 }
 function skipProject(): void {
   skippedProject.value = true
@@ -110,7 +117,7 @@ function skipProject(): void {
 function createLeaderAndContinue(): void {
   if (!leaderAvailable.value) return
   skippedLeader.value = false
-  next()
+  step.value += 1
 }
 </script>
 
@@ -146,20 +153,24 @@ function createLeaderAndContinue(): void {
     <div class="ob-scroll">
       <section class="ob-shell" :class="{ 'has-setup': step >= 4 }">
         <main class="ob-main">
-          <div class="kicker">{{ intro ? current.kicker : step === 4 ? '初始化' : '第一个项目' }}</div>
+          <div class="kicker">{{ intro ? current.kicker : step === 4 ? '执行节点' : step === 5 ? '初始化' : '第一个项目' }}</div>
           <h1 v-if="intro" class="ob-title" v-html="current.title"></h1>
-          <h1 v-else-if="step === 4" class="ob-title compact">选择执行节点，<br />创建第一个 leader</h1>
+          <h1 v-else-if="step === 4" class="ob-title compact">把当前设备<br />接入为执行节点</h1>
+          <h1 v-else-if="step === 5" class="ob-title compact">选择执行节点，<br />创建第一个 leader</h1>
           <h1 v-else class="ob-title compact">创建第一个项目</h1>
           <p v-if="intro" class="ob-body">{{ current.body }}</p>
           <p v-else-if="step === 4" class="ob-body">
-            先选一台在线的执行节点，runtime 由你在节点上自行安装/登录，平台只负责检测和接入。首个 leader 只需要名称、prompt、runtime 和所在节点；启动后节点锁定，不能切换。
+            Hub 只做控制面；leader / niuma 需要在一台执行节点上运行，才能使用那台机器的 CLI、凭据和工作区。
+          </p>
+          <p v-else-if="step === 5" class="ob-body">
+            runtime 由你在节点上自行安装/登录，平台只负责检测和接入。首个 leader 只需要名称、prompt、runtime 和所在节点；启动后节点锁定，不能切换。
           </p>
           <p v-else class="ob-body">
             项目是需求、任务和知识库的容器。先建一个空项目也可以，之后随时可以补。
           </p>
         </main>
 
-        <aside class="ob-visual" :data-visual="intro ? current.visual : step === 4 ? 'leader' : 'project'" aria-live="polite">
+        <aside class="ob-visual" :data-visual="intro ? current.visual : step === 4 ? 'node' : step === 5 ? 'leader' : 'project'" aria-live="polite">
           <div v-if="step === 0" class="ob-plate ob-welcome">
             <div class="ob-plate-top"><span>欢迎 / 01</span><span>V2.0</span></div>
             <div class="ob-welcome-lede">
@@ -220,7 +231,30 @@ function createLeaderAndContinue(): void {
           </div>
 
           <div v-else-if="step === 4" class="ob-plate ob-preview">
-            <div class="ob-plate-top"><span>leader / 05</span><span>{{ skippedLeader ? '已跳过' : '预览' }}</span></div>
+            <div class="ob-plate-top"><span>node / 05</span><span>{{ nodeUsable ? '已接入' : '等待接入' }}</span></div>
+            <div class="ob-preview-agent">
+              <span class="avatar">{{ selectedNode?.name.charAt(0) || 'N' }}</span>
+              <div>
+                <b>{{ selectedNode?.name || '当前设备' }}</b>
+                <span class="mono">{{ selectedNode ? `${selectedNode.platform} · ${selectedNode.arch}` : '执行节点' }}</span>
+              </div>
+            </div>
+            <div class="ob-preview-meta">
+              <span>状态</span>
+              <b>{{ selectedNode ? nodeStatusMetaOf(selectedNode.status).label : '未接入' }}</b>
+            </div>
+            <div class="ob-preview-meta">
+              <span>runtime</span>
+              <b>{{ selectedNode?.runtimes.length || 0 }} 个可用</b>
+            </div>
+            <div class="ob-preview-prompt">
+              <span>工作区</span>
+              <p>由节点 daemon 托管；hub 不读取代码目录。</p>
+            </div>
+          </div>
+
+          <div v-else-if="step === 5" class="ob-plate ob-preview">
+            <div class="ob-plate-top"><span>leader / 06</span><span>{{ skippedLeader ? '已跳过' : '预览' }}</span></div>
             <div class="ob-preview-agent">
               <span class="avatar">{{ leaderName.charAt(0) || 'L' }}</span>
               <div>
@@ -243,7 +277,7 @@ function createLeaderAndContinue(): void {
           </div>
 
           <div v-else class="ob-plate ob-preview">
-            <div class="ob-plate-top"><span>项目 / 06</span><span>{{ skippedProject ? '已跳过' : '预览' }}</span></div>
+            <div class="ob-plate-top"><span>项目 / 07</span><span>{{ skippedProject ? '已跳过' : '预览' }}</span></div>
             <div class="ob-preview-project">
               <span class="ob-project-mark">P</span>
               <div>
@@ -281,9 +315,12 @@ function createLeaderAndContinue(): void {
               <code class="mono">ag node join --hub https://... --token &lt;token&gt; --name &lt;name&gt;</code>
               即可接入新节点（token 在 设置 → 执行节点 生成）。工作区由节点 daemon 托管，不需要填代码目录。
             </p>
-            <p v-if="!nodeUsable" class="ob-setup-warn">没有在线的执行节点：先在目标机器接入节点，或跳过 leader 稍后再创建。</p>
+            <p v-if="!nodeUsable" class="ob-setup-warn">没有在线的执行节点：先在目标机器接入节点，或跳过这一歩稍后再创建。</p>
+            <button class="ob-node-skip" type="button" @click="skipNode">稍后接入，跳过</button>
           </div>
+        </div>
 
+        <div v-else-if="step === 5" class="ob-setup">
           <div class="ob-setup-block">
             <div class="ob-setup-head">
               <span class="kicker">{{ selectedNode?.name || '节点' }} · runtime 检测</span>
@@ -341,7 +378,7 @@ function createLeaderAndContinue(): void {
           </div>
         </div>
 
-        <div v-else-if="step === 5" class="ob-setup">
+        <div v-else-if="step === 6" class="ob-setup">
           <div class="ob-setup-block">
             <div class="ob-setup-head">
               <span class="kicker">创建第一个项目</span>
@@ -368,6 +405,9 @@ function createLeaderAndContinue(): void {
           <button class="btn btn-solid" @click="next">下一步</button>
         </template>
         <template v-else-if="step === 4">
+          <button class="btn btn-solid" :disabled="!nodeUsable" @click="continueNode">继续</button>
+        </template>
+        <template v-else-if="step === 5">
           <button class="btn" @click="skipLeader">跳过此步</button>
           <button class="btn btn-solid" :disabled="!leaderAvailable" @click="createLeaderAndContinue">
             创建并继续

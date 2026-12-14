@@ -117,9 +117,10 @@ Node 本地的 working directory 由 Node daemon 管理，Hub 不读取、不展
 
 ## 7. Setup 变化
 
-- 原来「检测 runtime」步骤改为「选择执行机」：
-  - 没有 Node：显示添加节点命令，可跳过 leader；
-  - 有 Node：选择节点，按节点能力检测 runtime，再创建 leader；
+- setup 增加为 7 步：
+  - 05「把当前设备接入为执行节点」：生成一次性 token + join 命令，等待心跳；下方提供「稍后接入，跳过」；
+  - 06 runtime 检测 + 创建首个 leader：runtime 来自节点能力；
+  - 07 创建首个项目；
 - 单机部署也先启动 Hub 和 Node 两个进程；
 - 项目步骤仍是逻辑项目，不询问代码目录。
 

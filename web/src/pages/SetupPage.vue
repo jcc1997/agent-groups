@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { RuntimeInfo } from '../api/types'
 import { errorMessage } from '../api/client'
 import { patchAgentConfig, suggestAgentName } from '../api/agents'
 import { createProject } from '../api/projects'
+import { issueNodeJoinToken, listNodes, type ExecutionNode, type NodeJoinToken } from '../api/nodes'
 import { useAgentsStore } from '../stores/agents'
 import { useMetaStore } from '../stores/meta'
 import { useSettingsStore } from '../stores/settings'
@@ -19,7 +20,7 @@ import TextInput from '../components/ui/TextInput.vue'
 
 /**
  * 首次进入引导（onboarding.md v2.0）：6 步、全可跳过。
- * 01–04 静态介绍；05 runtime 检测 + 可选首个 leader；06 可选首个项目。
+ * 01–04 静态介绍；05 接入当前设备为执行节点；06 runtime + 可选首个 leader；07 可选首个项目。
  * 完成/跳过介绍时写 settings {onboarding.completed, autogit.enabled}，然后进入 Leader 页。
  */
 const router = useRouter()
@@ -31,7 +32,7 @@ const ui = useUiStore()
 const DEFAULT_LEADER_PROMPT =
   '汇报先给结论、选择与风险；不确定时先确认目标和验收标准，不要自行扩大范围。'
 const DEFAULT_PROJECT_NAME = '我的第一个项目'
-const TOTAL_STEPS = 6
+const TOTAL_STEPS = 7
 
 const FALLBACK_RUNTIMES: RuntimeInfo[] = [
   { id: 'dsh', name: 'DSH', state: 'unknown', stateRaw: 'unknown', models: [] },
@@ -90,6 +91,22 @@ const projectError = ref('')
 const finishing = ref(false)
 const finishError = ref('')
 
+const nodes = ref<ExecutionNode[]>([])
+const nodeToken = ref<NodeJoinToken | null>(null)
+const nodeLoading = ref(false)
+const nodeError = ref('')
+const nodeChecking = ref(false)
+const nodeCopied = ref(false)
+let nodePollTimer = 0
+let nodeCopyTimer = 0
+const onlineNodes = computed(() => nodes.value.filter((node) => node.status === 'online'))
+const nodeReady = computed(() => onlineNodes.value.length > 0)
+const hubURL = computed(() => meta.meta?.publicUrl || `${window.location.protocol}//${window.location.host}`)
+const nodeCommand = computed(() => {
+  const token = nodeToken.value?.token || '<join-token>'
+  return `ag node join --hub ${hubURL.value} --token ${token} --name <node-name>`
+})
+
 const runtimes = computed<RuntimeInfo[]>(() => (meta.runtimes.length ? meta.runtimes : FALLBACK_RUNTIMES))
 const readyRuntimes = computed(() => meta.runtimes.filter((runtime) => runtime.state === 'ready'))
 const intro = computed(() => step.value <= 4)
@@ -124,8 +141,9 @@ const canCreateLeader = computed(
   () => readyRuntimes.value.length > 0 && !leaderCreating.value && !skippedLeader.value && !dshIncomplete.value,
 )
 const currentError = computed(() => {
-  if (step.value === 5) return leaderError.value
-  if (step.value === 6) return projectError.value
+  if (step.value === 5) return nodeError.value
+  if (step.value === 6) return leaderError.value
+  if (step.value === 7) return projectError.value
   return finishError.value
 })
 
@@ -138,6 +156,11 @@ watch(
   },
   { immediate: true },
 )
+
+watch(step, (value) => {
+  if (value === 5) void prepareNodeStep()
+  else stopNodePoll()
+})
 
 function runtimeStateLabel(runtime: RuntimeInfo): string {
   switch (runtime.state) {
@@ -183,14 +206,88 @@ async function recheckRuntimes(): Promise<void> {
   else ui.toast('已重新检测 runtime')
 }
 
+async function loadNodeList(): Promise<void> {
+  try {
+    nodes.value = await listNodes()
+    if (nodeReady.value) stopNodePoll()
+  } catch (cause) {
+    nodeError.value = errorMessage(cause)
+  }
+}
+
+async function issueToken(): Promise<void> {
+  if (nodeLoading.value) return
+  nodeLoading.value = true
+  nodeError.value = ''
+  try {
+    nodeToken.value = await issueNodeJoinToken()
+  } catch (cause) {
+    nodeError.value = errorMessage(cause)
+  } finally {
+    nodeLoading.value = false
+  }
+}
+
+async function prepareNodeStep(): Promise<void> {
+  nodeChecking.value = true
+  await loadNodeList()
+  nodeChecking.value = false
+  if (nodeReady.value) return
+  if (!nodeToken.value) void issueToken()
+  startNodePoll()
+}
+
+function startNodePoll(): void {
+  if (nodePollTimer) return
+  nodePollTimer = window.setInterval(() => {
+    nodeChecking.value = true
+    void loadNodeList().finally(() => { nodeChecking.value = false })
+  }, 2_000)
+}
+
+function stopNodePoll(): void {
+  if (nodePollTimer) {
+    window.clearInterval(nodePollTimer)
+    nodePollTimer = 0
+  }
+}
+
+async function copyNodeCommand(): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(nodeCommand.value)
+    nodeCopied.value = true
+    window.clearTimeout(nodeCopyTimer)
+    nodeCopyTimer = window.setTimeout(() => { nodeCopied.value = false }, 2000)
+  } catch {
+    nodeCopied.value = false
+  }
+}
+
 function next(): void {
   if (step.value >= TOTAL_STEPS) return
   if (step.value < 4) {
     step.value += 1
     return
   }
-  // Entering the leader step: prefetch a name suggestion for the preview.
-  step.value = 5
+  if (step.value === 4) {
+    step.value = 5
+    void prepareNodeStep()
+    return
+  }
+  if (step.value === 5 && nodeReady.value) continueNode()
+}
+
+function continueNode(): void {
+  if (!nodeReady.value) return
+  stopNodePoll()
+  step.value = 6
+  if (!suggestion.value && !leaderCreated.value) void refreshSuggestion(false)
+}
+
+function skipNode(): void {
+  stopNodePoll()
+  nodeError.value = ''
+  step.value = 6
   if (!suggestion.value && !leaderCreated.value) void refreshSuggestion(false)
 }
 
@@ -232,7 +329,7 @@ async function createLeaderAndContinue(): Promise<void> {
     }
     if (await startLeader(leaderCreated.value.id)) {
       ui.toast(`leader「${leaderCreated.value.name}」已创建并启动`)
-      step.value = 6
+      step.value = 7
     }
   } catch (cause) {
     leaderError.value = errorMessage(cause)
@@ -244,7 +341,7 @@ async function createLeaderAndContinue(): Promise<void> {
 function skipLeader(): void {
   skippedLeader.value = true
   leaderError.value = ''
-  step.value = 6
+  step.value = 7
 }
 
 async function createProjectAndFinish(): Promise<void> {
@@ -305,6 +402,10 @@ onMounted(async () => {
   await load()
   void refreshSuggestion(false)
 })
+onUnmounted(() => {
+  stopNodePoll()
+  window.clearTimeout(nodeCopyTimer)
+})
 </script>
 
 <template>
@@ -342,12 +443,16 @@ onMounted(async () => {
       <div v-if="currentError" class="setup-error-bar" data-testid="setup-error" role="alert">{{ currentError }}</div>
       <section class="ob-shell" :class="{ 'has-setup': !intro }">
         <main class="ob-main">
-          <div class="kicker">{{ intro ? slide.kicker : step === 5 ? '初始化' : '第一个项目' }}</div>
+          <div class="kicker">{{ intro ? slide.kicker : step === 5 ? '执行节点' : step === 6 ? '初始化' : '第一个项目' }}</div>
           <h1 v-if="intro" class="ob-title" v-html="slide.title"></h1>
-          <h1 v-else-if="step === 5" class="ob-title compact">检测 runtime，<br />创建第一个 leader</h1>
+          <h1 v-else-if="step === 5" class="ob-title compact">把当前设备<br />接入为执行节点</h1>
+          <h1 v-else-if="step === 6" class="ob-title compact">检测 runtime，<br />创建第一个 leader</h1>
           <h1 v-else class="ob-title compact">创建第一个项目</h1>
           <p v-if="intro" class="ob-body">{{ slide.body }}</p>
           <p v-else-if="step === 5" class="ob-body">
+            Hub 只做控制面；leader / niuma 需要在一台执行节点上运行，才能使用那台机器的 CLI、凭据和工作区。
+          </p>
+          <p v-else-if="step === 6" class="ob-body">
             runtime 由你自行安装/登录，平台只负责检测和接入。首个 leader 只需要名称、prompt 和 runtime。
           </p>
           <p v-else class="ob-body">
@@ -355,7 +460,7 @@ onMounted(async () => {
           </p>
         </main>
 
-        <aside class="ob-visual" :data-visual="intro ? slide.visual : step === 5 ? 'leader' : 'project'" aria-live="polite">
+        <aside class="ob-visual" :data-visual="intro ? slide.visual : step === 5 ? 'node' : step === 6 ? 'leader' : 'project'" aria-live="polite">
           <div v-if="step === 1" class="ob-plate ob-welcome">
             <div class="ob-plate-top"><span>欢迎 / 01</span><span>V2.0</span></div>
             <div class="ob-welcome-lede">
@@ -410,7 +515,21 @@ onMounted(async () => {
           </div>
 
           <div v-else-if="step === 5" class="ob-plate ob-preview">
-            <div class="ob-plate-top"><span>leader / 05</span><span>{{ skippedLeader ? '已跳过' : '预览' }}</span></div>
+            <div class="ob-plate-top"><span>node / 05</span><span>{{ nodeReady ? '已接入' : '等待接入' }}</span></div>
+            <div class="ob-preview-agent">
+              <span class="avatar">{{ nodeReady ? (onlineNodes[0]?.name.charAt(0) || 'N') : 'N' }}</span>
+              <div>
+                <b>{{ nodeReady ? onlineNodes[0]?.name : '当前设备' }}</b>
+                <span class="mono">{{ nodeReady ? `${onlineNodes[0]?.platform || ''} · ${onlineNodes[0]?.arch || ''}` : '执行节点' }}</span>
+              </div>
+            </div>
+            <div class="ob-preview-meta"><span>状态</span><b>{{ nodeReady ? '在线' : '未接入' }}</b></div>
+            <div class="ob-preview-meta"><span>runtime</span><b>{{ nodeReady ? (onlineNodes[0]?.runtimes.length || 0) + ' 个可用' : '接入后检测' }}</b></div>
+            <div class="ob-preview-prompt"><span>工作区</span><p>由节点 daemon 托管；Hub 不读取代码目录。</p></div>
+          </div>
+
+          <div v-else-if="step === 6" class="ob-plate ob-preview">
+            <div class="ob-plate-top"><span>leader / 06</span><span>{{ skippedLeader ? '已跳过' : '预览' }}</span></div>
             <div class="ob-preview-agent">
               <span class="avatar">{{ previewName.charAt(0) || 'L' }}</span>
               <div>
@@ -427,7 +546,7 @@ onMounted(async () => {
           </div>
 
           <div v-else class="ob-plate ob-preview">
-            <div class="ob-plate-top"><span>项目 / 06</span><span>预览</span></div>
+            <div class="ob-plate-top"><span>项目 / 07</span><span>预览</span></div>
             <div class="ob-preview-agent">
               <span class="avatar ob-project-mark">P</span>
               <div>
@@ -440,7 +559,58 @@ onMounted(async () => {
           </div>
         </aside>
 
-        <div v-if="step === 5" class="ob-setup">
+        <div v-if="step === 5" class="ob-setup" data-testid="setup-node-step">
+          <div class="ob-setup-block">
+            <div class="ob-setup-head">
+              <span class="kicker">当前设备</span>
+              <span class="ob-setup-meta">
+                {{ nodeReady ? '已接入' : '作为执行节点' }}
+                <span v-if="nodeChecking && !nodeReady" class="ob-node-checking">检查中…</span>
+              </span>
+            </div>
+
+            <div v-if="nodeReady" class="ob-node-ready" data-testid="setup-node-online">
+              <span class="dot"></span>
+              <div>
+                <b>{{ onlineNodes[0]?.name }}</b>
+                <span>{{ onlineNodes[0]?.platform }} · {{ onlineNodes[0]?.arch }} · {{ onlineNodes[0]?.runtimes.length || 0 }} 个 runtime</span>
+              </div>
+            </div>
+
+            <template v-else>
+              <p class="ob-node-desc">
+                在<b>运行 Hub 的这台机器</b>（或任意一台要执行 agent 的机器）上执行一次 join 命令。
+                节点会主动连接 Hub，不需要开放入站端口。
+              </p>
+              <div v-if="nodeLoading && !nodeToken" class="ob-node-waiting">正在生成接入 token…</div>
+              <template v-else-if="nodeToken">
+                <div class="ob-node-field">
+                  <span class="field-label">一次性 token</span>
+                  <code class="ob-node-token" data-testid="setup-node-token">{{ nodeToken.token }}</code>
+                </div>
+                <label class="field">
+                  <span class="field-label">加入命令</span>
+                  <div class="ob-node-command">
+                    <code data-testid="setup-node-command">{{ nodeCommand }}</code>
+                    <button class="btn btn-quiet btn-sm" type="button" @click="copyNodeCommand">{{ nodeCopied ? '已复制' : '复制' }}</button>
+                  </div>
+                </label>
+                <p class="ob-node-desc">
+                  在终端执行后等待首次心跳；这里会自动刷新。token 只显示一次，过期后回到上一步重新生成。
+                </p>
+                <div class="ob-node-waiting">
+                  <span class="dot busy"></span>
+                  <span>{{ nodeChecking ? '等待节点心跳…' : '尚未检测到节点' }}</span>
+                </div>
+              </template>
+              <button class="ob-node-skip" type="button" data-testid="setup-skip-node" :disabled="finishing" @click="skipNode">
+                稍后接入，跳过
+              </button>
+            </template>
+          </div>
+        </div>
+
+        <div v-else-if="step === 6" class="ob-setup">
           <div class="ob-setup-block">
             <div class="ob-setup-head">
               <span class="kicker">runtime 检测</span>
@@ -532,7 +702,7 @@ onMounted(async () => {
           </div>
         </div>
 
-        <div v-else-if="step === 6" class="ob-setup">
+        <div v-else-if="step === 7" class="ob-setup">
           <div class="ob-setup-block">
             <div class="ob-setup-head">
               <span class="kicker">创建第一个项目</span>
@@ -576,6 +746,17 @@ onMounted(async () => {
           </button>
         </template>
         <template v-else-if="step === 5">
+          <button
+            class="btn btn-solid"
+            type="button"
+            data-testid="setup-node-continue"
+            :disabled="!nodeReady || finishing"
+            @click="continueNode"
+          >
+            {{ nodeReady ? '继续' : '等待节点接入' }}
+          </button>
+        </template>
+        <template v-else-if="step === 6">
           <button class="btn" type="button" data-testid="setup-skip-leader" :disabled="leaderCreating || finishing" @click="skipLeader">
             跳过此步
           </button>
@@ -653,6 +834,23 @@ onMounted(async () => {
 .ob-preview-meta { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) 0; border-bottom: 1px solid var(--hair); font-size: 10.5px; }
 .ob-preview-meta span { color: var(--muted); }
 .ob-preview-meta b { font-weight: 500; text-align: right; overflow-wrap: anywhere; }
+.ob-node-desc { margin: 0 0 var(--space-3); font-size: 11px; line-height: 1.75; color: var(--muted); }
+.ob-node-desc b { color: var(--ink-2); font-weight: 500; }
+.ob-node-field { display: grid; gap: var(--space-1); margin-bottom: var(--space-3); }
+.ob-node-token { display: block; padding: var(--space-2) var(--space-2-5); border: 1px solid var(--hair); border-radius: var(--r-sm); background: var(--sheet-2); font-family: var(--mono); font-size: 10px; color: var(--ink-2); overflow-wrap: anywhere; }
+.ob-node-command { display: flex; align-items: center; gap: var(--space-2); border: 1px solid var(--hair); border-radius: var(--r-sm); background: var(--sheet-2); padding: var(--space-1-5) var(--space-2); }
+.ob-node-command code { flex: 1; min-width: 0; font-family: var(--mono); font-size: 10px; line-height: 1.6; color: var(--ink-2); overflow-wrap: anywhere; }
+.ob-node-command .btn { flex: 0 0 auto; }
+.ob-node-waiting { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-3); font-size: 10.5px; color: var(--muted); }
+.ob-node-waiting .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--amber); }
+.ob-node-checking { color: var(--muted); font-size: 9.5px; }
+.ob-node-ready { display: flex; align-items: center; gap: var(--space-2-5); padding: var(--space-3); border: 1px solid var(--hair); border-radius: var(--r-sm); background: var(--sheet-2); }
+.ob-node-ready .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); flex: 0 0 auto; }
+.ob-node-ready > div { display: grid; gap: 2px; }
+.ob-node-ready b { font-size: 12px; font-weight: 600; }
+.ob-node-ready span { font-family: var(--mono); font-size: 9px; color: var(--muted); }
+.ob-node-skip { justify-self: start; margin-top: var(--space-3); border: 0; background: none; padding: 0; color: var(--muted); font-size: 10px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.ob-node-skip:hover { color: var(--ink); }
 .ob-preview-prompt { display: grid; gap: var(--space-1); padding-top: var(--space-2-5); }
 .ob-preview-prompt span { font-size: 9px; color: var(--muted); }
 .ob-preview-prompt p { margin: 0; font-size: 10.5px; line-height: 1.7; color: var(--ink-2); }
