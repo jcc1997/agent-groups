@@ -337,11 +337,11 @@ flowchart TD
   C -- 是 --> D[等待 Node hello]
   C -- 否 --> E[Hub: offline<br/>该 Node 上 agent 投影 offline]
   E --> F[新 delivery 在 Hub 排队<br/>不自动迁移]
-  D --> G[Node hello + runningAgents 快照]
+  D --> G[Node hello + agent 快照<br/>含 lastAppliedSeq/sessionId]
   F --> G
   G --> H[Hub reconcile]
   H --> I[更新 agent 状态/session/processState]
-  I --> J[flush pending deliveries]
+  I --> J[按 seq replay 未 ack delivery]
   J --> K[正常投递/唤醒]
 ```
 
@@ -369,8 +369,8 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  A[Node 或 Hub 重启] --> B[Node 重新 hello<br/>携带运行中 agent 快照]
-  B --> C[Hub 读 DB: agent 期望状态]
+  A[Node 或 Hub 重启] --> B[Node 重新 hello<br/>携带运行中 agent 快照<br/>+ 每 agent lastAppliedSeq]
+  B --> C[Hub 读 DB: agent 期望状态 + pending delivery]
   C --> D{期望 idle/sleeping}
   D -- 是 --> E[Node 无进程：标 sleeping<br/>不主动拉起，等消息]
   D --> F{期望 running}
@@ -379,8 +379,11 @@ flowchart TD
   G -- 否 --> I[标 stalled/error<br/>保留可恢复 session]
   C --> J{期望 stopped}
   J -- 是 --> K[Node 停止残留进程]
-  E --> L[flush pending delivery]
+  E --> L{有 pending delivery?}
   I --> L
+  L -- 是 --> M[按 seq 逐条 replay]
+  L -- 否 --> N[结束 reconcile]
+  M --> O[wake/resume session<br/>deliver → ack]
 ```
 
 这条流程确保：
@@ -389,6 +392,73 @@ flowchart TD
 - Node 重启不会让空闲 agent 全部被拉起；
 - running 中的 agent 若进程真的丢失，不会被假装“仍在运行”；
 - 所有待投递消息在 reconcile 后继续。
+
+### 8.6 Node 重启后如何恢复积压 delivery
+
+```mermaid
+sequenceDiagram
+  participant Hub
+  participant Node
+  participant RT as runtime/session
+
+  Note over Hub: delivery 持久化<br/>status=pending/dispatched<br/>每 agent 单调 seq
+  Node->>Hub: node.hello(nodeId, token)<br/>agents[{agentId, sessionId, lastAppliedSeq, status}]
+  Hub->>Hub: 标记 node online
+  Hub->>Hub: reconcile agent 状态
+  Hub->>Hub: 查 deliveries WHERE status<applied<br/>且 seq > lastAppliedSeq
+  alt agent 无进程（sleeping）
+    Hub->>Node: agent.deliver(deliveryId, seq, text, mode)
+    Node->>RT: resume(sessionId)
+    RT-->>Node: ready
+    Node->>RT: send(text)
+    Node->>Node: 持久化 lastAppliedSeq=seq
+    Node-->>Hub: delivery.ack(deliveryId, seq)
+  else agent 正在 running
+    Hub->>Node: 按 seq 排队投递，不并发插入
+    Node-->>Hub: delivery.ack(...)
+  end
+  Hub->>Hub: 标记 delivery applied<br/>推进 agent cursor
+  loop 下一条 pending
+    Hub->>Node: 下一条 delivery（严格 seq 顺序）
+  end
+```
+
+恢复规则：
+
+1. **Hub 是 delivery 的持久事实源**：delivery 在 Hub SQLite，不依赖 Node 是否在线；
+2. **Node 重启不丢 session**：runtime session 数据在 Node 本地磁盘；重启后 hello 上报 sessionId + lastAppliedSeq；
+3. **Node 也持久化 ack 进度**：每个 agent 保存 `lastAppliedSeq`（以及必要的 session id），避免 Hub 已 ack、Node 重启后重复投递；
+4. **按 seq replay**：Hub 只重放 `seq > lastAppliedSeq` 的 delivery；如果 Hub 没收到 ack，会重发，Node 按 seq 去重；
+5. **先 wake 再投递**：进程不在时，`agent.deliver` 触发 Node resume，ready 后才真正 send；
+6. **串行**：同一 agent 同一时间只有一个 active delivery，后续按 seq 排队；
+7. **不会因为 Node 离线而把 delivery 标 failed**：Node 离线时保持 pending，超过业务截止时间才由显式策略失败；
+8. **Hub 重启**：启动后加载 pending/dispatched delivery，等 Node hello 后按同一套规则 replay；
+9. **hello 的 lastAppliedSeq 是权威 checkpoint**：Hub 先把 `seq <= lastAppliedSeq` 但仍是 dispatched 的记录标为 applied（说明 ack 丢了），只 replay `seq > lastAppliedSeq`；
+10. **seq 由 Hub 分配**：每个 agent 一条单调递增序列；Node 只负责持久化和上报，不自行生成。
+
+#### delivery 状态
+
+```text
+pending      Hub 已创建，尚未发送/已发送等待 ack
+dispatched   Hub 已发给 Node，等待 Node ack
+applied      Node 已接收并送入 runtime（或已按 seq 去重）
+failed       只有显式终止/不可恢复错误才进入
+```
+
+- Node 离线：delivery 留在 `pending`，不消耗重试次数；
+- 发送超时/断线：保持 `dispatched`，重连后按 seq 重发；
+- Node ack：Hub 标记 `applied` 并推进 agent 的 room cursor；
+- 没有 ack：重发；Node 用 `lastAppliedSeq` 幂等去重。
+
+#### 为什么要 Node 持久化 lastAppliedSeq
+
+只靠 Hub 的 `delivery` 状态无法区分：
+
+- Hub 已发送但 ack 丢失；
+- Node 已执行但 Hub DB 尚未更新；
+- Node 重启后到底处理到了哪一条。
+
+所以 Node 对每个 agent 保存一个单调递增的已应用序号；hello 时上报，Hub 用它决定从哪里 replay。它是 **delivery 恢复的 checkpoint**，不是 runtime session 的替代品。
 
 
 ---
@@ -407,12 +477,12 @@ flowchart TD
 ### 9.2 帧类型（v1）
 
 ```text
-node.hello                 Node → Hub 注册/重连
+node.hello                 Node → Hub 注册/重连（含 agents[] + lastAppliedSeq）
 node.heartbeat             Node → Hub 心跳 + 负载
-node.agent.ready           Node → Hub 启动完成
+node.agent.ready           Node → Hub 启动完成（含 sessionId）
 node.agent.event           Node → Hub turn/status/log
 node.agent.snapshot        Node → Hub 当前运行 agent 列表
-node.delivery.ack          Node → Hub 投递 ack
+node.delivery.ack          Node → Hub 投递 ack（deliveryId, seq）
 
 hub.agent.start            Hub → Node 启动 agent
 hub.agent.deliver          Hub → Node 交付消息
@@ -462,10 +532,13 @@ CREATE TABLE nodes (
 
 - `agents.session_id` 保留为“最后一次已知 runtime session id”（Hub 侧投影/希望 resume 的指针）；真正的 session 数据在 Node；
 - Node 在 ready/每次 session 变化时上报 session id；Hub 只做展示和 reconcile；
-- 复用现有 `deliveries` 表；
-- 通过 agent 推导 node，不需要改投递语义；
+- 复用现有 `deliveries` 表，增加/使用：
+  - `agent_delivery_seq`：每个 agent 单调递增，Node 恢复时按它 replay；
+  - `status`：pending/dispatched/applied/failed；
+  - `last_error` / `attempts`：网络问题不消耗失败次数；
+- Node 本地持久化每个 agent 的 `lastAppliedSeq`（和 session id），hello 时上报；
 - 节点离线时 delivery 保持 pending，worker 只在 node online 时发；
-- 重连 reconcile 后 flush。
+- 重连 reconcile 后按 seq replay。
 
 ### 10.4 不新增
 
