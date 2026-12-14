@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"agent-groups/internal/domain/agents"
+	"agent-groups/internal/domain/rooms"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/platform/dshconfig"
 	"agent-groups/internal/platform/id"
@@ -249,6 +250,21 @@ func (a *App) activeRoomID(ctx context.Context, agentID string) string {
 }
 
 // decorateAgent fills read-only projection fields for APIs (list/detail/worker).
+func messageSummary(msg shared.Message) string {
+	if text := strings.TrimSpace(msg.Text); text != "" {
+		return text
+	}
+	var data map[string]any
+	if len(msg.Data) > 0 && json.Unmarshal(msg.Data, &data) == nil {
+		for _, key := range []string{"title", "text", "summary"} {
+			if value, ok := data[key].(string); ok && strings.TrimSpace(value) != "" {
+				return strings.TrimSpace(value)
+			}
+		}
+	}
+	return ""
+}
+
 func (a *App) decorateAgent(ctx context.Context, agent shared.Agent) shared.Agent {
 	if roomID := a.activeRoomID(ctx, agent.ID); roomID != "" {
 		agent.ActiveRoomID = roomID
@@ -256,6 +272,15 @@ func (a *App) decorateAgent(ctx context.Context, agent shared.Agent) shared.Agen
 	}
 	if room, ok, err := a.roomForAgent(ctx, agent); err == nil && ok {
 		agent.RoomID = room.ID
+		if latest, found, lerr := a.store.LatestMessage(ctx, room.ID); lerr == nil && found {
+			agent.LastMessage = messageSummary(latest)
+		}
+		cursor, cerr := a.store.CursorGet(ctx, shared.BossMemberID, rooms.RoomScope(room.ID))
+		if cerr == nil {
+			if unread, uerr := a.store.CountMessagesAfter(ctx, room.ID, cursor); uerr == nil {
+				agent.UnreadCount = unread
+			}
+		}
 	}
 	if task, ok, err := a.currentTaskFor(ctx, agent.ID); err == nil && ok {
 		agent.CurrentTaskID = task.ID

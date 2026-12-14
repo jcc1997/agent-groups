@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import type { Agent, ChatMessage, Room } from '../../api/types'
-import { agentStatusLabel, displayStatus, isRoomClosed } from '../../lib/agent'
+import { agentPresence, displayStatus, isRoomClosed } from '../../lib/agent'
 import { readDraft, writeDraft } from '../../lib/drafts'
 import type { CardDecision } from '../../lib/cards'
 import Avatar from '../ui/Avatar.vue'
-import AgentStatus from '../ui/AgentStatus.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import Icon from '../ui/Icon.vue'
@@ -54,6 +53,7 @@ function selectRoom(target: Room | 'direct'): void {
 }
 
 const effectiveStatus = computed(() => displayStatus(props.agent))
+const presence = computed(() => agentPresence(props.agent))
 const unreplied = computed(() => effectiveStatus.value === 'unreplied')
 
 function scrollToBottom(): void {
@@ -136,15 +136,16 @@ async function send(): Promise<void> {
             <div class="room-name">{{ agent.name }}</div>
             <div class="room-meta">
               <span>{{ agent.runtime }}</span>
-              <span>·</span>
-              <AgentStatus
-                :status="effectiveStatus"
-                :raw="agent.statusRaw"
-                :label="agentStatusLabel({ ...agent, status: effectiveStatus })"
-                :retrying="props.retryingUnreplied"
-                :on-retry="unreplied ? props.onRetryUnreplied : undefined"
-              />
-              <span v-if="agent.model" class="room-model">· {{ agent.model }}</span>
+              <span class="room-presence">{{ presence }}</span>
+              <button
+                v-if="unreplied && props.onRetryUnreplied"
+                class="room-retry"
+                type="button"
+                data-testid="unreplied-retry"
+                :disabled="props.retryingUnreplied"
+                @click.stop="props.onRetryUnreplied"
+              >{{ props.retryingUnreplied ? '重试中…' : '重试' }}</button>
+              <span v-if="agent.model" class="room-model">{{ agent.model }}</span>
             </div>
           </div>
           <IconButton

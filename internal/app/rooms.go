@@ -96,6 +96,11 @@ func (a *App) ListMessagesPage(ctx context.Context, roomID, threadRootID string,
 	if err != nil {
 		return shared.MessagePage{}, internal(err)
 	}
+	if threadRootID == "" && latest > 0 {
+		// Boss reading a room marks it read; leader-list unread badges derive
+		// from this cursor.
+		_ = a.store.CursorSet(ctx, shared.BossMemberID, rooms.RoomScope(roomID), latest, nowString())
+	}
 	return shared.MessagePage{Messages: msgs, LatestSeq: latest}, nil
 }
 

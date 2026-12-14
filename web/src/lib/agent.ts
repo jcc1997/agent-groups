@@ -10,6 +10,14 @@ export function roomKindLabel(kind: string): string {
   return ROOM_LABELS[kind] ?? kind
 }
 
+/** Presence is actual agent activity; meeting is an attention tag, not a status. */
+export type AgentPresence = 'idle' | 'working'
+
+export function agentPresence(agent: Agent): AgentPresence {
+  const status = displayStatus(agent)
+  return status === 'busy' || status === 'starting' || status === 'unreplied' ? 'working' : 'idle'
+}
+
 export function agentStatusLabel(agent: Agent): string {
   return statusLabel(agent.status, agent.statusRaw)
 }

@@ -45,6 +45,8 @@ type Queries interface {
 	InsertMessage(ctx context.Context, m shared.Message) error
 	MessagesByClientIDs(ctx context.Context, ids []string) ([]shared.Message, error)
 	MessagesAfter(ctx context.Context, roomID, threadRootID string, afterSeq int64, limit int) ([]shared.Message, error)
+	LatestMessage(ctx context.Context, roomID string) (shared.Message, bool, error)
+	CountMessagesAfter(ctx context.Context, roomID string, afterSeq int64) (int, error)
 	MessagesByIDs(ctx context.Context, ids []string) ([]shared.Message, error)
 	GetMessage(ctx context.Context, id string) (shared.Message, bool, error)
 	DecisionForRef(ctx context.Context, refID string) (shared.Message, bool, error)

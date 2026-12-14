@@ -220,6 +220,8 @@ function normalizeAgentBase(payload: unknown): Agent {
     effectiveConfig: normalizeEffectiveConfig(pick(record, 'effectiveConfig', 'effective_config')),
     inherited: normalizeInherited(pick(record, 'inherited')),
     lastTurn: normalizeLastTurn(pick(record, 'lastTurn', 'last_turn')),
+    lastMessage: pickString(record, 'lastMessage', 'last_message') ?? undefined,
+    unreadCount: pickNumber(record, 'unreadCount', 'unread_count') ?? undefined,
     roleTemplate:
       pickString(record, 'roleTemplate', 'role_template') ??
       pickString(asRecord(pick(record, 'effectiveConfig', 'effective_config')), 'roleTemplate', 'role_template'),

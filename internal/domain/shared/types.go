@@ -174,6 +174,10 @@ type Agent struct {
 	Inherited map[string]bool `json:"inherited,omitempty"`
 	// LastTurn is the last runtime turn outcome (D2 §8.1; projection).
 	LastTurn *LastTurn `json:"lastTurn,omitempty"`
+	// LastMessage is the last boss-visible message text in the agent's room.
+	LastMessage string `json:"lastMessage,omitempty"`
+	// UnreadCount counts boss-visible messages after the boss read cursor.
+	UnreadCount int `json:"unreadCount,omitempty"`
 	// Workspace is the agent's project worktree binding (B2 projection).
 	Workspace *WorkspaceBinding `json:"workspace,omitempty"`
 	// RoleTemplate/Language are effective-config projections for list consumers.

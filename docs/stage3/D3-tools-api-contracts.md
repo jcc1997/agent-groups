@@ -553,7 +553,7 @@ data: {"type":"message.created","ts":"...","data":{"roomId":"room_x","message":{
 
 ### 11.3 Boss HTTP 增补（§3.2）
 
-- `GET /agents?leaderId=&role=`；`POST /agents` 接受 `role:"niuma"+leaderId`（默认 leader 路径不变）；`GET /agents/{id}` 增加 `role/leaderId/roomId/currentRoomId/activeRoomId/lastTurn/effectiveConfig/inherited/workspace`；
+- `GET /agents?leaderId=&role=` 返回 `lastMessage`（房间最后一条可见消息）与 `unreadCount`（boss 未读游标之后）；`POST /agents` 接受 `role:"niuma"+leaderId`（默认 leader 路径不变）；`GET /agents/{id}` 增加 `role/leaderId/roomId/currentRoomId/activeRoomId/lastTurn/effectiveConfig/inherited/workspace`；
 - `GET|POST /leaders/{id}/workers`；`GET /api/v1/tasks?requirementId=&assigneeAgentId=`；
 - `POST /requirements/{id}/cancel {reason?}`、`POST /requirements/{id}/reopen`（仅 accepted/closed，acceptance_round+1）；
 - **work 房对 boss 不可见**：`GET /rooms` 不含 kind=work；work 房 detail/messages/close → 403；SSE 过滤 work 房事件；

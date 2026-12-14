@@ -54,6 +54,7 @@ test('E2 direct chat receives the fake runtime reply', async ({ page }) => {
   const hub = hubState();
   const agents = await apiFetch(hub, '/api/v1/agents');
   const agent = agents.body.data.agents[0];
+  expect(agent.lastMessage).toContain('收到:');
   const rooms = await apiFetch(hub, `/api/v1/rooms?agentId=${agent.id}`);
   const room = rooms.body.data.rooms.find((r) => r.room.kind === 'direct');
   const messages = await apiFetch(hub, `/api/v1/rooms/${room.room.id}/messages?afterSeq=0&limit=50`);

@@ -1599,3 +1599,69 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   }
   .leader-row .leader-main { gap: var(--space-0-5); }
 }
+
+/* Leader list: three data lines (name/tag/status, slug·runtime, last message).
+   Height follows content; status sits at the right edge of the title line. */
+.leader-avatar-wrap { position: relative; display: inline-flex; }
+.unread-badge {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--red);
+  box-shadow: 0 0 0 1px var(--paper);
+}
+.leader-top { flex-wrap: nowrap; }
+.leader-top .leader-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.leader-top .tag { flex: 0 0 auto; }
+.leader-presence {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.leader-presence .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--muted); }
+.leader-presence .dot.idle { background: var(--green); }
+.leader-presence .dot.busy { background: var(--copper); }
+.leader-subline { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
+.leader-subline .leader-slug { min-width: 0; }
+.leader-sep { color: var(--hair-strong); font-family: var(--mono); font-size: 8.5px; }
+.leader-runtime { font-family: var(--mono); font-size: 8.5px; color: var(--muted); white-space: nowrap; }
+.leader-desc { min-width: 0; }
+.leader-row,
+.leader-layout.is-open .leader-row {
+  height: auto;
+  min-height: var(--space-18);
+  overflow: visible;
+}
+.leader-row .leader-main {
+  display: grid;
+  position: static;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: var(--space-0-5);
+}
+
+@media (min-width: 721px) {
+  .leader-row,
+  .leader-layout.is-open .leader-row {
+    height: auto;
+    min-height: var(--space-18);
+  }
+}
+
+.room-presence { font-family: var(--mono); font-size: var(--room-meta-size); color: var(--muted); letter-spacing: .03em; }
+.room-retry { border: 1px solid currentColor; background: none; color: var(--amber); border-radius: 3px; padding: 0 var(--space-1); font-size: 8.5px; }

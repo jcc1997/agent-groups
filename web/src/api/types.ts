@@ -112,6 +112,10 @@ export interface Agent {
   inherited?: Record<string, boolean>
   /** D2 §8.1 last-turn outcome (未回复状态). */
   lastTurn?: AgentLastTurn
+  /** Latest boss-visible room message (leader list preview). */
+  lastMessage?: string
+  /** Unread boss-visible messages after the boss read cursor. */
+  unreadCount?: number
   roleTemplate?: string
   language?: string
   /** Convenience projection: workspace binding path. */

@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { Agent, Todo } from '../../api/types'
-import { agentStatusDot, agentStatusLabel, displayStatus, todoLabel } from '../../lib/agent'
-import AgentStatus from '../ui/AgentStatus.vue'
+import { agentPresence, todoLabel } from '../../lib/agent'
 import Avatar from '../ui/Avatar.vue'
 import Button from '../ui/Button.vue'
 import EmptyState from '../ui/EmptyState.vue'
@@ -19,14 +18,6 @@ const props = defineProps<{
 
 function todoFor(agentId: string): Todo | undefined {
   return props.todos.find((todo) => todo.status === 'pending' && todo.agentId === agentId)
-}
-
-function summaryFor(agent: Agent): string {
-  const todo = todoFor(agent.id)
-  if (todo) return todo.title || `${todoLabel(todo.kind)}待处理`
-  if (displayStatus(agent) === 'busy') return 'leader 正在处理，消息会排队。'
-  if (displayStatus(agent) === 'unreplied') return '上一条消息还没有得到回复。'
-  return '暂无待办'
 }
 
 const count = computed(() => props.agents.length)
@@ -63,18 +54,26 @@ const count = computed(() => props.agents.length)
       :aria-current="agent.id === props.selectedId ? 'true' : undefined"
       @click="props.onSelect(agent)"
     >
-      <span class="ui-row__leading"><Avatar :name="agent.name" :seed="agent.id" /></span>
+      <span class="ui-row__leading">
+        <span class="leader-avatar-wrap">
+          <Avatar :name="agent.name" :seed="agent.id" />
+          <span v-if="(agent.unreadCount ?? 0) > 0" class="unread-badge" title="有未读消息" aria-label="有未读消息"></span>
+        </span>
+      </span>
       <span class="leader-main ui-row__main">
         <span class="leader-top">
           <span class="leader-name">{{ agent.name }}</span>
-          <Tag v-if="todoFor(agent.id)" :alert="true">{{ todoLabel(todoFor(agent.id)?.kind ?? 'other') }}</Tag>
+          <Tag v-if="todoFor(agent.id)">{{ todoLabel(todoFor(agent.id)?.kind ?? 'other') }}</Tag>
+          <span class="leader-presence">
+            <span class="dot" :class="agentPresence(agent) === 'idle' ? 'idle' : 'busy'"></span>{{ agentPresence(agent) }}
+          </span>
         </span>
-        <span class="leader-slug mono" data-testid="leader-slug">{{ agent.id }}</span>
-        <span class="leader-desc">{{ summaryFor(agent) }}</span>
-        <span class="leader-meta">
-          {{ agent.runtime }} ·
-          <AgentStatus :status="displayStatus(agent)" :raw="agent.statusRaw" :dot="agentStatusDot(displayStatus(agent))" :label="agentStatusLabel({ ...agent, status: displayStatus(agent) })" />
+        <span class="leader-subline">
+          <span class="leader-slug mono" data-testid="leader-slug">{{ agent.id }}</span>
+          <span class="leader-sep" aria-hidden="true">·</span>
+          <span class="leader-runtime">{{ agent.runtime }}</span>
         </span>
+        <span v-if="agent.lastMessage" class="leader-desc" :title="agent.lastMessage">{{ agent.lastMessage }}</span>
       </span>
     </button>
   </div>

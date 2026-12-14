@@ -585,3 +585,25 @@ func (c *conn) CursorSet(ctx context.Context, memberID, scope string, seq int64,
 		memberID, scope, seq, updatedAt)
 	return err
 }
+
+// LatestMessage returns the latest top-level message in a room.
+func (c *conn) LatestMessage(ctx context.Context, roomID string) (shared.Message, bool, error) {
+	m, err := scanMessage(c.queryRow(ctx,
+		`SELECT `+messageColumns+` FROM messages WHERE room_id = ? AND thread_root_id IS NULL ORDER BY seq DESC LIMIT 1`, roomID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return shared.Message{}, false, nil
+	}
+	if err != nil {
+		return shared.Message{}, false, err
+	}
+	return m, true, nil
+}
+
+// CountMessagesAfter counts top-level messages newer than a boss read cursor.
+func (c *conn) CountMessagesAfter(ctx context.Context, roomID string, afterSeq int64) (int, error) {
+	var count int
+	err := c.queryRow(ctx,
+		`SELECT count(*) FROM messages WHERE room_id = ? AND thread_root_id IS NULL AND seq > ?`,
+		roomID, afterSeq).Scan(&count)
+	return count, err
+}
