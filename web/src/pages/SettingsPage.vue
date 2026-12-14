@@ -210,7 +210,7 @@ async function saveSettings(): Promise<void> {
   }
   saveMessage.value = outcome.restartRequired
     ? '已写入 config.toml；server.host/port 变更需要重启 hub 后生效。'
-    : '已写入 config.toml（下一次日志写入生效）。'
+    : '已写入 config.toml；提示词变更在下一次 agent 启动生效。'
   ui.toast('设置已保存')
 }
 </script>
@@ -322,7 +322,7 @@ async function saveSettings(): Promise<void> {
         </section>
 
         <section id="set-prompts" class="set-section">
-          <SectionHeader num="04" title="提示词" description="全局平台底稿与角色职责；留空使用内置文案，保存后下一次启动/对话生效。" />
+          <SectionHeader num="04" title="提示词" description="全局平台底稿与角色职责；留空使用内置文案，保存后下一次 agent 启动生效。" />
           <div class="set-body">
             <label class="field">
               <span class="field-label">平台底稿</span>
