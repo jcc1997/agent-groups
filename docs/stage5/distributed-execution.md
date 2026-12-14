@@ -24,13 +24,14 @@ agent 仍是长期存在的 leader/niuma 身份；节点只是它的物理执行
 3. agent 可以指定在哪台执行机器上运行；
 4. 在 Mac 上运行的 agent 使用 Mac 本机的 CLI、登录凭据、文件和 CPU/GPU 等资源；
 5. hub 重启、节点断线重连后状态可恢复；
-6. 单机旧用法保持兼容：hub 所在机器可以内置一个 local node。
+6. 单机开发/使用也走 hub + node 两个进程，不保留 hub 内嵌执行路径。
 
 ### 1.2 明确不做
 
 - **不做代码托管/仓库同步**：AG 不 clone 项目、不创建 worktree、不管理分支、不跨机同步代码；
 - 不把 Mac 的文件上传到服务器，也不把服务器路径映射到 Mac；
 - 不做 agent 自动迁移、故障转移；
+- 不做旧版兼容层/数据迁移；
 - 不做多用户、多租户、HA、分布式数据库；
 - 不让 hub 远程执行任意 shell；Node 只接受执行 agent 的受控指令。
 
@@ -43,7 +44,7 @@ agent 仍是长期存在的 leader/niuma 身份；节点只是它的物理执行
 - Hub 不展示/不选择代码目录，不做项目→仓库绑定；
 - 服务器不需要能访问代码；
 - 需要代码时，由 Node 运营者在本机准备好目录/仓库，agent 的 CLI 在该目录工作；
-- 现有单机 `workspace.Manager` 只作为 local node 的兼容实现保留，不进入远程 node 协议，也不扩展到多机。
+- 现有 hub 内的 `workspace.Manager` 和直连 `runtime.Manager` 不再保留：执行统一迁移到 node 进程；代码目录/仓库管理整体移出 AG 产品域。
 
 因此本方案没有“本机代码来源”这一层。多台机器如果要协作同一份代码，是用户自己通过 git/共享存储解决，不属于 AG。
 
@@ -161,17 +162,17 @@ Node 启动时和心跳中上报：
 - Node 运营者在 Node 配置中设置 `workdir`（可选，默认当前用户主目录或 Node 数据根）；
 - Hub 不发送 repo 路径，不做 clone/worktree；
 - 所有在该 Node 上启动的 agent 使用 Node 提供的 cwd；如果将来需要 per-agent cwd，也在 Node 本地配置层解决，不进入 Hub 产品模型；
-- 现有 local node 可继续沿用单机 workspace 目录，保持旧行为。
+- 不依赖任何 hub 端 workspace/repo 逻辑；Node 的 cwd 是执行环境配置，不是 AG 的项目代码模型。
 
 ---
 
 ## 6. Agent 放置
 
 - `agents` 增加 `node_id`；
-- 默认值：内置 local node（单机升级无感）；
+- `nodeId` 必填；仅剩一个在线节点时 UI 可自动选中，但不做隐式 local node；
 - 创建 leader/niuma 时选择 Node；
 - runtime 选择受该 Node 能力约束；
-- v1 **agent 一旦启动过，不允许直接改 node**；要换机器就停止后重新创建/显式迁移（v1 不实现迁移）；
+- v1 **agent 一旦启动过，不允许直接改 node**；要换机器只能停止后重新创建（v1 不实现迁移）；
 - 同一团队可以跨 Node（消息仍由 Hub 转发），但代码/文件不会跨 Node 共享；需要共享代码时由用户自己解决；
 - Node 离线时该 Node 上的 agent 显示 `offline`，消息在 Hub 排队，不自动切到其他 Node。
 
@@ -294,8 +295,7 @@ CREATE TABLE nodes (
 
 ### 9.2 `agents.node_id`
 
-- `ALTER TABLE agents ADD COLUMN node_id TEXT NOT NULL DEFAULT 'local'`；
-- 迁移插入 built-in `local` node；
+- 新 schema 直接 `node_id TEXT NOT NULL`；没有 built-in local node，也不做旧表回填；开发数据可清空。
 - v1 不改 node_id after start（API 校验）；
 - `GET /agents` 增加 `nodeId/nodeName/nodeStatus` 投影。
 
@@ -330,10 +330,10 @@ type Broker interface {
 }
 ```
 
-- `LocalBroker`：包装现有 `runtime.Manager`；
-- `RemoteBroker`：每个 Node 一个 WS client；
-- app.StartAgent/Send/Stop 只依赖 Broker；
-- `runtime.Manager` 不再直接挂在 app 上。
+- `NodeBroker`：每个 Node 一个 WS client；
+- App 的 StartAgent/Send/Stop 只依赖 Broker；
+- Hub 进程内不再保留 `runtime.Manager` 或直连执行路径；
+- 同机开发也启动一个真实 node 进程，通过同一协议连接。
 
 ### 10.2 Node registry
 
@@ -366,7 +366,7 @@ GET    /api/v1/nodes/ws            Node daemon WS（token 握手）
 - `POST /agents`、`PATCH /agents/{id}/config` 增加 `nodeId`；
 - `/agents` 返回节点投影；
 - setup 的 runtime 检测改为查节点能力；
-- `/meta` 保留兼容，但不再代表全局机器能力。
+- `/meta` 不再代表全局机器能力，只返回 Hub 信息和可选节点摘要。
 
 ### 11.2 UI
 
@@ -380,7 +380,6 @@ GET    /api/v1/nodes/ws            Node daemon WS（token 握手）
   - 显示 offline 时禁用启动；
 - Leader 列表/团队行增加 Node 标识；
 - Setup：
-  - 单机仍有 built-in local node，旧流程不变；
   - 远程 Hub 可显示“连接执行机”步骤；Mac 加入后可选择 Mac 节点创建 leader；
   - 没有可用节点时允许跳过 leader，后续补。
 
@@ -415,7 +414,7 @@ GET    /api/v1/nodes/ws            Node daemon WS（token 握手）
 
 | 场景 | 行为 |
 |---|---|
-| Hub 启动 | local node 自动注册；远程 node 重连 |
+| Hub 启动 | 等待 node 主动重连；Hub 本身不执行 agent |
 | Node 断开 | 节点 offline；agent 投影 offline；消息排队 |
 | Node 重连 | hello 带 runningAgents 快照，Hub reconcile |
 | Agent 进程崩溃 | Node 重启/上报 error；Hub 显示 error，等待人工重试 |
@@ -426,13 +425,15 @@ GET    /api/v1/nodes/ws            Node daemon WS（token 握手）
 
 ---
 
-## 14. 迁移与兼容
+## 14. 切换策略（不做兼容）
 
-- 现有单机安装：迁移创建 `local` node，所有旧 agent 的 `node_id='local'`；行为不变；
-- 现有 workspace/数据目录仍由 local node 使用；
-- 不迁移 agent 到远程 node；用户新建/重新放置；
-- 旧 `runtime.Manager` 先作为 LocalBroker 后端，不一次性重写；
-- 新增 Node 不需要改动现有房间/需求/任务数据。
+Stage 4 尚未发布，因此本方案不做兼容层、不做旧数据回填：
+
+- 删除 Hub 内的执行路径（`runtime.Manager` 直连、`workspace.Manager`）；
+- Hub 只保留控制面；单机使用 = hub + node 两个进程；
+- 开发/测试数据可以清空重建，不做旧 agent→node 的回填；
+- 现有本地 repo/worktree 逻辑不作为产品能力保留；需要代码时由 node 运营者自行准备目录；
+- 如后续确实需要旧数据迁移，另行评估，不在本方案内。
 
 ---
 
@@ -441,7 +442,7 @@ GET    /api/v1/nodes/ws            Node daemon WS（token 握手）
 ### 15.1 单元/集成
 
 - Node registry：join token、token hash、心跳状态、撤销；
-- Broker：local/remote 行为一致；
+- Broker：Node 断开/重连/命令幂等；
 - 协议：重连、重复命令、重复 delivery、乱序防护；
 - reconcile：Hub 期望/Node 快照各组合；
 - delivery 离线排队/恢复 flush；
@@ -449,7 +450,7 @@ GET    /api/v1/nodes/ws            Node daemon WS（token 握手）
 
 ### 15.2 E2E
 
-1. Hub + 内置 local node：现有 21 项 E2E 全过；
+1. Hub + 同机 node 进程：核心流程 E2E 全过；
 2. Hub + 外部 ag-node 进程（同机）：创建 leader 指定 node、启动、聊天、停止；
 3. 断开 node 再恢复：消息不丢、agent 状态恢复；
 4. Hub 重启：node 自动重连、agent 列表正确；
@@ -461,7 +462,7 @@ GET    /api/v1/nodes/ws            Node daemon WS（token 握手）
 - 远程 Hub + Mac node 可以让 agent 在 Mac 启动并聊天；
 - Mac 上 CLI 凭据/文件被使用，Hub 不读取；
 - 节点断线期间 boss 消息排队，恢复后投递；
-- 现有单机功能不回归；
+- 单机 hub+node 组合仍可完整使用；
 - 所有操作有明确状态/错误提示。
 
 ---
@@ -470,16 +471,16 @@ GET    /api/v1/nodes/ws            Node daemon WS（token 握手）
 
 ### Phase 0：契约与原型
 
-- 定稿本文、API/协议、数据迁移；
+- 定稿本文、API/协议、schema；
 - 更新 setup/节点页原型；
 - 不写生产代码。
 
-### Phase 1：Broker + local node
+### Phase 1：Node 进程 + Broker
 
-- 抽 Broker；
-- 内置 local node 作为现有 Manager 的包装；
-- DB 迁移 + 单机行为不变；
-- E2E 全绿。
+- 把 runtime manager/workspace manager 从 hub 进程移除；
+- 新建 `ag-node` 进程，直接承载现有 runtime/adapter；
+- Hub 只通过 NodeBroker 下发；
+- 单机开发用 hub+node 两进程，E2E 重建。
 
 ### Phase 2：外部 ag-node
 
@@ -507,22 +508,23 @@ GET    /api/v1/nodes/ws            Node daemon WS（token 握手）
 
 ## 17. 需要确认的产品决策
 
-1. 单机默认是否内置 local node：建议是（兼容现有），远程 Hub 可关闭；
+1. 是否提供 `ag up` 之类的开发便捷命令同时拉起 hub+node（不是兼容执行路径）；
 2. 是否接受“agent 常驻进程”而不是每次触发新进程：建议是；
 3. Node 的 working directory 是否只由 Node 本地配置：建议是（代码来源不属于 AG）；
 4. v1 是否禁止 agent 启动后换 node：建议是；
 5. 跨 Node 团队是否允许：允许消息协作，但不保证代码/文件共享；
-6. MCP 是直接访问 Hub HTTPS，还是 Node 本地代理：建议 v1 直接 HTTPS，后续按网络环境加代理。
+6. MCP 是直接访问 Hub HTTPS，还是 Node 本地代理：建议 v1 直接 HTTPS，后续按网络环境加代理；
+7. 是否在 Phase 1 直接删掉 workspace.Manager/repo 字段，而不是留着不用：建议直接删。
 
 ---
 
 ## 18. 结论
 
-这套方案保留 AG 的核心产品模型（leader/niuma 长期团队、房间、任务、prompt/skills），只把执行位置从 Hub 进程内拆到 Node：
+这套方案保留 AG 的核心产品模型（leader/niuma 长期团队、房间、任务、prompt/skills），把执行完全拆到 Node：
 
-- Hub 管身份/协作/配置；
+- Hub 管身份/协作/配置，不再执行 agent；
 - Node 管本机 agent 进程、session、CLI 资源和本地目录；
 - 不把 AG 做成代码托管或工作区同步系统；
-- 单机 local node 兼容旧行为，远程 node 解决 Mac/服务器多机执行。
+- 单机与远程都走同一套 hub+node 协议，不做兼容执行路径。
 
 确认后进入 Phase 0：更新需求、技术设计、API 契约和原型。
