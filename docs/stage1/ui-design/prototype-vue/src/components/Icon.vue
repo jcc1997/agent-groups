@@ -17,6 +17,7 @@ const props = defineProps<{ name: string; size?: number }>()
     <template v-else-if="props.name === 'file'"><path d="M6 3.5h7l5 5v12H6z"/><path d="M13 3.5v5h5"/></template>
     <template v-else-if="props.name === 'chevron-right'"><path d="m9 6 6 6-6 6"/></template>
     <template v-else-if="props.name === 'plus'"><path d="M12 5v14M5 12h14"/></template>
+    <template v-else-if="props.name === 'refresh'"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></template>
     <template v-else><circle cx="12" cy="12" r="8"/></template>
   </svg>
 </template>

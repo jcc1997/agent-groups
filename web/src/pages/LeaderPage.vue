@@ -272,7 +272,7 @@ function openCreate(): void {
   createOpen.value = true
 }
 
-async function submitCreate(value: { name: string; runtime: string; model?: string; skills?: string[] }): Promise<void> {
+async function submitCreate(value: { name: string; runtime: string; model?: string; prompt?: string; skills?: string[] }): Promise<void> {
   createError.value = ''
   createSubmitting.value = true
   try {

@@ -9,6 +9,7 @@ import Icon from '../ui/Icon.vue'
 import IconButton from '../ui/IconButton.vue'
 import SelectInput from '../ui/SelectInput.vue'
 import SkillChecklist from '../ui/SkillChecklist.vue'
+import Textarea from '../ui/Textarea.vue'
 import TextInput from '../ui/TextInput.vue'
 
 const props = defineProps<{
@@ -16,7 +17,7 @@ const props = defineProps<{
   submitting: boolean
   error: string
   onClose: () => void
-  onSubmit: (value: { name: string; runtime: string; model?: string; skills?: string[] }) => void
+  onSubmit: (value: { name: string; runtime: string; model?: string; prompt?: string; skills?: string[] }) => void
 }>()
 
 const FALLBACK_RUNTIMES: RuntimeInfo[] = [
@@ -28,6 +29,9 @@ const FALLBACK_RUNTIMES: RuntimeInfo[] = [
 
 const name = ref('')
 const nameTouched = ref(false)
+const DEFAULT_LEADER_PROMPT =
+  '汇报先给结论、选择与风险；不确定时先确认目标和验收标准，不要自行扩大范围。'
+const prompt = ref(DEFAULT_LEADER_PROMPT)
 
 const available = computed<RuntimeInfo[]>(() => {
   const ready = props.runtimes.filter((runtime) => runtime.state === 'ready')
@@ -98,6 +102,7 @@ function submit(): void {
     name: name.value.trim(),
     runtime: runtimeValue.value,
     model: model.value.trim() && model.value !== '__default__' ? model.value.trim() : undefined,
+    prompt: prompt.value.trim() || undefined,
     ...(selectedSkills.value.length ? { skills: selectedSkills.value } : {}),
   })
 }
@@ -150,6 +155,10 @@ function submit(): void {
           placeholder="runtime 默认（可留空）"
           autocomplete="off"
         />
+      </Field>
+
+      <Field label="专属 prompt" hint="会写入该 leader 的 system prompt；之后的个人配置仍可修改。">
+        <Textarea v-model="prompt" data-testid="dialog-prompt-input" rows="3" placeholder="会写入 system prompt；只对该 leader 生效。" />
       </Field>
 
       <div class="dialog-skills" data-testid="dialog-skills">

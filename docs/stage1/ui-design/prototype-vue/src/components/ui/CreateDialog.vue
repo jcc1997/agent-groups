@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { generateAgentName } from '../../lib/agentNames'
 import { defaultSkillIds, skillRepo } from '../../lib/skills'
 import {
   defaultNode,
@@ -9,6 +10,8 @@ import {
   runtimeById,
 } from '../../lib/nodes'
 import Button from './Button.vue'
+import Icon from '../Icon.vue'
+import IconButton from './IconButton.vue'
 import Tag from './Tag.vue'
 
 const props = defineProps<{
@@ -18,10 +21,14 @@ const props = defineProps<{
 }>()
 
 const initialNode = defaultNode()
-const name = ref('')
+const name = ref(generateAgentName().name)
 const nodeId = ref(initialNode?.id ?? '')
 const runtime = ref(initialNode?.runtimes[0]?.id ?? '')
 const model = ref(initialNode?.runtimes[0]?.models[0] ?? 'runtime 默认')
+function refreshName(): void {
+  name.value = generateAgentName().name
+}
+
 const prompt = ref('汇报先给结论、选择与风险；不确定时先确认目标和验收标准，不要自行扩大范围。')
 const skills = ref<string[]>(defaultSkillIds())
 
@@ -85,8 +92,20 @@ function submit() {
         <button type="button" class="create-close" aria-label="关闭" @click="props.onClose">×</button>
       </div>
       <label class="field">
-        <span class="field-label">{{ props.kind === 'leader' ? 'Leader 名字' : '项目名字' }}</span>
-        <input v-model="name" class="input" :placeholder="props.kind === 'leader' ? '例如：周 leader' : '例如：家庭账本'" autofocus />
+        <span class="field-label">{{ props.kind === 'leader' ? '名称' : '项目名字' }}</span>
+        <span v-if="props.kind === 'leader'" class="create-name-row">
+          <input
+            v-model="name"
+            class="input"
+            placeholder="自动生成，可修改"
+            autocomplete="off"
+            autofocus
+          />
+          <IconButton label="重新生成名称" title="重新生成名称" :on-click="refreshName">
+            <Icon name="refresh" :size="14" />
+          </IconButton>
+        </span>
+        <input v-else v-model="name" class="input" placeholder="例如：家庭账本" autofocus />
       </label>
       <template v-if="props.kind === 'leader'">
         <section class="leader-env-card">
