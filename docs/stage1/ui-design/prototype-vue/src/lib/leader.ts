@@ -55,3 +55,14 @@ export function leaderSummary(leader: Leader): string {
   if (!latest) return leader.pending?.summary || '还没有消息'
   return latest.text || (latest.card?.kind === 'approval' ? latest.card.title : latest.card?.kind === 'notice' ? latest.card.text : '')
 }
+
+/** The last line shown in the leader list: latest chat message, truncated by CSS. */
+export function leaderLastMessage(leader: Leader): string {
+  const latest = leader.messages[leader.messages.length - 1]
+  if (!latest) return leader.pending?.summary || '还没有消息'
+  const text = (latest.text || '').trim()
+  if (text) return text
+  if (latest.card?.kind === 'approval') return latest.card.title
+  if (latest.card?.kind === 'notice') return latest.card.text
+  return ''
+}

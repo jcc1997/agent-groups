@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Leader } from '../../types'
-import { hasUnreadMessage, leaderPresence, leaderTag, leaderTagAlert } from '../../lib/leader'
+import { hasUnreadMessage, leaderLastMessage, leaderPresence, leaderTag, leaderTagAlert } from '../../lib/leader'
 import Avatar from '../ui/Avatar.vue'
 import ListRow from '../ui/ListRow.vue'
 import Tag from '../ui/Tag.vue'
@@ -33,6 +33,7 @@ const props = defineProps<{
       <span class="leader-meta">
         {{ item.runtime }} · <span class="dot" :class="leaderPresence(item) === 'idle' ? 'idle' : 'busy'"></span>{{ leaderPresence(item) }}
       </span>
+      <span class="leader-desc" :title="leaderLastMessage(item)">{{ leaderLastMessage(item) }}</span>
     </ListRow>
   </div>
 </template>
