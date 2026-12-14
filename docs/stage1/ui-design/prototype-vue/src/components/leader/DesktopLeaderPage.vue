@@ -20,7 +20,6 @@ import IconButton from '../ui/IconButton.vue'
 import MessageBubble from '../ui/MessageBubble.vue'
 import PageHeader from '../ui/PageHeader.vue'
 import SplitLayout from '../ui/SplitLayout.vue'
-import StatusDot from '../ui/StatusDot.vue'
 
 const props = defineProps<{
   route: Route
@@ -170,7 +169,7 @@ function handleThreadToggle(message: Message, open: boolean) {
               <div class="room-name">{{ leader.name }}</div>
               <div class="room-meta">
                 <span>{{ leader.runtime }}</span>
-                <StatusDot :status="leader.status" /><span>{{ leaderPresence(leader) }}</span>
+                <span class="room-presence">{{ leaderPresence(leader) }}</span>
               </div>
             </div>
           </div>

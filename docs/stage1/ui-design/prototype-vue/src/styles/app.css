@@ -72,17 +72,17 @@ h1, h2, h3, p { margin: 0; }
 .leader-row.active { background: var(--sheet-2); }
 .avatar { width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--hair-strong); background: var(--sheet-2); display: inline-grid; place-items: center; font-family: var(--serif); font-size: 13px; flex: 0 0 auto; }
 .leader-main { min-width: 0; display: grid; gap: var(--space-0-75); }
-.leader-top { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; }
+.leader-top { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; flex-wrap: wrap; }
 .leader-name { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .unread-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--red); }
 .tag { font-family: var(--mono); font-size: 8.5px; border: 1px solid var(--hair); border-radius: 3px; padding: var(--space-0-25) var(--space-1); color: var(--muted); display: inline-flex; align-items: center; gap: var(--space-0-75); }
 .tag.alert { border-color: var(--red); color: var(--red); background: var(--red-soft); }
 .leader-desc { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.leader-row .leader-main { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
+.leader-row .leader-main { display: block; min-width: 0; }
 .leader-copy { display: grid; gap: var(--space-0-5); min-width: 0; flex: 1; }
 .leader-side { display: grid; justify-items: end; gap: var(--space-1); flex: 0 0 auto; font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
 .leader-slug { font-family: var(--mono); font-size: 8.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.leader-presence { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
+.leader-presence { display: inline-flex; align-items: center; gap: var(--space-1); margin-left: auto; white-space: nowrap; font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
 .leader-presence .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--muted); }
 .leader-presence .dot.idle { background: var(--green); }
 .leader-presence .dot.busy { background: var(--copper); }
@@ -97,6 +97,7 @@ h1, h2, h3, p { margin: 0; }
 .room-title-row { display: flex; align-items: center; gap: var(--space-2-5); }
 .room-name { font-family: var(--serif); font-size: var(--room-name-size); line-height: 1.15; font-weight: 500; letter-spacing: -.01em; }
 .room-meta { font-family: var(--mono); font-size: var(--room-meta-size); color: var(--muted); display: flex; align-items: center; gap: var(--space-1-75); flex-wrap: wrap; margin-top: var(--space-1); letter-spacing: .03em; }
+.room-presence { color: var(--muted); font-family: var(--mono); font-size: var(--room-meta-size); letter-spacing: .03em; }
 .room-tabs { display: flex; gap: var(--space-5-5); margin-top: var(--space-3); overflow-x: auto; }
 .room-tab { border: 0; background: none; color: var(--muted); font-size: 12px; padding: var(--space-1-75) 0 var(--space-2-5); border-bottom: 2px solid transparent; white-space: nowrap; }
 .room-tab.active { color: var(--ink); border-color: var(--copper); }
