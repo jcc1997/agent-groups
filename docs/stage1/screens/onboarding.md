@@ -71,15 +71,18 @@
 - 不检测登录；未安装只给指引，不自动安装；
 - 全部不可用也可跳过 leader，继续项目步骤或直接进入产品。
 
-### 5.2 首个 leader（最小表单）
+### 5.2 选择执行机 + 首个 leader（最小表单）
 
-只展示三个字段：
+- 先选择一台在线 Node（只有一个节点时默认选中）；没有节点时显示 `ag node join ...` 命令并允许跳过 leader；
+- 选定 Node 后，runtime 选项来自该 Node 能力。
+
+leader 最小表单：
 
 | 字段 | 必填 | 说明 |
 |---|---|---|
 | 名称 | 否 | 展示名（如 `Brave Otter`）；旁边有 **refresh 按钮**，重新生成 slug + 展示名；手工改名不改变 slug |
 | Prompt | 否 | 预填**默认 prompt**，可编辑；作为 leader 的个人说明 |
-| Runtime | 是（有可用 runtime 时） | 只列可用 runtime；默认第一个可用项 |
+| Runtime | 是（有可用 runtime 时） | 只列所选 Node 上可用的 runtime；默认第一个可用项 |
 | 模型 / Provider | 条件 | 仅当所选 runtime 需要显式配置时显示（当前 DSH）；默认从本机 DSH 配置继承并预填，可覆盖；其他 runtime 保持最小表单 |
 
 - slug 由系统生成并只读展示（如 `brave-otter`），创建后不可改；

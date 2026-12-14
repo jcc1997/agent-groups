@@ -1,6 +1,6 @@
 # D6 测试、CI 与前端工程方案
 
-- 版本：v0.6（已通过 boss review，2026-12-09）
+- 版本：v0.7（D8 分布式 flow 测试补充，2026-12-14；不改原 Stage4 UI 门禁）
 - 日期：2026-12-09
 - 输入：D1–D5；Stage 1 页面/交互规范；Stage 2 S2 真机矩阵
 - 范围：Stage 4（内部开发、不对外）的测试与 CI 门禁、前端工程（构建/嵌入/API client/路由/状态/测试）、错误码与配置规范
@@ -220,3 +220,20 @@ Stage 4 是**内部开发、不发布**：没有外部用户、不需要发版�
 - `T7`：setup 跳过后在项目页手动创建项目（名称/描述/列表/API）。
 - 前端实现：`web/src/api/skills.ts`、`stores/skills.ts`、`components/settings/SkillsRepoSection.vue`、`components/ui/SkillChecklist.vue`、`lib/markdown.ts`；Leader 配置/创建 leader/创建 niuma/niuma 配置均从共享仓库选择；
 - 无前端单测（沿用 D6 §7.7），UI 由 E2E 覆盖；`pnpm typecheck`/`build` 在 `make check`/`make e2e` 中执行。
+
+
+## 14. D8 增量：分布式 flow 测试（2026-12-14，待实现）
+
+D8 新增第三类测试：**分布式 flow 测试（headless，多进程/多机器）**，因为浏览器 E2E 无法覆盖 Node 重启、ack 丢失、WSS 重连、session resume。
+
+- 不把分布式 UI E2E 当门禁；UI 仍沿用现有 Playwright 回归；
+- 分布式 flow 跑 Hub + Node 两进程，默认 fake runtime，真实 runtime 作为 nightly/手工 smoke；
+- 远程 Linux Node 通过 `ssh cloud`（43.153.79.19），使用临时目录/端口，不碰现有 Multica；
+- 覆盖：Node join/心跳/能力/撤销、放置/default/locked、start/deliver/stop、idle sleep/resume、Node 重启 backlog/ack 丢失、Hub 重启、离线排队、Hub-only 协作、代码边界；
+- 详细矩阵与命令：[D8](D8-hub-node-execution.md)、[Stage4 M6](../stage4/M6-distributed-execution.md)。
+
+门禁：
+
+- PR：原单元 + 前端 typecheck + 分布式 L1/L2 flow（fake）；
+- nightly：故障注入 + 真实 Claude/DSH resume；
+- release：远程 Hub + Mac Node flow 验收。

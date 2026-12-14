@@ -566,3 +566,110 @@
     .md-preview { min-height: 220px; }
     .doc-meta { margin-left: 0; }
   }
+
+/* ==========================================================================
+   Execution nodes — shared chips / hints / create-flow fields.
+   Page-specific node lists live in settings.css.
+   ========================================================================== */
+.node-inline {
+  color: var(--ink-2);
+  font-size: 11px;
+}
+.node-inline.tone-warn { color: var(--amber); }
+.node-inline.tone-bad { color: var(--red); }
+.node-inline.tone-muted { color: var(--muted); }
+
+.node-state-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-25);
+  border: 1px solid var(--hair);
+  border-radius: 3px;
+  padding: var(--space-0-75) var(--space-1-75);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.node-state-chip .dot {
+  width: 5px;
+  height: 5px;
+  background: currentColor;
+}
+.node-state-chip.tone-ok { color: var(--green); }
+.node-state-chip.tone-warn { color: var(--amber); }
+.node-state-chip.tone-muted { color: var(--muted); }
+.node-state-chip.tone-bad { color: var(--red); }
+
+.node-hint {
+  line-height: 1.6;
+}
+.node-hint-warn {
+  color: var(--amber);
+}
+.node-lock-glyph {
+  margin-right: var(--space-1);
+  font-size: 9px;
+  opacity: 0.85;
+}
+.node-inline-warn {
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--amber);
+}
+.node-remember-line {
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+/* Leader config: node field spans the basic form row. */
+.node-field-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.node-field-row .select {
+  flex: 1;
+  min-width: 0;
+}
+.node-config-hint {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin-top: var(--space-1-5);
+  line-height: 1.6;
+}
+.node-config-warn {
+  margin-top: var(--space-1);
+  color: var(--amber);
+}
+.node-proto-toggle {
+  border: 1px dashed var(--hair-strong);
+  border-radius: 3px;
+  background: transparent;
+  padding: 0 var(--space-1-5);
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.03em;
+  line-height: 1.7;
+  color: var(--muted);
+}
+.node-proto-toggle:hover {
+  border-color: var(--ink-2);
+  color: var(--ink-2);
+}
+
+/* Niuma dialog: node + runtime/model fields. */
+.create-dialog.create-leader-dialog {
+  width: min(480px, 100%);
+  max-height: calc(100vh - var(--space-8));
+  overflow: auto;
+}
+.niuma-runtime-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2-5);
+}

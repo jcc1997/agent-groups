@@ -1,6 +1,6 @@
 # Stage 4 按里程碑重建
 
-设计依据：[`docs/stage3/D7-review-summary.md`](../stage3/D7-review-summary.md)（D1–D7 已确认）+ ADR-0001–0010。
+设计依据：[`docs/stage3/README.md`](../stage3/README.md)（D1–D7 已确认；D8 分布式执行待评审）+ ADR-0001–0011。
 仓库根目录即产品代码目录（不另起仓库、不建 `app/`）。
 
 | 里程碑 | 内容 | 状态 |
@@ -11,18 +11,27 @@
 | M3 | 验收闭环（E2E E5 绿：验收房间 + 图 board/approval + 需求关闭） | ✅ 2026-12-09 |
 | M4 | 项目/需求/任务/知识库/白板/容器 + Codex/Claude/Pi adapter（DSH/Claude/Codex 真机单回合 smoke PASS；Pi 待凭据） | ✅ 2026-12-09 |
 | M5 | 会议 + 自动 git + tmp 输出策略 + SPA 内嵌 + 设置收尾（E2E E6–E10 绿） | ✅ 2026-12-09 |
+| **M6** | **Hub–Node 分布式执行（异地部署/Node/放置/休眠/replay）** | **待启动（2026-12-14 新增）** |
 
-当前质量门槛：`make check`（gofmt/vet/单元/前端 typecheck）绿；`make e2e` **20 个用例全绿**（E1–E10 + T1–T4 + S1 + T6 + T7，含 6 步 setup、Skills v2 与 agent slug/name）→ ready to review。
+当前质量门槛：`make check` 绿；`make e2e` **21 个用例全绿**（E1–E10 + T1–T4 + S1 + T6–T8，含 setup、Skills v2、agent slug/name、全局提示词）。
+
+**2026-12-14 重新打开 Stage 4**：新增 M6 异地部署/多执行节点。M0–M5 不回归；M6 完成前 Stage 4 不标记完成，Stage 5 不开始。
 
 里程碑记录：
 
 - [M0-engineering-foundation.md](M0-engineering-foundation.md)
 
+## M6
+
+- 计划：[M6-distributed-execution.md](M6-distributed-execution.md)
+- 技术：[D8](../stage3/D8-hub-node-execution.md)
+- Flow 验收不走 UI；UI 仍用现有 Playwright 回归。
+
 ## 代码 review 材料（review/）
 
 Stage 4 = 实现 + boss 代码 review。review 导航见 [`review/README.md`](review/README.md)：项目结构/文件覆盖索引、工程架构（含设计 vs 实现偏差）、构建与交付、共享底座、9 个业务域、9 条运行流程、文档与测试覆盖。Skills v2 实现追加于 2026-12-12（DB v4/HTTP/MCP/UI/E2E）。
 
-## 进程模型变更（2026-12-09，v0.3）
+## 进程模型变更（2026-12-09，v0.3；2026-12-14 M6 目标为 hub + node + agent）
 
 - 取消 adapter 子进程与 `agent-groups adapter` 子命令；进程只剩两类：**hub 进程 + agent 进程**（dsh / codex / claude / pi 本体）。
 - codex/claude/pi 的协议 driver 在 hub 进程内（每 agent 一个 goroutine，manager↔driver 走进程内 io.Pipe 帧）；DSH 仍是 hub 内控制面 + dsh 进程内插件。
@@ -33,7 +42,7 @@ Stage 4 = 实现 + boss 代码 review。review 导航见 [`review/README.md`](re
 
 1. **DSH 真机**：代码已 fail-fast（缺 model/provider → `RUNTIME_CONFIG_REQUIRED`），但本机无 provider key 环境，真实模型回合无法验证——需 boss 提供凭据或批准例外；
 2. **Pi 真机**：本机无 `pi` CLI/凭据，未验证——需安装+凭据或批准例外；
-3. **远端 CI**：本地 `make check`（PR：gofmt/vet/单元/前端 typecheck）与 `make e2e`（main：build+Playwright 20 用例）已就绪，但未接远端 runner（是否本轮接入由 boss 决定）；
+3. **远端 CI**：本地 `make check`（PR：gofmt/vet/单元/前端 typecheck）与 `make e2e`（main：build+Playwright 21 用例）已就绪，但未接远端 runner（是否本轮接入由 boss 决定）；
 4. token 丢失无 CLI 找回/重置（DB 只存哈希），只能重置数据目录（Stage 5 补 `agent-groups token` 类命令）；
 5. 安装脚本/签名/公证/自动更新/nightly 仍按 D5/D6 延后到对外前；
 6. `make build` 才会把 SPA 构建产物嵌入二进制（裸 `go build` 会 503 WEB_NOT_BUILT）；

@@ -120,8 +120,15 @@ export interface NiumaMember {
   id: string
   name: string
   runtime: string
+  /** Execution node bound at creation; locked once the agent has started. */
+  nodeId?: string
+  model?: string
   role: string
-  status: 'busy' | 'idle' | 'stalled'
+  /**
+   * sleeping / waking: the agent process may be reclaimed by the node, while
+   * the runtime session persists and is resumed on the next task.
+   */
+  status: 'busy' | 'idle' | 'stalled' | 'sleeping' | 'waking'
   prompt: string
   skills: string[]
 }
@@ -131,6 +138,8 @@ export const niumaMembers = reactive<NiumaMember[]>([
     id: 'n1',
     name: '阿岚',
     runtime: 'DSH',
+    nodeId: 'node-mac-laptop',
+    model: 'deepseek-v4.1-flash',
     role: '开发',
     status: 'busy',
     prompt: '负责实现与自测：先设计后开发，小步提交，交付可运行代码与证据。',
@@ -140,10 +149,23 @@ export const niumaMembers = reactive<NiumaMember[]>([
     id: 'n2',
     name: '小北',
     runtime: 'DSH',
+    nodeId: 'node-mac-laptop',
+    model: 'runtime 默认',
     role: 'QA',
-    status: 'idle',
+    status: 'sleeping',
     prompt: '负责验证验收口径、复现缺陷、给出证据与风险结论。',
     skills: ['platform-model', 'task-execution', 'review-practice'],
+  },
+  {
+    id: 'n3',
+    name: '木木',
+    runtime: 'Codex',
+    nodeId: 'node-linux-box',
+    model: 'runtime 默认',
+    role: '开发',
+    status: 'waking',
+    prompt: '负责实现与联调：按 leader 拆分的任务交付可运行代码，并在团队房间汇报证据。',
+    skills: ['platform-model', 'team-delivery', 'task-execution', 'git-workflow'],
   },
 ])
 

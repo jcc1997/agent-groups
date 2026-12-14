@@ -19,8 +19,12 @@
 │  ├─ DSH / Codex / Claude Code / Pi
 ├─ Agents
 │  ├─ 所有 leader / niuma
-│  ├─ 状态、runtime、角色
+│  ├─ 状态、runtime、角色、执行节点
 │  └─ 数据目录 / 工作目录
+├─ 执行节点
+│  ├─ 节点列表：状态/平台/版本/runtime 能力/agent 数
+│  ├─ 添加节点（join token + 命令）
+│  └─ 重命名 / 撤销
 ├─ 提示词
 │  ├─ 平台介绍（只读）
 │  ├─ leader 通用职责
@@ -63,7 +67,8 @@
 - runtime 状态可手动「重新检测」；
 - runtime 未安装/版本不支持：显示用户自行处理的指引，不自动安装、不自动重试/降级；
 - 支持暗色模式、多语言、PWA；
-- Agents 区域展示所有 leader / niuma 的状态、runtime 和数据目录；
+- Agents 区域展示所有 leader / niuma 的状态、runtime、执行节点和数据目录；
+- 执行节点区域展示 Node 在线状态、能力和 workspace root；添加命令只显示一次 token；
 - 提示词区域只编辑 leader/niuma 通用职责；平台介绍只读；专属 prompt 在 Leader/niuma 配置中编辑；
 - 浏览器通知权限状态 / 重新请求；不做通知中心/诊断模块。
 

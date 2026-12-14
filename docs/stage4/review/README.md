@@ -1,3 +1,5 @@
+> 2026-12-14：Stage 4 新增 M6 分布式执行，以下 review 材料仍是 M0–M5 as-built；M6 完成后补 `flows/40–45` 与 `domains/nodes.md`。
+
 # Stage 4 代码 Review 材料（索引）
 
 - 对应提交：`1ffed9a`（Stage 4 整改后代码基线；其后 `d926cbd` 仅 E2E 去 flake 测试改动；2026-12-12 追加 Skills v2 实现，见各篇 as-built/flow 38）

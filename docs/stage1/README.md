@@ -1,6 +1,6 @@
-# Agent Groups 产品定义（v1.13）
+# Agent Groups 产品定义（v1.14）
 
-- 状态：v1.13，setup 流程重梳理（2026-12-12）；agent id=slug + 展示名；Skills v2 已实现
+- 状态：v1.14，异地部署/多执行节点（2026-12-14，待验收）；agent id=slug + 展示名；Skills v2 已实现
 - 日期：2026-12-12
 - 说明：本目录只描述**产品行为**（形态、交互、体验、文案、状态），不写版本范围、里程碑与技术实现。
   - 版本范围/推进节奏：见 [`ROADMAP.md`](../../ROADMAP.md)
@@ -30,6 +30,8 @@
 | [screens/team.md](screens/team.md) | 团队 / niuma 管理 |
 | [screens/project-requirement.md](screens/project-requirement.md) | 项目/需求页 |
 | [screens/settings.md](screens/settings.md) | 设置页 |
+| [screens/nodes.md](screens/nodes.md) | 执行节点管理 |
+| [25-distributed-execution.md](25-distributed-execution.md) | 异地部署与多执行节点（Node/放置/休眠/边界） |
 | [15-ui-interaction-spec.md](15-ui-interaction-spec.md) | UI/交互规范、状态矩阵、响应式、可访问性 |
 | [16-object-model-and-lifecycle.md](16-object-model-and-lifecycle.md) | 对象模型与生命周期 |
 | [17-agent-configuration.md](17-agent-configuration.md) | Agent 配置完整化：提示词/Skills/权限/继承/审计 |
@@ -64,5 +66,6 @@
 - 需求决议白板：多页、所有会议共用、当前最新决议，含技术调研/验证引用。
 - Leader 配置页覆盖提示词分层、skills、工具与权限；
 - 项目页需求/知识库可点击进入详情；Vue 原型已有需求详情路由、知识库文件阅读、需求白板；
+- 异地部署：Hub 远程控制面 + 每台执行机器 `ag-node`；leader 选 Node，niuma 默认 leader Node；所有 agent 只经 Hub 交互；代码来源不属于 AG；
 - 可点击原型：`docs/stage1/ui-design/prototype-vue/`（Vue 3.6 Vapor）；
 - 产品决策与剩余待定记录在 11。

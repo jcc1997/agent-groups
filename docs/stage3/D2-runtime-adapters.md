@@ -6,6 +6,7 @@
 - 范围：RuntimePort、进程边界、统一 driver 帧协议、manager、4 个 runtime 的具体设计、能力/降级、错误/恢复、配置、观测
 - 不在本篇：MCP 工具 schema 明细（D3）、SQLite schema（D4）
 - v0.2 修订：审批/知会是 `room_say` 卡片消息（不经 adapter）；去掉独立 `mcp-server` 子命令（MCP endpoint 内置于 hub）；`thread_say` 合并进 `room_say`。
+- **v1.0 / D8 修订（2026-12-14）**：runtime manager 与 4 个 adapter 从 Hub 进程迁移到 Node 进程（ag-node）；Hub 只通过 NodeBroker + WSS 下发 AgentSpec/投递/停止，并接收事件。原 §1 的“hub 进程内 manager”是 D8 前的 as-built。D8 后 agent 进程由 Node 管理，Hub 无 runtime 子进程。详见 [D8](D8-hub-node-execution.md)。
 - v0.3 修订（boss 2026-12-09）：**取消 adapter 子进程与 `agent-groups adapter` 子命令**；进程统一为 **hub 进程 + agent 进程** 两类。codex/claude/pi 的协议驱动以 **hub 内 driver goroutine（库代码）** 直接驱动各自的 agent 进程；DSH 仍为 hub 内控制面 + dsh（agent 进程）内插件。新增 §1.1.1 进程边界选型的方案对比与结论（原 v0.2 把“adapter 是独立进程”当成了未披露的前置假设，属设计披露缺口）。
 
 ## 1. 总体设计
@@ -476,3 +477,17 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 - 详见 [`prompt-skill-refactor.md`](../stage4/remediation/prompt-skill-refactor.md)。
 
 - 提示词/技能生命周期与配置盘点：[`stage4/remediation/prompt-skill-lifecycle.md`](../stage4/remediation/prompt-skill-lifecycle.md)
+
+
+## D8 修订：AgentSpec / Session / Skill 执行位置（2026-12-14）
+
+- `AgentSpec` 由 Hub 组合（prompt/skills/runtime/model），通过 WSS 下发 Node；
+- Node 负责：
+  - spawn/resume runtime 进程；
+  - DSH_HOME、CLI 凭据、MCP 注入；
+  - native skills 物化；
+  - workspace cwd（默认 `~/.agent-groups-workspace/<agent-id>`）；
+  - session 本地持久化与 `lastAppliedSeq`；
+- Agent 进程可 idle 休眠，消息到达用同一 session id resume；
+- Hub 不读取 Node 文件；不保存 runtime transcript；
+- 失败/重连/reconcile：见 D8 §6/§7。

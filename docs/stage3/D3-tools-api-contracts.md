@@ -603,3 +603,21 @@ data: {"type":"message.created","ts":"...","data":{"roomId":"room_x","message":{
 - `POST /api/v1/projects {name,description?}`（boss）→ `{project}`；生成 `proj_*`、ensureProjectRepo、写 `project.create` 审计；与 leader MCP `project_create` 共用创建逻辑；
 - `PATCH /api/v1/settings` 接收 `onboarding:{completed}`、`autogit:{enabled}` 与 `prompts{roleLeader,roleNiuma}`；平台介绍不可配；config.toml 原子保存并 reload；
 - 首个 leader 仍用 `POST /api/v1/agents`（name 可空、`prompt` 字段），setup 不传 skills（后端默认 `default_selected`）。
+
+
+## 12. D8 增量：Nodes / Node placement API（2026-12-14，待实现）
+
+```text
+GET    /api/v1/nodes
+POST   /api/v1/nodes/join-token
+PATCH  /api/v1/nodes/{id}          rename
+DELETE /api/v1/nodes/{id}          revoke
+GET    /api/v1/nodes/{id}/capabilities
+GET    /api/v1/nodes/ws            Node daemon WSS
+```
+
+- `POST /agents` / `PATCH /agents/{id}/config` 增加 `nodeId`；
+- `GET /agents` 增加 `nodeId/nodeName/nodeStatus/processState/sessionState` 投影；
+- start 前必须校验 Node online/runtime；错误码 `NODE_OFFLINE/NODE_IMMUTABLE/WAKE_TIMEOUT/AGENT_NOT_RUNNING`；
+- `/meta` 不再代表全局机器能力；runtime/model 由选中 Node 能力决定；
+- settings 的 prompts 仍走原有接口；Nodes 不参与 prompts。

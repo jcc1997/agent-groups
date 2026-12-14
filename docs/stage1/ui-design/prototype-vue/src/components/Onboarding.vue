@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { generateAgentName } from '../lib/agentNames'
+import { defaultNode, isNodeUsable, nodeStatusMetaOf, nodes } from '../lib/nodes'
 
 const props = defineProps<{ onFinish: () => void }>()
 
@@ -9,14 +10,27 @@ const DEFAULT_PROMPT = '汇报先给结论、选择与风险；不确定时先�
 const step = ref(0)
 const totalSteps = 6
 
-const runtimes = [
-  { id: 'dsh', name: 'DSH', version: '0.2.2', label: '可用', state: 'on' },
-  { id: 'codex', name: 'Codex', version: '0.4.1', label: '可用', state: 'on' },
-  { id: 'claude', name: 'Claude Code', version: '2.1', label: '可用', state: 'on' },
-  { id: 'pi', name: 'Pi', version: '—', label: '未安装', state: 'off' },
-]
+const initialNode = defaultNode()
+const nodeId = ref(initialNode?.id ?? '')
+const selectedNode = computed(() => nodes.find((node) => node.id === nodeId.value) ?? null)
+const nodeUsable = computed(() => isNodeUsable(selectedNode.value ?? undefined))
+const nodeOnlineCount = computed(() => nodes.filter((node) => isNodeUsable(node)).length)
 
-const leaderRuntime = ref('dsh')
+/** Runtimes are detected per execution node, not per hub. */
+const runtimes = computed(() =>
+  (selectedNode.value?.runtimes ?? []).map((runtime) => ({
+    id: runtime.id,
+    name: runtime.name,
+    version: runtime.version,
+    label: '可用',
+    state: 'on',
+  })),
+)
+const leaderRuntime = ref(initialNode?.runtimes[0]?.id ?? '')
+
+watch(nodeId, () => {
+  leaderRuntime.value = runtimes.value[0]?.id ?? ''
+})
 const leaderPrompt = ref(DEFAULT_PROMPT)
 const leaderName = ref('')
 const leaderSlug = ref('')
@@ -70,8 +84,8 @@ const introSlides = [
 
 const intro = computed(() => step.value < introSlides.length)
 const current = computed(() => introSlides[Math.min(step.value, introSlides.length - 1)])
-const readyRuntimes = computed(() => runtimes.filter((runtime) => runtime.state === 'on'))
-const leaderAvailable = computed(() => !skippedLeader.value && readyRuntimes.value.length > 0)
+const readyRuntimes = computed(() => runtimes.value.filter((runtime) => runtime.state === 'on'))
+const leaderAvailable = computed(() => !skippedLeader.value && nodeUsable.value && readyRuntimes.value.length > 0)
 
 const stepLabel = computed(() => `${String(step.value + 1).padStart(2, '0')} / 0${totalSteps}`)
 const progress = computed(() => ((step.value + 1) / totalSteps) * 100)
@@ -134,11 +148,11 @@ function createLeaderAndContinue(): void {
         <main class="ob-main">
           <div class="kicker">{{ intro ? current.kicker : step === 4 ? '初始化' : '第一个项目' }}</div>
           <h1 v-if="intro" class="ob-title" v-html="current.title"></h1>
-          <h1 v-else-if="step === 4" class="ob-title compact">检测 runtime，<br />创建第一个 leader</h1>
+          <h1 v-else-if="step === 4" class="ob-title compact">选择执行节点，<br />创建第一个 leader</h1>
           <h1 v-else class="ob-title compact">创建第一个项目</h1>
           <p v-if="intro" class="ob-body">{{ current.body }}</p>
           <p v-else-if="step === 4" class="ob-body">
-            runtime 由你自行安装/登录，平台只负责检测和接入。首个 leader 只需要名称、prompt 和 runtime，其余配置使用默认值。
+            先选一台在线的执行节点，runtime 由你在节点上自行安装/登录，平台只负责检测和接入。首个 leader 只需要名称、prompt、runtime 和所在节点；启动后节点锁定，不能切换。
           </p>
           <p v-else class="ob-body">
             项目是需求、任务和知识库的容器。先建一个空项目也可以，之后随时可以补。
@@ -215,6 +229,10 @@ function createLeaderAndContinue(): void {
               </div>
             </div>
             <div class="ob-preview-meta">
+              <span>node</span>
+              <b>{{ selectedNode ? `${selectedNode.name} · ${nodeStatusMetaOf(selectedNode.status).label}` : '未接入节点' }}</b>
+            </div>
+            <div class="ob-preview-meta">
               <span>runtime</span>
               <b>{{ runtimes.find((item) => item.id === leaderRuntime)?.name || '未选择' }}</b>
             </div>
@@ -247,7 +265,28 @@ function createLeaderAndContinue(): void {
         <div v-if="step === 4" class="ob-setup">
           <div class="ob-setup-block">
             <div class="ob-setup-head">
-              <span class="kicker">runtime 检测</span>
+              <span class="kicker">执行节点</span>
+              <span class="ob-setup-meta">{{ nodeOnlineCount }} / {{ nodes.length }} 在线</span>
+            </div>
+            <label class="field ob-node-field">
+              <span class="field-label">leader 运行在</span>
+              <select v-model="nodeId" class="select">
+                <option v-for="node in nodes" :key="node.id" :value="node.id" :disabled="!isNodeUsable(node)">
+                  {{ node.name }}{{ node.host ? ' · 本机' : '' }} · {{ nodeStatusMetaOf(node.status).label }}
+                </option>
+              </select>
+            </label>
+            <p class="ob-node-guide">
+              需要更多算力？在目标机器执行一次
+              <code class="mono">ag node join --hub https://... --token &lt;token&gt; --name &lt;name&gt;</code>
+              即可接入新节点（token 在 设置 → 执行节点 生成）。工作区由节点 daemon 托管，不需要填代码目录。
+            </p>
+            <p v-if="!nodeUsable" class="ob-setup-warn">没有在线的执行节点：先在目标机器接入节点，或跳过 leader 稍后再创建。</p>
+          </div>
+
+          <div class="ob-setup-block">
+            <div class="ob-setup-head">
+              <span class="kicker">{{ selectedNode?.name || '节点' }} · runtime 检测</span>
               <span class="ob-setup-meta">
                 {{ readyRuntimes.length }} / {{ runtimes.length }} 可用
                 <button class="btn btn-quiet btn-sm ob-recheck" type="button" :disabled="checking" @click="recheck">{{ checking ? '检测中…' : '重新检测' }}</button>
@@ -284,7 +323,7 @@ function createLeaderAndContinue(): void {
               </label>
               <label class="field">
                 <span class="field-label">Runtime</span>
-                <select v-model="leaderRuntime" class="select" :disabled="readyRuntimes.length === 0">
+                <select v-model="leaderRuntime" class="select" :disabled="!nodeUsable || readyRuntimes.length === 0">
                   <option v-for="runtime in runtimes" :key="runtime.id" :value="runtime.id" :disabled="runtime.state === 'off'">
                     {{ runtime.name }}{{ runtime.state === 'on' ? ' · 可用' : ' · 未安装' }}
                   </option>
@@ -296,8 +335,8 @@ function createLeaderAndContinue(): void {
               <span class="field-label">Prompt</span>
               <textarea v-model="leaderPrompt" class="textarea" rows="4"></textarea>
             </label>
-            <p v-if="readyRuntimes.length === 0" class="ob-setup-warn">
-              没有可用的 runtime。请先安装并登录任一 runtime 后重新检测；也可以跳过 leader，先进入产品。
+            <p v-if="nodeUsable && readyRuntimes.length === 0" class="ob-setup-warn">
+              没有可用的 runtime。请在该节点安装并登录任一 runtime 后重新检测；也可以跳过 leader，先进入产品。
             </p>
           </div>
         </div>

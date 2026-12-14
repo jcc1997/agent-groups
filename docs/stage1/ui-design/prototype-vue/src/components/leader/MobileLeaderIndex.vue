@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Leader } from '../../types'
 import { hasUnreadMessage, leaderLastMessage, leaderPresence, leaderTag } from '../../lib/leader'
+import { nodeById, nodeStatusMetaOf } from '../../lib/nodes'
 import Avatar from '../ui/Avatar.vue'
 import ListRow from '../ui/ListRow.vue'
 import Tag from '../ui/Tag.vue'
@@ -10,6 +11,18 @@ const props = defineProps<{
   activeId?: string
   onSelect: (leader: Leader) => void
 }>()
+
+function nodeLabel(leader: Leader): string {
+  return nodeById(leader.nodeId)?.name ?? '未分配'
+}
+function nodeTone(leader: Leader): string {
+  const node = nodeById(leader.nodeId)
+  return node ? nodeStatusMetaOf(node.status).tone : 'muted'
+}
+function nodeTitle(leader: Leader): string {
+  const node = nodeById(leader.nodeId)
+  return node ? `执行节点：${node.name} · ${nodeStatusMetaOf(node.status).label}` : '执行节点：未分配'
+}
 </script>
 
 <template>
@@ -42,6 +55,8 @@ const props = defineProps<{
           <span class="leader-slug mono">{{ item.slug }}</span>
           <span class="leader-sep" aria-hidden="true">·</span>
           <span class="leader-runtime mono">{{ item.runtime }}</span>
+          <span class="leader-sep" aria-hidden="true">·</span>
+          <span class="leader-node mono" :class="'tone-' + nodeTone(item)" :title="nodeTitle(item)">{{ nodeLabel(item) }}</span>
         </span>
         <span class="leader-desc" :title="leaderLastMessage(item)">{{ leaderLastMessage(item) }}</span>
       </span>

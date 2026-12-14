@@ -45,3 +45,5 @@ npm run dev
 | 系统设置 | 访问/runtime/Agents 列表/**Skills 仓库（列表+搜索+详情编辑）**/外观/原型/数据目录/git 版本管理/关于 |
 | 需求决议白板 | 多页切换、块渲染、左侧 gutter 整行拖拽排序、复制节点引用、会议讨论 @ 白板节点 |
 | 手机 | 同一套功能，底部 tab + 单列 |
+
+- 异地部署相关原型：设置 → 执行节点（Node 列表/添加/join 命令/状态）、创建 leader 的 Node 选择、Setup 05 选择执行机、niuma 默认 leader Node。实现见 `ui-design/prototype-vue/`。

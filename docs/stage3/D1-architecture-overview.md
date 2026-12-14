@@ -9,6 +9,7 @@
 - v0.3 修订（boss review）：取消**通用 job 概念**，但保留 **sync / async 工具**（async = `image_build`、`container_exec`，返回领域句柄，状态用 `image_list` / `container_logs` 查）；容器/镜像能力保留；repo 类工具（tree/log/read/search/diff/merge）**全部移出 v1**（原生 git 覆盖，boss 不看 diff）。
 - v0.4 修订（boss review）：恢复 agent inbox（`notices`）——平台→agent 跨房间通知通道，不占房间 seq/水位，delivery 合并推送；`notice_to_boss` 仍合并为 `room_say` 知会卡。补充 §3.4 领域关系图（只列领域清单 + 直接关系）。
 - v0.5 修订（boss 2026-12-09）：进程统一为 **hub 进程 + agent 进程** 两类；取消 adapter 子进程与 `agent-groups adapter` 子命令（协议 driver 在 hub 内，见 D2 v0.3 §1.1.1）。
+- **v0.6 修订（2026-12-14，D8）**：新增 **Node 进程（ag-node）**；Hub 只做控制面，runtime manager/进程在 Node。进程统一为 **hub + node + agent**。D8 为本篇的增量设计；未实现前以 D8 为目标态。
 
 ## 1. 设计原则
 
@@ -209,13 +210,13 @@ graph TD
 | 端口 | 所属 | 说明 | 实现位置 |
 |---|---|---|---|
 | `*Repository` | 各领域 | 领域数据持久化 | `internal/infra/sqlite` |
-| `RuntimePort` | agents | spawn/resume/send/steer/cancel/events | `internal/runtime`（含 4 个 adapter） |
-| `RuntimeDetector` | agents/system | 检测 4 种 runtime 安装/版本 | `internal/infra/runtime` |
+| `RuntimePort` | agents | spawn/resume/send/steer/cancel/events | **Node 侧** `internal/runtime`（D8 后从 Hub 移出） |
+| `RuntimeDetector` | agents/system | 检测 4 种 runtime 安装/版本 | **Node 侧**（D8；Hub 通过 Node 能力上报） |
 | `EventBus` | platform | 领域事件发布/订阅（进程内 + 持久化 outbox 可选） | `internal/platform/bus` |
 | `ToolExecutor` | system/app | 平台工具的统一执行入口（4 runtime 均经 MCP 调用） | `internal/app/tools` |
 | `GitCommitter` | system | 自动 git 提交（防抖、ignore、checkpoint） | `internal/infra/autogit` |
 | `Tracer/Meter/Logger` | platform | 本地 OTel + 结构化日志 | `internal/platform/obs` |
-| `ProcessSupervisor` | runtime | 子进程拉起/回收/孤儿清理 | `internal/infra/proc` |
+| `ProcessSupervisor` | runtime | 子进程拉起/回收/孤儿清理 | **Node 侧**（D8） |
 | `FileStore` | knowledge/whiteboard | 知识库/白板文件读写 | `internal/infra/files` |
 
 ## 5. 进程模型与生命周期
@@ -402,3 +403,29 @@ sequenceDiagram
 - [ ] 版本/兼容策略是否接受；
 - [ ] 工具面收敛（无通用 job/artifact/approval/bash 工具；工具分 sync/async，async 仅 image_build/container_exec；审批/知会=消息卡；`room_say` 批量）是否接受；
 - [ ] 第 9 节未决点逐条给结论。
+
+
+## D8 增量：Hub / Node / Agent（2026-12-14）
+
+D8 将原“hub 进程 + agent 进程”扩展为：
+
+```text
+Hub 进程（控制面）
+  ├─ Web/API/SQLite/MCP/SSE
+  ├─ agent 身份/config/prompt/skills
+  └─ NodeBroker（WSS）
+        │
+Node 进程（执行面，每台机器一个）
+  ├─ Node registry/heartbeat/capabilities
+  ├─ runtime manager + 4 adapters
+  ├─ agent 进程/session/DSH_HOME
+  └─ workspace root
+        │
+Agent 进程（dsh/codex/claude/pi 本体）
+```
+
+- Hub 不再直接 spawn/driver runtime；
+- Node 全出站 WSS；
+- agent 仍长期身份，runtime session 在 Node 持久化，可 idle 休眠；
+- 所有 agent 协作只经 Hub；
+- 详细设计：[D8](D8-hub-node-execution.md)。

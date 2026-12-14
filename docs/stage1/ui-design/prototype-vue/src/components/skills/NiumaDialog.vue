@@ -1,20 +1,69 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { NiumaMember } from '../../lib/skills'
 import { skillRepo } from '../../lib/skills'
+import {
+  defaultNode,
+  isNodeUsable,
+  nodeById,
+  nodeStatusMetaOf,
+  nodes,
+} from '../../lib/nodes'
 import Button from '../ui/Button.vue'
 
 const props = defineProps<{
   mode: 'create' | 'edit'
   member: NiumaMember | null
+  leaderNodeId?: string
+  leaderRuntime?: string
+  leaderModel?: string
+  leaderName?: string
   onClose: () => void
-  onSubmit: (value: { name: string; prompt: string; skills: string[] }) => void
+  onSubmit: (value: { name: string; prompt: string; skills: string[]; nodeId?: string; runtime?: string; model?: string }) => void
 }>()
 
 const name = ref(props.member?.name ?? '')
 const prompt = ref(props.member?.prompt ?? '')
 const query = ref('')
 const selected = ref<string[]>([...(props.member?.skills ?? [])])
+
+/** Node is bound when the niuma is created and locked once it has started. */
+const initialNodeId = props.member?.nodeId ?? props.leaderNodeId ?? defaultNode()?.id ?? ''
+const nodeId = ref(initialNodeId)
+const nodeLocked = computed(() => props.mode === 'edit')
+const currentNode = computed(() => nodeById(nodeId.value))
+const nodeUsable = computed(() => isNodeUsable(currentNode.value))
+const nodeRuntimeList = computed(() => currentNode.value?.runtimes ?? [])
+
+const initialRuntimeName = (() => {
+  const wanted = props.member?.runtime ?? props.leaderRuntime
+  const match = nodeRuntimeList.value.find((item) => item.name === wanted)
+  return (match ?? nodeRuntimeList.value[0])?.name ?? ''
+})()
+const runtimeName = ref(initialRuntimeName)
+const selectedRuntime = computed(
+  () => nodeRuntimeList.value.find((item) => item.name === runtimeName.value) ?? nodeRuntimeList.value[0],
+)
+const modelOptions = computed(() => selectedRuntime.value?.models ?? ['runtime 默认'])
+const model = ref(props.member?.model ?? props.leaderModel ?? modelOptions.value[0] ?? 'runtime 默认')
+
+watch(nodeId, () => {
+  const first = nodeRuntimeList.value[0]
+  runtimeName.value = first?.name ?? ''
+  model.value = first?.models[0] ?? 'runtime 默认'
+})
+watch(runtimeName, () => {
+  model.value = modelOptions.value[0] ?? 'runtime 默认'
+})
+
+const nodeHint = computed(() => {
+  const node = currentNode.value
+  if (!node) return '还没有可用节点；先到 设置 → 执行节点 接入。'
+  if (props.mode === 'edit') return 'agent 已启动：节点锁定，不能切换；休眠 / 唤醒不改变绑定。'
+  if (!nodeUsable.value) return `${nodeStatusMetaOf(node.status).label}：niuma 会先休眠，节点恢复后自动唤醒。`
+  if (node.id === props.leaderNodeId && props.leaderName) return `默认沿用 leader（${props.leaderName}）的节点；也可以选其它在线节点。`
+  return '可以选用其它在线节点；启动后节点锁定。'
+})
 
 const visible = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -32,7 +81,14 @@ function toggle(id: string) {
 
 function submit() {
   if (!name.value.trim() || !prompt.value.trim()) return
-  props.onSubmit({ name: name.value.trim(), prompt: prompt.value.trim(), skills: [...selected.value] })
+  props.onSubmit({
+    name: name.value.trim(),
+    prompt: prompt.value.trim(),
+    skills: [...selected.value],
+    nodeId: nodeId.value,
+    runtime: selectedRuntime.value?.name,
+    model: model.value,
+  })
 }
 </script>
 
@@ -51,6 +107,40 @@ function submit() {
         <span class="field-label">名字</span>
         <input v-model="name" class="input" placeholder="例如：阿岚" autofocus />
       </label>
+
+      <label class="field">
+        <span class="field-label">执行节点</span>
+        <select v-model="nodeId" class="select" :disabled="nodeLocked">
+          <option
+            v-for="node in nodes"
+            :key="node.id"
+            :value="node.id"
+            :disabled="!nodeLocked && !isNodeUsable(node)"
+          >
+            {{ node.name }}{{ node.host ? ' · 本机' : '' }} · {{ nodeStatusMetaOf(node.status).label }}
+          </option>
+        </select>
+        <span class="ui-field__hint node-hint" :class="{ 'node-hint-warn': !nodeUsable }">
+          <span v-if="nodeLocked" class="node-lock-glyph" aria-hidden="true">🔒</span>{{ nodeHint }}
+        </span>
+      </label>
+
+      <div class="niuma-runtime-grid">
+        <label class="field">
+          <span class="field-label">Runtime</span>
+          <select v-model="runtimeName" class="select" :disabled="nodeLocked || !nodeRuntimeList.length">
+            <option v-for="item in nodeRuntimeList" :key="item.id" :value="item.name">
+              {{ item.name }} · {{ item.version }}
+            </option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="field-label">模型</span>
+          <select v-model="model" class="select" :disabled="nodeLocked || !selectedRuntime">
+            <option v-for="item in modelOptions" :key="item" :value="item">{{ item }}</option>
+          </select>
+        </label>
+      </div>
 
       <label class="field">
         <span class="field-label">专属 prompt</span>

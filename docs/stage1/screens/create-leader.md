@@ -22,7 +22,8 @@ boss 创建一个新的 AI 管理者，并完成必要的运行配置；不是�
 |---|---|---|---|
 | 名字 | 否 | 文本 | 展示名（如 `Brave Otter`）；留空由系统从 slug 派生；可改 |
 | slug / id | 自动 | 文本 | 系统生成的唯一标识（如 `brave-otter`），不可改；用于 URL/API/目录 |
-| runtime | 是 | 选择 | DSH / Codex / Claude Code / Pi；不可用的 runtime 禁用 |
+| 执行节点 | 是 | 选择 | 先选 Node；只有一个在线 Node 时默认选中 |
+| runtime | 是 | 选择 | 只能是所选 Node 上可用的 runtime |
 | 模型 | 否 | 选择 | 该 runtime 下可用模型；默认「runtime 默认」 |
 | 专属 prompt | 否 | 文本 | 写给该 leader 的偏好/汇报方式；创建时预填默认提示，可编辑 |
 | 默认项目 | 否 | 选择 | 该 leader 的首个项目；可空 |
@@ -37,7 +38,7 @@ boss 创建一个新的 AI 管理者，并完成必要的运行配置；不是�
 
 ```
 创建 leader
-├─ 基本信息：名字、runtime、模型
+├─ 基本信息：名字、执行节点、runtime、模型
 ├─ 工作方式：默认项目、最多下属数、工作语言
 ├─ Skills：默认选中项 + 可增删（来自统一仓库）
 ├─ 权限：创建 niuma、越界审批
@@ -74,7 +75,7 @@ boss 创建一个新的 AI 管理者，并完成必要的运行配置；不是�
 
 ## 验收标准
 
-- 能配置 runtime/模型/专属 prompt/权限；
+- 能配置执行节点/runtime/模型/专属 prompt/权限；
 - 不可用 runtime 不可选；
 - 创建后出现在 leader 列表；
 - 手机可用。

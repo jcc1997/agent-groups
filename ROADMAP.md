@@ -1,7 +1,7 @@
 # Agent Groups Roadmap
 
 - 状态：执行中 · 逐 stage 推进
-- 更新：2026-12-07
+- 更新：2026-12-14
 - 原则：MVP 只产出认知，不产出产品；每个 stage 完成并经确认后才进入下一个。
 
 ## 总览
@@ -10,36 +10,40 @@
 |---|---|---|---|
 | 0 | MVP 收口 | ✅ 已完成（2026-11-27） | `mvp/`（冻结） |
 | 1 | 产品定义 | ✅ 已完成（2026-12-04，boss 验收） | `docs/stage1/` |
-| 2 | 架构与选型 | ✅ 已完成（2026-12-07，ADR 全部定稿） | `docs/stage2/` |
-| 3 | 技术方案与工程架构设计 | ✅ 已完成（2026-12-09，boss 确认 D7） | `docs/stage3/` |
-| 4 | 按里程碑重建 | 🔧 **整改完成（2026-12-10）+ Skills v2 + agent slug 命名（2026-12-12），待 boss review**：review 缺项已按 gap register 补齐；E2E 20 用例绿 + Claude/Codex/Docker 真机 PASS；DSH/Pi 凭据外部阻塞 | 代码仓库根目录（`cmd/` `internal/` `web/` …） |
-| 5 | 真实使用与发布 | 未开始 | — |
+| 2 | 架构与选型 | 🔁 **2026-12-14 重新打开**：ADR-0011 + S4/S5 待执行（原 ADR-0001–0010 已定） | `docs/stage2/` |
+| 3 | 技术方案与工程架构设计 | 🔁 **2026-12-14 重新打开**：新增 D8，待评审（D1–D7 已确认） | `docs/stage3/` |
+| 4 | 按里程碑重建 | 🔧 **M0–M5 完成（2026-12-10/12）+ Skills v2 + 提示词 4 层；M6 分布式执行待启动（2026-12-14）**；M0–M5 E2E 21 用例绿 | 代码仓库根目录（`cmd/` `internal/` `web/` …） |
+| 5 | 真实使用与发布 | 未开始（依赖 Stage4 M0–M6） | — |
 
 ## 当前 Handoff（Stage 4 → Stage 5）
 
 ### 你在哪
 
 - Stage 1 已验收，Vue 原型冻结，不再改交互；
-- **Stage 2 已完成（2026-12-07）**：ADR-0001–0010 全部定稿并经 boss 确认；S1（单二进制/内存）、S2（4 runtime adapter 真机矩阵）证据在 `docs/stage2/spikes/`；
-- **Stage 3 已完成（2026-12-09）**：D1–D7 全部确认（架构 / runtime / 工具面 / 存储 / 观测 / 测试 / 汇总评审）。
-- **Stage 4 整改完成（2026-12-10），2026-12-12 追加 Skills v2 + agent slug 命名，待 boss review**：按 [`docs/stage4/remediation/gap-register.md`](docs/stage4/remediation/gap-register.md) 补齐 D1–D6 缺项（团队/workspace/工具面/硬化/观测/测试门禁）；Skills v2 落地（DB v4 仓库 + HTTP/MCP + 选择/热更 + 前端）；agent id 改为 slug（`brave-otter`）+ 展示名（`Brave Otter`）；E2E 20 用例绿 + Claude/Codex/Docker 真机 PASS；review 材料已更新（`docs/stage4/review/`）。外部阻塞：DSH provider 凭据、Pi CLI/凭据；远端 CI 未接入（本地 `make check`/`make e2e`）。
+- **Stage 2 原 ADR-0001–0010 已定（2026-12-07）；2026-12-14 因 M6 重新打开**：新增 ADR-0011 + S4/S5，待执行；S1/S2 证据在 `docs/stage2/spikes/`；
+- **Stage 3 D1–D7 已确认（2026-12-09）；2026-12-14 因 M6 重新打开**：新增 D8（Hub–Node），待 S4/S5 + D8 评审。
+- **Stage 4 M0–M5 完成（2026-12-10/12），2026-12-14 新增 M6 异地部署/多执行节点**：Skills v2、提示词 4 层、slug/name、UI E2E 21 用例绿；M6 需要重新打开 Stage1–4（产品需求/ADR/D8/M6），完成前 Stage4 不关闭。详见 [CR-001](docs/changes/CR-001-distributed-execution.md)。
 
 ### 先读什么
 
 1. 本文件；
 2. 使用与运维：[`docs/guide/operator.md`](docs/guide/operator.md)、[`docs/guide/boss-usage.md`](docs/guide/boss-usage.md)、[`docs/guide/troubleshooting.md`](docs/guide/troubleshooting.md)；
-3. [`docs/stage3/README.md`](docs/stage3/README.md)（设计 D1–D7）；
+3. [`docs/stage3/README.md`](docs/stage3/README.md)（设计 D1–D8）；
 4. [`docs/stage2/decisions/README.md`](docs/stage2/decisions/README.md)（已定 ADR）；
 5. 需要 MVP 证据时读 [`mvp/README.md`](mvp/README.md) 和 [`mvp/docs/mvp-final/decisions/MVP-BASELINE.md`](mvp/docs/mvp-final/decisions/MVP-BASELINE.md)。
 
 - **代码 review 材料（2026-12-10）**：`docs/stage4/review/` 23 篇（结构/架构/构建/共享底座 + 9 domain + 8 flow + 文档与测试），对应提交 `beedc49`；包含设计 vs 实现偏差与全部已知问题。
 
-### 下一步（Stage 5）
+### 下一步（Stage 4 M6 → Stage 5）
 
-- Stage 4 已完成（M0–M5，2026-12-09）：`docs/stage4/README.md`；`make build` 产出单二进制，运行后浏览器访问即可使用（fake runtime 可跑通全流程）。
+- **2026-12-14 变更 CR-001**：异地部署/多执行节点；文档拆入 Stage1 25 + ADR-0011 + D8 + M6；详见 [`docs/changes/CR-001-distributed-execution.md`](docs/changes/CR-001-distributed-execution.md)；
+- 先完成 S4（Node transport）/S5（session sleep-resume）spike，再评审 D8；
+- M6 完成前 Stage 4 不关闭，Stage 5 不开始。
+
+- Stage 4 M0–M5 已完成；M6 按 [`docs/stage4/M6-distributed-execution.md`](docs/stage4/M6-distributed-execution.md) 执行；完成后才进入 Stage 5。
 - Stage 5：真实使用与发布——用真实 runtime/模型跑真实工作；补 Pi 真机凭据 smoke；对外前补签名/公证/分发渠道/升级演练/nightly（D5/D6 延后清单）；
-- 完成标准：PR 单元测试绿 + main E2E E1–E10 全绿 = ready to use；4 runtime 真机 smoke 里程碑手工跑；
-- 设计依据：[`docs/stage3/README.md`](docs/stage3/README.md)（D1–D7 已确认）+ [`docs/stage2/decisions/README.md`](docs/stage2/decisions/README.md)（ADR-0001–0010 已定）。
+- 完成标准：PR 单元测试绿 + 现有 UI E2E 回归绿 + M6 分布式 flow（Node/放置/休眠/replay/重启）绿；4 runtime 真机 smoke 里程碑手工跑；
+- 设计依据：[`docs/stage3/README.md`](docs/stage3/README.md)（D1–D7 已确认；D8 待评审）+ [`docs/stage2/decisions/README.md`](docs/stage2/decisions/README.md)（ADR-0001–0011）。
 
 ### 决策日志（Stage 2）
 
@@ -52,6 +56,8 @@
 - 2026-12-07：ADR-0006 不做桌面壳；ADR-0007 方案 A（单二进制+安装脚本）；ADR-0008 token-only；ADR-0010 改为自动 git 保存整个数据目录，无手动备份（取代 Stage 1 的 C1 开关/C4 backup 命令）。
 
 ### 决策日志（Stage 3）
+
+- 2026-12-14：**Stage 1–4 重新打开（CR-001）**：Hub 纯控制面 + ag-node 执行面；agent 选 Node；niuma 默认 leader Node；runtime session 跨进程 resume；idle 休眠；delivery seq/checkpoint replay；所有 agent 只经 Hub；代码来源不属于 AG；不做 Stage4 兼容。
 
 - 2026-12-07：D1–D4 设计评审通过（D1/D2 已确认；D3/D4 按 boss review 修订）：
   - 工具面收敛：取消**通用 job 概念**（保留 sync/async 工具；async 仅 `image_build`/`container_exec`，返回领域句柄，状态用 `image_list`/`container_logs` 查）；取消 artifact 工具（大输出 = agent cwd 下 tmp 目录、runtime 原生工具读）；

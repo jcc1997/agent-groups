@@ -15,7 +15,7 @@ const props = defineProps<{
   mobile: boolean
   onNavigate: (path: string) => void
   onDecide: (id: string, status: 'approved' | 'rejected') => void
-  onCreateLeader: (value: { name: string; runtime: string }) => void
+  onCreateLeader: (value: { name: string; runtime: string; model?: string; nodeId?: string }) => void
   onCreateProject: (value: { name: string }) => void
   notificationPermission: NotificationPermissionState
   onRequestNotifications: () => void

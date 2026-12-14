@@ -32,6 +32,7 @@ Leader 配置：林 leader
 | 字段 | 说明 |
 |---|---|
 | 名字 | 显示名 |
+| 执行节点 | leader 所在的 Node；启动后只读 |
 | runtime | DSH / Codex / Claude Code / Pi |
 | 模型 | runtime 下可选；默认「runtime 默认」 |
 | 默认项目 | 可空 |
@@ -113,7 +114,7 @@ Leader 配置：林 leader
 
 ## 验收标准
 
-- 能改 runtime/模型/专属 prompt/skills/权限；
+- 能改 runtime/模型/专属 prompt/skills/权限；执行节点在启动前可选，启动后只读；
 - 平台介绍只读；角色通用职责只能全局编辑，不在 leader 页直接改；
 - 不再出现角色模板字段；
 - 有未保存提示；

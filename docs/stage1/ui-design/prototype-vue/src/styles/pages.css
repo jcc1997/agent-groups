@@ -199,3 +199,9 @@
   .leader-config .split-page { display: block; }
   .leader-config .settings-index { display: none; }
 }
+
+@layer pages {
+  .leader-config .config-node-field {
+    grid-column: 1 / -1;
+  }
+}

@@ -15,6 +15,7 @@ import RouteContent from './components/RouteContent.vue'
 import SearchOverlay from './components/SearchOverlay.vue'
 import { getNotificationPermission, notifyNewMessage, requestNotificationPermission, type NotificationPermissionState } from './lib/browserNotifications'
 import { agentSkills, defaultSkillIds } from './lib/skills'
+import { defaultNode } from './lib/nodes'
 
 const params = new URLSearchParams(location.search)
 // Base entry always shows the gate. Deep links for review/diff can pass ?token=demo-token.
@@ -170,10 +171,19 @@ function onEnter(value: string) {
 function toggleTheme() {
   toggleDark()
 }
-function createLeader(value: { name: string; runtime: string; skills?: string[] }) {
+function createLeader(value: { name: string; runtime: string; model?: string; nodeId?: string; skills?: string[] }) {
   const id = `l${Date.now()}`
   const slug = generateAgentName().slug
-  leaders.value.push({ id, slug, name: value.name, runtime: value.runtime, status: 'idle', messages: [] })
+  leaders.value.push({
+    id,
+    slug,
+    name: value.name,
+    runtime: value.runtime,
+    model: value.model,
+    nodeId: value.nodeId ?? defaultNode()?.id,
+    status: 'idle',
+    messages: [],
+  })
   agentSkills[id] = [...(value.skills ?? defaultSkillIds())]
   meetingStates[id] = { pageId: 'p1', messages: [...meetingMessages], draft: '', chatOpen: false }
   go(routePath({ name: 'leader', leaderId: id, room: 'direct' }))

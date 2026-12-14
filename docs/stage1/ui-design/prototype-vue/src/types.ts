@@ -104,6 +104,10 @@ export interface Leader {
   slug: string
   name: string
   runtime: string
+  /** Execution node the leader process runs on; locked after start. */
+  nodeId?: string
+  /** Model selected for the leader on that node. */
+  model?: string
   status: 'busy' | 'idle' | 'stalled'
   pending?: { type: 'meeting' | 'acceptance'; title: string; summary: string }
   messages: Message[]

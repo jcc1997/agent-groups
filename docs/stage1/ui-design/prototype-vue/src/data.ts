@@ -6,6 +6,8 @@ export const leaders: Leader[] = [
     slug: 'brave-otter',
     name: '林 leader',
     runtime: 'DSH',
+    nodeId: 'node-mac-laptop',
+    model: 'deepseek-v4.1-flash',
     status: 'busy',
     pending: { type: 'meeting', title: '支付对账跨零点范围', summary: '需要你定：这一轮是否包含跨零点对账' },
     messages: [
@@ -22,6 +24,8 @@ export const leaders: Leader[] = [
     slug: 'calm-panda',
     name: '周 leader',
     runtime: 'Codex',
+    nodeId: 'node-linux-box',
+    model: 'runtime 默认',
     status: 'busy',
     messages: [
       {
@@ -40,6 +44,8 @@ export const leaders: Leader[] = [
     slug: 'quiet-heron',
     name: '陈 leader',
     runtime: 'Claude Code',
+    nodeId: 'node-mac-laptop',
+    model: 'claude-sonnet-4.6',
     status: 'idle',
     pending: { type: 'acceptance', title: 'R2：每月预算 + 月报', summary: '已自验，等待你验收' },
     messages: [
@@ -51,6 +57,8 @@ export const leaders: Leader[] = [
     slug: 'sunny-fox',
     name: '赵 leader',
     runtime: 'Pi',
+    nodeId: 'node-remote-lab',
+    model: 'runtime 默认',
     status: 'idle',
     messages: [
       {

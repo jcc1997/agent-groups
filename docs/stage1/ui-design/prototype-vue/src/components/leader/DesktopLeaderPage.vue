@@ -27,7 +27,7 @@ const props = defineProps<{
   meetingStates: Record<string, MeetingState>
   onNavigate: (path: string) => void
   onDecide: (id: string, status: 'approved' | 'rejected') => void
-  onCreateLeader: (value: { name: string; runtime: string }) => void
+  onCreateLeader: (value: { name: string; runtime: string; model?: string; nodeId?: string }) => void
 }>()
 
 const routeLeaderId = props.route.name === 'leader' || props.route.name === 'leader-config' ? props.route.leaderId : ''
@@ -197,6 +197,9 @@ function handleThreadToggle(message: Message, open: boolean) {
             v-if="isConfig"
             :leader-id="leader.id"
             :leader-name="leader.name"
+            :leader-runtime="leader.runtime"
+            :leader-model="leader.model"
+            :leader-node-id="leader.nodeId"
             :on-back="backToDirect"
           />
 

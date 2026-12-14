@@ -563,3 +563,247 @@
 .prompt-layer { border: 1px solid var(--hair); border-radius: 6px; padding: var(--space-3) var(--space-3-5); background: var(--sheet-2); }
 .prompt-layer-head { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-1-5); font-size: 12px; font-weight: 600; }
 .prompt-layer p { margin: 0; color: var(--ink-2); font-size: 12px; line-height: 1.7; }
+
+/* ---------------- execution nodes ---------------- */
+.settings-page .node-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin: var(--space-1) 0 var(--space-3);
+}
+.settings-page .node-toolbar-meta {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.settings-page .node-hub {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--ink-2);
+  letter-spacing: 0.01em;
+}
+.settings-page .node-toolbar-count {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.settings-page .node-table {
+  display: grid;
+  gap: var(--space-2);
+}
+.settings-page .node-row {
+  display: grid;
+  gap: var(--space-1-5);
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  background: var(--sheet);
+  padding: var(--space-2-75) var(--space-3) var(--space-3);
+}
+.settings-page .node-row.tone-bad {
+  border-style: dashed;
+}
+.settings-page .node-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  flex-wrap: wrap;
+}
+.settings-page .node-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.settings-page .node-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.settings-page .node-heartbeat {
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+.settings-page .node-row-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.settings-page .node-row-meta {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-4);
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--ink-2);
+}
+.settings-page .node-meta-k {
+  margin-right: var(--space-1-5);
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+.settings-page .node-meta-note {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.settings-page .node-row-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--ink-2);
+}
+.settings-page .node-runtime-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.settings-page .node-runtime-chip {
+  border: 1px solid var(--hair);
+  border-radius: 3px;
+  background: var(--sheet-2);
+  padding: var(--space-0-25) var(--space-1-5);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--ink-2);
+}
+.settings-page .node-config-value {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--ink-2);
+  letter-spacing: 0.01em;
+}
+.settings-page .node-config-sep {
+  color: var(--hair-strong);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+.settings-page .node-legend {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  flex-wrap: wrap;
+  margin-top: var(--space-3);
+  padding-top: var(--space-2-5);
+  border-top: 1px dashed var(--hair);
+  font-size: 10px;
+  color: var(--muted);
+}
+.settings-page .node-legend-label {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.settings-page .node-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-25);
+  cursor: default;
+}
+.settings-page .node-legend-item .dot {
+  background: currentColor;
+}
+.settings-page .node-legend-item.tone-ok { color: var(--green); }
+.settings-page .node-legend-item.tone-warn { color: var(--amber); }
+.settings-page .node-legend-item.tone-muted { color: var(--muted); }
+.settings-page .node-legend-item.tone-bad { color: var(--red); }
+.settings-page .node-tombstone {
+  margin-top: var(--space-2);
+  font-size: 10px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+/* add-node dialog (rendered under .settings-page) */
+.settings-page .node-join-dialog {
+  width: min(560px, 100%);
+  max-height: calc(100vh - var(--space-8));
+  overflow: auto;
+}
+.settings-page .node-join-desc {
+  font-size: 12px;
+  line-height: 1.75;
+  color: var(--muted);
+}
+.settings-page .node-join-field {
+  display: grid;
+  gap: var(--space-1-5);
+}
+.settings-page .node-join-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.settings-page .node-join-meta {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.settings-page .node-command {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  background: var(--sheet-2);
+  padding: var(--space-1-75) var(--space-2) var(--space-1-75) var(--space-2-5);
+}
+.settings-page .node-command code {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--ink-2);
+}
+.settings-page .node-command .btn {
+  flex: 0 0 auto;
+}
+.settings-page .node-join-footnote {
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.settings-page .node-join-footnote code {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--ink-2);
+}
+.settings-page .node-join-status {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  background: var(--sheet-2);
+  padding: var(--space-2) var(--space-2-5);
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+.settings-page .node-join-status .dot {
+  flex: 0 0 auto;
+  margin-top: var(--space-1-75);
+  background: currentColor;
+}
+.settings-page .node-join-status.pending {
+  color: var(--amber);
+  border-color: var(--hair-strong);
+}
+.settings-page .node-join-status.online {
+  color: var(--green);
+  border-color: var(--hair-strong);
+}

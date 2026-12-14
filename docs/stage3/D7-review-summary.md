@@ -272,3 +272,13 @@ sequenceDiagram
 
 - D1–D6 已逐份确认；本篇为汇总；
 - 建议：boss 浏览本篇 + 需要时回看对应 D 文档；确认 §10 的四项输入后，Stage 3 结束，进入 Stage 4（M0 起步）。
+
+
+## D8 增量：异地部署评审入口（2026-12-14）
+
+- 需求：[Stage1 25](../../stage1/25-distributed-execution.md)
+- 决策：[ADR-0011](../stage2/decisions/ADR-0011-hub-node-execution.md)
+- 技术设计：[D8](D8-hub-node-execution.md)
+- Stage4 实施：[M6](../stage4/M6-distributed-execution.md)
+- 测试：[D6 D8 增量](D6-testing-ci-frontend.md) / [M6 flow 验收](../stage4/M6-distributed-execution.md)
+- 结论：Hub 控制面 + ag-node 执行面；所有 agent 只经 Hub 协作；不做 repo/workspace 管理；不做旧版兼容；agent 进程可 idle 休眠但 runtime session 持久。

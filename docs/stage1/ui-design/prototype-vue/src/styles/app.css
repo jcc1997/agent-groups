@@ -1663,3 +1663,28 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .leader-subline .leader-slug { min-width: 0; }
 
 .leader-sep { color: var(--hair-strong); font-family: var(--mono); font-size: 8.5px; }
+
+/* Execution node label in the leader list meta line. */
+.leader-node { font-family: var(--mono); font-size: 8.5px; color: var(--muted); white-space: nowrap; }
+.leader-node.tone-ok { color: var(--ink-2); }
+.leader-node.tone-warn { color: var(--amber); }
+.leader-node.tone-bad { color: var(--red); }
+.leader-node.tone-muted { color: var(--muted); }
+
+/* Onboarding step 05: pick / connect an execution node before runtime. */
+.ob-setup .ob-node-field { gap: var(--space-1-5); margin-top: var(--space-2); }
+.ob-node-guide {
+  margin-top: var(--space-2);
+  font-size: 10.5px;
+  line-height: 1.75;
+  color: var(--muted);
+}
+.ob-node-guide code {
+  padding: var(--space-0-25) var(--space-1);
+  border: 1px solid var(--hair);
+  border-radius: 3px;
+  background: var(--sheet-2);
+  font-size: 9.5px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}

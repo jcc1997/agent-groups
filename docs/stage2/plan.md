@@ -1,7 +1,7 @@
 # Stage 2 架构与选型计划
 
 - 日期：2026-12-04
-- 状态：启动
+- 状态：**2026-12-14 重新打开**（原 ADR-0001–0010 已定；新增 ADR-0011 + S4/S5）
 - 上游：Stage 1 已验收（`../stage1/acceptance.md`）
 - 原则：只做 ADR + spike，不写产品功能；重要结论落档后才能进入 Stage 3
 
@@ -27,6 +27,7 @@ docs/stage2/decisions/
   ADR-0008-permissions-security.md
   ADR-0009-cost-control.md
   ADR-0010-data-directory-backup-migration.md
+  ADR-0011-hub-node-execution.md
 ```
 
 ## 优先级与顺序
@@ -60,6 +61,7 @@ docs/stage2/decisions/
 ## 出口
 
 - ADR-0001/0002/0003/0004/0006/0007 有明确结论或 spike 证据；
+- **ADR-0011** + S4（Node transport）/S5（session sleep-resume）通过；
 - 关键 spike 可复现、记录命令与结果；
 - 更新 `ROADMAP.md` 决策日志；
 - 经 boss 确认后进入 Stage 3 工程底座。
@@ -73,4 +75,5 @@ docs/stage2/decisions/
 - [x] S2 spike（统一 adapter 契约 + 4 runtime × 最便宜模型真机；见 [`spikes/S2-adapter-matrix.md`](spikes/S2-adapter-matrix.md)）；
 - [ ] S3 spike（安装 / 升级 / 数据）；
 - [x] 结论落档（ADR-0001–0010 全部已定，2026-12-07）；
+- [ ] **Stage 2 重新打开（2026-12-14）**：ADR-0011 Hub–Node 分布式执行方向已定；S4（Node transport）、S5（session sleep/resume）待执行；通过后才重新关闭 Stage 2。
 - [x] boss 评审（2026-12-07，ADR 完成）。

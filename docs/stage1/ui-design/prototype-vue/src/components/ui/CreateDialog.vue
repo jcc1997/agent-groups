@@ -1,17 +1,49 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { defaultSkillIds, skillRepo } from '../../lib/skills'
+import {
+  defaultNode,
+  isNodeUsable,
+  nodeStatusMeta,
+  nodes,
+  runtimeById,
+} from '../../lib/nodes'
 import Button from './Button.vue'
 
 const props = defineProps<{
   kind: 'leader' | 'project'
   onClose: () => void
-  onSubmit: (value: { name: string; runtime: string; skills: string[] }) => void
+  onSubmit: (value: { name: string; runtime: string; model?: string; nodeId?: string; skills: string[] }) => void
 }>()
 
+const initialNode = defaultNode()
 const name = ref('')
-const runtime = ref('DSH')
+const nodeId = ref(initialNode?.id ?? '')
+const runtime = ref(initialNode?.runtimes[0]?.id ?? '')
+const model = ref(initialNode?.runtimes[0]?.models[0] ?? 'runtime 默认')
 const skills = ref<string[]>(defaultSkillIds())
+
+const selectedNode = computed(() => nodes.find((node) => node.id === nodeId.value))
+const nodeUsable = computed(() => isNodeUsable(selectedNode.value))
+const nodeRuntimeList = computed(() => selectedNode.value?.runtimes ?? [])
+const selectedRuntime = computed(() => runtimeById(selectedNode.value, runtime.value))
+const modelOptions = computed(() => selectedRuntime.value?.models ?? ['runtime 默认'])
+const nodeHint = computed(() => {
+  const node = selectedNode.value
+  if (!node) return '还没有可用的执行节点。先在 设置 → 执行节点 接入一台节点。'
+  if (!nodeUsable.value) return `${nodeStatusMeta[node.status].label}：${nodeStatusMeta[node.status].hint}`
+  return `${node.platform} · ${node.arch} · daemon ${node.daemon} · 工作区 ${node.workspaceRoot}（daemon 托管）`
+})
+
+watch(nodeId, () => {
+  const nextRuntime = nodeRuntimeList.value[0]
+  runtime.value = nextRuntime?.id ?? ''
+  model.value = nextRuntime?.models[0] ?? 'runtime 默认'
+})
+
+watch(runtime, () => {
+  model.value = modelOptions.value[0] ?? 'runtime 默认'
+})
 
 function toggleSkill(id: string) {
   const index = skills.value.indexOf(id)
@@ -21,14 +53,21 @@ function toggleSkill(id: string) {
 
 function submit() {
   const value = name.value.trim()
-  if (!value) return
-  props.onSubmit({ name: value, runtime: runtime.value, skills: props.kind === 'leader' ? [...skills.value] : [] })
+  if (!value || !nodeUsable.value || !runtime.value) return
+  const runtimeName = selectedRuntime.value?.name ?? ''
+  props.onSubmit({
+    name: value,
+    runtime: runtimeName,
+    model: model.value,
+    nodeId: nodeId.value,
+    skills: props.kind === 'leader' ? [...skills.value] : [],
+  })
 }
 </script>
 
 <template>
   <div class="create-backdrop" @click.self="props.onClose">
-    <form class="create-dialog" @submit.prevent="submit">
+    <form class="create-dialog" :class="{ 'create-leader-dialog': props.kind === 'leader' }" @submit.prevent="submit">
       <div class="create-dialog-head">
         <div>
           <div class="kicker">{{ props.kind === 'leader' ? 'LEADER' : 'PROJECT' }}</div>
@@ -40,12 +79,42 @@ function submit() {
         <span class="field-label">{{ props.kind === 'leader' ? 'Leader 名字' : '项目名字' }}</span>
         <input v-model="name" class="input" :placeholder="props.kind === 'leader' ? '例如：周 leader' : '例如：家庭账本'" autofocus />
       </label>
-      <label v-if="props.kind === 'leader'" class="field">
-        <span class="field-label">Runtime</span>
-        <select v-model="runtime" class="select">
-          <option>DSH</option><option>Codex</option><option>Claude Code</option><option>Pi</option>
-        </select>
-      </label>
+      <template v-if="props.kind === 'leader'">
+        <label class="field">
+          <span class="field-label">执行节点</span>
+          <select v-model="nodeId" class="select">
+            <option
+              v-for="node in nodes"
+              :key="node.id"
+              :value="node.id"
+              :disabled="!isNodeUsable(node)"
+            >
+              {{ node.name }}{{ node.host ? ' · 本机' : '' }} · {{ nodeStatusMeta[node.status].label }}
+            </option>
+          </select>
+          <span class="ui-field__hint" :class="{ 'node-hint-warn': !nodeUsable }">{{ nodeHint }}</span>
+        </label>
+        <label class="field">
+          <span class="field-label">Runtime</span>
+          <select v-model="runtime" class="select" :disabled="!nodeUsable || nodeRuntimeList.length === 0">
+            <option v-for="item in nodeRuntimeList" :key="item.id" :value="item.id">
+              {{ item.name }} · {{ item.version }}
+            </option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="field-label">模型</span>
+          <select v-model="model" class="select" :disabled="!nodeUsable || !selectedRuntime">
+            <option v-for="item in modelOptions" :key="item" :value="item">{{ item }}</option>
+          </select>
+        </label>
+        <p v-if="!nodeUsable" class="node-inline-warn">
+          该节点当前不可用，不能在这里创建 leader；先恢复节点心跳或接入新节点。
+        </p>
+        <p class="node-remember-line">
+          节点在 leader 启动后锁定，之后不能切换；niuma 创建时默认沿用 leader 的节点，可另选。
+        </p>
+      </template>
       <div v-if="props.kind === 'leader'" class="create-skills">
         <div class="skill-picker-head">
           <span class="field-label">Skills</span>
@@ -67,7 +136,7 @@ function submit() {
       </div>
       <div class="create-actions">
         <Button type="button" :on-click="props.onClose">取消</Button>
-        <Button type="submit" variant="solid" :disabled="!name.trim()">创建</Button>
+        <Button type="submit" variant="solid" :disabled="!name.trim() || (props.kind === 'leader' && (!nodeUsable || !runtime))">创建</Button>
       </div>
     </form>
   </div>

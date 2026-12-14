@@ -14,6 +14,15 @@ import Tag from './ui/Tag.vue'
 import { routePath } from '../router'
 import SkillEditorDialog from './skills/SkillEditorDialog.vue'
 import { addSkill, deleteSkill, skillRepo, skillUsageCount, updateSkill, type SkillEntry } from '../lib/skills'
+import {
+  defaultNodeId,
+  isNodeUsable,
+  nodeStatusMetaOf,
+  nodeStatusOrder,
+  nodes,
+  revokedNodes,
+} from '../lib/nodes'
+import NodeJoinDialog from './settings/NodeJoinDialog.vue'
 import '../styles/settings.css'
 
 const props = defineProps<{
@@ -29,13 +38,14 @@ const sections = [
   { id: 'access', anchor: 'set-access', num: '01', label: '访问' },
   { id: 'runtime', anchor: 'set-runtime', num: '02', label: '运行时' },
   { id: 'agents', anchor: 'set-agents', num: '03', label: 'Agents' },
-  { id: 'prompts', anchor: 'set-prompts', num: '04', label: '提示词' },
-  { id: 'skills', anchor: 'set-skills', num: '05', label: 'Skills 仓库' },
-  { id: 'appearance', anchor: 'set-appearance', num: '06', label: '外观' },
-  { id: 'notifications', anchor: 'set-notifications', num: '07', label: '通知' },
-  { id: 'prototype', anchor: 'set-proto', num: '08', label: '原型' },
-  { id: 'data', anchor: 'set-data', num: '09', label: '数据' },
-  { id: 'about', anchor: 'set-about', num: '10', label: '关于' },
+  { id: 'nodes', anchor: 'set-nodes', num: '04', label: '执行节点' },
+  { id: 'prompts', anchor: 'set-prompts', num: '05', label: '提示词' },
+  { id: 'skills', anchor: 'set-skills', num: '06', label: 'Skills 仓库' },
+  { id: 'appearance', anchor: 'set-appearance', num: '07', label: '外观' },
+  { id: 'notifications', anchor: 'set-notifications', num: '08', label: '通知' },
+  { id: 'prototype', anchor: 'set-proto', num: '09', label: '原型' },
+  { id: 'data', anchor: 'set-data', num: '10', label: '数据' },
+  { id: 'about', anchor: 'set-about', num: '11', label: '关于' },
 ] as const
 
 type SectionId = (typeof sections)[number]['id']
@@ -47,10 +57,12 @@ const runtimes = [
   { name: 'Pi', note: '版本不在支持范围', label: '版本不支持', ready: false },
 ]
 
-const niuma: { name: string; runtime: string; role: string; status: Leader['status']; path: string }[] = [
-  { name: '阿岚', runtime: 'DSH', role: '开发', status: 'busy', path: '~/.agent-groups/agents/l1/n1' },
-  { name: '小北', runtime: 'DSH', role: 'QA', status: 'idle', path: '~/.agent-groups/agents/l1/n2' },
-  { name: '木木', runtime: 'Claude Code', role: '开发', status: 'idle', path: '~/.agent-groups/agents/l3/n3' },
+type AgentStatus = Leader['status'] | 'sleeping' | 'waking'
+
+const niuma: { name: string; runtime: string; role: string; status: AgentStatus; nodeId: string; path: string }[] = [
+  { name: '阿岚', runtime: 'DSH', role: '开发', status: 'busy', nodeId: 'node-mac-laptop', path: '~/.agent-groups/agents/l1/n1' },
+  { name: '小北', runtime: 'DSH', role: 'QA', status: 'sleeping', nodeId: 'node-mac-laptop', path: '~/.agent-groups/agents/l1/n2' },
+  { name: '木木', runtime: 'Codex', role: '开发', status: 'waking', nodeId: 'node-linux-box', path: '~/.agent-groups/agents/l3/n3' },
 ]
 
 const dark = ref(document.documentElement.dataset.theme === 'dark')
@@ -115,12 +127,45 @@ function sectionElement(id: SectionId): HTMLElement | null {
   return section ? document.getElementById(section.anchor) : null
 }
 
-function statusText(status: Leader['status']): string {
-  return status === 'busy' ? '忙碌' : status === 'stalled' ? '无响应' : '空闲'
+function statusText(status: AgentStatus): string {
+  return status === 'busy'
+    ? '忙碌'
+    : status === 'stalled'
+      ? '无响应'
+      : status === 'sleeping'
+        ? '休眠中'
+        : status === 'waking'
+          ? '唤醒中'
+          : '空闲'
 }
 
-function statusClass(status: Leader['status']): string {
-  return 'status-inline' + (status === 'busy' ? ' ok' : '')
+function statusClass(status: AgentStatus): string {
+  return 'status-inline' + (status === 'busy' ? ' ok' : status === 'sleeping' || status === 'waking' ? ' warn' : '')
+}
+
+function nodeLabel(id?: string): string {
+  return nodes.find((node) => node.id === id)?.name ?? '未分配'
+}
+
+function nodeTone(id?: string): string {
+  const node = nodes.find((item) => item.id === id)
+  return node ? `tone-${nodeStatusMetaOf(node.status).tone}` : 'tone-muted'
+}
+
+const nodeJoinOpen = ref(false)
+const checkingNodeId = ref('')
+const currentNodeDefaultId = ref(defaultNodeId.value)
+const onlineNodeCount = computed(() => nodes.filter((node) => isNodeUsable(node)).length)
+const totalNodeAgents = computed(() => nodes.reduce((sum, node) => sum + node.agentCount, 0))
+
+function recheckNode(id: string) {
+  checkingNodeId.value = id
+  window.setTimeout(() => { checkingNodeId.value = '' }, 800)
+}
+
+function setDefaultNode(id: string) {
+  defaultNodeId.value = id
+  currentNodeDefaultId.value = id
 }
 
 function readActive(): SectionId {
@@ -300,7 +345,7 @@ onUnmounted(() => {
           <SectionHeader
             num="03"
             title="Agents"
-            description="所有 leader 与 niuma 的当前状态、runtime 和数据目录。"
+            description="所有 leader 与 niuma 的节点、runtime 和状态。休眠中的进程已被节点回收，runtime session 保留，下一次任务自动唤醒。"
           />
           <div class="set-body">
             <ListRow v-for="leader in props.leaders" :key="leader.id" variant="setting">
@@ -311,7 +356,9 @@ onUnmounted(() => {
                     {{ leader.name }}<Tag class="set-tag">leader</Tag>
                   </div>
                   <div class="def-d">
-                    {{ leader.runtime }} · <span class="mono">~/.agent-groups/agents/{{ leader.id }}</span>
+                    {{ leader.runtime }} ·
+                    <span class="node-inline" :class="nodeTone(leader.nodeId)">{{ nodeLabel(leader.nodeId) }}</span>
+                    · <span class="mono">~/.agent-groups/agents/{{ leader.id }}</span>
                   </div>
                 </div>
               </div>
@@ -329,7 +376,9 @@ onUnmounted(() => {
                     {{ member.name }}<Tag class="set-tag">niuma · {{ member.role }}</Tag>
                   </div>
                   <div class="def-d">
-                    {{ member.runtime }} · <span class="mono">{{ member.path }}</span>
+                    {{ member.runtime }} ·
+                    <span class="node-inline" :class="nodeTone(member.nodeId)">{{ nodeLabel(member.nodeId) }}</span>
+                    · <span class="mono">{{ member.path }}</span>
                   </div>
                 </div>
               </div>
@@ -342,9 +391,100 @@ onUnmounted(() => {
           </div>
         </section>
 
-        <section id="set-prompts" class="set-section">
+        <section id="set-nodes" class="set-section">
           <SectionHeader
             num="04"
+            title="执行节点"
+            description="hub 可以接入多台执行节点；leader / niuma 在节点上运行，runtime 与模型来自所选节点。工作区由 daemon 托管，hub 不接触代码目录。"
+          />
+          <div class="set-body">
+            <div class="node-toolbar">
+              <div class="node-toolbar-meta">
+                <span class="node-hub mono">hub {{ 'https://hub.agent-groups.local' }}</span>
+                <span class="node-toolbar-count">
+                  {{ onlineNodeCount }} / {{ nodes.length }} 在线 · {{ totalNodeAgents }} 个 agent
+                </span>
+              </div>
+              <Button size="sm" :on-click="() => (nodeJoinOpen = true)">＋ 添加节点</Button>
+            </div>
+
+            <div class="node-table">
+              <div v-for="node in nodes" :key="node.id" class="node-row" :class="'tone-' + nodeStatusMetaOf(node.status).tone">
+                <div class="node-row-head">
+                  <span class="node-identity">
+                    <span class="node-state-chip" :class="'tone-' + nodeStatusMetaOf(node.status).tone">
+                      <span class="dot"></span>{{ nodeStatusMetaOf(node.status).label }}
+                    </span>
+                    <b class="node-name">{{ node.name }}</b>
+                    <Tag v-if="node.host" class="node-tag">本机 hub</Tag>
+                    <Tag v-if="currentNodeDefaultId === node.id" class="node-tag">默认</Tag>
+                    <span class="node-heartbeat mono">心跳 {{ node.lastHeartbeat }}</span>
+                  </span>
+                  <span class="node-row-actions">
+                    <Button
+                      v-if="isNodeUsable(node) || node.status === 'recent'"
+                      size="sm"
+                      variant="quiet"
+                      :on-click="() => recheckNode(node.id)"
+                    >
+                      {{ checkingNodeId === node.id ? '检测中…' : '重新检测' }}
+                    </Button>
+                    <Button
+                      v-if="isNodeUsable(node)"
+                      size="sm"
+                      variant="quiet"
+                      :disabled="currentNodeDefaultId === node.id"
+                      :on-click="() => setDefaultNode(node.id)"
+                    >
+                      {{ currentNodeDefaultId === node.id ? '默认节点' : '设为默认' }}
+                    </Button>
+                  </span>
+                </div>
+                <div class="node-row-meta">
+                  <span class="node-meta-item"><span class="node-meta-k">平台</span>{{ node.platform }} · {{ node.arch }}</span>
+                  <span class="node-meta-item"><span class="node-meta-k">daemon</span><span class="mono">{{ node.daemon }}</span></span>
+                  <span class="node-meta-item"><span class="node-meta-k">agents</span>{{ node.agentCount }}</span>
+                  <span v-if="node.note" class="node-meta-note">{{ node.note }}</span>
+                </div>
+                <div class="node-row-line">
+                  <span class="node-meta-k">可用 runtime</span>
+                  <span class="node-runtime-chips">
+                    <span v-for="runtime in node.runtimes" :key="runtime.id" class="node-runtime-chip mono">
+                      {{ runtime.name }} {{ runtime.version }}
+                    </span>
+                    <span v-if="!node.runtimes.length" class="config-note">无</span>
+                  </span>
+                </div>
+                <div class="node-row-line node-row-config">
+                  <span class="node-meta-k">节点配置</span>
+                  <span class="mono node-config-value">workspace {{ node.workspaceRoot }}</span>
+                  <span class="node-config-sep" aria-hidden="true">·</span>
+                  <span class="mono node-config-value">idle timeout {{ node.idleTimeout }}</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="node-legend">
+              <span class="node-legend-label">状态</span>
+              <span
+                v-for="status in nodeStatusOrder"
+                :key="status"
+                class="node-legend-item"
+                :class="'tone-' + nodeStatusMetaOf(status).tone"
+                :title="nodeStatusMetaOf(status).hint"
+              >
+                <span class="dot"></span>{{ nodeStatusMetaOf(status).label }}
+              </span>
+            </div>
+            <p class="node-tombstone">
+              已吊销：{{ revokedNodes[0].name }} · {{ revokedNodes[0].platform }} · {{ revokedNodes[0].revokedAt }} 吊销，agent 已回收。
+            </p>
+          </div>
+        </section>
+
+        <section id="set-prompts" class="set-section">
+          <SectionHeader
+            num="05"
             title="提示词"
             description="平台介绍固定；leader / niuma 通用职责全局生效。专属 prompt 在 Agent 配置中编辑。"
           />
@@ -366,7 +506,7 @@ onUnmounted(() => {
 
         <section id="set-skills" class="set-section">
           <SectionHeader
-            num="05"
+            num="06"
             title="Skills 仓库"
           />
           <div class="set-body">
@@ -405,7 +545,7 @@ onUnmounted(() => {
         </section>
 
         <section id="set-appearance" class="set-section">
-          <SectionHeader num="06" title="外观 / 语言" description="只改展示，不改结构。" />
+          <SectionHeader num="07" title="外观 / 语言" description="只改展示，不改结构。" />
           <div class="set-body">
             <ListRow variant="setting">
               <div class="def-k">暗色模式</div>
@@ -454,7 +594,7 @@ onUnmounted(() => {
         </section>
 
         <section id="set-notifications" class="set-section">
-          <SectionHeader num="07" title="通知" description="浏览器通知；任何房间的新消息都会提醒。" />
+          <SectionHeader num="08" title="通知" description="浏览器通知；任何房间的新消息都会提醒。" />
           <div class="set-body">
             <ListRow variant="setting">
               <div class="def-k">浏览器通知</div>
@@ -477,7 +617,7 @@ onUnmounted(() => {
         </section>
 
         <section id="set-proto" class="set-section proto-section">
-          <SectionHeader num="07" title="原型演示" description="用于 review 空 / 载入 / 错误状态。">
+          <SectionHeader num="09" title="原型演示" description="用于 review 空 / 载入 / 错误状态。">
             <span class="proto-kicker">ONLY</span>
           </SectionHeader>
           <div class="set-body">
@@ -516,7 +656,7 @@ onUnmounted(() => {
 
         <section id="set-data" class="set-section">
           <SectionHeader
-            num="08"
+            num="10"
             title="数据"
             description="固定目录；可选开启平台托管的 git 版本管理，不上传云端。"
           />
@@ -549,7 +689,7 @@ onUnmounted(() => {
         </section>
 
         <section id="set-about" class="set-section">
-          <SectionHeader num="10" title="关于" description="MIT · 开源自托管 · 单二进制" />
+          <SectionHeader num="11" title="关于" description="MIT · 开源自托管 · 单二进制" />
           <div class="set-body">
             <ListRow variant="setting">
               <div class="def-k">Agent Groups</div>
@@ -591,5 +731,7 @@ onUnmounted(() => {
       :on-save="saveSkill"
       :on-delete="removeSkill"
     />
+
+    <NodeJoinDialog v-if="nodeJoinOpen" :on-close="() => (nodeJoinOpen = false)" />
   </section>
 </template>
