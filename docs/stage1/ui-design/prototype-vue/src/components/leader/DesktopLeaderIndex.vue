@@ -42,6 +42,7 @@ const props = defineProps<{
         </span>
         <span class="leader-subline">
           <span class="leader-slug mono">{{ item.slug }}</span>
+          <span class="leader-sep" aria-hidden="true">·</span>
           <span class="leader-runtime mono">{{ item.runtime }}</span>
         </span>
         <span class="leader-desc" :title="leaderLastMessage(item)">{{ leaderLastMessage(item) }}</span>

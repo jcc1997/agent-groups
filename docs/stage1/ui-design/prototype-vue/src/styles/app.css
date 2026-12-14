@@ -1661,3 +1661,5 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .leader-subline { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
 .leader-runtime { font-family: var(--mono); font-size: 8.5px; color: var(--muted); white-space: nowrap; }
 .leader-subline .leader-slug { min-width: 0; }
+
+.leader-sep { color: var(--hair-strong); font-family: var(--mono); font-size: 8.5px; }
