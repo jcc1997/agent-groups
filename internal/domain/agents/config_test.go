@@ -93,8 +93,8 @@ func TestFinalInstructionsIgnoresLegacyCustomSkills(t *testing.T) {
 func TestFinalInstructionsPromptOverrides(t *testing.T) {
 	eff := Effective{Role: shared.RoleLeader, RoleTemplate: shared.RoleTemplateDev}
 	text := FinalInstructionsWith(eff, PromptOverrides{
-		Platform: "GLOBAL-PLATFORM-TEXT",
-		RoleDev:  "GLOBAL-DEV-TEXT",
+		PlatformLeader: "GLOBAL-PLATFORM-TEXT",
+		RoleDev:        "GLOBAL-DEV-TEXT",
 	})
 	for _, want := range []string{"GLOBAL-PLATFORM-TEXT", "GLOBAL-DEV-TEXT"} {
 		if !strings.Contains(text, want) {

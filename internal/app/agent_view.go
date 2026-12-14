@@ -318,10 +318,11 @@ func (a *App) promptOverrides() agents.PromptOverrides {
 		return agents.PromptOverrides{}
 	}
 	return agents.PromptOverrides{
-		Platform:    cfg.Prompts.Platform,
-		RoleGeneral: cfg.Prompts.RoleGeneral,
-		RoleDev:     cfg.Prompts.RoleDev,
-		RoleQA:      cfg.Prompts.RoleQA,
+		PlatformLeader: cfg.Prompts.PlatformLeader,
+		PlatformNiuma:  cfg.Prompts.PlatformNiuma,
+		RoleGeneral:    cfg.Prompts.RoleGeneral,
+		RoleDev:        cfg.Prompts.RoleDev,
+		RoleQA:         cfg.Prompts.RoleQA,
 	}
 }
 

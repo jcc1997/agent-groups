@@ -557,6 +557,6 @@ cache/
 
 ### 7.10 全局提示词覆盖（2026-12-14）
 
-- config.toml 新增 `[prompts] platform / role_general / role_dev / role_qa`；空字符串表示使用内置文案；
+- config.toml 新增 `[prompts] platform_leader / platform_niuma / role_general / role_dev / role_qa`；空字符串表示使用内置文案；
 - PATCH `/settings` 深合并持久化；不新增 DB 表；
 - `GET /meta.promptDefaults` 暴露内置文案供设置页编辑。

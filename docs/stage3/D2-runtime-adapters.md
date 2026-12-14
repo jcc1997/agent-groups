@@ -467,6 +467,6 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 
 ## 14. 全局提示词覆盖 As-built（2026-12-14）
 
-- config.toml 新增 `[prompts] platform / role_general / role_dev / role_qa`，空值回退内置文案；
+- config.toml 新增 `[prompts] platform_leader / platform_niuma / role_general / role_dev / role_qa`，空值回退内置文案；平台底稿按 leader/niuma 分别覆盖；
 - `FinalInstructionsWith` 在六层组合中用全局覆盖替换平台底稿/角色职责层，硬规则层仍固定；
 - `GET /meta.promptDefaults` 返回内置文案，Settings → 提示词 可编辑；保存后下一次 agent start 生效。

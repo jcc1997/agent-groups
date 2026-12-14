@@ -67,13 +67,15 @@ watch(
   },
   { immediate: true },
 )
-const pendingPlatform = ref('')
+const pendingPlatformLeader = ref('')
+const pendingPlatformNiuma = ref('')
 const pendingRoleGeneral = ref('')
 const pendingRoleDev = ref('')
 const pendingRoleQA = ref('')
 const promptDefaults = computed(() => meta.meta?.promptDefaults)
 const savedPromptValues = computed(() => ({
-  platform: settings.settings?.prompts?.platform || promptDefaults.value?.platform || '',
+  platformLeader: settings.settings?.prompts?.platformLeader || promptDefaults.value?.platformLeader || '',
+  platformNiuma: settings.settings?.prompts?.platformNiuma || promptDefaults.value?.platformNiuma || '',
   roleGeneral: settings.settings?.prompts?.roleGeneral || promptDefaults.value?.roleGeneral || '',
   roleDev: settings.settings?.prompts?.roleDev || promptDefaults.value?.roleDev || '',
   roleQA: settings.settings?.prompts?.roleQA || promptDefaults.value?.roleQA || '',
@@ -81,7 +83,8 @@ const savedPromptValues = computed(() => ({
 watch(
   [() => settings.settings, () => meta.meta],
   () => {
-    pendingPlatform.value = savedPromptValues.value.platform
+    pendingPlatformLeader.value = savedPromptValues.value.platformLeader
+    pendingPlatformNiuma.value = savedPromptValues.value.platformNiuma
     pendingRoleGeneral.value = savedPromptValues.value.roleGeneral
     pendingRoleDev.value = savedPromptValues.value.roleDev
     pendingRoleQA.value = savedPromptValues.value.roleQA
@@ -92,7 +95,8 @@ const dirty = computed(
   () =>
     pendingLogLevel.value !== savedLogLevel.value ||
     pendingAutoGit.value !== savedAutoGit.value ||
-    pendingPlatform.value !== savedPromptValues.value.platform ||
+    pendingPlatformLeader.value !== savedPromptValues.value.platformLeader ||
+    pendingPlatformNiuma.value !== savedPromptValues.value.platformNiuma ||
     pendingRoleGeneral.value !== savedPromptValues.value.roleGeneral ||
     pendingRoleDev.value !== savedPromptValues.value.roleDev ||
     pendingRoleQA.value !== savedPromptValues.value.roleQA,
@@ -193,7 +197,8 @@ async function saveSettings(): Promise<void> {
   if (pendingLogLevel.value !== savedLogLevel.value) patch.obs = { logLevel: pendingLogLevel.value }
   if (pendingAutoGit.value !== savedAutoGit.value) patch.autogit = { enabled: pendingAutoGit.value }
   const prompts: Record<string, string> = {}
-  if (pendingPlatform.value !== savedPromptValues.value.platform) prompts.platform = pendingPlatform.value
+  if (pendingPlatformLeader.value !== savedPromptValues.value.platformLeader) prompts.platformLeader = pendingPlatformLeader.value
+  if (pendingPlatformNiuma.value !== savedPromptValues.value.platformNiuma) prompts.platformNiuma = pendingPlatformNiuma.value
   if (pendingRoleGeneral.value !== savedPromptValues.value.roleGeneral) prompts.roleGeneral = pendingRoleGeneral.value
   if (pendingRoleDev.value !== savedPromptValues.value.roleDev) prompts.roleDev = pendingRoleDev.value
   if (pendingRoleQA.value !== savedPromptValues.value.roleQA) prompts.roleQA = pendingRoleQA.value
@@ -323,10 +328,14 @@ async function saveSettings(): Promise<void> {
 
         <section id="set-prompts" class="set-section">
           <SectionHeader num="04" title="提示词" description="全局平台底稿与角色职责；留空使用内置文案，保存后下一次 agent 启动生效。" />
-          <div class="set-body">
+          <div class="set-body prompt-fields">
             <label class="field">
-              <span class="field-label">平台底稿</span>
-              <Textarea v-model="pendingPlatform" rows="4" data-testid="settings-prompt-platform"></Textarea>
+              <span class="field-label">平台底稿 · leader</span>
+              <Textarea v-model="pendingPlatformLeader" rows="4" data-testid="settings-prompt-platform-leader"></Textarea>
+            </label>
+            <label class="field">
+              <span class="field-label">平台底稿 · niuma</span>
+              <Textarea v-model="pendingPlatformNiuma" rows="4" data-testid="settings-prompt-platform-niuma"></Textarea>
             </label>
             <label class="field">
               <span class="field-label">角色职责 · general</span>

@@ -5,7 +5,9 @@ import { apiFetch, hubState, openApp } from '../helpers.mjs';
 test('T7 boss creates a project from the projects page', async ({ page }) => {
   const hub = hubState();
   await openApp(page);
+  await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 20_000 });
   await page.getByRole('link', { name: '项目' }).click();
+  await expect(page).toHaveURL(/\/projects/, { timeout: 10_000 });
   await expect(page.getByTestId('projects-page')).toBeVisible({ timeout: 15_000 });
 
   await page.getByTestId('projects-create').click();

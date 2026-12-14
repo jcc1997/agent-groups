@@ -297,10 +297,11 @@ func (a *App) Meta(ctx context.Context) (shared.MetaOutput, error) {
 			CredentialsAvailable: localDSH.CredentialsAvailable,
 		},
 		PromptDefaults: &shared.PromptDefaults{
-			Platform:    agents.PlatformPrompt(shared.RoleLeader),
-			RoleGeneral: agents.RoleTemplatePrompt(shared.RoleTemplateGeneral),
-			RoleDev:     agents.RoleTemplatePrompt(shared.RoleTemplateDev),
-			RoleQA:      agents.RoleTemplatePrompt(shared.RoleTemplateQA),
+			PlatformLeader: agents.PlatformPrompt(shared.RoleLeader),
+			PlatformNiuma:  agents.PlatformPrompt(shared.RoleNiuma),
+			RoleGeneral:    agents.RoleTemplatePrompt(shared.RoleTemplateGeneral),
+			RoleDev:        agents.RoleTemplatePrompt(shared.RoleTemplateDev),
+			RoleQA:         agents.RoleTemplatePrompt(shared.RoleTemplateQA),
 		},
 		Obs: shared.ObsMeta{
 			Enabled: a.obsEnabled,

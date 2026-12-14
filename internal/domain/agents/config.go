@@ -429,14 +429,19 @@ func RoleGuidance(role string) string {
 // PromptOverrides are instance-wide edits for the platform/role prompt layers.
 // Empty values fall back to the built-in text.
 type PromptOverrides struct {
-	Platform    string
-	RoleGeneral string
-	RoleDev     string
-	RoleQA      string
+	PlatformLeader string
+	PlatformNiuma  string
+	RoleGeneral    string
+	RoleDev        string
+	RoleQA         string
 }
 
 func (o PromptOverrides) platform(role string) string {
-	if text := strings.TrimSpace(o.Platform); text != "" {
+	text := o.PlatformLeader
+	if role == shared.RoleNiuma {
+		text = o.PlatformNiuma
+	}
+	if text = strings.TrimSpace(text); text != "" {
 		return text
 	}
 	return PlatformPrompt(role)

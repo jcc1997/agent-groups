@@ -32,7 +32,8 @@ function normalizeInstanceSettings(payload: unknown): InstanceSettings {
       completed: pick(onboarding, 'completed') === true,
     },
     prompts: {
-      platform: pickString(prompts, 'platform') ?? '',
+      platformLeader: pickString(prompts, 'platformLeader', 'platform_leader') ?? '',
+      platformNiuma: pickString(prompts, 'platformNiuma', 'platform_niuma') ?? '',
       roleGeneral: pickString(prompts, 'roleGeneral', 'role_general') ?? '',
       roleDev: pickString(prompts, 'roleDev', 'role_dev') ?? '',
       roleQA: pickString(prompts, 'roleQA', 'role_qa') ?? '',

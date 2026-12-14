@@ -158,7 +158,8 @@ function normalizePromptDefaults(value: unknown): PromptDefaults | undefined {
   const record = asRecord(value)
   if (!Object.keys(record).length) return undefined
   return {
-    platform: pickString(record, 'platform'),
+    platformLeader: pickString(record, 'platformLeader', 'platform_leader'),
+    platformNiuma: pickString(record, 'platformNiuma', 'platform_niuma'),
     roleGeneral: pickString(record, 'roleGeneral', 'role_general'),
     roleDev: pickString(record, 'roleDev', 'role_dev'),
     roleQA: pickString(record, 'roleQA', 'role_qa'),
