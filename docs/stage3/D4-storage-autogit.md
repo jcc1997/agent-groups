@@ -554,3 +554,9 @@ cache/
 - 不新增 DB 表；本机 DSH 的 `.credentials.yaml` 在 agent 启动前复制到 `<data>/agents/<id>/dsh-home/.credentials.yaml`（0600）；
 - `agents/` 已在数据目录 `.gitignore` 中，凭据不进入自动 git；不写 config.toml/日志；
 - 默认 model/provider 来自本机 DSH profile 的 `agent-default-model`，只读解析，不修改用户 DSH 配置。
+
+### 7.10 全局提示词覆盖（2026-12-14）
+
+- config.toml 新增 `[prompts] platform / role_general / role_dev / role_qa`；空字符串表示使用内置文案；
+- PATCH `/settings` 深合并持久化；不新增 DB 表；
+- `GET /meta.promptDefaults` 暴露内置文案供设置页编辑。

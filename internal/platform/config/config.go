@@ -22,6 +22,16 @@ type Config struct {
 	Autogit  Autogit  `toml:"autogit" json:"autogit"`
 	// Onboarding is the first-run setup completion flag (Stage 4 onboarding v2).
 	Onboarding Onboarding `toml:"onboarding" json:"onboarding"`
+	// Prompts holds global prompt-layer overrides; empty = built-in text.
+	Prompts Prompts `toml:"prompts" json:"prompts"`
+}
+
+// Prompts holds instance-wide overrides for the platform/role prompt layers.
+type Prompts struct {
+	Platform    string `toml:"platform" json:"platform"`
+	RoleGeneral string `toml:"role_general" json:"roleGeneral"`
+	RoleDev     string `toml:"role_dev" json:"roleDev"`
+	RoleQA      string `toml:"role_qa" json:"roleQA"`
 }
 
 // Onboarding holds first-run setup state; the flag is written by the UI via
@@ -120,6 +130,12 @@ debounce_ms = 5000
 
 [onboarding]
 completed = false
+
+[prompts]
+platform = ""
+role_general = ""
+role_dev = ""
+role_qa = ""
 `
 
 // WriteDefault writes the default config template to path (0600).

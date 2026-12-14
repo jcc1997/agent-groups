@@ -220,6 +220,15 @@ export interface MetaInfo {
   onboardingCompleted?: boolean
   /** Local DSH CLI defaults inherited by the hub (no secrets). */
   dshDefaults?: DshDefaults
+  /** Built-in platform/role prompt copy shown before an override. */
+  promptDefaults?: PromptDefaults
+}
+
+export interface PromptDefaults {
+  platform?: string
+  roleGeneral?: string
+  roleDev?: string
+  roleQA?: string
 }
 
 export interface DshDefaults {
@@ -346,6 +355,7 @@ export interface InstanceSettings {
   mcp: { toolTimeoutMs: number }
   autogit: { enabled: boolean; debounceMs: number }
   onboarding?: { completed: boolean }
+  prompts: { platform: string; roleGeneral: string; roleDev: string; roleQA: string }
 }
 
 /** M4 whiteboard read model (GET /api/v1/boards/{requirementId}). */

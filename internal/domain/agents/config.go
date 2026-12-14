@@ -413,9 +413,9 @@ func RoleTemplatePrompt(template string) string {
 // PlatformPrompt is the platform base layer (safe-by-default, not user editable).
 func PlatformPrompt(role string) string {
 	if role == shared.RoleNiuma {
-		return "平台底稿（安全边界，不可覆盖）：你是 leader 的 niuma。只执行 leader 分配的任务；对外可见输出必须用 room_say 发到团队房间；不直接联系 boss；越界/危险操作先由 leader 发审批卡；不确定时明确说明。"
+		return "平台底稿（安全边界）：你是 leader 的 niuma。只执行 leader 分配的任务；对外可见输出必须用 room_say 发到团队房间；不直接联系 boss；越界/危险操作先由 leader 发审批卡；不确定时明确说明。"
 	}
-	return "平台底稿（安全边界，不可覆盖）：你是对 boss 负责的 leader。用平台工具管理房间/需求/任务/团队；对外可见输出必须用 room_say 发到直聊/房间；一次只提一条 boss 待办；需求关闭只能通过验收；越界/危险操作先发审批卡。"
+	return "平台底稿（安全边界）：你是对 boss 负责的 leader。用平台工具管理房间/需求/任务/团队；对外可见输出必须用 room_say 发到直聊/房间；一次只提一条 boss 待办；需求关闭只能通过验收；越界/危险操作先发审批卡。"
 }
 
 // RoleGuidance is the compact operational guidance injected per role.
@@ -426,15 +426,53 @@ func RoleGuidance(role string) string {
 	return "团队工作方式：用 worker_spawn/worker_list/worker_config/worker_stop 管理 niuma（受 max_niuma 限制）；用 task_create/task_assign 派任务；与 niuma 在团队房间（kind=work）沟通；验收通过后团队自动停止。"
 }
 
+// PromptOverrides are instance-wide edits for the platform/role prompt layers.
+// Empty values fall back to the built-in text.
+type PromptOverrides struct {
+	Platform    string
+	RoleGeneral string
+	RoleDev     string
+	RoleQA      string
+}
+
+func (o PromptOverrides) platform(role string) string {
+	if text := strings.TrimSpace(o.Platform); text != "" {
+		return text
+	}
+	return PlatformPrompt(role)
+}
+
+func (o PromptOverrides) roleTemplate(template string) string {
+	text := ""
+	switch template {
+	case shared.RoleTemplateDev:
+		text = o.RoleDev
+	case shared.RoleTemplateQA:
+		text = o.RoleQA
+	default:
+		text = o.RoleGeneral
+	}
+	if text = strings.TrimSpace(text); text != "" {
+		return text
+	}
+	return RoleTemplatePrompt(template)
+}
+
 // FinalInstructions composes the 6-layer prompt (D1/D2 §8.1; lead ruling Q1):
 // platform base ▸ role template ▸ personal prompt ▸ skills content ▸ delivery
 // guidance ▸ hard reply rule. Skills are rendered as guidance text (native skill
 // discovery deferred; documented as as-built).
 func FinalInstructions(eff Effective) string {
+	return FinalInstructionsWith(eff, PromptOverrides{})
+}
+
+// FinalInstructionsWith applies instance-wide platform/role overrides before
+// composing the same six layers.
+func FinalInstructionsWith(eff Effective, overrides PromptOverrides) string {
 	var b strings.Builder
-	b.WriteString(PlatformPrompt(eff.Role))
+	b.WriteString(overrides.platform(eff.Role))
 	b.WriteString("\n\n")
-	b.WriteString(RoleTemplatePrompt(eff.RoleTemplate))
+	b.WriteString(overrides.roleTemplate(eff.RoleTemplate))
 	if strings.TrimSpace(eff.Prompt) != "" {
 		b.WriteString("\n\n个人说明（" + eff.Role + " 配置）：")
 		b.WriteString(strings.TrimSpace(eff.Prompt))

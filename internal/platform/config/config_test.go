@@ -122,3 +122,23 @@ func TestOnboardingDefaultsAndPersistence(t *testing.T) {
 		t.Fatalf("reloaded config = onboarding:%+v autogit:%+v", reloaded.Onboarding, reloaded.Autogit)
 	}
 }
+
+func TestPromptsDefaultsAndSave(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	cfg := Default()
+	if cfg.Prompts.Platform != "" {
+		t.Fatalf("prompt overrides should default empty: %+v", cfg.Prompts)
+	}
+	cfg.Prompts = Prompts{Platform: "PLATFORM", RoleGeneral: "G", RoleDev: "D", RoleQA: "Q"}
+	if err := Save(path, cfg); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	loaded, unknown, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(unknown) != 0 || loaded.Prompts != cfg.Prompts {
+		t.Fatalf("loaded prompts = %+v unknown=%v", loaded.Prompts, unknown)
+	}
+}

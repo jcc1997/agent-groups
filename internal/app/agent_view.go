@@ -286,6 +286,20 @@ func (a *App) decorateAgent(ctx context.Context, agent shared.Agent) shared.Agen
 // dshDefaults fills a missing DSH model/provider from the local DSH CLI config.
 // The agent keeps its isolated per-agent DSH_HOME; only the safe defaults are
 // inherited (credentials are copied separately by the runtime prepare step).
+// promptOverrides reads instance-wide platform/role prompt edits from config.toml.
+func (a *App) promptOverrides() agents.PromptOverrides {
+	cfg, err := a.Settings()
+	if err != nil {
+		return agents.PromptOverrides{}
+	}
+	return agents.PromptOverrides{
+		Platform:    cfg.Prompts.Platform,
+		RoleGeneral: cfg.Prompts.RoleGeneral,
+		RoleDev:     cfg.Prompts.RoleDev,
+		RoleQA:      cfg.Prompts.RoleQA,
+	}
+}
+
 func dshDefaults(runtimeName, model, provider string) (string, string) {
 	if runtimeName != shared.RuntimeDSH {
 		return model, provider
@@ -341,6 +355,7 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 	}
 	skillIDs := eff.SkillIDs()
 	skillsJSON, _ := json.Marshal(skillIDs)
+	finalPrompt := agents.FinalInstructionsWith(eff, a.promptOverrides())
 	env := map[string]string{
 		"AG_AGENT_TOKEN":         rawToken,
 		"AG_AGENT_ID":            agent.ID,
@@ -348,7 +363,7 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 		"AG_AGENT_ROLE":          agent.Role,
 		"AG_AGENT_ROLE_TEMPLATE": eff.RoleTemplate,
 		"AG_AGENT_PROJECT_ID":    eff.DefaultProjectID,
-		"AG_AGENT_SYSTEM_PROMPT": agents.FinalInstructions(eff),
+		"AG_AGENT_SYSTEM_PROMPT": finalPrompt,
 		"AG_AGENT_GUIDANCE":      agents.RoleGuidance(agent.Role),
 		"AG_AGENT_SKILLS":        string(skillsJSON),
 		"AG_AGENT_LANGUAGE":      eff.Language,
@@ -389,7 +404,7 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 		RoleTemplate: eff.RoleTemplate,
 		ProjectID:    eff.DefaultProjectID,
 		MaxNiuma:     maxNiumaOrZero(agent.Role, eff.MaxNiuma),
-		SystemPrompt: agents.FinalInstructions(eff),
+		SystemPrompt: finalPrompt,
 		Skills:       skills,
 		Guidance:     agents.RoleGuidance(agent.Role),
 	}

@@ -337,16 +337,12 @@ async function save(): Promise<void> {
             <h3 class="config-title">分层提示词</h3>
             <div class="config-layers">
               <div class="config-layer">
-                <div class="config-layer-head"><span>平台底稿</span><Tag>不可编辑</Tag></div>
-                <p class="config-layer-body">产品是什么、平台边界、协作约定（产品内置）。</p>
+                <div class="config-layer-head"><span>平台底稿</span><Tag>全局配置</Tag></div>
+                <p class="config-layer-body">在 设置 → 提示词 中编辑，对所有 agent 生效。</p>
               </div>
               <div class="config-layer">
-                <div class="config-layer-head"><span>角色职责</span><Tag>角色模板</Tag></div>
-                <p class="config-layer-body">角色模板：{{ roleTemplate || '默认' }}；Skills 在共享仓库中勾选，不继承。</p>
-              </div>
-              <div class="config-layer">
-                <div class="config-layer-head"><span>项目说明</span><Tag>项目上下文</Tag></div>
-                <p class="config-layer-body">项目目标/术语/AGENTS.md（由项目自动注入，不在本页编辑）。</p>
+                <div class="config-layer-head"><span>角色职责</span><Tag>全局配置</Tag></div>
+                <p class="config-layer-body">角色模板：{{ roleTemplate || '默认' }}；文案在 设置 → 提示词 中编辑。</p>
               </div>
             </div>
             <Field label="个人说明" hint="只对该 leader 生效；保存后下一次对话生效。">

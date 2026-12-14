@@ -1,6 +1,6 @@
 import { api } from './client'
 import { asRecord, asString, listOf, pick, pickBool, pickNumber, pickString, asRecord as recordOf } from './normalize'
-import type { DshDefaults, MetaInfo, RuntimeInfo, RuntimeState } from './types'
+import type { DshDefaults, MetaInfo, PromptDefaults, RuntimeInfo, RuntimeState } from './types'
 
 const RUNTIME_NAMES: Record<string, string> = {
   dsh: 'DSH',
@@ -150,6 +150,18 @@ function normalizeMeta(payload: unknown): MetaInfo {
       asRecord(pick(data, 'onboarding')).completed === true ||
       pick(asRecord(pick(data, 'onboarding')), 'completed', 'onboardingCompleted') === true,
     dshDefaults: normalizeDshDefaults(pick(data, 'dshDefaults', 'dsh_defaults')),
+    promptDefaults: normalizePromptDefaults(pick(data, 'promptDefaults', 'prompt_defaults')),
+  }
+}
+
+function normalizePromptDefaults(value: unknown): PromptDefaults | undefined {
+  const record = asRecord(value)
+  if (!Object.keys(record).length) return undefined
+  return {
+    platform: pickString(record, 'platform'),
+    roleGeneral: pickString(record, 'roleGeneral', 'role_general'),
+    roleDev: pickString(record, 'roleDev', 'role_dev'),
+    roleQA: pickString(record, 'roleQA', 'role_qa'),
   }
 }
 

@@ -595,6 +595,17 @@ type MetaOutput struct {
 	// DshDefaults mirrors the local DSH CLI default model/provider; secrets are
 	// never included, only whether a credentials file exists.
 	DshDefaults *DshDefaults `json:"dshDefaults,omitempty"`
+	// PromptDefaults are built-in text shown in Settings before an override.
+	PromptDefaults *PromptDefaults `json:"promptDefaults,omitempty"`
+}
+
+// PromptDefaults is the built-in platform/role layer text exposed to Settings
+// so the global prompt editor starts from the real current copy.
+type PromptDefaults struct {
+	Platform    string `json:"platform"`
+	RoleGeneral string `json:"roleGeneral"`
+	RoleDev     string `json:"roleDev"`
+	RoleQA      string `json:"roleQA"`
 }
 
 // DshDefaults is the safe subset of local DSH CLI configuration exposed to the

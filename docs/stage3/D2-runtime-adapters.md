@@ -464,3 +464,9 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 - `GET /meta` 暴露 `dshDefaults{model,provider,profile,source,credentialsAvailable}`（绝不含密钥）；
 - DSH `StartAgent` 在 agent 未显式配置 model/provider 时回退到本机默认值；setup 会预填；
 - runtime 在启动前把本机 `.credentials.yaml` 复制到 per-agent `dsh-home/.credentials.yaml`（0600）；数据目录 `agents/` 已被 `.gitignore` 排除，密钥不进 config/log、不写日志。
+
+## 14. 全局提示词覆盖 As-built（2026-12-14）
+
+- config.toml 新增 `[prompts] platform / role_general / role_dev / role_qa`，空值回退内置文案；
+- `FinalInstructionsWith` 在六层组合中用全局覆盖替换平台底稿/角色职责层，硬规则层仍固定；
+- `GET /meta.promptDefaults` 返回内置文案，Settings → 提示词 可编辑；保存后下一次 start/对话生效。

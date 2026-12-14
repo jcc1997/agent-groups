@@ -89,3 +89,23 @@ func TestFinalInstructionsIgnoresLegacyCustomSkills(t *testing.T) {
 		t.Fatalf("legacy custom skills must not render:\n%s", text)
 	}
 }
+
+func TestFinalInstructionsPromptOverrides(t *testing.T) {
+	eff := Effective{Role: shared.RoleLeader, RoleTemplate: shared.RoleTemplateDev}
+	text := FinalInstructionsWith(eff, PromptOverrides{
+		Platform: "GLOBAL-PLATFORM-TEXT",
+		RoleDev:  "GLOBAL-DEV-TEXT",
+	})
+	for _, want := range []string{"GLOBAL-PLATFORM-TEXT", "GLOBAL-DEV-TEXT"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("overridden prompt missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, PlatformPrompt(shared.RoleLeader)) || strings.Contains(text, RoleTemplatePrompt(shared.RoleTemplateDev)) {
+		t.Fatalf("built-in layers should be replaced:\n%s", text)
+	}
+	// Empty overrides keep the built-in layers.
+	if plain := FinalInstructions(eff); !strings.Contains(plain, PlatformPrompt(shared.RoleLeader)) {
+		t.Fatalf("default prompt changed:\n%s", plain)
+	}
+}

@@ -18,6 +18,7 @@ import SelectInput from '../components/ui/SelectInput.vue'
 import Switch from '../components/ui/Switch.vue'
 import SplitLayout from '../components/ui/SplitLayout.vue'
 import Tag from '../components/ui/Tag.vue'
+import Textarea from '../components/ui/Textarea.vue'
 import SkillsRepoSection from '../components/settings/SkillsRepoSection.vue'
 
 const meta = useMetaStore()
@@ -31,9 +32,10 @@ const sections = [
   { id: 'access', num: '01', label: '访问', anchor: 'set-access' },
   { id: 'runtime', num: '02', label: '运行时', anchor: 'set-runtime' },
   { id: 'agents', num: '03', label: 'Agents', anchor: 'set-agents' },
-  { id: 'skills', num: '04', label: 'Skills 仓库', anchor: 'set-skills' },
-  { id: 'data', num: '05', label: '数据', anchor: 'set-data' },
-  { id: 'about', num: '06', label: '关于', anchor: 'set-about' },
+  { id: 'prompts', num: '04', label: '提示词', anchor: 'set-prompts' },
+  { id: 'skills', num: '05', label: 'Skills 仓库', anchor: 'set-skills' },
+  { id: 'data', num: '06', label: '数据', anchor: 'set-data' },
+  { id: 'about', num: '07', label: '关于', anchor: 'set-about' },
 ] as const
 
 type SectionId = (typeof sections)[number]['id']
@@ -65,8 +67,35 @@ watch(
   },
   { immediate: true },
 )
+const pendingPlatform = ref('')
+const pendingRoleGeneral = ref('')
+const pendingRoleDev = ref('')
+const pendingRoleQA = ref('')
+const promptDefaults = computed(() => meta.meta?.promptDefaults)
+const savedPromptValues = computed(() => ({
+  platform: settings.settings?.prompts?.platform || promptDefaults.value?.platform || '',
+  roleGeneral: settings.settings?.prompts?.roleGeneral || promptDefaults.value?.roleGeneral || '',
+  roleDev: settings.settings?.prompts?.roleDev || promptDefaults.value?.roleDev || '',
+  roleQA: settings.settings?.prompts?.roleQA || promptDefaults.value?.roleQA || '',
+}))
+watch(
+  [() => settings.settings, () => meta.meta],
+  () => {
+    pendingPlatform.value = savedPromptValues.value.platform
+    pendingRoleGeneral.value = savedPromptValues.value.roleGeneral
+    pendingRoleDev.value = savedPromptValues.value.roleDev
+    pendingRoleQA.value = savedPromptValues.value.roleQA
+  },
+  { immediate: true },
+)
 const dirty = computed(
-  () => pendingLogLevel.value !== savedLogLevel.value || pendingAutoGit.value !== savedAutoGit.value,
+  () =>
+    pendingLogLevel.value !== savedLogLevel.value ||
+    pendingAutoGit.value !== savedAutoGit.value ||
+    pendingPlatform.value !== savedPromptValues.value.platform ||
+    pendingRoleGeneral.value !== savedPromptValues.value.roleGeneral ||
+    pendingRoleDev.value !== savedPromptValues.value.roleDev ||
+    pendingRoleQA.value !== savedPromptValues.value.roleQA,
 )
 
 function runtimeLabel(runtime: RuntimeInfo): string {
@@ -163,6 +192,12 @@ async function saveSettings(): Promise<void> {
   const patch: Record<string, unknown> = {}
   if (pendingLogLevel.value !== savedLogLevel.value) patch.obs = { logLevel: pendingLogLevel.value }
   if (pendingAutoGit.value !== savedAutoGit.value) patch.autogit = { enabled: pendingAutoGit.value }
+  const prompts: Record<string, string> = {}
+  if (pendingPlatform.value !== savedPromptValues.value.platform) prompts.platform = pendingPlatform.value
+  if (pendingRoleGeneral.value !== savedPromptValues.value.roleGeneral) prompts.roleGeneral = pendingRoleGeneral.value
+  if (pendingRoleDev.value !== savedPromptValues.value.roleDev) prompts.roleDev = pendingRoleDev.value
+  if (pendingRoleQA.value !== savedPromptValues.value.roleQA) prompts.roleQA = pendingRoleQA.value
+  if (Object.keys(prompts).length) patch.prompts = prompts
   if (!Object.keys(patch).length) {
     saveMessage.value = '没有需要保存的修改。'
     return
@@ -286,15 +321,38 @@ async function saveSettings(): Promise<void> {
           </div>
         </section>
 
+        <section id="set-prompts" class="set-section">
+          <SectionHeader num="04" title="提示词" description="全局平台底稿与角色职责；留空使用内置文案，保存后下一次启动/对话生效。" />
+          <div class="set-body">
+            <label class="field">
+              <span class="field-label">平台底稿</span>
+              <Textarea v-model="pendingPlatform" rows="4" data-testid="settings-prompt-platform"></Textarea>
+            </label>
+            <label class="field">
+              <span class="field-label">角色职责 · general</span>
+              <Textarea v-model="pendingRoleGeneral" rows="3" data-testid="settings-prompt-role-general"></Textarea>
+            </label>
+            <label class="field">
+              <span class="field-label">角色职责 · dev</span>
+              <Textarea v-model="pendingRoleDev" rows="3" data-testid="settings-prompt-role-dev"></Textarea>
+            </label>
+            <label class="field">
+              <span class="field-label">角色职责 · qa</span>
+              <Textarea v-model="pendingRoleQA" rows="3" data-testid="settings-prompt-role-qa"></Textarea>
+            </label>
+            <p class="set-inline-note">平台硬规则（安全边界）不在本页，仍由平台固定注入。</p>
+          </div>
+        </section>
+
         <section id="set-skills" class="set-section">
-          <SectionHeader num="04" title="Skills 仓库" />
+          <SectionHeader num="05" title="Skills 仓库" />
           <div class="set-body">
             <SkillsRepoSection />
           </div>
         </section>
 
         <section id="set-data" class="set-section">
-          <SectionHeader num="05" title="数据" description="固定目录；平台代你用 git 记录数据目录，不上传云端。" />
+          <SectionHeader num="06" title="数据" description="固定目录；平台代你用 git 记录数据目录，不上传云端。" />
           <div class="set-body">
             <div class="def-row">
               <div>
@@ -380,7 +438,7 @@ async function saveSettings(): Promise<void> {
         </section>
 
         <section id="set-about" class="set-section">
-          <SectionHeader num="06" title="关于" description="MIT · 开源自托管 · 单二进制" />
+          <SectionHeader num="07" title="关于" description="MIT · 开源自托管 · 单二进制" />
           <div class="set-body">
             <div class="def-row">
               <div><div class="def-k">Agent Groups</div><div class="def-d">让一个人管理一支 AI 团队。</div></div>

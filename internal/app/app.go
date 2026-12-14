@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"agent-groups/internal/domain/agents"
 	"agent-groups/internal/domain/delivery"
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
@@ -294,6 +295,12 @@ func (a *App) Meta(ctx context.Context) (shared.MetaOutput, error) {
 			Profile:              localDSH.Profile,
 			Source:               localDSH.Source,
 			CredentialsAvailable: localDSH.CredentialsAvailable,
+		},
+		PromptDefaults: &shared.PromptDefaults{
+			Platform:    agents.PlatformPrompt(shared.RoleLeader),
+			RoleGeneral: agents.RoleTemplatePrompt(shared.RoleTemplateGeneral),
+			RoleDev:     agents.RoleTemplatePrompt(shared.RoleTemplateDev),
+			RoleQA:      agents.RoleTemplatePrompt(shared.RoleTemplateQA),
 		},
 		Obs: shared.ObsMeta{
 			Enabled: a.obsEnabled,
