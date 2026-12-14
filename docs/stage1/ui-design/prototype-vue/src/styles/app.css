@@ -1645,3 +1645,19 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
     min-height: var(--space-18);
   }
 }
+
+/* Unread is an avatar badge, never a decoration on the attention tag. */
+.leader-avatar-wrap { position: relative; display: inline-flex; }
+.unread-badge {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--red);
+  box-shadow: 0 0 0 1px var(--paper);
+}
+.leader-subline { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
+.leader-runtime { font-family: var(--mono); font-size: 8.5px; color: var(--muted); white-space: nowrap; }
+.leader-subline .leader-slug { min-width: 0; }
