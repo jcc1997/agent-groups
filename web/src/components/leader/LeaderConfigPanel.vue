@@ -12,6 +12,7 @@ import { useMetaStore } from '../../stores/meta'
 import { useProjectsStore } from '../../stores/projects'
 import { useAgentsStore } from '../../stores/agents'
 import { useSkillsStore } from '../../stores/skills'
+import { useSettingsStore } from '../../stores/settings'
 import { useUiStore } from '../../stores/ui'
 import SkillChecklist from '../ui/SkillChecklist.vue'
 import Button from '../ui/Button.vue'
@@ -41,6 +42,7 @@ const meta = useMetaStore()
 const projects = useProjectsStore()
 const agents = useAgentsStore()
 const skillsStore = useSkillsStore()
+const settings = useSettingsStore()
 const ui = useUiStore()
 
 type SectionId = 'basic' | 'prompt' | 'skills' | 'tools' | 'team'
@@ -163,7 +165,10 @@ async function load(): Promise<void> {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  void load()
+  void settings.load()
+})
 
 /** Skills section saves PATCH `skills` only (contract §7). */
 async function saveSkillsOnly(): Promise<void> {
@@ -331,7 +336,7 @@ async function save(): Promise<void> {
               </div>
               <div class="config-layer">
                 <div class="config-layer-head"><span>leader 通用职责</span><Tag>全局配置</Tag></div>
-                <p class="config-layer-body">{{ meta.meta?.promptDefaults?.roleLeader || '在 设置 → 提示词 中编辑。' }}</p>
+                <p class="config-layer-body">{{ settings.settings?.prompts?.roleLeader || meta.meta?.promptDefaults?.roleLeader || '在 设置 → 提示词 中编辑。' }}</p>
               </div>
             </div>
             <Field label="专属 prompt" hint="只对该 leader 生效；保存后下一次对话/start 生效。">
