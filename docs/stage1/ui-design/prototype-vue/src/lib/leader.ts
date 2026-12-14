@@ -6,6 +6,14 @@ export function leaderStatusLabel(status: Leader['status']): string {
   return status === 'busy' ? '忙碌' : status === 'idle' ? '空闲' : status === 'stalled' ? '停滞' : '离线'
 }
 
+/** Compact presence shown in the leader row / room header. */
+export type LeaderPresence = 'idle' | 'working' | 'meeting'
+
+export function leaderPresence(leader: Leader): LeaderPresence {
+  if (leader.pending?.type === 'meeting') return 'meeting'
+  return leader.status === 'busy' ? 'working' : 'idle'
+}
+
 export function roomLabel(room: RoomKind): string {
   return room === 'direct' ? '直聊' : room === 'meeting' ? '会议' : '验收'
 }

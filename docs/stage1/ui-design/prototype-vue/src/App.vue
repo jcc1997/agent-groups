@@ -5,7 +5,7 @@ import { leaders as initialLeaders, meetingMessages, projects as initialProjects
 import { navigate, parseRoute, routeMeta, routePath } from './router'
 import { useEventListener, useRafFn, useToggle } from '@vueuse/core'
 import { useViewport } from './composables/useViewport'
-import { leaderStatusLabel, roomLabel } from './lib/leader'
+import { leaderPresence, roomLabel } from './lib/leader'
 import AccessGate from './components/AccessGate.vue'
 import Onboarding from './components/Onboarding.vue'
 import DesktopShell from './components/DesktopShell.vue'
@@ -76,7 +76,7 @@ const topbarSubtitle = computed(() => {
   if (current.name === 'leader') {
     const leader = activeLeader.value
     if (!leader) return ''
-    return `${roomLabel(current.room)} · ${leader.runtime} · ${leaderStatusLabel(leader.status)}`
+    return `${roomLabel(current.room)} · ${leader.runtime} · ${leaderPresence(leader)}`
   }
   if (current.name === 'leader-config') return activeLeader.value?.name || ''
   if (current.name === 'project-knowledge') return '知识库'

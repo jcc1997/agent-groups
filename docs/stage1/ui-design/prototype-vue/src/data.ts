@@ -20,7 +20,7 @@ export const leaders: Leader[] = [
     id: 'l2',
     name: '周 leader',
     runtime: 'Codex',
-    status: 'idle',
+    status: 'busy',
     messages: [
       {
         id: 'm4', from: 'leader', name: '周 leader', unread: true, at: '11:00',

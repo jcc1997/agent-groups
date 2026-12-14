@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import type { ComposerToken, Leader, MeetingState, Message, RoomKind, Route, ThreadReply } from '../../types'
 import { acceptance } from '../../data'
 import { useLeaderRoom } from '../../composables/useLeaderRoom'
-import { leaderStatusLabel, roomLabel } from '../../lib/leader'
+import { leaderPresence, roomLabel } from '../../lib/leader'
 import { routePath } from '../../router'
 import BoardWorkspace from '../BoardWorkspace.vue'
 import Icon from '../Icon.vue'
@@ -170,7 +170,7 @@ function handleThreadToggle(message: Message, open: boolean) {
               <div class="room-name">{{ leader.name }}</div>
               <div class="room-meta">
                 <span>{{ leader.runtime }}</span><span>·</span>
-                <StatusDot :status="leader.status" /><span>{{ leaderStatusLabel(leader.status) }}</span>
+                <StatusDot :status="leader.status" /><span>{{ leaderPresence(leader) }}</span>
               </div>
             </div>
           </div>
