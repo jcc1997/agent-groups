@@ -430,6 +430,14 @@
   border-radius: 3px;
 }
 
+/* Form controls own a single subtle focus ring; don't stack the page outline
+   on top of the input border + shadow. */
+.settings-page .input:focus-visible,
+.settings-page .select:focus-visible,
+.settings-page .textarea:focus-visible {
+  outline: none;
+}
+
 /* ---------------- responsive ---------------- */
 @media (max-width: 1180px) {
   .settings-page .settings-wrap {
