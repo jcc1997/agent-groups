@@ -28,7 +28,12 @@ const rooms = useRoomsStore()
 let unsubscribe: (() => void) | null = null
 let booted = false
 
-const gateVisible = computed(() => session.phase === 'gate' || session.phase === 'verifying')
+const gateVisible = computed(
+  () => session.phase === 'gate' || (session.phase === 'verifying' && session.verifySource === 'gate'),
+)
+const splashVisible = computed(
+  () => session.phase === 'boot' || (session.phase === 'verifying' && session.verifySource === 'boot'),
+)
 const isSetupRoute = computed(() => route.name === 'setup')
 
 function resetAppState(): void {
@@ -81,7 +86,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div id="app-root" data-testid="app-root">
-    <BootSplash v-if="session.phase === 'boot'" />
+    <BootSplash v-if="splashVisible" />
     <AccessGate v-else-if="gateVisible" />
     <AppShell v-else-if="!isSetupRoute" />
     <router-view v-else />

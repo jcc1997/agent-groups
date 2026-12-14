@@ -1,13 +1,80 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <title>Agent Groups</title>
+    <script>
+      // Apply the saved theme before first paint so the boot fallback matches.
+      try {
+        var stored = localStorage.getItem('ag.theme');
+        var dark = stored === 'dark' || (stored !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      } catch (_) {}
+    </script>
+    <style>
+      #boot-fallback {
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        background: #f6f3ec;
+        color: #1b1a17;
+        font: 14px system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      html[data-theme="dark"] #boot-fallback {
+        background: #141311;
+        color: #f3eee4;
+      }
+      #boot-fallback .boot-brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 18px;
+        font-weight: 600;
+        letter-spacing: -.01em;
+      }
+      #boot-fallback .boot-status {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 10px;
+        letter-spacing: .04em;
+        color: #7b7467;
+      }
+      html[data-theme="dark"] #boot-fallback .boot-status { color: #8f887b; }
+      #boot-fallback .boot-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #a04e2c;
+        animation: boot-pulse 1.2s ease-in-out infinite;
+      }
+      @keyframes boot-pulse {
+        0%, 100% { opacity: .3; transform: scale(.85); }
+        50% { opacity: 1; transform: scale(1); }
+      }
+    </style>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <div id="boot-fallback" role="status" aria-live="polite">
+        <div class="boot-brand">
+          <svg width="22" height="22" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+            <path d="M7.5 5.5h-3v17h3M20.5 5.5h3v17h-3" stroke="currentColor" stroke-width="1.4" />
+            <circle cx="10.8" cy="14" r="1.25" fill="currentColor" />
+            <circle cx="14" cy="14" r="1.6" fill="currentColor" />
+            <circle cx="17.2" cy="14" r="1.25" fill="currentColor" />
+          </svg>
+          <span>Agent Groups</span>
+        </div>
+        <div class="boot-status"><span class="boot-dot"></span>正在连接本地 hub…</div>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -5,6 +5,7 @@ import { errorMessage, ApiError } from '../api/client'
 import { useMetaStore } from './meta'
 
 export type SessionPhase = 'boot' | 'gate' | 'verifying' | 'ready'
+export type VerifySource = 'boot' | 'gate'
 
 /**
  * Access-token session (D3 §3.1, Stage 1 access.md):
@@ -14,6 +15,7 @@ export type SessionPhase = 'boot' | 'gate' | 'verifying' | 'ready'
  */
 export const useSessionStore = defineStore('session', () => {
   const phase = ref<SessionPhase>('boot')
+  const verifySource = ref<VerifySource>('boot')
   const token = ref(authToken.value)
   const gateError = ref('')
   const metaStore = useMetaStore()
@@ -22,7 +24,8 @@ export const useSessionStore = defineStore('session', () => {
     token.value = authToken.value
   }
 
-  async function verify(): Promise<boolean> {
+  async function verify(source: VerifySource = 'boot'): Promise<boolean> {
+    verifySource.value = source
     if (!token.value) {
       phase.value = 'gate'
       return false
@@ -47,7 +50,7 @@ export const useSessionStore = defineStore('session', () => {
       phase.value = 'gate'
       return false
     }
-    return verify()
+    return verify('boot')
   }
 
   /** Gate submit or "re-enter token". */
@@ -56,7 +59,7 @@ export const useSessionStore = defineStore('session', () => {
     if (!value) return false
     setAuthToken(value)
     syncToken()
-    return verify()
+    return verify('gate')
   }
 
   /** 401 / TOKEN_REVOKED handling from the API client or SSE stream. */
@@ -83,6 +86,7 @@ export const useSessionStore = defineStore('session', () => {
 
   return {
     phase,
+    verifySource,
     token,
     gateError,
     bootstrap,
