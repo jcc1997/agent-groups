@@ -9,6 +9,7 @@ import {
   runtimeById,
 } from '../../lib/nodes'
 import Button from './Button.vue'
+import Tag from './Tag.vue'
 
 const props = defineProps<{
   kind: 'leader' | 'project'
@@ -29,11 +30,17 @@ const nodeUsable = computed(() => isNodeUsable(selectedNode.value))
 const nodeRuntimeList = computed(() => selectedNode.value?.runtimes ?? [])
 const selectedRuntime = computed(() => runtimeById(selectedNode.value, runtime.value))
 const modelOptions = computed(() => selectedRuntime.value?.models ?? ['runtime 默认'])
+const nodeMeta = computed(() => {
+  const node = selectedNode.value
+  if (!node) return '还没有执行节点'
+  return `${node.platform} · ${node.arch} · daemon ${node.daemon}`
+})
+const nodeStatus = computed(() => selectedNode.value ? nodeStatusMeta[selectedNode.value.status] : null)
 const nodeHint = computed(() => {
   const node = selectedNode.value
   if (!node) return '还没有可用的执行节点。先在 设置 → 执行节点 接入一台节点。'
   if (!nodeUsable.value) return `${nodeStatusMeta[node.status].label}：${nodeStatusMeta[node.status].hint}`
-  return `${node.platform} · ${node.arch} · daemon ${node.daemon} · 工作区 ${node.workspaceRoot}（daemon 托管）`
+  return ''
 })
 
 watch(nodeId, () => {
@@ -82,42 +89,62 @@ function submit() {
         <input v-model="name" class="input" :placeholder="props.kind === 'leader' ? '例如：周 leader' : '例如：家庭账本'" autofocus />
       </label>
       <template v-if="props.kind === 'leader'">
-        <label class="field">
-          <span class="field-label">执行节点</span>
-          <select v-model="nodeId" class="select">
-            <option
-              v-for="node in nodes"
-              :key="node.id"
-              :value="node.id"
-              :disabled="!isNodeUsable(node)"
-            >
-              {{ node.name }}{{ node.host ? ' · 本机' : '' }} · {{ nodeStatusMeta[node.status].label }}
-            </option>
-          </select>
-          <span class="ui-field__hint" :class="{ 'node-hint-warn': !nodeUsable }">{{ nodeHint }}</span>
-        </label>
-        <label class="field">
-          <span class="field-label">Runtime</span>
-          <select v-model="runtime" class="select" :disabled="!nodeUsable || nodeRuntimeList.length === 0">
-            <option v-for="item in nodeRuntimeList" :key="item.id" :value="item.id">
-              {{ item.name }} · {{ item.version }}
-            </option>
-          </select>
-        </label>
-        <label class="field">
-          <span class="field-label">模型</span>
-          <select v-model="model" class="select" :disabled="!nodeUsable || !selectedRuntime">
-            <option v-for="item in modelOptions" :key="item" :value="item">{{ item }}</option>
-          </select>
-        </label>
+        <section class="leader-env-card">
+          <div class="leader-env-head">
+            <span>执行环境</span>
+            <span class="leader-env-lock">leader 启动后锁定</span>
+          </div>
+          <div class="leader-env-node" :class="{ 'is-warn': !nodeUsable }">
+            <span class="leader-env-dot" :class="selectedNode?.status ?? 'offline'"></span>
+            <span class="leader-env-node-copy">
+              <span class="leader-env-node-name">
+                {{ selectedNode?.name || '未选择节点' }}
+                <Tag v-if="selectedNode?.host">本机</Tag>
+              </span>
+              <span class="leader-env-node-meta">
+                {{ nodeMeta }}<template v-if="nodeStatus"> · {{ nodeStatus.label }}</template>
+              </span>
+            </span>
+            <span class="leader-env-change">更换</span>
+            <select v-model="nodeId" class="leader-env-native" aria-label="执行节点">
+              <option
+                v-for="node in nodes"
+                :key="node.id"
+                :value="node.id"
+                :disabled="!isNodeUsable(node)"
+              >
+                {{ node.name }}{{ node.host ? ' · 本机' : '' }} · {{ nodeStatusMeta[node.status].label }}
+              </option>
+            </select>
+          </div>
+          <div class="leader-env-grid">
+            <label class="field">
+              <span class="field-label">Runtime</span>
+              <select v-model="runtime" class="select" :disabled="!nodeUsable || nodeRuntimeList.length === 0">
+                <option v-for="item in nodeRuntimeList" :key="item.id" :value="item.id">
+                  {{ item.name }} · {{ item.version }}
+                </option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">模型</span>
+              <select v-model="model" class="select" :disabled="!nodeUsable || !selectedRuntime">
+                <option v-for="item in modelOptions" :key="item" :value="item">{{ item }}</option>
+              </select>
+            </label>
+          </div>
+          <div class="leader-env-workspace">
+            <span>工作区</span>
+            <code>{{ selectedNode?.workspaceRoot || '—' }}</code>
+            <span class="leader-env-muted">daemon 托管</span>
+          </div>
+          <p v-if="nodeHint" class="leader-env-warn">{{ nodeHint }}</p>
+        </section>
         <label class="field">
           <span class="field-label">专属 prompt</span>
           <textarea v-model="prompt" class="textarea" rows="3" placeholder="会写入该 leader 的 system prompt；只对该 leader 生效。"></textarea>
           <span class="ui-field__hint">会写入 system prompt；之后的个人配置仍可修改。</span>
         </label>
-        <p v-if="!nodeUsable" class="node-inline-warn">
-          该节点当前不可用，不能在这里创建 leader；先恢复节点心跳或接入新节点。
-        </p>
         <p class="node-remember-line">
           节点在 leader 启动后锁定，之后不能切换；niuma 创建时默认沿用 leader 的节点，可另选。
         </p>
