@@ -710,185 +710,215 @@ Stage 4 尚未发布，因此本方案不做兼容层、不做旧数据回填：
 
 ---
 
-## 16. 测试与验收
+## 16. 测试与验收（分布式 flow）
+
+UI 不是本方案的验收重点；分布式核心用 **API/MCP/进程/文件/日志** 验证。UI 回归沿用现有产品 E2E，不纳入这里的阻断门禁。
 
 ### 16.1 核心验证问题
 
-分布式执行真正要证明的是下面这些问题，而不是“接口返回 200”：
-
 | ID | 要验证的核心问题 |
 |---|---|
-| Q1 | 远程 Hub 能否把 leader/niuma 真正跑在 Mac Node 上，并使用 Mac 的 CLI/凭据/文件 |
-| Q2 | Node 的注册、心跳、能力上报、撤销是否安全可靠 |
-| Q3 | 创建 leader 是否必须选 Node；niuma 是否默认 leader 的 Node，且允许选其他 Node |
-| Q4 | agent 进程 idle 后能否关闭；新消息到达能否用同一个 runtime session 唤醒 |
-| Q5 | Node 重启后，pending delivery 是否按 seq 恢复，且不丢、不重复 |
-| Q6 | Hub 重启 / Node 重启 / 两者同时重启后，agent、delivery、session 状态是否正确 |
-| Q7 | Node 离线期间消息是否排队；恢复后是否按序投递；是否绝不自动迁移 |
+| Q1 | 远程 Hub 能否把 leader/niuma 真正跑在独立 Node 上，并使用该机器的 CLI/凭据/文件 |
+| Q2 | Node 注册、心跳、能力上报、撤销是否安全可靠 |
+| Q3 | leader 必须选 Node；niuma 默认 leader Node，但允许选其他 Node；启动后 node 不可变 |
+| Q4 | idle 进程关闭后，新消息能否用同一 runtime session 唤醒并继续 |
+| Q5 | Node 重启后 pending delivery 能否按 seq 恢复，不丢、不重复 |
+| Q6 | Hub 重启 / Node 重启 / 两者同时重启后，agent、delivery、session 是否恢复 |
+| Q7 | Node 离线期间消息是否排队；恢复后按序投递；绝不自动迁移 |
 | Q8 | 所有 agent 是否只通过 Hub 交互，Node 不提供 agent 间直连 |
-| Q9 | Hub 是否完全不管理代码来源/仓库/worktree |
-| Q10 | runtime session 丢失、Node 版本不兼容、撤销节点时，是否有明确降级/错误 |
-| Q11 | 多 Node、跨 Node 团队、UI 状态是否可用且不误导 |
-| Q12 | 长稳：多 agent 空闲、批量 backlog、反复休眠/唤醒是否泄漏资源 |
+| Q9 | Hub 是否完全不碰代码来源/仓库/worktree |
+| Q10 | session 丢失、runtime 版本不兼容、Node 撤销时是否明确降级 |
+| Q11 | 多 Node 时 agent/backlog/session 是否相互隔离、互不阻塞 |
+| Q12 | 多 agent 休眠/唤醒、批量 backlog 是否泄漏资源或拖垮 Hub |
 
 ### 16.2 测试分层
 
-| 层 | 目标 | 运行频率 |
+| 层 | 内容 | 频率 |
 |---|---|---|
 | L0 Go 单测 | 状态机、token、seq、reconcile、broker 纯逻辑 | 每次提交 |
-| L1 协议/集成 | 真 WS、真 HTTP、Hub+Node 两进程、fake runtime | 每次提交 |
-| L2 分布式 E2E | Playwright + Hub + Node + fake runtime | 每次 PR |
-| L3 故障注入 | kill Node/Hub/runtime、断网、丢 ack、删 session | PR / nightly |
-| L4 真实 runtime | DSH/Claude/Codex/Pi 真实 CLI + session resume | nightly / release |
-| L5 远程验收 | 远程 VPS Hub + Mac Node + 浏览器 | release |
-| L6 长稳/压测 | 多 agent、多消息、反复休眠/唤醒 | nightly / release |
+| L1 协议集成 | 真 WS/HTTP，Hub 与 Node 两进程，fake runtime | 每次提交 |
+| L2 分布式 flow | 独立进程/独立机器，验证启动/投递/休眠/重启/排队 | 每次 PR / nightly |
+| L3 故障注入 | kill Node/Hub/runtime、丢 ack、删 session、断网 | nightly |
+| L4 真实 runtime | DSH/Claude/Codex/Pi 真实 session resume | nightly / release |
+| L5 远程拓扑 | 远程 Hub + Mac Node / Mac Hub + 远程 Node | release 前 |
 
-L0–L3 必须进 CI；L4 可按已安装 runtime 条件运行；L5 是发布前人工验收；L6 至少在 release 前跑一次。
+不做 UI Playwright 作为分布式验收；现有 21 项产品 E2E 作为独立回归继续跑。
 
-### 16.3 测试矩阵
+### 16.3 测试拓扑
+
+#### A. 远程 Hub + 本机 Mac Node（目标形态）
+
+```text
+Mac: ag-node
+  │ wss
+Linux: ag-hub（隔离端口/临时数据目录）
+  │
+测试脚本：HTTP/MCP + ssh
+```
+
+- 远程机（本机 SSH config `cloud`，43.153.79.19）作为 Hub 时，Node 在 Mac；
+- 需要 TLS/WSS 的真实网络测试，后续用临时证书或内网 IP；
+- 本机 Mac 的 Node 使用本机 CLI/凭据。
+
+#### B. 本机 Hub + 远程 Linux Node（最方便的自动化）
+
+```text
+Mac: ag-hub + test driver
+  │ ws/wss
+Linux: ag-node（隔离数据目录）
+```
+
+- Linux 机器已具备 `git`、Node 22、Claude Code 2.1.144；没有 Go/DSH/Codex/Pi；
+- Hub/Node 二进制在本机交叉编译 Linux 版本，scp 到远程 `/tmp/ag-flow-*`；
+- 远程机器已有 Multica/nginx 服务（8443/8444/80/22067），**测试必须使用独立端口和临时目录，不能动现有服务**；
+- 先用 fake runtime 跑确定性 flow，再单独用 Claude 验证真实 session resume。
+
+#### C. 同机两进程（CI 快速回归）
+
+- Hub 与 Node 同一台机器但不同进程/端口/数据目录；
+- 用于 L1/L2 的快速、可重复自动化，不依赖远程机。
+
+### 16.4 Flow 测试矩阵
 
 #### Node / 安全
 
 | 用例 | 场景 | 期望 |
 |---|---|---|
-| NODE-1 | 用 join token 添加 Node | Node online，capabilities 正确，UI 出现 |
-| NODE-2 | join token 过期/重复使用 | 拒绝，不泄露 token |
-| NODE-3 | 错误 node token 重连 | 拒绝，Hub 不执行任何命令 |
-| NODE-4 | 撤销 Node | WS 断开，运行中 agent 停止，Node 不能再连接 |
-| NODE-5 | Node 版本不兼容 | hello 被拒，UI 显示升级提示 |
-| NODE-6 | 能力刷新 | 安装/升级 CLI 后 Node 重新上报，runtime/model 选项更新 |
+| FLOW-N1 | join token 加入 Node | node online；capabilities 返回；后续 start 可在该 node 成功 |
+| FLOW-N2 | token 过期/重复使用/错误 | 拒绝；Hub 不执行任何指令 |
+| FLOW-N3 | node token 撤销/轮换 | 旧连接断开；旧 token 不能重连 |
+| FLOW-N4 | 能力刷新 | 安装/升级 CLI 后重新 hello，runtime/model 列表更新 |
+| FLOW-N5 | 版本不匹配 | hello 拒绝并返回明确错误 |
 
-#### Agent 放置 / UI
-
-| 用例 | 场景 | 期望 |
-|---|---|---|
-| PLACE-1 | 创建 leader 选 Node | 启动在该 Node；Hub 不本地 spawn |
-| PLACE-2 | 只有一个 Node | UI 自动选中，但不隐式创建 local node |
-| PLACE-3 | leader 创建 niuma | niuma Node 默认等于 leader Node |
-| PLACE-4 | leader 为 niuma 选其他 Node | 允许；runtime/model 按新 Node 刷新 |
-| PLACE-5 | agent 启动后 PATCH nodeId | 拒绝（NODE_IMMUTABLE） |
-| PLACE-6 | Node 离线 | agent 显示 offline，启动按钮禁用 |
-| PLACE-7 | UI 节点管理 | 列表、状态、版本、能力、添加/重命名/撤销可用 |
-
-#### 启动 / 投递 / 唤醒
+#### 放置
 
 | 用例 | 场景 | 期望 |
 |---|---|---|
-| RUN-1 | start leader on Node | Node 启动 runtime，Hub 收到 ready，本地无 CLI 进程 |
-| RUN-2 | 发送消息 | Node 收到 delivery，turn 事件回传，ack applied |
-| RUN-3 | 多条消息 | 按 per-agent seq 串行，不并发插入 |
-| RUN-4 | 重复 deliveryId/commandId | Node 幂等，不重复执行 |
-| RUN-5 | 进程崩溃 | 有限重启；失败上报 error，不假装 running |
-| RUN-6 | 显式 stop 后发消息 | 不自动启动；delivery pending，返回 AGENT_NOT_RUNNING |
+| FLOW-P1 | leader 指定 Node 启动 | runtime 进程在目标 Node，Hub 本机无 agent 进程 |
+| FLOW-P2 | leader 创建 niuma | niuma 默认 node = leader node |
+| FLOW-P3 | niuma 显式选其他 Node | 成功；runtime/model 来自新 Node |
+| FLOW-P4 | 启动后修改 nodeId | `NODE_IMMUTABLE` |
+| FLOW-P5 | Node 离线时 start | `NODE_OFFLINE`，不启动、不自动迁移 |
+
+#### 启动 / 投递 / 停止
+
+| 用例 | 场景 | 期望 |
+|---|---|---|
+| FLOW-R1 | start leader on Node | Node 返回 ready/sessionId；Hub 状态 idle |
+| FLOW-R2 | 发消息 | delivery 到 Node；turn 事件回传；ack applied；Hub cursor 前进 |
+| FLOW-R3 | 连续多条消息 | 同 agent 按 seq 串行；无并发插入 |
+| FLOW-R4 | 重复 deliveryId/commandId | Node 幂等，不重复执行 |
+| FLOW-R5 | 显式 stop 后发消息 | 不自动启动；delivery pending；`AGENT_NOT_RUNNING` |
+| FLOW-R6 | runtime 进程崩溃 | 有限重启；失败上报 error/stalled；不假 running |
 
 #### 休眠 / 唤醒 / session
 
 | 用例 | 场景 | 期望 |
 |---|---|---|
-| SLEEP-1 | idle 超过 TTL | Node 进程消失，Hub processState=sleeping，agent 仍 idle |
-| SLEEP-2 | 新消息到达 | Node 自动 resume，同一 session id，消息继续 |
-| SLEEP-3 | 唤醒期间多条消息 | 全部按序处理，不丢 |
-| SLEEP-4 | runtime session 被删/不兼容 | sessionState=missing/degraded，行为明确，不伪造上下文 |
-| SLEEP-5 | Node 重启后空闲 agent | 不会主动拉起；有消息再唤醒 |
-| SLEEP-6 | 运行中/待审批/待投递 | 不触发休眠 |
+| FLOW-S1 | idle 超过 TTL | Node 进程退出；Hub processState=sleeping；agent 仍 idle |
+| FLOW-S2 | 新消息唤醒 | 用同一 session id resume；消息在原会话继续 |
+| FLOW-S3 | 唤醒期间多条消息 | 全部按序处理，不丢 |
+| FLOW-S4 | session 目录被删/版本不兼容 | sessionState=missing/degraded；不伪造上下文 |
+| FLOW-S5 | 运行中/待投递/待审批 | 不触发休眠 |
+| FLOW-S6 | Node 重启后空闲 agent | 不主动拉起；有消息再唤醒 |
 
-#### Delivery 恢复 / 重启
-
-| 用例 | 场景 | 期望 |
-|---|---|---|
-| REC-1 | Node 下线，发送 3 条消息 | delivery pending；Node 恢复后按序投递 |
-| REC-2 | Node 收到但未 ack 就重启 | hello lastAppliedSeq 对齐；Hub 不重复投递已应用记录 |
-| REC-3 | ack 丢失但 Node 已应用 | Hub 根据 lastAppliedSeq 标 applied，不重发 |
-| REC-4 | Hub 重启 | 加载 pending/dispatched；Node 重连后 replay |
-| REC-5 | Hub+Node 同时重启 | 状态、session、pending 不丢 |
-| REC-6 | Node 离线超过业务截止时间 | 按显式策略失败，不静默丢消息 |
-| REC-7 | 跨 Node 多 agent | 各自独立 seq/backlog，互不阻塞 |
-
-#### Hub-only 协作 / 代码边界
+#### Delivery backlog / 重启
 
 | 用例 | 场景 | 期望 |
 |---|---|---|
-| HUB-1 | 同 Node 的 leader/niuma 通信 | 仍通过 Hub 房间消息；Node 无直连 |
-| HUB-2 | 跨 Node 团队 | 消息经 Hub；不依赖共享文件 |
-| HUB-3 | 阻止 Node 间网络 | 不影响房间协作（Hub 通） |
-| HUB-4 | 代码目录 | Hub 不 clone/不读取/不创建 repo/worktree |
-| HUB-5 | Node workspace root | daemon 创建 `~/.agent-groups-workspace/<agent-id>`，Hub 不知情 |
+| FLOW-REC1 | Node 下线时发 3 条 | delivery pending；Node 恢复后按序投递 |
+| FLOW-REC2 | Node 已应用、ack 丢失后重启 | hello lastAppliedSeq 对齐；Hub 不再重发已应用记录 |
+| FLOW-REC3 | Hub 重启 | 加载 pending/dispatched；Node 重连后 replay |
+| FLOW-REC4 | Hub+Node 同时重启 | 状态/session/backlog 不丢 |
+| FLOW-REC5 | 重复发送同一 delivery | Node seq 去重；不重复执行 |
+| FLOW-REC6 | 超出业务截止 | 按显式策略 failed，不静默丢弃 |
 
-#### 安全 / 真实 runtime
+#### Hub-only / 代码边界
 
 | 用例 | 场景 | 期望 |
 |---|---|---|
-| SEC-1 | MCP 请求无 agent token/错 token | 401/403 |
-| SEC-2 | Node 尝试未授权 agent 指令 | 拒绝，不执行 |
-| SEC-3 | node token 轮换/撤销 | 旧 token 失效 |
-| RT-1 | DSH 真实 session resume | 休眠后恢复同一会话 |
-| RT-2 | Claude/Codex/Pi session 行为 | 按各 runtime 能力验证，失败降级明确 |
-| RT-3 | 真实 CLI 使用本机凭据 | 不上传 Hub；Hub 不读取 |
+| FLOW-H1 | 同 Node leader/niuma | 仍通过 Hub 房间消息；Node 无直连 |
+| FLOW-H2 | 跨 Node 团队 | 消息经 Hub；不依赖共享文件/网络 |
+| FLOW-H3 | 阻断 Node 间网络 | 不影响 Hub 协作 |
+| FLOW-H4 | Hub 代码边界 | Hub 不 clone/不读取/不创建 repo/worktree |
+| FLOW-H5 | Node workspace root | daemon 创建 `~/.agent-groups-workspace/<agent-id>`；Hub 不知道路径 |
 
-### 16.4 测试环境与夹具
+#### 真实 runtime
 
-- Hub、Node、E2E 全部使用临时数据目录；绝不使用 `~/.agent-groups`；
-- 端口动态分配；Node join 用临时 token；
-- 默认用 fake runtime 保证确定性；fake 必须模拟：
-  - session id 持久化；
-  - 进程可 stop/start；
-  - turn 延迟；
-  - 可注入 ack 丢失、进程崩溃；
-- 测试专用环境变量只影响测试构建：
-  - `AG_E2E_FAKE_RUNTIME=1`
-  - `AG_E2E_IDLE_TTL=1s`（缩短休眠时间）
-  - `AG_E2E_DROP_ACK_ONCE=1`（模拟 ack 丢失）
-  - `AG_E2E_SESSION_DIR` / 可删除 session 路径
-- Node 进程、Hub 进程分别启动/终止，不能用 mocks 替代重启测试；
-- 每次失败保存：Hub/Node 日志、delivery 表快照、agent session/seq、Playwright trace、截图。
+| 用例 | 场景 | 期望 |
+|---|---|---|
+| FLOW-RT1 | fake runtime 完整 flow | L2 全绿 |
+| FLOW-RT2 | Claude 真实 session | 休眠/唤醒 resume 同一会话 |
+| FLOW-RT3 | Claude 丢失 session | 明确降级，不伪造 |
+| FLOW-RT4 | DSH/Codex/Pi 可用时 | 按各自能力验证；不可用则记录跳过原因 |
 
-### 16.5 故障注入
+### 16.5 远程测试执行方式
+
+1. 本机交叉编译：
+   ```bash
+   GOOS=linux GOARCH=amd64 go build -o /tmp/ag-hub ./cmd/ag-hub
+   GOOS=linux GOARCH=amd64 go build -o /tmp/ag-node ./cmd/ag-node
+   scp /tmp/ag-hub /tmp/ag-node cloud:/tmp/ag-flow/
+   ```
+2. 远程启动 Hub 或 Node 时，数据目录固定为：
+   ```text
+   /tmp/ag-flow/<case-id>/hub
+   /tmp/ag-flow/<case-id>/node
+   ```
+   禁止使用 `/root/.agent-groups`、`~/.agent-groups` 或现有 Multica 数据。
+3. 端口动态选择：在 30000–39999 中探测空闲端口；不要用 80/8443/8444/19514/22067。
+4. 测试 driver 通过 HTTP / MCP 驱动，不依赖浏览器：
+   - 创建 Node join token；
+   - 启动 Node；
+   - 创建 leader/niuma；
+   - start / 发消息 / stop；
+   - 查询 `/agents`、delivery/session 状态。
+5. 故障用例用 SSH 控制进程：
+   - `kill -9` Node/Hub；
+   - 临时关闭 Node；
+   - 删除 session 目录；
+   - 用测试开关模拟 ack 丢失（`AG_E2E_DROP_ACK_ONCE=1`）。
+6. 每次运行结束清理 `/tmp/ag-flow/<case-id>` 并释放端口。
+
+### 16.6 故障注入
 
 | 注入 | 方式 | 验证 |
 |---|---|---|
-| WS 断开 | kill Node / 代理断链 | 离线状态、排队、重连 |
-| ack 丢失 | Node 在持久化后、发送 ack 前断开 | lastAppliedSeq 对齐、不重复 |
-| Node 崩溃 | SIGKILL Node | 进程清理、hello 快照、replay |
-| Hub 崩溃 | SIGKILL Hub | 重启恢复 pending、Node 重连 |
-| Runtime 崩溃 | kill CLI 子进程 | 有限重启/error |
-| Session 丢失 | 删除 Node 本地 session 目录 | degraded 状态，不伪造上下文 |
-| 重复帧/乱序 | 测试代理重发/调序 | 幂等、按 seq 处理 |
-| 版本不匹配 | Node 报错版本 | 拒绝连接/提示升级 |
+| Node WS 断开 | kill Node / 代理断链 | offline、排队、重连 |
+| ack 丢失 | Node 持久化 lastAppliedSeq 后断开再不发 ack | Hub 按 checkpoint 对齐，不重复 |
+| Node 崩溃 | SIGKILL | 快照、reconcile、replay |
+| Hub 崩溃 | SIGKILL | 重启恢复 pending、Node 重连 |
+| runtime 崩溃 | kill CLI 子进程 | 有限重启/error |
+| session 丢失 | 删除 Node session 目录 | degraded 状态 |
+| 重复/乱序帧 | 测试代理 | 幂等、seq 顺序 |
+| 版本不匹配 | 伪 node hello | 拒绝/提示升级 |
 
-### 16.6 CI / 发布门禁
+### 16.7 发布前远程验收
 
-- 每次提交：`go test` / 前端 typecheck / L1 协议测试；
-- 每次 PR：L2 分布式 E2E（Hub + Node + fake runtime + Playwright）；
-- nightly：L3 故障注入 + L4 已安装 runtime 的真实 resume；
-- release 前：
-  - L5 远程 VPS + Mac 实机验收；
-  - L6 长稳（至少 20 agent、1000 条 backlog、多轮 sleep/wake）；
-  - 无数据丢失/重复投递/错误迁移；
-- 分布式相关失败不得以“环境问题”跳过；必须有日志/DB/trace 证据。
+不跑 UI，按下列 flow 验收：
 
-### 16.7 远程实机验收脚本
-
-1. VPS 以 TLS 启动 Hub；Mac 启动 Node 并 join；
-2. UI 看到 Mac Node online，capabilities 包含本机 runtime；
-3. 在 Mac Node 创建 leader，聊天成功；确认 CLI 在 Mac 运行、Mac 凭据/目录被使用；
-4. 创建 niuma 不指定 Node → 默认 leader Node；指定另一 Node → 成功；
-5. 停止 Mac Node，发送 3 条消息 → UI offline，消息不丢；
-6. 重启 Node → 按序投递；若 ack 被构造丢失，不重复；
-7. 降低 idle TTL → 进程休眠；发消息 → 同一 session 唤醒；
+1. 远程机启动 Hub（隔离端口/临时目录）；
+2. 本机 Mac 启动 Node，join；
+3. 在 Mac Node 创建 leader，start，发消息；确认 CLI/凭据/workspace 在 Mac；
+4. 创建 niuma 不指定 Node → leader Node；指定另一个 Node → 成功；
+5. 停 Mac Node，发 3 条消息；恢复后按序收到；
+6. 构造 ack 丢失后重启 Node；不重复执行；
+7. 降低 idle TTL → 进程退出；发消息 → 同一 session id 唤醒；
 8. 删除 session 目录 → 唤醒降级明确；
-9. 重启 Hub → Node 重连，pending 恢复；
-10. 撤销 Node → 无法再连接，运行中 agent 停止；
-11. 两台 Node 各跑一个 agent → 消息都只经 Hub，Node 间无直连也正常。
+9. 重启 Hub；Node 重连，backlog 恢复；
+10. 撤销 Node；旧 token 不能重连；
+11. 两台 Node 各跑一个 agent；阻断 Node 间网络，Hub 协作正常；
+12. 检查 Hub 数据目录没有 repo/worktree/代码文件。
 
 ### 16.8 验收标准
 
-- Q1–Q12 全部有自动化或明确人工证据；
-- Node 重启/ack 丢失/Hub 重启三种场景不丢消息、不重复执行；
+- Q1–Q12 都有自动化或明确人工证据；
+- Node 重启/ack 丢失/Hub 重启不丢消息、不重复执行；
 - sleeping agent 能用同一 runtime session 唤醒；
-- session 丢失时明确降级，不伪造上下文；
-- Hub 不读取代码目录，不创建 repo/worktree；
-- 单机 hub+node 与远程 hub+Mac node 都通过；
-- 所有操作有明确状态/错误提示。
+- session 丢失明确降级；
+- Hub 不读取/不创建代码目录；
+- 单机、同机双进程、远程 Node 三种拓扑都通过；
+- 所有失败保留 Hub/Node 日志、delivery 快照、session/seq 状态。
 
 ## 17. 实施阶段
 
