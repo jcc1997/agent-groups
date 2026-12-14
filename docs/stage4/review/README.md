@@ -11,7 +11,7 @@
 3. 按兴趣看：
    - 首次进入：[`flows/39-flow-first-run-setup.md`](flows/39-flow-first-run-setup.md)（6 步引导 → 可选 leader/project → 完成标记）；
   - 运行主线：[`flows/30-flow-boot.md`](flows/30-flow-boot.md) → [`flows/31-flow-agent-create-start.md`](flows/31-flow-agent-create-start.md) → [`flows/32-flow-message-turn.md`](flows/32-flow-message-turn.md) → [`flows/35-flow-tools-mcp.md`](flows/35-flow-tools-mcp.md)；
-   - 提示词 / skill（2026-12-14 已确认 4 层 + hybrid 重构，待实现）：[`flows/38-flow-prompt-skill.md`](flows/38-flow-prompt-skill.md)（配置 → 六层组合 → runtime 注入，含 skill 管理边界）；
+   - 提示词 / skill（2026-12-14 已实现 4 层 + hybrid）：[`flows/38-flow-prompt-skill.md`](flows/38-flow-prompt-skill.md)（配置 → 四层组合 → runtime 注入，含 skill 管理边界）；
    - 业务闭环：[`flows/33-flow-approval-notice.md`](flows/33-flow-approval-notice.md)、[`flows/34-flow-acceptance.md`](flows/34-flow-acceptance.md)；
    - 业务域：[`domains/`](domains/)（每篇含"能力→代码位置"映射，system/workspace 也按实际能力位置 review）；
    - 共享底座：[`12-shared-platform.md`](12-shared-platform.md)；构建交付：[`11-build-and-delivery.md`](11-build-and-delivery.md)；
@@ -57,7 +57,7 @@ Stage 4 曾于 review 时判定未通过（D1–D6 规格缺项）；已按 [`..
 
 ## 增补（2026-12-11/12）：提示词 / skill
 
-- [`flows/38-flow-prompt-skill.md`](flows/38-flow-prompt-skill.md)：Skills v2 仓库/选择/默认项/删除 → hydration → 六层 `FinalInstructions` → `AgentSpec` → `prompt/` 产物 → 热更与 runtime 注入；
+- [`flows/38-flow-prompt-skill.md`](flows/38-flow-prompt-skill.md)：Skills v2 仓库/选择/默认项/删除 → hydration → 四层 `FinalInstructions` → `AgentSpec` → `prompt/` 产物 → 热更与 runtime 注入；
 - [`domains/24-domain-agents.md`](domains/24-domain-agents.md)：§11 已重写为 Skills v2 实现（仓库/选择/默认/热更/边界），§9 #14–#18 关闭，补 app/sqlite/hub/runtime 测试；
 - 2026-12-12 **Skills v2 实现**：DB v4 `skills` 表（seed 8 个中文 name）、boss HTTP CRUD、leader MCP `skill_list/get/create/update/delete`（工具面 61）、统一仓库 + 每个 leader 的已选独立、niuma 由 leader 选择并可热更（Stop→Start 保留 session）、删除/停用 hydration 跳过、创建 leader 默认项；Settings/Leader/Team 前端与 E2E 16-skills 已落地。
 

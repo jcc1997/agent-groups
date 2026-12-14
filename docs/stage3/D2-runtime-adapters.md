@@ -439,10 +439,10 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 
 ## 11. As-built 增补（Stage 4 整改，2026-12-10）
 
-- **AgentSpec（additive）**：`Role/LeaderID/RoleTemplate/ProjectID/MaxNiuma/WorktreePath/Branch/SystemPrompt/Skills/Guidance/TurnTimeoutMs/FollowupQueueMax`；`SystemPrompt` 由 app 组合（角色 guidance + prompt + 技能文本 + D3 §2.6 信封 + D2 §8.1 硬约束），runtime 只注入：
+- **AgentSpec（additive）**：`Role/LeaderID/RoleTemplate/ProjectID/MaxNiuma/WorktreePath/Branch/SystemPrompt/Skills/SkillMode/Guidance/TurnTimeoutMs/FollowupQueueMax`；`SystemPrompt` 由 app 组合（角色 guidance + prompt + 技能文本 + D3 §2.6 信封 + D2 §8.1 硬约束），runtime 只注入：
   - DSH：`$DSH_HOME/AGENTS.md`（marker-owned、resume 幂等）；
   - Claude/Pi：`--append-system-prompt`；Codex：thread/resume `developerInstructions`；
-  - 原生 skill 发现 v1 不做（平台组合注入），记录为差异。
+  - 原生 skill 发现：2026-12-14 起 DSH 原生（物化到 `<dshHome>/skills`），其他 runtime 暂由 app 组合注入。
 - **worktree/cwd**：`WorktreePath` 由 workspace 域创建后传入；runtime 校验存在（不存在 → INVALID_ARGUMENT），从不自行创建/clone；cwd = worktree。
 - **可靠性**：requestId 有界去重（last 256，重发不产生第二个回合）；DSH 断线投递队列（bounded 32，超限 BUSY，重连 30s 内恢复，超时 DELIVER_TIMEOUT+stalled）；`stop` 用 ctx 取消（进程内 driver），不单独发 stop 帧；runtimeVersion 记录并随事件上报；DSH 版本 minor 不匹配 fail-fast（`RUNTIME_VERSION_UNSUPPORTED`）。
 - **观测**：driver 日志 `<data>/logs/adapter-<agentId>.log`，DSH Host 日志 `<data>/logs/dsh-<agentId>.log`（agentDir 保留 pid/ready/prompt）；`runtime.send` span hook（`ManagerDeps.Tracer`，由 hub 注入 OTel）；driver/DSH 帧与事件携带 traceparent；事件带 `SessionID/RuntimeVersion/TurnID`。
@@ -465,11 +465,14 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 - DSH `StartAgent` 在 agent 未显式配置 model/provider 时回退到本机默认值；setup 会预填；
 - runtime 在启动前把本机 `.credentials.yaml` 复制到 per-agent `dsh-home/.credentials.yaml`（0600）；数据目录 `agents/` 已被 `.gitignore` 排除，密钥不进 config/log、不写日志。
 
-## 14. 全局提示词覆盖 As-built（2026-12-14，重构前）
+## 14. 四层提示词与 Skills hybrid As-built（2026-12-14）
 
-- config.toml 新增 `[prompts] platform_leader / platform_niuma / role_general / role_dev / role_qa`，空值回退内置文案；平台底稿按 leader/niuma 分别覆盖；
-- `FinalInstructionsWith` 在六层组合中用全局覆盖替换平台底稿/角色职责层，硬规则层仍固定；
-- `GET /meta.promptDefaults` 返回内置文案，Settings → 提示词 可编辑；保存后下一次 agent start 生效。
-- **2026-12-14 已确认重构（待实现）**：收敛为 4 层（平台介绍 → leader/niuma 通用职责 → 专属 prompt → skills）+ 固定硬规则；删除角色模板层；skills 改 hybrid（DSH 原生优先，其他 runtime 验证/fallback）。见 [`prompt-skill-refactor.md`](../stage4/remediation/prompt-skill-refactor.md)。
+- 提示词：平台介绍（产品固定）→ 角色通用职责（leader/niuma，全局可配）→ Agent 专属 prompt → Skills（native 或 prompt）→ 固定硬规则；
+- config.toml `[prompts] role_leader / role_niuma`；空值回退内置通用职责；平台介绍不可配；
+- `FinalInstructionsWith(eff, overrides, skillMode)`：native 模式不把 skill 正文折进 prompt；prompt 模式保留 skills 块；
+- `GET /meta.promptDefaults` 返回 `platformIntro/roleLeader/roleNiuma`；
+- DSH：启动前把已选 skill 物化到 `<dshHome>/skills/<id>/SKILL.md`，由 `skill-filesystem`/`tool-skill` 原生发现；Claude/Codex/Pi 暂走 prompt fallback；
+- 角色模板已从提示词层删除；旧 `roleTemplate` 兼容读取但不参与组合。
+- 详见 [`prompt-skill-refactor.md`](../stage4/remediation/prompt-skill-refactor.md)。
 
 - 提示词/技能生命周期与配置盘点：[`stage4/remediation/prompt-skill-lifecycle.md`](../stage4/remediation/prompt-skill-lifecycle.md)

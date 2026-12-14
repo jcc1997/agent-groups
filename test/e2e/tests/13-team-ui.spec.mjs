@@ -18,7 +18,9 @@ test('T2-UI leader-config team panel manages niuma end to end', async ({ page })
   await page.getByTestId('niuma-create').click();
   await expect(page.getByTestId('worker-dialog')).toBeVisible();
   await page.getByTestId('worker-name-input').fill('UI niuma');
-  await page.getByTestId('worker-role-select').selectOption('dev');
+  await expect(page.getByTestId('worker-submit')).toBeDisabled();
+  await page.getByTestId('worker-prompt-input').fill('负责 UI 测试执行与证据。');
+  await expect(page.getByTestId('worker-submit')).toBeEnabled();
   await page.getByTestId('worker-submit').click();
 
   const row = page.getByTestId('niuma-row').filter({ hasText: 'UI niuma' });

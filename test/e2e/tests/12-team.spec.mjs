@@ -12,7 +12,7 @@ test('T2 niuma team lifecycle + work-room isolation + acceptance stops team', as
   // leader creates a niuma worker through the MCP team tool
   const spawned = await mcpTool(hub, leader.token, 'worker_spawn', {
     name: 'E2E niuma',
-    roleTemplate: 'dev',
+    prompt: '负责执行测试并汇报证据。',
   });
   expect(spawned.agent).toBeTruthy();
   expect(spawned.token).toBeTruthy();

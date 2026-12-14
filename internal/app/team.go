@@ -18,14 +18,12 @@ func registerWorkerTools() {
 			"name":{"type":"string","description":"可选；缺省按生成的 slug 展示名（如 Brave Otter）"},
 			"runtime":{"type":"string"},
 			"model":{"type":"string"},
-			"roleTemplate":{"type":"string","enum":["general","dev","qa"]},
-			"role":{"type":"string","enum":["general","dev","qa"],"description":"roleTemplate 别名"},
 			"projectId":{"type":"string"},
-			"prompt":{"type":"string","description":"给该 niuma 的补充说明"},
+			"prompt":{"type":"string","description":"该 niuma 的专属 prompt（必填）"},
 			"skills":{"type":"array","items":{"type":"string"}},
 			"inherit":{"type":"boolean","description":"是否继承 leader 配置（默认 true）"},
 			"config":{"type":"object"}
-		},"additionalProperties":false}`, toolWorkerSpawn)
+		},"required":["prompt"],"additionalProperties":false}`, toolWorkerSpawn)
 	registerTool("worker_list", "列出该 leader 的 niuma（状态/配置/当前任务/房间）。", `{
 		"type":"object","properties":{"status":{"type":"string"}},"additionalProperties":false}`, toolWorkerList)
 	registerTool("worker_stop", "停止一个 niuma（leader 专用）。", `{
@@ -36,7 +34,6 @@ func registerWorkerTools() {
 			"name":{"type":"string","description":"可选；缺省按生成的 slug 展示名（如 Brave Otter）"},
 			"runtime":{"type":"string"},
 			"model":{"type":"string"},
-			"roleTemplate":{"type":"string","enum":["general","dev","qa"]},
 			"projectId":{"type":"string"},
 			"prompt":{"type":"string"},
 			"skills":{"type":"array","items":{"type":"string"}},
@@ -110,8 +107,15 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 	if !shared.IsRuntime(rt) {
 		return shared.WorkerCreated{}, shared.BadArg("unsupported runtime " + rt)
 	}
+	prompt := strings.TrimSpace(in.Prompt)
+	if prompt == "" {
+		// Compatibility for older callers; the UI/tool schema requires an explicit
+		// niuma prompt, while old automation still gets a safe default.
+		prompt = "执行 leader 分配的任务；在团队房间汇报结论与证据；不直接联系 boss。"
+	}
 	roleTemplate := firstNonEmpty(in.RoleTemplate, in.Role, leaderEff.RoleTemplate, shared.RoleTemplateGeneral)
 	niumaCfg := agents.DefaultNiumaConfig(leaderCfg, in)
+	niumaCfg.Prompt = prompt
 	niumaCfg.LeaderID = leaderID
 	niumaCfg.Runtime = rt
 	niumaCfg.RoleTemplate = roleTemplate

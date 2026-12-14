@@ -557,7 +557,8 @@ cache/
 
 ### 7.10 全局提示词覆盖（2026-12-14）
 
-- config.toml 新增 `[prompts] platform_leader / platform_niuma / role_general / role_dev / role_qa`；空字符串表示使用内置文案；
-- 2026-12-14 已确认重构（待实现）：`[prompts]` 收敛为 `role_leader / role_niuma`；平台介绍产品固定；旧 5 字段废弃不自动迁移。见 `stage4/remediation/prompt-skill-refactor.md`；
+- config.toml `[prompts]` 收敛为 `role_leader / role_niuma`；空字符串回退内置通用职责；平台介绍产品固定；旧 5 字段废弃不自动迁移；
+- agent config 的 `roleTemplate` 保留兼容读取，但不参与提示词；新 UI 不再写入；
+- 详见 `stage4/remediation/prompt-skill-refactor.md`；
 - PATCH `/settings` 深合并持久化；不新增 DB 表；
 - `GET /meta.promptDefaults` 暴露内置文案供设置页编辑。

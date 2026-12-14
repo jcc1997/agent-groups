@@ -88,7 +88,7 @@ sequenceDiagram
 
 ## 整改更新（2026-12-10，HEAD `1ffed9a`）
 
-- 创建：`POST /agents` 支持 `role:"niuma"+leaderId`（默认 leader 路径不变）；leader 默认配置写 permissions/roleTemplate/language/provider（roleTemplate 已确认删除，待实现兼容读取）；`CreateLeader`/`CreateNiuma` 一个事务建 agent+房间+token+审计，写 agent.json（仅 token）；
-- 启动：`StartAgent` 解析 effectiveConfig（重构前继承：niuma>leader>角色模板>平台默认；目标为 niuma>leader>平台默认；**skills 不继承，按各自仓库选择 hydrate**）→ 组合 `SystemPrompt`（当前六层；目标 4 层 + 硬规则）→ 若有默认项目 ensure repo + worktree（cwd=worktree/branch agent/<id>）→ `runtime.Spawn(AgentSpec{..., SystemPrompt, WorktreePath, Branch, Role, LeaderID, ...})`；提示词六层与 skill 管理细节见 [flows/38](38-flow-prompt-skill.md)；
+- 创建：`POST /agents` 支持 `role:"niuma"+leaderId`（默认 leader 路径不变）；leader 默认配置写 permissions/language/provider（roleTemplate 仅兼容字段，不参与提示词）；`CreateLeader`/`CreateNiuma` 一个事务建 agent+房间+token+审计，写 agent.json（仅 token）；
+- 启动：`StartAgent` 解析 effectiveConfig（继承：niuma>leader>平台默认；**skills 不继承，按各自仓库选择 hydrate**）→ 组合 `SystemPrompt`（4 层 + 硬规则；DSH native skills，其他 runtime fallback）→ 若有默认项目 ensure repo + worktree（cwd=worktree/branch agent/<id>）→ `runtime.Spawn(AgentSpec{..., SystemPrompt, WorktreePath, Branch, Role, LeaderID, ...})`；提示词四层与 skill 管理细节见 [flows/38](38-flow-prompt-skill.md)；
 - DSH：缺 model/provider → `RUNTIME_CONFIG_REQUIRED` fail-fast（提示 PATCH config + provider key）；codex/claude/pi 空 model 用 CLI 默认；
 - 团队：niuma 创建后立即启动，team room kind=work（boss 非成员），`worker_list` 见状态/当前任务/workspace；acceptance approved → 停全部 niuma（stopped）。

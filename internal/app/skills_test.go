@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"agent-groups/internal/domain/agents"
 	"agent-groups/internal/domain/shared"
 )
 
@@ -188,7 +189,7 @@ func TestLeaderSkillDefaultsNoInheritanceAndSkipsMissing(t *testing.T) {
 	}
 
 	// Explicit selection replaces defaults; niuma inherits none of them.
-	if _, err := env.app.UpdateAgentConfig(ctx, leader1, []byte(`{"skills":["team-delivery"]}`)); err != nil {
+	if _, err := env.app.UpdateAgentConfig(ctx, leader1, []byte(`{"runtime":"fake","skills":["team-delivery"]}`)); err != nil {
 		t.Fatalf("patch leader skills: %v", err)
 	}
 	niumaID, _, _ := env.spawnWorker(leader1, map[string]any{"name": "开发", "skills": []string{"task-execution"}})
@@ -447,5 +448,24 @@ func TestSkillSlugRenameUpdatesAgentConfigsAndAudit(t *testing.T) {
 		"id": "new-style", "slug": "niuma-rename",
 	}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
 		t.Fatalf("niuma skill_update: want TOOL_FORBIDDEN, got %v", toolErr)
+	}
+}
+
+func TestDSHUsesNativeSkillMode(t *testing.T) {
+	env := newAppEnv(t)
+	leaderID, _, _ := env.createLeader("原生技能")
+	ctx := context.Background()
+	if _, err := env.app.StartAgent(ctx, leaderID); err != nil {
+		t.Fatalf("start leader: %v", err)
+	}
+	spec := env.rt.spawns[leaderID]
+	if spec.SkillMode != string(agents.SkillModeNative) {
+		t.Fatalf("DSH SkillMode = %q, want native", spec.SkillMode)
+	}
+	if len(spec.Skills) == 0 {
+		t.Fatalf("DSH spec skills missing")
+	}
+	if strings.Contains(spec.SystemPrompt, "### ") {
+		t.Fatalf("native skills must not be folded into prompt:\n%s", spec.SystemPrompt)
 	}
 }

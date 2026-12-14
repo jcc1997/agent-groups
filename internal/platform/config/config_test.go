@@ -127,10 +127,10 @@ func TestPromptsDefaultsAndSave(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.toml")
 	cfg := Default()
-	if cfg.Prompts.PlatformLeader != "" || cfg.Prompts.PlatformNiuma != "" {
+	if cfg.Prompts.RoleLeader != "" || cfg.Prompts.RoleNiuma != "" {
 		t.Fatalf("prompt overrides should default empty: %+v", cfg.Prompts)
 	}
-	cfg.Prompts = Prompts{PlatformLeader: "PLATFORM-L", PlatformNiuma: "PLATFORM-N", RoleGeneral: "G", RoleDev: "D", RoleQA: "Q"}
+	cfg.Prompts = Prompts{RoleLeader: "LEADER", RoleNiuma: "NIUMA"}
 	if err := Save(path, cfg); err != nil {
 		t.Fatalf("Save: %v", err)
 	}

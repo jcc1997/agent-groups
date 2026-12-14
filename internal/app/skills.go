@@ -396,7 +396,7 @@ func (a *App) hydrateEffectiveSkills(ctx context.Context, eff *agents.Effective)
 		if !ok || !row.Enabled {
 			continue
 		}
-		hydrated = append(hydrated, agents.Skill{ID: row.ID, Title: row.Name, Content: row.Body})
+		hydrated = append(hydrated, agents.Skill{ID: row.ID, Title: row.Name, Description: row.Description, Content: row.Body})
 	}
 	eff.Skills = hydrated
 	return nil

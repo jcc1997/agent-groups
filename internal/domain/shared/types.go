@@ -606,11 +606,9 @@ type MetaOutput struct {
 // PromptDefaults is the built-in platform/role layer text exposed to Settings
 // so the global prompt editor starts from the real current copy.
 type PromptDefaults struct {
-	PlatformLeader string `json:"platformLeader"`
-	PlatformNiuma  string `json:"platformNiuma"`
-	RoleGeneral    string `json:"roleGeneral"`
-	RoleDev        string `json:"roleDev"`
-	RoleQA         string `json:"roleQA"`
+	PlatformIntro string `json:"platformIntro"`
+	RoleLeader    string `json:"roleLeader"`
+	RoleNiuma     string `json:"roleNiuma"`
 }
 
 // DshDefaults is the safe subset of local DSH CLI configuration exposed to the

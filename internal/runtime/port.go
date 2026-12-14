@@ -82,8 +82,9 @@ type AgentSpec struct {
 	Branch       string // current task branch (guidance/evidence only)
 
 	// ----- prompts / skills / guidance (B1; resolved by the app) -----
-	SystemPrompt string  // final composed system prompt (six layers already merged)
+	SystemPrompt string  // final composed system prompt (4 layers + hard rules)
 	Skills       []Skill // resolved skills; Content may be empty (id/title only)
+	SkillMode    string  // native: materialize for runtime discovery; prompt: folded by app
 	Guidance     string  // initial per-task/team guidance, injected as its own section
 	// TurnTimeoutMs / FollowupQueueMax optionally override per-runtime defaults.
 	TurnTimeoutMs    int
@@ -95,9 +96,10 @@ type AgentSpec struct {
 // resolved body text; when empty the runtime only renders the id/title (the
 // body copy is a product-copy decision, see spec-clarify Q1).
 type Skill struct {
-	ID      string `json:"id"`
-	Title   string `json:"title,omitempty"`
-	Content string `json:"content,omitempty"`
+	ID          string `json:"id"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+	Content     string `json:"content,omitempty"`
 }
 
 // Port is implemented by the runtime manager. Send returns the *applied* mode

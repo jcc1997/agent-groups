@@ -27,9 +27,10 @@ var BuiltinSkills = []string{
 
 // Skill is one resolved skill (id/title/content).
 type Skill struct {
-	ID      string `json:"id"`
-	Title   string `json:"title"`
-	Content string `json:"content,omitempty"`
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+	Content     string `json:"content,omitempty"`
 }
 
 // CustomSkill is an agent-defined skill (name + description), stage1 17 §3.
@@ -398,99 +399,79 @@ func SkillContent(id string) (title, content string) {
 	return firstNonEmpty(title, id), text
 }
 
-// RoleTemplatePrompt renders the role template layer of the 6-layer prompt (§2).
-func RoleTemplatePrompt(template string) string {
-	switch template {
-	case shared.RoleTemplateDev:
-		return "角色模板：开发。你负责实现与自测：先设计后开发，小步提交，交付可运行的代码与证据；遇到越界/风险操作先发审批卡。"
-	case shared.RoleTemplateQA:
-		return "角色模板：质量验证。你负责验证需求验收口径、复现缺陷、给出证据与风险结论；不修改产品代码之外的越界操作。"
-	default:
-		return "角色模板：通用管理者。你负责理解目标、拆解任务、协调团队、跟踪风险；只向 boss 递结论、选择与风险，过程细节留在团队内。"
-	}
+// PlatformIntro is the first prompt layer: fixed product explanation. It is
+// owned by the product, never edited through config.
+func PlatformIntro() string {
+	return "Agent Groups 是一个自托管、单机的 AI 团队平台。boss 给目标和判断，leader 负责理解目标、拆解任务、协调团队，niuma 负责执行具体任务；平台用直聊、会议、验收房间和需求/任务组织协作。"
 }
 
-// PlatformPrompt is the platform base layer (safe-by-default, not user editable).
-func PlatformPrompt(role string) string {
+// RoleCommon is the second prompt layer: the common responsibilities and
+// boundaries of a leader or niuma. Global overrides live in config.toml.
+func RoleCommon(role string) string {
 	if role == shared.RoleNiuma {
-		return "平台底稿（安全边界）：你是 leader 的 niuma。只执行 leader 分配的任务；对外可见输出必须用 room_say 发到团队房间；不直接联系 boss；越界/危险操作先由 leader 发审批卡；不确定时明确说明。"
+		return "你是 leader 的 niuma。只执行 leader 分配的任务；在团队房间接收指示，用 room_say 汇报结论与证据；不直接联系 boss；越界/危险操作先由 leader 发审批卡；不确定时明确说明。"
 	}
-	return "平台底稿（安全边界）：你是对 boss 负责的 leader。用平台工具管理房间/需求/任务/团队；对外可见输出必须用 room_say 发到直聊/房间；一次只提一条 boss 待办；需求关闭只能通过验收；越界/危险操作先发审批卡。"
+	return "你是对 boss 负责的 leader。用平台工具管理房间/需求/任务/团队；向 boss 只递结论、选择与风险；一次只提一条 boss 待办；需求关闭只能通过验收；越界/危险操作先发审批卡。"
 }
 
-// RoleGuidance is the compact operational guidance injected per role.
-func RoleGuidance(role string) string {
-	if role == shared.RoleNiuma {
-		return "团队工作方式：在团队房间接收 leader 的任务与指示；完成后用 room_say 汇报结论+证据；需要澄清时直接在团队房间提问；无需回复本回合时调用 no_reply。"
-	}
-	return "团队工作方式：用 worker_spawn/worker_list/worker_config/worker_stop 管理 niuma（受 max_niuma 限制）；用 task_create/task_assign 派任务；与 niuma 在团队房间（kind=work）沟通；验收通过后团队自动停止。"
+func hardRules() string {
+	return "硬规则（安全边界）：assistant text 不会送达 boss/leader；对外可见回复只能用 room_say；本回合无需回复时必须调用 no_reply(reason)。"
 }
 
-// PromptOverrides are instance-wide edits for the platform/role prompt layers.
-// Empty values fall back to the built-in text.
+// PromptOverrides are instance-wide edits for the leader/niuma common-role
+// layer. Empty values fall back to the built-in text.
 type PromptOverrides struct {
-	PlatformLeader string
-	PlatformNiuma  string
-	RoleGeneral    string
-	RoleDev        string
-	RoleQA         string
+	RoleLeader string
+	RoleNiuma  string
 }
 
-func (o PromptOverrides) platform(role string) string {
-	text := o.PlatformLeader
+func (o PromptOverrides) roleCommon(role string) string {
+	text := o.RoleLeader
 	if role == shared.RoleNiuma {
-		text = o.PlatformNiuma
+		text = o.RoleNiuma
 	}
 	if text = strings.TrimSpace(text); text != "" {
 		return text
 	}
-	return PlatformPrompt(role)
+	return RoleCommon(role)
 }
 
-func (o PromptOverrides) roleTemplate(template string) string {
-	text := ""
-	switch template {
-	case shared.RoleTemplateDev:
-		text = o.RoleDev
-	case shared.RoleTemplateQA:
-		text = o.RoleQA
-	default:
-		text = o.RoleGeneral
-	}
-	if text = strings.TrimSpace(text); text != "" {
-		return text
-	}
-	return RoleTemplatePrompt(template)
-}
+// SkillMode decides how resolved skills reach the runtime. Native runtimes
+// discover materialized files themselves; prompt mode renders the legacy
+// guidance block into the final instructions.
+type SkillMode string
 
-// FinalInstructions composes the 6-layer prompt (D1/D2 §8.1; lead ruling Q1):
-// platform base ▸ role template ▸ personal prompt ▸ skills content ▸ delivery
-// guidance ▸ hard reply rule. Skills are rendered as guidance text (native skill
-// discovery deferred; documented as as-built).
+const (
+	SkillModePrompt SkillMode = "prompt"
+	SkillModeNative SkillMode = "native"
+)
+
+// FinalInstructions composes the 4-layer prompt plus fixed hard rules:
+// platform intro ▸ role common ▸ personal prompt ▸ skills (prompt mode) ▸ hard
+// rules. Native-skill runtimes pass SkillModeNative and receive no skills block.
 func FinalInstructions(eff Effective) string {
-	return FinalInstructionsWith(eff, PromptOverrides{})
+	return FinalInstructionsWith(eff, PromptOverrides{}, SkillModePrompt)
 }
 
-// FinalInstructionsWith applies instance-wide platform/role overrides before
-// composing the same six layers.
-func FinalInstructionsWith(eff Effective, overrides PromptOverrides) string {
+// FinalInstructionsWith applies instance-wide role overrides and the runtime's
+// skill injection mode.
+func FinalInstructionsWith(eff Effective, overrides PromptOverrides, mode SkillMode) string {
 	var b strings.Builder
-	b.WriteString(overrides.platform(eff.Role))
+	b.WriteString(PlatformIntro())
 	b.WriteString("\n\n")
-	b.WriteString(overrides.roleTemplate(eff.RoleTemplate))
+	b.WriteString(overrides.roleCommon(eff.Role))
 	if strings.TrimSpace(eff.Prompt) != "" {
-		b.WriteString("\n\n个人说明（" + eff.Role + " 配置）：")
+		b.WriteString("\n\n专属 prompt（" + eff.Role + " 配置）：")
 		b.WriteString(strings.TrimSpace(eff.Prompt))
 	}
-	if len(eff.Skills) > 0 {
-		b.WriteString("\n\nSkills（建议性最佳实践）：")
-		for _, s := range eff.Skills {
-			b.WriteString("\n### " + s.Title + "\n" + s.Content)
+	if mode != SkillModeNative && len(eff.Skills) > 0 {
+		b.WriteString("\n\nSkills（建议性最佳实践，不是硬规则）：")
+		for _, skill := range eff.Skills {
+			b.WriteString("\n### " + skill.Title + "\n" + skill.Content)
 		}
 	}
 	b.WriteString("\n\n")
-	b.WriteString(RoleGuidance(eff.Role))
-	b.WriteString("\n\n硬规则（D2 §8.1）：assistant text 不会送达 boss/leader；对外可见回复只能用 room_say；本回合无需回复时必须调用 no_reply(reason)。")
+	b.WriteString(hardRules())
 	return b.String()
 }
 

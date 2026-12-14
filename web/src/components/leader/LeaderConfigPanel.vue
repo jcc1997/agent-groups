@@ -65,7 +65,6 @@ const model = ref('')
 const language = ref('')
 const projectId = ref('')
 const prompt = ref('')
-const roleTemplate = ref('')
 const skills = ref<string[]>([])
 const inheritLeaderConfig = ref(true)
 const savingSkills = ref(false)
@@ -124,7 +123,6 @@ function applyDetail(detailAgent: Agent, rawConfig: Record<string, unknown>, eff
   language.value = effectiveConfig.language ?? (typeof rawConfig.language === 'string' ? rawConfig.language : '')
   projectId.value = effectiveConfig.defaultProjectId ?? (typeof rawConfig.defaultProjectId === 'string' ? rawConfig.defaultProjectId : '')
   prompt.value = effectiveConfig.prompt ?? (typeof rawConfig.prompt === 'string' ? rawConfig.prompt : '')
-  roleTemplate.value = effectiveConfig.roleTemplate ?? (typeof rawConfig.roleTemplate === 'string' ? rawConfig.roleTemplate : '')
   inheritLeaderConfig.value = effectiveConfig.inheritLeaderConfig ?? true
   // Skills are ids from the shared repo (no inheritance markers, no legacy customSkills).
   const rawSkills = Array.isArray(rawConfig.skills) ? (rawConfig.skills as unknown[]) : []
@@ -215,7 +213,6 @@ async function save(): Promise<void> {
     if (skillsAvailable.value && skillsLoaded.value) patch.skills = selectedEnabledSkills.value
     if (runtime.value) patch.runtime = runtime.value
     patch.model = model.value.trim()
-    if (roleTemplate.value) patch.roleTemplate = roleTemplate.value
     if (language.value) patch.language = language.value
     if (projectId.value) patch.defaultProjectId = projectId.value
     const updated = await patchAgentConfig(props.leader.id, patch)
@@ -297,14 +294,6 @@ async function save(): Promise<void> {
               <Field label="模型">
                 <TextInput v-model="model" data-testid="config-model-input" placeholder="runtime 默认（可留空）" />
               </Field>
-              <Field label="角色模板">
-                <SelectInput v-model="roleTemplate" data-testid="config-role-select">
-                  <option value="">默认</option>
-                  <option value="general">通用管理者</option>
-                  <option value="dev">技术型</option>
-                  <option value="qa">产品/QA</option>
-                </SelectInput>
-              </Field>
               <Field label="默认项目">
                 <SelectInput v-model="projectId" data-testid="config-project-select">
                   <option value="">不指定</option>
@@ -337,16 +326,16 @@ async function save(): Promise<void> {
             <h3 class="config-title">分层提示词</h3>
             <div class="config-layers">
               <div class="config-layer">
-                <div class="config-layer-head"><span>平台底稿</span><Tag>全局配置</Tag></div>
-                <p class="config-layer-body">在 设置 → 提示词 中编辑，对所有 agent 生效。</p>
+                <div class="config-layer-head"><span>平台介绍</span><Tag>产品固定</Tag></div>
+                <p class="config-layer-body">{{ meta.meta?.promptDefaults?.platformIntro || '平台介绍由产品固定。' }}</p>
               </div>
               <div class="config-layer">
-                <div class="config-layer-head"><span>角色职责</span><Tag>全局配置</Tag></div>
-                <p class="config-layer-body">角色模板：{{ roleTemplate || '默认' }}；文案在 设置 → 提示词 中编辑。</p>
+                <div class="config-layer-head"><span>leader 通用职责</span><Tag>全局配置</Tag></div>
+                <p class="config-layer-body">{{ meta.meta?.promptDefaults?.roleLeader || '在 设置 → 提示词 中编辑。' }}</p>
               </div>
             </div>
-            <Field label="个人说明" hint="只对该 leader 生效；保存后下一次对话生效。">
-              <Textarea v-model="prompt" rows="5" data-testid="config-prompt-input" placeholder="汇报方式、偏好、工作习惯" />
+            <Field label="专属 prompt" hint="只对该 leader 生效；保存后下一次对话/start 生效。">
+              <Textarea v-model="prompt" rows="5" data-testid="config-prompt-input" placeholder="例如：汇报优先给结论和风险，不要贴实现细节。" />
             </Field>
           </section>
 
@@ -449,7 +438,7 @@ async function save(): Promise<void> {
 .config-readonly-row b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .config-layers { display: grid; gap: var(--space-2); margin-bottom: var(--space-2); }
 .config-layer { border: 1px solid var(--hair); border-radius: 8px; padding: var(--space-2) var(--space-2-5); background: var(--sheet-2); }
-.config-layer-head { display: flex; justify-content: space-between; gap: var(--space-2); font-size: 12px; font-weight: 500; }
+.config-layer-head { display: flex; align-items: center; justify-content: flex-start; gap: var(--space-2); font-size: 12px; font-weight: 500; }
 .config-layer-body { margin-top: var(--space-1); font-size: 10.5px; color: var(--muted); line-height: 1.6; }
 .skill-list { display: grid; gap: var(--space-1); }
 .skill-row { display: flex; gap: var(--space-2); align-items: flex-start; padding: var(--space-1-5) var(--space-2); border: 1px solid var(--hair); border-radius: 6px; background: var(--sheet); cursor: pointer; }

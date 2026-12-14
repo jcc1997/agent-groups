@@ -1,6 +1,6 @@
 # Agent 配置完整化（v2.0）
 
-- 状态：已确认方向，待实现（2026-12-14）
+- 状态：已实现（2026-12-14；DSH 原生 skills，其他 runtime fallback）
 - 范围：leader / niuma 的 runtime、模型、提示词、skills、工具与权限、继承、审计、生效与验证
 - 关联：[`screens/leader-config.md`](screens/leader-config.md)、[`screens/create-leader.md`](screens/create-leader.md)、[`screens/team.md`](screens/team.md)、[`22-skills-and-prompt-requirements.md`](22-skills-and-prompt-requirements.md)
 
@@ -21,7 +21,7 @@ agent 行为由 4 层提示词 + 固定硬规则组成：
 - 不再有 leader/niuma 的 `roleTemplate` 提示词层；
 - 不再有 `general/dev/qa` 角色模板选择；
 - 开发/QA 等分工写进 niuma 的“专属 prompt”，由 leader 创建时表达；
-- 旧 agent 的 `roleTemplate` 字段保留兼容读取，但不参与提示词组合；新配置不再写入。
+- 旧 agent 的 `roleTemplate` 字段保留兼容读取，但不参与提示词组合；新 UI 不再写入。
 
 ### 1.2 平台介绍
 
@@ -40,7 +40,7 @@ agent 行为由 4 层提示词 + 固定硬规则组成：
 ### 1.4 Agent 专属 prompt
 
 - leader：创建/setup 预填默认提示，可编辑；Leader 配置里的 placeholder 给汇报方式/边界示例；
-- niuma：leader 创建时必须填写该 niuma 的专属 prompt（可提供模板），创建后可编辑；
+- niuma：UI 与 `worker_spawn` schema 必须填写该 niuma 的专属 prompt（可提供模板），创建后可编辑；旧 HTTP caller 缺省时平台给安全默认；
 - 专属 prompt 不能覆盖固定硬规则和安全边界；
 - 修改后下一次对话/start 生效；niuma 的变更走 Stop→Start 热更。
 

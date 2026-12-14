@@ -66,7 +66,7 @@ test('S1 skill repository CRUD, independent leader/niuma selections, hot reload'
   // Leader creates a niuma with its own skills; no inheritance from the leader.
   const spawned = await mcpTool(hub, leaderA.token, 'worker_spawn', {
     name: 'E2E Skills niuma',
-    roleTemplate: 'dev',
+    prompt: '负责技能验证与证据。',
     skills: ['git-workflow', 'review-practice'],
   });
   const niumaId = spawned.agent.id;

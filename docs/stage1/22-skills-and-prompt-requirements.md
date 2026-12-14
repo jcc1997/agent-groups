@@ -1,6 +1,6 @@
 # Skills 与提示词需求方案
 
-- 状态：Skills v2 已实现（2026-12-12）；提示词 4 层 + skills hybrid 重构已确认（2026-12-14，待实现）；剩余非阻塞项见 §5
+- 状态：Skills v2 已实现（2026-12-12）；提示词 4 层 + skills hybrid 已实现（2026-12-14；DSH 原生，Claude/Codex/Pi 暂 fallback）；剩余非阻塞项见 §5
 - 日期：2026-12-12
 - 依据：[`17-agent-configuration.md`](17-agent-configuration.md)、[`../stage4/remediation/prompt-skill-refactor.md`](../stage4/remediation/prompt-skill-refactor.md)、[`screens/leader-config.md`](screens/leader-config.md)、[`screens/team.md`](screens/team.md)、[`screens/create-leader.md`](screens/create-leader.md)、[`screens/settings.md`](screens/settings.md)、[`21-open-decisions.md`](21-open-decisions.md)、[`20-validation-plan.md`](20-validation-plan.md)、[`13-prototype.md`](13-prototype.md)
 - boss 已确认（2026-12-12）：**统一 skill 仓库**；leader 之间独立的是“已选 skills”，不是仓库；人与 leader 共同管理；leader 的已选 skills 由人配置；niuma 的已选 skills 由 leader 创建时决定、之后可改并热更；无继承；无推荐组合；创建 leader 默认选中、由人调整；仓库列表 + 搜索 + 详情编辑；leader 只改自己创建的、boss 改所有；允许删除，启动时缺失即不再包含
@@ -99,7 +99,7 @@
 - boss HTTP `/api/v1/skills` CRUD；leader MCP `skill_list/get/create/update/delete`（工具面 61）；
 - leader/niuma 的已选 skills 独立；niuma 由 `worker_spawn`/`worker_config` 选择，运行中热更为 Stop→Start（保留 session）；
 - 删除/停用条目在 hydration 时跳过；前端 Settings/Leader/Team 与 E2E `16-skills` 已落地；
-- 2026-12-14 新方向：提示词层由“平台底稿/角色模板/个人说明/skills/角色工作方式/硬规则”收敛为 4 层 + 硬规则；角色模板删除；skills 改 hybrid（DSH 原生优先，其他 runtime 待验证/fallback）。该重构待实现，详见 `stage4/remediation/prompt-skill-refactor.md`；
+- 2026-12-14 新方向：提示词层由“平台底稿/角色模板/个人说明/skills/角色工作方式/硬规则”收敛为 4 层 + 硬规则；角色模板删除；skills 改 hybrid（DSH 原生优先，其他 runtime 待验证/fallback）。已实现，DSH 物化到 `<dshHome>/skills`，其他 runtime 暂走 fallback；详见 `stage4/remediation/prompt-skill-refactor.md`；
 - 详见 review `domains/24` §11、`flows/38`、D2/D3/D4/D6 as-built。
 
 ## 5. 剩余非阻塞待定

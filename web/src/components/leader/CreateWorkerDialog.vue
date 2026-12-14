@@ -2,7 +2,6 @@
 import { computed, onMounted, ref } from 'vue'
 import type { Agent, RuntimeInfo } from '../../api/types'
 import { suggestAgentName } from '../../api/agents'
-import { ROLE_TEMPLATE_OPTIONS } from '../../api/team'
 import { useSkillsStore } from '../../stores/skills'
 import { useTeamStore } from '../../stores/team'
 import Button from '../ui/Button.vue'
@@ -46,13 +45,12 @@ async function refreshName(force = true): Promise<void> {
 const readyRuntimes = computed(() => props.runtimes.filter((runtime) => runtime.state === 'ready'))
 const options = computed<RuntimeInfo[]>(() => (readyRuntimes.value.length ? readyRuntimes.value : props.runtimes))
 const runtimeId = ref('')
-const roleTemplate = ref<'general' | 'dev' | 'qa'>('general')
 const projectId = ref('')
 const prompt = ref('')
 const inherit = ref(true)
 const language = ref('')
 
-const canSubmit = computed(() => !team.creating)
+const canSubmit = computed(() => !team.creating && Boolean(prompt.value.trim()))
 
 function updateSkills(ids: string[]): void {
   selectedSkills.value = ids
@@ -68,9 +66,8 @@ async function submit(): Promise<void> {
   const worker = await team.create(props.leader.id, {
     name: name.value.trim(),
     runtime: runtimeId.value || undefined,
-    roleTemplate: roleTemplate.value,
     projectId: projectId.value || undefined,
-    prompt: prompt.value.trim() || undefined,
+    prompt: prompt.value.trim(),
     inherit: inherit.value,
     language: language.value || undefined,
     ...(selectedSkills.value.length ? { skills: selectedSkills.value } : {}),
@@ -111,11 +108,6 @@ async function submit(): Promise<void> {
             </option>
           </SelectInput>
         </Field>
-        <Field label="角色模板">
-          <SelectInput v-model="roleTemplate" data-testid="worker-role-select">
-            <option v-for="item in ROLE_TEMPLATE_OPTIONS" :key="item.id" :value="item.id">{{ item.label }}</option>
-          </SelectInput>
-        </Field>
       </div>
 
       <div class="form-grid">
@@ -134,8 +126,8 @@ async function submit(): Promise<void> {
         </Field>
       </div>
 
-      <Field label="个人说明">
-        <Textarea v-model="prompt" data-testid="worker-prompt-input" rows="3" placeholder="偏好、汇报方式、工作习惯（可留空）" />
+      <Field label="专属 prompt" hint="niuma 的职责与工作方式；创建后 leader 可修改。">
+        <Textarea v-model="prompt" data-testid="worker-prompt-input" rows="3" placeholder="例如：负责实现与自测，小步提交，交付可运行代码和证据" />
       </Field>
 
       <div class="worker-skills" data-testid="worker-skills">

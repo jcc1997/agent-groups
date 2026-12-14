@@ -318,11 +318,8 @@ func (a *App) promptOverrides() agents.PromptOverrides {
 		return agents.PromptOverrides{}
 	}
 	return agents.PromptOverrides{
-		PlatformLeader: cfg.Prompts.PlatformLeader,
-		PlatformNiuma:  cfg.Prompts.PlatformNiuma,
-		RoleGeneral:    cfg.Prompts.RoleGeneral,
-		RoleDev:        cfg.Prompts.RoleDev,
-		RoleQA:         cfg.Prompts.RoleQA,
+		RoleLeader: cfg.Prompts.RoleLeader,
+		RoleNiuma:  cfg.Prompts.RoleNiuma,
 	}
 }
 
@@ -381,7 +378,11 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 	}
 	skillIDs := eff.SkillIDs()
 	skillsJSON, _ := json.Marshal(skillIDs)
-	finalPrompt := agents.FinalInstructionsWith(eff, a.promptOverrides())
+	skillMode := agents.SkillModePrompt
+	if effectiveRuntime == shared.RuntimeDSH {
+		skillMode = agents.SkillModeNative
+	}
+	finalPrompt := agents.FinalInstructionsWith(eff, a.promptOverrides(), skillMode)
 	env := map[string]string{
 		"AG_AGENT_TOKEN":         rawToken,
 		"AG_AGENT_ID":            agent.ID,
@@ -390,7 +391,7 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 		"AG_AGENT_ROLE_TEMPLATE": eff.RoleTemplate,
 		"AG_AGENT_PROJECT_ID":    eff.DefaultProjectID,
 		"AG_AGENT_SYSTEM_PROMPT": finalPrompt,
-		"AG_AGENT_GUIDANCE":      agents.RoleGuidance(agent.Role),
+		"AG_AGENT_GUIDANCE":      agents.RoleCommon(agent.Role),
 		"AG_AGENT_SKILLS":        string(skillsJSON),
 		"AG_AGENT_LANGUAGE":      eff.Language,
 	}
@@ -409,7 +410,7 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 
 	skills := make([]runtime.Skill, 0, len(eff.Skills))
 	for _, s := range eff.Skills {
-		skills = append(skills, runtime.Skill{ID: s.ID, Title: s.Title, Content: s.Content})
+		skills = append(skills, runtime.Skill{ID: s.ID, Title: s.Title, Description: s.Description, Content: s.Content})
 	}
 	spec := runtime.AgentSpec{
 		AgentID:        agent.ID,
@@ -432,7 +433,8 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 		MaxNiuma:     maxNiumaOrZero(agent.Role, eff.MaxNiuma),
 		SystemPrompt: finalPrompt,
 		Skills:       skills,
-		Guidance:     agents.RoleGuidance(agent.Role),
+		SkillMode:    string(skillMode),
+		Guidance:     agents.RoleCommon(agent.Role),
 	}
 	return spec, nil
 }

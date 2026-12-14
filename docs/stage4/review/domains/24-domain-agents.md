@@ -9,8 +9,8 @@
 
 做什么：
 - **agent 生命周期**：创建 leader（同时建常驻直聊房、agent token、agent config、审计、自动 git trigger）、启动（spawn runtime 并等 ready）、停止、列表/详情、配置 merge-patch；状态由 domain 状态机约束（`internal/domain/agents/agents.go:CanTransition`）。
-- **agent 配置**：`agent_configs.config` JSON + 版本 + 变更审计（before/after）；default 含 `role/runtime/model/roleTemplate/permissions/language`（`agents.DefaultLeaderConfig`），PATCH 为 JSON merge-patch（`agents.MergeConfig`）。2026-12-14 已确认删除 roleTemplate 提示词层（待实现，兼容读取）。
-- **提示词 / skill（Skills v2）**：统一 `skills` 仓库（DB v4，boss HTTP CRUD + leader MCP 工具）；agent config 存已选 skill id；app hydrate 后组合六层 `FinalInstructions`，runtime 落盘并注入（DSH `AGENTS.md`、Claude/Pi `--append-system-prompt`、Codex `developerInstructions`）。详见 [flows/38](../flows/38-flow-prompt-skill.md)。
+- **agent 配置**：`agent_configs.config` JSON + 版本 + 变更审计（before/after）；default 含 `role/runtime/model/roleTemplate/permissions/language`（`agents.DefaultLeaderConfig`），PATCH 为 JSON merge-patch（`agents.MergeConfig`）。2026-12-14 已删除 roleTemplate 提示词层；字段保留兼容读取。
+- **提示词 / skill（Skills v2）**：统一 `skills` 仓库（DB v4，boss HTTP CRUD + leader MCP 工具）；agent config 存已选 skill id；app hydrate 后组合四层 `FinalInstructions`（+固定硬规则），runtime 落盘并注入（DSH `AGENTS.md` + 原生 skills、Claude/Pi `--append-system-prompt`、Codex `developerInstructions`）。详见 [flows/38](../flows/38-flow-prompt-skill.md)。
 - **agent token**：每 agent 一把 MCP token；DB 只存 SHA-256 哈希（`access_tokens.kind=agent`、`agent_id` 绑定），明文写入 `agents/<id>/agent.json`（0600）供启动时通过 env 注入 runtime（`internal/app/agents.go:writeAgentFile/readAgentToken`）。
 - **hub 内 runtime 层**（v0.3 核心）：每 agent 一个 supervisor 管理 runtime 生命周期（spawn/ready/send/cancel/stop/事件归一化/退避重启/session resume/孤儿回收）；DSH 走 hub 内 unix socket 控制面 + `dsh` agent 进程内插件；codex/claude/pi 走 hub 内 driver goroutine（io.Pipe 帧）+ 外部 vendor CLI（agent 进程）；`fake` 为 dev/E2E 的进程内 runtime。
 - **状态投影**：runtime 统一事件（ready/turn.started/turn.finished/status/fatal）→ `agents.StatusFromRuntimeEvent` → DB `agents.status`/`session_id` + SSE `agent.status`（`internal/app/runtime_events.go:handleRuntimeEvent`）。
@@ -38,7 +38,7 @@
 | 停止 runtime | `internal/app/agents.go:StopAgent` → `runtime.Manager.Stop` | agents.status=stopped | `POST /api/v1/agents/{id}/stop` |
 | 配置 merge-patch | `internal/app/agents.go:UpdateAgentConfig`、`agents.MergeConfig` | agent_configs（version+1）、agent_config_audits、agents.runtime/model | `PATCH /api/v1/agents/{id}/config` |
 | skill 仓库 / 选择 / 校验 | `internal/app/skills.go`；`internal/infra/sqlite/skills.go`；`internal/hub/handlers.go`；`internal/app/tools.go` | `skills` 表（v4）；config.skills | boss HTTP `/api/v1/skills*`；leader MCP `skill_*`；PATCH 校验 |
-| 六层提示词组合 | `agents.FinalInstructions` + `internal/app/agent_view.go:buildAgentSpec` | `AgentSpec.SystemPrompt`；`AG_AGENT_SYSTEM_PROMPT/SKILLS` env | 内部（app 组合） |
+| 四层提示词组合 | `agents.FinalInstructions` + `internal/app/agent_view.go:buildAgentSpec` | `AgentSpec.SystemPrompt`；`AG_AGENT_SYSTEM_PROMPT/SKILLS` env | 内部（app 组合） |
 | 注入与 prompt 产物 | `internal/runtime/prompt.go:syncPromptArtifacts/syncDSHInstructions`；`adapters/{claude,pi,codex}` | `<agentDir>/prompt/{system.md,skills.json,meta.json}`、`dsh-home/AGENTS.md` | 内部（runtime 注入） |
 | Skills 编辑 UI | `web/src/components/settings/SkillsRepoSection.vue`、`components/ui/SkillChecklist.vue`、`LeaderConfigPanel.vue`、`CreateWorkerDialog.vue` | skills HTTP + config/worker PATCH | UI |
 | 状态机规则 | `internal/domain/agents/agents.go:ValidStatus/CanTransition` | — | — |
@@ -150,8 +150,8 @@ stateDiagram-v2
 ## 9. 设计 vs 实现偏差
 
 1. **niuma 管理工具已实现（原偏差关闭，B8）**：`internal/app/team.go` 提供 `worker_spawn/worker_list/worker_stop/worker_config`，niuma 创建后立即启动、团队房间隔离、验收通过统一停止。仍无 agent 删除/归档 API（见 #5）。
-2. **提示词/skills 已实现（原偏差关闭，B1–B3）**：`agents.FinalInstructions` 六层组合；skill 正文来自 DB `skills` 仓库（app hydrate），runtime 注入（DSH `AGENTS.md`、Claude/Pi `--append-system-prompt`、Codex `developerInstructions`）。剩余边界是“不做原生 skill 发现/版本化”（D2 as-built 已登记；详见 §11 与 [flows/38](../flows/38-flow-prompt-skill.md)）。
-3. **配置继承已实现（原偏差关闭，B1/B3）**：`agents.EffectiveLeader/EffectiveNiuma`（平台默认 → 角色模板 → leader → niuma）+ app 的 `inheritedFlags` 投影；一般字段同字段覆盖；**skills 不参与继承**（leader/niuma 各自选择）。
+2. **提示词/skills 已实现（原偏差关闭，B1–B3）**：`agents.FinalInstructions` 四层 + 硬规则；skill 来自 DB `skills` 仓库（app hydrate），DSH 原生发现，其他 runtime 折进 prompt；runtime 注入见 D2。剩余边界是 Claude/Codex/Pi 原生能力验证与 skill 版本化（详见 §11 与 [flows/38](../flows/38-flow-prompt-skill.md)）。
+3. **配置继承已实现（原偏差关闭，B1/B3）**：`agents.EffectiveLeader/EffectiveNiuma`（平台默认 → leader → niuma；roleTemplate 已不参与提示词）+ app 的 `inheritedFlags` 投影；一般字段同字段覆盖；**skills 不参与继承**（leader/niuma 各自选择）。
 4. **配置生效时机**：leader 的 config/skills 变更下一次对话生效；niuma 的 `skills` 变更由 app 对运行中 niuma 执行 Stop→Start 热更（保留 session），不需要手动重启；其它 niuma 配置仍下一次 start 生效。
 5. **`stalled`/`archived` 事实未使用**：状态机与 DDL 有，但无写入者/无归档 API；`ListAgents` 不隐藏 archived。
 6. **READY_TIMEOUT 语义与 D2 §1.2 规则 5 有差异**：Spawn 超时返回 `READY_TIMEOUT` 并 stop supervisor（由 app 置 error），不会在 manager 内部“kill+重试 N 次”；退避重启只发生在 `runOnce` 返回（agent 进程退出/driver 失败）之后（`supervisor.go:run`）。D2 §2 的“READY_TIMEOUT kill+retry；超限 error”目前只对进程退出路径成立。
@@ -201,9 +201,9 @@ stateDiagram-v2
 - niuma skills 变更且状态为 idle/running/starting/stalled：app 执行 Stop→Start（保留 session），runtime 在 `supervisor.start` 用新 `AgentSpec` 重写 `prompt/{system.md,skills.json,meta.json}`（所有 runtime 含 fake）；失败返回 warning，配置已保存；
 - leader 的 skills 变更不热更，下一次对话/下次启动使用新配置。
 
-### 11.4 六层提示词
+### 11.4 四层提示词
 
-`agents.FinalInstructions` 当前顺序（重构前）：平台底稿 → 角色模板 → 个人说明 → skills 块 → 角色 guidance → 硬规则。2026-12-14 已确认目标 4 层 + 硬规则，见 `stage4/remediation/prompt-skill-refactor.md`。skills 块由 hydrated `Skill.Title`（仓库 name）和 `Content`（Markdown body）组成；不再渲染 `customSkills`。
+`agents.FinalInstructionsWith` 顺序：平台介绍 → 角色通用职责 → 专属 prompt → skills（native 不折叠，fallback 折叠）→ 固定硬规则。2026-12-14 已实现；详见 `stage4/remediation/prompt-skill-refactor.md`。不再渲染 `customSkills`。
 
 ### 11.5 边界与风险
 

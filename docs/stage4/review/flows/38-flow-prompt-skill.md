@@ -1,4 +1,4 @@
-> 2026-12-14 已确认重构方向：4 层提示词 + 固定硬规则；删除角色模板；skills hybrid（DSH 原生优先，其他 runtime 待验证/fallback）。当前文件仍记录重构前 as-built，目标见 [`prompt-skill-refactor.md`](../../remediation/prompt-skill-refactor.md)。
+> 2026-12-14 已实现：4 层提示词 + 固定硬规则；删除角色模板；skills hybrid（DSH 原生，其他 runtime fallback）。本文后续保留历史 as-built 细节，最新实现见 [`prompt-skill-refactor.md`](../../remediation/prompt-skill-refactor.md)。
 
 # 38 Flow：Skills v2 仓库、选择与提示词注入
 

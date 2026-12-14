@@ -74,7 +74,7 @@ func TestWorkerLifecycleConfigInheritanceAndSpawnSpec(t *testing.T) {
 	leaderID, _, _ := env.createLeader("周")
 	ctx := context.Background()
 	// Give the leader a distinctive template/prompt/skills to verify inheritance.
-	if _, err := env.app.UpdateAgentConfig(ctx, leaderID, []byte(`{"roleTemplate":"dev","prompt":"leader 的个人说明","skills":["team-delivery","git-workflow"],"permissions":{"maxNiuma":3}}`)); err != nil {
+	if _, err := env.app.UpdateAgentConfig(ctx, leaderID, []byte(`{"runtime":"fake","roleTemplate":"dev","prompt":"leader 的个人说明","skills":["team-delivery","git-workflow"],"permissions":{"maxNiuma":3}}`)); err != nil {
 		t.Fatalf("patch leader: %v", err)
 	}
 

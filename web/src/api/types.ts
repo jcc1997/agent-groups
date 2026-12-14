@@ -229,11 +229,9 @@ export interface MetaInfo {
 }
 
 export interface PromptDefaults {
-  platformLeader?: string
-  platformNiuma?: string
-  roleGeneral?: string
-  roleDev?: string
-  roleQA?: string
+  platformIntro?: string
+  roleLeader?: string
+  roleNiuma?: string
 }
 
 export interface DshDefaults {
@@ -360,7 +358,7 @@ export interface InstanceSettings {
   mcp: { toolTimeoutMs: number }
   autogit: { enabled: boolean; debounceMs: number }
   onboarding?: { completed: boolean }
-  prompts: { platformLeader: string; platformNiuma: string; roleGeneral: string; roleDev: string; roleQA: string }
+  prompts: { roleLeader: string; roleNiuma: string }
 }
 
 /** M4 whiteboard read model (GET /api/v1/boards/{requirementId}). */

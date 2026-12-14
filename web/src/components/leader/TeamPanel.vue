@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import type { Agent } from '../../api/types'
-import { ROLE_TEMPLATE_OPTIONS } from '../../api/team'
-import { agentStatusLabel, displayStatus, TEAM_INHERITANCE_NOTE, workerRoleLabel } from '../../lib/agent'
+import { agentStatusLabel, displayStatus, TEAM_INHERITANCE_NOTE } from '../../lib/agent'
 import { useUiStore } from '../../stores/ui'
 import { useMetaStore } from '../../stores/meta'
 import { useSkillsStore } from '../../stores/skills'
@@ -37,7 +36,6 @@ const editingId = ref('')
 const detailLoading = computed(() => team.detailLoading[editingId.value] ?? false)
 const editRuntime = ref('')
 const editModel = ref('')
-const editRole = ref<'general' | 'dev' | 'qa'>('general')
 const editPrompt = ref('')
 const editInherit = ref(true)
 const editError = ref('')
@@ -111,11 +109,6 @@ async function openConfig(worker: Agent): Promise<void> {
   editError.value = ''
   editRuntime.value = runtimeIdOf(worker.effectiveConfig?.runtime ?? worker.runtime)
   editModel.value = worker.model ?? ''
-  editRole.value =
-    (worker.effectiveConfig?.roleTemplate ?? worker.roleTemplate) === 'dev' ||
-    (worker.effectiveConfig?.roleTemplate ?? worker.roleTemplate) === 'qa'
-      ? (worker.effectiveConfig?.roleTemplate ?? worker.roleTemplate) as 'dev' | 'qa'
-      : 'general'
   editPrompt.value = worker.effectiveConfig?.prompt ?? ''
   editName.value = worker.name
   editInherit.value = worker.inherited?.inheritLeaderConfig !== false
@@ -125,16 +118,17 @@ async function openConfig(worker: Agent): Promise<void> {
   const fresh = workers.value.find((item) => item.id === worker.id) ?? worker
   editRuntime.value = runtimeIdOf(fresh.effectiveConfig?.runtime ?? fresh.runtime)
   editModel.value = fresh.model ?? ''
-  const freshRole = fresh.effectiveConfig?.roleTemplate ?? fresh.roleTemplate
-  editRole.value = freshRole === 'dev' || freshRole === 'qa' ? freshRole : 'general'
   editPrompt.value = fresh.effectiveConfig?.prompt ?? ''
   editName.value = fresh.name
 }
 
 async function saveConfig(worker: Agent): Promise<void> {
   editError.value = ''
+  if (!editPrompt.value.trim()) {
+    editError.value = '请填写专属 prompt。'
+    return
+  }
   const patch: Record<string, unknown> = {
-    roleTemplate: editRole.value,
     inheritLeaderConfig: editInherit.value,
     prompt: editPrompt.value,
   }
@@ -232,7 +226,7 @@ async function reload(): Promise<void> {
           <div class="niuma-top">
             <span class="niuma-name">{{ worker.name }}</span>
             <span class="niuma-slug mono" data-testid="niuma-slug">{{ worker.id }}</span>
-            <Tag>{{ workerRoleLabel(worker.roleTemplate ?? worker.role) }}</Tag>
+            <Tag>niuma</Tag>
             <RuntimeBadge :runtime="worker.runtime" :model="worker.model" tone="niuma" />
             <AgentStatus :status="displayStatus(worker)" :raw="worker.statusRaw" :label="statusFor(worker)" />
           </div>
@@ -290,16 +284,11 @@ async function reload(): Promise<void> {
             <Field label="模型">
               <TextInput v-model="editModel" data-testid="niuma-config-model" placeholder="留空继承 leader" />
             </Field>
-            <Field label="角色模板">
-              <SelectInput v-model="editRole" data-testid="niuma-config-role">
-                <option v-for="item in ROLE_TEMPLATE_OPTIONS" :key="item.id" :value="item.id">{{ item.label }}</option>
-              </SelectInput>
-            </Field>
             <Field label="继承 leader 配置" hint="runtime/权限等；Skills 始终单独选择。">
               <Switch v-model="editInherit" data-testid="niuma-config-inherit" />
             </Field>
           </div>
-          <Field label="个人说明" hint="只影响这个 niuma；下一次对话生效。">
+          <Field label="专属 prompt" hint="只影响这个 niuma；修改后下一次对话生效。" required>
             <Textarea v-model="editPrompt" rows="2" data-testid="niuma-config-prompt" />
           </Field>
           <div class="niuma-skills" data-testid="niuma-skills">

@@ -33,7 +33,7 @@
 |---|---|---|
 | `cmd/agent-groups` | `main.go`：`run`/`runHub`/`resolveDataDir`/`resolveWebDir`/`ensureBossToken`/`setupLogging` | 装配与生命周期 |
 | `internal/app` | `app.go`（App/Deps/New/Start/Shutdown/Meta）、`agents.go`、`skills.go`（仓库/校验/hydrate/热更）、`rooms.go`、`delivery.go`、`runtime_events.go`、`tools*.go`、`team.go`、`admin.go`、`containers.go`、`knowledge_tools.go`、`whiteboard_tools.go`、`meetings.go` | 跨域编排 + 工具面 + 投递 |
-| `internal/domain/agents` | `agents.go`（状态机/校验）、`config.go`（继承/六层提示词/legacy custom）、`skills/*.md`（embed，仅作为 v4 seed 来源） | agents 域规则 |
+| `internal/domain/agents` | `agents.go`（状态机/校验）、`config.go`（继承/四层提示词/legacy custom）、`skills/*.md`（embed，仅作为 v4 seed 来源） | agents 域规则 |
 | `internal/domain/rooms` | `rooms.go`（房间/消息/挂号规则） | rooms 域规则 |
 | `internal/domain/delivery` | `delivery.go`（窗口/模式常量） | delivery 域规则 |
 | `internal/domain/todos` | `todos.go`（待办/卡片上下文） | todos 域规则 |

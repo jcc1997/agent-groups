@@ -1,6 +1,6 @@
 # Prompt / Skill 生命周期与配置模型（2026-12-14）
 
-- 状态：as-built 记录 + 目标模型已确认（2026-12-14，待实现）
+- 状态：as-built 记录；4 层 + hybrid 已实现（2026-12-14；DSH 原生，其他 fallback）
 - 对应代码：`internal/domain/agents/config.go`、`internal/app/agent_view.go`、`internal/runtime/prompt.go`、`internal/runtime/dsh.go`、`internal/platform/dshconfig`
 - 关联：[D2 §12–§14](../../stage3/D2-runtime-adapters.md)、[flows/38](../review/flows/38-flow-prompt-skill.md)
 
@@ -10,33 +10,29 @@
 
 | 字段 | 作用 | 空值 |
 |---|---|---|
-| `platform_leader` | 平台底稿 · leader | 回退内置 leader 文案 |
-| `platform_niuma` | 平台底稿 · niuma | 回退内置 niuma 文案 |
-| `role_general` | 角色职责 template=general | 回退内置通用管理者文案 |
-| `role_dev` | 角色职责 template=dev | 回退内置开发文案 |
-| `role_qa` | 角色职责 template=qa | 回退内置质量验证文案 |
+| `role_leader` | leader 通用职责 | 回退内置 leader 文案 |
+| `role_niuma` | niuma 通用职责 | 回退内置 niuma 文案 |
 
 ### 1.2 内置提示词（代码内置，作为默认文案）
 
-- `PlatformPrompt(role)`：平台底稿，leader/niuma 两套；
-- `RoleTemplatePrompt(template)`：角色职责，general/dev/qa 三套；
-- `RoleGuidance(role)`：角色工作方式，leader/niuma 两套；
-- 硬规则：回复只走 `room_say`、无需回复必须 `no_reply`。
+- `PlatformIntro()`：产品固定介绍（不进 config）；
+- `RoleCommon(role)`：leader/niuma 通用职责，可被全局配置覆盖；
+- `hardRules()`：固定回复/安全规则。
 
 ### 1.3 每个 agent 的配置（`agent_configs.config`）
 
 `runtime/model/provider/prompt/roleTemplate/skills/permissions/defaultProjectId/language/workspace/inheritLeaderConfig` 等。
 其中与提示词直接相关的是：
 
-- `roleTemplate`：选择第二层角色职责文案；
-- `prompt`：第三层个人说明（leader 由 boss 编辑；niuma 由 leader 创建/编辑）；
-- `skills`：共享仓库的 id 列表（无继承）。
+- `prompt`：Agent 专属 prompt（leader 由 boss 编辑；niuma 由 leader 创建/编辑，UI/tool 必填）；
+- `skills`：共享仓库的 id 列表（无继承）；
+- `roleTemplate`：已废弃；兼容读取但不参与提示词。
 
 ### 1.4 共享 skill 仓库（DB `skills`）
 
 - `name/body/enabled/defaultSelected` 等；
 - 启动时按 id hydrate；删除/停用跳过；
-- **当前实现把标题+正文折进 SystemPrompt，不做 runtime 原生 skill 发现**。
+- 注入方式：DSH 原生发现（物化到 `<dshHome>/skills/<id>/SKILL.md`）；Claude/Codex/Pi 暂 fallback 折进 SystemPrompt。
 
 ### 1.5 Runtime 配置（不进入 prompt 文本）
 
@@ -44,18 +40,17 @@
 - Claude/Pi：CLI 默认模型/登录态，`--append-system-prompt` 注入最终文本；
 - Codex：thread RPC `developerInstructions`。
 
-## 2. 当前 6 层组合
+## 2. 当前 4 层 + 硬规则
 
 ```
-1 平台底稿        PlatformPrompt(role) / [prompts].platform_*
-2 角色职责        RoleTemplatePrompt(template) / [prompts].role_*
-3 个人说明        agent_configs.prompt
-4 Skills          skills 仓库条目正文（折进 prompt）
-5 角色工作方式    RoleGuidance(role)
-6 硬规则          固定安全/回复规则
+1 平台介绍        PlatformIntro()（产品固定）
+2 角色通用职责    RoleCommon(role) / [prompts].role_leader|role_niuma
+3 专属 prompt     agent_configs.prompt
+4 Skills          native：runtime 发现；prompt：正文折进 prompt
++ 硬规则          hardRules()（固定）
 ```
 
-入口：`agents.FinalInstructionsWith(eff, overrides)`。
+入口：`agents.FinalInstructionsWith(eff, overrides, skillMode)`。
 
 ## 3. 生命周期与注入时机
 
@@ -88,9 +83,12 @@ sequenceDiagram
   participant DSH as dsh Host
 
   APP->>APP: effectiveConfig + hydrate skills
-  APP->>APP: FinalInstructionsWith
-  APP->>RT: Spawn(AgentSpec{SystemPrompt,Skills})
+  APP->>APP: FinalInstructionsWith(..., SkillMode)
+  APP->>RT: Spawn(AgentSpec{SystemPrompt,Skills,SkillMode})
   RT->>FS: prompt/system.md + skills.json + meta.json（审计）
+  alt SkillMode=native
+    RT->>FS: 物化 <dshHome>/skills/<id>/SKILL.md
+  end
   RT->>FS: 复制 .credentials.yaml；写 cordis.patch.yml
   RT->>FS: 写 AGENTS.md（最终指令）
   RT->>DSH: dsh --profile ag
@@ -113,13 +111,13 @@ sequenceDiagram
 | 创建 | boss | leader `worker_spawn` / boss API |
 | 房间 | direct | work（boss 不可见） |
 | 启动 | setup/UI 触发 | 创建后自动启动 |
-| 配置 | 平台→角色模板→自己 | 继承 leader 的 runtime/model/权限；skills 不继承 |
+| 配置 | 平台→通用职责→专属 prompt | 继承 leader 的 runtime/model/权限；prompt/skills 不继承 |
 | Skills 来源 | boss 在 leader 配置中选 | leader 创建/配置时选 |
 | skills 变更 | 下一次 start | Stop→Start 热更 |
 | 停止 | boss | leader / 验收后团队停止 |
-| Prompt 差异 | leader 版平台底稿/guidance | niuma 版平台底稿/guidance |
+| Prompt 差异 | leader 通用职责 + leader 专属 prompt | niuma 通用职责 + leader 写入的专属 prompt |
 
-## 6. 目标模型（2026-12-14 boss 已确认）
+## 6. 目标模型（2026-12-14 已实现）
 
 ```mermaid
 flowchart TD
@@ -142,17 +140,17 @@ role_niuma = ""
 - `roleTemplate` 废弃，不参与提示词；
 - skills 由账户选择 + runtime native/fallback。
 
-目标与现状差异：
+实现结果：
 
 | 目标层 | 现状 | 差异 |
 |---|---|---|
-| 1 平台介绍 | 平台底稿混合产品介绍 + 安全边界 | 已确认拆为产品固定“平台介绍” |
-| 2 角色通用职责 | PlatformPrompt(role) + RoleGuidance(role) + general/dev/qa 角色模板 | 已确认删除角色模板，只保留 leader/niuma 两份通用职责 |
-| 3 专属 prompt | `agent_configs.prompt` 已实现 | leader 可配；niuma 创建时必须由 leader 填写，基本满足 |
-| 4 Skills | 当前平台折进 prompt | 已确认 hybrid：DSH 原生优先；Claude/Codex/Pi 验证后启用，否则 fallback |
-| 硬规则 | 固定层 | 保持 |
+| 1 平台介绍 | `PlatformIntro()` 产品固定 | 已实现 |
+| 2 角色通用职责 | `RoleCommon(role)` + `[prompts].role_*` | 已实现；角色模板删除 |
+| 3 专属 prompt | `agent_configs.prompt` | 已实现；niuma UI/tool 必填，旧 HTTP caller 有安全默认 |
+| 4 Skills | DSH 原生；其他 fallback | 已实现 |
+| 硬规则 | `hardRules()` | 保持固定 |
 
-### 已确认决策（2026-12-14）
+### 决策（2026-12-14，已实现）
 
 1. **删除角色模板层**：不再有 general/dev/qa 提示词层；开发/QA 分工写进 niuma 专属 prompt；旧字段兼容读取但不参与组合。
 2. **skills 走 hybrid**：DSH 原生优先（`<dshHome>/skills/<id>/SKILL.md`）；Claude/Codex/Pi 验证后启用；无原生能力 fallback 折进 prompt；同一轮不得双注入。
@@ -161,8 +159,8 @@ role_niuma = ""
 
 ## 7. 当前结论
 
-- 重构前现状：**4 个配置来源（全局 prompts、内置默认、per-agent config、skills 仓库）+ 6 层 prompt 组合**；
-- 重构后目标：全局 `role_leader/role_niuma` + 产品固定平台介绍 + per-agent prompt；提示词 4 层 + 硬规则；skills 按 runtime 能力 native/fallback；
+- 配置来源：产品固定介绍/硬规则 + 全局 leader/niuma 通用职责 + per-agent 专属 prompt + skills 仓库；
+- 提示词 4 层 + 硬规则；角色模板已删除；
 - 提示词只在 start 时组合，运行中不重读；
 - DSH 的自身 system prompt 与我们的 `AGENTS.md` 是两层，先 DSH profile、后我们的 instructions；
-- skills 原生发现需要先做 runtime 能力矩阵再定；当前仅 DSH 已确认。
+- skills 当前仅 DSH 走原生，其他 runtime 走 fallback。

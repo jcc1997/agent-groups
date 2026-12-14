@@ -67,27 +67,19 @@ watch(
   },
   { immediate: true },
 )
-const pendingPlatformLeader = ref('')
-const pendingPlatformNiuma = ref('')
-const pendingRoleGeneral = ref('')
-const pendingRoleDev = ref('')
-const pendingRoleQA = ref('')
+const pendingRoleLeader = ref('')
+const pendingRoleNiuma = ref('')
 const promptDefaults = computed(() => meta.meta?.promptDefaults)
+const platformIntro = computed(() => promptDefaults.value?.platformIntro || '')
 const savedPromptValues = computed(() => ({
-  platformLeader: settings.settings?.prompts?.platformLeader || promptDefaults.value?.platformLeader || '',
-  platformNiuma: settings.settings?.prompts?.platformNiuma || promptDefaults.value?.platformNiuma || '',
-  roleGeneral: settings.settings?.prompts?.roleGeneral || promptDefaults.value?.roleGeneral || '',
-  roleDev: settings.settings?.prompts?.roleDev || promptDefaults.value?.roleDev || '',
-  roleQA: settings.settings?.prompts?.roleQA || promptDefaults.value?.roleQA || '',
+  roleLeader: settings.settings?.prompts?.roleLeader || promptDefaults.value?.roleLeader || '',
+  roleNiuma: settings.settings?.prompts?.roleNiuma || promptDefaults.value?.roleNiuma || '',
 }))
 watch(
   [() => settings.settings, () => meta.meta],
   () => {
-    pendingPlatformLeader.value = savedPromptValues.value.platformLeader
-    pendingPlatformNiuma.value = savedPromptValues.value.platformNiuma
-    pendingRoleGeneral.value = savedPromptValues.value.roleGeneral
-    pendingRoleDev.value = savedPromptValues.value.roleDev
-    pendingRoleQA.value = savedPromptValues.value.roleQA
+    pendingRoleLeader.value = savedPromptValues.value.roleLeader
+    pendingRoleNiuma.value = savedPromptValues.value.roleNiuma
   },
   { immediate: true },
 )
@@ -95,11 +87,8 @@ const dirty = computed(
   () =>
     pendingLogLevel.value !== savedLogLevel.value ||
     pendingAutoGit.value !== savedAutoGit.value ||
-    pendingPlatformLeader.value !== savedPromptValues.value.platformLeader ||
-    pendingPlatformNiuma.value !== savedPromptValues.value.platformNiuma ||
-    pendingRoleGeneral.value !== savedPromptValues.value.roleGeneral ||
-    pendingRoleDev.value !== savedPromptValues.value.roleDev ||
-    pendingRoleQA.value !== savedPromptValues.value.roleQA,
+    pendingRoleLeader.value !== savedPromptValues.value.roleLeader ||
+    pendingRoleNiuma.value !== savedPromptValues.value.roleNiuma,
 )
 
 function runtimeLabel(runtime: RuntimeInfo): string {
@@ -197,11 +186,8 @@ async function saveSettings(): Promise<void> {
   if (pendingLogLevel.value !== savedLogLevel.value) patch.obs = { logLevel: pendingLogLevel.value }
   if (pendingAutoGit.value !== savedAutoGit.value) patch.autogit = { enabled: pendingAutoGit.value }
   const prompts: Record<string, string> = {}
-  if (pendingPlatformLeader.value !== savedPromptValues.value.platformLeader) prompts.platformLeader = pendingPlatformLeader.value
-  if (pendingPlatformNiuma.value !== savedPromptValues.value.platformNiuma) prompts.platformNiuma = pendingPlatformNiuma.value
-  if (pendingRoleGeneral.value !== savedPromptValues.value.roleGeneral) prompts.roleGeneral = pendingRoleGeneral.value
-  if (pendingRoleDev.value !== savedPromptValues.value.roleDev) prompts.roleDev = pendingRoleDev.value
-  if (pendingRoleQA.value !== savedPromptValues.value.roleQA) prompts.roleQA = pendingRoleQA.value
+  if (pendingRoleLeader.value !== savedPromptValues.value.roleLeader) prompts.roleLeader = pendingRoleLeader.value
+  if (pendingRoleNiuma.value !== savedPromptValues.value.roleNiuma) prompts.roleNiuma = pendingRoleNiuma.value
   if (Object.keys(prompts).length) patch.prompts = prompts
   if (!Object.keys(patch).length) {
     saveMessage.value = '没有需要保存的修改。'
@@ -327,27 +313,19 @@ async function saveSettings(): Promise<void> {
         </section>
 
         <section id="set-prompts" class="set-section">
-          <SectionHeader num="04" title="提示词" description="全局平台底稿与角色职责；留空使用内置文案，保存后下一次 agent 启动生效。" />
+          <SectionHeader num="04" title="提示词" description="平台介绍固定；leader / niuma 通用职责全局生效。专属 prompt 在 Agent 配置中编辑。" />
           <div class="set-body prompt-fields">
+            <div class="prompt-layer">
+              <div class="prompt-layer-head"><span>平台介绍</span><Tag>产品固定</Tag></div>
+              <p>{{ platformIntro }}</p>
+            </div>
             <label class="field">
-              <span class="field-label">平台底稿 · leader</span>
-              <Textarea v-model="pendingPlatformLeader" rows="4" data-testid="settings-prompt-platform-leader"></Textarea>
+              <span class="field-label">leader 通用职责</span>
+              <Textarea v-model="pendingRoleLeader" rows="4" data-testid="settings-prompt-role-leader"></Textarea>
             </label>
             <label class="field">
-              <span class="field-label">平台底稿 · niuma</span>
-              <Textarea v-model="pendingPlatformNiuma" rows="4" data-testid="settings-prompt-platform-niuma"></Textarea>
-            </label>
-            <label class="field">
-              <span class="field-label">角色职责 · general</span>
-              <Textarea v-model="pendingRoleGeneral" rows="3" data-testid="settings-prompt-role-general"></Textarea>
-            </label>
-            <label class="field">
-              <span class="field-label">角色职责 · dev</span>
-              <Textarea v-model="pendingRoleDev" rows="3" data-testid="settings-prompt-role-dev"></Textarea>
-            </label>
-            <label class="field">
-              <span class="field-label">角色职责 · qa</span>
-              <Textarea v-model="pendingRoleQA" rows="3" data-testid="settings-prompt-role-qa"></Textarea>
+              <span class="field-label">niuma 通用职责</span>
+              <Textarea v-model="pendingRoleNiuma" rows="4" data-testid="settings-prompt-role-niuma"></Textarea>
             </label>
             <p class="set-inline-note">平台硬规则（安全边界）不在本页，仍由平台固定注入。</p>
           </div>

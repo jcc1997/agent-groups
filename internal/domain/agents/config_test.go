@@ -53,21 +53,19 @@ func TestEffectiveNiumaDoesNotInheritSkills(t *testing.T) {
 
 func TestFinalInstructionsLayerOrder(t *testing.T) {
 	eff := Effective{
-		Role:         shared.RoleLeader,
-		RoleTemplate: shared.RoleTemplateGeneral,
-		Prompt:       "PERSONAL-NOTE",
-		Skills:       []Skill{{ID: "platform-model", Title: "平台模型", Content: "SKILL-BODY-TEXT"}},
-		MaxNiuma:     3,
+		Role:     shared.RoleLeader,
+		Prompt:   "PERSONAL-NOTE",
+		Skills:   []Skill{{ID: "platform-model", Title: "平台模型", Content: "SKILL-BODY-TEXT"}},
+		MaxNiuma: 3,
 	}
 	text := FinalInstructions(eff)
 	parts := []string{
-		PlatformPrompt(shared.RoleLeader),
-		RoleTemplatePrompt(shared.RoleTemplateGeneral),
-		"个人说明（leader 配置）：PERSONAL-NOTE",
-		"Skills（建议性最佳实践）：",
+		PlatformIntro(),
+		RoleCommon(shared.RoleLeader),
+		"专属 prompt（leader 配置）：PERSONAL-NOTE",
+		"Skills（建议性最佳实践，不是硬规则）：",
 		"### 平台模型\nSKILL-BODY-TEXT",
-		RoleGuidance(shared.RoleLeader),
-		"硬规则（D2 §8.1）",
+		"硬规则（安全边界）",
 	}
 	last := -1
 	for _, part := range parts {
@@ -82,6 +80,17 @@ func TestFinalInstructionsLayerOrder(t *testing.T) {
 	}
 }
 
+func TestFinalInstructionsNativeSkillsAreNotFolded(t *testing.T) {
+	eff := Effective{
+		Role:   shared.RoleLeader,
+		Skills: []Skill{{ID: "platform-model", Title: "平台模型", Content: "SKILL-BODY-TEXT"}},
+	}
+	text := FinalInstructionsWith(eff, PromptOverrides{}, SkillModeNative)
+	if strings.Contains(text, "SKILL-BODY-TEXT") || strings.Contains(text, "Skills（建议性") {
+		t.Fatalf("native mode must not fold skills into prompt:\n%s", text)
+	}
+}
+
 func TestFinalInstructionsIgnoresLegacyCustomSkills(t *testing.T) {
 	eff := Effective{Role: shared.RoleLeader, CustomSkills: []CustomSkill{{Name: "custom-x", Description: "CUSTOM-DESC"}}}
 	text := FinalInstructions(eff)
@@ -91,21 +100,21 @@ func TestFinalInstructionsIgnoresLegacyCustomSkills(t *testing.T) {
 }
 
 func TestFinalInstructionsPromptOverrides(t *testing.T) {
-	eff := Effective{Role: shared.RoleLeader, RoleTemplate: shared.RoleTemplateDev}
-	text := FinalInstructionsWith(eff, PromptOverrides{
-		PlatformLeader: "GLOBAL-PLATFORM-TEXT",
-		RoleDev:        "GLOBAL-DEV-TEXT",
-	})
-	for _, want := range []string{"GLOBAL-PLATFORM-TEXT", "GLOBAL-DEV-TEXT"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("overridden prompt missing %q:\n%s", want, text)
-		}
+	eff := Effective{Role: shared.RoleLeader}
+	text := FinalInstructionsWith(eff, PromptOverrides{RoleLeader: "GLOBAL-LEADER-TEXT"}, SkillModePrompt)
+	if !strings.Contains(text, "GLOBAL-LEADER-TEXT") {
+		t.Fatalf("overridden prompt missing:\n%s", text)
 	}
-	if strings.Contains(text, PlatformPrompt(shared.RoleLeader)) || strings.Contains(text, RoleTemplatePrompt(shared.RoleTemplateDev)) {
-		t.Fatalf("built-in layers should be replaced:\n%s", text)
+	if strings.Contains(text, RoleCommon(shared.RoleLeader)) {
+		t.Fatalf("built-in role layer should be replaced:\n%s", text)
 	}
-	// Empty overrides keep the built-in layers.
-	if plain := FinalInstructions(eff); !strings.Contains(plain, PlatformPrompt(shared.RoleLeader)) {
+	// Empty overrides keep the built-in layer.
+	if plain := FinalInstructions(eff); !strings.Contains(plain, RoleCommon(shared.RoleLeader)) {
 		t.Fatalf("default prompt changed:\n%s", plain)
+	}
+	// A niuma uses the niuma override, not the leader text.
+	niuma := FinalInstructionsWith(Effective{Role: shared.RoleNiuma}, PromptOverrides{RoleNiuma: "GLOBAL-NIUMA-TEXT"}, SkillModePrompt)
+	if !strings.Contains(niuma, "GLOBAL-NIUMA-TEXT") || strings.Contains(niuma, "GLOBAL-LEADER-TEXT") {
+		t.Fatalf("niuma override mismatch:\n%s", niuma)
 	}
 }

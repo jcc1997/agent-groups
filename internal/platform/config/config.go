@@ -28,11 +28,8 @@ type Config struct {
 
 // Prompts holds instance-wide overrides for the platform/role prompt layers.
 type Prompts struct {
-	PlatformLeader string `toml:"platform_leader" json:"platformLeader"`
-	PlatformNiuma  string `toml:"platform_niuma" json:"platformNiuma"`
-	RoleGeneral    string `toml:"role_general" json:"roleGeneral"`
-	RoleDev        string `toml:"role_dev" json:"roleDev"`
-	RoleQA         string `toml:"role_qa" json:"roleQA"`
+	RoleLeader string `toml:"role_leader" json:"roleLeader"`
+	RoleNiuma  string `toml:"role_niuma" json:"roleNiuma"`
 }
 
 // Onboarding holds first-run setup state; the flag is written by the UI via
@@ -133,11 +130,8 @@ debounce_ms = 5000
 completed = false
 
 [prompts]
-platform_leader = ""
-platform_niuma = ""
-role_general = ""
-role_dev = ""
-role_qa = ""
+role_leader = ""
+role_niuma = ""
 `
 
 // WriteDefault writes the default config template to path (0600).
