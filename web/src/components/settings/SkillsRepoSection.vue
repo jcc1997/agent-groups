@@ -141,38 +141,41 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+/* Flat repository rows — prototype styles/skills.css
+   "shared skill repository (Settings)". */
 .skills-repo { display: grid; gap: var(--space-3); }
-.skill-repo-toolbar { display: flex; align-items: center; gap: var(--space-2-5); }
+.skill-repo-toolbar { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.skill-repo-toolbar .btn { height: 40px; flex: 0 0 auto; white-space: nowrap; }
 .skill-search { position: relative; flex: 1; min-width: 0; }
-.skill-search-icon { position: absolute; left: var(--space-2-5); top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 14px; pointer-events: none; }
-.skill-repo-search { padding-left: var(--space-6); }
+.skill-search-icon { position: absolute; left: var(--space-3); top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 14px; pointer-events: none; }
+.skill-repo-search { height: 40px; padding-left: var(--space-7); }
 .skill-repo-list { display: grid; gap: var(--space-1-5); }
 .skill-repo-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
   width: 100%;
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: 6px;
   background: var(--sheet);
-  padding: var(--space-2-5) var(--space-3-5);
+  padding: var(--space-2-5) var(--space-3);
   text-align: left;
   color: var(--ink);
 }
 .skill-repo-row:hover { border-color: var(--hair-strong); background: var(--sheet-2); }
 .skill-repo-row.disabled { opacity: .66; }
-.skill-repo-main { display: grid; gap: var(--space-1); min-width: 0; flex: 1; }
+.skill-repo-main { display: grid; gap: var(--space-0-75); min-width: 0; flex: 1; }
 .skill-repo-title { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; min-width: 0; }
-.skill-repo-name { font-size: 13px; font-weight: 600; }
+.skill-repo-name { font-size: 12.5px; font-weight: 600; line-height: 1.45; }
 .skill-repo-slug { font-size: 9px; color: var(--muted); }
 .skill-repo-tag { font-size: 8px; }
 .skill-repo-tag--off { color: var(--amber); }
-.skill-repo-desc { color: var(--muted); font-size: 11px; line-height: 1.6; }
-.skill-repo-meta { color: var(--muted); font-size: 8.5px; white-space: nowrap; flex: 0 0 auto; padding-top: 2px; }
+.skill-repo-desc { color: var(--muted); font-size: 11.5px; line-height: 1.55; }
+.skill-repo-meta { color: var(--muted); font-size: 10px; white-space: nowrap; align-self: center; flex: 0 0 auto; }
 @media (max-width: 720px) {
   .skill-repo-toolbar { align-items: stretch; flex-direction: column; }
-  .skill-repo-row { flex-direction: column; gap: var(--space-1-5); }
+  .skill-repo-row { flex-direction: column; align-items: flex-start; gap: var(--space-1-5); }
   .skill-repo-meta { white-space: normal; }
 }
 </style>

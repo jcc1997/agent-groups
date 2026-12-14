@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import type { Skill, SkillInput } from '../../api/types'
 import { isValidSkillSlug } from '../../api/skills'
 import { renderMarkdown } from '../../lib/markdown'
-import { formatDateTime } from '../../lib/format'
 import { useSkillsStore } from '../../stores/skills'
 import { useUiStore } from '../../stores/ui'
 import Button from '../ui/Button.vue'
-import Field from '../ui/Field.vue'
 import Switch from '../ui/Switch.vue'
-import Textarea from '../ui/Textarea.vue'
-import TextInput from '../ui/TextInput.vue'
 
+/**
+ * Document-style skill editor (prototype: skills/SkillEditorDialog.vue +
+ * styles/skills.css "document-style skill editor"). Large paper-like sheet,
+ * editable title, inline slug, bordered description summary and a Markdown
+ * body that fills the remaining height; switches/meta/footer stay pinned.
+ */
 const props = defineProps<{
   skill: Skill | null
   onClose: () => void
@@ -22,7 +24,7 @@ const store = useSkillsStore()
 const ui = useUiStore()
 const creating = !props.skill
 
-const slug = ref(props.skill?.slug ?? 'my-skill')
+const slug = ref(props.skill?.slug || props.skill?.id || 'my-skill')
 const name = ref(props.skill?.name ?? '')
 const description = ref(props.skill?.description ?? '')
 const body = ref(props.skill?.body ?? '')
@@ -30,15 +32,54 @@ const enabled = ref(props.skill?.enabled ?? true)
 const defaultSelected = ref(props.skill?.defaultSelected ?? false)
 const previewMode = ref(false)
 const error = ref('')
+const titleInput = ref<HTMLInputElement | null>(null)
+const bodyInput = ref<HTMLTextAreaElement | null>(null)
+
+const creatorLabels: Record<string, string> = {
+  platform: '平台',
+  boss: 'boss',
+  leader: 'leader',
+}
 
 const previewHtml = computed(() => renderMarkdown(body.value))
+
+const slugError = computed(() => {
+  const value = slug.value.trim()
+  if (!value) return '需要 slug 标识'
+  if (!isValidSkillSlug(value)) return '只用小写字母、数字和连字符'
+  const taken = store.skills.some((item) => item.id === value && item.id !== props.skill?.id)
+  if (taken) return '该 slug 已被占用'
+  return ''
+})
+
 const canSave = computed(
   () =>
     !store.saving &&
     Boolean(name.value.trim()) &&
+    Boolean(description.value.trim()) &&
     Boolean(body.value.trim()) &&
-    isValidSkillSlug(slug.value),
+    !slugError.value,
 )
+
+function shortTime(ts?: string): string {
+  if (!ts) return ''
+  const date = new Date(ts)
+  if (Number.isNaN(date.getTime())) return ts
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+const metaText = computed(() => {
+  const skill = props.skill
+  if (!skill) return ''
+  const kind = skill.createdByKind ?? ''
+  const creator = creatorLabels[kind] ?? kind
+  const parts: string[] = []
+  if (creator) parts.push(`创建者：${creator}${skill.createdBy ? ` · ${skill.createdBy}` : ''}`)
+  if (skill.updatedAt) parts.push(`更新于 ${shortTime(skill.updatedAt)}`)
+  else if (skill.createdAt) parts.push(`创建于 ${shortTime(skill.createdAt)}`)
+  return parts.join(' · ')
+})
 
 function input(): SkillInput {
   return {
@@ -57,12 +98,16 @@ async function save(): Promise<void> {
     error.value = '请填写名称。'
     return
   }
+  if (!description.value.trim()) {
+    error.value = '请填写描述。'
+    return
+  }
   if (!body.value.trim()) {
     error.value = '请填写正文（Markdown）。'
     return
   }
-  if (!isValidSkillSlug(slug.value)) {
-    error.value = 'slug 只允许小写字母/数字/连字符，例如 my-skill。'
+  if (slugError.value) {
+    error.value = slugError.value
     return
   }
   const saved = creating
@@ -95,90 +140,553 @@ async function remove(): Promise<void> {
   props.onSaved()
   props.onClose()
 }
+
+function insertMarkdown(prefix: string, suffix = '', placeholder = '文字'): void {
+  const textarea = bodyInput.value
+  if (!textarea) return
+  const start = textarea.selectionStart
+  const end = textarea.selectionEnd
+  const selected = body.value.slice(start, end) || placeholder
+  body.value = `${body.value.slice(0, start)}${prefix}${selected}${suffix}${body.value.slice(end)}`
+  nextTick(() => {
+    textarea.focus()
+    const cursor = start + prefix.length + selected.length
+    textarea.setSelectionRange(cursor, cursor)
+  })
+}
+
+function showPreview(): void {
+  previewMode.value = true
+}
+
+function showEditor(): void {
+  previewMode.value = false
+  nextTick(() => bodyInput.value?.focus())
+}
+
+onMounted(() => {
+  if (creating) nextTick(() => titleInput.value?.focus())
+})
 </script>
 
 <template>
-  <div class="create-backdrop" @click.self="props.onClose">
-    <form class="create-dialog skill-dialog" data-testid="skill-editor" @submit.prevent="save">
-      <div class="create-dialog-head">
-        <div>
-          <div class="kicker">SKILL REPOSITORY</div>
-          <h2>{{ creating ? '新建 skill' : '编辑 skill' }}</h2>
+  <div class="create-backdrop skill-backdrop" @click.self="props.onClose">
+    <form class="create-dialog skill-editor doc-editor" data-testid="skill-editor" @submit.prevent="save">
+      <header class="doc-head">
+        <span class="doc-kicker">SKILL REPOSITORY</span>
+        <div class="doc-head-aside">
+          <span class="skill-status" :class="{ off: !enabled }">{{ enabled ? '启用' : '停用' }}</span>
+          <button type="button" class="create-close" aria-label="关闭" @click="props.onClose">×</button>
         </div>
-        <button type="button" class="create-close" aria-label="关闭" @click="props.onClose">×</button>
-      </div>
+      </header>
 
-      <div class="skill-flags">
-        <span class="field-label">启用</span>
-        <Switch v-model="enabled" data-testid="skill-enabled" />
-        <span class="field-label">创建 leader 时默认选中</span>
-        <Switch v-model="defaultSelected" data-testid="skill-default" />
-      </div>
+      <div class="doc-page">
+        <input
+          ref="titleInput"
+          v-model="name"
+          class="doc-title"
+          data-testid="skill-name-input"
+          placeholder="未命名 skill"
+          autocomplete="off"
+          aria-label="skill 名称"
+        />
 
-      <div class="form-grid">
-        <Field label="slug">
-          <TextInput v-model="slug" class="mono" data-testid="skill-slug-input" placeholder="my-skill" autocomplete="off" />
-        </Field>
-        <Field label="名称">
-          <TextInput v-model="name" data-testid="skill-name-input" placeholder="例如：回归测试清单" />
-        </Field>
-      </div>
-      <Field label="描述">
-        <TextInput v-model="description" data-testid="skill-description-input" placeholder="列表里展示的摘要（可留空）" />
-      </Field>
+        <div class="doc-slug-row">
+          <span class="doc-slug-prefix">skill /</span>
+          <input
+            v-model="slug"
+            class="doc-slug-input"
+            data-testid="skill-slug-input"
+            placeholder="my-skill"
+            autocomplete="off"
+            aria-label="skill slug"
+          />
+          <span v-if="slugError" class="doc-error">{{ slugError }}</span>
+        </div>
 
-      <div class="skill-body-block">
-        <div class="skill-body-head">
-          <span class="field-label">正文（Markdown）</span>
-          <div class="skill-body-tabs">
-            <button type="button" class="skill-body-tab" :class="{ active: !previewMode }" data-testid="skill-edit-toggle" @click="previewMode = false">编辑</button>
-            <button type="button" class="skill-body-tab" :class="{ active: previewMode }" data-testid="skill-preview-toggle" @click="previewMode = true">预览</button>
+        <div class="doc-summary">
+          <label class="doc-label" for="skill-summary-input">描述</label>
+          <input
+            id="skill-summary-input"
+            v-model="description"
+            class="doc-summary-input"
+            data-testid="skill-description-input"
+            placeholder="一句话说明这个 skill 解决什么问题"
+            autocomplete="off"
+          />
+        </div>
+
+        <div class="doc-content">
+          <div class="md-bar">
+            <span class="doc-label">正文</span>
+            <div class="md-tabs" role="tablist" aria-label="正文模式">
+              <button
+                type="button"
+                role="tab"
+                class="md-tab"
+                :class="{ active: !previewMode }"
+                :aria-selected="!previewMode ? 'true' : 'false'"
+                data-testid="skill-edit-toggle"
+                @click="showEditor"
+              >
+                编辑
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="md-tab"
+                :class="{ active: previewMode }"
+                :aria-selected="previewMode ? 'true' : 'false'"
+                data-testid="skill-preview-toggle"
+                @click="showPreview"
+              >
+                预览
+              </button>
+            </div>
+            <div v-if="!previewMode" class="md-tools">
+              <button type="button" title="标题" aria-label="插入标题" @click="insertMarkdown('## ')">H</button>
+              <button type="button" title="加粗" aria-label="加粗" @click="insertMarkdown('**', '**', '加粗')"><b>B</b></button>
+              <button type="button" title="列表" aria-label="插入列表" @click="insertMarkdown('- ', '', '列表项')">•</button>
+              <button type="button" title="代码" aria-label="插入代码" @click="insertMarkdown('`', '`', '代码')">`</button>
+              <button type="button" title="链接" aria-label="插入链接" @click="insertMarkdown('[', '](https://)', '链接')">↗</button>
+            </div>
+            <span class="md-mode">MARKDOWN</span>
+          </div>
+
+          <textarea
+            v-if="!previewMode"
+            ref="bodyInput"
+            v-model="body"
+            class="md-input"
+            data-testid="skill-body-input"
+            rows="12"
+            placeholder="用 Markdown 写正文…&#10;&#10;## 什么时候用&#10;- 要点&#10;- 代码示例：`go test ./...`"
+            aria-label="skill 正文"
+          ></textarea>
+          <div v-else class="md-preview markdown-preview" data-testid="skill-preview">
+            <div v-if="body.trim()" v-html="previewHtml"></div>
+            <p v-else class="md-empty">还没有正文</p>
           </div>
         </div>
-        <Textarea v-if="!previewMode" v-model="body" class="skill-body-input" data-testid="skill-body-input" rows="10" placeholder="# 标题&#10;&#10;- 要点&#10;- 代码示例：`go test ./...`" />
-        <div v-else class="skill-preview markdown-preview" data-testid="skill-preview" v-html="previewHtml"></div>
       </div>
 
-      <p v-if="error" class="skill-error" data-testid="skill-editor-error" role="alert">{{ error }}</p>
-      <div class="skill-meta mono">
-        <span v-if="props.skill?.createdByKind">创建者：{{ props.skill.createdByKind }}{{ props.skill.createdBy ? ` · ${props.skill.createdBy}` : '' }}</span>
-        <span v-if="props.skill?.createdAt">创建：{{ formatDateTime(props.skill.createdAt) }}</span>
-        <span v-if="props.skill?.updatedAt">更新：{{ formatDateTime(props.skill.updatedAt) }}</span>
+      <div class="doc-meta-row">
+        <label class="doc-switch">
+          <span>默认选中</span>
+          <Switch v-model="defaultSelected" data-testid="skill-default" aria-label="默认选中" />
+        </label>
+        <label class="doc-switch">
+          <span>在仓库启用</span>
+          <Switch v-model="enabled" data-testid="skill-enabled" aria-label="在仓库启用" />
+        </label>
+        <span v-if="metaText" class="doc-meta">{{ metaText }}</span>
       </div>
 
-      <div class="create-actions">
-        <Button v-if="!creating" type="button" variant="quiet" data-testid="skill-delete" :loading="store.deletingId === props.skill?.id" :on-click="remove">
+      <footer class="doc-footer">
+        <Button
+          v-if="!creating"
+          type="button"
+          variant="quiet"
+          class="btn-danger"
+          data-testid="skill-delete"
+          :loading="store.deletingId === props.skill?.id"
+          :on-click="remove"
+        >
           删除
         </Button>
-        <span class="skill-spacer"></span>
+        <p v-if="error" class="doc-save-error" data-testid="skill-editor-error" role="alert">{{ error }}</p>
+        <span class="doc-spacer"></span>
         <Button type="button" data-testid="skill-cancel" :on-click="props.onClose">取消</Button>
         <Button type="submit" variant="solid" data-testid="skill-save" :disabled="!canSave" :loading="store.saving">
           {{ creating ? '创建' : '保存' }}
         </Button>
-      </div>
+      </footer>
     </form>
   </div>
 </template>
 
 <style scoped>
-.skill-dialog { width: min(720px, 100%); overflow-y: auto; }
-.skill-flags { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.skill-body-block { display: grid; gap: var(--space-1-5); }
-.skill-body-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
-.skill-body-tabs { display: flex; gap: var(--space-1); }
-.skill-body-tab { border: 1px solid var(--hair); background: var(--sheet); color: var(--muted); border-radius: 4px; font-size: 10px; padding: 2px 8px; }
-.skill-body-tab.active { border-color: var(--copper); color: var(--copper); background: var(--sheet-2); }
-.skill-body-input { font-family: var(--mono); font-size: 11.5px; line-height: 1.65; min-height: 220px; }
-.skill-preview { min-height: 220px; padding: var(--space-2) var(--space-2-5); border: 1px solid var(--hair); border-radius: 6px; background: var(--sheet); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
-.skill-preview :deep(h1), .skill-preview :deep(h2), .skill-preview :deep(h3) { font-family: var(--serif); font-weight: 500; margin: var(--space-2) 0 var(--space-1); }
-.skill-preview :deep(h1) { font-size: 18px; }
-.skill-preview :deep(h2) { font-size: 16px; }
-.skill-preview :deep(h3) { font-size: 14px; }
-.skill-preview :deep(p) { margin: var(--space-1) 0; }
-.skill-preview :deep(ul), .skill-preview :deep(ol) { margin: var(--space-1) 0; padding-left: var(--space-4-5); }
-.skill-preview :deep(pre) { background: var(--sheet-2); border: 1px solid var(--hair); border-radius: 6px; padding: var(--space-2); overflow-x: auto; }
-.skill-preview :deep(code) { font-family: var(--mono); font-size: 11px; background: var(--sheet-2); padding: 0 3px; border-radius: 3px; }
-.skill-error { color: var(--red); font-size: 11px; }
-.skill-meta { display: flex; gap: var(--space-2-5); flex-wrap: wrap; font-size: 8.5px; color: var(--muted); }
-.skill-spacer { flex: 1; }
+/* ---- document-style skill editor (prototype styles/skills.css) ---- */
+.skill-backdrop {
+  padding: var(--space-4);
+}
+
+.create-dialog.doc-editor {
+  width: min(860px, 100%);
+  height: min(880px, calc(100vh - var(--space-8)));
+  max-height: none;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* head */
+.doc-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-6);
+  border-bottom: 1px solid var(--hair);
+}
+.doc-kicker {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.doc-head-aside {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.skill-status {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--green);
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  padding: var(--space-0-75) var(--space-2);
+}
+.skill-status.off {
+  color: var(--muted);
+}
+
+/* paper page */
+.doc-page {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.doc-title {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font-family: var(--serif);
+  font-size: 36px;
+  line-height: 1.15;
+  font-weight: 500;
+  color: var(--ink);
+  padding: 0;
+  outline: none;
+}
+.doc-title::placeholder {
+  color: var(--hair-strong);
+}
+.doc-slug-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+  min-height: var(--space-4);
+}
+.doc-slug-prefix {
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+.doc-slug-input {
+  border: 0;
+  border-bottom: 1px dashed var(--hair-strong);
+  background: transparent;
+  padding: 0 0 var(--space-0-25);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-2);
+  min-width: 160px;
+  outline: none;
+}
+.doc-slug-input:focus {
+  border-bottom-style: solid;
+  border-bottom-color: var(--copper);
+}
+.doc-error {
+  color: var(--red);
+  font-size: 10px;
+  margin-left: var(--space-2);
+}
+.doc-label {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.doc-summary {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  background: var(--sheet-2);
+}
+.doc-summary-input {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+  color: var(--ink-2);
+  padding: 0;
+  outline: none;
+}
+.doc-summary-input::placeholder {
+  color: var(--muted);
+}
+.doc-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: var(--space-1);
+  border-top: 1px solid var(--hair);
+  padding-top: var(--space-3);
+  margin-top: var(--space-2);
+}
+
+/* markdown bar */
+.md-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-bottom: var(--space-2);
+  flex: 0 0 auto;
+}
+.md-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.md-tabs button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  padding: var(--space-0-5) var(--space-2);
+  border-radius: 4px;
+}
+.md-tabs button:hover {
+  color: var(--ink);
+}
+.md-tabs button.active {
+  color: var(--ink);
+  background: var(--sheet-2);
+}
+.md-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-0-5);
+  margin-left: auto;
+}
+.md-tools button {
+  width: 24px;
+  height: 24px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1;
+}
+.md-tools button:hover {
+  color: var(--ink);
+  border-color: var(--hair);
+  background: var(--sheet-2);
+}
+.md-mode {
+  font-family: var(--mono);
+  font-size: 8px;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+}
+
+/* markdown body */
+.md-input {
+  flex: 1;
+  width: 100%;
+  min-height: 280px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.8;
+  padding: var(--space-1) 0 var(--space-3);
+  outline: none;
+  resize: none;
+}
+.md-input::placeholder {
+  color: var(--muted);
+}
+.md-preview {
+  flex: 1;
+  min-height: 280px;
+  overflow: auto;
+  padding: var(--space-1) 0 var(--space-3);
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--ink-2);
+}
+.md-preview :deep(h1),
+.md-preview :deep(h2),
+.md-preview :deep(h3),
+.md-preview :deep(h4) {
+  font-family: var(--serif);
+  font-weight: 500;
+  color: var(--ink);
+  margin: var(--space-3) 0 var(--space-1-5);
+}
+.md-preview :deep(h1) {
+  font-size: 24px;
+}
+.md-preview :deep(h2) {
+  font-size: 20px;
+}
+.md-preview :deep(h3) {
+  font-size: 17px;
+}
+.md-preview :deep(h4) {
+  font-size: 15px;
+}
+.md-preview :deep(p) {
+  margin: 0 0 var(--space-2-5);
+}
+.md-preview :deep(ul),
+.md-preview :deep(ol) {
+  margin: 0 0 var(--space-2-5);
+  padding-left: var(--space-5);
+}
+.md-preview :deep(li) {
+  margin-bottom: var(--space-0-5);
+}
+.md-preview :deep(code) {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  background: var(--sheet-3);
+  border-radius: 3px;
+  padding: var(--space-0-25) var(--space-0-75);
+}
+.md-preview :deep(pre) {
+  margin: 0 0 var(--space-2-5);
+  padding: var(--space-2-5);
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  background: var(--sheet-2);
+  overflow: auto;
+}
+.md-preview :deep(pre code) {
+  background: transparent;
+  padding: 0;
+  font-size: 11.5px;
+}
+.md-preview :deep(blockquote) {
+  margin: 0 0 var(--space-2-5);
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--hair-strong);
+  color: var(--muted);
+}
+.md-preview :deep(a) {
+  color: var(--copper);
+  text-decoration: underline;
+}
+.md-preview :deep(hr) {
+  border: 0;
+  border-top: 1px solid var(--hair);
+  margin: var(--space-4) 0;
+}
+.md-preview :deep(strong) {
+  color: var(--ink);
+}
+.md-empty {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* meta + footer */
+.doc-meta-row {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  flex-wrap: wrap;
+  padding: var(--space-3) var(--space-6);
+  border-top: 1px solid var(--hair);
+}
+.doc-switch {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 12px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.doc-meta {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+  margin-left: auto;
+}
+.doc-footer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-6);
+  border-top: 1px solid var(--hair);
+  background: var(--sheet);
+}
+.doc-save-error {
+  min-width: 0;
+  color: var(--red);
+  font-size: 11px;
+}
+.doc-spacer {
+  flex: 1;
+}
+
+@media (max-width: 720px) {
+  .skill-backdrop {
+    padding: 0;
+  }
+  .create-dialog.doc-editor {
+    width: 100%;
+    height: calc(100vh - var(--space-2));
+    max-height: calc(100vh - var(--space-2));
+    border-radius: 14px 14px 0 0;
+  }
+  .doc-page {
+    padding: var(--space-5) var(--space-4);
+  }
+  .doc-head,
+  .doc-meta-row,
+  .doc-footer {
+    padding-left: var(--space-4);
+    padding-right: var(--space-4);
+  }
+  .doc-title {
+    font-size: 28px;
+  }
+  .md-input,
+  .md-preview {
+    min-height: 220px;
+  }
+  .doc-meta {
+    margin-left: 0;
+    width: 100%;
+  }
+  .doc-footer {
+    padding-bottom: calc(var(--space-3) + var(--safe-bottom, 0px));
+  }
+}
 </style>
