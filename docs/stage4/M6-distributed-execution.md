@@ -1,6 +1,6 @@
 # M6：Hub–Node 分布式执行
 
-- 状态：待启动（2026-12-14）
+- 状态：**进行中（2026-12-14）**；M6.1/M6.2 control plane 已落第一片，WSS/Broker/执行链路待做
 - 前置：[Stage2 ADR-0011 + S4/S5](../stage2/decisions/ADR-0011-hub-node-execution.md)、[Stage3 D8](../stage3/D8-hub-node-execution.md)、[Stage1 25](../stage1/25-distributed-execution.md)
 - 目标：Hub 纯控制面；每台执行机器 `ag-node`；agent 可跨机器运行；单机也走 hub+node 两进程
 - 非目标：不做代码/仓库管理、不做 agent 迁移、不做 run 调度、不做 Stage4 旧数据兼容
@@ -15,16 +15,18 @@
 
 退出：单测覆盖 token/seq/状态机；D8 更新。
 
-## M6.2 ag-node / WSS
+## M6.2 ag-node / 连接
 
-- Node 注册、join token 换 node token；
-- WSS 帧、心跳、能力上报、版本校验；
-- 节点撤销/轮换；
-- 节点管理 API + UI（UI 不进 M6 门禁，但 API 必须可用）。
+- ✅ Node 注册、join token 换 node token；
+- ✅ HTTP heartbeat、能力上报（本机 CLI 检测）；
+- ✅ 节点撤销/重命名/能力 API；
+- ✅ `ag node join/run/status`，node.json 0600，workspace root；
+- ⬜ WSS 帧/心跳/版本协商（当前 heartbeat 暂走 HTTP，WSS 待接）；
+- ⬜ 断线重连/节点快照。
 
-退出：本机 Hub + 远程 Linux Node 可 online；断线重连；错误 token 拒绝。
+退出：本机 Hub + 远程 Linux Node 可 online（已用 SSH tunnel 冒烟）；WSS 重连仍待。
 
-## M6.3 Agent 放置与执行
+## M6.3 Agent 放置与执行（未开始）
 
 - leader 创建选 Node；
 - niuma 默认 leader Node、允许其他 Node；
@@ -93,6 +95,12 @@
 | M6-F12 | 真实 session resume | Claude/DSH 可用时休眠后继续原会话 |
 
 详细测试策略见 [D6 D8 增量](../stage3/D6-testing-ci-frontend.md) 和 [D8 §14](../stage3/D8-hub-node-execution.md)。
+
+## 当前进度
+
+- 2026-12-14：schema v5（nodes/node_join_tokens/agents.node_id）、Node API、`ag node` join/heartbeat/status、node token、能力检测已提交 `d754f03`；
+- 已在 Mac 本机 + 远程 Linux（SSH tunnel）验证 join/heartbeat/list/capabilities；
+- 下一步：WSS 连接 + Broker + Node 侧 runtime supervisor，再做放置/投递。
 
 ## 交付物
 

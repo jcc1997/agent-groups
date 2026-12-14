@@ -11,7 +11,7 @@
 | M3 | 验收闭环（E2E E5 绿：验收房间 + 图 board/approval + 需求关闭） | ✅ 2026-12-09 |
 | M4 | 项目/需求/任务/知识库/白板/容器 + Codex/Claude/Pi adapter（DSH/Claude/Codex 真机单回合 smoke PASS；Pi 待凭据） | ✅ 2026-12-09 |
 | M5 | 会议 + 自动 git + tmp 输出策略 + SPA 内嵌 + 设置收尾（E2E E6–E10 绿） | ✅ 2026-12-09 |
-| **M6** | **Hub–Node 分布式执行（异地部署/Node/放置/休眠/replay）** | **待启动（2026-12-14 新增）** |
+| **M6** | **Hub–Node 分布式执行（异地部署/Node/放置/休眠/replay）** | **进行中（2026-12-14；Node registry/join/heartbeat 已落）** |
 
 当前质量门槛：`make check` 绿；`make e2e` **21 个用例全绿**（E1–E10 + T1–T4 + S1 + T6–T8，含 setup、Skills v2、agent slug/name、全局提示词）。
 

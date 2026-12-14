@@ -564,7 +564,7 @@ cache/
 - `GET /meta.promptDefaults` 暴露内置文案供设置页编辑。
 
 
-## 8. D8 增量：Node / placement / delivery seq（2026-12-14，待实现）
+## 8. D8 增量：Node / placement / delivery seq（2026-12-14，**schema v5 已实现 nodes/node_join_tokens/agents.node_id；delivery seq 待实现**）
 
 - 新表 `nodes(id,name,token_hash,version,platform,arch,capabilities,last_seen_at,created_at,revoked_at)`；
 - `agents.node_id TEXT NOT NULL`；不做旧表回填（Stage4 未发布）；
