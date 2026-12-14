@@ -54,11 +54,13 @@ func run(args []string) error {
 		switch args[0] {
 		case "hub":
 			return runHub(args[1:])
+		case "node":
+			return runNode(args[1:])
 		case "version":
 			fmt.Println(version)
 			return nil
 		default:
-			return fmt.Errorf("unknown subcommand %q (want hub|version)", args[0])
+			return fmt.Errorf("unknown subcommand %q (want hub|node|version)", args[0])
 		}
 	}
 	return runHub(args)

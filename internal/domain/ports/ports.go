@@ -24,6 +24,17 @@ type Queries interface {
 	UpdateAgentStatusFrom(ctx context.Context, id, status, sessionID, updatedAt string, from []string) (bool, error)
 	UpdateAgentRuntimeModel(ctx context.Context, id, runtime, model, updatedAt string) error
 	GetAgentConfig(ctx context.Context, agentID string) (json.RawMessage, error)
+
+	// Execution nodes (D8/M6).
+	CreateNodeJoinToken(ctx context.Context, tokenHash, expiresAt, createdAt string) error
+	ConsumeNodeJoinToken(ctx context.Context, tokenHash, now string) (bool, error)
+	CreateNode(ctx context.Context, node shared.Node) error
+	GetNode(ctx context.Context, id string) (shared.Node, bool, error)
+	GetNodeByTokenHash(ctx context.Context, tokenHash string) (shared.Node, bool, error)
+	ListNodes(ctx context.Context) ([]shared.Node, error)
+	UpdateNodeHeartbeat(ctx context.Context, id, version, platform, arch, capabilities, lastSeenAt string) error
+	RenameNode(ctx context.Context, id, name, updatedAt string) (bool, error)
+	RevokeNode(ctx context.Context, id, revokedAt string) (bool, error)
 	PutAgentConfig(ctx context.Context, agentID, configJSON, changedBy, before, after, updatedAt string) error
 	ListAgentConfigAudits(ctx context.Context, agentID string, limit int) ([]shared.ConfigAudit, error)
 	GetAgentConfigAudit(ctx context.Context, id string) (shared.ConfigAudit, bool, error)

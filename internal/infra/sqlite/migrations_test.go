@@ -21,17 +21,17 @@ func TestOpenMigratesToLatest(t *testing.T) {
 		t.Fatalf("user_version = %d, want %d", got, LatestVersion)
 	}
 
-	// 27 regular tables + kb_fts (virtual); exclude FTS shadow tables.
+	// 30 regular tables + kb_fts (virtual); exclude FTS shadow tables.
 	var count int
 	err = db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'kb_fts_%'`).Scan(&count)
 	if err != nil {
 		t.Fatalf("count tables: %v", err)
 	}
-	if count != 29 {
-		t.Fatalf("table count = %d, want 29 (28 regular + kb_fts)", count)
+	if count != 31 {
+		t.Fatalf("table count = %d, want 31 (30 regular + kb_fts)", count)
 	}
 
-	for _, name := range []string{"meta", "access_tokens", "projects", "requirements", "tasks", "rooms", "messages", "deliveries", "notices", "todos", "acceptances", "agents", "images", "containers", "container_execs", "kb_fts", "audit_log", "outbox", "skills"} {
+	for _, name := range []string{"meta", "access_tokens", "projects", "requirements", "tasks", "rooms", "messages", "deliveries", "notices", "todos", "acceptances", "agents", "images", "containers", "container_execs", "kb_fts", "audit_log", "outbox", "skills", "nodes", "node_join_tokens"} {
 		var found string
 		if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE name = ?`, name).Scan(&found); err != nil {
 			t.Fatalf("table %q missing: %v", name, err)

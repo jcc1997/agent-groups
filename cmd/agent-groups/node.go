@@ -1,0 +1,166 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	node "agent-groups/internal/node"
+)
+
+func runNode(args []string) error {
+	node.Version = version
+	if len(args) == 0 {
+		return fmt.Errorf("usage: ag node join|run|status ...")
+	}
+	switch args[0] {
+	case "join":
+		return runNodeJoin(args[1:])
+	case "run":
+		return runNodeRun(args[1:])
+	case "status":
+		return runNodeStatus(args[1:])
+	default:
+		return fmt.Errorf("unknown node subcommand %q (want join|run|status)", args[0])
+	}
+}
+
+func runNodeJoin(args []string) error {
+	fs := flag.NewFlagSet("node join", flag.ContinueOnError)
+	hubURL := fs.String("hub", "", "hub URL, e.g. https://hub.example.com")
+	joinToken := fs.String("token", "", "one-time join token")
+	name := fs.String("name", "", "node display name (default hostname)")
+	dataDirFlag := fs.String("data-dir", "", "node data directory (default $AG_NODE_HOME or ~/.agent-groups-node)")
+	workspaceRoot := fs.String("workspace-root", "", "agent workspace root (default $AG_NODE_WORKSPACE_ROOT or ~/.agent-groups-workspace)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	base, err := normalizeHubURL(*hubURL)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(*joinToken) == "" {
+		return fmt.Errorf("--token is required")
+	}
+	dataDir := *dataDirFlag
+	if dataDir == "" {
+		dataDir = node.DataDir()
+	}
+	root := *workspaceRoot
+	if root == "" {
+		root = node.DefaultWorkspaceRoot()
+	}
+	nodeName := strings.TrimSpace(*name)
+	if nodeName == "" {
+		nodeName, _ = os.Hostname()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	client := node.NewClient(base)
+	result, err := client.Join(ctx, strings.TrimSpace(*joinToken), nodeName)
+	if err != nil {
+		return err
+	}
+	cfg := node.Config{
+		HubURL: base, NodeID: result.Node.ID, Token: result.Token,
+		Name: result.Node.Name, WorkspaceRoot: root,
+	}
+	if err := node.SaveConfig(dataDir, cfg); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return fmt.Errorf("create workspace root: %w", err)
+	}
+	fmt.Printf("node joined: %s (%s)\n", result.Node.Name, result.Node.ID)
+	fmt.Printf("hub: %s\n", base)
+	fmt.Printf("data: %s\nworkspace: %s\n", dataDir, root)
+	fmt.Println("next: ag node run")
+	return nil
+}
+
+func runNodeRun(args []string) error {
+	fs := flag.NewFlagSet("node run", flag.ContinueOnError)
+	dataDirFlag := fs.String("data-dir", "", "node data directory")
+	once := fs.Bool("once", false, "send one heartbeat and exit (debug)")
+	interval := fs.Duration("interval", 15*time.Second, "heartbeat interval")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	dataDir := *dataDirFlag
+	if dataDir == "" {
+		dataDir = node.DataDir()
+	}
+	cfg, err := node.LoadConfig(dataDir)
+	if err != nil {
+		return fmt.Errorf("node is not joined; run `ag node join` first: %w", err)
+	}
+	if cfg.WorkspaceRoot != "" {
+		if err := os.MkdirAll(cfg.WorkspaceRoot, 0o700); err != nil {
+			return fmt.Errorf("create workspace root: %w", err)
+		}
+	}
+	client := node.NewClient(cfg.HubURL)
+	beat := func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		n, err := client.Heartbeat(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("heartbeat ok: %s status=%s\n", n.Name, n.Status)
+		return nil
+	}
+	if err := beat(); err != nil {
+		return err
+	}
+	if *once {
+		return nil
+	}
+	ticker := time.NewTicker(*interval)
+	defer ticker.Stop()
+	for range ticker.C {
+		if err := beat(); err != nil {
+			fmt.Fprintf(os.Stderr, "heartbeat failed: %v\n", err)
+		}
+	}
+	return nil
+}
+
+func runNodeStatus(args []string) error {
+	fs := flag.NewFlagSet("node status", flag.ContinueOnError)
+	dataDirFlag := fs.String("data-dir", "", "node data directory")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	dataDir := *dataDirFlag
+	if dataDir == "" {
+		dataDir = node.DataDir()
+	}
+	cfg, err := node.LoadConfig(dataDir)
+	if err != nil {
+		return fmt.Errorf("node is not joined: %w", err)
+	}
+	abs, _ := filepath.Abs(dataDir)
+	fmt.Printf("node: %s (%s)\nhub: %s\nstate: %s\nworkspace: %s\n", cfg.Name, cfg.NodeID, cfg.HubURL, abs, cfg.WorkspaceRoot)
+	return nil
+}
+
+func normalizeHubURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", fmt.Errorf("--hub is required")
+	}
+	if !strings.Contains(raw, "://") {
+		raw = "https://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "", fmt.Errorf("invalid --hub URL")
+	}
+	return strings.TrimRight(u.String(), "/"), nil
+}

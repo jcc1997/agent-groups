@@ -16,18 +16,23 @@ import (
 const (
 	KindBoss  = "boss"
 	KindAgent = "agent"
+	KindNode  = "node"
 )
 
 const (
 	bossPrefix  = "agb_"
 	agentPrefix = "aga_"
+	nodePrefix  = "agn_"
 )
 
 // Generate creates a new raw token and its storage hash.
 func Generate(kind string) (raw string, hash string) {
 	prefix := bossPrefix
-	if kind == KindAgent {
+	switch kind {
+	case KindAgent:
 		prefix = agentPrefix
+	case KindNode:
+		prefix = nodePrefix
 	}
 	buf := make([]byte, 32)
 	_, _ = rand.Read(buf)

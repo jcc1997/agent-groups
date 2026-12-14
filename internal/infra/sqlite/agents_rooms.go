@@ -13,13 +13,13 @@ import (
 
 // ----- agents -----
 
-const agentColumns = `id, role, name, leader_id, status, runtime, model, session_id, created_at, updated_at, archived_at`
+const agentColumns = `id, role, name, leader_id, status, runtime, model, session_id, created_at, updated_at, archived_at, node_id`
 
 func scanAgent(row scanner) (shared.Agent, error) {
 	var a shared.Agent
-	var leaderID, model, sessionID, archivedAt sql.NullString
+	var leaderID, model, sessionID, archivedAt, nodeID sql.NullString
 	err := row.Scan(&a.ID, &a.Role, &a.Name, &leaderID, &a.Status, &a.Runtime, &model,
-		&sessionID, &a.CreatedAt, &a.UpdatedAt, &archivedAt)
+		&sessionID, &a.CreatedAt, &a.UpdatedAt, &archivedAt, &nodeID)
 	if err != nil {
 		return a, err
 	}
@@ -27,15 +27,16 @@ func scanAgent(row scanner) (shared.Agent, error) {
 	a.Model = nullString(model)
 	a.SessionID = nullString(sessionID)
 	a.ArchivedAt = nullString(archivedAt)
+	a.NodeID = nullString(nodeID)
 	return a, nil
 }
 
 func (c *conn) CreateAgent(ctx context.Context, a shared.Agent, configJSON string) error {
 	if _, err := c.exec(ctx,
-		`INSERT INTO agents (id, role, name, leader_id, status, runtime, model, session_id, created_at, updated_at, archived_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO agents (id, role, name, leader_id, status, runtime, model, session_id, created_at, updated_at, archived_at, node_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.ID, a.Role, a.Name, nullable(a.LeaderID), a.Status, a.Runtime, nullable(a.Model),
-		nullable(a.SessionID), a.CreatedAt, a.UpdatedAt, nullable(a.ArchivedAt),
+		nullable(a.SessionID), a.CreatedAt, a.UpdatedAt, nullable(a.ArchivedAt), nullable(a.NodeID),
 	); err != nil {
 		return err
 	}

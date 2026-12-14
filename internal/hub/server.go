@@ -82,6 +82,15 @@ func (s *Server) Handler() http.Handler {
 
 	// Boss API (boss token).
 	mux.Handle("GET /api/v1/meta", s.requireBoss(http.HandlerFunc(s.handleMeta)))
+	mux.Handle("POST /api/v1/nodes/join-token", s.requireBoss(http.HandlerFunc(s.handleIssueNodeJoinToken)))
+	mux.Handle("POST /api/v1/nodes/join", http.HandlerFunc(s.handleJoinNode))
+	mux.Handle("GET /api/v1/nodes", s.requireBoss(http.HandlerFunc(s.handleListNodes)))
+	mux.Handle("GET /api/v1/nodes/join-command", s.requireBoss(http.HandlerFunc(s.handleNodeJoinCommandHint)))
+	mux.Handle("GET /api/v1/nodes/{id}", s.requireBoss(http.HandlerFunc(s.handleGetNode)))
+	mux.Handle("PATCH /api/v1/nodes/{id}", s.requireBoss(http.HandlerFunc(s.handleRenameNode)))
+	mux.Handle("DELETE /api/v1/nodes/{id}", s.requireBoss(http.HandlerFunc(s.handleRevokeNode)))
+	mux.Handle("POST /api/v1/nodes/{id}/heartbeat", http.HandlerFunc(s.handleNodeHeartbeat))
+	mux.Handle("GET /api/v1/nodes/{id}/capabilities", s.requireBoss(http.HandlerFunc(s.handleNodeCapabilities)))
 	mux.Handle("GET /api/v1/agents/name-suggestion", s.requireBoss(http.HandlerFunc(s.handleNameSuggestion)))
 	mux.Handle("GET /api/v1/agents", s.requireBoss(http.HandlerFunc(s.handleListAgents)))
 	mux.Handle("POST /api/v1/agents", s.requireBoss(http.HandlerFunc(s.handleCreateAgent)))

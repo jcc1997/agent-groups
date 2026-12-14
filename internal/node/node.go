@@ -1,0 +1,186 @@
+// Package node implements the machine-side ag-node control plane (M6.2).
+//
+// At this milestone it registers the machine, detects local runtimes and
+// heartbeats to the hub. The runtime supervisor/Broker transport is added in
+// M6.3; this package deliberately does not own agent identity or config.
+package node
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/infra/detect"
+)
+
+// Config is the node-local daemon state (0600).
+type Config struct {
+	HubURL        string `json:"hubUrl"`
+	NodeID        string `json:"nodeId"`
+	Token         string `json:"token"`
+	Name          string `json:"name"`
+	WorkspaceRoot string `json:"workspaceRoot"`
+}
+
+// DataDir returns the default node data directory.
+func DataDir() string {
+	if v := strings.TrimSpace(os.Getenv("AG_NODE_HOME")); v != "" {
+		return v
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ".agent-groups-node"
+	}
+	return filepath.Join(home, ".agent-groups-node")
+}
+
+// DefaultWorkspaceRoot returns the default root for agent working directories.
+func DefaultWorkspaceRoot() string {
+	if v := strings.TrimSpace(os.Getenv("AG_NODE_WORKSPACE_ROOT")); v != "" {
+		return v
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ".agent-groups-workspace"
+	}
+	return filepath.Join(home, ".agent-groups-workspace")
+}
+
+func configPath(dataDir string) string { return filepath.Join(dataDir, "node.json") }
+
+// LoadConfig reads node.json.
+func LoadConfig(dataDir string) (Config, error) {
+	raw, err := os.ReadFile(configPath(dataDir))
+	if err != nil {
+		return Config{}, err
+	}
+	var cfg Config
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return Config{}, fmt.Errorf("decode node config: %w", err)
+	}
+	return cfg, nil
+}
+
+// SaveConfig writes node.json atomically with 0600.
+func SaveConfig(dataDir string, cfg Config) error {
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := configPath(dataDir) + ".tmp"
+	if err := os.WriteFile(tmp, append(raw, '\n'), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, configPath(dataDir))
+}
+
+// Client talks to the hub node API over HTTPS/HTTP.
+type Client struct {
+	BaseURL string
+	HTTP    *http.Client
+}
+
+func NewClient(baseURL string) *Client {
+	return &Client{BaseURL: strings.TrimRight(baseURL, "/"), HTTP: &http.Client{Timeout: 20 * time.Second}}
+}
+
+func (c *Client) do(ctx context.Context, method, path, bearer string, body any, out any) error {
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		reader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, reader)
+	if err != nil {
+		return err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, _ := io.ReadAll(resp.Body)
+	var envelope struct {
+		OK    bool            `json:"ok"`
+		Data  json.RawMessage `json:"data"`
+		Error json.RawMessage `json:"error"`
+	}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &envelope)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("hub %s %s: HTTP %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	if out != nil && len(envelope.Data) > 0 {
+		return json.Unmarshal(envelope.Data, out)
+	}
+	return nil
+}
+
+// Capabilities detects local runtime CLIs and packages them for node.hello.
+func Capabilities(ctx context.Context) json.RawMessage {
+	detection := detect.New().Detect(ctx)
+	type rtCap struct {
+		ID      string   `json:"id"`
+		Version string   `json:"version,omitempty"`
+		Models  []string `json:"models,omitempty"`
+	}
+	out := struct {
+		Runtimes []rtCap `json:"runtimes"`
+	}{}
+	for _, name := range shared.Runtimes() {
+		info := detection[name]
+		if !info.Available {
+			continue
+		}
+		out.Runtimes = append(out.Runtimes, rtCap{ID: name, Version: info.Version})
+	}
+	raw, _ := json.Marshal(out)
+	return raw
+}
+
+// Join requests a node token using a one-time join token.
+func (c *Client) Join(ctx context.Context, joinToken, name string) (shared.NodeJoinResult, error) {
+	caps := Capabilities(ctx)
+	var out shared.NodeJoinResult
+	err := c.do(ctx, http.MethodPost, "/api/v1/nodes/join", "", shared.NodeJoinInput{
+		Token: joinToken, Name: name, Version: Version,
+		Platform: runtime.GOOS, Arch: runtime.GOARCH, Capabilities: caps,
+	}, &out)
+	return out, err
+}
+
+// Heartbeat refreshes node liveness/capabilities.
+func (c *Client) Heartbeat(ctx context.Context, cfg Config) (shared.Node, error) {
+	var out struct {
+		Node shared.Node `json:"node"`
+	}
+	err := c.do(ctx, http.MethodPost, "/api/v1/nodes/"+cfg.NodeID+"/heartbeat", cfg.Token, shared.NodeJoinInput{
+		Version: Version, Platform: runtime.GOOS, Arch: runtime.GOARCH, Capabilities: Capabilities(ctx),
+	}, &out)
+	return out.Node, err
+}
+
+// Version is overridden by cmd at build time.
+var Version = "0.1.0-dev"

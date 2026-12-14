@@ -148,14 +148,16 @@ const BossMemberID = "boss"
 
 // Agent is a leader or niuma (D4 agents).
 type Agent struct {
-	ID         string `json:"id"`
-	Role       string `json:"role"`
-	Name       string `json:"name"`
-	LeaderID   string `json:"leaderId,omitempty"`
-	Status     string `json:"status"`
-	Runtime    string `json:"runtime"`
-	Model      string `json:"model,omitempty"`
-	SessionID  string `json:"sessionId,omitempty"`
+	ID        string `json:"id"`
+	Role      string `json:"role"`
+	Name      string `json:"name"`
+	LeaderID  string `json:"leaderId,omitempty"`
+	Status    string `json:"status"`
+	Runtime   string `json:"runtime"`
+	Model     string `json:"model,omitempty"`
+	SessionID string `json:"sessionId,omitempty"`
+	// NodeID is the execution node selected at creation (empty until M6 placement).
+	NodeID     string `json:"nodeId,omitempty"`
 	CreatedAt  string `json:"createdAt"`
 	UpdatedAt  string `json:"updatedAt"`
 	ArchivedAt string `json:"archivedAt,omitempty"`
@@ -307,6 +309,47 @@ type Delivery struct {
 	Attempts      int    `json:"attempts"`
 	LastError     string `json:"lastError,omitempty"`
 	CreatedAt     string `json:"createdAt"`
+}
+
+// Node is one execution machine registered with the hub (D8).
+type Node struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// TokenHash is store-only; never serialized to API clients.
+	TokenHash    string          `json:"-"`
+	Version      string          `json:"version,omitempty"`
+	Platform     string          `json:"platform,omitempty"`
+	Arch         string          `json:"arch,omitempty"`
+	Capabilities json.RawMessage `json:"capabilities,omitempty"`
+	LastSeenAt   string          `json:"lastSeenAt,omitempty"`
+	CreatedAt    string          `json:"createdAt"`
+	RevokedAt    string          `json:"revokedAt,omitempty"`
+	// Status is a read projection: online|recently_lost|offline|revoked.
+	Status string `json:"status,omitempty"`
+}
+
+// NodeStatus values exposed by the API (D8).
+const (
+	NodeOnline       = "online"
+	NodeRecentlyLost = "recently_lost"
+	NodeOffline      = "offline"
+	NodeRevoked      = "revoked"
+)
+
+// NodeJoinInput is POST /api/v1/nodes/join.
+type NodeJoinInput struct {
+	Token        string          `json:"token"`
+	Name         string          `json:"name"`
+	Version      string          `json:"version"`
+	Platform     string          `json:"platform"`
+	Arch         string          `json:"arch"`
+	Capabilities json.RawMessage `json:"capabilities"`
+}
+
+// NodeJoinResult returns the node token exactly once.
+type NodeJoinResult struct {
+	Node  Node   `json:"node"`
+	Token string `json:"token"`
 }
 
 // Project is a work project (D4 projects).
