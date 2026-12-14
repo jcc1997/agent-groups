@@ -174,10 +174,7 @@ onMounted(() => {
     <form class="create-dialog skill-editor doc-editor" data-testid="skill-editor" @submit.prevent="save">
       <header class="doc-head">
         <span class="doc-kicker">SKILL REPOSITORY</span>
-        <div class="doc-head-aside">
-          <span class="skill-status" :class="{ off: !enabled }">{{ enabled ? '启用' : '停用' }}</span>
-          <button type="button" class="create-close" aria-label="关闭" @click="props.onClose">×</button>
-        </div>
+        <button type="button" class="create-close" aria-label="关闭" @click="props.onClose">×</button>
       </header>
 
       <div class="doc-page">
@@ -217,8 +214,8 @@ onMounted(() => {
         </div>
 
         <div class="doc-content">
-          <div class="md-bar">
-            <span class="doc-label">正文</span>
+          <div class="doc-section-head">
+            <span class="doc-section-label">正文</span>
             <div class="md-tabs" role="tablist" aria-label="正文模式">
               <button
                 type="button"
@@ -243,7 +240,9 @@ onMounted(() => {
                 预览
               </button>
             </div>
-            <div v-if="!previewMode" class="md-tools">
+          </div>
+          <div v-if="!previewMode" class="md-toolbar">
+            <div class="md-tools">
               <button type="button" title="标题" aria-label="插入标题" @click="insertMarkdown('## ')">H</button>
               <button type="button" title="加粗" aria-label="加粗" @click="insertMarkdown('**', '**', '加粗')"><b>B</b></button>
               <button type="button" title="列表" aria-label="插入列表" @click="insertMarkdown('- ', '', '列表项')">•</button>
@@ -339,24 +338,6 @@ onMounted(() => {
   text-transform: uppercase;
   color: var(--muted);
 }
-.doc-head-aside {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-.skill-status {
-  font-family: var(--mono);
-  font-size: 9px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--green);
-  border: 1px solid var(--hair);
-  border-radius: 999px;
-  padding: var(--space-0-75) var(--space-2);
-}
-.skill-status.off {
-  color: var(--muted);
-}
 
 /* paper page */
 .doc-page {
@@ -448,19 +429,25 @@ onMounted(() => {
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  gap: var(--space-1);
   border-top: 1px solid var(--hair);
   padding-top: var(--space-3);
   margin-top: var(--space-2);
 }
 
-/* markdown bar */
-.md-bar {
+/* markdown section: label + tabs, then toolbar */
+.doc-section-head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--space-3);
-  padding-bottom: var(--space-2);
   flex: 0 0 auto;
+  padding-bottom: var(--space-2);
+}
+.doc-section-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ink);
 }
 .md-tabs {
   display: flex;
@@ -482,21 +469,28 @@ onMounted(() => {
   color: var(--ink);
   background: var(--sheet-2);
 }
+.md-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex: 0 0 auto;
+  padding-bottom: var(--space-2);
+}
 .md-tools {
   display: flex;
   align-items: center;
   gap: var(--space-0-5);
-  margin-left: auto;
 }
 .md-tools button {
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 1;
 }
 .md-tools button:hover {

@@ -170,17 +170,6 @@
     align-items: center;
     gap: var(--space-3);
   }
-  .skill-status {
-    font-family: var(--mono);
-    font-size: 9px;
-    letter-spacing: .08em;
-    text-transform: uppercase;
-    color: var(--green);
-    border: 1px solid var(--hair);
-    border-radius: 999px;
-    padding: var(--space-0-75) var(--space-2);
-  }
-  .skill-status.off { color: var(--muted); }
   .skill-editor-form { display: grid; gap: var(--space-4); }
   .skill-editor-grid {
     display: grid;
@@ -283,7 +272,6 @@
     letter-spacing: .14em;
     color: var(--muted);
   }
-  .doc-head-aside { display: flex; align-items: center; gap: var(--space-3); }
   .doc-page {
     flex: 1;
     overflow: auto;
@@ -356,15 +344,23 @@
     display: flex;
     flex-direction: column;
     flex: 1;
-    gap: var(--space-1);
     border-top: 1px solid var(--hair);
     padding-top: var(--space-3);
+    margin-top: var(--space-2);
   }
-  .md-bar {
+  .doc-section-head {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: var(--space-3);
+    flex: 0 0 auto;
     padding-bottom: var(--space-2);
+  }
+  .doc-section-label {
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1.45;
+    color: var(--ink);
   }
   .md-tabs {
     display: flex;
@@ -379,25 +375,33 @@
     padding: var(--space-0-5) var(--space-2);
     border-radius: 4px;
   }
+  .md-tabs button:hover { color: var(--ink); }
   .md-tabs button.active {
     color: var(--ink);
     background: var(--sheet-2);
+  }
+  .md-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    flex: 0 0 auto;
+    padding-bottom: var(--space-2);
   }
   .md-tools {
     display: flex;
     align-items: center;
     gap: var(--space-0-5);
-    margin-left: auto;
   }
   .md-tools button {
-    width: 24px;
-    height: 24px;
+    width: 26px;
+    height: 26px;
     border: 1px solid transparent;
     border-radius: 4px;
     background: transparent;
     color: var(--muted);
     font-family: var(--mono);
-    font-size: 11px;
+    font-size: 11.5px;
     line-height: 1;
   }
   .md-tools button:hover {
@@ -558,6 +562,7 @@
     .doc-meta-row,
     .doc-footer { padding-left: var(--space-4); padding-right: var(--space-4); }
     .doc-title { font-size: 28px; }
-    .doc-body { min-height: 220px; }
+    .md-input,
+    .md-preview { min-height: 220px; }
     .doc-meta { margin-left: 0; }
   }

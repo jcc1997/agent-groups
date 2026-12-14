@@ -72,10 +72,7 @@ function insertMarkdown(prefix: string, suffix = '', placeholder = '文字') {
     <form class="create-dialog skill-editor doc-editor" @submit.prevent="submit">
       <header class="doc-head">
         <span class="doc-kicker">SKILL REPOSITORY</span>
-        <div class="doc-head-aside">
-          <span class="skill-status" :class="{ off: !enabled }">{{ enabled ? '启用' : '停用' }}</span>
-          <button type="button" class="create-close" aria-label="关闭" @click="props.onClose">×</button>
-        </div>
+        <button type="button" class="create-close" aria-label="关闭" @click="props.onClose">×</button>
       </header>
 
       <div class="doc-page">
@@ -95,18 +92,36 @@ function insertMarkdown(prefix: string, suffix = '', placeholder = '文字') {
           <input v-model="description" class="doc-summary-input" placeholder="描述" />
         </div>
         <div class="doc-content">
-          <div class="md-bar">
-            <span class="doc-label">正文</span>
-            <div class="md-tabs">
-              <button type="button" :class="{ active: bodyMode === 'edit' }" @click="bodyMode = 'edit'">编辑</button>
-              <button type="button" :class="{ active: bodyMode === 'preview' }" @click="bodyMode = 'preview'">预览</button>
+          <div class="doc-section-head">
+            <span class="doc-section-label">正文</span>
+            <div class="md-tabs" role="tablist" aria-label="正文模式">
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="bodyMode === 'edit' ? 'true' : 'false'"
+                :class="{ active: bodyMode === 'edit' }"
+                @click="bodyMode = 'edit'"
+              >
+                编辑
+              </button>
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="bodyMode === 'preview' ? 'true' : 'false'"
+                :class="{ active: bodyMode === 'preview' }"
+                @click="bodyMode = 'preview'"
+              >
+                预览
+              </button>
             </div>
-            <div v-if="bodyMode === 'edit'" class="md-tools">
-              <button type="button" title="标题" @click="insertMarkdown('## ')">H</button>
-              <button type="button" title="加粗" @click="insertMarkdown('**', '**', '加粗')"><b>B</b></button>
-              <button type="button" title="列表" @click="insertMarkdown('- ', '', '列表项')">•</button>
-              <button type="button" title="代码" @click="insertMarkdown('`', '`', '代码')">`</button>
-              <button type="button" title="链接" @click="insertMarkdown('[', '](https://)', '链接')">↗</button>
+          </div>
+          <div v-if="bodyMode === 'edit'" class="md-toolbar">
+            <div class="md-tools">
+              <button type="button" title="标题" aria-label="插入标题" @click="insertMarkdown('## ')">H</button>
+              <button type="button" title="加粗" aria-label="加粗" @click="insertMarkdown('**', '**', '加粗')"><b>B</b></button>
+              <button type="button" title="列表" aria-label="插入列表" @click="insertMarkdown('- ', '', '列表项')">•</button>
+              <button type="button" title="代码" aria-label="插入代码" @click="insertMarkdown('`', '`', '代码')">`</button>
+              <button type="button" title="链接" aria-label="插入链接" @click="insertMarkdown('[', '](https://)', '链接')">↗</button>
             </div>
             <span class="md-mode">MARKDOWN</span>
           </div>
