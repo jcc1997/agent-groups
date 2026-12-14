@@ -1,0 +1,528 @@
+# 异地部署与多执行节点方案（v1）
+
+- 状态：方案草案，待 boss 确认；本文不含实现
+- 日期：2026-12-14
+- 关联：[AGENTS.md](../../AGENTS.md)、[D1](../stage3/D1-architecture-overview.md)、[D2](../stage3/D2-runtime-adapters.md)
+- 参考：Multica 的 daemon/runtime 分离思路（仅参考连接与运行时组织，不照搬其 run/task 模型）
+
+## 0. 一句话
+
+把 AG 从“hub 自己执行 agent”改成：
+
+> **远程 Hub 只做控制面；每台执行机器运行一个 Node Daemon，agent 的真实 CLI 进程、session、凭据和本地文件都留在执行机器上。**
+
+agent 仍是长期存在的 leader/niuma 身份；节点只是它的物理执行位置。
+
+---
+
+## 1. 需求与边界
+
+### 1.1 目标
+
+1. Hub 可以部署在远程服务器，boss 用浏览器访问远程 Hub；
+2. 执行机器（Mac 笔记本、服务器、构建机）通过 Node Daemon 接入 Hub；
+3. agent 可以指定在哪台执行机器上运行；
+4. 在 Mac 上运行的 agent 使用 Mac 本机的 CLI、登录凭据、文件和 CPU/GPU 等资源；
+5. hub 重启、节点断线重连后状态可恢复；
+6. 单机旧用法保持兼容：hub 所在机器可以内置一个 local node。
+
+### 1.2 明确不做
+
+- **不做代码托管/仓库同步**：AG 不 clone 项目、不创建 worktree、不管理分支、不跨机同步代码；
+- 不把 Mac 的文件上传到服务器，也不把服务器路径映射到 Mac；
+- 不做 agent 自动迁移、故障转移；
+- 不做多用户、多租户、HA、分布式数据库；
+- 不让 hub 远程执行任意 shell；Node 只接受执行 agent 的受控指令。
+
+### 1.3 产品边界：代码来源不属于 AG
+
+这是本方案最重要的边界：
+
+- Project/Requirement/Task 仍是 **hub 上的协作对象**；
+- agent 在 Node 上启动时使用的 working directory 由**Node 运营者本地配置**，AG 不管理 repo、clone、worktree、git remote；
+- Hub 不展示/不选择代码目录，不做项目→仓库绑定；
+- 服务器不需要能访问代码；
+- 需要代码时，由 Node 运营者在本机准备好目录/仓库，agent 的 CLI 在该目录工作；
+- 现有单机 `workspace.Manager` 只作为 local node 的兼容实现保留，不进入远程 node 协议，也不扩展到多机。
+
+因此本方案没有“本机代码来源”这一层。多台机器如果要协作同一份代码，是用户自己通过 git/共享存储解决，不属于 AG。
+
+---
+
+## 2. 术语
+
+| 名称 | 含义 |
+|---|---|
+| Hub | 控制面：Web/API/SQLite/MCP/SSE、agent 身份与配置、房间/团队/任务 |
+| Node | 一台可执行 agent 的机器（Mac、服务器、构建机） |
+| Node Daemon / ag-node | 运行在 Node 上的执行守护进程；连接 Hub、管理本机 agent 进程 |
+| Runtime | 某个 Node 上的具体 CLI 能力：DSH / Codex / Claude / Pi |
+| Agent | 长期存在的 leader/niuma 身份；不是一次执行进程 |
+| Session | runtime 自己的会话；在 Node 上持久化，可 resume |
+| Delivery | hub 向某个 agent 投递的一个回合/消息批次 |
+
+### 2.1 daemon 到底是什么
+
+Node Daemon 是 **machine-side execution manager**，不是 agent 身份管理器：
+
+- 管理本机 agent **进程/session**（agent 的配置和团队关系仍由 hub 管）；
+- 管理本机 runtime 能力（CLI 检测、版本、可用模型）；
+- 执行 hub 下发的 `start/deliver/stop`；
+- 提供本机 CLI 需要的凭据、DSH_HOME、MCP URL、工作目录；
+- 上报 ready/turn/status/error。
+
+它不拥有 agent，也不决定 agent 属于谁；同一个 Node 可以承载多个 agent。
+
+---
+
+## 3. 总体架构
+
+```mermaid
+flowchart LR
+  Browser[browser] -->|HTTPS / SSE| Hub[Hub 控制面]
+  Hub --> DB[(SQLite)]
+  Hub -->|出站 WSS| NodeA[Mac Node Daemon]
+  Hub -->|出站 WSS| NodeB[Server Node Daemon]
+  Hub -->|HTTPS MCP| AgentA[agent CLI on Mac]
+  Hub -->|HTTPS MCP| AgentB[agent CLI on server]
+  NodeA --> AgentA
+  NodeB --> AgentB
+  AgentA -->|本地文件/CLI/凭据| MacRes[Mac resources]
+  AgentB -->|本地文件/CLI/凭据| ServerRes[server resources]
+```
+
+- Node 到 Hub：**主动出站** WebSocket，不需要 Mac 开放端口；
+- 浏览器只访问 Hub；
+- agent CLI 走 Hub 的 HTTPS MCP 端点，Bearer agent token；
+- Hub 不读取 Node 的文件；Node 不上传工作目录。
+
+---
+
+## 4. 控制面 / 执行面职责
+
+| 能力 | Hub | Node Daemon |
+|---|---|---|
+| agent 身份、名字、role | ✅ | ❌ |
+| agent 配置、prompt、skills | ✅（组合最终文本） | 接收 spec / 物化本机 skills |
+| 团队、房间、消息、需求、任务 | ✅ | ❌ |
+| 审批、权限、审计 | ✅ | 执行结果回传 |
+| 节点注册、心跳、能力 | 记录/展示 | ✅ 上报 |
+| CLI 进程/session | ❌ | ✅ |
+| CLI 凭据、DSH_HOME | ❌ | ✅ |
+| 本地 working directory | ❌ | ✅（Node 侧配置） |
+| MCP 工具 | ✅ | agent 通过 HTTPS 调用 |
+| 消息排队/重试 | ✅ | 收到后 ack/执行 |
+| 本地 Docker/GPU/文件 | ❌ | 由 CLI 使用 |
+
+---
+
+## 5. Node 模型
+
+### 5.1 Node 身份
+
+- 每个 Node 安装一次 `ag-node`；
+- boss 在 Hub UI 生成一次性 join token；
+- Node 以 `wss://<hub>/api/v1/nodes/ws` 主动连接；
+- 首次握手用 join token，成功后 Hub 发放长期 node token（只存 hash）；
+- Node 持久化 node id + token 到本地 0600 文件；
+- Hub UI 可重命名、查看、撤销节点。
+
+### 5.2 Node 状态
+
+- `online`：WS 在线且有最近心跳；
+- `recently_lost`：短暂断线，给重连宽限；
+- `offline`：超过宽限未心跳；
+- `revoked`：boss 撤销；
+- 心跳建议 15s，45s 未心跳转 offline（可配置）。
+
+### 5.3 Node 能力
+
+Node 启动时和心跳中上报：
+
+```json
+{
+  "version": "0.1.0",
+  "platform": "darwin",
+  "arch": "arm64",
+  "runtimes": [
+    { "id": "dsh", "version": "0.2.2-rc.5", "models": ["..."] },
+    { "id": "claude", "version": "2.1.333", "models": ["..."] }
+  ]
+}
+```
+
+- 新安装/升级 CLI 后，Node 刷新能力；
+- Hub 创建/编辑 agent 时，只展示该 Node 上可用的 runtime/model；
+- DSH 默认 model/provider 从 **Node 本机** DSH 配置读取，Hub 不再使用自己机器上的 DSH 配置；
+- CLI 登录/凭据始终留在 Node，不上传 Hub。
+
+### 5.4 本机工作目录
+
+- Node 运营者在 Node 配置中设置 `workdir`（可选，默认当前用户主目录或 Node 数据根）；
+- Hub 不发送 repo 路径，不做 clone/worktree；
+- 所有在该 Node 上启动的 agent 使用 Node 提供的 cwd；如果将来需要 per-agent cwd，也在 Node 本地配置层解决，不进入 Hub 产品模型；
+- 现有 local node 可继续沿用单机 workspace 目录，保持旧行为。
+
+---
+
+## 6. Agent 放置
+
+- `agents` 增加 `node_id`；
+- 默认值：内置 local node（单机升级无感）；
+- 创建 leader/niuma 时选择 Node；
+- runtime 选择受该 Node 能力约束；
+- v1 **agent 一旦启动过，不允许直接改 node**；要换机器就停止后重新创建/显式迁移（v1 不实现迁移）；
+- 同一团队可以跨 Node（消息仍由 Hub 转发），但代码/文件不会跨 Node 共享；需要共享代码时由用户自己解决；
+- Node 离线时该 Node 上的 agent 显示 `offline`，消息在 Hub 排队，不自动切到其他 Node。
+
+---
+
+## 7. Agent 生命周期（常驻模型）
+
+保持 AG 现有语义：leader/niuma 是长期 agent，不是一次 run。
+
+```mermaid
+stateDiagram-v2
+  [*] --> created: 创建 agent / 指定 node
+  created --> starting: hub 下发 agent.start
+  starting --> idle: node 上报 ready
+  idle --> running: delivery
+  running --> idle: turn 完成
+  running --> stalled: 超时/进程异常
+  idle --> stopped: hub 下发 stop
+  starting --> error: node 启动失败
+  stopped --> starting: 再次 start
+  error --> starting: 修复后重试
+  idle --> offline: node 离线
+  offline --> idle: node 恢复并 reconcile 成功
+```
+
+### 7.1 start
+
+1. Hub 校验 node 在线、runtime 可用；
+2. Hub 组合 SystemPrompt/skills（不变），生成 AgentSpec；
+3. Hub 通过 WS 下发 `agent.start{commandId, spec}`；
+4. Node 创建 per-agent DSH_HOME/运行目录，物化 native skills，写入 prompt；
+5. Node 启动 CLI/runtime，等待 ready；
+6. Node 上报 ready(sessionId, runtimeVersion)；
+7. Hub 将 agent 标记 `idle`，广播 SSE。
+
+### 7.2 deliver
+
+1. Hub 的 delivery 记录持久化（现有 deliveries 表）；
+2. Hub 找到 agent 的 node，若在线发 `agent.deliver{deliveryId, text, mode}`；
+3. Node 将消息送入对应 runtime，返回 ack；
+4. Node 上报 turn.started / turn.finished / status；
+5. Hub 记录 turn，投递状态标记完成。
+
+### 7.3 stop / 重启
+
+- `agent.stop` 由 Hub 下发，Node 优雅停止进程并 ack；
+- Node 崩溃/重启：Hub 心跳超时标记 offline；Node 重连后上报运行中 agent 快照；
+- Hub 以「agent 期望状态 + Node 快照」做 reconcile：
+  - Hub 期望运行但 Node 没有：标记 stopped/error（不自动反复拉起，避免崩溃循环；可配置一次自动重启）；
+  - Node 有但 Hub 期望停止：下发 stop；
+  - session id 以 Node 上报为准。
+
+### 7.4 与 Multica run 的区别
+
+- 不采用 task queue/claim/run 作为调度单位；
+- leader/niuma 进程常驻，消息进入常驻 session；
+- 可以保留现有 `turns` 记录用于观测/成本，但 turn 不是身份，也不是调度单位；
+- 不实现按需进程池。
+
+---
+
+## 8. Hub ↔ Node 协议
+
+### 8.1 连接与鉴权
+
+- WSS + TLS；Node 全出站；
+- 首次 `node.hello{joinToken, nodeId?, version, capabilities}`；
+- Hub 验证 one-time join token，返回 nodeToken；
+- 后续重连 `node.hello{nodeToken, version, capabilities, runningAgents[]}`；
+- 所有帧带 `id`/`ts`/`type`，命令带幂等 `commandId`；
+- 协议版本不匹配：拒绝连接并提示升级。
+
+### 8.2 帧类型（v1）
+
+```text
+node.hello                 Node → Hub 注册/重连
+node.heartbeat             Node → Hub 心跳 + 负载
+node.agent.ready           Node → Hub 启动完成
+node.agent.event           Node → Hub turn/status/log
+node.agent.snapshot        Node → Hub 当前运行 agent 列表
+node.delivery.ack          Node → Hub 投递 ack
+
+hub.agent.start            Hub → Node 启动 agent
+hub.agent.deliver          Hub → Node 交付消息
+hub.agent.cancel           Hub → Node 取消当前 turn
+hub.agent.stop             Hub → Node 停止 agent
+hub.node.revoke            Hub → Node 撤销/断开
+```
+
+### 8.3 传输语义
+
+- 同一 agent 的消息按 delivery 顺序串行；
+- 命令至少一次，Node 通过 commandId 去重；
+- delivery 至少一次，Node 通过 deliveryId 去重；
+- Hub 维护持久 deliveries；Node ack 前不删除；
+- Node 离线时 Hub 只入队，不丢消息；
+- 重连后 Hub 先 reconcile，再 flush 未 ack delivery。
+
+---
+
+## 9. 数据模型
+
+### 9.1 新增 `nodes`
+
+```sql
+CREATE TABLE nodes (
+  id            TEXT PRIMARY KEY,
+  name          TEXT NOT NULL,
+  token_hash    TEXT NOT NULL,
+  status        TEXT NOT NULL,          -- 可缓存；真实状态由 last_seen 推导
+  version       TEXT NOT NULL DEFAULT '',
+  platform      TEXT NOT NULL DEFAULT '',
+  arch          TEXT NOT NULL DEFAULT '',
+  capabilities  TEXT NOT NULL DEFAULT '{}',
+  last_seen_at  TEXT,
+  created_at    TEXT NOT NULL,
+  revoked_at    TEXT
+);
+```
+
+### 9.2 `agents.node_id`
+
+- `ALTER TABLE agents ADD COLUMN node_id TEXT NOT NULL DEFAULT 'local'`；
+- 迁移插入 built-in `local` node；
+- v1 不改 node_id after start（API 校验）；
+- `GET /agents` 增加 `nodeId/nodeName/nodeStatus` 投影。
+
+### 9.3 Delivery
+
+- 复用现有 `deliveries` 表；
+- 通过 agent 推导 node，不需要改投递语义；
+- 节点离线时 delivery 保持 pending，worker 只在 node online 时发；
+- 重连 reconcile 后 flush。
+
+### 9.4 不新增
+
+- 不新增 project_node_binding；
+- 不新增 repo/worktree 表；
+- 不新增 run 表（turn 仍用现有 turns）。
+
+---
+
+## 10. Hub 后端改造
+
+### 10.1 抽出 Broker
+
+新增接口：
+
+```go
+type Broker interface {
+    Spawn(ctx context.Context, nodeID string, spec AgentSpec) error
+    Send(ctx context.Context, nodeID, agentID, text string, mode Mode) (Mode, error)
+    Cancel(ctx context.Context, nodeID, agentID string) error
+    Stop(ctx context.Context, nodeID, agentID string) error
+    Events() <-chan NodeEvent
+}
+```
+
+- `LocalBroker`：包装现有 `runtime.Manager`；
+- `RemoteBroker`：每个 Node 一个 WS client；
+- app.StartAgent/Send/Stop 只依赖 Broker；
+- `runtime.Manager` 不再直接挂在 app 上。
+
+### 10.2 Node registry
+
+- 管理 join token、node token hash、心跳、能力缓存、SSE 事件；
+- 节点上线/离线触发 agent 状态投影；
+- `/meta` 的 runtimes/dshDefaults 改为选中 Node 的投影。
+
+### 10.3 状态归一
+
+- DB `agents.status` 仍是 runtime 生命周期；
+- Node 离线时不强行改 DB 状态，API 投影 `nodeStatus`；UI 显示 offline；
+- start 前校验 node online；离线返回明确 `NODE_OFFLINE` 错误，不自动排队启动（消息可排队）；
+- 错误码增加 `NODE_OFFLINE` / `NODE_VERSION_MISMATCH`。
+
+---
+
+## 11. API / UI
+
+### 11.1 API
+
+```text
+GET    /api/v1/nodes
+POST   /api/v1/nodes/join-token
+PATCH  /api/v1/nodes/{id}          rename
+DELETE /api/v1/nodes/{id}          revoke
+GET    /api/v1/nodes/{id}/capabilities
+GET    /api/v1/nodes/ws            Node daemon WS（token 握手）
+```
+
+- `POST /agents`、`PATCH /agents/{id}/config` 增加 `nodeId`；
+- `/agents` 返回节点投影；
+- setup 的 runtime 检测改为查节点能力；
+- `/meta` 保留兼容，但不再代表全局机器能力。
+
+### 11.2 UI
+
+- 设置新增「执行节点」：
+  - 节点名、状态、最近心跳、版本、平台、可用 runtime/model；
+  - 添加节点命令（join token + `ag-node join ...`）；
+  - 重命名、撤销；
+- Leader 创建/配置、niuma 创建：
+  - Node 选择器；
+  - runtime/model 按节点能力过滤；
+  - 显示 offline 时禁用启动；
+- Leader 列表/团队行增加 Node 标识；
+- Setup：
+  - 单机仍有 built-in local node，旧流程不变；
+  - 远程 Hub 可显示“连接执行机”步骤；Mac 加入后可选择 Mac 节点创建 leader；
+  - 没有可用节点时允许跳过 leader，后续补。
+
+---
+
+## 12. 部署与安全
+
+### 12.1 部署
+
+- 一个二进制两种角色：
+  - `ag hub --data-dir ~/.agent-groups --listen :4517 --public-url https://...`
+  - `ag node join --hub https://... --token <join-token> --name mac-laptop`
+  - `ag node run --data-dir ~/.agent-groups-node`
+- Hub 前面放 Caddy/Nginx 提供 TLS + WSS；
+- 只有 Hub 需要公网/内网可达；Node 全出站；
+- Mac Node 可用 launchd 常驻（可选），Linux systemd；
+- Node 数据目录独立，绝不与 Hub 的 `~/.agent-groups` 混用；
+- Hub SQLite 备份即完整控制面；Node 不持有业务 DB。
+
+### 12.2 安全
+
+- join token 一次性、短有效期；node token 可撤销/轮换；
+- Node 只接受已注册 Hub 的受控 agent 指令，不暴露 shell API；
+- agent token 按 agent 隔离；MCP 仅 HTTPS；
+- Node 凭据/CLI 登录不上传 Hub、不写日志；
+- Hub 记录节点加入/撤销/agent 放置审计；
+- 单 boss 场景下仍保留 node 撤销入口，防丢失设备。
+
+---
+
+## 13. 失败与恢复
+
+| 场景 | 行为 |
+|---|---|
+| Hub 启动 | local node 自动注册；远程 node 重连 |
+| Node 断开 | 节点 offline；agent 投影 offline；消息排队 |
+| Node 重连 | hello 带 runningAgents 快照，Hub reconcile |
+| Agent 进程崩溃 | Node 重启/上报 error；Hub 显示 error，等待人工重试 |
+| Hub 重启 | 所有 node 重连；DB 中的 agent/消息不丢 |
+| 重复 delivery | deliveryId 去重 |
+| Node 被撤销 | 断开并停止该 node 上运行的 agent；标记 revoked |
+| Node 版本不兼容 | 拒绝连接，UI 提示升级 |
+
+---
+
+## 14. 迁移与兼容
+
+- 现有单机安装：迁移创建 `local` node，所有旧 agent 的 `node_id='local'`；行为不变；
+- 现有 workspace/数据目录仍由 local node 使用；
+- 不迁移 agent 到远程 node；用户新建/重新放置；
+- 旧 `runtime.Manager` 先作为 LocalBroker 后端，不一次性重写；
+- 新增 Node 不需要改动现有房间/需求/任务数据。
+
+---
+
+## 15. 测试与验收
+
+### 15.1 单元/集成
+
+- Node registry：join token、token hash、心跳状态、撤销；
+- Broker：local/remote 行为一致；
+- 协议：重连、重复命令、重复 delivery、乱序防护；
+- reconcile：Hub 期望/Node 快照各组合；
+- delivery 离线排队/恢复 flush；
+- Node 版本不兼容。
+
+### 15.2 E2E
+
+1. Hub + 内置 local node：现有 21 项 E2E 全过；
+2. Hub + 外部 ag-node 进程（同机）：创建 leader 指定 node、启动、聊天、停止；
+3. 断开 node 再恢复：消息不丢、agent 状态恢复；
+4. Hub 重启：node 自动重连、agent 列表正确；
+5. 两个 node：两个 agent 分别放置，互不影响；
+6. 安全：错误 token 无法加入、撤销后无法重连。
+
+### 15.3 验收标准
+
+- 远程 Hub + Mac node 可以让 agent 在 Mac 启动并聊天；
+- Mac 上 CLI 凭据/文件被使用，Hub 不读取；
+- 节点断线期间 boss 消息排队，恢复后投递；
+- 现有单机功能不回归；
+- 所有操作有明确状态/错误提示。
+
+---
+
+## 16. 实施阶段
+
+### Phase 0：契约与原型
+
+- 定稿本文、API/协议、数据迁移；
+- 更新 setup/节点页原型；
+- 不写生产代码。
+
+### Phase 1：Broker + local node
+
+- 抽 Broker；
+- 内置 local node 作为现有 Manager 的包装；
+- DB 迁移 + 单机行为不变；
+- E2E 全绿。
+
+### Phase 2：外部 ag-node
+
+- 二进制 node 模式；
+- join token / WSS / 心跳 / 能力上报；
+- 节点管理 UI；
+- 只支持节点在线，不执行远程 agent。
+
+### Phase 3：远程 agent
+
+- `agents.node_id`；
+- start/deliver/stop/event 全链路；
+- 按节点能力选 runtime；
+- 节点 offline 投影与错误码。
+
+### Phase 4：恢复与硬化
+
+- 持久 delivery flush；
+- reconcile；
+- 撤销/轮换/版本校验；
+- 两节点/断网/重启 E2E；
+- 部署文档与安装脚本。
+
+---
+
+## 17. 需要确认的产品决策
+
+1. 单机默认是否内置 local node：建议是（兼容现有），远程 Hub 可关闭；
+2. 是否接受“agent 常驻进程”而不是每次触发新进程：建议是；
+3. Node 的 working directory 是否只由 Node 本地配置：建议是（代码来源不属于 AG）；
+4. v1 是否禁止 agent 启动后换 node：建议是；
+5. 跨 Node 团队是否允许：允许消息协作，但不保证代码/文件共享；
+6. MCP 是直接访问 Hub HTTPS，还是 Node 本地代理：建议 v1 直接 HTTPS，后续按网络环境加代理。
+
+---
+
+## 18. 结论
+
+这套方案保留 AG 的核心产品模型（leader/niuma 长期团队、房间、任务、prompt/skills），只把执行位置从 Hub 进程内拆到 Node：
+
+- Hub 管身份/协作/配置；
+- Node 管本机 agent 进程、session、CLI 资源和本地目录；
+- 不把 AG 做成代码托管或工作区同步系统；
+- 单机 local node 兼容旧行为，远程 node 解决 Mac/服务器多机执行。
+
+确认后进入 Phase 0：更新需求、技术设计、API 契约和原型。
