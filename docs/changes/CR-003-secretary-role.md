@@ -297,16 +297,80 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 - 会议邀请/排期（v1 不做）；
 - 录像/逐字稿（v1 不做）。
 
-### E. 全局入口 / UI
+### E. 全局入口 / UI（已关闭，2026-12-15）
 
-- 全局输入框（例如 Cmd+K）：
-  - 是打开 boss↔secretary 的固定 room，还是独立浮层？
-  - 历史是否保存为房间消息？
-  - 是否支持“当前 leader/项目”上下文？
-- Cmd+K 与全局搜索冲突：搜索移到哪里（`/`、`Cmd+P` 等）？
-- 是否有常驻入口/未读（导航中的 Secretary）？
-- Secretary 的房间消息、位置 panel、未决问题清单如何展示？
-- 是否显示 “secretary 在场 / 跟随 / 离开” 状态？
+**1. Boss room**
+
+- boss room 是真实、持久的 room，成员只有 boss + secretary；
+- 它是 secretary 的主入口和交付收件箱；
+- 不在 leader 列表里；作为全局入口存在；
+- 历史消息持久保存。
+
+**2. 全局入口**
+
+- Desktop：`Cmd+K` 打开 **SECRETARY 面板**（drawer/overlay），内容就是 boss room；
+- 面板可展开为完整 room 视图；
+- Mobile：顶栏提供 SECRETARY 入口，打开全屏 boss room；
+- 左侧导航/顶栏有一个固定 SECRETARY 入口；
+- 面板显示：
+  - boss room 对话；
+  - secretary 当前 site/状态；
+  - 未读提示。
+
+**3. Cmd+K 与 site**
+
+- 打开 Cmd+K / 打开面板 **不算 site 切换**；
+- 只有 boss 在 boss room 实际发消息，boss site 才切到 boss room；
+- 切过去后 secretary 跟随；
+- 关闭面板不会切回原 room；boss 的 site 仍由最后一次发消息决定。
+
+**4. 未读**
+
+- boss room 有未读标记；
+- secretary 完成任务后可在 boss room 向 boss 汇报（例如“林 leader 那边问完了”）；
+- secretary 在 leader room/meeting room 的发言，按 room 正常历史保存；boss 不在该 room 时只进 backlog，不额外推送。
+
+**5. Room 内 UI**
+
+- leader room / meeting room 中 secretary 是正式成员；
+- secretary 消息使用独立 author 样式（`Secretary` / `代表 boss`）；
+- composer 支持 `@secretary` 提及；
+- 只有 boss 的 @ 会触发 secretary；leader 的 @ 不作为召唤；
+- 不新增“秘书专用 tab”；它就在当前 room 的成员/消息中。
+
+**6. 快捷入口冲突**
+
+- `Cmd+K` 保留给 SECRETARY；
+- 全局搜索不再占用 Cmd+K；改用顶栏搜索入口/其他快捷键，具体在原型阶段定；
+- 当前实际 Web 没有 Cmd+K 搜索；原型中的搜索快捷键需要让位。
+
+**7. Settings**
+
+- Settings 增加 SECRETARY section（B 已定）：runtime/model/provider/system prompt/skills/status；
+- 只有一个 secretary，没有新建/多实例入口；
+- 不放在 Agents 列表里作为普通 agent 管理。
+
+**8. Site 展示**
+
+- 每个角色都要展示 site（A 已定）；
+- 具体位置/组件/样式在原型阶段决定；
+- 候选：全局位置面板 + 当前 room header 的 `site: ...`；
+- 本期只记录需求，不在 CR 定布局。
+
+**9. Hub 能力 vs UI workflow**
+
+- UI 不实现“没有纪要不能关闭会议”“删除前必须弹确认”等 hard gate；
+- UI 只展示状态、提供入口、触发工具；
+- 流程约束由 `secretary-duty` / prompt / hard rules 承担。
+
+**剩余（原型阶段定）**
+
+- 面板尺寸、是否可拖拽/全屏；
+- 未读样式；
+- site 展示具体位置；
+- 搜索快捷键；
+- mobile 导航细节；
+- boss room 是否也支持 URL 直达（倾向支持 `/secretary`）。
 
 ### F. 记忆 / 未决问题清单
 
@@ -349,6 +413,7 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 - 2026-12-15：**B 关闭**——secretary 能力与 boss 同级、几乎完全相同，不做额外权限裁剪；删除/裁决/改配置等规则属于 prompt/角色规则，不是 Hub 硬门槛；身份/审计与 boss 区分；Settings 新增 SECRETARY section（runtime/model/provider/system prompt/skills/状态）。
 - 2026-12-15：**C 关闭**——给 leader 起草 prompt/向上汇报规范不做核心设计，放入 `secretary-duty` skill；Settings → SECRETARY 使用类似 leader 的 skills 列表，默认选中该 skill。
 - 2026-12-15：**D 关闭**——leader 只能发起 meeting request，boss 确认后创建并自动拉人；leader 不能直接开/关会议；结束前结论/纪要是 prompt/secretary-duty 的 workflow 期望，Hub 不硬性强制；MVP 的一次性总结 LLM 删除，不再引入；会议关闭后成员仍可查询历史。
+- 2026-12-15：**E 关闭**——boss room 主入口；Cmd+K 打开 SECRETARY 面板/可展开完整 room；打开不切 site，发消息才切；mobile 顶栏入口；room 内可 @secretary，只有 boss 触发；Cmd+K 不再用于搜索；site 展示留原型定。
 
 ## 6. 不要做
 
