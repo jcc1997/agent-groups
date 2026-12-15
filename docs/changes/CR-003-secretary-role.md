@@ -385,58 +385,71 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 
 ### F. 记忆 / 未决问题清单（已关闭，2026-12-15）
 
-**先回答现有记忆决策**
+**先纠正：长期记忆不是一层，是三层**
 
-记忆分两层，之前不是二选一：
-
-| 层 | 实现 | 现状 |
+| 层 | 范围 | 形式 |
 |---|---|---|
-| **对话上下文** | runtime 原生 session（session id，可 resume） | 所有 agent（含 leader）已有；不是平台记忆 |
-| **长期记忆** | 平台工具 + 知识库/DB | 已有显式工具，不是自动记忆 |
+| **1. Agent 个人长期知识** | 每个 agent 自己的长期知识，跨任务/跨 session | 纯 markdown 文档 |
+| **2. 项目 / 需求长期知识** | 项目/需求共享知识 | 纯 markdown 文档（沿用 project knowledge / requirement board） |
+| **3. Boss 偏好记忆** | boss 的偏好、判断、标准 | 纯 markdown 文档 |
 
-现有平台记忆能力：
+另外：
 
-- `memory_capture`：把一条记忆写到项目知识库 `memory/<category>/`；
-- `boss_memory_read/add/update`：结构化 boss 意图记忆（leader 可写）；
-- 验收通过会写验收记忆；
-- `kb_context`：从知识库/记忆装配上下文片段；
-- 目前**没有自动 curator / 自动记忆整理**；leader 配置里的“记忆保留策略”是后续项，未实现。
+- **对话上下文**是 runtime 原生 session（不是长期记忆）；
+- 之前把“长期记忆”笼统说成“平台工具/DB”不对；
+- **这些知识全部不用 DB 存，都是纯文档（markdown 等）**；
+- DB 最多保留可重建的派生搜索索引（如现有 `kb_fts`），不是事实源；
+- 当前 as-built 中 `boss_memories` 是 DB 表，属于历史实现，需要改为文档；`memory_capture` 目前写项目知识库，未真正区分三层——实现阶段一起改。
 
-所以：**leader 有 runtime session 上下文 + 平台显式记忆工具，但没有平台自动长期记忆。**
+**三层具体约定**
 
-**F 决策**
+1. **Agent 个人长期知识**
+   - 每个 agent 一份（leader / niuma / secretary 都有）；
+   - 只服务该 agent 的工作，不自动注入其他 agent；
+   - 路径示例：`data/agents/<agentId>/knowledge/`；
+   - 由该 agent 自己的 memory 工具/文档写入。
+2. **项目 / 需求长期知识**
+   - 项目级共享，沿用现有 `projects/<projectId>/knowledge/`；
+   - 需求级知识可放项目 knowledge 的需求目录/关联白板（路径后续定）；
+   - 项目成员按权限读写。
+3. **Boss 偏好记忆**
+   - 全局 boss 偏好文档，例如 `data/boss-knowledge/preferences.md`；
+   - boss 与 secretary 可读写；leader 可读、可提建议（规则在 prompt/skill）；
+   - 不再用 `boss_memories` 表。
 
-1. **对话上下文**继续由 runtime 原生 session 承担；secretary 也一样；Hub 不保存 transcript 作为上下文源。
-2. **操作状态不靠 LLM 记忆**：
-   - `room_open_items`：房间级未决问题清单；
-   - `leader_briefs`：每个 leader 的结构化进展摘要。
-   两者都在 Hub DB，跨重启、跨 session 保留。
-3. `room_open_items` 记录：
-   - roomId、问题文本、状态（open/partial/answered/deferred/dropped）；
-   - 来源 message、回答 message、owner、更新时间；
-   - 支持 boss 查询“还有哪些没答”。
-4. `leader_briefs` 记录：
-   - leaderId、当前重点、最近进展、阻塞、未决事项、最近汇报时间、来源；
-   - secretary 在对话/会议后更新；
-   - boss 问“每个 leader 到哪了”时直接查这个，不靠上下文回忆。
-5. 更新方式：
-   - Hub 提供 tool（如 `open_item_upsert/list`、`leader_brief_update/list`）；
-   - 何时更新由 `secretary-duty` / prompt 决定；
-   - Hub 不做 NLP 自动拆分/自动摘要，不把 workflow 硬编码。
-6. 可见性：
-   - open items / leader briefs 默认 **boss + secretary 可见**；
-   - leader 不直接看到这份内部清单；
-   - 需要 leader 回答时，由 secretary 以正常消息向 leader 提问。
-7. 现有 `memory_capture` / `boss_memory_*` 继续用于稳定事实（偏好、项目背景等），不替代 open items / leader briefs。
-8. UI 只做查询/展示（未决清单、leader 状态），编辑通过 secretary 工具；具体 UI 原型定。
-9. v1 不做自动 curator、不做自动记忆压缩/遗忘策略；后续需要再加。
+**Secretary 的记忆**
+
+- Secretary 作为 agent，也有自己的 **个人长期知识**；
+- 可以读 **项目/需求长期知识**（和 boss 同在/有权限的范围）；
+- 可以读/维护 **boss 偏好记忆**（能力同 boss）；
+- 不自动读其他 agent 的个人长期知识。
+
+**Secretary 的 operational state（不是长期记忆）**
+
+- `room_open_items`：房间未决问题清单；
+- `leader_briefs`：每个 leader 的进展摘要；
+- **也不存 DB，全部纯文档**：
+  - `data/secretary/open-items/<roomId>.md`；
+  - `data/secretary/leader-briefs/<leaderId>.md`；
+- 文档内用 frontmatter/结构化 markdown 记录 status/source/owner/updated；通过 tool 读写；
+- 默认 boss + secretary 可见；leader 不直接看到内部清单；
+- Hub 提供 tool，何时更新由 `secretary-duty` / prompt 决定；Hub 不做自动 NLP 拆分；
+- 跨重启、跨 session 保留；不依赖 LLM 上下文。
+
+**现有工具调整方向**
+
+- `memory_capture` 按层落到对应 agent/project 文档；
+- `boss_memory_*` 改为读写 boss 偏好 markdown；
+- 新增 open-item / leader-brief 文档工具；
+- 不再新增任何 memory/open-item DB 表；
+- 当前实现改造留到实现阶段。
 
 **剩余（不阻塞 F）**
 
-- 两张表的最终字段/索引；
-- open item 是否允许 boss 手动勾选完成（倾向允许）；
-- leader brief 的展示位置；
-- 是否增加全局 boss 偏好记忆（v1 先复用现有项目记忆）。
+- 文档目录最终路径/文件名；
+- open items frontmatter 具体格式；
+- boss 偏好是否允许项目覆盖（v1 先全局）；
+- 个人记忆是否向 boss/secretary 开放（默认不）。
 
 ### G. 生命周期 / 范围
 
@@ -463,7 +476,7 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 - 2026-12-15：**C 关闭**——给 leader 起草 prompt/向上汇报规范不做核心设计，放入 `secretary-duty` skill；Settings → SECRETARY 使用类似 leader 的 skills 列表，默认选中该 skill。
 - 2026-12-15：**D 关闭**——leader 只能发起 meeting request，boss 确认后创建并自动拉人；leader 不能直接开/关会议；结束前结论/纪要是 prompt/secretary-duty 的 workflow 期望，Hub 不硬性强制；MVP 的一次性总结 LLM 删除，不再引入；会议关闭后成员仍可查询历史。
 - 2026-12-15：**E 关闭**——秘书固定入口放在 Leader 列表最前面；Cmd+K 保持搜索；打开入口不切 site，发消息才切；会议从 leader 房间移出，新增全局会议列表/导航（多 leader 会议）；room 内可 @secretary，只有 boss 触发；site 展示留原型定。
-- 2026-12-15：**F 关闭**——session 归 runtime；长期记忆归平台工具；secretary 的 open items 与 leader briefs 用 Hub 结构化表，不靠 LLM 记忆；Hub 提供 CRUD tool，skill 决定何时更新；默认 boss+secretary 可见。
+- 2026-12-15：**F 关闭**——纠正为三层文档记忆：agent 个人 / 项目需求 / boss 偏好；全部纯 markdown，不用 DB；secretary 另有 open-items、leader-briefs 文档（同样非 DB）；对话上下文仍归 runtime session。
 - 2026-12-15：会议创建补充——boss 确认 meeting request 后，前端自动跳转到新 meeting room；其他成员按 site 自动进入。
 
 ## 6. 不要做
