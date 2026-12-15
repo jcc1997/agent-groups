@@ -59,9 +59,9 @@
   display: flex;
   align-items: baseline;
   gap: var(--space-2);
+  position: relative;
   padding: var(--space-1-5) var(--space-2-5);
   border: 0;
-  border-left: 1px solid var(--hair);
   background: none;
   font-size: 12px;
   color: var(--muted);
@@ -74,15 +74,23 @@
   color: var(--hair-strong);
   letter-spacing: 0.04em;
 }
-.settings-page .settings-link:hover {
-  color: var(--ink);
-  border-color: var(--hair-strong);
+.settings-page .settings-link::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--space-2-5) * -1);
+  top: var(--space-1-25);
+  bottom: var(--space-1-25);
+  width: 2px;
+  border-radius: 2px;
+  background: transparent;
 }
+.settings-page .settings-link:hover { color: var(--ink); }
 .settings-page .settings-link.active {
   color: var(--ink);
-  border-color: var(--copper);
+  background: var(--sheet-2);
   font-weight: 600;
 }
+.settings-page .settings-link.active::before { background: var(--copper); }
 .settings-page .settings-link.active .n {
   color: var(--copper-ink);
 }

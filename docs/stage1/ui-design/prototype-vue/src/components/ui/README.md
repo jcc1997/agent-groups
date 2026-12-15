@@ -60,3 +60,5 @@
 
 设置/配置页复用同一个 `SplitLayout`（`variant="directory"`），左目录放 `.split-link`，
 右内容用 `SectionHeader` + `Field` / `ListRow` 组成。
+
+- **选中/状态禁止使用左侧 border**：active 统一用条目外部 gap indicator；禁止 `border-left` / 左侧 inset 阴影 / 左侧色条；卡片、线程、引用、设置项同理。

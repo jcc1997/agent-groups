@@ -53,8 +53,8 @@ const statusLabel = computed(() =>
 
 <style scoped>
 .acceptance-card { max-width: 560px; padding: var(--space-3-5) var(--space-4); }
-.acceptance-card.approved { border-left-color: var(--green); }
-.acceptance-card.rejected { border-left-color: var(--red); }
+.acceptance-card.approved { border-color: var(--green); }
+.acceptance-card.rejected { border-color: var(--red); }
 .acceptance-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .acceptance-kicker { font-family: var(--mono); font-size: 8.5px; letter-spacing: .08em; color: var(--copper); }
 .acceptance-status { font-family: var(--mono); font-size: 8.5px; color: var(--muted); }

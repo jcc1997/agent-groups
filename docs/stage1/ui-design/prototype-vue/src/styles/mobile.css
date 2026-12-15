@@ -211,8 +211,10 @@
 .ob-mini-record {
   display: grid;
   gap: var(--space-0-5);
-  border-left: 2px solid var(--hair-strong);
-  padding: var(--space-1) 0 var(--space-1) var(--space-2-5);
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  padding: var(--space-1-5) var(--space-2);
+  background: var(--sheet-2);
   font-size: 11px;
   color: var(--muted);
 }
