@@ -383,22 +383,60 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 - mobile 导航细节；
 - 会议是否支持 URL 直达（倾向支持）。
 
-### F. 记忆 / 未决问题清单
+### F. 记忆 / 未决问题清单（已关闭，2026-12-15）
 
-- 如何追踪 A–G 这类“未决问题”：
-  - 自动提取 boss 消息里的问题；
-  - 关联 leader 回答；
-  - 状态：open / partial / answered / deferred / dropped；
-  - 持久化在 Hub 还是 secretary session；
-  - UI 是否只显示“未决 5”摘要；
-  - 是否允许 boss 手动改状态/标记；
-  - leader 是否能看到这份清单（倾向只 boss+secretary）。
-- secretary 如何知道每个 leader 做到哪：
-  - 自动维护 leader dossier（当前目标/进展/阻塞/最近汇报）；
-  - 还是只按需读；
-  - 何时更新、token 成本如何控制？
-- 状态存哪里：knowledge/memory / 新 secretary ledger 表 / 文件？
-- 是否允许 secretary 自动写知识库/白板/需求状态？哪些要 boss 确认？
+**先回答现有记忆决策**
+
+记忆分两层，之前不是二选一：
+
+| 层 | 实现 | 现状 |
+|---|---|---|
+| **对话上下文** | runtime 原生 session（session id，可 resume） | 所有 agent（含 leader）已有；不是平台记忆 |
+| **长期记忆** | 平台工具 + 知识库/DB | 已有显式工具，不是自动记忆 |
+
+现有平台记忆能力：
+
+- `memory_capture`：把一条记忆写到项目知识库 `memory/<category>/`；
+- `boss_memory_read/add/update`：结构化 boss 意图记忆（leader 可写）；
+- 验收通过会写验收记忆；
+- `kb_context`：从知识库/记忆装配上下文片段；
+- 目前**没有自动 curator / 自动记忆整理**；leader 配置里的“记忆保留策略”是后续项，未实现。
+
+所以：**leader 有 runtime session 上下文 + 平台显式记忆工具，但没有平台自动长期记忆。**
+
+**F 决策**
+
+1. **对话上下文**继续由 runtime 原生 session 承担；secretary 也一样；Hub 不保存 transcript 作为上下文源。
+2. **操作状态不靠 LLM 记忆**：
+   - `room_open_items`：房间级未决问题清单；
+   - `leader_briefs`：每个 leader 的结构化进展摘要。
+   两者都在 Hub DB，跨重启、跨 session 保留。
+3. `room_open_items` 记录：
+   - roomId、问题文本、状态（open/partial/answered/deferred/dropped）；
+   - 来源 message、回答 message、owner、更新时间；
+   - 支持 boss 查询“还有哪些没答”。
+4. `leader_briefs` 记录：
+   - leaderId、当前重点、最近进展、阻塞、未决事项、最近汇报时间、来源；
+   - secretary 在对话/会议后更新；
+   - boss 问“每个 leader 到哪了”时直接查这个，不靠上下文回忆。
+5. 更新方式：
+   - Hub 提供 tool（如 `open_item_upsert/list`、`leader_brief_update/list`）；
+   - 何时更新由 `secretary-duty` / prompt 决定；
+   - Hub 不做 NLP 自动拆分/自动摘要，不把 workflow 硬编码。
+6. 可见性：
+   - open items / leader briefs 默认 **boss + secretary 可见**；
+   - leader 不直接看到这份内部清单；
+   - 需要 leader 回答时，由 secretary 以正常消息向 leader 提问。
+7. 现有 `memory_capture` / `boss_memory_*` 继续用于稳定事实（偏好、项目背景等），不替代 open items / leader briefs。
+8. UI 只做查询/展示（未决清单、leader 状态），编辑通过 secretary 工具；具体 UI 原型定。
+9. v1 不做自动 curator、不做自动记忆压缩/遗忘策略；后续需要再加。
+
+**剩余（不阻塞 F）**
+
+- 两张表的最终字段/索引；
+- open item 是否允许 boss 手动勾选完成（倾向允许）；
+- leader brief 的展示位置；
+- 是否增加全局 boss 偏好记忆（v1 先复用现有项目记忆）。
 
 ### G. 生命周期 / 范围
 
@@ -425,6 +463,7 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 - 2026-12-15：**C 关闭**——给 leader 起草 prompt/向上汇报规范不做核心设计，放入 `secretary-duty` skill；Settings → SECRETARY 使用类似 leader 的 skills 列表，默认选中该 skill。
 - 2026-12-15：**D 关闭**——leader 只能发起 meeting request，boss 确认后创建并自动拉人；leader 不能直接开/关会议；结束前结论/纪要是 prompt/secretary-duty 的 workflow 期望，Hub 不硬性强制；MVP 的一次性总结 LLM 删除，不再引入；会议关闭后成员仍可查询历史。
 - 2026-12-15：**E 关闭**——秘书固定入口放在 Leader 列表最前面；Cmd+K 保持搜索；打开入口不切 site，发消息才切；会议从 leader 房间移出，新增全局会议列表/导航（多 leader 会议）；room 内可 @secretary，只有 boss 触发；site 展示留原型定。
+- 2026-12-15：**F 关闭**——session 归 runtime；长期记忆归平台工具；secretary 的 open items 与 leader briefs 用 Hub 结构化表，不靠 LLM 记忆；Hub 提供 CRUD tool，skill 决定何时更新；默认 boss+secretary 可见。
 - 2026-12-15：会议创建补充——boss 确认 meeting request 后，前端自动跳转到新 meeting room；其他成员按 site 自动进入。
 
 ## 6. 不要做
