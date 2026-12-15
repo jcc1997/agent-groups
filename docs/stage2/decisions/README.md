@@ -16,7 +16,7 @@
 | [ADR-0008](ADR-0008-permissions-security.md) | 访问控制边界 | token 覆盖所有 HTTP/SSE/WS；不做账号/RBAC | 已定（token-only，2026-12-07） |
 | [ADR-0009](ADR-0009-cost-control.md) | 成本能力做到哪 | 首版不做（1.0 后再说） | 已定（首版不做） |
 | [ADR-0010](ADR-0010-data-directory-backup-migration.md) | 数据目录/版本管理 | 不做备份；整个数据目录自动 git commit（无 remote）；无手动 backup | 已定（自动 git，2026-12-07） |
-| [ADR-0011](ADR-0011-hub-node-execution.md) | Hub/Node 分布式执行与放置 | Hub 控制面 + ag-node 执行面；WSS；session 原生；不做 run 调度 | 方向已定，S4/S5 待执行（2026-12-14） |
+| [ADR-0011](ADR-0011-hub-node-execution.md) | Hub/Node 分布式执行与放置 | Hub 控制面 + ag-node 执行面；WSS；session 原生；不做 run 调度 | 已定，S4/S5 证据通过（2026-12-15） |
 
 > 2026-12-04：ADR 收敛到评审版；0009 已定（首版不做成本）。
 > 2026-12-07：**ADR-0001–0010 全部已定**（boss 确认）。S1/S2 spike 证据见 `docs/stage2/spikes/`；Stage 2 出口条件满足。

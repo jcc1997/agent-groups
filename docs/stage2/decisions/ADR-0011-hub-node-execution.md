@@ -1,7 +1,7 @@
 # ADR-0011：Hub–Node 分布式执行
 
 - 日期：2026-12-14
-- 状态：**方向已确认（boss，2026-12-14）；S4/S5 spike 待执行**
+- 状态：**已定（boss 方向 2026-12-14；S4/S5 证据 2026-12-15）**
 - 决策人：boss
 - 关联：[Stage1 25分布式需求](../../stage1/25-distributed-execution.md)、[D8 技术设计](../../stage3/D8-hub-node-execution.md)
 - 取代/修订：ADR-0003 的“远端 / 多机不做”限定；ADR-0001 的单机进程模型
@@ -64,21 +64,24 @@ Server 把每个 turn/task 排队，daemon claim run，run 结束进程退出。
 - run/task claim 调度；
 - 跨 Node 文件同步或自动 agent 迁移。
 
-## 需要 spike 验证
+## Spike 结果
+
+- **S4 通过**：本机/远程 Linux Node 均可通过出站 WSS 注册、心跳、重连；Broker 连接注册表与命令 ack 骨架可用；重复 commandId/版本协商列为 M6.3 进入条件。证据：[S4](../spikes/S4-node-transport.md)。
+- **S5 通过（Claude 实测）**：Claude session 跨进程 resume 返回原上下文；session 缺失明确报错。DSH 真实 Host 拿到 session id；DSH 模型回合、Codex/Pi 真机受凭据/环境限制，fake adapter 覆盖 resume 行为。证据：[S5](../spikes/S5-session-sleep-resume.md)。
 
 ### S4：Node transport
 
 - WSS 注册、token 鉴权、心跳、能力上报；
 - 断线重连、重复命令、版本不匹配；
 - Node 全出站、TLS/反向代理；
-- 通过后确定 D8 协议。
+- 通过后确定 D8 协议（已通过）。
 
 ### S5：Session sleep / resume
 
 - 真实 DSH/Claude/Codex/Pi 的 session 在进程退出后是否可 resume；
 - 进程 idle 关闭、新消息唤醒、session id 是否稳定；
 - session 缺失时的降级行为；
-- 通过后确定休眠 TTL/状态语义。
+- 通过后确定休眠 TTL/状态语义（已通过 Claude；DSH/Codex/Pi 按环境补）。
 
 ## 后果
 

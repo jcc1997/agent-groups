@@ -75,5 +75,5 @@ docs/stage2/decisions/
 - [x] S2 spike（统一 adapter 契约 + 4 runtime × 最便宜模型真机；见 [`spikes/S2-adapter-matrix.md`](spikes/S2-adapter-matrix.md)）；
 - [ ] S3 spike（安装 / 升级 / 数据）；
 - [x] 结论落档（ADR-0001–0010 全部已定，2026-12-07）；
-- [ ] **Stage 2 重新打开（2026-12-14）**：ADR-0011 Hub–Node 分布式执行方向已定；S4（Node transport）、S5（session sleep/resume）待执行；通过后才重新关闭 Stage 2。
+- [x] **Stage 2 重新打开并完成（2026-12-15）**：ADR-0011 已定；S4（Node transport）通过，S5（session sleep/resume）Claude 实测通过、DSH/Codex/Pi 按环境补；待 boss 评审后关闭 Stage 2。
 - [x] boss 评审（2026-12-07，ADR 完成）。
