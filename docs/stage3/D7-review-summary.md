@@ -282,3 +282,41 @@ sequenceDiagram
 - Stage4 实施：[M6](../stage4/M6-distributed-execution.md)
 - 测试：[D6 D8 增量](D6-testing-ci-frontend.md) / [M6 flow 验收](../stage4/M6-distributed-execution.md)
 - 结论：Hub 控制面 + ag-node 执行面；所有 agent 只经 Hub 协作；不做 repo/workspace 管理；不做旧版兼容；agent 进程可 idle 休眠但 runtime session 持久。
+
+## 13. D8 分布式执行设计评审（2026-12-15）
+
+### 13.1 结论
+
+- 设计目标：Hub 纯控制面；Node 执行面；WSS 出站；agent 长期身份 + runtime 原生 session；不做 run 调度；不管理代码/仓库；不做旧数据兼容。
+- Stage2 证据：S4（WSS/远程 Node/重连）通过；S5（Claude/Codex 真机跨进程 resume）通过；Pi 安装/会话持久化，模型受余额阻塞；DSH 控制面 session id 通过。
+- 设计文档：[D8-hub-node-execution.md](D8-hub-node-execution.md)（v1.1）。
+- 需求：[Stage1 25](../stage1/25-distributed-execution.md)。
+
+### 13.2 设计 vs 当前代码
+
+| 设计项 | 当前 as-built | 结论 |
+|---|---|---|
+| Node 注册/join token/node token | ✅ Node API + `ag node join` | 完成 |
+| Node 管理 UI / Setup 自动本机 Node | ✅ | 完成 |
+| WSS hello/welcome/heartbeat/Broker 连接 | ✅ | 完成 |
+| Hub→Node 命令/ack 通道 | ✅ 骨架 | 设计通过，执行器待 M6.3 |
+| agent 在 Node 执行 | ⬜ 仍在 Hub runtime.Manager | M6.3 |
+| agent placement/node_id 必填 | ⬜ schema nullable，API 未接 | M6.3 |
+| idle 休眠/session resume | ⬜ 未接入执行器 | M6.4 |
+| delivery seq/checkpoint/replay | ⬜ | M6.5 |
+| 安全/TLS/远程验收 | ⬜ 仅测试通道 | M6.6/M6.7 |
+
+### 13.3 Stage4 进入条件
+
+- D8 设计经 boss 确认；
+- 协议帧/错误码冻结（`internal/nodewire` + D3）；
+- M6.3 前补 commandId/deliveryId 幂等和版本协商；
+- 保持“Hub 不直接执行 agent”为目标，不在 M6.3 继续加 Hub runtime 特例。
+
+### 13.4 出口 checklist
+
+- [x] D8 设计覆盖目标/边界/进程/协议/数据/API/安全/恢复/测试；
+- [x] Stage2 S4/S5 证据落档；
+- [x] D1–D6 D8 增量已记录；
+- [x] Stage4 M6 映射已建立；
+- [ ] boss 确认 D8 后 Stage3 重新关闭。

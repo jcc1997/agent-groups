@@ -1,7 +1,7 @@
 # D8：Hub–Node 分布式执行技术设计
 
-- 版本：v1.0
-- 状态：方向已确认（2026-12-14），待 S4/S5 + 评审
+- 版本：v1.1
+- 状态：设计完成，待 Stage3 评审（S4/S5 已通过，2026-12-15）
 - 上游：[Stage1 25](../../stage1/25-distributed-execution.md)、[ADR-0011](../stage2/decisions/ADR-0011-hub-node-execution.md)
 - 关联：[D1](D1-architecture-overview.md)、[D2](D2-runtime-adapters.md)、[D3](D3-tools-api-contracts.md)、[D4](D4-storage-autogit.md)、[D5](D5-observability-security-packaging.md)、[D6](D6-testing-ci-frontend.md)
 
@@ -23,6 +23,21 @@
 - 不做 agent 自动迁移/故障转移；
 - 不做多租户/HA；
 - 不做 Stage 4 兼容/旧数据迁移。
+
+### 1.3 设计 vs 当前实现
+
+| 能力 | 设计 | 当前 M6.1/M6.2 |
+|---|---|---|
+| Node 注册/token/心跳/能力 | 必需 | ✅ HTTP join + WSS hello/heartbeat |
+| Node 管理 UI / Setup 自动本机 Node | 必需 | ✅ |
+| Hub→Node 命令通道 | 必需 | ✅ 连接注册表 + frame 下发/ack 骨架 |
+| agent 真正在 Node 执行 | 必需 | ⬜ 仍由 Hub runtime.Manager 执行 |
+| placement/node_id 约束 | 必需 | ⬜ schema 已有 nullable 列，API 未接 |
+| idle 休眠 / session resume | 必需 | ⬜ 设计已定，执行器未迁 |
+| delivery seq/checkpoint/replay | 必需 | ⬜ |
+| 安全/部署/远程验收 | 必需 | ⬜ 仅临时测试通道 |
+
+Stage3 评审通过的是**目标设计**；未实现项由 Stage4 M6.3–M6.7 补齐。
 
 ## 2. 进程与职责
 
@@ -75,9 +90,12 @@ flowchart LR
 
 1. boss 在 Hub 生成一次性 join token；
 2. 目标机器执行 `ag node join --hub https://... --token ... --name ...`；
-3. Node 建立 WSS，`node.hello` 携带 join token / version / platform / runtimes；
-4. Hub 验证 token，返回长期 node token；Node 0600 持久化；
-5. 后续重连用 node token。
+3. `node join` 通过 HTTPS `POST /api/v1/nodes/join` 消费 join token，拿到长期 node token；node token 以 0600 持久化在 node 数据目录；
+4. `ag node run` 用 node token 建立出站 WSS `/api/v1/nodes/ws`，发送 `node.hello`（version/platform/arch/capabilities/agents）；
+5. Hub 回 `node.welcome`；后续重连直接用 node token，不再需要 join token。
+
+- join token 只用于初次注册，不进入 WSS；
+- 当前实现：HTTP bootstrap + WSS 长连接；WSS 是长期控制通道。
 
 ### 4.2 心跳与状态
 
@@ -194,38 +212,47 @@ Hub 重启按同一逻辑：启动加载 pending，等 Node hello 后 flush。
 
 ### 8.1 帧
 
-```text
-node.hello                 Node → Hub 注册/重连（含 agents[] + lastAppliedSeq）
-node.heartbeat             Node → Hub 心跳/负载
-node.agent.ready           Node → Hub 启动完成（sessionId）
-node.agent.event           Node → Hub turn/status/log
-node.agent.snapshot        Node → Hub 当前运行 agent 列表
-node.delivery.ack          Node → Hub deliveryId/seq
+当前已实现（`internal/nodewire`）：
 
-hub.agent.start            Hub → Node 启动 agent
-hub.agent.deliver          Hub → Node 投递；Node 内部保证唤醒
-hub.agent.cancel           Hub → Node 取消当前 turn
-hub.agent.stop             Hub → Node 停止
-hub.node.revoke            Hub → Node 撤销
+```text
+node.hello                 Node → Hub 注册/重连（version/platform/arch/capabilities/agents[]）
+node.heartbeat             Node → Hub 心跳
+node.ack                   Node → Hub 命令/投递 ack 骨架
+node.agent.event           Node → Hub turn/status/log（预留，M6.3 接）
+node.welcome               Hub → Node 连接确认
+
+hub.agent.start            Hub → Node 启动 agent（预留）
+hub.agent.deliver          Hub → Node 投递（预留）
+hub.agent.cancel           Hub → Node 取消当前 turn（预留）
+hub.agent.stop             Hub → Node 停止（预留）
+```
+
+目标补帧（M6.3–M6.5）：
+
+```text
+node.agent.ready           Node → Hub 启动完成（sessionId）
+node.agent.snapshot        Node → Hub 当前运行 agent/快照
+node.delivery.ack          Node → Hub deliveryId/seq
 ```
 
 ### 8.2 语义
 
-- 所有帧有 `id/type/ts`；
-- commandId/deliveryId 幂等；
-- at-least-once；按 seq 去重；
+- 帧 = `{id, type, payload}`（JSON）；`ts` 可由实现附加，不作为路由依据；
+- node token 鉴权在 WSS handshake；
+- commandId/deliveryId 幂等（目标；执行器实现时补）；
+- at-least-once；按 seq 去重（目标）；
 - WSS + TLS；Node 全出站；
-- 协议版本协商。
+- 协议版本协商（目标，M6.3 补）。
 
 ## 9. 数据模型
 
-新增 `nodes`：
+已实现（schema v5）：
 
 ```sql
 CREATE TABLE nodes (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
-  token_hash TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
   version TEXT NOT NULL DEFAULT '',
   platform TEXT NOT NULL DEFAULT '',
   arch TEXT NOT NULL DEFAULT '',
@@ -234,22 +261,38 @@ CREATE TABLE nodes (
   created_at TEXT NOT NULL,
   revoked_at TEXT
 );
+
+CREATE TABLE node_join_tokens (
+  token_hash TEXT PRIMARY KEY,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  used_at TEXT
+);
+
+ALTER TABLE agents ADD COLUMN node_id TEXT; -- nullable until M6.3 placement
 ```
 
-`agents.node_id TEXT NOT NULL`（新 schema，无 local 默认值）。
+目标（M6.3–M6.5）：
 
-Delivery 复用 `deliveries`，增加：
-
-- `seq`（每 agent 单调）；
-- `status` pending/dispatched/applied/failed；
-- `attempts/last_error`；
-- Node 本地 `lastAppliedSeq` 不存 Hub DB 作为唯一依据（hello 上报）。
-
-不新增 repo/worktree/project_node_binding/run 表。
+- `agents.node_id` 对新建 agent 必填；旧行不回填；
+- `deliveries` 增加 per-agent `seq`、`status`（pending/dispatched/applied/failed）、`attempts/lastError`；
+- Node 本地持久化 `lastAppliedSeq` + runtime session id；Hub 的 `agents.session_id` 只是投影；
+- 不新增 repo/worktree/project_node_binding/run 表。
 
 ## 10. Hub 后端
 
 ### 10.1 Broker
+
+已实现连接层：
+
+```go
+func (a *App) RegisterNodeConnection(nodeID string, conn NodeConnection)
+func (a *App) UnregisterNodeConnection(nodeID string, conn NodeConnection)
+func (a *App) SendNodeFrame(ctx, nodeID string, frame nodewire.Frame) error
+func (a *App) NodeConnected(ctx, nodeID string, hello nodewire.Hello) (shared.Node, error)
+```
+
+目标业务接口：
 
 ```go
 type Broker interface {
@@ -261,8 +304,8 @@ type Broker interface {
 }
 ```
 
-- 只有一个 NodeBroker（每 Node 一个 WS client）；
-- Hub app 不再直接使用 runtime.Manager；
+- 每个 Node 一个 WSS 连接；
+- Hub app 当前仍用 runtime.Manager 执行；M6.3 后切到 Broker；
 - runtime.Manager 移到 ag-node。
 
 ### 10.2 状态/API
@@ -281,9 +324,12 @@ POST   /api/v1/nodes/join-token
 PATCH  /api/v1/nodes/{id}
 DELETE /api/v1/nodes/{id}
 GET    /api/v1/nodes/{id}/capabilities
-GET    /api/v1/nodes/ws
+GET    /api/v1/nodes/join-command
+POST   /api/v1/nodes/join      （join token bootstrap）
+POST   /api/v1/nodes/{id}/heartbeat（HTTP fallback/--once）
+GET    /api/v1/nodes/ws        （node token WSS）
 
-POST   /agents                + nodeId
+POST   /agents                + nodeId（M6.3）
 PATCH  /agents/{id}/config    nodeId（仅启动前）
 GET    /agents                + node projections
 ```
@@ -340,8 +386,9 @@ Stage 4 M6 分阶段：
 
 ## 16. 待办
 
-- S4/S5 spike 证据；
-- 协议帧/错误码最终评审；
+- 协议帧/错误码最终评审（Stage4 M6.3 进入条件）；
 - Node workspace root/session 清理策略；
-- 真实 DSH/Claude/Codex/Pi resume 矩阵；
-- D1–D6 同步更新（进行中）。
+- 真实 DSH/Pi 模型回合（Stage2 S5 已记录余额/凭据阻塞）；
+- `agents.node_id` 从 nullable 切到新建必填；
+- delivery seq/checkpoint/replay；
+- D1–D7 的 as-built 偏差在 Stage4 实现后回写。

@@ -8,6 +8,6 @@
 - [`D5-observability-security-packaging.md`](D5-observability-security-packaging.md)：可观测/安全/打包（排障优先的精简版：trace + 日志 + turn 记录 + 少量计数）— 已通过（2026-12-09）
 - [`D6-testing-ci-frontend.md`](D6-testing-ci-frontend.md)：测试、CI 与前端工程（只有单元测试 + E2E；main E2E 通过=ready to use；前端无单测；nightly/release 延后）— 已通过（2026-12-09）
 - [`D7-review-summary.md`](D7-review-summary.md)：汇总评审材料（文档地图 / 系统组成 / 关键流程 / 决议快照 / Stage 4 施工映射 / 风险 / 待确认项）— 已通过（2026-12-09）
-- [`D8-hub-node-execution.md`](D8-hub-node-execution.md)：Hub–Node 分布式执行技术设计（Node 注册/WSS/放置/休眠/replay/安全）— 方向已确认，待 S4/S5 + 评审（2026-12-14）
+- [`D8-hub-node-execution.md`](D8-hub-node-execution.md)：Hub–Node 分布式执行技术设计（Node 注册/WSS/放置/休眠/replay/安全）— 设计完成，待评审（2026-12-15；S4/S5 已通过）
 
-Stage 3 D1–D7 已完成（2026-12-09）。**2026-12-14 因异地部署需求重新打开**：新增 D8（Hub–Node 分布式执行），D1/D2/D3/D4/D5/D6/D7 已加 D8 增量；待 S4/S5 与 D8 设计评审后重新关闭。
+Stage 3 D1–D7 已完成（2026-12-09）。**2026-12-14 因异地部署需求重新打开，2026-12-15 D8 设计完成**：S4/S5 通过；D1–D7 已加 D8 增量；待 boss 确认 D8 后重新关闭。
