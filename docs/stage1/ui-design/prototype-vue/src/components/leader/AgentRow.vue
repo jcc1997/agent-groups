@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import type { LeaderPresence } from '../../lib/leader'
 import { nodeById, nodeStatusMetaOf } from '../../lib/nodes'
 import Avatar from '../ui/Avatar.vue'
+import Icon from '../Icon.vue'
 import ListRow from '../ui/ListRow.vue'
 import Tag from '../ui/Tag.vue'
 
@@ -20,6 +21,13 @@ const props = defineProps<{
   onClick: () => void
 }>()
 
+const PRESENCE_META: Record<LeaderPresence, { icon: string; label: string }> = {
+  idle: { icon: 'status-idle', label: '空闲' },
+  working: { icon: 'status-working', label: '工作中' },
+  meeting: { icon: 'status-meeting', label: '会议中' },
+  stopped: { icon: 'status-stopped', label: '已停止' },
+}
+
 const ariaLabel = computed(() => {
   const parts = [props.name, props.slug, props.presence]
   if (props.latestTag) parts.push(props.latestTag)
@@ -32,6 +40,7 @@ const node = computed(() => nodeById(props.nodeId))
 const nodeLabel = computed(() => node.value?.name ?? '未分配')
 const nodeTone = computed(() => (node.value ? nodeStatusMetaOf(node.value.status).tone : 'muted'))
 const nodeTitle = computed(() => (node.value ? `执行节点：${node.value.name} · ${nodeStatusMetaOf(node.value.status).label}` : '执行节点：未分配'))
+const presenceMeta = computed(() => PRESENCE_META[props.presence])
 </script>
 
 <template>
@@ -46,8 +55,14 @@ const nodeTitle = computed(() => (node.value ? `执行节点：${node.value.name
       <span class="leader-top">
         <span class="leader-name">{{ props.name }}</span>
         <span class="leader-slug mono">{{ props.slug }}</span>
-        <span class="leader-presence" :class="props.presence">
-          <span class="dot" :class="props.presence"></span>{{ props.presence }}
+        <span
+          class="leader-presence"
+          :data-presence="props.presence"
+          :data-status-icon="presenceMeta.icon"
+          :title="`状态：${presenceMeta.label}`"
+          aria-hidden="true"
+        >
+          <Icon :name="presenceMeta.icon" :size="15" />
         </span>
       </span>
       <span class="leader-subline">
@@ -62,3 +77,15 @@ const nodeTitle = computed(() => (node.value ? `执行节点：${node.value.name
     </span>
   </ListRow>
 </template>
+
+<style scoped>
+/* Status is icon-only: shape + colour, with the state kept in the row aria-label. */
+.leader-presence {
+  line-height: 0;
+}
+.leader-presence[data-presence='idle'] { color: var(--green); }
+.leader-presence[data-presence='working'] { color: var(--copper); }
+.leader-presence[data-presence='meeting'] { color: var(--amber); }
+.leader-presence[data-presence='stopped'] { color: var(--muted); }
+.leader-presence :deep(svg) { display: block; }
+</style>

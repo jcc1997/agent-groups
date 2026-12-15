@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted } from 'vue'
+import { computed, onBeforeUnmount, onMounted } from 'vue'
 import type { Secretary, SiteEntry } from '../types'
 import Avatar from './ui/Avatar.vue'
 import Icon from './Icon.vue'
@@ -10,11 +10,17 @@ const props = defineProps<{
   onClose: () => void
 }>()
 
+/** Presence lists Secretary first, then leaders. Boss stays in the topbar; niuma is out of this panel. */
+const visibleEntries = computed(() => {
+  const secretary = props.entries.filter((entry) => entry.role === 'secretary')
+  const leaders = props.entries.filter((entry) => entry.role === 'leader')
+  return [...secretary, ...leaders]
+})
+
 function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') props.onClose()
 }
 function showRole(entry: SiteEntry): boolean {
-  if (entry.role === 'boss') return false
   return !entry.name.toLowerCase().includes(entry.roleLabel.toLowerCase())
 }
 onMounted(() => window.addEventListener('keydown', onKeydown))
@@ -33,8 +39,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         </button>
       </header>
 
-      <ul class="site-list">
-        <li v-for="entry in props.entries" :key="`${entry.role}-${entry.id}`" class="site-row" :class="`site-row--${entry.role}`">
+      <ul v-if="visibleEntries.length" class="site-list">
+        <li v-for="entry in visibleEntries" :key="`${entry.role}-${entry.id}`" class="site-row" :class="`site-row--${entry.role}`">
           <span class="site-avatar">
             <Avatar :name="entry.name" :seed="entry.seed ?? entry.id" size="sm" />
             <span v-if="entry.online !== false" class="site-online-dot" aria-hidden="true"></span>
@@ -49,6 +55,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           <span v-if="entry.role === 'secretary' && props.secretary.status === 'busy'" class="site-state">工作中</span>
         </li>
       </ul>
+      <p v-else class="site-empty">暂无在场角色。</p>
     </aside>
   </div>
 </template>
+
+<style scoped>
+.site-empty {
+  margin: var(--space-4) 0 var(--space-1-5);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+</style>

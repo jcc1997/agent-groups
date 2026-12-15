@@ -71,7 +71,7 @@
 ### 4.1 概览
 
 - 标题：`Secretary`（title case；只传 `num` + `title`），不再有 section 描述副标；
-- 身份行（紧凑一行，紧贴 section 标题下）：头像 + **`<secretary.name>`（默认 `Old Humpy`）** + 一个状态 Tag（`工作中` / `随行` / `已停止` 等）+ `site: <当前 label>` 只读 chip（与顶栏同源）；**不重复角色 Tag、不出现非状态 badge、不写身份段落或 site 辅助说明**；名称可编辑/refresh（见 [28](../28-agent-naming.md)）；
+- 身份行（紧凑一行，紧贴 section 标题下）：Secretary 专属头像（不与 leader 共用） + **`<secretary.name>`（默认 `Old Humpy`）** + 一个状态 Tag（`工作中` / `随行` / `已停止` 等）+ `site: <当前 label>` 只读 chip（与顶栏同源）；**不重复角色 Tag、不出现非状态 badge、不写身份段落或 site 辅助说明**；名称可编辑/refresh（见 [28](../28-agent-naming.md)）；
 - 状态：`工作中`（running/busy）/ `随行`（idle）/ `休眠`（sleeping）/ `已停止`（stopped）/ `无响应`（error/stalled），带状态点；同一状态只标一次；
 - **site 只展示一次**：身份行右侧 `site: <当前 label>`（实时 = boss site），不可在此修改；**不再有只读 `Site` 字段**，也不写 site 辅助说明；
 - 会话：最近一次重置时间 / 会话状态（可选展示）；`重置会话` 入口；

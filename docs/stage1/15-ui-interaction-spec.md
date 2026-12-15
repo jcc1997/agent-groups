@@ -11,7 +11,7 @@
 3. 默认折叠细节，按需展开；
 4. 危险操作必须说明后果；
 5. 失败不丢输入，可重试；
-6. 状态用「文字 + 颜色/图标」双编码；
+6. 状态不只靠颜色：文本 / 图标 + `title` / `aria-label` 双编码（Leader / Secretary 列表行用小状态图标，状态计入行 `aria-label`，行内不显示英文状态文案）；
 7. 不用装饰性动效；
 8. 手机与桌面功能一致，只改变布局；
 9. **不设 workflow 硬闸门**：不以「没有纪要」拒绝关会、不在删除前强制弹确认、不新增审批弹窗（见 §15.13）。
@@ -21,7 +21,8 @@
 
 - 一级：**Leader / 会议 / 项目 / 设置**（桌面左导航；手机底部 4 tab）；
 - **Leader 默认首页**；Leader 列表最顶部固定「秘书」tab（所有 leader 之前）→ boss room；
-- Leader 页桌面：列表 + 房间；点击 leader 更新 URL、列表保持展开（右侧窄栏）；点击/focus 右侧房间才展开，左侧列表收成 64px 图标栏；
+- Leader 页桌面 >900：列表 + 房间 master-detail；点击 leader 行 / Secretary 行只更新选中与 URL，列表保持展开（右侧窄栏），不展开右侧；点击/focus 右侧房间才展开（左侧列表收成 64px 图标栏；宽度动画）；点击 Secretary 行 URL 为 `#/secretary`，列表同样保持展开、不收起；
+- Leader 页 721–900：页面栈；列表视图全宽（秘书 tab + leader 列表）；点击 leader / Secretary → 全宽房间，顶部 `返回 Leader 列表`；不做列表与房间上下堆叠 / 64px rail；
 - 桌面左导航可拖拽调宽（默认 208px，56–320px，<104px 收起为图标，方向键 ±16px）；
 - 顶部：连接状态、搜索、主题、设置；不设全局项目切换；
 - **Cmd+K 仍是全局搜索**（PC 居中 dialog / mobile 全屏页）；不是秘书入口；
@@ -60,6 +61,7 @@
 - `@` 打开成员提及菜单，列表含本房间成员（含 `@secretary`）；↑↓ 选择、Enter 确认、Esc 关闭；**只有 boss 的 `@secretary` 才触发 secretary**，leader / niuma 的 @ 只是提及（不响应）；
 - 消息支持 thread：展开已有 thread 自动进入线程回复；长按消息体约 480ms 发起 thread；长按头像可 @ 人；
 - 会议室 / 验收室 / 老板房共用同一套聊天组件与输入框。
+- **消息最大宽度**：消息文本 / 气泡 `max-width` 约为消息列宽的 72–78%，不铺满整列；boss 消息右对齐且沿用同一比例；leader room / boss room / meeting room / acceptance room 所有聊天一致（卡片保留更窄上限，且不超过消息列宽）。
 
 ### 房间内容
 
@@ -128,7 +130,8 @@
 | 断点 | 布局 |
 |---|---|
 | ≥ 1200 | 桌面 shell：侧栏 + 主内容；顶栏 `site: <boss site>` pill |
-| 721–1199 | 中间宽度：桌面 shell / 会议浮层 |
+| 901–1199 | 桌面 shell 收窄；Leader 页 master-detail（左列可收窄）；会议浮层 |
+| 721–900 | 桌面 shell 收窄；Leader 页页面栈：列表全宽 → 点击 leader / Secretary 全宽房间 + 顶部 `返回 Leader 列表`（不做列表上方堆叠 / 64px rail）；会议浮层 |
 | ≤ 720 | 底部 4 tab；列表→详情；单列；顶栏 `site` 图标 → 「在场」面板 |
 
 手机端不隐藏任何功能；只调整布局和层级。会议列表三段在手机为纵向卡片；会议请求卡占满宽度。
@@ -136,7 +139,7 @@
 ## 9. 可访问性
 
 - 对比度 WCAG AA；
-- 状态不只靠颜色；
+- 状态不只靠颜色；列表行状态图标带 `title`，状态计入行 `aria-label`；行内不显示英文状态文案；
 - 所有操作可键盘完成；
 - 表单有 label；
 - 弹层焦点管理（SitePanel / 搜索 / 创建弹层 / 提及菜单）；
@@ -210,7 +213,7 @@
 | 会议 | 一级导航「会议」（与 Leader / 项目 / 设置同级；手机底部 tab） | 打开 `#/meetings` 会议列表 | — |
 | 会议房间 | 会议列表行 / 会议通知 | `#/meetings/<meetingId>` | — |
 | 全局搜索 | 顶部搜索 / Cmd+K | 打开搜索 dialog / 全屏页；**不切 site** | `Cmd+K`（Ctrl+K）；`Esc` 关闭；焦点回搜索触发点 |
-| site 面板 | 桌面顶栏 `site: <boss site>` pill / 手机顶栏 `site` 图标 | 打开「在场」面板（dialog）列所有角色 site | Enter / Space 打开；Esc 关闭；焦点回触发点 |
+| site 面板 | 桌面顶栏 `site: <boss site>` pill / 手机顶栏 `site` 图标 | 打开「在场」面板（dialog）列 Secretary → 全部 leader 的 site（不列 Boss / niuma 行） | Enter / Space 打开；Esc 关闭；焦点回触发点 |
 | Settings → Secretary | 设置页独立 section | 配置唯一秘书；旧实例未创建时显示一次性创建入口 | — |
 
 - 桌面左导航高亮：Leader 页与 boss room 高亮 Leader；会议页高亮 会议；site 面板不改变当前导航高亮。
@@ -242,6 +245,7 @@
 
 - 进入秘书 tab / boss room **不切 site**；boss 在 boss room 发第一条消息才把 boss site 切到 boss room，secretary 立即跟随；
 - 输入框：Enter 发送，Shift+Enter 换行；`@secretary` 可提及；发送后消息立即显示，secretary 回复显示 `Secretary（代表 boss）`；
+- 无快捷指令：老板房不显示快捷 prompt chips；输入区只有输入框 + 发送，用户直接输入；
 - 秘书不主动刷屏：只有 boss @secretary 或 boss 在 boss room 明确下令时才回复 / 行动；
 - 通知：boss room 新消息产生浏览器通知（本人发送除外）；点击进入 `#/secretary`；
 - 不新增“秘书专用 room tab”，不把 boss room 放进 leader 列表排序。
@@ -334,7 +338,7 @@
 **展示（以 [`screens/secretary.md`](screens/secretary.md) §5 为准）**
 
 - 桌面顶栏：`site: <boss site>` pill；手机顶栏：`site` 图标按钮；
-- 点击 → 「在场」面板（`SitePanel`，`role=dialog`；手机为全屏浮层）：列 boss、Secretary、全部 leader、全部 niuma，每行 `site: <label>`；footer `秘书始终与 boss 同步 site`；
+- 点击 → 「在场」面板（`SitePanel`，`role=dialog`；手机为全屏浮层）：只列 `Secretary → 全部 leader`（不列 `你（Boss）` 行、不列 niuma 行），每行 `site: <label>`；无页脚说明；
 - 房间头：`site: <boss site>`；
 - `siteLabel()` 短串（用 leader 展示名原样拼）：`boss room` / `林 leader room` / `林 leader office room` / `meeting room · <会议标题>` / `acceptance room · 陈 leader`（中文释义附后）；
 - 面板打开 / 关闭不切 site；Esc / 遮罩关闭；焦点进入首行、关闭回触发按钮；手机为全屏浮层。
@@ -417,16 +421,17 @@
 | 会议关闭 | — | 仅 boss UI 可操作；无快捷键；loading 时不可重复 |
 | 引导 | `Enter`（主按钮） | 下一步 / 创建 / 完成；`上一步` 可返回 |
 
-- 所有状态不只靠颜色：未读点有 `aria-label`，已结束有文字，创建失败有文案；
+- 所有状态不只靠颜色：Leader / Secretary 列表行状态用小状态图标（`title`，并计入行 `aria-label`；行内不显示英文状态文案）；未读点有 `aria-label`，已结束有文字，创建失败有文案；
 - 菜单 / 弹层 focus trap；关闭后焦点归还触发元素；
 - 动效 `prefers-reduced-motion` 关闭；自动跳转不做拖尾动画。
 
 ### 15.11 响应式 / 手机
 
+- 721–900：Leader 页为页面栈，列表视图全宽；点击 leader / Secretary → 全宽房间，顶部 `返回 Leader 列表`；桌面 >900 保持 master-detail + 宽度动画；
 - 手机底部 4 tab：Leader / 会议 / 项目 / 设置；
 - 秘书 tab 在手机 Leader 列表顶部；点击进入 boss room 详情，contextbar 返回；
 - 手机会议列表：三段纵向排列；请求卡 `暂不开` / `确认开会 →` 全宽可点；确认后同样自动跳转 `#/meetings/<id>`；
-- 手机 site：顶栏 `site` 图标 → 全屏「在场」面板，列所有角色；房间头 `site:` 行；
+- 手机 site：顶栏 `site` 图标 → 全屏「在场」面板，列 `Secretary → 全部 leader`（不列 Boss / niuma 行）；房间头 `site:` 行；
 - 手机会议房间：讨论 / 白板 tabs（沿用白板交互），composer 在底部；关闭入口仍在头部，仅 boss 可见；
 - 手机 Settings → Secretary：单列设置卡片，按钮 ≥44px；引导 06 单列、无横向滚动；
 - 不隐藏任何功能（关闭会议、site 面板、会议请求、@ 提及均在手机可用）。
@@ -454,3 +459,4 @@
 - 不做“新建第二个 secretary / 删除 secretary”入口；不做自动创建 secretary；
 - 不做 per-tool 的 secretary 专属 / 禁用硬权限；
 - 不做通知中心 / 免打扰；不新增“秘书专用 room tab”。
+- 不做老板房快捷指令 / 快捷 prompt chips（输入区只有输入框 + 发送）。

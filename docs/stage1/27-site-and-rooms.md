@@ -12,7 +12,7 @@
 - **site 只决定实时投递**：当前 room 的消息实时投递给 agent；其他 room 的消息进入 backlog。
 - **读 / 写权限看 room membership，不看 site**：不是成员不能读 / 发；是成员但不在该 room，仍可读 backlog、可发言；读 / 发言不改变 site。
 - **没有 away / 外派 / followBoss 状态**：不设“离开”状态，也不做“跟着 boss 订阅所有房间”。secretary 的跟随只有一个含义——site 与 boss 相同。
-- 每个角色的 site 在 UI 上可见（顶栏 `site:` pill / 「在场」面板 + 房间头部，见 §6）。
+- 每个 agent 都有 site；UI 展示见 §6（顶栏 `site:` pill、房间头；在场面板只列 `Secretary → 全部 leader`）。
 
 ## 2. 房间类型
 
@@ -128,8 +128,8 @@
 
 ## 6. UI：site 展示
 
-- 每个角色都展示 site；以 [`screens/secretary.md`](screens/secretary.md) §5 为准：
-  - **桌面**：顶栏 `site: <boss site>` pill；点击打开「在场」面板（`SitePanel`，`role=dialog`），列 boss、Secretary、全部 leader、全部 niuma，每行 `site: <label>`；footer「秘书始终与 boss 同步 site」；
+- 每个 agent 都有 site；在场面板只列 `Secretary → 全部 leader`；以 [`screens/secretary.md`](screens/secretary.md) §5 为准：
+  - **桌面**：顶栏 `site: <boss site>` pill；点击打开「在场」面板（`SitePanel`，`role=dialog`），只列 `Secretary → 全部 leader`（不列 Boss / niuma 行），每行 `site: <label>`；无页脚说明；
   - **手机**：顶栏 `site` 图标按钮 → 全屏「在场」面板（`SitePanel`，`role=dialog`）；
   - **房间头**：`site: <boss site>`（与顶栏同源，显示 boss 当前 site，不是房间自身名字）；
 - `siteLabel()` 短串（用 leader 展示名原样拼，不重复加 "leader"）：`boss room` / `林 leader room` / `林 leader office room` / `meeting room · <会议标题>` / `acceptance room · 陈 leader`（中文释义附后）；

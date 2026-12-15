@@ -4,9 +4,9 @@
 
 | 组件 | 用途 | 关键状态 |
 |---|---|---|
-| `LeaderRow` | leader 列表行 | 默认 / 选中 / `idle` / `working` / `meeting`；最新消息标签 `会议请求` / `知会` / `验收请求` / `审批` |
+| `LeaderRow` | leader 列表行 | 默认 / 选中 / 小状态图标（idle / working / meeting / stopped；`title` + 行 `aria-label`）；最新消息标签 `会议请求` / `知会` / `验收请求` / `审批` |
 | `SecretaryEntry` | Leader 列表最顶部固定「秘书」tab → boss room | 默认 / 选中 / 未读 / 未创建（旧实例一次性创建入口） |
-| `SitePill` + `SitePanel` | 顶栏 `site: <boss site>`（手机为 `site` 图标按钮）→「在场」面板（role=dialog，列所有角色 site） | 默认 / 打开 / 加载中 / 错误 / 长列表滚动 |
+| `SitePill` + `SitePanel` | 顶栏 `site: <boss site>`（手机为 `site` 图标按钮）→「在场」面板（role=dialog，列 `Secretary → 全部 leader` 的 site；不列 Boss / niuma） | 默认 / 打开 / 加载中 / 错误 / 长列表滚动 |
 | `RoomTabs` | Leader 页房间切换 | Leader 房间 / 验收；无会议 tab；验收关闭 |
 | `MeetingRequestCard` | Leader 房间时间线里的 meeting request 卡片 | 待确认 / 确认中 / 已确认（自动跳转）/ 暂不开 / 失败 |
 | `MeetingList` / `MeetingRow` | 全局会议列表（待你确认 / 进行中 / 已结束） | 空 / 载入 / 错误 / 各段 / 已关闭只读 |
@@ -67,7 +67,8 @@
 | 断点 | 行为 |
 |---|---|
 | ≥ 1200px | 桌面 shell：全局左导航 + 主内容；顶栏 `site:` pill |
-| 721–1199px | 中间宽度：桌面 shell / 会议浮层布局 |
+| 901–1199px | 桌面 shell 收窄；Leader 页 master-detail（左列可收窄）；会议浮层布局 |
+| 721–900px | 桌面 shell 收窄；Leader 页页面栈：列表全宽 → 全宽房间 + 顶部 `返回 Leader 列表`（不是列表上方堆叠）；会议浮层布局 |
 | ≤ 720px | mobile shell：页面栈、底部 4 tab、contextbar；顶栏 `site` 图标 → 「在场」面板 |
 
 手机与桌面功能完全一致：Leader（含秘书 tab）、会议、Leader 房间 / 验收房间、项目、设置都可操作。
@@ -75,7 +76,7 @@
 ## 5. 可访问性
 
 - 颜色对比度达到 WCAG AA；
-- 状态不只靠颜色，配文字 / 图标；
+- 状态不只靠颜色；Leader / Secretary 列表行状态图标带 `title` 并计入行 `aria-label`，行内不显示英文状态文案；
 - 表单有 label；
 - 弹层焦点管理；
 - 键盘可完成核心流程；

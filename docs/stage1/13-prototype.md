@@ -77,9 +77,13 @@ AppShell
 - 一个 agent 同一时间只在一个 room；`site = currentRoomId`；
 - 打开页面 / 切换 tab / Cmd+K **不切 site**；只有实际发消息、强制召回、会议进出场、显式 `room_enter` 会切；
 - currentRoom 只决定实时投递；其他 room 是 backlog，成员可读可发言，不改变 site；
-- 每个角色 site 可在顶部 `site:` / 在场面板中看到；
+- boss 当前 site 在顶部 `site:` / 房间头；在场面板只列 `Secretary → 全部 leader`（不列 Boss / niuma 行）；
 - Leader 页面不再有会议 tab；会议升级为全局会议空间（多 leader 同会）；
-- 秘书在 Leader 列表最前面；`Cmd+K` 仍是全局搜索；
+- 秘书在 Leader 列表最前面；`Cmd+K` 仍是全局搜索；Secretary 使用专属唯一头像资产 `jelly-secretary.svg`（不与 leader 共用）；
+- 列表行状态用小状态图标（idle / working / meeting / stopped），`title` + 行 `aria-label` 承载状态，行内不显示英文状态文案；
+- 聊天消息文本 / 气泡最大宽度约为消息列宽 72–78%，boss 消息右对齐且同比例；Leader 房间 / 老板房 / 会议 / 验收一致；
+- 老板房不提供快捷指令 / 快捷 prompt chips；输入区只有输入框 + 发送；
+- Leader 页桌面 >900 保持列表 + 房间 master-detail 与宽度动画；721–900 为页面栈（列表全宽 → 全宽房间 + 顶部 `返回 Leader 列表`），不是列表叠在房间上方；点击 leader / Secretary 行只更新选中与 URL、列表保持展开（窄栏），点击右侧房间才展开；
 - 秘书也有 name（默认 `Old Humpy`，可改/refresh）；所有 agent 名称由「形容词 + 人名」统一生成器生成（[28](28-agent-naming.md)）；
 - onboarding = 8 步：01–04 介绍、05 节点、06 必选创建秘书、07 可选 leader、08 可选项目。
 - 文案按「布局负责解释」：SectionHeader 不传 description；BossRoom 无 kicker / 副标 / 引导段；会议列表无副标、由分区承载状态；会议房 sub 只显示创建 / 结束时间；onboarding 无重复 kicker。逐页见 [prototype-ui-spec.md](ui-design/prototype-ui-spec.md)。
@@ -90,13 +94,13 @@ AppShell
 |---|---|
 | 访问 gate | `?token=demo-token` 进入；输入 token 进入 |
 | 8 步引导 | 介绍 → 接入节点 → 必选创建秘书（runtime / model / prompt / secretary-duty）→ 可选 leader → 可选项目；第 06 步不能跳过；无重复步骤 / block kicker |
-| Leader 列表 | 秘书 pinned 第一（未读、site）；leaders；创建 leader；site 标签 |
-| Leader 房间 | 聊天、审批卡、会议请求卡、@Secretary、图片 / thread / tokens；发消息切 site；不再有会议 tab |
+| Leader 列表 | 秘书 pinned 第一（专属头像、未读、site、状态图标）；leaders（状态图标）；创建 leader；site 标签 |
+| Leader 房间 | 聊天（消息最大宽约 72–78% 列宽）、审批卡、会议请求卡、@Secretary、图片 / thread / tokens；发消息切 site；不再有会议 tab |
 | 会议请求 | leader 发起（`<leader> 发起` + 参会人）→ boss 确认 → 创建会议、全员入场、自动跳转；暂不开；确认后只写状态、无脚注 |
 | 全局会议 | 待确认请求、进行中 / 已结束列表（状态由分区承载，已结束卡 footer `只读`）、多 leader 参与者、关联项目、点击进入 |
 | 会议房间 | 成员 / site、时间 sub、结束会议确认（只写后果）、关闭后只读 & 历史可查；关联需求 = 白板 + 讨论；无关联需求 = 仅讨论；@Secretary；关闭后 site 回位 |
-| 秘书 | Leader 列表秘书入口 → boss room；未读；快捷指令；回复；可按 idle / 进度 / 会议 / 删除等语境回复；打开不切 site，发消息切 boss room |
-| 在场 site 面板 | 所有角色（boss / secretary / leader / niuma）当前 site；顶部 site 按钮；Escape / 遮罩关闭 |
+| 秘书 | Leader 列表秘书入口 → boss room；未读；直接输入（无快捷指令）；回复；可按 idle / 进度 / 会议 / 删除等语境回复；打开不切 site，发消息切 boss room |
+| 在场 site 面板 | `Secretary → 全部 leader` 的当前 site（无 Boss / niuma 行）；顶部 site 按钮；Escape / 遮罩关闭 |
 | 验收房间 | 保留：验收卡、通过 / 打回、thread、@Secretary |
 | Leader 配置 | 基础 / 提示词 / Skills / 工具与权限 / 团队；不改本轮 |
 | 设置 | 新增 Secretary section：runtime / model / system prompt / skills / status / site / reset；无 SectionHeader description / 身份段落 / 重复 Provider·Site 字段；其余既有 section |
@@ -112,12 +116,12 @@ AppShell
 ## 验收建议
 
 1. `?token=demo-token` 走 8 步引导，重点看 06 创建秘书、无跳过；
-2. Leader 列表顶部秘书 tab → boss room，发“有哪些 leader 是 idle 的？”看回复；
+2. Leader 列表顶部秘书 tab → boss room，直接输入一条消息（如询问 leader 进度）看回复；确认输入区没有快捷指令 chips；
 3. 打开 boss room 后不发消息 → 顶栏 site 不变；发消息 → site 变 boss room；
-4. 去林 leader 的 Leader 房间 → 确认会议请求 → 自动跳转 → 看 site 面板全员位置 → 结束会议 → 回位；
-5. 顶栏 `site:` 打开在场面板，所有角色 site；
+4. 去林 leader 的 Leader 房间 → 确认会议请求 → 自动跳转 → 看 site 面板 Secretary 与 leader 位置 → 结束会议 → 回位；
+5. 顶栏 `site:` 打开在场面板，看 `Secretary → 全部 leader` 的 site；
 6. Leader 房间里 `@Secretary` 发消息 → Secretary 在房间回复；
 7. 设置 → Secretary 改 prompt / skills / 停止 / 重置会话；
-8. 手机宽度看：Leader 列表秘书入口、会议列表、会议房间、site 面板、Secretary 设置（含 contextbar `Secretary · 状态`）。
+8. 手机宽度看：Leader 列表秘书入口、会议列表、会议房间、site 面板、Secretary 设置（含 contextbar `Secretary · 状态`）；721–900 看 Leader 页页面栈（列表全宽 → 全宽房间 + 顶部 `返回 Leader 列表`）；桌面 >900 看点击 Secretary / leader 行保持列表展开（窄栏），点右侧房间才展开。
 
 - 异地部署相关原型：设置 → 执行节点（Node 列表 / 添加 / join 命令 / 状态）、创建 leader 的 Node 选择、Setup 05 选择执行机、niuma 默认 leader Node。实现见 `ui-design/prototype-vue/`。

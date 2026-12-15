@@ -64,7 +64,9 @@
 - 会议 / 验收是聊天室，不是表单页；
 - 空 / 错误 / 离线状态明确；
 - 手机可用（底部 4 tab：Leader / 会议 / 项目 / 设置）；
-- 每个角色展示 site；打开 room / 点击 leader / Cmd+K 不切 site；在 room 发消息才切。
+- 每个 agent 都有 site；在场面板展示 `Secretary → 全部 leader`（不列 Boss / niuma 行）；打开 room / 点击 leader / Cmd+K 不切 site；在 room 发消息才切。
+- Leader / Secretary 列表行状态用小状态图标（`title` + 行 `aria-label`；行内无英文状态文案）；Secretary 用专属唯一头像；聊天消息文本 / 气泡最大宽约 72–78% 列宽（boss 右对齐同比例）。
+- 桌面 >900 点击 leader / Secretary 行保持列表展开（窄栏），点右侧房间才展开；721–900 为页面栈 + 顶部 `返回 Leader 列表`；老板房无快捷指令。
 
 ### Leader 房间（leader room）
 

@@ -189,7 +189,7 @@ Hub 只提供**能力与底线**，不把“应该怎么做”做成硬闸门：
 | 全局「会议」导航 | 所有会议（多 leader）的列表；点击进入 meeting room；不再挂在 leader 房间 tab 下 |
 | Settings → Secretary | runtime / model / provider / system prompt / skills / 状态与启停 / 重置会话 / site / 执行节点；唯一实例，无新建 / 删除 |
 | Leader room / meeting room / acceptance room composer | `@secretary` 可提及；仅 boss 的 @ 生效；发送后 secretary 在该 room 内回复；secretary 消息用独立 author 样式 |
-| site 展示 | 桌面顶栏 `site:` pill / 手机 `site` 图标 → 「在场」面板；房间头 `site: <boss site>`；每个角色展示当前 site；打开 / 查看 / 搜索不切 site，发消息才切；无 away / 外派 / followBoss 状态 |
+| site 展示 | 桌面顶栏 `site:` pill / 手机 `site` 图标 → 「在场」面板；房间头 `site: <boss site>`；在场面板只列 `Secretary → 全部 leader`（不列 Boss / niuma 行）；每个 agent 都有 site；打开 / 查看 / 搜索不切 site，发消息才切；无 away / 外派 / followBoss 状态 |
 | 未读 | boss room 未读点；会议列表 / 房间未读；不新增通知中心 |
 | 引导 | 第 06 步创建秘书（必选）；已有实例缺秘书时给一次性创建入口 |
 
@@ -216,7 +216,7 @@ Hub 只提供**能力与底线**，不把“应该怎么做”做成硬闸门：
 - onboarding 第 06 步必须创建 secretary；完成后唯一 secretary、boss room、leader room 三人成员；
 - Settings → Secretary 可改 runtime / model / system prompt / skills / 状态，可重置会话；
 - Leader 列表顶部秘书 tab；进入是 boss room；Cmd+K 仍是搜索；
-- site：boss / leader / niuma / secretary 每个角色显示当前 room；打开 / 查看不切 site，发消息才切；
+- site：每个 agent 都有当前 room；在场面板展示 `Secretary → 全部 leader`（不列 Boss / niuma 行）；打开 / 查看不切 site，发消息才切；
 - leader room、meeting room（及 acceptance room）有 secretary；room 内只有 boss @ 触发 secretary，leader @ 无效；
 - 会议：leader request → boss 确认 → 自动跳转 → 全员入场 → 多 leader → 结束回 preMeetingSite → 历史可查；leader 不能 close；
 - secretary 可在 boss room / leader room 工作；去别处办事不改 site；

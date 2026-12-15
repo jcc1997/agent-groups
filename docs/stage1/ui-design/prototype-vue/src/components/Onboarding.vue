@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { DEFAULT_SECRETARY_NAME, generateAgentName } from '../lib/agentNames'
 import { defaultNode, isNodeUsable, nodeStatusMetaOf, nodes } from '../lib/nodes'
 import { skillRepo } from '../lib/skills'
+import Avatar from './ui/Avatar.vue'
 
 const props = defineProps<{
   onFinish: () => void
@@ -291,7 +292,7 @@ function createSecretaryAndContinue(): void {
           <div v-else-if="step === 5" class="ob-plate ob-preview ob-secretary-plate">
             <div class="ob-plate-top"><span>secretary / 06</span><span>{{ secretaryCreated ? '已创建' : '待创建' }}</span></div>
             <div class="ob-preview-agent">
-              <span class="avatar">S</span>
+              <Avatar :name="secretaryName || DEFAULT_SECRETARY_NAME" seed="secretary" />
               <div>
                 <b>{{ secretaryName || DEFAULT_SECRETARY_NAME }}</b>
                 <span class="mono">Secretary</span>

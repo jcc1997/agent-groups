@@ -37,9 +37,9 @@ Leader（默认首页）
 自上而下：
 
 1. **秘书 tab**（固定，所有 leader 之前）：打开 boss room（`#/secretary`）；有未读点；不是 leader row，不参与排序，不需要搜索；手机同样在列表顶部；
-2. 每个 leader 一行：name / name-slug / runtime & node / status（`idle / working / meeting`）/ 最后一条消息预览（最后一条是卡则带标签）；`meeting` 只表示真的在开放 meeting room；
+2. 每个 leader 一行：name / name-slug / runtime & node / 小状态图标（idle / working / meeting / stopped；`title` + 行 `aria-label` 承载状态，行内不显示英文状态文案）/ 最后一条消息预览（最后一条是卡则带标签）；`meeting` 只表示真的在开放 meeting room；
    - 有未决卡的 leader 在前；room 时间线展示全部未决卡；列表只显示最新一条预览；只有知会也显示；
-   - 桌面：点击只选中 leader；点击 / focus 右侧房间才展开；mobile：点击进入房间详情。
+   - 桌面 >900：点击 leader / Secretary 行只更新选中与 URL、列表保持展开（右侧窄栏）；点击 / focus 右侧房间才展开（宽度动画）；721–900：页面栈，列表全宽 → 全宽房间 + 顶部 `返回 Leader 列表`；mobile：点击进入房间详情。
 
 ### 右侧：房间
 
@@ -136,7 +136,8 @@ Leader（默认）
 ## 7. 响应式
 
 - 手机与桌面功能完全一致；
-- 桌面：全局左导航 + leader 列表 / 房间 master-detail；点击 leader 更新 URL 并保持列表展开，点击/focus 右侧才展开；
+- 桌面 >900：全局左导航 + leader 列表 / 房间 master-detail；点击 leader / Secretary 更新 URL 并保持列表展开（窄栏），点击/focus 右侧才展开（宽度动画）；
+- 721–900：Leader 页页面栈（列表全宽 → 点击 leader / Secretary 全宽房间 + 顶部 `返回 Leader 列表`）；其余页面沿用桌面 shell；
 - 手机：页面栈；列表 → 房间详情（contextbar 返回）；底部 4 tab：Leader / 会议 / 项目 / 设置；
 - 会议按宽度三套：≥1200 分栏、721–1199 浮层、≤720 页面栈 + tabs；
 - 秘书 tab 在桌面与手机列表最顶部；

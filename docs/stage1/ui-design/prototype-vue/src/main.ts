@@ -11,5 +11,6 @@ import './styles/pages.css'
 import './styles/skills.css'
 import './styles/secretary.css'
 import './styles/meetings.css'
+import './styles/message-width.css'
 
 createApp(App).mount('#app')

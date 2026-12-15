@@ -22,7 +22,7 @@
 - **会议全局化**：`#/meetings` 固定三段 `待你确认` → `进行中` → `已结束`；无「新建会议」按钮。pending meeting request 在 Leader 房间卡上 `暂不开` / `确认开会 →`，成功后全员入场、boss 自动跳到 `#/meetings/<id>`；Leader 页不再有会议 tab。已结束会议仍留在列表，可进只读历史。进行中会议卡与非进行中卡使用相同的整圈中性边框，仅靠分区标题表达状态，不用顶部/单侧色边。
 - **site**：`site = currentRoomId`；每个 agent 任一时刻只有一个 site；不存在 away / 外派 / followBoss。
   - 展示：桌面顶栏 `site: <label>` pill（手机为 `site` 按钮）→ 「在场」面板；房间头 `site:`；秘书 tab 次行。顶栏与房间头同源。
-  - 在场面板：只读列表，顺序 `你（Boss）→ Secretary → leader → niuma`；每行 name +（需要消歧时）role + `site: <label>`；不提供「召来」操作。
+  - 在场面板：只读列表，顺序 `Secretary → 全部 leader`；不列 `你（Boss）` 行，也不列 niuma 行；每行 name +（需要消歧时）role + `site: <label>`；不提供「召来」操作。
   - site 只在以下动作改变：在 room 发消息、强制召回、会议进出场、显式 `room_enter`。打开页面 / tab / 搜索 / 看历史都不切 site。
   - 标签沿用 `siteLabel()`：`boss room` / `<name> room` / `<name> office room` / `meeting room · <title>` / `acceptance room · <name>`。
 
@@ -30,11 +30,11 @@
 
 **Shell**
 - 桌面：56px 顶栏（品牌、`site:` pill、搜索、主题、设置）+ 左侧 208px 导航（可拖拽 56–320；<104 收为图标）+ 主内容（最大 1240）。`Cmd+K` 打开居中搜索弹层。
-- 断点：≥1200 大屏；901–1199 中屏（同 shell，收窄）；721–900 中屏窄列改为「列表展开时纵向堆叠，房间展开时 64px rail + 房间」避免压坏；≤720 手机 shell（单列）。
+- 断点：≥1200 大屏；901–1199 中屏（同 shell，收窄）；721–900 中屏窄列：Leader 页改为页面栈（列表视图全宽；点击 leader / Secretary → 全宽房间，顶部 `返回 Leader 列表`），不再使用「列表在上、房间在下」堆叠或 64px rail；≤720 手机 shell（单列）。
 - 手机：根页显示 4 tab；详情是 page stack：隐藏 tabbar，显示 contextbar（返回 + 标题），顶栏保留 `site` 按钮。手机不隐藏功能，只改布局。
 
 **Master-detail / directory**
-- Leader 页桌面：左列 280px（秘书 tab + leader 行）+ 右列房间；选中只更新右列，不切 site；窄屏收为列表 → 详情。
+- Leader 页桌面 >900：左列 280px（秘书 tab + leader 行）+ 右列房间 master-detail（宽度动画）；点击列表行只更新选中与 URL、列表保持展开（右侧窄栏），点击/focus 右侧房间才展开；不切 site。721–900 为页面栈：列表全宽 → 全宽房间 + 顶部 `返回 Leader 列表`。
 - 设置页：左目录 176px（粘性，编号 + 标题）+ 48 gap + 内容 720px；`#/settings/<section>` 深链；手机目录收为横向分段。目录 + section 两级，不再嵌套第三层导航。
 - 房间：`room-head`（头像 / 标题、状态、成员、`site:`、room tabs、配置入口）→ 时间线（最大 900）→ composer。房间头只保留真实存在的信息，不写房间介绍。
 
@@ -43,6 +43,7 @@
 - 卡片：整项要打开或带摘要的独立对象（会议 tile、审批卡、会议请求卡、验收卡）用单层卡片；整卡可点，或只留一个主操作；不在卡片里嵌套链接 / 按钮组（审批 / 请求卡的两个动作除外）。
 - 列表行与卡片禁止「卡片套卡片」；1px hairline 只画一次；无阴影（弹层 / 浮层除外）。
 - 时间线：消息按发言人分组 + 文本；system / 审批 / 请求 / 验收卡作为一条消息插入；引用 / thread 用中性背景或整圈边框，禁用左侧色条。
+- **消息最大宽度**：消息文本 / 气泡 `max-width` 约为消息列宽的 72–78%，不铺满整列；boss 消息右对齐并沿用同一比例；leader room / boss room / meeting room / acceptance room 一致（卡片保留更窄上限，且不超过消息列宽）。
 - Composer：一个房间一个；输入 + 一个 solid 发送按钮；Enter 发送、Shift+Enter 换行；草稿按 room 保留；空输入禁用发送；`@` 弹成员候选（含 Secretary）；只有非显而易见的 site 风险才在输入区上方显示一行轻提示。
 
 **Spacing / type**
@@ -56,20 +57,21 @@
 ## 3.1 Leader 列表项
 
 - 一行三行信息：**name + name-slug**（同一行，slug 为 mono 小字）→ **runtime · node** → **最新消息预览**；最后一条是卡时带标签；
-- 状态在首行右侧：`idle` / `working` / `meeting`（点 + 文案）；`meeting` 只由当前 site 是开放 meeting room 派生；
+- 状态在首行右侧：小状态图标（idle / working / meeting / stopped 四态，颜色不单独承担语义）；图标带 `title`（空闲 / 工作中 / 会议中 / 已停止），状态计入行 `aria-label`；行内不显示 `idle` 等英文状态文案；`meeting` 只由当前 site 是开放 meeting room 派生；`stopped` 用于无响应 / 已停止；
 - 最新消息是卡时显示标签 + 标题；**多张未决卡全部在 room 时间线展示，不在列表聚合**；卡片只是特殊消息，不另建 todo 状态；
 - 不在首行重复未决卡标签、不把角色标签放在 name 旁；name 过长截断，slug 不抢状态位；
-- **Secretary 与 leader 共用同一个 `AgentRow` 组件**，字段/间距/状态/未决卡/最新消息一致；秘书只是数据源不同，禁止分叉出第二套行组件。
+- **Secretary 与 leader 共用同一个 `AgentRow` 组件**，字段/间距/状态/未决卡/最新消息一致；秘书只是数据源不同，禁止分叉出第二套行组件；**Secretary 使用独立专属头像资产（不与 leader 共用）**，所有 Secretary 头像渲染统一使用。
 - 不设“一个 leader 同时只能有一张未决卡”；同房间多张未决卡全部在 room 时间线可见，列表仍只显示最新消息预览。
 
 ## 4. 选中与状态语言
 
 - **选中 / active = 条目外部左侧 gap indicator**：2px 铜色短竖线，位于条目内容左边界之外的 gap 中；可叠加浅底与字重 / 文字变深。适用于导航、Leader 列表、设置目录等「列表中选中一项」。
-- **Split focus**：点击/键盘 focus 左侧列表 → 列表展开、右侧窄栏；点击/focus 右侧房间 → 右侧展开；点击 leader 行只更新选中与 URL，不直接展开右侧（从老板房左侧点 leader 切到其房间时仍保持列表展开，点右侧才展开）。不用双击。
+- **Split focus（桌面 >900）**：点击/键盘 focus 左侧列表 → 列表展开、右侧窄栏；点击/focus 右侧房间 → 右侧展开（列表收成 64px 图标栏，宽度动画）；点击 leader 行只更新选中与 URL，不直接展开右侧（从老板房左侧点 leader 切到其房间时仍保持列表展开，点右侧才展开）；点击秘书行同理：URL 切到 `#/secretary`、列表保持展开（右侧窄栏），不收起列表。不用双击。
+- **721–900**：Leader 页改为页面栈；列表视图全宽；点击 leader 或 Secretary → 全宽房间 + 顶部 `返回 Leader 列表` 按钮；不做列表在上、房间在下的堆叠，也不保留 64px rail；>900 才用 master-detail。
 - **禁止**用任意单侧 border（上/下/左/右）加粗或着色、inset 左侧阴影、左侧色条表示选中、状态或强调；卡片 / 消息 / 线程 / 引用块 / 会议卡同理。结构性分隔只能是中性 1px hairline（Tab 下划线例外）。
 - Tab / segmented 用底部下划线或选中底色（Tab 语义），不套 gap indicator。
 - **hover** 只做轻量底色（`--sheet-2`）或文字变深，不出现 gap indicator；selected 才出现 indicator 并保持；focus-visible 用铜色 ring。可键盘操作的选中项带 `aria-current` / `aria-selected`。
-- **状态 = 圆点 + 文案**（颜色不单独承担语义），沿用既有语义色；不用状态色给业务类型分类，不新增颜色。
+- **状态 = 小状态图标 + `title` / `aria-label`**（颜色不单独承担语义）；列表行不显示英文状态文案；其他位置的状态 Tag / 文本可沿用；不用状态色给业务类型分类，不新增颜色。
 - 工作流标签（`会议请求` / `审批` / `验收` / `知会`）用中性描边 `Tag`，告警才用 `alert`；不做彩色 pill 分类。
 - 未读只在头像右上角用红点（+ `aria-label`），不另加计数 badge 或重复文案。
 - **同一事实在同一区域只标一次**：角色、site、状态不重复；上下文已确定身份时不重复 role tag（如 Settings → Secretary、老板房标题）；只有消歧处（@ 候选、在场面板、Agents 混合列表）出现 role。全局顶栏 pill 与当前房间头 `site:` 是两种作用域的同源展示，允许并存；同一区块内（如 Settings → Secretary）不得 chip + 字段重复。「全局唯一」是产品事实，不作常驻 badge。
@@ -106,11 +108,12 @@
 - `Button`：`solid`（唯一主操作，一屏最多一个）/ `outline`（次操作）/ `quiet`（弱操作）；危险操作用红字 quiet / outline；尺寸 `sm` / 默认。
 - `Field`：label 在控件上方；`hint` 仅非显而易见约束；错误行内并关联；桌面两栏网格 / 手机单列；`.input/.select/.textarea` 一个样式。
 - `Tabs`：`line`（页面 / 房间 tab）、`segmented`（视图切换）、`nested`（二级页签）三种；选中下划线 / 底色，不新增第四种。
-- `Tag`：中性描边小标签，`alert` 才变红；`StatusDot`：点 + 可见文本 / `aria-label`；`Avatar`：sm / md / lg。
+- `Tag`：中性描边小标签，`alert` 才变红；列表行状态用小状态图标（`idle` / `working` / `meeting` / `stopped`；`title` + 行 `aria-label`，行内不显示英文状态文案）；其他位置的状态仍可「点 + 文本 / `aria-label`」；`Avatar`：sm / md / lg，Secretary 使用专属头像资源 `jelly-secretary.svg`（不与 leader 共用）。
 - `ListRow`：`leader` / `setting` 两变体；选中只按 §4。`SectionHeader`：`num` + `title`，不传 description。
 - `SplitLayout`：`leader` / `directory` 两变体；`leader` 用 master-detail，`directory` 用设置目录；不复制 shell。
 - `Composer` / `MessageBubble` / `EmptyState` / `PageHeader` 沿用现有 API；`PageHeader` 默认不传 `kicker`。
 - 消息 author：boss / leader / secretary 共用 `MessageBubble`，以作者名 + 弱底色 / 字重区分，不用左侧竖线；secretary 不伪装 boss，`Secretary` 或 `代表 boss` 只出现一次。
+- 头像：leader / niuma 按 seed 稳定派生；Secretary 使用独立专属头像资产 `jelly-secretary.svg`，不与任何 leader 共用；秘书 tab 行、老板房头部 / 消息、Leader / 会议 / 验收消息、移动 contextbar、在场面板、会议列表参与人、会议房成员、Settings → Secretary 身份行、Onboarding 06 预览等所有 Secretary 渲染处统一使用。
 - 空 / 载入 / 错误：空态一句 + 下一步；载入骨架；错误行内 + 重试；离线顶部细条；只读隐藏编辑动作。
 
 ## 8. 原型 → web
@@ -134,14 +137,18 @@
 | Settings → Secretary | Provider 下拉只有 `runtime 默认` | 删除字段；有真实选项再显示 |
 | Settings → Secretary | 长段 `保存 prompt/model/skills 下一次运行生效；切换 runtime 会重启并开启新 session；重置会话不清长期知识文档。不能删除秘书，也不能创建第二个。` | 拆成控件旁的一行风险 / 约束；删重复与产品事实 |
 | Settings 各节 / LeaderConfig | `SectionHeader` 描述复述标题 / 字段（如 `平台只检测安装与版本…`、`危险操作默认需要 boss 审批。`、`节点默认沿用 leader…`） | 删除 description；只在非显而易见约束处留一行 hint |
-| BossRoom | `BOSS ROOM` kicker + 引导段 `在这里直接给 Secretary 下指令…` + 副标 `你的幕僚长 · 替你对接所有 leader · 始终与 boss 同一 site` | 删除；空态最多一句 + 输入框；site 风险只在 site 不同时提示一行 |
+| BossRoom | `BOSS ROOM` kicker + 引导段 `在这里直接给 Secretary 下指令…` + 副标 `你的幕僚长 · 替你对接所有 leader · 始终与 boss 同一 site` | 删除；空态最多一句 + 输入框；site 风险只在 site 不同时提示一行；**不提供快捷指令 / 快捷 prompt chips**（输入区只有输入框 + 发送） |
 | BossRoom | placeholder `对 Secretary 说点什么…（⌘K 仍是搜索）` | 去掉括号说明；placeholder 只写动作 + 对象 |
-| SecretaryRow | `全局唯一` tag + 描述 `替你对接 leader、起草 prompt、控会与纪要；只对你负责。` | 删除；行只保留名称 / 角色 / 状态 / 元信息 / 摘要 |
+| SecretaryRow | `全局唯一` tag + 描述 `替你对接 leader、起草 prompt、控会与纪要；只对你负责。` | 删除；行只保留名称 / 角色 / 状态图标 / 元信息 / 摘要 |
 | MeetingsPage | 副标 `会议不再挂在某个 leader 的房间下。多 leader 同会、白板、讨论与纪要都在这里。` | 删除；三段分区自解释 |
 | MeetingsPage | `去直聊确认 →`、`leader 可在直聊里发起…` | 统一为 `Leader 房间` |
 | SitePanel | 导语 `site = 当前所在 room。只有发消息…` + footer `秘书始终与 boss 同步 site。` | 删除说明；保留标题、列表、`site:` 值 |
 | MeetingRoomPage | 结束确认里 `结束前 Secretary 会整理结论与未决项（prompt 约定，不是按钮的硬门槛）。` | 删除内部约定；只说明后果（记录保留、成员可查看、仍在会议的成员回会前 site） |
 | 全局 | 装饰 kicker `PRESENCE`、`MEETING REQUEST`；`全局唯一` badge | 删除；仅保留状态性标签 |
 | 全局 | 同一屏重复角色 / 状态 / site | 每项只留一次（如 BossRoom 头部不再重复状态与身份副标） |
+| Leader / Secretary 列表行 | 状态点 + 英文状态文案（`● idle`） | 改为小状态图标；`title` + 行 `aria-label` 承载状态，行内不显示英文状态文案 |
+| 在场面板（SitePanel） | 列出 `你（Boss）` 行与 niuma 行 | 只列 `Secretary → 全部 leader`；Boss site 由顶栏 / 房间头承载，niuma 不列 |
+| 聊天消息 | 消息文本 / 气泡铺满列宽 | 文本 / 气泡 `max-width` 约为消息列宽 72–78%；boss 右对齐同比例；四类聊天一致 |
+| Leader 页 721–900 | 列表在上、房间在下堆叠 / 64px rail | 改为页面栈：列表全宽 → 全宽房间 + 顶部 `返回 Leader 列表`；>900 才 master-detail |
 
 **收尾自检**：1）删掉 helper 文案，任务和风险还清楚吗？2）同一事实是否写了两遍？3）选中是否只用外部 gap indicator？4）是否复用了已有组件模式？5）是否写了原型 / CR-003 之外的功能？

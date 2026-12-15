@@ -4,6 +4,7 @@ import type { ComposerToken, Leader, Message, RoomKind, Route, Secretary, Thread
 import { acceptance } from '../../data'
 import { consumeListFocusPending, markListFocusPending } from '../../lib/listFocusIntent'
 import { useLeaderRoom } from '../../composables/useLeaderRoom'
+import { useViewport } from '../../composables/useViewport'
 import { leaderPresence, roomLabel } from '../../lib/leader'
 import { routePath } from '../../router'
 import Icon from '../Icon.vue'
@@ -35,23 +36,34 @@ const props = defineProps<{
   onBossSent: (leaderId: string, room: RoomKind) => void
 }>()
 
+const { width } = useViewport()
+/** 721–900 is a compact page stack: the list page OR the room page, never both. */
+const isCompact = computed(() => width.value > 720 && width.value <= 900)
 const routeLeaderId = props.route.name === 'leader' || props.route.name === 'leader-config' ? props.route.leaderId : ''
 const activeId = ref(routeLeaderId || props.leaders[0]?.id || '')
 const paneMode = ref<'closed' | 'narrow' | 'open'>(
   routeLeaderId ? 'open' : activeId.value ? 'narrow' : 'closed',
 )
+const roomRoute = computed(() => props.route.name === 'leader' || props.route.name === 'leader-config')
+const viewState = computed<'closed' | 'narrow' | 'open'>(() => {
+  if (isCompact.value) return roomRoute.value ? 'open' : 'closed'
+  return paneMode.value
+})
+const compactRoom = computed(() => isCompact.value && roomRoute.value)
+const rail = computed(() => !isCompact.value && viewState.value === 'open')
 const selectedId = computed(() => activeId.value)
 const leader = computed(() => props.leaders.find((l) => l.id === selectedId.value))
-const paneOpen = computed(() => paneMode.value !== 'closed')
-const paneState = computed<'closed' | 'narrow' | 'open'>(() => (leader.value ? paneMode.value : 'closed'))
+const paneOpen = computed(() => viewState.value !== 'closed')
+const paneState = computed<'closed' | 'narrow' | 'open'>(() => (leader.value ? viewState.value : 'closed'))
 
 const showCreate = ref(false)
 function focusList() {
-  if (paneMode.value !== 'open') return
+  if (isCompact.value || paneMode.value !== 'open') return
   paneMode.value = 'narrow'
 }
 function onListPointerDown() {
-  if (paneMode.value === 'open') paneMode.value = 'narrow'
+  if (isCompact.value || paneMode.value !== 'open') return
+  paneMode.value = 'narrow'
 }
 const acceptanceThread: ThreadReply[] = [
   { id: 'acceptance-r1', name: '小北', text: 'QA 已按这三步跑完，API 78/78、UI 36/36 都通过。', at: '今天 10:20' },
@@ -90,7 +102,8 @@ const {
 watch(() => props.route, (next) => {
   if (next.name === 'leader' || next.name === 'leader-config') {
     activeId.value = next.leaderId
-    paneMode.value = consumeListFocusPending() ? 'narrow' : 'open'
+    const pending = consumeListFocusPending()
+    paneMode.value = isCompact.value ? 'open' : pending ? 'narrow' : 'open'
   } else if (next.name === 'leaders') {
     // Desktop keeps the selected room as a narrow pane while the list regains focus.
     paneMode.value = activeId.value ? 'narrow' : 'closed'
@@ -106,7 +119,7 @@ onMounted(() => {
 })
 
 function clickIndex(event: MouseEvent) {
-  if (paneMode.value !== 'open') return
+  if (isCompact.value || paneMode.value !== 'open') return
   const target = event.target as HTMLElement | null
   if (target?.closest('.leader-row')) return
   paneMode.value = 'narrow'
@@ -120,12 +133,28 @@ function focusRoom() {
 }
 function selectLeader(leaderItem: Leader) {
   activeId.value = leaderItem.id
+  if (isCompact.value) {
+    // Compact is a route-driven page stack: selecting a leader opens its room page.
+    if (props.route.name === 'leader' && props.route.leaderId === leaderItem.id) return
+    props.onNavigate(routePath({ name: 'leader', leaderId: leaderItem.id, room: 'direct' }))
+    return
+  }
   // Selecting from the list keeps the list focused (narrow); the URL follows
   // the selection so reload / back-forward never points at another leader.
   paneMode.value = 'narrow'
   if (props.route.name === 'leader' && props.route.leaderId === leaderItem.id) return
   markListFocusPending()
   props.onNavigate(routePath({ name: 'leader', leaderId: leaderItem.id, room: 'direct' }))
+}
+
+function selectSecretary() {
+  // A list item click keeps the list focused; only the room focus expands it.
+  if (!isCompact.value) markListFocusPending()
+  props.onNavigate(routePath({ name: 'secretary' }))
+}
+
+function backToList() {
+  props.onNavigate(routePath({ name: 'leaders' }))
 }
 
 const tokenRequest = ref<{ token: ComposerToken; nonce: number } | null>(null)
@@ -163,13 +192,13 @@ function handleThreadToggle(message: Message, open: boolean) {
 
 <template>
   <section class="leader-page">
-    <PageHeader title="Leader">
+    <PageHeader v-if="!compactRoom" title="Leader">
       <template #actions>
         <Button :on-click="() => showCreate = true">＋ 创建 leader</Button>
       </template>
     </PageHeader>
 
-    <SplitLayout variant="leader" :state="paneState">
+    <SplitLayout variant="leader" :state="paneState" :class="{ 'is-compact': isCompact }">
       <template #index>
         <DesktopLeaderIndex
           :leaders="props.leaders"
@@ -177,13 +206,21 @@ function handleThreadToggle(message: Message, open: boolean) {
           :secretary="props.secretary"
           :secretary-unread="props.secretaryUnread"
           :active-id="selectedId"
+          :rail="rail"
           :on-select="selectLeader"
-          :on-select-secretary="() => props.onNavigate('#/secretary')"
+          :on-select-secretary="selectSecretary"
           :on-click-index="clickIndex"
           :on-focus-list="focusList"
           :on-pointer-down="onListPointerDown"
         />
       </template>
+
+      <div v-if="compactRoom" class="compact-room-bar">
+        <button type="button" class="compact-room-back" aria-label="返回 Leader 列表" @click="backToList">
+          <Icon name="arrow-left" :size="16" />
+          <span>返回 Leader 列表</span>
+        </button>
+      </div>
 
       <section v-if="leader && paneOpen" class="room" @focusin="focusRoom" @click="focusRoom">
         <header class="room-head">

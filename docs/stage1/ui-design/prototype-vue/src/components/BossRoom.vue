@@ -2,7 +2,6 @@
 import { computed, ref } from 'vue'
 import type { ComposerPayload, Message, Secretary } from '../types'
 import Avatar from './ui/Avatar.vue'
-import Button from './ui/Button.vue'
 import Composer from './ui/Composer.vue'
 import Icon from './Icon.vue'
 import MessageBubble from './ui/MessageBubble.vue'
@@ -19,11 +18,6 @@ const props = defineProps<{
 const draft = ref('')
 const stopped = computed(() => props.secretary.status === 'sleeping')
 const statusLabel = computed(() => (props.secretary.status === 'busy' ? '工作中' : props.secretary.status === 'sleeping' ? '已停止' : '随行'))
-const suggestions = [
-  '有哪些 leader 是 idle 的？',
-  '总结一下当前每个 leader 的进度',
-  '帮我把周 leader 的审批结论整理出来',
-]
 
 function updateDraft(value: string) {
   draft.value = value
@@ -32,9 +26,6 @@ function send(payload: ComposerPayload) {
   if (!payload.text.trim() && !payload.images.length) return
   props.onSend(payload)
   draft.value = ''
-}
-function quickAsk(text: string) {
-  props.onSend({ html: text, text, images: [] })
 }
 </script>
 
@@ -85,9 +76,6 @@ function quickAsk(text: string) {
 
     <div class="boss-room-composer">
       <div class="boss-room-inner">
-        <div v-if="!stopped && props.messages.length <= 4" class="boss-quick-row" aria-label="快捷指令">
-          <Button v-for="text in suggestions" :key="text" size="sm" :on-click="() => quickAsk(text)">{{ text }}</Button>
-        </div>
         <Composer
           v-if="!stopped"
           placeholder="对 Secretary 说点什么…"

@@ -41,7 +41,7 @@ Leader 配置 · 团队
   - 默认 site = `<leader 名> office room`；
   - 被会议邀请 → 会议创建时自动进入 `meeting room · <标题>`（记录 `preMeetingSiteId`）；会议关闭回 `preMeetingSiteId`（若仍在会议房）；被强制召回离开后保留当前 site；
   - 在 meeting room 中，只有 boss / secretary 的 @ 能把 niuma 强制召回会议房；niuma 的 @ 不触发；
-  - boss 不是 office room 成员，因此看不到 office 内部消息（可在在场面板看到 niuma site）；
+  - boss 不是 office room 成员，因此看不到 office 内部消息（niuma site 不在「在场」面板展示）；
 - 删除 / 归档（后续）；不提供删除 secretary 或把 niuma 变 secretary 的操作。
 
 ## 5. 状态矩阵

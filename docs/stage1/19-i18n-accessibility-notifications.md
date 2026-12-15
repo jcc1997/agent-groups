@@ -18,11 +18,11 @@
 ## 2. 可访问性
 
 - 目标 WCAG AA；
-- 正文/辅助文本对比度达标；状态不仅靠颜色，配文字/图标；
+- 正文/辅助文本对比度达标；状态不仅靠颜色，配文字/图标（Leader / Secretary 列表行状态图标 + `title`，并计入行 `aria-label`）；
 - 全键盘可达：Tab、Enter、Esc、方向键；
 - focus 可见：铜色 ring，不被 outline:none 移除；
 - 触控目标 ≥44px；视觉可 32–36，透明 hit slop 补足；
-- 图标有 aria-label；纯装饰 aria-hidden；
+- 图标有 aria-label 或所在行有 aria-label；纯装饰 aria-hidden（列表行状态图标为装饰，状态由行 `aria-label` 与图标 `title` 承载）；
 - 表单 label 与错误关联；错误用 `aria-describedby`；
 - 屏幕阅读器：页面标题、房间切换、消息列表、通知、设置分区有可读标签；
 - 动效遵循 `prefers-reduced-motion`；

@@ -45,6 +45,7 @@
 ```
 
 - 手机：Leader 列表（顶部秘书 tab 置顶 + leader 列表）→ 点击进入对应房间详情（隐藏底部 tab，顶部返回列表）。
+- 721–900：Leader 页为页面栈，列表视图全宽；点击 leader / Secretary → 全宽房间，顶部 `返回 Leader 列表`；不显示左右分栏，也不是列表在上、房间在下的堆叠。
 
 ## 4. 左侧列表：秘书 tab + leader 列表
 
@@ -52,6 +53,7 @@
 
 - 位置：**所有 leader 之前**、列表容器最顶部；不是 leader row；
 - 内容 / 状态 / 未读 / 点击行为 / 无秘书时的一次性创建入口：**详见 [secretary.md](secretary.md) §3–§6**；
+- 桌面 >900：点击秘书行 → `#/secretary`，URL 跟随 Secretary，但**列表保持展开（右侧窄栏）**，不收起列表；点击右侧房间才展开（宽度动画）；721–900 / 手机进入老板房详情（721–900 顶部 `返回 Leader 列表`，手机为 contextbar 返回）；
 - 不参与 leader 排序与计数（`Leaders 04` 只数 leader）；不出现在 leader 搜索；点击直接打开老板房 `#/secretary`。
 
 ### 4.2 leader 列表
@@ -60,13 +62,14 @@
   1. **name**：leader 展示名；
   2. **name-slug**：紧邻 name 展示只读 `slug`（如 `brave-alice`），mono 小字；
   3. **runtime & node**：`runtime · 执行节点` 一行；
-  4. **status**：右侧 `idle / working / meeting`（点 + 文案）；`meeting` 表示该 leader **当前真的在开放的 meeting room 里**（`site` 以 `meeting:` 开头），不是因为存在会议请求卡；`stalled` 仍作为异常态单独提示；
+  4. **status**：右侧小状态图标（idle / working / meeting / stopped 四态）；`title` 与行 `aria-label` 给出状态，行内不显示英文状态文案；`meeting` 表示该 leader **当前真的在开放的 meeting room 里**（`site` 以 `meeting:` 开头），不是因为存在会议请求卡；`stopped` 用于无响应 / 已停止；
   5. **latest message preview**：固定展示最后一条消息；最后一条是卡时带标签 `会议请求` / `审批` / `验收请求` / `知会` + 标题；多张未决卡全部在 room 时间线展示，不在列表聚合；
 - 未读：头像右上角红点；标签没有装饰点；排序按「有未决卡」优先，同组按最近消息；排序依据从消息/卡片派生，不依赖独立 todo 表；
 - 「会议请求」不是房间 tab；点击 leader 打开其 Leader 房间，可看到请求卡并 `确认开会 →` / `暂不开`；
 - leader 没有「会议」房间 tab、没有会议入口（会议在全局「会议」页）；
-- 桌面：点击 leader 行会**更新 URL 到该 leader**，但列表保持展开（右侧窄栏）；点击/focus 右侧房间后右侧才展开。从老板房左侧列表点击 leader 会切到该 Leader 房间，同样保持左侧展开，点右侧才展开；点击秘书 tab 打开老板房；
-- 手机：点击 leader → 对应房间详情；
+- 桌面 >900：点击 leader 行会**更新 URL 到该 leader**（默认 Leader 房间），列表保持展开（右侧窄栏），不展开右侧；点击/focus 右侧房间后右侧才展开（宽度动画）。从老板房左侧列表点击 leader 会切到该 Leader 房间，同样保持左侧展开，点右侧才展开；点击秘书行切到老板房（`#/secretary`），同样保持左侧展开（窄栏）、不收起列表；
+- 721–900：Leader 页页面栈；列表视图全宽；点击 leader / Secretary → 全宽房间，顶部 `返回 Leader 列表`；不显示列表 + 房间并排或上下堆叠；
+- 手机 ≤720：点击 leader → 对应房间详情；
 - 空列表：秘书 tab 仍置顶；下方显示空态 `还没有 leader。先创建一个 leader，或检查 runtime。` + 创建入口/设置入口。
 
 ## 5. 右侧房间
@@ -94,6 +97,7 @@
 
 - 所有房间共用同一套时间线和输入框；leader room 成员为 boss + leader + secretary；
 - 系统卡片（需求已创建、验收提交等）插入时间线；
+- **消息最大宽度**：消息文本 / 气泡 `max-width` 约为消息列宽的 72–78%，不铺满；boss 消息右对齐且同比例；Leader 房间与验收房一致；
 - 聊天支持 thread、@成员（**候选含 Secretary**）、白板节点 token（仅关联需求时/验收）、图片附件；
 - 草稿按 `leader + room` 缓存，切换页面不丢；
 - **@ 与召回**：
@@ -108,15 +112,15 @@
 | 状态 | 触发 | 界面 | 可用操作 |
 |---|---|---|---|
 | 无 leader | 空数据 | 秘书 tab 置顶 + 列表空态；引导创建/设置 | 创建 leader / 去设置 |
-| 有 leader 无未决卡 | 空闲 | 正常行（name / slug / runtime+node / idle / 最新消息） | 打开 Leader 房间聊天 |
+| 有 leader 无未决卡 | 空闲 | 正常行（name / slug / runtime+node / 状态图标 idle / 最新消息） | 打开 Leader 房间聊天 |
 | 有 meeting request | pending 请求卡 | 未决卡行 `会议请求` + 房间内请求卡；会议页 `待你确认` | 确认开会 / 暂不开 |
 | 同一 leader 多张未决卡 | 会议请求 + 审批 / 验收等并存 | 列表只显示最后一条消息预览；房间时间线展示全部卡 | 逐张处理，互不影响 |
 | 有待审批 | pending 审批卡 | 未决卡行 `审批` + 房间内审批卡 | 同意 / 拒绝 |
 | 有待验收 | 验收 submitted | 未决卡行 `验收请求` + 验收 tab 标记 | 进入验收房裁决 |
 | 仅知会 | 无未决卡、有知会 | 最新消息标签 `知会` + 摘要提示 | 继续聊 |
-| leader 忙碌 | running | `working` | 消息排队 |
-| leader 在会 | 在开放 meeting room | `meeting`（site 为 `meeting room · …`） | 去会议页查看 / 继续 Leader 房间聊天 |
-| leader 无响应 | 心跳超时 | 头部警告 + 重试提示 | 重试 |
+| leader 忙碌 | running | 状态图标 working | 消息排队 |
+| leader 在会 | 在开放 meeting room | 状态图标 meeting（site 为 `meeting room · …`） | 去会议页查看 / 继续 Leader 房间聊天 |
+| leader 无响应 | 心跳超时 | 状态图标 stopped + 头部警告 + 重试提示 | 重试 |
 | 秘书未读 | 老板房有新消息 | 秘书 tab 红点（leader 列表不受影响） | 打开老板房清读 |
 | 验收关闭 | 通过/打回 | 验收 tab 消失/回 Leader 房间 | 继续 Leader 房间聊天 |
 | 连接断开 | 断网 | 顶部条 | 重连 |
@@ -131,15 +135,15 @@
 
 - **进入**：默认首页；顶部导航「Leader」；深链 `#/leaders/<id>/direct` / `/acceptance`；从搜索/项目/通知跳转到某个 leader 房间（只打开，不切 site）；
 - **退出**：切换顶部导航（会议/项目/设置）；点击另一个 leader；手机返回 Leader 列表；关闭浏览器/刷新（保留 site 与草稿）；
-- 点击秘书 tab → 老板房（`#/secretary`），再点 leader → Leader 房间（不改变 site）；
+- 点击秘书行 → 老板房（`#/secretary`），再点 leader 行 → Leader 房间（不改变 site）；桌面 >900 两次点击都只更新 URL 与选中、列表保持展开（窄栏），点右侧房间才展开；
 - 从会议请求确认自动跳到会议房后，浏览器返回回 Leader 房间（草稿保留）。
 
 ### 7.2 主 / 次操作与命中区
 
 | 操作 | 控件 / 命中区 | 行为 |
 |---|---|---|
-| 打开秘书 tab（主） | 置顶秘书行整行（≥44px 高） | 打开老板房；清秘书未读 |
-| 选择/打开 leader | leader 行整行（桌面点击行选中并更新 URL、列表保持展开；点击右侧房间才展开；手机直接进详情） | 打开该 leader 的 Leader 房间（默认）或最近房间 |
+| 打开秘书 tab（主） | 置顶秘书行整行（≥44px 高） | 打开老板房；清秘书未读；桌面 >900 更新 URL 到 `#/secretary`、列表保持展开（窄栏），不收起；721–900 / 手机进入全宽详情 |
+| 选择/打开 leader | leader 行整行（桌面 >900 点击行选中并更新 URL、列表保持展开；点击右侧房间才展开；721–900 / 手机直接进全宽详情） | 打开该 leader 的 Leader 房间（默认）或最近房间 |
 | 切换房间 tab | `Leader 房间` / `验收` tab | 切换；草稿不丢；不切 site |
 | 发送消息（主） | 输入框 + `发送`；Enter | 发送；boss site → 本 Leader 房间；leader 被强制召回 |
 | @ 成员 | 输入 `@` / @ 工具 | 候选含 Secretary 与成员；仅 boss 的 @ 触发 secretary |
@@ -164,7 +168,7 @@
 ### 7.4 键盘与焦点
 
 - leader 行可 Tab 聚焦；Enter/Space 选择（桌面）或进入（手机）；
-- 桌面 master-detail：点击 leader 行选中并更新 URL（保持窄栏）；Tab/点击右侧房间时展开；`aria-current` 标记当前行；
+- 桌面 >900 master-detail：点击 leader / Secretary 行选中并更新 URL（保持窄栏）；Tab/点击右侧房间时展开（宽度动画）；`aria-current` 标记当前行；721–900 页面栈：列表全宽，点击行进入全宽房间，顶部 `返回 Leader 列表`；
 - 进入 Leader 房间后焦点在房间标题或保持触发状态；消息时间线可键盘滚动；输入框可 Tab 到达；
 - 列表未读点/标签用 `aria-label`（如 `林 leader 有未读消息`、`待确认会议请求`）；
 - 会议请求卡/审批卡按钮焦点顺序：次操作（暂不开/拒绝）→ 主操作（确认开会/同意）；确认后自动跳转会议房；
@@ -176,8 +180,8 @@
 
 ### 7.6 过渡与自动跳转
 
-- 点击 leader（桌面）→ 选中态 + 窄栏；focus/点击房间 → 展开（不切 site）；
-- 点击秘书 tab → 直接打开老板房（`#/secretary`）；
+- 桌面 >900：点击 leader / Secretary 行 → 选中态 + 更新 URL + 列表保持展开（窄栏），不展开右侧；focus/点击右侧房间 → 展开（宽度动画，不切 site）；721–900 点击行 → 全宽房间 + 顶部 `返回 Leader 列表`；
+- 点击秘书行 → 打开老板房（`#/secretary`）；桌面 >900 列表保持展开 / 窄栏，721–900 为全宽详情；
 - 会议请求 `确认开会 →` 成功 → boss 自动跳到 `#/meetings/<id>`（见 [meetings.md](meetings.md) §5.2）；失败留原页；
 - 验收通过/打回 → 验收房关闭，回该 leader 的 Leader 房间（原流程）；`验收` tab 消失；
 - 审批处理 → 卡片只读，不跳转、不新建房间；
@@ -190,14 +194,14 @@
 |---|---|
 | 桌面 ≥1200 | 左侧列表（约 300px，可调宽）+ 右侧房间，master-detail；秘书 tab 置顶；房间头部显示成员 + site + tab；顶部 site pill |
 | 平板 901–1199 | 同一 master-detail，左列可收窄；房间内容自适应；site 面板浮层 |
-| 中屏 721–900 | 列表聚焦时列表占满宽度、房间堆叠在下方（不再压成窄列）；房间聚焦时 64px rail + 房间；site 面板浮层 |
+| 中屏 721–900 | Leader 页页面栈：列表视图全宽（秘书 tab + leader 行）；点击 leader / Secretary → 全宽房间，顶部 `返回 Leader 列表`；不再列表上方堆叠 / 64px rail；site 面板浮层 |
 | 手机 ≤720 | 列表页（秘书 tab 置顶 + leader 列表，底部 Leader/会议/项目/设置 4 tab）→ 房间详情（隐藏底部 tab，顶部返回，`site` 按钮，房间 tab 分段）；验收 tab 可横向滚动；顶栏 site 图标 |
 
 - 手机与桌面功能一致（秘书 tab、Leader 房间、验收、审批/会议请求卡、@）。
 
 ### 7.8 site 变化（本页）
 
-- **打开/切换房间、点击 leader、切 tab、刷新、Cmd+K：不改变 site**；
+- **打开/切换房间、点击 leader / Secretary 行、切 tab、刷新、Cmd+K：不改变 site**；
 - 在 Leader 房间**发送任意消息**：boss site → 该 `leader room`；secretary 跟随；该 leader 被强制召回 → 该 `leader room`；
 - 在验收房发送消息：boss site → 该 `acceptance room`；secretary 跟随；验收房按原流程（见 [acceptance-room.md](acceptance-room.md)）；
 - 审批/会议请求卡上的按钮、暂不开、暂缓：不切 site（确认会议成功由创建规则切到 meeting room 并跳转）；
@@ -251,4 +255,7 @@
 - Leader 房间固定成员为 boss + leader + secretary（头部显示成员）；秘书消息样式 `Secretary · 代表 boss`；@ 候选含秘书；只有 boss @ 触发秘书。
 - 打开/切换房间不切 site；在 Leader 房间发消息 → boss site 切到该 Leader 房间、leader 被强制召回、secretary 跟随；顶栏/头部/在场面板同步。
 - 验收仍是 per-leader 的房间，仅 boss/leader/secretary 可处；验收关闭回该 leader 的 Leader 房间。
+- Leader / Secretary 列表行状态用小状态图标（idle / working / meeting / stopped），`title` + 行 `aria-label` 承载状态，行内不显示英文状态文案；Secretary 使用专属唯一头像（不与 leader 共用）。
+- 桌面 >900 点击 leader / Secretary 行只更新选中与 URL、列表保持展开（窄栏），点击右侧房间才展开（宽度动画）；721–900 为页面栈：列表全宽 → 全宽房间 + 顶部 `返回 Leader 列表`。
+- 聊天消息文本 / 气泡最大宽度约为消息列宽 72–78%，boss 消息右对齐且同比例。
 - 移动端顶部秘书 tab、Leader 房间、验收、审批/会议请求卡与桌面功能一致。

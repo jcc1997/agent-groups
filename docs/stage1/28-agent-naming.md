@@ -75,7 +75,7 @@
 - name 可人工修改；id/slug 不可改；
 - secretary 是全局单例，不因 name 生成新 id/新实例；
 - v1 尚未发布，不做旧名称数据迁移；开发数据可重置；
-- 图片头像等展示资产仍以 seed/id 稳定派生，不依赖 name。
+- 图片头像等展示资产仍以 seed/id 稳定派生，不依赖 name；Secretary 使用专属唯一头像资产（seed 固定 `secretary`，不与 leader 共用）。
 
 ## 6. 验收
 

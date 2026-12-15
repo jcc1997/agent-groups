@@ -511,7 +511,6 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .leader-layout.is-closed .ui-split__main { display: none; }
 .leader-layout.is-open { grid-template-columns: 64px minmax(0, 1fr); gap: var(--space-4); }
 .leader-layout.is-open .leader-index { opacity: 1; pointer-events: auto; }
-.leader-layout.is-open .index-head { visibility: hidden; }
 .leader-layout.is-open .leader-row {
   grid-template-columns: 1fr;
   justify-items: center;
@@ -590,14 +589,6 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
     transform: translateX(-6px);
     pointer-events: none;
   }
-}
-
-@media (min-width: 721px) and (max-width: 900px) {
-  .leader-layout.is-narrow { flex-direction: column; gap: var(--space-4); }
-  .leader-layout.is-narrow .leader-index { width: 100%; flex-basis: 100%; }
-  .leader-layout.is-narrow .ui-split__main { flex: 0 0 auto; width: 100%; }
-  .leader-layout.is-open .ui-split__main { flex: 1 1 auto; min-width: 0; }
-  .leader-index-inner:focus-visible { outline: 2px solid var(--copper); outline-offset: var(--space-1); }
 }
 
 /* Narrow room keeps roughly half the workspace; it is not a hidden pane. */
@@ -1731,13 +1722,69 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .leader-latest .tag { flex: 0 0 auto; }
 .leader-latest .leader-desc { flex: 1 1 auto; min-width: 0; }
 
-/* 721–900: keep both list and room readable by stacking them when the list is focused. */
-@media (min-width: 721px) and (max-width: 900px) {
-  .leader-layout.is-narrow { flex-direction: column; gap: var(--space-4); }
-  .leader-layout.is-narrow .leader-index { width: 100%; flex-basis: 100%; }
-  .leader-layout.is-narrow .ui-split__main { flex: 0 0 auto; width: 100%; }
-}
-
 .leader-index-inner:focus-visible { outline: 2px solid var(--copper); outline-offset: var(--space-1); border-radius: var(--space-1); }
 
 .leader-empty { padding: var(--space-4) var(--space-2); font-size: 11px; color: var(--muted); line-height: 1.6; }
+
+/* --------------------------------------------------------------------------
+   721–900: compact page stack. The list is the root page; selecting a list row
+   opens the full-width room page with a back link. >900 keeps the master-detail
+   split + width animation, ≤720 is the mobile shell.
+   -------------------------------------------------------------------------- */
+@media (min-width: 721px) and (max-width: 900px) {
+  .leader-layout.is-compact {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    min-height: 0;
+  }
+  .leader-layout.is-compact .leader-index {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 0;
+  }
+  .leader-layout.is-compact.is-closed .ui-split__main { display: none; }
+  .leader-layout.is-compact.is-open .leader-index { display: none; }
+  .leader-layout.is-compact.is-open .ui-split__main {
+    display: flex;
+    flex: 1 1 auto;
+    width: 100%;
+    height: auto;
+    min-height: 0;
+  }
+  /* The mobile shell replaces this header with its context bar; the compact
+     desktop stack has no context bar, so the boss room keeps its own header. */
+  .leader-layout.is-compact .boss-room-head { display: flex; }
+  .leader-layout.is-compact .boss-room { min-height: 0; }
+}
+
+.compact-room-bar { display: flex; align-items: center; }
+.compact-room-back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink-2);
+  padding: var(--space-1-5) var(--space-2);
+  margin: 0 0 var(--space-2) calc(var(--space-2) * -1);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.compact-room-back:hover { color: var(--ink); background: var(--sheet-2); }
+.compact-room-back:focus-visible { outline: 2px solid var(--copper); outline-offset: 2px; }
+
+/* Collapsed 64px rail: the "Leaders" heading row is gone; keep two hairlines
+   separating Secretary from the leader avatars instead of an empty gap. */
+.leader-layout.is-open .secretary-pin {
+  margin-bottom: 0;
+  padding-bottom: 0;
+}
+.leader-layout.is-open .secretary-pin .leader-row { margin-bottom: 0; }
+.leader-layout.is-open .index-rail-divider {
+  height: 0;
+  margin: var(--space-1-5) 0;
+  border-top: 1px solid var(--hair);
+}
