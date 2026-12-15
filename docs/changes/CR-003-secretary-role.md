@@ -383,86 +383,71 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 - mobile 导航细节；
 - 会议是否支持 URL 直达（倾向支持）。
 
-### F. 记忆 / 未决问题清单（已关闭，2026-12-15）
+### F. 记忆 / 知识（重新规划，2026-12-15 已关闭）
 
-**先纠正：长期记忆不是一层，是三层**
+**原则**
 
-| 层 | 范围 | 形式 |
-|---|---|---|
-| **1. Agent 个人长期知识** | 每个 agent 自己的长期知识，跨任务/跨 session | 纯 markdown 文档 |
-| **2. 项目 / 需求长期知识** | 项目/需求共享知识 | 纯 markdown 文档（沿用 project knowledge / requirement board） |
-| **3. Boss 偏好记忆** | boss 的偏好、判断、标准 | 纯 markdown 文档 |
+- 长期记忆不再建固定数据模型/DB 表；
+- 只有 **项目 / 需求长期知识** 保留结构化能力（知识库/白板/验收等）；
+- 其他记忆都是 **自由目录 + 纯文档**，agent 自行决定怎么组织；
+- Hub 提供宽泛的目录/文件读写能力（list/read/write/append/delete/search），不规定文件结构；
+- 不建 `boss_memories` / `open_items` / `leader_briefs` 等 DB 表；
+- 对话上下文仍归 runtime 原生 session。
 
-另外：
+**目录规划**
 
-- **对话上下文**是 runtime 原生 session（不是长期记忆）；
-- 之前把“长期记忆”笼统说成“平台工具/DB”不对；
-- **这些知识全部不用 DB 存，都是纯文档（markdown 等）**；
-- DB 最多保留可重建的派生搜索索引（如现有 `kb_fts`），不是事实源；
-- 当前 as-built 中 `boss_memories` 是 DB 表，属于历史实现，需要改为文档；`memory_capture` 目前写项目知识库，未真正区分三层——实现阶段一起改。
+```text
+data/
+  knowledge/
+    agents/<agentId>/          # agent 个人长期知识（自由目录）
+    boss/                      # boss 偏好记忆（自由目录）
+    secretary/                 # secretary 工作目录（open items / leader briefs / 笔记）
+  projects/<projectId>/
+    knowledge/                 # 项目长期知识（结构化 kb_*）
+  boards/<requirementId>/      # 需求白板（结构化）
+```
+
+- `agents/<secretaryId>/` 是 secretary 的个人长期知识；
+- `knowledge/secretary/` 是 secretary 的共享工作目录，方便 boss 一起看；
+- 目录下不强制 `open-items/`、`leader-briefs/` 等结构；这些只是 `secretary-duty` skill 里的约定；
+- 如需“未决清单”UI，可以按约定 projection/解析，不做 Hub 硬 schema。
+
+**访问权限**
+
+- 个人目录：owner 读写；其他 agent 不自动读；是否向 boss 开放后续可调（默认只 owner）；
+- boss 偏好目录：所有 agent 可读；boss / secretary 可写；
+- secretary 工作目录：boss + secretary 可读写；
+- 项目/需求知识：沿用项目成员/现有权限；
+- 所有文件的访问、路径、大小配额、审计由 Hub 统一控制，禁止路径逃逸。
+
+**工具**
+
+- 提供宽泛的 knowledge file tools：list / read / write / append / delete / search（名称后续定）；
+- 不提供 shell/任意路径访问；只允许访问对应 root；
+- 现有 `memory_capture` 改为写入相应自由目录；
+- `boss_memory_*` 改为读写 `knowledge/boss/` 的文档，不再是 DB；
+- `kb_*` 仍服务项目/需求结构化知识；
+- 搜索可有可无；有也是派生索引，不存事实源。
 
 **当前 as-built（2026-12-15，供对照）**
 
 | 能力 | 现状 |
 |---|---|
 | 对话上下文 | runtime 原生 session；`agents.session_id` 持久化并 resume |
-| 个人长期知识 | **没有真正独立的实现**；`memory_capture` 实际写项目 knowledge 的 `memory/<category>/`，没有 agentId 维度，属于项目共享文件 |
+| 个人长期知识 | 没有独立实现；`memory_capture` 写项目 knowledge 的 `memory/<category>/`，无 agentId，实际是项目共享 |
 | 项目知识 | `projects/<projectId>/knowledge/**` markdown + `kb_fts` 派生索引；`kb_read/search/context/write/delete/index` |
-| 需求知识 | 验收通过写 `knowledge/acceptance/<requirementId>.md`；需求白板是 `boards/<requirementId>/*.md`；没有独立“需求长期知识”目录 |
-| Boss 偏好 | `boss_memories` **DB 表**（project_id、category、text、status、supersedes_id、evidence、importance）；`boss_memory_read` 任意 agent 可读，`boss_memory_add/update` 仅 leader |
-| 记忆注入 | `kb_context` 只从项目 knowledge 做 FTS/片段装配；boss memory 不自动注入，需 agent 单独调 `boss_memory_read` |
-| 自动整理 | curator 只出现在设计文字里，未实现；leader 的“记忆保留策略”未实现 |
+| 需求知识 | 验收写 `knowledge/acceptance/<requirementId>.md`；白板 `boards/<requirementId>/*.md` |
+| Boss 偏好 | `boss_memories` DB 表（project-scoped）；read 任意 agent，add/update 仅 leader；不自动注入 |
+| 自动整理 | curator 设计提到但未实现；leader“记忆保留策略”未实现 |
 | open items / leader briefs | 不存在 |
 
-**三层具体约定**
+**改造留到实现阶段**
 
-1. **Agent 个人长期知识**
-   - 每个 agent 一份（leader / niuma / secretary 都有）；
-   - 只服务该 agent 的工作，不自动注入其他 agent；
-   - 路径示例：`data/agents/<agentId>/knowledge/`；
-   - 由该 agent 自己的 memory 工具/文档写入。
-2. **项目 / 需求长期知识**
-   - 项目级共享，沿用现有 `projects/<projectId>/knowledge/`；
-   - 需求级知识可放项目 knowledge 的需求目录/关联白板（路径后续定）；
-   - 项目成员按权限读写。
-3. **Boss 偏好记忆**
-   - 全局 boss 偏好文档，例如 `data/boss-knowledge/preferences.md`；
-   - boss 与 secretary 可读写；leader 可读、可提建议（规则在 prompt/skill）；
-   - 不再用 `boss_memories` 表。
-
-**Secretary 的记忆**
-
-- Secretary 作为 agent，也有自己的 **个人长期知识**；
-- 可以读 **项目/需求长期知识**（和 boss 同在/有权限的范围）；
-- 可以读/维护 **boss 偏好记忆**（能力同 boss）；
-- 不自动读其他 agent 的个人长期知识。
-
-**Secretary 的 operational state（不是长期记忆）**
-
-- `room_open_items`：房间未决问题清单；
-- `leader_briefs`：每个 leader 的进展摘要；
-- **也不存 DB，全部纯文档**：
-  - `data/secretary/open-items/<roomId>.md`；
-  - `data/secretary/leader-briefs/<leaderId>.md`；
-- 文档内用 frontmatter/结构化 markdown 记录 status/source/owner/updated；通过 tool 读写；
-- 默认 boss + secretary 可见；leader 不直接看到内部清单；
-- Hub 提供 tool，何时更新由 `secretary-duty` / prompt 决定；Hub 不做自动 NLP 拆分；
-- 跨重启、跨 session 保留；不依赖 LLM 上下文。
-
-**现有工具调整方向**
-
-- `memory_capture` 按层落到对应 agent/project 文档；
-- `boss_memory_*` 改为读写 boss 偏好 markdown；
-- 新增 open-item / leader-brief 文档工具；
-- 不再新增任何 memory/open-item DB 表；
-- 当前实现改造留到实现阶段。
-
-**剩余（不阻塞 F）**
-
-- 文档目录最终路径/文件名；
-- open items frontmatter 具体格式；
-- boss 偏好是否允许项目覆盖（v1 先全局）；
-- 个人记忆是否向 boss/secretary 开放（默认不）。
+- 去掉 `boss_memories` DB 表，改为 `knowledge/boss/` 文档；
+- 给 agent 增加个人自由目录；
+- 新增通用 knowledge file tools；
+- secretary 工作目录 + skill 约定；
+- 不改 runtime session 模型。
 
 ### G. 生命周期 / 范围
 
@@ -489,7 +474,7 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 - 2026-12-15：**C 关闭**——给 leader 起草 prompt/向上汇报规范不做核心设计，放入 `secretary-duty` skill；Settings → SECRETARY 使用类似 leader 的 skills 列表，默认选中该 skill。
 - 2026-12-15：**D 关闭**——leader 只能发起 meeting request，boss 确认后创建并自动拉人；leader 不能直接开/关会议；结束前结论/纪要是 prompt/secretary-duty 的 workflow 期望，Hub 不硬性强制；MVP 的一次性总结 LLM 删除，不再引入；会议关闭后成员仍可查询历史。
 - 2026-12-15：**E 关闭**——秘书固定入口放在 Leader 列表最前面；Cmd+K 保持搜索；打开入口不切 site，发消息才切；会议从 leader 房间移出，新增全局会议列表/导航（多 leader 会议）；room 内可 @secretary，只有 boss 触发；site 展示留原型定。
-- 2026-12-15：**F 关闭**——纠正为三层文档记忆：agent 个人 / 项目需求 / boss 偏好；全部纯 markdown，不用 DB；secretary 另有 open-items、leader-briefs 文档（同样非 DB）；对话上下文仍归 runtime session。
+- 2026-12-15：**F 关闭（重新规划）**——长期记忆改为自由目录 + 纯文档：agent 个人 / boss 偏好 / secretary 工作目录；项目需求保留结构化 kb/白板；不用 DB 表；open items/leader briefs 只是 secretary 工作目录下的 skill 约定；对话上下文归 runtime session。
 - 2026-12-15：会议创建补充——boss 确认 meeting request 后，前端自动跳转到新 meeting room；其他成员按 site 自动进入。
 
 ## 6. 不要做
