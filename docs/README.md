@@ -9,6 +9,7 @@
 - [`stage4/`](stage4/README.md)：Stage 4 按里程碑重建（M0–M5 已完成；M6 分布式执行进行中）；代码 review 材料见 [`stage4/review/`](stage4/review/README.md)
 - [`changes/`](changes/README.md)：跨 stage 变更请求（CR-001 分布式执行）
 - [`stage5/`](stage5/README.md)：v1 发布与持续交付（文档重建/远程部署/自举迭代）
+- [`stage-extra/`](stage-extra/README.md)：延后能力（容器/镜像交付、能力插件研究；不属于 v1）
 
 阶段进度和 handoff 见根目录 [`ROADMAP.md`](../ROADMAP.md)。
 

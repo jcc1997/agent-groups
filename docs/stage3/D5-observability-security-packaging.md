@@ -1,5 +1,9 @@
 # D5 可观测、安全与打包
 
+
+> **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录，待 Stage4 清理。
+
+
 - 版本：v0.2（已通过 boss review，2026-12-09）
 - 日期：2026-12-07
 - 输入：D1–D4；ADR-0005（本地 OTel、无云遥测）、ADR-0006（不做桌面壳）、ADR-0007（单二进制 + 安装脚本）、ADR-0008（token-only）
@@ -166,7 +170,7 @@
 
 - Node 到 Hub 全出站 WSS/TLS；Hub 由 Caddy/Nginx 终止 TLS；当前实现 WSS 连接层，生产 TLS/反代待 M6.6；
 - join token 一次性/15 分钟；node token 存 hash，撤销后拒绝重连并关闭 WS；
-- Node 只接受受控 agent 指令，无通用 shell API；容器工具由 Node daemon 调本机 Docker（受 Node 操作者权限约束）；
+- Node 只接受受控 agent 指令，无通用 shell API；
 - agent token 按 agent 隔离；MCP HTTPS；
 - Node 凭据/session/workspace 不上传 Hub；
 - Node 数据目录独立；单机自动 node 使用 `<hub-data>-node`，workspace root 默认 `~/.agent-groups-workspace`；

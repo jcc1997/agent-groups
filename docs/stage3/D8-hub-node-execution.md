@@ -1,5 +1,9 @@
 # D8：Hub–Node 分布式执行技术设计
 
+
+> **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录，待 Stage4 清理。
+
+
 - 版本：v1.1
 - 状态：设计完成，待 Stage3 评审（S4/S5 已通过，2026-12-15）
 - 上游：[Stage1 25](../../stage1/25-distributed-execution.md)、[ADR-0011](../stage2/decisions/ADR-0011-hub-node-execution.md)
@@ -394,59 +398,7 @@ Stage 4 M6 分阶段：
 6. reconcile/故障注入（⬜ M6.6）；
 7. 安全/部署/远程验收（⬜ M6.7）。
 
-## 16. 镜像 / 容器 / exec 的执行位置
-
-### 16.1 原则
-
-- **镜像字节不在 Hub**：镜像存在目标 Node 的本地 Docker daemon；
-- **Hub 只存控制面记录**：`imageId/nodeId/dockerId|tag/status/agentId/projectId/createdAt`，不存镜像层；
-- **容器在 Node 本机**：`container_create/start/exec/logs/stop` 都由该 agent 所在 Node 的 daemon 调本地 Docker；
-- **agent 不直连 daemon**：agent 调 Hub MCP 容器工具 → Hub ToolExecutor → NodeBroker → Node daemon → Docker；
-- **不跨 Node 共享**：Node A 构建的镜像在 Node A 本地，Node B 看不到；v1 不做镜像仓库/分发；
-- **挂载路径只用 Node 本地路径**：agent workspace / Node 目录；Hub 路径不进入 Docker mount；
-- **没有 Docker 的 Node**：`node.hello` 能力上报 `docker: unavailable`，容器工具返回 `CONTAINER_UNAVAILABLE`。
-
-```mermaid
-sequenceDiagram
-  participant A as agent runtime（Node 上）
-  participant H as Hub MCP tool
-  participant BR as NodeBroker
-  participant N as ag-node
-  participant D as Node Docker
-  A->>H: image_build / container_create / container_exec
-  H->>BR: route by agent.nodeId
-  BR->>N: WSS tool command
-  N->>D: docker build / create / exec
-  D-->>N: id/status/output
-  N-->>BR: tool result / event
-  BR-->>H: result
-  H-->>A: MCP result（imageId/containerId/execId）
-```
-
-### 16.2 各工具
-
-| 工具 | 执行位置 | 说明 |
-|---|---|---|
-| `image_build` | Node Docker | 从 agent workspace 内 Dockerfile/context 构建；Hub 记 imageId/status；返回后镜像只在 Node 本地 |
-| `image_list` | Node Docker | 查询当前 Node 的镜像；Hub 记录只做索引/审计 |
-| `image_remove` | Node Docker | 删除 Node 本地镜像 |
-| `container_create` | Node Docker | 基于该 Node 的 image/tag；mount 只允许 Node 本地路径 |
-| `container_start/stop/remove` | Node Docker | 作用于 Node 上 containerId |
-| `container_exec` | Node Docker | async；在 Node 容器内执行；结果仍用 `container_logs` 查 |
-| `container_logs` | Node Docker | 读 Node 容器日志/exec 输出 |
-
-### 16.3 失败与离线
-
-- Node 离线：sync 工具返回 `NODE_OFFLINE`；async 记录标 `unknown`，容器可能仍在 Node 上运行；
-- Node 重启：Docker 容器可能仍在；daemon 按 dockerId 重新挂接，`container_list` 以 Docker 实际状态为准；无法挂接标 `unknown`；
-- Hub 重启：从 DB 恢复记录；Node 重连后 reconcile；
-- v1 不做容器自动迁移/镜像同步。
-
-### 16.4 当前 as-built
-
-当前容器工具仍由 Hub 本机 Docker 执行（`internal/app` + `dockerRunner`），未按 Node 路由；M6.3 完成 runtime 迁移时一起改为 Node daemon 执行，Hub 只保留记录与工具入口。
-
-## 17. 待办
+## 16. 待办
 
 - 协议帧/错误码最终评审（Stage4 M6.3 进入条件）；
 - Node workspace root/session 清理策略；

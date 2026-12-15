@@ -31,6 +31,8 @@
 
 Stage 4 = 实现 + boss 代码 review。review 导航见 [`review/README.md`](review/README.md)：项目结构/文件覆盖索引、工程架构（含设计 vs 实现偏差）、构建与交付、共享底座、9 个业务域、9 条运行流程、文档与测试覆盖。Skills v2 实现追加于 2026-12-12（DB v4/HTTP/MCP/UI/E2E）。
 
+> **2026-12-15 CR-002**：容器/镜像/exec 能力移出 v1，转入 Stage Extra；下面 as-built 中涉及容器工具/UI/测试的内容是历史实现，需在 M6 清理，不属于 v1。
+
 ## 进程模型变更（2026-12-09，v0.3；2026-12-14 M6 目标为 hub + node + agent）
 
 - 取消 adapter 子进程与 `agent-groups adapter` 子命令；进程只剩两类：**hub 进程 + agent 进程**（dsh / codex / claude / pi 本体）。

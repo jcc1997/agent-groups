@@ -4,7 +4,8 @@
 
 | CR | 变更 | 状态 |
 |---|---|---|
-| [CR-001](CR-001-distributed-execution.md) | Hub–Node 分布式执行 / 异地部署 | 方案已确认，待 Stage1 验收 + Stage2 S4/S5 + Stage3 D8 评审 |
+| [CR-001](CR-001-distributed-execution.md) | Hub–Node 分布式执行 / 异地部署 | 方案已确认，Stage2/3 完成；Stage4 M6 进行中 |
+| [CR-002](CR-002-container-deferred.md) | 容器/镜像能力移出 v1，转入 Stage Extra | 已决定，文档执行中；代码清理待 Stage4 |
 
 流程：
 

@@ -14,6 +14,7 @@
 | 3 | 技术方案与工程架构设计 | 🔁 **2026-12-15**：D8 设计完成，待 boss 确认（D1–D7 已确认；S4/S5 通过） | `docs/stage3/` |
 | 4 | 按里程碑重建 | 🔧 **M0–M5 完成（2026-12-10/12）+ Skills v2 + 提示词 4 层；M6 分布式执行进行中（2026-12-15，Node 管理/自动本机 node/WSS/Broker 通道已落）**；M0–M5 E2E 22 用例绿 | 代码仓库根目录（`cmd/` `internal/` `web/` …） |
 | 5 | v1 发布与持续交付 | 目标已确认（2026-12-14）；依赖 Stage4 M6；含文档重建/远程部署/自举迭代 | `docs/stage5/` |
+| Extra | 延后能力（不属于 v1） | 容器/镜像/exec 已移出 v1；能力插件系统研究 | `docs/stage-extra/` |
 
 ## 当前 Handoff（Stage 4 → Stage 5）
 
@@ -80,6 +81,10 @@
 - 2026-12-09：**进程边界修订（v0.3）**：取消 adapter 子进程/子命令，进程统一为 hub + agent 两类；driver 改为 hub 内 goroutine（D2 v0.3 §1.1.1、ADR-0003 修订）；单测/E2E E1–E10 重跑全绿。
 - 2026-12-09：**M4–M5 完成 + Stage 4 完成**：项目/需求/任务/知识库/白板/容器工具与前端页面、会议、自动 git、tmp 输出策略、SPA 内嵌单二进制；E2E E1–E10 全绿 = ready to use。
 - 2026-12-09：**M1–M3 完成**：agents/rooms/delivery/SSE + MCP 工具面（whoami/room_read/room_say/no_reply/notice_*/acceptance_submit/work 工具）、审批/知会/验收卡与裁决、通知 inbox、Vue 前端（setup/直聊/验收/设置）；runtime manager + DSH 控制面（真实 DSH + plugins/dsh + HTTP MCP 验证通过）+ codex/claude/pi adapter；E2E E1/E2/E4/E5 绿。
+
+### 决策日志（Stage Extra）
+
+- 2026-12-15：**容器/镜像/exec 能力移出 v1**（CR-002）；转入 Stage Extra。原因：能力增强而非核心闭环、场景未验证、可独立上线、可能需要 AG 级插件系统。未来方向：Hub 作为 OCI 镜像源 + Node/外部部署，可选 AG 托管部署；本期不实现。当前 as-built 容器代码需在 M6 清理。
 
 ### 不要做什么
 

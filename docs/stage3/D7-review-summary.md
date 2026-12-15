@@ -1,5 +1,9 @@
 # D7 汇总评审材料
 
+
+> **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录，待 Stage4 清理。
+
+
 - 版本：v1.0（D8 增量评审材料，2026-12-15）
 - 日期：2026-12-15
 - 用途：把 D1–D8 收敛成一页式评审材料——文档地图、系统组成、领域图、关键流程、决议快照、Stage 4 施工映射、风险与待确认项
@@ -10,7 +14,7 @@
 | 文档 | 内容 | 状态 |
 |---|---|---|
 | `docs/stage2/decisions/ADR-0001~0011` | 语言/形态、4 runtime、传输、存储、观测、桌面端、安装、权限、成本、数据目录、Hub–Node | 已定（2026-12-15） |
-| `docs/stage3/D1-architecture-overview.md` | 仓库布局、10 个领域 + 关系图、依赖规则、进程模型、数据流 | 已确认 |
+| `docs/stage3/D1-architecture-overview.md` | 仓库布局、9 个领域 + 关系图、依赖规则、进程模型、数据流 | 已确认 |
 | `docs/stage3/D2-runtime-adapters.md` | RuntimePort、adapter 契约、manager、DSH/Codex/Claude/Pi | 已确认 |
 | `docs/stage3/D3-tools-api-contracts.md` | 共享 MCP、51 个工具（sync/async）、消息卡、boss HTTP/SSE、错误码、配置 | 已通过（12-08） |
 | `docs/stage3/D4-storage-autogit.md` | 数据目录、SQLite 27 表 + FTS5、迁移、自动 git、config.toml | 已通过（12-08） |
@@ -69,7 +73,7 @@ graph LR
 
 ## 3. 领域划分与关系
 
-10 个业务领域：**work**（项目/需求/任务）、**rooms**（房间/消息）、**delivery**（订阅/投递/通知）、**todos**（待办/会议/验收）、**agents**、**nodes**（执行节点/token/能力/状态）、**containers**（镜像/容器/exec）、**knowledge**、**whiteboard**、**system**；`platform` 为共享底座。
+9 个业务领域：**work**（项目/需求/任务）、**rooms**（房间/消息）、**delivery**（订阅/投递/通知）、**todos**（待办/会议/验收）、**agents**、**nodes**（执行节点/token/能力/状态）、**knowledge**、**whiteboard**、**system**；`platform` 为共享底座。
 
 ```mermaid
 graph LR
@@ -82,7 +86,6 @@ graph LR
   WB["whiteboard"]
   SYS["system"]
   NODES["nodes"]
-  CONT["containers"]
 
   ROOMS -->|"消息投递（MessagePosted）"| DELIV
   ROOMS -->|"卡片消息：审批 / 知会 / 验收"| TODOS
@@ -95,8 +98,6 @@ graph LR
   AGENTS -->|"放置：node_id"| NODES
   NODES -->|"能力 / 在线状态"| AGENTS
   NODES -->|"离线：投递排队"| DELIV
-  AGENTS -->|"容器 / 镜像工具"| CONT
-  CONT -->|"执行：Node Docker"| NODES
   WORK -->|"需求：白板"| WB
   WORK -->|"需求：验收 / 会议房间"| ROOMS
   WORK -->|"项目：知识库"| KB
@@ -202,7 +203,7 @@ sequenceDiagram
 |---|---|
 | 语言/形态（ADR-0001/0006/0007） | Go 单二进制；浏览器 UI；不做桌面壳；安装脚本；无自动更新 |
 | runtime（ADR-0002/0003/0011） | DSH / Codex / Claude Code / Pi 4 种；统一 driver 帧契约（followup/steer/resume/cancel 硬要求）；**目标为 hub + ag-node + agent**：runtime manager 在 Node，Hub 经 WSS Broker 下发；当前 M6.1/M6.2 仍在 Hub |
-| 工具面（D3） | 51 个工具；只有 `image_build` / `container_exec` 是 async（领域句柄，无 job 概念）；无 artifact/repo/bash 工具；大输出落 agent cwd 下 tmp 目录，agent 用原生工具读 |
+| 工具面（D3） | 容器/镜像工具族已移出 v1（stage-extra）；无 artifact/repo/bash 工具；大输出落 agent cwd 下 tmp 目录，agent 用原生工具读 |
 | 消息与卡片（D3） | `room_say` 支持批量 + 线程；审批/知会/验收都是消息卡；裁决 = boss 的 `decision` 消息；无 approvalId/状态机 |
 | 通知（D3） | agent inbox（`notice_list/read`）保留；不占房间 seq/水位，delivery 合并推送 |
 | 存储（ADR-0004/D4） | SQLite 27 张普通表 + FTS5；`config.toml` 为配置唯一真源；知识库/白板内容真源是 markdown（不进 DB）；自动 git 只版本化文件型数据（ADR-0010） |
@@ -238,7 +239,7 @@ sequenceDiagram
 | **WS1 工程底座** | Go 工程骨架、SQLite 迁移、config.toml、认证、HTTP/SSE、MCP endpoint 骨架、ToolExecutor 骨架 | — |
 | **WS2 runtime** | DSH 插件控制面 + hub 直连 → Codex → Claude → Pi；adapter manager、崩溃恢复 | WS1 |
 | **WS3 协作核心** | rooms/messages/delivery（窗口、闸门、epoch）、卡片（审批/知会/裁决）、notices | WS1 |
-| **WS4 业务工具** | work/tasks、acceptance、knowledge（FTS）、whiteboard、容器工具、权限 | WS3 |
+| **WS4 业务工具** | work/tasks、acceptance、knowledge（FTS）、whiteboard、权限 | WS3 |
 | **WS5 前端** | M1 引导/设置 → M2 直聊+卡片 → M3 验收 → M4 项目/知识库/白板 → M5 会议 | WS1/WS3 |
 | **WS6 运维** | autogit、obs（trace/日志/turn 记录）、打包/安装脚本 | WS1 |
 | **WS7 质量** | 单元测试、E2E（Playwright）、PR/main 门禁 | 全程 |
@@ -252,7 +253,7 @@ sequenceDiagram
 | M1 | 引导/设置 + DSH 路径首条真实回合（创建 leader → 直聊收发） | 真机 DSH 手工验证 + PR 绿 |
 | M2 | 直聊 + 审批/知会卡 + 通知 inbox | E2E E1–E4 绿 |
 | M3 | 验收闭环（验收房间、通过/打回、需求关闭、停 niuma、写记忆） | E2E E5 绿 |
-| M4 | 项目/需求/任务/知识库/白板/容器工具；Codex/Claude/Pi adapter 完成 | E2E E6–E9 绿 + 4 runtime 手工 smoke |
+| M4 | 项目/需求/任务/知识库/白板；Codex/Claude/Pi adapter 完成 | E2E E6–E9 绿 + 4 runtime 手工 smoke |
 | M5 | 会议 + 细节收尾 | E2E E10 绿 + boss 手工走查全部闭环 = ready to use |
 | M6 | Hub–Node 分布式执行（Node 管理/WSS/Broker/placement/sleep/replay） | M6 flow 验收 + Stage5 前置 |
 
@@ -281,7 +282,6 @@ sequenceDiagram
 ## 10. 待 boss 确认 / 输入
 
 1. **Stage 4 真机资源**：4 种 runtime 安装 + 各自最便宜模型的 key/可用性（DSH/Codex/Claude/Pi），M1/M4 手工 smoke 需要；
-2. **v1 是否要求本机 docker**：容器工具（9 个）依赖 docker；没装时工具报 `CONTAINER_UNAVAILABLE`、不影响其他功能——是否接受；
 3. **ready to use 的验收方式**：E2E 绿后由 boss 手工走查 M2–M5 的核心闭环，确认即进入 Stage 5；
 4. **发布前事项**（签名账号、分发渠道、升级演练、nightly）确认延后到 Stage 5，不阻塞 Stage 4。
 

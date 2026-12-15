@@ -36,7 +36,7 @@ const sections = [
   { id: 'team', anchor: 'cfg-team', num: '05', label: '团队', title: '团队', desc: 'niuma 的节点默认沿用 leader；skills 由 leader 决定，可随时热更。' },
 ] as const
 
-const tools = ['允许创建 niuma', '工作区操作', '容器操作', '网络访问', '危险操作需审批']
+const tools = ['允许创建 niuma', '工作区操作', '网络访问', '危险操作需审批']
 
 const active = ref<string>('basic')
 const root = ref<HTMLElement | null>(null)

@@ -1,5 +1,9 @@
 # D1 工程架构总览
 
+
+> **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录，待 Stage4 清理。
+
+
 - 版本：v0.5（已确认；含 2026-12-07/08/09 boss review 修订）
 - 日期：2026-12-07
 - 输入：ADR-0001–0010（Stage 2，已定）+ Stage 1 对象模型与流程
@@ -28,9 +32,9 @@ agent-group/                    # 当前仓库根目录（不另起仓库、不�
 │  └─ main.go                  # 入口：hub（默认）/ adapter / version
 ├─ internal/
 │  ├─ app/                     # 应用层：用例编排、跨领域协作、依赖装配
-│  ├─ domain/                  # 10 个业务领域（见第 3 节）
+│  ├─ domain/                  # 9 个业务领域（见第 3 节）
 │  │  ├─ work/ rooms/ delivery/ todos/ agents/
-│  │  ├─ containers/ nodes/ knowledge/ whiteboard/ system/
+│  │  ├─ nodes/ knowledge/ whiteboard/ system/
 │  │  └─ shared/               # 跨领域的领域事件 DTO / 共享类型（最小共享内核）
 │  ├─ platform/                # 共享底座：store / bus / config / obs / security / id / clock
 │  ├─ infra/                   # 端口实现：sqlite、http、mcp、autogit、files、runtime adapters
@@ -61,7 +65,6 @@ agent-group/                    # 当前仓库根目录（不另起仓库、不�
 | **todos** | 待办 / 会议 / 验收 |
 | **agents** | agent 生命周期 / 配置 / 提示词 / skills |
 | **nodes** | 执行节点 / node token / 能力 / 在线状态 |
-| **containers** | 镜像 / 容器 / exec（不含 repo / worktree） |
 | **knowledge** | 知识库 / 记忆 / 上下文注入 |
 | **whiteboard** | 需求级白板 |
 | **system** | 设置 / token / runtime 检测 / 版本 / 自动 git 状态 |
@@ -81,8 +84,6 @@ agent-group/                    # 当前仓库根目录（不另起仓库、不�
 **agents**：管 agent 生命周期、配置、提示词、skills、通用 skill 仓库（2026-12-12 已实现：DB v4 + `internal/app/skills.go`；仓库归本域）。niuma 归属唯一 leader；配置继承顺序 niuma > leader > 平台默认；提示词 4 层（平台介绍 → leader/niuma 通用职责 → 专属 prompt → skills）+ 固定硬规则；roleTemplate 已从提示词/UI 删除（2026-12-14）。**skills 例外：leader 与 niuma 无继承关系，各自独立配置；leader 的已选 skills 由人配置，niuma 由 leader 创建/修改**；生命周期按状态机迁移。
 
 **nodes**：管执行节点身份/token、能力上报、在线状态、node 连接注册；不做 agent 执行，不管理仓库/代码。Node 离线是 agent 启动与 delivery 的闸门；放置关系由 agents 持有 `node_id`。
-
-**containers**：管镜像、容器、exec 的**控制面记录与工具入口**；实际 Docker 执行在 agent 所在 Node，Hub 不存镜像层/容器文件系统。容器端口不冲突。**不含 repo/worktree/代码同步**：AG 不管理代码来源，Node daemon 只管本机 workspace 目录；repo 类操作不暴露工具（agent 用原生 git）。容器/镜像 9 个工具，`image_build` / `container_exec` 是 async。
 
 **knowledge**：管知识库、记忆、上下文注入。boss 记忆有 supersede/evidence；文件写入触发自动 git；注入有 token 预算（curator 负责记忆整理）。
 
@@ -109,7 +110,6 @@ graph LR
   DELIV["delivery<br/>订阅 / 投递 / 通知"]
   AGENTS["agents<br/>agent 生命周期 / 配置"]
   NODES["nodes<br/>执行节点 / token / 能力 / 状态"]
-  CONT["containers<br/>镜像 / 容器 / exec"]
   KB["knowledge<br/>知识库 / 记忆"]
   WB["whiteboard<br/>需求白板"]
   SYS["system<br/>设置 / token / 检测 / 自动 git"]
@@ -124,8 +124,6 @@ graph LR
   AGENTS -->|放置：node_id / 启动校验| NODES
   NODES -->|节点能力 / 在线状态：启动闸门| AGENTS
   NODES -->|节点离线：投递排队 / 恢复 flush| DELIV
-  AGENTS -->|容器 / 镜像工具| CONT
-  CONT -->|执行位置：node_id / Docker| NODES
   AGENTS -->|读写知识库 / 记忆| KB
   WORK -->|需求：白板| WB
   WORK -->|需求：验收 / 会议房间| ROOMS
@@ -156,7 +154,6 @@ graph LR
 | nodes → agents | 节点能力（runtime/model）用于创建过滤；在线/离线影响启动 | app 编排 + 领域事件 |
 | nodes → delivery | 节点离线 → 该 Node 的 agent 投递排队；重连 → flush | 领域事件 / app 编排 |
 | agents → knowledge | `kb_context` 检索注入；`memory_capture` 写记忆；curator 整理记忆 | app 编排 / 文件读写 |
-| agents → containers | 容器/镜像工具：`image_build` / `container_exec` / 日志与状态 | app 编排（工具调用） |
 | work → whiteboard | 需求创建 → 建需求白板；需求关闭 → 白板只读 | app 编排 + 数据引用（`requirement_id`） |
 | work → rooms | 需求 → 验收房间/会议房间（`room.requirement_id`）；房间关闭回写需求状态 | app 编排 + 数据引用 |
 | work → knowledge | 项目 → 知识库目录 / 项目 profile 初始化 | app 编排 |
@@ -432,7 +429,7 @@ sequenceDiagram
 6. **取消通用 job 概念**：工具仍分 sync / async；async 只有 `image_build` / `container_exec`（返回领域句柄，状态用 `image_list` / `container_logs` 查）；没有 job 表 / job_* 工具 / 轮询 / 恢复语义。
 7. **取消 artifact 工具**：大输出写 agent cwd 下 tmp 目录并返回路径，agent 用 runtime 原生文件/bash 工具读。
 8. **审批 / 知会合并进 `room_say`**：回归 Stage 1「审批是直聊时间线里的消息卡」；没有 approvalId/status/list，裁决是 boss 的 `decision` 消息。
-9. **平台不提供 bash / 通用文件 / exec 工具**（由 runtime 自带）；容器/镜像工具族保留（其中 2 个 async）；repo 类工具（tree/log/read/search/diff/merge）**全部移出 v1**，由 agent 原生 git 完成；boss 不看 diff，平台不建 diff 视图。
+9. **平台不提供 bash / 通用文件 / exec 工具**（由 runtime 自带）；容器/镜像工具族已移出 v1（Stage Extra）；repo 类工具（tree/log/read/search/diff/merge）**全部移出 v1**，由 agent 原生 git 完成；boss 不看 diff，平台不建 diff 视图。
 10. `room_say` 支持一次多条消息 + `threadRootId`（`thread_say` 合并）；待办派生自卡片消息（todos 只维护状态与投影），`acceptance_submit` 保留为平台状态操作。
 11. **恢复 agent inbox**：`notices` 通道保留（`notice_list` / `notice_read`）；notice 不占房间 seq/水位，delivery 把 pending 合并成一条推送；delivery 领域新增 `Notice`（通知队列）。
 
@@ -452,7 +449,7 @@ sequenceDiagram
 ## 10. 评审 checklist
 
 - [ ] 仓库布局（当前根目录）是否 OK；
-- [ ] 10 个业务领域的职责/边界是否合理，是否有遗漏（如通知、审计、i18n、PWA 设置等是否需要独立领域）；
+- [ ] 9 个业务领域的职责/边界是否合理，是否有遗漏（如通知、审计、i18n、PWA 设置等是否需要独立领域）；
 - [ ] 依赖规则（零跨领域、app 编排、事件解耦）是否接受；
 - [ ] 进程模型（目标 hub + ag-node + agent；单机默认自动拉起本机 node）是否接受；
 - [ ] 版本/兼容策略是否接受；

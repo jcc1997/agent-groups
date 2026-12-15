@@ -50,6 +50,10 @@ LICENSE / NOTICE / SECURITY.md
 - 旧文档在 git 历史中可追溯，不做归档目录；
 - v1 tag 之后仓库主线只保留新文档。
 
+## 1.4 v1 范围外
+
+- 容器 / 镜像 / exec 能力 **不属于 v1**，已转入 [Stage Extra](../stage-extra/README.md)；v1 新文档不包含该能力。
+
 ## 2. 发布与部署
 
 - 远程主机：`43.153.79.19`（SSH config `cloud`）；

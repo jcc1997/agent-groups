@@ -1,5 +1,9 @@
 # D3 工具面与接口契约
 
+
+> **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录，待 Stage4 清理。
+
+
 - 版本：v0.5（已通过 boss review，2026-12-08）
 - 日期：2026-12-07
 - 输入：D1/D2；ADR-0002/0008；Stage 1 产品定义（审批/知会是直聊里的消息卡）；MVP 工具面仅作能力对照
@@ -670,50 +674,3 @@ Authorization: Bearer <node token>
 - start 前校验 Node online/runtime；Node 离线 → `NODE_OFFLINE`；
 - wake 超时 → `WAKE_TIMEOUT`；agent 未运行 → `AGENT_NOT_RUNNING`；
 - `/meta` 不再代表全局机器能力；runtime/model 由选中 Node 能力决定。
-
-
-## 13. D8 容器/镜像工具执行契约（2026-12-15）
-
-### 13.1 路由
-
-- 工具调用仍由 agent 发到 Hub MCP；
-- Hub `ToolExecutor` 根据 `agent.nodeId` 经 NodeBroker 发到对应 ag-node；
-- ag-node 调本机 Docker，返回 `imageId/containerId/execId/status/output`；
-- agent 不能把工具路由到其他 Node；跨 Node 镜像/容器不可见。
-
-### 13.2 输入变化
-
-`image_build`：
-
-```json
-{
-  "projectId": "proj_x",
-  "tag": "app:dev",
-  "dockerfile": "Dockerfile",
-  "context": ".",
-  "clientRequestId": "uuid"
-}
-```
-
-- `context` / `dockerfile` 相对 **agent workspace**（Node 本地），不是 Hub 路径；
-- `ref`（项目仓库分支）删除：AG 不再管理 repo/worktree；
-- 返回 `imageId`；镜像只存在该 Node 的 Docker daemon。
-
-`container_create` / `container_exec` / `container_logs`：
-
-- `imageId` / `containerId` 是 Node 作用域；Hub 记录带 `nodeId`；
-- mount 只能使用 Node 本地路径；
-- Node 离线时 sync 工具返回 `NODE_OFFLINE`；async 结果标 `unknown`/待 Node 恢复；
-- 无 Docker 的 Node 返回 `CONTAINER_UNAVAILABLE`。
-
-### 13.3 Hub 记录
-
-Hub 的 `images/containers/container_execs` 表保留，但只存控制面记录：
-
-- `node_id`、`docker_id`（构建/容器/exec）、`image_ref/tag`、`status`、`agent_id/project_id`；
-- 不存镜像层/容器文件系统；
-- `image_list/container_list` 以 Node Docker 实际状态为准，Hub 记录用于审计与离线展示。
-
-### 13.4 当前 as-built
-
-当前 Hub 本机 Docker 执行；M6.3 迁移为 Node daemon 执行，Hub 只保留 ToolExecutor/Broker/记录。

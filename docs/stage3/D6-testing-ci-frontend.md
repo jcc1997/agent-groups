@@ -1,5 +1,9 @@
 # D6 测试、CI 与前端工程方案
 
+
+> **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录，待 Stage4 清理。
+
+
 - 版本：v0.7（D8 分布式 flow 测试补充，2026-12-14；不改原 Stage4 UI 门禁）
 - 日期：2026-12-09
 - 输入：D1–D5；Stage 1 页面/交互规范；Stage 2 S2 真机矩阵
@@ -232,7 +236,6 @@ D8 新增第三类测试：**分布式 flow 测试（headless，多进程/多机
 - 待补：headless flow harness（start/deliver/stop、sleep/resume、restart replay）；
 - 远程 Linux Node 通过 `ssh cloud`（43.153.79.19），使用临时目录/端口，不碰现有 Multica；
 - 覆盖：Node join/心跳/能力/撤销、放置/default/locked、start/deliver/stop、idle sleep/resume、Node 重启 backlog/ack 丢失、Hub 重启、离线排队、Hub-only 协作、代码边界；
-- 容器/镜像：在 Node Docker 执行、Hub 只查记录、Node 离线 `NODE_OFFLINE`、无 Docker `CONTAINER_UNAVAILABLE`；
 - 详细矩阵与命令：[D8](D8-hub-node-execution.md)、[Stage4 M6](../stage4/M6-distributed-execution.md)。
 
 门禁：

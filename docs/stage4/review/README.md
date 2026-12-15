@@ -1,3 +1,5 @@
+> 2026-12-15 CR-002：容器/镜像/exec 能力已移出 v1，转 Stage Extra；review 中容器相关 as-built 为历史记录，需随 M6 清理。
+
 > 2026-12-14：Stage 4 新增 M6 分布式执行，以下 review 材料仍是 M0–M5 as-built；M6 完成后补 `flows/40–45` 与 `domains/nodes.md`。
 
 # Stage 4 代码 Review 材料（索引）

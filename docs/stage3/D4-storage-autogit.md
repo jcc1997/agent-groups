@@ -1,5 +1,9 @@
 # D4 存储与自动 git
 
+
+> **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录，待 Stage4 清理。
+
+
 - 版本：v0.6（已通过 boss review，2026-12-08）
 - 日期：2026-12-07
 - 输入：D1/D2/D3；ADR-0004（SQLite）、ADR-0010（自动 git、不做备份）
@@ -601,10 +605,3 @@ ALTER TABLE agents ADD COLUMN node_id TEXT;  -- 当前 nullable；M6.3 对新 ag
 - `deliveries` 增加 per-agent `seq`、`status`（pending/dispatched/applied/failed）、`attempts/lastError`；
 - Node 本地持久化 `lastAppliedSeq` + runtime session id；Hub `agents.session_id` 只是投影/恢复指针；
 - Node 重启后按 `lastAppliedSeq` replay，不依赖 Hub transcript。
-
-### 8.3 容器/镜像记录（M6.3）
-
-- `images/containers/container_execs` 保留，增加 `node_id`、`docker_id`（或 `docker_ref`）；
-- Hub 只存控制面记录，不存镜像层/容器文件系统；
-- 镜像/容器 ID 是 Node 作用域；相同 tag 在不同 Node 视为不同镜像；
-- `image_list/container_list` 以 Node Docker 实际状态为准，Hub 记录用于审计和离线展示。
