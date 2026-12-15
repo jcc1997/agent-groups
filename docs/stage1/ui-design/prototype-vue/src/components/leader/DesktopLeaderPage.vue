@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import type { ComposerToken, Leader, Message, RoomKind, Route, Secretary, ThreadReply } from '../../types'
 import { acceptance } from '../../data'
+import { consumeListFocusPending } from '../../lib/listFocusIntent'
 import { useLeaderRoom } from '../../composables/useLeaderRoom'
 import { leaderPresence, roomLabel } from '../../lib/leader'
 import { routePath } from '../../router'
@@ -99,6 +100,10 @@ watch(() => props.route, (next) => {
 })
 
 onMounted(() => {
+  if (consumeListFocusPending()) {
+    paneMode.value = 'narrow'
+    return
+  }
   if (props.route.name === 'leader' || props.route.name === 'leader-config') paneMode.value = 'open'
 })
 

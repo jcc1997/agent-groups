@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import type { ComposerPayload, Leader, Secretary, Route } from '../../types'
 import { routePath } from '../../router'
+import { markListFocusPending } from '../../lib/listFocusIntent'
 import BossRoom from '../BossRoom.vue'
 import Button from '../ui/Button.vue'
 import CreateDialog from '../ui/CreateDialog.vue'
@@ -46,6 +47,7 @@ function focusRoom() {
 }
 
 function selectLeader(leader: Leader) {
+  markListFocusPending()
   props.onNavigate(routePath({ name: 'leader', leaderId: leader.id, room: 'direct' }))
 }
 function selectSecretary() {

@@ -80,6 +80,7 @@
 ```
 
 - 桌面复用 Leader 页的 master-detail 壳：左列 = 秘书 tab + leader 列表；右侧 = 老板房。
+- 点击左列 leader 行切到该 leader 的 Leader 房间，但保持列表展开（右侧窄栏）；点击右侧房间后右侧才展开；初始进入老板房时右侧展开。
 - 右侧整列属于老板房，不出现「Leader 房间 / 验收 / 会议」等房间 tab（秘书没有 leader 房间 tab）。
 - 移动端：Leader 列表顶部点击秘书 tab → 老板房详情页（隐藏底部 tab，顶部返回 Leader 列表）；**不再显示房间内身份头**，由 contextbar 承载头像 / 名称与 `Secretary · 随行`（详见 §4.2）。
 

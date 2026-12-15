@@ -65,6 +65,7 @@
 ## 4. 选中与状态语言
 
 - **选中 / active = 条目外部左侧 gap indicator**：2px 铜色短竖线，位于条目内容左边界之外的 gap 中；可叠加浅底与字重 / 文字变深。适用于导航、Leader 列表、设置目录等「列表中选中一项」。
+- **Split focus**：点击/键盘 focus 左侧列表 → 列表展开、右侧窄栏；点击/focus 右侧房间 → 右侧展开；点击 leader 行不直接打开右侧（从老板房左侧点 leader 切到其房间时仍保持列表展开，点右侧才展开）。不用双击。
 - **禁止**在条目内部用 `border-left`、inset 左侧阴影、左侧色条表示选中、状态或强调；卡片 / 消息 / 线程 / 引用块同理。结构性分隔只能是中性 1px hairline。
 - Tab / segmented 用底部下划线或选中底色（Tab 语义），不套 gap indicator。
 - **hover** 只做轻量底色（`--sheet-2`）或文字变深，不出现 gap indicator；selected 才出现 indicator 并保持；focus-visible 用铜色 ring。可键盘操作的选中项带 `aria-current` / `aria-selected`。
