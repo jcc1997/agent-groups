@@ -21,7 +21,7 @@
 - ✅ HTTP heartbeat、能力上报（本机 CLI 检测）；
 - ✅ 节点撤销/重命名/能力 API；
 - ✅ 设置 → 执行节点 UI（列表/状态/添加节点/join 命令/重命名/撤销/刷新/轮询）；
-- ✅ Setup 05 当前设备接入节点：**默认自动拉起本机 node 子进程**，无需手动命令；失败时显示 token/命令兜底；下方可跳过；06 leader，07 项目；
+- ✅ Setup 05 当前设备接入节点：**默认自动拉起本机 node 子进程**，无需手动命令；节点默认名取设备名（macOS ComputerName / Linux hostname / Windows COMPUTERNAME，`AG_NODE_NAME` 可覆盖）；失败时显示 token/命令兜底；下方可跳过；06 leader，07 项目；
 - ✅ `ag node join/run/status`，node.json 0600，workspace root；
 - ⬜ WSS 帧/心跳/版本协商（当前 heartbeat 暂走 HTTP，WSS 待接）；
 - ⬜ 断线重连/节点快照。

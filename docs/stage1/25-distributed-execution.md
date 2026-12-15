@@ -118,7 +118,7 @@ Node 本地的 working directory 由 Node daemon 管理，Hub 不读取、不展
 ## 7. Setup 变化
 
 - setup 增加为 7 步：
-  - 05「把当前设备接入为执行节点」：**单机默认自动拉起本机 node 进程并等待心跳**，用户不需要手敲命令；自动启动失败时才显示一次性 token + join 命令作为兜底；
+  - 05「把当前设备接入为执行节点」：**单机默认自动拉起本机 node 进程并等待心跳**，用户不需要手敲命令；节点默认名取设备名（macOS ComputerName / Linux hostname / Windows COMPUTERNAME，`AG_NODE_NAME` 可覆盖）；自动启动失败时才显示一次性 token + join 命令作为兜底；
   - 06 runtime 检测 + 创建首个 leader：runtime 来自节点能力；
   - 07 创建首个项目；
   - 05 仍然提供「跳过节点接入」。
