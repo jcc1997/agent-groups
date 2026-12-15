@@ -15,6 +15,7 @@ const props = defineProps<{
   chatOpen: boolean
   onChatOpenChange: (value: boolean) => void
   tokenSources?: ComposerTokenSource[]
+  readonly?: boolean
 }>()
 </script>
 
@@ -22,7 +23,7 @@ const props = defineProps<{
   <div class="meeting-medium" :class="{ 'chat-open': chatOpen }">
     <BoardContent :page-id="props.pageId" :on-page-change="props.onPageChange" />
 
-    <div class="medium-panel" :class="{ 'is-open': props.chatOpen }" @focusin="props.onChatOpenChange(true)" @click="props.onChatOpenChange(true)">
+    <div v-if="!props.readonly" class="medium-panel" :class="{ 'is-open': props.chatOpen }" @focusin="props.onChatOpenChange(true)" @click="props.onChatOpenChange(true)">
       <div v-if="props.chatOpen" class="medium-chat-body" aria-live="polite">
         <MessageList :messages="props.messages" />
       </div>

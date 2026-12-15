@@ -1,3 +1,5 @@
+> **历史记录（2026-12-15）**：本文件是 CR-003 前（Vue 3.6 Vapor / 6 步引导 / 会议在 leader 房间）的验收记录，已过时。当前原型见 [`../13-prototype.md`](../13-prototype.md) 与 [`../ui-design/prototype-vue/README.md`](../ui-design/prototype-vue/README.md)。
+
 # Vue 原型验收说明（v0.6）
 
 - 原型：`docs/stage1/ui-design/prototype-vue/`

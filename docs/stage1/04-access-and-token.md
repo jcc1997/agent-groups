@@ -41,6 +41,7 @@
 - 默认只监听 `127.0.0.1`；
 - 服务器模式由用户自行配置 HTTPS/反代/访问控制；
 - token 等价于完整访问权限，产品不做细粒度权限；
+- **SECRETARY 不是访问凭证**：它是平台内 `role=secretary` 的一等 agent，使用自己的身份行动，不持有、不冒用 boss token；其写操作审计 `actor=secretary`、`delegatedBy=boss`，消息标记 secretary（见 [26-secretary-role.md](26-secretary-role.md) §3）；
 - 不记录完整 token 到日志/运行记录；
 - 刷新 token 后旧链接立即失效。
 

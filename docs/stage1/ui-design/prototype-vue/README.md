@@ -1,8 +1,9 @@
-# Agent Groups 原型（Vue 3.6 Vapor + TS + Vite）
+# Agent Groups 原型（Vue 3.5 + TS + Vite）
 
-- 状态：新原型骨架，替代直接手写单文件 HTML 的迭代方式
-- 技术：Vue 3.6.0-rc.17 Vapor、TypeScript、Vite 7
-- 目的：用框架结构化表达信息架构，不再靠多层 `if` 和临时状态
+- 状态：**CR-003 SECRETARY / site / 全局会议原型**（2026-12-15 重新打开 Stage 1 后更新）
+- 技术：Vue 3.5、TypeScript、Vite 7 —— 与最终前端 `web/` 同栈，不再使用 Vue 3.6 Vapor
+- 性质：纯前端 mock，无后端、无真实 agent；**组件、样式、tokens、types、site 计算逻辑按“可直接复制进 web”的标准编写**
+- 视觉：Layer 2 [`../visual-system.md`](../visual-system.md)；通用方法见 [`../ui-framework.md`](../ui-framework.md)
 
 ## 运行
 
@@ -10,66 +11,106 @@
 cd docs/stage1/ui-design/prototype-vue
 npm install
 npm run dev
+# 默认 http://127.0.0.1:5174/
 ```
 
-默认 `http://127.0.0.1:5174/`。
+- 演示 token：`demo-token`（URL 可带 `?token=demo-token`）；
+- 首次进入出现 8 步引导（第 06 步必选创建秘书，无跳过）；深链验收可用 `?token=demo-token&onboarded=1#/...`；
+- 数据在内存里，刷新即重置；
+- 质量检查：`npm run check`（spacing audit + vue-tsc + vite build）；
+- 验收截图：`visual-diff/cr003/`（桌面 + 手机，12 张）。
 
 ## 路由
 
 ```
-#/leaders
-#/leaders/:leaderId/direct
-#/leaders/:leaderId/meeting/board
-#/leaders/:leaderId/meeting/chat
-#/leaders/:leaderId/acceptance
-#/leaders/:leaderId/config
+#/leaders                                  Leader 根（含秘书入口 + 列表）
+#/leaders/:leaderId/direct                 Leader 房间（boss + leader + secretary）
+#/leaders/:leaderId/acceptance             验收房间
+#/leaders/:leaderId/config                 Leader 配置
+#/secretary                                boss room（Secretary 全局入口）
+#/meetings                                 全局会议列表
+#/meetings/:meetingId                      会议房间（白板 + 讨论 / 仅讨论）
+#/meetings/:meetingId/chat                 mobile 会议讨论子视图
 #/projects
 #/projects/:projectId
 #/projects/:projectId/settings
-#/settings/:section
+#/projects/:projectId/knowledge/:fileId
+#/projects/:projectId/requirement/:requirementId
+#/settings/:section                        access/runtime/agents/secretary/nodes/prompts/skills/...
 ```
+
+## 与最终代码的关系（可直接复制）
+
+- 同栈：Vue 3.5 SFC + TypeScript + Vite；不再依赖 Vapor；
+- `src/styles/` 与 `web/src/styles/` 共用同一套 tokens（`tokens.css` 完全一致）与组件 CSS；
+- `src/components/` 是生产级 Vue SFC：props/回调数据契约、状态分支、空/载入/错误、移动端断点完整；
+- `src/lib/sites.ts` 的 `currentRoomId = site`、`siteLabel`、`buildSiteEntries` 是纯函数，可直接进 `web/src/lib/`；
+- `src/types.ts` 的 `Secretary / Meeting / MeetingRequestCard / SiteEntry` 是后端接入时应落到 API/store 的契约；
+- `src/data.ts` + `App.vue` 的 mock state 是原型唯一“不可直接复制”的部分，替换为 `web/src/api/*` + Pinia store 即可；
+- 路由仍用 hash 适配层（`src/router.ts`）便于静态 demo；移植到 web 时替换成 vue-router 的等价 path 即可，组件只依赖 `route` + `onNavigate`，不耦合 hash；
+- 未复制任何 mock 数据到 `web/`；本轮不改生产前端。
 
 ## 信息架构
 
 ```
 AppShell
-├─ GlobalNav（Leader / 项目 / 设置）
+├─ AppTopbar（site: 当前 site → 在场面板；搜索 Cmd+K；主题；设置）
+├─ GlobalNav（Leader / 会议 / 项目 / 设置）
 └─ Page
    ├─ LeaderPage
-   │  ├─ LeaderIndex
-   │  └─ LeaderWorkspace
-   │     ├─ RoomTabs（直聊 / 会议 / 验收）
-   │     ├─ DirectRoom（审批/知会是消息卡）
-   │     ├─ MeetingRoom → BoardWorkspace（白板在会议内容里）
-   │     ├─ AcceptanceRoom
-   │     └─ LeaderConfig（替换聊天窗口）
+   │  ├─ LeaderIndex（秘书 pinned 第一 + leaders）
+   │  ├─ LeaderWorkspace（Leader 房间 / 验收 / Leader 配置）
+   │  └─ SecretaryPage（boss room，秘书 tab）
+   ├─ MeetingsPage（待确认 meeting request + 进行中 / 已结束）
+   ├─ MeetingRoomPage（会议成员、site、结束会议、白板/讨论或仅讨论）
    ├─ ProjectPage
-   │  ├─ ProjectList
-   │  └─ ProjectWorkspace / ProjectSettings
-   └─ SettingsPage（左侧目录 + 右侧内容）
+   └─ SettingsPage
+      ├─ SECRETARY section（runtime / model / provider / system prompt / skills / status / site）
+      └─ Other sections
 ```
 
 核心约束：
 
-- 进入会议只替换 Leader workspace 的 room 内容，不替换 Leader 页/leader 列表；
-- 白板是会议内容，不是 App 级页面；
-- Leader 配置、项目设置是父级下的子页面；
-- 配置/设置统一「左侧目录 + 右侧内容」；
-- 没有全局通知按钮、通知中心、免打扰、诊断模块；
-- 移动端底部只保留 APP 全局 tabbar（Leader/项目/设置）；白板/讨论是会议内容顶部的小切换，不再叠第二层底部导航。
+- 一个 agent 同一时间只在一个 room；`site = currentRoomId`；
+- 打开页面/切换 tab/Cmd+K **不切 site**；只有实际发消息、强制召回、会议进出场、显式 `room_enter` 会切；
+- currentRoom 只决定实时投递；其他 room 是 backlog，成员可读可发言，不改变 site；
+- 每个角色 site 可在顶部 `site:` / 在场面板中看到；
+- Leader 页面不再有会议 tab；会议升级为全局会议空间（多 leader 同会）；
+- 秘书在 Leader 列表最前面；`Cmd+K` 仍是全局搜索；
+- onboarding=8 步：01–04 介绍、05 节点、06 必选创建秘书、07 可选 leader、08 可选项目。
 
 ## 当前覆盖
 
-- App shell / 左侧导航 / 顶栏（无通知按钮）；
-- Leader 列表、选中收起、返回；
-- 直聊消息、审批卡、知会卡；
-- 会议内容：多页白板、页切换、桌面讨论、手机白板/讨论 tab；
-- Leader 配置：左侧目录 + 表单/提示词/Skills（从统一仓库选择，已选集合按 leader 独立）/工具/团队（创建/配置 niuma、skills 热更）；
-- 项目页：需求、任务只读、项目设置子页；
-- 设置页：访问 / 运行时 / Agents / **Skills 仓库（列表+搜索+详情编辑）** / 外观 / 数据 / 关于。
+| 页面 / 流程 | 原型可做什么 |
+|---|---|
+| 访问 gate | `?token=demo-token` 进入；输入 token 进入 |
+| 8 步引导 | 介绍 → 接入节点 → 必选创建秘书（runtime/model/prompt/secretary-duty）→ 可选 leader → 可选项目；第 06 步不能跳过 |
+| Leader 列表 | 秘书 pinned 第一（未读、site）；leaders；创建 leader；site 标签 |
+| Leader 房间 | 聊天、审批卡、会议请求卡、@Secretary、图片/thread/tokens；发消息切 site；不再有会议 tab |
+| 会议请求 | leader 发起（列参会人）→ boss 确认 → 创建会议、全员入场、自动跳转；暂不开 |
+| 全局会议 | 待确认请求、进行中/已结束列表、多 leader 参与者、关联项目、点击进入 |
+| 会议房间 | 成员/站点、结束会议确认、关闭后只读 & 历史可查；关联需求=白板+讨论；无关联需求=仅讨论；@Secretary；结束前后站恢复 |
+| 秘书 | Leader 列表秘书入口 → boss room；未读；快捷指令；回复；可按 idle/进度/会议/删除等语境回复；打开不切 site，发消息切 boss room |
+| 在场 site 面板 | 所有角色（boss/secretary/leader/niuma）当前 site；顶部 site 按钮；Escape/遮罩关闭 |
+| 验收房间 | 保留：验收卡、通过/打回、thread、@Secretary |
+| Leader 配置 | 基础 / 提示词 / Skills / 工具与权限 / 团队；不改本轮 |
+| 设置 | 新增 SECRETARY section：runtime/model/provider/system prompt/skills/status/site/reset；其余既有 section |
+| 项目 / 知识库 / 白板 | 需求树、任务、知识库、白板（既有）；不新增 mock 文件系统 UI |
 
 ## 非目标
 
-- 不是最终工程代码；
-- 暂不接真实 API、agent、SSE；
-- 视觉细节会继续从 `visual-system.md` 迁移。
+- 不接真实 API / agent / SSE / SQLite；不实现真实文件目录写入；
+- 不实现真实会议纪要生成；只展示 prompt/skill workflow 应有的状态；
+- 不实现多标签页 presence 同步；
+- 既有产品模块（项目、白板内容编辑、Skills 编辑器）沿用，不在本轮重做。
+
+## 验收建议
+
+1. `?token=demo-token` 走 8 步引导，重点看 06 创建秘书、无跳过；
+2. Leader 列表顶部秘书 tab → boss room，发“有哪些 leader 是 idle 的？”看回复；
+3. 打开 boss room 后不发消息 → 顶栏 site 不变；发消息 → site 变 boss room；
+4. 去林 leader 直聊 → 确认会议请求 → 自动跳转 → 看 site 面板全员位置 → 结束会议 → 回位；
+5. 顶栏 `site:` 打开在场面板，所有角色 site；
+6. 直聊里 `@Secretary` 发消息 → Secretary 在房间回复；
+7. 设置 → SECRETARY 改 prompt/skills/停止/重置会话；
+8. 手机宽度看：Leader 列表秘书入口、会议列表、会议房间、site 面板、SECRETARY 设置。

@@ -1,1 +1,134 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1540" height="740" viewBox="0 0 1540 740"><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#94a3b8"/></marker></defs><rect width="100%" height="100%" fill="#f6f7f9"/><text x="40" y="52" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="24" font-weight="700" fill="#1f2937" text-anchor="start">产品界面地图（房间化）</text><text x="40" y="78" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="14" font-weight="400" fill="#64748b" text-anchor="start">一级入口：Leader / 项目 / 设置；leader 列表 + 房间</text><rect x="40" y="130" width="240" height="82" rx="10" fill="#fff6e5" stroke="#e8b86d" stroke-width="1.4"/><text x="54" y="156" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="16" font-weight="650" fill="#1f2937" text-anchor="start">Leader（默认）</text><text x="54" y="179" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="13" font-weight="400" fill="#64748b" text-anchor="start">按 leader 组织</text><rect x="40" y="250" width="240" height="82" rx="10" fill="#e9f7ef" stroke="#7cc39a" stroke-width="1.4"/><text x="54" y="276" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="16" font-weight="650" fill="#1f2937" text-anchor="start">项目</text><text x="54" y="299" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="13" font-weight="400" fill="#64748b" text-anchor="start">项目 / 需求 / 知识库</text><rect x="40" y="370" width="240" height="82" rx="10" fill="#eef1f5" stroke="#c2cad6" stroke-width="1.4"/><text x="54" y="396" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="16" font-weight="650" fill="#1f2937" text-anchor="start">设置</text><text x="54" y="419" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="13" font-weight="400" fill="#64748b" text-anchor="start">访问 / runtime / 外观</text><rect x="320" y="110" width="1180" height="590" rx="16" fill="#fbfcfe" stroke="#d5dce6" stroke-width="1.4"/><text x="340" y="142" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="18" font-weight="700" fill="#1f2937" text-anchor="start">Leader 页：leader 列表 + 房间</text><rect x="345" y="165" width="270" height="500" rx="10" fill="#fff" stroke="#c2cad6" stroke-width="1.4"/><text x="359" y="191" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="16" font-weight="650" fill="#1f2937" text-anchor="start">leader 列表</text><rect x="360" y="205" width="240" height="92" rx="10" fill="#fff" stroke="#e8b86d" stroke-width="1.4"/><text x="374" y="231" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="14" font-weight="650" fill="#1f2937" text-anchor="start">林 leader</text><text x="374" y="253" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="12" font-weight="400" fill="#64748b" text-anchor="start">会议</text><text x="374" y="275" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="start">20 分钟</text><rect x="360" y="313" width="240" height="92" rx="10" fill="#fff" stroke="#94a3b8" stroke-width="1.4"/><text x="374" y="339" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="14" font-weight="650" fill="#1f2937" text-anchor="start">周 leader</text><text x="374" y="361" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="12" font-weight="400" fill="#64748b" text-anchor="start">审批</text><text x="374" y="383" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="start">1 小时</text><rect x="360" y="421" width="240" height="92" rx="10" fill="#fff" stroke="#94a3b8" stroke-width="1.4"/><text x="374" y="447" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="14" font-weight="650" fill="#1f2937" text-anchor="start">陈 leader</text><text x="374" y="469" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="12" font-weight="400" fill="#64748b" text-anchor="start">验收</text><text x="374" y="491" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="start">2 小时</text><rect x="360" y="529" width="240" height="92" rx="10" fill="#fff" stroke="#94a3b8" stroke-width="1.4"/><text x="374" y="555" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="14" font-weight="650" fill="#1f2937" text-anchor="start">赵 leader</text><text x="374" y="577" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="12" font-weight="400" fill="#64748b" text-anchor="start">知会</text><text x="374" y="599" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="start">仅知会</text><rect x="635" y="165" width="840" height="500" rx="10" fill="#fff" stroke="#c2cad6" stroke-width="1.4"/><text x="649" y="191" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="16" font-weight="650" fill="#1f2937" text-anchor="start">房间（直聊 / 会议 / 验收）</text><rect x="655" y="205" width="500" height="52" rx="10" fill="#fff" stroke="#94a3b8" stroke-width="1.4"/><text x="669" y="231" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="14" font-weight="650" fill="#1f2937" text-anchor="start">林 leader · DSH · 忙碌</text><rect x="1170" y="205" width="280" height="52" rx="10" fill="#e8f0fe" stroke="#7ba3e8" stroke-width="1.4"/><text x="1184" y="231" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="13" font-weight="650" fill="#1f2937" text-anchor="start">直聊 / 会议* / 验收</text><rect x="655" y="272" width="790" height="150" rx="10" fill="#fff6e5" stroke="#e8b86d" stroke-width="1.4"/><text x="669" y="298" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="14" font-weight="650" fill="#1f2937" text-anchor="start">房间上下文卡</text><text x="669" y="321" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="13" font-weight="400" fill="#64748b" text-anchor="start">会议：议题 / 议程 / 需要你定 + 结束会议</text><text x="669" y="341" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="13" font-weight="400" fill="#64748b" text-anchor="start">验收：摘要 / 证据 / 通过或打回</text><text x="669" y="361" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="13" font-weight="400" fill="#64748b" text-anchor="start">直聊：审批卡 / 知会</text><rect x="655" y="438" width="790" height="150" rx="10" fill="#e8f0fe" stroke="#7ba3e8" stroke-width="1.4"/><text x="669" y="464" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="14" font-weight="650" fill="#1f2937" text-anchor="start">聊天时间线 + 输入框</text><text x="669" y="487" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="13" font-weight="400" fill="#64748b" text-anchor="start">所有房间共用同一套聊天界面</text><text x="669" y="507" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="13" font-weight="400" fill="#64748b" text-anchor="start">leader / niuma / boss 消息</text><line x1="280" y1="171" x2="320" y2="171" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#a)"/><text x="300" y="163" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="middle">进入</text><line x1="280" y1="291" x2="320" y2="291" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#a)"/><text x="300" y="283" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="middle">项目</text><line x1="280" y1="411" x2="320" y2="411" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#a)"/><text x="300" y="403" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="middle">设置</text><text x="340" y="705" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="13" font-weight="400" fill="#64748b" text-anchor="start">核心对象是 leader；交互载体是房间。待办不是独立页面，会议/验收也是聊天室。</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 800" width="100%" font-family="system-ui,sans-serif">
+  <title>Agent Groups 产品界面地图（v1.16 · CR-003）</title>
+  <defs>
+    <marker id="pm-arr-7f3a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#85B7EB"/>
+    </marker>
+    <marker id="pm-arr-a93c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#EF9F27"/>
+    </marker>
+  </defs>
+
+  <text x="28" y="42" font-size="20" font-weight="700" style="fill:var(--dsw-alias-label-primary,#1F2937)">Agent Groups 产品界面地图（v1.16 · CR-003）</text>
+  <text x="28" y="66" font-size="13" style="fill:var(--dsw-alias-label-primary,#1F2937)">一个 agent 同一时间只在一个 room；可见内容 = 房间 + 每个角色的 site + 全局会议 + 纯文档知识。</text>
+
+  <!-- 图例 -->
+  <rect x="28" y="82" width="12" height="12" rx="3" fill="#B5D4F4"/>
+  <text x="46" y="93" font-size="12" style="fill:var(--dsw-alias-label-primary,#1F2937)">核心交互 / 房间</text>
+  <rect x="168" y="82" width="12" height="12" rx="3" fill="#FAC775"/>
+  <text x="186" y="93" font-size="12" style="fill:var(--dsw-alias-label-primary,#1F2937)">秘书 / 在场（site）</text>
+  <rect x="328" y="82" width="12" height="12" rx="3" fill="#9FE1CB"/>
+  <text x="346" y="93" font-size="12" style="fill:var(--dsw-alias-label-primary,#1F2937)">知识 / 文档</text>
+  <rect x="452" y="82" width="12" height="12" rx="3" fill="#CECBF6"/>
+  <text x="470" y="93" font-size="12" style="fill:var(--dsw-alias-label-primary,#1F2937)">配置 / 辅助</text>
+
+  <!-- 顶栏 -->
+  <rect x="28" y="112" width="984" height="52" rx="10" fill="#CECBF6" stroke="#AFA9EC"/>
+  <text x="46" y="136" font-size="13" font-weight="600" fill="#3C3489">AppTopbar</text>
+  <text x="46" y="154" font-size="11" fill="#3C3489">全局常驻 · Cmd+K 只做搜索</text>
+  <rect x="214" y="122" width="230" height="32" rx="16" fill="#FAC775" stroke="#EF9F27"/>
+  <text x="329" y="143" font-size="13" text-anchor="middle" fill="#633806">site: &lt;boss 当前 site&gt;  ▾</text>
+  <line x1="446" y1="138" x2="490" y2="138" stroke="#EF9F27" stroke-width="2" marker-end="url(#pm-arr-a93c)"/>
+  <text x="500" y="137" font-size="13" font-weight="600" fill="#633806">在场面板</text>
+  <text x="500" y="154" font-size="11" fill="#633806">boss · Secretary · leaders · niuma 的 site</text>
+  <text x="856" y="143" font-size="12" fill="#3C3489">搜索 / 主题 / 设置</text>
+
+  <!-- 全局导航 -->
+  <rect x="28" y="184" width="150" height="484" rx="12" fill="#F6F8FA" stroke="#D0D7DE"/>
+  <text x="44" y="208" font-size="12" font-weight="600" fill="#1F2937">全局导航</text>
+  <rect x="42" y="222" width="122" height="34" rx="9" fill="#B5D4F4" stroke="#85B7EB"/>
+  <text x="103" y="244" font-size="13" font-weight="600" text-anchor="middle" fill="#0C447C">Leader</text>
+  <rect x="42" y="268" width="122" height="34" rx="9" fill="#B5D4F4" stroke="#85B7EB"/>
+  <text x="103" y="290" font-size="13" font-weight="600" text-anchor="middle" fill="#0C447C">会议</text>
+  <rect x="42" y="314" width="122" height="34" rx="9" fill="#9FE1CB" stroke="#5DCAA5"/>
+  <text x="103" y="336" font-size="13" font-weight="600" text-anchor="middle" fill="#085041">项目</text>
+  <rect x="42" y="360" width="122" height="34" rx="9" fill="#CECBF6" stroke="#AFA9EC"/>
+  <text x="103" y="382" font-size="13" font-weight="600" text-anchor="middle" fill="#3C3489">设置</text>
+  <text x="44" y="430" font-size="11" fill="#1F2937">手机底部固定 4 tab</text>
+  <text x="44" y="448" font-size="11" fill="#1F2937">Leader / 会议 / 项目 / 设置</text>
+  <text x="44" y="486" font-size="12" font-weight="600" fill="#1F2937">固定入口</text>
+  <rect x="42" y="500" width="122" height="52" rx="9" fill="#FAC775" stroke="#EF9F27"/>
+  <text x="103" y="522" font-size="12" font-weight="600" text-anchor="middle" fill="#633806">秘书 tab</text>
+  <text x="103" y="540" font-size="11" text-anchor="middle" fill="#633806">Leader 列表最前</text>
+
+  <!-- Leader 区 -->
+  <rect x="204" y="184" width="382" height="250" rx="12" fill="#F6F8FA" stroke="#D0D7DE"/>
+  <text x="222" y="208" font-size="13" font-weight="600" fill="#1F2937">Leader 页：秘书入口 + leader 列表 + 房间</text>
+  <rect x="220" y="222" width="156" height="62" rx="9" fill="#FAC775" stroke="#EF9F27"/>
+  <text x="298" y="246" font-size="12" font-weight="600" text-anchor="middle" fill="#633806">秘书 tab → boss room</text>
+  <text x="298" y="265" font-size="11" text-anchor="middle" fill="#633806">boss + secretary · 未读</text>
+  <line x1="378" y1="253" x2="414" y2="253" stroke="#EF9F27" stroke-width="2" marker-end="url(#pm-arr-a93c)"/>
+  <text x="420" y="247" font-size="11" fill="#633806">打开不切 site</text>
+  <text x="420" y="263" font-size="11" fill="#633806">发消息才切</text>
+  <rect x="220" y="300" width="156" height="56" rx="9" fill="#B5D4F4" stroke="#85B7EB"/>
+  <text x="298" y="324" font-size="12" font-weight="600" text-anchor="middle" fill="#0C447C">leader 列表</text>
+  <text x="298" y="342" font-size="11" text-anchor="middle" fill="#0C447C">Leader 房间 / 验收</text>
+  <line x1="378" y1="328" x2="414" y2="328" stroke="#85B7EB" stroke-width="2" marker-end="url(#pm-arr-7f3a)"/>
+  <rect x="420" y="300" width="146" height="56" rx="9" fill="#B5D4F4" stroke="#85B7EB"/>
+  <text x="493" y="323" font-size="12" font-weight="600" text-anchor="middle" fill="#0C447C">Leader 房间</text>
+  <text x="493" y="341" font-size="11" text-anchor="middle" fill="#0C447C">boss + leader + secretary</text>
+  <rect x="220" y="370" width="156" height="44" rx="9" fill="#B5D4F4" stroke="#85B7EB"/>
+  <text x="298" y="390" font-size="12" font-weight="600" text-anchor="middle" fill="#0C447C">会议 request 卡</text>
+  <text x="298" y="406" font-size="11" text-anchor="middle" fill="#0C447C">列参会人 · 等待确认</text>
+  <line x1="380" y1="392" x2="548" y2="392" stroke="#85B7EB" stroke-width="2" marker-end="url(#pm-arr-7f3a)"/>
+  <text x="411" y="384" font-size="11" fill="#0C447C">确认 → 全员入场 → 自动跳转</text>
+  <text x="222" y="430" font-size="11" fill="#1F2937">验收：仍是 per-leader 房间；boss + leader + secretary</text>
+
+  <!-- 会议区 -->
+  <rect x="602" y="184" width="410" height="250" rx="12" fill="#F6F8FA" stroke="#D0D7DE"/>
+  <text x="620" y="208" font-size="13" font-weight="600" fill="#1F2937">会议：全局一级入口（不再挂在 leader 下）</text>
+  <rect x="620" y="222" width="150" height="56" rx="9" fill="#B5D4F4" stroke="#85B7EB"/>
+  <text x="695" y="245" font-size="12" font-weight="600" text-anchor="middle" fill="#0C447C">会议列表</text>
+  <text x="695" y="263" font-size="11" text-anchor="middle" fill="#0C447C">待确认 / 进行中 / 已结束</text>
+  <line x1="772" y1="250" x2="800" y2="250" stroke="#85B7EB" stroke-width="2" marker-end="url(#pm-arr-7f3a)"/>
+  <rect x="806" y="222" width="190" height="56" rx="9" fill="#B5D4F4" stroke="#85B7EB"/>
+  <text x="901" y="245" font-size="12" font-weight="600" text-anchor="middle" fill="#0C447C">meeting room</text>
+  <text x="901" y="263" font-size="11" text-anchor="middle" fill="#0C447C">多 leader · boss + secretary</text>
+  <rect x="620" y="294" width="376" height="54" rx="9" fill="#B5D4F4" stroke="#85B7EB"/>
+  <text x="636" y="315" font-size="12" font-weight="600" fill="#0C447C">关联需求 → 需求白板 + 讨论</text>
+  <text x="636" y="334" font-size="11" fill="#0C447C">无关联需求 → 仅讨论（不建会议级白板）</text>
+  <rect x="620" y="358" width="376" height="54" rx="9" fill="#B5D4F4" stroke="#85B7EB"/>
+  <text x="636" y="379" font-size="12" font-weight="600" fill="#0C447C">结束会议 → 只读历史，成员仍可查</text>
+  <text x="636" y="398" font-size="11" fill="#0C447C">仍在 meeting 的成员回 preMeetingSite；已被召回保留当前 site</text>
+  <text x="620" y="430" font-size="11" fill="#1F2937">— 仅 boss / secretary 可 close；结论/纪要是 skill 期望，不是 UI 闸门</text>
+
+  <!-- 知识区 -->
+  <rect x="204" y="452" width="382" height="216" rx="12" fill="#F6F8FA" stroke="#D0D7DE"/>
+  <text x="222" y="476" font-size="13" font-weight="600" fill="#1F2937">知识 / 记忆：全部纯文档（markdown），无 DB 记忆表</text>
+  <rect x="220" y="490" width="166" height="72" rx="9" fill="#9FE1CB" stroke="#5DCAA5"/>
+  <text x="303" y="513" font-size="12" font-weight="600" text-anchor="middle" fill="#085041">agents/&lt;id&gt;/</text>
+  <text x="303" y="531" font-size="11" text-anchor="middle" fill="#085041">个人长期知识</text>
+  <text x="303" y="548" font-size="11" text-anchor="middle" fill="#085041">secretary 复用；owner rw / boss r</text>
+  <rect x="398" y="490" width="172" height="72" rx="9" fill="#9FE1CB" stroke="#5DCAA5"/>
+  <text x="484" y="513" font-size="12" font-weight="600" text-anchor="middle" fill="#085041">knowledge/boss/</text>
+  <text x="484" y="531" font-size="11" text-anchor="middle" fill="#085041">boss 偏好记忆</text>
+  <text x="484" y="548" font-size="11" text-anchor="middle" fill="#085041">secretary 写；boss + leaders 读</text>
+  <rect x="220" y="574" width="350" height="54" rx="9" fill="#9FE1CB" stroke="#5DCAA5"/>
+  <text x="236" y="595" font-size="12" font-weight="600" fill="#085041">projects/&lt;id&gt;/knowledge/ + requirements/&lt;req&gt;/board/</text>
+  <text x="236" y="614" font-size="11" fill="#085041">项目/需求长期知识 · 白板保持 markdown 页（不改为 JSON）</text>
+  <text x="222" y="650" font-size="11" fill="#1F2937">open items / leader briefs = secretary 自己 agents/&lt;id&gt;/ 下的 skill 约定；无 DB 表</text>
+
+  <!-- 设置区 -->
+  <rect x="602" y="452" width="410" height="216" rx="12" fill="#F6F8FA" stroke="#D0D7DE"/>
+  <text x="620" y="476" font-size="13" font-weight="600" fill="#1F2937">设置</text>
+  <rect x="620" y="490" width="220" height="86" rx="9" fill="#CECBF6" stroke="#AFA9EC"/>
+  <text x="730" y="513" font-size="12" font-weight="600" text-anchor="middle" fill="#3C3489">SECRETARY section</text>
+  <text x="730" y="531" font-size="11" text-anchor="middle" fill="#3C3489">runtime / model / provider</text>
+  <text x="730" y="547" font-size="11" text-anchor="middle" fill="#3C3489">system prompt / skills / 状态 / site</text>
+  <text x="730" y="563" font-size="11" text-anchor="middle" fill="#3C3489">可启停 / 重启 / 重置会话；不可删除</text>
+  <rect x="852" y="490" width="144" height="86" rx="9" fill="#CECBF6" stroke="#AFA9EC"/>
+  <text x="924" y="513" font-size="12" font-weight="600" text-anchor="middle" fill="#3C3489">其它设置</text>
+  <text x="924" y="531" font-size="11" text-anchor="middle" fill="#3C3489">Agents（不含秘书）</text>
+  <text x="924" y="547" font-size="11" text-anchor="middle" fill="#3C3489">执行节点 / 提示词</text>
+  <text x="924" y="563" font-size="11" text-anchor="middle" fill="#3C3489">Skills 仓库 / 访问</text>
+  <rect x="620" y="588" width="376" height="48" rx="9" fill="#FAC775" stroke="#EF9F27"/>
+  <text x="636" y="608" font-size="12" font-weight="600" fill="#633806">8 步 onboarding：05 节点 → 06 必选创建秘书 → 07/08 可选</text>
+  <text x="636" y="625" font-size="11" fill="#633806">创建秘书：建 boss room + 加入所有已有 leader room；已有实例一次性创建</text>
+  <text x="620" y="654" font-size="11" fill="#1F2937">Settings 继续承载 runtime / prompts / skills / data 等；本图只画 CR-003 关键面</text>
+
+  <!-- 底部不变量 -->
+  <rect x="28" y="690" width="984" height="80" rx="12" fill="#FFF8ED" stroke="#EF9F27"/>
+  <text x="46" y="714" font-size="13" font-weight="600" fill="#633806">三个不变量</text>
+  <text x="46" y="734" font-size="12" fill="#633806">1）一个 agent 同一时间只有一个 room；site = currentRoomId，始终有值。  2）site 只决定实时投递；其他 room 是 backlog，成员仍可读/发言。</text>
+  <text x="46" y="754" font-size="12" fill="#633806">3）切 site 仅：发消息 / 强制召回 / 会议进出场 / 显式 room_enter；打开页面、切 tab、Cmd+K 都不切。</text>
+</svg>

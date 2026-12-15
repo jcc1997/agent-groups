@@ -14,6 +14,7 @@
 - v0.4 修订（boss review）：恢复 agent inbox（`notices`）——平台→agent 跨房间通知通道，不占房间 seq/水位，delivery 合并推送；`notice_to_boss` 仍合并为 `room_say` 知会卡。补充 §3.4 领域关系图（只列领域清单 + 直接关系）。
 - v0.5 修订（boss 2026-12-09）：进程统一为 **hub 进程 + agent 进程** 两类；取消 adapter 子进程与 `agent-groups adapter` 子命令（协议 driver 在 hub 内，见 D2 v0.3 §1.1.1）。
 - **v0.6 修订（2026-12-14，D8）**：新增 **Node 进程（ag-node）**；Hub 只做控制面，runtime manager/进程在 Node。进程统一为 **hub + node + agent**。D8 为本篇的增量设计；未实现前以 D8 为目标态。
+- **v0.7 修订（2026-12-15，CR-003；设计已收敛，文档已对齐、原型待验收）**：新增全局 `role=secretary`；`site=currentRoomId`（presence + 实时投递边界）；room kinds 改为 `boss|leader|office|meeting|acceptance`（direct→leader、work→office，保留 acceptance）；多 leader 全局会议；长期记忆改为自由文档目录（删除 `boss_memories`）；审计 `delegatedBy`。9 个领域不变，SECRETARY 归 `agents`；详见文末「CR-003 增量」。
 
 ## 1. 设计原则
 
@@ -60,41 +61,42 @@ agent-group/                    # 当前仓库根目录（不另起仓库、不�
 | 领域 | 职责 |
 |---|---|
 | **work** | 项目 / 需求 / 任务 |
-| **rooms** | 房间 / 成员 / 消息 / 线程 / 游标 |
-| **delivery** | 订阅 / 投递窗口 / 通知（agent inbox） |
-| **todos** | 待办 / 会议 / 验收 |
-| **agents** | agent 生命周期 / 配置 / 提示词 / skills |
+| **rooms** | 房间 / 成员 / 消息 / 线程 / 游标 / **site（currentRoomId）** |
+| **delivery** | **按 site 的实时投递** / 投递窗口 / 通知（agent inbox）；其他 room 为 backlog |
+| **todos** | 待办 / **会议（request → confirm → close，多 leader）** / 验收 |
+| **agents** | agent 生命周期 / 配置 / 提示词 / skills / **角色（boss + leader + niuma + 全局唯一 secretary）** |
 | **nodes** | 执行节点 / node token / 能力 / 在线状态 |
-| **knowledge** | 知识库 / 记忆 / 上下文注入 |
-| **whiteboard** | 需求级白板 |
+| **knowledge** | 项目知识库 / **自由文档记忆目录** / 上下文注入 |
+| **whiteboard** | 需求级白板（目标归项目下，markdown 页） |
 | **system** | 设置 / token / runtime 检测 / 版本 / 自动 git 状态 |
 
 > `platform` 是共享底座（store / bus / config / obs / security / id / clock），不是业务领域，被所有领域使用。
+> **CR-003 后仍是 9 个领域**：不新增 secretary/site/meeting 领域；SECRETARY 是 `agents` 的一等角色，site 属 `rooms` 并由 `delivery` 消费，全局会议属 `todos` 的 meeting，自由知识文档属 `knowledge`。
 
 ### 3.2 各领域边界（要点）
 
 **work**：管项目、需求、任务。需求只有一条验收口径；需求关闭的唯一途径是验收通过；一个任务最多一个 owner；需求归属唯一 leader。
 
-**rooms**：管房间、成员、消息、线程、游标。同一时间线 seq 单调；关闭的房间只读；每个 leader 一个常驻直聊；发言前必须已追平（闸门）。
+**rooms**：管房间、成员、消息、线程、游标、**site**。同一时间线 seq 单调；关闭的房间只读；**room kinds = `boss | leader | office | meeting | acceptance`**（leader 取代 direct，office 取代 work/team；acceptance 保留）；每个 leader 一个常驻 leader room（boss+leader+secretary）、全局唯一 boss room（boss+secretary）、每个 leader 一个 office（leader+niuma）；发言前必须已追平（闸门）。**membership 决定读/发，site 只决定实时投递**；读 backlog/`room_enter`/发消息/会议出入场/强制召回才会改 site（后四者规则见 CR-003 增量）。
 
-**delivery**：管订阅、投递窗口、通知队列。一个 agent 同一时刻只有一个活跃投递时间线；未追平不投递；notice 不占房间 seq/水位、不算未读，pending 通知合并成一条系统推送（会议中攒着，空闲/离开会议时 flush）。
+**delivery**：管按 **site/currentRoomId** 的实时投递、投递窗口、通知队列。每个 agent 同一时刻只有一个 site；**只把 site 房间的消息/唤醒实时投递，其他 room 进入 backlog**（成员仍可 `room_read`/`room_say`，读不切 site）；未追平不投递；notice 不占房间 seq/水位、不算未读，pending 通知合并成一条系统推送（会议中攒着，空闲/离开会议时 flush）。as-built `subscriptions`（activeRoom 指针）在 M7 目标中退役，由 `agent_sites` 取代。
 
-**todos**：管待办、会议、验收。每个 leader 同时最多一条待办；验收通过/打回必须带结论；审批卡是 rooms 的消息，本领域只维护待办状态。
+**todos**：管待办、会议、验收。每个 leader 同时最多一条待办；验收通过/打回必须带结论；审批卡是 rooms 的消息，本领域只维护待办状态。**会议**：leader 只能 `meeting_request`（在 leader room 出卡片 + 待办），boss/secretary 确认后建 meeting room（多 leader、可选 niuma、v1 必有 boss+secretary）；只有 boss/secretary 可 `meeting_close`；关会按 `preMeetingSiteId` 回位；纪要/结论是 prompt/skill workflow，**不是 close 硬闸门**；没有一次性总结 LLM/服务。
 
-**agents**：管 agent 生命周期、配置、提示词、skills、通用 skill 仓库（2026-12-12 已实现：DB v4 + `internal/app/skills.go`；仓库归本域）。niuma 归属唯一 leader；配置继承顺序 niuma > leader > 平台默认；提示词 4 层（平台介绍 → leader/niuma 通用职责 → 专属 prompt → skills）+ 固定硬规则；roleTemplate 已从提示词/UI 删除（2026-12-14）。**skills 例外：leader 与 niuma 无继承关系，各自独立配置；leader 的已选 skills 由人配置，niuma 由 leader 创建/修改**；生命周期按状态机迁移。
+**agents**：管 agent 生命周期、配置、提示词、skills、通用 skill 仓库（2026-12-12 已实现：DB v4 + `internal/app/skills.go`；仓库归本域）。角色 = boss（不是 `agents` 行，是 token/成员 principal）+ leader + niuma + **全局唯一 secretary**。niuma 归属唯一 leader；配置继承顺序 niuma > leader > 平台默认；提示词 4 层（平台介绍 → leader/niuma/secretary 通用职责 → 专属 prompt → skills）+ 固定硬规则；`role_secretary` + `secretary-duty` 为 CR-003 新增；roleTemplate 已从提示词/UI 删除（2026-12-14）。**skills 例外：leader 与 niuma 无继承关系，各自独立配置；leader 的已选 skills 由人配置，niuma 由 leader 创建/修改；secretary 在 Settings → SECRETARY 独立配置，默认含 `secretary-duty`**。SECRETARY 与 boss 管理能力同级、**无额外 per-tool 硬闸门**；身份/审计区别（自己的 token；消息 authorKind=secretary；audit actor=secretary、delegatedBy=boss）。生命周期按状态机迁移；secretary 不可删除、可启停/重启/重置会话。
 
 **nodes**：管执行节点身份/token、能力上报、在线状态、node 连接注册；不做 agent 执行，不管理仓库/代码。Node 离线是 agent 启动与 delivery 的闸门；放置关系由 agents 持有 `node_id`。
 
-**knowledge**：管知识库、记忆、上下文注入。boss 记忆有 supersede/evidence；文件写入触发自动 git；注入有 token 预算（curator 负责记忆整理）。
+**knowledge**：管项目知识库、自由文档记忆、上下文注入。**长期记忆不建 DB 表**：`knowledge/agents/<agentId>/`（owner 读写，boss 可读）、`knowledge/boss/`（secretary 写，boss+leader 读；secretary 为写/维护需读）、`projects/<projectId>/knowledge/`（项目成员权限）；无 `knowledge/secretary/`、无 `boss_memories`、无 open_items/leader_briefs 表、无自动 curator；`open items`/`leader briefs` 是 secretary 自己 agent 目录下的 skill 约定。文件写入触发自动 git；对话上下文归 runtime session。
 
-**whiteboard**：管需求级白板。块 id 稳定；序列化唯一写入口；跨页引用失效要提示；需求关闭后只读。
+**whiteboard**：管需求级白板。块 id 稳定；序列化唯一写入口；跨页引用失效要提示；需求关闭后只读。当前 as-built 路径 `boards/<requirementId>/<pageId>.md`；**M7 目标** `projects/<projectId>/requirements/<requirementId>/board/<pageId>.md`，保持 markdown 页（不改成 JSON）。
 
 **system**：管设置、token、runtime 检测、版本、自动 git 状态。token 单点有效；升级/迁移前必须先自动 commit；runtime 检测结果供 agent 启动使用。
 
 ### 3.3 领域协作规则
 
 1. **领域之间零代码依赖**：`domain/<A>` 不允许 import `domain/<B>`。
-2. **编排在应用层**：跨领域用例由 `internal/app` 组合多个领域的应用服务完成（例：验收通过 → todos 裁决 + work 关闭需求 + agents 停 niuma + knowledge 写记忆，一个应用事务/编排）。
+2. **编排在应用层**：跨领域用例由 `internal/app` 组合多个领域的应用服务完成（例：验收通过 → todos 裁决 + work 关闭需求 + agents 停 niuma + knowledge 写验收知识 markdown，一个应用事务/编排）。
 3. **事件解耦**：非关键的跨领域副作用走领域事件（如 `MessagePosted` → delivery 入队、auto-git 触发）。事件 DTO 放 `internal/domain/shared/events`（最小共享内核）。
 4. **禁止**：跨领域直接访问仓储、直接 SQL join、直接改对方数据。
 5. **一致性边界**：强一致（同步编排）用于验收→需求关闭、待办状态等业务不变量；最终一致（事件）用于投递、自动 git、通知类副作用。
@@ -105,26 +107,28 @@ agent-group/                    # 当前仓库根目录（不另起仓库、不�
 ```mermaid
 graph LR
   WORK["work<br/>项目 / 需求 / 任务"]
-  ROOMS["rooms<br/>房间 / 消息 / 线程"]
+  ROOMS["rooms<br/>房间 / 消息 / 线程 / site"]
   TODOS["todos<br/>待办 / 会议 / 验收"]
-  DELIV["delivery<br/>订阅 / 投递 / 通知"]
-  AGENTS["agents<br/>agent 生命周期 / 配置"]
+  DELIV["delivery<br/>按 site 投递 / 通知"]
+  AGENTS["agents<br/>生命周期 / 配置 / 角色<br/>leader · niuma · secretary"]
   NODES["nodes<br/>执行节点 / token / 能力 / 状态"]
-  KB["knowledge<br/>知识库 / 记忆"]
+  KB["knowledge<br/>项目知识 / 自由文档"]
   WB["whiteboard<br/>需求白板"]
   SYS["system<br/>设置 / token / 检测 / 自动 git"]
 
-  ROOMS -->|消息投递（MessagePosted）| DELIV
+  ROOMS -->|消息 + site 边界（仅 currentRoom 实时投递）| DELIV
+  AGENTS -->|角色 / 成员资格：leader·secretary·niuma 与默认 room| ROOMS
+  TODOS -->|meeting request/confirm/close ↔ room + site + participants| ROOMS
   ROOMS -->|卡片消息：审批 / 知会 / 验收| TODOS
   TODOS -->|验收结果：关闭需求| WORK
   TODOS -->|验收 / 待办：启停 niuma| AGENTS
-  TODOS -->|验收：写记忆| KB
+  TODOS -->|验收 / 纪要：写知识文档| KB
   TODOS -->|通知入队| DELIV
-  DELIV -->|投递消息 / 唤醒| AGENTS
+  DELIV -->|按 site 投递消息 / 唤醒；backlog 留给 room_read| AGENTS
   AGENTS -->|放置：node_id / 启动校验| NODES
   NODES -->|节点能力 / 在线状态：启动闸门| AGENTS
   NODES -->|节点离线：投递排队 / 恢复 flush| DELIV
-  AGENTS -->|读写知识库 / 记忆| KB
+  AGENTS -->|读写项目知识 / 自由知识文档| KB
   WORK -->|需求：白板| WB
   WORK -->|需求：验收 / 会议房间| ROOMS
   WORK -->|项目：知识库| KB
@@ -135,6 +139,7 @@ graph LR
 
 > 读法：箭头 = **直接关系**（领域事件或数据引用；跨领域用例由 app 编排，事件经 EventBus）；领域之间没有代码依赖。`platform` 是所有领域共用的底座，不在图里。
 > 补充：`agents` 的状态变化（idle / running / stalled）是 delivery 投递的闸门——delivery 订阅该事件决定发还是排队，这条反向关系不单独画箭头。
+> CR-003 补充：`site` 的写入在 rooms（或由 todos 的会议出入场编排）；`delivery` 消费 site 决定是否实时投递；`agents` 的角色/成员资格决定 room membership；secretary 与 boss 的 site 同步是 app 层同一事务编排的不变式（不新增领域）。
 
 **领域交互明细（与上图一一对应）**
 
@@ -143,18 +148,21 @@ graph LR
 | 源领域 → 目标领域 | 交互内容 | 方式 |
 |---|---|---|
 | rooms → delivery | 新消息（`MessagePosted`）入投递队列；投递完成后推进成员游标 | 领域事件；游标由 rooms 持有 |
+| rooms → delivery（CR-003） | **按 `agent_sites.current_room_id` 过滤**：只有 site 房间的消息实时投递；其他房间消息留 backlog（成员仍可 `room_read`）；site 变化后重算可投递 backlog | 领域事件 / app 编排；`delivery` 读 site 投影 |
+| agents → rooms（CR-003） | 角色与成员资格：创建 leader/secretary/niuma 时建默认 room（leader room / boss room / office）与 membership；secretary 自动加入所有 leader/acceptance room；创建 secretary 时建 boss room | app 编排（强一致） |
+| todos → rooms（CR-003） | 会议 `meeting_request` → `meeting_confirm` → `meeting_close`：建 room/members、全员进出场（`preMeetingSiteId`）、强制召回与回位；验收既有流程不变 | app 编排（强一致）+ 领域事件 |
 | rooms → todos | 卡片消息（`approval_request` / `acceptance` / `decision`）成为待办来源；待办状态随裁决变化 | 领域事件（消息投影） |
 | todos → work | 验收通过 → 关闭需求；打回 → 需求返工 | app 编排（强一致） |
 | todos → agents | 验收通过 → 停 niuma；打回 → 继续；待办完成后恢复 agent 状态 | app 编排（强一致） |
-| todos → knowledge | 验收通过 → 写 boss 记忆 / 项目 profile | app 编排（可异步） |
+| todos → knowledge | 验收通过 → 写验收知识 / 项目 profile（文件） | app 编排（可异步） |
 | todos → delivery | 待办创建/完成 → 给相关 agent 发 notice 提醒 | 领域事件 → notice 入队 |
 | delivery → agents | flush 批次 → 投递消息/唤醒（steer / followup）；投递前读 agents 状态做闸门 | app 编排 + 订阅 agents 状态事件 |
 | agents → delivery | agent 状态变化（idle / running / stalled）→ 投递闸门（图外补充） | 领域事件 |
 | agents → nodes | agent 创建/启动时校验并写入 `node_id`；启动后不可变 | app 编排 + 数据引用 |
 | nodes → agents | 节点能力（runtime/model）用于创建过滤；在线/离线影响启动 | app 编排 + 领域事件 |
 | nodes → delivery | 节点离线 → 该 Node 的 agent 投递排队；重连 → flush | 领域事件 / app 编排 |
-| agents → knowledge | `kb_context` 检索注入；`memory_capture` 写记忆；curator 整理记忆 | app 编排 / 文件读写 |
-| work → whiteboard | 需求创建 → 建需求白板；需求关闭 → 白板只读 | app 编排 + 数据引用（`requirement_id`） |
+| agents → knowledge | `kb_context` 检索注入；**通用 knowledge 文件工具**读写 `knowledge/agents/<id>/`、`knowledge/boss/`；项目知识 `kb_*`；无 `memory_capture`/`boss_memories`、无 curator | app 编排 / 文件读写 |
+| work → whiteboard | 需求创建 → 建需求白板；需求关闭 → 白板只读；**目标路径归项目下**（`projects/<projectId>/requirements/<reqId>/board/<pageId>.md`） | app 编排 + 数据引用（`requirement_id`） |
 | work → rooms | 需求 → 验收房间/会议房间（`room.requirement_id`）；房间关闭回写需求状态 | app 编排 + 数据引用 |
 | work → knowledge | 项目 → 知识库目录 / 项目 profile 初始化 | app 编排 |
 | knowledge → system | 知识库文件写入 → 自动 git commit | 领域事件（文件写入） |
@@ -267,6 +275,7 @@ graph TD
 - **ag-node**：执行面；管理本机 runtime 进程/session/skills/凭据/workspace，通过出站 WSS 接收指令、回传事件。
 - **单机**：Hub 默认自动拉起同机 ag-node 子进程（同一二进制）；仍是 hub+node 两进程。
 - **MCP 工具面**：所有 runtime 统一走 Hub `/mcp`（agent token）；Node 不提供 agent 间直连。
+- **SECRETARY（CR-003）**：与其他 agent 一样是普通 agent 进程（`role=secretary`，全局唯一），运行在某个 Node 上；没有单独的 secretary 进程/服务/运行时。site/currentRoom 是 **Hub 控制面状态**，Node/runtime 不感知；Settings → SECRETARY 通过现有 agent 配置/审计路径；onboarding 06 创建。
 - **当前 as-built（M6.1/M6.2）**：Hub 仍保留 runtime.Manager；WSS 只完成 hello/heartbeat/Broker 连接层。M6.3 把 runtime manager 迁到 Node 后，本图才完全成立。
 
 ### 5.2 生命周期
@@ -323,6 +332,7 @@ sequenceDiagram
 - delivery 持久化在 Hub；Node 离线时队列保留；
 - Node 先确保 agent 进程存在（sleeping 则 resume session），再投递；
 - ack 到达后 Hub 推进 cursor；超时/断线按 delivery seq 重放。
+- **CR-003 site 边界**：delivery 只把 `agent_sites.current_room_id` 对应 room 的新消息/唤醒推给 agent；其他 room 的消息进入 backlog（不实时推）；agent 可 `room_read` backlog、`room_say`（不切 site）；site 一旦变化（发消息/强制召回/会议出入场/`room_enter`），重算新 site 房间的 backlog 并投递。boss 没有 runtime 投递，其 site 用于 presence、secretary 跟随与强制召回；boss 仍可按权限读房间。
 
 ### 6.2 Node 连接（join → WSS → 心跳）
 
@@ -388,6 +398,44 @@ sequenceDiagram
 | runtime → hub MCP endpoint | MCP 请求带 `traceparent`（header/字段） |
 | hub MCP endpoint → hub app | 同进程内带 trace，子 span 关联 root |
 
+### 6.7 会议：request → confirm → 全员入场 → close → 回位（CR-003）
+
+```mermaid
+sequenceDiagram
+  participant L as leader（runtime）
+  participant H as hub app
+  participant T as todos/rooms
+  participant B as boss 浏览器
+  participant S as secretary（runtime）
+  L->>H: MCP meeting_request {title, agenda, participants[]}
+  H->>T: 落 meeting(status=requested) + leader room 卡片 + meeting 待办
+  B->>H: POST /api/v1/meetings/{id}/confirm（或 secretary MCP meeting_confirm）
+  H->>T: 建 meeting room + members + preMeetingSiteId；全员 site=meeting
+  H-->>B: {meetingId, roomId} → 前端自动跳转（失败不跳）
+  Note over L,S: 所有会议成员自动进入 meeting room；secretary 随 boss
+  B->>H: POST /api/v1/meetings/{id}/close（或 secretary MCP meeting_close）
+  H->>T: 仅 close 时 site 仍在 meeting 的成员回 preMeetingSiteId；已离开者保留 site
+  T-->>B: room 只读 + 历史可查 + 全局会议列表保留
+```
+
+- `meeting_request` 不建 room、不改 site；leader 不能开/关会议；`meeting_confirm` 才创建 room。
+- 只有 boss / secretary 可 `meeting_close`；leader 调用 → `TOOL_FORBIDDEN`。
+- 纪要/结论是 `secretary-duty`/prompt workflow；**Hub 不校验纪要字段、不因缺纪要拒绝 close；无一次性总结 LLM/summarizer**。
+- 关闭时 `preMeetingSiteId` 已关闭（如验收房）→ 回该角色 home room；secretary 永远跟 boss。
+
+### 6.8 知识文档与记忆（CR-003）
+
+- 三个文件根：`knowledge/agents/<agentId>/`（owner 读写，boss 可读）、`knowledge/boss/`（secretary 写，boss+leader 读；secretary 为写/维护需读）、`projects/<projectId>/knowledge/`（项目成员权限）；无 `knowledge/secretary/`。
+- 访问走通用 knowledge 文件工具（list/read/write/append/delete/search）+ 既有项目 `kb_*`；**无 DB 记忆表、无 `boss_memories`、无自动 curator**；对话上下文仍 runtime session。
+- 文件写入触发自动 git；目标白板在 `projects/<projectId>/requirements/<requirementId>/board/<pageId>.md`（markdown 页）。
+
+### 6.9 SECRETARY onboarding 与设置（CR-003）
+
+- onboarding 8 步：01–04 介绍 → 05 接入执行节点 → **06 创建秘书（必选）** → 07 首个 leader（可选）→ 08 首个项目（可选）；06 失败停在本步。
+- 创建秘书同时建 boss room、把 secretary 加入所有 leader room（及既有 acceptance / open meeting room）。
+- Settings → SECRETARY：runtime / model / provider / system prompt / skills（默认 `secretary-duty`）/ 状态 / 启动·停止·重启 / 重置会话 / site 展示；全局唯一、无新建/删除入口。
+- 既有实例没有 secretary：秘书 tab / Settings 一次性创建，走同一流程。
+
 ## 7. 版本与兼容策略
 
 | 版本 | 位置 | 规则 |
@@ -413,6 +461,7 @@ sequenceDiagram
 | 0008 token-only | §4.3 security、§5.2 hub 启动/锁 |
 | 0009 不做成本 | 无成本相关模块 |
 | 0010 自动 git | §4.3 GitCommitter、§6.4 |
+| 0012 SECRETARY/site/全局会议/自由知识目录（CR-003） | §3.1/§3.2 领域；§3.4 关系；§5.1 SECRETARY 普通 agent；§6.1 site 投递；§6.7 会议；§6.8 知识文档；§6.9 onboarding；文末「CR-003 增量」 |
 
 ## 9. 已确认 / 仍待确认
 
@@ -439,6 +488,15 @@ sequenceDiagram
 13. **adapter 层保留但不再是进程**：codex/claude/pi 的协议 driver 是 hub 内库 + 每 agent 一个 goroutine；DSH 仍为 hub 内控制面 + dsh 进程内插件。
 14. **记录原披露缺口**：v0.2 把"adapter 是独立进程"当前置假设，没有在 Stage 3 披露方案对比；本次补 D2 v0.3 §1.1.1 + ADR-0003 修订，并要求后续架构级选择必须写 alternatives + trade-off + 结论。
 
+### 已确认（CR-003 A–G，2026-12-15；设计已收敛，文档已对齐、原型待验收，待进入实现（M6 后））
+
+15. **SECRETARY**：全局唯一、一等 `role=secretary` agent（普通 runtime agent）；纳入 v1；onboarding 06 必选创建、Settings 配置、可启停/重启/重置会话、不可删除；不进入 Agents 普通列表。
+16. **能力/规则边界**：secretary 与 boss 同级、几乎相同能力，不做额外 per-tool 裁剪；规则（删除、确认等）在 prompt/skill/hard rules；身份/审计独立（自己的 token、authorKind=secretary、audit actor=secretary/delegatedBy=boss）。
+17. **site**：`currentRoomId` 每人恒有且唯一（含 boss）；只决定实时投递；membership 决定读写；打开/查看/Cmd+K 不切 site；发消息/强制召回/会议出入场/显式 `room_enter` 才切；secretary site 始终跟随 boss，无 away 状态。
+18. **room kinds**：`boss | leader | office | meeting | acceptance`；direct→leader、work→office；acceptance 保留（boss/leader/secretary 可处，niuma 不可，关闭/回退原流程）；boss room 持久（boss+secretary）；leader room 三人（boss+leader+secretary）。
+19. **全局会议**：leader request → boss confirm → 全员入场 + `preMeetingSiteId` + boss 前端自动跳转；多 leader、可选 niuma、v1 必有 boss+secretary；仅 boss/secretary close；close 时仅仍在 meeting 的成员回 pre site；已召回者保留 site；closed 只读历史可查；全局会议列表；leader 房间无会议 tab；纪要为 workflow、无一次性总结 LLM。
+20. **知识/记忆**：自由目录 + 纯 markdown；`knowledge/agents/<id>/`、`knowledge/boss/`、`projects/<id>/knowledge/`；无 `knowledge/secretary/`；删除 `boss_memories`，无 open_items/leader_briefs 表、无 curator；对话上下文归 runtime session；白板目标归项目下、保持 markdown 页。
+
 ### 仍待确认 / 后续决策
 
 - ~~MCP server 进程模型~~ **已定（2026-12-07）**：共享 **HTTP MCP endpoint**（hub 内置，按 agent token 鉴权），不再每 agent 一个 MCP 进程。
@@ -455,6 +513,7 @@ sequenceDiagram
 - [ ] 版本/兼容策略是否接受；
 - [ ] 工具面收敛（无通用 job/artifact/approval/bash 工具；工具分 sync/async，async 仅 image_build/container_exec；审批/知会=消息卡；`room_say` 批量）是否接受；
 - [ ] 第 9 节未决点逐条给结论。
+- [ ] **CR-003 增量**：全局 SECRETARY、site=currentRoomId、五类 room kind、membership vs delivery、全局会议、自由文档记忆、审计 delegatedBy 是否接受（见文末与 ADR-0012）。
 
 
 ## D8 增量：Hub / Node / Agent（2026-12-14）
@@ -481,3 +540,59 @@ Agent 进程（dsh/codex/claude/pi 本体）
 - agent 仍长期身份，runtime session 在 Node 持久化，可 idle 休眠；
 - 所有 agent 协作只经 Hub；
 - 详细设计：[D8](D8-hub-node-execution.md)。
+
+
+## CR-003 增量：SECRETARY / site / 全局会议 / 知识目录（2026-12-15；设计已收敛，文档已对齐、原型待验收）
+
+> 完整决策与备选方案见 [ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md)；字段/契约细节见 [D3 §13](D3-tools-api-contracts.md)、[D4 §9](D4-storage-autogit.md)。
+
+### 1. 角色与领域归属
+
+- `agents` 域新增一等角色 `secretary`，全局单例；`boss` 仍是 principal（token/room member，不是 `agents` 行）。
+- SECRETARY 是普通 runtime agent：同一套 runtime/model/provider/session/skills/Node 放置；不新增进程、服务、adapter 协议或领域。
+- `room_members.role` 增加 `secretary`；messages `author_kind` 增加 `secretary`；`audit_log.delegated_by` 标记委托。
+- 自由知识文档归 `knowledge`；site（`agent_sites`）归 `rooms` 并由 `delivery` 读取。
+
+### 2. site 真相表（唯一允许的切换来源）
+
+| 事件 | 谁的 site 变 | 变成 | 备注 |
+|---|---|---|---|
+| `room_say` / boss 发消息（成功） | 发送者（secretary 除外） | 该 room | leader/niuma/boss 均适用；secretary 恒随 boss |
+| boss 在 leader room 发**任何**消息 | 该 leader | 该 leader room | 强制召回 |
+| boss/secretary mention 某成员（目标必须是该 room 成员） | 被 mention 的成员 | 该 room | meeting 仅当前会议成员；不拉非成员 |
+| 会议 confirm / create | 所有会议成员（含 boss、secretary） | meeting room | 记录 `preMeetingSiteId`；boss 前端自动跳转 |
+| 会议 close | close 时 site 仍在 meeting 的成员 | `preMeetingSiteId` | 已召回者保留当前 site；pre 已关闭 → home room |
+| 显式 `room_enter` | 调用者（secretary 无效） | 目标 room | 必须是成员；UI 打开页面不得调用 |
+| `acceptance_submit` | 不切 site | — | 建验收房/首卡不切 site；之后 boss/leader 在验收房发消息才切；关闭回 leader room |
+| `room_read` / 打开页面 / Cmd+K / 非房间页面 | 无人 | — | 不切 site |
+
+不变量：
+
+1. 每个 principal（boss + 所有 agent）始终有且只有一个 `currentRoomId`；指向的房间必须 open（关闭前按上表回退）。
+2. `secretary.currentRoomId == boss.currentRoomId`，在同一 app 事务内维护。
+3. site 不授予权限：读/发必须 membership；不是成员不能读/发，也不能被召回进该 room。
+4. 一个 agent 同一时间只在一个 room 作为 site；membership 可多个；无 away/followBoss 状态。
+5. 关闭的 meeting 只读，成员可按 membership 读取历史；持久 room（boss/leader/office）不关闭。
+
+### 3. room kinds 与成员
+
+| kind | 成员 | 生命周期 | site 允许角色 |
+|---|---|---|---|
+| `boss` | boss + secretary | 持久；创建 secretary 时建（onboarding 06/一次性创建）；唯一 | boss、secretary |
+| `leader` | boss + leader + secretary | 持久；创建 leader 时建；替代 direct；secretary 自动加入全部 | boss、leader、secretary |
+| `office` | leader + niuma | 持久；leader 创建时确保存在；创建 niuma 前必须有；替代 work/team；boss/secretary 不是成员、不可读 | leader、niuma |
+| `meeting` | participants（boss + secretary 必有；多 leader；可含 niuma） | open → closed；closed 只读历史 | 会议成员 |
+| `acceptance` | boss + leader + secretary | 既有验收流程关闭/回退；**niuma 不可** | boss、leader、secretary |
+
+### 4. 会议与知识
+
+- 会议：`meeting_request`（leader）→ `meeting_confirm`（boss/secretary）→ 全员入场 → `meeting_close`（仅 boss/secretary）；`meeting_create`（boss/secretary 直接开）；全局会议列表/导航；leader 房间无会议 tab。
+- 会议纪要：room 消息 + 关联项目知识 markdown；Hub 不校验、close 不依赖；无一次性总结 LLM/summarizer。
+- 知识目录：`knowledge/agents/<agentId>/`（owner rw，boss r；secretary 只用自己目录）、`knowledge/boss/`（secretary w；boss+leader r；secretary 为写/维护需读）、`projects/<id>/knowledge/`（项目权限）；无 DB 记忆表/无 curator。
+
+### 5. 影响面（Stage 4 M7）
+
+- 迁移：`agent_sites`、rooms kind 重映射、`meetings`/`meeting_participants`、`messages.author_kind`、`audit_log.delegated_by`、drop `boss_memories`、knowledge 目录与白板目标路径；
+- 工具/HTTP：`whoami`/`room_enter`/`room_say` 的 site 语义、meeting 接口、secretary 管理工具、knowledge_*；
+- UI：Leader 列表顶部秘书 tab、boss room、全局会议列表、site 展示、Settings → SECRETARY、onboarding 8 步、@secretary；
+- 测试：D6 §15 的 M7 用例（计划，未运行）；验收清单见 [M7](../stage4/M7-secretary.md)。

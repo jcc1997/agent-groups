@@ -5,7 +5,7 @@ import BoardContent from './BoardContent.vue'
 import Composer from '../ui/Composer.vue'
 import MessageList from './MessageList.vue'
 
-defineProps<{
+const props = defineProps<{
   view: 'board' | 'chat'
   pageId: string
   onPageChange: (id: string) => void
@@ -14,6 +14,7 @@ defineProps<{
   onUpdate: (value: string) => void
   onSend: (payload: ComposerPayload) => void
   tokenSources?: ComposerTokenSource[]
+  readonly?: boolean
 }>()
 </script>
 
@@ -23,7 +24,7 @@ defineProps<{
     <div v-else class="mobile-chat-view">
       <MessageList :messages="messages" />
     </div>
-    <div class="mobile-meeting-composer">
+    <div v-if="!props.readonly" class="mobile-meeting-composer">
       <Composer placeholder="说点什么…" :model-value="draft" :on-update="onUpdate" :on-send="onSend" :token-sources="tokenSources" />
     </div>
   </div>

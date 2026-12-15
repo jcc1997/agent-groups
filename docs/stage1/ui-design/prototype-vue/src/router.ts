@@ -1,9 +1,9 @@
 import type { BoardViewKind, Route, RoomKind } from './types'
 
-const rooms: RoomKind[] = ['direct', 'meeting', 'acceptance']
+const rooms: RoomKind[] = ['direct', 'acceptance']
 const boardViews: BoardViewKind[] = ['board', 'chat']
 
-export type NavSection = 'leaders' | 'projects' | 'settings'
+export type NavSection = 'leaders' | 'meetings' | 'projects' | 'settings'
 export type RouteView = 'root' | 'detail'
 
 /**
@@ -27,12 +27,17 @@ export function parseRoute(hash = location.hash): Route {
     if (parts[1] && parts[2] === 'config') return { name: 'leader-config', leaderId: parts[1] }
     if (parts[1]) {
       const room = (rooms.includes(parts[2] as RoomKind) ? parts[2] : 'direct') as RoomKind
-      const boardView = room === 'meeting' && boardViews.includes(parts[3] as BoardViewKind)
-        ? (parts[3] as BoardViewKind)
-        : room === 'meeting' ? 'board' : undefined
-      return { name: 'leader', leaderId: parts[1], room, boardView }
+      return { name: 'leader', leaderId: parts[1], room }
     }
     return { name: 'leaders' }
+  }
+  if (parts[0] === 'secretary') return { name: 'secretary' }
+  if (parts[0] === 'meetings') {
+    if (parts[1]) {
+      const boardView = boardViews.includes(parts[2] as BoardViewKind) ? (parts[2] as BoardViewKind) : 'board'
+      return { name: 'meeting', meetingId: parts[1], boardView }
+    }
+    return { name: 'meetings' }
   }
   if (parts[0] === 'projects') {
     if (parts[1] && parts[2] === 'settings') return { name: 'project-settings', projectId: parts[1] }
@@ -48,10 +53,13 @@ export function parseRoute(hash = location.hash): Route {
 export function routePath(route: Route): string {
   switch (route.name) {
     case 'leaders': return '#/leaders'
-    case 'leader': return route.room === 'meeting'
-      ? `#/leaders/${route.leaderId}/meeting/${route.boardView || 'board'}`
-      : `#/leaders/${route.leaderId}/${route.room}`
+    case 'leader': return `#/leaders/${route.leaderId}/${route.room}`
     case 'leader-config': return `#/leaders/${route.leaderId}/config`
+    case 'secretary': return '#/secretary'
+    case 'meetings': return '#/meetings'
+    case 'meeting': return route.boardView === 'chat'
+      ? `#/meetings/${route.meetingId}/chat`
+      : `#/meetings/${route.meetingId}`
     case 'projects': return '#/projects'
     case 'project': return `#/projects/${route.projectId}`
     case 'project-settings': return `#/projects/${route.projectId}/settings`
@@ -88,6 +96,26 @@ export function routeMeta(route: Route): RouteMeta {
         title: 'Leader 配置',
         backPath: `#/leaders/${route.leaderId}/direct`,
         backLabel: 'Leader 房间',
+      }
+    case 'secretary':
+      return {
+        section: 'leaders',
+        view: 'detail',
+        depth: 1,
+        title: 'Secretary',
+        backPath: '#/leaders',
+        backLabel: 'Leader 列表',
+      }
+    case 'meetings':
+      return { section: 'meetings', view: 'root', depth: 0, title: '会议' }
+    case 'meeting':
+      return {
+        section: 'meetings',
+        view: 'detail',
+        depth: 1,
+        title: '会议',
+        backPath: '#/meetings',
+        backLabel: '会议列表',
       }
     case 'projects':
       return { section: 'projects', view: 'root', depth: 0, title: '项目' }

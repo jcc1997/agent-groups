@@ -6,6 +6,10 @@ const props = defineProps<{ name: string; size?: number }>()
   <svg :width="props.size || 16" :height="props.size || 16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <template v-if="props.name === 'leader'"><circle cx="9" cy="8" r="3"/><path d="M3.8 19c.5-3.1 2.6-4.8 5.2-4.8s4.7 1.7 5.2 4.8"/><path d="M15.5 6.6a2.6 2.6 0 0 1 0 5"/><path d="M17.2 14.7c1.7.5 2.7 2 3 4.3"/></template>
     <template v-else-if="props.name === 'projects'"><path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l1.8 2H19a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 19 18H5a1.5 1.5 0 0 1-1.5-1.5v-9Z"/></template>
+    <template v-else-if="props.name === 'meetings'"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M8 3.5V6M16 3.5V6M3.5 9.5h17"/><path d="M8 13h2M14 13h2M8 16.5h5"/></template>
+    <template v-else-if="props.name === 'close'"><path d="m6 6 12 12M18 6 6 18"/></template>
+    <template v-else-if="props.name === 'site'"><path d="M12 21s6-5.1 6-10a6 6 0 1 0-12 0c0 4.9 6 10 6 10Z"/><circle cx="12" cy="11" r="2.2"/></template>
+    <template v-else-if="props.name === 'send'"><path d="m21 3-9.5 18-2.2-7.3L3 11.5 21 3Z"/><path d="m9.3 13.7 5.2-5.2"/></template>
     <template v-else-if="props.name === 'settings'"><path d="M4 7h8M17.5 7H20M4 17h4.5M14 17h6"/><circle cx="14.75" cy="7" r="2.25"/><circle cx="11.25" cy="17" r="2.25"/></template>
     <template v-else-if="props.name === 'search'"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.3 15.3 5 5"/></template>
     <template v-else-if="props.name === 'moon'"><path d="M20 14.5A8 8 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></template>

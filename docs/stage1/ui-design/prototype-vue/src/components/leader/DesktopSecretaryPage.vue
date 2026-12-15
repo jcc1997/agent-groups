@@ -1,0 +1,74 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import type { ComposerPayload, Leader, Secretary, Route } from '../../types'
+import { routePath } from '../../router'
+import BossRoom from '../BossRoom.vue'
+import Button from '../ui/Button.vue'
+import CreateDialog from '../ui/CreateDialog.vue'
+import PageHeader from '../ui/PageHeader.vue'
+import SplitLayout from '../ui/SplitLayout.vue'
+import DesktopLeaderIndex from './DesktopLeaderIndex.vue'
+
+const props = defineProps<{
+  route: Route
+  leaders: Leader[]
+  secretary: Secretary
+  secretaryUnread: boolean
+  secretaryThinking: boolean
+  bossSiteText: string
+  onNavigate: (path: string) => void
+  onCreateLeader: (value: { name: string; runtime: string; model?: string; nodeId?: string }) => void
+  onBossRoomSend: (payload: ComposerPayload) => void
+}>()
+
+const showCreate = ref(false)
+
+function selectLeader(leader: Leader) {
+  props.onNavigate(routePath({ name: 'leader', leaderId: leader.id, room: 'direct' }))
+}
+function selectSecretary() {
+  props.onNavigate(routePath({ name: 'secretary' }))
+}
+</script>
+
+<template>
+  <section class="leader-page secretary-page">
+    <PageHeader title="Leader">
+      <template #actions>
+        <Button :on-click="() => showCreate = true">＋ 创建 leader</Button>
+      </template>
+    </PageHeader>
+
+    <SplitLayout variant="leader">
+      <template #index>
+        <DesktopLeaderIndex
+          :leaders="props.leaders"
+          :secretary="props.secretary"
+          :secretary-unread="props.secretaryUnread"
+          :secretary-site="props.bossSiteText"
+          active-id="secretary"
+          :on-select="selectLeader"
+          :on-select-secretary="selectSecretary"
+          :on-focus-list="() => {}"
+          :on-click-index="() => {}"
+        />
+      </template>
+      <section class="room boss-room-host">
+        <BossRoom
+          :secretary="props.secretary"
+          :messages="props.secretary.messages"
+          :thinking="props.secretaryThinking"
+          :site-text="props.bossSiteText"
+          :on-send="props.onBossRoomSend"
+        />
+      </section>
+    </SplitLayout>
+
+    <CreateDialog
+      v-if="showCreate"
+      kind="leader"
+      :on-close="() => showCreate = false"
+      :on-submit="(value) => { props.onCreateLeader(value); showCreate = false }"
+    />
+  </section>
+</template>

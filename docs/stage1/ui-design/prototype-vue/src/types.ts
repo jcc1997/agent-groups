@@ -1,10 +1,13 @@
-export type RoomKind = 'direct' | 'meeting' | 'acceptance'
+export type RoomKind = 'direct' | 'acceptance'
 export type BoardViewKind = 'board' | 'chat'
 
 export type Route =
   | { name: 'leaders' }
-  | { name: 'leader'; leaderId: string; room: RoomKind; boardView?: BoardViewKind }
+  | { name: 'leader'; leaderId: string; room: RoomKind }
   | { name: 'leader-config'; leaderId: string }
+  | { name: 'secretary' }
+  | { name: 'meetings' }
+  | { name: 'meeting'; meetingId: string; boardView?: BoardViewKind }
   | { name: 'projects' }
   | { name: 'project'; projectId: string }
   | { name: 'project-settings'; projectId: string }
@@ -27,7 +30,16 @@ export interface NoticeCard {
   text: string
 }
 
-export type MessageCard = ApprovalCard | NoticeCard
+export interface MeetingRequestCard {
+  kind: 'meeting_request'
+  id: string
+  title: string
+  agenda?: string
+  participantIds: string[]
+  status: 'pending' | 'confirmed' | 'declined'
+}
+
+export type MessageCard = ApprovalCard | NoticeCard | MeetingRequestCard
 
 export interface ThreadReply {
   id: string
@@ -40,9 +52,11 @@ export interface ThreadReply {
   at?: string
 }
 
+export type MessageFrom = 'leader' | 'boss' | 'secretary'
+
 export interface Message {
   id: string
-  from: 'leader' | 'boss'
+  from: MessageFrom
   name: string
   text: string
   html?: string
@@ -57,6 +71,9 @@ export interface Message {
 export interface ChatMessage {
   id: string
   name: string
+  from?: MessageFrom
+  role?: string
+  seed?: string
   text: string
   html?: string
   images?: string[]
@@ -91,12 +108,52 @@ export interface DetailContext {
   actionLabel?: string
 }
 
-/** Per-leader meeting room state (board page, discussion, draft). */
+/** Meeting room state: whiteboard page, discussion, draft. */
 export interface MeetingState {
   pageId: string
   messages: ChatMessage[]
   draft: string
   chatOpen: boolean
+}
+
+/** A multi-leader meeting pulled out of leader rooms into the global 会议 space. */
+export interface Meeting {
+  id: string
+  title: string
+  status: 'open' | 'closed'
+  participantIds: string[]
+  projectId?: string
+  requirementId?: string
+  createdAt: string
+  closedAt?: string
+  /** Site each participant came from; restored on close if still in the meeting. */
+  preMeetingSites: Record<string, string>
+  state: MeetingState
+  minutes?: string
+  sourceRequestId?: string
+}
+
+/** Global singleton secretary. It always shares boss's site. */
+export interface Secretary {
+  id: 'secretary'
+  name: string
+  runtime: string
+  model?: string
+  prompt?: string
+  skills: string[]
+  status: 'busy' | 'idle' | 'stalled' | 'sleeping'
+  messages: Message[]
+}
+
+/** One row in the global 在场 / site panel. */
+export interface SiteEntry {
+  id: string
+  name: string
+  role: 'boss' | 'secretary' | 'leader' | 'niuma'
+  roleLabel: string
+  site: string
+  online?: boolean
+  seed?: string
 }
 
 export interface Leader {

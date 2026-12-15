@@ -11,6 +11,8 @@ const props = defineProps<{
   page: Route['name']
   section: NavSection
   active: NavSection
+  bossSite: string
+  onSitePanel: () => void
   onTheme: () => void
   onSettings: () => void
   onSearch: () => void
@@ -62,7 +64,7 @@ useEventListener(window, 'blur', onPointerUp)
     :data-section="props.section"
     :data-page="props.page"
   >
-    <AppTopbar :on-theme="props.onTheme" :on-settings="props.onSettings" :on-search="props.onSearch" />
+    <AppTopbar :boss-site="props.bossSite" :on-site-panel="props.onSitePanel" :on-theme="props.onTheme" :on-settings="props.onSettings" :on-search="props.onSearch" />
     <div class="workspace">
       <GlobalNav :active="props.active" :on-navigate="props.onNavigate" :compact="compact" />
       <button

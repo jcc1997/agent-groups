@@ -3,8 +3,10 @@
 
 > **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录，待 Stage4 清理。
 
+> **CR-003 增量（2026-12-15；设计已收敛，文档已对齐、原型待验收）**：见 §14——secretary 自己的 token/身份、`actor=secretary`+`delegatedBy=boss` 审计、消息 authorKind=secretary、site/强制召回/会议/知识写入审计、无额外权限硬闸门、无新进程/打包变化。§1–§13 为 CR-003 前 as-built 历史。
 
-- 版本：v0.2（已通过 boss review，2026-12-09）
+
+- 版本：v0.3（CR-003 增量 2026-12-15；设计已收敛，文档已对齐、原型待验收；正文 v0.2 已通过 2026-12-09）
 - 日期：2026-12-07
 - 输入：D1–D4；ADR-0005（本地 OTel、无云遥测）、ADR-0006（不做桌面壳）、ADR-0007（单二进制 + 安装脚本）、ADR-0008（token-only）
 - 范围：排障用的 trace/日志/turn 记录、少量计数、排障入口；安全必选项；打包/安装/升级/回滚的最简形态
@@ -176,4 +178,77 @@
 - Node 数据目录独立；单机自动 node 使用 `<hub-data>-node`，workspace root 默认 `~/.agent-groups-workspace`；
 - 单二进制支持 `hub` / `node join` / `node run`；
 - WSS handshake 用 node token 做鉴权边界；daemon 无 Origin，当前跳过 Origin 校验，不接受的只是浏览器 Origin 语义；
-- 详见 [D8](D8-hub-node-execution.md) 与 [Stage1 25](../../stage1/25-distributed-execution.md)。
+- 详见 [D8](D8-hub-node-execution.md) 与 [Stage1 25](../stage1/25-distributed-execution.md)。
+
+## 14. CR-003 增量：SECRETARY 身份、审计、安全与排障（2026-12-15；设计已收敛，文档已对齐、原型待验收）
+
+> 上游：[CR-003](../changes/CR-003-secretary-role.md)（B/D/F/G）、[ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md)。**不新增打包产物/进程/部署组件**；secretary 是普通 runtime agent（D2 §15），只是多一个全局单例角色与审计/权限边界。
+
+### 14.1 身份与权限边界
+
+| 项 | 目标 |
+|---|---|
+| 身份 | `role=secretary` 是全局唯一一等 agent；有自己的 agent id / token / runtime / session / config；**不得持有或冒用 boss token** |
+| token | 沿用 agent token 的随机生成/哈希/撤销/轮换；MCP 按 token 绑定 agentId；boss token 只用于 HTTP API |
+| 能力 | 与 boss 同级、几乎完全相同（agent/项目/需求/任务/房间/会议/知识/白板/skills/设置）；**不额外做 per-tool 权限裁剪，不设“只有 boss 能调用”的硬门槛** |
+| 读取边界 | 仍按 **room membership**：只读/写它是成员的 room（boss room / leader room / 参与 meeting / acceptance）及 backlog；**不是永久读所有房间、没有 boss 全部可见房间的全局读取权** |
+| 写边界 | 所有写操作审计 actor=secretary、delegatedBy=boss、来源 room/message；高风险动作保留 boss 原始指令引用 |
+| 消息身份 | `authorKind=secretary`，不能伪装成 boss；UI 可显示 “Secretary（代表 boss）”；`decision` 由 secretary 发出时 authorKind 仍=secretary |
+| 硬闸门 | 身份/token、全局单例/不可删除、membership、site 不变量、会议只能 boss/secretary confirm/close/create、`decision` 仅 boss/secretary、无 DB 记忆/无 summarizer、数据完整性；**不把 workflow 规则（删除先确认、无纪要不能关会等）做成硬闸门** |
+| Settings → SECRETARY | runtime/model/provider/system prompt/skills（默认 secretary-duty）/状态/启动·停止·重启/重置会话/site；修改走正常配置保存与审计（`agent_config_audits`，before/after） |
+
+- 没有新增 “secretary 二次确认弹窗 / 审批硬门槛”；是否先问 boss 由 prompt/skill/hard rules 决定（B 已定）。
+- 没有新增 “密钥类”字段暴露；Settings 读取/工具返回不含 token/API key/凭据；DSH/CLI 凭据沿用 per-agent 目录（0600、不进 git/日志）。
+- onboarding 06 与既有实例一次性创建：均走同一创建用例 + 审计；不存在通过普通 `POST /agents` 创建 secretary 的普通路径（`agent_create` 拒绝 `role=secretary`；只能一次性入口）。
+
+### 14.2 审计
+
+- `audit_log` 目标字段（D4 §9.6）：`actor_id`、`action`、`target`、`detail`、`trace_id`、`created_at` + **`delegated_by`、`source_room_id`、`source_message_id`**。
+- secretary 的写操作统一：`actor_id = secretaryId`、`delegated_by = 'boss'`；能从触发消息定位时写 source room/message；高风险操作（删除 agent、验收/审批裁决、改配置/system prompt/skills、会议关闭）在 detail 中保留 boss 原始指令文本/消息引用。
+- 审计动作至少覆盖：`room_say`/`decision`、`site.change`（含 send/force_recall/meeting_enter/meeting_leave/room_enter）、`meeting.create/request/confirm/close`、`agent.create/update/delete/start/stop/restart/reset_session`、`knowledge.write/append/delete`、`kb.write/delete`、`board.*`、`skill.*`、`settings.update`、`secretary.create`。
+- 消息本身：`messages.author_kind=secretary`；`decision` 的 `reference` 唯一约束继续防重复裁决；`detail`/消息 data 中不放 token/密钥。
+- 审计字段由服务端按认证身份生成；客户端不能传 `delegated_by=boss` 自证；`source_*` 只能来自服务端可验证的触发消息/投递上下文。
+- 审计查询：既有审计/运行记录能力可查（D5 §6 排障入口；不新增指标面板/审计 UI 硬要求；M7 若做 Settings 审计视图属 UI 可选项）。
+
+### 14.3 日志 / trace / turn 记录增量
+
+- 沿用 §3–§5：不新增指标平台/云遥测；不记消息正文；turn 记录仍按 agent 分文件（secretary 也一样）。
+- 新增/补充 span 或事件字段（不需要新 exporter）：
+  - `site.change`（旧/新 roomId、reason、actor、sourceMessageId）；
+  - `meeting.request` / `meeting.confirm` / `meeting.close`（meetingId、roomId、actors、restored/stayed 数量）；
+  - `knowledge.write`（root、path 摘要、bytes；通过 `tool.call`/审计亦可）；
+  - 日志/turn 记录字段补充 `actor`、`delegated_by`、`message.author_kind`；仍只记 id/状态/错误码，不记正文。
+- 排障路径补充：
+  1. “secretary 没回复/没被召唤”：查 `@secretary` 是否由 boss 触发、收件是否有 delivery（site 是否 boss 所在 room）、是否有 `no_reply`/turn 记录；leader 的 @ 不算召唤。
+  2. “消息没实时到”：先看 `agent_sites.current_room_id` 是否等于消息 room；不在 site → backlog（不是丢消息），`room_read` 可查；membership 是否缺失 → 403。
+  3. “会议没自动跳/不在会议房”：confirm 成功响应是否带 roomId、前端是否导航；服务端确认全员 site=meeting、`preMeetingSiteId` 已记录；失败确认不跳转。
+  4. “会议关了没纪要”：是 workflow 质量问题，不是 Hub 错误；查 room 消息/知识文档；没有 summarizer 调用可查（**不应存在**）。
+  5. “审计 attribution 不对”：查 `audit_log.actor_id/delegated_by/source_*` 与 `messages.author_kind`；secretary 写绝不能记成 boss。
+- 不做一次性总结 LLM/摘要服务；turn 记录里不会出现 summary job；没有新 metrics 硬要求（若需要可加 `hub_meetings_open` 等少量计数，属可选项，不是 v1 门禁）。
+
+### 14.4 安全与威胁面
+
+1. **提示词-only 规则的风险**：secretary 具有 boss 级能力，可能越权删除/改配置/裁决；按 boss 决策不设硬闸门。缓解：`secretary-duty` 明确要求高风险先确认；审计保留 boss 原指令；定期查审计。**接受该 residual risk**。
+2. **secretary 读取面**：不是全局读——仅成员 room；`knowledge/agents/<other>` 不可读；`knowledge/boss` 可写（这是其职责）；防越权靠 membership/root 校验与路径规范化（禁止 `..`、绝对路径、符号链接逃逸）。
+3. **身份伪造**：MCP 调用以 token 绑定 agentId，工具参数无 actor 字段；secretary 不能以 `room_say` 伪造 authorKind=boss；`decision` 的 author 仍按 token 身份记 secretary（UI 标注代表 boss）。
+4. **消息来源引用**：`source_message_id` 必须属于该 secretary 可见/被投递的消息；不接受任意字符串伪造成“boss 指令”。若无法定位就为空，不阻断操作（workflow 非硬闸门）。
+5. **自由文档权限**：`knowledge/boss/` 对所有 leader 可读（CR 明确）；`knowledge/agents/<id>/` 默认隔离（owner + boss），secretary 对别的 agent 目录不可读；项目知识沿用项目权限。文件系统权限（数据目录 0700、文件 0600）与自动 git 持久化沿用 D4/D5。
+6. **无 DB 记忆/无 summarizer**：减少数据面；`boss_memories` 删除后，旧 DB 中不再保留该表；自由文档可能包含敏感偏好，属于数据目录 0700 + git（本地无 remote）保护范围，不进日志。
+7. **部署安全**：不新增端口/服务/进程；Node/WSS/TLS 沿用 D8；secretary 的 runtime 权限模式同普通 agent（默认非 danger-full-access）；Node 凭据/会话不上传 Hub。
+8. **Site 一致性/恶意客户端**：site 只能由服务端应用服务变更（send/force_recall/meeting/room_enter）；客户端不能直接 PATCH site；强制召回仅 boss/secretary 合法触发；审计可追溯。
+
+### 14.5 打包 / 部署
+
+- 不新增二进制/子命令/依赖；`web/` 仍 `go:embed`；单二进制形态不变。
+- 新角色不需要新部署参数；onboarding 06 只是在既有 setup 中调用创建 API；Settings → SECRETARY 是前端设置页 section。
+- Stage 5 的 v1 文档/部署/验收必须包含 secretary（CR-003 G.5）：安装后 onboarding 必含 06 创建秘书；验收包含秘书 tab/boss room/site/会议/知识目录。
+- 观测/日志/自动 git 沿用 D5 §12 as-built；新增内容仍本地、无云遥测。
+
+### 14.6 评审检查点
+
+- [ ] secretary 只用自己 token；消息 authorKind/审计 actor/delegatedBy 正确；
+- [ ] 不新增 per-tool 硬门槛（除身份/安全/状态机/数据完整性）；workflow 规则在 prompt/skill；
+- [ ] 无 boss token 泄露、无秘书读取全房间、无越权知识目录访问；
+- [ ] `boss_memories` 目标删除；无新 memory/open-item 表、无 summarizer；
+- [ ] 排障路径覆盖 site/会议/secretary 三处新失败面；
+- [ ] 打包/部署/Node 无新组件。

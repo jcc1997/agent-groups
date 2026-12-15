@@ -6,7 +6,7 @@
 - Layer 2 项目主题：[`visual-system.md`](visual-system.md)（Agent Groups 的具体 token / 组件视觉 / 品牌气质）
 - 机器可读 token：[`theme-tokens.json`](theme-tokens.json)
 
-- [prototype-vue/](prototype-vue/)：**新 canonical 原型**（Vue 3.6 Vapor + TS + Vite，显式路由/嵌套层级）
+- [prototype-vue/](prototype-vue/)：**新 canonical 原型**（Vue 3.5 + TS + Vite，与最终前端同栈；CR-003 SECRETARY/site/全局会议）
 
 ## 打开
 

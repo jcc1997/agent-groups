@@ -1,6 +1,6 @@
 # D2 Runtime 层与 4 个 Adapter 技术方案
 
-- 版本：v1.1（D8 目标；v0.3 为 as-built 修订）
+- 版本：v1.2（D8 目标 + CR-003 增量；v0.3 为 as-built 修订；CR-003 设计已收敛，文档已对齐、原型待验收）
 - 日期：2026-12-07
 - 输入：D1 工程架构总览；ADR-0002/0003；Stage 2 S2 spike 证据（`docs/stage2/spikes/S2-adapter-matrix.md` 等）
 - 范围：RuntimePort、进程边界、统一 driver 帧协议、manager、4 个 runtime 的具体设计、能力/降级、错误/恢复、配置、观测
@@ -8,6 +8,7 @@
 - v0.2 修订：审批/知会是 `room_say` 卡片消息（不经 adapter）；去掉独立 `mcp-server` 子命令（MCP endpoint 内置于 hub）；`thread_say` 合并进 `room_say`。
 - **v1.0 / D8 修订（2026-12-14）**：runtime manager 与 4 个 adapter 从 Hub 进程迁移到 Node 进程（ag-node）；Hub 只通过 NodeBroker + WSS 下发 AgentSpec/投递/停止，并接收事件。原 §1 的“hub 进程内 manager”是 D8 前的 as-built。D8 后 agent 进程由 Node 管理，Hub 无 runtime 子进程。详见 [D8](D8-hub-node-execution.md)。
 - v0.3 修订（boss 2026-12-09）：**取消 adapter 子进程与 `agent-groups adapter` 子命令**；进程统一为 **hub 进程 + agent 进程** 两类。codex/claude/pi 的协议驱动以 **hub 内 driver goroutine（库代码）** 直接驱动各自的 agent 进程；DSH 仍为 hub 内控制面 + dsh（agent 进程）内插件。新增 §1.1.1 进程边界选型的方案对比与结论（原 v0.2 把“adapter 是独立进程”当成了未披露的前置假设，属设计披露缺口）。
+- **v1.2 / CR-003 修订（2026-12-15；设计已收敛，文档已对齐、原型待验收）**：SECRETARY 是普通 `role=secretary` agent，复用 4 个 runtime、session、Node 放置、skills/prompt；不新增 adapter/服务/协议；Settings → SECRETARY、onboarding 06、重置会话、runtime 切换新 session 与 Node 放置见 §15。site/currentRoom 是 Hub 状态，不在 runtime/adapter。
 
 ## 1. 总体设计
 
@@ -517,3 +518,55 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 - Agent 进程可 idle 休眠，消息到达用同一 session id resume；
 - Hub 不读取 Node 文件；不保存 runtime transcript；
 - 失败/重连/reconcile：见 D8 §6/§7。
+
+## 15. CR-003 增量：SECRETARY 作为普通 runtime agent（2026-12-15；设计已收敛，文档已对齐、原型待验收）
+
+> 上游：[CR-003](../changes/CR-003-secretary-role.md)、[ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md)。**不新增 runtime、adapter 协议、进程或服务**；SECRETARY 走与 leader/niuma 完全相同的 Node runtime 链路。
+
+### 15.1 形态与 AgentSpec
+
+- SECRETARY 是 `agents` 表的一行：`role=secretary`、全局唯一 id（slug）、`leader_id` 为空；有自己的 runtime/model/provider/session/token/配置。
+- `AgentSpec` 增加/使用 `Role=secretary`（非 leader、非 niuma）；没有 niuma/leader 待办/验收职责；不进入 Agents 普通列表。
+- 提示词组合沿用四层，但角色通用职责用 **`role_secretary`**（`config.toml [prompts] role_secretary`；`GET /meta.promptDefaults` 增加 `roleSecretary`）：
+  `平台介绍 → role_secretary → SECRETARY 专属 system prompt → 选中的 skills（默认 secretary-duty）→ 平台 hard rules`。
+- `secretary-duty` 是平台 skill 种子（`skills` 表 `created_by_kind=platform`，enabled）；Settings → SECRETARY 的 skills 列表与 leader 一样从共享仓库选择，**默认选中 `secretary-duty`**。为避免 leader/niuma 默认继承错误，该 skill 的默认选中是 secretary 专属逻辑（创建 secretary 时默认选中；不改变 leader/niuma 的默认集合）。
+- skills 物化与四 runtime 路径与 D2 §14 相同；无新增 adapter 能力/协议字段。
+
+### 15.2 Settings 与生命周期（runtime 侧）
+
+| 设置 | 行为 |
+|---|---|
+| runtime / model / provider | 走既有 agent 配置保存/审计；修改模型等下次启动/下次回合生效（按现有 agent 配置语义）；runtime 切换需要重启，**旧 session 不能跨 runtime resume**，UI 提示将开启新 session |
+| system prompt / skills | 存 agent 配置；下一次运行生效；无额外 hard gate（规则在 prompt/skills） |
+| 启动 / 停止 / 重启 | 走既有 agent 状态机与 Node 启动路径（M6 后由 Node 执行）；不可删除 |
+| 重置会话 | 新 session id；**不清** `knowledge/agents/<secretaryId>/` / `knowledge/boss/` / 项目知识；清空后下一次投递按新 session 启动 |
+| 状态 | 复用 agent 状态（running/idle/sleeping/stopped/error 投影），不新增“away/外派”状态 |
+| Node 选择 | M6 完成后按 placement 规则：创建时选 Node（默认本地/自动），启动后锁定；运行、休眠、resume 都在该 Node |
+
+- onboarding 06 创建 secretary 时：校验 runtime/model（从已就绪 Node/runtime 中选，预选默认）→ 写入 agent + 配置 + token → 建 boss room / membership（app 编排，不属 runtime）→ 启动（或按现有创建语义）。
+- 既有实例一次性创建入口复用同一创建用例；不会创建第二个 secretary。
+- 生命周期与普通 agent 相同：created → starting → idle/running/stalled/stopped/error；空闲可 idle 休眠，消息/@/会议唤醒；Node/Hub 重启按 session id resume（D8）。
+- SECRETARY 的“会话重置”与“runtime 切换开启新 session”是两件事；两者都不删除文件知识。
+
+### 15.3 投递、site 与 Node 边界
+
+- **site/currentRoom 是 Hub 控制面状态**（D4 `agent_sites`），不属于 runtime/adapter/Node，也不写入 AgentSpec。
+- delivery 的选批在 Hub：只有 `agent_sites.current_room_id` 对应 room 的消息会被实时投递；其他 room 为 backlog；site 变化后 Hub 重算并投递当前 site 的 backlog。
+- Node 只收到“给某 agent 的 delivery”（文本/模式/session 信息），按 M6 的 `hub.agent.deliver` 执行；Node 不判断 room 成员关系、不感知 room kind/site。
+- 秘书随 boss 移动（`secretary.currentRoomId == boss.currentRoomId`）在 Hub 事务内完成；Node 不需要“跟随”逻辑。
+- SECRETARY 被派出到 `room_read`/`room_say` 某个 leader room 时，只是工具调用，不改变 site，也不改变 Node 上运行位置。
+- Boss 没有 runtime；boss site 只用于 presence、secretary 跟随、强制召回与 UI。
+
+### 15.4 身份与工具
+
+- SECRETARY 使用自己的 agent token（与其它 agent 相同签发/哈希/轮换/撤销机制）；**不持有、不冒用 boss token**。MCP 工具调用按 token 绑定 agentId，authorKind=secretary。
+- 工具面与 boss 管理能力对齐（D3 §13.4）；adapter 不感知角色差异，工具权限在 Hub `ToolExecutor` 判定。
+- 强制召回、会议出入场、site 切换等均由 Hub 应用服务执行；runtime 只负责工具调用/回合。
+- 无“秘书专用”runtime 或“秘书专用”MCP endpoint。
+
+### 15.5 风险 / 待评审
+
+1. `role_secretary` / `secretary-duty` 的默认选择与共享 `skills` 仓库的 `default_selected` 语义需在 M7 落定（建议 secretary 专属默认，不改 leader/niuma 默认集合）。
+2. 切换 runtime 时的 session 提示与 UI 等待重启状态要覆盖（与普通 agent 的 runtime 切换一致）。
+3. SECRETARY 在 Node 上休眠/唤醒复用 M6 session resume；真实 4 runtime 的 resume 仍按 D8/S5 证据与手工 smoke。
+4. 与 D2 §11/§14 as-built 的 `roleTemplate` / prompt 组合相比，只新增 `role_secretary` 一层；不改已有 leader/niuma 组合。

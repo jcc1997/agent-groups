@@ -6,7 +6,7 @@
 
 ## 约定
 
-- Vapor 模式下统一用 **props 回调**（`onClick` / `onSelect` / `onUpdate` / `onSend`），不用 `emit`；
+- 组件统一用 **props 回调**（`onClick` / `onSelect` / `onUpdate` / `onSend`），不用 `emit`；便于直接复制到 `web/`（Vue 3.5 同栈）；
 - 组件内部复用 app.css 里的既有类（`.btn`、`.icon-btn`、`.avatar`、`.tag`、`.field`、
   `.page-head`、`.leader-layout`、`.split-page`、`.msg`、`.composer`、`.def-row` ...），
   避免复制整套旧样式；

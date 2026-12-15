@@ -107,6 +107,17 @@ export const skillRepo = reactive<SkillEntry[]>([
     defaultSelected: false,
     enabled: true,
   },
+
+  {
+    id: 'secretary-duty',
+    name: 'Secretary 职责',
+    description: '把 boss 指令起草成 leader prompt；规范向上汇报；会议控场、纪要与未决项',
+    body: '## 你的职责\n\n- 只对接 leader，代表 boss 协调；不绕过 leader 指挥 niuma。\n- 把 boss 的一句话整理成清楚、可执行的 prompt：目标、范围、验收、约束。\n- 跟进每个 leader 的进展、阻塞和未决项；及时向 boss 汇报结论、选择与风险。\n- 会议：开场、议程、点名、收束；结束前列出结论、负责人、下一步与未决项。\n- 删除 leader、关闭项目、审批/验收等动作，只有在 boss 明确指令时执行。\n- 不要伪造 boss；所有发言以 Secretary 身份。',
+    creator: 'Agent Groups',
+    updatedAt: '12-15 10:00',
+    defaultSelected: false,
+    enabled: true,
+  },
 ])
 
 /** Per-agent skill assignments. Each leader's enabled set is independent. */
@@ -119,6 +130,8 @@ export const agentSkills = reactive<Record<string, string[]>>({
 export interface NiumaMember {
   id: string
   name: string
+  /** The office room this niuma belongs to (leader's office). */
+  leaderId: string
   runtime: string
   /** Execution node bound at creation; locked once the agent has started. */
   nodeId?: string
@@ -136,6 +149,7 @@ export interface NiumaMember {
 export const niumaMembers = reactive<NiumaMember[]>([
   {
     id: 'n1',
+    leaderId: 'l1',
     name: '阿岚',
     runtime: 'DSH',
     nodeId: 'node-mac-laptop',
@@ -147,6 +161,7 @@ export const niumaMembers = reactive<NiumaMember[]>([
   },
   {
     id: 'n2',
+    leaderId: 'l1',
     name: '小北',
     runtime: 'DSH',
     nodeId: 'node-mac-laptop',
@@ -158,6 +173,7 @@ export const niumaMembers = reactive<NiumaMember[]>([
   },
   {
     id: 'n3',
+    leaderId: 'l3',
     name: '木木',
     runtime: 'Codex',
     nodeId: 'node-linux-box',

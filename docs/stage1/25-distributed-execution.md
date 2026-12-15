@@ -1,6 +1,6 @@
 # 异地部署与多执行节点（产品需求）
 
-- 状态：已确认方向，待 Stage 1 验收（2026-12-14）
+- 状态：已确认方向，待 Stage 1 验收（2026-12-14；2026-12-15 按 CR-003 调整 setup 为 8 步，secretary 同样选 Node）
 - 上游：[`17-agent-configuration.md`](17-agent-configuration.md)、[`screens/leaders.md`](screens/leaders.md)、[`screens/settings.md`](screens/settings.md)
 - 技术设计：[`../stage3/D8-hub-node-execution.md`](../stage3/D8-hub-node-execution.md)
 - 决策：ADR-0011
@@ -52,14 +52,14 @@ Node 本地的 working directory 由 Node daemon 管理，Hub 不读取、不展
 | Node | 一台执行机器 |
 | ag-node | Node 上的执行 daemon |
 | Runtime | Node 上可用的 CLI：DSH/Codex/Claude/Pi |
-| Agent | leader/niuma 长期身份 |
+| Agent | secretary / leader / niuma 长期身份 |
 | Process | Node 上可休眠的 agent 进程 |
 | Session | runtime 原生 chat session，Node 本地持久化，可 resume |
 
 ### 3.1 agent 与进程
 
 - agent 是长期身份，不等同于进程；
-- leader/niuma 的 runtime session 持久化在 Node；
+- secretary / leader / niuma 的 runtime session 持久化在 Node；
 - 进程可以 idle 休眠，消息到达后 resume 同一 session；
 - 不采用一次消息一个进程的 run 调度。
 
@@ -73,7 +73,15 @@ Node 本地的 working directory 由 Node daemon 管理，Hub 不读取、不展
 4. Node 上线，显示平台、版本、runtime 能力、workspace root、idle 超时；
 5. boss 可在列表中重命名或撤销节点。
 
-### 4.2 创建 leader
+### 4.2 创建秘书（引导第 06 步，必选）
+
+1. 在已接入的执行节点上选择 runtime / model（来自节点能力）；
+2. 填写 system prompt（默认即可）、skills 默认含 `secretary-duty`；
+3. 创建后 secretary 固定在该 Node；之后在 Settings → SECRETARY 可查看 / 修改执行节点（按 §6 规则：启动后锁定）。
+
+没有在线节点时不能创建 secretary → 引导停在第 06 步，需回 05 或重新检测（06 不可跳过）。
+
+### 4.3 创建 leader
 
 1. 选择执行节点；
 2. 选择该节点可用的 runtime 和模型；
@@ -82,16 +90,16 @@ Node 本地的 working directory 由 Node daemon 管理，Hub 不读取、不展
 
 没有在线节点时不能创建 leader；可以跳过 setup 的 leader 步骤，后续补。
 
-### 4.3 创建 niuma
+### 4.4 创建 niuma
 
 1. leader 创建 niuma 时，Node 默认 = leader 当前 Node；
 2. leader 可以改选其他在线 Node；
 3. 选择后 runtime/model 按新 Node 能力刷新；
 4. 创建后 niuma 固定在该 Node。
 
-### 4.4 日常协作
+### 4.5 日常协作
 
-- 所有 agent 交互只通过 Hub：直聊、团队房间、会议、验收、任务。
+- 所有 agent 交互只通过 Hub：boss room、leader room（Leader 房间）、office room、meeting room、acceptance room、任务。
 - 同 Node 或跨 Node 都一样，Node 不提供绕过 Hub 的直连。
 - Node 离线时 agent 显示 offline，消息在 Hub 排队。
 - agent 休眠时显示 sleeping；消息到达后自动 waking，完成后恢复 idle。
@@ -108,19 +116,22 @@ Node 本地的 working directory 由 Node daemon 管理，Hub 不读取、不展
 
 ## 6. Agent 状态与放置约束
 
-- leader/niuma 增加「执行节点」属性；
+- secretary / leader / niuma 增加「执行节点」属性；
 - Node 只在创建/启动前可改；启动后锁定；
 - v1 不支持把 agent 迁移到其他 Node；
 - Node 离线时不允许 start，但消息可以排队；
+- secretary 的执行节点在 Settings → SECRETARY 配置（默认本地 / 自动）；
 - niuma 的默认 Node 是 leader 的 Node，不限制选其他 Node；
 - 所有 agent 的协作消息仍只经 Hub。
 
 ## 7. Setup 变化
 
-- setup 增加为 7 步：
+- setup 为 **8 步**（CR-003）：
+  - 01–04 介绍（品牌 / 角色 / 房间 / 注意力）；
   - 05「把当前设备接入为执行节点」：**单机默认自动拉起本机 node 进程并等待心跳**，用户不需要手敲命令；节点默认名取设备名（macOS ComputerName / Linux hostname / Windows COMPUTERNAME，`AG_NODE_NAME` 可覆盖）；自动启动失败时才显示一次性 token + join 命令作为兜底；
-  - 06 runtime 检测 + 创建首个 leader：runtime 来自节点能力；
-  - 07 创建首个项目；
+  - **06 创建秘书（必选，不能跳过）**：runtime / model 来自节点能力；system prompt 默认；skills 默认含 `secretary-duty`；无可用 runtime 不能继续；
+  - 07 创建首个 leader（可选）：runtime 来自节点能力；
+  - 08 创建首个项目（可选）；
   - 05 仍然提供「跳过节点接入」。
 - 单机部署也先启动 Hub 和 Node 两个进程；
 - 项目步骤仍是逻辑项目，不询问代码目录。
@@ -137,6 +148,9 @@ Node 本地的 working directory 由 Node daemon 管理，Hub 不读取、不展
 - leader 配置：
   - 基础区显示 Node；
   - 启动后只读；
+- Settings → SECRETARY：
+  - 显示当前执行节点与实际状态（running / idle / sleeping / stopped / error）；
+  - 执行节点选择（默认本地 / 自动）；启动后锁定；
 - niuma 创建/配置：
   - Node 选择器默认 leader Node；
   - 可改选其他 Node；
@@ -147,7 +161,7 @@ Node 本地的 working directory 由 Node daemon 管理，Hub 不读取、不展
 
 ## 9. 验收标准
 
-1. 远程 Hub + Mac Node 可以创建并运行 leader/niuma；
+1. 远程 Hub + Mac Node 可以创建并运行 secretary / leader / niuma；
 2. leader 创建 niuma 默认 leader Node，且允许选其他 Node；
 3. agent 启动后 Node 不可改；
 4. Node 离线消息排队，恢复后按序投递；
@@ -157,6 +171,7 @@ Node 本地的 working directory 由 Node daemon 管理，Hub 不读取、不展
 8. Hub 不读取、不创建、不管理代码/仓库/worktree；
 9. 单机 hub+node 双进程可用；
 10. Node 撤销后不能重连，运行中 agent 停止。
+11. 引导第 06 步（无可用节点 / runtime 时）不能创建秘书、不能跳过；05 接入节点后 06 可选择 runtime / model 并创建 secretary。
 
 ## 10. 不做兼容
 

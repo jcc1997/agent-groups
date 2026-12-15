@@ -1,4 +1,4 @@
-import { createVaporApp } from '@vue/runtime-vapor'
+import { createApp } from 'vue'
 import App from './App.vue'
 import './styles/tokens.css'
 import './styles/app.css'
@@ -9,4 +9,7 @@ import './styles/meeting.css'
 import './styles/composer.css'
 import './styles/pages.css'
 import './styles/skills.css'
-createVaporApp(App as any).mount('#app')
+import './styles/secretary.css'
+import './styles/meetings.css'
+
+createApp(App).mount('#app')

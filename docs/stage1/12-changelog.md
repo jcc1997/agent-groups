@@ -1,5 +1,22 @@
 # 产品定义变更记录
 
+## v1.16（2026-12-15，CR-003：SECRETARY + site / 房间模型 + 会议重做 + 知识重规划）
+
+- 新增全局唯一角色 **SECRETARY**（boss 幕僚长）：onboarding 改为 **8 步**，第 06 步必选创建秘书（01–04 介绍、05 节点、06 秘书、07 可选 leader、08 可选项目）；Settings → SECRETARY；Leader 列表顶部固定「秘书」tab → boss room；不可删除、无第二个、非自动创建；可停启 / 重启 / 重置会话；
+- **site = currentRoomId**：每个 agent 始终有一个 site；只有发消息、强制召回、会议创建 / 关闭自动出入场、显式 `room_enter` 切换；打开 / 查看 / Cmd+K / 非房间页面不切；成员边界决定读写；secretary site 始终与 boss 一致；无 away / 外派 / followBoss 状态；
+- **room kind**：boss room（boss+secretary）、leader room（boss+leader+secretary，替代原 direct room；UI 名「Leader 房间」）、office room（leader+niuma）、meeting room（多 leader，v1 含 boss+secretary，按需 niuma）、acceptance room（boss+leader+secretary；niuma 不可）；
+- **会议**：从 leader 页移出 → 全局「会议」导航（待你确认 / 进行中 / 已结束）；leader 只能发起 meeting request，boss 确认后创建 meeting room、全员自动入场（记 preMeetingSiteId）、boss 前端自动跳转；只有 boss / secretary 可 close；leader 不能 close；关闭后仍在会成员回 preMeetingSiteId，已被强制召回者保留当前 site；会议只读保留；**无一次性会议总结 LLM**；纪要（decisions / owners / next steps / unresolved）是 `secretary-duty` workflow 期望，不是 Hub 硬闸门；白板仅关联需求时显示该需求共享白板；
+- **知识与记忆**：三层纯 markdown 自由目录（agent 个人 / boss 偏好 / 项目知识）；无 `boss_memories` 等 DB 记忆表；无自动 curator；secretary 复用 `agents/<secretaryId>/`；open items / leader briefs 为个人目录自由文档；
+- **能力 vs workflow**：secretary 能力≈boss、无额外 per-tool 硬门槛 / 审批弹窗；删除 / 关会 / 汇报等规则在 prompt / skill / hard rules；审计 actor=secretary、delegatedBy=boss；消息 authorKind=secretary（`Secretary（代表 boss）`）；
+- 新增 [26-secretary-role.md](26-secretary-role.md)、[27-site-and-rooms.md](27-site-and-rooms.md)，以及 `screens/secretary.md`、`screens/meetings.md`；同步更新 README、00–13、15–22、25、acceptance；
+- 状态：Stage 1 因 CR-003 **重新打开**（v1.16，待验收）；CR-003 纳入 v1：v1 收口顺序 M6 分布式执行 → **M7 SECRETARY** → Stage 5；详见 [`../changes/CR-003-secretary-role.md`](../changes/CR-003-secretary-role.md)。
+
+## v1.15（2026-12-14，异地部署 / 多执行节点 CR-001；2026-12-15 容器移出 v1 CR-002）
+
+- 新增 [25-distributed-execution.md](25-distributed-execution.md)：Hub 控制面 + 每台执行机器 `ag-node`；leader / niuma 选 Node（niuma 默认 leader Node）；Node 状态、idle 休眠 / 唤醒、离线排队；setup 增加执行节点接入步骤；单机也走 hub + node 两进程；
+- 容器 / 镜像 / exec 能力移出 v1，转 Stage Extra（CR-002）；Stage1 不再要求该能力；
+- agent id=slug + 展示名；Skills v2 已实现。
+
 ## v1.14（2026-12-14，提示词 4 层 + 删除角色模板 + skills hybrid）
 
 - 提示词收敛为：平台介绍 → 角色通用职责（leader/niuma）→ Agent 专属 prompt → Skills → 固定硬规则；
@@ -10,6 +27,7 @@
 
 ## v1.13（2026-12-12，setup 流程重梳理）
 
+- 注：以下为 v1.13–v1.15 的旧引导流程（6 / 7 步）；已由 v1.16 的 8 步流程（06 必选创建秘书）取代。
 - 01–04 保持品牌/角色/房间/注意力教育；
 - 05 runtime 检测（单一面板）+ 创建首个 leader：仅名称（refresh 自动生成）、默认 prompt、runtime；其他配置默认；可跳过；
 - 06 创建首个项目：名称（默认「我的第一个项目」）+ 自动 git 开关（默认勾选），可跳过；

@@ -5,6 +5,8 @@
 - 目标：Hub 纯控制面；每台执行机器 `ag-node`；agent 可跨机器运行；单机也走 hub+node 两进程
 - 非目标：不做代码/仓库管理、不做 agent 迁移、不做 run 调度、不做 Stage4 旧数据兼容
 
+> **CR-003 边界 note（2026-12-15）**：M6 范围不变（分布式执行）；CR-003 新增独立的 **M7 SECRETARY**（[M7-secretary.md](M7-secretary.md)），不混入 M6.3–M6.7。M7 依赖 M6 完成，顺序为 **M6 → M7 → Stage 5**；M6 完成后 Stage 4 仍不关闭，直到 M7 完成。M7 会把 onboarding 改为 8 步（05 节点 → 06 secretary → 07 leader 可选 → 08 项目可选）；本文件 M6.2 中“当前设备接入节点 / 06 leader / 07 项目”的描述是 M7 前的当前实现，M6 阶段不提前改；M6 flow 验收（F1–F12）不受 CR-003 影响。
+
 ## M6.1 契约与骨架
 
 - 定稿协议帧/错误码/schema；
@@ -82,7 +84,7 @@
 
 ## M6.8 清理延期能力：容器 / 镜像 / exec（CR-002）
 
-- 容器/镜像/exec 已移出 v1，转入 [Stage Extra](../../stage-extra/container-delivery.md)；
+- 容器/镜像/exec 已移出 v1，转入 [Stage Extra](../stage-extra/container-delivery.md)；
 - 已完成清理（2026-12-15）：
   - [x] 移除容器/镜像 MCP 工具注册与 handler（9 个工具；工具面 61→52）；
   - [x] 移除 dockerRunner/docker 包、App 依赖、配置；

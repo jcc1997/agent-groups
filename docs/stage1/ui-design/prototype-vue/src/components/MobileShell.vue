@@ -12,6 +12,8 @@ const props = defineProps<{
   section: NavSection
   context: DetailContext
   onNavigate: (path: string) => void
+  bossSite: string
+  onSitePanel: () => void
   dark?: boolean
   onTheme: () => void
   onSearch: () => void
@@ -26,7 +28,7 @@ const props = defineProps<{
     :data-section="props.section"
     :data-page="props.page"
   >
-    <MobileTopbar :dark="props.dark" :on-theme="props.onTheme" :on-search="props.onSearch" />
+    <MobileTopbar :dark="props.dark" :boss-site="props.bossSite" :on-site-panel="props.onSitePanel" :on-theme="props.onTheme" :on-search="props.onSearch" />
     <DetailContextbar v-if="props.detail" v-bind="props.context" />
     <main class="main"><slot /></main>
     <MobileTabbar v-if="!props.detail" :active="props.active" :on-navigate="props.onNavigate" />

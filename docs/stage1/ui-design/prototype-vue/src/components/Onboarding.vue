@@ -2,13 +2,19 @@
 import { computed, ref, watch } from 'vue'
 import { generateAgentName } from '../lib/agentNames'
 import { defaultNode, isNodeUsable, nodeStatusMetaOf, nodes } from '../lib/nodes'
+import { skillRepo } from '../lib/skills'
 
-const props = defineProps<{ onFinish: () => void }>()
+const props = defineProps<{
+  onFinish: () => void
+  onCreateSecretary: (value: { runtime: string; model?: string; prompt?: string; skills?: string[] }) => void
+  initialSecretary?: { runtime?: string; model?: string }
+}>()
 
 const DEFAULT_PROMPT = '汇报先给结论、选择与风险；不确定时先确认目标和验收标准，不要自行扩大范围。'
+const DEFAULT_SECRETARY_PROMPT = '你是 boss 的秘书：把 boss 的指令整理成给 leader 的 prompt；替 boss 追踪每个 leader 的状态；在会上控场、记录结论与未决项；用 secretary-duty 的方法工作。'
 
 const step = ref(0)
-const totalSteps = 7
+const totalSteps = 8
 
 const initialNode = defaultNode()
 const nodeId = ref(initialNode?.id ?? '')
@@ -24,12 +30,26 @@ const runtimes = computed(() =>
     version: runtime.version,
     label: '可用',
     state: 'on',
+    models: runtime.models ?? ['runtime 默认'],
   })),
 )
+const initialSecretaryRuntime = runtimes.value.find((item) => item.id === props.initialSecretary?.runtime)?.id
+  ?? runtimes.value[0]?.id ?? ''
 const leaderRuntime = ref(initialNode?.runtimes[0]?.id ?? '')
+const secretaryRuntime = ref(initialSecretaryRuntime)
+const secretaryModel = ref(props.initialSecretary?.model ?? runtimes.value[0]?.models?.[0] ?? 'runtime 默认')
+const secretaryPrompt = ref(DEFAULT_SECRETARY_PROMPT)
+const secretarySkills = ref<string[]>(['secretary-duty'])
+const secretaryCreated = ref(false)
+const secretaryModels = computed(() => runtimes.value.find((item) => item.id === secretaryRuntime.value)?.models ?? ['runtime 默认'])
 
 watch(nodeId, () => {
   leaderRuntime.value = runtimes.value[0]?.id ?? ''
+  secretaryRuntime.value = runtimes.value[0]?.id ?? ''
+  secretaryModel.value = runtimes.value[0]?.models?.[0] ?? 'runtime 默认'
+})
+watch(secretaryRuntime, () => {
+  secretaryModel.value = secretaryModels.value[0] ?? 'runtime 默认'
 })
 const leaderPrompt = ref(DEFAULT_PROMPT)
 const leaderName = ref('')
@@ -64,14 +84,14 @@ const introSlides = [
   },
   {
     kicker: '角色',
-    title: 'leader 接住细节',
-    body: '你只和 leader 打交道；niuma 的进度、卡点、产出都到 leader 那里。leader 自己先验收，再把结论和选择递给你。',
+    title: '秘书替你管 leader',
+    body: '你把目标交给秘书；秘书替你对接 leader、起草 prompt、追进展、汇总汇报。niuma 的细节仍在 leader 那里。',
     visual: 'roles',
   },
   {
     kicker: '房间',
     title: '一切都在房间里',
-    body: '直聊、会议、验收都是聊天室；会议和验收只是多一张上下文卡。Leader 页按 leader 组织所有房间。',
+    body: 'Leader 房间、会议、验收都是聊天室；会议已独立为全局会议空间，可多 leader 同会。每个角色都有 site：当前所在 room。',
     visual: 'rooms',
   },
   {
@@ -86,6 +106,7 @@ const intro = computed(() => step.value < introSlides.length)
 const current = computed(() => introSlides[Math.min(step.value, introSlides.length - 1)])
 const readyRuntimes = computed(() => runtimes.value.filter((runtime) => runtime.state === 'on'))
 const leaderAvailable = computed(() => !skippedLeader.value && nodeUsable.value && readyRuntimes.value.length > 0)
+const secretaryAvailable = computed(() => nodeUsable.value && readyRuntimes.value.length > 0)
 
 const stepLabel = computed(() => `${String(step.value + 1).padStart(2, '0')} / 0${totalSteps}`)
 const progress = computed(() => ((step.value + 1) / totalSteps) * 100)
@@ -119,6 +140,26 @@ function createLeaderAndContinue(): void {
   skippedLeader.value = false
   step.value += 1
 }
+function toggleSecretarySkill(id: string): void {
+  const index = secretarySkills.value.indexOf(id)
+  if (index >= 0) secretarySkills.value.splice(index, 1)
+  else secretarySkills.value.push(id)
+}
+function skipIntro(): void {
+  step.value = 4
+}
+function createSecretaryAndContinue(): void {
+  if (!secretaryAvailable.value) return
+  props.onCreateSecretary({
+    runtime: runtimes.value.find((item) => item.id === secretaryRuntime.value)?.name ?? 'DSH',
+    model: secretaryModel.value,
+    prompt: secretaryPrompt.value,
+    skills: [...secretarySkills.value],
+  })
+  secretaryCreated.value = true
+  step.value += 1
+  if (!leaderRuntime.value) leaderRuntime.value = runtimes.value[0]?.id ?? ''
+}
 </script>
 
 <template>
@@ -137,7 +178,7 @@ function createLeaderAndContinue(): void {
       </div>
       <span class="ob-step">{{ stepLabel }}</span>
       <span class="topbar-spacer"></span>
-      <button class="btn btn-quiet btn-sm ob-skip" @click="finish">跳过</button>
+      <button v-if="step < 4" class="btn btn-quiet btn-sm ob-skip" type="button" @click="skipIntro">跳过介绍</button>
     </header>
     <div
       class="ob-progress"
@@ -153,16 +194,20 @@ function createLeaderAndContinue(): void {
     <div class="ob-scroll">
       <section class="ob-shell" :class="{ 'has-setup': step >= 4 }">
         <main class="ob-main">
-          <div class="kicker">{{ intro ? current.kicker : step === 4 ? '执行节点' : step === 5 ? '初始化' : '第一个项目' }}</div>
+          <div class="kicker">{{ intro ? current.kicker : step === 4 ? '执行节点' : step === 5 ? '秘书' : step === 6 ? '第一个 leader' : '第一个项目' }}</div>
           <h1 v-if="intro" class="ob-title" v-html="current.title"></h1>
           <h1 v-else-if="step === 4" class="ob-title compact">把当前设备<br />接入为执行节点</h1>
-          <h1 v-else-if="step === 5" class="ob-title compact">选择执行节点，<br />创建第一个 leader</h1>
+          <h1 v-else-if="step === 5" class="ob-title compact">创建你的秘书</h1>
+          <h1 v-else-if="step === 6" class="ob-title compact">选择执行节点，<br />创建第一个 leader</h1>
           <h1 v-else class="ob-title compact">创建第一个项目</h1>
           <p v-if="intro" class="ob-body">{{ current.body }}</p>
           <p v-else-if="step === 4" class="ob-body">
             Hub 只做控制面；leader / niuma 需要在一台执行节点上运行，才能使用那台机器的 CLI、凭据和工作区。
           </p>
           <p v-else-if="step === 5" class="ob-body">
+            SECRETARY 是全局唯一、始终随行的幕僚长：替你对接所有 leader、起草 prompt、控会与纪要。先选 runtime 和 prompt，之后可在 Settings → SECRETARY 调整。
+          </p>
+          <p v-else-if="step === 6" class="ob-body">
             runtime 由你在节点上自行安装/登录，平台只负责检测和接入。首个 leader 只需要名称、prompt、runtime 和所在节点；启动后节点锁定，不能切换。
           </p>
           <p v-else class="ob-body">
@@ -170,7 +215,7 @@ function createLeaderAndContinue(): void {
           </p>
         </main>
 
-        <aside class="ob-visual" :data-visual="intro ? current.visual : step === 4 ? 'node' : step === 5 ? 'leader' : 'project'" aria-live="polite">
+        <aside class="ob-visual" :data-visual="intro ? current.visual : step === 4 ? 'node' : step === 5 ? 'secretary' : step === 6 ? 'leader' : 'project'" aria-live="polite">
           <div v-if="step === 0" class="ob-plate ob-welcome">
             <div class="ob-plate-top"><span>欢迎 / 01</span><span>V2.0</span></div>
             <div class="ob-welcome-lede">
@@ -253,8 +298,39 @@ function createLeaderAndContinue(): void {
             </div>
           </div>
 
-          <div v-else-if="step === 5" class="ob-plate ob-preview">
-            <div class="ob-plate-top"><span>leader / 06</span><span>{{ skippedLeader ? '已跳过' : '预览' }}</span></div>
+          <div v-else-if="step === 5" class="ob-plate ob-preview ob-secretary-plate">
+            <div class="ob-plate-top"><span>secretary / 06</span><span>{{ secretaryCreated ? '已创建' : '待创建' }}</span></div>
+            <div class="ob-preview-agent">
+              <span class="avatar">S</span>
+              <div>
+                <b>Secretary</b>
+                <span class="mono">全局唯一 · 随行 BOSS</span>
+              </div>
+            </div>
+            <div class="ob-preview-meta">
+              <span>runtime</span>
+              <b>{{ runtimes.find((item) => item.id === secretaryRuntime)?.name || '未选择' }}</b>
+            </div>
+            <div class="ob-preview-meta">
+              <span>model</span>
+              <b>{{ secretaryModel }}</b>
+            </div>
+            <div class="ob-preview-meta">
+              <span>site</span>
+              <b>boss room</b>
+            </div>
+            <div class="ob-preview-meta">
+              <span>skills</span>
+              <b>secretary-duty</b>
+            </div>
+            <div class="ob-preview-prompt">
+              <span>prompt</span>
+              <p>{{ secretaryPrompt || '（使用平台默认）' }}</p>
+            </div>
+          </div>
+
+          <div v-else-if="step === 6" class="ob-plate ob-preview">
+            <div class="ob-plate-top"><span>leader / 07</span><span>{{ skippedLeader ? '已跳过' : '预览' }}</span></div>
             <div class="ob-preview-agent">
               <span class="avatar">{{ leaderName.charAt(0) || 'L' }}</span>
               <div>
@@ -277,7 +353,7 @@ function createLeaderAndContinue(): void {
           </div>
 
           <div v-else class="ob-plate ob-preview">
-            <div class="ob-plate-top"><span>项目 / 07</span><span>{{ skippedProject ? '已跳过' : '预览' }}</span></div>
+            <div class="ob-plate-top"><span>项目 / 08</span><span>{{ skippedProject ? '已跳过' : '预览' }}</span></div>
             <div class="ob-preview-project">
               <span class="ob-project-mark">P</span>
               <div>
@@ -303,7 +379,7 @@ function createLeaderAndContinue(): void {
               <span class="ob-setup-meta">{{ nodeOnlineCount }} / {{ nodes.length }} 在线</span>
             </div>
             <label class="field ob-node-field">
-              <span class="field-label">leader 运行在</span>
+              <span class="field-label">agent 运行在</span>
               <select v-model="nodeId" class="select">
                 <option v-for="node in nodes" :key="node.id" :value="node.id" :disabled="!isNodeUsable(node)">
                   {{ node.name }}{{ node.host ? ' · 本机' : '' }} · {{ nodeStatusMetaOf(node.status).label }}
@@ -320,7 +396,49 @@ function createLeaderAndContinue(): void {
           </div>
         </div>
 
-        <div v-else-if="step === 5" class="ob-setup">
+        <div v-else-if="step === 5" class="ob-setup ob-secretary-setup">
+          <div class="ob-setup-block">
+            <div class="ob-setup-head">
+              <span class="kicker">创建 SECRETARY</span>
+              <span class="ob-setup-meta">必选 · 全局唯一</span>
+            </div>
+            <div class="form-grid ob-leader-grid">
+              <label class="field">
+                <span class="field-label">Runtime</span>
+                <select v-model="secretaryRuntime" class="select" :disabled="!nodeUsable || readyRuntimes.length === 0">
+                  <option v-for="runtime in runtimes" :key="runtime.id" :value="runtime.id" :disabled="runtime.state === 'off'">
+                    {{ runtime.name }}{{ runtime.state === 'on' ? ' · 可用' : ' · 未安装' }}
+                  </option>
+                </select>
+              </label>
+              <label class="field">
+                <span class="field-label">Model</span>
+                <select v-model="secretaryModel" class="select" :disabled="!secretaryAvailable">
+                  <option v-for="model in secretaryModels" :key="model" :value="model">{{ model }}</option>
+                </select>
+              </label>
+            </div>
+            <label class="field ob-prompt-field">
+              <span class="field-label">专属 prompt</span>
+              <textarea v-model="secretaryPrompt" class="textarea" rows="4"></textarea>
+            </label>
+            <div class="ob-secretary-skill">
+              <span class="field-label">Skills</span>
+              <div class="ob-skill-options">
+                <label v-for="skill in skillRepo" :key="skill.id" class="ob-skill-option" :class="{ disabled: !skill.enabled }">
+                  <input type="checkbox" :checked="secretarySkills.includes(skill.id)" :disabled="!skill.enabled" @change="toggleSecretarySkill(skill.id)" />
+                  <span>{{ skill.name }}</span>
+                </label>
+              </div>
+              <span class="ob-secretary-skill-note">默认选中 secretary-duty；之后可在 Settings → SECRETARY 调整。</span>
+            </div>
+            <p v-if="!secretaryAvailable" class="ob-setup-warn">
+              需要先接入在线执行节点并准备 runtime，才能创建秘书。请返回上一步接入节点。
+            </p>
+          </div>
+        </div>
+
+        <div v-else-if="step === 6" class="ob-setup">
           <div class="ob-setup-block">
             <div class="ob-setup-head">
               <span class="kicker">{{ selectedNode?.name || '节点' }} · runtime 检测</span>
@@ -378,7 +496,7 @@ function createLeaderAndContinue(): void {
           </div>
         </div>
 
-        <div v-else-if="step === 6" class="ob-setup">
+        <div v-else-if="step === 7" class="ob-setup">
           <div class="ob-setup-block">
             <div class="ob-setup-head">
               <span class="kicker">创建第一个项目</span>
@@ -408,6 +526,11 @@ function createLeaderAndContinue(): void {
           <button class="btn btn-solid" :disabled="!nodeUsable" @click="continueNode">继续</button>
         </template>
         <template v-else-if="step === 5">
+          <button class="btn btn-solid" :disabled="!secretaryAvailable" @click="createSecretaryAndContinue">
+            {{ secretaryCreated ? '已创建，继续' : '创建秘书并继续' }}
+          </button>
+        </template>
+        <template v-else-if="step === 6">
           <button class="btn" @click="skipLeader">跳过此步</button>
           <button class="btn btn-solid" :disabled="!leaderAvailable" @click="createLeaderAndContinue">
             创建并继续

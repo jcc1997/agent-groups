@@ -3,8 +3,10 @@
 
 > **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录，待 Stage4 清理。
 
+> **CR-003 / M7 目标增量（2026-12-15；设计已收敛，文档已对齐、原型待验收）**：§1–§8 是 v1–v6 as-built 历史；**§9 是 M7 target**（`agent_sites`、room kinds `boss|leader|office|meeting|acceptance`、`meetings`+`meeting_participants`、删除 `boss_memories`、审计 delegatedBy、知识目录、白板归项目）。**`boss_memories` 在 v1 目标中会被删除，不再是目标 schema**；`subscriptions`（as-built activeRoom 指针）由 `agent_sites` 取代。凡与 §9 冲突以 §9 为准。详见 [ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md)、[D3 §13](D3-tools-api-contracts.md)。
 
-- 版本：v0.6（已通过 boss review，2026-12-08）
+
+- 版本：v0.8（CR-003 / M7 目标 2026-12-15；设计已收敛，文档已对齐、原型待验收；正文 v0.6 已通过 2026-12-08）
 - 日期：2026-12-07
 - 输入：D1/D2/D3；ADR-0004（SQLite）、ADR-0010（自动 git、不做备份）
 - 范围：数据目录布局、SQLite schema v1 / DDL、FTS5 索引、迁移机制、自动 git 规则、tmp 输出目录清理
@@ -15,8 +17,11 @@
 - v0.5 修订：加 `notices` 表（agent inbox：平台→agent 跨房间通知，不占房间 seq/水位，delivery 合并推送）。
 - v0.6 修订（boss review）：**删 5 张表**——`settings`（并入 `config.toml`）、`boards` / `board_pages` / `board_blocks`（白板内容真源是 markdown，不再建索引表）、`kb_docs`（知识库文档元数据从文件派生）；`kb_fts` 改为普通 FTS5 派生索引（存 path + 正文副本，`kb_index` 重建）。
 - v0.7 修订（M0 实现）：`access_tokens` 增加 `kind`（boss/agent）与 `agent_id`（agent token 绑定 agent），用于区分 boss API 与 MCP 鉴权。
+- **v0.8 修订（CR-003，2026-12-15；设计已收敛，文档已对齐、原型待验收）**：见 §9——`agent_sites`；room kinds/成员；meeting participants 取代 `leader_id`；drop `boss_memories`；无新 memory/open-item 表；`knowledge/agents/<id>`/`knowledge/boss`；白板目标归项目下；audit delegatedBy/source；migration v7。
 
 ## 1. 数据目录布局
+
+> 以下为 v6 as-built 布局（历史）。CR-003 target 新增 `knowledge/` 并把白板归项目下，见 §9.1。
 
 ```text
 ~/.agent-groups/                    # 数据根（AG_HOME 可覆盖）
@@ -58,6 +63,8 @@
 - 驱动：Go 首版用 pure-Go（`modernc.org/sqlite`，S1 已验证），Stage 4 视性能决定是否换 cgo。
 
 ### 2.2 schema v1（DDL）
+
+> **as-built 历史 DDL（v1–v6）**。CR-003 target 见 §9：`boss_memories` 将被 drop、`subscriptions` 被 `agent_sites` 取代、`meetings` 重建为 creator+participants、room kind 改为五类；不要把本节视为 M7 目标 schema。
 
 > 只列 v1 核心表；字段命名 snake_case；时间统一 ISO-8601 UTC 字符串；一般 id 为前缀 + 时间 + 随机；**`agents.id` 例外：直接使用 slug（compadre 风格 `brave-otter`），展示名另存 `agents.name`（如 `Brave Otter`）**。所有表带 `created_at`，可变表带 `updated_at`。
 
@@ -134,7 +141,7 @@ CREATE TABLE task_notes (
 -- ===== rooms: room / member / message / thread / cursor =====
 CREATE TABLE rooms (
   id             TEXT PRIMARY KEY,
-  kind           TEXT NOT NULL,                 -- direct|meeting|acceptance|work
+  kind           TEXT NOT NULL,                 -- as-built: direct|meeting|acceptance|work；target: boss|leader|office|meeting|acceptance (§9.3)
   title          TEXT NOT NULL DEFAULT '',
   requirement_id TEXT,
   status         TEXT NOT NULL DEFAULT 'open',  -- open|closing|closed
@@ -196,6 +203,7 @@ CREATE TABLE cursors (
 );
 
 -- ===== delivery =====
+-- as-built：room_enter 的 activeRoom 指针；CR-003 target 由 agent_sites 取代（§9.2），subscriptions 退役
 CREATE TABLE subscriptions (
   agent_id     TEXT PRIMARY KEY,
   member_id    TEXT NOT NULL,
@@ -251,6 +259,7 @@ CREATE TABLE todos (
 );
 CREATE INDEX idx_todos_leader ON todos(leader_id, status);
 
+-- as-built 单 leader 会议；CR-003 target 重建为 meetings + meeting_participants（§9.4），去 leader_id
 CREATE TABLE meetings (
   id             TEXT PRIMARY KEY,
   room_id        TEXT NOT NULL,
@@ -316,6 +325,7 @@ CREATE VIRTUAL TABLE kb_fts USING fts5(
   tokenize = 'trigram'
 );
 
+-- as-built only：CR-003 M7 DROP 本表，改用 knowledge/boss/ 自由文档（§9.5）；不是 v1 目标
 CREATE TABLE boss_memories (
   id            TEXT PRIMARY KEY,
   project_id    TEXT NOT NULL,
@@ -387,6 +397,7 @@ CREATE INDEX idx_container_execs ON container_execs(container_id, created_at);
 -- 审批/知会/裁决是 messages（kind + data），不单独建表。
 
 -- ===== 审计/事件 =====
+-- target 增加 delegated_by / source_room_id / source_message_id（§9.6）
 CREATE TABLE audit_log (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   actor_id   TEXT NOT NULL,
@@ -409,6 +420,8 @@ CREATE TABLE outbox (
 
 ### 2.3 迁移机制
 
+> CR-003 迁移 v7 目标步骤见 §9.7；Stage 4 未发布，不承诺兼容旧 room/meeting 形状（仍 append-only + 事务 + `.bak`）。
+
 - 迁移列表 append-only（Go slice），每条带 `version/name/up`；
 - `PRAGMA user_version` 记录当前版本；新库顺序执行，老库只跑后续；
 - 每条迁移在**事务**内执行，失败回滚且不推进版本；
@@ -417,6 +430,8 @@ CREATE TABLE outbox (
 - 迁移前自动 git commit（保障文件型数据）＋ DB 文件快照（本地 `.bak`，非 git）作为回滚兜底（ADR-0010 无备份，这是升级安全的临时文件，不当备份功能）。
 
 ### 2.4 FTS5（知识库检索）
+
+> CR-003 后 `kb_fts` 仍只索引项目 `projects/<id>/knowledge/**`；`knowledge/agents` 与 `knowledge/boss` 自由文档不建 FTS（§9.5）。
 
 - `kb_fts`（trigram）是**派生索引**：`kb_index` 扫描 `projects/<id>/knowledge/**`，事务内 `DELETE` + 批量 `INSERT`（path + 正文）；正文是派生副本，可随时重建；
 - 不使用 external content / 触发器（内容真源在文件，不在表）；
@@ -510,7 +525,7 @@ cache/
 - `meta`：数据格式版本标记预留；
 - `closing` 状态：房间/需求关闭用 `closed_at`/`status=closed` 表达，保留枚举占位。
 
-在用表（不 reserved）：`subscriptions`（room_enter 活跃房间）、`task_notes`（task_note）、`agent_config_audits`（配置审计/回滚）。
+在用表（不 reserved）：`subscriptions`（room_enter 活跃房间；**M7 target 退役 → `agent_sites`，§9.2**）、`task_notes`（task_note）、`agent_config_audits`（配置审计/回滚）。
 
 ### 7.2 FTS5 增量（X7）
 
@@ -612,3 +627,186 @@ ALTER TABLE agents ADD COLUMN node_id TEXT;  -- 当前 nullable；M6.3 对新 ag
 - `deliveries` 增加 per-agent `seq`、`status`（pending/dispatched/applied/failed）、`attempts/lastError`；
 - Node 本地持久化 `lastAppliedSeq` + runtime session id；Hub `agents.session_id` 只是投影/恢复指针；
 - Node 重启后按 `lastAppliedSeq` replay，不依赖 Hub transcript。
+
+
+## 9. CR-003 / M7 目标 schema 与文件布局（2026-12-15；设计已收敛，文档已对齐、原型待验收）
+
+> **本节是 target（尚未实现）**。§1–§8 是 v1–v6 as-built 历史；其中 `boss_memories`、`subscriptions`、`direct|work` room kind、`meetings.leader_id`、`memory_capture` 相关结构均**不代表 v1 目标**。目标态删除 `boss_memories`、不新建 open_items/leader_briefs/记忆表；以本节与 [D3 §13](D3-tools-api-contracts.md)、[ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md) 为准。
+>
+> **表数量**：as-built v6 = 27 普通表 + `kb_fts`；M7 是结构性变更（新增/删除/重建），**本设计不冻结新的精确表数**，M7 migration 落地后回写 D4 表计数。禁止把 as-built 的 27 当作 M7 目标数。
+
+### 9.1 数据目录（target）
+
+```text
+~/.agent-groups/                         # 数据根（AG_HOME 可覆盖）
+├─ config.toml                           # 配置唯一真源；[prompts] 增加 role_secretary；进 git
+├─ hub.db                                # SQLite（WAL）；不进 git
+├─ knowledge/                            # CR-003 新目录（进 git）
+│  ├─ agents/<agentId>/                  # 个人长期知识；secretary 也用 knowledge/agents/<secretaryId>/
+│  │  └─ (open items / leader briefs = secretary-duty skill 约定，不是表)
+│  └─ boss/                              # boss 偏好记忆：secretary 写，boss + 所有 leader 读
+├─ projects/<projectId>/
+│  ├─ knowledge/                         # 项目知识（既有；kb_* + kb_fts 派生索引）
+│  └─ requirements/<requirementId>/board/<pageId>.md   # M7 目标：白板归项目下，保持 markdown 页
+├─ boards/                               # as-built 旧白板路径：data/boards/<requirementId>/<pageId>.md
+├─ agents/<agentId>/                     # Node/Hub 运行时目录（dsh-home、日志等；不进 git）
+├─ workspaces/<projectId>/               # 仓库/worktree（不进 git）
+├─ logs/ / obs/ / tmp/、cache/           # 日志/观测/临时（不进 git）
+```
+
+- **没有** `data/knowledge/secretary/`；secretary 复用 `data/knowledge/agents/<secretaryId>/`。
+- 白板：**as-built** = `data/boards/<requirementId>/<pageId>.md`（每页一个 markdown，**不是 JSON**）；**M7 target** = `data/projects/<projectId>/requirements/<requirementId>/board/<pageId>.md`；页/块/`^id` 与 `((pageId#blockId))` 引用语义不变（引用用 pageId，不依赖文件路径）。迁移由 M7 实施（D4 §9.7）。
+- **gitignore 注意**：as-built `.gitignore` 的 `agents/` 模式可能匹配任意层的 `agents/` 目录，导致 `knowledge/agents/**` 被错误忽略；M7 应把运行时目录 anchored 为 `/agents/`（并验证 `knowledge/agents/**`、`knowledge/boss/**`、`projects/**/requirements/**/board/**` 进 git）。`workspaces/`、`logs/`、`obs/`、`*.db*` 继续 ignore。
+- 自动 git 覆盖：`knowledge/**`、`projects/**/knowledge/**`、白板 markdown、`config.toml`；文档文件写入触发 `knowledge-write` / `kb-write` 等 auto commit。
+
+### 9.2 site：`agent_sites`（目标，替代 `subscriptions`/`activeRoomId`）
+
+```sql
+-- CR-003 target：每个 principal（boss + agents）恰好一个 site；API 投影 currentRoomId
+CREATE TABLE agent_sites (
+  agent_id        TEXT PRIMARY KEY,          -- 'boss'（boss principal）或 agents.id
+  current_room_id TEXT NOT NULL REFERENCES rooms(id),
+  updated_at      TEXT NOT NULL
+);
+CREATE INDEX idx_agent_sites_room ON agent_sites(current_room_id);
+```
+
+- **为什么不用 `agents.current_room_id` 列**：boss 不是 `agents` 行（as-built 只有 leader/niuma），无法覆盖“每个角色含 boss 都有 site”；独立表把 boss 与 agent 放在同一不变式里，也把 presence 与 agent 配置解耦。
+- 默认/回填：boss → boss room（无 secretary 的旧实例见 §9.7 回退）；leader → 自己的 leader room；niuma → office room；secretary → boss room，且**每次 boss site 变化同事务同步**，恒等 `secretary.currentRoomId == boss.currentRoomId`。
+- `subscriptions` 退役（as-built 的 room_enter activeRoomId / previous_room_id 不再作为 site）；v7 可 drop 或保留为 reserved（不得有代码路径）。`cursors` 保留（按 member/scope 的阅读水位）；backlog 可读。
+- 发送成功 → site 更新（secretary 例外：恒随 boss）；强制召回/会议出入场/room_enter → 更新；**打开/查看不写 site**。所有 site 变更审计 + `site.changed` SSE。
+- pre-meeting 站点存在 `meeting_participants.pre_meeting_site_id`，不放在 `agent_sites`（见 §9.4）。
+- **delivery 选批**：仅当 `agent_sites.current_room_id == message.room_id` 才实时投递；其他 room 消息为 backlog（`cursors` 未追平），`room_read` 可读；site 变化后 Hub 重算可投递 backlog。`deliveries` 的 M6.5 seq/checkpoint/replay 继续使用，但以 site 过滤为前置（实现时注意旧 site 的 pending 不得误投）。
+
+### 9.3 房间与成员（target）
+
+- `rooms.kind` 允许值：`boss | leader | office | meeting | acceptance`；不再写 `direct` / `work`。as-built → target 重映射：`direct → leader`，`work → office`。
+- `rooms` 结构本身无需为 kind 加列；建议：
+  ```sql
+  CREATE UNIQUE INDEX idx_rooms_boss_singleton ON rooms(kind) WHERE kind = 'boss';
+  -- room_members (room_id, agent_id) 对非 boss 成员唯一（可选，M7 落）
+  ```
+- `room_members.role` 增加 `secretary`（无 DB CHECK 时由代码枚举校验）；`room_members.agent_id` 仍对 boss 行为 NULL（boss principal）。成员边界：
+  - boss room：boss + secretary（唯一、持久）；
+  - leader room：boss + leader + secretary（持久；替代 direct；secretary 自动加入所有既有/新建 leader room）；
+  - office room：leader + niuma（持久；替代 work/team；boss/secretary 不是成员、不可读）；
+  - meeting room：participants（boss + secretary 必有；多 leader；可选 niuma）；
+  - acceptance room：boss + leader + secretary；**niuma 不可**；关闭/回退沿用原流程。
+- 创建 secretary 时一次性回填：boss room；把 secretary 加入全部既有 leader room、既有 acceptance room、仍 open 的 meeting room（如存在）；之后新建 leader room 自动含 secretary。
+- 没有 `room_presence` 之类的“多 room 并存”表；site 见 §9.2；没有嵌套会议模型。
+
+### 9.4 会议：`meetings` + `meeting_participants`（target）
+
+```sql
+-- 重建 meetings：去 leader_id 单 leader 模型；request = status=requested，无需单独 meeting_request 表
+CREATE TABLE meetings (
+  id             TEXT PRIMARY KEY,
+  room_id        TEXT UNIQUE,                  -- NULL until confirmed；open/closed 指向 rooms(id)
+  title          TEXT NOT NULL,
+  agenda         TEXT NOT NULL DEFAULT '',
+  created_by     TEXT NOT NULL,                -- leader agent id（request）或 secretary/boss（直接创建）
+  project_id     TEXT,
+  requirement_id TEXT,
+  status         TEXT NOT NULL DEFAULT 'requested', -- requested|open|closed|cancelled
+  created_at     TEXT NOT NULL,
+  confirmed_at   TEXT,
+  confirmed_by   TEXT,
+  closed_at      TEXT,
+  closed_by      TEXT,
+  minutes        TEXT NOT NULL DEFAULT '',     -- 可选；close 绝不要求非空
+  decisions      TEXT NOT NULL DEFAULT '[]',   -- 可选 JSON；非 close 前置
+  unresolved     TEXT NOT NULL DEFAULT '[]'    -- 可选 JSON；非 close 前置
+);
+CREATE INDEX idx_meetings_status ON meetings(status, created_at);
+
+CREATE TABLE meeting_participants (
+  meeting_id          TEXT NOT NULL REFERENCES meetings(id),
+  member_id           TEXT NOT NULL,              -- 'boss' 或 agents.id
+  role                TEXT NOT NULL,              -- boss|secretary|leader|niuma
+  pre_meeting_site_id TEXT,                       -- confirm 时记录；close 回位用
+  joined_at           TEXT NOT NULL,
+  PRIMARY KEY (meeting_id, member_id)
+);
+```
+
+- **不再有** `meetings.leader_id`；creator + participants 模型；participants 必含 `boss` 与 secretary，可多 leader，可选 niuma。
+- `meeting_request` 创建 `status=requested` 的 meeting 行（room_id NULL）+ leader room 的 `meeting_request` 消息卡 + leader 的 meeting 待办；**不建 room、不改 site**。
+- `meeting_confirm`：建 `meetings.room_id`（rooms.kind=meeting）与 room_members；写入 `meeting_participants`（pre_meeting_site_id=当前 site）；全员 `agent_sites.current_room_id=room_id`（secretary 随 boss）同事务；status=open。
+- `meeting_close`：status=closed，room 只读；仅 site 仍在 meeting room 的 participants 回 `pre_meeting_site_id`（pre 已关闭 → home room）；被召回者保持当前 site；status=requested 时 close 视作取消（cancelled，不建 room/不改 site）。**分钟字段不参与 close 校验**。
+- 取消/拒绝可直接 `meeting_close`（requested→cancelled）；不新增独立 request 表。
+- 会议纪要主路径仍是 room 消息 + 项目 knowledge markdown；`minutes/decisions/unresolved` 只是可选存储（若保留），**不得成为 close 门禁，也不得新增 summarizer/summary 表/LLM**。
+- `todos`：meeting 待办仍按 leader pending 规则（`ref_id` 指向 meetingId 或 roomId，M7 定稿）；secretary 不创建 leader todo。
+
+### 9.5 记忆/知识：删除 `boss_memories`，无新 memory 表
+
+- **DROP** `boss_memories`（as-built 的 `boss_memories` 索引随表删除）。目标 v1 不再有该表、不再有 `memory_capture` / `boss_memory_read|add|update`（D3 §13.6）；目标不新建 `open_items`、`leader_briefs`、`memory_*`、`agent_memories` 等表。
+- 文件根与权限（同 D3 §13.6）：
+  - `knowledge/agents/<agentId>/`：owner 读写；boss 可读；其他 agent（含 secretary 读其它 leader 目录）默认不可读；secretary 用自己 id 目录；
+  - `knowledge/boss/`：secretary 写；boss + 所有 leader 读（secretary 为写/维护需读）；其他 agent 不写、niuma 不可读；
+  - `projects/<projectId>/knowledge/`、需求白板：沿用项目/需求成员权限（secretary 具 boss 级项目访问）。
+- `kb_fts` 仍是**项目 knowledge** 的派生索引（不变）；`knowledge/agents`、`knowledge/boss` **不建 FTS 表**；`knowledge_search` 文件遍历/匹配，规模风险见 §9.9。
+- 没有 `data/knowledge/secretary/`；secretary 的 open items / leader briefs 是 `knowledge/agents/<secretaryId>/` 下由 skill 约定的文档；没有自动 curator / 自动记忆注入。
+- 白板：保持 markdown 页（页/块/`^id`），不改成单个 JSON；目标路径归项目下（§9.1）。迁移时保持 pageId 稳定（跨页引用用 pageId）。
+- `agent_config_audits` 继续用于 agent/secretary 配置审计（before/after）。
+
+### 9.6 其他 schema / 数据增量
+
+- `agents`：`role` 允许 `leader|niuma|secretary`；secretary 全局唯一建议 partial unique index：
+  ```sql
+  CREATE UNIQUE INDEX idx_agents_singleton_secretary ON agents(role) WHERE role = 'secretary';
+  ```
+  - secretary `leader_id` 为 NULL；无 niuma；`archived_at` 不用于 secretary（不可删除/归档；`DELETE /agents/{id}` 对 secretary 报 `SECRETARY_UNDELETABLE`）。
+  - `agents.node_id` 由 M6.3 放置（secretary 同样要选 Node；默认本地/自动；启动后锁定）。
+- `messages`：`author_kind` 增加 `secretary`；`kind` 增加 `meeting_request`（leader 在 leader room 发起）；`decision` 可由 secretary 以 authorKind=secretary 发出（仍仅 boss/secretary）。现有 `UNIQUE` 约束不变（`decision` 针对 `reference` 的唯一索引仍防重复裁决）。
+- `audit_log` 增加：
+  ```sql
+  ALTER TABLE audit_log ADD COLUMN delegated_by TEXT;       -- secretary 写操作 = 'boss'
+  ALTER TABLE audit_log ADD COLUMN source_room_id TEXT;    -- 来源 room（能从触发投递定位时）
+  ALTER TABLE audit_log ADD COLUMN source_message_id TEXT; -- 触发消息（boss 原始指令引用）
+  ```
+  - secretary 写操作 `actor_id=secretary agentId`、`delegated_by='boss'`；消息作者/动作/结果/高风险原指令引用按 D5 §14。
+- `skills`：seed 平台 skill `secretary-duty`（`created_by_kind=platform`, enabled）；默认选中为 secretary 专属逻辑（不改 leader/niuma 默认集合）；无 schema 变更（若需列区分，M7 定）。
+- `config.toml [prompts]`：增加 `role_secretary`；`role_leader`/`role_niuma` 不变；`GET /meta.promptDefaults` 增加 `roleSecretary`。
+- `access_tokens`：secretary 与其它 agent 相同（agent token，绑定 agent_id）；无 schema 变更；不复用 boss token。
+- `todos`：无结构变更；secretary 不创建 leader todo；meeting request 仍占 leader 的一条 pending 待办（TODO_EXISTS 规则不变）。
+- `announce`/`outbox` 等既有保留不变；无新 job/summary 表。
+
+### 9.7 迁移 v7（proposed，append-only）
+
+Stage 4 尚未发布；**不承诺兼容旧 room/meeting/记忆形状**；但按 CR-003 G 对“已有旧数据/升级实例”提供 upgraded 路径。建议 migration v7（编号以实际 schema 为准）分步：
+
+1. 建 `agent_sites`；对现有 leader/niuma 回填（leader → 其 direct/leader room；niuma → 其 work/office room）；boss 回填到其最近 active/首个 leader room（无 secretary 的旧实例），有 secretary 的实例 → boss room。
+2. rooms kind 重映射：`UPDATE rooms SET kind='leader' WHERE kind='direct'; UPDATE rooms SET kind='office' WHERE kind='work';` 并确保每个 leader 有 leader room、每个 leader 有 office room（存在 niuma 必先有 office）。
+3. 重建 meetings：新建 `meetings` + `meeting_participants`；**旧单 leader 会议数据默认不兼容迁移**（Stage4 未发布，可重建；若要保留，M7 另行一次性转换 creator=leader_id + participants=boss/secretary/leader + preMeetingSiteId=…，并在 D4 回写）。旧 `meetings.leader_id` 移除。
+4. `DROP TABLE boss_memories;` 如 `subscriptions` 不再有代码路径，`DROP TABLE subscriptions;`（或保留 reserved 但不得使用）。不新建 open_items/leader_briefs。
+5. `messages.author_kind`/`kind` 枚举扩展（无 CHECK 时仅代码校验）；`audit_log` 加 3 列；`skills` seed `secretary-duty`。
+6. 白板文件：`data/boards/<reqId>/<pageId>.md` → `data/projects/<projectId>/requirements/<reqId>/board/<pageId>.md`（按 requirement 反查 projectId；保留 pageId；迁移走文件移动 + git 记录；M7 实施时确认是否强制）。
+7. 知识目录：创建 `knowledge/agents/<existing agents>/` 与 `knowledge/boss/`（空目录可惰性创建）；旧 `memory_capture` 写入的 `projects/.../knowledge/memory/**` **不自动迁入 agent 目录**（旧实现是项目共享 memory，保留原文件或按 M7 决定）。
+8. secretary 生命周期：migration **不自动创建 secretary**。已有实例无 secretary → 秘书 tab/Settings 一次性创建（POST /secretary）；创建时建 boss room、加入全部既有 leader room/acceptance room/open meeting room、把 boss/secretary site 设 boss room。新建实例走 onboarding 06。
+9. `.gitignore` 调整：anchored 运行时 `agents/` → `/agents/`，确保 `knowledge/agents/**` 进自动 git；迁移前自动 commit + `.bak` 沿用 as-built 安全流程。
+
+- 迁移必须：事务、`user_version`、失败回滚、`user_version` 过新拒绝启动；append-only；详细 DDL/回填测试见 D6 §15。
+- **精确最终表数**：迁移后再回写；当前只列 delta：+`agent_sites`、+`meeting_participants`、重建 `meetings`、−`boss_memories`、`subscriptions`（drop 或 reserved）、其它既有表保留。
+
+### 9.8 持久化边界（target）
+
+| 数据 | 存储 | 进 git |
+|---|---|---|
+| 项目/需求/任务/房间/消息（含 meeting_request/decision）/待办/验收/agent 状态与配置/meeting 行与 participants/通知 inbox/审计 | SQLite | 否 |
+| 项目知识、需求白板（target 项目下 markdown） | `projects/<id>/knowledge/**`、`projects/<id>/requirements/<reqId>/board/*.md` | 是 |
+| 个人/自由文档记忆 | `knowledge/agents/<agentId>/**`、`knowledge/boss/**` | 是 |
+| 实例配置 + UI 设置 + `[prompts] role_secretary` | `config.toml` | 是 |
+| 工作区仓库/worktree | `workspaces/` | 否（各自 git） |
+| agent 运行时目录 / tmp 输出 / 日志 / obs | `agents/`、`logs/`、`obs/`、workspace `.agent-groups/` | 否 |
+
+### 9.9 风险 / 待定（D4）
+
+1. **表数不冻结**：M7 实现迁移后回写 D4 精确表数；不得把 27 当最终值。
+2. **site 与 M6.5 delivery**：site 过滤需与 delivery seq/ack/replay 对齐；旧 site pending 不得误投；需新增测试（D6 §15）。
+3. **`knowledge/agents` gitignore**：必须 anchored 忽略运行时 `/agents/`，否则个人文档不会进自动 git；M7 需实测。
+4. **白板路径迁移**：移动文件 + 保留 pageId；若已有跨页引用/外部链接指向旧路径，需要 M7 定兼容策略（Stage4 未发布可重建）。
+5. **旧 meeting/旧 memory 数据**：不做兼容迁移，可能丢 dev 数据；M7 前确认无需保留。`boss_memories` 的旧内容是否转 markdown 由 M7 定（不自动迁）。
+6. **自由文档无索引**：`knowledge_search` 文件遍历；文档量大时性能/权限扫描成本；无 curator 自动整理；依赖 skill 约定。
+7. **`agent_sites` 与 `agents.current_room_id`**：选独立表（boss 非 agents 行）；若实现坚持列方案，必须为 boss 另设 site 存储并保持同一不变式——当前设计不采用。
+8. **preMeetingSiteId 已关闭**：回退 home room；多会议重叠/验收关闭期间需测。
+9. **secretary 无删除**：DB 层不强制（无 FK 阻断），应用层拒绝 + unique 索引；绕过 API 直接删库不在威胁模型内。

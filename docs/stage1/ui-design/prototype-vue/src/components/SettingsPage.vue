@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
-import type { Leader, Route } from '../types'
+import type { Leader, Route, Secretary } from '../types'
 import type { NotificationPermissionState } from '../lib/browserNotifications'
 import Avatar from './ui/Avatar.vue'
 import Button from './ui/Button.vue'
@@ -28,24 +28,29 @@ import '../styles/settings.css'
 const props = defineProps<{
   route: Route
   leaders: Leader[]
+  secretary: Secretary
+  bossSiteText: string
   notificationPermission: NotificationPermissionState
   onRequestNotifications: () => void
   onSimulateMessage: () => void
   onNavigate: (path: string) => void
+  onUpdateSecretary: (patch: Partial<Secretary>) => void
+  onResetSecretarySession: () => void
 }>()
 
 const sections = [
   { id: 'access', anchor: 'set-access', num: '01', label: '访问' },
   { id: 'runtime', anchor: 'set-runtime', num: '02', label: '运行时' },
-  { id: 'agents', anchor: 'set-agents', num: '03', label: 'Agents' },
-  { id: 'nodes', anchor: 'set-nodes', num: '04', label: '执行节点' },
-  { id: 'prompts', anchor: 'set-prompts', num: '05', label: '提示词' },
-  { id: 'skills', anchor: 'set-skills', num: '06', label: 'Skills 仓库' },
-  { id: 'appearance', anchor: 'set-appearance', num: '07', label: '外观' },
-  { id: 'notifications', anchor: 'set-notifications', num: '08', label: '通知' },
-  { id: 'prototype', anchor: 'set-proto', num: '09', label: '原型' },
-  { id: 'data', anchor: 'set-data', num: '10', label: '数据' },
-  { id: 'about', anchor: 'set-about', num: '11', label: '关于' },
+  { id: 'secretary', anchor: 'set-secretary', num: '03', label: 'SECRETARY' },
+  { id: 'agents', anchor: 'set-agents', num: '04', label: 'Agents' },
+  { id: 'nodes', anchor: 'set-nodes', num: '05', label: '执行节点' },
+  { id: 'prompts', anchor: 'set-prompts', num: '06', label: '提示词' },
+  { id: 'skills', anchor: 'set-skills', num: '07', label: 'Skills 仓库' },
+  { id: 'appearance', anchor: 'set-appearance', num: '08', label: '外观' },
+  { id: 'notifications', anchor: 'set-notifications', num: '09', label: '通知' },
+  { id: 'prototype', anchor: 'set-proto', num: '10', label: '原型' },
+  { id: 'data', anchor: 'set-data', num: '11', label: '数据' },
+  { id: 'about', anchor: 'set-about', num: '12', label: '关于' },
 ] as const
 
 type SectionId = (typeof sections)[number]['id']
@@ -151,6 +156,60 @@ function nodeTone(id?: string): string {
   const node = nodes.find((item) => item.id === id)
   return node ? `tone-${nodeStatusMetaOf(node.status).tone}` : 'tone-muted'
 }
+
+/** SECRETARY settings: global singleton, same skill list UI as a leader. */
+const secretaryRuntime = ref(props.secretary.runtime)
+const secretaryModel = ref(props.secretary.model ?? 'runtime 默认')
+const secretaryPrompt = ref(props.secretary.prompt ?? '')
+const secretarySkills = ref<string[]>([...props.secretary.skills])
+const secretaryStatus = ref<Secretary['status']>(props.secretary.status)
+const secretarySkillOptions = computed(() => [...skillRepo].sort((a, b) => Number(secretarySkills.value.includes(b.id)) - Number(secretarySkills.value.includes(a.id))))
+const secretarySaved = ref('')
+const resetArmed = ref(false)
+const secretaryNode = computed(() => nodes.find((node) => node.id === defaultNodeId.value) ?? nodes[0])
+const secretaryRuntimeOptions = computed(() => secretaryNode.value?.runtimes ?? [])
+const secretaryModels = computed(() => secretaryRuntimeOptions.value.find((item) => item.name === secretaryRuntime.value)?.models ?? ['runtime 默认'])
+
+function toggleSecretarySkill(id: string) {
+  const index = secretarySkills.value.indexOf(id)
+  if (index >= 0) secretarySkills.value.splice(index, 1)
+  else secretarySkills.value.push(id)
+}
+function flashSecretary(message: string) {
+  secretarySaved.value = message
+  window.setTimeout(() => { if (secretarySaved.value === message) secretarySaved.value = '' }, 3600)
+}
+function saveSecretary() {
+  props.onUpdateSecretary({
+    runtime: secretaryRuntime.value,
+    model: secretaryModel.value,
+    prompt: secretaryPrompt.value,
+    skills: [...secretarySkills.value],
+    status: secretaryStatus.value,
+  })
+  flashSecretary('已保存。下一次运行生效；切换 runtime 会开启新 session。')
+}
+function toggleSecretaryStatus() {
+  secretaryStatus.value = secretaryStatus.value === 'sleeping' ? 'idle' : 'sleeping'
+  props.onUpdateSecretary({ status: secretaryStatus.value })
+  flashSecretary(secretaryStatus.value === 'sleeping' ? '秘书已停止；可随时重新启动。' : '秘书已启动。')
+}
+function resetSecretary() {
+  if (!resetArmed.value) {
+    resetArmed.value = true
+    window.setTimeout(() => { resetArmed.value = false }, 4000)
+    return
+  }
+  resetArmed.value = false
+  props.onResetSecretarySession()
+  flashSecretary('会话已重置；长期知识文档仍然保留。')
+}
+watch(secretaryRuntime, () => {
+  if (!secretaryModels.value.includes(secretaryModel.value)) secretaryModel.value = secretaryModels.value[0] ?? 'runtime 默认'
+})
+watch(() => props.secretary, (next) => {
+  secretaryStatus.value = next.status
+}, { deep: true })
 
 const nodeJoinOpen = ref(false)
 const checkingNodeId = ref('')
@@ -341,9 +400,77 @@ onUnmounted(() => {
           </div>
         </section>
 
-        <section id="set-agents" class="set-section">
+        <section id="set-secretary" class="set-section">
           <SectionHeader
             num="03"
+            title="SECRETARY"
+            description="全局唯一的秘书：与 boss 同级能力，随 boss 的 site 移动。这里配置它的 runtime、model、system prompt 与 skills。"
+          />
+          <div class="set-body secretary-settings">
+            <div class="secretary-identity">
+              <span class="secretary-identity-avatar"><Avatar name="Secretary" seed="secretary" /></span>
+              <div class="secretary-identity-copy">
+                <div class="def-k">Secretary <Tag>全局唯一</Tag> <Tag>{{ secretaryStatus === 'sleeping' ? '已停止' : secretaryStatus === 'busy' ? '工作中' : '随行' }}</Tag></div>
+                <div class="def-d">只对接 leader；不绕过 leader 指挥 niuma。messages 标为 secretary；所有操作审计 delegatedBy=boss。</div>
+              </div>
+              <span class="secretary-site-chip mono"><Icon name="site" :size="12" /> {{ props.bossSiteText }}</span>
+            </div>
+
+            <div class="form-grid secretary-form-grid">
+              <label class="field">
+                <span class="field-label">Runtime</span>
+                <select v-model="secretaryRuntime" class="select">
+                  <option v-for="runtime in secretaryRuntimeOptions" :key="runtime.id" :value="runtime.name">{{ runtime.name }} · {{ runtime.version }}</option>
+                </select>
+              </label>
+              <label class="field">
+                <span class="field-label">Model</span>
+                <select v-model="secretaryModel" class="select">
+                  <option v-for="model in secretaryModels" :key="model" :value="model">{{ model }}</option>
+                </select>
+              </label>
+              <label class="field">
+                <span class="field-label">Provider</span>
+                <select class="select"><option>runtime 默认</option></select>
+              </label>
+              <label class="field">
+                <span class="field-label">Site</span>
+                <input class="input" :value="props.bossSiteText" readonly />
+              </label>
+            </div>
+
+            <label class="field secretary-prompt-field">
+              <span class="field-label">System prompt</span>
+              <textarea v-model="secretaryPrompt" class="textarea" rows="4"></textarea>
+              <span class="set-hint">专属 prompt；平台介绍 / role_secretary 通用职责 / hard rules 仍在其外层。</span>
+            </label>
+
+            <div class="secretary-skill-block">
+              <div class="secretary-skill-head"><span class="field-label">Skills</span><span class="set-hint">类似 leader 的 skill 选择列表。</span></div>
+              <div class="skill-cfg-list secretary-skill-list">
+                <label v-for="skill in secretarySkillOptions" :key="skill.id" class="skill-cfg-row" :class="{ disabled: !skill.enabled }">
+                  <input type="checkbox" :checked="secretarySkills.includes(skill.id)" :disabled="!skill.enabled" @change="toggleSecretarySkill(skill.id)" />
+                  <span class="skill-picker-copy">
+                    <span class="skill-picker-name">{{ skill.name }}<span class="skill-picker-tag">{{ skill.id }}</span></span>
+                    <span class="skill-picker-desc">{{ skill.description }}</span>
+                  </span>
+                </label>
+              </div>
+            </div>
+
+            <div class="secretary-actions">
+              <Button variant="solid" size="sm" :on-click="saveSecretary">保存配置</Button>
+              <Button size="sm" :on-click="toggleSecretaryStatus">{{ secretaryStatus === 'sleeping' ? '启动秘书' : '停止秘书' }}</Button>
+              <Button size="sm" variant="quiet" :on-click="resetSecretary">{{ resetArmed ? '再点一次确认重置' : '重置会话' }}</Button>
+              <span v-if="secretarySaved" class="config-toast-inline" role="status">{{ secretarySaved }}</span>
+            </div>
+            <p class="set-hint">保存 prompt/model/skills 下一次运行生效；切换 runtime 会重启并开启新 session；重置会话不清长期知识文档。不能删除秘书，也不能创建第二个。</p>
+          </div>
+        </section>
+
+        <section id="set-agents" class="set-section">
+          <SectionHeader
+            num="04"
             title="Agents"
             description="所有 leader 与 niuma 的节点、runtime 和状态。休眠中的进程已被节点回收，runtime session 保留，下一次任务自动唤醒。"
           />
@@ -393,7 +520,7 @@ onUnmounted(() => {
 
         <section id="set-nodes" class="set-section">
           <SectionHeader
-            num="04"
+            num="05"
             title="执行节点"
             description="hub 可以接入多台执行节点；leader / niuma 在节点上运行，runtime 与模型来自所选节点。工作区由 daemon 托管，hub 不接触代码目录。"
           />
@@ -484,7 +611,7 @@ onUnmounted(() => {
 
         <section id="set-prompts" class="set-section">
           <SectionHeader
-            num="05"
+            num="06"
             title="提示词"
             description="平台介绍固定；leader / niuma 通用职责全局生效。专属 prompt 在 Agent 配置中编辑。"
           />
@@ -506,7 +633,7 @@ onUnmounted(() => {
 
         <section id="set-skills" class="set-section">
           <SectionHeader
-            num="06"
+            num="07"
             title="Skills 仓库"
           />
           <div class="set-body">
@@ -545,7 +672,7 @@ onUnmounted(() => {
         </section>
 
         <section id="set-appearance" class="set-section">
-          <SectionHeader num="07" title="外观 / 语言" description="只改展示，不改结构。" />
+          <SectionHeader num="08" title="外观 / 语言" description="只改展示，不改结构。" />
           <div class="set-body">
             <ListRow variant="setting">
               <div class="def-k">暗色模式</div>
@@ -594,7 +721,7 @@ onUnmounted(() => {
         </section>
 
         <section id="set-notifications" class="set-section">
-          <SectionHeader num="08" title="通知" description="浏览器通知；任何房间的新消息都会提醒。" />
+          <SectionHeader num="09" title="通知" description="浏览器通知；任何房间的新消息都会提醒。" />
           <div class="set-body">
             <ListRow variant="setting">
               <div class="def-k">浏览器通知</div>
@@ -617,7 +744,7 @@ onUnmounted(() => {
         </section>
 
         <section id="set-proto" class="set-section proto-section">
-          <SectionHeader num="09" title="原型演示" description="用于 review 空 / 载入 / 错误状态。">
+          <SectionHeader num="10" title="原型演示" description="用于 review 空 / 载入 / 错误状态。">
             <span class="proto-kicker">ONLY</span>
           </SectionHeader>
           <div class="set-body">
@@ -656,7 +783,7 @@ onUnmounted(() => {
 
         <section id="set-data" class="set-section">
           <SectionHeader
-            num="10"
+            num="11"
             title="数据"
             description="固定目录；可选开启平台托管的 git 版本管理，不上传云端。"
           />
@@ -689,7 +816,7 @@ onUnmounted(() => {
         </section>
 
         <section id="set-about" class="set-section">
-          <SectionHeader num="11" title="关于" description="MIT · 开源自托管 · 单二进制" />
+          <SectionHeader num="12" title="关于" description="MIT · 开源自托管 · 单二进制" />
           <div class="set-body">
             <ListRow variant="setting">
               <div class="def-k">Agent Groups</div>

@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { ComposerToken, Leader, MeetingState, Message, RoomKind, Route, ThreadReply } from '../../types'
+import type { ComposerToken, Leader, Message, RoomKind, Route, Secretary, ThreadReply } from '../../types'
 import { acceptance } from '../../data'
 import { useLeaderRoom } from '../../composables/useLeaderRoom'
 import { leaderPresence, roomLabel } from '../../lib/leader'
 import { routePath } from '../../router'
-import BoardWorkspace from '../BoardWorkspace.vue'
 import Icon from '../Icon.vue'
 import LeaderConfig from '../LeaderConfig.vue'
 import MessageCard from '../MessageCard.vue'
@@ -24,10 +23,14 @@ import SplitLayout from '../ui/SplitLayout.vue'
 const props = defineProps<{
   route: Route
   leaders: Leader[]
-  meetingStates: Record<string, MeetingState>
+  secretary: Secretary
+  secretaryUnread: boolean
+  bossSiteText: string
   onNavigate: (path: string) => void
   onDecide: (id: string, status: 'approved' | 'rejected') => void
   onCreateLeader: (value: { name: string; runtime: string; model?: string; nodeId?: string }) => void
+  onConfirmMeeting: (requestId: string) => void
+  onBossSent: (leaderId: string, room: RoomKind) => void
 }>()
 
 const routeLeaderId = props.route.name === 'leader' || props.route.name === 'leader-config' ? props.route.leaderId : ''
@@ -49,8 +52,6 @@ const acceptanceThread: ThreadReply[] = [
 const {
   isConfig,
   room,
-  boardView,
-  meetingState,
   rooms,
   draft,
   acceptanceDraft,
@@ -70,8 +71,10 @@ const {
 } = useLeaderRoom({
   route: () => props.route,
   leader: () => leader.value,
-  meetingStates: props.meetingStates,
   navigate: props.onNavigate,
+  onBossSent: (sentRoom) => {
+    if (leader.value) props.onBossSent(leader.value.id, sentRoom)
+  },
 })
 
 watch(() => props.route, (next) => {
@@ -122,10 +125,11 @@ const chatMembers = computed(() => {
   }
   return [...names]
 })
+const mentionNames = computed(() => ['Secretary', ...chatMembers.value.filter((name) => name !== '你')])
 const composerTokenSources = computed(() => [{
   type: 'mention',
   label: '成员',
-  items: chatMembers.value.filter((name) => name !== '你').map((name) => ({ type: 'mention', id: name, label: name })),
+  items: mentionNames.value.map((name) => ({ type: 'mention', id: name, label: name })),
 }])
 const acceptanceCardMessage = computed<Message>(() => ({
   id: 'acceptance-card',
@@ -153,8 +157,12 @@ function handleThreadToggle(message: Message, open: boolean) {
       <template #index>
         <DesktopLeaderIndex
           :leaders="props.leaders"
+          :secretary="props.secretary"
+          :secretary-unread="props.secretaryUnread"
+          :secretary-site="props.bossSiteText"
           :active-id="selectedId"
           :on-select="selectLeader"
+          :on-select-secretary="() => props.onNavigate('#/secretary')"
           :on-focus-list="focusList"
           :on-click-index="clickIndex"
         />
@@ -170,6 +178,7 @@ function handleThreadToggle(message: Message, open: boolean) {
               <div class="room-meta">
                 <span>{{ leader.runtime }}</span>
                 <span class="room-presence">{{ leaderPresence(leader) }}</span>
+                <span class="room-site">{{ props.bossSiteText }}</span>
               </div>
             </div>
           </div>
@@ -204,10 +213,6 @@ function handleThreadToggle(message: Message, open: boolean) {
             :on-back="backToDirect"
           />
 
-          <template v-else-if="room === 'meeting'">
-            <BoardWorkspace v-if="meetingState" :meeting-state="meetingState" :view="boardView" />
-          </template>
-
           <template v-else-if="room === 'acceptance'">
             <div class="acceptance-room">
               <div class="timeline acceptance-timeline">
@@ -229,8 +234,8 @@ function handleThreadToggle(message: Message, open: boolean) {
                   v-for="message in acceptanceMessages"
                   :key="message.id"
                   :name="message.name"
-                  :seed="message.from === 'boss' ? '你' : leader.id"
-                  :role="message.from === 'boss' ? 'boss' : 'leader'"
+                  :seed="message.from === 'boss' ? '你' : message.from === 'secretary' ? 'secretary' : leader.id"
+                  :role="message.from === 'boss' ? 'Boss' : message.from === 'secretary' ? '幕僚长' : ''"
                   :text="message.text"
                   :html="message.html"
                   :images="message.images"
@@ -251,8 +256,8 @@ function handleThreadToggle(message: Message, open: boolean) {
                 v-for="message in messages"
                 :key="message.id"
                 :name="message.name"
-                :seed="message.from === 'boss' ? '你' : message.name === leader.name ? leader.id : message.name"
-                :role="message.from === 'boss' ? 'boss' : 'leader'"
+                :seed="message.from === 'boss' ? '你' : message.from === 'secretary' ? 'secretary' : message.name === leader.name ? leader.id : message.name"
+                :role="message.from === 'boss' ? 'Boss' : message.from === 'secretary' ? '幕僚长' : ''"
                 :text="message.text"
                 :html="message.html"
                 :images="message.images"
@@ -266,7 +271,9 @@ function handleThreadToggle(message: Message, open: boolean) {
                 <MessageCard
                   v-if="message.card"
                   :card="message.card"
+                  :leaders="props.leaders"
                   :on-decide="props.onDecide"
+                  :on-confirm-meeting="props.onConfirmMeeting"
                 />
               </MessageBubble>
             </div>

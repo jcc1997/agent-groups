@@ -12,7 +12,7 @@ const props = defineProps<{
   html?: string
   images?: string[]
   role?: string
-  tone?: 'leader' | 'boss'
+  tone?: 'leader' | 'boss' | 'secretary'
   at?: string
   variant?: 'timeline' | 'compact'
   replies?: ThreadReply[]
@@ -86,7 +86,7 @@ onBeforeUnmount(() => {
   <article
     v-if="props.variant !== 'compact'"
     class="msg ui-message"
-    :class="{ boss: props.tone === 'boss', 'has-thread': Boolean(props.replies?.length), 'thread-open': threadOpen }"
+    :class="{ boss: props.tone === 'boss', secretary: props.tone === 'secretary', 'has-thread': Boolean(props.replies?.length), 'thread-open': threadOpen }"
     @click="handleClick"
     @pointerdown="startLongPress"
     @pointermove="moveLongPress"

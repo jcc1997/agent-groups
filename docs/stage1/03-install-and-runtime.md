@@ -24,11 +24,13 @@
 2. 平台初始化数据目录并启动服务；
 3. 命令行打印带 token 的访问 URL；
 4. 用户用浏览器打开 URL；
-5. 首次访问进入引导（onboarding）：
-   - 检测本机 agent runtime；
-   - 创建第一个 leader（最小表单：名称 + 默认 prompt + runtime；可跳过）；
-   - 创建第一个项目（名称；可跳过）；
-6. 进入 Leader 页（全部跳过的空状态也允许）。
+5. 首次访问进入引导（onboarding，共 8 步）：
+   - 01–04：品牌欢迎 + 角色 / 房间 / 注意力教育；
+   - 05：接入当前设备为执行节点（可跳过）；
+   - **06：创建秘书（必选，不能跳过）**——选择 runtime / model，system prompt 默认值，skills 默认含 `secretary-duty`；
+   - 07：创建第一个 leader（最小表单：名称 + 默认 prompt + runtime；可跳过）；
+   - 08：创建第一个项目（名称；可跳过）；
+6. 进入 Leader 页，默认选中顶部秘书 tab 的 boss room（05 / 07 / 08 可跳过，但秘书必选，因此不会出现“没有任何 agent”的空实例）。
 
 用户不需要在命令行里配置模型、runtime 登录等；这些由用户自己的 agent 环境负责。
 
@@ -67,6 +69,7 @@
 - runtime 是接入层，负责抹平差异；
 - 任意 agent 可以选择任意已检测可用的 runtime；
 - boss 创建 leader 时可以选择 leader 的 runtime；
+- 秘书在引导第 06 步与 Settings → SECRETARY 选择 runtime / model / provider；
 - leader 可以在配置里指定自己创建 niuma 时使用的 runtime；
 - runtime 不可用时：不能创建/启动该 agent，给出可操作提示，不自动重试/降级。
 

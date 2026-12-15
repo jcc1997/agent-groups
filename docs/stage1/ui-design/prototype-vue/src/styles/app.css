@@ -1702,3 +1702,5 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   cursor: pointer;
 }
 .ob-node-skip:hover { color: var(--ink); }
+
+.room-site { font-family: var(--mono); font-size: var(--room-meta-size); color: var(--muted); letter-spacing: .02em; }

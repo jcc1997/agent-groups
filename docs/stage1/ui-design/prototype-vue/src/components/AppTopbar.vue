@@ -2,6 +2,8 @@
 import Icon from './Icon.vue'
 
 const props = defineProps<{
+  bossSite: string
+  onSitePanel: () => void
   onTheme: () => void
   onSettings: () => void
   onSearch: () => void
@@ -24,6 +26,11 @@ const props = defineProps<{
 
     <span class="topbar-spacer"></span>
     <span class="conn"><span class="dot"></span>已连接</span>
+    <button class="site-trigger" type="button" :title="props.bossSite + ' · 查看所有角色 site'" @click="props.onSitePanel">
+      <Icon name="site" :size="13" />
+      <span class="site-trigger-text">{{ props.bossSite }}</span>
+      <span class="site-trigger-caret" aria-hidden="true">⌄</span>
+    </button>
     <div class="topbar-tools">
       <button class="icon-btn" title="搜索" @click="props.onSearch"><Icon name="search" /></button>
       <button class="icon-btn" title="切换主题" @click="props.onTheme"><Icon name="sun" /></button>

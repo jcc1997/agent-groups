@@ -29,16 +29,17 @@
 4. 当我离开时，我不担心事情停摆或跑偏；
 5. 当我回来时，我不需要重新读几十条消息，只处理真正需要我的事；
 6. 当我怀疑某件事时，我能点开证据，但不需要一直盯着。
+7. 当我有很多 leader 时，我能通过秘书统一对接、要状态、召集会议、收汇报，而不是逐个盯。
 
 ## 典型场景
 
 ### 场景 A：提一个新需求
 
-boss 在直聊里说目标 → leader 对齐范围、验收标准、不做什么 → 建需求、拆任务、开办公室 → boss 关掉页面。
+boss 在 leader 的 Leader 房间（leader room，成员 boss + leader + secretary）里说目标 → leader 对齐范围、验收标准、不做什么 → 建需求、拆任务、开办公室（office room）→ boss 关掉页面。
 
 ### 场景 B：需要拍板
 
-leader 发现一个影响成本/工期的选择 → 发起会议/审批 → boss 看到选项与风险 → 做决定 → leader 继续。
+leader 发现一个影响成本/工期的选择 → 在 Leader 房间里发起 meeting request / 审批 → boss 确认会议请求后进入会议房间（自动入场 + 自动跳转），或直接处理审批 → 做决定 → leader 继续。
 
 ### 场景 C：验收
 
@@ -46,7 +47,7 @@ leader 自验后提交验收 → boss 看报告和证据 → 通过/打回 → �
 
 ### 场景 D：离开几天回来
 
-boss 打开 Leader 页，看到需要处理的 leader 和房间，按优先级处理；不读消息流。
+boss 打开 Leader 页：先看最顶部的秘书 tab（boss room 里的汇总与汇报）和需要处理的 leader / 会议，按优先级处理；不读消息流。
 
 ## 成功标准
 
@@ -54,3 +55,4 @@ boss 打开 Leader 页，看到需要处理的 leader 和房间，按优先级�
 - boss 的干预集中在决策和验收，而不是过程跟踪；
 - boss 不需要重复讲同一段背景；
 - boss 能信任「没消息就是没事」，而不是反复确认。
+- boss 不必逐个盯 leader：SECRETARY 接住沟通、会议与记录（[26-secretary-role.md](26-secretary-role.md)）。

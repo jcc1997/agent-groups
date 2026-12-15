@@ -9,6 +9,7 @@ import SplitLayout from './ui/SplitLayout.vue'
 import Tag from './ui/Tag.vue'
 import NiumaDialog from './skills/NiumaDialog.vue'
 import { navigate } from '../router'
+import { leaders as seedLeaders } from '../data'
 import { agentSkills, niumaMembers, skillName, skillRepo, type NiumaMember } from '../lib/skills'
 import {
   defaultNode,
@@ -137,6 +138,7 @@ function saveNiuma(value: { name: string; prompt: string; skills: string[]; node
   } else {
     niumaMembers.push({
       id: `n${Date.now()}`,
+      leaderId: props.leaderId,
       name: value.name,
       runtime: value.runtime ?? 'DSH',
       nodeId: value.nodeId,
@@ -149,6 +151,11 @@ function saveNiuma(value: { name: string; prompt: string; skills: string[]; node
     showToast(`已创建「${value.name}」：默认运行在 ${nodeDisplayName(value.nodeId)}，节点启动后锁定；专属 prompt 与 skills 只属于该 niuma。`)
   }
   closeNiumaDialog()
+}
+
+function niumaSite(member: NiumaMember): string {
+  const leader = seedLeaders.find((item) => item.id === member.leaderId)
+  return `${leader?.name ?? member.leaderId} office room`
 }
 
 function niumaStatusLabel(status: NiumaMember['status']): string {
@@ -320,7 +327,7 @@ useEventListener(scroller, 'scroll', onScroll, { passive: true })
           <ListRow v-for="member in niumaMembers" :key="member.id" variant="setting">
             <div class="switch-copy">
               <b>
-                {{ member.name }}<span class="niuma-meta">{{ member.runtime }} · {{ nodeDisplayName(member.nodeId) }} · {{ niumaStatusLabel(member.status) }}</span>
+                {{ member.name }}<span class="niuma-meta">{{ member.runtime }} · {{ nodeDisplayName(member.nodeId) }} · {{ niumaStatusLabel(member.status) }} · site: {{ niumaSite(member) }}</span>
               </b>
               <span class="niuma-skill-chips">
                 <Tag v-if="member.status === 'sleeping'">休眠 · session 保留</Tag>

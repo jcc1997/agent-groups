@@ -3,10 +3,12 @@
 
 > **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录，待 Stage4 清理。
 
+> **CR-003 增量（2026-12-15；设计已收敛，文档已对齐、原型待验收；仅高层 note）**：SECRETARY 是 Node 上的普通 runtime agent，site/currentRoom 是 Hub 控制面状态；不新增 Node 角色/进程/协议；D8 分布式范围不变。详见 §17。
 
-- 版本：v1.1
-- 状态：设计完成，待 Stage3 评审（S4/S5 已通过，2026-12-15）
-- 上游：[Stage1 25](../../stage1/25-distributed-execution.md)、[ADR-0011](../stage2/decisions/ADR-0011-hub-node-execution.md)
+
+- 版本：v1.2（含 CR-003 高层 note）
+- 状态：设计完成，待 Stage3 评审（S4/S5 已通过，2026-12-15）；**Stage 3 因 CR-003 重新打开，D8 范围不变，仅加 §17 note**
+- 上游：[Stage1 25](../stage1/25-distributed-execution.md)、[ADR-0011](../stage2/decisions/ADR-0011-hub-node-execution.md)
 - 关联：[D1](D1-architecture-overview.md)、[D2](D2-runtime-adapters.md)、[D3](D3-tools-api-contracts.md)、[D4](D4-storage-autogit.md)、[D5](D5-observability-security-packaging.md)、[D6](D6-testing-ci-frontend.md)
 
 ## 1. 目标与边界
@@ -383,7 +385,7 @@ GET    /agents                + node projections
 当前证据：
 - `TestNodeWebSocketHelloAndHeartbeat`（WSS hello/broker/close）；
 - Node API 测试（join/heartbeat/rename/revoke，错误 token）；
-- `make e2e` 22/22（含 N1 节点管理）；
+- `make e2e` as-built **21 用例**（2026-12-15 CR-002 清理后基线，含 N1 节点管理；早期 D8 记录的 22/22 已过时，本轮未重跑）；
 - Stage2 S4/S5 真实 Claude/Codex/远程 Linux Node 证据。
 
 ## 15. 实施
@@ -406,3 +408,17 @@ Stage 4 M6 分阶段：
 - `agents.node_id` 从 nullable 切到新建必填；
 - delivery seq/checkpoint/replay；
 - D1–D7 的 as-built 偏差在 Stage4 实现后回写。
+
+## 17. CR-003 增量：SECRETARY 与 Node 边界（2026-12-15，高层 note）
+
+> 只记录与 D8 相关的边界；不改变 D8 的分布式执行范围、WSS 协议、放置/休眠/replay 设计。完整设计见 [ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md)、[D2 §15](D2-runtime-adapters.md)、[D3 §13](D3-tools-api-contracts.md)、[D4 §9](D4-storage-autogit.md)、[M7](../stage4/M7-secretary.md)。
+
+1. **SECRETARY 是普通 runtime agent**：`role=secretary`，全局唯一；在某个 Node 上由既有 runtime manager 启动/休眠/resume；不新增 Node 进程、Node 角色、WSS 帧类型、runtime adapter 能力或 supervisor 逻辑。Node 不需要知道“谁是秘书”。
+2. **放置**：M6.3 后新建 agent（含 secretary）选 Node（默认本地/自动）；启动后按 M6 规则 Node 不可变（`NODE_IMMUTABLE`）；secretary 的 runtime/model/provider/prompt/skills 由 Hub 组合成 AgentSpec 经 `hub.agent.start` 下发，与其他 agent 相同。
+3. **session**：secretary 的 session 在 Node 本地持久化，Hub `agents.session_id` 只是投影；空闲可 sleep，消息/@/会议唤醒时同 session resume；重置会话/切换 runtime 的新 session 语义按 D2 §15。
+4. **site / currentRoom 是 Hub 控制面状态**（`agent_sites`，含 boss）；不属于 Node，不进 AgentSpec。Node 不判断 room membership/site/room kind。
+5. **delivery 边界在 Hub**：只对 `agent_sites.current_room_id` 对应 room 投递；其他 room 为 backlog；site 变化后 Hub 重算 site 房间的 backlog 并按 M6.5 seq/ack/replay 投递。Node 只接收 `hub.agent.deliver` 并执行（M6 链路不变）；旧 site pending 不得被错误投递。
+6. **会议/强制召回/会议出入场**：全部由 Hub 应用服务在事务中改 `agent_sites`（含 secretary 跟随 boss、`preMeetingSiteId` 回退）；Node 不参与决定，只会收到因进入 meeting room 产生的 delivery。
+7. **身份/审计**：secretary 使用自己的 agent token（MCP 到 Hub）；不持有/不使用 boss token；Node 只按既有 agent 机制注入 token/凭据；audit `actor=secretary/delegatedBy=boss` 由 Hub 记录。
+8. **onboarding / Settings**：06 创建 secretary、Settings → SECRETARY 均经 Hub API/配置/审计；Node 选择走 M6 放置；不新增 Node 侧配置或部署参数。
+9. **阶段关系**：M6 范围不变（分布式执行）；M6 完成后进入 M7 SECRETARY；M7 完成前 Stage 4 不关闭、Stage 5 不开始。M6 的 Node/WSS/Broker/placement/sleep/replay 验收不受 CR-003 影响；setup 步数由 M7 改为 8 步（05 节点、06 secretary、07 leader 可选、08 项目可选），M6 期间按旧 6 步。

@@ -1,15 +1,20 @@
 <script setup lang="ts">
-import type { Leader } from '../../types'
+import type { Leader, Secretary } from '../../types'
 import { hasUnreadMessage, leaderLastMessage, leaderPresence, leaderTag } from '../../lib/leader'
 import { nodeById, nodeStatusMetaOf } from '../../lib/nodes'
 import Avatar from '../ui/Avatar.vue'
 import ListRow from '../ui/ListRow.vue'
 import Tag from '../ui/Tag.vue'
+import SecretaryRow from './SecretaryRow.vue'
 
 const props = defineProps<{
   leaders: Leader[]
+  secretary: Secretary
+  secretaryUnread?: boolean
+  secretarySite?: string
   activeId: string
   onSelect: (leader: Leader) => void
+  onSelectSecretary: () => void
   onFocusList: (event: FocusEvent) => void
   onClickIndex: (event: MouseEvent) => void
 }>()
@@ -29,8 +34,15 @@ function nodeTitle(leader: Leader): string {
 
 <template>
   <div class="leader-index-inner" tabindex="0" @focusin="props.onFocusList" @click="props.onClickIndex">
+    <SecretaryRow
+      :secretary="props.secretary"
+      :unread="props.secretaryUnread"
+      :site="props.secretarySite"
+      :active="props.activeId === 'secretary'"
+      :on-click="props.onSelectSecretary"
+    />
     <div class="index-head">
-      <span>列表</span><span>{{ String(props.leaders.length).padStart(2, '0') }}</span>
+      <span>Leaders</span><span>{{ String(props.leaders.length).padStart(2, '0') }}</span>
     </div>
     <ListRow
       v-for="item in props.leaders"

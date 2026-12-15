@@ -1,7 +1,8 @@
 # Stage 2 架构与选型计划
 
-- 日期：2026-12-04
-- 状态：**2026-12-14 重新打开**（原 ADR-0001–0010 已定；新增 ADR-0011 + S4/S5）
+- 日期：2026-12-04（2026-12-15 更新）
+- 状态：**2026-12-15 因 CR-003 再次重新打开**（原 ADR-0001–0011 已定；新增 ADR-0012 SECRETARY/site/会议/知识目录；设计已收敛，文档已对齐、原型待验收，待进入实现（M6 后））
+- 重新打开记录：2026-12-14 因 CR-001/M6 打开（ADR-0011 + S4/S5，2026-12-15 已定）→ 2026-12-15 因 CR-003 再次打开（ADR-0012；不重开 ADR-0001–0011）
 - 上游：Stage 1 已验收（`../stage1/acceptance.md`）
 - 原则：只做 ADR + spike，不写产品功能；重要结论落档后才能进入 Stage 3
 
@@ -28,6 +29,7 @@ docs/stage2/decisions/
   ADR-0009-cost-control.md
   ADR-0010-data-directory-backup-migration.md
   ADR-0011-hub-node-execution.md
+  ADR-0012-secretary-site-presence.md
 ```
 
 ## 优先级与顺序
@@ -62,6 +64,7 @@ docs/stage2/decisions/
 
 - ADR-0001/0002/0003/0004/0006/0007 有明确结论或 spike 证据；
 - **ADR-0011** + S4（Node transport）/S5（session sleep-resume）通过；
+- **ADR-0012（CR-003）**：全局 SECRETARY、site/currentRoom 在场与投递边界、room kinds（boss/leader/office/meeting/acceptance）、membership vs delivery、会议与会话/知识目录决策落档并通过评审；
 - 关键 spike 可复现、记录命令与结果；
 - 更新 `ROADMAP.md` 决策日志；
 - 经 boss 确认后进入 Stage 3 工程底座。
@@ -77,3 +80,12 @@ docs/stage2/decisions/
 - [x] 结论落档（ADR-0001–0010 全部已定，2026-12-07）；
 - [x] **Stage 2 重新打开并完成（2026-12-15）**：ADR-0011 已定；S4（Node transport）通过，S5（session sleep/resume）Claude 实测通过、DSH/Codex/Pi 按环境补；待 boss 评审后关闭 Stage 2。
 - [x] boss 评审（2026-12-07，ADR 完成）。
+- [ ] **CR-003 重新打开（2026-12-15）**：新增 [ADR-0012](decisions/ADR-0012-secretary-site-presence.md)（已定，设计决策）；Stage 2 重新开放；ADR-0012 已定，Stage 3 增量设计已收敛；文档已对齐、原型待验收，待进入实现（M6 后）；本阶段保持打开直到 M7 验收。
+
+## CR-003 重新打开（2026-12-15）
+
+- 上游：[CR-003（SECRETARY）](../changes/CR-003-secretary-role.md)、[CR-002（容器移出 v1）](../changes/CR-002-container-deferred.md)；
+- 范围：全局唯一 `role=secretary`、boss room、leader room/office 重命名、site=currentRoomId（presence + 实时投递边界）、多 leader 全局会议、自由文档知识目录（删除 `boss_memories`）、审计 `delegatedBy`；
+- 本阶段只新增 **ADR-0012** 并更新索引；ADR-0001–0011 不重开；实施与架构细节分别落 D1/D3/D4/D5/D6/D7/D8 与 Stage 4 M7；
+- **不新增 spike**：本决策是产品对象/权限/状态机调整，不引入新的外部技术不确定性；分布式执行仍按 ADR-0011/S4/S5；
+- 出口：ADR-0012 经 boss 确认 + Stage 3 CR-003 增量设计评审通过（见 [`docs/stage3/plan.md`](../stage3/plan.md)）；之后 Stage 2 再次关闭，进入 M7 实施。

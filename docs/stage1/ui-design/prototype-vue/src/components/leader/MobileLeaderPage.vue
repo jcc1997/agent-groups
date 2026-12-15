@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { BoardViewKind, ComposerToken, Leader, MeetingState, Message, RoomKind, Route, ThreadReply } from '../../types'
+import type { ComposerToken, Leader, Message, RoomKind, Route, Secretary, ThreadReply } from '../../types'
 import { acceptance } from '../../data'
 import { useLeaderRoom } from '../../composables/useLeaderRoom'
 import { leaderPresence, roomLabel } from '../../lib/leader'
 import { routePath } from '../../router'
-import BoardWorkspace from '../BoardWorkspace.vue'
 import Icon from '../Icon.vue'
 import LeaderConfig from '../LeaderConfig.vue'
 import MessageCard from '../MessageCard.vue'
@@ -24,10 +23,14 @@ import PageHeader from '../ui/PageHeader.vue'
 const props = defineProps<{
   route: Route
   leaders: Leader[]
-  meetingStates: Record<string, MeetingState>
+  secretary: Secretary
+  secretaryUnread: boolean
+  bossSiteText: string
   onNavigate: (path: string) => void
   onDecide: (id: string, status: 'approved' | 'rejected') => void
   onCreateLeader: (value: { name: string; runtime: string; model?: string; nodeId?: string }) => void
+  onConfirmMeeting: (requestId: string) => void
+  onBossSent: (leaderId: string, room: RoomKind) => void
 }>()
 
 // Mobile is a route-driven page stack: the list is the root page, every room is
@@ -45,8 +48,6 @@ const acceptanceThread: ThreadReply[] = [
 const {
   isConfig,
   room,
-  boardView,
-  meetingState,
   rooms,
   draft,
   acceptanceDraft,
@@ -61,14 +62,15 @@ const {
   send,
   sendAcceptance,
   navigateRoom,
-  navigateBoardView,
   openConfig,
   backToDirect,
 } = useLeaderRoom({
   route: () => props.route,
   leader: () => leader.value,
-  meetingStates: props.meetingStates,
   navigate: props.onNavigate,
+  onBossSent: (sentRoom) => {
+    if (leader.value) props.onBossSent(leader.value.id, sentRoom)
+  },
 })
 
 function selectLeader(leaderItem: Leader) {
@@ -88,10 +90,11 @@ const chatMembers = computed(() => {
   }
   return [...names]
 })
+const mentionNames = computed(() => ['Secretary', ...chatMembers.value.filter((name) => name !== '你')])
 const composerTokenSources = computed(() => [{
   type: 'mention',
   label: '成员',
-  items: chatMembers.value.filter((name) => name !== '你').map((name) => ({ type: 'mention', id: name, label: name })),
+  items: mentionNames.value.map((name) => ({ type: 'mention', id: name, label: name })),
 }])
 const acceptanceCardMessage = computed<Message>(() => ({
   id: 'acceptance-card',
@@ -117,7 +120,11 @@ function handleThreadToggle(message: Message, open: boolean) {
       </PageHeader>
       <MobileLeaderIndex
         :leaders="props.leaders"
+        :secretary="props.secretary"
+        :secretary-unread="props.secretaryUnread"
+        :secretary-site="props.bossSiteText"
         :on-select="selectLeader"
+        :on-select-secretary="() => props.onNavigate('#/secretary')"
       />
     </template>
 
@@ -131,23 +138,16 @@ function handleThreadToggle(message: Message, open: boolean) {
             <div class="room-meta">
               <span>{{ leader.runtime }}</span>
               <span class="room-presence">{{ leaderPresence(leader) }}</span>
+              <span class="room-site">{{ props.bossSiteText }}</span>
             </div>
           </div>
         </div>
         <div v-if="!isConfig" class="room-tabs-row">
           <Tabs
             variant="nested"
-            :items="rooms.map((r) => ({
-              id: r,
-              label: roomLabel(r),
-              children: r === 'meeting'
-                ? [{ id: 'board', label: '白板' }, { id: 'chat', label: '讨论' }]
-                : undefined,
-            }))"
+            :items="rooms.map((r) => ({ id: r, label: roomLabel(r) }))"
             :model-value="room"
             :on-select="(id) => navigateRoom(id as RoomKind)"
-            :sub-value="boardView"
-            :on-sub-select="(id) => navigateBoardView(id as BoardViewKind)"
           />
         </div>
         <IconButton
@@ -174,10 +174,6 @@ function handleThreadToggle(message: Message, open: boolean) {
           :on-back="backToDirect"
         />
 
-        <template v-else-if="room === 'meeting'">
-          <BoardWorkspace v-if="meetingState" :meeting-state="meetingState" :view="boardView" />
-        </template>
-
         <template v-else-if="room === 'acceptance'">
             <div class="acceptance-room">
               <div class="timeline acceptance-timeline">
@@ -199,8 +195,8 @@ function handleThreadToggle(message: Message, open: boolean) {
                   v-for="message in acceptanceMessages"
                   :key="message.id"
                   :name="message.name"
-                  :seed="message.from === 'boss' ? '你' : leader.id"
-                  :role="message.from === 'boss' ? 'boss' : 'leader'"
+                  :seed="message.from === 'boss' ? '你' : message.from === 'secretary' ? 'secretary' : leader.id"
+                  :role="message.from === 'boss' ? 'Boss' : message.from === 'secretary' ? '幕僚长' : ''"
                   :text="message.text"
                   :html="message.html"
                   :images="message.images"
@@ -221,8 +217,8 @@ function handleThreadToggle(message: Message, open: boolean) {
               v-for="message in messages"
               :key="message.id"
               :name="message.name"
-              :seed="message.from === 'boss' ? '你' : message.name === leader.name ? leader.id : message.name"
-              :role="message.from === 'boss' ? 'boss' : 'leader'"
+              :seed="message.from === 'boss' ? '你' : message.from === 'secretary' ? 'secretary' : message.name === leader.name ? leader.id : message.name"
+              :role="message.from === 'boss' ? 'Boss' : message.from === 'secretary' ? '幕僚长' : ''"
               :text="message.text"
               :html="message.html"
               :images="message.images"
@@ -236,7 +232,9 @@ function handleThreadToggle(message: Message, open: boolean) {
               <MessageCard
                 v-if="message.card"
                 :card="message.card"
+                :leaders="props.leaders"
                 :on-decide="props.onDecide"
+                :on-confirm-meeting="props.onConfirmMeeting"
               />
             </MessageBubble>
           </div>

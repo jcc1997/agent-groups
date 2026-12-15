@@ -3,6 +3,8 @@ import Icon from './Icon.vue'
 
 const props = defineProps<{
   dark?: boolean
+  bossSite: string
+  onSitePanel: () => void
   onTheme: () => void
   onSearch: () => void
 }>()
@@ -23,6 +25,13 @@ const props = defineProps<{
     </div>
     <span class="topbar-spacer"></span>
     <span class="conn"><span class="dot"></span>已连接</span>
+    <button
+      type="button"
+      class="icon-btn mobile-site"
+      :title="props.bossSite"
+      :aria-label="'查看在场位置：' + props.bossSite"
+      @click="props.onSitePanel"
+    ><Icon name="site" :size="15" /><span class="mobile-site-label">site</span></button>
     <button
       type="button"
       class="icon-btn mobile-search"

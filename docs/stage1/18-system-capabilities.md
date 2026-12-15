@@ -1,6 +1,6 @@
-# 系统能力（v1.0）
+# 系统能力（v1.1）
 
-- 状态：初稿
+- 状态：初稿（2026-12-15 CR-003 增补知识目录与 secretary 恢复）
 - 范围：安装/启动、服务模式、数据版本管理（git）、日志/诊断、健康、版本、安全、崩溃恢复
 - 原则：单机、自托管、单二进制、无云依赖；能力围绕 `~/.agent-groups` 展开
 
@@ -30,13 +30,17 @@
 ├─ config.json          # 端口、runtime、语言等
 ├─ data.db              # 元数据/消息/配置（SQLite WAL）
 ├─ projects/            # 项目与需求
-├─ knowledge/           # 知识库
-├─ boards/              # 需求白板 pages/*.md
+│  └─ <projectId>/knowledge/                      # 项目知识（markdown）
+├─ knowledge/
+│  ├─ agents/<agentId>/                           # agent 个人长期知识（secretary 用 agents/<secretaryId>/）
+│  └─ boss/                                       # boss 偏好（secretary 写；boss + 所有 leader 读）
+├─ boards/              # 需求白板 pages/*.md（目标：projects/<projectId>/requirements/<requirementId>/board/）
 ├─ workspaces/          # 工作区/仓库
 └─ logs/                # 运行日志
 ```
 
 - 数据目录是唯一真源；不把状态放浏览器；
+- 长期记忆 / 知识全部是**纯 markdown 自由目录**（见 [26-secretary-role.md](26-secretary-role.md) §7）；没有 `knowledge/secretary/`；没有 `boss_memories` 等 DB 记忆表；无自动 curator；
 - 版本管理 = 平台可选托管 git；关闭时用户也可自行管理；
 - 数据目录不可跨版本随意降级；1.0 前不承诺升级兼容。
 
@@ -79,6 +83,7 @@
 - token 是唯一凭证；sessionStorage，关闭标签即失效；
 - 首次 URL token 只用于首次进入；访问后从地址栏移除；
 - copy link/refresh token 在设置里；刷新后旧 token 失效；
+- SECRETARY 是平台内 role，不是访问凭证；它独立身份行动，不持有 / 冒用 boss token；所有写操作审计 actor=secretary、delegatedBy=boss；
 - 日志脱敏：token、密钥、webhook 不写日志；
 - 文件权限：数据目录 0700，配置 0600；
 - 不在前端暴露 runtime 凭据；
@@ -86,8 +91,9 @@
 
 ## 8. 崩溃与恢复
 
-- hub 崩溃：重启后恢复 agent 会话/待办；未完成消息标记“发送失败”；
+- hub 崩溃：重启后恢复 agent 会话 / 待办 / site；未完成消息标记“发送失败”；
 - agent 崩溃：状态 error/stalled；leader 汇总，不直接轰炸 boss；
+- secretary 崩溃 / 停止：Settings → SECRETARY 与秘书入口显示状态，可启动 / 重启；boss room 历史仍可浏览；session 按 id resume；
 - 浏览器断线：SSE 重连，补齐未读；
 - 数据损坏：启动时检测，提示从 git/文件快照恢复；不自动删数据；
 - 磁盘满：写操作失败提示，保留本地编辑；
@@ -98,6 +104,7 @@
 - 能在 macOS/Linux 启动并打印可用 URL；
 - 端口冲突/无权限/数据损坏有明确错误；
 - token 刷新后旧链接失效；
+- 知识目录存在 `knowledge/agents/<agentId>/` 与 `knowledge/boss/`，无 `knowledge/secretary/`；无 `boss_memories` 表；
 - 日志可查看且不含 token；
 - 断网/重启后 agent 状态可恢复；
 - 无云依赖、无遥测。

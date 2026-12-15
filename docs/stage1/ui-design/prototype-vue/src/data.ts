@@ -1,4 +1,4 @@
-import type { BoardPage, Leader, Project } from './types'
+import type { BoardPage, Leader, Meeting, Project, Secretary } from './types'
 
 export const leaders: Leader[] = [
   {
@@ -9,7 +9,7 @@ export const leaders: Leader[] = [
     nodeId: 'node-mac-laptop',
     model: 'deepseek-v4.1-flash',
     status: 'busy',
-    pending: { type: 'meeting', title: '支付对账跨零点范围', summary: '需要你定：这一轮是否包含跨零点对账' },
+    pending: { type: 'meeting', title: '月度回款对账', summary: '需要你确认：是否拉周 leader 一起对齐月度回款对账' },
     messages: [
       { id: 'm1', from: 'leader', name: '林 leader', text: '早上好。支付对账的需求我已经和林组对齐，需要你定一个范围。', at: '09:08', replies: [
         { id: 'm1-r1', name: '阿岚（niuma）', text: '范围建议先锁白天账，跨零点单独开一轮。', at: '09:12' },
@@ -17,6 +17,14 @@ export const leaders: Leader[] = [
       ] },
       { id: 'm2', from: 'boss', name: '你', text: '先不包含，跨零点放下一轮。', at: '09:20' },
       { id: 'm3', from: 'leader', name: '林 leader', text: '收到，我把结论放到白板。', at: '09:21' },
+      {
+        id: 'm-req-1', from: 'leader', name: '林 leader', text: '月度回款对账这块想拉上周 leader 一起对一下。我发个会议请求，你确认后我们进会议室。', at: '09:30',
+        card: {
+          kind: 'meeting_request', id: 'mr-1', title: '月度回款对账',
+          agenda: '1）确认月度回款对账的范围；2）对齐负责人和交付时间。',
+          participantIds: ['l1', 'l2'], status: 'pending',
+        },
+      },
     ],
   },
   {
@@ -168,4 +176,67 @@ export const acceptance = {
   verify: ['打开首页，设置「餐饮」预算 1000；', '记一笔 1200，确认当场提示超支；', '进入月报页，确认两个图表与总计正确。'],
   evidence: ['部署地址 http://10.53.44.15:41001/', 'main @ 1a9bdee', 'QA 报告：API 78/78、UI 36/36'],
   limits: '仅内网地址，出门打不开；未上真机。',
+}
+
+
+/** Global meetings are pulled out of leader rooms and live in the 会议 space. */
+export const meetings: Meeting[] = [
+  {
+    id: 'mtg-1',
+    title: '支付对账跨零点范围',
+    status: 'closed',
+    participantIds: ['l1', 'l2'],
+    projectId: 'p1',
+    requirementId: 'r1',
+    createdAt: '今天 09:30',
+    closedAt: '今天 09:55',
+    minutes: '结论：本轮只做白天对账；跨零点放到下一轮。未决：财务口径由林 leader 本周五前确认。',
+    preMeetingSites: { boss: 'boss', l2: 'leader:l2', l3: 'leader:l3' },
+    state: {
+      pageId: 'p3',
+      draft: '',
+      chatOpen: false,
+      messages: [
+        { id: 'mm-1', name: 'Secretary', from: 'secretary', role: 'secretary', text: '议程：1）跨零点对账是否纳入本轮；2）财务口径和时区边界测试成本。请按顺序给结论。', at: '09:30' },
+        { id: 'mm-2', name: '林 leader', from: 'leader', role: 'leader', text: '跨零点对账有两处成本：时区边界测试、财务口径确认。我建议这一轮只做白天对账。', at: '09:31' },
+        { id: 'mm-3', name: '周 leader', from: 'leader', role: 'leader', text: '财务口径要等月底才能确认；一起做跨零点会拖慢这一轮。', at: '09:33' },
+        { id: 'mm-4', name: 'Secretary', from: 'secretary', role: 'secretary', text: '已记录未决项：财务口径。会前请 boss 确认是否带着这个未决项结束。', at: '09:34' },
+      ],
+    },
+  },
+  {
+    id: 'mtg-2',
+    title: 'Q4 结算口径对齐',
+    status: 'closed',
+    participantIds: ['l1', 'l2'],
+    projectId: 'p1',
+    createdAt: '昨天 15:00',
+    closedAt: '昨天 16:40',
+    preMeetingSites: { boss: 'boss', l1: 'leader:l1', l2: 'leader:l2' },
+    state: {
+      pageId: 'p1',
+      draft: '',
+      chatOpen: false,
+      messages: [
+        { id: 'mm-5', name: 'Secretary', from: 'secretary', role: 'secretary', text: '会议已结束。结论：跨零点对账放到下一轮；财务口径由林 leader 本周五前确认。', at: '16:40' },
+      ],
+    },
+    minutes: '结论：本轮只做白天对账；跨零点放到下一轮。未决：财务口径由林 leader 在周五前确认。负责人：林 leader、周 leader。',
+  },
+]
+
+/** The global singleton secretary. Its site always mirrors boss's site. */
+export const secretary: Secretary = {
+  id: 'secretary',
+  name: 'Secretary',
+  runtime: 'DSH',
+  model: 'deepseek-v4.1-flash',
+  prompt: '你是 boss 的秘书：把 boss 的指令整理成给 leader 的 prompt；替 boss 追踪每个 leader 的状态；在会上控场、记录结论与未决项；用 secretary-duty 的方法工作。',
+  skills: ['secretary-duty'],
+  status: 'idle',
+  messages: [
+    { id: 'sec-1', from: 'secretary', name: 'Secretary', text: '早上好。周 leader 的越界审批已经放到他的直聊里；林 leader 想约你和周 leader 对齐支付对账范围。', at: '09:28' },
+    { id: 'sec-2', from: 'boss', name: '你', text: '先看周那边的审批，其他等会儿。', at: '09:29' },
+    { id: 'sec-3', from: 'secretary', name: 'Secretary', text: '好。我记着两件事：周 leader 的审批待你裁决；林 leader 的会议请求待你确认。要我现在汇总一下说明吗？', at: '09:31', unread: true },
+  ],
 }

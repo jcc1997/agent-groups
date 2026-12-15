@@ -42,7 +42,7 @@
 
 ## 5. 访问控制
 
-- 没有账号、密码、角色、组织；
+- 没有账号、密码、组织或权限体系（平台内 secretary / leader / niuma 是 agent 角色，不是访问角色）；
 - 只有 **token**：
   - CLI 启动后打印带 token 的访问 URL；
   - 首次访问 URL 携带 token；
@@ -63,6 +63,7 @@
 
 - 固定数据目录：`~/.agent-groups`；
 - 包含：SQLite、知识库、工作区、运行记录、agent 配置等；
+- 长期记忆 / 知识以**纯 markdown 自由目录**保存：agent 个人（`knowledge/agents/<agentId>/`）、boss 偏好（`knowledge/boss/`）、项目知识（`projects/<projectId>/knowledge/`）；不建 `boss_memories` 等 DB 记忆表（见 [26-secretary-role.md](26-secretary-role.md) §7）；
 - 首版不提供自动升级/迁移机制；
 - 1.0 之后承诺数据向前兼容；
 - 迁移可由「恢复 skill」辅助 AI 完成（后续设计）。

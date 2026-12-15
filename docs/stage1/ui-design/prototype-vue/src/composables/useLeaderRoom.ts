@@ -1,37 +1,25 @@
 import { computed, ref } from 'vue'
-import type { BoardViewKind, ComposerPayload, Leader, MeetingState, Message, RoomKind, Route, ThreadReply } from '../types'
+import type { ComposerPayload, Leader, Message, RoomKind, Route, ThreadReply } from '../types'
 import { routePath } from '../router'
 import { roomsForLeader } from '../lib/leader'
 import { getDraft, setDraft } from '../lib/drafts'
 
 /**
- * Room state shared by the desktop and mobile leader pages: the active room,
- * its meeting state, the composer drafts and the messages appended locally in
- * this session. Selection (desktop split pane) and the page stack (mobile)
- * stay in the pages themselves.
+ * Shared state for a leader workspace: direct ("Leader 房间") + acceptance.
+ * Meetings are global now and live under #/meetings.
  */
-type MessageBuckets = Record<string, Message[]>
-
 export function useLeaderRoom(options: {
   route: () => Route
   leader: () => Leader | undefined
-  meetingStates: Record<string, MeetingState>
   navigate: (path: string) => void
+  onBossSent?: (room: RoomKind) => void
 }) {
-  const { route, leader, meetingStates, navigate } = options
+  const { route, leader, navigate } = options
 
   const isConfig = computed(() => route().name === 'leader-config')
   const room = computed<RoomKind>(() => {
     const current = route()
     return current.name === 'leader' ? current.room : 'direct'
-  })
-  const boardView = computed<BoardViewKind>(() => {
-    const current = route()
-    return current.name === 'leader' && current.room === 'meeting' ? current.boardView || 'board' : 'board'
-  })
-  const meetingState = computed(() => {
-    const current = leader()
-    return current ? meetingStates[current.id] ?? null : null
   })
   const rooms = computed<RoomKind[]>(() => {
     const current = leader()
@@ -63,7 +51,7 @@ export function useLeaderRoom(options: {
   })
 
   function append(
-    target: { value: MessageBuckets },
+    target: { value: Record<string, Message[]> },
     current: Leader,
     idSuffix: string,
     payload: ComposerPayload,
@@ -111,7 +99,7 @@ export function useLeaderRoom(options: {
         {
           id: `${current.id}-${target.id}-${Date.now()}`,
           name: '你',
-          role: 'boss',
+          role: 'Boss',
           text: payload.text.trim(),
           images: payload.images,
           tokens: payload.tokens,
@@ -120,6 +108,27 @@ export function useLeaderRoom(options: {
       ],
     }
     return true
+  }
+  function wantsSecretary(payload: ComposerPayload): boolean {
+    return Boolean(payload.tokens?.some((token) => token.type === 'mention' && token.label === 'Secretary')) || payload.text.includes('Secretary')
+  }
+  function replyAsSecretary(current: Leader) {
+    const text = '我在。已记下你在这条直聊里的要求；需要我继续跟进时直接 @ 我。'
+    window.setTimeout(() => {
+      extraMessages.value = {
+        ...extraMessages.value,
+        [current.id]: [
+          ...(extraMessages.value[current.id] || []),
+          {
+            id: `${current.id}-secretary-${Date.now()}`,
+            from: 'secretary',
+            name: 'Secretary',
+            text,
+            at: '现在',
+          },
+        ],
+      }
+    }, 500)
   }
   function send(payload: ComposerPayload) {
     const current = leader()
@@ -131,6 +140,8 @@ export function useLeaderRoom(options: {
     }
     append(extraMessages, current, '', payload)
     draft.value = ''
+    options.onBossSent?.('direct')
+    if (wantsSecretary(payload)) replyAsSecretary(current)
   }
   function sendAcceptance(payload: ComposerPayload) {
     const current = leader()
@@ -142,15 +153,19 @@ export function useLeaderRoom(options: {
     }
     append(extraAcceptanceMessages, current, '-acceptance', payload)
     acceptanceDraft.value = ''
+    options.onBossSent?.('acceptance')
+    if (wantsSecretary(payload)) replyAsSecretary(current)
+  }
+  function injectMessage(current: Leader, message: Message) {
+    extraMessages.value = {
+      ...extraMessages.value,
+      [current.id]: [...(extraMessages.value[current.id] || []), message],
+    }
   }
 
   function navigateRoom(value: RoomKind) {
     const current = leader()
     if (current) navigate(routePath({ name: 'leader', leaderId: current.id, room: value }))
-  }
-  function navigateBoardView(value: BoardViewKind) {
-    const current = leader()
-    if (current) navigate(routePath({ name: 'leader', leaderId: current.id, room: 'meeting', boardView: value }))
   }
   function openConfig() {
     const current = leader()
@@ -164,8 +179,6 @@ export function useLeaderRoom(options: {
   return {
     isConfig,
     room,
-    boardView,
-    meetingState,
     rooms,
     draft,
     acceptanceDraft,
@@ -180,7 +193,6 @@ export function useLeaderRoom(options: {
     send,
     sendAcceptance,
     navigateRoom,
-    navigateBoardView,
     openConfig,
     backToDirect,
   }

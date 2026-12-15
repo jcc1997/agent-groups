@@ -19,13 +19,15 @@ export function leaderPresence(leader: Leader): LeaderPresence {
 }
 
 export function roomLabel(room: RoomKind): string {
-  return room === 'direct' ? '直聊' : room === 'meeting' ? '会议' : '验收'
+  return room === 'direct' ? 'Leader 房间' : '验收'
 }
 
-/** Rooms a leader currently exposes: direct chat plus any pending room. */
+/**
+ * Rooms a leader currently exposes inside the Leader workspace.
+ * Meetings are global now (会议 space), never nested under a leader.
+ */
 export function roomsForLeader(leader: Leader): RoomKind[] {
   const rooms: RoomKind[] = ['direct']
-  if (leader.pending?.type === 'meeting') rooms.push('meeting')
   if (leader.pending?.type === 'acceptance') rooms.push('acceptance')
   return rooms
 }
@@ -44,7 +46,7 @@ function hasUnreadNotice(leader: Leader): boolean {
 
 /** Attention tag shown on a leader row: pending room first, then cards. */
 export function leaderTag(leader: Leader): string {
-  if (leader.pending) return leader.pending.type === 'meeting' ? '会议' : '验收'
+  if (leader.pending) return leader.pending.type === 'meeting' ? '会议请求' : '验收'
   if (hasPendingApproval(leader)) return '审批'
   if (hasUnreadNotice(leader)) return '知会'
   return ''
