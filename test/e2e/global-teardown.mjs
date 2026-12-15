@@ -16,5 +16,6 @@ export default async function globalTeardown() {
   // Give the process a moment to release SQLite/WAL files before removing the dir.
   await new Promise((resolve) => setTimeout(resolve, 500));
   fs.rmSync(state.dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  if (state.nodeDataDir) fs.rmSync(state.nodeDataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   fs.rmSync(stateFile, { force: true });
 }

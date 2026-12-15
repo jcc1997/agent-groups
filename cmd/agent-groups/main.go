@@ -243,6 +243,13 @@ func runHub(args []string) error {
 	errCh := make(chan error, 1)
 	go func() { errCh <- httpSrv.ListenAndServe() }()
 
+	localNodeURL := fmt.Sprintf("http://127.0.0.1:%d", cfg.Server.Port)
+	if stopLocal, lerr := startLocalNode(ctx, application, dataDir, localNodeURL, slog.Default()); lerr != nil {
+		slog.Warn("auto local node unavailable", "error", lerr)
+	} else {
+		defer stopLocal()
+	}
+
 	fmt.Printf("agent-groups %s listening at http://%s\n", version, addr)
 	fmt.Printf("MCP endpoint: %s\n", mcpURL)
 	if webDir != "" {

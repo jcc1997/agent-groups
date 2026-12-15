@@ -16,7 +16,9 @@ test('E1 setup creates the first leader and lands on the leader page', async ({ 
   await expect(page.getByTestId('setup-page')).toHaveAttribute('data-step', '5');
   // E1 uses the skip path for node onboarding; node API/UI is covered by N1.
   await expect(page.getByTestId('setup-node-step')).toBeVisible();
-  await page.getByTestId('setup-skip-node').click();
+  // The hub auto-starts the local execution node; no manual join command.
+  await expect(page.getByTestId('setup-node-continue')).toBeEnabled({ timeout: 20_000 });
+  await page.getByTestId('setup-node-continue').click();
   await expect(page.getByTestId('setup-page')).toHaveAttribute('data-step', '6');
 
   await page.getByTestId('setup-name-input').fill('E2E 周');

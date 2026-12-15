@@ -115,8 +115,16 @@ func runNodeRun(args []string) error {
 		fmt.Printf("heartbeat ok: %s status=%s\n", n.Name, n.Status)
 		return nil
 	}
-	if err := beat(); err != nil {
-		return err
+	// The hub may still be starting; retry the first heartbeat briefly.
+	var beatErr error
+	for attempt := 0; attempt < 30; attempt++ {
+		if beatErr = beat(); beatErr == nil {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if beatErr != nil {
+		return beatErr
 	}
 	if *once {
 		return nil

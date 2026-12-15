@@ -24,7 +24,7 @@ export default async function globalSetup() {
   const hub = spawn(bin, ['hub', '--data-dir', dataDir, '--port', String(port)], {
     cwd: repoRoot,
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, AG_E2E_FAKE_RUNTIME: '1', AG_FAKE_DOCKER: '1' },
+    env: { ...process.env, AG_E2E_FAKE_RUNTIME: '1', AG_FAKE_DOCKER: '1', AG_NODE_WORKSPACE_ROOT: path.join(dataDir, 'workspace') },
   });
 
   let output = '';
@@ -50,6 +50,7 @@ export default async function globalSetup() {
     baseURL: `http://127.0.0.1:${port}`,
     token,
     pid: hub.pid,
+    nodeDataDir: `${dataDir}-node`,
   };
   fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
 

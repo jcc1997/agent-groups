@@ -1,0 +1,111 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"agent-groups/internal/app"
+	"agent-groups/internal/domain/shared"
+	node "agent-groups/internal/node"
+)
+
+// localNodeDataDir keeps the auto-started node's identity/token beside, but not
+// inside, the hub data directory (the hub data dir is auto-git versioned).
+func localNodeDataDir(hubDataDir string) string {
+	return strings.TrimRight(hubDataDir, string(filepath.Separator)) + "-node"
+}
+
+func localNodeWorkspaceRoot(hubDataDir string) string {
+	if v := strings.TrimSpace(os.Getenv("AG_NODE_WORKSPACE_ROOT")); v != "" {
+		return v
+	}
+	return node.DefaultWorkspaceRoot()
+}
+
+// startLocalNode makes the default single-machine install self-contained:
+// the hub starts a node process on the same machine, using the same binary.
+// The hub remains a control plane; agent execution still belongs to the node.
+func startLocalNode(ctx context.Context, application *app.App, hubDataDir, hubURL string, logger *slog.Logger) (func(), error) {
+	dataDir := localNodeDataDir(hubDataDir)
+	cfg, err := node.LoadConfig(dataDir)
+	if err != nil || !localNodeTokenValid(ctx, application, cfg) {
+		cfg, err = registerLocalNode(ctx, application, dataDir, hubURL, logger)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := os.MkdirAll(cfg.WorkspaceRoot, 0o700); err != nil {
+		return nil, fmt.Errorf("create local node workspace: %w", err)
+	}
+	logPath := filepath.Join(hubDataDir, "logs", "node.log")
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
+		return nil, err
+	}
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open local node log: %w", err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		_ = logFile.Close()
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, exe, "node", "run", "--data-dir", dataDir)
+	cmd.Stdout = logFile
+	cmd.Stderr = logFile
+	if err := cmd.Start(); err != nil {
+		_ = logFile.Close()
+		return nil, fmt.Errorf("start local node: %w", err)
+	}
+	logger.Info("local execution node started", "nodeId", cfg.NodeID, "pid", cmd.Process.Pid, "log", logPath)
+	go func() {
+		err := cmd.Wait()
+		_ = logFile.Close()
+		if err != nil && !errors.Is(err, context.Canceled) && ctx.Err() == nil {
+			logger.Warn("local execution node exited", "nodeId", cfg.NodeID, "error", err)
+		}
+	}()
+	return func() {
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+	}, nil
+}
+
+func localNodeTokenValid(ctx context.Context, application *app.App, cfg node.Config) bool {
+	if strings.TrimSpace(cfg.Token) == "" || cfg.NodeID == "" || cfg.HubURL == "" {
+		return false
+	}
+	_, err := application.NodeFromToken(ctx, cfg.Token)
+	return err == nil
+}
+
+func registerLocalNode(ctx context.Context, application *app.App, dataDir, hubURL string, logger *slog.Logger) (node.Config, error) {
+	rawJoin, _, err := application.IssueNodeJoinToken(ctx)
+	if err != nil {
+		return node.Config{}, fmt.Errorf("issue local node join token: %w", err)
+	}
+	name := "本机"
+	result, err := application.JoinNode(ctx, shared.NodeJoinInput{
+		Token: rawJoin, Name: name, Version: version, Platform: runtime.GOOS, Arch: runtime.GOARCH,
+	})
+	if err != nil {
+		return node.Config{}, fmt.Errorf("register local node: %w", err)
+	}
+	cfg := node.Config{
+		HubURL: hubURL, NodeID: result.Node.ID, Token: result.Token,
+		Name: result.Node.Name, WorkspaceRoot: localNodeWorkspaceRoot(filepath.Dir(dataDir)),
+	}
+	if err := node.SaveConfig(dataDir, cfg); err != nil {
+		return node.Config{}, err
+	}
+	logger.Info("local execution node registered", "nodeId", cfg.NodeID, "name", cfg.Name)
+	return cfg, nil
+}

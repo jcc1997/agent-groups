@@ -576,6 +576,9 @@ onUnmounted(() => {
                 <span>{{ onlineNodes[0]?.platform }} · {{ onlineNodes[0]?.arch }} · {{ onlineNodes[0]?.runtimes.length || 0 }} 个 runtime</span>
               </div>
             </div>
+            <button v-if="nodeReady" class="ob-node-skip" type="button" data-testid="setup-skip-node" :disabled="finishing" @click="skipNode">
+              跳过节点接入
+            </button>
 
             <template v-else>
               <p class="ob-node-desc">
