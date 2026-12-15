@@ -1,5 +1,12 @@
 # 产品定义变更记录
 
+## v1.17（2026-12-15，CR-004：卡片即消息，todos domain 后续移除）
+
+- **卡片是特殊消息，不是独立 todo**；删除“一个 leader 同时只能有一条待办”规则；同一 leader / room 可同时存在多张未决卡，各自独立处理；
+- Leader 列表展示该 leader **全部未决卡**（标签 + 标题），不只显示最新一张；room 时间线保留全部卡片与历史；没有未决卡时回退到最新消息；
+- 目标不再有 `todos` 表 / `internal/domain/todos` / `/api/v1/todos` / `todo.updated` / `TODO_EXISTS`；注意力/待办改为消息派生视图；
+- **后端代码清理延后**，不在本轮；现有 as-built todo 逻辑在清理完成前保持原样；详见 [CR-004](../changes/CR-004-cards-as-messages.md)、[ADR-0013](../stage2/decisions/ADR-0013-cards-as-messages.md)。
+
 ## v1.16（2026-12-15，CR-003：SECRETARY + site / 房间模型 + 会议重做 + 知识重规划）
 
 - 新增全局唯一角色 **SECRETARY**（boss 幕僚长）：onboarding 改为 **8 步**，第 06 步必选创建秘书（01–04 介绍、05 节点、06 秘书、07 可选 leader、08 可选项目）；Settings → Secretary；Leader 列表顶部固定「秘书」tab → boss room；不可删除、无第二个、非自动创建；可停启 / 重启 / 重置会话；

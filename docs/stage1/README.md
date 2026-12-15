@@ -1,13 +1,14 @@
-> 2026-12-15 CR-003：SECRETARY（全局秘书）纳入 v1（M7）；本目录因 CR-003 **重新打开**，版本 **v1.16**（待验收）。
+> 2026-12-15 CR-004：卡片即消息、todos domain/表删除（方向已定，后端清理延后）；本目录版本 **v1.17**。
+> 2026-12-15 CR-003：SECRETARY（全局秘书）纳入 v1（M7）；本目录因 CR-003 **重新打开**。
 > 2026-12-15 CR-002：容器/镜像/exec 能力移出 v1，转 Stage Extra；本目录不再要求该能力。
 
-# Agent Groups 产品定义（v1.16）
+# Agent Groups 产品定义（v1.17）
 
-- 状态：**v1.16 已重新打开（CR-003 Secretary，2026-12-15，待验收）**；v1.15 基线：异地部署 / 多执行节点（2026-12-14，待验收）、容器能力已移出 v1、agent id=slug + 展示名、Skills v2 已实现
+- 状态：**v1.17（CR-004 卡片即消息；CR-003 Secretary 重新打开，2026-12-15）**；v1.15 基线：异地部署 / 多执行节点（2026-12-14，待验收）、容器能力已移出 v1、agent id=slug + 展示名、Skills v2 已实现
 - 日期：2026-12-15
 - 说明：本目录只描述**产品行为**（形态、交互、体验、文案、状态），不写版本范围、里程碑与技术实现。
-  - 版本范围 / 推进节奏：见 [`ROADMAP.md`](../../ROADMAP.md)（v1 收口顺序：M6 分布式执行 → **M7 SECRETARY** → Stage 5）
-  - 变更：见 [`../changes/CR-003-secretary-role.md`](../changes/CR-003-secretary-role.md)（本轮 Stage1 重开的 canonical 输入）
+  - 版本范围 / 推进节奏：见 [`ROADMAP.md`](../../ROADMAP.md)（v1 收口顺序：M6 分布式执行 → **M7 SECRETARY** → Stage 5；CR-004 后端清理延后）
+  - 变更：见 [`../changes/CR-004-cards-as-messages.md`](../changes/CR-004-cards-as-messages.md)、[`../changes/CR-003-secretary-role.md`](../changes/CR-003-secretary-role.md)
   - MVP 结论与资产：见 [`mvp/docs/mvp-final/`](../../mvp/docs/mvp-final/README.md)
 
 ## 文档索引
@@ -15,7 +16,7 @@
 | 文档 | 内容 |
 |---|---|
 | [00-product-vision.md](00-product-vision.md) | 产品愿景、原则、不是什么 |
-| [01-users-and-jobs.md](01-users-and-jobs.md) | 用户、场景、待办型工作方式 |
+| [01-users-and-jobs.md](01-users-and-jobs.md) | 用户、场景、注意力/未决卡工作方式 |
 | [02-product-form.md](02-product-form.md) | 开源自托管、单二进制、多端、部署形态 |
 | [03-install-and-runtime.md](03-install-and-runtime.md) | 安装、启动、agent runtime 接入、8 步引导 |
 | [04-access-and-token.md](04-access-and-token.md) | token 访问、复制/刷新、安全边界、secretary 身份 |

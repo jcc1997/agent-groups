@@ -9,8 +9,8 @@
 
 boss 在 Leader 房间里快速处理一次越界/风险操作；审批不是独立页面；审批结果不产生新房间。
 
-- 审批由 leader 发起，进入 **boss 的待办**（leader 列表 `审批` 标签）；
-- secretary 是 Leader 房间正式成员，可读该审批卡，并可按 boss 明确指令**代表 boss** 处理（能力与 boss 同级；审计 actor=secretary / delegatedBy=boss）；secretary 不是默认审批人、不持有审批待办记录（记录在 boss 待办）；
+- 审批由 leader 发起，是 Leader 房间时间线中的**特殊消息卡片**；leader 列表展示该 leader 的全部未决卡（含 `审批` 标签）；
+- secretary 是 Leader 房间正式成员，可读该审批卡，并可按 boss 明确指令**代表 boss** 处理（能力与 boss 同级；审计 actor=secretary / delegatedBy=boss）；secretary 不是默认审批人、不拥有审批卡（卡片属于 leader 房间消息）；
 - 审批与「会议请求」是两种不同消息卡：审批卡有 `同意` / `拒绝`，不动 room/site；meeting request 卡见 [meetings.md](meetings.md)。
 
 ## 2. 入口
@@ -57,7 +57,7 @@ Leader 房间（成员：你 · Secretary · leader）
 
 ### 5.1 入口 / 退出
 
-- **进入**：点 leader 行（`审批` 标签）/ 待办 → 打开该 leader 的 Leader 房间并定位审批卡（滚动可见）；深链 `#/leaders/<leaderId>/direct`；通知点击；
+- **进入**：点 leader 行（`审批` 标签）/ 通知 → 打开该 leader 的 Leader 房间并定位审批卡（滚动可见）；深链 `#/leaders/<leaderId>/direct`；
 - **退出**：处理完不跳转，留在 Leader 房间继续聊天；可切 leader / 顶部导航 / 手机返回；
 - 打开/查看/处理审批**不改变 site**，也不新建房间；只有在该 Leader 房间发送聊天消息才触发 boss site → 该 leader room 与 leader 强制召回。
 
@@ -118,7 +118,7 @@ Leader 房间（成员：你 · Secretary · leader）
 ### 5.9 角色差异
 
 - **boss**：审批卡的默认裁决人；可同意/拒绝；可要求补充。
-- **secretary**：Leader 房间成员，可读卡、可发言追问、可按 boss 明确指令代表 boss 处理（写操作审计 actor=secretary、delegatedBy=boss、来源 room/message）；不持有审批待办、不默认处理；UI 不新增「秘书审批」独立按钮；处理结果显示处理人。
+- **secretary**：Leader 房间成员，可读卡、可发言追问、可按 boss 明确指令代表 boss 处理（写操作审计 actor=secretary、delegatedBy=boss、来源 room/message）；不拥有/不代持审批卡、不默认处理；UI 不新增「秘书审批」独立按钮；处理结果显示处理人。
 - **leader**：发起审批、等待结果、可补充说明；不能自行批准/拒绝。
 - **niuma**：不在此房，不可见/不可处理。
 
@@ -144,6 +144,6 @@ Leader 房间（成员：你 · Secretary · leader）
 
 - 审批卡在 Leader 房间时间线中，不占独立页面/房间；风险信息必须出现。
 - 同意/拒绝按原流程二次确认/原因；结果回写 leader、不产生新房间；结果可追溯（处理人/时间/原因）。
-- secretary 为 Leader 房间正式成员，可读、可发言；可按 boss 指令代表处理，卡片显示 `Secretary · 代表 boss`；不默认处理、不持有待办。
+- secretary 为 Leader 房间正式成员，可读、可发言；可按 boss 指令代表处理，卡片显示 `Secretary · 代表 boss`；不默认处理、不拥有/不代持卡片。
 - 查看/处理审批不切 site，不召回 leader；只有房间发消息才触发 site 切换/召回。
 - 处理失败可重试，不产生错误状态；并发处理有只读兜底；手机与桌面一致。

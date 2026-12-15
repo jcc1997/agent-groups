@@ -48,7 +48,7 @@
 - boss 选「暂不开」→ 请求变「已暂缓」；不创建 room、不切 site、不跳转；leader 可再发起；
 - 创建会议失败 → 不自动入场、不跳转，请求保留可重试；
 - 会议中 leader 无响应 → 头部显示状态，不阻塞会议；
-- 结论不一致 → 纪要列未决项，转下一次待办 / 审批；
+- 结论不一致 → 纪要列未决项，转下一次会议 / 审批卡；
 - 会议超时 → boss 可随时结束；
 - 会议 `@` 只可由 boss / secretary 触发；非会议成员不能被拉入会议。
 
@@ -60,13 +60,13 @@
 4. boss 同意 / 拒绝（可附理由）；
 5. leader 收到结果继续或放弃。
 
-- 审批进入 boss 的待办；**secretary 可代表 boss 处理**（审计 actor=secretary、delegatedBy=boss），不另建 secretary 待办；
+- 审批是 Leader 房间里的卡片消息；**secretary 可代表 boss 处理**（审计 actor=secretary、delegatedBy=boss），不另建 secretary 卡片；
 - 审批不是房间，是 Leader 房间时间线里的消息卡。
 
 ## 5. 验收（房间）
 
 1. leader 自验后提交验收，验收房间出现在该 leader 的「验收」tab；
-2. 验收房间成员：boss + 该 leader + secretary（secretary 可读可发言，无验收待办、不是默认裁决人）；niuma 不可；
+2. 验收房间成员：boss + 该 leader + secretary（secretary 可读可发言，无验收卡、不是默认裁决人）；niuma 不可；
 3. boss 打开验收房间（打开不切 site）：
    - 时间线首条 leader 消息即验收卡：做了什么、怎么验证、证据、已知限制；
    - 其余是聊天消息 + 输入框，boss 可追问，leader 回答；
@@ -94,7 +94,7 @@
 
 1. boss 离开期间，agent 继续工作；
 2. 需要 boss 的事出现在 leader 列表（会议请求 / 审批 / 验收）与全局会议列表（待确认 / 进行中）；
-3. **secretary 在 boss room 汇总与汇报** → boss 回来先看 Leader 列表顶部秘书 tab 的未读，再看待办 leader；
+3. **secretary 在 boss room 汇总与汇报** → boss 回来先看 Leader 列表顶部秘书 tab 的未读，再看有未决卡的 leader；
 4. 处理完会议 / 验收后按规则回到原 site（见 27）；处理完审批后列表标记消失；
 5. 秘书 tab 未读点 / boss room 未读在读过后清除。
 
@@ -114,14 +114,13 @@
 3. token 已刷新 / 失效 → 访问页提示使用新链接；
 4. 设置页可复制链接或刷新 token。
 
-## 10. 房间与待办规则
+## 10. 房间与卡片规则
 
-- 每个 leader 最多一条待处理待办（会议请求 / 审批 / 验收）；
-- 审批是 Leader 房间里的卡片，不占房间；
-- 会议是全局 room：不挂在 leader 页；会议 request 仍是 leader 的待办，出现在全局会议列表「待你确认」；
+- 卡片只是特殊消息，不是独立 todo；同一 leader / room 可同时有多张未决卡，全部展示；
+- 会议请求 / 审批 / 验收请求 / 知会都是 Leader 房间时间线里的卡片消息；
+- 会议是全局 room：不挂在 leader 页；meeting request 出现在全局会议列表「待你确认」；
 - 验收是 per-leader room：出现在该 leader 的「验收」tab；
-- 知会不进入待办，只在 Leader 房间；
-- 只有知会、没有待办的 leader 也出现在 leader 列表；
+- 只有知会、没有未决卡的 leader 也出现在 leader 列表；
 - boss room 常驻（Leader 列表顶部秘书 tab）；leader room / office room 常驻；
 - 会议关闭后只读保留在会议列表；验收结束后房间关闭，回到 Leader 房间；
 - 只有 boss / secretary 可以 close 会议；leader 不能 close。

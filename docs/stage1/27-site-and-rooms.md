@@ -24,7 +24,7 @@
 | **leader room**（UI tab 名「Leader 房间」，旧称直聊） | boss + leader + secretary | boss 与 leader 的一对一沟通；审批 / 知会卡片在时间线里；**替代原 direct room（原只有 boss + leader）** | 创建 leader 时建立；新建 leader room 自动包含 secretary；永不关闭 | Leader 列表点击 leader → 「Leader 房间」tab |
 | **office room** | leader + 其 niuma | leader 与 niuma 的办公室；niuma 默认 site | leader 创建时保证存在；**必须先有 office room 才能创建 niuma**；永不关闭 | 原型阶段定（不占 leader 页的会议 tab） |
 | **meeting room** | 会议成员：v1 固定含 boss + secretary，加被邀请 leader（可多 leader），需要时可含 niuma | 多 leader 会议；讨论 + 关联需求时的需求白板；纪要与历史 | boss 确认 meeting request 后创建；只有 boss / secretary（按 boss 指令）可 close；关闭后只读保留 | 全局「会议」导航 → 会议列表 → 点击进入；`#/meetings/<meetingId>` |
-| **acceptance room** | boss + 该 leader + secretary（secretary 可读可发言，无验收待办、不是默认裁决人）；niuma 不可 | 单 leader 验收：验收卡 + 追问 + 通过 / 打回 | 沿用现有验收流程：leader 提交验收时建立；boss 裁决（通过 / 打回）后关闭 | Leader 列表该 leader → 「验收」tab（验收进行中时显示） |
+| **acceptance room** | boss + 该 leader + secretary（secretary 可读可发言，无验收卡、不是默认裁决人）；niuma 不可 | 单 leader 验收：验收卡 + 追问 + 通过 / 打回 | 沿用现有验收流程：leader 提交验收时建立；boss 裁决（通过 / 打回）后关闭 | Leader 列表该 leader → 「验收」tab（验收进行中时显示） |
 
 补充：
 
@@ -124,7 +124,7 @@
 - 打开验收房间不改 site；boss 或 leader 在验收房间发消息才把各自 site 切到该验收房间；secretary 跟随 boss；
 - 验收房间关闭沿用原流程：boss 通过 / 打回后房间关闭；此时仍在该验收房间的 boss / leader 回到该 leader 的 leader room（Leader 房间）；secretary 跟随 boss；
 - 验收房间关闭后不可再进入（深链回落到该 leader 的 Leader 房间）；不保留为全局列表；
-- 验收裁决与关闭条件不变（leader 提交、boss 裁决）；secretary 不持有验收待办、不是默认裁决人，可读可发言。
+- 验收裁决与关闭条件不变（leader 提交、boss 裁决）；secretary 不拥有/不代持验收卡、不是默认裁决人，可读可发言。
 
 ## 6. UI：site 展示
 

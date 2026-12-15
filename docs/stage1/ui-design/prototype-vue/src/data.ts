@@ -25,6 +25,14 @@ export const leaders: Leader[] = [
           participantIds: ['l1', 'l2'], status: 'pending',
         },
       },
+      {
+        id: 'm-req-2', from: 'leader', name: '林 leader', text: '另外，拉取上周对账原始数据需要一次临时只读权限。', at: '09:35',
+        card: {
+          kind: 'approval', id: 'a2', title: '临时只读访问对账导出目录',
+          why: '需要对账原始数据落在工作区之外，只能申请一次只读访问。',
+          risk: '低：只读，执行完立即撤销。', status: 'pending',
+        },
+      },
     ],
   },
   {

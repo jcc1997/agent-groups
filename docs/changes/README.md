@@ -16,3 +16,5 @@
 4. Stage 3 补技术设计（D8）并更新 D1–D7；
 5. Stage 4 加里程碑/实现/测试/review；
 6. 完成后更新 ROADMAP 和 as-built。
+
+- [CR-004](CR-004-cards-as-messages.md)：卡片即消息，移除 todos domain；方向已确认，后端清理延后。

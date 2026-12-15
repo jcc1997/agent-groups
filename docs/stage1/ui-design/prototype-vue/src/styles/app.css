@@ -1723,3 +1723,7 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 }
 .leader-latest .tag { flex: 0 0 auto; }
 .leader-latest .leader-desc { flex: 1 1 auto; min-width: 0; }
+.leader-cards { display: grid; gap: var(--space-0-5); min-width: 0; }
+.leader-card-line { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; }
+.leader-card-line .tag { flex: 0 0 auto; }
+.leader-card-line .leader-desc { flex: 1 1 auto; min-width: 0; }

@@ -20,6 +20,7 @@
 | [ADR-0010](ADR-0010-data-directory-backup-migration.md) | 数据目录/版本管理 | 不做备份；整个数据目录自动 git commit（无 remote）；无手动 backup | 已定（自动 git，2026-12-07） |
 | [ADR-0011](ADR-0011-hub-node-execution.md) | Hub/Node 分布式执行与放置 | Hub 控制面 + ag-node 执行面；WSS；session 原生；不做 run 调度 | 已定，S4/S5 证据通过（2026-12-15） |
 | [ADR-0012](ADR-0012-secretary-site-presence.md) | CR-003：全局 SECRETARY、site/currentRoom 在场模型、room kinds 与全局会议、自由文档记忆 | 全局唯一 `role=secretary`；site=currentRoomId 仅决定实时投递；boss/leader/office/meeting/acceptance 五类 room；membership 决定读写；会议 request→confirm→close；删除 `boss_memories`，文档目录替代 DB 记忆 | **已定（设计决策，2026-12-15；设计已收敛，待进入实现（M6 后））** |
+| [ADR-0013](ADR-0013-cards-as-messages.md) | CR-004：卡片是消息还是独立 todo 实体 | 卡片即特殊消息；删除 todos domain/table；多未决卡并存、全部展示；待办为派生视图 | **已定（2026-12-15；后端清理延后）** |
 
 > 2026-12-04：ADR 收敛到评审版；0009 已定（首版不做成本）。
 > 2026-12-07：**ADR-0001–0010 全部已定**（boss 确认）。S1/S2 spike 证据见 `docs/stage2/spikes/`；Stage 2 出口条件满足。

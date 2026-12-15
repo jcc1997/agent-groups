@@ -24,6 +24,7 @@ const latestText = computed(() => props.secretary.messages[props.secretary.messa
       :node-id="props.secretary.nodeId"
       :presence="presence"
       :latest-text="latestText"
+      :open-cards="[]"
       :unread="props.unread"
       :active="props.active"
       :on-click="props.onClick"

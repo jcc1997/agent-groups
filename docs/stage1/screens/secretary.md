@@ -35,7 +35,7 @@
 - 位置：**Leader 页左侧列表最顶部、所有 leader 之前**，与 leader 列表同容器但固定置顶；桌面与手机一致。
 - 它**不是 leader row**：
   - 不参与 leader 排序、不占 leader 计数（`Leaders 04` 只数 leader）、不出现在 leader 搜索/筛选结果里；
-  - 不显示 leader 的「审批/验收」待办标签，没有 leader 草稿/leader 配置入口；
+  - 不显示 leader 的「审批/验收」未决卡标签，没有 leader 草稿/leader 配置入口；
   - 永远置顶，即使本次只有 1 个 leader 或 0 个 leader。
 - 行内容（沿用原型 `SecretaryRow`）：
 

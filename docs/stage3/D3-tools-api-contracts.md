@@ -347,7 +347,9 @@ MVP agent 工具 48 个（`mvp/hub/tools.ts` 50 个 case − `echo` − `approva
 
 **超时**：不做平台超时/自动通过（Stage 1：boss 长时间不裁决不自动通过，卡片保持待办）；`data` 里可带 `expiresAt` 供 UI 展示，仅提示、不改变状态。
 
-**待办规则**（Stage 1 `09-agent-behavior.md` §3）：
+> **CR-004 target（2026-12-15，设计；后端清理延后）**：todos domain/表将删除；卡片即特殊消息，多张未决卡可并存，Leader 列表全部展示；以下 `TODO_EXISTS` / 一人一条规则是 as-built，不是目标。
+
+**待办规则（as-built）**（Stage 1 `09-agent-behavior.md` §3）：
 
 - 每个 leader 同时**最多一条待办**；`approval_request` / `acceptance_submit` / `meeting_request` 产生待办；
 - 已有 pending 待办时再产生 → `TODO_EXISTS`（提示等当前待办处理完）；
@@ -416,7 +418,7 @@ note: 回复必须用 room_say；知会/审批卡也用 room_say；无需回复�
 | POST | `/api/v1/rooms/{id}/messages` | boss 发言：`{kind:"text"|"decision", text?, data?, threadRootId?, clientRequestId?}` |
 | POST | `/api/v1/rooms/{id}/close` | 关闭会议/验收房间（boss 可结束） |
 | GET | `/api/v1/events` | SSE 全局事件流（带 Last-Event-ID 恢复） |
-| GET | `/api/v1/todos` | boss 待办列表（会议/审批/验收；投影自卡片消息） |
+| GET | `/api/v1/todos` | boss 待办列表（**as-built；CR-004 target 删除，改从卡片派生**） |
 | GET | `/api/v1/settings` / PATCH | 设置读写 |
 | POST | `/api/v1/token/rotate` | 刷新 token（旧 token 立即失效） |
 
@@ -434,7 +436,7 @@ id: 1024
 data: {"type":"message.created","ts":"...","data":{"roomId":"room_x","message":{...}}}
 ```
 
-事件类型（v1）：`message.created`、`room.updated`、`room.closed`、`agent.status`、`todo.created`、`todo.updated`、`delivery.failed`、`system.notice`。
+事件类型（v1）：`message.created`、`room.updated`、`room.closed`、`agent.status`、`todo.created`、`todo.updated`（**todo.* as-built；CR-004 target 删除**）、`delivery.failed`、`system.notice`。
 
 - 恢复：客户端带 `Last-Event-ID`（或 `?after=`），服务端补发；
 - 心跳：每 15s `: ping`；
@@ -452,7 +454,7 @@ data: {"type":"message.created","ts":"...","data":{"roomId":"room_x","message":{
 | `CONFLICT` | 409 | 状态冲突（重复裁决等） |
 | `ROOM_CLOSED` | 409 | 房间已关闭 |
 | `NOT_CAUGHT_UP` | 409 | 未追平房间/线程，禁止发言 |
-| `TODO_EXISTS` | 409 | 该 leader 已有 pending 待办 |
+| `TODO_EXISTS` | 409 | **as-built；CR-004 target 删除**（该 leader 已有 pending 待办） |
 | `ASYNC_BUSY` | 429 | async 工具并发超限 |
 | `RATE_LIMITED` | 429 | 工具/接口限流 |
 | `TOOL_FAILED` | 200/500 | 工具执行失败（tool 结果内 error） |
@@ -481,7 +483,7 @@ data: {"type":"message.created","ts":"...","data":{"roomId":"room_x","message":{
 | `tool.maxInlineLines` | 100 | 单次工具内联行数上限（与 bytes 先到者为准） |
 | `room.sayBatchLimit` | 10 | `room_say` 单次最多消息条数 |
 | `room.maxTextBytes` | 16384 | 单条消息正文上限 |
-| `todo.maxPendingPerLeader` | 1 | 待办互斥（Stage 1 规则） |
+| `todo.maxPendingPerLeader` | 1 | **as-built；CR-004 target 删除该限制/配置** |
 | `container.buildConcurrency` | 1 | 每 agent 并发镜像构建上限 |
 | `container.execConcurrency` | 2 | 每 agent 并发容器 exec 上限 |
 | `image.buildTimeoutMs` | 1800000 | 镜像构建超时 |
@@ -520,7 +522,7 @@ data: {"type":"message.created","ts":"...","data":{"roomId":"room_x","message":{
 4. **async 轮询成本**：方案 A（各回各家）需要 agent 自己用 `image_list`/`container_logs` 轮询；提示词给策略（先做别的、过一会儿查），并给最小轮询间隔建议。
 5. **审批社交化**：平台不强制 fail-closed；风险是 agent 在 pending 时继续危险操作。约束靠提示词 + 工作区权限 + runtime 沙箱；Stage 4 用弱模型验证 agent 是否遵守"先发卡再等裁决"。
 6. **卡片类型可能被绕过**：agent 可能用 `text` 代替 `notice/approval_request`（不进待办）；平台无法识别意图，只能靠提示词 + 审计。接受此风险。
-7. **待办互斥**：Stage 1 规定一 leader 一条待办；长等待时 agent 可能被卡住，`TODO_EXISTS` 的提示要给出可操作建议（等裁决/先做别的）。
+7. **待办互斥（as-built）**：Stage 1 旧规则一 leader 一条待办；CR-004 target 取消该规则，多张未决卡并存，`TODO_EXISTS` 随 todos 清理删除。
 8. **DSH 的 HTTP MCP 支持**：需 Stage 4 验证；不支持时加 DSH 专用 stdio→HTTP bridge。
 9. **sync 工具 30s 超时**：`container_create/start` 等 docker 操作在慢机器可能超时（retryable）；`kb_index`（10k≈372ms）需在 Stage 4 压测。
 10. **tmp 目录清理与 `.git/info/exclude` 副作用**：平台会改 workspace 的本地 exclude（不产生提交）；workspace 非 git 仓库时跳过并日志提示。

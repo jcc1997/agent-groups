@@ -63,7 +63,33 @@ export function leaderSummary(leader: Leader): string {
   return latest.text || (latest.card?.kind === 'approval' ? latest.card.title : latest.card?.kind === 'notice' ? latest.card.text : '')
 }
 
-/** The last line shown in the leader list: latest chat message, truncated by CSS. */
+export interface LeaderOpenCard {
+  id: string
+  label: string
+  text: string
+}
+
+/** All unresolved special-message cards in the leader's room, newest first. */
+export function leaderOpenCards(leader: Leader): LeaderOpenCard[] {
+  const cards: LeaderOpenCard[] = []
+  for (const message of leader.messages) {
+    if (message.card?.kind === 'meeting_request' && message.card.status === 'pending') {
+      cards.push({ id: message.card.id, label: '会议请求', text: message.card.title })
+    }
+    if (message.card?.kind === 'approval' && message.card.status === 'pending') {
+      cards.push({ id: message.card.id, label: '审批', text: message.card.title })
+    }
+  }
+  if (leader.pending?.type === 'acceptance') {
+    cards.push({ id: `acceptance-${leader.id}`, label: '验收请求', text: leader.pending.title })
+  }
+  if (leader.pending?.type === 'meeting' && !cards.some((card) => card.label === '会议请求')) {
+    cards.push({ id: `meeting-${leader.id}`, label: '会议请求', text: leader.pending.title })
+  }
+  return cards.reverse()
+}
+
+/** The last line shown when no card needs attention. */
 export function leaderLastMessage(leader: Leader): string {
   const latest = leader.messages[leader.messages.length - 1]
   if (!latest) return leader.pending?.summary || '还没有消息'

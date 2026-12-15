@@ -24,6 +24,8 @@
 
 **CR-003 重新打开范围**：角色（全局 secretary）、room kinds（boss/leader/office/meeting/acceptance）、site/currentRoom、大会（多 leader 全局会议）、记忆（自由文档，删除 `boss_memories`）、审计（delegatedBy）、onboarding 8 步与 UI；对应 [ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md)、D1/D2/D3/D4/D5/D6/D7/D8 增量与 [M7](M7-secretary.md)。M6 范围不变，只做分布式执行；M7 在其后。
 
+**CR-004（2026-12-15）**：卡片即消息、todos domain/表删除；方向已定，**后端清理延后，不排入 M6/M7**；见 [CR-004](../changes/CR-004-cards-as-messages.md) / [ADR-0013](../stage2/decisions/ADR-0013-cards-as-messages.md)。
+
 里程碑记录：
 
 - [M0-engineering-foundation.md](M0-engineering-foundation.md)

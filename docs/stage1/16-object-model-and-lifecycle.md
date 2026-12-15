@@ -99,7 +99,7 @@ closed --boss 重开--> open（明确确认，保留历史验收）
 | **leader room**（UI「Leader 房间」，旧称直聊） | boss + leader + secretary | boss ↔ leader 一对一沟通；审批 / 知会 / meeting request 卡片 | 创建 leader 时（自动含 secretary） | 不关闭 | 永远保留 |
 | **office room** | leader + 其 niuma | leader 与 niuma 的办公室；niuma 默认 site | leader 创建时保证存在；**创建 niuma 前必须已有** | 不关闭 | 永远保留 |
 | **meeting room** | 会议成员：v1 固定含 boss + secretary + 被邀请 leader（可多 leader），按需 niuma | 多 leader 会议讨论 + 关联需求时的需求白板；纪要 | boss 确认 meeting request 后 | 只有 boss / secretary（按 boss 指令）可 close | 关闭后只读保留在全局会议列表 |
-| **acceptance room** | boss + 该 leader + secretary（secretary 可读可发言、无验收待办、不是默认裁决人）；niuma 不可 | 单 leader 验收：验收卡 + 追问 + 通过 / 打回 | leader 提交验收时 | boss 通过 / 打回后关闭 | 关闭后不可再进入；沿用原流程回该 leader 的 Leader 房间 |
+| **acceptance room** | boss + 该 leader + secretary（secretary 可读可发言、无验收卡、不是默认裁决人）；niuma 不可 | 单 leader 验收：验收卡 + 追问 + 通过 / 打回 | leader 提交验收时 | boss 通过 / 打回后关闭 | 关闭后不可再进入；沿用原流程回该 leader 的 Leader 房间 |
 
 - 旧 `direct` 房间被 **leader room** 取代（成员从 boss + leader 变为 boss + leader + secretary）；旧 `work` 命名统一为 **office room**。
 - **meeting room 不再属于单一 leader**：有 `creator`、`participants`（可多 leader）、`agenda`、可选 `minutes` / `decisions` / `unresolved`；不再用 `leader_id` 作为归属。
@@ -209,7 +209,7 @@ boss room / leader room / office room: 创建即永久 open
 
 **SECRETARY 专属规则**
 
-- `role=secretary`；全局唯一一个实例；不是 leader、不是 niuma；没有自己的 niuma；无 leader 待办 / 验收待办；
+- `role=secretary`；全局唯一一个实例；不是 leader、不是 niuma；没有自己的 niuma；无自己的 leader 卡片 / 验收卡；
 - 能力面与 boss 同级（不额外裁剪）；读 / 写受 room membership 约束；
 - 不能删除；无“创建第二个”入口；onboarding 必须创建、不是自动创建；
 - Settings → Secretary 管理 runtime / model / provider / system prompt / skills（默认 `secretary-duty`）/ 状态与启停 / 重置会话 / site / 执行节点；
@@ -295,7 +295,7 @@ boss room / leader room / office room: 创建即永久 open
 | Agent 配置（leader） | ✓ | ✓（代表 boss） | — | — | — |
 | Agent 配置（secretary） | Settings → Secretary | — | — | — | — |
 | 创建 / close meeting | 确认 request / close | 发起（boss 指示）/ close（boss 指令） | 发起 request | — | — |
-| 验收提交 / 裁决 | 裁决 | 可读可发言（无待办、非默认裁决人） | 提交 | — | — |
+| 验收提交 / 裁决 | 裁决 | 可读可发言（无验收卡、非默认裁决人） | 提交 | — | — |
 | Room 成员读写 | 按 membership | 按 membership（所在 / 被加入的 room） | 按 membership | 按 membership | — |
 | Whiteboard 页管理 | 切页 | 同 boss（代表 boss） | ✓ | ✓ | — |
 | Whiteboard 文本编辑 | 简单文本 | 同 boss | ✓ | ✓ | — |
@@ -326,6 +326,6 @@ boss room / leader room / office room: 创建即永久 open
 3. Agent 替换是否支持跨 runtime（当前：允许，新 leader 重新接管）。
 4. ~~Task 是否需要在 boss UI 有只读进展视图~~：已确认需要，boss 可只读查看任务列表。
 5. 通知模块不进入 1.0；未读只从消息派生（浏览器通知沿用 v1.7）。
-6. 验收房间中 secretary 的职责深度：已定成员、可读可发言，无验收待办、不是默认裁决人；是否进一步承担例行整理由 workflow / skill 决定。
+6. 验收房间中 secretary 的职责深度：已定成员、可读可发言，无验收卡、不是默认裁决人；是否进一步承担例行整理由 workflow / skill 决定。
 7. 需求白板迁到项目下的路径与迁移时间：实现阶段（保持 markdown 页）。
 8. `memory_capture` 等旧工具的最终替换形态（D3 落）。

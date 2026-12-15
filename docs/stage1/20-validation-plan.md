@@ -143,7 +143,7 @@
 ### V-SEC-7 验收房间
 
 - 操作：leader 提交验收 → 打开验收房 → secretary 发言 / 读取 → boss 通过 / 打回 → 检查 site 与回退；niuma 尝试进入；
-- 预期：验收房成员为 boss + 该 leader + secretary；secretary 可读可发言、无验收待办、不是默认裁决人；niuma 不可；打开不切 site，发消息才切；关闭 / 回退沿用原流程回该 leader 的 Leader 房间；深链回落后不可再进入；
+- 预期：验收房成员为 boss + 该 leader + secretary；secretary 可读可发言、无验收卡、不是默认裁决人；niuma 不可；打开不切 site，发消息才切；关闭 / 回退沿用原流程回该 leader 的 Leader 房间；深链回落后不可再进入；
 - 证据：验收房成员 / site 截图 + 关闭后回退截图。
 
 ### V-SEC-8 知识 / 记忆三层

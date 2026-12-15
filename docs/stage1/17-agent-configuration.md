@@ -14,7 +14,7 @@ agent 行为由 4 层提示词 + 固定硬规则组成：
 | 2. 角色通用职责 | `role_leader` / `role_niuma` / `role_secretary` 各自的通用职责与边界 | 全局设置中可编辑 |
 | 3. Agent 专属 prompt | 该 agent 的偏好、汇报方式、额外职责 | leader / secretary 由 boss；niuma 由 leader 创建时填写 |
 | 4. Skills | 共享仓库中该 agent 已选且启用的条目 | boss / leader 按仓库规则 |
-| 固定硬规则 | room_say / no_reply / 审批 / 一次一个 boss 待办 / 身份与审计等 | 代码固定，不可改 |
+| 固定硬规则 | room_say / no_reply / 审批 / 卡片消息 / 身份与审计等 | 代码固定，不可改 |
 
 ### 1.1 删除角色模板层
 
@@ -114,7 +114,7 @@ agent 行为由 4 层提示词 + 固定硬规则组成：
 - 规则面（删除 leader 只在明确指令时、会议纪要、关会须 boss 指令、汇报规范等）由 prompt / `secretary-duty` / hard rules 承担，不由 Hub 权限系统拦截；
 - 身份 / 安全 / 数据完整性仍是硬约束：secretary 用自己的身份、不冒用 boss、审计 actor=secretary / delegatedBy=boss、消息 authorKind=secretary；
 - 平台安全边界高于 agent 配置；关闭审批不能绕过平台危险操作拦截；
-- 越界操作产生审批卡给 boss；审批仍进入 boss 待办，secretary 可代表 boss 处理；
+- 越界操作产生审批卡给 boss；审批卡留在 Leader 房间时间线，secretary 可代表 boss 处理；
 - 权限只影响该 agent；变更写审计，下一次对话生效。
 
 ## 5. runtime / 模型

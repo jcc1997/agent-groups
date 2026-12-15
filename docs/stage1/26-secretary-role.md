@@ -24,7 +24,7 @@ boss 的 leader 多了以后，不可能逐个盯、逐个记。SECRETARY 是 bo
 | 全局唯一、有独立身份 / runtime / session / 配置的 agent | 普通 leader 行或 niuma |
 | boss 的管理代理（能力同级，审计标明 delegatedBy=boss） | boss 本人（不冒用身份） |
 | leader 的对接人、会议成员、纪要作者 | leader 的上级；不直接指挥 niuma |
-| 会议参加者、可按 boss 指令 close | 验收待办的负责人或默认裁决人 |
+| 会议参加者、可按 boss 指令 close | 验收卡的负责人或默认裁决人 |
 
 ## 1.1 能力面 vs workflow 面（重要）
 
@@ -49,12 +49,12 @@ Hub 只提供**能力与底线**，不把“应该怎么做”做成硬闸门：
 | Boss room | 向 boss 汇报、收件；未读与交付以 boss room 为主 |
 | 代 boss 处理 | 在 boss 指令范围内处理审批、配置、任务等；所有写操作带 secretary 身份与 delegatedBy=boss 审计 |
 | 记忆与知识 | 写 boss 偏好（`knowledge/boss/`）；维护自己的个人目录（open items / leader briefs 等）；把会议纪要写入关联项目知识 |
-| 不承担 | 不拍板；不伪造 boss；不直接指挥 niuma；不创建自己的 niuma；不持有 leader 待办 / 验收待办；不自行关会；不无明确指令删 leader |
+| 不承担 | 不拍板；不伪造 boss；不直接指挥 niuma；不创建自己的 niuma；不拥有/不代持 leader 的卡片与验收卡；不自行关会；不无明确指令删 leader |
 
 ## 3. 身份、能力与权限
 
 - role = `secretary`；全局唯一一个实例；一等 agent：独立 agent identity、runtime、session、配置；
-- 不是 leader、不是 niuma；不进 Agents 普通列表；没有自己的 niuma、没有 leader 待办 / 验收职责；
+- 不是 leader、不是 niuma；不进 Agents 普通列表；没有自己的 niuma、没有 leader 卡片 / 验收卡；
 - 能力面与 boss 同级、几乎完全相同：agent、项目、需求、任务、房间、会议、知识库 / 白板、设置等读写 / 创建 / 删除 / 启停，以 boss 管理面为准；不额外做 per-tool 权限裁剪；
 - **读 / 写仍受 room membership 约束**：secretary 能看到 / 发言的是它所在 / 被加入的 room（boss room、全部 leader room、它参加的 meeting room、它作为成员的 acceptance room），不是“boss 能看的全部 room”的全局读取权；读 / 写不改变 site；
 - **身份独立**：secretary 使用自己的身份行动，不持有、不冒用 boss token；消息 authorKind = secretary，不能伪装成 boss；
@@ -99,7 +99,7 @@ Hub 只提供**能力与底线**，不把“应该怎么做”做成硬闸门：
 - 不能删除；“重置会话”只开新 session，不清个人长期知识 / 项目知识；
 - 显式 stopped 不会因收到消息自动启动；
 - 不拥有自己的 workspace 代码权限（沿用执行节点 / Nodes 的通用 agent 配置）；
-- 审批由 leader 发起的流程仍进入 boss 的待办；secretary 可代表 boss 处理，不另建 secretary 的待办。
+- 审批是 leader 房间里的卡片消息；secretary 可代表 boss 处理，不另建 secretary 卡片。
 
 ### 4.4 Settings → Secretary
 

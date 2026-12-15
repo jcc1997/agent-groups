@@ -21,6 +21,7 @@
 ### 你在哪
 
 - **2026-12-15 CR-003 SECRETARY 已收敛（A–G 关闭），且纳入 v1**：重新打开 Stage 1–4，调整需求/交互/技术设计并重建原型；实施序 **M6 → M7 SECRETARY → Stage 5**；详见 [CR-003](docs/changes/CR-003-secretary-role.md)。
+- **2026-12-15 CR-004 卡片即消息**：todos 表/domain 目标删除，多张未决卡全部展示；Stage1 文档与原型已更新，**后端清理延后**；详见 [CR-004](docs/changes/CR-004-cards-as-messages.md) / [ADR-0013](docs/stage2/decisions/ADR-0013-cards-as-messages.md)。
 - **Stage 1 重新打开（CR-003）**：原 v1.15 验收有效，但不再冻结；8 步 onboarding（06 必选秘书）、秘书/ site / 全局会议 / 文档记忆的需求与交互按 CR-003 修订，新原型待 boss 验收。
 - **Stage 2 重新打开（CR-003）**：原 ADR-0001–0011 已定（S4/S5 证据在 `docs/stage2/spikes/`）；新增 ADR-0012（secretary / currentRoom=site / presence / 文档记忆），待评审。
 - **Stage 3 重新打开（CR-003）**：D1–D8 按 CR-003 修订（角色/site/会议/工具/存储/测试），待 boss 评审；D8 的 Hub–Node 仍为 v1 设计。

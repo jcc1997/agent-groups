@@ -61,8 +61,8 @@
   2. **name-slug**：紧邻 name 展示只读 `slug`（如 `brave-alice`），mono 小字；
   3. **runtime & node**：`runtime · 执行节点` 一行；
   4. **status**：右侧 `idle / working / meeting`（点 + 文案）；`meeting` 表示该 leader **当前真的在开放的 meeting room 里**（`site` 以 `meeting:` 开头），不是因为存在会议请求卡；`stalled` 仍作为异常态单独提示；
-  5. **latest message & label**：最后一条消息摘要；若该消息是特殊卡，带类型标签 `会议请求` / `知会` / `验收请求` / `审批`；标签只反映消息本身，不单独维护 todo 状态；
-- 未读：头像右上角红点；标签没有装饰点；排序按「有需要 boss 处理的最新卡」优先，其次按最近消息；排序依据从消息/卡片派生，不依赖独立 todo 表；
+  5. **unresolved cards**：若存在未决卡，逐条展示全部卡（标签 `会议请求` / `审批` / `验收请求` + 标题），不只显示最新一张；没有未决卡时回退到最新消息（含 `知会` 标签）；标签只反映消息本身，不单独维护 todo 状态；
+- 未读：头像右上角红点；标签没有装饰点；排序按「有未决卡」优先，同组按最近消息；排序依据从消息/卡片派生，不依赖独立 todo 表；
 - 「会议请求」不是房间 tab；点击 leader 打开其 Leader 房间，可看到请求卡并 `确认开会 →` / `暂不开`；
 - leader 没有「会议」房间 tab、没有会议入口（会议在全局「会议」页）；
 - 桌面：点击 leader 只选中、右侧保持窄栏；点击/focus 右侧房间才展开并写入 URL（既有行为）；点击秘书 tab 直接打开老板房；
@@ -108,11 +108,12 @@
 | 状态 | 触发 | 界面 | 可用操作 |
 |---|---|---|---|
 | 无 leader | 空数据 | 秘书 tab 置顶 + 列表空态；引导创建/设置 | 创建 leader / 去设置 |
-| 有 leader 无待办 | 空闲 | 正常行（name / slug / runtime+node / idle / latest） | 打开 Leader 房间聊天 |
-| 有 meeting request | pending 请求卡 | 最新消息标签 `会议请求` + 房间内请求卡；会议页 `待你确认` | 确认开会 / 暂不开 |
-| 有待审批 | pending 审批卡 | 最新消息标签 `审批` + 房间内审批卡 | 同意 / 拒绝 |
-| 有待验收 | 验收 submitted | 最新消息标签 `验收请求` + 验收 tab 标记 | 进入验收房裁决 |
-| 仅知会 | 无待办有知会 | 最新消息标签 `知会` + 摘要提示 | 继续聊 |
+| 有 leader 无未决卡 | 空闲 | 正常行（name / slug / runtime+node / idle / 最新消息） | 打开 Leader 房间聊天 |
+| 有 meeting request | pending 请求卡 | 未决卡行 `会议请求` + 房间内请求卡；会议页 `待你确认` | 确认开会 / 暂不开 |
+| 同一 leader 多张未决卡 | 会议请求 + 审批 / 验收等并存 | 列表逐条展示全部未决卡；房间时间线保留全部卡 | 逐张处理，互不影响 |
+| 有待审批 | pending 审批卡 | 未决卡行 `审批` + 房间内审批卡 | 同意 / 拒绝 |
+| 有待验收 | 验收 submitted | 未决卡行 `验收请求` + 验收 tab 标记 | 进入验收房裁决 |
+| 仅知会 | 无未决卡、有知会 | 最新消息标签 `知会` + 摘要提示 | 继续聊 |
 | leader 忙碌 | running | `working` | 消息排队 |
 | leader 在会 | 在开放 meeting room | `meeting`（site 为 `meeting room · …`） | 去会议页查看 / 继续 Leader 房间聊天 |
 | leader 无响应 | 心跳超时 | 头部警告 + 重试提示 | 重试 |
@@ -205,7 +206,7 @@
 ### 7.9 角色差异
 
 - **boss**：本页 UI 唯一操作者；可看全部 leader + 秘书 tab；发送消息触发 leader 强制召回；@ 触发 secretary；可确认会议请求、裁决验收。
-- **secretary**：Leader 房间/验收房的正式成员；独立消息样式；可读可发言；不占 leader 行；不在 leader 列表/搜索中；不因发言改变 site；不持有验收待办、不是默认裁决人。
+- **secretary**：Leader 房间/验收房的正式成员；独立消息样式；可读可发言；不占 leader 行；不在 leader 列表/搜索中；不因发言改变 site；不拥有/不代持验收卡、不是默认裁决人。
 - **leader**：own Leader 房间成员（+ 自己验收房）；@ 不触发 secretary；不能直接开/关会议（只能发 request）；可被 boss 消息强制召回。
 - **niuma**：不在 Leader 房间 / 验收房（office 与 meeting 才有）；不可为验收房 site。
 - 非成员不可读/发；site 只影响实时投递，其他 room 进入 backlog。
@@ -222,7 +223,7 @@
 ## 8. 文案
 
 - 空：`还没有 leader。先创建一个 leader，或检查 runtime。`
-- 无待办：`这个 leader 暂时不需要你处理。`
+- 无未决卡：`这个 leader 暂时不需要你处理。`
 - 忙碌：`leader 正在处理，消息会排队。`
 - 无响应：`leader 暂时没有响应。可以重试。`
 - 房间 tab：`Leader 房间`、`验收`
@@ -245,7 +246,7 @@
 ## 10. 验收标准
 
 - 左侧列表顶部固定「秘书」tab，位于所有 leader 之前、不是 leader row、不计入 leader 数量；点击打开老板房；有未读红点；Cmd+K 仍只做搜索。
-- leader 列表不再有会议 tab/会议房间类型；leader 行可有 `会议请求` 待办标签，对应 Leader 房间里的 request 卡；确认后走全局会议 + 自动跳转。
+- leader 列表不再有会议 tab/会议房间类型；leader 行展示全部未决卡（含 `会议请求`），对应 Leader 房间里的 request 卡；确认后走全局会议 + 自动跳转。
 - Leader 房间固定成员为 boss + leader + secretary（头部显示成员）；秘书消息样式 `Secretary · 代表 boss`；@ 候选含秘书；只有 boss @ 触发秘书。
 - 打开/切换房间不切 site；在 Leader 房间发消息 → boss site 切到该 Leader 房间、leader 被强制召回、secretary 跟随；顶栏/头部/在场面板同步。
 - 验收仍是 per-leader 的房间，仅 boss/leader/secretary 可处；验收关闭回该 leader 的 Leader 房间。

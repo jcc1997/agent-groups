@@ -26,7 +26,7 @@ Leader（默认首页）
 ```
 
 - 手机底部 4 个 tab：Leader / 会议 / 项目 / 设置；
-- 没有独立的「待办」页面或「聊天」页面；没有通知中心；
+- 没有独立的「未决卡」页面或「聊天」页面；没有通知中心；
 - **Cmd+K 仍是全局搜索**，不与秘书入口冲突；
 - 秘书不使用 Cmd+K 入口，固定在 Leader 列表顶部（所有 leader 之前）。
 
@@ -37,8 +37,8 @@ Leader（默认首页）
 自上而下：
 
 1. **秘书 tab**（固定，所有 leader 之前）：打开 boss room（`#/secretary`）；有未读点；不是 leader row，不参与排序，不需要搜索；手机同样在列表顶部；
-2. 每个 leader 一行：name / name-slug / runtime & node / status（`idle / working / meeting`）/ latest message + 特殊卡标签；`meeting` 只表示真的在开放 meeting room；
-   - 有待办的 leader 在前；只有知会也显示；
+2. 每个 leader 一行：name / name-slug / runtime & node / status（`idle / working / meeting`）/ 全部未决卡（无未决卡时最新消息）；`meeting` 只表示真的在开放 meeting room；
+   - 有未决卡的 leader 在前；全部未决卡都展示；只有知会也显示；
    - 桌面：点击只选中 leader；点击 / focus 右侧房间才展开；mobile：点击进入房间详情。
 
 ### 右侧：房间
@@ -155,7 +155,7 @@ Leader（默认）
 - 多项目切换只在「项目」页内进行，顶部不设全局项目切换；
 - 知会-only leader 默认显示；
 - 手机底部 4 tab；
-- 待办不是独立页面，而是 leader 房间列表里的状态；
+- 未决卡不是独立页面，而是 leader 房间列表里由卡片消息派生的状态；
 - 会议不挂在 leader 页；全局会议导航；
 - 秘书固定在 Leader 列表顶部（非 Cmd+K）；
 - 打开 / 查看 / 搜索都不切 site，发消息才切；site 可处与切换规则见 [27-site-and-rooms.md](27-site-and-rooms.md)。

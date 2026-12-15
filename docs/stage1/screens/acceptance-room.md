@@ -17,7 +17,7 @@
 | 归属 | per-leader；不变 |
 | 成员 | **boss + 该 leader + secretary**（与 leader room 一致）；secretary 可读、可发言 |
 | 不可进入 | niuma（永远不可为验收房成员 / site）；其他 leader 不可 |
-| secretary 的职责 | 可参与讨论、按 boss 指令协助；**不持有验收待办、不是默认裁决人**；验收裁决仍由 boss 做（或按 boss 明确指令代为代表 boss 操作，审计标注 Secretary 代表 boss） |
+| secretary 的职责 | 可参与讨论、按 boss 指令协助；**不拥有/不代持验收卡、不是默认裁决人**；验收裁决仍由 boss 做（或按 boss 明确指令代为代表 boss 操作，审计标注 Secretary 代表 boss） |
 | site | 打开/查看验收房不切 site；在验收房发消息才切到该 `acceptance room`；boss / leader 可处自己的验收房；secretary 跟随 boss |
 | 无响应/不可用 | niuma 不在验收房 |
 
@@ -25,9 +25,9 @@
 
 - Leader 列表该 leader 行标记 `验收`（待裁决时）；
 - 该 leader 的 Leader 页房间 tab `验收`（有验收房时显示，可带待裁决标记）；
-- 有待裁决验收时，leader 行标 `验收`、验收 tab 带待裁决标记；点击验收 tab 或验收待办进入验收房（打开 leader 默认仍为其 Leader 房间）；
+- 有待裁决验收时，leader 行标 `验收`、验收 tab 带待裁决标记；点击验收 tab 或验收卡进入验收房（打开 leader 默认仍为其 Leader 房间）；
 - 深链 `#/leaders/<leaderId>/acceptance`；
-- 通知/待办点击 → 验收房。
+- 通知/验收卡点击 → 验收房。
 
 - 会议移出 Leader 页后，Leader 页房间 tab 为 **`Leader 房间` / `验收`**（无会议 tab）；验收不受影响。
 
@@ -87,7 +87,7 @@ Leader 页
 
 ### 7.1 入口 / 退出
 
-- **进入**：验收 tab；leader 行 `验收` 标签；通知/待办；深链 `#/leaders/<leaderId>/acceptance`；有待裁决验收时从验收 tab / 验收待办进入验收房；
+- **进入**：验收 tab；leader 行 `验收` 标签；通知/验收卡；深链 `#/leaders/<leaderId>/acceptance`；有待裁决验收时从验收 tab / 验收卡进入验收房；
 - **退出**：切 tab 回 `Leader 房间`；返回 Leader 列表；顶部导航；手机返回；
 - 打开/切换/退出验收房**不改变 site**；只有发消息、裁决关闭回退等会改变 site。
 
@@ -129,7 +129,7 @@ Leader 页
 
 - 通过/打回成功 → 验收房关闭 → **回到该 leader 的 Leader 房间**（原流程；不自动去其他页面）；`验收` tab 消失；
 - 验收关闭时仍在验收房的 boss/leader → site 回该 leader 的 Leader 房间；secretary 跟随 boss；不在验收房的不变；
-- 有待裁决验收时，验收 tab 带标记，点击验收 tab / 验收待办进入验收房；裁决后验收 tab 消失、回该 leader 的 Leader 房间；
+- 有待裁决验收时，验收 tab 带标记，点击验收 tab / 验收卡进入验收房；裁决后验收 tab 消失、回该 leader 的 Leader 房间；
 - 审批/会议请求等其他卡不在验收房处理。
 
 ### 7.7 响应式
@@ -151,7 +151,7 @@ Leader 页
 ### 7.9 角色差异
 
 - **boss**：唯一有裁决按钮的 UI 角色；可看证据、追问、通过/打回。
-- **secretary**：验收房正式成员；可读可发言（独立 `Secretary · 代表 boss` 样式）；可按 boss 指令协助/代表操作，但**不持有验收待办、不是默认裁决人**；不因发言改变 site。
+- **secretary**：验收房正式成员；可读可发言（独立 `Secretary · 代表 boss` 样式）；可按 boss 指令协助/代表操作，但**不拥有/不代持验收卡、不是默认裁决人**；不因发言改变 site。
 - **leader**：验收房成员（自己）；提交验收卡、回应追问；可处验收房；不能自己裁决。
 - **niuma**：不可进入验收房、永不处于验收房；不出现在本房成员列表。
 - 其他 leader：非成员，不可见/不可进。
@@ -176,7 +176,7 @@ Leader 页
 ## 9. 验收标准
 
 - 验收房仍是 per-leader 房间（`#/leaders/<leaderId>/acceptance`），流程与 CR 前一致：leader 提交 → boss 通过/打回 → 关闭回该 leader 的 Leader 房间。
-- 成员为 boss + leader + secretary；secretary 可在验收房读/发言且样式独立；niuma 不在验收房；secretary 不持有验收待办/不是默认裁决人。
+- 成员为 boss + leader + secretary；secretary 可在验收房读/发言且样式独立；niuma 不在验收房；secretary 不拥有/不代持验收卡/不是默认裁决人。
 - 打开验收房不切 site；在验收房发消息 → boss site 切到该 acceptance room、secretary 跟随；关闭时仍在验收房的 boss/leader 回该 leader 的 Leader 房间。
 - 通过需二次确认；打回需原因分类；证据默认折叠；错误可重试。
 - 手机与桌面功能一致。

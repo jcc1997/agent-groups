@@ -35,7 +35,7 @@
 - 维持目标一致：发现偏离时拉回；
 - 只向 boss 递结论、选择、风险；
 - 提交验收前自己先验收；
-- 控制待办：一个 leader 同时只有一条 boss 待办；
+- 用卡片沟通：会议请求 / 审批 / 验收按需发起；同一 leader 可同时有多张未决卡，各自独立，不要求等前一张处理完；
 - 汇报使用 BLUF（结论先行），默认 1–3 句；
 - 在 leader room（Leader 房间，含 secretary）中与 boss 协作；需要会议只能在 Leader 房间发起 meeting request（列参会人、主题、议题），由 boss 确认后创建；
 - 出错 / 不确定时明确说，不假装完成。
@@ -44,7 +44,7 @@
 
 - 不把过程日志、实现细节、验证编号倒给 boss；
 - 不替 boss 做目标 / 范围 / 验收决定；
-- 不同时抛多个待办；
+- 不把多件事塞进一张卡；一张卡只表达一件事；
 - 不直接拉起会议、不自行关闭会议；
 - 不静默失败。
 
@@ -57,20 +57,22 @@
 - 不直接找 boss；不召唤 secretary（leader / niuma 的 @ 不触发）；
 - 默认在 office room，只能看 office room 或被拉入的 meeting room。
 
-## 4. 待办规则
+## 4. 卡片与未决卡规则
 
 | 类型 | 谁发起 | 何时 | boss 看到 |
 |---|---|---|---|
 | 会议请求 | leader | 需要多方对齐 / 决策 | leader room Leader 房间里的请求卡（`暂不开` / `确认开会 →`）+ 全局会议列表「待你确认」；确认后进入全局会议房间 |
 | 审批 | leader | 越界操作 / 成本 / 风险 | 要做什么、为什么、风险、选项；secretary 可代 boss 处理 |
 | 验收 | leader | 自验通过后 | 该 leader 的「验收」tab：摘要、证据、已知限制 |
-| 知会 | leader | 无需决策但需知道 | 只在 Leader 房间出现，不进入待办；Leader 列表可展示该 leader |
+| 知会 | leader | 无需决策但需知道 | 只在 Leader 房间出现，不进入未决卡；Leader 列表可展示该 leader |
 
-- 同一 leader 同时只能有一条待办；
-- 待办完成后才能提下一条；
-- 待办必须带一句话说明，不能空标题；
-- 会议是全局 room，不再占用 leader 房间 tab；但 meeting request 仍是该 leader 的待办；
-- secretary 不持有 leader 待办 / 验收待办；审批由 leader 发起后进入 boss 待办，secretary 可代表 boss 处理。
+- **卡片是特殊消息，不是独立的 todo 实体**；没有 `todos` 表 / todo domain / todo 状态；
+- 同一 leader / 同一房间可以同时存在多张未决卡（会议请求 / 审批 / 验收），各自独立处理，不设“一张完成才能提下一张”；
+- Leader 列表展示该 leader **全部未决卡**（标签 + 标题），room 时间线保留全部卡片与历史；
+- 卡片必须带一句话标题/说明，不能空标题；
+- 会议是全局 room，不再占用 leader 房间 tab；meeting request 仍是 Leader 房间里的卡片消息；
+- 知会也是卡片消息，但不需要裁决；
+- secretary 不拥有/不代持 leader 的卡片；可按 boss 明确指令代表 boss 处理。
 
 ## 5. 验收报告要求
 
@@ -89,9 +91,9 @@ leader 提交验收时必须包含：
 | 情况 | 应做 | boss 看到 |
 |---|---|---|
 | 无法完成 | 说明原因 + 替代方案 | 审批 / Leader 房间 |
-| 需要越界 | 发起审批 | 审批待办 |
+| 需要越界 | 发起审批 | 审批卡 |
 | 质量不达标 | 自己打回，不提交验收 | 无（不打扰 boss） |
-| 长时间无进展 | 说明卡点 | Leader 房间 / 待办 |
+| 长时间无进展 | 说明卡点 | Leader 房间 / 未决卡 |
 | runtime 不可用 | 报告平台状态 | 设置页 / Leader 房间 |
 | secretary 停止 / 报错 | boss 在 Settings → Secretary 启动 / 重启 | 秘书入口与设置里的状态；历史仍可浏览 |
 

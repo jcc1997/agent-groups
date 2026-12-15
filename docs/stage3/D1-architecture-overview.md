@@ -81,7 +81,7 @@ agent-group/                    # 当前仓库根目录（不另起仓库、不�
 
 **delivery**：管按 **site/currentRoomId** 的实时投递、投递窗口、通知队列。每个 agent 同一时刻只有一个 site；**只把 site 房间的消息/唤醒实时投递，其他 room 进入 backlog**（成员仍可 `room_read`/`room_say`，读不切 site）；未追平不投递；notice 不占房间 seq/水位、不算未读，pending 通知合并成一条系统推送（会议中攒着，空闲/离开会议时 flush）。as-built `subscriptions`（activeRoom 指针）在 M7 目标中退役，由 `agent_sites` 取代。
 
-**todos**：管待办、会议、验收。每个 leader 同时最多一条待办；验收通过/打回必须带结论；审批卡是 rooms 的消息，本领域只维护待办状态。**会议**：leader 只能 `meeting_request`（在 leader room 出卡片 + 待办），boss/secretary 确认后建 meeting room（多 leader、可选 niuma、v1 必有 boss+secretary）；只有 boss/secretary 可 `meeting_close`；关会按 `preMeetingSiteId` 回位；纪要/结论是 prompt/skill workflow，**不是 close 硬闸门**；没有一次性总结 LLM/服务。
+**todos**：as-built 管待办、会议、验收；**CR-004 target 删除该 domain，卡片即消息、待办为派生视图；当前代码保留 todos 直到清理**。验收通过/打回必须带结论；审批卡是 rooms 的消息。**会议**：leader 只能 `meeting_request`（在 leader room 出卡片 + 待办），boss/secretary 确认后建 meeting room（多 leader、可选 niuma、v1 必有 boss+secretary）；只有 boss/secretary 可 `meeting_close`；关会按 `preMeetingSiteId` 回位；纪要/结论是 prompt/skill workflow，**不是 close 硬闸门**；没有一次性总结 LLM/服务。
 
 **agents**：管 agent 生命周期、配置、提示词、skills、通用 skill 仓库（2026-12-12 已实现：DB v4 + `internal/app/skills.go`；仓库归本域）。角色 = boss（不是 `agents` 行，是 token/成员 principal）+ leader + niuma + **全局唯一 secretary**。niuma 归属唯一 leader；配置继承顺序 niuma > leader > 平台默认；提示词 4 层（平台介绍 → leader/niuma/secretary 通用职责 → 专属 prompt → skills）+ 固定硬规则；`role_secretary` + `secretary-duty` 为 CR-003 新增；roleTemplate 已从提示词/UI 删除（2026-12-14）。**skills 例外：leader 与 niuma 无继承关系，各自独立配置；leader 的已选 skills 由人配置，niuma 由 leader 创建/修改；secretary 在 Settings → Secretary 独立配置，默认含 `secretary-duty`**。SECRETARY 与 boss 管理能力同级、**无额外 per-tool 硬闸门**；身份/审计区别（自己的 token；消息 authorKind=secretary；audit actor=secretary、delegatedBy=boss）。生命周期按状态机迁移；secretary 不可删除、可启停/重启/重置会话。
 

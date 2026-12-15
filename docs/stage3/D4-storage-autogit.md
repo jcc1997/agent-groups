@@ -735,7 +735,7 @@ CREATE TABLE meeting_participants (
 - `meeting_close`：status=closed，room 只读；仅 site 仍在 meeting room 的 participants 回 `pre_meeting_site_id`（pre 已关闭 → home room）；被召回者保持当前 site；status=requested 时 close 视作取消（cancelled，不建 room/不改 site）。**分钟字段不参与 close 校验**。
 - 取消/拒绝可直接 `meeting_close`（requested→cancelled）；不新增独立 request 表。
 - 会议纪要主路径仍是 room 消息 + 项目 knowledge markdown；`minutes/decisions/unresolved` 只是可选存储（若保留），**不得成为 close 门禁，也不得新增 summarizer/summary 表/LLM**。
-- `todos`：meeting 待办仍按 leader pending 规则（`ref_id` 指向 meetingId 或 roomId，M7 定稿）；secretary 不创建 leader todo。
+- `todos`：**CR-004 target 删除 `todos` 表/domain**；会议请求、审批、验收请求全部作为消息卡，待办由消息派生；当前 as-built 的 pending 规则不是目标。
 
 ### 9.5 记忆/知识：删除 `boss_memories`，无新 memory 表
 
@@ -768,7 +768,7 @@ CREATE TABLE meeting_participants (
 - `skills`：seed 平台 skill `secretary-duty`（`created_by_kind=platform`, enabled）；默认选中为 secretary 专属逻辑（不改 leader/niuma 默认集合）；无 schema 变更（若需列区分，M7 定）。
 - `config.toml [prompts]`：增加 `role_secretary`；`role_leader`/`role_niuma` 不变；`GET /meta.promptDefaults` 增加 `roleSecretary`。
 - `access_tokens`：secretary 与其它 agent 相同（agent token，绑定 agent_id）；无 schema 变更；不复用 boss token。
-- `todos`：无结构变更；secretary 不创建 leader todo；meeting request 仍占 leader 的一条 pending 待办（TODO_EXISTS 规则不变）。
+- `todos`：**v7 目标 DROP 本表，改为消息卡派生（CR-004）**；清理尚未实施。
 - `announce`/`outbox` 等既有保留不变；无新 job/summary 表。
 
 ### 9.7 迁移 v7（proposed，append-only）

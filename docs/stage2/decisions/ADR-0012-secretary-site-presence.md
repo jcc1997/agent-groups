@@ -151,7 +151,7 @@ leader meeting_request（leader room 卡片 + pending 待办）
    → room 只读，成员可查历史；保留在全局会议列表
 ```
 
-- **发起**：leader 只能在直聊（其 leader room）发起 `meeting_request`，列出参会人与主题/议题；**leader 不能直接开会议房，也不能关闭会议**。`meeting_request` 产生 `meeting_request` 卡片消息 + `meeting` 待办（仍遵守每 leader 最多一条 pending 待办），不创建 room、不改 site。
+- **发起**：leader 只能在直聊（其 leader room）发起 `meeting_request`，列出参会人与主题/议题；**leader 不能直接开会议房，也不能关闭会议**。`meeting_request` 产生 `meeting_request` 卡片消息；CR-004 起不再生成 todo、不再限制 one-pending，多张请求卡可并存；不创建 room、不改 site。
 - **确认**：boss 在 UI 确认；或 boss 通过 secretary 在授权下调用 `meeting_confirm`。成功创建 room + 成员 + 全员入场；**boss 前端自动跳转**由前端收到 confirm 成功响应（含 `roomId`）后导航，Hub 不控制浏览器；失败（如状态冲突）不跳转。确认/关闭必须幂等。
 - **直接发起**：boss 也可通过 secretary 发起会议（`meeting_create`，等价于已确认的 request）：直接开 meeting room 并全员入场。
 - **多 leader / 可选 niuma**：participants 为被邀请 leader（可多个）与可选 niuma；**v1 所有会议都有 boss + secretary**。
