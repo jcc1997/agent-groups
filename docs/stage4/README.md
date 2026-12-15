@@ -12,10 +12,13 @@
 | M4 | 项目/需求/任务/知识库/白板/容器 + Codex/Claude/Pi adapter（DSH/Claude/Codex 真机单回合 smoke PASS；Pi 待凭据） | ✅ 2026-12-09 |
 | M5 | 会议 + 自动 git + tmp 输出策略 + SPA 内嵌 + 设置收尾（E2E E6–E10 绿） | ✅ 2026-12-09 |
 | **M6** | **Hub–Node 分布式执行（异地部署/Node/放置/休眠/replay）** | **进行中（2026-12-14；Node registry/join/heartbeat 已落）** |
+| **M7** | **SECRETARY（CR-003：全局秘书、boss room、multi-leader meeting、site、自由知识目录）** | **纳入 v1；设计已收敛，待 boss 批准后实施** |
 
 当前质量门槛：`make check` 绿；`make e2e` **21 个用例全绿**（原 22 去掉容器 E7；含 setup、Skills v2、agent slug/name、全局提示词、执行节点管理）。
 
 **2026-12-14 重新打开 Stage 4**：新增 M6 异地部署/多执行节点。M0–M5 不回归；M6 完成前 Stage 4 不标记完成，Stage 5 不开始。
+
+**2026-12-15 CR-003（SECRETARY，纳入 v1）**：新增 M7；M6 + M7 完成后 Stage 4 才关闭，Stage 5 才开始。设计与完整讨论见 [CR-003](../changes/CR-003-secretary-role.md)。
 
 里程碑记录：
 

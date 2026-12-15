@@ -1,10 +1,12 @@
 # Stage 5：v1 发布与持续交付
 
-- 状态：目标已确认（2026-12-14），待 Stage4 M6 完成后启动
+- 状态：目标已确认（2026-12-14），待 Stage4 M6 + M7（CR-003 SECRETARY）完成后启动
 - 上游：Stage 1–4 过程文档 + 当前 v1 实现
-- 关联：[ROADMAP](../../ROADMAP.md)、[CR-001](../changes/CR-001-distributed-execution.md)
+- 关联：[ROADMAP](../../ROADMAP.md)、[CR-001](../changes/CR-001-distributed-execution.md)、[CR-003 SECRETARY](../changes/CR-003-secretary-role.md)
 
 ## 核心目标
+
+- v1 必须包含 **SECRETARY**（CR-003，M7）：全局唯一秘书、boss room、多 leader 会议、site、自由知识目录；
 
 把 Agent Groups 从“开发过程项目”整理为可发布、可持续开发、可对外介绍的 v1 开源产品：
 

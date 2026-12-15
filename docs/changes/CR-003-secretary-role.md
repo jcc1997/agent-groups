@@ -1,7 +1,7 @@
 # CR-003：SECRETARY（全局秘书 / Boss Chief of Staff）
 
 - 日期：2026-12-15
-- 状态：**设计讨论已收敛（A–G 关闭），待 boss 批准实施；不阻塞当前 v1，排期 v1.1 / 下一迭代**
+- 状态：**设计讨论已收敛（A–G 关闭），待 boss 批准实施；纳入 v1（不是 v1.1）**
 - 关联：[Stage1 17 agent 配置](../stage1/17-agent-configuration.md)、[D1 领域模型](../stage3/D1-architecture-overview.md)、[D3 工具/API](../stage3/D3-tools-api-contracts.md)、[会议实现](../../internal/app/meetings.go)
 
 ## 1. 产品意图
@@ -50,7 +50,7 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 | 8 | 权限等同 boss（delegated），但具体边界待定 | 方向 |
 | 9 | 可能要引入 site 概念，统一所有角色的“当前在哪” | 讨论中 |
 | 10 | 待讨论完成后另开实现；目前不改角色/房间/会议代码 | 明确 |
-| 11 | 生命周期：onboarding 创建、全局唯一、Settings 配置、不可删除；实施排在 v1 后（v1.1） | 已定 |
+| 11 | 生命周期：onboarding 创建、全局唯一、Settings 配置、不可删除；**纳入 v1** | 已定 |
 
 ## 3. 当前产品/代码缺口（as-built）
 
@@ -479,7 +479,7 @@ data/
   - 把 secretary 加入所有已存在的 leader room；
   - 后续新建的 leader room 自动包含 secretary；
 - 只在 onboarding 创建一次；
-- 升级到 v1.1 的旧实例如果还没有 secretary：在秘书 tab/Settings 提供**一次性创建秘书**入口，走同一创建流程（不是可重复新建）；
+- 已有旧数据/升级的实例如果还没有 secretary：在秘书 tab/Settings 提供**一次性创建秘书**入口，走同一创建流程（不是可重复新建）；
 - 正常状态下没有“新建 secretary”“删除 secretary”“创建第二个”的入口；
 - 创建完成后 Settings → SECRETARY 管理 runtime/model/system prompt/skills/状态；
 
@@ -495,7 +495,7 @@ Settings → SECRETARY（B/E 已定）管理：
 - 当前状态、启动/停止/重启；
 - 位置/site 展示；
 - 重置会话（新 session）；
-- Node 选择在分布式执行落地后加入（默认本地/自动）；v1.1 实现时按当时 M6 能力走；
+- Node 选择在分布式执行落地后加入（默认本地/自动）；按 v1 已完成的 M6 能力走；
 - 修改 system prompt/skills/model：下一次运行生效；
 - 切换 runtime：重启，旧 session 不能跨 runtime resume；界面提示会开启新 session；
 - 重置会话不清个人长期知识/项目知识（文件保留）。
@@ -509,17 +509,25 @@ Settings → SECRETARY（B/E 已定）管理：
 - 不创建 leader todo/审批/验收记录；审批由 leader 发起的流程进入 boss 的待办，secretary 可代表 boss 处理；
 - 不拥有自己的 workspace 代码权限（沿用执行节点/Nodes 的通用 agent 配置）。
 
-**5. 范围与排期**
+**5. 范围与排期（纳入 v1）**
 
-- CR-003 **不塞进当前 v1 的 M6/Stage5 收口**；当前 v1 验收/发布目标不变；
-- 作为 **v1.1 / 下一迭代** 的主变更，排在 v1 之后实施；
-- 若 boss 后续决定提前进 v1，再改排期——但不改变本 CR 的设计结论；
+- **CR-003 属于 v1 范围，v1 必须包含 SECRETARY**；不是 v1.1，也不是 v1 后迭代；
+- v1 收口顺序调整为：
+
+  ```text
+  M6 分布式执行（进行中）
+    → M7 SECRETARY（CR-003 实施）
+    → Stage 5 v1 发布
+  ```
+
+- Stage 4 在 M7 完成前不关闭；Stage 5 的 v1 文档、部署、验收必须包含 secretary；
+- 当前 v1 范围以本 CR 更新：之前“当前 v1 不变 / v1.1 实施”的结论作废；
+- 需要新增一个“secretary-duty”平台 skill（内容后续写）；
 - 实施前需要正式改动：
   - Stage1：角色模型、prompt 分层、role_secretary、`secretary-duty` skill；
   - Stage3：D1 角色/room/site；D2 runtime；D3 工具与权限；D4 schema（boss_memories 移除、meeting participants、site/currentRoom）；D5 审计；D6 测试；D7 评审；
-  - Stage4：新增里程碑（不混入 M6.3–M6.7）；
-  - Stage5：v1.1 发布时更新文档/部署；
-- 需要新增一个“secretary-duty”平台 skill（内容后续写）；
+  - Stage4：新增 **M7 SECRETARY** 里程碑（不混入 M6.3–M6.7）；
+  - Stage5：v1 文档/部署/验收包含 secretary；
 - A–G 结论作为原型/实现输入，不再重新发散。
 
 **6. 验收大纲（实现时用）**
@@ -549,7 +557,8 @@ Settings → SECRETARY（B/E 已定）管理：
 - 2026-12-15：**D 关闭**——leader 只能发起 meeting request，boss 确认后创建并自动拉人；leader 不能直接开/关会议；结束前结论/纪要是 prompt/secretary-duty 的 workflow 期望，Hub 不硬性强制；MVP 的一次性总结 LLM 删除，不再引入；会议关闭后成员仍可查询历史。
 - 2026-12-15：**E 关闭**——秘书固定入口放在 Leader 列表最前面；Cmd+K 保持搜索；打开入口不切 site，发消息才切；会议从 leader 房间移出，新增全局会议列表/导航（多 leader 会议）；room 内可 @secretary，只有 boss 触发；site 展示留原型定。
 - 2026-12-15：**F 关闭（重新规划）**——长期记忆改为自由目录 + 纯文档：agent 个人 / boss 偏好；secretary 复用 agents/<id> 无独立 secretary 目录；项目需求保留结构化 kb/白板；不用 DB 表；open items/leader briefs 是 secretary 目录下 skill 约定；对话上下文归 runtime session。
-- 2026-12-15：**G 关闭 / 设计收敛**——secretary 是 role=secretary 的一等全局单例 agent，**onboarding 第 06 步必须创建**（8 步流程）、Settings 配置、可停启但不能删除；排期 v1.1，不阻塞当前 v1；A–G 全部关闭，待批准进入原型/实现。
+- 2026-12-15：**G 关闭 / 设计收敛**——secretary 是 role=secretary 的一等全局单例 agent，**onboarding 第 06 步必须创建**（8 步流程）、Settings 配置、可停启但不能删除；**纳入 v1（不是 v1.1）**；A–G 全部关闭，待批准进入原型/实现。
+- 2026-12-15：**boss 纠正范围**——CR-003 要在 v1：v1 收口顺序改为 M6 → M7 SECRETARY → Stage 5；Stage4 在 M7 前不关闭。
 - 2026-12-15：修正访问与路径——boss/ 由 secretary 写、boss+leaders 读；secretary 复用 agents/<id>；白板当前实际 `data/boards/<req>/<page>.md`，项目知识已是 `data/projects/<projectId>/knowledge/`；目标白板归项目下、保持 markdown。
 - 2026-12-15：会议创建补充——boss 确认 meeting request 后，前端自动跳转到新 meeting room；其他成员按 site 自动进入。
 
