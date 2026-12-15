@@ -18,6 +18,7 @@ const props = defineProps<{
 
 const draft = ref('')
 const stopped = computed(() => props.secretary.status === 'sleeping')
+const statusLabel = computed(() => (props.secretary.status === 'busy' ? '工作中' : props.secretary.status === 'sleeping' ? '已停止' : '随行'))
 const suggestions = [
   '有哪些 leader 是 idle 的？',
   '总结一下当前每个 leader 的进度',
@@ -49,10 +50,8 @@ function quickAsk(text: string) {
           <div class="boss-room-name-row">
             <h2>{{ props.secretary.name }}</h2>
             <Tag>Secretary</Tag>
-            <Tag>全局唯一</Tag>
-            <Tag>{{ props.secretary.status === 'busy' ? '工作中' : '随行' }}</Tag>
+            <Tag>{{ statusLabel }}</Tag>
           </div>
-          <p class="boss-room-sub">你的幕僚长 · 替你对接所有 leader · 始终与 boss 同一 site</p>
         </div>
       </div>
       <div class="boss-room-site mono">
@@ -63,10 +62,6 @@ function quickAsk(text: string) {
 
     <div class="boss-room-body">
       <div class="boss-room-inner">
-        <div class="boss-room-intro">
-          <span class="kicker">BOSS ROOM</span>
-          <p>在这里直接给 Secretary 下指令：派它去找 leader、汇总进度、拉会、起草 prompt。打开这个房间不会改变 site；发消息才会切到 boss room。</p>
-        </div>
         <div class="timeline boss-timeline">
           <MessageBubble
             v-for="message in props.messages"
@@ -91,18 +86,17 @@ function quickAsk(text: string) {
     <div class="boss-room-composer">
       <div class="boss-room-inner">
         <div v-if="!stopped && props.messages.length <= 4" class="boss-quick-row" aria-label="快捷指令">
-          <span class="boss-quick-kicker">试试</span>
           <Button v-for="text in suggestions" :key="text" size="sm" :on-click="() => quickAsk(text)">{{ text }}</Button>
         </div>
         <Composer
           v-if="!stopped"
-          placeholder="对 Secretary 说点什么…（⌘K 仍是搜索）"
+          placeholder="对 Secretary 说点什么…"
           :model-value="draft"
           :on-update="updateDraft"
           :on-send="send"
         />
         <div v-else class="boss-room-stopped" role="status">
-          秘书已停止。去 <a href="#/settings/secretary">设置 → Secretary</a> 启动后再发消息；历史仍可查看。
+          秘书已停止。去 <a href="#/settings/secretary">设置 → Secretary</a> 启动后再发消息。
         </div>
       </div>
     </div>

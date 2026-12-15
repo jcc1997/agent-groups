@@ -138,6 +138,7 @@ export interface Secretary {
   id: 'secretary'
   name: string
   runtime: string
+  nodeId?: string
   model?: string
   prompt?: string
   skills: string[]

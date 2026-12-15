@@ -18,10 +18,6 @@
 .meeting-tile.is-open { border-top: 2px solid var(--copper); padding-top: calc(var(--space-3-5) - var(--space-0-25)); }
 .meeting-tile.is-closed { background: var(--sheet-2); }
 .meeting-tile-top { display: flex; justify-content: space-between; align-items: center; }
-.meeting-status { display: inline-flex; align-items: center; gap: var(--space-1-5); font-family: var(--mono); font-size: 8.5px; color: var(--muted); letter-spacing: .05em; }
-.meeting-status .dot { width: 5px; height: 5px; }
-.meeting-status .dot.open { background: var(--green); }
-.meeting-status .dot.closed { background: var(--muted); }
 .meeting-time { font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
 .meeting-tile-title { font-family: var(--serif); font-size: 22px; line-height: 1.2; font-weight: 500; letter-spacing: -.01em; }
 .meeting-tile-desc { font-size: 11px; line-height: 1.55; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 34px; }

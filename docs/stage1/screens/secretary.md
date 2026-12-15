@@ -5,10 +5,11 @@
 - 版本：v2.0（2026-12-15，CR-003）
 - 状态：初稿（CR-003 A–G 已关闭；原型已覆盖秘书 tab / 老板房 / 顶栏 site pill / 在场面板）
 - 关联：[CR-003](../../changes/CR-003-secretary-role.md)、[27-site-and-rooms.md](../27-site-and-rooms.md)、[leaders.md](leaders.md)、[onboarding.md](onboarding.md)、[settings.md](settings.md)、[meeting-room.md](meeting-room.md)
+- UI 文案与辅助标签以 [prototype-ui-spec.md](../ui-design/prototype-ui-spec.md) 为准（布局负责解释；本文只记功能、字段与必须保留的文案意图）
 
 ## 1. 目标
 
-- SECRETARY = BOSS 的幕僚长：全局唯一、全权代表 boss 对接 leader、起草 prompt、控会与纪要、汇总与汇报。
+- Secretary = BOSS 的幕僚长：全局唯一、全权代表 boss 对接 leader、起草 prompt、控会与纪要、汇总与汇报。
 - 老板房（boss room）是 boss 与 secretary 的**持久房间**，也是秘书的主入口和交付收件箱：boss 在这里下指令，secretary 在这里汇报任务完成。
 - 本页同时定义全局的 **site 展示规范**：每个角色任何时刻都有且只有一个 site；UI 必须让 boss 看得到每个角色现在在哪。
 
@@ -18,7 +19,7 @@
 |---|---|---|
 | `site` | `currentRoomId`：agent 当前所在 room；同一时间只有一个；没有 away / 外派 / followBoss 状态 | 顶栏 `site: <label>`、在场面板每行 `site: <label>` |
 | boss room | boss + secretary，持久 room | UI「老板房」；`site` 标签 `boss room` |
-| leader room | boss + leader + secretary（原「直聊」，固定三人） | UI tab「Leader 房间」；`site` 标签 `<leader 名> room` |
+| leader room | boss + leader + secretary（固定三人） | UI tab「Leader 房间」；`site` 标签 `<leader 名> room` |
 | office room | leader + niuma 的工作房间；boss 不是成员 | UI「办公室」（不出现在 boss 的 room tab）；`site` 标签 `<leader 名> office room` |
 | meeting room | 会议成员（boss + secretary + 被邀请 leader，必要时 niuma）；会议关闭后只读 | UI「会议房间」；`site` 标签 `meeting room · <会议标题>` |
 | acceptance room | per-leader 的验收房（boss + 该 leader + secretary；niuma 不可） | UI tab「验收」；`site` 标签 `acceptance room · <leader 名>` |
@@ -41,11 +42,11 @@
   | 元素 | 内容 |
   |---|---|
   | 头像 | Secretary 专属头像（seed=`secretary`）；右上角未读红点 |
-  | 名称 | `秘书` + 标签 `全局唯一` |
-  | 状态 | `工作中`（running/busy）/ `随行`（idle）/ `休眠`（sleeping）/ `无响应`（error/stalled）/ `已停止`（stopped）；「随行」只表示跟随 boss，**不是** site 状态 |
-  | 次行 | `Secretary · <runtime> · site: <boss site>`（site 随 boss 实时变化） |
-  | 描述 | `替你对接 leader、起草 prompt、控会与纪要；只对你负责。` |
-  | 选中态 | 当前在老板房时整行选中高亮 |
+  | 名称 / 角色 | `<secretary.name>`（默认 `Old Humpy`）+ 一个 `Secretary` 角色 Tag；同一行展示状态 |
+  | 状态 | `工作中`（running/busy）/ `随行`（idle）/ `休眠`（sleeping）/ `无响应`（error/stalled）/ `已停止`（stopped），状态点 + 文案；「随行」只表示跟随 boss，**不是** site 状态 |
+  | 次行 | `<runtime> · site: <boss site>`（site 随 boss 实时变化，可由 `siteLabel()` 生成） |
+  | 说明 | 行只保留名称 / 角色 / 状态 / runtime + site meta；不放非状态 badge、静态角色描述或身份介绍 |
+  | 选中态 | 当前在老板房时整行选中高亮（外部 gap indicator） |
 
 - 点击 / Enter / Space → `#/secretary` 打开老板房；只打开不切换 site；进入老板房时一级导航仍高亮「Leader」，在场面板不改变导航高亮。
 - 未读：老板房有未读时头像右上角红点（有计数时显示数字，99+ 封顶），`aria-label="Secretary 有未读消息"`；进入老板房并看到消息后清读。agent 在别处（leader room / meeting room）的发言若 boss 不在该 room，只进 backlog，不额外在秘书 tab 上显示/推送为未读（遵循房间未读规则）。
@@ -68,30 +69,29 @@
 ┌─ 顶栏：品牌 … 已连接 [site: boss room ▾] 搜索 主题 设置 ─────────────┐
 │ Leader                                      ＋ 创建 leader          │
 ├────────────────────┬─────────────────────────────────────────────────┤
-│ [Old Humpy] 秘书     │ Old Humpy [Secretary] [全局唯一] [随行]   site: boss room │
-│ Secretary·DSH·site  │ 你的幕僚长 · 替你对接所有 leader · 始终与 boss 同一 site  │
-│ 替你对接 leader…    │                                                 │
-│ ── Leaders 04 ──   │  [BOSS ROOM] 引导文案（空态/首屏）                │
-│ [林 leader]…        │  Old Humpy  09:28  早上好。…                     │
-│ [周 leader]…        │  你（Boss） 09:31  帮我看下林 leader 的进度       │
-│                    │  Old Humpy 正在整理…                             │
-│                    │  [试试] 快捷指令 ×3                              │
-│                    │  [输入框：对 Secretary 说点什么…]          [发送] │
+│ [Old Humpy] Secretary 随行 │ Old Humpy [Secretary] [随行]    site: boss room │
+│ DSH · site: boss room      │                                                 │
+│ ── Leaders 04 ──           │  Old Humpy  09:28  早上好。…                    │
+│ [林 leader]…               │  你（Boss） 09:31  帮我看下林 leader 的进度      │
+│ [周 leader]…               │  Old Humpy 正在整理…                            │
+│                            │  [有哪些 leader 是 idle 的？] …（快捷指令，无 helper）│
+│                            │  [输入框：对 Secretary 说点什么…]          [发送]│
 └────────────────────┴─────────────────────────────────────────────────┘
 ```
 
 - 桌面复用 Leader 页的 master-detail 壳：左列 = 秘书 tab + leader 列表；右侧 = 老板房。
 - 右侧整列属于老板房，不出现「Leader 房间 / 验收 / 会议」等房间 tab（秘书没有 leader 房间 tab）。
-- 移动端：Leader 列表顶部点击秘书 tab → 老板房详情页（隐藏底部 tab，顶部返回 Leader 列表）。
+- 移动端：Leader 列表顶部点击秘书 tab → 老板房详情页（隐藏底部 tab，顶部返回 Leader 列表）；**不再显示房间内身份头**，由 contextbar 承载头像 / 名称与 `Secretary · 随行`（详见 §4.2）。
 
 ### 4.2 头部
 
-- 头像 + 标题 **`<secretary.name>`（默认 `Old Humpy`）** + `Secretary` / 「秘书」角色标签 + `全局唯一` + 状态标签（工作中 / 随行 / 休眠 / 无响应 / 已停止）；
+- 头像 + 标题 **`<secretary.name>`（默认 `Old Humpy`）** + **一个**角色 Tag `Secretary` + 状态 Tag（工作中 / 随行 / 休眠 / 无响应 / 已停止）；不再放额外 badge、重复角色标签或身份信息；
 - 名称是展示名，类似 leader；可创建/设置中修改与 refresh（见 [28-agent-naming.md](../28-agent-naming.md)），不改变 role / site / 审计；
-- 副标题：`你的幕僚长 · 替你对接所有 leader · 始终与 boss 同一 site`；
+- **已删除** kicker / 引导段 / 身份副标；头部只保留名称 + 一个角色 Tag + 状态（+ `site:`）；
 - 右侧：`site: <boss 当前 site>`（与顶栏 pill 同源实时更新）；
-- 成员：boss + secretary 两人；不显示其他成员；
+- 成员：boss + secretary 两人；头部不另列成员，也不写身份副标 / 说明段；
 - 配置入口：设置 → Secretary；本页不重复放配置表单，也不提供删除/新建。
+- **移动端**：房间内 `.boss-room-head` 隐藏，避免与 contextbar 重复；contextbar = 返回 + 头像 + 名称 + 次行 `Secretary · 随行/工作中/已停止`；顶栏 `site` 按钮保留。
 
 ### 4.3 时间线
 
@@ -101,16 +101,16 @@
   - boss 消息：`你` / `Boss`；
   - 系统/通知卡沿用聊天卡样式（如房间创建等）。
 - 秘书汇报任务完成就是普通消息（可带会议/项目/需求/知识库链接），**不新增「收件箱」或「汇报」专用卡片/表单**；老板房就是收件箱本身。
-- 空态（无消息）：显示 `BOSS ROOM` 引导——`这里是你和秘书的收件箱。交代任务，或等秘书汇报。` + `在这里直接给 Secretary 下指令：派它去找 leader、汇总进度、拉会、起草 prompt。打开这个房间不会改变 site；发消息才会切到 boss room。`
+- 空态（无消息）：**不写 kicker / 引导段 / 副标**；空态最多一句现状 + 输入框（文案以 prototype-ui-spec 为准）。
 - 消息历史持久保存；刷新/重进/重连后仍在。
 
 ### 4.4 输入框与发送
 
-- 多行输入；placeholder：`对 Secretary 说点什么…（⌘K 仍是搜索）`；
+- 多行输入；placeholder：`对 Secretary 说点什么…`（去掉 `（⌘K 仍是搜索）` 结构说明）；
 - Enter 发送，Shift+Enter 换行；输入法组合中按 Enter 不发送；
 - 空白输入发送按钮禁用；有文本/图片可发送；
 - 支持图片附件（沿用聊天输入框）；支持 `@秘书`（autocomplete 候选仅 Secretary；普通消息不强制 @，直接说就是对秘书说）；
-- 少量消息时（原型 ≤4 条）输入框上方可给 3 个快捷指令：`有哪些 leader 是 idle 的？` / `总结一下当前每个 leader 的进度` / `帮我把周 leader 的审批结论整理出来`；点击等同发送一条 boss 消息（走同样的 site 规则）；
+- 少量消息时（原型 ≤4 条）输入框上方直接给 3 个快捷指令 chip：`有哪些 leader 是 idle 的？` / `总结一下当前每个 leader 的进度` / `帮我把周 leader 的审批结论整理出来`；**无 helper label**（不再写「试试」等）；点击等同发送一条 boss 消息（走同样的 site 规则）；
 - **发送 = site 切换点**：若 boss 当前 site 不是 boss room，发送成功后 boss site → boss room，secretary 立即跟随 → boss room；若本来就在 boss room，无变化。
   - 当 boss site ≠ boss room 时，输入区上方显示轻提示：`发送后你的 site 将切到 boss room`；发送后消失，顶栏 pill、房间头 `site:`、在场面板同步刷新（不弹 modal，不要求确认）。
 - 发送中：消息先上屏（pending/发送中）；失败：气泡旁「发送失败 · 重发」+ 保留原文/图片；重发成功再走 site 规则；失败不切 site。
@@ -159,10 +159,9 @@
 ### 5.2 「在场」面板（SitePanel）
 
 - 打开：桌面点顶栏 `site:` pill；手机点顶栏 `site` 按钮。
-- 形态：`role=dialog` `aria-modal=true`，标题 `在场` + 说明 `site = 当前所在 room。只有发消息、强制召回或会议进出场会切换；打开页面不算。`；桌面为带遮罩的浮层/侧栏，手机为全屏浮层，可滚动。
-- 顶部：`Boss 当前 site` + 当前值（`site: <label>`）。
-- 列表（顺序固定）：`你（Boss）` → `Secretary` → 各 leader → 各 niuma（niuma 行带所属 leader 角色说明）。每行：头像 + 名称 + 角色标签 + `site: <label>`；在线点；Secretary 行可显示「工作中」；无 `away` 文案。
-- 底部：`秘书始终与 boss 同步 site。` + `共 N 位`。
+- 形态：`role=dialog` `aria-modal=true`，标题 `在场`；**无 kicker、无说明段、无 `Boss 当前 site` 区块、无页脚说明 / 计数**；桌面为带遮罩的浮层/侧栏，手机为全屏浮层，可滚动。
+- 列表（顺序固定）：`你（Boss）` → `Secretary` → 各 leader → 各 niuma。每行：头像（+ 在线点）+ 名称 +（仅需消歧时出现的）角色标签 + `site: <label>`；Secretary 行在 busy 时显示 `工作中`；无 `away` 文案。
+- 列表直接承担解释：不需要引导句或 footer；打开 / 关闭面板不改任何 site。
 - 关闭：Esc、点遮罩、右上关闭按钮；焦点自动回到触发 pill；打开/关闭面板不改变任何 site。
 - 实时：面板打开时 site 变化也即时反映；不要求手动刷新。
 - 面板为只读总览，不提供「把某人叫过来」的操作（强制召回由 boss 在房间里发消息 / @ 触发，或指挥秘书执行）。
@@ -189,7 +188,7 @@
 | 在老板房发消息 | → `boss room` | 跟随 → `boss room` | — |
 | 在 leader room 发任何消息 | → 该 `leader room` | 跟随 | 该 leader 被强制召回 → 该 `leader room` |
 | 在验收房发消息 | → 该 `acceptance room` | 跟随 | 验收房流程不变（见 [acceptance-room.md](acceptance-room.md)） |
-| 会议创建（boss 确认 request / 秘书按 boss 指令发起） | → 该 `meeting room` | 跟随 | 所有会议成员自动 → 该 `meeting room`，记录 `preMeetingSiteId` |
+| 会议创建（boss 确认会议请求 / 秘书按 boss 指令发起） | → 该 `meeting room` | 跟随 | 所有会议成员自动 → 该 `meeting room`，记录 `preMeetingSiteId` |
 | meeting room 里 boss/secretary @ 某会议成员 | 不变（发送本身已切到 meeting room） | 跟随 | 被 @ 成员被强制召回 → 该 `meeting room` |
 | 会议关闭 | 仍在 meeting room → 回 `preMeetingSiteId`；已强制召回离开 → 保持当前 site | 跟随 boss | 仍在 meeting room → 回 `preMeetingSiteId`；已离开 → 保持当前 site |
 | boss / secretary 找 leader（@ 或工具触发） | 按发送/进入规则 | 不变（= boss） | 目标 leader 被强制召回 → 其 leader room |
@@ -225,7 +224,7 @@
 | 秘书 tab | 未创建 | 旧数据无 secretary | `还没有秘书` + `创建秘书` | 一次性创建 |
 | 秘书 tab | 秘书停止 | stopped | 状态 `已停止` | 可进房读历史；发送禁用 |
 | 秘书 tab | 秘书无响应 | stalled | 状态 `无响应` | 进房提示、重发 |
-| 老板房 | 空 | 尚无消息 | BOSS ROOM 引导 + 快捷指令 | 发送首条 |
+| 老板房 | 空 | 尚无消息 | 空态最多一句 + 输入框 + 快捷指令（**无 kicker / 引导段 / 副标**） | 发送首条 |
 | 老板房 | 载入历史 | 打开/刷新 | 时间线骨架 | 只读等待 |
 | 老板房 | 加载失败 | 接口/网络失败 | 错误块 + `重试` | 重试 |
 | 老板房 | 发送中 | 已点发送 | 消息 pending | 等回执 |
@@ -259,7 +258,7 @@
 | 打开老板房（主） | 整个秘书 tab 行可点（≥44px 高） | 路由 `#/secretary`，清未读 |
 | 发送消息（主） | 输入框 + `发送` 按钮（≥44×44 触达区）；Enter | 发送；首次发送切 boss/secretary site → `boss room` |
 | @秘书 | 输入 `@` 或工具栏 @ | 弹出候选，键盘可选；仅插入 mention token |
-| 快捷指令 | 输入框上方 chips（≤4 条消息时） | 等同发送该文本 |
+| 快捷指令 | 输入框上方 chips（≤4 条消息时，无 helper label） | 等同发送该文本 |
 | 查看在场 | 顶栏 `site:` pill（桌面）或 `site` 按钮（手机） | 打开在场面板（不切 site） |
 | 查看全角色 site | 在场面板列表 | 只读；滚动查看 |
 | 配置秘书 | 设置 → Secretary（次级入口） | 跳设置页对应 section |
@@ -310,9 +309,9 @@
 |---|---|
 | 桌面 ≥1200 | 左列（秘书 tab + leader 列表）+ 右侧老板房；顶栏 `site: <label>` pill；在场面板浮层/侧栏；快捷指令横排 |
 | 平板 721–1199 | 同一 master-detail（可收窄左列）；在场面板浮层；快捷指令可横向滚动 |
-| 手机 ≤720 | Leader 列表 → 点秘书 tab → 老板房详情（底部 tab 隐藏，顶部返回 Leader 列表）；顶栏 `site` 图标按钮；在场面板全屏浮层；快捷指令横向滚动；输入框贴底、安全区适配 |
+| 手机 ≤720 | Leader 列表 → 点秘书 tab → 老板房详情（底部 tab 隐藏，顶部返回 Leader 列表）；contextbar = 头像 + 名称 + `Secretary · 随行/工作中/已停止`，房间内身份头隐藏；顶栏 `site` 图标按钮；在场面板全屏浮层；快捷指令横向滚动；输入框贴底、安全区适配 |
 
-- 手机与桌面功能一致：看历史、发送、@秘书、看 site、重发、清未读都在。
+- 手机与桌面功能一致：看历史、发送、@秘书、看 site、重发、清未读都在；不再在房间内重复身份头（头像 / 名称 / 角色 / 状态只由 contextbar 承载）。
 
 ### 8.9 site 变化（本页）
 
@@ -331,17 +330,22 @@
 
 ## 9. 文案
 
-- 秘书 tab：`秘书`、`全局唯一`、`随行` / `工作中`、`Secretary · DSH · site: boss room`、`替你对接 leader、起草 prompt、控会与纪要；只对你负责。`
-- 老板房空态：`在这里直接给 Secretary 下指令：派它去找 leader、汇总进度、拉会、起草 prompt。打开这个房间不会改变 site；发消息才会切到 boss room。`
-- 输入 placeholder：`对 Secretary 说点什么…（⌘K 仍是搜索）`
+> 逐词 UI 文案以 [prototype-ui-spec.md](../ui-design/prototype-ui-spec.md) 与原型为准；这里只列本页必须保持的文案意图。
+
+- 秘书 tab：`<name>` + `Secretary` + 状态（`随行` / `工作中` / `已停止`）；次行 `<runtime> · site: boss room`；**无额外 badge / 静态角色描述**。
+- 老板房头部：`<name>` + 一个 `Secretary` Tag + 状态 Tag；**无 kicker / 引导段 / 副标**。
+- 老板房空态：不设引导段；空态最多一句现状 + 输入框（文案以 prototype-ui-spec 为准）。
+- 输入 placeholder：`对 Secretary 说点什么…`
 - 发送后 site 轻提示：`发送后你的 site 将切到 boss room`
+- 快捷指令：`有哪些 leader 是 idle 的？` / `总结一下当前每个 leader 的进度` / `帮我把周 leader 的审批结论整理出来`（无 helper label）
 - typing：`<secretary.name> 正在整理…`
 - 秘书停止：`秘书已停止。去 设置 → Secretary 启动后再发消息。`
 - 无响应：`Secretary 暂时没有响应，消息会排队。`
 - 未创建：`还没有秘书` / `创建秘书`
 - 创建成功：`秘书已创建。已建立老板房，并加入 N 个已有 leader 房间。` / `进入老板房`
 - 创建失败：`创建秘书失败，请重试。`（行内）
-- 在场面板：标题 `在场`；说明 `site = 当前所在 room。只有发消息、强制召回或会议进出场会切换；打开页面不算。`；`Boss 当前 site`；`秘书始终与 boss 同步 site。`；`共 N 位`
+- 在场面板：标题 `在场`；**无说明段 / `Boss 当前 site` 区块 / 页脚说明与计数**；每行 `site: <label>`。
+- 移动端 contextbar：`<name>` + `Secretary · 随行/工作中/已停止`。
 - 发送失败：`发送失败` / `重发`
 - 加载失败：`加载失败，请重试。`
 
@@ -352,5 +356,6 @@
 - 打开秘书 tab / 老板房 / 深链 / Cmd+K 不切 site；在老板房发送消息后 boss site → `boss room`，secretary 跟随；顶栏 `site:`、房间头、在场面板同步更新。
 - 老板房中秘书消息有 `Secretary · 代表 boss` 独立样式；历史持久；可在老板房收到任务完成汇报。
 - 顶栏 site pill / 手机 site 按钮可打开在场面板，面板列出 boss、secretary、所有 leader、所有 niuma 的 `site:`，且无 away 状态；打开/关闭面板不切 site。
+- 老板房无 kicker / 引导段 / 身份副标；头部只保留 name + 一个角色 Tag + 状态；SecretaryRow 无额外 badge / 静态描述；手机老板房不重复房间内身份头，由 contextbar 承载 `Secretary · 状态`；文案以 prototype-ui-spec 为准。
 - 未创建秘书的升级实例有且仅有一次性的「创建秘书」入口（秘书 tab + 设置），不能新建/删除/多实例；创建成功建老板房、把秘书加入所有已有 leader room。
 - 秘书停止时不可发送且有明确恢复路径；失败可重试；手机与桌面功能一致。

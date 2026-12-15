@@ -59,10 +59,10 @@ watch(runtimeName, () => {
 const nodeHint = computed(() => {
   const node = currentNode.value
   if (!node) return '还没有可用节点；先到 设置 → 执行节点 接入。'
-  if (props.mode === 'edit') return 'agent 已启动：节点锁定，不能切换；休眠 / 唤醒不改变绑定。'
-  if (!nodeUsable.value) return `${nodeStatusMetaOf(node.status).label}：niuma 会先休眠，节点恢复后自动唤醒。`
-  if (node.id === props.leaderNodeId && props.leaderName) return `默认沿用 leader（${props.leaderName}）的节点；也可以选其它在线节点。`
-  return '可以选用其它在线节点；启动后节点锁定。'
+  if (props.mode === 'edit') return '节点已锁定'
+  if (!nodeUsable.value) return '节点离线：niuma 会先休眠。'
+  if (node.id === props.leaderNodeId) return '沿用 leader 节点；启动后锁定。'
+  return '启动后锁定。'
 })
 
 const visible = computed(() => {
@@ -96,10 +96,7 @@ function submit() {
   <div class="create-backdrop" @click.self="props.onClose">
     <form class="create-dialog niuma-dialog" @submit.prevent="submit">
       <div class="create-dialog-head">
-        <div>
-          <div class="kicker">NIUMA</div>
-          <h2>{{ props.mode === 'create' ? '创建 niuma' : '配置 niuma' }}</h2>
-        </div>
+        <h2>{{ props.mode === 'create' ? '创建 niuma' : '配置 niuma' }}</h2>
         <button type="button" class="create-close" aria-label="关闭" @click="props.onClose">×</button>
       </div>
 

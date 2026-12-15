@@ -4,7 +4,7 @@
 
 | 组件 | 用途 | 关键状态 |
 |---|---|---|
-| `LeaderRow` | leader 列表行 | 默认 / 选中 / 待办 / 知会 |
+| `LeaderRow` | leader 列表行 | 默认 / 选中 / `idle` / `working` / `meeting`；最新消息标签 `会议请求` / `知会` / `验收请求` / `审批` |
 | `SecretaryEntry` | Leader 列表最顶部固定「秘书」tab → boss room | 默认 / 选中 / 未读 / 未创建（旧实例一次性创建入口） |
 | `SitePill` + `SitePanel` | 顶栏 `site: <boss site>`（手机为 `site` 图标按钮）→「在场」面板（role=dialog，列所有角色 site） | 默认 / 打开 / 加载中 / 错误 / 长列表滚动 |
 | `RoomTabs` | Leader 页房间切换 | Leader 房间 / 验收；无会议 tab；验收关闭 |

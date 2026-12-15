@@ -56,15 +56,15 @@
 
 ### 4.2 leader 列表
 
-- 每个 leader 一行，三行信息：
-  1. 名称 + 待办/知会标签 + 未读红点 + 最右侧 `idle / working` 状态（`空闲 / 忙碌`；`stalled` 显示 `无响应`）；
-  2. `slug · runtime · 执行节点`；
-  3. 最后一条消息摘要，超长省略，hover 展示全文；
-- 未读：头像右上角红点；标签：**`会议请求`**（有待 boss 确认的 meeting request）、`审批`、`验收`、`知会`；
-  - 「会议请求」是**待办标签/消息卡**，不是房间 tab；点击 leader 打开其 Leader 房间，可看到请求卡并 `确认开会 →` / `暂不开`；
-  - 标签无装饰点；排序：有待办的在前，类型顺序 会议请求 → 审批 → 验收；仅知会后置；
-  - 一个 leader 同一时间最多一条待处理待办（`会议请求 / 审批 / 验收` 三者之一）；
-- leader 没有「会议」房间 tab、没有会议状态/会议 room 入口（会议在全局「会议」页）；
+- 每个 leader 一行，五行信息（原型已按此实现；secretary 行与 leader 行共用同一个 `AgentRow` 组件，只有数据源不同）：
+  1. **name**：leader 展示名；
+  2. **name-slug**：紧邻 name 展示只读 `slug`（如 `brave-alice`），mono 小字；
+  3. **runtime & node**：`runtime · 执行节点` 一行；
+  4. **status**：右侧 `idle / working / meeting`（点 + 文案）；`meeting` 表示该 leader **当前真的在开放的 meeting room 里**（`site` 以 `meeting:` 开头），不是因为存在会议请求卡；`stalled` 仍作为异常态单独提示；
+  5. **latest message & label**：最后一条消息摘要；若该消息是特殊卡，带类型标签 `会议请求` / `知会` / `验收请求` / `审批`；标签只反映消息本身，不单独维护 todo 状态；
+- 未读：头像右上角红点；标签没有装饰点；排序按「有需要 boss 处理的最新卡」优先，其次按最近消息；排序依据从消息/卡片派生，不依赖独立 todo 表；
+- 「会议请求」不是房间 tab；点击 leader 打开其 Leader 房间，可看到请求卡并 `确认开会 →` / `暂不开`；
+- leader 没有「会议」房间 tab、没有会议入口（会议在全局「会议」页）；
 - 桌面：点击 leader 只选中、右侧保持窄栏；点击/focus 右侧房间才展开并写入 URL（既有行为）；点击秘书 tab 直接打开老板房；
 - 手机：点击 leader → 对应房间详情；
 - 空列表：秘书 tab 仍置顶；下方显示空态 `还没有 leader。先创建一个 leader，或检查 runtime。` + 创建入口/设置入口。
@@ -108,12 +108,13 @@
 | 状态 | 触发 | 界面 | 可用操作 |
 |---|---|---|---|
 | 无 leader | 空数据 | 秘书 tab 置顶 + 列表空态；引导创建/设置 | 创建 leader / 去设置 |
-| 有 leader 无待办 | 空闲 | 正常行 | 打开 Leader 房间聊天 |
-| 有 meeting request | pending 请求卡 | 列表标签 `会议请求` + 房间内请求卡；会议页 `待你确认` | 确认开会 / 暂不开 |
-| 有待审批 | pending 审批卡 | 列表标签 `审批` + 房间内审批卡 | 同意 / 拒绝 |
-| 有待验收 | 验收 submitted | 列表标签 `验收` + 验收 tab 标记 | 进入验收房裁决 |
-| 仅知会 | 无待办有知会 | 列表标签 `知会` + 摘要提示 | 继续聊 |
-| leader 忙碌 | running | 头部 `正在处理` / `working` | 消息排队 |
+| 有 leader 无待办 | 空闲 | 正常行（name / slug / runtime+node / idle / latest） | 打开 Leader 房间聊天 |
+| 有 meeting request | pending 请求卡 | 最新消息标签 `会议请求` + 房间内请求卡；会议页 `待你确认` | 确认开会 / 暂不开 |
+| 有待审批 | pending 审批卡 | 最新消息标签 `审批` + 房间内审批卡 | 同意 / 拒绝 |
+| 有待验收 | 验收 submitted | 最新消息标签 `验收请求` + 验收 tab 标记 | 进入验收房裁决 |
+| 仅知会 | 无待办有知会 | 最新消息标签 `知会` + 摘要提示 | 继续聊 |
+| leader 忙碌 | running | `working` | 消息排队 |
+| leader 在会 | 在开放 meeting room | `meeting`（site 为 `meeting room · …`） | 去会议页查看 / 继续 Leader 房间聊天 |
 | leader 无响应 | 心跳超时 | 头部警告 + 重试提示 | 重试 |
 | 秘书未读 | 老板房有新消息 | 秘书 tab 红点（leader 列表不受影响） | 打开老板房清读 |
 | 验收关闭 | 通过/打回 | 验收 tab 消失/回 Leader 房间 | 继续 Leader 房间聊天 |

@@ -49,7 +49,7 @@ function confirmClose() {
 
 <template>
   <section v-if="props.meeting" class="leader-page meeting-page">
-    <PageHeader v-if="!props.mobile" :title="props.meeting.title" :sub="`会议 · 创建于 ${props.meeting.createdAt}${props.meeting.status === 'closed' && props.meeting.closedAt ? ' · 结束于 ' + props.meeting.closedAt : ''} · ${props.meeting.status === 'open' ? '进行中' : '已结束'}`">
+    <PageHeader v-if="!props.mobile" :title="props.meeting.title" :sub="`创建于 ${props.meeting.createdAt}${props.meeting.status === 'closed' && props.meeting.closedAt ? ' · 结束于 ' + props.meeting.closedAt : ''}`">
       <template #actions>
         <Button variant="quiet" :on-click="backToList">← 会议列表</Button>
         <Button v-if="props.meeting.status === 'open'" :on-click="() => confirmingClose = true">结束会议</Button>
@@ -59,7 +59,7 @@ function confirmClose() {
     <div v-if="confirmingClose" class="meeting-close-confirm" role="alertdialog" aria-label="确认结束会议">
       <div>
         <b>结束会议？</b>
-        <span>会议记录会保留，成员仍可查看。结束前 Secretary 会整理结论与未决项（prompt 约定，不是按钮的硬门槛）。</span>
+        <span>结束后成员回到会前所在房间；会议记录保留为只读。</span>
       </div>
       <div class="meeting-close-actions">
         <Button size="sm" variant="quiet" :on-click="() => confirmingClose = false">取消</Button>
@@ -78,12 +78,12 @@ function confirmClose() {
               <span class="meeting-avatar"><Avatar name="Secretary" seed="secretary" size="sm" /></span>
               <span class="meeting-participant-copy">
                 <b>{{ participantNames.join('、') }} + {{ props.secretaryName || 'Secretary' }}</b>
-                <span>{{ projectName ? `${projectName} · ` : '' }}boss + {{ props.secretaryName || 'Secretary' }} + {{ props.meeting.participantIds.length }} 位 leader</span>
+                <span v-if="projectName">{{ projectName }}</span>
               </span>
             </div>
             <div class="meeting-room-side">
               <Tag v-if="discussionOnly">无关联需求 · 仅讨论</Tag>
-              <Tag :class="{ alert: props.meeting.status === 'open' }">{{ props.meeting.status === 'open' ? '进行中' : '已结束 · 只读' }}</Tag>
+              <Tag v-if="props.meeting.status === 'open'" alert>进行中</Tag>
               <span class="meeting-room-site mono"><Icon name="site" :size="12" /> {{ props.bossSiteText }}</span>
               <Button v-if="props.mobile && props.meeting.status === 'open'" size="sm" :on-click="() => confirmingClose = true">结束会议</Button>
             </div>
@@ -99,8 +99,8 @@ function confirmClose() {
       </header>
 
       <div v-if="props.meeting.status === 'closed'" class="meeting-closed-banner">
-        <span class="meeting-closed-title"><span class="dot closed"></span>会议已结束</span>
-        <span>{{ props.meeting.minutes || '聊天记录保留为只读；会议成员仍可查看。' }}</span>
+        <span class="meeting-closed-title"><span class="dot closed"></span>已结束 · 只读</span>
+        <span>{{ props.meeting.minutes || '未生成纪要' }}</span>
         <span class="meeting-closed-site mono">你的 site 已回到 {{ props.bossSiteText.replace('site: ', '') }}</span>
       </div>
 
@@ -121,8 +121,8 @@ function confirmClose() {
   </section>
 
   <section v-else class="leader-page meeting-page">
-    <PageHeader v-if="!props.mobile" title="会议" sub="找不到这场会议。" />
-    <EmptyState title="找不到这场会议" description="可能已经被删除，回到会议列表重新选择。">
+    <PageHeader v-if="!props.mobile" title="会议" />
+    <EmptyState title="找不到这场会议">
       <Button :on-click="backToList">返回会议列表</Button>
     </EmptyState>
   </section>

@@ -4,6 +4,7 @@
 - 技术：Vue 3.5、TypeScript、Vite 7 —— 与最终前端 `web/` 同栈，不再使用 Vue 3.6 Vapor
 - 性质：纯前端 mock，无后端、无真实 agent；**组件、样式、tokens、types、site 计算逻辑按“可直接复制进 web”的标准编写**
 - 视觉：Layer 2 [`../visual-system.md`](../visual-system.md)；通用方法见 [`../ui-framework.md`](../ui-framework.md)
+- 实施口径：文案与辅助标签以 [`../prototype-ui-spec.md`](../prototype-ui-spec.md) 为准（布局负责解释，统一删 helper label / 说明段 / 重复状态）
 
 ## 运行
 
@@ -61,11 +62,11 @@ AppShell
    │  ├─ LeaderIndex（秘书 pinned 第一 + leaders）
    │  ├─ LeaderWorkspace（Leader 房间 / 验收 / Leader 配置）
    │  └─ SecretaryPage（boss room，秘书 tab）
-   ├─ MeetingsPage（待确认 meeting request + 进行中 / 已结束）
+   ├─ MeetingsPage（待确认会议请求 + 进行中 / 已结束）
    ├─ MeetingRoomPage（会议成员、site、结束会议、白板/讨论或仅讨论）
    ├─ ProjectPage
    └─ SettingsPage
-      ├─ Secretary section（runtime / model / provider / system prompt / skills / status / site）
+      ├─ Secretary section（runtime / model / system prompt / skills / status / site）
       └─ Other sections
 ```
 
@@ -80,23 +81,24 @@ AppShell
 - Leader 页面不再有会议 tab；会议升级为全局会议空间（多 leader 同会）；
 - 秘书在 Leader 列表最前面；`Cmd+K` 仍是全局搜索；
 - onboarding=8 步：01–04 介绍、05 节点、06 必选创建秘书、07 可选 leader、08 可选项目。
+- 文案按「布局负责解释」：SectionHeader 不传 description；BossRoom 无 kicker / 副标 / 引导段；会议列表无副标、由分区承载状态；会议房 sub 只显示创建 / 结束时间；onboarding 无重复 kicker；设置无身份段落 / 重复字段。逐页见 [`../prototype-ui-spec.md`](../prototype-ui-spec.md)。
 
 ## 当前覆盖
 
 | 页面 / 流程 | 原型可做什么 |
 |---|---|
 | 访问 gate | `?token=demo-token` 进入；输入 token 进入 |
-| 8 步引导 | 介绍 → 接入节点 → 必选创建秘书（runtime/model/prompt/secretary-duty）→ 可选 leader → 可选项目；第 06 步不能跳过 |
+| 8 步引导 | 介绍 → 接入节点 → 必选创建秘书（runtime/model/prompt/secretary-duty）→ 可选 leader → 可选项目；第 06 步不能跳过；无重复步骤 / block kicker |
 | Leader 列表 | 秘书 pinned 第一（未读、site）；leaders；创建 leader；site 标签 |
 | Leader 房间 | 聊天、审批卡、会议请求卡、@Secretary、图片/thread/tokens；发消息切 site；不再有会议 tab |
-| 会议请求 | leader 发起（列参会人）→ boss 确认 → 创建会议、全员入场、自动跳转；暂不开 |
-| 全局会议 | 待确认请求、进行中/已结束列表、多 leader 参与者、关联项目、点击进入 |
-| 会议房间 | 成员/站点、结束会议确认、关闭后只读 & 历史可查；关联需求=白板+讨论；无关联需求=仅讨论；@Secretary；结束前后站恢复 |
+| 会议请求 | leader 发起（`<leader> 发起` + 参会人）→ boss 确认 → 创建会议、全员入场、自动跳转；暂不开；确认后只写状态、无脚注 |
+| 全局会议 | 待确认请求、进行中/已结束列表（状态由分区承载，已结束卡 footer `只读`）、多 leader 参与者、关联项目、点击进入 |
+| 会议房间 | 成员 / site、时间 sub、结束会议确认（只写后果）、关闭后只读 & 历史可查；关联需求=白板+讨论；无关联需求=仅讨论；@Secretary；关闭后 site 回位 |
 | 秘书 | Leader 列表秘书入口 → boss room；未读；快捷指令；回复；可按 idle/进度/会议/删除等语境回复；打开不切 site，发消息切 boss room |
 | 在场 site 面板 | 所有角色（boss/secretary/leader/niuma）当前 site；顶部 site 按钮；Escape/遮罩关闭 |
 | 验收房间 | 保留：验收卡、通过/打回、thread、@Secretary |
 | Leader 配置 | 基础 / 提示词 / Skills / 工具与权限 / 团队；不改本轮 |
-| 设置 | 新增 Secretary section：runtime/model/provider/system prompt/skills/status/site/reset；其余既有 section |
+| 设置 | 新增 Secretary section：runtime/model/system prompt/skills/status/site/reset；无 SectionHeader description / 身份段落 / 重复 Provider·Site 字段；其余既有 section |
 | 项目 / 知识库 / 白板 | 需求树、任务、知识库、白板（既有）；不新增 mock 文件系统 UI |
 
 ## 非目标
@@ -111,8 +113,8 @@ AppShell
 1. `?token=demo-token` 走 8 步引导，重点看 06 创建秘书、无跳过；
 2. Leader 列表顶部秘书 tab → boss room，发“有哪些 leader 是 idle 的？”看回复；
 3. 打开 boss room 后不发消息 → 顶栏 site 不变；发消息 → site 变 boss room；
-4. 去林 leader 直聊 → 确认会议请求 → 自动跳转 → 看 site 面板全员位置 → 结束会议 → 回位；
+4. 去林 leader 的 Leader 房间 → 确认会议请求 → 自动跳转 → 看 site 面板全员位置 → 结束会议 → 回位；
 5. 顶栏 `site:` 打开在场面板，所有角色 site；
-6. 直聊里 `@Secretary` 发消息 → Secretary 在房间回复；
+6. Leader 房间里 `@Secretary` 发消息 → Secretary 在房间回复；
 7. 设置 → Secretary 改 prompt/skills/停止/重置会话；
-8. 手机宽度看：Leader 列表秘书入口、会议列表、会议房间、site 面板、SECRETARY 设置。
+8. 手机宽度看：Leader 列表秘书入口、会议列表、会议房间、site 面板、Secretary 设置（含 contextbar `Secretary · 状态`）。

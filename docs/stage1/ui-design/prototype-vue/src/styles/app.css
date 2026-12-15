@@ -1629,8 +1629,9 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .leader-row .leader-main { display: block; }
 .leader-top { flex-wrap: nowrap; }
 .leader-top .leader-name {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 52%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1704,3 +1705,20 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .ob-node-skip:hover { color: var(--ink); }
 
 .room-site { font-family: var(--mono); font-size: var(--room-meta-size); color: var(--muted); letter-spacing: .02em; }
+
+/* Leader list item: name + slug / runtime + node / latest message + tag. */
+.leader-slug {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 40%;
+  font-size: 8.5px;
+}
+.leader-presence .dot.meeting { background: var(--copper); }
+.leader-latest {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+.leader-latest .tag { flex: 0 0 auto; }
+.leader-latest .leader-desc { flex: 1 1 auto; min-width: 0; }

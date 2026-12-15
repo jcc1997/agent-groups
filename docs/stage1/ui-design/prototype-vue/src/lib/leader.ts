@@ -7,14 +7,15 @@ export function leaderStatusLabel(status: Leader['status']): string {
 }
 
 /** Compact presence shown in the leader row / room header. */
-export type LeaderPresence = 'idle' | 'working'
+export type LeaderPresence = 'idle' | 'working' | 'meeting'
 
 /**
- * Presence is the agent's actual activity, not the pending-room type.
- * "meeting" belongs to the attention tag (会议), not to agent status; keeping it
- * in both places produced duplicate "会议 meeting" rows.
+ * Presence is the agent's actual location/activity. `meeting` means the leader
+ * is really in an open meeting room (site starts with `meeting:`), not just
+ * that a meeting request card exists.
  */
-export function leaderPresence(leader: Leader): LeaderPresence {
+export function leaderPresence(leader: Leader, site?: string): LeaderPresence {
+  if (site?.startsWith('meeting:')) return 'meeting'
   return leader.status === 'busy' ? 'working' : 'idle'
 }
 
@@ -44,16 +45,15 @@ function hasUnreadNotice(leader: Leader): boolean {
   return leader.messages.some((message) => message.card?.kind === 'notice' && message.unread)
 }
 
-/** Attention tag shown on a leader row: pending room first, then cards. */
-export function leaderTag(leader: Leader): string {
-  if (leader.pending) return leader.pending.type === 'meeting' ? '会议请求' : '验收'
-  if (hasPendingApproval(leader)) return '审批'
-  if (hasUnreadNotice(leader)) return '知会'
+/** Label on the latest-message line; only special chat cards/requests get one. */
+export function leaderLatestTag(leader: Leader): string {
+  const latest = leader.messages[leader.messages.length - 1]
+  if (latest?.card?.kind === 'meeting_request') return '会议请求'
+  if (latest?.card?.kind === 'notice') return '知会'
+  if (latest?.card?.kind === 'approval') return '审批'
+  if (leader.pending?.type === 'acceptance') return '验收请求'
+  if (leader.pending?.type === 'meeting') return '会议请求'
   return ''
-}
-
-export function leaderTagAlert(leader: Leader): boolean {
-  return hasPendingApproval(leader) || hasUnreadNotice(leader)
 }
 
 export function leaderSummary(leader: Leader): string {

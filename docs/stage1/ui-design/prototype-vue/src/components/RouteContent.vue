@@ -17,6 +17,7 @@ const props = defineProps<{
   projects: Project[]
   meetings: Meeting[]
   secretary: Secretary
+  leaderSites: Record<string, string>
   secretaryUnread: boolean
   secretaryThinking: boolean
   bossSiteText: string
@@ -56,6 +57,7 @@ const props = defineProps<{
       :secretary-unread="props.secretaryUnread"
       :secretary-thinking="props.secretaryThinking"
       :boss-site-text="props.bossSiteText"
+      :leader-sites="props.leaderSites"
       :on-navigate="props.onNavigate"
       :on-create-leader="props.onCreateLeader"
       :on-boss-room-send="props.onBossRoomSend"
@@ -69,6 +71,7 @@ const props = defineProps<{
       :secretary="props.secretary"
       :secretary-unread="props.secretaryUnread"
       :boss-site-text="props.bossSiteText"
+      :leader-sites="props.leaderSites"
       :on-navigate="props.onNavigate"
       :on-decide="props.onDecide"
       :on-create-leader="props.onCreateLeader"
@@ -82,6 +85,7 @@ const props = defineProps<{
       :secretary="props.secretary"
       :secretary-unread="props.secretaryUnread"
       :boss-site-text="props.bossSiteText"
+      :leader-sites="props.leaderSites"
       :on-navigate="props.onNavigate"
       :on-decide="props.onDecide"
       :on-create-leader="props.onCreateLeader"

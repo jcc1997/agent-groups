@@ -78,25 +78,21 @@ regenerateName()
 
 const introSlides = [
   {
-    kicker: '欢迎',
     title: '把一支 AI 团队<br />放在一张桌子上',
     body: 'Agent Groups 是一个开源自托管的单机平台。你给目标和判断，AI leader 接住细节、组织 niuma 交付。',
     visual: 'welcome',
   },
   {
-    kicker: '角色',
     title: '秘书替你管 leader',
     body: '你把目标交给秘书；秘书替你对接 leader、起草 prompt、追进展、汇总汇报。niuma 的细节仍在 leader 那里。',
     visual: 'roles',
   },
   {
-    kicker: '房间',
     title: '一切都在房间里',
     body: 'Leader 房间、会议、验收都是聊天室；会议已独立为全局会议空间，可多 leader 同会。每个角色都有 site：当前所在 room。',
     visual: 'rooms',
   },
   {
-    kicker: '注意力',
     title: '只处理需要你的事',
     body: '有 leader 需要你时，Leader 页会标出来；审批和知会是消息，不再单独占待办。',
     visual: 'attention',
@@ -199,7 +195,6 @@ function createSecretaryAndContinue(): void {
     <div class="ob-scroll">
       <section class="ob-shell" :class="{ 'has-setup': step >= 4 }">
         <main class="ob-main">
-          <div class="kicker">{{ intro ? current.kicker : step === 4 ? '执行节点' : step === 5 ? '秘书' : step === 6 ? '第一个 leader' : '第一个项目' }}</div>
           <h1 v-if="intro" class="ob-title" v-html="current.title"></h1>
           <h1 v-else-if="step === 4" class="ob-title compact">把当前设备<br />接入为执行节点</h1>
           <h1 v-else-if="step === 5" class="ob-title compact">创建你的秘书</h1>
@@ -207,16 +202,10 @@ function createSecretaryAndContinue(): void {
           <h1 v-else class="ob-title compact">创建第一个项目</h1>
           <p v-if="intro" class="ob-body">{{ current.body }}</p>
           <p v-else-if="step === 4" class="ob-body">
-            Hub 只做控制面；leader / niuma 需要在一台执行节点上运行，才能使用那台机器的 CLI、凭据和工作区。
-          </p>
-          <p v-else-if="step === 5" class="ob-body">
-            SECRETARY 是全局唯一、始终随行的幕僚长：替你对接所有 leader、起草 prompt、控会与纪要。先选 runtime 和 prompt，之后可在 Settings → Secretary 调整。
+            leader / niuma 运行在执行节点上，使用那台机器的 CLI、凭据和工作区。
           </p>
           <p v-else-if="step === 6" class="ob-body">
-            runtime 由你在节点上自行安装/登录，平台只负责检测和接入。首个 leader 只需要名称、prompt、runtime 和所在节点；启动后节点锁定，不能切换。
-          </p>
-          <p v-else class="ob-body">
-            项目是需求、任务和知识库的容器。先建一个空项目也可以，之后随时可以补。
+            runtime 需你自行安装并登录；leader 启动后节点锁定，不能切换。
           </p>
         </main>
 
@@ -235,7 +224,7 @@ function createSecretaryAndContinue(): void {
               <div><b>3</b><span>房间</span></div>
             </div>
             <div class="ob-welcome-list">
-              <span>直聊 · 会议 · 验收</span>
+              <span>Leader 房间 · 会议 · 验收</span>
               <span>数据留在本地</span>
             </div>
           </div>
@@ -265,8 +254,8 @@ function createSecretaryAndContinue(): void {
           </div>
 
           <div v-else-if="step === 2" class="ob-plate ob-rooms">
-            <div class="ob-plate-top"><span>房间 / 03</span><span>直聊 · 会议 · 验收</span></div>
-            <div class="ob-mini-tabs"><span>直聊</span><span class="on">会议</span><span>验收</span></div>
+            <div class="ob-plate-top"><span>房间 / 03</span><span>Leader 房间 · 会议 · 验收</span></div>
+            <div class="ob-mini-tabs"><span>Leader 房间</span><span class="on">会议</span><span>验收</span></div>
             <div class="ob-mini-bubble"><b>林 leader</b><span>需要你定：这一轮是否包含跨零点对账？</span></div>
             <div class="ob-mini-bubble me">先不包含，跨零点放下一轮。</div>
             <div class="ob-mini-record"><b>上下文卡</b><span>需求已更新 · 范围 / 验收 / 下一步</span></div>
@@ -297,10 +286,6 @@ function createSecretaryAndContinue(): void {
               <span>runtime</span>
               <b>{{ selectedNode?.runtimes.length || 0 }} 个可用</b>
             </div>
-            <div class="ob-preview-prompt">
-              <span>工作区</span>
-              <p>由节点 daemon 托管；hub 不读取代码目录。</p>
-            </div>
           </div>
 
           <div v-else-if="step === 5" class="ob-plate ob-preview ob-secretary-plate">
@@ -309,7 +294,7 @@ function createSecretaryAndContinue(): void {
               <span class="avatar">S</span>
               <div>
                 <b>{{ secretaryName || DEFAULT_SECRETARY_NAME }}</b>
-                <span class="mono">Secretary · 全局唯一 · 随行 BOSS</span>
+                <span class="mono">Secretary</span>
               </div>
             </div>
             <div class="ob-preview-meta">
@@ -380,7 +365,6 @@ function createSecretaryAndContinue(): void {
         <div v-if="step === 4" class="ob-setup">
           <div class="ob-setup-block">
             <div class="ob-setup-head">
-              <span class="kicker">执行节点</span>
               <span class="ob-setup-meta">{{ nodeOnlineCount }} / {{ nodes.length }} 在线</span>
             </div>
             <label class="field ob-node-field">
@@ -392,9 +376,9 @@ function createSecretaryAndContinue(): void {
               </select>
             </label>
             <p class="ob-node-guide">
-              需要更多算力？在目标机器执行一次
+              在目标机器执行一次
               <code class="mono">ag node join --hub https://... --token &lt;token&gt; --name &lt;name&gt;</code>
-              即可接入新节点（token 在 设置 → 执行节点 生成）。工作区由节点 daemon 托管，不需要填代码目录。
+              即可接入新节点（token 在 设置 → 执行节点 生成）。
             </p>
             <p v-if="!nodeUsable" class="ob-setup-warn">没有在线的执行节点：先在目标机器接入节点，或跳过这一歩稍后再创建。</p>
             <button class="ob-node-skip" type="button" @click="skipNode">稍后接入，跳过</button>
@@ -403,10 +387,6 @@ function createSecretaryAndContinue(): void {
 
         <div v-else-if="step === 5" class="ob-setup ob-secretary-setup">
           <div class="ob-setup-block">
-            <div class="ob-setup-head">
-              <span class="kicker">创建 SECRETARY</span>
-              <span class="ob-setup-meta">必选 · 全局唯一</span>
-            </div>
             <label class="field ob-secretary-name-field">
               <span class="field-label">名称</span>
               <span class="ob-name-row">
@@ -447,7 +427,6 @@ function createSecretaryAndContinue(): void {
                   <span>{{ skill.name }}</span>
                 </label>
               </div>
-              <span class="ob-secretary-skill-note">默认选中 secretary-duty；之后可在 Settings → Secretary 调整。</span>
             </div>
             <p v-if="!secretaryAvailable" class="ob-setup-warn">
               需要先接入在线执行节点并准备 runtime，才能创建秘书。请返回上一步接入节点。
@@ -477,7 +456,6 @@ function createSecretaryAndContinue(): void {
 
           <div class="ob-setup-block">
             <div class="ob-setup-head">
-              <span class="kicker">创建第一个 leader</span>
               <span class="ob-setup-meta">可跳过</span>
             </div>
             <div class="form-grid ob-leader-grid">
@@ -516,7 +494,6 @@ function createSecretaryAndContinue(): void {
         <div v-else-if="step === 7" class="ob-setup">
           <div class="ob-setup-block">
             <div class="ob-setup-head">
-              <span class="kicker">创建第一个项目</span>
               <span class="ob-setup-meta">可跳过</span>
             </div>
             <label class="field">
@@ -525,7 +502,7 @@ function createSecretaryAndContinue(): void {
             </label>
             <label class="ob-git">
               <input v-model="git" type="checkbox" />
-              <span>用 git 自动记录数据目录（默认勾选，不上传云端）</span>
+              <span>用 git 自动记录数据目录（不上传云端）</span>
             </label>
           </div>
         </div>

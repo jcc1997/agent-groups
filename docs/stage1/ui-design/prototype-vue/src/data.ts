@@ -182,6 +182,23 @@ export const acceptance = {
 /** Global meetings are pulled out of leader rooms and live in the 会议 space. */
 export const meetings: Meeting[] = [
   {
+    id: 'mtg-3',
+    title: '办公室交付对齐',
+    status: 'open',
+    participantIds: ['l4'],
+    createdAt: '今天 10:30',
+    preMeetingSites: { boss: 'boss', l4: 'leader:l4' },
+    state: {
+      pageId: 'p1',
+      draft: '',
+      chatOpen: false,
+      messages: [
+        { id: 'mm-6', name: 'Old Humpy', from: 'secretary', role: 'secretary', text: '议程：办公室第一版的验收范围和遗留项。', at: '10:30' },
+        { id: 'mm-7', name: '赵 leader', from: 'leader', role: 'leader', text: '第一版已交付，今晚继续验证；先把范围确认一下。', at: '10:31' },
+      ],
+    },
+  },
+  {
     id: 'mtg-1',
     title: '支付对账跨零点范围',
     status: 'closed',
@@ -230,12 +247,13 @@ export const secretary: Secretary = {
   id: 'secretary',
   name: 'Old Humpy',
   runtime: 'DSH',
+  nodeId: 'node-mac-laptop',
   model: 'deepseek-v4.1-flash',
   prompt: '你是 boss 的秘书：把 boss 的指令整理成给 leader 的 prompt；替 boss 追踪每个 leader 的状态；在会上控场、记录结论与未决项；用 secretary-duty 的方法工作。',
   skills: ['secretary-duty'],
   status: 'idle',
   messages: [
-    { id: 'sec-1', from: 'secretary', name: 'Old Humpy', text: '早上好。周 leader 的越界审批已经放到他的直聊里；林 leader 想约你和周 leader 对齐支付对账范围。', at: '09:28' },
+    { id: 'sec-1', from: 'secretary', name: 'Old Humpy', text: '早上好。周 leader 的越界审批已经放到他的 Leader 房间里；林 leader 想约你和周 leader 对齐支付对账范围。', at: '09:28' },
     { id: 'sec-2', from: 'boss', name: '你', text: '先看周那边的审批，其他等会儿。', at: '09:29' },
     { id: 'sec-3', from: 'secretary', name: 'Old Humpy', text: '好。我记着两件事：周 leader 的审批待你裁决；林 leader 的会议请求待你确认。要我现在汇总一下说明吗？', at: '09:31', unread: true },
   ],

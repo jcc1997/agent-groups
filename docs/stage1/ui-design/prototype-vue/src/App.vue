@@ -55,6 +55,10 @@ const bossSite = ref(BOSS_SITE)
 const leaderSites = reactive<Record<string, string>>(
   Object.fromEntries(initialLeaders.map((leader) => [leader.id, leaderSiteId(leader.id)])),
 )
+for (const meeting of initialMeetings) {
+  if (meeting.status !== 'open') continue
+  for (const leaderId of meeting.participantIds) if (leaderSites[leaderId]) leaderSites[leaderId] = meetingSiteId(meeting.id)
+}
 const secretaryUnread = computed(() => secretary.messages.some((message) => message.unread))
 const bossSiteText = computed(() => `site: ${siteLabel(bossSite.value, leaders.value, meetings.value)}`)
 const siteEntries = computed<SiteEntry[]>(() => buildSiteEntries({
@@ -115,10 +119,13 @@ const topbarSubtitle = computed(() => {
   if (current.name === 'leader') {
     const leader = activeLeader.value
     if (!leader) return ''
-    return `${roomLabel(current.room)} · ${leader.runtime} · ${leaderPresence(leader)}`
+    return `${roomLabel(current.room)} · ${leader.runtime} · ${leaderPresence(leader, leaderSites[leader.id])}`
   }
   if (current.name === 'leader-config') return activeLeader.value?.name || ''
-  if (current.name === 'secretary') return '全局秘书 · BOSS 的幕僚长'
+  if (current.name === 'secretary') {
+    const status = secretary.status === 'busy' ? '工作中' : secretary.status === 'sleeping' ? '已停止' : '随行'
+    return `Secretary · ${status}`
+  }
   if (current.name === 'meeting') {
     const meeting = activeMeeting.value
     return meeting ? `${meeting.participantIds.length + 2} 人 · ${meeting.status === 'open' ? '进行中' : '已结束'}` : ''
@@ -459,6 +466,7 @@ useEventListener(window, 'hashchange', syncRoute)
       :projects="projects"
       :meetings="meetings"
       :secretary="secretary"
+      :leader-sites="leaderSites"
       :secretary-unread="secretaryUnread"
       :secretary-thinking="secretaryThinking"
       :boss-site-text="bossSiteText"
@@ -513,6 +521,7 @@ useEventListener(window, 'hashchange', syncRoute)
       :projects="projects"
       :meetings="meetings"
       :secretary="secretary"
+      :leader-sites="leaderSites"
       :secretary-unread="secretaryUnread"
       :secretary-thinking="secretaryThinking"
       :boss-site-text="bossSiteText"
@@ -545,7 +554,6 @@ useEventListener(window, 'hashchange', syncRoute)
   <SitePanel
     v-if="sitePanelOpen"
     :entries="siteEntries"
-    :boss-site="bossSiteText"
     :secretary="secretary"
     :on-close="closeSitePanel"
   />

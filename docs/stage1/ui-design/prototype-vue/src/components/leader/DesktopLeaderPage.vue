@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import type { ComposerToken, Leader, Message, RoomKind, Route, Secretary, ThreadReply } from '../../types'
 import { acceptance } from '../../data'
 import { useLeaderRoom } from '../../composables/useLeaderRoom'
@@ -25,6 +25,7 @@ const props = defineProps<{
   leaders: Leader[]
   secretary: Secretary
   secretaryUnread: boolean
+  leaderSites: Record<string, string>
   bossSiteText: string
   onNavigate: (path: string) => void
   onDecide: (id: string, status: 'approved' | 'rejected') => void
@@ -44,6 +45,11 @@ const paneOpen = computed(() => paneMode.value !== 'closed')
 const paneState = computed<'closed' | 'narrow' | 'open'>(() => (leader.value ? paneMode.value : 'closed'))
 
 const showCreate = ref(false)
+let listPointerDown = false
+function onListPointerDown() {
+  listPointerDown = true
+  if (paneMode.value === 'open') paneMode.value = 'narrow'
+}
 const acceptanceThread: ThreadReply[] = [
   { id: 'acceptance-r1', name: '小北', text: 'QA 已按这三步跑完，API 78/78、UI 36/36 都通过。', at: '今天 10:20' },
   { id: 'acceptance-r2', name: '阿岚', text: '内网地址我在工位能访问，出门打不开属于已知限制。', at: '今天 10:26' },
@@ -88,12 +94,10 @@ watch(() => props.route, (next) => {
   }
 })
 
-function focusList(event: FocusEvent) {
-  if (paneMode.value !== 'open') return
-  const target = event.target as HTMLElement | null
-  if (target?.closest('.leader-row')) return
-  paneMode.value = 'narrow'
-}
+onMounted(() => {
+  if (props.route.name === 'leader' || props.route.name === 'leader-config') paneMode.value = 'open'
+})
+
 function clickIndex(event: MouseEvent) {
   if (paneMode.value !== 'open') return
   const target = event.target as HTMLElement | null
@@ -158,14 +162,14 @@ function handleThreadToggle(message: Message, open: boolean) {
       <template #index>
         <DesktopLeaderIndex
           :leaders="props.leaders"
+          :leader-sites="props.leaderSites"
           :secretary="props.secretary"
           :secretary-unread="props.secretaryUnread"
-          :secretary-site="props.bossSiteText"
           :active-id="selectedId"
           :on-select="selectLeader"
           :on-select-secretary="() => props.onNavigate('#/secretary')"
-          :on-focus-list="focusList"
           :on-click-index="clickIndex"
+          :on-pointer-down="onListPointerDown"
         />
       </template>
 
@@ -178,7 +182,7 @@ function handleThreadToggle(message: Message, open: boolean) {
               <div class="room-name">{{ leader.name }}</div>
               <div class="room-meta">
                 <span>{{ leader.runtime }}</span>
-                <span class="room-presence">{{ leaderPresence(leader) }}</span>
+                <span class="room-presence">{{ leaderPresence(leader, props.leaderSites[leader.id]) }}</span>
                 <span class="room-site">{{ props.bossSiteText }}</span>
               </div>
             </div>

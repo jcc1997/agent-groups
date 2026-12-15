@@ -30,11 +30,11 @@ const props = defineProps<{
 }>()
 
 const sections = [
-  { id: 'basic', anchor: 'cfg-basic', num: '01', label: '基础', title: '基础', desc: '执行节点、runtime、模型与工作语言。' },
-  { id: 'prompt', anchor: 'cfg-prompt', num: '02', label: '提示词', title: '提示词', desc: '平台介绍与 leader 通用职责只读；专属 prompt 可编辑。' },
-  { id: 'skills', anchor: 'cfg-skills', num: '03', label: 'Skills', title: 'Skills', desc: 'leader 的 skills 由人从通用仓库选择。' },
-  { id: 'tools', anchor: 'cfg-tools', num: '04', label: '工具与权限', title: '工具与权限', desc: '危险操作默认需要 boss 审批。' },
-  { id: 'team', anchor: 'cfg-team', num: '05', label: '团队', title: '团队', desc: 'niuma 的节点默认沿用 leader；skills 由 leader 决定，可随时热更。' },
+  { id: 'basic', anchor: 'cfg-basic', num: '01', label: '基础', title: '基础' },
+  { id: 'prompt', anchor: 'cfg-prompt', num: '02', label: '提示词', title: '提示词' },
+  { id: 'skills', anchor: 'cfg-skills', num: '03', label: 'Skills', title: 'Skills' },
+  { id: 'tools', anchor: 'cfg-tools', num: '04', label: '工具与权限', title: '工具与权限' },
+  { id: 'team', anchor: 'cfg-team', num: '05', label: '团队', title: '团队' },
 ] as const
 
 const tools = ['允许创建 niuma', '工作区操作', '网络访问', '危险操作需审批']
@@ -199,7 +199,7 @@ useEventListener(scroller, 'scroll', onScroll, { passive: true })
     <div class="config-head">
       <div>
         <div class="config-title">Leader 配置</div>
-        <div class="config-sub">{{ props.leaderName }} · 下一次对话生效</div>
+        <div class="config-sub">{{ props.leaderName }}</div>
       </div>
       <div class="config-actions">
         <Button :on-click="props.onBack">取消</Button>
@@ -228,7 +228,7 @@ useEventListener(scroller, 'scroll', onScroll, { passive: true })
 
       <div class="settings-content">
         <section id="cfg-basic" class="set-section">
-          <SectionHeader num="01" title="基础" description="执行节点、runtime、模型与工作语言。节点启动后锁定。" />
+          <SectionHeader num="01" title="基础" />
           <div class="form-grid">
             <Field class="config-node-field" label="执行节点">
               <div class="node-field-row">
@@ -242,8 +242,8 @@ useEventListener(scroller, 'scroll', onScroll, { passive: true })
                 </span>
               </div>
               <p class="config-note node-config-hint">
-                <template v-if="leaderStarted">已启动：节点锁定，不能切换；niuma 创建时可以另选节点。</template>
-                <template v-else>未启动：可以切换节点；runtime 与模型选项来自所选节点。</template>
+                <template v-if="leaderStarted">已启动：节点锁定。</template>
+                <template v-else>runtime 与模型来自所选节点。</template>
                 <button type="button" class="node-proto-toggle" @click.stop="toggleStarted">
                   原型：{{ leaderStarted ? '模拟未启动' : '模拟已启动' }}
                 </button>
@@ -275,7 +275,7 @@ useEventListener(scroller, 'scroll', onScroll, { passive: true })
         </section>
 
         <section id="cfg-prompt" class="set-section">
-          <SectionHeader num="02" title="提示词" description="平台介绍与 leader 通用职责只读；专属 prompt 可编辑。" />
+          <SectionHeader num="02" title="提示词" />
           <div class="prompt-fields">
             <div class="prompt-layer">
               <div class="prompt-layer-head"><span>平台介绍</span><Tag>产品固定</Tag></div>
@@ -315,7 +315,7 @@ useEventListener(scroller, 'scroll', onScroll, { passive: true })
         </section>
 
         <section id="cfg-tools" class="set-section">
-          <SectionHeader num="04" title="工具与权限" description="危险操作默认需要 boss 审批。" />
+          <SectionHeader num="04" title="工具与权限" />
           <ListRow v-for="name in tools" :key="name" variant="setting">
             <div class="switch-copy"><b>{{ name }}</b></div>
             <template #trailing><button class="switch on" type="button"></button></template>
@@ -323,7 +323,7 @@ useEventListener(scroller, 'scroll', onScroll, { passive: true })
         </section>
 
         <section id="cfg-team" class="set-section">
-          <SectionHeader num="05" title="团队" description="节点默认沿用 leader，可在创建时另选；启动后锁定。" />
+          <SectionHeader num="05" title="团队" />
           <ListRow v-for="member in niumaMembers" :key="member.id" variant="setting">
             <div class="switch-copy">
               <b>

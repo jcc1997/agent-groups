@@ -11,7 +11,7 @@ const props = defineProps<{
   onConfirmMeeting?: (requestId: string) => void
 }>()
 
-const kindLabel = computed(() => props.card.kind === 'approval' ? '审批' : props.card.kind === 'notice' ? '知会' : 'MEETING REQUEST')
+const kindLabel = computed(() => props.card.kind === 'approval' ? '审批' : props.card.kind === 'notice' ? '知会' : '会议请求')
 const participantNames = computed(() => {
   if (props.card.kind !== 'meeting_request') return ''
   return props.card.participantIds.map((id) => props.leaders?.find((leader) => leader.id === id)?.name ?? id).join('、')
@@ -48,13 +48,12 @@ const participantNames = computed(() => {
     <template v-else-if="props.card.kind === 'meeting_request'">
       <div class="msg-card-title">{{ props.card.title }}</div>
       <div v-if="props.card.agenda" class="msg-card-row"><span>议程</span><span>{{ props.card.agenda }}</span></div>
-      <div class="msg-card-row"><span>参会人</span><span>{{ participantNames }} + {{ props.secretaryName || 'Secretary' }}（以及你）</span></div>
-      <div class="msg-card-row"><span>确认后</span><span>创建会议；所有成员自动进入 meeting room；你的界面自动跳转。</span></div>
+      <div class="msg-card-row"><span>参会人</span><span>{{ participantNames }} + {{ props.secretaryName || 'Secretary' }}</span></div>
+      <div class="msg-card-row"><span>确认后</span><span>全员入会并跳转</span></div>
       <div v-if="props.card.status === 'pending'" class="msg-card-actions">
         <Button size="sm" variant="quiet" :on-click="() => { if (props.card.kind === 'meeting_request') props.card.status = 'declined' }">暂不开</Button>
         <Button variant="solid" size="sm" :on-click="() => props.onConfirmMeeting?.(props.card.id)">确认开会 →</Button>
       </div>
-      <p v-else-if="props.card.status === 'confirmed'" class="msg-card-footnote">已创建会议；可从「会议」页再次进入。</p>
     </template>
     <template v-else>
       <div class="msg-card-title">{{ props.card.text }}</div>

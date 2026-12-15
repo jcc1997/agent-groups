@@ -25,6 +25,7 @@ const props = defineProps<{
   leaders: Leader[]
   secretary: Secretary
   secretaryUnread: boolean
+  leaderSites: Record<string, string>
   bossSiteText: string
   onNavigate: (path: string) => void
   onDecide: (id: string, status: 'approved' | 'rejected') => void
@@ -121,9 +122,9 @@ function handleThreadToggle(message: Message, open: boolean) {
       </PageHeader>
       <MobileLeaderIndex
         :leaders="props.leaders"
+        :leader-sites="props.leaderSites"
         :secretary="props.secretary"
         :secretary-unread="props.secretaryUnread"
-        :secretary-site="props.bossSiteText"
         :on-select="selectLeader"
         :on-select-secretary="() => props.onNavigate('#/secretary')"
       />
@@ -138,7 +139,7 @@ function handleThreadToggle(message: Message, open: boolean) {
             <div class="room-name">{{ leader.name }}</div>
             <div class="room-meta">
               <span>{{ leader.runtime }}</span>
-              <span class="room-presence">{{ leaderPresence(leader) }}</span>
+              <span class="room-presence">{{ leaderPresence(leader, props.leaderSites[leader.id]) }}</span>
               <span class="room-site">{{ props.bossSiteText }}</span>
             </div>
           </div>
@@ -264,7 +265,7 @@ function handleThreadToggle(message: Message, open: boolean) {
       />
     </section>
 
-    <EmptyState v-else title="没有找到这个 leader" description="返回列表重新选择。">
+    <EmptyState v-else title="没有找到这个 leader">
       <Button :on-click="() => props.onNavigate(routePath({ name: 'leaders' }))">返回列表</Button>
     </EmptyState>
     <CreateDialog

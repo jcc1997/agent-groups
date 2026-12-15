@@ -54,15 +54,12 @@ onUnmounted(() => {
   <div class="create-backdrop" @click.self="props.onClose">
     <div class="create-dialog node-join-dialog" role="dialog" aria-label="添加执行节点">
       <div class="create-dialog-head">
-        <div>
-          <div class="kicker">NODE</div>
-          <h2>添加执行节点</h2>
-        </div>
+        <h2>添加执行节点</h2>
         <button type="button" class="create-close" aria-label="关闭" @click="props.onClose">×</button>
       </div>
 
       <p class="node-join-desc">
-        在目标机器上执行一次 join 命令。token 只显示一次；daemon 接入后自动上报 runtime，工作区由 daemon 托管，hub 不需要仓库地址。
+        在目标机器上执行一次 join 命令。token 只显示一次。
       </p>
 
       <div class="node-join-field">
@@ -87,12 +84,12 @@ onUnmounted(() => {
           <code>{{ DISPLAY_COMMAND }}</code>
           <Button size="sm" :on-click="copyCommand">{{ copied === 'command' ? '已复制' : '复制命令' }}</Button>
         </div>
-        <p class="node-join-footnote">把 <code>&lt;token&gt;</code> 换成上面的 token；<code>--name</code> 可改成你的节点名。</p>
+        <p class="node-join-footnote">把 <code>&lt;token&gt;</code> 换成上面的 token；<code>--name</code> 可改节点名。</p>
       </div>
 
       <div v-if="joinState === 'idle'" class="node-join-status">
         <span class="dot idle"></span>
-        <span>当前 {{ onlineCount }} 个节点在线。命令执行后节点会自动出现在列表，首次心跳前显示「接入中」。</span>
+        <span>当前 {{ onlineCount }} 个节点在线。接入后自动出现在列表。</span>
       </div>
       <div v-else-if="joinState === 'pending'" class="node-join-status pending">
         <span class="dot busy"></span>

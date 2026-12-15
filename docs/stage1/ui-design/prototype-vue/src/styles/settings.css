@@ -164,6 +164,15 @@
 .settings-page .set-body {
   margin-top: var(--space-3);
 }
+.settings-page .set-hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.settings-page .token-hint {
+  margin-top: var(--space-1-5);
+}
 
 /* ---------------- definition rows ---------------- */
 .settings-page .def-row {

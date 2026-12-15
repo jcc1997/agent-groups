@@ -37,7 +37,7 @@ Leader（默认首页）
 自上而下：
 
 1. **秘书 tab**（固定，所有 leader 之前）：打开 boss room（`#/secretary`）；有未读点；不是 leader row，不参与排序，不需要搜索；手机同样在列表顶部；
-2. 每个 leader 一行：名称、runtime、状态、待办类型 / 知会、最后一条消息摘要；
+2. 每个 leader 一行：name / name-slug / runtime & node / status（`idle / working / meeting`）/ latest message + 特殊卡标签；`meeting` 只表示真的在开放 meeting room；
    - 有待办的 leader 在前；只有知会也显示；
    - 桌面：点击只选中 leader；点击 / focus 右侧房间才展开；mobile：点击进入房间详情。
 

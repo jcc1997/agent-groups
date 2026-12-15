@@ -7,6 +7,7 @@
 - 机器可读 token：[`theme-tokens.json`](theme-tokens.json)
 
 - [prototype-vue/](prototype-vue/)：**新 canonical 原型**（Vue 3.5 + TS + Vite，与最终前端同栈；CR-003 Secretary/site/全局会议）
+- [`prototype-ui-spec.md`](prototype-ui-spec.md)：**原型实施口径**（布局 / 状态 / 文案 / 组件 / 反模式，实现按此执行）
 
 ## 打开
 

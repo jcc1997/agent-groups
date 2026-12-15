@@ -15,6 +15,7 @@ const props = defineProps<{
   secretary: Secretary
   secretaryUnread: boolean
   secretaryThinking: boolean
+  leaderSites: Record<string, string>
   bossSiteText: string
   onNavigate: (path: string) => void
   onCreateLeader: (value: { name: string; runtime: string; model?: string; nodeId?: string }) => void
@@ -22,11 +23,32 @@ const props = defineProps<{
 }>()
 
 const showCreate = ref(false)
+let listPointerDown = false
+function onListPointerDown() {
+  listPointerDown = true
+  if (paneMode.value === 'open') paneMode.value = 'narrow'
+}
+const paneMode = ref<'closed' | 'narrow' | 'open'>('open')
+
+function clickIndex(event: MouseEvent) {
+  if (paneMode.value !== 'open') return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('.leader-row')) return
+  paneMode.value = 'narrow'
+}
+function focusRoom() {
+  if (paneMode.value === 'closed') return
+  paneMode.value = 'open'
+}
 
 function selectLeader(leader: Leader) {
   props.onNavigate(routePath({ name: 'leader', leaderId: leader.id, room: 'direct' }))
 }
 function selectSecretary() {
+  if (props.route.name === 'secretary') {
+    paneMode.value = 'narrow'
+    return
+  }
   props.onNavigate(routePath({ name: 'secretary' }))
 }
 </script>
@@ -39,21 +61,21 @@ function selectSecretary() {
       </template>
     </PageHeader>
 
-    <SplitLayout variant="leader">
+    <SplitLayout variant="leader" :state="paneMode">
       <template #index>
         <DesktopLeaderIndex
           :leaders="props.leaders"
+          :leader-sites="props.leaderSites"
           :secretary="props.secretary"
           :secretary-unread="props.secretaryUnread"
-          :secretary-site="props.bossSiteText"
           active-id="secretary"
           :on-select="selectLeader"
           :on-select-secretary="selectSecretary"
-          :on-focus-list="() => {}"
-          :on-click-index="() => {}"
+          :on-click-index="clickIndex"
+          :on-pointer-down="onListPointerDown"
         />
       </template>
-      <section class="room boss-room-host">
+      <section class="room boss-room-host" @focusin="focusRoom" @click="focusRoom">
         <BossRoom
           :secretary="props.secretary"
           :messages="props.secretary.messages"

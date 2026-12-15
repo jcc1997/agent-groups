@@ -24,7 +24,7 @@
 | `PageHeader.vue` | `title`、`sub`、`kicker`、`variant: page \| board`；`#actions` 放按钮。 |
 | `SplitLayout.vue` | `variant: directory \| leader`、`collapsed`；`#index` 放左目录，默认 slot 放右内容。 |
 | `ListRow.vue` | `variant: leader \| setting`、`active`、`onClick`；`#leading` 放头像，设置行还可用 `#trailing`。 |
-| `SectionHeader.vue` | `num`、`title`、`description`、`layout: inline \| stacked`。 |
+| `SectionHeader.vue` | `num`、`title`、`layout: inline \| stacked`；不传 description，标题下不写说明副标。 |
 | `EmptyState.vue` | `title`、`description`；默认 slot 放下一步动作。 |
 | `Composer.vue` | `modelValue`、`onUpdate(value)`、`onSend()`、`placeholder`、`sendLabel`。 |
 | `MessageBubble.vue` | `name`、`text`、`role`、`tone: leader \| boss`、`variant: timeline \| compact`；默认 slot 放消息卡。 |

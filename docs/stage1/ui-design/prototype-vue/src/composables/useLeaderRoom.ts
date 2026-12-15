@@ -114,7 +114,7 @@ export function useLeaderRoom(options: {
     return Boolean(payload.tokens?.some((token) => token.type === 'mention' && token.label === 'Secretary')) || payload.text.includes('Secretary')
   }
   function replyAsSecretary(current: Leader) {
-    const text = '我在。已记下你在这条直聊里的要求；需要我继续跟进时直接 @ 我。'
+    const text = '我在。已记下你在这条 Leader 房间消息里的要求；需要我继续跟进时直接 @ 我。'
     window.setTimeout(() => {
       extraMessages.value = {
         ...extraMessages.value,

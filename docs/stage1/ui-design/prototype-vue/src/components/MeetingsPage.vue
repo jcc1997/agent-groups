@@ -54,21 +54,18 @@ function goConfirm(request: { leaderId: string }) {
 
 <template>
   <section class="meetings-page leader-page">
-    <PageHeader
-      title="会议"
-      sub="会议不再挂在某个 leader 的房间下。多 leader 同会、白板、讨论与纪要都在这里。"
-    />
+    <PageHeader title="会议" />
 
     <div v-if="pendingRequests.length" class="meeting-pending-zone">
       <div class="meeting-zone-label"><span>待你确认</span><span>{{ String(pendingRequests.length).padStart(2, '0') }}</span></div>
       <article v-for="request in pendingRequests" :key="request.requestId" class="meeting-pending-card">
         <div class="meeting-pending-main">
-          <div class="meeting-pending-kicker"><Icon name="meetings" :size="12" /> meeting request · {{ request.leaderName }}</div>
+          <div class="meeting-pending-kicker"><Icon name="meetings" :size="12" /> {{ request.leaderName }} 发起</div>
           <h3>{{ request.title }}</h3>
           <p>{{ request.agenda }}</p>
-          <div class="meeting-pending-meta">参会人：{{ request.participants }} <span>·</span> 你确认后，所有人自动进入会议</div>
+          <div class="meeting-pending-meta">参会人：{{ request.participants }}</div>
         </div>
-        <Button variant="solid" size="sm" :on-click="() => goConfirm(request)">去直聊确认 →</Button>
+        <Button variant="solid" size="sm" :on-click="() => goConfirm(request)">去 Leader 房间确认 →</Button>
       </article>
     </div>
 
@@ -77,7 +74,6 @@ function goConfirm(request: { leaderId: string }) {
       <div v-if="openMeetings.length" class="meeting-grid">
         <button v-for="meeting in openMeetings" :key="meeting.id" type="button" class="meeting-tile is-open" @click="open(meeting)">
           <span class="meeting-tile-top">
-            <span class="meeting-status"><span class="dot open"></span>进行中</span>
             <span class="meeting-time">{{ meeting.createdAt }}</span>
           </span>
           <span class="meeting-tile-title">{{ meeting.title }}</span>
@@ -94,7 +90,7 @@ function goConfirm(request: { leaderId: string }) {
           </span>
         </button>
       </div>
-      <p v-else class="meeting-empty-line">没有进行中的会议。leader 可在直聊里发起 meeting request；你确认后会出现在这里。</p>
+      <p v-else class="meeting-empty-line">还没有进行中的会议。</p>
     </section>
 
     <section class="meeting-list-zone">
@@ -102,11 +98,10 @@ function goConfirm(request: { leaderId: string }) {
       <div v-if="closedMeetings.length" class="meeting-grid">
         <button v-for="meeting in closedMeetings" :key="meeting.id" type="button" class="meeting-tile is-closed" @click="open(meeting)">
           <span class="meeting-tile-top">
-            <span class="meeting-status"><span class="dot closed"></span>已结束</span>
             <span class="meeting-time">{{ meeting.closedAt || meeting.createdAt }}</span>
           </span>
           <span class="meeting-tile-title">{{ meeting.title }}</span>
-          <span class="meeting-tile-desc">{{ meeting.minutes || '会议聊天仍可被成员查看' }}</span>
+          <span class="meeting-tile-desc">{{ meeting.minutes || '未生成纪要' }}</span>
           <span class="meeting-tile-foot">
             <span class="meeting-people">
               <span v-for="id in meeting.participantIds" :key="id" class="meeting-avatar">
@@ -114,7 +109,7 @@ function goConfirm(request: { leaderId: string }) {
               </span>
               <span class="meeting-people-names">{{ namesOf(meeting) }}</span>
             </span>
-            <span class="meeting-project mono">只读 · {{ meeting.closedAt || '已结束' }}</span>
+            <span class="meeting-project mono">只读</span>
           </span>
         </button>
       </div>

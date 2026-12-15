@@ -1,79 +1,51 @@
 <script setup lang="ts">
 import type { Leader, Secretary } from '../../types'
-import { hasUnreadMessage, leaderLastMessage, leaderPresence, leaderTag } from '../../lib/leader'
-import { nodeById, nodeStatusMetaOf } from '../../lib/nodes'
-import Avatar from '../ui/Avatar.vue'
-import ListRow from '../ui/ListRow.vue'
-import Tag from '../ui/Tag.vue'
+import { hasUnreadMessage, leaderLastMessage, leaderLatestTag, leaderPresence } from '../../lib/leader'
+import AgentRow from './AgentRow.vue'
 import SecretaryRow from './SecretaryRow.vue'
 
 const props = defineProps<{
   leaders: Leader[]
+  leaderSites: Record<string, string>
   secretary: Secretary
   secretaryUnread?: boolean
-  secretarySite?: string
   activeId: string
   onSelect: (leader: Leader) => void
   onSelectSecretary: () => void
-  onFocusList: (event: FocusEvent) => void
   onClickIndex: (event: MouseEvent) => void
+  onPointerDown: () => void
 }>()
 
-function nodeLabel(leader: Leader): string {
-  return nodeById(leader.nodeId)?.name ?? '未分配'
-}
-function nodeTone(leader: Leader): string {
-  const node = nodeById(leader.nodeId)
-  return node ? nodeStatusMetaOf(node.status).tone : 'muted'
-}
-function nodeTitle(leader: Leader): string {
-  const node = nodeById(leader.nodeId)
-  return node ? `执行节点：${node.name} · ${nodeStatusMetaOf(node.status).label}` : '执行节点：未分配'
+function presence(leader: Leader) {
+  return leaderPresence(leader, props.leaderSites[leader.id])
 }
 </script>
 
 <template>
-  <div class="leader-index-inner" tabindex="0" @focusin="props.onFocusList" @click="props.onClickIndex">
+  <div class="leader-index-inner" tabindex="0" @click="props.onClickIndex" @pointerdown="props.onPointerDown">
     <SecretaryRow
       :secretary="props.secretary"
       :unread="props.secretaryUnread"
-      :site="props.secretarySite"
       :active="props.activeId === 'secretary'"
       :on-click="props.onSelectSecretary"
     />
     <div class="index-head">
       <span>Leaders</span><span>{{ String(props.leaders.length).padStart(2, '0') }}</span>
     </div>
-    <ListRow
+    <AgentRow
       v-for="item in props.leaders"
       :key="item.id"
-      variant="leader"
+      :name="item.name"
+      :slug="item.slug"
+      :seed="item.id"
+      :runtime="item.runtime"
+      :node-id="item.nodeId"
+      :presence="presence(item)"
+      :latest-text="leaderLastMessage(item)"
+      :latest-tag="leaderLatestTag(item)"
+      :unread="hasUnreadMessage(item)"
       :active="item.id === props.activeId"
       :on-click="() => props.onSelect(item)"
-    >
-      <template #leading>
-        <span class="leader-avatar-wrap">
-          <Avatar :name="item.name" :seed="item.id" />
-          <span v-if="hasUnreadMessage(item)" class="unread-badge" title="有未读消息" aria-label="有未读消息"></span>
-        </span>
-      </template>
-      <span class="leader-copy">
-        <span class="leader-top">
-          <span class="leader-name">{{ item.name }}</span>
-          <Tag v-if="leaderTag(item)">{{ leaderTag(item) }}</Tag>
-          <span class="leader-presence" :class="leaderPresence(item)">
-            <span class="dot" :class="leaderPresence(item) === 'idle' ? 'idle' : 'busy'"></span>{{ leaderPresence(item) }}
-          </span>
-        </span>
-        <span class="leader-subline">
-          <span class="leader-slug mono">{{ item.slug }}</span>
-          <span class="leader-sep" aria-hidden="true">·</span>
-          <span class="leader-runtime mono">{{ item.runtime }}</span>
-          <span class="leader-sep" aria-hidden="true">·</span>
-          <span class="leader-node mono" :class="'tone-' + nodeTone(item)" :title="nodeTitle(item)">{{ nodeLabel(item) }}</span>
-        </span>
-        <span class="leader-desc" :title="leaderLastMessage(item)">{{ leaderLastMessage(item) }}</span>
-      </span>
-    </ListRow>
+    />
   </div>
 </template>

@@ -85,10 +85,7 @@ function submit() {
   <div class="create-backdrop" @click.self="props.onClose">
     <form class="create-dialog" :class="{ 'create-leader-dialog': props.kind === 'leader' }" @submit.prevent="submit">
       <div class="create-dialog-head">
-        <div>
-          <div class="kicker">{{ props.kind === 'leader' ? 'LEADER' : 'PROJECT' }}</div>
-          <h2>{{ props.kind === 'leader' ? '创建 leader' : '创建项目' }}</h2>
-        </div>
+        <h2>{{ props.kind === 'leader' ? '创建 leader' : '创建项目' }}</h2>
         <button type="button" class="create-close" aria-label="关闭" @click="props.onClose">×</button>
       </div>
       <label class="field">
@@ -161,12 +158,9 @@ function submit() {
         </section>
         <label class="field">
           <span class="field-label">专属 prompt</span>
-          <textarea v-model="prompt" class="textarea" rows="3" placeholder="会写入该 leader 的 system prompt；只对该 leader 生效。"></textarea>
-          <span class="ui-field__hint">会写入 system prompt；之后的个人配置仍可修改。</span>
+          <textarea v-model="prompt" class="textarea" rows="3"></textarea>
+          <span class="ui-field__hint">会写入该 leader 的 system prompt；之后仍可在配置中修改。</span>
         </label>
-        <p class="node-remember-line">
-          节点在 leader 启动后锁定，之后不能切换；niuma 创建时默认沿用 leader 的节点，可另选。
-        </p>
       </template>
       <div v-if="props.kind === 'leader'" class="create-skills">
         <div class="skill-picker-head">

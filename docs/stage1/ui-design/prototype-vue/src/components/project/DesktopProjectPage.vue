@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import type { Leader, Project, Requirement, Route } from '../../types'
 import { boardPages } from '../../data'
 import { findLeader, requirementStatusLabel, taskStatusLabel } from '../../lib/project'
+import { leaderStatusLabel } from '../../lib/leader'
 import { findKnowledgeFile } from '../../lib/knowledge'
 import { routePath } from '../../router'
 import BoardContent from '../room/BoardContent.vue'
@@ -209,7 +210,7 @@ function openTaskFromTree(req: Requirement, task: Requirement['tasks'][number]) 
             <span class="kicker">项目设置</span>
           </div>
           <h2 class="project-title">{{ project.name }}</h2>
-          <p class="project-sub">设置只影响这个项目；归档后从列表隐藏。</p>
+          <p class="project-sub">归档后从列表隐藏。</p>
           <div class="form-grid project-form-grid">
             <Field label="项目名"><input class="input" :value="project.name" /></Field>
             <Field label="描述"><input class="input" :value="project.description || ''" /></Field>
@@ -252,7 +253,6 @@ function openTaskFromTree(req: Requirement, task: Requirement['tasks'][number]) 
                   <Avatar :name="leaderOf(req)!.name" :seed="leaderOf(req)!.id" size="sm" />
                   {{ leaderOf(req)!.name }}
                 </span>
-                <span class="requirement-tree-count">{{ req.tasks.length }} 个任务</span>
                 <button type="button" class="requirement-tree-detail" @click="openRequirement(req)">
                   详情 <Icon name="chevron-right" :size="13" />
                 </button>
@@ -280,7 +280,6 @@ function openTaskFromTree(req: Requirement, task: Requirement['tasks'][number]) 
           <div class="knowledge-section">
             <div class="knowledge-head">
               <div class="doc-label">知识库</div>
-              <span>项目文档与决策记录</span>
             </div>
             <KnowledgeTree :selected-id="route.name === 'project-knowledge' ? route.fileId : ''" :on-select-file="openKnowledge" />
           </div>
@@ -300,7 +299,7 @@ function openTaskFromTree(req: Requirement, task: Requirement['tasks'][number]) 
                 <Avatar :name="reqLeader.name" :seed="reqLeader.id" size="md" />
                 <span class="requirement-leader-copy">
                   <b>{{ reqLeader.name }}</b>
-                  <small>负责 leader · {{ reqLeader.runtime }} · {{ reqLeader.status }}</small>
+                  <small>负责 · {{ reqLeader.runtime }} · {{ leaderStatusLabel(reqLeader.status) }}</small>
                 </span>
                 <span class="requirement-leader-go">打开房间 <Icon name="chevron-right" :size="13" /></span>
               </button>
@@ -317,7 +316,7 @@ function openTaskFromTree(req: Requirement, task: Requirement['tasks'][number]) 
 
           <section class="requirement-block">
             <div class="requirement-block-head">
-              <h3>任务</h3><span>{{ selectedReq.tasks.length }} 个</span>
+              <h3>任务</h3>
             </div>
             <div class="task-list">
               <article v-for="task in selectedReq.tasks" :key="task.id" class="task-item">
@@ -349,13 +348,13 @@ function openTaskFromTree(req: Requirement, task: Requirement['tasks'][number]) 
 
           <section class="requirement-block">
             <div class="requirement-block-head"><h3>验收记录</h3></div>
-            <p class="requirement-empty">尚未验收；leader 自验后在这里生成记录。</p>
+            <p class="requirement-empty">尚未验收。</p>
           </section>
 
           <section class="requirement-block requirement-board-card">
             <div>
               <div class="requirement-block-head"><h3>需求决议白板</h3></div>
-              <p class="requirement-empty">所有会议共享 · 范围 / 方案 / 风险 / 待讨论</p>
+              <p class="requirement-empty">所有会议共享。</p>
             </div>
             <Button size="sm" :on-click="openBoard">打开白板</Button>
           </section>
