@@ -66,7 +66,7 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
   - **leader**：自己的 leader room / office room（和 niuma 的办公室）/ meeting room；
   - **niuma**：office room / meeting room；
   - **secretary**：通常与 boss 一致（leader room / boss room / meeting room）；被 boss 派去找 leader 时在目标 leader room（away），直到下一次被 boss @；
-- **UI 必须有地方显示 `site: xxx`**；
+- **UI 必须展示每个角色（所有 agent，不只 secretary）的 site**；具体展示位置/样式在原型阶段决定；
 - 直聊结构不变：leader room = boss + leader + secretary；boss room = boss + secretary；office room = leader + niuma；meeting room = 参与者；
 - 当前实现偏差：`activeRoomId` 只是 `room_read/room_say` 默认房间，delivery 仍按全部 room membership；需要按上面改。
 
@@ -89,10 +89,6 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 4. **非当前 room 的 @ 提及**
    - @ 是否穿透 currentRoom？例如 boss 在 leader room `@secretary`，secretary 当前在别的 leader room（away）→ 是否召回/切换？
    - leader 被 @ 时是否立刻切换 currentRoom，还是只提示 backlog？
-5. **UI 的 site 展示位置**
-   - 只在 secretary 位置面板显示，还是所有 agent 都显示？
-   - 具体位置：全局 header / 房间 header / agent 行 / 位置面板？
-   - 文案就用 `site: xxx`？
 6. **boss room**
    - 是 cmd+k 打开的那个持久 room 吗？
    - 成员只有 boss + secretary？是否出现在房间列表/搜索？
@@ -175,6 +171,7 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 - 2026-12-15：CR-003 建档；A 部分明确“三人直聊”“跟随 boss 实时订阅”“外部派出→离开直到被 @”“需要 position panel”；提出 site 概念；B–G 待逐个讨论。
 - 2026-12-15：A 更新——**site 不做独立容器，site = 当前 room；`room_enter` 切换 currentRoomId；一个 agent 同一时间只有一个 current room**。待定：current room 是否决定 delivery、各角色默认 room、boss 不在 room 时的位置、meeting 切换、位置面板范围。
 - 2026-12-15：A 再更新——**currentRoom 决定实时投递；其他 room 为 backlog，可不订阅读 backlog / 发言**；明确各角色可处 room 集合（boss/leader/niuma/secretary），UI 需显示 `site: xxx`；每个 agent 必须始终有一个 site。
+- 2026-12-15：确认 **UI 展示每个角色的 site 位置**；具体组件/样式/摆放留到原型阶段决定。
 
 ## 6. 不要做
 
