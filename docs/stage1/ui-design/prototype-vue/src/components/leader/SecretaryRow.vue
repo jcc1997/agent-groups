@@ -10,7 +10,7 @@ const props = defineProps<{
   onClick: () => void
 }>()
 
-const presence = computed(() => (props.secretary.status === 'busy' ? 'working' : 'idle'))
+const presence = computed(() => props.secretary.status === 'busy' ? 'working' : props.secretary.status === 'stalled' || props.secretary.status === 'sleeping' ? 'stopped' : 'idle')
 const latestText = computed(() => props.secretary.messages[props.secretary.messages.length - 1]?.text ?? '')
 </script>
 

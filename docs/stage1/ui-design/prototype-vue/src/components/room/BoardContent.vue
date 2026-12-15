@@ -12,6 +12,7 @@ const props = defineProps<{
   pageId: string
   onPageChange: (id: string) => void
   title?: string
+  readonly?: boolean
 }>()
 
 const page = computed(() => boardPages.find((p) => p.id === props.pageId) || boardPages[0])
@@ -45,6 +46,7 @@ function finishDrag() {
   document.body.style.userSelect = ''
 }
 function startDrag(block: BoardBlockData, event: PointerEvent) {
+  if (props.readonly) return
   if (event.pointerType === 'mouse' && event.button !== 0) return
   event.preventDefault()
   draggingId.value = block.id
@@ -94,7 +96,7 @@ async function copyReference(block: BoardBlockData) {
         :style="draggingId === block.id ? { transform: `translateY(${dragOffset}px)` } : undefined"
         :data-node-id="block.id"
       >
-        <div class="board-node-gutter">
+        <div v-if="!props.readonly" class="board-node-gutter">
           <button
             type="button"
             class="board-node-handle"

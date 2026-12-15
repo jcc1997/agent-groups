@@ -23,9 +23,13 @@ const props = defineProps<{
 }>()
 
 const showCreate = ref(false)
-let listPointerDown = false
+function focusList(event: FocusEvent) {
+  if (paneMode.value !== 'open') return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('.leader-row')) return
+  paneMode.value = 'narrow'
+}
 function onListPointerDown() {
-  listPointerDown = true
   if (paneMode.value === 'open') paneMode.value = 'narrow'
 }
 const paneMode = ref<'closed' | 'narrow' | 'open'>('open')
@@ -72,6 +76,7 @@ function selectSecretary() {
           :on-select="selectLeader"
           :on-select-secretary="selectSecretary"
           :on-click-index="clickIndex"
+          :on-focus-list="focusList"
           :on-pointer-down="onListPointerDown"
         />
       </template>

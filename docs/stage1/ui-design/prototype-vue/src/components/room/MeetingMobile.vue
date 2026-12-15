@@ -20,7 +20,7 @@ const props = defineProps<{
 
 <template>
   <div class="meeting-mobile" :class="{ 'is-chat': view === 'chat' }">
-    <BoardContent v-if="view === 'board'" :page-id="pageId" :on-page-change="onPageChange" />
+    <BoardContent v-if="view === 'board'" :page-id="pageId" :on-page-change="onPageChange" :readonly="readonly" />
     <div v-else class="mobile-chat-view">
       <MessageList :messages="messages" />
     </div>

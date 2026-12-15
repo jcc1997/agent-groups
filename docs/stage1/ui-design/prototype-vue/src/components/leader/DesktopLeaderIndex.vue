@@ -13,6 +13,7 @@ const props = defineProps<{
   onSelect: (leader: Leader) => void
   onSelectSecretary: () => void
   onClickIndex: (event: MouseEvent) => void
+  onFocusList: (event: FocusEvent) => void
   onPointerDown: () => void
 }>()
 
@@ -22,7 +23,7 @@ function presence(leader: Leader) {
 </script>
 
 <template>
-  <div class="leader-index-inner" tabindex="0" @click="props.onClickIndex" @pointerdown="props.onPointerDown">
+  <div class="leader-index-inner" tabindex="0" @focusin="props.onFocusList" @click="props.onClickIndex" @pointerdown="props.onPointerDown">
     <SecretaryRow
       :secretary="props.secretary"
       :unread="props.secretaryUnread"

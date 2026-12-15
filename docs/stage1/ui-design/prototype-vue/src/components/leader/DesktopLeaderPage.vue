@@ -45,9 +45,13 @@ const paneOpen = computed(() => paneMode.value !== 'closed')
 const paneState = computed<'closed' | 'narrow' | 'open'>(() => (leader.value ? paneMode.value : 'closed'))
 
 const showCreate = ref(false)
-let listPointerDown = false
+function focusList(event: FocusEvent) {
+  if (paneMode.value !== 'open') return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('.leader-row')) return
+  paneMode.value = 'narrow'
+}
 function onListPointerDown() {
-  listPointerDown = true
   if (paneMode.value === 'open') paneMode.value = 'narrow'
 }
 const acceptanceThread: ThreadReply[] = [
@@ -169,6 +173,7 @@ function handleThreadToggle(message: Message, open: boolean) {
           :on-select="selectLeader"
           :on-select-secretary="() => props.onNavigate('#/secretary')"
           :on-click-index="clickIndex"
+          :on-focus-list="focusList"
           :on-pointer-down="onListPointerDown"
         />
       </template>

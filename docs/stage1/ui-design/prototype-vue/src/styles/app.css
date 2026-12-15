@@ -1714,6 +1714,7 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   font-size: 8.5px;
 }
 .leader-presence .dot.meeting { background: var(--copper); }
+.leader-presence .dot.stopped { background: var(--muted); }
 .leader-latest {
   display: flex;
   align-items: center;

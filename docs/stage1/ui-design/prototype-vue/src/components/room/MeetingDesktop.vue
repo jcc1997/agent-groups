@@ -18,7 +18,7 @@ defineProps<{
 
 <template>
   <div class="meeting-desktop">
-    <BoardContent :page-id="pageId" :on-page-change="onPageChange" />
+    <BoardContent :page-id="pageId" :on-page-change="onPageChange" :readonly="readonly" />
     <Conversation :messages="messages" :draft="draft" :on-update="onUpdate" :on-send="onSend" :token-sources="tokenSources" :readonly="readonly" />
   </div>
 </template>

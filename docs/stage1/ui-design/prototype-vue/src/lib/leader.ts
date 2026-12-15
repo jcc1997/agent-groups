@@ -7,7 +7,7 @@ export function leaderStatusLabel(status: Leader['status']): string {
 }
 
 /** Compact presence shown in the leader row / room header. */
-export type LeaderPresence = 'idle' | 'working' | 'meeting'
+export type LeaderPresence = 'idle' | 'working' | 'meeting' | 'stopped'
 
 /**
  * Presence is the agent's actual location/activity. `meeting` means the leader
@@ -16,6 +16,7 @@ export type LeaderPresence = 'idle' | 'working' | 'meeting'
  */
 export function leaderPresence(leader: Leader, site?: string): LeaderPresence {
   if (site?.startsWith('meeting:')) return 'meeting'
+  if (leader.status === 'stalled') return 'stopped'
   return leader.status === 'busy' ? 'working' : 'idle'
 }
 
