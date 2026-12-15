@@ -9,7 +9,7 @@
 
 boss 在 Leader 房间里快速处理一次越界/风险操作；审批不是独立页面；审批结果不产生新房间。
 
-- 审批由 leader 发起，是 Leader 房间时间线中的**特殊消息卡片**；leader 列表展示该 leader 的全部未决卡（含 `审批` 标签）；
+- 审批由 leader 发起，是 Leader 房间时间线中的**特殊消息卡片**；leader 行最后一条是审批卡时显示 `审批` 标签；审批卡本身在 Leader 房间时间线；
 - secretary 是 Leader 房间正式成员，可读该审批卡，并可按 boss 明确指令**代表 boss** 处理（能力与 boss 同级；审计 actor=secretary / delegatedBy=boss）；secretary 不是默认审批人、不拥有审批卡（卡片属于 leader 房间消息）；
 - 审批与「会议请求」是两种不同消息卡：审批卡有 `同意` / `拒绝`，不动 room/site；meeting request 卡见 [meetings.md](meetings.md)。
 

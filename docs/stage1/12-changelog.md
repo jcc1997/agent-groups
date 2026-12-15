@@ -3,7 +3,7 @@
 ## v1.17（2026-12-15，CR-004：卡片即消息，todos domain 后续移除）
 
 - **卡片是特殊消息，不是独立 todo**；删除“一个 leader 同时只能有一条待办”规则；同一 leader / room 可同时存在多张未决卡，各自独立处理；
-- Leader 列表展示该 leader **全部未决卡**（标签 + 标题），不只显示最新一张；room 时间线保留全部卡片与历史；没有未决卡时回退到最新消息；
+- Leader 列表固定展示**最后一条消息预览**（最后一条是卡则带标签）；同一 leader 的房间多张未决卡全部在 room 时间线展示，列表不聚合；
 - 目标不再有 `todos` 表 / `internal/domain/todos` / `/api/v1/todos` / `todo.updated` / `TODO_EXISTS`；注意力/待办改为消息派生视图；
 - **后端代码清理延后**，不在本轮；现有 as-built todo 逻辑在清理完成前保持原样；详见 [CR-004](../changes/CR-004-cards-as-messages.md)、[ADR-0013](../stage2/decisions/ADR-0013-cards-as-messages.md)。
 

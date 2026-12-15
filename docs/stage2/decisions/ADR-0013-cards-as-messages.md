@@ -9,7 +9,7 @@
 - 删除 `todos` domain 与表；不保留 todo id/status/context/ref_id，不保留 `todo.updated`。
 - 取消“一个 leader 同时只能有一条待办”的规则；同一 leader / room 可以同时存在多张未决卡，各自独立处理。
 - “待办 / 注意力”是查询视图：从 room 消息中筛选未处理卡片；需要时加只读 projection，但不作为事实源。
-- Leader 列表展示全部未决卡；卡片处理结果写回消息/卡片本身；delivery envelope 查询未决卡。
+- Room 时间线展示全部未决卡；Leader 列表固定展示最后一条消息预览（最后一条是卡则带标签）；卡片处理结果写回消息/卡片本身；delivery envelope 查询未决卡。
 
 ## 影响
 

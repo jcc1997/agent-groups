@@ -116,7 +116,7 @@
 
 ## 10. 房间与卡片规则
 
-- 卡片只是特殊消息，不是独立 todo；同一 leader / room 可同时有多张未决卡，全部展示；
+- 卡片只是特殊消息，不是独立 todo；同一 leader / room 可同时有多张未决卡，全部在 room 时间线展示；列表固定显示最后一条消息预览；
 - 会议请求 / 审批 / 验收请求 / 知会都是 Leader 房间时间线里的卡片消息；
 - 会议是全局 room：不挂在 leader 页；meeting request 出现在全局会议列表「待你确认」；
 - 验收是 per-leader room：出现在该 leader 的「验收」tab；

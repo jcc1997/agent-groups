@@ -347,7 +347,7 @@ MVP agent 工具 48 个（`mvp/hub/tools.ts` 50 个 case − `echo` − `approva
 
 **超时**：不做平台超时/自动通过（Stage 1：boss 长时间不裁决不自动通过，卡片保持待办）；`data` 里可带 `expiresAt` 供 UI 展示，仅提示、不改变状态。
 
-> **CR-004 target（2026-12-15，设计；后端清理延后）**：todos domain/表将删除；卡片即特殊消息，多张未决卡可并存，Leader 列表全部展示；以下 `TODO_EXISTS` / 一人一条规则是 as-built，不是目标。
+> **CR-004 target（2026-12-15，设计；后端清理延后）**：todos domain/表将删除；卡片即特殊消息，多张未决卡可并存并在 room 时间线全部展示；Leader 列表固定最新消息预览；以下 `TODO_EXISTS` / 一人一条规则是 as-built，不是目标。
 
 **待办规则（as-built）**（Stage 1 `09-agent-behavior.md` §3）：
 

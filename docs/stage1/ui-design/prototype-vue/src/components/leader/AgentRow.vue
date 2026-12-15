@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { LeaderOpenCard, LeaderPresence } from '../../lib/leader'
+import type { LeaderPresence } from '../../lib/leader'
 import { nodeById, nodeStatusMetaOf } from '../../lib/nodes'
 import Avatar from '../ui/Avatar.vue'
 import ListRow from '../ui/ListRow.vue'
@@ -15,7 +15,6 @@ const props = defineProps<{
   presence: LeaderPresence
   latestText: string
   latestTag?: string
-  openCards?: LeaderOpenCard[]
   unread?: boolean
   active?: boolean
   onClick: () => void
@@ -48,13 +47,7 @@ const nodeTitle = computed(() => (node.value ? `执行节点：${node.value.name
         <span class="leader-sep" aria-hidden="true">·</span>
         <span class="leader-node mono" :class="'tone-' + nodeTone" :title="nodeTitle">{{ nodeLabel }}</span>
       </span>
-      <span v-if="props.openCards?.length" class="leader-cards">
-        <span v-for="card in props.openCards" :key="card.id" class="leader-card-line">
-          <Tag>{{ card.label }}</Tag>
-          <span class="leader-desc" :title="card.text">{{ card.text }}</span>
-        </span>
-      </span>
-      <span v-else class="leader-latest">
+      <span class="leader-latest">
         <Tag v-if="props.latestTag">{{ props.latestTag }}</Tag>
         <span class="leader-desc" :title="props.latestText">{{ props.latestText }}</span>
       </span>

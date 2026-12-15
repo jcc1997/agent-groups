@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Leader, Secretary } from '../../types'
-import { hasUnreadMessage, leaderLastMessage, leaderLatestTag, leaderOpenCards, leaderPresence } from '../../lib/leader'
+import { hasUnreadMessage, leaderLastMessage, leaderLatestTag, leaderPresence } from '../../lib/leader'
 import AgentRow from './AgentRow.vue'
 import SecretaryRow from './SecretaryRow.vue'
 
@@ -41,7 +41,6 @@ function presence(leader: Leader) {
       :presence="presence(item)"
       :latest-text="leaderLastMessage(item)"
       :latest-tag="leaderLatestTag(item)"
-      :open-cards="leaderOpenCards(item)"
       :unread="hasUnreadMessage(item)"
       :active="item.id === props.activeId"
       :on-click="() => props.onSelect(item)"
