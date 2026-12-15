@@ -1,7 +1,7 @@
 # CR-003：SECRETARY（全局秘书 / Boss Chief of Staff）
 
 - 日期：2026-12-15
-- 状态：**讨论中，未批准；不实现、不改 Stage 合同**
+- 状态：**设计讨论已收敛（A–G 关闭），待 boss 批准实施；不阻塞当前 v1，排期 v1.1 / 下一迭代**
 - 关联：[Stage1 17 agent 配置](../stage1/17-agent-configuration.md)、[D1 领域模型](../stage3/D1-architecture-overview.md)、[D3 工具/API](../stage3/D3-tools-api-contracts.md)、[会议实现](../../internal/app/meetings.go)
 
 ## 1. 产品意图
@@ -50,6 +50,7 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 | 8 | 权限等同 boss（delegated），但具体边界待定 | 方向 |
 | 9 | 可能要引入 site 概念，统一所有角色的“当前在哪” | 讨论中 |
 | 10 | 待讨论完成后另开实现；目前不改角色/房间/会议代码 | 明确 |
+| 11 | 生命周期：自动创建、全局唯一、Settings 配置、不可删除；实施排在 v1 后（v1.1） | 已定 |
 
 ## 3. 当前产品/代码缺口（as-built）
 
@@ -446,16 +447,77 @@ data/
 - secretary 工作目录 + skill 约定；
 - 不改 runtime session 模型。
 
-### G. 生命周期 / 范围
+### G. 生命周期 / 范围（已关闭，2026-12-15）
 
-- secretary 何时创建：setup 自动创建 / 内置 / boss 手动创建？
-- 它选什么 runtime/model/prompt？能否更换 runtime？
-- 全局唯一：能 stop、替换、重置 session 吗？
-- 它在 Agents 列表/设置里显示吗？
-- 是否有自己的待办/审批/收件箱？
-- 属于 v1 还是 v1 后的 iteration？
-- 若现在做，会影响：角色模型、prompt 分层、房间成员、delivery/presence、会议模型、工具权限、UI、审计；
-- 需要新 CR 实施阶段与验收矩阵。
+**1. 角色身份**
+
+- 新增 role：`secretary`；
+- 全局唯一，一个实例；
+- 是一等 agent：有独立 agent identity、runtime、session、配置；
+- 不是 leader，不是 niuma；
+- 没有自己的 niuma、没有 leader 待办/验收职责；
+- 不进入 Agents 普通列表；出现在 Leader 列表顶部秘书 tab 和 Settings → SECRETARY。
+
+**2. 创建**
+
+- 初始化/setup 完成时**自动创建** secretary，且只创建一次；
+- 不新增 onboarding 的秘书步骤；默认配置即可用，之后在 Settings → SECRETARY 调整；
+- 默认 runtime = 平台默认 runtime；model = 默认模型；system prompt 使用默认秘书 prompt；skills 默认包含 `secretary-duty`；
+- 自动创建 boss room，并把 secretary 加为成员；
+- 所有 leader room 自动包含 secretary（固定三人）；
+- 无历史数据兼容问题；漏加的房间在初始化/启动时补齐；
+- 没有“新建 secretary”“删除 secretary”“创建第二个”的入口。
+
+**3. 配置与运行**
+
+Settings → SECRETARY（B/E 已定）管理：
+
+- runtime；
+- model；
+- provider；
+- system prompt；
+- skills（默认含 `secretary-duty`）；
+- 当前状态、启动/停止/重启；
+- 位置/site 展示；
+- 重置会话（新 session）；
+- Node 选择在分布式执行落地后加入（默认本地/自动）；v1.1 实现时按当时 M6 能力走；
+- 修改 system prompt/skills/model：下一次运行生效；
+- 切换 runtime：重启，旧 session 不能跨 runtime resume；界面提示会开启新 session；
+- 重置会话不清个人长期知识/项目知识（文件保留）。
+
+**4. 生命周期**
+
+- 和普通 agent 一样有 running/idle/sleep 状态；空闲可休眠，消息/@/会议唤醒；
+- 持久 session；重启 Hub/Node 后按 session id resume；
+- 可停止、启动、重启（Settings → SECRETARY）；
+- 不能删除；如要清空，用“重置会话”；
+- 不创建 leader todo/审批/验收记录；审批由 leader 发起的流程进入 boss 的待办，secretary 可代表 boss 处理；
+- 不拥有自己的 workspace 代码权限（沿用执行节点/Nodes 的通用 agent 配置）。
+
+**5. 范围与排期**
+
+- CR-003 **不塞进当前 v1 的 M6/Stage5 收口**；当前 v1 验收/发布目标不变；
+- 作为 **v1.1 / 下一迭代** 的主变更，排在 v1 之后实施；
+- 若 boss 后续决定提前进 v1，再改排期——但不改变本 CR 的设计结论；
+- 实施前需要正式改动：
+  - Stage1：角色模型、prompt 分层、role_secretary、`secretary-duty` skill；
+  - Stage3：D1 角色/room/site；D2 runtime；D3 工具与权限；D4 schema（boss_memories 移除、meeting participants、site/currentRoom）；D5 审计；D6 测试；D7 评审；
+  - Stage4：新增里程碑（不混入 M6.3–M6.7）；
+  - Stage5：v1.1 发布时更新文档/部署；
+- 需要新增一个“secretary-duty”平台 skill（内容后续写）；
+- A–G 结论作为原型/实现输入，不再重新发散。
+
+**6. 验收大纲（实现时用）**
+
+- setup 自动出现唯一 secretary、boss room、leader room 三人成员；
+- Settings → SECRETARY 可改 runtime/model/system prompt/skills/状态；
+- Leader 列表顶部秘书 tab；进入后是 boss room；Cmd+K 仍是搜索；
+- site：boss/leader/niuma/secretary 每个角色显示当前 room；
+- leader room、meeting room 里有 secretary；只有 boss @ 触发；
+- 会议：leader request → boss 确认 → 自动跳转 → 全员入场 → 多 leader → 结束回 preMeetingSite → 历史可查；
+- secretary 可在 boss room/leader room 工作；去别处办事不改 site；
+- 无一次性会议总结 LLM；无 DB 记忆；boss 偏好/个人记忆/项目知识目录正确；
+- 审计 actor=secretary/delegatedBy=boss；消息标记 secretary。
 
 ## 5. 讨论记录
 
@@ -472,6 +534,7 @@ data/
 - 2026-12-15：**D 关闭**——leader 只能发起 meeting request，boss 确认后创建并自动拉人；leader 不能直接开/关会议；结束前结论/纪要是 prompt/secretary-duty 的 workflow 期望，Hub 不硬性强制；MVP 的一次性总结 LLM 删除，不再引入；会议关闭后成员仍可查询历史。
 - 2026-12-15：**E 关闭**——秘书固定入口放在 Leader 列表最前面；Cmd+K 保持搜索；打开入口不切 site，发消息才切；会议从 leader 房间移出，新增全局会议列表/导航（多 leader 会议）；room 内可 @secretary，只有 boss 触发；site 展示留原型定。
 - 2026-12-15：**F 关闭（重新规划）**——长期记忆改为自由目录 + 纯文档：agent 个人 / boss 偏好；secretary 复用 agents/<id> 无独立 secretary 目录；项目需求保留结构化 kb/白板；不用 DB 表；open items/leader briefs 是 secretary 目录下 skill 约定；对话上下文归 runtime session。
+- 2026-12-15：**G 关闭 / 设计收敛**——secretary 是 role=secretary 的一等全局单例 agent，setup 自动创建、Settings 配置、可停启但不能删除；排期 v1.1，不阻塞当前 v1；A–G 全部关闭，待批准进入原型/实现。
 - 2026-12-15：修正访问与路径——boss/ 由 secretary 写、boss+leaders 读；secretary 复用 agents/<id>；白板当前实际 `data/boards/<req>/<page>.md`，项目知识已是 `data/projects/<projectId>/knowledge/`；目标白板归项目下、保持 markdown。
 - 2026-12-15：会议创建补充——boss 确认 meeting request 后，前端自动跳转到新 meeting room；其他成员按 site 自动进入。
 
