@@ -154,7 +154,7 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 - model；
 - provider（如 runtime 需要）；
 - system prompt（专属 prompt）；
-- skills（如适用）；
+- skills：与 leader 相同的 skill 配置列表，默认选中 `secretary-duty`；
 - 当前状态 / 启动、停止（按 G 的生命周期决定）；
 - 位置/site 展示（按 A 的 site 规则）。
 
@@ -169,16 +169,32 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 
 - 具体工具清单、审计 UI、secretary 配置字段的最终布局，在 D3/原型阶段定。
 
-### C. 给 leader 起草 prompt / 汇报规范
+### C. 给 leader 起草 prompt / 汇报规范（已关闭：转 skill，不在核心设计）
 
-- “起草 prompt”是一次性任务指令，还是修改 leader 的专属 prompt/system prompt？
-- secretary 直接发给 leader，还是先给 boss 看/批准？
-- “规范约束 leader 向上汇报”是：
-  - 只写进 leader role prompt / hard rules；
-  - 还是 secretary 截获、改写、聚合 leader 汇报后再给 boss；
-  - 还是只做追问/纠正？
-- boss 仍在直聊房间里时，原始 leader 消息 boss 仍然能看到；secretary 的上报规范作用边界是什么？
-- secretary 是否要求 leader 按固定结构汇报（结论/进展/阻塞/需 boss 决策）？
+**决策**
+
+- 这类行为**不在本期核心代码/角色逻辑里单独设计**；
+- Settings → SECRETARY 提供与 leader 类似的 **skills 配置列表**；
+- 默认给 SECRETARY 一个平台 skill：`secretary-duty`；
+- `secretary-duty` 的 skill 内容承载这些规则：
+  - 如何把 boss 指令起草成给 leader 的 prompt；
+  - leader 向上汇报的结构/语气/必填信息；
+  - 与 boss 汇报的规范；
+  - 会议控场、纪要、未决项；
+  - 其他秘书工作方法。
+- `secretary-duty` 默认选中；boss 可在 SECRETARY 的 skills 列表里像 leader 一样选择/调整；
+- 规则内容属于 **skill 文本**，不写死在 Hub 的权限/核心逻辑里；
+- 具体 skill 文案后续编写，不在 CR 展开。
+
+**与 prompt 分层的关系**
+
+```text
+平台介绍
+  → role_secretary 通用职责
+  → SECRETARY 专属 system prompt
+  → 选中的 skills（默认含 secretary-duty）
+  → 平台 hard rules
+```
 
 ### D. 会议 / 纪要 / 一次性总结
 
@@ -241,6 +257,7 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 - 2026-12-15：**A 关闭**——移除 away/followBoss：secretary site 始终同步 boss；派去别的 room 干活不改变 site，直接用 room_read/room_say；会议关闭只恢复仍在 meeting 的成员；会议 @ 仅 boss/secretary，可强制任何会议成员；niuma 不做额外强制召回。
 - 2026-12-15：再次确认 **一个 agent 同一时间只在一个 room；room 只有 kind 区别，meeting room 只是 room kind，不是更高层 site**。
 - 2026-12-15：**B 关闭**——secretary 能力与 boss 同级、几乎完全相同，不做额外权限裁剪；删除/裁决/改配置等规则属于 prompt/角色规则，不是 Hub 硬门槛；身份/审计与 boss 区分；Settings 新增 SECRETARY section（runtime/model/provider/system prompt/skills/状态）。
+- 2026-12-15：**C 关闭**——给 leader 起草 prompt/向上汇报规范不做核心设计，放入 `secretary-duty` skill；Settings → SECRETARY 使用类似 leader 的 skills 列表，默认选中该 skill。
 
 ## 6. 不要做
 
