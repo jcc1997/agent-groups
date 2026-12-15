@@ -54,11 +54,9 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 **术语**
 
 - `site` = `currentRoomId`；一个 agent 同一时间只有一个 site。
-- **外派**：我之前说的 `away`，不是独立 room/状态，而是派生情况：
-  - `secretary.currentRoomId != boss.currentRoomId`；
-  - 由 boss 外派 secretary 去某个 leader room 产生；
-  - 实现上可用 `followBoss=false` 投影；UI 仍显示 `site: xxx`，需要时可加“外派”标记。
-- 当 secretary 正常跟随时，`secretary.currentRoomId = boss.currentRoomId`。
+- **不再使用 away / 外派 / followBoss 状态**。
+- **secretary 的 site 始终与 boss 一致**；它是 boss 的影子/随行位置。
+- 让 secretary 去别的 room 干活，不需要改变它的 site：它可以直接调 tool `room_read` / `room_say`；读/发言本来就不要求 site 在那个 room。
 
 **已定规则**
 
@@ -78,7 +76,7 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
    - boss：boss room / leader room / meeting room；
    - leader：自己的 leader room / office room / meeting room；
    - niuma：office room / meeting room；
-   - secretary：通常与 boss 一致；可被外派到 leader room。
+   - secretary：始终与 boss 一致；可去任意 ledger room 办事，但不改变 site。
 6. **site 切换只发生在**：
    - 在某个 room 发消息；
    - 强制召回；
@@ -94,10 +92,12 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 13. 会议关闭：
     - 关闭时仍在 meeting room 的成员 → 回到 `preMeetingSiteId`；
     - 已被强制召回离开 meeting room 的成员 → 保留当前 site；不被会议关闭再次拉回。
-14. **secretary 的跟随/外派**：
-    - 正常跟随（followBoss=true）：boss 发消息导致 boss site 变化时，secretary 跟随到同一 site；
-    - 外派（followBoss=false）：boss 的普通消息不自动召回；只有 boss `@secretary`、boss 在 boss room 发消息、或明确“回来”指令才恢复跟随；
-    - UI 显示 `site: <当前 room>`，可加“外派”标记。
+14. **secretary 的 site**：
+    - secretary.currentRoomId **始终同步 boss.currentRoomId**；
+    - boss 发消息导致 site 变化时，secretary 立即跟随；
+    - secretary 被派去某个 leader room 办事时 **不改变 site**，仍留在 boss 所在 room；它通过 tool `room_read` / `room_say` 远程工作；
+    - 目标 leader 会被“找”触发强制召回；
+    - 读/发言不改变任何人 site。
 15. niuma 创建默认 office room；**必须先有 office room 才能创建 niuma**；leader 创建时保证 office room 存在。
 16. boss 首次进入默认 boss room。
 17. boss 在 leader 列表 / 项目页 / 设置页等非房间页面 → 保留上一个 room 的 site；只有进入房间领域并**发消息**才切换。
@@ -106,11 +106,11 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 20. meeting room 关闭是唯一会关闭的 room 类型；leader room / office room / boss room 持久存在，因此 currentRoom 不会指向已关闭的 room（会议回退按 13）。
 21. UI 展示每个角色的 site；具体布局/样式原型阶段决定。
 
-**剩余（不阻塞 A）**
+**剩余（不阻塞 A，原型/后续处理）**
 
 - boss room 是否在房间列表展示、cmd+k 的具体交互：原型阶段定。
-- niuma 是否允许 leader 强制召回：v1 先不做额外召回，niuma 只在 office/meeting 间由会议或显式 `room_enter` 移动；leader 可通过 backlog 读写 office。
-- 位置面板的布局：原型阶段定。
+- niuma 不做额外强制召回；v1 只在 office/meeting 间由会议或显式 `room_enter` 移动。
+- 位置面板布局：原型阶段定。
 
 ### B. 权限边界
 
@@ -189,7 +189,7 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 - 2026-12-15：确认 **UI 展示每个角色的 site 位置**；具体组件/样式/摆放留到原型阶段决定。
 - 2026-12-15：A 主体确认——**权限按 room membership；currentRoom 只决定实时投递；leader 默认 leader room 且不自动变；boss 进入不切，发言才强制召回；meeting @ 强制切；boss room 持久；非房间页面保留上一个 site**。
 - 2026-12-15：补充——创建会议所有成员自动进 meeting；会议关闭回会议前 site；boss 任何 leader room 消息强制召回 leader；meeting @ 仅 boss/secretary；niuma 默认 office 且必须有 room 才能创建；boss 初始 boss room；打开/cmd+k 不切 site，发消息才切。
-- 2026-12-15：**A 关闭**——明确外派（followBoss=false）是派生投影；会议关闭只恢复仍在 meeting 的成员；会议 @ 可强制任何会议成员；niuma 不做额外强制召回；v1 禁止嵌套会议。
+- 2026-12-15：**A 关闭**——移除 away/followBoss：secretary site 始终同步 boss；派去别的 room 干活不改变 site，直接用 room_read/room_say；会议关闭只恢复仍在 meeting 的成员；会议 @ 仅 boss/secretary，可强制任何会议成员；niuma 不做额外强制召回；v1 禁止嵌套会议。
 
 ## 6. 不要做
 
