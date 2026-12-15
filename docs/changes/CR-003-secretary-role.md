@@ -19,6 +19,23 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 
 > **SECRETARY = BOSS 的幕僚长：替 BOSS 管 leader 的沟通、节奏、记录和汇报。**
 
+## 1.1 能力 vs workflow 的边界（重要）
+
+本 CR 必须区分两层：
+
+| 层 | 由谁提供 | 内容 |
+|---|---|---|
+| **Hub 能力** | Hub 代码/API/tool | 能做什么、数据/状态机/权限/审计；不做“应该怎么做”的流程强制 |
+| **workflow 期望** | prompt / skill / harness | 秘书应先出结论再结束、只在明确指令下删 leader、会议控场方式、汇报规范等 |
+
+原则：
+
+- Hub 不把“会议结束前必须有纪要”“删除前必须确认”做成硬错误/闸门；
+- Hub 只提供 meeting request/confirm/close、存档、历史查询等能力；
+- 期望流程写在 `secretary-duty` skill / role prompt / hard rules 里；
+- 只有身份、安全、数据完整性等底线才由代码硬约束；
+- 违反 workflow 是 prompt 质量问题，不是 API 拒绝。
+
 ## 2. 已明确 / 倾向的方向
 
 | # | 结论 | 状态 |
@@ -198,81 +215,87 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 
 ### D. 会议 / 纪要 / 一次性总结（已关闭，2026-12-15）
 
-**1. 会议模型**
+**1. 会议发起流程**
 
-- meeting room 就是普通 room 的一种 kind；
-- v1 支持 **多 leader / 多成员同会**，不再假设一场会只属于一个 leader；
-- 会议成员：boss + secretary + 被邀请的 leader（需要时可包含 niuma）；
-- v1 会议都是即时会议，不做排期/周期会议；
-- 创建会议时，所有 meeting 成员自动进入 meeting room（A 已定）；
-- **v1 所有会议都有 boss + secretary 参加**；不设计 boss 不在场的会议流程。
+- leader **可以发起和 boss 开会的 request**，但**不能直接拉起会议**；
+- 流程：
+  1. leader 在直聊里提出 meeting request，列出参会人（以及主题/议题）；
+  2. boss 确认；
+  3. Hub 创建 meeting room；
+  4. 所有会议成员自动进入 meeting room；
+- boss 也可以通过 secretary 发起会议；
+- v1 会议即时创建，不做排期/周期会议；
+- 创建会议时，所有 meeting 成员自动进入 meeting room；
+- v1 所有会议都有 boss + secretary 参加。
 
-**2. 谁创建会议**
+**2. 会议房间**
 
-- boss 通过 secretary 发起；
-- secretary 按 boss 指令创建（例如“给项目 X 的所有 leader 拉个会”）；
-- leader 保留 `meeting_request` 请求会议：创建后仍是 boss + secretary + 相关 leader 的会议室；
-- 会议创建后立刻 open，不做 pending/accept/decline。
+- meeting room 是普通 room kind；
+- 支持多成员 / 多 leader 同会；
+- 成员：boss + secretary + 被邀请的 leader（需要时可包含 niuma）；
+- 会议关闭后，会议聊天记录仍可被会议成员查询（read-only）。
 
-**3. 谁控制会议关闭**
+**3. 谁控制关闭**
 
-- leader **不再拥有 `meeting_close` 权限**；
+- leader 不能直接关闭会议；
 - 只有 secretary（按 boss 指令）和 boss 可以直接结束；
-- boss 说“结束”后，secretary 先生成结论/未决项；有未决项时先向 boss 确认是否带未决关闭；
-- boss 明确确认后，secretary 才 close；
-- secretary 不能自行判断“会开完了”就关闭，必须等 boss。
+- secretary 可以在 boss 说“结束”后执行 close；
+- secretary 不能自行判断“会开完了”就关闭，必须等 boss（这是 workflow/prompt 期望，不是 Hub 硬闸门）。
 
-**4. 会议结论与纪要**
+**4. 结论/纪要**
 
-- 结束前 secretary 必须产出结构化结论：
+- “结束前 secretary 必须输出 decisions/owners/next steps/unresolved” 是 **prompt / `secretary-duty` skill 的期望流程**；
+- **Hub 不强制要求这些字段，不因缺少纪要而拒绝 close**；
+- secretary 应产出：
   - decisions；
   - owners；
   - next steps；
   - unresolved items；
   - 关联需求/任务（如有）。
 - 纪要落点：
-  - 会议 room 内保存一份可见的纪要消息（canonical transcript summary）；
-  - 若会议关联项目/需求，写一份 markdown 到对应知识库（会议纪要路径/模板后续定）；
-  - 无关联项目时，只保留 room 纪要，不强行造项目；
-  - 白板只在会议本身使用白板时更新，不默认写；
-  - 需求/任务状态由 secretary 根据决策更新（能力同 boss；是否修改由 prompt/规则决定）。
-- 纪要是 secretary 的产出，不是 Hub 内部另一次“总结 LLM 调用”。
+  - 会议 room 内可见纪要消息；
+  - 关联项目/需求时写 markdown 到对应知识库；
+  - 无关联项目只保留 room 纪要；
+  - 白板只在会议本身使用白板时更新；
+  - 需求/任务状态由 secretary 按决策更新（prompt/能力允许时）。
+- Hub 只提供保存/查询/知识库写入能力；是否写、写成什么格式，由 workflow 决定。
 
-**5. 替代一次性会议总结**
+**5. 一次性总结**
 
-- **不新增独立的一次性总结 LLM 调用/服务**；
-- secretary 本来就是会议成员，持续维护上下文；
-- 会议结束时由 secretary 输出结论/纪要；
-- 当前代码里没有找到旧的 one-shot summary 调用，因此实现时只保留 secretary 会议路径，不引入新的 summarizer。
+- MVP 中曾有独立的“一次性会议总结 LLM 调用”；
+- v1 **删除该路径**，不再新增独立 summarizer 服务/LLM 调用；
+- secretary 本来就参与会议，由它按 skill/prompt 产出结论和纪要；
+- 当前主代码没有该调用；实现时不要重新引入。
 
 **6. 控场**
 
 - secretary 负责流程：开场、议程、收束、未决项；
-- 可以 `@` 参会者、强制召回（A 已定：meeting room 的 @ 只有 boss/secretary 能触发）；
-- 不硬性静音/禁言；发言仍由参与者正常 `room_say`；
-- 会议中 boss 仍可直接发言/打断；
-- “未确定事项”由 secretary 主动提出，不依赖 boss 记忆。
+- 可以 `@` 参会者、强制召回（meeting room 的 @ 只有 boss/secretary 能触发）；
+- 不硬性禁言；
+- boss 仍可直接发言/打断；
+- “未确定事项”由 secretary 主动提出，属于 workflow 质量，不是 API 强制。
 
-**7. 关闭后的状态**
+**7. 关闭后**
 
-- 关闭时仍在 meeting room 的成员 → 回 `preMeetingSiteId`（A 已定）；
+- 关闭时仍在 meeting room 的成员 → 回 `preMeetingSiteId`；
 - 已被强制召回离开的成员 → 保留当前 site；
-- meeting room 变只读，纪要/历史仍可读；
-- 会后不再自动重开；需要新会就新建 meeting room。
+- meeting room 变只读，会议成员仍可查询聊天记录/纪要；
+- 需要新会就新建 meeting room。
 
 **8. 数据模型影响（设计目标）**
 
-- meeting 不再只属于单一 leader：需要 creator、participants、agenda、minutes、unresolved、decisions；
-- 现有 `meeting.leader_id` 需要改为 participants/creator 模型；
-- `meeting_request` / `meeting_close` 工具需要按新角色权限重做；
-- 具体 schema 在 D4/实现阶段落。
+- meeting 不再只属于单一 leader：creator、participants、agenda、minutes、decisions、unresolved；
+- 现有 `meeting.leader_id` 改为 participants/creator 模型；
+- `meeting_request` / `meeting_confirm` / `meeting_close` 按新流程重做；
+- 纪要字段可选，不能成为 close 的硬前置条件；
+- schema 在 D4/实现阶段落。
 
 **剩余（不阻塞 D）**
 
 - 纪要 markdown 模板/路径；
 - 会议议程 UI；
-- 是否需要会议录像/逐字稿（v1 不做）；
-- 会议邀请/排期（v1 不做）。
+- 会议邀请/排期（v1 不做）；
+- 录像/逐字稿（v1 不做）。
 
 ### E. 全局入口 / UI
 
@@ -325,7 +348,7 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 - 2026-12-15：再次确认 **一个 agent 同一时间只在一个 room；room 只有 kind 区别，meeting room 只是 room kind，不是更高层 site**。
 - 2026-12-15：**B 关闭**——secretary 能力与 boss 同级、几乎完全相同，不做额外权限裁剪；删除/裁决/改配置等规则属于 prompt/角色规则，不是 Hub 硬门槛；身份/审计与 boss 区分；Settings 新增 SECRETARY section（runtime/model/provider/system prompt/skills/状态）。
 - 2026-12-15：**C 关闭**——给 leader 起草 prompt/向上汇报规范不做核心设计，放入 `secretary-duty` skill；Settings → SECRETARY 使用类似 leader 的 skills 列表，默认选中该 skill。
-- 2026-12-15：**D 关闭**——会议支持多成员；所有成员自动入场、结束回 preMeetingSite；leader 不再能 close，只有 secretary（按 boss 指令）/boss 可关；结束前 secretary 产出 decisions/owners/next/unresolved 并写 room + 项目知识库；不再单独做一次性总结 LLM。
+- 2026-12-15：**D 关闭**——leader 只能发起 meeting request，boss 确认后创建并自动拉人；leader 不能直接开/关会议；结束前结论/纪要是 prompt/secretary-duty 的 workflow 期望，Hub 不硬性强制；MVP 的一次性总结 LLM 删除，不再引入；会议关闭后成员仍可查询历史。
 
 ## 6. 不要做
 
