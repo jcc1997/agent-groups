@@ -399,35 +399,32 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 ```text
 data/
   knowledge/
-    agents/<agentId>/          # agent 个人长期知识（自由目录）
-    boss/                      # boss 偏好记忆（自由目录）
-    secretary/                 # secretary 工作目录（open items / leader briefs / 笔记）
+    agents/<agentId>/          # agent 个人长期知识；secretary 也用这里
+    boss/                      # boss 偏好记忆
   projects/<projectId>/
     knowledge/                 # 项目长期知识（结构化 kb_*）
-  boards/<requirementId>/      # 需求白板（结构化）
+    requirements/<requirementId>/board/  # 需求白板（结构化 markdown 页；当前在 data/boards 下）
 ```
 
-- `agents/<secretaryId>/` 是 secretary 的个人长期知识；
-- `knowledge/secretary/` 是 secretary 的共享工作目录，方便 boss 一起看；
-- 目录下不强制 `open-items/`、`leader-briefs/` 等结构；这些只是 `secretary-duty` skill 里的约定；
-- 如需“未决清单”UI，可以按约定 projection/解析，不做 Hub 硬 schema。
+- **不存在的目录**：`knowledge/secretary/`；secretary 复用 `knowledge/agents/<secretaryId>/`；
+- `open items` / `leader briefs` / 笔记都放 `knowledge/agents/<secretaryId>/` 下，由 `secretary-duty` skill 约定；
+- `knowledge/boss/` 是 boss 偏好记忆自由目录：
+  - **写入：secretary**；
+  - **读取：boss + 所有 leader**；
+  - 其他 agent 不写；
+- `knowledge/agents/<agentId>/` 个人目录：
+  - owner 读写；
+  - boss 可读（含 secretary 的 open items / leader briefs）；
+  - 其他 agent 默认不可读；
+- 项目/需求知识：沿用项目成员权限。
 
-**访问权限**
+**项目知识 / 白板路径核对**
 
-- 个人目录：owner 读写；其他 agent 不自动读；是否向 boss 开放后续可调（默认只 owner）；
-- boss 偏好目录：所有 agent 可读；boss / secretary 可写；
-- secretary 工作目录：boss + secretary 可读写；
-- 项目/需求知识：沿用项目成员/现有权限；
-- 所有文件的访问、路径、大小配额、审计由 Hub 统一控制，禁止路径逃逸。
-
-**工具**
-
-- 提供宽泛的 knowledge file tools：list / read / write / append / delete / search（名称后续定）；
-- 不提供 shell/任意路径访问；只允许访问对应 root；
-- 现有 `memory_capture` 改为写入相应自由目录；
-- `boss_memory_*` 改为读写 `knowledge/boss/` 的文档，不再是 DB；
-- `kb_*` 仍服务项目/需求结构化知识；
-- 搜索可有可无；有也是派生索引，不存事实源。
+- 项目知识：当前已实现为 `data/projects/<projectId>/knowledge/`，✅；
+- **需求白板当前实际是 `data/boards/<requirementId>/<pageId>.md`**（每页一个 markdown，不是 JSON）；D4 也是这个路径；
+- “`data/projects/requirements/<requirementId>/board.json`”不是当前实现；如果按项目归属重构，建议目标为
+  `data/projects/<projectId>/requirements/<requirementId>/board/<pageId>.md`，**保持 markdown 页面**，不改成单个 JSON（白板块/引用/自动 git 当前都建立在 markdown 上）；
+- 白板路径迁移属于实现阶段，不在 CR 内定死；本 CR 只记录“项目/需求知识应归到项目下”的方向。
 
 **当前 as-built（2026-12-15，供对照）**
 
@@ -474,7 +471,8 @@ data/
 - 2026-12-15：**C 关闭**——给 leader 起草 prompt/向上汇报规范不做核心设计，放入 `secretary-duty` skill；Settings → SECRETARY 使用类似 leader 的 skills 列表，默认选中该 skill。
 - 2026-12-15：**D 关闭**——leader 只能发起 meeting request，boss 确认后创建并自动拉人；leader 不能直接开/关会议；结束前结论/纪要是 prompt/secretary-duty 的 workflow 期望，Hub 不硬性强制；MVP 的一次性总结 LLM 删除，不再引入；会议关闭后成员仍可查询历史。
 - 2026-12-15：**E 关闭**——秘书固定入口放在 Leader 列表最前面；Cmd+K 保持搜索；打开入口不切 site，发消息才切；会议从 leader 房间移出，新增全局会议列表/导航（多 leader 会议）；room 内可 @secretary，只有 boss 触发；site 展示留原型定。
-- 2026-12-15：**F 关闭（重新规划）**——长期记忆改为自由目录 + 纯文档：agent 个人 / boss 偏好 / secretary 工作目录；项目需求保留结构化 kb/白板；不用 DB 表；open items/leader briefs 只是 secretary 工作目录下的 skill 约定；对话上下文归 runtime session。
+- 2026-12-15：**F 关闭（重新规划）**——长期记忆改为自由目录 + 纯文档：agent 个人 / boss 偏好；secretary 复用 agents/<id> 无独立 secretary 目录；项目需求保留结构化 kb/白板；不用 DB 表；open items/leader briefs 是 secretary 目录下 skill 约定；对话上下文归 runtime session。
+- 2026-12-15：修正访问与路径——boss/ 由 secretary 写、boss+leaders 读；secretary 复用 agents/<id>；白板当前实际 `data/boards/<req>/<page>.md`，项目知识已是 `data/projects/<projectId>/knowledge/`；目标白板归项目下、保持 markdown。
 - 2026-12-15：会议创建补充——boss 确认 meeting request 后，前端自动跳转到新 meeting room；其他成员按 site 自动进入。
 
 ## 6. 不要做
