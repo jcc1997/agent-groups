@@ -223,6 +223,7 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
   2. boss 确认；
   3. Hub 创建 meeting room；
   4. 所有会议成员自动进入 meeting room；
+  5. boss 的前端**自动跳转**到新 meeting room（不要求 boss 再去全局会议列表点一次）；
 - boss 也可以通过 secretary 发起会议；
 - v1 会议即时创建，不做排期/周期会议；
 - 创建会议时，所有 meeting 成员自动进入 meeting room；
@@ -348,7 +349,9 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 - 会议列表字段：标题、参与人、状态（open/closed）、创建时间、关联项目（可选）；
 - 从列表点击进入 meeting room；
 - meeting room 仍然是普通 room，成员进入后按 site 规则；
-- leader 仍可在直聊中发起 meeting request；boss 确认后会议出现在全局会议列表；
+- leader 仍可在直聊中发起 meeting request；boss 确认成功后，会议创建并出现在全局会议列表；**boss 前端自动跳转到该 meeting room**；
+- 自动跳转是前端行为：Hub 创建会议返回 roomId，前端导航；创建失败不跳转；
+- 其他 agent 没有浏览器 UI，按 site 规则自动进入 meeting room；
 - leader 页面不再有“会议”room tab；验收等单 leader 房间暂不调整；
 - 会议关闭后仍保留在列表，可被成员打开查看历史。
 
@@ -422,6 +425,7 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 - 2026-12-15：**C 关闭**——给 leader 起草 prompt/向上汇报规范不做核心设计，放入 `secretary-duty` skill；Settings → SECRETARY 使用类似 leader 的 skills 列表，默认选中该 skill。
 - 2026-12-15：**D 关闭**——leader 只能发起 meeting request，boss 确认后创建并自动拉人；leader 不能直接开/关会议；结束前结论/纪要是 prompt/secretary-duty 的 workflow 期望，Hub 不硬性强制；MVP 的一次性总结 LLM 删除，不再引入；会议关闭后成员仍可查询历史。
 - 2026-12-15：**E 关闭**——秘书固定入口放在 Leader 列表最前面；Cmd+K 保持搜索；打开入口不切 site，发消息才切；会议从 leader 房间移出，新增全局会议列表/导航（多 leader 会议）；room 内可 @secretary，只有 boss 触发；site 展示留原型定。
+- 2026-12-15：会议创建补充——boss 确认 meeting request 后，前端自动跳转到新 meeting room；其他成员按 site 自动进入。
 
 ## 6. 不要做
 
