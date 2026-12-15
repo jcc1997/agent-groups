@@ -164,9 +164,9 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 - 高风险操作记录 boss 的原始指令文本/消息引用；
 - room 消息 authorKind=secretary，UI 可显示“Secretary（代表 boss）”。
 
-**Settings → SECRETARY**
+**Settings → Secretary**
 
-必须在设置新增一个 SECRETARY section，至少包括：
+必须在设置新增一个 Secretary section，至少包括：
 
 - runtime；
 - model；
@@ -192,7 +192,7 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 **决策**
 
 - 这类行为**不在本期核心代码/角色逻辑里单独设计**；
-- Settings → SECRETARY 提供与 leader 类似的 **skills 配置列表**；
+- Settings → Secretary 提供与 leader 类似的 **skills 配置列表**；
 - 默认给 SECRETARY 一个平台 skill：`secretary-duty`；
 - `secretary-duty` 的 skill 内容承载这些规则：
   - 如何把 boss 指令起草成给 leader 的 prompt；
@@ -358,7 +358,7 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 
 **8. Settings**
 
-- Settings 增加 SECRETARY section；
+- Settings 增加 Secretary section；
 - 只有一个 secretary，没有新建/多实例入口；
 - 不放进 Agents 普通列表；
 - 字段见 B：runtime/model/provider/system prompt/skills/status。
@@ -456,7 +456,7 @@ data/
 - 是一等 agent：有独立 agent identity、runtime、session、配置；
 - 不是 leader，不是 niuma；
 - 没有自己的 niuma、没有 leader 待办/验收职责；
-- 不进入 Agents 普通列表；出现在 Leader 列表顶部秘书 tab 和 Settings → SECRETARY。
+- 不进入 Agents 普通列表；出现在 Leader 列表顶部秘书 tab 和 Settings → Secretary。
 
 **2. 创建（onboarding 必须有秘书步骤）**
 
@@ -481,11 +481,11 @@ data/
 - 只在 onboarding 创建一次；
 - 已有旧数据/升级的实例如果还没有 secretary：在秘书 tab/Settings 提供**一次性创建秘书**入口，走同一创建流程（不是可重复新建）；
 - 正常状态下没有“新建 secretary”“删除 secretary”“创建第二个”的入口；
-- 创建完成后 Settings → SECRETARY 管理 runtime/model/system prompt/skills/状态；
+- 创建完成后 Settings → Secretary 管理 runtime/model/system prompt/skills/状态；
 
 **3. 配置与运行**
 
-Settings → SECRETARY（B/E 已定）管理：
+Settings → Secretary（B/E 已定）管理：
 
 - runtime；
 - model；
@@ -504,7 +504,7 @@ Settings → SECRETARY（B/E 已定）管理：
 
 - 和普通 agent 一样有 running/idle/sleep 状态；空闲可休眠，消息/@/会议唤醒；
 - 持久 session；重启 Hub/Node 后按 session id resume；
-- 可停止、启动、重启（Settings → SECRETARY）；
+- 可停止、启动、重启（Settings → Secretary）；
 - 不能删除；如要清空，用“重置会话”；
 - 不创建 leader todo/审批/验收记录；审批由 leader 发起的流程进入 boss 的待办，secretary 可代表 boss 处理；
 - 不拥有自己的 workspace 代码权限（沿用执行节点/Nodes 的通用 agent 配置）。
@@ -533,7 +533,7 @@ Settings → SECRETARY（B/E 已定）管理：
 **6. 验收大纲（实现时用）**
 
 - onboarding 第 06 步必须创建 secretary；完成后出现唯一 secretary、boss room、leader room 三人成员；
-- Settings → SECRETARY 可改 runtime/model/system prompt/skills/状态；
+- Settings → Secretary 可改 runtime/model/system prompt/skills/状态；
 - Leader 列表顶部秘书 tab；进入后是 boss room；Cmd+K 仍是搜索；
 - site：boss/leader/niuma/secretary 每个角色显示当前 room；
 - leader room、meeting room 里有 secretary；只有 boss @ 触发；
@@ -553,8 +553,8 @@ Settings → SECRETARY（B/E 已定）管理：
 - 2026-12-15：**A 关闭**——移除 away/followBoss：secretary site 始终同步 boss；派去别的 room 干活不改变 site，直接用 room_read/room_say；会议关闭只恢复仍在 meeting 的成员；会议 @ 仅 boss/secretary，可强制任何会议成员；niuma 不做额外强制召回。
 - 2026-12-15：再次确认 **一个 agent 同一时间只在一个 room；room 只有 kind 区别，meeting room 只是 room kind，不是更高层 site**。
 - 2026-12-15：补齐 **acceptance room 仍是 room/site**（boss/leader/secretary 可处），避免与既有验收流程冲突；niuma 不可。
-- 2026-12-15：**B 关闭**——secretary 能力与 boss 同级、几乎完全相同，不做额外权限裁剪；删除/裁决/改配置等规则属于 prompt/角色规则，不是 Hub 硬门槛；身份/审计与 boss 区分；Settings 新增 SECRETARY section（runtime/model/provider/system prompt/skills/状态）。
-- 2026-12-15：**C 关闭**——给 leader 起草 prompt/向上汇报规范不做核心设计，放入 `secretary-duty` skill；Settings → SECRETARY 使用类似 leader 的 skills 列表，默认选中该 skill。
+- 2026-12-15：**B 关闭**——secretary 能力与 boss 同级、几乎完全相同，不做额外权限裁剪；删除/裁决/改配置等规则属于 prompt/角色规则，不是 Hub 硬门槛；身份/审计与 boss 区分；Settings 新增 Secretary section（runtime/model/provider/system prompt/skills/状态）。
+- 2026-12-15：**C 关闭**——给 leader 起草 prompt/向上汇报规范不做核心设计，放入 `secretary-duty` skill；Settings → Secretary 使用类似 leader 的 skills 列表，默认选中该 skill。
 - 2026-12-15：**D 关闭**——leader 只能发起 meeting request，boss 确认后创建并自动拉人；leader 不能直接开/关会议；结束前结论/纪要是 prompt/secretary-duty 的 workflow 期望，Hub 不硬性强制；MVP 的一次性总结 LLM 删除，不再引入；会议关闭后成员仍可查询历史。
 - 2026-12-15：**E 关闭**——秘书固定入口放在 Leader 列表最前面；Cmd+K 保持搜索；打开入口不切 site，发消息才切；会议从 leader 房间移出，新增全局会议列表/导航（多 leader 会议）；room 内可 @secretary，只有 boss 触发；site 展示留原型定。
 - 2026-12-15：**F 关闭（重新规划）**——长期记忆改为自由目录 + 纯文档：agent 个人 / boss 偏好；secretary 复用 agents/<id> 无独立 secretary 目录；项目需求保留结构化 kb/白板；不用 DB 表；open items/leader briefs 是 secretary 目录下 skill 约定；对话上下文归 runtime session。
@@ -568,7 +568,7 @@ Settings → SECRETARY（B/E 已定）管理：
 ## 5.1 补充（2026-12-15）：Agent 命名
 
 - **SECRETARY 也有 name（展示名）**，类似 leader；默认 **`Old Humpy`**；`Secretary` / 「秘书」是角色/入口，不是名字。
-- name 可在 onboarding 06 与 Settings → SECRETARY 编辑 / refresh；不改变 `role=secretary` 单例、id、site、token、审计。
+- name 可在 onboarding 06 与 Settings → Secretary 编辑 / refresh；不改变 `role=secretary` 单例、id、site、token、审计。
 - **名称生成器只有一个**：随机「形容词 + 人名」→ slug `adjective-personname`（如 `brave-alice`）→ 展示名 `Brave Alice`；词库见 `internal/platform/names`，原型 `src/lib/agentNames.ts` 镜像同一词库。
 - 所有生成 agent 名字的地方都用它：leader 创建、niuma 创建、setup 建议、secretary name refresh；旧 MVP compadre 动物/名词词库不再使用。
 - 详见 [Stage1 28-agent-naming.md](../stage1/28-agent-naming.md)。
