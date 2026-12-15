@@ -1,10 +1,11 @@
 /* Global meetings space: list + multi-leader meeting room. */
 
 .meetings-page { display: flex; flex-direction: column; }
-.meeting-zone-label { display: flex; justify-content: space-between; border-bottom: 1px solid var(--hair); padding-bottom: var(--space-2-25); margin: var(--space-4) 0 var(--space-3); font-family: var(--mono); font-size: 9px; color: var(--muted); letter-spacing: .1em; text-transform: uppercase; }
-.meeting-zone-label:first-of-type { margin-top: 0; }
-.meeting-pending-zone { margin-bottom: var(--space-2); }
-.meeting-pending-card { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); background: var(--copper-soft); border: 1px solid var(--hair); border-radius: 10px; padding: var(--space-3) var(--space-4); margin-bottom: var(--space-2-5); }
+.meeting-zone-label { display: flex; justify-content: space-between; border-bottom: 1px solid var(--hair); padding-bottom: var(--space-2-25); margin: var(--space-7) 0 var(--space-3); font-family: var(--mono); font-size: 9px; color: var(--muted); letter-spacing: .1em; text-transform: uppercase; }
+.meeting-pending-zone .meeting-zone-label { margin-top: 0; }
+.meeting-pending-zone { margin-bottom: 0; }
+.meeting-pending-card { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); background: var(--copper-soft); border: 1px solid var(--hair); border-radius: 10px; padding: var(--space-3) var(--space-4); margin-bottom: 0; }
+.meeting-pending-card + .meeting-pending-card { margin-top: var(--space-2-5); }
 .meeting-pending-main { min-width: 0; }
 .meeting-pending-kicker { display: flex; align-items: center; gap: var(--space-1); font-family: var(--mono); font-size: 8.5px; color: var(--copper-ink); letter-spacing: .03em; }
 .meeting-pending-card h3 { font-family: var(--serif); font-weight: 500; font-size: 21px; line-height: 1.2; margin: var(--space-1) 0 var(--space-1); }
@@ -15,7 +16,6 @@
 .meeting-tile { display: flex; flex-direction: column; gap: var(--space-1-75); width: 100%; text-align: left; border: 1px solid var(--hair); border-radius: 12px; background: var(--sheet); padding: var(--space-3-5) var(--space-4); color: var(--ink); cursor: pointer; transition: border-color .15s ease, transform .15s ease, background .15s ease; }
 .meeting-tile:hover { border-color: var(--hair-strong); background: var(--sheet-2); transform: translateY(-1px); }
 .meeting-tile:focus-visible { outline: 2px solid var(--copper); outline-offset: 2px; }
-.meeting-tile.is-open { border-top: 2px solid var(--copper); padding-top: calc(var(--space-3-5) - var(--space-0-25)); }
 .meeting-tile.is-closed { background: var(--sheet-2); }
 .meeting-tile-top { display: flex; justify-content: space-between; align-items: center; }
 .meeting-time { font-family: var(--mono); font-size: 8.5px; color: var(--muted); }

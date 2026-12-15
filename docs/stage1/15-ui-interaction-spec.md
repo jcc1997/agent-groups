@@ -15,7 +15,7 @@
 7. 不用装饰性动效；
 8. 手机与桌面功能一致，只改变布局；
 9. **不设 workflow 硬闸门**：不以「没有纪要」拒绝关会、不在删除前强制弹确认、不新增审批弹窗（见 §15.13）。
-10. **禁止左侧 border 作为选中/状态 UI**：统一使用左侧 gap indicator（导航 / Leader 列表既有样式）；卡片/消息/线程/设置项内部不得用 `border-left` / 左侧 inset 阴影表示 active 或状态。结构性分隔保留为中性 1px hairline，不得加粗/改色。
+10. **禁止单侧 border 作为选中/状态 UI**：统一使用左侧 gap indicator（导航 / Leader 列表既有样式）；卡片/消息/线程/设置项/会议卡不得用 `border-left`、`border-top` 等任意单侧边框或左侧 inset 阴影表示 active 或状态。结构性分隔保留为中性 1px hairline，不得加粗/改色（Tab 下划线例外）。
 
 ## 2. 导航
 

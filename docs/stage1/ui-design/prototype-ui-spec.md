@@ -19,7 +19,7 @@
 - 一级导航固定四项：**Leader / 会议 / 项目 / 设置**（桌面左侧栏；手机底部 4 tab）；Leader 是默认首页；不设全局项目切换。
 - **秘书入口**：固定在 Leader 列表最顶部，位于所有 leader 之前；不是 leader row，不参与排序 / 计数 / 搜索；有未读红点；点击直接打开老板房 `#/secretary`。`Cmd+K` 仍是全局搜索（范围：leader / 项目 / 需求 / 知识库，不含 Secretary），不是秘书入口。
 - 房间 kind：boss room、leader room、acceptance room、meeting room、office room（niuma 工作房，不在 boss 导航出现）。老板房成员 boss + secretary；Leader 房间固定 boss + leader + secretary；验收房沿用原流程。
-- **会议全局化**：`#/meetings` 固定三段 `待你确认` → `进行中` → `已结束`；无「新建会议」按钮。pending meeting request 在 Leader 房间卡上 `暂不开` / `确认开会 →`，成功后全员入场、boss 自动跳到 `#/meetings/<id>`；Leader 页不再有会议 tab。已结束会议仍留在列表，可进只读历史。
+- **会议全局化**：`#/meetings` 固定三段 `待你确认` → `进行中` → `已结束`；无「新建会议」按钮。pending meeting request 在 Leader 房间卡上 `暂不开` / `确认开会 →`，成功后全员入场、boss 自动跳到 `#/meetings/<id>`；Leader 页不再有会议 tab。已结束会议仍留在列表，可进只读历史。进行中会议卡与非进行中卡使用相同的整圈中性边框，仅靠分区标题表达状态，不用顶部/单侧色边。
 - **site**：`site = currentRoomId`；每个 agent 任一时刻只有一个 site；不存在 away / 外派 / followBoss。
   - 展示：桌面顶栏 `site: <label>` pill（手机为 `site` 按钮）→ 「在场」面板；房间头 `site:`；秘书 tab 次行。顶栏与房间头同源。
   - 在场面板：只读列表，顺序 `你（Boss）→ Secretary → leader → niuma`；每行 name +（需要消歧时）role + `site: <label>`；不提供「召来」操作。
@@ -66,7 +66,7 @@
 
 - **选中 / active = 条目外部左侧 gap indicator**：2px 铜色短竖线，位于条目内容左边界之外的 gap 中；可叠加浅底与字重 / 文字变深。适用于导航、Leader 列表、设置目录等「列表中选中一项」。
 - **Split focus**：点击/键盘 focus 左侧列表 → 列表展开、右侧窄栏；点击/focus 右侧房间 → 右侧展开；点击 leader 行不直接打开右侧（从老板房左侧点 leader 切到其房间时仍保持列表展开，点右侧才展开）。不用双击。
-- **禁止**在条目内部用 `border-left`、inset 左侧阴影、左侧色条表示选中、状态或强调；卡片 / 消息 / 线程 / 引用块同理。结构性分隔只能是中性 1px hairline。
+- **禁止**用任意单侧 border（上/下/左/右）加粗或着色、inset 左侧阴影、左侧色条表示选中、状态或强调；卡片 / 消息 / 线程 / 引用块 / 会议卡同理。结构性分隔只能是中性 1px hairline（Tab 下划线例外）。
 - Tab / segmented 用底部下划线或选中底色（Tab 语义），不套 gap indicator。
 - **hover** 只做轻量底色（`--sheet-2`）或文字变深，不出现 gap indicator；selected 才出现 indicator 并保持；focus-visible 用铜色 ring。可键盘操作的选中项带 `aria-current` / `aria-selected`。
 - **状态 = 圆点 + 文案**（颜色不单独承担语义），沿用既有语义色；不用状态色给业务类型分类，不新增颜色。
