@@ -50,7 +50,7 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 | 8 | 权限等同 boss（delegated），但具体边界待定 | 方向 |
 | 9 | 可能要引入 site 概念，统一所有角色的“当前在哪” | 讨论中 |
 | 10 | 待讨论完成后另开实现；目前不改角色/房间/会议代码 | 明确 |
-| 11 | 生命周期：自动创建、全局唯一、Settings 配置、不可删除；实施排在 v1 后（v1.1） | 已定 |
+| 11 | 生命周期：onboarding 创建、全局唯一、Settings 配置、不可删除；实施排在 v1 后（v1.1） | 已定 |
 
 ## 3. 当前产品/代码缺口（as-built）
 
@@ -458,15 +458,30 @@ data/
 - 没有自己的 niuma、没有 leader 待办/验收职责；
 - 不进入 Agents 普通列表；出现在 Leader 列表顶部秘书 tab 和 Settings → SECRETARY。
 
-**2. 创建**
+**2. 创建（onboarding 必须有秘书步骤）**
 
-- 初始化/setup 完成时**自动创建** secretary，且只创建一次；
-- 不新增 onboarding 的秘书步骤；默认配置即可用，之后在 Settings → SECRETARY 调整；
-- 默认 runtime = 平台默认 runtime；model = 默认模型；system prompt 使用默认秘书 prompt；skills 默认包含 `secretary-duty`；
-- 自动创建 boss room，并把 secretary 加为成员；
-- 所有 leader room 自动包含 secretary（固定三人）；
-- 无历史数据兼容问题；漏加的房间在初始化/启动时补齐；
-- 没有“新建 secretary”“删除 secretary”“创建第二个”的入口。
+- **onboarding 必须显式创建秘书**，不是后台自动创建；
+- 当前 onboarding 7 步：01–04 介绍、05 接入执行节点、06 runtime + 可选首个 leader、07 首个项目；
+- 调整为 **8 步**：
+  - 01–04 介绍
+  - 05 接入执行节点
+  - **06 创建秘书（必选，不能跳过）**
+  - 07 创建首个 leader（可选）
+  - 08 首个项目（可选）
+- 第 06 步内容：
+  - 选择 runtime / model（从已就绪 runtime 中选，预选默认）；
+  - system prompt 默认值（可先默认，详细配置去 Settings）；
+  - skills 默认含 `secretary-duty`；
+  - 创建成功后显示完成态，再继续；
+  - 创建失败停在本步并报错，不进入下一步；
+- 创建秘书时同时：
+  - 建 boss room（boss + secretary）；
+  - 把 secretary 加入所有已存在的 leader room；
+  - 后续新建的 leader room 自动包含 secretary；
+- 只在 onboarding 创建一次；
+- 升级到 v1.1 的旧实例如果还没有 secretary：在秘书 tab/Settings 提供**一次性创建秘书**入口，走同一创建流程（不是可重复新建）；
+- 正常状态下没有“新建 secretary”“删除 secretary”“创建第二个”的入口；
+- 创建完成后 Settings → SECRETARY 管理 runtime/model/system prompt/skills/状态；
 
 **3. 配置与运行**
 
@@ -509,7 +524,7 @@ Settings → SECRETARY（B/E 已定）管理：
 
 **6. 验收大纲（实现时用）**
 
-- setup 自动出现唯一 secretary、boss room、leader room 三人成员；
+- onboarding 第 06 步必须创建 secretary；完成后出现唯一 secretary、boss room、leader room 三人成员；
 - Settings → SECRETARY 可改 runtime/model/system prompt/skills/状态；
 - Leader 列表顶部秘书 tab；进入后是 boss room；Cmd+K 仍是搜索；
 - site：boss/leader/niuma/secretary 每个角色显示当前 room；
@@ -534,7 +549,7 @@ Settings → SECRETARY（B/E 已定）管理：
 - 2026-12-15：**D 关闭**——leader 只能发起 meeting request，boss 确认后创建并自动拉人；leader 不能直接开/关会议；结束前结论/纪要是 prompt/secretary-duty 的 workflow 期望，Hub 不硬性强制；MVP 的一次性总结 LLM 删除，不再引入；会议关闭后成员仍可查询历史。
 - 2026-12-15：**E 关闭**——秘书固定入口放在 Leader 列表最前面；Cmd+K 保持搜索；打开入口不切 site，发消息才切；会议从 leader 房间移出，新增全局会议列表/导航（多 leader 会议）；room 内可 @secretary，只有 boss 触发；site 展示留原型定。
 - 2026-12-15：**F 关闭（重新规划）**——长期记忆改为自由目录 + 纯文档：agent 个人 / boss 偏好；secretary 复用 agents/<id> 无独立 secretary 目录；项目需求保留结构化 kb/白板；不用 DB 表；open items/leader briefs 是 secretary 目录下 skill 约定；对话上下文归 runtime session。
-- 2026-12-15：**G 关闭 / 设计收敛**——secretary 是 role=secretary 的一等全局单例 agent，setup 自动创建、Settings 配置、可停启但不能删除；排期 v1.1，不阻塞当前 v1；A–G 全部关闭，待批准进入原型/实现。
+- 2026-12-15：**G 关闭 / 设计收敛**——secretary 是 role=secretary 的一等全局单例 agent，**onboarding 第 06 步必须创建**（8 步流程）、Settings 配置、可停启但不能删除；排期 v1.1，不阻塞当前 v1；A–G 全部关闭，待批准进入原型/实现。
 - 2026-12-15：修正访问与路径——boss/ 由 secretary 写、boss+leaders 读；secretary 复用 agents/<id>；白板当前实际 `data/boards/<req>/<page>.md`，项目知识已是 `data/projects/<projectId>/knowledge/`；目标白板归项目下、保持 markdown。
 - 2026-12-15：会议创建补充——boss 确认 meeting request 后，前端自动跳转到新 meeting room；其他成员按 site 自动进入。
 
