@@ -112,91 +112,62 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 - niuma 不做额外强制召回；v1 只在 office/meeting 间由会议或显式 `room_enter` 移动。
 - 位置面板布局：原型阶段定。
 
-### B. 权限边界（已关闭，2026-12-15）
+### B. 能力与规则边界（已关闭，2026-12-15）
 
-**原则**
+**核心原则**
 
-SECRETARY 不是“第二个 boss”，而是 **boss 的委派执行者**：
+- **能力面**：SECRETARY 和 boss **同一级别、几乎完全相同**；不额外做 per-tool 权限裁剪，不额外设“只有 boss 能调用”的硬门槛；
+- **规则面**：哪些事该做/不该做（例如“只有明确说删才删”）由 **prompt / 角色通用职责 / hard rules** 约束，不由 Hub 权限系统额外拦截；
+- **身份/审计差异**：
+  - secretary 使用自己的身份行动，不持有/冒用 boss token；
+  - 消息标记 authorKind=secretary，不能伪装成 boss；
+  - 所有写操作审计 actor=secretary、delegatedBy=boss、来源 room/message；
+- 没有额外的“需 boss 二次确认”权限弹窗；是否确认由 secretary 的 prompt 规则和协作语境决定；
+- 具体工具面按 boss 管理能力映射，D3/实现阶段落；原则是不额外裁剪。
 
-- 数据可见范围和可操作范围接近 boss；
-- 但最终判断仍归 boss；
-- 它用自己的身份行动，不持有/使用 boss token；
-- 所有写操作按 secretary 身份审计，并记录 delegatedBy=boss。
+**能力面**
 
-**1. 可读**
+- 与 boss 同级的管理能力：agent、项目、需求、任务、房间、会议、知识库/白板、设置等；
+- 读/写/创建/删除/启停等能力以 boss 管理面为准；
+- 房间消息读取仍遵循 room 成员边界：secretary 能看到的是“它所在/被加入的 room”，不是额外拿到 boss 全部可见房间的全局读取权；
+- 它与 boss 同在的 room 自然能读：boss room / leader room / 它参加的 meeting room。
 
-- 它和 boss 同在的 room（boss room / leader room / 它参加的 meeting room）——因为它在那个 room 里，不是额外拿到“boss 所有可见房间”的全局权限；
-- 它作为成员/被加入的 room 的 backlog；
-- 所有 leader / niuma 状态、当前任务、项目/需求/任务；
-- 知识库、白板、会议纪要、delivery 状态；
-- 不能读自己不是成员的 office room（除非被加入）；
-- 不读取 agent 的 CLI 凭据、DSH 凭据、Node 文件系统。
+**规则面（prompt 约束，不是权限闸门）**
 
-**2. 可直接执行（boss 明确指令或例行协调）**
+- 删除 leader：boss 明确说“删掉 leader 周”才执行；只是“周好像没用了”只能建议；
+- 审批/验收/归档/改 leader system prompt 等高风险动作：按 secretary 的 system prompt 和平台 hard rules 判断是否需要先向 boss 确认；
+- 只对接 leader：不绕过 leader 直接指挥 niuma；
+- 不伪造 boss 身份；
+- 这些规则由提示词层承担，Hub 不额外硬编码“secretary 不能删 leader”。
 
-- 给 room 发消息、@/强制召回；
-- 创建/关闭会议、主持、写会议纪要；
-- 创建项目；
-- 创建/启动/停止 leader（按 boss 明确指令）；
-- 更新项目文档、知识库、白板、任务状态；
-- 查询、汇总、起草给 leader 的消息/任务；
-- 在自己的成员房间里正常 `room_say` / `room_read`。
+**审计**
 
-**3. 高风险操作（必须 boss 明确点名，不能自行推断）**
+- 所有写操作记录 actor=secretary、delegatedBy=boss、目标、动作、结果、来源 room/message；
+- 高风险操作记录 boss 的原始指令文本/消息引用；
+- room 消息 authorKind=secretary，UI 可显示“Secretary（代表 boss）”。
 
-- 删除 leader；
-- 归档/关闭项目、关闭需求；
-- 审批通过/打回、验收通过/打回；
-- 修改 leader 的 system prompt / 权限 / 配置；
-- 停止多个 agent 或批量操作；
-- 其他不可逆操作。
+**Settings → SECRETARY**
 
-规则：
+必须在设置新增一个 SECRETARY section，至少包括：
 
-- boss 明确说“删掉 leader 周” → 可执行，记录原指令；
-- 只是“周 leader 好像没用了” → 只能建议，不能执行；
-- 不能因为“为了让项目推进”自行删除/关闭/裁决。
+- runtime；
+- model；
+- provider（如 runtime 需要）；
+- system prompt（专属 prompt）；
+- skills（如适用）；
+- 当前状态 / 启动、停止（按 G 的生命周期决定）；
+- 位置/site 展示（按 A 的 site 规则）。
 
-**4. 明确禁止**
+要求：
 
-- token 创建/轮换/撤销、boss 身份管理；
-- 系统设置、数据重置/删除、审计删除；
-- Node 管理/撤销（平台运维权限）；
-- 修改平台全局 prompt / 全局 skills / 自身角色与权限；
-- 读取或导出 agent 凭据；
-- 以 boss 身份伪造消息；它的消息必须标记为 secretary。
-
-**5. 与 niuma 的边界**
-
-- secretary 只对接 leader，不直接给 niuma 下指令；
-- 可以读 niuma 状态/任务用于汇总；
-- 不直接改 niuma 配置、不绕过 leader 管理 niuma；
-- niuma 的调度仍由 leader 负责。
-
-**6. 审计**
-
-- 所有 secretary 写操作记录：actor=secretary、delegatedBy=boss、目标、动作、结果、来源 room/message；
-- 高风险操作额外记录 boss 的原始指令文本/消息引用；
-- BOSS 可在审计中看到完整链路；
-- room 消息 authorKind=secretary，UI 可显示“Secretary（代表 boss）”，不能伪装成 boss。
-
-**7. 确认策略**
-
-- boss 明确指令 = 已授权，不额外弹确认；
-- secretary 主动发现/建议的操作 = 先向 boss 提议，等明确确认；
-- 高风险操作如果没有明确目标/范围，先问清楚再执行；
-- 不引入“万能确认弹窗”打断正常协作。
-
-**8. 工具面原则**
-
-- secretary 使用受控 MCP 工具，不直接拿 boss HTTP 管理权限；
-- 读工具 + 委派写工具按 secretary 角色鉴权；
-- 具体工具清单在 D3/实现阶段落，不在 CR 里堆 API；
-- 所有工具共享同一套审计与权限检查。
+- 全局唯一，只配置一个 secretary，不出现新建/多实例；
+- 修改配置走正常配置保存/审计；
+- 具体字段分组和 UI 形态在原型阶段定；
+- 全局角色通用职责仍可放在 Settings → 提示词（role_secretary），专属 system prompt 放本 section。
 
 **剩余（不阻塞 B）**
 
-- 具体工具名、确认交互、审计 UI 在原型/实现阶段定。
+- 具体工具清单、审计 UI、secretary 配置字段的最终布局，在 D3/原型阶段定。
 
 ### C. 给 leader 起草 prompt / 汇报规范
 
@@ -269,7 +240,7 @@ SECRETARY 不是“第二个 boss”，而是 **boss 的委派执行者**：
 - 2026-12-15：补充——创建会议所有成员自动进 meeting；会议关闭回会议前 site；boss 任何 leader room 消息强制召回 leader；meeting @ 仅 boss/secretary；niuma 默认 office 且必须有 room 才能创建；boss 初始 boss room；打开/cmd+k 不切 site，发消息才切。
 - 2026-12-15：**A 关闭**——移除 away/followBoss：secretary site 始终同步 boss；派去别的 room 干活不改变 site，直接用 room_read/room_say；会议关闭只恢复仍在 meeting 的成员；会议 @ 仅 boss/secretary，可强制任何会议成员；niuma 不做额外强制召回。
 - 2026-12-15：再次确认 **一个 agent 同一时间只在一个 room；room 只有 kind 区别，meeting room 只是 room kind，不是更高层 site**。
-- 2026-12-15：**B 关闭**——secretary 是委派执行者，不是第二个 boss；可读范围来自“和 boss 同在的 room / 自己是成员的 room”，不是额外获得 boss 全可见权限；直接执行例行协调；删除/裁决/改配置等高风险操作必须 boss 明确点名；禁止 token/系统/Node/凭据/自提权；审计 actor=secretary/delegatedBy=boss；消息标记 secretary。
+- 2026-12-15：**B 关闭**——secretary 能力与 boss 同级、几乎完全相同，不做额外权限裁剪；删除/裁决/改配置等规则属于 prompt/角色规则，不是 Hub 硬门槛；身份/审计与 boss 区分；Settings 新增 SECRETARY section（runtime/model/provider/system prompt/skills/状态）。
 
 ## 6. 不要做
 
