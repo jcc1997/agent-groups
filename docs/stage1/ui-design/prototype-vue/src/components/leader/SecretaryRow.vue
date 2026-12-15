@@ -24,7 +24,8 @@ const props = defineProps<{
       </template>
       <span class="leader-copy">
         <span class="leader-top">
-          <span class="leader-name">秘书</span>
+          <span class="leader-name">{{ props.secretary.name }}</span>
+          <Tag>秘书</Tag>
           <Tag>全局唯一</Tag>
           <span class="leader-presence"><span class="dot idle"></span>{{ props.secretary.status === 'busy' ? '工作中' : props.secretary.status === 'sleeping' ? '已停止' : '随行' }}</span>
         </span>

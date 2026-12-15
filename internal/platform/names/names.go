@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-// SlugPattern is the agent-id/name format: lowercase words joined by hyphens
-// (e.g. "brave-otter"). It is URL-safe and usable as a DB/API/file key.
+// SlugPattern is the agent-id format: lowercase words joined by hyphens
+// (e.g. "brave-alice"). It is URL-safe and usable as a DB/API/file key.
 var SlugPattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // ValidSlug reports whether s is a valid agent slug.
@@ -19,8 +19,7 @@ func ValidSlug(s string) bool { return SlugPattern.MatchString(s) }
 // RandInt returns a pseudo-random int in [0,n) (injectable for tests).
 type RandInt func(n int) int
 
-// Generator produces unique adjective-noun slugs, mirroring the MVP generator
-// (mvp/platform/names.ts + compadre with glue "-" and uniqueness set).
+// Generator produces unique adjective-person-name slugs, e.g. "brave-alice".
 type Generator struct {
 	mu      sync.Mutex
 	taken   func() []string
@@ -58,7 +57,7 @@ func (g *Generator) Next() string {
 		used[id] = true
 	}
 	for attempt := 0; attempt < maxDictionaryAttempts; attempt++ {
-		candidate := adjectives[g.randInt(len(adjectives))] + "-" + nouns[g.randInt(len(nouns))]
+		candidate := adjectives[g.randInt(len(adjectives))] + "-" + personNames[g.randInt(len(personNames))]
 		candidate = strings.ToLower(candidate)
 		if !used[candidate] {
 			g.issued[candidate] = true
@@ -74,13 +73,13 @@ func (g *Generator) Next() string {
 	}
 }
 
-// fallbackCandidate is the last-resort unique slug (compadre fallback analogue).
+// fallbackCandidate is the last-resort unique slug.
 func fallbackCandidate() string {
 	n := time.Now().UnixNano() + int64(rand.IntN(1<<20))
 	return "agent-" + strconv.FormatInt(n, 36)
 }
 
-// DisplayName title-cases a slug for humans: "brave-otter" -> "Brave Otter".
+// DisplayName title-cases a slug for humans: "brave-alice" -> "Brave Alice".
 func DisplayName(slug string) string {
 	slug = strings.TrimSpace(slug)
 	if slug == "" {

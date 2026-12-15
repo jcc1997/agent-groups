@@ -40,7 +40,7 @@ sequenceDiagram
 
 | 步骤 | 位置 | 说明 |
 |---|---|---|
-| 创建入口 | `hub.handleCreateAgent` → `app.CreateLeader` | 参数校验 `agents.ValidateCreate`（name 可空）；生成 slug id（`brave-otter`），空 name 派生展示名（`Brave Otter`）；默认 config merge |
+| 创建入口 | `hub.handleCreateAgent` → `app.CreateLeader` | 参数校验 `agents.ValidateCreate`（name 可空）；生成 slug id（`brave-alice`），空 name 派生展示名（`Brave Alice`）；默认 config merge |
 | 事务写 | `app.CreateLeader` → `store.WithTx`（`CreateAgent`/`CreateRoom`+members/`ReplaceAgentToken`/`InsertAudit`） | agent、直聊房间（boss+leader 成员）、token 哈希、审计在同一事务 |
 | token 文件 | `app.writeAgentFile` → `<data>/agents/<id>/agent.json`（0600） | 明文 token 供后续启动注入；自动 git 的 `agents/` 被 ignore |
 | 响应/事件 | `CreateLeader` → `publish("agent.status")` + `gitTrigger("onboarding")` | 返回 `token`（唯一一次）与 `roomId` |

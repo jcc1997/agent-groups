@@ -12,6 +12,7 @@ export function useLeaderRoom(options: {
   route: () => Route
   leader: () => Leader | undefined
   navigate: (path: string) => void
+  secretaryName?: string
   onBossSent?: (room: RoomKind) => void
 }) {
   const { route, leader, navigate } = options
@@ -122,7 +123,7 @@ export function useLeaderRoom(options: {
           {
             id: `${current.id}-secretary-${Date.now()}`,
             from: 'secretary',
-            name: 'Secretary',
+            name: options.secretaryName || 'Old Humpy',
             text,
             at: '现在',
           },

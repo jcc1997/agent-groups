@@ -50,7 +50,7 @@
 | `internal/infra/detect` | `detect.go`（4 runtime 检测，PATH+常见路径，30s 缓存） | RuntimeDetector 实现 |
 | `internal/platform/config` | `config.go`（config.toml 默认/加载/校验） | 配置 |
 | `internal/platform/events` | `bus.go`（进程内 SSE 事件广播，ring buffer） | 事件总线 |
-| `internal/platform/id` / `token` / `names` | `id.go`（一般实体 id）；`token.go`（生成/哈希）；`names/`（compadre 词表 + `brave-otter` slug/`Brave Otter` 展示名） | id/token/命名 |
+| `internal/platform/id` / `token` / `names` | `id.go`（一般实体 id）；`token.go`（生成/哈希）；`names/`（形容词+人名词库 + `brave-alice` slug/`Brave Alice` 展示名） | id/token/命名 |
 | `internal/runtime` | `port.go`、`manager.go`、`manager_internal.go`、`supervisor.go`、`driverproc.go`、`dsh.go`、`detect.go`、`fakeruntime.go`、`errors.go`、`adapters/*` | RuntimePort 实现 |
 | `internal/hub` | `server.go`（路由/启动）、`handlers.go`（boss API 处理）、`sse.go`、`mcp.go`、`static.go`、`webdist` | 入站适配 |
 

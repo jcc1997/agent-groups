@@ -104,7 +104,7 @@ const topbarTitle = computed(() => {
   const current = route.value
   if (current.name === 'leader') return activeLeader.value?.name || 'Leader'
   if (current.name === 'leader-config') return 'Leader 配置'
-  if (current.name === 'secretary') return 'Secretary'
+  if (current.name === 'secretary') return secretary.name
   if (current.name === 'meeting') return activeMeeting.value?.title || '会议'
   if (current.name === 'meetings') return '会议'
   if (current.name === 'project' || current.name === 'project-settings' || current.name === 'project-knowledge') return activeProject.value?.name || '项目'
@@ -220,7 +220,15 @@ function toggleTheme() {
   toggleDark()
 }
 
-function createSecretary(value: { runtime: string; model?: string; prompt?: string; skills?: string[] }) {
+function syncSecretaryMessageNames() {
+  for (const message of secretary.messages) if (message.from === 'secretary') message.name = secretary.name
+  for (const meeting of meetings.value) {
+    for (const message of meeting.state.messages) if (message.from === 'secretary') message.name = secretary.name
+  }
+}
+function createSecretary(value: { name?: string; runtime: string; model?: string; prompt?: string; skills?: string[] }) {
+  secretary.name = value.name?.trim() || 'Old Humpy'
+  syncSecretaryMessageNames()
   secretary.runtime = value.runtime || secretary.runtime
   secretary.model = value.model || secretary.model
   secretary.prompt = value.prompt ?? secretary.prompt
@@ -228,6 +236,10 @@ function createSecretary(value: { runtime: string; model?: string; prompt?: stri
   secretary.status = 'idle'
 }
 function updateSecretary(patch: Partial<Secretary>) {
+  if (patch.name !== undefined && patch.name.trim()) {
+    secretary.name = patch.name.trim()
+    syncSecretaryMessageNames()
+  }
   if (patch.runtime !== undefined) secretary.runtime = patch.runtime
   if (patch.model !== undefined) secretary.model = patch.model
   if (patch.prompt !== undefined) secretary.prompt = patch.prompt
@@ -313,7 +325,7 @@ function confirmMeetingRequest(requestId: string) {
           pageId: 'p1', draft: '', chatOpen: false,
           messages: [
             {
-              id: `${id}-agenda`, name: 'Secretary', from: 'secretary', role: 'secretary', at: '现在',
+              id: `${id}-agenda`, name: secretary.name, from: 'secretary', role: 'secretary', at: '现在',
               text: `会议开始。议程：${agenda} 请参会者直接给结论；结束前我会收束未决项。`,
             },
             ...card.participantIds.map((participantId, index) => ({
@@ -401,7 +413,7 @@ function sendBossRoom(payload: ComposerPayload) {
   secretary.status = 'busy'
   window.setTimeout(() => {
     secretary.messages.push({
-      id: `sec-${Date.now()}`, from: 'secretary', name: 'Secretary',
+      id: `sec-${Date.now()}`, from: 'secretary', name: secretary.name,
       text: secretaryReplyFor(text), at: '现在',
     })
     secretaryThinking.value = false
@@ -478,7 +490,7 @@ useEventListener(window, 'hashchange', syncRoute)
       title: topbarTitle,
       subtitle: topbarSubtitle,
       backLabel: meta.backLabel,
-      avatarName: activeLeader && route.name === 'leader' ? activeLeader.name : route.name === 'secretary' ? 'Secretary' : '',
+      avatarName: activeLeader && route.name === 'leader' ? activeLeader.name : route.name === 'secretary' ? secretary.name : '',
       avatarSeed: activeLeader?.id ?? (route.name === 'secretary' ? 'secretary' : undefined),
       onBack: goBack,
       onConfig: route.name === 'leader'

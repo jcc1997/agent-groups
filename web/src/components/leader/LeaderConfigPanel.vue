@@ -282,7 +282,7 @@ async function save(): Promise<void> {
             <div class="kicker">基础</div>
             <h3 class="config-title">运行时与默认值</h3>
             <div class="form-grid">
-              <Field label="显示名" hint="可改；slug id（如 brave-otter）不可改。">
+              <Field label="显示名" hint="可改；slug id（如 brave-alice）不可改。">
                 <TextInput v-model="nameValue" data-testid="config-name-input" maxlength="120" placeholder="显示名（留空则保留）" />
               </Field>
               <Field label="Runtime" hint="不可用的 runtime 不可选；继承字段改后即覆盖继承。">

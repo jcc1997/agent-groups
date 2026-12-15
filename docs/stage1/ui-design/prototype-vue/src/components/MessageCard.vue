@@ -6,6 +6,7 @@ import Button from './ui/Button.vue'
 const props = defineProps<{
   card: MessageCard
   leaders?: Leader[]
+  secretaryName?: string
   onDecide: (id: string, status: 'approved' | 'rejected') => void
   onConfirmMeeting?: (requestId: string) => void
 }>()
@@ -47,7 +48,7 @@ const participantNames = computed(() => {
     <template v-else-if="props.card.kind === 'meeting_request'">
       <div class="msg-card-title">{{ props.card.title }}</div>
       <div v-if="props.card.agenda" class="msg-card-row"><span>议程</span><span>{{ props.card.agenda }}</span></div>
-      <div class="msg-card-row"><span>参会人</span><span>{{ participantNames }} + Secretary（以及你）</span></div>
+      <div class="msg-card-row"><span>参会人</span><span>{{ participantNames }} + {{ props.secretaryName || 'Secretary' }}（以及你）</span></div>
       <div class="msg-card-row"><span>确认后</span><span>创建会议；所有成员自动进入 meeting room；你的界面自动跳转。</span></div>
       <div v-if="props.card.status === 'pending'" class="msg-card-actions">
         <Button size="sm" variant="quiet" :on-click="() => { if (props.card.kind === 'meeting_request') props.card.status = 'declined' }">暂不开</Button>

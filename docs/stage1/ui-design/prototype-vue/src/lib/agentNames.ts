@@ -1,19 +1,30 @@
-// 原型用的 agent 命名生成器：与产品一致使用「形容词-名词」slug，
-// 展示名做 title-case（brave-otter → Brave Otter）。
-// 产品后端会复用 MVP compadre 的完整词表；原型只保留足够展示的样本。
+// Agent naming: a random adjective + person name (e.g. "brave-alice" /
+// "Brave Alice"). Mirrors the Go word bank in internal/platform/names; the
+// secretary defaults to "Old Humpy", which is also a member of this bank.
 const ADJECTIVES = [
-  'able', 'brave', 'calm', 'clever', 'cool', 'eager', 'fair', 'gentle',
-  'happy', 'honest', 'kind', 'lively', 'lucky', 'mellow', 'nice', 'noble',
-  'proud', 'quick', 'quiet', 'rapid', 'ready', 'safe', 'sharp', 'silly',
-  'smart', 'solid', 'steady', 'sunny', 'swift', 'tidy', 'warm', 'wise',
+  'able', 'bold', 'brave', 'bright', 'calm', 'careful', 'cheerful', 'clever',
+  'cool', 'curious', 'dapper', 'dear', 'decent', 'eager', 'fair', 'fancy',
+  'fast', 'fine', 'frank', 'friendly', 'funny', 'gentle', 'glad', 'grand',
+  'happy', 'honest', 'humble', 'jolly', 'keen', 'kind', 'lively', 'lucky',
+  'mellow', 'merry', 'neat', 'nice', 'noble', 'old', 'patient', 'plain',
+  'polite', 'precise', 'proud', 'quick', 'quiet', 'quirky', 'rapid', 'ready',
+  'safe', 'sharp', 'silly', 'smart', 'solid', 'steady', 'sunny', 'swift',
+  'tidy', 'thoughtful', 'upbeat', 'vivid', 'warm', 'wise', 'witty', 'young',
 ]
 
-const NOUNS = [
-  'otter', 'panda', 'cub', 'falcon', 'fox', 'heron', 'koala', 'lemur',
-  'lynx', 'marten', 'mole', 'moose', 'orca', 'osprey', 'owl', 'puma',
-  'quail', 'rabbit', 'raven', 'seal', 'shark', 'sparrow', 'tiger', 'turtle',
-  'walrus', 'whale', 'wolf', 'wren', 'yak', 'zebra', 'badger', 'beaver',
+const PERSON_NAMES = [
+  'alice', 'amelia', 'arthur', 'ava', 'ben', 'bella', 'carol', 'charlie',
+  'clara', 'daniel', 'david', 'diana', 'edward', 'ella', 'emma', 'ethan',
+  'eva', 'felix', 'fiona', 'frank', 'george', 'grace', 'hana', 'harry',
+  'hazel', 'henry', 'hugo', 'humpy', 'iris', 'jack', 'james', 'jane',
+  'jason', 'julia', 'kai', 'kate', 'kevin', 'laura', 'leo', 'liam',
+  'lily', 'lucas', 'lucy', 'maria', 'mason', 'mia', 'nina', 'noah',
+  'nora', 'oliver', 'olivia', 'oscar', 'owen', 'paul', 'peter', 'rose',
+  'ruby', 'ryan', 'sam', 'sara', 'sophie', 'stella', 'thomas', 'victor',
+  'violet', 'william', 'zoe',
 ]
+
+export const DEFAULT_SECRETARY_NAME = 'Old Humpy'
 
 export interface AgentName {
   slug: string
@@ -31,8 +42,8 @@ export function generateAgentName(previous = ''): AgentName {
   let slug = ''
   for (let attempt = 0; attempt < 20; attempt += 1) {
     const adjective = ADJECTIVES[Math.floor(Math.random() * ADJECTIVES.length)]
-    const noun = NOUNS[Math.floor(Math.random() * NOUNS.length)]
-    slug = `${adjective}-${noun}`
+    const personName = PERSON_NAMES[Math.floor(Math.random() * PERSON_NAMES.length)]
+    slug = `${adjective}-${personName}`
     if (slug !== previous) break
   }
   return { slug, name: displayName(slug) }

@@ -75,6 +75,7 @@ AppShell
 - 打开页面/切换 tab/Cmd+K **不切 site**；只有实际发消息、强制召回、会议进出场、显式 `room_enter` 会切；
 - currentRoom 只决定实时投递；其他 room 是 backlog，成员可读可发言，不改变 site；
 - 每个角色 site 可在顶部 `site:` / 在场面板中看到；
+- 秘书 name 默认 `Old Humpy`（可编辑/refresh）；所有 agent 名字由「形容词 + 人名」生成器产生；
 - 选中/active 只用左侧 gap indicator；禁止条目内部 `border-left` / 左侧色条表示选中或状态；
 - Leader 页面不再有会议 tab；会议升级为全局会议空间（多 leader 同会）；
 - 秘书在 Leader 列表最前面；`Cmd+K` 仍是全局搜索；

@@ -565,6 +565,14 @@ Settings → SECRETARY（B/E 已定）管理：
 - 2026-12-15：修正访问与路径——boss/ 由 secretary 写、boss+leaders 读；secretary 复用 agents/<id>；白板当前实际 `data/boards/<req>/<page>.md`，项目知识已是 `data/projects/<projectId>/knowledge/`；目标白板归项目下、保持 markdown。
 - 2026-12-15：会议创建补充——boss 确认 meeting request 后，前端自动跳转到新 meeting room；其他成员按 site 自动进入。
 
+## 5.1 补充（2026-12-15）：Agent 命名
+
+- **SECRETARY 也有 name（展示名）**，类似 leader；默认 **`Old Humpy`**；`Secretary` / 「秘书」是角色/入口，不是名字。
+- name 可在 onboarding 06 与 Settings → SECRETARY 编辑 / refresh；不改变 `role=secretary` 单例、id、site、token、审计。
+- **名称生成器只有一个**：随机「形容词 + 人名」→ slug `adjective-personname`（如 `brave-alice`）→ 展示名 `Brave Alice`；词库见 `internal/platform/names`，原型 `src/lib/agentNames.ts` 镜像同一词库。
+- 所有生成 agent 名字的地方都用它：leader 创建、niuma 创建、setup 建议、secretary name refresh；旧 MVP compadre 动物/名词词库不再使用。
+- 详见 [Stage1 28-agent-naming.md](../stage1/28-agent-naming.md)。
+
 ## 6. 不要做
 
 - 未确认 A–G 前不写角色/会议/房间代码；

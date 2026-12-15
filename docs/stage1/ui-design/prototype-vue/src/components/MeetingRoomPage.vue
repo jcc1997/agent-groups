@@ -16,6 +16,7 @@ const props = defineProps<{
   meeting?: Meeting
   leaders: Leader[]
   projects: Project[]
+  secretaryName?: string
   mobile: boolean
   bossSiteText: string
   onNavigate: (path: string) => void
@@ -76,8 +77,8 @@ function confirmClose() {
               </span>
               <span class="meeting-avatar"><Avatar name="Secretary" seed="secretary" size="sm" /></span>
               <span class="meeting-participant-copy">
-                <b>{{ participantNames.join('、') }} + Secretary</b>
-                <span>{{ projectName ? `${projectName} · ` : '' }}boss + secretary + {{ props.meeting.participantIds.length }} 位 leader</span>
+                <b>{{ participantNames.join('、') }} + {{ props.secretaryName || 'Secretary' }}</b>
+                <span>{{ projectName ? `${projectName} · ` : '' }}boss + {{ props.secretaryName || 'Secretary' }} + {{ props.meeting.participantIds.length }} 位 leader</span>
               </span>
             </div>
             <div class="meeting-room-side">
@@ -111,6 +112,7 @@ function confirmClose() {
             :readonly="props.meeting.status === 'closed'"
             :discussion-only="discussionOnly"
             :mention-names="mentionNames"
+            :secretary-name="props.secretaryName"
             :on-after-send="() => props.meeting && props.onMeetingSent(props.meeting.id)"
           />
         </div>

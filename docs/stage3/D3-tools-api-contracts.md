@@ -608,7 +608,8 @@ data: {"type":"message.created","ts":"...","data":{"roomId":"room_x","message":{
 
 ### 11.8 Agent slug/name（2026-12-12）
 
-- `Agent.id` 即 slug（`brave-otter`），`Agent.name` 为展示名（`Brave Otter`）；`POST /agents` 与 `worker_spawn` 的 `name` 可选，空则后端用 `internal/platform/names` 生成 slug 并派生展示名；
+- `Agent.id` 即 slug（形容词 + 人名，如 `brave-alice`），`Agent.name` 为展示名（`Brave Alice`）；`POST /agents` 与 `worker_spawn` 的 `name` 可选，空则后端用 `internal/platform/names`（形容词+人名词库）生成 slug 并派生展示名；
+- agent 名称生成器只有一个：leader / niuma / setup 建议 / secretary name refresh 都用它；词库见 [28-agent-naming](../stage1/28-agent-naming.md)；secretary 的 name 默认 `Old Humpy`（role/id 仍单例，不随 name 改变）；
 - 显式 name 保留为展示名；`PATCH /agents/{id}/config {name}` 只改展示名，slug 不变；URL `?leader=<slug>`、API 路径 `{id}` 均使用 slug；
 - 旧 `ag_...` 测试数据已清空，不做迁移；新数据无 `ag_` 前缀。
 

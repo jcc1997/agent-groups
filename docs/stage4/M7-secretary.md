@@ -59,18 +59,18 @@ M6 分布式执行（进行中，范围不变：Node/WSS/Broker/placement/sleep/
 
 ### W3 secretary 角色 / Settings / 生命周期（D2 §15、D3 §13.5、D5 §14）
 
-- `role=secretary` 全局唯一；agent 配置/审计；独立 token；不进 Agents 普通列表；无 niuma、无 leader todo/验收。
+- `role=secretary` 全局唯一；**有 name 展示名，默认 `Old Humpy`**（onboarding/Settings 可改/refresh，不改 role/id/site/审计）；agent 配置/审计；独立 token；不进 Agents 普通列表；无 niuma、无 leader todo/验收。
 - `GET/POST /api/v1/secretary`（未创建 404；重复 409 `SECRETARY_EXISTS`）；一次性创建；不可删除（`SECRETARY_UNDELETABLE`）；`POST /agents/{id}/restart`、`reset-session`。
 - Settings → SECRETARY：runtime/model/provider/system prompt/skills（默认 `secretary-duty`）/status/start/stop/restart/reset/site；改配置下次运行生效；切换 runtime 新 session 提示；重置会话保留文件知识；配置审计。
 - `role_secretary` 提示词层 + `secretary-duty` 平台 skill seed；`promptDefaults.roleSecretary`。
 - Node 放置按 M6：默认本地/自动；启动后锁定；secretary 在 Node 上普通执行。
 
-**验收**：单例/并发/不可删/生命周期/配置审计单测；E2E M7-E6。
+**验收**：单例/并发/不可删/生命周期/配置审计单测；名称默认 Old Humpy + 可改/refresh；E2E M7-E6。
 
 ### W4 onboarding 8 步（D3 §13.7、D6 §15）
 
 - 01–04 介绍 → 05 节点 → **06 创建秘书（必选，不能跳过）** → 07 首个 leader（可选）→ 08 首个项目（可选）。
-- 06：选择已就绪 Node/runtime 的 runtime/model（预选默认）、system prompt 默认、skills 含 `secretary-duty`；成功完成态再继续；失败停留报错。
+- 06：选择名称（默认 **`Old Humpy`**，可编辑 / refresh，统一名称生成器）、已就绪 Node/runtime 的 runtime/model（预选默认）、system prompt 默认、skills 含 `secretary-duty`；成功完成态再继续；失败停留报错。
 - 同一创建用例：建 secretary + boss room（boss+secretary）+ 加入所有既有 leader room / acceptance room / open meeting room。
 - onboarding 完成时服务端要求 secretary 存在（缺失 → `SECRETARY_REQUIRED`）；既有已 onboarding 但无 secretary 实例：秘书 tab/Settings 一次性创建（走同一用例），不重跑 onboarding。
 - 07/08 仍可跳过；06 不可跳过。

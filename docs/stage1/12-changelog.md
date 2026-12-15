@@ -8,7 +8,8 @@
 - **会议**：从 leader 页移出 → 全局「会议」导航（待你确认 / 进行中 / 已结束）；leader 只能发起 meeting request，boss 确认后创建 meeting room、全员自动入场（记 preMeetingSiteId）、boss 前端自动跳转；只有 boss / secretary 可 close；leader 不能 close；关闭后仍在会成员回 preMeetingSiteId，已被强制召回者保留当前 site；会议只读保留；**无一次性会议总结 LLM**；纪要（decisions / owners / next steps / unresolved）是 `secretary-duty` workflow 期望，不是 Hub 硬闸门；白板仅关联需求时显示该需求共享白板；
 - **知识与记忆**：三层纯 markdown 自由目录（agent 个人 / boss 偏好 / 项目知识）；无 `boss_memories` 等 DB 记忆表；无自动 curator；secretary 复用 `agents/<secretaryId>/`；open items / leader briefs 为个人目录自由文档；
 - **能力 vs workflow**：secretary 能力≈boss、无额外 per-tool 硬门槛 / 审批弹窗；删除 / 关会 / 汇报等规则在 prompt / skill / hard rules；审计 actor=secretary、delegatedBy=boss；消息 authorKind=secretary（`Secretary（代表 boss）`）；
-- 新增 [26-secretary-role.md](26-secretary-role.md)、[27-site-and-rooms.md](27-site-and-rooms.md)，以及 `screens/secretary.md`、`screens/meetings.md`；同步更新 README、00–13、15–22、25、acceptance；
+- 新增 [26-secretary-role.md](26-secretary-role.md)、[27-site-and-rooms.md](27-site-and-rooms.md)、[28-agent-naming.md](28-agent-naming.md)，以及 `screens/secretary.md`、`screens/meetings.md`；同步更新 README、00–13、15–22、25、acceptance；
+- **Agent 命名补充**：所有 agent 统一用「形容词 + 人名」随机组成（slug 如 `brave-alice` / `Brave Alice`），词库在 `internal/platform/names`，原型镜像同一词库；**secretary 也有 name，默认 `Old Humpy`**（可编辑/refresh，不改 role/id/site/审计）；
 - 状态：Stage 1 因 CR-003 **重新打开**（v1.16，待验收）；CR-003 纳入 v1：v1 收口顺序 M6 分布式执行 → **M7 SECRETARY** → Stage 5；详见 [`../changes/CR-003-secretary-role.md`](../changes/CR-003-secretary-role.md)。
 
 ## v1.15（2026-12-14，异地部署 / 多执行节点 CR-001；2026-12-15 容器移出 v1 CR-002）
@@ -35,9 +36,9 @@
 
 ## v1.12（2026-12-12，agent slug id + 展示名）
 
-- 每个 agent（leader/niuma）的 `id` 就是 slug（如 `brave-otter`），全局唯一、不可变，用于 URL/API/目录；
-- 展示名独立（如 `Brave Otter`），可修改；创建时名字可留空，系统从 slug 派生；
-- 名字生成器沿用 MVP `platform/names.ts` + compadre 词表（移植到 Go），不再用前端硬编码姓氏。
+- 每个 agent（leader/niuma）的 `id` 就是 slug（如 `brave-alice`），全局唯一、不可变，用于 URL/API/目录；
+- 展示名独立（如 `Brave Alice`），可修改；创建时名字可留空，系统从 slug 派生；
+- （历史）当时名字生成器沿用 MVP `platform/names.ts` + compadre 词表（移植到 Go）；2026-12-15 起已改为「形容词 + 人名」词库，见 [28-agent-naming.md](28-agent-naming.md)。
 
 ## v1.11（2026-12-12，统一仓库 + 已选 skills 独立）
 

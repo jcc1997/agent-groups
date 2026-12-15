@@ -5,9 +5,9 @@ import (
 	"testing"
 )
 
-func TestDictionariesArePorted(t *testing.T) {
-	if len(adjectives) < 400 || len(nouns) < 1000 {
-		t.Fatalf("dictionaries too small: adjectives=%d nouns=%d", len(adjectives), len(nouns))
+func TestWordBankIsCurated(t *testing.T) {
+	if len(adjectives) < 50 || len(personNames) < 50 {
+		t.Fatalf("word bank too small: adjectives=%d personNames=%d", len(adjectives), len(personNames))
 	}
 	check := func(kind string, words []string) {
 		for _, word := range words {
@@ -17,7 +17,24 @@ func TestDictionariesArePorted(t *testing.T) {
 		}
 	}
 	check("adjective", adjectives)
-	check("noun", nouns)
+	check("person name", personNames)
+}
+
+func TestWordBankContainsSecretaryDefault(t *testing.T) {
+	contains := func(words []string, want string) bool {
+		for _, word := range words {
+			if word == want {
+				return true
+			}
+		}
+		return false
+	}
+	if !contains(adjectives, "old") || !contains(personNames, "humpy") {
+		t.Fatal("word bank must contain old + humpy for the default secretary name")
+	}
+	if got := DisplayName("old-humpy"); got != "Old Humpy" {
+		t.Fatalf("DisplayName(old-humpy) = %q", got)
+	}
 }
 
 func TestGenerateFormatAndDisplay(t *testing.T) {
@@ -37,7 +54,7 @@ func TestGenerateFormatAndDisplay(t *testing.T) {
 			t.Fatalf("display name %q is not title-cased two-word", display)
 		}
 	}
-	if got := DisplayName("brave-otter"); got != "Brave Otter" {
+	if got := DisplayName("brave-alice"); got != "Brave Alice" {
 		t.Fatalf("DisplayName = %q", got)
 	}
 	if got := DisplayName("agent-m3k2"); got != "Agent M3k2" {
@@ -49,7 +66,7 @@ func TestGenerateFormatAndDisplay(t *testing.T) {
 }
 
 func TestAvoidsTakenIDs(t *testing.T) {
-	taken := []string{"sad-bluff", "blue-elk"}
+	taken := []string{"old-humpy", "brave-alice"}
 	gen := New(func() []string { return taken })
 	for i := 0; i < 50; i++ {
 		slug := gen.Next()
@@ -71,7 +88,7 @@ func TestAvoidsTakenIDs(t *testing.T) {
 
 func TestFallbackWhenDictionaryUnavailable(t *testing.T) {
 	// Always propose the same candidate, and mark it taken > 200 times.
-	fixed := "sad-bluff"
+	fixed := "able-alice"
 	gen := NewWithRand(func() []string { return []string{fixed} }, func(n int) int { return 0 })
 	slug := gen.Next()
 	if slug == fixed {

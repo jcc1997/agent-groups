@@ -135,7 +135,7 @@ agent 行为由 4 层提示词 + 固定硬规则组成：
 - niuma 继承 leader 的 runtime / 模型 / 权限默认；skills 不继承；
 - niuma 的专属 prompt 由 leader 创建时填写；创建后 leader 可编辑；
 - niuma 的 skills 由 leader 创建时从统一仓库选择，之后可改；
-- 可覆盖：名字、runtime、模型、专属 prompt、默认项目、当前任务；
+- 可覆盖：名字、runtime、模型、专属 prompt、默认项目、当前任务；leader/niuma 名字由统一生成器生成（形容词 + 人名，见 [28](28-agent-naming.md)）；secretary 名字默认 `Old Humpy`；
 - 不可覆盖：平台安全边界、leader 的 max_niuma 限制；
 - niuma 状态：idle / busy / stalled / sleeping / waking / offline / stopped / error；
 - leader 可创建 / 配置 / 启停 / 归档 niuma；归档前任务需转交 / 取消；

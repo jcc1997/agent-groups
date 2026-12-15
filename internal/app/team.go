@@ -15,7 +15,7 @@ import (
 func registerWorkerTools() {
 	registerTool("worker_spawn", "创建并启动一个 niuma（leader 专用；受 max_niuma 限制）。", `{
 		"type":"object","properties":{
-			"name":{"type":"string","description":"可选；缺省按生成的 slug 展示名（如 Brave Otter）"},
+			"name":{"type":"string","description":"可选；缺省按生成的 slug 展示名（如 Brave Alice）"},
 			"runtime":{"type":"string"},
 			"model":{"type":"string"},
 			"projectId":{"type":"string"},
@@ -31,7 +31,7 @@ func registerWorkerTools() {
 	registerTool("worker_config", "修改一个 niuma 的配置（leader 专用；下一次对话生效）。", `{
 		"type":"object","properties":{
 			"agentId":{"type":"string"},
-			"name":{"type":"string","description":"可选；缺省按生成的 slug 展示名（如 Brave Otter）"},
+			"name":{"type":"string","description":"可选；缺省按生成的 slug 展示名（如 Brave Alice）"},
 			"runtime":{"type":"string"},
 			"model":{"type":"string"},
 			"projectId":{"type":"string"},

@@ -16,6 +16,7 @@ const props = defineProps<{
   readonly?: boolean
   discussionOnly?: boolean
   mentionNames?: string[]
+  secretaryName?: string
   onAfterSend?: () => void
 }>()
 
@@ -68,7 +69,7 @@ function send(payload: ComposerPayload) {
   if (mentioned && !props.readonly) {
     window.setTimeout(() => {
       state.value.messages.push({
-        id: `sec-meet-${Date.now()}`, name: 'Secretary', from: 'secretary', role: 'Secretary', at: '现在',
+        id: `sec-meet-${Date.now()}`, name: props.secretaryName || 'Old Humpy', from: 'secretary', role: 'Secretary', at: '现在',
         text: '我在。你的 @ 已收到——我会把这条记入会议结论和未决项，并继续收束议程。',
       })
     }, 500)

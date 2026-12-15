@@ -103,12 +103,13 @@
 
 | 字段 | 必填 | 说明 |
 |---|---|---|
+| 名称 | 否 | 展示名，默认 `Old Humpy`；可编辑；refresh 用统一形容词+人名生成器换名；不改 role/id |
 | Runtime | 是 | 只列就绪 runtime；默认第一个可用项；默认预选 |
 | 模型 / Provider | 条件 | 仅当所选 runtime 需要显式配置时显示（当前 DSH）；默认从本机配置继承并预填，可覆盖 |
 | System prompt | 否 | 预填默认 secretary system prompt，可编辑；详细配置之后去 设置 → SECRETARY |
 | Skills | 否 | 与 leader 相同的统一 skill 选择器；**默认选中 `secretary-duty`**，可增删；不在 setup 展开 skill 编辑器 |
 
-- 秘书名字/身份由系统创建：角色 `secretary`，展示名 `Secretary`（UI 称「秘书」），全局唯一；**不提供 name/slug 编辑**；
+- 秘书身份：角色 `secretary`，全局唯一；name 是展示名（默认 `Old Humpy`，类似 leader，可创建时编辑/refresh，之后可去 Settings → SECRETARY 改）；**不生成/不修改 secretary 的 role/id**；
 - 06 不展示 Node 选择（默认当前节点/自动，与 v1 分布式执行一致；后续可在 Settings 中改 Node）；
 - 06 不展示权限/工具配置，使用平台默认（secretary 能力面与 boss 同级；不单独裁剪）；
 - 说明文案：`秘书是全局唯一的 AI 幕僚长，会跟随你的 site；创建后自动建立老板房，并加入所有已有 leader 房间。`
@@ -118,7 +119,7 @@
 
 - 成功 → 停在本步完成态（不直接跳走）：
   - `秘书已创建`；
-  - 摘要：`Secretary · <runtime> / <model>`、`已建立老板房`、`已加入 N 个已有 leader 房间`（N 可能为 0）、`Skills：secretary-duty`；
+  - 摘要：`<name> · Secretary · <runtime> / <model>`、`已建立老板房`、`已加入 N 个已有 leader 房间`（N 可能为 0）、`Skills：secretary-duty`；
   - 主按钮 `继续` → 进入 07；`上一步` 可回看（不会重复创建）。
 - 同时完成：
   - 创建 boss room（boss + secretary）；
@@ -148,14 +149,14 @@ leader 最小表单：
 
 | 字段 | 必填 | 说明 |
 |---|---|---|
-| 名称 | 否 | 展示名（如 `Brave Otter`）；旁边有 **refresh 按钮**，重新生成 slug + 展示名；手工改名不改变 slug |
+| 名称 | 否 | 展示名（如 `Brave Alice`）；旁边有 **refresh 按钮**，重新生成 slug + 展示名；手工改名不改变 slug |
 | Prompt | 否 | 预填**默认 prompt**，可编辑；作为 leader 的个人说明 |
 | Runtime | 是（有可用 runtime 时） | 只列所选 Node 上可用的 runtime；默认第一个可用项 |
 | 模型 / Provider | 条件 | 仅当所选 runtime 需要显式配置时显示（当前 DSH）；默认从本机 DSH 配置继承并预填，可覆盖；其他 runtime 保持最小表单 |
 
-- slug 由系统生成并只读展示（如 `brave-otter`），创建后不可改；
+- slug 由系统生成并只读展示（如 `brave-alice`），创建后不可改；
 - 默认 prompt（可编辑）：`汇报先给结论、选择与风险；不确定时先确认目标和验收标准，不要自行扩大范围。`
-- 名称下方显示的 slug（如 `brave-otter`）就是创建时提交的 agent id；refresh 同时刷新 name+slug；
+- 名称下方显示的 slug（如 `brave-alice`）就是创建时提交的 agent id；refresh 同时刷新 name+slug；
 - 本机 DSH 配置中的默认 model/provider 与凭据会继承到该 agent（per-agent DSH_HOME 隔离不变）；DSH 字段旁显示继承说明；
 - skills、权限、max_niuma、语言、默认项目等其他配置不在 setup 展示，使用平台默认：
   - skills = 仓库 `default_selected`；
@@ -291,7 +292,8 @@ leader 最小表单：
 - 06 无 runtime：`没有可用 runtime，无法创建秘书。` / `去接入执行节点` / `重新检测`
 - 06 按钮：`创建秘书并继续` / `继续`；成功：`秘书已创建`；失败：`创建秘书失败，请重试。`
 - 07 提示：`创建后秘书会自动加入该 leader 的 Leader 房间。`
-- leader 名称占位：`留空自动生成名字（如 Brave Otter）`
+- leader 名称占位：`留空自动生成名字（如 Brave Alice）`
+- 名称生成规则见 [28-agent-naming.md](../28-agent-naming.md)：形容词 + 人名，随机组合。
 - prompt 默认：`汇报先给结论、选择与风险；不确定时先确认目标和验收标准，不要自行扩大范围。`
 - 项目名默认：`我的第一个项目`
 - 自动 git：`用 git 自动记录数据目录（默认勾选，不上传云端）`

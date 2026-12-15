@@ -79,6 +79,7 @@ AppShell
 - 每个角色 site 可在顶部 `site:` / 在场面板中看到；
 - Leader 页面不再有会议 tab；会议升级为全局会议空间（多 leader 同会）；
 - 秘书在 Leader 列表最前面；`Cmd+K` 仍是全局搜索；
+- 秘书也有 name（默认 `Old Humpy`，可改/refresh）；所有 agent 名称由「形容词 + 人名」统一生成器生成（[28](28-agent-naming.md)）；
 - onboarding = 8 步：01–04 介绍、05 节点、06 必选创建秘书、07 可选 leader、08 可选项目。
 
 ## 当前覆盖

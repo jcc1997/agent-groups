@@ -42,12 +42,13 @@ function quickAsk(text: string) {
     <header class="boss-room-head">
       <div class="boss-room-title">
         <span class="boss-room-avatar">
-          <Avatar name="Secretary" seed="secretary" size="md" />
+          <Avatar :name="props.secretary.name" seed="secretary" size="md" />
           <span class="boss-room-online" aria-hidden="true"></span>
         </span>
         <div>
           <div class="boss-room-name-row">
-            <h2>Secretary</h2>
+            <h2>{{ props.secretary.name }}</h2>
+            <Tag>Secretary</Tag>
             <Tag>全局唯一</Tag>
             <Tag>{{ props.secretary.status === 'busy' ? '工作中' : '随行' }}</Tag>
           </div>
@@ -80,8 +81,8 @@ function quickAsk(text: string) {
             :at="message.at"
           />
           <div v-if="props.thinking" class="secretary-typing" role="status" aria-live="polite">
-            <Avatar name="Secretary" seed="secretary" size="sm" />
-            <span><b>Secretary</b> 正在整理…</span>
+            <Avatar :name="props.secretary.name" seed="secretary" size="sm" />
+            <span><b>{{ props.secretary.name }}</b> 正在整理…</span>
           </div>
         </div>
       </div>

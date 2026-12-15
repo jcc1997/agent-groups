@@ -68,13 +68,13 @@
 ┌─ 顶栏：品牌 … 已连接 [site: boss room ▾] 搜索 主题 设置 ─────────────┐
 │ Leader                                      ＋ 创建 leader          │
 ├────────────────────┬─────────────────────────────────────────────────┤
-│ [秘书] 全局唯一     │ Secretary [全局唯一] [随行]            site: boss room │
+│ [Old Humpy] 秘书     │ Old Humpy [Secretary] [全局唯一] [随行]   site: boss room │
 │ Secretary·DSH·site  │ 你的幕僚长 · 替你对接所有 leader · 始终与 boss 同一 site  │
 │ 替你对接 leader…    │                                                 │
 │ ── Leaders 04 ──   │  [BOSS ROOM] 引导文案（空态/首屏）                │
-│ [林 leader]…        │  Secretary  09:28  早上好。…                     │
+│ [林 leader]…        │  Old Humpy  09:28  早上好。…                     │
 │ [周 leader]…        │  你（Boss） 09:31  帮我看下林 leader 的进度       │
-│                    │  Secretary 正在整理…                             │
+│                    │  Old Humpy 正在整理…                             │
 │                    │  [试试] 快捷指令 ×3                              │
 │                    │  [输入框：对 Secretary 说点什么…]          [发送] │
 └────────────────────┴─────────────────────────────────────────────────┘
@@ -86,7 +86,8 @@
 
 ### 4.2 头部
 
-- 头像 + 标题 `Secretary`（行内名「秘书」）+ `全局唯一` 标签 + 状态标签（工作中 / 随行 / 休眠 / 无响应 / 已停止）；
+- 头像 + 标题 **`<secretary.name>`（默认 `Old Humpy`）** + `Secretary` / 「秘书」角色标签 + `全局唯一` + 状态标签（工作中 / 随行 / 休眠 / 无响应 / 已停止）；
+- 名称是展示名，类似 leader；可创建/设置中修改与 refresh（见 [28-agent-naming.md](../28-agent-naming.md)），不改变 role / site / 审计；
 - 副标题：`你的幕僚长 · 替你对接所有 leader · 始终与 boss 同一 site`；
 - 右侧：`site: <boss 当前 site>`（与顶栏 pill 同源实时更新）；
 - 成员：boss + secretary 两人；不显示其他成员；
@@ -96,7 +97,7 @@
 
 - 消息按时间正序；自动滚到底；browser 新消息到达时若用户在底部则自动跟随，否则显示「有新消息」按钮（沿用聊天通用规则）。
 - 作者样式：
-  - 秘书消息：独立 author 样式，标签 `Secretary`，可带 `代表 boss` 标识（`Secretary · 代表 boss`），配色/头像与 boss、leader 区分；`authorKind=secretary`，不伪装 boss；
+  - 秘书消息：独立 author 样式，作者名 = `secretary.name`（默认 `Old Humpy`），角色标签 `Secretary` / `幕僚长`，可带 `代表 boss` 标识；配色/头像与 boss、leader 区分；`authorKind=secretary`，不伪装 boss；
   - boss 消息：`你` / `Boss`；
   - 系统/通知卡沿用聊天卡样式（如房间创建等）。
 - 秘书汇报任务完成就是普通消息（可带会议/项目/需求/知识库链接），**不新增「收件箱」或「汇报」专用卡片/表单**；老板房就是收件箱本身。
@@ -114,7 +115,7 @@
   - 当 boss site ≠ boss room 时，输入区上方显示轻提示：`发送后你的 site 将切到 boss room`；发送后消失，顶栏 pill、房间头 `site:`、在场面板同步刷新（不弹 modal，不要求确认）。
 - 发送中：消息先上屏（pending/发送中）；失败：气泡旁「发送失败 · 重发」+ 保留原文/图片；重发成功再走 site 规则；失败不切 site。
 - secretary 状态：
-  - `工作中`：输入可用，发出后显示 `Secretary 正在整理…`（typing，`role=status`，`aria-live=polite`）；
+  - `工作中`：输入可用，发出后显示 `<secretary.name> 正在整理…`（typing，`role=status`，`aria-live=polite`）；
   - `随行`（idle）/`休眠`（sleep）：可发送；sleep 时消息唤醒（shows 工作中），输入不阻塞；
   - `已停止`（stopped）：输入框禁用 + 提示 `秘书已停止。去 设置 → SECRETARY 启动后再发消息。`（链接到 `#/settings/secretary`）；历史只读可看，不显示发送按钮；
   - `无响应`（stalled）：可发送但显示「秘书暂时没有响应，消息会排队」提示；沿用 leader 无响应提示与重试。
@@ -229,7 +230,7 @@
 | 老板房 | 加载失败 | 接口/网络失败 | 错误块 + `重试` | 重试 |
 | 老板房 | 发送中 | 已点发送 | 消息 pending | 等回执 |
 | 老板房 | 发送失败 | 接口失败 | 气泡错误 + `重发` | 重发（不切 site） |
-| 老板房 | secretary 整理中 | 秘书回复前 | typing `Secretary 正在整理…`（aria-live） | 等待/可继续输入 |
+| 老板房 | secretary 整理中 | 秘书回复前 | typing `<secretary.name> 正在整理…`（aria-live） | 等待/可继续输入 |
 | 老板房 | secretary 已停止 | stopped | 输入框禁用 + 去设置启动 | 读历史/去设置 |
 | 老板房 | 未读 | 不在房内时收到消息 | 秘书 tab 红点 | 打开清读 |
 | 老板房 | 连接断开 | 断网 | 顶部离线条；发送禁用/排队 | 重连后同步 |
@@ -334,7 +335,7 @@
 - 老板房空态：`在这里直接给 Secretary 下指令：派它去找 leader、汇总进度、拉会、起草 prompt。打开这个房间不会改变 site；发消息才会切到 boss room。`
 - 输入 placeholder：`对 Secretary 说点什么…（⌘K 仍是搜索）`
 - 发送后 site 轻提示：`发送后你的 site 将切到 boss room`
-- typing：`Secretary 正在整理…`
+- typing：`<secretary.name> 正在整理…`
 - 秘书停止：`秘书已停止。去 设置 → SECRETARY 启动后再发消息。`
 - 无响应：`Secretary 暂时没有响应，消息会排队。`
 - 未创建：`还没有秘书` / `创建秘书`

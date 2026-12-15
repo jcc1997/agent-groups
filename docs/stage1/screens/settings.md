@@ -41,7 +41,7 @@
 ├─ 02 Agent 运行时
 │  └─ DSH / Codex / Claude Code / Pi
 ├─ 03 SECRETARY
-│  ├─ 概览：Secretary · 全局唯一 · 状态 · site
+│  ├─ 概览：Old Humpy · Secretary · 全局唯一 · 状态 · site
 │  ├─ 运行：Runtime / 模型 / Provider / 执行节点
 │  ├─ 提示词：平台介绍(只读) / secretary 通用职责(只读，去 06 编辑) / 专属 system prompt(可编辑)
 │  ├─ Skills：与 leader 相同的统一列表；默认选中 secretary-duty
@@ -63,7 +63,7 @@
 
 ### 4.1 概览
 
-- 标题：`SECRETARY`；展示名 `Secretary` / 「秘书」+ `全局唯一` 标签；
+- 标题：`SECRETARY`；展示名 **`<secretary.name>`（默认 `Old Humpy`）** + `Secretary` / 「秘书」角色 + `全局唯一` 标签；名称可编辑/refresh（见 [28](../28-agent-naming.md)）；
 - 状态：`工作中`（running/busy）/ `随行`（idle）/ `休眠`（sleeping）/ `已停止`（stopped）/ `无响应`（error/stalled），带状态点；
 - **site**：`site: <当前 label>`（实时 = boss site）；辅助文案 `秘书始终与 boss 同步 site；被派去其他房间办事不改变 site。`；
 - 会话：最近一次重置时间 / 会话状态（可选展示）；`重置会话` 入口；
@@ -73,6 +73,7 @@
 
 | 字段 | 必填 | 说明 |
 |---|---|---|
+| 名称 | 否 | 展示名；默认 `Old Humpy`；可编辑，refresh 用统一生成器换名；不改 role/id/site/审计 |
 | Runtime | 是 | 只列就绪 runtime（DSH / Codex / Claude Code / Pi）；默认当前值；无可用 runtime 时禁用保存并给指引 |
 | 模型 | 否 | 所选 runtime 下可用模型；默认「runtime 默认」 |
 | Provider | 条件 | 仅当 runtime 需要显式配置时显示；默认继承，可覆盖 |
@@ -287,7 +288,7 @@
 
 ## 11. 文案
 
-- SECRETARY 标题：`SECRETARY`，副标 `全局唯一 · BOSS 的幕僚长`；`全局唯一`
+- SECRETARY 标题：`SECRETARY`，副标 `Old Humpy · 全局唯一 · BOSS 的幕僚长`；名称可编辑/refresh
 - site：`site: <label>`、`秘书始终与 boss 同步 site；被派去其他房间办事不改变 site。`
 - 保存：`已保存，下一次运行生效。`；未保存：`有未保存的修改，离开将丢失。`
 - 切换 runtime：`切换 runtime 会重启秘书并开启新 session；旧 session 不能跨 runtime 恢复。`

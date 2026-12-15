@@ -215,9 +215,9 @@ stateDiagram-v2
 
 ## 12. Agent slug / 展示名（2026-12-12）
 
-- `agents.id` 就是 slug（如 `brave-otter`），全局唯一、不可变；用于 URL/API/文件目录/FK；
-- `agents.name` 是展示名（如 `Brave Otter`），可 PATCH 修改；
-- 生成器：MVP `mvp/platform/names.ts` + compadre v4.0.0 词表移植到 Go `internal/platform/names`（MIT notice）；创建 leader/niuma 时若 name 为空，生成 slug 并派生 title-case 展示名；
+- `agents.id` 就是 slug（如 `brave-alice`），全局唯一、不可变；用于 URL/API/文件目录/FK；
+- `agents.name` 是展示名（如 `Brave Alice`），可 PATCH 修改；
+- 生成器：`internal/platform/names` 的「形容词 + 人名」词库（2026-12-15 起；原 MVP compadre 词表已替换）；创建 leader/niuma 时若 name 为空，生成 slug 并派生 title-case 展示名；
 - `CreateLeader`/`CreateNiuma` 不再使用 `id.New("ag")`；旧 `ag_...` 测试数据已清空，不做迁移；
 - 前端删除硬编码 `NAMES`，创建表单名字可留空；URL `?leader=<slug>`、配置/团队 API 全部用 `agent.id`。
 
@@ -234,4 +234,4 @@ stateDiagram-v2
 - **热更**：运行中 niuma 的 skills PATCH/`worker_config` 触发 Stop→Start（保留 session），prompt artifacts 在 `supervisor.start` 同步重写；失败返回 warning；leader 不热更；
 - **前端**：设置 → Skills 仓库（列表/搜索/Markdown 编辑/预览/启用/默认/删除）、Leader 配置 checkbox、创建 leader/niuma 选择、niuma 配置 + 热更提示；E2E 新增 `16-skills` 两个用例；
 - **测试**：app/hub/sqlite/domain/runtime 单测 + `make check` + E2E 19/19；详见 [D3 §11.8](../../../stage3/D3-tools-api-contracts.md)、[D4 §7.7](../../../stage3/D4-storage-autogit.md)、[D2 §12](../../../stage3/D2-runtime-adapters.md)、[D6 §13/§14](../../../stage3/D6-testing-ci-frontend.md)。
-- **Agent 命名（2026-12-12）**：`agents.id=slug`、`agents.name=展示名`；MVP compadre 词表移植 + 生成器；前端留空自动生成；E2E `17-agent-names`。
+- **Agent 命名（2026-12-12；2026-12-15 更新）**：`agents.id=slug`、`agents.name=展示名`；统一形容词+人名生成器；前端留空自动生成；E2E `17-agent-names`。

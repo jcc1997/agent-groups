@@ -186,7 +186,8 @@ boss room / leader room / office room: 创建即永久 open
 
 **规则**
 
-- **secretary 消息 `authorKind=secretary`**，不能伪装成 boss；UI 显示 `Secretary（代表 boss）`；
+- **secretary 消息 `authorKind=secretary`**，不能伪装成 boss；UI 显示 `<secretary.name> · Secretary（代表 boss）`；secretary 的 name 默认 `Old Humpy`，role/id 不变；
+- **所有 agent 的 id 由统一生成器生成**：形容词 + 人名 slug（如 `brave-alice`），name 为 title-case；secretary 例外地使用固定 role/id，但 name 走同一展示名规则（见 [28-agent-naming.md](28-agent-naming.md)）；
 - 聊天是过程，不自动写入白板；leader 明确沉淀才进白板；
 - 失败消息保留在本地，可重试；不静默丢失；
 - 会议关闭后不可再发消息（只读）；
@@ -197,7 +198,7 @@ boss room / leader room / office room: 创建即永久 open
 | 项 | 定义 |
 |---|---|
 | 角色 | `secretary` / `leader` / `niuma`（boss 是唯一人类用户，也有 site；不是可创建 / 删除的 agent 行） |
-| 字段 | id（slug，如 `brave-otter`）、role、name（展示名 `Brave Otter`）、runtime、model、provider（需要时）、status、config、currentRoomId、created_at、updated_at、archived_at |
+| 字段 | id（slug，如 `brave-alice`）、role、name（展示名 `Brave Alice`）、runtime、model、provider（需要时）、status、config、currentRoomId、created_at、updated_at、archived_at |
 | 创建 | secretary：onboarding 第 06 步必选创建（旧实例一次性创建）；leader：boss 创建（可跳过）；niuma：leader 创建（受 max_niuma 限制，须先有 office room） |
 | 状态 | `idle` / `busy` / `stalled` / `sleeping` / `waking` / `offline` / `stopped` / `error`（leader / niuma 可 `archived`） |
 | 启停 | boss 可停 leader / secretary；leader 可停 niuma；恢复需 runtime 可用；`stopped` 不因消息自动启动 |

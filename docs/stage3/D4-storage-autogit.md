@@ -66,7 +66,7 @@
 
 > **as-built 历史 DDL（v1–v6）**。CR-003 target 见 §9：`boss_memories` 将被 drop、`subscriptions` 被 `agent_sites` 取代、`meetings` 重建为 creator+participants、room kind 改为五类；不要把本节视为 M7 目标 schema。
 
-> 只列 v1 核心表；字段命名 snake_case；时间统一 ISO-8601 UTC 字符串；一般 id 为前缀 + 时间 + 随机；**`agents.id` 例外：直接使用 slug（compadre 风格 `brave-otter`），展示名另存 `agents.name`（如 `Brave Otter`）**。所有表带 `created_at`，可变表带 `updated_at`。
+> 只列 v1 核心表；字段命名 snake_case；时间统一 ISO-8601 UTC 字符串；一般 id 为前缀 + 时间 + 随机；**`agents.id` 例外：直接使用 slug（形容词 + 人名，如 `brave-alice`），展示名另存 `agents.name`（如 `Brave Alice`）**。所有表带 `created_at`，可变表带 `updated_at`。
 
 ```sql
 -- ===== 平台 =====
@@ -558,8 +558,8 @@ cache/
 
 ### 7.7 Agent 命名 As-built（2026-12-12）
 
-- `agents.id` = slug（`adjective-noun`，如 `brave-otter`；MVP `compadre` 词表移植到 Go `internal/platform/names`）；全局唯一、不可变，用于 URL/API/文件目录/外键；
-- `agents.name` = 展示名（如 `Brave Otter`），可由人 PATCH 修改；创建时留空则从 slug 派生 title-case；
+- `agents.id` = slug（形容词 + 人名，`adjective-personname`，如 `brave-alice`；词库在 Go `internal/platform/names`，2026-12-15 起不再使用 compadre）；全局唯一、不可变，用于 URL/API/文件目录/外键；
+- `agents.name` = 展示名（如 `Brave Alice`），可由人 PATCH 修改；创建时留空则从 slug 派生 title-case；secretary 的 `name` 默认 `Old Humpy`（role=`secretary` 单例；不因 name 变化生成新 id/实例）；
 - 无 schema 变更；`id` 仍是主键，外键值自然变为 slug；旧测试数据已清空，不做旧 id 迁移。
 
 ### 7.8 Setup 状态 As-built（2026-12-13）

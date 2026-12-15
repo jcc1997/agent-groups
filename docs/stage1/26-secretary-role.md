@@ -58,6 +58,7 @@ Hub 只提供**能力与底线**，不把“应该怎么做”做成硬闸门：
 - 能力面与 boss 同级、几乎完全相同：agent、项目、需求、任务、房间、会议、知识库 / 白板、设置等读写 / 创建 / 删除 / 启停，以 boss 管理面为准；不额外做 per-tool 权限裁剪；
 - **读 / 写仍受 room membership 约束**：secretary 能看到 / 发言的是它所在 / 被加入的 room（boss room、全部 leader room、它参加的 meeting room、它作为成员的 acceptance room），不是“boss 能看的全部 room”的全局读取权；读 / 写不改变 site；
 - **身份独立**：secretary 使用自己的身份行动，不持有、不冒用 boss token；消息 authorKind = secretary，不能伪装成 boss；
+- **命名**：secretary 也使用统一名称生成器（形容词 + 人名，见 [28](28-agent-naming.md)）；
 - **审计**：所有写操作 actor = secretary、delegatedBy = boss，记录目标、动作、结果、来源 room / 消息；高风险操作保留 boss 原始指令文本 / 消息引用；room 消息作者显示 `Secretary（代表 boss）`；
 - 没有额外审批弹窗 / 硬闸门；规则见 §1.1。
 

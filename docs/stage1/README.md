@@ -39,6 +39,7 @@
 | [25-distributed-execution.md](25-distributed-execution.md) | 异地部署与多执行节点（Node/放置/休眠/边界） |
 | [26-secretary-role.md](26-secretary-role.md) | **SECRETARY 全局秘书**：定位、能力/权限/审计、生命周期、onboarding、Settings、skills、知识、UI 入口 |
 | [27-site-and-rooms.md](27-site-and-rooms.md) | **Site 与房间模型**：5 种 room kind、site 切换、强制召回、会议出入场、成员矩阵、不变量 |
+| [28-agent-naming.md](28-agent-naming.md) | **Agent 命名**：形容词+人名生成器、词库、secretary 默认 `Old Humpy`、id/name 规则 |
 | [screens/access.md](screens/access.md) | 访问页（token gate） |
 | [screens/onboarding.md](screens/onboarding.md) | 首次进入与引导（8 步：01–04 介绍、05 节点、06 创建秘书必选、07 首个 leader 可选、08 首个项目可选） |
 | [screens/leaders.md](screens/leaders.md) | Leader 页（秘书 tab + leader 列表 + 房间） |

@@ -12,6 +12,7 @@ const props = defineProps<{
   meetings: Meeting[]
   leaders: Leader[]
   projects: Project[]
+  secretaryName?: string
   onNavigate: (path: string) => void
 }>()
 
@@ -86,8 +87,8 @@ function goConfirm(request: { leaderId: string }) {
               <span v-for="id in meeting.participantIds" :key="id" class="meeting-avatar">
                 <Avatar :name="props.leaders.find((item) => item.id === id)?.name || id" :seed="id" size="sm" />
               </span>
-              <Avatar name="Secretary" seed="secretary" size="sm" />
-              <span class="meeting-people-names">{{ namesOf(meeting) }} + Secretary</span>
+              <Avatar :name="props.secretaryName || 'Secretary'" seed="secretary" size="sm" />
+              <span class="meeting-people-names">{{ namesOf(meeting) }} + {{ props.secretaryName || 'Secretary' }}</span>
             </span>
             <span v-if="projectName(meeting.projectId)" class="meeting-project mono">{{ projectName(meeting.projectId) }}</span>
           </span>

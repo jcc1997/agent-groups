@@ -72,6 +72,7 @@ const {
   route: () => props.route,
   leader: () => leader.value,
   navigate: props.onNavigate,
+  secretaryName: props.secretary.name,
   onBossSent: (sentRoom) => {
     if (leader.value) props.onBossSent(leader.value.id, sentRoom)
   },
@@ -272,6 +273,7 @@ function handleThreadToggle(message: Message, open: boolean) {
                   v-if="message.card"
                   :card="message.card"
                   :leaders="props.leaders"
+                  :secretary-name="props.secretary.name"
                   :on-decide="props.onDecide"
                   :on-confirm-meeting="props.onConfirmMeeting"
                 />

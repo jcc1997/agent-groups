@@ -3,7 +3,7 @@ import type { BoardPage, Leader, Meeting, Project, Secretary } from './types'
 export const leaders: Leader[] = [
   {
     id: 'l1',
-    slug: 'brave-otter',
+    slug: 'brave-alice',
     name: '林 leader',
     runtime: 'DSH',
     nodeId: 'node-mac-laptop',
@@ -197,10 +197,10 @@ export const meetings: Meeting[] = [
       draft: '',
       chatOpen: false,
       messages: [
-        { id: 'mm-1', name: 'Secretary', from: 'secretary', role: 'secretary', text: '议程：1）跨零点对账是否纳入本轮；2）财务口径和时区边界测试成本。请按顺序给结论。', at: '09:30' },
+        { id: 'mm-1', name: 'Old Humpy', from: 'secretary', role: 'secretary', text: '议程：1）跨零点对账是否纳入本轮；2）财务口径和时区边界测试成本。请按顺序给结论。', at: '09:30' },
         { id: 'mm-2', name: '林 leader', from: 'leader', role: 'leader', text: '跨零点对账有两处成本：时区边界测试、财务口径确认。我建议这一轮只做白天对账。', at: '09:31' },
         { id: 'mm-3', name: '周 leader', from: 'leader', role: 'leader', text: '财务口径要等月底才能确认；一起做跨零点会拖慢这一轮。', at: '09:33' },
-        { id: 'mm-4', name: 'Secretary', from: 'secretary', role: 'secretary', text: '已记录未决项：财务口径。会前请 boss 确认是否带着这个未决项结束。', at: '09:34' },
+        { id: 'mm-4', name: 'Old Humpy', from: 'secretary', role: 'secretary', text: '已记录未决项：财务口径。会前请 boss 确认是否带着这个未决项结束。', at: '09:34' },
       ],
     },
   },
@@ -218,7 +218,7 @@ export const meetings: Meeting[] = [
       draft: '',
       chatOpen: false,
       messages: [
-        { id: 'mm-5', name: 'Secretary', from: 'secretary', role: 'secretary', text: '会议已结束。结论：跨零点对账放到下一轮；财务口径由林 leader 本周五前确认。', at: '16:40' },
+        { id: 'mm-5', name: 'Old Humpy', from: 'secretary', role: 'secretary', text: '会议已结束。结论：跨零点对账放到下一轮；财务口径由林 leader 本周五前确认。', at: '16:40' },
       ],
     },
     minutes: '结论：本轮只做白天对账；跨零点放到下一轮。未决：财务口径由林 leader 在周五前确认。负责人：林 leader、周 leader。',
@@ -228,15 +228,15 @@ export const meetings: Meeting[] = [
 /** The global singleton secretary. Its site always mirrors boss's site. */
 export const secretary: Secretary = {
   id: 'secretary',
-  name: 'Secretary',
+  name: 'Old Humpy',
   runtime: 'DSH',
   model: 'deepseek-v4.1-flash',
   prompt: '你是 boss 的秘书：把 boss 的指令整理成给 leader 的 prompt；替 boss 追踪每个 leader 的状态；在会上控场、记录结论与未决项；用 secretary-duty 的方法工作。',
   skills: ['secretary-duty'],
   status: 'idle',
   messages: [
-    { id: 'sec-1', from: 'secretary', name: 'Secretary', text: '早上好。周 leader 的越界审批已经放到他的直聊里；林 leader 想约你和周 leader 对齐支付对账范围。', at: '09:28' },
+    { id: 'sec-1', from: 'secretary', name: 'Old Humpy', text: '早上好。周 leader 的越界审批已经放到他的直聊里；林 leader 想约你和周 leader 对齐支付对账范围。', at: '09:28' },
     { id: 'sec-2', from: 'boss', name: '你', text: '先看周那边的审批，其他等会儿。', at: '09:29' },
-    { id: 'sec-3', from: 'secretary', name: 'Secretary', text: '好。我记着两件事：周 leader 的审批待你裁决；林 leader 的会议请求待你确认。要我现在汇总一下说明吗？', at: '09:31', unread: true },
+    { id: 'sec-3', from: 'secretary', name: 'Old Humpy', text: '好。我记着两件事：周 leader 的审批待你裁决；林 leader 的会议请求待你确认。要我现在汇总一下说明吗？', at: '09:31', unread: true },
   ],
 }

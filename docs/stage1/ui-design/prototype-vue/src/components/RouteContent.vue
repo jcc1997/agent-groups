@@ -94,6 +94,7 @@ const props = defineProps<{
       :meetings="props.meetings"
       :leaders="props.leaders"
       :projects="props.projects"
+      :secretary-name="props.secretary.name"
       :on-navigate="props.onNavigate"
     />
   </template>
@@ -103,6 +104,7 @@ const props = defineProps<{
       :meeting="props.meetings.find((item) => item.id === (props.route.name === 'meeting' ? props.route.meetingId : ''))"
       :leaders="props.leaders"
       :projects="props.projects"
+      :secretary-name="props.secretary.name"
       :mobile="props.mobile"
       :boss-site-text="props.bossSiteText"
       :on-navigate="props.onNavigate"

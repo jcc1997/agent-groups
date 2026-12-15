@@ -186,7 +186,7 @@ export function normalizeWorkspace(raw: unknown): WorkspaceBinding | undefined {
   }
 }
 
-/** `brave-otter` → `Brave Otter` (fallback for old/partial responses; the hub now owns names). */
+/** `brave-alice` → `Brave Alice` (fallback for old/partial responses; the hub now owns names). */
 function displayNameFromSlug(slug: string): string {
   if (!slug || slug.includes('_')) return slug || '未命名 agent'
   return slug

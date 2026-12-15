@@ -115,7 +115,7 @@ const stepLabel = computed(() => `${String(step.value).padStart(2, '0')} / ${Str
 const progress = computed(() => (step.value / TOTAL_STEPS) * 100)
 const previewSlug = computed(() => leaderCreated.value?.id || suggestion.value?.slug || '')
 const previewName = computed(
-  () => name.value.trim() || leaderCreated.value?.name || suggestion.value?.name || 'Brave Otter',
+  () => name.value.trim() || leaderCreated.value?.name || suggestion.value?.name || 'Brave Alice',
 )
 const isDsh = computed(() => runtimeId.value === 'dsh')
 const dshDefaults = computed(() => meta.meta?.dshDefaults)

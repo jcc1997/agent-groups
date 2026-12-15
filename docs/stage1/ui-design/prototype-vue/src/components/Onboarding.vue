@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { generateAgentName } from '../lib/agentNames'
+import { DEFAULT_SECRETARY_NAME, generateAgentName } from '../lib/agentNames'
 import { defaultNode, isNodeUsable, nodeStatusMetaOf, nodes } from '../lib/nodes'
 import { skillRepo } from '../lib/skills'
 
 const props = defineProps<{
   onFinish: () => void
-  onCreateSecretary: (value: { runtime: string; model?: string; prompt?: string; skills?: string[] }) => void
+  onCreateSecretary: (value: { name?: string; runtime: string; model?: string; prompt?: string; skills?: string[] }) => void
   initialSecretary?: { runtime?: string; model?: string }
 }>()
 
@@ -38,6 +38,7 @@ const initialSecretaryRuntime = runtimes.value.find((item) => item.id === props.
 const leaderRuntime = ref(initialNode?.runtimes[0]?.id ?? '')
 const secretaryRuntime = ref(initialSecretaryRuntime)
 const secretaryModel = ref(props.initialSecretary?.model ?? runtimes.value[0]?.models?.[0] ?? 'runtime 默认')
+const secretaryName = ref(DEFAULT_SECRETARY_NAME)
 const secretaryPrompt = ref(DEFAULT_SECRETARY_PROMPT)
 const secretarySkills = ref<string[]>(['secretary-duty'])
 const secretaryCreated = ref(false)
@@ -140,6 +141,9 @@ function createLeaderAndContinue(): void {
   skippedLeader.value = false
   step.value += 1
 }
+function regenerateSecretaryName(): void {
+  secretaryName.value = generateAgentName().name
+}
 function toggleSecretarySkill(id: string): void {
   const index = secretarySkills.value.indexOf(id)
   if (index >= 0) secretarySkills.value.splice(index, 1)
@@ -151,6 +155,7 @@ function skipIntro(): void {
 function createSecretaryAndContinue(): void {
   if (!secretaryAvailable.value) return
   props.onCreateSecretary({
+    name: secretaryName.value.trim() || DEFAULT_SECRETARY_NAME,
     runtime: runtimes.value.find((item) => item.id === secretaryRuntime.value)?.name ?? 'DSH',
     model: secretaryModel.value,
     prompt: secretaryPrompt.value,
@@ -303,8 +308,8 @@ function createSecretaryAndContinue(): void {
             <div class="ob-preview-agent">
               <span class="avatar">S</span>
               <div>
-                <b>Secretary</b>
-                <span class="mono">全局唯一 · 随行 BOSS</span>
+                <b>{{ secretaryName || DEFAULT_SECRETARY_NAME }}</b>
+                <span class="mono">Secretary · 全局唯一 · 随行 BOSS</span>
               </div>
             </div>
             <div class="ob-preview-meta">
@@ -334,8 +339,8 @@ function createSecretaryAndContinue(): void {
             <div class="ob-preview-agent">
               <span class="avatar">{{ leaderName.charAt(0) || 'L' }}</span>
               <div>
-                <b>{{ skippedLeader ? '不创建 leader' : leaderName || 'Brave Otter' }}</b>
-                <span class="mono">{{ skippedLeader ? '可稍后在 Leader 页创建' : leaderSlug || 'brave-otter' }}</span>
+                <b>{{ skippedLeader ? '不创建 leader' : leaderName || 'Brave Alice' }}</b>
+                <span class="mono">{{ skippedLeader ? '可稍后在 Leader 页创建' : leaderSlug || 'brave-alice' }}</span>
               </div>
             </div>
             <div class="ob-preview-meta">
@@ -402,6 +407,18 @@ function createSecretaryAndContinue(): void {
               <span class="kicker">创建 SECRETARY</span>
               <span class="ob-setup-meta">必选 · 全局唯一</span>
             </div>
+            <label class="field ob-secretary-name-field">
+              <span class="field-label">名称</span>
+              <span class="ob-name-row">
+                <input v-model="secretaryName" class="input" maxlength="120" placeholder="Old Humpy" autocomplete="off" />
+                <button class="btn btn-sm ob-refresh" type="button" title="重新生成名称" aria-label="重新生成名称" @click="regenerateSecretaryName">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" />
+                    <path d="M13.5 3.5v3.2h-3.2" />
+                  </svg>
+                </button>
+              </span>
+            </label>
             <div class="form-grid ob-leader-grid">
               <label class="field">
                 <span class="field-label">Runtime</span>

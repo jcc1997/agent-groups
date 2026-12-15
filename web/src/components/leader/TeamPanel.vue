@@ -269,7 +269,7 @@ async function reload(): Promise<void> {
           @submit.prevent="saveConfig(worker)"
         >
           <div v-if="detailLoading" class="setup-skeleton" aria-hidden="true"><div class="skeleton-line short"></div></div>
-          <Field label="显示名" hint="可改；slug id（如 brave-otter）不可改。">
+          <Field label="显示名" hint="可改；slug id（如 brave-alice）不可改。">
             <TextInput v-model="editName" data-testid="niuma-config-name" maxlength="120" placeholder="显示名" />
           </Field>
           <div class="form-grid">

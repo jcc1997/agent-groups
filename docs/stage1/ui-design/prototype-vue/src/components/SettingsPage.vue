@@ -14,6 +14,7 @@ import Tag from './ui/Tag.vue'
 import { routePath } from '../router'
 import SkillEditorDialog from './skills/SkillEditorDialog.vue'
 import { addSkill, deleteSkill, skillRepo, skillUsageCount, updateSkill, type SkillEntry } from '../lib/skills'
+import { generateAgentName } from '../lib/agentNames'
 import {
   defaultNodeId,
   isNodeUsable,
@@ -158,6 +159,7 @@ function nodeTone(id?: string): string {
 }
 
 /** SECRETARY settings: global singleton, same skill list UI as a leader. */
+const secretaryName = ref(props.secretary.name)
 const secretaryRuntime = ref(props.secretary.runtime)
 const secretaryModel = ref(props.secretary.model ?? 'runtime 默认')
 const secretaryPrompt = ref(props.secretary.prompt ?? '')
@@ -170,6 +172,9 @@ const secretaryNode = computed(() => nodes.find((node) => node.id === defaultNod
 const secretaryRuntimeOptions = computed(() => secretaryNode.value?.runtimes ?? [])
 const secretaryModels = computed(() => secretaryRuntimeOptions.value.find((item) => item.name === secretaryRuntime.value)?.models ?? ['runtime 默认'])
 
+function regenerateSecretaryName() {
+  secretaryName.value = generateAgentName(props.secretary.name).name
+}
 function toggleSecretarySkill(id: string) {
   const index = secretarySkills.value.indexOf(id)
   if (index >= 0) secretarySkills.value.splice(index, 1)
@@ -181,6 +186,7 @@ function flashSecretary(message: string) {
 }
 function saveSecretary() {
   props.onUpdateSecretary({
+    name: secretaryName.value.trim() || 'Old Humpy',
     runtime: secretaryRuntime.value,
     model: secretaryModel.value,
     prompt: secretaryPrompt.value,
@@ -209,6 +215,7 @@ watch(secretaryRuntime, () => {
 })
 watch(() => props.secretary, (next) => {
   secretaryStatus.value = next.status
+  secretaryName.value = next.name
 }, { deep: true })
 
 const nodeJoinOpen = ref(false)
@@ -408,13 +415,21 @@ onUnmounted(() => {
           />
           <div class="set-body secretary-settings">
             <div class="secretary-identity">
-              <span class="secretary-identity-avatar"><Avatar name="Secretary" seed="secretary" /></span>
+              <span class="secretary-identity-avatar"><Avatar :name="secretaryName" seed="secretary" /></span>
               <div class="secretary-identity-copy">
-                <div class="def-k">Secretary <Tag>全局唯一</Tag> <Tag>{{ secretaryStatus === 'sleeping' ? '已停止' : secretaryStatus === 'busy' ? '工作中' : '随行' }}</Tag></div>
+                <div class="def-k">{{ secretaryName }} <Tag>Secretary</Tag> <Tag>全局唯一</Tag> <Tag>{{ secretaryStatus === 'sleeping' ? '已停止' : secretaryStatus === 'busy' ? '工作中' : '随行' }}</Tag></div>
                 <div class="def-d">只对接 leader；不绕过 leader 指挥 niuma。messages 标为 secretary；所有操作审计 delegatedBy=boss。</div>
               </div>
               <span class="secretary-site-chip mono"><Icon name="site" :size="12" /> {{ props.bossSiteText }}</span>
             </div>
+
+            <label class="field secretary-name-field">
+              <span class="field-label">名称</span>
+              <span class="secretary-name-row">
+                <input v-model="secretaryName" class="input" maxlength="120" placeholder="Old Humpy" />
+                <Button size="sm" variant="quiet" :on-click="regenerateSecretaryName">重新生成</Button>
+              </span>
+            </label>
 
             <div class="form-grid secretary-form-grid">
               <label class="field">
