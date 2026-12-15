@@ -114,10 +114,12 @@ Node 上报：
   "version": "0.1.0",
   "platform": "darwin",
   "arch": "arm64",
-  "runtimes": [
-    {"id":"dsh","version":"0.2.2-rc.5","models":["..."]},
-    {"id":"claude","version":"2.1.333","models":["..."]}
-  ]
+  "capabilities": {
+    "runtimes": [
+      {"id":"dsh","version":"0.2.2-rc.5","models":["..."]},
+      {"id":"claude","version":"2.1.333","models":["..."]}
+    ]
+  }
 }
 ```
 
@@ -126,7 +128,7 @@ Node 上报：
 
 ## 5. Agent 放置
 
-- `agents.node_id` 必填；
+- `agents.node_id` 新建必填（目标；当前 schema 为 nullable，M6.3 切换）；
 - 创建 leader 选择 Node；
 - 创建 niuma 默认 leader Node，允许其他 Node；
 - 启动后 Node 不可变：`NODE_IMMUTABLE`；
