@@ -125,7 +125,8 @@ SECRETARY 不是“第二个 boss”，而是 **boss 的委派执行者**：
 
 **1. 可读**
 
-- boss 可见的房间（leader room / boss room / meeting room）完整历史；
+- 它和 boss 同在的 room（boss room / leader room / 它参加的 meeting room）——因为它在那个 room 里，不是额外拿到“boss 所有可见房间”的全局权限；
+- 它作为成员/被加入的 room 的 backlog；
 - 所有 leader / niuma 状态、当前任务、项目/需求/任务；
 - 知识库、白板、会议纪要、delivery 状态；
 - 不能读自己不是成员的 office room（除非被加入）；
@@ -268,7 +269,7 @@ SECRETARY 不是“第二个 boss”，而是 **boss 的委派执行者**：
 - 2026-12-15：补充——创建会议所有成员自动进 meeting；会议关闭回会议前 site；boss 任何 leader room 消息强制召回 leader；meeting @ 仅 boss/secretary；niuma 默认 office 且必须有 room 才能创建；boss 初始 boss room；打开/cmd+k 不切 site，发消息才切。
 - 2026-12-15：**A 关闭**——移除 away/followBoss：secretary site 始终同步 boss；派去别的 room 干活不改变 site，直接用 room_read/room_say；会议关闭只恢复仍在 meeting 的成员；会议 @ 仅 boss/secretary，可强制任何会议成员；niuma 不做额外强制召回。
 - 2026-12-15：再次确认 **一个 agent 同一时间只在一个 room；room 只有 kind 区别，meeting room 只是 room kind，不是更高层 site**。
-- 2026-12-15：**B 关闭**——secretary 是委派执行者，不是第二个 boss；可读 boss 可见数据；直接执行例行协调；删除/裁决/改配置等高风险操作必须 boss 明确点名；禁止 token/系统/Node/凭据/自提权；审计 actor=secretary/delegatedBy=boss；消息标记 secretary。
+- 2026-12-15：**B 关闭**——secretary 是委派执行者，不是第二个 boss；可读范围来自“和 boss 同在的 room / 自己是成员的 room”，不是额外获得 boss 全可见权限；直接执行例行协调；删除/裁决/改配置等高风险操作必须 boss 明确点名；禁止 token/系统/Node/凭据/自提权；审计 actor=secretary/delegatedBy=boss；消息标记 secretary。
 
 ## 6. 不要做
 
