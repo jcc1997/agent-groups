@@ -102,7 +102,7 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 16. boss 首次进入默认 boss room。
 17. boss 在 leader 列表 / 项目页 / 设置页等非房间页面 → 保留上一个 room 的 site；只有进入房间领域并**发消息**才切换。
 18. boss room 是真实持久 room，成员 boss + secretary。
-19. v1 禁止嵌套会议；一个 agent 同一时间只在一个 meeting room。
+19. 一个 agent 同一时间只在一个 room；不存在“多 room 并存”，也不存在嵌套会议；meeting room 只是 room kind。
 20. meeting room 关闭是唯一会关闭的 room 类型；leader room / office room / boss room 持久存在，因此 currentRoom 不会指向已关闭的 room（会议回退按 13）。
 21. UI 展示每个角色的 site；具体布局/样式原型阶段决定。
 
@@ -189,7 +189,8 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 - 2026-12-15：确认 **UI 展示每个角色的 site 位置**；具体组件/样式/摆放留到原型阶段决定。
 - 2026-12-15：A 主体确认——**权限按 room membership；currentRoom 只决定实时投递；leader 默认 leader room 且不自动变；boss 进入不切，发言才强制召回；meeting @ 强制切；boss room 持久；非房间页面保留上一个 site**。
 - 2026-12-15：补充——创建会议所有成员自动进 meeting；会议关闭回会议前 site；boss 任何 leader room 消息强制召回 leader；meeting @ 仅 boss/secretary；niuma 默认 office 且必须有 room 才能创建；boss 初始 boss room；打开/cmd+k 不切 site，发消息才切。
-- 2026-12-15：**A 关闭**——移除 away/followBoss：secretary site 始终同步 boss；派去别的 room 干活不改变 site，直接用 room_read/room_say；会议关闭只恢复仍在 meeting 的成员；会议 @ 仅 boss/secretary，可强制任何会议成员；niuma 不做额外强制召回；v1 禁止嵌套会议。
+- 2026-12-15：**A 关闭**——移除 away/followBoss：secretary site 始终同步 boss；派去别的 room 干活不改变 site，直接用 room_read/room_say；会议关闭只恢复仍在 meeting 的成员；会议 @ 仅 boss/secretary，可强制任何会议成员；niuma 不做额外强制召回。
+- 2026-12-15：再次确认 **一个 agent 同一时间只在一个 room；room 只有 kind 区别，meeting room 只是 room kind，不是更高层 site**。
 
 ## 6. 不要做
 
