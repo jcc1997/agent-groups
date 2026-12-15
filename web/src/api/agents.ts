@@ -131,10 +131,8 @@ export function normalizeEffectiveConfig(raw: unknown): EffectiveAgentConfig | u
     maxNiuma: pickNumber(permissionsRecord, 'maxNiuma', 'max_niuma'),
     requireApproval: bool(pick(permissionsRecord, 'requireApproval', 'require_approval', 'dangerousNeedsApproval')),
     workspaceAccess: bool(pick(permissionsRecord, 'workspaceAccess', 'workspace_access', 'allowWorkspaceOps')),
-    containerAccess: bool(pick(permissionsRecord, 'containerAccess', 'container_access', 'allowContainerOps')),
     networkAccess: bool(pick(permissionsRecord, 'networkAccess', 'network_access', 'allowNetwork')),
     allowWorkspaceOps: bool(pick(permissionsRecord, 'allowWorkspaceOps', 'allow_workspace_ops')),
-    allowContainerOps: bool(pick(permissionsRecord, 'allowContainerOps', 'allow_container_ops')),
     allowNetwork: bool(pick(permissionsRecord, 'allowNetwork', 'allow_network')),
     dangerousNeedsApproval: bool(pick(permissionsRecord, 'dangerousNeedsApproval', 'dangerous_needs_approval')),
   }

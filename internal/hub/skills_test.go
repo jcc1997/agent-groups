@@ -121,11 +121,11 @@ func TestSkillMCPToolsLeaderOnly(t *testing.T) {
 	env := newTestEnv(t)
 	leaderID, leaderToken, _ := env.createLeader("周", "fake", "")
 	_ = leaderID
-	// tools/list exposes the five skills tools; production surface is 61 tools.
+	// tools/list exposes the five skills tools; production surface is 52 tools.
 	list := env.mcpCall(leaderToken, "tools/list", nil)
 	tools := list["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 61 {
-		t.Fatalf("production tool count = %d, want 61", len(tools))
+	if len(tools) != 52 {
+		t.Fatalf("production tool count = %d, want 52", len(tools))
 	}
 	names := map[string]bool{}
 	for _, tool := range tools {

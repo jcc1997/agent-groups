@@ -18,7 +18,6 @@ import (
 	"agent-groups/internal/app"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/infra/boards"
-	"agent-groups/internal/infra/docker"
 	"agent-groups/internal/infra/files"
 	"agent-groups/internal/infra/sqlite"
 	"agent-groups/internal/infra/workspace"
@@ -137,7 +136,6 @@ func newTestEnv(t *testing.T) *testEnv {
 		ObsEnabled:     true,
 		Knowledge:      files.NewKnowledgeWriter(dir),
 		Boards:         boards.New(dir),
-		Docker:         docker.NewFake(),
 		Workspace:      workspace.New(dir, nil),
 		Tracer:         tracer,
 	})

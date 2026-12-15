@@ -599,6 +599,13 @@ ALTER TABLE agents ADD COLUMN node_id TEXT;  -- 当前 nullable；M6.3 对新 ag
 - 不新增 repo/worktree/project_node_binding/run 表；
 - 不兼容旧 workspace.Manager/repo 字段。
 
+### 8.1.1 schema v6：移除容器能力（2026-12-15）
+
+- `DROP TABLE container_execs; DROP TABLE containers; DROP TABLE images;`
+- `ALTER TABLE projects DROP COLUMN container_config;`
+- 迁移 append-only；fresh DB 先 v1 建表后在 v6 删除；最终 27 张普通表 + kb_fts；
+- 当前 as-built 已无容器工具/镜像/容器表；旧 v1 结构仅保留在历史迁移中。
+
 ### 8.2 目标（M6.3–M6.5）
 
 - `agents.node_id` 新 agent 必填，PATCH 仅启动前允许；

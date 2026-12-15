@@ -22,7 +22,6 @@ const (
 	CodeToolFailed                = "TOOL_FAILED"
 	CodeToolForbidden             = "TOOL_FORBIDDEN"
 	CodeToolNotFound              = "TOOL_NOT_FOUND"
-	CodeContainerUnavailable      = "CONTAINER_UNAVAILABLE"
 	CodeRuntimeUnavailable        = "RUNTIME_UNAVAILABLE"
 	CodeRuntimeVersionUnsupported = "RUNTIME_VERSION_UNSUPPORTED"
 	// CodeRuntimeConfigRequired means the runtime needs explicit model/provider
@@ -112,7 +111,7 @@ func HTTPStatus(code string) int {
 		return http.StatusConflict
 	case CodeAsyncBusy, CodeRateLimited:
 		return http.StatusTooManyRequests
-	case CodeContainerUnavailable, CodeRuntimeUnavailable, CodeRuntimeVersionUnsupported:
+	case CodeRuntimeUnavailable, CodeRuntimeVersionUnsupported:
 		return http.StatusServiceUnavailable
 	case CodeToolFailed:
 		return http.StatusInternalServerError

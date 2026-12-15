@@ -12,7 +12,7 @@
 | 1 | 产品定义 | ✅ 已完成（2026-12-04，boss 验收） | `docs/stage1/` |
 | 2 | 架构与选型 | ✅ **2026-12-15 重新关闭**：ADR-0011 + S4/S5 证据完成（原 ADR-0001–0010 已定） | `docs/stage2/` |
 | 3 | 技术方案与工程架构设计 | 🔁 **2026-12-15**：D8 设计完成，待 boss 确认（D1–D7 已确认；S4/S5 通过） | `docs/stage3/` |
-| 4 | 按里程碑重建 | 🔧 **M0–M5 完成（2026-12-10/12）+ Skills v2 + 提示词 4 层；M6 分布式执行进行中（2026-12-15，Node 管理/自动本机 node/WSS/Broker 通道已落）**；M0–M5 E2E 22 用例绿 | 代码仓库根目录（`cmd/` `internal/` `web/` …） |
+| 4 | 按里程碑重建 | 🔧 **M0–M5 完成（2026-12-10/12）+ Skills v2 + 提示词 4 层；M6 分布式执行进行中（2026-12-15，Node 管理/自动本机 node/WSS/Broker 通道已落）**；M0–M5 E2E 21 用例绿 | 代码仓库根目录（`cmd/` `internal/` `web/` …） |
 | 5 | v1 发布与持续交付 | 目标已确认（2026-12-14）；依赖 Stage4 M6；含文档重建/远程部署/自举迭代 | `docs/stage5/` |
 | Extra | 延后能力（不属于 v1） | 容器/镜像/exec 已移出 v1；能力插件系统研究 | `docs/stage-extra/` |
 
@@ -23,7 +23,7 @@
 - Stage 1 已验收，Vue 原型冻结，不再改交互；
 - **Stage 2 原 ADR-0001–0010 已定（2026-12-07）；2026-12-14 因 M6 重新打开，2026-12-15 S4/S5 证据完成、待关闭**：新增 ADR-0011；S1/S2/S4/S5 证据在 `docs/stage2/spikes/`；
 - **Stage 3 D1–D7 已确认（2026-12-09）；2026-12-14 因 M6 重新打开**：新增 D8（Hub–Node），待 S4/S5 + D8 评审。
-- **Stage 4 M0–M5 完成（2026-12-10/12），2026-12-14 新增 M6 异地部署/多执行节点**：Skills v2、提示词 4 层、slug/name、UI E2E 21 用例绿；M6 需要重新打开 Stage1–4（产品需求/ADR/D8/M6），完成前 Stage4 不关闭。详见 [CR-001](docs/changes/CR-001-distributed-execution.md)。
+- **Stage 4 M0–M5 完成（2026-12-10/12），2026-12-14 新增 M6 异地部署/多执行节点**：Skills v2、提示词 4 层、slug/name、UI E2E 21 用例绿（容器 E7 已移除）；M6 需要重新打开 Stage1–4（产品需求/ADR/D8/M6），完成前 Stage4 不关闭。详见 [CR-001](docs/changes/CR-001-distributed-execution.md)。
 
 ### 先读什么
 

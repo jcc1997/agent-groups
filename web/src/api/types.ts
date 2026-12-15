@@ -57,11 +57,9 @@ export interface EffectiveAgentPermissions {
   maxNiuma?: number
   requireApproval?: boolean
   workspaceAccess?: boolean
-  containerAccess?: boolean
   networkAccess?: boolean
   // alias keys kept by the hub for compatibility
   allowWorkspaceOps?: boolean
-  allowContainerOps?: boolean
   allowNetwork?: boolean
   dangerousNeedsApproval?: boolean
 }
@@ -300,7 +298,6 @@ export interface Project {
   name: string
   description?: string
   status: string
-  containerConfig?: string
   createdAt?: string
   updatedAt?: string
   archivedAt?: string

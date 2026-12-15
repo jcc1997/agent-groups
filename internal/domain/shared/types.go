@@ -354,16 +354,15 @@ type NodeJoinResult struct {
 
 // Project is a work project (D4 projects).
 type Project struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	Description     string `json:"description"`
-	Status          string `json:"status"`
-	RepoURL         string `json:"repoUrl,omitempty"`
-	DefaultBranch   string `json:"defaultBranch,omitempty"`
-	ContainerConfig string `json:"containerConfig"`
-	CreatedAt       string `json:"createdAt"`
-	UpdatedAt       string `json:"updatedAt"`
-	ArchivedAt      string `json:"archivedAt,omitempty"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Description   string `json:"description"`
+	Status        string `json:"status"`
+	RepoURL       string `json:"repoUrl,omitempty"`
+	DefaultBranch string `json:"defaultBranch,omitempty"`
+	CreatedAt     string `json:"createdAt"`
+	UpdatedAt     string `json:"updatedAt"`
+	ArchivedAt    string `json:"archivedAt,omitempty"`
 }
 
 // Requirement is a work requirement (D4 requirements).
@@ -738,70 +737,6 @@ type BossMemory struct {
 	CreatedAt    string `json:"createdAt"`
 	UpdatedAt    string `json:"updatedAt"`
 }
-
-// Image is a built project image (D4 images, async image_build state).
-type Image struct {
-	ID          string `json:"id"`
-	ProjectID   string `json:"projectId"`
-	Tag         string `json:"tag"`
-	Dockerfile  string `json:"dockerfile"`
-	ContextPath string `json:"contextPath"`
-	Ref         string `json:"ref,omitempty"`
-	Status      string `json:"status"`
-	Error       string `json:"error,omitempty"`
-	LogPath     string `json:"logPath,omitempty"`
-	CreatedAt   string `json:"createdAt"`
-	BuiltAt     string `json:"builtAt,omitempty"`
-}
-
-// Container is a project container (D4 containers).
-type Container struct {
-	ID        string          `json:"id"`
-	DockerID  string          `json:"dockerId,omitempty"`
-	ProjectID string          `json:"projectId"`
-	ImageID   string          `json:"imageId"`
-	Name      string          `json:"name,omitempty"`
-	Mode      string          `json:"mode"`
-	Ref       string          `json:"ref,omitempty"`
-	Status    string          `json:"status"`
-	Ports     json.RawMessage `json:"ports"`
-	CreatedBy string          `json:"createdBy"`
-	CreatedAt string          `json:"createdAt"`
-	UpdatedAt string          `json:"updatedAt"`
-}
-
-// ContainerExec is one async container_exec (D4 container_execs).
-type ContainerExec struct {
-	ID          string `json:"id"`
-	ContainerID string `json:"containerId"`
-	AgentID     string `json:"agentId"`
-	Command     string `json:"command"`
-	Status      string `json:"status"`
-	ExitCode    *int   `json:"exitCode,omitempty"`
-	OutputPath  string `json:"outputPath,omitempty"`
-	Error       string `json:"error,omitempty"`
-	CreatedAt   string `json:"createdAt"`
-	FinishedAt  string `json:"finishedAt,omitempty"`
-}
-
-// Image / container / exec statuses (D4).
-const (
-	ImageBuilding = "building"
-	ImageReady    = "ready"
-	ImageFailed   = "failed"
-
-	ContainerCreated = "created"
-	ContainerRunning = "running"
-	ContainerStopped = "stopped"
-	ContainerExited  = "exited"
-	ContainerRemoved = "removed"
-	ContainerFailed  = "failed"
-
-	ExecRunning   = "running"
-	ExecSucceeded = "succeeded"
-	ExecFailed    = "failed"
-	ExecUnknown   = "unknown"
-)
 
 // BoardBlock is one whiteboard block (content truth is markdown, D4 §2.2).
 type BoardBlock struct {

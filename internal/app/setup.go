@@ -28,13 +28,12 @@ func (a *App) CreateBossProject(ctx context.Context, name, description string) (
 	}
 	now := nowString()
 	project := shared.Project{
-		ID:              id.New("proj"),
-		Name:            strings.TrimSpace(name),
-		Description:     description,
-		Status:          shared.ProjectActive,
-		ContainerConfig: "{}",
-		CreatedAt:       now,
-		UpdatedAt:       now,
+		ID:          id.New("proj"),
+		Name:        strings.TrimSpace(name),
+		Description: description,
+		Status:      shared.ProjectActive,
+		CreatedAt:   now,
+		UpdatedAt:   now,
 	}
 	return a.createProjectRecord(ctx, "boss", project)
 }

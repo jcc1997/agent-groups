@@ -49,10 +49,6 @@ func (a *App) RunMaintenance(ctx context.Context) {
 		cleanDirByAge(tmpDir, cutoff)
 		cleanDirBySize(tmpDir, int64(maxPerAgentMB)*1024*1024)
 	}
-	// Async container/image logs follow the same retention window.
-	logsDir := filepath.Join(a.dataDir, "logs")
-	cleanFilesByAge(filepath.Join(logsDir, "images"), cutoff)
-	cleanFilesByAge(filepath.Join(logsDir, "execs"), cutoff)
 	// obs traces/metrics are also retention-bound (D5/obs-shape).
 	obsDir := filepath.Join(a.dataDir, "obs")
 	cleanFilesByAge(obsDir, cutoff)

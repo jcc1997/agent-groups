@@ -98,7 +98,6 @@ func init() {
 	registerWorkTools()
 	registerBoardTools()
 	registerKnowledgeTools()
-	registerContainerTools()
 	registerMeetingTools()
 	registerWorkerTools()
 	registerSkillTools()

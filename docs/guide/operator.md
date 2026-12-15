@@ -109,7 +109,6 @@ max_per_agent_mb = 200  # 单 agent tmp 上限
 - leader 是团队负责人，可通过 UI（Leader 配置 → 团队）或 MCP 工具 `worker_spawn/list/stop/config` 管理 niuma；niuma 继承 leader 的 runtime/model/权限（可覆盖），**skills 不继承**，由 leader 在创建/配置 niuma 时从共享仓库选择，人数上限 `max_niuma`（默认 5，1–20）；
 - niuma 与 leader 的沟通在 kind=work 团队房间（boss 不可读，只可见 niuma 状态/任务）；
 - 项目仓库：项目可配置 `repo_url/default_branch`（创建时 clone；为空则本地 git init）；每个 agent 在其默认项目下有独立 worktree（`<data>/workspaces/<projectId>/wt/<agentId>`，分支 `agent/<agentId>`），runtime cwd = worktree；
-- 容器 `container_create` 支持 `mode=mount`（bind 项目仓库到 `/workspace`）或 `clone`（复制进容器，自包含）；宿主端口按项目 `container_config.ports` 分配，冲突 409。
 
 ## 6. Runtime 准备
 
@@ -124,14 +123,7 @@ max_per_agent_mb = 200  # 单 agent tmp 上限
 
 模型选择：创建 leader 时可填 model（留空用 runtime 默认）；每个 runtime 自己负责模型/provider 路由。
 
-**开发/演示**：`AG_E2E_FAKE_RUNTIME=1` 会在 `/meta` 暴露一个 `fake` runtime（进程内假 agent，走完整消息/审批/验收链路，不调模型）。`AG_FAKE_DOCKER=1` 用假 docker runner 跑容器工具。
-
-## 7. 容器 / Docker
-
-- 容器工具（`image_build` / `container_*` / `container_exec`）需要本机 docker；docker 不可用时返回 `CONTAINER_UNAVAILABLE`，不影响其他功能；
-- **数据目录必须位于 Docker Desktop 的共享路径下**（默认 `~/.agent-groups` 可以；不要放 `/tmp`，否则 bind mount 会得到空目录）；
-- 异步任务状态在 DB（`images`/`containers`/`container_execs`）；构建/exec 日志在 `<data>/logs/{images,execs}/`；
-- hub 重启后：`building` 镜像标 failed、`running` exec 标 unknown，需要重跑。
+**开发/演示**：`AG_E2E_FAKE_RUNTIME=1` 会在 `/meta` 暴露一个 `fake` runtime（进程内假 agent，走完整消息/审批/验收链路，不调模型）。
 
 ## 8. 自动 git 与数据恢复
 

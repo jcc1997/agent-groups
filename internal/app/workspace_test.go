@@ -2,11 +2,9 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"agent-groups/internal/domain/shared"
@@ -145,92 +143,4 @@ func TestWorkspaceProjectRepoWorktreesAndArchive(t *testing.T) {
 	if info, err := os.Stat(filepath.Join(env.dir, "workspaces", otherProjectID, "wt", niumaID)); err == nil && info.IsDir() {
 		t.Fatalf("worktree not removed on project archive")
 	}
-}
-
-func TestContainerMountCloneAndPortAllocation(t *testing.T) {
-	gitOrSkipApp(t)
-	env := newAppEnv(t)
-	leaderID, _, _ := env.createLeader("周")
-	ctx := context.Background()
-
-	proj, toolErr := env.callTool(leaderID, "project_create", map[string]any{
-		"name": "ctr-project", "containerConfig": map[string]any{"ports": []string{"18081:80"}},
-	})
-	if toolErr != nil {
-		t.Fatalf("project_create: %v", toolErr)
-	}
-	projectID := proj.(map[string]any)["id"].(string)
-	repoDir := filepath.Join(env.dir, "workspaces", projectID, "repo")
-
-	build, toolErr := env.callTool(leaderID, "image_build", map[string]any{"projectId": projectID, "tag": "app:dev"})
-	if toolErr != nil {
-		t.Fatalf("image_build: %v", toolErr)
-	}
-	imageID := build.(map[string]any)["imageId"].(string)
-	waitImageStatus(t, env, projectID, imageID, shared.ImageReady)
-
-	// mode=mount: bind the project repo into /workspace + project default port.
-	mountCtr, toolErr := env.callTool(leaderID, "container_create", map[string]any{
-		"projectId": projectID, "imageId": imageID, "mode": "mount", "ports": []string{"18081:80"},
-	})
-	if toolErr != nil {
-		t.Fatalf("container_create mount: %v", toolErr)
-	}
-	mountMap := mountCtr.(map[string]any)
-	if mountMap["mode"] != "mount" {
-		t.Fatalf("container = %v", mountMap)
-	}
-	portsJSON, _ := json.Marshal(mountMap["ports"])
-	if !strings.Contains(string(portsJSON), "18081:80") {
-		t.Fatalf("container ports = %s", portsJSON)
-	}
-	runs := env.docker.Runs()
-	if len(runs) != 1 || len(runs[0].Mounts) != 1 || runs[0].Mounts[0] != repoDir+":/workspace" {
-		t.Fatalf("docker mount request = %+v", runs)
-	}
-	if len(runs[0].Ports) != 1 || runs[0].Ports[0] != "18081:80" {
-		t.Fatalf("docker ports = %v", runs[0].Ports)
-	}
-
-	// Same host port in the same project → 409 CONFLICT.
-	if _, toolErr := env.callTool(leaderID, "container_create", map[string]any{
-		"projectId": projectID, "imageId": imageID, "ports": []string{"18081:80"},
-	}); toolErr == nil || toolErr.Code != shared.CodeConflict {
-		t.Fatalf("port conflict: want CONFLICT, got %v", toolErr)
-	}
-
-	// mode=clone: copy the repo into the container instead of mounting.
-	cloneCtr, toolErr := env.callTool(leaderID, "container_create", map[string]any{
-		"projectId": projectID, "imageId": imageID, "mode": "clone", "ports": []string{":8081"},
-	})
-	if toolErr != nil {
-		t.Fatalf("container_create clone: %v", toolErr)
-	}
-	_ = cloneCtr
-	runs = env.docker.Runs()
-	last := runs[len(runs)-1]
-	if last.CloneFrom != repoDir || len(last.Mounts) != 0 {
-		t.Fatalf("docker clone request = %+v", last)
-	}
-	if len(last.Ports) != 1 || !strings.Contains(last.Ports[0], ":8081") {
-		t.Fatalf("ephemeral port mapping = %v", last.Ports)
-	}
-
-	// No container_config ports → OS ephemeral host port for container 8080.
-	proj2, _ := env.callTool(leaderID, "project_create", map[string]any{"name": "ephemeral"})
-	project2ID := proj2.(map[string]any)["id"].(string)
-	build2, _ := env.callTool(leaderID, "image_build", map[string]any{"projectId": project2ID, "tag": "ep:dev"})
-	image2 := build2.(map[string]any)["imageId"].(string)
-	waitImageStatus(t, env, project2ID, image2, shared.ImageReady)
-	ctr, toolErr := env.callTool(leaderID, "container_create", map[string]any{
-		"projectId": project2ID, "imageId": image2,
-	})
-	if toolErr != nil {
-		t.Fatalf("container_create ephemeral: %v", toolErr)
-	}
-	ports := ctr.(map[string]any)["ports"].([]any)
-	if len(ports) != 1 || !strings.Contains(ports[0].(string), ":8080") {
-		t.Fatalf("ephemeral ports = %v", ports)
-	}
-	_ = ctx
 }

@@ -22,7 +22,7 @@ test('E9 hub restarts on the same data dir with migrated schema and data intact'
   const hub = spawn(bin, ['hub', '--data-dir', state.dataDir, '--port', String(state.port)], {
     cwd: repoRoot,
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, AG_E2E_FAKE_RUNTIME: '1', AG_FAKE_DOCKER: '1' },
+    env: { ...process.env, AG_E2E_FAKE_RUNTIME: '1' },
   });
   let output = '';
   hub.stdout.on('data', (c) => { output += c.toString(); });

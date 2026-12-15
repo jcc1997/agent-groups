@@ -33,7 +33,6 @@ type Deps struct {
 	Detector  ports.RuntimeDetector
 	Knowledge ports.Knowledge
 	Boards    ports.BoardStore
-	Docker    ports.DockerRunner
 	Git       ports.GitCommitter
 	Workspace ports.WorkspaceManager
 	DataDir   string
@@ -72,12 +71,8 @@ type App struct {
 	detector             ports.RuntimeDetector
 	knowledge            ports.Knowledge
 	boards               ports.BoardStore
-	docker               ports.DockerRunner
 	git                  ports.GitCommitter
 	workspace            ports.WorkspaceManager
-	buildSem             chan struct{}
-	containerPortMu      sync.Mutex
-	execSem              chan struct{}
 	idemMu               sync.Mutex
 	idem                 map[string]string
 	dataDir              string
@@ -160,11 +155,8 @@ func New(d Deps) *App {
 		detector:             d.Detector,
 		knowledge:            d.Knowledge,
 		boards:               d.Boards,
-		docker:               d.Docker,
 		git:                  d.Git,
 		workspace:            d.Workspace,
-		buildSem:             make(chan struct{}, 1),
-		execSem:              make(chan struct{}, 2),
 		idem:                 map[string]string{},
 		dataDir:              d.DataDir,
 		version:              d.Version,
@@ -212,11 +204,6 @@ func (a *App) Start(ctx context.Context) {
 	runCtx := a.ctx
 	a.mu.Unlock()
 
-	// Interrupted async work is marked failed/unknown after a hub restart
-	// (D4 §5.7) before new work is accepted.
-	if err := a.store.RecoverAsyncState(runCtx, nowString()); err != nil {
-		a.log.Warn("recover async state failed", "error", err)
-	}
 	a.dispatcher.start(runCtx)
 	a.recoverQueuedDeliveries(runCtx)
 	a.wg.Add(1)

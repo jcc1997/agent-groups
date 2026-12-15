@@ -6,7 +6,6 @@ package ports
 import (
 	"context"
 	"encoding/json"
-	"time"
 
 	"agent-groups/internal/domain/shared"
 )
@@ -133,20 +132,6 @@ type Queries interface {
 	GetBossMemory(ctx context.Context, id string) (shared.BossMemory, bool, error)
 	UpdateBossMemory(ctx context.Context, m shared.BossMemory) error
 
-	// ----- containers / images / execs (M4 async domain state) -----
-	CreateImage(ctx context.Context, img shared.Image) error
-	GetImage(ctx context.Context, id string) (shared.Image, bool, error)
-	ListImages(ctx context.Context, projectID string) ([]shared.Image, error)
-	UpdateImageStatus(ctx context.Context, id, status, errMsg, logPath, builtAt string) error
-	CreateContainer(ctx context.Context, c shared.Container) error
-	GetContainer(ctx context.Context, id string) (shared.Container, bool, error)
-	ListContainers(ctx context.Context, projectID string) ([]shared.Container, error)
-	UpdateContainerStatus(ctx context.Context, id, status, updatedAt string) error
-	CreateContainerExec(ctx context.Context, e shared.ContainerExec) error
-	GetContainerExec(ctx context.Context, id string) (shared.ContainerExec, bool, error)
-	UpdateContainerExec(ctx context.Context, id, status string, exitCode *int, outputPath, errMsg, finishedAt string) error
-	RecoverAsyncState(ctx context.Context, now string) error
-
 	// SchemaVersion returns PRAGMA user_version (D3 /api/v1/meta).
 	SchemaVersion(ctx context.Context) (int, error)
 
@@ -197,7 +182,6 @@ type WorkspaceManager interface {
 	RemoveProjectWorktrees(ctx context.Context, projectID string) error
 	RepoExists(projectID string) bool
 	BindingExists(projectID, agentID string) bool
-	RepoDirForMount(projectID string) string
 }
 
 // BoardStore persists whiteboard markdown files below
@@ -207,56 +191,6 @@ type BoardStore interface {
 	ReadPage(ctx context.Context, requirementID, pageID string) (shared.BoardPage, bool, error)
 	WritePage(ctx context.Context, requirementID string, page shared.BoardPage) error
 	DeletePage(ctx context.Context, requirementID, pageID string) error
-}
-
-// DockerBuildRequest is one image build (async image_build).
-type DockerBuildRequest struct {
-	ProjectID   string
-	ImageID     string
-	Tag         string
-	Dockerfile  string
-	ContextPath string
-	Ref         string
-}
-
-// DockerRunRequest creates one container from an image.
-type DockerRunRequest struct {
-	ContainerID string
-	ImageRef    string
-	Name        string
-	Mode        string // mount|clone
-	Ref         string
-	Ports       []string
-	// Mounts is a list of "host:container" bind mounts (mode=mount).
-	Mounts []string
-	// CloneFrom is the host directory copied into /workspace (mode=clone).
-	CloneFrom string
-}
-
-// DockerExecRequest runs one command in a container (async container_exec).
-type DockerExecRequest struct {
-	ContainerID string
-	Command     string
-	Timeout     time.Duration
-}
-
-// DockerExecResult is the captured exec result.
-type DockerExecResult struct {
-	ExitCode int
-	Output   string
-}
-
-// DockerRunner is the container/image execution port (D4 workspace tables).
-// A fake implementation is injectable for tests/E2E (AG_FAKE_DOCKER=1).
-type DockerRunner interface {
-	Available(ctx context.Context) bool
-	Build(ctx context.Context, req DockerBuildRequest) error
-	Run(ctx context.Context, req DockerRunRequest) (dockerID string, err error)
-	Start(ctx context.Context, dockerID string) error
-	Stop(ctx context.Context, dockerID string) error
-	Remove(ctx context.Context, dockerID string) error
-	Exec(ctx context.Context, req DockerExecRequest) (DockerExecResult, error)
-	Logs(ctx context.Context, dockerID string, tail int) ([]string, error)
 }
 
 // Knowledge stores markdown knowledge files below

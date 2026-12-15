@@ -83,13 +83,14 @@
 ## M6.8 清理延期能力：容器 / 镜像 / exec（CR-002）
 
 - 容器/镜像/exec 已移出 v1，转入 [Stage Extra](../../stage-extra/container-delivery.md)；
-- 现有实现为 as-built，需从 v1 清理：
-  - 移除容器/镜像 MCP 工具注册与 handler；
-  - 移除 dockerRunner/container runner、相关配置；
-  - 移除 `images/containers/container_execs` 表与读取（新 schema 不保留）；
-  - 移除 Leader 配置“容器操作”权限/UI；
-  - 移除容器单测/E2E/fake docker；
-  - 清理文档/配置/引导权限文案。
+- 已完成清理（2026-12-15）：
+  - [x] 移除容器/镜像 MCP 工具注册与 handler（9 个工具；工具面 61→52）；
+  - [x] 移除 dockerRunner/docker 包、App 依赖、配置；
+  - [x] schema v6 删除 `images/containers/container_execs` 与 `projects.container_config`；
+  - [x] 移除 Leader 配置“容器操作”权限/UI 与后端权限字段；
+  - [x] 移除容器单测（E7/container tests）与 fake docker；
+  - [x] 清理 guide/文档中的容器使用说明。
+- 清理后 `make check` 通过，E2E 21/21 通过。
 - 清理完成前，不得把容器能力写入 v1 发布说明或验收。
 
 ## Flow 验收矩阵（不跑 UI）

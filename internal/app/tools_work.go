@@ -265,11 +265,10 @@ func truncateTitle(s string) string {
 
 func toolProjectCreate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var args struct {
-		Name            string          `json:"name"`
-		Description     string          `json:"description"`
-		RepoURL         string          `json:"repoUrl"`
-		DefaultBranch   string          `json:"defaultBranch"`
-		ContainerConfig json.RawMessage `json:"containerConfig"`
+		Name          string `json:"name"`
+		Description   string `json:"description"`
+		RepoURL       string `json:"repoUrl"`
+		DefaultBranch string `json:"defaultBranch"`
 	}
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
@@ -286,21 +285,14 @@ func toolProjectCreate(ctx context.Context, a *App, agentID string, raw json.Raw
 	}
 	now := nowString()
 	p := shared.Project{
-		ID:              id.New("proj"),
-		Name:            strings.TrimSpace(args.Name),
-		Description:     args.Description,
-		RepoURL:         strings.TrimSpace(args.RepoURL),
-		DefaultBranch:   strings.TrimSpace(args.DefaultBranch),
-		Status:          shared.ProjectActive,
-		ContainerConfig: "{}",
-		CreatedAt:       now,
-		UpdatedAt:       now,
-	}
-	if len(args.ContainerConfig) > 0 {
-		if !json.Valid(args.ContainerConfig) {
-			return nil, shared.BadArg("containerConfig must be a JSON object")
-		}
-		p.ContainerConfig = string(args.ContainerConfig)
+		ID:            id.New("proj"),
+		Name:          strings.TrimSpace(args.Name),
+		Description:   args.Description,
+		RepoURL:       strings.TrimSpace(args.RepoURL),
+		DefaultBranch: strings.TrimSpace(args.DefaultBranch),
+		Status:        shared.ProjectActive,
+		CreatedAt:     now,
+		UpdatedAt:     now,
 	}
 	return a.createProjectRecord(ctx, agentID, p)
 }

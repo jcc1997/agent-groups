@@ -11,7 +11,6 @@ import (
 	"agent-groups/internal/domain/rooms"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/infra/boards"
-	"agent-groups/internal/infra/docker"
 	"agent-groups/internal/infra/files"
 	"agent-groups/internal/infra/sqlite"
 	"agent-groups/internal/infra/workspace"
@@ -119,13 +118,12 @@ func (f *fakeRuntime) sendsFor(agentID string) []fakeSend {
 }
 
 type appEnv struct {
-	t      *testing.T
-	app    *App
-	store  *sqlite.Store
-	db     *sqlite.DB
-	rt     *fakeRuntime
-	docker *docker.Fake
-	dir    string
+	t     *testing.T
+	app   *App
+	store *sqlite.Store
+	db    *sqlite.DB
+	rt    *fakeRuntime
+	dir   string
 }
 
 func newAppEnv(t *testing.T) *appEnv {
@@ -152,7 +150,6 @@ func newAppEnvOpts(t *testing.T, mutate func(*Deps)) *appEnv {
 	t.Cleanup(func() { _ = db.Close() })
 	store := db.NewStore()
 	rt := newFakeRuntime()
-	fakeDocker := docker.NewFake()
 	deps := Deps{
 		Store:          store,
 		Runtime:        rt,
@@ -162,7 +159,6 @@ func newAppEnvOpts(t *testing.T, mutate func(*Deps)) *appEnv {
 		DeliveryWindow: 80 * time.Millisecond,
 		Knowledge:      files.NewKnowledgeWriter(dir),
 		Boards:         boards.New(dir),
-		Docker:         fakeDocker,
 		Workspace:      workspace.New(dir, nil),
 		MCPQPS:         10000, // keep unit tests above the production 10 QPS limit
 	}
@@ -188,7 +184,7 @@ func newAppEnvOpts(t *testing.T, mutate func(*Deps)) *appEnv {
 		defer c()
 		a.Shutdown(shutdown)
 	})
-	return &appEnv{t: t, app: a, store: store, db: db, rt: rt, docker: fakeDocker, dir: dir}
+	return &appEnv{t: t, app: a, store: store, db: db, rt: rt, dir: dir}
 }
 
 func (e *appEnv) createLeader(name string) (agentID, token, roomID string) {

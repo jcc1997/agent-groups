@@ -205,9 +205,6 @@ func (m *Manager) RepoExists(projectID string) bool {
 	return err == nil
 }
 
-// RepoDirForMount returns the mount source directory for a container.
-func (m *Manager) RepoDirForMount(projectID string) string { return m.RepoPath(projectID) }
-
 func safeSegment(s string) string {
 	var b strings.Builder
 	for _, r := range s {

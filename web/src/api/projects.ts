@@ -9,7 +9,6 @@ function normalizeProject(payload: unknown): Project {
     name: pickString(record, 'name', 'title') ?? '未命名项目',
     description: pickString(record, 'description', 'desc'),
     status: (pickString(record, 'status', 'state') ?? 'active').toLowerCase(),
-    containerConfig: pickString(record, 'containerConfig', 'container_config'),
     createdAt: pickString(record, 'createdAt', 'created_at'),
     updatedAt: pickString(record, 'updatedAt', 'updated_at'),
     archivedAt: pickString(record, 'archivedAt', 'archived_at'),

@@ -72,11 +72,10 @@ const inheritLeaderConfig = ref(true)
 const savingSkills = ref(false)
 const skillsHint = ref('')
 const permissions = ref<Required<Pick<EffectiveAgentPermissions,
-  'allowCreateNiuma' | 'requireApproval' | 'workspaceAccess' | 'containerAccess' | 'networkAccess'>> & { maxNiuma: number }>({
+  'allowCreateNiuma' | 'requireApproval' | 'workspaceAccess' | 'networkAccess'>> & { maxNiuma: number }>({
   allowCreateNiuma: true,
   requireApproval: true,
   workspaceAccess: true,
-  containerAccess: true,
   networkAccess: true,
   maxNiuma: 5,
 })
@@ -137,7 +136,6 @@ function applyDetail(detailAgent: Agent, rawConfig: Record<string, unknown>, eff
     allowCreateNiuma: perms.allowCreateNiuma ?? permissionValue('allowCreateNiuma') ?? true,
     requireApproval: perms.requireApproval ?? perms.dangerousNeedsApproval ?? permissionValue('requireApproval') ?? true,
     workspaceAccess: perms.workspaceAccess ?? perms.allowWorkspaceOps ?? permissionValue('workspaceAccess') ?? true,
-    containerAccess: perms.containerAccess ?? perms.allowContainerOps ?? permissionValue('containerAccess') ?? true,
     networkAccess: perms.networkAccess ?? perms.allowNetwork ?? permissionValue('networkAccess') ?? true,
     maxNiuma: typeof perms.maxNiuma === 'number' ? perms.maxNiuma : 5,
   }
@@ -203,7 +201,6 @@ async function save(): Promise<void> {
         maxNiuma: permissions.value.maxNiuma,
         requireApproval: permissions.value.requireApproval,
         workspaceAccess: permissions.value.workspaceAccess,
-        containerAccess: permissions.value.containerAccess,
         networkAccess: permissions.value.networkAccess,
       },
       inheritLeaderConfig: inheritLeaderConfig.value,
@@ -390,10 +387,6 @@ async function save(): Promise<void> {
               <div class="config-toggle-row">
                 <span>允许工作区操作（git/worktree）<Tag v-if="isInherited('permissions.workspaceAccess')">继承</Tag></span>
                 <Switch v-model="permissions.workspaceAccess" data-testid="config-workspace-access" />
-              </div>
-              <div class="config-toggle-row">
-                <span>允许容器操作<Tag v-if="isInherited('permissions.containerAccess')">继承</Tag></span>
-                <Switch v-model="permissions.containerAccess" data-testid="config-container-access" />
               </div>
               <div class="config-toggle-row">
                 <span>允许网络访问<Tag v-if="isInherited('permissions.networkAccess')">继承</Tag></span>

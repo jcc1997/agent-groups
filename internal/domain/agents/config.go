@@ -46,13 +46,11 @@ type Permissions struct {
 	MaxNiuma         *int  `json:"maxNiuma,omitempty"`
 	RequireApproval  *bool `json:"requireApproval,omitempty"`
 	WorkspaceAccess  *bool `json:"workspaceAccess,omitempty"`
-	ContainerAccess  *bool `json:"containerAccess,omitempty"`
 	NetworkAccess    *bool `json:"networkAccess,omitempty"`
 
 	// UI aliases (frontend uses these names; normalized into the canonical fields
 	// above on decode and emitted alongside them on read).
 	AllowWorkspaceOps      *bool `json:"allowWorkspaceOps,omitempty"`
-	AllowContainerOps      *bool `json:"allowContainerOps,omitempty"`
 	AllowNetwork           *bool `json:"allowNetwork,omitempty"`
 	DangerousNeedsApproval *bool `json:"dangerousNeedsApproval,omitempty"`
 }
@@ -93,7 +91,6 @@ type Effective struct {
 	MaxNiuma         int
 	RequireApproval  bool
 	WorkspaceAccess  bool
-	ContainerAccess  bool
 	NetworkAccess    bool
 	Workspace        *shared.WorkspaceBinding
 }
@@ -119,9 +116,6 @@ func normalizePermissionAliases(cfg *Config) {
 	p := &cfg.Permissions
 	if p.AllowWorkspaceOps != nil && p.WorkspaceAccess == nil {
 		p.WorkspaceAccess = p.AllowWorkspaceOps
-	}
-	if p.AllowContainerOps != nil && p.ContainerAccess == nil {
-		p.ContainerAccess = p.AllowContainerOps
 	}
 	if p.AllowNetwork != nil && p.NetworkAccess == nil {
 		p.NetworkAccess = p.AllowNetwork
@@ -187,7 +181,6 @@ func DefaultLeaderConfig(in shared.CreateAgentInput) Config {
 		Permissions: Permissions{
 			RequireApproval:  boolPtr(true),
 			WorkspaceAccess:  boolPtr(true),
-			ContainerAccess:  boolPtr(true),
 			NetworkAccess:    boolPtr(true),
 			AllowCreateNiuma: boolPtr(true),
 			MaxNiuma:         intPtr(shared.DefaultMaxNiuma),
@@ -287,7 +280,6 @@ func platformDefaults(role string) Effective {
 		MaxNiuma:         shared.DefaultMaxNiuma,
 		RequireApproval:  true,
 		WorkspaceAccess:  true,
-		ContainerAccess:  true,
 		NetworkAccess:    true,
 	}
 }
@@ -324,11 +316,6 @@ func applyConfig(eff *Effective, cfg Config, withSkills bool) {
 		eff.WorkspaceAccess = *cfg.Permissions.WorkspaceAccess
 	} else if cfg.Permissions.AllowWorkspaceOps != nil {
 		eff.WorkspaceAccess = *cfg.Permissions.AllowWorkspaceOps
-	}
-	if cfg.Permissions.ContainerAccess != nil {
-		eff.ContainerAccess = *cfg.Permissions.ContainerAccess
-	} else if cfg.Permissions.AllowContainerOps != nil {
-		eff.ContainerAccess = *cfg.Permissions.AllowContainerOps
 	}
 	if cfg.Permissions.NetworkAccess != nil {
 		eff.NetworkAccess = *cfg.Permissions.NetworkAccess

@@ -15,7 +15,7 @@
 - Stage4 的容器工具实现、UI 权限、E2E；
 - D8 的容器/镜像执行位置章节。
 
-现有代码里的容器实现是 as-built，**不属于 v1**；需要在 Stage4 清理（删工具注册、容器 runner、表、权限 UI、E2E、文档）后重新打 v1。
+容器实现已从 v1 代码清理（2026-12-15）：工具、docker runner、表、权限 UI、E2E、文档均已移除；只保留本 Stage Extra 规划。
 
 ## 2. 为什么延后
 
@@ -80,11 +80,11 @@
 
 ### 代码（Stage4 清理）
 
-- [ ] 移除容器/镜像 MCP 工具注册与 handler；
-- [ ] 移除 dockerRunner/container runner；
-- [ ] 移除 `images/containers/container_execs` 表与迁移/读取；
-- [ ] 移除 Leader 配置的“容器操作”权限与 UI；
-- [ ] 移除容器 E2E/单测/fake docker；
-- [ ] 前端/文档/配置清理。
+- [x] 移除容器/镜像 MCP 工具注册与 handler；
+- [x] 移除 dockerRunner/container runner；
+- [x] 移除 `images/containers/container_execs` 表与迁移/读取（schema v6）；
+- [x] 移除 Leader 配置的“容器操作”权限与 UI；
+- [x] 移除容器 E2E/单测/fake docker；
+- [x] 前端/文档/配置清理。
 
 > 在代码清理完成前，容器代码只是历史 as-built，不得进入 v1 发布说明或验收。

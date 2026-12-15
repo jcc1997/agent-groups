@@ -11,12 +11,12 @@ import (
 
 // ----- projects -----
 
-const projectColumns = `id, name, description, status, repo_url, default_branch, container_config, created_at, updated_at, archived_at`
+const projectColumns = `id, name, description, status, repo_url, default_branch, created_at, updated_at, archived_at`
 
 func scanProject(row scanner) (shared.Project, error) {
 	var p shared.Project
 	var archivedAt sql.NullString
-	err := row.Scan(&p.ID, &p.Name, &p.Description, &p.Status, &p.RepoURL, &p.DefaultBranch, &p.ContainerConfig, &p.CreatedAt, &p.UpdatedAt, &archivedAt)
+	err := row.Scan(&p.ID, &p.Name, &p.Description, &p.Status, &p.RepoURL, &p.DefaultBranch, &p.CreatedAt, &p.UpdatedAt, &archivedAt)
 	if err != nil {
 		return p, err
 	}
@@ -25,13 +25,10 @@ func scanProject(row scanner) (shared.Project, error) {
 }
 
 func (c *conn) CreateProject(ctx context.Context, p shared.Project) error {
-	if p.ContainerConfig == "" {
-		p.ContainerConfig = "{}"
-	}
 	_, err := c.exec(ctx,
-		`INSERT INTO projects (id, name, description, status, repo_url, default_branch, container_config, created_at, updated_at, archived_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.ID, p.Name, p.Description, p.Status, p.RepoURL, p.DefaultBranch, p.ContainerConfig,
+		`INSERT INTO projects (id, name, description, status, repo_url, default_branch, created_at, updated_at, archived_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		p.ID, p.Name, p.Description, p.Status, p.RepoURL, p.DefaultBranch,
 		p.CreatedAt, p.UpdatedAt, nullable(p.ArchivedAt))
 	return err
 }
@@ -66,8 +63,8 @@ func (c *conn) ListProjects(ctx context.Context) ([]shared.Project, error) {
 
 func (c *conn) UpdateProject(ctx context.Context, p shared.Project) error {
 	_, err := c.exec(ctx,
-		`UPDATE projects SET name = ?, description = ?, status = ?, repo_url = ?, default_branch = ?, container_config = ?, updated_at = ?, archived_at = ? WHERE id = ?`,
-		p.Name, p.Description, p.Status, p.RepoURL, p.DefaultBranch, p.ContainerConfig,
+		`UPDATE projects SET name = ?, description = ?, status = ?, repo_url = ?, default_branch = ?, updated_at = ?, archived_at = ? WHERE id = ?`,
+		p.Name, p.Description, p.Status, p.RepoURL, p.DefaultBranch,
 		p.UpdatedAt, nullable(p.ArchivedAt), p.ID)
 	return err
 }

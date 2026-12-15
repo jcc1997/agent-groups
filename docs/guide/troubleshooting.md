@@ -40,14 +40,6 @@
 | 房间只读/发不出消息 | 房间已关闭（会议结束/验收已裁决） | 关闭房间只能查看历史；回到直聊继续 |
 | 页面消息不同步 | SSE 断线（弱网/休眠） | 等自动重连；或刷新页面（会补拉缺失消息） |
 
-## 容器
-
-| 现象 | 检查 | 处理 |
-|---|---|---|
-| `CONTAINER_UNAVAILABLE` | 本机 docker 是否安装/运行 | 启动 docker；或开发时用 `AG_FAKE_DOCKER=1`（假 runner） |
-| 镜像一直是 building | `<data>/logs/images/*.log` | 重启 hub 后 building 会标 failed，需重新构建 |
-| exec 一直 running / 变 unknown | `<data>/logs/execs/*.log`；hub 是否重启过 | 重启过则旧 exec 标 unknown，需重跑 |
-
 ## 数据 / 自动 git
 
 | 现象 | 处理 |

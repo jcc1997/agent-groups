@@ -123,9 +123,6 @@ func inheritedFlags(self agents.Config, leader agents.Config) map[string]bool {
 	if self.Permissions.WorkspaceAccess == nil {
 		flags["permissions.workspaceAccess"] = true
 	}
-	if self.Permissions.ContainerAccess == nil {
-		flags["permissions.containerAccess"] = true
-	}
 	if self.Permissions.NetworkAccess == nil {
 		flags["permissions.networkAccess"] = true
 	}
@@ -160,11 +157,9 @@ func effectiveConfigJSON(role string, eff agents.Effective) json.RawMessage {
 		"allowCreateNiuma": eff.AllowCreateNiuma,
 		"requireApproval":  eff.RequireApproval,
 		"workspaceAccess":  eff.WorkspaceAccess,
-		"containerAccess":  eff.ContainerAccess,
 		"networkAccess":    eff.NetworkAccess,
 		// UI aliases (same values, frontend field names).
 		"allowWorkspaceOps":      eff.WorkspaceAccess,
-		"allowContainerOps":      eff.ContainerAccess,
 		"allowNetwork":           eff.NetworkAccess,
 		"dangerousNeedsApproval": eff.RequireApproval,
 	}

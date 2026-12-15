@@ -78,9 +78,9 @@ func TestSkillRepositoryOwnershipAndAudit(t *testing.T) {
 		t.Fatalf("niuma skill_get: want TOOL_FORBIDDEN, got %v", toolErr)
 	}
 
-	// Tools surface includes skill_get (61 production tools).
-	if got := len(env.app.ToolSpecs()); got != 61 {
-		t.Fatalf("production tool count = %d, want 61", got)
+	// Tools surface includes skill_get (52 production tools).
+	if got := len(env.app.ToolSpecs()); got != 52 {
+		t.Fatalf("production tool count = %d, want 52", got)
 	}
 
 	// Owner can update; disabled entries stay out of enabled-only lists.

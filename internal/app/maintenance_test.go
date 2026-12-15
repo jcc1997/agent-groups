@@ -26,16 +26,6 @@ func TestMaintenanceCleansTmpAndOldLogs(t *testing.T) {
 	if err := os.Chtimes(tmpOld, old, old); err != nil {
 		t.Fatalf("chtimes: %v", err)
 	}
-	logOld := filepath.Join(env.dir, "logs", "images", "img_old.log")
-	if err := os.MkdirAll(filepath.Dir(logOld), 0o700); err != nil {
-		t.Fatalf("mkdir logs: %v", err)
-	}
-	if err := os.WriteFile(logOld, []byte("old log"), 0o600); err != nil {
-		t.Fatalf("write log: %v", err)
-	}
-	if err := os.Chtimes(logOld, old, old); err != nil {
-		t.Fatalf("chtimes log: %v", err)
-	}
 
 	env.app.RunMaintenance(context.Background())
 
@@ -44,9 +34,6 @@ func TestMaintenanceCleansTmpAndOldLogs(t *testing.T) {
 	}
 	if _, err := os.Stat(tmpNew); err != nil {
 		t.Fatalf("fresh tmp dir removed: %v", err)
-	}
-	if _, err := os.Stat(logOld); !os.IsNotExist(err) {
-		t.Fatalf("old async log not cleaned: %v", err)
 	}
 }
 

@@ -351,7 +351,6 @@ var fallbackPlatformTools = []string{
 	"project_list", "requirement_read", "task_list",
 	"kb_search", "kb_read", "kb_context", "memory_capture",
 	"board_read", "block_read",
-	"image_list", "container_list", "container_logs",
 }
 
 // platformToolAllowlist returns Claude Code `--allowedTools` entries for the

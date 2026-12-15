@@ -20,12 +20,10 @@ import (
 	"time"
 
 	"agent-groups/internal/app"
-	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/hub"
 	"agent-groups/internal/infra/autogit"
 	"agent-groups/internal/infra/boards"
 	"agent-groups/internal/infra/detect"
-	infradocker "agent-groups/internal/infra/docker"
 	"agent-groups/internal/infra/files"
 	"agent-groups/internal/infra/sqlite"
 	"agent-groups/internal/infra/workspace"
@@ -186,15 +184,6 @@ func runHub(args []string) error {
 	}
 	defer func() { _ = manager.Close() }()
 
-	// Container/image execution: real docker CLI by default; deterministic fake
-	// for E2E/dev via AG_FAKE_DOCKER=1 (never selected in normal use).
-	var dockerRunner ports.DockerRunner
-	if os.Getenv("AG_FAKE_DOCKER") == "1" {
-		dockerRunner = infradocker.NewFake()
-	} else {
-		dockerRunner = infradocker.New()
-	}
-
 	store := db.NewStore()
 	application := app.New(app.Deps{
 		Store:                store,
@@ -202,7 +191,6 @@ func runHub(args []string) error {
 		Detector:             detect.New(),
 		Knowledge:            files.NewKnowledgeWriter(dataDir),
 		Boards:               boards.New(dataDir),
-		Docker:               dockerRunner,
 		Git:                  committer,
 		Workspace:            workspace.New(dataDir, slog.Default()),
 		ObsEnabled:           cfg.Obs.Enabled,
