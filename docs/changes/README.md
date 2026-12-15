@@ -6,7 +6,7 @@
 |---|---|---|
 | [CR-001](CR-001-distributed-execution.md) | Hub–Node 分布式执行 / 异地部署 | 方案已确认，Stage2/3 完成；Stage4 M6 进行中 |
 | [CR-002](CR-002-container-deferred.md) | 容器/镜像能力移出 v1，转入 Stage Extra | 已决定，文档 + 代码清理完成 |
-| [CR-003](CR-003-secretary-role.md) | SECRETARY 全局秘书角色 | 讨论中；A 主体已明确，meeting/回退等细节待定；B–G 待讨论 |
+| [CR-003](CR-003-secretary-role.md) | SECRETARY 全局秘书角色 | 讨论中；A 基本明确，仅剩会议回退/away 跟随细节；B–G 待讨论 |
 
 流程：
 

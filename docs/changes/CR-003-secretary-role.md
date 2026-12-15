@@ -51,64 +51,71 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 
 ### A. 在场 / 房间 / 订阅 / site
 
-**已明确（2026-12-15 最终收敛）：**
+**已明确（2026-12-15 收敛）：**
 
-- **`currentRoomId` 就是 site**；每个 agent 同一时间只有一个 currentRoomId；
-- **每个 agent 必须始终有一个 site，没有“不订阅”状态**；
-- **currentRoom 只决定实时投递**：只有当前 room 的实时消息推给 agent；其他 room 进入 backlog；
-- **读取/发言权限由 room membership 决定，不由 site 决定**：
-  - 不在某个 room，也可以调 tool 读取自己有权限 room 的积压；
-  - 不在某个 room，也可以调 tool 向自己有权限的 room 发言；
+- **`currentRoomId` 就是 site**；每个 agent 同一时间只有一个；每个 agent 必须始终有一个 site；
+- **currentRoom 只决定实时投递**；其他 room 进入 backlog；
+- **读取/发言权限看 room membership，不看 site**：
+  - 不订阅（不在该 room）但仍是成员 → 可以 tool 读 backlog，也可以 tool 发言；
   - 读 backlog / 发言不改变 currentRoom；
-  - 当前 room 只是“实时收件位置”，不是权限边界；
-- room 成员边界不变：
-  - **leader room** = boss + leader + secretary；
-  - **boss room** = boss + secretary；
-  - **office room** = leader + niuma；
-  - **meeting room** = 会议参与者；
-  - 阿岚这类 niuma 只能看 office room 或它被拉进去的 room；
-- 角色允许的 site：
-  - **boss**：boss room / leader room / meeting room；
-  - **leader**：自己的 leader room / office room / meeting room；
-  - **niuma**：office room / meeting room；
-  - **secretary**：与 boss 一致；被 boss 派去找 leader 时在目标 leader room（away），直到被 boss @；
-- **leader 创建时默认在 leader room**；之后 site **不会自动变化**，最后在哪个 site 就是哪个；
-- **boss 进入 leader room 不会自动切 leader**；
-- **boss 在 leader room 发言后，强制把 leader 切到该 leader room**；
-- **meeting room：@ 后强制把目标切到 meeting room**；
-- **boss 或 secretary 找 leader：强制召回**；
-- **boss 找 secretary：强制召回**；
-- **boss room 是真实持久 room**，成员只有 boss + secretary；
-- **boss 在 leader 列表 / 项目页 / 设置页时保留上一个 room 的 site**；只有进入“定义为房间”的领域才切换；
-- **UI 要展示每个角色的 site**；具体布局/样式原型阶段决定。
+  - 不是成员就不能读/发；
+- **room 成员边界**：
+  - leader room = boss + leader + secretary；
+  - boss room = boss + secretary；
+  - office room = leader + niuma；
+  - meeting room = 会议成员；
+  - niuma 只能看 office room 或被拉进去的 room；
+- **角色可处 site**：
+  - boss：boss room / leader room / meeting room；
+  - leader：自己的 leader room / office room / meeting room；
+  - niuma：office room / meeting room；
+  - secretary：与 boss 一致；被派出时在目标 leader room（away）；
+- **leader 创建时默认 leader room；site 不会自动变，最后在哪个 site 就是哪个**；
+- **boss 进入 leader room 不会切 leader**；
+- **boss 在 leader room 发任何消息，强制把 leader 切到该 leader room**；
+- **meeting room：@ 后强制切过来；只有 boss / secretary 能触发 meeting room 的 @**；
+- **boss 或 secretary 找 leader：强制召回；boss 找 secretary：强制召回**；
+- **创建 meeting 时，所有 meeting 成员自动进入 meeting room**；
+- **会议关闭：回到会议前的上一个 site**；
+- **boss room 是真实持久 room，成员只有 boss + secretary**；
+- **boss 在 leader 列表 / 项目页 / 设置页等非房间页面时，保留上一个 room 的 site**；
+- **site 切换只发生在**：
+  - 在某个 room 发消息；
+  - 强制召回；
+  - 创建会议/会议关闭的自动出入场；
+  - 显式 `room_enter`；
+  - **打开/c 查看/cmd+k 打开不算切换**；只有实际发消息才算；
+- **niuma 创建时默认 office room，并且必须有 room 才能创建 niuma**；
+- **boss 首次进入、还没打开任何 room 时，site 是 boss room**；
+- **UI 展示每个角色的 site**；具体布局/样式原型阶段决定。
 
-**待定：**
+**待定（少量）：**
 
-1. **niuma 的默认 site**
-   - 是创建时默认 office room 吗？
-   - niuma 被 leader/boss 找时，是否也强制召回？召回目标是谁所在的 room？
-2. **meeting 的进出场**
-   - 创建会议 / 邀请参与者时，是否自动把参与者切到 meeting room？
-   - 还是只有 boss/secretary @ 才强制切？
-   - 会议结束后，参会者回哪个 site：leader room / office room / 上一个 room？
-   - 会议 room 关闭后，如果某 agent 的 currentRoom 还是它，必须自动回退；回退规则是什么？
-3. **initial site**
-   - boss 首次进入、还未打开任何 room 时，site 是 boss room 吗？
-   - secretary 初始 site 是否同 boss？
-4. **强制召回的细节**
-   - leader room 里 boss 发的**任何消息**都强制召回 leader 吗？还是只有“找/叫/问”类消息？
-   - meeting room 的 `@` 由谁触发？boss 可以，secretary 可以吗？普通 agent 可以吗？
-   - 被强制召回时是否给目标一个系统提示/“你被召回”事件？还是静默切 currentRoom？
-   - 目标正在 meeting 中被 boss 从 leader room 召回，是否允许打断？
-5. **room 关闭/失效后的 site 回退**
-   - 当前 room 关闭后，currentRoom 必须立即切到哪？
-   - meeting room 关闭、leader 被删除、office room 关闭分别怎么回退？
-6. **boss room 细节**
-   - 何时创建？是否在房间列表/搜索中出现？
-   - cmd+k 打开的就是它吗？
-   - boss room 的历史消息是否持久保存？
-7. **当前文档/代码偏差**
-   - 现在 `activeRoomId` 只是工具默认房间，delivery 按全部 room membership；需要按本 CR 修正文档和实现。
+1. **被强制召回离开会议的人，会议关闭时回哪里？**
+   - 参会时记录 `preMeetingSiteId`；
+   - 会议关闭时：
+     - 仍在 meeting room 的人 → 回到 `preMeetingSiteId`；
+     - 已被召回到 leader room 的人 → 是保留当前 leader room，还是也拉回会议前 site？
+   - 我倾向：**只对仍在 meeting room 的人恢复；已离开的人保留当前 site**。
+
+2. **secretary 处于 away 时，boss 的普通消息是否让它跟随？**
+   - 之前说“被派出后直到下次 boss @”；
+   - 现在说“boss 发消息，secretary 才跟着切换”；
+   - 如果 boss 在 A room 发普通消息（不是 @secretary），而 secretary 在 B room away：
+     - 跟随到 A？
+     - 还是保持 away，直到 @？
+   - 我倾向：away 状态只有 boss @secretary 才召回；普通消息不召回。
+
+3. **meeting room 的 @ 目标范围**
+   - boss/secretary 可以 `@leader` / `@niuma` 强制切到 meeting room，对吗？
+   - 任何 meeting 成员被 @ 都强制切，还是只 leader？
+
+4. **nested meeting / room 关闭回退**
+   - 如果 leader 已经在 meeting A，又被拉进 meeting B（v1 应该禁止？）
+   - 当前 site 所在 room 被关闭/删除时的兜底（如 leader room 不会关，meeting 会关；按 1 处理）。
+
+5. **boss room 的入口/列表**
+   - 是否在房间列表展示、cmd+k 如何打开：UI 阶段决定（已记录为原型讨论项）。
 
 ### B. 权限边界
 
@@ -186,6 +193,7 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 - 2026-12-15：A 再更新——**currentRoom 决定实时投递；其他 room 为 backlog，可不订阅读 backlog / 发言**；明确各角色可处 room 集合（boss/leader/niuma/secretary），UI 需显示 `site: xxx`；每个 agent 必须始终有一个 site。
 - 2026-12-15：确认 **UI 展示每个角色的 site 位置**；具体组件/样式/摆放留到原型阶段决定。
 - 2026-12-15：A 主体确认——**权限按 room membership；currentRoom 只决定实时投递；leader 默认 leader room 且不自动变；boss 进入不切，发言才强制召回；meeting @ 强制切；boss room 持久；非房间页面保留上一个 site**。
+- 2026-12-15：补充——创建会议所有成员自动进 meeting；会议关闭回会议前 site；boss 任何 leader room 消息强制召回 leader；meeting @ 仅 boss/secretary；niuma 默认 office 且必须有 room 才能创建；boss 初始 boss room；打开/cmd+k 不切 site，发消息才切；meeting 关闭后强制召回者的回退、secretary away 时普通消息是否跟随待定。
 
 ## 6. 不要做
 
