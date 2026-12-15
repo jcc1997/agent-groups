@@ -23,10 +23,11 @@
 - ✅ 设置 → 执行节点 UI（列表/状态/添加节点/join 命令/重命名/撤销/刷新/轮询）；
 - ✅ Setup 05 当前设备接入节点：**默认自动拉起本机 node 子进程**，无需手动命令；节点默认名取设备名（macOS ComputerName / Linux hostname / Windows COMPUTERNAME，`AG_NODE_NAME` 可覆盖）；失败时显示 token/命令兜底；下方可跳过；06 leader，07 项目；
 - ✅ `ag node join/run/status`，node.json 0600，workspace root；
-- ⬜ WSS 帧/心跳/版本协商（当前 heartbeat 暂走 HTTP，WSS 待接）；
-- ⬜ 断线重连/节点快照。
+- ✅ WSS 帧/hello/welcome/heartbeat、node token 鉴权、断线重连（Node run 默认走 WSS；HTTP heartbeat 仅保留为 `--once` 调试）；
+- ✅ Broker 连接注册表：Hub 可按 nodeId 下发命令，Node 回 ack（agent 执行器待 M6.3）；
+- ⬜ Node 上报 agent 快照（启动/会话恢复阶段补）。
 
-退出：本机 Hub + 远程 Linux Node 可 online（已用 SSH tunnel 冒烟）；WSS 重连仍待。
+退出：本机 Hub + 远程 Linux Node 可 online；WSS 连接/心跳/命令通道已通；agent 执行器待 M6.3。
 
 ## M6.3 Agent 放置与执行（未开始）
 
@@ -101,6 +102,7 @@
 ## 当前进度
 
 - 2026-12-14：schema v5（nodes/node_join_tokens/agents.node_id）、Node API、`ag node` join/heartbeat/status、node token、能力检测已提交 `d754f03`；
+- 2026-12-15：WSS node channel + Broker connection registry + node ack skeleton；Node run 默认 WSS，测试 `TestNodeWebSocketHelloAndHeartbeat`；
 - 已在 Mac 本机 + 远程 Linux（SSH tunnel）验证 join/heartbeat/list/capabilities；Settings 执行节点 UI 已接真实 API，E2E N1 覆盖；
 - 下一步：WSS 连接 + Broker + Node 侧 runtime supervisor，再做放置/投递。
 

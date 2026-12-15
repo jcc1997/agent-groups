@@ -113,6 +113,9 @@ type App struct {
 	inflightMu sync.Mutex
 	inflight   map[string]map[string]bool
 
+	nodeConnsMu sync.RWMutex
+	nodeConns   map[string]NodeConnection
+
 	// turns tracks the per-agent current turn for the D2 §8.1 reply contract.
 	turnsMu sync.Mutex
 	turns   map[string]*turnState
@@ -184,6 +187,7 @@ func New(d Deps) *App {
 		startedAt:            time.Now().UTC(),
 		log:                  logger,
 		inflight:             map[string]map[string]bool{},
+		nodeConns:            map[string]NodeConnection{},
 		turns:                map[string]*turnState{},
 		e2eFakeRuntime:       os.Getenv("AG_E2E_FAKE_RUNTIME") == "1",
 	}

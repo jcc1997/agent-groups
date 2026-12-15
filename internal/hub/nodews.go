@@ -1,0 +1,129 @@
+package hub
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/nodewire"
+)
+
+// nodeWSConn is the hub-side app.NodeConnection for one WebSocket.
+type nodeWSConn struct {
+	c  *websocket.Conn
+	mu sync.Mutex
+}
+
+func (n *nodeWSConn) Send(ctx context.Context, frame nodewire.Frame) error {
+	raw, err := json.Marshal(frame)
+	if err != nil {
+		return err
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.c.Write(ctx, websocket.MessageText, raw)
+}
+
+func (n *nodeWSConn) Close() { _ = n.c.Close(websocket.StatusNormalClosure, "closed") }
+
+func (n *nodeWSConn) closeNow() { _ = n.c.CloseNow() }
+
+func (s *Server) handleNodeWS(w http.ResponseWriter, r *http.Request) {
+	raw := bearerToken(r)
+	if raw == "" {
+		writeError(w, shared.NewError(shared.CodeUnauthorized, "missing node token"))
+		return
+	}
+	node, err := s.app.NodeFromToken(r.Context(), raw)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		InsecureSkipVerify: true, // origin is irrelevant for daemon clients; token is the auth boundary
+	})
+	if err != nil {
+		s.log.Warn("node websocket accept failed", "nodeId", node.ID, "error", err)
+		return
+	}
+	conn := &nodeWSConn{c: c}
+	defer conn.closeNow()
+
+	readCtx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	hello, err := readNodeFrame[nodewire.Hello](readCtx, c, nodewire.TypeNodeHello)
+	cancel()
+	if err != nil {
+		_ = c.Close(websocket.StatusPolicyViolation, "node.hello required")
+		return
+	}
+	node, err = s.app.NodeConnected(r.Context(), node.ID, hello)
+	if err != nil {
+		s.log.Warn("node hello failed", "nodeId", node.ID, "error", err)
+		_ = c.Close(websocket.StatusPolicyViolation, "hello rejected")
+		return
+	}
+	s.app.RegisterNodeConnection(node.ID, conn)
+	defer s.app.UnregisterNodeConnection(node.ID, conn)
+	s.log.Info("node websocket connected", "nodeId", node.ID, "name", node.Name, "agents", len(hello.Agents))
+
+	welcome, _ := json.Marshal(nodewire.Welcome{NodeID: node.ID})
+	writeCtx, wcancel := context.WithTimeout(r.Context(), 5*time.Second)
+	_ = conn.Send(writeCtx, nodewire.Frame{Type: nodewire.TypeNodeWelcome, Payload: welcome})
+	wcancel()
+
+	for {
+		typ, data, err := c.Read(r.Context())
+		if err != nil {
+			if !errors.Is(err, context.Canceled) && websocket.CloseStatus(err) == -1 {
+				s.log.Debug("node websocket closed", "nodeId", node.ID, "error", err)
+			}
+			return
+		}
+		if typ != websocket.MessageText {
+			continue
+		}
+		var frame nodewire.Frame
+		if err := json.Unmarshal(data, &frame); err != nil {
+			continue
+		}
+		switch frame.Type {
+		case nodewire.TypeNodeHeartbeat:
+			var hb nodewire.Heartbeat
+			_ = json.Unmarshal(frame.Payload, &hb)
+			if _, err := s.app.NodeConnected(r.Context(), node.ID, hello); err != nil {
+				s.log.Warn("node heartbeat over ws failed", "nodeId", node.ID, "error", err)
+			}
+		case nodewire.TypeNodeAck, nodewire.TypeNodeEvent:
+			// Delivery/agent events are wired in M6.3.
+		}
+	}
+}
+
+func readNodeFrame[T any](ctx context.Context, c *websocket.Conn, want string) (T, error) {
+	var zero T
+	typ, data, err := c.Read(ctx)
+	if err != nil {
+		return zero, err
+	}
+	if typ != websocket.MessageText {
+		return zero, errors.New("node frame must be text")
+	}
+	var frame nodewire.Frame
+	if err := json.Unmarshal(data, &frame); err != nil {
+		return zero, err
+	}
+	if frame.Type != want {
+		return zero, errors.New("unexpected node frame: " + frame.Type)
+	}
+	var out T
+	if err := json.Unmarshal(frame.Payload, &out); err != nil {
+		return zero, err
+	}
+	return out, nil
+}

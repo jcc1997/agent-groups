@@ -3,6 +3,7 @@
 package hub
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -84,6 +85,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/meta", s.requireBoss(http.HandlerFunc(s.handleMeta)))
 	mux.Handle("POST /api/v1/nodes/join-token", s.requireBoss(http.HandlerFunc(s.handleIssueNodeJoinToken)))
 	mux.Handle("POST /api/v1/nodes/join", http.HandlerFunc(s.handleJoinNode))
+	mux.Handle("GET /api/v1/nodes/ws", http.HandlerFunc(s.handleNodeWS))
 	mux.Handle("GET /api/v1/nodes", s.requireBoss(http.HandlerFunc(s.handleListNodes)))
 	mux.Handle("GET /api/v1/nodes/join-command", s.requireBoss(http.HandlerFunc(s.handleNodeJoinCommandHint)))
 	mux.Handle("GET /api/v1/nodes/{id}", s.requireBoss(http.HandlerFunc(s.handleGetNode)))
@@ -431,6 +433,18 @@ func (r *statusRecorder) Write(p []byte) (int, error) {
 		r.wroteHeader = true
 	}
 	return r.ResponseWriter.Write(p)
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer (WebSocket).
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
+// Hijack is required by WebSocket upgrades; forward to the real writer.
+func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	h, ok := r.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, errors.New("underlying ResponseWriter is not a Hijacker")
+	}
+	return h.Hijack()
 }
 
 // Flush keeps SSE streaming working through the wrapper.

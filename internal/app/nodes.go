@@ -124,6 +124,7 @@ func (a *App) RevokeNode(ctx context.Context, nodeID string) error {
 		return mapNotFound("node not found")
 	}
 	_ = a.store.InsertAudit(ctx, shared.BossMemberID, "node.revoke", nodeID, "{}", nowString())
+	a.CloseNodeConnection(nodeID)
 	return nil
 }
 

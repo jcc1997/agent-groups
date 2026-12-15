@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	node "agent-groups/internal/node"
@@ -87,7 +89,6 @@ func runNodeRun(args []string) error {
 	fs := flag.NewFlagSet("node run", flag.ContinueOnError)
 	dataDirFlag := fs.String("data-dir", "", "node data directory")
 	once := fs.Bool("once", false, "send one heartbeat and exit (debug)")
-	interval := fs.Duration("interval", 15*time.Second, "heartbeat interval")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -129,14 +130,21 @@ func runNodeRun(args []string) error {
 	if *once {
 		return nil
 	}
-	ticker := time.NewTicker(*interval)
-	defer ticker.Stop()
-	for range ticker.C {
-		if err := beat(); err != nil {
-			fmt.Fprintf(os.Stderr, "heartbeat failed: %v\n", err)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	for {
+		if err := client.RunWS(ctx, cfg); err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			fmt.Fprintf(os.Stderr, "node websocket failed: %v (retrying)\n", err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(2 * time.Second):
 		}
 	}
-	return nil
 }
 
 func runNodeStatus(args []string) error {
