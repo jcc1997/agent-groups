@@ -9,7 +9,6 @@ export const leaders: Leader[] = [
     nodeId: 'node-mac-laptop',
     model: 'deepseek-v4.1-flash',
     status: 'busy',
-    pending: { type: 'meeting', title: '月度回款对账', summary: '需要你确认：是否拉周 leader 一起对齐月度回款对账' },
     messages: [
       { id: 'm1', from: 'leader', name: '林 leader', text: '早上好。支付对账的需求我已经和林组对齐，需要你定一个范围。', at: '09:08', replies: [
         { id: 'm1-r1', name: '阿岚（niuma）', text: '范围建议先锁白天账，跨零点单独开一轮。', at: '09:12' },
@@ -63,7 +62,7 @@ export const leaders: Leader[] = [
     nodeId: 'node-mac-laptop',
     model: 'claude-sonnet-4.6',
     status: 'idle',
-    pending: { type: 'acceptance', title: 'R2：每月预算 + 月报', summary: '已自验，等待你验收' },
+    acceptance: { title: 'R2：每月预算 + 月报', summary: '已自验，等待你验收' },
     messages: [
       { id: 'm5', from: 'leader', name: '陈 leader', text: 'R2 已自验完成，提交验收。证据和已知限制都在验收卡里。', at: '10:15' },
     ],

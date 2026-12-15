@@ -1739,3 +1739,5 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 }
 
 .leader-index-inner:focus-visible { outline: 2px solid var(--copper); outline-offset: var(--space-1); border-radius: var(--space-1); }
+
+.leader-empty { padding: var(--space-4) var(--space-2); font-size: 11px; color: var(--muted); line-height: 1.6; }

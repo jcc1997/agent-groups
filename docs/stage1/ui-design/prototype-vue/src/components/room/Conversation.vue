@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type { ChatMessage, ComposerPayload } from '../../types'
 import type { ComposerTokenSource } from '../../lib/composerTokens'
-import { computed } from 'vue'
 import Composer from '../ui/Composer.vue'
 import MessageList from './MessageList.vue'
 
@@ -14,12 +13,11 @@ const props = defineProps<{
   readonly?: boolean
 }>()
 
-const participants = computed(() => new Set([...props.messages.map((m) => m.name), '你']).size)
 </script>
 
 <template>
   <aside class="conversation" aria-label="讨论">
-    <div class="conversation-head"><b>讨论</b><span class="small muted">{{ participants }} 人</span></div>
+    <div class="conversation-head"><b>讨论</b></div>
     <div class="conversation-body">
       <MessageList :messages="props.messages" />
     </div>

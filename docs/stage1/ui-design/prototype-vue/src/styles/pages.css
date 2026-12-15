@@ -38,7 +38,7 @@
     display: block;
   }
   .settings-page .ui-split__index {
-    display: none;
+    display: block;
   }
 }
 

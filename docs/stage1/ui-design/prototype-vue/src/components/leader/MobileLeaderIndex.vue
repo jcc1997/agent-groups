@@ -30,6 +30,7 @@ function presence(leader: Leader) {
     <div class="index-head">
       <span>Leaders</span><span>{{ String(props.leaders.length).padStart(2, '0') }}</span>
     </div>
+    <div v-if="!props.leaders.length" class="leader-empty">还没有 leader。用右上角「＋ 创建 leader」开始。</div>
     <AgentRow
       v-for="item in props.leaders"
       :key="item.id"

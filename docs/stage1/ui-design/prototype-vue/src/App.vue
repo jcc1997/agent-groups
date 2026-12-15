@@ -340,12 +340,11 @@ function confirmMeetingRequest(requestId: string) {
         title: card.title,
         status: 'open',
         participantIds: [...card.participantIds],
-        projectId: 'p1',
         createdAt: '刚刚',
         preMeetingSites,
         sourceRequestId: card.id,
         state: {
-          pageId: 'p1', draft: '', chatOpen: false,
+          pageId: '', draft: '', chatOpen: false,
           messages: [
             {
               id: `${id}-agenda`, name: secretary.name, from: 'secretary', role: 'secretary', at: '现在',
@@ -367,7 +366,6 @@ function confirmMeetingRequest(requestId: string) {
       bossSite.value = meetingSiteId(id)
       card.status = 'confirmed'
       message.unread = false
-      if (leader.pending?.type === 'meeting') leader.pending = undefined
       go(routePath({ name: 'meeting', meetingId: id }))
       break
     }
@@ -524,6 +522,7 @@ useEventListener(window, 'hashchange', syncRoute)
     :context="{
       title: topbarTitle,
       subtitle: topbarSubtitle,
+      site: route.name === 'leader' || route.name === 'secretary' || route.name === 'meeting' ? bossSiteText : undefined,
       backLabel: meta.backLabel,
       avatarName: activeLeader && route.name === 'leader' ? activeLeader.name : route.name === 'secretary' ? secretary.name : '',
       avatarSeed: activeLeader?.id ?? (route.name === 'secretary' ? 'secretary' : undefined),

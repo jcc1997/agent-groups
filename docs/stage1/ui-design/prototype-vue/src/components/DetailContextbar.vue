@@ -27,6 +27,7 @@ const props = defineProps<DetailContext>()
     <div class="contextbar-copy">
       <span class="contextbar-title">{{ props.title }}</span>
       <span v-if="props.subtitle" class="contextbar-sub">{{ props.subtitle }}</span>
+      <span v-if="props.site" class="contextbar-site">{{ props.site }}</span>
     </div>
     <button
       v-if="props.onConfig"

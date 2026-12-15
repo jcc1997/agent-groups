@@ -72,12 +72,13 @@ function confirmClose() {
         <div class="room-head-inner">
           <div class="meeting-room-top">
             <div class="meeting-participants" aria-label="会议成员">
+              <span class="meeting-avatar"><Avatar name="你" seed="你" size="sm" /></span>
               <span v-for="id in props.meeting.participantIds" :key="id" class="meeting-avatar">
                 <Avatar :name="props.leaders.find((leader) => leader.id === id)?.name || id" :seed="id" size="sm" />
               </span>
               <span class="meeting-avatar"><Avatar name="Secretary" seed="secretary" size="sm" /></span>
               <span class="meeting-participant-copy">
-                <b>{{ participantNames.join('、') }} + {{ props.secretaryName || 'Secretary' }}</b>
+                <b>你、{{ participantNames.join('、') }} + {{ props.secretaryName || 'Secretary' }}</b>
                 <span v-if="projectName">{{ projectName }}</span>
               </span>
             </div>

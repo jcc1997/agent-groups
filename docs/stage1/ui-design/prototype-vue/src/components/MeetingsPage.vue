@@ -63,7 +63,7 @@ function goConfirm(request: { leaderId: string }) {
           <div class="meeting-pending-kicker"><Icon name="meetings" :size="12" /> {{ request.leaderName }} 发起</div>
           <h3>{{ request.title }}</h3>
           <p>{{ request.agenda }}</p>
-          <div class="meeting-pending-meta">参会人：{{ request.participants }}</div>
+          <div class="meeting-pending-meta">参会人：{{ request.participants }} + {{ props.secretaryName || 'Secretary' }}</div>
         </div>
         <Button variant="solid" size="sm" :on-click="() => goConfirm(request)">去 Leader 房间确认 →</Button>
       </article>
@@ -107,7 +107,8 @@ function goConfirm(request: { leaderId: string }) {
               <span v-for="id in meeting.participantIds" :key="id" class="meeting-avatar">
                 <Avatar :name="props.leaders.find((item) => item.id === id)?.name || id" :seed="id" size="sm" />
               </span>
-              <span class="meeting-people-names">{{ namesOf(meeting) }}</span>
+              <Avatar :name="props.secretaryName || 'Secretary'" seed="secretary" size="sm" />
+              <span class="meeting-people-names">{{ namesOf(meeting) }} + {{ props.secretaryName || 'Secretary' }}</span>
             </span>
             <span class="meeting-project mono">只读</span>
           </span>

@@ -100,6 +100,7 @@ export interface ComposerPayload {
 export interface DetailContext {
   title: string
   subtitle?: string
+  site?: string
   backLabel?: string
   avatarName?: string
   avatarSeed?: string
@@ -169,7 +170,7 @@ export interface Leader {
   /** Per-agent system prompt (专属 prompt). */
   prompt?: string
   status: 'busy' | 'idle' | 'stalled'
-  pending?: { type: 'meeting' | 'acceptance'; title: string; summary: string }
+  acceptance?: { title: string; summary: string }
   messages: Message[]
 }
 
