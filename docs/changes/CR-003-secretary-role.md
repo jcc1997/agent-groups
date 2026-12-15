@@ -401,6 +401,19 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 - DB 最多保留可重建的派生搜索索引（如现有 `kb_fts`），不是事实源；
 - 当前 as-built 中 `boss_memories` 是 DB 表，属于历史实现，需要改为文档；`memory_capture` 目前写项目知识库，未真正区分三层——实现阶段一起改。
 
+**当前 as-built（2026-12-15，供对照）**
+
+| 能力 | 现状 |
+|---|---|
+| 对话上下文 | runtime 原生 session；`agents.session_id` 持久化并 resume |
+| 个人长期知识 | **没有真正独立的实现**；`memory_capture` 实际写项目 knowledge 的 `memory/<category>/`，没有 agentId 维度，属于项目共享文件 |
+| 项目知识 | `projects/<projectId>/knowledge/**` markdown + `kb_fts` 派生索引；`kb_read/search/context/write/delete/index` |
+| 需求知识 | 验收通过写 `knowledge/acceptance/<requirementId>.md`；需求白板是 `boards/<requirementId>/*.md`；没有独立“需求长期知识”目录 |
+| Boss 偏好 | `boss_memories` **DB 表**（project_id、category、text、status、supersedes_id、evidence、importance）；`boss_memory_read` 任意 agent 可读，`boss_memory_add/update` 仅 leader |
+| 记忆注入 | `kb_context` 只从项目 knowledge 做 FTS/片段装配；boss memory 不自动注入，需 agent 单独调 `boss_memory_read` |
+| 自动整理 | curator 只出现在设计文字里，未实现；leader 的“记忆保留策略”未实现 |
+| open items / leader briefs | 不存在 |
+
 **三层具体约定**
 
 1. **Agent 个人长期知识**
