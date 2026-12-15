@@ -605,19 +605,66 @@ data: {"type":"message.created","ts":"...","data":{"roomId":"room_x","message":{
 - 首个 leader 仍用 `POST /api/v1/agents`（name 可空、`prompt` 字段），setup 不传 skills（后端默认 `default_selected`）。
 
 
-## 12. D8 增量：Nodes / Node placement API（2026-12-14，**部分实现**：join token/join/list/rename/revoke/heartbeat/capabilities + Settings UI；WSS/placement 待实现）
+## 12. D8 增量：Nodes / Node placement API（2026-12-15）
+
+### 12.1 Node 注册（已实现）
 
 ```text
-GET    /api/v1/nodes
-POST   /api/v1/nodes/join-token
-PATCH  /api/v1/nodes/{id}          rename
-DELETE /api/v1/nodes/{id}          revoke
-GET    /api/v1/nodes/{id}/capabilities
-GET    /api/v1/nodes/ws            Node daemon WSS
+POST /api/v1/nodes/join-token      boss token
+  → { token, expiresAt }           一次性 join token，15 分钟
+
+POST /api/v1/nodes/join            bootstrap，无 boss token
+  body { token, name, version, platform, arch, capabilities }
+  → { node, token }                 node token 只返回一次
+
+POST /api/v1/nodes/{id}/heartbeat  node token
+  body { version, platform, arch, capabilities }
+  → { node }                        HTTP fallback/--once；正常走 WSS
 ```
+
+### 12.2 Node 管理（已实现）
+
+```text
+GET    /api/v1/nodes               boss token → { nodes: Node[] }
+GET    /api/v1/nodes/{id}          boss token → { node }
+PATCH  /api/v1/nodes/{id}          { name } → { node }
+DELETE /api/v1/nodes/{id}          revoke → { ok }
+GET    /api/v1/nodes/{id}/capabilities → { nodeId,status,version,platform,arch,capabilities }
+GET    /api/v1/nodes/join-command  → { command }
+```
+
+`Node`：
+
+```json
+{
+  "id": "node_...",
+  "name": "MacBook Pro",
+  "version": "0.1.0",
+  "platform": "darwin",
+  "arch": "arm64",
+  "capabilities": { "runtimes": [{"id":"claude","version":"2.1.333"}] },
+  "lastSeenAt": "2026-12-15T02:00:00Z",
+  "createdAt": "...",
+  "revokedAt": "",
+  "status": "online|recently_lost|offline|revoked"
+}
+```
+
+### 12.3 Node WSS（已实现连接层）
+
+```text
+GET /api/v1/nodes/ws
+Authorization: Bearer <node token>
+```
+
+帧：`{id,type,payload}`。已实现 `node.hello` / `node.welcome` / `node.heartbeat` / `node.ack` 骨架；agent 指令帧在 M6.3 接。
+
+### 12.4 placement（目标，M6.3）
 
 - `POST /agents` / `PATCH /agents/{id}/config` 增加 `nodeId`；
 - `GET /agents` 增加 `nodeId/nodeName/nodeStatus/processState/sessionState` 投影；
-- start 前必须校验 Node online/runtime；错误码 `NODE_OFFLINE/NODE_IMMUTABLE/WAKE_TIMEOUT/AGENT_NOT_RUNNING`；
-- `/meta` 不再代表全局机器能力；runtime/model 由选中 Node 能力决定；
-- settings 的 prompts 仍走原有接口；Nodes 不参与 prompts。
+- 创建 leader 必选 Node；niuma 默认 leader Node，可改选；
+- 启动后 PATCH nodeId → `NODE_IMMUTABLE`；
+- start 前校验 Node online/runtime；Node 离线 → `NODE_OFFLINE`；
+- wake 超时 → `WAKE_TIMEOUT`；agent 未运行 → `AGENT_NOT_RUNNING`；
+- `/meta` 不再代表全局机器能力；runtime/model 由选中 Node 能力决定。

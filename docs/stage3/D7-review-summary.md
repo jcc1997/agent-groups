@@ -1,24 +1,25 @@
 # D7 汇总评审材料
 
-- 版本：v0.1（评审材料，已通过 boss 确认，2026-12-09）
-- 日期：2026-12-09
-- 用途：把 D1–D6 收敛成一页式评审材料——文档地图、系统组成、关键流程、决议快照、Stage 4 施工映射、风险与待确认项
-- 状态：D1–D6 已逐份确认；本篇只做汇总，不引入新设计
+- 版本：v1.0（D8 增量评审材料，2026-12-15）
+- 日期：2026-12-15
+- 用途：把 D1–D8 收敛成一页式评审材料——文档地图、系统组成、领域图、关键流程、决议快照、Stage 4 施工映射、风险与待确认项
+- 状态：D1–D7 已确认；D8 设计完成，待 boss 确认
 
 ## 1. 文档地图
 
 | 文档 | 内容 | 状态 |
 |---|---|---|
-| `docs/stage2/decisions/ADR-0001~0010` | 语言/形态、4 runtime、传输、存储、观测、桌面端、安装、权限、成本、数据目录 | 已定（2026-12-07） |
-| `docs/stage3/D1-architecture-overview.md` | 仓库布局、9 个领域 + 关系图、依赖规则、进程模型、数据流 | 已确认 |
+| `docs/stage2/decisions/ADR-0001~0011` | 语言/形态、4 runtime、传输、存储、观测、桌面端、安装、权限、成本、数据目录、Hub–Node | 已定（2026-12-15） |
+| `docs/stage3/D1-architecture-overview.md` | 仓库布局、10 个领域 + 关系图、依赖规则、进程模型、数据流 | 已确认 |
 | `docs/stage3/D2-runtime-adapters.md` | RuntimePort、adapter 契约、manager、DSH/Codex/Claude/Pi | 已确认 |
 | `docs/stage3/D3-tools-api-contracts.md` | 共享 MCP、51 个工具（sync/async）、消息卡、boss HTTP/SSE、错误码、配置 | 已通过（12-08） |
 | `docs/stage3/D4-storage-autogit.md` | 数据目录、SQLite 27 表 + FTS5、迁移、自动 git、config.toml | 已通过（12-08） |
 | `docs/stage3/D5-observability-security-packaging.md` | 排障优先的 trace/日志/turn 记录、安全必选项、打包升级 | 已通过（12-09） |
 | `docs/stage3/D6-testing-ci-frontend.md` | 单元 + E2E、CI 两段门禁、前端工程与里程碑 | 已通过（12-09） |
-| 证据 | `docs/stage2/spikes/`（S1 单二进制、S2 4 runtime 矩阵）、`docs/stage2/spike/` | 已归档 |
+| `docs/stage3/D8-hub-node-execution.md` | Hub–Node 分布式执行（WSS/Broker/placement/sleep/replay/安全） | 设计完成，待确认（2026-12-15） |
+| 证据 | `docs/stage2/spikes/`（S1/S2/S4/S5）、`docs/stage2/spike/` | 已归档 |
 
-## 2. 系统组成（单机、单二进制）
+## 2. 系统组成（目标：Hub + Node）
 
 ```mermaid
 graph LR
@@ -26,39 +27,49 @@ graph LR
     BOSS["boss Web UI"]
   end
 
-  subgraph 单机["单机（单二进制 agent-groups）"]
-    HUB["hub 主进程<br/>HTTP/SSE（boss）+ MCP endpoint（agent）<br/>app / domain / sqlite / autogit / obs"]
+  subgraph Hub["Hub（控制面）"]
+    HUB["hub 进程<br/>HTTP/SSE + MCP endpoint<br/>app / domain / sqlite / autogit / obs<br/>NodeRegistry + NodeBroker"]
     DB[("hub.db<br/>SQLite + FTS5")]
-    FILES[("数据目录文件<br/>config.toml / knowledge / boards / workspaces")]
+    FILES[("数据目录文件<br/>config.toml / knowledge / boards")]
     GIT[("data-dir .git<br/>文件型数据自动 commit")]
-    DSH["agent 进程：DSH Host + Node 插件<br/>（仅控制面）"]
   end
 
-  subgraph 外部 agent 进程
-    R1["codex app-server"]
-    R2["claude CLI"]
-    R3["pi --mode rpc"]
+  subgraph NodeA["Node（Mac）"]
+    NA["ag-node<br/>runtime manager + session"]
+    DA["DSH Host"]
+    RA["codex app-server"]
+  end
+
+  subgraph NodeB["Node（Linux）"]
+    NB["ag-node<br/>runtime manager + session"]
+    RB["claude CLI"]
+    RC["pi --mode rpc"]
   end
 
   BOSS -- "HTTP/SSE + boss token" --> HUB
   HUB --- DB
   HUB --- FILES
   HUB --- GIT
-  HUB -- "unix socket JSONL" --> DSH
-  HUB -- "原生协议（hub 内 driver 直接驱动）" --> R1 & R2 & R3
-  DSH -- "MCP URL" --> HUB
-  R1 -- "MCP URL" --> HUB
-  R2 -- "MCP URL" --> HUB
-  R3 -- "MCP URL" --> HUB
+  HUB <-->|"WSS 出站"| NA
+  HUB <-->|"WSS 出站"| NB
+  NA --> DA
+  NA --> RA
+  NB --> RB
+  NB --> RC
+  DA -- "MCP URL" --> HUB
+  RA -- "MCP URL" --> HUB
+  RB -- "MCP URL" --> HUB
+  RC -- "MCP URL" --> HUB
 ```
 
-- 只有两类进程：hub 进程 + agent 进程；DSH 由 hub 内控制面直连 dsh 进程内插件；Codex/Claude/Pi 由 hub 内 driver goroutine 直接 spawn/驱动各自 agent 进程（没有 adapter 子进程）；
-- 工具面：所有 runtime 统一走 hub 内置 **HTTP MCP endpoint**；DSH 插件只做投递/steer/事件/session；
-- 存储：DB 是运行状态真源；知识库/白板/config.toml 是文件真源（进 git）；workspaces/logs/agents/tmp 不进 git。
+- 目标进程：hub + ag-node + agent；Hub 纯控制面，Node 执行面；单机默认 Hub 自动拉起本机 ag-node 子进程。
+- 工具面：所有 runtime 统一走 Hub 内置 **HTTP MCP endpoint**；Node 不直连 agent 间。
+- 存储：Hub DB 是运行状态真源；知识库/白板/config.toml 是文件真源（进 git）；Node workspace/session/logs 留在 Node。
+- **当前 as-built（M6.1/M6.2）**：Hub 仍保留 runtime.Manager；WSS 只完成 hello/heartbeat/Broker 连接层；M6.3 完成后再以本图为准。
 
 ## 3. 领域划分与关系
 
-9 个业务领域：**work**（项目/需求/任务）、**rooms**（房间/消息）、**delivery**（订阅/投递/通知）、**todos**（待办/会议/验收）、**agents**、**workspace**（仓库/worktree/容器）、**knowledge**、**whiteboard**、**system**；`platform` 为共享底座。
+10 个业务领域：**work**（项目/需求/任务）、**rooms**（房间/消息）、**delivery**（订阅/投递/通知）、**todos**（待办/会议/验收）、**agents**、**nodes**（执行节点/token/能力/状态）、**containers**（镜像/容器/exec）、**knowledge**、**whiteboard**、**system**；`platform` 为共享底座。
 
 ```mermaid
 graph LR
@@ -67,10 +78,11 @@ graph LR
   TODOS["todos"]
   DELIV["delivery"]
   AGENTS["agents"]
-  WS["workspace"]
   KB["knowledge"]
   WB["whiteboard"]
   SYS["system"]
+  NODES["nodes"]
+  CONT["containers"]
 
   ROOMS -->|"消息投递（MessagePosted）"| DELIV
   ROOMS -->|"卡片消息：审批 / 知会 / 验收"| TODOS
@@ -80,14 +92,16 @@ graph LR
   TODOS -->|"通知入队"| DELIV
   DELIV -->|"投递消息 / 唤醒"| AGENTS
   AGENTS -->|"读写知识库 / 记忆"| KB
-  WS -->|"worktree 绑定"| AGENTS
+  AGENTS -->|"放置：node_id"| NODES
+  NODES -->|"能力 / 在线状态"| AGENTS
+  NODES -->|"离线：投递排队"| DELIV
+  AGENTS -->|"容器 / 镜像工具"| CONT
   WORK -->|"需求：白板"| WB
   WORK -->|"需求：验收 / 会议房间"| ROOMS
-  WORK -->|"项目：仓库 / worktree"| WS
   WORK -->|"项目：知识库"| KB
   KB -->|"文件写入：自动 git"| SYS
   WB -->|"文件写入：自动 git"| SYS
-  SYS -->|"runtime 检测 / 设置"| AGENTS
+  SYS -->|"设置 / 权限默认值"| AGENTS
 ```
 
 规则：领域之间零代码依赖；跨领域由 app 编排（强一致）或领域事件（EventBus，最终一致）；只存对方 id，不 join、不 import。详见 D1 §3。
@@ -102,16 +116,23 @@ sequenceDiagram
   participant H as hub HTTP/SSE
   participant R as rooms
   participant D as delivery
-  participant RT as runtime（DSH 插件 / adapter）
+  participant BR as NodeBroker
+  participant N as ag-node
+  participant RT as runtime
   participant M as MCP endpoint
   B->>H: POST /api/v1/rooms/{id}/messages
   H->>R: 校验成员/闸门/分配 seq
   R-->>D: MessagePosted → 入队（按窗口）
-  D->>RT: send（steer / followup）
+  D-->>H: flushDue
+  H->>BR: Send(agentId, delivery)
+  BR->>N: WSS hub.agent.deliver（必要时 resume）
+  N->>RT: send（steer / followup）
   RT->>M: 工具调用（room_read / room_say …）
   M->>H: ToolExecutor
   H-->>M: tool result
-  RT-->>H: turn 事件（start / end）
+  RT-->>N: turn 事件（start / end）
+  N-->>BR: event / ack
+  BR-->>H: event / ack
   H->>R: 落消息 / 更新状态
   H-->>B: SSE message.created
 ```
@@ -179,7 +200,7 @@ sequenceDiagram
 | 决策 | 结论 |
 |---|---|
 | 语言/形态（ADR-0001/0006/0007） | Go 单二进制；浏览器 UI；不做桌面壳；安装脚本；无自动更新 |
-| runtime（ADR-0002/0003） | DSH / Codex / Claude Code / Pi 4 种；统一 driver 帧契约（followup/steer/resume/cancel 硬要求）；**只有 hub + agent 两类进程**：codex/claude/pi 由 hub 内 driver 直接驱动，DSH 插件只做控制面（unix socket） |
+| runtime（ADR-0002/0003/0011） | DSH / Codex / Claude Code / Pi 4 种；统一 driver 帧契约（followup/steer/resume/cancel 硬要求）；**目标为 hub + ag-node + agent**：runtime manager 在 Node，Hub 经 WSS Broker 下发；当前 M6.1/M6.2 仍在 Hub |
 | 工具面（D3） | 51 个工具；只有 `image_build` / `container_exec` 是 async（领域句柄，无 job 概念）；无 artifact/repo/bash 工具；大输出落 agent cwd 下 tmp 目录，agent 用原生工具读 |
 | 消息与卡片（D3） | `room_say` 支持批量 + 线程；审批/知会/验收都是消息卡；裁决 = boss 的 `decision` 消息；无 approvalId/状态机 |
 | 通知（D3） | agent inbox（`notice_list/read`）保留；不占房间 seq/水位，delivery 合并推送 |
@@ -195,7 +216,7 @@ sequenceDiagram
 |---|---|---|
 | 0001 Go/单二进制 | D1 §2/§5、D5 §9 | WS1 工程骨架 + 单二进制构建 |
 | 0002 4 runtime/契约 | D2、D6 §3.1 | WS2 DSH 插件 → Codex → Claude → Pi adapter | 
-| 0003 传输 + 进程边界 | D2 §1.1/§1.1.1/§1.2、D1 §5.1 | WS2 两类进程 + hub 内 driver + unix socket（DSH） |
+| 0003 传输 + 进程边界 | D2 §1.1/§1.1.1/§1.2、D1 §5.1、D8 | WS2 单进程 as-built；D8 目标 hub + ag-node + agent，WSS 控制通道 |
 | 0004 SQLite | D4 §2 | WS1 迁移 + repository |
 | 0005 本地 OTel | D5 §3–§5 | WS6 obs（trace/日志/turn 记录） |
 | 0006 不做桌面壳 | D1 §2、D5 §9 | WS5 Web UI embed |
@@ -203,6 +224,7 @@ sequenceDiagram
 | 0008 token-only | D5 §8 | WS1 认证 + MCP token |
 | 0009 不做成本 | — | 无 |
 | 0010 自动 git | D4 §3 | WS6 autogit |
+| 0011 Hub–Node | D8、D1 §3/§5、D2 §1.1.2、D3 §12、D4 §8、D5 §13、D6 §14 | M6 Node/Broker/placement/sleep/replay |
 | D3 工具面 | D3 §2 | WS3 协作核心 + WS4 业务工具 |
 | D6 测试 | D6 §5 | WS7 E2E 与门禁 |
 
@@ -219,6 +241,7 @@ sequenceDiagram
 | **WS5 前端** | M1 引导/设置 → M2 直聊+卡片 → M3 验收 → M4 项目/知识库/白板 → M5 会议 | WS1/WS3 |
 | **WS6 运维** | autogit、obs（trace/日志/turn 记录）、打包/安装脚本 | WS1 |
 | **WS7 质量** | 单元测试、E2E（Playwright）、PR/main 门禁 | 全程 |
+| **WS8 Hub–Node** | Node registry/WSS/Broker、placement、sleep/resume、delivery replay | WS2/WS3 |
 
 ### 7.2 里程碑与出口
 
@@ -230,6 +253,7 @@ sequenceDiagram
 | M3 | 验收闭环（验收房间、通过/打回、需求关闭、停 niuma、写记忆） | E2E E5 绿 |
 | M4 | 项目/需求/任务/知识库/白板/容器工具；Codex/Claude/Pi adapter 完成 | E2E E6–E9 绿 + 4 runtime 手工 smoke |
 | M5 | 会议 + 细节收尾 | E2E E10 绿 + boss 手工走查全部闭环 = ready to use |
+| M6 | Hub–Node 分布式执行（Node 管理/WSS/Broker/placement/sleep/replay） | M6 flow 验收 + Stage5 前置 |
 
 ## 8. 质量门禁摘要
 

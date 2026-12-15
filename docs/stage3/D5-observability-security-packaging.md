@@ -162,13 +162,14 @@
 - 安装脚本/签名/公证/自动更新/nightly 仍按 D5 §9 延后到对外前；Stage 4 只做源码构建（`make build`）。
 
 
-## 13. D8 增量：Node 安全与部署（2026-12-14，待实现）
+## 13. D8 增量：Node 安全与部署（2026-12-15，部分实现）
 
-- Node 到 Hub 全出站 WSS/TLS；Hub 由 Caddy/Nginx 终止 TLS；
-- join token 一次性/短期；node token 可撤销/轮换；
+- Node 到 Hub 全出站 WSS/TLS；Hub 由 Caddy/Nginx 终止 TLS；当前实现 WSS 连接层，生产 TLS/反代待 M6.6；
+- join token 一次性/15 分钟；node token 存 hash，撤销后拒绝重连并关闭 WS；
 - Node 只接受受控 agent 指令，无 shell API；
 - agent token 按 agent 隔离；MCP HTTPS；
 - Node 凭据/session/workspace 不上传 Hub；
-- Node 数据目录 `~/.agent-groups-node`，workspace root `~/.agent-groups-workspace`；
+- Node 数据目录独立；单机自动 node 使用 `<hub-data>-node`，workspace root 默认 `~/.agent-groups-workspace`；
 - 单二进制支持 `hub` / `node join` / `node run`；
+- WSS handshake 用 node token 做鉴权边界；daemon 无 Origin，当前跳过 Origin 校验，不接受的只是浏览器 Origin 语义；
 - 详见 [D8](D8-hub-node-execution.md) 与 [Stage1 25](../../stage1/25-distributed-execution.md)。

@@ -136,6 +136,8 @@ Node 上报：
 - 所有 agent 交互只经 Hub；Node 无 agent 间直连；
 - 跨 Node 不保证代码/文件共享。
 
+当前：schema 已有 nullable `node_id`，API 尚未接入放置校验；M6.3 完成创建/启动约束。
+
 ## 6. 生命周期与休眠
 
 ### 6.1 状态
@@ -374,17 +376,23 @@ GET    /agents                + node projections
 - Node-only 协作边界；
 - 真实 runtime session resume。
 
+当前证据：
+- `TestNodeWebSocketHelloAndHeartbeat`（WSS hello/broker/close）；
+- Node API 测试（join/heartbeat/rename/revoke，错误 token）；
+- `make e2e` 22/22（含 N1 节点管理）；
+- Stage2 S4/S5 真实 Claude/Codex/远程 Linux Node 证据。
+
 ## 15. 实施
 
 Stage 4 M6 分阶段：
 
-1. Node 进程 + Broker，移除 Hub runtime.Manager/workspace.Manager；
-2. ag-node 注册/WSS/心跳/能力；
-3. remote start/deliver/stop；
-4. idle 休眠/唤醒；
-5. delivery seq/checkpoint/replay；
-6. reconcile/故障注入；
-7. 安全/部署/远程验收。
+1. Node 进程 + Broker，移除 Hub runtime.Manager/workspace.Manager（M6.1/M6.2 连接层已完成）；
+2. ag-node 注册/WSS/心跳/能力（✅）；
+3. remote start/deliver/stop（⬜ M6.3）；
+4. idle 休眠/唤醒（⬜ M6.4）；
+5. delivery seq/checkpoint/replay（⬜ M6.5）；
+6. reconcile/故障注入（⬜ M6.6）；
+7. 安全/部署/远程验收（⬜ M6.7）。
 
 ## 16. 待办
 

@@ -28,9 +28,9 @@ agent-group/                    # 当前仓库根目录（不另起仓库、不�
 │  └─ main.go                  # 入口：hub（默认）/ adapter / version
 ├─ internal/
 │  ├─ app/                     # 应用层：用例编排、跨领域协作、依赖装配
-│  ├─ domain/                  # 9 个业务领域（见第 3 节）
+│  ├─ domain/                  # 10 个业务领域（见第 3 节）
 │  │  ├─ work/ rooms/ delivery/ todos/ agents/
-│  │  ├─ workspace/ knowledge/ whiteboard/ system/
+│  │  ├─ containers/ nodes/ knowledge/ whiteboard/ system/
 │  │  └─ shared/               # 跨领域的领域事件 DTO / 共享类型（最小共享内核）
 │  ├─ platform/                # 共享底座：store / bus / config / obs / security / id / clock
 │  ├─ infra/                   # 端口实现：sqlite、http、mcp、autogit、files、runtime adapters
@@ -60,7 +60,8 @@ agent-group/                    # 当前仓库根目录（不另起仓库、不�
 | **delivery** | 订阅 / 投递窗口 / 通知（agent inbox） |
 | **todos** | 待办 / 会议 / 验收 |
 | **agents** | agent 生命周期 / 配置 / 提示词 / skills |
-| **workspace** | 项目仓库 / worktree / 容器与镜像 |
+| **nodes** | 执行节点 / node token / 能力 / 在线状态 |
+| **containers** | 镜像 / 容器 / exec（不含 repo / worktree） |
 | **knowledge** | 知识库 / 记忆 / 上下文注入 |
 | **whiteboard** | 需求级白板 |
 | **system** | 设置 / token / runtime 检测 / 版本 / 自动 git 状态 |
@@ -79,7 +80,9 @@ agent-group/                    # 当前仓库根目录（不另起仓库、不�
 
 **agents**：管 agent 生命周期、配置、提示词、skills、通用 skill 仓库（2026-12-12 已实现：DB v4 + `internal/app/skills.go`；仓库归本域）。niuma 归属唯一 leader；配置继承顺序 niuma > leader > 平台默认；提示词 4 层（平台介绍 → leader/niuma 通用职责 → 专属 prompt → skills）+ 固定硬规则；roleTemplate 已从提示词/UI 删除（2026-12-14）。**skills 例外：leader 与 niuma 无继承关系，各自独立配置；leader 的已选 skills 由人配置，niuma 由 leader 创建/修改**；生命周期按状态机迁移。
 
-**workspace**：管项目仓库、worktree、容器与镜像。一个 agent 一个 worktree；容器端口不冲突；repo 类操作不暴露工具（agent 用原生 git）；容器/镜像 9 个工具，`image_build` / `container_exec` 是 async。
+**nodes**：管执行节点身份/token、能力上报、在线状态、node 连接注册；不做 agent 执行，不管理仓库/代码。Node 离线是 agent 启动与 delivery 的闸门；放置关系由 agents 持有 `node_id`。
+
+**containers**：管镜像、容器、exec；容器端口不冲突。**不含 repo/worktree/代码同步**：AG 不管理代码来源，Node daemon 只管本机 workspace 目录；repo 类操作不暴露工具（agent 用原生 git）。容器/镜像 9 个工具，`image_build` / `container_exec` 是 async。
 
 **knowledge**：管知识库、记忆、上下文注入。boss 记忆有 supersede/evidence；文件写入触发自动 git；注入有 token 预算（curator 负责记忆整理）。
 
@@ -105,7 +108,8 @@ graph LR
   TODOS["todos<br/>待办 / 会议 / 验收"]
   DELIV["delivery<br/>订阅 / 投递 / 通知"]
   AGENTS["agents<br/>agent 生命周期 / 配置"]
-  WS["workspace<br/>仓库 / worktree / 容器"]
+  NODES["nodes<br/>执行节点 / token / 能力 / 状态"]
+  CONT["containers<br/>镜像 / 容器 / exec"]
   KB["knowledge<br/>知识库 / 记忆"]
   WB["whiteboard<br/>需求白板"]
   SYS["system<br/>设置 / token / 检测 / 自动 git"]
@@ -117,15 +121,17 @@ graph LR
   TODOS -->|验收：写记忆| KB
   TODOS -->|通知入队| DELIV
   DELIV -->|投递消息 / 唤醒| AGENTS
+  AGENTS -->|放置：node_id / 启动校验| NODES
+  NODES -->|节点能力 / 在线状态：启动闸门| AGENTS
+  NODES -->|节点离线：投递排队 / 恢复 flush| DELIV
+  AGENTS -->|容器 / 镜像工具| CONT
   AGENTS -->|读写知识库 / 记忆| KB
-  WS -->|worktree 绑定| AGENTS
   WORK -->|需求：白板| WB
   WORK -->|需求：验收 / 会议房间| ROOMS
-  WORK -->|项目：仓库 / worktree| WS
   WORK -->|项目：知识库| KB
   KB -->|文件写入：自动 git| SYS
   WB -->|文件写入：自动 git| SYS
-  SYS -->|runtime 检测 / 设置| AGENTS
+  SYS -->|设置 / 权限默认值| AGENTS
 ```
 
 > 读法：箭头 = **直接关系**（领域事件或数据引用；跨领域用例由 app 编排，事件经 EventBus）；领域之间没有代码依赖。`platform` 是所有领域共用的底座，不在图里。
@@ -145,16 +151,17 @@ graph LR
 | todos → delivery | 待办创建/完成 → 给相关 agent 发 notice 提醒 | 领域事件 → notice 入队 |
 | delivery → agents | flush 批次 → 投递消息/唤醒（steer / followup）；投递前读 agents 状态做闸门 | app 编排 + 订阅 agents 状态事件 |
 | agents → delivery | agent 状态变化（idle / running / stalled）→ 投递闸门（图外补充） | 领域事件 |
+| agents → nodes | agent 创建/启动时校验并写入 `node_id`；启动后不可变 | app 编排 + 数据引用 |
+| nodes → agents | 节点能力（runtime/model）用于创建过滤；在线/离线影响启动 | app 编排 + 领域事件 |
+| nodes → delivery | 节点离线 → 该 Node 的 agent 投递排队；重连 → flush | 领域事件 / app 编排 |
 | agents → knowledge | `kb_context` 检索注入；`memory_capture` 写记忆；curator 整理记忆 | app 编排 / 文件读写 |
-| workspace → agents | worktree 创建与绑定：agent 启动拿到 cwd / 分支（`WorktreeCreated`） | 领域事件 + 启动编排 |
-| agents → workspace | agent 创建/归档 → 申请/清理 worktree（图外补充） | app 编排 |
+| agents → containers | 容器/镜像工具：`image_build` / `container_exec` / 日志与状态 | app 编排（工具调用） |
 | work → whiteboard | 需求创建 → 建需求白板；需求关闭 → 白板只读 | app 编排 + 数据引用（`requirement_id`） |
 | work → rooms | 需求 → 验收房间/会议房间（`room.requirement_id`）；房间关闭回写需求状态 | app 编排 + 数据引用 |
-| work → workspace | 项目创建 → 初始化项目仓库；为项目下 agent 建 worktree | app 编排 |
 | work → knowledge | 项目 → 知识库目录 / 项目 profile 初始化 | app 编排 |
 | knowledge → system | 知识库文件写入 → 自动 git commit | 领域事件（文件写入） |
 | whiteboard → system | 白板文件写入 → 自动 git commit | 领域事件（文件写入） |
-| system → agents | runtime 检测结果（可用/版本）、设置与权限默认值 → agent 启动使用 | 启动编排读取 |
+| system → agents | 设置与权限默认值 → agent 启动使用；runtime 检测已移到 nodes 能力上报 | 启动编排读取 |
 
 ## 4. 分层与模块依赖
 
@@ -165,7 +172,7 @@ graph TD
   subgraph 外层 Inbound/Outbound
     HTTP[hub HTTP/SSE]
     MCP[MCP HTTP endpoint]
-    ADAPTER[runtime adapters]
+    BROKER[NodeBroker / Node WSS]
     WEB[web 静态资源]
   end
   subgraph 应用层
@@ -180,8 +187,9 @@ graph TD
   end
   HTTP --> APP
   MCP --> APP
-  ADAPTER --> APP
+  BROKER --> APP
   WEB --> HTTP
+  BROKER -. WSS .-> NODERT[ag-node: runtime adapters / session / workspace]
   APP --> DOMAIN
   APP --> PLATFORM
   DOMAIN --> PLATFORM
@@ -194,7 +202,8 @@ graph TD
 允许：
 - `cmd → hub/app/platform/infra`（仅装配）；
 - `hub/http → app`（入站适配）；
-- `runtime adapters → app`（事件与工具调用经 app）；
+- `hub/nodews → app`（Node 连接/事件交给 app）；
+- Node 侧 runtime adapters/session 在 ag-node 进程内，不属于 hub 进程；
 - `app → domain contexts`、`app → platform`；
 - `domain → platform`（仅端口/工具类型，不碰实现）；
 - `infra → domain/platform`（实现端口）。
@@ -210,7 +219,9 @@ graph TD
 | 端口 | 所属 | 说明 | 实现位置 |
 |---|---|---|---|
 | `*Repository` | 各领域 | 领域数据持久化 | `internal/infra/sqlite` |
-| `RuntimePort` | agents | spawn/resume/send/steer/cancel/events | **Node 侧** `internal/runtime`（D8 后从 Hub 移出） |
+| `NodeRepository` | nodes | Node 身份/token/能力/状态持久化 | `internal/infra/sqlite`（v5 已实现） |
+| `NodeBroker` | nodes/app | 按 nodeId 路由 WSS 指令/事件 | `internal/app/nodeconn.go`（连接层已实现；业务接口 M6.3） |
+| `RuntimePort` | agents | spawn/resume/send/steer/cancel/events | **Node 侧** `internal/runtime`（D8 后从 Hub 移出；当前仍在 Hub） |
 | `RuntimeDetector` | agents/system | 检测 4 种 runtime 安装/版本 | **Node 侧**（D8；Hub 通过 Node 能力上报） |
 | `EventBus` | platform | 领域事件发布/订阅（进程内 + 持久化 outbox 可选） | `internal/platform/bus` |
 | `ToolExecutor` | system/app | 平台工具的统一执行入口（4 runtime 均经 MCP 调用） | `internal/app/tools` |
@@ -221,51 +232,65 @@ graph TD
 
 ## 5. 进程模型与生命周期
 
-### 5.1 进程树
+### 5.1 进程树（D8 目标态）
 
 ```mermaid
 graph TD
-  HUB["agent-groups hub 进程<br/>HTTP/SSE + app + domain + store + obs<br/>runtime manager + 每 agent driver goroutine"]
-  DSH["agent 进程：dsh --profile（每 agent 一个）<br/>Host + Node 插件（仅控制面）"]
-  RT1["agent 进程：codex app-server"]
-  RT2["agent 进程：claude -p --input-format stream-json"]
-  RT3["agent 进程：pi --mode rpc"]
-  MCP["hub 内置 MCP HTTP endpoint<br/>/mcp（平台工具，按 agent token 鉴权）"]
+  BOSS["boss 浏览器"] -- HTTPS/SSE --> HUB
+  HUB["hub 进程<br/>HTTP/SSE + app + domain + store + obs<br/>NodeRegistry + NodeBroker"]
+  DB[("hub.db<br/>SQLite")]
+  FILES["知识库/白板/config.toml"]
+  MCP["Hub 内置 MCP HTTP endpoint<br/>/mcp（agent token）"]
 
-  HUB -- unix socket JSONL --> DSH
-  HUB -- 原生协议（hub 内 driver 直接驱动）--> RT1
-  HUB -- 原生协议 --> RT2
-  HUB -- 原生协议 --> RT3
-  HUB -. 内置 .-> MCP
-  DSH -- 配置 MCP URL --> MCP
-  RT1 -- MCP URL --> MCP
-  RT2 -- MCP URL --> MCP
-  RT3 -- MCP URL --> MCP
+  N1["ag-node 进程（Mac）<br/>runtime manager + adapters<br/>session / DSH_HOME / workspace"]
+  N2["ag-node 进程（Linux）<br/>runtime manager + adapters<br/>session / DSH_HOME / workspace"]
+
+  DSH["agent 进程：dsh --profile"]
+  R1["agent 进程：codex app-server"]
+  R2["agent 进程：claude -p --input-format stream-json"]
+  R3["agent 进程：pi --mode rpc"]
+
+  HUB --- DB
+  HUB --- FILES
+  HUB <-->|WSS 出站| N1
+  HUB <-->|WSS 出站| N2
+  N1 --> DSH
+  N1 --> R1
+  N2 --> R2
+  N2 --> R3
+  DSH -- MCP URL --> MCP
+  R1 -- MCP URL --> MCP
+  R2 -- MCP URL --> MCP
+  R3 -- MCP URL --> MCP
+  MCP --- HUB
 ```
 
-- **DSH 路径**（ADR-0003 定）：hub 直接与 dsh（agent 进程）内的 Node 插件走 unix socket JSONL；没有 adapter 进程。**插件只做控制面**（投递/steer/事件/session），工具面与其它 runtime 一样走平台 MCP。
-- **其他 3 种 runtime**：hub 内 driver goroutine（库代码）直接 spawn 并驱动外部 agent 进程（codex app-server / claude / pi），用各自原生协议；manager ↔ driver 走进程内统一帧（D2 §1.2）。
-- **MCP 工具面（4 runtime 统一）**：hub 内置 **MCP HTTP endpoint `/mcp`**（streamable HTTP），按每 agent token 鉴权；各 runtime 通过 URL 挂载（Codex `mcp_servers` url / Claude `--transport http` + headers / Pi `--url` + bearer token / DSH profile patch MCP client）。**不再有每 agent 一个 MCP 子进程**。DSH 的 HTTP MCP 支持在 Stage 4 验证；若其版本不支持 HTTP，加一个仅 DSH 用的 stdio→HTTP bridge。
-- 同一二进制只有 `hub` 子命令（另有 `version` 等辅助），发布仍是单文件；每个 agent 只有 1 个外部 agent 进程。
+- **Hub**：唯一控制面；组合 AgentSpec、持久化 delivery、Node 注册/心跳/能力、Broker 路由；不执行 agent。
+- **ag-node**：执行面；管理本机 runtime 进程/session/skills/凭据/workspace，通过出站 WSS 接收指令、回传事件。
+- **单机**：Hub 默认自动拉起同机 ag-node 子进程（同一二进制）；仍是 hub+node 两进程。
+- **MCP 工具面**：所有 runtime 统一走 Hub `/mcp`（agent token）；Node 不提供 agent 间直连。
+- **当前 as-built（M6.1/M6.2）**：Hub 仍保留 runtime.Manager；WSS 只完成 hello/heartbeat/Broker 连接层。M6.3 把 runtime manager 迁到 Node 后，本图才完全成立。
 
 ### 5.2 生命周期
 
 | 对象 | 状态 | 说明 |
 |---|---|---|
 | hub | init → serving → shutting down | 启动加数据目录锁；端口/socket 冲突给可操作错误；SIGTERM 优雅退出 |
-| agent | created → starting → idle / running / stalled / stopped / error / archived | 由 agents 领域状态机约束 |
+| node | registering → online / recently_lost / offline / revoked | Hub 按 last_seen/heartbeat 投影；撤销后不可重连 |
+| agent | created → starting → idle / running / stalled / stopped / error / archived | 由 agents 领域状态机约束；进程状态另有 processState/sessionState 投影 |
 | agent 进程（codex/claude/pi） | spawning → ready → busy → exited/crashed | driver 在 hub 内；agent 进程崩溃由 manager 退避重启 + resume；超过阈值标 error |
 | DSH Host | spawning → ready → running → stopped/crashed | 启动等 `ready` 握手；插件断开按重连策略 |
 | MCP endpoint | — | hub 内置 HTTP；随 hub 生命周期；无独立进程 |
 
 孤儿回收：
-- hub 启动时扫描数据目录下 pid/socket 文件，清理已死的 agent 进程（dsh/codex/claude/pi）与残留 socket；
-- hub 退出时按"先停 agent 运行时，再关 HTTP/DB"的顺序有序停止；
-- 崩溃恢复：hub 重启后从 SQLite 恢复 room/message/cursor/agent session，agent 按 sessionId resume（DSH/Codex/Pi/Claude 各自 resume 语义）。
+- **当前** hub 启动时扫描数据目录下 pid/socket 文件，清理已死的 agent 进程与残留 socket；
+- **目标** Node 负责本机 agent 进程/session 的孤儿回收；Hub 只在 Node 重连时按 hello 快照 reconcile；
+- hub 退出时先关 WSS/HTTP，再关 DB；本机自动 node 子进程随 Hub context 退出；
+- 崩溃恢复：Hub 重启后从 SQLite 恢复 room/message/cursor/agent session 指针；Node 重连后按 `lastAppliedSeq`/session 状态恢复。
 
 ## 6. 关键数据流
 
-### 6.1 一条 agent 回合（boss 消息 → runtime → 回复）
+### 6.1 一条 agent 回合（boss 消息 → Node → runtime → 回复）
 
 ```mermaid
 sequenceDiagram
@@ -274,24 +299,53 @@ sequenceDiagram
   participant APP as app
   participant R as rooms
   participant D as delivery
-  participant RT as runtime adapter/DSH 插件
-  participant M as hub MCP endpoint
+  participant BR as NodeBroker
+  participant N as ag-node
+  participant RT as node runtime
+  participant M as Hub MCP endpoint
   B->>H: POST /api/rooms/{id}/messages
   H->>APP: SendMessage use case
   APP->>R: 校验成员/闸门/分配 seq
   R-->>APP: MessagePosted 事件
   APP->>D: 入队（按通知对象/窗口）
   D-->>APP: flushDue 批次
-  APP->>RT: send(steer|followup)
+  APP->>BR: Send(agentId, delivery)
+  BR->>N: WSS hub.agent.deliver（必要时先 start/resume）
+  N->>RT: send(steer|followup)
   RT->>M: 工具调用（room_read/room_say/…）
   M->>APP: ToolExecutor
   APP-->>M: tool result
-  RT-->>APP: turn 事件（start/text/end）
+  RT-->>N: turn 事件（start/text/end）
+  N-->>BR: node.agent.event / delivery.ack
+  BR-->>APP: event/ack
   APP->>R: 落消息/更新状态
   APP-->>H: SSE 推送
 ```
 
-### 6.2 审批 / 知会（直聊里的卡片消息）
+- delivery 持久化在 Hub；Node 离线时队列保留；
+- Node 先确保 agent 进程存在（sleeping 则 resume session），再投递；
+- ack 到达后 Hub 推进 cursor；超时/断线按 delivery seq 重放。
+
+### 6.2 Node 连接（join → WSS → 心跳）
+
+```mermaid
+sequenceDiagram
+  participant B as boss
+  participant H as Hub
+  participant N as ag-node
+  B->>H: POST /nodes/join-token
+  B->>N: 在目标机器执行 ag node join
+  N->>H: POST /nodes/join（一次性 token）→ 长期 node token
+  N->>H: WSS /nodes/ws（node token）
+  N->>H: node.hello（版本/平台/能力/agents）
+  H-->>N: node.welcome
+  loop 每 15s
+    N->>H: node.heartbeat
+  end
+  Note over N,H: 断线后 Node 重连；Hub 按 hello 快照 reconcile
+```
+
+### 6.3 审批 / 知会（直聊里的卡片消息）
 
 ```mermaid
 sequenceDiagram
@@ -310,7 +364,7 @@ sequenceDiagram
   APP-->>RT: 下一回合投递（含裁决结果）
 ```
 
-### 6.3 工具调用（4 runtime 统一走共享 HTTP MCP）
+### 6.4 工具调用（4 runtime 统一走共享 HTTP MCP）
 
 - hub 内置 **MCP HTTP endpoint `/mcp`**（streamable HTTP，按每 agent token 鉴权），是所有 runtime 共用的工具面。
 - 链路：runtime → HTTP MCP 工具 → hub `ToolExecutor` → 结果回 MCP → runtime；无每 agent MCP 进程。
@@ -319,14 +373,14 @@ sequenceDiagram
 - 审批/知会/裁决都是房间消息卡（agent 用 `room_say`，boss 用 `decision` 消息）；没有独立 approval 工具族，也不在 adapter 契约内（D3 §2.4）。
 - 唯一工具实现：`ToolExecutor`；工具 schema 只维护一份。
 
-### 6.4 自动 git（ADR-0010）
+### 6.5 自动 git（ADR-0010）
 
 - 触发：配置保存、文件写入、需求/验收事件、引导完成、每日快照 → `GitCommitter`；
 - 防抖 5–10s、同分钟合并；ignore 规则；失败只记日志不阻塞；
 - **SQLite 不进 git**（`*.db` / `*.db-wal` / `*.db-shm` ignore）；git 只版本化文件型数据（知识库/白板/配置/项目文件）；
 - 恢复 = 用户自行 `git checkout`（只恢复文件型数据，DB 不在版本内）。
 
-### 6.5 trace 传播
+### 6.6 trace 传播
 
 | 边界 | 传播方式 |
 |---|---|
@@ -397,9 +451,9 @@ sequenceDiagram
 ## 10. 评审 checklist
 
 - [ ] 仓库布局（当前根目录）是否 OK；
-- [ ] 9 个业务领域的职责/边界是否合理，是否有遗漏（如通知、审计、i18n、PWA 设置等是否需要独立领域）；
+- [ ] 10 个业务领域的职责/边界是否合理，是否有遗漏（如通知、审计、i18n、PWA 设置等是否需要独立领域）；
 - [ ] 依赖规则（零跨领域、app 编排、事件解耦）是否接受；
-- [ ] 两类进程（hub + agent；codex/claude/pi 由 hub 内 driver 直接驱动）是否接受；
+- [ ] 进程模型（目标 hub + ag-node + agent；单机默认自动拉起本机 node）是否接受；
 - [ ] 版本/兼容策略是否接受；
 - [ ] 工具面收敛（无通用 job/artifact/approval/bash 工具；工具分 sync/async，async 仅 image_build/container_exec；审批/知会=消息卡；`room_say` 批量）是否接受；
 - [ ] 第 9 节未决点逐条给结论。

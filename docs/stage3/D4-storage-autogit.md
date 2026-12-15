@@ -564,11 +564,40 @@ cache/
 - `GET /meta.promptDefaults` 暴露内置文案供设置页编辑。
 
 
-## 8. D8 增量：Node / placement / delivery seq（2026-12-14，**schema v5 已实现 nodes/node_join_tokens/agents.node_id；delivery seq 待实现**）
+## 8. D8 增量：Node / placement / delivery seq（2026-12-15）
 
-- 新表 `nodes(id,name,token_hash,version,platform,arch,capabilities,last_seen_at,created_at,revoked_at)`；
-- `agents.node_id TEXT NOT NULL`；不做旧表回填（Stage4 未发布）；
-- `deliveries` 增加/使用 per-agent `seq`、`status`（pending/dispatched/applied/failed）、`attempts/lastError`；
-- Node 本地持久化 `lastAppliedSeq` + runtime session id；Hub 的 `agents.session_id` 只是投影/恢复指针；
+### 8.1 schema v5 已实现
+
+```sql
+CREATE TABLE nodes (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  version TEXT NOT NULL DEFAULT '',
+  platform TEXT NOT NULL DEFAULT '',
+  arch TEXT NOT NULL DEFAULT '',
+  capabilities TEXT NOT NULL DEFAULT '{}',
+  last_seen_at TEXT,
+  created_at TEXT NOT NULL,
+  revoked_at TEXT
+);
+CREATE TABLE node_join_tokens (
+  token_hash TEXT PRIMARY KEY,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  used_at TEXT
+);
+ALTER TABLE agents ADD COLUMN node_id TEXT;  -- 当前 nullable；M6.3 对新 agent 必填
+```
+
+- `node_id` 暂不做旧行回填；Stage4 未发布；
+- `node token` 只存 hash；join token 一次性/短过期；
 - 不新增 repo/worktree/project_node_binding/run 表；
 - 不兼容旧 workspace.Manager/repo 字段。
+
+### 8.2 目标（M6.3–M6.5）
+
+- `agents.node_id` 新 agent 必填，PATCH 仅启动前允许；
+- `deliveries` 增加 per-agent `seq`、`status`（pending/dispatched/applied/failed）、`attempts/lastError`；
+- Node 本地持久化 `lastAppliedSeq` + runtime session id；Hub `agents.session_id` 只是投影/恢复指针；
+- Node 重启后按 `lastAppliedSeq` replay，不依赖 Hub transcript。

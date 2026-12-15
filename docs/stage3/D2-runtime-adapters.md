@@ -1,6 +1,6 @@
 # D2 Runtime 层与 4 个 Adapter 技术方案
 
-- 版本：v0.3（已确认；含 2026-12-09 boss review 进程边界修订）
+- 版本：v1.1（D8 目标；v0.3 为 as-built 修订）
 - 日期：2026-12-07
 - 输入：D1 工程架构总览；ADR-0002/0003；Stage 2 S2 spike 证据（`docs/stage2/spikes/S2-adapter-matrix.md` 等）
 - 范围：RuntimePort、进程边界、统一 driver 帧协议、manager、4 个 runtime 的具体设计、能力/降级、错误/恢复、配置、观测
@@ -11,7 +11,7 @@
 
 ## 1. 总体设计
 
-### 1.1 分层（只有 hub 进程 + agent 进程两类外部进程）
+### 1.1 分层（as-built v0.3；D8 目标见 §1.1.2）
 
 ```
 agents 上下文（领域）
@@ -28,7 +28,33 @@ agents 上下文（领域）
 - **RuntimePort**：领域只关心 `spawn/resume/send(steer|followup)/cancel/stop/events`，不关心 runtime 细节。
 - **driver**：hub 内的库代码（`internal/runtime/adapters/{codex,claude,pi}`），把统一命令翻译成原生协议、把原生事件翻译成统一事件；每个 agent 一个 driver goroutine，阻塞 I/O 不阻塞 hub 其他部分。
 - **MCP 工具面**：4 种 runtime 统一挂 hub 内置的 **共享 HTTP MCP endpoint**（D1 已确认），DSH 插件不再注册平台工具。
-- 单二进制：**只有 `hub` 子命令**（另有 `version` 等辅助命令）；不再有 `adapter` 子命令，`cmd/agent-groups` 的 adapter 分支随实现删除。
+- 单二进制：**`hub` / `node join` / `node run` / `version`**；不再有 `adapter` 子命令。Hub 与 Node 共用仓库/二进制，Node 承载 runtime manager。
+
+### 1.1.2 D8 目标：Hub + Node + Agent
+
+D8 后 runtime manager/driver/DSH 控制面全部在 **ag-node** 进程内，Hub 不再 spawn runtime：
+
+```mermaid
+graph TD
+  HUB["Hub 进程<br/>app/domain/store/Broker"]
+  NODE["ag-node 进程<br/>runtime manager + supervisors"]
+  D1["driver: DSH 控制面"]
+  D2["driver: codex/claude/pi（库 + goroutine）"]
+  A1["agent 进程：dsh Host"]
+  A2["agent 进程：codex/claude/pi"]
+  MCP["Hub MCP /mcp"]
+  HUB <-->|WSS| NODE
+  NODE --> D1 --> A1
+  NODE --> D2 --> A2
+  A1 -- MCP URL --> MCP
+  A2 -- MCP URL --> MCP
+```
+
+- `RuntimePort` 实现位置从 `internal/runtime`（Hub）迁到 ag-node；
+- AgentSpec 由 Hub 组合，经 `hub.agent.start` 下发；
+- Node 物化 DSH_HOME/CLI 凭据/skills/prompt/workspace，管理 session 和 idle 休眠；
+- Hub 只保存 `session_id` 投影，不保存 runtime transcript；
+- 当前 as-built：M6.1/M6.2 只完成 Node 注册 + WSS/Broker 连接层，runtime manager 仍在 Hub，M6.3 迁移。
 
 ### 1.1.1 进程边界选型（v0.3 新增，原 v0.2 披露缺口）
 
@@ -36,7 +62,7 @@ agents 上下文（领域）
 
 - 本地单用户产品；agent 规模通常为个位数（1 leader + 几个 niuma）；
 - 每个 runtime 本体天然是外部进程：dsh Host（Node）、codex app-server、claude、pi —— 平台必须 spawn 并管理它们；
-- 进程要求：**只有 hub 进程 + agent 进程两类**，不接受每 agent 额外多一个平台侧进程；
+- 进程要求（D8 目标）：**hub + ag-node + agent**；不接受每 agent 额外多一个平台侧进程；
 - 必须磨平 4 家协议差异（统一 send/steer/cancel/resume/event），且可测试、可替换。
 
 **候选方案**
@@ -433,7 +459,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 | 来源 | D2 落点 |
 |---|---|
 | ADR-0002 4 runtime/契约/能力 | §1.2 契约、§1.3 能力矩阵、§3 各 adapter |
-| ADR-0003 传输 + 进程边界 | §1.1 两类进程、§1.1.1 进程边界选型、§1.2 帧契约、§3.1 DSH 直连、§3.2–3.4 hub 内 driver |
+| ADR-0003 传输 + 进程边界 | §1.1 as-built 两类进程、§1.1.1 进程边界选型、§1.1.2 D8 目标、§1.2 帧契约、§3 各 adapter |
 | ADR-0008 token-only | §4 配置、§6 socket/MCP token、权限模式 |
 | D1 §5 进程模型 | §1.1、§3 进程与目录 |
 | D1 §9 工具面统一 MCP | §3 各 adapter 的 MCP 挂载方式 |

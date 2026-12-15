@@ -222,12 +222,14 @@ Stage 4 是**内部开发、不发布**：没有外部用户、不需要发版�
 - 无前端单测（沿用 D6 §7.7），UI 由 E2E 覆盖；`pnpm typecheck`/`build` 在 `make check`/`make e2e` 中执行。
 
 
-## 14. D8 增量：分布式 flow 测试（2026-12-14，待实现）
+## 14. D8 增量：分布式 flow 测试（2026-12-15）
 
 D8 新增第三类测试：**分布式 flow 测试（headless，多进程/多机器）**，因为浏览器 E2E 无法覆盖 Node 重启、ack 丢失、WSS 重连、session resume。
 
 - 不把分布式 UI E2E 当门禁；UI 仍沿用现有 Playwright 回归；
 - 分布式 flow 跑 Hub + Node 两进程，默认 fake runtime，真实 runtime 作为 nightly/手工 smoke；
+- 当前已有：Node API 单测/集成、`TestNodeWebSocketHelloAndHeartbeat`、E2E N1；`make e2e` 22/22；
+- 待补：headless flow harness（start/deliver/stop、sleep/resume、restart replay）；
 - 远程 Linux Node 通过 `ssh cloud`（43.153.79.19），使用临时目录/端口，不碰现有 Multica；
 - 覆盖：Node join/心跳/能力/撤销、放置/default/locked、start/deliver/stop、idle sleep/resume、Node 重启 backlog/ack 丢失、Hub 重启、离线排队、Hub-only 协作、代码边界；
 - 详细矩阵与命令：[D8](D8-hub-node-execution.md)、[Stage4 M6](../stage4/M6-distributed-execution.md)。
