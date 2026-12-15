@@ -51,48 +51,49 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 
 ### A. 在场 / 房间 / 订阅 / site
 
-**已明确：**
+**已明确（2026-12-15 更新）：**
 
 - 直聊固定三人：boss + leader + secretary；
+- **不引入独立 site 容器/多 room site**；`site` 就是 **当前 room**；
+- `room_enter` 选择/切换 `currentRoomId`；当前 room id 就是 site；
+- **一个 agent 同一时间只有一个 currentRoomId，不会同时在多个 room**；
 - 实时订阅只在 boss 当前所在房间生效；
 - boss 在哪，secretary 在哪；
-- 被 boss 派去找 leader 时，secretary 进入“离开”状态，直到下一次被 boss @；
-- 需要“secretary 现在在哪”面板；
-- 目前不是“每个 agent 一定在一个 room”：agent 多 room membership，`room_enter` 只是默认房间；
-- 因此考虑引入 **site** 作为所有角色的 presence/location 概念。
+- 被 boss 派去找 leader 时，secretary 进入“离开”状态（currentRoom = 目标 leader 的直聊），直到下一次被 boss @；
+- 需要“secretary 现在在哪”（当前 room）面板。
 
 **待定：**
 
-1. **site 的粒度是什么？**
-   - 一个 leader 一个 site（暂倾向）；
-   - 一个项目一个 site；
-   - 一个 room 一个 site；
-   - 其他。
-2. **一个 site 是否包含多个 room？**
-   - 例如 leader site 包含直聊/团队/会议/验收；
-   - 如果包含多 room，实时订阅是“site 内所有 room”还是“boss 当前看的 room”？
-3. **一个 agent 同一时间是否只有一个 currentSite？**
-   - 倾向是；`homeSiteId` + `currentSiteId` + `since`；
-   - 离开 site 后该 site 消息是否不再实时投递，回来再补读？
-4. **Boss 的 currentSite 怎么由前端驱动？**
-   - 路由进入 leader/room/page 时上报？
-   - 多标签页以最后一个活跃标签为准，还是并集？
-   - 不在任何 room 时，boss 在 `boss office` 还是 `no site`？
-5. **meeting site 要不要做？**
-   - 多 leader 同会时参会者临时移动到 meeting site？
-   - 会议结束回 home site？
-6. **niuma 的 site 放哪？**
-   - 跟 leader 同一 site，还是有独立 work site？
-7. **project 页面算不算 site？**
-   - project 是逻辑对象，不是 room；boss 看项目页时 secretary 跟到哪？
-8. **位置面板范围**：
-   - 只显示 secretary，还是所有 agent 的 currentSite？
-   - 在哪个入口展示（全局 header / 设置 / 侧栏）？
-9. **资源/权限是否受 site 影响？**
-   - site 只影响 presence + delivery，还是也影响 workspace/tool 权限？
-10. **跨 site 的 @ / 显式指令**
-    - boss 在 A site @ secretary（当前在 B site away）时，是否立即召回？
-    - secretary 被派去找 leader 后，它是否持续收该 leader site 的消息直到被召回？
+1. **site 是否也影响 delivery？**
+   - 推荐：是。当前 room 之外的消息不实时投递，等在 room 内/切回来再补读；
+   - 还是 site 只是 UI presence，delivery 仍按所有 room membership？
+2. **room 切换后的消息语义**
+   - 离开 A room 去 B：A 的未读/新消息排队，回 A 后补读？
+   - 当前 room 只收当前 room 的实时投递吗？
+3. **各角色的默认 currentRoom**
+   - leader：默认直聊房间？还是离开后停在最后一个 room？
+   - niuma：默认 team/work room？
+   - secretary：默认跟随 boss 的 currentRoom；boss 不在任何 room 时它在哪里？
+   - boss：当前查看的 room；不在 room 时是否 `no room` / boss office？
+4. **room_enter 的新语义**
+   - 是否变成“移动 site/current room”的唯一操作？
+   - agent 可以自己 `room_enter` 切换吗？secretary 由 boss 前端/presence 驱动？
+   - 原 `activeRoomId` 只是工具默认房间；现在要成为真实 current room 吗？
+5. **meeting room**
+   - 多 leader 同会就是多成员在同一个 meeting room；
+   - 参会者 currentRoom = meeting room；会后回各自默认 room？
+6. **跨 room 的 @ / 派出去**
+   - boss 在 A room @ secretary（当前在 B room away）→ 是否立即召回 A room？
+   - secretary 被派去找 leader 后，是否一直留在目标直聊 room，直到被 @？
+7. **位置面板**
+   - 只显示 secretary 还是所有 agent 的 currentRoom？
+   - 在哪个入口展示？
+8. **site 与权限**
+   - 只影响 presence/delivery，还是也影响 workspace/tool 权限？
+9. **多标签页**
+   - boss 当前 room 以最后活跃标签为准，还是并集？
+10. **project 页面**
+    - project 不是 room；boss 看项目页时 secretary 的 currentRoom 是什么？是否留在最后 room / no room？
 
 ### B. 权限边界
 
@@ -166,6 +167,7 @@ BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个
 ## 5. 讨论记录
 
 - 2026-12-15：CR-003 建档；A 部分明确“三人直聊”“跟随 boss 实时订阅”“外部派出→离开直到被 @”“需要 position panel”；提出 site 概念；B–G 待逐个讨论。
+- 2026-12-15：A 更新——**site 不做独立容器，site = 当前 room；`room_enter` 切换 currentRoomId；一个 agent 同一时间只有一个 current room**。待定：current room 是否决定 delivery、各角色默认 room、boss 不在 room 时的位置、meeting 切换、位置面板范围。
 
 ## 6. 不要做
 
