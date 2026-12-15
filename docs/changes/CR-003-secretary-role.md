@@ -1,0 +1,175 @@
+# CR-003：SECRETARY（全局秘书 / Boss Chief of Staff）
+
+- 日期：2026-12-15
+- 状态：**讨论中，未批准；不实现、不改 Stage 合同**
+- 关联：[Stage1 17 agent 配置](../stage1/17-agent-configuration.md)、[D1 领域模型](../stage3/D1-architecture-overview.md)、[D3 工具/API](../stage3/D3-tools-api-contracts.md)、[会议实现](../../internal/app/meetings.go)
+
+## 1. 产品意图
+
+BOSS 的 leader 数量增长后，无法逐个查看所有 leader、记住每个 leader 做到哪；需要在 BOSS 与所有 leader 之间增加一个全局唯一的 **SECRETARY**：
+
+- 代替 BOSS 对接 leader；
+- 把 BOSS 的指令起草为给 leader 的可执行 prompt；
+- 规范 leader 向上汇报；
+- 与 BOSS 一同参会、做纪要、控场、主持结论；
+- 帮 BOSS 汇总项目/leader 状态、召集会议、下发任务；
+- 代替现在“一次性会议总结 LLM 调用”。
+
+一句话：
+
+> **SECRETARY = BOSS 的幕僚长：替 BOSS 管 leader 的沟通、节奏、记录和汇报。**
+
+## 2. 已明确 / 倾向的方向
+
+| # | 结论 | 状态 |
+|---|---|---|
+| 1 | SECRETARY 全局唯一 | 明确 |
+| 2 | 只对接 leader；不直接指挥 niuma | 明确 |
+| 3 | 每个 boss↔leader 直聊固定成员：boss + leader + secretary | 明确 |
+| 4 | 它一般不出声；boss `@secretary` 或 boss 从全局入口明确下令时才发言 | 明确 |
+| 5 | 它跟着 boss：boss 进入某房间，secretary 才实时订阅该房间；不是永久后台读所有房间 | 明确 |
+| 6 | 从外面派它去找 leader 后，它处于“离开”状态，直到下一次被 boss @ | 明确 |
+| 7 | 需要一个面板查看 secretary 现在在哪 | 明确 |
+| 8 | 权限等同 boss（delegated），但具体边界待定 | 方向 |
+| 9 | 可能要引入 site 概念，统一所有角色的“当前在哪” | 讨论中 |
+| 10 | 待讨论完成后另开实现；目前不改角色/房间/会议代码 | 明确 |
+
+## 3. 当前产品/代码缺口（as-built）
+
+- 角色只有 boss / leader / niuma，没有 secretary；
+- 直聊房间只有 boss + leader；
+- agent 可同时是多个 room 的成员；`room_enter` 的 `activeRoomId` 只是 `room_read/room_say` 默认房间，不是真正“位置”；
+- delivery 按 room membership + cursor，没有“当前 site / 实时订阅范围”；
+- 没有 boss presence 上报；
+- 会议是单 leader 会议；`meeting_request` / `meeting_close` 由 leader 发起/结束；
+- 当前代码里没有找到“一次性会议总结 LLM 调用”（只有 meeting_request/close、会议房间/待办）；需要确认用户所指位置；
+- 原型里的 Cmd+K 是全局搜索；实际 Web 未绑定快捷键。
+
+## 4. 讨论清单 A–G（防止遗漏）
+
+> 目前只讨论到 A；B–G 保留完整问题，逐个讨论。**未确认前不实现。**
+
+### A. 在场 / 房间 / 订阅 / site
+
+**已明确：**
+
+- 直聊固定三人：boss + leader + secretary；
+- 实时订阅只在 boss 当前所在房间生效；
+- boss 在哪，secretary 在哪；
+- 被 boss 派去找 leader 时，secretary 进入“离开”状态，直到下一次被 boss @；
+- 需要“secretary 现在在哪”面板；
+- 目前不是“每个 agent 一定在一个 room”：agent 多 room membership，`room_enter` 只是默认房间；
+- 因此考虑引入 **site** 作为所有角色的 presence/location 概念。
+
+**待定：**
+
+1. **site 的粒度是什么？**
+   - 一个 leader 一个 site（暂倾向）；
+   - 一个项目一个 site；
+   - 一个 room 一个 site；
+   - 其他。
+2. **一个 site 是否包含多个 room？**
+   - 例如 leader site 包含直聊/团队/会议/验收；
+   - 如果包含多 room，实时订阅是“site 内所有 room”还是“boss 当前看的 room”？
+3. **一个 agent 同一时间是否只有一个 currentSite？**
+   - 倾向是；`homeSiteId` + `currentSiteId` + `since`；
+   - 离开 site 后该 site 消息是否不再实时投递，回来再补读？
+4. **Boss 的 currentSite 怎么由前端驱动？**
+   - 路由进入 leader/room/page 时上报？
+   - 多标签页以最后一个活跃标签为准，还是并集？
+   - 不在任何 room 时，boss 在 `boss office` 还是 `no site`？
+5. **meeting site 要不要做？**
+   - 多 leader 同会时参会者临时移动到 meeting site？
+   - 会议结束回 home site？
+6. **niuma 的 site 放哪？**
+   - 跟 leader 同一 site，还是有独立 work site？
+7. **project 页面算不算 site？**
+   - project 是逻辑对象，不是 room；boss 看项目页时 secretary 跟到哪？
+8. **位置面板范围**：
+   - 只显示 secretary，还是所有 agent 的 currentSite？
+   - 在哪个入口展示（全局 header / 设置 / 侧栏）？
+9. **资源/权限是否受 site 影响？**
+   - site 只影响 presence + delivery，还是也影响 workspace/tool 权限？
+10. **跨 site 的 @ / 显式指令**
+    - boss 在 A site @ secretary（当前在 B site away）时，是否立即召回？
+    - secretary 被派去找 leader 后，它是否持续收该 leader site 的消息直到被召回？
+
+### B. 权限边界
+
+- “权限等同 boss”具体包含哪些：查所有 leader/项目/知识库、读所有 boss 可见房间、创建项目、创建/启动/停止/删除 leader、审批/验收裁决、发消息、开会/关会、写知识库/白板？
+- 破坏性操作（删除 leader、关闭验收、否决审批）直接执行还是 boss 确认？
+- 明确禁止：token 轮换、系统设置、节点撤销、数据重置、改平台 prompt？
+- 审计 actor=secretary，delegatedBy=boss？
+- 是否允许 secretary 修改 leader 的 system prompt/config？还是只发消息/任务？
+
+### C. 给 leader 起草 prompt / 汇报规范
+
+- “起草 prompt”是一次性任务指令，还是修改 leader 的专属 prompt/system prompt？
+- secretary 直接发给 leader，还是先给 boss 看/批准？
+- “规范约束 leader 向上汇报”是：
+  - 只写进 leader role prompt / hard rules；
+  - 还是 secretary 截获、改写、聚合 leader 汇报后再给 boss；
+  - 还是只做追问/纠正？
+- boss 仍在直聊房间里时，原始 leader 消息 boss 仍然能看到；secretary 的上报规范作用边界是什么？
+- secretary 是否要求 leader 按固定结构汇报（结论/进展/阻塞/需 boss 决策）？
+
+### D. 会议 / 纪要 / 一次性总结
+
+- 是否支持多 leader 同会（“给项目下所有 leader 拉一个会”）？
+- 谁可以关闭会议：只有 secretary / boss，还是 leader 仍保留 `meeting_close`？
+- “我让他结束他再结束”：secretary 是否必须等 boss 明确说结束？
+- 结束前必须输出：会议结论、未确定事项、决策、owner、下一步？
+- 会议纪要落到哪里：会议 room、知识库、白板、任务/需求？由谁确认？
+- secretary 是否参加所有会议，还是只有它组织/boss 在的会议？
+- 替换“一次性会议总结 LLM 调用”：当前代码未找到该调用，需确认位置/旧实现。
+- 会议进行中 secretary 是控场者：如何打断/点名/收束？是否需要显式 `meeting_*` 工具权限？
+
+### E. 全局入口 / UI
+
+- 全局输入框（例如 Cmd+K）：
+  - 是打开 boss↔secretary 的固定 room，还是独立浮层？
+  - 历史是否保存为房间消息？
+  - 是否支持“当前 leader/项目”上下文？
+- Cmd+K 与全局搜索冲突：搜索移到哪里（`/`、`Cmd+P` 等）？
+- 是否有常驻入口/未读（导航中的 Secretary）？
+- Secretary 的房间消息、位置 panel、未决问题清单如何展示？
+- 是否显示 “secretary 在场 / 跟随 / 离开” 状态？
+
+### F. 记忆 / 未决问题清单
+
+- 如何追踪 A–G 这类“未决问题”：
+  - 自动提取 boss 消息里的问题；
+  - 关联 leader 回答；
+  - 状态：open / partial / answered / deferred / dropped；
+  - 持久化在 Hub 还是 secretary session；
+  - UI 是否只显示“未决 5”摘要；
+  - 是否允许 boss 手动改状态/标记；
+  - leader 是否能看到这份清单（倾向只 boss+secretary）。
+- secretary 如何知道每个 leader 做到哪：
+  - 自动维护 leader dossier（当前目标/进展/阻塞/最近汇报）；
+  - 还是只按需读；
+  - 何时更新、token 成本如何控制？
+- 状态存哪里：knowledge/memory / 新 secretary ledger 表 / 文件？
+- 是否允许 secretary 自动写知识库/白板/需求状态？哪些要 boss 确认？
+
+### G. 生命周期 / 范围
+
+- secretary 何时创建：setup 自动创建 / 内置 / boss 手动创建？
+- 它选什么 runtime/model/prompt？能否更换 runtime？
+- 全局唯一：能 stop、替换、重置 session 吗？
+- 它在 Agents 列表/设置里显示吗？
+- 是否有自己的待办/审批/收件箱？
+- 属于 v1 还是 v1 后的 iteration？
+- 若现在做，会影响：角色模型、prompt 分层、房间成员、delivery/presence、会议模型、工具权限、UI、审计；
+- 需要新 CR 实施阶段与验收矩阵。
+
+## 5. 讨论记录
+
+- 2026-12-15：CR-003 建档；A 部分明确“三人直聊”“跟随 boss 实时订阅”“外部派出→离开直到被 @”“需要 position panel”；提出 site 概念；B–G 待逐个讨论。
+
+## 6. 不要做
+
+- 未确认 A–G 前不写角色/会议/房间代码；
+- 不把 secretary 当成一个普通 leader 或 niuma；
+- 不把“跟随 boss”简化成永久读所有房间；
+- 不用“只靠 prompt 记得”解决 A–G 遗漏。
