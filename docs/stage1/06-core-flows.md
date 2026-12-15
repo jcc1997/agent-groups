@@ -104,7 +104,7 @@
 2. 平台不检测 runtime 登录态，不自动修复 / 重试 / 降级；
 3. agent 启动失败 → 对应房间 / 设置显示不可用原因；
 4. leader 长时间无响应 → 房间头部显示「无响应」，boss 可重试；
-5. secretary 停止 / 报错 → 入口与 Settings → SECRETARY 显示状态，可启动 / 重启；不影响浏览已有 boss room 历史；
+5. secretary 停止 / 报错 → 入口与 Settings → Secretary 显示状态，可启动 / 重启；不影响浏览已有 boss room 历史；
 6. hub 重启 → 页面自动重连，状态恢复（session 按 id resume）。
 
 ## 9. 恢复访问

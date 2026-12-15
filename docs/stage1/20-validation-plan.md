@@ -110,7 +110,7 @@
 - 预期：01–04 介绍 → 05 节点 → **06 必选创建秘书（无跳过）** → 07 可选 leader → 08 可选项目；06 成功后才出现唯一 secretary、boss room；已存在的 leader room 加入 secretary；无 runtime / 失败停在 06 并可重试；介绍页「跳过」只到 05；
 - 证据：8 步截图 + 失败停留截图 + 创建后 Leader 列表 / boss room 截图。
 
-### V-SEC-2 Settings → SECRETARY
+### V-SEC-2 Settings → Secretary
 
 - 操作：改 runtime / model / provider / system prompt / skills（增删 `secretary-duty`）/ 停止 / 启动 / 重启 / 重置会话 / 查看 site / 执行节点；
 - 预期：全局唯一，只一个秘书；无新建 / 删除 / 创建第二个入口；修改提示词 / skills / model 下一次运行生效；切换 runtime 重启并提示新 session；重置会话后个人 / 项目知识文件仍在；site 只读显示 = boss site；

@@ -8,7 +8,7 @@
 
 ## 1. 目标
 
-boss 能查看和接入执行机器，知道每台机器是否在线、能跑哪些 runtime，以及如何添加/撤销。**secretary 与 leader/niuma 一样运行在执行节点上**，其节点在 Settings → SECRETARY 选择（默认自动/本地；M6 后可选在线节点）。
+boss 能查看和接入执行机器，知道每台机器是否在线、能跑哪些 runtime，以及如何添加/撤销。**secretary 与 leader/niuma 一样运行在执行节点上**，其节点在 Settings → Secretary 选择（默认自动/本地；M6 后可选在线节点）。
 
 ## 2. 入口
 
@@ -62,7 +62,7 @@ boss 能查看和接入执行机器，知道每台机器是否在线、能跑哪
 
 > 撤销后该节点上的运行中 agent 会停止；未投递消息保留在 Hub，不会自动迁移到其他节点。
 
-- 若 secretary 在该节点上：撤销后 secretary 停止；可在 Settings → SECRETARY 改选其他节点（或自动/本地）后启动；未投递消息保留，不会自动迁移；
+- 若 secretary 在该节点上：撤销后 secretary 停止；可在 Settings → Secretary 改选其他节点（或自动/本地）后启动；未投递消息保留，不会自动迁移；
 - leader/niuma 同理；不会自动迁移。
 
 ## 7. 无节点 / 节点不可用
@@ -92,7 +92,7 @@ boss 能查看和接入执行机器，知道每台机器是否在线、能跑哪
 
 ### 9.1 入口 / 退出
 
-- **进入**：设置 → 执行节点；`#/settings/nodes`；onboarding 05；创建 leader/niuma 的 Node 选择器旁 `管理节点`；Settings → SECRETARY 的节点选择旁 `管理节点`；
+- **进入**：设置 → 执行节点；`#/settings/nodes`；onboarding 05；创建 leader/niuma 的 Node 选择器旁 `管理节点`；Settings → Secretary 的节点选择旁 `管理节点`；
 - **退出**：切设置分区/返回设置；手机返回；
 - 打开/关闭节点页、添加/重命名/撤销节点：**不改变任何 site**（节点是运行位置，不是 site/room）；
 - 撤销/离线可能使 agent 停止，但不改变 site 值；恢复后仍按持久化的 site。
@@ -154,7 +154,7 @@ boss 能查看和接入执行机器，知道每台机器是否在线、能跑哪
 ### 9.9 角色差异
 
 - 仅 boss 有节点管理 UI；secretary 能力与 boss 同级（可经工具管理节点，审计 actor=secretary/delegatedBy=boss）；
-- secretary 节点：Settings → SECRETARY 的「执行节点」字段（默认自动/本地，M6 后可选择在线节点）；切换节点按 M6 规则重启；无独立节点池；
+- secretary 节点：Settings → Secretary 的「执行节点」字段（默认自动/本地，M6 后可选择在线节点）；切换节点按 M6 规则重启；无独立节点池；
 - leader/niuma：创建时选 Node，之后只读；可在 Settings 看到其节点。
 - 不在节点页单独为 secretary 建入口；节点页只显示「当前 agent 数（含 secretary）」。
 
@@ -180,5 +180,5 @@ boss 能查看和接入执行机器，知道每台机器是否在线、能跑哪
 
 - 能生成 join token 并在目标机器接入；能看清节点能力（含当前 agent 数、secretary 是否在节点上）；能重命名/撤销节点；没有节点时有明确指引。
 - 无节点/无就绪 runtime 时 onboarding 06 不能创建秘书也不能跳过，可回 05；已有秘书可在 Settings 选节点。
-- 节点操作不改变 site；撤销不自动迁移 agent；secretary 节点可在 Settings → SECRETARY 配置。
+- 节点操作不改变 site；撤销不自动迁移 agent；secretary 节点可在 Settings → Secretary 配置。
 - 手机与桌面功能一致；错误可重试。

@@ -69,7 +69,7 @@
 - runtime 是接入层，负责抹平差异；
 - 任意 agent 可以选择任意已检测可用的 runtime；
 - boss 创建 leader 时可以选择 leader 的 runtime；
-- 秘书在引导第 06 步与 Settings → SECRETARY 选择 runtime / model / provider；
+- 秘书在引导第 06 步与 Settings → Secretary 选择 runtime / model / provider；
 - leader 可以在配置里指定自己创建 niuma 时使用的 runtime；
 - runtime 不可用时：不能创建/启动该 agent，给出可操作提示，不自动重试/降级。
 

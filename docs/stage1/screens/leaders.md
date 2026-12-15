@@ -101,7 +101,7 @@
   - **只有 boss 的 @ 会触发 secretary**；leader 的 @ 只作普通提及，不召唤 secretary；
   - **boss 在 Leader 房间发任何消息**（无论是否 @）→ 该 leader 被强制召回，site 切到本 Leader 房间；boss site 也切到本 Leader 房间；secretary 跟随 boss；
   - 只打开/浏览 Leader 房间不切 site，也不召回 leader；输入区轻提示：当 boss site ≠ 本房间时显示 `发送后你的 site 将切到 <label>，leader 也会被召回该房间`。
-  - 秘书已停止时：@ 秘书不触发回复（消息可正常发出、进 backlog）；房间内显示轻提示 `秘书已停止，去 设置 → SECRETARY 启动`，不阻塞与 leader 的对话。
+  - 秘书已停止时：@ 秘书不触发回复（消息可正常发出、进 backlog）；房间内显示轻提示 `秘书已停止，去 设置 → Secretary 启动`，不阻塞与 leader 的对话。
 
 ## 6. 状态矩阵
 

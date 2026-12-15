@@ -51,7 +51,7 @@
 
 ### D2 Runtime 层技术方案
 
-- CR-003：SECRETARY 就是普通 `role=secretary` agent，复用 4 个 runtime、session、Node 放置、skills/prompt；不新增 runtime/进程/服务；Settings → SECRETARY、onboarding 06、重置会话、runtime 切换新 session 在 D2 §15；
+- CR-003：SECRETARY 就是普通 `role=secretary` agent，复用 4 个 runtime、session、Node 放置、skills/prompt；不新增 runtime/进程/服务；Settings → Secretary、onboarding 06、重置会话、runtime 切换新 session 在 D2 §15；
 - adapter 契约细化：消息/事件/能力/错误码/超时/重试/幂等/取消/恢复/背压；
 - adapter manager：spawn、ready、send、steer、stop、崩溃重启、孤儿回收；
 - 4 个 adapter 详细时序：
@@ -90,7 +90,7 @@
 ### D6 测试、CI 与前端工程方案
 
 - 测试：单元测试（PR）+ UI 端到端测试（main）；**D8 新增 headless 分布式 flow 测试**（Hub+Node 多进程/远程 Node，不跑 UI）；
-- CR-003（D6 §15）：onboarding 8 步（06 秘书必选）、秘书 tab/boss room、site 展示与切换、meeting request→confirm→auto-jump→multi-leader→close、@secretary、Settings → SECRETARY、knowledge 目录；E2E 增量是**计划，未运行**；更新 E1/E10 目标；
+- CR-003（D6 §15）：onboarding 8 步（06 秘书必选）、秘书 tab/boss room、site 展示与切换、meeting request→confirm→auto-jump→multi-leader→close、@secretary、Settings → Secretary、knowledge 目录；E2E 增量是**计划，未运行**；更新 E1/E10 目标；
 - 前端不做单测（PR 只做 typecheck/build）；真机 smoke、nightly/release 延后到对外前；
 - 前端工程：Vue 构建、静态资源 embedding、API client 边界、路由/状态层划分（设计到 Stage 4 可施工；本阶段不实现）；
 - 错误码与日志字段规范、配置项清单。

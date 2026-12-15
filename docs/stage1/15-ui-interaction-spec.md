@@ -104,7 +104,7 @@
 | 知识库文件 | 无文件 | 载入 | 加载失败 | 顶部条 | 只读 | 返回项目 |
 | 创建 leader | 默认 | 检测 runtime | 提交失败 | — | — | 已创建 |
 | 设置 | — | 检测中 | 检测失败 | — | — | 已保存 |
-| Settings → SECRETARY | 未创建（一次性创建入口） | 载入 | 保存失败 / 创建失败 | — | 已停止 | 已保存 / 已启动 / 已重置 |
+| Settings → Secretary | 未创建（一次性创建入口） | 载入 | 保存失败 / 创建失败 | — | 已停止 | 已保存 / 已启动 / 已重置 |
 | 引导第 06 步 | — | 检测中 / 创建中 | 无 runtime / 创建失败 | — | 不可跳过 | 完成态 → 下一步 |
 
 ## 6. 浏览器通知
@@ -162,7 +162,7 @@
 | 需求白板 | 需求详情 → 打开白板 / 会议 → 白板（仅关联需求） |
 | 搜索 | 顶部搜索 / ⌘K；PC dialog / mobile 页面 |
 | 创建弹窗 | Leader / 项目页右上角 |
-| 设置 / SECRETARY | 设置 tab → SECRETARY section |
+| 设置 / Secretary | 设置 tab → Secretary section |
 | site 展示 | 顶栏 `site:` pill / 手机 site 图标 → 「在场」面板；房间头 `site:` |
 
 ## 11. 创建 leader
@@ -188,7 +188,7 @@
 - 搜索：顶部搜索入口 / ⌘K；PC 居中 dialog，mobile 全屏搜索页；范围是 leader、项目、需求、知识库文件；即时过滤并跳转；**不包含秘书入口**，不搜索浏览器通知；
 - 团队：Leader 配置 → 团队；niuma 列表、创建/配置/启停；继承 leader 配置；
 - 系统：运行状态、版本检查、PWA；浏览器通知单独在设置「通知」；不做通知中心 / 诊断模块；
-- Settings → SECRETARY 是独立 section，不在 Agents 普通列表里。
+- Settings → Secretary 是独立 section，不在 Agents 普通列表里。
 
 ## 14. 验收
 
@@ -211,7 +211,7 @@
 | 会议房间 | 会议列表行 / 会议通知 | `#/meetings/<meetingId>` | — |
 | 全局搜索 | 顶部搜索 / Cmd+K | 打开搜索 dialog / 全屏页；**不切 site** | `Cmd+K`（Ctrl+K）；`Esc` 关闭；焦点回搜索触发点 |
 | site 面板 | 桌面顶栏 `site: <boss site>` pill / 手机顶栏 `site` 图标 | 打开「在场」面板（dialog）列所有角色 site | Enter / Space 打开；Esc 关闭；焦点回触发点 |
-| Settings → SECRETARY | 设置页独立 section | 配置唯一秘书；旧实例未创建时显示一次性创建入口 | — |
+| Settings → Secretary | 设置页独立 section | 配置唯一秘书；旧实例未创建时显示一次性创建入口 | — |
 
 - 桌面左导航高亮：Leader 页与 boss room 高亮 Leader；会议页高亮 会议；site 面板不改变当前导航高亮。
 - 点击搜索结果的 leader / 项目 / 需求 / 知识库 → 跳转，不切 site；不会打开秘书 tab。
@@ -235,7 +235,7 @@
 | 空 | 空状态文案 + 输入框可直接发 |
 | 未读 | 秘书 tab 未读点；进入 / 滚动读完清除；对应消息未读态 |
 | 发送中 / 失败 | 乐观显示；失败标红 + 重试；输入保留 |
-| secretary 已停止 / error | 房间头部状态条 + `去设置` 链接（Settings → SECRETARY）；仍可看历史，输入可保留 |
+| secretary 已停止 / error | 房间头部状态条 + `去设置` 链接（Settings → Secretary）；仍可看历史，输入可保留 |
 | 离线 | 顶部条 + 自动重连；输入保留 |
 
 **交互**
@@ -362,11 +362,11 @@
 - site 变化即时反映在顶栏 pill、在场面板、房间头；**不弹 toast、不自动跳页**（唯一自动跳页是会议创建成功后的 boss 自动跳转）；
 - 不出现 away / 外派 / followBoss / 离开中 / 跟随中 标签或状态；secretary 的 site 永远显示为 boss 所在 room。
 
-### 15.8 Settings → SECRETARY
+### 15.8 Settings → Secretary
 
 **入口**
 
-- 设置页 → SECRETARY section；不在 Agents 普通列表；唯一实例，**无「新建 / 创建第二个 / 删除」入口**；
+- 设置页 → Secretary section；不在 Agents 普通列表；唯一实例，**无「新建 / 创建第二个 / 删除」入口**；
 - 旧实例未创建：本区与秘书 tab 均显示一次性「创建秘书」入口 → 同一创建流程（runtime / model / system prompt 默认 / skills 默认含 secretary-duty）→ 成功后进入正常配置态。
 
 **字段 / 控件**
@@ -428,7 +428,7 @@
 - 手机会议列表：三段纵向排列；请求卡 `暂不开` / `确认开会 →` 全宽可点；确认后同样自动跳转 `#/meetings/<id>`；
 - 手机 site：顶栏 `site` 图标 → 全屏「在场」面板，列所有角色；房间头 `site:` 行；
 - 手机会议房间：讨论 / 白板 tabs（沿用白板交互），composer 在底部；关闭入口仍在头部，仅 boss 可见；
-- 手机 Settings → SECRETARY：单列设置卡片，按钮 ≥44px；引导 06 单列、无横向滚动；
+- 手机 Settings → Secretary：单列设置卡片，按钮 ≥44px；引导 06 单列、无横向滚动；
 - 不隐藏任何功能（关闭会议、site 面板、会议请求、@ 提及均在手机可用）。
 
 ### 15.12 受影响功能的状态清单
@@ -441,7 +441,7 @@
 | 会议列表 | 无会议 | 骨架 | 加载失败 + 重试 | — | 有未读点 | 已结束段 |
 | 会议房间 | 无会议 | 载入 | 加载失败 | 已结束只读 | 房间未读 | 已结束 |
 | 验收房间 | 无验收 | 载入 | 证据失效 | 已裁决 | 未读 | 已裁决 |
-| Settings → SECRETARY | 未创建（一次性创建） | 载入 | 保存 / 创建失败 | 保存中 / runtime 不可用 | — | — |
+| Settings → Secretary | 未创建（一次性创建） | 载入 | 保存 / 创建失败 | 保存中 / runtime 不可用 | — | — |
 
 ### 15.13 不做（边界）
 

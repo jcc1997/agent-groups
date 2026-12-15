@@ -57,7 +57,7 @@
 - 顶栏 `site:` pill → 在场面板（§5），不属于秘书入口；
 - 深链 `#/secretary`（浏览器返回/刷新/通知点击均可）；
 - 老板房通知：沿用全局浏览器通知，点击后跳到 `#/secretary`（不切 site）；
-- 设置 → SECRETARY（配置与状态，见 [settings.md](settings.md)）。
+- 设置 → Secretary（配置与状态，见 [settings.md](settings.md)）。
 - 手机底部 4 tab 为 Leader / 会议 / 项目 / 设置（Leader 根页显示；进入老板房详情后隐藏底部 tab，顶部返回 Leader 列表）。
 
 ## 4. 老板房（Boss room）
@@ -91,7 +91,7 @@
 - 副标题：`你的幕僚长 · 替你对接所有 leader · 始终与 boss 同一 site`；
 - 右侧：`site: <boss 当前 site>`（与顶栏 pill 同源实时更新）；
 - 成员：boss + secretary 两人；不显示其他成员；
-- 配置入口：设置 → SECRETARY；本页不重复放配置表单，也不提供删除/新建。
+- 配置入口：设置 → Secretary；本页不重复放配置表单，也不提供删除/新建。
 
 ### 4.3 时间线
 
@@ -117,7 +117,7 @@
 - secretary 状态：
   - `工作中`：输入可用，发出后显示 `<secretary.name> 正在整理…`（typing，`role=status`，`aria-live=polite`）；
   - `随行`（idle）/`休眠`（sleep）：可发送；sleep 时消息唤醒（shows 工作中），输入不阻塞；
-  - `已停止`（stopped）：输入框禁用 + 提示 `秘书已停止。去 设置 → SECRETARY 启动后再发消息。`（链接到 `#/settings/secretary`）；历史只读可看，不显示发送按钮；
+  - `已停止`（stopped）：输入框禁用 + 提示 `秘书已停止。去 设置 → Secretary 启动后再发消息。`（链接到 `#/settings/secretary`）；历史只读可看，不显示发送按钮；
   - `无响应`（stalled）：可发送但显示「秘书暂时没有响应，消息会排队」提示；沿用 leader 无响应提示与重试。
 - 草稿按 room 持久化（老板房单独一份），切到 leader / 会议 / 设置再回来不丢；刷新仍保留。
 
@@ -205,7 +205,7 @@
 ## 6. 未创建秘书（旧数据 / 升级实例）
 
 - 仅当实例已有旧数据但没有 secretary 时出现；新实例由 onboarding 06 强制创建，不会经过此状态。
-- 出现位置：Leader 列表顶部秘书 tab（显示 `还没有秘书` + `创建秘书`）；设置 → SECRETARY（同文案 + 按钮）。
+- 出现位置：Leader 列表顶部秘书 tab（显示 `还没有秘书` + `创建秘书`）；设置 → Secretary（同文案 + 按钮）。
 - 点击 `创建秘书` → 打开**一次性创建流程**（与 onboarding 06 同一表单；可弹层或 `#/secretary/setup`，不切 site）：
   - Runtime（必选；来自就绪 runtime，预选默认）；
   - 模型 / Provider（按 runtime 需要显示；默认继承，可覆盖）；
@@ -214,7 +214,7 @@
   - 没有「跳过 / 稍后」；`取消` 关闭后仍保持未创建状态。
 - 提交：按钮 loading + 防重复提交；成功 → 显示完成态（已创建秘书、已创建老板房、已加入 N 个已有 leader 房）→ `进入老板房` 跳 `#/secretary`；失败 → 停在本步，行内错误 + `重试`，不写半成品、不继续。
 - 创建动作同时（原子）：建 boss room（boss + secretary）；把 secretary 加入所有已存在 leader room；此后新建 leader room 自动含 secretary。旧的 leader room 在创建前仍是 boss + leader。
-- 完成后：本一次性入口消失，只保留 Settings → SECRETARY 配置；**没有新建/删除/第二个秘书入口**。
+- 完成后：本一次性入口消失，只保留 Settings → Secretary 配置；**没有新建/删除/第二个秘书入口**。
 
 ## 7. 状态矩阵
 
@@ -262,8 +262,8 @@
 | 快捷指令 | 输入框上方 chips（≤4 条消息时） | 等同发送该文本 |
 | 查看在场 | 顶栏 `site:` pill（桌面）或 `site` 按钮（手机） | 打开在场面板（不切 site） |
 | 查看全角色 site | 在场面板列表 | 只读；滚动查看 |
-| 配置秘书 | 设置 → SECRETARY（次级入口） | 跳设置页对应 section |
-| 创建秘书（仅未创建时） | 秘书 tab / 设置 → SECRETARY 的 `创建秘书` | 一次性创建流程 |
+| 配置秘书 | 设置 → Secretary（次级入口） | 跳设置页对应 section |
+| 创建秘书（仅未创建时） | 秘书 tab / 设置 → Secretary 的 `创建秘书` | 一次性创建流程 |
 | 重发 | 失败气泡的 `重发` | 重发原消息 |
 | 关闭在场面板 | Esc / 遮罩 / 关闭按钮 | 焦点回到 site pill |
 
@@ -336,7 +336,7 @@
 - 输入 placeholder：`对 Secretary 说点什么…（⌘K 仍是搜索）`
 - 发送后 site 轻提示：`发送后你的 site 将切到 boss room`
 - typing：`<secretary.name> 正在整理…`
-- 秘书停止：`秘书已停止。去 设置 → SECRETARY 启动后再发消息。`
+- 秘书停止：`秘书已停止。去 设置 → Secretary 启动后再发消息。`
 - 无响应：`Secretary 暂时没有响应，消息会排队。`
 - 未创建：`还没有秘书` / `创建秘书`
 - 创建成功：`秘书已创建。已建立老板房，并加入 N 个已有 leader 房间。` / `进入老板房`

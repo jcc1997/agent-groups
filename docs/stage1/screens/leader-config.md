@@ -8,7 +8,7 @@
 
 ## 1. 目标
 
-boss 能配置一个 leader 的运行时、提示词、skills、工具与权限；这是产品对 leader 行为的人工入口。**SECRETARY 不在本页配置**（它有自己的 Settings → SECRETARY，见 [settings.md](settings.md) §4）；本页也不管 niuma 的配置（niuma 在「团队」里逐个配置）。
+boss 能配置一个 leader 的运行时、提示词、skills、工具与权限；这是产品对 leader 行为的人工入口。**SECRETARY 不在本页配置**（它有自己的 Settings → Secretary，见 [settings.md](settings.md) §4）；本页也不管 niuma 的配置（niuma 在「团队」里逐个配置）。
 
 ## 2. 入口
 
@@ -152,7 +152,7 @@ Leader 配置：林 leader
 | 查看通用职责 | 只读文本 + `去设置编辑` | 跳 设置 → 提示词（06）的 leader 通用职责段 |
 | 打开团队 | 目录「团队」 | 显示 team 管理（见 team.md） |
 
-- 没有「角色模板」按钮；没有删除 leader 的入口；没有 secretary 配置入口（去 设置 → SECRETARY）。
+- 没有「角色模板」按钮；没有删除 leader 的入口；没有 secretary 配置入口（去 设置 → Secretary）。
 
 ### 6.3 菜单与快捷键
 
@@ -223,6 +223,6 @@ Leader 配置：林 leader
 - 能改该 leader 的 runtime / 模型 / 专属 prompt / skills / 权限；Node 启动前可选、启动后只读；site 只读展示、不可手改。
 - 平台介绍只读；角色通用职责只能全局编辑；不再出现角色模板字段。
 - 保存后只影响该 leader；有未保存提示；失败可重试。
-- 本页不配置 secretary；secretary 配置只在 设置 → SECRETARY；leader 与 secretary/niuma 的 skills 互不继承。
+- 本页不配置 secretary；secretary 配置只在 设置 → Secretary；leader 与 secretary/niuma 的 skills 互不继承。
 - 知识/记忆为只读说明（目录 + 权限），无 DB 记忆 UI、无「记忆保留策略」开关。
 - 手机可用；交互要求各状态覆盖。

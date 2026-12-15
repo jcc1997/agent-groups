@@ -1,6 +1,6 @@
 # Agent Groups 原型（Vue 3.5 + TS + Vite）
 
-- 状态：**CR-003 SECRETARY / site / 全局会议原型**（2026-12-15 重新打开 Stage 1 后更新）
+- 状态：**CR-003 Secretary / site / 全局会议原型**（2026-12-15 重新打开 Stage 1 后更新）
 - 技术：Vue 3.5、TypeScript、Vite 7 —— 与最终前端 `web/` 同栈，不再使用 Vue 3.6 Vapor
 - 性质：纯前端 mock，无后端、无真实 agent；**组件、样式、tokens、types、site 计算逻辑按“可直接复制进 web”的标准编写**
 - 视觉：Layer 2 [`../visual-system.md`](../visual-system.md)；通用方法见 [`../ui-framework.md`](../ui-framework.md)
@@ -65,7 +65,7 @@ AppShell
    ├─ MeetingRoomPage（会议成员、site、结束会议、白板/讨论或仅讨论）
    ├─ ProjectPage
    └─ SettingsPage
-      ├─ SECRETARY section（runtime / model / provider / system prompt / skills / status / site）
+      ├─ Secretary section（runtime / model / provider / system prompt / skills / status / site）
       └─ Other sections
 ```
 
@@ -96,7 +96,7 @@ AppShell
 | 在场 site 面板 | 所有角色（boss/secretary/leader/niuma）当前 site；顶部 site 按钮；Escape/遮罩关闭 |
 | 验收房间 | 保留：验收卡、通过/打回、thread、@Secretary |
 | Leader 配置 | 基础 / 提示词 / Skills / 工具与权限 / 团队；不改本轮 |
-| 设置 | 新增 SECRETARY section：runtime/model/provider/system prompt/skills/status/site/reset；其余既有 section |
+| 设置 | 新增 Secretary section：runtime/model/provider/system prompt/skills/status/site/reset；其余既有 section |
 | 项目 / 知识库 / 白板 | 需求树、任务、知识库、白板（既有）；不新增 mock 文件系统 UI |
 
 ## 非目标
@@ -114,5 +114,5 @@ AppShell
 4. 去林 leader 直聊 → 确认会议请求 → 自动跳转 → 看 site 面板全员位置 → 结束会议 → 回位；
 5. 顶栏 `site:` 打开在场面板，所有角色 site；
 6. 直聊里 `@Secretary` 发消息 → Secretary 在房间回复；
-7. 设置 → SECRETARY 改 prompt/skills/停止/重置会话；
+7. 设置 → Secretary 改 prompt/skills/停止/重置会话；
 8. 手机宽度看：Leader 列表秘书入口、会议列表、会议房间、site 面板、SECRETARY 设置。

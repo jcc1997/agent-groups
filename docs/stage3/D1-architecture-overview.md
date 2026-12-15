@@ -83,7 +83,7 @@ agent-group/                    # 当前仓库根目录（不另起仓库、不�
 
 **todos**：管待办、会议、验收。每个 leader 同时最多一条待办；验收通过/打回必须带结论；审批卡是 rooms 的消息，本领域只维护待办状态。**会议**：leader 只能 `meeting_request`（在 leader room 出卡片 + 待办），boss/secretary 确认后建 meeting room（多 leader、可选 niuma、v1 必有 boss+secretary）；只有 boss/secretary 可 `meeting_close`；关会按 `preMeetingSiteId` 回位；纪要/结论是 prompt/skill workflow，**不是 close 硬闸门**；没有一次性总结 LLM/服务。
 
-**agents**：管 agent 生命周期、配置、提示词、skills、通用 skill 仓库（2026-12-12 已实现：DB v4 + `internal/app/skills.go`；仓库归本域）。角色 = boss（不是 `agents` 行，是 token/成员 principal）+ leader + niuma + **全局唯一 secretary**。niuma 归属唯一 leader；配置继承顺序 niuma > leader > 平台默认；提示词 4 层（平台介绍 → leader/niuma/secretary 通用职责 → 专属 prompt → skills）+ 固定硬规则；`role_secretary` + `secretary-duty` 为 CR-003 新增；roleTemplate 已从提示词/UI 删除（2026-12-14）。**skills 例外：leader 与 niuma 无继承关系，各自独立配置；leader 的已选 skills 由人配置，niuma 由 leader 创建/修改；secretary 在 Settings → SECRETARY 独立配置，默认含 `secretary-duty`**。SECRETARY 与 boss 管理能力同级、**无额外 per-tool 硬闸门**；身份/审计区别（自己的 token；消息 authorKind=secretary；audit actor=secretary、delegatedBy=boss）。生命周期按状态机迁移；secretary 不可删除、可启停/重启/重置会话。
+**agents**：管 agent 生命周期、配置、提示词、skills、通用 skill 仓库（2026-12-12 已实现：DB v4 + `internal/app/skills.go`；仓库归本域）。角色 = boss（不是 `agents` 行，是 token/成员 principal）+ leader + niuma + **全局唯一 secretary**。niuma 归属唯一 leader；配置继承顺序 niuma > leader > 平台默认；提示词 4 层（平台介绍 → leader/niuma/secretary 通用职责 → 专属 prompt → skills）+ 固定硬规则；`role_secretary` + `secretary-duty` 为 CR-003 新增；roleTemplate 已从提示词/UI 删除（2026-12-14）。**skills 例外：leader 与 niuma 无继承关系，各自独立配置；leader 的已选 skills 由人配置，niuma 由 leader 创建/修改；secretary 在 Settings → Secretary 独立配置，默认含 `secretary-duty`**。SECRETARY 与 boss 管理能力同级、**无额外 per-tool 硬闸门**；身份/审计区别（自己的 token；消息 authorKind=secretary；audit actor=secretary、delegatedBy=boss）。生命周期按状态机迁移；secretary 不可删除、可启停/重启/重置会话。
 
 **nodes**：管执行节点身份/token、能力上报、在线状态、node 连接注册；不做 agent 执行，不管理仓库/代码。Node 离线是 agent 启动与 delivery 的闸门；放置关系由 agents 持有 `node_id`。
 
@@ -275,7 +275,7 @@ graph TD
 - **ag-node**：执行面；管理本机 runtime 进程/session/skills/凭据/workspace，通过出站 WSS 接收指令、回传事件。
 - **单机**：Hub 默认自动拉起同机 ag-node 子进程（同一二进制）；仍是 hub+node 两进程。
 - **MCP 工具面**：所有 runtime 统一走 Hub `/mcp`（agent token）；Node 不提供 agent 间直连。
-- **SECRETARY（CR-003）**：与其他 agent 一样是普通 agent 进程（`role=secretary`，全局唯一），运行在某个 Node 上；没有单独的 secretary 进程/服务/运行时。site/currentRoom 是 **Hub 控制面状态**，Node/runtime 不感知；Settings → SECRETARY 通过现有 agent 配置/审计路径；onboarding 06 创建。
+- **SECRETARY（CR-003）**：与其他 agent 一样是普通 agent 进程（`role=secretary`，全局唯一），运行在某个 Node 上；没有单独的 secretary 进程/服务/运行时。site/currentRoom 是 **Hub 控制面状态**，Node/runtime 不感知；Settings → Secretary 通过现有 agent 配置/审计路径；onboarding 06 创建。
 - **当前 as-built（M6.1/M6.2）**：Hub 仍保留 runtime.Manager；WSS 只完成 hello/heartbeat/Broker 连接层。M6.3 把 runtime manager 迁到 Node 后，本图才完全成立。
 
 ### 5.2 生命周期
@@ -433,7 +433,7 @@ sequenceDiagram
 
 - onboarding 8 步：01–04 介绍 → 05 接入执行节点 → **06 创建秘书（必选）** → 07 首个 leader（可选）→ 08 首个项目（可选）；06 失败停在本步。
 - 创建秘书同时建 boss room、把 secretary 加入所有 leader room（及既有 acceptance / open meeting room）。
-- Settings → SECRETARY：runtime / model / provider / system prompt / skills（默认 `secretary-duty`）/ 状态 / 启动·停止·重启 / 重置会话 / site 展示；全局唯一、无新建/删除入口。
+- Settings → Secretary：runtime / model / provider / system prompt / skills（默认 `secretary-duty`）/ 状态 / 启动·停止·重启 / 重置会话 / site 展示；全局唯一、无新建/删除入口。
 - 既有实例没有 secretary：秘书 tab / Settings 一次性创建，走同一流程。
 
 ## 7. 版本与兼容策略
@@ -594,5 +594,5 @@ Agent 进程（dsh/codex/claude/pi 本体）
 
 - 迁移：`agent_sites`、rooms kind 重映射、`meetings`/`meeting_participants`、`messages.author_kind`、`audit_log.delegated_by`、drop `boss_memories`、knowledge 目录与白板目标路径；
 - 工具/HTTP：`whoami`/`room_enter`/`room_say` 的 site 语义、meeting 接口、secretary 管理工具、knowledge_*；
-- UI：Leader 列表顶部秘书 tab、boss room、全局会议列表、site 展示、Settings → SECRETARY、onboarding 8 步、@secretary；
+- UI：Leader 列表顶部秘书 tab、boss room、全局会议列表、site 展示、Settings → Secretary、onboarding 8 步、@secretary；
 - 测试：D6 §15 的 M7 用例（计划，未运行）；验收清单见 [M7](../stage4/M7-secretary.md)。

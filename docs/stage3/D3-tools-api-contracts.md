@@ -22,7 +22,7 @@
 6. **repo 类工具全部移出 v1**（`repo_tree/log/read/search/diff/merge`）：仓库读写/查询/合并都交给 **agent 原生 git**；平台只在 infra 层管理 workspace/worktree 生命周期（clone/init/worktree create），不暴露成工具；boss 不看 diff，平台也不建 diff 视图。
 7. **恢复 agent inbox**：`notice_list` / `notice_read` 保留——平台→agent 的**跨房间通知通道**（不占房间 seq/水位；delivery 把 pending 合并成一条推送；agent 用工具查详情/标已读）；`notice_to_boss` 仍按知会卡合并进 `room_say`。
 
-**v0.6 修订（CR-003，2026-12-15；设计已收敛，文档已对齐、原型待验收）**：见 §13。要点：`role=secretary` 与能力/审计边界；`site=currentRoomId`；room kinds `boss|leader|office|meeting|acceptance`；meeting request/confirm/close 重做；`meeting_request` 卡；`decision` 对 secretary 开放；通用 `knowledge_*` 工具与目录权限；`memory_capture`/`boss_memory_*` 移除；onboarding 8 步与 Settings → SECRETARY API。
+**v0.6 修订（CR-003，2026-12-15；设计已收敛，文档已对齐、原型待验收）**：见 §13。要点：`role=secretary` 与能力/审计边界；`site=currentRoomId`；room kinds `boss|leader|office|meeting|acceptance`；meeting request/confirm/close 重做；`meeting_request` 卡；`decision` 对 secretary 开放；通用 `knowledge_*` 工具与目录权限；`memory_capture`/`boss_memory_*` 移除；onboarding 8 步与 Settings → Secretary API。
 
 ## 1. 共享 MCP HTTP endpoint
 
@@ -465,7 +465,7 @@ data: {"type":"message.created","ts":"...","data":{"roomId":"room_x","message":{
 
 ## 5. 配置项（v1 草案）
 
-> CR-003 增加 `config.toml [prompts] role_secretary`；Settings → SECRETARY 的 runtime/model/provider/prompt/skills 走既有 agent 配置表/审计，不新增 `config.toml` section（见 §13.7）。
+> CR-003 增加 `config.toml [prompts] role_secretary`；Settings → Secretary 的 runtime/model/provider/prompt/skills 走既有 agent 配置表/审计，不新增 `config.toml` section（见 §13.7）。
 
 | 配置 | 默认 | 说明 |
 |---|---|---|
@@ -983,7 +983,7 @@ knowledge_search { "root":"agent|boss|project", "projectId?":"...", "query":"...
 - onboarding：01–04 介绍 → 05 节点 → 06=`POST /api/v1/secretary`（必选）→ 07=`POST /api/v1/agents`（可选）→ 08=`POST /api/v1/projects`（可选）；06 失败停留/报错；既有已 onboarding 但无 secretary 实例允许在秘书 tab/Settings 一次性创建。
 - **SSE 新增**：`site.changed {agentId, role, previousRoomId, currentRoomId, reason, actor?, sourceMessageId?}`、`meeting.updated {meeting}`（requested/confirmed/closed）；既有 `room.updated`/`room.closed`/`message.created`/`todo.*`/`agent.status` 保留。
 - **错误码新增**：`SECRETARY_EXISTS`（409）、`SECRETARY_NOT_CREATED`（404）、`SECRETARY_UNDELETABLE`（403）、`SECRETARY_REQUIRED`（409）、`MEETING_STATE_CONFLICT`（409，重复 confirm/已关闭等）、`MEETING_PARTICIPANT_INVALID`（400，非法/重复参与者）、`NOT_ROOM_MEMBER`（403，可沿用 `FORBIDDEN`）、`KNOWLEDGE_PATH_INVALID`（400）、`KNOWLEDGE_ROOT_FORBIDDEN`（403，可沿用 `TOOL_FORBIDDEN`）。
-- **配置**：`config.toml [prompts] role_secretary`；其余 Settings → SECRETARY 字段存既有 agent 配置/审计（非 `config.toml` 新 section）；`role_leader`/`role_niuma` 不变；无新 secret section。
+- **配置**：`config.toml [prompts] role_secretary`；其余 Settings → Secretary 字段存既有 agent 配置/审计（非 `config.toml` 新 section）；`role_leader`/`role_niuma` 不变；无新 secret section。
 
 ### 13.8 Hub 能力 vs workflow 边界（CR-003 明确）
 

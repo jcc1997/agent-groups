@@ -43,7 +43,7 @@ agent 行为由 4 层提示词 + 固定硬规则组成：
 
 - **leader**：创建 / setup 预填默认提示，可编辑；Leader 配置里的 placeholder 给汇报方式 / 边界示例；
 - **niuma**：UI 与 `worker_spawn` schema 必须填写该 niuma 的专属 prompt（可提供模板），创建后可编辑；旧 HTTP caller 缺省时平台给安全默认；
-- **secretary**：`Settings → SECRETARY` 的 **system prompt**（专属 prompt），引导第 06 步预填默认值，可先默认、详细配置去 Settings；
+- **secretary**：`Settings → Secretary` 的 **system prompt**（专属 prompt），引导第 06 步预填默认值，可先默认、详细配置去 Settings；
 - 专属 prompt 不能覆盖固定硬规则和安全边界；
 - 修改后下一次对话 / start 生效；niuma 的变更走 Stop→Start 热更。
 
@@ -73,13 +73,13 @@ agent 行为由 4 层提示词 + 固定硬规则组成：
 - 每个 skill 至少包含：slug、展示名、描述、Markdown 正文、创建者、更新时间、启用状态、默认选中；
 - 删除后 agent 下次启动时自然缺失，不阻断；
 - leader 的已选 skills 由 boss 配置；niuma 的已选 skills 由 leader 创建时选择、之后可改；
-- **SECRETARY 的已选 skills 由 boss 在 Settings → SECRETARY 配置**：与 leader 相同的 skill 配置列表，**默认选中 `secretary-duty`**；boss 可像 leader 一样增删调整；
+- **SECRETARY 的已选 skills 由 boss 在 Settings → Secretary 配置**：与 leader 相同的 skill 配置列表，**默认选中 `secretary-duty`**；boss 可像 leader 一样增删调整；
 - leader 与 niuma 的 skills 无继承关系；secretary 不从 leader 继承；
 - 不做推荐组合；角色模板已删除，不再按角色模板预选。
 
 ### 3.1 平台 skill：`secretary-duty`
 
-- 新增的平台 skill（内容后续编写）；引导第 06 步与 Settings → SECRETARY 默认选中；
+- 新增的平台 skill（内容后续编写）；引导第 06 步与 Settings → Secretary 默认选中；
 - 承载 secretary 的工作方法（workflow，不是 Hub 硬规则）：
   - 把 boss 指令起草成给 leader 的可执行 prompt；
   - leader 向上汇报的结构 / 语气 / 必填信息；与 boss 汇报的规范；
@@ -125,7 +125,7 @@ agent 行为由 4 层提示词 + 固定硬规则组成：
 - 只选模型 + 思考深度（具体以 runtime 支持为准）；
 - 不暴露 temperature / top_p；
 - runtime 不可用：agent 不启动，Leader 页 / 设置显示“等待 runtime”，不自动降级；
-- SECRETARY：创建时在 06 选 runtime / model；之后在 Settings → SECRETARY 修改；
+- SECRETARY：创建时在 06 选 runtime / model；之后在 Settings → Secretary 修改；
   - 修改 model / provider / system prompt / skills：下一次运行生效；
   - 切换 runtime：重启，旧 session 不能跨 runtime resume，界面提示会开启新 session；
   - 执行节点：沿用 v1 分布式执行（Node 选择，默认本地 / 自动）。
@@ -146,7 +146,7 @@ agent 行为由 4 层提示词 + 固定硬规则组成：
 
 - 优先级：Agent 专属 prompt > 角色通用职责 > 平台介绍；
 - niuma 的 runtime / model / 权限：niuma 配置 > leader 配置 > 平台默认；
-- **SECRETARY 不继承 leader / niuma 的 prompt、skills、runtime**：全部在 Settings → SECRETARY 独立配置（全局角色职责 `role_secretary` 除外，与所有角色一样从全局读）；
+- **SECRETARY 不继承 leader / niuma 的 prompt、skills、runtime**：全部在 Settings → Secretary 独立配置（全局角色职责 `role_secretary` 除外，与所有角色一样从全局读）；
 - 同一字段只取最高优先级，不做深合并；
 - skills 不做继承 / 集合合并：leader / niuma / secretary 各自独立配置；
 - 冲突不静默：UI 显示“继承自 leader”或“已覆盖”。
@@ -164,7 +164,7 @@ agent 行为由 4 层提示词 + 固定硬规则组成：
 ## 9. 生效与验证
 
 - 保存后提示“下一次对话 / start 生效”；
-- 正在运行的会话不重启；需要立即生效时提供“重启 agent”（secretary 在 Settings → SECRETARY 可重启）；
+- 正在运行的会话不重启；需要立即生效时提供“重启 agent”（secretary 在 Settings → Secretary 可重启）；
 - niuma 的 skills / prompt 由 leader 修改后 Stop→Start 热更；
 - SECRETARY 重置会话：开启新 session，不清个人 / 项目知识；切换 runtime 会重启并开新 session；
 - 配置预览展示 4 层结构，不展示内部安全细节；
@@ -178,7 +178,7 @@ agent 行为由 4 层提示词 + 固定硬规则组成：
   - 基础不再有“角色模板”；
   - 提示词展示平台介绍（只读）、leader 通用职责（全局链接）、专属 prompt（可编辑）；
 - 团队：创建 / 配置 niuma 时填写专属 prompt、选择 skills；不再有角色模板；
-- **Settings → SECRETARY**：
+- **Settings → Secretary**：
   - runtime / model / provider / system prompt / skills（默认含 `secretary-duty`）/ 状态与启停 / 重启 / 重置会话 / site / 执行节点；
   - 唯一实例，无新建 / 删除；旧实例未创建时给一次性创建入口（走同一流程）；
 - 引导第 06 步：选 runtime / model、system prompt 默认、skills 默认含 `secretary-duty`；必选不可跳过；
@@ -191,7 +191,7 @@ agent 行为由 4 层提示词 + 固定硬规则组成：
 - `roleTemplate` 字段不再参与提示词；旧数据保留，不自动拼接到专属 prompt，避免重复注入；
 - 旧 `[prompts]` 字段废弃，不自动映射；
 - 迁移由技术文档 [`prompt-skill-refactor.md`](../stage4/remediation/prompt-skill-refactor.md) 记录；
-- 旧实例无 secretary：不自动创建；在秘书 tab / Settings → SECRETARY 走一次性创建；创建后补建 boss room、把 secretary 加入既有 leader room；
+- 旧实例无 secretary：不自动创建；在秘书 tab / Settings → Secretary 走一次性创建；创建后补建 boss room、把 secretary 加入既有 leader room；
 - 正式数据目录 `~/.agent-groups` 未经 boss 明确确认不得自动迁移 / 重建。
 
 ## 12. 待定

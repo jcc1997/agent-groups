@@ -23,7 +23,7 @@
 | B11 | Skill 仓库编辑权限 | **leader 只能改自己创建的；boss 可改所有**（2026-12-12 boss 确认） |
 | B12 | Skill 删除 | **允许删除**；所有引用它的 leader/niuma 启动时发现不在就不再包含（2026-12-12 boss 确认） |
 | B13 | niuma 创建后 skills | **leader 可继续改，并热更到该 niuma**（2026-12-12 boss 确认） |
-| B14 | SECRETARY 的 skills（2026-12-15 CR-003） | 与 leader 相同的 skill 配置列表，**由 boss 在 Settings → SECRETARY 配置**；默认选中 `secretary-duty`；无继承（见 22 / 26） |
+| B14 | SECRETARY 的 skills（2026-12-15 CR-003） | 与 leader 相同的 skill 配置列表，**由 boss 在 Settings → Secretary 配置**；默认选中 `secretary-duty`；无继承（见 22 / 26） |
 
 ## 待解释（解释后再定）
 

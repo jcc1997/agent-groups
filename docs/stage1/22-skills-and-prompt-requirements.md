@@ -22,7 +22,7 @@
 
 - **leader 的已选 skills 由人配置**：创建 leader 时默认选中一组、人可增删；之后在 Leader 配置里人可改；
 - **niuma 的已选 skills 由 leader 决定**：leader 创建 niuma 时从统一仓库选择；创建后 leader 仍可修改，并**热更**到该 niuma（下一次对话生效，不重启）；
-- **SECRETARY 的已选 skills 由 boss 在 Settings → SECRETARY 配置**：与 leader 相同的 skill 配置列表，默认选中 `secretary-duty`；boss 可像 leader 一样增删调整；引导第 06 步默认含 `secretary-duty`；
+- **SECRETARY 的已选 skills 由 boss 在 Settings → Secretary 配置**：与 leader 相同的 skill 配置列表，默认选中 `secretary-duty`；boss 可像 leader 一样增删调整；引导第 06 步默认含 `secretary-duty`；
 - leader 与 niuma 的 skills **无继承关系**，各自独立；secretary 不从 leader / niuma 继承；
 - **不做推荐组合**；角色通用职责/专属 prompt 不影响 skills；
 - 创建 leader 的默认选中项来自 skill 条目的“默认选中”标记，人可调整；不按角色或 prompt 生成。
@@ -50,14 +50,14 @@
 | 页面 | 原型行为 |
 |---|---|
 | 设置 → 提示词 | 平台介绍只读；leader / niuma 通用职责可编辑；专属 prompt 不在此页 |
-| 设置 → 提示词（CR-003） | 增加 `role_secretary` 通用职责可编辑；SECRETARY 专属 system prompt 在 Settings → SECRETARY |
+| 设置 → 提示词（CR-003） | 增加 `role_secretary` 通用职责可编辑；SECRETARY 专属 system prompt 在 Settings → Secretary |
 | 设置 → Skills 仓库 | 平铺列表 + 搜索（名称/说明/创建者）；点行打开编辑弹窗；新增/编辑/停用/删除；显示创建者、更新时间、被选 agent 数；默认选中开关 |
 | Skill 编辑 | 文档式：大标题（中文名）、slug（如 `boss-in-sync`）、描述卡片、Markdown 正文（编辑/预览）；保存为深色主按钮 |
 | 创建 leader | 显示默认选中的 skills，可增删；无推荐组合；不再显示角色模板 |
 | Leader 配置 → Skills | 从仓库勾选 leader 的已选 skills；入口“管理 skill 仓库”；不显示继承/推荐组合 |
 | 团队 → 创建 niuma | 填写名字、专属 prompt（必填）+ 该 niuma 的 skills |
 | 团队 → 配置 niuma | 修改专属 prompt / skills 后保存并热更，提示“下一次对话生效，不重启该 niuma” |
-| Settings → SECRETARY（CR-003） | skills 多选列表（与 leader 相同的配置列表）；默认选中 `secretary-duty`；可增删；保存后下一次 start 生效 |
+| Settings → Secretary（CR-003） | skills 多选列表（与 leader 相同的配置列表）；默认选中 `secretary-duty`；可增删；保存后下一次 start 生效 |
 | 引导第 06 步（CR-003） | 创建秘书默认含 `secretary-duty`；不需要在引导里编辑全部 skills |
 
 原型是内存 mock：刷新会回到初始数据，不接真实 API/审计。
@@ -137,7 +137,7 @@
 **CR-003（M7，待实现）**：
 
 - 新增平台 skill `secretary-duty`（seed / 默认选中）与 `role_secretary` 通用职责文案；
-- Settings → SECRETARY 复用 leader-like skills 列表；引导第 06 步默认 `secretary-duty`；
+- Settings → Secretary 复用 leader-like skills 列表；引导第 06 步默认 `secretary-duty`；
 - 提示词分层新增 secretary 链（平台介绍 → role_secretary → 专属 system prompt → skills → 硬规则）；
 - 上述均未在本轮实现；实现态在 M7 补齐。
 

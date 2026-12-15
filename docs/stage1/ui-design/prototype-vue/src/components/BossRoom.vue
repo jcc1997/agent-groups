@@ -102,7 +102,7 @@ function quickAsk(text: string) {
           :on-send="send"
         />
         <div v-else class="boss-room-stopped" role="status">
-          秘书已停止。去 <a href="#/settings/secretary">设置 → SECRETARY</a> 启动后再发消息；历史仍可查看。
+          秘书已停止。去 <a href="#/settings/secretary">设置 → Secretary</a> 启动后再发消息；历史仍可查看。
         </div>
       </div>
     </div>

@@ -420,5 +420,5 @@ Stage 4 M6 分阶段：
 5. **delivery 边界在 Hub**：只对 `agent_sites.current_room_id` 对应 room 投递；其他 room 为 backlog；site 变化后 Hub 重算 site 房间的 backlog 并按 M6.5 seq/ack/replay 投递。Node 只接收 `hub.agent.deliver` 并执行（M6 链路不变）；旧 site pending 不得被错误投递。
 6. **会议/强制召回/会议出入场**：全部由 Hub 应用服务在事务中改 `agent_sites`（含 secretary 跟随 boss、`preMeetingSiteId` 回退）；Node 不参与决定，只会收到因进入 meeting room 产生的 delivery。
 7. **身份/审计**：secretary 使用自己的 agent token（MCP 到 Hub）；不持有/不使用 boss token；Node 只按既有 agent 机制注入 token/凭据；audit `actor=secretary/delegatedBy=boss` 由 Hub 记录。
-8. **onboarding / Settings**：06 创建 secretary、Settings → SECRETARY 均经 Hub API/配置/审计；Node 选择走 M6 放置；不新增 Node 侧配置或部署参数。
+8. **onboarding / Settings**：06 创建 secretary、Settings → Secretary 均经 Hub API/配置/审计；Node 选择走 M6 放置；不新增 Node 侧配置或部署参数。
 9. **阶段关系**：M6 范围不变（分布式执行）；M6 完成后进入 M7 SECRETARY；M7 完成前 Stage 4 不关闭、Stage 5 不开始。M6 的 Node/WSS/Broker/placement/sleep/replay 验收不受 CR-003 影响；setup 步数由 M7 改为 8 步（05 节点、06 secretary、07 leader 可选、08 项目可选），M6 期间按旧 6 步。

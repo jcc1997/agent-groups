@@ -93,7 +93,7 @@
 
 - hub 崩溃：重启后恢复 agent 会话 / 待办 / site；未完成消息标记“发送失败”；
 - agent 崩溃：状态 error/stalled；leader 汇总，不直接轰炸 boss；
-- secretary 崩溃 / 停止：Settings → SECRETARY 与秘书入口显示状态，可启动 / 重启；boss room 历史仍可浏览；session 按 id resume；
+- secretary 崩溃 / 停止：Settings → Secretary 与秘书入口显示状态，可启动 / 重启；boss room 历史仍可浏览；session 按 id resume；
 - 浏览器断线：SSE 重连，补齐未读；
 - 数据损坏：启动时检测，提示从 git/文件快照恢复；不自动删数据；
 - 磁盘满：写操作失败提示，保留本地编辑；

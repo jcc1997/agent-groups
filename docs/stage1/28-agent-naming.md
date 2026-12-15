@@ -65,7 +65,7 @@
 - setup 首个 leader：同一规则；名称留空则用生成值；
 - Secretary：
   - onboarding 06 显示名称字段，默认 `Old Humpy`，带 refresh；
-  - Settings → SECRETARY 可改名称 / refresh；
+  - Settings → Secretary 可改名称 / refresh；
   - 改 name 不改变 role、site、token、审计身份；
   - 已有 secretary 消息的作者名按新 name 同步展示（原型/实现）；
 - 任何地方都不显示“未命名 agent”或以角色名代替展示名。

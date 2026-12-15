@@ -93,12 +93,12 @@ leader 提交验收时必须包含：
 | 质量不达标 | 自己打回，不提交验收 | 无（不打扰 boss） |
 | 长时间无进展 | 说明卡点 | Leader 房间 / 待办 |
 | runtime 不可用 | 报告平台状态 | 设置页 / Leader 房间 |
-| secretary 停止 / 报错 | boss 在 Settings → SECRETARY 启动 / 重启 | 秘书入口与设置里的状态；历史仍可浏览 |
+| secretary 停止 / 报错 | boss 在 Settings → Secretary 启动 / 重启 | 秘书入口与设置里的状态；历史仍可浏览 |
 
 ## 7. 多 runtime 行为
 
 - 平台只有「agent」一层，runtime 是接入层；任意 agent 可以选择任意已检测可用的 runtime；
-- boss 创建 leader 时可以选择 runtime；秘书在引导第 06 步与 Settings → SECRETARY 选择 runtime；
+- boss 创建 leader 时可以选择 runtime；秘书在引导第 06 步与 Settings → Secretary 选择 runtime；
 - leader 可以在配置里指定自己创建 niuma 时使用的 runtime；
 - runtime 未安装 / 版本不支持时，不能创建 / 启动该 agent；平台不自动安装、不检测登录、不重试 / 降级；
 - 换 runtime 不改变 boss 看到的产品行为；切换 secretary runtime 会重启并开启新 session。

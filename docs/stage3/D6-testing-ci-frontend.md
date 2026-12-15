@@ -3,7 +3,7 @@
 
 > **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录，待 Stage4 清理。
 
-> **CR-003 / M7 测试与前端增量（2026-12-15，计划，未运行）**：见 §15——onboarding 8 步（06 秘书必选）、秘书 tab/boss room、site 显示与切换、会议 request→confirm→auto-jump→multi-leader→close、@secretary、Settings → SECRETARY、knowledge 目录、acceptance 回归。**E2E 数量为计划，不是已通过结果**；as-built 基线仍为 21 用例（2026-12-15 CR-002 清理后）；E1/E10 已在 §5.2 更新为 M7 目标，实施前不得当作现状。
+> **CR-003 / M7 测试与前端增量（2026-12-15，计划，未运行）**：见 §15——onboarding 8 步（06 秘书必选）、秘书 tab/boss room、site 显示与切换、会议 request→confirm→auto-jump→multi-leader→close、@secretary、Settings → Secretary、knowledge 目录、acceptance 回归。**E2E 数量为计划，不是已通过结果**；as-built 基线仍为 21 用例（2026-12-15 CR-002 清理后）；E1/E10 已在 §5.2 更新为 M7 目标，实施前不得当作现状。
 
 
 - 版本：v0.8（CR-003 / M7 测试计划 2026-12-15；D8 flow 测试 2026-12-14；不改原 Stage4 UI 门禁）
@@ -14,7 +14,7 @@
 - v0.3 修订：暂不对外，先不做 nightly / release 两阶段。
 - v0.5 修订：前端不做单测；main 的完成标准是端到端测试（E2E）通过 = ready to use。
 - v0.6 修订（boss）：**项目内没有"集成测试"这个概念**——一个 feature 的改动由同一个 MR 改完整条链路，不存在"多个团队分别开发再对接"的场景。**我们只有两类测试：单元测试 + E2E**。原"集成/契约"里的内容分别并入这两类（见 §3.2）。
-- **v0.8 修订（CR-003，2026-12-15，计划）**：onboarding 8 步（06 秘书必选）；E1 与 E10 按 M7 目标重写；新增 M7 用例清单（§15）；前端路由加秘书 tab/boss room、全局会议、Settings → SECRETARY、site 展示，移除 leader 房间会议 tab；E2E 基线/as-built 差异与“未运行”标注。
+- **v0.8 修订（CR-003，2026-12-15，计划）**：onboarding 8 步（06 秘书必选）；E1 与 E10 按 M7 目标重写；新增 M7 用例清单（§15）；前端路由加秘书 tab/boss room、全局会议、Settings → Secretary、site 展示，移除 leader 房间会议 tab；E2E 基线/as-built 差异与“未运行”标注。
 
 ## 1. 当前阶段的边界
 
@@ -71,7 +71,7 @@ Stage 4 是**内部开发、不发布**：没有外部用户、不需要发版�
 | `room_say` 批量原子；卡片 kind 校验；一个卡片一个 decision；`TODO_EXISTS` | 单元 |
 | 验收：submit → 房间+卡+待办；decision → 关需求+停 niuma+写验收知识 | 单元（编排逻辑）+ E2E（E5） |
 | **CR-003** site：默认/允许集合、切换触发集（发送/召回/会议/room_enter）、secretary 恒随 boss、打开/Cmd+K 不切、membership ≠ delivery、backlog 可读、acceptance site | 单元（状态机/事务）+ E2E（M7-E3/M7-E10） |
-| **CR-003** onboarding 8 步、06 秘书必选/失败停留、secretary 单例/不可删、Settings → SECRETARY | 单元 + E2E（M7-E1/M7-E6） |
+| **CR-003** onboarding 8 步、06 秘书必选/失败停留、secretary 单例/不可删、Settings → Secretary | 单元 + E2E（M7-E1/M7-E6） |
 | **CR-003** 会议 request→confirm→auto-jump→多 leader→close 回位/历史；leader 不能开/关；@ 仅 boss/secretary 强制召回 | 单元（状态机/preMeetingSite/权限）+ E2E（M7-E4/M7-E5） |
 | **CR-003** 知识目录权限、`boss_memories` 删除、`knowledge_*`、无 DB 记忆、无 summarizer | 单元（权限/迁移）+ E2E（M7-E7/M7-E8） |
 | **CR-003** 审计 actor=secretary/delegatedBy=boss、消息 authorKind、自己的 token、无额外硬闸门 | 单元 + E2E（M7-E9） |
@@ -154,7 +154,7 @@ Stage 4 是**内部开发、不发布**：没有外部用户、不需要发版�
 | `/projects` / `/projects/:id` | 项目/需求/任务 | 需求树、任务列表（branch/MR） | M4 |
 | `/projects/:id/knowledge` | 知识库 | 文件树/阅读/检索 | M4 |
 | `/projects/:id/board/:reqId` | 需求白板 | 页/块渲染与编辑 | M4 |
-| `/settings` | 设置 | runtime 状态、token、自动 git、日志路径；**SECRETARY section**（runtime/model/provider/system prompt/skills/status/start-stop-restart/reset/site） | M1/M7 |
+| `/settings` | 设置 | runtime 状态、token、自动 git、日志路径；**Secretary section**（runtime/model/provider/system prompt/skills/status/start-stop-restart/reset/site） | M1/M7 |
 | `/meetings` | 全局会议列表/导航 | 标题、参与人、状态、创建时间、可选项目；含 requested/open/closed；点击进 meeting room | M7 |
 | `/rooms/meeting/:id` | 会议房间（全局入口） | 会议消息；请求确认后 boss 自动跳转；closed 只读历史 | M5/M7 |
 
@@ -289,7 +289,7 @@ D8 新增第三类测试：**分布式 flow 测试（headless，多进程/多机
 | M7-E3 | site 展示与切换 / 投递边界 | 设 leader site=office（或初始 leader room 后切）；boss 在 leader room 发消息（不 @）；在另一 room 发消息；打开 page/Cmd+K；查 `GET /sites`、`room_read`、turn 记录 | 页面展示每角色 site；打开不切、发消息才切；boss 在 leader room 任意消息 → leader 强制召回；非 site room 不实时投递（backlog 可 `room_read`）；`room_enter` 仅显式；secretary 始终=boss；`site.changed` 事件 |
 | M7-E4 | 会议：request→confirm→auto-jump→multi-leader→close | leader A 在 leader room `meeting_request`（含 leader B）→ boss UI 确认 → 自动跳转 meeting room → 多 leader 发言 → 关闭；中途召回一个成员；再查历史 | request 卡片/待办、不建房/不改 site；确认后 room=meeting、全员（boss/secretary/A/B）入场、preMeetingSite 记录、boss 自动跳 `/rooms/meeting/:id`；leader 不能 confirm/close；close 仅仍在 meeting 的成员回 pre，被召回者保留；closed 历史可读、全局列表保留；无纪要字段也 close 成功；无 summary LLM 调用 |
 | M7-E5 | @secretary / meeting @ / 消息身份 | 在 leader room `@secretary`（boss 发）触发；leader 发 `@secretary` 观察；meeting room boss/secretary @ 某成员；查看消息/审计 | 仅 boss 的 @ 触发 secretary；leader 的 @ 不算召唤；meeting @ 仅 boss/secretary 且只召回当前成员；secretary 消息 authorKind=secretary、UI 样式 “Secretary（代表 boss）”；audit actor=secretary/delegatedBy=boss；非成员不被拉入会议 |
-| M7-E6 | Settings → SECRETARY | 打开 Settings；改 runtime/model/provider/system prompt/skills（默认 secretary-duty）；停止/启动/重启；重置会话；切换 runtime；查看 site | 唯一 secretary，无新建/删除入口；默认选中 secretary-duty；保存写入 config/agent config + 审计；切换 runtime 提示新 session 且旧 session 不 resume；重置会话清空上下文但保留 knowledge 文档；状态/site 正确；不能删除（API 403） |
+| M7-E6 | Settings → Secretary | 打开 Settings；改 runtime/model/provider/system prompt/skills（默认 secretary-duty）；停止/启动/重启；重置会话；切换 runtime；查看 site | 唯一 secretary，无新建/删除入口；默认选中 secretary-duty；保存写入 config/agent config + 审计；切换 runtime 提示新 session 且旧 session 不 resume；重置会话清空上下文但保留 knowledge 文档；状态/site 正确；不能删除（API 403） |
 | M7-E7 | 记忆/知识目录 | 用 secretary 通过 knowledge_* 写 `agents/<secretaryId>/open-items.md`、`boss/preferences.md`、项目知识；leader 读 boss/；leader 读别的 agent 目录；检查文件系统/DB/自动 git | 目录正确（无 knowledge/secretary）；权限矩阵生效；`boss_memories` 表不存在；无 open_items/leader_briefs 表；无 memory_capture/boss_memory_* 工具；文件进自动 git；白板目标路径（若 M7 迁移）且仍 markdown 页 |
 | M7-E8 | 无一次性总结 / 无 DB 记忆 | 会议中不写任何纪要就 close；全程检查日志/DB/SSE；用 secretary 写 room 纪要 + 项目知识 | close 成功（无 hard gate）；无 summary LLM/job/表/接口调用；纪要只来自 secretary 的 room 消息/知识 markdown；DB 无 memory 表；静态/运行时确认无 summarizer |
 | M7-E9 | 审计/安全 | 用 secretary token 调 MCP；检查消息/审计；尝试用 leader/niuma 发 decision；确认 secretary 不能读非成员 room/其他 agent 目录 | actor=secretary、delegatedBy=boss、source room/message；消息 authorKind=secretary；secretary 不是用 boss token；无额外权限弹窗；越权被 membership/role 正常拒绝；高风险 action 留 boss 指令引用 |
@@ -312,7 +312,7 @@ D8 新增第三类测试：**分布式 flow 测试（headless，多进程/多机
 - [ ] site 展示/切换/强制召回/backlog 语义；secretary 恒随 boss；
 - [ ] 会议 request→confirm→auto-jump→多 leader→close 回位/历史；leader 不能开/关；@ 规则；
 - [ ] @secretary 仅 boss 触发；消息身份/审计；
-- [ ] Settings → SECRETARY 全字段/启停重启/重置/切 runtime；
+- [ ] Settings → Secretary 全字段/启停重启/重置/切 runtime；
 - [ ] 知识目录/权限/无 boss_memories/无 DB 记忆/无 summarizer；
 - [ ] acceptance 仍为合法 site（boss/leader/secretary；niuma 不可）与原流程回归；
 - [ ] `make check` 绿；E2E 计划用例全绿并回写数量；文档 as-built 回写；

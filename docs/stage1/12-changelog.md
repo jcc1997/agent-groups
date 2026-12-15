@@ -2,7 +2,7 @@
 
 ## v1.16（2026-12-15，CR-003：SECRETARY + site / 房间模型 + 会议重做 + 知识重规划）
 
-- 新增全局唯一角色 **SECRETARY**（boss 幕僚长）：onboarding 改为 **8 步**，第 06 步必选创建秘书（01–04 介绍、05 节点、06 秘书、07 可选 leader、08 可选项目）；Settings → SECRETARY；Leader 列表顶部固定「秘书」tab → boss room；不可删除、无第二个、非自动创建；可停启 / 重启 / 重置会话；
+- 新增全局唯一角色 **SECRETARY**（boss 幕僚长）：onboarding 改为 **8 步**，第 06 步必选创建秘书（01–04 介绍、05 节点、06 秘书、07 可选 leader、08 可选项目）；Settings → Secretary；Leader 列表顶部固定「秘书」tab → boss room；不可删除、无第二个、非自动创建；可停启 / 重启 / 重置会话；
 - **site = currentRoomId**：每个 agent 始终有一个 site；只有发消息、强制召回、会议创建 / 关闭自动出入场、显式 `room_enter` 切换；打开 / 查看 / Cmd+K / 非房间页面不切；成员边界决定读写；secretary site 始终与 boss 一致；无 away / 外派 / followBoss 状态；
 - **room kind**：boss room（boss+secretary）、leader room（boss+leader+secretary，替代原 direct room；UI 名「Leader 房间」）、office room（leader+niuma）、meeting room（多 leader，v1 含 boss+secretary，按需 niuma）、acceptance room（boss+leader+secretary；niuma 不可）；
 - **会议**：从 leader 页移出 → 全局「会议」导航（待你确认 / 进行中 / 已结束）；leader 只能发起 meeting request，boss 确认后创建 meeting room、全员自动入场（记 preMeetingSiteId）、boss 前端自动跳转；只有 boss / secretary 可 close；leader 不能 close；关闭后仍在会成员回 preMeetingSiteId，已被强制召回者保留当前 site；会议只读保留；**无一次性会议总结 LLM**；纪要（decisions / owners / next steps / unresolved）是 `secretary-duty` workflow 期望，不是 Hub 硬闸门；白板仅关联需求时显示该需求共享白板；

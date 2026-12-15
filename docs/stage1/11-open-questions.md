@@ -42,7 +42,7 @@
 
 | 编号 | 决策 | 依据 |
 |---|---|---|
-| D-P31 | 新增全局唯一 **SECRETARY**（role=secretary，boss 幕僚长）；onboarding 8 步、第 06 步必选创建；Settings → SECRETARY；不可删除 / 无第二个；非后台自动创建；旧实例在秘书 tab / Settings 一次性创建 | CR-003 G |
+| D-P31 | 新增全局唯一 **SECRETARY**（role=secretary，boss 幕僚长）；onboarding 8 步、第 06 步必选创建；Settings → Secretary；不可删除 / 无第二个；非后台自动创建；旧实例在秘书 tab / Settings 一次性创建 | CR-003 G |
 | D-P32 | 每个 agent 有唯一 `site = currentRoomId`；切 site 仅：发消息 / 强制召回 / 会议创建与关闭的自动出入场 / 显式 `room_enter`；打开、查看、Cmd+K 不切；非房间页面保留上一个 site；无 away | CR-003 A |
 | D-P33 | 五种 room kind：boss room（boss+secretary）、leader room（boss+leader+secretary；UI 名「Leader 房间」）、office room（leader+niuma）、meeting room（多 leader，v1 含 boss+secretary，按需 niuma）、acceptance room（boss+leader+secretary；niuma 不可） | CR-003 A/D + lead 补充 |
 | D-P34 | 会议从 leader 页移出：全局「会议」导航（待你确认 / 进行中 / 已结束）；leader 只能发 meeting request；boss 确认 → 建 room → 全员自动入场 → boss 前端自动跳 `#/meetings/<id>`；只有 boss / secretary 可 close | CR-003 D/E |

@@ -1,10 +1,10 @@
 # Stage 1 产品定义验收记录
 
 - 日期：2026-12-04（首次通过）；**2026-12-15 因 CR-003 重新打开，待验收**
-- 状态：**重新打开（CR-003 SECRETARY，v1.16，待验收）**
+- 状态：**重新打开（CR-003 Secretary，v1.16，待验收）**
 - 阶段：Stage 1 产品定义
 - 原型：`docs/stage1/ui-design/prototype-vue/`（Vue 3.5 + TS + Vite，与 web 同栈）
-- 原型基线：v1.6 交互冻结（2026-12-04）；2026-12-15 更新为 CR-003 版（8 步引导 / 秘书 tab 与 boss room / 全局会议 / site 在场面板 / Settings → SECRETARY）
+- 原型基线：v1.6 交互冻结（2026-12-04）；2026-12-15 更新为 CR-003 版（8 步引导 / 秘书 tab 与 boss room / 全局会议 / site 在场面板 / Settings → Secretary）
 
 ## 首次验收（2026-12-04，已通过）
 
@@ -30,7 +30,7 @@
 - [x] 新增 [27-site-and-rooms.md](27-site-and-rooms.md)：5 种 room kind、site 规则、强制召回、会议出入场、成员矩阵、不变量
 - [x] 更新 00–13、15–22、25：移除旧假设（7 步引导、会议挂在 leader 页、leader 收尾 / 关会、单 leader 会议、`boss_memories`、旧 `memory_capture`、away、秘书自动创建等）
 - [x] [15-ui-interaction-spec.md](15-ui-interaction-spec.md) §15：交互要求汇总（入口 / 控件与命中区 / 菜单 / 快捷键 / 焦点 / 状态 / 转场 / 移动端 / site 边界）
-- [x] 原型已更新：8 步引导（06 必选秘书）、秘书 tab / boss room、全局会议（列表 / request / 会议房）、site 在场面板、Settings → SECRETARY、验收房含 secretary
+- [x] 原型已更新：8 步引导（06 必选秘书）、秘书 tab / boss room、全局会议（列表 / request / 会议房）、site 在场面板、Settings → Secretary、验收房含 secretary
 - [x] `screens/secretary.md`、`screens/meetings.md` 新建；`screens/meeting-room.md` 改为全局会议房间；`screens/onboarding.md` / `settings.md` / `leaders.md` / `acceptance-room.md` 同步
 
 同轮联动（不计入本文件的 Stage1 验收结论，但已交付）：

@@ -195,7 +195,7 @@
 | 写边界 | 所有写操作审计 actor=secretary、delegatedBy=boss、来源 room/message；高风险动作保留 boss 原始指令引用 |
 | 消息身份 | `authorKind=secretary`，不能伪装成 boss；UI 可显示 “Secretary（代表 boss）”；`decision` 由 secretary 发出时 authorKind 仍=secretary |
 | 硬闸门 | 身份/token、全局单例/不可删除、membership、site 不变量、会议只能 boss/secretary confirm/close/create、`decision` 仅 boss/secretary、无 DB 记忆/无 summarizer、数据完整性；**不把 workflow 规则（删除先确认、无纪要不能关会等）做成硬闸门** |
-| Settings → SECRETARY | runtime/model/provider/system prompt/skills（默认 secretary-duty）/状态/启动·停止·重启/重置会话/site；修改走正常配置保存与审计（`agent_config_audits`，before/after） |
+| Settings → Secretary | runtime/model/provider/system prompt/skills（默认 secretary-duty）/状态/启动·停止·重启/重置会话/site；修改走正常配置保存与审计（`agent_config_audits`，before/after） |
 
 - 没有新增 “secretary 二次确认弹窗 / 审批硬门槛”；是否先问 boss 由 prompt/skill/hard rules 决定（B 已定）。
 - 没有新增 “密钥类”字段暴露；Settings 读取/工具返回不含 token/API key/凭据；DSH/CLI 凭据沿用 per-agent 目录（0600、不进 git/日志）。
@@ -240,7 +240,7 @@
 ### 14.5 打包 / 部署
 
 - 不新增二进制/子命令/依赖；`web/` 仍 `go:embed`；单二进制形态不变。
-- 新角色不需要新部署参数；onboarding 06 只是在既有 setup 中调用创建 API；Settings → SECRETARY 是前端设置页 section。
+- 新角色不需要新部署参数；onboarding 06 只是在既有 setup 中调用创建 API；Settings → Secretary 是前端设置页 section。
 - Stage 5 的 v1 文档/部署/验收必须包含 secretary（CR-003 G.5）：安装后 onboarding 必含 06 创建秘书；验收包含秘书 tab/boss room/site/会议/知识目录。
 - 观测/日志/自动 git 沿用 D5 §12 as-built；新增内容仍本地、无云遥测。
 

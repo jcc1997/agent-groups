@@ -42,7 +42,7 @@ const props = defineProps<{
 const sections = [
   { id: 'access', anchor: 'set-access', num: '01', label: '访问' },
   { id: 'runtime', anchor: 'set-runtime', num: '02', label: '运行时' },
-  { id: 'secretary', anchor: 'set-secretary', num: '03', label: 'SECRETARY' },
+  { id: 'secretary', anchor: 'set-secretary', num: '03', label: 'Secretary' },
   { id: 'agents', anchor: 'set-agents', num: '04', label: 'Agents' },
   { id: 'nodes', anchor: 'set-nodes', num: '05', label: '执行节点' },
   { id: 'prompts', anchor: 'set-prompts', num: '06', label: '提示词' },
@@ -410,7 +410,7 @@ onUnmounted(() => {
         <section id="set-secretary" class="set-section">
           <SectionHeader
             num="03"
-            title="SECRETARY"
+            title="Secretary"
             description="全局唯一的秘书：与 boss 同级能力，随 boss 的 site 移动。这里配置它的 runtime、model、system prompt 与 skills。"
           />
           <div class="set-body secretary-settings">

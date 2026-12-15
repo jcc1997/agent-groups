@@ -8,7 +8,7 @@
 - v0.2 修订：审批/知会是 `room_say` 卡片消息（不经 adapter）；去掉独立 `mcp-server` 子命令（MCP endpoint 内置于 hub）；`thread_say` 合并进 `room_say`。
 - **v1.0 / D8 修订（2026-12-14）**：runtime manager 与 4 个 adapter 从 Hub 进程迁移到 Node 进程（ag-node）；Hub 只通过 NodeBroker + WSS 下发 AgentSpec/投递/停止，并接收事件。原 §1 的“hub 进程内 manager”是 D8 前的 as-built。D8 后 agent 进程由 Node 管理，Hub 无 runtime 子进程。详见 [D8](D8-hub-node-execution.md)。
 - v0.3 修订（boss 2026-12-09）：**取消 adapter 子进程与 `agent-groups adapter` 子命令**；进程统一为 **hub 进程 + agent 进程** 两类。codex/claude/pi 的协议驱动以 **hub 内 driver goroutine（库代码）** 直接驱动各自的 agent 进程；DSH 仍为 hub 内控制面 + dsh（agent 进程）内插件。新增 §1.1.1 进程边界选型的方案对比与结论（原 v0.2 把“adapter 是独立进程”当成了未披露的前置假设，属设计披露缺口）。
-- **v1.2 / CR-003 修订（2026-12-15；设计已收敛，文档已对齐、原型待验收）**：SECRETARY 是普通 `role=secretary` agent，复用 4 个 runtime、session、Node 放置、skills/prompt；不新增 adapter/服务/协议；Settings → SECRETARY、onboarding 06、重置会话、runtime 切换新 session 与 Node 放置见 §15。site/currentRoom 是 Hub 状态，不在 runtime/adapter。
+- **v1.2 / CR-003 修订（2026-12-15；设计已收敛，文档已对齐、原型待验收）**：SECRETARY 是普通 `role=secretary` agent，复用 4 个 runtime、session、Node 放置、skills/prompt；不新增 adapter/服务/协议；Settings → Secretary、onboarding 06、重置会话、runtime 切换新 session 与 Node 放置见 §15。site/currentRoom 是 Hub 状态，不在 runtime/adapter。
 
 ## 1. 总体设计
 
@@ -529,7 +529,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 - `AgentSpec` 增加/使用 `Role=secretary`（非 leader、非 niuma）；没有 niuma/leader 待办/验收职责；不进入 Agents 普通列表。
 - 提示词组合沿用四层，但角色通用职责用 **`role_secretary`**（`config.toml [prompts] role_secretary`；`GET /meta.promptDefaults` 增加 `roleSecretary`）：
   `平台介绍 → role_secretary → SECRETARY 专属 system prompt → 选中的 skills（默认 secretary-duty）→ 平台 hard rules`。
-- `secretary-duty` 是平台 skill 种子（`skills` 表 `created_by_kind=platform`，enabled）；Settings → SECRETARY 的 skills 列表与 leader 一样从共享仓库选择，**默认选中 `secretary-duty`**。为避免 leader/niuma 默认继承错误，该 skill 的默认选中是 secretary 专属逻辑（创建 secretary 时默认选中；不改变 leader/niuma 的默认集合）。
+- `secretary-duty` 是平台 skill 种子（`skills` 表 `created_by_kind=platform`，enabled）；Settings → Secretary 的 skills 列表与 leader 一样从共享仓库选择，**默认选中 `secretary-duty`**。为避免 leader/niuma 默认继承错误，该 skill 的默认选中是 secretary 专属逻辑（创建 secretary 时默认选中；不改变 leader/niuma 的默认集合）。
 - skills 物化与四 runtime 路径与 D2 §14 相同；无新增 adapter 能力/协议字段。
 
 ### 15.2 Settings 与生命周期（runtime 侧）

@@ -210,7 +210,7 @@ function createSecretaryAndContinue(): void {
             Hub 只做控制面；leader / niuma 需要在一台执行节点上运行，才能使用那台机器的 CLI、凭据和工作区。
           </p>
           <p v-else-if="step === 5" class="ob-body">
-            SECRETARY 是全局唯一、始终随行的幕僚长：替你对接所有 leader、起草 prompt、控会与纪要。先选 runtime 和 prompt，之后可在 Settings → SECRETARY 调整。
+            SECRETARY 是全局唯一、始终随行的幕僚长：替你对接所有 leader、起草 prompt、控会与纪要。先选 runtime 和 prompt，之后可在 Settings → Secretary 调整。
           </p>
           <p v-else-if="step === 6" class="ob-body">
             runtime 由你在节点上自行安装/登录，平台只负责检测和接入。首个 leader 只需要名称、prompt、runtime 和所在节点；启动后节点锁定，不能切换。
@@ -447,7 +447,7 @@ function createSecretaryAndContinue(): void {
                   <span>{{ skill.name }}</span>
                 </label>
               </div>
-              <span class="ob-secretary-skill-note">默认选中 secretary-duty；之后可在 Settings → SECRETARY 调整。</span>
+              <span class="ob-secretary-skill-note">默认选中 secretary-duty；之后可在 Settings → Secretary 调整。</span>
             </div>
             <p v-if="!secretaryAvailable" class="ob-setup-warn">
               需要先接入在线执行节点并准备 runtime，才能创建秘书。请返回上一步接入节点。

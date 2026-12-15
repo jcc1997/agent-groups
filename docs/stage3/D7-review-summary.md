@@ -250,7 +250,7 @@ sequenceDiagram
 | 安全（ADR-0008/D5） | token-only；默认 127.0.0.1；Origin/Host 校验；SSE 走 fetch+Header |
 | 测试（D6） | 只有单元测试（PR）+ E2E（main；as-built 21 用例，2026-12-15）→ 分布式 flow（D8）；无集成/契约测试概念；前端无单测；真机 smoke 里程碑手工；nightly/release 延后；**M7 增量（onboarding 8 步、site、meeting、secretary、knowledge）为计划，未运行** |
 | 成本（ADR-0009） | v1 不做成本能力 |
-| **SECRETARY（ADR-0012/CR-003）** | 全局唯一 `role=secretary` 一等 agent（普通 runtime agent，无新服务）；纳入 v1；onboarding 06 必选；Settings → SECRETARY；不可删除、可启停/重置；能力 ≈ boss、无额外硬闸门；身份/审计独立 |
+| **SECRETARY（ADR-0012/CR-003）** | 全局唯一 `role=secretary` 一等 agent（普通 runtime agent，无新服务）；纳入 v1；onboarding 06 必选；Settings → Secretary；不可删除、可启停/重置；能力 ≈ boss、无额外硬闸门；身份/审计独立 |
 | **site（ADR-0012）** | `site=currentRoomId`，每个角色（含 boss）恒有一个；只决定实时投递；membership 决定读写；打开/查看/Cmd+K 不切；发消息/强制召回/会议出入场/`room_enter` 才切；secretary 恒随 boss；无 away |
 | **room / meeting（ADR-0012）** | room kinds `boss|leader|office|meeting|acceptance`；leader room 三人，boss room 二人；多 leader 全局会议 request→confirm→close；leader 只能 request；仅 boss/secretary close；`preMeetingSiteId` 回位；纪要非闸门、无 summarizer |
 | **知识/记忆（ADR-0012）** | 自由目录 + markdown：`knowledge/agents/<id>/`、`knowledge/boss/`、项目知识；无 `knowledge/secretary/`、无 `boss_memories`/open_items/leader_briefs 表、无 curator；`memory_capture`/`boss_memory_*` 移除；白板目标归项目下 |
@@ -413,7 +413,7 @@ sequenceDiagram
 
 ### 14.2 关键决议一览（reviewer 先看这几条）
 
-1. **SECRETARY** 是一等、全局唯一、普通 runtime agent；onboarding **06 必选**（8 步）、Settings → SECRETARY、可启停/重启/重置、不可删除；不进 Agents 普通列表；能力 ≈ boss，**不加额外硬闸门**；规则在 prompt/`secretary-duty`；审计/消息身份独立。
+1. **SECRETARY** 是一等、全局唯一、普通 runtime agent；onboarding **06 必选**（8 步）、Settings → Secretary、可启停/重启/重置、不可删除；不进 Agents 普通列表；能力 ≈ boss，**不加额外硬闸门**；规则在 prompt/`secretary-duty`；审计/消息身份独立。
 2. **site**：每个角色（含 boss）恒有一个 `currentRoomId`；只决定实时投递；membership 决定读写；打开/查看/Cmd+K 不切；发消息/强制召回/会议出入场/显式 `room_enter` 才切；secretary 恒随 boss；无 away。
 3. **room kinds**：boss（boss+secretary，持久）；leader（boss+leader+secretary，替代 direct）；office（leader+niuma，替代 work）；meeting（participants，多 leader）；acceptance（保留：boss+leader+secretary，niuma 不可；关闭/回退原流程）。
 4. **会议**：leader 只能 `meeting_request`（leader room 卡片 + 待办）；boss/secretary confirm/create 建 room；全员入场 + `preMeetingSiteId`；boss UI 自动跳转；只有 boss/secretary close；close 只回仍在 meeting 的成员；已召回保留 site；closed 历史可读；全局会议列表/导航；leader 房间无会议 tab；纪要 workflow、非 close 闸门、无一次性总结 LLM。

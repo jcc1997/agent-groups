@@ -106,10 +106,10 @@
 | 名称 | 否 | 展示名，默认 `Old Humpy`；可编辑；refresh 用统一形容词+人名生成器换名；不改 role/id |
 | Runtime | 是 | 只列就绪 runtime；默认第一个可用项；默认预选 |
 | 模型 / Provider | 条件 | 仅当所选 runtime 需要显式配置时显示（当前 DSH）；默认从本机配置继承并预填，可覆盖 |
-| System prompt | 否 | 预填默认 secretary system prompt，可编辑；详细配置之后去 设置 → SECRETARY |
+| System prompt | 否 | 预填默认 secretary system prompt，可编辑；详细配置之后去 设置 → Secretary |
 | Skills | 否 | 与 leader 相同的统一 skill 选择器；**默认选中 `secretary-duty`**，可增删；不在 setup 展开 skill 编辑器 |
 
-- 秘书身份：角色 `secretary`，全局唯一；name 是展示名（默认 `Old Humpy`，类似 leader，可创建时编辑/refresh，之后可去 Settings → SECRETARY 改）；**不生成/不修改 secretary 的 role/id**；
+- 秘书身份：角色 `secretary`，全局唯一；name 是展示名（默认 `Old Humpy`，类似 leader，可创建时编辑/refresh，之后可去 Settings → Secretary 改）；**不生成/不修改 secretary 的 role/id**；
 - 06 不展示 Node 选择（默认当前节点/自动，与 v1 分布式执行一致；后续可在 Settings 中改 Node）；
 - 06 不展示权限/工具配置，使用平台默认（secretary 能力面与 boss 同级；不单独裁剪）；
 - 说明文案：`秘书是全局唯一的 AI 幕僚长，会跟随你的 site；创建后自动建立老板房，并加入所有已有 leader 房间。`
@@ -131,7 +131,7 @@
 ### 6.4 重看引导 / 已有秘书
 
 - 「重新查看引导」进入 06 时：显示 `秘书已创建` 只读摘要（runtime/model/skills）+ `下一步`，**不出现创建按钮**，不重复创建；
-- 已有旧数据但还没有秘书（升级实例）：从设置重看引导走到 06 可创建一次；正常产品的「一次性创建秘书」入口在秘书 tab / 设置 → SECRETARY（见 [secretary.md](secretary.md) §6）。
+- 已有旧数据但还没有秘书（升级实例）：从设置重看引导走到 06 可创建一次；正常产品的「一次性创建秘书」入口在秘书 tab / 设置 → Secretary（见 [secretary.md](secretary.md) §6）。
 
 ## 7. 07 创建首个 leader（可选）
 
@@ -217,7 +217,7 @@ leader 最小表单：
 - 进度 dots `01–08` 可点击回看已完成步骤（不丢已填状态）；当前步高亮，已完成打勾；
 - 主按钮 ≥44px 高、整按钮可点；refresh 名字按钮 32–36px 可点且有 aria-label；
 - 06 的 runtime 选择是单选卡片/单选列表，整项可点；
-- 06 表单里的 skills 摘要默认显示 `secretary-duty`（已选）；如需调整可展开同一 skill 选择器（等同 leader skill picker），或留到 Settings → SECRETARY 修改；
+- 06 表单里的 skills 摘要默认显示 `secretary-duty`（已选）；如需调整可展开同一 skill 选择器（等同 leader skill picker），或留到 Settings → Secretary 修改；
 - 引导内不出现「新建第二个秘书」「删除秘书」。
 
 ### 10.3 菜单与快捷键

@@ -77,7 +77,7 @@ Node 本地的 working directory 由 Node daemon 管理，Hub 不读取、不展
 
 1. 在已接入的执行节点上选择 runtime / model（来自节点能力）；
 2. 填写 system prompt（默认即可）、skills 默认含 `secretary-duty`；
-3. 创建后 secretary 固定在该 Node；之后在 Settings → SECRETARY 可查看 / 修改执行节点（按 §6 规则：启动后锁定）。
+3. 创建后 secretary 固定在该 Node；之后在 Settings → Secretary 可查看 / 修改执行节点（按 §6 规则：启动后锁定）。
 
 没有在线节点时不能创建 secretary → 引导停在第 06 步，需回 05 或重新检测（06 不可跳过）。
 
@@ -120,7 +120,7 @@ Node 本地的 working directory 由 Node daemon 管理，Hub 不读取、不展
 - Node 只在创建/启动前可改；启动后锁定；
 - v1 不支持把 agent 迁移到其他 Node；
 - Node 离线时不允许 start，但消息可以排队；
-- secretary 的执行节点在 Settings → SECRETARY 配置（默认本地 / 自动）；
+- secretary 的执行节点在 Settings → Secretary 配置（默认本地 / 自动）；
 - niuma 的默认 Node 是 leader 的 Node，不限制选其他 Node；
 - 所有 agent 的协作消息仍只经 Hub。
 
@@ -148,7 +148,7 @@ Node 本地的 working directory 由 Node daemon 管理，Hub 不读取、不展
 - leader 配置：
   - 基础区显示 Node；
   - 启动后只读；
-- Settings → SECRETARY：
+- Settings → Secretary：
   - 显示当前执行节点与实际状态（running / idle / sleeping / stopped / error）；
   - 执行节点选择（默认本地 / 自动）；启动后锁定；
 - niuma 创建/配置：

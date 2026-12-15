@@ -30,7 +30,7 @@ M6 分布式执行（进行中，范围不变：Node/WSS/Broker/placement/sleep/
 6. **全局会议 + 多 leader**：leader room 内 `meeting_request` → boss confirm → 全员入场/preMeetingSiteId → boss 前端自动跳转；多 leader/可选 niuma；仅 boss/secretary close；回位/保留；closed 历史可读；全局列表/导航；leader 房间无会议 tab；纪要 workflow 非闸门、无 summarizer。
 7. **recall semantics**：boss 在 leader room 任意消息 → leader 召回；boss/secretary 找 leader → 召回；boss 找 secretary（恒随）；meeting @ 仅 boss/secretary + 当前会议成员；不拉非成员；niuma 无额外召回。
 8. **memory free directories**：`knowledge/agents/<agentId>/`、`knowledge/boss/`、项目知识、白板目标归项目下；**删除 `boss_memories`**；无 open_items/leader_briefs/记忆表；`memory_capture`/`boss_memory_*` 移除；`knowledge_*` 工具；无 curator。
-9. **permissions/audit**：secretary 与 boss 同级能力、无额外硬闸门；自己的 token；audit `actor=secretary/delegatedBy=boss/source`；消息 authorKind=secretary；`decision` 对 secretary 开放；Settings → SECRETARY。
+9. **permissions/audit**：secretary 与 boss 同级能力、无额外硬闸门；自己的 token；audit `actor=secretary/delegatedBy=boss/source`；消息 authorKind=secretary；`decision` 对 secretary 开放；Settings → Secretary。
 10. **UI**：秘书 tab、boss room、site 展示、全局会议页、自动跳转、@secretary、Settings section、onboarding 8 步、knowledge 只读/周边（具体视觉由原型阶段定）。
 11. **tests/acceptance**：单测、E2E 目标改写（E1/E10）+ M7 新用例、迁移/升级验证、验收矩阵、文档回写。
 
@@ -61,7 +61,7 @@ M6 分布式执行（进行中，范围不变：Node/WSS/Broker/placement/sleep/
 
 - `role=secretary` 全局唯一；**有 name 展示名，默认 `Old Humpy`**（onboarding/Settings 可改/refresh，不改 role/id/site/审计）；agent 配置/审计；独立 token；不进 Agents 普通列表；无 niuma、无 leader todo/验收。
 - `GET/POST /api/v1/secretary`（未创建 404；重复 409 `SECRETARY_EXISTS`）；一次性创建；不可删除（`SECRETARY_UNDELETABLE`）；`POST /agents/{id}/restart`、`reset-session`。
-- Settings → SECRETARY：runtime/model/provider/system prompt/skills（默认 `secretary-duty`）/status/start/stop/restart/reset/site；改配置下次运行生效；切换 runtime 新 session 提示；重置会话保留文件知识；配置审计。
+- Settings → Secretary：runtime/model/provider/system prompt/skills（默认 `secretary-duty`）/status/start/stop/restart/reset/site；改配置下次运行生效；切换 runtime 新 session 提示；重置会话保留文件知识；配置审计。
 - `role_secretary` 提示词层 + `secretary-duty` 平台 skill seed；`promptDefaults.roleSecretary`。
 - Node 放置按 M6：默认本地/自动；启动后锁定；secretary 在 Node 上普通执行。
 
@@ -83,7 +83,7 @@ M6 分布式执行（进行中，范围不变：Node/WSS/Broker/placement/sleep/
 - Leader 列表最前固定秘书 tab（不是 leader row、不参与排序、不需搜索）；移动端同样顶部入口；打开的是 boss room；Cmd+K 仍全局搜索（非秘书入口）。
 - 打开 tab/查看历史不切 site；boss 在 boss room 实际**发消息**才把 boss site 切 boss room，secretary 跟随；关闭页面不切。
 - leader room 成员 = boss + leader + secretary；secretary 自动加入全部既有/新建 leader room；secretary 消息独立样式（“Secretary / 代表 boss”）；composer 支持 `@secretary`（仅 boss @ 触发召唤）。
-- secretary 不在 Agents 普通列表；Settings → SECRETARY 独立 section；无“新建/删除 secretary”。
+- secretary 不在 Agents 普通列表；Settings → Secretary 独立 section；无“新建/删除 secretary”。
 
 **验收**：E2E M7-E2/M7-E5；单测成员/未读/site 不切。
 
@@ -156,7 +156,7 @@ M6 分布式执行（进行中，范围不变：Node/WSS/Broker/placement/sleep/
 | ID | Flow | 通过标准 |
 |---|---|---|
 | M7-F1 | onboarding 8 步 + 秘书单例 | 06 必选不可跳过；失败停留；成功后唯一 secretary、boss room、leader room 三人；已有实例一次性创建只成功一次 |
-| M7-F2 | Settings → SECRETARY | runtime/model/provider/prompt/skills 可改并审计；默认 secretary-duty；start/stop/restart/reset；切 runtime 新 session；不可删；无多实例入口 |
+| M7-F2 | Settings → Secretary | runtime/model/provider/prompt/skills 可改并审计；默认 secretary-duty；start/stop/restart/reset；切 runtime 新 session；不可删；无多实例入口 |
 | M7-F3 | secretary tab / boss room / site | 顶部 tab、未读、打开 boss room；打开不切 site、发消息才切；secretary 跟随 boss；Cmd+K 仍搜索 |
 | M7-F4 | site 状态机 | 默认/允许集合正确；打开/读/`room_read` 不切；发送/召回/会议/`room_enter` 切；secretary 恒随 boss；niuma 不可 acceptance |
 | M7-F5 | site×delivery | 仅 site room 实时投递；其他 backlog 可读；site 变化重算；不丢不重；旧 site pending 不误投 |
@@ -172,7 +172,7 @@ M6 分布式执行（进行中，范围不变：Node/WSS/Broker/placement/sleep/
 ## 4. 验收大纲（CR-003 G.6 + 实现细化）
 
 - [ ] onboarding 第 06 步必须创建 secretary；不能跳过；失败停留；完成后唯一 secretary、boss room、leader room 三人成员；既有 leader room 也加入 secretary；后续新建 leader room 自动包含；
-- [ ] Settings → SECRETARY 可改 runtime/model/provider/system prompt/skills（默认 secretary-duty）/状态；可启动停止重启、重置会话；切换 runtime 新 session 提示；无新建/删除；不可删除 API 拒绝；
+- [ ] Settings → Secretary 可改 runtime/model/provider/system prompt/skills（默认 secretary-duty）/状态；可启动停止重启、重置会话；切换 runtime 新 session 提示；无新建/删除；不可删除 API 拒绝；
 - [ ] Leader 列表顶部秘书 tab；进入即 boss room；未读；移动端；Cmd+K 仍搜索；secretary 不在 Agents 普通列表；
 - [ ] site：boss/leader/niuma/secretary 每个角色显示当前 room；打开/查看/Cmd+K 不切；发消息/召回/会议出入场/room_enter 才切；boss 非房间页面保留上一 site；boss 进入 leader room 不切 leader；secretary 恒随 boss；
 - [ ] leader room、meeting room、acceptance room 有 secretary；acceptance 房 niuma 不可；secretary 消息 authorKind/样式；只有 boss @ 触发 secretary；leader @ 不算召唤；

@@ -2,7 +2,7 @@
 
 - 状态：**已定（设计决策，2026-12-15；A–G 已关闭，设计已收敛；文档已对齐、原型待验收；待进入实现（M6 后）；实施归 Stage 4 M7 SECRETARY）**
 - 日期：2026-12-15
-- 关联：[CR-003 SECRETARY](../../changes/CR-003-secretary-role.md)、[D1 领域模型](../../stage3/D1-architecture-overview.md)、[D3 工具/API](../../stage3/D3-tools-api-contracts.md)、[D4 存储](../../stage3/D4-storage-autogit.md)、[D5 审计/安全](../../stage3/D5-observability-security-packaging.md)、[D6 测试](../../stage3/D6-testing-ci-frontend.md)、[D8 Hub–Node](../../stage3/D8-hub-node-execution.md)、[M7 SECRETARY](../../stage4/M7-secretary.md)
+- 关联：[CR-003 Secretary](../../changes/CR-003-secretary-role.md)、[D1 领域模型](../../stage3/D1-architecture-overview.md)、[D3 工具/API](../../stage3/D3-tools-api-contracts.md)、[D4 存储](../../stage3/D4-storage-autogit.md)、[D5 审计/安全](../../stage3/D5-observability-security-packaging.md)、[D6 测试](../../stage3/D6-testing-ci-frontend.md)、[D8 Hub–Node](../../stage3/D8-hub-node-execution.md)、[M7 SECRETARY](../../stage4/M7-secretary.md)
 - 不改变：ADR-0001–0011 仍有效。本 ADR 只裁决 CR-003 带来的**角色 / 在场 / 房间 / 会议 / 知识记忆 / 审计**架构，不重开语言、runtime、传输、存储形态（SQLite + 文件 + autogit）等既有决策。
 
 ## 1. 背景
@@ -31,7 +31,7 @@ as-built（2026-12-15 前）与目标的主要缺口：
 ### 2.1 身份
 
 - 新增角色 `secretary`；**全局唯一一个实例**；有独立 agent identity、runtime、session、token、配置。
-- 不是 leader、不是 niuma；**不进入 Agents 普通列表**；出现在 Leader 列表顶部固定的“秘书”tab 与 Settings → SECRETARY。
+- 不是 leader、不是 niuma；**不进入 Agents 普通列表**；出现在 Leader 列表顶部固定的“秘书”tab 与 Settings → Secretary。
 - 没有自己的 niuma；不创建 leader 待办/审批/验收记录（审批/验收待办仍属于 leader/boss 流程；secretary 可代表 boss 处理）。
 - **不能删除**；可停止/启动/重启；用“重置会话”清空上下文（不删个人长期知识与项目知识）。
 
@@ -42,7 +42,7 @@ as-built（2026-12-15 前）与目标的主要缺口：
 - 创建秘书时同一事务/编排内：建 **boss room**（boss + secretary）；把 secretary 加入所有已存在 leader room（以及既有 acceptance room / open meeting room，见 §2.4）；后续新建 leader room 自动包含 secretary。
 - 已有旧数据/升级实例尚无 secretary：在秘书 tab / Settings 提供**一次性创建**入口，走同一创建流程；不存在“新建第二个/删除”的入口。
 - 生命周期同普通 agent：created → starting → idle / running / stalled / stopped / error；空闲可休眠，消息/@/会议唤醒；持久 session 按 session id resume。
-- 设置：Settings → SECRETARY 管 runtime / model / provider / system prompt / skills（默认选中 `secretary-duty`）/ 状态 / 启动·停止·重启 / 重置会话 / site 展示；Node 选择随 M6 放置能力（默认本地或自动）。修改 prompt/skills/model 下一次运行生效；切换 runtime 开启新 session（旧 session 不能跨 runtime resume，UI 提示）；重置会话保留文件知识。
+- 设置：Settings → Secretary 管 runtime / model / provider / system prompt / skills（默认选中 `secretary-duty`）/ 状态 / 启动·停止·重启 / 重置会话 / site 展示；Node 选择随 M6 放置能力（默认本地或自动）。修改 prompt/skills/model 下一次运行生效；切换 runtime 开启新 session（旧 session 不能跨 runtime resume，UI 提示）；重置会话保留文件知识。
 - 系统提示词分层：平台介绍 → `role_secretary` 通用职责 → SECRETARY 专属 prompt → skills（默认 `secretary-duty`）→ 平台 hard rules。
 
 ### 2.3 能力与规则边界
@@ -209,7 +209,7 @@ data/
 - **audit_log**：增加 `delegated_by`、`source_room_id`、`source_message_id`；secretary 所有写操作 actor=secretary、delegatedBy=boss；高风险操作保留 boss 原始指令引用。
 - **移除**：`boss_memories`（drop）；不新建 `open_items` / `leader_briefs` / 记忆表；as-built `subscriptions`（activeRoom 指针）由 `agent_sites` 取代/退役；`kb_fts` 仍仅项目 knowledge。
 - **迁移**：M7 schema v7（append-only）；Stage 4 未发布，不承诺兼容旧 room/meeting 形状；提供现有数据 backfill（kind 映射、site 回填、session 等）与“无 secretary 的一次性创建”路径。**目标表精确数量不在 ADR 冻结**，M7 落地后回写 D4。
-- **config**：`config.toml [prompts]` 增加 `role_secretary`；Settings → SECRETARY 的 runtime/model/provider/prompt/skills 存在既有 agent 配置表/审计；`secretary-duty` 作为平台 skill 种子（默认选中仅对 secretary）。onboarding 完成前要求 secretary 存在（服务端 `SECRETARY_REQUIRED`），既有已 onboarding 但无 secretary 的实例走一次性创建入口。
+- **config**：`config.toml [prompts]` 增加 `role_secretary`；Settings → Secretary 的 runtime/model/provider/prompt/skills 存在既有 agent 配置表/审计；`secretary-duty` 作为平台 skill 种子（默认选中仅对 secretary）。onboarding 完成前要求 secretary 存在（服务端 `SECRETARY_REQUIRED`），既有已 onboarding 但无 secretary 的实例走一次性创建入口。
 
 ## 8. 备选方案与否决理由
 

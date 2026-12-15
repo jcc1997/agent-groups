@@ -212,7 +212,7 @@ boss room / leader room / office room: 创建即永久 open
 - `role=secretary`；全局唯一一个实例；不是 leader、不是 niuma；没有自己的 niuma；无 leader 待办 / 验收待办；
 - 能力面与 boss 同级（不额外裁剪）；读 / 写受 room membership 约束；
 - 不能删除；无“创建第二个”入口；onboarding 必须创建、不是自动创建；
-- Settings → SECRETARY 管理 runtime / model / provider / system prompt / skills（默认 `secretary-duty`）/ 状态与启停 / 重置会话 / site / 执行节点；
+- Settings → Secretary 管理 runtime / model / provider / system prompt / skills（默认 `secretary-duty`）/ 状态与启停 / 重置会话 / site / 执行节点；
 - 重置会话只开新 session，不清知识文件；切换 runtime 需重启并新 session；
 - 审计 actor=secretary、delegatedBy=boss。
 
@@ -293,7 +293,7 @@ boss room / leader room / office room: 创建即永久 open
 | 创建 secretary | 仅 onboarding / 一次性创建 | — | — | — | — |
 | 创建 niuma | — | — | ✓ | — | — |
 | Agent 配置（leader） | ✓ | ✓（代表 boss） | — | — | — |
-| Agent 配置（secretary） | Settings → SECRETARY | — | — | — | — |
+| Agent 配置（secretary） | Settings → Secretary | — | — | — | — |
 | 创建 / close meeting | 确认 request / close | 发起（boss 指示）/ close（boss 指令） | 发起 request | — | — |
 | 验收提交 / 裁决 | 裁决 | 可读可发言（无待办、非默认裁决人） | 提交 | — | — |
 | Room 成员读写 | 按 membership | 按 membership（所在 / 被加入的 room） | 按 membership | 按 membership | — |

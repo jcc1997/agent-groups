@@ -3,7 +3,7 @@
 
 # Agent Groups 产品定义（v1.16）
 
-- 状态：**v1.16 已重新打开（CR-003 SECRETARY，2026-12-15，待验收）**；v1.15 基线：异地部署 / 多执行节点（2026-12-14，待验收）、容器能力已移出 v1、agent id=slug + 展示名、Skills v2 已实现
+- 状态：**v1.16 已重新打开（CR-003 Secretary，2026-12-15，待验收）**；v1.15 基线：异地部署 / 多执行节点（2026-12-14，待验收）、容器能力已移出 v1、agent id=slug + 展示名、Skills v2 已实现
 - 日期：2026-12-15
 - 说明：本目录只描述**产品行为**（形态、交互、体验、文案、状态），不写版本范围、里程碑与技术实现。
   - 版本范围 / 推进节奏：见 [`ROADMAP.md`](../../ROADMAP.md)（v1 收口顺序：M6 分布式执行 → **M7 SECRETARY** → Stage 5）
@@ -54,7 +54,7 @@
 | [screens/search.md](screens/search.md) | 全局搜索 |
 | [screens/team.md](screens/team.md) | 团队 / niuma 管理 |
 | [screens/project-requirement.md](screens/project-requirement.md) | 项目/需求页 |
-| [screens/settings.md](screens/settings.md) | 设置页（含 **Settings → SECRETARY**） |
+| [screens/settings.md](screens/settings.md) | 设置页（含 **Settings → Secretary**） |
 | [screens/nodes.md](screens/nodes.md) | 执行节点管理 |
 | [ui-design/prototype-vue/](ui-design/prototype-vue/) | canonical 原型（Vue 3.5 + TS + Vite，与 web 同栈；含 8 步引导 / 秘书 / 全局会议 / site） |
 | [ui-design/ui-framework.md](ui-design/ui-framework.md) | Layer 1 通用 UI 设计框架 |
@@ -66,16 +66,16 @@
 ## 当前完成度
 
 - 产品形态、访问方式、安装/runtime、信息架构、核心流程已成型；
-- **角色**：boss / secretary / leader / niuma；SECRETARY 全局唯一、onboarding 第 06 步必选创建、Settings → SECRETARY 配置（[26](26-secretary-role.md)）；
+- **角色**：boss / secretary / leader / niuma；SECRETARY 全局唯一、onboarding 第 06 步必选创建、Settings → Secretary 配置（[26](26-secretary-role.md)）；
 - **房间与 site**：boss room / leader room（Leader 房间）/ office room / meeting room / acceptance room；site 切换、强制召回、会议自动入场与回退、成员边界（[27](27-site-and-rooms.md)）；
 - **会议**：全局「会议」导航与会议列表；多 leader；leader 只能 request，boss 确认后建会并自动跳转；只有 boss / secretary 可 close；纪要为 workflow 期望；无一次性会议总结 LLM；
 - **知识**：三层（agent 个人 / boss 偏好 / 项目知识）纯 markdown 自由目录；无 `boss_memories` 等 DB 记忆表；
-- 页面规格：访问、首次引导（8 步）、Leader（秘书 tab + leader 列表 + 房间）、全局会议列表 / 会议房间、验收房间、审批卡片、项目、设置（含 SECRETARY / 执行节点）；
+- 页面规格：访问、首次引导（8 步）、Leader（秘书 tab + leader 列表 + 房间）、全局会议列表 / 会议房间、验收房间、审批卡片、项目、设置（含 Secretary / 执行节点）；
 - 首次引导含品牌露出 + 4 步基础教育 + 05 接入节点 + **06 必选创建秘书** + 07 可选 leader + 08 可选项目；
 - 创建 leader 支持 runtime/模型/专属 prompt/权限等配置；Leader 配置：提示词/Skills/团队/工具权限；
 - niuma 团队管理、设置页 Agents 列表/状态/目录、数据/版本管理等系统设置；
 - 需求决议白板：多页、所有会议共用、当前最新决议（仅当会议关联需求时显示），含技术调研/验证引用；
 - 项目页需求/知识库可点击进入详情；Vue 原型已有需求详情路由、知识库文件阅读、需求白板；
 - 异地部署：Hub 远程控制面 + 每台执行机器 `ag-node`；leader / secretary 选 Node，niuma 默认 leader Node；所有 agent 只经 Hub 交互；代码来源不属于 AG；
-- 可点击原型：`docs/stage1/ui-design/prototype-vue/`（Vue 3.5 + TS + Vite，与 web 同栈，组件 / 样式 / tokens 可复制）；已更新 CR-003 交互（8 步引导 / 秘书 tab / boss room / 全局会议 / site 在场面板 / Settings → SECRETARY）；
+- 可点击原型：`docs/stage1/ui-design/prototype-vue/`（Vue 3.5 + TS + Vite，与 web 同栈，组件 / 样式 / tokens 可复制）；已更新 CR-003 交互（8 步引导 / 秘书 tab / boss room / 全局会议 / site 在场面板 / Settings → Secretary）；
 - 产品决策与剩余待定记录在 11 / 21。

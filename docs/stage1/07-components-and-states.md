@@ -10,7 +10,7 @@
 | `RoomTabs` | Leader 页房间切换 | Leader 房间 / 验收；无会议 tab；验收关闭 |
 | `MeetingRequestCard` | Leader 房间时间线里的 meeting request 卡片 | 待确认 / 确认中 / 已确认（自动跳转）/ 暂不开 / 失败 |
 | `MeetingList` / `MeetingRow` | 全局会议列表（待你确认 / 进行中 / 已结束） | 空 / 载入 / 错误 / 各段 / 已关闭只读 |
-| `SecretarySettingsSection` | Settings → SECRETARY | 已创建 / 未创建（一次性创建入口）/ 保存中 / 保存失败 / 运行中 / 已停止 / 重置会话中 |
+| `SecretarySettingsSection` | Settings → Secretary | 已创建 / 未创建（一次性创建入口）/ 保存中 / 保存失败 / 运行中 / 已停止 / 重置会话中 |
 | `MessageCard` | Leader 房间审批 / 知会消息卡 | 审批 / 知会 |
 | `AcceptanceCard` | 验收聊天流卡片 | 待裁决 / 通过 / 打回 |
 | `AuthorKindBadge` | 消息作者身份：boss / Secretary（代表 boss）/ leader / niuma | 只读 |
@@ -46,7 +46,7 @@
 | 危险确认 | 删除 / 关闭 / 刷新 token / 结束会议 | 说明后果；不把纪要等 workflow 期望做成硬前置 |
 | 成功反馈 | 操作完成 | 轻量 toast，不打断 |
 
-补充：引导第 06 步的失败态必须停留在本步（无“跳过”）；未创建秘书的旧实例在秘书 tab 与 Settings → SECRETARY 显示一次性创建入口。
+补充：引导第 06 步的失败态必须停留在本步（无“跳过”）；未创建秘书的旧实例在秘书 tab 与 Settings → Secretary 显示一次性创建入口。
 
 ## 3. 交互原则
 

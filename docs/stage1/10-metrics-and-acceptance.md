@@ -122,7 +122,7 @@
 - 复制访问链接；
 - 刷新 token 后旧链接失效；
 - runtime 检测与指引可用；
-- **Settings → SECRETARY** 独立 section（不放进 Agents 普通列表；无新建 / 多实例入口）；
+- **Settings → Secretary** 独立 section（不放进 Agents 普通列表；无新建 / 多实例入口）；
 - 执行节点区域。
 
 ### 知识 / 记忆

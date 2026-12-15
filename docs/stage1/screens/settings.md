@@ -1,7 +1,7 @@
 # 设置页
 
 - 页面 ID：`settings`（分区 `#/settings/<section>`）
-- 版本：v2.0（2026-12-15，CR-003：新增 SECRETARY section、提示词增加 secretary 通用职责、知识目录说明、section 排序调整）
+- 版本：v2.0（2026-12-15，CR-003：新增 Secretary section、提示词增加 secretary 通用职责、知识目录说明、section 排序调整）
 - 状态：初稿
 - 关联：[CR-003](../../changes/CR-003-secretary-role.md)、[secretary.md](secretary.md)、[leader-config.md](leader-config.md)、[nodes.md](nodes.md)、[project-requirement.md](project-requirement.md)
 
@@ -40,7 +40,7 @@
 │  └─ [复制访问链接] [刷新 token]
 ├─ 02 Agent 运行时
 │  └─ DSH / Codex / Claude Code / Pi
-├─ 03 SECRETARY
+├─ 03 Secretary
 │  ├─ 概览：Old Humpy · Secretary · 全局唯一 · 状态 · site
 │  ├─ 运行：Runtime / 模型 / Provider / 执行节点
 │  ├─ 提示词：平台介绍(只读) / secretary 通用职责(只读，去 06 编辑) / 专属 system prompt(可编辑)
@@ -57,7 +57,7 @@
 ├─ 11 关于（版本 / License / 仓库 / 重新查看引导）
 ```
 
-## 4. SECRETARY section
+## 4. Secretary section
 
 > 全局唯一、一等 agent（role=secretary）；不是 leader、不是 niuma；不进入 Agents 普通列表；**没有新建 / 多实例 / 删除入口**。
 
@@ -144,7 +144,7 @@
 ## 5. Agents section（仅 leader / niuma）
 
 - 列所有 **leader / niuma** 的：头像名字、角色（leader / niuma · 角色）、状态、runtime、执行节点、数据目录；
-- **不列出 secretary**（它在 03 SECRETARY，由专属 section 管理）；不提供 secretary 的新建/配置入口；
+- **不列出 secretary**（它在 03 Secretary，由专属 section 管理）；不提供 secretary 的新建/配置入口；
 - 空态：`还没有 leader 或 niuma。`（引导去 Leader 页创建）；
 - 行不可在此处编辑配置（只读总览；leader 配置走 Leader 配置页，niuma 走 Leader 配置 → 团队）；
 - 数据目录只读展示：`~/.agent-groups/agents/<id>`（示例）。
@@ -158,7 +158,7 @@
 | **secretary 通用职责（`role_secretary`）** | 全局 secretary 角色通用职责 | 可编辑（新增） |
 | niuma 通用职责 | 全局 niuma 角色通用职责 | 可编辑 |
 
-- 专属 prompt 不在本 section 编辑：leader 在 Leader 配置 → 提示词；secretary 在 03 SECRETARY；niuma 在其配置；
+- 专属 prompt 不在本 section 编辑：leader 在 Leader 配置 → 提示词；secretary 在 03 Secretary；niuma 在其配置；
 - 提示词分层顺序（secretary）：平台介绍 → `role_secretary` 通用职责 → SECRETARY 专属 system prompt → 选中的 skills（默认含 `secretary-duty`）→ 平台 hard rules；
 - 保存后下一次运行生效；不改变历史；
 - 只读平台层不可改坏；不提供「角色模板」应用。
@@ -205,7 +205,7 @@
 ### 10.1 入口 / 退出
 
 - 顶栏设置图标 → 默认 01 访问；一级/关于等跳转按锚点；`#/settings/<section>` 深链直达（如 `#/settings/secretary`）；
-- 从秘书 tab/老板房/无秘书创建入口 → 03 SECRETARY；
+- 从秘书 tab/老板房/无秘书创建入口 → 03 Secretary；
 - 切分区走目录/分段（不刷新整页）；离开有未保存修改时确认；
 - 退出/切页不改变任何 site；修改设置不改变 site。
 
@@ -302,7 +302,7 @@
 
 ## 12. 验收标准
 
-- 设置目录新增并排在 02 运行时之后、Agents 之前的 `SECRETARY` section；可深链 `#/settings/secretary`。
+- 设置目录新增并排在 02 运行时之后、Agents 之前的 `Secretary` section；可深链 `#/settings/secretary`。
 - SECRETARY 可配置 runtime / model / provider / system prompt / skills（默认选中 `secretary-duty`，同一 skill picker）；可启停/重启/重置会话；展示状态与 site；无新建/多实例/删除入口。
 - Agents 列表只含 leader / niuma，不含 secretary。
 - 提示词有 `secretary 通用职责`（role_secretary）；分层与「下次运行生效」提示清楚；切换 runtime 有「新 session」警告。

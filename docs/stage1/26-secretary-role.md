@@ -87,7 +87,7 @@ Hub 只提供**能力与底线**，不把“应该怎么做”做成硬闸门：
 
 ### 4.2 已有数据 / 升级实例
 
-- 若已有实例还没有 secretary：在 Leader 列表顶部秘书 tab / Settings → SECRETARY 提供**一次性创建秘书**入口，走同一创建流程；
+- 若已有实例还没有 secretary：在 Leader 列表顶部秘书 tab / Settings → Secretary 提供**一次性创建秘书**入口，走同一创建流程；
 - 创建完成后不再出现“新建 / 创建第二个 / 删除 secretary”的入口；
 - 正常状态下不能删除 secretary；要清空用“重置会话”。
 
@@ -95,13 +95,13 @@ Hub 只提供**能力与底线**，不把“应该怎么做”做成硬闸门：
 
 - 和普通 agent 一样有 running / idle / sleeping（及 stopped / error）生命状态；空闲可休眠；消息、@、会议可唤醒；
 - 持久 session；Hub / Node 重启后按 session id resume；
-- 可停止、启动、重启（Settings → SECRETARY）；
+- 可停止、启动、重启（Settings → Secretary）；
 - 不能删除；“重置会话”只开新 session，不清个人长期知识 / 项目知识；
 - 显式 stopped 不会因收到消息自动启动；
 - 不拥有自己的 workspace 代码权限（沿用执行节点 / Nodes 的通用 agent 配置）；
 - 审批由 leader 发起的流程仍进入 boss 的待办；secretary 可代表 boss 处理，不另建 secretary 的待办。
 
-### 4.4 Settings → SECRETARY
+### 4.4 Settings → Secretary
 
 全局唯一，只配置这一个 secretary；不出现新建 / 多实例。至少包含：
 
@@ -128,7 +128,7 @@ Hub 只提供**能力与底线**，不把“应该怎么做”做成硬闸门：
 ```
 平台介绍
 → 角色通用职责（role_secretary；设置 → 提示词 可编辑）
-→ SECRETARY 专属 system prompt（Settings → SECRETARY）
+→ SECRETARY 专属 system prompt（Settings → Secretary）
 → 已选 skills（默认含 secretary-duty）
 → 固定硬规则
 ```
@@ -187,7 +187,7 @@ Hub 只提供**能力与底线**，不把“应该怎么做”做成硬闸门：
 |---|---|
 | Leader 列表顶部「秘书」固定 tab | 位于所有 leader 之前；有未读点；打开 boss room；不参与排序 / 搜索；手机同样在顶部 |
 | 全局「会议」导航 | 所有会议（多 leader）的列表；点击进入 meeting room；不再挂在 leader 房间 tab 下 |
-| Settings → SECRETARY | runtime / model / provider / system prompt / skills / 状态与启停 / 重置会话 / site / 执行节点；唯一实例，无新建 / 删除 |
+| Settings → Secretary | runtime / model / provider / system prompt / skills / 状态与启停 / 重置会话 / site / 执行节点；唯一实例，无新建 / 删除 |
 | Leader room / meeting room / acceptance room composer | `@secretary` 可提及；仅 boss 的 @ 生效；发送后 secretary 在该 room 内回复；secretary 消息用独立 author 样式 |
 | site 展示 | 桌面顶栏 `site:` pill / 手机 `site` 图标 → 「在场」面板；房间头 `site: <boss site>`；每个角色展示当前 site；打开 / 查看 / 搜索不切 site，发消息才切；无 away / 外派 / followBoss 状态 |
 | 未读 | boss room 未读点；会议列表 / 房间未读；不新增通知中心 |
@@ -214,7 +214,7 @@ Hub 只提供**能力与底线**，不把“应该怎么做”做成硬闸门：
 ## 10. 验收大纲
 
 - onboarding 第 06 步必须创建 secretary；完成后唯一 secretary、boss room、leader room 三人成员；
-- Settings → SECRETARY 可改 runtime / model / system prompt / skills / 状态，可重置会话；
+- Settings → Secretary 可改 runtime / model / system prompt / skills / 状态，可重置会话；
 - Leader 列表顶部秘书 tab；进入是 boss room；Cmd+K 仍是搜索；
 - site：boss / leader / niuma / secretary 每个角色显示当前 room；打开 / 查看不切 site，发消息才切；
 - leader room、meeting room（及 acceptance room）有 secretary；room 内只有 boss @ 触发 secretary，leader @ 无效；
