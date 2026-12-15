@@ -298,7 +298,7 @@ GET    /agents                + node projections
 - Node 数据目录独立 `~/.agent-groups-node`，workspace root `~/.agent-groups-workspace`；
 - 一个二进制支持 `hub` / `node join` / `node run`；
 - 单机/远程同协议；
-- 单机部署默认由 Hub 自动拉起本机 `ag-node` 子进程（共享同一二进制；Hub 仍是控制面，node 数据目录在 `<hub-data>-node`），用户无需手敲 join 命令；启动失败时仍可用 join token 兜底。
+- 单机部署默认由 Hub 自动拉起本机 `ag-node` 子进程（共享同一二进制；Hub 仍是控制面，node 数据目录在 `<hub-data>-node`），用户无需手敲 join 命令；Node 默认名取设备名（macOS ComputerName / Linux hostname / Windows COMPUTERNAME，`AG_NODE_NAME` 可覆盖）；启动失败时仍可用 join token 兜底。
 
 ## 13. 失败与恢复
 

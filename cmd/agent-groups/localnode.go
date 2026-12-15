@@ -92,7 +92,7 @@ func registerLocalNode(ctx context.Context, application *app.App, dataDir, hubUR
 	if err != nil {
 		return node.Config{}, fmt.Errorf("issue local node join token: %w", err)
 	}
-	name := "本机"
+	name := node.DeviceName()
 	result, err := application.JoinNode(ctx, shared.NodeJoinInput{
 		Token: rawJoin, Name: name, Version: version, Platform: runtime.GOOS, Arch: runtime.GOARCH,
 	})

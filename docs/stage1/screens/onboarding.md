@@ -70,7 +70,7 @@
 - 说明：Hub 只做控制面，leader/niuma 需要在一台执行节点上运行；
 - **单机默认自动执行**：Hub 自动启动同机的 `ag node` 子进程，用户不需要手敲命令；
 - 自动显示「等待节点心跳…」，每 2s 刷新；
-- 接入成功后显示节点名（默认「本机」）、平台/架构、runtime 数量；主按钮变「继续」；
+- 接入成功后显示设备名（macOS ComputerName / Linux hostname / Windows COMPUTERNAME，可用 `AG_NODE_NAME` 覆盖）、平台/架构、runtime 数量；主按钮变「继续」；
 - 自动启动失败时才显示一次性 join token + 命令作为兜底：
   `ag node join --hub <hub-url> --token <token> --name <node-name>`
 - 已存在在线节点时直接显示「已接入」；

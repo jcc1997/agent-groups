@@ -57,7 +57,7 @@ func runNodeJoin(args []string) error {
 	}
 	nodeName := strings.TrimSpace(*name)
 	if nodeName == "" {
-		nodeName, _ = os.Hostname()
+		nodeName = node.DeviceName()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
