@@ -96,6 +96,7 @@ graph LR
   NODES -->|"能力 / 在线状态"| AGENTS
   NODES -->|"离线：投递排队"| DELIV
   AGENTS -->|"容器 / 镜像工具"| CONT
+  CONT -->|"执行：Node Docker"| NODES
   WORK -->|"需求：白板"| WB
   WORK -->|"需求：验收 / 会议房间"| ROOMS
   WORK -->|"项目：知识库"| KB

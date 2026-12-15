@@ -166,7 +166,7 @@
 
 - Node 到 Hub 全出站 WSS/TLS；Hub 由 Caddy/Nginx 终止 TLS；当前实现 WSS 连接层，生产 TLS/反代待 M6.6；
 - join token 一次性/15 分钟；node token 存 hash，撤销后拒绝重连并关闭 WS；
-- Node 只接受受控 agent 指令，无 shell API；
+- Node 只接受受控 agent 指令，无通用 shell API；容器工具由 Node daemon 调本机 Docker（受 Node 操作者权限约束）；
 - agent token 按 agent 隔离；MCP HTTPS；
 - Node 凭据/session/workspace 不上传 Hub；
 - Node 数据目录独立；单机自动 node 使用 `<hub-data>-node`，workspace root 默认 `~/.agent-groups-workspace`；

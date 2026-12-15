@@ -601,3 +601,10 @@ ALTER TABLE agents ADD COLUMN node_id TEXT;  -- 当前 nullable；M6.3 对新 ag
 - `deliveries` 增加 per-agent `seq`、`status`（pending/dispatched/applied/failed）、`attempts/lastError`；
 - Node 本地持久化 `lastAppliedSeq` + runtime session id；Hub `agents.session_id` 只是投影/恢复指针；
 - Node 重启后按 `lastAppliedSeq` replay，不依赖 Hub transcript。
+
+### 8.3 容器/镜像记录（M6.3）
+
+- `images/containers/container_execs` 保留，增加 `node_id`、`docker_id`（或 `docker_ref`）；
+- Hub 只存控制面记录，不存镜像层/容器文件系统；
+- 镜像/容器 ID 是 Node 作用域；相同 tag 在不同 Node 视为不同镜像；
+- `image_list/container_list` 以 Node Docker 实际状态为准，Hub 记录用于审计和离线展示。

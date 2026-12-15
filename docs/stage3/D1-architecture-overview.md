@@ -82,7 +82,7 @@ agent-group/                    # 当前仓库根目录（不另起仓库、不�
 
 **nodes**：管执行节点身份/token、能力上报、在线状态、node 连接注册；不做 agent 执行，不管理仓库/代码。Node 离线是 agent 启动与 delivery 的闸门；放置关系由 agents 持有 `node_id`。
 
-**containers**：管镜像、容器、exec；容器端口不冲突。**不含 repo/worktree/代码同步**：AG 不管理代码来源，Node daemon 只管本机 workspace 目录；repo 类操作不暴露工具（agent 用原生 git）。容器/镜像 9 个工具，`image_build` / `container_exec` 是 async。
+**containers**：管镜像、容器、exec 的**控制面记录与工具入口**；实际 Docker 执行在 agent 所在 Node，Hub 不存镜像层/容器文件系统。容器端口不冲突。**不含 repo/worktree/代码同步**：AG 不管理代码来源，Node daemon 只管本机 workspace 目录；repo 类操作不暴露工具（agent 用原生 git）。容器/镜像 9 个工具，`image_build` / `container_exec` 是 async。
 
 **knowledge**：管知识库、记忆、上下文注入。boss 记忆有 supersede/evidence；文件写入触发自动 git；注入有 token 预算（curator 负责记忆整理）。
 
@@ -125,6 +125,7 @@ graph LR
   NODES -->|节点能力 / 在线状态：启动闸门| AGENTS
   NODES -->|节点离线：投递排队 / 恢复 flush| DELIV
   AGENTS -->|容器 / 镜像工具| CONT
+  CONT -->|执行位置：node_id / Docker| NODES
   AGENTS -->|读写知识库 / 记忆| KB
   WORK -->|需求：白板| WB
   WORK -->|需求：验收 / 会议房间| ROOMS
