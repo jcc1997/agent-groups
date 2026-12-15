@@ -23,11 +23,11 @@ const props = defineProps<{
   <div class="meeting-medium" :class="{ 'chat-open': chatOpen }">
     <BoardContent :page-id="props.pageId" :on-page-change="props.onPageChange" :readonly="props.readonly" />
 
-    <div v-if="!props.readonly" class="medium-panel" :class="{ 'is-open': props.chatOpen }" @focusin="props.onChatOpenChange(true)" @click="props.onChatOpenChange(true)">
-      <div v-if="props.chatOpen" class="medium-chat-body" aria-live="polite">
+    <div class="medium-panel" :class="{ 'is-open': props.chatOpen || props.readonly }" @focusin="!props.readonly && props.onChatOpenChange(true)" @click="!props.readonly && props.onChatOpenChange(true)">
+      <div v-if="props.chatOpen || props.readonly" class="medium-chat-body" aria-live="polite">
         <MessageList :messages="props.messages" />
       </div>
-      <div class="medium-composer">
+      <div v-if="!props.readonly" class="medium-composer">
         <Composer placeholder="说点什么…" :model-value="props.draft" :on-update="props.onUpdate" :on-send="props.onSend" :token-sources="props.tokenSources" />
       </div>
     </div>

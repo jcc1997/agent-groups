@@ -40,7 +40,8 @@ const participantNames = computed(() => {
       <div class="msg-card-title">{{ props.card.title }}</div>
       <div class="msg-card-row"><span>要做什么</span><span>{{ props.card.why }}</span></div>
       <div class="msg-card-row"><span>风险</span><span>{{ props.card.risk }}</span></div>
-      <div v-if="props.card.status === 'pending'" class="msg-card-actions">
+      <div v-if="props.card.status === 'pending'" class="msg-card-actions"
+        @click.stop>
         <Button size="sm" :on-click="() => props.onDecide(props.card.id, 'rejected')">拒绝</Button>
         <Button variant="solid" size="sm" :on-click="() => props.onDecide(props.card.id, 'approved')">同意</Button>
       </div>
@@ -50,7 +51,8 @@ const participantNames = computed(() => {
       <div v-if="props.card.agenda" class="msg-card-row"><span>议程</span><span>{{ props.card.agenda }}</span></div>
       <div class="msg-card-row"><span>参会人</span><span>{{ participantNames }} + {{ props.secretaryName || 'Secretary' }}</span></div>
       <div class="msg-card-row"><span>确认后</span><span>全员入会并跳转</span></div>
-      <div v-if="props.card.status === 'pending'" class="msg-card-actions">
+      <div v-if="props.card.status === 'pending'" class="msg-card-actions"
+        @click.stop>
         <Button size="sm" variant="quiet" :on-click="() => { if (props.card.kind === 'meeting_request') props.card.status = 'declined' }">暂不开</Button>
         <Button variant="solid" size="sm" :on-click="() => props.onConfirmMeeting?.(props.card.id)">确认开会 →</Button>
       </div>

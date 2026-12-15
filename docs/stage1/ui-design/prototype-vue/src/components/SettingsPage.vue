@@ -32,6 +32,8 @@ const props = defineProps<{
   secretary: Secretary
   bossSiteText: string
   notificationPermission: NotificationPermissionState
+  dark: boolean
+  onToggleTheme: () => void
   onRequestNotifications: () => void
   onSimulateMessage: () => void
   onNavigate: (path: string) => void
@@ -71,7 +73,7 @@ const niuma: { name: string; runtime: string; role: string; status: AgentStatus;
   { name: '木木', runtime: 'Codex', role: '开发', status: 'waking', nodeId: 'node-linux-box', path: '~/.agent-groups/agents/l3/n3' },
 ]
 
-const dark = ref(document.documentElement.dataset.theme === 'dark')
+const isDark = computed(() => props.dark)
 const notificationLabel = computed(() => ({
   unsupported: '浏览器不支持',
   default: '未授权',
@@ -282,8 +284,7 @@ function selectSection(id: SectionId) {
 }
 
 function toggleDark() {
-  dark.value = !dark.value
-  document.documentElement.dataset.theme = dark.value ? 'dark' : 'light'
+  props.onToggleTheme()
 }
 
 function toggleOffline() {
@@ -683,7 +684,7 @@ onUnmounted(() => {
                     class="switch"
                     type="button"
                     role="switch"
-                    :aria-checked="dark ? 'true' : 'false'"
+                    :aria-checked="isDark ? 'true' : 'false'"
                     aria-label="暗色模式"
                     @click="toggleDark"
                   ></button>

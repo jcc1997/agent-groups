@@ -1,4 +1,5 @@
-import type { Leader, RoomKind } from '../types'
+import type { Leader, Message, RoomKind } from '../types'
+import { leaderRoomStore } from './leaderRoomStore'
 
 /** Shared leader list/room view helpers used by both shells. */
 
@@ -48,7 +49,8 @@ function hasUnreadNotice(leader: Leader): boolean {
 
 /** Label on the latest-message line; only special chat cards/requests get one. */
 export function leaderLatestTag(leader: Leader): string {
-  const latest = leader.messages[leader.messages.length - 1]
+  const list = allLeaderMessages(leader)
+  const latest = list[list.length - 1]
   if (latest?.card?.kind === 'meeting_request') return '会议请求'
   if (latest?.card?.kind === 'notice') return '知会'
   if (latest?.card?.kind === 'approval') return '审批'
@@ -57,19 +59,24 @@ export function leaderLatestTag(leader: Leader): string {
   return ''
 }
 
+function allLeaderMessages(leader: Leader): Message[] {
+  return [...leader.messages, ...(leaderRoomStore.extraMessages[leader.id] || [])]
+}
+
 export function leaderSummary(leader: Leader): string {
-  const latest = leader.messages[leader.messages.length - 1]
+  const latest = allLeaderMessages(leader)[allLeaderMessages(leader).length - 1]
   if (!latest) return leader.pending?.summary || '还没有消息'
   return latest.text || (latest.card?.kind === 'approval' ? latest.card.title : latest.card?.kind === 'notice' ? latest.card.text : '')
 }
 
 /** The last line shown when no card needs attention. */
 export function leaderLastMessage(leader: Leader): string {
-  const latest = leader.messages[leader.messages.length - 1]
+  const list = allLeaderMessages(leader)
+  const latest = list[list.length - 1]
   if (!latest) return leader.pending?.summary || '还没有消息'
-  const text = (latest.text || '').trim()
-  if (text) return text
-  if (latest.card?.kind === 'approval') return latest.card.title
-  if (latest.card?.kind === 'notice') return latest.card.text
-  return ''
+  if (latest.card) {
+    if (latest.card.kind === 'notice') return latest.card.text
+    return latest.card.title || latest.text || ''
+  }
+  return (latest.text || '').trim() || ''
 }

@@ -20,6 +20,14 @@ const props = defineProps<{
   onClick: () => void
 }>()
 
+const ariaLabel = computed(() => {
+  const parts = [props.name, props.slug, props.presence]
+  if (props.latestTag) parts.push(props.latestTag)
+  if (props.latestText) parts.push(props.latestText)
+  if (props.unread) parts.push('有未读消息')
+  return parts.join(' · ')
+})
+
 const node = computed(() => nodeById(props.nodeId))
 const nodeLabel = computed(() => node.value?.name ?? '未分配')
 const nodeTone = computed(() => (node.value ? nodeStatusMetaOf(node.value.status).tone : 'muted'))
@@ -27,11 +35,11 @@ const nodeTitle = computed(() => (node.value ? `执行节点：${node.value.name
 </script>
 
 <template>
-  <ListRow variant="leader" :active="props.active" :on-click="props.onClick">
+  <ListRow variant="leader" :active="props.active" :aria-label="ariaLabel" :on-click="props.onClick">
     <template #leading>
       <span class="leader-avatar-wrap">
         <Avatar :name="props.name" :seed="props.seed" />
-        <span v-if="props.unread" class="unread-badge" title="有未读消息" aria-label="有未读消息"></span>
+        <span v-if="props.unread" class="unread-badge" title="有未读消息" aria-hidden="true"></span>
       </span>
     </template>
     <span class="leader-copy">

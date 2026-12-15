@@ -182,7 +182,7 @@ function handleThreadToggle(message: Message, open: boolean) {
                 <MessageBubble
                   :name="acceptanceCardMessage.name"
                   :seed="leader.id"
-                  role="leader"
+                  role=""
                   text=""
                   tone="leader"
                   :replies="repliesFor(acceptanceCardMessage)"

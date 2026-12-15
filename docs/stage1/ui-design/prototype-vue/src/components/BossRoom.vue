@@ -44,7 +44,7 @@ function quickAsk(text: string) {
       <div class="boss-room-title">
         <span class="boss-room-avatar">
           <Avatar :name="props.secretary.name" seed="secretary" size="md" />
-          <span class="boss-room-online" aria-hidden="true"></span>
+          <span v-if="props.secretary.status !== 'sleeping' && props.secretary.status !== 'stalled'" class="boss-room-online" aria-hidden="true"></span>
         </span>
         <div>
           <div class="boss-room-name-row">

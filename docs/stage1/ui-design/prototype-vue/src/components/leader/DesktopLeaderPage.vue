@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import type { ComposerToken, Leader, Message, RoomKind, Route, Secretary, ThreadReply } from '../../types'
 import { acceptance } from '../../data'
-import { consumeListFocusPending } from '../../lib/listFocusIntent'
+import { consumeListFocusPending, markListFocusPending } from '../../lib/listFocusIntent'
 import { useLeaderRoom } from '../../composables/useLeaderRoom'
 import { leaderPresence, roomLabel } from '../../lib/leader'
 import { routePath } from '../../router'
@@ -46,10 +46,8 @@ const paneOpen = computed(() => paneMode.value !== 'closed')
 const paneState = computed<'closed' | 'narrow' | 'open'>(() => (leader.value ? paneMode.value : 'closed'))
 
 const showCreate = ref(false)
-function focusList(event: FocusEvent) {
+function focusList() {
   if (paneMode.value !== 'open') return
-  const target = event.target as HTMLElement | null
-  if (target?.closest('.leader-row')) return
   paneMode.value = 'narrow'
 }
 function onListPointerDown() {
@@ -92,7 +90,7 @@ const {
 watch(() => props.route, (next) => {
   if (next.name === 'leader' || next.name === 'leader-config') {
     activeId.value = next.leaderId
-    paneMode.value = 'open'
+    paneMode.value = consumeListFocusPending() ? 'narrow' : 'open'
   } else if (next.name === 'leaders') {
     // Desktop keeps the selected room as a narrow pane while the list regains focus.
     paneMode.value = activeId.value ? 'narrow' : 'closed'
@@ -116,14 +114,18 @@ function clickIndex(event: MouseEvent) {
 function focusRoom() {
   if (paneMode.value === 'closed') return
   paneMode.value = 'open'
-  if (props.route.name === 'leaders') {
+  if (props.route.name === 'leaders' || (props.route.name === 'leader' && props.route.leaderId !== activeId.value)) {
     props.onNavigate(routePath({ name: 'leader', leaderId: activeId.value, room: 'direct' }))
   }
 }
 function selectLeader(leaderItem: Leader) {
   activeId.value = leaderItem.id
-  // Row click only selects; the pane opens when the room receives focus.
+  // Selecting from the list keeps the list focused (narrow); the URL follows
+  // the selection so reload / back-forward never points at another leader.
   paneMode.value = 'narrow'
+  if (props.route.name === 'leader' && props.route.leaderId === leaderItem.id) return
+  markListFocusPending()
+  props.onNavigate(routePath({ name: 'leader', leaderId: leaderItem.id, room: 'direct' }))
 }
 
 const tokenRequest = ref<{ token: ComposerToken; nonce: number } | null>(null)
@@ -234,7 +236,7 @@ function handleThreadToggle(message: Message, open: boolean) {
                 <MessageBubble
                   :name="acceptanceCardMessage.name"
                   :seed="leader.id"
-                  role="leader"
+                  role=""
                   text=""
                   tone="leader"
                   :replies="repliesFor(acceptanceCardMessage)"

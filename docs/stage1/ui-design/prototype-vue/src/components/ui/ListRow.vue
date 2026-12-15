@@ -2,6 +2,7 @@
 const props = defineProps<{
   variant?: 'leader' | 'setting'
   active?: boolean
+  ariaLabel?: string
   onClick?: (event: MouseEvent) => void
 }>()
 
@@ -15,6 +16,8 @@ function handleClick(event: MouseEvent) {
     v-if="props.variant === 'leader'"
     class="leader-row ui-row ui-row--leader"
     :class="{ active: props.active }"
+    :aria-label="props.ariaLabel"
+    :aria-current="props.active ? 'true' : undefined"
     type="button"
     @click="handleClick"
   >

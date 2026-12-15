@@ -216,7 +216,7 @@ export const meetings: Meeting[] = [
     createdAt: '今天 09:30',
     closedAt: '今天 09:55',
     minutes: '结论：本轮只做白天对账；跨零点放到下一轮。未决：财务口径由林 leader 本周五前确认。',
-    preMeetingSites: { boss: 'boss', l2: 'leader:l2', l3: 'leader:l3' },
+    preMeetingSites: { boss: 'boss', l1: 'leader:l1', l2: 'leader:l2' },
     state: {
       pageId: 'p3',
       draft: '',

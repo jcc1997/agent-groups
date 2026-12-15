@@ -34,6 +34,8 @@ const props = defineProps<{
   onUpdateSecretary: (patch: Partial<Secretary>) => void
   onResetSecretarySession: () => void
   notificationPermission: NotificationPermissionState
+  dark: boolean
+  onToggleTheme: () => void
   onRequestNotifications: () => void
   onSimulateMessage: () => void
 }>()
@@ -143,6 +145,8 @@ const props = defineProps<{
     :on-navigate="props.onNavigate"
     :on-update-secretary="props.onUpdateSecretary"
     :on-reset-secretary-session="props.onResetSecretarySession"
+    :dark="props.dark"
+    :on-toggle-theme="props.onToggleTheme"
     :notification-permission="props.notificationPermission"
     :on-request-notifications="props.onRequestNotifications"
     :on-simulate-message="props.onSimulateMessage"

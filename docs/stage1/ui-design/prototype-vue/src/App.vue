@@ -46,6 +46,17 @@ const secretary = reactive<Secretary>({
   messages: initialSecretary.messages.map((message) => ({ ...message })),
 })
 const secretaryThinking = ref(false)
+let secretaryReplyTimer: ReturnType<typeof setTimeout> | null = null
+let secretaryReplyEpoch = 0
+
+function cancelSecretaryReply() {
+  secretaryReplyEpoch += 1
+  if (secretaryReplyTimer) {
+    clearTimeout(secretaryReplyTimer)
+    secretaryReplyTimer = null
+  }
+  secretaryThinking.value = false
+}
 
 /**
  * site === currentRoomId. The boss's site changes only by sending a message
@@ -181,10 +192,12 @@ async function requestNotifications() {
 }
 async function simulateIncomingMessage() {
   if (notificationPermission.value === 'default') await requestNotifications()
-  const meeting = meetings.value.find((item) => item.status === 'open') ?? meetings.value[0]
+  const meeting = meetings.value.find((item) => item.status === 'open')
   if (!meeting) return
+  const speaker = leaders.value.find((leader) => meeting.participantIds.includes(leader.id))
+  if (!speaker) return
   const text = '跨零点方案我补了一版，放在会议讨论里，请你确认。'
-  meeting.state.messages.push({ id: `sim-${Date.now()}`, name: '林 leader', from: 'leader', text, at: '现在' })
+  meeting.state.messages.push({ id: `sim-${Date.now()}`, name: speaker.name, from: 'leader', text, at: '现在' })
   notifyNewMessage({ title: `${meeting.title} · 会议`, body: text, path: `#/meetings/${meeting.id}/chat` })
 }
 function openSearch() {
@@ -243,6 +256,7 @@ function createSecretary(value: { name?: string; runtime: string; model?: string
   secretary.status = 'idle'
 }
 function updateSecretary(patch: Partial<Secretary>) {
+  if (patch.status === 'sleeping' || patch.runtime !== undefined) cancelSecretaryReply()
   if (patch.name !== undefined && patch.name.trim()) {
     secretary.name = patch.name.trim()
     syncSecretaryMessageNames()
@@ -254,6 +268,8 @@ function updateSecretary(patch: Partial<Secretary>) {
   if (patch.status !== undefined) secretary.status = patch.status
 }
 function resetSecretarySession() {
+  cancelSecretaryReply()
+  secretary.status = 'idle'
   const name = secretary.name
   secretary.messages.splice(0, secretary.messages.length, {
     id: `sec-reset-${Date.now()}`,
@@ -407,7 +423,7 @@ function secretaryReplyFor(text: string): string {
 function sendBossRoom(payload: ComposerPayload) {
   const text = payload.text.trim()
   if (!text && !payload.images.length) return
-  if (secretary.status === 'sleeping') return
+  if (secretary.status === 'sleeping' || secretaryThinking.value) return
   bossSite.value = BOSS_SITE
   if (secretary.messages.some((message) => message.unread)) {
     for (const message of secretary.messages) message.unread = false
@@ -418,7 +434,10 @@ function sendBossRoom(payload: ComposerPayload) {
   })
   secretaryThinking.value = true
   secretary.status = 'busy'
-  window.setTimeout(() => {
+  const epoch = ++secretaryReplyEpoch
+  secretaryReplyTimer = window.setTimeout(() => {
+    secretaryReplyTimer = null
+    if (epoch !== secretaryReplyEpoch || secretary.status === 'sleeping') return
     secretary.messages.push({
       id: `sec-${Date.now()}`, from: 'secretary', name: secretary.name,
       text: secretaryReplyFor(text), at: '现在',
@@ -434,7 +453,13 @@ if (route.value.name === 'secretary') {
 watchEffect(() => {
   document.documentElement.dataset.theme = dark.value ? 'dark' : 'light'
 })
-watch(route, () => { sitePanelOpen.value = false })
+watch(route, (next) => {
+  sitePanelOpen.value = false
+  if (next.name === 'leader') {
+    const active = leaders.value.find((leader) => leader.id === next.leaderId)
+    if (active) for (const message of active.messages) message.unread = false
+  }
+}, { immediate: true })
 
 useEventListener(window, 'hashchange', syncRoute)
 </script>
@@ -482,6 +507,8 @@ useEventListener(window, 'hashchange', syncRoute)
       :on-boss-room-send="sendBossRoom"
       :on-update-secretary="updateSecretary"
       :on-reset-secretary-session="resetSecretarySession"
+      :dark="dark"
+      :on-toggle-theme="toggleDark"
       :notification-permission="notificationPermission"
       :on-request-notifications="requestNotifications"
       :on-simulate-message="simulateIncomingMessage"
@@ -537,6 +564,8 @@ useEventListener(window, 'hashchange', syncRoute)
       :on-boss-room-send="sendBossRoom"
       :on-update-secretary="updateSecretary"
       :on-reset-secretary-session="resetSecretarySession"
+      :dark="dark"
+      :on-toggle-theme="toggleDark"
       :notification-permission="notificationPermission"
       :on-request-notifications="requestNotifications"
       :on-simulate-message="simulateIncomingMessage"

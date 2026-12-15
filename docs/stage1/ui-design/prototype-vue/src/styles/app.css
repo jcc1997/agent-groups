@@ -592,6 +592,14 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   }
 }
 
+@media (min-width: 721px) and (max-width: 900px) {
+  .leader-layout.is-narrow { flex-direction: column; gap: var(--space-4); }
+  .leader-layout.is-narrow .leader-index { width: 100%; flex-basis: 100%; }
+  .leader-layout.is-narrow .ui-split__main { flex: 0 0 auto; width: 100%; }
+  .leader-layout.is-open .ui-split__main { flex: 1 1 auto; min-width: 0; }
+  .leader-index-inner:focus-visible { outline: 2px solid var(--copper); outline-offset: var(--space-1); }
+}
+
 /* Narrow room keeps roughly half the workspace; it is not a hidden pane. */
 @media (min-width: 721px) {
   .leader-layout { --room-narrow: clamp(360px, 48%, 560px); }
@@ -607,7 +615,6 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 /* Final leader row behavior: the list width animates, not the avatar.
    Rows keep a fixed height; avatar stays anchored; text fades in place. */
 @media (min-width: 721px) {
-  .leader-layout.is-open .index-head { visibility: visible; }
   .leader-row {
     display: flex;
     align-items: center;
@@ -1723,3 +1730,12 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 }
 .leader-latest .tag { flex: 0 0 auto; }
 .leader-latest .leader-desc { flex: 1 1 auto; min-width: 0; }
+
+/* 721–900: keep both list and room readable by stacking them when the list is focused. */
+@media (min-width: 721px) and (max-width: 900px) {
+  .leader-layout.is-narrow { flex-direction: column; gap: var(--space-4); }
+  .leader-layout.is-narrow .leader-index { width: 100%; flex-basis: 100%; }
+  .leader-layout.is-narrow .ui-split__main { flex: 0 0 auto; width: 100%; }
+}
+
+.leader-index-inner:focus-visible { outline: 2px solid var(--copper); outline-offset: var(--space-1); border-radius: var(--space-1); }

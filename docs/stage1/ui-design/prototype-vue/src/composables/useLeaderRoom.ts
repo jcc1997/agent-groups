@@ -1,8 +1,9 @@
-import { computed, ref } from 'vue'
+import { computed, ref, toRef, watch } from 'vue'
 import type { ComposerPayload, Leader, Message, RoomKind, Route, ThreadReply } from '../types'
 import { routePath } from '../router'
 import { roomsForLeader } from '../lib/leader'
 import { getDraft, setDraft } from '../lib/drafts'
+import { leaderRoomStore } from '../lib/leaderRoomStore'
 
 /**
  * Shared state for a leader workspace: direct ("Leader 房间") + acceptance.
@@ -37,10 +38,15 @@ export function useLeaderRoom(options: {
     get: () => getDraft(acceptanceKey.value),
     set: (value: string) => setDraft(acceptanceKey.value, value),
   })
-  const extraMessages = ref<Record<string, Message[]>>({})
-  const extraAcceptanceMessages = ref<Record<string, Message[]>>({})
+  const extraMessages = toRef(leaderRoomStore, 'extraMessages')
+  const extraAcceptanceMessages = toRef(leaderRoomStore, 'extraAcceptanceMessages')
   const threadTarget = ref<Message | null>(null)
-  const extraThreadReplies = ref<Record<string, ThreadReply[]>>({})
+  const extraThreadReplies = toRef(leaderRoomStore, 'extraThreadReplies')
+
+  watch(() => {
+    const current = leader()
+    return current ? `${current.id}:${room.value}` : ''
+  }, () => { threadTarget.value = null })
 
   const messages = computed(() => {
     const current = leader()
@@ -137,6 +143,7 @@ export function useLeaderRoom(options: {
     if (appendThreadReply(current, payload)) {
       threadTarget.value = null
       draft.value = ''
+      options.onBossSent?.(room.value)
       return
     }
     append(extraMessages, current, '', payload)
@@ -150,6 +157,7 @@ export function useLeaderRoom(options: {
     if (appendThreadReply(current, payload)) {
       threadTarget.value = null
       acceptanceDraft.value = ''
+      options.onBossSent?.(room.value)
       return
     }
     append(extraAcceptanceMessages, current, '-acceptance', payload)

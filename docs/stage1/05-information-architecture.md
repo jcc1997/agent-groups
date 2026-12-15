@@ -136,7 +136,7 @@ Leader（默认）
 ## 7. 响应式
 
 - 手机与桌面功能完全一致；
-- 桌面：全局左导航 + leader 列表 / 房间 master-detail；点击 leader 只选中，focus 右侧才展开；
+- 桌面：全局左导航 + leader 列表 / 房间 master-detail；点击 leader 更新 URL 并保持列表展开，点击/focus 右侧才展开；
 - 手机：页面栈；列表 → 房间详情（contextbar 返回）；底部 4 tab：Leader / 会议 / 项目 / 设置；
 - 会议按宽度三套：≥1200 分栏、721–1199 浮层、≤720 页面栈 + tabs；
 - 秘书 tab 在桌面与手机列表最顶部；

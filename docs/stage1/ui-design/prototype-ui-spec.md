@@ -30,7 +30,7 @@
 
 **Shell**
 - 桌面：56px 顶栏（品牌、`site:` pill、搜索、主题、设置）+ 左侧 208px 导航（可拖拽 56–320；<104 收为图标）+ 主内容（最大 1240）。`Cmd+K` 打开居中搜索弹层。
-- 断点：≥1200 大屏；721–1199 中屏（同 shell，收窄）；≤720 手机 shell（单列）。
+- 断点：≥1200 大屏；901–1199 中屏（同 shell，收窄）；721–900 中屏窄列改为「列表展开时纵向堆叠，房间展开时 64px rail + 房间」避免压坏；≤720 手机 shell（单列）。
 - 手机：根页显示 4 tab；详情是 page stack：隐藏 tabbar，显示 contextbar（返回 + 标题），顶栏保留 `site` 按钮。手机不隐藏功能，只改布局。
 
 **Master-detail / directory**
@@ -65,7 +65,7 @@
 ## 4. 选中与状态语言
 
 - **选中 / active = 条目外部左侧 gap indicator**：2px 铜色短竖线，位于条目内容左边界之外的 gap 中；可叠加浅底与字重 / 文字变深。适用于导航、Leader 列表、设置目录等「列表中选中一项」。
-- **Split focus**：点击/键盘 focus 左侧列表 → 列表展开、右侧窄栏；点击/focus 右侧房间 → 右侧展开；点击 leader 行不直接打开右侧（从老板房左侧点 leader 切到其房间时仍保持列表展开，点右侧才展开）。不用双击。
+- **Split focus**：点击/键盘 focus 左侧列表 → 列表展开、右侧窄栏；点击/focus 右侧房间 → 右侧展开；点击 leader 行只更新选中与 URL，不直接展开右侧（从老板房左侧点 leader 切到其房间时仍保持列表展开，点右侧才展开）。不用双击。
 - **禁止**用任意单侧 border（上/下/左/右）加粗或着色、inset 左侧阴影、左侧色条表示选中、状态或强调；卡片 / 消息 / 线程 / 引用块 / 会议卡同理。结构性分隔只能是中性 1px hairline（Tab 下划线例外）。
 - Tab / segmented 用底部下划线或选中底色（Tab 语义），不套 gap indicator。
 - **hover** 只做轻量底色（`--sheet-2`）或文字变深，不出现 gap indicator；selected 才出现 indicator 并保持；focus-visible 用铜色 ring。可键盘操作的选中项带 `aria-current` / `aria-selected`。
