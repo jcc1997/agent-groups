@@ -1,30 +1,48 @@
 import { test, expect } from '@playwright/test';
-import { apiFetch, hubState, openApp } from '../helpers.mjs';
+import { apiFetch, hubState, openShell, uid } from '../helpers.mjs';
 
-// T8: global prompt settings expose fixed platform intro + editable role common
-// layers; saving persists to config.toml through PATCH /settings.
-test('T8 global prompt settings persist leader/niuma common responsibilities', async ({ page }) => {
+// T8 (Stage 4): `/settings/prompts` exposes the fixed platform intro and the
+// three editable role common layers — leader / secretary / niuma — and saving
+// persists them to config.toml through PATCH /settings.
+test('T8 global prompt settings persist leader/secretary/niuma common responsibilities', async ({ page }) => {
   const hub = hubState();
-  await openApp(page);
-  await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 20_000 });
-  await page.getByRole('link', { name: '设置', exact: true }).click();
+  const mark = uid('E2E prompt');
+  const leaderPrompt = `${mark} leader 通用职责`;
+  const secretaryPrompt = `${mark} secretary 通用职责`;
+  const niumaPrompt = `${mark} niuma 通用职责`;
+
+  await openShell(page, { path: '/settings/prompts' });
   await expect(page.getByTestId('settings-panel')).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId('settings-section-prompts')).toBeVisible({ timeout: 20_000 });
 
-  const intro = page.getByTestId('settings-prompt-role-leader');
-  await intro.scrollIntoViewIfNeeded();
+  const leader = page.getByTestId('settings-prompt-role-leader');
+  const secretary = page.getByTestId('settings-prompt-role-secretary');
+  const niuma = page.getByTestId('settings-prompt-role-niuma');
+  await leader.scrollIntoViewIfNeeded();
   await expect(page.getByText('平台介绍', { exact: true }).first()).toBeVisible();
-  await expect(page.getByTestId('settings-prompt-role-niuma')).toBeVisible();
+  await expect(leader).toBeVisible();
+  await expect(secretary).toBeVisible();
+  await expect(niuma).toBeVisible();
 
-  await intro.fill('E2E leader 通用职责');
-  await page.getByTestId('settings-prompt-role-niuma').fill('E2E niuma 通用职责');
+  await leader.fill(leaderPrompt);
+  await secretary.fill(secretaryPrompt);
+  await niuma.fill(niumaPrompt);
+  await expect(page.getByTestId('settings-save')).toBeEnabled({ timeout: 10_000 });
   await page.getByTestId('settings-save').click();
+
   await expect
     .poll(async () => {
       const settings = await apiFetch(hub, '/api/v1/settings');
       return settings.body.data?.prompts?.roleLeader;
     }, { timeout: 10_000 })
-    .toBe('E2E leader 通用职责');
+    .toBe(leaderPrompt);
 
   const settings = await apiFetch(hub, '/api/v1/settings');
-  expect(settings.body.data?.prompts?.roleNiuma).toBe('E2E niuma 通用职责');
+  expect(settings.body.data?.prompts?.roleNiuma).toBe(niumaPrompt);
+  expect(settings.body.data?.prompts?.roleSecretary).toBe(secretaryPrompt);
+
+  // The /meta promptDefaults now also expose roleSecretary.
+  const meta = await apiFetch(hub, '/api/v1/meta');
+  expect(meta.status).toBe(200);
+  expect(meta.body.data.promptDefaults).toHaveProperty('roleSecretary');
 });

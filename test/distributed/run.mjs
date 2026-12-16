@@ -447,6 +447,14 @@ function agentDbRow(agentId) {
   return rows === null ? null : rows[0] || null;
 }
 
+function sqlLit(value) {
+  return `'${String(value).replace(/'/g, "''")}'`;
+}
+
+function sqliteAvailable() {
+  return sqliteRows(path.join(dirs.hubData, 'hub.db'), 'SELECT 1 AS ok') !== null;
+}
+
 function agentDirsEvidence(agentId, nodeLabel) {
   const ws = nodeLabel === 'local' ? dirs.localWs : nodeLabel === 'node2' ? dirs.node2Ws : dirs.node4Ws;
   const nodeData = nodeLabel === 'local' ? dirs.localNodeData : nodeLabel === 'node2' ? dirs.node2Data : dirs.node4Data;
@@ -677,6 +685,36 @@ const flowDefs = {
       check(!dirExists(odirNode2.workspace), `override niuma leaked into node2 workspace: ${odirNode2.workspace}`);
       ev(`override niuma executed on local node: workspace ${odirs.workspace} + runtime ${odirs.nodeRuntime} exist; not on node2`);
 
+      // -- shared office: all niuma of one leader co-locate in one office room
+      // (M7/B2). Both worker_spawn responses and detail projections must name
+      // the same office room; boss HTTP cannot read it.
+      const officeRoomId = spawnedDefault.roomId;
+      check(officeRoomId, 'worker_spawn response missing roomId');
+      checkEqual(officeRoomId, spawnedOther.roomId, 'both niumas share the leader office room');
+      check(officeRoomId !== data.roomId, 'niuma office room must differ from leader direct room');
+      const defDetail = await getAgent(api, defAgent.id);
+      const otherDetail = await getAgent(api, other.id);
+      checkEqual(defDetail.agent.roomId, officeRoomId, 'default niuma detail roomId = shared office');
+      checkEqual(otherDetail.agent.roomId, officeRoomId, 'override niuma detail roomId = shared office');
+      ev(`shared office: both niumas roomId=${officeRoomId} (detail roomId agrees; leader direct room=${data.roomId})`);
+
+      const bossOfficeRead = await api.get(`/api/v1/rooms/${officeRoomId}/messages?afterSeq=0&limit=10`);
+      checkEqual(bossOfficeRead.status, 403, 'boss must not read shared office messages');
+      checkEqual(bossOfficeRead.error && bossOfficeRead.error.code, 'FORBIDDEN', 'boss office read error code');
+      ev(`boss cannot read shared office: GET /rooms/${officeRoomId}/messages → HTTP 403 FORBIDDEN`);
+
+      const dbPath = path.join(dirs.hubData, 'hub.db');
+      const officeRows = sqliteRows(dbPath,
+        `SELECT kind, (SELECT group_concat(agent_id, ',') FROM room_members WHERE room_id=rooms.id) AS members FROM rooms WHERE id=${sqlLit(officeRoomId)}`);
+      if (officeRows !== null) {
+        check(officeRows[0], 'shared office room row missing in SQLite');
+        checkEqual(officeRows[0].kind, 'office', 'shared office room kind in SQLite');
+        const members = String(officeRows[0].members || '');
+        check(members.includes(leader.id) && members.includes(defAgent.id) && members.includes(other.id),
+          `shared office members missing leader/niuma: [${members}]`);
+        ev(`SQLite shared office: rooms.kind=office; members=[${members}]`);
+      }
+
       // -- nodeId is immutable after the agent has started -----------------
       const beforeImmutable = await getAgent(api, leader.id);
       const patchStarted = await api.patch(`/api/v1/agents/${leader.id}/config`, { nodeId: localId });
@@ -708,34 +746,112 @@ const flowDefs = {
       check(!dirExists(agentDirsEvidence(pre.agent.id, 'node2').workspace), 'reassigned leader ran on old node2 workspace');
       ev(`reassigned leader started on local node: workspace ${predirs.workspace} exists`);
 
-      // -- work-room delivery: leader→niuma via hub; stop each niuma after its
-      // reply because two fake agents in one work room would otherwise echo
-      // each other forever.
-      const workReply = async (label, niuma, marker) => {
-        await mcpTool(ctx.base, data.token, 'room_enter', { roomId: niuma.roomId });
-        await mcpTool(ctx.base, data.token, 'room_say', { roomId: niuma.roomId, text: marker });
-        const reply = await waitFor(`${label} niuma fake reply`, async () => {
-          const read = await mcpTool(ctx.base, niuma.token, 'room_read', { roomId: niuma.roomId, limit: 100 });
-          const msgs = read.messages || [];
-          return msgs.find((m) => m.authorKind === 'niuma'
-            && String(m.text || '').includes(marker)
-            && String(m.text || '').includes('收到:')) || null;
-        }, { timeoutMs: opts.timeoutMs, intervalMs: 400 });
-        ev(`${label} niuma replied in work room: seq=${reply.seq} text="${short(reply.text)}"`);
-        // stop the niuma right away so the fake leader↔niuma echo loop ends
-        const stop = await api.post(`/api/v1/agents/${niuma.agent.id}/stop`, {});
-        expectOk(stop, `stop ${label} niuma after reply`);
+      // -- shared-office delivery: leader room_say reaches BOTH niumas through
+      // the hub (they share the office); each runs on its own node and replies
+      // in the same office. The room_say catch-up gate compares the leader's
+      // room cursor with the room's latest seq. `room_read` never moves the
+      // cursor — the delivery envelope does — so before each say we read the
+      // room and, if any message exists, wait for the leader's delivery-driven
+      // cursor to reach the observed latestSeq. The fresh office starts at
+      // latestSeq=0 / cursor=0, so the broadcast is already caught up; the
+      // retry path keeps the harness robust if a message slips in.
+      const marker = `F3-${RUN_ID}-office`;
+      const leaderCursor = () => {
+        const rows = sqliteRows(dbPath,
+          `SELECT last_seq FROM cursors WHERE member_id=${sqlLit(leader.id)} AND scope=${sqlLit(`room:${officeRoomId}`)}`);
+        return rows && rows[0] ? Number(rows[0].last_seq) : 0;
+      };
+      const leaderSayWhenCaughtUp = async (text) => {
+        let lastErr = null;
+        for (let attempt = 1; attempt <= 6; attempt += 1) {
+          const read = await mcpTool(ctx.base, data.token, 'room_read', { roomId: officeRoomId, limit: 100 });
+          const latest = Number(read.latestSeq || 0);
+          let cursor = leaderCursor();
+          if (latest > 0 && cursor < latest) {
+            await waitFor(`leader cursor catch-up to seq ${latest} in shared office`, async () => {
+              cursor = leaderCursor();
+              return cursor >= latest ? cursor : null;
+            }, { timeoutMs: Math.min(opts.timeoutMs, 15_000), intervalMs: 150 });
+            await mcpTool(ctx.base, data.token, 'room_read', { roomId: officeRoomId, limit: 100 });
+          }
+          ev(`leader room_read shared office before room_say (attempt ${attempt}): latestSeq=${latest}, leader cursor=${cursor} → caught up`);
+          const entered = await mcpTool(ctx.base, data.token, 'room_enter', { roomId: officeRoomId });
+          checkEqual(entered.roomId, officeRoomId, 'leader room_enter shared office');
+          try {
+            const said = await mcpTool(ctx.base, data.token, 'room_say', { roomId: officeRoomId, text });
+            return said;
+          } catch (err) {
+            lastErr = err;
+            if (!String(err && err.message).includes('NOT_CAUGHT_UP')) throw err;
+            ev(`room_say hit NOT_CAUGHT_UP on attempt ${attempt}; re-reading office / awaiting cursor, then retrying`);
+            await sleep(300);
+          }
+        }
+        throw lastErr || new CheckError('room_say never succeeded after catch-up retries');
       };
 
-      await workReply('default-node2', {
-        agent: defAgent, token: spawnedDefault.token, roomId: spawnedDefault.roomId,
-      }, `F3-${RUN_ID}-default`);
-      ev(`default niuma (node2) stopped after reply to end the fake echo loop`);
+      const said = await leaderSayWhenCaughtUp(marker);
+      ev(`leader room_say in shared office → ${(said.messages || []).length} message(s) posted, marker="${marker}"`);
 
-      await workReply('override-local', {
-        agent: other, token: spawnedOther.token, roomId: spawnedOther.roomId,
-      }, `F3-${RUN_ID}-other`);
-      ev(`override niuma (local) stopped after reply to end the fake echo loop`);
+      // Both niumas are members of the shared office: both receive the hub
+      // delivery envelope and the fake runtime replies. Wait for a reply from
+      // EACH niuma (distinct agent ids, not just any niuma message).
+      const findNiumaReply = (msgs, agentId) => msgs.find((m) => m.authorId === agentId
+        && m.authorKind === 'niuma'
+        && String(m.text || '').includes(marker)
+        && String(m.text || '').includes('收到:'));
+      const replies = await waitFor('default + override niuma replies in the shared office', async () => {
+        const read = await mcpTool(ctx.base, spawnedDefault.token, 'room_read', { roomId: officeRoomId, limit: 100 });
+        const msgs = read.messages || [];
+        const defReply = findNiumaReply(msgs, defAgent.id);
+        const otherReply = findNiumaReply(msgs, other.id);
+        return defReply && otherReply ? { defReply, otherReply } : null;
+      }, { timeoutMs: opts.timeoutMs, intervalMs: 400 });
+      ev(`default niuma (node2) replied via hub in shared office: seq=${replies.defReply.seq} text="${short(replies.defReply.text)}"`);
+      ev(`override niuma (local) replied via hub in shared office: seq=${replies.otherReply.seq} text="${short(replies.otherReply.text)}"`);
+
+      // Delivery ack evidence: both niumas have an applied delivery in the
+      // office, and the leader has an applied delivery for the replies.
+      const appliedDeliveries = (agentId) => {
+        const rows = sqliteRows(dbPath,
+          `SELECT COUNT(*) AS c FROM deliveries WHERE agent_id=${sqlLit(agentId)} AND room_id=${sqlLit(officeRoomId)} AND status='applied'`);
+        return rows && rows[0] ? Number(rows[0].c) : 0;
+      };
+      if (sqliteAvailable()) {
+        const counts = await waitFor('applied office deliveries for leader + both niumas', async () => {
+          const c = {
+            defaultNiuma: appliedDeliveries(defAgent.id),
+            overrideNiuma: appliedDeliveries(other.id),
+            leader: appliedDeliveries(leader.id),
+          };
+          return c.defaultNiuma > 0 && c.overrideNiuma > 0 && c.leader > 0 ? c : null;
+        }, { timeoutMs: Math.min(opts.timeoutMs, 15_000), intervalMs: 200 });
+        ev(`SQLite office deliveries applied: default niuma=${counts.defaultNiuma}, override niuma=${counts.overrideNiuma}, leader=${counts.leader}`);
+      } else {
+        ev('SQLite office delivery rows: sqlite3 unavailable; API reply evidence stands');
+      }
+
+      // Stop both niumas immediately: multiple fake agents sharing one office
+      // echo every reply to each other forever otherwise. Stop the two started
+      // leaders too so no queued fake turns spill into F4.
+      expectOk(await api.post(`/api/v1/agents/${defAgent.id}/stop`, {}), 'stop default niuma after office reply');
+      expectOk(await api.post(`/api/v1/agents/${other.id}/stop`, {}), 'stop override niuma after office reply');
+      ev('both niumas stopped right after their office replies (fake shared-office echo loop ended)');
+
+      // Regression for the shared-office catch-up gate: once the office has
+      // unread replies, the leader may only speak again after its cursor has
+      // caught up. `leaderSayWhenCaughtUp` reads the room and waits for the
+      // delivery-driven cursor before saying; this second say must succeed
+      // without NOT_CAUGHT_UP (previously the harness' second workReply hit it).
+      const markerAfter = `F3-${RUN_ID}-office-again`;
+      const saidAgain = await leaderSayWhenCaughtUp(markerAfter);
+      check((saidAgain.messages || []).length === 1, 'second leader room_say did not post exactly one message');
+      checkEqual(saidAgain.messages[0].text, markerAfter, 'second leader room_say message text');
+      ev(`leader second room_say in shared office after catch-up → posted marker="${markerAfter}" (no NOT_CAUGHT_UP)`);
+
+      expectOk(await api.post(`/api/v1/agents/${leader.id}/stop`, {}), 'stop node2 leader after office verification');
+      expectOk(await api.post(`/api/v1/agents/${pre.agent.id}/stop`, {}), 'stop reassigned leader after office verification');
+      ev('node2 leader + reassigned leader stopped after F3 delivery evidence');
     },
   },
 

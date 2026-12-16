@@ -1,7 +1,7 @@
-import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { apiFetch, createLeaderApi, hubState, mcpTool, openApp } from '../helpers.mjs';
+import { test, expect } from '@playwright/test';
+import { apiFetch, createLeaderApi, hubState, mcpTool, openShell, uid } from '../helpers.mjs';
 
 const skillsOf = (detail) => detail?.effectiveConfig?.skills ?? [];
 const skillList = (body) => body?.data?.skills ?? body?.data ?? [];
@@ -16,16 +16,19 @@ async function detailOf(hub, agentId) {
 test('S1 skill repository CRUD, independent leader/niuma selections, hot reload', async () => {
   const hub = hubState();
 
-  // The repository is seeded with the platform skills.
+  // The repository is seeded with the 9 platform skills (incl. secretary-duty).
   const seeded = await apiFetch(hub, '/api/v1/skills');
   expect(seeded.status).toBe(200);
-  expect(skillList(seeded.body).length).toBeGreaterThanOrEqual(8);
+  const seededList = skillList(seeded.body);
+  expect(seededList.length).toBeGreaterThanOrEqual(9);
+  expect(seededList.some((s) => (s.id || s.slug) === 'secretary-duty')).toBe(true);
 
   // Create/update/delete a repository entry (boss can manage all).
+  const customSlug = uid('e2e-skill');
   const created = await apiFetch(hub, '/api/v1/skills', {
     method: 'POST',
     body: JSON.stringify({
-      slug: 'e2e-skill',
+      slug: customSlug,
       name: 'E2E Skill',
       description: 'created by E2E',
       body: '## E2E\n\n- line one',
@@ -35,9 +38,9 @@ test('S1 skill repository CRUD, independent leader/niuma selections, hot reload'
   });
   expect(created.status).toBe(200);
   const skill = skillEntity(created.body);
-  expect(skill.id || skill.slug).toBe('e2e-skill');
+  expect(skill.id || skill.slug).toBe(customSlug);
 
-  const patched = await apiFetch(hub, '/api/v1/skills/e2e-skill', {
+  const patched = await apiFetch(hub, `/api/v1/skills/${customSlug}`, {
     method: 'PATCH',
     body: JSON.stringify({ body: '## E2E\n\n- updated body' }),
   });
@@ -45,8 +48,8 @@ test('S1 skill repository CRUD, independent leader/niuma selections, hot reload'
   expect(JSON.stringify(skillEntity(patched.body))).toContain('updated body');
 
   // Two leaders select different, independent skill sets.
-  const leaderA = await createLeaderApi(hub, { name: 'E2E Skills A' });
-  const leaderB = await createLeaderApi(hub, { name: 'E2E Skills B' });
+  const leaderA = await createLeaderApi(hub, { name: uid('E2E Skills A') });
+  const leaderB = await createLeaderApi(hub, { name: uid('E2E Skills B') });
   const setA = await apiFetch(hub, `/api/v1/agents/${leaderA.agentId}/config`, {
     method: 'PATCH',
     body: JSON.stringify({ skills: ['platform-model'] }),
@@ -65,7 +68,7 @@ test('S1 skill repository CRUD, independent leader/niuma selections, hot reload'
 
   // Leader creates a niuma with its own skills; no inheritance from the leader.
   const spawned = await mcpTool(hub, leaderA.token, 'worker_spawn', {
-    name: 'E2E Skills niuma',
+    name: uid('E2E Skills niuma'),
     prompt: '负责技能验证与证据。',
     skills: ['git-workflow', 'review-practice'],
   });
@@ -104,66 +107,87 @@ test('S1 skill repository CRUD, independent leader/niuma selections, hot reload'
   // Deleting a referenced skill is allowed; hydration skips the missing id.
   const setWithCustom = await apiFetch(hub, `/api/v1/agents/${leaderB.agentId}/config`, {
     method: 'PATCH',
-    body: JSON.stringify({ skills: ['boss-alignment', 'e2e-skill'] }),
+    body: JSON.stringify({ skills: ['boss-alignment', customSlug] }),
   });
   expect(setWithCustom.status).toBe(200);
-  const del = await apiFetch(hub, '/api/v1/skills/e2e-skill', { method: 'DELETE' });
+  const del = await apiFetch(hub, `/api/v1/skills/${customSlug}`, { method: 'DELETE' });
   expect(del.status).toBe(200);
   await expect
     .poll(async () => skillsOf(await detailOf(hub, leaderB.agentId)).join(','), { timeout: 15_000 })
     .toBe('boss-alignment');
 });
 
-test('S1-UI skills repo editor and leader skill selection', async ({ page }) => {
+test('S1-UI skills repo editor on /settings/skills and leader skill selection on /leaders/:id/config', async ({ page }) => {
   const hub = hubState();
-  const leader = await createLeaderApi(hub, { name: 'E2E Skills UI' });
+  const leader = await createLeaderApi(hub, { name: uid('E2E Skills UI') });
+  const slug = uid('e2e-ui-skill');
+  const renamedSlug = `${slug}-renamed`;
 
-  await openApp(page);
-  await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 20_000 });
-  await page.getByRole('link', { name: '设置', exact: true }).click();
-  await expect(page).toHaveURL(/\/settings/);
+  await openShell(page, { path: '/settings/skills' });
   await expect(page.getByTestId('settings-panel')).toBeVisible({ timeout: 20_000 });
-  await page.getByTestId('skills-repo').scrollIntoViewIfNeeded();
+  await expect(page.getByTestId('skills-repo')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('skill-row').first()).toBeVisible({ timeout: 15_000 });
 
   await page.getByTestId('skills-search').fill('review-practice');
   await expect(page.locator('[data-testid="skill-row"][data-skill-id="review-practice"]')).toBeVisible();
   await page.getByTestId('skills-search').fill('');
+  await expect(page.locator('[data-testid="skill-row"][data-skill-id="secretary-duty"]')).toBeVisible();
 
   await page.getByTestId('skills-add').click();
-  await page.getByTestId('skill-slug-input').fill('e2e-ui-skill');
+  await expect(page.getByTestId('skill-editor')).toBeVisible();
+  await page.getByTestId('skill-slug-input').fill(slug);
   await page.getByTestId('skill-name-input').fill('E2E UI Skill');
   await page.getByTestId('skill-description-input').fill('UI 创建的条目');
   await page.getByTestId('skill-body-input').fill('## UI\n\n- **bold** and `code`');
   await page.getByTestId('skill-preview-toggle').click();
   await expect(page.getByTestId('skill-preview')).toContainText('bold');
   await page.getByTestId('skill-save').click();
-  const createdRow = page.locator('[data-testid="skill-row"][data-skill-id="e2e-ui-skill"]');
+  const createdRow = page.locator(`[data-testid="skill-row"][data-skill-id="${slug}"]`);
   await expect(createdRow).toBeVisible({ timeout: 15_000 });
 
   // Slug (skill id) can be renamed from the editor.
   await createdRow.click();
-  await expect(page.getByTestId('skill-slug-input')).toHaveValue('e2e-ui-skill');
-  await page.getByTestId('skill-slug-input').fill('e2e-ui-skill-renamed');
+  await expect(page.getByTestId('skill-slug-input')).toHaveValue(slug);
+  await page.getByTestId('skill-slug-input').fill(renamedSlug);
   await page.getByTestId('skill-save').click();
-  const renamedRow = page.locator('[data-testid="skill-row"][data-skill-id="e2e-ui-skill-renamed"]');
+  const renamedRow = page.locator(`[data-testid="skill-row"][data-skill-id="${renamedSlug}"]`);
   await expect(renamedRow).toBeVisible({ timeout: 15_000 });
-  const renamed = await apiFetch(hub, '/api/v1/skills/e2e-ui-skill-renamed');
+  const renamed = await apiFetch(hub, `/api/v1/skills/${renamedSlug}`);
   expect(renamed.status).toBe(200);
-  expect(renamed.body.data.skill.id).toBe('e2e-ui-skill-renamed');
+  expect(renamed.body.data.skill.id).toBe(renamedSlug);
 
-  // Leader config: boss toggles this leader's skill set from the shared repo.
-  await page.getByRole('link', { name: 'Leader' }).click();
-  await page.locator(`[data-testid="leader-row"][data-agent-id="${leader.agentId}"]`).click();
-  await page.getByTestId('leader-config-open').click();
+  // Leader config (new route `/leaders/:id/config`): boss toggles this
+  // leader's skill set from the shared repo.
+  const before = skillsOf(await detailOf(hub, leader.agentId));
+  await page.goto(`${hub.baseURL}/leaders/${leader.agentId}/config`, { waitUntil: 'domcontentloaded' });
   await expect(page.getByTestId('leader-config-panel')).toBeVisible({ timeout: 20_000 });
   await page.getByTestId('config-tab-skills').click();
-  await expect(page.getByTestId('leader-skill-platform-model')).toBeVisible({ timeout: 15_000 });
-  await page.getByTestId('leader-skill-platform-model').click();
+
+  // LeaderConfig mounts with the shared repo skills before getAgentDetail /
+  // applyDetail resolves: the checkbox is visible early but does not yet
+  // reflect this leader's effective selection. Wait for the detail-driven
+  // state (name value + checked state == before) before toggling; a late
+  // applyDetail would otherwise overwrite the click and save would post the
+  // default 5-skill set (full-suite flake).
+  const modelBox = page.getByTestId('leader-skill-platform-model');
+  await expect(modelBox).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('config-name-input')).toHaveValue(leader.agent.name, { timeout: 15_000 });
+  const modelCheckbox = modelBox.locator('input[type="checkbox"]');
+  if (before.includes('platform-model')) {
+    await expect(modelCheckbox).toBeChecked({ timeout: 15_000 });
+  } else {
+    await expect(modelCheckbox).not.toBeChecked({ timeout: 15_000 });
+  }
+  await expect(page.getByTestId('config-skills-save')).toBeEnabled({ timeout: 15_000 });
+  await modelBox.click();
+  // The click sticks: the checkbox now reflects the inverted selection.
+  await expect(modelCheckbox).toBeChecked({ checked: !before.includes('platform-model'), timeout: 10_000 });
   await page.getByTestId('config-skills-save').click();
+  await expect(page.getByTestId('config-section-skills')).toContainText('已保存', { timeout: 15_000 });
+  const expected = before.includes('platform-model')
+    ? before.filter((id) => id !== 'platform-model')
+    : [...before, 'platform-model'];
   await expect
-    .poll(async () => (await apiFetch(hub, `/api/v1/agents/${leader.agentId}`)).body.data?.effectiveConfig?.skills, {
-      timeout: 15_000,
-    })
-    .not.toContain('platform-model');
+    .poll(async () => skillsOf(await detailOf(hub, leader.agentId)), { timeout: 15_000 })
+    .toEqual(expected);
 });
