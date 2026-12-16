@@ -14,6 +14,21 @@
 2. **按 v1 实现重新规划文档**：README、架构、流程图、使用/部署/运维、贡献指南、变更日志、License 等，面向持续开发和对外介绍；
 3. **实际部署到 43.153.79.19**：GitHub Actions 打 tag 自动构建/测试/部署到该机器；
 4. **自举迭代**：生产实例中创建 Agent Groups 项目，用 Agent Groups 自己规划、开发、建 MR、验收、上线。
+5. **补上 how agent group up 指引**：角色层（secretary / leader / niuma）的 prompt 与 skills，以及项目自己长出来的 playbook / skills。
+
+## 0. How agent group up 指引（两层）
+
+平台只提供协作基础设施（room / 知识 / 记忆 / 工具等），**不规定、不内置项目怎么协作**；但“怎么协作”本身要作为指引交付，分两层：
+
+1. **角色层（平台提供的 prompt / skills）**：每个角色是谁、该做什么、不该做什么、上下级怎么沟通。
+   - **Secretary**：理解 boss 的意图，在授权范围内准确执行；纯管理、少个人主张，不替 boss 做主；
+   - **Leader**：项目的 owner；有自己的判断和审美（代码审美、设计审美），主动给建议、表达倾向、必要时反驳，有想法、有质量标尺；
+   - **Niuma**：纪律化的执行者；按 leader 分配和上下级沟通规范，一板一眼完成任务并给证据。
+2. **项目层（项目自己长出来的 playbook / skills）**：随项目目标与领域演化，沉淀在项目知识 / skills 中，可被别人复用、也会继续迭代；平台不硬编码。
+   - Agent Groups 自举：GitHub MR、git worktree、UI 验收规范、测试方式、CI / 发布流水线等；
+   - 物理教材项目：没有 MR / worktree，更可能是并行调研最新论文与不同理论，自然长出“如何评价一篇论文”“如何总结论文”“如何比较理论”等 skills。
+
+平台不提供也不强制代码 / 仓库管理（不感知 GitHub、clone、MR、worktree）；这些属于项目层流程，由 leader / 项目团队自己定义并执行。角色层用默认 prompt / skill 提供，项目层由项目知识 / skills 承载（leader 可用 `skill_*` 维护自己创建的 skills）。
 
 ## 1. 文档清理与重建
 
@@ -74,7 +89,7 @@ LICENSE / NOTICE / SECURITY.md
 v1 上线后：
 
 1. 生产 Hub 中创建项目「Agent Groups」；
-2. 用 leader/niuma 规划、拆分、开发、建 MR；
+2. 项目团队自己商定管理流程（例如 GitHub MR、git worktree、UI 验收规范、测试方式、CI / 发布流水线），leader 自己组织执行；
 3. boss 验收、合并、打 tag、自动部署；
 4. 下一轮迭代继续用同一生产实例；
 5. 开发过程本身只保留工程产物（issue/MR/changelog），不写回过程文档。
@@ -83,14 +98,16 @@ v1 上线后：
 
 1. 完成 Stage4 M6（Hub–Node）并验收；
 2. 建新文档骨架，迁移仍有价值的内容；
-3. 删除旧过程文档；
-4. 配 GitHub Actions + 远程部署；
-5. v1 发布；
-6. 自举迭代。
+3. 补齐 how agent group up 指引（角色层 prompt / skills + 项目层 playbook 示例 / 演进机制）；
+4. 删除旧过程文档；
+5. 配 GitHub Actions + 远程部署；
+6. v1 发布；
+7. 自举迭代。
 
 ## 5. 退出标准
 
 - v1 文档完整、可对外、可持续开发；
+- how agent group up 指引已补齐：角色层 prompt / skills + 项目层 playbook 案例，且不含平台强制的代码 / 仓库管理；
 - 旧过程文档全部移除；
 - tag 部署流水线可重复执行；
 - 43.153.79.19 上 Hub 正常，Node 可接入；
