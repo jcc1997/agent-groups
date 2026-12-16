@@ -13,7 +13,6 @@ import (
 	"agent-groups/internal/infra/boards"
 	"agent-groups/internal/infra/files"
 	"agent-groups/internal/infra/sqlite"
-	"agent-groups/internal/infra/workspace"
 	"agent-groups/internal/platform/config"
 	"agent-groups/internal/platform/events"
 	"agent-groups/internal/platform/id"
@@ -108,7 +107,7 @@ func newM7EnvOpts(t *testing.T, window time.Duration, mutate func(*Deps)) *m7Env
 		Store: store, Runtime: rt, DataDir: dir, Version: "test",
 		MCPURL: "http://127.0.0.1:4517/mcp", DeliveryWindow: window,
 		Knowledge: files.NewKnowledgeWriter(dir), Boards: boards.New(dir),
-		Workspace: workspace.New(dir, nil), MCPQPS: 100000,
+		MCPQPS: 100000,
 	}
 	if mutate != nil {
 		mutate(&deps)

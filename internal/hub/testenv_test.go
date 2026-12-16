@@ -20,7 +20,6 @@ import (
 	"agent-groups/internal/infra/boards"
 	"agent-groups/internal/infra/files"
 	"agent-groups/internal/infra/sqlite"
-	"agent-groups/internal/infra/workspace"
 	"agent-groups/internal/platform/config"
 	"agent-groups/internal/platform/obs"
 	"agent-groups/internal/platform/token"
@@ -141,7 +140,6 @@ func newTestEnv(t *testing.T) *testEnv {
 		ObsEnabled:     true,
 		Knowledge:      files.NewKnowledgeWriter(dir),
 		Boards:         boards.New(dir),
-		Workspace:      workspace.New(dir, nil),
 		Tracer:         tracer,
 	})
 	ctx, cancel := context.WithCancel(context.Background())

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 
 	"agent-groups/internal/domain/shared"
 )
@@ -95,19 +96,167 @@ func (c *conn) MarkNoticesDelivered(ctx context.Context, ids []string, delivered
 
 // ----- deliveries -----
 
+// deliveryColumns is shared by every delivery SELECT/scan (M6.5: includes seq).
+const deliveryColumns = `id, agent_id, room_id, thread_root_id, message_ids, requested_mode, applied_mode, degraded, status, attempts, last_error, created_at, seq`
+
+// deliveryReplayLimit bounds one ListDeliveriesForReplay page. Callers that
+// mark applied rows progress through a larger backlog on the next call.
+const deliveryReplayLimit = 1000
+
+// normalizeDeliveryStatus maps the legacy pre-M6.5 status vocabulary
+// (schema v1..v7: queued/sent) to the canonical D8 §7.1 set. Any other value
+// (including applied/failed) is returned unchanged.
+func normalizeDeliveryStatus(status string) string {
+	switch status {
+	case "queued":
+		return shared.DeliveryPending
+	case "sent":
+		return shared.DeliveryDispatched
+	default:
+		return status
+	}
+}
+
+// deliveryStatusVariants expands one canonical or legacy status into both
+// spellings so reads stay compatible with rows inserted by pre-M6.5 code
+// paths (or raw fixtures) after the v8 migration. Empty input yields nil.
+func deliveryStatusVariants(status string) []string {
+	switch normalizeDeliveryStatus(status) {
+	case shared.DeliveryPending:
+		return []string{shared.DeliveryPending, "queued"}
+	case shared.DeliveryDispatched:
+		return []string{shared.DeliveryDispatched, "sent"}
+	case "":
+		return nil
+	default:
+		return []string{status}
+	}
+}
+
+// deliveryReplayStatuses is the D8 §7.2 replay set: pending + dispatched
+// (including their legacy spellings).
+func deliveryReplayStatuses() []string {
+	return []string{shared.DeliveryPending, "queued", shared.DeliveryDispatched, "sent"}
+}
+
+// withWriteTx runs fn inside the caller's transaction, or opens a short
+// transaction on the pool-backed conn (NewStore). The DB DSN uses
+// _txlock=immediate, so writers are serialized and concurrent seq allocations
+// cannot interleave.
+func (c *conn) withWriteTx(ctx context.Context, fn func(tx *conn) error) error {
+	if c.inTx {
+		return fn(c)
+	}
+	db, ok := c.ex.(*sql.DB)
+	if !ok {
+		return fmt.Errorf("sqlite: delivery write needs a transaction")
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin delivery tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := fn(&conn{ex: tx, inTx: true}); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delivery tx: %w", err)
+	}
+	return nil
+}
+
+// nextDeliverySeq allocates the next per-agent seq inside the current write
+// transaction (COALESCE(MAX(seq),0)+1). The unique index (agent_id, seq) is the
+// final guard when a caller supplies an explicit seq.
+func (c *conn) nextDeliverySeq(ctx context.Context, agentID string) (int64, error) {
+	var maxSeq int64
+	if err := c.queryRow(ctx, `SELECT COALESCE(MAX(seq), 0) FROM deliveries WHERE agent_id = ?`, agentID).Scan(&maxSeq); err != nil {
+		return 0, fmt.Errorf("allocate delivery seq for %s: %w", agentID, err)
+	}
+	return maxSeq + 1, nil
+}
+
+func scanDelivery(row scanner) (shared.Delivery, error) {
+	var d shared.Delivery
+	var threadRoot, applied, lastErr sql.NullString
+	var degraded int
+	err := row.Scan(&d.ID, &d.AgentID, &d.RoomID, &threadRoot, &d.MessageIDs, &d.RequestedMode,
+		&applied, &degraded, &d.Status, &d.Attempts, &lastErr, &d.CreatedAt, &d.Seq)
+	if err != nil {
+		return d, err
+	}
+	d.ThreadRootID = nullString(threadRoot)
+	d.AppliedMode = nullString(applied)
+	d.Degraded = degraded != 0
+	d.LastError = nullString(lastErr)
+	return d, nil
+}
+
+func (c *conn) listDeliveries(ctx context.Context, q string, args ...any) ([]shared.Delivery, error) {
+	rows, err := c.query(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []shared.Delivery{}
+	for rows.Next() {
+		d, err := scanDelivery(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (c *conn) insertDelivery(ctx context.Context, d shared.Delivery, explicitSeq bool) (shared.Delivery, error) {
+	d.Status = normalizeDeliveryStatus(d.Status)
+	var out shared.Delivery
+	err := c.withWriteTx(ctx, func(tx *conn) error {
+		if !explicitSeq || d.Seq <= 0 {
+			seq, err := tx.nextDeliverySeq(ctx, d.AgentID)
+			if err != nil {
+				return err
+			}
+			d.Seq = seq
+		}
+		if _, err := tx.exec(ctx,
+			`INSERT INTO deliveries (id, agent_id, room_id, thread_root_id, message_ids, requested_mode, applied_mode, degraded, status, attempts, last_error, created_at, seq)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			d.ID, d.AgentID, d.RoomID, nullable(d.ThreadRootID), d.MessageIDs, d.RequestedMode,
+			nullable(d.AppliedMode), boolInt(d.Degraded), d.Status, d.Attempts, nullable(d.LastError), d.CreatedAt, d.Seq); err != nil {
+			return fmt.Errorf("insert delivery %q: %w", d.ID, err)
+		}
+		out = d
+		return nil
+	})
+	return out, err
+}
+
+// InsertDelivery is the legacy insert entry point (pre-M6.5 callers). It stays
+// signature/behaviour compatible but now writes seq: an explicit d.Seq > 0 is
+// stored as given, Seq 0 allocates the next per-agent seq atomically. Legacy
+// queued/sent statuses are normalized to pending/dispatched.
 func (c *conn) InsertDelivery(ctx context.Context, d shared.Delivery) error {
-	_, err := c.exec(ctx,
-		`INSERT INTO deliveries (id, agent_id, room_id, thread_root_id, message_ids, requested_mode, applied_mode, degraded, status, attempts, last_error, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		d.ID, d.AgentID, d.RoomID, nullable(d.ThreadRootID), d.MessageIDs, d.RequestedMode,
-		nullable(d.AppliedMode), boolInt(d.Degraded), d.Status, d.Attempts, nullable(d.LastError), d.CreatedAt)
+	_, err := c.insertDelivery(ctx, d, true)
 	return err
+}
+
+// InsertDeliveryWithSeq atomically allocates the next per-agent seq
+// (COALESCE(MAX(seq),0)+1, ignoring d.Seq), inserts d and returns it with Seq
+// set. Empty status defaults to pending; legacy queued/sent are normalized.
+// Safe for concurrent callers and for use inside Store.WithTx.
+func (c *conn) InsertDeliveryWithSeq(ctx context.Context, d shared.Delivery) (shared.Delivery, error) {
+	if d.Status == "" {
+		d.Status = shared.DeliveryPending
+	}
+	return c.insertDelivery(ctx, d, false)
 }
 
 func (c *conn) UpdateDelivery(ctx context.Context, id, status, appliedMode string, degraded bool, lastError string) error {
 	_, err := c.exec(ctx,
 		`UPDATE deliveries SET status = ?, applied_mode = CASE WHEN ? = '' THEN applied_mode ELSE ? END, degraded = ?, last_error = ?, attempts = attempts + 1 WHERE id = ?`,
-		status, appliedMode, appliedMode, boolInt(degraded), nullable(lastError), id)
+		normalizeDeliveryStatus(status), appliedMode, appliedMode, boolInt(degraded), nullable(lastError), id)
 	return err
 }
 
@@ -115,37 +264,72 @@ func (c *conn) UpdateDelivery(ctx context.Context, id, status, appliedMode strin
 func (c *conn) FinalizeDelivery(ctx context.Context, id, status, appliedMode, lastError string) error {
 	_, err := c.exec(ctx,
 		`UPDATE deliveries SET status = ?, applied_mode = CASE WHEN ? = '' THEN applied_mode ELSE ? END, last_error = ? WHERE id = ?`,
-		status, appliedMode, appliedMode, nullable(lastError), id)
+		normalizeDeliveryStatus(status), appliedMode, appliedMode, nullable(lastError), id)
 	return err
 }
 
 // ListDeliveriesByStatus returns deliveries for restart recovery (oldest first).
+// The status argument may be canonical or legacy (queued/sent); both spellings
+// match, so rows written before v8 or by pre-M6.5 call paths are found.
 func (c *conn) ListDeliveriesByStatus(ctx context.Context, status string, limit int) ([]shared.Delivery, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
+	variants := deliveryStatusVariants(status)
+	if len(variants) == 0 {
+		return []shared.Delivery{}, nil
+	}
+	ph, args := inPlaceholders(variants)
+	args = append(args, limit)
+	return c.listDeliveries(ctx,
+		`SELECT `+deliveryColumns+` FROM deliveries WHERE status IN (`+ph+`) ORDER BY created_at, rowid LIMIT ?`, args...)
+}
+
+// ListDeliveriesForReplay returns one agent's deliveries ordered by seq ASC
+// for D8 §7.2 replay. Empty statuses means pending+dispatched; statuses may be
+// canonical or legacy spellings. At most deliveryReplayLimit rows per call.
+func (c *conn) ListDeliveriesForReplay(ctx context.Context, agentID string, statuses []string) ([]shared.Delivery, error) {
+	variants := make([]string, 0, len(statuses)*2)
+	if len(statuses) == 0 {
+		variants = deliveryReplayStatuses()
+	} else {
+		seen := map[string]bool{}
+		for _, s := range statuses {
+			for _, v := range deliveryStatusVariants(s) {
+				if !seen[v] {
+					seen[v] = true
+					variants = append(variants, v)
+				}
+			}
+		}
+		if len(variants) == 0 {
+			variants = deliveryReplayStatuses()
+		}
+	}
+	ph, args := inPlaceholders(variants)
+	args = append([]any{agentID}, args...)
+	args = append(args, deliveryReplayLimit)
+	return c.listDeliveries(ctx,
+		`SELECT `+deliveryColumns+` FROM deliveries WHERE agent_id = ? AND status IN (`+ph+`) ORDER BY seq ASC, rowid ASC LIMIT ?`, args...)
+}
+
+// ListPendingDeliveryAgents returns distinct agents that currently have
+// pending/dispatched (or legacy queued/sent) deliveries, sorted by agent id.
+// Used by hub-startup replay enumeration.
+func (c *conn) ListPendingDeliveryAgents(ctx context.Context) ([]string, error) {
 	rows, err := c.query(ctx,
-		`SELECT id, agent_id, room_id, thread_root_id, message_ids, requested_mode, applied_mode, degraded, status, attempts, last_error, created_at
-		 FROM deliveries WHERE status = ? ORDER BY created_at LIMIT ?`, status, limit)
+		`SELECT DISTINCT agent_id FROM deliveries WHERE status IN ('pending', 'queued', 'dispatched', 'sent') ORDER BY agent_id`)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	out := []shared.Delivery{}
+	out := []string{}
 	for rows.Next() {
-		var d shared.Delivery
-		var threadRoot, applied, lastErr sql.NullString
-		var degraded int
-		err := rows.Scan(&d.ID, &d.AgentID, &d.RoomID, &threadRoot, &d.MessageIDs, &d.RequestedMode,
-			&applied, &degraded, &d.Status, &d.Attempts, &lastErr, &d.CreatedAt)
-		if err != nil {
+		var id string
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		d.ThreadRootID = nullString(threadRoot)
-		d.AppliedMode = nullString(applied)
-		d.Degraded = degraded != 0
-		d.LastError = nullString(lastErr)
-		out = append(out, d)
+		out = append(out, id)
 	}
 	return out, rows.Err()
 }

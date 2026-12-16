@@ -33,9 +33,23 @@ const (
 )
 
 type nodePending struct {
-	nodeID  string
-	agentID string
-	ch      chan nodewire.Ack
+	nodeID    string
+	agentID   string
+	frameType string // M6.4: lets a ProcessState-less ack default by command kind
+	ch        chan nodewire.Ack
+}
+
+// nodeAgentProjection is one agent's latest in-memory runtime projection
+// reported by a node (M6.4): processState / sessionId / runtimeVersion /
+// lastAppliedSeq. It is never written to SQLite.
+type nodeAgentProjection struct {
+	AgentID        string
+	Status         string
+	ProcessState   string
+	SessionID      string
+	RuntimeVersion string
+	LastAppliedSeq int64
+	NodeID         string
 }
 
 // nodeBroker is the Hub-side executor adapter for ag-node (implements
@@ -49,15 +63,29 @@ type nodeBroker struct {
 	pending  map[string]nodePending // key = commandId (deliveries use the delivery id)
 	sessions map[string]string      // agentId -> last sessionId reported by the node
 	versions map[string]string      // agentId -> last runtimeVersion reported by the node
+	// M6.4 per-node full snapshots (nodeID → agentID → projection): replaced
+	// wholesale by node.hello and node.agent.snapshot; updated incrementally by
+	// ack.ProcessState / event.SessionID. Pure memory, never persisted.
+	snapshots map[string]map[string]nodeAgentProjection
+
+	// Per-agent wake serialization: concurrent deliveries for the same agent
+	// must issue at most one implicit hub.agent.start.
+	wakeMu    sync.Mutex
+	wakeLocks map[string]*sync.Mutex
+
+	// startAckTimeout is a test seam for nodeStartAckTimeout (wake timeout test).
+	startAckTimeout time.Duration
 }
 
 func newNodeBroker(a *App) *nodeBroker {
 	return &nodeBroker{
-		app:      a,
-		events:   make(chan runtime.Event, nodeBrokerEventsBuffer),
-		pending:  map[string]nodePending{},
-		sessions: map[string]string{},
-		versions: map[string]string{},
+		app:       a,
+		events:    make(chan runtime.Event, nodeBrokerEventsBuffer),
+		pending:   map[string]nodePending{},
+		sessions:  map[string]string{},
+		versions:  map[string]string{},
+		snapshots: map[string]map[string]nodeAgentProjection{},
+		wakeLocks: map[string]*sync.Mutex{},
 	}
 }
 
@@ -88,19 +116,22 @@ func (b *nodeBroker) Spawn(ctx context.Context, spec runtime.AgentSpec) error {
 	}
 	ack, err := b.sendAndWait(ctx, node.ID, spec.AgentID, nodewire.Frame{
 		ID: cmdID, Type: nodewire.TypeAgentStart, Payload: payload,
-	}, nodeStartAckTimeout)
+	}, b.startTimeout())
 	if err != nil {
 		return err
 	}
 	b.mu.Lock()
-	if ack.SessionID != "" {
-		b.sessions[spec.AgentID] = ack.SessionID
-	}
-	if ack.RuntimeVersion != "" {
-		b.versions[spec.AgentID] = ack.RuntimeVersion
-	}
+	b.applyAckCommandLocked(spec.AgentID, node.ID, ack, nodewire.TypeAgentStart)
 	b.mu.Unlock()
 	return nil
+}
+
+// startTimeout returns nodeStartAckTimeout unless a test set a shorter seam.
+func (b *nodeBroker) startTimeout() time.Duration {
+	if b.startAckTimeout > 0 {
+		return b.startAckTimeout
+	}
+	return nodeStartAckTimeout
 }
 
 // Send delivers text using a fresh delivery id (kept for runtime.Port).
@@ -108,10 +139,18 @@ func (b *nodeBroker) Send(ctx context.Context, agentID, text string, mode runtim
 	return b.SendWithRequestID(ctx, agentID, text, mode, id.New("dlv"))
 }
 
-// SendWithRequestID delivers one batch and waits for the node ack. The
-// requestID (hub delivery id) doubles as the wire command id so retries with
-// the same request id stay idempotent at the node.
+// SendWithRequestID delivers one batch (legacy seq=0 path) and waits for the
+// node ack. The requestID (hub delivery id) doubles as the wire command id so
+// retries with the same request id stay idempotent at the node.
 func (b *nodeBroker) SendWithRequestID(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string) (runtime.Mode, error) {
+	return b.SendWithSeq(ctx, agentID, text, mode, requestID, 0)
+}
+
+// SendWithSeq is the M6.5 optional extension of runtime.Port used by the
+// delivery layer: the persisted per-agent delivery seq travels in
+// AgentDeliver.Seq so the Node can dedupe (seq <= lastAppliedSeq) and persist
+// its checkpoint. Retries reuse the same requestID (delivery id) and seq.
+func (b *nodeBroker) SendWithSeq(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.Mode, error) {
 	requestID = strings.TrimSpace(requestID)
 	if requestID == "" {
 		requestID = id.New("dlv")
@@ -131,6 +170,7 @@ func (b *nodeBroker) SendWithRequestID(ctx context.Context, agentID, text string
 		CommandID:  requestID,
 		DeliveryID: requestID,
 		AgentID:    agentID,
+		Seq:        seq,
 		Text:       text,
 		Mode:       string(mode),
 	})
@@ -148,12 +188,7 @@ func (b *nodeBroker) SendWithRequestID(ctx context.Context, agentID, text string
 		applied = mode
 	}
 	b.mu.Lock()
-	if ack.SessionID != "" {
-		b.sessions[agentID] = ack.SessionID
-	}
-	if ack.RuntimeVersion != "" {
-		b.versions[agentID] = ack.RuntimeVersion
-	}
+	b.applyAckCommandLocked(agentID, node.ID, ack, nodewire.TypeAgentDeliver)
 	b.mu.Unlock()
 	return applied, nil
 }
@@ -194,10 +229,16 @@ func (b *nodeBroker) controlCommand(ctx context.Context, agentID, frameType stri
 	if err != nil {
 		return internal(err)
 	}
-	_, err = b.sendAndWait(ctx, node.ID, agentID, nodewire.Frame{
+	ack, err := b.sendAndWait(ctx, node.ID, agentID, nodewire.Frame{
 		ID: cmdID, Type: frameType, Payload: payload,
 	}, nodeControlAckTimeout)
-	return err
+	if err != nil {
+		return err
+	}
+	b.mu.Lock()
+	b.applyAckCommandLocked(agentID, node.ID, ack, frameType)
+	b.mu.Unlock()
+	return nil
 }
 
 // Events returns the normalized runtime event stream decoded from
@@ -219,12 +260,92 @@ func (b *nodeBroker) RuntimeVersion(agentID string) string {
 	return b.versions[agentID]
 }
 
+// ----- M6.6 ownership / fence helpers -----
+//
+// Every inbound ack/event/snapshot/hello is attributed to the authenticated
+// nodeID of its WebSocket. Before it may touch projection/delivery state we
+// check that the node still exists and is not revoked, and that the referenced
+// agent exists in the DB and is placed on that node (agents.node_id == nodeID;
+// archived agents are ignored). These are a couple of indexed point reads per
+// frame; WS frame volume is low and correctness (no cross-node confusion) beats
+// caching complexity.
+
+// nodeFrameAllowed reports whether nodeID exists and has not been revoked.
+func (b *nodeBroker) nodeFrameAllowed(nodeID string) bool {
+	nodeID = strings.TrimSpace(nodeID)
+	if nodeID == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	node, found, err := b.app.store.GetNode(ctx, nodeID)
+	if err != nil || !found {
+		return false
+	}
+	return node.RevokedAt == ""
+}
+
+// agentOwnedByNode reports whether agentID exists, is not archived, and is
+// placed on nodeID (agents.node_id == nodeID).
+func (b *nodeBroker) agentOwnedByNode(nodeID, agentID string) bool {
+	nodeID = strings.TrimSpace(nodeID)
+	agentID = strings.TrimSpace(agentID)
+	if nodeID == "" || agentID == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ag, found, err := b.app.store.GetAgent(ctx, agentID)
+	if err != nil || !found {
+		return false
+	}
+	return ag.NodeID == nodeID && ag.Status != shared.AgentArchived
+}
+
+// filterSnapshotAgents validates a hello/snapshot agent list against the DB:
+// only existing, non-archived agents placed on nodeID survive (deduplicated,
+// first occurrence wins). Unknown / foreign / archived entries are dropped and
+// warned about — they must never enter the projection or drive reconcile.
+func (b *nodeBroker) filterSnapshotAgents(nodeID string, agents []nodewire.AgentSnapshot) []nodewire.AgentSnapshot {
+	if len(agents) == 0 {
+		return nil
+	}
+	out := make([]nodewire.AgentSnapshot, 0, len(agents))
+	seen := make(map[string]bool, len(agents))
+	for _, snap := range agents {
+		agentID := strings.TrimSpace(snap.AgentID)
+		if agentID == "" {
+			continue
+		}
+		if seen[agentID] {
+			continue
+		}
+		if !b.agentOwnedByNode(nodeID, agentID) {
+			b.app.log.Warn("node snapshot entry ignored: agent not owned by node or unknown/archived",
+				"nodeId", nodeID, "agentId", agentID, "status", snap.Status, "processState", snap.ProcessState)
+			continue
+		}
+		seen[agentID] = true
+		snap.AgentID = agentID
+		out = append(out, snap)
+	}
+	return out
+}
+
 // ----- frame ingress -----
 
 // HandleFrame routes one frame read from a node WebSocket. It must stay
-// non-blocking (no store/database work, no blocking channel send) so the hub
-// WebSocket read loop keeps draining heartbeats/acks/events.
+// non-blocking (no blocking channel send) so the hub WebSocket read loop keeps
+// draining heartbeats/acks/events. M6.6 ownership checks perform only small
+// indexed point reads and reject foreign/unknown/revoked frames before they can
+// touch the projection or resolve a pending command.
 func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
+	// Fence: frames from a revoked/unknown node are dropped outright (a late
+	// frame racing the revoke must not apply acks/events/snapshots).
+	if !b.nodeFrameAllowed(nodeID) {
+		b.app.log.Warn("node frame ignored: node unknown or revoked", "nodeId", nodeID, "type", frame.Type)
+		return
+	}
 	switch frame.Type {
 	case nodewire.TypeNodeAck:
 		var ack nodewire.Ack
@@ -238,28 +359,46 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 		if ack.CommandID == "" {
 			return
 		}
+		// Resolve the pending command first (without removing it): an ack may
+		// only settle a command that was sent to THIS node for an agent that is
+		// actually owned by this node. Otherwise ignore + warn and leave the
+		// pending command to timeout (never apply a foreign ack/wake result).
 		b.mu.Lock()
 		p, ok := b.pending[ack.CommandID]
-		if ok {
-			delete(b.pending, ack.CommandID)
-		}
-		if ok && p.nodeID == nodeID && p.agentID != "" {
-			if ack.SessionID != "" {
-				b.sessions[p.agentID] = ack.SessionID
-			}
-			if ack.RuntimeVersion != "" {
-				b.versions[p.agentID] = ack.RuntimeVersion
-			}
-		}
 		b.mu.Unlock()
 		if !ok || p.nodeID != nodeID {
 			// Late ack after timeout, or from a replaced connection: ignore.
+			return
+		}
+		if p.agentID == "" || !b.agentOwnedByNode(nodeID, p.agentID) {
+			b.app.log.Warn("node ack ignored: agent not owned by node or archived",
+				"nodeId", nodeID, "agentId", p.agentID, "commandId", ack.CommandID, "frameType", p.frameType)
+			return
+		}
+		b.mu.Lock()
+		p, ok = b.pending[ack.CommandID]
+		if ok && p.nodeID == nodeID {
+			delete(b.pending, ack.CommandID)
+			b.applyAckCommandLocked(p.agentID, nodeID, ack, p.frameType)
+		}
+		b.mu.Unlock()
+		if !ok {
 			return
 		}
 		select {
 		case p.ch <- ack:
 		default:
 		}
+	case nodewire.TypeNodeSnapshot:
+		var snap nodewire.Snapshot
+		if err := json.Unmarshal(frame.Payload, &snap); err != nil {
+			b.app.log.Warn("node snapshot payload invalid", "nodeId", nodeID, "error", err)
+			return
+		}
+		// Drop entries that are unknown / foreign / archived before the
+		// replace-all apply, so an over-reporting node cannot claim agents of
+		// another node or fabricate projection rows.
+		b.applySnapshot(nodeID, b.filterSnapshotAgents(nodeID, snap.Agents))
 	case nodewire.TypeNodeEvent:
 		var we nodewire.AgentEvent
 		if err := json.Unmarshal(frame.Payload, &we); err != nil {
@@ -267,6 +406,11 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 			return
 		}
 		if we.AgentID == "" || we.Type == "" {
+			return
+		}
+		if !b.agentOwnedByNode(nodeID, we.AgentID) {
+			b.app.log.Warn("node agent event ignored: agent not owned by node or unknown/archived",
+				"nodeId", nodeID, "agentId", we.AgentID, "type", we.Type)
 			return
 		}
 		if we.SessionID != "" || we.RuntimeVersion != "" {
@@ -277,6 +421,14 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 			if we.RuntimeVersion != "" {
 				b.versions[we.AgentID] = we.RuntimeVersion
 			}
+			b.upsertProjectionLocked(nodeID, we.AgentID, func(p *nodeAgentProjection) {
+				if we.SessionID != "" {
+					p.SessionID = we.SessionID
+				}
+				if we.RuntimeVersion != "" {
+					p.RuntimeVersion = we.RuntimeVersion
+				}
+			})
 			b.mu.Unlock()
 		}
 		ev := runtime.Event{
@@ -329,7 +481,7 @@ func (b *nodeBroker) sendAndWait(ctx context.Context, nodeID, agentID string, fr
 	}
 	ch := make(chan nodewire.Ack, 1)
 	b.mu.Lock()
-	b.pending[frame.ID] = nodePending{nodeID: nodeID, agentID: agentID, ch: ch}
+	b.pending[frame.ID] = nodePending{nodeID: nodeID, agentID: agentID, frameType: frame.Type, ch: ch}
 	b.mu.Unlock()
 	if err := b.app.SendNodeFrame(ctx, nodeID, frame); err != nil {
 		b.removePending(frame.ID)
@@ -437,4 +589,306 @@ func configToken(spec runtime.AgentSpec, tokenEnv string) string {
 		return token
 	}
 	return strings.TrimSpace(spec.Env["AG_AGENT_TOKEN"])
+}
+
+// ----- M6.4 snapshot projection / implicit wake -----
+
+// applySnapshot replaces the full in-memory agent projection of one node
+// (node.hello.Agents and node.agent.snapshot are both replace-all views; an
+// empty list clears every previously reported agent for that node).
+func (b *nodeBroker) applySnapshot(nodeID string, agents []nodewire.AgentSnapshot) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.applySnapshotLocked(nodeID, agents)
+}
+
+func (b *nodeBroker) applySnapshotLocked(nodeID string, agents []nodewire.AgentSnapshot) {
+	if b.snapshots == nil {
+		b.snapshots = map[string]map[string]nodeAgentProjection{}
+	}
+	old := b.snapshots[nodeID]
+	next := make(map[string]nodeAgentProjection, len(agents))
+	for _, snap := range agents {
+		agentID := strings.TrimSpace(snap.AgentID)
+		if agentID == "" {
+			continue
+		}
+		prev := old[agentID] // zero value when unknown
+		next[agentID] = nodeAgentProjection{
+			AgentID:        agentID,
+			Status:         snap.Status,
+			ProcessState:   snap.ProcessState,
+			SessionID:      snap.SessionID,
+			RuntimeVersion: prev.RuntimeVersion,
+			LastAppliedSeq: snap.LastAppliedSeq,
+			NodeID:         nodeID,
+		}
+		if snap.SessionID != "" {
+			b.sessions[agentID] = snap.SessionID
+		} else {
+			delete(b.sessions, agentID)
+		}
+	}
+	for agentID := range old {
+		if _, ok := next[agentID]; !ok {
+			delete(b.sessions, agentID)
+			delete(b.versions, agentID)
+		}
+	}
+	b.snapshots[nodeID] = next
+}
+
+// HandleSnapshot consumes one node.agent.snapshot payload (full replace),
+// applying the same M6.6 revocation fence + ownership filter as inbound WS
+// frames (this entry point is also used by tests/tools).
+func (b *nodeBroker) HandleSnapshot(nodeID string, snap nodewire.Snapshot) {
+	if !b.nodeFrameAllowed(nodeID) {
+		b.app.log.Warn("node snapshot ignored: node unknown or revoked", "nodeId", nodeID)
+		return
+	}
+	b.applySnapshot(nodeID, b.filterSnapshotAgents(nodeID, snap.Agents))
+}
+
+func (b *nodeBroker) upsertProjectionLocked(nodeID, agentID string, mutate func(*nodeAgentProjection)) {
+	if b.snapshots == nil {
+		b.snapshots = map[string]map[string]nodeAgentProjection{}
+	}
+	byAgent := b.snapshots[nodeID]
+	if byAgent == nil {
+		byAgent = map[string]nodeAgentProjection{}
+		b.snapshots[nodeID] = byAgent
+	}
+	p, ok := byAgent[agentID]
+	if !ok {
+		p = nodeAgentProjection{AgentID: agentID, NodeID: nodeID}
+	}
+	mutate(&p)
+	byAgent[agentID] = p
+}
+
+// applyAckCommandLocked folds one node.ack into the in-memory projection:
+// sessionId/runtimeVersion always; processState from Ack.ProcessState, or a
+// command-kind default when an older node omits it (start/deliver→active,
+// stop→stopped, cancel→unchanged). Error acks never change the process state.
+func (b *nodeBroker) applyAckCommandLocked(agentID, nodeID string, ack nodewire.Ack, frameType string) {
+	if agentID == "" {
+		return
+	}
+	if ack.SessionID != "" {
+		b.sessions[agentID] = ack.SessionID
+	}
+	if ack.RuntimeVersion != "" {
+		b.versions[agentID] = ack.RuntimeVersion
+	}
+	if ack.ErrorCode != "" || ack.Error != "" {
+		return
+	}
+	state := strings.TrimSpace(ack.ProcessState)
+	if state == "" {
+		switch frameType {
+		case nodewire.TypeAgentStart, nodewire.TypeAgentDeliver:
+			state = nodewire.ProcessStateActive
+		case nodewire.TypeAgentStop:
+			state = nodewire.ProcessStateStopped
+		}
+	}
+	b.upsertProjectionLocked(nodeID, agentID, func(p *nodeAgentProjection) {
+		if state != "" {
+			p.ProcessState = state
+		}
+		if ack.SessionID != "" {
+			p.SessionID = ack.SessionID
+		}
+		if ack.RuntimeVersion != "" {
+			p.RuntimeVersion = ack.RuntimeVersion
+		}
+		// M6.5: a successful ack echoes the applied seq (duplicate-seq acks echo
+		// the row seq too); checkpoint = max seen. Snapshot frames remain the
+		// full authority and are applied wholesale elsewhere.
+		if ack.Seq > p.LastAppliedSeq {
+			p.LastAppliedSeq = ack.Seq
+		}
+	})
+}
+
+// agentProjection returns the latest projection reported for agentID (any node).
+func (b *nodeBroker) agentProjection(agentID string) (nodeAgentProjection, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, byAgent := range b.snapshots {
+		if p, ok := byAgent[agentID]; ok {
+			return p, true
+		}
+	}
+	return nodeAgentProjection{}, false
+}
+
+// lockAgentWake serializes implicit wakes per agent. It returns the unlock func.
+func (b *nodeBroker) lockAgentWake(agentID string) func() {
+	b.wakeMu.Lock()
+	m := b.wakeLocks[agentID]
+	if m == nil {
+		m = &sync.Mutex{}
+		b.wakeLocks[agentID] = m
+	}
+	b.wakeMu.Unlock()
+	m.Lock()
+	return m.Unlock
+}
+
+// autoWakeStatus reports whether the visible DB status allows an implicit wake
+// on delivery. M6.6: idle/running/stalled may be woken — `stalled` means the
+// process was lost (hub/node restart reconcile) but the session is resumable,
+// so a delivery resumes it via hub.agent.start like an idle/sleeping agent.
+// Explicit stopped/created/error/archived (and starting) are never auto-woken
+// and keep the existing failure semantics.
+func autoWakeStatus(status string) bool {
+	switch status {
+	case shared.AgentIdle, shared.AgentRunning, shared.AgentStalled:
+		return true
+	}
+	return false
+}
+
+// preWakeForDelivery checks the M6.4 snapshot before a delivery attempt: when
+// the node reports the agent process as sleeping (idle TTL) or stopped (Node
+// restart, no in-memory spec) and the DB status is still runnable, send
+// hub.agent.start with the DB-composed spec + DB session id — without touching
+// the visible agents.status — so the following deliver lands on an active
+// process. Snapshot active or unknown → no extra start.
+func (a *App) preWakeForDelivery(ctx context.Context, agentID string) error {
+	if !a.nodeExecution || a.broker == nil {
+		return nil
+	}
+	agent, found, err := a.store.GetAgent(ctx, agentID)
+	if err != nil {
+		return internal(err)
+	}
+	if !found || !autoWakeStatus(agent.Status) {
+		return nil
+	}
+	p, ok := a.broker.agentProjection(agentID)
+	if !ok {
+		return nil
+	}
+	if p.ProcessState != nodewire.ProcessStateSleeping && p.ProcessState != nodewire.ProcessStateStopped {
+		return nil
+	}
+	return a.autoWakeAgent(ctx, agentID, "snapshot_"+p.ProcessState)
+}
+
+// wakeAfterAgentNotRunning handles a deliver ack with AGENT_NOT_RUNNING when
+// the snapshot was missing or stale: wake once (same status gate, same
+// per-agent serialization) and let the caller retry the deliver exactly once.
+func (a *App) wakeAfterAgentNotRunning(ctx context.Context, agentID string, lastErr error) (bool, error) {
+	if !a.nodeExecution || a.broker == nil {
+		return false, nil
+	}
+	se, ok := shared.AsError(lastErr)
+	if !ok || se.Code != shared.CodeAgentNotRunning {
+		return false, nil
+	}
+	agent, found, err := a.store.GetAgent(ctx, agentID)
+	if err != nil {
+		return false, internal(err)
+	}
+	if !found || !autoWakeStatus(agent.Status) {
+		return false, nil
+	}
+	if err := a.autoWakeAgent(ctx, agentID, "agent_not_running"); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// autoWakeAgent sends hub.agent.start for an agent whose visible DB status still
+// allows implicit wake, without calling StartAgent and without changing
+// agents.status. Per-agent locking + a snapshot re-check make concurrent
+// deliveries issue at most one start.
+func (a *App) autoWakeAgent(ctx context.Context, agentID, reason string) error {
+	if !a.nodeExecution || a.broker == nil {
+		return nil
+	}
+	unlock := a.broker.lockAgentWake(agentID)
+	defer unlock()
+
+	agent, found, err := a.store.GetAgent(ctx, agentID)
+	if err != nil {
+		return internal(err)
+	}
+	if !found {
+		return shared.NewError(shared.CodeAgentNotRunning, "agent not found: "+agentID)
+	}
+	if !autoWakeStatus(agent.Status) {
+		return shared.NewError(shared.CodeAgentNotRunning, "agent is "+agent.Status+"; not auto-waking")
+	}
+	// Another delivery may have woken it while we waited for the per-agent lock.
+	if p, ok := a.broker.agentProjection(agentID); ok && p.ProcessState == nodewire.ProcessStateActive {
+		return nil
+	}
+	spec, serr := a.buildAgentSpec(ctx, agent)
+	if serr != nil {
+		return serr
+	}
+	if strings.TrimSpace(spec.SessionID) == "" {
+		// Fall back to the last session id the node reported for this agent.
+		if sid := a.broker.SessionID(agentID); sid != "" {
+			spec.SessionID = sid
+		}
+	}
+	if err := a.runtime.Spawn(ctx, spec); err != nil {
+		if se, ok := shared.AsError(err); ok && se.Code == "NODE_ACK_TIMEOUT" {
+			return shared.NewError(shared.CodeWakeTimeout,
+				"wake agent "+agentID+" timed out waiting for node start ack").
+				WithHint("the node may be busy or offline; retry after it reconnects").
+				WithRetryable()
+		}
+		return err
+	}
+	a.log.Info("agent auto-woke for delivery", "agentId", agentID, "reason", reason,
+		"sessionId", spec.SessionID)
+	return nil
+}
+
+// decorateRuntimeProjection fills the M6.4 read-only projections on an Agent
+// (node execution mode only; in-process unit-test runtimes keep zero values so
+// the legacy API shape is unchanged): processState from the broker snapshot/ack
+// projection (empty = unknown), sessionState derived (live|resumable|missing),
+// nodeStatus/nodeName from the agent's node via decorateNode.
+func (a *App) decorateRuntimeProjection(ctx context.Context, agent *shared.Agent) {
+	if agent == nil || !a.nodeExecution {
+		return
+	}
+	processState := ""
+	effectiveSession := agent.SessionID
+	if a.broker != nil {
+		if p, ok := a.broker.agentProjection(agent.ID); ok {
+			processState = p.ProcessState
+			if p.SessionID != "" {
+				effectiveSession = p.SessionID
+			}
+		}
+	}
+	agent.ProcessState = processState
+	agent.SessionState = deriveSessionState(processState, effectiveSession)
+	if nodeID := strings.TrimSpace(agent.NodeID); nodeID != "" {
+		if node, found, err := a.store.GetNode(ctx, nodeID); err == nil && found {
+			dn := decorateNode(node, time.Now().UTC())
+			agent.NodeStatus = dn.Status
+			agent.NodeName = dn.Name
+		}
+	}
+}
+
+// deriveSessionState maps (node process state, known session id) to the M6.4
+// sessionState projection: active+session=live; sleeping/stopped (or unknown
+// process state) + session=resumable; no session=missing.
+func deriveSessionState(processState, sessionID string) string {
+	if strings.TrimSpace(sessionID) == "" {
+		return shared.SessionStateMissing
+	}
+	if processState == nodewire.ProcessStateActive {
+		return shared.SessionStateLive
+	}
+	return shared.SessionStateResumable
 }

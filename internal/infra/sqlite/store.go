@@ -20,6 +20,9 @@ type Store struct {
 // conn implements ports.Queries for either the pool or one transaction.
 type conn struct {
 	ex execer
+	// inTx marks a conn that wraps a *sql.Tx; such a conn must not begin a
+	// nested transaction (M6.5 delivery seq allocation reuses the open tx).
+	inTx bool
 }
 
 type execer interface {
@@ -49,7 +52,7 @@ func (s *Store) WithTx(ctx context.Context, fn func(tx ports.Queries) error) err
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := fn(&conn{ex: tx}); err != nil {
+	if err := fn(&conn{ex: tx, inTx: true}); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

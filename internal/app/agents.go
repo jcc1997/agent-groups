@@ -237,12 +237,12 @@ func (a *App) GetAgentDetail(ctx context.Context, agentID string) (shared.AgentD
 	}
 	agent = a.decorateAgent(ctx, agent)
 	detail := shared.AgentDetail{Agent: agent, Config: cfg, RoomID: agent.RoomID,
-		CurrentRoomID: agent.CurrentRoomID, CurrentRoom: agent.CurrentRoom}
-	if binding, wt, branch := a.worktreeProjection(ctx, agent); binding != nil {
-		detail.Workspace = binding
-		detail.Worktree = wt
-		detail.Branch = branch
-	}
+		CurrentRoomID: agent.CurrentRoomID, CurrentRoom: agent.CurrentRoom,
+		ProcessState: agent.ProcessState, SessionState: agent.SessionState,
+		NodeStatus: agent.NodeStatus, NodeName: agent.NodeName}
+	// M6.3b F11: AgentDetail.Workspace/Worktree/Branch are legacy read-only
+	// shape fields; the hub no longer manages a workspace/worktree, so they
+	// stay empty (omitted on the wire).
 	if agent.EffectiveConfig != nil {
 		detail.EffectiveConfig = agent.EffectiveConfig
 	}
@@ -291,28 +291,12 @@ func (a *App) StartAgent(ctx context.Context, agentID string) (shared.Agent, err
 		}
 	}
 
-	// B7: DSH has no usable CLI default model — fail fast instead of a silent
-	// zero-tool deliveredNoReply turn. codex/claude/pi keep their CLI defaults.
-	if agent.Runtime == shared.RuntimeDSH {
-		eff, _, _, derr := a.effectiveConfigFor(ctx, agent)
-		if derr != nil {
-			return shared.Agent{}, derr
-		}
-		model := firstNonEmpty(eff.Model, agent.Model)
-		provider := eff.Provider
-		model, provider = dshDefaults(shared.RuntimeDSH, model, provider)
-		if model == "" {
-			return shared.Agent{}, shared.RuntimeConfigRequired(shared.RuntimeDSH, "model")
-		}
-		if provider == "" {
-			return shared.Agent{}, shared.RuntimeConfigRequired(shared.RuntimeDSH, "provider")
-		}
-	}
-	if _, werr := a.ensureAgentWorkspaceForStart(ctx, agent); werr != nil {
-		_ = a.store.UpdateAgentStatus(ctx, agentID, shared.AgentError, "", nowString())
-		a.publishAgentStatus(ctx, agentID, "workspace failed")
-		return shared.Agent{}, werr
-	}
+	// M6.3b F11: the hub no longer prepares a workspace/worktree before Spawn;
+	// the node owns the local per-agent working directory. Missing DSH
+	// model/provider values are forwarded as-is and resolved by the node from
+	// its own local DSH config — the hub never fills execution defaults from
+	// its local dshconfig. If the node has no default either, it acks
+	// RUNTIME_CONFIG_REQUIRED and Spawn surfaces that error here.
 	spec, serr := a.buildAgentSpec(ctx, agent)
 	if serr != nil {
 		return shared.Agent{}, serr

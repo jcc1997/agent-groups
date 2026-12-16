@@ -2,7 +2,6 @@ package hub
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -54,9 +53,6 @@ func TestSetupNameSuggestion(t *testing.T) {
 }
 
 func TestSetupCreateFirstProject(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed; skipping repo assertion")
-	}
 	env := newTestEnv(t)
 
 	status, body := env.do("POST", "/api/v1/projects", env.boss, map[string]any{
@@ -77,10 +73,10 @@ func TestSetupCreateFirstProject(t *testing.T) {
 	if status, _ := env.do("GET", "/api/v1/projects/"+projectID, env.boss, nil); status != 200 {
 		t.Fatalf("get created project = %d", status)
 	}
-	// Repo initialized under the project workspace.
-	repo := filepath.Join(env.dir, "workspaces", projectID, "repo")
-	if info, err := os.Stat(filepath.Join(repo, ".git")); err != nil || !info.IsDir() {
-		t.Fatalf("project repo missing at %s: %v", repo, err)
+	// M6.3b F11: project creation is metadata-only; the hub must not create a
+	// repo/worktree under its data dir (workspaces/ never appears).
+	if _, err := os.Stat(filepath.Join(env.dir, "workspaces")); !os.IsNotExist(err) {
+		t.Fatalf("hub created workspaces/ (stat err=%v)", err)
 	}
 	// Boss audit row.
 	var actor, action string

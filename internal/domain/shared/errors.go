@@ -31,7 +31,10 @@ const (
 	CodeNodeOffline     = "NODE_OFFLINE"
 	CodeNodeImmutable   = "NODE_IMMUTABLE"
 	CodeAgentNotRunning = "AGENT_NOT_RUNNING"
-	CodeInternal        = "INTERNAL"
+	// CodeWakeTimeout is returned when an implicit wake (hub.agent.start sent
+	// before a delivery / after AGENT_NOT_RUNNING) does not get a node start ack.
+	CodeWakeTimeout = "WAKE_TIMEOUT"
+	CodeInternal    = "INTERNAL"
 	// M7 secretary / meeting / knowledge codes (D3 §13.7).
 	CodeSecretaryExists           = "SECRETARY_EXISTS"
 	CodeSecretaryNotCreated       = "SECRETARY_NOT_CREATED"
@@ -128,6 +131,8 @@ func HTTPStatus(code string) int {
 		return http.StatusTooManyRequests
 	case CodeRuntimeUnavailable, CodeRuntimeVersionUnsupported, CodeNodeOffline:
 		return http.StatusServiceUnavailable
+	case CodeWakeTimeout:
+		return http.StatusGatewayTimeout
 	case CodeToolFailed:
 		return http.StatusInternalServerError
 	default:

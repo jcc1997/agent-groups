@@ -21,7 +21,9 @@ func (a *App) SuggestAgentName(ctx context.Context) (shared.SuggestedName, error
 }
 
 // CreateBossProject creates the first project from the boss setup flow
-// (POST /api/v1/projects): validate → ensure repo → row → audit as boss.
+// (POST /api/v1/projects): validate → row → audit as boss. M6.3b F11: project
+// creation is metadata-only — no repo clone/init/worktree is performed by the
+// hub (code source/repo management is a D8 non-goal).
 func (a *App) CreateBossProject(ctx context.Context, name, description string) (shared.Project, error) {
 	if verr := work.ValidateProjectCreate(name); verr != nil {
 		return shared.Project{}, verr
@@ -39,13 +41,11 @@ func (a *App) CreateBossProject(ctx context.Context, name, description string) (
 }
 
 // createProjectRecord is the shared project-create path for the leader MCP tool
-// and the boss setup API: create the git repo first, persist, then audit.
+// and the boss setup API: persist the project metadata, then audit.
+//
+// M6.3b F11: repoUrl/defaultBranch are project metadata only. The hub never
+// clones, `git init`s or materializes a repo/worktree under its data dir.
 func (a *App) createProjectRecord(ctx context.Context, actorID string, project shared.Project) (shared.Project, error) {
-	// Create the base repo first (clone when repo_url set, otherwise git init).
-	if err := a.ensureProjectRepo(ctx, project); err != nil {
-		return shared.Project{}, shared.NewError(shared.CodeToolFailed, err.Error()).
-			WithHint("workspace needs git in PATH; a project cannot be created without its repo")
-	}
 	if err := a.store.CreateProject(ctx, project); err != nil {
 		return shared.Project{}, internal(err)
 	}

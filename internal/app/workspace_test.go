@@ -2,145 +2,245 @@ package app
 
 import (
 	"context"
+	"encoding/json"
+	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
-
-	"agent-groups/internal/domain/shared"
 )
 
-func gitOrSkipApp(t *testing.T) {
-	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed; skipping workspace test")
-	}
-}
-
-func gitRunApp(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	cmd := exec.Command("git", append([]string{"-c", "user.name=T", "-c", "user.email=t@local"}, args...)...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v: %s", args, err, out)
-	}
-}
-
-func seedSourceRepoApp(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	gitRunApp(t, dir, "init", "-q")
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o600); err != nil {
-		t.Fatalf("write seed: %v", err)
-	}
-	gitRunApp(t, dir, "add", "-A")
-	gitRunApp(t, dir, "commit", "-q", "-m", "seed")
-	gitRunApp(t, dir, "branch", "-M", "main")
-	return dir
-}
-
-func TestWorkspaceProjectRepoWorktreesAndArchive(t *testing.T) {
-	gitOrSkipApp(t)
+// TestF11HubHasNoWorkspaceRepoOrWorktreeBoundary pins M6.3b / F11: after a
+// project is created, bound as the leader's defaultProjectId and the agent is
+// started, the Hub data dir holds no repo clone, no git repo/worktree, no
+// workspaces/ tree and no per-agent runtime directory. Execution working
+// directories are node-local; project repoUrl/defaultBranch are metadata only.
+func TestF11HubHasNoWorkspaceRepoOrWorktreeBoundary(t *testing.T) {
 	env := newAppEnv(t)
-	leaderID, _, _ := env.createLeader("周")
 	ctx := context.Background()
+	leaderID, _, _ := env.createLeader("周")
 
-	// project_create clones repoUrl / inits local repo when empty (migration v3).
-	source := seedSourceRepoApp(t)
-	cloned, toolErr := env.callTool(leaderID, "project_create", map[string]any{
-		"name": "clone-project", "repoUrl": source, "defaultBranch": "main",
+	// project_create keeps repoUrl/defaultBranch as metadata. An unreachable
+	// URL must not be cloned or fetched (the old Hub path failed here).
+	const repoURL = "https://example.invalid/team/never-cloned.git"
+	created, toolErr := env.callTool(leaderID, "project_create", map[string]any{
+		"name": "边界项目", "repoUrl": repoURL, "defaultBranch": "main",
 	})
 	if toolErr != nil {
-		t.Fatalf("project_create clone: %v", toolErr)
+		t.Fatalf("project_create metadata-only: %v", toolErr)
 	}
-	clonedProject := cloned.(map[string]any)
-	if clonedProject["repoUrl"] != source || clonedProject["defaultBranch"] != "main" {
-		t.Fatalf("project repo fields = %v", clonedProject)
+	project := created.(map[string]any)
+	projectID, _ := project["id"].(string)
+	if projectID == "" {
+		t.Fatalf("project id missing: %v", project)
 	}
-	repoDir := filepath.Join(env.dir, "workspaces", clonedProject["id"].(string), "repo")
-	if _, err := os.Stat(filepath.Join(repoDir, "main.go")); err != nil {
-		t.Fatalf("cloned project repo: %v", err)
+	if project["repoUrl"] != repoURL || project["defaultBranch"] != "main" {
+		t.Fatalf("project repo metadata = %v", project)
 	}
 
-	local, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "local-project"})
+	// The boss setup create path is metadata-only too.
+	bossProject, err := env.app.CreateBossProject(ctx, "Boss 首个项目", "引导创建")
+	if err != nil {
+		t.Fatalf("CreateBossProject metadata-only: %v", err)
+	}
+	if bossProject.ID == "" || bossProject.Name != "Boss 首个项目" {
+		t.Fatalf("boss project = %+v", bossProject)
+	}
+
+	// The project row and its metadata are still readable through the API/tool.
+	read, toolErr := env.callTool(leaderID, "project_read", map[string]any{"projectId": projectID})
 	if toolErr != nil {
-		t.Fatalf("project_create local: %v", toolErr)
+		t.Fatalf("project_read: %v", toolErr)
 	}
-	localProjectID := local.(map[string]any)["id"].(string)
-	if _, err := os.Stat(filepath.Join(env.dir, "workspaces", localProjectID, "repo", ".git")); err != nil {
-		t.Fatalf("local project repo not initialized: %v", err)
+	row := read.(map[string]any)["project"].(map[string]any)
+	if row["name"] != "边界项目" || row["repoUrl"] != repoURL || row["defaultBranch"] != "main" {
+		t.Fatalf("project row = %v", row)
 	}
 
-	// Leader default project → StartAgent ensures the worktree and passes it to
-	// the runtime as WorktreePath (cwd) + branch.
-	if _, err := env.app.UpdateAgentConfig(ctx, leaderID, []byte(`{"defaultProjectId":"`+localProjectID+`"}`)); err != nil {
-		t.Fatalf("patch leader default project: %v", err)
+	// Set leader defaultProjectId, then start the agent. The old Hub path
+	// created a project repo + worktree at start; now nothing of the sort is
+	// created and no Hub-local worktree/branch reaches the runtime spec.
+	if _, err := env.app.UpdateAgentConfig(ctx, leaderID, []byte(`{"defaultProjectId":"`+projectID+`"}`)); err != nil {
+		t.Fatalf("set defaultProjectId: %v", err)
 	}
 	if _, err := env.app.StartAgent(ctx, leaderID); err != nil {
-		t.Fatalf("start leader: %v", err)
+		t.Fatalf("start leader with default project: %v", err)
 	}
-	leaderSpec := env.rt.spawns[leaderID]
-	wantWt := filepath.Join(env.dir, "workspaces", localProjectID, "wt", leaderID)
-	if leaderSpec.WorktreePath != wantWt {
-		t.Fatalf("spec.WorktreePath = %q, want %q", leaderSpec.WorktreePath, wantWt)
+	spec, ok := env.rt.spawns[leaderID]
+	if !ok {
+		t.Fatalf("runtime Spawn not called")
 	}
-	if leaderSpec.Branch != "agent/"+leaderID {
-		t.Fatalf("spec.Branch = %q", leaderSpec.Branch)
+	if spec.Cwd != "" || spec.WorktreePath != "" || spec.Branch != "" {
+		t.Fatalf("hub passed workspace/worktree to runtime: cwd=%q worktree=%q branch=%q",
+			spec.Cwd, spec.WorktreePath, spec.Branch)
 	}
-	if info, err := os.Stat(wantWt); err != nil || !info.IsDir() {
-		t.Fatalf("leader worktree missing: %v", err)
+	if _, has := spec.Env["AG_AGENT_WORKTREE"]; has {
+		t.Fatalf("spec env still carries AG_AGENT_WORKTREE")
 	}
+	if _, has := spec.Env["AG_AGENT_BRANCH"]; has {
+		t.Fatalf("spec env still carries AG_AGENT_BRANCH")
+	}
+	if spec.Env["AG_AGENT_PROJECT_ID"] != projectID {
+		t.Fatalf("AG_AGENT_PROJECT_ID = %q, want %q", spec.Env["AG_AGENT_PROJECT_ID"], projectID)
+	}
+
+	// Tool/API detail shape stays read-only compatible and carries no
+	// workspace binding from the old B2 path.
 	detail, err := env.app.GetAgentDetail(ctx, leaderID)
 	if err != nil {
-		t.Fatalf("detail: %v", err)
+		t.Fatalf("get agent detail: %v", err)
 	}
-	if detail.Workspace == nil || detail.Workspace.ProjectID != localProjectID || detail.Worktree != wantWt || detail.Branch == "" {
+	if detail.Workspace != nil || detail.Worktree != "" || detail.Branch != "" {
 		t.Fatalf("detail workspace = %+v worktree=%q branch=%q", detail.Workspace, detail.Worktree, detail.Branch)
 	}
-
-	// Worker spawn with projectId gets its own worktree.
-	niumaID, _, _ := env.spawnWorker(leaderID, map[string]any{"name": "开发", "projectId": localProjectID})
-	niumaSpec := env.rt.spawns[niumaID]
-	if niumaSpec.WorktreePath != filepath.Join(env.dir, "workspaces", localProjectID, "wt", niumaID) {
-		t.Fatalf("niuma worktree = %q", niumaSpec.WorktreePath)
+	rawDetail, merr := json.Marshal(detail)
+	if merr != nil {
+		t.Fatalf("marshal detail: %v", merr)
+	}
+	for _, legacyKey := range []string{`"workspace"`, `"worktree"`, `"branch"`} {
+		if strings.Contains(string(rawDetail), legacyKey) {
+			t.Fatalf("detail JSON still exposes %s: %s", legacyKey, rawDetail)
+		}
 	}
 
-	// task_assign switches the owner worktree to the task's requirement project.
-	other, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "other-project"})
-	if toolErr != nil {
-		t.Fatalf("project_create other: %v", toolErr)
+	// F11 boundary on disk: no workspaces/, no repo/worktree/.git anywhere
+	// under the Hub data dir, and no per-agent runtime directory.
+	if _, err := os.Stat(filepath.Join(env.dir, "workspaces")); !os.IsNotExist(err) {
+		t.Fatalf("hub created workspaces/ (stat err=%v)", err)
 	}
-	otherProjectID := other.(map[string]any)["id"].(string)
-	req, _ := env.callTool(leaderID, "requirement_create", map[string]any{
-		"projectId": otherProjectID, "title": "跨项目任务",
+	agentsDir := filepath.Join(env.dir, "agents")
+	entries, rerr := os.ReadDir(agentsDir)
+	if rerr != nil {
+		t.Fatalf("read agents dir: %v", rerr)
+	}
+	if len(entries) == 0 {
+		t.Fatalf("expected hub token files under %s", agentsDir)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			t.Fatalf("hub created per-agent runtime directory %s", filepath.Join(agentsDir, entry.Name()))
+		}
+	}
+	if _, err := os.Stat(filepath.Join(agentsDir, leaderID)); !os.IsNotExist(err) {
+		t.Fatalf("hub created agents/%s runtime dir (stat err=%v)", leaderID, err)
+	}
+	var repoArtifacts []string
+	werr := filepath.WalkDir(env.dir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		name := d.Name()
+		if name == ".git" || name == "workspaces" || name == "wt" || name == "repo" {
+			rel, _ := filepath.Rel(env.dir, path)
+			repoArtifacts = append(repoArtifacts, filepath.ToSlash(rel))
+		}
+		return nil
 	})
-	task, toolErr := env.callTool(leaderID, "task_create", map[string]any{
-		"requirementId": req.(map[string]any)["id"], "title": "切项目",
+	if werr != nil {
+		t.Fatalf("walk data dir: %v", werr)
+	}
+	if len(repoArtifacts) > 0 {
+		t.Fatalf("hub created repo/worktree artifacts: %v", repoArtifacts)
+	}
+
+	// Requirements, tasks and task_assign still work; assigning a task no
+	// longer switches/creates a worktree for its owner.
+	reqOut, toolErr := env.callTool(leaderID, "requirement_create", map[string]any{
+		"projectId": projectID, "title": "边界需求",
+	})
+	if toolErr != nil {
+		t.Fatalf("requirement_create: %v", toolErr)
+	}
+	reqID, _ := reqOut.(map[string]any)["id"].(string)
+	if reqID == "" {
+		t.Fatalf("requirement id missing: %v", reqOut)
+	}
+	taskOut, toolErr := env.callTool(leaderID, "task_create", map[string]any{
+		"requirementId": reqID, "title": "边界任务",
 	})
 	if toolErr != nil {
 		t.Fatalf("task_create: %v", toolErr)
 	}
+	taskID, _ := taskOut.(map[string]any)["id"].(string)
+	if taskID == "" {
+		t.Fatalf("task id missing: %v", taskOut)
+	}
 	if _, toolErr := env.callTool(leaderID, "task_assign", map[string]any{
-		"taskId": task.(map[string]any)["id"], "ownerAgentId": niumaID,
+		"taskId": taskID, "ownerAgentId": leaderID,
 	}); toolErr != nil {
 		t.Fatalf("task_assign: %v", toolErr)
 	}
-	niumaDetail, _ := env.app.GetAgentDetail(ctx, niumaID)
-	if niumaDetail.Workspace == nil || niumaDetail.Workspace.ProjectID != otherProjectID {
-		t.Fatalf("niuma workspace after assign = %+v", niumaDetail.Workspace)
+	readBack, toolErr := env.callTool(leaderID, "project_read", map[string]any{"projectId": projectID})
+	if toolErr != nil {
+		t.Fatalf("project_read after task: %v", toolErr)
 	}
-	if _, err := os.Stat(niumaDetail.Workspace.Path); err != nil {
-		t.Fatalf("niuma other-project worktree missing: %v", err)
+	if reqs, _ := readBack.(map[string]any)["requirements"].([]any); len(reqs) != 1 {
+		t.Fatalf("project requirements = %v", readBack.(map[string]any)["requirements"])
 	}
 
-	// project archive removes worktrees (B2 lead ruling).
-	if _, toolErr := env.callTool(leaderID, "project_update", map[string]any{
-		"projectId": otherProjectID, "status": shared.ProjectArchived,
-	}); toolErr != nil {
-		t.Fatalf("project_update archived: %v", toolErr)
+	// Whiteboard still writes under projects/<pid>/requirements/<rid>/board,
+	// never the retired <data>/boards path or a workspace.
+	blockOut, toolErr := env.callTool(leaderID, "block_insert", map[string]any{
+		"requirementId": reqID, "text": "边界白板块",
+	})
+	if toolErr != nil {
+		t.Fatalf("block_insert: %v", toolErr)
 	}
-	if info, err := os.Stat(filepath.Join(env.dir, "workspaces", otherProjectID, "wt", niumaID)); err == nil && info.IsDir() {
-		t.Fatalf("worktree not removed on project archive")
+	if blockOut.(map[string]any)["pageId"] != "main" {
+		t.Fatalf("block_insert pageId = %v", blockOut.(map[string]any)["pageId"])
+	}
+	boardPath := filepath.Join(env.dir, "projects", projectID, "requirements", reqID, "board", "main.md")
+	if raw, err := os.ReadFile(boardPath); err != nil || !strings.Contains(string(raw), "边界白板块") {
+		t.Fatalf("board file missing/without block at %s: err=%v content=%q", boardPath, err, raw)
+	}
+	if _, err := os.Stat(filepath.Join(env.dir, "boards")); !os.IsNotExist(err) {
+		t.Fatalf("legacy boards/ dir must not be created (stat err=%v)", err)
+	}
+
+	// Project knowledge still uses projects/<pid>/knowledge.
+	if _, toolErr := env.callTool(leaderID, "knowledge_write", map[string]any{
+		"root": "project", "projectId": projectID, "path": "design/api.md",
+		"content": "# API\n\n边界项目知识文档\n",
+	}); toolErr != nil {
+		t.Fatalf("knowledge_write: %v", toolErr)
+	}
+	knowledgePath := filepath.Join(env.dir, "projects", projectID, "knowledge", "design", "api.md")
+	if raw, err := os.ReadFile(knowledgePath); err != nil || !strings.Contains(string(raw), "边界项目知识文档") {
+		t.Fatalf("project knowledge missing at %s: err=%v content=%q", knowledgePath, err, raw)
+	}
+	// Boss knowledge read API serves the same projects/<pid>/knowledge truth.
+	tree, kerr := env.app.KnowledgeTree(ctx, projectID)
+	if kerr != nil || len(tree.Files) != 1 || tree.Files[0].Path != "design/api.md" {
+		t.Fatalf("KnowledgeTree = %+v err=%v", tree, kerr)
+	}
+	doc, kerr := env.app.KnowledgeFile(ctx, projectID, "design/api.md")
+	if kerr != nil || !strings.Contains(doc["content"].(string), "边界项目知识文档") {
+		t.Fatalf("KnowledgeFile = %v err=%v", doc, kerr)
+	}
+	// Boss project read API still returns the row + requirements + metadata.
+	projectDetail, derr := env.app.BossProjectDetail(ctx, projectID)
+	if derr != nil || projectDetail.Project.RepoURL != repoURL || projectDetail.Project.DefaultBranch != "main" || len(projectDetail.Requirements) != 1 {
+		t.Fatalf("BossProjectDetail = %+v err=%v", projectDetail, derr)
+	}
+
+	// Archiving the project is metadata-only: no worktree cleanup needed and
+	// the row/board/knowledge remain readable.
+	if _, toolErr := env.callTool(leaderID, "project_update", map[string]any{
+		"projectId": projectID, "status": "archived",
+	}); toolErr != nil {
+		t.Fatalf("project_update archive: %v", toolErr)
+	}
+	archived, toolErr := env.callTool(leaderID, "project_read", map[string]any{"projectId": projectID})
+	if toolErr != nil {
+		t.Fatalf("project_read archived: %v", toolErr)
+	}
+	if got := archived.(map[string]any)["project"].(map[string]any)["status"]; got != "archived" {
+		t.Fatalf("archived project status = %v", got)
+	}
+	if _, err := os.Stat(boardPath); err != nil {
+		t.Fatalf("board file disappeared after project archive: %v", err)
+	}
+	if _, err := os.Stat(knowledgePath); err != nil {
+		t.Fatalf("knowledge file disappeared after project archive: %v", err)
 	}
 }

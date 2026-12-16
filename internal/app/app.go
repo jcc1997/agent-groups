@@ -38,7 +38,6 @@ type Deps struct {
 	Knowledge ports.Knowledge
 	Boards    ports.BoardStore
 	Git       ports.GitCommitter
-	Workspace ports.WorkspaceManager
 	DataDir   string
 	Version   string
 	MCPURL    string
@@ -76,7 +75,6 @@ type App struct {
 	knowledge            ports.Knowledge
 	boards               ports.BoardStore
 	git                  ports.GitCommitter
-	workspace            ports.WorkspaceManager
 	idemMu               sync.Mutex
 	idem                 map[string]string
 	dataDir              string
@@ -111,6 +109,14 @@ type App struct {
 	// cursor catch-up is persisted right after Send returns.
 	inflightMu sync.Mutex
 	inflight   map[string]map[string]bool
+
+	// M6.5 delivery serialization: one mutex per agent across live batches,
+	// replay and backlog sends (seq order must never be violated), plus markers
+	// for rows cancelled by a site change while a send was being prepared.
+	deliveryLocksMu   sync.Mutex
+	deliveryLocks     map[string]*sync.Mutex
+	deliveryCancelMu  sync.Mutex
+	deliveryCancelled map[string]bool
 
 	nodeConnsMu sync.RWMutex
 	nodeConns   map[string]NodeConnection
@@ -165,7 +171,6 @@ func New(d Deps) *App {
 		knowledge:            d.Knowledge,
 		boards:               d.Boards,
 		git:                  d.Git,
-		workspace:            d.Workspace,
 		idem:                 map[string]string{},
 		dataDir:              d.DataDir,
 		version:              d.Version,
@@ -221,6 +226,10 @@ func (a *App) Start(ctx context.Context) {
 	a.mu.Unlock()
 
 	a.dispatcher.start(runCtx)
+	// M6.6: converge agents left in an unconfirmed transitional state by a
+	// previous hub process (starting/running → stalled; idle/stopped untouched)
+	// before pending deliveries start waiting for a node hello.
+	a.reconcileAgentsOnStartup(runCtx)
 	a.recoverQueuedDeliveries(runCtx)
 	a.wg.Add(1)
 	go func() {
@@ -237,6 +246,39 @@ func (a *App) Start(ctx context.Context) {
 		defer a.wg.Done()
 		a.consumeRuntimeEvents(runCtx)
 	}()
+}
+
+// reconcileAgentsOnStartup is the M6.6 hub startup reconcile. A fresh hub has no
+// node connections yet, so a DB `starting`/`running` agent cannot be confirmed:
+// mark it `stalled` (session kept, recoverable via explicit start or delivery
+// auto-wake). `idle` is deliberately untouched so a node hello replay can still
+// auto-wake it (F8); `stopped`/`error`/`archived` are explicit terminal states
+// and are never changed. Only node execution mode has node reconcile; injected
+// in-process runtimes (legacy tests) are left alone.
+func (a *App) reconcileAgentsOnStartup(ctx context.Context) {
+	if a.broker == nil {
+		return
+	}
+	all, err := a.store.ListAgents(ctx)
+	if err != nil {
+		a.log.Warn("startup reconcile: list agents failed", "error", err)
+		return
+	}
+	now := nowString()
+	for _, ag := range all {
+		if ag.Status != shared.AgentStarting && ag.Status != shared.AgentRunning {
+			continue
+		}
+		updated, uerr := a.store.UpdateAgentStatusFrom(ctx, ag.ID, shared.AgentStalled, "", now, []string{ag.Status})
+		if uerr != nil {
+			a.log.Warn("startup reconcile: update failed", "agentId", ag.ID, "from", ag.Status, "error", uerr)
+			continue
+		}
+		if updated {
+			a.log.Info("startup reconcile: unconfirmed agent marked stalled", "agentId", ag.ID,
+				"from", ag.Status, "nodeId", ag.NodeID, "sessionId", ag.SessionID)
+		}
+	}
 }
 
 // Shutdown stops background loops and waits for them (bounded by ctx).
@@ -294,6 +336,10 @@ func (a *App) Meta(ctx context.Context) (shared.MetaOutput, error) {
 		// instead of replaying /setup.
 		needsSecretary = cfg.Onboarding.Completed && !hasSecretary
 	}
+	// M6.3b F11: dshDefaults is a first-run form prefill hint only (the UI uses
+	// it to prefill empty inputs). It is not an execution default: StartAgent /
+	// buildAgentSpec never read it, and the node resolves missing DSH
+	// model/provider from its own local dshconfig.Read() fallback.
 	localDSH := dshconfig.Read()
 	logDir := filepath.Join(a.dataDir, "logs")
 	obsDir := filepath.Join(a.dataDir, "obs")

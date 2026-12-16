@@ -1,6 +1,6 @@
 package node
 
-// M6.3 Node execution plane (D8 §6–§8).
+// M6.3/M6.4 Node execution plane (D8 §6–§8).
 //
 // The Executor is the Node-local bridge between the Hub control channel
 // (hub.agent.start/deliver/stop/cancel) and the runtime.Manager. It keeps the
@@ -8,6 +8,20 @@ package node
 // executed by a FIFO worker, while acks are correlated by command id and kept
 // in a small bounded done-cache so retried commands are idempotent across
 // reconnects (M6.3 minimal ack semantics; persistent seq/replay is M6.5).
+//
+// M6.4 adds the Node-local process lifecycle: an idle timer stops an agent's
+// runtime after a configurable TTL (processState=sleeping, session kept and
+// cached in memory) and a later deliver wakes it with the same session. An
+// explicit hub.agent.stop marks the agent stopped and is never auto-woken.
+// state.json persists only sessionId/processState/lastAppliedSeq/lastAppliedMode
+// (never the agent token or spec, which stay in memory); full snapshots are
+// reported in node.hello and node.agent.snapshot frames.
+//
+// M6.5 adds persistent per-agent seq checkpoints: a delivery with seq>0 is
+// applied at most once. Successful delivery persists lastAppliedSeq (and the
+// applied mode) before the ack is written; a replayed seq<=lastAppliedSeq is
+// acknowledged from state without calling Manager.Send and without waking a
+// sleeping agent. Seq<=0 keeps the legacy M6.3 path (no seq dedupe).
 
 import (
 	"context"
@@ -18,8 +32,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/nodewire"
@@ -38,6 +55,11 @@ const (
 	maxAgentIDLen = 128
 	// maxAckErrorLen caps a sanitized ack error message.
 	maxAckErrorLen = 400
+	// defaultIdleTTL is how long an idle agent stays active before its runtime
+	// process is stopped (D8 §6.3). Overridden by AG_NODE_IDLE_TTL_MS.
+	defaultIdleTTL = 10 * time.Minute
+	// stateFileVersion is the on-disk state.json schema version (M6.4).
+	stateFileVersion = 1
 )
 
 // ReplyFunc writes one frame back to the Hub connection that carried a
@@ -67,16 +89,32 @@ type Executor struct {
 	dataDir       string
 	version       string
 	log           *slog.Logger
+	idleTTL       time.Duration
 
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	mu     sync.Mutex
-	queues map[string]*agentQueue
-	closed bool
-	wg     sync.WaitGroup
+	// mu guards queues, agents, the idle timer generation/timers and closed.
+	// Lock order: mu → agentQueue.mu (never the reverse).
+	mu         sync.Mutex
+	queues     map[string]*agentQueue
+	agents     map[string]*agentRuntimeState
+	idleTimers map[string]*time.Timer
+	idleGen    map[string]uint64
+	closed     bool
+	wg         sync.WaitGroup
 
 	done *ackCache
+
+	// outEvents is the fan-out of runtime events: the Executor's own observer
+	// reads backend.Events() for turn/lifecycle accounting and re-emits every
+	// event here for the connection pump and tests.
+	outEvents chan runtime.Event
+	eventWG   sync.WaitGroup
+
+	// snapSignal is a coalescing "the full snapshot changed" signal for the
+	// connection-scoped snapshot pump.
+	snapSignal chan struct{}
 }
 
 // NewExecutor creates the Node execution plane. dataDir is the Node data
@@ -118,22 +156,81 @@ func NewExecutor(dataDir, workspaceRoot, version string, logger *slog.Logger) (*
 	return newExecutor(mgr, root, absData, version, logger), nil
 }
 
+// agentRuntimeState is the Node's per-agent protocol state (M6.4). The cached
+// runtime spec lives in memory only (it carries the agent's own MCP token);
+// state.json persists only sessionId/processState/lastAppliedSeq/lastAppliedMode.
+type agentRuntimeState struct {
+	spec            runtime.AgentSpec
+	hasSpec         bool
+	sessionID       string
+	processState    string
+	turnActive      bool
+	lastAppliedSeq  int64
+	lastAppliedMode string
+}
+
+// persistedAgentState is the on-disk <nodeDataDir>/agents/<agentId>/state.json
+// schema (0600, atomic replace). lastAppliedSeq/lastAppliedMode are the M6.5
+// delivery checkpoint (lastAppliedMode is the runtime-applied mode of that
+// seq). No token, no spec and no Hub-local path is ever stored.
+type persistedAgentState struct {
+	Version         int    `json:"version"`
+	AgentID         string `json:"agentId"`
+	SessionID       string `json:"sessionId,omitempty"`
+	ProcessState    string `json:"processState,omitempty"`
+	LastAppliedSeq  int64  `json:"lastAppliedSeq,omitempty"`
+	LastAppliedMode string `json:"lastAppliedMode,omitempty"`
+	UpdatedAt       string `json:"updatedAt,omitempty"`
+}
+
+// idleTTLFromEnv reads AG_NODE_IDLE_TTL_MS (milliseconds). Unset/invalid keeps
+// the 10 minute default; 0 disables idle sleep (dev/debug).
+func idleTTLFromEnv() time.Duration {
+	raw := strings.TrimSpace(os.Getenv("AG_NODE_IDLE_TTL_MS"))
+	if raw == "" {
+		return defaultIdleTTL
+	}
+	ms, err := strconv.Atoi(raw)
+	if err != nil || ms < 0 {
+		return defaultIdleTTL
+	}
+	if ms == 0 {
+		return 0
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
 func newExecutor(backend executorBackend, workspaceRoot, dataDir, version string, logger *slog.Logger) *Executor {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Executor{
+	e := &Executor{
 		backend:       backend,
 		workspaceRoot: workspaceRoot,
 		dataDir:       dataDir,
 		version:       version,
 		log:           logger,
+		idleTTL:       idleTTLFromEnv(),
 		ctx:           ctx,
 		cancel:        cancel,
 		queues:        make(map[string]*agentQueue),
+		agents:        make(map[string]*agentRuntimeState),
+		idleTimers:    make(map[string]*time.Timer),
+		idleGen:       make(map[string]uint64),
 		done:          newAckCache(ackCacheSize),
+		outEvents:     make(chan runtime.Event, 512),
+		snapSignal:    make(chan struct{}, 1),
 	}
+	e.loadPersistedStates()
+	if backend != nil {
+		e.eventWG.Add(1)
+		go func() {
+			defer e.eventWG.Done()
+			e.runEventLoop()
+		}()
+	}
+	return e
 }
 
 // Close stops all agent workers and the underlying runtime manager. It is
@@ -149,6 +246,12 @@ func (e *Executor) Close() error {
 	for _, q := range e.queues {
 		queues = append(queues, q)
 	}
+	for _, timer := range e.idleTimers {
+		if timer != nil {
+			timer.Stop()
+		}
+	}
+	e.idleTimers = make(map[string]*time.Timer)
 	e.mu.Unlock()
 
 	e.cancel()
@@ -156,54 +259,152 @@ func (e *Executor) Close() error {
 		q.close()
 	}
 	e.wg.Wait()
+	var err error
 	if e.backend != nil {
-		return e.backend.Close()
+		err = e.backend.Close()
+		// Closing the manager closes its event channel, which ends the fan-out
+		// loop and closes outEvents for in-flight event consumers.
+		e.eventWG.Wait()
 	}
-	return nil
+	return err
 }
 
-// Events exposes the runtime manager's normalized event stream for the
-// connection-scoped event pump (node.agent.event).
+// Events exposes the normalized runtime event fan-out for the connection-scoped
+// event pump (node.agent.event) and tests.
 func (e *Executor) Events() <-chan runtime.Event {
-	if e == nil || e.backend == nil {
+	if e == nil {
 		return nil
 	}
-	return e.backend.Events()
+	return e.outEvents
 }
 
-// Snapshot returns the Node-local agent view advertised in node.hello.
-// lastAppliedSeq stays 0 in M6.3 (persistent seq is M6.5).
-func (e *Executor) Snapshot() []nodewire.AgentSnapshot {
-	if e == nil || e.backend == nil {
+// SnapshotSignal returns a coalescing notification that the full agent snapshot
+// changed. Receivers answer it by calling Snapshot() for the latest full view
+// and sending one node.agent.snapshot frame (trigger points: start/ready, wake,
+// idle sleep, explicit stop, StopAll/revoke, session change).
+func (e *Executor) SnapshotSignal() <-chan struct{} {
+	if e == nil {
 		return nil
 	}
-	ids := e.backend.Agents()
-	out := make([]nodewire.AgentSnapshot, 0, len(ids))
-	for _, agentID := range ids {
-		snap := nodewire.AgentSnapshot{
-			AgentID:   agentID,
-			SessionID: e.backend.SessionID(agentID),
-		}
-		if state, err := e.backend.State(agentID); err == nil {
-			snap.Status = string(state)
-		}
-		out = append(out, snap)
+	return e.snapSignal
+}
+
+func (e *Executor) notifySnapshot() {
+	if e == nil || e.snapSignal == nil {
+		return
 	}
+	select {
+	case e.snapSignal <- struct{}{}:
+	default: // a signal is already pending; the receiver reads the latest snapshot
+	}
+}
+
+// Snapshot returns the Node-local agent view advertised in node.hello and
+// node.agent.snapshot. It is always a non-nil slice sorted by agentId and
+// includes manager-known agents plus persisted entries loaded from state.json
+// (those have no live process/spec and report processState=stopped).
+// LastAppliedSeq is the persisted M6.5 seq checkpoint (0 when no seq delivery
+// has been applied yet) so a Hub hello/reconcile can short-circuit applied work.
+func (e *Executor) Snapshot() []nodewire.AgentSnapshot {
+	if e == nil {
+		return []nodewire.AgentSnapshot{}
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	seen := make(map[string]bool, len(e.agents)+4)
+	out := make([]nodewire.AgentSnapshot, 0, len(e.agents)+4)
+	if e.backend != nil {
+		for _, agentID := range e.backend.Agents() {
+			seen[agentID] = true
+			snap := nodewire.AgentSnapshot{AgentID: agentID}
+			if state, err := e.backend.State(agentID); err == nil {
+				snap.Status = string(state)
+			}
+			if st := e.agents[agentID]; st != nil {
+				snap.SessionID = st.sessionID
+				snap.ProcessState = st.processState
+				snap.LastAppliedSeq = st.lastAppliedSeq
+			}
+			if snap.SessionID == "" {
+				snap.SessionID = e.backend.SessionID(agentID)
+			}
+			out = append(out, snap)
+		}
+	}
+	for agentID, st := range e.agents {
+		if seen[agentID] {
+			continue
+		}
+		out = append(out, nodewire.AgentSnapshot{
+			AgentID:        agentID,
+			Status:         "stopped",
+			ProcessState:   st.processState,
+			SessionID:      st.sessionID,
+			LastAppliedSeq: st.lastAppliedSeq,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].AgentID < out[j].AgentID })
 	return out
 }
 
 // StopAll stops every agent known to the runtime manager (used when the Hub
-// revokes this node). Stops are best effort; errors are logged.
+// revokes this node). Stops are best effort; errors are logged. Every known
+// agent becomes processState=stopped (sessions kept), persisted, and a full
+// snapshot is signalled.
 func (e *Executor) StopAll(ctx context.Context) {
-	if e == nil || e.backend == nil {
+	if e == nil {
 		return
 	}
-	for _, agentID := range e.backend.Agents() {
+	for _, agentID := range e.knownAgentIDs() {
 		if err := e.backend.Stop(ctx, agentID); err != nil {
 			e.log.Warn("node stop agent failed", "agentId", agentID, "code", runtime.CodeOf(err),
 				"error", e.sanitizeError(err.Error(), ""))
 		}
+		e.mu.Lock()
+		st := e.agents[agentID]
+		sessionID := ""
+		if st != nil {
+			st.processState = nodewire.ProcessStateStopped
+			st.turnActive = false
+			if sid := e.backend.SessionID(agentID); sid != "" {
+				st.sessionID = sid
+			}
+			sessionID = st.sessionID
+			e.stopIdleTimerLocked(agentID)
+		}
+		e.mu.Unlock()
+		if st != nil {
+			e.persistState(agentID)
+			e.log.Info("agent stopped by node revoke", "agentId", agentID, "sessionId", sessionID)
+		}
 	}
+	e.notifySnapshot()
+}
+
+// knownAgentIDs returns the union of runtime manager agents and Node state
+// entries (including persisted entries loaded from state.json), sorted.
+func (e *Executor) knownAgentIDs() []string {
+	seen := make(map[string]bool, 8)
+	var ids []string
+	if e.backend != nil {
+		for _, id := range e.backend.Agents() {
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	e.mu.Lock()
+	for id := range e.agents {
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	e.mu.Unlock()
+	sort.Strings(ids)
+	return ids
 }
 
 // Dispatch routes one Hub command frame to the per-agent serial worker. It
@@ -272,6 +473,11 @@ type executorJob struct {
 	commandID string
 	reply     ReplyFunc
 	run       func(context.Context) nodewire.Ack
+	// idleSleep marks an internally scheduled idle-sleep job (no ack, no cache).
+	// idleGen ties it to the timer generation so a cancelled/reset timer never
+	// puts an already-idle agent to sleep early.
+	idleSleep bool
+	idleGen   uint64
 }
 
 // agentQueue is an unbounded FIFO fed by the WebSocket read loop and drained
@@ -281,6 +487,7 @@ type agentQueue struct {
 	mu     sync.Mutex
 	cond   *sync.Cond
 	jobs   []executorJob
+	busy   bool
 	closed bool
 }
 
@@ -313,6 +520,7 @@ func (q *agentQueue) pop() (executorJob, bool) {
 	job := q.jobs[0]
 	q.jobs[0] = executorJob{}
 	q.jobs = q.jobs[1:]
+	q.busy = true
 	return job, true
 }
 
@@ -324,6 +532,20 @@ func (q *agentQueue) close() {
 	q.mu.Unlock()
 }
 
+// finishJob clears the in-flight marker after the worker has handled a job.
+func (q *agentQueue) finishJob() {
+	q.mu.Lock()
+	q.busy = false
+	q.mu.Unlock()
+}
+
+// idle reports whether no job is queued or executing for this agent.
+func (q *agentQueue) idle() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.jobs) == 0 && !q.busy
+}
+
 func (e *Executor) enqueue(agentID, commandID string, reply ReplyFunc, run func(context.Context) nodewire.Ack) {
 	e.mu.Lock()
 	if e.closed {
@@ -331,12 +553,15 @@ func (e *Executor) enqueue(agentID, commandID string, reply ReplyFunc, run func(
 		e.reply(reply, nodewire.Ack{CommandID: commandID, ErrorCode: runtime.CodeStopped, Error: "node executor is shutting down"})
 		return
 	}
+	// Any new command for this agent cancels a pending idle sleep (and makes a
+	// stale idle-sleep job that already reached the queue a no-op).
+	e.stopIdleTimerLocked(agentID)
 	q := e.queues[agentID]
 	if q == nil {
 		q = newAgentQueue()
 		e.queues[agentID] = q
 		e.wg.Add(1)
-		go e.worker(q)
+		go e.worker(agentID, q)
 	}
 	e.mu.Unlock()
 	if !q.push(executorJob{commandID: commandID, reply: reply, run: run}) {
@@ -344,17 +569,28 @@ func (e *Executor) enqueue(agentID, commandID string, reply ReplyFunc, run func(
 	}
 }
 
-func (e *Executor) worker(q *agentQueue) {
+func (e *Executor) worker(agentID string, q *agentQueue) {
 	defer e.wg.Done()
 	for {
 		job, ok := q.pop()
 		if !ok {
 			return
 		}
+		if job.idleSleep {
+			e.runIdleSleep(agentID, job.idleGen)
+			q.finishJob()
+			e.maybeArmIdle(agentID)
+			continue
+		}
 		// A retried command may have been queued before the first attempt
 		// finished: re-check the done cache when the job reaches the head.
-		if ack, cached := e.done.get(job.commandID); cached {
+		// seq>0 deliveries are answered by handleDeliver from the persisted
+		// lastAppliedSeq instead, so the ack carries the CURRENT processState
+		// (a cached ack may still say "active" after the agent went asleep).
+		if ack, cached := e.done.get(job.commandID); cached && ack.Seq <= 0 {
 			e.reply(job.reply, ack)
+			q.finishJob()
+			e.maybeArmIdle(agentID)
 			continue
 		}
 		ack := job.run(e.ctx)
@@ -365,6 +601,8 @@ func (e *Executor) worker(q *agentQueue) {
 			e.done.put(job.commandID, ack)
 		}
 		e.reply(job.reply, ack)
+		q.finishJob()
+		e.maybeArmIdle(agentID)
 	}
 }
 
@@ -412,6 +650,21 @@ func (e *Executor) handleStart(ctx context.Context, commandID string, p nodewire
 	}
 	spec.AgentID = agentID
 
+	// Resume the last known runtime session when the Hub did not include it.
+	// This covers both a repeated start and a start after a Node restart
+	// (state.json keeps sessionId; the spec/token stay in memory only). Also
+	// remember the previous process state: hub.agent.start is the Hub's
+	// pre-wake path for a sleeping agent, so the log can report the wake.
+	prevState := ""
+	e.mu.Lock()
+	if st := e.agents[agentID]; st != nil {
+		prevState = st.processState
+		if strings.TrimSpace(spec.SessionID) == "" && st.sessionID != "" {
+			spec.SessionID = st.sessionID
+		}
+	}
+	e.mu.Unlock()
+
 	rspec, code, err := e.runtimeSpec(spec)
 	if err != nil {
 		if code == "" {
@@ -425,10 +678,39 @@ func (e *Executor) handleStart(ctx context.Context, commandID string, p nodewire
 		e.log.Warn("agent spawn failed", "agentId", agentID, "code", code, "commandId", commandID)
 		return fail(code, e.sanitizeError(err.Error(), spec.Token))
 	}
-	ack.SessionID = e.backend.SessionID(agentID)
-	ack.RuntimeVersion = e.backend.RuntimeVersion(agentID)
+	sessionID := e.backend.SessionID(agentID)
+	if sessionID == "" {
+		sessionID = strings.TrimSpace(spec.SessionID)
+	}
+	runtimeVersion := e.backend.RuntimeVersion(agentID)
+
+	e.mu.Lock()
+	st := e.agents[agentID]
+	if st == nil {
+		st = &agentRuntimeState{}
+		e.agents[agentID] = st
+	}
+	rspec.SessionID = sessionID
+	st.spec = rspec
+	st.hasSpec = true
+	st.sessionID = sessionID
+	st.processState = nodewire.ProcessStateActive
+	st.turnActive = false
+	e.mu.Unlock()
+	e.persistState(agentID)
+	e.notifySnapshot()
+
+	ack.SessionID = sessionID
+	ack.RuntimeVersion = runtimeVersion
+	ack.ProcessState = nodewire.ProcessStateActive
 	e.log.Info("agent started", "agentId", agentID, "runtime", rspec.Runtime,
 		"sessionId", ack.SessionID, "commandId", commandID)
+	if prevState == nodewire.ProcessStateSleeping {
+		// Hub-driven pre-wake (hub.agent.start) of an idle-sleeping agent. The
+		// deliver-driven wake path logs the same line from handleDeliver.
+		e.log.Info("agent woken from idle sleep", "agentId", agentID,
+			"sessionId", ack.SessionID, "commandId", commandID)
+	}
 	return ack
 }
 
@@ -458,15 +740,141 @@ func (e *Executor) handleDeliver(ctx context.Context, commandID string, p nodewi
 		requestID = commandID
 	}
 	ctx = withTraceparent(ctx, p.Traceparent)
+
+	e.mu.Lock()
+	st := e.agents[agentID]
+	var processState string
+	var cachedSpec runtime.AgentSpec
+	var hasSpec bool
+	var cachedSession string
+	var lastAppliedSeq int64
+	var lastAppliedMode string
+	if st != nil {
+		processState = st.processState
+		cachedSpec = st.spec
+		hasSpec = st.hasSpec
+		cachedSession = st.sessionID
+		lastAppliedSeq = st.lastAppliedSeq
+		lastAppliedMode = st.lastAppliedMode
+	}
+	e.mu.Unlock()
+
+	// M6.5 seq idempotency: a delivery whose seq was already applied (Hub
+	// replay after an ack loss, or a Node restart where the in-memory done
+	// cache is gone) is acknowledged from persisted state. It never calls
+	// Manager.Send and never wakes a sleeping agent; ProcessState echoes the
+	// current state so the Hub does not mistake it for active.
+	if p.Seq > 0 && st != nil && p.Seq <= lastAppliedSeq {
+		dupMode := lastAppliedMode
+		if dupMode == "" {
+			dupMode = string(mode)
+		}
+		ack.AppliedMode = dupMode
+		ack.SessionID = cachedSession
+		if ack.SessionID == "" {
+			ack.SessionID = e.backend.SessionID(agentID)
+		}
+		ack.ProcessState = processState
+		ack.RuntimeVersion = e.backend.RuntimeVersion(agentID)
+		e.log.Info("duplicate delivery seq acknowledged from persisted state",
+			"agentId", agentID, "seq", p.Seq, "lastAppliedSeq", lastAppliedSeq, "deliveryId", p.DeliveryID)
+		return ack
+	}
+
+	switch processState {
+	case nodewire.ProcessStateStopped:
+		// Explicit hub.agent.stop (or a Node-restart entry with no cached
+		// spec): never auto-wake on deliver; only hub.agent.start can.
+		e.log.Info("agent deliver rejected: agent is stopped", "agentId", agentID, "deliveryId", p.DeliveryID)
+		return fail(shared.CodeAgentNotRunning, "agent is stopped on this node; start it with hub.agent.start")
+	case nodewire.ProcessStateSleeping:
+		if !hasSpec {
+			return fail(shared.CodeAgentNotRunning, "agent is sleeping without a cached spec on this node; start it with hub.agent.start")
+		}
+		// Wake: resume the preserved session, then deliver. The per-agent FIFO
+		// worker serializes wake and any concurrent deliveries for this agent.
+		sessionID := e.backend.SessionID(agentID)
+		if sessionID == "" {
+			sessionID = cachedSession
+		}
+		wakeSpec := cachedSpec
+		wakeSpec.SessionID = sessionID
+		if err := e.backend.Spawn(ctx, wakeSpec); err != nil {
+			code := ackErrorCode(err, "start")
+			e.log.Warn("agent wake failed", "agentId", agentID, "code", code, "deliveryId", p.DeliveryID)
+			// Stay sleeping so a retry can attempt to wake again.
+			return fail(code, e.sanitizeError(err.Error(), ""))
+		}
+		wokenSession := e.backend.SessionID(agentID)
+		if wokenSession == "" {
+			wokenSession = sessionID
+		}
+		e.mu.Lock()
+		if cur := e.agents[agentID]; cur != nil {
+			cur.processState = nodewire.ProcessStateActive
+			cur.sessionID = wokenSession
+			cur.spec = wakeSpec
+			cur.spec.SessionID = wokenSession
+			cur.hasSpec = true
+		}
+		e.mu.Unlock()
+		e.persistState(agentID)
+		e.notifySnapshot()
+		e.log.Info("agent woken from idle sleep", "agentId", agentID, "sessionId", wokenSession, "deliveryId", p.DeliveryID)
+	}
+
 	applied, err := e.backend.SendWithRequestID(ctx, agentID, p.Text, mode, requestID)
 	if err != nil {
 		code := ackErrorCode(err, "deliver")
 		e.log.Warn("agent deliver failed", "agentId", agentID, "code", code, "deliveryId", p.DeliveryID)
 		return fail(code, e.sanitizeError(err.Error(), ""))
 	}
+
+	sessionID := e.backend.SessionID(agentID)
+	runtimeVersion := e.backend.RuntimeVersion(agentID)
+	changed := false
+	e.mu.Lock()
+	cur := e.agents[agentID]
+	if cur == nil && p.Seq > 0 {
+		// Defensive: a seq delivery succeeded on a runtime the Node was not
+		// tracking. Keep the checkpoint rather than losing it.
+		cur = &agentRuntimeState{}
+		e.agents[agentID] = cur
+		changed = true
+	}
+	processState = ""
+	if cur != nil {
+		if sessionID != "" && cur.sessionID != sessionID {
+			cur.sessionID = sessionID
+			changed = true
+		}
+		if cur.processState == "" || cur.processState == nodewire.ProcessStateSleeping {
+			cur.processState = nodewire.ProcessStateActive
+			changed = true
+		}
+		if p.Seq > 0 && p.Seq > cur.lastAppliedSeq {
+			// The checkpoint (seq + applied mode) is written with the
+			// session/processState update BEFORE the ack: the worker only
+			// writes node.ack after this handler returns. Seq gaps are accepted
+			// in arrival order (the Hub replays in ascending seq order); the
+			// checkpoint advances to this seq, so any later lower seq is
+			// acknowledged as an already-applied duplicate.
+			cur.lastAppliedSeq = p.Seq
+			cur.lastAppliedMode = string(applied)
+			changed = true
+		}
+		processState = cur.processState
+	}
+	e.mu.Unlock()
+	if changed {
+		e.persistState(agentID)
+		e.notifySnapshot()
+	}
+
 	ack.AppliedMode = string(applied)
-	ack.SessionID = e.backend.SessionID(agentID)
-	ack.RuntimeVersion = e.backend.RuntimeVersion(agentID)
+	ack.SessionID = sessionID
+	ack.RuntimeVersion = runtimeVersion
+	ack.ProcessState = processState
 	return ack
 }
 
@@ -484,8 +892,29 @@ func (e *Executor) handleStop(ctx context.Context, commandID string, p nodewire.
 		e.log.Warn("agent stop failed", "agentId", agentID, "code", ack.ErrorCode)
 		return ack
 	}
-	ack.SessionID = e.backend.SessionID(agentID)
+	e.mu.Lock()
+	st := e.agents[agentID]
+	stopped := false
+	if st != nil {
+		st.processState = nodewire.ProcessStateStopped
+		st.turnActive = false
+		if sid := e.backend.SessionID(agentID); sid != "" {
+			st.sessionID = sid
+		}
+		e.stopIdleTimerLocked(agentID)
+		ack.SessionID = st.sessionID
+		ack.ProcessState = nodewire.ProcessStateStopped
+		stopped = true
+	}
+	e.mu.Unlock()
+	if stopped {
+		e.persistState(agentID)
+		e.notifySnapshot()
+	} else {
+		ack.SessionID = e.backend.SessionID(agentID)
+	}
 	ack.RuntimeVersion = e.backend.RuntimeVersion(agentID)
+	e.log.Info("agent stopped", "agentId", agentID, "commandId", commandID)
 	return ack
 }
 
@@ -503,9 +932,296 @@ func (e *Executor) handleCancel(ctx context.Context, commandID string, p nodewir
 		e.log.Warn("agent cancel failed", "agentId", agentID, "code", ack.ErrorCode)
 		return ack
 	}
+	e.mu.Lock()
+	st := e.agents[agentID]
+	processState := ""
+	if st != nil {
+		processState = st.processState
+		if sid := e.backend.SessionID(agentID); sid != "" && sid != st.sessionID {
+			st.sessionID = sid
+		}
+	}
+	e.mu.Unlock()
 	ack.SessionID = e.backend.SessionID(agentID)
 	ack.RuntimeVersion = e.backend.RuntimeVersion(agentID)
+	ack.ProcessState = processState
 	return ack
+}
+
+// ---------------------------------------------------------------------------
+// M6.4 per-agent lifecycle: state.json persistence, idle sleep/wake, events
+// ---------------------------------------------------------------------------
+
+func (e *Executor) stateFilePath(agentID string) string {
+	return filepath.Join(e.dataDir, "agents", agentID, "state.json")
+}
+
+// loadPersistedStates restores session ids from <dataDir>/agents/<id>/state.json
+// on Node start. The runtime spec (and its token) is intentionally not
+// persisted, so loaded entries report processState=stopped: they can only be
+// resumed via hub.agent.start (which carries a fresh spec + sessionId).
+func (e *Executor) loadPersistedStates() {
+	if strings.TrimSpace(e.dataDir) == "" {
+		return
+	}
+	agentsDir := filepath.Join(e.dataDir, "agents")
+	entries, err := os.ReadDir(agentsDir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		agentID := entry.Name()
+		if validateAgentID(agentID) != nil {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(agentsDir, agentID, "state.json"))
+		if err != nil {
+			continue
+		}
+		var p persistedAgentState
+		if err := json.Unmarshal(raw, &p); err != nil {
+			e.log.Warn("ignore invalid node state.json", "agentId", agentID, "error", err)
+			continue
+		}
+		e.mu.Lock()
+		if _, exists := e.agents[agentID]; !exists {
+			e.agents[agentID] = &agentRuntimeState{
+				sessionID:       strings.TrimSpace(p.SessionID),
+				processState:    nodewire.ProcessStateStopped,
+				lastAppliedSeq:  p.LastAppliedSeq,
+				lastAppliedMode: strings.TrimSpace(p.LastAppliedMode),
+			}
+		}
+		e.mu.Unlock()
+	}
+}
+
+// persistState atomically writes <dataDir>/agents/<id>/state.json (0600) with
+// only sessionId/processState/lastAppliedSeq/lastAppliedMode. It never writes
+// the token, the spec or any Hub-local path.
+func (e *Executor) persistState(agentID string) {
+	if validateAgentID(agentID) != nil || strings.TrimSpace(e.dataDir) == "" {
+		return
+	}
+	e.mu.Lock()
+	st := e.agents[agentID]
+	if st == nil {
+		e.mu.Unlock()
+		return
+	}
+	p := persistedAgentState{
+		Version:         stateFileVersion,
+		AgentID:         agentID,
+		SessionID:       st.sessionID,
+		ProcessState:    st.processState,
+		LastAppliedSeq:  st.lastAppliedSeq,
+		LastAppliedMode: st.lastAppliedMode,
+		UpdatedAt:       time.Now().UTC().Format(time.RFC3339),
+	}
+	e.mu.Unlock()
+
+	dir := filepath.Join(e.dataDir, "agents", agentID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		e.log.Warn("persist agent state: create dir failed", "agentId", agentID, "error", err)
+		return
+	}
+	raw, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		e.log.Warn("persist agent state: encode failed", "agentId", agentID, "error", err)
+		return
+	}
+	raw = append(raw, '\n')
+	tmp := filepath.Join(dir, "state.json.tmp")
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		e.log.Warn("persist agent state: write failed", "agentId", agentID, "error", err)
+		return
+	}
+	_ = os.Chmod(tmp, 0o600)
+	if err := os.Rename(tmp, filepath.Join(dir, "state.json")); err != nil {
+		_ = os.Remove(tmp)
+		e.log.Warn("persist agent state: rename failed", "agentId", agentID, "error", err)
+	}
+}
+
+// stopIdleTimerLocked cancels any pending idle timer for agentID and bumps its
+// generation so an idle-sleep job already queued (or firing) becomes stale.
+// Caller holds e.mu.
+func (e *Executor) stopIdleTimerLocked(agentID string) {
+	e.idleGen[agentID]++
+	if t := e.idleTimers[agentID]; t != nil {
+		t.Stop()
+		delete(e.idleTimers, agentID)
+	}
+}
+
+// maybeArmIdle (re)arms the idle timer when the agent is active, has no turn in
+// flight and its per-agent queue is empty. It runs after every worker job and
+// after turn-lifecycle events.
+func (e *Executor) maybeArmIdle(agentID string) {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return
+	}
+	st := e.agents[agentID]
+	if st == nil || st.processState != nodewire.ProcessStateActive || st.turnActive {
+		e.stopIdleTimerLocked(agentID)
+		return
+	}
+	if q := e.queues[agentID]; q != nil && !q.idle() {
+		e.stopIdleTimerLocked(agentID)
+		return
+	}
+	if e.idleTTL <= 0 {
+		return
+	}
+	gen := e.idleGen[agentID] + 1
+	e.idleGen[agentID] = gen
+	if t := e.idleTimers[agentID]; t != nil {
+		t.Stop()
+	}
+	e.idleTimers[agentID] = time.AfterFunc(e.idleTTL, func() { e.onIdleTimer(agentID, gen) })
+}
+
+// onIdleTimer fires after the idle TTL. It enqueues an internal sleep job behind
+// any already-queued commands so the actual Stop is serialized with the agent's
+// FIFO worker (never concurrent with Spawn/Send for the same agent).
+func (e *Executor) onIdleTimer(agentID string, gen uint64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed || e.idleGen[agentID] != gen {
+		return
+	}
+	delete(e.idleTimers, agentID)
+	st := e.agents[agentID]
+	if st == nil || st.processState != nodewire.ProcessStateActive || st.turnActive {
+		return
+	}
+	q := e.queues[agentID]
+	if q == nil || !q.idle() {
+		return
+	}
+	q.push(executorJob{idleSleep: true, idleGen: gen})
+}
+
+// runIdleSleep executes one scheduled idle sleep at the head of the agent's
+// FIFO queue. An enqueue after the timer fired bumped the generation and makes
+// this call a no-op; once Manager.Stop succeeds the agent is sleeping even if a
+// new delivery arrived while Stop was in flight (that deliver will wake it).
+func (e *Executor) runIdleSleep(agentID string, gen uint64) {
+	e.mu.Lock()
+	if e.closed || e.idleGen[agentID] != gen {
+		e.mu.Unlock()
+		return
+	}
+	st := e.agents[agentID]
+	if st == nil || st.processState != nodewire.ProcessStateActive || st.turnActive {
+		e.mu.Unlock()
+		return
+	}
+	e.mu.Unlock()
+
+	if err := e.backend.Stop(e.ctx, agentID); err != nil {
+		e.log.Warn("idle sleep stop failed", "agentId", agentID, "code", runtime.CodeOf(err),
+			"error", e.sanitizeError(err.Error(), ""))
+		return
+	}
+
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return
+	}
+	st = e.agents[agentID]
+	if st == nil || st.processState != nodewire.ProcessStateActive {
+		e.mu.Unlock()
+		return
+	}
+	st.processState = nodewire.ProcessStateSleeping
+	st.turnActive = false
+	if sid := e.backend.SessionID(agentID); sid != "" {
+		st.sessionID = sid
+	}
+	sessionID := st.sessionID
+	e.mu.Unlock()
+
+	e.persistState(agentID)
+	e.notifySnapshot()
+	e.log.Info("agent idle sleeping", "agentId", agentID, "sessionId", sessionID)
+}
+
+// runEventLoop owns the single consumer of backend.Events(). It observes turn
+// lifecycle events for idle-timer accounting and forwards every event to
+// outEvents for the connection pump (non-blocking, so it can never stall the
+// runtime manager's emit path or the WS read loop).
+func (e *Executor) runEventLoop() {
+	defer close(e.outEvents)
+	for ev := range e.backend.Events() {
+		e.observeEvent(ev)
+		select {
+		case e.outEvents <- ev:
+		default:
+			e.log.Warn("node runtime event dropped (forward buffer full)", "type", ev.Type, "agentId", ev.AgentID)
+		}
+	}
+}
+
+// observeEvent folds one runtime event into the per-agent lifecycle state and
+// triggers the snapshot/timer side effects. It never blocks.
+func (e *Executor) observeEvent(ev runtime.Event) {
+	if ev.AgentID == "" {
+		return
+	}
+	agentID := ev.AgentID
+	sessionChanged := false
+
+	e.mu.Lock()
+	st := e.agents[agentID]
+	hadState := st != nil
+	if st != nil && ev.SessionID != "" && ev.SessionID != st.sessionID {
+		st.sessionID = ev.SessionID
+		sessionChanged = true
+	}
+	switch ev.Type {
+	case runtime.EventTurnStarted:
+		if st != nil && st.processState == nodewire.ProcessStateActive {
+			st.turnActive = true
+			e.stopIdleTimerLocked(agentID)
+		}
+	case runtime.EventTurnFinished, runtime.EventFatal:
+		if st != nil {
+			st.turnActive = false
+		}
+	}
+	e.mu.Unlock()
+
+	if sessionChanged {
+		e.persistState(agentID)
+	}
+	switch ev.Type {
+	case runtime.EventTurnFinished, runtime.EventFatal:
+		e.maybeArmIdle(agentID)
+		if sessionChanged {
+			e.notifySnapshot()
+		}
+	case runtime.EventReady:
+		// "ready" snapshot trigger (start completion). If the state does not
+		// exist yet (ready can race ahead of handleStart's bookkeeping),
+		// handleStart notifies instead.
+		if hadState || sessionChanged {
+			e.notifySnapshot()
+		}
+	default:
+		if sessionChanged {
+			e.notifySnapshot()
+		}
+	}
 }
 
 // runtimeSpec explicitly rebuilds the runtime.AgentSpec from the wire DTO.

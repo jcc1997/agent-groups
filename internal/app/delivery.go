@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"agent-groups/internal/domain/delivery"
-	"agent-groups/internal/domain/rooms"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/platform/id"
 	"agent-groups/internal/runtime"
@@ -149,7 +148,9 @@ func (d *deliveryDispatcher) scheduleLocked(b *deliveryBatch) {
 	b.timer.Reset(window)
 }
 
-// flush sends the current batch for agentID, if any.
+// flush pops the agent's coalescing batch and processes it under the per-agent
+// delivery lock (M6.5: one batch/chunk/replay at a time per agent, so per-agent
+// seq order equals wire send order).
 func (d *deliveryDispatcher) flush(agentID string) {
 	d.mu.Lock()
 	b := d.batches[agentID]
@@ -170,10 +171,13 @@ func (d *deliveryDispatcher) flush(agentID string) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	unlock := d.app.lockAgentDelivery(agentID)
+	defer unlock()
 	d.app.deliverBatch(ctx, b)
 }
 
 // deliverBatch splits oversized batches (D3 batchLimit) and pushes each chunk.
+// The per-agent delivery lock is held by the caller (flush/replay).
 func (a *App) deliverBatch(ctx context.Context, b *deliveryBatch) {
 	if len(b.messages) == 0 && !b.hasNotices && len(b.system) == 0 {
 		return
@@ -183,7 +187,7 @@ func (a *App) deliverBatch(ctx context.Context, b *deliveryBatch) {
 		limit = 20
 	}
 	if len(b.messages) <= limit {
-		a.deliverChunk(ctx, b)
+		a.deliverChunkLocked(ctx, b)
 		return
 	}
 	msgs := b.messages
@@ -203,19 +207,33 @@ func (a *App) deliverBatch(ctx context.Context, b *deliveryBatch) {
 			child.system = b.system
 			first = false
 		}
-		a.deliverChunk(ctx, child)
+		a.deliverChunkLocked(ctx, child)
 		msgs = msgs[len(chunk):]
 	}
 }
 
-// deliverChunk renders one envelope and pushes it to the runtime with retry
-// (D3 §2.6 + delivery retry policy from config [delivery]).
-//
-// M7 site gate: right before sending, the batch is re-checked against the
-// agent's current site. Messages queued for an old site are dropped (never
-// sent, cursor untouched); only messages whose room == current site go out.
-// Notices/system reminders are cross-room and still flow.
+// deliverChunk is the locked entry point (used by tests); production callers
+// already hold the per-agent delivery lock and call deliverChunkLocked.
 func (a *App) deliverChunk(ctx context.Context, b *deliveryBatch) {
+	unlock := a.lockAgentDelivery(b.agentID)
+	defer unlock()
+	a.deliverChunkLocked(ctx, b)
+}
+
+// deliverChunkLocked renders one batch into a persistent delivery row and
+// hands it to processReplayRowLocked (the same M6.5 path used by hello replay):
+//
+//   - pending row with an atomically allocated per-agent seq;
+//   - older pending/dispatched rows are drained first (seq order); if one is
+//     still undeliverable (transport class) the new batch is persisted pending
+//     without being sent, so a higher seq never overtakes a lower one;
+//   - transport-class errors leave the row pending for hello replay; terminal
+//     errors finalise `failed` (+ delivery.failed event);
+//   - success → applied + cursor/notice + turn record.
+//
+// M7 site gate: messages queued for an old site are dropped before a row is
+// created (no dangling row); notices/system reminders are cross-room and flow.
+func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
 	flushStart := time.Now()
 	ctx, flushSpan := a.startSpan(ctx, "delivery.flush", map[string]any{
 		"agent.id": b.agentID, "room.id": b.roomID, "batchSize": len(b.messages),
@@ -227,20 +245,16 @@ func (a *App) deliverChunk(ctx context.Context, b *deliveryBatch) {
 		})
 	}()
 	if len(b.messages) == 0 && len(b.system) > 0 {
-		a.deliverSystem(ctx, b)
+		a.deliverSystemLocked(ctx, b)
 		return
 	}
 	notices, err := a.store.PendingNotices(ctx, b.agentID)
 	if err != nil {
 		a.log.Warn("load pending notices failed", "agentId", b.agentID, "error", err)
 	}
-	pendingCards, perr := a.PendingCards(ctx, b.agentID)
-	if perr != nil {
-		a.log.Warn("load pending cards failed", "agentId", b.agentID, "error", perr)
-	}
 
-	// M7 site gate: verify immediately before sending and filter out any queued
-	// message whose room is not the agent's current site.
+	// M7 site gate: verify immediately before persisting and filter out any
+	// queued message whose room is not the agent's current site.
 	if len(b.messages) > 0 {
 		siteRoomID, _, ok, serr := a.resolveSiteRoomID(ctx, a.store, b.agentID)
 		if serr != nil || !ok {
@@ -262,27 +276,28 @@ func (a *App) deliverChunk(ctx context.Context, b *deliveryBatch) {
 	if len(b.messages) == 0 && len(notices) == 0 && len(b.system) == 0 {
 		return
 	}
-	text := delivery.RenderEnvelope(b.messages, notices, pendingCards)
 	if len(b.system) > 0 {
-		text += "\n" + strings.Join(b.system, "\n\n") + "\n"
-	}
-	// Lead ruling B1: stopped/error/archived agents fail delivery, not queue.
-	if agent, found, err := a.store.GetAgent(ctx, b.agentID); err == nil && found {
-		switch agent.Status {
-		case shared.AgentStopped, shared.AgentError, shared.AgentArchived:
-			a.publish("delivery.failed", map[string]any{
-				"agentId": b.agentID, "roomId": b.roomID, "messages": len(b.messages),
-				"error": "agent is " + agent.Status,
-			})
+		// System reminders (no_reply etc.) are ephemeral and carry no message
+		// ids to rebuild from; they are delivered as their own "system" row.
+		a.deliverSystemLocked(ctx, b)
+		b.system = nil
+		if len(b.messages) == 0 && len(notices) == 0 {
 			return
 		}
 	}
+
 	ids := delivery.CoalesceMessageIDs(b.messages)
 	idsJSON, _ := json.Marshal(ids)
 	roomID := b.roomID
 	if len(b.messages) > 0 {
 		roomID = b.messages[0].RoomID
 	}
+
+	// Drain older pending/dispatched rows in seq order before allocating a newer
+	// seq. If an older row is still undeliverable (transport class), persist this
+	// batch pending without sending: hello replay flushes everything in order.
+	remaining := a.replayPendingForAgentLocked(ctx, b.agentID)
+
 	now := nowString()
 	row := shared.Delivery{
 		ID:            id.New("dlv"),
@@ -290,79 +305,27 @@ func (a *App) deliverChunk(ctx context.Context, b *deliveryBatch) {
 		RoomID:        roomID,
 		MessageIDs:    string(idsJSON),
 		RequestedMode: string(runtime.ModeFollowup),
-		Status:        "queued",
+		Status:        shared.DeliveryPending,
 		CreatedAt:     now,
 	}
-	if err := a.store.InsertDelivery(ctx, row); err != nil {
-		a.log.Warn("insert delivery failed", "agentId", b.agentID, "error", err)
-	}
-
-	inflightRooms := []string{roomID}
-	for _, m := range b.messages {
-		inflightRooms = append(inflightRooms, m.RoomID)
-	}
-	a.setInflight(b.agentID, inflightRooms...)
-	// Keep the rooms marked inflight until this chunk is finalized and the
-	// agent cursor has advanced: the runtime Send returns before the cursor
-	// update below, and an agent may call room_say immediately on receipt. The
-	// catch-up gate accepts either cursor >= latest or inflight, so clearing
-	// early opens a NOT_CAUGHT_UP window for no reason.
-	defer a.clearInflight(b.agentID)
-	applied, lastErr := a.sendWithRetry(ctx, b.agentID, text, row.ID)
-	if lastErr != nil {
-		_ = a.store.FinalizeDelivery(ctx, row.ID, "failed", "", lastErr.Error())
-		a.publish("delivery.failed", map[string]any{
-			"agentId":  b.agentID,
-			"roomId":   roomID,
-			"messages": len(b.messages),
-			"error":    lastErr.Error(),
-		})
+	stored, ierr := a.store.InsertDeliveryWithSeq(ctx, row)
+	if ierr != nil {
+		a.log.Warn("insert delivery failed", "agentId", b.agentID, "error", ierr)
 		return
 	}
-	_ = a.store.FinalizeDelivery(ctx, row.ID, "applied", string(applied), "")
-	a.noteDelivery(b.agentID, row.ID, roomID)
-	// agent.turn span spans delivery → runtime → turn finished (obs-shape §3).
-	_, turnSpan := a.startSpan(ctx, "agent.turn", map[string]any{
-		"agent.id": b.agentID, "room.id": roomID, "delivery.id": row.ID, "mode": "followup",
-	})
-	a.noteTurnSpan(b.agentID, turnSpan)
-	msgRefs := make([]map[string]any, 0, len(b.messages))
-	for _, m := range b.messages {
-		msgRefs = append(msgRefs, map[string]any{"roomId": m.RoomID, "seq": m.Seq, "kind": m.Kind})
+	if remaining {
+		a.log.Info("delivery persisted pending: older pending seq exists", "deliveryId", stored.ID,
+			"seq", stored.Seq, "agentId", b.agentID)
+		return
 	}
-	traceID := ""
-	if a.tracer != nil {
-		traceID = a.tracer.TraceIDFrom(ctx)
-	}
-	a.turnRecordStart(row.ID, b.agentID, roomID, msgRefs, traceID)
-
-	// Advance the agent cursor only after the runtime accepted the batch; the
-	// room_say gate relies on it (NOT_CAUGHT_UP, D3 §2.5). A filtered-out
-	// old-site batch never reaches this point, so old-room cursors are untouched.
-	maxSeqByRoom := map[string]int64{}
-	for _, m := range b.messages {
-		if m.Seq > maxSeqByRoom[m.RoomID] {
-			maxSeqByRoom[m.RoomID] = m.Seq
-		}
-	}
-	for room, seq := range maxSeqByRoom {
-		if err := a.store.CursorSet(ctx, b.agentID, rooms.RoomScope(room), seq, nowString()); err != nil {
-			a.log.Warn("advance cursor failed", "agentId", b.agentID, "roomId", room, "error", err)
-		}
-	}
-	if len(notices) > 0 {
-		ids := make([]string, 0, len(notices))
-		for _, n := range notices {
-			ids = append(ids, n.ID)
-		}
-		if err := a.store.MarkNoticesDelivered(ctx, ids, nowString()); err != nil {
-			a.log.Warn("mark notices delivered failed", "agentId", b.agentID, "error", err)
-		}
-	}
+	a.processReplayRowLocked(ctx, stored, a.lastAppliedSeqFor(b.agentID))
 }
 
-// deliverSystem handles non-room system messages (no_reply reminder) with retry.
-func (a *App) deliverSystem(ctx context.Context, b *deliveryBatch) {
+// deliverSystemLocked handles non-room system messages (no_reply reminder) via
+// their own persistent "system" row. Text is not reconstructible from message
+// ids, so a transport failure leaves the row pending until the next hello replay
+// (which fails it terminally — reminders are ephemeral and best-effort).
+func (a *App) deliverSystemLocked(ctx context.Context, b *deliveryBatch) {
 	if agent, found, err := a.store.GetAgent(ctx, b.agentID); err == nil && found {
 		switch agent.Status {
 		case shared.AgentStopped, shared.AgentError, shared.AgentArchived:
@@ -373,20 +336,28 @@ func (a *App) deliverSystem(ctx context.Context, b *deliveryBatch) {
 			return
 		}
 	}
+	// Never put a system seq ahead of an older pending delivery.
+	if a.replayPendingForAgentLocked(ctx, b.agentID) {
+		a.log.Info("system reminder dropped: older pending delivery exists", "agentId", b.agentID)
+		return
+	}
 	now := nowString()
 	text := strings.Join(b.system, "\n\n")
 	row := shared.Delivery{ID: id.New("dlv"), AgentID: b.agentID, RoomID: "system",
-		MessageIDs: "[]", RequestedMode: string(runtime.ModeFollowup), Status: "queued", CreatedAt: now}
-	if err := a.store.InsertDelivery(ctx, row); err != nil {
-		a.log.Warn("insert system delivery failed", "agentId", b.agentID, "error", err)
-	}
-	applied, lastErr := a.sendWithRetry(ctx, b.agentID, text, row.ID)
-	if lastErr != nil {
-		_ = a.store.FinalizeDelivery(ctx, row.ID, "failed", "", lastErr.Error())
-		a.publish("delivery.failed", map[string]any{"agentId": b.agentID, "roomId": "system", "messages": 0, "error": lastErr.Error()})
+		MessageIDs: "[]", RequestedMode: string(runtime.ModeFollowup), Status: shared.DeliveryPending, CreatedAt: now}
+	stored, ierr := a.store.InsertDeliveryWithSeq(ctx, row)
+	if ierr != nil {
+		a.log.Warn("insert system delivery failed", "agentId", b.agentID, "error", ierr)
 		return
 	}
-	_ = a.store.FinalizeDelivery(ctx, row.ID, "applied", string(applied), "")
+	applied, lastErr := a.sendWithRetry(ctx, b.agentID, text, stored.ID, stored.Seq)
+	if lastErr != nil {
+		if a.deliveryErrorTerminal(ctx, b.agentID, lastErr) {
+			a.failDeliveryRow(ctx, stored, lastErr.Error(), true)
+		}
+		return
+	}
+	_ = a.store.FinalizeDelivery(ctx, stored.ID, shared.DeliveryApplied, string(applied), "")
 }
 
 // pendingCount returns the number of queued agent batches (metrics snapshot).
@@ -400,9 +371,15 @@ func (d *deliveryDispatcher) pendingCount() int {
 	return count
 }
 
-// sendWithRetry sends one delivery with retry/backoff and a stable request id
-// (runtime manager dedupes retries; at-least-once semantics).
-func (a *App) sendWithRetry(ctx context.Context, agentID, text, requestID string) (runtime.Mode, error) {
+// sendWithRetry sends one persisted delivery row with retry/backoff and a
+// stable request id + seq (the node dedupes by seq/requestId; at-least-once).
+//
+// M6.5 state transitions: before every wire attempt the row is marked
+// `dispatched` (no attempts increment); a failed attempt increments attempts and
+// reverts the row to `pending` with last_error. Transport-class errors return
+// after the retry budget and leave the row pending for hello replay; terminal
+// errors return immediately so the caller can finalise `failed`.
+func (a *App) sendWithRetry(ctx context.Context, agentID, text, requestID string, seq int64) (runtime.Mode, error) {
 	maxAttempts := a.deliveryRetryMax
 	if maxAttempts < 1 {
 		maxAttempts = 1
@@ -412,12 +389,34 @@ func (a *App) sendWithRetry(ctx context.Context, agentID, text, requestID string
 		lastErr error
 	)
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		applied, lastErr = a.sendDelivery(ctx, agentID, text, requestID)
+		if a.isDeliveryCancelled(requestID) {
+			return "", errDeliveryCancelled
+		}
+		// Mark dispatched BEFORE the wire attempt so a crash mid-send is
+		// visible as `dispatched` for replay. Attempts are counted on failures.
+		_ = a.store.FinalizeDelivery(ctx, requestID, shared.DeliveryDispatched, "", "")
+		if a.isDeliveryCancelled(requestID) {
+			_ = a.store.FinalizeDelivery(ctx, requestID, shared.DeliveryFailed, "",
+				"site changed: delivery room is no longer the agent's current site")
+			return "", errDeliveryCancelled
+		}
+		applied, lastErr = a.sendDeliverySeq(ctx, agentID, text, requestID, seq)
 		if lastErr == nil {
 			return applied, nil
 		}
 		a.log.Warn("delivery attempt failed", "agentId", agentID, "attempt", attempt, "max", maxAttempts, "error", lastErr)
-		_ = a.store.UpdateDelivery(ctx, requestID, "queued", "", false, lastErr.Error())
+		if a.isDeliveryCancelled(requestID) {
+			// A site change cancelled this row while we were waiting for the
+			// node: keep it failed (do not overwrite with pending).
+			return "", errDeliveryCancelled
+		}
+		// Transport-class errors keep the row pending with last_error (never
+		// failed, no delivery.failed, no cursor advance). Terminal errors are
+		// finalised `failed` by the caller after this returns.
+		_ = a.store.UpdateDelivery(ctx, requestID, shared.DeliveryPending, "", false, lastErr.Error())
+		if a.deliveryErrorTerminal(ctx, agentID, lastErr) {
+			return "", lastErr
+		}
 		if attempt >= maxAttempts {
 			break
 		}
@@ -432,8 +431,50 @@ func (a *App) sendWithRetry(ctx context.Context, agentID, text, requestID string
 	return "", lastErr
 }
 
-// sendDelivery prefers Manager.SendWithRequestID (idempotent retries).
+// sendDelivery sends one delivery attempt without an explicit seq (the runtime
+// Port legacy path, used by direct unit-test calls); production delivery rows go
+// through sendDeliverySeq with their persisted seq.
 func (a *App) sendDelivery(ctx context.Context, agentID, text, requestID string) (runtime.Mode, error) {
+	return a.sendDeliverySeq(ctx, agentID, text, requestID, 0)
+}
+
+// sendDeliverySeq sends one delivery attempt and, in node mode, wires the M6.4
+// implicit wake in front of it:
+//   - snapshot says the node process is sleeping/stopped while the DB status is
+//     still idle/running → hub.agent.start (DB spec + session) first, without
+//     touching agents.status;
+//   - snapshot unknown/stale but the deliver ack is AGENT_NOT_RUNNING and the DB
+//     status is still idle/running → wake once and retry the deliver exactly
+//     once (same delivery id + seq, so node-side dedupe stays safe).
+//
+// Explicit stopped/created/error/archived DB states are never auto-woken.
+func (a *App) sendDeliverySeq(ctx context.Context, agentID, text, requestID string, seq int64) (runtime.Mode, error) {
+	if a.nodeExecution {
+		if err := a.preWakeForDelivery(ctx, agentID); err != nil {
+			return "", err
+		}
+	}
+	applied, lastErr := a.sendDeliveryOnce(ctx, agentID, text, requestID, seq)
+	if lastErr == nil || !a.nodeExecution {
+		return applied, lastErr
+	}
+	if woke, werr := a.wakeAfterAgentNotRunning(ctx, agentID, lastErr); werr != nil {
+		return "", werr
+	} else if woke {
+		return a.sendDeliveryOnce(ctx, agentID, text, requestID, seq)
+	}
+	return applied, lastErr
+}
+
+// sendDeliveryOnce prefers the M6.5 seq-carrying broker method, then the M6.3
+// SendWithRequestID interface, then the plain runtime.Port Send. In-process
+// fake runtimes keep working through the fallbacks.
+func (a *App) sendDeliveryOnce(ctx context.Context, agentID, text, requestID string, seq int64) (runtime.Mode, error) {
+	if sender, ok := a.runtime.(interface {
+		SendWithSeq(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.Mode, error)
+	}); ok {
+		return sender.SendWithSeq(ctx, agentID, text, runtime.ModeFollowup, requestID, seq)
+	}
 	if sender, ok := a.runtime.(interface {
 		SendWithRequestID(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string) (runtime.Mode, error)
 	}); ok {
@@ -442,43 +483,19 @@ func (a *App) sendDelivery(ctx context.Context, agentID, text, requestID string)
 	return a.runtime.Send(ctx, agentID, text, runtime.ModeFollowup)
 }
 
-// recoverQueuedDeliveries re-queues deliveries left queued by a hub crash
-// (D4 §5 / H5): old rows are marked failed with a recovery note, messages are
-// re-delivered from the DB (at-least-once).
+// recoverQueuedDeliveries is the M6.5 hub-startup hook. It no longer fails or
+// re-queues pending/dispatched deliveries: rows left by a crash (including the
+// legacy queued/sent spellings, normalized by the store) are preserved and
+// replayed when the owning node reconnects and sends node.hello (lastAppliedSeq
+// reconcile). Agents with pending rows are woken from their DB session by that
+// replay.
 func (a *App) recoverQueuedDeliveries(ctx context.Context) {
-	rows, err := a.store.ListDeliveriesByStatus(ctx, "queued", 200)
+	agents, err := a.store.ListPendingDeliveryAgents(ctx)
 	if err != nil {
-		a.log.Warn("recover deliveries: list failed", "error", err)
+		a.log.Warn("recover deliveries: list pending agents failed", "error", err)
 		return
 	}
-	for _, row := range rows {
-		var ids []string
-		if err := json.Unmarshal([]byte(row.MessageIDs), &ids); err != nil || len(ids) == 0 {
-			_ = a.store.UpdateDelivery(ctx, row.ID, "failed", "", false, "recovered after hub restart: no message ids")
-			continue
-		}
-		msgs, err := a.store.MessagesByIDs(ctx, ids)
-		if err != nil || len(msgs) == 0 {
-			_ = a.store.UpdateDelivery(ctx, row.ID, "failed", "", false, "recovered after hub restart: messages missing")
-			continue
-		}
-		// Keep the original message order.
-		byID := map[string]shared.Message{}
-		for _, m := range msgs {
-			byID[m.ID] = m
-		}
-		ordered := make([]shared.Message, 0, len(ids))
-		for _, mID := range ids {
-			if m, ok := byID[mID]; ok {
-				ordered = append(ordered, m)
-			}
-		}
-		if len(ordered) == 0 {
-			_ = a.store.UpdateDelivery(ctx, row.ID, "failed", "", false, "recovered after hub restart: messages missing")
-			continue
-		}
-		_ = a.store.UpdateDelivery(ctx, row.ID, "failed", "", false, "recovered after hub restart: requeued")
-		a.dispatcher.enqueue(row.AgentID, ordered, row.RoomID)
-		a.log.Info("recovered queued delivery after restart", "deliveryId", row.ID, "agentId", row.AgentID, "messages", len(ordered))
+	if len(agents) > 0 {
+		a.log.Info("pending deliveries preserved for node hello replay", "agents", len(agents))
 	}
 }

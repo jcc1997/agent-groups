@@ -431,6 +431,9 @@ func (a *App) afterSiteChangeDelivery(ctx context.Context, c SiteChange) {
 	if c.AgentID == "" || c.AgentID == shared.BossMemberID || c.CurrentRoomID == "" {
 		return
 	}
+	// M6.5: pending/dispatched rows for the old site are cancelled (failed
+	// "site changed", cursor untouched) before the new site's backlog is queued.
+	a.cancelStaleSiteDeliveries(ctx, c.AgentID, c.CurrentRoomID)
 	a.dispatcher.dropAgent(c.AgentID)
 	a.enqueueBacklog(ctx, c.AgentID, c.CurrentRoomID)
 }
@@ -452,9 +455,13 @@ func (a *App) enqueueBacklog(ctx context.Context, agentID, roomID string) {
 		a.log.Warn("backlog read failed", "agentId", agentID, "roomId", roomID, "error", err)
 		return
 	}
+	// M6.5: never queue a backlog message that is already covered by a
+	// pending/dispatched delivery row for this agent (avoids duplicate seqs for
+	// the same message when replay and backlog overlap).
+	pendingIDs := a.pendingDeliveryMessageIDs(ctx, agentID)
 	kept := make([]shared.Message, 0, len(msgs))
 	for _, m := range msgs {
-		if m.AuthorID == agentID {
+		if m.AuthorID == agentID || pendingIDs[m.ID] {
 			continue
 		}
 		kept = append(kept, m)

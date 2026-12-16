@@ -85,8 +85,19 @@ type Queries interface {
 	PendingNotices(ctx context.Context, agentID string) ([]shared.Notice, error)
 	MarkNoticesDelivered(ctx context.Context, ids []string, deliveredAt string) error
 	InsertDelivery(ctx context.Context, d shared.Delivery) error
+	// InsertDeliveryWithSeq atomically allocates the next per-agent seq
+	// (COALESCE(MAX(seq),0)+1, ignoring d.Seq), inserts d and returns it with
+	// Seq set. Empty Status defaults to pending; legacy queued/sent are
+	// normalized to pending/dispatched.
+	InsertDeliveryWithSeq(ctx context.Context, d shared.Delivery) (shared.Delivery, error)
 	UpdateDelivery(ctx context.Context, id, status, appliedMode string, degraded bool, lastError string) error
 	ListDeliveriesByStatus(ctx context.Context, status string, limit int) ([]shared.Delivery, error)
+	// ListDeliveriesForReplay returns one agent's deliveries ordered by seq
+	// ASC; empty statuses means pending+dispatched (D8 §7.2 replay set).
+	ListDeliveriesForReplay(ctx context.Context, agentID string, statuses []string) ([]shared.Delivery, error)
+	// ListPendingDeliveryAgents returns distinct agents with pending/dispatched
+	// deliveries for hub-startup replay enumeration.
+	ListPendingDeliveryAgents(ctx context.Context) ([]string, error)
 	FinalizeDelivery(ctx context.Context, id, status, appliedMode, lastError string) error
 
 	// ----- work -----
@@ -174,20 +185,6 @@ type GitCommitter interface {
 	Trigger(trigger, summary string)
 	Checkpoint(ctx context.Context, trigger string) error
 	Status() shared.GitStatus
-}
-
-// WorkspaceManager owns project repos and per-agent worktrees (B2).
-type WorkspaceManager interface {
-	Available() bool
-	RepoPath(projectID string) string
-	WorktreePath(projectID, agentID string) string
-	BranchName(agentID string) string
-	EnsureRepo(ctx context.Context, project shared.Project) (path string, created bool, err error)
-	EnsureWorktree(ctx context.Context, projectID, agentID, baseBranch string) (path string, created bool, err error)
-	RemoveWorktree(ctx context.Context, projectID, agentID string) error
-	RemoveProjectWorktrees(ctx context.Context, projectID string) error
-	RepoExists(projectID string) bool
-	BindingExists(projectID, agentID string) bool
 }
 
 // BoardStore persists whiteboard markdown files below

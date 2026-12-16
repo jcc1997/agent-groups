@@ -224,6 +224,24 @@ func (h *fakeHub) hasAckFor(commandID string) bool {
 	return false
 }
 
+// latestSnapshot returns the newest node.agent.snapshot frame recorded by the
+// fake hub (full snapshots are authoritative, so the newest one wins).
+func (h *fakeHub) latestSnapshot() (nodewire.Snapshot, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i := len(h.frames) - 1; i >= 0; i-- {
+		if h.frames[i].Type != nodewire.TypeNodeSnapshot {
+			continue
+		}
+		var snap nodewire.Snapshot
+		if err := json.Unmarshal(h.frames[i].Payload, &snap); err != nil {
+			continue
+		}
+		return snap, true
+	}
+	return nodewire.Snapshot{}, false
+}
+
 func (h *fakeHub) waitClosed(t *testing.T, timeout time.Duration) {
 	t.Helper()
 	select {

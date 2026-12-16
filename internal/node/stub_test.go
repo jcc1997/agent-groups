@@ -22,6 +22,8 @@ type stubBackend struct {
 	versions map[string]string
 	states   map[string]runtime.State
 	closed   bool
+	// stopCalls counts Stop invocations that reached the default handler.
+	stopCalls int
 
 	events     chan runtime.Event
 	eventsOnce sync.Once
@@ -121,8 +123,15 @@ func (s *stubBackend) Stop(ctx context.Context, agentID string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.stopCalls++
 	s.states[agentID] = runtime.StateStopped
 	return nil
+}
+
+func (s *stubBackend) stopCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stopCalls
 }
 
 func (s *stubBackend) Events() <-chan runtime.Event { return s.events }

@@ -12,7 +12,6 @@ import (
 	"agent-groups/internal/infra/boards"
 	"agent-groups/internal/infra/files"
 	"agent-groups/internal/infra/sqlite"
-	"agent-groups/internal/infra/workspace"
 	"agent-groups/internal/platform/config"
 	"agent-groups/internal/platform/events"
 	"agent-groups/internal/platform/id"
@@ -109,7 +108,7 @@ func newSecEnv(t *testing.T) *secEnv {
 		Store: store, Runtime: rt, DataDir: dir, Version: "test",
 		MCPURL: "http://127.0.0.1:4517/mcp", DeliveryWindow: 20 * time.Millisecond,
 		Knowledge: files.NewKnowledgeWriter(dir), Boards: boards.New(dir),
-		Workspace: workspace.New(dir, nil), MCPQPS: 100000,
+		MCPQPS: 100000,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	a.Start(ctx)

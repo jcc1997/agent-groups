@@ -1,5 +1,5 @@
 // Package nodewire defines the Hub ↔ Node WebSocket envelope and wire-safe
-// agent payloads (D8 §8, M6.3).
+// agent payloads (D8 §8, M6.3–M6.4).
 //
 // Design rules:
 //   - every frame is {id, type, payload}; payload types below are explicit
@@ -15,7 +15,10 @@ package nodewire
 
 import "encoding/json"
 
-// ProtocolVersion is the Hub ↔ Node wire protocol version (M6.3).
+// ProtocolVersion is the Hub ↔ Node wire protocol version. M6.4 (idle sleep /
+// wake / snapshots) is additive: every extension is an omitempty field or a new
+// Node→Hub frame type, so the version stays 1 and both old peers keep working
+// (an old Hub ignores node.agent.snapshot; an old Node omits processState).
 const ProtocolVersion = 1
 
 // MaxFrameBytes bounds one WebSocket frame in either direction. Both the hub
@@ -36,6 +39,9 @@ const (
 	TypeNodeHeartbeat = "node.heartbeat"
 	TypeNodeAck       = "node.ack"
 	TypeNodeEvent     = "node.agent.event"
+	// TypeNodeSnapshot is the full, replace-all agent view (M6.4). It is sent
+	// after start/ready, idle sleep, wake, stop and revoke.
+	TypeNodeSnapshot = "node.agent.snapshot"
 
 	// Hub → Node.
 	TypeNodeWelcome  = "node.welcome"
@@ -57,12 +63,37 @@ const (
 	EventFatal        = "fatal"
 )
 
+// ProcessState values for AgentSnapshot.ProcessState (M6.4).
+//
+//   - active:   the Node has (or is spawning/waking) the agent's runtime
+//     process; its spec is cached in memory.
+//   - sleeping: the idle TTL expired and the Node stopped the process but kept
+//     the runtime session and in-memory spec; a hub.agent.deliver auto-wakes
+//     the agent (same session) before delivering.
+//   - stopped:  explicit hub.agent.stop (or hub.node.revoked StopAll); the
+//     session is kept, a deliver does NOT auto-wake (AGENT_NOT_RUNNING), and
+//     only hub.agent.start reactivates the agent. After a Node restart the
+//     state.json entries have no in-memory spec and are reported as stopped.
+const (
+	ProcessStateActive   = "active"
+	ProcessStateSleeping = "sleeping"
+	ProcessStateStopped  = "stopped"
+)
+
 // AgentSnapshot is the node-local view of one agent process/session.
 type AgentSnapshot struct {
 	AgentID        string `json:"agentId"`
 	Status         string `json:"status,omitempty"`
+	ProcessState   string `json:"processState,omitempty"`
 	SessionID      string `json:"sessionId,omitempty"`
 	LastAppliedSeq int64  `json:"lastAppliedSeq,omitempty"`
+}
+
+// Snapshot is the node.agent.snapshot payload: a full, replace-all view of the
+// agents known to one Node (not a delta). Agents is always present (empty array
+// when the Node knows no agents) and sorted by agentId.
+type Snapshot struct {
+	Agents []AgentSnapshot `json:"agents"`
 }
 
 // Hello is sent by the node on every connection (including reconnect).
@@ -98,8 +129,11 @@ type Ack struct {
 	AppliedMode    string `json:"appliedMode,omitempty"`
 	SessionID      string `json:"sessionId,omitempty"`
 	RuntimeVersion string `json:"runtimeVersion,omitempty"`
-	ErrorCode      string `json:"errorCode,omitempty"`
-	Error          string `json:"error,omitempty"`
+	// ProcessState is the agent's resulting state after a successful command
+	// (M6.4): start/deliver → active, stop → stopped, cancel → unchanged.
+	ProcessState string `json:"processState,omitempty"`
+	ErrorCode    string `json:"errorCode,omitempty"`
+	Error        string `json:"error,omitempty"`
 }
 
 // Skill is one resolved skill entry carried in the wire AgentSpec.

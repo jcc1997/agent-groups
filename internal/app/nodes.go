@@ -116,7 +116,18 @@ func (a *App) RenameNode(ctx context.Context, nodeID, name string) (shared.Node,
 	return a.GetNode(ctx, nodeID)
 }
 
-// RevokeNode disconnects a node permanently (the WS layer will close it).
+// RevokeNode permanently revokes a node (M6.6 revoke reconcile / F9):
+//
+//  1. mark the node revoked (node token/auth immediately invalid; frames from
+//     this node are fenced by HandleFrame/nodeFrameAllowed from now on);
+//  2. tell a still-connected node hub.node.revoked (it stops all agents and
+//     exits; it also cannot reconnect because its token is revoked);
+//  3. reconcile its non-terminal agents → stopped (session kept) with an audit
+//     entry (actor=boss), fail its pending/dispatched deliveries "node revoked"
+//     (no send/cursor/replay) and project its agents stopped;
+//  4. close/drop the WebSocket and fail any pending command waiters.
+//
+// Already-applied deliveries, other nodes and archived agents are untouched.
 func (a *App) RevokeNode(ctx context.Context, nodeID string) error {
 	ok, err := a.store.RevokeNode(ctx, nodeID, nowString())
 	if err != nil {
@@ -133,8 +144,92 @@ func (a *App) RevokeNode(ctx context.Context, nodeID string) error {
 		_ = a.SendNodeFrame(sendCtx, nodeID, nodewire.Frame{Type: nodewire.TypeNodeRevoked, Payload: payload})
 		cancel()
 	}
+	// Reconcile BEFORE closing the socket: rows are marked cancelled+failed
+	// first, so an in-flight delivery that fails on close cannot flip them back
+	// to pending, and any late ack is already fenced by the revoked node check.
+	if a.broker != nil {
+		a.reconcileRevokedNode(ctx, nodeID)
+	}
 	a.CloseNodeConnection(nodeID)
 	return nil
+}
+
+// reconcileRevokedNode applies the M6.6 revoke cleanup for nodeID:
+//   - non-terminal agents (created/starting/idle/running/stalled) → stopped,
+//     session preserved, audit entry actor=boss, SSE agent.status published;
+//   - pending/dispatched deliveries of the node's agents → failed, last_error
+//     "node revoked...", in-memory cancel markers set (no send, no cursor
+//     advance, no replay, no delivery.failed noise);
+//   - project the node's agents processState=stopped so the API no longer
+//     claims an active process on a revoked node (nodeStatus=revoked comes from
+//     the node record). Explicit stopped/error/archived statuses are kept.
+func (a *App) reconcileRevokedNode(ctx context.Context, nodeID string) {
+	all, err := a.store.ListAgents(ctx)
+	if err != nil {
+		a.log.Warn("revoke reconcile: list agents failed", "nodeId", nodeID, "error", err)
+		return
+	}
+	now := nowString()
+	nodeAgents := make([]shared.Agent, 0)
+	for _, ag := range all {
+		if ag.NodeID != nodeID {
+			continue
+		}
+		nodeAgents = append(nodeAgents, ag)
+		switch ag.Status {
+		case shared.AgentCreated, shared.AgentStarting, shared.AgentIdle, shared.AgentRunning, shared.AgentStalled:
+			updated, uerr := a.store.UpdateAgentStatusFrom(ctx, ag.ID, shared.AgentStopped, "", now, []string{ag.Status})
+			if uerr != nil {
+				a.log.Warn("revoke reconcile: stop agent failed", "nodeId", nodeID, "agentId", ag.ID, "error", uerr)
+				continue
+			}
+			if !updated {
+				continue // a concurrent user stop/archive already won
+			}
+			_ = a.store.InsertAudit(ctx, shared.BossMemberID, "agent.stop", ag.ID,
+				jsonString(map[string]any{"reason": "node revoked", "nodeId": nodeID}), now)
+			a.log.Info("revoke reconcile: agent stopped", "nodeId", nodeID, "agentId", ag.ID,
+				"from", ag.Status, "sessionId", ag.SessionID)
+			a.publishAgentStatus(ctx, ag.ID, "node revoked")
+		}
+	}
+
+	// Fail pending/dispatched deliveries for every agent of the revoked node.
+	for _, ag := range nodeAgents {
+		rows, rerr := a.store.ListDeliveriesForReplay(ctx, ag.ID, nil)
+		if rerr != nil {
+			a.log.Warn("revoke reconcile: list deliveries failed", "nodeId", nodeID, "agentId", ag.ID, "error", rerr)
+			continue
+		}
+		for _, row := range rows {
+			a.markDeliveryCancelled(row.ID)
+			_ = a.store.FinalizeDelivery(ctx, row.ID, shared.DeliveryFailed, "", "node revoked: delivery cancelled")
+			a.log.Info("revoke reconcile: pending delivery failed", "nodeId", nodeID, "agentId", ag.ID,
+				"deliveryId", row.ID, "seq", row.Seq, "was", row.Status)
+		}
+	}
+
+	// Projection: the revoked node's agents now report processState=stopped
+	// (session kept for resumable/audit). Build from the pre-revoke projection
+	// so sessionId/lastAppliedSeq survive when the DB session is empty.
+	snaps := make([]nodewire.AgentSnapshot, 0, len(nodeAgents))
+	for _, ag := range nodeAgents {
+		if ag.Status == shared.AgentArchived {
+			continue
+		}
+		snap := nodewire.AgentSnapshot{AgentID: ag.ID, ProcessState: nodewire.ProcessStateStopped, SessionID: ag.SessionID}
+		if p, okp := a.broker.agentProjection(ag.ID); okp {
+			if snap.SessionID == "" {
+				snap.SessionID = p.SessionID
+			}
+			snap.LastAppliedSeq = p.LastAppliedSeq
+		}
+		if snap.SessionID == "" {
+			snap.SessionID = a.broker.SessionID(ag.ID)
+		}
+		snaps = append(snaps, snap)
+	}
+	a.broker.applySnapshot(nodeID, snaps)
 }
 
 // SetLocalNodeID records the node auto-registered/started by this hub (cmd

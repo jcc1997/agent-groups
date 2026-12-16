@@ -37,6 +37,9 @@ var schemaV6 string
 //go:embed schema_v7.sql
 var schemaV7 string
 
+//go:embed schema_v8.sql
+var schemaV8 string
+
 // DB wraps *sql.DB with the app's migration rules.
 type DB struct {
 	*sql.DB
@@ -124,6 +127,7 @@ var migrations = []migration{
 	{version: 5, name: "execution nodes", sql: schemaV5},
 	{version: 6, name: "remove container capability", sql: schemaV6},
 	{version: 7, name: "secretary sites cards-as-messages", sql: schemaV7},
+	{version: 8, name: "delivery seq", sql: schemaV8},
 }
 
 // LatestVersion is the schema version this binary expects.

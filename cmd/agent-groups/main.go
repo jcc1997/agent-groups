@@ -26,7 +26,6 @@ import (
 	"agent-groups/internal/infra/detect"
 	"agent-groups/internal/infra/files"
 	"agent-groups/internal/infra/sqlite"
-	"agent-groups/internal/infra/workspace"
 	"agent-groups/internal/platform/config"
 	"agent-groups/internal/platform/id"
 	"agent-groups/internal/platform/lock"
@@ -178,7 +177,6 @@ func runHub(args []string) error {
 		Knowledge:            files.NewKnowledgeWriter(dataDir),
 		Boards:               boards.New(dataDir),
 		Git:                  committer,
-		Workspace:            workspace.New(dataDir, slog.Default()),
 		ObsEnabled:           cfg.Obs.Enabled,
 		MCPToolTimeout:       time.Duration(cfg.MCP.ToolTimeoutMs) * time.Millisecond,
 		MCPQPS:               defaultMCPQPS,

@@ -44,6 +44,17 @@ const (
 	RoleBoss      = "boss"      // room member role only
 )
 
+// M6.4 sessionState projections (derived by the Hub, never persisted):
+//   - live:      node process is active AND a session id exists;
+//   - resumable: a session id exists while the process is sleeping/stopped (or
+//     the process state is currently unknown);
+//   - missing:   no session id is known.
+const (
+	SessionStateLive      = "live"
+	SessionStateResumable = "resumable"
+	SessionStateMissing   = "missing"
+)
+
 // Agent lifecycle states (D1 §5.2, D4 agents.status).
 const (
 	AgentCreated  = "created"
@@ -170,6 +181,15 @@ type Agent struct {
 	CreatedAt  string `json:"createdAt"`
 	UpdatedAt  string `json:"updatedAt"`
 	ArchivedAt string `json:"archivedAt,omitempty"`
+	// M6.4 read-only runtime projections (never persisted; filled by decorateAgent
+	// in node mode): ProcessState is the node's latest snapshot/ack state
+	// (active|sleeping|stopped; empty = unknown), SessionState is derived
+	// (live|resumable|missing), NodeStatus is the decorateNode status of the
+	// agent's node (online|recently_lost|offline|revoked) and NodeName its name.
+	ProcessState string `json:"processState,omitempty"`
+	SessionState string `json:"sessionState,omitempty"`
+	NodeStatus   string `json:"nodeStatus,omitempty"`
+	NodeName     string `json:"nodeName,omitempty"`
 	// RoomID is filled by list/detail APIs (leader: direct room; niuma: team room).
 	RoomID string `json:"roomId,omitempty"`
 	// CurrentRoomID/CurrentRoom are the agent's site projection (M7).
@@ -192,7 +212,8 @@ type Agent struct {
 	LastCard *Card `json:"lastCard,omitempty"`
 	// UnreadCount counts boss-visible messages after the boss read cursor.
 	UnreadCount int `json:"unreadCount,omitempty"`
-	// Workspace is the agent's project worktree binding (B2 projection).
+	// Workspace is a legacy read-only shape field (B2). M6.3b F11: the hub no
+	// longer manages repos/worktrees, so this is never populated (omitted).
 	Workspace *WorkspaceBinding `json:"workspace,omitempty"`
 	// RoleTemplate/Language are effective-config projections for list consumers.
 	RoleTemplate string `json:"roleTemplate,omitempty"`
@@ -230,7 +251,9 @@ type ConfigAudit struct {
 	CreatedAt string          `json:"createdAt"`
 }
 
-// WorkspaceBinding is one agent's project worktree binding (B2).
+// WorkspaceBinding is the legacy read-only worktree-binding API shape (B2).
+// M6.3b F11: the hub no longer creates repo/worktree bindings; the node owns
+// its local agent working directory, so this type is never populated.
 type WorkspaceBinding struct {
 	ProjectID string `json:"projectId"`
 	Path      string `json:"path"`
@@ -363,6 +386,15 @@ type Notice struct {
 	DeliveredAt string          `json:"deliveredAt,omitempty"`
 }
 
+// Delivery statuses (D8 §7.1, schema v8/M6.5). The legacy pre-M6.5 names
+// queued/sent are normalized by the store: queued→pending, sent→dispatched.
+const (
+	DeliveryPending    = "pending"
+	DeliveryDispatched = "dispatched"
+	DeliveryApplied    = "applied"
+	DeliveryFailed     = "failed"
+)
+
 // Delivery records one coalesced delivery batch (D4 deliveries).
 type Delivery struct {
 	ID            string `json:"id"`
@@ -377,6 +409,9 @@ type Delivery struct {
 	Attempts      int    `json:"attempts"`
 	LastError     string `json:"lastError,omitempty"`
 	CreatedAt     string `json:"createdAt"`
+	// Seq is the per-agent monotonic delivery sequence (schema v8, M6.5).
+	// The store allocates 1..N per agent; 0 means unallocated/legacy.
+	Seq int64 `json:"seq,omitempty"`
 }
 
 // Node is one execution machine registered with the hub (D8).
@@ -629,7 +664,14 @@ type AgentDetail struct {
 	// CurrentRoomID/CurrentRoom are the agent's site (M7; replaces activeRoomId).
 	CurrentRoomID string   `json:"currentRoomId,omitempty"`
 	CurrentRoom   *RoomRef `json:"currentRoom,omitempty"`
-	// Workspace/Worktree/Branch expose the B2 worktree binding (top-level).
+	// M6.4 runtime projections mirrored at the top level (same values as
+	// Agent.*; read-only, never persisted).
+	ProcessState string `json:"processState,omitempty"`
+	SessionState string `json:"sessionState,omitempty"`
+	NodeStatus   string `json:"nodeStatus,omitempty"`
+	NodeName     string `json:"nodeName,omitempty"`
+	// Workspace/Worktree/Branch are legacy read-only B2 shape fields. M6.3b F11:
+	// the hub no longer manages repos/worktrees; these stay empty (omitted).
 	Workspace *WorkspaceBinding `json:"workspace,omitempty"`
 	Worktree  string            `json:"worktree,omitempty"`
 	Branch    string            `json:"branch,omitempty"`
@@ -705,8 +747,11 @@ type MetaOutput struct {
 	// before M7 but has no secretary yet: the frontend must NOT send it back to
 	// /setup; instead C/E offer the one-time create-secretary entry.
 	NeedsSecretary bool `json:"needsSecretary,omitempty"`
-	// DshDefaults mirrors the local DSH CLI default model/provider; secrets are
-	// never included, only whether a credentials file exists.
+	// DshDefaults is a first-run form prefill hint only (M6.3b F11): it mirrors
+	// the Hub host's DSH CLI default model/provider so the UI can prefill empty
+	// inputs. It is NEVER applied as an execution default — the node resolves
+	// missing DSH model/provider from its own local dshconfig. Secrets are never
+	// included, only whether a credentials file exists.
 	DshDefaults *DshDefaults `json:"dshDefaults,omitempty"`
 	// PromptDefaults are built-in text shown in Settings before an override.
 	PromptDefaults *PromptDefaults `json:"promptDefaults,omitempty"`
@@ -722,7 +767,8 @@ type PromptDefaults struct {
 }
 
 // DshDefaults is the safe subset of local DSH CLI configuration exposed to the
-// first-run UI. Credential values never leave the host DSH home.
+// first-run UI as a prefill hint (M6.3b F11; never an execution default).
+// Credential values never leave the host DSH home.
 type DshDefaults struct {
 	Model                string `json:"model,omitempty"`
 	Provider             string `json:"provider,omitempty"`

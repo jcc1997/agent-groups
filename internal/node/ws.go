@@ -189,6 +189,9 @@ func (c *Client) RunWS(ctx context.Context, cfg Config, exec *Executor) error {
 					stopCtx, stopCancel := context.WithTimeout(context.Background(), wsRevokedStopTimeout)
 					exec.StopAll(stopCtx)
 					stopCancel()
+					// Best-effort final full snapshot (all agents stopped) before
+					// the socket closes; the Hub also stops them on revoke.
+					_ = writeSnapshotFrame(ctx, exec, writer)
 				}
 				shutdown(false)
 				return err
@@ -254,11 +257,15 @@ func (c *Client) readLoop(ctx context.Context, conn *websocket.Conn, exec *Execu
 	}
 }
 
-// pumpEvents forwards runtime manager events as node.agent.event frames on the
-// current connection. On a write failure it closes the socket so RunWS notices
-// the dead connection instead of silently dropping events.
+// pumpEvents forwards runtime events (node.agent.event) and coalesced full
+// agent snapshots (node.agent.snapshot) on the current connection. Snapshots
+// are connection-scoped: a signal left pending while disconnected is answered
+// after reconnect with the latest full view (hello already carries one). On a
+// write failure it closes the socket so RunWS notices the dead connection
+// instead of silently dropping events.
 func pumpEvents(ctx context.Context, exec *Executor, writer *wsWriter) {
 	events := exec.Events()
+	snapSignal := exec.SnapshotSignal()
 	for {
 		if ctx.Err() != nil {
 			return
@@ -278,8 +285,27 @@ func pumpEvents(ctx context.Context, exec *Executor, writer *wsWriter) {
 				_ = writer.conn.CloseNow()
 				return
 			}
+		case <-snapSignal:
+			if err := writeSnapshotFrame(ctx, exec, writer); err != nil {
+				_ = writer.conn.CloseNow()
+				return
+			}
 		}
 	}
+}
+
+// writeSnapshotFrame sends one node.agent.snapshot frame carrying the current
+// full agent view (replace-all semantics).
+func writeSnapshotFrame(ctx context.Context, exec *Executor, writer *wsWriter) error {
+	snapshot := nodewire.Snapshot{Agents: exec.Snapshot()}
+	if snapshot.Agents == nil {
+		snapshot.Agents = []nodewire.AgentSnapshot{}
+	}
+	payload, err := json.Marshal(snapshot)
+	if err != nil {
+		return err
+	}
+	return writer.write(ctx, nodewire.Frame{Type: nodewire.TypeNodeSnapshot, Payload: payload})
 }
 
 func readFrameWithin(ctx context.Context, conn *websocket.Conn, timeout time.Duration) (nodewire.Frame, error) {

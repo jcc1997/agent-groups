@@ -89,6 +89,13 @@ func (s *Server) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	_ = conn.Send(writeCtx, nodewire.Frame{Type: nodewire.TypeNodeWelcome, Payload: welcome})
 	wcancel()
 
+	// M6.4 + M6.5: the handshake hello carries the node's full replace-all agent
+	// snapshot (processState/sessionId/lastAppliedSeq). Apply it + schedule the
+	// asynchronous replay only AFTER the welcome frame was written (the node
+	// reads welcome before its command read loop); heartbeat frames below only
+	// refresh liveness/capabilities and never replay the stale handshake hello.
+	s.app.HandleNodeHello(node.ID, hello)
+
 	for {
 		typ, data, err := c.Read(r.Context())
 		if err != nil {
@@ -108,12 +115,15 @@ func (s *Server) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		case nodewire.TypeNodeHeartbeat:
 			var hb nodewire.Heartbeat
 			_ = json.Unmarshal(frame.Payload, &hb)
+			// Liveness/capability refresh only — NodeConnected does not touch the
+			// M6.4 snapshot projection (the handshake hello is stale by now).
 			if _, err := s.app.NodeConnected(r.Context(), node.ID, hello); err != nil {
 				s.log.Warn("node heartbeat over ws failed", "nodeId", node.ID, "error", err)
 			}
-		case nodewire.TypeNodeAck, nodewire.TypeNodeEvent:
-			// Acks wake the broker's pending command and agent events feed the
-			// existing runtime-event consumer (M6.3). Routing is non-blocking.
+		case nodewire.TypeNodeAck, nodewire.TypeNodeEvent, nodewire.TypeNodeSnapshot:
+			// Acks wake the broker's pending command, agent events feed the
+			// existing runtime-event consumer, and node.agent.snapshot replaces
+			// the node's full agent projection (M6.4). Routing is non-blocking.
 			s.app.HandleNodeFrame(node.ID, frame)
 		}
 	}

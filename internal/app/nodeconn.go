@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"agent-groups/internal/domain/shared"
@@ -89,6 +90,129 @@ func (a *App) NodeConnected(ctx context.Context, nodeID string, hello nodewire.H
 		return shared.Node{}, internal(err)
 	}
 	return a.GetNode(ctx, nodeID)
+}
+
+// HandleNodeHello applies the full replace-all agent snapshot carried by a
+// node's first-connection node.hello (M6.4), reconciles DB agent statuses
+// against it (M6.6), and schedules asynchronous delivery replay (M6.5).
+// Heartbeats deliberately do NOT go through this: they only refresh
+// liveness/capabilities via NodeConnected and must not replay the handshake
+// hello over a newer node.agent.snapshot.
+func (a *App) HandleNodeHello(nodeID string, hello nodewire.Hello) {
+	if a.broker == nil {
+		return
+	}
+	if !a.broker.nodeFrameAllowed(nodeID) {
+		a.log.Warn("node hello ignored: node unknown or revoked", "nodeId", nodeID)
+		return
+	}
+	// M6.4 + M6.6 ownership: a hello may only describe existing, non-archived
+	// agents actually placed on this node. Unknown / foreign / archived entries
+	// are dropped with a warning before they can enter the projection or drive
+	// reconcile/replay.
+	agents := a.broker.filterSnapshotAgents(nodeID, hello.Agents)
+	// M6.4: the handshake hello is a full replace-all snapshot projection.
+	a.broker.applySnapshot(nodeID, agents)
+	// M6.6: reconcile DB statuses (starting/running without an active process →
+	// stalled, etc.) BEFORE replay starts so replay sees converged statuses.
+	ctx, cancel := context.WithTimeout(a.appContext(), 10*time.Second)
+	a.reconcileHelloAgents(ctx, nodeID, agents)
+	cancel()
+	// M6.5: hello.Agents[].lastAppliedSeq drives asynchronous delivery replay
+	// (ack-loss settlement + re-send of seq > lastAppliedSeq). It runs in its own
+	// goroutine so the node WebSocket read loop is never blocked.
+	a.startReplayForNode(nodeID, agents)
+}
+
+// reconcileHelloStatus is the M6.6 hello reconcile transition table for one DB
+// agent of the node (from = current DB status, processState/inSnapshot = hello
+// view). Empty result means "leave unchanged".
+//
+//	starting  + active              → idle    (spawn finished, start ack/DB write was lost)
+//	starting  + non-active / absent → stalled
+//	running   + active              → running (unchanged)
+//	running   + non-active / absent → stalled
+//	stalled   + active              → idle    (process came back)
+//	stalled   + non-active / absent → stalled (unchanged)
+//	idle / created                  → unchanged (idle is never auto-started; delivery auto-wake handles it)
+//	stopped / error / archived      → unchanged (explicit user/terminal states are never revived)
+func reconcileHelloStatus(from, processState string, inSnapshot bool) string {
+	active := inSnapshot && strings.TrimSpace(processState) == nodewire.ProcessStateActive
+	switch from {
+	case shared.AgentStarting:
+		if active {
+			return shared.AgentIdle
+		}
+		return shared.AgentStalled
+	case shared.AgentRunning:
+		if active {
+			return ""
+		}
+		return shared.AgentStalled
+	case shared.AgentStalled:
+		if active {
+			return shared.AgentIdle
+		}
+		return ""
+	default:
+		return ""
+	}
+}
+
+// reconcileHelloAgents converges the DB statuses of nodeID's agents against the
+// authoritative hello snapshot (already ownership-filtered). Agents missing
+// from the snapshot are treated as "no active process" (non-active) for
+// starting/running → stalled; idle remains idle so delivery auto-wake still
+// works (F8). Explicit stopped/error/archived are never changed. Sessions are
+// not rewritten here: the broker projection carries the hello session, DB
+// session ids are persisted from runtime events (M6.4/M6.5 contract).
+func (a *App) reconcileHelloAgents(ctx context.Context, nodeID string, snapshot []nodewire.AgentSnapshot) {
+	if nodeID == "" {
+		return
+	}
+	all, err := a.store.ListAgents(ctx)
+	if err != nil {
+		a.log.Warn("hello reconcile: list agents failed", "nodeId", nodeID, "error", err)
+		return
+	}
+	present := make(map[string]nodewire.AgentSnapshot, len(snapshot))
+	for _, snap := range snapshot {
+		present[snap.AgentID] = snap
+	}
+	now := nowString()
+	for _, ag := range all {
+		if ag.NodeID != nodeID {
+			continue
+		}
+		snap, inSnapshot := present[ag.ID]
+		to := reconcileHelloStatus(ag.Status, snap.ProcessState, inSnapshot)
+		if to == "" || to == ag.Status {
+			continue
+		}
+		// Compare-and-set on the status we read so a concurrent stop/archive
+		// (or a live transition) is never overwritten by reconcile.
+		updated, uerr := a.store.UpdateAgentStatusFrom(ctx, ag.ID, to, "", now, []string{ag.Status})
+		if uerr != nil {
+			a.log.Warn("hello reconcile: update failed", "nodeId", nodeID, "agentId", ag.ID, "from", ag.Status, "to", to, "error", uerr)
+			continue
+		}
+		if !updated {
+			continue
+		}
+		a.log.Info("hello reconcile: agent status converged", "nodeId", nodeID, "agentId", ag.ID,
+			"from", ag.Status, "to", to, "processState", snap.ProcessState, "inSnapshot", inSnapshot)
+		a.publishAgentStatus(ctx, ag.ID, "reconcile")
+	}
+}
+
+// HandleNodeSnapshot applies one node.agent.snapshot frame payload (full
+// replace-all view). Hub WS ingress routes TypeNodeSnapshot through
+// HandleNodeFrame → nodeBroker.HandleFrame → here; exposed for tests/tools.
+func (a *App) HandleNodeSnapshot(nodeID string, snap nodewire.Snapshot) {
+	if a.broker == nil {
+		return
+	}
+	a.broker.HandleSnapshot(nodeID, snap)
 }
 
 // NodeConnectionCount is used by tests/diagnostics.

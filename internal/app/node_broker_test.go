@@ -276,8 +276,8 @@ func TestNodeBrokerStartDeliverStopAndEvents(t *testing.T) {
 	if deliver.CommandID != deliver.DeliveryID || deliverFrame.ID != deliver.DeliveryID {
 		t.Fatalf("deliver ids not aligned: frame=%s command=%s delivery=%s", deliverFrame.ID, deliver.CommandID, deliver.DeliveryID)
 	}
-	if deliver.Seq != 0 {
-		t.Fatalf("M6.3 deliver seq must be 0, got %d", deliver.Seq)
+	if deliver.Seq <= 0 {
+		t.Fatalf("M6.5 deliver seq must be the persisted per-agent seq (> 0), got %d", deliver.Seq)
 	}
 	if !strings.Contains(deliver.Text, "你好，报个到") {
 		t.Fatalf("deliver text = %q", deliver.Text)
@@ -291,8 +291,8 @@ func TestNodeBrokerStartDeliverStopAndEvents(t *testing.T) {
 		applied = rows
 		return len(rows) > 0
 	})
-	if applied[0].ID != deliver.DeliveryID || applied[0].AppliedMode != string(runtime.ModeFollowup) {
-		t.Fatalf("applied delivery = %+v", applied[0])
+	if applied[0].ID != deliver.DeliveryID || applied[0].AppliedMode != string(runtime.ModeFollowup) || applied[0].Seq != deliver.Seq {
+		t.Fatalf("applied delivery = %+v (wire seq=%d)", applied[0], deliver.Seq)
 	}
 
 	// Node runtime event -> broker events chan -> consumeRuntimeEvents ->
@@ -322,7 +322,7 @@ func TestNodeBrokerStartDeliverStopAndEvents(t *testing.T) {
 	}
 }
 
-func TestNodeBrokerDeliverAckErrorFailsDelivery(t *testing.T) {
+func TestNodeBrokerDeliverAckErrorKeepsPending(t *testing.T) {
 	env := newNodeModeEnv(t)
 	ctx := context.Background()
 	conn := &fakeNodeConn{}
@@ -351,16 +351,29 @@ func TestNodeBrokerDeliverAckErrorFailsDelivery(t *testing.T) {
 		t.Fatalf("boss text: %v", err)
 	}
 	conn.waitFor(t, nodewire.TypeAgentDeliver, 1)
-	var failed []shared.Delivery
-	waitUntil(t, "delivery failed after ack error", func() bool {
-		rows, lerr := env.store.ListDeliveriesByStatus(ctx, "failed", 10)
+	// M6.5: AGENT_NOT_RUNNING is a transport-class error while the DB status is
+	// still idle/running → the row stays pending (never failed, no cursor
+	// advance, no delivery.failed event) and is left for hello replay.
+	var pending []shared.Delivery
+	waitUntil(t, "delivery pending after retryable AGENT_NOT_RUNNING ack", func() bool {
+		rows, lerr := env.store.ListDeliveriesByStatus(ctx, "pending", 10)
 		if lerr == nil {
-			failed = rows
+			pending = rows
 		}
-		return len(rows) > 0
+		return len(rows) > 0 && rows[0].LastError != ""
 	})
-	if !strings.Contains(failed[0].LastError, shared.CodeAgentNotRunning) {
-		t.Fatalf("delivery last error = %q, want AGENT_NOT_RUNNING", failed[0].LastError)
+	if !strings.Contains(pending[0].LastError, shared.CodeAgentNotRunning) {
+		t.Fatalf("pending delivery last error = %q, want AGENT_NOT_RUNNING", pending[0].LastError)
+	}
+	if pending[0].Attempts < 1 {
+		t.Fatalf("pending delivery attempts = %d, want >= 1", pending[0].Attempts)
+	}
+	if failed, _ := env.store.ListDeliveriesByStatus(ctx, "failed", 10); len(failed) != 0 {
+		t.Fatalf("transport-class AGENT_NOT_RUNNING must not fail the delivery: %+v", failed)
+	}
+	// The agent cursor in the room must not advance on a pending delivery.
+	if cursor, _ := env.store.CursorGet(ctx, created.Agent.ID, "room:"+created.RoomID); cursor != 0 {
+		t.Fatalf("cursor advanced to %d for a pending delivery", cursor)
 	}
 }
 

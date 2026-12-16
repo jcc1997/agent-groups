@@ -59,20 +59,19 @@ type Permissions struct {
 // Config is the stored per-agent config JSON (agent_configs.config), the single
 // config source for leaders and niuma (lead ruling Q9; agent.json keeps token only).
 type Config struct {
-	Role                string                   `json:"role,omitempty"`
-	Runtime             string                   `json:"runtime,omitempty"`
-	Model               string                   `json:"model,omitempty"`
-	Provider            string                   `json:"provider,omitempty"`
-	RoleTemplate        string                   `json:"roleTemplate,omitempty"`
-	Prompt              string                   `json:"prompt,omitempty"`
-	Skills              []string                 `json:"skills,omitempty"`
-	CustomSkills        []CustomSkill            `json:"customSkills,omitempty"`
-	Permissions         Permissions              `json:"permissions,omitempty"`
-	DefaultProjectID    string                   `json:"defaultProjectId,omitempty"`
-	Language            string                   `json:"language,omitempty"`
-	InheritLeaderConfig *bool                    `json:"inheritLeaderConfig,omitempty"`
-	LeaderID            string                   `json:"leaderId,omitempty"`
-	Workspace           *shared.WorkspaceBinding `json:"workspace,omitempty"`
+	Role                string        `json:"role,omitempty"`
+	Runtime             string        `json:"runtime,omitempty"`
+	Model               string        `json:"model,omitempty"`
+	Provider            string        `json:"provider,omitempty"`
+	RoleTemplate        string        `json:"roleTemplate,omitempty"`
+	Prompt              string        `json:"prompt,omitempty"`
+	Skills              []string      `json:"skills,omitempty"`
+	CustomSkills        []CustomSkill `json:"customSkills,omitempty"`
+	Permissions         Permissions   `json:"permissions,omitempty"`
+	DefaultProjectID    string        `json:"defaultProjectId,omitempty"`
+	Language            string        `json:"language,omitempty"`
+	InheritLeaderConfig *bool         `json:"inheritLeaderConfig,omitempty"`
+	LeaderID            string        `json:"leaderId,omitempty"`
 }
 
 // Effective is the resolved config after inheritance
@@ -93,7 +92,6 @@ type Effective struct {
 	RequireApproval  bool
 	WorkspaceAccess  bool
 	NetworkAccess    bool
-	Workspace        *shared.WorkspaceBinding
 }
 
 // Decode parses raw config JSON (nil/empty → zero Config).
@@ -328,9 +326,6 @@ func applyConfig(eff *Effective, cfg Config, withSkills bool) {
 	}
 	if cfg.Language != "" {
 		eff.Language = cfg.Language
-	}
-	if cfg.Workspace != nil {
-		eff.Workspace = cfg.Workspace
 	}
 	if withSkills {
 		eff.Skills = unionSkills(eff.Skills, resolveSkills(cfg.Skills))

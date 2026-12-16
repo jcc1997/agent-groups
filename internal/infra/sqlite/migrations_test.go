@@ -22,8 +22,8 @@ func TestOpenMigratesToLatest(t *testing.T) {
 	if got != LatestVersion {
 		t.Fatalf("user_version = %d, want %d", got, LatestVersion)
 	}
-	if LatestVersion != 7 {
-		t.Fatalf("LatestVersion = %d, want 7", LatestVersion)
+	if LatestVersion != 8 {
+		t.Fatalf("LatestVersion = %d, want 8", LatestVersion)
 	}
 
 	// 26 regular tables + kb_fts (virtual); exclude FTS shadow tables.
@@ -105,8 +105,13 @@ func TestV7SchemaColumnsAndIndexes(t *testing.T) {
 			t.Fatalf("audit_log missing column %q", c)
 		}
 	}
+	// M6.5 / schema v8: deliveries.seq.
+	deliveries := columns("deliveries")
+	if !deliveries["seq"] {
+		t.Fatalf("deliveries missing column %q", "seq")
+	}
 
-	for _, idx := range []string{"idx_agent_sites_room", "idx_rooms_boss_singleton", "idx_agents_singleton_secretary", "idx_meetings_status", "idx_messages_decision_ref"} {
+	for _, idx := range []string{"idx_agent_sites_room", "idx_rooms_boss_singleton", "idx_agents_singleton_secretary", "idx_meetings_status", "idx_messages_decision_ref", "idx_deliveries_agent_seq"} {
 		var name string
 		if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?`, idx).Scan(&name); err != nil {
 			t.Fatalf("index %q missing: %v", idx, err)
@@ -154,6 +159,19 @@ func TestSplitStatementsDropsCommentOnlyChunks(t *testing.T) {
 	stmts := splitStatements("-- header\n\nCREATE TABLE a (id TEXT);\n-- trailer\n")
 	if len(stmts) != 1 {
 		t.Fatalf("statements = %d, want 1 (%v)", len(stmts), stmts)
+	}
+}
+
+// splitStatements splits on ';' before dropping comment lines, so a ';' inside
+// a "--" comment would smuggle the comment tail into SQL as a statement.
+func TestMigrationCommentsHaveNoSemicolons(t *testing.T) {
+	for _, m := range migrations {
+		for i, line := range strings.Split(m.sql, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "--") && strings.Contains(trimmed, ";") {
+				t.Fatalf("migration v%d line %d: ';' inside SQL comment breaks splitStatements: %q", m.version, i+1, trimmed)
+			}
+		}
 	}
 }
 
@@ -304,20 +322,22 @@ func seedV6Fixture(t *testing.T, path string) {
 	}
 }
 
-func TestMigrateV6ToV7Mechanical(t *testing.T) {
+// TestMigrateV6ToV8Mechanical covers the v7 migration path (kind remap, site
+// backfill, drop tables, kept rows) followed by the v8 delivery-seq migration.
+func TestMigrateV6ToV8Mechanical(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "hub.db")
 	seedV6Fixture(t, path)
 
 	db, err := Open(path)
 	if err != nil {
-		t.Fatalf("upgrade v6->v7: %v", err)
+		t.Fatalf("upgrade v6->v8: %v", err)
 	}
 	defer func() { _ = db.Close() }()
 
 	v, _ := db.SchemaVersion()
-	if v != 7 {
-		t.Fatalf("user_version = %d, want 7", v)
+	if v != LatestVersion {
+		t.Fatalf("user_version = %d, want %d", v, LatestVersion)
 	}
 	if _, err := os.Stat(path + ".bak"); err != nil {
 		t.Fatalf(".bak snapshot missing: %v", err)
@@ -403,7 +423,7 @@ func TestMigrateV6ToV7Mechanical(t *testing.T) {
 	}
 }
 
-func TestMigrateV1ToV7(t *testing.T) {
+func TestMigrateV1ToV8(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hub.db")
 	old, err := openWithMigrations(path, migrations[:1])
 	if err != nil {
@@ -412,19 +432,193 @@ func TestMigrateV1ToV7(t *testing.T) {
 	if _, err := old.Exec(`INSERT INTO projects (id, name, status, created_at, updated_at) VALUES ('p1', 'Legacy', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`); err != nil {
 		t.Fatalf("seed v1: %v", err)
 	}
+	if _, err := old.Exec(`INSERT INTO deliveries (id, agent_id, room_id, message_ids, requested_mode, status, created_at) VALUES ('dlv_v1', 'agent-v1', 'room-v1', '["m1"]', 'followup', 'queued', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatalf("seed v1 delivery: %v", err)
+	}
 	_ = old.Close()
 
 	db, err := Open(path)
 	if err != nil {
-		t.Fatalf("open v1->v7: %v", err)
+		t.Fatalf("open v1->v8: %v", err)
 	}
 	defer func() { _ = db.Close() }()
-	if v, _ := db.SchemaVersion(); v != 7 {
-		t.Fatalf("user_version = %d, want 7", v)
+	if v, _ := db.SchemaVersion(); v != LatestVersion {
+		t.Fatalf("user_version = %d, want %d", v, LatestVersion)
 	}
 	var name string
 	if err := db.QueryRow(`SELECT name FROM projects WHERE id = 'p1'`).Scan(&name); err != nil || name != "Legacy" {
 		t.Fatalf("v1 project not preserved: %q err=%v", name, err)
+	}
+	var seq int64
+	var status string
+	if err := db.QueryRow(`SELECT seq, status FROM deliveries WHERE id = 'dlv_v1'`).Scan(&seq, &status); err != nil {
+		t.Fatalf("v1 delivery lost: %v", err)
+	}
+	if seq != 1 || status != "pending" {
+		t.Fatalf("v1 delivery after v8 = seq:%d status:%q, want seq:1 status:pending", seq, status)
+	}
+}
+
+// TestMigrateV7ToV8BackfillAndUnique seeds a v7 DB with legacy delivery rows
+// (mixed queued/sent/applied/failed, out-of-order and tied created_at) and
+// verifies schema v8's per-agent seq backfill, status normalization, preserved
+// columns and the (agent_id, seq) unique index.
+func TestMigrateV7ToV8BackfillAndUnique(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.db")
+	v7, err := openWithMigrations(path, migrations[:7])
+	if err != nil {
+		t.Fatalf("open v7 fixture: %v", err)
+	}
+	if v, _ := v7.SchemaVersion(); v != 7 {
+		t.Fatalf("fixture version = %d, want 7", v)
+	}
+	seed := []string{
+		// agent-a: a-d1 (created 00:02) inserted before a-d2 (00:01); a-d3 ties a-d1.
+		`INSERT INTO deliveries (id, agent_id, room_id, message_ids, requested_mode, applied_mode, degraded, status, attempts, last_error, created_at) VALUES ('a-d1', 'agent-a', 'room-1', '["m1"]', 'followup', NULL, 0, 'queued', 0, NULL, '2026-01-01T00:00:02Z')`,
+		`INSERT INTO deliveries (id, agent_id, room_id, message_ids, requested_mode, applied_mode, degraded, status, attempts, last_error, created_at) VALUES ('a-d2', 'agent-a', 'room-1', '["m2"]', 'followup', NULL, 0, 'sent', 1, 'retry', '2026-01-01T00:00:01Z')`,
+		`INSERT INTO deliveries (id, agent_id, room_id, message_ids, requested_mode, applied_mode, degraded, status, attempts, last_error, created_at) VALUES ('a-d3', 'agent-a', 'room-1', '["m3"]', 'followup', 'followup', 1, 'applied', 0, NULL, '2026-01-01T00:00:02Z')`,
+		`INSERT INTO deliveries (id, agent_id, room_id, message_ids, requested_mode, applied_mode, degraded, status, attempts, last_error, created_at) VALUES ('a-d4', 'agent-a', 'room-1', '["m4"]', 'followup', NULL, 0, 'failed', 2, 'boom', '2026-01-01T00:00:03Z')`,
+		// agent-b: tied created_at resolves by rowid (insertion order).
+		`INSERT INTO deliveries (id, agent_id, room_id, message_ids, requested_mode, applied_mode, degraded, status, attempts, last_error, created_at) VALUES ('b-d1', 'agent-b', 'room-2', '["m5"]', 'followup', NULL, 0, 'queued', 0, NULL, '2026-01-01T00:00:01Z')`,
+		`INSERT INTO deliveries (id, agent_id, room_id, message_ids, requested_mode, applied_mode, degraded, status, attempts, last_error, created_at) VALUES ('b-d2', 'agent-b', 'room-2', '["m6"]', 'followup', NULL, 0, 'sent', 0, NULL, '2026-01-01T00:00:01Z')`,
+	}
+	for _, stmt := range seed {
+		if _, err := v7.Exec(stmt); err != nil {
+			t.Fatalf("seed v7 delivery: %v", err)
+		}
+	}
+	_ = v7.Close()
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("upgrade v7->v8: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	if v, _ := db.SchemaVersion(); v != 8 {
+		t.Fatalf("user_version = %d, want 8", v)
+	}
+	if _, err := os.Stat(path + ".bak"); err != nil {
+		t.Fatalf("pre-v8 migration .bak missing: %v", err)
+	}
+
+	want := map[string]struct {
+		seq    int64
+		status string
+	}{
+		"a-d1": {2, "pending"},
+		"a-d2": {1, "dispatched"},
+		"a-d3": {3, "applied"},
+		"a-d4": {4, "failed"},
+		"b-d1": {1, "pending"},
+		"b-d2": {2, "dispatched"},
+	}
+	for id, w := range want {
+		var seq int64
+		var status string
+		if err := db.QueryRow(`SELECT seq, status FROM deliveries WHERE id = ?`, id).Scan(&seq, &status); err != nil {
+			t.Fatalf("delivery %s: %v", id, err)
+		}
+		if seq != w.seq || status != w.status {
+			t.Fatalf("delivery %s after v8 = seq:%d status:%q, want seq:%d status:%q", id, seq, status, w.seq, w.status)
+		}
+	}
+
+	// Non-seq columns survive the backfill.
+	var applied sql.NullString
+	var degraded, attempts int
+	if err := db.QueryRow(`SELECT applied_mode, degraded, attempts FROM deliveries WHERE id = 'a-d3'`).Scan(&applied, &degraded, &attempts); err != nil {
+		t.Fatalf("read a-d3 columns: %v", err)
+	}
+	if applied.String != "followup" || degraded != 1 || attempts != 0 {
+		t.Fatalf("a-d3 columns = applied:%q degraded:%d attempts:%d", applied.String, degraded, attempts)
+	}
+	var lastErr sql.NullString
+	if err := db.QueryRow(`SELECT attempts, last_error FROM deliveries WHERE id = 'a-d4'`).Scan(&attempts, &lastErr); err != nil {
+		t.Fatalf("read a-d4 columns: %v", err)
+	}
+	if attempts != 2 || lastErr.String != "boom" {
+		t.Fatalf("a-d4 columns = attempts:%d lastError:%q", attempts, lastErr.String)
+	}
+
+	// (agent_id, seq) is unique.
+	if _, err := db.Exec(`INSERT INTO deliveries (id, agent_id, room_id, message_ids, requested_mode, status, created_at, seq) VALUES ('dup', 'agent-a', 'room-1', '[]', 'followup', 'pending', '2026-01-02T00:00:00Z', 2)`); err == nil || !IsUniqueViolation(err) {
+		t.Fatalf("duplicate (agent-a, seq=2) should violate unique index, err=%v", err)
+	}
+	// The seq default (0) is also covered once per agent.
+	if _, err := db.Exec(`INSERT INTO deliveries (id, agent_id, room_id, message_ids, requested_mode, status, created_at) VALUES ('c-d1', 'agent-c', 'room-3', '[]', 'followup', 'pending', '2026-01-02T00:00:00Z')`); err != nil {
+		t.Fatalf("insert agent-c seq=0: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO deliveries (id, agent_id, room_id, message_ids, requested_mode, status, created_at) VALUES ('c-d2', 'agent-c', 'room-3', '[]', 'followup', 'pending', '2026-01-02T00:00:00Z')`); err == nil || !IsUniqueViolation(err) {
+		t.Fatalf("second (agent-c, seq=0) should violate unique index, err=%v", err)
+	}
+
+	// v8 adds no tables and does not touch skills seeding.
+	var tables, skills, defaults int
+	_ = db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'kb_fts_%'`).Scan(&tables)
+	_ = db.QueryRow(`SELECT count(*) FROM skills WHERE created_by_kind = 'platform'`).Scan(&skills)
+	_ = db.QueryRow(`SELECT count(*) FROM skills WHERE default_selected = 1 AND enabled = 1`).Scan(&defaults)
+	if tables != 27 || skills != 9 || defaults != 5 {
+		t.Fatalf("after v8 tables=%d skills=%d defaults=%d, want 27/9/5", tables, skills, defaults)
+	}
+}
+
+// TestV8MigrationFailureRollsBack makes sure a failing v8 script leaves the DB
+// at v7 with no partial seq column/index and the legacy rows untouched.
+func TestV8MigrationFailureRollsBack(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.db")
+	v7, err := openWithMigrations(path, migrations[:7])
+	if err != nil {
+		t.Fatalf("open v7 fixture: %v", err)
+	}
+	if _, err := v7.Exec(`INSERT INTO deliveries (id, agent_id, room_id, message_ids, requested_mode, status, created_at) VALUES ('dlv_rollback', 'agent-a', 'room-1', '["m1"]', 'followup', 'queued', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatalf("seed v7 delivery: %v", err)
+	}
+	_ = v7.Close()
+
+	broken := append([]migration{}, migrations[:7]...)
+	broken = append(broken, migration{version: 8, name: "broken v8", sql: "ALTER TABLE deliveries ADD COLUMN seq INTEGER NOT NULL DEFAULT 0; CREATE INDEX idx_deliveries_agent_seq ON deliveries (no_such_column);"})
+	if _, err := openWithMigrations(path, broken); err == nil {
+		t.Fatalf("expected broken v8 migration to fail")
+	}
+	db, err := openWithMigrations(path, migrations[:7])
+	if err != nil {
+		t.Fatalf("reopen after failed v8: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	if v, _ := db.SchemaVersion(); v != 7 {
+		t.Fatalf("user_version after failed v8 = %d, want 7", v)
+	}
+	rows, err := db.Query(`SELECT name FROM pragma_table_info('deliveries')`)
+	if err != nil {
+		t.Fatalf("deliveries table_info: %v", err)
+	}
+	hasSeq := false
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatalf("scan column: %v", err)
+		}
+		if name == "seq" {
+			hasSeq = true
+		}
+	}
+	_ = rows.Close()
+	if hasSeq {
+		t.Fatalf("partial v8 DDL (deliveries.seq) was not rolled back")
+	}
+	var idx string
+	if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_deliveries_agent_seq'`).Scan(&idx); err == nil {
+		t.Fatalf("partial v8 index should not exist after rollback")
+	}
+	var status string
+	if err := db.QueryRow(`SELECT status FROM deliveries WHERE id = 'dlv_rollback'`).Scan(&status); err != nil {
+		t.Fatalf("legacy row lost after rollback: %v", err)
+	}
+	if status != "queued" {
+		t.Fatalf("legacy row status after rollback = %q, want queued (v8 normalization rolled back)", status)
+	}
+	if _, err := os.Stat(path + ".bak"); err != nil {
+		t.Fatalf("pre-v8 migration .bak missing: %v", err)
 	}
 }
 

@@ -342,11 +342,8 @@ func toolProjectUpdate(ctx context.Context, a *App, agentID string, raw json.Raw
 	if err := a.store.UpdateProject(ctx, p); err != nil {
 		return nil, internal(err)
 	}
-	if p.Status == shared.ProjectArchived && a.workspace != nil {
-		if err := a.workspace.RemoveProjectWorktrees(ctx, p.ID); err != nil {
-			a.log.Warn("remove project worktrees failed", "projectId", p.ID, "error", err)
-		}
-	}
+	// M6.3b F11: no worktrees are owned by the hub, so archiving a project is
+	// metadata-only (nothing to remove).
 	return p, nil
 }
 
@@ -725,7 +722,6 @@ func toolTaskAssign(ctx context.Context, a *App, agentID string, raw json.RawMes
 	if err := a.store.UpdateTask(ctx, task); err != nil {
 		return nil, internal(err)
 	}
-	a.ensureTaskOwnerWorkspace(ctx, owner, task.RequirementID)
 	a.audit(ctx, a.store, agentID, "task.assign", task.ID, map[string]any{"ownerAgentId": owner})
 	return task, nil
 }

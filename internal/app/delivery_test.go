@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/platform/events"
 )
 
 func TestDeliveryBatchLimitSplitsEnvelopes(t *testing.T) {
@@ -34,7 +35,17 @@ func TestDeliveryBatchLimitSplitsEnvelopes(t *testing.T) {
 	}
 }
 
-func TestDeliveryRetryFailsAfterAttempts(t *testing.T) {
+func deliveryEventTypes(app *App, after int64) map[string]int {
+	out := map[string]int{}
+	replay, _, cancel := app.bus.Subscribe(after, 256)
+	cancel()
+	for _, ev := range replay {
+		out[ev.Type]++
+	}
+	return out
+}
+
+func TestDeliveryRetryKeepsPendingAfterAttempts(t *testing.T) {
 	env := newAppEnvOpts(t, func(d *Deps) {
 		d.DeliveryWindow = 20 * time.Millisecond
 		d.DeliveryRetryMax = 2
@@ -42,6 +53,7 @@ func TestDeliveryRetryFailsAfterAttempts(t *testing.T) {
 	})
 	agentID, _, roomID := env.createLeader("周")
 	env.rt.setSendErr(errors.New("runtime send boom"))
+	before := env.app.bus.LastID()
 	if _, err := env.bossText(roomID, "retry me", ""); err != nil {
 		t.Fatalf("boss text: %v", err)
 	}
@@ -56,49 +68,70 @@ func TestDeliveryRetryFailsAfterAttempts(t *testing.T) {
 	if got := env.rt.attemptsFor(agentID); got != 2 {
 		t.Fatalf("send attempts = %d, want retry_max(2)", got)
 	}
-	rows, err := env.store.ListDeliveriesByStatus(context.Background(), "failed", 10)
-	if err != nil || len(rows) != 1 {
-		t.Fatalf("failed deliveries = %+v err=%v", rows, err)
+	// M6.5: in-process/transport-class errors keep the row pending (never
+	// failed, no delivery.failed event, cursor untouched) for a later replay.
+	pending, err := env.store.ListDeliveriesByStatus(context.Background(), "pending", 10)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("pending deliveries = %+v err=%v", pending, err)
 	}
-	if !strings.Contains(rows[0].LastError, "boom") || rows[0].Attempts < 2 {
-		t.Fatalf("failed delivery = %+v", rows[0])
+	row := pending[0]
+	if !strings.Contains(row.LastError, "boom") || row.Attempts < 2 || row.Seq <= 0 {
+		t.Fatalf("pending delivery = %+v", row)
+	}
+	if failed, _ := env.store.ListDeliveriesByStatus(context.Background(), "failed", 10); len(failed) != 0 {
+		t.Fatalf("transport-class failure must not finalise failed: %+v", failed)
 	}
 	if sends := env.rt.sendsFor(agentID); len(sends) != 0 {
 		t.Fatalf("no successful send expected, got %+v", sends)
 	}
+	if evs := deliveryEventTypes(env.app, before); evs["delivery.failed"] != 0 {
+		t.Fatalf("transport-class failure must not publish delivery.failed: %v", evs)
+	}
+	if cursor, _ := env.store.CursorGet(context.Background(), agentID, "room:"+roomID); cursor != 0 {
+		t.Fatalf("cursor advanced to %d for a pending delivery", cursor)
+	}
 }
 
-func TestDeliveryRecoveredAfterRestart(t *testing.T) {
+func TestDeliveryRecoveredAfterRestartKeepsPending(t *testing.T) {
 	env := newAppEnv(t)
 	agentID, _, roomID := env.createLeader("周")
 	ctx := context.Background()
-	if _, err := env.bossText(roomID, "queued before crash", ""); err != nil {
-		t.Fatalf("boss text: %v", err)
-	}
-	page, err := env.app.ListMessagesPage(ctx, roomID, "", 0, 10)
-	if err != nil || len(page.Messages) != 1 {
-		t.Fatalf("messages = %+v err=%v", page.Messages, err)
-	}
-	// Simulate a crash right after the delivery row was written but before send.
+	// Simulate a hub crash that left one pending and one dispatched row behind
+	// (legacy queued/sent spellings are normalized by the v8 store).
 	if err := env.store.InsertDelivery(ctx, shared.Delivery{
-		ID: "dlv_crash", AgentID: agentID, RoomID: roomID, MessageIDs: `["` + page.Messages[0].ID + `"]`,
+		ID: "dlv_crash", AgentID: agentID, RoomID: roomID, MessageIDs: `[]`,
 		RequestedMode: "followup", Status: "queued", CreatedAt: nowString(),
 	}); err != nil {
 		t.Fatalf("insert queued delivery: %v", err)
 	}
+	if err := env.store.InsertDelivery(ctx, shared.Delivery{
+		ID: "dlv_dispatched", AgentID: agentID, RoomID: roomID, MessageIDs: `[]`,
+		RequestedMode: "followup", Status: "sent", CreatedAt: nowString(),
+	}); err != nil {
+		t.Fatalf("insert sent delivery: %v", err)
+	}
+	// M6.5 startup hook: pending/dispatched rows are preserved for node.hello
+	// replay — never failed/requeued (the old recovery path marked them failed).
 	env.app.recoverQueuedDeliveries(ctx)
-	sends := env.waitSends(agentID, 1)
-	if len(sends) == 0 || !strings.Contains(sends[0].text, "queued before crash") {
-		t.Fatalf("recovered delivery = %+v", sends)
+	pending, _ := env.store.ListDeliveriesByStatus(ctx, "pending", 10)
+	dispatched, _ := env.store.ListDeliveriesByStatus(ctx, "dispatched", 10)
+	if len(pending) != 1 || pending[0].ID != "dlv_crash" || pending[0].Seq <= 0 {
+		t.Fatalf("pending rows after recoverQueuedDeliveries = %+v", pending)
 	}
-	rows, _ := env.store.ListDeliveriesByStatus(ctx, "failed", 10)
-	found := false
-	for _, row := range rows {
-		if row.ID == "dlv_crash" && strings.Contains(row.LastError, "requeued") {
-			found = true
-		}
+	if len(dispatched) != 1 || dispatched[0].ID != "dlv_dispatched" {
+		t.Fatalf("dispatched rows after recoverQueuedDeliveries = %+v", dispatched)
 	}
-	if !found {
-		t.Fatalf("recovered row not marked: %+v", rows)
+	if failed, _ := env.store.ListDeliveriesByStatus(ctx, "failed", 10); len(failed) != 0 {
+		t.Fatalf("hub startup recovery must not fail pending rows: %+v", failed)
+	}
+	if sends := env.rt.sendsFor(agentID); len(sends) != 0 {
+		t.Fatalf("startup recovery must wait for node.hello, got sends %+v", sends)
+	}
+	// Both rows are replay candidates in seq order.
+	replay, err := env.store.ListDeliveriesForReplay(ctx, agentID, nil)
+	if err != nil || len(replay) != 2 || replay[0].Seq >= replay[1].Seq {
+		t.Fatalf("replay candidates = %+v err=%v", replay, err)
 	}
 }
+
+var _ = events.Event{}

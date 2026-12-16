@@ -10,7 +10,6 @@ import (
 	"agent-groups/internal/domain/agents"
 	"agent-groups/internal/domain/rooms"
 	"agent-groups/internal/domain/shared"
-	"agent-groups/internal/platform/dshconfig"
 	"agent-groups/internal/platform/id"
 	"agent-groups/internal/platform/token"
 	"agent-groups/internal/runtime"
@@ -185,9 +184,6 @@ func effectiveConfigJSON(role string, eff agents.Effective) json.RawMessage {
 		"defaultProjectId": eff.DefaultProjectID,
 		"language":         eff.Language,
 	}
-	if eff.Workspace != nil {
-		payload["workspace"] = eff.Workspace
-	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return json.RawMessage("{}")
@@ -272,6 +268,8 @@ func messageSummary(msg shared.Message) string {
 }
 
 func (a *App) decorateAgent(ctx context.Context, agent shared.Agent) shared.Agent {
+	// M6.4 runtime projections: processState/sessionState + nodeStatus/nodeName.
+	a.decorateRuntimeProjection(ctx, &agent)
 	// Site projection (M7): currentRoomId / currentRoom replace activeRoomId.
 	if site, err := a.CurrentSite(ctx, agent.ID); err == nil {
 		agent.CurrentRoomID = site.CurrentRoomID
@@ -311,17 +309,15 @@ func (a *App) decorateAgent(ctx context.Context, agent shared.Agent) shared.Agen
 	if lt := a.lastTurn(agent.ID); lt != nil {
 		agent.LastTurn = lt
 	}
-	if eff.Workspace != nil {
-		agent.Workspace = eff.Workspace
-	}
 	return agent
 }
 
 // buildAgentSpec maps the agent's DB config to a runtime.AgentSpec including the
 // composed FinalInstructions prompt, skills and team identity (A+B contract).
-// dshDefaults fills a missing DSH model/provider from the local DSH CLI config.
-// The agent keeps its isolated per-agent DSH_HOME; only the safe defaults are
-// inherited (credentials are copied separately by the runtime prepare step).
+// M6.3b F11: the hub does not resolve execution defaults from its local DSH
+// CLI config and does not pass any workspace/worktree path or branch. Missing
+// DSH model/provider and the agent's working directory are node-local concerns
+// (the node's executor resolves dshconfig.Read() and owns <workspaceRoot>/<id>).
 // promptOverrides reads instance-wide platform/role prompt edits from config.toml.
 func (a *App) promptOverrides() agents.PromptOverrides {
 	cfg, err := a.Settings()
@@ -333,20 +329,6 @@ func (a *App) promptOverrides() agents.PromptOverrides {
 		RoleNiuma:     cfg.Prompts.RoleNiuma,
 		RoleSecretary: cfg.Prompts.RoleSecretary,
 	}
-}
-
-func dshDefaults(runtimeName, model, provider string) (string, string) {
-	if runtimeName != shared.RuntimeDSH {
-		return model, provider
-	}
-	defaults := dshconfig.Read()
-	if model == "" {
-		model = defaults.Model
-	}
-	if provider == "" {
-		provider = defaults.Provider
-	}
-	return model, provider
 }
 
 func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.AgentSpec, error) {
@@ -377,12 +359,7 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 	effectiveRuntime := firstNonEmpty(eff.Runtime, agent.Runtime)
 	effectiveModel := firstNonEmpty(eff.Model, agent.Model)
 	effectiveProvider := firstNonEmpty(eff.Provider, provider)
-	effectiveModel, effectiveProvider = dshDefaults(effectiveRuntime, effectiveModel, effectiveProvider)
 
-	worktreePath, branch := "", ""
-	if eff.Workspace != nil {
-		worktreePath, branch = eff.Workspace.Path, eff.Workspace.Branch
-	}
 	skillIDs := eff.SkillIDs()
 	skillsJSON, _ := json.Marshal(skillIDs)
 	skillMode := agents.SkillModePrompt
@@ -401,12 +378,6 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 		"AG_AGENT_GUIDANCE":      agents.RoleCommon(agent.Role),
 		"AG_AGENT_SKILLS":        string(skillsJSON),
 		"AG_AGENT_LANGUAGE":      eff.Language,
-	}
-	if worktreePath != "" {
-		env["AG_AGENT_WORKTREE"] = worktreePath
-	}
-	if branch != "" {
-		env["AG_AGENT_BRANCH"] = branch
 	}
 	if agent.Role == shared.RoleNiuma {
 		env["AG_AGENT_LEADER_ID"] = agent.LeaderID
@@ -429,8 +400,10 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 		MCPURL:         a.mcpURL,
 		TokenEnv:       "AG_AGENT_TOKEN",
 		Env:            env,
-		WorktreePath:   worktreePath,
-		Branch:         branch,
+		// M6.3b F11: no Hub workspace/worktree or branch reaches the runtime;
+		// the node's executor creates its own per-agent working directory.
+		WorktreePath: "",
+		Branch:       "",
 		// B1 identity/team + resolved prompt (runtime injects; A+B contract).
 		Role:         agent.Role,
 		LeaderID:     agent.LeaderID,
