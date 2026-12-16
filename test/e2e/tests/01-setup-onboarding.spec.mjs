@@ -99,7 +99,7 @@ test('E1 8-step onboarding creates Secretary, leader and project and lands on /s
       const res = await apiFetch(hub, '/api/v1/meta');
       return res.body?.data?.onboardingCompleted === true ? res.body.data : null;
     }, { timeout: 15_000, message: 'onboardingCompleted true' });
-    expect(meta.db_schema_version).toBe(7);
+    expect(meta.db_schema_version).toBe(8);
     expect(meta.needsSecretary).not.toBe(true);
     const projects = await apiFetch(hub, '/api/v1/projects');
     expect((projects.body.data.projects || []).some((p) => p.name === 'E2E 首个项目')).toBe(true);

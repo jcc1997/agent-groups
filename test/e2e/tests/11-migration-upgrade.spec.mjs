@@ -9,10 +9,10 @@ import { freePort, repoRoot, startIsolatedHub } from '../helpers.mjs';
 const sqlite = (dbPath, sql) => execFileSync('sqlite3', [dbPath, sql], { encoding: 'utf8' }).trim();
 
 // B8/T3 (Stage 4): an old v1 data dir fixture (schema_v1 + user_version=1,
-// only a boss token and one project) must be mechanically migrated to v7 by
-// the new binary: user_version=7, old tables gone, new tables present, seed
+// only a boss token and one project) must be mechanically migrated to v8 by
+// the new binary: user_version=8, old tables gone, new tables present, seed
 // skills installed, and the existing project still readable through the API.
-test('T3 v1 data dir fixture upgrades to schema v7 with old tables dropped and project readable', async () => {
+test('T3 v1 data dir fixture upgrades to schema v8 with old tables dropped and project readable', async () => {
   const schema = fs.readFileSync(path.join(repoRoot, 'internal/infra/sqlite/schema_v1.sql'), 'utf8');
   const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-e2e-v1-'));
   const dbPath = path.join(fixtureDir, 'hub.db');
@@ -44,7 +44,7 @@ INSERT INTO projects (id, name, description, status, created_at, updated_at)
     });
     expect(metaResp.status).toBe(200);
     const meta = await metaResp.json();
-    expect(meta.data.db_schema_version).toBe(7);
+    expect(meta.data.db_schema_version).toBe(8);
 
     // The migrated project is readable through the real API.
     const projectsResp = await fetch(`${hub.baseURL}/api/v1/projects`, {
@@ -56,7 +56,7 @@ INSERT INTO projects (id, name, description, status, created_at, updated_at)
     expect(names).toContain('旧版本项目');
 
     // File-level DB assertions after migration.
-    expect(sqlite(dbPath, 'PRAGMA user_version;')).toBe('7');
+    expect(sqlite(dbPath, 'PRAGMA user_version;')).toBe('8');
     const tables = sqlite(dbPath, "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;")
       .split('\n')
       .filter(Boolean);

@@ -23,9 +23,9 @@ import {
 // rest of the run (the node/executor is recreated), which is orthogonal to
 // this test and would make later specs order-dependent.
 //
-// Asserts: schema v7 after restart, onboarding/secretary/data intact, the
+// Asserts: schema v8 after restart, onboarding/secretary/data intact, the
 // auto-started local node reconnects, and all 4 nav routes still render.
-test('E9 hub restarts on the same data dir with schema v7, data intact and 4 nav routes working', async ({ page }) => {
+test('E9 hub restarts on the same data dir with schema v8, data intact and 4 nav routes working', async ({ page }) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-e2e-restart-'));
   const nodeDataDir = `${dataDir}-node`;
   const port = await freePort();
@@ -56,15 +56,15 @@ test('E9 hub restarts on the same data dir with schema v7, data intact and 4 nav
     iso = await startIsolatedHub({ dataDir, port, token });
     const hub = iso.hub;
 
-    // Schema v7 after restart; no downgrade/re-migration drift.
+    // Schema v8 after restart; no downgrade/re-migration drift.
     const meta = await apiFetch(hub, '/api/v1/meta');
     expect(meta.status).toBe(200);
-    expect(meta.body.data.db_schema_version).toBe(7);
+    expect(meta.body.data.db_schema_version).toBe(8);
     expect(meta.body.data.onboardingCompleted).toBe(true);
     const dbPath = path.join(dataDir, 'hub.db');
     if (fs.existsSync(dbPath)) {
       const userVersion = execFileSync('sqlite3', [dbPath, 'PRAGMA user_version;'], { encoding: 'utf8' }).trim();
-      expect(Number(userVersion)).toBe(7);
+      expect(Number(userVersion)).toBe(8);
     }
 
     // Data written before the restart is still there (secretary, leader, message).
