@@ -17,7 +17,7 @@
 | `docs/stage3/D1-architecture-overview.md` | 仓库布局、9 个领域 + 关系图、依赖规则、进程模型、数据流、**CR-003 角色/site/会议/知识** | 已确认；**CR-003 增量已通过验收（2026-12-16）** |
 | `docs/stage3/D2-runtime-adapters.md` | RuntimePort、adapter 契约、manager、DSH/Codex/Claude/Pi、**secretary 普通 agent** | 已确认；**CR-003 增量已通过验收（2026-12-16）** |
 | `docs/stage3/D3-tools-api-contracts.md` | 共享 MCP、工具面、消息卡、boss HTTP/SSE、错误码、配置、**§13 M7 契约（site/meeting/secretary/knowledge）** | 已通过（12-08）；**CR-003 增量已通过验收（2026-12-16）；M7 主体已实现（生产工具 65）** |
-| `docs/stage3/D4-storage-autogit.md` | 数据目录、SQLite、迁移、自动 git、config.toml、**§9 M7 schema** | 已通过（12-08）；**CR-003 增量已通过验收（2026-12-16）；schema v7 已实现（26 普通表 + kb_fts）** |
+| `docs/stage3/D4-storage-autogit.md` | 数据目录、SQLite、迁移、自动 git、config.toml、**§9 M7 schema** | 已通过（12-08）；**CR-003 增量已通过验收（2026-12-16）；schema v7 已实现（26 普通表 + kb_fts）；M6.5 起 schema v8（`LatestVersion=8`；+`deliveries.seq` / `UNIQUE(agent_id, seq)`）** |
 | `docs/stage3/D5-observability-security-packaging.md` | 排障优先的 trace/日志/turn 记录、安全必选项、打包升级、**§14 secretary 审计/安全** | 已通过（12-09）；**CR-003 增量已通过验收（2026-12-16）** |
 | `docs/stage3/D6-testing-ci-frontend.md` | 单元 + E2E、CI 两段门禁、前端工程与里程碑、**§15 M7 测试计划** | 已通过（12-09）；**CR-003 增量已通过验收（2026-12-16）；E2E 29/29 passed（23 spec / 29 tests，旧 21 条重写/扩展 + M7 用例）** |
 | `docs/stage3/D8-hub-node-execution.md` | Hub–Node 分布式执行（WSS/Broker/placement/sleep/replay/安全） | 设计完成并通过验收（2026-12-16；S4/S5 已通过）；**CR-003 高层 note** |
@@ -248,7 +248,7 @@ sequenceDiagram
 | 存储（ADR-0004/D4） | as-built：SQLite 27 张普通表 + FTS5；**CR-003 target**：`agent_sites`、五类 room、`meetings`+`meeting_participants`、删 `boss_memories`、无新 memory/open-item 表（表数不冻结，M7 回写）；`config.toml` 配置真源；知识/白板真源 markdown；自动 git 只版本化文件型数据 |
 | 观测（ADR-0005/D5） | 排障优先：trace + 结构化日志 + turn 记录 + 5 个计数；不做性能采集/指标平台 |
 | 安全（ADR-0008/D5） | token-only；默认 127.0.0.1；Origin/Host 校验；SSE 走 fetch+Header |
-| 测试（D6） | 只有单元测试（PR）+ E2E（main；2026-12-16 为 23 spec / 29 tests，29/29 passed）→ 分布式 flow（D8；F1–F4 ALL PASS）；无集成/契约测试概念；前端无单测；真机 smoke 里程碑手工；nightly/release 延后；**M7 增量（onboarding 8 步、site、meeting、secretary、knowledge）已实现并通过 E2E** |
+| 测试（D6） | 只有单元测试（PR）+ E2E（main；2026-12-16 为 23 spec / 29 tests，29/29 passed）→ 分布式 flow（D8；**F1–F11 本地 64.7s / 远程 Linux 49.7s ALL PASS（`--strict`）**，**F12 真实 Claude PASS**）；无集成/契约测试概念；前端无单测；真机 smoke 里程碑手工；nightly/release 延后；**M7 增量（onboarding 8 步、site、meeting、secretary、knowledge）已实现并通过 E2E；M6 已收口、M7 待 boss 验收** |
 | 成本（ADR-0009） | v1 不做成本能力 |
 | **SECRETARY（ADR-0012/CR-003）** | 全局唯一 `role=secretary` 一等 agent（普通 runtime agent，无新服务）；纳入 v1；onboarding 06 必选；Settings → Secretary；不可删除、可启停/重置；能力 ≈ boss、无额外硬闸门；身份/审计独立 |
 | **site（ADR-0012）** | `site=currentRoomId`，每个角色（含 boss）恒有一个；只决定实时投递；membership 决定读写；打开/查看/Cmd+K 不切；发消息/强制召回/会议出入场/`room_enter` 才切；secretary 恒随 boss；无 away |
@@ -382,12 +382,12 @@ sequenceDiagram
 | Node 注册/join token/node token | ✅ Node API + `ag node join` | 完成 |
 | Node 管理 UI / Setup 自动本机 Node | ✅ | 完成 |
 | WSS hello/welcome/heartbeat/Broker 连接 | ✅ | 完成 |
-| Hub→Node 命令/ack 通道 | ✅ 已落 | M6.3 第一片已实现（Node Executor + broker；`test/distributed` F1–F4 ALL PASS） |
-| agent 在 Node 执行 | ⬜ 仍在 Hub runtime.Manager | M6.3 |
-| agent placement/node_id 必填 | ⬜ schema nullable，API 未接 | M6.3 |
-| idle 休眠/session resume | ⬜ 未接入执行器 | M6.4 |
-| delivery seq/checkpoint/replay | ⬜ | M6.5 |
-| 安全/TLS/远程验收 | ⬜ 仅测试通道 | M6.6/M6.7 |
+| Hub→Node 命令/ack 通道 | ✅ Node Executor + broker；`test/distributed` F1–F11 本地/远程 ALL PASS | 完成（M6.3） |
+| agent 在 Node 执行 | ✅ Hub 不创建 `runtime.Manager`；Node `Executor` 执行 | 完成（M6.3） |
+| agent placement/node_id 必填 | ✅ placement API + UI 节点选择器；schema 仍 nullable（旧行首启固化） | 完成（M6.3；边界：nullable 保留） |
+| idle 休眠/session resume | ✅ M6.4：idle sleep/wake、`processState/sessionState`、同 session 唤醒；F5 + F12 | 完成 |
+| delivery seq/checkpoint/replay | ✅ M6.5：schema v8 `deliveries.seq` + Node `lastAppliedSeq`；离线 pending/replay/ack 丢失/Hub 重启；F6–F8 | 完成 |
+| 安全/TLS/远程验收 | ✅ M6.6/M6.7：reconcile/ownership fence/revoke（F9–F11）；TLS 反代/守护进程为 [distributed-node.md](../guide/distributed-node.md) 示例（真实证书/安装器/token 轮换留 Stage 5）；远程 Linux F1–F11 ALL PASS 49.7s；F12 Claude PASS | 完成（边界见 M6，待 boss 验收） |
 
 ### 13.3 Stage4 进入条件
 
@@ -436,6 +436,6 @@ sequenceDiagram
 ### 14.4 当前状态 / 不要误解
 
 - **设计已通过验收（2026-12-16）**：D1–D8 的 CR-003 增量已落文档并经 boss 确认无异议；Stage 2–3 已关闭；M7 主体已随 2026-12-16 Stage 4 重构落地、E2E 29/29 通过（与 CR-004 一并重构），待 boss 验收，Stage 4 尚未关闭。
-- **实现状态（2026-12-16）**：`agent_sites`、五类 room kind、meeting request/confirm/close、secretary、`knowledge_*` 目录、`boss_memories` 删除、schema v7 已实现主体；E2E 29/29 passed、`test/distributed` F1–F4 ALL PASS、`make check`/Go tests 绿；M7 待 boss 验收，Stage 4 尚未关闭（M6.4–M6.7 未做）。
+- **实现状态（2026-12-16）**：`agent_sites`、五类 room kind、meeting request/confirm/close、secretary、`knowledge_*` 目录、`boss_memories` 删除、schema v7（M6.5 起 v8）已实现主体；E2E 29/29 passed、`test/distributed` **F1–F11 本地 64.7s / 远程 Linux 49.7s ALL PASS（`--strict`）**、**F12 真实 Claude Code PASS**（仅 Claude）、`make check`/Go tests 绿；**M6 已收口、M7 主体已落；M6+M7 实现+验证完成，待 boss 验收；Stage 4 尚未关闭，Stage 5 未开始**。
 - **不重开**：ADR-0001–0011、M6 分布式范围不变；CR-002 容器移出 v1 仍有效；Stage 4 的 M6 仍是分布式执行（不混入 M7）。
-- **E2E**：D6 §15 的 M7 用例与旧 21 条重写已完成并验证：**29/29 passed（23 spec / 29 tests，单 runner，2026-12-16）**；`test/distributed` F1–F4 ALL PASS；M7 主体已落、E2E 通过，待 boss 验收（见 [M6](../stage4/M6-distributed-execution.md) / [ROADMAP](../../ROADMAP.md)）。
+- **E2E**：D6 §15 的 M7 用例与旧 21 条重写已完成并验证：**29/29 passed（23 spec / 29 tests，单 runner，2026-12-16）**；`test/distributed` **F1–F11 本地 64.7s / 远程 Linux 49.7s ALL PASS（`--strict`）**，**F12 真实 Claude Code PASS**（仅 Claude）；M6 已收口、M7 主体已落、E2E 通过，待 boss 验收（见 [M6](../stage4/M6-distributed-execution.md) / [ROADMAP](../../ROADMAP.md)）。

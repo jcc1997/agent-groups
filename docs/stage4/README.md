@@ -24,7 +24,7 @@
 - **E2E 全量 29/29 passed（2026-12-16，23 个 spec 文件 / 29 tests，1.2m，exit 0；schema v8 适配后，单 runner）**：`make build` 后 `E2E_HUB_PORT=45995 E2E_WEB_PORT=5273 npx playwright test`；旧 21 条已按新 IA/契约重写/扩展为 29 条，覆盖 8 步 onboarding + 06 必选 secretary、Leader 房/审批/验收、meeting request→confirm 自动跳→多 leader/site→close 回位、Secretary tab/boss room/site/SitePanel、@Secretary 冷召回+/skill、Settings Secretary、autogit/restart/embedded/migration v1→v8/team/office/OBS/ADMIN/skills/names/project/prompts/nodes；
 - **`test/distributed` F1–F11 ALL PASS**：本地 64.7s、远程 Linux（`ssh cloud`，OpenCloudOS 9.4，单 runner 同机 hub+5 nodes）49.7s，均 `--strict`、leftover processes none；schema v8 持久 seq/replay 已覆盖（[test/distributed/README.md](../../test/distributed/README.md)、[evidence/M6.7-remote-linux.md](evidence/M6.7-remote-linux.md)）；
 - **M6-F12 真实 runtime smoke PASS（仅 Claude Code）**：本机真实 ag-node 上 sleep→wake 同 session 并召回上一轮 marker（[evidence/F12-real-runtime.md](evidence/F12-real-runtime.md)）；
-- 非阻塞观察 / 已知后置：并发两个 E2E runner 时 SQLite 偶发 busy（建议单 runner）；MCP 1KB 截断需读 tmp；远程 tmp 跨机传输留 Stage 5；远程 Linux 验收为同机单 runner + fake runtime（非跨机 Hub↔Node、未跑远程真实 claude）；F12 只测 Claude（Codex/DSH/Pi 未跑，Pi 外部阻塞）；ack 丢失短路由 Go fake-WS 覆盖、`cancel` 帧 harness 未单独断言；TLS 反代/守护进程为部署文档示例，真实证书/安装器/token 轮换/HA 留 Stage 5；Cmd+K 知识全文、图片/消息富文本 token 后置；旧 `/tmp/ag-s4` 残留进程未动。
+- 非阻塞观察 / 已知后置：SQLite 并发/快照锁偶发——并发两个 E2E runner 时曾 busy（建议单 runner）；最终验收期间 lead 单 runner 跑 `make e2e` 时 `08-autogit` 曾 1 次 `database is locked (517)`（HTTP 500 INTERNAL），立即复跑 **29/29 passed**，属已知偶发、非本次功能回归，列为后续硬化项（尚未修复）；MCP 1KB 截断需读 tmp；远程 tmp 跨机传输留 Stage 5；远程 Linux 验收为同机单 runner + fake runtime（非跨机 Hub↔Node、未跑远程真实 claude）；F12 只测 Claude（Codex/DSH/Pi 未跑，Pi 外部阻塞）；ack 丢失短路由 Go fake-WS 覆盖、`cancel` 帧 harness 未单独断言；TLS 反代/守护进程为部署文档示例，真实证书/安装器/token 轮换/HA 留 Stage 5；Cmd+K 知识全文、图片/消息富文本 token 后置；旧 `/tmp/ag-s4` 残留进程未动。
 
 **2026-12-14 重新打开 Stage 4**：新增 M6 异地部署/多执行节点。M0–M5 不回归；M6 完成前 Stage 4 不标记完成，Stage 5 不开始。
 
@@ -73,7 +73,7 @@ Stage 4 = 实现 + boss 代码 review。review 导航见 [`review/README.md`](re
 
 1. **真实 runtime Node 端 smoke**：M6-F12 只覆盖 Claude Code（本机真实 ag-node）；Codex/DSH/Pi 的 Node 端真实 smoke 未跑——Pi 本机无 CLI/凭据（外部阻塞），DSH provider key 仍待凭据；
 2. **远程部署/安全**：`docs/guide/distributed-node.md` 的 TLS 反代、systemd/launchd、目录权限为可复制示例；真实证书自动签发、安装器、node token 轮换 UI/API、HA 留 Stage 5；远程 tmp 跨机传输留 Stage 5；
-3. **远端 CI**：本地 `make check`（PR：gofmt/vet/单元/前端 typecheck）与 `make e2e`（main：build + Playwright 29 用例，单 runner）+ `test/distributed`（本地/远程 F1–F11）已就绪，但未接远端 CI runner；并发跑两个 E2E runner 时 SQLite 偶发 busy（建议单 runner）；
+3. **远端 CI**：本地 `make check`（PR：gofmt/vet/单元/前端 typecheck）与 `make e2e`（main：build + Playwright 29 用例，单 runner）+ `test/distributed`（本地/远程 F1–F11）已就绪，但未接远端 CI runner；并发跑两个 E2E runner 时 SQLite 偶发 busy（建议单 runner）；最终验收中单 runner 亦曾 1 次 `08-autogit` `database is locked (517)`，立即复跑 29/29 passed，列为后续硬化项（见上「非阻塞观察」）；
 4. token 丢失无 CLI 找回/重置（DB 只存哈希），只能重置数据目录（Stage 5 补 `agent-groups token` 类命令）；
 5. 安装脚本/签名/公证/自动更新/nightly 仍按 D5/D6 延后到对外前；
 6. `make build` 才会把 SPA 构建产物嵌入二进制（裸 `go build` 会 503 WEB_NOT_BUILT）；

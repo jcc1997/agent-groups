@@ -384,7 +384,7 @@ GET    /agents                + nodeId、processState/sessionState/nodeStatus/no
 
 - **最终 distributed 验收（`1d4f9e8`）**：`node test/distributed/run.mjs --strict` **F1–F11 ALL PASS**——本地 64.7s、远程 Linux（`ssh cloud`/OpenCloudOS 9.4，单 runner 同机 hub+5 nodes，fake runtime）49.7s，leftover processes none；**F12 真实 Claude Code sleep→wake 同 session PASS**。详见 [evidence/README.md](../stage4/evidence/README.md)、[M6.7-remote-linux.md](../stage4/evidence/M6.7-remote-linux.md)、[F12-real-runtime.md](../stage4/evidence/F12-real-runtime.md)。
 - **M6.3 第一片证据（历史）**：
-- **headless flow harness**：`node test/distributed/run.mjs` → **F1–F4 ALL PASS**（真实 `bin/agent-groups` + 独立 node 进程 + 临时目录；fake runtime 经 `AG_E2E_FAKE_RUNTIME=1` 在 Node 启用）。覆盖 F1 join/WSS online/能力/heartbeat/错误 token、F2 leader 默认落 local node 且 Node 执行（Hub 无 runtime 目录）、F3 显式/默认/改选 node 与启动后锁定、F4 start/deliver/turn 回传/stop+重启及 `NODE_OFFLINE`/`RUNTIME_UNAVAILABLE`。断言清单见 `test/distributed/README.md`。
+- **M6.3 第一片 harness（历史；当时范围 F1–F4）**：`node test/distributed/run.mjs` 首片覆盖 F1 join/WSS online/能力/heartbeat/错误 token、F2 leader 默认落 local node 且 Node 执行（Hub 无 runtime 目录）、F3 显式/默认/改选 node 与启动后锁定、F4 start/deliver/turn 回传/stop+重启及 `NODE_OFFLINE`/`RUNTIME_UNAVAILABLE`（真实 `bin/agent-groups` + 独立 node 进程 + 临时目录；fake runtime 经 `AG_E2E_FAKE_RUNTIME=1` 在 Node 启用）；**M6 收口后已扩展为 F1–F11 本地/远程 ALL PASS（见上条）**，断言清单见 `test/distributed/README.md`。
 - **单测/集成**（`make check` 绿，2026-12-16）：
   - `internal/node`：`TestExecutor*`（生命周期/参数校验/DSH fallback/错误脱敏/Snapshot）、`TestExecutorPerAgentFIFO`、`TestExecutorDifferentAgentsRunConcurrently`、`TestAckCacheFIFOEviction`、`TestRunWSStartDeliverEventsRevoke`、`TestRunWSProtocolMismatch`、`TestRunWSAuthRejected`、`TestRunWSDoesNotBlockReadLoopOnSlowSpawn`、`TestRunWSDecodesAckMatchesFrameID`、`TestCapabilitiesFakeRuntimeGate`；
   - `internal/app`：`TestNodeBrokerStartDeliverStopAndEvents` 等 4 条 broker 测试、`TestPlacement*` 5 条；
@@ -400,7 +400,7 @@ Stage 4 M6 分阶段：
 
 1. Node 进程 + Broker：M6.1/M6.2 完成连接层与注册；**M6.3 第一片（2026-12-16）完成**：Hub 不再创建 `runtime.Manager`（`nodeBroker` → WSS）；**M6.3b 完成**：移除 Hub workspace/repo/worktree 与执行期 Hub `dshDefaults`（F11）；
 2. ag-node 注册/WSS/心跳/能力（✅；协议 v1、4 MiB read limit、`AG_E2E_FAKE_RUNTIME` 的 `fake` 能力）；
-3. remote start/deliver/stop + placement（**✅ M6.3 完成**：start/deliver/stop/cancel、placement API/UI 节点选择器/默认/校验/锁定、Node Executor、ack/event；F1–F4）；
+3. remote start/deliver/stop + placement（**✅ M6.3 完成**：start/deliver/stop/cancel、placement API/UI 节点选择器/默认/校验/锁定、Node Executor、ack/event；首片 F1–F4，M6 最终 F1–F11 本地/远程 ALL PASS + F12 Claude PASS）；
 4. idle 休眠/唤醒（**✅ M6.4**：sleep/wake、session、`processState/sessionState`、snapshot/hello；F5 + F12）；
 5. delivery seq/checkpoint/replay（**✅ M6.5**：schema v8、持久 seq、Node `lastAppliedSeq`、离线 pending/重连 replay/ack 丢失/Hub 重启；F6–F8）；
 6. reconcile/撤销/故障注入（**✅ M6.6**：ownership fence、hello/snapshot reconcile、`RevokeNode`、审计；F9–F11）；

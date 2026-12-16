@@ -14,4 +14,4 @@
 - [`D7-review-summary.md`](D7-review-summary.md)：汇总评审材料（文档地图 / 系统组成 / 关键流程 / 决议快照 / Stage 4 施工映射 / 风险 / 确认项）— 已通过（2026-12-09）；**CR-003 增量已通过验收（2026-12-16）**
 - [`D8-hub-node-execution.md`](D8-hub-node-execution.md)：Hub–Node 分布式执行技术设计（Node 注册/WSS/放置/休眠/replay/安全）— 设计完成（2026-12-15；S4/S5 已通过），已通过验收（2026-12-16）；**CR-003 仅加高层 note（secretary 普通 agent、site 是 Hub 状态），范围不变**
 
-**阶段状态：已关闭（2026-12-16）**——2026-12-15 因 CR-003 重新打开；D1–D8 含 CR-003 增量经 boss 验收通过（2026-12-16）；Stage 3 关闭。实施序保持 `M6 → M7 → Stage 5`；M7 与 CR-004 清理纳入 2026-12-16 启动的「Stage 4 重构」；M7 主体已落、E2E 29/29 通过，待 boss 验收；M6.4–M6.7 未做，Stage 4 在 M6 + M7 完成前不关闭。
+**阶段状态：已关闭（2026-12-16）**——2026-12-15 因 CR-003 重新打开；D1–D8 含 CR-003 增量经 boss 验收通过（2026-12-16）；Stage 3 关闭。实施序保持 `M6 → M7 → Stage 5`；M7 与 CR-004 清理纳入 2026-12-16 启动的「Stage 4 重构」；**M6 已收口（M6.3b–M6.7；schema v8；distributed F1–F11 本地/远程 ALL PASS + F12 真实 Claude PASS）、M7 主体已落、E2E 29/29 通过；M6+M7 实现+验证完成，待 boss 验收；Stage 4 尚未关闭，Stage 5 未开始**。

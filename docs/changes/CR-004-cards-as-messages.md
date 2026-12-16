@@ -45,4 +45,4 @@
 - 相关单测已按 card 语义改写；E2E 已按新 IA/契约重写/扩展为 23 spec 文件 / 29 tests，29/29 passed（2026-12-16）；待 boss 最终验收；
 - 旧数据不保留（均为测试数据），无需迁移兼容；旧 todos 数据随旧库丢弃，不转换。
 
-> 实现状态：已完成（2026-12-16），E2E 29/29 passed、distributed F1–F4 ALL PASS、Go tests/check 绿。遗留：待 boss 验收；Stage 4 尚未关闭。
+> 实现状态：已完成（2026-12-16），E2E 29/29 passed、Go tests/check 绿；M6 收口后 distributed **F1–F11 本地 64.7s / 远程 Linux 49.7s ALL PASS（`--strict`）**、**F12 真实 Claude Code PASS**（仅 Claude，见 [evidence](../stage4/evidence/README.md)）。遗留：M6+M7 待 boss 验收；Stage 4 尚未关闭，Stage 5 未开始。

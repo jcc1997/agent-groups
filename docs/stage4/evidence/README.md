@@ -33,5 +33,5 @@
 - 远程验收是**同一 Linux 主机单 runner**（hub + 5 nodes，fake runtime），未做跨机 Hub↔Node，也未在远程跑真实 claude；F12 只测 Claude（Codex/DSH/Pi 未跑；Pi 外部阻塞）。
 - ack 丢失短路 / 重复注入由 Go fake-WS 测试覆盖；`cancel` 帧 harness 未单独断言（单测覆盖）。
 - TLS 反代 / 守护进程是 `docs/guide/distributed-node.md` 的可复制示例；真实证书自动签发、安装器、token 轮换、HA 留 Stage 5；远程 tmp 跨机传输也留 Stage 5。
-- 并发两个 E2E runner 时 SQLite 偶发 busy（建议单 runner）；Cmd+K 知识全文、图片/消息富文本 token 后置；旧 `/tmp/ag-s4` 残留进程未动。
+- **SQLite 并发/快照锁偶发**：并发两个 E2E runner 时曾 `busy`（建议单 runner）；最终验收期间 lead 单 runner 跑 `make e2e` 时 `08-autogit` 曾 1 次 `database is locked (517)`（HTTP 500 INTERNAL），立即复跑 **29/29 passed**——属已知偶发、非本次功能回归，列为后续硬化项（尚未修复）。Cmd+K 知识全文、图片/消息富文本 token 后置；旧 `/tmp/ag-s4` 残留进程未动。
 - **待 boss 验收；Stage 4 尚未关闭，Stage 5 未开始。**
