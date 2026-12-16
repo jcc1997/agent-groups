@@ -28,6 +28,8 @@
 
 平台不提供也不强制代码 / 仓库管理；这类具体流程如果有，也由 leader / 项目团队自己定义并执行。角色层用默认 prompt / skill 提供，项目层由项目知识 / skills 承载（leader 可用 `skill_*` 维护自己创建的 skills）。
 
+角色层的 prompt / skill 草稿见 [`role-layer-guidance.md`](role-layer-guidance.md)（待 boss 确认）。
+
 ## 1. 文档清理与重建
 
 ### 1.1 删除范围（v1 cutover 时）
