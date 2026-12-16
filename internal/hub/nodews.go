@@ -53,6 +53,7 @@ func (s *Server) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conn := &nodeWSConn{c: c}
+	c.SetReadLimit(nodewire.MaxFrameBytes)
 	defer conn.closeNow()
 
 	readCtx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
@@ -60,6 +61,17 @@ func (s *Server) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	cancel()
 	if err != nil {
 		_ = c.Close(websocket.StatusPolicyViolation, "node.hello required")
+		return
+	}
+	if hello.Protocol != nodewire.ProtocolVersion {
+		s.log.Warn("node protocol mismatch", "nodeId", node.ID, "got", hello.Protocol, "want", nodewire.ProtocolVersion)
+		payload, _ := json.Marshal(nodewire.Welcome{
+			NodeID: node.ID, Protocol: nodewire.ProtocolVersion, Error: shared.CodeProtocolMismatch,
+		})
+		writeCtx, wcancel := context.WithTimeout(r.Context(), 5*time.Second)
+		_ = conn.Send(writeCtx, nodewire.Frame{Type: nodewire.TypeNodeWelcome, Payload: payload})
+		wcancel()
+		_ = c.Close(websocket.StatusPolicyViolation, "protocol mismatch")
 		return
 	}
 	node, err = s.app.NodeConnected(r.Context(), node.ID, hello)
@@ -72,7 +84,7 @@ func (s *Server) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	defer s.app.UnregisterNodeConnection(node.ID, conn)
 	s.log.Info("node websocket connected", "nodeId", node.ID, "name", node.Name, "agents", len(hello.Agents))
 
-	welcome, _ := json.Marshal(nodewire.Welcome{NodeID: node.ID})
+	welcome, _ := json.Marshal(nodewire.Welcome{NodeID: node.ID, Protocol: nodewire.ProtocolVersion})
 	writeCtx, wcancel := context.WithTimeout(r.Context(), 5*time.Second)
 	_ = conn.Send(writeCtx, nodewire.Frame{Type: nodewire.TypeNodeWelcome, Payload: welcome})
 	wcancel()
@@ -100,7 +112,9 @@ func (s *Server) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 				s.log.Warn("node heartbeat over ws failed", "nodeId", node.ID, "error", err)
 			}
 		case nodewire.TypeNodeAck, nodewire.TypeNodeEvent:
-			// Delivery/agent events are wired in M6.3.
+			// Acks wake the broker's pending command and agent events feed the
+			// existing runtime-event consumer (M6.3). Routing is non-blocking.
+			s.app.HandleNodeFrame(node.ID, frame)
 		}
 	}
 }

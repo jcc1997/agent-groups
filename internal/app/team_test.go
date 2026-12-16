@@ -113,10 +113,10 @@ func TestWorkerLifecycleConfigInheritanceAndSpawnSpec(t *testing.T) {
 		t.Fatalf("boss rooms = %+v err=%v", rooms, err)
 	}
 
-	// agent.json is token-only (lead ruling Q9: config lives in the DB).
-	raw, err := os.ReadFile(filepath.Join(env.dir, "agents", niumaID, "agent.json"))
+	// agents/<id>.json is token-only (lead ruling Q9: config lives in the DB).
+	raw, err := os.ReadFile(filepath.Join(env.dir, "agents", niumaID+".json"))
 	if err != nil {
-		t.Fatalf("agent.json: %v", err)
+		t.Fatalf("agent token file: %v", err)
 	}
 	if strings.Contains(string(raw), "roleTemplate") || !strings.Contains(string(raw), token) {
 		t.Fatalf("agent.json must be token-only: %s", raw)

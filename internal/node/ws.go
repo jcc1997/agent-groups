@@ -3,15 +3,41 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
 
+	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/nodewire"
+)
+
+// Sentinel errors returned by RunWS so the caller can tell terminal protocol /
+// credential failures (do not reconnect) from ordinary broken connections
+// (reconnect after a short backoff).
+var (
+	// ErrProtocolMismatch means the Hub's node.welcome carried an unexpected
+	// protocol version or a non-empty error; reconnecting cannot fix it.
+	ErrProtocolMismatch = errors.New("node protocol mismatch")
+	// ErrNodeRevoked means the Hub sent hub.node.revoked; agents were stopped
+	// and the node must not reconnect.
+	ErrNodeRevoked = errors.New("node revoked by hub")
+	// ErrAuthRejected means the Hub rejected the node token at handshake time.
+	ErrAuthRejected = errors.New("node authentication rejected")
+)
+
+const (
+	wsDialTimeout        = 15 * time.Second
+	wsWelcomeTimeout     = 15 * time.Second
+	wsHeartbeatInterval  = 15 * time.Second
+	wsWriteTimeout       = 10 * time.Second
+	wsCloseWaitTimeout   = 3 * time.Second
+	wsRevokedStopTimeout = 15 * time.Second
 )
 
 func nodeWSURL(hubURL string) (string, error) {
@@ -33,89 +59,287 @@ func nodeWSURL(hubURL string) (string, error) {
 	return u.String(), nil
 }
 
-// RunWS keeps one authenticated node WebSocket open until ctx is canceled or
-// the connection breaks. A caller (cmd) is responsible for reconnecting.
-func (c *Client) RunWS(ctx context.Context, cfg Config) error {
+// RunWS keeps one authenticated node WebSocket open until ctx is canceled, the
+// connection breaks, or the Hub revokes the node. The caller (cmd) is
+// responsible for reconnecting on ordinary errors and stopping on
+// ErrProtocolMismatch / ErrNodeRevoked / ErrAuthRejected.
+//
+// exec is the Node execution plane that receives hub.agent.* commands and
+// supplies runtime events. It is shared across reconnects; nil is tolerated for
+// diagnostics (commands are rejected with INTERNAL).
+func (c *Client) RunWS(ctx context.Context, cfg Config, exec *Executor) error {
 	wsURL, err := nodeWSURL(cfg.HubURL)
 	if err != nil {
 		return err
 	}
-	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	conn, _, err := websocket.Dial(dialCtx, wsURL, &websocket.DialOptions{
+	dialCtx, cancel := context.WithTimeout(ctx, wsDialTimeout)
+	conn, resp, err := websocket.Dial(dialCtx, wsURL, &websocket.DialOptions{
 		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + cfg.Token}},
 	})
 	cancel()
 	if err != nil {
+		if resp != nil {
+			if resp.Body != nil {
+				_ = resp.Body.Close()
+			}
+			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+				return fmt.Errorf("%w: HTTP %d", ErrAuthRejected, resp.StatusCode)
+			}
+		}
 		return fmt.Errorf("connect node websocket: %w", err)
 	}
-	defer func() { _ = conn.CloseNow() }()
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	// coder/websocket defaults to a 32KB read limit; start payloads carry the
+	// full resolved SystemPrompt + Skills, so use the shared wire bound.
+	conn.SetReadLimit(nodewire.MaxFrameBytes)
 
-	hello, _ := json.Marshal(nodewire.Hello{
-		Version: Version, Platform: platformName(), Arch: archName(),
+	writer := newWSWriter(conn)
+	defer writer.closeNow()
+
+	var agents []nodewire.AgentSnapshot
+	if exec != nil {
+		agents = exec.Snapshot()
+	}
+	helloPayload, err := json.Marshal(nodewire.Hello{
+		Protocol:     nodewire.ProtocolVersion,
+		Version:      Version,
+		Platform:     platformName(),
+		Arch:         archName(),
 		Capabilities: Capabilities(ctx),
+		Agents:       agents,
 	})
-	if err := writeFrame(ctx, conn, nodewire.Frame{Type: nodewire.TypeNodeHello, Payload: hello}); err != nil {
-		return err
+	if err != nil {
+		return fmt.Errorf("encode node.hello: %w", err)
+	}
+	if err := writer.write(ctx, nodewire.Frame{ID: "hello", Type: nodewire.TypeNodeHello, Payload: helloPayload}); err != nil {
+		return fmt.Errorf("send node.hello: %w", err)
+	}
+
+	welcomeFrame, err := readFrameWithin(ctx, conn, wsWelcomeTimeout)
+	if err != nil {
+		return fmt.Errorf("read node.welcome: %w", err)
+	}
+	if welcomeFrame.Type != nodewire.TypeNodeWelcome {
+		return fmt.Errorf("%w: expected node.welcome, got %q", ErrProtocolMismatch, welcomeFrame.Type)
+	}
+	var welcome nodewire.Welcome
+	if err := json.Unmarshal(welcomeFrame.Payload, &welcome); err != nil {
+		return fmt.Errorf("%w: invalid node.welcome payload", ErrProtocolMismatch)
+	}
+	if welcome.Protocol != nodewire.ProtocolVersion || welcome.Error != "" {
+		return fmt.Errorf("%w: hub protocol=%d error=%q (node protocol=%d)",
+			ErrProtocolMismatch, welcome.Protocol, welcome.Error, nodewire.ProtocolVersion)
 	}
 	fmt.Printf("node websocket connected: %s (%s)\n", cfg.Name, cfg.NodeID)
 
-	heartbeat := time.NewTicker(15 * time.Second)
+	heartbeat := time.NewTicker(wsHeartbeatInterval)
 	defer heartbeat.Stop()
 
+	// The read loop only parses frames and enqueues work; Spawn/Send run in the
+	// Executor's per-agent workers so a slow runtime never stalls the socket.
 	readErr := make(chan error, 1)
+	readLoopDone := make(chan struct{})
 	go func() {
-		for {
-			typ, data, err := conn.Read(ctx)
-			if err != nil {
-				readErr <- err
-				return
-			}
-			if typ != websocket.MessageText {
-				continue
-			}
-			var frame nodewire.Frame
-			if err := json.Unmarshal(data, &frame); err != nil {
-				continue
-			}
-			switch frame.Type {
-			case nodewire.TypeNodeWelcome:
-				// connection established
-			case nodewire.TypeAgentStart, nodewire.TypeAgentDeliver, nodewire.TypeAgentStop, nodewire.TypeAgentCancel:
-				var ack nodewire.Ack
-				_ = json.Unmarshal(frame.Payload, &ack)
-				ack.CommandID = frame.ID
-				payload, _ := json.Marshal(ack)
-				_ = writeFrame(ctx, conn, nodewire.Frame{ID: frame.ID, Type: nodewire.TypeNodeAck, Payload: payload})
-			}
-		}
+		defer close(readLoopDone)
+		readErr <- c.readLoop(ctx, conn, exec, writer)
 	}()
 
+	// The event pump is bound to this connection: it stops (and is awaited)
+	// before RunWS returns so a reconnect never races an old pump. Events that
+	// arrive while disconnected stay buffered in the Manager's event channel.
+	pumpCtx, pumpCancel := context.WithCancel(ctx)
+	var pumpWG sync.WaitGroup
+	if exec != nil {
+		pumpWG.Add(1)
+		go func() {
+			defer pumpWG.Done()
+			pumpEvents(pumpCtx, exec, writer)
+		}()
+	}
+
+	shutdown := func(graceful bool) {
+		pumpCancel()
+		if graceful {
+			_ = conn.Close(websocket.StatusNormalClosure, "shutdown")
+		} else {
+			_ = conn.CloseNow()
+		}
+		pumpWG.Wait()
+		select {
+		case <-readLoopDone:
+		case <-time.After(wsCloseWaitTimeout):
+		}
+		writer.markClosed()
+	}
+
+	var heartbeatSeq int64
 	for {
 		select {
 		case <-ctx.Done():
-			_ = conn.Close(websocket.StatusNormalClosure, "shutdown")
+			shutdown(true)
 			return ctx.Err()
+
 		case err := <-readErr:
+			if errors.Is(err, ErrNodeRevoked) {
+				// Revocation is terminal: stop every agent before exiting so no
+				// runtime process survives a revoked node.
+				if exec != nil {
+					stopCtx, stopCancel := context.WithTimeout(context.Background(), wsRevokedStopTimeout)
+					exec.StopAll(stopCtx)
+					stopCancel()
+				}
+				shutdown(false)
+				return err
+			}
+			shutdown(false)
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			return fmt.Errorf("node websocket read: %w", err)
+
 		case <-heartbeat.C:
-			payload, _ := json.Marshal(nodewire.Heartbeat{})
-			if err := writeFrame(ctx, conn, nodewire.Frame{Type: nodewire.TypeNodeHeartbeat, Payload: payload}); err != nil {
-				return err
+			heartbeatSeq++
+			payload, _ := json.Marshal(nodewire.Heartbeat{Seq: heartbeatSeq})
+			if err := writer.write(ctx, nodewire.Frame{Type: nodewire.TypeNodeHeartbeat, Payload: payload}); err != nil {
+				shutdown(false)
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				return fmt.Errorf("node heartbeat: %w", err)
 			}
 		}
 	}
-
 }
 
-func writeFrame(ctx context.Context, conn *websocket.Conn, frame nodewire.Frame) error {
+// readLoop reads frames from the Hub connection and hands agent commands to
+// the Executor's asynchronous queue. It never calls Spawn/Send itself.
+func (c *Client) readLoop(ctx context.Context, conn *websocket.Conn, exec *Executor, writer *wsWriter) error {
+	for {
+		typ, data, err := conn.Read(ctx)
+		if err != nil {
+			return err
+		}
+		if typ != websocket.MessageText {
+			continue
+		}
+		var frame nodewire.Frame
+		if err := json.Unmarshal(data, &frame); err != nil {
+			continue
+		}
+		switch frame.Type {
+		case nodewire.TypeAgentStart, nodewire.TypeAgentDeliver, nodewire.TypeAgentStop, nodewire.TypeAgentCancel:
+			reply := func(f nodewire.Frame) error { return writer.write(ctx, f) }
+			if exec == nil {
+				payload, _ := json.Marshal(nodewire.Ack{
+					CommandID: frame.ID, ErrorCode: shared.CodeInternal, Error: "node executor is not configured",
+				})
+				_ = writer.write(ctx, nodewire.Frame{ID: frame.ID, Type: nodewire.TypeNodeAck, Payload: payload})
+				continue
+			}
+			exec.Dispatch(frame, reply)
+
+		case nodewire.TypeNodeRevoked:
+			var revoked nodewire.NodeRevoked
+			_ = json.Unmarshal(frame.Payload, &revoked)
+			if reason := strings.TrimSpace(revoked.Reason); reason != "" {
+				return fmt.Errorf("%w: %s", ErrNodeRevoked, reason)
+			}
+			return ErrNodeRevoked
+
+		case nodewire.TypeNodeWelcome:
+			// Already consumed before the read loop started; ignore duplicates.
+		}
+	}
+}
+
+// pumpEvents forwards runtime manager events as node.agent.event frames on the
+// current connection. On a write failure it closes the socket so RunWS notices
+// the dead connection instead of silently dropping events.
+func pumpEvents(ctx context.Context, exec *Executor, writer *wsWriter) {
+	events := exec.Events()
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case ev, ok := <-events:
+			if !ok {
+				return
+			}
+			payload, err := json.Marshal(agentEventFromRuntime(ev))
+			if err != nil {
+				continue
+			}
+			if err := writer.write(ctx, nodewire.Frame{Type: nodewire.TypeNodeEvent, Payload: payload}); err != nil {
+				_ = writer.conn.CloseNow()
+				return
+			}
+		}
+	}
+}
+
+func readFrameWithin(ctx context.Context, conn *websocket.Conn, timeout time.Duration) (nodewire.Frame, error) {
+	readCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	for {
+		typ, data, err := conn.Read(readCtx)
+		if err != nil {
+			return nodewire.Frame{}, err
+		}
+		if typ != websocket.MessageText {
+			continue
+		}
+		var frame nodewire.Frame
+		if err := json.Unmarshal(data, &frame); err != nil {
+			continue
+		}
+		return frame, nil
+	}
+}
+
+// wsWriter serializes writes from the heartbeat ticker, the event pump and the
+// per-agent ack workers onto one WebSocket connection.
+type wsWriter struct {
+	conn   *websocket.Conn
+	mu     sync.Mutex
+	closed bool
+}
+
+func newWSWriter(conn *websocket.Conn) *wsWriter { return &wsWriter{conn: conn} }
+
+func (w *wsWriter) write(ctx context.Context, frame nodewire.Frame) error {
 	raw, err := json.Marshal(frame)
 	if err != nil {
 		return err
 	}
-	return conn.Write(ctx, websocket.MessageText, raw)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	writeCtx, cancel := context.WithTimeout(ctx, wsWriteTimeout)
+	defer cancel()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return errors.New("node websocket writer is closed")
+	}
+	return w.conn.Write(writeCtx, websocket.MessageText, raw)
+}
+
+// closeNow immediately closes the connection and marks the writer closed. Safe
+// to call more than once and concurrently with an in-flight write.
+func (w *wsWriter) closeNow() {
+	_ = w.conn.CloseNow()
+	w.markClosed()
+}
+
+func (w *wsWriter) markClosed() {
+	w.mu.Lock()
+	w.closed = true
+	w.mu.Unlock()
 }
 
 func platformName() string { return strings.ToLower(runtimeGOOS()) }

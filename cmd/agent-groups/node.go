@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"os/signal"
@@ -100,10 +102,11 @@ func runNodeRun(args []string) error {
 	if err != nil {
 		return fmt.Errorf("node is not joined; run `ag node join` first: %w", err)
 	}
-	if cfg.WorkspaceRoot != "" {
-		if err := os.MkdirAll(cfg.WorkspaceRoot, 0o700); err != nil {
-			return fmt.Errorf("create workspace root: %w", err)
-		}
+	if strings.TrimSpace(cfg.WorkspaceRoot) == "" {
+		cfg.WorkspaceRoot = node.DefaultWorkspaceRoot()
+	}
+	if err := os.MkdirAll(cfg.WorkspaceRoot, 0o700); err != nil {
+		return fmt.Errorf("create workspace root: %w", err)
 	}
 	client := node.NewClient(cfg.HubURL)
 	beat := func() error {
@@ -132,13 +135,30 @@ func runNodeRun(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// M6.3: run agents on this node through a Node-local runtime.Manager. The
+	// same Executor survives reconnects so running agents keep their state.
+	exec, err := node.NewExecutor(dataDir, cfg.WorkspaceRoot, version, slog.Default())
+	if err != nil {
+		return fmt.Errorf("init node executor: %w", err)
+	}
+	defer func() { _ = exec.Close() }()
+
 	for {
-		if err := client.RunWS(ctx, cfg); err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			fmt.Fprintf(os.Stderr, "node websocket failed: %v (retrying)\n", err)
+		runErr := client.RunWS(ctx, cfg, exec)
+		if ctx.Err() != nil {
+			return nil
 		}
+		switch {
+		case errors.Is(runErr, node.ErrProtocolMismatch):
+			return fmt.Errorf("node protocol mismatch with hub: %w", runErr)
+		case errors.Is(runErr, node.ErrAuthRejected):
+			return fmt.Errorf("node token rejected by hub: %w", runErr)
+		case errors.Is(runErr, node.ErrNodeRevoked):
+			fmt.Println("node revoked by hub; stopped")
+			return nil
+		}
+		fmt.Fprintf(os.Stderr, "node websocket failed: %v (retrying)\n", runErr)
 		select {
 		case <-ctx.Done():
 			return nil

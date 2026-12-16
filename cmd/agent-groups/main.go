@@ -32,7 +32,6 @@ import (
 	"agent-groups/internal/platform/lock"
 	"agent-groups/internal/platform/obs"
 	"agent-groups/internal/platform/token"
-	runtimemgr "agent-groups/internal/runtime"
 )
 
 var version = "0.1.0-dev"
@@ -168,26 +167,13 @@ func runHub(args []string) error {
 		}()
 	}
 
-	// runtime manager: one per hub, implements runtime.Port (D1 §5.1).
-	managerDeps := runtimemgr.ManagerDeps{
-		DataDir: dataDir,
-		Version: version,
-		Logger:  slog.Default(),
-	}
-	if tracer != nil {
-		managerDeps.Tracer = runtimeTracerAdapter{tracer: tracer}
-		managerDeps.TraceparentFromContext = tracer.TraceparentFromContext
-	}
-	manager := runtimemgr.NewManager(managerDeps)
-	if err := manager.Err(); err != nil {
-		return fmt.Errorf("runtime manager: %w", err)
-	}
-	defer func() { _ = manager.Close() }()
-
+	// M6.3: the hub is control-plane only. It no longer creates a runtime
+	// manager; agent execution lives on ag-node (local node auto-started below,
+	// remote nodes joined via node token). Leaving app.Deps.Runtime nil enables
+	// the hub-side nodeBroker (runtime.Port over the node WebSocket).
 	store := db.NewStore()
 	application := app.New(app.Deps{
 		Store:                store,
-		Runtime:              manager,
 		Detector:             detect.New(),
 		Knowledge:            files.NewKnowledgeWriter(dataDir),
 		Boards:               boards.New(dataDir),
@@ -331,18 +317,6 @@ func ensureBossToken(db *sqlite.DB) (string, error) {
 	}
 	return raw, nil
 }
-
-// runtimeTracerAdapter exposes obs.Tracer to the runtime manager's Tracer port.
-type runtimeTracerAdapter struct{ tracer *obs.Tracer }
-
-func (a runtimeTracerAdapter) StartSpan(ctx context.Context, name string, attrs map[string]any) (context.Context, runtimemgr.Span) {
-	next, span := a.tracer.StartSpan(ctx, name, attrs)
-	return next, runtimeSpanAdapter{span: span}
-}
-
-type runtimeSpanAdapter struct{ span obs.Span }
-
-func (s runtimeSpanAdapter) End(attrs map[string]any) { s.span.End(attrs) }
 
 // autogitTracerAdapter exposes obs.Tracer to the autogit Tracer port.
 type autogitTracerAdapter struct{ tracer *obs.Tracer }

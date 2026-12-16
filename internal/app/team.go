@@ -19,6 +19,7 @@ func registerWorkerTools() {
 			"runtime":{"type":"string"},
 			"model":{"type":"string"},
 			"projectId":{"type":"string"},
+			"nodeId":{"type":"string","description":"执行节点 id；缺省使用 leader 所在 Node"},
 			"prompt":{"type":"string","description":"该 niuma 的专属 prompt（必填）"},
 			"skills":{"type":"array","items":{"type":"string"}},
 			"inherit":{"type":"boolean","description":"是否继承 leader 配置（默认 true）"},
@@ -93,6 +94,20 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 			WithHint("stop/归档一个 niuma first, or raise permissions.maxNiuma on the leader config (1..20)")
 	}
 
+	// M6.3 placement: niuma default to the leader's node; an explicit nodeId may
+	// place the niuma on another node.
+	nodeID := strings.TrimSpace(in.NodeID)
+	if nodeID == "" {
+		nodeID = leader.NodeID
+	}
+	if a.nodeExecution {
+		node, nerr := a.resolveNodeForCreate(ctx, nodeID)
+		if nerr != nil {
+			return shared.WorkerCreated{}, nerr
+		}
+		nodeID = node.ID
+	}
+
 	// task-30: niuma id is the generated slug; the display name is optional and
 	// defaults to its title-cased form.
 	niumaID, idErr := a.newAgentID(ctx)
@@ -151,6 +166,7 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 		Status:    shared.AgentCreated,
 		Runtime:   rt,
 		Model:     niumaCfg.Model,
+		NodeID:    nodeID,
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
@@ -176,7 +192,7 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 			return err
 		}
 		return q.InsertAudit(ctx, actorID, "worker.spawn", niumaID,
-			jsonString(map[string]any{"leaderId": leaderID, "roleTemplate": roleTemplate, "runtime": rt}), now)
+			jsonString(map[string]any{"leaderId": leaderID, "roleTemplate": roleTemplate, "runtime": rt, "nodeId": nodeID}), now)
 	})
 	if err != nil {
 		return shared.WorkerCreated{}, internal(err)
@@ -393,6 +409,9 @@ func compactAgent(agent shared.Agent) map[string]any {
 	}
 	if agent.LeaderID != "" {
 		out["leaderId"] = agent.LeaderID
+	}
+	if agent.NodeID != "" {
+		out["nodeId"] = agent.NodeID
 	}
 	if agent.CurrentRoomID != "" {
 		out["currentRoomId"] = agent.CurrentRoomID

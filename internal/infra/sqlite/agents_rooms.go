@@ -132,6 +132,15 @@ func (c *conn) UpdateAgentRuntimeModel(ctx context.Context, id, runtime, model, 
 	return err
 }
 
+// UpdateAgentNode sets the execution node for an agent (M6.3 placement;
+// creation-time or pre-start patch). Callers enforce the immutable-after-start
+// rule.
+func (c *conn) UpdateAgentNode(ctx context.Context, id, nodeID, updatedAt string) error {
+	_, err := c.exec(ctx, `UPDATE agents SET node_id = ?, updated_at = ? WHERE id = ?`,
+		nullable(nodeID), updatedAt, id)
+	return err
+}
+
 func (c *conn) GetAgentConfig(ctx context.Context, agentID string) (json.RawMessage, error) {
 	var cfg string
 	err := c.queryRow(ctx, `SELECT config FROM agent_configs WHERE agent_id = ?`, agentID).Scan(&cfg)

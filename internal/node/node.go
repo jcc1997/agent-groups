@@ -1,8 +1,8 @@
-// Package node implements the machine-side ag-node control plane (M6.2).
-//
-// At this milestone it registers the machine, detects local runtimes and
-// heartbeats to the hub. The runtime supervisor/Broker transport is added in
-// M6.3; this package deliberately does not own agent identity or config.
+// Package node implements the machine-side ag-node control plane (M6.2) and
+// the M6.3 execution plane: RunWS receives hub.agent.* commands, the Executor
+// runs them through a runtime.Manager and acks/events flow back over the
+// authenticated WebSocket. This package deliberately does not own agent
+// identity or config; it only materializes node-local workspaces.
 package node
 
 import (
@@ -138,7 +138,9 @@ func (c *Client) do(ctx context.Context, method, path, bearer string, body any, 
 	return nil
 }
 
-// Capabilities detects local runtime CLIs and packages them for node.hello.
+// Capabilities detects local runtime CLIs and packages them for node.hello and
+// HTTP heartbeat. The in-process fake runtime is advertised only when
+// AG_E2E_FAKE_RUNTIME=1 (local E2E / dev); real runtimes are always detected.
 func Capabilities(ctx context.Context) json.RawMessage {
 	detection := detect.New().Detect(ctx)
 	type rtCap struct {
@@ -155,6 +157,9 @@ func Capabilities(ctx context.Context) json.RawMessage {
 			continue
 		}
 		out.Runtimes = append(out.Runtimes, rtCap{ID: name, Version: info.Version})
+	}
+	if os.Getenv("AG_E2E_FAKE_RUNTIME") == "1" {
+		out.Runtimes = append(out.Runtimes, rtCap{ID: shared.RuntimeFake, Version: "in-process"})
 	}
 	raw, _ := json.Marshal(out)
 	return raw

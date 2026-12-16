@@ -546,11 +546,13 @@ func (a *App) renderToolText(agentID, tool, name, content string, offsetLines, m
 	}
 }
 
-// materializeOutput writes a large tool output to <agent cwd>/.agent-groups/tmp.
+// materializeOutput writes a large tool output to a hub-local tmp dir
+// (<data>/tmp/<agentID>/.agent-groups/tmp). It is deliberately not under
+// <data>/agents/ so the hub never materializes a per-agent runtime directory.
 func (a *App) materializeOutput(agentID, tool, content string) (map[string]any, error) {
 	buf := make([]byte, 4)
 	_, _ = rand.Read(buf)
-	dir := filepath.Join(a.dataDir, "agents", agentID, "work", ".agent-groups", "tmp",
+	dir := filepath.Join(a.dataDir, "tmp", agentID, ".agent-groups", "tmp",
 		fmt.Sprintf("%s-%s-%s", tool, time.Now().UTC().Format("20060102-150405"), hex.EncodeToString(buf)))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err

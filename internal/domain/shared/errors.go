@@ -28,7 +28,11 @@ const (
 	// configuration before it can start a turn (B7 real smoke: DSH).
 	CodeRuntimeConfigRequired = "RUNTIME_CONFIG_REQUIRED"
 	CodeProtocolMismatch      = "PROTOCOL_MISMATCH"
-	CodeInternal              = "INTERNAL"
+	// Node execution / placement codes (M6.3, D8 §5/§10.2).
+	CodeNodeOffline     = "NODE_OFFLINE"
+	CodeNodeImmutable   = "NODE_IMMUTABLE"
+	CodeAgentNotRunning = "AGENT_NOT_RUNNING"
+	CodeInternal        = "INTERNAL"
 )
 
 // Error is the structured error payload of the envelope (D3 §3.1).
@@ -107,11 +111,11 @@ func HTTPStatus(code string) int {
 		return http.StatusForbidden
 	case CodeNotFound:
 		return http.StatusNotFound
-	case CodeConflict, CodeRoomClosed, CodeNotCaughtUp, CodeTodoExists:
+	case CodeConflict, CodeRoomClosed, CodeNotCaughtUp, CodeTodoExists, CodeNodeImmutable, CodeAgentNotRunning:
 		return http.StatusConflict
 	case CodeAsyncBusy, CodeRateLimited:
 		return http.StatusTooManyRequests
-	case CodeRuntimeUnavailable, CodeRuntimeVersionUnsupported:
+	case CodeRuntimeUnavailable, CodeRuntimeVersionUnsupported, CodeNodeOffline:
 		return http.StatusServiceUnavailable
 	case CodeToolFailed:
 		return http.StatusInternalServerError

@@ -35,19 +35,18 @@ func (a *App) RunMaintenance(ctx context.Context) {
 		maxPerAgentMB = 200
 	}
 	cutoff := time.Now().Add(-time.Duration(retentionDays) * 24 * time.Hour)
-	agentsDir := filepath.Join(a.dataDir, "agents")
-	entries, err := os.ReadDir(agentsDir)
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
+	tmpRoot := filepath.Join(a.dataDir, "tmp")
+	entries, err := os.ReadDir(tmpRoot)
+	if err == nil {
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				continue
+			}
+			agentID := entry.Name()
+			tmpDir := filepath.Join(tmpRoot, agentID, ".agent-groups", "tmp")
+			cleanDirByAge(tmpDir, cutoff)
+			cleanDirBySize(tmpDir, int64(maxPerAgentMB)*1024*1024)
 		}
-		agentID := entry.Name()
-		tmpDir := filepath.Join(agentsDir, agentID, "work", ".agent-groups", "tmp")
-		cleanDirByAge(tmpDir, cutoff)
-		cleanDirBySize(tmpDir, int64(maxPerAgentMB)*1024*1024)
 	}
 	// obs traces/metrics are also retention-bound (D5/obs-shape).
 	obsDir := filepath.Join(a.dataDir, "obs")

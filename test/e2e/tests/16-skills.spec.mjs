@@ -84,7 +84,9 @@ test('S1 skill repository CRUD, independent leader/niuma selections, hot reload'
   expect(updated).toBeTruthy();
 
   // Prompt artifacts are refreshed from the new selection (skills.json + system.md).
-  const promptDir = path.join(hub.dataDir, 'agents', niumaId, 'prompt');
+  // M6.3: agents execute on the auto-started local Node, so runtime prompt
+  // artifacts live in the local Node data dir (<hubDataDir>-node/agents/<id>).
+  const promptDir = path.join(hub.nodeDataDir || `${hub.dataDir}-node`, 'agents', niumaId, 'prompt');
   await expect
     .poll(() => {
       try {

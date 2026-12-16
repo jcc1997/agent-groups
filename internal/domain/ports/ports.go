@@ -22,6 +22,7 @@ type Queries interface {
 	UpdateAgentStatus(ctx context.Context, id, status, sessionID, updatedAt string) error
 	UpdateAgentStatusFrom(ctx context.Context, id, status, sessionID, updatedAt string, from []string) (bool, error)
 	UpdateAgentRuntimeModel(ctx context.Context, id, runtime, model, updatedAt string) error
+	UpdateAgentNode(ctx context.Context, id, nodeID, updatedAt string) error
 	GetAgentConfig(ctx context.Context, agentID string) (json.RawMessage, error)
 
 	// Execution nodes (D8/M6).

@@ -40,6 +40,14 @@ func (a *App) CreateLeader(ctx context.Context, in shared.CreateAgentInput) (sha
 		}
 		agentID = generatedID
 	}
+	nodeID := strings.TrimSpace(in.NodeID)
+	if a.nodeExecution {
+		node, nerr := a.resolveNodeForCreate(ctx, nodeID)
+		if nerr != nil {
+			return shared.CreateAgentResult{}, nerr
+		}
+		nodeID = node.ID
+	}
 	roomID := id.New("room")
 	displayName := agentDisplayName(in.Name, agentID)
 	if len(displayName) > agents.NameMaxLen {
@@ -74,6 +82,7 @@ func (a *App) CreateLeader(ctx context.Context, in shared.CreateAgentInput) (sha
 		Status:    shared.AgentCreated,
 		Runtime:   in.Runtime,
 		Model:     in.Model,
+		NodeID:    nodeID,
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
@@ -100,7 +109,7 @@ func (a *App) CreateLeader(ctx context.Context, in shared.CreateAgentInput) (sha
 			return err
 		}
 		return q.InsertAudit(ctx, "boss", "agent.create", agentID,
-			jsonString(map[string]any{"role": shared.RoleLeader, "runtime": cfg.Runtime, "model": cfg.Model, "roleTemplate": cfg.RoleTemplate}), now)
+			jsonString(map[string]any{"role": shared.RoleLeader, "runtime": cfg.Runtime, "model": cfg.Model, "roleTemplate": cfg.RoleTemplate, "nodeId": nodeID}), now)
 	})
 	if err != nil {
 		if sqlite.IsUniqueViolation(err) {
@@ -196,6 +205,29 @@ func (a *App) StartAgent(ctx context.Context, agentID string) (shared.Agent, err
 	}
 	if agent.Status == shared.AgentIdle || agent.Status == shared.AgentRunning {
 		return agent, nil
+	}
+
+	// M6.3 placement check: before the hub writes "starting", the target node
+	// must be online and advertise the agent's effective runtime. Injected
+	// in-process runtime tests (nodeExecution=false) skip this block.
+	if a.nodeExecution {
+		eff, _, _, derr := a.effectiveConfigFor(ctx, agent)
+		if derr != nil {
+			return shared.Agent{}, derr
+		}
+		targetRuntime := firstNonEmpty(eff.Runtime, agent.Runtime)
+		node, nerr := a.validateNodeForStart(ctx, agent, targetRuntime)
+		if nerr != nil {
+			return shared.Agent{}, nerr
+		}
+		if agent.NodeID == "" {
+			// Pin legacy rows (created before placement) to the resolved default
+			// so broker routing does not drift between calls.
+			if err := a.store.UpdateAgentNode(ctx, agent.ID, node.ID, nowString()); err != nil {
+				return shared.Agent{}, internal(err)
+			}
+			agent.NodeID = node.ID
+		}
 	}
 
 	// B7: DSH has no usable CLI default model — fail fast instead of a silent
@@ -294,11 +326,54 @@ func (a *App) UpdateAgentConfig(ctx context.Context, agentID string, patch json.
 			return shared.AgentDetail{}, shared.BadArg("unsupported runtime " + rt)
 		}
 	}
+	// M6.3 placement: nodeId is an agents-row field, not agent config. Strip it
+	// from the merge patch; changing it is only allowed before the first start.
+	configPatch := patch
+	changedNodeID := ""
+	if rawNode, ok := p["nodeId"]; ok {
+		var requested string
+		if err := json.Unmarshal(rawNode, &requested); err != nil {
+			return shared.AgentDetail{}, shared.BadArg("nodeId must be a string")
+		}
+		requested = strings.TrimSpace(requested)
+		if a.nodeExecution {
+			if requested == "" {
+				resolved, derr := a.defaultNodeID(ctx)
+				if derr != nil {
+					return shared.AgentDetail{}, derr
+				}
+				requested = resolved
+			}
+			if requested != agent.NodeID {
+				if agent.Status != shared.AgentCreated {
+					return shared.AgentDetail{}, shared.NewError(shared.CodeNodeImmutable,
+						"node cannot be changed after the agent has started").
+						WithHint("stop or recreate the agent on the target node; running agents keep their node")
+				}
+				node, nerr := a.resolveNodeForCreate(ctx, requested)
+				if nerr != nil {
+					return shared.AgentDetail{}, nerr
+				}
+				if node.ID != agent.NodeID {
+					changedNodeID = node.ID
+				}
+			}
+		} else if requested != "" && requested != agent.NodeID {
+			return shared.AgentDetail{}, shared.NewError(shared.CodeNodeImmutable,
+				"node cannot be changed when using an in-process runtime")
+		}
+		delete(p, "nodeId")
+		marshaled, merr := json.Marshal(p)
+		if merr != nil {
+			return shared.AgentDetail{}, internal(merr)
+		}
+		configPatch = marshaled
+	}
 	before, err := a.store.GetAgentConfig(ctx, agentID)
 	if err != nil {
 		return shared.AgentDetail{}, internal(err)
 	}
-	after, cerr := agents.MergeConfig(before, patch)
+	after, cerr := agents.MergeConfig(before, configPatch)
 	if cerr != nil {
 		return shared.AgentDetail{}, cerr
 	}
@@ -349,6 +424,15 @@ func (a *App) UpdateAgentConfig(ctx context.Context, agentID string, patch json.
 				if err := q.UpdateRoomMemberDisplayName(ctx, room.ID, agentID, newName); err != nil {
 					return err
 				}
+			}
+		}
+		if changedNodeID != "" {
+			if err := q.UpdateAgentNode(ctx, agentID, changedNodeID, now); err != nil {
+				return err
+			}
+			if err := q.InsertAudit(ctx, "boss", "agent.node", agentID,
+				jsonString(map[string]any{"from": agent.NodeID, "to": changedNodeID}), now); err != nil {
+				return err
 			}
 		}
 		return nil

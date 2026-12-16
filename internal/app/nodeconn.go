@@ -19,19 +19,31 @@ type NodeConnection interface {
 // replaces the previous connection.
 func (a *App) RegisterNodeConnection(nodeID string, conn NodeConnection) {
 	a.nodeConnsMu.Lock()
-	if old := a.nodeConns[nodeID]; old != nil && old != conn {
+	old := a.nodeConns[nodeID]
+	replaced := old != nil && old != conn
+	if replaced {
 		old.Close()
 	}
 	a.nodeConns[nodeID] = conn
 	a.nodeConnsMu.Unlock()
+	if replaced {
+		// Commands sent on the replaced socket will never be acked; fail them
+		// immediately so callers can retry instead of waiting for the timeout.
+		a.broker.failPendingForNode(nodeID)
+	}
 }
 
 // UnregisterNodeConnection removes conn only if it is still the active one.
 func (a *App) UnregisterNodeConnection(nodeID string, conn NodeConnection) {
+	removed := false
 	a.nodeConnsMu.Lock()
-	defer a.nodeConnsMu.Unlock()
 	if a.nodeConns[nodeID] == conn {
 		delete(a.nodeConns, nodeID)
+		removed = true
+	}
+	a.nodeConnsMu.Unlock()
+	if removed {
+		a.broker.failPendingForNode(nodeID)
 	}
 }
 
@@ -41,9 +53,27 @@ func (a *App) SendNodeFrame(ctx context.Context, nodeID string, frame nodewire.F
 	conn := a.nodeConns[nodeID]
 	a.nodeConnsMu.RUnlock()
 	if conn == nil {
-		return shared.NewError("NODE_OFFLINE", "node is not connected").WithHint("wait for the node to reconnect")
+		return shared.NewError(shared.CodeNodeOffline, "node is not connected").WithHint("wait for the node to reconnect")
 	}
 	return conn.Send(ctx, frame)
+}
+
+// HandleNodeFrame routes an inbound node frame (ack / agent event) to the node
+// broker. It is a no-op when the app runs with an injected in-process runtime
+// (unit tests / legacy mode).
+func (a *App) HandleNodeFrame(nodeID string, frame nodewire.Frame) {
+	if a.broker == nil {
+		return
+	}
+	a.broker.HandleFrame(nodeID, frame)
+}
+
+// IsNodeConnected reports whether a live node WebSocket is registered for
+// nodeID (used by the auto local node startup to wait briefly for its socket).
+func (a *App) IsNodeConnected(nodeID string) bool {
+	a.nodeConnsMu.RLock()
+	defer a.nodeConnsMu.RUnlock()
+	return a.nodeConns[nodeID] != nil
 }
 
 // NodeConnected refreshes node liveness/capabilities from node.hello.
@@ -74,6 +104,7 @@ func (a *App) CloseNodeConnection(nodeID string) {
 	conn := a.nodeConns[nodeID]
 	delete(a.nodeConns, nodeID)
 	a.nodeConnsMu.Unlock()
+	a.broker.failPendingForNode(nodeID)
 	if conn != nil {
 		conn.Close()
 	}

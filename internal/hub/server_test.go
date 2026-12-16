@@ -120,8 +120,10 @@ func TestAgentStartStopSpawnsRuntimePort(t *testing.T) {
 	if !ok {
 		t.Fatalf("runtime Spawn not called")
 	}
-	if !strings.HasSuffix(spec.Cwd, filepath.Join("agents", agentID, "work")) {
-		t.Fatalf("cwd = %q", spec.Cwd)
+	// M6.3: the hub no longer materializes runtime directories; the node picks
+	// its own workspace and Cwd must not point at a Hub path.
+	if spec.Cwd != "" {
+		t.Fatalf("hub must not set a runtime cwd, got %q", spec.Cwd)
 	}
 	if spec.MCPURL != "http://127.0.0.1:4517/mcp" || spec.TokenEnv != "AG_AGENT_TOKEN" {
 		t.Fatalf("spec = %+v", spec)
@@ -129,8 +131,8 @@ func TestAgentStartStopSpawnsRuntimePort(t *testing.T) {
 	if spec.Env["AG_AGENT_TOKEN"] == "" {
 		t.Fatalf("agent token env missing")
 	}
-	if fi, err := os.Stat(spec.Cwd); err != nil || !fi.IsDir() {
-		t.Fatalf("work dir not created: %v", err)
+	if fi, err := os.Stat(filepath.Join(env.dir, "agents", agentID)); err == nil && fi.IsDir() {
+		t.Fatalf("hub created a per-agent runtime dir: %s", filepath.Join(env.dir, "agents", agentID))
 	}
 
 	status, body = env.do(http.MethodPost, "/api/v1/agents/"+agentID+"/stop", env.boss, nil)

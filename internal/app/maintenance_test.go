@@ -11,7 +11,7 @@ import (
 func TestMaintenanceCleansTmpAndOldLogs(t *testing.T) {
 	env := newAppEnvOpts(t, func(d *Deps) { d.TmpRetentionDays = 7; d.TmpMaxPerAgentMB = 200 })
 	leaderID, _, _ := env.createLeader("周")
-	agentWork := filepath.Join(env.dir, "agents", leaderID, "work")
+	agentWork := filepath.Join(env.dir, "tmp", leaderID)
 	tmpOld := filepath.Join(agentWork, ".agent-groups", "tmp", "room_read-old")
 	tmpNew := filepath.Join(agentWork, ".agent-groups", "tmp", "room_read-new")
 	for _, dir := range []string{tmpOld, tmpNew} {
@@ -40,7 +40,7 @@ func TestMaintenanceCleansTmpAndOldLogs(t *testing.T) {
 func TestMaintenanceEnforcesPerAgentTmpBudget(t *testing.T) {
 	env := newAppEnvOpts(t, func(d *Deps) { d.TmpRetentionDays = 7; d.TmpMaxPerAgentMB = 1 })
 	leaderID, _, _ := env.createLeader("周")
-	tmpDir := filepath.Join(env.dir, "agents", leaderID, "work", ".agent-groups", "tmp")
+	tmpDir := filepath.Join(env.dir, "tmp", leaderID, ".agent-groups", "tmp")
 	// Two dirs × ~0.8MB each exceed the 1MB per-agent cap; the oldest goes first.
 	for i, name := range []string{"d1", "d2"} {
 		dir := filepath.Join(tmpDir, name)

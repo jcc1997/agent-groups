@@ -3,10 +3,12 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/nodewire"
 	"agent-groups/internal/platform/id"
 	"agent-groups/internal/platform/token"
 )
@@ -124,8 +126,163 @@ func (a *App) RevokeNode(ctx context.Context, nodeID string) error {
 		return mapNotFound("node not found")
 	}
 	_ = a.store.InsertAudit(ctx, shared.BossMemberID, "node.revoke", nodeID, "{}", nowString())
+	// Tell a connected node to stop its agents before dropping the socket.
+	if a.IsNodeConnected(nodeID) {
+		payload, _ := json.Marshal(nodewire.NodeRevoked{Reason: "revoked by boss"})
+		sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = a.SendNodeFrame(sendCtx, nodeID, nodewire.Frame{Type: nodewire.TypeNodeRevoked, Payload: payload})
+		cancel()
+	}
 	a.CloseNodeConnection(nodeID)
 	return nil
+}
+
+// SetLocalNodeID records the node auto-registered/started by this hub (cmd
+// localnode). It is the default placement target for leaders created without
+// an explicit nodeId and for niuma without a leader node.
+func (a *App) SetLocalNodeID(nodeID string) {
+	a.localNodeMu.Lock()
+	a.localNodeID = strings.TrimSpace(nodeID)
+	a.localNodeMu.Unlock()
+}
+
+func (a *App) localNode() string {
+	a.localNodeMu.RLock()
+	defer a.localNodeMu.RUnlock()
+	return a.localNodeID
+}
+
+// defaultNodeID resolves the placement default: the tracked local node when it
+// still exists and is not revoked, else the single online non-revoked node.
+func (a *App) defaultNodeID(ctx context.Context) (string, error) {
+	if id := a.localNode(); id != "" {
+		node, found, err := a.store.GetNode(ctx, id)
+		if err != nil {
+			return "", internal(err)
+		}
+		if found && node.RevokedAt == "" {
+			return node.ID, nil
+		}
+	}
+	rows, err := a.store.ListNodes(ctx)
+	if err != nil {
+		return "", internal(err)
+	}
+	now := time.Now().UTC()
+	online := make([]shared.Node, 0, 1)
+	for _, row := range rows {
+		if row.RevokedAt != "" {
+			continue
+		}
+		if decorateNode(row, now).Status == shared.NodeOnline {
+			online = append(online, row)
+		}
+	}
+	switch len(online) {
+	case 0:
+		return "", shared.NewError(shared.CodeNodeOffline, "no online execution node is available").
+			WithHint("start or join an ag-node first (Setup step 05 / Settings → 执行节点), or pass nodeId explicitly")
+	case 1:
+		return online[0].ID, nil
+	default:
+		return "", shared.BadArg("nodeId is required when multiple execution nodes are online").
+			WithHint("pick an online node in the create form or pass nodeId")
+	}
+}
+
+// resolveNodeForCreate validates the placement target at creation time: an
+// explicit node must exist and not be revoked (it may be offline; StartAgent
+// enforces online at start time). Empty nodeId uses defaultNodeID.
+func (a *App) resolveNodeForCreate(ctx context.Context, nodeID string) (shared.Node, error) {
+	nodeID = strings.TrimSpace(nodeID)
+	if nodeID == "" {
+		resolved, err := a.defaultNodeID(ctx)
+		if err != nil {
+			return shared.Node{}, err
+		}
+		nodeID = resolved
+	}
+	node, found, err := a.store.GetNode(ctx, nodeID)
+	if err != nil {
+		return shared.Node{}, internal(err)
+	}
+	if !found {
+		return shared.Node{}, shared.NotFound("node not found: " + nodeID)
+	}
+	if node.RevokedAt != "" {
+		return shared.Node{}, shared.NewError(shared.CodeNodeOffline, "node is revoked: "+node.Name).
+			WithHint("choose another execution node")
+	}
+	return decorateNode(node, time.Now().UTC()), nil
+}
+
+// resolveNodeForAgent returns the node an existing agent is placed on. It
+// requires the node to exist and not be revoked, but does not require it to be
+// online (Stop/cleanup still route to a recently-lost node when reachable).
+func (a *App) resolveNodeForAgent(ctx context.Context, agent shared.Agent) (shared.Node, error) {
+	nodeID := strings.TrimSpace(agent.NodeID)
+	if nodeID == "" {
+		resolved, err := a.defaultNodeID(ctx)
+		if err != nil {
+			return shared.Node{}, err
+		}
+		nodeID = resolved
+	}
+	node, found, err := a.store.GetNode(ctx, nodeID)
+	if err != nil {
+		return shared.Node{}, internal(err)
+	}
+	if !found {
+		return shared.Node{}, shared.NewError(shared.CodeNodeOffline, "node not found: "+nodeID).
+			WithHint("the agent's execution node is missing; recreate the agent on an available node")
+	}
+	if node.RevokedAt != "" {
+		return shared.Node{}, shared.NewError(shared.CodeNodeOffline, "node is revoked: "+node.Name).
+			WithHint("the agent cannot run on a revoked node")
+	}
+	return decorateNode(node, time.Now().UTC()), nil
+}
+
+// validateNodeForStart enforces D8 §5 at start time: the target node must be
+// online and advertise the agent's effective runtime.
+func (a *App) validateNodeForStart(ctx context.Context, agent shared.Agent, runtimeName string) (shared.Node, error) {
+	node, err := a.resolveNodeForAgent(ctx, agent)
+	if err != nil {
+		return shared.Node{}, err
+	}
+	if node.Status != shared.NodeOnline {
+		return shared.Node{}, shared.NewError(shared.CodeNodeOffline,
+			fmt.Sprintf("node %q is %s; cannot start agent %s", node.Name, node.Status, agent.ID)).
+			WithHint("wait for the node to reconnect or start the agent on an online node")
+	}
+	if runtimeName != "" && !nodeHasRuntime(node, runtimeName) {
+		return shared.Node{}, shared.NewError(shared.CodeRuntimeUnavailable,
+			fmt.Sprintf("runtime %q is not available on node %q", runtimeName, node.Name)).
+			WithHint("choose a node whose capabilities advertise this runtime, or install/login the runtime on the node")
+	}
+	return node, nil
+}
+
+// nodeHasRuntime reports whether the node's advertised capabilities include
+// runtimeName. Unknown/empty capabilities never match.
+func nodeHasRuntime(node shared.Node, runtimeName string) bool {
+	if runtimeName == "" || len(node.Capabilities) == 0 {
+		return false
+	}
+	var caps struct {
+		Runtimes []struct {
+			ID string `json:"id"`
+		} `json:"runtimes"`
+	}
+	if err := json.Unmarshal(node.Capabilities, &caps); err != nil {
+		return false
+	}
+	for _, rt := range caps.Runtimes {
+		if rt.ID == runtimeName {
+			return true
+		}
+	}
+	return false
 }
 
 // HeartbeatNode authenticates a node token and refreshes capabilities/status.

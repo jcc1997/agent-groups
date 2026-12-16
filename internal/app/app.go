@@ -27,8 +27,12 @@ import (
 
 // Deps are the application dependencies, assembled in cmd/agent-groups.
 type Deps struct {
-	Store     ports.Store
-	Runtime   runtime.Port // optional: falls back to a port returning RUNTIME_UNAVAILABLE
+	Store ports.Store
+	// Runtime is the execution port. Production leaves it nil: the hub then
+	// runs in node mode and routes execution to ag-node through nodeBroker
+	// (M6.3). Tests inject a fake runtime here and stay in the legacy
+	// in-process mode.
+	Runtime   runtime.Port
 	Bus       *events.Bus
 	Detector  ports.RuntimeDetector
 	Knowledge ports.Knowledge
@@ -111,6 +115,14 @@ type App struct {
 	nodeConnsMu sync.RWMutex
 	nodeConns   map[string]NodeConnection
 
+	// M6.3 node execution: enabled when Deps.Runtime is nil. broker implements
+	// runtime.Port over the node WebSocket; localNodeID is the auto-started
+	// local node used as the default placement target.
+	nodeExecution bool
+	broker        *nodeBroker
+	localNodeMu   sync.RWMutex
+	localNodeID   string
+
 	// turns tracks the per-agent current turn for the D2 §8.1 reply contract.
 	turnsMu sync.Mutex
 	turns   map[string]*turnState
@@ -133,9 +145,6 @@ type App struct {
 // New builds the application service root.
 func New(d Deps) *App {
 	rt := d.Runtime
-	if rt == nil {
-		rt = unavailableRuntime{}
-	}
 	bus := d.Bus
 	if bus == nil {
 		bus = events.New()
@@ -184,6 +193,13 @@ func New(d Deps) *App {
 		e2eFakeRuntime:       os.Getenv("AG_E2E_FAKE_RUNTIME") == "1",
 	}
 	a.dispatcher = newDeliveryDispatcher(a)
+	if rt == nil {
+		// M6.3: no injected runtime => Hub is control-plane only; agents are
+		// executed by ag-node and reached through nodeBroker.
+		a.nodeExecution = true
+		a.broker = newNodeBroker(a)
+		a.runtime = a.broker
+	}
 	return a
 }
 

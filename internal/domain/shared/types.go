@@ -452,6 +452,9 @@ type CreateAgentInput struct {
 	// empty role defaults to leader.
 	Role     string `json:"role,omitempty"`
 	LeaderID string `json:"leaderId,omitempty"`
+	// NodeID selects the execution node (M6.3 placement). Empty means the
+	// default local node for a leader; niuma default to their leader's node.
+	NodeID string `json:"nodeId,omitempty"`
 	// Typed convenience fields merged into Config (stage1 create-leader form).
 	RoleTemplate        string        `json:"roleTemplate,omitempty"`
 	Prompt              string        `json:"prompt,omitempty"`
@@ -494,13 +497,15 @@ type CustomSkill struct {
 
 // WorkerCreateInput is the worker_spawn / POST /leaders/{id}/workers body.
 type WorkerCreateInput struct {
-	Name         string          `json:"name"`
-	Runtime      string          `json:"runtime,omitempty"`
-	Model        string          `json:"model,omitempty"`
-	Provider     string          `json:"provider,omitempty"`
-	RoleTemplate string          `json:"roleTemplate,omitempty"`
-	Role         string          `json:"role,omitempty"` // alias for RoleTemplate (dev|qa|general)
-	ProjectID    string          `json:"projectId,omitempty"`
+	Name         string `json:"name"`
+	Runtime      string `json:"runtime,omitempty"`
+	Model        string `json:"model,omitempty"`
+	Provider     string `json:"provider,omitempty"`
+	RoleTemplate string `json:"roleTemplate,omitempty"`
+	Role         string `json:"role,omitempty"` // alias for RoleTemplate (dev|qa|general)
+	ProjectID    string `json:"projectId,omitempty"`
+	// NodeID selects the execution node; empty defaults to the leader's node.
+	NodeID       string          `json:"nodeId,omitempty"`
 	Prompt       string          `json:"prompt,omitempty"`
 	Skills       []string        `json:"skills,omitempty"`
 	CustomSkills []CustomSkill   `json:"customSkills,omitempty"`

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"agent-groups/internal/app"
 	"agent-groups/internal/domain/shared"
@@ -41,6 +42,9 @@ func startLocalNode(ctx context.Context, application *app.App, hubDataDir, hubUR
 			return nil, err
 		}
 	}
+	// Record the default placement target immediately (even before the socket
+	// connects): agents created with no explicit nodeId land on this node.
+	application.SetLocalNodeID(cfg.NodeID)
 	if err := os.MkdirAll(cfg.WorkspaceRoot, 0o700); err != nil {
 		return nil, fmt.Errorf("create local node workspace: %w", err)
 	}
@@ -65,6 +69,21 @@ func startLocalNode(ctx context.Context, application *app.App, hubDataDir, hubUR
 		return nil, fmt.Errorf("start local node: %w", err)
 	}
 	logger.Info("local execution node started", "nodeId", cfg.NodeID, "pid", cmd.Process.Pid, "log", logPath)
+	// Wait briefly for the node's WebSocket so an immediately following API
+	// call (setup, E2E after hub restart) does not race the connection. A
+	// timeout only warns: manual join-token fallback still works.
+	deadline := time.Now().Add(5 * time.Second)
+waitLoop:
+	for !application.IsNodeConnected(cfg.NodeID) && time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			break waitLoop
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	if !application.IsNodeConnected(cfg.NodeID) {
+		logger.Warn("local execution node websocket not ready yet", "nodeId", cfg.NodeID)
+	}
 	go func() {
 		err := cmd.Wait()
 		_ = logFile.Close()

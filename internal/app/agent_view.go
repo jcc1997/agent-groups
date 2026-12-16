@@ -16,21 +16,23 @@ import (
 	"agent-groups/internal/runtime"
 )
 
-// agentFile is agents/<id>/agent.json: token only (lead ruling Q9: DB
-// agent_configs is the config source; this file carries identity + raw MCP token
-// needed for runtime env injection). Not in git.
+// agentFile is agents/<id>.json: token only (lead ruling Q9: DB agent_configs
+// is the config source; this file carries identity + raw MCP token needed for
+// runtime env injection). It lives under <data>/agents/ (auto-git ignored) but
+// as a flat file, so the hub never creates a per-agent runtime directory.
+// Not in git.
 type agentFile struct {
 	AgentID string `json:"agentId"`
 	Role    string `json:"role"`
 	Token   string `json:"token"`
 }
 
-func (a *App) agentDir(agentID string) string {
-	return filepath.Join(a.dataDir, "agents", agentID)
+func (a *App) agentFile(agentID string) string {
+	return filepath.Join(a.dataDir, "agents", agentID+".json")
 }
 
 func (a *App) writeAgentFile(agent shared.Agent, rawToken string) error {
-	dir := a.agentDir(agent.ID)
+	dir := filepath.Join(a.dataDir, "agents")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -38,11 +40,11 @@ func (a *App) writeAgentFile(agent shared.Agent, rawToken string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "agent.json"), raw, 0o600)
+	return os.WriteFile(a.agentFile(agent.ID), raw, 0o600)
 }
 
 func (a *App) readAgentToken(agentID string) (string, bool) {
-	raw, err := os.ReadFile(filepath.Join(a.agentDir(agentID), "agent.json"))
+	raw, err := os.ReadFile(a.agentFile(agentID))
 	if err != nil {
 		return "", false
 	}
@@ -333,13 +335,8 @@ func dshDefaults(runtimeName, model, provider string) (string, string) {
 }
 
 func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.AgentSpec, error) {
-	workDir := filepath.Join(a.dataDir, "agents", agent.ID, "work")
-	if err := os.MkdirAll(workDir, 0o700); err != nil {
-		return runtime.AgentSpec{}, shared.InternalErr("create agent work dir: " + err.Error())
-	}
-
 	// The per-agent MCP token is minted once at creation and kept in
-	// agents/<id>/agent.json (0600); only its hash lives in the DB.
+	// agents/<id>.json (0600); only its hash lives in the DB.
 	rawToken, ok := a.readAgentToken(agent.ID)
 	if !ok || rawToken == "" {
 		newToken, hash := token.Generate(token.KindAgent)
@@ -412,7 +409,6 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 		Runtime:        effectiveRuntime,
 		Model:          effectiveModel,
 		Provider:       effectiveProvider,
-		Cwd:            workDir,
 		SessionID:      agent.SessionID,
 		PermissionMode: permissionMode,
 		MCPURL:         a.mcpURL,
