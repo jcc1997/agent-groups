@@ -257,16 +257,16 @@ function createSecretaryAndContinue(): void {
           <div v-else-if="step === 2" class="ob-plate ob-rooms">
             <div class="ob-plate-top"><span>房间 / 03</span><span>Leader 房间 · 会议 · 验收</span></div>
             <div class="ob-mini-tabs"><span>Leader 房间</span><span class="on">会议</span><span>验收</span></div>
-            <div class="ob-mini-bubble"><b>林 leader</b><span>需要你定：这一轮是否包含跨零点对账？</span></div>
+            <div class="ob-mini-bubble"><b>Brave Alice</b><span>需要你定：这一轮是否包含跨零点对账？</span></div>
             <div class="ob-mini-bubble me">先不包含，跨零点放下一轮。</div>
             <div class="ob-mini-record"><b>上下文卡</b><span>需求已更新 · 范围 / 验收 / 下一步</span></div>
           </div>
 
           <div v-else-if="step === 3" class="ob-plate ob-attention">
             <div class="ob-plate-top"><span>需要你的事 / 04</span><span>2 待处理</span></div>
-            <div class="ob-attention-row"><span class="avatar">林</span><div><b>林 leader</b><span>需要你定：这一轮是否包含跨零点对账</span></div><span class="tag alert">会议</span></div>
-            <div class="ob-attention-row"><span class="avatar">周</span><div><b>周 leader</b><span>申请一次越界操作</span></div><span class="tag alert">审批</span></div>
-            <div class="ob-attention-row"><span class="avatar">赵</span><div><b>赵 leader</b><span>办公室已交付第一版</span></div><span class="tag">知会</span></div>
+            <div class="ob-attention-row"><span class="avatar">B</span><div><b>Brave Alice</b><span>需要你定：这一轮是否包含跨零点对账</span></div><span class="tag alert">会议</span></div>
+            <div class="ob-attention-row"><span class="avatar">C</span><div><b>Calm Oscar</b><span>申请一次越界操作</span></div><span class="tag alert">审批</span></div>
+            <div class="ob-attention-row"><span class="avatar">S</span><div><b>Sunny Leo</b><span>办公室已交付第一版</span></div><span class="tag">知会</span></div>
             <div class="ob-attention-foot"><span class="dot"></span><span>审批 / 知会是消息；只有会议 / 验收占待办。</span></div>
           </div>
 

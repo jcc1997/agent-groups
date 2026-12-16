@@ -17,6 +17,7 @@ const props = defineProps<{
   discussionOnly?: boolean
   mentionNames?: string[]
   secretaryName?: string
+  skillIds?: string[]
   onAfterSend?: () => void
 }>()
 
@@ -40,7 +41,12 @@ const pageTokenSources = computed<ComposerTokenSource[]>(() => {
     sources.push({
       type: 'mention',
       label: '成员',
-      items: props.mentionNames.map((name) => ({ type: 'mention', id: name, label: name, description: '在会成员' })),
+      items: props.mentionNames.map((name) => ({
+        type: 'mention',
+        id: name,
+        label: name,
+        description: name === 'Secretary' || name === props.secretaryName ? '幕僚长' : 'Leader',
+      })),
     })
   }
   return props.discussionOnly ? sources.filter((source) => source.type === 'mention') : sources
@@ -85,6 +91,7 @@ function send(payload: ComposerPayload) {
       :on-update="updateDraft"
       :on-send="send"
       :token-sources="pageTokenSources"
+      :skill-ids="props.skillIds"
       :readonly="props.readonly"
     />
   </div>
@@ -97,6 +104,7 @@ function send(payload: ComposerPayload) {
     :on-update="updateDraft"
     :on-send="send"
     :token-sources="pageTokenSources"
+    :skill-ids="props.skillIds"
     :readonly="props.readonly"
   />
   <MeetingMedium
@@ -110,6 +118,7 @@ function send(payload: ComposerPayload) {
     :chat-open="state.chatOpen"
     :on-chat-open-change="setChatOpen"
     :token-sources="pageTokenSources"
+    :skill-ids="props.skillIds"
     :readonly="props.readonly"
   />
   <MeetingMobile
@@ -122,6 +131,7 @@ function send(payload: ComposerPayload) {
     :on-update="updateDraft"
     :on-send="send"
     :token-sources="pageTokenSources"
+    :skill-ids="props.skillIds"
     :readonly="props.readonly"
   />
 </template>

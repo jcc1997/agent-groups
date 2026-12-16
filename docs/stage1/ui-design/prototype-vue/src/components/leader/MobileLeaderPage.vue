@@ -4,6 +4,7 @@ import type { ComposerToken, Leader, Message, RoomKind, Route, Secretary, Thread
 import { acceptance } from '../../data'
 import { useLeaderRoom } from '../../composables/useLeaderRoom'
 import { leaderPresence, roomLabel } from '../../lib/leader'
+import { agentSkills, niumaMembers } from '../../lib/skills'
 import { routePath } from '../../router'
 import Icon from '../Icon.vue'
 import LeaderConfig from '../LeaderConfig.vue'
@@ -11,7 +12,6 @@ import MessageCard from '../MessageCard.vue'
 import AcceptanceCard from '../room/AcceptanceCard.vue'
 import MobileLeaderIndex from './MobileLeaderIndex.vue'
 import Tabs from '../ui/Tabs.vue'
-import Avatar from '../ui/Avatar.vue'
 import Button from '../ui/Button.vue'
 import CreateDialog from '../ui/CreateDialog.vue'
 import Composer from '../ui/Composer.vue'
@@ -93,10 +93,22 @@ const chatMembers = computed(() => {
   return [...names]
 })
 const mentionNames = computed(() => ['Secretary', ...chatMembers.value.filter((name) => name !== '你')])
+const leaderSkillIds = computed(() => (leader.value ? agentSkills[leader.value.id] : undefined))
+function mentionDescription(name: string) {
+  if (name === 'Secretary' || name === props.secretary.name) return '幕僚长'
+  if (props.leaders.some((item) => item.name === name)) return 'Leader'
+  const member = niumaMembers.find((item) => name === item.name || name.startsWith(`${item.name}（`))
+  return member ? `niuma · ${member.role}` : undefined
+}
 const composerTokenSources = computed(() => [{
   type: 'mention',
   label: '成员',
-  items: mentionNames.value.map((name) => ({ type: 'mention', id: name, label: name })),
+  items: mentionNames.value.map((name) => ({
+    type: 'mention',
+    id: name,
+    label: name,
+    description: mentionDescription(name),
+  })),
 }])
 const acceptanceCardMessage = computed<Message>(() => ({
   id: 'acceptance-card',
@@ -134,7 +146,6 @@ function handleThreadToggle(message: Message, open: boolean) {
       <header class="room-head">
         <div class="room-head-inner">
         <div class="room-title-row">
-          <Avatar :name="leader.name" :seed="leader.id" size="md" />
           <div>
             <div class="room-name">{{ leader.name }}</div>
             <div class="room-meta">
@@ -252,6 +263,7 @@ function handleThreadToggle(message: Message, open: boolean) {
         :on-send="send"
         :reply-to="threadTarget ? { name: threadTarget.name, excerpt: threadTarget.text, onCancel: cancelThread } : undefined"
         :token-sources="composerTokenSources"
+        :skill-ids="leaderSkillIds"
         :token-request="tokenRequest || undefined"
       />
       <Composer
@@ -261,6 +273,7 @@ function handleThreadToggle(message: Message, open: boolean) {
         :on-send="sendAcceptance"
         :reply-to="threadTarget ? { name: threadTarget.name, excerpt: threadTarget.text, onCancel: cancelThread } : undefined"
         :token-sources="composerTokenSources"
+        :skill-ids="leaderSkillIds"
         :token-request="tokenRequest || undefined"
       />
     </section>

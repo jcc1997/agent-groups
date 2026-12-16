@@ -32,7 +32,7 @@
 │                                                                          │
 │ ← 会议列表     支付对账跨零点范围                                          │
 │                 创建于 09:30                                               │
-│   林 leader、周 leader + Secretary  · 支付对账  [进行中]  site: …  [结束会议] │
+│   Brave Alice、Calm Oscar + Secretary  · 支付对账  [进行中]  site: …  [结束会议] │
 │                                                                          │
 │   范围 4   方案 2   风险 2   待讨论 2                                       │
 │   ──────────────────────────────────────────────────────────────         │
@@ -56,7 +56,7 @@
 ┌─ 顶栏 … site: meeting room · 周会：迁移脚本 ────────────────────────────┐
 │ ← 会议列表     周会：迁移脚本                                              │
 │                 创建于 …                                                   │
-│   林 leader、周 leader + Secretary   [无关联需求 · 仅讨论]  [进行中]  site: …  [结束会议] │
+│   Brave Alice、Calm Oscar + Secretary   [无关联需求 · 仅讨论]  [进行中]  site: …  [结束会议] │
 │                                                                          │
 │   讨论时间线（占满主区；消息最大宽约 72–78%）                              │
 │   …                                                                      │
@@ -142,7 +142,7 @@
 - 作者样式：
   - Secretary：独立 author 样式 `Secretary · 代表 boss`；`authorKind=secretary`，不冒充 boss；
   - boss：`你` / `Boss`；leader / niuma：各自名字与角色色。
-- 支持：thread、@成员、图片附件；关联需求时支持白板节点 token（`[[白板#页#^块]]`），无关联需求时不出现白板 token 候选；
+- 支持：thread、@成员、`/` 或 `/skill` 的 skill 候选、图片附件；`@` 与 skill 共用竖排候选浮层（`@` 行 = 名字 + 角色 / 描述；skill 行 = skill id + description，可滚动、hover / active、↑↓、Enter、Esc）；关联需求时支持白板节点 token（`[[白板#页#^块]]`），无关联需求时不出现白板 token 候选；
 - 输入框 placeholder：`说点什么…`；Enter 发送、Shift+Enter 换行（IME 组合不发送）；草稿按会议 + 房间持久化（切到列表再回来不丢；刷新保留）；
 - 发送失败：气泡错误 + `重发`，保留输入；发送中 pending；
 - 无 `@全体成员`；不硬性禁言（leader 也可发言，boss 可打断/直接发言）。
@@ -151,7 +151,8 @@
   - 被 @ 的会议成员 site → `meeting room · <标题>`（在场面板/顶栏随之更新）；不弹确认；
   - **不会把非会议成员拉进会议**；@ 非成员不会产生邀请/入会（v1 不支持会中加人，需重新发起会议）；
   - leader / niuma 的 @ 只作普通提及（不触发召回、不召唤秘书）；leader 的 @ 不触发 secretary；
-  - composer 的 @ 候选 = 本会议成员（含 Secretary，排除自己/重复）；候选带角色标签（Secretary / Leader / Niuma）；
+  - composer 的 @ 候选 = 本会议成员（含 Secretary，排除自己 / 重复）；竖排候选行 = 名字 + 角色 / 描述（Secretary / Leader / Niuma）；与 `/skill` 共用同一浮层；
+  - composer 输入 `/` 或在词首输入 `/skill` → 参会者已选 skills 的并集（skill id + description）竖排候选；选中插入 `/skill-id` token；
   - boss/secretary 的 @ 是「找人回会议房」不是「禁言/强制发言」；`@` 强制召回只影响 site，不改变成员关系。
 - 成员在会议中可能被强制召回离开（例如 boss 去某 leader 房间发消息，把该 leader 召回）：被召回者的 site 变为其 leader 房间；会议仍进行；结束时不把它再拉回会议（保留当前 site）。
 - 秘书已停止时：@ 秘书不触发回复；会议讨论照常进行（不阻塞）；提示 `秘书已停止，去 设置 → Secretary 启动`。
@@ -218,7 +219,8 @@
 | 操作 | 控件 / 命中区 | 行为 |
 |---|---|---|
 | 发言（主） | 输入框 + `发送`；Enter | 发送消息；发送成功触发 boss site → 本会议（若尚未） |
-| @ 成员 | 输入 `@` / @ 入口；候选列表 | 插入 mention；发送后 boss/secretary @ 触发强制召回 |
+| @ 成员 | 输入 `@` / @ 入口；竖排候选列表（名字 + 角色 / 描述） | 插入 mention；发送后 boss/secretary @ 触发强制召回 |
+| Skill 候选 | 输入 `/` 或 `/skill`；竖排候选（skill id + description） | ↑↓ 选择、Enter 选中、Esc 关闭；插入 `/skill-id` token |
 | 结束会议（主/危险） | 头部 `结束会议`（仅 boss、open）→ 确认框 `确认结束` | 关闭会议 + 回退 site（见 §5） |
 | 切换白板页 | 页 tab | 切页；讨论草稿不丢 |
 | 复制块引用 / 拖拽排序 | 白板块 gutter（仅关联需求） | 见 [whiteboard.md](whiteboard.md) |
@@ -244,7 +246,7 @@
 - 头部按钮、页 tab、白板块删除等均可 Tab 聚焦并有可见 focus ring；
 - 会议房打开：焦点默认在标题（或从列表进入时的标题容器），Tab 顺序：返回 → 标题/关联 → 成员 → 结束会议（boss）→ 白板页 tab → 白板 → 讨论/输入框；
 - `结束会议` 确认框：焦点移入确认框，`取消` 为初始焦点（安全默认）；Esc 取消；确认后焦点回正文；失败时错误 `role=alert`；
-- @ 候选：上下键选择、Enter 确认、Esc 关闭；mention 后可 Backspace 删除；
+- @ / skill 候选：上下键选择、Enter 确认、Esc 关闭（Tab 也关闭）；竖排可滚动、hover / active；mention 或 skill token 后可 Backspace 整体删除；
 - 新消息自动滚动：用户在底部时跟随；否则显示「有新消息」可点；
 - 关闭/失败/只读提示用 `role=status` / `alert` 可播报；白板实时更新规则沿用 whiteboard。
 
@@ -311,7 +313,7 @@
 
 - 会议房由全局 `#/meetings/<id>` 进入，不再属于某个 leader，也没有 leader 会议 tab；多 leader 会议可正常展示全部成员（含 secretary）。
 - 会议房仍保留「讨论 + 需求白板」结构：关联需求时显示该需求共享白板（多页）；未关联需求时仅讨论、不新建会议级白板；会议结束不锁定白板。
-- 成员可发言；secretary 消息有 `Secretary · 代表 boss` 独立样式；`@` 候选含秘书与成员；只有 boss/secretary 的 @ 触发强制召回，leader @ 不触发；不拉非成员。
+- 成员可发言；secretary 消息有 `Secretary · 代表 boss` 独立样式；`@` 候选含秘书与成员（竖排）；`/` 或 `/skill` 候选为参会者已选 skills 并集；只有 boss/secretary 的 @ 触发强制召回，leader @ 不触发；不拉非成员。
 - 只有 boss（UI 按钮）或 secretary（按 boss 指令，工具）可关会；leader 不可关；`结束会议` 不因缺纪要/结论禁用，也无纪要必填表单/独立 summary LLM。
 - 关闭后：仍在会议房的成员回 `preMeetingSiteId`；已强制召回离开的保持当前 site；聊天只读可查；会议保留在列表 `已结束`；不能重开，需新建会议。
 - 关闭时 boss 停留在只读历史并看到 `已结束 · 只读` 横幅、回退 site 提示与 `返回 <label>` 按钮；失败可重试且不改 site。

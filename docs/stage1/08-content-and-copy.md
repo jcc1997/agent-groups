@@ -144,4 +144,4 @@ B：<方案>；风险：<...>
 - 是否支持英文；
 - leader 汇报是否强制 3 句（还是 1–5 句）；
 - 时间/数字格式。
-- site 标签沿用 `siteLabel()` 英文短串（`boss room` / `林 leader room` / `林 leader office room` / `meeting room · <会议标题>` / `acceptance room · 陈 leader`，中文释义附后；leader 名字原样拼，不重复加 "leader"）；不造 away / 外派 / 跟随中之类状态文案。
+- site 标签沿用 `siteLabel()` 英文短串（`boss room` / `Brave Alice room` / `Brave Alice office room` / `meeting room · <会议标题>` / `acceptance room · Quiet Hana`，中文释义附后；leader 名字原样拼，不重复加 "leader"）；不造 away / 外派 / 跟随中之类状态文案。

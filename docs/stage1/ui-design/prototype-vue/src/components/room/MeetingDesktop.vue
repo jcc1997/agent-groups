@@ -12,6 +12,7 @@ defineProps<{
   onUpdate: (value: string) => void
   onSend: (payload: ComposerPayload) => void
   tokenSources?: ComposerTokenSource[]
+  skillIds?: string[]
   readonly?: boolean
 }>()
 </script>
@@ -19,6 +20,6 @@ defineProps<{
 <template>
   <div class="meeting-desktop">
     <BoardContent :page-id="pageId" :on-page-change="onPageChange" :readonly="readonly" />
-    <Conversation :messages="messages" :draft="draft" :on-update="onUpdate" :on-send="onSend" :token-sources="tokenSources" :readonly="readonly" />
+    <Conversation :messages="messages" :draft="draft" :on-update="onUpdate" :on-send="onSend" :token-sources="tokenSources" :skill-ids="skillIds" :readonly="readonly" />
   </div>
 </template>

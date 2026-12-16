@@ -20,7 +20,7 @@ boss 能配置一个 leader 的运行时、提示词、skills、工具与权限�
 ## 3. 结构
 
 ```
-Leader 配置：林 leader
+Leader 配置：Brave Alice
 ├─ 左侧目录：基础 / 提示词 / Skills / 工具与权限 / 团队 / 知识
 ├─ 右侧：当前分区内容
 └─ 顶部：[图标返回] 取消 / 保存
@@ -43,7 +43,7 @@ Leader 配置：林 leader
 | 默认项目 | 可空 |
 | 工作语言 | 中文 / English |
 | 头像颜色 | 视觉标识 |
-| site（只读） | `site: <当前 label>`（如 `林 leader room` / `林 leader office room` / `meeting room · <标题>` / `acceptance room · 林 leader`）；仅展示，**不可在此手工修改** |
+| site（只读） | `site: <当前 label>`（如 `Brave Alice room` / `Brave Alice office room` / `meeting room · <标题>` / `acceptance room · Brave Alice`）；仅展示，**不可在此手工修改** |
 
 - site 只随发消息 / 强制召回 / 会议出入场 / 显式 `room_enter` 改变；在配置页停留不改变 site；
 - 成员关系相关只读提示：leader room 固定成员 = boss + 该 leader + secretary；新 leader room 自动包含 secretary（由创建流程保证，不在本页编辑）。

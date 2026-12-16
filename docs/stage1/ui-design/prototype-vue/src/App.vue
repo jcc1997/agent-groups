@@ -134,8 +134,7 @@ const topbarSubtitle = computed(() => {
   }
   if (current.name === 'leader-config') return activeLeader.value?.name || ''
   if (current.name === 'secretary') {
-    const status = secretary.status === 'busy' ? '工作中' : secretary.status === 'sleeping' ? '已停止' : '随行'
-    return `Secretary · ${status}`
+    return 'Secretary'
   }
   if (current.name === 'meeting') {
     const meeting = activeMeeting.value
@@ -412,8 +411,8 @@ function secretaryReplyFor(text: string): string {
   if (text.includes('删掉') || text.includes('删除')) {
     return '删除 leader 是破坏性操作。如果确定要删，请把 leader 的名字和原因一起告诉我；我会按你的明确指令执行。'
   }
-  if (text.includes('周') && text.includes('审批')) {
-    return '周 leader 的越界审批还在待你裁决：只写临时目录，风险低。需要我准备同意或拒绝的结论吗？'
+  if (lower.includes('calm') && text.includes('审批')) {
+    return 'Calm Oscar 的越界审批还在待你裁决：只写临时目录，风险低。需要我准备同意或拒绝的结论吗？'
   }
   return '收到。我会跟进这件事：先把你的要求整理成给对应 leader 的 prompt，再同步结果给你。'
 }
@@ -524,8 +523,6 @@ useEventListener(window, 'hashchange', syncRoute)
       subtitle: topbarSubtitle,
       site: route.name === 'leader' || route.name === 'secretary' || route.name === 'meeting' ? bossSiteText : undefined,
       backLabel: meta.backLabel,
-      avatarName: activeLeader && route.name === 'leader' ? activeLeader.name : route.name === 'secretary' ? secretary.name : '',
-      avatarSeed: activeLeader?.id ?? (route.name === 'secretary' ? 'secretary' : undefined),
       onBack: goBack,
       onConfig: route.name === 'leader'
         ? openLeaderConfig

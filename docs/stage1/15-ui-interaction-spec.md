@@ -21,7 +21,7 @@
 
 - 一级：**Leader / 会议 / 项目 / 设置**（桌面左导航；手机底部 4 tab）；
 - **Leader 默认首页**；Leader 列表最顶部固定「秘书」tab（所有 leader 之前）→ boss room；
-- Leader 页桌面 >900：列表 + 房间 master-detail；点击 leader 行 / Secretary 行只更新选中与 URL，列表保持展开（右侧窄栏），不展开右侧；点击/focus 右侧房间才展开（左侧列表收成 64px 图标栏；宽度动画）；点击 Secretary 行 URL 为 `#/secretary`，列表同样保持展开、不收起；
+- Leader 页桌面 >900：列表 + 房间 master-detail；点击 leader 行 / Secretary 行只更新选中与 URL，列表保持展开（右侧窄栏），不展开右侧；点击/focus 右侧房间才展开（左侧列表收成 64px 图标栏；宽度动画）；收起只改变横向宽度：保留 `Leaders 04` 标题块（含两条 1px hairline），标题与全部 leader 行纵向位置不变；图标栏在 avatar 下方显示 name、行右上角显示状态图标（不移动 / 缩放 avatar；0.32s，进入前半程隐藏后半程淡入，展开前半程保持 opacity 1 后半程淡出）；点击 Secretary 行 URL 为 `#/secretary`，列表同样保持展开、不收起；
 - Leader 页 721–900：页面栈；列表视图全宽（秘书 tab + leader 列表）；点击 leader / Secretary → 全宽房间，顶部 `返回 Leader 列表`；不做列表与房间上下堆叠 / 64px rail；
 - 桌面左导航可拖拽调宽（默认 208px，56–320px，<104px 收起为图标，方向键 ±16px）；
 - 顶部：连接状态、搜索、主题、设置；不设全局项目切换；
@@ -49,6 +49,7 @@
 - 验收进行中显示圆点；关闭后 tab 消失；
 - 草稿按 leader + 房间独立保存：切换房间、离开页面、刷新浏览器都不丢；
 - 验收关闭后深链回落该 leader 的 Leader 房间。
+- 身份头：Leader 房间（含验收房）与老板房头部 / 手机 contextbar **不放头像**；老板房头部只保留 `<name>` + 一个 `Secretary` Tag + `site:`（`随行` 等状态 Tag 已移除）；列表行、聊天消息、在场面板、设置、引导、会议成员行仍有头像（列表行与聊天消息 32px）；
 
 ### 聊天
 
@@ -57,8 +58,10 @@
 - 新消息自动滚到底，除非用户正在向上翻；
 - 消息支持文本、系统卡片、结论卡片、图片附件；作者显示 `名字 · 身份 · 时间`；
 - **secretary 消息**：独立 author 样式（`Secretary` + `代表 boss`），不能显示成 boss；
-- 输入框支持结构化 token：@成员、@白板节点；粘贴整段 `[[白板#页#^块]]` 且节点在当前页 token source 中时转 token，句子中夹引用暂不转换；
-- `@` 打开成员提及菜单，列表含本房间成员（含 `@secretary`）；↑↓ 选择、Enter 确认、Esc 关闭；**只有 boss 的 `@secretary` 才触发 secretary**，leader / niuma 的 @ 只是提及（不响应）；
+- 输入框支持结构化 token：@成员、@白板节点、skill；粘贴整段 `[[白板#页#^块]]` 且节点在当前页 token source 中时转 token，句子中夹引用暂不转换；
+- `@` 打开成员提及候选（竖排：成员名 + 角色 / 描述；含 `@secretary`）；可滚动、hover / active；↑↓ 选择、Enter 确认、Esc 关闭；**只有 boss 的 `@secretary` 才触发 secretary**，leader / niuma 的 @ 只是提及（不响应）；
+- `/` 或在词首输入 `/skill` 打开 skill 候选（同一款竖排候选：skill id / 名称 + description）；候选按房间取已选 skills（Leader 房间 / 验收房 = 该 leader，老板房 = secretary，会议 = 参会者并集）；↑↓ 选择、Enter 确认、Esc 关闭；选中插入 `/skill-id` token；
+- 两种候选共用同一竖排浮层（锚定在 composer 上方、可滚动、不裁剪），`@` 行 = 成员名 + 角色 / 描述，skill 行 = skill id + 描述；适用于 Leader 房间、老板房、会议讨论、验收房；
 - 消息支持 thread：展开已有 thread 自动进入线程回复；长按消息体约 480ms 发起 thread；长按头像可 @ 人；
 - 会议室 / 验收室 / 老板房共用同一套聊天组件与输入框。
 - **消息最大宽度**：消息文本 / 气泡 `max-width` 约为消息列宽的 72–78%，不铺满整列；boss 消息右对齐且沿用同一比例；leader room / boss room / meeting room / acceptance room 所有聊天一致（卡片保留更窄上限，且不超过消息列宽）。
@@ -156,7 +159,7 @@
 | 会议列表 | 全局「会议」→ `#/meetings`（[`screens/meetings.md`](screens/meetings.md)） |
 | 会议房间 | 会议 → `#/meetings/<id>`（[`screens/meeting-room.md`](screens/meeting-room.md)） |
 | 验收房间 | Leader → 验收 tab |
-| 审批卡 | Leader → 周 leader 的 Leader 房间 |
+| 审批卡 | Leader → Calm Oscar 的 Leader 房间 |
 | 首次引导（8 步） | 首次进入全屏流程（[`screens/onboarding.md`](screens/onboarding.md)） |
 | 访问 / token | 访问 gate / 设置 |
 | 项目 | 项目 tab |
@@ -244,7 +247,7 @@
 **交互**
 
 - 进入秘书 tab / boss room **不切 site**；boss 在 boss room 发第一条消息才把 boss site 切到 boss room，secretary 立即跟随；
-- 输入框：Enter 发送，Shift+Enter 换行；`@secretary` 可提及；发送后消息立即显示，secretary 回复显示 `Secretary（代表 boss）`；
+- 输入框：Enter 发送，Shift+Enter 换行；`@secretary` 可提及；`/` 或 `/skill` 打开 secretary 已选 skills 的竖排候选；发送后消息立即显示，secretary 回复显示 `Secretary（代表 boss）`；
 - 无快捷指令：老板房不显示快捷 prompt chips；输入区只有输入框 + 发送，用户直接输入；
 - 秘书不主动刷屏：只有 boss @secretary 或 boss 在 boss room 明确下令时才回复 / 行动；
 - 通知：boss room 新消息产生浏览器通知（本人发送除外）；点击进入 `#/secretary`；
@@ -253,12 +256,13 @@
 ### 15.3 房间内的 secretary 与 @
 
 - secretary 是 leader room / meeting room / acceptance room 的正式成员；消息使用独立 author 样式（`Secretary` / `代表 boss`）；
-- composer 输入 `@` → 成员提及菜单：列出当前 room 成员（含 `@secretary`）；↑↓ 移动、Enter 选中、Esc 关闭、继续输入过滤；选中后成为 token，退格整体删除；
+- composer 输入 `@` → 成员提及候选（竖排浮层，行 = 成员名 + 角色 / 描述）：列出当前 room 成员（含 `@secretary`）；↑↓ 移动、Enter 选中、Esc 关闭、继续输入过滤；选中后成为 token，退格整体删除；
+- composer 输入 `/` 或在词首输入 `/skill` → skill 候选（同一竖排浮层，行 = skill id + description）：列出当前 room 可用 skills；↑↓ 移动、Enter 选中、Esc 关闭、继续输入过滤；选中插入 `/skill-id` token，退格整体删除；Leader 房间 / 验收房按 leader 的已选 skills、老板房按 secretary 的已选 skills、会议按参会者已选 skills 并集；
 - **只有 boss 的 `@secretary` 触发 secretary**；leader / niuma 的 @secretary 可显示为提及但不触发回复；
 - 在 leader room 里：boss 发任何消息 → 强制召回 leader 到该 leader room（§15.7）；boss @secretary → secretary 在该 room 回应；
 - meeting room 里：只有 boss / secretary 的 `@` 可强制召回当前会议成员到 meeting room；不能拉非成员；
 - 发消息成功后：自己的 site 切到该 room（例如 leader 在 office room 发言 → leader site 变 office room；boss 在 meeting room 发言 → boss site 已是 meeting room）；secretary 的 site 始终随 boss；
-- 键盘：Enter 发送 / Shift+Enter 换行；@ 菜单打开时 Enter 选中、Esc 关闭并还原焦点到输入框；发送后焦点留在输入框；
+- 键盘：Enter 发送 / Shift+Enter 换行；@ / skill 候选打开时 ↑↓ 移动、Enter 选中、Esc 关闭并还原焦点到输入框；发送后焦点留在输入框；
 - 点击消息 @ 头像：同 @ 提及（长按头像可 @ 人，沿用既有交互）。
 
 ### 15.4 会议请求 / 确认 / 自动跳转
@@ -340,7 +344,7 @@
 - 桌面顶栏：`site: <boss site>` pill；手机顶栏：`site` 图标按钮；
 - 点击 → 「在场」面板（`SitePanel`，`role=dialog`；手机为全屏浮层）：只列 `Secretary → 全部 leader`（不列 `你（Boss）` 行、不列 niuma 行），每行 `site: <label>`；无页脚说明；
 - 房间头：`site: <boss site>`；
-- `siteLabel()` 短串（用 leader 展示名原样拼）：`boss room` / `林 leader room` / `林 leader office room` / `meeting room · <会议标题>` / `acceptance room · 陈 leader`（中文释义附后）；
+- `siteLabel()` 短串（用 leader 展示名原样拼）：`boss room` / `Brave Alice room` / `Brave Alice office room` / `meeting room · <会议标题>` / `acceptance room · Quiet Hana`（中文释义附后）；
 - 面板打开 / 关闭不切 site；Esc / 遮罩关闭；焦点进入首行、关闭回触发按钮；手机为全屏浮层。
 
 **切换边界（必须一致）**
@@ -414,7 +418,8 @@
 |---|---|---|
 | 全局搜索 | `Cmd+K`（Win: `Ctrl+K`） | 打开搜索；`Esc` 关闭；焦点回触发点；**不触发秘书** |
 | 发送消息 | `Enter` | 发送；`Shift+Enter` 换行 |
-| 成员提及 | `@` | 打开菜单；`↑/↓` 移动、`Enter` 选中、`Esc` 关闭 |
+| 成员提及 | `@` | 打开竖排候选（名称 + 角色 / 描述）；`↑/↓` 移动、`Enter` 选中、`Esc` 关闭 |
+| Skill 候选 | `/` 或 `/skill` | 打开同款竖排候选（skill id + description）；`↑/↓` 移动、`Enter` 选中、`Esc` 关闭；选中插入 `/skill-id` token |
 | 弹层 / 面板 | `Esc` | 关闭（SitePanel、搜索、创建）；焦点还原 |
 | 列表 / 卡片 | `Tab` / `Shift+Tab` | 可达所有操作；`Enter` / `Space` 激活 |
 | 会议自动跳转 | — | 焦点到会议房间标题 / 输入框；屏幕阅读器播报页面标题；不新增确认步骤 |
@@ -434,7 +439,7 @@
 - 手机 site：顶栏 `site` 图标 → 全屏「在场」面板，列 `Secretary → 全部 leader`（不列 Boss / niuma 行）；房间头 `site:` 行；
 - 手机会议房间：讨论 / 白板 tabs（沿用白板交互），composer 在底部；关闭入口仍在头部，仅 boss 可见；
 - 手机 Settings → Secretary：单列设置卡片，按钮 ≥44px；引导 06 单列、无横向滚动；
-- 不隐藏任何功能（关闭会议、site 面板、会议请求、@ 提及均在手机可用）。
+- 不隐藏任何功能（关闭会议、site 面板、会议请求、@ 提及、`/` `/skill` 候选均在手机可用；候选浮层贴 composer 上方、可滚动）。
 
 ### 15.12 受影响功能的状态清单
 

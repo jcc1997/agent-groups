@@ -63,7 +63,7 @@ npm run dev</code></pre>
     type: 'markdown',
     meta: '需求目标与验收',
     html: `<h1>R2：每月预算 + 月报</h1>
-<p><strong>状态：</strong>进行中 · <strong>负责 leader：</strong>林 leader</p>
+<p><strong>状态：</strong>进行中 · <strong>负责 leader：</strong>Brave Alice</p>
 <h2>目标</h2><p>按类别设月度预算，超支当场提示；月报含两个图表和 JSON 导出。</p>
 <h2>验收标准</h2><ul><li>预算可设 / 可改</li><li>超支提示与首页标红</li><li>月报总计正确</li><li>JSON 导出可用</li></ul>
 <h2>硬约束</h2><p>零第三方依赖；图表自己画。</p>`,
@@ -74,7 +74,7 @@ npm run dev</code></pre>
     type: 'markdown',
     meta: '需求目标与验收',
     html: `<h1>R3：家庭共享</h1>
-<p><strong>状态：</strong>进行中 · <strong>负责 leader：</strong>周 leader</p>
+<p><strong>状态：</strong>进行中 · <strong>负责 leader：</strong>Calm Oscar</p>
 <h2>目标</h2><p>允许家庭成员加入同一本账，按人区分记录并共享分类。</p>
 <h2>验收标准</h2><ul><li>可邀请成员</li><li>成员记账有署名</li><li>分类共享</li><li>权限只读 / 可写可控</li></ul>
 <h2>硬约束</h2><p>不做实时同步；先做同一局域网。</p>`,

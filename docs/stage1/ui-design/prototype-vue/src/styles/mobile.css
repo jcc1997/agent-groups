@@ -875,7 +875,6 @@
   }
   .contextbar-back:active,
   .contextbar-action:active { background: var(--sheet-2); }
-  .contextbar-avatar { width: var(--space-6-5); height: var(--space-6-5); }
   .contextbar-copy {
     flex: 1;
     min-width: 0;

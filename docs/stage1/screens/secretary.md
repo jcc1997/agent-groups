@@ -24,7 +24,7 @@
 | meeting room | 会议成员（boss + secretary + 被邀请 leader，必要时 niuma）；会议关闭后只读 | UI「会议房间」；`site` 标签 `meeting room · <会议标题>` |
 | acceptance room | per-leader 的验收房（boss + 该 leader + secretary；niuma 不可） | UI tab「验收」；`site` 标签 `acceptance room · <leader 名>` |
 
-- site 标签沿用原型 `siteLabel()`（`siteLabel()` 生成的短标签（`room` 名 + 中文人名，如 `林 leader room`），mono 字体展示）；中文释义依次为 老板房 / `<名>` 的 leader 房 / `<名>` 的办公室 / 会议房 / 验收房。
+- site 标签沿用原型 `siteLabel()`（`siteLabel()` 生成的短标签（`room` 名 + leader 展示名，如 `Brave Alice room`），mono 字体展示）；中文释义依次为 老板房 / `<名>` 的 leader 房 / `<名>` 的办公室 / 会议房 / 验收房。
 - `currentRoom` / `currentRoomId` 与 `site` 同义；文档统一用 `site`。
 - 房间 `kind` 与 UI tab 名不是一一对应：leader room 的 tab 文案为「Leader 房间」，boss room 通过 Leader 列表顶部固定「秘书」tab 进入。
 
@@ -41,9 +41,9 @@
 
   | 元素 | 内容 |
   |---|---|
-  | 头像 | Secretary 专属唯一头像：独立资产 `jelly-secretary.svg`，不与 leader 共用（seed 固定 `secretary`）；所有 Secretary 头像渲染（行、老板房头部 / 消息、Leader / 会议 / 验收消息、移动 contextbar、在场面板、会议列表参与人、会议房成员、Settings → Secretary 身份行、Onboarding 06 预览）统一使用；右上角未读红点 |
-  | 名称 / 角色 | `<secretary.name>`（默认 `Old Humpy`）+ 一个 `Secretary` 角色 Tag；同一行展示状态图标 |
-  | 状态 | 小状态图标（idle / working / meeting / stopped 四态，与 leader 行同一套）；图标 `title` 给出状态名，状态计入行 `aria-label`；行内不显示状态文案；「随行」只表示跟随 boss，**不是** site 状态 |
+  | 头像 | Secretary 专属唯一头像：独立资产 `jelly-secretary.svg`，不与 leader 共用（seed 固定 `secretary`）；所有 Secretary 头像渲染（列表行、老板房消息、Leader / 会议 / 验收消息、在场面板、会议列表参与人、会议房成员、Settings → Secretary 身份行、Onboarding 06 预览）统一使用；列表行 / 聊天消息头像 32px；**老板房头部 / 手机 contextbar 无头像**；右上角未读红点 |
+  | 名称 / 角色 | `<secretary.name>`（默认 `Old Humpy`）+ slug `secretary`（mono 小字）；同一行展示状态图标 |
+  | 状态 | 小状态图标（idle / working / meeting / stopped 四态，与 leader 行同一套）；图标 `title` 给出状态名，状态计入行 `aria-label`；行内不显示状态文案；`随行` 不是 site 状态，房间头 / contextbar 不再显示状态 Tag |
   | 次行 | `<runtime> · site: <boss site>`（site 随 boss 实时变化，可由 `siteLabel()` 生成） |
   | 说明 | 行只保留名称 / 角色 / 状态图标 / runtime + site meta；不放非状态 badge、静态角色描述或身份介绍 |
   | 选中态 | 当前在老板房时整行选中高亮（外部 gap indicator） |
@@ -69,30 +69,30 @@
 ┌─ 顶栏：品牌 … 已连接 [site: boss room ▾] 搜索 主题 设置 ─────────────┐
 │ Leader                                      ＋ 创建 leader          │
 ├────────────────────┬─────────────────────────────────────────────────┤
-│ [Old Humpy] Secretary [icon] │ Old Humpy [Secretary] [随行]    site: boss room │
+│ [Old Humpy] Secretary [icon] │ Old Humpy [Secretary]           site: boss room │
 │ DSH · site: boss room      │                                                 │
 │ ── Leaders 04 ──           │  Old Humpy  09:28  早上好。…                    │
-│ [林 leader]…               │  你（Boss） 09:31  帮我看下林 leader 的进度      │
-│ [周 leader]…               │  Old Humpy 正在整理…                            │
+│ [Brave Alice]…               │  你（Boss） 09:31  帮我看下 Brave Alice 的进度      │
+│ [Calm Oscar]…               │  Old Humpy 正在整理…                            │
 │                            │  [输入框：对 Secretary 说点什么…]          [发送]│
 └────────────────────┴─────────────────────────────────────────────────┘
 ```
 
 - 桌面 >900 复用 Leader 页的 master-detail 壳：左列 = 秘书 tab + leader 列表；右侧 = 老板房。
-- 桌面 >900：点击左列 leader 行切到该 leader 的 Leader 房间，但保持列表展开（右侧窄栏）；点击左列秘书行（含已选 Secretary）只更新 URL 到 `#/secretary` / 选中态，列表保持展开（窄栏），不收起列表；点击右侧房间后右侧才展开（宽度动画）；初始进入老板房时右侧展开。
+- 桌面 >900：点击左列 leader 行切到该 leader 的 Leader 房间，但保持列表展开（右侧窄栏）；点击左列秘书行（含已选 Secretary）只更新 URL 到 `#/secretary` / 选中态，列表保持展开（窄栏），不收起列表；点击右侧房间后右侧才展开（宽度动画）；收起为图标栏时同样保留 `Leaders 04` 标题块与全部行的纵向位置，并在 avatar 下方显示 name、行右上角显示状态图标（不改 avatar / 行高；0.32s 前半程保持、后半程淡入 / 淡出）；初始进入老板房时右侧展开。
 - 721–900：Leader 页页面栈；列表视图全宽；点击秘书行 → 全宽老板房，顶部 `返回 Leader 列表`；不显示左右分栏，也不是列表在上、房间在下的堆叠。
 - 右侧整列属于老板房，不出现「Leader 房间 / 验收 / 会议」等房间 tab（秘书没有 leader 房间 tab）。
-- 移动端：Leader 列表顶部点击秘书 tab → 老板房详情页（隐藏底部 tab，顶部返回 Leader 列表）；**不再显示房间内身份头**，由 contextbar 承载头像 / 名称与 `Secretary · 随行`（详见 §4.2）。
+- 移动端：Leader 列表顶部点击秘书 tab → 老板房详情页（隐藏底部 tab，顶部返回 Leader 列表）；**不再显示房间内身份头**，由 contextbar 承载名称与次行 `Secretary`（无头像、无状态；详见 §4.2）。
 
 ### 4.2 头部
 
-- 头像 + 标题 **`<secretary.name>`（默认 `Old Humpy`）** + **一个**角色 Tag `Secretary` + 状态 Tag（工作中 / 随行 / 休眠 / 无响应 / 已停止）；不再放额外 badge、重复角色标签或身份信息；
+- 标题 **`<secretary.name>`（默认 `Old Humpy`）** + **一个**角色 Tag `Secretary`；**无身份头像、无状态 Tag**（`随行` / `工作中` / `已停止` 等状态不贴在房间头）；不再放额外 badge、重复角色标签或身份信息；
 - 名称是展示名，类似 leader；可创建/设置中修改与 refresh（见 [28-agent-naming.md](../28-agent-naming.md)），不改变 role / site / 审计；
-- **已删除** kicker / 引导段 / 身份副标；头部只保留名称 + 一个角色 Tag + 状态（+ `site:`）；
+- **已删除** kicker / 引导段 / 身份副标；头部只保留名称 + 一个角色 Tag + `site:`；状态只在列表行状态图标与 Settings 状态中呈现；
 - 右侧：`site: <boss 当前 site>`（与顶栏 pill 同源实时更新）；
 - 成员：boss + secretary 两人；头部不另列成员，也不写身份副标 / 说明段；
 - 配置入口：设置 → Secretary；本页不重复放配置表单，也不提供删除/新建。
-- **移动端**：房间内 `.boss-room-head` 隐藏，避免与 contextbar 重复；contextbar = 返回 + 头像 + 名称 + 次行 `Secretary · 随行/工作中/已停止`；顶栏 `site` 按钮保留。
+- **移动端**：房间内 `.boss-room-head` 隐藏，避免与 contextbar 重复；contextbar = 返回 + 名称 + 次行 `Secretary`（无头像、无状态）+ `site:`；顶栏 `site` 按钮保留。
 
 ### 4.3 时间线
 
@@ -111,7 +111,7 @@
 - 多行输入；placeholder：`对 Secretary 说点什么…`（去掉 `（⌘K 仍是搜索）` 结构说明）；
 - Enter 发送，Shift+Enter 换行；输入法组合中按 Enter 不发送；
 - 空白输入发送按钮禁用；有文本/图片可发送；
-- 支持图片附件（沿用聊天输入框）；支持 `@秘书`（autocomplete 候选仅 Secretary；普通消息不强制 @，直接说就是对秘书说）；
+- 支持图片附件（沿用聊天输入框）；支持 `@秘书`（候选仅 Secretary；普通消息不强制 @，直接说就是对秘书说）；输入 `/` 或在词首输入 `/skill` 打开 secretary 已选 skills 的竖排候选（skill id + description），选中插入 `/skill-id` token；
 - **无快捷指令**：老板房不显示快捷 prompt chip / 建议 chip（消息少或空态时也不显示）；产品不提供快捷 prompts；输入区只有输入框 + 发送（无 helper label）；
 - **发送 = site 切换点**：若 boss 当前 site 不是 boss room，发送成功后 boss site → boss room，secretary 立即跟随 → boss room；若本来就在 boss room，无变化。
   - 当 boss site ≠ boss room 时，输入区上方显示轻提示：`发送后你的 site 将切到 boss room`；发送后消失，顶栏 pill、房间头 `site:`、在场面板同步刷新（不弹 modal，不要求确认）。
@@ -125,9 +125,9 @@
 
 ### 4.5 @ 与触发（房间内）
 
-- 老板房：boss 每条消息都是对秘书说的，不需要 @；输入 `@` 只出现 Secretary 一个候选。
+- 老板房：boss 每条消息都是对秘书说的，不需要 @；输入 `@` 只出现 Secretary 一个候选（与 `/skill` 共用竖排候选浮层，行 = 名称 + 角色 / 描述）。
 - leader room / meeting room 里秘书是正式成员（author 样式同上）：
-  - composer 的 @ 候选包含 `秘书`；
+  - composer 的 @ 候选包含 `秘书`（竖排，名称 + 角色 / 描述）；`/` 或 `/skill` 打开 secretary 已选 skills 的竖排候选（skill id + description）；
   - **只有 boss 的 @ 触发秘书**（被拉起/唤醒回应）；leader 的 @ 只当普通提及，不召唤秘书；
   - boss 在 leader room 发任何消息都会强制召回该 leader（不依赖 @）；
   - meeting room 里 boss 或 secretary 的 @ 可强制召回任何当前会议成员（leader / niuma）到 meeting room；不会拉非成员入会；leader 的 @ 不触发；
@@ -173,7 +173,7 @@
 | room | `site:` 标签（`siteLabel()`） |
 |---|---|
 | boss room | `boss room` |
-| leader room | `<leader 名> room`（如 `林 leader room`） |
+| leader room | `<leader 名> room`（如 `Brave Alice room`） |
 | office room | `<leader 名> office room` |
 | meeting room | `meeting room · <会议标题>` |
 | acceptance room | `acceptance room · <leader 名>` |
@@ -259,7 +259,8 @@
 |---|---|---|
 | 打开老板房（主） | 整个秘书 tab 行可点（≥44px 高） | 路由 `#/secretary`，清未读 |
 | 发送消息（主） | 输入框 + `发送` 按钮（≥44×44 触达区）；Enter | 发送；首次发送切 boss/secretary site → `boss room` |
-| @秘书 | 输入 `@` 或工具栏 @ | 弹出候选，键盘可选；仅插入 mention token |
+| @秘书 | 输入 `@` 或工具栏 @ | 弹出竖排候选（名称 + 角色 / 描述），键盘可选；仅插入 mention token |
+| Skill 候选 | 输入 `/` 或 `/skill` | 同款竖排候选（skill id + description）；↑↓ 选择、Enter 选中、Esc 关闭；插入 `/skill-id` token |
 | 查看在场 | 顶栏 `site:` pill（桌面）或 `site` 按钮（手机） | 打开在场面板（不切 site） |
 | 查看 Secretary 与 leader 的 site | 在场面板列表 | 只读；滚动查看 |
 | 配置秘书 | 设置 → Secretary（次级入口） | 跳设置页对应 section |
@@ -311,15 +312,15 @@
 | 桌面 ≥1200 | 左列（秘书 tab + leader 列表）+ 右侧老板房；顶栏 `site: <label>` pill；在场面板浮层/侧栏 |
 | 901–1199 | 同一 master-detail（可收窄左列）；在场面板浮层 |
 | 721–900 | 页面栈：Leader 列表全宽；点击秘书行 → 全宽老板房 + 顶部 `返回 Leader 列表`；不显示左右分栏 / 上下堆叠；在场面板浮层 |
-| 手机 ≤720 | Leader 列表 → 点秘书 tab → 老板房详情（底部 tab 隐藏，顶部返回 Leader 列表）；contextbar = 头像 + 名称 + `Secretary · 随行/工作中/已停止`，房间内身份头隐藏；顶栏 `site` 图标按钮；在场面板全屏浮层；输入框贴底、安全区适配 |
+| 手机 ≤720 | Leader 列表 → 点秘书 tab → 老板房详情（底部 tab 隐藏，顶部返回 Leader 列表）；contextbar = 返回 + 名称 + 次行 `Secretary`（无头像、无状态），房间内身份头隐藏；顶栏 `site` 图标按钮；在场面板全屏浮层；输入框贴底、安全区适配 |
 
-- 手机与桌面功能一致：看历史、发送、@秘书、看 site、重发、清未读都在；不再在房间内重复身份头（头像 / 名称 / 角色 / 状态只由 contextbar 承载）。
+- 手机与桌面功能一致：看历史、发送、@秘书、`/` `/skill` 候选、看 site、重发、清未读都在；不再在房间内重复身份头（名称 / `Secretary` 只由 contextbar 承载，无头像与状态）。
 
 ### 8.9 site 变化（本页）
 
 - 打开秘书 tab / 老板房 / 深链 / 刷新 / 关闭页面：**不改变** boss 或 secretary site；
 - 在老板房发送消息：boss site → `boss room`，secretary 跟随 → `boss room`；
-- 在老板房尚未发送时，顶栏/头部仍显示 boss 原 site（例如 `site: 林 leader room`），并用输入区轻提示告知发送后的变化；
+- 在老板房尚未发送时，顶栏/头部仍显示 boss 原 site（例如 `site: Brave Alice room`），并用输入区轻提示告知发送后的变化；
 - 秘书在其他 room 的工作不改变其 site。
 
 ### 8.10 失败与重试
@@ -334,8 +335,8 @@
 
 > 逐词 UI 文案以 [prototype-ui-spec.md](../ui-design/prototype-ui-spec.md) 与原型为准；这里只列本页必须保持的文案意图。
 
-- 秘书 tab：`<name>` + `Secretary` + 状态（`随行` / `工作中` / `已停止`）；次行 `<runtime> · site: boss room`；**无额外 badge / 静态角色描述**。
-- 老板房头部：`<name>` + 一个 `Secretary` Tag + 状态 Tag；**无 kicker / 引导段 / 副标**。
+- 秘书 tab：`<name>` + slug `secretary` + 小状态图标（状态不写成行内文本）；次行 `<runtime> · site: boss room`；**无额外 badge / 静态角色描述**。
+- 老板房头部：`<name>` + 一个 `Secretary` Tag + `site:`；**无头像、无状态 Tag、无 kicker / 引导段 / 副标**。
 - 老板房空态：不设引导段；空态最多一句现状 + 输入框（文案以 prototype-ui-spec 为准）。
 - 输入 placeholder：`对 Secretary 说点什么…`
 - 发送后 site 轻提示：`发送后你的 site 将切到 boss room`
@@ -347,7 +348,7 @@
 - 创建成功：`秘书已创建。已建立老板房，并加入 N 个已有 leader 房间。` / `进入老板房`
 - 创建失败：`创建秘书失败，请重试。`（行内）
 - 在场面板：标题 `在场`；**无说明段 / `Boss 当前 site` 区块 / 页脚说明与计数**；每行 `site: <label>`。
-- 移动端 contextbar：`<name>` + `Secretary · 随行/工作中/已停止`。
+- 移动端 contextbar：`<name>` + 次行 `Secretary`（无头像、无状态）。
 - 发送失败：`发送失败` / `重发`
 - 加载失败：`加载失败，请重试。`
 
@@ -358,7 +359,7 @@
 - 打开秘书 tab / 老板房 / 深链 / Cmd+K 不切 site；在老板房发送消息后 boss site → `boss room`，secretary 跟随；顶栏 `site:`、房间头、在场面板同步更新。
 - 老板房中秘书消息有 `Secretary · 代表 boss` 独立样式；历史持久；可在老板房收到任务完成汇报。
 - 顶栏 site pill / 手机 site 按钮可打开在场面板，面板按 `Secretary → 全部 leader` 顺序列出 `site:`（不列 Boss / niuma 行），且无 away 状态；打开/关闭面板不切 site。
-- 老板房无 kicker / 引导段 / 身份副标；头部只保留 name + 一个角色 Tag + 状态；SecretaryRow 无额外 badge / 静态描述；手机老板房不重复房间内身份头，由 contextbar 承载 `Secretary · 状态`；文案以 prototype-ui-spec 为准。
+- 老板房无 kicker / 引导段 / 身份副标；头部只保留 name + 一个 `Secretary` Tag + `site:`（无头像 / 无状态 Tag）；SecretaryRow 无额外 badge / 静态描述；手机老板房不重复房间内身份头，contextbar 次行为 `Secretary`；文案以 prototype-ui-spec 为准。
 - Leader / Secretary 列表行状态用小状态图标（idle / working / meeting / stopped），`title` + 行 `aria-label` 承载状态，行内不显示英文状态文案；Secretary 使用专属唯一头像（独立资产，不与 leader 共用），所有 Secretary 头像渲染一致。
 - 桌面 >900 点击秘书行 / leader 行只更新选中与 URL（秘书 → `#/secretary`），列表保持展开（窄栏），点击右侧房间才展开（宽度动画）；721–900 为页面栈（列表全宽 → 全宽房间 + 顶部 `返回 Leader 列表`）。
 - 老板房无快捷指令 / 快捷 prompt chips；聊天消息文本 / 气泡最大宽度约为消息列宽 72–78%，boss 消息右对齐且同比例。

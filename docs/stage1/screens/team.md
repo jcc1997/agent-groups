@@ -149,7 +149,7 @@ Leader 配置 · 团队
 - 空态：`还没有 niuma。创建一个，让 leader 把细节交给它。`
 - 超限：`已达到该 leader 的下属数上限。`
 - 状态：`运行中` / `空闲` / `休眠` / `停止` / `runtime 不可用`
-- site：`site: 林 leader office room` / `site: meeting room · 支付对账跨零点范围`
+- site：`site: Brave Alice office room` / `site: meeting room · 支付对账跨零点范围`
 - 知识：`niuma 的长期知识保存在个人目录（data/knowledge/agents/<id>/），不提供记忆条目管理。`
 - 失败：`加载失败，请重试。`、`创建 niuma 失败，请重试。`
 

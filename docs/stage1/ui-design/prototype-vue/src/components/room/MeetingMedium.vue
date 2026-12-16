@@ -15,6 +15,7 @@ const props = defineProps<{
   chatOpen: boolean
   onChatOpenChange: (value: boolean) => void
   tokenSources?: ComposerTokenSource[]
+  skillIds?: string[]
   readonly?: boolean
 }>()
 </script>
@@ -28,7 +29,7 @@ const props = defineProps<{
         <MessageList :messages="props.messages" />
       </div>
       <div v-if="!props.readonly" class="medium-composer">
-        <Composer placeholder="说点什么…" :model-value="props.draft" :on-update="props.onUpdate" :on-send="props.onSend" :token-sources="props.tokenSources" />
+        <Composer placeholder="说点什么…" :model-value="props.draft" :on-update="props.onUpdate" :on-send="props.onSend" :token-sources="props.tokenSources" :skill-ids="props.skillIds" />
       </div>
     </div>
   </div>

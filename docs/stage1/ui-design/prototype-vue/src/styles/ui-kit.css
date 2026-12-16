@@ -28,7 +28,9 @@
   flex: 0 0 auto;
 }
 
-/* Avatar sizes: md is the default .avatar (28px), sm matches message rows */
+/* Avatar sizes: md is the default .avatar (28px); sm is for compact
+   contexts (thread replies, meeting member rows); lg (32px) is the shared
+   leader-list-row and chat-message size. */
 .ui-avatar {
   flex: 0 0 auto;
 }

@@ -132,7 +132,7 @@
   - **桌面**：顶栏 `site: <boss site>` pill；点击打开「在场」面板（`SitePanel`，`role=dialog`），只列 `Secretary → 全部 leader`（不列 Boss / niuma 行），每行 `site: <label>`；无页脚说明；
   - **手机**：顶栏 `site` 图标按钮 → 全屏「在场」面板（`SitePanel`，`role=dialog`）；
   - **房间头**：`site: <boss site>`（与顶栏同源，显示 boss 当前 site，不是房间自身名字）；
-- `siteLabel()` 短串（用 leader 展示名原样拼，不重复加 "leader"）：`boss room` / `林 leader room` / `林 leader office room` / `meeting room · <会议标题>` / `acceptance room · 陈 leader`（中文释义附后）；
+- `siteLabel()` 短串（用 leader 展示名原样拼，不重复加 "leader"）：`boss room` / `Brave Alice room` / `Brave Alice office room` / `meeting room · <会议标题>` / `acceptance room · Quiet Hana`（中文释义附后）；
 - site 变化后，顶栏 pill、在场面板、房间头实时更新；不弹全局提示、不自动跳页面（会议创建成功后的 boss 自动跳转除外）；
 - 打开 / 查看 room、列表、搜索都不切 site；点击列表行不改 site；
 - 没有 “away / 离开中 / 跟随中” 状态标签；secretary 的 site 始终显示为 boss 所在 room。

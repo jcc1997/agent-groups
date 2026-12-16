@@ -35,7 +35,7 @@
 
 ```
 Leader 页
-├─ 头部：leader / 成员（你 · Secretary · 林 leader）/ site: <boss site>
+├─ 头部：Brave Alice / 成员（你 · Secretary · Brave Alice）/ site: <boss site>（无身份头像）
 ├─ 房间 tab：Leader 房间 / 验收*
 └─ 聊天时间线：
    ├─ leader 发出的验收卡消息
@@ -52,7 +52,7 @@ Leader 页
 - 聊天消息文本 / 气泡最大宽度约为消息列宽的 72–78%，不铺满整列；boss 消息右对齐且同比例（卡片保留自身更窄上限，且不超过消息列宽）；
 - 成员：boss + 该 leader + secretary；niuma 不在本房（不展示、不可被拉入）；
 - 头部 `site: <boss 当前 site>` 与顶栏 site pill 同源（见 [secretary.md](secretary.md) §5）；显示的是 boss 当前 site，不是房间自身名字（打开验收房不切 site）。
-- composer 的 @ 候选包含 `Secretary` 与该 leader；**只有 boss 的 @ 会触发 secretary**，leader 的 @ 只是提及；验收裁决由 boss 操作。
+- composer 的 @ 候选包含 `Secretary` 与该 leader（与 `/skill` 共用的竖排浮层：名字 + 角色 / 描述，可滚动、hover / active、↑↓、Enter、Esc）；输入 `/` 或在词首输入 `/skill` 打开该 leader 已选 skills 的竖排候选（skill id + description），选中插入 `/skill-id` token；**只有 boss 的 @ 会触发 secretary**，leader 的 @ 只是提及；验收裁决由 boss 操作。
 
 ## 5. 验收流程（保持原流程）
 
@@ -99,7 +99,8 @@ Leader 页
 | 通过（主） | 验收卡 `通过` → 二次确认 `确认通过` | 需求关闭、团队停止；验收房关闭、回 Leader 房间 |
 | 打回（主/危险） | 验收卡 `打回` → 原因分类必选 + 说明可选 → 确认 | 验收房关闭、回 Leader 房间；leader 收到 |
 | 展开证据 | 证据行/`展开全部` | 展开证据列表（默认前 3 条） |
-| 追问 / @ | 输入框 + 发送 / @ 候选（含 Secretary、leader） | 发消息；boss 消息触发 site → 验收房 |
+| 追问 / @ | 输入框 + 发送 / @ 候选（含 Secretary、leader；竖排） | 发消息；boss 消息触发 site → 验收房 |
+| Skill 候选 | 输入 `/` 或 `/skill`；竖排（skill id + description） | ↑↓ 选择、Enter 选中、Esc 关闭；插入 `/skill-id` token |
 | 展开 thread | 消息 thread 入口 | 线程内回复；不切 site |
 | 查看证据链接 | 证据条 | 打开链接（新窗口/原窗口按全局规则） |
 | 返回 | 头部返回 / tab `Leader 房间` | 回该 leader 的 Leader 房间 |
@@ -182,3 +183,4 @@ Leader 页
 - 打开验收房不切 site；在验收房发消息 → boss site 切到该 acceptance room、secretary 跟随；关闭时仍在验收房的 boss/leader 回该 leader 的 Leader 房间。
 - 通过需二次确认；打回需原因分类；证据默认折叠；错误可重试。
 - 手机与桌面功能一致。
+- 验收房头部无身份头像；composer 的 `@` 与 `/` `/skill` 候选共用竖排浮层（名字 + 角色 / 描述；skill id + description），范围同该 leader 已选 skills；选中后插入 token。

@@ -47,7 +47,7 @@ const presenceMeta = computed(() => PRESENCE_META[props.presence])
   <ListRow variant="leader" :active="props.active" :aria-label="ariaLabel" :on-click="props.onClick">
     <template #leading>
       <span class="leader-avatar-wrap">
-        <Avatar :name="props.name" :seed="props.seed" />
+        <Avatar :name="props.name" :seed="props.seed" size="lg" />
         <span v-if="props.unread" class="unread-badge" title="有未读消息" aria-hidden="true"></span>
       </span>
     </template>
@@ -75,17 +75,36 @@ const presenceMeta = computed(() => PRESENCE_META[props.presence])
         <span class="leader-desc" :title="props.latestText">{{ props.latestText }}</span>
       </span>
     </span>
+    <template #rail>
+      <span class="leader-rail-meta" aria-hidden="true">
+        <span class="leader-rail-name" :title="props.name">{{ props.name }}</span>
+        <span
+          class="leader-rail-presence"
+          :data-presence="props.presence"
+          :data-status-icon="presenceMeta.icon"
+          :title="`状态：${presenceMeta.label}`"
+        >
+          <Icon :name="presenceMeta.icon" :size="12" />
+        </span>
+      </span>
+    </template>
   </ListRow>
 </template>
 
 <style scoped>
 /* Status is icon-only: shape + colour, with the state kept in the row aria-label. */
-.leader-presence {
+.leader-presence,
+.leader-rail-presence {
   line-height: 0;
 }
-.leader-presence[data-presence='idle'] { color: var(--green); }
-.leader-presence[data-presence='working'] { color: var(--copper); }
-.leader-presence[data-presence='meeting'] { color: var(--amber); }
-.leader-presence[data-presence='stopped'] { color: var(--muted); }
-.leader-presence :deep(svg) { display: block; }
+.leader-presence[data-presence='idle'],
+.leader-rail-presence[data-presence='idle'] { color: var(--green); }
+.leader-presence[data-presence='working'],
+.leader-rail-presence[data-presence='working'] { color: var(--copper); }
+.leader-presence[data-presence='meeting'],
+.leader-rail-presence[data-presence='meeting'] { color: var(--amber); }
+.leader-presence[data-presence='stopped'],
+.leader-rail-presence[data-presence='stopped'] { color: var(--muted); }
+.leader-presence :deep(svg),
+.leader-rail-presence :deep(svg) { display: block; }
 </style>

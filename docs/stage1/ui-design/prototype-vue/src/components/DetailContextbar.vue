@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type { DetailContext } from '../types'
 import Icon from './Icon.vue'
-import Avatar from './ui/Avatar.vue'
 
 const props = defineProps<DetailContext>()
 </script>
@@ -17,13 +16,6 @@ const props = defineProps<DetailContext>()
     >
       <Icon name="arrow-left" :size="18" />
     </button>
-    <Avatar
-      v-if="props.avatarName"
-      :name="props.avatarName"
-      :seed="props.avatarSeed || props.avatarName"
-      size="sm"
-      class="contextbar-avatar"
-    />
     <div class="contextbar-copy">
       <span class="contextbar-title">{{ props.title }}</span>
       <span v-if="props.subtitle" class="contextbar-sub">{{ props.subtitle }}</span>

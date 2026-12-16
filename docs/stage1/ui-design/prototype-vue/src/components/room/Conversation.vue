@@ -10,6 +10,7 @@ const props = defineProps<{
   onUpdate: (value: string) => void
   onSend: (payload: ComposerPayload) => void
   tokenSources?: ComposerTokenSource[]
+  skillIds?: string[]
   readonly?: boolean
 }>()
 
@@ -21,6 +22,6 @@ const props = defineProps<{
     <div class="conversation-body">
       <MessageList :messages="props.messages" />
     </div>
-    <Composer v-if="!props.readonly" placeholder="说点什么…" :model-value="props.draft" :on-update="props.onUpdate" :on-send="props.onSend" :token-sources="props.tokenSources" />
+    <Composer v-if="!props.readonly" placeholder="说点什么…" :model-value="props.draft" :on-update="props.onUpdate" :on-send="props.onSend" :token-sources="props.tokenSources" :skill-ids="props.skillIds" />
   </aside>
 </template>

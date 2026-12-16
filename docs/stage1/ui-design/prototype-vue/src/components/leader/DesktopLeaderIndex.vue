@@ -15,7 +15,6 @@ const props = defineProps<{
   onClickIndex: (event: MouseEvent) => void
   onFocusList: (event: FocusEvent) => void
   onPointerDown: () => void
-  rail?: boolean
 }>()
 
 function presence(leader: Leader) {
@@ -31,11 +30,10 @@ function presence(leader: Leader) {
       :active="props.activeId === 'secretary'"
       :on-click="props.onSelectSecretary"
     />
-    <div v-if="!props.rail" class="index-head">
+    <div class="index-head">
       <span>Leaders</span><span>{{ String(props.leaders.length).padStart(2, '0') }}</span>
     </div>
-    <div v-else class="index-rail-divider" aria-hidden="true"></div>
-    <div v-if="!props.leaders.length && !props.rail" class="leader-empty">还没有 leader。用右上角「＋ 创建 leader」开始。</div>
+    <div v-if="!props.leaders.length" class="leader-empty">还没有 leader。用右上角「＋ 创建 leader」开始。</div>
     <AgentRow
       v-for="item in props.leaders"
       :key="item.id"

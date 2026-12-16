@@ -14,6 +14,7 @@ const props = defineProps<{
   onUpdate: (value: string) => void
   onSend: (payload: ComposerPayload) => void
   tokenSources?: ComposerTokenSource[]
+  skillIds?: string[]
   readonly?: boolean
 }>()
 </script>
@@ -25,7 +26,7 @@ const props = defineProps<{
       <MessageList :messages="messages" />
     </div>
     <div v-if="!props.readonly" class="mobile-meeting-composer">
-      <Composer placeholder="说点什么…" :model-value="draft" :on-update="onUpdate" :on-send="onSend" :token-sources="tokenSources" />
+      <Composer placeholder="说点什么…" :model-value="draft" :on-update="onUpdate" :on-send="onSend" :token-sources="tokenSources" :skill-ids="props.skillIds" />
     </div>
   </div>
 </template>

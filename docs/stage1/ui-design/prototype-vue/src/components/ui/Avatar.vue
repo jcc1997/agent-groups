@@ -13,6 +13,7 @@ import secretary from '../../assets/avatars/jelly-secretary.svg'
 const props = defineProps<{
   name: string
   seed?: string | number
+  /** sm = 24 (threads/member rows), md = 28 (default identity), lg = 32 (leader rows + chat messages). */
   size?: 'sm' | 'md' | 'lg'
 }>()
 

@@ -100,7 +100,7 @@ onBeforeUnmount(() => {
       @pointerup.stop="cancelAvatarPress"
       @pointerleave.stop="cancelAvatarPress"
       @pointercancel.stop="cancelAvatarPress"
-    ><Avatar :name="props.name" :seed="props.seed ?? props.name" size="sm" class="msg-avatar" /></span>
+    ><Avatar :name="props.name" :seed="props.seed ?? props.name" size="lg" class="msg-avatar" /></span>
     <div class="ui-message__body">
       <div class="msg-meta">
         <span>{{ props.name }}</span><span v-if="props.role">{{ props.role }}</span><span v-if="props.at" class="msg-time">{{ props.at }}</span>

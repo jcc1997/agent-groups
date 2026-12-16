@@ -30,7 +30,6 @@ const { width } = useViewport()
 const isCompact = computed(() => width.value > 720 && width.value <= 900)
 const paneMode = ref<'closed' | 'narrow' | 'open'>('open')
 const viewState = computed<'closed' | 'narrow' | 'open'>(() => (isCompact.value ? 'open' : paneMode.value))
-const rail = computed(() => !isCompact.value && viewState.value === 'open')
 
 onMounted(() => {
   // Arriving from a leader-list row keeps the list focused (narrow).
@@ -94,7 +93,6 @@ function backToList() {
           :secretary="props.secretary"
           :secretary-unread="props.secretaryUnread"
           active-id="secretary"
-          :rail="rail"
           :on-select="selectLeader"
           :on-select-secretary="selectSecretary"
           :on-click-index="clickIndex"

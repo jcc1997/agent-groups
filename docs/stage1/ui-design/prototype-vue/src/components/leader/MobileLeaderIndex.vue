@@ -53,7 +53,7 @@ function presence(leader: Leader) {
 /* Touch list: rows are separated by a hairline and never depend on hover. */
 .mobile-leader-index :deep(.leader-row) {
   display: grid;
-  grid-template-columns: 30px minmax(0, 1fr);
+  grid-template-columns: 32px minmax(0, 1fr);
   align-items: center;
   height: auto;
   padding: var(--space-3-5) var(--space-2) var(--space-3-5) var(--space-3);

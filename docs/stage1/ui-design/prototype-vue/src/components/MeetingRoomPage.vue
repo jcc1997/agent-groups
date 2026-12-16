@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { BoardViewKind, Leader, Meeting, Project, Route } from '../types'
+import { agentSkills } from '../lib/skills'
 import { routePath } from '../router'
 import BoardWorkspace from './BoardWorkspace.vue'
 import Avatar from './ui/Avatar.vue'
@@ -30,6 +31,14 @@ const boardView = computed<BoardViewKind>(() => props.route.name === 'meeting' ?
 const participantNames = computed(() => (props.meeting?.participantIds ?? [])
   .map((id) => props.leaders.find((leader) => leader.id === id)?.name ?? id))
 const mentionNames = computed(() => [...participantNames.value, 'Secretary'])
+/** A meeting gathers several agents, so its skill picker is the union of their selections. */
+const meetingSkillIds = computed(() => {
+  const ids = new Set<string>()
+  for (const id of props.meeting?.participantIds ?? []) {
+    for (const skillId of agentSkills[id] ?? []) ids.add(skillId)
+  }
+  return [...ids]
+})
 const projectName = computed(() => props.projects.find((project) => project.id === props.meeting?.projectId)?.name ?? '')
 const discussionOnly = computed(() => !props.meeting?.requirementId)
 
@@ -114,6 +123,7 @@ function confirmClose() {
             :discussion-only="discussionOnly"
             :mention-names="mentionNames"
             :secretary-name="props.secretaryName"
+            :skill-ids="meetingSkillIds"
             :on-after-send="() => props.meeting && props.onMeetingSent(props.meeting.id)"
           />
         </div>

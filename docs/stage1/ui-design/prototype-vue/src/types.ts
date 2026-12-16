@@ -102,8 +102,6 @@ export interface DetailContext {
   subtitle?: string
   site?: string
   backLabel?: string
-  avatarName?: string
-  avatarSeed?: string
   onBack: () => void
   onConfig?: () => void
   actionLabel?: string

@@ -4,20 +4,20 @@ export const leaders: Leader[] = [
   {
     id: 'l1',
     slug: 'brave-alice',
-    name: '林 leader',
+    name: 'Brave Alice',
     runtime: 'DSH',
     nodeId: 'node-mac-laptop',
     model: 'deepseek-v4.1-flash',
     status: 'busy',
     messages: [
-      { id: 'm1', from: 'leader', name: '林 leader', text: '早上好。支付对账的需求我已经和林组对齐，需要你定一个范围。', at: '09:08', replies: [
+      { id: 'm1', from: 'leader', name: 'Brave Alice', text: '早上好。支付对账的需求我已经和 Brave Alice 的团队对齐，需要你定一个范围。', at: '09:08', replies: [
         { id: 'm1-r1', name: '阿岚（niuma）', text: '范围建议先锁白天账，跨零点单独开一轮。', at: '09:12' },
         { id: 'm1-r2', name: '小北', text: '白天账的测试用例我这边齐了，可以随时跑。', at: '09:15' },
       ] },
       { id: 'm2', from: 'boss', name: '你', text: '先不包含，跨零点放下一轮。', at: '09:20' },
-      { id: 'm3', from: 'leader', name: '林 leader', text: '收到，我把结论放到白板。', at: '09:21' },
+      { id: 'm3', from: 'leader', name: 'Brave Alice', text: '收到，我把结论放到白板。', at: '09:21' },
       {
-        id: 'm-req-1', from: 'leader', name: '林 leader', text: '月度回款对账这块想拉上周 leader 一起对一下。我发个会议请求，你确认后我们进会议室。', at: '09:30',
+        id: 'm-req-1', from: 'leader', name: 'Brave Alice', text: '月度回款对账这块想拉上 Calm Oscar 一起对一下。我发个会议请求，你确认后我们进会议室。', at: '09:30',
         card: {
           kind: 'meeting_request', id: 'mr-1', title: '月度回款对账',
           agenda: '1）确认月度回款对账的范围；2）对齐负责人和交付时间。',
@@ -25,7 +25,7 @@ export const leaders: Leader[] = [
         },
       },
       {
-        id: 'm-req-2', from: 'leader', name: '林 leader', text: '另外，拉取上周对账原始数据需要一次临时只读权限。', at: '09:35',
+        id: 'm-req-2', from: 'leader', name: 'Brave Alice', text: '另外，拉取上周对账原始数据需要一次临时只读权限。', at: '09:35',
         card: {
           kind: 'approval', id: 'a2', title: '临时只读访问对账导出目录',
           why: '需要对账原始数据落在工作区之外，只能申请一次只读访问。',
@@ -36,15 +36,15 @@ export const leaders: Leader[] = [
   },
   {
     id: 'l2',
-    slug: 'calm-panda',
-    name: '周 leader',
+    slug: 'calm-oscar',
+    name: 'Calm Oscar',
     runtime: 'Codex',
     nodeId: 'node-linux-box',
     model: 'runtime 默认',
     status: 'busy',
     messages: [
       {
-        id: 'm4', from: 'leader', name: '周 leader', unread: true, at: '11:00',
+        id: 'm4', from: 'leader', name: 'Calm Oscar', unread: true, at: '11:00',
         text: '迁移脚本需要写工作区之外的目录，我判断需要你批一次越界操作。',
         card: { kind: 'approval', id: 'a1', title: '申请一次越界操作', why: '迁移脚本需要写工作区之外的目录，否则旧数据无法导入。', risk: '低：只写临时目录，执行完删除；需要授权一次。', status: 'pending' },
         replies: [
@@ -56,28 +56,28 @@ export const leaders: Leader[] = [
   },
   {
     id: 'l3',
-    slug: 'quiet-heron',
-    name: '陈 leader',
+    slug: 'quiet-hana',
+    name: 'Quiet Hana',
     runtime: 'Claude Code',
     nodeId: 'node-mac-laptop',
     model: 'claude-sonnet-4.6',
     status: 'idle',
     acceptance: { title: 'R2：每月预算 + 月报', summary: '已自验，等待你验收' },
     messages: [
-      { id: 'm5', from: 'leader', name: '陈 leader', text: 'R2 已自验完成，提交验收。证据和已知限制都在验收卡里。', at: '10:15' },
+      { id: 'm5', from: 'leader', name: 'Quiet Hana', text: 'R2 已自验完成，提交验收。证据和已知限制都在验收卡里。', at: '10:15' },
     ],
   },
   {
     id: 'l4',
-    slug: 'sunny-fox',
-    name: '赵 leader',
+    slug: 'sunny-leo',
+    name: 'Sunny Leo',
     runtime: 'Pi',
     nodeId: 'node-remote-lab',
     model: 'runtime 默认',
     status: 'idle',
     messages: [
       {
-        id: 'm6', from: 'leader', name: '赵 leader', unread: true, at: '昨天',
+        id: 'm6', from: 'leader', name: 'Sunny Leo', unread: true, at: '昨天',
         text: '办公室第一版已交付，今晚继续验证。',
         card: { kind: 'notice', id: 'n1', text: '办公室已交付第一版，今晚会继续验证。' },
       },
@@ -169,11 +169,11 @@ export const boardPages: BoardPage[] = [
 ]
 
 export const meetingMessages = [
-  { id: 'mm1', name: '林 leader', text: '跨零点对账有两处成本：时区边界测试、财务口径确认。', at: '10:00', replies: [
+  { id: 'mm1', name: 'Brave Alice', text: '跨零点对账有两处成本：时区边界测试、财务口径确认。', at: '10:00', replies: [
     { id: 'mm1-r1', name: '小北', text: '时区边界可以补两组用例，成本约半天。', at: '10:02' },
     { id: 'mm1-r2', name: '木木', text: '财务口径要等月底对账，今天定不了。', at: '10:04' },
   ] },
-  { id: 'mm2', name: '林 leader', text: 'A：这一轮只做白天，快；B：一起做，慢但完整。我建议 A，风险是下一轮还要再改一次。', at: '10:01' },
+  { id: 'mm2', name: 'Brave Alice', text: 'A：这一轮只做白天，快；B：一起做，慢但完整。我建议 A，风险是下一轮还要再改一次。', at: '10:01' },
   { id: 'mm3', name: '阿岚（niuma）', text: '时区边界测试我估 1 天；如果只做白天，这轮可以省掉。', at: '10:03' },
 ]
 
@@ -201,7 +201,7 @@ export const meetings: Meeting[] = [
       chatOpen: false,
       messages: [
         { id: 'mm-6', name: 'Old Humpy', from: 'secretary', role: 'secretary', text: '议程：办公室第一版的验收范围和遗留项。', at: '10:30' },
-        { id: 'mm-7', name: '赵 leader', from: 'leader', role: 'leader', text: '第一版已交付，今晚继续验证；先把范围确认一下。', at: '10:31' },
+        { id: 'mm-7', name: 'Sunny Leo', from: 'leader', role: 'leader', text: '第一版已交付，今晚继续验证；先把范围确认一下。', at: '10:31' },
       ],
     },
   },
@@ -214,7 +214,7 @@ export const meetings: Meeting[] = [
     requirementId: 'r1',
     createdAt: '今天 09:30',
     closedAt: '今天 09:55',
-    minutes: '结论：本轮只做白天对账；跨零点放到下一轮。未决：财务口径由林 leader 本周五前确认。',
+    minutes: '结论：本轮只做白天对账；跨零点放到下一轮。未决：财务口径由 Brave Alice 本周五前确认。',
     preMeetingSites: { boss: 'boss', l1: 'leader:l1', l2: 'leader:l2' },
     state: {
       pageId: 'p3',
@@ -222,8 +222,8 @@ export const meetings: Meeting[] = [
       chatOpen: false,
       messages: [
         { id: 'mm-1', name: 'Old Humpy', from: 'secretary', role: 'secretary', text: '议程：1）跨零点对账是否纳入本轮；2）财务口径和时区边界测试成本。请按顺序给结论。', at: '09:30' },
-        { id: 'mm-2', name: '林 leader', from: 'leader', role: 'leader', text: '跨零点对账有两处成本：时区边界测试、财务口径确认。我建议这一轮只做白天对账。', at: '09:31' },
-        { id: 'mm-3', name: '周 leader', from: 'leader', role: 'leader', text: '财务口径要等月底才能确认；一起做跨零点会拖慢这一轮。', at: '09:33' },
+        { id: 'mm-2', name: 'Brave Alice', from: 'leader', role: 'leader', text: '跨零点对账有两处成本：时区边界测试、财务口径确认。我建议这一轮只做白天对账。', at: '09:31' },
+        { id: 'mm-3', name: 'Calm Oscar', from: 'leader', role: 'leader', text: '财务口径要等月底才能确认；一起做跨零点会拖慢这一轮。', at: '09:33' },
         { id: 'mm-4', name: 'Old Humpy', from: 'secretary', role: 'secretary', text: '已记录未决项：财务口径。会前请 boss 确认是否带着这个未决项结束。', at: '09:34' },
       ],
     },
@@ -242,10 +242,10 @@ export const meetings: Meeting[] = [
       draft: '',
       chatOpen: false,
       messages: [
-        { id: 'mm-5', name: 'Old Humpy', from: 'secretary', role: 'secretary', text: '会议已结束。结论：跨零点对账放到下一轮；财务口径由林 leader 本周五前确认。', at: '16:40' },
+        { id: 'mm-5', name: 'Old Humpy', from: 'secretary', role: 'secretary', text: '会议已结束。结论：跨零点对账放到下一轮；财务口径由 Brave Alice 本周五前确认。', at: '16:40' },
       ],
     },
-    minutes: '结论：本轮只做白天对账；跨零点放到下一轮。未决：财务口径由林 leader 在周五前确认。负责人：林 leader、周 leader。',
+    minutes: '结论：本轮只做白天对账；跨零点放到下一轮。未决：财务口径由 Brave Alice 在周五前确认。负责人：Brave Alice、Calm Oscar。',
   },
 ]
 
@@ -260,8 +260,8 @@ export const secretary: Secretary = {
   skills: ['secretary-duty'],
   status: 'idle',
   messages: [
-    { id: 'sec-1', from: 'secretary', name: 'Old Humpy', text: '早上好。周 leader 的越界审批已经放到他的 Leader 房间里；林 leader 想约你和周 leader 对齐支付对账范围。', at: '09:28' },
-    { id: 'sec-2', from: 'boss', name: '你', text: '先看周那边的审批，其他等会儿。', at: '09:29' },
-    { id: 'sec-3', from: 'secretary', name: 'Old Humpy', text: '好。我记着两件事：周 leader 的审批待你裁决；林 leader 的会议请求待你确认。要我现在汇总一下说明吗？', at: '09:31', unread: true },
+    { id: 'sec-1', from: 'secretary', name: 'Old Humpy', text: '早上好。Calm Oscar 的越界审批已经放到他的 Leader 房间里；Brave Alice 想约你和 Calm Oscar 对齐支付对账范围。', at: '09:28' },
+    { id: 'sec-2', from: 'boss', name: '你', text: '先看 Calm Oscar 那边的审批，其他等会儿。', at: '09:29' },
+    { id: 'sec-3', from: 'secretary', name: 'Old Humpy', text: '好。我记着两件事：Calm Oscar 的审批待你裁决；Brave Alice 的会议请求待你确认。要我现在汇总一下说明吗？', at: '09:31', unread: true },
   ],
 }

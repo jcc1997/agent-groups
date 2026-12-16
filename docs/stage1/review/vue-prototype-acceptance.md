@@ -103,7 +103,7 @@ Button、IconButton、Avatar、Tag、StatusDot、Field、Composer、PageHeader�
 
 1. 打开 `http://127.0.0.1:5174/`；
 2. 先用 `demo-token` 走 gate + onboarding；
-3. PC 1440 检查：Leader 根 → 林 leader → 直聊/会议/验收 → 配置；项目 → 设置；
+3. PC 1440 检查：Leader 根 → Brave Alice → 直聊/会议/验收 → 配置；项目 → 设置；
 4. mobile 390 检查：根 tabbar → leader 页面栈 → 会议白板/讨论；设置根 → section；
 5. 按当前 Vue 页面检查，不再对照已删除的 HTML 原型截图；
 6. 所有问题按页面/端/严重级别记录，不再用“差不多”关闭。

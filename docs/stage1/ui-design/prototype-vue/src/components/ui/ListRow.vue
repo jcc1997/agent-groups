@@ -23,6 +23,7 @@ function handleClick(event: MouseEvent) {
   >
     <span class="ui-row__leading"><slot name="leading" /></span>
     <span class="leader-main ui-row__main"><slot /></span>
+    <slot name="rail" />
   </button>
   <div
     v-else

@@ -102,7 +102,7 @@ export const skillRepo = reactive<SkillEntry[]>([
     name: '验收证据整理',
     description: '把验证步骤、命令输出和风险整理成验收材料',
     body: '## 验收标准\n\n- 每条验收标准至少对应一个证据\n- 证据要能被他人复现\n\n## 记录方式\n\n```\n命令 + 结果 + 已知限制\n```\n\n失败或限制单独列出，不混在结论里。',
-    creator: '林 leader',
+    creator: 'Brave Alice',
     updatedAt: '12-12 10:20',
     defaultSelected: false,
     enabled: true,

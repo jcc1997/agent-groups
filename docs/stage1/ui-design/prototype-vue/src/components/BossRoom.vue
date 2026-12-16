@@ -17,7 +17,11 @@ const props = defineProps<{
 
 const draft = ref('')
 const stopped = computed(() => props.secretary.status === 'sleeping')
-const statusLabel = computed(() => (props.secretary.status === 'busy' ? '工作中' : props.secretary.status === 'sleeping' ? '已停止' : '随行'))
+const composerTokenSources = computed(() => [{
+  type: 'mention',
+  label: '成员',
+  items: [{ type: 'mention', id: 'Secretary', label: 'Secretary', description: '幕僚长' }],
+}])
 
 function updateDraft(value: string) {
   draft.value = value
@@ -33,17 +37,8 @@ function send(payload: ComposerPayload) {
   <section class="boss-room" aria-label="Boss room：和 Secretary 的对话">
     <header class="boss-room-head">
       <div class="boss-room-title">
-        <span class="boss-room-avatar">
-          <Avatar :name="props.secretary.name" seed="secretary" size="md" />
-          <span v-if="props.secretary.status !== 'sleeping' && props.secretary.status !== 'stalled'" class="boss-room-online" aria-hidden="true"></span>
-        </span>
-        <div>
-          <div class="boss-room-name-row">
-            <h2>{{ props.secretary.name }}</h2>
-            <Tag>Secretary</Tag>
-            <Tag>{{ statusLabel }}</Tag>
-          </div>
-        </div>
+        <h2>{{ props.secretary.name }}</h2>
+        <Tag>Secretary</Tag>
       </div>
       <div class="boss-room-site mono">
         <Icon name="site" :size="12" />
@@ -67,7 +62,7 @@ function send(payload: ComposerPayload) {
             :at="message.at"
           />
           <div v-if="props.thinking" class="secretary-typing" role="status" aria-live="polite">
-            <Avatar :name="props.secretary.name" seed="secretary" size="sm" />
+            <Avatar :name="props.secretary.name" seed="secretary" size="lg" />
             <span><b>{{ props.secretary.name }}</b> 正在整理…</span>
           </div>
         </div>
@@ -82,6 +77,8 @@ function send(payload: ComposerPayload) {
           :model-value="draft"
           :on-update="updateDraft"
           :on-send="send"
+          :token-sources="composerTokenSources"
+          :skill-ids="props.secretary.skills"
         />
         <div v-else class="boss-room-stopped" role="status">
           秘书已停止。去 <a href="#/settings/secretary">设置 → Secretary</a> 启动后再发消息。

@@ -1,9 +1,21 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { useFileDialog } from '@vueuse/core'
 import Icon from '../Icon.vue'
 import type { ComposerPayload, ComposerToken } from '../../types'
-import { boardReferenceId, createTokenElement, parseBoardReference, readTokens, tokenText, type ComposerTokenSource } from '../../lib/composerTokens'
+import {
+  boardReferenceId,
+  createTokenElement,
+  parseBoardReference,
+  parseComposerTrigger,
+  readTokens,
+  tokenText,
+  type ComposerCandidate,
+  type ComposerTokenSource,
+  type ComposerTriggerState,
+} from '../../lib/composerTokens'
+import { skillRepo } from '../../lib/skills'
+import ComposerCandidates from './ComposerCandidates.vue'
 
 const props = defineProps<{
   modelValue: string
@@ -13,19 +25,19 @@ const props = defineProps<{
   sendLabel?: string
   replyTo?: { name: string; excerpt: string; onCancel: () => void }
   tokenSources?: ComposerTokenSource[]
+  /** Selected skill ids for the room's agent(s); omitted = every enabled repo skill. */
+  skillIds?: string[]
   tokenRequest?: { token: ComposerToken; nonce: number }
 }>()
 
 const editor = ref<HTMLElement | null>(null)
+const composerBox = ref<HTMLElement | null>(null)
 const images = ref<string[]>([])
-const triggerQuery = ref<string | null>(null)
-const tokenItems = computed(() =>
-  (props.tokenSources || []).flatMap((source) =>
-    source.items
-      .filter((item) => !triggerQuery.value || item.label.toLowerCase().includes(triggerQuery.value.toLowerCase()))
-      .map((item) => ({ ...item, sourceLabel: source.label || source.type })),
-  ),
-)
+const trigger = ref<ComposerTriggerState | null>(null)
+/** Escape / outside click hides the popover without erasing the typed text. */
+const dismissed = ref(false)
+const activeIndex = ref(0)
+const listboxId = `composer-candidates-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
 const { open: openFileDialog, onChange: onFileDialogChange } = useFileDialog({
   multiple: true,
   accept: 'image/*',
@@ -35,21 +47,83 @@ const { open: openFileDialog, onChange: onFileDialogChange } = useFileDialog({
 const hasText = computed(() => props.modelValue.replace(/<[^>]*>/g, '').trim().length > 0)
 const canSend = computed(() => hasText.value || images.value.length > 0)
 
+const skillCandidates = computed<ComposerCandidate[]>(() => {
+  if (trigger.value?.kind !== 'skill') return []
+  const query = trigger.value.query.trim().toLowerCase()
+  // Prefer the room agent's selected skills when the room provides a set;
+  // meetings pass the union of their participants' selections. An absent or
+  // empty selection falls back to every enabled skill in the shared repo.
+  const wanted = props.skillIds?.length ? new Set(props.skillIds) : null
+  return skillRepo
+    .filter((skill) => skill.enabled && (!wanted || wanted.has(skill.id)))
+    .filter((skill) => !query || [skill.id, skill.name, skill.description].some((text) => text.toLowerCase().includes(query)))
+    .map((skill) => ({
+      key: `skill:${skill.id}`,
+      name: skill.id,
+      description: skill.description,
+      token: { type: 'skill', id: skill.id, label: skill.id, description: skill.description },
+    }))
+})
+
+const mentionCandidates = computed<ComposerCandidate[]>(() => {
+  if (trigger.value?.kind !== 'mention') return []
+  const query = trigger.value.query.toLowerCase()
+  const seen = new Set<string>()
+  const rows: ComposerCandidate[] = []
+  for (const source of props.tokenSources || []) {
+    for (const item of source.items) {
+      const haystack = `${item.label}\n${item.description || ''}\n${source.label || ''}`.toLowerCase()
+      if (query && !haystack.includes(query)) continue
+      const key = `${item.type}:${item.id}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      rows.push({
+        key,
+        name: item.label,
+        description: item.description || source.label || undefined,
+        token: { ...item },
+      })
+    }
+  }
+  return rows
+})
+
+const candidates = computed<ComposerCandidate[]>(() =>
+  trigger.value?.kind === 'skill' ? skillCandidates.value : trigger.value?.kind === 'mention' ? mentionCandidates.value : [],
+)
+const popoverOpen = computed(() => trigger.value !== null && !dismissed.value && candidates.value.length > 0)
+const activeOptionId = computed(() => (popoverOpen.value ? `${listboxId}-option-${activeIndex.value}` : undefined))
+const candidatesLabel = computed(() => (trigger.value?.kind === 'skill' ? 'Skill 候选' : '提及候选'))
+
+watch(
+  () => candidates.value.length,
+  (length) => {
+    if (activeIndex.value >= length) activeIndex.value = 0
+  },
+)
+
 onMounted(() => {
   if (editor.value) editor.value.innerHTML = props.modelValue
+  document.addEventListener('pointerdown', onDocumentPointerDown)
 })
 watch(
   () => props.modelValue,
   (value) => {
-    if (editor.value && editor.value.innerHTML !== value) editor.value.innerHTML = value
+    if (editor.value && editor.value.innerHTML !== value) {
+      editor.value.innerHTML = value
+      updateTrigger()
+    }
   },
 )
 
+function updateTrigger() {
+  trigger.value = parseComposerTrigger(editor.value?.innerText ?? '')
+  dismissed.value = false
+  activeIndex.value = 0
+}
 function sync() {
   props.onUpdate(editor.value?.innerHTML ?? '')
-  const text = editor.value?.innerText ?? ''
-  const match = text.match(/@([^\s@]*)$/)
-  triggerQuery.value = match ? match[1] : null
+  updateTrigger()
 }
 function send() {
   if (!canSend.value) return
@@ -61,10 +135,53 @@ function send() {
   })
   if (editor.value) editor.value.innerHTML = ''
   images.value = []
+  trigger.value = null
+  dismissed.value = false
+  activeIndex.value = 0
   props.onUpdate('')
+}
+function moveActive(delta: number) {
+  const length = candidates.value.length
+  if (!length) return
+  activeIndex.value = (activeIndex.value + delta + length) % length
+}
+function setActive(index: number) {
+  activeIndex.value = index
+}
+function selectCandidate(candidate: ComposerCandidate) {
+  insertToken(candidate.token)
 }
 function onKeydown(event: KeyboardEvent) {
   if (event.isComposing) return
+  if (popoverOpen.value) {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      moveActive(1)
+      return
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      moveActive(-1)
+      return
+    }
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault()
+      const candidate = candidates.value[activeIndex.value]
+      if (candidate) selectCandidate(candidate)
+      return
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      trigger.value = null
+      dismissed.value = true
+      return
+    }
+    if (event.key === 'Tab') {
+      trigger.value = null
+      return
+    }
+  }
   if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault()
     send()
@@ -104,8 +221,18 @@ function removeImage(index: number) {
   const [src] = images.value.splice(index, 1)
   if (src) URL.revokeObjectURL(src)
 }
+function onDocumentPointerDown(event: PointerEvent) {
+  if (!popoverOpen.value) return
+  const target = event.target as Element | null
+  if (!target) return
+  if (composerBox.value?.contains(target)) return
+  if (target.closest?.('.composer-candidates')) return
+  trigger.value = null
+  dismissed.value = true
+}
 onBeforeUnmount(() => {
   for (const src of images.value) URL.revokeObjectURL(src)
+  document.removeEventListener('pointerdown', onDocumentPointerDown)
 })
 
 function focusEditorAtEnd() {
@@ -126,9 +253,9 @@ function insertToken(token: ComposerToken) {
     editor.value.innerHTML = ''
   }
   focusEditorAtEnd()
-  const matches = (editor.value.innerText || '').match(/@([^\s@]*)$/)
-  if (matches) {
-    for (let i = 0; i < matches[1].length + 1; i += 1) document.execCommand('delete', false)
+  const pending = parseComposerTrigger(editor.value.innerText || '')
+  if (pending) {
+    for (let i = 0; i < pending.raw.length; i += 1) document.execCommand('delete', false)
   }
   const selection = window.getSelection()
   if (!selection?.rangeCount) return
@@ -138,9 +265,11 @@ function insertToken(token: ComposerToken) {
   range.collapse(false)
   selection.removeAllRanges()
   selection.addRange(range)
-  triggerQuery.value = null
+  trigger.value = null
+  dismissed.value = false
+  activeIndex.value = 0
   sync()
-  triggerQuery.value = null
+  trigger.value = null
 }
 watch(
   () => props.tokenRequest?.nonce,
@@ -152,21 +281,7 @@ watch(
 
 <template>
   <div class="ui-composer composer">
-    <div class="composer-box">
-      <div v-if="triggerQuery !== null && tokenItems.length" class="composer-tokens">
-        <button
-          v-for="item in tokenItems"
-          :key="`${item.type}-${item.id}`"
-          type="button"
-          class="composer-token-option"
-          :data-token-type="item.type"
-          @mousedown.prevent
-          @click.prevent="insertToken(item)"
-        >
-          <span class="composer-token-kind">{{ item.type }}</span>
-          <span>{{ tokenText(item) }}</span>
-        </button>
-      </div>
+    <div ref="composerBox" class="composer-box">
       <div v-if="props.replyTo" class="composer-reply-chip">
         <span class="composer-reply-label">回复 Thread</span>
         <span class="composer-reply-quote">“{{ props.replyTo.excerpt }}”</span>
@@ -188,6 +303,11 @@ watch(
           contenteditable="true"
           role="textbox"
           aria-multiline="true"
+          aria-autocomplete="list"
+          aria-haspopup="listbox"
+          :aria-expanded="popoverOpen ? 'true' : 'false'"
+          :aria-controls="popoverOpen ? listboxId : undefined"
+          :aria-activedescendant="activeOptionId"
           :data-placeholder="props.placeholder || '说点什么…'"
           @input="sync"
           @keydown="onKeydown"
@@ -204,5 +324,15 @@ watch(
         </button>
       </div>
     </div>
+    <ComposerCandidates
+      v-if="popoverOpen"
+      :id="listboxId"
+      :label="candidatesLabel"
+      :items="candidates"
+      :active-index="activeIndex"
+      :anchor="composerBox"
+      :on-hover="setActive"
+      :on-select="selectCandidate"
+    />
   </div>
 </template>
