@@ -44,6 +44,14 @@ make dev-hub    # 只起 hub（热重载），不开 Vite
 - 开发界面走 `http://127.0.0.1:5180/`（`DEV_WEB_PORT` 可覆盖），Vite 代理 `/api/v1`、`/events`；token 只在 hub 首次启动打印，浏览器 sessionStorage 丢了就重置 `.dev/data`；
 - 不开 Vite、只想验证构建产物时：`./bin/agent-groups --data-dir ./.dev/data --web-dir ./web/dist`（`--web-dir` 仅开发用；默认加载编译期 `go:embed` 的 SPA，不存在时返回 503 `WEB_NOT_BUILT`）。
 
+### 2.2 分布式执行节点（ag-node）
+
+Hub 与执行节点可以分机部署：Node 主动出站 `wss://<hub>/api/v1/nodes/ws`，Hub 只监听 loopback、由反向代理终结 TLS；Node 无入站端口、无 node↔node 通道。部署步骤、Caddy/Nginx TLS 反代示例、`node join/run`、systemd unit 与 launchd plist、端口/目录/权限、升级/回滚、撤销（revoke）与故障排查见 **[`distributed-node.md`](distributed-node.md)**。
+
+- 远程节点使用自己的数据目录（默认 `~/.agent-groups-node`，`AG_NODE_HOME`）与 workspace 根（`~/.agent-groups-workspace`，`AG_NODE_WORKSPACE_ROOT`），不要与 Hub 数据目录混用；节点里的 `node.json`（node token）与 `agents/<agentId>/state.json` 均为 0600，绝不进 git/日志。
+- 执行节点在 Hub「设置 → 执行节点」/ `GET /api/v1/nodes` 管理（状态、capabilities、重命名、撤销）；撤销后旧 node token 立即失效（401），该节点 agent → stopped（保留 session），pending dispatching 投递失败且不再 replay。
+- 单机自动节点（`<data>-node`）与独立节点使用同一二进制/数据格式，见 [`distributed-node.md`](distributed-node.md) §1。
+
 ## 3. 数据目录
 
 ```text
@@ -62,7 +70,7 @@ make dev-hub    # 只起 hub（热重载），不开 Vite
 └─ obs/                 # traces/metrics（不进 git）
 ```
 
-以上是 hub 数据目录；agent 的实际工作目录/会话由执行节点管理（默认见上 `<workspaceRoot>/<agentId>`），节点自身数据在 `<data>-node`（`node.json`、节点日志/工作区等）。Stage 4 重构不保留旧数据：旧 `agents/<id>/`、旧 `boards/`、旧 `todos`/`boss_memories` 等不迁移。
+以上是 hub 数据目录；agent 的实际工作目录/会话由执行节点管理（默认见上 `<workspaceRoot>/<agentId>`），节点自身数据在 `<data>-node`（`node.json` 0600、`agents/<agentId>/state.json` 0600、runtime 目录/节点日志等；远程独立节点见 [`distributed-node.md`](distributed-node.md)）。Stage 4 重构不保留旧数据：旧 `agents/<id>/`、旧 `boards/`、旧 `todos`/`boss_memories` 等不迁移。
 
 权限：数据目录 0700；`config.toml`/DB/agent 文件 0600。**只监听 127.0.0.1**，不要直接暴露公网；确需外部访问请自行反代 + HTTPS。
 
@@ -112,7 +120,7 @@ max_per_agent_mb = 200  # 单 agent tmp 上限
 
 - leader 是团队负责人，可通过 UI（Leader 配置 → 团队）或 MCP 工具 `worker_spawn/list/stop/config` 管理 niuma；niuma 继承 leader 的 runtime/model/权限（可覆盖），**skills 不继承**，由 leader 在创建/配置 niuma 时从共享仓库选择，人数上限 `max_niuma`（默认 5，1–20）；
 - niuma 与 leader 的沟通在每个 leader 的共享 office 房间（kind=office，多 niuma 共处；boss/secretary 不可见、不可读，只可见 niuma 状态/任务）；
-- 项目仓库：项目可配置 `repo_url/default_branch`（创建时 clone；为空则本地 git init）；agent 工作区/项目仓库目录由执行节点管理（节点工作区根默认 `~/.agent-groups-workspace`）；具体 worktree 路径以节点配置与项目配置为准；
+- 项目仓库：项目可配置 `repo_url/default_branch`，仅作为**元数据**（Hub 不 clone、不管理 repo/worktree/项目仓库目录）；agent 的工作目录由执行节点所有（节点工作区根默认 `~/.agent-groups-workspace`，每个 agent 为 `<workspaceRoot>/<agentId>`，见 [`distributed-node.md`](distributed-node.md)）；
 
 ## 6. Runtime 准备
 
@@ -152,5 +160,6 @@ max_per_agent_mb = 200  # 单 agent tmp 上限
 - 异步构建/exec 日志：`<data>/logs/{images,execs}/<id>.log`；
 - 排障顺序：找 agent/房间最近 turn 记录拿 traceId → 按 traceId grep hub.log/adapter 日志 → 看 tool.call/delivery 失败码；
 - 清理：启动+每小时清理 agent tmp（7 天/单 agent 200MB）与过期 logs/obs；
+- Node 日志：前台 stderr；systemd 用 `journalctl -u agent-groups-node`，launchd 见 plist 的 `StandardOutPath`；部署与排障见 [`distributed-node.md`](distributed-node.md)。
 
 排障见 [`troubleshooting.md`](troubleshooting.md)。
