@@ -95,5 +95,5 @@ leader 需要你做决定时，会在 Leader 房间发**消息卡**；**同一 l
 - token 丢失且无法登录时，只能重置数据目录（会丢数据）；
 - 未实现桌面端/安装包：从源码 `make build` 后运行；
 - 容器/镜像能力不在 v1（已转 Stage Extra）；Pi 真机回合暂未验收；
-- 图片上送/消息富文本 token、项目/知识 boss 全文搜索、真实 runtime 的 UI smoke 为已知后置；Stage 4 重构主体已落、E2E 29/29 通过，待 boss 最终验收（M6.4–M6.7 未做）；
+- 图片上送/消息富文本 token、项目/知识 boss 全文搜索为已知后置；Stage 4 重构与 M6 收口实现+验证完成（E2E 29/29 通过、distributed F1–F11 本地/远程 ALL PASS、F12 真实 Claude smoke PASS），**M6 + M7 待 boss 最终验收；Stage 4 尚未关闭，Stage 5 未开始**；
 - 无成本统计/用量面板（v1 不做）；排障手段以日志与运行状态为主。

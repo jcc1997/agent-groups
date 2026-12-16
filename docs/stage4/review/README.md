@@ -1,6 +1,6 @@
-> 2026-12-15 CR-002：容器/镜像/exec 能力已移出 v1，转 Stage Extra；review 中容器相关 as-built 为历史记录，需随 M6 清理。
+> 2026-12-15 CR-002：容器/镜像/exec 能力已移出 v1，转 Stage Extra；review 中容器相关 as-built 为历史记录，已在 M6.8 清理。
 
-> 2026-12-14：Stage 4 新增 M6 分布式执行，以下 review 材料仍是 M0–M5 as-built；M6 完成后补 `flows/40–45` 与 `domains/nodes.md`。
+> **2026-12-16 as-built 说明（先读）**：本目录 23 篇 review 的基线较早（2026-12-10 `beedc49`；2026-12-12 追加 Skills v2/flow 38），**未覆盖 2026-12-16 的 Stage 4 重构、M6 收口（M6.3b–M6.7、schema v8）与 M7 SECRETARY**；未另补 `flows/40–45` 与 `domains/nodes.md`。当前 as-built、验证与证据以 [`../README.md`](../README.md)、[`../M6-distributed-execution.md`](../M6-distributed-execution.md)、[`../M6-completion-plan.md`](../M6-completion-plan.md)、[`../M7-secretary.md`](../M7-secretary.md)、[`../evidence/README.md`](../evidence/README.md) 为准。本目录保留为历史 review 材料，不重写；M6+M7 实现+验证完成，待 boss 验收，Stage 4 尚未关闭。
 
 # Stage 4 代码 Review 材料（索引）
 

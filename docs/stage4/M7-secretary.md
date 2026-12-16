@@ -1,6 +1,6 @@
 # M7：SECRETARY（CR-003 全局秘书 / 幕僚长）
 
-- 状态：**主体已落、E2E 通过（2026-12-16，待 boss 验收）**——W1–W11 主体已实现，E2E 29/29、distributed F1–F4 ALL PASS、`make check`/Go tests 绿，见下方「As-built 注记」；CR-003 A–G 已关闭、Stage 1–3 已验收关闭（2026-12-16）；Stage 4 尚未关闭
+- 状态：**主体已落、E2E 通过、待 boss 验收（2026-12-16；Stage 4 尚未关闭，Stage 5 未开始）**——W1–W11 主体已实现，E2E 29/29（schema v8 适配后）、`test/distributed` F1–F11 本地/远程 ALL PASS + F12 真实 Claude PASS、`make check`/Go tests 绿，见下方「As-built 注记」；CR-003 A–G 已关闭、Stage 1–3 已验收关闭（2026-12-16）
 - 日期：2026-12-15
 - 上游：[CR-003](../changes/CR-003-secretary-role.md)、[ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md)、[Stage1 角色/房间/交互](../stage1/README.md)（CR-003 增量见 Stage1 对应文档）
 - 设计：[D1](../stage3/D1-architecture-overview.md)（领域/关系）、[D2 §15](../stage3/D2-runtime-adapters.md)（secretary 普通 agent）、[D3 §13](../stage3/D3-tools-api-contracts.md)（工具/API/权限/知识目录）、[D4 §9](../stage3/D4-storage-autogit.md)（schema/迁移）、[D5 §14](../stage3/D5-observability-security-packaging.md)（审计/安全）、[D6 §15](../stage3/D6-testing-ci-frontend.md)（测试/E2E）、[D7 §14](../stage3/D7-review-summary.md)（评审入口）、[D8 §17](../stage3/D8-hub-node-execution.md)（Node 边界）
@@ -11,7 +11,7 @@
 
 > 以下只记录本轮实际落地事实与验证口径；设计/验收目标仍是本文 §1–§8（§4 验收大纲为**目标清单，不是验收通过记录**）。Stage 4 尚未关闭，不得据此声称 M7 已最终验收。
 
-- **W1 数据 / schema**：`schema_v7.sql` 单 append-only（`LatestVersion=7`；fresh DB 仍 v1→v7）；删 `todos` / `boss_memories` / `subscriptions`，新增 `agent_sites`、`meeting_participants`，重建 `meetings`（去 `leader_id`）；`audit_log` 加 `delegated_by/source_room_id/source_message_id`；boss room / secretary 单例 partial unique；seed 9 个平台 skill（默认 5，含 `secretary-duty`）；消息 `author_kind` 支持 `secretary`、消息 kind 支持 `meeting_request`；旧数据不保留（旧 meeting/todo/memory/subscription 丢弃）。
+- **W1 数据 / schema**：M7 落地 `schema_v7.sql`（设计目标 v7；单 append-only；当时 `LatestVersion=7`）——删 `todos` / `boss_memories` / `subscriptions`，新增 `agent_sites`、`meeting_participants`，重建 `meetings`（去 `leader_id`）；`audit_log` 加 `delegated_by/source_room_id/source_message_id`；boss room / secretary 单例 partial unique；seed 9 个平台 skill（默认 5，含 `secretary-duty`）；消息 `author_kind` 支持 `secretary`、消息 kind 支持 `meeting_request`；旧数据不保留（旧 meeting/todo/memory/subscription 丢弃）。**当前 schema 为 v8**（2026-12-16 M6.5 追加 `schema_v8.sql`：`deliveries.seq` 回填 + `UNIQUE(agent_id, seq)`；`LatestVersion=8`，fresh DB v1→v8；E2E 29/29 按 v8 适配；M7 的 v7 是当时最新，与 M6.5 兼容）。
 - **W2/W7 site 与 delivery**：每个 principal 恒有 site（`agent_sites`）；`GET /api/v1/sites`；打开/查看/Cmd+K/`room_read`/`acceptance_submit` 不切 site，发送/强制召回/会议出入场/显式 `room_enter` 才切；secretary 恒随 boss；`room_enter` 仅成员且 secretary no-op；delivery 仅 `site == room` 实时，否则 backlog，site 变更重算并过滤旧 site pending；SSE `site.changed`；成员关系仍限读写（secretary 不读 office/别的 agent 目录）。
 - **W3/W5 secretary 与 boss room**：`GET/POST /api/v1/secretary`（无→404 `SECRETARY_NOT_CREATED`；重复/并发→409 `SECRETARY_EXISTS`；默认名 `Old Humpy`、默认 skills `["secretary-duty"]`；**只建不自动 start**；boss room 唯一、回填既有 leader/acceptance/open meeting 房并加 secretary 成员；boss/secretary site=boss room）；`POST /agents/{id}/restart`、`/reset-session`、`DELETE /agents/{id}`（secretary→403 `SECRETARY_UNDELETABLE`）；`GET /agents` 默认排除 secretary（`?role=secretary` 可取）；secretary 消息 `authorKind=secretary`、独立视图；`roleSecretary` prompt 默认与 Settings → Secretary 节。
 - **W4 onboarding 门禁**：8 步（01–04 介绍→05 节点→06 必选 secretary→07 可选 leader→08 可选 project）；`PATCH /settings {onboarding.completed:true}` 缺 secretary→409 `SECRETARY_REQUIRED` 且不落盘；`/meta` 增 `needsSecretary`，`onboardingCompleted` 由 config + secretary 存在派生。
@@ -21,18 +21,18 @@
 - **工具面**：生产 MCP 工具 **65**（52 + `knowledge_*` 6 + `agent_*` 7 + `settings_*` 2 + `meeting_confirm`/`meeting_create` 2 − memory 4；+ 测试专用 `test_sleep` 不计入生产面）。
 - **W10 UI（前端还原）**：`web/` 整体换为 Stage 1 原型 IA/视觉（13 CSS + tokens 不动）：17 条路由（`/leaders`、`/leaders/:id/direct|acceptance|config`、`/secretary`、`/meetings`、`/meetings/:id(+/chat)`、`/projects*`、`/settings/:section?` 等）；Leader 列表+Secretary tab、Boss room、Leader 房/验收/Config/Team、全局 Meetings/会议房（board/chat/mobile）、Settings 11 节（含 Secretary）、Projects/Requirements/Knowledge/Board、Search/Cmd+K、SitePanel、`@`/`/skill` composer、cards-as-messages；保留技能仓库、LeaderConfig 全字段、team/nodes/projects/knowledge/board/acceptance 真实能力；旧页面/旧壳/todos web 代码删除。
 - **路径/环境事实**：Hub agent token 文件 `agents/<id>.json`（不再是 `<id>/agent.json`）；tmp 输出 `<hubData>/tmp/<id>/.agent-groups/tmp`；自动启动的本地 node 数据目录 `<hubDataDir>-node`；旧白板 `boards/` 不迁。
-- **验证结果（2026-12-16）**：`make check` 绿；`go test ./... -count=1` 24/24 包绿；`gofmt`/`go vet` 干净；`go build ./...` 通过；`make build` 可用；`tokens.css` 与原型 diff 为空；`pnpm audit:spacing` 通过。**E2E 全量 29/29 passed**（23 个 spec 文件 / 29 tests，1.2m，exit 0；`make build` 后单 runner `E2E_HUB_PORT=45995 E2E_WEB_PORT=5273 npx playwright test`，qa-e2e-2 最终）：旧 21 条已按新 IA/契约重写/扩展为 29 条，覆盖 8 步 onboarding + 06 必选 secretary、Leader 房/审批/验收、meeting request→confirm 自动跳→多 leader/site→close 回位、Secretary tab/boss room/site/SitePanel、@Secretary 冷召回+/skill、Settings Secretary、autogit/restart/embedded/migration v1→v7/team/office/OBS/ADMIN/skills/names/project/prompts/nodes；**`test/distributed` F1–F4 ALL PASS**（共享 office 适配后，连续 4 次 ALL PASS）。本轮修复：fake 回声风暴、boss 被当 agent 投递、boss/secretary site 标签、fake whoami 1KB spill、09 跨 worker 重启、16-skills 加载时序、共享 office 多 niuma 等。非阻塞观察：并发两个 E2E runner 时 SQLite 偶发 busy（建议单 runner）；MCP 1KB 截断需读 tmp；hub 重启旧 agent 不自动 resume（属 M6.6）。真实 runtime 的 UI smoke 未做。**E2E/自动化已验证；boss 最终验收仍待完成，Stage 4 尚未关闭**。
-- **后置/未做**：M6.4 sleep/wake、M6.5 seq/replay/离线排队、M6.6 reconcile/安全、M6.7 远程 Linux；项目/知识 boss 全文搜索；图片/消息富文本 token 后端契约；真实 runtime UI smoke；CR-003 原设计中的 `MobileSecretary` 等已按原型落地，视觉验收由 boss 走查。
+- **验证结果（2026-12-16，含 M6 收口）**：`make check` 绿（`247d5f7`）；`go test ./... -count=1` 全绿；`gofmt`/`go vet` 干净；`go build ./...` 通过；`make build` 可用；`tokens.css` 与原型 diff 为空；`pnpm audit:spacing` 通过。**E2E 全量 29/29 passed**（23 个 spec 文件 / 29 tests，1.2m，exit 0；schema v8 适配后单 runner）：覆盖 8 步 onboarding + 06 必选 secretary、Leader 房/审批/验收、meeting request→confirm 自动跳→多 leader/site→close 回位、Secretary tab/boss room/site/SitePanel、@Secretary 冷召回+/skill、Settings Secretary、autogit/restart/embedded/migration v1→v8/team/office/OBS/ADMIN/skills/names/project/prompts/nodes。M6 收口后 distributed 不再只到 F4：**F1–F11 本地 64.7s / 远程 Linux 49.7s ALL PASS（`--strict`）**，**F12 真实 Claude Code sleep→wake 同 session PASS**（仅 Claude）；schema v8 持久 seq/replay 覆盖 F6–F8。证据：[evidence/README.md](evidence/README.md)、[M6-distributed-execution.md](M6-distributed-execution.md)。非阻塞观察：并发两个 E2E runner 时 SQLite 偶发 busy（建议单 runner）；MCP 1KB 截断需读 tmp；M6.4–M6.7 已收口（M6.6 的 Hub 重启 pending/replay 缺口已由 F8 补齐）；Cmd+K 知识全文、图片/富文本 token 后置。**自动化已验证；M6+M7 待 boss 最终验收，Stage 4 尚未关闭**。
+- **后置 / 已知限制**：M6.4–M6.7 已随 M6 收口完成（不再列为后置）；仍后置：项目/知识 boss 全文搜索（Cmd+K 知识全文）、图片/消息富文本 token 后端契约；远程 tmp 跨机传输留 Stage 5；F12 只测 Claude（Codex/DSH/Pi 未跑，Pi 外部阻塞）；远程 Linux 验收为同机单 runner + fake runtime（非跨机 Hub↔Node、未跑远程真实 claude）；TLS 反代/守护进程为文档示例，真实证书/安装器/token 轮换留 Stage 5；并发 E2E 建议单 runner；CR-003 原设计中的 `MobileSecretary` 等已按原型落地，视觉走查与最终验收由 boss 确认。
 
 ## 0. 依赖与阶段门
 
 ```text
-M6 分布式执行（进行中，范围不变：Node/WSS/Broker/placement/sleep/replay）
+M6 分布式执行（实现+验证完成，2026-12-16，待 boss 验收：Node/WSS/Broker/placement/sleep/replay/revoke；范围不变）
   → M7 SECRETARY（CR-003，本文件）
   → Stage 5 v1 发布（文档/部署/验收必须包含 secretary）
 ```
 
-- **M6 必须先完成**：secretary 复用 Node runtime、placement、sleep/resume、delivery seq/replay（D8/D2）；M7 不重复做分布式执行，也不把 secretary 混进 M6.3–M6.7。
+- **M6 必须先完成（已满足：M6 2026-12-16 实现+验证完成）**：secretary 复用 Node runtime、placement、sleep/resume、delivery seq/replay（D8/D2）；M7 不重复做分布式执行，也不把 secretary 混进 M6.3–M6.7。
 - **Stage 4 在 M7 完成前不关闭**；Stage 5 不开始。
 - **CR-003 重新打开 Stage 1–4**：Stage1 角色/房间/交互文档、Stage2 ADR-0012、Stage3 D1/D2/D3/D4/D5/D6/D7/D8 增量、Stage4 本 M7 一起评审。Stage1 的 screens 更新由原型/Stage1 侧负责（本文件不复制）。
 - 触发条件：M6 完成；文档与原型调整收尾；[ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md) 与 Stage3 CR-003 增量设计已收敛（A–G 已关闭）。M6 完成后进入实现，A–G 结论不再重新发散。
