@@ -1,12 +1,12 @@
 # D3 工具面与接口契约
 
 
-> **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录，待 Stage4 清理。
+> **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录。
 
-> **CR-003 / M7 目标增量（2026-12-15；设计已收敛，文档已对齐、原型待验收）**：本文 §2–§12 是 CR-003 前的 v1 设计 / Stage 4 as-built 历史；**§13 是 M7 目标契约**（site/currentRoom、meeting request/confirm/close、secretary 工具与权限、知识目录、HTTP/SSE、错误码）。凡旧文中与 §13 冲突者（`whoami`/`room_enter`/`room_say` 的 site 语义、`meeting_*`、`memory_capture`/`boss_memory_*`、`boss_memories`、leader-only `kb_write`、`direct`/`work` 房、onboarding 6 步）以 §13 为准。详见 [ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md) 与 [CR-003](../changes/CR-003-secretary-role.md)。
+> **CR-003 / M7 目标增量（2026-12-15；2026-12-16 验收通过）**：本文 §2–§12 是 CR-003 前的 v1 设计 / Stage 4 as-built 历史；**§13 是 M7 目标契约**（site/currentRoom、meeting request/confirm/close、secretary 工具与权限、知识目录、HTTP/SSE、错误码）。凡旧文中与 §13 冲突者（`whoami`/`room_enter`/`room_say` 的 site 语义、`meeting_*`、`memory_capture`/`boss_memory_*`、`boss_memories`、leader-only `kb_write`、`direct`/`work` 房、onboarding 6 步）以 §13 为准。详见 [ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md) 与 [CR-003](../changes/CR-003-secretary-role.md)。
 
 
-- 版本：v0.6（CR-003 / M7 目标增量 2026-12-15；设计已收敛，文档已对齐、原型待验收；正文 v0.5 已通过 2026-12-08）
+- 版本：v0.6（CR-003 / M7 目标增量 2026-12-15；2026-12-16 验收通过；正文 v0.5 已通过 2026-12-08）
 - 日期：2026-12-07
 - 输入：D1/D2；ADR-0002/0008；Stage 1 产品定义（审批/知会是直聊里的消息卡）；MVP 工具面仅作能力对照
 - 范围：共享 MCP HTTP endpoint、工具清单与 schema（sync/async）、房间消息卡、boss 侧 HTTP/SSE 契约、错误码、配置项、版本策略
@@ -22,7 +22,7 @@
 6. **repo 类工具全部移出 v1**（`repo_tree/log/read/search/diff/merge`）：仓库读写/查询/合并都交给 **agent 原生 git**；平台只在 infra 层管理 workspace/worktree 生命周期（clone/init/worktree create），不暴露成工具；boss 不看 diff，平台也不建 diff 视图。
 7. **恢复 agent inbox**：`notice_list` / `notice_read` 保留——平台→agent 的**跨房间通知通道**（不占房间 seq/水位；delivery 把 pending 合并成一条推送；agent 用工具查详情/标已读）；`notice_to_boss` 仍按知会卡合并进 `room_say`。
 
-**v0.6 修订（CR-003，2026-12-15；设计已收敛，文档已对齐、原型待验收）**：见 §13。要点：`role=secretary` 与能力/审计边界；`site=currentRoomId`；room kinds `boss|leader|office|meeting|acceptance`；meeting request/confirm/close 重做；`meeting_request` 卡；`decision` 对 secretary 开放；通用 `knowledge_*` 工具与目录权限；`memory_capture`/`boss_memory_*` 移除；onboarding 8 步与 Settings → Secretary API。
+**v0.6 修订（CR-003，2026-12-15；2026-12-16 验收通过）**：见 §13。要点：`role=secretary` 与能力/审计边界；`site=currentRoomId`；room kinds `boss|leader|office|meeting|acceptance`；meeting request/confirm/close 重做；`meeting_request` 卡；`decision` 对 secretary 开放；通用 `knowledge_*` 工具与目录权限；`memory_capture`/`boss_memory_*` 移除；onboarding 8 步与 Settings → Secretary API。
 
 ## 1. 共享 MCP HTTP endpoint
 
@@ -347,7 +347,7 @@ MVP agent 工具 48 个（`mvp/hub/tools.ts` 50 个 case − `echo` − `approva
 
 **超时**：不做平台超时/自动通过（Stage 1：boss 长时间不裁决不自动通过，卡片保持待办）；`data` 里可带 `expiresAt` 供 UI 展示，仅提示、不改变状态。
 
-> **CR-004 target（2026-12-15，设计；后端清理延后）**：todos domain/表将删除；卡片即特殊消息，多张未决卡可并存并在 room 时间线全部展示；Leader 列表固定最新消息预览；以下 `TODO_EXISTS` / 一人一条规则是 as-built，不是目标。
+> **CR-004 target（2026-12-15，设计；2026-12-16 随 Stage 3 验收通过，后端清理纳入 Stage 4 重构）**：todos domain/表将删除；卡片即特殊消息，多张未决卡可并存并在 room 时间线全部展示；Leader 列表固定最新消息预览；以下 `TODO_EXISTS` / 一人一条规则是 as-built，不是目标。
 
 **待办规则（as-built）**（Stage 1 `09-agent-behavior.md` §3）：
 
@@ -514,7 +514,7 @@ data: {"type":"message.created","ts":"...","data":{"roomId":"room_x","message":{
 - MCP token 与 boss token 分离（agent token 只用于 MCP；boss token 只用于 API）；
 - 限流与超时默认开启；异常不返回堆栈/内部路径。
 
-## 8. 待评审 / 风险
+## 8. 风险 / 评审记录
 
 1. **原生工具可达性**：tmp 目录放在 agent cwd 下，依赖 4 种 runtime 的原生文件/bash 工具能读到；Stage 4 必须在 4 种 runtime 下逐一验证（Claude 允许目录 / Codex sandbox / DSH 工具路径 / Pi 工具）。若某 runtime 未启用文件工具，属于 runtime 配置问题，文档给检查项，不退回平台工具。
 2. **async 工具的重启语义**：hub 重启时 running 的 image_build 子进程随 hub 死掉（标 failed）；container_exec 的 docker 进程可能已结束但输出不可追（标 unknown，提示重跑）。Stage 4 验证孤儿 docker 进程/容器清理。
@@ -688,9 +688,9 @@ Authorization: Bearer <node token>
 - wake 超时 → `WAKE_TIMEOUT`；agent 未运行 → `AGENT_NOT_RUNNING`；
 - `/meta` 不再代表全局机器能力；runtime/model 由选中 Node 能力决定。
 
-## 13. CR-003 / M7 目标契约（2026-12-15；设计已收敛，文档已对齐、原型待验收）
+## 13. CR-003 / M7 目标契约（2026-12-15；2026-12-16 验收通过）
 
-> **状态：target contract，尚未实现。** §2–§12 记录 CR-003 之前的 v1 设计 / Stage 4 as-built 历史（其中 51→56→61→52 工具、`meeting_request/meeting_close` 旧语义、`memory_capture`/`boss_memory_*`、`boss_memories`、leader-only `kb_write`、`direct`/`work` 房均以本节为准修订）。本节与 [ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md)、[D4 §9](D4-storage-autogit.md) 一起构成 M7 施工基线。
+> **状态：target contract，尚未实现（设计已随 Stage 3 验收通过，2026-12-16；实施归 Stage 4 M7 重构）。** §2–§12 记录 CR-003 之前的 v1 设计 / Stage 4 as-built 历史（其中 51→56→61→52 工具、`meeting_request/meeting_close` 旧语义、`memory_capture`/`boss_memory_*`、`boss_memories`、leader-only `kb_write`、`direct`/`work` 房均以本节为准修订）。本节与 [ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md)、[D4 §9](D4-storage-autogit.md) 一起构成 M7 施工基线。
 >
 > 工具名/数量：**M7 目标工具面未冻结精确数量**；as-built 52 个是 CR-002 清理后的历史数字，不是 M7 目标。以下新增/变更工具名称为契约建议，M7 实施定稿后回写本节与 §11。
 

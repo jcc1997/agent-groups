@@ -1,12 +1,12 @@
 # D6 测试、CI 与前端工程方案
 
 
-> **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录，待 Stage4 清理。
+> **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录。
 
-> **CR-003 / M7 测试与前端增量（2026-12-15，计划，未运行）**：见 §15——onboarding 8 步（06 秘书必选）、秘书 tab/boss room、site 显示与切换、会议 request→confirm→auto-jump→multi-leader→close、@secretary、Settings → Secretary、knowledge 目录、acceptance 回归。**E2E 数量为计划，不是已通过结果**；as-built 基线仍为 21 用例（2026-12-15 CR-002 清理后）；E1/E10 已在 §5.2 更新为 M7 目标，实施前不得当作现状。
+> **CR-003 / M7 测试与前端增量（2026-12-15，计划，未运行；2026-12-16 随 Stage 3 验收通过，实施归 Stage 4 M7 重构）**：见 §15——onboarding 8 步（06 秘书必选）、秘书 tab/boss room、site 显示与切换、会议 request→confirm→auto-jump→multi-leader→close、@secretary、Settings → Secretary、knowledge 目录、acceptance 回归。**E2E 数量为计划，不是已通过结果**；as-built 基线仍为 21 用例（2026-12-15 CR-002 清理后）；E1/E10 已在 §5.2 更新为 M7 目标，实施前不得当作现状。
 
 
-- 版本：v0.8（CR-003 / M7 测试计划 2026-12-15；D8 flow 测试 2026-12-14；不改原 Stage4 UI 门禁）
+- 版本：v0.8（CR-003 / M7 测试计划 2026-12-15；2026-12-16 验收通过；D8 flow 测试 2026-12-14；不改原 Stage4 UI 门禁）
 - 日期：2026-12-09
 - 输入：D1–D5；Stage 1 页面/交互规范；Stage 2 S2 真机矩阵
 - 范围：Stage 4（内部开发、不对外）的测试与 CI 门禁、前端工程（构建/嵌入/API client/路由/状态/测试）、错误码与配置规范
@@ -193,7 +193,7 @@ Stage 4 是**内部开发、不发布**：没有外部用户、不需要发版�
 - 版本号/CHANGELOG/发布说明；
 - 触发条件：准备对外发布（Stage 5 真实使用/发布）时再补，实现上不新增设计。
 
-## 10. 风险 / 待评审
+## 10. 风险 / 评审记录
 
 1. **真机只在里程碑手工验证**：Stage 4 期间 4 runtime 差异靠手动跑 S2 脚本，可能漏问题；对外前必须补自动化；
 2. **E2E 稳定性**：Playwright + 真实 hub + fake runtime 会有 flaky 风险（端口/时序），用随机端口、等待条件、固定测试数据控制；
@@ -258,7 +258,7 @@ D8 新增第三类测试：**分布式 flow 测试（headless，多进程/多机
 - nightly：故障注入 + 真实 Claude/DSH resume；
 - release：远程 Hub + Mac Node flow 验收。
 
-## 15. CR-003 / M7 测试与验收增量（2026-12-15，计划，未运行）
+## 15. CR-003 / M7 测试与验收增量（2026-12-15，计划，未运行；2026-12-16 验收通过，M7 实施时落地）
 
 > **状态：测试计划**。本章用例是 M7 的验收输入，**尚未实现、尚未运行**；不得据此声称 E2E 通过。as-built 基线为 **21 个 Playwright 用例**（2026-12-15，CR-002 清理后；详见 §12–§14）。M7 的目标是让 E1 覆盖 8 步 onboarding、E10 替换为多 leader 全局会议，并新增下列 M7 用例；**最终用例数在 M7 实施时定稿并回写**（预计 +10 左右，不在当前门禁计数内）。
 

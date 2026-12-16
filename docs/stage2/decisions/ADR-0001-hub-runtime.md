@@ -1,7 +1,7 @@
 # ADR-0001：hub 运行时选型（Node vs Go）
 
 - 日期：2026-12-04 · 状态：**已定（boss，2026-12-07）：采用 Go**
-- 生效条件：S2 用真实 DSH 跑通 Go hub 的 adapter 链路。2026-12-07 状态：已用 **`dsh headless`** 路径跑通（Go hub + 真实 DSH 回合）；**Host 插件路径（steer/approval）尚未在 Go hub 接**，MVP 已验证插件可行 → 列为 Stage 3 第一项，不触发重议
+- 生效条件：S2 用真实 DSH 跑通 Go hub 的 adapter 链路。2026-12-07 状态：已用 **`dsh headless`** 路径跑通（Go hub + 真实 DSH 回合）；Host 插件路径（steer/approval）当时尚未在 Go hub 接，列为 Stage 3 第一项，不触发重议；**2026-12-09 更新：Go hub 已接 DSH Host 插件路径（`plugins/dsh` + HTTP MCP，M1 真机验证通过）**
 - S1 证据：[`docs/stage2/spikes/S1-packaging-memory.md`](../spikes/S1-packaging-memory.md)
 - 决策人：boss（**最终决策必须由 boss 给出；spike 只提供证据，不自动选择方案**）
 - 硬约束：单二进制、不预装 Node、macOS + Linux 首发、开源自托管（`docs/stage1/02-product-form.md`）

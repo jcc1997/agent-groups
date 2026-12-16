@@ -1,10 +1,10 @@
 # D1 工程架构总览
 
 
-> **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录，待 Stage4 清理。
+> **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录。
 
 
-- 版本：v0.5（已确认；含 2026-12-07/08/09 boss review 修订）
+- 版本：v0.7（CR-003 增量；2026-12-16 验收通过；v0.5 已确认 2026-12-09，含 2026-12-07/08/09 boss review 修订）
 - 日期：2026-12-07
 - 输入：ADR-0001–0010（Stage 2，已定）+ Stage 1 对象模型与流程
 - 范围：仓库布局、领域划分与关系、模块依赖图与边界规则、进程模型与生命周期、关键数据流、版本与兼容策略
@@ -14,7 +14,7 @@
 - v0.4 修订（boss review）：恢复 agent inbox（`notices`）——平台→agent 跨房间通知通道，不占房间 seq/水位，delivery 合并推送；`notice_to_boss` 仍合并为 `room_say` 知会卡。补充 §3.4 领域关系图（只列领域清单 + 直接关系）。
 - v0.5 修订（boss 2026-12-09）：进程统一为 **hub 进程 + agent 进程** 两类；取消 adapter 子进程与 `agent-groups adapter` 子命令（协议 driver 在 hub 内，见 D2 v0.3 §1.1.1）。
 - **v0.6 修订（2026-12-14，D8）**：新增 **Node 进程（ag-node）**；Hub 只做控制面，runtime manager/进程在 Node。进程统一为 **hub + node + agent**。D8 为本篇的增量设计；未实现前以 D8 为目标态。
-- **v0.7 修订（2026-12-15，CR-003；设计已收敛，文档已对齐、原型待验收）**：新增全局 `role=secretary`；`site=currentRoomId`（presence + 实时投递边界）；room kinds 改为 `boss|leader|office|meeting|acceptance`（direct→leader、work→office，保留 acceptance）；多 leader 全局会议；长期记忆改为自由文档目录（删除 `boss_memories`）；审计 `delegatedBy`。9 个领域不变，SECRETARY 归 `agents`；详见文末「CR-003 增量」。
+- **v0.7 修订（2026-12-15，CR-003；2026-12-16 验收通过）**：新增全局 `role=secretary`；`site=currentRoomId`（presence + 实时投递边界）；room kinds 改为 `boss|leader|office|meeting|acceptance`（direct→leader、work→office，保留 acceptance）；多 leader 全局会议；长期记忆改为自由文档目录（删除 `boss_memories`）；审计 `delegatedBy`。9 个领域不变，SECRETARY 归 `agents`；详见文末「CR-003 增量」。
 
 ## 1. 设计原则
 
@@ -463,7 +463,7 @@ sequenceDiagram
 | 0010 自动 git | §4.3 GitCommitter、§6.4 |
 | 0012 SECRETARY/site/全局会议/自由知识目录（CR-003） | §3.1/§3.2 领域；§3.4 关系；§5.1 SECRETARY 普通 agent；§6.1 site 投递；§6.7 会议；§6.8 知识文档；§6.9 onboarding；文末「CR-003 增量」 |
 
-## 9. 已确认 / 仍待确认
+## 9. 已确认 / 后续事项
 
 ### 已确认（2026-12-07 boss review）
 
@@ -488,7 +488,7 @@ sequenceDiagram
 13. **adapter 层保留但不再是进程**：codex/claude/pi 的协议 driver 是 hub 内库 + 每 agent 一个 goroutine；DSH 仍为 hub 内控制面 + dsh 进程内插件。
 14. **记录原披露缺口**：v0.2 把"adapter 是独立进程"当前置假设，没有在 Stage 3 披露方案对比；本次补 D2 v0.3 §1.1.1 + ADR-0003 修订，并要求后续架构级选择必须写 alternatives + trade-off + 结论。
 
-### 已确认（CR-003 A–G，2026-12-15；设计已收敛，文档已对齐、原型待验收，待进入实现（M6 后））
+### 已确认（CR-003 A–G，2026-12-15；2026-12-16 验收通过，Stage 3 关闭；M7 待实施（M6 后））
 
 15. **SECRETARY**：全局唯一、一等 `role=secretary` agent（普通 runtime agent）；纳入 v1；onboarding 06 必选创建、Settings 配置、可启停/重启/重置会话、不可删除；不进入 Agents 普通列表。
 16. **能力/规则边界**：secretary 与 boss 同级、几乎相同能力，不做额外 per-tool 裁剪；规则（删除、确认等）在 prompt/skill/hard rules；身份/审计独立（自己的 token、authorKind=secretary、audit actor=secretary/delegatedBy=boss）。
@@ -497,23 +497,23 @@ sequenceDiagram
 19. **全局会议**：leader request → boss confirm → 全员入场 + `preMeetingSiteId` + boss 前端自动跳转；多 leader、可选 niuma、v1 必有 boss+secretary；仅 boss/secretary close；close 时仅仍在 meeting 的成员回 pre site；已召回者保留 site；closed 只读历史可查；全局会议列表；leader 房间无会议 tab；纪要为 workflow、无一次性总结 LLM。
 20. **知识/记忆**：自由目录 + 纯 markdown；`knowledge/agents/<id>/`、`knowledge/boss/`、`projects/<id>/knowledge/`；无 `knowledge/secretary/`；删除 `boss_memories`，无 open_items/leader_briefs 表、无 curator；对话上下文归 runtime session；白板目标归项目下、保持 markdown 页。
 
-### 仍待确认 / 后续决策
+### 原待确认项 / 后续决策（均已落定）
 
 - ~~MCP server 进程模型~~ **已定（2026-12-07）**：共享 **HTTP MCP endpoint**（hub 内置，按 agent token 鉴权），不再每 agent 一个 MCP 进程。
   - 支持情况：Codex `--url` + bearer token env；Claude `--transport http` + header；Pi `--url` + bearer token env；DSH 的 MCP client 基于官方 SDK，HTTP 传输需 Stage 4 验证（必要时 DSH 专用 stdio→HTTP bridge）。
   - D3 已细化（v0.2）：session、工具 schema、鉴权、并发、trace。
-- 自动 git 仓库体积 / gc 策略（DB 已排除，文件型数据仍需 gc 策略）—— D4 细化。
+- 自动 git 仓库体积 / gc 策略（DB 已排除，文件型数据仍需 gc 策略）—— D4 已细化（每日 snapshot + `git gc --auto`，见 D4 §3.3/§6）；2026-12-16 验收通过。
 
-## 10. 评审 checklist
+## 10. 评审 checklist（2026-12-16 验收通过）
 
-- [ ] 仓库布局（当前根目录）是否 OK；
-- [ ] 9 个业务领域的职责/边界是否合理，是否有遗漏（如通知、审计、i18n、PWA 设置等是否需要独立领域）；
-- [ ] 依赖规则（零跨领域、app 编排、事件解耦）是否接受；
-- [ ] 进程模型（目标 hub + ag-node + agent；单机默认自动拉起本机 node）是否接受；
-- [ ] 版本/兼容策略是否接受；
-- [ ] 工具面收敛（无通用 job/artifact/approval/bash 工具；工具分 sync/async，async 仅 image_build/container_exec；审批/知会=消息卡；`room_say` 批量）是否接受；
-- [ ] 第 9 节未决点逐条给结论。
-- [ ] **CR-003 增量**：全局 SECRETARY、site=currentRoomId、五类 room kind、membership vs delivery、全局会议、自由文档记忆、审计 delegatedBy 是否接受（见文末与 ADR-0012）。
+- [x] 仓库布局（当前根目录）是否 OK；
+- [x] 9 个业务领域的职责/边界是否合理，是否有遗漏（如通知、审计、i18n、PWA 设置等是否需要独立领域）；
+- [x] 依赖规则（零跨领域、app 编排、事件解耦）是否接受；
+- [x] 进程模型（目标 hub + ag-node + agent；单机默认自动拉起本机 node）是否接受；
+- [x] 版本/兼容策略是否接受；
+- [x] 工具面收敛（无通用 job/artifact/approval/bash 工具；工具分 sync/async，async 仅 image_build/container_exec；审批/知会=消息卡；`room_say` 批量）是否接受；
+- [x] 第 9 节未决点逐条给结论。
+- [x] **CR-003 增量**：全局 SECRETARY、site=currentRoomId、五类 room kind、membership vs delivery、全局会议、自由文档记忆、审计 delegatedBy 是否接受（见文末与 ADR-0012）。
 
 
 ## D8 增量：Hub / Node / Agent（2026-12-14）
@@ -542,7 +542,7 @@ Agent 进程（dsh/codex/claude/pi 本体）
 - 详细设计：[D8](D8-hub-node-execution.md)。
 
 
-## CR-003 增量：SECRETARY / site / 全局会议 / 知识目录（2026-12-15；设计已收敛，文档已对齐、原型待验收）
+## CR-003 增量：SECRETARY / site / 全局会议 / 知识目录（2026-12-15；2026-12-16 验收通过）
 
 > 完整决策与备选方案见 [ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md)；字段/契约细节见 [D3 §13](D3-tools-api-contracts.md)、[D4 §9](D4-storage-autogit.md)。
 

@@ -1,7 +1,7 @@
 # CR-003：SECRETARY（全局秘书 / Boss Chief of Staff）
 
 - 日期：2026-12-15
-- 状态：**已批准（2026-12-15）：A–G 已关闭，纳入 v1；Stage1–4 文档与原型已交付，待 boss 验收；M7 实施待 M6 后**
+- 状态：**已批准（2026-12-15）：A–G 已关闭，纳入 v1；已验收（2026-12-16）：Stage1–3 验收通过并关闭；实施中（归 Stage 4 重构；M7 待 M6 后实施）**
 - 关联：[Stage1 17 agent 配置](../stage1/17-agent-configuration.md)、[D1 领域模型](../stage3/D1-architecture-overview.md)、[D3 工具/API](../stage3/D3-tools-api-contracts.md)、[会议实现](../../internal/app/meetings.go)
 
 ## 1. 产品意图
@@ -562,6 +562,7 @@ Settings → Secretary（B/E 已定）管理：
 - 2026-12-15：**boss 纠正范围**——CR-003 要在 v1：v1 收口顺序改为 M6 → M7 SECRETARY → Stage 5；Stage4 在 M7 前不关闭。
 - 2026-12-15：**boss 批准**：reopen Stage1–4；完整调整所有需求文档并补充交互要求；重建原型，要求原型代码可直接复制进最终前端（已迁到 Vue 3.5 同栈）。
 - 2026-12-15：**交付**：Stage1–4 文档（含新 26/27、两屏、ADR-0012、M7）、产品地图、原型（Vue 3.5 同栈）、验收截图已就绪；等待 boss 验收后进入 M7 实施。
+- 2026-12-16：**boss 验收通过**：Stage 1 CR-003 原型无疑问、Stage 2/3 无待拍板项，Stage 1–3 验收关闭。同日启动「Stage 4 重构」：以 Stage 1 原型为前端还原基准，后端 M7 SECRETARY + CR-004 一并重构，旧数据丢弃；M7 实施在 M6 后（归 Stage 4）。
 - 2026-12-15：修正访问与路径——boss/ 由 secretary 写、boss+leaders 读；secretary 复用 agents/<id>；白板当前实际 `data/boards/<req>/<page>.md`，项目知识已是 `data/projects/<projectId>/knowledge/`；目标白板归项目下、保持 markdown。
 - 2026-12-15：会议创建补充——boss 确认 meeting request 后，前端自动跳转到新 meeting room；其他成员按 site 自动进入。
 

@@ -1,6 +1,6 @@
 # ADR-0012：SECRETARY、site 在场模型与全局会议（CR-003）
 
-- 状态：**已定（设计决策，2026-12-15；A–G 已关闭，设计已收敛；文档已对齐、原型待验收；待进入实现（M6 后）；实施归 Stage 4 M7 SECRETARY）**
+- 状态：**已定（设计决策，2026-12-15；A–G 已关闭；2026-12-16 验收通过，Stage 2–3 关闭；实施归 Stage 4 M7 SECRETARY，待 M6 后，纳入 Stage 4 重构）**
 - 日期：2026-12-15
 - 关联：[CR-003 Secretary](../../changes/CR-003-secretary-role.md)、[D1 领域模型](../../stage3/D1-architecture-overview.md)、[D3 工具/API](../../stage3/D3-tools-api-contracts.md)、[D4 存储](../../stage3/D4-storage-autogit.md)、[D5 审计/安全](../../stage3/D5-observability-security-packaging.md)、[D6 测试](../../stage3/D6-testing-ci-frontend.md)、[D8 Hub–Node](../../stage3/D8-hub-node-execution.md)、[M7 SECRETARY](../../stage4/M7-secretary.md)
 - 不改变：ADR-0001–0011 仍有效。本 ADR 只裁决 CR-003 带来的**角色 / 在场 / 房间 / 会议 / 知识记忆 / 审计**架构，不重开语言、runtime、传输、存储形态（SQLite + 文件 + autogit）等既有决策。
@@ -243,9 +243,9 @@ data/
 3. **会议 preMeetingSite 回退**：成员被召回/房间关闭/多会议重叠时 pre 房可能已关闭；定义 fallback home room，不指向已关闭房间。
 4. **prompt-only 规则**：secretary 可能越权删除/改配置；按 boss 决策不做硬闸门，靠 prompt + 审计 + 高风险指令引用；接受此风险并记录。
 5. **自由文档无索引**：大目录搜索/权限为文件级；没有 curator 自动整理；依赖 skill 约定。容量/搜索性能需 M7 验证。
-6. **迁移/升级**：无旧结构兼容；旧 `boss_memories` 数据不再迁入 DB（可一次性转 markdown 或丢弃，M7 决定）；既有实例无 secretary 的一次性创建要回填多个 room membership。
+6. **迁移/升级**：无旧结构兼容；旧 `boss_memories` 数据不再迁入 DB（**2026-12-16 boss 已确认：旧数据不保留、不转换，均为测试数据，无需迁移兼容**）；既有实例无 secretary 的一次性创建要回填多个 room membership。
 7. **acceptance 与 site 交互**：验收流程保留但成员多 secretary；验收房为合法 site、关闭回 leader room、决议/notice 交付、niuma 不可进入需回归测试，防止既有 E5 退化。
-8. **UI 细节**：秘书 tab、site 展示、会议全局导航、自动跳转都是原型阶段待定；本 ADR 只定架构约束（打开不切 site、进入房间后发消息才切、自动跳转前端行为）。
+8. **UI 细节**：秘书 tab、site 展示、会议全局导航、自动跳转已在原型阶段落定（原型 2026-12-16 验收通过）；本 ADR 只定架构约束（打开不切 site、进入房间后发消息才切、自动跳转前端行为）。
 
 ## 10. 落地映射
 
@@ -261,14 +261,14 @@ data/
 | 汇总评审 | D7 §14 |
 | 实施里程碑/验收 | Stage 4 M7 SECRETARY |
 
-## 11. 复核 checklist
+## 11. 复核 checklist（2026-12-16 boss 确认无异议）
 
-- [ ] 全局 SECRETARY 是一等、全局唯一、不可删除的 `role=secretary` agent，且不进入 Agents 普通列表；
-- [ ] site = currentRoomId，每角色（含 boss）恒有且只有 1 个；只决定实时投递，membership 决定读写；
-- [ ] 打开/查看/Cmd+K 不切 site；发消息/强制召回/会议出入场/显式 room_enter 才切；
-- [ ] boss room / leader room / office room / meeting room / acceptance room 的成员与生命周期符合 §4；
-- [ ] 会议 request → confirm → 全员入场 + preMeetingSite → close 回退/保留；只有 boss/secretary close；纪要非闸门、无 summarizer；
-- [ ] 记忆全部自由文档；`boss_memories` 在目标态被删除，无新 memory/open-item 表；
-- [ ] secretary 用自己的 token，audit actor=secretary/delegatedBy=boss，消息 authorKind=secretary；
-- [ ] 不额外增加 secretary 的权限硬闸门；workflow 规则在 prompt/skill；
-- [ ] acceptance room 仍是合法 site（boss/leader/secretary；niuma 不可），关闭/回退沿用原流程。
+- [x] 全局 SECRETARY 是一等、全局唯一、不可删除的 `role=secretary` agent，且不进入 Agents 普通列表；
+- [x] site = currentRoomId，每角色（含 boss）恒有且只有 1 个；只决定实时投递，membership 决定读写；
+- [x] 打开/查看/Cmd+K 不切 site；发消息/强制召回/会议出入场/显式 room_enter 才切；
+- [x] boss room / leader room / office room / meeting room / acceptance room 的成员与生命周期符合 §4；
+- [x] 会议 request → confirm → 全员入场 + preMeetingSite → close 回退/保留；只有 boss/secretary close；纪要非闸门、无 summarizer；
+- [x] 记忆全部自由文档；`boss_memories` 在目标态被删除，无新 memory/open-item 表；
+- [x] secretary 用自己的 token，audit actor=secretary/delegatedBy=boss，消息 authorKind=secretary；
+- [x] 不额外增加 secretary 的权限硬闸门；workflow 规则在 prompt/skill；
+- [x] acceptance room 仍是合法 site（boss/leader/secretary；niuma 不可），关闭/回退沿用原流程。

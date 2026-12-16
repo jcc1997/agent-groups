@@ -1,6 +1,6 @@
 # ADR-0013：卡片即消息，todos 降级为派生视图
 
-- 状态：已定（2026-12-15；实现清理延后）
+- 状态：**已定（2026-12-15）；随 Stage 2–3 验收关闭（2026-12-16）；后端 todos/相关清理纳入 2026-12-16 启动的 Stage 4 重构，一并完成；旧数据不保留（均为测试数据）**
 - 关联：[CR-004](../../changes/CR-004-cards-as-messages.md)、[Stage1 09](../../stage1/09-agent-behavior.md)、[D1](../../stage3/D1-architecture-overview.md)、[D3](../../stage3/D3-tools-api-contracts.md)、[D4](../../stage3/D4-storage-autogit.md)
 
 ## 决策
@@ -13,10 +13,10 @@
 
 ## 影响
 
-- D1 的 `todos` 业务域删除（当前 as-built 保留，清理延后）。
+- D1 的 `todos` 业务域删除（as-built 暂保留；清理纳入 2026-12-16 启动的 Stage 4 重构）。
 - D3 删除 `/api/v1/todos` / `TODO_EXISTS` / `todo.updated`；新增只读 attention 查询（可选）。
-- D4 删除 `todos` 表；v1 未发布，不做旧数据迁移。
-- 现有代码在清理完成前仍跑 as-built todo 逻辑；本文与 CR-004 是目标约束，不是已完成实现。
+- D4 删除 `todos` 表；v1 未发布，旧数据不保留（仅测试数据），不做旧数据迁移/兼容。
+- 现有代码在清理完成前仍跑 as-built todo 逻辑；本文与 CR-004 是目标约束，不是已完成实现；清理在 Stage 4 重构中统一落地。
 
 ## 不做
 

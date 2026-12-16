@@ -1,6 +1,6 @@
 # D2 Runtime 层与 4 个 Adapter 技术方案
 
-- 版本：v1.2（D8 目标 + CR-003 增量；v0.3 为 as-built 修订；CR-003 设计已收敛，文档已对齐、原型待验收）
+- 版本：v1.2（D8 目标 + CR-003 增量；2026-12-16 验收通过；v0.3 为 as-built 修订）
 - 日期：2026-12-07
 - 输入：D1 工程架构总览；ADR-0002/0003；Stage 2 S2 spike 证据（`docs/stage2/spikes/S2-adapter-matrix.md` 等）
 - 范围：RuntimePort、进程边界、统一 driver 帧协议、manager、4 个 runtime 的具体设计、能力/降级、错误/恢复、配置、观测
@@ -8,7 +8,7 @@
 - v0.2 修订：审批/知会是 `room_say` 卡片消息（不经 adapter）；去掉独立 `mcp-server` 子命令（MCP endpoint 内置于 hub）；`thread_say` 合并进 `room_say`。
 - **v1.0 / D8 修订（2026-12-14）**：runtime manager 与 4 个 adapter 从 Hub 进程迁移到 Node 进程（ag-node）；Hub 只通过 NodeBroker + WSS 下发 AgentSpec/投递/停止，并接收事件。原 §1 的“hub 进程内 manager”是 D8 前的 as-built。D8 后 agent 进程由 Node 管理，Hub 无 runtime 子进程。详见 [D8](D8-hub-node-execution.md)。
 - v0.3 修订（boss 2026-12-09）：**取消 adapter 子进程与 `agent-groups adapter` 子命令**；进程统一为 **hub 进程 + agent 进程** 两类。codex/claude/pi 的协议驱动以 **hub 内 driver goroutine（库代码）** 直接驱动各自的 agent 进程；DSH 仍为 hub 内控制面 + dsh（agent 进程）内插件。新增 §1.1.1 进程边界选型的方案对比与结论（原 v0.2 把“adapter 是独立进程”当成了未披露的前置假设，属设计披露缺口）。
-- **v1.2 / CR-003 修订（2026-12-15；设计已收敛，文档已对齐、原型待验收）**：SECRETARY 是普通 `role=secretary` agent，复用 4 个 runtime、session、Node 放置、skills/prompt；不新增 adapter/服务/协议；Settings → Secretary、onboarding 06、重置会话、runtime 切换新 session 与 Node 放置见 §15。site/currentRoom 是 Hub 状态，不在 runtime/adapter。
+- **v1.2 / CR-003 修订（2026-12-15；2026-12-16 验收通过）**：SECRETARY 是普通 `role=secretary` agent，复用 4 个 runtime、session、Node 放置、skills/prompt；不新增 adapter/服务/协议；Settings → Secretary、onboarding 06、重置会话、runtime 切换新 session 与 Node 放置见 §15。site/currentRoom 是 Hub 状态，不在 runtime/adapter。
 
 ## 1. 总体设计
 
@@ -444,7 +444,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 - **替代做法**：按 §8.1 的检测 + 状态 + 重试——回合结束没有 outbound 房间消息 → 标 `deliveredNoReply`/stalled，boss 看到"未回复"并重试；平台不替 agent 说话。
 - 结论：不做平台兜底；assistant text 永远不转成 chat 消息。
 
-## 9. 待评审 / 风险
+## 9. 风险 / 评审记录
 
 0. **进程边界无隔离（v0.3 决策的代价）**：driver 在 hub 进程内，driver 的 panic/泄漏/阻塞会影响 hub；用 per-agent recover + 单回合超时 + 有界帧读取 + kill agent 进程兜底；若 agent 规模变大或需要按 runtime 独立升级/资源隔离，按 §1.1.1 回退到独立 adapter 进程。
 1. **DSH 插件薄化**：从 MVP 全功能插件改为“控制面插件”，steer/卡片消息路径需 Stage 4 真机回归（MVP 有全功能版可对照）。
@@ -519,7 +519,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 - Hub 不读取 Node 文件；不保存 runtime transcript；
 - 失败/重连/reconcile：见 D8 §6/§7。
 
-## 15. CR-003 增量：SECRETARY 作为普通 runtime agent（2026-12-15；设计已收敛，文档已对齐、原型待验收）
+## 15. CR-003 增量：SECRETARY 作为普通 runtime agent（2026-12-15；2026-12-16 验收通过）
 
 > 上游：[CR-003](../changes/CR-003-secretary-role.md)、[ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md)。**不新增 runtime、adapter 协议、进程或服务**；SECRETARY 走与 leader/niuma 完全相同的 Node runtime 链路。
 
@@ -564,7 +564,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 - 强制召回、会议出入场、site 切换等均由 Hub 应用服务执行；runtime 只负责工具调用/回合。
 - 无“秘书专用”runtime 或“秘书专用”MCP endpoint。
 
-### 15.5 风险 / 待评审
+### 15.5 风险 / M7 实施落定项
 
 1. `role_secretary` / `secretary-duty` 的默认选择与共享 `skills` 仓库的 `default_selected` 语义需在 M7 落定（建议 secretary 专属默认，不改 leader/niuma 默认集合）。
 2. 切换 runtime 时的 session 提示与 UI 等待重启状态要覆盖（与普通 agent 的 runtime 切换一致）。

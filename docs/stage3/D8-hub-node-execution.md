@@ -1,13 +1,13 @@
 # D8：Hub–Node 分布式执行技术设计
 
 
-> **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录，待 Stage4 清理。
+> **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录。
 
-> **CR-003 增量（2026-12-15；设计已收敛，文档已对齐、原型待验收；仅高层 note）**：SECRETARY 是 Node 上的普通 runtime agent，site/currentRoom 是 Hub 控制面状态；不新增 Node 角色/进程/协议；D8 分布式范围不变。详见 §17。
+> **CR-003 增量（2026-12-15；2026-12-16 验收通过；仅高层 note）**：SECRETARY 是 Node 上的普通 runtime agent，site/currentRoom 是 Hub 控制面状态；不新增 Node 角色/进程/协议；D8 分布式范围不变。详见 §17。
 
 
-- 版本：v1.2（含 CR-003 高层 note）
-- 状态：设计完成，待 Stage3 评审（S4/S5 已通过，2026-12-15）；**Stage 3 因 CR-003 重新打开，D8 范围不变，仅加 §17 note**
+- 版本：v1.2（含 CR-003 高层 note；2026-12-16 验收通过）
+- 状态：设计完成并通过验收（2026-12-16；S4/S5 已通过 2026-12-15）；Stage 3 已关闭（2026-12-16）
 - 上游：[Stage1 25](../stage1/25-distributed-execution.md)、[ADR-0011](../stage2/decisions/ADR-0011-hub-node-execution.md)
 - 关联：[D1](D1-architecture-overview.md)、[D2](D2-runtime-adapters.md)、[D3](D3-tools-api-contracts.md)、[D4](D4-storage-autogit.md)、[D5](D5-observability-security-packaging.md)、[D6](D6-testing-ci-frontend.md)
 

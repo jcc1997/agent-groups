@@ -1,7 +1,7 @@
 # CR-001：Hub–Node 分布式执行
 
 - 日期：2026-12-14
-- 状态：方向已确认；文档拆入 Stage 1–4，待 S4/S5/D8 评审
+- 状态：方向已确认；S4/S5 与 D8 已通过并随 Stage 2–3 验收关闭（2026-12-16）；Stage 4 M6 实施进行中
 - 触发：Hub 要部署到远程服务器，agent 要能运行在 Mac/其他机器上，并使用本机 CLI/凭据/文件
 
 ## 变更内容
@@ -36,8 +36,9 @@
 - 代码：Hub 移除 runtime/workspace 直连执行；新增 ag-node/Broker/Node registry/delivery seq；
 - 测试：新增 headless 分布式 flow；UI 不作为分布式门禁。
 
-## 未决
+## 未决（已关闭）
 
-- S4/S5 证据；
-- D8 协议/数据最终评审；
-- Node 管理模块最终放设置还是一级导航（原型确认）。
+- [x] S4/S5 证据：已通过（2026-12-15；见 [S4](../stage2/spikes/S4-node-transport.md)、[S5](../stage2/spikes/S5-session-sleep-resume.md)）。
+- [x] D8 协议/数据评审：设计完成并随 Stage 3 验收通过（2026-12-16；见 [D8](../stage3/D8-hub-node-execution.md)）。
+- [x] Node 管理模块导航位置：Stage 1 原型已确认（2026-12-16；见 [screens/nodes.md](../stage1/screens/nodes.md)）。
+- 实施进度见 [ROADMAP](../../ROADMAP.md) / [M6](../stage4/M6-distributed-execution.md)：M6.3 第一片已落（2026-12-16），M6.3 余项与 M6.4–M6.7 未做。

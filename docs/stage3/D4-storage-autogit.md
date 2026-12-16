@@ -1,12 +1,12 @@
 # D4 存储与自动 git
 
 
-> **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录，待 Stage4 清理。
+> **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录。
 
-> **CR-003 / M7 目标增量（2026-12-15；设计已收敛，文档已对齐、原型待验收）**：§1–§8 是 v1–v6 as-built 历史；**§9 是 M7 target**（`agent_sites`、room kinds `boss|leader|office|meeting|acceptance`、`meetings`+`meeting_participants`、删除 `boss_memories`、审计 delegatedBy、知识目录、白板归项目）。**`boss_memories` 在 v1 目标中会被删除，不再是目标 schema**；`subscriptions`（as-built activeRoom 指针）由 `agent_sites` 取代。凡与 §9 冲突以 §9 为准。详见 [ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md)、[D3 §13](D3-tools-api-contracts.md)。
+> **CR-003 / M7 目标增量（2026-12-15；2026-12-16 验收通过）**：§1–§8 是 v1–v6 as-built 历史；**§9 是 M7 target**（`agent_sites`、room kinds `boss|leader|office|meeting|acceptance`、`meetings`+`meeting_participants`、删除 `boss_memories`、审计 delegatedBy、知识目录、白板归项目）。**`boss_memories` 在 v1 目标中会被删除，不再是目标 schema**；`subscriptions`（as-built activeRoom 指针）由 `agent_sites` 取代。凡与 §9 冲突以 §9 为准。详见 [ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md)、[D3 §13](D3-tools-api-contracts.md)。
 
 
-- 版本：v0.8（CR-003 / M7 目标 2026-12-15；设计已收敛，文档已对齐、原型待验收；正文 v0.6 已通过 2026-12-08）
+- 版本：v0.8（CR-003 / M7 目标 2026-12-15；2026-12-16 验收通过；正文 v0.6 已通过 2026-12-08）
 - 日期：2026-12-07
 - 输入：D1/D2/D3；ADR-0004（SQLite）、ADR-0010（自动 git、不做备份）
 - 范围：数据目录布局、SQLite schema v1 / DDL、FTS5 索引、迁移机制、自动 git 规则、tmp 输出目录清理
@@ -17,7 +17,7 @@
 - v0.5 修订：加 `notices` 表（agent inbox：平台→agent 跨房间通知，不占房间 seq/水位，delivery 合并推送）。
 - v0.6 修订（boss review）：**删 5 张表**——`settings`（并入 `config.toml`）、`boards` / `board_pages` / `board_blocks`（白板内容真源是 markdown，不再建索引表）、`kb_docs`（知识库文档元数据从文件派生）；`kb_fts` 改为普通 FTS5 派生索引（存 path + 正文副本，`kb_index` 重建）。
 - v0.7 修订（M0 实现）：`access_tokens` 增加 `kind`（boss/agent）与 `agent_id`（agent token 绑定 agent），用于区分 boss API 与 MCP 鉴权。
-- **v0.8 修订（CR-003，2026-12-15；设计已收敛，文档已对齐、原型待验收）**：见 §9——`agent_sites`；room kinds/成员；meeting participants 取代 `leader_id`；drop `boss_memories`；无新 memory/open-item 表；`knowledge/agents/<id>`/`knowledge/boss`；白板目标归项目下；audit delegatedBy/source；migration v7。
+- **v0.8 修订（CR-003，2026-12-15；2026-12-16 验收通过）**：见 §9——`agent_sites`；room kinds/成员；meeting participants 取代 `leader_id`；drop `boss_memories`；无新 memory/open-item 表；`knowledge/agents/<id>`/`knowledge/boss`；白板目标归项目下；audit delegatedBy/source；migration v7。
 
 ## 1. 数据目录布局
 
@@ -492,7 +492,7 @@ cache/
 | agent 运行时目录/tmp 输出 | `agents/`、workspace 下 `.agent-groups/` | 否 |
 | 日志 | `logs/` | 否 |
 
-## 5. 待评审 / 风险
+## 5. 风险 / 评审记录
 
 1. **单 DB + 文件型数据**的边界是否 OK（知识库/白板走文件、其余走 DB）；
 2. **FTS5 派生索引**：v1 用普通 FTS5（存正文副本，`kb_index` 重建最简单）；contentless 更省空间但重建/删除更绕，Stage 4 视体积决定；
@@ -629,7 +629,7 @@ ALTER TABLE agents ADD COLUMN node_id TEXT;  -- 当前 nullable；M6.3 对新 ag
 - Node 重启后按 `lastAppliedSeq` replay，不依赖 Hub transcript。
 
 
-## 9. CR-003 / M7 目标 schema 与文件布局（2026-12-15；设计已收敛，文档已对齐、原型待验收）
+## 9. CR-003 / M7 目标 schema 与文件布局（2026-12-15；2026-12-16 验收通过）
 
 > **本节是 target（尚未实现）**。§1–§8 是 v1–v6 as-built 历史；其中 `boss_memories`、`subscriptions`、`direct|work` room kind、`meetings.leader_id`、`memory_capture` 相关结构均**不代表 v1 目标**。目标态删除 `boss_memories`、不新建 open_items/leader_briefs/记忆表；以本节与 [D3 §13](D3-tools-api-contracts.md)、[ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md) 为准。
 >
@@ -768,7 +768,7 @@ CREATE TABLE meeting_participants (
 - `skills`：seed 平台 skill `secretary-duty`（`created_by_kind=platform`, enabled）；默认选中为 secretary 专属逻辑（不改 leader/niuma 默认集合）；无 schema 变更（若需列区分，M7 定）。
 - `config.toml [prompts]`：增加 `role_secretary`；`role_leader`/`role_niuma` 不变；`GET /meta.promptDefaults` 增加 `roleSecretary`。
 - `access_tokens`：secretary 与其它 agent 相同（agent token，绑定 agent_id）；无 schema 变更；不复用 boss token。
-- `todos`：**v7 目标 DROP 本表，改为消息卡派生（CR-004）**；清理尚未实施。
+- `todos`：**v7 目标 DROP 本表，改为消息卡派生（CR-004）**；清理尚未实施（纳入 2026-12-16 启动的 Stage 4 重构）。
 - `announce`/`outbox` 等既有保留不变；无新 job/summary 表。
 
 ### 9.7 迁移 v7（proposed，append-only）
@@ -799,13 +799,13 @@ Stage 4 尚未发布；**不承诺兼容旧 room/meeting/记忆形状**；但按
 | 工作区仓库/worktree | `workspaces/` | 否（各自 git） |
 | agent 运行时目录 / tmp 输出 / 日志 / obs | `agents/`、`logs/`、`obs/`、workspace `.agent-groups/` | 否 |
 
-### 9.9 风险 / 待定（D4）
+### 9.9 风险 / M7 实施落定项（D4）
 
 1. **表数不冻结**：M7 实现迁移后回写 D4 精确表数；不得把 27 当最终值。
 2. **site 与 M6.5 delivery**：site 过滤需与 delivery seq/ack/replay 对齐；旧 site pending 不得误投；需新增测试（D6 §15）。
 3. **`knowledge/agents` gitignore**：必须 anchored 忽略运行时 `/agents/`，否则个人文档不会进自动 git；M7 需实测。
 4. **白板路径迁移**：移动文件 + 保留 pageId；若已有跨页引用/外部链接指向旧路径，需要 M7 定兼容策略（Stage4 未发布可重建）。
-5. **旧 meeting/旧 memory 数据**：不做兼容迁移，可能丢 dev 数据；M7 前确认无需保留。`boss_memories` 的旧内容是否转 markdown 由 M7 定（不自动迁）。
+5. **旧 meeting/旧 memory 数据**：不做兼容迁移，旧数据不保留（**2026-12-16 boss 已确认：均为测试数据，无需迁移兼容；`boss_memories` 不转 markdown**）。
 6. **自由文档无索引**：`knowledge_search` 文件遍历；文档量大时性能/权限扫描成本；无 curator 自动整理；依赖 skill 约定。
 7. **`agent_sites` 与 `agents.current_room_id`**：选独立表（boss 非 agents 行）；若实现坚持列方案，必须为 boss 另设 site 存储并保持同一不变式——当前设计不采用。
 8. **preMeetingSiteId 已关闭**：回退 home room；多会议重叠/验收关闭期间需测。

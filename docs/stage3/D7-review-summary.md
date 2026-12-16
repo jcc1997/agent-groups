@@ -1,27 +1,27 @@
 # D7 汇总评审材料
 
 
-> **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录，待 Stage4 清理。
+> **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录。
 
 
 - 版本：v1.1（CR-003 增量评审材料，2026-12-15；D8 增量同版）
 - 日期：2026-12-15
 - 用途：把 D1–D8 收敛成一页式评审材料——文档地图、系统组成、领域图、关键流程、决议快照、Stage 4 施工映射、风险与待确认项
-- 状态：**Stage 3 因 CR-003 重新打开（reopened for CR-003）**；D1–D8 已加 SECRETARY/site/全局会议/知识目录增量；**设计已收敛，文档已对齐、原型待验收，待进入实现（M6 后）**；ADR-0012 已定
+- 状态：**已验收并关闭（2026-12-16）**：2026-12-15 曾因 CR-003 重新打开；D1–D8 的 CR-003 增量经 boss 验收通过；Stage 3 关闭；M7 实施归 Stage 4（M6 后，纳入 Stage 4 重构）
 
 ## 1. 文档地图
 
 | 文档 | 内容 | 状态 |
 |---|---|---|
-| `docs/stage2/decisions/ADR-0001~0012` | 语言/形态、4 runtime、传输、存储、观测、桌面端、安装、权限、成本、数据目录、Hub–Node、**SECRETARY/site/会议/知识目录** | ADR-0001–0011 已定；**ADR-0012 已定（CR-003；设计已收敛，待进入实现（M6 后））** |
-| `docs/stage3/D1-architecture-overview.md` | 仓库布局、9 个领域 + 关系图、依赖规则、进程模型、数据流、**CR-003 角色/site/会议/知识** | 已确认；**CR-003 增量已收敛（文档已对齐、原型待验收）** |
-| `docs/stage3/D2-runtime-adapters.md` | RuntimePort、adapter 契约、manager、DSH/Codex/Claude/Pi、**secretary 普通 agent** | 已确认；**CR-003 增量已收敛（文档已对齐、原型待验收）** |
-| `docs/stage3/D3-tools-api-contracts.md` | 共享 MCP、工具面、消息卡、boss HTTP/SSE、错误码、配置、**§13 M7 目标（site/meeting/secretary/knowledge）** | 已通过（12-08）；**CR-003 增量已收敛（文档已对齐、原型待验收）** |
-| `docs/stage3/D4-storage-autogit.md` | 数据目录、SQLite（as-built 27 表 + FTS5）、迁移、自动 git、config.toml、**§9 M7 目标 schema** | 已通过（12-08）；**CR-003 增量已收敛（文档已对齐、原型待验收）** |
-| `docs/stage3/D5-observability-security-packaging.md` | 排障优先的 trace/日志/turn 记录、安全必选项、打包升级、**§14 secretary 审计/安全** | 已通过（12-09）；**CR-003 增量已收敛（文档已对齐、原型待验收）** |
-| `docs/stage3/D6-testing-ci-frontend.md` | 单元 + E2E、CI 两段门禁、前端工程与里程碑、**§15 M7 测试计划** | 已通过（12-09）；**CR-003 增量已收敛（文档已对齐、原型待验收）（计划未运行）** |
-| `docs/stage3/D8-hub-node-execution.md` | Hub–Node 分布式执行（WSS/Broker/placement/sleep/replay/安全） | 设计完成，待确认（2026-12-15）；**CR-003 高层 note** |
-| `docs/stage4/M7-secretary.md` | CR-003 实施里程碑：schema/site/secretary/onboarding/boss room/meetings/knowledge/audit/UI/tests | 设计已收敛，文档已对齐、原型待验收，待进入实现（M6 后）；依赖 M6 |
+| `docs/stage2/decisions/ADR-0001~0013` | 语言/形态、4 runtime、传输、存储、观测、桌面端、安装、权限、成本、数据目录、Hub–Node、**SECRETARY/site/会议/知识目录**、**卡片即消息** | ADR-0001–0011 已定；**ADR-0012 已定并通过验收（CR-003）**；**ADR-0013 已定（CR-004；后端清理纳入 Stage 4 重构）** |
+| `docs/stage3/D1-architecture-overview.md` | 仓库布局、9 个领域 + 关系图、依赖规则、进程模型、数据流、**CR-003 角色/site/会议/知识** | 已确认；**CR-003 增量已通过验收（2026-12-16）** |
+| `docs/stage3/D2-runtime-adapters.md` | RuntimePort、adapter 契约、manager、DSH/Codex/Claude/Pi、**secretary 普通 agent** | 已确认；**CR-003 增量已通过验收（2026-12-16）** |
+| `docs/stage3/D3-tools-api-contracts.md` | 共享 MCP、工具面、消息卡、boss HTTP/SSE、错误码、配置、**§13 M7 目标（site/meeting/secretary/knowledge）** | 已通过（12-08）；**CR-003 增量已通过验收（2026-12-16）** |
+| `docs/stage3/D4-storage-autogit.md` | 数据目录、SQLite（as-built 27 表 + FTS5）、迁移、自动 git、config.toml、**§9 M7 目标 schema** | 已通过（12-08）；**CR-003 增量已通过验收（2026-12-16）** |
+| `docs/stage3/D5-observability-security-packaging.md` | 排障优先的 trace/日志/turn 记录、安全必选项、打包升级、**§14 secretary 审计/安全** | 已通过（12-09）；**CR-003 增量已通过验收（2026-12-16）** |
+| `docs/stage3/D6-testing-ci-frontend.md` | 单元 + E2E、CI 两段门禁、前端工程与里程碑、**§15 M7 测试计划** | 已通过（12-09）；**CR-003 增量已通过验收（2026-12-16）（M7 用例仍为计划、未运行）** |
+| `docs/stage3/D8-hub-node-execution.md` | Hub–Node 分布式执行（WSS/Broker/placement/sleep/replay/安全） | 设计完成并通过验收（2026-12-16；S4/S5 已通过）；**CR-003 高层 note** |
+| `docs/stage4/M7-secretary.md` | CR-003 实施里程碑：schema/site/secretary/onboarding/boss room/meetings/knowledge/audit/UI/tests | 设计已验收（2026-12-16），待实施（M6 后；纳入 Stage 4 重构）；依赖 M6 |
 | 证据 | `docs/stage2/spikes/`（S1/S2/S4/S5）、`docs/stage2/spike/` | 已归档 |
 
 ## 2. 系统组成（目标：Hub + Node）
@@ -332,12 +332,14 @@ sequenceDiagram
 | 14 | 迁移 v7 / `.gitignore` 误忽略 `knowledge/agents` | 旧数据丢、知识文档不进 git | 迁移测试；anchored `/agents/`；drop `boss_memories`；白板迁移；无 secretary 实例一次性创建回填 |
 | 15 | 验收流程与 site 交互回归 | 既有 E5 退化 | acceptance 仍为合法 site（boss/leader/secretary；niuma 不可）；关闭/回退原流程；D6 M7-E10 |
 
-## 10. 待 boss 确认 / 输入
+## 10. boss 确认 / 输入（2026-12-16 已确认）
+
+> 2026-12-16：以下输入已随 Stage 2–3 验收确认（无待拍板项；M7 实施细节归 Stage 4，与 CR-004 一并重构）。
 
 1. **Stage 4 真机资源**：4 种 runtime 安装 + 各自最便宜模型的 key/可用性（DSH/Codex/Claude/Pi），M1/M4 手工 smoke 需要；
 3. **ready to use 的验收方式**：E2E 绿后由 boss 手工走查 M2–M5 的核心闭环，确认即进入 Stage 5；
 4. **发布前事项**（签名账号、分发渠道、升级演练、nightly）确认延后到 Stage 5，不阻塞 Stage 4。
-5. **CR-003 增量评审**：确认 ADR-0012 与 D1/D2/D3 §13/D4 §9/D5 §14/D6 §15/D8 §17 的 M7 target（重点：`agent_sites`、room kinds、meeting participants、drop `boss_memories`、site/投递/召回语义、acceptance 保留）；确认后按 M7 实施。
+5. **CR-003 增量评审**：已确认 ADR-0012 与 D1/D2/D3 §13/D4 §9/D5 §14/D6 §15/D8 §17 的 M7 target（重点：`agent_sites`、room kinds、meeting participants、drop `boss_memories`、site/投递/召回语义、acceptance 保留）；M7 按此实施。
 
 ## 11. Stage 3 出口 checklist
 
@@ -345,14 +347,14 @@ sequenceDiagram
 - [x] 领域划分与依赖规则评审通过（D1 已确认）；
 - [x] 每条 ADR 有对应设计（§6 映射）；
 - [x] 风险与未决项显式记录（§9/§10）；
-- [ ] **CR-003 增量评审**：ADR-0012 与 D1–D8 增量经 boss 确认（Stage 3 于 2026-12-15 因 CR-003 重新打开；此前 D1–D7/D8 的确认记录是 CR-003 之前版本）；
-- [ ] boss 最终确认 D7（本篇，含 CR-003 增量）。
+- [x] **CR-003 增量评审**：ADR-0012 与 D1–D8 增量经 boss 确认（2026-12-16 验收通过；此前确认记录是 CR-003 之前版本）；
+- [x] boss 最终确认 D7（本篇，含 CR-003 增量；2026-12-16）。
 
 ## 12. 评审方式
 
 - D1–D6 已逐份确认；本篇为汇总；
 - 建议：boss 浏览本篇 + 需要时回看对应 D 文档；确认 §10 的四项输入后，Stage 3 结束，进入 Stage 4（M0 起步）。
-- **2026-12-15 CR-003 后**：Stage 3 重新打开；请先看 §14 CR-003 评审入口与 [ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md)，确认后再关闭 Stage 3。
+- **2026-12-16**：boss 验收通过（CR-003 增量无异议），Stage 3 关闭；评审入口见 §14；M7 实施归 Stage 4。
 
 
 ## D8 增量：异地部署评审入口（2026-12-14）
@@ -400,16 +402,16 @@ sequenceDiagram
 - [x] Stage2 S4/S5 证据落档；
 - [x] D1–D6 D8 增量已记录；
 - [x] Stage4 M6 映射已建立；
-- [ ] boss 确认 D8 后 Stage3 重新关闭。
+- [x] boss 确认 D8 后 Stage 3 重新关闭（2026-12-16）。
 
-## 14. CR-003 评审入口（2026-12-15，Stage 3 重新打开）
+## 14. CR-003 评审入口（2026-12-15，Stage 3 重新打开；2026-12-16 已验收关闭）
 
 ### 14.1 结论与范围
 
 - **范围**：CR-003（SECRETARY，纳入 v1；A–G 已关闭）重新打开 Stage 2–4；v1 收口顺序 `M6 分布式 → M7 SECRETARY → Stage 5`；Stage 4 在 M7 前不关闭。详见 [CR-003](../changes/CR-003-secretary-role.md)。
 - **架构决策**：[ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md)（已定）：全局唯一 `role=secretary` 一等 agent；`site=currentRoomId` 为 presence + 实时投递边界；room kinds `boss|leader|office|meeting|acceptance`；membership vs delivery；多 leader 全局会议；自由文档知识目录（删除 `boss_memories`）；审计 delegatedBy。
 - **设计落点**：[D1](D1-architecture-overview.md)（领域/关系/流程/CR-003 增量）、[D2 §15](D2-runtime-adapters.md)（secretary 普通 agent）、[D3 §13](D3-tools-api-contracts.md)（工具/API/权限/知识目录）、[D4 §9](D4-storage-autogit.md)（target schema/迁移）、[D5 §14](D5-observability-security-packaging.md)（审计/安全）、[D6 §15](D6-testing-ci-frontend.md)（测试计划/E2E）、[D8 §17](D8-hub-node-execution.md)（Node 边界）。
-- **实施**：[Stage 4 M7 SECRETARY](../stage4/M7-secretary.md)（设计已收敛，待进入实现（M6 后））。
+- **实施**：[Stage 4 M7 SECRETARY](../stage4/M7-secretary.md)（设计已验收（2026-12-16）；待实施（M6 后，归 Stage 4 重构））。
 
 ### 14.2 关键决议一览（reviewer 先看这几条）
 
@@ -420,20 +422,20 @@ sequenceDiagram
 5. **记忆**：自由目录 + markdown；`knowledge/agents/<agentId>/`（owner rw；boss r；secretary 自己）、`knowledge/boss/`（secretary w；boss+leader+secretary r）、项目知识/白板（目标归项目下、markdown 页）；无 `knowledge/secretary/`；**drop `boss_memories`**；无 open_items/leader_briefs/记忆表；无 curator；无 `memory_capture`/`boss_memory_*`；对话上下文归 runtime session。
 6. **审计/安全**：secretary 自己的 token；消息 authorKind=secretary；`actor=secretary`、`delegatedBy=boss`、来源 room/message；高风险保留 boss 原指令；不新增权限硬闸门/审批弹窗；`decision` 对 secretary 开放；无新进程/打包变化。
 
-### 14.3 评审 checklist（CR-003）
+### 14.3 评审 checklist（CR-003；2026-12-16 boss 确认无异议）
 
-- [ ] ADR-0012 的 site 定义与切换触发集（含 secretary 恒随 boss、无 away）是否接受；
-- [ ] room kinds/成员边界（boss/leader/office/meeting/acceptance；niuma 不可 acceptance；office 对 boss 隔离）是否接受；
-- [ ] 全局会议的 request→confirm→auto-jump→关闭回位→历史；leader 不得开/关；@ 仅 boss/secretary；无嵌套会议——是否接受；
-- [ ] `agent_sites`（而不是 `agents.current_room_id`）与 `meetings`+`meeting_participants` 的目标 schema、迁移 v7（无旧结构兼容、一次性创建秘书回填、drop `boss_memories`、白板归项目下）是否接受；
-- [ ] secretary 能力≈boss、无额外硬闸门、规则在 prompt/skill、审计兜底——是否接受其 residual risk；
-- [ ] 知识目录权限矩阵（`knowledge/boss` 对 leader 可读；`knowledge/agents` 隔离；secretary 只用自己目录）是否接受；
-- [ ] D6 §15 的 M7 测试/E2E 计划是否覆盖验收大纲；E2E 数量为计划、未运行；
-- [ ] M6 完成后再开始 M7；M7 完成后 Stage4 才关闭，Stage5 才启动——是否确认。
+- [x] ADR-0012 的 site 定义与切换触发集（含 secretary 恒随 boss、无 away）是否接受；
+- [x] room kinds/成员边界（boss/leader/office/meeting/acceptance；niuma 不可 acceptance；office 对 boss 隔离）是否接受；
+- [x] 全局会议的 request→confirm→auto-jump→关闭回位→历史；leader 不得开/关；@ 仅 boss/secretary；无嵌套会议——是否接受；
+- [x] `agent_sites`（而不是 `agents.current_room_id`）与 `meetings`+`meeting_participants` 的目标 schema、迁移 v7（无旧结构兼容、一次性创建秘书回填、drop `boss_memories`、白板归项目下）是否接受；
+- [x] secretary 能力≈boss、无额外硬闸门、规则在 prompt/skill、审计兜底——是否接受其 residual risk；
+- [x] 知识目录权限矩阵（`knowledge/boss` 对 leader 可读；`knowledge/agents` 隔离；secretary 只用自己目录）是否接受；
+- [x] D6 §15 的 M7 测试/E2E 计划是否覆盖验收大纲；E2E 数量为计划、未运行；
+- [x] M6 完成后再开始 M7；M7 完成后 Stage4 才关闭，Stage5 才启动——是否确认。
 
 ### 14.4 当前状态 / 不要误解
 
-- **设计已收敛，文档已对齐、原型待验收**：D1–D8 的 CR-003 增量已落文档；此前确认记录针对 CR-003 前版本；当前进入文档/原型收尾，M6 完成后实施。
+- **设计已通过验收（2026-12-16）**：D1–D8 的 CR-003 增量已落文档并经 boss 确认无异议；Stage 2–3 已关闭；M7 尚未实施，归 Stage 4（M6 后，与 CR-004 一并重构）。
 - **未实施**：`agent_sites`、room kind 改名、meeting request/confirm/close、secretary、knowledge 目录、`boss_memories` 删除均为 target；as-built 仍是 2026-12-15 的 21 E2E 基线、旧 6 步 setup、单 leader 会议、`boss_memories` 表。
 - **不重开**：ADR-0001–0011、M6 分布式范围不变；CR-002 容器移出 v1 仍有效；Stage 4 的 M6 仍是分布式执行（不混入 M7）。
-- **E2E**：D6 §15 是计划（未运行）；本文件不声称 M7 用例已通过；as-built 21 用例基线未在本轮重跑。
+- **E2E**：D6 §15 是计划（未运行）；本文件不声称 M7 用例已通过；as-built 21 用例基线已于 2026-12-16 复跑 21/21（见 [M6](../stage4/M6-distributed-execution.md) / [ROADMAP](../../ROADMAP.md)）。

@@ -1,12 +1,12 @@
 # D5 可观测、安全与打包
 
 
-> **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录，待 Stage4 清理。
+> **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录。
 
-> **CR-003 增量（2026-12-15；设计已收敛，文档已对齐、原型待验收）**：见 §14——secretary 自己的 token/身份、`actor=secretary`+`delegatedBy=boss` 审计、消息 authorKind=secretary、site/强制召回/会议/知识写入审计、无额外权限硬闸门、无新进程/打包变化。§1–§13 为 CR-003 前 as-built 历史。
+> **CR-003 增量（2026-12-15；2026-12-16 验收通过）**：见 §14——secretary 自己的 token/身份、`actor=secretary`+`delegatedBy=boss` 审计、消息 authorKind=secretary、site/强制召回/会议/知识写入审计、无额外权限硬闸门、无新进程/打包变化。§1–§13 为 CR-003 前 as-built 历史。
 
 
-- 版本：v0.3（CR-003 增量 2026-12-15；设计已收敛，文档已对齐、原型待验收；正文 v0.2 已通过 2026-12-09）
+- 版本：v0.3（CR-003 增量 2026-12-15；2026-12-16 验收通过；正文 v0.2 已通过 2026-12-09）
 - 日期：2026-12-07
 - 输入：D1–D4；ADR-0005（本地 OTel、无云遥测）、ADR-0006（不做桌面壳）、ADR-0007（单二进制 + 安装脚本）、ADR-0008（token-only）
 - 范围：排障用的 trace/日志/turn 记录、少量计数、排障入口；安全必选项；打包/安装/升级/回滚的最简形态
@@ -114,7 +114,7 @@
 - **升级**：不自动更新；替换二进制 + 启动时迁移（append-only、事务；D4）；回滚 = 旧二进制 + 文件型数据 `git checkout` + DB 本地 `.bak`（临时快照，不是备份功能）；
 - **发布前 checklist（不阻塞设计）**：macOS 签名/公证、分发渠道（建议 GitHub Releases）、Linux 校验；卸载不删数据，文档写明数据目录位置。
 
-## 10. 风险 / 待评审
+## 10. 风险 / 评审记录
 
 1. **trace 断链**：部分 runtime 的 MCP client 不带 `traceparent`，用 agent+turn 兜底，不追求完整链路；
 2. **turn 记录体积**：高频回合/大团队需要按天分文件 + 7 天清理，Stage 4 压测；
@@ -180,7 +180,7 @@
 - WSS handshake 用 node token 做鉴权边界；daemon 无 Origin，当前跳过 Origin 校验，不接受的只是浏览器 Origin 语义；
 - 详见 [D8](D8-hub-node-execution.md) 与 [Stage1 25](../stage1/25-distributed-execution.md)。
 
-## 14. CR-003 增量：SECRETARY 身份、审计、安全与排障（2026-12-15；设计已收敛，文档已对齐、原型待验收）
+## 14. CR-003 增量：SECRETARY 身份、审计、安全与排障（2026-12-15；2026-12-16 验收通过）
 
 > 上游：[CR-003](../changes/CR-003-secretary-role.md)（B/D/F/G）、[ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md)。**不新增打包产物/进程/部署组件**；secretary 是普通 runtime agent（D2 §15），只是多一个全局单例角色与审计/权限边界。
 
