@@ -1,11 +1,13 @@
 #!/usr/bin/env node
-// M6.3 headless distributed-flow acceptance harness (M6-F1..F4 minimal slice).
+// M6 headless distributed-flow acceptance harness (M6-F1..F11).
 //
-// One command starts a real hub (fresh temp data dir + ephemaral port), its
+// One command starts a real hub (fresh temp data dir + ephemeral port), its
 // auto-started local node, a second independent node joined via `ag node join`
-// + `ag node run`, an offline joined node and an online node that does not
-// advertise the fake runtime. It then drives the boss HTTP API / agent MCP
-// surface and asserts placement, node-side execution, delivery and lifecycle.
+// + `ag node run`, an offline joined node, an online node that does not
+// advertise the fake runtime and a short-idle-TTL node for sleep/wake. It then
+// drives the boss HTTP API / agent MCP surface and asserts placement, node-side
+// execution, delivery, lifecycle, sleep/wake, offline replay, restart, revoke,
+// hub-only collaboration and hub/node code boundaries.
 //
 //   node test/distributed/run.mjs
 //
@@ -44,6 +46,11 @@ const RUN_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2,
 const NODE2_NAME = 'verify-node2-fake';
 const NODE3_NAME = 'verify-node3-offline';
 const NODE4_NAME = 'verify-node4-nofake';
+const NODE5_NAME = 'verify-node5-sleep';
+// Short idle TTL for the sleep/wake node (M6.4 AG_NODE_IDLE_TTL_MS). Long
+// enough that the active projection is observable while a fake turn runs,
+// short enough that a sleep is reached within a second.
+const NODE5_IDLE_TTL_MS = 200;
 
 // ---------------------------------------------------------------------------
 // CLI
@@ -56,10 +63,12 @@ function usage() {
     'Options:',
     '  --bin <path>        use this agent-groups binary (default: <repo>/bin/agent-groups)',
     '  --build             build a fresh binary from current source into the temp run dir',
-    '  --flows <ids>       comma-separated subset of F1,F2,F3,F4 (default: all)',
+    '  --flows <ids>       comma-separated subset of F1..F11 (default: all)',
     '  --timeout <sec>     per-wait timeout (default 30)',
     '  --keep              keep the temp run dir even when all flows pass',
     '  --verbose           stream evidence + node logs as they happen',
+    '  --run-pending       also run flows whose implementation slice is pending',
+    '  --strict            exit non-zero when any flow is SKIPPED (pending)',
     '  --report <path>     also write the JSON report to this path',
     '  --help              show this help',
     '',
@@ -76,10 +85,12 @@ function parseArgs(argv) {
   const opts = {
     bin: '',
     build: false,
-    flows: ['F1', 'F2', 'F3', 'F4'],
+    flows: ['F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11'],
     timeoutMs: Number(process.env.DIST_WAIT_TIMEOUT_MS || 30_000),
     keep: process.env.DIST_KEEP === '1',
     verbose: process.env.DIST_VERBOSE === '1',
+    runPending: process.env.DIST_RUN_PENDING === '1',
+    strict: process.env.DIST_STRICT === '1',
     report: '',
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -94,6 +105,10 @@ function parseArgs(argv) {
       opts.keep = true;
     } else if (arg === '--verbose') {
       opts.verbose = true;
+    } else if (arg === '--run-pending') {
+      opts.runPending = true;
+    } else if (arg === '--strict') {
+      opts.strict = true;
     } else if (arg === '--flows') {
       opts.flows = String(argv[++i] || '').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
     } else if (arg === '--timeout') {
@@ -106,7 +121,7 @@ function parseArgs(argv) {
   }
   if (opts.help) return opts;
   if (!Number.isFinite(opts.timeoutMs) || opts.timeoutMs < 1000) throw new Error('invalid --timeout');
-  const known = ['F1', 'F2', 'F3', 'F4'];
+  const known = ['F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11'];
   opts.flows = opts.flows.filter((id, idx, arr) => known.includes(id) && arr.indexOf(id) === idx);
   if (opts.flows.length === 0) throw new Error(`--flows must contain some of ${known.join(', ')}`);
   return opts;
@@ -136,6 +151,8 @@ const dirs = {
   node3Ws: path.join(runDir, 'node3-ws'),
   node4Data: path.join(runDir, 'node4-data'),
   node4Ws: path.join(runDir, 'node4-ws'),
+  node5Data: path.join(runDir, 'node5-data'),
+  node5Ws: path.join(runDir, 'node5-ws'),
   bin: path.join(runDir, 'bin', 'agent-groups'),
 };
 
@@ -237,10 +254,7 @@ async function startHub(binary) {
   ctx.port = await freePort();
   ctx.base = `http://127.0.0.1:${ctx.port}`;
   say(`starting hub on ${ctx.base} (data-dir ${dirs.hubData})`);
-  const hub = makeProc('hub', binary, ['hub', '--data-dir', dirs.hubData, '--host', '127.0.0.1', '--port', String(ctx.port)], {
-    env: childEnv({ AG_NODE_WORKSPACE_ROOT: dirs.localWs }),
-    logName: 'hub.log',
-  });
+  const hub = spawnHub(binary);
   let match;
   try {
     match = await hub.waitForPattern(/[?&]token=([A-Za-z0-9_-]+)/, 40_000, 'hub boss token on stdout');
@@ -262,6 +276,46 @@ async function startHub(binary) {
     return r.status === 200 && r.json && r.json.ok === true;
   }, { timeoutMs: 20_000, intervalMs: 150 });
   say(`hub ready (pid ${hub.pid}); boss token captured from stdout`);
+}
+
+function spawnHub(binary) {
+  return makeProc('hub', binary, ['hub', '--data-dir', dirs.hubData, '--host', '127.0.0.1', '--port', String(ctx.port)], {
+    env: childEnv({ AG_NODE_WORKSPACE_ROOT: dirs.localWs }),
+    logName: 'hub.log',
+  });
+}
+
+// restartHub restarts the hub on the SAME data dir and port (F8). The boss
+// token is printed only on first run, so the existing ctx.token is reused;
+// the auto-started local node reconnects with its existing node.json token.
+// hard=true kills the whole process group with SIGKILL (hub + local node),
+// leaving node2/node5 (separate detached groups) untouched.
+async function restartHub(binary, { hard = false } = {}) {
+  const old = procs.hub;
+  if (old && !old.exited) {
+    if (hard) {
+      old.killGroup('SIGKILL');
+      await Promise.race([old.exitPromise, sleep(4000)]);
+    } else {
+      await old.stop(6000);
+    }
+  }
+  localNodePid = 0;
+  await sleep(300);
+  const hub = spawnHub(binary);
+  await waitFor('restarted hub /api/v1/health', async () => {
+    try {
+      const res = await fetch(`${ctx.base}/api/v1/health`);
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }, { timeoutMs: 25_000, intervalMs: 100 });
+  await waitFor('restarted hub /api/v1/meta with existing boss token', async () => {
+    const r = await ctx.api.get('/api/v1/meta');
+    return r.status === 200 && r.json && r.json.ok === true;
+  }, { timeoutMs: 20_000, intervalMs: 150 });
+  return hub;
 }
 
 async function waitLocalNode() {
@@ -299,14 +353,35 @@ async function joinAndRunNode2() {
   ctx.tokens.node2 = cfg.token;
   ctx.ids.node2 = cfg.nodeId;
 
-  makeProc('node2', ctx.binPath, ['node', 'run', '--data-dir', dirs.node2Data], {
-    env: childEnv({ AG_NODE_WORKSPACE_ROOT: dirs.node2Ws }),
-    logName: 'node2.log',
-  });
-  await waitNodeStatus(ctx.api, cfg.nodeId, 'online', opts.timeoutMs);
+  await startNode2();
   const node = await getNode(ctx.api, cfg.nodeId);
   ctx.nodes.node2 = node;
   say(`node2 joined + online: ${node.id} "${node.name}" (independent ag node run, data-dir ${dirs.node2Data})`);
+}
+
+// startNode2 (re)starts the independent node process on the SAME data dir and
+// waits for its WebSocket to actually connect. `/nodes` status can remain
+// `online` for up to 45s after a process dies (lastSeenAt window), so a
+// process-level reconnect signal is required for F6/F7/F8.
+async function startNode2() {
+  const proc = makeProc('node2', ctx.binPath, ['node', 'run', '--data-dir', dirs.node2Data], {
+    env: childEnv({ AG_NODE_WORKSPACE_ROOT: dirs.node2Ws }),
+    logName: 'node2.log',
+  });
+  await proc.waitForPattern(/node websocket connected: /, opts.timeoutMs, 'node2 websocket connected');
+  // Give the hub a moment to finish RegisterNodeConnection after the node's
+  // hello write; the node prints "connected" right after writing hello.
+  await sleep(300);
+  return proc;
+}
+
+// stopNode2 stops the node process but keeps the registration/token/node.json
+// intact ("offline, not revoked"); wait a little so the hub observes the WS
+// close before a message is sent.
+async function stopNode2() {
+  const p = procs.node2;
+  if (p && !p.exited) await p.stop(4000);
+  await sleep(800);
 }
 
 async function joinOfflineNode3() {
@@ -359,6 +434,37 @@ async function joinAndRunNode4NoFake() {
   say(`node4 online without fake runtime: ${cfg.nodeId} "${NODE4_NAME}" (runtime-mismatch start fixture)`);
 }
 
+async function joinAndRunNode5Sleep() {
+  // Node5 runs with a short idle TTL (M6.4 AG_NODE_IDLE_TTL_MS) so F5 can
+  // observe sleeping → wake → sleeping on a real node without making node2's
+  // TTL short for the placement/delivery flows.
+  const sleepEnv = childEnv({
+    AG_NODE_IDLE_TTL_MS: String(NODE5_IDLE_TTL_MS),
+    AG_NODE_WORKSPACE_ROOT: dirs.node5Ws,
+  });
+  const issued = expectOk(await ctx.api.post('/api/v1/nodes/join-token', {}), 'POST /nodes/join-token (node5)');
+  const join = await runCommand('node5-join', ctx.binPath, [
+    'node', 'join', '--hub', ctx.base, '--token', issued.token, '--name', NODE5_NAME,
+    '--data-dir', dirs.node5Data, '--workspace-root', dirs.node5Ws,
+  ], { cwd: repoRoot, env: sleepEnv, logPath: path.join(logsDir, 'node5-join.log') });
+  if (join.code !== 0) {
+    throw new CheckError(`node5 join failed (exit ${join.code}):\n${join.output.slice(-1500)}`);
+  }
+  const cfg = readNodeConfig(dirs.node5Data);
+  check(cfg && cfg.nodeId, 'node5 node.json missing nodeId after join');
+  ctx.ids.node5 = cfg.nodeId;
+  ctx.tokens.node5 = cfg.token;
+
+  const proc = makeProc('node5', ctx.binPath, ['node', 'run', '--data-dir', dirs.node5Data], {
+    env: sleepEnv,
+    logName: 'node5.log',
+  });
+  await proc.waitForPattern(/node websocket connected: /, opts.timeoutMs, 'node5 websocket connected');
+  await waitNodeStatus(ctx.api, cfg.nodeId, 'online', opts.timeoutMs);
+  ctx.nodes.node5 = await getNode(ctx.api, cfg.nodeId);
+  say(`node5 online with short idle TTL (${NODE5_IDLE_TTL_MS}ms): ${cfg.nodeId} "${NODE5_NAME}"`);
+}
+
 // ---------------------------------------------------------------------------
 // Small domain helpers shared by flows
 // ---------------------------------------------------------------------------
@@ -396,6 +502,20 @@ async function waitAgentIdle(api, agentId, timeoutMs) {
   }, { timeoutMs, intervalMs: 200 });
 }
 
+// waitAgentReadySession waits for the visible idle status AND a non-empty
+// sessionId. StartAgent sets DB status=idle right after the node start ack,
+// while the sessionId projection is published by the Node ready event / ack
+// handling; on a slow or loaded host the first GET can observe idle with an
+// empty sessionId (seen on the remote Linux node). Callers that assert
+// sessionId stability must wait for it before capturing the baseline.
+async function waitAgentReadySession(api, agentId, timeoutMs) {
+  return waitFor(`agent ${agentId} idle with sessionId`, async () => {
+    const d = await getAgent(api, agentId);
+    const v = agentViewOf(d);
+    return v.status === 'idle' && String(v.sessionId || '') ? d : null;
+  }, { timeoutMs, intervalMs: 100 });
+}
+
 function createLeader(api, { name, runtime = 'fake', nodeId } = {}) {
   const body = { name, runtime };
   if (nodeId !== undefined) body.nodeId = nodeId;
@@ -404,7 +524,8 @@ function createLeader(api, { name, runtime = 'fake', nodeId } = {}) {
 
 async function sendBossText(api, roomId, text) {
   const r = await api.post(`/api/v1/rooms/${roomId}/messages`, { kind: 'text', text });
-  return expectOk(r, 'POST /rooms/{id}/messages');
+  const data = expectOk(r, 'POST /rooms/{id}/messages');
+  return data.message || data;
 }
 
 async function getMessages(api, roomId) {
@@ -468,6 +589,138 @@ function agentDirsEvidence(agentId, nodeLabel) {
 function short(text, max = 90) {
   const s = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
   return s.length > max ? `${s.slice(0, max)}…` : s;
+}
+
+// ----- helpers for the M6.4–M6.6 flows (F5–F11) ----------------------------
+
+function agentViewOf(detail) {
+  if (!detail) return {};
+  const a = detail.agent || detail;
+  return {
+    ...a,
+    processState: a.processState ?? detail.processState,
+    sessionState: a.sessionState ?? detail.sessionState,
+    nodeStatus: a.nodeStatus ?? detail.nodeStatus,
+    nodeName: a.nodeName ?? detail.nodeName,
+  };
+}
+
+function escapeRegExp(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function readJsonFile(filePath) {
+  try {
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function nodeStatePath(nodeDataDir, agentId) {
+  return path.join(nodeDataDir, 'agents', agentId, 'state.json');
+}
+
+async function waitAgentStatus(api, agentId, status, timeoutMs) {
+  return waitFor(`agent ${agentId} status=${status}`, async () => {
+    const d = await getAgent(api, agentId);
+    return agentViewOf(d).status === status ? d : null;
+  }, { timeoutMs, intervalMs: 120 });
+}
+
+async function waitProcessState(api, agentId, state, timeoutMs, intervalMs = 100) {
+  return waitFor(`agent ${agentId} processState=${state}`, async () => {
+    const d = await getAgent(api, agentId);
+    return agentViewOf(d).processState === state ? d : null;
+  }, { timeoutMs, intervalMs });
+}
+
+function logText(filePath) {
+  try {
+    return fs.readFileSync(filePath, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+function countLogMatches(filePath, re) {
+  const text = logText(filePath);
+  const flags = re.flags.includes('g') ? re.flags : `${re.flags}g`;
+  return (text.match(new RegExp(re.source, flags)) || []).length;
+}
+
+async function waitLogCount(filePath, re, min, timeoutMs, label) {
+  return waitFor(label || `log count ${re} >= ${min} in ${path.basename(filePath)}`, () => {
+    const n = countLogMatches(filePath, re);
+    return n >= min ? n : null;
+  }, { timeoutMs, intervalMs: 150 });
+}
+
+function walkRel(root) {
+  const out = [];
+  const walk = (abs, rel) => {
+    let entries;
+    try {
+      entries = fs.readdirSync(abs, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      const childRel = rel ? `${rel}/${ent.name}` : ent.name;
+      out.push({ rel: childRel, isDir: ent.isDirectory() });
+      if (ent.isDirectory()) walk(path.join(abs, ent.name), childRel);
+    }
+  };
+  walk(root, '');
+  return out;
+}
+
+function deliveryRowsForAgent(agentId, { limit = 200 } = {}) {
+  return sqliteRows(path.join(dirs.hubData, 'hub.db'),
+    `SELECT * FROM deliveries WHERE agent_id=${sqlLit(agentId)} ORDER BY created_at ASC, rowid ASC LIMIT ${Number(limit)}`) || [];
+}
+
+function deliveryHasSeqColumn() {
+  const rows = sqliteRows(path.join(dirs.hubData, 'hub.db'), 'PRAGMA table_info(deliveries)');
+  return Array.isArray(rows) && rows.some((c) => c.name === 'seq');
+}
+
+function deliveryById(id) {
+  const rows = sqliteRows(path.join(dirs.hubData, 'hub.db'),
+    `SELECT * FROM deliveries WHERE id=${sqlLit(id)} LIMIT 1`);
+  return rows && rows[0] ? rows[0] : null;
+}
+
+function messageDeliveries(messageId) {
+  const rows = sqliteRows(path.join(dirs.hubData, 'hub.db'),
+    `SELECT * FROM deliveries WHERE message_ids LIKE ${sqlLit(`%"${messageId}"%`)} ORDER BY created_at ASC, rowid ASC`);
+  return rows || [];
+}
+
+function isTerminalDelivery(status) {
+  return status === 'applied' || status === 'failed' || status === 'cancelled' || status === 'canceled';
+}
+
+function replyCountForMarker(messages, marker, authorKind = 'leader') {
+  return messages.filter((m) => m.authorKind === authorKind
+    && String(m.text || '').includes(marker) && String(m.text || '').includes('收到:')).length;
+}
+
+function agentSessionState(view) {
+  return view.sessionState != null ? view.sessionState : '';
+}
+
+async function waitReplyCountStable(api, roomId, marker, expected, { timeoutMs = 15_000, settleMs = 1500 } = {}) {
+  const got = await waitFor(`reply count for "${marker}" = ${expected}`, async () => {
+    const msgs = await getMessages(api, roomId);
+    const n = replyCountForMarker(msgs, marker);
+    return n >= expected ? n : null;
+  }, { timeoutMs, intervalMs: 300 });
+  await sleep(settleMs);
+  const msgs = await getMessages(api, roomId);
+  const finalCount = replyCountForMarker(msgs, marker);
+  checkEqual(finalCount, expected, `reply exactly-once count for marker "${marker}" after ${settleMs}ms settle`);
+  return { messages: msgs, count: finalCount, firstSeenAt: got };
 }
 
 // ---------------------------------------------------------------------------
@@ -957,6 +1210,610 @@ const flowDefs = {
       ev('end state: local + node2 nodes online, hub healthy');
     },
   },
+
+  F5: {
+    id: 'F5',
+    title: 'M6.4 sleep/wake: idle TTL → sleeping → boss message wakes same session → explicit stop never wakes',
+    async run({ ev }) {
+      const api = ctx.api;
+      const nodeId = ctx.ids.node5;
+      const nodeData = dirs.node5Data;
+      const nodeLog = path.join(logsDir, 'node5.log');
+      const created = await createLeader(api, { name: 'verify-sleep-wake', nodeId });
+      const data = expectOk(created, 'POST /agents (sleep/wake leader on node5)');
+      const agent = data.agent;
+      recordAgentToken(agent.id, data.token);
+      checkEqual(agent.nodeId, nodeId, 'sleep/wake leader nodeId = short-TTL node5');
+      ev(`short-TTL node5=${nodeId} (AG_NODE_IDLE_TTL_MS=${NODE5_IDLE_TTL_MS}); leader ${agent.id} placed there`);
+
+      expectOk(await api.post(`/api/v1/agents/${agent.id}/start`, {}), 'start sleep/wake leader');
+      const idle = await waitAgentReadySession(api, agent.id, opts.timeoutMs);
+      const idleView = agentViewOf(idle);
+      const sessionId = String(idleView.sessionId || '');
+      checkEqual(idleView.processState, 'active', 'processState right after start ack');
+      ev(`start → status=${idleView.status}, processState=${idleView.processState}, sessionState=${agentSessionState(idleView)}, sessionId=${sessionId}`);
+
+      // idle TTL (200ms) expires → Node stops the runtime, persists sleeping; Hub projects it
+      const sleepingDetail = await waitProcessState(api, agent.id, 'sleeping', Math.max(opts.timeoutMs, 10_000), 80);
+      const sv = agentViewOf(sleepingDetail);
+      checkEqual(sv.status, 'idle', 'sleeping agent user-visible status must stay idle (not stopped)');
+      checkEqual(agentSessionState(sv), 'resumable', 'sessionState while sleeping + session');
+      checkEqual(String(sv.sessionId || ''), sessionId, 'sessionId stable while sleeping');
+      ev(`idle TTL expired → processState=sleeping, status=${sv.status} (not stopped), sessionState=${sv.sessionState}, sessionId=${sv.sessionId}`);
+
+      const statePath = nodeStatePath(nodeData, agent.id);
+      await waitFor('node state.json processState=sleeping', () => {
+        const st = readJsonFile(statePath);
+        return st && st.processState === 'sleeping' ? st : null;
+      }, { timeoutMs: 8000, intervalMs: 100 });
+      const stateSleeping = readJsonFile(statePath);
+      checkEqual(String(stateSleeping.sessionId || ''), sessionId, 'node state.json sessionId while sleeping');
+      check(!JSON.stringify(stateSleeping).includes(data.token), 'node state.json must never contain the raw agent token');
+      const stateMode = fs.statSync(statePath).mode & 0o777;
+      checkEqual(stateMode, 0o600, 'node state.json file mode');
+      ev(`node state: ${path.relative(runDir, statePath)} = {processState:${stateSleeping.processState}, sessionId:${stateSleeping.sessionId}, lastAppliedSeq:${stateSleeping.lastAppliedSeq || 0}} mode=0600 (no token)`);
+      const sleepLogRe = new RegExp(`agent idle sleeping[^\\n]*agentId=${escapeRegExp(agent.id)}`);
+      await waitLogCount(nodeLog, sleepLogRe, 1, 5000, 'node5 log "agent idle sleeping"');
+      ev('node5 log: "agent idle sleeping" recorded (idle timer executed runtime Manager.Stop)');
+
+      // boss message while sleeping → hub deliver → Node auto-wakes same session → reply
+      const marker = `F5-${RUN_ID}-wake`;
+      await sendBossText(api, data.roomId, marker);
+      let activeDetail = null;
+      try {
+        activeDetail = await waitProcessState(api, agent.id, 'active', 8000, 40);
+      } catch (err) {
+        ev(`note: active projection window not sampled within 40ms polls (${short(err.message, 110)}); wake evidence comes from reply + Node log + unchanged session`);
+      }
+      const reply = await waitForReply(api, data.roomId, { marker, authorKind: 'leader', timeoutMs: opts.timeoutMs });
+      const replied = await waitTurnReplied(api, agent.id, 15_000);
+      // Two valid wake paths per the S1 contract: (a) Hub sees snapshot
+      // sleeping and sends hub.agent.start first ("agent auto-woke for
+      // delivery" in hub.log + a second "agent started" in node5.log), or
+      // (b) Hub forwards the deliver and Node auto-wakes internally
+      // ("agent woken from idle sleep" in node5.log). Both preserve sessionId.
+      const wakeInternalRe = new RegExp(`agent woken from idle sleep[^\\n]*agentId=${escapeRegExp(agent.id)}[^\\n]*sessionId=${escapeRegExp(sessionId)}`);
+      const wakeStartRe = new RegExp(`agent started[^\\n]*agentId=${escapeRegExp(agent.id)}[^\\n]*sessionId=${escapeRegExp(sessionId)}`);
+      // hub.log is slog JSON (`"agentId":"<id>" ... "sessionId":"<session>"`);
+      // accept both JSON key form and the text key=value form.
+      const hubWakeRe = new RegExp(
+        `agent auto-woke for delivery[^\\n]*(?:"agentId":"${escapeRegExp(agent.id)}"|agentId=${escapeRegExp(agent.id)})[^\\n]*(?:"sessionId":"${escapeRegExp(sessionId)}"|sessionId=${escapeRegExp(sessionId)})`,
+      );
+      const hubLog = path.join(logsDir, 'hub.log');
+      const wakeEvidence = await waitFor('wake evidence (hub auto-wake start or node internal wake) with same sessionId', () => {
+        const internal = countLogMatches(nodeLog, wakeInternalRe);
+        const started = countLogMatches(nodeLog, wakeStartRe);
+        const hubWake = countLogMatches(hubLog, hubWakeRe);
+        if (internal >= 1) return { path: 'node internal wake', internal, started, hubWake };
+        if (started >= 2) return { path: 'hub auto-wake start + deliver', internal, started, hubWake };
+        if (hubWake >= 1) return { path: 'hub auto-wake log', internal, started, hubWake };
+        return null;
+      }, { timeoutMs: 8000, intervalMs: 150 });
+      ev(`wake evidence: ${wakeEvidence.path} — node "agent started" count=${wakeEvidence.started} (same sessionId=${sessionId}), node internal wake logs=${wakeEvidence.internal}, hub auto-wake logs=${wakeEvidence.hubWake}`);
+      ev(`boss message while sleeping → Node auto-woke same session (${sessionId}) → reply seq=${reply.seq} "${short(reply.text)}"; lastTurn=${agentViewOf(replied).lastTurn && agentViewOf(replied).lastTurn.status}`);
+      if (activeDetail) {
+        checkEqual(agentSessionState(agentViewOf(activeDetail)), 'live', 'sessionState while awake with session');
+        ev(`wake projection observed: processState=active, sessionState=${agentSessionState(agentViewOf(activeDetail))}, status=${agentViewOf(activeDetail).status}`);
+      }
+      const afterWake = await getAgent(api, agent.id);
+      checkEqual(String(agentViewOf(afterWake).sessionId || ''), sessionId, 'sessionId unchanged across sleep→wake');
+      check(agentViewOf(afterWake).status !== 'stopped', 'sleep/wake must never flip status to stopped');
+      const appliedRows = deliveryRowsForAgent(agent.id).filter((r) => r.status === 'applied');
+      check(appliedRows.length >= 1, 'no applied delivery recorded for the wake message');
+      ev(`SQLite: applied deliveries=${appliedRows.length}; agent.status=${agentViewOf(afterWake).status}, sessionId unchanged=${sessionId}`);
+
+      // TTL re-arms after the turn: the agent goes back to sleeping on its own.
+      const reSleep = await waitProcessState(api, agent.id, 'sleeping', 10_000, 100);
+      checkEqual(agentSessionState(agentViewOf(reSleep)), 'resumable', 'sessionState after re-sleep');
+      checkEqual(agentViewOf(reSleep).status, 'idle', 'status after re-sleep');
+      ev(`idle timer re-armed after turn → processState=sleeping again, sessionState=${agentViewOf(reSleep).sessionState}, status=${agentViewOf(reSleep).status}`);
+
+      // explicit stop → stopped/stopped (session kept); a new boss message must NOT auto-wake it
+      expectOk(await api.post(`/api/v1/agents/${agent.id}/stop`, {}), 'explicit stop sleep/wake leader');
+      const stopped = await waitFor('agent status=stopped + processState=stopped', async () => {
+        const d = await getAgent(api, agent.id);
+        const v = agentViewOf(d);
+        return v.status === 'stopped' && v.processState === 'stopped' ? d : null;
+      }, { timeoutMs: 10_000, intervalMs: 100 });
+      const stopv = agentViewOf(stopped);
+      checkEqual(String(stopv.sessionId || ''), sessionId, 'explicit stop keeps sessionId');
+      checkEqual(agentSessionState(stopv), 'resumable', 'sessionState for stopped + session');
+      const stateStopped = readJsonFile(statePath);
+      check(stateStopped && stateStopped.processState === 'stopped', `node state.json not stopped after explicit stop: ${JSON.stringify(stateStopped)}`);
+      ev(`explicit stop → status=stopped, processState=stopped, sessionState=${stopv.sessionState}, sessionId kept=${stopv.sessionId}; node state.json=${stateStopped.processState}`);
+
+      const beforeMsgs = await getMessages(api, data.roomId);
+      const beforeLeaderReplies = beforeMsgs.filter((m) => m.authorKind === 'leader').length;
+      const markerNoWake = `F5-${RUN_ID}-no-wake`;
+      const sent = await sendBossText(api, data.roomId, markerNoWake);
+      await sleep(2500);
+      const afterDetail = await getAgent(api, agent.id);
+      const av = agentViewOf(afterDetail);
+      checkEqual(av.status, 'stopped', 'agent must stay stopped after message sent to explicitly-stopped agent');
+      checkEqual(av.processState, 'stopped', 'processState must stay stopped (no auto-wake)');
+      checkEqual(String(av.sessionId || ''), sessionId, 'sessionId must stay unchanged after stopped message');
+      const afterMsgs = await getMessages(api, data.roomId);
+      const repliesForNoWake = replyCountForMarker(afterMsgs, markerNoWake);
+      checkEqual(repliesForNoWake, 0, 'explicitly stopped agent auto-woke and replied');
+      const afterLeaderReplies = afterMsgs.filter((m) => m.authorKind === 'leader').length;
+      checkEqual(afterLeaderReplies, beforeLeaderReplies, 'leader reply count changed after message to explicitly-stopped agent');
+      const noWakeDeliveries = sent && sent.id ? messageDeliveries(sent.id) : [];
+      for (const row of noWakeDeliveries) {
+        check(row.status !== 'applied', `delivery for explicitly-stopped agent was applied (status=${row.status})`);
+      }
+      const stateFinal = readJsonFile(statePath);
+      check(stateFinal && stateFinal.processState === 'stopped', 'node state.json changed from stopped after message to stopped agent');
+      ev(`explicit stop + message "${markerNoWake}" → no reply after 2.5s, reply count stays ${afterLeaderReplies}, status=${av.status}, processState=${av.processState}, node state.json=${stateFinal.processState}; delivery rows=[${noWakeDeliveries.map((r) => r.status).join(',') || 'none'}]`);
+      ev('F5 result: sleeping→wake same session→re-sleep→explicit stop does not wake; status never stopped while sleeping');
+    },
+  },
+
+  F6: {
+    id: 'F6',
+    title: 'M6.5 offline queue: node down → deliveries pending (no fail/no reply) → node back → replay in seq order exactly once',
+    async run({ ev }) {
+      const api = ctx.api;
+      check(deliveryHasSeqColumn(), 'S2 schema v8 deliveries.seq column is missing');
+      const created = await createLeader(api, { name: 'verify-offline-queue', nodeId: ctx.ids.node2 });
+      const data = expectOk(created, 'POST /agents (offline-queue leader on node2)');
+      const agent = data.agent;
+      recordAgentToken(agent.id, data.token);
+      expectOk(await api.post(`/api/v1/agents/${agent.id}/start`, {}), 'start offline-queue leader');
+      const idle = await waitAgentReadySession(api, agent.id, opts.timeoutMs);
+      const sessionId = String(agentViewOf(idle).sessionId || '');
+      ev(`leader ${agent.id} active on node2, sessionId=${sessionId}`);
+
+      await stopNode2();
+      ev(`node2 stopped (registration kept; data dir ${dirs.node2Data})`);
+      const markerA = `F6-${RUN_ID}-offline-A`;
+      const markerB = `F6-${RUN_ID}-offline-B`;
+      const msgA = await sendBossText(api, data.roomId, markerA);
+      const msgB = await sendBossText(api, data.roomId, markerB);
+      ev(`boss sent two messages while node2 offline: "${markerA}", "${markerB}"`);
+
+      // Wait until durable pending rows exist; transport-class errors must not
+      // fail them (no delivery.failed / no retry storm).
+      await waitFor('durable pending delivery rows for offline node2', async () => {
+        const rows = deliveryRowsForAgent(agent.id);
+        return rows.length > 0 && rows.some((r) => !isTerminalDelivery(r.status)) ? rows : null;
+      }, { timeoutMs: 20_000, intervalMs: 200 });
+      await sleep(2000);
+      const settled = deliveryRowsForAgent(agent.id);
+      check(settled.length > 0, 'no delivery rows after offline send');
+      for (const row of settled) {
+        check(row.status !== 'failed' && row.status !== 'applied', `offline delivery must stay pending/dispatched, got status=${row.status} last_error=${row.last_error || ''}`);
+      }
+      const seqs = settled.map((r) => Number(r.seq));
+      check(seqs.every((s) => s > 0), `deliveries.seq not populated for offline queue: ${JSON.stringify(seqs)}`);
+      check(seqs.every((s, i) => i === 0 || s > seqs[i - 1]), `deliveries.seq not strictly increasing: ${seqs.join(',')}`);
+      const offlineMsgs = await getMessages(api, data.roomId);
+      checkEqual(replyCountForMarker(offlineMsgs, markerA), 0, 'offline agent replied to marker A while node down');
+      checkEqual(replyCountForMarker(offlineMsgs, markerB), 0, 'offline agent replied to marker B while node down');
+      const offlineDetail = await getAgent(api, agent.id);
+      checkEqual(agentViewOf(offlineDetail).status, 'idle', 'offline agent DB status must remain idle (not failed/error) while pending');
+      ev(`while offline: ${settled.length} durable delivery row(s) [${settled.map((r) => `${r.status}(seq=${r.seq})`).join(', ')}], no replies, agent.status=idle; markers persisted seq=${msgA.seq}/${msgB.seq}`);
+
+      await startNode2();
+      ev('node2 restarted (same data dir) and its WebSocket reconnected (hello snapshot)');
+      await waitFor('offline backlog replayed after node2 reconnect', async () => {
+        const msgs = await getMessages(api, data.roomId);
+        return replyCountForMarker(msgs, markerA) >= 1 && replyCountForMarker(msgs, markerB) >= 1 ? msgs : null;
+      }, { timeoutMs: opts.timeoutMs, intervalMs: 400 });
+      await sleep(1800);
+      const finalMsgs = await getMessages(api, data.roomId);
+      checkEqual(replyCountForMarker(finalMsgs, markerA), 1, 'marker A replied exactly once after replay');
+      checkEqual(replyCountForMarker(finalMsgs, markerB), 1, 'marker B replied exactly once after replay');
+      const repA = finalMsgs.filter((m) => m.authorKind === 'leader' && String(m.text || '').includes(markerA) && String(m.text || '').includes('收到:'));
+      const repB = finalMsgs.filter((m) => m.authorKind === 'leader' && String(m.text || '').includes(markerB) && String(m.text || '').includes('收到:'));
+      if (repA[0].id === repB[0].id) {
+        check(repA[0].text.indexOf(markerA) < repA[0].text.indexOf(markerB), 'coalesced replay reply must quote messages in seq order (A before B)');
+        ev(`replay: one coalesced reply seq=${repA[0].seq} quoting markerA before markerB (message seq ${msgA.seq} < ${msgB.seq})`);
+      } else {
+        check(repA[0].seq < repB[0].seq, `replayed replies out of order: A seq=${repA[0].seq}, B seq=${repB[0].seq}`);
+        ev(`replay: two replies in seq order (A seq=${repA[0].seq} < B seq=${repB[0].seq})`);
+      }
+      await waitTurnReplied(api, agent.id, 15_000);
+      const finalDetail = await getAgent(api, agent.id);
+      const fv = agentViewOf(finalDetail);
+      checkEqual(String(fv.sessionId || ''), sessionId, 'sessionId changed across offline queue replay');
+      checkEqual(fv.status, 'idle', 'agent status after replay');
+      const finalRows = deliveryRowsForAgent(agent.id);
+      for (const row of finalRows) checkEqual(row.status, 'applied', `delivery seq=${row.seq} not applied after replay`);
+      const finalSeqs = finalRows.map((r) => Number(r.seq)).sort((a, b) => a - b);
+      check(finalSeqs.every((s, i) => i === 0 || s > finalSeqs[i - 1]), `delivery seqs after replay not strictly increasing: ${finalSeqs.join(',')}`);
+      ev(`after replay: deliveries=[${finalRows.map((r) => `seq=${r.seq}:${r.status}`).join(', ')}]; markers A/B replied exactly once; sessionId unchanged=${fv.sessionId}; agent=${fv.status}/${fv.processState || '?'}`);
+    },
+  },
+
+  F7: {
+    id: 'F7',
+    title: 'M6.5 Node restart: applied reply not replayed; lastAppliedSeq persisted; pending after restart replayed exactly once',
+    async run({ ev }) {
+      const api = ctx.api;
+      check(deliveryHasSeqColumn(), 'S2 schema v8 deliveries.seq column is missing');
+      const created = await createLeader(api, { name: 'verify-node-restart', nodeId: ctx.ids.node2 });
+      const data = expectOk(created, 'POST /agents (node-restart leader on node2)');
+      const agent = data.agent;
+      recordAgentToken(agent.id, data.token);
+      expectOk(await api.post(`/api/v1/agents/${agent.id}/start`, {}), 'start node-restart leader');
+      const idle = await waitAgentReadySession(api, agent.id, opts.timeoutMs);
+      const sessionId = String(agentViewOf(idle).sessionId || '');
+      const statePath = nodeStatePath(dirs.node2Data, agent.id);
+      const nodeLog = path.join(logsDir, 'node2.log');
+      const startedRe = new RegExp(`agent started[^\\n]*agentId=${escapeRegExp(agent.id)}`);
+
+      // 1) one online reply → applied + lastAppliedSeq persisted on the Node
+      const markerA = `F7-${RUN_ID}-applied`;
+      await sendBossText(api, data.roomId, markerA);
+      await waitForReply(api, data.roomId, { marker: markerA, authorKind: 'leader', timeoutMs: opts.timeoutMs });
+      await waitTurnReplied(api, agent.id, 15_000);
+      const rowsA = await waitFor('first delivery applied + seq', async () => {
+        const rows = deliveryRowsForAgent(agent.id);
+        return rows.length === 1 && rows[0].status === 'applied' && Number(rows[0].seq) > 0 ? rows : null;
+      }, { timeoutMs: 10_000, intervalMs: 150 });
+      const appliedSeqA = Number(rowsA[0].seq);
+      await waitFor('node state.json lastAppliedSeq >= applied seq', () => {
+        const s = readJsonFile(statePath);
+        return s && Number(s.lastAppliedSeq || 0) >= appliedSeqA ? s : null;
+      }, { timeoutMs: 8000, intervalMs: 100 });
+      const stA = readJsonFile(statePath);
+      checkEqual(String(stA.sessionId || ''), sessionId, 'node state.json sessionId');
+      ev(`online reply applied: delivery seq=${appliedSeqA}; node state.json processState=${stA.processState} lastAppliedSeq=${stA.lastAppliedSeq} sessionId=${stA.sessionId}`);
+      const startedCountBefore = countLogMatches(nodeLog, startedRe);
+
+      // 2) restart node2 with NO pending delivery: applied work must not replay/duplicate
+      await stopNode2();
+      await startNode2();
+      await sleep(2200);
+      let msgs = await getMessages(api, data.roomId);
+      checkEqual(replyCountForMarker(msgs, markerA), 1, 'already-applied reply was replayed again after Node restart');
+      const startedCountAfterIdleRestart = countLogMatches(nodeLog, startedRe);
+      checkEqual(startedCountAfterIdleRestart, startedCountBefore, 'idle agent was auto-started on hello without a pending message');
+      const detailAfterRestart = await getAgent(api, agent.id);
+      const drv = agentViewOf(detailAfterRestart);
+      checkEqual(String(drv.sessionId || ''), sessionId, 'sessionId lost across Node restart');
+      check(drv.status !== 'stopped' && drv.status !== 'error', `agent became ${drv.status} after Node restart without pending work`);
+      ev(`restart with no pending: no duplicate reply for marker A (count=1); no hub.agent.start sent for idle agent (node "agent started" count stays ${startedCountBefore}); agent.status=${drv.status}, sessionId kept=${sessionId}`);
+
+      // 3) message while node is down, then restart: persisted state.json
+      // (stopped + session) forces Hub ensureAwake + replay exactly once.
+      await stopNode2();
+      const markerB = `F7-${RUN_ID}-pending`;
+      await sendBossText(api, data.roomId, markerB);
+      const pendingRows = await waitFor('pending delivery while node2 down', async () => {
+        const rows = deliveryRowsForAgent(agent.id).filter((r) => !isTerminalDelivery(r.status));
+        return rows.length > 0 ? rows : null;
+      }, { timeoutMs: 20_000, intervalMs: 200 });
+      await sleep(1500);
+      msgs = await getMessages(api, data.roomId);
+      checkEqual(replyCountForMarker(msgs, markerB), 0, 'offline pending message replied before node restart');
+      ev(`node2 stopped with pending: delivery seqs=[${pendingRows.map((r) => `${r.seq}:${r.status}`).join(', ')}], no reply yet`);
+      await startNode2();
+      await waitForReply(api, data.roomId, { marker: markerB, authorKind: 'leader', timeoutMs: opts.timeoutMs });
+      await sleep(1800);
+      msgs = await getMessages(api, data.roomId);
+      checkEqual(replyCountForMarker(msgs, markerB), 1, 'pending replay after Node restart not exactly once');
+      checkEqual(replyCountForMarker(msgs, markerA), 1, 'old applied reply duplicated after pending replay');
+      await waitTurnReplied(api, agent.id, 15_000);
+      const rowsFinal = deliveryRowsForAgent(agent.id);
+      for (const row of rowsFinal) checkEqual(row.status, 'applied', `delivery seq=${row.seq} not applied after Node restart replay`);
+      const maxSeq = Math.max(...rowsFinal.map((r) => Number(r.seq)));
+      await waitFor('node state.json lastAppliedSeq advanced', () => {
+        const s = readJsonFile(statePath);
+        return s && Number(s.lastAppliedSeq || 0) >= maxSeq ? s : null;
+      }, { timeoutMs: 8000, intervalMs: 100 });
+      const stFinal = readJsonFile(statePath);
+      const finalDetail = await getAgent(api, agent.id);
+      const fv = agentViewOf(finalDetail);
+      checkEqual(String(fv.sessionId || ''), sessionId, 'sessionId changed across Node restart replay');
+      checkEqual(fv.status, 'idle', 'agent status after Node restart replay');
+      ev(`after restart + replay: marker B replied once (A still once); deliveries=[${rowsFinal.map((r) => `seq=${r.seq}:${r.status}`).join(', ')}]; node state.json lastAppliedSeq=${stFinal.lastAppliedSeq} (max applied seq=${maxSeq}); sessionId kept=${sessionId}`);
+      ev('ack-loss short-circuit (seq<=lastAppliedSeq without Hub ack) is left to Go fake-WS tests; this flow proves persisted lastAppliedSeq + no duplicate replay after Node restart');
+    },
+  },
+
+  F8: {
+    id: 'F8',
+    title: 'M6.5 Hub restart: pending survives crash; Node reconnect replays once; old idle agent woken with persisted session',
+    async run({ ev }) {
+      const api = ctx.api;
+      check(deliveryHasSeqColumn(), 'S2 schema v8 deliveries.seq column is missing');
+      const created = await createLeader(api, { name: 'verify-hub-restart', nodeId: ctx.ids.node2 });
+      const data = expectOk(created, 'POST /agents (hub-restart leader on node2)');
+      const agent = data.agent;
+      recordAgentToken(agent.id, data.token);
+      expectOk(await api.post(`/api/v1/agents/${agent.id}/start`, {}), 'start hub-restart leader');
+      const idleDetail = await waitAgentReadySession(api, agent.id, opts.timeoutMs);
+      const sessionId = String(agentViewOf(idleDetail).sessionId || '');
+      const statePath = nodeStatePath(dirs.node2Data, agent.id);
+      const hubPidBefore = procs.hub.pid;
+
+      await stopNode2();
+      const marker = `F8-${RUN_ID}-hubrestart`;
+      await sendBossText(api, data.roomId, marker);
+      const pendingRows = await waitFor('pending delivery before hub crash', async () => {
+        const rows = deliveryRowsForAgent(agent.id).filter((r) => !isTerminalDelivery(r.status));
+        return rows.length > 0 ? rows : null;
+      }, { timeoutMs: 20_000, intervalMs: 200 });
+      const pendingIDs = pendingRows.map((r) => r.id);
+      await sleep(1200);
+      let msgs = await getMessages(api, data.roomId);
+      checkEqual(replyCountForMarker(msgs, marker), 0, 'offline agent replied before hub restart');
+      ev(`pre-crash: node2 stopped; pending delivery ids=[${pendingIDs.join(', ')}] statuses=[${pendingRows.map((r) => r.status).join(', ')}]; no reply; agent.status=idle; sessionId=${sessionId}`);
+
+      const newHub = await restartHub(ctx.binPath, { hard: true });
+      check(newHub.pid !== hubPidBefore, 'hub pid did not change across restart');
+      ev(`hub hard-killed (old pid ${hubPidBefore}) → restarted same data-dir/port (new pid ${newHub.pid}); existing boss token accepted (no new token printed)`);
+
+      await startNode2();
+      ev('node2 reconnected after hub restart with persisted node.json + state.json');
+      const reply = await waitForReply(api, data.roomId, { marker, authorKind: 'leader', timeoutMs: opts.timeoutMs });
+      await sleep(1800);
+      msgs = await getMessages(api, data.roomId);
+      checkEqual(replyCountForMarker(msgs, marker), 1, 'pending delivery not replayed exactly once after hub restart');
+      const afterRows = pendingIDs.map((id) => deliveryById(id)).filter(Boolean);
+      checkEqual(afterRows.length, pendingIDs.length, 'pending delivery rows disappeared across hub restart');
+      for (const row of afterRows) checkEqual(row.status, 'applied', `pre-crash pending delivery ${row.id} not applied after replay (status=${row.status})`);
+      await waitTurnReplied(api, agent.id, 15_000);
+      const finalDetail = await getAgent(api, agent.id);
+      const fv = agentViewOf(finalDetail);
+      checkEqual(String(fv.sessionId || ''), sessionId, 'sessionId changed across hub restart replay');
+      checkEqual(fv.status, 'idle', 'old idle agent status after hub restart replay');
+      check(fv.processState === 'active' || fv.processState === 'sleeping', `old idle agent not woken (processState=${fv.processState || '(empty)'}) after pending replay`);
+      const stFinal = readJsonFile(statePath);
+      check(stFinal && Number(stFinal.lastAppliedSeq || 0) >= 1, `node state.json lastAppliedSeq not persisted after replay: ${JSON.stringify(stFinal)}`);
+      ev(`post-restart replay: reply once seq=${reply.seq} "${short(reply.text)}"; pre-crash pending all applied (${afterRows.map((r) => `${r.id}:${r.status}`).join(', ')}); idle agent woken with same session ${sessionId}; processState=${fv.processState}; lastAppliedSeq=${stFinal.lastAppliedSeq}`);
+
+      await waitFor('local node WS reconnected to restarted hub', () => {
+        const out = procs.hub.output || '';
+        return new RegExp(`node websocket connected[^\\n]*${escapeRegExp(ctx.ids.local)}`).test(out);
+      }, { timeoutMs: 15_000, intervalMs: 150 });
+      ev('auto-started local node reconnected to restarted hub (same local node id)');
+    },
+  },
+
+  F9: {
+    id: 'F9',
+    title: 'M6.6 Node revoke: live node exits on hub.node.revoked; node agents stopped, pending resolved, revoked token rejected',
+    async run({ ev }) {
+      const api = ctx.api;
+
+      // -- live revoke (node4): hub.node.revoked → process exits; token dead --
+      check(!procs.node4.exited, 'node4 must be running before the live revoke check');
+      expectOk(await api.request('DELETE', `/api/v1/nodes/${ctx.ids.node4}`), 'DELETE /nodes/node4 (live revoke)');
+      await waitFor('node4 process exits after hub.node.revoked', () => procs.node4.exited || null, { timeoutMs: 15_000, intervalMs: 150 });
+      const n4 = await getNode(api, ctx.ids.node4);
+      checkEqual(n4.status, 'revoked', 'node4 status after revoke');
+      checkEqual(await wsHandshakeStatus(ctx.port, ctx.tokens.node4), 401, 'revoked node4 token WS handshake');
+      ev(`live revoke node4: hub.node.revoked → node4 process exited (code=${procs.node4.exitCode}); status=${n4.status}; revoked token WS handshake 401`);
+
+      // -- node2 revoke with non-terminal agents + pending deliveries ------
+      const createdA = expectOk(await createLeader(api, { name: 'verify-revoke-a', nodeId: ctx.ids.node2 }), 'create revoke leader A');
+      const createdB = expectOk(await createLeader(api, { name: 'verify-revoke-b', nodeId: ctx.ids.node2 }), 'create revoke leader B');
+      const agents = [createdA.agent, createdB.agent];
+      const rooms = { [createdA.agent.id]: createdA.roomId, [createdB.agent.id]: createdB.roomId };
+      const sessions = {};
+      for (const a of agents) {
+        expectOk(await api.post(`/api/v1/agents/${a.id}/start`, {}), `start revoke agent ${a.id}`);
+        const idle = await waitAgentReadySession(api, a.id, opts.timeoutMs);
+        sessions[a.id] = String(agentViewOf(idle).sessionId || '');
+      }
+      ev(`two active leaders on node2: ${agents.map((a) => `${a.id}(session=${sessions[a.id]})`).join(', ')}`);
+
+      await stopNode2();
+      ev('node2 stopped (still registered) to build pending deliveries before revoke');
+      const markers = {};
+      for (const [i, a] of agents.entries()) {
+        markers[a.id] = `F9-${RUN_ID}-pending-${i === 0 ? 'A' : 'B'}`;
+        await sendBossText(api, rooms[a.id], markers[a.id]);
+      }
+      const pendingBefore = {};
+      for (const a of agents) {
+        pendingBefore[a.id] = await waitFor(`pending delivery for revoke agent ${a.id}`, async () => {
+          const rows = deliveryRowsForAgent(a.id).filter((r) => !isTerminalDelivery(r.status));
+          return rows.length > 0 ? rows : null;
+        }, { timeoutMs: 20_000, intervalMs: 200 });
+      }
+      ev(`pending built while node2 offline: ${agents.map((a) => `${a.id}=[${pendingBefore[a.id].map((r) => `${r.id}:${r.status}`).join(',')}]`).join('; ')}`);
+
+      expectOk(await api.request('DELETE', `/api/v1/nodes/${ctx.ids.node2}`), 'DELETE /nodes/node2 (revoke with pending)');
+      const n2 = await waitFor('node2 status revoked', async () => {
+        const n = await getNode(api, ctx.ids.node2);
+        return n.status === 'revoked' ? n : null;
+      }, { timeoutMs: 10_000, intervalMs: 150 });
+      ev(`node2 revoked: status=${n2.status}`);
+
+      for (const a of agents) {
+        const stopped = await waitFor(`revoke agent ${a.id} → stopped`, async () => {
+          const d = await getAgent(api, a.id);
+          return agentViewOf(d).status === 'stopped' ? d : null;
+        }, { timeoutMs: 15_000, intervalMs: 150 });
+        const av = agentViewOf(stopped);
+        checkEqual(String(av.sessionId || ''), sessions[a.id], `revoked node agent ${a.id} lost sessionId`);
+        if (av.processState) checkEqual(av.processState, 'stopped', `revoked node agent ${a.id} processState`);
+        ev(`agent ${a.id} on revoked node2 → status=stopped, sessionId kept=${av.sessionId}, processState=${av.processState || '(not projected)'}, sessionState=${av.sessionState || '(not projected)'}`);
+      }
+      await sleep(1200);
+      for (const a of agents) {
+        const post = await waitFor(`post-revoke pending rows resolved for ${a.id}`, async () => {
+          const rows = deliveryRowsForAgent(a.id);
+          return rows.every((r) => isTerminalDelivery(r.status)) ? rows : null;
+        }, { timeoutMs: 15_000, intervalMs: 200 });
+        for (const r of post) check(r.status !== 'applied', `revoked pending delivery ${r.id} was applied`);
+        ev(`pending for ${a.id} after revoke: [${post.map((r) => `${r.id}:${r.status}`).join(', ') || 'none'}]`);
+        const msgs = await getMessages(api, rooms[a.id]);
+        checkEqual(replyCountForMarker(msgs, markers[a.id]), 0, `revoked node agent ${a.id} replied after revoke`);
+      }
+      checkEqual(await wsHandshakeStatus(ctx.port, ctx.tokens.node2), 401, 'revoked node2 token WS handshake');
+      const revokedRun = makeProc('node2-revoked', ctx.binPath, ['node', 'run', '--data-dir', dirs.node2Data], {
+        env: childEnv({ AG_NODE_WORKSPACE_ROOT: dirs.node2Ws }),
+        logName: 'node2-revoked.log',
+      });
+      const revokedExit = await Promise.race([revokedRun.exitPromise, sleep(25_000).then(() => null)]);
+      if (!revokedExit) {
+        await revokedRun.stop(2000);
+        throw new CheckError('revoked node2 process did not exit within 25s (it must be rejected at token auth)');
+      }
+      const revokedRejected = /401|UNAUTHORIZED|invalid node token/i.test(revokedRun.output);
+      check(revokedExit.code !== 0 || revokedRejected, `revoked node2 run should fail token auth, got code=${revokedExit.code} output=${short(revokedRun.output, 200)}`);
+      ev(`revoked node2 process cannot reconnect: "node run" exited code=${revokedExit.code} (${revokedRejected ? '401 UNAUTHORIZED / invalid node token' : 'nonzero auth failure'}); WS handshake 401`);
+    },
+  },
+
+  F10: {
+    id: 'F10',
+    title: 'M6-F10 hub-only collaboration: no node↔node frame/address or dial; cross-node leader↔niuma still routes only through hub',
+    async run({ ev }) {
+      const api = ctx.api;
+      // -- static boundary: protocol + node code have no node-to-node link --
+      const nodewireSrc = fs.readFileSync(path.join(repoRoot, 'internal/nodewire/nodewire.go'), 'utf8');
+      const frameTypes = [...nodewireSrc.matchAll(/Type\w+\s*=\s*"([^"]+)"/g)].map((m) => m[1]);
+      check(frameTypes.length >= 8, `expected >=8 nodewire frame types, found ${frameTypes.length}`);
+      for (const ft of frameTypes) {
+        check(/^(node|hub)\./.test(ft), `unexpected nodewire frame type "${ft}" (must be node.→hub or hub.→node)`);
+        check(!/peer|p2p|node2node|direct|relay|forward/i.test(ft), `nodewire exposes a node-to-node style frame "${ft}"`);
+      }
+      const specBlock = (nodewireSrc.match(/type AgentSpec struct \{[\s\S]*?\n\}/) || [''])[0];
+      check(specBlock.length > 0, 'AgentSpec struct not found in nodewire source');
+      check(!/json:"[^"]*(node(?:url|addr|host|endpoint)|peer|p2p|othernode|targetnode)[^"]*"/i.test(specBlock),
+        'AgentSpec carries a node/peer address field');
+      const nodeFiles = fs.readdirSync(path.join(repoRoot, 'internal/node')).filter((f) => f.endsWith('.go') && !f.endsWith('_test.go'));
+      let dialSites = 0;
+      for (const f of nodeFiles) {
+        const text = fs.readFileSync(path.join(repoRoot, 'internal/node', f), 'utf8');
+        dialSites += (text.match(/websocket\.Dial\(/g) || []).length;
+      }
+      checkEqual(dialSites, 1, 'node package must have exactly one outbound WebSocket dial (to its Hub)');
+      const wsSrc = fs.readFileSync(path.join(repoRoot, 'internal/node/ws.go'), 'utf8');
+      check(/nodeWSURL\(cfg\.HubURL\)/.test(wsSrc), 'node WS dial is not derived from cfg.HubURL');
+      ev(`static: nodewire frame types=[${[...new Set(frameTypes)].sort().join(', ')}] (only node.→hub / hub.→node); AgentSpec has no node/peer address field; internal/node has exactly 1 websocket.Dial, targeting cfg.HubURL`);
+
+      // -- live cross-node collaboration: leader on local node, niuma on node5
+      // (distinct node), both talk only through the shared office on the Hub.
+      const nodes = await listNodes(api);
+      const isOnline = (id) => {
+        const n = nodes.find((x) => x.id === id);
+        return Boolean(n && n.status === 'online');
+      };
+      const leaderNodeId = ctx.ids.local;
+      const niumaNodeId = isOnline(ctx.ids.node5) ? ctx.ids.node5 : ctx.ids.local;
+      check(leaderNodeId !== niumaNodeId, 'F10 needs a second online fake-runtime node (node5) distinct from local');
+      const created = expectOk(await createLeader(api, { name: 'verify-f10-hubcollab', nodeId: leaderNodeId }), 'create F10 leader on local node');
+      const leader = created.agent;
+      recordAgentToken(leader.id, created.token);
+      expectOk(await api.post(`/api/v1/agents/${leader.id}/start`, {}), 'start F10 leader');
+      await waitAgentIdle(api, leader.id, opts.timeoutMs);
+      const spawned = await mcpTool(ctx.base, created.token, 'worker_spawn', {
+        name: 'verify-f10-hubniuma', prompt: '验证跨节点经 Hub 协作。', nodeId: niumaNodeId,
+      });
+      const niuma = spawned.agent;
+      check(niuma && niuma.id, 'F10 worker_spawn missing agent');
+      checkEqual(niuma.nodeId, niumaNodeId, 'F10 niuma nodeId');
+      await waitAgentIdle(api, niuma.id, opts.timeoutMs);
+      ev(`cross-node placement: leader ${leader.id}→${leaderNodeId} (local), niuma ${niuma.id}→${niumaNodeId} (node5); distinct nodes`);
+
+      const marker = `F10-${RUN_ID}-hubonly`;
+      const officeRoomId = spawned.roomId;
+      await mcpTool(ctx.base, created.token, 'room_enter', { roomId: officeRoomId });
+      const readBefore = await mcpTool(ctx.base, created.token, 'room_read', { roomId: officeRoomId, limit: 100 });
+      checkEqual(Number(readBefore.latestSeq || 0), 0, 'F10 shared office should start fresh');
+      await mcpTool(ctx.base, created.token, 'room_say', { roomId: officeRoomId, text: marker });
+      const reply = await waitFor('F10 niuma reply in shared office via hub', async () => {
+        const read = await mcpTool(ctx.base, created.token, 'room_read', { roomId: officeRoomId, limit: 100 });
+        const msgs = read.messages || [];
+        return msgs.find((m) => m.authorId === niuma.id && m.authorKind === 'niuma'
+          && String(m.text || '').includes(marker) && String(m.text || '').includes('收到:')) || null;
+      }, { timeoutMs: opts.timeoutMs, intervalMs: 400 });
+      ev(`leader(local)→office(room ${officeRoomId})→hub→niuma(node5)→fake reply seq=${reply.seq}→hub room; no node↔node hop needed`);
+
+      expectOk(await api.post(`/api/v1/agents/${niuma.id}/stop`, {}), 'stop F10 niuma');
+      expectOk(await api.post(`/api/v1/agents/${leader.id}/stop`, {}), 'stop F10 leader');
+      ev('F10 agents stopped after evidence collected');
+    },
+  },
+
+  F11: {
+    id: 'F11',
+    title: 'M6.3b/F11 code boundary: hub has no repo/worktree/workspaces/agent-runtime dir; metadata/knowledge/board live read; node owns workspace',
+    async run({ ev }) {
+      const api = ctx.api;
+      const created = await createLeader(api, { name: 'verify-f11-boundary' });
+      const data = expectOk(created, 'POST /agents (F11 boundary leader, default local node)');
+      const leader = data.agent;
+      recordAgentToken(leader.id, data.token);
+      checkEqual(leader.nodeId, ctx.ids.local, 'F11 leader default node');
+      const projName = `F11 边界项目 ${RUN_ID}`;
+      const project = await mcpTool(ctx.base, data.token, 'project_create', { name: projName, description: 'metadata only; no repo clone/worktree' });
+      check(project && project.id, 'project_create did not return project id');
+      ev(`leader ${leader.id} on local node; project ${project.id} created via MCP (metadata-only)`);
+      const requirement = await mcpTool(ctx.base, data.token, 'requirement_create', {
+        projectId: project.id, title: `F11 边界需求 ${RUN_ID}`, goal: '验证 Hub 不持有 repo/worktree', acceptance: 'Hub 数据目录无 repo/worktree/agent runtime',
+      });
+      check(requirement && requirement.id, 'requirement_create did not return requirement id');
+      expectOk(await api.patch(`/api/v1/agents/${leader.id}/config`, { defaultProjectId: project.id }), 'PATCH defaultProjectId');
+      ev(`leader defaultProjectId=${project.id}; requirement ${requirement.id} created`);
+
+      expectOk(await api.post(`/api/v1/agents/${leader.id}/start`, {}), 'start F11 leader');
+      await waitAgentIdle(api, leader.id, opts.timeoutMs);
+      const dirsEv = agentDirsEvidence(leader.id, 'local');
+      await waitFor('node-side local workspace for F11 leader', () => dirExists(dirsEv.workspace), { timeoutMs: 15_000, intervalMs: 100 });
+      await waitFor('node-side runtime dir for F11 leader', () => dirExists(dirsEv.nodeRuntime), { timeoutMs: 15_000, intervalMs: 100 });
+      check(!dirExists(dirsEv.hubRuntime), `hub created a per-agent runtime dir: ${dirsEv.hubRuntime}`);
+      ev(`node local workspace ${dirsEv.workspace} + node runtime dir ${dirsEv.nodeRuntime} exist; hub agents/${leader.id} dir absent`);
+
+      // write knowledge + whiteboard through the leader's real MCP tools
+      const kbMarker = `F11-kb-${RUN_ID}`;
+      await mcpTool(ctx.base, data.token, 'knowledge_write', { root: 'project', projectId: project.id, path: 'design/api.md', content: `# API\n\n${kbMarker}\n` });
+      const blockMarker = `F11-board-${RUN_ID}`;
+      await mcpTool(ctx.base, data.token, 'block_insert', { requirementId: requirement.id, text: blockMarker });
+      ev(`leader MCP writes: knowledge project:${project.id}:design/api.md, whiteboard block on requirement ${requirement.id}`);
+
+      // hub data dir boundary: only control-plane files + metadata/knowledge/board
+      const tree = walkRel(dirs.hubData);
+      const bad = [];
+      for (const { rel } of tree) {
+        const parts = rel.split('/');
+        const name = parts[parts.length - 1];
+        if (rel === '.git' || rel.startsWith('.git/')) continue; // hub's own auto-git repo
+        if (name === '.git') bad.push(`${rel} (nested git repo)`);
+        if (name === 'workspaces' || name === 'wt' || name === 'repo') bad.push(`${rel} (workspace artifact)`);
+        if (rel === 'boards' || rel.startsWith('boards/')) bad.push(`${rel} (legacy boards root)`);
+        if (rel === `agents/${leader.id}` || rel.startsWith(`agents/${leader.id}/`)) bad.push(`${rel} (hub agent runtime dir)`);
+      }
+      check(bad.length === 0, `hub data dir violates F11 boundary: ${bad.slice(0, 8).join('; ')}`);
+      const agentEntries = fs.readdirSync(path.join(dirs.hubData, 'agents'), { withFileTypes: true });
+      const dirEntries = agentEntries.filter((e) => e.isDirectory()).map((e) => e.name);
+      checkEqual(dirEntries.length, 0, `hub agents/ contains directories (runtime state on hub): ${dirEntries.join(', ')}`);
+      check(agentEntries.some((e) => e.name === `${leader.id}.json`), 'hub agents/<id>.json identity token file missing');
+      ev(`hub boundary walk (${tree.length} entries): no nested .git/repo/worktree/workspaces/wt/legacy boards/; hub agents/=[${agentEntries.map((e) => e.name).join(', ')}] (token files only); root .git is hub's own auto-git`);
+
+      const kbPath = path.join(dirs.hubData, 'projects', project.id, 'knowledge', 'design', 'api.md');
+      const boardPath = path.join(dirs.hubData, 'projects', project.id, 'requirements', requirement.id, 'board', 'main.md');
+      check(fs.existsSync(kbPath) && fs.readFileSync(kbPath, 'utf8').includes(kbMarker), `project knowledge file missing/marker absent: ${kbPath}`);
+      check(fs.existsSync(boardPath) && fs.readFileSync(boardPath, 'utf8').includes(blockMarker), `project board file missing/marker absent: ${boardPath}`);
+      ev(`metadata files under hub projects/: knowledge=${path.relative(dirs.hubData, kbPath)}, board=${path.relative(dirs.hubData, boardPath)}`);
+
+      // readable through boss read APIs
+      const proj = expectOk(await api.get(`/api/v1/projects/${project.id}`), 'GET /projects/{id}');
+      checkEqual(proj.project && proj.project.name, projName, 'project metadata name');
+      check((proj.requirements || []).some((r) => r.id === requirement.id), 'project detail missing requirement');
+      ev(`GET /projects/${project.id} → 200 project "${proj.project.name}" with requirement ${requirement.id}`);
+      const ktree = expectOk(await api.get(`/api/v1/projects/${project.id}/knowledge/tree`), 'GET knowledge/tree');
+      check((ktree.files || []).some((f) => String(f.path).endsWith('design/api.md')), 'knowledge tree missing design/api.md');
+      const kfile = expectOk(await api.get(`/api/v1/projects/${project.id}/knowledge/file?path=${encodeURIComponent('design/api.md')}`), 'GET knowledge/file');
+      check(String(kfile.content || '').includes(kbMarker), 'knowledge file API content missing marker');
+      ev(`GET knowledge tree/file → 200 (${(ktree.files || []).length} file(s), content has marker)`);
+      const board = expectOk(await api.get(`/api/v1/boards/${requirement.id}`), 'GET /boards/{requirementId}');
+      check(JSON.stringify(board).includes(blockMarker), 'board API payload missing block marker');
+      ev(`GET /boards/${requirement.id} → 200, board payload contains block marker (readOnly=${board.readOnly})`);
+
+      const detailRaw = JSON.stringify(await getAgent(api, leader.id));
+      check(!/"workspace"\s*:/.test(detailRaw) && !/"worktree"\s*:/.test(detailRaw) && !/"branch"\s*:/.test(detailRaw),
+        'agent detail still exposes hub workspace/worktree/branch binding');
+      ev('GET /agents/{id} exposes no hub workspace/worktree/branch binding');
+      expectOk(await api.post(`/api/v1/agents/${leader.id}/stop`, {}), 'stop F11 leader');
+    },
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -969,6 +1826,10 @@ function diagnostics() {
   d.localNode = readTail(path.join(dirs.hubData, 'logs', 'node.log'), 20);
   d.node2 = readTail(path.join(logsDir, 'node2.log'), 15);
   d.node4 = readTail(path.join(logsDir, 'node4.log'), 15);
+  d.node5 = readTail(path.join(logsDir, 'node5.log'), 15);
+  if (fs.existsSync(path.join(logsDir, 'node2-revoked.log'))) {
+    d.node2Revoked = readTail(path.join(logsDir, 'node2-revoked.log'), 10);
+  }
   return d;
 }
 
@@ -979,6 +1840,7 @@ function printDiagnostics() {
   say(`local node (${path.join(dirs.hubData, 'logs', 'node.log')}):\n${d.localNode || '(empty)'}`);
   say(`node2 (${path.join(logsDir, 'node2.log')}):\n${d.node2 || '(empty)'}`);
   say(`node4 (${path.join(logsDir, 'node4.log')}):\n${d.node4 || '(empty)'}`);
+  say(`node5 (${path.join(logsDir, 'node5.log')}):\n${d.node5 || '(empty)'}`);
 }
 
 function psTable() {
@@ -1010,10 +1872,11 @@ function findRunProcs() {
 
 async function cleanup() {
   const cleanupNotes = [];
-  // Stop independently started nodes first (hub stop also kills its local node).
-  for (const name of ['node2', 'node4']) {
-    const p = procs[name];
-    if (p && !p.exited) {
+  // Stop every independently started node first (hub stop also kills its local
+  // node). Iterating procs covers restarted nodes and the revoked-node probe.
+  for (const [name, p] of Object.entries(procs)) {
+    if (name === 'hub' || name === 'build' || !p) continue;
+    if (!p.exited) {
       await p.stop(4000);
       cleanupNotes.push(`stopped ${name} (pid ${p.pid})`);
     }
@@ -1080,10 +1943,11 @@ function writeReport(report) {
 // ---------------------------------------------------------------------------
 
 async function main() {
-  say('M6.3 headless distributed flow harness (M6-F1..F4 minimal slice)');
+  say('M6 headless distributed flow harness (M6-F1..F11)');
   say(`repo: ${repoRoot}`);
   say(`run:  ${runDir}`);
   say(`flows: ${opts.flows.join(', ')}`);
+  if (opts.runPending) say('mode: --run-pending (pending flows are exercised, not skipped)');
   say('');
 
   let built;
@@ -1112,6 +1976,7 @@ async function main() {
     await joinAndRunNode2();
     await joinOfflineNode3();
     await joinAndRunNode4NoFake();
+    await joinAndRunNode5Sleep();
     say('');
   } catch (err) {
     setupError = err;
@@ -1123,12 +1988,27 @@ async function main() {
   if (!setupError) {
     for (const id of opts.flows) {
       const def = flowDefs[id];
+      if (!def) {
+        results.push({ id, title: '(unknown flow)', status: 'SKIP', durationMs: 0, evidence: [], reason: `unknown flow id ${id}` });
+        say(`┌─ ${id}: (unknown flow)`);
+        say(`└─ ${id} SKIP (unknown flow id)`);
+        say('');
+        continue;
+      }
+      const isPending = Boolean(def.pending) && !opts.runPending;
+      say(`┌─ ${id}: ${def.title}${def.pending ? ` [pending ${def.pending}]` : ''}`);
+      if (isPending) {
+        const reason = `pending ${def.pending}: implementation slice not landed/verified yet (use --run-pending to exercise)`;
+        results.push({ id, title: def.title, status: 'SKIP', durationMs: 0, evidence: [], pending: def.pending, reason });
+        say(`└─ ${id} SKIP (${reason})`);
+        say('');
+        continue;
+      }
       const evidence = [];
       const ev = (line) => {
         evidence.push(line);
         if (opts.verbose) say(`  [${id}] ${line}`);
       };
-      say(`┌─ ${id}: ${def.title}`);
       const t0 = Date.now();
       try {
         await def.run({ ev });
@@ -1150,14 +2030,16 @@ async function main() {
   const cleanupResult = await cleanup();
   const passed = results.filter((r) => r.status === 'PASS').length;
   const failed = results.filter((r) => r.status === 'FAIL').length;
+  const skipped = results.filter((r) => r.status === 'SKIP').length;
   const ok = !setupError && failed === 0 && results.length === opts.flows.length;
+  const complete = ok && skipped === 0;
 
   // ----- final report -----------------------------------------------------
   say('════════════════════════════════════════════════════════════════════');
   say('SUMMARY');
   say(`binary:  ${ctx.binPath} [${built.how}]`);
   say(`hub:     ${ctx.base || '(not started)'}  data: ${dirs.hubData}`);
-  say(`nodes:   local=${ctx.ids.local || '-'}  node2=${ctx.ids.node2 || '-'}  node3(offline)=${ctx.ids.node3 || '-'}  node4(nofake)=${ctx.ids.node4 || '-'}`);
+  say(`nodes:   local=${ctx.ids.local || '-'}  node2=${ctx.ids.node2 || '-'}  node3(offline)=${ctx.ids.node3 || '-'}  node4(nofake)=${ctx.ids.node4 || '-'}  node5(sleep)=${ctx.ids.node5 || '-'}`);
   if (setupError) {
     say(`SETUP FAILED: ${setupError.message}`);
   }
@@ -1171,6 +2053,7 @@ async function main() {
     for (const r of results) {
       say(`--- ${r.id} ${r.status} — ${r.title}`);
       for (const e of r.evidence) say(`  • ${e}`);
+      if (r.status === 'SKIP') say(`  – ${r.reason || 'skipped'}`);
       if (r.error) say(`  ✗ ${r.error}`);
       if (r.status === 'FAIL') {
         if (r.diagnostics) {
@@ -1190,12 +2073,23 @@ async function main() {
   } else {
     say('leftover processes: none');
   }
-  say(`RESULT: ${ok ? 'ALL PASS' : setupError ? 'SETUP FAILED' : `${failed} FAILED / ${passed} PASSED`} (${((Date.now() - startedMs) / 1000).toFixed(1)}s)`);
+  if (skipped > 0) {
+    say(`PENDING (not counted as PASS): ${results.filter((r) => r.status === 'SKIP').map((r) => `${r.id}${r.pending ? `(${r.pending})` : ''}`).join(', ')}`);
+  }
+  const resultText = setupError
+    ? 'SETUP FAILED'
+    : failed > 0
+      ? `${failed} FAILED / ${passed} PASSED / ${skipped} SKIPPED`
+      : skipped > 0
+        ? `${passed} PASSED / ${skipped} SKIPPED (NOT complete — pending flows not run)`
+        : 'ALL PASS';
+  say(`RESULT: ${resultText} (${((Date.now() - startedMs) / 1000).toFixed(1)}s)`);
 
   // Keep failures (and --keep) for evidence; clean successful runs.
   const keepDir = opts.keep || !ok || cleanupResult.remaining.length > 0;
   const report = {
     ok, phase: setupError ? 'setup' : 'flows', startedAt, finishedAt: new Date().toISOString(), runDir, repoRoot,
+    complete, passed, failed, skipped,
     binary: { path: ctx.binPath, how: built.how },
     hub: { base: ctx.base || '', dataDir: dirs.hubData, nodes: ctx.ids },
     flows: results,
@@ -1215,7 +2109,9 @@ async function main() {
   }
 
   if (setupError) return 2;
-  return failed === 0 ? 0 : 1;
+  if (failed > 0) return 1;
+  if (opts.strict && skipped > 0) return 1;
+  return 0;
 }
 
 main()
