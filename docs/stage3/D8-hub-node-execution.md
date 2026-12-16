@@ -32,18 +32,18 @@
 
 ### 1.3 设计 vs 当前实现
 
-| 能力 | 设计 | 当前 M6.1/M6.2 |
+| 能力 | 设计 | 当前 M6.1–M6.3 第一片（2026-12-16） |
 |---|---|---|
 | Node 注册/token/心跳/能力 | 必需 | ✅ HTTP join + WSS hello/heartbeat |
 | Node 管理 UI / Setup 自动本机 Node | 必需 | ✅ |
-| Hub→Node 命令通道 | 必需 | ✅ 连接注册表 + frame 下发/ack 骨架 |
-| agent 真正在 Node 执行 | 必需 | ⬜ 仍由 Hub runtime.Manager 执行 |
-| placement/node_id 约束 | 必需 | ⬜ schema 已有 nullable 列，API 未接 |
-| idle 休眠 / session resume | 必需 | ⬜ 设计已定，执行器未迁 |
-| delivery seq/checkpoint/replay | 必需 | ⬜ |
-| 安全/部署/远程验收 | 必需 | ⬜ 仅临时测试通道 |
+| Hub→Node 命令通道 | 必需 | ✅ 连接注册表 + WSS 下发 `hub.agent.start/deliver/stop/cancel`，Node 回 `node.ack`；事件走 `node.agent.event`（M6.3 第一片） |
+| agent 真正在 Node 执行 | 必需 | ✅ M6.3 第一片：Hub 不再创建 `runtime.Manager`；Node `Executor` + `runtime.Manager` 执行（`internal/node/executor.go`） |
+| placement/node_id 约束 | 必需 | ✅ M6.3 第一片（API）：`nodeId` 创建/`worker_spawn`/启动前 PATCH；默认本地 node、niuma 默认 leader node；启动校验 online + runtime；启动后 `NODE_IMMUTABLE`。schema 仍 nullable（旧行首启固化）；**UI 节点选择器未做** |
+| idle 休眠 / session resume | 必需 | ⬜ M6.4（当前仅回传 sessionId/runtimeVersion；无 sleep/wake、无 processState/sessionState） |
+| delivery seq/checkpoint/replay | 必需 | ⬜ M6.5（当前为单次 ack + Node 进程内 512 条 commandId 缓存；`seq` 恒 0，无持久 lastAppliedSeq/离线排队） |
+| 安全/部署/远程验收 | 必需 | ⬜ M6.6–M6.7 未完成（当前已有协议 v1 版本拒绝、错误 token 拒绝、撤销时 `hub.node.revoked` 停 agent 并停止重连；TLS 终止、部署、远程 Linux 验收等未做） |
 
-Stage3 评审通过的是**目标设计**；未实现项由 Stage4 M6.3–M6.7 补齐。
+Stage3 评审通过的是**目标设计**；未实现项由 Stage4 M6.3–M6.7 补齐。M6.3 第一片只覆盖放置与执行主链路；**UI 节点选择器未做；Hub workspace/DSH 默认值来源/TMP 路径远程化清理（M6.3b）未做**。
 
 ## 2. 进程与职责
 
@@ -132,9 +132,11 @@ Node 上报：
 - Hub 创建/编辑 agent 时按 Node 能力过滤；
 - DSH 默认 model/provider 从 Node 本地 DSH 配置读取；Hub 不再读自己机器的 DSH 配置。
 
+实现状态（M6.3 第一片）：Hub 仍读本机 DSH 默认值（写入 `/meta`，并在 start / build spec 时兜底）；Node 侧 `Executor` 在 DSH 缺省 model/provider 时读 Node 本地 DSH 配置兜底，但端到端默认值来源仍在 Hub。DSH 默认值来源的远程化清理归 M6.3b。
+
 ## 5. Agent 放置
 
-- `agents.node_id` 新建必填（目标；当前 schema 为 nullable，M6.3 切换）；
+- `agents.node_id` 新建必填（目标；当前 schema 仍为 nullable — M6.3 第一片未切）；
 - 创建 leader 选择 Node；
 - 创建 niuma 默认 leader Node，允许其他 Node；
 - 启动后 Node 不可变：`NODE_IMMUTABLE`；
@@ -142,7 +144,7 @@ Node 上报：
 - 所有 agent 交互只经 Hub；Node 无 agent 间直连；
 - 跨 Node 不保证代码/文件共享。
 
-当前：schema 已有 nullable `node_id`，API 尚未接入放置校验；M6.3 完成创建/启动约束。
+当前（M6.3 第一片，2026-12-16）：schema 仍为 nullable `node_id`（本轮无 migration；旧行不回填，首次 start 时固化到解析出的默认 node）；API 已接入默认/校验/锁定——`POST /agents`、`worker_spawn` 可传 `nodeId`（缺省本地 node / leader node），`PATCH /agents/{id}/config` 仅启动前可改（启动后 `NODE_IMMUTABLE`），start 校验 Node online 与 runtime（`NODE_OFFLINE` / `RUNTIME_UNAVAILABLE`）。**UI 节点选择器未做**。
 
 ## 6. 生命周期与休眠
 
@@ -222,41 +224,42 @@ Hub 重启按同一逻辑：启动加载 pending，等 Node hello 后 flush。
 
 ### 8.1 帧
 
-当前已实现（`internal/nodewire`）：
+当前已实现（`internal/nodewire`，协议 v1，M6.3 第一片）：
 
 ```text
-node.hello                 Node → Hub 注册/重连（version/platform/arch/capabilities/agents[]）
+node.hello                 Node → Hub 注册/重连（protocol/version/platform/arch/capabilities/agents[]；agents[] 为当前 node 的 agent 快照）
 node.heartbeat             Node → Hub 心跳
-node.ack                   Node → Hub 命令/投递 ack 骨架
-node.agent.event           Node → Hub turn/status/log（预留，M6.3 接）
-node.welcome               Hub → Node 连接确认
+node.ack                   Node → Hub 命令/投递 ack（commandId/deliveryId/seq/appliedMode/sessionId/runtimeVersion/errorCode/error）
+node.agent.event           Node → Hub ready/turn.started/turn.text/turn.finished/status/fatal
+node.welcome               Hub → Node 连接确认（nodeId/protocol；error=PROTOCOL_MISMATCH 时随后关闭）
 
-hub.agent.start            Hub → Node 启动 agent（预留）
-hub.agent.deliver          Hub → Node 投递（预留）
-hub.agent.cancel           Hub → Node 取消当前 turn（预留）
-hub.agent.stop             Hub → Node 停止（预留）
+hub.agent.start            Hub → Node 启动 agent（wire AgentSpec，不含 Hub 本地 Cwd/WorktreePath/通用 Env）
+hub.agent.deliver          Hub → Node 投递（commandId=deliveryId；M6.3 Seq 恒 0）
+hub.agent.cancel           Hub → Node 取消当前 turn
+hub.agent.stop             Hub → Node 停止 agent（保留 session）
+hub.node.revoked           Hub → Node 节点撤销（Node 停止全部 agent 且不再重连）
 ```
 
-目标补帧（M6.3–M6.5）：
+仍待补（M6.4–M6.5）：
 
-```text
-node.agent.ready           Node → Hub 启动完成（sessionId）
-node.agent.snapshot        Node → Hub 当前运行 agent/快照
-node.delivery.ack          Node → Hub deliveryId/seq
-```
+- `node.agent.ready` / `node.delivery.ack` 未单列为帧：启动结果走 `node.ack`（sessionId/runtimeVersion），投递 ack 复用 `node.ack`，ready 事件走 `node.agent.event`；
+- `node.hello.agents[]` 的 `lastAppliedSeq` 目前恒 0；持久 seq/checkpoint、离线 backlog/replay 待 M6.5，reconcile 待后续里程碑（§15 列为 M6.6）；
+- `node.agent.snapshot` 独立帧未做（快照暂随 hello 上报，Hub 仅记录 agent 数，未 reconcile）。
 
 ### 8.2 语义
 
 - 帧 = `{id, type, payload}`（JSON）；`ts` 可由实现附加，不作为路由依据；
-- node token 鉴权在 WSS handshake；
-- commandId/deliveryId 幂等（目标；执行器实现时补）；
-- at-least-once；按 seq 去重（目标）；
-- WSS + TLS；Node 全出站；
-- 协议版本协商（目标，M6.3 补）。
+- node token 鉴权在 WSS handshake；错误/缺失 token 返回 401，Node 收到后不再重连（`ErrAuthRejected`）；
+- 协议版本协商已实装：`Hello.protocol` / `Welcome.protocol` = 1；不匹配时 Hub 回 `PROTOCOL_MISMATCH` 并关闭，Node 视为终态错误（`ErrProtocolMismatch`）；
+- 双向 `MaxFrameBytes` = 4 MiB，经 `SetReadLimit` 生效（承载完整 SystemPrompt/Skills 的 start 帧；coder/websocket 默认 32 KiB 不够）；
+- commandId/deliveryId 幂等（M6.3 第一片）：Node 侧 512 条 commandId→ack 内存缓存，Hub 把 delivery id 复用为 commandId；仅进程内重试幂等，不跨 Node 重启（持久 seq/replay 待 M6.5）；
+- `hub.agent.start` 的 wire spec 为 allow-list：只带 agent 自己的 MCP token（`Token`/`TokenEnv`）；Node 侧重建 `runtime.AgentSpec`，`Cwd=<workspaceRoot>/<agentId>`，`WorktreePath` 为空，不采信 Hub 路径；
+- at-least-once；按 seq 去重仍为目标（M6.5；当前 `AgentDeliver.Seq` 恒 0）；
+- WSS + TLS：Node 全出站；TLS 终止/部署待 M6.6–M6.7。
 
 ## 9. 数据模型
 
-已实现（schema v5）：
+已实现（schema v5 引入；当前 schema v6，M6.3 无 schema 变更）：
 
 ```sql
 CREATE TABLE nodes (
@@ -282,6 +285,14 @@ CREATE TABLE node_join_tokens (
 ALTER TABLE agents ADD COLUMN node_id TEXT; -- nullable until M6.3 placement
 ```
 
+M6.3 第一片注记（2026-12-16，无 schema 变更）：
+
+- `agents.node_id` 仍 nullable（未切 NOT NULL、未回填）；node 模式下创建/`worker_spawn` 已解析并持久化 `node_id`，旧行（`node_id` 为空）首次 start 时固化到解析出的默认 node；
+- `agents.session_id` 仍为 Hub 投影；Node 经 `node.ack` / `node.agent.event` 回传 `sessionId`/`runtimeVersion`，Hub 更新投影；
+- 本轮未新增 `deliveries` 列：`AgentDeliver.Seq` 恒 0、Node `lastAppliedSeq` 恒 0；commandId 幂等仅 Node 进程内 512 条 ack 缓存 → M6.5；
+- `node.hello.agents[]` 上报当前 agent 快照（agentId/status/sessionId），Hub 仅记录、不落库/不 reconcile（属后续里程碑）；
+- 数据目录：自动拉起的本机 node 数据目录为 `<hubDataDir>-node`（`node.json`/token、Node `agents/<id>`、logs）；Hub agent token 文件由 `agents/<id>/agent.json` 迁为 `agents/<id>.json`（0600，token-only），Hub 不再创建 per-agent runtime 目录；大工具输出 tmp 由 `agents/<id>/work/...` 迁至 `<hubData>/tmp/<id>/.agent-groups/tmp`（maintenance 同步）；Node workspace 为 `<workspaceRoot>/<agentId>`（默认 `~/.agent-groups-workspace`，`AG_NODE_WORKSPACE_ROOT` 可覆盖）。
+
 目标（M6.3–M6.5）：
 
 - `agents.node_id` 对新建 agent 必填；旧行不回填；
@@ -293,30 +304,14 @@ ALTER TABLE agents ADD COLUMN node_id TEXT; -- nullable until M6.3 placement
 
 ### 10.1 Broker
 
-已实现连接层：
-
-```go
-func (a *App) RegisterNodeConnection(nodeID string, conn NodeConnection)
-func (a *App) UnregisterNodeConnection(nodeID string, conn NodeConnection)
-func (a *App) SendNodeFrame(ctx, nodeID string, frame nodewire.Frame) error
-func (a *App) NodeConnected(ctx, nodeID string, hello nodewire.Hello) (shared.Node, error)
-```
-
-目标业务接口：
-
-```go
-type Broker interface {
-    Start(ctx, nodeID, spec) error
-    Send(ctx, nodeID, agentID, text, mode) (Mode, error)
-    Cancel(ctx, nodeID, agentID) error
-    Stop(ctx, nodeID, agentID) error
-    Events() <-chan NodeEvent
-}
-```
+已实现（M6.3 第一片）：
 
 - 每个 Node 一个 WSS 连接；
-- Hub app 当前仍用 runtime.Manager 执行；M6.3 后切到 Broker；
-- runtime.Manager 移到 ag-node。
+- 连接注册表（`internal/app/nodeconn.go`）：`RegisterNodeConnection` / `UnregisterNodeConnection` / `SendNodeFrame` / `NodeConnected` / `HandleNodeFrame`；连接被替换或卸载时 `failPendingForNode` 立即失败该 Node 的 pending 命令（`NODE_OFFLINE`，可重试）。
+- 执行适配器 `nodeBroker`（`internal/app/node_broker.go`，实现 `runtime.Port`）：`Spawn`（`hub.agent.start`）、`SendWithRequestID`（`hub.agent.deliver`，delivery id 复用为 commandId）、`Cancel`、`Stop`、`Events()`；`HandleFrame` 消费 `node.ack` / `node.agent.event`。未另建 `Broker` interface（沿用 `runtime.Port` 调用点）。
+- `ag hub` 不再创建 `runtime.Manager`（`Deps.Runtime=nil` → `nodeExecution` + `nodeBroker`）；单测/旧路径注入 in-process runtime 时保留原行为；
+- `runtime.Manager` 由 ag-node `Executor` 创建（`internal/node/executor.go`）；
+- ack 超时：start 3min、deliver 20s、stop/cancel 15s，超时返回 `NODE_ACK_TIMEOUT`（可重试）。
 
 ### 10.2 状态/API
 
@@ -339,9 +334,9 @@ POST   /api/v1/nodes/join      （join token bootstrap）
 POST   /api/v1/nodes/{id}/heartbeat（HTTP fallback/--once）
 GET    /api/v1/nodes/ws        （node token WSS）
 
-POST   /agents                + nodeId（M6.3）
-PATCH  /agents/{id}/config    nodeId（仅启动前）
-GET    /agents                + node projections
+POST   /agents                + nodeId（M6.3 第一片已实现；无 UI）
+PATCH  /agents/{id}/config    nodeId（仅启动前；启动后 NODE_IMMUTABLE）
+GET    /agents                + nodeId（M6.3 第一片）；processState/sessionState 等投影待 M6.4
 ```
 
 ## 12. 安全与部署
@@ -382,32 +377,40 @@ GET    /agents                + node projections
 - Node-only 协作边界；
 - 真实 runtime session resume。
 
-当前证据：
-- `TestNodeWebSocketHelloAndHeartbeat`（WSS hello/broker/close）；
-- Node API 测试（join/heartbeat/rename/revoke，错误 token）；
-- `make e2e` as-built **21 用例**（2026-12-15 CR-002 清理后基线，含 N1 节点管理；早期 D8 记录的 22/22 已过时，本轮未重跑）；
-- Stage2 S4/S5 真实 Claude/Codex/远程 Linux Node 证据。
+当前证据（M6.3 第一片，2026-12-16）：
+
+- **headless flow harness**：`node test/distributed/run.mjs` → **F1–F4 ALL PASS**（真实 `bin/agent-groups` + 独立 node 进程 + 临时目录；fake runtime 经 `AG_E2E_FAKE_RUNTIME=1` 在 Node 启用）。覆盖 F1 join/WSS online/能力/heartbeat/错误 token、F2 leader 默认落 local node 且 Node 执行（Hub 无 runtime 目录）、F3 显式/默认/改选 node 与启动后锁定、F4 start/deliver/turn 回传/stop+重启及 `NODE_OFFLINE`/`RUNTIME_UNAVAILABLE`。断言清单见 `test/distributed/README.md`。
+- **单测/集成**（`make check` 绿，2026-12-16）：
+  - `internal/node`：`TestExecutor*`（生命周期/参数校验/DSH fallback/错误脱敏/Snapshot）、`TestExecutorPerAgentFIFO`、`TestExecutorDifferentAgentsRunConcurrently`、`TestAckCacheFIFOEviction`、`TestRunWSStartDeliverEventsRevoke`、`TestRunWSProtocolMismatch`、`TestRunWSAuthRejected`、`TestRunWSDoesNotBlockReadLoopOnSlowSpawn`、`TestRunWSDecodesAckMatchesFrameID`、`TestCapabilitiesFakeRuntimeGate`；
+  - `internal/app`：`TestNodeBrokerStartDeliverStopAndEvents` 等 4 条 broker 测试、`TestPlacement*` 5 条；
+  - `internal/hub`：`TestNodeWebSocketHelloAndHeartbeat`、`TestNodeWebSocketRejectsProtocolMismatch`、`TestNodeWebSocketDrivesAgentStartDeliverStop`；Node API（join/heartbeat/rename/revoke、错误 token）。
+- **UI 回归**：Playwright E2E as-built **21/21 通过**（2026-12-16 复跑；含 N1 节点管理；`16-skills` 已适配 prompt artifacts 在 local node 数据目录 `<hubDataDir>-node/agents/<id>/prompt`）。
+- 历史：Stage2 S4/S5 真实 Claude/Codex/远程 Linux Node 连接层证据。
+
+未覆盖 / 仍待：M6-F5–F12（sleep/wake、seq/replay、重启恢复、撤销端到端、远程 Linux 验收）；真实 runtime CLI 的 Node 端执行（harness 只用 fake）；UI 节点选择器（未做）；15s WSS heartbeat 周期（单测覆盖，harness 走 HTTP heartbeat）；`cancel` 帧（单测覆盖，harness 未断言）。
 
 ## 15. 实施
 
 Stage 4 M6 分阶段：
 
-1. Node 进程 + Broker，移除 Hub runtime.Manager/workspace.Manager（M6.1/M6.2 连接层已完成）；
-2. ag-node 注册/WSS/心跳/能力（✅）；
-3. remote start/deliver/stop（⬜ M6.3）；
+1. Node 进程 + Broker：M6.1/M6.2 已完成连接层与注册；**M6.3 第一片（2026-12-16）完成**：Hub 不再创建 `runtime.Manager`（`nodeBroker` → WSS）；Hub workspace 准备、DSH 默认值来源、TMP 路径远程化仍待 M6.3b；
+2. ag-node 注册/WSS/心跳/能力（✅；M6.3 第一片补协议 v1、4 MiB read limit、`AG_E2E_FAKE_RUNTIME` 的 `fake` 能力）；
+3. remote start/deliver/stop + placement（**✅ M6.3 第一片**：start/deliver/stop/cancel、placement API/默认/校验/锁定、Node Executor、ack/event、`test/distributed` F1–F4；**⬜ 余项**：UI 节点选择器、M6.3b 清理、真实 runtime smoke、终验）；
 4. idle 休眠/唤醒（⬜ M6.4）；
-5. delivery seq/checkpoint/replay（⬜ M6.5）；
+5. delivery seq/checkpoint/replay（⬜ M6.5；第一片仅单次 ack + 内存 commandId 缓存，无持久 seq/离线排队）；
 6. reconcile/故障注入（⬜ M6.6）；
-7. 安全/部署/远程验收（⬜ M6.7）。
+7. 安全/部署/远程验收（⬜ M6.7；当前已有协议版本拒绝、错误 token 拒绝、撤销帧停 agent）。
 
 ## 16. 待办
 
-- 协议帧/错误码最终评审（Stage4 M6.3 进入条件）；
-- Node workspace root/session 清理策略；
+- M6.3 余项：UI 节点选择器（创建/编辑）；M6.3b 远程化清理（Hub workspace 准备、DSH 默认值来源、大输出 TMP 路径）；真实 runtime（Claude/DSH/Codex/Pi）Node 端 smoke 与 M6.3 终验；
+- 协议帧/错误码最终评审（M6.3 第一片已落协议 v1：版本/ack/event/错误码；最终评审仍待）；
+- Node workspace root/session 清理策略（M6.4/M6.6）；
+- `agents.node_id` 从 nullable 切到新建必填（本轮未改 schema；旧行不回填）；
+- delivery seq/checkpoint/replay（M6.5；当前仅进程内 commandId ack 缓存）；
+- idle sleep/wake、processState/sessionState（M6.4）；reconcile/故障注入、安全/部署/远程验收（M6.6/M6.7）；
 - 真实 DSH/Pi 模型回合（Stage2 S5 已记录余额/凭据阻塞）；
-- `agents.node_id` 从 nullable 切到新建必填；
-- delivery seq/checkpoint/replay；
-- D1–D7 的 as-built 偏差在 Stage4 实现后回写。
+- D1–D7 的 as-built 偏差在 Stage4 实现后回写（本轮仅同步 D8/M6/stage4 README/ROADMAP）。
 
 ## 17. CR-003 增量：SECRETARY 与 Node 边界（2026-12-15，高层 note）
 

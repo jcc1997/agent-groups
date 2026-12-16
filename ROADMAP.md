@@ -1,7 +1,7 @@
 # Agent Groups Roadmap
 
 - 状态：执行中 · 逐 stage 推进
-- 更新：2026-12-15
+- 更新：2026-12-16
 - 原则：MVP 只产出认知，不产出产品；每个 stage 完成并经确认后才进入下一个。
 
 ## 总览
@@ -12,7 +12,7 @@
 | 1 | 产品定义 | 🔁 **2026-12-15 重新打开（CR-003 SECRETARY）**：需求/交互/8 步 onboarding/秘书与 site/全局会议文档+原型已更新，待验收 | `docs/stage1/` |
 | 2 | 架构与选型 | 🔁 **2026-12-15 重新打开（CR-003）**：新增 ADR-0012（secretary/site/presence）；已更新，待验收 | `docs/stage2/` |
 | 3 | 技术方案与工程架构设计 | 🔁 **2026-12-15 重新打开（CR-003）**：D1–D8 按 secretary/currentRoom=site/会议/文档记忆修订；已更新，待验收 | `docs/stage3/` |
-| 4 | 按里程碑重建 | 🔧 **M0–M5 完成（2026-12-10/12）+ Skills v2 + 提示词 4 层；M6 分布式执行进行中（Node 管理/自动本机 node/WSS/Broker 通道已落）；**CR-003 SECRETARY 设计已收敛、纳入 v1；文档+原型已交付，待验收后实施 M7**；Stage1–4 已因 CR-003 重新打开；M0–M5 E2E 21 用例绿 | 代码仓库根目录（`cmd/` `internal/` `web/` …） |
+| 4 | 按里程碑重建 | 🔧 **M0–M5 完成（2026-12-10/12）+ Skills v2 + 提示词 4 层；M6 分布式执行进行中（Node 管理/自动本机 node/WSS/Broker 通道已落；2026-12-16 M6.3 第一片：placement API / Node Executor / 协议 v1 / `test/distributed` F1–F4 通过；UI 节点选择、M6.3b、M6.4–M6.7 未做）；**CR-003 SECRETARY 设计已收敛、纳入 v1；文档+原型已交付，待验收后实施 M7**；Stage1–4 已因 CR-003 重新打开；M0–M5 E2E 21 用例绿 | 代码仓库根目录（`cmd/` `internal/` `web/` …） |
 | 5 | v1 发布与持续交付 | 目标已确认（2026-12-14）；依赖 Stage4 M6 + M7（CR-003 SECRETARY）；含文档重建/远程部署/自举迭代 | `docs/stage5/` |
 | Extra | 延后能力（不属于 v1） | 容器/镜像/exec 已移出 v1；能力插件系统研究 | `docs/stage-extra/` |
 
@@ -25,7 +25,8 @@
 - **Stage 1 重新打开（CR-003）**：原 v1.15 验收有效，但不再冻结；8 步 onboarding（06 必选秘书）、秘书/ site / 全局会议 / 文档记忆的需求与交互按 CR-003 修订，新原型待 boss 验收。
 - **Stage 2 重新打开（CR-003）**：原 ADR-0001–0011 已定（S4/S5 证据在 `docs/stage2/spikes/`）；新增 ADR-0012（secretary / currentRoom=site / presence / 文档记忆），待评审。
 - **Stage 3 重新打开（CR-003）**：D1–D8 按 CR-003 修订（角色/site/会议/工具/存储/测试），待 boss 评审；D8 的 Hub–Node 仍为 v1 设计。
-- **Stage 4 M0–M5 完成（2026-12-10/12），M6 异地部署/多执行节点进行中**：Skills v2、提示词 4 层、slug/name、UI E2E 21 用例绿（容器 E7 已移除）；**M7 SECRETARY 待验收后实施（M6 后）**；Stage 4 在 M6 + M7 完成前不关闭。详见 [CR-001](docs/changes/CR-001-distributed-execution.md)、[CR-003](docs/changes/CR-003-secretary-role.md)。
+- **Stage 4 M0–M5 完成（2026-12-10/12），M6 异地部署/多执行节点进行中（2026-12-16 M6.3 第一片已落，见下）**：Skills v2、提示词 4 层、slug/name、UI E2E 21 用例绿（容器 E7 已移除）；**M7 SECRETARY 待验收后实施（M6 后）**；Stage 4 在 M6 + M7 完成前不关闭。详见 [CR-001](docs/changes/CR-001-distributed-execution.md)、[CR-003](docs/changes/CR-003-secretary-role.md)。
+- **2026-12-16 M6.3 第一片（Agent 放置与执行）**：Hub 纯控制面（不再创建 `runtime.Manager`，`nodeBroker` 经 WSS 下发 agent start/deliver/stop/cancel）；placement API（`nodeId`、默认本地 node / niuma 默认 leader node、启动校验、启动后锁定）；Node `Executor` + `runtime.Manager`；协议 v1 + 4 MiB read limit + `AG_E2E_FAKE_RUNTIME` 的 `fake` 能力；`node test/distributed/run.mjs` **F1–F4 ALL PASS**，E2E 21/21、`make check` 绿。**M6.3 余项（UI 节点选择器、M6.3b 清理）与 M6.4–M6.7 未做**。详见 [M6](docs/stage4/M6-distributed-execution.md)、[D8 §1.3](docs/stage3/D8-hub-node-execution.md)。
 
 ### 先读什么
 
@@ -44,6 +45,7 @@
 - M6 完成前 Stage 4 不关闭，Stage 5 不开始。
 
 - 先完成 **CR-003 的 Stage1–4 文档修订 + 原型验收**；之后实施序：M6 → M7 SECRETARY → Stage 5；M6 按 [`docs/stage4/M6-distributed-execution.md`](docs/stage4/M6-distributed-execution.md) 执行；**M7 SECRETARY 见 [CR-003](docs/changes/CR-003-secretary-role.md) / [M7](docs/stage4/M7-secretary.md)**；M6 + M7 完成后才进入 Stage 5。
+- **M6.3 第一片已落（2026-12-16）**；下一步：M6.3 余项（UI 节点选择器、M6.3b 清理、终验）→ M6.4 sleep/wake → M6.5 持久 seq/replay/离线排队 → M6.6 reconcile/安全/部署 → M6.7 远程 Linux flow 验收；详见 [M6](docs/stage4/M6-distributed-execution.md)。
 - Stage 5：v1 发布与持续交付——移除过程文档、重建对外/开发文档、GitHub tag 自动部署到 43.153.79.19、生产自举迭代；详见 [`docs/stage5/README.md`](docs/stage5/README.md)；
 - 完成标准：PR 单元测试绿 + 现有 UI E2E 回归绿 + M6 分布式 flow（Node/放置/休眠/replay/重启）绿；4 runtime 真机 smoke 里程碑手工跑；
 - 设计依据：[`docs/stage3/README.md`](docs/stage3/README.md)（D1–D7 已确认；D8 待评审）+ [`docs/stage2/decisions/README.md`](docs/stage2/decisions/README.md)（ADR-0001–0011）。
@@ -60,6 +62,7 @@
 
 ### 决策日志（Stage 3）
 
+- 2026-12-16：**M6.3 第一片（Agent 放置与执行）落地**：Hub 去掉 `runtime.Manager`（`nodeBroker` 经 WSS 下发 start/deliver/stop/cancel）；placement API（`nodeId`、默认本地/leader node、启动校验/锁定）；Node `Executor` + `runtime.Manager`；协议 v1、4 MiB read limit、`AG_E2E_FAKE_RUNTIME` 的 `fake` 能力；`test/distributed` F1–F4 通过，E2E 21/21、`make check` 绿。未做：UI 节点选择器、M6.3b 清理、M6.4–M6.7。
 - 2026-12-14：**Stage 1–4 重新打开（CR-001）**：Hub 纯控制面 + ag-node 执行面；agent 选 Node；niuma 默认 leader Node；runtime session 跨进程 resume；idle 休眠；delivery seq/checkpoint replay；所有 agent 只经 Hub；代码来源不属于 AG；不做 Stage4 兼容。
 - 2026-12-15：**CR-003 SECRETARY 设计收敛并纳入 v1**：新增全局唯一 secretary 角色、boss room/多领导者会议/自由知识目录等；v1 收口顺序改为 M6 → M7 SECRETARY → Stage 5；详见 [CR-003](docs/changes/CR-003-secretary-role.md)。
 

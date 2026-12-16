@@ -13,10 +13,10 @@
 | M3 | 验收闭环（E2E E5 绿：验收房间 + 图 board/approval + 需求关闭） | ✅ 2026-12-09 |
 | M4 | 项目/需求/任务/知识库/白板/容器 + Codex/Claude/Pi adapter（DSH/Claude/Codex 真机单回合 smoke PASS；Pi 待凭据） | ✅ 2026-12-09 |
 | M5 | 会议 + 自动 git + tmp 输出策略 + SPA 内嵌 + 设置收尾（E2E E6–E10 绿） | ✅ 2026-12-09 |
-| **M6** | **Hub–Node 分布式执行（异地部署/Node/放置/休眠/replay）** | **进行中（2026-12-14；Node registry/join/heartbeat 已落）；范围不变** |
+| **M6** | **Hub–Node 分布式执行（异地部署/Node/放置/休眠/replay）** | **进行中（2026-12-16：M6.3 第一片已落——placement API / Node Executor / 协议 v1 / `test/distributed` F1–F4 通过；UI 节点选择、M6.3b、M6.4–M6.7 未做）；范围不变** |
 | **M7** | **SECRETARY（CR-003：全局秘书、boss room、multi-leader meeting、site、自由知识目录）** | **设计已收敛；文档已对齐、原型待验收；待进入实现（M6 后）；前置 M6；见 [M7-secretary.md](M7-secretary.md)** |
 
-当前质量门槛：`make check` 绿；`make e2e` **as-built 21 个用例**（原 22 去掉容器 E7；含 setup、Skills v2、agent slug/name、全局提示词、执行节点管理）。**M7 的 onboarding 8 步/秘书/会议/site/知识目录用例是计划（未运行）**，见 D6 §15；M7 实施时改写 E1/E10 并新增用例后重新计数。
+当前质量门槛：`make check` 绿（2026-12-16 复跑）；`make e2e` **as-built 21 个用例**（原 22 去掉容器 E7；含 setup、Skills v2、agent slug/name、全局提示词、执行节点管理；2026-12-16 复跑 21/21）；M6.3 第一片 headless `node test/distributed/run.mjs` **F1–F4 ALL PASS**（真实二进制 + 独立 Node 进程，fake runtime；见 [test/distributed/README.md](../../test/distributed/README.md)）。**M7 的 onboarding 8 步/秘书/会议/site/知识目录用例是计划（未运行）**，见 D6 §15；M7 实施时改写 E1/E10 并新增用例后重新计数。
 
 **2026-12-14 重新打开 Stage 4**：新增 M6 异地部署/多执行节点。M0–M5 不回归；M6 完成前 Stage 4 不标记完成，Stage 5 不开始。
 
@@ -36,6 +36,7 @@
 - 计划：[M6-distributed-execution.md](M6-distributed-execution.md)
 - 技术：[D8](../stage3/D8-hub-node-execution.md)
 - Flow 验收不走 UI；UI 仍用现有 Playwright 回归。
+- M6.3 第一片 headless harness：[`test/distributed/README.md`](../../test/distributed/README.md)（`node test/distributed/run.mjs`，F1–F4）。
 
 ## M7
 
