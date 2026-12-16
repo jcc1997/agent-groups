@@ -17,12 +17,30 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
 const fakeRuntimeName = "fake"
+
+// fakeDeliveryMarker is the header of every delivery envelope rendered by
+// internal/domain/delivery.RenderEnvelope.
+const fakeDeliveryMarker = "[agent-groups delivery]"
+
+// defaultFakeReplyTemplate is the built-in deterministic reply template.
+const defaultFakeReplyTemplate = "收到: {text}"
+
+var fakeEnvelopeMessageRe = regexp.MustCompile(`^#(\d+) \[[^\]]+\] ([^:\n]+): (.*)$`)
+
+// fakeEnvelopeMessage is one top-level message parsed from a delivery envelope.
+type fakeEnvelopeMessage struct {
+	seq    int64
+	author string
+	body   string
+}
 
 func (s *agentSupervisor) runOnceFake() error {
 	s.handleReady("fake-"+s.spec.AgentID, false, fakeRuntimeName)
@@ -43,9 +61,18 @@ func (s *agentSupervisor) sendFake(ctx context.Context, text string, mode Mode) 
 	traceparent := traceparentFromContextValue(ctx)
 	s.setLastTraceparent(traceparent)
 	s.handleRuntimeEvent("turn.started", map[string]any{"turn": turn}, nil, traceparent)
-	replyText := s.fakeReplyText(text)
-	if err := s.fakeRoomSay(ctx, replyText); err != nil {
-		s.log.Warn("fake runtime could not deliver room_say", "error", err)
+	// Echo guard: when the delivery already contains a fake reply (nested
+	// delivery envelope / constant-template reply from another agent), do NOT
+	// auto-reply again — otherwise two fake agents sharing a room would ping-pong
+	// forever. The turn itself still completes normally (turn.started →
+	// turn.finished + applied mode).
+	if s.fakeReplyIsEcho(text) {
+		s.log.Debug("fake runtime echo delivery: reply skipped", "agentId", s.spec.AgentID, "turn", turn)
+	} else {
+		replyText := s.fakeReplyText(text)
+		if err := s.fakeRoomSay(ctx, replyText); err != nil {
+			s.log.Warn("fake runtime could not deliver room_say", "error", err)
+		}
 	}
 	s.handleRuntimeEvent("turn.finished", map[string]any{"turn": turn, "reason": "completed"}, nil, traceparent)
 	return mode, nil
@@ -58,13 +85,125 @@ func (s *agentSupervisor) nextFakeTurn() int {
 	return s.generation
 }
 
-// fakeReplyText renders the deterministic reply ("收到: <text>" by default).
-func (s *agentSupervisor) fakeReplyText(text string) string {
+// fakeReplyTemplate returns the configured fake reply template, falling back
+// to the built-in "收到: {text}" (AG_FAKE_REPLY_TEMPLATE can override it).
+func fakeReplyTemplate() string {
 	template := os.Getenv("AG_FAKE_REPLY_TEMPLATE")
 	if template == "" {
-		template = "收到: {text}"
+		template = defaultFakeReplyTemplate
 	}
+	return template
+}
+
+// fakeReplyTextFor renders one fake reply from a template and the delivered text.
+func fakeReplyTextFor(template, text string) string {
 	return strings.ReplaceAll(template, "{text}", text)
+}
+
+// fakeReplyIsEcho reports whether a delivery would only echo fake replies, so
+// auto-replying again would loop forever.
+//
+// A delivery envelope carries the marker `[agent-groups delivery]` once in its
+// header. Fake replies embed the delivery they answered for default / `{text}`
+// templates, so a later delivery that includes such a reply has the marker in
+// that message's body.
+//
+// Decision is per top-level message (not per envelope): only when EVERY newly
+// delivered message is a fake reply do we skip the reply. A mixed batch — e.g.
+// a new boss message plus another agent's fake reply in the same coalescing
+// window — still contains a genuine message and must be answered (cold-recall
+// edge: boss mentions the secretary from the boss room).
+//
+// Templates without `{text}` produce a constant reply string; an agent-authored
+// message body equal to that string is a fake reply too. Boss/system authors
+// are never treated as echoes, so ordinary user text is not swallowed.
+func fakeReplyIsEcho(text, template string) bool {
+	messages := fakeEnvelopeMessages(text)
+	if len(messages) == 0 {
+		// No top-level message lines (e.g. notices-only envelope): fall back to
+		// the marker count; a single marker is never an echo.
+		return strings.Count(text, fakeDeliveryMarker) > 1
+	}
+	for _, m := range messages {
+		if !fakeMessageIsEcho(m.author, m.body, template) {
+			return false
+		}
+	}
+	return true
+}
+
+// fakeMessageIsEcho reports whether one top-level delivered message is a fake
+// runtime reply rather than a genuine new message.
+func fakeMessageIsEcho(author, body, template string) bool {
+	author = strings.TrimSpace(author)
+	if author == "" || author == "boss" || author == "system" {
+		return false
+	}
+	if strings.Contains(body, fakeDeliveryMarker) {
+		return true
+	}
+	if strings.Contains(template, "{text}") {
+		// A {text} template always embeds the delivery text (which carries the
+		// marker), so a marker-free body is a genuine message.
+		return false
+	}
+	constant := strings.TrimSpace(template)
+	if constant == "" {
+		return false
+	}
+	// Multi-line constant templates: compare on the first line (the envelope
+	// message header only carries the first line of the body).
+	firstLine := strings.TrimSpace(strings.SplitN(constant, "\n", 2)[0])
+	return firstLine != "" && strings.TrimSpace(body) == firstLine
+}
+
+// fakeEnvelopeMessages parses the top-level messages of a delivery envelope
+// (lines `#<seq> [<kind>] <author>: <text>`; bodies may span lines).
+//
+// Sequence numbers are strictly increasing across top-level messages in one
+// delivery batch, while an embedded (nested) envelope only contains messages
+// with seq <= the reply message's own seq. Lines whose seq is not greater than
+// the last accepted top-level message are therefore part of the current body
+// (nested reply content), not a new message. Current delivery batches are
+// single-room, so one increasing sequence applies.
+func fakeEnvelopeMessages(text string) []fakeEnvelopeMessage {
+	lines := strings.Split(text, "\n")
+	out := make([]fakeEnvelopeMessage, 0, 4)
+	var lastSeq int64
+	for i := 0; i < len(lines); i++ {
+		m := fakeEnvelopeMessageRe.FindStringSubmatch(lines[i])
+		if m == nil {
+			continue
+		}
+		seq, err := strconv.ParseInt(m[1], 10, 64)
+		if err != nil || seq <= lastSeq {
+			continue // nested reply envelope content, not a top-level message
+		}
+		lastSeq = seq
+		msg := fakeEnvelopeMessage{seq: seq, author: strings.TrimSpace(m[2]), body: m[3]}
+		j := i + 1
+		for ; j < len(lines); j++ {
+			if next := fakeEnvelopeMessageRe.FindStringSubmatch(lines[j]); next != nil {
+				if ns, nerr := strconv.ParseInt(next[1], 10, 64); nerr == nil && ns > lastSeq {
+					break // next top-level message header
+				}
+			}
+			msg.body += "\n" + lines[j]
+		}
+		out = append(out, msg)
+		i = j - 1
+	}
+	return out
+}
+
+// fakeReplyText renders the deterministic reply ("收到: <text>" by default).
+func (s *agentSupervisor) fakeReplyText(text string) string {
+	return fakeReplyTextFor(fakeReplyTemplate(), text)
+}
+
+// fakeReplyIsEcho is the supervisor-level echo check for one delivery text.
+func (s *agentSupervisor) fakeReplyIsEcho(text string) bool {
+	return fakeReplyIsEcho(text, fakeReplyTemplate())
 }
 
 // fakeRoomSay acts like a real agent calling platform tools over the shared
@@ -89,19 +228,56 @@ func (s *agentSupervisor) fakeRoomSay(ctx context.Context, text string) error {
 		return fmt.Errorf("mcp initialize: %w", err)
 	}
 
+	// Resolve the reply room: explicit env → whoami → omit roomId.
+	//
+	// whoami may exceed the MCP 1KB inline cap once an agent (e.g. the
+	// secretary) belongs to many rooms; the hub then returns only
+	// {truncated,tmpDir,file,hint,tool} without roomId (spill). We never read
+	// hub-local tmp files: when no roomId can be discovered we simply omit
+	// `roomId` from room_say — the hub's resolveRoom falls back to the caller's
+	// current site (currentRoom), which is exactly the room this delivery was
+	// addressed to (delivery is site-scoped).
 	roomID := strings.TrimSpace(s.spec.Env["AG_FAKE_ROOM_ID"])
 	if roomID == "" {
 		if result, err := client.callTool(callCtx, "whoami", map[string]any{}); err == nil {
-			roomID = findStringField(result, 4, "directRoomId", "roomId", "room_id", "direct_room_id")
+			roomID = fakeWhoamiRoomID(result)
 		}
 	}
-	if roomID == "" {
-		return fmt.Errorf("no room id discovered (set AG_FAKE_ROOM_ID in AgentSpec.Env)")
+	args := map[string]any{"text": text}
+	if roomID != "" {
+		args["roomId"] = roomID
 	}
-	if _, err := client.callTool(callCtx, "room_say", map[string]any{"roomId": roomID, "text": text}); err != nil {
+	if _, err := client.callTool(callCtx, "room_say", args); err != nil {
 		return fmt.Errorf("room_say: %w", err)
 	}
 	return nil
+}
+
+// fakeWhoamiRoomID extracts the caller's current room from a whoami MCP result.
+// The result is the decoded tools/call content text: {ok,data:{...}} (flat
+// {...} is tolerated too). A spilled result ({truncated:true,tmpDir,...}) has
+// no room fields and returns "" → the caller omits roomId on room_say.
+func fakeWhoamiRoomID(result map[string]any) string {
+	if result == nil {
+		return ""
+	}
+	if data, ok := result["data"].(map[string]any); ok {
+		result = data
+	}
+	if truncated, _ := result["truncated"].(bool); truncated {
+		return ""
+	}
+	for _, key := range []string{"currentRoomId", "roomId", "room_id", "directRoomId", "direct_room_id"} {
+		if value, ok := result[key].(string); ok && strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	if cur, ok := result["currentRoom"].(map[string]any); ok {
+		if value, ok := cur["id"].(string); ok && strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return findStringField(result, 4, "currentRoomId", "directRoomId", "roomId", "room_id", "direct_room_id")
 }
 
 // fakeMCPClient is a minimal MCP streamable-HTTP JSON client (JSON responses

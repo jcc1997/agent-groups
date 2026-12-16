@@ -9,7 +9,6 @@ import (
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/rooms"
 	"agent-groups/internal/domain/shared"
-	"agent-groups/internal/domain/todos"
 	"agent-groups/internal/platform/id"
 )
 
@@ -48,17 +47,18 @@ func init() {
 			"limit":{"type":"integer","minimum":1,"maximum":100,"description":"分页大小，默认 10"}
 		},
 		"additionalProperties":false}`, toolRoomRead)
-	registerTool("room_say", "在房间发言；支持一次多条消息与卡片 kind（text|notice|approval_request）。工具立即返回。", `{
+	registerTool("room_say", "在房间发言；支持一次多条消息与卡片 kind（text|notice|approval_request，secretary 可单条 kind=decision）。发送成功后发送者 site=房间（secretary 除外）；mentions 由 boss/secretary 触发强制召回。", `{
 		"type":"object",
 		"properties":{
-			"roomId":{"type":"string","description":"房间 id；省略时用当前直聊房间"},
+			"roomId":{"type":"string","description":"房间 id；省略时用当前 site 房间"},
 			"threadRootId":{"type":"string","description":"线程根消息 id（可选，整批生效）"},
+			"mentions":{"type":"array","items":{"type":"string"},"description":"要强制召回进本房间的 agentId 列表（仅 boss/secretary 的 mention 生效；非成员忽略）"},
 			"messages":{"type":"array","minItems":1,"maxItems":10,"items":{
 				"type":"object",
 				"properties":{
-					"kind":{"type":"string","enum":["text","notice","approval_request"]},
+					"kind":{"type":"string","enum":["text","notice","approval_request","decision"]},
 					"text":{"type":"string"},
-					"data":{"type":"object","description":"卡片载荷；approval_request 需要 action（可选 summary/risk/options）"},
+					"data":{"type":"object","description":"卡片载荷；approval_request 需要 action（可选 summary/risk/options）；decision 需要 refMessageId/decision"},
 					"threadRootId":{"type":"string"}
 				},
 				"required":["text"],
@@ -102,6 +102,11 @@ func init() {
 	registerWorkerTools()
 	registerSkillTools()
 	registerRoomEnterTool()
+	// B3 implements these in agent_tools_m7.go / settings_tools_m7.go and
+	// removes app/m7_tools_stub.go. Reserved here so the final tool surface is
+	// 65 (52 - 4 memory + 6 knowledge + 2 meeting + 7 agent_* + 2 settings_*).
+	registerAgentAdminTools()
+	registerSettingsTools()
 }
 
 // ToolSpecs returns the MCP tools in a stable order (D3 §1.5 tools/list).
@@ -254,22 +259,20 @@ func decodeArgs(raw json.RawMessage, dst any) *shared.Error {
 	return nil
 }
 
-// currentRoom resolves the room an agent is currently focused on (direct room
-// for leaders; first joined room otherwise).
+// currentRoom resolves the room an agent is currently at (its site; M7). Falls
+// back to the canonical home room / first joined room for legacy rows.
 func (a *App) currentRoom(ctx context.Context, agent shared.Agent) (shared.Room, *shared.Error) {
-	// room_enter active-room pointer wins (D3 §2.1); fall back to the leader's
-	// direct room and then the first joined room.
-	if sub, ok, err := a.store.GetSubscription(ctx, agent.ID); err != nil {
+	if roomID, _, ok, err := a.resolveSiteRoomID(ctx, a.store, agent.ID); err != nil {
 		return shared.Room{}, internal(err)
-	} else if ok && sub.RoomID != "" {
-		if room, found, rerr := a.store.GetRoom(ctx, sub.RoomID); rerr != nil {
+	} else if ok {
+		if room, found, rerr := a.store.GetRoom(ctx, roomID); rerr != nil {
 			return shared.Room{}, internal(rerr)
 		} else if found {
 			return room, nil
 		}
 	}
 	if agent.Role == shared.RoleLeader {
-		if room, ok, err := a.store.DirectRoomForAgent(ctx, agent.ID); err != nil {
+		if room, ok, err := a.store.LeaderRoomForAgent(ctx, agent.ID); err != nil {
 			return shared.Room{}, internal(err)
 		} else if ok {
 			return room, nil
@@ -277,6 +280,11 @@ func (a *App) currentRoom(ctx context.Context, agent shared.Agent) (shared.Room,
 	}
 	if room, ok, err := a.teamRoomForAgent(ctx, agent.ID); err == nil && ok {
 		return room, nil
+	}
+	if agent.Role == shared.RoleSecretary {
+		if room, ok, err := a.store.BossRoom(ctx); err == nil && ok {
+			return room, nil
+		}
 	}
 	list, err := a.store.ListRoomsByAgent(ctx, agent.ID)
 	if err != nil {
@@ -318,40 +326,38 @@ func toolWhoAmI(ctx context.Context, a *App, agentID string, _ json.RawMessage) 
 	if err != nil {
 		return nil, err
 	}
-	room, rerr := a.currentRoom(ctx, agent)
-	if rerr != nil {
-		return nil, rerr
+	site, serr := a.CurrentSite(ctx, agentID)
+	if serr != nil {
+		return nil, serr
 	}
-	bossRoomID := ""
-	if agent.Role == shared.RoleLeader {
-		if direct, ok, err := a.store.DirectRoomForAgent(ctx, agentID); err == nil && ok {
-			bossRoomID = direct.ID
-		}
-	}
+	home, _, _ := a.homeRoom(ctx, a.store, agentID)
 	rooms, _ := a.store.ListRoomsByAgent(ctx, agentID)
 	roomList := make([]map[string]any, 0, len(rooms))
 	for _, rr := range rooms {
 		roomList = append(roomList, map[string]any{
-			"roomId": rr.ID, "kind": rr.Kind, "title": rr.Title, "status": rr.Status,
+			"id": rr.ID, "roomId": rr.ID, "kind": rr.Kind, "title": rr.Title, "status": rr.Status,
 		})
 	}
-	activeRoomID := room.ID
-	if sub, ok, err := a.store.GetSubscription(ctx, agentID); err == nil && ok {
-		activeRoomID = sub.RoomID
+	out := map[string]any{
+		"agentId":       agent.ID,
+		"role":          agent.Role,
+		"displayName":   agent.Name,
+		"leaderId":      agent.LeaderID,
+		"currentRoomId": site.CurrentRoomID,
+		"currentRoom":   site.Room,
+		"homeRoomId":    home.ID,
+		"roomId":        site.CurrentRoomID, // legacy alias for currentRoomId
+		"rooms":         roomList,
+		"runtime":       agent.Runtime,
+		"model":         agent.Model,
+		"status":        agent.Status,
 	}
-	return map[string]any{
-		"agentId":      agent.ID,
-		"role":         agent.Role,
-		"displayName":  agent.Name,
-		"leaderId":     agent.LeaderID,
-		"roomId":       room.ID,
-		"activeRoomId": activeRoomID,
-		"bossRoomId":   bossRoomID,
-		"rooms":        roomList,
-		"runtime":      agent.Runtime,
-		"model":        agent.Model,
-		"status":       agent.Status,
-	}, nil
+	if agent.Role != shared.RoleSecretary {
+		if sec, ok, _ := a.secretaryAgent(ctx); ok {
+			out["secretaryId"] = sec.ID
+		}
+	}
+	return out, nil
 }
 
 // ----- room_read -----
@@ -391,7 +397,8 @@ func toolRoomRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 	if err != nil {
 		return nil, internal(err)
 	}
-	return map[string]any{"messages": msgs, "latestSeq": latest}, nil
+	// room_read never changes the caller's site (M7); messages carry derived cards.
+	return map[string]any{"messages": a.DecorateMessages(ctx, msgs), "latestSeq": latest}, nil
 }
 
 // ----- room_say -----
@@ -409,12 +416,14 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	if len(batch.Messages) == 0 {
 		// Tolerate the single-message shorthand used by some runtimes.
 		var single struct {
-			Kind string          `json:"kind"`
-			Text string          `json:"text"`
-			Data json.RawMessage `json:"data"`
+			Kind     string          `json:"kind"`
+			Text     string          `json:"text"`
+			Data     json.RawMessage `json:"data"`
+			Mentions []string        `json:"mentions"`
 		}
 		if json.Unmarshal(raw, &single) == nil && single.Text != "" {
 			batch.Messages = []rooms.SayInput{{Kind: single.Kind, Text: single.Text, Data: single.Data}}
+			batch.Mentions = single.Mentions
 		}
 	}
 	room, rerr := a.resolveRoom(ctx, agent, batch.RoomID)
@@ -428,8 +437,34 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		return nil, verr
 	}
 
+	// M7: `room_say kind=decision` is allowed for the secretary only (single
+	// message): it goes through the same decision path as boss HTTP, authoring
+	// the message as secretary (audit actor=secretary, delegated_by=boss).
+	if len(batch.Messages) == 1 && batch.Messages[0].Kind == shared.MessageDecision {
+		if agent.Role != shared.RoleSecretary {
+			return nil, shared.ForbiddenTool("decision messages can only be sent by boss or secretary")
+		}
+		if strings.TrimSpace(batch.Messages[0].ThreadRootID) != "" || strings.TrimSpace(batch.ThreadRootID) != "" {
+			return nil, shared.BadArg("decision messages must be room-level (no threadRootId)")
+		}
+		msg, derr := a.decideByActor(ctx, agentActor(agent), room.ID, shared.BossMessageInput{
+			Kind: shared.MessageDecision, Text: batch.Messages[0].Text, Data: batch.Messages[0].Data,
+			ClientRequestID: batch.ClientRequestID,
+		})
+		if derr != nil {
+			return nil, derr
+		}
+		return map[string]any{"messages": []shared.Message{a.DecorateMessage(ctx, msg)}}, nil
+	}
+	for _, in := range batch.Messages {
+		if in.Kind == shared.MessageDecision {
+			return nil, shared.BadArg("decision must be a single room_say message")
+		}
+	}
+
 	// Posting gate: the agent must have caught up to the room timeline; the
 	// cursor advances on successful delivery of new boss messages (D3 §2.5).
+	// Reading/backlog never changes site; the send itself updates the site below.
 	latest, err := a.store.LatestSeq(ctx, room.ID, "")
 	if err != nil {
 		return nil, internal(err)
@@ -454,13 +489,29 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 			return nil, err
 		} else if len(existing) == len(clientIDs) {
 			stripClientScope(existing, clientRequestID)
-			return map[string]any{"messages": existing}, nil
+			return map[string]any{"messages": a.DecorateMessages(ctx, existing)}, nil
 		}
 	}
 
+	// Mentions are agentIds; non-members are ordinary text (never pulled into
+	// the room). Only boss/secretary mentions trigger force-recall (below).
+	mentionsJSON, _ := json.Marshal([]string{})
+	validMentions := make([]string, 0, len(batch.Mentions))
+	for _, rawID := range normalizeMentions(batch.Mentions) {
+		if rawID == shared.BossMemberID {
+			continue
+		}
+		if _, found, merr := a.store.GetRoomMemberByAgent(ctx, room.ID, rawID); merr != nil {
+			return nil, internal(merr)
+		} else if found {
+			validMentions = append(validMentions, rawID)
+		}
+	}
+	mentionsJSON, _ = json.Marshal(validMentions)
+
 	var (
-		createdMsgs  []shared.Message
-		createdTodos []shared.Todo
+		createdMsgs []shared.Message
+		changes     []SiteChange
 	)
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		now := nowString()
@@ -487,7 +538,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 				Text:         in.Text,
 				Kind:         kind,
 				Data:         rooms.NormalizeData(in.Data),
-				Mentions:     json.RawMessage("[]"),
+				Mentions:     mentionsJSON,
 				CreatedAt:    now,
 			}
 			if len(clientIDs) > 0 {
@@ -497,43 +548,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 				return err
 			}
 			createdMsgs = append(createdMsgs, msg)
-			if todoKind, produces := rooms.CardTodoKind(kind); produces {
-				existing, ok, err := q.PendingTodo(ctx, agentID)
-				if err != nil {
-					return err
-				}
-				if ok {
-					return shared.NewError(shared.CodeTodoExists, "leader already has a pending todo").
-						WithHint("wait for the current " + existing.Kind + " todo to be resolved before opening a new one")
-				}
-				_ = todoKind
-				data := cardDataMap(in.Data)
-				summary := stringOf(data["summary"])
-				action := stringOf(data["action"])
-				if summary == "" {
-					summary = firstNonEmpty(in.Text, action)
-				}
-				title := todos.TitleForCard(summary, action, room.Title)
-				if verr := todos.ValidateNew(todoKind, title); verr != nil {
-					return verr
-				}
-				t := shared.Todo{
-					ID:        id.New("todo"),
-					LeaderID:  agentID,
-					Kind:      todoKind,
-					Title:     title,
-					RefID:     msg.ID,
-					Context:   todos.BuildContext(todos.CardContext{RoomID: room.ID, RoomKind: room.Kind, CardID: msg.ID, Kind: kind, Summary: summary, Action: action}),
-					Status:    shared.TodoPending,
-					CreatedAt: now,
-				}
-				if err := q.InsertTodo(ctx, t); err != nil {
-					return err
-				}
-				createdTodos = append(createdTodos, t)
-			}
 		}
-		// Advance the author's own cursor so their next room_say passes the gate.
 		if len(createdMsgs) > 0 {
 			last := createdMsgs[len(createdMsgs)-1]
 			if last.ThreadRootID == "" {
@@ -541,9 +556,17 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 					return err
 				}
 			}
+			// Sender site + boss/secretary mention recall rules (M7 D3 §13.3),
+			// applied once per successful send (source = last message id).
+			cs, serr := a.applySendSiteRulesTx(ctx, q, room, agentActor(agent), last.ID, validMentions)
+			if serr != nil {
+				return serr
+			}
+			changes = cs
 		}
-		return q.InsertAudit(ctx, agentID, "room.say", room.ID,
-			jsonString(map[string]any{"roomId": room.ID, "count": len(createdMsgs), "clientRequestId": clientRequestID}), now)
+		return a.auditWith(ctx, q, agentID, "room.say", room.ID, room.ID, "", map[string]any{
+			"roomId": room.ID, "count": len(createdMsgs), "clientRequestId": clientRequestID, "mentions": validMentions,
+		})
 	})
 	if err != nil {
 		if e, ok := shared.AsError(err); ok {
@@ -552,7 +575,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		if isUniqueViolation(err) && clientRequestID != "" {
 			if existing, derr := a.messagesByClientIDs(ctx, clientIDs); derr == nil && len(existing) == len(clientIDs) {
 				stripClientScope(existing, clientRequestID)
-				return map[string]any{"messages": existing}, nil
+				return map[string]any{"messages": a.DecorateMessages(ctx, existing)}, nil
 			}
 			return nil, shared.Conflict("duplicate clientRequestId")
 		}
@@ -560,15 +583,18 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	}
 
 	stripClientScope(createdMsgs, clientRequestID)
+	for i := range createdMsgs {
+		createdMsgs[i] = a.DecorateMessage(ctx, createdMsgs[i])
+	}
 	for _, m := range createdMsgs {
 		a.publish("message.created", map[string]any{"roomId": room.ID, "message": m})
 	}
-	for _, t := range createdTodos {
-		a.publish("todo.created", map[string]any{"todo": t})
-	}
+	// Site changes first (their backlog includes these new messages); fanout
+	// then queues for members already sited here (dispatcher dedupes message ids).
+	a.PublishSiteChanges(ctx, changes)
 	a.markTurnVisible(agentID, room.ID)
 	for _, m := range createdMsgs {
-		a.deliverToRoomAgents(ctx, room.ID, agentID, m)
+		a.fanoutRoomMessage(ctx, room.ID, agentID, m)
 	}
 	return map[string]any{"messages": createdMsgs}, nil
 }

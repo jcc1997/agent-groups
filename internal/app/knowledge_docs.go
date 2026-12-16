@@ -1,0 +1,425 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/infra/files"
+)
+
+// M7 knowledge free documents (D3 §13.6): six MCP tools over three roots:
+//   - agent   → knowledge/agents/<callerId>/ (own dir only, any agent)
+//   - boss    → knowledge/boss/ (read: boss|leader|secretary; write: secretary)
+//   - project → projects/<projectId>/knowledge/ (same truth as kb_*; write
+//     leader|secretary, read any agent)
+//
+// No FTS table is created for agent/boss roots (file traversal search); the
+// project root delegates search to the derived kb FTS index.
+const knowledgeMaxBytes = 256 * 1024
+
+func registerKnowledgeDocsTools() {
+	registerTool("knowledge_list", "列出自由知识文档（root=agent 自己的目录 / boss / project）。", `{
+		"type":"object","properties":{
+			"root":{"type":"string","enum":["agent","boss","project"]},
+			"projectId":{"type":"string","description":"root=project 时必填"},
+			"path":{"type":"string","description":"相对子目录（可选）"},
+			"limit":{"type":"integer","minimum":1,"maximum":1000,"description":"默认 200"}
+		},"required":["root"],"additionalProperties":false}`, toolKnowledgeList)
+	registerTool("knowledge_read", "读取自由知识文档（相对路径；大文件落 agent tmp 目录并返回路径）。", `{
+		"type":"object","properties":{
+			"root":{"type":"string","enum":["agent","boss","project"]},
+			"projectId":{"type":"string","description":"root=project 时必填"},
+			"path":{"type":"string","description":"相对 root 的路径"},
+			"offsetLines":{"type":"integer","minimum":0},
+			"maxLines":{"type":"integer","minimum":1,"maximum":1000}
+		},"required":["root","path"],"additionalProperties":false}`, toolKnowledgeRead)
+	registerTool("knowledge_write", "写入自由知识文档（≤256KB；相对路径；触发自动 git）。boss 根仅 secretary 可写；project 根 leader/secretary 可写。", `{
+		"type":"object","properties":{
+			"root":{"type":"string","enum":["agent","boss","project"]},
+			"projectId":{"type":"string","description":"root=project 时必填"},
+			"path":{"type":"string","description":"相对 root 的路径"},
+			"content":{"type":"string"},
+			"mode":{"type":"string","enum":["overwrite","append"],"description":"默认 overwrite"}
+		},"required":["root","path","content"],"additionalProperties":false}`, toolKnowledgeWrite)
+	registerTool("knowledge_append", "向自由知识文档追加内容（文件不存在时创建；≤256KB；触发自动 git）。", `{
+		"type":"object","properties":{
+			"root":{"type":"string","enum":["agent","boss","project"]},
+			"projectId":{"type":"string","description":"root=project 时必填"},
+			"path":{"type":"string","description":"相对 root 的路径"},
+			"content":{"type":"string"}
+		},"required":["root","path","content"],"additionalProperties":false}`, toolKnowledgeAppend)
+	registerTool("knowledge_delete", "删除自由知识文档（boss 根仅 secretary；project 根 leader/secretary）。", `{
+		"type":"object","properties":{
+			"root":{"type":"string","enum":["agent","boss","project"]},
+			"projectId":{"type":"string","description":"root=project 时必填"},
+			"path":{"type":"string","description":"相对 root 的路径"}
+		},"required":["root","path"],"additionalProperties":false}`, toolKnowledgeDelete)
+	registerTool("knowledge_search", "搜索自由知识文档（agent/boss 根为文件遍历匹配，不建 FTS；project 根走项目知识 FTS5）。", `{
+		"type":"object","properties":{
+			"root":{"type":"string","enum":["agent","boss","project"]},
+			"projectId":{"type":"string","description":"root=project 时必填"},
+			"query":{"type":"string"},
+			"limit":{"type":"integer","minimum":1,"maximum":100,"description":"默认 20"}
+		},"required":["root","query"],"additionalProperties":false}`, toolKnowledgeSearch)
+}
+
+func (a *App) docsStore() *files.DocsStore { return files.NewDocsStore(a.dataDir) }
+
+// knowledgeDocRoot validates root/projectId and returns the filesystem root
+// descriptor (permissions are checked separately by knowledgeRootAllowed).
+func (a *App) knowledgeDocRoot(ctx context.Context, root, projectID string) (files.DocRoot, *shared.Error) {
+	switch strings.ToLower(strings.TrimSpace(root)) {
+	case "agent":
+		return files.DocRoot{Kind: "agent"}, nil
+	case "boss":
+		return files.DocRoot{Kind: "boss"}, nil
+	case "project":
+		projectID = strings.TrimSpace(projectID)
+		if projectID == "" {
+			return files.DocRoot{}, shared.BadArg("projectId is required for root=project")
+		}
+		if _, err := a.requireProject(ctx, projectID); err != nil {
+			if se, ok := shared.AsError(err); ok {
+				return files.DocRoot{}, se
+			}
+			return files.DocRoot{}, internal(err)
+		}
+		return files.DocRoot{Kind: "project", ProjectID: projectID}, nil
+	default:
+		return files.DocRoot{}, shared.BadArg("root must be agent|boss|project")
+	}
+}
+
+// knowledgeRootAllowed enforces the D3 §13.6 permission matrix for one root.
+func knowledgeRootAllowed(actor shared.Agent, root string, write bool) *shared.Error {
+	switch root {
+	case "agent":
+		// Root maps to the caller's own directory; no cross-agent access exists.
+		return nil
+	case "boss":
+		if actor.Role == shared.RoleNiuma {
+			return shared.NewError(shared.CodeKnowledgeRootForbidden, "niuma cannot access the boss knowledge root")
+		}
+		if write && actor.Role != shared.RoleSecretary {
+			return shared.NewError(shared.CodeKnowledgeRootForbidden, "only the secretary can write or delete the boss knowledge root")
+		}
+		return nil
+	case "project":
+		if write && actor.Role != shared.RoleLeader && actor.Role != shared.RoleSecretary {
+			return shared.NewError(shared.CodeKnowledgeRootForbidden, "only leaders and the secretary can write or delete project knowledge")
+		}
+		return nil
+	}
+	return shared.BadArg("root must be agent|boss|project")
+}
+
+// logicalKnowledgePath is the data-dir-relative path used for audit targets and
+// auto-git summaries.
+func logicalKnowledgePath(root files.DocRoot, actorID, rel string) string {
+	rel = filepath.ToSlash(rel)
+	switch root.Kind {
+	case "agent":
+		return "knowledge/agents/" + actorID + "/" + rel
+	case "boss":
+		return "knowledge/boss/" + rel
+	case "project":
+		return "projects/" + root.ProjectID + "/knowledge/" + rel
+	}
+	return rel
+}
+
+// knowledgePathError maps files.DocsStore errors to the M7 knowledge error codes.
+func knowledgePathError(err error, rel string) *shared.Error {
+	switch {
+	case errors.Is(err, files.ErrPathInvalid), errors.Is(err, files.ErrPathEscape):
+		return shared.NewError(shared.CodeKnowledgePathInvalid, "invalid knowledge path: "+rel).
+			WithHint("path is relative to the root, must not be absolute, contain '..', or escape via a symlink")
+	case errors.Is(err, files.ErrIsDir):
+		return shared.BadArg("knowledge path is a directory: " + rel)
+	case os.IsNotExist(err):
+		return shared.NotFound("knowledge file not found: " + rel)
+	default:
+		return internal(err)
+	}
+}
+
+// knowledgeActor loads the calling agent (root=agent uses its id).
+func (a *App) knowledgeActor(ctx context.Context, agentID string) (shared.Agent, error) {
+	agent, err := loadAgent(ctx, a, agentID)
+	if err != nil {
+		return shared.Agent{}, err
+	}
+	return agent, nil
+}
+
+func toolKnowledgeList(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		Root      string `json:"root"`
+		ProjectID string `json:"projectId"`
+		Path      string `json:"path"`
+		Limit     int    `json:"limit"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	actor, err := a.knowledgeActor(ctx, agentID)
+	if err != nil {
+		return nil, err
+	}
+	root, rerr := a.knowledgeDocRoot(ctx, args.Root, args.ProjectID)
+	if rerr != nil {
+		return nil, rerr
+	}
+	if root.Kind == "agent" {
+		root.AgentID = actor.ID
+	}
+	if perr := knowledgeRootAllowed(actor, root.Kind, false); perr != nil {
+		return nil, perr
+	}
+	items, lerr := a.docsStore().List(ctx, root, args.Path, args.Limit)
+	if lerr != nil {
+		return nil, knowledgePathError(lerr, args.Path)
+	}
+	return map[string]any{"root": root.Kind, "path": args.Path, "files": items, "count": len(items)}, nil
+}
+
+func toolKnowledgeRead(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		Root        string `json:"root"`
+		ProjectID   string `json:"projectId"`
+		Path        string `json:"path"`
+		OffsetLines int    `json:"offsetLines"`
+		MaxLines    int    `json:"maxLines"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	if strings.TrimSpace(args.Path) == "" {
+		return nil, shared.BadArg("path is required")
+	}
+	actor, err := a.knowledgeActor(ctx, agentID)
+	if err != nil {
+		return nil, err
+	}
+	root, rerr := a.knowledgeDocRoot(ctx, args.Root, args.ProjectID)
+	if rerr != nil {
+		return nil, rerr
+	}
+	if root.Kind == "agent" {
+		root.AgentID = actor.ID
+	}
+	if perr := knowledgeRootAllowed(actor, root.Kind, false); perr != nil {
+		return nil, perr
+	}
+	data, rerr2 := a.docsStore().Read(ctx, root, args.Path)
+	if rerr2 != nil {
+		return nil, knowledgePathError(rerr2, args.Path)
+	}
+	out := a.renderToolText(agentID, "knowledge_read", args.Path, string(data), args.OffsetLines, args.MaxLines)
+	out["root"] = root.Kind
+	return out, nil
+}
+
+func toolKnowledgeWrite(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		Root      string `json:"root"`
+		ProjectID string `json:"projectId"`
+		Path      string `json:"path"`
+		Content   string `json:"content"`
+		Mode      string `json:"mode"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	return a.knowledgeWrite(ctx, agentID, args.Root, args.ProjectID, args.Path, args.Content, args.Mode)
+}
+
+func toolKnowledgeAppend(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		Root      string `json:"root"`
+		ProjectID string `json:"projectId"`
+		Path      string `json:"path"`
+		Content   string `json:"content"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	return a.knowledgeWrite(ctx, agentID, args.Root, args.ProjectID, args.Path, args.Content, "append")
+}
+
+func (a *App) knowledgeWrite(ctx context.Context, agentID, rootName, projectID, path, content, mode string) (any, error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, shared.BadArg("path is required")
+	}
+	if mode == "" {
+		mode = "overwrite"
+	}
+	if mode != "overwrite" && mode != "append" {
+		return nil, shared.BadArg("mode must be overwrite|append")
+	}
+	if len(content) > knowledgeMaxBytes {
+		return nil, shared.BadArg("content is too large (max 256KB)")
+	}
+	actor, err := a.knowledgeActor(ctx, agentID)
+	if err != nil {
+		return nil, err
+	}
+	root, rerr := a.knowledgeDocRoot(ctx, rootName, projectID)
+	if rerr != nil {
+		return nil, rerr
+	}
+	if root.Kind == "agent" {
+		root.AgentID = actor.ID
+	}
+	if perr := knowledgeRootAllowed(actor, root.Kind, true); perr != nil {
+		return nil, perr
+	}
+	clean, verr := files.ValidateRelPath(path)
+	if verr != nil {
+		return nil, knowledgePathError(verr, path)
+	}
+	rel := filepath.ToSlash(clean)
+	store := a.docsStore()
+	body := content
+	if mode == "append" {
+		existing, rerr := store.Read(ctx, root, clean)
+		if rerr != nil && !os.IsNotExist(rerr) {
+			return nil, knowledgePathError(rerr, path)
+		}
+		if len(existing)+len(body) > knowledgeMaxBytes {
+			return nil, shared.BadArg("content is too large (max 256KB after append)")
+		}
+		body = string(existing) + body
+	}
+	abs, werr := store.Write(ctx, root, clean, body)
+	if werr != nil {
+		return nil, knowledgePathError(werr, path)
+	}
+	logical := logicalKnowledgePath(root, actor.ID, rel)
+	action := "knowledge.write"
+	if mode == "append" {
+		action = "knowledge.append"
+	}
+	a.auditWith(ctx, a.store, agentID, action, logical, "", "", map[string]any{
+		"root": root.Kind, "path": rel, "projectId": root.ProjectID, "bytes": len(body), "mode": mode,
+	})
+	if root.Kind == "project" {
+		// Project knowledge shares the kb FTS derived index with kb_write.
+		a.refreshKnowledgeIndex(ctx, root.ProjectID, rel)
+	}
+	a.gitTrigger("knowledge-write", logical)
+	return map[string]any{
+		"root": root.Kind, "path": rel, "bytes": len(body), "mode": mode, "absPath": abs,
+	}, nil
+}
+
+func toolKnowledgeDelete(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		Root      string `json:"root"`
+		ProjectID string `json:"projectId"`
+		Path      string `json:"path"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	if strings.TrimSpace(args.Path) == "" {
+		return nil, shared.BadArg("path is required")
+	}
+	actor, err := a.knowledgeActor(ctx, agentID)
+	if err != nil {
+		return nil, err
+	}
+	root, rerr := a.knowledgeDocRoot(ctx, args.Root, args.ProjectID)
+	if rerr != nil {
+		return nil, rerr
+	}
+	if root.Kind == "agent" {
+		root.AgentID = actor.ID
+	}
+	if perr := knowledgeRootAllowed(actor, root.Kind, true); perr != nil {
+		return nil, perr
+	}
+	clean, verr := files.ValidateRelPath(args.Path)
+	if verr != nil {
+		return nil, knowledgePathError(verr, args.Path)
+	}
+	rel := filepath.ToSlash(clean)
+	if derr := a.docsStore().Delete(ctx, root, clean); derr != nil {
+		return nil, knowledgePathError(derr, args.Path)
+	}
+	logical := logicalKnowledgePath(root, actor.ID, rel)
+	a.auditWith(ctx, a.store, agentID, "knowledge.delete", logical, "", "", map[string]any{
+		"root": root.Kind, "path": rel, "projectId": root.ProjectID,
+	})
+	if root.Kind == "project" {
+		if kerr := a.store.KBIndexDelete(ctx, root.ProjectID, rel); kerr != nil {
+			a.log.Warn("kb fts incremental delete failed", "path", rel, "error", kerr)
+		}
+	}
+	a.gitTrigger("knowledge-delete", logical)
+	return map[string]any{"root": root.Kind, "deleted": rel}, nil
+}
+
+func toolKnowledgeSearch(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		Root      string `json:"root"`
+		ProjectID string `json:"projectId"`
+		Query     string `json:"query"`
+		Limit     int    `json:"limit"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	query := strings.TrimSpace(args.Query)
+	if query == "" {
+		return nil, shared.BadArg("query is required")
+	}
+	actor, err := a.knowledgeActor(ctx, agentID)
+	if err != nil {
+		return nil, err
+	}
+	root, rerr := a.knowledgeDocRoot(ctx, args.Root, args.ProjectID)
+	if rerr != nil {
+		return nil, rerr
+	}
+	if root.Kind == "agent" {
+		root.AgentID = actor.ID
+	}
+	if perr := knowledgeRootAllowed(actor, root.Kind, false); perr != nil {
+		return nil, perr
+	}
+	limit := args.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	if root.Kind == "project" {
+		// Project knowledge search prefers the existing FTS5 index (kb_search).
+		hits, serr := a.store.KBSearch(ctx, root.ProjectID, query, limit)
+		if serr != nil {
+			return nil, internal(serr)
+		}
+		if hits == nil {
+			hits = []shared.KBSearchHit{}
+		}
+		return map[string]any{"root": "project", "query": query, "hits": hits}, nil
+	}
+	hits, serr := a.docsStore().Search(ctx, root, query, limit)
+	if serr != nil {
+		if errors.Is(serr, files.ErrPathInvalid) {
+			return nil, knowledgePathError(serr, "")
+		}
+		return nil, internal(serr)
+	}
+	if hits == nil {
+		hits = []files.DocHit{}
+	}
+	return map[string]any{"root": root.Kind, "query": query, "hits": hits}, nil
+}

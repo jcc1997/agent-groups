@@ -279,10 +279,20 @@ func (a *App) Meta(ctx context.Context) (shared.MetaOutput, error) {
 		runtimes[shared.RuntimeFake] = shared.RuntimeInfo{Available: true, Version: "fake", State: "ready"}
 	}
 	onboardingCompleted := false
+	needsSecretary := false
 	if cfg, _, cerr := config.Load(a.SettingsPath()); cerr != nil {
 		a.log.Warn("load settings for meta failed", "error", cerr)
 	} else {
-		onboardingCompleted = cfg.Onboarding.Completed
+		// M7: onboarding only counts as complete when the secretary exists.
+		_, hasSecretary, serr := a.secretaryAgent(ctx)
+		if serr != nil {
+			a.log.Warn("load secretary for meta failed", "error", serr)
+		}
+		onboardingCompleted = cfg.Onboarding.Completed && hasSecretary
+		// Existing instance: onboarding already completed before M7 but no
+		// secretary yet → frontend uses the one-time create-secretary entry
+		// instead of replaying /setup.
+		needsSecretary = cfg.Onboarding.Completed && !hasSecretary
 	}
 	localDSH := dshconfig.Read()
 	logDir := filepath.Join(a.dataDir, "logs")
@@ -300,6 +310,7 @@ func (a *App) Meta(ctx context.Context) (shared.MetaOutput, error) {
 		StartedAt:           a.startedAt.Format(time.RFC3339),
 		Runtimes:            runtimes,
 		OnboardingCompleted: onboardingCompleted,
+		NeedsSecretary:      needsSecretary,
 		DshDefaults: &shared.DshDefaults{
 			Model:                localDSH.Model,
 			Provider:             localDSH.Provider,
@@ -311,6 +322,7 @@ func (a *App) Meta(ctx context.Context) (shared.MetaOutput, error) {
 			PlatformIntro: agents.PlatformIntro(),
 			RoleLeader:    agents.RoleCommon(shared.RoleLeader),
 			RoleNiuma:     agents.RoleCommon(shared.RoleNiuma),
+			RoleSecretary: agents.RoleCommon(shared.RoleSecretary),
 		},
 		Obs: shared.ObsMeta{
 			Enabled: a.obsEnabled,
@@ -353,11 +365,35 @@ func jsonString(v any) string {
 	return string(raw)
 }
 
-// audit writes one audit_log row inside q (tx or store).
+// audit writes one audit_log row inside q (tx or store). When the actor is a
+// secretary agent, delegated_by='boss' is derived server-side (never trusted
+// from the client).
 func (a *App) audit(ctx context.Context, q ports.Queries, actorID, action, target string, detail any) {
-	if err := q.InsertAudit(ctx, actorID, action, target, jsonString(detail), nowString()); err != nil {
-		a.log.Warn("audit write failed", "action", action, "error", err)
+	_ = a.auditWith(ctx, q, actorID, action, target, "", "", detail)
+}
+
+// auditWith writes one audit_log row including the M7 server-verifiable source
+// columns (source_room_id / source_message_id) and derived delegated_by.
+func (a *App) auditWith(ctx context.Context, q ports.Queries, actorID, action, target, sourceRoomID, sourceMessageID string, detail any) error {
+	entry := shared.AuditEntry{
+		ActorID:         actorID,
+		Action:          action,
+		Target:          target,
+		Detail:          jsonString(detail),
+		CreatedAt:       nowString(),
+		SourceRoomID:    sourceRoomID,
+		SourceMessageID: sourceMessageID,
 	}
+	if actorID != "" && actorID != shared.BossMemberID {
+		if ag, found, err := q.GetAgent(ctx, actorID); err == nil && found && ag.Role == shared.RoleSecretary {
+			entry.DelegatedBy = shared.BossMemberID
+		}
+	}
+	if err := q.InsertAuditEntry(ctx, entry); err != nil {
+		a.log.Warn("audit write failed", "action", action, "error", err)
+		return err
+	}
+	return nil
 }
 
 // gitTrigger schedules a debounced auto-git commit (non-blocking, ADR-0010).

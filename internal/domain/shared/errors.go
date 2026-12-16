@@ -16,7 +16,6 @@ const (
 	CodeConflict                  = "CONFLICT"
 	CodeRoomClosed                = "ROOM_CLOSED"
 	CodeNotCaughtUp               = "NOT_CAUGHT_UP"
-	CodeTodoExists                = "TODO_EXISTS"
 	CodeAsyncBusy                 = "ASYNC_BUSY"
 	CodeRateLimited               = "RATE_LIMITED"
 	CodeToolFailed                = "TOOL_FAILED"
@@ -33,6 +32,15 @@ const (
 	CodeNodeImmutable   = "NODE_IMMUTABLE"
 	CodeAgentNotRunning = "AGENT_NOT_RUNNING"
 	CodeInternal        = "INTERNAL"
+	// M7 secretary / meeting / knowledge codes (D3 §13.7).
+	CodeSecretaryExists           = "SECRETARY_EXISTS"
+	CodeSecretaryNotCreated       = "SECRETARY_NOT_CREATED"
+	CodeSecretaryUndeletable      = "SECRETARY_UNDELETABLE"
+	CodeSecretaryRequired         = "SECRETARY_REQUIRED"
+	CodeMeetingStateConflict      = "MEETING_STATE_CONFLICT"
+	CodeMeetingParticipantInvalid = "MEETING_PARTICIPANT_INVALID"
+	CodeKnowledgePathInvalid      = "KNOWLEDGE_PATH_INVALID"
+	CodeKnowledgeRootForbidden    = "KNOWLEDGE_ROOT_FORBIDDEN"
 )
 
 // Error is the structured error payload of the envelope (D3 §3.1).
@@ -105,13 +113,16 @@ func HTTPStatus(code string) int {
 	switch code {
 	case CodeBadArg, CodeProtocolMismatch:
 		return http.StatusBadRequest
+	case CodeMeetingParticipantInvalid, CodeKnowledgePathInvalid:
+		return http.StatusBadRequest
 	case CodeUnauthorized, CodeTokenRevoked:
 		return http.StatusUnauthorized
-	case CodeForbidden, CodeToolForbidden, CodeToolNotFound:
+	case CodeForbidden, CodeToolForbidden, CodeToolNotFound, CodeSecretaryUndeletable, CodeKnowledgeRootForbidden:
 		return http.StatusForbidden
-	case CodeNotFound:
+	case CodeNotFound, CodeSecretaryNotCreated:
 		return http.StatusNotFound
-	case CodeConflict, CodeRoomClosed, CodeNotCaughtUp, CodeTodoExists, CodeNodeImmutable, CodeAgentNotRunning:
+	case CodeConflict, CodeRoomClosed, CodeNotCaughtUp, CodeNodeImmutable, CodeAgentNotRunning,
+		CodeSecretaryExists, CodeSecretaryRequired, CodeMeetingStateConflict:
 		return http.StatusConflict
 	case CodeAsyncBusy, CodeRateLimited:
 		return http.StatusTooManyRequests

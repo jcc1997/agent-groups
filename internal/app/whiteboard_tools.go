@@ -90,7 +90,7 @@ func (a *App) readBoard(ctx context.Context, req shared.Requirement) (shared.Boa
 	if a.boards == nil {
 		return shared.Board{}, shared.InternalErr("whiteboard store is not configured")
 	}
-	pages, err := a.boards.ListPages(ctx, req.ID)
+	pages, err := a.boards.ListPages(ctx, req.ProjectID, req.ID)
 	if err != nil {
 		return shared.Board{}, internal(err)
 	}
@@ -134,6 +134,10 @@ func (a *App) boardRequirement(ctx context.Context, agentID, requirementID strin
 	}
 	if !found {
 		return shared.Requirement{}, shared.Agent{}, shared.NotFound("requirement not found")
+	}
+	// M7: the secretary has boss-level project/requirement access (D3 §13.6).
+	if agent.Role == shared.RoleSecretary {
+		return req, agent, nil
 	}
 	if req.OwnerAgentID != "" {
 		allowed := agent.Role == shared.RoleLeader && agent.ID == req.OwnerAgentID
@@ -191,7 +195,7 @@ func boardWarnings(pages []shared.BoardPage) []shared.BoardWarning {
 }
 
 func (a *App) loadPage(ctx context.Context, req shared.Requirement, pageID string, create bool) (shared.BoardPage, *shared.Error) {
-	page, found, err := a.boards.ReadPage(ctx, req.ID, pageID)
+	page, found, err := a.boards.ReadPage(ctx, req.ProjectID, req.ID, pageID)
 	if err != nil {
 		return shared.BoardPage{}, internal(err)
 	}
@@ -312,7 +316,7 @@ func toolBlockInsert(ctx context.Context, a *App, agentID string, raw json.RawMe
 	block := shared.BoardBlock{ID: whiteboard.NewBlockID(), Text: strings.TrimSpace(args.Text)}
 	page.Blocks = insertAfter(page.Blocks, args.AfterBlockID, block)
 	reindex(page.Blocks)
-	if err := a.boards.WritePage(ctx, req.ID, page); err != nil {
+	if err := a.boards.WritePage(ctx, req.ProjectID, req.ID, page); err != nil {
 		return nil, internal(err)
 	}
 	block = page.Blocks[blockIndex(page, block.ID)]
@@ -352,7 +356,7 @@ func toolBlockPatch(ctx context.Context, a *App, agentID string, raw json.RawMes
 		return nil, shared.NotFound("block not found: " + args.BlockID)
 	}
 	page.Blocks[idx].Text = strings.TrimSpace(args.Text)
-	if err := a.boards.WritePage(ctx, req.ID, page); err != nil {
+	if err := a.boards.WritePage(ctx, req.ProjectID, req.ID, page); err != nil {
 		return nil, internal(err)
 	}
 	a.audit(ctx, a.store, agentID, "board.block_patch", req.ID, map[string]any{"pageId": page.ID, "blockId": args.BlockID})
@@ -401,7 +405,7 @@ func toolBlockMove(ctx context.Context, a *App, agentID string, raw json.RawMess
 		source.Blocks = append(source.Blocks[:idx], source.Blocks[idx+1:]...)
 		source.Blocks = insertAfter(source.Blocks, args.AfterBlockID, block)
 		reindex(source.Blocks)
-		if err := a.boards.WritePage(ctx, req.ID, source); err != nil {
+		if err := a.boards.WritePage(ctx, req.ProjectID, req.ID, source); err != nil {
 			return nil, internal(err)
 		}
 		return map[string]any{"pageId": source.ID, "block": block}, nil
@@ -412,7 +416,7 @@ func toolBlockMove(ctx context.Context, a *App, agentID string, raw json.RawMess
 	}
 	// Reference validation: moving a referenced block to another page would
 	// invalidate other pages' ((pageId#blockId)) references (X8).
-	if pages, lerr := a.boards.ListPages(ctx, req.ID); lerr == nil {
+	if pages, lerr := a.boards.ListPages(ctx, req.ProjectID, req.ID); lerr == nil {
 		if refs := refsToTarget(pages, sourcePageID, block.ID); len(refs) > 0 {
 			return nil, shared.Conflict("block is referenced by other pages; update the references before moving it across pages").
 				WithHint(refsHint(refs))
@@ -426,11 +430,11 @@ func toolBlockMove(ctx context.Context, a *App, agentID string, raw json.RawMess
 	reindex(target.Blocks)
 	// Two-file update with rollback: if the second write fails, restore the
 	// first file so the move is not half-applied (filesystem has no txn; X8).
-	if err := a.boards.WritePage(ctx, req.ID, target); err != nil {
+	if err := a.boards.WritePage(ctx, req.ProjectID, req.ID, target); err != nil {
 		return nil, internal(err)
 	}
-	if err := a.boards.WritePage(ctx, req.ID, source); err != nil {
-		_ = a.boards.WritePage(ctx, req.ID, targetOriginal)
+	if err := a.boards.WritePage(ctx, req.ProjectID, req.ID, source); err != nil {
+		_ = a.boards.WritePage(ctx, req.ProjectID, req.ID, targetOriginal)
 		_ = sourceOriginal
 		return nil, internal(err)
 	}
@@ -458,7 +462,7 @@ func toolBlockDelete(ctx context.Context, a *App, agentID string, raw json.RawMe
 	a.boardMu.Lock()
 	defer a.boardMu.Unlock()
 	pageID := firstNonEmpty(args.PageID, defaultPageID)
-	pages, lerr := a.boards.ListPages(ctx, req.ID)
+	pages, lerr := a.boards.ListPages(ctx, req.ProjectID, req.ID)
 	if lerr != nil {
 		return nil, internal(lerr)
 	}
@@ -476,7 +480,7 @@ func toolBlockDelete(ctx context.Context, a *App, agentID string, raw json.RawMe
 	}
 	page.Blocks = append(page.Blocks[:idx], page.Blocks[idx+1:]...)
 	reindex(page.Blocks)
-	if err := a.boards.WritePage(ctx, req.ID, page); err != nil {
+	if err := a.boards.WritePage(ctx, req.ProjectID, req.ID, page); err != nil {
 		return nil, internal(err)
 	}
 	a.audit(ctx, a.store, agentID, "board.block_delete", req.ID, map[string]any{"pageId": page.ID, "blockId": args.BlockID})
@@ -515,13 +519,13 @@ func toolPageCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 	}
 	a.boardMu.Lock()
 	defer a.boardMu.Unlock()
-	if _, found, err := a.boards.ReadPage(ctx, req.ID, pageID); err != nil {
+	if _, found, err := a.boards.ReadPage(ctx, req.ProjectID, req.ID, pageID); err != nil {
 		return nil, internal(err)
 	} else if found {
 		return nil, shared.Conflict("page already exists: " + pageID)
 	}
 	page := shared.BoardPage{ID: pageID, Title: strings.TrimSpace(args.Title), Blocks: []shared.BoardBlock{}}
-	if err := a.boards.WritePage(ctx, req.ID, page); err != nil {
+	if err := a.boards.WritePage(ctx, req.ProjectID, req.ID, page); err != nil {
 		return nil, internal(err)
 	}
 	a.audit(ctx, a.store, agentID, "board.page_create", req.ID, map[string]any{"pageId": pageID})
@@ -558,7 +562,7 @@ func toolPageUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		return nil, perr
 	}
 	page.Title = strings.TrimSpace(args.Title)
-	if err := a.boards.WritePage(ctx, req.ID, page); err != nil {
+	if err := a.boards.WritePage(ctx, req.ProjectID, req.ID, page); err != nil {
 		return nil, internal(err)
 	}
 	a.audit(ctx, a.store, agentID, "board.page_update", req.ID, map[string]any{"pageId": page.ID})
@@ -586,7 +590,7 @@ func toolPageDelete(ctx context.Context, a *App, agentID string, raw json.RawMes
 	}
 	a.boardMu.Lock()
 	defer a.boardMu.Unlock()
-	pages, lerr := a.boards.ListPages(ctx, req.ID)
+	pages, lerr := a.boards.ListPages(ctx, req.ProjectID, req.ID)
 	if lerr != nil {
 		return nil, internal(lerr)
 	}
@@ -594,12 +598,12 @@ func toolPageDelete(ctx context.Context, a *App, agentID string, raw json.RawMes
 		return nil, shared.Conflict("page is referenced by other pages; remove the references first").
 			WithHint(refsHint(refs))
 	}
-	if _, found, err := a.boards.ReadPage(ctx, req.ID, args.PageID); err != nil {
+	if _, found, err := a.boards.ReadPage(ctx, req.ProjectID, req.ID, args.PageID); err != nil {
 		return nil, internal(err)
 	} else if !found {
 		return nil, shared.NotFound("whiteboard page not found: " + args.PageID)
 	}
-	if err := a.boards.DeletePage(ctx, req.ID, args.PageID); err != nil {
+	if err := a.boards.DeletePage(ctx, req.ProjectID, req.ID, args.PageID); err != nil {
 		return nil, internal(err)
 	}
 	a.audit(ctx, a.store, agentID, "board.page_delete", req.ID, map[string]any{"pageId": args.PageID})

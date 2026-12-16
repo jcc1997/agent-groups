@@ -112,7 +112,8 @@ func TestRequirementAutoBoardAndMoveReferenceValidation(t *testing.T) {
 		t.Fatalf("requirement_create: %v", toolErr)
 	}
 	reqID := req.(map[string]any)["id"].(string)
-	mainPath := filepath.Join(env.dir, "boards", reqID, "main.md")
+	projectID := proj.(map[string]any)["id"].(string)
+	mainPath := filepath.Join(env.dir, "projects", projectID, "requirements", reqID, "board", "main.md")
 	if _, err := os.Stat(mainPath); err != nil {
 		t.Fatalf("requirement board main page not auto-created: %v", err)
 	}

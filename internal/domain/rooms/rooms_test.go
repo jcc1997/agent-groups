@@ -7,30 +7,47 @@ import (
 	"agent-groups/internal/domain/shared"
 )
 
-func directRoom() shared.Room {
-	return shared.Room{ID: "room_1", Kind: shared.RoomDirect, Status: shared.RoomOpen}
+func leaderRoom() shared.Room {
+	return shared.Room{ID: "room_1", Kind: shared.RoomLeader, Status: shared.RoomOpen}
 }
 
 func TestValidateSayBatchKindsAndLimits(t *testing.T) {
-	room := directRoom()
+	room := leaderRoom()
 
 	// text is allowed for any role.
 	if err := ValidateSayBatch(room, shared.RoleNiuma, SayBatch{Messages: []SayInput{{Kind: shared.MessageText, Text: "hi"}}}); err != nil {
 		t.Fatalf("text niuma: %v", err)
 	}
-	// Approval cards are leader + direct room only.
+	// Approval cards are leader + leader room only.
 	if err := ValidateSayBatch(room, shared.RoleNiuma, SayBatch{Messages: []SayInput{{Kind: shared.MessageApprovalRequest, Text: "x", Data: json.RawMessage(`{"action":"a"}`)}}}); err == nil || err.Code != shared.CodeForbidden {
 		t.Fatalf("approval niuma: want FORBIDDEN, got %v", err)
 	}
 	meeting := shared.Room{ID: "room_2", Kind: shared.RoomMeeting, Status: shared.RoomOpen}
 	if err := ValidateSayBatch(meeting, shared.RoleLeader, SayBatch{Messages: []SayInput{{Kind: shared.MessageApprovalRequest, Text: "x", Data: json.RawMessage(`{"action":"a"}`)}}}); err == nil || err.Code != shared.CodeForbidden {
-		t.Fatalf("approval outside direct: want FORBIDDEN, got %v", err)
+		t.Fatalf("approval outside leader room: want FORBIDDEN, got %v", err)
 	}
-	// decision/acceptance are never agent-sendable.
-	for _, kind := range []string{shared.MessageDecision, shared.MessageAcceptance} {
-		if err := ValidateSayBatch(room, shared.RoleLeader, SayBatch{Messages: []SayInput{{Kind: kind, Text: "x"}}}); err == nil || err.Code != shared.CodeForbidden {
-			t.Fatalf("%s: want FORBIDDEN, got %v", kind, err)
+	// leader/niuma cannot send decision or acceptance cards.
+	for _, role := range []string{shared.RoleLeader, shared.RoleNiuma} {
+		for _, kind := range []string{shared.MessageDecision, shared.MessageAcceptance} {
+			if err := ValidateSayBatch(room, role, SayBatch{Messages: []SayInput{{Kind: kind, Text: "x"}}}); err == nil || err.Code != shared.CodeForbidden {
+				t.Fatalf("%s %s: want FORBIDDEN, got %v", role, kind, err)
+			}
 		}
+	}
+	// secretary may send a decision card (authorKind=secretary); approval cards stay leader-only.
+	validDecision := SayBatch{Messages: []SayInput{{Kind: shared.MessageDecision, Text: "ok", Data: json.RawMessage(`{"refMessageId":"msg_1","decision":"approved"}`)}}}
+	if err := ValidateSayBatch(room, shared.RoleSecretary, validDecision); err != nil {
+		t.Fatalf("secretary decision: %v", err)
+	}
+	if err := ValidateSayBatch(room, shared.RoleSecretary, SayBatch{Messages: []SayInput{{Kind: shared.MessageDecision, Text: "x", Data: json.RawMessage(`{"refMessageId":"m","decision":"maybe"}`)}}}); err == nil || err.Code != shared.CodeBadArg {
+		t.Fatalf("secretary bad decision data: want BAD_ARG, got %v", err)
+	}
+	if err := ValidateSayBatch(room, shared.RoleSecretary, SayBatch{Messages: []SayInput{{Kind: shared.MessageApprovalRequest, Text: "x", Data: json.RawMessage(`{"action":"a"}`)}}}); err == nil || err.Code != shared.CodeForbidden {
+		t.Fatalf("secretary approval card: want FORBIDDEN, got %v", err)
+	}
+	// meeting_request cards only come from the meeting_request tool.
+	if err := ValidateSayBatch(room, shared.RoleLeader, SayBatch{Messages: []SayInput{{Kind: shared.MessageMeetingRequest, Text: "x"}}}); err == nil || err.Code != shared.CodeForbidden {
+		t.Fatalf("meeting_request via room_say: want FORBIDDEN, got %v", err)
 	}
 	// Batch limit.
 	batch := SayBatch{}
@@ -45,7 +62,7 @@ func TestValidateSayBatchKindsAndLimits(t *testing.T) {
 		t.Fatalf("empty text: want BAD_ARG, got %v", err)
 	}
 	// Closed room.
-	closed := directRoom()
+	closed := leaderRoom()
 	closed.Status = shared.RoomClosed
 	if err := ValidateSayBatch(closed, shared.RoleLeader, SayBatch{Messages: []SayInput{{Kind: shared.MessageText, Text: "x"}}}); err == nil || err.Code != shared.CodeRoomClosed {
 		t.Fatalf("closed room: want ROOM_CLOSED, got %v", err)
@@ -91,17 +108,11 @@ func TestParseDecision(t *testing.T) {
 	}
 }
 
-func TestCardTodoKindAndDecisionable(t *testing.T) {
-	if kind, ok := CardTodoKind(shared.MessageApprovalRequest); !ok || kind != shared.TodoApproval {
-		t.Fatalf("approval todo kind = %v %v", kind, ok)
-	}
-	if kind, ok := CardTodoKind(shared.MessageAcceptance); !ok || kind != shared.TodoAcceptance {
-		t.Fatalf("acceptance todo kind = %v %v", kind, ok)
-	}
-	if _, ok := CardTodoKind(shared.MessageText); ok {
-		t.Fatalf("text must not produce a todo")
-	}
+func TestDecisionable(t *testing.T) {
 	if Decisionable(shared.MessageText) || !Decisionable(shared.MessageApprovalRequest) || !Decisionable(shared.MessageAcceptance) {
 		t.Fatalf("Decisionable mapping wrong")
+	}
+	if Decisionable(shared.MessageMeetingRequest) {
+		t.Fatalf("meeting_request is not decisionable via decision message")
 	}
 }

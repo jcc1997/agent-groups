@@ -61,6 +61,18 @@ func (c *conn) GetAgent(ctx context.Context, id string) (shared.Agent, bool, err
 	return a, true, nil
 }
 
+// GetAgentByRole returns the first agent with the given role (secretary singleton).
+func (c *conn) GetAgentByRole(ctx context.Context, role string) (shared.Agent, bool, error) {
+	a, err := scanAgent(c.queryRow(ctx, `SELECT `+agentColumns+` FROM agents WHERE role = ? ORDER BY created_at LIMIT 1`, role))
+	if errors.Is(err, sql.ErrNoRows) {
+		return shared.Agent{}, false, nil
+	}
+	if err != nil {
+		return shared.Agent{}, false, err
+	}
+	return a, true, nil
+}
+
 func (c *conn) ListAgents(ctx context.Context) ([]shared.Agent, error) {
 	rows, err := c.query(ctx, `SELECT `+agentColumns+` FROM agents ORDER BY created_at`)
 	if err != nil {
@@ -99,6 +111,21 @@ func (c *conn) UpdateAgentStatus(ctx context.Context, id, status, sessionID, upd
 	_, err := c.exec(ctx,
 		`UPDATE agents SET status = ?, session_id = CASE WHEN ? = '' THEN session_id ELSE ? END, updated_at = ? WHERE id = ?`,
 		status, sessionID, sessionID, updatedAt, id)
+	return err
+}
+
+// SetAgentSession sets (or clears, when sessionID is empty) the persisted
+// runtime session id (M7 reset-session).
+func (c *conn) SetAgentSession(ctx context.Context, id, sessionID, updatedAt string) error {
+	_, err := c.exec(ctx, `UPDATE agents SET session_id = ?, updated_at = ? WHERE id = ?`, nullable(sessionID), updatedAt, id)
+	return err
+}
+
+// RevokeAgentTokens revokes every active access token bound to agentID.
+func (c *conn) RevokeAgentTokens(ctx context.Context, agentID, revokedAt string) error {
+	_, err := c.exec(ctx,
+		`UPDATE access_tokens SET revoked_at = ? WHERE agent_id = ? AND kind = 'agent' AND revoked_at IS NULL`,
+		revokedAt, agentID)
 	return err
 }
 
@@ -421,11 +448,51 @@ func (c *conn) IsBossMember(ctx context.Context, roomID string) (bool, error) {
 	return n > 0, err
 }
 
-func (c *conn) DirectRoomForAgent(ctx context.Context, agentID string) (shared.Room, bool, error) {
+// AddRoomMember appends one room membership row (M7 office sharing / secretary backfill).
+func (c *conn) AddRoomMember(ctx context.Context, m shared.RoomMember) error {
+	_, err := c.exec(ctx,
+		`INSERT INTO room_members (id, room_id, agent_id, role, display_name, joined_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		m.ID, m.RoomID, nullable(m.AgentID), m.Role, m.DisplayName, m.JoinedAt)
+	return err
+}
+
+// LeaderRoomForAgent returns the leader's persistent leader room (M7 replacement
+// for the as-built direct room).
+func (c *conn) LeaderRoomForAgent(ctx context.Context, agentID string) (shared.Room, bool, error) {
 	r, err := scanRoom(c.queryRow(ctx,
 		`SELECT r.id, r.kind, r.title, r.requirement_id, r.status, r.created_at, r.closed_at
 		 FROM rooms r JOIN room_members m ON m.room_id = r.id
-		 WHERE r.kind = ? AND m.agent_id = ? ORDER BY r.created_at LIMIT 1`, shared.RoomDirect, agentID))
+		 WHERE r.kind = ? AND m.agent_id = ? ORDER BY r.created_at LIMIT 1`, shared.RoomLeader, agentID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return shared.Room{}, false, nil
+	}
+	if err != nil {
+		return shared.Room{}, false, err
+	}
+	return r, true, nil
+}
+
+// OfficeRoomForLeader returns the leader's persistent office room (M7 one office
+// per leader; niuma share it). The earliest office room wins.
+func (c *conn) OfficeRoomForLeader(ctx context.Context, leaderID string) (shared.Room, bool, error) {
+	r, err := scanRoom(c.queryRow(ctx,
+		`SELECT r.id, r.kind, r.title, r.requirement_id, r.status, r.created_at, r.closed_at
+		 FROM rooms r JOIN room_members m ON m.room_id = r.id
+		 WHERE r.kind = ? AND m.agent_id = ? ORDER BY r.created_at LIMIT 1`, shared.RoomOffice, leaderID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return shared.Room{}, false, nil
+	}
+	if err != nil {
+		return shared.Room{}, false, err
+	}
+	return r, true, nil
+}
+
+// BossRoom returns the singleton boss room when it exists (created with the
+// secretary; migration never creates one).
+func (c *conn) BossRoom(ctx context.Context) (shared.Room, bool, error) {
+	r, err := scanRoom(c.queryRow(ctx,
+		`SELECT `+roomColumns+` FROM rooms WHERE kind = ? ORDER BY created_at LIMIT 1`, shared.RoomBoss))
 	if errors.Is(err, sql.ErrNoRows) {
 		return shared.Room{}, false, nil
 	}
@@ -543,48 +610,6 @@ func (c *conn) UpdateRoomMemberDisplayName(ctx context.Context, roomID, agentID,
 	_, err := c.exec(ctx,
 		`UPDATE room_members SET display_name = ? WHERE room_id = ? AND agent_id = ?`,
 		displayName, roomID, agentID)
-	return err
-}
-
-// GetSubscription loads the active-room pointer for an agent.
-func (c *conn) GetSubscription(ctx context.Context, agentID string) (shared.Subscription, bool, error) {
-	var sub shared.Subscription
-	var prevRoom, prevMember interface{}
-	err := c.queryRow(ctx,
-		`SELECT agent_id, member_id, room_id, state, epoch, previous_room_id, previous_member_id, entered_at, updated_at
-		 FROM subscriptions WHERE agent_id = ?`, agentID).
-		Scan(&sub.AgentID, &sub.MemberID, &sub.RoomID, &sub.State, &sub.Epoch, &prevRoom, &prevMember, &sub.EnteredAt, &sub.UpdatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return shared.Subscription{}, false, nil
-	}
-	if err != nil {
-		return shared.Subscription{}, false, err
-	}
-	if s, ok := prevRoom.(string); ok {
-		sub.PreviousRoomID = s
-	}
-	if s, ok := prevMember.(string); ok {
-		sub.PreviousMemberID = s
-	}
-	return sub, true, nil
-}
-
-// UpsertSubscription writes the active-room pointer (single row per agent).
-func (c *conn) UpsertSubscription(ctx context.Context, sub shared.Subscription) error {
-	_, err := c.exec(ctx,
-		`INSERT INTO subscriptions (agent_id, member_id, room_id, state, epoch, previous_room_id, previous_member_id, entered_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		 ON CONFLICT(agent_id) DO UPDATE SET
-		   member_id = excluded.member_id,
-		   room_id = excluded.room_id,
-		   state = excluded.state,
-		   epoch = excluded.epoch,
-		   previous_room_id = excluded.previous_room_id,
-		   previous_member_id = excluded.previous_member_id,
-		   entered_at = excluded.entered_at,
-		   updated_at = excluded.updated_at`,
-		sub.AgentID, sub.MemberID, sub.RoomID, sub.State, sub.Epoch,
-		nullable(sub.PreviousRoomID), nullable(sub.PreviousMemberID), sub.EnteredAt, sub.UpdatedAt)
 	return err
 }
 

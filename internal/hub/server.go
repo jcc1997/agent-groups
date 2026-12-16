@@ -110,7 +110,23 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/rooms/{id}/messages", s.requireBoss(http.HandlerFunc(s.handlePostMessage)))
 	mux.Handle("POST /api/v1/rooms/{id}/close", s.requireBoss(http.HandlerFunc(s.handleCloseRoom)))
 	mux.Handle("GET /api/v1/events", s.requireBoss(http.HandlerFunc(s.handleEvents)))
-	mux.Handle("GET /api/v1/todos", s.requireBoss(http.HandlerFunc(s.handleListTodos)))
+
+	// M7 (B2) secretary + sites + agent lifecycle control plane (boss token only).
+	// Handlers live in secretary_handlers.go / m7_agent_handlers.go.
+	mux.Handle("GET /api/v1/secretary", s.requireBoss(http.HandlerFunc(s.handleGetSecretary)))
+	mux.Handle("POST /api/v1/secretary", s.requireBoss(http.HandlerFunc(s.handleCreateSecretary)))
+	mux.Handle("GET /api/v1/sites", s.requireBoss(http.HandlerFunc(s.handleListSites)))
+	mux.Handle("POST /api/v1/agents/{id}/restart", s.requireBoss(http.HandlerFunc(s.handleRestartAgent)))
+	mux.Handle("POST /api/v1/agents/{id}/reset-session", s.requireBoss(http.HandlerFunc(s.handleResetAgentSession)))
+	mux.Handle("DELETE /api/v1/agents/{id}", s.requireBoss(http.HandlerFunc(s.handleDeleteAgent)))
+
+	// M7 global meetings HTTP API (B3; boss token only). The secretary drives
+	// confirm/create/close through the MCP tools instead.
+	mux.Handle("GET /api/v1/meetings", s.requireBoss(http.HandlerFunc(s.handleListMeetings)))
+	mux.Handle("POST /api/v1/meetings", s.requireBoss(http.HandlerFunc(s.handleCreateMeeting)))
+	mux.Handle("GET /api/v1/meetings/{id}", s.requireBoss(http.HandlerFunc(s.handleGetMeeting)))
+	mux.Handle("POST /api/v1/meetings/{id}/confirm", s.requireBoss(http.HandlerFunc(s.handleConfirmMeeting)))
+	mux.Handle("POST /api/v1/meetings/{id}/close", s.requireBoss(http.HandlerFunc(s.handleCloseMeeting)))
 
 	// Boss read APIs + settings/token (M4).
 	mux.Handle("POST /api/v1/projects", s.requireBoss(http.HandlerFunc(s.handleCreateProject)))

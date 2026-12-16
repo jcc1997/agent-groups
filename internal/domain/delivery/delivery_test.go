@@ -27,14 +27,15 @@ func TestRenderEnvelope(t *testing.T) {
 	}
 }
 
-func TestRenderEnvelopeNoticesAndTodo(t *testing.T) {
+func TestRenderEnvelopeNoticesAndPendingCards(t *testing.T) {
 	notices := []shared.Notice{
 		{ID: "not_1", Kind: "approval.resolved", Payload: []byte(`{"decision":"approved"}`)},
 	}
-	todo := &shared.Todo{Kind: shared.TodoApproval, RefID: "msg_card", CreatedAt: "2026-01-01T00:00:00Z"}
-	text := RenderEnvelope(nil, notices, todo)
+	cards := []shared.Card{{Kind: shared.CardApproval, ID: "msg_card", Status: shared.CardPending, Title: "Approve file edit"}}
+	text := RenderEnvelope(nil, notices, cards)
 	for _, want := range []string{
-		"pending_todo: approval", "msg_card", "pending_notices: 1", "notice not_1", "approval.resolved",
+		"pending_cards: 1", "kind=approval", "id=msg_card", "status=pending", "Approve file edit",
+		"pending_notices: 1", "notice not_1", "approval.resolved",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("envelope missing %q:\n%s", want, text)

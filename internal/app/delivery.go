@@ -75,8 +75,33 @@ func (d *deliveryDispatcher) enqueue(agentID string, msgs []shared.Message, room
 		d.batches[agentID] = b
 	}
 	b.roomID = roomID
-	b.messages = append(b.messages, msgs...)
+	for _, m := range msgs {
+		dup := false
+		for _, existing := range b.messages {
+			if existing.ID == m.ID {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			b.messages = append(b.messages, m)
+		}
+	}
 	d.scheduleLocked(b)
+}
+
+// dropAgent discards any pending (not yet flushed) batch for agentID. Used when
+// the agent's site changes: the old-site queue must never be delivered, and the
+// new site's backlog is re-queued from seq > cursor.
+func (d *deliveryDispatcher) dropAgent(agentID string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if b, ok := d.batches[agentID]; ok {
+		if b.timer != nil {
+			b.timer.Stop()
+		}
+		delete(d.batches, agentID)
+	}
 }
 
 // enqueueSystem queues a non-room platform message (e.g. no_reply reminder).
@@ -168,7 +193,11 @@ func (a *App) deliverBatch(ctx context.Context, b *deliveryBatch) {
 		if len(chunk) > limit {
 			chunk = chunk[:limit]
 		}
-		child := &deliveryBatch{agentID: b.agentID, roomID: b.roomID, messages: chunk}
+		chunkRoom := b.roomID
+		if len(chunk) > 0 {
+			chunkRoom = chunk[0].RoomID
+		}
+		child := &deliveryBatch{agentID: b.agentID, roomID: chunkRoom, messages: chunk}
 		if first {
 			child.hasNotices = b.hasNotices
 			child.system = b.system
@@ -181,6 +210,11 @@ func (a *App) deliverBatch(ctx context.Context, b *deliveryBatch) {
 
 // deliverChunk renders one envelope and pushes it to the runtime with retry
 // (D3 §2.6 + delivery retry policy from config [delivery]).
+//
+// M7 site gate: right before sending, the batch is re-checked against the
+// agent's current site. Messages queued for an old site are dropped (never
+// sent, cursor untouched); only messages whose room == current site go out.
+// Notices/system reminders are cross-room and still flow.
 func (a *App) deliverChunk(ctx context.Context, b *deliveryBatch) {
 	flushStart := time.Now()
 	ctx, flushSpan := a.startSpan(ctx, "delivery.flush", map[string]any{
@@ -200,14 +234,35 @@ func (a *App) deliverChunk(ctx context.Context, b *deliveryBatch) {
 	if err != nil {
 		a.log.Warn("load pending notices failed", "agentId", b.agentID, "error", err)
 	}
-	var pendingTodo *shared.Todo
-	if t, ok, err := a.store.PendingTodo(ctx, b.agentID); err == nil && ok {
-		pendingTodo = &t
+	pendingCards, perr := a.PendingCards(ctx, b.agentID)
+	if perr != nil {
+		a.log.Warn("load pending cards failed", "agentId", b.agentID, "error", perr)
 	}
-	if len(b.messages) == 0 && len(notices) == 0 {
+
+	// M7 site gate: verify immediately before sending and filter out any queued
+	// message whose room is not the agent's current site.
+	if len(b.messages) > 0 {
+		siteRoomID, _, ok, serr := a.resolveSiteRoomID(ctx, a.store, b.agentID)
+		if serr != nil || !ok {
+			a.log.Warn("delivery dropped: no current site", "agentId", b.agentID, "batchRoom", b.roomID)
+			return
+		}
+		kept := make([]shared.Message, 0, len(b.messages))
+		for _, m := range b.messages {
+			if m.RoomID == siteRoomID {
+				kept = append(kept, m)
+			}
+		}
+		if len(kept) != len(b.messages) {
+			a.log.Info("delivery filtered by site", "agentId", b.agentID, "site", siteRoomID,
+				"queued", len(b.messages), "kept", len(kept), "batchRoom", b.roomID)
+		}
+		b.messages = kept
+	}
+	if len(b.messages) == 0 && len(notices) == 0 && len(b.system) == 0 {
 		return
 	}
-	text := delivery.RenderEnvelope(b.messages, notices, pendingTodo)
+	text := delivery.RenderEnvelope(b.messages, notices, pendingCards)
 	if len(b.system) > 0 {
 		text += "\n" + strings.Join(b.system, "\n\n") + "\n"
 	}
@@ -225,7 +280,7 @@ func (a *App) deliverChunk(ctx context.Context, b *deliveryBatch) {
 	ids := delivery.CoalesceMessageIDs(b.messages)
 	idsJSON, _ := json.Marshal(ids)
 	roomID := b.roomID
-	if roomID == "" && len(b.messages) > 0 {
+	if len(b.messages) > 0 {
 		roomID = b.messages[0].RoomID
 	}
 	now := nowString()
@@ -247,8 +302,13 @@ func (a *App) deliverChunk(ctx context.Context, b *deliveryBatch) {
 		inflightRooms = append(inflightRooms, m.RoomID)
 	}
 	a.setInflight(b.agentID, inflightRooms...)
+	// Keep the rooms marked inflight until this chunk is finalized and the
+	// agent cursor has advanced: the runtime Send returns before the cursor
+	// update below, and an agent may call room_say immediately on receipt. The
+	// catch-up gate accepts either cursor >= latest or inflight, so clearing
+	// early opens a NOT_CAUGHT_UP window for no reason.
+	defer a.clearInflight(b.agentID)
 	applied, lastErr := a.sendWithRetry(ctx, b.agentID, text, row.ID)
-	a.clearInflight(b.agentID)
 	if lastErr != nil {
 		_ = a.store.FinalizeDelivery(ctx, row.ID, "failed", "", lastErr.Error())
 		a.publish("delivery.failed", map[string]any{
@@ -277,7 +337,8 @@ func (a *App) deliverChunk(ctx context.Context, b *deliveryBatch) {
 	a.turnRecordStart(row.ID, b.agentID, roomID, msgRefs, traceID)
 
 	// Advance the agent cursor only after the runtime accepted the batch; the
-	// room_say gate relies on it (NOT_CAUGHT_UP, D3 §2.5).
+	// room_say gate relies on it (NOT_CAUGHT_UP, D3 §2.5). A filtered-out
+	// old-site batch never reaches this point, so old-room cursors are untouched.
 	maxSeqByRoom := map[string]int64{}
 	for _, m := range b.messages {
 		if m.Seq > maxSeqByRoom[m.RoomID] {

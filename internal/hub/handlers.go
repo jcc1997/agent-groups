@@ -22,6 +22,8 @@ func firstNonEmptyString(values ...string) string {
 // ----- agents -----
 
 func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
+	// M7: ListAgentsFiltered excludes the global secretary by default; pass
+	// ?role=secretary explicitly to fetch it.
 	list, err := s.app.ListAgentsFiltered(r.Context(), r.URL.Query().Get("leaderId"), r.URL.Query().Get("role"))
 	if err != nil {
 		writeError(w, err)
@@ -34,6 +36,10 @@ func (s *Server) handleCreateAgent(w http.ResponseWriter, r *http.Request) {
 	var in shared.CreateAgentInput
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, err)
+		return
+	}
+	if in.Role == shared.RoleSecretary {
+		writeError(w, shared.BadArg("role=secretary is not allowed; use POST /api/v1/secretary"))
 		return
 	}
 	if in.Role == shared.RoleNiuma {
@@ -185,26 +191,6 @@ func (s *Server) handleCloseRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeOK(w, map[string]any{"room": room})
-}
-
-func (s *Server) handleListTodos(w http.ResponseWriter, r *http.Request) {
-	status := r.URL.Query().Get("status")
-	switch status {
-	case "":
-		status = shared.TodoPending
-	case "all":
-		status = "" // no filter
-	case shared.TodoPending, shared.TodoDone:
-	default:
-		writeError(w, shared.BadArg("status must be pending|done|all"))
-		return
-	}
-	list, err := s.app.ListTodos(r.Context(), status, r.URL.Query().Get("leaderId"))
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeOK(w, map[string]any{"todos": list})
 }
 
 // ----- M4 boss read APIs -----

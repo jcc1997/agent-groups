@@ -89,12 +89,13 @@ func TestWorkerLifecycleConfigInheritanceAndSpawnSpec(t *testing.T) {
 		t.Fatalf("niuma agent = %+v", agent)
 	}
 
-	// Team room kind=work, leader+niuma members, NO boss member.
+	// Office room: leader+niuma members, NO boss member. Niuma of the same
+	// leader share one office room (B2); boss/secretary cannot see it.
 	room, found, err := env.store.GetRoom(ctx, roomID)
 	if err != nil || !found {
 		t.Fatalf("team room: %v", err)
 	}
-	if room.Kind != shared.RoomWork {
+	if room.Kind != shared.RoomOffice {
 		t.Fatalf("team room kind = %v", room.Kind)
 	}
 	members, err := env.store.RoomMembers(ctx, roomID)
@@ -264,8 +265,8 @@ func TestTeamDeliveryAndRoomEnter(t *testing.T) {
 	if toolErr != nil {
 		t.Fatalf("whoami: %v", toolErr)
 	}
-	if who.(map[string]any)["activeRoomId"] != teamRoomID || who.(map[string]any)["roomId"] != teamRoomID {
-		t.Fatalf("whoami active room = %v", who)
+	if who.(map[string]any)["currentRoomId"] != teamRoomID || who.(map[string]any)["roomId"] != teamRoomID {
+		t.Fatalf("whoami current room = %v", who)
 	}
 	// Closed room cannot be entered.
 	if _, toolErr := env.callTool(leaderID, "room_enter", map[string]any{"roomId": directRoomID}); toolErr != nil {
@@ -283,6 +284,10 @@ func TestTeamDeliveryAndRoomEnter(t *testing.T) {
 	if len(sends) == 0 || !strings.Contains(sends[0].text, "请实现登录改造") || !strings.Contains(sends[0].text, teamRoomID) {
 		t.Fatalf("niuma delivery = %+v", sends)
 	}
+	// waitSends only observes runtime.Send; the delivery cursor advances right
+	// after Send returns. Wait until it is persisted before the niuma posts
+	// (room_say enforces NOT_CAUGHT_UP otherwise).
+	env.waitCaughtUp(niumaID, teamRoomID)
 
 	// niuma replies in the team room → delivery to the leader.
 	if _, toolErr := env.callTool(niumaID, "room_say", map[string]any{
@@ -550,4 +555,89 @@ func TestTurnReplyContractLastTurnAndReminder(t *testing.T) {
 		t.Fatalf("reminder delivery = %+v", sends)
 	}
 	_ = ctx
+}
+
+// TestSharedOfficeAndSecretaryMembershipRules pins the M7 room model:
+//   - one shared office room per leader (all its niuma co-located);
+//   - office members are leader + niuma only (boss and secretary never join);
+//   - the office is invisible to the boss and to the secretary's room list;
+//   - the leader room automatically includes the secretary when it exists.
+func TestSharedOfficeAndSecretaryMembershipRules(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	secID, bossRoomID := env.seedSecretary()
+
+	leaderID, _, leaderRoomID := env.createLeader("周")
+	leaderMembers, err := env.store.RoomMembers(ctx, leaderRoomID)
+	if err != nil {
+		t.Fatalf("leader members: %v", err)
+	}
+	hasSecretary, hasBoss := false, false
+	for _, m := range leaderMembers {
+		switch m.Role {
+		case shared.RoleSecretary:
+			if m.AgentID == secID {
+				hasSecretary = true
+			}
+		case shared.RoleBoss:
+			hasBoss = true
+		}
+	}
+	if !hasSecretary || !hasBoss {
+		t.Fatalf("leader room members = %+v, want boss+leader+secretary", leaderMembers)
+	}
+
+	n1, _, office1 := env.spawnWorker(leaderID, map[string]any{"name": "开发一"})
+	n2, _, office2 := env.spawnWorker(leaderID, map[string]any{"name": "开发二"})
+	if office1 != office2 {
+		t.Fatalf("niuma offices differ: %s vs %s, want one shared office", office1, office2)
+	}
+	room, found, err := env.store.GetRoom(ctx, office1)
+	if err != nil || !found || room.Kind != shared.RoomOffice {
+		t.Fatalf("shared office = %+v found=%v err=%v", room, found, err)
+	}
+	officeMembers, err := env.store.RoomMembers(ctx, office1)
+	if err != nil {
+		t.Fatalf("office members: %v", err)
+	}
+	if len(officeMembers) != 3 {
+		t.Fatalf("office members = %+v, want leader + 2 niuma", officeMembers)
+	}
+	seen := map[string]bool{}
+	for _, m := range officeMembers {
+		if m.Role == shared.RoleBoss || m.Role == shared.RoleSecretary {
+			t.Fatalf("boss/secretary must never join the office: %+v", officeMembers)
+		}
+		seen[m.AgentID] = true
+	}
+	if !seen[leaderID] || !seen[n1] || !seen[n2] {
+		t.Fatalf("office members = %+v, want leader %s + niuma %s/%s", officeMembers, leaderID, n1, n2)
+	}
+	if visible, _ := env.app.RoomVisibleToBoss(ctx, office1); visible {
+		t.Fatalf("office room must be invisible to the boss")
+	}
+	bossRooms, err := env.app.BossRooms(ctx, "")
+	if err != nil {
+		t.Fatalf("boss rooms: %v", err)
+	}
+	for _, r := range bossRooms {
+		if r.Room.ID == office1 || r.Room.Kind == shared.RoomOffice {
+			t.Fatalf("boss rooms leaked office: %+v", bossRooms)
+		}
+	}
+	// The secretary is a member of the boss room + leader room, never the office.
+	secRooms, err := env.store.ListRoomsByAgent(ctx, secID)
+	if err != nil {
+		t.Fatalf("secretary rooms: %v", err)
+	}
+	secRoomIDs := map[string]bool{}
+	for _, r := range secRooms {
+		secRoomIDs[r.ID] = true
+		if r.Kind == shared.RoomOffice {
+			t.Fatalf("secretary room list leaked office: %+v", secRooms)
+		}
+	}
+	if !secRoomIDs[bossRoomID] || !secRoomIDs[leaderRoomID] {
+		t.Fatalf("secretary rooms = %+v, want boss room %s and leader room %s", secRooms, bossRoomID, leaderRoomID)
+	}
 }

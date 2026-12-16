@@ -34,6 +34,9 @@ var schemaV5 string
 //go:embed schema_v6.sql
 var schemaV6 string
 
+//go:embed schema_v7.sql
+var schemaV7 string
+
 // DB wraps *sql.DB with the app's migration rules.
 type DB struct {
 	*sql.DB
@@ -120,6 +123,7 @@ var migrations = []migration{
 	{version: 4, name: "skills repository", sql: schemaV4},
 	{version: 5, name: "execution nodes", sql: schemaV5},
 	{version: 6, name: "remove container capability", sql: schemaV6},
+	{version: 7, name: "secretary sites cards-as-messages", sql: schemaV7},
 }
 
 // LatestVersion is the schema version this binary expects.
@@ -193,13 +197,17 @@ func splitStatements(script string) []string {
 	return out
 }
 
-// seedPlatformSkills seeds the eight platform skills from the embedded markdown
-// bodies when the v4 table is still empty (idempotent via INSERT OR IGNORE).
+// seedPlatformSkills seeds the platform skills from the embedded markdown
+// bodies. A fresh DB (empty skills table) gets every builtin with its default
+// selection. Upgrading an existing v6 DB to v7 adds only the new
+// `secretary-duty` seed (INSERT OR IGNORE) without resurrecting skills the boss
+// may have removed or changing the leader/niuma defaults.
 func (db *DB) seedPlatformSkills() error {
 	var count int
 	if err := db.QueryRow(`SELECT count(*) FROM skills`).Scan(&count); err != nil {
 		return err
 	}
+	schemaVersion, _ := db.SchemaVersion()
 	defaultSelected := map[string]bool{
 		"platform-model": true, "boss-alignment": true, "team-delivery": true,
 		"task-execution": true, "team-roles": true,
@@ -214,7 +222,8 @@ func (db *DB) seedPlatformSkills() error {
 		if name == "" {
 			name = id
 		}
-		if count == 0 {
+		insert := count == 0 || (schemaVersion >= 7 && id == "secretary-duty")
+		if insert {
 			sel := 0
 			if defaultSelected[id] {
 				sel = 1
@@ -240,8 +249,8 @@ func (db *DB) seedPlatformSkills() error {
 	return nil
 }
 
-// platformSkillNames are the human-readable (Chinese) titles for the eight
-// embedded platform skills; prompt artifacts render `### <name>`.
+// platformSkillNames are the human-readable (Chinese) titles for the embedded
+// platform skills; prompt artifacts render `### <name>`.
 var platformSkillNames = map[string]string{
 	"platform-model":     "平台模型",
 	"boss-alignment":     "老板对齐",
@@ -251,6 +260,7 @@ var platformSkillNames = map[string]string{
 	"requirement-design": "需求设计",
 	"team-roles":         "团队角色",
 	"review-practice":    "评审实践",
+	"secretary-duty":     "秘书职责",
 }
 
 // seedSkillDescription derives a short description from the skill markdown

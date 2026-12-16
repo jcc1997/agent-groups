@@ -16,8 +16,8 @@ func TestSkillsRepositoryHTTPAndAgentConfig(t *testing.T) {
 		t.Fatalf("list skills = %d %v", status, body)
 	}
 	seeded := body["data"].(map[string]any)["skills"].([]any)
-	if len(seeded) != 8 {
-		t.Fatalf("seeded skills = %d, want 8", len(seeded))
+	if len(seeded) != 9 {
+		t.Fatalf("seeded skills = %d, want 9 (secretary-duty added)", len(seeded))
 	}
 
 	// Boss CRUD.
@@ -121,11 +121,11 @@ func TestSkillMCPToolsLeaderOnly(t *testing.T) {
 	env := newTestEnv(t)
 	leaderID, leaderToken, _ := env.createLeader("周", "fake", "")
 	_ = leaderID
-	// tools/list exposes the five skills tools; production surface is 52 tools.
+	// tools/list exposes the five skills tools plus the full production surface.
 	list := env.mcpCall(leaderToken, "tools/list", nil)
 	tools := list["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 52 {
-		t.Fatalf("production tool count = %d, want 52", len(tools))
+	if len(tools) != wantToolCount {
+		t.Fatalf("production tool count = %d, want %d", len(tools), wantToolCount)
 	}
 	names := map[string]bool{}
 	for _, tool := range tools {

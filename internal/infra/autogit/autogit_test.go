@@ -183,3 +183,56 @@ func TestAutoGitDailySnapshotAndGC(t *testing.T) {
 	cancel()
 	waitScheduler()
 }
+
+func TestGitignoreAnchorsRuntimeAgentsAndTracksKnowledgeAgents(t *testing.T) {
+	gitAvailable(t)
+	dir := t.TempDir()
+	// A legacy .gitignore with the unanchored agents/ line (as-built v1–v6).
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("*.db\nagents/\nlogs/\n"), 0o600); err != nil {
+		t.Fatalf("write legacy gitignore: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("x = 1\n"), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "knowledge", "agents", "sec-1"), 0o700); err != nil {
+		t.Fatalf("mkdir knowledge: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "knowledge", "agents", "sec-1", "notes.md"), []byte("# notes\n"), 0o600); err != nil {
+		t.Fatalf("write knowledge file: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "agents"), 0o700); err != nil {
+		t.Fatalf("mkdir runtime agents: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "agents", "runtime.bin"), []byte("runtime"), 0o600); err != nil {
+		t.Fatalf("write runtime file: %v", err)
+	}
+
+	c := New(dir, true, 10*time.Millisecond, nil)
+	c.Trigger("knowledge-write", "knowledge/agents/sec-1/notes.md")
+	waitStatus(t, c, 5*time.Second)
+
+	files := gitOut(t, dir, "ls-files")
+	if !strings.Contains(files, "knowledge/agents/sec-1/notes.md") {
+		t.Fatalf("knowledge/agents file not tracked (anchored /agents/ missing?): %q", files)
+	}
+	if strings.Contains(files, "agents/runtime.bin") {
+		t.Fatalf("runtime agents/ dir should stay ignored: %q", files)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
+	if err != nil {
+		t.Fatalf("read gitignore: %v", err)
+	}
+	if strings.Contains(string(raw), "\nagents/\n") || !strings.Contains(string(raw), "/agents/") {
+		t.Fatalf(".gitignore not repaired to anchored /agents/: %q", raw)
+	}
+}
+
+func TestRepairGitignore(t *testing.T) {
+	got := repairGitignore("hub.sock\nagents/\nknowledge/\n")
+	if strings.Contains(got, "\nagents/\n") || !strings.Contains(got, "\n/agents/\n") {
+		t.Fatalf("repairGitignore = %q", got)
+	}
+	if repairGitignore("hub.sock\n/agents/\n") != "hub.sock\n/agents/\n" {
+		t.Fatalf("already-anchored gitignore should be unchanged")
+	}
+}

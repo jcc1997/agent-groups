@@ -1,0 +1,420 @@
+package app
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/infra/autogit"
+)
+
+func newM7GitEnv(t *testing.T) *m7Env {
+	t.Helper()
+	return newM7EnvOpts(t, 20*time.Millisecond, func(d *Deps) {
+		d.Git = autogit.New(d.DataDir, true, 15*time.Millisecond, nil)
+	})
+}
+
+func m7GitOut(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+	return string(out)
+}
+
+func m7WaitGitLog(t *testing.T, e *m7Env, substr string) string {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		cmd := exec.Command("git", "-C", e.dir, "log", "--oneline", "-1")
+		out, err := cmd.CombinedOutput()
+		if err == nil && strings.Contains(string(out), substr) {
+			return string(out)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	out, _ := exec.Command("git", "-C", e.dir, "log", "--oneline", "-1").CombinedOutput()
+	t.Fatalf("auto-git commit containing %q not found; last log: %q", substr, string(out))
+	return ""
+}
+
+func (e *m7Env) docsDir(parts ...string) string {
+	return filepath.Join(append([]string{e.dir, "knowledge"}, parts...)...)
+}
+
+func TestKnowledgeDocsAgentRootLifecycleAndAutogit(t *testing.T) {
+	e := newM7GitEnv(t)
+	leaderID, _ := e.createLeader("Leader A")
+	leaderB, _ := e.createLeader("Leader B")
+	_ = leaderB
+
+	// Write → file lives under knowledge/agents/<callerId>/ (no FTS, no DB row).
+	out, serr := e.callTool(leaderID, "knowledge_write", map[string]any{
+		"root": "agent", "path": "notes/plan.md", "content": "# Plan\n\nhello knowledge doc\nline two\n",
+	})
+	if serr != nil {
+		t.Fatalf("knowledge_write: %v", serr)
+	}
+	if out["path"] != "notes/plan.md" {
+		t.Fatalf("knowledge_write path = %v", out["path"])
+	}
+	abs := e.docsDir("agents", leaderID, "notes", "plan.md")
+	raw, err := os.ReadFile(abs)
+	if err != nil {
+		t.Fatalf("knowledge file not at expected path %s: %v", abs, err)
+	}
+	if string(raw) != "# Plan\n\nhello knowledge doc\nline two\n" {
+		t.Fatalf("file content = %q", raw)
+	}
+	// Auto-git commits the knowledge/agents file (anchored /agents/ ignore).
+	if log := m7WaitGitLog(t, e, "knowledge-write"); !strings.Contains(log, "knowledge-write") {
+		t.Fatalf("auto-git did not commit knowledge-write: %q", log)
+	}
+	files := m7GitOut(t, e.dir, "ls-files")
+	if !strings.Contains(files, "knowledge/agents/"+leaderID+"/notes/plan.md") {
+		t.Fatalf("knowledge/agents file not tracked by auto-git:\n%s", files)
+	}
+
+	// List (whole root + sub path).
+	list, serr := e.callTool(leaderID, "knowledge_list", map[string]any{"root": "agent"})
+	if serr != nil {
+		t.Fatalf("knowledge_list: %v", serr)
+	}
+	filesList, _ := list["files"].([]any)
+	if len(filesList) != 1 {
+		t.Fatalf("knowledge_list files = %v", list["files"])
+	}
+	if first, _ := filesList[0].(map[string]any); first["path"] != "notes/plan.md" {
+		t.Fatalf("knowledge_list entry = %v", first)
+	}
+	if sub, serr := e.callTool(leaderID, "knowledge_list", map[string]any{"root": "agent", "path": "notes"}); serr != nil || len(sub["files"].([]any)) != 1 {
+		t.Fatalf("knowledge_list sub: out=%v err=%v", sub, serr)
+	}
+
+	// Read (inline) + append + read again.
+	read, serr := e.callTool(leaderID, "knowledge_read", map[string]any{"root": "agent", "path": "notes/plan.md"})
+	if serr != nil {
+		t.Fatalf("knowledge_read: %v", serr)
+	}
+	if content, _ := read["content"].(string); !strings.Contains(content, "hello knowledge doc") {
+		t.Fatalf("knowledge_read content = %v", read)
+	}
+	if _, serr := e.callTool(leaderID, "knowledge_append", map[string]any{"root": "agent", "path": "notes/plan.md", "content": "appended line\n"}); serr != nil {
+		t.Fatalf("knowledge_append: %v", serr)
+	}
+	raw, _ = os.ReadFile(abs)
+	if !strings.HasSuffix(string(raw), "line two\nappended line\n") {
+		t.Fatalf("append content = %q", raw)
+	}
+
+	// Search: case-insensitive file traversal on the agent root (no FTS table).
+	search, serr := e.callTool(leaderID, "knowledge_search", map[string]any{"root": "agent", "query": "HELLO KNOWLEDGE"})
+	if serr != nil {
+		t.Fatalf("knowledge_search: %v", serr)
+	}
+	hits, _ := search["hits"].([]any)
+	if len(hits) != 1 {
+		t.Fatalf("knowledge_search hits = %v", search["hits"])
+	}
+	if hit, _ := hits[0].(map[string]any); hit["path"] != "notes/plan.md" {
+		t.Fatalf("knowledge_search hit = %v", hit)
+	}
+	// Another agent cannot read leader A's root: root=agent maps to its own dir.
+	if _, serr := e.callTool(leaderB, "knowledge_read", map[string]any{"root": "agent", "path": "notes/plan.md"}); serr == nil || serr.Code != shared.CodeNotFound {
+		t.Fatalf("leader B read leader A doc: want NOT_FOUND, got %v", serr)
+	}
+	// Traversal / absolute / backslash-smuggled .. are KNOWLEDGE_PATH_INVALID.
+	for _, bad := range []string{"../" + leaderID + "/notes/plan.md", "/etc/passwd", "notes/../../x.md", "a/../b.md", "..\\x.md"} {
+		_, serr := e.callTool(leaderB, "knowledge_read", map[string]any{"root": "agent", "path": bad})
+		if serr == nil || serr.Code != shared.CodeKnowledgePathInvalid {
+			t.Fatalf("path %q: want KNOWLEDGE_PATH_INVALID, got %v", bad, serr)
+		}
+		if shared.HTTPStatus(shared.CodeKnowledgePathInvalid) != 400 {
+			t.Fatalf("KNOWLEDGE_PATH_INVALID status != 400")
+		}
+	}
+
+	// Delete → file gone, read = NOT_FOUND; auto-git sees the delete.
+	if _, serr := e.callTool(leaderID, "knowledge_delete", map[string]any{"root": "agent", "path": "notes/plan.md"}); serr != nil {
+		t.Fatalf("knowledge_delete: %v", serr)
+	}
+	if _, err := os.Stat(abs); !os.IsNotExist(err) {
+		t.Fatalf("knowledge file still exists after delete")
+	}
+	if _, serr := e.callTool(leaderID, "knowledge_read", map[string]any{"root": "agent", "path": "notes/plan.md"}); serr == nil || serr.Code != shared.CodeNotFound {
+		t.Fatalf("read after delete: want NOT_FOUND, got %v", serr)
+	}
+	if log := m7WaitGitLog(t, e, "knowledge-delete"); !strings.Contains(log, "knowledge-delete") {
+		t.Fatalf("auto-git did not commit knowledge-delete: %q", log)
+	}
+	m7WaitAutoGitIdle(t, e)
+}
+
+func TestKnowledgeDocsPathSymlinkAndSizeGuards(t *testing.T) {
+	e := newM7Env(t)
+	leaderID, _ := e.createLeader("Leader A")
+
+	// Symlink escape: a symlink inside the agent root pointing outside must not
+	// be readable/writable/listed.
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret.md"), []byte("outside secret"), 0o600); err != nil {
+		t.Fatalf("write outside: %v", err)
+	}
+	agentDir := e.docsDir("agents", leaderID)
+	if err := os.MkdirAll(agentDir, 0o700); err != nil {
+		t.Fatalf("mkdir agent dir: %v", err)
+	}
+	if err := os.Symlink(outside, filepath.Join(agentDir, "escape")); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	if _, serr := e.callTool(leaderID, "knowledge_read", map[string]any{"root": "agent", "path": "escape/secret.md"}); serr == nil || serr.Code != shared.CodeKnowledgePathInvalid {
+		t.Fatalf("symlink escape read: want KNOWLEDGE_PATH_INVALID, got %v", serr)
+	}
+	if _, serr := e.callTool(leaderID, "knowledge_write", map[string]any{"root": "agent", "path": "escape/pwn.md", "content": "x"}); serr == nil || serr.Code != shared.CodeKnowledgePathInvalid {
+		t.Fatalf("symlink escape write: want KNOWLEDGE_PATH_INVALID, got %v", serr)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "pwn.md")); !os.IsNotExist(err) {
+		t.Fatalf("symlink escape wrote outside the root")
+	}
+	if lst, serr := e.callTool(leaderID, "knowledge_list", map[string]any{"root": "agent"}); serr != nil {
+		t.Fatalf("list with symlink: %v", serr)
+	} else if entries, _ := lst["files"].([]any); len(entries) != 0 {
+		t.Fatalf("symlink target listed: %v", entries)
+	}
+
+	// Size: write >256KB rejected; append that would exceed 256KB rejected and
+	// leaves the file untouched.
+	over := strings.Repeat("x", 256*1024+1)
+	if _, serr := e.callTool(leaderID, "knowledge_write", map[string]any{"root": "agent", "path": "big.md", "content": over}); serr == nil || serr.Code != shared.CodeBadArg {
+		t.Fatalf("oversized write: want BAD_ARG, got %v", serr)
+	}
+	base := strings.Repeat("a", 200*1024)
+	if _, serr := e.callTool(leaderID, "knowledge_write", map[string]any{"root": "agent", "path": "near.md", "content": base}); serr != nil {
+		t.Fatalf("write 200KB: %v", serr)
+	}
+	if _, serr := e.callTool(leaderID, "knowledge_append", map[string]any{"root": "agent", "path": "near.md", "content": strings.Repeat("b", 100*1024)}); serr == nil || serr.Code != shared.CodeBadArg {
+		t.Fatalf("oversized append: want BAD_ARG, got %v", serr)
+	}
+	raw, _ := os.ReadFile(e.docsDir("agents", leaderID, "near.md"))
+	if len(raw) != len(base) {
+		t.Fatalf("oversized append changed the file: %d bytes, want %d", len(raw), len(base))
+	}
+
+	// Directory paths are rejected as BAD_ARG, empty path as BAD_ARG.
+	if _, serr := e.callTool(leaderID, "knowledge_write", map[string]any{"root": "agent", "path": "dir/a.md", "content": "a"}); serr != nil {
+		t.Fatalf("write nested: %v", serr)
+	}
+	if _, serr := e.callTool(leaderID, "knowledge_read", map[string]any{"root": "agent", "path": "dir"}); serr == nil || serr.Code != shared.CodeBadArg {
+		t.Fatalf("read dir: want BAD_ARG, got %v", serr)
+	}
+	if _, serr := e.callTool(leaderID, "knowledge_delete", map[string]any{"root": "agent", "path": ""}); serr == nil || serr.Code != shared.CodeBadArg {
+		t.Fatalf("delete empty path: want BAD_ARG, got %v", serr)
+	}
+}
+
+func TestKnowledgeDocsReadMaterializesLargeOutputToTmp(t *testing.T) {
+	e := newM7Env(t)
+	leaderID, _ := e.createLeader("Leader A")
+	content := strings.Repeat("line-of-knowledge\n", 200) // > 1KB inline cap
+	if _, serr := e.callTool(leaderID, "knowledge_write", map[string]any{"root": "agent", "path": "big-read.md", "content": content}); serr != nil {
+		t.Fatalf("write large: %v", serr)
+	}
+	out, serr := e.callTool(leaderID, "knowledge_read", map[string]any{"root": "agent", "path": "big-read.md"})
+	if serr != nil {
+		t.Fatalf("read large: %v", serr)
+	}
+	if tr, _ := out["truncated"].(bool); !tr {
+		t.Fatalf("large knowledge_read should be truncated to tmp: %v", out)
+	}
+	tmpDir, _ := out["tmpDir"].(string)
+	if tmpDir == "" {
+		t.Fatalf("large knowledge_read missing tmpDir: %v", out)
+	}
+	raw, err := os.ReadFile(filepath.Join(tmpDir, "output.txt"))
+	if err != nil {
+		t.Fatalf("read materialized output: %v", err)
+	}
+	if !strings.Contains(string(raw), "line-of-knowledge") {
+		t.Fatalf("materialized output missing content")
+	}
+}
+
+func TestKnowledgeDocsBossRootPermissions(t *testing.T) {
+	e := newM7Env(t)
+	leaderID, _ := e.createLeader("Leader A")
+	niumaID, _ := e.createNiuma(leaderID, "Niuma A")
+	secID, _ := e.seedSecretary()
+
+	// Niuma can never touch the boss root (read/list/search/write).
+	for _, call := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"knowledge_list", map[string]any{"root": "boss"}},
+		{"knowledge_read", map[string]any{"root": "boss", "path": "prefs/tone.md"}},
+		{"knowledge_search", map[string]any{"root": "boss", "query": "terse"}},
+		{"knowledge_write", map[string]any{"root": "boss", "path": "x.md", "content": "x"}},
+	} {
+		_, serr := e.callTool(niumaID, call.tool, call.args)
+		if serr == nil || serr.Code != shared.CodeKnowledgeRootForbidden {
+			t.Fatalf("niuma %s boss root: want KNOWLEDGE_ROOT_FORBIDDEN, got %v", call.tool, serr)
+		}
+	}
+	// Leader may read but not write/delete the boss root.
+	if _, serr := e.callTool(leaderID, "knowledge_write", map[string]any{"root": "boss", "path": "prefs/tone.md", "content": "terse"}); serr == nil || serr.Code != shared.CodeKnowledgeRootForbidden {
+		t.Fatalf("leader write boss root: want KNOWLEDGE_ROOT_FORBIDDEN, got %v", serr)
+	}
+	if _, serr := e.callTool(leaderID, "knowledge_delete", map[string]any{"root": "boss", "path": "prefs/tone.md"}); serr == nil || serr.Code != shared.CodeKnowledgeRootForbidden {
+		t.Fatalf("leader delete boss root: want KNOWLEDGE_ROOT_FORBIDDEN, got %v", serr)
+	}
+
+	// Secretary writes the boss root.
+	if _, serr := e.callTool(secID, "knowledge_write", map[string]any{"root": "boss", "path": "prefs/tone.md", "content": "boss prefers terse replies\n"}); serr != nil {
+		t.Fatalf("secretary write boss root: %v", serr)
+	}
+	abs := e.docsDir("boss", "prefs", "tone.md")
+	if raw, err := os.ReadFile(abs); err != nil || !strings.Contains(string(raw), "terse") {
+		t.Fatalf("boss root file missing at %s: %v %q", abs, err, raw)
+	}
+	// Leader + secretary can read/list/search it.
+	if out, serr := e.callTool(leaderID, "knowledge_read", map[string]any{"root": "boss", "path": "prefs/tone.md"}); serr != nil {
+		t.Fatalf("leader read boss root: %v", serr)
+	} else if c, _ := out["content"].(string); !strings.Contains(c, "terse") {
+		t.Fatalf("leader read boss content = %v", out)
+	}
+	if lst, serr := e.callTool(leaderID, "knowledge_list", map[string]any{"root": "boss"}); serr != nil || len(lst["files"].([]any)) != 1 {
+		t.Fatalf("leader list boss root: out=%v err=%v", lst, serr)
+	}
+	if hit, serr := e.callTool(leaderID, "knowledge_search", map[string]any{"root": "boss", "query": "terse"}); serr != nil || len(hit["hits"].([]any)) != 1 {
+		t.Fatalf("leader search boss root: out=%v err=%v", hit, serr)
+	}
+	// Secretary can append/delete; leader cannot append.
+	if _, serr := e.callTool(leaderID, "knowledge_append", map[string]any{"root": "boss", "path": "prefs/tone.md", "content": "more"}); serr == nil || serr.Code != shared.CodeKnowledgeRootForbidden {
+		t.Fatalf("leader append boss root: want KNOWLEDGE_ROOT_FORBIDDEN, got %v", serr)
+	}
+	if _, serr := e.callTool(secID, "knowledge_append", map[string]any{"root": "boss", "path": "prefs/tone.md", "content": "no fluff\n"}); serr != nil {
+		t.Fatalf("secretary append boss root: %v", serr)
+	}
+	if _, serr := e.callTool(secID, "knowledge_delete", map[string]any{"root": "boss", "path": "prefs/tone.md"}); serr != nil {
+		t.Fatalf("secretary delete boss root: %v", serr)
+	}
+
+	// Niuma can still use its own agent root.
+	if _, serr := e.callTool(niumaID, "knowledge_write", map[string]any{"root": "agent", "path": "scratch.md", "content": "my notes"}); serr != nil {
+		t.Fatalf("niuma agent root write: %v", serr)
+	}
+	if out, serr := e.callTool(niumaID, "knowledge_read", map[string]any{"root": "agent", "path": "scratch.md"}); serr != nil || !strings.Contains(out["content"].(string), "my notes") {
+		t.Fatalf("niuma agent root read: out=%v err=%v", out, serr)
+	}
+}
+
+func TestKnowledgeDocsProjectRootSharesKBTruth(t *testing.T) {
+	e := newM7Env(t)
+	leaderID, _ := e.createLeader("Leader A")
+	niumaID, _ := e.createNiuma(leaderID, "Niuma A")
+	secID, _ := e.seedSecretary()
+
+	now := nowString()
+	proj := shared.Project{ID: "proj-docs", Name: "Docs", Status: shared.ProjectActive, CreatedAt: now, UpdatedAt: now}
+	if err := e.store.CreateProject(e.ctx, proj); err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+
+	// Niuma cannot write project knowledge (read/list/search are allowed).
+	if _, serr := e.callTool(niumaID, "knowledge_write", map[string]any{"root": "project", "projectId": proj.ID, "path": "a.md", "content": "x"}); serr == nil || serr.Code != shared.CodeKnowledgeRootForbidden {
+		t.Fatalf("niuma project write: want KNOWLEDGE_ROOT_FORBIDDEN, got %v", serr)
+	}
+	// Missing projectId is BAD_ARG; unknown project is NOT_FOUND.
+	if _, serr := e.callTool(leaderID, "knowledge_write", map[string]any{"root": "project", "path": "a.md", "content": "x"}); serr == nil || serr.Code != shared.CodeBadArg {
+		t.Fatalf("project root without projectId: want BAD_ARG, got %v", serr)
+	}
+	if _, serr := e.callTool(leaderID, "knowledge_list", map[string]any{"root": "project", "projectId": "proj-missing"}); serr == nil || serr.Code != shared.CodeNotFound {
+		t.Fatalf("unknown project: want NOT_FOUND, got %v", serr)
+	}
+
+	// Leader writes through knowledge_write → same truth file as kb_*.
+	if _, serr := e.callTool(leaderID, "knowledge_write", map[string]any{
+		"root": "project", "projectId": proj.ID, "path": "design/api.md", "content": "# API\n\n订单接口设计文档\n",
+	}); serr != nil {
+		t.Fatalf("leader project knowledge_write: %v", serr)
+	}
+	abs := filepath.Join(e.dir, "projects", proj.ID, "knowledge", "design", "api.md")
+	if raw, err := os.ReadFile(abs); err != nil || !strings.Contains(string(raw), "订单接口设计文档") {
+		t.Fatalf("project knowledge file missing at %s: %v", abs, err)
+	}
+	// kb_read sees the same content (single truth, no second copy).
+	kb, serr := e.callTool(leaderID, "kb_read", map[string]any{"projectId": proj.ID, "path": "design/api.md"})
+	if serr != nil {
+		t.Fatalf("kb_read project doc: %v", serr)
+	}
+	if c, _ := kb["content"].(string); !strings.Contains(c, "订单接口设计文档") {
+		t.Fatalf("kb_read content = %v", kb)
+	}
+	// knowledge_list lists the project knowledge files.
+	if lst, serr := e.callTool(leaderID, "knowledge_list", map[string]any{"root": "project", "projectId": proj.ID}); serr != nil || len(lst["files"].([]any)) != 1 {
+		t.Fatalf("project knowledge_list: out=%v err=%v", lst, serr)
+	}
+	// knowledge_search root=project uses the kb FTS index (same hit as kb_search).
+	if hit, serr := e.callTool(leaderID, "knowledge_search", map[string]any{"root": "project", "projectId": proj.ID, "query": "订单接口设计"}); serr != nil {
+		t.Fatalf("project knowledge_search: %v", serr)
+	} else if hits, _ := hit["hits"].([]any); len(hits) != 1 {
+		t.Fatalf("project knowledge_search hits = %v", hit["hits"])
+	}
+	// Niuma can read/list/search project knowledge (kb read permission).
+	if out, serr := e.callTool(niumaID, "knowledge_read", map[string]any{"root": "project", "projectId": proj.ID, "path": "design/api.md"}); serr != nil || !strings.Contains(out["content"].(string), "订单接口设计文档") {
+		t.Fatalf("niuma project knowledge_read: out=%v err=%v", out, serr)
+	}
+
+	// Secretary has boss-level project knowledge access: kb_write + knowledge_append.
+	if _, serr := e.callTool(secID, "kb_write", map[string]any{"projectId": proj.ID, "path": "design/api.md", "content": "# API\n\n订单接口设计文档 v2\n", "mode": "overwrite"}); serr != nil {
+		t.Fatalf("secretary kb_write: %v", serr)
+	}
+	if _, serr := e.callTool(secID, "knowledge_append", map[string]any{"root": "project", "projectId": proj.ID, "path": "design/api.md", "content": "补充：幂等约定\n"}); serr != nil {
+		t.Fatalf("secretary project knowledge_append: %v", serr)
+	}
+	raw, _ := os.ReadFile(abs)
+	if !strings.Contains(string(raw), "v2") || !strings.Contains(string(raw), "幂等约定") {
+		t.Fatalf("secretary edits not in shared truth: %q", raw)
+	}
+	// Delete via knowledge_delete removes the file from disk and the kb FTS index.
+	if _, serr := e.callTool(secID, "knowledge_delete", map[string]any{"root": "project", "projectId": proj.ID, "path": "design/api.md"}); serr != nil {
+		t.Fatalf("secretary project knowledge_delete: %v", serr)
+	}
+	if _, err := os.Stat(abs); !os.IsNotExist(err) {
+		t.Fatalf("project knowledge file still exists after delete")
+	}
+	if _, serr := e.callTool(leaderID, "kb_read", map[string]any{"projectId": proj.ID, "path": "design/api.md"}); serr == nil || serr.Code != shared.CodeNotFound {
+		t.Fatalf("kb_read after knowledge_delete: want NOT_FOUND, got %v", serr)
+	}
+	if hit, serr := e.callTool(leaderID, "kb_search", map[string]any{"projectId": proj.ID, "query": "订单接口设计"}); serr != nil || len(hit["hits"].([]any)) != 0 {
+		t.Fatalf("kb_search after delete: out=%v err=%v", hit, serr)
+	}
+	// Niuma kb_write remains forbidden (only leader/secretary may write project knowledge).
+	if _, serr := e.callTool(niumaID, "kb_write", map[string]any{"projectId": proj.ID, "path": "x.md", "content": "x"}); serr == nil || serr.Code != shared.CodeToolForbidden {
+		t.Fatalf("niuma kb_write: want TOOL_FORBIDDEN, got %v", serr)
+	}
+}
+
+// m7WaitAutoGitIdle waits until auto-git has no pending debounced commit, so
+// t.TempDir cleanup cannot race an in-flight git process.
+func m7WaitAutoGitIdle(t *testing.T, e *m7Env) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		time.Sleep(80 * time.Millisecond) // > debounce window
+		out, err := exec.Command("git", "-C", e.dir, "status", "--porcelain").CombinedOutput()
+		if err != nil {
+			return
+		}
+		if strings.TrimSpace(string(out)) == "" {
+			return
+		}
+	}
+}

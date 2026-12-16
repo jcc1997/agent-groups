@@ -33,6 +33,7 @@ type SayBatch struct {
 	RoomID          string     `json:"roomId"`
 	ThreadRootID    string     `json:"threadRootId,omitempty"`
 	Messages        []SayInput `json:"messages"`
+	Mentions        []string   `json:"mentions,omitempty"`
 	ClientRequestID string     `json:"clientRequestId,omitempty"`
 }
 
@@ -71,23 +72,30 @@ func ValidateSayBatch(room shared.Room, authorRole string, batch SayBatch) *shar
 			if authorRole != shared.RoleLeader {
 				return shared.Forbidden("only a leader can post notice cards")
 			}
-			if room.Kind != shared.RoomDirect {
-				return shared.Forbidden("notice cards are only allowed in the direct chat with boss")
+			if room.Kind != shared.RoomLeader {
+				return shared.Forbidden("notice cards are only allowed in the leader room")
 			}
 		case shared.MessageApprovalRequest:
 			if authorRole != shared.RoleLeader {
 				return shared.Forbidden("only a leader can post approval_request cards")
 			}
-			if room.Kind != shared.RoomDirect {
-				return shared.Forbidden("approval_request cards are only allowed in the direct chat with boss")
+			if room.Kind != shared.RoomLeader {
+				return shared.Forbidden("approval_request cards are only allowed in the leader room")
 			}
 			if err := ValidateApprovalData(m.Data); err != nil {
 				return err
 			}
 		case shared.MessageDecision:
-			return shared.Forbidden("decision messages can only be sent by boss")
+			if authorRole != shared.RoleSecretary {
+				return shared.Forbidden("decision messages can only be sent by boss or secretary")
+			}
+			if _, err := ParseDecision(m.Data); err != nil {
+				return err
+			}
 		case shared.MessageAcceptance:
 			return shared.Forbidden("acceptance cards can only be created by acceptance_submit")
+		case shared.MessageMeetingRequest:
+			return shared.Forbidden("meeting_request cards can only be created by the meeting_request tool")
 		default:
 			return shared.Errorf(shared.CodeBadArg, "messages[%d].kind %q is not allowed", i, kind)
 		}
@@ -154,17 +162,6 @@ func ParseDecision(raw json.RawMessage) (shared.DecisionData, *shared.Error) {
 		return d, shared.BadArg("data.decision must be approved or rejected")
 	}
 	return d, nil
-}
-
-// CardTodoKind returns the todo kind a card message produces, if any (D3 §2.5).
-func CardTodoKind(messageKind string) (string, bool) {
-	switch messageKind {
-	case shared.MessageApprovalRequest:
-		return shared.TodoApproval, true
-	case shared.MessageAcceptance:
-		return shared.TodoAcceptance, true
-	}
-	return "", false
 }
 
 // Decisionable reports whether a card message kind can be decided by boss.

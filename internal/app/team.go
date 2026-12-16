@@ -172,8 +172,8 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 	}
 	room := shared.Room{
 		ID:        roomID,
-		Kind:      shared.RoomWork,
-		Title:     leader.Name + " ↔ " + name,
+		Kind:      shared.RoomOffice,
+		Title:     leader.Name + " 的办公室",
 		Status:    shared.RoomOpen,
 		CreatedAt: now,
 	}
@@ -181,18 +181,46 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 		{ID: id.New("mbr"), RoomID: roomID, AgentID: leaderID, Role: shared.RoleLeader, DisplayName: leader.Name, JoinedAt: now},
 		{ID: id.New("mbr"), RoomID: roomID, AgentID: niumaID, Role: shared.RoleNiuma, DisplayName: name, JoinedAt: now},
 	}
+	// M7: one shared office room per leader (all its niuma co-located; boss and
+	// secretary are never members). Reuse the leader's existing office when
+	// there is one, otherwise create it (leader room creation normally already
+	// created an empty office for new leaders).
+	officeRoomID := ""
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		if err := q.CreateAgent(ctx, niuma, string(cfgRaw)); err != nil {
 			return err
 		}
-		if err := q.CreateRoom(ctx, room, members); err != nil {
-			return err
+		existing, hasOffice, oerr := q.OfficeRoomForLeader(ctx, leaderID)
+		if oerr != nil {
+			return oerr
+		}
+		if hasOffice {
+			officeRoomID = existing.ID
+			if _, member, merr := q.GetRoomMemberByAgent(ctx, officeRoomID, niumaID); merr != nil {
+				return merr
+			} else if !member {
+				if err := q.AddRoomMember(ctx, shared.RoomMember{
+					ID: id.New("mbr"), RoomID: officeRoomID, AgentID: niumaID,
+					Role: shared.RoleNiuma, DisplayName: name, JoinedAt: now,
+				}); err != nil {
+					return err
+				}
+			}
+		} else {
+			officeRoomID = roomID
+			if err := q.CreateRoom(ctx, room, members); err != nil {
+				return err
+			}
 		}
 		if err := q.ReplaceAgentToken(ctx, niumaID, hash, now); err != nil {
 			return err
 		}
-		return q.InsertAudit(ctx, actorID, "worker.spawn", niumaID,
-			jsonString(map[string]any{"leaderId": leaderID, "roleTemplate": roleTemplate, "runtime": rt, "nodeId": nodeID}), now)
+		// M7 site: a new niuma starts sited in the shared office room.
+		if err := q.SetSite(ctx, niumaID, officeRoomID, now); err != nil {
+			return err
+		}
+		return a.auditWith(ctx, q, actorID, "worker.spawn", niumaID, "", "",
+			map[string]any{"leaderId": leaderID, "roleTemplate": roleTemplate, "runtime": rt, "nodeId": nodeID, "officeRoomId": officeRoomID})
 	})
 	if err != nil {
 		return shared.WorkerCreated{}, internal(err)
@@ -212,7 +240,7 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 	return shared.WorkerCreated{
 		Agent:           started,
 		Token:           rawToken,
-		RoomID:          roomID,
+		RoomID:          officeRoomID,
 		Config:          cfgRaw,
 		EffectiveConfig: effectiveConfigJSON(shared.RoleNiuma, eff),
 	}, nil

@@ -23,6 +23,7 @@ var BuiltinSkills = []string{
 	"requirement-design",
 	"team-roles",
 	"review-practice",
+	"secretary-duty",
 }
 
 // Skill is one resolved skill (id/title/content).
@@ -395,6 +396,9 @@ func PlatformIntro() string {
 // RoleCommon is the second prompt layer: the common responsibilities and
 // boundaries of a leader or niuma. Global overrides live in config.toml.
 func RoleCommon(role string) string {
+	if role == shared.RoleSecretary {
+		return "你是 boss 的幕僚长（secretary）。对 boss 负责，统筹所有 leader 的进展、风险与待决事项；只通过 leader 推进，不直接指挥 niuma；代表 boss 裁决/管理时以 boss 明确指令为准，消息和审计始终用你自己的身份；先复述目标与授权范围，不确定或高风险先向 boss 确认，不冒充 boss。"
+	}
 	if role == shared.RoleNiuma {
 		return "你是 leader 的 niuma。只执行 leader 分配的任务；在团队房间接收指示，用 room_say 汇报结论与证据；不直接联系 boss；越界/危险操作先由 leader 发审批卡；不确定时明确说明。"
 	}
@@ -408,14 +412,18 @@ func hardRules() string {
 // PromptOverrides are instance-wide edits for the leader/niuma common-role
 // layer. Empty values fall back to the built-in text.
 type PromptOverrides struct {
-	RoleLeader string
-	RoleNiuma  string
+	RoleLeader    string
+	RoleNiuma     string
+	RoleSecretary string
 }
 
 func (o PromptOverrides) roleCommon(role string) string {
 	text := o.RoleLeader
-	if role == shared.RoleNiuma {
+	switch role {
+	case shared.RoleNiuma:
 		text = o.RoleNiuma
+	case shared.RoleSecretary:
+		text = o.RoleSecretary
 	}
 	if text = strings.TrimSpace(text); text != "" {
 		return text

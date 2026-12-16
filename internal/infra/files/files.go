@@ -30,17 +30,16 @@ func (w *KnowledgeWriter) WriteKnowledge(_ context.Context, projectID, relPath, 
 	if strings.TrimSpace(projectID) == "" {
 		return "", fmt.Errorf("projectId is required")
 	}
-	clean := filepath.Clean(filepath.FromSlash(relPath))
-	if clean == "." || filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") {
-		return "", fmt.Errorf("invalid knowledge path %q", relPath)
-	}
 	root := filepath.Join(w.dataDir, "projects", safeSegment(projectID), "knowledge")
-	abs := filepath.Join(root, clean)
-	if !strings.HasPrefix(abs+string(filepath.Separator), root+string(filepath.Separator)) {
-		return "", fmt.Errorf("knowledge path escapes root")
+	abs, err := secureJoin(root, relPath)
+	if err != nil {
+		return "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(abs), 0o700); err != nil {
 		return "", fmt.Errorf("create knowledge dir: %w", err)
+	}
+	if err := checkSymlinkEscape(root, abs); err != nil {
+		return "", err
 	}
 	if err := os.WriteFile(abs, []byte(content), 0o600); err != nil {
 		return "", fmt.Errorf("write knowledge file: %w", err)
@@ -57,21 +56,13 @@ func (w *KnowledgeWriter) knowledgeRoot(projectID string) (string, error) {
 }
 
 // resolveKnowledgePath joins relPath below the knowledge root, rejecting
-// absolute paths and traversal.
+// absolute paths, traversal and symlink escapes.
 func (w *KnowledgeWriter) resolveKnowledgePath(projectID, relPath string) (string, error) {
 	root, err := w.knowledgeRoot(projectID)
 	if err != nil {
 		return "", err
 	}
-	clean := filepath.Clean(filepath.FromSlash(relPath))
-	if clean == "." || filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") {
-		return "", fmt.Errorf("invalid knowledge path %q", relPath)
-	}
-	abs := filepath.Join(root, clean)
-	if !strings.HasPrefix(abs+string(filepath.Separator), root+string(filepath.Separator)) {
-		return "", fmt.Errorf("knowledge path escapes root")
-	}
-	return abs, nil
+	return secureJoin(root, relPath)
 }
 
 // ReadKnowledge reads a knowledge markdown file.

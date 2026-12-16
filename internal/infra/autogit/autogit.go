@@ -31,7 +31,7 @@ const ignoreFile = `hub.sock
 *.lock
 logs/
 workspaces/
-agents/
+/agents/
 tmp/
 cache/
 .DS_Store
@@ -271,12 +271,9 @@ func (c *Committer) commit(ctx context.Context, trigger, summary string) error {
 			return err
 		}
 	}
-	ignorePath := filepath.Join(c.dir, ".gitignore")
-	if _, err := os.Stat(ignorePath); os.IsNotExist(err) {
-		if err := os.WriteFile(ignorePath, []byte(ignoreFile), 0o600); err != nil {
-			c.setError(err.Error())
-			return err
-		}
+	if err := ensureGitignore(c.dir); err != nil {
+		c.setError(err.Error())
+		return err
 	}
 	runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -324,4 +321,41 @@ func (c *Committer) setError(msg string) {
 	if len(msg) > 500 {
 		c.status.LastError = msg[:500]
 	}
+}
+
+// ensureGitignore writes the default data-dir .gitignore when missing and
+// repairs the legacy unanchored `agents/` line. M7: runtime dir is /agents/
+// while knowledge/agents/** must be tracked by auto-git (D4 §9.1).
+func ensureGitignore(dir string) error {
+	ignorePath := filepath.Join(dir, ".gitignore")
+	raw, err := os.ReadFile(ignorePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return os.WriteFile(ignorePath, []byte(ignoreFile), 0o600)
+		}
+		return err
+	}
+	updated := repairGitignore(string(raw))
+	if updated == string(raw) {
+		return nil
+	}
+	return os.WriteFile(ignorePath, []byte(updated), 0o600)
+}
+
+// repairGitignore anchors a bare `agents/` (or `agents`) ignore line to `/agents/`
+// so nested knowledge/agents/** / projects/**/agents/** content stays tracked.
+func repairGitignore(content string) string {
+	lines := strings.Split(content, "\n")
+	changed := false
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "agents/" || trimmed == "agents" {
+			lines[i] = "/agents/"
+			changed = true
+		}
+	}
+	if !changed {
+		return content
+	}
+	return strings.Join(lines, "\n")
 }

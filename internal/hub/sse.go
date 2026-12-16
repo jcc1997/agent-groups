@@ -97,7 +97,7 @@ func writeSSEResync(w io.Writer, after, oldest, latest int64) error {
 			"after":        after,
 			"oldestRingId": oldest,
 			"latestId":     latest,
-			"hint":         "Last-Event-ID is outside the replay window; refetch messages/todos via REST",
+			"hint":         "Last-Event-ID is outside the replay window; refetch messages via REST",
 		},
 	}
 	raw, err := json.Marshal(payload)

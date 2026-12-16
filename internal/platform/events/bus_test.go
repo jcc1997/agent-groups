@@ -2,6 +2,7 @@ package events
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -19,34 +20,47 @@ func recv(t *testing.T, ch <-chan Event, timeout time.Duration) (Event, bool) {
 func TestPublishSubscribeAndReplay(t *testing.T) {
 	bus := New()
 	bus.Publish("message.created", map[string]any{"roomId": "room_1"})
-	bus.Publish("todo.created", map[string]any{"todoId": "todo_1"})
+	// M7 / CR-004 SSE surface: site.changed / meeting.updated / message.updated
+	// are the new event types (todo.* events were removed).
+	bus.Publish("site.changed", map[string]any{
+		"agentId": "ag_1", "previousRoomId": "room_1", "currentRoomId": "room_2",
+		"reason": "force_recall", "actor": "boss",
+	})
+	bus.Publish("meeting.updated", map[string]any{"meeting": map[string]any{"id": "mtg_1", "status": "open"}})
+	bus.Publish("message.updated", map[string]any{"roomId": "room_1", "message": map[string]any{"id": "msg_1"}})
 
 	// Replay of everything after id 0.
-	replay, ch, cancel := bus.Subscribe(0, 8)
+	replay, ch, cancel := bus.Subscribe(0, 16)
 	defer cancel()
-	if len(replay) != 2 {
-		t.Fatalf("replay = %d, want 2", len(replay))
+	if len(replay) != 4 {
+		t.Fatalf("replay = %d, want 4", len(replay))
 	}
-	if replay[0].Type != "message.created" || replay[1].ID != 2 {
-		t.Fatalf("replay = %+v", replay)
+	wantTypes := []string{"message.created", "site.changed", "meeting.updated", "message.updated"}
+	for i, want := range wantTypes {
+		if replay[i].Type != want || replay[i].ID != int64(i+1) {
+			t.Fatalf("replay[%d] = %+v, want type %s id %d", i, replay[i], want, i+1)
+		}
+	}
+	if strings.Contains(replay[1].Type, "todo") || strings.Contains(replay[2].Type, "todo") {
+		t.Fatalf("todo event type must not be used anymore: %+v", replay)
 	}
 	var payload map[string]any
-	if err := json.Unmarshal(replay[0].Data, &payload); err != nil || payload["roomId"] != "room_1" {
-		t.Fatalf("event data = %s", replay[0].Data)
+	if err := json.Unmarshal(replay[1].Data, &payload); err != nil || payload["currentRoomId"] != "room_2" || payload["reason"] != "force_recall" {
+		t.Fatalf("site.changed data = %s", replay[1].Data)
 	}
 
 	// Replay resumes after the given id and only new live events follow.
-	replay, ch2, cancel2 := bus.Subscribe(2, 8)
+	replay, ch2, cancel2 := bus.Subscribe(4, 8)
 	defer cancel2()
 	if len(replay) != 0 {
-		t.Fatalf("replay after id 2 = %+v", replay)
+		t.Fatalf("replay after id 4 = %+v", replay)
 	}
 	last := bus.Publish("room.closed", map[string]any{"roomId": "room_1"})
-	if last != 3 {
-		t.Fatalf("event id = %d, want 3", last)
+	if last != 5 {
+		t.Fatalf("event id = %d, want 5", last)
 	}
 	ev, ok := recv(t, ch2, time.Second)
-	if !ok || ev.Type != "room.closed" || ev.ID != 3 {
+	if !ok || ev.Type != "room.closed" || ev.ID != 5 {
 		t.Fatalf("live event = %+v ok=%v", ev, ok)
 	}
 	_ = ch

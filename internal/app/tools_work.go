@@ -7,7 +7,6 @@ import (
 
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
-	"agent-groups/internal/domain/todos"
 	"agent-groups/internal/domain/work"
 	"agent-groups/internal/platform/id"
 )
@@ -91,8 +90,10 @@ func registerWorkTools() {
 
 // ----- acceptance -----
 
-// toolAcceptanceSubmit creates the acceptance room + first acceptance card +
-// todo in one transaction (M3, D3 §2.4 acceptance_submit).
+// toolAcceptanceSubmit creates the acceptance room + first acceptance card in
+// one transaction (M3/M7, D3 §2.4): members are boss + leader + secretary;
+// niuma can never join. acceptance_submit itself does NOT change any site
+// (CR-004: no todo; the card is derived from messages + acceptances).
 func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var in shared.AcceptanceSubmitInput
 	if derr := decodeArgs(raw, &in); derr != nil {
@@ -129,12 +130,6 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 	} else if !ok {
 		return nil, shared.NotFound("project not found")
 	}
-	if pending, ok, err := a.store.PendingTodo(ctx, agentID); err != nil {
-		return nil, internal(err)
-	} else if ok {
-		return nil, shared.NewError(shared.CodeTodoExists, "leader already has a pending todo").
-			WithHint("current todo: " + pending.Kind + "; resolve it before submitting acceptance")
-	}
 
 	evidenceJSON, _ := json.Marshal(in.Evidence)
 	if len(in.Evidence) == 0 {
@@ -144,7 +139,6 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 	var (
 		room       shared.Room
 		card       shared.Message
-		todo       shared.Todo
 		acceptance shared.Acceptance
 	)
 	now := nowString()
@@ -191,29 +185,18 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 		Status:        shared.AcceptanceSubmitted,
 		CreatedAt:     now,
 	}
-	todo = shared.Todo{
-		ID:       id.New("todo"),
-		LeaderID: agentID,
-		Kind:     shared.TodoAcceptance,
-		Title:    truncateTitle("验收：" + req.Title),
-		RefID:    cardID,
-		Context: todos.BuildContext(todos.CardContext{
-			RoomID:        roomID,
-			RoomKind:      shared.RoomAcceptance,
-			CardID:        cardID,
-			Kind:          shared.MessageAcceptance,
-			Summary:       in.Summary,
-			Branch:        in.Branch,
-			RequirementID: req.ID,
-		}),
-		Status:    shared.TodoPending,
-		CreatedAt: now,
-	}
 
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		members := []shared.RoomMember{
 			{ID: id.New("mbr"), RoomID: roomID, Role: shared.RoleBoss, DisplayName: "Boss", JoinedAt: now},
 			{ID: id.New("mbr"), RoomID: roomID, AgentID: agentID, Role: shared.RoleLeader, DisplayName: agent.Name, JoinedAt: now},
+		}
+		// M7: acceptance rooms include the secretary (boss + leader + secretary;
+		// niuma is never a member).
+		if sec, ok, serr := q.GetAgentByRole(ctx, shared.RoleSecretary); serr != nil {
+			return serr
+		} else if ok {
+			members = append(members, shared.RoomMember{ID: id.New("mbr"), RoomID: roomID, AgentID: sec.ID, Role: shared.RoleSecretary, DisplayName: sec.Name, JoinedAt: now})
 		}
 		if err := q.CreateRoom(ctx, room, members); err != nil {
 			return err
@@ -224,17 +207,14 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 		if err := q.InsertAcceptance(ctx, acceptance); err != nil {
 			return err
 		}
-		if err := q.InsertTodo(ctx, todo); err != nil {
-			return err
-		}
 		req.Status = shared.RequirementAccepting
 		req.AcceptanceRound = round
 		req.UpdatedAt = now
 		if err := q.UpdateRequirement(ctx, req); err != nil {
 			return err
 		}
-		return q.InsertAudit(ctx, agentID, "acceptance.submit", cardID,
-			jsonString(map[string]any{"requirementId": req.ID, "roomId": roomID, "round": round}), now)
+		return a.auditWith(ctx, q, agentID, "acceptance.submit", cardID, roomID, cardID,
+			map[string]any{"requirementId": req.ID, "roomId": roomID, "round": round})
 	})
 	if err != nil {
 		if e, ok := shared.AsError(err); ok {
@@ -243,22 +223,17 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 		return nil, internal(err)
 	}
 
+	// acceptance_submit does NOT change any site (M7 D3 §13.3). Only the
+	// room/card events go out; members see the card when they open the room or
+	// after a later send/room_enter.
 	a.publish("room.updated", map[string]any{"room": room})
-	a.publish("message.created", map[string]any{"roomId": roomID, "message": card})
-	a.publish("todo.created", map[string]any{"todo": todo})
+	a.publish("message.created", map[string]any{"roomId": roomID, "message": a.DecorateMessage(ctx, card)})
 	return map[string]any{
 		"acceptanceId": cardID,
 		"roomId":       roomID,
 		"messageId":    cardID,
 		"round":        round,
 	}, nil
-}
-
-func truncateTitle(s string) string {
-	if len(s) <= todos.TitleMaxLen {
-		return s
-	}
-	return s[:todos.TitleMaxLen]
 }
 
 // ----- project tools -----
@@ -436,7 +411,7 @@ func toolRequirementCreate(ctx context.Context, a *App, agentID string, raw json
 	// requirement (main page placeholder; blocks are added via whiteboard tools).
 	if a.boards != nil {
 		page := shared.BoardPage{ID: "main", Title: r.Title, Blocks: []shared.BoardBlock{}}
-		if err := a.boards.WritePage(ctx, r.ID, page); err != nil {
+		if err := a.boards.WritePage(ctx, r.ProjectID, r.ID, page); err != nil {
 			a.log.Warn("create requirement board page failed", "requirementId", r.ID, "error", err)
 		} else {
 			a.gitTrigger("board-write", r.ID+" main")

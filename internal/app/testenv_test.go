@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -15,9 +16,15 @@ import (
 	"agent-groups/internal/infra/sqlite"
 	"agent-groups/internal/infra/workspace"
 	"agent-groups/internal/platform/config"
+	"agent-groups/internal/platform/id"
 	"agent-groups/internal/platform/obs"
 	"agent-groups/internal/runtime"
 )
+
+// wantToolCount is the final production MCP tool surface per B1's frozen
+// contract: 52 - 4 (memory removed) + 6 (knowledge_*) + 2 (meeting tools)
+// + 7 agent_* + 2 settings_* management tools = 65.
+const wantToolCount = 65
 
 // fakeRuntime implements runtime.Port for application-layer tests.
 type fakeRuntime struct {
@@ -225,6 +232,28 @@ func (e *appEnv) callTool(agentID, tool string, args any) (any, *shared.Error) {
 	return normalized, nil
 }
 
+// callToolFull is callTool for callers that need the complete tool payload even
+// when it exceeds the 1KB inline cap (the result is materialized to tmp and
+// its JSON is loaded back here). Use callTool when asserting overflow metadata.
+func (e *appEnv) callToolFull(agentID, tool string, args any) (any, *shared.Error) {
+	e.t.Helper()
+	data, toolErr := e.callTool(agentID, tool, args)
+	if toolErr != nil {
+		return nil, toolErr
+	}
+	if m, ok := data.(map[string]any); ok && m["truncated"] == true {
+		if dir, _ := m["tmpDir"].(string); dir != "" {
+			if raw, err := os.ReadFile(filepath.Join(dir, "output.txt")); err == nil {
+				var full any
+				if json.Unmarshal(raw, &full) == nil {
+					return full, nil
+				}
+			}
+		}
+	}
+	return data, nil
+}
+
 func (e *appEnv) bossText(roomID, text, clientRequestID string) (shared.Message, error) {
 	return e.app.BossSendMessage(context.Background(), roomID, shared.BossMessageInput{
 		Kind: shared.MessageText, Text: text, ClientRequestID: clientRequestID,
@@ -259,13 +288,58 @@ func (e *appEnv) waitSends(agentID string, n int) []fakeSend {
 	return e.rt.sendsFor(agentID)
 }
 
-func (e *appEnv) pendingTodos(leaderID string) []shared.Todo {
+// pendingCards returns the derived pending card projections authored by
+// agentID (CR-004: card state is never persisted; there is no todo table).
+func (e *appEnv) pendingCards(agentID string) []shared.Card {
 	e.t.Helper()
-	list, err := e.app.ListTodos(context.Background(), shared.TodoPending, leaderID)
+	list, err := e.app.PendingCards(context.Background(), agentID)
 	if err != nil {
-		e.t.Fatalf("list todos: %v", err)
+		e.t.Fatalf("pending cards: %v", err)
 	}
 	return list
+}
+
+// seedSecretary inserts the singleton secretary agent + boss room, adds the
+// secretary to existing leader/acceptance/meeting rooms and points boss +
+// secretary sites at the boss room. It mirrors what POST /api/v1/secretary does
+// (B2) so legacy app tests can exercise secretary-aware behavior.
+func (e *appEnv) seedSecretary() (agentID, bossRoomID string) {
+	e.t.Helper()
+	ctx := context.Background()
+	now := nowString()
+	secID := "sec-" + id.New("a")[2:]
+	sec := shared.Agent{ID: secID, Role: shared.RoleSecretary, Name: "Old Humpy", Status: shared.AgentCreated, Runtime: shared.RuntimeDSH, CreatedAt: now, UpdatedAt: now}
+	if err := e.store.CreateAgent(ctx, sec, `{"role":"secretary","skills":["secretary-duty"]}`); err != nil {
+		e.t.Fatalf("seed secretary agent: %v", err)
+	}
+	bossRoomID = id.New("room")
+	room := shared.Room{ID: bossRoomID, Kind: shared.RoomBoss, Title: "Old Humpy", Status: shared.RoomOpen, CreatedAt: now}
+	members := []shared.RoomMember{
+		{ID: id.New("mbr"), RoomID: bossRoomID, Role: shared.RoleBoss, DisplayName: "Boss", JoinedAt: now},
+		{ID: id.New("mbr"), RoomID: bossRoomID, AgentID: secID, Role: shared.RoleSecretary, DisplayName: sec.Name, JoinedAt: now},
+	}
+	if err := e.store.CreateRoom(ctx, room, members); err != nil {
+		e.t.Fatalf("seed boss room: %v", err)
+	}
+	allRooms, err := e.store.ListRooms(ctx)
+	if err != nil {
+		e.t.Fatalf("list rooms: %v", err)
+	}
+	for _, r := range allRooms {
+		if r.ID == bossRoomID {
+			continue
+		}
+		if r.Kind == shared.RoomLeader || r.Kind == shared.RoomAcceptance || r.Kind == shared.RoomMeeting {
+			if _, found, err := e.store.GetRoomMemberByAgent(ctx, r.ID, secID); err == nil && !found {
+				_ = e.store.AddRoomMember(ctx, shared.RoomMember{
+					ID: id.New("mbr"), RoomID: r.ID, AgentID: secID, Role: shared.RoleSecretary, DisplayName: sec.Name, JoinedAt: now,
+				})
+			}
+		}
+	}
+	_ = e.store.SetSite(ctx, shared.BossMemberID, bossRoomID, now)
+	_ = e.store.SetSite(ctx, secID, bossRoomID, now)
+	return secID, bossRoomID
 }
 
 func (e *appEnv) agent(agentID string) shared.Agent {

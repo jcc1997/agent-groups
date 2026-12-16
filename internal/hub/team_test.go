@@ -47,6 +47,10 @@ func TestBossTeamEndpoints(t *testing.T) {
 	if agent2["role"] != shared.RoleNiuma || agent2["leaderId"] != leaderID {
 		t.Fatalf("POST /agents niuma = %v", agent2)
 	}
+	// M7: all niuma of one leader share the leader's single office room.
+	if room2 := body["data"].(map[string]any)["roomId"]; room2 != workRoomID {
+		t.Fatalf("second niuma room = %v, want shared office %s", room2, workRoomID)
+	}
 
 	// Worker list (boss).
 	status, body = env.do(http.MethodGet, "/api/v1/leaders/"+leaderID+"/workers", env.boss, nil)
@@ -72,7 +76,7 @@ func TestBossTeamEndpoints(t *testing.T) {
 		t.Fatalf("leader agents = %d %v", status, body)
 	}
 
-	// Work rooms are agent-only for the boss.
+	// Office rooms are agent-only for the boss.
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodGet, "/api/v1/rooms/" + workRoomID},
 		{http.MethodGet, "/api/v1/rooms/" + workRoomID + "/messages"},
@@ -91,7 +95,7 @@ func TestBossTeamEndpoints(t *testing.T) {
 			t.Fatalf("error = %v", resp["error"])
 		}
 	}
-	// Boss rooms list excludes work rooms (only the direct room remains).
+	// Boss rooms list excludes office rooms (only the leader room remains).
 	status, body = env.do(http.MethodGet, "/api/v1/rooms", env.boss, nil)
 	if status != http.StatusOK {
 		t.Fatalf("rooms status = %d", status)
@@ -283,5 +287,114 @@ func TestConfigAuditAndRollbackEndpoints(t *testing.T) {
 	}
 	if status, _ := env.do(http.MethodGet, "/api/v1/agents/agent_missing/config/audits", env.boss, nil); status != http.StatusNotFound {
 		t.Fatalf("unknown agent audits = %d, want 404", status)
+	}
+}
+
+// TestOfficeHiddenAndSecretaryMembershipHTTP pins the M7 hub contract:
+// secretary backfill into existing leader rooms, GET /agents secrecy, office
+// invisibility for boss + secretary, and GET /sites principal coverage.
+func TestOfficeHiddenAndSecretaryMembershipHTTP(t *testing.T) {
+	env := newTestEnv(t)
+	leaderID, _, leaderRoomID := env.createLeader("周", "fake", "")
+
+	// Secretary created after the leader: POST /secretary backfills the existing
+	// leader room and creates the boss room.
+	status, body := env.do(http.MethodPost, "/api/v1/secretary", env.boss, map[string]any{"runtime": "fake"})
+	if status != http.StatusOK {
+		t.Fatalf("POST /secretary = %d %v", status, body)
+	}
+	sec := body["data"].(map[string]any)
+	secAgent := sec["agent"].(map[string]any)
+	secID := secAgent["id"].(string)
+	secToken, _ := sec["token"].(string)
+	if secAgent["role"] != shared.RoleSecretary || secID == "" || secToken == "" {
+		t.Fatalf("secretary create result = %v", sec)
+	}
+
+	// The existing leader room now contains the secretary too.
+	status, roomBody := env.do(http.MethodGet, "/api/v1/rooms/"+leaderRoomID, env.boss, nil)
+	if status != http.StatusOK {
+		t.Fatalf("leader room = %d %v", status, roomBody)
+	}
+	hasSecretary := false
+	for _, raw := range roomBody["data"].(map[string]any)["members"].([]any) {
+		m := raw.(map[string]any)
+		if m["role"] == shared.RoleSecretary && m["agentId"] == secID {
+			hasSecretary = true
+		}
+	}
+	if !hasSecretary {
+		t.Fatalf("leader room members missing secretary: %v", roomBody["data"].(map[string]any)["members"])
+	}
+
+	// GET /agents hides the singleton secretary unless ?role=secretary is asked.
+	status, agentsBody := env.do(http.MethodGet, "/api/v1/agents", env.boss, nil)
+	if status != http.StatusOK {
+		t.Fatalf("agents = %d %v", status, agentsBody)
+	}
+	for _, raw := range agentsBody["data"].(map[string]any)["agents"].([]any) {
+		if raw.(map[string]any)["role"] == shared.RoleSecretary {
+			t.Fatalf("default GET /agents leaked secretary: %v", raw)
+		}
+	}
+	status, secAgentsBody := env.do(http.MethodGet, "/api/v1/agents?role=secretary", env.boss, nil)
+	if status != http.StatusOK {
+		t.Fatalf("agents?role=secretary = %d %v", status, secAgentsBody)
+	}
+	secAgents := secAgentsBody["data"].(map[string]any)["agents"].([]any)
+	if len(secAgents) != 1 || secAgents[0].(map[string]any)["id"] != secID {
+		t.Fatalf("secretary agents = %v", secAgents)
+	}
+
+	// Create a niuma: it joins the leader's shared office.
+	status, body = env.do(http.MethodPost, "/api/v1/leaders/"+leaderID+"/workers", env.boss, map[string]any{
+		"name": "开发", "runtime": "fake",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create worker = %d %v", status, body)
+	}
+	niumaID := body["data"].(map[string]any)["agent"].(map[string]any)["id"].(string)
+	officeID := body["data"].(map[string]any)["roomId"].(string)
+
+	// Boss cannot read the office or see it in /rooms.
+	if status, _ := env.do(http.MethodGet, "/api/v1/rooms/"+officeID, env.boss, nil); status != http.StatusForbidden {
+		t.Fatalf("boss GET office = %d, want 403", status)
+	}
+	_, roomsBody := env.do(http.MethodGet, "/api/v1/rooms", env.boss, nil)
+	for _, raw := range roomsBody["data"].(map[string]any)["rooms"].([]any) {
+		r := raw.(map[string]any)["room"].(map[string]any)
+		if r["id"] == officeID || r["kind"] == shared.RoomOffice {
+			t.Fatalf("GET /rooms leaked office: %v", roomsBody)
+		}
+	}
+	// Secretary is not an office member: its whoami room list has no office.
+	who, errPayload := env.toolData(secToken, "whoami", map[string]any{})
+	if errPayload != nil {
+		t.Fatalf("secretary whoami error: %v", errPayload)
+	}
+	for _, raw := range who.(map[string]any)["rooms"].([]any) {
+		if raw.(map[string]any)["kind"] == shared.RoomOffice {
+			t.Fatalf("secretary whoami leaked office: %v", who)
+		}
+	}
+
+	// GET /sites lists every principal: boss + secretary + leader + niuma.
+	status, sitesBody := env.do(http.MethodGet, "/api/v1/sites", env.boss, nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET /sites = %d %v", status, sitesBody)
+	}
+	sites := sitesBody["data"].([]any)
+	siteIDs := map[string]bool{}
+	for _, raw := range sites {
+		site := raw.(map[string]any)
+		siteIDs[site["agentId"].(string)] = true
+		if site["currentRoomId"] == "" || site["room"] == nil {
+			t.Fatalf("site missing room projection: %v", site)
+		}
+	}
+	for _, want := range []string{shared.BossMemberID, secID, leaderID, niumaID} {
+		if !siteIDs[want] {
+			t.Fatalf("GET /sites missing principal %s: %v", want, sites)
+		}
 	}
 }

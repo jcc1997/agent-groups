@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"agent-groups/internal/domain/agents"
@@ -33,10 +34,25 @@ func (a *App) Settings() (config.Config, error) {
 	return cfg, nil
 }
 
-// UpdateSettings applies a JSON merge-patch to config.toml (atomic tmp+rename),
-// validates it and reloads it. server.host/server.port changes require a hub
-// restart; other fields are documented as effective on the next start.
+// UpdateSettings applies a JSON merge-patch to config.toml as the boss
+// (HTTP PATCH /api/v1/settings).
 func (a *App) UpdateSettings(patch json.RawMessage) (config.Config, bool, error) {
+	return a.UpdateSettingsBy(context.Background(), shared.BossMemberID, patch)
+}
+
+// UpdateSettingsBy applies a JSON merge-patch to config.toml (atomic tmp+rename),
+// validates it and reloads it. actorID is the authenticated writer (boss or a
+// secretary agent for the settings_update MCP tool); audit actor/delegated_by
+// are derived from it. server.host/server.port changes require a hub restart;
+// other fields are documented as effective on the next start.
+//
+// M7 onboarding gate: requesting onboarding.completed=true (or flipping it from
+// false to true) without a secretary returns 409 SECRETARY_REQUIRED and writes
+// nothing to config.toml (D3 §13.7).
+func (a *App) UpdateSettingsBy(ctx context.Context, actorID string, patch json.RawMessage) (config.Config, bool, error) {
+	if strings.TrimSpace(actorID) == "" {
+		actorID = shared.BossMemberID
+	}
 	settingsMu.Lock()
 	defer settingsMu.Unlock()
 
@@ -71,6 +87,23 @@ func (a *App) UpdateSettings(patch json.RawMessage) (config.Config, bool, error)
 	if err := next.Validate(); err != nil {
 		return config.Config{}, false, shared.BadArg(err.Error())
 	}
+	// M7: onboarding cannot complete before the secretary exists. Check before
+	// Save so a rejected patch leaves config.toml untouched.
+	onboardingRequested := false
+	if ob, ok := patchObj["onboarding"].(map[string]any); ok {
+		if v, ok := ob["completed"].(bool); ok && v {
+			onboardingRequested = true
+		}
+	}
+	if next.Onboarding.Completed && (onboardingRequested || !current.Onboarding.Completed) {
+		if _, has, serr := a.store.GetAgentByRole(ctx, shared.RoleSecretary); serr != nil {
+			return config.Config{}, false, internal(serr)
+		} else if !has {
+			return config.Config{}, false, shared.NewError(shared.CodeSecretaryRequired,
+				"secretary must be created before onboarding can be completed").
+				WithHint("POST /api/v1/secretary first (onboarding step 06), then complete onboarding")
+		}
+	}
 	if err := config.Save(a.SettingsPath(), next); err != nil {
 		return config.Config{}, false, shared.InternalErr("save settings: " + err.Error())
 	}
@@ -79,7 +112,7 @@ func (a *App) UpdateSettings(patch json.RawMessage) (config.Config, bool, error)
 		return config.Config{}, false, shared.InternalErr("reload settings: " + err.Error())
 	}
 	restartRequired := reloaded.Server.Host != current.Server.Host || reloaded.Server.Port != current.Server.Port
-	a.audit(context.Background(), a.store, "boss", "settings.update", a.SettingsPath(), patchObj)
+	a.auditWith(ctx, a.store, actorID, "settings.update", a.SettingsPath(), "", "", patchObj)
 	a.gitTrigger("config", "config.toml")
 	return reloaded, restartRequired, nil
 }
@@ -269,7 +302,7 @@ func (a *App) BossRooms(ctx context.Context, agentID string) ([]shared.RoomSumma
 	}
 	out := make([]shared.RoomSummary, 0, len(list))
 	for _, room := range list {
-		if room.Kind == shared.RoomWork {
+		if room.Kind == shared.RoomOffice {
 			continue
 		}
 		seq, err := a.store.LatestSeq(ctx, room.ID, "")
@@ -291,14 +324,14 @@ func (a *App) RoomVisibleToBoss(ctx context.Context, roomID string) (bool, error
 	if !found {
 		return false, nil
 	}
-	return room.Kind != shared.RoomWork, nil
+	return room.Kind != shared.RoomOffice, nil
 }
 
 // BossEventVisible filters SSE events: workspace team-room events never reach the
 // boss stream (lead ruling Q3); events without a roomId pass through.
 func (a *App) BossEventVisible(typ string, data json.RawMessage) bool {
 	switch typ {
-	case "message.created", "room.updated", "room.closed", "delivery.failed", "todo.created", "todo.updated":
+	case "message.created", "message.updated", "room.updated", "room.closed", "delivery.failed":
 	default:
 		return true
 	}
@@ -310,11 +343,6 @@ func (a *App) BossEventVisible(typ string, data json.RawMessage) bool {
 	if roomID == "" {
 		if msg, ok := payload["message"].(map[string]any); ok {
 			roomID, _ = msg["roomId"].(string)
-		}
-		if todo, ok := payload["todo"].(map[string]any); ok {
-			if ctx, ok := todo["context"].(map[string]any); ok {
-				roomID, _ = ctx["roomId"].(string)
-			}
 		}
 		if room, ok := payload["room"].(map[string]any); ok {
 			roomID, _ = room["id"].(string)
@@ -341,7 +369,13 @@ func (a *App) ListAgentsFiltered(ctx context.Context, leaderID, role string) ([]
 		if leaderID != "" && agent.LeaderID != leaderID {
 			continue
 		}
-		if role != "" && agent.Role != role {
+		if role != "" {
+			if agent.Role != role {
+				continue
+			}
+		} else if agent.Role == shared.RoleSecretary {
+			// M7: the singleton secretary is not part of the ordinary Agents
+			// list; callers opt in explicitly with ?role=secretary.
 			continue
 		}
 		out = append(out, agent)

@@ -17,13 +17,16 @@ type Queries interface {
 	// ----- agents -----
 	CreateAgent(ctx context.Context, a shared.Agent, configJSON string) error
 	GetAgent(ctx context.Context, id string) (shared.Agent, bool, error)
+	GetAgentByRole(ctx context.Context, role string) (shared.Agent, bool, error)
 	ListAgents(ctx context.Context) ([]shared.Agent, error)
 	AgentsByLeader(ctx context.Context, leaderID string) ([]shared.Agent, error)
 	UpdateAgentStatus(ctx context.Context, id, status, sessionID, updatedAt string) error
 	UpdateAgentStatusFrom(ctx context.Context, id, status, sessionID, updatedAt string, from []string) (bool, error)
+	SetAgentSession(ctx context.Context, id, sessionID, updatedAt string) error
 	UpdateAgentRuntimeModel(ctx context.Context, id, runtime, model, updatedAt string) error
 	UpdateAgentNode(ctx context.Context, id, nodeID, updatedAt string) error
 	GetAgentConfig(ctx context.Context, agentID string) (json.RawMessage, error)
+	RevokeAgentTokens(ctx context.Context, agentID, revokedAt string) error
 
 	// Execution nodes (D8/M6).
 	CreateNodeJoinToken(ctx context.Context, tokenHash, expiresAt, createdAt string) error
@@ -50,7 +53,10 @@ type Queries interface {
 	RoomAgentMembers(ctx context.Context, roomID string) ([]shared.RoomMember, error)
 	GetRoomMemberByAgent(ctx context.Context, roomID, agentID string) (shared.RoomMember, bool, error)
 	IsBossMember(ctx context.Context, roomID string) (bool, error)
-	DirectRoomForAgent(ctx context.Context, agentID string) (shared.Room, bool, error)
+	AddRoomMember(ctx context.Context, m shared.RoomMember) error
+	LeaderRoomForAgent(ctx context.Context, agentID string) (shared.Room, bool, error)
+	OfficeRoomForLeader(ctx context.Context, leaderID string) (shared.Room, bool, error)
+	BossRoom(ctx context.Context) (shared.Room, bool, error)
 	CloseRoom(ctx context.Context, roomID, closedAt string) error
 	LatestSeq(ctx context.Context, roomID, threadRootID string) (int64, error)
 	InsertMessage(ctx context.Context, m shared.Message) error
@@ -65,16 +71,15 @@ type Queries interface {
 	CursorSet(ctx context.Context, memberID, scope string, seq int64, updatedAt string) error
 	UpdateRoomMemberDisplayName(ctx context.Context, roomID, agentID, displayName string) error
 
-	// ----- team / active room (B1/B3) -----
-	GetSubscription(ctx context.Context, agentID string) (shared.Subscription, bool, error)
-	UpsertSubscription(ctx context.Context, sub shared.Subscription) error
+	// ----- site (M7): one row per principal ('boss' or agents.id) -----
+	GetSite(ctx context.Context, agentID string) (shared.Site, bool, error)
+	SetSite(ctx context.Context, agentID, roomID, updatedAt string) error
+	ListSites(ctx context.Context) ([]shared.Site, error)
 
-	// ----- todos / notices / deliveries -----
-	InsertTodo(ctx context.Context, t shared.Todo) error
-	PendingTodo(ctx context.Context, leaderID string) (shared.Todo, bool, error)
-	TodoByRef(ctx context.Context, refID string) (shared.Todo, bool, error)
-	CloseTodoByRef(ctx context.Context, refID, resolvedAt string) (int64, error)
-	ListTodos(ctx context.Context, status, leaderID string) ([]shared.Todo, error)
+	// ----- cards (derived) / notices / deliveries -----
+	// AuthorMessagesByKinds returns card-kind messages authored by agentID
+	// (newest first) for pending_cards derivation.
+	AuthorMessagesByKinds(ctx context.Context, authorID string, kinds []string, limit int) ([]shared.Message, error)
 	InsertNotice(ctx context.Context, n shared.Notice) error
 	ListNotices(ctx context.Context, agentID, status string, limit int) ([]shared.Notice, error)
 	PendingNotices(ctx context.Context, agentID string) ([]shared.Notice, error)
@@ -107,6 +112,7 @@ type Queries interface {
 	GetAcceptanceByRoom(ctx context.Context, roomID string) (shared.Acceptance, bool, error)
 	SetAcceptanceStatus(ctx context.Context, id, status, resolvedAt string) error
 	InsertAudit(ctx context.Context, actorID, action, target, detail, createdAt string) error
+	InsertAuditEntry(ctx context.Context, e shared.AuditEntry) error
 
 	// ----- skills repository (v4) -----
 	ListSkills(ctx context.Context, q string, includeDisabled bool) ([]shared.Skill, error)
@@ -126,12 +132,11 @@ type Queries interface {
 	CreateMeeting(ctx context.Context, m shared.Meeting) error
 	GetMeeting(ctx context.Context, id string) (shared.Meeting, bool, error)
 	GetMeetingByRoom(ctx context.Context, roomID string) (shared.Meeting, bool, error)
-	CloseMeetingByRoom(ctx context.Context, roomID, closedAt string) error
-
-	InsertBossMemory(ctx context.Context, m shared.BossMemory) error
-	ListBossMemories(ctx context.Context, projectID, status string, limit int) ([]shared.BossMemory, error)
-	GetBossMemory(ctx context.Context, id string) (shared.BossMemory, bool, error)
-	UpdateBossMemory(ctx context.Context, m shared.BossMemory) error
+	ListMeetings(ctx context.Context, statuses []string, projectID string) ([]shared.Meeting, error)
+	UpdateMeeting(ctx context.Context, m shared.Meeting) error
+	ListMeetingParticipants(ctx context.Context, meetingID string) ([]shared.MeetingParticipant, error)
+	AddMeetingParticipants(ctx context.Context, meetingID string, participants []shared.MeetingParticipant) error
+	SetMeetingParticipantPreSite(ctx context.Context, meetingID, memberID, preSiteID string) error
 
 	// SchemaVersion returns PRAGMA user_version (D3 /api/v1/meta).
 	SchemaVersion(ctx context.Context) (int, error)
@@ -186,12 +191,13 @@ type WorkspaceManager interface {
 }
 
 // BoardStore persists whiteboard markdown files below
-// <data>/boards/<requirementId> (content truth is markdown, D4 §2.2).
+// <data>/projects/<projectId>/requirements/<requirementId>/board/<pageId>.md
+// (M7 D4 §9.1: content truth is markdown, same page/block/^id semantics).
 type BoardStore interface {
-	ListPages(ctx context.Context, requirementID string) ([]shared.BoardPage, error)
-	ReadPage(ctx context.Context, requirementID, pageID string) (shared.BoardPage, bool, error)
-	WritePage(ctx context.Context, requirementID string, page shared.BoardPage) error
-	DeletePage(ctx context.Context, requirementID, pageID string) error
+	ListPages(ctx context.Context, projectID, requirementID string) ([]shared.BoardPage, error)
+	ReadPage(ctx context.Context, projectID, requirementID, pageID string) (shared.BoardPage, bool, error)
+	WritePage(ctx context.Context, projectID, requirementID string, page shared.BoardPage) error
+	DeletePage(ctx context.Context, projectID, requirementID, pageID string) error
 }
 
 // Knowledge stores markdown knowledge files below

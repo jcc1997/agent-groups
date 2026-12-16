@@ -28,13 +28,16 @@ func AuthorLabel(m shared.Message) string {
 }
 
 // RenderEnvelope builds the system/context text delivered to an agent. It
-// always ends with the reply-contract reminder (D3 §2.6).
-func RenderEnvelope(messages []shared.Message, notices []shared.Notice, pendingTodo *shared.Todo) string {
+// always ends with the reply-contract reminder (D3 §2.6). pending_cards are
+// derived from the agent's authored card messages (CR-004; no todo storage).
+func RenderEnvelope(messages []shared.Message, notices []shared.Notice, pendingCards []shared.Card) string {
 	var b strings.Builder
 	b.WriteString("[agent-groups delivery]\n")
-	if pendingTodo != nil {
-		b.WriteString(fmt.Sprintf("pending_todo: %s (cardMessageId=%s, since=%s)\n",
-			pendingTodo.Kind, pendingTodo.RefID, pendingTodo.CreatedAt))
+	if len(pendingCards) > 0 {
+		b.WriteString(fmt.Sprintf("pending_cards: %d\n", len(pendingCards)))
+		for _, c := range pendingCards {
+			fmt.Fprintf(&b, "- card kind=%s id=%s status=%s title=%s\n", c.Kind, c.ID, c.Status, c.Title)
+		}
 	}
 
 	if len(messages) > 0 {

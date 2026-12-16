@@ -1,0 +1,449 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"sort"
+	"strings"
+
+	"agent-groups/internal/domain/shared"
+)
+
+// ----- M7 management surface (B3): boss-level agent_* tools, secretary only -----
+//
+// These seven MCP tools mirror the boss HTTP /api/v1/agents control plane. Only
+// the global secretary may call them (the boss uses HTTP); leaders/niuma keep
+// their existing worker_* tools. The handlers reuse the same app use cases as
+// the HTTP API and only add: role enforcement, JSON argument shaping, compact
+// projections and audit attribution. The actor is the authenticated secretary
+// id; delegated_by=boss is derived server-side (never trusted from the client).
+
+func registerAgentAdminTools() {
+	registerTool("agent_list", "列出 agent（leader/niuma；默认排除 secretary，可按 role/leaderId/status 过滤）。仅 secretary 可调用（boss 级管理面）。", `{
+		"type":"object","properties":{
+			"role":{"type":"string","enum":["leader","niuma","secretary"],"description":"可选：按角色过滤；省略时默认排除 secretary"},
+			"leaderId":{"type":"string","description":"可选：只列属于该 leader 的 niuma"},
+			"status":{"type":"string","description":"可选：按生命周期状态过滤（created|starting|idle|running|stalled|stopped|error|archived）"}
+		},"additionalProperties":false}`, toolAgentList)
+
+	registerTool("agent_get", "读取一个 agent 的详情（身份/状态/配置/生效配置/当前 site/room）。仅 secretary 可调用。", `{
+		"type":"object","properties":{"agentId":{"type":"string","description":"agent id"}},
+		"required":["agentId"],"additionalProperties":false}`, toolAgentGet)
+
+	registerTool("agent_create", "创建 leader 或 niuma（role=leader|niuma，默认 leader；禁止创建 secretary）。仅 secretary 可调用。返回 agent 与一次性 token；niuma 会立即启动并返回 roomId，leader 创建后需 agent_start。", `{
+		"type":"object","properties":{
+			"role":{"type":"string","enum":["leader","niuma"],"description":"leader（默认）或 niuma"},
+			"name":{"type":"string","description":"显示名（可选；缺省按生成的 slug 展示）"},
+			"slug":{"type":"string","description":"可选：指定 agent id（仅 leader；^[a-z0-9]+(-[a-z0-9]+)*$）"},
+			"runtime":{"type":"string","description":"dsh|codex|claude|pi|fake（leader 必填；niuma 缺省继承 leader）"},
+			"model":{"type":"string"},"provider":{"type":"string"},
+			"leaderId":{"type":"string","description":"role=niuma 时必填：所属 leader 的 agentId"},
+			"prompt":{"type":"string","description":"角色 system prompt / niuma 专属 prompt"},
+			"skills":{"type":"array","items":{"type":"string"},"description":"技能仓库 id 列表"},
+			"projectId":{"type":"string","description":"默认项目（leader）/ 所属项目（niuma）"},
+			"defaultProjectId":{"type":"string","description":"projectId 的别名"},
+			"roleTemplate":{"type":"string","enum":["general","dev","qa"]},
+			"language":{"type":"string","enum":["zh","en"]},
+			"nodeId":{"type":"string","description":"执行节点 id（缺省 local/leader 所在节点）"},
+			"maxNiuma":{"type":"integer","minimum":1,"maximum":20,"description":"leader 权限：最多 niuma 数"},
+			"allowCreateNiuma":{"type":"boolean","description":"leader 权限：是否允许创建 niuma"},
+			"inherit":{"type":"boolean","description":"niuma 是否继承 leader 配置（默认 true）"},
+			"inheritLeaderConfig":{"type":"boolean","description":"leader 配置继承标记"},
+			"config":{"type":"object","description":"额外 agent 配置 merge patch（permissions/prompts 等）"}
+		},"additionalProperties":false}`, toolAgentCreate)
+
+	registerTool("agent_update", "修改 agent 配置（name/runtime/model/provider/prompt/skills/roleTemplate/language/permissions/nodeId 等 merge patch；不能改 role）。仅 secretary 可调用。", `{
+		"type":"object","properties":{
+			"agentId":{"type":"string","description":"要修改的 agentId"},
+			"name":{"type":"string"},"runtime":{"type":"string"},"model":{"type":"string"},"provider":{"type":"string"},
+			"prompt":{"type":"string"},"skills":{"type":"array","items":{"type":"string"}},
+			"roleTemplate":{"type":"string"},"language":{"type":"string"},
+			"permissions":{"type":"object"},"nodeId":{"type":"string"},
+			"patch":{"type":"object","description":"可选：显式包裹的 config merge-patch（也可直接把字段平铺在参数里）"}
+		},"required":["agentId"],"additionalProperties":true}`, toolAgentUpdate)
+
+	registerTool("agent_start", "启动一个 agent（幂等；已运行则直接返回）。仅 secretary 可调用。", `{
+		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolAgentStart)
+
+	registerTool("agent_stop", "停止一个 agent。仅 secretary 可调用。", `{
+		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolAgentStop)
+
+	registerTool("agent_delete", "软归档一个 agent（停止运行时 + 吊销 token + status=archived，保留历史）。不能删除 secretary。仅 secretary 可调用。", `{
+		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolAgentDelete)
+}
+
+// loadSecretaryActor resolves the caller and enforces the secretary-only rule
+// shared by the agent_* and settings_* management tools.
+func loadSecretaryActor(ctx context.Context, a *App, agentID string) (shared.Agent, error) {
+	agent, err := loadAgent(ctx, a, agentID)
+	if err != nil {
+		return shared.Agent{}, err
+	}
+	if agent.Role != shared.RoleSecretary {
+		return shared.Agent{}, shared.ForbiddenTool("agent_* / settings_* tools are only allowed for the secretary").
+			WithHint("the boss uses the HTTP API; leaders/niuma keep their existing tools")
+	}
+	return agent, nil
+}
+
+// adminAgentView is the compact agent projection returned by the management
+// tools (identity/lifecycle/site/room — never config or token secrets).
+func adminAgentView(agent shared.Agent) map[string]any {
+	out := compactAgent(agent)
+	if agent.CreatedAt != "" {
+		out["createdAt"] = agent.CreatedAt
+	}
+	if agent.UpdatedAt != "" {
+		out["updatedAt"] = agent.UpdatedAt
+	}
+	if agent.ArchivedAt != "" {
+		out["archivedAt"] = agent.ArchivedAt
+	}
+	if agent.UnreadCount != 0 {
+		out["unreadCount"] = agent.UnreadCount
+	}
+	return out
+}
+
+func adminSortedKeys(m map[string]json.RawMessage) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func adminAgentDetailView(detail shared.AgentDetail) map[string]any {
+	out := map[string]any{
+		"agent":         adminAgentView(detail.Agent),
+		"roomId":        detail.RoomID,
+		"currentRoomId": detail.CurrentRoomID,
+	}
+	if len(detail.Config) > 0 {
+		out["config"] = json.RawMessage(detail.Config)
+	}
+	if len(detail.EffectiveConfig) > 0 {
+		out["effectiveConfig"] = json.RawMessage(detail.EffectiveConfig)
+	}
+	if detail.CurrentRoom != nil {
+		out["currentRoom"] = detail.CurrentRoom
+	}
+	if len(detail.Inherited) > 0 {
+		out["inherited"] = detail.Inherited
+	}
+	if detail.Workspace != nil {
+		out["workspace"] = detail.Workspace
+	}
+	if detail.Worktree != "" {
+		out["worktree"] = detail.Worktree
+	}
+	if detail.Branch != "" {
+		out["branch"] = detail.Branch
+	}
+	if detail.HotReloaded {
+		out["hotReloaded"] = true
+	}
+	if detail.Warning != "" {
+		out["warning"] = detail.Warning
+	}
+	return out
+}
+
+func toolAgentList(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	if _, err := loadSecretaryActor(ctx, a, agentID); err != nil {
+		return nil, err
+	}
+	var args struct {
+		Role     string `json:"role"`
+		LeaderID string `json:"leaderId"`
+		Status   string `json:"status"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	role := strings.TrimSpace(args.Role)
+	switch role {
+	case "", shared.RoleLeader, shared.RoleNiuma, shared.RoleSecretary:
+	default:
+		return nil, shared.BadArg("role must be leader|niuma|secretary")
+	}
+	list, err := a.ListAgentsFiltered(ctx, strings.TrimSpace(args.LeaderID), role)
+	if err != nil {
+		return nil, err
+	}
+	statusFilter := strings.TrimSpace(args.Status)
+	items := make([]map[string]any, 0, len(list))
+	for _, agent := range list {
+		if statusFilter != "" && agent.Status != statusFilter {
+			continue
+		}
+		items = append(items, adminAgentView(agent))
+	}
+	return map[string]any{"agents": items}, nil
+}
+
+func toolAgentGet(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	if _, err := loadSecretaryActor(ctx, a, agentID); err != nil {
+		return nil, err
+	}
+	var args struct {
+		AgentID string `json:"agentId"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	target := strings.TrimSpace(args.AgentID)
+	if target == "" {
+		return nil, shared.BadArg("agentId is required")
+	}
+	detail, err := a.GetAgentDetail(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	return adminAgentDetailView(detail), nil
+}
+
+func toolAgentCreate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	actor, err := loadSecretaryActor(ctx, a, agentID)
+	if err != nil {
+		return nil, err
+	}
+	var args struct {
+		Role                string               `json:"role"`
+		Name                string               `json:"name"`
+		Slug                string               `json:"slug"`
+		Runtime             string               `json:"runtime"`
+		Model               string               `json:"model"`
+		Provider            string               `json:"provider"`
+		LeaderID            string               `json:"leaderId"`
+		Prompt              string               `json:"prompt"`
+		Skills              []string             `json:"skills"`
+		CustomSkills        []shared.CustomSkill `json:"customSkills"`
+		ProjectID           string               `json:"projectId"`
+		DefaultProjectID    string               `json:"defaultProjectId"`
+		RoleTemplate        string               `json:"roleTemplate"`
+		Language            string               `json:"language"`
+		NodeID              string               `json:"nodeId"`
+		MaxNiuma            *int                 `json:"maxNiuma"`
+		AllowCreateNiuma    *bool                `json:"allowCreateNiuma"`
+		Inherit             *bool                `json:"inherit"`
+		InheritLeaderConfig *bool                `json:"inheritLeaderConfig"`
+		Config              json.RawMessage      `json:"config"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	role := strings.TrimSpace(args.Role)
+	if role == "" {
+		role = shared.RoleLeader
+	}
+	projectID := firstNonEmpty(strings.TrimSpace(args.ProjectID), strings.TrimSpace(args.DefaultProjectID))
+
+	switch role {
+	case shared.RoleSecretary:
+		// The secretary is a singleton created only through POST /api/v1/secretary.
+		return nil, shared.NewError(shared.CodeSecretaryExists,
+			"secretary is a singleton and cannot be created through agent_create").
+			WithHint("use POST /api/v1/secretary (onboarding step 06); agent_create only supports leader|niuma")
+	case shared.RoleLeader:
+		in := shared.CreateAgentInput{
+			Name: strings.TrimSpace(args.Name), Slug: strings.TrimSpace(args.Slug),
+			Runtime: strings.TrimSpace(args.Runtime), Model: strings.TrimSpace(args.Model),
+			Provider: strings.TrimSpace(args.Provider), Role: shared.RoleLeader,
+			NodeID: strings.TrimSpace(args.NodeID), RoleTemplate: strings.TrimSpace(args.RoleTemplate),
+			Prompt: args.Prompt, Skills: args.Skills, CustomSkills: args.CustomSkills,
+			DefaultProjectID: projectID, Language: strings.TrimSpace(args.Language),
+			MaxNiuma: args.MaxNiuma, AllowCreateNiuma: args.AllowCreateNiuma,
+			InheritLeaderConfig: args.InheritLeaderConfig, Config: args.Config,
+		}
+		res, cerr := a.CreateLeaderBy(ctx, actor.ID, in)
+		if cerr != nil {
+			return nil, cerr
+		}
+		out := map[string]any{
+			"agent":  adminAgentView(a.decorateAgent(ctx, res.Agent)),
+			"token":  res.Token, // one-time raw agent token (same as POST /api/v1/agents)
+			"roomId": res.RoomID,
+		}
+		if len(res.Config) > 0 {
+			out["config"] = json.RawMessage(res.Config)
+		}
+		if len(res.EffectiveConfig) > 0 {
+			out["effectiveConfig"] = json.RawMessage(res.EffectiveConfig)
+		}
+		return out, nil
+	case shared.RoleNiuma:
+		leaderID := strings.TrimSpace(args.LeaderID)
+		if leaderID == "" {
+			return nil, shared.BadArg("leaderId is required when role=niuma")
+		}
+		in := shared.WorkerCreateInput{
+			Name: strings.TrimSpace(args.Name), Runtime: strings.TrimSpace(args.Runtime),
+			Model: strings.TrimSpace(args.Model), Provider: strings.TrimSpace(args.Provider),
+			RoleTemplate: strings.TrimSpace(args.RoleTemplate), ProjectID: projectID,
+			NodeID: strings.TrimSpace(args.NodeID), Prompt: args.Prompt,
+			Skills: args.Skills, CustomSkills: args.CustomSkills,
+			Inherit: args.Inherit, Config: args.Config,
+		}
+		created, cerr := a.CreateNiuma(ctx, leaderID, in, actor.ID)
+		if cerr != nil {
+			return nil, cerr
+		}
+		// CreateNiuma records the domain audit (worker.spawn); also record the
+		// admin-surface action so every agent_create has a consistent audit row
+		// (actor=secretary, delegated_by=boss derived server-side).
+		_ = a.auditWith(ctx, a.store, actor.ID, "agent.create", created.Agent.ID, "", "", map[string]any{
+			"role": shared.RoleNiuma, "leaderId": leaderID, "runtime": created.Agent.Runtime,
+			"nodeId": created.Agent.NodeID, "roomId": created.RoomID,
+		})
+		out := map[string]any{
+			"agent":  adminAgentView(created.Agent),
+			"token":  created.Token,
+			"roomId": created.RoomID,
+		}
+		if len(created.Config) > 0 {
+			out["config"] = json.RawMessage(created.Config)
+		}
+		if len(created.EffectiveConfig) > 0 {
+			out["effectiveConfig"] = json.RawMessage(created.EffectiveConfig)
+		}
+		return out, nil
+	default:
+		return nil, shared.BadArg("role must be leader|niuma")
+	}
+}
+
+func toolAgentUpdate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	actor, err := loadSecretaryActor(ctx, a, agentID)
+	if err != nil {
+		return nil, err
+	}
+	var args map[string]json.RawMessage
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	rawID, ok := args["agentId"]
+	if !ok {
+		return nil, shared.BadArg("agentId is required")
+	}
+	var target string
+	if uerr := json.Unmarshal(rawID, &target); uerr != nil {
+		return nil, shared.BadArg("agentId must be a string")
+	}
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return nil, shared.BadArg("agentId is required")
+	}
+	delete(args, "agentId")
+	// Tolerate explicit {"patch": {...}} (or {"config": {...}}) wrappers; flat
+	// config fields are the primary shape (same as worker_config / HTTP patch).
+	for _, wrapper := range []string{"patch", "config"} {
+		if rawPatch, has := args[wrapper]; has && len(args) == 1 {
+			var inner map[string]json.RawMessage
+			if uerr := json.Unmarshal(rawPatch, &inner); uerr != nil {
+				return nil, shared.BadArg(wrapper + " must be a JSON object")
+			}
+			args = inner
+			break
+		}
+	}
+	if len(args) == 0 {
+		return nil, shared.BadArg("at least one config field is required")
+	}
+	if _, hasRole := args["role"]; hasRole {
+		return nil, shared.BadArg("role cannot be changed via agent_update; create a new agent instead")
+	}
+	patch, merr := json.Marshal(args)
+	if merr != nil {
+		return nil, shared.InternalErr("encode config patch")
+	}
+	detail, cerr := a.UpdateAgentConfigBy(ctx, actor.ID, target, patch)
+	if cerr != nil {
+		return nil, cerr
+	}
+	// The config change itself is recorded in agent_config_audits (changedBy=
+	// secretary); add the audit_log row for the admin-surface action.
+	_ = a.auditWith(ctx, a.store, actor.ID, "agent.update", target, "", "", map[string]any{
+		"fields": adminSortedKeys(args),
+	})
+	return adminAgentDetailView(detail), nil
+}
+
+func toolAgentStart(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	actor, err := loadSecretaryActor(ctx, a, agentID)
+	if err != nil {
+		return nil, err
+	}
+	var args struct {
+		AgentID string `json:"agentId"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	target := strings.TrimSpace(args.AgentID)
+	if target == "" {
+		return nil, shared.BadArg("agentId is required")
+	}
+	agent, serr := a.StartAgent(ctx, target)
+	if serr != nil {
+		return nil, serr
+	}
+	_ = a.auditWith(ctx, a.store, actor.ID, "agent.start", target, "", "", map[string]any{
+		"status": agent.Status, "runtime": agent.Runtime,
+	})
+	agent = a.decorateAgent(ctx, agent)
+	return map[string]any{"agent": adminAgentView(agent), "status": agent.Status}, nil
+}
+
+func toolAgentStop(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	actor, err := loadSecretaryActor(ctx, a, agentID)
+	if err != nil {
+		return nil, err
+	}
+	var args struct {
+		AgentID string `json:"agentId"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	target := strings.TrimSpace(args.AgentID)
+	if target == "" {
+		return nil, shared.BadArg("agentId is required")
+	}
+	agent, serr := a.StopAgent(ctx, target)
+	if serr != nil {
+		return nil, serr
+	}
+	_ = a.auditWith(ctx, a.store, actor.ID, "agent.stop", target, "", "", map[string]any{
+		"status": agent.Status, "runtime": agent.Runtime,
+	})
+	agent = a.decorateAgent(ctx, agent)
+	return map[string]any{"agent": adminAgentView(agent), "status": agent.Status}, nil
+}
+
+func toolAgentDelete(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	actor, err := loadSecretaryActor(ctx, a, agentID)
+	if err != nil {
+		return nil, err
+	}
+	var args struct {
+		AgentID string `json:"agentId"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	target := strings.TrimSpace(args.AgentID)
+	if target == "" {
+		return nil, shared.BadArg("agentId is required")
+	}
+	// DeleteAgent refuses the secretary (SECRETARY_UNDELETABLE), soft-archives
+	// every other agent (stop + revoke token + status=archived) and writes the
+	// audit row actor=secretary, delegated_by=boss.
+	agent, serr := a.DeleteAgent(ctx, actor.ID, target)
+	if serr != nil {
+		return nil, serr
+	}
+	agent = a.decorateAgent(ctx, agent)
+	return map[string]any{"agent": adminAgentView(agent), "deleted": true}, nil
+}

@@ -156,9 +156,9 @@ func (a *App) enqueueSystemReminder(agentID, text string) {
 }
 
 // currentRoomIDForTurn returns the room the agent last acted on (for turn
-// finish projection when no visible message was posted: keep active room).
+// finish projection when no visible message was posted: keep its current site).
 func (a *App) currentRoomIDForTurn(ctx context.Context, agentID string) string {
-	if roomID := a.activeRoomID(ctx, agentID); roomID != "" {
+	if roomID, _, ok, err := a.resolveSiteRoomID(ctx, a.store, agentID); err == nil && ok {
 		return roomID
 	}
 	return strings.TrimSpace("")

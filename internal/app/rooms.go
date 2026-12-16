@@ -62,7 +62,8 @@ func (a *App) GetRoom(ctx context.Context, roomID string) (shared.RoomDetail, er
 		if meeting, ok, err := a.store.GetMeetingByRoom(ctx, roomID); err != nil {
 			return shared.RoomDetail{}, internal(err)
 		} else if ok {
-			detail.Meeting = &meeting
+			mp := a.meetingWithParticipants(ctx, meeting)
+			detail.Meeting = &mp
 		}
 	}
 	return detail, nil
@@ -77,7 +78,8 @@ func (a *App) ListMessages(ctx context.Context, roomID, threadRootID string, aft
 	return a.ListMessagesPage(ctx, roomID, threadRootID, afterSeq, limit)
 }
 
-// ListMessagesPage is ListMessages with an explicit limit.
+// ListMessagesPage is ListMessages with an explicit limit. Messages carry the
+// derived read-only card projection (CR-004).
 func (a *App) ListMessagesPage(ctx context.Context, roomID, threadRootID string, afterSeq int64, limit int) (shared.MessagePage, error) {
 	if _, found, err := a.store.GetRoom(ctx, roomID); err != nil {
 		return shared.MessagePage{}, internal(err)
@@ -98,13 +100,16 @@ func (a *App) ListMessagesPage(ctx context.Context, roomID, threadRootID string,
 	}
 	if threadRootID == "" && latest > 0 {
 		// Boss reading a room marks it read; leader-list unread badges derive
-		// from this cursor.
+		// from this cursor. Reading never changes any site.
 		_ = a.store.CursorSet(ctx, shared.BossMemberID, rooms.RoomScope(roomID), latest, nowString())
 	}
-	return shared.MessagePage{Messages: msgs, LatestSeq: latest}, nil
+	return shared.MessagePage{Messages: a.DecorateMessages(ctx, msgs), LatestSeq: latest}, nil
 }
 
-// CloseRoom implements POST /api/v1/rooms/{id}/close (boss action).
+// CloseRoom implements POST /api/v1/rooms/{id}/close (boss action):
+//   - meeting → global meeting close (M7 semantics; B3 owns the full flow);
+//   - acceptance → reject a submitted card, otherwise close + restore sites;
+//   - boss / leader / office (persistent) rooms → BAD_ARG.
 func (a *App) CloseRoom(ctx context.Context, roomID string) (shared.Room, error) {
 	room, found, err := a.store.GetRoom(ctx, roomID)
 	if err != nil {
@@ -113,14 +118,14 @@ func (a *App) CloseRoom(ctx context.Context, roomID string) (shared.Room, error)
 	if !found {
 		return shared.Room{}, mapNotFound("room not found")
 	}
-	if room.Kind == shared.RoomDirect {
-		return shared.Room{}, shared.BadArg("direct rooms cannot be closed")
-	}
-	if room.Status == shared.RoomClosed {
-		return room, nil
-	}
-	if room.Kind == shared.RoomMeeting {
-		if err := a.closeMeetingRoom(ctx, room); err != nil {
+	switch room.Kind {
+	case shared.RoomBoss, shared.RoomLeader, shared.RoomOffice:
+		return shared.Room{}, shared.BadArg(room.Kind + " rooms cannot be closed")
+	case shared.RoomMeeting:
+		if room.Status == shared.RoomClosed {
+			return room, nil
+		}
+		if _, err := a.closeMeetingByRoom(ctx, roomID, bossActor()); err != nil {
 			return shared.Room{}, err
 		}
 		closed, _, err := a.store.GetRoom(ctx, roomID)
@@ -128,17 +133,19 @@ func (a *App) CloseRoom(ctx context.Context, roomID string) (shared.Room, error)
 			return shared.Room{}, internal(err)
 		}
 		return closed, nil
-	}
-	if room.Kind == shared.RoomAcceptance {
+	case shared.RoomAcceptance:
+		if room.Status == shared.RoomClosed {
+			return room, nil
+		}
 		// Lead ruling Q11: boss manual close of an acceptance room = reject with
-		// note "closed by boss" (keeps acceptance/todo/requirement consistent).
+		// note "closed by boss" (keeps acceptance/requirement/site consistent).
 		if acceptance, found, err := a.store.GetAcceptanceByRoom(ctx, roomID); err != nil {
 			return shared.Room{}, internal(err)
 		} else if found && acceptance.Status == shared.AcceptanceSubmitted {
 			decisionData, _ := json.Marshal(shared.DecisionData{
 				RefMessageID: acceptance.ID, Decision: shared.DecisionRejected, Note: "closed by boss",
 			})
-			if _, derr := a.decide(ctx, roomID, shared.BossMessageInput{Kind: shared.MessageDecision, Data: decisionData}); derr != nil {
+			if _, derr := a.decideByActor(ctx, bossActor(), roomID, shared.BossMessageInput{Kind: shared.MessageDecision, Data: decisionData}); derr != nil {
 				return shared.Room{}, derr
 			}
 			closed, _, err := a.store.GetRoom(ctx, roomID)
@@ -147,34 +154,48 @@ func (a *App) CloseRoom(ctx context.Context, roomID string) (shared.Room, error)
 			}
 			return closed, nil
 		}
+		// No submitted acceptance: close the room read-only and restore sites.
+		now := nowString()
+		var changes []SiteChange
+		err = a.store.WithTx(ctx, func(q ports.Queries) error {
+			if err := q.CloseRoom(ctx, roomID, now); err != nil {
+				return err
+			}
+			leaderID := ""
+			if acc, ok, aerr := q.GetAcceptanceByRoom(ctx, roomID); aerr == nil && ok {
+				leaderID = acc.LeaderID
+			}
+			cs, rerr := a.rollbackAcceptanceSitesTx(ctx, q, roomID, leaderID, shared.BossMemberID, "")
+			if rerr != nil {
+				return rerr
+			}
+			changes = cs
+			return q.InsertAudit(ctx, shared.BossMemberID, "room.close", roomID, jsonString(map[string]any{"kind": room.Kind}), now)
+		})
+		if err != nil {
+			return shared.Room{}, internal(err)
+		}
+		room.Status = shared.RoomClosed
+		room.ClosedAt = now
+		a.publish("room.closed", map[string]any{"room": room})
+		a.PublishSiteChanges(ctx, changes)
+		return room, nil
+	default:
+		return shared.Room{}, shared.BadArg("room kind " + room.Kind + " cannot be closed")
 	}
-	now := nowString()
-	if err := a.store.CloseRoom(ctx, roomID, now); err != nil {
-		return shared.Room{}, internal(err)
-	}
-	room.Status = shared.RoomClosed
-	room.ClosedAt = now
-	a.publish("room.closed", map[string]any{"room": room})
-	return room, nil
 }
 
-// ListTodos implements GET /api/v1/todos.
-func (a *App) ListTodos(ctx context.Context, status, leaderID string) ([]shared.Todo, error) {
-	list, err := a.store.ListTodos(ctx, status, leaderID)
-	if err != nil {
-		return nil, internal(err)
-	}
-	return list, nil
-}
-
-// BossSendMessage implements POST /api/v1/rooms/{id}/messages for boss.
+// BossSendMessage implements POST /api/v1/rooms/{id}/messages for boss:
+// text messages move the boss site (and the secretary), recall the leader when
+// posted in a leader room, and apply boss mentions; decision messages are
+// handled by the decision path (no todo side effects, CR-004).
 func (a *App) BossSendMessage(ctx context.Context, roomID string, in shared.BossMessageInput) (shared.Message, error) {
 	kind, verr := rooms.ValidateBossMessage(in)
 	if verr != nil {
 		return shared.Message{}, verr
 	}
 	if kind == shared.MessageDecision {
-		return a.decide(ctx, roomID, in)
+		return a.decideByActor(ctx, bossActor(), roomID, in)
 	}
 	return a.bossText(ctx, roomID, in)
 }
@@ -197,6 +218,10 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 	if !bossMember {
 		return shared.Message{}, shared.Forbidden("boss is not a member of this room")
 	}
+	mentions, merr := a.validateBossMentions(ctx, a.store, roomID, in.Mentions)
+	if merr != nil {
+		return shared.Message{}, merr
+	}
 
 	clientMsgID := strings.TrimSpace(in.ClientRequestID)
 	if clientMsgID != "" {
@@ -204,11 +229,14 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 			return shared.Message{}, err
 		} else if len(existing) == 1 {
 			existing[0].ClientMsgID = clientMsgID
-			return existing[0], nil
+			return a.DecorateMessage(ctx, existing[0]), nil
 		}
 	}
 
-	var msg shared.Message
+	var (
+		msg     shared.Message
+		changes []SiteChange
+	)
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		if in.ThreadRootID != "" {
 			root, ok, err := q.GetMessage(ctx, in.ThreadRootID)
@@ -224,6 +252,7 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 			return err
 		}
 		now := nowString()
+		mentionsJSON, _ := json.Marshal(mentions)
 		msg = shared.Message{
 			ID:           id.New("msg"),
 			RoomID:       roomID,
@@ -234,7 +263,7 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 			Text:         in.Text,
 			Kind:         shared.MessageText,
 			Data:         rooms.NormalizeData(in.Data),
-			Mentions:     json.RawMessage("[]"),
+			Mentions:     mentionsJSON,
 			ClientMsgID:  scopedClientID(shared.BossMemberID, clientMsgID, 0),
 			CreatedAt:    now,
 		}
@@ -246,8 +275,13 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 				return err
 			}
 		}
+		sc, serr := a.applySendSiteRulesTx(ctx, q, room, bossActor(), msg.ID, mentions)
+		if serr != nil {
+			return serr
+		}
+		changes = sc
 		return q.InsertAudit(ctx, shared.BossMemberID, "message.send", msg.ID,
-			jsonString(map[string]any{"roomId": roomID, "kind": msg.Kind}), now)
+			jsonString(map[string]any{"roomId": roomID, "kind": msg.Kind, "mentions": mentions}), now)
 	})
 	if err != nil {
 		if e, ok := shared.AsError(err); ok {
@@ -256,7 +290,7 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 		if isUniqueViolation(err) {
 			if existing, derr := a.messagesByClientIDs(ctx, []string{scopedClientID(shared.BossMemberID, clientMsgID, 0)}); derr == nil && len(existing) == 1 {
 				existing[0].ClientMsgID = clientMsgID
-				return existing[0], nil
+				return a.DecorateMessage(ctx, existing[0]), nil
 			}
 			return shared.Message{}, shared.Conflict("duplicate clientRequestId")
 		}
@@ -266,13 +300,24 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 	if clientMsgID != "" {
 		msg.ClientMsgID = clientMsgID
 	}
+	msg = a.DecorateMessage(ctx, msg)
 	a.publish("message.created", map[string]any{"roomId": roomID, "message": msg})
-	a.deliverToRoomAgents(ctx, roomID, "" /* exclude none */, msg)
+	a.PublishSiteChanges(ctx, changes)
+	a.fanoutRoomMessage(ctx, roomID, "", msg)
 	return msg, nil
 }
 
-// decide applies boss's decision on an approval/acceptance card (D3 §2.5, M2/M3).
+// decide is the boss HTTP decision entry point (kept for callers/tests).
 func (a *App) decide(ctx context.Context, roomID string, in shared.BossMessageInput) (shared.Message, error) {
+	return a.decideByActor(ctx, bossActor(), roomID, in)
+}
+
+// decideByActor applies a decision on an approval/acceptance card (D3 §2.5,
+// M2/M3, M7 secretary): actor is boss (HTTP) or the secretary (MCP room_say
+// kind=decision; authorKind=secretary, audit delegated_by=boss). There is no
+// todo dependency: card state is derived from the decision message and the
+// acceptance row. Multiple unresolved cards in one room are allowed.
+func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string, in shared.BossMessageInput) (shared.Message, error) {
 	dd, derr := rooms.ParseDecision(in.Data)
 	if derr != nil {
 		return shared.Message{}, derr
@@ -287,21 +332,29 @@ func (a *App) decide(ctx context.Context, roomID string, in shared.BossMessageIn
 	if room.Status == shared.RoomClosed {
 		return shared.Message{}, shared.NewError(shared.CodeRoomClosed, "room is closed")
 	}
-	bossMember, err := a.store.IsBossMember(ctx, roomID)
-	if err != nil {
-		return shared.Message{}, internal(err)
-	}
-	if !bossMember {
-		return shared.Message{}, shared.Forbidden("boss is not a member of this room")
+	if actor.Role == shared.RoleBoss {
+		bossMember, err := a.store.IsBossMember(ctx, roomID)
+		if err != nil {
+			return shared.Message{}, internal(err)
+		}
+		if !bossMember {
+			return shared.Message{}, shared.Forbidden("boss is not a member of this room")
+		}
+	} else if actor.Role == shared.RoleSecretary {
+		if merr := a.requireMember(ctx, roomID, actor.ID); merr != nil {
+			return shared.Message{}, merr
+		}
+	} else {
+		return shared.Message{}, shared.Forbidden("decision messages can only be sent by boss or secretary")
 	}
 
 	clientMsgID := strings.TrimSpace(in.ClientRequestID)
 	if clientMsgID != "" {
-		if existing, err := a.messagesByClientIDs(ctx, []string{scopedClientID(shared.BossMemberID, clientMsgID, 0)}); err != nil {
+		if existing, err := a.messagesByClientIDs(ctx, []string{scopedClientID(actor.ID, clientMsgID, 0)}); err != nil {
 			return shared.Message{}, err
 		} else if len(existing) == 1 {
 			existing[0].ClientMsgID = clientMsgID
-			return existing[0], nil
+			return a.DecorateMessage(ctx, existing[0]), nil
 		}
 	}
 
@@ -309,13 +362,13 @@ func (a *App) decide(ctx context.Context, roomID string, in shared.BossMessageIn
 	var (
 		msg          shared.Message
 		card         shared.Message
-		todo         shared.Todo
 		acceptance   shared.Acceptance
 		requirement  shared.Requirement
 		project      shared.Project
 		isAcceptance bool
-		decidedTodo  shared.Todo
 		roomClosed   bool
+		leaderID     string
+		changes      []SiteChange
 	)
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		var ok bool
@@ -337,16 +390,6 @@ func (a *App) decide(ctx context.Context, roomID string, in shared.BossMessageIn
 		} else if exists {
 			return shared.Conflict("card has already been decided")
 		}
-		todo, ok, err = q.TodoByRef(ctx, dd.RefMessageID)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return shared.Conflict("pending todo for this card is missing")
-		}
-		if todo.Status != shared.TodoPending {
-			return shared.Conflict("todo is already resolved")
-		}
 		isAcceptance = card.Kind == shared.MessageAcceptance
 		if isAcceptance {
 			acceptance, ok, err = q.GetAcceptance(ctx, card.ID)
@@ -356,6 +399,7 @@ func (a *App) decide(ctx context.Context, roomID string, in shared.BossMessageIn
 			if !ok {
 				return shared.Conflict("acceptance record not found")
 			}
+			leaderID = acceptance.LeaderID
 			requirement, ok, err = q.GetRequirement(ctx, acceptance.RequirementID)
 			if err != nil {
 				return err
@@ -381,25 +425,30 @@ func (a *App) decide(ctx context.Context, roomID string, in shared.BossMessageIn
 			ID:          id.New("msg"),
 			RoomID:      roomID,
 			Seq:         seq + 1,
-			AuthorID:    shared.BossMemberID,
-			AuthorKind:  shared.AuthorBoss,
+			AuthorID:    actor.ID,
+			AuthorKind:  actor.AuthorKind,
 			Text:        text,
 			Kind:        shared.MessageDecision,
 			Data:        rooms.NormalizeData(in.Data),
 			Mentions:    json.RawMessage("[]"),
 			Reference:   dd.RefMessageID,
-			ClientMsgID: scopedClientID(shared.BossMemberID, clientMsgID, 0),
+			ClientMsgID: scopedClientID(actor.ID, clientMsgID, 0),
 			CreatedAt:   now,
 		}
 		if err := q.InsertMessage(ctx, msg); err != nil {
 			return err
 		}
-		if err := q.CursorSet(ctx, shared.BossMemberID, rooms.RoomScope(roomID), msg.Seq, now); err != nil {
+		if err := q.CursorSet(ctx, actor.ID, rooms.RoomScope(roomID), msg.Seq, now); err != nil {
 			return err
 		}
-		if _, err := q.CloseTodoByRef(ctx, dd.RefMessageID, now); err != nil {
-			return err
+		// Sender-site rules run while the room is still open; acceptance close
+		// then restores boss/leader to the leader room in the same transaction.
+		sendChanges, serr := a.applySendSiteRulesTx(ctx, q, room, actor, msg.ID, nil)
+		if serr != nil {
+			return serr
 		}
+		changes = append(changes, sendChanges...)
+
 		if isAcceptance {
 			status := shared.AcceptanceRejected
 			reqStatus := shared.RequirementOpen // lead ruling Q11: reject → rework (open)
@@ -421,9 +470,15 @@ func (a *App) decide(ctx context.Context, roomID string, in shared.BossMessageIn
 				return err
 			}
 			roomClosed = true
+			rb, rerr := a.rollbackAcceptanceSitesTx(ctx, q, roomID, leaderID, actor.ID, msg.ID)
+			if rerr != nil {
+				return rerr
+			}
+			changes = append(changes, rb...)
 		}
-		return q.InsertAudit(ctx, shared.BossMemberID, "decision", dd.RefMessageID,
-			jsonString(map[string]any{"roomId": roomID, "decision": dd.Decision}), now)
+		return a.auditWith(ctx, q, actor.ID, "decision", dd.RefMessageID, roomID, dd.RefMessageID, map[string]any{
+			"roomId": roomID, "decision": dd.Decision, "cardKind": card.Kind, "refMessageId": dd.RefMessageID,
+		})
 	})
 	if err != nil {
 		if e, ok := shared.AsError(err); ok {
@@ -439,11 +494,14 @@ func (a *App) decide(ctx context.Context, roomID string, in shared.BossMessageIn
 	if clientMsgID != "" {
 		msg.ClientMsgID = clientMsgID
 	}
-	a.publish("message.created", map[string]any{"roomId": roomID, "message": msg})
-	decidedTodo = todo
-	decidedTodo.Status = shared.TodoDone
-	decidedTodo.ResolvedAt = now
-	a.publish("todo.updated", map[string]any{"todo": decidedTodo})
+	authorAgentID := ""
+	if actor.Role == shared.RoleSecretary {
+		authorAgentID = actor.ID
+	}
+	a.publish("message.created", map[string]any{"roomId": roomID, "message": a.DecorateMessage(ctx, msg)})
+	// The card message row is not mutated; re-derive its card and emit
+	// message.updated so clients refresh the card status.
+	a.PublishCardUpdate(ctx, roomID, dd.RefMessageID)
 
 	// One notice per decision for the leader inbox.
 	notice := shared.Notice{
@@ -472,7 +530,8 @@ func (a *App) decide(ctx context.Context, roomID string, in shared.BossMessageIn
 	} else {
 		a.dispatcher.enqueueNotices(card.AuthorID)
 	}
-	a.deliverToRoomAgents(ctx, roomID, "", msg)
+	a.PublishSiteChanges(ctx, changes)
+	a.fanoutRoomMessage(ctx, roomID, authorAgentID, msg)
 
 	if roomClosed {
 		closed := room
@@ -506,22 +565,6 @@ func (a *App) writeAcceptanceKnowledge(ctx context.Context, project shared.Proje
 	}
 	a.audit(ctx, a.store, shared.BossMemberID, "knowledge.write", mem.Path,
 		map[string]any{"requirementId": req.ID, "projectId": req.ProjectID})
-}
-
-// deliverToRoomAgents enqueues one message for every agent member of the room
-// except excludeAgentID (empty: nobody excluded).
-func (a *App) deliverToRoomAgents(ctx context.Context, roomID, excludeAgentID string, msg shared.Message) {
-	members, err := a.store.RoomAgentMembers(ctx, roomID)
-	if err != nil {
-		a.log.Warn("list room agents failed", "roomId", roomID, "error", err)
-		return
-	}
-	for _, m := range members {
-		if m.AgentID == "" || m.AgentID == excludeAgentID {
-			continue
-		}
-		a.dispatcher.enqueue(m.AgentID, []shared.Message{msg}, roomID)
-	}
 }
 
 // messagesByClientIDs loads previously stored messages for idempotent replay,

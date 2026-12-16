@@ -196,29 +196,47 @@ func effectiveConfigJSON(role string, eff agents.Effective) json.RawMessage {
 }
 
 // roomForAgent returns the canonical room projection for an agent:
-// leader → permanent direct room; niuma → its team (work) room.
+// leader → leader room; niuma → its office; secretary → boss room.
 func (a *App) roomForAgent(ctx context.Context, agent shared.Agent) (shared.Room, bool, error) {
-	if agent.Role == shared.RoleNiuma {
+	switch agent.Role {
+	case shared.RoleNiuma:
 		return a.teamRoomForAgent(ctx, agent.ID)
+	case shared.RoleSecretary:
+		if r, ok, err := a.store.BossRoom(ctx); err != nil {
+			return shared.Room{}, false, err
+		} else if ok {
+			return r, true, nil
+		}
+		if roomID, _, ok, err := a.resolveSiteRoomID(ctx, a.store, agent.ID); err == nil && ok {
+			if r, found, rerr := a.store.GetRoom(ctx, roomID); rerr == nil && found {
+				return r, true, nil
+			}
+		}
+		return shared.Room{}, false, nil
+	default:
+		return a.store.LeaderRoomForAgent(ctx, agent.ID)
 	}
-	return a.store.DirectRoomForAgent(ctx, agent.ID)
 }
 
-// teamOrDirectRoom returns the agent's canonical room (niuma team room / leader direct).
+// teamOrDirectRoom returns the agent's canonical room (niuma office / leader leader room).
 func (a *App) teamOrDirectRoom(ctx context.Context, agent shared.Agent) (shared.Room, bool, error) {
 	return a.roomForAgent(ctx, agent)
 }
 
-// teamRoomForAgent finds the work room the agent belongs to.
+// teamRoomForAgent finds the office room the agent belongs to (M7: one office
+// per leader shared by its niuma; niuma fall back to the leader's office).
 func (a *App) teamRoomForAgent(ctx context.Context, agentID string) (shared.Room, bool, error) {
 	rooms, err := a.store.ListRoomsByAgent(ctx, agentID)
 	if err != nil {
 		return shared.Room{}, false, err
 	}
 	for _, room := range rooms {
-		if room.Kind == shared.RoomWork {
+		if room.Kind == shared.RoomOffice {
 			return room, true, nil
 		}
+	}
+	if ag, found, gerr := a.store.GetAgent(ctx, agentID); gerr == nil && found && ag.LeaderID != "" {
+		return a.store.OfficeRoomForLeader(ctx, ag.LeaderID)
 	}
 	return shared.Room{}, false, nil
 }
@@ -237,15 +255,6 @@ func (a *App) currentTaskFor(ctx context.Context, agentID string) (shared.Task, 
 	return shared.Task{}, false, nil
 }
 
-// activeRoomID returns the room_enter active room id (subscriptions pointer).
-func (a *App) activeRoomID(ctx context.Context, agentID string) string {
-	sub, ok, err := a.store.GetSubscription(ctx, agentID)
-	if err != nil || !ok {
-		return ""
-	}
-	return sub.RoomID
-}
-
 // decorateAgent fills read-only projection fields for APIs (list/detail/worker).
 func messageSummary(msg shared.Message) string {
 	if text := strings.TrimSpace(msg.Text); text != "" {
@@ -253,7 +262,7 @@ func messageSummary(msg shared.Message) string {
 	}
 	var data map[string]any
 	if len(msg.Data) > 0 && json.Unmarshal(msg.Data, &data) == nil {
-		for _, key := range []string{"title", "text", "summary"} {
+		for _, key := range []string{"title", "text", "summary", "action"} {
 			if value, ok := data[key].(string); ok && strings.TrimSpace(value) != "" {
 				return strings.TrimSpace(value)
 			}
@@ -263,14 +272,19 @@ func messageSummary(msg shared.Message) string {
 }
 
 func (a *App) decorateAgent(ctx context.Context, agent shared.Agent) shared.Agent {
-	if roomID := a.activeRoomID(ctx, agent.ID); roomID != "" {
-		agent.ActiveRoomID = roomID
-		agent.CurrentRoomID = roomID
+	// Site projection (M7): currentRoomId / currentRoom replace activeRoomId.
+	if site, err := a.CurrentSite(ctx, agent.ID); err == nil {
+		agent.CurrentRoomID = site.CurrentRoomID
+		rc := site.Room
+		agent.CurrentRoom = &rc
 	}
 	if room, ok, err := a.roomForAgent(ctx, agent); err == nil && ok {
 		agent.RoomID = room.ID
 		if latest, found, lerr := a.store.LatestMessage(ctx, room.ID); lerr == nil && found {
-			agent.LastMessage = messageSummary(latest)
+			decorated := a.DecorateMessage(ctx, latest)
+			agent.LastMessage = messageSummary(decorated)
+			agent.LastMessageKind = decorated.Kind
+			agent.LastCard = decorated.Card
 		}
 		cursor, cerr := a.store.CursorGet(ctx, shared.BossMemberID, rooms.RoomScope(room.ID))
 		if cerr == nil {
@@ -315,8 +329,9 @@ func (a *App) promptOverrides() agents.PromptOverrides {
 		return agents.PromptOverrides{}
 	}
 	return agents.PromptOverrides{
-		RoleLeader: cfg.Prompts.RoleLeader,
-		RoleNiuma:  cfg.Prompts.RoleNiuma,
+		RoleLeader:    cfg.Prompts.RoleLeader,
+		RoleNiuma:     cfg.Prompts.RoleNiuma,
+		RoleSecretary: cfg.Prompts.RoleSecretary,
 	}
 }
 

@@ -38,9 +38,10 @@ func IsRuntime(rt string) bool {
 
 // Agent roles (D4 agents.role).
 const (
-	RoleLeader = "leader"
-	RoleNiuma  = "niuma"
-	RoleBoss   = "boss" // room member role only
+	RoleLeader    = "leader"
+	RoleNiuma     = "niuma"
+	RoleSecretary = "secretary" // global singleton staff chief (M7)
+	RoleBoss      = "boss"      // room member role only
 )
 
 // Agent lifecycle states (D1 §5.2, D4 agents.status).
@@ -55,12 +56,13 @@ const (
 	AgentArchived = "archived"
 )
 
-// Room kinds (D4 rooms.kind).
+// Room kinds (M7 D4 §9.3: five kinds; direct→leader, work→office).
 const (
-	RoomDirect     = "direct"
+	RoomBoss       = "boss"
+	RoomLeader     = "leader"
+	RoomOffice     = "office"
 	RoomMeeting    = "meeting"
 	RoomAcceptance = "acceptance"
-	RoomWork       = "work"
 )
 
 // Room statuses (D4 rooms.status).
@@ -70,31 +72,38 @@ const (
 	RoomClosed  = "closed"
 )
 
-// Message kinds (D3 §2.5).
+// Message kinds (D3 §2.5 + CR-004).
 const (
 	MessageText            = "text"
 	MessageNotice          = "notice"
 	MessageApprovalRequest = "approval_request"
 	MessageAcceptance      = "acceptance"
+	MessageMeetingRequest  = "meeting_request"
 	MessageDecision        = "decision"
 )
 
 // Author kinds (D4 messages.author_kind).
 const (
-	AuthorBoss   = "boss"
-	AuthorLeader = "leader"
-	AuthorNiuma  = "niuma"
-	AuthorSystem = "system"
+	AuthorBoss      = "boss"
+	AuthorLeader    = "leader"
+	AuthorNiuma     = "niuma"
+	AuthorSecretary = "secretary"
+	AuthorSystem    = "system"
 )
 
-// Todo kinds / statuses (D4 todos).
+// Card projection kinds / statuses (CR-004: cards are derived from messages,
+// acceptances and meetings; there is no card/todo table).
 const (
-	TodoMeeting    = "meeting"
-	TodoApproval   = "approval"
-	TodoAcceptance = "acceptance"
+	CardApproval       = "approval"
+	CardNotice         = "notice"
+	CardAcceptance     = "acceptance"
+	CardMeetingRequest = "meeting_request"
 
-	TodoPending = "pending"
-	TodoDone    = "done"
+	CardPending   = "pending"
+	CardApproved  = "approved"
+	CardRejected  = "rejected"
+	CardConfirmed = "confirmed"
+	CardDeclined  = "declined"
 )
 
 // Notice statuses (D4 notices).
@@ -163,10 +172,9 @@ type Agent struct {
 	ArchivedAt string `json:"archivedAt,omitempty"`
 	// RoomID is filled by list/detail APIs (leader: direct room; niuma: team room).
 	RoomID string `json:"roomId,omitempty"`
-	// ActiveRoomID/CurrentRoomID are the room_enter active room projections
-	// (currentRoomId is the lead-approved field name; activeRoomId kept as alias).
-	ActiveRoomID  string `json:"activeRoomId,omitempty"`
-	CurrentRoomID string `json:"currentRoomId,omitempty"`
+	// CurrentRoomID/CurrentRoom are the agent's site projection (M7).
+	CurrentRoomID string   `json:"currentRoomId,omitempty"`
+	CurrentRoom   *RoomRef `json:"currentRoom,omitempty"`
 	// CurrentTaskID/Title are projections of the agent's latest non-terminal task.
 	CurrentTaskID    string `json:"currentTaskId,omitempty"`
 	CurrentTaskTitle string `json:"currentTaskTitle,omitempty"`
@@ -178,6 +186,10 @@ type Agent struct {
 	LastTurn *LastTurn `json:"lastTurn,omitempty"`
 	// LastMessage is the last boss-visible message text in the agent's room.
 	LastMessage string `json:"lastMessage,omitempty"`
+	// LastMessageKind is the kind of the latest boss-visible message.
+	LastMessageKind string `json:"lastMessageKind,omitempty"`
+	// LastCard is the derived card summary when the latest message is a card.
+	LastCard *Card `json:"lastCard,omitempty"`
 	// UnreadCount counts boss-visible messages after the boss read cursor.
 	UnreadCount int `json:"unreadCount,omitempty"`
 	// Workspace is the agent's project worktree binding (B2 projection).
@@ -268,19 +280,75 @@ type Message struct {
 	Reference    string          `json:"reference,omitempty"`
 	ClientMsgID  string          `json:"clientMsgId,omitempty"`
 	CreatedAt    string          `json:"createdAt"`
+	// Card is the read-only derived card projection (CR-004). Never persisted.
+	Card *Card `json:"card,omitempty"`
 }
 
-// Todo is a boss-facing todo projected from a card message (D4 todos).
-type Todo struct {
-	ID         string          `json:"id"`
-	LeaderID   string          `json:"leaderId"`
-	Kind       string          `json:"kind"`
-	Title      string          `json:"title"`
-	RefID      string          `json:"refId,omitempty"`
-	Context    json.RawMessage `json:"context,omitempty"`
-	Status     string          `json:"status"`
-	CreatedAt  string          `json:"createdAt"`
-	ResolvedAt string          `json:"resolvedAt,omitempty"`
+// Card is the read-only derived projection attached to card messages (CR-004).
+// Storage stays in messages + decision messages + acceptances + meetings; a
+// card is never persisted and messages rows are never mutated in place.
+type Card struct {
+	Kind   string `json:"kind"`             // approval|notice|acceptance|meeting_request
+	ID     string `json:"id"`               // = card message id (decision refMessageId)
+	Status string `json:"status,omitempty"` // pending|approved|rejected|confirmed|declined
+	Title  string `json:"title,omitempty"`
+	Why    string `json:"why,omitempty"`
+	Risk   string `json:"risk,omitempty"`
+	// Options are the approval options (optional).
+	Options []string `json:"options,omitempty"`
+	// Text is the notice card body.
+	Text string `json:"text,omitempty"`
+
+	// meeting_request fields
+	MeetingID      string   `json:"meetingId,omitempty"`
+	Agenda         string   `json:"agenda,omitempty"`
+	ParticipantIDs []string `json:"participantIds,omitempty"`
+	ProjectID      string   `json:"projectId,omitempty"`
+
+	// acceptance fields
+	RequirementID string   `json:"requirementId,omitempty"`
+	Summary       string   `json:"summary,omitempty"`
+	HowVerified   string   `json:"howVerified,omitempty"`
+	Evidence      []string `json:"evidence,omitempty"`
+	KnownLimits   string   `json:"knownLimits,omitempty"`
+	Branch        string   `json:"branch,omitempty"`
+	Round         int      `json:"round,omitempty"`
+}
+
+// RoomRef is the compact room projection used by site / currentRoom fields.
+type RoomRef struct {
+	ID    string `json:"id"`
+	Kind  string `json:"kind"`
+	Title string `json:"title"`
+}
+
+// RoomRefOf builds a RoomRef from a room.
+func RoomRefOf(r Room) RoomRef {
+	return RoomRef{ID: r.ID, Kind: r.Kind, Title: r.Title}
+}
+
+// Site is one principal's site (agent_sites row + projection): boss is
+// addressed as agentId "boss"; other rows use the agent id.
+type Site struct {
+	AgentID       string  `json:"agentId"`
+	Role          string  `json:"role,omitempty"`
+	DisplayName   string  `json:"displayName,omitempty"`
+	CurrentRoomID string  `json:"currentRoomId"`
+	Room          RoomRef `json:"room"`
+	UpdatedAt     string  `json:"updatedAt"`
+}
+
+// AuditEntry is one audit_log row including the M7 delegation/source columns.
+type AuditEntry struct {
+	ActorID         string
+	Action          string
+	Target          string
+	Detail          string
+	TraceID         string
+	CreatedAt       string
+	DelegatedBy     string
+	SourceRoomID    string
+	SourceMessageID string
 }
 
 // Notice is an agent-inbox entry (D4 notices).
@@ -532,19 +600,6 @@ type WorkerSummary struct {
 	CurrentTaskTitle string          `json:"currentTaskTitle,omitempty"`
 }
 
-// Subscription is the room_enter active-room pointer (D4 subscriptions row).
-type Subscription struct {
-	AgentID          string `json:"agentId"`
-	MemberID         string `json:"memberId"`
-	RoomID           string `json:"roomId"`
-	State            string `json:"state"`
-	Epoch            int    `json:"epoch"`
-	PreviousRoomID   string `json:"previousRoomId,omitempty"`
-	PreviousMemberID string `json:"previousMemberId,omitempty"`
-	EnteredAt        string `json:"enteredAt"`
-	UpdatedAt        string `json:"updatedAt"`
-}
-
 // TaskNote is one task note (D4 task_notes).
 type TaskNote struct {
 	ID        string `json:"id"`
@@ -568,13 +623,12 @@ type AgentDetail struct {
 	Agent  Agent           `json:"agent"`
 	Config json.RawMessage `json:"config,omitempty"`
 	RoomID string          `json:"roomId,omitempty"`
-	// ActiveRoomID mirrors the room_enter active room for the UI.
-	ActiveRoomID string `json:"activeRoomId,omitempty"`
 	// EffectiveConfig/Inherited expose the resolved config + inheritance flags.
 	EffectiveConfig json.RawMessage `json:"effectiveConfig,omitempty"`
 	Inherited       map[string]bool `json:"inherited,omitempty"`
-	// CurrentRoomID is the room_enter active room (top-level convenience).
-	CurrentRoomID string `json:"currentRoomId,omitempty"`
+	// CurrentRoomID/CurrentRoom are the agent's site (M7; replaces activeRoomId).
+	CurrentRoomID string   `json:"currentRoomId,omitempty"`
+	CurrentRoom   *RoomRef `json:"currentRoom,omitempty"`
 	// Workspace/Worktree/Branch expose the B2 worktree binding (top-level).
 	Workspace *WorkspaceBinding `json:"workspace,omitempty"`
 	Worktree  string            `json:"worktree,omitempty"`
@@ -612,6 +666,8 @@ type BossMessageInput struct {
 	Data            json.RawMessage `json:"data,omitempty"`
 	ThreadRootID    string          `json:"threadRootId,omitempty"`
 	ClientRequestID string          `json:"clientRequestId,omitempty"`
+	// Mentions are agent ids to force-recall into this room (must be members).
+	Mentions []string `json:"mentions,omitempty"`
 }
 
 // DecisionData is the payload of a boss decision message (D3 §2.5).
@@ -642,8 +698,13 @@ type MetaOutput struct {
 	PublicURL       string            `json:"publicUrl,omitempty"`
 	Runtimes        RuntimeDetection  `json:"runtimes"`
 	Obs             ObsMeta           `json:"obs"`
-	// OnboardingCompleted mirrors config [onboarding].completed for first-run UI.
+	// OnboardingCompleted is the derived first-run flag: config
+	// [onboarding].completed && the secretary exists (M7).
 	OnboardingCompleted bool `json:"onboardingCompleted"`
+	// NeedsSecretary marks an existing instance whose onboarding was completed
+	// before M7 but has no secretary yet: the frontend must NOT send it back to
+	// /setup; instead C/E offer the one-time create-secretary entry.
+	NeedsSecretary bool `json:"needsSecretary,omitempty"`
 	// DshDefaults mirrors the local DSH CLI default model/provider; secrets are
 	// never included, only whether a credentials file exists.
 	DshDefaults *DshDefaults `json:"dshDefaults,omitempty"`
@@ -657,6 +718,7 @@ type PromptDefaults struct {
 	PlatformIntro string `json:"platformIntro"`
 	RoleLeader    string `json:"roleLeader"`
 	RoleNiuma     string `json:"roleNiuma"`
+	RoleSecretary string `json:"roleSecretary"`
 }
 
 // DshDefaults is the safe subset of local DSH CLI configuration exposed to the
@@ -728,21 +790,6 @@ type KBSearchHit struct {
 	Snippet string `json:"snippet,omitempty"`
 }
 
-// BossMemory is a boss-intent memory entry (D4 boss_memories).
-type BossMemory struct {
-	ID           string `json:"id"`
-	ProjectID    string `json:"projectId"`
-	Category     string `json:"category"`
-	Text         string `json:"text"`
-	Status       string `json:"status"`
-	SupersedesID string `json:"supersedesId,omitempty"`
-	Evidence     string `json:"evidence,omitempty"`
-	Importance   int    `json:"importance"`
-	UpdatedBy    string `json:"updatedBy,omitempty"`
-	CreatedAt    string `json:"createdAt"`
-	UpdatedAt    string `json:"updatedAt"`
-}
-
 // BoardBlock is one whiteboard block (content truth is markdown, D4 §2.2).
 type BoardBlock struct {
 	ID    string `json:"id"`
@@ -777,22 +824,45 @@ type Board struct {
 	Warnings      []BoardWarning `json:"warnings"`
 }
 
-// Meeting is one meeting room lifecycle record (D4 meetings).
+// Meeting is one global meeting lifecycle record (M7 D4 §9.4).
 type Meeting struct {
 	ID            string `json:"id"`
-	RoomID        string `json:"roomId"`
-	LeaderID      string `json:"leaderId"`
-	RequirementID string `json:"requirementId,omitempty"`
+	RoomID        string `json:"roomId,omitempty"`
 	Title         string `json:"title"`
+	Agenda        string `json:"agenda,omitempty"`
+	CreatedBy     string `json:"createdBy"`
+	ProjectID     string `json:"projectId,omitempty"`
+	RequirementID string `json:"requirementId,omitempty"`
 	Status        string `json:"status"`
 	CreatedAt     string `json:"createdAt"`
+	ConfirmedAt   string `json:"confirmedAt,omitempty"`
+	ConfirmedBy   string `json:"confirmedBy,omitempty"`
 	ClosedAt      string `json:"closedAt,omitempty"`
+	ClosedBy      string `json:"closedBy,omitempty"`
+	Minutes       string `json:"minutes,omitempty"`
+	Decisions     string `json:"decisions,omitempty"`
+	Unresolved    string `json:"unresolved,omitempty"`
+	// Participants is a read projection (meeting_participants rows).
+	Participants []MeetingParticipant `json:"participants,omitempty"`
 }
 
-// Meeting statuses.
+// MeetingParticipant is one meeting participant row (member_id is "boss" or
+// an agent id). PreMeetingSiteID is internal restore state and never exposed.
+type MeetingParticipant struct {
+	MeetingID        string `json:"-"`
+	AgentID          string `json:"agentId"`
+	Role             string `json:"role"`
+	Name             string `json:"name,omitempty"`
+	PreMeetingSiteID string `json:"-"`
+	JoinedAt         string `json:"joinedAt,omitempty"`
+}
+
+// Meeting statuses (M7 D3 §13.4).
 const (
-	MeetingOpen   = "open"
-	MeetingClosed = "closed"
+	MeetingRequested = "requested"
+	MeetingOpen      = "open"
+	MeetingClosed    = "closed"
+	MeetingCancelled = "cancelled"
 )
 
 // GitStatus is the auto-git committer status (D4 §3, /settings + E2E E8).
@@ -812,5 +882,5 @@ type Envelope struct {
 	LatestSeq    int64    `json:"latestSeq"`
 	Unread       int      `json:"unread"`
 	PendingNotes []Notice `json:"pendingNotices,omitempty"`
-	PendingTodo  *Todo    `json:"pendingTodo,omitempty"`
+	PendingCards []Card   `json:"pending_cards,omitempty"`
 }
