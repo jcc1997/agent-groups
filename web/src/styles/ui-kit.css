@@ -28,7 +28,9 @@
   flex: 0 0 auto;
 }
 
-/* Avatar sizes: md is the default .avatar (28px), sm matches message rows */
+/* Avatar sizes: md is the default .avatar (28px); sm is for compact
+   contexts (thread replies, meeting member rows); lg (32px) is the shared
+   leader-list-row and chat-message size. */
 .ui-avatar {
   flex: 0 0 auto;
 }
@@ -187,10 +189,3 @@
 }
 
 }
-
-
-/* Shared form controls (task-34): one height keeps setup/dialog grids aligned. */
-.ui-control { height: 38px; }
-.ui-control--textarea { height: auto; min-height: 90px; }
-.ui-checkbox { width: 15px; height: 15px; accent-color: var(--copper); margin: 0; }
-.ui-switch:disabled { opacity: .55; cursor: not-allowed; }

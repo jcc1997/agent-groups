@@ -34,6 +34,7 @@ function normalizeInstanceSettings(payload: unknown): InstanceSettings {
     prompts: {
       roleLeader: pickString(prompts, 'roleLeader', 'role_leader') ?? '',
       roleNiuma: pickString(prompts, 'roleNiuma', 'role_niuma') ?? '',
+      roleSecretary: pickString(prompts, 'roleSecretary', 'role_secretary') ?? '',
     },
   }
 }

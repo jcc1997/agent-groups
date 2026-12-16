@@ -1,0 +1,648 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import type { PageProps, Leader, RoomKind } from '../../types'
+import { consumeListFocusPending, markListFocusPending } from '../../lib/listFocusIntent'
+import { useLeaderRoom } from '../../composables/useLeaderRoom'
+import { useViewport } from '../../composables/useViewport'
+import { leaderPresence, leaderPresenceLabel, roomLabel } from '../../lib/leader'
+import {
+  bossSiteKind,
+  buildLeaderViews,
+  buildSecretaryView,
+  leaderSiteKinds,
+  nodeMetaFor,
+  secretaryLatestText,
+  secretaryPresence,
+  type LeaderMessage,
+  type LeaderView,
+} from '../../lib/leaderView'
+import { errorMessage } from '../../api/client'
+import { listNodes, type ExecutionNode } from '../../api/nodes'
+import { routePath } from '../../router'
+import { useAgentsStore } from '../../stores/agents'
+import { useEventsStore } from '../../stores/events'
+import { useMeetingsStore } from '../../stores/meetings'
+import { useMetaStore } from '../../stores/meta'
+import { useRoomsStore } from '../../stores/rooms'
+import { useSecretaryStore } from '../../stores/secretary'
+import { useSitesStore } from '../../stores/sites'
+import { useSkillsStore } from '../../stores/skills'
+import { useUiStore } from '../../stores/ui'
+import Button from '../ui/Button.vue'
+import Composer from '../ui/Composer.vue'
+import EmptyState from '../ui/EmptyState.vue'
+import ErrorBanner from '../ui/ErrorBanner.vue'
+import Icon from '../Icon.vue'
+import IconButton from '../ui/IconButton.vue'
+import MessageBubble from '../ui/MessageBubble.vue'
+import MessageCard from '../MessageCard.vue'
+import PageHeader from '../ui/PageHeader.vue'
+import SplitLayout from '../ui/SplitLayout.vue'
+import Tabs from '../ui/Tabs.vue'
+import AcceptanceCard from '../room/AcceptanceCard.vue'
+import LeaderConfig from '../LeaderConfig.vue'
+import CreateLeaderDialog from './CreateLeaderDialog.vue'
+import DesktopLeaderIndex from './DesktopLeaderIndex.vue'
+
+const props = defineProps<PageProps>()
+
+const agents = useAgentsStore()
+const rooms = useRoomsStore()
+const sites = useSitesStore()
+const secretaryStore = useSecretaryStore()
+const skills = useSkillsStore()
+const meetings = useMeetingsStore()
+const metaStore = useMetaStore()
+const events = useEventsStore()
+const ui = useUiStore()
+
+const { width } = useViewport()
+/** 721–900 is a compact page stack: the list page OR the room page, never both. */
+const isCompact = computed(() => width.value > 720 && width.value <= 900)
+
+/* --------------------------------- data --------------------------------- */
+
+const nodes = ref<ExecutionNode[]>([])
+const pageLoaded = ref(false)
+const pageError = ref('')
+const showCreate = ref(false)
+const createError = ref('')
+const creating = ref(false)
+
+const leaders = computed<LeaderView[]>(() => {
+  const directIds: Record<string, string> = {}
+  for (const agent of agents.agents) {
+    if (agent.role === 'niuma' || agent.role === 'secretary') continue
+    const direct = rooms.roomsOf(agent.id).find((room) => room.kind === 'leader' || room.kind === 'direct')
+    if (direct) directIds[agent.id] = direct.id
+  }
+  return buildLeaderViews(agents.agents, nodes.value, directIds)
+})
+
+const secretaryView = computed(() => buildSecretaryView(secretaryStore.info, []))
+const secretaryNode = computed(() => nodeMetaFor(nodes.value, secretaryView.value?.nodeId))
+const leaderSites = computed(() => leaderSiteKinds(sites.sites))
+const secretaryUnread = computed(() => (secretaryView.value?.unreadCount ?? 0) > 0)
+const secretaryPresenceValue = computed(() =>
+  secretaryPresence(secretaryView.value?.status, bossSiteKind(sites.sites)),
+)
+const secretaryLatest = computed(() => secretaryLatestText(secretaryView.value))
+const bossSiteText = computed(() => sites.bossSiteText)
+
+async function loadNodes(): Promise<void> {
+  try {
+    nodes.value = await listNodes()
+  } catch {
+    // Node labels degrade to the raw nodeId / 未分配; this is not a page error.
+  }
+}
+
+async function loadData(force = false): Promise<void> {
+  pageError.value = ''
+  try {
+    await Promise.allSettled([
+      agents.load(force),
+      metaStore.load(),
+      sites.load(),
+      secretaryStore.load(),
+      skills.load(true),
+      meetings.load(),
+    ])
+    if (agents.error) pageError.value = agents.error
+    const list = buildLeaderViews(agents.agents, nodes.value)
+    await Promise.allSettled(list.map((item) => rooms.loadAgentRooms(item.id, force)))
+    pageLoaded.value = true
+  } catch (cause) {
+    pageError.value = errorMessage(cause)
+  }
+}
+
+watch(
+  () => events.resyncEpoch,
+  () => {
+    if (!events.resyncEpoch) return
+    void loadData(true)
+    void loadNodes()
+  },
+)
+
+/* ----------------------------- route / panes ---------------------------- */
+
+const routeLeaderId = computed(() =>
+  props.route.name === 'leader' || props.route.name === 'leader-config' ? props.route.leaderId : '',
+)
+const activeId = ref(routeLeaderId.value || '')
+const paneMode = ref<'closed' | 'narrow' | 'open'>(
+  routeLeaderId.value ? 'open' : activeId.value ? 'narrow' : 'closed',
+)
+const roomRoute = computed(() => props.route.name === 'leader' || props.route.name === 'leader-config')
+const viewState = computed<'closed' | 'narrow' | 'open'>(() => {
+  if (isCompact.value) return roomRoute.value ? 'open' : 'closed'
+  return paneMode.value
+})
+const compactRoom = computed(() => isCompact.value && roomRoute.value)
+const selectedId = computed(() => activeId.value)
+const leader = computed<LeaderView | undefined>(() => leaders.value.find((item) => item.id === selectedId.value))
+const paneOpen = computed(() => viewState.value !== 'closed')
+const paneState = computed<'closed' | 'narrow' | 'open'>(() =>
+  leader.value ? viewState.value : roomRoute.value ? 'open' : 'closed',
+)
+
+watch(
+  leaders,
+  (list) => {
+    if (!list.length) {
+      if (!routeLeaderId.value) activeId.value = ''
+      return
+    }
+    if (routeLeaderId.value && list.some((item) => item.id === routeLeaderId.value)) {
+      activeId.value = routeLeaderId.value
+      return
+    }
+    if (!activeId.value || !list.some((item) => item.id === activeId.value)) {
+      activeId.value = list[0].id
+      if (!routeLeaderId.value && paneMode.value === 'closed' && !isCompact.value) paneMode.value = 'narrow'
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  () => props.route,
+  (next) => {
+    if (next.name === 'leader' || next.name === 'leader-config') {
+      activeId.value = next.leaderId
+      const pending = consumeListFocusPending()
+      paneMode.value = isCompact.value ? 'open' : pending ? 'narrow' : 'open'
+    } else if (next.name === 'leaders') {
+      // Desktop keeps the selected room as a narrow pane while the list regains focus.
+      paneMode.value = activeId.value ? 'narrow' : 'closed'
+    }
+  },
+)
+
+onMounted(() => {
+  void loadData()
+  void loadNodes()
+  if (consumeListFocusPending()) {
+    paneMode.value = 'narrow'
+    return
+  }
+  if (props.route.name === 'leader' || props.route.name === 'leader-config') paneMode.value = 'open'
+})
+
+function focusList(): void {
+  if (isCompact.value || paneMode.value !== 'open') return
+  paneMode.value = 'narrow'
+}
+function onListPointerDown(): void {
+  if (isCompact.value || paneMode.value !== 'open') return
+  paneMode.value = 'narrow'
+}
+function clickIndex(event: MouseEvent): void {
+  if (isCompact.value || paneMode.value !== 'open') return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('.leader-row')) return
+  paneMode.value = 'narrow'
+}
+function focusRoom(): void {
+  if (paneMode.value === 'closed') return
+  paneMode.value = 'open'
+  if (props.route.name === 'leaders' || (props.route.name === 'leader' && props.route.leaderId !== activeId.value)) {
+    props.onNavigate(routePath({ name: 'leader', leaderId: activeId.value, room: 'direct' }))
+  }
+}
+function selectLeader(leaderItem: Leader): void {
+  activeId.value = leaderItem.id
+  if (isCompact.value) {
+    if (props.route.name === 'leader' && props.route.leaderId === leaderItem.id) return
+    props.onNavigate(routePath({ name: 'leader', leaderId: leaderItem.id, room: 'direct' }))
+    return
+  }
+  // Selecting from the list keeps the list focused (narrow); the URL follows
+  // the selection so reload / back-forward never points at another leader.
+  paneMode.value = 'narrow'
+  if (props.route.name === 'leader' && props.route.leaderId === leaderItem.id) return
+  markListFocusPending()
+  props.onNavigate(routePath({ name: 'leader', leaderId: leaderItem.id, room: 'direct' }))
+}
+function selectSecretary(): void {
+  if (!isCompact.value) markListFocusPending()
+  props.onNavigate(routePath({ name: 'secretary' }))
+}
+function backToList(): void {
+  props.onNavigate(routePath({ name: 'leaders' }))
+}
+function createSecretary(): void {
+  props.onNavigate('/settings/secretary')
+}
+
+/* ------------------------------- leader room ----------------------------- */
+
+const {
+  isConfig,
+  room: roomKind,
+  rooms: roomTabs,
+  acceptanceRoomId,
+  currentMessages,
+  threadTarget,
+  startThread,
+  cancelThread,
+  repliesFor,
+  draft,
+  acceptanceDraft,
+  updateDraft,
+  updateAcceptanceDraft,
+  send,
+  sendAcceptance,
+  retrySend,
+  decidingId,
+  decisionError,
+  actionError,
+  confirmMeeting,
+  deferMeeting,
+  decideById,
+  leaderSkillIds,
+  skillOptions,
+  composerTokenSources,
+  tokenRequest,
+  mention,
+  loading: roomLoading,
+  messagesLoading,
+  initialised: roomInitialised,
+  error: roomError,
+  reload: reloadRoom,
+  acceptanceClosedNotice,
+  unreplied,
+  retryingUnreplied,
+  retryUnreplied,
+  navigateRoom,
+  openConfig,
+  backToDirect,
+} = useLeaderRoom({
+  route: () => props.route,
+  leader: () => leader.value,
+  navigate: (path) => props.onNavigate(path),
+})
+
+const roomBusy = computed(() => roomLoading.value || messagesLoading.value)
+const leaderPresenceValue = computed(() =>
+  leaderPresence(leader.value?.status, leaderSites.value[leader.value?.id ?? '']),
+)
+const leaderPresenceText = computed(() => leaderPresenceLabel(leaderPresenceValue.value))
+
+/* ------------------------------- creating ------------------------------- */
+
+interface CreateValue {
+  name: string
+  runtime: string
+  model?: string
+  nodeId?: string
+  prompt?: string
+  skills?: string[]
+}
+
+async function createLeader(value: CreateValue): Promise<void> {
+  creating.value = true
+  createError.value = ''
+  try {
+    const created = await agents.createLeader({
+      name: value.name.trim() || undefined,
+      runtime: value.runtime,
+      model: value.model?.trim() || undefined,
+      nodeId: value.nodeId || undefined,
+      prompt: value.prompt?.trim() || undefined,
+      skills: value.skills?.length ? value.skills : undefined,
+    } as Parameters<typeof agents.createLeader>[0])
+    if (!created?.id) throw new Error('创建失败：hub 未返回 leader id。')
+    try {
+      await agents.start(created.id)
+    } catch (cause) {
+      ui.toast(`leader 已创建，但启动失败：${errorMessage(cause)}`, 'error')
+    }
+    showCreate.value = false
+    await loadData(true)
+    activeId.value = created.id
+    props.onNavigate(routePath({ name: 'leader', leaderId: created.id, room: 'direct' }))
+  } catch (cause) {
+    createError.value = errorMessage(cause)
+  } finally {
+    creating.value = false
+  }
+}
+
+/* ------------------------------- timeline -------------------------------- */
+
+function handleThreadToggle(message: (typeof currentMessages.value)[number], open: boolean): void {
+  if (open) startThread(message)
+  else if (threadTarget.value?.id === message.id) cancelThread()
+}
+function onCardDecide(id: string, status: 'approved' | 'rejected'): void {
+  void decideById(id, status)
+}
+function onCardConfirm(card: Parameters<typeof confirmMeeting>[0]): void {
+  void confirmMeeting(card)
+}
+function onCardDefer(card: Parameters<typeof deferMeeting>[0]): void {
+  void deferMeeting(card)
+}
+function onRetry(localId: string): void {
+  void retrySend(localId)
+}
+function onRetryUnreplied(): void {
+  void retryUnreplied()
+}
+function seedOfMessage(message: LeaderMessage): string {
+  if (message.from === 'boss') return '你'
+  if (message.from === 'secretary') return 'secretary'
+  if (message.from === 'system') return 'system'
+  if (message.authorId && message.authorId !== leader.value?.id) return message.authorId
+  return leader.value?.id ?? message.name
+}
+
+function roleOfMessage(message: LeaderMessage): string {
+  if (message.from === 'boss') return 'Boss'
+  if (message.from === 'secretary') return '幕僚长'
+  return ''
+}
+
+const replyTarget = computed(() => {
+  const target = threadTarget.value
+  if (!target) return undefined
+  return {
+    name: target.name,
+    excerpt: target.text || (target.card ? target.card.title || '' : ''),
+    onCancel: cancelThread,
+  }
+})
+</script>
+
+<template>
+  <section class="leader-page">
+    <PageHeader v-if="!compactRoom" title="Leader">
+      <template #actions>
+        <Button data-testid="create-leader" :on-click="() => (showCreate = true)">＋ 创建 leader</Button>
+      </template>
+    </PageHeader>
+
+    <ErrorBanner
+      v-if="pageError"
+      :message="pageError"
+      hint="请确认 hub 正在运行，并检查 /api/v1/agents 是否可用。"
+      :on-retry="() => loadData(true)"
+      test-id="leader-page-error"
+    />
+
+    <SplitLayout variant="leader" :state="paneState" :class="{ 'is-compact': isCompact }">
+      <template #index>
+        <DesktopLeaderIndex
+          :leaders="leaders"
+          :leader-sites="leaderSites"
+          :secretary="secretaryView"
+          :secretary-unread="secretaryUnread"
+          :secretary-presence="secretaryPresenceValue"
+          :secretary-latest-text="secretaryLatest"
+          :secretary-node="secretaryNode"
+          :secretary-loading="secretaryStore.loading && !secretaryStore.loaded"
+          :active-id="selectedId"
+          :on-select="selectLeader"
+          :on-select-secretary="selectSecretary"
+          :on-create-secretary="createSecretary"
+          :on-click-index="clickIndex"
+          :on-focus-list="focusList"
+          :on-pointer-down="onListPointerDown"
+        />
+      </template>
+
+      <div v-if="compactRoom" class="compact-room-bar">
+        <button type="button" class="compact-room-back" aria-label="返回 Leader 列表" @click="backToList">
+          <Icon name="arrow-left" :size="16" />
+          <span>返回 Leader 列表</span>
+        </button>
+      </div>
+
+      <section v-if="leader && paneOpen" class="room" @focusin="focusRoom" @click="focusRoom">
+        <header class="room-head">
+          <div class="room-head-inner">
+            <div class="room-title-row">
+              <div>
+                <div class="room-name">{{ leader.name }}</div>
+                <div class="room-meta">
+                  <span>{{ leader.runtime }}</span>
+                  <span class="room-presence" :data-presence="leaderPresenceValue">{{ leaderPresenceText }}</span>
+                  <span v-if="unreplied" class="room-unreplied">
+                    未回复
+                    <button
+                      type="button"
+                      class="room-retry"
+                      data-testid="unreplied-retry"
+                      :disabled="retryingUnreplied"
+                      @click.stop="onRetryUnreplied"
+                    >{{ retryingUnreplied ? '重试中…' : '重试' }}</button>
+                  </span>
+                  <span class="room-site">{{ bossSiteText }}</span>
+                </div>
+              </div>
+            </div>
+            <div v-if="!isConfig" class="room-tabs-row">
+              <Tabs
+                :items="roomTabs.map((r) => ({ id: r, label: roomLabel(r) }))"
+                :model-value="roomKind"
+                :on-select="(id) => navigateRoom(id as RoomKind)"
+              />
+            </div>
+            <IconButton
+              v-if="!isConfig"
+              class="room-config-entry"
+              label="Leader 配置"
+              data-testid="leader-config-open"
+              :on-click="openConfig"
+            >
+              <Icon name="settings" :size="15" />
+            </IconButton>
+          </div>
+        </header>
+
+        <div class="room-body">
+          <div class="room-inner">
+            <LeaderConfig v-if="isConfig" :leader-id="leader.id" :on-back="backToDirect" />
+
+            <template v-else>
+              <div v-if="acceptanceClosedNotice" class="room-closed-note" data-testid="acceptance-closed" role="status">
+                {{ acceptanceClosedNotice }}
+              </div>
+              <p v-if="decisionError" class="room-action-error" role="alert">{{ decisionError }}</p>
+              <p v-if="actionError" class="room-action-error" role="alert">{{ actionError }}</p>
+
+              <ErrorBanner
+                v-if="roomError"
+                :message="roomError"
+                :on-retry="reloadRoom"
+                test-id="leader-room-error"
+              />
+
+              <div v-if="roomBusy && !currentMessages.length" class="timeline-skeleton" aria-hidden="true">
+                <div v-for="index in 3" :key="index" class="skeleton-msg">
+                  <span class="skeleton-avatar"></span>
+                  <span class="skeleton-lines">
+                    <span class="skeleton-line short"></span>
+                    <span class="skeleton-line"></span>
+                  </span>
+                </div>
+              </div>
+
+              <p
+                v-else-if="roomInitialised && !currentMessages.length && !roomError"
+                class="room-empty-line"
+              >
+                {{ roomKind === 'acceptance' ? '还没有验收消息。' : '还没有消息。' }}
+              </p>
+
+              <div class="timeline" :class="{ 'acceptance-timeline': roomKind === 'acceptance' }">
+                <template v-for="message in currentMessages" :key="message.id">
+                  <div
+                    v-if="message.kind === 'decision'"
+                    class="decision-line"
+                    data-testid="decision-card"
+                    :data-decision="message.decision"
+                  >
+                    <span class="decision-label">{{ message.decision === 'approved' || message.decision === 'accepted' ? '已同意' : '已拒绝' }}</span>
+                    <span v-if="message.decisionNote" class="decision-note">{{ message.decisionNote }}</span>
+                  </div>
+                  <MessageBubble
+                    v-else
+                    :name="message.name"
+                    :seed="seedOfMessage(message)"
+                    :role="roleOfMessage(message)"
+                    :text="message.text"
+                    :html="message.html"
+                    :images="message.images"
+                    :replies="repliesFor(message)"
+                    :at="message.at"
+                    :tone="message.from === 'boss' ? 'boss' : message.from === 'secretary' ? 'secretary' : 'leader'"
+                    :on-start-thread="() => startThread(message)"
+                    :on-thread-toggle="(open: boolean) => handleThreadToggle(message, open)"
+                    :on-mention="mention"
+                  >
+                    <MessageCard
+                      v-if="message.card"
+                      :card="message.card"
+                      :leaders="leaders"
+                      :secretary-name="secretaryView?.name"
+                      :on-decide="onCardDecide"
+                      :on-confirm-meeting="onCardConfirm"
+                      :on-defer-meeting="onCardDefer"
+                    >
+                      <template v-if="message.card.kind === 'acceptance'" #acceptance>
+                        <AcceptanceCard
+                          :card="message.card"
+                          :deciding="decidingId === message.id"
+                          :error-text="decisionError"
+                          :on-accept="() => decideById(message.id, 'approved')"
+                          :on-reject="() => decideById(message.id, 'rejected')"
+                        />
+                      </template>
+                    </MessageCard>
+                  </MessageBubble>
+                  <div v-if="message.failed" class="leader-msg-fail" role="alert">
+                    <span>发送失败{{ message.errorText ? `：${message.errorText}` : '' }}</span>
+                    <button
+                      type="button"
+                      class="leader-msg-retry"
+                      data-testid="message-retry"
+                      @click="onRetry(message.id)"
+                    >重发</button>
+                  </div>
+                </template>
+              </div>
+            </template>
+          </div>
+        </div>
+
+        <Composer
+          v-if="!isConfig && roomKind === 'direct'"
+          :model-value="draft"
+          :on-update="updateDraft"
+          :on-send="send"
+          :reply-to="replyTarget"
+          :token-sources="composerTokenSources"
+          :skill-ids="leaderSkillIds"
+          :skill-options="skillOptions"
+          :token-request="tokenRequest || undefined"
+        />
+        <Composer
+          v-else-if="!isConfig && roomKind === 'acceptance' && acceptanceRoomId"
+          :model-value="acceptanceDraft"
+          :on-update="updateAcceptanceDraft"
+          :on-send="sendAcceptance"
+          :reply-to="replyTarget"
+          :token-sources="composerTokenSources"
+          :skill-ids="leaderSkillIds"
+          :skill-options="skillOptions"
+          :token-request="tokenRequest || undefined"
+        />
+      </section>
+
+      <div v-else-if="!leader && roomRoute && pageLoaded" class="leader-room-missing">
+        <EmptyState title="没有找到这个 leader" description="它可能已被删除，或链接有误。">
+          <Button :on-click="backToList">返回 Leader 列表</Button>
+        </EmptyState>
+      </div>
+    </SplitLayout>
+
+    <CreateLeaderDialog
+      v-if="showCreate"
+      :runtimes="metaStore.runtimes"
+      :nodes="nodes"
+      :submitting="creating"
+      :error="createError"
+      :on-close="() => { showCreate = false; createError = '' }"
+      :on-submit="createLeader"
+    />
+  </section>
+</template>
+
+<style scoped>
+.room-unreplied { display: inline-flex; align-items: center; gap: var(--space-1-5); color: var(--amber); }
+.room-retry {
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  background: none;
+  color: inherit;
+  font-size: 9px;
+  line-height: 1.5;
+  padding: 0 var(--space-1);
+  cursor: pointer;
+}
+.room-action-error { margin: 0 0 var(--space-2); font-size: 11px; color: var(--red); line-height: 1.6; }
+.room-empty-line { margin: var(--space-5) 0; font-size: 11px; color: var(--muted); }
+.leader-msg-fail {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: calc(var(--space-1) * -1) 0 var(--space-3) 44px;
+  font-size: 10.5px;
+  color: var(--red);
+}
+.leader-msg-retry {
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font-size: 10px;
+  line-height: 1.5;
+  padding: 0 var(--space-1-5);
+  cursor: pointer;
+}
+.decision-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 var(--space-3) var(--space-4);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.decision-label { font-family: var(--mono); font-size: 8.5px; letter-spacing: .06em; color: var(--copper); }
+.decision-note { color: var(--ink-2); }
+.leader-room-missing { display: flex; align-items: center; justify-content: center; min-height: 320px; }
+</style>

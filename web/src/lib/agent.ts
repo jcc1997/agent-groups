@@ -1,7 +1,10 @@
-import type { Agent, AgentStatus, Room, Todo, TodoKind } from '../api/types'
+import type { Agent, AgentStatus, Room } from '../api/types'
 
 export const ROOM_LABELS: Record<string, string> = {
-  direct: '直聊',
+  boss: '老板房',
+  leader: 'Leader 房间',
+  direct: 'Leader 房间',
+  office: 'office 房间',
   meeting: '会议',
   acceptance: '验收',
 }
@@ -102,33 +105,20 @@ export function isRuntimeReadyStatus(status: AgentStatus): boolean {
   return status === 'busy' || status === 'idle' || status === 'starting'
 }
 
-export const TODO_LABELS: Record<TodoKind, string> = {
-  meeting: '会议',
-  approval: '审批',
-  acceptance: '验收',
-  other: '待办',
-}
-
-export function todoLabel(kind: TodoKind): string {
-  return TODO_LABELS[kind] ?? '待办'
-}
-
-export function isTodoAlert(todo: Todo): boolean {
-  return todo.status === 'pending' && (todo.kind === 'approval' || todo.kind === 'acceptance')
-}
-
-/** Direct room for a leader: prefer the room the agent itself reports. */
+/** Leader room for a leader: prefer the room the agent itself reports. */
 export function findDirectRoom(rooms: Room[], agent: Agent): Room | undefined {
   if (agent.directRoomId) {
     const direct = rooms.find((room) => room.id === agent.directRoomId)
     if (direct) return direct
   }
   const matched = rooms.find(
-    (room) => room.kind === 'direct' && (room.agentId === agent.id || room.members.includes(agent.id)),
+    (room) =>
+      (room.kind === 'leader' || room.kind === 'direct') &&
+      (room.agentId === agent.id || room.members.includes(agent.id)),
   )
   if (matched) return matched
   // rooms loaded via /rooms?agentId= are already scoped to this agent.
-  return rooms.find((room) => room.kind === 'direct')
+  return rooms.find((room) => room.kind === 'leader' || room.kind === 'direct')
 }
 
 /** First open room of a kind (acceptance / meeting tabs). */
@@ -139,11 +129,6 @@ export function findOpenRoom(rooms: Room[], kind: string): Room | undefined {
 export function findRoomById(rooms: Room[], id: string | undefined): Room | undefined {
   if (!id) return undefined
   return rooms.find((room) => room.id === id)
-}
-
-/** Pending todo for one leader (at most one per Stage 1 rule). */
-export function pendingTodoFor(todos: Todo[], agentId: string): Todo | undefined {
-  return todos.find((todo) => todo.status === 'pending' && todo.agentId === agentId)
 }
 
 export function isRoomClosed(room: Room | undefined): boolean {

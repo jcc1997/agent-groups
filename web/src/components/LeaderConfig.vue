@@ -1,0 +1,910 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import type { Agent, EffectiveAgentConfig, EffectiveAgentPermissions, RuntimeInfo } from '../api/types'
+import type { ExecutionNode } from '../api/nodes'
+import {
+  createAgent,
+  getAgentDetail,
+  patchAgentConfigResult,
+  type AgentDetail,
+} from '../api/agents'
+import { errorMessage } from '../api/client'
+import { listNodes } from '../api/nodes'
+import { agentStatusLabel, displayStatus } from '../lib/agent'
+import { nodeMetaFor, type NiumaFormValue } from '../lib/leaderView'
+import { useAgentsStore } from '../stores/agents'
+import { useMetaStore } from '../stores/meta'
+import { useProjectsStore } from '../stores/projects'
+import { useSettingsStore } from '../stores/settings'
+import { useSitesStore } from '../stores/sites'
+import { useSkillsStore } from '../stores/skills'
+import { useTeamStore } from '../stores/team'
+import { useUiStore } from '../stores/ui'
+import Button from './ui/Button.vue'
+import EmptyState from './ui/EmptyState.vue'
+import ErrorBanner from './ui/ErrorBanner.vue'
+import Field from './ui/Field.vue'
+import ListRow from './ui/ListRow.vue'
+import SectionHeader from './ui/SectionHeader.vue'
+import SelectInput from './ui/SelectInput.vue'
+import SkillChecklist from './ui/SkillChecklist.vue'
+import SplitLayout from './ui/SplitLayout.vue'
+import Switch from './ui/Switch.vue'
+import Tag from './ui/Tag.vue'
+import Textarea from './ui/Textarea.vue'
+import TextInput from './ui/TextInput.vue'
+import NiumaDialog from './skills/NiumaDialog.vue'
+
+/**
+ * Leader 配置（01 基础 / 02 提示词 / 03 Skills / 04 工具与权限 / 05 团队）。
+ *
+ * Real data: GET /agents/{id} → {agent, config, effectiveConfig, inherited};
+ * save uses PATCH /agents/{id}/config (merge-patch, canonical permission keys).
+ * Skills are ids from the shared repo; the Team section is real niuma management
+ * via POST /agents + PATCH /agents/{id}/config + start/stop.
+ */
+const props = defineProps<{ leaderId: string; onBack: () => void }>()
+
+const agents = useAgentsStore()
+const meta = useMetaStore()
+const projects = useProjectsStore()
+const settings = useSettingsStore()
+const skillsStore = useSkillsStore()
+const sites = useSitesStore()
+const team = useTeamStore()
+const ui = useUiStore()
+const router = useRouter()
+
+const sections = [
+  { id: 'basic', anchor: 'cfg-basic', num: '01', label: '基础', title: '基础' },
+  { id: 'prompt', anchor: 'cfg-prompt', num: '02', label: '提示词', title: '提示词' },
+  { id: 'skills', anchor: 'cfg-skills', num: '03', label: 'Skills', title: 'Skills' },
+  { id: 'tools', anchor: 'cfg-tools', num: '04', label: '工具与权限', title: '工具与权限' },
+  { id: 'team', anchor: 'cfg-team', num: '05', label: '团队', title: '团队' },
+] as const
+
+const active = ref<string>('basic')
+const root = ref<HTMLElement | null>(null)
+let scroller: HTMLElement | null = null
+
+const loading = ref(false)
+const error = ref('')
+const savedHint = ref('')
+const saving = ref(false)
+const savingSkills = ref(false)
+const skillsHint = ref('')
+const detail = ref<AgentDetail | null>(null)
+const nodes = ref<ExecutionNode[]>([])
+
+const agent = computed<Agent | undefined>(() => detail.value?.agent ?? agents.byId.get(props.leaderId))
+
+/* ------------------------------- fields --------------------------------- */
+
+const nameValue = ref('')
+const runtimeId = ref('')
+const modelValue = ref('')
+const providerValue = ref('')
+const languageValue = ref('')
+const projectId = ref('')
+const prompt = ref('')
+const skills = ref<string[]>([])
+const inheritLeaderConfig = ref(true)
+const permissions = ref<
+  Required<Pick<EffectiveAgentPermissions, 'allowCreateNiuma' | 'requireApproval' | 'workspaceAccess' | 'networkAccess'>> & {
+    maxNiuma: number
+  }
+>({
+  allowCreateNiuma: true,
+  requireApproval: true,
+  workspaceAccess: true,
+  networkAccess: true,
+  maxNiuma: 5,
+})
+
+const effective = ref<EffectiveAgentConfig>({})
+const inherited = ref<Record<string, boolean>>({})
+
+const readyRuntimes = computed(() => meta.runtimes.filter((item) => item.state === 'ready'))
+const runtimeOptions = computed<RuntimeInfo[]>(() =>
+  readyRuntimes.value.length ? readyRuntimes.value : meta.runtimes,
+)
+const projectOptions = computed(() => projects.projects)
+const repoSkills = computed(() => skillsStore.selectable())
+const skillsAvailable = computed(() => skillsStore.available !== false)
+const skillsLoaded = computed(() => skillsStore.loaded)
+const selectedEnabledSkills = computed(() =>
+  skills.value.filter((id) => skillsStore.byId.get(id)?.enabled === true),
+)
+
+const workspaceBinding = computed(() => detail.value?.workspaceBinding ?? agent.value?.workspaceBinding)
+const workspace = computed(() => detail.value?.workspace ?? workspaceBinding.value?.path ?? agent.value?.workspace ?? '')
+const workspaceProject = computed(() => workspaceBinding.value?.projectId ?? agent.value?.workspaceBinding?.projectId ?? '')
+const worktree = computed(() => detail.value?.worktree ?? agent.value?.worktree ?? workspace.value)
+const branch = computed(() => detail.value?.branch ?? workspaceBinding.value?.branch ?? agent.value?.branch ?? '')
+const currentRoomId = computed(() => detail.value?.currentRoomId ?? agent.value?.currentRoomId ?? '')
+const nodeMeta = computed(() => nodeMetaFor(nodes.value, agent.value?.nodeId))
+const siteLabel = computed(() => sites.siteLabelOf(props.leaderId))
+
+function runtimeIdOf(displayName: string | undefined): string {
+  if (!displayName || displayName === '—') return ''
+  const lower = displayName.toLowerCase()
+  const match = meta.runtimes.find(
+    (item) => item.name === displayName || item.id === lower || item.id === displayName,
+  )
+  return match?.id ?? displayName
+}
+
+function isInherited(field: string): boolean {
+  return inherited.value[field] === true
+}
+
+function applyDetail(data: AgentDetail): void {
+  detail.value = data
+  const a = data.agent
+  const eff = data.effectiveConfig ?? a.effectiveConfig ?? {}
+  effective.value = eff
+  inherited.value = data.inherited ?? a.inherited ?? {}
+  const raw = data.config ?? {}
+
+  nameValue.value = a.name
+  runtimeId.value = runtimeIdOf(eff.runtime && eff.runtime !== '—' ? eff.runtime : a.runtime)
+  modelValue.value = eff.model ?? a.model ?? ''
+  providerValue.value = typeof raw.provider === 'string' ? raw.provider : ''
+  languageValue.value =
+    eff.language ?? (typeof raw.language === 'string' ? raw.language : a.language ?? '')
+  projectId.value =
+    eff.defaultProjectId ??
+    (typeof raw.defaultProjectId === 'string' ? raw.defaultProjectId : '')
+  prompt.value = eff.prompt ?? (typeof raw.prompt === 'string' ? raw.prompt : '')
+  inheritLeaderConfig.value = eff.inheritLeaderConfig ?? true
+
+  const rawSkills = Array.isArray(raw.skills) ? (raw.skills as unknown[]).map(String) : []
+  const effSkills = Array.isArray(eff.skills) ? eff.skills : rawSkills
+  skills.value = [...new Set(effSkills.filter(Boolean))]
+
+  const perms = eff.permissions ?? {}
+  permissions.value = {
+    allowCreateNiuma: perms.allowCreateNiuma ?? true,
+    requireApproval: perms.requireApproval ?? perms.dangerousNeedsApproval ?? true,
+    workspaceAccess: perms.workspaceAccess ?? perms.allowWorkspaceOps ?? true,
+    networkAccess: perms.networkAccess ?? perms.allowNetwork ?? true,
+    maxNiuma: typeof perms.maxNiuma === 'number' ? perms.maxNiuma : 5,
+  }
+  initialSnapshot.value = snapshot()
+}
+
+/* --------------------------------- dirty -------------------------------- */
+
+function snapshot(): string {
+  return JSON.stringify({
+    name: nameValue.value,
+    runtime: runtimeId.value,
+    model: modelValue.value,
+    provider: providerValue.value,
+    language: languageValue.value,
+    projectId: projectId.value,
+    prompt: prompt.value,
+    skills: skills.value,
+    inheritLeaderConfig: inheritLeaderConfig.value,
+    permissions: permissions.value,
+  })
+}
+const initialSnapshot = ref('')
+const dirty = computed(() => initialSnapshot.value !== '' && snapshot() !== initialSnapshot.value)
+const allowLeave = ref(false)
+
+/* -------------------------------- loading ------------------------------- */
+
+async function load(): Promise<void> {
+  loading.value = true
+  error.value = ''
+  try {
+    await Promise.allSettled([
+      meta.load(),
+      projects.loadProjects(),
+      skillsStore.load(true),
+      settings.load(),
+      sites.load(),
+      agents.load(),
+    ])
+    const data = await getAgentDetail(props.leaderId)
+    agents.upsert(data.agent)
+    applyDetail(data)
+  } catch (cause) {
+    error.value = errorMessage(cause)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadNodesOnce(): Promise<void> {
+  try {
+    nodes.value = await listNodes()
+  } catch {
+    // node label degrades to nodeId
+  }
+}
+
+/* -------------------------------- saving -------------------------------- */
+
+async function save(): Promise<void> {
+  if (saving.value) return
+  saving.value = true
+  error.value = ''
+  savedHint.value = ''
+  try {
+    const patch: Record<string, unknown> = {
+      prompt: prompt.value,
+      permissions: {
+        allowCreateNiuma: permissions.value.allowCreateNiuma,
+        maxNiuma: Math.max(1, Math.min(20, Number(permissions.value.maxNiuma) || 5)),
+        requireApproval: permissions.value.requireApproval,
+        workspaceAccess: permissions.value.workspaceAccess,
+        networkAccess: permissions.value.networkAccess,
+      },
+      inheritLeaderConfig: inheritLeaderConfig.value,
+    }
+    if (nameValue.value.trim() && nameValue.value.trim() !== agent.value?.name) {
+      patch.name = nameValue.value.trim()
+    }
+    if (skillsAvailable.value && skillsLoaded.value) patch.skills = selectedEnabledSkills.value
+    if (runtimeId.value) patch.runtime = runtimeId.value
+    patch.model = modelValue.value.trim()
+    if (providerValue.value.trim() !== (typeof detail.value?.config.provider === 'string' ? detail.value?.config.provider : '')) {
+      patch.provider = providerValue.value.trim()
+    }
+    if (languageValue.value) patch.language = languageValue.value
+    if (projectId.value) patch.defaultProjectId = projectId.value
+
+    const result = await patchAgentConfigResult(props.leaderId, patch)
+    if (result.agent) agents.upsert(result.agent)
+    savedHint.value = '配置已保存，下一次对话生效。'
+    ui.toast('leader 配置已保存')
+    initialSnapshot.value = ''
+    await load()
+  } catch (cause) {
+    error.value = errorMessage(cause)
+    ui.toast(`保存失败：${error.value}`, 'error')
+  } finally {
+    saving.value = false
+  }
+}
+
+/** Skills section saves PATCH `skills` only (contract §7). */
+async function saveSkillsOnly(): Promise<void> {
+  if (!skillsAvailable.value || !skillsLoaded.value || savingSkills.value) return
+  savingSkills.value = true
+  skillsHint.value = ''
+  try {
+    const result = await patchAgentConfigResult(props.leaderId, {
+      skills: selectedEnabledSkills.value,
+    })
+    if (result.agent) agents.upsert(result.agent)
+    skillsHint.value = result.warning
+      ? `Skills 已保存；leader 下一次对话生效。（${result.warning}）`
+      : 'Skills 已保存；leader 下一次对话生效。'
+    ui.toast('leader skills 已保存')
+    await load()
+  } catch (cause) {
+    skillsHint.value = `保存失败：${errorMessage(cause)}`
+    ui.toast('保存 skills 失败', 'error')
+  } finally {
+    savingSkills.value = false
+  }
+}
+
+/* ------------------------------- navigation ----------------------------- */
+
+async function confirmDiscardIfDirty(): Promise<boolean> {
+  if (!dirty.value || allowLeave.value) return true
+  const result = await ui.confirm({
+    title: '有未保存的修改，离开将丢失。',
+    confirmLabel: '离开',
+    cancelLabel: '留下',
+    danger: true,
+  })
+  if (!result.ok) return false
+  allowLeave.value = true
+  return true
+}
+
+async function handleBack(): Promise<void> {
+  if (!(await confirmDiscardIfDirty())) return
+  props.onBack()
+}
+
+
+function manageSkillsRepo(): void {
+  if (dirty.value) {
+    void ui
+      .confirm({
+        title: '有未保存的修改，离开将丢失。',
+        confirmLabel: '去管理',
+        cancelLabel: '留下',
+        danger: true,
+      })
+      .then((result) => {
+        if (!result.ok) return
+        allowLeave.value = true
+        void router.push('/settings/skills')
+      })
+    return
+  }
+  void router.push('/settings/skills')
+}
+
+/* -------------------------------- scrolling ----------------------------- */
+
+function scrollTo(id: string, anchor: string): void {
+  active.value = id
+  document.getElementById(anchor)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+function onScroll(): void {
+  if (!scroller) return
+  const top = scroller.getBoundingClientRect().top + 88
+  let current: string = sections[0].id
+  for (const section of sections) {
+    const el = document.getElementById(section.anchor)
+    if (el && el.getBoundingClientRect().top <= top) current = section.id
+  }
+  active.value = current
+}
+
+/* -------------------------------- team ---------------------------------- */
+
+const niumaDialogOpen = ref(false)
+const niumaDialogMode = ref<'create' | 'edit'>('create')
+const editingWorker = ref<Agent | null>(null)
+const niumaSubmitting = ref(false)
+const niumaError = ref('')
+
+const workers = computed(() => team.workersFor(props.leaderId))
+const teamLoading = computed(() => Boolean(team.loadingByLeader[props.leaderId]))
+const teamError = computed(() => team.errorByLeader[props.leaderId] ?? '')
+
+async function loadTeam(force = false): Promise<void> {
+  await team.load(props.leaderId, force)
+  await team.loadDetails(props.leaderId, force)
+}
+
+function workerNode(worker: Agent) {
+  return nodeMetaFor(nodes.value, worker.nodeId)
+}
+
+function workerSite(worker: Agent): string {
+  // `sites.store.siteLabelOf` resolves the label owner by agentId; for a niuma
+  // row the owner should be its leader (same room, "<leader> office room").
+  const site = sites.byAgentId.get(worker.id)
+  if (!site) return ''
+  if ((site.room?.kind ?? '').toLowerCase() === 'office') {
+    return `${agent.value?.name || props.leaderId} office room`
+  }
+  return sites.siteLabelOf(worker.id)
+}
+
+function workerStatusLabel(worker: Agent): string {
+  return agentStatusLabel({ ...worker, status: displayStatus(worker) })
+}
+
+function workerSkillNames(worker: Agent): string[] {
+  return (worker.effectiveConfig?.skills ?? []).map((id) => skillsStore.labelFor(id))
+}
+
+function canStart(worker: Agent): boolean {
+  return worker.status === 'stopped' || worker.status === 'error'
+}
+function canStop(worker: Agent): boolean {
+  return worker.status === 'idle' || worker.status === 'busy' || worker.status === 'starting' || worker.status === 'stalled'
+}
+
+async function startWorker(worker: Agent): Promise<void> {
+  const updated = await team.start(worker.id)
+  if (!updated && team.actionError) ui.toast(`启动失败：${team.actionError}`, 'error')
+}
+async function stopWorker(worker: Agent): Promise<void> {
+  const updated = await team.stop(worker.id)
+  if (!updated && team.actionError) ui.toast(`停止失败：${team.actionError}`, 'error')
+}
+
+function openCreateNiuma(): void {
+  niumaDialogMode.value = 'create'
+  editingWorker.value = null
+  niumaError.value = ''
+  niumaDialogOpen.value = true
+}
+
+async function openEditNiuma(worker: Agent): Promise<void> {
+  niumaError.value = ''
+  try {
+    await team.loadDetails(props.leaderId, true)
+  } catch {
+    // best effort
+  }
+  editingWorker.value = team.workersFor(props.leaderId).find((item) => item.id === worker.id) ?? worker
+  niumaDialogMode.value = 'edit'
+  niumaDialogOpen.value = true
+}
+
+function closeNiumaDialog(): void {
+  niumaDialogOpen.value = false
+  editingWorker.value = null
+  niumaError.value = ''
+}
+
+async function submitNiuma(value: NiumaFormValue): Promise<void> {
+  if (niumaSubmitting.value) return
+  niumaSubmitting.value = true
+  niumaError.value = ''
+  try {
+    if (niumaDialogMode.value === 'create') {
+      const created = await createAgent({
+        role: 'niuma',
+        leaderId: props.leaderId,
+        name: value.name.trim() || undefined,
+        runtime: value.runtime ?? '',
+        model: value.model || undefined,
+        nodeId: value.nodeId || undefined,
+        prompt: value.prompt,
+        skills: value.skills,
+        inheritLeaderConfig: value.inheritLeaderConfig,
+        language: value.language || undefined,
+        defaultProjectId: value.projectId || undefined,
+      })
+      ui.toast(`niuma「${created.name}」已创建（id: ${created.id}）`)
+    } else if (editingWorker.value) {
+      const worker = editingWorker.value
+      const patch: Record<string, unknown> = {
+        prompt: value.prompt,
+        inheritLeaderConfig: value.inheritLeaderConfig,
+        skills: value.skills,
+      }
+      if (value.name.trim() && value.name.trim() !== worker.name) patch.name = value.name.trim()
+      if (value.runtime) patch.runtime = value.runtime
+      patch.model = value.model ?? ''
+      if (value.language) patch.language = value.language
+      if (value.projectId) patch.defaultProjectId = value.projectId
+      const result = await team.configure(worker.id, patch)
+      if (!result) throw new Error(team.actionError || '保存失败，请重试。')
+      if (result.hotReloaded) ui.toast('已热更：运行中的 niuma 已用新配置重启')
+      else ui.toast('已保存，下一次启动生效')
+    }
+    closeNiumaDialog()
+    await loadTeam(true)
+    if (agents.loaded) await agents.load(true)
+  } catch (cause) {
+    niumaError.value = errorMessage(cause)
+  } finally {
+    niumaSubmitting.value = false
+  }
+}
+
+/* -------------------------------- lifecycle ----------------------------- */
+
+let removeRouteGuard: (() => void) | null = null
+
+function onBeforeUnload(event: BeforeUnloadEvent): void {
+  if (!dirty.value || allowLeave.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+onMounted(() => {
+  void load()
+  void loadNodesOnce()
+  void loadTeam()
+  scroller = root.value?.closest<HTMLElement>('.room-body') ?? null
+  scroller?.addEventListener('scroll', onScroll, { passive: true })
+  onScroll()
+  // RouteContent dispatches pages outside RouterView, so register the dirty
+  // guard on the global router while this page is mounted.
+  removeRouteGuard = router.beforeEach(async () => confirmDiscardIfDirty())
+  window.addEventListener('beforeunload', onBeforeUnload)
+})
+
+onBeforeUnmount(() => {
+  scroller?.removeEventListener('scroll', onScroll)
+  removeRouteGuard?.()
+  removeRouteGuard = null
+  window.removeEventListener('beforeunload', onBeforeUnload)
+})
+</script>
+
+<template>
+  <div ref="root" class="leader-config" data-testid="leader-config-panel" :data-agent-id="props.leaderId">
+    <div class="config-head">
+      <div>
+        <div class="config-title">Leader 配置</div>
+        <div class="config-sub">{{ agent?.name || props.leaderId }}</div>
+      </div>
+      <div class="config-actions">
+        <Button data-testid="config-cancel" :on-click="handleBack">取消</Button>
+        <Button
+          variant="solid"
+          data-testid="config-save"
+          :loading="saving"
+          :disabled="loading"
+          :on-click="save"
+        >保存</Button>
+      </div>
+    </div>
+
+    <div v-if="savedHint" class="config-toast" role="status">{{ savedHint }}</div>
+    <p v-if="error" class="config-error" data-testid="config-error" role="alert">{{ error }}</p>
+    <p v-if="dirty" class="config-dirty" data-testid="config-dirty">有未保存修改</p>
+
+    <div v-if="loading && !agent" class="setup-skeleton" aria-hidden="true">
+      <div class="skeleton-line short"></div>
+      <div class="skeleton-line"></div>
+      <div class="skeleton-line"></div>
+    </div>
+
+    <template v-else>
+      <SplitLayout variant="directory">
+        <template #index>
+          <div class="settings-index">
+            <div class="nav-label">配置</div>
+            <button
+              v-for="section in sections"
+              :key="section.id"
+              type="button"
+              class="split-link"
+              :class="{ active: active === section.id }"
+              :data-testid="`config-tab-${section.id}`"
+              :aria-current="active === section.id ? 'true' : undefined"
+              @click="scrollTo(section.id, section.anchor)"
+            >
+              <span class="n">{{ section.num }}</span><span>{{ section.label }}</span>
+            </button>
+          </div>
+        </template>
+
+        <div class="settings-content">
+          <!-- 01 基础 -->
+          <section id="cfg-basic" class="set-section" data-testid="config-section-basic">
+            <SectionHeader num="01" title="基础" />
+            <div class="form-grid">
+              <Field label="名字" hint="显示名可改；slug id 不可改。">
+                <TextInput v-model="nameValue" data-testid="config-name-input" maxlength="120" placeholder="显示名" />
+              </Field>
+              <Field label="slug" hint="用于 URL / API / 目录。">
+                <div class="config-readonly-inline mono" data-testid="config-agent-slug" :data-agent-slug="props.leaderId">{{ props.leaderId }}</div>
+              </Field>
+              <Field class="config-node-field" label="执行节点" hint="由创建时选择；启动后只读。">
+                <div class="node-field-row">
+                  <span class="mono node-inline" :class="'tone-' + nodeMeta.tone" :title="nodeMeta.title">
+                    {{ nodeMeta.label }}
+                  </span>
+                  <span v-if="agent?.nodeId" class="node-state-chip" :class="'tone-' + nodeMeta.tone">
+                    <span class="dot"></span>{{ nodeMeta.title.replace('执行节点：', '') }}
+                  </span>
+                </div>
+              </Field>
+              <Field label="Runtime" hint="不可用的 runtime 不可选；修改后下一次对话/start 生效。">
+                <SelectInput v-model="runtimeId" data-testid="config-runtime-select">
+                  <option v-for="item in runtimeOptions" :key="item.id" :value="item.id" :disabled="item.state !== 'ready' && readyRuntimes.length > 0">
+                    {{ item.name }}{{ item.state === 'ready' ? ' · 可用' : item.state === 'missing' ? ' · 未安装' : '' }}
+                  </option>
+                </SelectInput>
+                <span v-if="isInherited('runtime')" class="config-inherit-tag" data-testid="config-inherited-runtime">继承</span>
+              </Field>
+              <Field label="模型" hint="留空使用 runtime 默认。">
+                <TextInput v-model="modelValue" data-testid="config-model-input" placeholder="runtime 默认（可留空）" />
+              </Field>
+              <Field label="Provider" hint="DSH 等可指定 provider；留空使用默认。">
+                <TextInput v-model="providerValue" data-testid="config-provider-input" placeholder="runtime 默认（可留空）" />
+              </Field>
+              <Field label="默认项目">
+                <SelectInput v-model="projectId" data-testid="config-project-select">
+                  <option value="">不指定</option>
+                  <option v-for="project in projectOptions" :key="project.id" :value="project.id">{{ project.name }}</option>
+                </SelectInput>
+              </Field>
+              <Field label="工作语言">
+                <SelectInput v-model="languageValue" data-testid="config-language-select">
+                  <option value="">默认（中文）</option>
+                  <option value="zh">中文</option>
+                  <option value="en">English</option>
+                </SelectInput>
+              </Field>
+              <Field label="继承上级配置">
+                <Switch v-model="inheritLeaderConfig" data-testid="config-inherit-toggle" />
+              </Field>
+            </div>
+
+            <div class="config-readonly">
+              <div class="config-readonly-row"><span>workspace</span><b class="mono" data-testid="config-workspace-path">{{ workspace || '未绑定工作区（任务分配/默认项目后生成）' }}</b></div>
+              <div class="config-readonly-row"><span>projectId</span><b class="mono" data-testid="config-workspace-project">{{ workspaceProject || '—' }}</b></div>
+              <div class="config-readonly-row"><span>worktree</span><b class="mono">{{ worktree || '未绑定工作区' }}</b></div>
+              <div class="config-readonly-row"><span>branch</span><b class="mono" data-testid="config-workspace-branch">{{ branch || '—' }}</b></div>
+              <div class="config-readonly-row"><span>当前活跃房间（只读）</span><b class="mono">{{ currentRoomId || '—' }}</b></div>
+              <div class="config-readonly-row"><span>site（只读）</span><b class="mono">{{ siteLabel ? `site: ${siteLabel}` : '—' }}</b></div>
+              <p class="config-note">`继承` 标记来自 GET /agents/{id} 的 inherited 映射；保存即覆盖对应字段的继承值。打开/保存配置不改变 site。</p>
+            </div>
+          </section>
+
+          <!-- 02 提示词 -->
+          <section id="cfg-prompt" class="set-section" data-testid="config-section-prompt">
+            <SectionHeader num="02" title="提示词" />
+            <div class="prompt-fields">
+              <div class="prompt-layer">
+                <div class="prompt-layer-head"><span>平台介绍</span><Tag>产品固定</Tag></div>
+                <p>{{ meta.meta?.promptDefaults?.platformIntro || '平台介绍由产品固定。' }}</p>
+              </div>
+              <div class="prompt-layer">
+                <div class="prompt-layer-head"><span>leader 通用职责</span><Tag>全局配置</Tag></div>
+                <p>{{ settings.settings?.prompts?.roleLeader || meta.meta?.promptDefaults?.roleLeader || '在 设置 → 提示词 中编辑。' }}</p>
+              </div>
+              <Field class="config-field" label="专属 prompt" hint="只对该 leader 生效；保存后下一次对话/start 生效。">
+                <Textarea
+                  v-model="prompt"
+                  rows="5"
+                  data-testid="config-prompt-input"
+                  placeholder="例如：汇报优先给结论和风险，不要贴实现细节。"
+                />
+              </Field>
+            </div>
+          </section>
+
+          <!-- 03 Skills -->
+          <section id="cfg-skills" class="set-section" data-testid="config-section-skills">
+            <SectionHeader num="03" title="Skills" />
+            <ErrorBanner
+              v-if="!skillsAvailable || skillsStore.error"
+              :message="skillsStore.error || 'Skills 仓库暂不可用'"
+              hint="已选 id 会以只读方式保留。"
+              :on-retry="() => skillsStore.load(true)"
+            />
+            <div v-if="skillsStore.loading && !repoSkills.length" class="setup-skeleton" aria-hidden="true">
+              <div class="skeleton-line"></div>
+              <div class="skeleton-line short"></div>
+            </div>
+            <SkillChecklist
+              v-else
+              :skills="repoSkills"
+              :model-value="skills"
+              :disabled="!skillsAvailable"
+              test-id-prefix="leader-skill"
+              empty-text="共享仓库暂无条目；请先在设置 → Skills 仓库创建。"
+              :on-update="(ids: string[]) => (skills = ids)"
+            />
+            <div class="config-actions-row">
+              <Button
+                size="sm"
+                variant="solid"
+                data-testid="config-skills-save"
+                :disabled="!skillsAvailable || !skillsLoaded"
+                :loading="savingSkills"
+                :on-click="saveSkillsOnly"
+              >保存 Skills</Button>
+              <Button size="sm" variant="quiet" data-testid="config-skills-manage" :on-click="manageSkillsRepo">管理 skill 仓库</Button>
+              <span v-if="skillsHint" class="config-note">{{ skillsHint }}</span>
+            </div>
+          </section>
+
+          <!-- 04 工具与权限 -->
+          <section id="cfg-tools" class="set-section" data-testid="config-section-tools">
+            <SectionHeader num="04" title="工具与权限" />
+            <div class="config-toggles">
+              <ListRow variant="setting">
+                <div class="switch-copy">
+                  <b>允许创建 niuma<Tag v-if="isInherited('permissions.allowCreateNiuma')">继承</Tag></b>
+                </div>
+                <template #trailing>
+                  <Switch v-model="permissions.allowCreateNiuma" data-testid="config-allow-create-niuma" />
+                </template>
+              </ListRow>
+              <ListRow variant="setting">
+                <div class="switch-copy">
+                  <b>允许工作区操作（git/worktree）<Tag v-if="isInherited('permissions.workspaceAccess')">继承</Tag></b>
+                </div>
+                <template #trailing>
+                  <Switch v-model="permissions.workspaceAccess" data-testid="config-workspace-access" />
+                </template>
+              </ListRow>
+              <ListRow variant="setting">
+                <div class="switch-copy">
+                  <b>允许网络访问<Tag v-if="isInherited('permissions.networkAccess')">继承</Tag></b>
+                </div>
+                <template #trailing>
+                  <Switch v-model="permissions.networkAccess" data-testid="config-network-access" />
+                </template>
+              </ListRow>
+              <ListRow variant="setting">
+                <div class="switch-copy">
+                  <b>危险操作需审批<Tag v-if="isInherited('permissions.requireApproval')">继承</Tag></b>
+                </div>
+                <template #trailing>
+                  <Switch v-model="permissions.requireApproval" data-testid="config-require-approval" />
+                </template>
+              </ListRow>
+              <ListRow variant="setting">
+                <div class="switch-copy">
+                  <b>最大下属数（maxNiuma）<Tag v-if="isInherited('permissions.maxNiuma')">继承</Tag></b>
+                </div>
+                <template #trailing>
+                  <TextInput
+                    v-model="permissions.maxNiuma"
+                    class="config-num-input"
+                    type="number"
+                    min="1"
+                    max="20"
+                    data-testid="config-max-niuma"
+                  />
+                </template>
+              </ListRow>
+            </div>
+            <p class="config-note">权限只影响该 leader，不改变平台安全边界；审批的裁决者仍是 boss。</p>
+          </section>
+
+          <!-- 05 团队 -->
+          <section id="cfg-team" class="set-section team-panel" data-testid="team-panel" :data-leader-id="props.leaderId">
+            <SectionHeader num="05" title="团队" />
+
+            <ErrorBanner v-if="teamError" :message="teamError" :on-retry="() => loadTeam(true)" />
+            <p v-if="team.actionError" class="config-error" data-testid="team-error" role="alert">{{ team.actionError }}</p>
+
+            <div v-if="teamLoading && !workers.length" class="team-skeleton" aria-hidden="true">
+              <div class="skeleton-line short"></div>
+              <div class="skeleton-line"></div>
+            </div>
+
+            <EmptyState
+              v-else-if="!workers.length"
+              data-testid="team-empty"
+              title="还没有 niuma"
+              description="niuma 由 leader 招聘，或由你在下面创建。"
+            >
+              <Button size="sm" variant="solid" data-testid="niuma-create" :on-click="openCreateNiuma">＋ 创建 niuma</Button>
+            </EmptyState>
+
+            <div v-else class="team-list">
+              <article
+                v-for="worker in workers"
+                :key="worker.id"
+                class="niuma-row"
+                data-testid="niuma-row"
+                :data-agent-id="worker.id"
+                :data-niuma-id="worker.id"
+                :data-agent-slug="worker.id"
+                :data-status="worker.status"
+              >
+                <div class="niuma-main">
+                  <div class="niuma-top">
+                    <span class="niuma-name">{{ worker.name }}</span>
+                    <span class="niuma-slug mono" data-testid="niuma-slug">{{ worker.id }}</span>
+                    <Tag>niuma</Tag>
+                    <span class="niuma-status" :data-status="displayStatus(worker)">{{ workerStatusLabel(worker) }}</span>
+                  </div>
+                  <div class="niuma-meta-line">
+                    <span class="mono">{{ worker.runtime }}</span>
+                    <span v-if="worker.model" class="mono">· {{ worker.model }}</span>
+                    <span class="mono">· {{ workerNode(worker).label }}</span>
+                    <span v-if="workerSite(worker)" class="mono">· site: {{ workerSite(worker) }}</span>
+                    <span v-if="displayStatus(worker) === 'unreplied'" class="niuma-unreplied">未回复</span>
+                  </div>
+                  <div class="niuma-skill-chips">
+                    <Tag v-for="name in workerSkillNames(worker)" :key="name">{{ name }}</Tag>
+                    <span v-if="!workerSkillNames(worker).length" class="config-note">未选择 skill</span>
+                  </div>
+                  <div v-if="worker.currentTask" class="niuma-task">当前任务：{{ worker.currentTask }}</div>
+                  <div v-if="worker.workspace || worker.workspaceBinding?.path" class="niuma-task mono">
+                    workspace：{{ worker.workspaceBinding?.path || worker.workspace }}
+                    <template v-if="worker.branch || worker.workspaceBinding?.branch">
+                      · branch：{{ worker.branch || worker.workspaceBinding?.branch }}
+                    </template>
+                  </div>
+                  <div v-if="worker.effectiveConfig?.language" class="niuma-task mono">
+                    语言：{{ worker.effectiveConfig.language === 'en' ? 'English' : worker.effectiveConfig.language === 'zh' ? '中文' : worker.effectiveConfig.language }}
+                  </div>
+                </div>
+                <div class="niuma-actions">
+                  <Button
+                    v-if="canStart(worker)"
+                    size="sm"
+                    data-testid="niuma-start"
+                    :loading="team.actingId === worker.id"
+                    :on-click="() => startWorker(worker)"
+                  >启动</Button>
+                  <Button
+                    v-if="canStop(worker)"
+                    size="sm"
+                    variant="quiet"
+                    data-testid="niuma-stop"
+                    :loading="team.actingId === worker.id"
+                    :on-click="() => stopWorker(worker)"
+                  >停止</Button>
+                  <Button
+                    size="sm"
+                    variant="quiet"
+                    data-testid="niuma-config"
+                    :on-click="() => openEditNiuma(worker)"
+                  >配置</Button>
+                </div>
+              </article>
+            </div>
+
+            <div v-if="workers.length" class="config-actions-row">
+              <Button size="sm" data-testid="niuma-create" :on-click="openCreateNiuma">＋ 创建 niuma</Button>
+              <span class="config-note">默认节点：{{ nodeMeta.label }}</span>
+            </div>
+          </section>
+        </div>
+      </SplitLayout>
+    </template>
+
+    <NiumaDialog
+      v-if="niumaDialogOpen"
+      :mode="niumaDialogMode"
+      :member="editingWorker"
+      :leader-id="props.leaderId"
+      :leader-name="agent?.name"
+      :leader-node-id="agent?.nodeId"
+      :leader-runtime="runtimeId"
+      :leader-model="modelValue"
+      :nodes="nodes"
+      :runtimes="meta.runtimes"
+      :projects="projectOptions.map((p) => ({ id: p.id, name: p.name }))"
+      :skills="repoSkills"
+      :submitting="niumaSubmitting"
+      :error="niumaError"
+      :on-close="closeNiumaDialog"
+      :on-submit="submitNiuma"
+    />
+  </div>
+</template>
+
+<style scoped>
+/* Shared Switch exposes aria-checked; the prototype `.switch.on` only exists in
+   app.css — make the on state visible in the config page and niuma dialog. */
+.leader-config :deep(.switch[aria-checked='true']) {
+  background: var(--copper);
+  border-color: var(--copper);
+}
+.leader-config :deep(.switch[aria-checked='true'])::after {
+  left: 16px;
+  background: var(--sheet);
+}
+.config-sub { font-family: var(--mono); font-size: 9.5px; color: var(--muted); margin-top: var(--space-0-5); }
+.config-error { margin: 0 0 var(--space-2); color: var(--red); font-size: 11px; line-height: 1.6; }
+.config-dirty { margin: 0 0 var(--space-2); font-family: var(--mono); font-size: 9px; color: var(--amber); }
+.config-inherit-tag { display: inline-block; margin-top: var(--space-0-5); font-family: var(--mono); font-size: 8px; color: var(--amber); border: 1px solid var(--amber); border-radius: 3px; padding: 0 3px; }
+.config-readonly { margin-top: var(--space-3); padding: var(--space-2-5) var(--space-3); border: 1px solid var(--hair); border-radius: 8px; background: var(--sheet-2); display: grid; gap: var(--space-1-5); }
+.config-readonly-row { display: flex; justify-content: space-between; gap: var(--space-4); font-size: 11px; }
+.config-readonly-row span { color: var(--muted); }
+.config-readonly-row b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.config-readonly-inline { font-size: 11px; line-height: 38px; color: var(--ink-2); }
+.config-actions-row { display: flex; align-items: center; gap: var(--space-2-5); margin-top: var(--space-3); flex-wrap: wrap; }
+.config-toggles { display: grid; }
+.config-num-input { width: 84px; }
+.config-toggles :deep(.ui-row__main) { min-width: 0; }
+.config-toggles :deep(.switch-copy b) { display: inline-flex; align-items: center; gap: var(--space-1-5); }
+.team-list { display: grid; gap: var(--space-2); }
+.niuma-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2-5);
+  align-items: start;
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  background: var(--sheet);
+}
+.niuma-main { min-width: 0; display: grid; gap: var(--space-1); }
+.niuma-top { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; min-width: 0; }
+.niuma-name { font-size: 13px; font-weight: 500; }
+.niuma-slug { font-size: 8.5px; color: var(--muted); }
+.niuma-status { font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
+.niuma-meta-line { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-1-5); font-size: 9.5px; color: var(--muted); align-items: baseline; }
+.niuma-skill-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.niuma-task { font-size: 10.5px; color: var(--ink-2); }
+.niuma-unreplied { color: var(--amber); border: 1px solid var(--amber); border-radius: 3px; padding: 0 4px; font-size: 8.5px; }
+.niuma-actions { display: flex; gap: var(--space-1); flex-wrap: wrap; justify-content: flex-end; }
+.team-skeleton { display: grid; gap: var(--space-2); }
+.team-panel { scroll-margin-top: var(--space-6); }
+@media (max-width: 720px) {
+  .niuma-row { grid-template-columns: 1fr; }
+  .niuma-actions { justify-content: flex-start; }
+}
+</style>

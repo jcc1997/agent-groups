@@ -1,5 +1,12 @@
 import { asRecord, listOf, pick, pickString } from '../api/normalize'
 import type { ChatMessage, DecisionInfo, Message } from '../api/types'
+import type {
+  AcceptanceCard as ViewAcceptanceCard,
+  ApprovalCard as ViewApprovalCard,
+  MeetingRequestCard as ViewMeetingRequestCard,
+  MessageCard as ViewMessageCard,
+  NoticeCard as ViewNoticeCard,
+} from '../types'
 
 /**
  * Card rendering helpers (D3 §2.5).
@@ -231,4 +238,157 @@ export function isDecisionApproved(decision: string | undefined): boolean {
 export function isDecisionRejected(decision: string | undefined): boolean {
   const value = (decision ?? '').toLowerCase()
   return value === 'rejected' || value === 'reject' || value === 'declined' || value === '打回'
+}
+
+
+/* -------------------------------------------------------------------------- */
+/* CR-004: API message → prototype card view                                   */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Map canonical message kinds to the prototype card kinds.
+ * `approval_request` (canonical message kind) renders as the `approval` card.
+ */
+export function cardKindOf(message: Pick<Message, 'kind' | 'card'>): ViewMessageCard['kind'] | undefined {
+  const kind = (message.card?.kind ?? message.kind ?? '').toLowerCase()
+  if (kind === 'approval' || kind === 'approval_request') return 'approval'
+  if (kind === 'notice') return 'notice'
+  if (kind === 'meeting_request') return 'meeting_request'
+  if (kind === 'acceptance') return 'acceptance'
+  return undefined
+}
+
+/** View author type used by `MessageBubble` / leader lists. */
+export function messageFromOf(message: Pick<Message, 'author' | 'authorKind' | 'authorName'>): 'boss' | 'secretary' | 'leader' | 'system' {
+  const kind = (message.authorKind ?? '').toLowerCase()
+  const author = (message.author ?? '').toLowerCase()
+  if (kind === 'boss' || author === 'boss' || message.authorName === '你') return 'boss'
+  if (kind === 'secretary' || author === 'secretary') return 'secretary'
+  if (kind === 'system' || author === 'system') return 'system'
+  return 'leader'
+}
+
+function normalizedStatus(raw: unknown): string {
+  return String(raw ?? '').trim().toLowerCase()
+}
+
+function decisionForCard(cardId: string, messages: ChatMessage[]): string | undefined {
+  const info = resolveCardDecision(cardId, messages)
+  if (info.status === 'decided' && info.decision) return info.decision
+  return undefined
+}
+
+function approvalStatus(raw: unknown, cardId: string, messages: ChatMessage[]): ViewApprovalCard['status'] {
+  const status = normalizedStatus(raw)
+  if (status === 'approved' || status === 'accept' || status === 'accepted') return 'approved'
+  if (status === 'rejected' || status === 'reject' || status === 'declined') return 'rejected'
+  if (status === 'pending') return 'pending'
+  const decision = decisionForCard(cardId, messages)
+  if (decision) return isDecisionRejected(decision) ? 'rejected' : 'approved'
+  return 'pending'
+}
+
+function acceptanceStatus(raw: unknown, cardId: string, messages: ChatMessage[]): ViewAcceptanceCard['status'] {
+  const status = normalizedStatus(raw)
+  if (status === 'approved' || status === 'accept' || status === 'accepted' || status === 'passed') return 'approved'
+  if (status === 'rejected' || status === 'reject' || status === 'declined') return 'rejected'
+  if (status === 'pending' || status === 'submitted') return 'pending'
+  const decision = decisionForCard(cardId, messages)
+  if (decision) return isDecisionRejected(decision) ? 'rejected' : 'approved'
+  return 'pending'
+}
+
+function meetingRequestStatus(raw: unknown): ViewMeetingRequestCard['status'] {
+  const status = normalizedStatus(raw)
+  if (status === 'confirmed' || status === 'open') return 'confirmed'
+  if (status === 'declined' || status === 'cancelled' || status === 'canceled' || status === 'closed') return 'declined'
+  return 'pending'
+}
+
+function payloadRecord(message: Message): Record<string, unknown> {
+  return asRecord(message.card)
+}
+
+/**
+ * Project one API message into the prototype `MessageCard` union.
+ * Prefers the backend `card` projection (CR-004) and falls back to `data`
+ * + timeline decisions for hubs that have not started sending `card` yet.
+ * Returns undefined for plain messages.
+ */
+export function messageCardView(message: Message, messages: ChatMessage[] = []): ViewMessageCard | undefined {
+  const kind = cardKindOf(message)
+  if (!kind) return undefined
+  const payload = payloadRecord(message)
+  const data = dataOf(message)
+  const id = pickString(payload, 'id', 'messageId', 'message_id') || message.id
+
+  if (kind === 'notice') {
+    const view = noticeCardView(message)
+    const card: ViewNoticeCard = {
+      kind: 'notice',
+      id,
+      text: pickString(payload, 'text', 'title', 'summary') || view.text || message.text || '',
+    }
+    return card
+  }
+
+  if (kind === 'approval') {
+    const view = approvalCardView(message)
+    const card: ViewApprovalCard = {
+      kind: 'approval',
+      id,
+      title: pickString(payload, 'title', 'action') || view.action || message.text || '审批',
+      why: pickString(payload, 'why', 'summary', 'detail') || view.summary || '',
+      risk: pickString(payload, 'risk', 'impact') || view.risk || '',
+      status: approvalStatus(payload.status, id, messages),
+    }
+    return card
+  }
+
+  if (kind === 'meeting_request') {
+    const rawParticipants = pick(payload, 'participantIds', 'participant_ids') ?? pick(data, 'participantIds', 'participant_ids')
+    const participantIds = normalizeStringList(rawParticipants)
+    const card: ViewMeetingRequestCard = {
+      kind: 'meeting_request',
+      id,
+      title: pickString(payload, 'title') || textOf(data, 'title') || message.text || '会议请求',
+      agenda: pickString(payload, 'agenda') || textOf(data, 'agenda') || undefined,
+      participantIds,
+      meetingId: pickString(payload, 'meetingId', 'meeting_id') || pickString(data, 'meetingId', 'meeting_id') || undefined,
+      projectId: pickString(payload, 'projectId', 'project_id') || pickString(data, 'projectId', 'project_id') || undefined,
+      requirementId:
+        pickString(payload, 'requirementId', 'requirement_id') || pickString(data, 'requirementId', 'requirement_id') || undefined,
+      status: meetingRequestStatus(payload.status),
+    }
+    return card
+  }
+
+  /* acceptance */
+  const view = acceptanceCardView(message)
+  const howVerifiedRaw = pick(payload, 'howVerified', 'how_verified') ?? pick(data, 'howVerified', 'how_verified')
+  const howVerified = typeof howVerifiedRaw === 'string'
+    ? howVerifiedRaw
+    : normalizeStringList(howVerifiedRaw)
+  const evidenceRaw = pick(payload, 'evidence', 'artifacts') ?? pick(data, 'evidence', 'artifacts')
+  const roundRaw = pick(payload, 'round') ?? pick(data, 'round')
+  const card: ViewAcceptanceCard = {
+    kind: 'acceptance',
+    id,
+    title:
+      pickString(payload, 'title') ||
+      textOf(data, 'title', 'requirementTitle', 'requirement_title') ||
+      view.title ||
+      '验收',
+    summary: pickString(payload, 'summary') || view.summary || '',
+    howVerified: howVerified.length ? howVerified : view.howVerified,
+    evidence: evidenceRaw !== undefined ? normalizeEvidence(evidenceRaw) : view.evidence,
+    knownLimits:
+      pickString(payload, 'knownLimits', 'known_limits') || view.knownLimits || '',
+    branch: pickString(payload, 'branch') || view.branch || undefined,
+    round: typeof roundRaw === 'number' ? roundRaw : Number.isFinite(Number(roundRaw)) && roundRaw !== undefined ? Number(roundRaw) : undefined,
+    requirementId:
+      pickString(payload, 'requirementId', 'requirement_id') || view.requirementId || undefined,
+    status: acceptanceStatus(payload.status, id, messages),
+  }
+  return card
 }

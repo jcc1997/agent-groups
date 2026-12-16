@@ -68,6 +68,7 @@ export interface EffectiveAgentConfig {
   role?: string
   runtime?: string
   model?: string
+  provider?: string
   roleTemplate?: string
   prompt?: string
   skills?: string[]
@@ -91,6 +92,7 @@ export interface Agent {
   role: string
   runtime: string
   model?: string
+  provider?: string
   status: AgentStatus
   statusRaw: string
   /** Direct (boss↔leader) room id, when the hub reports it. */
@@ -102,6 +104,10 @@ export interface Agent {
   currentTaskId?: string
   /** Agent's currently active room (room_enter), when reported. */
   activeRoomId?: string
+  /** Execution node the agent is placed on (M6.3). */
+  nodeId?: string
+  /** Current site room projection (GET /agents/{id} M7). */
+  currentRoom?: { id: string; kind: string; title?: string }
   /** Read-only current room from GET /agents/{id} (lead ruling Q2). */
   currentRoomId?: string
   /** Boss-visible room id: leader=direct room, niuma=team room (kind=work). */
@@ -112,6 +118,10 @@ export interface Agent {
   lastTurn?: AgentLastTurn
   /** Latest boss-visible room message (leader list preview). */
   lastMessage?: string
+  /** Card preview kind for the leader list (`approval|notice|acceptance|meeting_request`). */
+  lastMessageKind?: string
+  /** Card projection of the newest message when it is a card (CR-004). */
+  lastCard?: MessageCardPayload | null
   /** Unread boss-visible messages after the boss read cursor. */
   unreadCount?: number
   roleTemplate?: string
@@ -124,7 +134,7 @@ export interface Agent {
   createdAt?: string
 }
 
-export type RoomKind = 'direct' | 'meeting' | 'acceptance' | string
+export type RoomKind = 'boss' | 'leader' | 'office' | 'meeting' | 'acceptance' | string
 
 export interface MeetingInfo {
   id: string
@@ -146,30 +156,64 @@ export interface Room {
   latestSeq: number
   members: string[]
   meeting?: MeetingInfo
+  /** Requirement bound to a meeting/acceptance room (M7). */
+  requirementId?: string
+  /** Boss room id when the hub exposes it on a room payload (M7). */
+  bossRoomId?: string
 }
 
-export type MessageKind = 'text' | 'notice' | 'approval_request' | 'acceptance' | 'decision' | string
+export type MessageKind = 'text' | 'notice' | 'approval_request' | 'acceptance' | 'decision' | 'meeting_request' | string
+
+/** Read-only card projection attached to card messages (CR-004, §3). */
+export interface MessageCardPayload {
+  kind: 'approval' | 'notice' | 'acceptance' | 'meeting_request' | string
+  id: string
+  status?: string
+  title?: string
+  text?: string
+  why?: string
+  risk?: string
+  summary?: string
+  agenda?: string
+  participantIds?: string[]
+  meetingId?: string
+  projectId?: string
+  requirementId?: string
+  howVerified?: unknown
+  evidence?: unknown
+  knownLimits?: string
+  branch?: string
+  round?: number
+  [key: string]: unknown
+}
 
 export interface Message {
   id: string
   seq: number
   author: string
   authorName?: string
+  /** Canonical author kind: boss | leader | niuma | secretary | system. */
+  authorKind?: string
   kind: MessageKind
   text: string
   data: Record<string, unknown>
+  /** Card projection for approval/notice/acceptance/meeting_request messages. */
+  card?: MessageCardPayload
+  /** Agent ids mentioned by this message (`@secretary` etc.). */
+  mentions?: string[]
   ts?: string
   threadRootId?: string
   /** Echoed by the hub when it preserves idempotency keys. */
   clientRequestId?: string
+  /** Client-side optimistic send flags (Room store merges these onto messages). */
+  pending?: boolean
+  failed?: boolean
+  errorText?: string
 }
 
 /** Client-side message wrapper: optimistic send + failure/retry state (D6 §7.5). */
 export interface ChatMessage extends Message {
   clientRequestId?: string
-  pending?: boolean
-  failed?: boolean
-  errorText?: string
 }
 
 export interface DecisionInfo {
@@ -177,20 +221,6 @@ export interface DecisionInfo {
   decision: 'approved' | 'rejected' | string
   note?: string
   messageId: string
-}
-
-export type TodoKind = 'meeting' | 'approval' | 'acceptance' | 'other'
-
-export interface Todo {
-  id: string
-  kind: TodoKind
-  kindRaw: string
-  status: 'pending' | 'done' | 'other'
-  agentId?: string
-  roomId?: string
-  messageId?: string
-  title?: string
-  createdAt?: string
 }
 
 export type RuntimeState = 'ready' | 'missing' | 'unsupported' | 'error' | 'unknown'
@@ -221,6 +251,13 @@ export interface MetaInfo {
   runtimes: RuntimeInfo[]
   /** First-run onboarding completed marker (GET /meta; task-32). */
   onboardingCompleted?: boolean
+  /**
+   * Existing instance that finished onboarding but has no secretary yet
+   * (B4 `/meta.needsSecretary` = completed && no secretary). Such instances
+   * land on /leaders (one-time Secretary creation entry), never re-run the
+   * 8-step onboarding; `onboardingCompleted` is false until a secretary exists.
+   */
+  needsSecretary?: boolean
   /** Local DSH CLI defaults inherited by the hub (no secrets). */
   dshDefaults?: DshDefaults
   /** Built-in platform/role prompt copy shown before an override. */
@@ -231,6 +268,7 @@ export interface PromptDefaults {
   platformIntro?: string
   roleLeader?: string
   roleNiuma?: string
+  roleSecretary?: string
 }
 
 export interface DshDefaults {
@@ -250,6 +288,8 @@ export interface SettingsInfo {
 }
 
 export interface CreateLeaderInput {
+  /** Execution node to place the agent on (M6.3; locked after start). */
+  nodeId?: string
   /** Display name; omit/blank lets the hub generate one (slug-as-id, task-30). */
   name?: string
   /** Optional client-previewed slug; the hub uses it as agent.id when free (task-37). */
@@ -280,6 +320,8 @@ export interface SendMessageInput {
   kind: 'text' | 'decision'
   text?: string
   data?: Record<string, unknown>
+  /** Mentioned agent ids (must be current room members). */
+  mentions?: string[]
   threadRootId?: string
   clientRequestId?: string
 }
@@ -356,7 +398,7 @@ export interface InstanceSettings {
   mcp: { toolTimeoutMs: number }
   autogit: { enabled: boolean; debounceMs: number }
   onboarding?: { completed: boolean }
-  prompts: { roleLeader: string; roleNiuma: string }
+  prompts: { roleLeader: string; roleNiuma: string; roleSecretary: string }
 }
 
 /** M4 whiteboard read model (GET /api/v1/boards/{requirementId}). */
@@ -398,4 +440,113 @@ export interface AutoGitStatus {
   lastCommitAt?: string
   lastCommitMessage?: string
   lastError?: string
+}
+
+
+/* -------------------------------------------------------------------------- */
+/* M7: secretary / sites / global meetings (backend plan §3)                   */
+/* -------------------------------------------------------------------------- */
+
+export interface SecretaryInfo {
+  agent: Agent
+  config: Record<string, unknown>
+  effectiveConfig?: EffectiveAgentConfig
+  prompt: string
+  skills: string[]
+  currentRoomId: string
+  currentRoom?: { id: string; kind: string; title?: string }
+  /** Boss room id (alias of currentRoomId). */
+  roomId: string
+  unreadCount: number
+}
+
+export interface CreateSecretaryInput {
+  runtime: string
+  model?: string
+  provider?: string
+  name?: string
+  systemPrompt?: string
+  prompt?: string
+  skills?: string[]
+  nodeId?: string
+}
+
+export interface CreateSecretaryResult {
+  agent: Agent
+  /** Raw agent token — returned once, never stored. */
+  token?: string
+  roomId: string
+  config?: Record<string, unknown>
+  currentRoomId?: string
+}
+
+export interface AgentSiteRoom {
+  id: string
+  kind: string
+  title?: string
+}
+
+/** GET /api/v1/sites row. */
+export interface AgentSite {
+  agentId: string
+  role: string
+  displayName?: string
+  currentRoomId: string
+  room: AgentSiteRoom
+  updatedAt?: string
+}
+
+export interface MeetingParticipant {
+  agentId: string
+  role?: string
+  name?: string
+}
+
+/** GET /api/v1/meetings row / detail. */
+export interface MeetingSummary {
+  id: string
+  roomId?: string
+  title: string
+  agenda?: string
+  status: string
+  createdBy?: string
+  projectId?: string
+  requirementId?: string
+  createdAt?: string
+  confirmedAt?: string
+  closedAt?: string
+  /** Optional stored summary fields (never a close gate). */
+  minutes?: string
+  decisions?: string
+  unresolved?: string
+  participants: MeetingParticipant[]
+}
+
+export type MeetingDetail = MeetingSummary
+
+/** POST /api/v1/meetings/{id}/close response: minimal state, not a full meeting. */
+export interface CloseMeetingResult {
+  meetingId: string
+  roomId?: string
+  status: string
+  restored?: string[]
+  stayed?: string[]
+  /** Present only if the hub echoes a full meeting object. */
+  meeting?: MeetingSummary
+}
+
+export interface ConfirmMeetingResult {
+  meetingId: string
+  roomId: string
+  status: string
+  participants?: MeetingParticipant[]
+  entered?: boolean
+}
+
+export interface CreateMeetingInput {
+  title: string
+  agenda?: string
+  participantIds?: string[]
+  projectId?: string
+  requirementId?: string
 }

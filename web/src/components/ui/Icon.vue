@@ -39,6 +39,7 @@ const props = defineProps<{ name: string; size?: number }>()
     <template v-else-if="props.name === 'external'"><path d="M14 4h6v6" /><path d="M20 4 10 14" /><path d="M18 14v4.5A1.5 1.5 0 0 1 16.5 20h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10" /></template>
     <template v-else-if="props.name === 'spinner'"><circle cx="12" cy="12" r="8" opacity=".25" /><path d="M20 12a8 8 0 0 0-8-8" /></template>
     <template v-else-if="props.name === 'logout'"><path d="M14 5.5H6.5A1.5 1.5 0 0 0 5 7v10a1.5 1.5 0 0 0 1.5 1.5H14" /><path d="M17 8.5l3.5 3.5L17 15.5M20 12H10" /></template>
+
     <template v-else><circle cx="12" cy="12" r="8" /></template>
   </svg>
 </template>

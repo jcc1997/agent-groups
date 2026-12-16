@@ -2,6 +2,14 @@
 import { ref } from 'vue'
 import { useSessionStore } from '../stores/session'
 
+/**
+ * Access gate (Stage 1 `access.md`, prototype `AccessGate.vue`).
+ *
+ * The real session logic lives in `stores/session` + `api/auth`:
+ * - `?token=` is consumed once on boot and stripped from the URL;
+ * - a successful token is stored in sessionStorage and unlocks the shell;
+ * - a 401 / revoked token falls back here with the store-owned error copy.
+ */
 const session = useSessionStore()
 const token = ref('')
 const submitting = ref(false)
@@ -10,10 +18,7 @@ async function enter(): Promise<void> {
   if (!token.value.trim() || submitting.value) return
   submitting.value = true
   try {
-    const ok = await session.submitToken(token.value)
-    if (!ok) {
-      // Error copy is owned by the session store; keep the input so the user can paste again.
-    }
+    await session.submitToken(token.value)
   } finally {
     submitting.value = false
   }
@@ -21,7 +26,7 @@ async function enter(): Promise<void> {
 </script>
 
 <template>
-  <div class="gate">
+  <div class="gate" data-testid="access-gate">
     <section class="gate-cover">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">
@@ -45,17 +50,20 @@ async function enter(): Promise<void> {
     <section class="gate-panel">
       <div class="gate-form">
         <div class="kicker">访问</div>
-        <h2>需要访问 token</h2>
-        <p>使用启动时打印的访问链接，或粘贴 token。</p>
+        <h2>输入 token</h2>
+        <p>首次启动 CLI 会打印带 token 的访问链接。</p>
         <label class="field">
           <span class="field-label">token</span>
           <input
             v-model="token"
             class="input"
+            type="text"
             data-testid="gate-token-input"
             autocomplete="off"
             autocapitalize="off"
             spellcheck="false"
+            data-autofocus
+            autofocus
             :disabled="submitting"
             @keydown.enter.prevent="enter"
           />
@@ -72,8 +80,17 @@ async function enter(): Promise<void> {
         >
           {{ submitting ? '验证中…' : '进入 Agent Groups' }}
         </button>
-        <p class="gate-hint">首次 URL 会带 token；丢失后重新获取访问链接。</p>
+        <p class="gate-hint">首次访问链接会自动带上 token；丢失后请重新获取访问链接。</p>
       </div>
     </section>
   </div>
 </template>
+
+<style scoped>
+.gate-error {
+  margin: 0 0 var(--space-3);
+  font-size: 11px;
+  line-height: 1.65;
+  color: var(--red);
+}
+</style>

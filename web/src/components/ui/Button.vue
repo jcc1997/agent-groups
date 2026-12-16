@@ -20,7 +20,7 @@ const classes = computed(() => [
   props.block ? 'ui-btn--block' : '',
 ])
 
-function handleClick(event: MouseEvent): void {
+function handleClick(event: MouseEvent) {
   if (props.disabled || props.loading) return
   props.onClick?.(event)
 }
@@ -34,10 +34,7 @@ function handleClick(event: MouseEvent): void {
     :title="props.title"
     :aria-busy="props.loading ? 'true' : undefined"
     @click="handleClick"
-  >
-    <span v-if="props.loading" class="btn-spinner" aria-hidden="true"></span>
-    <slot />
-  </button>
+  ><span v-if="props.loading" class="btn-spinner" aria-hidden="true"></span><slot /></button>
 </template>
 
 <style scoped>
@@ -49,8 +46,8 @@ function handleClick(event: MouseEvent): void {
   border-radius: 50%;
   animation: btn-spin 0.7s linear infinite;
   display: inline-block;
+  margin-right: 5px;
+  vertical-align: -1px;
 }
-@keyframes btn-spin {
-  to { transform: rotate(360deg); }
-}
+@keyframes btn-spin { to { transform: rotate(360deg); } }
 </style>

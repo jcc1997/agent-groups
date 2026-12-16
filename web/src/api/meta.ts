@@ -150,6 +150,11 @@ function normalizeMeta(payload: unknown): MetaInfo {
       pick(data, 'onboardingCompleted', 'onboarding_completed') === true ||
       asRecord(pick(data, 'onboarding')).completed === true ||
       pick(asRecord(pick(data, 'onboarding')), 'completed', 'onboardingCompleted') === true,
+    // B4: completed onboarding, but no secretary yet. This is a one-time
+    // "create the secretary from /leaders" state — never a re-run of setup.
+    needsSecretary:
+      pick(data, 'needsSecretary', 'needs_secretary') === true ||
+      asRecord(pick(data, 'onboarding')).needsSecretary === true,
     dshDefaults: normalizeDshDefaults(pick(data, 'dshDefaults', 'dsh_defaults')),
     promptDefaults: normalizePromptDefaults(pick(data, 'promptDefaults', 'prompt_defaults')),
   }
@@ -162,6 +167,7 @@ function normalizePromptDefaults(value: unknown): PromptDefaults | undefined {
     platformIntro: pickString(record, 'platformIntro', 'platform_intro'),
     roleLeader: pickString(record, 'roleLeader', 'role_leader'),
     roleNiuma: pickString(record, 'roleNiuma', 'role_niuma'),
+    roleSecretary: pickString(record, 'roleSecretary', 'role_secretary'),
   }
 }
 

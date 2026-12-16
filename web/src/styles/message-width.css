@@ -1,0 +1,57 @@
+/* Message measure.
+   Loaded after every room stylesheet so one cap governs leader rooms,
+   acceptance, the boss room and meeting discussion. The percentage resolves
+   against the message body column (timeline minus the avatar gutter), so the
+   bubble stays proportional to the current room/column width instead of
+   filling it. This file is unlayered (app.css sits in `@layer base`) and is
+   imported last, so it beats the legacy `.msg.boss .msg-text { max-width:
+   100% }` rule without touching app.css. */
+:root {
+  --message-max: 76%;
+}
+
+.msg > .ui-message__body > .msg-text,
+.msg > .ui-message__body > .msg-text-rich,
+.msg > .ui-message__body > .msg-images,
+.msg > .ui-message__body > .msg-thread {
+  max-width: var(--message-max);
+}
+
+/* Boss messages keep the same ratio and stay right-aligned inside the body. */
+.msg.boss > .ui-message__body > .msg-text,
+.msg.boss > .ui-message__body > .msg-text-rich,
+.msg.boss > .ui-message__body > .msg-images,
+.msg.boss > .ui-message__body > .msg-thread {
+  max-width: var(--message-max);
+}
+
+/* Message cards keep their own narrower desktop cap (440px, and 560px for
+   the acceptance card), but still never exceed the message measure when the
+   column becomes narrow (mobile). */
+.msg > .ui-message__body > .msg-card {
+  max-width: min(var(--message-max), var(--msg-card-max, 440px));
+}
+.msg > .ui-message__body > .msg-card.acceptance-card {
+  max-width: min(var(--message-max), 560px);
+}
+
+/* Threads align with the bubble they belong to. The base thread block uses a
+   negative left rail; reset it for left-aligned rooms (boss keeps margin-left:
+   auto from the base sheet so its thread stays right-aligned). */
+.msg:not(.boss) > .ui-message__body > .msg-thread {
+  margin-left: 0;
+}
+
+/* Rich text and images must stay inside the same measure. */
+.msg .msg-text,
+.msg .msg-text-rich {
+  overflow-wrap: anywhere;
+}
+.msg .msg-text-rich img {
+  max-width: 100%;
+  height: auto;
+}
+.msg .msg-images img {
+  max-width: min(220px, 100%);
+  height: auto;
+}

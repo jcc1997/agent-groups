@@ -1,18 +1,21 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import { SseConnection, type SseState } from '../api/sse'
-import { pickString } from '../api/normalize'
-import type { SseEvent } from '../api/types'
+import { asRecord, pick, pickString } from '../api/normalize'
+import type { AgentStatus, SseEvent } from '../api/types'
 import { useAgentsStore } from './agents'
+import { useMeetingsStore } from './meetings'
 import { useRoomsStore } from './rooms'
-import { useTodosStore } from './todos'
+import { useSecretaryStore } from './secretary'
+import { useSitesStore } from './sites'
 import { useUiStore } from './ui'
 
 /**
  * Global event stream state (D3 §3.3, D6 §7.5).
  *
- * The stream is incremental; every page still does its own REST load and
- * catch-up, so an SSE gap can never lose data permanently.
+ * M7/CR-004: `todo.*` is gone; `site.changed` / `meeting.created` /
+ * `meeting.updated` / `message.updated` are handled here. Every page still does
+ * its own REST load + catch-up, so an SSE gap can never lose data permanently.
  */
 export const useEventsStore = defineStore('events', () => {
   const status = ref<SseState>('idle')
@@ -65,6 +68,7 @@ export const useEventsStore = defineStore('events', () => {
           if (wasDisconnected) {
             wasDisconnected = false
             resyncEpoch.value += 1
+            void refreshGlobalState()
             useUiStore().toast('连接已恢复，正在补齐消息…', 'info')
           }
         }
@@ -72,6 +76,14 @@ export const useEventsStore = defineStore('events', () => {
     })
     connection.start()
     bindWindow()
+  }
+
+  /** Catch-up after reconnect: refetch the global projections pages derive from. */
+  async function refreshGlobalState(): Promise<void> {
+    const agents = useAgentsStore()
+    const sites = useSitesStore()
+    const meetings = useMeetingsStore()
+    await Promise.allSettled([agents.load(true), sites.load(true), meetings.load(true)])
   }
 
   function stop(): void {
@@ -90,29 +102,54 @@ export const useEventsStore = defineStore('events', () => {
   function handleEvent(event: SseEvent): void {
     const agents = useAgentsStore()
     const rooms = useRoomsStore()
-    const todos = useTodosStore()
+    const sites = useSitesStore()
+    const meetings = useMeetingsStore()
+    const secretary = useSecretaryStore()
     const ui = useUiStore()
 
     lastEventId.value = event.id ?? lastEventId.value
 
     switch (event.type) {
-      case 'message.created':
+      case 'message.created': {
+        rooms.applyIncomingMessage(event.data)
+        // Refresh list previews / unread counts / lastCard (leader list derives from agents).
+        void agents.load(true)
+        // A meeting_request card may arrive before/after meeting.created; refresh list quietly.
+        const message = asRecord(pick(event.data, 'message'))
+        if (pickString(message, 'kind', 'kindRaw') === 'meeting_request') void meetings.load(true)
+        break
+      }
       case 'message.updated':
         rooms.applyIncomingMessage(event.data)
         break
       case 'room.updated':
         rooms.applyRoomUpdate(event.data)
         break
-      case 'room.closed':
+      case 'room.closed': {
         rooms.applyRoomClosed(event.data)
         rooms.applyRoomUpdate(event.data)
+        void meetings.load(true)
+        void sites.load(true)
         break
-      case 'agent.status':
+      }
+      case 'agent.status': {
         agents.applyStatusEvent(event.data)
+        // Secretary is not part of GET /agents (default); patch its status projection directly.
+        const candidate = pick(event.data, 'agent')
+        const agentRecord = candidate && typeof candidate === 'object' ? asRecord(candidate) : asRecord(event.data)
+        const agentId = pickString(agentRecord, 'id', 'agentId', 'agent_id') ?? pickString(event.data, 'agentId', 'agent_id')
+        if (agentId && secretary.id && agentId === secretary.id) {
+          const statusRaw = pickString(agentRecord, 'status', 'state') ?? pickString(event.data, 'status', 'state')
+          if (statusRaw) secretary.applyAgentPatch({ status: statusRaw as AgentStatus, statusRaw })
+        }
         break
-      case 'todo.created':
-      case 'todo.updated':
-        todos.applyEvent(event.data)
+      }
+      case 'site.changed':
+        void sites.applySiteChanged()
+        break
+      case 'meeting.created':
+      case 'meeting.updated':
+        meetings.applyEvent(event.data)
         break
       case 'delivery.failed': {
         const reason = pickString(event.data, 'message', 'reason', 'error') ?? '消息投递失败。'

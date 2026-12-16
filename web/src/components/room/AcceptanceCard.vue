@@ -1,53 +1,154 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { ChatMessage } from '../../api/types'
-import { acceptanceCardView, isDecisionApproved, type CardDecision } from '../../lib/cards'
+import { acceptanceCardView, type CardDecision } from '../../lib/cards'
+import type { AcceptanceCard as AcceptanceCardData } from '../../types'
+import Button from '../ui/Button.vue'
 
+/**
+ * Real acceptance card (CR-004: a leader room / acceptance room message card).
+ *
+ * New usage (Leader pages): `<AcceptanceCard :card="..." :deciding="..." @accept @reject>`.
+ * The decision is NOT applied locally here — the parent calls sendDecision and the
+ * card status comes back from the message/card projection (SSE or refetch).
+ *
+ * Legacy props (`message` / `decision` / `onDecide`) are kept so the old
+ * (unrouted) MessageItem still type-checks; both render the same card body.
+ */
 const props = defineProps<{
-  message: ChatMessage
-  decision: CardDecision
-  onDecide: (message: ChatMessage, decision: 'approved' | 'rejected') => void
+  card?: AcceptanceCardData
+  deciding?: boolean
+  errorText?: string
+  readonly?: boolean
+  onAccept?: () => void
+  onReject?: () => void
+  /* legacy compatibility */
+  message?: ChatMessage
+  decision?: CardDecision
+  onDecide?: (message: ChatMessage, decision: 'approved' | 'rejected') => void
 }>()
 
-const view = computed(() => acceptanceCardView(props.message))
+interface EvidenceRow {
+  label: string
+  href?: string
+}
 
-const status = computed(() => {
-  if (props.decision.status === 'decided') {
-    return isDecisionApproved(props.decision.decision) ? '已通过' : '已打回'
+interface AcceptanceView {
+  title: string
+  summary: string
+  howVerified: string[]
+  evidence: EvidenceRow[]
+  knownLimits: string
+  branch?: string
+  round?: number
+  requirementId?: string
+}
+
+function normalizeList(value: string[] | string | undefined): string[] {
+  if (!value) return []
+  const items = Array.isArray(value) ? value : value.split(/\n+/)
+  return items.map((item) => item.trim()).filter(Boolean)
+}
+
+function normalizeEvidence(value: AcceptanceCardData['evidence']): EvidenceRow[] {
+  if (!value) return []
+  const rows: EvidenceRow[] = []
+  for (const item of value) {
+    if (typeof item === 'string') {
+      const label = item.trim()
+      if (label) rows.push({ label, href: /^https?:\/\//i.test(label) ? label : undefined })
+      continue
+    }
+    const label = (item.label ?? '').trim()
+    const href = item.href
+    if (label || href) rows.push({ label: label || href || '', href })
   }
-  if (props.decision.status === 'sending') return '裁决发送中…'
-  if (props.decision.status === 'failed') return '裁决发送失败'
+  return rows
+}
+
+const legacyView = computed<AcceptanceView | null>(() => {
+  if (!props.message) return null
+  const view = acceptanceCardView(props.message)
+  return {
+    title: view.title,
+    summary: view.summary,
+    howVerified: view.howVerified,
+    evidence: normalizeEvidence(view.evidence as AcceptanceCardData['evidence']),
+    knownLimits: view.knownLimits,
+    branch: view.branch,
+    requirementId: view.requirementId,
+  }
+})
+
+const view = computed<AcceptanceView | null>(() => {
+  const card = props.card
+  if (card) {
+    return {
+      title: card.title,
+      summary: card.summary ?? '',
+      howVerified: normalizeList(card.howVerified),
+      evidence: normalizeEvidence(card.evidence),
+      knownLimits: card.knownLimits ?? '',
+      branch: card.branch,
+      round: card.round,
+      requirementId: card.requirementId,
+    }
+  }
+  return legacyView.value
+})
+
+const legacyStatus = computed<'pending' | 'approved' | 'rejected'>(() => {
+  const decision = props.decision
+  if (!decision) return 'pending'
+  if (decision.status === 'decided') {
+    return decision.decision === 'rejected' || decision.decision === '打回' ? 'rejected' : 'approved'
+  }
+  return 'pending'
+})
+
+const status = computed<'pending' | 'approved' | 'rejected'>(() => props.card?.status ?? legacyStatus.value)
+
+const statusLabel = computed(() => {
+  if (props.deciding || props.decision?.status === 'sending') return '裁决发送中…'
+  if (props.decision?.status === 'failed') return '裁决发送失败'
+  if (status.value === 'approved') return '已通过'
+  if (status.value === 'rejected') return '已打回'
   return '等待你验收'
 })
 
-const tone = computed(() => {
-  if (props.decision.status !== 'decided') return ''
-  return isDecisionApproved(props.decision.decision) ? 'approved' : 'rejected'
-})
+const showSummary = computed(() => Boolean(view.value?.summary) && view.value?.summary !== view.value?.title)
+const pending = computed(() => status.value === 'pending' && !props.readonly)
 
-const pending = computed(() => props.decision.status === 'pending')
-const showSummary = computed(() => Boolean(view.value.summary) && view.value.summary !== view.value.title)
+function accept(): void {
+  if (props.card) props.onAccept?.()
+  else if (props.message) props.onDecide?.(props.message, 'approved')
+}
+function reject(): void {
+  if (props.card) props.onReject?.()
+  else if (props.message) props.onDecide?.(props.message, 'rejected')
+}
 </script>
 
 <template>
   <div
+    v-if="view"
     class="msg-card acceptance-card"
-    :class="[tone, { 'is-sending': props.decision.status === 'sending', 'is-failed': props.decision.status === 'failed' }]"
+    :class="[status, { 'is-sending': props.deciding, 'is-failed': Boolean(props.errorText) }]"
     data-testid="acceptance-card"
-    :data-message-id="props.message.id"
-    :data-status="props.decision.status"
+    :data-status="status"
+    :data-message-id="props.card?.id"
   >
     <div class="acceptance-card-head">
       <span class="acceptance-kicker">验收 · 已自验</span>
-      <span class="acceptance-status">{{ status }}</span>
+      <span class="acceptance-status">{{ statusLabel }}</span>
     </div>
     <div class="acceptance-title">{{ view.title }}</div>
     <p v-if="showSummary" class="acceptance-summary">{{ view.summary }}</p>
 
-    <div v-if="view.requirementId || view.branch || view.commit" class="acceptance-refs">
+    <div v-if="view.requirementId || view.branch || view.round" class="acceptance-refs">
       <span v-if="view.requirementId" class="mono">需求 {{ view.requirementId }}</span>
       <span v-if="view.branch" class="mono">分支 {{ view.branch }}</span>
-      <span v-if="view.commit" class="mono">提交 {{ view.commit }}</span>
+      <span v-if="view.round" class="mono">第 {{ view.round }} 轮</span>
     </div>
 
     <div v-if="view.howVerified.length" class="acceptance-section">
@@ -72,36 +173,37 @@ const showSummary = computed(() => Boolean(view.value.summary) && view.value.sum
       <p class="acceptance-limits">{{ view.knownLimits }}</p>
     </div>
 
-    <div v-if="props.decision.status === 'decided'" class="msg-card-decision">
-      <span class="msg-card-decision-label">{{ status }}</span>
-      <span v-if="props.decision.note" class="msg-card-decision-note">{{ props.decision.note }}</span>
+    <div v-if="status === 'approved' || status === 'rejected'" class="acceptance-result">
+      <span class="acceptance-result-label">{{ status === 'approved' ? '已通过' : '已打回' }}</span>
+      <span v-if="props.decision?.note" class="acceptance-result-note">{{ props.decision.note }}</span>
     </div>
 
-    <div v-if="props.decision.status === 'failed'" class="msg-card-failure">
-      {{ props.decision.errorText || '裁决发送失败，请重试。' }}
-    </div>
+    <p v-if="props.errorText || props.decision?.errorText" class="acceptance-error" role="alert">
+      {{ props.errorText || props.decision?.errorText }}
+    </p>
 
     <div v-if="pending" class="acceptance-actions">
-      <button
-        class="btn btn-sm"
-        type="button"
+      <Button
+        size="sm"
         data-testid="acceptance-reject"
-        @click="props.onDecide(props.message, 'rejected')"
-      >打回</button>
-      <button
-        class="btn btn-sm btn-solid"
-        type="button"
+        :disabled="props.deciding"
+        :on-click="reject"
+      >打回</Button>
+      <Button
+        size="sm"
+        variant="solid"
         data-testid="acceptance-accept"
-        @click="props.onDecide(props.message, 'approved')"
-      >通过</button>
+        :loading="props.deciding"
+        :on-click="accept"
+      >通过</Button>
     </div>
   </div>
 </template>
 
 <style scoped>
 .acceptance-card { max-width: 560px; padding: var(--space-3-5) var(--space-4); }
-.acceptance-card.approved { border-left-color: var(--green); }
-.acceptance-card.rejected { border-left-color: var(--red); }
+.acceptance-card.approved { border-color: var(--green); }
+.acceptance-card.rejected { border-color: var(--red); }
 .acceptance-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .acceptance-kicker { font-family: var(--mono); font-size: 8.5px; letter-spacing: .08em; color: var(--copper); }
 .acceptance-status { font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
@@ -114,6 +216,10 @@ const showSummary = computed(() => Boolean(view.value.summary) && view.value.sum
 .evidence-list { padding-left: var(--space-3-5); }
 .evidence-list a { color: var(--copper); }
 .acceptance-limits { margin: 0; font-size: 12px; line-height: 1.7; color: var(--ink-2); }
+.acceptance-result { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); margin-top: var(--space-3); padding-top: var(--space-2); border-top: 1px solid var(--hair); font-size: 11px; }
+.acceptance-result-label { font-family: var(--mono); font-size: 8.5px; color: var(--muted); letter-spacing: .06em; }
+.acceptance-result-note { color: var(--ink-2); }
+.acceptance-error { margin: var(--space-2) 0 0; font-size: 11px; line-height: 1.6; color: var(--red); }
 .acceptance-actions { display: flex; justify-content: flex-end; gap: var(--space-1-5); margin-top: var(--space-3); }
 @media (max-width: 720px) {
   .acceptance-card { max-width: none; padding: var(--space-3) var(--space-3-5); }

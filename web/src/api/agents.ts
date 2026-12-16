@@ -12,6 +12,7 @@ import type {
   WorkspaceBinding,
 } from './types'
 import { runtimeDisplayName } from './meta'
+import { normalizeCardPayload } from './rooms'
 
 const STATUS_MAP: Record<string, AgentStatus> = {
   idle: 'idle',
@@ -93,6 +94,17 @@ function directRoomIdOf(record: Record<string, unknown>): string | undefined {
   return pickString(record, 'roomId', 'room_id')
 }
 
+function normalizeCurrentRoom(raw: unknown): Agent['currentRoom'] {
+  const record = asRecord(raw)
+  const id = pickString(record, 'id', 'roomId', 'room_id')
+  if (!id) return undefined
+  return {
+    id,
+    kind: (pickString(record, 'kind', 'type') ?? '').toLowerCase(),
+    title: pickString(record, 'title', 'name'),
+  }
+}
+
 function normalizeLastTurn(raw: unknown): AgentLastTurn | undefined {
   const record = asRecord(raw)
   const status = pickString(record, 'status', 'state')
@@ -150,6 +162,7 @@ export function normalizeEffectiveConfig(raw: unknown): EffectiveAgentConfig | u
     role: pickString(record, 'role'),
     runtime: pickString(record, 'runtime'),
     model: pickString(record, 'model'),
+    provider: pickString(record, 'provider'),
     roleTemplate: pickString(record, 'roleTemplate', 'role_template'),
     prompt: pickString(record, 'prompt', 'instructions'),
     skills,
@@ -206,6 +219,7 @@ function normalizeAgentBase(payload: unknown): Agent {
     role: pickString(record, 'role') ?? 'leader',
     runtime: normalizeRuntimeName(record),
     model: normalizeModel(record),
+    provider: pickString(record, 'provider'),
     status: normalizeAgentStatus(statusRaw),
     statusRaw: statusRaw || 'unknown',
     directRoomId: directRoomIdOf(record),
@@ -214,11 +228,15 @@ function normalizeAgentBase(payload: unknown): Agent {
     currentTaskId: pickString(record, 'currentTaskId', 'current_task_id'),
     activeRoomId: pickString(record, 'activeRoomId', 'active_room_id'),
     currentRoomId: pickString(record, 'currentRoomId', 'current_room_id', 'activeRoomId', 'active_room_id'),
+    currentRoom: normalizeCurrentRoom(pick(record, 'currentRoom', 'current_room')),
+    nodeId: pickString(record, 'nodeId', 'node_id'),
     roomId: pickString(record, 'roomId', 'room_id'),
     effectiveConfig: normalizeEffectiveConfig(pick(record, 'effectiveConfig', 'effective_config')),
     inherited: normalizeInherited(pick(record, 'inherited')),
     lastTurn: normalizeLastTurn(pick(record, 'lastTurn', 'last_turn')),
     lastMessage: pickString(record, 'lastMessage', 'last_message') ?? undefined,
+    lastMessageKind: pickString(record, 'lastMessageKind', 'last_message_kind') ?? undefined,
+    lastCard: normalizeCardPayload(pick(record, 'lastCard', 'last_card')) ?? null,
     unreadCount: pickNumber(record, 'unreadCount', 'unread_count') ?? undefined,
     roleTemplate:
       pickString(record, 'roleTemplate', 'role_template') ??
@@ -350,6 +368,7 @@ export async function createAgent(input: CreateLeaderInput | CreateAgentInput): 
   if (displayName) body.name = displayName
   const extended = input as CreateAgentInput
   if (input.runtime) body.runtime = input.runtime
+  if (input.nodeId) body.nodeId = input.nodeId
   if (input.slug?.trim()) body.slug = input.slug.trim()
   if (input.provider?.trim()) body.provider = input.provider.trim()
   body.role = extended.role ?? 'leader'
@@ -411,6 +430,23 @@ export async function startAgent(id: string): Promise<Agent | undefined> {
 
 export async function stopAgent(id: string): Promise<Agent | undefined> {
   return extractAgent(await api.post<unknown>(`/agents/${encodeURIComponent(id)}/stop`, { timeoutMs: 60_000 }))
+}
+
+/** POST /agents/{id}/restart (M7): stop→start; generic for secretary + leaders. */
+export async function restartAgent(id: string): Promise<Agent | undefined> {
+  const data = asRecord(await api.post<unknown>(`/agents/${encodeURIComponent(id)}/restart`, { timeoutMs: 60_000 }))
+  return extractAgent(data) ?? extractAgent(pick(data, 'agent') ?? data)
+}
+
+/** POST /agents/{id}/reset-session (M7): clears session only, never knowledge. */
+export async function resetAgentSession(id: string): Promise<Agent | undefined> {
+  const data = asRecord(await api.post<unknown>(`/agents/${encodeURIComponent(id)}/reset-session`, { timeoutMs: 60_000 }))
+  return extractAgent(data)
+}
+
+/** DELETE /agents/{id} (M7): soft-archive; secretary → 403 SECRETARY_UNDELETABLE. */
+export async function deleteAgent(id: string): Promise<void> {
+  await api.delete<unknown>(`/agents/${encodeURIComponent(id)}`, { timeoutMs: 30_000 })
 }
 
 export interface AgentConfigPatchResult {

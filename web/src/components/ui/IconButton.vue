@@ -5,7 +5,7 @@ const props = defineProps<{
   onClick?: (event: MouseEvent) => void
 }>()
 
-function handleClick(event: MouseEvent): void {
+function handleClick(event: MouseEvent) {
   props.onClick?.(event)
 }
 </script>
@@ -17,7 +17,5 @@ function handleClick(event: MouseEvent): void {
     :title="props.title || props.label"
     :aria-label="props.label || props.title"
     @click="handleClick"
-  >
-    <slot />
-  </button>
+  ><slot /></button>
 </template>

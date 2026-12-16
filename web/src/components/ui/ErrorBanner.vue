@@ -27,3 +27,34 @@ const props = defineProps<{
     </button>
   </div>
 </template>
+
+<style scoped>
+.error-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2-5);
+  width: 100%;
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--red);
+  border-radius: 8px;
+  background: var(--red-soft);
+  color: var(--ink);
+}
+.error-banner-mark {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: var(--red);
+  color: var(--sheet);
+  font-family: var(--mono);
+  font-size: 10px;
+  display: grid;
+  place-items: center;
+}
+.error-banner-copy { flex: 1; min-width: 0; }
+.error-banner-message { font-size: 12px; line-height: 1.55; }
+.error-banner-hint { margin-top: 2px; color: var(--muted); font-size: 10.5px; line-height: 1.5; }
+.error-banner-retry { flex: 0 0 auto; align-self: center; }
+</style>

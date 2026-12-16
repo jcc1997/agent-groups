@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import type { RuntimeInfo } from '../../api/types'
+import type { ExecutionNode } from '../../api/nodes'
 import { suggestAgentName } from '../../api/agents'
 import { useSkillsStore } from '../../stores/skills'
 import Button from '../ui/Button.vue'
@@ -14,11 +15,22 @@ import TextInput from '../ui/TextInput.vue'
 
 const props = defineProps<{
   runtimes: RuntimeInfo[]
+  nodes?: ExecutionNode[]
   submitting: boolean
   error: string
   onClose: () => void
-  onSubmit: (value: { name: string; runtime: string; model?: string; prompt?: string; skills?: string[] }) => void
+  onSubmit: (value: { name: string; runtime: string; model?: string; prompt?: string; skills?: string[]; nodeId?: string }) => void
 }>()
+
+const onlineNodes = computed(() => (props.nodes ?? []).filter((node) => node.status === 'online'))
+const nodeId = ref('')
+watch(
+  onlineNodes,
+  (list) => {
+    if (!list.some((node) => node.id === nodeId.value)) nodeId.value = list[0]?.id ?? ''
+  },
+  { immediate: true },
+)
 
 const FALLBACK_RUNTIMES: RuntimeInfo[] = [
   { id: 'dsh', name: 'DSH', state: 'unknown', stateRaw: 'unknown', models: [] },
@@ -104,6 +116,7 @@ function submit(): void {
     model: model.value.trim() && model.value !== '__default__' ? model.value.trim() : undefined,
     prompt: prompt.value.trim() || undefined,
     ...(selectedSkills.value.length ? { skills: selectedSkills.value } : {}),
+    ...(nodeId.value ? { nodeId: nodeId.value } : {}),
   })
 }
 </script>
@@ -133,6 +146,12 @@ function submit(): void {
             <Icon name="refresh" :size="14" />
           </IconButton>
         </div>
+      </Field>
+
+      <Field v-if="onlineNodes.length" label="执行节点">
+        <SelectInput v-model="nodeId" data-testid="dialog-node-select">
+          <option v-for="node in onlineNodes" :key="node.id" :value="node.id">{{ node.name }} · 在线</option>
+        </SelectInput>
       </Field>
 
       <Field label="Runtime">

@@ -2,8 +2,9 @@
 const props = defineProps<{
   title: string
   num?: string
-  description?: string
   layout?: 'inline' | 'stacked'
+  /** @deprecated layout explains itself; kept only so legacy E/F sections compile while being cleaned up. */
+  description?: string
 }>()
 </script>
 

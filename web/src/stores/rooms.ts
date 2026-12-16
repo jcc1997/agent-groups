@@ -190,7 +190,11 @@ export const useRoomsStore = defineStore('rooms', () => {
     if (existing) roomsById.value[roomId] = { ...existing, status: 'closed' }
   }
 
-  async function sendText(roomId: string, text: string): Promise<string | null> {
+  async function sendText(
+    roomId: string,
+    text: string,
+    options: { mentions?: string[]; threadRootId?: string } = {},
+  ): Promise<string | null> {
     const trimmed = text.trim()
     if (!trimmed) return null
     const clientRequestId = newClientRequestId()
@@ -199,16 +203,25 @@ export const useRoomsStore = defineStore('rooms', () => {
       seq: 0,
       author: BOSS_AUTHOR,
       authorName: '你',
+      authorKind: 'boss',
       kind: 'text',
       text: trimmed,
       data: {},
+      mentions: options.mentions?.length ? options.mentions : undefined,
+      threadRootId: options.threadRootId,
       ts: new Date().toISOString(),
       clientRequestId,
       pending: true,
     }
     messagesByRoom.value[roomId] = [...messagesOf(roomId), optimistic]
     try {
-      const message = await apiSendMessage(roomId, { kind: 'text', text: trimmed, clientRequestId })
+      const message = await apiSendMessage(roomId, {
+        kind: 'text',
+        text: trimmed,
+        mentions: options.mentions,
+        threadRootId: options.threadRootId,
+        clientRequestId,
+      })
       confirmLocal(roomId, clientRequestId, message)
       return null
     } catch (cause) {
@@ -259,6 +272,8 @@ export const useRoomsStore = defineStore('rooms', () => {
         kind: target.kind === 'decision' ? 'decision' : 'text',
         text: target.text,
         data: asRecord(target.data),
+        mentions: target.mentions,
+        threadRootId: target.threadRootId,
         clientRequestId: target.clientRequestId,
       })
       confirmLocal(roomId, target.clientRequestId, message)

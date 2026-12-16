@@ -59,9 +59,9 @@
   display: flex;
   align-items: baseline;
   gap: var(--space-2);
+  position: relative;
   padding: var(--space-1-5) var(--space-2-5);
   border: 0;
-  border-left: 1px solid var(--hair);
   background: none;
   font-size: 12px;
   color: var(--muted);
@@ -74,15 +74,23 @@
   color: var(--hair-strong);
   letter-spacing: 0.04em;
 }
-.settings-page .settings-link:hover {
-  color: var(--ink);
-  border-color: var(--hair-strong);
+.settings-page .settings-link::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--space-2-5) * -1);
+  top: var(--space-1-25);
+  bottom: var(--space-1-25);
+  width: 2px;
+  border-radius: 2px;
+  background: transparent;
 }
+.settings-page .settings-link:hover { color: var(--ink); }
 .settings-page .settings-link.active {
   color: var(--ink);
-  border-color: var(--copper);
+  background: var(--sheet-2);
   font-weight: 600;
 }
+.settings-page .settings-link.active::before { background: var(--copper); }
 .settings-page .settings-link.active .n {
   color: var(--copper-ink);
 }
@@ -155,6 +163,15 @@
 
 .settings-page .set-body {
   margin-top: var(--space-3);
+}
+.settings-page .set-hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.settings-page .token-hint {
+  margin-top: var(--space-1-5);
 }
 
 /* ---------------- definition rows ---------------- */
@@ -394,6 +411,37 @@
 }
 
 /* ---------------- appearance ---------------- */
+.settings-page .switch {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  flex: 0 0 auto;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--hair-strong);
+  background: var(--sheet-3);
+  transition: background 140ms var(--ease), border-color 140ms var(--ease);
+}
+.settings-page .switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--sheet);
+  box-shadow: 0 1px 2px rgba(27, 26, 23, 0.22);
+  transition: transform 140ms var(--ease), background 140ms var(--ease);
+}
+.settings-page .switch[aria-checked="true"] {
+  background: var(--copper);
+  border-color: var(--copper);
+}
+.settings-page .switch[aria-checked="true"]::after {
+  transform: translateX(16px);
+  background: var(--ink-inverse);
+}
 .settings-page .set-select {
   width: 120px;
   height: 30px;
@@ -461,9 +509,33 @@
   .settings-page .settings-wrap {
     display: block;
   }
-  .settings-page .settings-index {
-    display: none;
+  .settings-page .ui-split__index {
+    display: block;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--paper);
+    padding: var(--space-1) 0 0;
   }
+  .settings-page .settings-index {
+    display: flex;
+    gap: var(--space-1);
+    margin: 0 0 var(--space-4);
+    padding: 0 0 var(--space-1);
+    overflow-x: auto;
+    position: static;
+    scrollbar-width: thin;
+    white-space: nowrap;
+  }
+  .settings-page .settings-index .nav-label { display: none; }
+  .settings-page .settings-link {
+    flex: 0 0 auto;
+    padding: var(--space-1-5) var(--space-2-5);
+    border-radius: var(--space-1-5);
+    white-space: nowrap;
+  }
+  .settings-page .settings-link::before { display: none; }
+  .settings-page .settings-link.active { background: var(--sheet-2); }
   .settings-page .set-title {
     font-size: 21px;
   }
@@ -528,26 +600,258 @@
   margin-top: var(--space-1);
 }
 
-.settings-page .prompt-fields { display: grid; gap: var(--space-4); }
+.prompt-fields { display: grid; gap: var(--space-4); }
+.prompt-layer { border: 1px solid var(--hair); border-radius: 6px; padding: var(--space-3) var(--space-3-5); background: var(--sheet-2); }
+.prompt-layer-head { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-1-5); font-size: 12px; font-weight: 600; }
+.prompt-layer p { margin: 0; color: var(--ink-2); font-size: 12px; line-height: 1.7; }
 
-/* Prompt layers: read-only product intro echoes the leader-config cards. */
-.settings-page .prompt-layer {
+/* ---------------- execution nodes ---------------- */
+.settings-page .node-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin: var(--space-1) 0 var(--space-3);
+}
+.settings-page .node-toolbar-meta {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.settings-page .node-hub {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--ink-2);
+  letter-spacing: 0.01em;
+}
+.settings-page .node-toolbar-count {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.settings-page .node-table {
+  display: grid;
+  gap: var(--space-2);
+}
+.settings-page .node-row {
+  display: grid;
+  gap: var(--space-1-5);
   border: 1px solid var(--hair);
   border-radius: 6px;
-  padding: var(--space-3) var(--space-3-5);
-  background: var(--sheet-2);
+  background: var(--sheet);
+  padding: var(--space-2-75) var(--space-3) var(--space-3);
 }
-.settings-page .prompt-layer-head {
+.settings-page .node-row.tone-bad {
+  border-style: dashed;
+}
+.settings-page .node-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  flex-wrap: wrap;
+}
+.settings-page .node-identity {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin-bottom: var(--space-1-5);
-  font-size: 12px;
-  font-weight: 600;
+  min-width: 0;
+  flex-wrap: wrap;
 }
-.settings-page .prompt-layer p {
-  margin: 0;
+.settings-page .node-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.settings-page .node-heartbeat {
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+.settings-page .node-row-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.settings-page .node-row-meta {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-4);
+  flex-wrap: wrap;
+  font-size: 11px;
   color: var(--ink-2);
+}
+.settings-page .node-meta-k {
+  margin-right: var(--space-1-5);
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+.settings-page .node-meta-note {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.settings-page .node-row-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--ink-2);
+}
+.settings-page .node-runtime-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.settings-page .node-runtime-chip {
+  border: 1px solid var(--hair);
+  border-radius: 3px;
+  background: var(--sheet-2);
+  padding: var(--space-0-25) var(--space-1-5);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--ink-2);
+}
+.settings-page .node-config-value {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--ink-2);
+  letter-spacing: 0.01em;
+}
+.settings-page .node-config-sep {
+  color: var(--hair-strong);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+.settings-page .node-legend {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  flex-wrap: wrap;
+  margin-top: var(--space-3);
+  padding-top: var(--space-2-5);
+  border-top: 1px dashed var(--hair);
+  font-size: 10px;
+  color: var(--muted);
+}
+.settings-page .node-legend-label {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.settings-page .node-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-25);
+  cursor: default;
+}
+.settings-page .node-legend-item .dot {
+  background: currentColor;
+}
+.settings-page .node-legend-item.tone-ok { color: var(--green); }
+.settings-page .node-legend-item.tone-warn { color: var(--amber); }
+.settings-page .node-legend-item.tone-muted { color: var(--muted); }
+.settings-page .node-legend-item.tone-bad { color: var(--red); }
+.settings-page .node-tombstone {
+  margin-top: var(--space-2);
+  font-size: 10px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+/* add-node dialog (rendered under .settings-page) */
+.settings-page .node-join-dialog {
+  width: min(620px, 100%);
+  max-height: calc(100vh - var(--space-8));
+  overflow: auto;
+  min-width: 0;
+}
+.settings-page .node-join-dialog > * { min-width: 0; }
+.settings-page .node-join-dialog .create-actions { justify-content: flex-end; flex-wrap: wrap; }
+.settings-page .node-join-desc {
+  margin: 0;
   font-size: 12px;
-  line-height: 1.7;
+  line-height: 1.75;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.settings-page .node-join-field {
+  display: grid;
+  gap: var(--space-1-5);
+}
+.settings-page .node-join-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.settings-page .node-join-meta {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.settings-page .node-command {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  background: var(--sheet-2);
+  padding: var(--space-1-75) var(--space-2) var(--space-1-75) var(--space-2-5);
+}
+.settings-page .node-command code {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+.settings-page .node-command .btn {
+  flex: 0 0 auto;
+}
+.settings-page .node-join-footnote {
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.settings-page .node-join-footnote code {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--ink-2);
+}
+.settings-page .node-join-status {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  background: var(--sheet-2);
+  padding: var(--space-2) var(--space-2-5);
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+.settings-page .node-join-status .dot {
+  flex: 0 0 auto;
+  margin-top: var(--space-1-75);
+  background: currentColor;
+}
+.settings-page .node-join-status.pending {
+  color: var(--amber);
+  border-color: var(--hair-strong);
+}
+.settings-page .node-join-status.online {
+  color: var(--green);
+  border-color: var(--hair-strong);
 }

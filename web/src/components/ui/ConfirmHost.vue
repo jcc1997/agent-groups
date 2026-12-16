@@ -43,20 +43,22 @@ function onKeydown(event: KeyboardEvent): void {
   <Teleport to="body">
     <div
       v-if="ui.confirmRequest"
-      class="dialog-backdrop"
+      class="create-backdrop confirm-backdrop"
       tabindex="-1"
       role="dialog"
       aria-modal="true"
       :aria-label="ui.confirmRequest.title"
+      data-testid="confirm-dialog"
       @click.self="cancel"
       @keydown="onKeydown"
     >
-      <form class="dialog" @submit.prevent="accept">
-        <div class="dialog-head">
-          <h2 class="dialog-title">{{ ui.confirmRequest.title }}</h2>
+      <form class="create-dialog confirm-dialog" @submit.prevent="accept">
+        <div class="create-dialog-head">
+          <h2 class="confirm-title">{{ ui.confirmRequest.title }}</h2>
+          <button type="button" class="create-close" aria-label="关闭" @click="cancel">×</button>
         </div>
-        <p v-if="ui.confirmRequest.body" class="dialog-body">{{ ui.confirmRequest.body }}</p>
-        <label v-if="ui.confirmRequest.note" class="field dialog-note">
+        <p v-if="ui.confirmRequest.body" class="confirm-body">{{ ui.confirmRequest.body }}</p>
+        <label v-if="ui.confirmRequest.note" class="field confirm-note">
           <span class="field-label">{{ ui.confirmRequest.note.label }}</span>
           <textarea
             v-model="note"
@@ -66,9 +68,9 @@ function onKeydown(event: KeyboardEvent): void {
             :data-testid="ui.confirmRequest.noteTestId || 'confirm-note-input'"
             :placeholder="ui.confirmRequest.note.placeholder"
           ></textarea>
-          <span v-if="noteError" class="dialog-note-error">{{ noteError }}</span>
+          <span v-if="noteError" class="confirm-note-error">{{ noteError }}</span>
         </label>
-        <div class="dialog-actions">
+        <div class="create-actions confirm-actions">
           <Button
             type="button"
             :data-testid="ui.confirmRequest.cancelTestId || 'confirm-cancel'"
@@ -78,10 +80,47 @@ function onKeydown(event: KeyboardEvent): void {
             type="submit"
             variant="solid"
             :data-testid="ui.confirmRequest.confirmTestId || 'confirm-submit'"
-            :class="{ 'btn-danger-solid': ui.confirmRequest.danger }"
+            :class="{ 'confirm-danger': ui.confirmRequest.danger }"
           >{{ ui.confirmRequest.confirmLabel || '确认' }}</Button>
         </div>
       </form>
     </div>
   </Teleport>
 </template>
+
+<style scoped>
+.confirm-backdrop {
+  z-index: 150;
+}
+.confirm-dialog {
+  width: min(420px, 100%);
+}
+.confirm-title {
+  font-family: var(--serif);
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+.confirm-body {
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--ink-2);
+}
+.confirm-note {
+  margin-top: var(--space-0-5);
+}
+.confirm-note-error {
+  color: var(--red);
+  font-size: 10.5px;
+}
+.confirm-danger {
+  background: var(--red);
+  border-color: var(--red);
+  color: var(--sheet);
+}
+.confirm-danger:hover {
+  background: var(--red);
+  border-color: var(--red);
+  opacity: .9;
+}
+</style>

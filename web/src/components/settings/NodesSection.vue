@@ -1,44 +1,104 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { issueNodeJoinToken, listNodes, renameNode, revokeNode, type ExecutionNode, type NodeJoinToken, type NodeStatus } from '../../api/nodes'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { errorMessage } from '../../api/client'
+import { runtimeDisplayName } from '../../api/meta'
+import {
+  issueNodeJoinToken,
+  listNodes,
+  renameNode,
+  revokeNode,
+  type ExecutionNode,
+  type NodeJoinToken,
+  type NodeStatus,
+} from '../../api/nodes'
+import { formatShortTime } from '../../lib/settingsView'
+import { useAgentsStore } from '../../stores/agents'
 import { useMetaStore } from '../../stores/meta'
+import { useUiStore } from '../../stores/ui'
 import Button from '../ui/Button.vue'
-import Tag from '../ui/Tag.vue'
 
-const meta = useMetaStore()
-const nodes = ref<ExecutionNode[]>([])
-const loading = ref(false)
-const error = ref('')
-const joinOpen = ref(false)
-const joinToken = ref<NodeJoinToken | null>(null)
-const joinLoading = ref(false)
-const joinError = ref('')
-const copyState = ref<'token' | 'command' | ''>('')
-let copyTimer = 0
-let pollTimer = 0
+/**
+ * Settings → 05 执行节点. Real node registry backed by /nodes:
+ * list/poll, one-time join token + `ag node join` command + copy, inline
+ * rename, revoke with confirm, revoked history. No fake "default node" or
+ * simulated join; missing hub fields degrade to what the hub actually reports.
+ */
+type NodeTone = 'ok' | 'warn' | 'muted' | 'bad'
 
-const STATUS: Record<NodeStatus, { label: string; tone: string }> = {
+const STATUS_META: Record<NodeStatus, { label: string; tone: NodeTone }> = {
   online: { label: '在线', tone: 'ok' },
   recently_lost: { label: '最近失联', tone: 'warn' },
   offline: { label: '离线', tone: 'muted' },
   revoked: { label: '已撤销', tone: 'bad' },
 }
+const STATUS_ORDER: NodeStatus[] = ['online', 'recently_lost', 'offline', 'revoked']
+const legend = STATUS_ORDER.map((status) => ({ status, ...STATUS_META[status] }))
 
-const onlineCount = computed(() => nodes.value.filter((node) => node.status === 'online').length)
+const meta = useMetaStore()
+const agents = useAgentsStore()
+const ui = useUiStore()
+
+const nodes = ref<ExecutionNode[]>([])
+const loading = ref(false)
+const loaded = ref(false)
+const error = ref('')
+
+const joinOpen = ref(false)
+const joinLoading = ref(false)
+const joinError = ref('')
+const joinToken = ref<NodeJoinToken | null>(null)
+const copyState = ref<'token' | 'command' | ''>('')
+
+const renamingId = ref('')
+const renameValue = ref('')
+const renameSaving = ref(false)
+const renameError = ref('')
+const revokingId = ref('')
+
+let copyTimer = 0
+let pollTimer = 0
+
+const hubURL = computed(() => meta.meta?.publicUrl || `${window.location.protocol}//${window.location.host}`)
 const activeNodes = computed(() => nodes.value.filter((node) => node.status !== 'revoked'))
 const revokedNodes = computed(() => nodes.value.filter((node) => node.status === 'revoked'))
-const hubURL = computed(() => meta.meta?.publicUrl || `${window.location.protocol}//${window.location.host}`)
+const onlineCount = computed(() => activeNodes.value.filter((node) => node.status === 'online').length)
+const totalNodeAgents = computed(() =>
+  activeNodes.value.reduce((sum, node) => sum + nodeAgentCount(node.id), 0),
+)
 const joinCommand = computed(() => {
   const token = joinToken.value?.token || '<token>'
   return `ag node join --hub ${hubURL.value} --token ${token} --name <node-name>`
 })
 
+function nodeStatus(node: ExecutionNode): { label: string; tone: NodeTone } {
+  return STATUS_META[node.status] ?? STATUS_META.offline
+}
+
+function nodeTone(node: ExecutionNode): string {
+  return `tone-${nodeStatus(node).tone}`
+}
+
+function nodeAgentCount(nodeId: string): number {
+  return agents.agents.filter((agent) => agent.nodeId === nodeId).length
+}
+
+function heartbeatLabel(node: ExecutionNode): string {
+  if (!node.lastSeenAt) return '还没有心跳'
+  return `心跳 ${formatShortTime(node.lastSeenAt)}`
+}
+
+function runtimeChip(runtime: { id: string; version?: string }): string {
+  const name = runtimeDisplayName(runtime.id) || runtime.id
+  return runtime.version ? `${name} ${runtime.version}` : name
+}
+
 async function load(): Promise<void> {
+  if (loading.value) return
   loading.value = true
   error.value = ''
   try {
     nodes.value = await listNodes()
+    loaded.value = true
   } catch (cause) {
     error.value = errorMessage(cause)
   } finally {
@@ -50,6 +110,7 @@ async function openJoin(): Promise<void> {
   joinOpen.value = true
   joinToken.value = null
   joinError.value = ''
+  copyState.value = ''
   joinLoading.value = true
   try {
     joinToken.value = await issueNodeJoinToken()
@@ -64,205 +125,402 @@ function closeJoin(): void {
   joinOpen.value = false
   joinToken.value = null
   joinError.value = ''
+  joinLoading.value = false
   copyState.value = ''
 }
 
 async function copyText(text: string, kind: 'token' | 'command'): Promise<void> {
   try {
+    if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable')
     await navigator.clipboard.writeText(text)
     copyState.value = kind
     window.clearTimeout(copyTimer)
-    copyTimer = window.setTimeout(() => { copyState.value = '' }, 2000)
+    copyTimer = window.setTimeout(() => {
+      copyState.value = ''
+    }, 2200)
   } catch {
-    copyState.value = ''
+    ui.toast('复制失败，请手动选择文本复制。', 'error')
   }
 }
 
-async function onRename(node: ExecutionNode): Promise<void> {
-  const next = window.prompt('节点名称', node.name)
-  if (next === null) return
+function copyJoinToken(): void {
+  const token = joinToken.value?.token
+  if (token) void copyText(token, 'token')
+}
+
+function startRename(node: ExecutionNode): void {
+  renamingId.value = node.id
+  renameValue.value = node.name
+  renameError.value = ''
+  void nextTick(() => {
+    const input = document.querySelector<HTMLInputElement>('[data-testid="node-rename-input"]')
+    input?.focus()
+    input?.select()
+  })
+}
+
+function cancelRename(): void {
+  renamingId.value = ''
+  renameValue.value = ''
+  renameError.value = ''
+}
+
+async function saveRename(node: ExecutionNode): Promise<void> {
+  if (renameSaving.value) return
+  const next = renameValue.value.trim()
+  if (!next) {
+    renameError.value = '名称不能为空。'
+    return
+  }
+  if (next === node.name) {
+    cancelRename()
+    return
+  }
+  renameSaving.value = true
+  renameError.value = ''
   try {
-    const updated = await renameNode(node.id, next.trim())
-    if (updated) nodes.value = nodes.value.map((item) => item.id === updated.id ? updated : item)
-    else await load()
+    const updated = await renameNode(node.id, next)
+    if (updated) {
+      nodes.value = nodes.value.map((item) => (item.id === updated.id ? updated : item))
+    } else {
+      await load()
+    }
+    renamingId.value = ''
+    renameValue.value = ''
+    ui.toast('节点已重命名')
   } catch (cause) {
-    error.value = errorMessage(cause)
+    renameError.value = errorMessage(cause)
+    ui.toast(`重命名失败：${renameError.value}`, 'error')
+  } finally {
+    renameSaving.value = false
   }
 }
 
 async function onRevoke(node: ExecutionNode): Promise<void> {
-  if (!window.confirm(`撤销节点「${node.name}」？该节点上的运行中 agent 会停止，且不能再次连接。`)) return
+  if (revokingId.value) return
+  const result = await ui.confirm({
+    title: `撤销节点「${node.name}」？`,
+    body: '该节点上的运行中 agent 会停止，且不能再次连接。',
+    confirmLabel: '撤销',
+    danger: true,
+    confirmTestId: 'node-revoke-confirm',
+    cancelTestId: 'node-revoke-cancel',
+  })
+  if (!result.ok) return
+  revokingId.value = node.id
+  error.value = ''
   try {
     await revokeNode(node.id)
     await load()
+    ui.toast('节点已撤销')
   } catch (cause) {
-    error.value = errorMessage(cause)
+    error.value = `撤销失败：${errorMessage(cause)}`
+    ui.toast(error.value, 'error')
+  } finally {
+    revokingId.value = ''
   }
 }
 
-function statusOf(node: ExecutionNode): { label: string; tone: string } {
-  return STATUS[node.status] ?? STATUS.offline
-}
-
-function heartbeatLabel(node: ExecutionNode): string {
-  if (!node.lastSeenAt) return '还没有心跳'
-  const at = new Date(node.lastSeenAt)
-  if (Number.isNaN(at.getTime())) return node.lastSeenAt
-  return `最后心跳 ${at.toLocaleString()}`
-}
-
-function runtimeLabel(node: ExecutionNode): string {
-  if (!node.runtimes.length) return '尚未上报 runtime'
-  return node.runtimes.map((runtime) => `${runtime.id}${runtime.version ? ` ${runtime.version}` : ''}`).join(' · ')
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Escape') return
+  if (joinOpen.value) {
+    event.preventDefault()
+    closeJoin()
+    return
+  }
+  if (renamingId.value) {
+    event.preventDefault()
+    cancelRename()
+  }
 }
 
 onMounted(async () => {
+  window.addEventListener('keydown', onKeydown)
+  void agents.load()
   await load()
-  pollTimer = window.setInterval(() => { void load() }, 15_000)
+  pollTimer = window.setInterval(() => {
+    if (!joinOpen.value && !renamingId.value) void load()
+  }, 15_000)
 })
-onUnmounted(() => {
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
   window.clearTimeout(copyTimer)
   window.clearInterval(pollTimer)
 })
 </script>
 
 <template>
-  <div class="nodes-section">
-    <div class="nodes-toolbar">
-      <div class="nodes-summary">
-        <span class="nodes-hub">{{ hubURL }}</span>
-        <span class="nodes-count">{{ onlineCount }} / {{ activeNodes.length }} 在线</span>
-        <span class="nodes-muted">Node 出站连接 Hub；agent 的工作区与凭据留在节点本机。</span>
+  <div class="nodes-section" data-testid="nodes-section">
+    <div class="node-toolbar">
+      <div class="node-toolbar-meta">
+        <span class="node-hub mono">hub {{ hubURL }}</span>
+        <span class="node-toolbar-count" data-testid="nodes-count">
+          {{ onlineCount }} / {{ activeNodes.length }} 在线 · {{ totalNodeAgents }} 个 agent
+        </span>
       </div>
       <div class="nodes-actions">
-        <Button variant="quiet" size="sm" :loading="loading" @click="load">刷新</Button>
-        <Button size="sm" @click="openJoin">＋ 添加节点</Button>
+        <Button variant="quiet" size="sm" data-testid="nodes-refresh" :loading="loading" :on-click="load">刷新</Button>
+        <Button size="sm" data-testid="nodes-add" :on-click="openJoin">＋ 添加节点</Button>
       </div>
     </div>
 
-    <p v-if="error" class="nodes-error" role="alert">{{ error }}</p>
-    <div v-if="loading && !nodes.length" class="nodes-empty">正在读取执行节点…</div>
-    <div v-else-if="!nodes.length" class="nodes-empty">
+    <p v-if="error" class="nodes-error" role="alert" data-testid="nodes-error">
+      {{ error }}
+      <button type="button" class="nodes-text-btn" @click="load">重试</button>
+    </p>
+
+    <p v-if="loading && !nodes.length" class="nodes-note" role="status" data-testid="nodes-loading">正在读取执行节点…</p>
+    <p v-else-if="!nodes.length && !error && loaded" class="nodes-note" data-testid="nodes-empty">
       还没有执行节点。添加一台节点后，leader / niuma 才能在那台机器上运行。
-    </div>
-    <div v-else class="nodes-list">
-      <div v-for="node in activeNodes" :key="node.id" class="node-card" :class="`is-${node.status}`">
-        <div class="node-card-head">
-          <div class="node-identity">
-            <span class="node-dot" :class="`is-${node.status}`"></span>
-            <strong class="node-name">{{ node.name }}</strong>
-            <Tag :class="['node-status', `tone-${statusOf(node).tone}`]">{{ statusOf(node).label }}</Tag>
-          </div>
-          <div v-if="node.status !== 'revoked'" class="node-actions">
-            <button type="button" class="node-link" @click="onRename(node)">重命名</button>
-            <button type="button" class="node-link danger" @click="onRevoke(node)">撤销</button>
-          </div>
+    </p>
+
+    <div v-if="activeNodes.length" class="node-table" data-testid="nodes-list">
+      <div
+        v-for="node in activeNodes"
+        :key="node.id"
+        class="node-row"
+        :class="nodeTone(node)"
+        data-testid="node-row"
+        :data-node-id="node.id"
+        :data-node-status="node.status"
+      >
+        <div class="node-row-head">
+          <span class="node-identity">
+            <span class="node-state-chip" :class="nodeTone(node)" data-testid="node-status">
+              <span class="dot"></span>{{ nodeStatus(node).label }}
+            </span>
+            <template v-if="renamingId === node.id">
+              <input
+                v-model="renameValue"
+                class="input node-rename-input"
+                data-testid="node-rename-input"
+                maxlength="120"
+                aria-label="节点名称"
+                autocomplete="off"
+                @keydown.enter.prevent="saveRename(node)"
+                @keydown.esc.prevent="cancelRename"
+              />
+              <span class="node-rename-actions">
+                <Button size="sm" variant="solid" data-testid="node-rename-save" :loading="renameSaving" :on-click="() => saveRename(node)">保存</Button>
+                <Button size="sm" variant="quiet" data-testid="node-rename-cancel" :on-click="cancelRename">取消</Button>
+              </span>
+            </template>
+            <template v-else>
+              <b class="node-name" data-testid="node-name">{{ node.name }}</b>
+              <span class="node-heartbeat mono">{{ heartbeatLabel(node) }}</span>
+            </template>
+          </span>
+          <span v-if="renamingId !== node.id" class="node-row-actions">
+            <Button size="sm" variant="quiet" data-testid="node-rename" :on-click="() => startRename(node)">重命名</Button>
+            <Button
+              size="sm"
+              variant="quiet"
+              class="btn-danger"
+              data-testid="node-revoke"
+              :loading="revokingId === node.id"
+              :on-click="() => onRevoke(node)"
+            >撤销</Button>
+          </span>
         </div>
-        <div class="node-meta">
-          <span>{{ node.platform || '平台未知' }} · {{ node.arch || '架构未知' }}</span>
-          <span>daemon {{ node.version || '—' }}</span>
-          <span>{{ heartbeatLabel(node) }}</span>
+
+        <p v-if="renamingId === node.id && renameError" class="nodes-error" role="alert" data-testid="node-rename-error">
+          {{ renameError }}
+        </p>
+
+        <div class="node-row-meta">
+          <span class="node-meta-item">
+            <span class="node-meta-k">平台</span>{{ node.platform || '—' }} · {{ node.arch || '—' }}
+          </span>
+          <span class="node-meta-item">
+            <span class="node-meta-k">daemon</span><span class="mono">{{ node.version || '—' }}</span>
+          </span>
+          <span class="node-meta-item">
+            <span class="node-meta-k">agents</span>{{ nodeAgentCount(node.id) }}
+          </span>
         </div>
-        <div class="node-runtimes">
-          <span class="node-runtimes-label">Runtime</span>
-          <span class="node-runtimes-value">{{ runtimeLabel(node) }}</span>
+        <div class="node-row-line">
+          <span class="node-meta-k">可用 runtime</span>
+          <span class="node-runtime-chips">
+            <span v-for="runtime in node.runtimes" :key="runtime.id" class="node-runtime-chip mono">
+              {{ runtimeChip(runtime) }}
+            </span>
+            <span v-if="!node.runtimes.length" class="config-note">无</span>
+          </span>
         </div>
       </div>
     </div>
 
-    <div v-if="revokedNodes.length" class="nodes-revoked">
-      <span class="nodes-muted">已撤销：</span>
-      <span v-for="node in revokedNodes" :key="node.id" class="nodes-revoked-item">{{ node.name }}</span>
+    <div v-if="revokedNodes.length" class="nodes-revoked" data-testid="nodes-revoked">
+      <div class="nodes-revoked-head">已撤销</div>
+      <div
+        v-for="node in revokedNodes"
+        :key="node.id"
+        class="nodes-revoked-row"
+        data-testid="node-revoked-row"
+        :data-node-id="node.id"
+      >
+        <span class="node-state-chip tone-bad"><span class="dot"></span>已撤销</span>
+        <span class="nodes-revoked-name">{{ node.name }}</span>
+        <span class="nodes-revoked-meta mono">
+          {{ node.platform || '—' }} · {{ node.arch || '—' }}{{ node.revokedAt ? ` · ${formatShortTime(node.revokedAt)} 吊销` : ' · 已吊销' }}
+        </span>
+      </div>
     </div>
 
-    <Teleport to="body">
-      <div v-if="joinOpen" class="create-backdrop" @click.self="closeJoin">
-        <div class="create-dialog node-join-dialog" role="dialog" aria-label="添加执行节点">
-          <div class="create-dialog-head">
-            <div>
-              <div class="kicker">NODE</div>
-              <h2>添加执行节点</h2>
+    <div v-if="nodes.length" class="node-legend">
+      <span class="node-legend-label">状态</span>
+      <span
+        v-for="item in legend"
+        :key="item.status"
+        class="node-legend-item"
+        :class="`tone-${item.tone}`"
+      >
+        <span class="dot"></span>{{ item.label }}
+      </span>
+    </div>
+
+    <div v-if="joinOpen" class="create-backdrop" @click.self="closeJoin">
+      <div
+        class="create-dialog node-join-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="添加执行节点"
+        data-testid="node-join-dialog"
+      >
+        <div class="create-dialog-head">
+          <h2>添加执行节点</h2>
+          <button type="button" class="create-close" aria-label="关闭" @click="closeJoin">×</button>
+        </div>
+
+        <p class="node-join-desc">在目标机器上执行一次 join 命令。token 只显示一次。</p>
+
+        <p v-if="joinLoading" class="node-join-status pending" role="status" data-testid="node-join-loading">
+          <span class="dot busy"></span><span>正在生成一次性 token…</span>
+        </p>
+        <p v-else-if="joinError" class="nodes-error" role="alert" data-testid="node-join-error">
+          生成加入 token 失败：{{ joinError }}
+          <button type="button" class="nodes-text-btn" :disabled="joinLoading" @click="openJoin">重试</button>
+        </p>
+        <template v-else-if="joinToken">
+          <div class="node-join-field">
+            <div class="node-join-label">
+              <span class="field-label">一次性 token</span>
+              <span class="node-join-meta mono">{{ joinToken.expiresAt ? `至 ${joinToken.expiresAt}` : '仅显示一次' }}</span>
             </div>
-            <button type="button" class="create-close" aria-label="关闭" @click="closeJoin">×</button>
+            <div class="token-box">
+              <code class="token-value node-join-code" data-testid="node-join-token">{{ joinToken.token }}</code>
+              <Button size="sm" data-testid="node-join-copy-token" :on-click="copyJoinToken">
+                {{ copyState === 'token' ? '已复制' : '复制' }}
+              </Button>
+            </div>
           </div>
-          <p class="node-join-desc">
-            在目标机器上执行一次 join 命令。token 只在这里显示一次；daemon 接入后会自动上报本机 runtime。
-          </p>
-          <div v-if="joinLoading" class="nodes-empty">正在生成一次性 token…</div>
-          <p v-else-if="joinError" class="nodes-error" role="alert">{{ joinError }}</p>
-          <template v-else-if="joinToken">
-            <div class="node-join-field">
-              <div class="node-join-label">
-                <span class="field-label">一次性 token</span>
-                <span class="nodes-muted">{{ joinToken.expiresAt ? `至 ${joinToken.expiresAt}` : '仅显示一次' }}</span>
-              </div>
-              <div class="node-join-row">
-                <code class="node-join-code">{{ joinToken.token }}</code>
-                <Button size="sm" @click="copyText(joinToken.token, 'token')">{{ copyState === 'token' ? '已复制' : '复制' }}</Button>
-              </div>
+          <div class="node-join-field">
+            <div class="node-join-label">
+              <span class="field-label">加入命令</span>
+              <span class="node-join-meta mono">在目标机器执行</span>
             </div>
-            <div class="node-join-field">
-              <div class="node-join-label">
-                <span class="field-label">加入命令</span>
-                <span class="nodes-muted">在目标机器执行</span>
-              </div>
-              <div class="node-join-row">
-                <code class="node-join-code command">{{ joinCommand }}</code>
-                <Button size="sm" @click="copyText(joinCommand, 'command')">{{ copyState === 'command' ? '已复制' : '复制命令' }}</Button>
-              </div>
-              <p class="node-join-hint">把 <code>&lt;node-name&gt;</code> 换成节点名；token 只能使用一次。</p>
+            <div class="node-command">
+              <code data-testid="node-join-command">{{ joinCommand }}</code>
+              <Button size="sm" data-testid="node-join-copy-command" :on-click="() => copyText(joinCommand, 'command')">
+                {{ copyState === 'command' ? '已复制' : '复制命令' }}
+              </Button>
             </div>
-          </template>
-          <div class="create-actions">
-            <Button type="button" @click="closeJoin">关闭</Button>
+            <p class="node-join-footnote">把 <code>&lt;node-name&gt;</code> 换成节点名；token 只能使用一次。</p>
           </div>
+          <div class="node-join-status" data-testid="node-join-status">
+            <span class="dot idle"></span>
+            <span>当前 {{ onlineCount }} 个节点在线。接入后自动出现在列表。</span>
+          </div>
+        </template>
+
+        <div class="create-actions">
+          <Button type="button" data-testid="node-join-close" :on-click="closeJoin">关闭</Button>
         </div>
       </div>
-    </Teleport>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.nodes-section { display: grid; gap: var(--space-4); }
-.nodes-toolbar { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; }
-.nodes-summary { display: grid; gap: 3px; }
-.nodes-hub { font-family: var(--mono); font-size: 10px; color: var(--ink-2); }
-.nodes-count { font-size: 12px; color: var(--ink); }
-.nodes-muted { font-size: 10px; color: var(--muted); line-height: 1.5; }
-.nodes-actions { display: flex; gap: var(--space-1-5); flex-wrap: wrap; }
-.nodes-list { display: grid; gap: var(--space-2); }
-.nodes-empty { padding: var(--space-4); border: 1px dashed var(--hair-strong); border-radius: 9px; font-size: 11px; color: var(--muted); }
-.nodes-error { margin: 0; font-size: 11px; color: var(--red); line-height: 1.6; }
-.node-card { border: 1px solid var(--hair); border-radius: 9px; background: var(--sheet); padding: var(--space-3); display: grid; gap: var(--space-2); }
-.node-card.is-revoked { opacity: .68; }
-.node-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
-.node-identity { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-.node-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex: 0 0 auto; }
-.node-dot.is-online { background: var(--green); }
-.node-dot.is-recently_lost { background: var(--amber); }
-.node-dot.is-revoked { background: var(--red); }
-.node-name { font-size: 12.5px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.node-status.tone-ok { color: var(--green); }
-.node-status.tone-warn { color: var(--amber); }
-.node-status.tone-bad { color: var(--red); }
-.node-status.tone-muted { color: var(--muted); }
-.node-actions { display: flex; align-items: center; gap: var(--space-2); }
-.node-link { border: 0; background: none; padding: 0; color: var(--muted); font-size: 10px; cursor: pointer; }
-.node-link:hover { color: var(--ink); }
-.node-link.danger:hover { color: var(--red); }
-.node-meta { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; font-family: var(--mono); font-size: 9px; color: var(--muted); }
-.node-runtimes { display: flex; gap: var(--space-2); align-items: baseline; padding-top: var(--space-1-5); border-top: 1px dashed var(--hair); font-size: 10px; }
-.node-runtimes-label { color: var(--muted); font-size: 8.5px; text-transform: uppercase; letter-spacing: .06em; flex: 0 0 auto; }
-.node-runtimes-value { font-family: var(--mono); font-size: 9.5px; color: var(--ink-2); }
-.nodes-revoked { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
-.nodes-revoked-item { font-size: 10px; color: var(--muted); text-decoration: line-through; }
-.node-join-dialog { width: min(620px, 100%); }
-.node-join-desc { margin: 0; font-size: 11px; line-height: 1.7; color: var(--muted); }
-.node-join-field { display: grid; gap: var(--space-1-5); }
-.node-join-label { display: flex; justify-content: space-between; gap: var(--space-2); align-items: baseline; }
-.node-join-row { display: flex; align-items: center; gap: var(--space-2); border: 1px solid var(--hair); border-radius: var(--r-sm); background: var(--sheet-2); padding: var(--space-1-5) var(--space-2); }
-.node-join-code { flex: 1; min-width: 0; font-family: var(--mono); font-size: 10.5px; color: var(--ink-2); overflow-wrap: anywhere; }
-.node-join-code.command { line-height: 1.6; }
-.node-join-hint { margin: 0; font-size: 10px; color: var(--muted); }
-.node-join-hint code { font-family: var(--mono); font-size: 9.5px; color: var(--ink-2); }
+.nodes-section {
+  display: grid;
+  gap: var(--space-3);
+}
+.nodes-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  flex-wrap: wrap;
+}
+.nodes-error {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--red);
+}
+.nodes-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.65;
+  color: var(--muted);
+}
+.nodes-text-btn {
+  border: 0;
+  background: none;
+  padding: 0;
+  margin-left: var(--space-1);
+  font-size: inherit;
+  color: var(--copper-ink);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.nodes-text-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.node-heartbeat {
+  white-space: nowrap;
+}
+.node-rename-input {
+  width: min(240px, 100%);
+  height: 28px;
+  padding: 0 var(--space-2);
+  font-size: 12px;
+}
+.node-rename-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.nodes-revoked {
+  display: grid;
+  gap: var(--space-1-5);
+  margin-top: var(--space-1);
+  padding-top: var(--space-2-5);
+  border-top: 1px dashed var(--hair);
+}
+.nodes-revoked-head {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.nodes-revoked-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--muted);
+}
+.nodes-revoked-name {
+  color: var(--ink-2);
+  text-decoration: line-through;
+}
+.nodes-revoked-meta {
+  font-size: 9.5px;
+  color: var(--muted);
+}
 </style>

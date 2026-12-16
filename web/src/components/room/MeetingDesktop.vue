@@ -1,0 +1,189 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import type { Board } from '../../api/types'
+import type { ComposerTokenSource } from '../../lib/composerTokens'
+import type { ChatMessage, ComposerPayload } from '../../types'
+import BoardContent from './BoardContent.vue'
+import Button from '../ui/Button.vue'
+import Composer from '../ui/Composer.vue'
+import ErrorBanner from '../ui/ErrorBanner.vue'
+import MessageList from './MessageList.vue'
+
+/**
+ * Desktop (≥1200) meeting workspace: read-only board on the left, discussion
+ * rail (360px) on the right. The board is always read-only; `readonly` only
+ * closes the discussion (meeting closed → history without composer).
+ */
+const props = defineProps<{
+  requirementId?: string
+  boardTitle?: string
+  messages: ChatMessage[]
+  messagesLoading?: boolean
+  messagesError?: string
+  onRetryMessages?: () => void
+  draft: string
+  onUpdate: (value: string) => void
+  onSend: (payload: ComposerPayload) => void
+  tokenSources?: ComposerTokenSource[]
+  skillIds?: string[]
+  skillOptions?: { id: string; name?: string; description?: string; enabled?: boolean }[]
+  readonly?: boolean
+  onRetrySend?: (localId: string) => void
+  sendError?: string
+  onBoardLoaded?: (board: Board) => void
+  onBoardPageChange?: (pageId: string) => void
+}>()
+
+const failedMessages = computed(() => props.messages.filter((message) => message.failed))
+</script>
+
+<template>
+  <div class="meeting-desktop">
+    <BoardContent
+      test-id="meeting-board"
+      :requirement-id="props.requirementId"
+      :title="props.boardTitle"
+      :readonly="props.readonly"
+      :on-loaded="props.onBoardLoaded"
+      :on-page-change="props.onBoardPageChange"
+    />
+
+    <aside class="conversation" aria-label="讨论" data-testid="meeting-chat">
+      <div class="conversation-head"><b>讨论</b></div>
+      <div class="conversation-body">
+        <ErrorBanner
+          v-if="props.messagesError && !props.messages.length"
+          message="会议加载失败，请重试。"
+          :hint="props.messagesError"
+          :retrying="props.messagesLoading"
+          :on-retry="props.onRetryMessages"
+          test-id="meeting-chat-error"
+        />
+        <div v-else-if="props.messagesLoading && !props.messages.length" class="meeting-chat-skeleton" aria-hidden="true">
+          <div v-for="n in 3" :key="n" class="meeting-chat-skeleton-row" :class="{ short: n === 2 }">
+            <span class="meeting-chat-skeleton-avatar"></span>
+            <span class="meeting-chat-skeleton-lines"><span></span><span></span></span>
+          </div>
+        </div>
+        <p v-else-if="!props.messages.length" class="meeting-chat-empty">还没有讨论消息。</p>
+        <MessageList v-else :messages="props.messages" />
+
+        <div v-if="failedMessages.length" class="meeting-send-failed" role="alert">
+          <p class="meeting-send-failed-title">消息发送失败，请重试。</p>
+          <div v-for="item in failedMessages" :key="item.id" class="meeting-send-failed-row">
+            <span class="meeting-send-failed-text">{{ item.errorText || '发送失败' }}</span>
+            <Button size="sm" data-testid="message-retry" :on-click="() => props.onRetrySend?.(item.id)">重发</Button>
+          </div>
+        </div>
+        <p v-if="props.sendError" class="meeting-send-error" role="alert">{{ props.sendError }}</p>
+      </div>
+
+      <Composer
+        v-if="!props.readonly"
+        placeholder="说点什么…"
+        :model-value="props.draft"
+        :on-update="props.onUpdate"
+        :on-send="props.onSend"
+        :token-sources="props.tokenSources"
+        :skill-ids="props.skillIds"
+        :skill-options="props.skillOptions"
+      />
+    </aside>
+  </div>
+</template>
+
+<style scoped>
+.meeting-chat-skeleton {
+  display: grid;
+  gap: var(--space-3-5);
+  padding: var(--space-1) 0;
+}
+.meeting-chat-skeleton-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2-5);
+}
+.meeting-chat-skeleton-avatar {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--sheet-2);
+  animation: meeting-chat-pulse 1.3s ease-in-out infinite;
+}
+.meeting-chat-skeleton-lines {
+  display: grid;
+  gap: var(--space-1-5);
+  flex: 1;
+  max-width: 72%;
+}
+.meeting-chat-skeleton-lines > span {
+  display: block;
+  height: 12px;
+  border-radius: 5px;
+  background: var(--sheet-2);
+  animation: meeting-chat-pulse 1.3s ease-in-out infinite;
+}
+.meeting-chat-skeleton-row.short .meeting-chat-skeleton-lines > span:last-child {
+  width: 58%;
+}
+.meeting-chat-skeleton-row.short .meeting-chat-skeleton-lines > span:first-child {
+  width: 84%;
+}
+.meeting-chat-empty {
+  margin: 0;
+  padding: var(--space-3) 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.meeting-send-failed {
+  margin-top: var(--space-3);
+  padding: var(--space-2) var(--space-2-5);
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  background: var(--sheet-2);
+}
+.meeting-send-failed-title {
+  margin: 0 0 var(--space-1-5);
+  font-size: 11px;
+  color: var(--red);
+}
+.meeting-send-failed-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.meeting-send-failed-row + .meeting-send-failed-row {
+  margin-top: var(--space-1-5);
+}
+.meeting-send-failed-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.meeting-send-error {
+  margin: var(--space-2) 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--red);
+}
+@keyframes meeting-chat-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .meeting-chat-skeleton-avatar,
+  .meeting-chat-skeleton-lines > span {
+    animation: none;
+  }
+}
+</style>

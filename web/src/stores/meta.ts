@@ -14,6 +14,12 @@ export const useMetaStore = defineStore('meta', () => {
   const readyRuntimeCount = computed(() => runtimes.value.filter((runtime) => runtime.state === 'ready').length)
   const version = computed(() => meta.value?.version ?? '')
   const dataDir = computed(() => meta.value?.dataDir ?? '')
+  /**
+   * B4 gate: `onboarding.completed && no secretary`. An existing instance in
+   * this state keeps `onboardingCompleted=false` but must NOT be sent back to
+   * /setup — it creates the secretary once from /leaders (or Settings).
+   */
+  const needsSecretary = computed(() => meta.value?.needsSecretary === true)
 
   async function load(force = false): Promise<MetaInfo | null> {
     if (loaded.value && !force && meta.value) return meta.value
@@ -37,5 +43,5 @@ export const useMetaStore = defineStore('meta', () => {
     error.value = ''
   }
 
-  return { meta, loading, error, loaded, runtimes, readyRuntimeCount, version, dataDir, load, reset }
+  return { meta, loading, error, loaded, runtimes, readyRuntimeCount, version, dataDir, needsSecretary, load, reset }
 })

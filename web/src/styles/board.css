@@ -1,0 +1,282 @@
+@layer pages {
+/* ==========================================================================
+   Board / discussion — meeting room content.
+
+   BoardWorkspace lays the whiteboard and its discussion sidebar out; the
+   block typography lives here so BoardBlock is the only block renderer.
+   The 760px measure, 320px desktop discussion rail and the block rhythm are
+   kept from the original whiteboard (app.css), then repaired for the newer
+   room shell: the discussion rail follows the board height instead of a
+   fixed short card, and the mobile chat state fills the remaining viewport
+   with its composer in reach.
+   ========================================================================== */
+
+.board-workspace {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 460px;
+}
+
+.board-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: var(--space-4);
+  align-items: stretch;
+  min-width: 0;
+}
+
+.room-inner:has(.board-workspace) { max-width: 1096px; }
+.mobile-board-composer { display: none; }
+
+.board-board-area {
+  min-width: 0;
+}
+
+/* The measure is the block column itself; the 34px gutter keeps the board's
+   old hang width while the prose/table stays on the 760px grid. */
+.board-blocks {
+  width: 100%;
+  max-width: var(--board-measure);
+  padding-left: var(--board-gutter);
+}
+
+.board-block {
+  padding: var(--space-1-75) 0 var(--space-2-25);
+}
+
+.board-h2 {
+  font-family: var(--serif);
+  font-size: 26px;
+  font-weight: 500;
+  line-height: 1.25;
+  margin: var(--space-0-5) 0 var(--space-2);
+}
+
+.board-p,
+.board-li {
+  font-size: 13px;
+  line-height: 1.75;
+}
+
+.board-p {
+  margin: 0;
+}
+
+.board-ul {
+  margin: 0;
+  padding-left: var(--space-4-5);
+}
+
+.board-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.board-table {
+  width: 100%;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.board-table th,
+.board-table td {
+  border-bottom: 1px solid var(--hair);
+  padding: var(--space-1-75) var(--space-2);
+  text-align: left;
+  vertical-align: top;
+}
+
+.board-table th {
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.board-diagram {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  border: 1px solid var(--hair);
+  padding: var(--space-3);
+  border-radius: 6px;
+}
+
+.board-node {
+  border: 1px solid var(--hair-strong);
+  padding: var(--space-1-5) var(--space-2-5);
+  background: var(--paper);
+  font-size: 11px;
+}
+
+.board-arrow {
+  color: var(--muted);
+}
+
+/* Board header belongs to the page, not the block grid: keep the compact
+   header tight and let the tabs sit directly under it. */
+.board-board-area .ui-page-head--board {
+  margin-bottom: var(--space-3);
+}
+
+.board-board-area .ui-page-head--board .ui-page-head__copy {
+  min-width: 0;
+}
+
+.board-board-area .ui-page-head--board .ui-page-head__title {
+  line-height: 1.2;
+}
+
+.board-board-area .ui-page-head--board .ui-page-head__sub {
+  margin-top: var(--space-1);
+}
+
+/* --- Discussion rail ------------------------------------------------------ */
+.discussion {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 300px;
+  max-height: min(520px, calc(100dvh - 160px));
+  border: 1px solid var(--hair-strong);
+  border-radius: 10px;
+  background: var(--sheet-2);
+  overflow: hidden;
+  position: sticky;
+  top: 0;
+}
+
+.discussion-head {
+  flex: 0 0 auto;
+}
+
+/* Messages sit at the top of the rail. The rail itself may be taller than
+   its content; the body scrolls while the composer stays pinned below. */
+.discussion-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-content: flex-start;
+  justify-content: flex-start;
+  gap: var(--space-3-5);
+  padding: var(--space-2-5) var(--space-3);
+}
+
+.discussion-body > * {
+  flex: 0 0 auto;
+}
+
+.discussion-msg {
+  margin: 0;
+}
+
+.discussion .ui-message__text {
+  overflow-wrap: anywhere;
+}
+
+/* --- Narrow desktop / tablet ---------------------------------------------
+   The discussion rail only exists as a 320px desktop sidebar; below 980 the
+   board takes the full room and the phone breakpoint owns the switch. */
+@media (min-width: 721px) and (max-width: 980px) {
+  .board-layout {
+    display: block;
+  }
+
+  .desktop-discussion {
+    display: flex;
+    position: static;
+    margin-top: var(--space-6);
+    max-height: none;
+  }
+}
+
+/* --- Mobile: board / chat is a local switch, never a second tab bar ------- */
+@media (max-width: 720px) {
+  .board-workspace {
+    min-height: 0;
+  }
+
+  .board-layout {
+    display: block;
+  }
+
+  .board-blocks {
+    max-width: none;
+    padding-left: var(--space-5);
+  }
+
+  .board-workspace.mobile-chat .board-board-area {
+    display: none;
+  }
+
+  .board-workspace.mobile-chat .desktop-discussion {
+    display: flex !important;
+    position: static;
+    height: min(720px, calc(100dvh - 280px - env(safe-area-inset-bottom, 0px)));
+    min-height: 320px;
+    max-height: none;
+    margin-top: 0;
+  }
+}
+
+}
+
+/* Whiteboard node gutter: reorder / copy reference. */
+.board-node-row { position: relative; }
+.board-node-gutter {
+  position: absolute;
+  left: calc(var(--space-8-5) * -1);
+  top: var(--space-1-75);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  opacity: 0;
+  transition: opacity .12s var(--ease);
+}
+.board-node-row:hover .board-node-gutter,
+.board-node-row:focus-within .board-node-gutter { opacity: 1; }
+.board-node-handle,
+.board-node-copy {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: grab;
+}
+.board-node-handle:hover,
+.board-node-copy:hover { background: var(--sheet-2); color: var(--copper); }
+.board-node-handle:active { cursor: grabbing; }
+.board-node-copied {
+  position: absolute;
+  right: 0;
+  top: 0;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  color: var(--copper);
+}
+@media (max-width: 720px) {
+  .board-node-gutter { opacity: 1; left: calc(var(--space-8) * -1); }
+}
+
+/* Pointer-based node drag works on touch as well as mouse. */
+.board-node-handle { touch-action: none; }
+.board-node-row.is-dragging { opacity: .55; }
+.board-node-row.is-drop-target { box-shadow: inset 0 2px 0 var(--copper); }
+
+/* The whole row follows the pointer while reordering. */
+.board-node-row.is-dragging {
+  position: relative;
+  z-index: 4;
+  opacity: 1;
+  background: var(--paper);
+  box-shadow: 0 12px 32px -20px rgba(27, 26, 23, .5);
+}

@@ -1,5 +1,7 @@
 <script setup lang="ts">
-const props = defineProps<{ alert?: boolean }>()
+const props = defineProps<{
+  alert?: boolean
+}>()
 </script>
 
 <template>

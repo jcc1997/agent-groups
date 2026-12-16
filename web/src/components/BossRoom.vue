@@ -1,0 +1,201 @@
+<script setup lang="ts">
+import { computed, nextTick, ref, watch } from 'vue'
+import type { ComposerPayload, ComposerToken, Secretary } from '../types'
+import type { LeaderMessage } from '../lib/leaderView'
+import { getDraft, setDraft } from '../lib/drafts'
+import Avatar from './ui/Avatar.vue'
+import Composer from './ui/Composer.vue'
+import ErrorBanner from './ui/ErrorBanner.vue'
+import Icon from './Icon.vue'
+import MessageBubble from './ui/MessageBubble.vue'
+import Tag from './ui/Tag.vue'
+
+const props = defineProps<{
+  secretary: Secretary
+  messages: LeaderMessage[]
+  thinking?: boolean
+  siteText?: string
+  loading?: boolean
+  error?: string
+  skillOptions?: { id: string; name?: string; description?: string; enabled?: boolean }[]
+  onRetry?: () => void
+  onRetryMessage?: (localId: string) => void
+  onSend: (payload: ComposerPayload) => Promise<string | null> | void
+  onOpenSettings?: () => void
+}>()
+
+const draftKey = computed(() => `boss-room:${props.secretary.id || 'secretary'}`)
+const draft = ref(getDraft(draftKey.value))
+const sendError = ref('')
+const bodyRef = ref<HTMLElement | null>(null)
+
+watch(draftKey, (key) => {
+  draft.value = getDraft(key)
+})
+
+watch(
+  () => draft.value,
+  (value) => setDraft(draftKey.value, value),
+)
+
+const stopped = computed(() => props.secretary.status === 'stopped')
+
+const bossSkillIds = computed(() =>
+  props.secretary.skills.length ? props.secretary.skills : ['__none__'],
+)
+
+const visibleMessages = computed(() =>
+  (props.messages ?? []).filter((message) => (message as LeaderMessage).kind !== 'decision'),
+)
+
+const composerTokenSources = computed(() => [
+  {
+    type: 'mention',
+    label: '成员',
+    items: [{ type: 'mention', id: props.secretary.id, label: 'Secretary', description: '幕僚长' }] as ComposerToken[],
+  },
+])
+
+function updateDraft(value: string): void {
+  draft.value = value
+}
+
+async function send(payload: ComposerPayload): Promise<void> {
+  if (!payload.text.trim()) return
+  sendError.value = ''
+  const result = await Promise.resolve(props.onSend(payload))
+  if (result) {
+    sendError.value = `发送失败：${result}`
+    // Composer cleared the editor; restore the draft so retry keeps the text.
+    draft.value = payload.html || payload.text
+    return
+  }
+  draft.value = ''
+}
+
+function scrollToBottom(): void {
+  void nextTick(() => {
+    const el = bodyRef.value
+    if (el) el.scrollTop = el.scrollHeight
+  })
+}
+
+watch(() => props.messages.length, scrollToBottom)
+watch(() => props.secretary.id, () => {
+  sendError.value = ''
+  scrollToBottom()
+})
+
+watch(
+  () => props.thinking,
+  (value) => {
+    if (value) scrollToBottom()
+  },
+)
+</script>
+
+<template>
+  <section class="boss-room" data-testid="boss-room" aria-label="Boss room：和 Secretary 的对话">
+    <header class="boss-room-head">
+      <div class="boss-room-title">
+        <h2>{{ props.secretary.name }}</h2>
+        <Tag>Secretary</Tag>
+      </div>
+      <div class="boss-room-site mono">
+        <Icon name="site" :size="12" />
+        <span>{{ props.siteText || 'site: boss room' }}</span>
+      </div>
+    </header>
+
+    <div ref="bodyRef" class="boss-room-body">
+      <div class="boss-room-inner">
+        <ErrorBanner
+          v-if="props.error"
+          :message="props.error"
+          :on-retry="props.onRetry"
+          test-id="boss-room-error"
+        />
+        <div v-if="props.loading && !visibleMessages.length" class="boss-room-loading" aria-hidden="true">
+          <span class="skeleton-line"></span>
+          <span class="skeleton-line short"></span>
+        </div>
+        <p v-else-if="!visibleMessages.length && !props.error" class="boss-room-empty">还没有消息。</p>
+        <div class="timeline boss-timeline">
+          <template v-for="message in visibleMessages" :key="message.id">
+            <MessageBubble
+              :name="message.name"
+              :seed="message.from === 'boss' ? '你' : message.from === 'secretary' ? 'secretary' : message.name"
+              :role="message.from === 'boss' ? 'Boss' : message.from === 'secretary' ? '幕僚长' : ''"
+              :text="message.text"
+              :html="message.html"
+              :images="message.images"
+              :tone="message.from === 'boss' ? 'boss' : message.from === 'secretary' ? 'secretary' : 'leader'"
+              :at="message.at"
+            />
+            <div v-if="message.failed" class="boss-msg-fail" role="alert">
+              <span>发送失败{{ message.errorText ? `：${message.errorText}` : '' }}</span>
+              <button
+                type="button"
+                class="boss-msg-retry"
+                data-testid="message-retry"
+                @click="props.onRetryMessage?.(message.id)"
+              >重发</button>
+            </div>
+          </template>
+          <div v-if="props.thinking" class="secretary-typing" role="status" aria-live="polite">
+            <Avatar :name="props.secretary.name" seed="secretary" size="lg" />
+            <span><b>{{ props.secretary.name }}</b> 正在整理…</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="boss-room-composer">
+      <div class="boss-room-inner">
+        <p v-if="sendError" class="boss-send-error" role="alert">{{ sendError }}</p>
+        <Composer
+          v-if="!stopped"
+          placeholder="对 Secretary 说点什么…"
+          :model-value="draft"
+          :on-update="updateDraft"
+          :on-send="send"
+          :token-sources="composerTokenSources"
+          :skill-ids="bossSkillIds"
+          :skill-options="props.skillOptions"
+        />
+        <div v-else class="boss-room-stopped" role="status">
+          秘书已停止。去
+          <a
+            href="/settings/secretary"
+            @click.prevent="props.onOpenSettings?.()"
+          >设置 → Secretary</a>
+          启动后再发消息。
+        </div>
+      </div>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.boss-room-loading { display: grid; gap: var(--space-2); padding: var(--space-4) 0; }
+.boss-room-empty { margin: var(--space-6) 0; font-size: 11px; color: var(--muted); }
+.boss-msg-fail {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 var(--space-2) 44px;
+  font-size: 10.5px;
+  color: var(--red);
+}
+.boss-msg-retry {
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font-size: 10px;
+  line-height: 1.5;
+  padding: 0 var(--space-1-5);
+  cursor: pointer;
+}
+.boss-send-error { margin: 0 0 var(--space-1-5); font-size: 11px; color: var(--red); line-height: 1.5; }
+</style>

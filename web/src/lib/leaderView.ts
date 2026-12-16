@@ -1,0 +1,396 @@
+import type {
+  Agent,
+  AgentSite,
+  ChatMessage,
+  Message as ApiMessage,
+  MessageCardPayload,
+  SecretaryInfo,
+} from '../api/types'
+import type { ExecutionNode } from '../api/nodes'
+import type {
+  Leader,
+  Message,
+  MessageCard as ViewMessageCard,
+  Secretary,
+  SecretaryStatus,
+  ThreadReply,
+} from '../types'
+import type { CardDecision } from './cards'
+import { isDecisionRejected, messageCardView, messageFromOf } from './cards'
+import { formatClock } from './format'
+
+/**
+ * Store/API → prototype view-model adapter for the Leader workspace.
+ *
+ * Leaf components consume prototype-shaped `Leader` / `Message` / `Secretary`
+ * objects; this module is the only place that knows about `Agent`,
+ * `ChatMessage`, `AgentSite` and card payloads.
+ */
+
+/* -------------------------------------------------------------------------- */
+/* Nodes                                                                       */
+/* -------------------------------------------------------------------------- */
+
+export type NodeTone = 'ok' | 'warn' | 'bad' | 'muted'
+
+export interface NodeMeta {
+  label: string
+  tone: NodeTone
+  title: string
+}
+
+const NODE_STATUS: Record<string, { label: string; tone: NodeTone }> = {
+  online: { label: '在线', tone: 'ok' },
+  recently_lost: { label: '近期失联', tone: 'warn' },
+  offline: { label: '离线', tone: 'muted' },
+  revoked: { label: '已撤销', tone: 'bad' },
+}
+
+export function nodeMetaFor(nodes: ExecutionNode[] | undefined, nodeId?: string): NodeMeta {
+  if (!nodeId) return { label: '未分配', tone: 'muted', title: '执行节点：未分配' }
+  const node = (nodes ?? []).find((item) => item.id === nodeId)
+  if (!node) return { label: nodeId, tone: 'muted', title: `执行节点：${nodeId}` }
+  const meta = NODE_STATUS[node.status] ?? { label: node.status, tone: 'muted' as NodeTone }
+  return { label: node.name, tone: meta.tone, title: `执行节点：${node.name} · ${meta.label}` }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Leader / secretary view models                                              */
+/* -------------------------------------------------------------------------- */
+
+export interface LeaderView extends Leader {
+  agent: Agent
+  /** Direct (leader) room id from GET /agents + GET /rooms. */
+  directRoomId: string
+  nodeLabel: string
+  nodeTone: NodeTone
+  nodeTitle: string
+  /** Selected shared-repo skill ids (composer `/skill` candidates). */
+  skillIds: string[]
+  unread: boolean
+  unreadCount: number
+}
+
+export interface SecretaryView extends Secretary {
+  lastMessage?: string
+  lastMessageKind?: string
+  lastCard?: ViewMessageCard | null
+}
+
+function cardPayloadToView(payload: MessageCardPayload | null | undefined): ViewMessageCard | undefined {
+  if (!payload) return undefined
+  const pseudo: ApiMessage = {
+    id: payload.id || 'card',
+    seq: 0,
+    author: '',
+    kind: payload.kind,
+    text: payload.text || payload.title || '',
+    data: {},
+    card: payload,
+  }
+  return messageCardView(pseudo, [])
+}
+
+export function leaderToView(
+  agent: Agent,
+  nodes: ExecutionNode[] = [],
+  fallbackDirectRoomId = '',
+): LeaderView {
+  const node = nodeMetaFor(nodes, agent.nodeId)
+  const unreadCount = agent.unreadCount ?? 0
+  const card = cardPayloadToView(agent.lastCard)
+  const directRoomId = agent.directRoomId ?? agent.roomId ?? fallbackDirectRoomId
+  return {
+    id: agent.id,
+    slug: agent.id,
+    name: agent.name,
+    runtime: agent.runtime,
+    nodeId: agent.nodeId,
+    model: agent.model,
+    prompt: agent.effectiveConfig?.prompt,
+    status: agent.status,
+    acceptance:
+      card?.kind === 'acceptance'
+        ? { title: card.title, summary: card.summary ?? '' }
+        : undefined,
+    messages: [],
+    unread: unreadCount > 0,
+    unreadCount,
+    lastMessage: agent.lastMessage ?? '',
+    lastMessageKind: agent.lastMessageKind,
+    lastCard: card ?? null,
+    currentRoomId: agent.currentRoomId,
+    directRoomId,
+    nodeLabel: node.label,
+    nodeTone: node.tone,
+    nodeTitle: node.title,
+    skillIds: agent.effectiveConfig?.skills ?? [],
+    agent,
+  }
+}
+
+/** Leader rows derived from GET /agents (secretary + niuma are excluded). */
+export function buildLeaderViews(
+  agents: Agent[],
+  nodes: ExecutionNode[] = [],
+  directRoomIds: Record<string, string> = {},
+): LeaderView[] {
+  return agents
+    .filter((agent) => agent.role !== 'niuma' && agent.role !== 'secretary')
+    .map((agent) => leaderToView(agent, nodes, directRoomIds[agent.id] ?? ''))
+}
+
+export function secretaryStatusOf(status: string | undefined): SecretaryStatus {
+  if (
+    status === 'busy' ||
+    status === 'idle' ||
+    status === 'stalled' ||
+    status === 'stopped' ||
+    status === 'starting' ||
+    status === 'error'
+  ) {
+    return status
+  }
+  if (status === 'unreplied' || status === 'offline') return 'stalled'
+  return 'unknown'
+}
+
+export function buildSecretaryView(
+  info: SecretaryInfo | null,
+  messages: Message[] = [],
+): SecretaryView | null {
+  if (!info) return null
+  const agent = info.agent
+  const effective = (info.effectiveConfig ?? {}) as Record<string, unknown>
+  const card = cardPayloadToView(agent.lastCard)
+  return {
+    id: agent.id,
+    name: agent.name,
+    runtime: agent.runtime,
+    nodeId: agent.nodeId,
+    model: agent.model,
+    provider: typeof effective.provider === 'string' ? effective.provider : undefined,
+    prompt: info.prompt,
+    skills: info.skills ?? [],
+    status: secretaryStatusOf(agent.status),
+    messages,
+    unreadCount: info.unreadCount ?? 0,
+    currentRoomId: info.currentRoomId,
+    roomId: info.roomId,
+    lastMessage: agent.lastMessage ?? '',
+    lastMessageKind: agent.lastMessageKind,
+    lastCard: card ?? null,
+  }
+}
+
+export function secretaryPresence(status: SecretaryStatus | undefined, siteKind?: string): 'idle' | 'working' | 'meeting' | 'stopped' {
+  if (siteKind?.startsWith('meeting:')) return 'meeting'
+  if (status === 'busy' || status === 'starting') return 'working'
+  if (status === 'stopped' || status === 'stalled' || status === 'sleeping' || status === 'error') return 'stopped'
+  return 'idle'
+}
+
+/** Latest preview line for the secretary pin (boss room last message). */
+export function secretaryLatestText(secretary: SecretaryView | null): string {
+  if (!secretary) return ''
+  if (secretary.lastCard) {
+    if (secretary.lastCard.kind === 'notice') return secretary.lastCard.text || secretary.lastMessage || ''
+    return secretary.lastCard.title || secretary.lastMessage || ''
+  }
+  if (secretary.lastMessage) return secretary.lastMessage
+  const list = secretary.messages ?? []
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const message = list[i]
+    if (message.text?.trim()) return message.text.trim()
+    if (message.card?.kind === 'notice') return message.card.text
+    if (message.card) return message.card.title || ''
+  }
+  return '还没有消息'
+}
+
+/* -------------------------------------------------------------------------- */
+/* Sites                                                                       */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * `leaderSites` map for leader presence: the only value `leaderPresence` needs
+ * is whether the leader is currently in a meeting (`meeting:` prefix).
+ */
+export function leaderSiteKinds(sites: AgentSite[]): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const site of sites) {
+    const kind = (site.room?.kind ?? '').toLowerCase()
+    out[site.agentId] = kind === 'meeting' ? `meeting:${site.currentRoomId || site.room?.id || ''}` : kind
+  }
+  return out
+}
+
+export function bossSiteKind(sites: AgentSite[]): string {
+  const boss = sites.find((site) => (site.role ?? '').toLowerCase() === 'boss')
+  if (!boss) return ''
+  const kind = (boss.room?.kind ?? '').toLowerCase()
+  return kind === 'meeting' ? `meeting:${boss.currentRoomId || boss.room?.id || ''}` : kind
+}
+
+/* -------------------------------------------------------------------------- */
+/* Message view models                                                         */
+/* -------------------------------------------------------------------------- */
+
+export interface MessageViewContext {
+  leaderId: string
+  leaderName: string
+  secretaryName?: string
+  decisions?: Map<string, CardDecision>
+  /** Resolve a meeting request card's status from the real meetings store. */
+  meetingStatus?: (meetingId?: string) => 'pending' | 'confirmed' | 'declined' | undefined
+  /** Fallback display names for author ids (niuma/leader/secretary). */
+  nameOf?: (agentId: string) => string | undefined
+}
+
+export interface LeaderMessage extends Message {
+  /** Canonical API message kind (text/decision/acceptance/...). */
+  kind?: string
+  authorId?: string
+  threadRootId?: string
+  decision?: string
+  decisionNote?: string
+}
+
+export interface MessageViews {
+  top: LeaderMessage[]
+  repliesByRoot: Map<string, ThreadReply[]>
+}
+
+function nameOfMessage(chat: ChatMessage, ctx: MessageViewContext, from: Message['from']): string {
+  if (from === 'boss') return '你'
+  if (from === 'system') return '系统'
+  if (from === 'secretary') return ctx.secretaryName || chat.authorName || 'Secretary'
+  if (chat.author === ctx.leaderId) return ctx.leaderName
+  if (chat.authorName) return chat.authorName
+  return ctx.nameOf?.(chat.author) ?? chat.author ?? ctx.leaderName
+}
+
+function seedOfMessage(chat: ChatMessage, ctx: MessageViewContext, from: Message['from'], name: string): string {
+  if (from === 'boss') return '你'
+  if (from === 'secretary') return 'secretary'
+  if (from === 'system') return 'system'
+  if (chat.author === ctx.leaderId) return ctx.leaderId
+  return chat.author || name
+}
+
+function roleOfMessage(from: Message['from']): string | undefined {
+  if (from === 'boss') return 'Boss'
+  if (from === 'secretary') return '幕僚长'
+  return undefined
+}
+
+function cardOfMessage(chat: ChatMessage, ctx: MessageViewContext): ViewMessageCard | undefined {
+  const all = (ctx as MessageViewContext & { allMessages?: ChatMessage[] }).allMessages ?? []
+  const card = messageCardView(chat, all)
+  if (!card) return undefined
+  const decision = ctx.decisions?.get(chat.id) ?? (chat.card?.id ? ctx.decisions?.get(chat.card.id) : undefined)
+  if (decision?.status === 'decided' && (card.kind === 'approval' || card.kind === 'acceptance')) {
+    card.status = isDecisionRejected(decision.decision) ? 'rejected' : 'approved'
+  }
+  if (card.kind === 'meeting_request' && card.meetingId) {
+    const status = ctx.meetingStatus?.(card.meetingId)
+    if (status) card.status = status
+  }
+  return card
+}
+
+function baseMessageFields(chat: ChatMessage, ctx: MessageViewContext, all: ChatMessage[]): LeaderMessage {
+  const from = messageFromOf(chat)
+  const name = nameOfMessage(chat, ctx, from)
+  const context = { ...ctx, allMessages: all } as MessageViewContext & { allMessages?: ChatMessage[] }
+  const data = (chat.data ?? {}) as Record<string, unknown>
+  const decision = typeof data.decision === 'string' ? data.decision : undefined
+  const note = typeof data.note === 'string' ? data.note : chat.text
+  return {
+    id: chat.id,
+    from,
+    name,
+    text: chat.kind === 'decision' ? '' : chat.text,
+    html: chat.kind === 'decision' ? undefined : undefined,
+    at: formatClock(chat.ts),
+    card: cardOfMessage(chat, context),
+    tokens: undefined,
+    pending: chat.pending,
+    failed: chat.failed,
+    errorText: chat.errorText,
+    authorId: chat.author,
+    kind: chat.kind,
+    threadRootId: chat.threadRootId,
+    decision,
+    decisionNote: note,
+    seed: seedOfMessage(chat, ctx, from, name),
+    role: roleOfMessage(from),
+  } as LeaderMessage & { seed?: string; role?: string }
+}
+
+function threadReplyOf(chat: ChatMessage, ctx: MessageViewContext): ThreadReply {
+  const from = messageFromOf(chat)
+  return {
+    id: chat.id,
+    name: nameOfMessage(chat, ctx, from),
+    role: from === 'boss' ? 'Boss' : from === 'secretary' ? '幕僚长' : undefined,
+    seed: seedOfMessage(chat, ctx, from, nameOfMessage(chat, ctx, from)),
+    text: chat.text,
+    at: formatClock(chat.ts),
+  }
+}
+
+/**
+ * Build the prototype message views for one room.
+ * - top-level messages exclude thread replies; `replies` are attached per root;
+ * - decision messages stay available for the compact `decision-card` line;
+ * - card status derives from payload + the room timeline decisions.
+ */
+export function messageViews(raw: ChatMessage[], ctx: MessageViewContext): MessageViews {
+  const all = raw ?? []
+  const topRaw = all.filter((chat) => !chat.threadRootId)
+  const repliesByRoot = new Map<string, ThreadReply[]>()
+  for (const chat of all) {
+    if (!chat.threadRootId) continue
+    const list = repliesByRoot.get(chat.threadRootId) ?? []
+    list.push(threadReplyOf(chat, ctx))
+    repliesByRoot.set(chat.threadRootId, list)
+  }
+  const top = topRaw.map((chat) => {
+    const view = baseMessageFields(chat, ctx, all)
+    view.replies = repliesByRoot.get(chat.id) ?? []
+    return view
+  })
+  return { top, repliesByRoot }
+}
+
+/** Extra fields attached by baseMessageFields; keep the accessor typed for templates. */
+export interface MessageMeta {
+  seed?: string
+  role?: string
+}
+
+export function messageSeed(message: Message): string {
+  return (message as Message & MessageMeta).seed ?? (message.from === 'boss' ? '你' : message.from === 'secretary' ? 'secretary' : message.name)
+}
+
+export function messageRole(message: Message): string {
+  return (message as Message & MessageMeta).role ?? (message.from === 'boss' ? 'Boss' : message.from === 'secretary' ? '幕僚长' : '')
+}
+
+/* -------------------------------------------------------------------------- */
+/* Niuma team dialog form                                                       */
+/* -------------------------------------------------------------------------- */
+
+/** Form value shared by the LeaderConfig team section and NiumaDialog. */
+export interface NiumaFormValue {
+  name: string
+  prompt: string
+  skills: string[]
+  nodeId?: string
+  runtime?: string
+  model?: string
+  inheritLeaderConfig: boolean
+  language: string
+  projectId: string
+}
