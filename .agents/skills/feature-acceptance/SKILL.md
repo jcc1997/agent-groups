@@ -1,6 +1,6 @@
 ---
 name: feature-acceptance
-description: Use when the lead turns boss UI/feature feedback into subagent work and reports back for acceptance.
+description: Use when the lead turns boss UI/feature feedback into subagent work, waits for worker reports, and reports back for acceptance.
 ---
 
 # Feature Acceptance
@@ -15,12 +15,13 @@ Use two lightweight artifacts: a standalone **brief** for one worker, and one bo
 - The **accept owner** is explicit in every brief and rollup. UI/feature acceptance defaults to **Boss**; change it only when Boss names another owner. The lead never self-accepts and does not add design review or a verifier to second-guess visual acceptance. Mechanical checks (build, route reachable, console errors, etc.) are reported as facts, not as visual sign-off.
 - **One writer per file at a time.** Name the exact files and sole writer in Write scope; sequence or split overlapping scopes before dispatch.
 - **Freeze the reviewed snapshot.** Pending same-screen feedback does not get silently swapped into the version under review; it gets a new ID, or becomes the next attempt of a rejected ID.
+- **Dispatch, then wait; don't poll.** After handing off a brief, end the turn and wait for the worker to report. A worker's `send_message` or completion wakes the lead and starts the next turn; it needs no checking in between. Do not poll files, task boards, processes, or `wait_agent` just to watch progress. Look or wait only when an expected worker is silent or blocking the next step, or when the user asks.
 
 ## Brief
 
 Read [references/brief.md](references/brief.md) before composing a brief. Send the worker a self-contained handoff that works without chat history. Fill every field: **Goal** (observable outcome), **Now**, **Write scope**, **Not** (anti-misread), **Read/Skills**, **Accept**, **Verify**, and **Report shape**. On rework, include the prior brief/result and concrete current-vs-expected.
 
-A worker replies with only **DONE / ISSUES / BLOCKED**, plus files, observed evidence, and gaps. Never self-accept or claim PASS; only the named accept owner accepts.
+A worker replies with only **DONE / ISSUES / BLOCKED**, plus files, observed evidence, and gaps. The worker must actively send that report before finishing — a silent finish is not a report. Never self-accept or claim PASS; only the named accept owner accepts.
 
 ## Rollup
 

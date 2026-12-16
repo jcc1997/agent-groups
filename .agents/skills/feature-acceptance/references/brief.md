@@ -38,6 +38,8 @@ Use exactly one status: **DONE** | **ISSUES** | **BLOCKED**. Never write PASS or
 - Files: changed paths
 - Observed evidence: commands + actual results, screenshot paths/links
 - Gaps: none, or what remains
+
+Send this report to the lead before finishing; a silent finish is not a report.
 ```
 
 ## Field definitions
