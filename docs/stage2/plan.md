@@ -86,7 +86,7 @@ docs/stage2/decisions/
 - [x] 结论落档（ADR-0001–0010 全部已定，2026-12-07）；
 - [x] **Stage 2 重新打开并完成（2026-12-15）**：ADR-0011 已定；S4（Node transport）通过，S5（session sleep/resume）Claude 实测通过、DSH/Codex/Pi 按环境补；随 Stage 2 于 2026-12-16 验收关闭。
 - [x] boss 评审（2026-12-07，ADR 完成）。
-- [x] **CR-003 重新打开（2026-12-15）→ 已关闭（2026-12-16）**：新增 [ADR-0012](decisions/ADR-0012-secretary-site-presence.md)（已定，设计决策）；ADR-0012 经 boss 确认 + Stage 3 CR-003 增量设计评审通过，Stage 2 于 2026-12-16 关闭；M6/M7 实施归 Stage 4（M7 待 M6 后），不阻塞 Stage 2 关闭。
+- [x] **CR-003 重新打开（2026-12-15）→ 已关闭（2026-12-16）**：新增 [ADR-0012](decisions/ADR-0012-secretary-site-presence.md)（已定，设计决策）；ADR-0012 经 boss 确认 + Stage 3 CR-003 增量设计评审通过，Stage 2 于 2026-12-16 关闭；M6/M7 实施归 Stage 4（M7 主体已落、E2E 通过），不阻塞 Stage 2 关闭。
 - [x] **CR-004（2026-12-15；2026-12-16 确认）**：新增 [ADR-0013](decisions/ADR-0013-cards-as-messages.md)（已定，卡片即消息）；后端 todos/相关清理纳入 2026-12-16 启动的「Stage 4 重构」一并完成，旧数据不保留（仅测试数据）。
 
 ## CR-003 重新打开（2026-12-15）
@@ -95,7 +95,7 @@ docs/stage2/decisions/
 - 范围：全局唯一 `role=secretary`、boss room、leader room/office 重命名、site=currentRoomId（presence + 实时投递边界）、多 leader 全局会议、自由文档知识目录（删除 `boss_memories`）、审计 `delegatedBy`；
 - 本阶段只新增 **ADR-0012** 并更新索引；ADR-0001–0011 不重开；实施与架构细节分别落 D1/D3/D4/D5/D6/D7/D8 与 Stage 4 M7；
 - **不新增 spike**：本决策是产品对象/权限/状态机调整，不引入新的外部技术不确定性；分布式执行仍按 ADR-0011/S4/S5；
-- 出口（已满足）：ADR-0012 经 boss 确认 + Stage 3 CR-003 增量设计评审通过（见 [`docs/stage3/plan.md`](../stage3/plan.md)）；Stage 2 已于 2026-12-16 关闭。M6/M7 实施归 Stage 4（M7 待 M6 后），不属 Stage 2 关闭条件。
+- 出口（已满足）：ADR-0012 经 boss 确认 + Stage 3 CR-003 增量设计评审通过（见 [`docs/stage3/plan.md`](../stage3/plan.md)）；Stage 2 已于 2026-12-16 关闭。M6/M7 实施归 Stage 4（M7 主体已落、E2E 通过，待 boss 验收），不属 Stage 2 关闭条件。
 
 ## CR-004（2026-12-15 追加 ADR-0013；2026-12-16 确认）
 

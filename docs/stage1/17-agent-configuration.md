@@ -1,6 +1,6 @@
 # Agent 配置完整化（v2.1）
 
-- 状态：已实现基线（2026-12-14；DSH 原生 skills，其他 runtime fallback）；**2026-12-15 CR-003 增补 SECRETARY 配置（待验收）**
+- 状态：已实现基线（2026-12-14；DSH 原生 skills，其他 runtime fallback）；**2026-12-15 CR-003 增补 SECRETARY 配置（2026-12-16 验收关闭；Stage 4 重构已实现，E2E 29/29 通过，待 boss 验收）**
 - 范围：secretary / leader / niuma 的 runtime、模型、提示词、skills、工具与权限、继承、审计、生效与验证
 - 关联：[`screens/leader-config.md`](screens/leader-config.md)、[`screens/create-leader.md`](screens/create-leader.md)、[`screens/team.md`](screens/team.md)、[`screens/settings.md`](screens/settings.md)、[`screens/secretary.md`](screens/secretary.md)、[`22-skills-and-prompt-requirements.md`](22-skills-and-prompt-requirements.md)、[`26-secretary-role.md`](26-secretary-role.md)
 

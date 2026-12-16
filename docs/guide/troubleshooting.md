@@ -34,10 +34,11 @@
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| 看不到审批/知会卡 | leader 还没发；或卡片不在这个房间 | 确认在直聊；让 leader 重发 |
-| leader 发不了新卡（TODO_EXISTS） | 每个 leader 同时只有一条待办 | 先在直聊处理当前待办（审批/验收/会议） |
-| 验收卡不出现 | leader 未提交验收；或已有待处理待办 | 先处理当前待办；确认 leader 已调用验收提交 |
-| 房间只读/发不出消息 | 房间已关闭（会议结束/验收已裁决） | 关闭房间只能查看历史；回到直聊继续 |
+| 看不到审批/知会卡 | leader 还没发；或卡片不在这个房间 | 确认在对应 Leader 房间（或 Boss room）；让 leader 重发 |
+| 同一 leader 有多张未决卡 | 正常行为（卡片即消息，不再限制同时只有一条待办） | 在房间时间线逐张处理；裁决只影响目标卡 |
+| 验收卡不出现 | leader 未提交验收 | 确认 leader 已调用验收提交；验收在 `/leaders/:id/acceptance` |
+| 无法完成引导/提示需要秘书 | 06 步未创建 secretary（`SECRETARY_REQUIRED`） | 返回引导第 06 步创建秘书（必选，不可跳过）；或从秘书 tab/Settings 一次性创建既有实例的秘书 |
+| 房间只读/发不出消息 | 房间已关闭（会议结束/验收已裁决） | 关闭房间只能查看历史；回到 Leader 房间或 Boss room 继续 |
 | 页面消息不同步 | SSE 断线（弱网/休眠） | 等自动重连；或刷新页面（会补拉缺失消息） |
 
 ## 数据 / 自动 git
@@ -46,7 +47,7 @@
 |---|---|
 | 自动 git 不提交 | 确认本机有 `git`；看设置页或 `/api/v1/autogit/status` 的 `lastError`；`git -C <data> log --oneline` |
 | 想回滚文件型数据 | `git -C <data> checkout -- <path>`（DB 不在 git 里，不能回滚） |
-| `database is locked` | 同一数据目录开了两个 hub；只保留一个进程（当前未实现单实例锁） |
+| `database is locked` | 同一数据目录开了两个 hub；只保留一个进程（启动时对 `<data>/.lock` 加 flock，第二实例会直接报错退出） |
 | 升级后启动失败 | 看迁移错误；保留旧二进制 + 文件型数据用 git 回滚，DB 用迁移前 `.bak` 兜底 |
 | 想彻底重来 | 停 hub → `rm -rf <data>` → 重启（会丢数据，重新生成 token） |
 
@@ -55,5 +56,6 @@
 - hub 日志：stderr（后台运行时重定向到文件）；
 - agent 日志：`<data>/agents/<id>/host.log`（DSH）、`driver.log`、`agent.pid`；
 - 异步任务日志：`<data>/logs/images|execs/`；
+- 节点日志：本机自动节点在 `<data>/logs/node.log`；节点数据目录 `<data>-node`；
 - `/meta` 里的 `log_dir` 与 `logs` 字段列出约定路径；
 - D5 设计的 OTel trace / turn 记录 / 指标尚未落地（Stage 5），当前以结构化日志 + DB 状态为准。

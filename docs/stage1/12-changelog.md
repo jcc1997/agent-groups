@@ -5,7 +5,7 @@
 - **卡片是特殊消息，不是独立 todo**；删除“一个 leader 同时只能有一条待办”规则；同一 leader / room 可同时存在多张未决卡，各自独立处理；
 - Leader 列表固定展示**最后一条消息预览**（最后一条是卡则带标签）；同一 leader 的房间多张未决卡全部在 room 时间线展示，列表不聚合；
 - 目标不再有 `todos` 表 / `internal/domain/todos` / `/api/v1/todos` / `todo.updated` / `TODO_EXISTS`；注意力/待办改为消息派生视图；
-- **后端代码清理延后**，不在本轮；现有 as-built todo 逻辑在清理完成前保持原样；详见 [CR-004](../changes/CR-004-cards-as-messages.md)、[ADR-0013](../stage2/decisions/ADR-0013-cards-as-messages.md)。
+- **后端代码清理**：决策时（2026-12-15）暂延后；2026-12-16 起已随「Stage 4 重构」落地（todos domain/表/API/SSE/tool/one-pending 全删，消息派生 `card` 投影），E2E 29/29 通过，待 boss 验收；详见 [CR-004](../changes/CR-004-cards-as-messages.md)、[ADR-0013](../stage2/decisions/ADR-0013-cards-as-messages.md)。
 
 ## v1.16（2026-12-15，CR-003：SECRETARY + site / 房间模型 + 会议重做 + 知识重规划）
 
@@ -17,7 +17,7 @@
 - **能力 vs workflow**：secretary 能力≈boss、无额外 per-tool 硬门槛 / 审批弹窗；删除 / 关会 / 汇报等规则在 prompt / skill / hard rules；审计 actor=secretary、delegatedBy=boss；消息 authorKind=secretary（`Secretary（代表 boss）`）；
 - 新增 [26-secretary-role.md](26-secretary-role.md)、[27-site-and-rooms.md](27-site-and-rooms.md)、[28-agent-naming.md](28-agent-naming.md)，以及 `screens/secretary.md`、`screens/meetings.md`；同步更新 README、00–13、15–22、25、acceptance；
 - **Agent 命名补充**：所有 agent 统一用「形容词 + 人名」随机组成（slug 如 `brave-alice` / `Brave Alice`），词库在 `internal/platform/names`，原型镜像同一词库；**secretary 也有 name，默认 `Old Humpy`**（可编辑/refresh，不改 role/id/site/审计）；
-- 状态：Stage 1 因 CR-003 **重新打开**（v1.16，待验收）；CR-003 纳入 v1：v1 收口顺序 M6 分布式执行 → **M7 SECRETARY** → Stage 5；详见 [`../changes/CR-003-secretary-role.md`](../changes/CR-003-secretary-role.md)。
+- 状态：Stage 1 因 CR-003 重新打开（v1.16）→ **已验收关闭（2026-12-16）**；CR-003 纳入 v1：v1 收口顺序 M6 分布式执行 → **M7 SECRETARY** → Stage 5；详见 [`../changes/CR-003-secretary-role.md`](../changes/CR-003-secretary-role.md)。
 
 ## v1.15（2026-12-14，异地部署 / 多执行节点 CR-001；2026-12-15 容器移出 v1 CR-002）
 

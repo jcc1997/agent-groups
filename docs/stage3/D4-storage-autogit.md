@@ -631,7 +631,7 @@ ALTER TABLE agents ADD COLUMN node_id TEXT;  -- 当前 nullable；M6.3 对新 ag
 
 ## 9. CR-003 / M7 目标 schema 与文件布局（2026-12-15；2026-12-16 验收通过）
 
-> **本节是 target（尚未实现）**。§1–§8 是 v1–v6 as-built 历史；其中 `boss_memories`、`subscriptions`、`direct|work` room kind、`meetings.leader_id`、`memory_capture` 相关结构均**不代表 v1 目标**。目标态删除 `boss_memories`、不新建 open_items/leader_briefs/记忆表；以本节与 [D3 §13](D3-tools-api-contracts.md)、[ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md) 为准。
+> **本节已实现主体（2026-12-16 Stage 4 重构；E2E 29/29 通过，待 boss 验收）**：`schema_v7.sql` 单 append-only（`LatestVersion=7`），迁移后 **26 普通表 + `kb_fts` = 27 个对象**（v6 27+1 → 去 3 加 2：删 `todos`/`boss_memories`/`subscriptions`，加 `agent_sites`/`meeting_participants`；重建 `meetings`、`audit_log` 加 3 列、boss/secretary partial unique、seed 9 skills/默认 5）。§1–§8 是 v1–v6 as-built 历史；其中 `boss_memories`、`subscriptions`、`direct|work` room kind、`meetings.leader_id`、`memory_capture` 相关结构均**不代表 v1 目标**。目标态删除 `boss_memories`、不新建 open_items/leader_briefs/记忆表；旧数据不保留（todos/旧 meeting/memory/subscription 丢弃），白板新路径 `projects/<pid>/requirements/<rid>/board/<pageId>.md`，旧 `boards/` 不迁。
 >
 > **表数量**：as-built v6 = 27 普通表 + `kb_fts`；M7 是结构性变更（新增/删除/重建），**本设计不冻结新的精确表数**，M7 migration 落地后回写 D4 表计数。禁止把 as-built 的 27 当作 M7 目标数。
 
@@ -655,7 +655,7 @@ ALTER TABLE agents ADD COLUMN node_id TEXT;  -- 当前 nullable；M6.3 对新 ag
 ```
 
 - **没有** `data/knowledge/secretary/`；secretary 复用 `data/knowledge/agents/<secretaryId>/`。
-- 白板：**as-built** = `data/boards/<requirementId>/<pageId>.md`（每页一个 markdown，**不是 JSON**）；**M7 target** = `data/projects/<projectId>/requirements/<requirementId>/board/<pageId>.md`；页/块/`^id` 与 `((pageId#blockId))` 引用语义不变（引用用 pageId，不依赖文件路径）。迁移由 M7 实施（D4 §9.7）。
+- 白板：**旧 as-built** = `data/boards/<requirementId>/<pageId>.md`（历史，不迁移）；**现实现（2026-12-16）** = `data/projects/<projectId>/requirements/<requirementId>/board/<pageId>.md`；页/块/`^id` 与 `((pageId#blockId))` 引用语义不变（引用用 pageId，不依赖文件路径）。
 - **gitignore 注意**：as-built `.gitignore` 的 `agents/` 模式可能匹配任意层的 `agents/` 目录，导致 `knowledge/agents/**` 被错误忽略；M7 应把运行时目录 anchored 为 `/agents/`（并验证 `knowledge/agents/**`、`knowledge/boss/**`、`projects/**/requirements/**/board/**` 进 git）。`workspaces/`、`logs/`、`obs/`、`*.db*` 继续 ignore。
 - 自动 git 覆盖：`knowledge/**`、`projects/**/knowledge/**`、白板 markdown、`config.toml`；文档文件写入触发 `knowledge-write` / `kb-write` 等 auto commit。
 
@@ -768,7 +768,7 @@ CREATE TABLE meeting_participants (
 - `skills`：seed 平台 skill `secretary-duty`（`created_by_kind=platform`, enabled）；默认选中为 secretary 专属逻辑（不改 leader/niuma 默认集合）；无 schema 变更（若需列区分，M7 定）。
 - `config.toml [prompts]`：增加 `role_secretary`；`role_leader`/`role_niuma` 不变；`GET /meta.promptDefaults` 增加 `roleSecretary`。
 - `access_tokens`：secretary 与其它 agent 相同（agent token，绑定 agent_id）；无 schema 变更；不复用 boss token。
-- `todos`：**v7 目标 DROP 本表，改为消息卡派生（CR-004）**；清理尚未实施（纳入 2026-12-16 启动的 Stage 4 重构）。
+- `todos`：**已按 v7 DROP 本表，改为消息卡派生（CR-004；2026-12-16 Stage 4 重构实现）**；`internal/domain/todos`、SQLite todo 读写、`GET /todos`、`todo.*` SSE、one-pending 校验同步删除。
 - `announce`/`outbox` 等既有保留不变；无新 job/summary 表。
 
 ### 9.7 迁移 v7（proposed，append-only）
@@ -780,7 +780,7 @@ Stage 4 尚未发布；**不承诺兼容旧 room/meeting/记忆形状**；但按
 3. 重建 meetings：新建 `meetings` + `meeting_participants`；**旧单 leader 会议数据默认不兼容迁移**（Stage4 未发布，可重建；若要保留，M7 另行一次性转换 creator=leader_id + participants=boss/secretary/leader + preMeetingSiteId=…，并在 D4 回写）。旧 `meetings.leader_id` 移除。
 4. `DROP TABLE boss_memories;` 如 `subscriptions` 不再有代码路径，`DROP TABLE subscriptions;`（或保留 reserved 但不得使用）。不新建 open_items/leader_briefs。
 5. `messages.author_kind`/`kind` 枚举扩展（无 CHECK 时仅代码校验）；`audit_log` 加 3 列；`skills` seed `secretary-duty`。
-6. 白板文件：`data/boards/<reqId>/<pageId>.md` → `data/projects/<projectId>/requirements/<reqId>/board/<pageId>.md`（按 requirement 反查 projectId；保留 pageId；迁移走文件移动 + git 记录；M7 实施时确认是否强制）。
+6. 白板文件：**已定且已实现**——新路径 `data/projects/<projectId>/requirements/<reqId>/board/<pageId>.md`；**旧 `data/boards/` 不迁移/不转换**（Stage 4 未发布，旧文件随 dataDir 丢弃），代码只认新路径。
 7. 知识目录：创建 `knowledge/agents/<existing agents>/` 与 `knowledge/boss/`（空目录可惰性创建）；旧 `memory_capture` 写入的 `projects/.../knowledge/memory/**` **不自动迁入 agent 目录**（旧实现是项目共享 memory，保留原文件或按 M7 决定）。
 8. secretary 生命周期：migration **不自动创建 secretary**。已有实例无 secretary → 秘书 tab/Settings 一次性创建（POST /secretary）；创建时建 boss room、加入全部既有 leader room/acceptance room/open meeting room、把 boss/secretary site 设 boss room。新建实例走 onboarding 06。
 9. `.gitignore` 调整：anchored 运行时 `agents/` → `/agents/`，确保 `knowledge/agents/**` 进自动 git；迁移前自动 commit + `.bak` 沿用 as-built 安全流程。

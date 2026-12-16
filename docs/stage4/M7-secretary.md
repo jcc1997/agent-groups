@@ -1,11 +1,28 @@
 # M7：SECRETARY（CR-003 全局秘书 / 幕僚长）
 
-- 状态：**设计已收敛；文档已对齐、原型待验收；待进入实现（M6 后）**（CR-003 A–G 已关闭；前置 M6 完成）
+- 状态：**主体已落、E2E 通过（2026-12-16，待 boss 验收）**——W1–W11 主体已实现，E2E 29/29、distributed F1–F4 ALL PASS、`make check`/Go tests 绿，见下方「As-built 注记」；CR-003 A–G 已关闭、Stage 1–3 已验收关闭（2026-12-16）；Stage 4 尚未关闭
 - 日期：2026-12-15
 - 上游：[CR-003](../changes/CR-003-secretary-role.md)、[ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md)、[Stage1 角色/房间/交互](../stage1/README.md)（CR-003 增量见 Stage1 对应文档）
 - 设计：[D1](../stage3/D1-architecture-overview.md)（领域/关系）、[D2 §15](../stage3/D2-runtime-adapters.md)（secretary 普通 agent）、[D3 §13](../stage3/D3-tools-api-contracts.md)（工具/API/权限/知识目录）、[D4 §9](../stage3/D4-storage-autogit.md)（schema/迁移）、[D5 §14](../stage3/D5-observability-security-packaging.md)（审计/安全）、[D6 §15](../stage3/D6-testing-ci-frontend.md)（测试/E2E）、[D7 §14](../stage3/D7-review-summary.md)（评审入口）、[D8 §17](../stage3/D8-hub-node-execution.md)（Node 边界）
 - 目标：在 v1 中交付全局唯一的 **SECRETARY**——替 boss 管 leader 的沟通、节奏、记录与汇报；同时把“当前在哪（site）”、多 leader 全局会议、自由文档记忆、审计身份作为一等能力落地。
 - 非目标：不做 v1.1/后置；不做排期/周期会议/录像/逐字稿；不做 away/followBoss 状态；不做额外 per-tool 权限硬闸门；不做一次性会议总结 LLM；不做 DB 记忆表/自动 curator；不做独立 secretary 服务；不做 Stage4 旧结构兼容读取（仅一次性创建 secretary 的回填）。
+
+## As-built 注记（2026-12-16，主体已落；E2E 29/29 通过，待 boss 验收）
+
+> 以下只记录本轮实际落地事实与验证口径；设计/验收目标仍是本文 §1–§8（§4 验收大纲为**目标清单，不是验收通过记录**）。Stage 4 尚未关闭，不得据此声称 M7 已最终验收。
+
+- **W1 数据 / schema**：`schema_v7.sql` 单 append-only（`LatestVersion=7`；fresh DB 仍 v1→v7）；删 `todos` / `boss_memories` / `subscriptions`，新增 `agent_sites`、`meeting_participants`，重建 `meetings`（去 `leader_id`）；`audit_log` 加 `delegated_by/source_room_id/source_message_id`；boss room / secretary 单例 partial unique；seed 9 个平台 skill（默认 5，含 `secretary-duty`）；消息 `author_kind` 支持 `secretary`、消息 kind 支持 `meeting_request`；旧数据不保留（旧 meeting/todo/memory/subscription 丢弃）。
+- **W2/W7 site 与 delivery**：每个 principal 恒有 site（`agent_sites`）；`GET /api/v1/sites`；打开/查看/Cmd+K/`room_read`/`acceptance_submit` 不切 site，发送/强制召回/会议出入场/显式 `room_enter` 才切；secretary 恒随 boss；`room_enter` 仅成员且 secretary no-op；delivery 仅 `site == room` 实时，否则 backlog，site 变更重算并过滤旧 site pending；SSE `site.changed`；成员关系仍限读写（secretary 不读 office/别的 agent 目录）。
+- **W3/W5 secretary 与 boss room**：`GET/POST /api/v1/secretary`（无→404 `SECRETARY_NOT_CREATED`；重复/并发→409 `SECRETARY_EXISTS`；默认名 `Old Humpy`、默认 skills `["secretary-duty"]`；**只建不自动 start**；boss room 唯一、回填既有 leader/acceptance/open meeting 房并加 secretary 成员；boss/secretary site=boss room）；`POST /agents/{id}/restart`、`/reset-session`、`DELETE /agents/{id}`（secretary→403 `SECRETARY_UNDELETABLE`）；`GET /agents` 默认排除 secretary（`?role=secretary` 可取）；secretary 消息 `authorKind=secretary`、独立视图；`roleSecretary` prompt 默认与 Settings → Secretary 节。
+- **W4 onboarding 门禁**：8 步（01–04 介绍→05 节点→06 必选 secretary→07 可选 leader→08 可选 project）；`PATCH /settings {onboarding.completed:true}` 缺 secretary→409 `SECRETARY_REQUIRED` 且不落盘；`/meta` 增 `needsSecretary`，`onboardingCompleted` 由 config + secretary 存在派生。
+- **W6 会议**：`GET /api/v1/meetings`、`GET /meetings/{id}`、`POST /meetings/{id}/confirm`、`POST /meetings/{id}/close`、`POST /meetings`；`meeting_request` 仅 leader 在自己 leader 房发起（写卡+meeting requested，不建房不改 site）；confirm/create 同事务建 meeting room+participants+记 `pre_meeting_site_id`+全员入场；close：requested→cancelled、open→closed，仅仍在 meeting 者回 pre（pre 已关闭回 home）、已召回保留；幂等/状态冲突 `MEETING_STATE_CONFLICT`；纪要非闸门、无 summarizer；leader 房移除会议 tab；全局列表/导航与自动跳转已接。
+- **W8 记忆 / 知识**：自由目录 `knowledge/agents/<agentId>/`、`knowledge/boss/`（+ 项目 `projects/<id>/knowledge/`，白板 `projects/<pid>/requirements/<rid>/board/<pageId>.md`）；`knowledge_list/read/write/append/delete/search` 6 工具（权限/路径穿越/符号链接/大小/大输出 tmp/autogit 覆盖）；`memory_capture` 与 `boss_memory_*` 及 `boss_memories` 表删除；项目 `kb_*`/FTS 不变；旧 `boards/` 不迁移。
+- **W9 审计 / 权限**：secretary 服务端生成 `actor=secretary`、`delegated_by=boss`、`source_room_id/source_message_id`（客户端不可伪造）；消息 `authorKind=secretary`；`decision` 允许 boss/secretary（leader/niuma 禁止）；无额外 per-tool workflow 硬闸门（保留身份/成员/状态机/数据完整性硬约束）。
+- **工具面**：生产 MCP 工具 **65**（52 + `knowledge_*` 6 + `agent_*` 7 + `settings_*` 2 + `meeting_confirm`/`meeting_create` 2 − memory 4；+ 测试专用 `test_sleep` 不计入生产面）。
+- **W10 UI（前端还原）**：`web/` 整体换为 Stage 1 原型 IA/视觉（13 CSS + tokens 不动）：17 条路由（`/leaders`、`/leaders/:id/direct|acceptance|config`、`/secretary`、`/meetings`、`/meetings/:id(+/chat)`、`/projects*`、`/settings/:section?` 等）；Leader 列表+Secretary tab、Boss room、Leader 房/验收/Config/Team、全局 Meetings/会议房（board/chat/mobile）、Settings 11 节（含 Secretary）、Projects/Requirements/Knowledge/Board、Search/Cmd+K、SitePanel、`@`/`/skill` composer、cards-as-messages；保留技能仓库、LeaderConfig 全字段、team/nodes/projects/knowledge/board/acceptance 真实能力；旧页面/旧壳/todos web 代码删除。
+- **路径/环境事实**：Hub agent token 文件 `agents/<id>.json`（不再是 `<id>/agent.json`）；tmp 输出 `<hubData>/tmp/<id>/.agent-groups/tmp`；自动启动的本地 node 数据目录 `<hubDataDir>-node`；旧白板 `boards/` 不迁。
+- **验证结果（2026-12-16）**：`make check` 绿；`go test ./... -count=1` 24/24 包绿；`gofmt`/`go vet` 干净；`go build ./...` 通过；`make build` 可用；`tokens.css` 与原型 diff 为空；`pnpm audit:spacing` 通过。**E2E 全量 29/29 passed**（23 个 spec 文件 / 29 tests，1.2m，exit 0；`make build` 后单 runner `E2E_HUB_PORT=45995 E2E_WEB_PORT=5273 npx playwright test`，qa-e2e-2 最终）：旧 21 条已按新 IA/契约重写/扩展为 29 条，覆盖 8 步 onboarding + 06 必选 secretary、Leader 房/审批/验收、meeting request→confirm 自动跳→多 leader/site→close 回位、Secretary tab/boss room/site/SitePanel、@Secretary 冷召回+/skill、Settings Secretary、autogit/restart/embedded/migration v1→v7/team/office/OBS/ADMIN/skills/names/project/prompts/nodes；**`test/distributed` F1–F4 ALL PASS**（共享 office 适配后，连续 4 次 ALL PASS）。本轮修复：fake 回声风暴、boss 被当 agent 投递、boss/secretary site 标签、fake whoami 1KB spill、09 跨 worker 重启、16-skills 加载时序、共享 office 多 niuma 等。非阻塞观察：并发两个 E2E runner 时 SQLite 偶发 busy（建议单 runner）；MCP 1KB 截断需读 tmp；hub 重启旧 agent 不自动 resume（属 M6.6）。真实 runtime 的 UI smoke 未做。**E2E/自动化已验证；boss 最终验收仍待完成，Stage 4 尚未关闭**。
+- **后置/未做**：M6.4 sleep/wake、M6.5 seq/replay/离线排队、M6.6 reconcile/安全、M6.7 远程 Linux；项目/知识 boss 全文搜索；图片/消息富文本 token 后端契约；真实 runtime UI smoke；CR-003 原设计中的 `MobileSecretary` 等已按原型落地，视觉验收由 boss 走查。
 
 ## 0. 依赖与阶段门
 
@@ -144,7 +161,7 @@ M6 分布式执行（进行中，范围不变：Node/WSS/Broker/placement/sleep/
 ### W11 测试 / 验收（D6 §15）
 
 - 单测：见 D6 §15.1（secretary 生命周期、onboarding、site 状态机、site×delivery、rooms、meeting、强制召回、知识/记忆、审计/身份、迁移 v7、既有回归）。
-- E2E：E1 重写为 8 步；E10 替换为全局多 leader 会议；新增 M7-E1…M7-E11（D6 §15.2）——**当前为计划，未运行**；最终数量 M7 实施时定稿；不能把计划当已通过。
+- E2E：E1 重写为 8 步；E10 替换为全局多 leader 会议；新增 M7 用例（D6 §15.2 为设计清单）——**2026-12-16 最终落地 23 个 spec 文件 / 29 tests，29/29 passed**（旧 21 条重写/扩展 + M7 用例）；详见 [stage4/README.md](README.md) 与 D6 §15。
 - 迁移/升级：旧库 fixture（无 secretary）→ 一次性创建 → 回填；`boss_memories` 删除；白板路径迁移（若实施）。
 - 回归：既有 21 E2E 基线在适配 setup/room kind 后全绿；acceptance 流程（含 secretary 成员、niuma 不可）回归。
 - 手工走查：onboarding 06、秘书 tab/boss room、site、会议请求→确认→自动跳→多 leader→close、Settings、知识目录；4 runtime 真机 smoke 仍按既有里程碑（secretary 可任选已有 runtime 做最小 smoke）。

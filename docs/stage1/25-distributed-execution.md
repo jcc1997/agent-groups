@@ -1,6 +1,6 @@
 # 异地部署与多执行节点（产品需求）
 
-- 状态：已确认方向，待 Stage 1 验收（2026-12-14；2026-12-15 按 CR-003 调整 setup 为 8 步，secretary 同样选 Node）
+- 状态：已确认方向，已随 Stage 1 验收关闭（2026-12-16）；2026-12-15 按 CR-003 调整 setup 为 8 步，secretary 同样选 Node
 - 上游：[`17-agent-configuration.md`](17-agent-configuration.md)、[`screens/leaders.md`](screens/leaders.md)、[`screens/settings.md`](screens/settings.md)
 - 技术设计：[`../stage3/D8-hub-node-execution.md`](../stage3/D8-hub-node-execution.md)
 - 决策：ADR-0011

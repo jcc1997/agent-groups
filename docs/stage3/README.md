@@ -10,8 +10,8 @@
 - [`D3-tools-api-contracts.md`](D3-tools-api-contracts.md)：工具面与接口契约（共享 MCP HTTP / 工具 schema（sync/async）/ tmp 输出目录 / 房间消息卡（审批/知会）/ 通知 inbox / HTTP API / SSE / 错误码 / 配置项）— 已通过（2026-12-08）；**CR-003 增量（site/send、meeting request/confirm/close、secretary 工具、knowledge 目录、权限）已通过验收（2026-12-16）**
 - [`D4-storage-autogit.md`](D4-storage-autogit.md)：存储与自动 git（数据目录 / SQLite DDL / 迁移 / 自动 git / config.toml）— 已通过（2026-12-08）；**CR-003 目标 schema（agent_sites、room kinds、meeting participants、删除 boss_memories、audit、白板路径）已通过验收（2026-12-16）**
 - [`D5-observability-security-packaging.md`](D5-observability-security-packaging.md)：可观测/安全/打包（排障优先的精简版：trace + 日志 + turn 记录 + 少量计数）— 已通过（2026-12-09）；**CR-003 增量（secretary 身份/审计/安全）已通过验收（2026-12-16）**
-- [`D6-testing-ci-frontend.md`](D6-testing-ci-frontend.md)：测试、CI 与前端工程（只有单元测试 + E2E；main E2E 通过=ready to use；前端无单测；nightly/release 延后）— 已通过（2026-12-09）；**CR-003 增量（onboarding 8 步、site、meeting、secretary、knowledge E2E 计划）已通过验收（2026-12-16）；M7 用例仍为计划、未运行**
+- [`D6-testing-ci-frontend.md`](D6-testing-ci-frontend.md)：测试、CI 与前端工程（只有单元测试 + E2E；main E2E 通过=ready to use；前端无单测；nightly/release 延后）— 已通过（2026-12-09）；**CR-003 增量（onboarding 8 步、site、meeting、secretary、knowledge E2E 计划）已通过验收（2026-12-16）；E2E 29/29 passed（23 spec / 29 tests，旧 21 条重写/扩展 + M7 用例，2026-12-16）**
 - [`D7-review-summary.md`](D7-review-summary.md)：汇总评审材料（文档地图 / 系统组成 / 关键流程 / 决议快照 / Stage 4 施工映射 / 风险 / 确认项）— 已通过（2026-12-09）；**CR-003 增量已通过验收（2026-12-16）**
 - [`D8-hub-node-execution.md`](D8-hub-node-execution.md)：Hub–Node 分布式执行技术设计（Node 注册/WSS/放置/休眠/replay/安全）— 设计完成（2026-12-15；S4/S5 已通过），已通过验收（2026-12-16）；**CR-003 仅加高层 note（secretary 普通 agent、site 是 Hub 状态），范围不变**
 
-**阶段状态：已关闭（2026-12-16）**——2026-12-15 因 CR-003 重新打开；D1–D8 含 CR-003 增量经 boss 验收通过（2026-12-16）；Stage 3 关闭。实施序保持 `M6 → M7 → Stage 5`；M7 与 CR-004 清理纳入 2026-12-16 启动的「Stage 4 重构」，Stage 4 在 M6 + M7 完成前不关闭。
+**阶段状态：已关闭（2026-12-16）**——2026-12-15 因 CR-003 重新打开；D1–D8 含 CR-003 增量经 boss 验收通过（2026-12-16）；Stage 3 关闭。实施序保持 `M6 → M7 → Stage 5`；M7 与 CR-004 清理纳入 2026-12-16 启动的「Stage 4 重构」；M7 主体已落、E2E 29/29 通过，待 boss 验收；M6.4–M6.7 未做，Stage 4 在 M6 + M7 完成前不关闭。

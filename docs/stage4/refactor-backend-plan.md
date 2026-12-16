@@ -1,6 +1,6 @@
 # Stage 4 后端重构计划：M7 SECRETARY + CR-004 卡片即消息 + 原型真实 API
 
-- 状态：待执行；只读审计基线为 HEAD `ee2069d`（2026-12-16），本文不改生产代码。
+- 状态：**主体已落地并验证（2026-12-16）**——本文是重构前只读审计基线为 HEAD `ee2069d` 的施工计划，已按 B1–B5 执行；验证结果：`make check`/Go tests 绿、E2E 29/29 passed、`test/distributed` F1–F4 ALL PASS；M7 主体已落、E2E 通过、待 boss 验收（Stage 4 尚未关闭、M6.4–M6.7 未做）；当前实现状态见 [stage4/README.md](README.md)、[M7-secretary.md](M7-secretary.md) 与 [ROADMAP.md](../../ROADMAP.md)。
 - 依据：M7-secretary、D1/D3 §13/D4 §9/D5 §14/D6 §15、CR-003/CR-004、ADR-0012/0013、prototype-vue、`docs/stage4/refactor-frontend-plan.md`。
 - 口径：Stage 4 未发布；**旧业务数据不保留、不做兼容迁移**（dev/E2E 旧 dataDir 重建；仅迁移测试/升级路径保留机械处理）。认证保持现状：boss token 仅 HTTP，agent（含 secretary）各自 agent token 仅 MCP。Node/WSS/broker/executor 协议与 M6.3 不改；M6.4–M6.7 继续后置。仓库无 audio 相关代码/API，不安排改动。
 
@@ -137,7 +137,7 @@
 - 改写：E1（01）= 8 步 onboarding+06 必选；E10（07）= 会议 request→confirm→自动跳转→close（无 todo 断言）；E4（02）、E5（03）= card 状态/验收结果取代 `/todos`；E2（01）、T2/T2-UI（12/13）= direct→leader、work→office（boss 不可见/不可读）。
 - 基本保留（适配 helper 即可）：E3（04 notice）、E6（05 tmp）、E8（08 autogit，加 knowledge/agents 进 git 断言更佳）、E9（09 重启同库升 v7）、T1（10 embedded SPA）、T4-OBS（14）、T4-ADMIN（15 注意白板路径/FTS）、S1（16 技能）、T6（17 名称）、T7（18 项目）、T8（19 prompt 增 roleSecretary 可选）、N1（20 节点）。
 - T3（11 v1 fixture 升级）：改为 v1→v7，断言 `user_version=7`、旧表不存在、project 可读；不再断言旧业务结构。旧 E1/E10 用例直接由新流程替换，不保留旧断言。
-- 新增 M7 E2E（目标，最终条数以实施为准）：M7-E1 onboarding 8 步+06 必选；M7-E2 秘书 tab/boss room/未读/打开不切 site；M7-E3 site 展示/切换/投递边界；M7-E4 meeting request→confirm→自动跳→多 leader→中途召回→close 回位/历史；M7-E5 @secretary/meeting @/authorKind/审计；M7-E6 Settings Secretary 全字段/启停重启/reset/切 runtime/不可删；M7-E7 knowledge 目录/权限/git；M7-E8 无纪要 close/无 summarizer/无 DB 记忆；M7-E9 审计/越权；M7-E10 acceptance 回归（secretary 成员、niuma 不可、site 回退）；M7-E11 既有 v7 实例（先建 leader/acceptance、无 secretary）一次性创建与回填。基线 21 条改写+新增后预计 ~32 条。
+- 新增 M7 E2E（目标，最终条数以实施为准）：M7-E1 onboarding 8 步+06 必选；M7-E2 秘书 tab/boss room/未读/打开不切 site；M7-E3 site 展示/切换/投递边界；M7-E4 meeting request→confirm→自动跳→多 leader→中途召回→close 回位/历史；M7-E5 @secretary/meeting @/authorKind/审计；M7-E6 Settings Secretary 全字段/启停重启/reset/切 runtime/不可删；M7-E7 knowledge 目录/权限/git；M7-E8 无纪要 close/无 summarizer/无 DB 记忆；M7-E9 审计/越权；M7-E10 acceptance 回归（secretary 成员、niuma 不可、site 回退）；M7-E11 既有 v7 实例（先建 leader/acceptance、无 secretary）一次性创建与回填。基线 21 条改写+新增后预计 ~32 条（2026-12-16 最终：23 spec 文件 / 29 tests，29/29 passed）。
 
 **分布式 flow**：`test/distributed` F1–F4 预期保持通过（不改 Node/WSS/placement；leader 默认 local node、niuma 默认 leader node、node_id 锁定均不动）；F2/F3/F4 用 `data.roomId`，不检查旧 kind/todo/setup；仍须在最终二进制上实跑 `node test/distributed/run.mjs --build` 回归，若 F3 因 office 共享 roomId 出现时序/回声问题，仅修 harness 断言（不改生产语义）。F1 节点/心跳/错误 token 不受影响。
 

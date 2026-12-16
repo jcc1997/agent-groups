@@ -1,7 +1,7 @@
 # SECRETARY（全局秘书 / Boss Chief of Staff）
 
 - 版本：v1.0（2026-12-15，CR-003）
-- 状态：产品定义（A–G 已关闭，纳入 v1；待验收）
+- 状态：产品定义（A–G 已关闭，纳入 v1；已验收关闭，2026-12-16）
 - 关联：[27-site-and-rooms.md](27-site-and-rooms.md) · [17-agent-configuration.md](17-agent-configuration.md) · [22-skills-and-prompt-requirements.md](22-skills-and-prompt-requirements.md) · [`screens/secretary.md`](screens/secretary.md) · [`screens/meetings.md`](screens/meetings.md) · [`screens/settings.md`](screens/settings.md) · [`screens/onboarding.md`](screens/onboarding.md)
 - 依据：[`../changes/CR-003-secretary-role.md`](../changes/CR-003-secretary-role.md)
 

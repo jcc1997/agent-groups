@@ -1,6 +1,6 @@
 # M6：Hub–Node 分布式执行
 
-- 状态：**进行中（2026-12-16）**；M6.1/M6.2 已落；**M6.3 第一片（2026-12-16）已实现并进入终验**：placement API、Hub nodeBroker、Node Executor、协议 v1、`test/distributed` F1–F4；M6.3 余项（UI 节点选择器、M6.3b）与 M6.4–M6.7 未做
+- 状态：**进行中（2026-12-16）**；M6.1/M6.2 已落；**M6.3 第一片（2026-12-16）已实现并进入终验**：placement API、Hub nodeBroker、Node Executor、协议 v1、`test/distributed` F1–F4（共享 office 适配后 **F1–F4 ALL PASS**；Stage4 重构后 E2E 29/29 通过，待 boss 验收）；M6.3 余项（UI 节点选择器、M6.3b）与 M6.4–M6.7 未做；Stage 4 尚未关闭
 - 前置：[Stage2 ADR-0011 + S4/S5](../stage2/decisions/ADR-0011-hub-node-execution.md)、[Stage3 D8](../stage3/D8-hub-node-execution.md)、[Stage1 25](../stage1/25-distributed-execution.md)
 - 目标：Hub 纯控制面；每台执行机器 `ag-node`；agent 可跨机器运行；单机也走 hub+node 两进程
 - 非目标：不做代码/仓库管理、不做 agent 迁移、不做 run 调度、不做 Stage4 旧数据兼容
@@ -33,7 +33,7 @@
 
 ## M6.3 Agent 放置与执行（进行中：第一片已实现，2026-12-16）
 
-第一片（2026-12-16；`make check` 绿、Playwright E2E 21/21、`node test/distributed/run.mjs` F1–F4 ALL PASS）：
+第一片（2026-12-16；`make check` 绿、当时基线 Playwright E2E 21/21、`node test/distributed/run.mjs` F1–F4 ALL PASS；Stage4 重构后 E2E 为 29/29 passed）：
 
 - ✅ Hub 控制面：`ag hub` 不再创建 `runtime.Manager`；`Deps.Runtime=nil` 时启用 Hub 侧 `nodeBroker`（实现 `runtime.Port`），`agent.start/deliver/stop/cancel` 经 WSS 下发到 Node；Hub 不 spawn CLI。
 - ✅ Node 执行面：`internal/node/executor.go` 的 `Executor` 在 Node 本地持有 `runtime.Manager`；按 agent 串行执行 `hub.agent.start/deliver/stop/cancel`，回传 `node.ack` 与 `node.agent.event`（ready/turn.*/status/fatal）。workspace 为 `<workspaceRoot>/<agentId>`，runtime 状态/session 落 Node 数据目录；DSH 缺省 model/provider 在 Node 侧也可读 Node 本地 DSH 配置兜底（端到端默认值来源仍在 Hub，见 M6.3b）。
@@ -126,7 +126,8 @@
 - 2026-12-14：schema v5（nodes/node_join_tokens/agents.node_id）、Node API、`ag node` join/heartbeat/status、node token、能力检测已提交 `d754f03`；
 - 2026-12-15：WSS node channel + Broker connection registry + node ack skeleton；Node run 默认 WSS，测试 `TestNodeWebSocketHelloAndHeartbeat`；
 - 已在 Mac 本机 + 远程 Linux（SSH tunnel）验证 join/heartbeat/list/capabilities；Settings 执行节点 UI 已接真实 API，E2E N1 覆盖；
-- 2026-12-16：**M6.3 第一片**——Hub 去掉 `runtime.Manager`（`nodeBroker` → WSS 下发 start/deliver/stop/cancel）；placement API（`nodeId`、默认本地/leader node、启动校验、启动后锁定）；Node `Executor` + `runtime.Manager` 执行并回 ack/event；协议 v1（protocol 校验、4 MiB read limit、ack/event/revoked）；`AG_E2E_FAKE_RUNTIME` 在 Node 广告 `fake`；`test/distributed` F1–F4 ALL PASS，Playwright E2E 21/21，`make check` 绿；
+- 2026-12-16：**M6.3 第一片**——Hub 去掉 `runtime.Manager`（`nodeBroker` → WSS 下发 start/deliver/stop/cancel）；placement API（`nodeId`、默认本地/leader node、启动校验、启动后锁定）；Node `Executor` + `runtime.Manager` 执行并回 ack/event；协议 v1（protocol 校验、4 MiB read limit、ack/event/revoked）；`AG_E2E_FAKE_RUNTIME` 在 Node 广告 `fake`；`test/distributed` F1–F4 ALL PASS，Playwright E2E 21/21（重构前基线；Stage4 重构后 29/29），`make check` 绿；
+- 2026-12-16：**共享 office（M7）适配**——`test/distributed` harness 随共享 office 调整（同 roomId、boss 403、leader 先 `room_read` 追平再 `room_say`、一次广播两 niuma 回复、二次发言回归）；**F1–F4 ALL PASS（连续 4 次）**；见 [test/distributed/README.md](../../test/distributed/README.md)；
 - 2026-12-16 路径变更：Hub agent token 文件 `agents/<id>/agent.json` → `agents/<id>.json`；工具大输出 tmp → `<hubData>/tmp/<id>/.agent-groups/tmp`；自动拉起的本机 node 数据目录 → `<hubDataDir>-node`（workspace 默认 `~/.agent-groups-workspace`，`AG_NODE_WORKSPACE_ROOT` 可覆盖）；
 - 下一步：M6.3 余项（UI 节点选择器、M6.3b 清理、终验）→ M6.4 → M6.5 → M6.6 → M6.7；F5–F12 待覆盖。
 

@@ -3,7 +3,7 @@
 
 > **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录。
 
-> **CR-003 / M7 测试与前端增量（2026-12-15，计划，未运行；2026-12-16 随 Stage 3 验收通过，实施归 Stage 4 M7 重构）**：见 §15——onboarding 8 步（06 秘书必选）、秘书 tab/boss room、site 显示与切换、会议 request→confirm→auto-jump→multi-leader→close、@secretary、Settings → Secretary、knowledge 目录、acceptance 回归。**E2E 数量为计划，不是已通过结果**；as-built 基线仍为 21 用例（2026-12-15 CR-002 清理后）；E1/E10 已在 §5.2 更新为 M7 目标，实施前不得当作现状。
+> **CR-003 / M7 测试与前端增量（2026-12-15，计划；2026-12-16 随 Stage 3 验收通过；Stage 4 重构已落地并验证）**：见 §15——onboarding 8 步（06 秘书必选）、秘书 tab/boss room、site 显示与切换、会议 request→confirm→auto-jump→multi-leader→close、@secretary、Settings → Secretary、knowledge 目录、acceptance 回归。**2026-12-16 最终验证：E2E 29/29 passed（23 个 spec 文件 / 29 tests，单 runner，1.2m）；旧 21 条已按新 IA/契约重写/扩展为 29 条**；`make check`/Go tests 24/24 包绿；`test/distributed` F1–F4 ALL PASS。M7 主体已落、E2E 通过，待 boss 验收（Stage 4 尚未关闭）。
 
 
 - 版本：v0.8（CR-003 / M7 测试计划 2026-12-15；2026-12-16 验收通过；D8 flow 测试 2026-12-14；不改原 Stage4 UI 门禁）
@@ -27,7 +27,7 @@ Stage 4 是**内部开发、不发布**：没有外部用户、不需要发版�
 - **不做的**：nightly 定时任务、release gate、签名/公证、升级演练、真机 smoke 自动化——都等对外前再加（§9 列清单，设计上不丢）；
 - **真机**：Stage 4 用每里程碑手工跑一次 S2 的 smoke 脚本验证 4 runtime，不进 CI、不算门禁；
 - **前端**：不写单测；PR 只做 `typecheck`/`build`；交互靠 E2E + 人工视觉走查；
-- **完成标准（DoD）**：PR 门禁全绿 + main 合入后 **端到端测试全绿 = ready to use**（as-built 2026-12-15 基线 21 用例；M7 完成后按 §15 增量重新计数）。
+- **完成标准（DoD）**：PR 门禁全绿 + main 合入后 **端到端测试全绿 = ready to use**（历史基线 2026-12-15 为 21 用例；2026-12-16 Stage 4 重构后为 **23 spec 文件 / 29 tests，29/29 passed**）。
 
 ## 2. 开发周期与测试
 
@@ -96,7 +96,7 @@ Stage 4 是**内部开发、不发布**：没有外部用户、不需要发版�
 
 ### 5.2 main：端到端测试 E1–E10（v1 目标；CR-003 后见 §15 与 as-built 说明）
 
-> 下表为 **M7 目标**（E1/E10 已按 CR-003 重写）。当前 as-built 仍是 21 用例、E1 为 6 步 setup、E10 为旧单 leader 会议（§12–§14 历史记录）；M7 实施时替换，不并存两套 E1/E10。
+> 下表为 **M7 目标**（E1/E10 已按 CR-003 重写）。2026-12-16 Stage 4 重构：E2E 套件已按新 IA 重写/扩展并验证 **29/29 passed（23 spec 文件 / 29 tests）**；§12–§14 为历史记录，旧 E1/E10 用例已删除，不并存两套。
 
 - 位置：`test/e2e/`，`pnpm exec playwright test`；
 - 环境：真实 web 构建产物 + 真实 hub（临时数据目录、真实 SQLite、真实 git）+ **fake runtime**（hub 内假 agent，脚本化）；浏览器 Chromium（容器已移出 v1，无 docker）；
@@ -246,7 +246,7 @@ D8 新增第三类测试：**分布式 flow 测试（headless，多进程/多机
 
 - 不把分布式 UI E2E 当门禁；UI 仍沿用现有 Playwright 回归；
 - 分布式 flow 跑 Hub + Node 两进程，默认 fake runtime，真实 runtime 作为 nightly/手工 smoke；
-- 当前已有：Node API 单测/集成、`TestNodeWebSocketHelloAndHeartbeat`、E2E N1；as-built `make e2e` **21 用例**（2026-12-15 CR-002 清理后基线；D8 早期记录 22/22 已过时，本轮未重跑）；
+- 当前已有：Node API 单测/集成、`TestNodeWebSocketHelloAndHeartbeat`、E2E N1；`test/distributed` harness 覆盖 M6.3 F1–F4（**2026-12-16 共享 office 适配后 F1–F4 ALL PASS，连续 4 次**）；E2E 历史基线 2026-12-15 为 21 用例，2026-12-16 Stage 4 后为 **29/29 passed**；
 - 待补：headless flow harness（start/deliver/stop、sleep/resume、restart replay）；
 - 远程 Linux Node 通过 `ssh cloud`（43.153.79.19），使用临时目录/端口，不碰现有 Multica；
 - 覆盖：Node join/心跳/能力/撤销、放置/default/locked、start/deliver/stop、idle sleep/resume、Node 重启 backlog/ack 丢失、Hub 重启、离线排队、Hub-only 协作、代码边界；
@@ -258,9 +258,9 @@ D8 新增第三类测试：**分布式 flow 测试（headless，多进程/多机
 - nightly：故障注入 + 真实 Claude/DSH resume；
 - release：远程 Hub + Mac Node flow 验收。
 
-## 15. CR-003 / M7 测试与验收增量（2026-12-15，计划，未运行；2026-12-16 验收通过，M7 实施时落地）
+## 15. CR-003 / M7 测试与验收增量（2026-12-15 计划；2026-12-16 验收通过；Stage 4 重构已落地并验证）
 
-> **状态：测试计划**。本章用例是 M7 的验收输入，**尚未实现、尚未运行**；不得据此声称 E2E 通过。as-built 基线为 **21 个 Playwright 用例**（2026-12-15，CR-002 清理后；详见 §12–§14）。M7 的目标是让 E1 覆盖 8 步 onboarding、E10 替换为多 leader 全局会议，并新增下列 M7 用例；**最终用例数在 M7 实施时定稿并回写**（预计 +10 左右，不在当前门禁计数内）。
+> **状态：E2E 29/29 passed（2026-12-16，23 个 spec 文件 / 29 tests，1.2m，exit 0，qa-e2e-2 最终；`make build` 后单 runner `E2E_HUB_PORT=45995 E2E_WEB_PORT=5273 npx playwright test`）**。本章用例是 M7 的验收输入；旧 21 条已按新 IA/契约重写/扩展为 29 条（E1=8 步 onboarding、E10 替换为全局多 leader 会议；新增 secretary/site、mentions、Settings Secretary 等 M7 用例）；覆盖 8 步 onboarding + 06 必选 secretary、Leader 房/审批/验收、meeting request→confirm 自动跳→多 leader/site→close 回位、Secretary tab/boss room/site/SitePanel、@Secretary 冷召回+/skill、Settings Secretary、autogit/restart/embedded/migration v1→v7/team/office/OBS/ADMIN/skills/names/project/prompts/nodes。**M7 主体已落、E2E 通过，待 boss 验收；Stage 4 尚未关闭（M6.4–M6.7 未做）**。测试口径：需单 runner（并发两个 runner 时 SQLite 偶发 busy）；09 重启改用 isolated hub（hub 重启旧 agent 不自动 resume 属 M6.6）；MCP 1KB 截断需读 tmp；Cmd+K 知识全文、图片/富文本 token 后置。
 
 ### 15.1 单元测试（PR，新增/扩展；计划）
 
@@ -278,7 +278,7 @@ D8 新增第三类测试：**分布式 flow 测试（headless，多进程/多机
 | 迁移 v7 | kind 映射 direct→leader、work→office；agent_sites 回填；meetings 重建；drop boss_memories；audit 列；旧库升级/失败回滚；无 secretary 实例的一次性创建回填；白板移动（若实施） |
 | 回归 | 既有 acceptance 全流程/关闭/回退（含 secretary membership）；既有审批/知会/验收卡；既有 E2E 21 用例不因 site 规则退化 |
 
-### 15.2 E2E 计划（main；M7，未运行）
+### 15.2 E2E 计划（main；M7；已落地，29/29 passed）
 
 > ID 为暂定；最终编号/数量 M7 定稿。每条都走真实 hub/SQLite/git/fake runtime；涉及秘书 runtime 时用 fake runtime 脚本模拟 secretary 发言/decision（不接真实 LLM）。
 
@@ -296,7 +296,7 @@ D8 新增第三类测试：**分布式 flow 测试（headless，多进程/多机
 | M7-E10 | acceptance room 回归（CR-003 修正） | 既有 E5：submit→验收房→boss 通过；检查 membership/site；尝试把 niuma 放入 acceptance；验收关闭/回退 | acceptance 仍是合法 site：boss/leader/secretary 可处；niuma 不可（非成员/拒绝）；`acceptance_submit` 不切 site，验收房发消息才切；秘书可代表 boss decision（authorKind=secretary）；通过/打回/关闭后仍在该房的 boss/leader 回 leader room；既有验收待办/关闭/通知不退化 |
 | M7-E11 | 既有数据升级 + 一次性创建秘书 | 用无 secretary 的旧数据目录启动 → 秘书 tab/Settings 显示一次性创建 → 创建 → 检查既有 leader/acceptance/open meeting 回填、boss room、site | 只创建一次；不出现第二个/删除入口；旧 leader room 含 secretary；acceptance 房含 secretary；旧 kind 已映射（direct→leader、work→office）；boss/secretary site=boss room；迁移失败回滚 |
 
-- **执行顺序**：E1（新 8 步）→ 既有 E2–E9 回归 → M7-E2…M7-E11。现有 21 用例中 E1/E10 需按目标改写（E10 旧版退役），其余适配 setup 步骤/room 命名。**当前未运行；M7 完成后才能更新 “E2E 全绿” 结论与用例数。**
+- **执行顺序与结果**：E1（新 8 步）→ 既有 E2–E9 回归 → M7 用例。2026-12-16 最终：旧 21 条已按新 IA 改写/扩展（E1/E10 由新流程替换，旧文件删除），新增 M7 用例，**全量 23 spec 文件 / 29 tests，29/29 passed（1.2m，exit 0）**。本轮同步修复：fake 回声风暴、boss 被当 agent 投递、boss/secretary site 标签、fake whoami 1KB spill、09 跨 worker 重启、16-skills 加载时序、共享 office 多 niuma 等。**待 boss 验收；Stage 4 尚未关闭。**
 - 里程碑退出：`make check` 绿；M7 单测；E2E（21 基线改写 + M7 新增）全绿；验收清单（[M7](../stage4/M7-secretary.md)）逐项证据；boss 手工走查 onboarding/秘书 tab/boss room/site/会议/设置/知识目录。
 
 ### 15.3 分布式 flow（D8 关联）
@@ -316,4 +316,4 @@ D8 新增第三类测试：**分布式 flow 测试（headless，多进程/多机
 - [ ] 知识目录/权限/无 boss_memories/无 DB 记忆/无 summarizer；
 - [ ] acceptance 仍为合法 site（boss/leader/secretary；niuma 不可）与原流程回归；
 - [ ] `make check` 绿；E2E 计划用例全绿并回写数量；文档 as-built 回写；
-- [ ] **以上均为 M7 计划，当前未运行，不当作已通过证据。**
+- [ ] **以上为 M7 验收目标；E2E 29/29 已通过（2026-12-16）；boss 最终验收与 Stage 4 关闭待完成（M6.4–M6.7 未做）。**

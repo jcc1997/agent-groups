@@ -3,7 +3,7 @@
 设计依据：[`docs/stage3/README.md`](../stage3/README.md)（D1–D8 含 CR-003 增量，**已验收；Stage 3 于 2026-12-16 关闭**）+ ADR-0001–0013。
 仓库根目录即产品代码目录（不另起仓库、不建 `app/`）。
 
-> **2026-12-16：Stage 1–3 已验收关闭；boss 启动「Stage 4 重构」（进行中，尚未完成）**——以 Stage 1 原型为前端还原基准，后端按 M7 SECRETARY + CR-004（todos 及相关清理）一并重构；旧数据不保留/丢弃（均为测试数据，无需迁移兼容）。保留 M0–M5 既有 as-built 与 M6.3 已落状态；顺序仍为 M6 → M7 SECRETARY → Stage 5，**Stage 4 在 M6 + M7 完成前不关闭，Stage 5 不开始**。
+> **2026-12-16：Stage 1–3 已验收关闭；「Stage 4 重构」主体已落、E2E 29/29 通过（待 boss 验收，尚未关闭）**——以 Stage 1 原型为前端还原基准，后端 M7 SECRETARY + CR-004（todos 及相关清理）一并重构；旧数据不保留/丢弃（均为测试数据，无需迁移兼容）。保留 M0–M5 既有 as-built 与 M6.3 已落状态；顺序仍为 M6 → M7 SECRETARY → Stage 5，**Stage 4 在 M6 + M7 完成前不关闭，Stage 5 不开始**。
 
 > **2026-12-15 CR-003（SECRETARY，纳入 v1）**：Stage 2–4 重新打开（reopened for CR-003）。新增 [ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md)、[M7 SECRETARY](M7-secretary.md)；v1 收口顺序改为 **M6 分布式执行 → M7 SECRETARY → Stage 5**；**Stage 4 在 M7 完成前不关闭**。Stage1 角色/房间/交互与 D1–D8 设计增量并行更新；2026-12-16 已验收关闭 Stage 1–3。
 
@@ -16,9 +16,14 @@
 | M4 | 项目/需求/任务/知识库/白板/容器 + Codex/Claude/Pi adapter（DSH/Claude/Codex 真机单回合 smoke PASS；Pi 待凭据） | ✅ 2026-12-09 |
 | M5 | 会议 + 自动 git + tmp 输出策略 + SPA 内嵌 + 设置收尾（E2E E6–E10 绿） | ✅ 2026-12-09 |
 | **M6** | **Hub–Node 分布式执行（异地部署/Node/放置/休眠/replay）** | **进行中（2026-12-16：M6.3 第一片已落——placement API / Node Executor / 协议 v1 / `test/distributed` F1–F4 通过；UI 节点选择、M6.3b、M6.4–M6.7 未做）；范围不变，纳入 Stage 4 重构** |
-| **M7** | **SECRETARY（CR-003：全局秘书、boss room、multi-leader meeting、site、自由知识目录）** | **设计已验收（2026-12-16）；待实施（M6 后，纳入 Stage 4 重构）；前置 M6；见 [M7-secretary.md](M7-secretary.md)** |
+| **M7** | **SECRETARY（CR-003：全局秘书、boss room、multi-leader meeting、site、自由知识目录）** | **主体已落、E2E 通过、待 boss 验收（2026-12-16，Stage 4 重构）**：W1–W11 主体实现（schema v7 / site×delivery / secretary 单例 / 8 步 onboarding / boss room / 全局会议 / 知识目录 / 审计 / 前端还原）；E2E 29/29 passed；**待 boss 验收**；见 [M7-secretary.md](M7-secretary.md) |
 
-当前质量门槛：`make check` 绿（2026-12-16 复跑）；`make e2e` **as-built 21 个用例**（原 22 去掉容器 E7；含 setup、Skills v2、agent slug/name、全局提示词、执行节点管理；2026-12-16 复跑 21/21）；M6.3 第一片 headless `node test/distributed/run.mjs` **F1–F4 ALL PASS**（真实二进制 + 独立 Node 进程，fake runtime；见 [test/distributed/README.md](../../test/distributed/README.md)）。**M7 的 onboarding 8 步/秘书/会议/site/知识目录用例是计划（未运行）**，见 D6 §15；M7 实施时改写 E1/E10 并新增用例后重新计数。
+当前质量门槛（2026-12-16 Stage 4 重构后）：
+
+- **`make check` 绿**；**`go test ./... -count=1` 24/24 包绿**；`gofmt`/`go vet` 干净；`go build ./...` 通过；**`make build` 可用**；`tokens.css` 与原型 diff 为空；`pnpm audit:spacing` 通过；
+- **E2E 全量 29/29 passed（2026-12-16，23 个 spec 文件 / 29 tests，1.2m，exit 0；qa-e2e-2 最终）**：`make build` 后单 runner `E2E_HUB_PORT=45995 E2E_WEB_PORT=5273 npx playwright test`；旧 21 条已按新 IA/契约重写/扩展为 29 条，覆盖 8 步 onboarding + 06 必选 secretary、Leader 房/审批/验收、meeting request→confirm 自动跳→多 leader/site→close 回位、Secretary tab/boss room/site/SitePanel、@Secretary 冷召回+/skill、Settings Secretary、autogit/restart/embedded/migration v1→v7/team/office/OBS/ADMIN/skills/names/project/prompts/nodes；
+- **`test/distributed` F1–F4 ALL PASS（共享 office 适配后；连续 4 次 ALL PASS）**：真实二进制 + 独立 Node 进程，fake runtime；含共享 office 同 roomId、boss 403、leader 先 `room_read` 追平再 `room_say`、一次广播两 niuma 回复、二次发言回归；见 [test/distributed/README.md](../../test/distributed/README.md)；
+- 非阻塞观察：并发两个 E2E runner 时 SQLite 偶发 busy（建议单 runner）；MCP 1KB 截断需读 tmp；hub 重启旧 agent 不自动 resume（属 M6.6）；Cmd+K 知识全文、图片/消息富文本 token 后置；真实 runtime 的 UI smoke 与 boss 最终验收未完成；M6.4–M6.7 未做。
 
 **2026-12-14 重新打开 Stage 4**：新增 M6 异地部署/多执行节点。M0–M5 不回归；M6 完成前 Stage 4 不标记完成，Stage 5 不开始。
 
@@ -26,7 +31,7 @@
 
 **CR-003 重新打开范围**：角色（全局 secretary）、room kinds（boss/leader/office/meeting/acceptance）、site/currentRoom、大会（多 leader 全局会议）、记忆（自由文档，删除 `boss_memories`）、审计（delegatedBy）、onboarding 8 步与 UI；对应 [ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md)、D1/D2/D3/D4/D5/D6/D7/D8 增量与 [M7](M7-secretary.md)。M6 范围不变，只做分布式执行；M7 在其后。
 
-**CR-004（2026-12-15；2026-12-16 确认纳入 Stage 4 重构）**：卡片即消息、todos domain/表删除；Stage1 文档与原型已验收（2026-12-16）；**后端 todos 及相关清理全面纳入本次「Stage 4 重构」一并完成，不单独排期**；旧数据不保留（均为测试数据，无需迁移兼容）。见 [CR-004](../changes/CR-004-cards-as-messages.md) / [ADR-0013](../stage2/decisions/ADR-0013-cards-as-messages.md)。
+**CR-004（2026-12-15；2026-12-16 已实现）**：卡片即消息、todos domain/表/API/SSE/tool/one-pending 已全删；消息派生 `card` 投影与多未决卡、`pending_cards`；E2E 29/29 通过；旧数据不保留（均为测试数据，无需迁移兼容）；待 boss 验收。见 [CR-004](../changes/CR-004-cards-as-messages.md) / [ADR-0013](../stage2/decisions/ADR-0013-cards-as-messages.md)。
 
 里程碑记录：
 
@@ -46,6 +51,7 @@
 - 决策：[ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md)、[CR-003](../changes/CR-003-secretary-role.md)
 - 技术：[D1](../stage3/D1-architecture-overview.md)、[D3 §13](../stage3/D3-tools-api-contracts.md)、[D4 §9](../stage3/D4-storage-autogit.md)、[D5 §14](../stage3/D5-observability-security-packaging.md)、[D6 §15](../stage3/D6-testing-ci-frontend.md)、[D2 §15](../stage3/D2-runtime-adapters.md)、[D8 §17](../stage3/D8-hub-node-execution.md)
 - 前置：M6 完成；M7 完成前 Stage 4 不关闭，Stage 5 不开始。
+- 实施状态：W1–W11 主体已落（2026-12-16）；as-built 注记与后置项见 [M7-secretary.md](M7-secretary.md) 状态头。
 
 ## 代码 review 材料（review/）
 

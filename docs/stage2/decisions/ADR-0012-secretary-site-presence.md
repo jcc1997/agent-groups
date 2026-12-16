@@ -1,6 +1,6 @@
 # ADR-0012：SECRETARY、site 在场模型与全局会议（CR-003）
 
-- 状态：**已定（设计决策，2026-12-15；A–G 已关闭；2026-12-16 验收通过，Stage 2–3 关闭；实施归 Stage 4 M7 SECRETARY，待 M6 后，纳入 Stage 4 重构）**
+- 状态：**已定（设计决策，2026-12-15；A–G 已关闭；2026-12-16 验收通过，Stage 2–3 关闭；实施归 Stage 4 M7 SECRETARY：主体已落、E2E 29/29 通过（2026-12-16），待 boss 验收）**
 - 日期：2026-12-15
 - 关联：[CR-003 Secretary](../../changes/CR-003-secretary-role.md)、[D1 领域模型](../../stage3/D1-architecture-overview.md)、[D3 工具/API](../../stage3/D3-tools-api-contracts.md)、[D4 存储](../../stage3/D4-storage-autogit.md)、[D5 审计/安全](../../stage3/D5-observability-security-packaging.md)、[D6 测试](../../stage3/D6-testing-ci-frontend.md)、[D8 Hub–Node](../../stage3/D8-hub-node-execution.md)、[M7 SECRETARY](../../stage4/M7-secretary.md)
 - 不改变：ADR-0001–0011 仍有效。本 ADR 只裁决 CR-003 带来的**角色 / 在场 / 房间 / 会议 / 知识记忆 / 审计**架构，不重开语言、runtime、传输、存储形态（SQLite + 文件 + autogit）等既有决策。
@@ -257,7 +257,7 @@ data/
 | 工具、HTTP、SSE、权限矩阵 | D3 §13 |
 | target schema、迁移、审计、知识目录 | D4 §9 |
 | 审计/安全/排障 | D5 §14 |
-| 测试/E2E 计划（未运行） | D6 §15 |
+| 测试/E2E（旧 21 条按新 IA 重写/扩展 + M7 用例；29/29 passed，2026-12-16） | D6 §15 |
 | 汇总评审 | D7 §14 |
 | 实施里程碑/验收 | Stage 4 M7 SECRETARY |
 

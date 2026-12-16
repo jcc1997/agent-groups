@@ -1,7 +1,7 @@
 # 对象模型与生命周期（v1.6）
 
 - 版本：v1.6（2026-12-15，CR-003 更新：SECRETARY、room kind / site、meeting、知识目录）
-- 状态：产品对象定义，补齐 PRD 的基础对象定义（待验收）
+- 状态：产品对象定义，补齐 PRD 的基础对象定义（已验收关闭，2026-12-16）
 - 目的：统一 Project / Requirement / Task / Room / Meeting / Message / Agent / Notification / Evidence / Whiteboard / Knowledge 的创建、状态、归档、删除、权限和关联
 - 原则：boss 看到的是少而稳定的对象；leader / niuma / secretary 在内部处理细节；所有对象可追溯，不物理删除（SECRETARY 不提供删除）。
 - 关联：[26-secretary-role.md](26-secretary-role.md) · [27-site-and-rooms.md](27-site-and-rooms.md) · [17-agent-configuration.md](17-agent-configuration.md)

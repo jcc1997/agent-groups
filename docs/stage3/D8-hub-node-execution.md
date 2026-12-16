@@ -384,7 +384,7 @@ GET    /agents                + nodeId（M6.3 第一片）；processState/sessio
   - `internal/node`：`TestExecutor*`（生命周期/参数校验/DSH fallback/错误脱敏/Snapshot）、`TestExecutorPerAgentFIFO`、`TestExecutorDifferentAgentsRunConcurrently`、`TestAckCacheFIFOEviction`、`TestRunWSStartDeliverEventsRevoke`、`TestRunWSProtocolMismatch`、`TestRunWSAuthRejected`、`TestRunWSDoesNotBlockReadLoopOnSlowSpawn`、`TestRunWSDecodesAckMatchesFrameID`、`TestCapabilitiesFakeRuntimeGate`；
   - `internal/app`：`TestNodeBrokerStartDeliverStopAndEvents` 等 4 条 broker 测试、`TestPlacement*` 5 条；
   - `internal/hub`：`TestNodeWebSocketHelloAndHeartbeat`、`TestNodeWebSocketRejectsProtocolMismatch`、`TestNodeWebSocketDrivesAgentStartDeliverStop`；Node API（join/heartbeat/rename/revoke、错误 token）。
-- **UI 回归**：Playwright E2E as-built **21/21 通过**（2026-12-16 复跑；含 N1 节点管理；`16-skills` 已适配 prompt artifacts 在 local node 数据目录 `<hubDataDir>-node/agents/<id>/prompt`）。
+- **UI 回归**：Playwright E2E 阶段基线 **21/21 通过**（2026-12-16 复跑；含 N1 节点管理；`16-skills` 已适配 prompt artifacts 在 local node 数据目录 `<hubDataDir>-node/agents/<id>/prompt`）；Stage 4 重构后（2026-12-16 终态）为 23 spec 文件 / 29 tests，**29/29 passed**。
 - 历史：Stage2 S4/S5 真实 Claude/Codex/远程 Linux Node 连接层证据。
 
 未覆盖 / 仍待：M6-F5–F12（sleep/wake、seq/replay、重启恢复、撤销端到端、远程 Linux 验收）；真实 runtime CLI 的 Node 端执行（harness 只用 fake）；UI 节点选择器（未做）；15s WSS heartbeat 周期（单测覆盖，harness 走 HTTP heartbeat）；`cancel` 帧（单测覆盖，harness 未断言）。

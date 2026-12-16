@@ -1,6 +1,6 @@
 # 可点击原型（CR-003 版）
 
-- 状态：**CR-003 Secretary / site / 全局会议原型**（2026-12-15 重新打开 Stage 1 后更新，可 review）
+- 状态：**CR-003 Secretary / site / 全局会议原型**（2026-12-15 更新；已随 Stage 1 验收关闭，2026-12-16）
 - **canonical 主原型**：[`ui-design/prototype-vue/`](ui-design/prototype-vue/)（Vue 3.5 + TS + Vite 7，**与 web 同栈**；不再使用 Vue 3.6 Vapor）
 - 性质：纯前端 mock，无后端、无真实 agent；**组件、样式、tokens、types、site 计算逻辑按“可直接复制进 web”的标准编写**
 - 视觉：Layer 2 [`ui-design/visual-system.md`](ui-design/visual-system.md)；通用方法见 [`ui-design/ui-framework.md`](ui-design/ui-framework.md)

@@ -488,7 +488,7 @@ sequenceDiagram
 13. **adapter 层保留但不再是进程**：codex/claude/pi 的协议 driver 是 hub 内库 + 每 agent 一个 goroutine；DSH 仍为 hub 内控制面 + dsh 进程内插件。
 14. **记录原披露缺口**：v0.2 把"adapter 是独立进程"当前置假设，没有在 Stage 3 披露方案对比；本次补 D2 v0.3 §1.1.1 + ADR-0003 修订，并要求后续架构级选择必须写 alternatives + trade-off + 结论。
 
-### 已确认（CR-003 A–G，2026-12-15；2026-12-16 验收通过，Stage 3 关闭；M7 待实施（M6 后））
+### 已确认（CR-003 A–G，2026-12-15；2026-12-16 验收通过，Stage 3 关闭；M7 主体已落、E2E 29/29 通过（2026-12-16），待 boss 验收）
 
 15. **SECRETARY**：全局唯一、一等 `role=secretary` agent（普通 runtime agent）；纳入 v1；onboarding 06 必选创建、Settings 配置、可启停/重启/重置会话、不可删除；不进入 Agents 普通列表。
 16. **能力/规则边界**：secretary 与 boss 同级、几乎相同能力，不做额外 per-tool 裁剪；规则（删除、确认等）在 prompt/skill/hard rules；身份/审计独立（自己的 token、authorKind=secretary、audit actor=secretary/delegatedBy=boss）。
@@ -595,4 +595,4 @@ Agent 进程（dsh/codex/claude/pi 本体）
 - 迁移：`agent_sites`、rooms kind 重映射、`meetings`/`meeting_participants`、`messages.author_kind`、`audit_log.delegated_by`、drop `boss_memories`、knowledge 目录与白板目标路径；
 - 工具/HTTP：`whoami`/`room_enter`/`room_say` 的 site 语义、meeting 接口、secretary 管理工具、knowledge_*；
 - UI：Leader 列表顶部秘书 tab、boss room、全局会议列表、site 展示、Settings → Secretary、onboarding 8 步、@secretary；
-- 测试：D6 §15 的 M7 用例（计划，未运行）；验收清单见 [M7](../stage4/M7-secretary.md)。
+- 测试：D6 §15 的 M7 用例已落地并验证（E2E 29/29 passed；旧 21 条按新 IA 重写/扩展 + M7 用例）；验收清单见 [M7](../stage4/M7-secretary.md)，待 boss 验收。

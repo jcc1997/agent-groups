@@ -1,7 +1,7 @@
 # Site 与房间模型
 
 - 版本：v1.0（2026-12-15，CR-003）
-- 状态：产品定义（待验收）
+- 状态：产品定义（已验收关闭，2026-12-16）
 - 关联：[26-secretary-role.md](26-secretary-role.md) · [16-object-model-and-lifecycle.md](16-object-model-and-lifecycle.md) · [15-ui-interaction-spec.md](15-ui-interaction-spec.md) · [`screens/secretary.md`](screens/secretary.md) · [`screens/leaders.md`](screens/leaders.md) · [`screens/meetings.md`](screens/meetings.md) · [`screens/meeting-room.md`](screens/meeting-room.md) · [`screens/acceptance-room.md`](screens/acceptance-room.md)
 - 依据：[`../changes/CR-003-secretary-role.md`](../changes/CR-003-secretary-role.md) §A / §D / §E
 

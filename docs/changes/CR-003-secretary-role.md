@@ -1,7 +1,7 @@
 # CR-003：SECRETARY（全局秘书 / Boss Chief of Staff）
 
 - 日期：2026-12-15
-- 状态：**已批准（2026-12-15）：A–G 已关闭，纳入 v1；已验收（2026-12-16）：Stage1–3 验收通过并关闭；实施中（归 Stage 4 重构；M7 待 M6 后实施）**
+- 状态：**已批准（2026-12-15）：A–G 已关闭，纳入 v1；已验收（2026-12-16）：Stage1–3 验收通过并关闭；M7 主体已落、E2E 29/29 通过（2026-12-16，Stage 4 重构），待 boss 验收**——W1–W11 主体实现见 [M7-secretary.md](../stage4/M7-secretary.md) 的 as-built 注记；Stage 4 尚未关闭
 - 关联：[Stage1 17 agent 配置](../stage1/17-agent-configuration.md)、[D1 领域模型](../stage3/D1-architecture-overview.md)、[D3 工具/API](../stage3/D3-tools-api-contracts.md)、[会议实现](../../internal/app/meetings.go)
 
 ## 1. 产品意图

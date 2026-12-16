@@ -1,6 +1,6 @@
 # Stage 4 重构 · 前端还原计划
 
-- 状态：2026-12-16 · fe-audit 只读审计产出（不改生产代码/测试，不 commit；写集仅本文件）。
+- 状态：**主体已落地并验证（2026-12-16）**——原为 fe-audit 只读审计产出（不改生产代码/测试，不 commit）；本轮已按 A–F 片执行前端还原；验证结果：E2E 29/29 passed（23 spec 文件 / 29 tests，单 runner）、`pnpm audit:spacing` 通过、`tokens.css` 与原型 diff 为空；待 boss 验收（Stage 4 尚未关闭）；当前状态见 [stage4/README.md](README.md) 与 [ROADMAP.md](../../ROADMAP.md)。
 - 事实源：canonical 原型 `docs/stage1/ui-design/prototype-vue/`（CR-003；Vue 3.5 + TS + Vite，组件用 props 回调、hash 路由适配层）、`prototype-ui-spec.md`、`visual-diff/cr003/` 12 张验收图；现 `web/src/**`；`test/e2e` 21 条。
 - 结论：**UI 以原型为唯一真源**。保留 `web/src/api/**` + `stores/**` 的真实数据层，把 router / App 组合 / shell / pages / 共享组件 / styles 换成原型版；原型 `data.ts` + `App.vue` mock state 不复制；§6 的真实能力全部接进原型 IA，不丢。
 - 基线：web/src 112 文件、8 个 CSS；原型 107 文件、13 个 CSS（多 board/meeting/meetings/message-width/secretary/skills）。`styles/tokens.css` 两边 `diff` 为空——**不要改 token**；原型 `index.html` 有 `@layer tokens, base, components, pages, utilities;`，`main.ts` 的 CSS import 顺序就是层序，web 照抄。
@@ -108,6 +108,6 @@
 
 ## 7. 验收门禁与待拍板
 
-- 完成定义：§1 全部 route 可达；`grep` 无原型 `data.ts`/mock 引用；§6 能力逐条可点；§4 硬规则逐条对照 `visual-diff/cr003/`（1440/1200/900/721/390 五档 + 移动三档）；`pnpm -C web typecheck && build`、`audit:spacing` 绿；`make check` 绿；改写后的 E2E（21 条 + M7 新用例）全绿；`tokens.css` diff 空。
+- 完成定义：§1 全部 route 可达；`grep` 无原型 `data.ts`/mock 引用；§6 能力逐条可点；§4 硬规则逐条对照 `visual-diff/cr003/`（1440/1200/900/721/390 五档 + 移动三档）；`pnpm -C web typecheck && build`、`audit:spacing` 绿；`make check` 绿；改写后的 E2E（21 条 + M7 新用例）全绿（2026-12-16 最终：23 spec 文件 / 29 tests，29/29 passed）；`tokens.css` diff 空。
 - 待拍板（lead/be-audit）：① 知识全文搜索是否新增 `GET /knowledge/search`（否则 Cmd+K 只搜 list）；② 图片上送/消息 token 富文本无后端契约 → 本期隐藏还是加附件 API；③ `@vueuse/core` 依赖允许；④ A 首片合入窗口（其余片在此期间基于其冻结契约开发）；⑤ M7 后端契约冻结的 endpoint 命名（本文件按 D3 §13.7，最终以 be-audit 为准回写）。
 - 风险 top3：E2E 选择器/路由大改（21 条全红期）；A 冻结 contract 后返工；M7 后端未落（B/C/D 只能先按契约做组件，联调需等 be 片）。

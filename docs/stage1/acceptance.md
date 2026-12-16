@@ -37,7 +37,7 @@
 
 - Stage 2–4 已为 CR-003 重新打开并更新：ADR-0012、D1–D8 CR-003 增量、M7 SECRETARY 里程碑（见 `../stage2/`、`../stage3/`、`../stage4/M7-secretary.md`）；
 - 原型已按 CR-003 更新、并与 `web/` 同 Vue 3.5 栈（见 `13-prototype.md`）；
-- 生产实现阶段（M7）待做：白板目标路径迁移（保持 markdown 页）、`secretary-duty` / `role_secretary` 正文定稿、E2E 用例改写与真实 API 接入。
+- 生产实现阶段（M7）：2026-12-16 已随「Stage 4 重构」主体落地（schema v7、白板新路径、`secretary-duty` / `role_secretary`、E2E 29/29 通过）；**待 boss 最终验收，Stage 4 尚未关闭**，见 [M7-secretary.md](../stage4/M7-secretary.md)、[ROADMAP](../../ROADMAP.md)。
 - 原型已知限制见 [13-prototype.md](13-prototype.md)「非目标」。
 
 ## 已知原型限制（不作为 Stage 1 阻塞）

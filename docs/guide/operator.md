@@ -12,7 +12,7 @@ make build          # 构建前端 → 内嵌进 Go 二进制 → bin/agent-grou
 make test           # 单元测试
 ```
 
-产物是单文件 `bin/agent-groups`：包含 hub、内嵌 Web UI、DSH 插件的管理逻辑；运行时**只有两类进程**：hub 进程 + agent 进程（dsh / codex / claude / pi 本体）。
+产物是单文件 `bin/agent-groups`：包含 hub、内嵌 Web UI、DSH 插件的管理逻辑；运行时进程为 **hub 进程 + ag-node 执行节点进程 + agent 进程**（dsh / codex / claude / pi 本体由节点上的 runtime 拉起）。hub 是控制面；单机安装时 hub 会自动拉起本机节点（`agent-groups node run`），agent 仍由节点执行。
 
 > 不要用裸 `go build`：前端没有内嵌时 hub 仍能启动，但 `GET /` 返回 503 `WEB_NOT_BUILT`。
 
@@ -27,6 +27,7 @@ nohup ./bin/agent-groups --data-dir ./data >> ./data/stdout.log 2>&1 &
 ```
 
 - 默认数据目录：`--data-dir` > `$AG_HOME` > `~/.agent-groups`；
+- 本机自动节点使用相邻数据目录 `<data>-node`（如默认 `~/.agent-groups-node`），与 hub 数据目录分开、不进 hub 自动 git；执行节点的工作区根默认 `~/.agent-groups-workspace`（可由 `AG_NODE_WORKSPACE_ROOT` 覆盖），每个 agent 的工作目录为 `<workspaceRoot>/<agentId>`；
 - 启动参数：`--host`（默认 127.0.0.1）、`--port`（默认 4517）、`--data-dir`；均为启动覆盖，不写回 `config.toml`；
 - 首次启动会生成 `config.toml`、初始化 `hub.db`，并打印**一次性 boss token URL**；之后启动不再打印 token（见 §4）；
 - 停止：前台 `Ctrl+C`；后台 `kill <pid>`（SIGTERM 优雅退出）。
@@ -51,14 +52,17 @@ make dev-hub    # 只起 hub（热重载），不开 Vite
 ├─ hub.db               # SQLite（WAL；不进 git）
 ├─ .git/                # 文件型数据自动 commit（无 remote）
 ├─ hub.sock             # hub ↔ agent 运行时控制通道（DSH）
-├─ agents/<agentId>/    # 每个 agent 的工作目录/会话/日志（不进 git）
-│  ├─ work/             # runtime cwd（代码/临时输出 .agent-groups/tmp/）
-│  ├─ dsh-home/         # DSH 独立 HOME（仅 DSH agent）
-│  ├─ host.log / driver.log / agent.pid / ready.json / agent.json
-├─ projects/<projectId>/knowledge/  # 知识库 markdown（进 git）
-├─ boards/<requirementId>/          # 需求白板 markdown（进 git）
-└─ logs/                # 异步构建/exec 日志（不进 git）
+├─ agents/<agentId>.json # agent token 文件（0600，不进 git；不再是 <id>/agent.json）
+├─ tmp/<agentId>/.agent-groups/tmp/  # agent 临时输出（大输出走这里；不进 git）
+├─ knowledge/agents/<agentId>/       # 自由文档：agent 自身开放项/简报等（进 git）
+├─ knowledge/boss/                   # 自由文档：boss 偏好等，秘书维护（进 git）
+├─ projects/<projectId>/knowledge/   # 项目知识库 markdown（进 git）
+├─ projects/<projectId>/requirements/<requirementId>/board/<pageId>.md  # 需求白板（进 git；旧 boards/ 不迁）
+├─ logs/                # hub/节点日志、turn 记录等（不进 git）
+└─ obs/                 # traces/metrics（不进 git）
 ```
+
+以上是 hub 数据目录；agent 的实际工作目录/会话由执行节点管理（默认见上 `<workspaceRoot>/<agentId>`），节点自身数据在 `<data>-node`（`node.json`、节点日志/工作区等）。Stage 4 重构不保留旧数据：旧 `agents/<id>/`、旧 `boards/`、旧 `todos`/`boss_memories` 等不迁移。
 
 权限：数据目录 0700；`config.toml`/DB/agent 文件 0600。**只监听 127.0.0.1**，不要直接暴露公网；确需外部访问请自行反代 + HTTPS。
 
@@ -107,8 +111,8 @@ max_per_agent_mb = 200  # 单 agent tmp 上限
 ## 5.1 团队（niuma）与工作区
 
 - leader 是团队负责人，可通过 UI（Leader 配置 → 团队）或 MCP 工具 `worker_spawn/list/stop/config` 管理 niuma；niuma 继承 leader 的 runtime/model/权限（可覆盖），**skills 不继承**，由 leader 在创建/配置 niuma 时从共享仓库选择，人数上限 `max_niuma`（默认 5，1–20）；
-- niuma 与 leader 的沟通在 kind=work 团队房间（boss 不可读，只可见 niuma 状态/任务）；
-- 项目仓库：项目可配置 `repo_url/default_branch`（创建时 clone；为空则本地 git init）；每个 agent 在其默认项目下有独立 worktree（`<data>/workspaces/<projectId>/wt/<agentId>`，分支 `agent/<agentId>`），runtime cwd = worktree；
+- niuma 与 leader 的沟通在每个 leader 的共享 office 房间（kind=office，多 niuma 共处；boss/secretary 不可见、不可读，只可见 niuma 状态/任务）；
+- 项目仓库：项目可配置 `repo_url/default_branch`（创建时 clone；为空则本地 git init）；agent 工作区/项目仓库目录由执行节点管理（节点工作区根默认 `~/.agent-groups-workspace`）；具体 worktree 路径以节点配置与项目配置为准；
 
 ## 6. Runtime 准备
 
@@ -127,7 +131,7 @@ max_per_agent_mb = 200  # 单 agent tmp 上限
 
 ## 8. 自动 git 与数据恢复
 
-- 自动 git 覆盖**文件型数据**：`projects/`（知识库）、`boards/`（白板）、`config.toml`；**DB / workspaces / logs / agents / tmp 全部 ignore**；
+- 自动 git 覆盖**文件型数据**：`projects/`（项目知识库 + 白板新路径 `projects/<pid>/requirements/<rid>/board/`）、`knowledge/agents/`、`knowledge/boss/`、`config.toml`；**DB / workspaces / logs / tmp / 根 `agents/`（token 文件）/ `obs/` 全部 ignore**（`.gitignore` 用 anchored `/agents/`，确保 `knowledge/agents/**` 进入 git）；旧裸 `agents/` 规则会被自动修正为 `/agents/`；
 - 触发：配置保存、知识库/白板写入、需求创建/更新、验收裁决、agent 创建、迁移前 checkpoint、每日快照；防抖 5s，commit message `auto: <trigger> <summary>`；
 - 查看：`git -C <data> log --oneline`；状态：设置页或 `GET /api/v1/autogit/status`；
 - 恢复文件型数据：`git -C <data> checkout -- <path>`；**DB 无备份**（ADR-0010），DB 恢复只能靠重装/迁移脚本；
