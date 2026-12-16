@@ -390,7 +390,7 @@ func SkillContent(id string) (title, content string) {
 // PlatformIntro is the first prompt layer: fixed product explanation. It is
 // owned by the product, never edited through config.
 func PlatformIntro() string {
-	return "Agent Groups 是一个自托管、单机的 AI 团队平台。boss 给目标和判断，leader 负责理解目标、拆解任务、协调团队，niuma 负责执行具体任务；平台用直聊、会议、验收房间和需求/任务组织协作。"
+	return "Agent Groups 是一个自托管的多 agent 协作平台：Hub 用 room（跨 runtime 的团队聊天室）、知识与记忆、工具调用等基础设施，让 agent 像团队用钉钉 / 飞书一样组织协作、与 boss 协作。平台只提供能力，不规定如何组队、分工或汇报；这些由 skills、system prompt、AGENTS.md 约定。"
 }
 
 // RoleCommon is the second prompt layer: the common responsibilities and

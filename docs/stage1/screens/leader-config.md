@@ -54,7 +54,7 @@ Leader 配置：Brave Alice
 
 | 层 | 来源 | 可编辑 | 说明 |
 |---|---|---|---|
-| 平台介绍 | 产品固定 | 否 | Agent Groups 是什么、boss/secretary/leader/niuma、房间 / site / 需求 / 任务模型 |
+| 平台介绍 | 产品固定 | 否 | Agent Groups 是什么与平台边界：Hub 提供 room / 知识 / 记忆 / 工具等基础设施，how-to 在 skills / system prompt / AGENTS.md |
 | 角色通用职责 | 全局配置 | 全局 | leader 通用职责；设置 → 提示词 中编辑 |
 | 专属 prompt | boss 配置 | 是 | 该 leader 的偏好、汇报方式、额外职责 |
 | 选中的 Skills | Skills 仓库 | 本页 Skills 区 | 默认平台默认项 |

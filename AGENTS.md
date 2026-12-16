@@ -1,5 +1,14 @@
 # AGENTS.md — Agent Groups 仓库约定
 
+## 架构分层：基础设施 vs 协作指引
+
+Agent Groups 分两层，写代码或写 prompt 时先分清：
+
+1. **Hub 提供能力基础设施**：通过 room（跨 runtime 的团队聊天室）、知识与记忆、工具调用等，让 agent 像团队用钉钉 / 飞书一样组织协作、和 boss 协作。Hub 只提供能力，不规定怎么组队、分工或汇报。
+2. **How to group up 写在指引里**：skills、system prompt、AGENTS.md 约定协作方式、角色分工和汇报习惯；这些不是 Hub 代码里的硬流程。
+
+一句话：**能力放 Hub，协作习惯放指引。**
+
 ## 数据目录：测试 vs 正式（最重要）
 
 | 目录 | 用途 | 能否随意操作 |

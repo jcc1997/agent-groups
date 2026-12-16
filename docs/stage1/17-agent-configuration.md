@@ -10,7 +10,7 @@ agent 行为由 4 层提示词 + 固定硬规则组成：
 
 | 层 | 内容 | 谁可改 |
 |---|---|---|
-| 1. 平台介绍 | Agent Groups 是什么、boss / secretary / leader / niuma、房间 / 需求 / 任务模型、平台边界 | 产品内置，不可改 |
+| 1. 平台介绍 | Agent Groups 是什么与平台边界：Hub 提供 room / 知识 / 记忆 / 工具等协作基础设施；how-to 在 skills / system prompt / AGENTS.md | 产品内置，不可改 |
 | 2. 角色通用职责 | `role_leader` / `role_niuma` / `role_secretary` 各自的通用职责与边界 | 全局设置中可编辑 |
 | 3. Agent 专属 prompt | 该 agent 的偏好、汇报方式、额外职责 | leader / secretary 由 boss；niuma 由 leader 创建时填写 |
 | 4. Skills | 共享仓库中该 agent 已选且启用的条目 | boss / leader 按仓库规则 |
@@ -27,9 +27,9 @@ agent 行为由 4 层提示词 + 固定硬规则组成：
 
 - 产品固定文案，随产品版本更新；
 - 不进入 config.toml，不允许用户覆盖；
-- 内容只解释平台概念和边界，不承载具体 agent 偏好；
+- 只解释平台是什么、提供哪些能力与边界；**不规定如何组队、分工或汇报**（这些由 skills / system prompt / AGENTS.md 表达）；
+- 角色与具体职责放在角色通用职责 / 专属 prompt / skills，不在平台介绍展开，也不承载具体 agent 偏好；
 - 安全 / 回复硬规则单独固定，不与平台介绍混合；
-- 必须介绍 secretary 是全局唯一、boss 的幕僚长、只对接 leader（[26](26-secretary-role.md)）。
 
 ### 1.3 角色通用职责
 
