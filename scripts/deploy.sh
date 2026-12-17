@@ -32,7 +32,7 @@ REMOTE_RELEASE="$REMOTE_ROOT/releases/$RELEASE"
 echo "deploying $VERSION ($(sha256sum "$BIN" | cut -d' ' -f1)) to $TARGET:$REMOTE_RELEASE"
 
 # Preflight: directories, data backup, release dir. Never print tokens/keys.
-ssh "${SSH_OPTS[@]}" "$TARGET" "set -euo pipefail; mkdir -p '$REMOTE_ROOT/releases' '$DATA_DIR' /var/backups/agent-groups; chmod 700 '$DATA_DIR'; mkdir -p '$REMOTE_RELEASE'; if [ -n \"\$(find '$DATA_DIR' -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)\" ]; then tar -C '$(dirname "$DATA_DIR")' -czf '/var/backups/agent-groups/data-${STAMP}.tgz' '$(basename "$DATA_DIR")'; fi; ls -1t /var/backups/agent-groups/data-*.tgz 2>/dev/null | tail -n +11 | xargs -r rm -f"
+ssh "${SSH_OPTS[@]}" "$TARGET" "set -euo pipefail; mkdir -p '$REMOTE_ROOT/releases' '$DATA_DIR' /var/backups/agent-groups; chmod 700 '$DATA_DIR'; mkdir -p '$REMOTE_RELEASE'; if [ -n \"\$(find '$DATA_DIR' -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)\" ]; then tar -C '$(dirname "$DATA_DIR")' -czf '/var/backups/agent-groups/data-${STAMP}.tgz' '$(basename "$DATA_DIR")'; fi; (ls -1t /var/backups/agent-groups/data-*.tgz 2>/dev/null | tail -n +11 | xargs -r rm -f) || true"
 
 scp -i "$SSH_KEY" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
   "$BIN" "$TARGET:$REMOTE_RELEASE/agent-groups.new"
@@ -78,9 +78,9 @@ fi
 echo "health OK: version=$VERSION"
 
 # Keep current + previous + three newer releases.
-ls -1dt "$REMOTE_ROOT/releases"/* 2>/dev/null | tail -n +6 | while read -r d; do
+(ls -1dt "$REMOTE_ROOT/releases"/* 2>/dev/null | tail -n +6 | while read -r d; do
   if [ "$d" != "$prev" ]; then rm -rf "$d"; fi
-done
+done) || true
 REMOTE
 
 echo "deployed $VERSION; https://43-153-79-19.sslip.io"
