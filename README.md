@@ -1,6 +1,6 @@
 # Agent Groups
 
-> 一个人管理一支 AI 团队的自托管平台。**Stage 4 已于 2026-12-17 验收关闭；Stage 5 进行中（M8–M14，当前 M8：OpenCode runtime）**。验收记录：[`docs/stage4/acceptance.md`](docs/stage4/acceptance.md)；Stage 5 里程碑与遗留：[`docs/stage5/README.md`](docs/stage5/README.md) §0.1。v1 对外文档重建在 M11，本 README 仍是过渡版。
+> 一个人管理一支 AI 团队的自托管平台。**Stage 4 已于 2026-12-17 验收关闭；Stage 5 进行中（M8 完成：OpenCode 第 5 runtime；下一步 M9 角色层落地，先给 boss 看）**。验收记录：[`docs/stage4/acceptance.md`](docs/stage4/acceptance.md)；Stage 5 里程碑与遗留：[`docs/stage5/README.md`](docs/stage5/README.md) §0.1。v1 对外文档重建在 M11，本 README 仍是过渡版。
 
 ## 它是什么
 
@@ -93,9 +93,10 @@ make dev-hub    # 只起 hub，热重载同上；不开 Vite
 
 ## 当前状态与已知限制
 
-**Stage 4 已验收关闭（2026-12-17）；Stage 5 进行中（M8–M14）。**
+**Stage 4 已验收关闭（2026-12-17）；Stage 5 进行中（M8 完成，下一步 M9）。**
 
 - 已交付：M6.3b–M6.7（Node 分布式执行：sleep/wake、schema v8 seq/replay、reconcile/revoke、跨机验证）、M7 SECRETARY、CR-004 卡片即消息、Stage 1 原型前端还原；`make check` / `go test ./...` 绿、E2E 29/29、distributed F1–F11 本地/远程 ALL PASS、F12 真实 Claude smoke PASS（详见 [`docs/stage4/acceptance.md`](docs/stage4/acceptance.md)、[`docs/stage4/evidence/README.md`](docs/stage4/evidence/README.md)）；
-- Stage 5 当前 M8：接入 OpenCode 第 5 个 runtime（含免费模型真实 smoke），见 [`docs/stage5/opencode-runtime.md`](docs/stage5/opencode-runtime.md)；
+- Stage 5 **M8 已完成（2026-12-17）**：接入 OpenCode 第 5 个 runtime（提交 `82e3ea8`；真实免费模型 smoke 2 个 PASS；最终门禁 make check / E2E 29/29 / distributed F1–F11 ALL PASS 63.0s），见 [`docs/stage5/opencode-runtime.md`](docs/stage5/opencode-runtime.md)；
+- **下一步 M9 角色层落地**：待 boss 对 [`docs/stage5/prompt-layers-design.md`](docs/stage5/prompt-layers-design.md) / 候选 [`docs/stage5/prompt-skill-candidate-01.md`](docs/stage5/prompt-skill-candidate-01.md) 反馈后启动；交付后先给 boss 看/确认，再进入 M10；M14 自举由 boss 实操，工程侧交付自举 skill（见 [`docs/stage5/README.md`](docs/stage5/README.md) §0.1）；
 - 已知边界与后置（公网直连 TLS/部署硬化、远程 tmp 跨机传输、真实 runtime 覆盖、偶发 SQLite 锁等）随 Stage 4 验收接受，由 Stage 5 M8–M14 处理，见 [`docs/stage5/README.md`](docs/stage5/README.md) §0.1；
 - `make build` 才会内嵌前端；token 丢失当前只能重置数据目录（Stage 5 补 CLI）；容器/镜像/exec 已移出 v1（Stage Extra）。

@@ -1,6 +1,6 @@
 # Stage 5 设计：固定协作流程 + 可编辑角色人格 / 模板 / Skills 权限
 
-- 状态：**设计稿，待 boss 审；M9 实施前确认**（2026-12-17，基于 HEAD `6ed11d9` 审计）；待 boss 审 + Frame 实测（方法见 [`prompt-skill-frame.md`](prompt-skill-frame.md)，本稿不重复）。
+- 状态：**设计稿，待 boss 审；M9 实施前确认；候选 prompt/skill（[prompt-skill-candidate-01.md](prompt-skill-candidate-01.md)）已交 boss 看（待反馈）**（2026-12-17，基于 HEAD `6ed11d9` 审计）；待 boss 审 + Frame 实测（方法见 [`prompt-skill-frame.md`](prompt-skill-frame.md)，本稿不重复）。
 - 范围：只定“放哪一层、怎么编辑、怎么存、怎么选”；具体 workflow / 人格 / skill 文案由 Frame + boss 定，本稿不写、不评。
 - 对齐 boss 分层：固定 prompt 只留 **平台介绍/能力** + **协作流程**（brief / leader 经 niuma / secretary 职责 / leader→boss rollup）；必要工具/安全硬边界固定但不算人格。Secretary 人格可编辑；Leader 人格是多套模板（创建时选、改后可存自定义复用）；非平台自带 skills 由 boss / leader / secretary 自建；niuma 专属 prompt 仍由 leader 配（niuma 是否自建 skill 未定）。
 - 层命名与 Frame 对齐：**L0 固定层**（PlatformIntro + CollaborationWorkflow）、**L1 执行边界**（HardRules / 工具事实 / 身份 / 审批 / 安全）、**L2 人格**（Persona / 模板）、**L3 Skills**；注入顺序见 §2（L1 虽最后注入，归属仍是执行边界、不是人格）。
