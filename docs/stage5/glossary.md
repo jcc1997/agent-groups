@@ -1,6 +1,6 @@
 # Agent-facing Glossary（协作术语表候选 v0）
 
-- 状态：**候选 v0，待 boss 审（2026-12-17）**；**已作为固定 L0 的 `Terms we use` 段嵌入 `internal/domain/agents/prompts/collaboration-workflow.md`（PromptVersion `prompt-v3`）**，所有角色、所有 runtime 都会直接收到；本文件是审核/说明版，**不是运行时读取的 skill**。
+- 状态：**候选 v0（2026-12-17；boss 已确认 Handback / Swarm 等术语）**；**已作为固定 L0 的 `Terms we use` 段嵌入 `internal/domain/agents/prompts/collaboration-workflow.md`（PromptVersion `prompt-v5`）**，所有角色、所有 runtime 都会直接收到；本文件是审核/说明版，**不是运行时读取的 skill**。
 - **为什么不做成 skill**：这些是协作流程本身用的词，必须始终可见——niuma 不使用 `skill_*`、DSH native 不折叠 prompt-mode skills、skill 还要靠选择/默认；固定 L0 才能保证 leader / secretary / niuma 都看到。`project-playbook` 是 how-to skill；这个术语表是协作语言。
 - **只收 agent 需要理解并使用的协作术语**。产品/平台概念（Persona、Skill、Acceptance、Task、Requirement 等）不进这张表，留在各自工具/文档里。
 - 英文词用于 prompt / skill；中文只用于审核与说明。一个词只有一个含义；prompt/skill 可以直接引用（如 “write a Brief”），不再各写一套解释。
@@ -9,7 +9,7 @@
 
 ## 关系
 
-**Frame**（leader 先定框）→ **Brief**（leader 给 niuma 的活）→ **Handback**（niuma 交回的结果）→ **Rollup**（leader 给 boss 的结论）。**Playbook** 就是这个项目怎么运转（how this project runs）；`project-playbook` skill 是 **how to build a playbook**。
+**Frame**（leader 先定框）→ 考虑 **Swarm**（怎么并行拆活）→ **Brief**（leader 给 niuma 的活）→ **Handback**（niuma 交回的结果）→ **Rollup**（leader 给 boss 的结论）。**Playbook** 就是这个项目怎么运转（how this project runs）；`project-playbook` skill 是 **how to build a playbook**。
 
 ## 术语
 
@@ -29,6 +29,14 @@
 - **谁/何时**：leader 写、niuma 执行；可以写在 task / room / 给 niuma 的消息里。
 - **下一步**：niuma 按 Brief 工作 → 交 Handback。
 
+### Swarm
+
+- **是什么**：leader 把任务设计成并行工作的一种打法——把任务拆成相互独立的部分，分别给多个 niuma 发 Brief 让他们同时做，再整合他们交回的 Handback。也可以当动词用：**swarm a task**。
+- **包含**：可并行的切片；每片的边界、Brief 与负责人；依赖与共享上下文；最后在哪里整合、review。leader 对整体结果负责。
+- **不是**：不是“多开几个 niuma”；不是平台工具/对象；不是所有任务都适合——顺序强、耦合紧或 Frame 还没框清时先别硬拆。
+- **谁/何时**：leader 在 Frame 之后、写 Brief 之前考虑“能不能/怎么 Swarm”；能做就并行推进，收齐 Handback 后整合，再 Rollup。
+- **关系**：Frame →（考虑 Swarm）→ 多个 Brief → 多个 Handback → 整合/review → Rollup。
+
 ### Handback
 
 - **是什么**：niuma 对一个 Brief 的交付回复。
@@ -38,10 +46,10 @@
 
 ### Rollup
 
-- **是什么**：leader 向 boss 做的结论式汇报（阶段性、完成后或需要 boss 拍板时）。
+- **是什么**：leader 向 boss 做的**持续**结论式汇报——工作推进中、阶段性、完成后或需要 boss 拍板时都做，不是只在最后。
 - **包含**：conclusion；options 与 trade-off，加你的 recommendation；risks；需要 boss 拍板的事。
 - **不是**：不是原始 activity log；不是把 niuma 的 Handback 原样转发。
-- **谁/何时**：leader → boss；之后由 boss 定方向/拍板。
+- **谁/何时**：leader → boss，随工作推进持续做；之后由 boss 定方向/拍板。
 
 ### Playbook
 
@@ -52,8 +60,9 @@
 
 ## 用法约定
 
-- 用大写术语原名（Frame / Brief / Handback / Rollup / Playbook），不要用 summary、task brief、report 等近义词混着指同一件事。
+- 用大写术语原名（Frame / Brief / Swarm / Handback / Rollup / Playbook），不要用 summary、task brief、report 等近义词混着指同一件事。
 - **Frame vs Brief**：Frame 是“这道题是什么、什么算赢”；Brief 是“你这次具体做什么”。
+- **Swarm vs Brief**：Swarm 是 leader 设计并行打法的动作/模式；Brief 是其中发给每个 niuma 的一份具体任务。Swarm 本身不是平台对象或工具。
 - **Handback vs Rollup**：Handback 是 niuma → leader；Rollup 是 leader → boss。
 - **Playbook vs workflow**：Playbook 是那个东西（how this project runs）；workflow 是在描述它是什么（what the workflow is）。不把 workflow 当成另一个要单独维护的对象；`project-playbook` skill 是 how to build it。
 - 不新增平台对象/字段来表示这些词；它们首先是**协作语言**，落地仍是 room 消息、task、requirement 或 knowledge 里的内容。

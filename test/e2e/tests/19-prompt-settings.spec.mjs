@@ -52,7 +52,7 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
     expect(pd).not.toHaveProperty(retired);
   }
   expect(pd.defaultLeaderTemplateId).toBe('leader-design-veteran');
-  expect(pd.promptVersion).toBe('prompt-v3');
+  expect(pd.promptVersion).toBe('prompt-v5');
   for (const key of ['platformIntro', 'collaborationWorkflow', 'hardRules', 'defaultSecretaryPersona', 'defaultNiumaPersona']) {
     expect(typeof pd[key], `promptDefaults.${key}`).toBe('string');
     expect(pd[key].length, `promptDefaults.${key} length`).toBeGreaterThan(40);

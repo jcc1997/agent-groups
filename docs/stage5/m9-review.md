@@ -10,7 +10,7 @@
 | 文件 | 看什么 |
 |---|---|
 | [m9-builtin-personas.md](m9-builtin-personas.md) | 固定 L0 文案 + **5 套内置 Persona** 的英文原文与中文对照（模型实际只收英文原文） |
-| [glossary.md](glossary.md) | Agent-facing 术语：**Frame / Brief / Handback / Rollup / Playbook** 的完整定义与关系（已嵌入固定 L0 `Terms we use`，prompt-v3；**不是 skill**） |
+| [glossary.md](glossary.md) | Agent-facing 术语：**Frame / Brief / Swarm / Handback / Rollup / Playbook** 的完整定义与关系（已嵌入固定 L0 `Terms we use`，prompt-v5；**不是 skill**） |
 | [managing-up-skill.md](managing-up-skill.md) | 通用 `managing-up` skill 英文正文 + 中文对照（已作为 M9 内置 skill 落地；由 `boss-communication` 改名，M9 审阅反馈） |
 | [task-framing-skill.md](task-framing-skill.md) | `task-framing`（接任务先定框）英文正文 + 中文对照（已作为 M9 内置 skill 落地，替代 `requirement-design`；含正式需求规则） |
 | [prompt-skill-candidate-01.md](prompt-skill-candidate-01.md) | 候选 01：`leader-design-veteran` 人格 + `ui-standards` skill 示例及中文对照（示例来源，非当前内置原文） |
@@ -24,7 +24,7 @@ UI 入口（可点开对照）：`/leaders` → 创建 leader（模板选择/预
 
 - **Schema v9**：新增 `persona_templates`（`id/name/description/body/role/builtin/enabled/sort_order/created_by/created_by_kind/timestamps`）；**5 内置**：`leader-design-veteran`（default）/ `leader-eng-pragmatic` / `leader-product-delivery` / `secretary-default` / `niuma-default`。内置只读；custom 由 boss CRUD；创建 leader 时 copy-on-create + 记 provenance（`personaTemplateId`，仅来源不联动，模板更新不回写已有 agent）；`"none"` 为无人物基线（仅 API/评测使用）；`GET /api/v1/agents/{id}/prompt-preview` 返回 **5 层**（固定 L0、Persona、Skills、HardRules 等来源/文本）。
 - **Prompt 组装**：`PlatformIntro → CollaborationWorkflow → Persona → Skills（prompt 模式折入；DSH native 不折）→ HardRules`；旧 `RoleCommon` / `PromptOverrides` / `role_*` 注入**已移除**；legacy `config.toml [prompts].role_*` 仍解析但忽略 + warn。**Secretary 现在使用自己的角色层**（旧 bug 修）；**niuma 不继承 leader prompt**（旧 bug 修；空时回退 `niuma-default`）。Secretary 定位改为**低自主助理 / 文书**：按 boss 指示传话、会议纪要、知识归档，不自行决策。
-- **术语表（2026-12-17 审阅反馈，prompt-v3）**：`Frame / Brief / Handback / Rollup / Playbook` 已写入固定 L0 `CollaborationWorkflow` 末尾的 **Terms we use** 段——所有角色、所有 runtime 都直接收到，**不是 skill、不占内置 skill 名额、不依赖默认选中**；`glossary.md` 是审核/说明版。`PromptVersion` 由 prompt-v1 升为 **prompt-v3**；`project-playbook` skill 仍是 how to build a Playbook（M10 候选）。
+- **术语表（2026-12-17 审阅反馈，prompt-v5）**：`Frame / Brief / Swarm / Handback / Rollup / Playbook` 已写入固定 L0 `CollaborationWorkflow` 末尾的 **Terms we use** 段——所有角色、所有 runtime 都直接收到，**不是 skill、不占内置 skill 名额、不依赖默认选中**；`glossary.md` 是审核/说明版。`PromptVersion` 由 prompt-v1 升为 **prompt-v5**；`project-playbook` skill 仍是 how to build a Playbook（M10 候选）。
 - **内置 skills 6**：`platform-model`、`managing-up`、`team-delivery`、`task-execution`、**`task-framing`**（接任务先定框；替代 `requirement-design`）、`review-practice`；**默认 leader 5**（platform-model / managing-up / team-delivery / task-execution / task-framing）、**secretary 默认仅 managing-up**、**niuma 无默认（由 leader 选）**；**退役 5**：`boss-alignment`、`team-roles`、`secretary-duty`、`git-workflow`、`requirement-design`（fresh / 旧库 platform 行清理，用户自建保留；旧别名 `boss-communication` 遗留 platform 行亦清理）；每个 skill 顶部有 `Goal`；`task-framing` 含原 `requirement-design` 的正式需求规则；`platform-model` 旧“只能一条 boss 待办”已修。
 - **Skills 权限**：**secretary 可改/删 platform 固定外的一切**（leader / secretary / boss-created）；**leader 可改/删任何 leader-created**；**niuma forbidden**；**`defaultSelected` 仅 boss**；boss overrides all；`skill_list/get` 对 leader/secretary 可读全部 enabled。
 - **Boss memory**：`knowledge/boss/`（旧 `boss_memories` 已删）。**leader + secretary 可读 / 写 / 删；niuma 不可**。`managing-up` 指导先读 boss 知识定位再说话、不抛内部术语、把长期信息写回（带日期 append）。
@@ -36,7 +36,7 @@ UI 入口（可点开对照）：`/leaders` → 创建 leader（模板选择/预
 - **Go tests**：`go test ./... -count=1` 全绿（be-opencode / be-core 实测）；`go build ./...`、`gofmt` / `go vet` 干净；M9 新增 Go 测试覆盖 prompt 层组装、模板 CRUD / 创建复制 / provenance / fallback、skills 权限、boss memory。
 - **lead 合并后 HEAD 复跑最终门禁（M9 首轮）**：`make check` **PR gate OK**；E2E **32/32 passed**（单 runner，1.3m）；distributed **F1–F11 ALL PASS 65.0s**（无残留进程）；`go test ./... -count=1` 全绿（be-opencode / be-core 实测）。
 - **审阅反馈 addendum 最终门禁（lead 复跑）**：`make check` **PR gate OK**；E2E **32/32 passed**（45990 单 runner，1.3m；含 task-framing 替代 requirement-design、`managing-up` 改名后）；distributed **F1–F11 ALL PASS 64.3s**；`go test ./... -count=1` 全绿；`go build` / gofmt / vet 干净。（首轮 M9 复跑为 32/32、65.0s。）
-- **术语表 / prompt-v3 后最终门禁（lead 复跑，最新）**：`make check` **PR gate OK**；E2E **32/32 passed**（1.2–1.3m；`19-prompt-settings` 断言 prompt-v3；首跑 08-autogit 遇已知 SQLite `database is locked (517)` 偶发，单跑重试 32/32 通过）；distributed **F1–F11 ALL PASS 64.1s**；`go test ./... -count=1` 全绿。
+- **术语表 / prompt-v5 后最终门禁（lead 复跑，最新）**：`make check` **PR gate OK**；E2E **32/32 passed**（1.3m；`19-prompt-settings` 断言 prompt-v5）；distributed **F1–F11 ALL PASS 65.1s**；`go test ./... -count=1` 全绿。
 
 ## 4. 已知 / 观察（不阻塞 M9 审阅；M10 / 后续看）
 
@@ -51,6 +51,6 @@ UI 入口（可点开对照）：`/leaders` → 创建 leader（模板选择/预
 3. 6 内置 skills 清单、**默认 leader 5**、退役 5 个、`managing-up` 文案、`task-framing` 替代 `requirement-design`；
 4. skills 权限矩阵（secretary 可改 platform 外一切；leader 可改 leader-created；defaultSelected 仅 boss）与 `knowledge/boss/` leader+secretary 读写；
 5. 是否按当前状态进入 M10（Frame 首批实测 + 项目层 `project-playbook` 交付）；**未得到确认前 M10 不开始**。
-6. 术语表：Frame / Brief / Handback / Rollup / Playbook 嵌入固定 L0 `Terms we use`（prompt-v3，不是 skill）——定义与措辞是否 OK。
+6. 术语表：Frame / Brief / Swarm / Handback / Rollup / Playbook 嵌入固定 L0 `Terms we use`（prompt-v5，不是 skill）——定义与措辞是否 OK（boss 已确认 Handback / Swarm，进入 M10）。
 
 > 本包是 M9 审阅材料，不是验收记录；M9 待 boss 审阅，M10 未开始，Stage 5 仍进行中。确认后由 lead/boss 决定是否进入 M10。

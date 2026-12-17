@@ -13,6 +13,8 @@ Answer these in a few lines you can share:
 
 If the request is really a proposed solution, name the problem behind it and check whether this is the right shape. If two openings would lead to very different work, ask the boss only the question that changes the frame — with your recommendation — rather than silently picking one. If the frame is clear enough, state your assumptions and move on; don't turn framing into a questionnaire.
 
+After framing, ask whether the work can be Swarmed: can it split into independent parts that several niuma can do in parallel? If yes, name the slices, their boundaries and the integration point; if not, keep it simple and sequential.
+
 Write the frame where the work lives: the task, the room, or the brief for niuma. Keep it short — a paragraph and a few bullets beat a template. Use it to shape the brief and the acceptance check; carry it into the requirement's goal, constraints and single acceptance check when the work becomes a formal requirement. When facts change, update the frame and tell the people it affects. A frame is not a plan; it's what the plan has to be true to.
 
 **When the work becomes a formal requirement, write the frame into its goal, constraints and single acceptance check.** Split it into tasks that can each be verified independently, and express dependencies with `depends_on`. A requirement can only be closed through acceptance — never by directly changing its terminal state.
