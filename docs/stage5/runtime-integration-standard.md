@@ -1,7 +1,7 @@
 # Runtime 接入标准（2026-12-17，boss 确认）
 
 **适用范围**：所有现有与未来接入 Agent Groups 的 runtime（当前 Claude / Codex / Pi / DSH / OpenCode，以及以后新增的 runtime）。
-**规矩**：runtime 一律按 **per-agent 常驻 driver** 接入；**每 turn spawn 一次 one-shot CLI 不算合规的正式接入**，只能作为临时 fallback。
+**规矩**：runtime 一律按 **per-agent 常驻 driver** 接入；**不接受每 turn spawn 一次 one-shot CLI**，也不保留 one-shot fallback 路径（2026-12-17 boss 明确：OpenCode 直接删掉 `opencode run` 路径，只接受 persistent）。
 
 ## 必须满足
 
@@ -42,9 +42,9 @@
 | Codex | 长驻 `codex app-server` JSON-RPC | ✅ |
 | Pi | 长驻 `pi --mode rpc` | ✅ |
 | DSH | 长驻 Host + plugin socket | ✅ |
-| **OpenCode** | **每 turn `opencode run`（one-shot）** | ❌ **例外，M10 必须整改** |
+| **OpenCode** | **当前每 turn `opencode run`（one-shot）；正在整改为常驻 `serve --stdio`** | ❌ **例外，M10 必须整改（唯一接受形态 = persistent）** |
 
-**OpenCode 整改要求**：改成 per-agent 长驻 driver（候选入口 `opencode serve --stdio` / `opencode acp` / HTTP serve；可行性 spike 见 `opencode-persistent-spike.md`）；`opencode run` 只保留为临时 fallback 并明确标注非最终形态。在新的常驻 adapter 通过真实 2-turn smoke 前，M10 不算完成；现有 one-shot 评测数据只作 provisional，不作正式结论。
+**OpenCode 整改要求**：改成 per-agent 长驻 driver（spike 推荐 `opencode serve --stdio` v2 HTTP API；见 `opencode-persistent-spike.md`）；**直接删除 `opencode run` one-shot 路径，不保留 fallback**。在新的常驻 adapter 通过真实 2-turn smoke 前，M10 不算完成；现有 one-shot 评测数据只作 provisional，不作正式结论。
 
 ## 为什么（教训）
 
