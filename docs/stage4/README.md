@@ -15,7 +15,7 @@
 | M3 | 验收闭环（E2E E5 绿：验收房间 + 图 board/approval + 需求关闭） | ✅ 2026-12-09 |
 | M4 | 项目/需求/任务/知识库/白板/容器 + Codex/Claude/Pi adapter（DSH/Claude/Codex 真机单回合 smoke PASS；Pi 待凭据） | ✅ 2026-12-09 |
 | M5 | 会议 + 自动 git + tmp 输出策略 + SPA 内嵌 + 设置收尾（E2E E6–E10 绿） | ✅ 2026-12-09 |
-| **M6** | **Hub–Node 分布式执行（异地部署/Node/放置/休眠/replay）** | **实现+验证完成，待 boss 验收（2026-12-16）**：M6.3b 清理 / M6.4 sleep-wake / M6.5 schema v8 seq-replay-离线排队 / M6.6 reconcile-revoke-安全部署文档 / M6.7 远程 Linux 均完成；`test/distributed` F1–F11 本地 64.7s / 远程 49.7s ALL PASS（`--strict`），F12 真实 Claude sleep→wake 同 session PASS；证据见 [M6](M6-distributed-execution.md)、[evidence](evidence/README.md) |
+| **M6** | **Hub–Node 分布式执行（异地部署/Node/放置/休眠/replay）** | **实现+验证完成，待 boss 验收（2026-12-16）**：M6.3b 清理 / M6.4 sleep-wake / M6.5 schema v8 seq-replay-离线排队 / M6.6 reconcile-revoke-安全部署文档 / M6.7 远程 Linux/跨机补验均完成；`test/distributed` F1–F11 本地 64.7s / 远程 49.7s ALL PASS（`--strict`），2026-12-17 跨机 Hub↔Node（SSH 反向同端口隧道）C1–C5 ALL PASS 112.2s，F12 真实 Claude sleep→wake 同 session PASS；证据见 [M6](M6-distributed-execution.md)、[evidence](evidence/README.md) |
 | **M7** | **SECRETARY（CR-003：全局秘书、boss room、multi-leader meeting、site、自由知识目录）** | **主体已落、E2E 通过、待 boss 验收（2026-12-16，Stage 4 重构）**：W1–W11 主体实现（schema v7；M6.5 起 v8 / site×delivery / secretary 单例 / 8 步 onboarding / boss room / 全局会议 / 知识目录 / 审计 / 前端还原）；E2E 29/29 passed；**待 boss 验收**；见 [M7-secretary.md](M7-secretary.md) |
 
 当前质量门槛（2026-12-16 Stage 4 重构 + M6 收口后）：
@@ -23,8 +23,9 @@
 - **`make check` 绿**（`247d5f7`）；**`go test ./... -count=1` 全绿**；`gofmt`/`go vet` 干净；`go build ./...` 通过；**`make build` 可用**；`tokens.css` 与原型 diff 为空；`pnpm audit:spacing` 通过；
 - **E2E 全量 29/29 passed（2026-12-16，23 个 spec 文件 / 29 tests，1.2m，exit 0；schema v8 适配后，单 runner）**：`make build` 后 `E2E_HUB_PORT=45995 E2E_WEB_PORT=5273 npx playwright test`；旧 21 条已按新 IA/契约重写/扩展为 29 条，覆盖 8 步 onboarding + 06 必选 secretary、Leader 房/审批/验收、meeting request→confirm 自动跳→多 leader/site→close 回位、Secretary tab/boss room/site/SitePanel、@Secretary 冷召回+/skill、Settings Secretary、autogit/restart/embedded/migration v1→v8/team/office/OBS/ADMIN/skills/names/project/prompts/nodes；
 - **`test/distributed` F1–F11 ALL PASS**：本地 64.7s、远程 Linux（`ssh cloud`，OpenCloudOS 9.4，单 runner 同机 hub+5 nodes）49.7s，均 `--strict`、leftover processes none；schema v8 持久 seq/replay 已覆盖（[test/distributed/README.md](../../test/distributed/README.md)、[evidence/M6.7-remote-linux.md](evidence/M6.7-remote-linux.md)）；
+- **M6.7 跨机 Hub↔Node 补验 PASS（2026-12-17）**：Mac 本机 Hub ↔ `ssh cloud` Linux Node，经 `ssh -N -R 46321:127.0.0.1:46321 cloud` 同端口隧道跑真实 WSS/MCP；**C1–C5 ALL PASS，112.2s**（join/online → 远端 leader 执行/回复落库 → stop/restart 同 session → idle sleep/wake 同 session → revoke 退出/旧 token 401），fake runtime 仅远程；证据 [evidence/M6.7-cross-machine.md](evidence/M6.7-cross-machine.md)、脚本 `test/distributed/cross-machine.mjs`；
 - **M6-F12 真实 runtime smoke PASS（仅 Claude Code）**：本机真实 ag-node 上 sleep→wake 同 session 并召回上一轮 marker（[evidence/F12-real-runtime.md](evidence/F12-real-runtime.md)）；
-- 非阻塞观察 / 已知后置：SQLite 并发/快照锁偶发——并发两个 E2E runner 时曾 busy（建议单 runner）；最终验收期间 lead 单 runner 跑 `make e2e` 时 `08-autogit` 曾 1 次 `database is locked (517)`（HTTP 500 INTERNAL），立即复跑 **29/29 passed**，属已知偶发、非本次功能回归，列为后续硬化项（尚未修复）；MCP 1KB 截断需读 tmp；远程 tmp 跨机传输留 Stage 5；远程 Linux 验收为同机单 runner + fake runtime（非跨机 Hub↔Node、未跑远程真实 claude）；F12 只测 Claude（Codex/DSH/Pi 未跑，Pi 外部阻塞）；ack 丢失短路由 Go fake-WS 覆盖、`cancel` 帧 harness 未单独断言；TLS 反代/守护进程为部署文档示例，真实证书/安装器/token 轮换/HA 留 Stage 5；Cmd+K 知识全文、图片/消息富文本 token 后置；旧 `/tmp/ag-s4` 残留进程未动。
+- 非阻塞观察 / 已知后置：SQLite 并发/快照锁偶发——并发两个 E2E runner 时曾 busy（建议单 runner）；最终验收期间 lead 单 runner 跑 `make e2e` 时 `08-autogit` 曾 1 次 `database is locked (517)`（HTTP 500 INTERNAL），立即复跑 **29/29 passed**，属已知偶发、非本次功能回归，列为后续硬化项（尚未修复）；MCP 1KB 截断需读 tmp；远程 tmp 跨机传输留 Stage 5；远程 Linux 单 runner 验收为同机 hub+5 nodes + fake runtime（未跑远程真实 claude）；跨机 Hub↔Node 已单独补验（Mac Hub ↔ 远程 Linux Node，SSH 反向同端口隧道，C1–C5 ALL PASS，fake runtime；**公网直连 TLS/WSS 证书验证、跨机真实模型、跨机 F6–F8 故障注入仍未做**）；F12 只测 Claude（Codex/DSH/Pi 未跑，Pi 外部阻塞）；ack 丢失短路由 Go fake-WS 覆盖、`cancel` 帧 harness 未单独断言；TLS 反代/守护进程为部署文档示例，真实证书/安装器/token 轮换/HA 留 Stage 5；Cmd+K 知识全文、图片/消息富文本 token 后置；旧 `/tmp/ag-s4` 残留进程未动。
 
 **2026-12-14 重新打开 Stage 4**：新增 M6 异地部署/多执行节点。M0–M5 不回归；M6 完成前 Stage 4 不标记完成，Stage 5 不开始。
 
@@ -43,7 +44,7 @@
 
 - 计划/收口：[M6-distributed-execution.md](M6-distributed-execution.md)、[M6-completion-plan.md](M6-completion-plan.md)
 - 技术：[D8](../stage3/D8-hub-node-execution.md)
-- 证据：[evidence/README.md](evidence/README.md)（[M6.7-remote-linux.md](evidence/M6.7-remote-linux.md)、[F12-real-runtime.md](evidence/F12-real-runtime.md)）
+- 证据：[evidence/README.md](evidence/README.md)（[M6.7-remote-linux.md](evidence/M6.7-remote-linux.md)、[M6.7-cross-machine.md](evidence/M6.7-cross-machine.md)、[F12-real-runtime.md](evidence/F12-real-runtime.md)）
 - Flow 验收不走 UI；UI 仍用 Playwright E2E 29/29 回归。
 - headless harness：[`test/distributed/README.md`](../../test/distributed/README.md)（`node test/distributed/run.mjs`，F1–F11 ALL PASS）。
 - 实施状态：M6.1–M6.7 实现+验证完成（2026-12-16），待 boss 验收；M6.8（容器清理）已于 2026-12-15 完成。
@@ -72,11 +73,11 @@ Stage 4 = 实现 + boss 代码 review。review 导航见 [`review/README.md`](re
 ## 已知限制 / 外部阻塞（2026-12-16 M6 收口后更新）
 
 1. **真实 runtime Node 端 smoke**：M6-F12 只覆盖 Claude Code（本机真实 ag-node）；Codex/DSH/Pi 的 Node 端真实 smoke 未跑——Pi 本机无 CLI/凭据（外部阻塞），DSH provider key 仍待凭据；
-2. **远程部署/安全**：`docs/guide/distributed-node.md` 的 TLS 反代、systemd/launchd、目录权限为可复制示例；真实证书自动签发、安装器、node token 轮换 UI/API、HA 留 Stage 5；远程 tmp 跨机传输留 Stage 5；
+2. **远程部署/安全**：`docs/guide/distributed-node.md` 的 TLS 反代、systemd/launchd、目录权限为可复制示例；真实证书自动签发、安装器、node token 轮换 UI/API、HA 留 Stage 5；远程 tmp 跨机传输留 Stage 5；**跨机 Hub↔Node 已验 SSH 反向同端口隧道 + fake runtime**，但公网直连 WSS/TLS 证书验证与跨机真实模型仍未测；
 3. **远端 CI**：本地 `make check`（PR：gofmt/vet/单元/前端 typecheck）与 `make e2e`（main：build + Playwright 29 用例，单 runner）+ `test/distributed`（本地/远程 F1–F11）已就绪，但未接远端 CI runner；并发跑两个 E2E runner 时 SQLite 偶发 busy（建议单 runner）；最终验收中单 runner 亦曾 1 次 `08-autogit` `database is locked (517)`，立即复跑 29/29 passed，列为后续硬化项（见上「非阻塞观察」）；
 4. token 丢失无 CLI 找回/重置（DB 只存哈希），只能重置数据目录（Stage 5 补 `agent-groups token` 类命令）；
 5. 安装脚本/签名/公证/自动更新/nightly 仍按 D5/D6 延后到对外前；
 6. `make build` 才会把 SPA 构建产物嵌入二进制（裸 `go build` 会 503 WEB_NOT_BUILT）；
 7. （历史，CR-002 已处理）容器/镜像/exec 已移出 v1 并在 M6.8 清理；不再属于 v1 能力或已知限制；
 8. 4 runtime 的「原生 skill 发现」未实现：Skills v2 由平台统一仓库选择并注入 system prompt（DB v4 + HTTP/MCP + UI，D2/D3/D4 已记录）；版本/来源、文件导入仍按 B2/B3 待确认；DSH provider 可在创建/配置表单（model + provider）中填写并 PATCH；
-9. **已知后置**：项目/知识 boss 全文搜索（Cmd+K 知识全文）、图片/消息富文本 token 后端契约；`cancel` 帧 harness 未单独断言（单测覆盖）；15s WSS heartbeat 周期单测覆盖、harness 走 HTTP heartbeat；`agents.node_id` schema 仍 nullable（旧行首启固化）；远程 Linux 验收为同机单 runner + fake runtime（非跨机 Hub↔Node）。
+9. **已知后置**：项目/知识 boss 全文搜索（Cmd+K 知识全文）、图片/消息富文本 token 后端契约；`cancel` 帧 harness 未单独断言（单测覆盖）；15s WSS heartbeat 周期单测覆盖、harness 走 HTTP heartbeat；`agents.node_id` schema 仍 nullable（旧行首启固化）；远程单 runner 验收为同机 hub+5 nodes + fake runtime；跨机 Hub↔Node 已补验（SSH 反向同端口隧道，fake runtime；公网直连 TLS/WSS 证书验证与跨机真实模型未测）。

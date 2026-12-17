@@ -1,6 +1,6 @@
 # M6：Hub–Node 分布式执行
 
-- 状态：**M6 实现+验证完成（2026-12-16，待 boss 验收；Stage 4 尚未关闭，Stage 5 未开始）**；M6.1–M6.7 全部落地并验证：M6.3 第一片 → UI 节点选择器 + M6.3b 清理 → M6.4 sleep/wake → M6.5 schema **v8** seq/replay/离线排队 → M6.6 reconcile/revoke/安全部署文档 → M6.7 远程 Linux（`test/distributed` **F1–F11 本地 64.7s / 远程 49.7s ALL PASS，`--strict`**）+ F12 真实 Claude sleep→wake 同 session PASS；`make check`/`go test ./... -count=1` 绿、E2E **29/29 passed**（schema v8 适配后）；证据见 [evidence/README.md](evidence/README.md)（[M6.7-remote-linux.md](evidence/M6.7-remote-linux.md)、[F12-real-runtime.md](evidence/F12-real-runtime.md)）；范围不变
+- 状态：**M6 实现+验证完成（2026-12-16，待 boss 验收；Stage 4 尚未关闭，Stage 5 未开始）**；M6.1–M6.7 全部落地并验证：M6.3 第一片 → UI 节点选择器 + M6.3b 清理 → M6.4 sleep/wake → M6.5 schema **v8** seq/replay/离线排队 → M6.6 reconcile/revoke/安全部署文档 → M6.7 远程 Linux（`test/distributed` **F1–F11 本地 64.7s / 远程 49.7s ALL PASS，`--strict`**）+ F12 真实 Claude sleep→wake 同 session PASS；2026-12-17 跨机 Hub↔Node 补验（Mac Hub ↔ `ssh cloud` Linux Node，SSH 反向同端口隧道）**C1–C5 ALL PASS 112.2s**；`make check`/`go test ./... -count=1` 绿、E2E **29/29 passed**（schema v8 适配后）；证据见 [evidence/README.md](evidence/README.md)（[M6.7-remote-linux.md](evidence/M6.7-remote-linux.md)、[M6.7-cross-machine.md](evidence/M6.7-cross-machine.md)、[F12-real-runtime.md](evidence/F12-real-runtime.md)）；范围不变
 - 前置：[Stage2 ADR-0011 + S4/S5](../stage2/decisions/ADR-0011-hub-node-execution.md)、[Stage3 D8](../stage3/D8-hub-node-execution.md)、[Stage1 25](../stage1/25-distributed-execution.md)
 - 目标：Hub 纯控制面；每台执行机器 `ag-node`；agent 可跨机器运行；单机也走 hub+node 两进程
 - 非目标：不做代码/仓库管理、不做 agent 迁移、不做 run 调度、不做 Stage4 旧数据兼容
@@ -104,7 +104,9 @@
 - 跑完整 flow（见下）；
 - 记录命令、日志、delivery/session 快照。
 
-**As-built（✅ 2026-12-16 完成）**：远程 `ssh cloud`（43.153.79.19，OpenCloudOS 9.4 x86_64，2 CPU）新目录 `/tmp/ag-flow-m67-20261216-1858`，交叉编译 Linux 二进制与 harness；远程单 runner（同一 Linux 主机 hub + 5 nodes，fake runtime）**F1–F11 ALL PASS，49.7s，`--strict`，leftover processes none**；本地 **F1–F11 ALL PASS，64.7s**。首跑远程 F6 18ms 失败为 harness 竞态（`missing sessionId`：立即 idle 但 ready 事件未到），改 `waitAgentReadySession` 后全绿（test-side，非产品缺陷；最终 `run.mjs` sha256 前缀 `f58cd83d…` 本地=远程）。旧 `/tmp/ag-s4`、`/tmp/ag-flow` 只读未触碰。完整记录见 [evidence/M6.7-remote-linux.md](evidence/M6.7-remote-linux.md)。范围边界：同机单 runner，未做跨机 Hub↔Node；远程未跑真实 claude；TLS 反代/守护进程为文档示例（留 Stage 5）。
+**As-built（✅ 2026-12-16 完成）**：远程 `ssh cloud`（43.153.79.19，OpenCloudOS 9.4 x86_64，2 CPU）新目录 `/tmp/ag-flow-m67-20261216-1858`，交叉编译 Linux 二进制与 harness；远程单 runner（同一 Linux 主机 hub + 5 nodes，fake runtime）**F1–F11 ALL PASS，49.7s，`--strict`，leftover processes none**；本地 **F1–F11 ALL PASS，64.7s**。首跑远程 F6 18ms 失败为 harness 竞态（`missing sessionId`：立即 idle 但 ready 事件未到），改 `waitAgentReadySession` 后全绿（test-side，非产品缺陷；最终 `run.mjs` sha256 前缀 `f58cd83d…` 本地=远程）。旧 `/tmp/ag-s4`、`/tmp/ag-flow` 只读未触碰。完整记录见 [evidence/M6.7-remote-linux.md](evidence/M6.7-remote-linux.md)。范围边界：同机单 runner，未做跨机 Hub↔Node（2026-12-17 另行跨机补验，见下）；远程未跑真实 claude；TLS 反代/守护进程为文档示例（留 Stage 5）。
+
+**跨机补验（2026-12-17，task-86）**：boss 要求单独验证不同机器上的 Hub↔Node —— `test/distributed/cross-machine.mjs` 启 Mac 本机 Hub + 远程 `ssh cloud` Linux Node，经 `ssh -N -R 46321:127.0.0.1:46321 cloud` 同端口反向隧道（真实 WSS；MCP URL 同 loopback）跑 **C1–C5 ALL PASS，112.2s**：远程 Node join/online（linux/amd64，runtimes `[claude, fake]`）→ 显式放置 leader 在远端执行、boss 消息→Hub→远端 fake→MCP 经隧道回 Hub→回复落库/delivery applied → stop/restart 同 session → idle sleep/wake 同 session（TTL 1500ms）→ revoke 后 Node 退出/agent stopped/session 保留/旧 token 重连 401；Hub/本机无该 agent runtime 目录；旧 `/tmp/ag-s4` 未触碰。证据 [evidence/M6.7-cross-machine.md](evidence/M6.7-cross-machine.md)。仍存边界：SSH 隧道承载≠公网直连 TLS/WSS 证书验证；跨机仅 fake runtime；未做跨机 F6–F8 故障注入。
 
 ## M6.8 清理延期能力：容器 / 镜像 / exec（CR-002）
 
@@ -138,7 +140,7 @@
 
 详细测试策略见 [D6 D8 增量](../stage3/D6-testing-ci-frontend.md) 和 [D8 §14](../stage3/D8-hub-node-execution.md)。
 
-**覆盖结论（2026-12-16 最终）**：M6-F1–F11 由 `node test/distributed/run.mjs`（headless，真实二进制 + 独立 Node 进程 + 临时目录，fake runtime）覆盖，**本地 64.7s / 远程 Linux 49.7s ALL PASS（`--strict`）**；M6-F12 由本机真实 Claude Code smoke 覆盖 PASS（[evidence/F12-real-runtime.md](evidence/F12-real-runtime.md)）。已知边界：远程验收为同一 Linux 主机单 runner（hub+5 nodes），非跨机 Hub↔Node；远程未跑真实模型；Codex/DSH/Pi 真实 Node smoke 未跑（Pi 外部阻塞）；ack 丢失短路由 Go fake-WS 覆盖；`cancel` 帧 harness 未单独断言；15s WSS heartbeat 周期单测覆盖。
+**覆盖结论（2026-12-16 最终）**：M6-F1–F11 由 `node test/distributed/run.mjs`（headless，真实二进制 + 独立 Node 进程 + 临时目录，fake runtime）覆盖，**本地 64.7s / 远程 Linux 49.7s ALL PASS（`--strict`）**；M6-F12 由本机真实 Claude Code smoke 覆盖 PASS（[evidence/F12-real-runtime.md](evidence/F12-real-runtime.md)）。已知边界：远程 F1–F11 验收为同一 Linux 主机单 runner（hub+5 nodes）；跨机 Hub↔Node 已由 `cross-machine.mjs` 补验 C1–C5 PASS（SSH 隧道 + fake runtime，见 [evidence/M6.7-cross-machine.md](evidence/M6.7-cross-machine.md)），公网直连 TLS/WSS 证书验证、跨机真实模型、跨机 F6–F8 故障注入仍未做；远程未跑真实模型；Codex/DSH/Pi 真实 Node smoke 未跑（Pi 外部阻塞）；ack 丢失短路由 Go fake-WS 覆盖；`cancel` 帧 harness 未单独断言；15s WSS heartbeat 周期单测覆盖。
 
 ## 当前进度
 
@@ -151,6 +153,7 @@
 - 2026-12-16：**M6 收口（M6.3b–M6.6）**——提交 `247d5f7`：M6.3b 清理（Hub 无 workspace/repo/worktree、无执行期 Hub dshDefaults、project repoUrl 元数据）；M6.4 idle sleep/wake + session/`processState`/`sessionState`/`nodeStatus`/`nodeName` + snapshot/hello 投影；M6.5 **schema v8** `deliveries.seq`/唯一索引 + Node `state.json` `lastAppliedSeq/lastAppliedMode` + 离线 pending/hello replay/ack 丢失/Hub 重启/site cancel；M6.6 startup/hello reconcile、ownership fence、RevokeNode 收尾与审计、`docs/guide/distributed-node.md` 部署/TLS 示例；
 - 2026-12-16：E2E 随 schema v8 适配（`6652b3b`），**29/29 passed**（23 spec 文件 / 29 tests，单 runner，1.2m，exit 0）；
 - 2026-12-16：**最终 distributed 验收**（`1d4f9e8`）——本地 **F1–F11 ALL PASS（64.7s）**、远程 Linux OpenCloudOS **F1–F11 ALL PASS（49.7s，`--strict`）**；**F12 真实 Claude Code sleep→wake 同 session PASS**（本机真实 ag-node）；证据 [evidence/README.md](evidence/README.md)；
+- 2026-12-17：**跨机 Hub↔Node 补验**（`test/distributed/cross-machine.mjs`，SSH 反向同端口隧道 46321）：Mac 本机 Hub ↔ `ssh cloud` Linux Node **C1–C5 ALL PASS（112.2s）**（对齐 F1/F2/F4/F5/F9；fake runtime 仅远程；join/online → 远端执行/回复落库 → stop/restart 同 session → idle sleep/wake 同 session → revoke 退出/旧 token 401）；证据 [evidence/M6.7-cross-machine.md](evidence/M6.7-cross-machine.md)；
 - 下一步：**M6 + M7 实现+验证完成，待 boss 验收；Stage 4 尚未关闭，Stage 5 未开始**。后置项见 [README.md](README.md)「已知限制」与 [evidence/README.md](evidence/README.md)。
 
 ## 交付物
@@ -173,4 +176,4 @@
 - review 材料完成并 boss 确认；
 - Stage 4 才能重新标记完成，Stage 5 才可开始。
 
-**退出判定（2026-12-16）**：M6.1–M6.7 实现+验证完成；F1–F12 证据齐（F1–F11 本地/远程 ALL PASS；F12 Claude PASS）；`make check` 绿、`go test ./... -count=1` 全绿、E2E 29/29 passed、单机 hub+node 与远程 Linux Node 均通过；review 材料未另补（以 as-built/evidence 为准）；**待 boss 验收确认，Stage 4 尚未关闭，Stage 5 未开始**。
+**退出判定（2026-12-16；2026-12-17 跨机补验）**：M6.1–M6.7 实现+验证完成；F1–F12 证据齐（F1–F11 本地/远程 ALL PASS；F12 Claude PASS；跨机 Hub↔Node C1–C5 ALL PASS，fake runtime/SSH 隧道）；`make check` 绿、`go test ./... -count=1` 全绿、E2E 29/29 passed、单机 hub+node 与远程 Linux Node 均通过；review 材料未另补（以 as-built/evidence 为准）；**待 boss 验收确认，Stage 4 尚未关闭，Stage 5 未开始**。

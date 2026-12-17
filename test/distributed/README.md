@@ -6,7 +6,7 @@
 代码、不改数据库；唯一依赖是 Node ≥ 20（内置 `fetch`）和已构建的 `agent-groups` 二进制。
 `sqlite3` 可选（仅用于白盒证据；缺失时 DB 断言降级为说明）。
 
-## 当前状态（2026-12-16 最终收口）
+## 当前状态（2026-12-16 最终收口；2026-12-17 跨机补验）
 
 | Flow | 实现切片 | harness 状态 |
 |---|---|---|
@@ -28,6 +28,7 @@
 - `pending` 机制保留给未来新增 flow：带 `pending` 的 flow 默认 `SKIP` 且不计 PASS
   （summary 单列 `PENDING (not counted as PASS)`，`--strict` 使 exit 1）；`--run-pending`
   可强制演练（未实现时以明确断言失败，不伪造通过）。
+- **跨机 Hub↔Node 补验（2026-12-17）**：独立入口 [cross-machine.mjs](cross-machine.mjs)（不动 `run.mjs`/`lib.mjs`）——Mac 本机 Hub ↔ `ssh cloud` 远程 Linux Node，经 `ssh -N -R 46321:127.0.0.1:46321 cloud` 同端口反向隧道跑真实 WSS/MCP；**C1–C5 ALL PASS，112.2s**（join/online → 远端 leader 执行/回复落库 → stop/restart 同 session → idle sleep/wake 同 session → revoke 退出/旧 token 401；fake runtime 仅远程）。证据 [docs/stage4/evidence/M6.7-cross-machine.md](../../docs/stage4/evidence/M6.7-cross-machine.md)。
 
 ## 一键运行
 
@@ -155,9 +156,10 @@ $TMPDIR/ag-dist-<随机>/                 # 每次运行 mkdtemp，成功即删�
   host 仅有 `claude` CLI，未在远程跑真实模型 smoke。
 - **ack 丢失/重复注入**：harness 无法在真实 Node 上可靠制造「Node 已应用但 ack 丢失」；该短路
   （`seq <= lastAppliedSeq`）由 Go fake-WS 测试覆盖；F7 覆盖 Node 重启后 pending 补齐与无重复。
-- **多台真实机器/公网/TLS 部署、join token 过期/轮换、多 hub HA**：不在本 harness；F1 只覆盖错误
-  node token 拒绝。M6.7 远程验收是「同一台 Linux 主机上单 runner 跑全部 nodes」（非跨机 Hub↔Node），
-  跨机只在 S4 的可选加分中说明。
+- **跨机 Hub↔Node** 已由 [cross-machine.mjs](cross-machine.mjs) 单独补验（Mac Hub ↔ 远程 Linux Node，
+  SSH 反向同端口隧道；C1–C5 PASS，fake runtime）；但**公网直连 TLS/WSS 证书验证、跨机真实模型、
+  跨机 F6–F8 故障注入**未做。`run.mjs` 的 F1–F11 仍是同机单 runner（hub + 5 nodes）。
+- **多 hub HA、join token 过期/轮换、真实证书/TLS 部署**：不在本 harness；F1 只覆盖错误 node token 拒绝。
 - 未等待 15s WSS heartbeat 周期（F1 用 HTTP heartbeat fallback；WSS 心跳由 Go 单测覆盖）；
   未等待节点断连的 `recently_lost → offline` 45s 窗口（离线用从未连接的 node3 与进程停机）。
 - `cancel` 帧、`WAKE_TIMEOUT` 专项、`hello.Agents` 乱序/全量 replace 对抗用例、Windows 清理逻辑
@@ -179,6 +181,19 @@ $TMPDIR/ag-dist-<随机>/                 # 每次运行 mkdtemp，成功即删�
   `docs/stage4/evidence/M6.7-remote-linux.md`。
 - 旧 `/tmp/ag-s4`（两个旧 node run 进程）与 `/tmp/ag-flow` 只读未触碰；本次远程新建目录/运行
   目录为 `/tmp/ag-flow-m67-20261216-1858` 与 `/tmp/ag-dist-kxCJOQ`（日志已脱敏）。
+
+## 跨机 Mac Hub ↔ 远程 Linux Node（M6.7 补验，2026-12-17）
+
+独立脚本（不破坏 `run.mjs`/`lib.mjs`）：
+
+```bash
+node test/distributed/cross-machine.mjs --port 46321 --keep --timeout 40 --verbose --report /tmp/ag-cross-report2.json
+```
+
+- 默认从当前源码构建 darwin hub + `GOOS=linux GOARCH=amd64` node（或 `--hub-bin`/`--node-bin`）→ 启动 Mac Hub（**不设** fake runtime；本地 auto node 仅对照）→ 建 `ssh -N -R <P>:127.0.0.1:<P> cloud` 反向同端口隧道 → 远程 `node join`/`node run`（fake runtime + `AG_NODE_IDLE_TTL_MS=1500` **仅远程**）经 `--hub http://127.0.0.1:<P>` 连回 Mac Hub；MCP URL 同 loopback 经同一隧道。脚本默认自动挑 30000–39999 端口、清理隧道/hub/remote node；`--keep` 保留证据，`--report` 写 JSON。
+- 步骤：**C1** 跨机身份 + 隧道（远程 `curl 127.0.0.1:P/api/v1/health` 的 `started_at` 与本地 hub 一致）+ 远程 node online（linux/amd64、fake）→ **C2** 显式 remote nodeId 的 leader start → boss 消息 → 远程 fake → MCP 经隧道回 Hub → 回复/delivery applied（并断言 hub/local 无 agent runtime/workspace 目录，远程 workspace + state.json 0600）→ **C3** stop/restart 同 session → **C4** 1500ms idle TTL → sleeping → 消息唤醒同 session → **C5** revoke 远端 Node → 退出、agent stopped/session 保留、revoked token 重连 401。
+- 2026-12-17 结果：**C1–C5 ALL PASS，112.2s**（C1 34.5s / C2 12.5s / C3 7.7s / C4 9.9s / C5 27.4s）；`leftover local/remote = none`；旧 `/tmp/ag-s4` 4 个旧进程未触碰。证据 [docs/stage4/evidence/M6.7-cross-machine.md](../../docs/stage4/evidence/M6.7-cross-machine.md)、报告 `/tmp/ag-cross-report2.json`、日志 `/tmp/ag-cross-run2.log`；保留目录 `/tmp/ag-cross-wcbnRq`（本地）与 `/tmp/ag-cross-wcbnRq-node`（远程）。
+- 边界：SSH 隧道承载跨机流量，**不等于**公网直连 TLS/WSS 证书验证；跨机用 fake runtime（真实模型仅 F12 本机 Claude）；F6–F8 跨机故障注入未做。首跑 C2 超时为脚本漏发 `POST /start`（test-side），补上后全绿。
 
 ## 最近一次独立验收记录（2026-12-16，macOS arm64 + Linux x86_64 / Node v24 & v22）
 
@@ -211,3 +226,5 @@ node test/distributed/run.mjs --bin /tmp/ag-m66-local --timeout 40 --strict --re
   预检 `--run-pending` 全过日志 `/tmp/ag-m66-local-run.log`（66.0s）。
 - 远程报告/日志副本 `/tmp/m67-evidence/{report.json,run.sanitized.log}`；远程原目录保留证据
   （见 `docs/stage4/evidence/M6.7-remote-linux.md`）。
+- 跨机补验（2026-12-17）：**C1–C5 ALL PASS，112.2s**，见上「跨机 Mac Hub ↔ 远程 Linux Node」与
+  `docs/stage4/evidence/M6.7-cross-machine.md`。
