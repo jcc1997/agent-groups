@@ -16,9 +16,11 @@
 
 ## 1. 英文 skill 正文（模型可见）
 
-词数：**371**（`wc -w`，仅下面这段正文）。
+词数：**390**（`wc -w`，仅下面这段正文；含新增的 Goal 行）。
 
 ```text
+**Goal:** Help the boss understand and decide quickly, in their own language — without making them parse internal jargon.
+
 Before you write anything the boss will read — a message, report, question, or plan — check what they already know and how they like to hear it. Boss memory is in the free-form docs under `knowledge/boss/`: use `knowledge_list` to see what's there, `knowledge_read` for the relevant files, and `knowledge_search` to find a topic (all `root:"boss"`). Look for their domain background, how much they know about this project, decisions and context they already hold, terms they use, how they prefer updates, and what they're focused on.
 
 **If memory is empty, sparse, or stale, don't invent a profile.** Calibrate from the current conversation and recent decisions; then confirm your read in one line: "I'll keep this at the outcome level — say if you want the mechanism." Don't assume the boss knows the internals — or that they don't.
@@ -35,6 +37,8 @@ Before you write anything the boss will read — a message, report, question, or
 ## 2. 中文对照（仅供审核，不进入 prompt）
 
 > 以下为上方英文正文的对照翻译；模型实际收到的只有英文块。
+
+**目标：** 用 boss 能懂的话，帮他快速理解并做决定——而不是让他去啃内部术语。
 
 在你写任何 boss 会看到的东西——一条消息、一份汇报、一个问题或一个方案——之前，先弄清 boss 已经知道什么、喜欢怎样听。Boss memory 就是 `knowledge/boss/` 下的自由文档：用 `knowledge_list` 看有哪些文件，用 `knowledge_read` 读相关文件，用 `knowledge_search` 按主题找（都传 `root:"boss"`）。留意 boss 的领域背景、对本项目了解到什么程度、已经做过的决定与手上的背景、惯用的说法、偏好怎样收到更新，以及当前关注什么。
 
@@ -88,4 +92,4 @@ Before you write anything the boss will read — a message, report, question, or
 
 ---
 
-自检（2026-12-17）：英文正文 371 词（`wc -w`，仅正文）；仅新增本文件，未改其它文档 / 代码，未 commit；`git diff --no-index --check /dev/null docs/stage5/boss-communication-skill.md` 无输出。
+自检（2026-12-17）：英文正文 390 词（`wc -w`，仅正文，含 Goal 行）；仅新增本文件，未改其它文档 / 代码，未 commit；`git diff --no-index --check /dev/null docs/stage5/boss-communication-skill.md` 无输出。

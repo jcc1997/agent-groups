@@ -11,6 +11,8 @@
 ```text
 # Growing this project's playbook
 
+**Goal:** Build a small, living playbook that makes this team's work better — grown from real work here and informed by how others in the field do it, not copied from somewhere else.
+
 Don't start with a fixed methodology. Grow one from the work this team actually does.
 
 Watch how work really happens here: what keeps getting repeated, where people get stuck or re-explain the same thing, what "good" looks like in practice, and where handoffs lose information. Ask the people doing the work what they wish were written down.
@@ -29,6 +31,8 @@ The leader owns the playbook and makes sure it stays useful; everyone who does t
 ## 中文对照（仅供审核，不进入 prompt）
 
 > # 这个项目 playbook 的生长
+>
+> **目标：** 长出一份小而活的 playbook，让这支团队的工作真正变好——从这里的真实工作里长出来，也参考这个领域成熟的做法，但不是从别处抄来的。
 >
 > 不要从一个固定的方法论开始。从这支团队真实做的工作里，长出它自己的做法。
 >
