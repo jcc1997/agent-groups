@@ -1,6 +1,6 @@
 # Stage 5 Frame：prompt / skill 评价框架（v0 草案）
 
-- 状态：**Frame v0，待 boss 审**（2026-12-17；写于 prompt/skill 改动与实测之前）；审过后冻结为 `frame-v0`，之后变更须升版本。
+- 状态：**已冻结为 `frame-v0`（2026-12-17，boss 确认默认项）**；写于 prompt/skill 改动与实测之前；之后变更须升版本。
 - 范围：定义“什么叫好、怎么评”，并冻结证据与裁决规则；**不规定**某套人格文案、模板内容或具体 skill 正文。
 - 上游：[Stage 5 README](README.md)、Stage 4 验收与遗留 [`../stage4/acceptance.md`](../stage4/acceptance.md)、M6 F12 真实 runtime 证据。
 - 与旧稿的关系：[`role-layer-guidance.md`](role-layer-guidance.md) 的英文 prompt/skill 草稿及旧 `RoleCommon` 写死三套人格的结构，已被 boss 最新决定（固定层/可编辑层见 §1）取代；**旧稿只作历史参考，不是 Frame 结论，也不得直接当候选基线**。后续需按本 Frame 重构。
@@ -154,7 +154,7 @@ report.md                # 结论与决策（promote/trim/reject/inconclusive）
 
 ## 10. 立即可做的下一步（Frame v0 之后）
 
-1. **boss 审 Frame v0**（重点：固定层/可编辑层边界、硬层一票否决清单、软层 6 维锚点、晋级阈值）。审后冻结 `frame-v0`，之后先建 `evals/` 与 manifest 骨架，不先改生产 prompt。
+1. **Frame v0 已审并冻结 `frame-v0`**（2026-12-17）：固定层/可编辑层边界、硬层一票否决清单、软层 6 维锚点、晋级阈值与默认项按 boss “OK”确认；之后先建 `evals/` 与 manifest 骨架，不先改生产 prompt。
 2. **最小首批试验**（验证 Frame 可执行，不先宣称胜出）：选 1 套 Leader 设计型人格模板 vs `C0 无人物模板`；2–3 个场景（进场立 UI 标准 / boss 错误方向反驳 / niuma 不达标 review），1 个真实 runtime（优先本机 Claude Code，隔离临时 hub+node），`k=2–3`；加 1 个负控制；预计 ~12–18 个 run，先确定成本/超时。
 3. 首批输出：hard 表 + 盲评 + 一份 report；若 baseline 全满分/全零分或无区分 → 先修任务/fixture 再扩样；若出现 `FIXED_LAYER_DEFECT` → 优先改固定层并记录。
 4. 再迭代：通过 `trim/reject/promote` 收敛候选；模板多套比较与 Secretary 人格、skill 组合在首批验证 Frame 可用后扩展；每条结论回到 `docs/stage5/evals/` 报告 + 变更记录。
