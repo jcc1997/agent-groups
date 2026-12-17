@@ -134,6 +134,17 @@ type Queries interface {
 	RenameSkill(ctx context.Context, oldID, newID, updatedAt string) error
 	DeleteSkill(ctx context.Context, id string) error
 
+	// ----- persona templates (M9, schema v9) -----
+	// ListPersonaTemplates lists templates ordered by sort_order,id; role=""
+	// returns every role and includeDisabled=false returns enabled rows only.
+	ListPersonaTemplates(ctx context.Context, role string, includeDisabled bool) ([]shared.PersonaTemplate, error)
+	GetPersonaTemplate(ctx context.Context, id string) (shared.PersonaTemplate, bool, error)
+	CreatePersonaTemplate(ctx context.Context, t shared.PersonaTemplate) error
+	// UpdatePersonaTemplate replaces all mutable fields; false = not found.
+	// Builtin read-only enforcement is the app layer's job.
+	UpdatePersonaTemplate(ctx context.Context, t shared.PersonaTemplate) (bool, error)
+	DeletePersonaTemplate(ctx context.Context, id string) (bool, error)
+
 	// ----- knowledge / memory (M4) -----
 	KBIndexReplace(ctx context.Context, projectID string, docs []shared.KBDoc) error
 	KBIndexUpsert(ctx context.Context, projectID, path, text string) error

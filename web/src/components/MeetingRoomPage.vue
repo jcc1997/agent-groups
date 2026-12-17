@@ -255,7 +255,7 @@ const mentionSources = computed<ComposerTokenSource[]>(() => {
   const secretaryAgentId = secretaryId.value
   if (secretaryAgentId && !seen.has(secretaryAgentId)) {
     seen.add(secretaryAgentId)
-    items.push({ type: 'mention', id: secretaryAgentId, label: 'Secretary', description: '幕僚长' })
+    items.push({ type: 'mention', id: secretaryAgentId, label: 'Secretary', description: '助理 / 文书' })
   }
   return items.length ? [{ type: 'mention', label: '成员', items }] : []
 })

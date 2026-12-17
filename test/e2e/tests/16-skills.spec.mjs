@@ -1,7 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { test, expect } from '@playwright/test';
-import { apiFetch, createLeaderApi, hubState, mcpTool, openShell, uid } from '../helpers.mjs';
+import {
+  apiFetch,
+  createLeaderApi,
+  ensureOnboardingCompleted,
+  getSecretaryApi,
+  hubState,
+  mcpTool,
+  openShell,
+  uid,
+} from '../helpers.mjs';
 
 const skillsOf = (detail) => detail?.effectiveConfig?.skills ?? [];
 const skillList = (body) => body?.data?.skills ?? body?.data ?? [];
@@ -15,13 +24,34 @@ async function detailOf(hub, agentId) {
 
 test('S1 skill repository CRUD, independent leader/niuma selections, hot reload', async () => {
   const hub = hubState();
+  // Creates the base instance if this spec is run alone (secretary defaults matter below).
+  await ensureOnboardingCompleted(hub);
 
-  // The repository is seeded with the 9 platform skills (incl. secretary-duty).
+  // M9 seed: exactly the 6 builtin platform skills; the 4 retired ids are gone.
   const seeded = await apiFetch(hub, '/api/v1/skills');
   expect(seeded.status).toBe(200);
   const seededList = skillList(seeded.body);
-  expect(seededList.length).toBeGreaterThanOrEqual(9);
-  expect(seededList.some((s) => (s.id || s.slug) === 'secretary-duty')).toBe(true);
+  const seededIds = seededList.map((s) => s.id || s.slug).sort();
+  expect(seededIds).toEqual([
+    'boss-communication',
+    'platform-model',
+    'requirement-design',
+    'review-practice',
+    'task-execution',
+    'team-delivery',
+  ]);
+  expect(seededList.filter((s) => s.createdByKind === 'platform').length).toBe(6);
+  for (const retired of ['boss-alignment', 'team-roles', 'secretary-duty', 'git-workflow']) {
+    expect(seededIds).not.toContain(retired);
+  }
+  // Boss-controlled default selection: exactly the 4 M9 defaults.
+  const defaultIds = seededList.filter((s) => s.defaultSelected).map((s) => s.id || s.slug).sort();
+  expect(defaultIds).toEqual(['boss-communication', 'platform-model', 'task-execution', 'team-delivery']);
+  expect(seededList.find((s) => s.id === 'boss-communication')?.name).toBe('与 boss 沟通');
+
+  // Secretary singleton defaults to the new secretary skill (boss-communication).
+  const secretary = await getSecretaryApi(hub);
+  expect(secretary?.skills).toEqual(['boss-communication']);
 
   // Create/update/delete a repository entry (boss can manage all).
   const customSlug = uid('e2e-skill');
@@ -50,6 +80,19 @@ test('S1 skill repository CRUD, independent leader/niuma selections, hot reload'
   // Two leaders select different, independent skill sets.
   const leaderA = await createLeaderApi(hub, { name: uid('E2E Skills A') });
   const leaderB = await createLeaderApi(hub, { name: uid('E2E Skills B') });
+  // New leaders start from the 4 default-selected skills (M9 default = 4).
+  expect([...skillsOf(await detailOf(hub, leaderA.agentId))].sort()).toEqual([
+    'boss-communication',
+    'platform-model',
+    'task-execution',
+    'team-delivery',
+  ]);
+  expect([...skillsOf(await detailOf(hub, leaderB.agentId))].sort()).toEqual([
+    'boss-communication',
+    'platform-model',
+    'task-execution',
+    'team-delivery',
+  ]);
   const setA = await apiFetch(hub, `/api/v1/agents/${leaderA.agentId}/config`, {
     method: 'PATCH',
     body: JSON.stringify({ skills: ['platform-model'] }),
@@ -57,24 +100,24 @@ test('S1 skill repository CRUD, independent leader/niuma selections, hot reload'
   expect(setA.status).toBe(200);
   const setB = await apiFetch(hub, `/api/v1/agents/${leaderB.agentId}/config`, {
     method: 'PATCH',
-    body: JSON.stringify({ skills: ['boss-alignment'] }),
+    body: JSON.stringify({ skills: ['boss-communication'] }),
   });
   expect(setB.status).toBe(200);
 
   const aDetail = await detailOf(hub, leaderA.agentId);
   const bDetail = await detailOf(hub, leaderB.agentId);
   expect(skillsOf(aDetail)).toEqual(['platform-model']);
-  expect(skillsOf(bDetail)).toEqual(['boss-alignment']);
+  expect(skillsOf(bDetail)).toEqual(['boss-communication']);
 
   // Leader creates a niuma with its own skills; no inheritance from the leader.
   const spawned = await mcpTool(hub, leaderA.token, 'worker_spawn', {
     name: uid('E2E Skills niuma'),
     prompt: '负责技能验证与证据。',
-    skills: ['git-workflow', 'review-practice'],
+    skills: ['boss-communication', 'review-practice'],
   });
   const niumaId = spawned.agent.id;
   let niuma = await detailOf(hub, niumaId);
-  expect(skillsOf(niuma)).toEqual(['git-workflow', 'review-practice']);
+  expect(skillsOf(niuma)).toEqual(['boss-communication', 'review-practice']);
 
   // worker_config applies a new skill set and reports/executes the reload.
   const updated = await mcpTool(hub, leaderA.token, 'worker_config', {
@@ -107,14 +150,14 @@ test('S1 skill repository CRUD, independent leader/niuma selections, hot reload'
   // Deleting a referenced skill is allowed; hydration skips the missing id.
   const setWithCustom = await apiFetch(hub, `/api/v1/agents/${leaderB.agentId}/config`, {
     method: 'PATCH',
-    body: JSON.stringify({ skills: ['boss-alignment', customSlug] }),
+    body: JSON.stringify({ skills: ['boss-communication', customSlug] }),
   });
   expect(setWithCustom.status).toBe(200);
   const del = await apiFetch(hub, `/api/v1/skills/${customSlug}`, { method: 'DELETE' });
   expect(del.status).toBe(200);
   await expect
     .poll(async () => skillsOf(await detailOf(hub, leaderB.agentId)).join(','), { timeout: 15_000 })
-    .toBe('boss-alignment');
+    .toBe('boss-communication');
 });
 
 test('S1-UI skills repo editor on /settings/skills and leader skill selection on /leaders/:id/config', async ({ page }) => {
@@ -128,13 +171,33 @@ test('S1-UI skills repo editor on /settings/skills and leader skill selection on
   await expect(page.getByTestId('skills-repo')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('skill-row').first()).toBeVisible({ timeout: 15_000 });
 
+  // M9 ownership/default explanation in the repository UI + per-row ownership.
+  const ownershipNote = page.getByTestId('skills-ownership-note');
+  await expect(ownershipNote).toBeVisible();
+  await expect(ownershipNote).toContainText('归属');
+  await expect(ownershipNote).toContainText('默认选中');
+  const bossRow = page.locator('[data-testid="skill-row"][data-skill-id="boss-communication"]');
+  await expect(bossRow).toBeVisible({ timeout: 15_000 });
+  await expect(bossRow).toHaveAttribute('data-created-by-kind', 'platform');
+  await expect(bossRow).toHaveAttribute('data-default-selected', 'true');
+  await expect(bossRow.getByTestId('skill-row-owner-tag')).toHaveText('平台自带');
+  await expect(bossRow.getByTestId('skill-row-default-tag')).toBeVisible();
+  const reqRow = page.locator('[data-testid="skill-row"][data-skill-id="requirement-design"]');
+  await expect(reqRow).toHaveAttribute('data-created-by-kind', 'platform');
+  await expect(reqRow).toHaveAttribute('data-default-selected', 'false');
+  await expect(reqRow.getByTestId('skill-row-default-tag')).toHaveCount(0);
+  for (const retired of ['boss-alignment', 'team-roles', 'secretary-duty', 'git-workflow']) {
+    await expect(page.locator(`[data-testid="skill-row"][data-skill-id="${retired}"]`)).toHaveCount(0);
+  }
+
   await page.getByTestId('skills-search').fill('review-practice');
   await expect(page.locator('[data-testid="skill-row"][data-skill-id="review-practice"]')).toBeVisible();
   await page.getByTestId('skills-search').fill('');
-  await expect(page.locator('[data-testid="skill-row"][data-skill-id="secretary-duty"]')).toBeVisible();
+  await expect(bossRow).toBeVisible();
 
   await page.getByTestId('skills-add').click();
   await expect(page.getByTestId('skill-editor')).toBeVisible();
+  await expect(page.getByTestId('skill-default-hint')).toContainText('默认选中');
   await page.getByTestId('skill-slug-input').fill(slug);
   await page.getByTestId('skill-name-input').fill('E2E UI Skill');
   await page.getByTestId('skill-description-input').fill('UI 创建的条目');
@@ -144,10 +207,16 @@ test('S1-UI skills repo editor on /settings/skills and leader skill selection on
   await page.getByTestId('skill-save').click();
   const createdRow = page.locator(`[data-testid="skill-row"][data-skill-id="${slug}"]`);
   await expect(createdRow).toBeVisible({ timeout: 15_000 });
+  await expect(createdRow).toHaveAttribute('data-created-by-kind', 'boss');
+  await expect(createdRow).toHaveAttribute('data-default-selected', 'false');
+  await expect(createdRow.getByTestId('skill-row-owner-tag')).toHaveText('老板');
+  await expect(createdRow.getByTestId('skill-row-default-tag')).toHaveCount(0);
 
   // Slug (skill id) can be renamed from the editor.
   await createdRow.click();
   await expect(page.getByTestId('skill-slug-input')).toHaveValue(slug);
+  await expect(page.getByTestId('skill-owner-tag')).toContainText('老板');
+  await expect(page.getByTestId('skill-default-hint')).toContainText('仅 boss');
   await page.getByTestId('skill-slug-input').fill(renamedSlug);
   await page.getByTestId('skill-save').click();
   const renamedRow = page.locator(`[data-testid="skill-row"][data-skill-id="${renamedSlug}"]`);
@@ -168,7 +237,7 @@ test('S1-UI skills repo editor on /settings/skills and leader skill selection on
   // reflect this leader's effective selection. Wait for the detail-driven
   // state (name value + checked state == before) before toggling; a late
   // applyDetail would otherwise overwrite the click and save would post the
-  // default 5-skill set (full-suite flake).
+  // default 4-skill set (full-suite flake).
   const modelBox = page.getByTestId('leader-skill-platform-model');
   await expect(modelBox).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId('config-name-input')).toHaveValue(leader.agent.name, { timeout: 15_000 });

@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import type { Agent, EffectiveAgentConfig, EffectiveAgentPermissions, RuntimeInfo } from '../api/types'
+import type {
+  Agent,
+  EffectiveAgentConfig,
+  EffectiveAgentPermissions,
+  PersonaTemplate,
+  PromptPreview,
+  RuntimeInfo,
+} from '../api/types'
 import type { ExecutionNode } from '../api/nodes'
 import {
   createAgent,
@@ -11,16 +18,19 @@ import {
 } from '../api/agents'
 import { errorMessage } from '../api/client'
 import { listNodes } from '../api/nodes'
+import { getPromptPreview } from '../api/personaTemplates'
 import { agentStatusLabel, displayStatus } from '../lib/agent'
 import { nodeMetaFor, type NiumaFormValue } from '../lib/leaderView'
+import { fixedLayerText, promptSourceLabel } from '../lib/personaTemplates'
 import { useAgentsStore } from '../stores/agents'
 import { useMetaStore } from '../stores/meta'
+import { usePersonaTemplatesStore } from '../stores/personaTemplates'
 import { useProjectsStore } from '../stores/projects'
-import { useSettingsStore } from '../stores/settings'
 import { useSitesStore } from '../stores/sites'
 import { useSkillsStore } from '../stores/skills'
 import { useTeamStore } from '../stores/team'
 import { useUiStore } from '../stores/ui'
+import PersonaTemplatePicker from './persona/PersonaTemplatePicker.vue'
 import Button from './ui/Button.vue'
 import EmptyState from './ui/EmptyState.vue'
 import ErrorBanner from './ui/ErrorBanner.vue'
@@ -49,7 +59,7 @@ const props = defineProps<{ leaderId: string; onBack: () => void }>()
 const agents = useAgentsStore()
 const meta = useMetaStore()
 const projects = useProjectsStore()
-const settings = useSettingsStore()
+const personaTemplates = usePersonaTemplatesStore()
 const skillsStore = useSkillsStore()
 const sites = useSitesStore()
 const team = useTeamStore()
@@ -88,6 +98,10 @@ const providerValue = ref('')
 const languageValue = ref('')
 const projectId = ref('')
 const prompt = ref('')
+const personaTemplateId = ref('')
+const initialPersonaTemplateId = ref('')
+const promptPreview = ref<PromptPreview | null>(null)
+const promptPreviewError = ref('')
 const skills = ref<string[]>([])
 const inheritLeaderConfig = ref(true)
 const permissions = ref<
@@ -156,7 +170,15 @@ function applyDetail(data: AgentDetail): void {
   projectId.value =
     eff.defaultProjectId ??
     (typeof raw.defaultProjectId === 'string' ? raw.defaultProjectId : '')
-  prompt.value = eff.prompt ?? (typeof raw.prompt === 'string' ? raw.prompt : '')
+  // Edit the stored config prompt (NOT the resolved effective fallback): an
+  // empty stored prompt means "use template/default fallback" and must stay empty.
+  prompt.value = typeof raw.prompt === 'string' ? raw.prompt : ''
+  const provenance =
+    typeof raw.personaTemplateId === 'string'
+      ? raw.personaTemplateId
+      : (eff.personaTemplateId ?? a.personaTemplateId ?? '')
+  personaTemplateId.value = provenance
+  initialPersonaTemplateId.value = provenance
   inheritLeaderConfig.value = eff.inheritLeaderConfig ?? true
 
   const rawSkills = Array.isArray(raw.skills) ? (raw.skills as unknown[]).map(String) : []
@@ -185,6 +207,7 @@ function snapshot(): string {
     language: languageValue.value,
     projectId: projectId.value,
     prompt: prompt.value,
+    personaTemplateId: personaTemplateId.value,
     skills: skills.value,
     inheritLeaderConfig: inheritLeaderConfig.value,
     permissions: permissions.value,
@@ -204,18 +227,53 @@ async function load(): Promise<void> {
       meta.load(),
       projects.loadProjects(),
       skillsStore.load(true),
-      settings.load(),
+      personaTemplates.load(),
       sites.load(),
       agents.load(),
     ])
     const data = await getAgentDetail(props.leaderId)
     agents.upsert(data.agent)
     applyDetail(data)
+    await loadPromptPreview()
   } catch (cause) {
     error.value = errorMessage(cause)
   } finally {
     loading.value = false
   }
+}
+
+/** Effective prompt layers for the read-only L0 preview + persona source (M9). */
+async function loadPromptPreview(): Promise<void> {
+  promptPreviewError.value = ''
+  try {
+    promptPreview.value = await getPromptPreview(props.leaderId)
+  } catch (cause) {
+    promptPreview.value = null
+    promptPreviewError.value = errorMessage(cause)
+  }
+}
+
+const fixedPlatform = computed(() =>
+  fixedLayerText('platformIntro', meta.meta?.promptDefaults, promptPreview.value),
+)
+const fixedWorkflow = computed(() =>
+  fixedLayerText('collaborationWorkflow', meta.meta?.promptDefaults, promptPreview.value),
+)
+const fixedHardRules = computed(() =>
+  fixedLayerText('hardRules', meta.meta?.promptDefaults, promptPreview.value),
+)
+const promptVersion = computed(
+  () => meta.meta?.promptDefaults?.promptVersion || promptPreview.value?.promptVersion || '',
+)
+const effectivePersonaSource = computed(() =>
+  promptSourceLabel(promptPreview.value?.personaSource, promptPreview.value?.personaTemplateId),
+)
+const personaFallbackText = computed(
+  () => promptPreview.value?.layers?.find((layer) => layer.key === 'persona')?.text ?? '',
+)
+
+function applyPersonaTemplate(template: PersonaTemplate): void {
+  prompt.value = template.body
 }
 
 async function loadNodesOnce(): Promise<void> {
@@ -256,10 +314,16 @@ async function save(): Promise<void> {
     }
     if (languageValue.value) patch.language = languageValue.value
     if (projectId.value) patch.defaultProjectId = projectId.value
+    // Provenance only (never a live link): send it when the selected template changed.
+    if (personaTemplateId.value !== initialPersonaTemplateId.value) {
+      patch.personaTemplateId = personaTemplateId.value
+    }
 
     const result = await patchAgentConfigResult(props.leaderId, patch)
     if (result.agent) agents.upsert(result.agent)
-    savedHint.value = '配置已保存，下一次对话生效。'
+    savedHint.value = result.hotReloaded
+      ? '配置已保存；已热更生效。'
+      : '配置已保存；下次启动/重启该 leader 生效（停止 → 启动）。'
     ui.toast('leader 配置已保存')
     initialSnapshot.value = ''
     await load()
@@ -282,8 +346,8 @@ async function saveSkillsOnly(): Promise<void> {
     })
     if (result.agent) agents.upsert(result.agent)
     skillsHint.value = result.warning
-      ? `Skills 已保存；leader 下一次对话生效。（${result.warning}）`
-      : 'Skills 已保存；leader 下一次对话生效。'
+      ? `Skills 已保存；下次启动/重启该 leader 生效。（${result.warning}）`
+      : 'Skills 已保存；下次启动/重启该 leader 生效（停止 → 启动）。'
     ui.toast('leader skills 已保存')
     await load()
   } catch (cause) {
@@ -581,7 +645,7 @@ onBeforeUnmount(() => {
                   </span>
                 </div>
               </Field>
-              <Field label="Runtime" hint="不可用的 runtime 不可选；修改后下一次对话/start 生效。">
+              <Field label="Runtime" hint="不可用的 runtime 不可选；修改后下次启动/重启该 leader 生效（切换 runtime 会开启新 session）。">
                 <SelectInput v-model="runtimeId" data-testid="config-runtime-select">
                   <option v-for="item in runtimeOptions" :key="item.id" :value="item.id" :disabled="item.state !== 'ready' && readyRuntimes.length > 0">
                     {{ item.name }}{{ item.state === 'ready' ? ' · 可用' : item.state === 'missing' ? ' · 未安装' : '' }}
@@ -628,22 +692,61 @@ onBeforeUnmount(() => {
           <section id="cfg-prompt" class="set-section" data-testid="config-section-prompt">
             <SectionHeader num="02" title="提示词" />
             <div class="prompt-fields">
-              <div class="prompt-layer">
+              <div class="prompt-fixed-head">
+                <span class="field-label">固定层（只读）</span>
+                <Tag v-if="promptVersion" data-testid="config-prompt-version">{{ promptVersion }}</Tag>
+              </div>
+              <p class="config-note">
+                平台介绍、协作流程、硬规则由产品固定并始终注入，不能在此编辑或删除；下方只编辑该 leader 的人格。
+              </p>
+              <div class="prompt-layer" data-testid="config-layer-platform">
                 <div class="prompt-layer-head"><span>平台介绍</span><Tag>产品固定</Tag></div>
-                <p>{{ meta.meta?.promptDefaults?.platformIntro || '平台介绍由产品固定。' }}</p>
+                <p>{{ fixedPlatform || '平台介绍由产品固定。' }}</p>
               </div>
-              <div class="prompt-layer">
-                <div class="prompt-layer-head"><span>leader 通用职责</span><Tag>全局配置</Tag></div>
-                <p>{{ settings.settings?.prompts?.roleLeader || meta.meta?.promptDefaults?.roleLeader || '在 设置 → 提示词 中编辑。' }}</p>
+              <div class="prompt-layer" data-testid="config-layer-workflow">
+                <div class="prompt-layer-head"><span>协作流程</span><Tag>产品固定</Tag></div>
+                <p>{{ fixedWorkflow || '协作流程由产品固定。' }}</p>
               </div>
-              <Field class="config-field" label="专属 prompt" hint="只对该 leader 生效；保存后下一次对话/start 生效。">
-                <Textarea
-                  v-model="prompt"
-                  rows="5"
-                  data-testid="config-prompt-input"
-                  placeholder="例如：汇报优先给结论和风险，不要贴实现细节。"
+              <div class="prompt-layer" data-testid="config-layer-hardrules">
+                <div class="prompt-layer-head"><span>硬规则</span><Tag>产品固定</Tag><Tag>最后注入</Tag></div>
+                <p>{{ fixedHardRules || '硬规则由产品固定。' }}</p>
+              </div>
+
+              <Field
+                label="人物模板（Persona）"
+                hint="选择模板会把人格正文填入下方输入框，可继续修改；修改后仍记录来源模板。内置模板只读，可另存为我的模板。"
+              >
+                <PersonaTemplatePicker
+                  v-model="personaTemplateId"
+                  :prompt="prompt"
+                  role="leader"
+                  test-id="config"
+                  show-reapply
+                  @apply="applyPersonaTemplate"
                 />
               </Field>
+
+              <Field
+                label="Leader 人格（Persona）"
+                hint="只对该 leader 生效；固定层始终由平台注入。保存后下次启动/重启该 leader 生效（停止 → 启动）。留空时按关联模板或默认人格回退。"
+              >
+                <Textarea
+                  v-model="prompt"
+                  rows="6"
+                  data-testid="config-prompt-input"
+                  placeholder="从上方模板预填，或写这套 Leader 的人格；留空则使用默认人格。"
+                />
+              </Field>
+              <p class="config-note" data-testid="config-persona-source">
+                已保存状态生效人格来源：{{ promptPreview ? effectivePersonaSource : (promptPreviewError ? '读取失败（保存后仍按配置生效）' : '加载中…') }}
+              </p>
+              <p v-if="!prompt.trim() && personaFallbackText" class="config-note" data-testid="config-persona-fallback">
+                当前人格输入为空：实际会回退使用「{{ effectivePersonaSource }}」人格；保持空输入并在下次启动/重启后按回退生效。
+              </p>
+              <details v-if="!prompt.trim() && personaFallbackText" class="config-fallback" data-testid="config-persona-fallback-body">
+                <summary>查看回退人格正文（只读）</summary>
+                <p>{{ personaFallbackText }}</p>
+              </details>
             </div>
           </section>
 
@@ -876,6 +979,12 @@ onBeforeUnmount(() => {
 .config-readonly-row b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .config-readonly-inline { font-size: 11px; line-height: 38px; color: var(--ink-2); }
 .config-actions-row { display: flex; align-items: center; gap: var(--space-2-5); margin-top: var(--space-3); flex-wrap: wrap; }
+.prompt-fixed-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.prompt-fields .prompt-layer p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.prompt-fields .ui-field__hint { white-space: normal; }
+.config-fallback { border: 1px dashed var(--hair-strong); border-radius: 6px; padding: var(--space-2) var(--space-2-5); background: var(--sheet-2); }
+.config-fallback summary { cursor: pointer; font-size: 10.5px; color: var(--muted); }
+.config-fallback p { margin: var(--space-1-5) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; line-height: 1.65; color: var(--ink-2); }
 .config-toggles { display: grid; }
 .config-num-input { width: 84px; }
 .config-toggles :deep(.ui-row__main) { min-width: 0; }

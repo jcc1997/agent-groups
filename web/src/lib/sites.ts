@@ -192,7 +192,7 @@ export function buildSiteEntries(opts: {
       site: siteLabel(bossSite, leaders, meetings), online: true, seed: '你',
     },
     {
-      id: 'secretary', name: opts.secretaryName ?? 'Secretary', role: 'secretary', roleLabel: '幕僚长',
+      id: 'secretary', name: opts.secretaryName ?? 'Secretary', role: 'secretary', roleLabel: 'Secretary',
       site: siteLabel(bossSite, leaders, meetings), online: opts.secretaryOnline ?? true, seed: 'secretary',
     },
   ]
@@ -258,7 +258,7 @@ export function buildSiteEntriesFromApi(
       role === 'boss'
         ? 'Boss'
         : role === 'secretary'
-          ? '幕僚长'
+          ? 'Secretary'
           : role === 'leader'
             ? 'Leader'
             : 'Niuma'

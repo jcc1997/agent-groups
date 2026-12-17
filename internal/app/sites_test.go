@@ -155,7 +155,7 @@ func (e *m7Env) seedSecretary() (agentID, bossRoomID string) {
 	now := nowString()
 	secID := "sec-" + id.New("a")[2:]
 	sec := shared.Agent{ID: secID, Role: shared.RoleSecretary, Name: "Old Humpy", Status: shared.AgentCreated, Runtime: shared.RuntimeDSH, NodeID: "", CreatedAt: now, UpdatedAt: now}
-	if err := e.store.CreateAgent(e.ctx, sec, `{"role":"secretary","skills":["secretary-duty"]}`); err != nil {
+	if err := e.store.CreateAgent(e.ctx, sec, `{"role":"secretary","skills":["boss-communication"]}`); err != nil {
 		e.t.Fatalf("seed secretary agent: %v", err)
 	}
 	bossRoomID = id.New("room")

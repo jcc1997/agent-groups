@@ -631,7 +631,9 @@ ALTER TABLE agents ADD COLUMN node_id TEXT;  -- 当前 nullable；M6.3 对新 ag
 
 ## 9. CR-003 / M7 目标 schema 与文件布局（2026-12-15；2026-12-16 验收通过）
 
-> **本节已实现并随 Stage 4 验收通过（2026-12-17；2026-12-16 Stage 4 重构，E2E 29/29 通过）**：`schema_v7.sql` 单 append-only（**M7 落地时为 v7，`LatestVersion=7`**），迁移后 **26 普通表 + `kb_fts` = 27 个对象**（v6 27+1 → 去 3 加 2：删 `todos`/`boss_memories`/`subscriptions`，加 `agent_sites`/`meeting_participants`；重建 `meetings`、`audit_log` 加 3 列、boss/secretary partial unique、seed 9 skills/默认 5）。**M6.5 起**：`schema_v8.sql` 将 `LatestVersion` 升为 **8**（`deliveries` 增加 `seq` 并按 agent 回填 1..N；旧 `queued/sent` 归一为 `pending/dispatched`；`UNIQUE(agent_id, seq)`；不新增表/列）；fresh DB 仍 **v1→v8**，M7 迁移 v7 作为历史步骤保留。§1–§8 是 v1–v6 as-built 历史；其中 `boss_memories`、`subscriptions`、`direct|work` room kind、`meetings.leader_id`、`memory_capture` 相关结构均**不代表 v1 目标**。目标态删除 `boss_memories`、不新建 open_items/leader_briefs/记忆表；旧数据不保留（todos/旧 meeting/memory/subscription 丢弃），白板新路径 `projects/<pid>/requirements/<rid>/board/<pageId>.md`，旧 `boards/` 不迁。
+> **Stage 5 M9 调整（2026-12-17，待 boss 审阅）**：schema 当前为 **v9**（`schema_v9.sql` 新增 `persona_templates`：5 内置 Persona 模板；不新增表/列以外变更）；内置 skills 为 **6 个**（platform-model / boss-communication / team-delivery / task-execution / requirement-design / review-practice；默认 leader 4、secretary `boss-communication`；`secretary-duty`/`boss-alignment`/`team-roles`/`git-workflow` 退役）；**`knowledge/boss/` 当前权限：leader + secretary 可读/写/删，niuma 不可**。当前实现见 [M9 审核包](../stage5/m9-review.md)。
+>
+> **本节历史（M7/M6）已实现并随 Stage 4 验收通过（2026-12-17；2026-12-16 Stage 4 重构，E2E 29/29 通过）**：`schema_v7.sql` 单 append-only（**M7 落地时为 v7，`LatestVersion=7`**），迁移后 **26 普通表 + `kb_fts` = 27 个对象**（v6 27+1 → 去 3 加 2：删 `todos`/`boss_memories`/`subscriptions`，加 `agent_sites`/`meeting_participants`；重建 `meetings`、`audit_log` 加 3 列、boss/secretary partial unique、seed 9 skills/默认 5）。**M6.5 起**：`schema_v8.sql` 将 `LatestVersion` 升为 **8**（`deliveries` 增加 `seq` 并按 agent 回填 1..N；旧 `queued/sent` 归一为 `pending/dispatched`；`UNIQUE(agent_id, seq)`；不新增表/列）；fresh DB 仍 **v1→v8**，M7 迁移 v7 作为历史步骤保留。§1–§8 是 v1–v6 as-built 历史；其中 `boss_memories`、`subscriptions`、`direct|work` room kind、`meetings.leader_id`、`memory_capture` 相关结构均**不代表 v1 目标**。目标态删除 `boss_memories`、不新建 open_items/leader_briefs/记忆表；旧数据不保留（todos/旧 meeting/memory/subscription 丢弃），白板新路径 `projects/<pid>/requirements/<rid>/board/<pageId>.md`，旧 `boards/` 不迁。
 >
 > **表数量**：as-built v6 = 27 普通表 + `kb_fts`；M7 是结构性变更（新增/删除/重建），**本设计不冻结新的精确表数**，M7 migration 落地后回写 D4 表计数。禁止把 as-built 的 27 当作 M7 目标数。
 
@@ -643,8 +645,8 @@ ALTER TABLE agents ADD COLUMN node_id TEXT;  -- 当前 nullable；M6.3 对新 ag
 ├─ hub.db                                # SQLite（WAL）；不进 git
 ├─ knowledge/                            # CR-003 新目录（进 git）
 │  ├─ agents/<agentId>/                  # 个人长期知识；secretary 也用 knowledge/agents/<secretaryId>/
-│  │  └─ (open items / leader briefs = secretary-duty skill 约定，不是表)
-│  └─ boss/                              # boss 偏好记忆：secretary 写，boss + 所有 leader 读
+│  │  └─ (open items / leader briefs 约定，不是表；原 secretary-duty M9 已退役)
+│  └─ boss/                              # boss 偏好记忆：leader + secretary 可读/写/删；boss 读；niuma 不可（M9 2026-12-17）
 ├─ projects/<projectId>/
 │  ├─ knowledge/                         # 项目知识（既有；kb_* + kb_fts 派生索引）
 │  └─ requirements/<requirementId>/board/<pageId>.md   # M7 目标：白板归项目下，保持 markdown 页
@@ -742,7 +744,7 @@ CREATE TABLE meeting_participants (
 - **DROP** `boss_memories`（as-built 的 `boss_memories` 索引随表删除）。目标 v1 不再有该表、不再有 `memory_capture` / `boss_memory_read|add|update`（D3 §13.6）；目标不新建 `open_items`、`leader_briefs`、`memory_*`、`agent_memories` 等表。
 - 文件根与权限（同 D3 §13.6）：
   - `knowledge/agents/<agentId>/`：owner 读写；boss 可读；其他 agent（含 secretary 读其它 leader 目录）默认不可读；secretary 用自己 id 目录；
-  - `knowledge/boss/`：secretary 写；boss + 所有 leader 读（secretary 为写/维护需读）；其他 agent 不写、niuma 不可读；
+  - `knowledge/boss/`：**leader + secretary 可读/写/删**；boss 读；niuma 不可（**Stage5 M9 2026-12-17 调整**，原仅 secretary 写）；
   - `projects/<projectId>/knowledge/`、需求白板：沿用项目/需求成员权限（secretary 具 boss 级项目访问）。
 - `kb_fts` 仍是**项目 knowledge** 的派生索引（不变）；`knowledge/agents`、`knowledge/boss` **不建 FTS 表**；`knowledge_search` 文件遍历/匹配，规模风险见 §9.9。
 - 没有 `data/knowledge/secretary/`；secretary 的 open items / leader briefs 是 `knowledge/agents/<secretaryId>/` 下由 skill 约定的文档；没有自动 curator / 自动记忆注入。
@@ -765,7 +767,7 @@ CREATE TABLE meeting_participants (
   ALTER TABLE audit_log ADD COLUMN source_message_id TEXT; -- 触发消息（boss 原始指令引用）
   ```
   - secretary 写操作 `actor_id=secretary agentId`、`delegated_by='boss'`；消息作者/动作/结果/高风险原指令引用按 D5 §14。
-- `skills`：seed 平台 skill `secretary-duty`（`created_by_kind=platform`, enabled）；默认选中为 secretary 专属逻辑（不改 leader/niuma 默认集合）；无 schema 变更（若需列区分，M7 定）。
+- `skills`（历史 M7）：seed 平台 skill `secretary-duty`；**Stage5 M9 2026-12-17 起**改为 6 个内置 skills（platform-model / boss-communication / team-delivery / task-execution / requirement-design / review-practice；默认 leader 4、secretary `boss-communication`、niuma 由 leader 选）；`secretary-duty`/`boss-alignment`/`team-roles`/`git-workflow` 退役；`knowledge/boss/` 当前 leader+secretary 可读/写/删。见 [m9-review](../stage5/m9-review.md)。
 - `config.toml [prompts]`：增加 `role_secretary`；`role_leader`/`role_niuma` 不变；`GET /meta.promptDefaults` 增加 `roleSecretary`。
 - `access_tokens`：secretary 与其它 agent 相同（agent token，绑定 agent_id）；无 schema 变更；不复用 boss token。
 - `todos`：**已按 v7 DROP 本表，改为消息卡派生（CR-004；2026-12-16 Stage 4 重构实现）**；`internal/domain/todos`、SQLite todo 读写、`GET /todos`、`todo.*` SSE、one-pending 校验同步删除。
@@ -779,7 +781,7 @@ Stage 4 尚未发布；**不承诺兼容旧 room/meeting/记忆形状**；但按
 2. rooms kind 重映射：`UPDATE rooms SET kind='leader' WHERE kind='direct'; UPDATE rooms SET kind='office' WHERE kind='work';` 并确保每个 leader 有 leader room、每个 leader 有 office room（存在 niuma 必先有 office）。
 3. 重建 meetings：新建 `meetings` + `meeting_participants`；**旧单 leader 会议数据默认不兼容迁移**（Stage4 未发布，可重建；若要保留，M7 另行一次性转换 creator=leader_id + participants=boss/secretary/leader + preMeetingSiteId=…，并在 D4 回写）。旧 `meetings.leader_id` 移除。
 4. `DROP TABLE boss_memories;` 如 `subscriptions` 不再有代码路径，`DROP TABLE subscriptions;`（或保留 reserved 但不得使用）。不新建 open_items/leader_briefs。
-5. `messages.author_kind`/`kind` 枚举扩展（无 CHECK 时仅代码校验）；`audit_log` 加 3 列；`skills` seed `secretary-duty`。
+5. `messages.author_kind`/`kind` 枚举扩展（无 CHECK 时仅代码校验）；`audit_log` 加 3 列；`skills` seed（M7 当时 `secretary-duty`；**Stage5 M9 起 6 内置 skills，见上**）。
 6. 白板文件：**已定且已实现**——新路径 `data/projects/<projectId>/requirements/<reqId>/board/<pageId>.md`；**旧 `data/boards/` 不迁移/不转换**（Stage 4 未发布，旧文件随 dataDir 丢弃），代码只认新路径。
 7. 知识目录：创建 `knowledge/agents/<existing agents>/` 与 `knowledge/boss/`（空目录可惰性创建）；旧 `memory_capture` 写入的 `projects/.../knowledge/memory/**` **不自动迁入 agent 目录**（旧实现是项目共享 memory，保留原文件或按 M7 决定）。
 8. secretary 生命周期：migration **不自动创建 secretary**。已有实例无 secretary → 秘书 tab/Settings 一次性创建（POST /secretary）；创建时建 boss room、加入全部既有 leader room/acceptance room/open meeting room、把 boss/secretary site 设 boss room。新建实例走 onboarding 06。

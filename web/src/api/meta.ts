@@ -166,9 +166,12 @@ function normalizePromptDefaults(value: unknown): PromptDefaults | undefined {
   if (!Object.keys(record).length) return undefined
   return {
     platformIntro: pickString(record, 'platformIntro', 'platform_intro'),
-    roleLeader: pickString(record, 'roleLeader', 'role_leader'),
-    roleNiuma: pickString(record, 'roleNiuma', 'role_niuma'),
-    roleSecretary: pickString(record, 'roleSecretary', 'role_secretary'),
+    collaborationWorkflow: pickString(record, 'collaborationWorkflow', 'collaboration_workflow'),
+    hardRules: pickString(record, 'hardRules', 'hard_rules'),
+    defaultSecretaryPersona: pickString(record, 'defaultSecretaryPersona', 'default_secretary_persona'),
+    defaultNiumaPersona: pickString(record, 'defaultNiumaPersona', 'default_niuma_persona'),
+    defaultLeaderTemplateId: pickString(record, 'defaultLeaderTemplateId', 'default_leader_template_id'),
+    promptVersion: pickString(record, 'promptVersion', 'prompt_version'),
   }
 }
 

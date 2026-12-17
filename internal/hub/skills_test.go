@@ -16,8 +16,8 @@ func TestSkillsRepositoryHTTPAndAgentConfig(t *testing.T) {
 		t.Fatalf("list skills = %d %v", status, body)
 	}
 	seeded := body["data"].(map[string]any)["skills"].([]any)
-	if len(seeded) != 9 {
-		t.Fatalf("seeded skills = %d, want 9 (secretary-duty added)", len(seeded))
+	if len(seeded) != 6 {
+		t.Fatalf("seeded skills = %d, want 6 (M9 builtin list)", len(seeded))
 	}
 
 	// Boss CRUD.
@@ -80,7 +80,7 @@ func TestSkillsRepositoryHTTPAndAgentConfig(t *testing.T) {
 	}
 	detail := body["data"].(map[string]any)
 	eff := detail["effectiveConfig"].(map[string]any)
-	if len(eff["skills"].([]any)) != 5 {
+	if len(eff["skills"].([]any)) != 4 {
 		t.Fatalf("leader default effective skills = %v", eff["skills"])
 	}
 	if status, _ := env.do(http.MethodPost, "/api/v1/agents", env.boss, map[string]any{
@@ -99,7 +99,7 @@ func TestSkillsRepositoryHTTPAndAgentConfig(t *testing.T) {
 	worker := body["data"].(map[string]any)["agent"].(map[string]any)
 	niumaID := worker["id"].(string)
 	status, body = env.do(http.MethodPatch, "/api/v1/agents/"+niumaID+"/config", env.boss, map[string]any{
-		"skills": []string{"git-workflow"},
+		"skills": []string{"review-practice"},
 	})
 	if status != http.StatusOK {
 		t.Fatalf("patch niuma skills = %d %v", status, body)
@@ -110,7 +110,7 @@ func TestSkillsRepositoryHTTPAndAgentConfig(t *testing.T) {
 	}
 	// Leaders are not hot reloaded.
 	status, body = env.do(http.MethodPatch, "/api/v1/agents/"+leaderID+"/config", env.boss, map[string]any{
-		"skills": []string{"team-roles"},
+		"skills": []string{"requirement-design"},
 	})
 	if status != http.StatusOK || body["data"].(map[string]any)["hotReloaded"] == true {
 		t.Fatalf("leader patch hotReloaded = %d %v", status, body)

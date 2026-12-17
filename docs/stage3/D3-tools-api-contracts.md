@@ -690,7 +690,9 @@ Authorization: Bearer <node token>
 
 ## 13. CR-003 / M7 目标契约（2026-12-15；2026-12-16 验收通过）
 
-> **状态：已实现并随 Stage 4 验收通过（2026-12-17；2026-12-16 Stage 4 重构，E2E 29/29 通过）。** §2–§12 记录 CR-003 之前的 v1 设计 / Stage 4 as-built 历史（其中 51→56→61→52 工具、`meeting_request/meeting_close` 旧语义、`memory_capture`/`boss_memory_*`、`boss_memories`、leader-only `kb_write`、`direct`/`work` 房均以本节为准修订）；实际落地：**生产 MCP 工具 65**（52 + `knowledge_*` 6 + `agent_*` 7 + `settings_*` 2 + `meeting_confirm`/`meeting_create` 2 − memory 4；测试专用 `test_sleep` 不计），`/secretary`、`/sites`、`/meetings*`、`/agents/{id}/restart|reset-session`、`DELETE /agents/{id}`、消息 `card` 投影/`pending_cards`、SSE `site.changed`/`meeting.updated`/`message.updated` 均已落地，详见 [M7 as-built 注记](../stage4/M7-secretary.md)。
+> **状态：已实现并随 Stage 4 验收通过（2026-12-17；2026-12-16 Stage 4 重构，E2E 29/29 通过）。**
+>
+> **Stage 5 M9 调整（2026-12-17，待 boss 审阅）**：角色层/prompt 组装与 skills 清单已变化——固定 L0 → 可编辑 Persona（5 内置，schema v9）→ skills（6 内置：platform-model / boss-communication / team-delivery / task-execution / requirement-design / review-practice；默认 leader 4、secretary `boss-communication`；`secretary-duty`/`boss-alignment`/`team-roles`/`git-workflow` 退役）；旧 `RoleCommon`/`role_*` 注入移除。**`knowledge/boss/` 当前权限：leader + secretary 可读/写/删，niuma 不可**（下文 §13.6 的“仅 secretary 可写”为 2026-12-16 历史记录）。当前实现见 [M9 审核包](../stage5/m9-review.md)。 §2–§12 记录 CR-003 之前的 v1 设计 / Stage 4 as-built 历史（其中 51→56→61→52 工具、`meeting_request/meeting_close` 旧语义、`memory_capture`/`boss_memory_*`、`boss_memories`、leader-only `kb_write`、`direct`/`work` 房均以本节为准修订）；实际落地：**生产 MCP 工具 65**（52 + `knowledge_*` 6 + `agent_*` 7 + `settings_*` 2 + `meeting_confirm`/`meeting_create` 2 − memory 4；测试专用 `test_sleep` 不计），`/secretary`、`/sites`、`/meetings*`、`/agents/{id}/restart|reset-session`、`DELETE /agents/{id}`、消息 `card` 投影/`pending_cards`、SSE `site.changed`/`meeting.updated`/`message.updated` 均已落地，详见 [M7 as-built 注记](../stage4/M7-secretary.md)。
 >
 > 工具名/数量：**已定稿为 65 个生产工具**（52 + 6 knowledge + 7 agent + 2 settings + 2 meeting − 4 memory；另含测试专用 `test_sleep` 不计入）；as-built 52 个是 CR-002 清理后的历史数字。最终工具名以代码注册表与测试常量为准（`wantToolCount = 65`）。
 
@@ -861,7 +863,7 @@ meeting_close { "meetingId": "mtg_x" }
 **纪要 / 结论（workflow，不是契约闸门）**
 
 - Hub 不要求 `decisions/owners/next steps/unresolved` 字段，不因缺纪要拒绝 `meeting_close`，无 `meeting_summary` 工具/表/LLM 调用。
-- secretary 按 `secretary-duty` 在 room 内产出纪要消息；关联项目时写项目知识 markdown；无关联项目只留 room 纪要；白板仅会议用到时更新；需求/任务状态按工作流能力更新。
+- secretary 按固定 workflow / secretary persona（原 `secretary-duty`，M9 已退役）在 room 内产出纪要消息；关联项目时写项目知识 markdown；无关联项目只留 room 纪要；白板仅会议用到时更新；需求/任务状态按工作流能力更新。
 - meeting 表可有可选 `minutes` / `decisions` / `unresolved` 字段（D4 §9.4），**均为可选、非 close 前置**；MVP 主路径是 room 消息 + 项目知识。
 
 ### 13.5 SECRETARY 工具面与权限矩阵（target）
@@ -870,7 +872,7 @@ meeting_close { "meetingId": "mtg_x" }
 
 1. **能力面 = boss 级**：不额外做 per-tool 裁剪，不设“只有 boss 能调用”的硬门槛（beyond identity/security/data integrity）；secretary 可管理 agent/项目/需求/任务/房间/会议/知识/白板/skills/设置。
 2. **身份面不同**：自己的 agent token；不能用 boss token；消息 authorKind=secretary；审计 actor=secretary、delegatedBy=boss、来源 room/message；高风险动作记录 boss 指令消息引用。
-3. **规则面**：只对接 leader、不直接指挥 niuma；删除需 boss 明确指令；审批/验收/归档/改 system prompt 先确认；不自行判断散会；不冒充 boss —— **全部在 `secretary-duty`/role prompt/hard rules**，Hub 不额外硬编码。
+3. **规则面**：只对接 leader、不直接指挥 niuma；删除需 boss 明确指令；审批/验收/归档/改 system prompt 先确认；不自行判断散会；不冒充 boss —— **全部在固定 workflow / secretary persona / hard rules**（原 `secretary-duty`，M9 已退役），Hub 不额外硬编码。
 4. **membership 仍限制读取**：secretary 不是“全局读所有房间”；只读它是成员的 room 及其 backlog（boss room / leader room / 参与 meeting / acceptance）。
 5. **流程硬约束**（角色/状态机，不是 secretary 额外权限）：leader 不能开/关会议；只有 boss/secretary 能 close；`decision` 仅 boss/secretary；非成员不能读/发；meeting @ 仅 boss/secretary。
 
@@ -925,20 +927,20 @@ meeting_close { "meetingId": "mtg_x" }
 data/
   knowledge/
     agents/<agentId>/               # owner 读写；boss 可读；secretary 也只用这里
-    boss/                           # secretary 写；boss + 所有 leader 读（secretary 为写/维护需读）
+    boss/                           # leader + secretary 可读/写/删；boss 读；niuma 不可（Stage5 M9 2026-12-17 调整）
   projects/<projectId>/
     knowledge/                      # 项目知识：kb_* + FTS5（既有）
     requirements/<requirementId>/board/<pageId>.md   # M7 目标：白板归项目，保持 markdown 页
 ```
 
-- **没有** `data/knowledge/secretary/`；secretary 的个人文档 = `knowledge/agents/<secretaryId>/`（open items / leader briefs / 笔记，结构由 `secretary-duty` 约定，不入 DB）。
+- **没有** `data/knowledge/secretary/`；secretary 的个人文档 = `knowledge/agents/<secretaryId>/`（open items / leader briefs / 笔记，结构由 secretary persona / 固定 workflow 约定，不入 DB；原 `secretary-duty` M9 已退役）。
 - **没有** `boss_memories`、`open_items`、`leader_briefs` 等表；无自动 curator；无自动注入（agent 需要时用工具读）。
 - 访问矩阵：
 
 | 根 | 读 | 写 |
 |---|---|---|
 | `knowledge/agents/<agentId>/` | owner；boss（任意 agent 目录）；secretary 仅自己 | owner（含 secretary 自己目录）；boss 不可写他人目录 |
-| `knowledge/boss/` | boss；所有 leader；secretary（为写/维护需读） | **仅 secretary**（boss 只读；其他 agent 不写） |
+| `knowledge/boss/` | boss；所有 leader；secretary | **leader + secretary 可写/删**（boss 只读；niuma 不可）— **Stage5 M9 2026-12-17 调整**（原仅 secretary） |
 | `projects/<projectId>/knowledge/` + 项目白板 | 项目/需求成员权限；secretary 具备 boss 级访问 | 同左（secretary 可写；niuma 按既有） |
 
 - 通用工具（新，替代 `memory_capture` / `boss_memory_read|add|update`）：
@@ -952,7 +954,7 @@ knowledge_delete { "root":"...", "projectId?":"...", "path":"notes/old.md" }
 knowledge_search { "root":"agent|boss|project", "projectId?":"...", "query":"...", "limit?":20 }
 ```
 
-  - `root=agent`：调用者自己的 agent 目录（不能指定别人的 agentId；boss 的读取走 HTTP/文件）；`root=boss`：仅 secretary 可写、boss+leader+secretary 可读；`root=project`：需要合法 projectId 与项目权限（secretary 为 boss 级）。路径相对、必须通过 root 校验（禁止 `..`/绝对路径/逃逸符号链接）；写大小上限沿用 256KB；大读结果走 tmp 目录/分页规则（§2.2）。
+  - `root=agent`：调用者自己的 agent 目录（不能指定别人的 agentId；boss 的读取走 HTTP/文件）；`root=boss`：**leader + secretary 可写/删**、boss+leader+secretary 可读（niuma 不可；**Stage5 M9 2026-12-17 调整**，原仅 secretary 可写）；`root=project`：需要合法 projectId 与项目权限（secretary 为 boss 级）。路径相对、必须通过 root 校验（禁止 `..`/绝对路径/逃逸符号链接）；写大小上限沿用 256KB；大读结果走 tmp 目录/分页规则（§2.2）。
   - `root=agent`/`boss` 的 `knowledge_search` 是文件遍历/内容匹配，**不建 DB 索引**；项目知识检索优先 `kb_search`（FTS5）。`knowledge_write`/`append`/`delete` 触发自动 git（触发类型如 `knowledge-write`）。
   - `knowledge_*` 与既有 `kb_*` 共用项目 knowledge 真源，不产生第二份内容。
   - `memory_capture`、`boss_memory_read`、`boss_memory_add`、`boss_memory_update` 在 M7 **移除**（as-built §11 历史）；`boss_memories` 表 drop（D4）。

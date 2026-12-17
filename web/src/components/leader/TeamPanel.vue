@@ -288,7 +288,7 @@ async function reload(): Promise<void> {
               <Switch v-model="editInherit" data-testid="niuma-config-inherit" />
             </Field>
           </div>
-          <Field label="专属 prompt" hint="只影响这个 niuma；修改后下一次对话生效。" required>
+          <Field label="Niuma 人格（仅此 niuma）" hint="由 leader 为这个 niuma 配置；空时回退平台默认 Niuma 人格，不继承 leader 人格。保存后需停止→再启动该 niuma 生效。" required>
             <Textarea v-model="editPrompt" rows="2" data-testid="niuma-config-prompt" />
           </Field>
           <div class="niuma-skills" data-testid="niuma-skills">

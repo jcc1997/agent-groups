@@ -188,7 +188,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     const secretaryId = secretaryStore.id
     // A leader room / acceptance room always contains the secretary (M7).
     if (secretaryId) {
-      out.push({ type: 'mention', id: secretaryId, label: 'Secretary', description: '幕僚长' })
+      out.push({ type: 'mention', id: secretaryId, label: 'Secretary', description: '助理 / 文书' })
       seen.add(secretaryId)
     }
     const ids = new Set<string>()
@@ -219,8 +219,8 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   function mention(name: string): void {
     const secretaryId = secretaryStore.id
     let token: ComposerToken | undefined
-    if (secretaryId && (name === secretaryStore.name || name === 'Secretary' || name === '幕僚长')) {
-      token = { type: 'mention', id: secretaryId, label: 'Secretary', description: '幕僚长' }
+    if (secretaryId && (name === secretaryStore.name || name === 'Secretary' || name === '幕僚长' || name === '助理')) {
+      token = { type: 'mention', id: secretaryId, label: 'Secretary', description: '助理 / 文书' }
     } else {
       token = mentionCandidates.value.find((item) => item.label === name || item.id === name)
     }

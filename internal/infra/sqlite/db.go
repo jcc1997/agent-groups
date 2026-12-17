@@ -40,6 +40,9 @@ var schemaV7 string
 //go:embed schema_v8.sql
 var schemaV8 string
 
+//go:embed schema_v9.sql
+var schemaV9 string
+
 // DB wraps *sql.DB with the app's migration rules.
 type DB struct {
 	*sql.DB
@@ -85,6 +88,12 @@ func openWithMigrations(path string, migs []migration) (*DB, error) {
 			slog.Warn("seed platform skills failed", "error", err)
 		}
 	}
+	if version, err := db.SchemaVersion(); err == nil && version >= 9 {
+		if err := db.seedPlatformPersonas(); err != nil {
+			_ = raw.Close()
+			return nil, fmt.Errorf("seed platform personas: %w", err)
+		}
+	}
 	return db, nil
 }
 
@@ -128,6 +137,7 @@ var migrations = []migration{
 	{version: 6, name: "remove container capability", sql: schemaV6},
 	{version: 7, name: "secretary sites cards-as-messages", sql: schemaV7},
 	{version: 8, name: "delivery seq", sql: schemaV8},
+	{version: 9, name: "persona templates", sql: schemaV9},
 }
 
 // LatestVersion is the schema version this binary expects.
@@ -201,22 +211,46 @@ func splitStatements(script string) []string {
 	return out
 }
 
+// retiredPlatformSkills are former builtin ids removed by the boss-confirmed M9
+// skill list. Only platform-created rows are cleaned up: a boss/leader/secretary
+// row that happens to use one of these ids is user data and must survive.
+var retiredPlatformSkills = []string{"boss-alignment", "team-roles", "secretary-duty", "git-workflow"}
+
 // seedPlatformSkills seeds the platform skills from the embedded markdown
-// bodies. A fresh DB (empty skills table) gets every builtin with its default
-// selection. Upgrading an existing v6 DB to v7 adds only the new
-// `secretary-duty` seed (INSERT OR IGNORE) without resurrecting skills the boss
-// may have removed or changing the leader/niuma defaults.
+// bodies. A fresh DB (empty skills table) gets the six M9 builtins with their
+// default selection. Opening an existing DB:
+//   - removes platform-created rows of the four retired builtins (never
+//     boss/leader/secretary-created rows);
+//   - appends `boss-communication` once on schema >= 9 (INSERT OR IGNORE) and
+//     sets its default_selected flag;
+//   - repairs legacy id-as-name rows, but never overwrites bodies or renames a
+//     boss-touched row.
 func (db *DB) seedPlatformSkills() error {
+	schemaVersion, _ := db.SchemaVersion()
+	now := time.Now().UTC().Format(time.RFC3339)
+
+	// Retire the old builtins: platform rows only.
+	retired := make([]any, 0, len(retiredPlatformSkills))
+	for _, id := range retiredPlatformSkills {
+		retired = append(retired, id)
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(retired)), ",")
+	if res, err := db.Exec(`DELETE FROM skills WHERE created_by_kind = 'platform' AND id IN (`+placeholders+`)`, retired...); err != nil {
+		return err
+	} else if n, _ := res.RowsAffected(); n > 0 {
+		slog.Info("retired platform skills removed", "count", n)
+	}
+
 	var count int
 	if err := db.QueryRow(`SELECT count(*) FROM skills`).Scan(&count); err != nil {
 		return err
 	}
-	schemaVersion, _ := db.SchemaVersion()
+	// Boss-confirmed M9 defaults: 4 (the leader default set). `requirement-design`
+	// and `review-practice` stay selectable but are not default-selected.
 	defaultSelected := map[string]bool{
-		"platform-model": true, "boss-alignment": true, "team-delivery": true,
-		"task-execution": true, "team-roles": true,
+		"platform-model": true, "boss-communication": true, "team-delivery": true,
+		"task-execution": true,
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
 	for _, id := range agents.BuiltinSkills {
 		title, body := agents.SkillContent(id)
 		name := platformSkillNames[id]
@@ -226,7 +260,11 @@ func (db *DB) seedPlatformSkills() error {
 		if name == "" {
 			name = id
 		}
-		insert := count == 0 || (schemaVersion >= 7 && id == "secretary-duty")
+		description := platformSkillDescriptions[id]
+		if description == "" {
+			description = seedSkillDescription(body)
+		}
+		insert := count == 0 || (schemaVersion >= 9 && id == "boss-communication")
 		if insert {
 			sel := 0
 			if defaultSelected[id] {
@@ -235,7 +273,7 @@ func (db *DB) seedPlatformSkills() error {
 			if _, err := db.Exec(
 				`INSERT OR IGNORE INTO skills (id, name, description, body, created_by, created_by_kind, default_selected, enabled, created_at, updated_at)
 				 VALUES (?, ?, ?, ?, 'platform', 'platform', ?, 1, ?, ?)`,
-				id, name, seedSkillDescription(body), body, sel, now, now); err != nil {
+				id, name, description, body, sel, now, now); err != nil {
 				return err
 			}
 		}
@@ -257,14 +295,32 @@ func (db *DB) seedPlatformSkills() error {
 // platform skills; prompt artifacts render `### <name>`.
 var platformSkillNames = map[string]string{
 	"platform-model":     "平台模型",
-	"boss-alignment":     "老板对齐",
+	"boss-communication": "与 boss 沟通",
 	"team-delivery":      "团队交付",
 	"task-execution":     "任务执行",
-	"git-workflow":       "Git 工作流",
 	"requirement-design": "需求设计",
-	"team-roles":         "团队角色",
 	"review-practice":    "评审实践",
-	"secretary-duty":     "秘书职责",
+}
+
+// platformSkillDescriptions holds explicit short descriptions where deriving
+// one from the body's first line would be wrong (boss-communication opens with
+// its Goal line + a long first paragraph). Others keep the first-line fallback,
+// which skips the leading Goal line.
+var platformSkillDescriptions = map[string]string{
+	"boss-communication": "Before writing anything the boss will read, read the boss's knowledge profile and preferences, then translate internal details into the boss's language.",
+}
+
+// isGoalLine reports whether line is a skill's leading Goal sentence
+// (`**Goal:** …` or `**目标：** …`). Skill descriptions skip it so the UI shows
+// the skill's own summary instead of its Goal.
+func isGoalLine(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	lower := strings.ToLower(trimmed)
+	return strings.HasPrefix(lower, "**goal:**") ||
+		strings.HasPrefix(lower, "**goal**:") ||
+		strings.HasPrefix(trimmed, "**目标：**") ||
+		strings.HasPrefix(trimmed, "**目标:**") ||
+		strings.HasPrefix(trimmed, "**目标**：")
 }
 
 // seedSkillDescription derives a short description from the skill markdown
@@ -272,7 +328,7 @@ var platformSkillNames = map[string]string{
 func seedSkillDescription(body string) string {
 	for _, line := range strings.Split(body, "\n") {
 		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "- "))
-		if line == "" || strings.HasPrefix(line, "#") {
+		if line == "" || strings.HasPrefix(line, "#") || isGoalLine(line) {
 			continue
 		}
 		runes := []rune(line)

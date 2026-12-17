@@ -25,7 +25,7 @@ func seedHubSecretary(t *testing.T, e *testEnv) (secID, bossRoomID string) {
 		Status: shared.AgentCreated, Runtime: shared.RuntimeDSH,
 		CreatedAt: now, UpdatedAt: now,
 	}
-	if err := e.store.CreateAgent(ctx, sec, `{"role":"secretary","skills":["secretary-duty"]}`); err != nil {
+	if err := e.store.CreateAgent(ctx, sec, `{"role":"secretary","skills":["boss-communication"]}`); err != nil {
 		t.Fatalf("seed secretary agent: %v", err)
 	}
 	bossRoomID = id.New("room")

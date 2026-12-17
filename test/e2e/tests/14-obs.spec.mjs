@@ -41,13 +41,21 @@ test('T4-OBS turn records + traces + metrics are written for a real turn', async
   }, { timeout: 25_000, message: 'fake turn replies in the leader room' });
 
   const turnsDir = path.join(hub.dataDir, 'logs', 'turns', leader.agentId);
+  // The start line is written after the delivery ack while the end line is
+  // written on turn.finished, so the file can briefly hold only the end line.
+  // Wait until both phases are on disk before asserting (record ordering itself
+  // is tracked as an obs observation, not an M9 blocker).
+  const readTurnLines = () => {
+    if (!fs.existsSync(turnsDir)) return [];
+    const files = fs.readdirSync(turnsDir).filter((f) => f.endsWith('.jsonl'));
+    return files.flatMap((f) => readLines(path.join(turnsDir, f)));
+  };
+  let turnLines = [];
   await waitUntilApi(() => {
-    if (!fs.existsSync(turnsDir)) return false;
-    return fs.readdirSync(turnsDir).some((f) => f.endsWith('.jsonl'));
-  }, { timeout: 20_000, message: 'turn record file for the leader' });
+    turnLines = readTurnLines();
+    return turnLines.some((l) => l.phase === 'start') && turnLines.some((l) => l.phase === 'end');
+  }, { timeout: 20_000, message: 'turn start + end records for the leader' });
 
-  const turnFiles = fs.readdirSync(turnsDir).filter((f) => f.endsWith('.jsonl'));
-  const turnLines = turnFiles.flatMap((f) => readLines(path.join(turnsDir, f)));
   const start = turnLines.find((l) => l.phase === 'start');
   const end = turnLines.find((l) => l.phase === 'end');
   expect(start, 'turn start record').toBeTruthy();

@@ -15,7 +15,7 @@ import (
 // skillSlugRe is the repository entry id format (contract §4).
 var skillSlugRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
-// SkillWriteInput is the boss HTTP / leader MCP write shape.
+// SkillWriteInput is the boss HTTP / leader+secretary MCP write shape.
 type SkillWriteInput struct {
 	Slug            string `json:"slug"`
 	Name            string `json:"name"`
@@ -37,14 +37,14 @@ type SkillPatchInput struct {
 }
 
 func registerSkillTools() {
-	registerTool("skill_list", "列出共享技能仓库（leader 专用；可含禁用项）。", `{
+	registerTool("skill_list", "列出共享技能仓库（leader/secretary 可用；可含禁用项；niuma 不可用）。", `{
 		"type":"object","properties":{
 			"q":{"type":"string"},
 			"includeDisabled":{"type":"boolean"}
 		},"additionalProperties":false}`, toolSkillList)
-	registerTool("skill_get", "读取共享技能仓库中一个条目的完整内容（leader 专用；编辑前先读 body）。", `{
+	registerTool("skill_get", "读取共享技能仓库中一个条目的完整内容（leader/secretary 可用；编辑前先读 body；niuma 不可用）。", `{
 		"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`, toolSkillGet)
-	registerTool("skill_create", "在共享技能仓库创建一个技能（leader 专用，仅能管理自己创建的技能）。", `{
+	registerTool("skill_create", "在共享技能仓库创建一个技能（leader/secretary 自建；defaultSelected 仅 boss 可设；niuma 不可用）。", `{
 		"type":"object","properties":{
 			"slug":{"type":"string"},
 			"name":{"type":"string"},
@@ -53,7 +53,7 @@ func registerSkillTools() {
 			"defaultSelected":{"type":"boolean"},
 			"enabled":{"type":"boolean"}
 		},"required":["slug","name","body"],"additionalProperties":false}`, toolSkillCreate)
-	registerTool("skill_update", "更新一个自己创建的技能（leader 专用）。", `{
+	registerTool("skill_update", "更新一个技能（leader/secretary 可用：leader 可改任何 leader 创建的技能；secretary 可改除 platform（平台固定）外的任何技能；defaultSelected 仅 boss 可设；niuma 不可用）。", `{
 		"type":"object","properties":{
 			"id":{"type":"string"},
 			"slug":{"type":"string","description":"可选：重命名技能 id（slug），仅能改自己创建的技能"},
@@ -63,8 +63,56 @@ func registerSkillTools() {
 			"defaultSelected":{"type":"boolean"},
 			"enabled":{"type":"boolean"}
 		},"required":["id"],"additionalProperties":false}`, toolSkillUpdate)
-	registerTool("skill_delete", "删除一个自己创建的技能（leader 专用；引用方解析时跳过）。", `{
+	registerTool("skill_delete", "删除一个技能（leader/secretary 可用：leader 可删任何 leader 创建的技能；secretary 可删 platform（平台固定）外的任何技能；引用方解析时跳过；niuma 不可用）。", `{
 		"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`, toolSkillDelete)
+}
+
+// skillKindPlatform marks platform-fixed repository entries (seeded skills).
+// They cannot be mutated by leader/secretary MCP tools; only boss overrides.
+const skillKindPlatform = "platform"
+
+// skillMutationAllowed implements the corrected M9 permission matrix for
+// skill_update / skill_delete / skill_rename:
+//   - boss (HTTP) overrides everything;
+//   - secretary may manage every non-platform entry (leader-, secretary- and
+//     boss-created rows, including entries created by other agents);
+//   - leader may manage any entry created by a leader (including other
+//     leaders' entries), never platform-, secretary- or boss-created rows;
+//   - anyone else (e.g. niuma) is denied.
+func skillMutationAllowed(actorKind string, current shared.Skill) bool {
+	switch actorKind {
+	case shared.RoleBoss:
+		return true
+	case shared.RoleSecretary:
+		return current.CreatedByKind != skillKindPlatform
+	case shared.RoleLeader:
+		return current.CreatedByKind == shared.RoleLeader
+	default:
+		return false
+	}
+}
+
+// skillMutationDeniedMessage renders an actionable TOOL_FORBIDDEN reason for
+// the current actor role.
+func skillMutationDeniedMessage(actorKind string) string {
+	switch actorKind {
+	case shared.RoleLeader:
+		return "leader can only update/delete skills created by a leader (not platform, secretary or boss-created skills)"
+	case shared.RoleSecretary:
+		return "secretary cannot update/delete platform-fixed skills"
+	default:
+		return "skill repository tools are available to leader and secretary only (niuma is forbidden)"
+	}
+}
+
+// ensureBossOnlyDefaultSelected rejects defaultSelected=true from non-boss
+// actors: the global default selection is a boss policy knob, not an agent one.
+// Explicit false stays allowed (an owner may clear the flag on its own skill).
+func ensureBossOnlyDefaultSelected(actorKind string, value *bool) *shared.Error {
+	if actorKind != shared.RoleBoss && value != nil && *value {
+		return shared.ForbiddenTool("only boss can set defaultSelected")
+	}
+	return nil
 }
 
 // ----- repository service (boss HTTP bypasses ownership) -----
@@ -92,6 +140,9 @@ func (a *App) GetSkillRepo(ctx context.Context, id string) (shared.Skill, error)
 
 // CreateRepoSkill creates one repository entry with an audit row.
 func (a *App) CreateRepoSkill(ctx context.Context, actorID, actorKind string, in SkillWriteInput) (shared.Skill, error) {
+	if err := ensureBossOnlyDefaultSelected(actorKind, in.DefaultSelected); err != nil {
+		return shared.Skill{}, err
+	}
 	slug := strings.TrimSpace(in.Slug)
 	if !skillSlugRe.MatchString(slug) {
 		return shared.Skill{}, shared.BadArg("slug must match ^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -141,9 +192,10 @@ func (a *App) CreateRepoSkill(ctx context.Context, actorID, actorKind string, in
 	return skill, nil
 }
 
-// UpdateRepoSkill applies a partial update with leader ownership enforcement.
-// When Slug changes it renames the PK, rewrites every agent config reference and
-// writes both skill.update and skill.rename audit rows in one transaction.
+// UpdateRepoSkill applies a partial update with the M9 role permission matrix
+// (see skillMutationAllowed). When Slug changes it renames the PK, rewrites
+// every agent config reference and writes both skill.update and skill.rename
+// audit rows in one transaction. Only boss may set defaultSelected=true.
 func (a *App) UpdateRepoSkill(ctx context.Context, actorID, actorKind, id string, in SkillPatchInput) (shared.Skill, error) {
 	current, found, err := a.store.GetSkill(ctx, id)
 	if err != nil {
@@ -152,8 +204,11 @@ func (a *App) UpdateRepoSkill(ctx context.Context, actorID, actorKind, id string
 	if !found {
 		return shared.Skill{}, mapNotFound("skill not found")
 	}
-	if actorKind == "leader" && !(current.CreatedByKind == "leader" && current.CreatedBy == actorID) {
-		return shared.Skill{}, shared.ForbiddenTool("leader can only update skills it created")
+	if !skillMutationAllowed(actorKind, current) {
+		return shared.Skill{}, shared.ForbiddenTool(skillMutationDeniedMessage(actorKind))
+	}
+	if err := ensureBossOnlyDefaultSelected(actorKind, in.DefaultSelected); err != nil {
+		return shared.Skill{}, err
 	}
 	name, description, body := current.Name, current.Description, current.Body
 	defaultSelected, enabled := current.DefaultSelected, current.Enabled
@@ -297,6 +352,7 @@ func rewriteSkillRefs(configJSON []byte, oldID, newID string) ([]byte, bool, err
 }
 
 // DeleteRepoSkill removes one entry (agents keep stale ids and skip them).
+// Permission follows the same M9 matrix as UpdateRepoSkill; boss overrides all.
 func (a *App) DeleteRepoSkill(ctx context.Context, actorID, actorKind, id string) error {
 	current, found, err := a.store.GetSkill(ctx, id)
 	if err != nil {
@@ -305,8 +361,8 @@ func (a *App) DeleteRepoSkill(ctx context.Context, actorID, actorKind, id string
 	if !found {
 		return mapNotFound("skill not found")
 	}
-	if actorKind == "leader" && !(current.CreatedByKind == "leader" && current.CreatedBy == actorID) {
-		return shared.ForbiddenTool("leader can only delete skills it created")
+	if !skillMutationAllowed(actorKind, current) {
+		return shared.ForbiddenTool(skillMutationDeniedMessage(actorKind))
 	}
 	now := nowString()
 	detail, _ := json.Marshal(map[string]any{"name": current.Name})
@@ -421,7 +477,10 @@ func (a *App) reloadNiumaAfterConfig(ctx context.Context, agent shared.Agent) (b
 
 // ----- MCP tool handlers -----
 
-func loadLeaderActor(ctx context.Context, a *App, actorID string) (shared.Agent, error) {
+// loadSkillActor resolves the MCP skill-tool actor: leader or secretary may
+// manage the shared repository; niuma is forbidden. tools/list itself is never
+// role-filtered — authorization happens here at call time.
+func loadSkillActor(ctx context.Context, a *App, actorID string) (shared.Agent, error) {
 	actor, found, err := a.store.GetAgent(ctx, actorID)
 	if err != nil {
 		return shared.Agent{}, internal(err)
@@ -429,10 +488,12 @@ func loadLeaderActor(ctx context.Context, a *App, actorID string) (shared.Agent,
 	if !found {
 		return shared.Agent{}, shared.NewError(shared.CodeUnauthorized, "agent not found for token")
 	}
-	if actor.Role != shared.RoleLeader {
-		return shared.Agent{}, shared.ForbiddenTool("skill repository tools are leader-only")
+	switch actor.Role {
+	case shared.RoleLeader, shared.RoleSecretary:
+		return actor, nil
+	default:
+		return shared.Agent{}, shared.ForbiddenTool("skill repository tools are available to leader and secretary only (niuma is forbidden)")
 	}
-	return actor, nil
 }
 
 func compactSkill(skill shared.Skill, includeBody bool) map[string]any {
@@ -466,7 +527,7 @@ func toolSkillList(ctx context.Context, a *App, agentID string, raw json.RawMess
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
 	}
-	if _, err := loadLeaderActor(ctx, a, agentID); err != nil {
+	if _, err := loadSkillActor(ctx, a, agentID); err != nil {
 		return nil, err
 	}
 	skills, err := a.ListSkillsRepo(ctx, args.Q, args.IncludeDisabled)
@@ -487,7 +548,7 @@ func toolSkillGet(ctx context.Context, a *App, agentID string, raw json.RawMessa
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
 	}
-	if _, err := loadLeaderActor(ctx, a, agentID); err != nil {
+	if _, err := loadSkillActor(ctx, a, agentID); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(args.ID) == "" {
@@ -505,11 +566,11 @@ func toolSkillCreate(ctx context.Context, a *App, agentID string, raw json.RawMe
 	if derr := decodeArgs(raw, &in); derr != nil {
 		return nil, derr
 	}
-	actor, err := loadLeaderActor(ctx, a, agentID)
+	actor, err := loadSkillActor(ctx, a, agentID)
 	if err != nil {
 		return nil, err
 	}
-	skill, cerr := a.CreateRepoSkill(ctx, actor.ID, "leader", in)
+	skill, cerr := a.CreateRepoSkill(ctx, actor.ID, actor.Role, in)
 	if cerr != nil {
 		return nil, cerr
 	}
@@ -524,14 +585,14 @@ func toolSkillUpdate(ctx context.Context, a *App, agentID string, raw json.RawMe
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
 	}
-	actor, err := loadLeaderActor(ctx, a, agentID)
+	actor, err := loadSkillActor(ctx, a, agentID)
 	if err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(args.ID) == "" {
 		return nil, shared.BadArg("id is required")
 	}
-	skill, cerr := a.UpdateRepoSkill(ctx, actor.ID, "leader", args.ID, args.SkillPatchInput)
+	skill, cerr := a.UpdateRepoSkill(ctx, actor.ID, actor.Role, args.ID, args.SkillPatchInput)
 	if cerr != nil {
 		return nil, cerr
 	}
@@ -545,14 +606,14 @@ func toolSkillDelete(ctx context.Context, a *App, agentID string, raw json.RawMe
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
 	}
-	actor, err := loadLeaderActor(ctx, a, agentID)
+	actor, err := loadSkillActor(ctx, a, agentID)
 	if err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(args.ID) == "" {
 		return nil, shared.BadArg("id is required")
 	}
-	if derr := a.DeleteRepoSkill(ctx, actor.ID, "leader", args.ID); derr != nil {
+	if derr := a.DeleteRepoSkill(ctx, actor.ID, actor.Role, args.ID); derr != nil {
 		return nil, derr
 	}
 	return map[string]any{"ok": true}, nil

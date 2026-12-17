@@ -1,6 +1,6 @@
 # 通用 skill 候选：`project-playbook`（项目 playbook 的生长）
 
-- 状态：**候选草案，待 boss 看**（2026-12-17）；M10 交付，尚未接入内置 skill seed、尚未跑 Frame。
+- 状态：**M10 候选草案，待 boss 看（2026-12-17）；M10 交付、未 seed、尚未跑 Frame**（当前不进入 6 个 M9 内置 skills）。
 - 定位：**项目层的生长 skill**——不是提前告诉项目“该有什么流程/playbook”，而是引导团队从真实工作里长出、试用并迭代自己的做法。
 - 建议 id：`project-playbook`；name：`项目 playbook 的生长`；description：`Guide a team to grow its own project playbook and skills from real work, instead of adopting a preset process.`
 - 与 `self-hosting` 的区别：本 skill 是**跨项目通用**的元 skill；M14 的 `self-hosting` 是给 Agent Groups 项目团队自己的项目级 skill，两者不互相替代。

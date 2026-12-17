@@ -327,7 +327,7 @@ sequenceDiagram
 | 9 | site 过滤与 M6.5 delivery seq/ack/replay 交叉 | 丢/重投、旧 site pending 误投 | M6 先完成；M7 单测覆盖 site×delivery/backlog；旧 site 不误投 |
 | 10 | 会议 preMeetingSite 回退（已召回/验收房关闭/多会议重叠） | site 指向已关闭 room | close 只回仍在 meeting 的成员；pre 已关闭回 home；事务内处理+测试 |
 | 11 | secretary 跟随 boss / 会议全员入场事务一致性 | 出现 site 不一致 | 同一 app 事务写 agent_sites；不变式测试；`site.changed` |
-| 12 | 秘书 prompt-only 规则（越权删除/改配置/裁决） | 高风险误操作 | 按 CR 不设硬闸门；`secretary-duty` + 审计 actor/delegatedBy/source + 原指令引用；接受 residual risk |
+| 12 | 秘书 prompt-only 规则（越权删除/改配置/裁决） | 高风险误操作 | 按 CR 不设硬闸门；固定 workflow / secretary persona（原 `secretary-duty`，M9 已退役）+ 审计 actor/delegatedBy/source + 原指令引用；接受 residual risk |
 | 13 | 自由文档无索引/无 curator | 搜索慢、文档无人整理 | 文件遍历；skill 约定；M7 压测；项目知识保留 FTS |
 | 14 | 迁移 v7 / `.gitignore` 误忽略 `knowledge/agents` | 旧数据丢、知识文档不进 git | 迁移测试；anchored `/agents/`；drop `boss_memories`；白板迁移；无 secretary 实例一次性创建回填 |
 | 15 | 验收流程与 site 交互回归 | 既有 E5 退化 | acceptance 仍为合法 site（boss/leader/secretary；niuma 不可）；关闭/回退原流程；D6 M7-E10 |
@@ -415,7 +415,7 @@ sequenceDiagram
 
 ### 14.2 关键决议一览（reviewer 先看这几条）
 
-1. **SECRETARY** 是一等、全局唯一、普通 runtime agent；onboarding **06 必选**（8 步）、Settings → Secretary、可启停/重启/重置、不可删除；不进 Agents 普通列表；能力 ≈ boss，**不加额外硬闸门**；规则在 prompt/`secretary-duty`；审计/消息身份独立。
+1. **SECRETARY** 是一等、全局唯一、普通 runtime agent；onboarding **06 必选**（8 步）、Settings → Secretary、可启停/重启/重置、不可删除；不进 Agents 普通列表；能力 ≈ boss，**不加额外硬闸门**；规则在固定 workflow / secretary persona（原 `secretary-duty`，M9 已退役）；审计/消息身份独立。
 2. **site**：每个角色（含 boss）恒有一个 `currentRoomId`；只决定实时投递；membership 决定读写；打开/查看/Cmd+K 不切；发消息/强制召回/会议出入场/显式 `room_enter` 才切；secretary 恒随 boss；无 away。
 3. **room kinds**：boss（boss+secretary，持久）；leader（boss+leader+secretary，替代 direct）；office（leader+niuma，替代 work）；meeting（participants，多 leader）；acceptance（保留：boss+leader+secretary，niuma 不可；关闭/回退原流程）。
 4. **会议**：leader 只能 `meeting_request`（leader room 卡片 + 待办）；boss/secretary confirm/create 建 room；全员入场 + `preMeetingSiteId`；boss UI 自动跳转；只有 boss/secretary close；close 只回仍在 meeting 的成员；已召回保留 site；closed 历史可读；全局会议列表/导航；leader 房间无会议 tab；纪要 workflow、非 close 闸门、无一次性总结 LLM。

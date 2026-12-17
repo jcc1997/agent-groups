@@ -1,6 +1,6 @@
 # 通用 skill 候选：与 boss 沟通（`boss-communication`）
 
-- 状态：**候选草案，待 boss 看 / 审（2026-12-17）**；未加入内置 skill seed、未改代码、未跑 Frame 实测。
+- 状态：**已作为 M9 内置 skill `boss-communication` 落地（2026-12-17；内置 seed、默认 leader / secretary 选中、`knowledge/boss/` leader+secretary 可读/写/删）；待 boss 审阅 / Frame 实测（M10）**。词数 390；中文对照保留。
 - 类型：通用内置 skill（cross-project）；适用于会直接对 boss 说话的 **leader / secretary**；niuma 不对 boss，也不可读写 `knowledge/boss/`，不适用。不是固定 prompt，后续可由 boss 编辑、选用。
 - 定位：补“开口之前先做功课”的方法——**先读 boss memory 了解 boss 的知识定位，再组织对话**；不重复固定 L0 协作流程（brief / rollup 等），也不是一套固定的汇报格式。
 - 建议 skill 仓库条目：
@@ -56,7 +56,7 @@ Before you write anything the boss will read — a message, report, question, or
 
 ### 3.1 它补什么
 
-- 固定 L0 协作流程（[collaboration-workflow.md](../../internal/domain/agents/prompts/collaboration-workflow.md)）已规定 leader→boss 的 rollup 要结论先行、给选项与建议、风险与待决；既有 `boss-alignment`（[boss-alignment.md](../../internal/domain/agents/skills/boss-alignment.md)）偏目标对齐与 BLUF。
+- 固定 L0 协作流程（[collaboration-workflow.md](../../internal/domain/agents/prompts/collaboration-workflow.md)）已规定 leader→boss 的 rollup 要结论先行、给选项与建议、风险与待决；既有 `boss-alignment`（M9 已退役，原文件已删）偏目标对齐与 BLUF。
 - 但同一句“结论先行”，对一位技术背景深、跟到实现细节的 boss，和对一位刚接手、只看结果和风险的 boss，需要解释的词、需要补的背景、需要给的细节并不一样。本 skill 补这一段：**开口前先读 boss memory，判断知识定位，再决定用词与详略**。
 - 它不规定消息模板，不替代协作流程，也不改变固定层的 rollup 契约。
 
@@ -64,25 +64,34 @@ Before you write anything the boss will read — a message, report, question, or
 
 - **没有 `boss_memories` 表**（M7 已删）。Boss memory 就是 `knowledge/boss/` 自由文档；用 `knowledge_list` / `knowledge_read` / `knowledge_search` / `knowledge_write` / `knowledge_append` / `knowledge_delete`（`root:"boss"`）读写。
 - 权限按 2026-12-17 boss 最新口径：**leader + secretary 都可读、写、删** `knowledge/boss/`；niuma 不可读、不可写。此前为“仅 secretary 可写”。
-- 本稿写作时，代码侧 `internal/app/knowledge_docs.go` 已按新口径更新（`task-101`，be-kb；`go test ./internal/app -run 'Knowledge' -count=1` 通过），但 Stage 3 设计文档（D1、D3 §13.6、D4 §9.5 等）仍记录旧口径“仅 secretary 可写”，后续需要同步。**本文档不声称已做真实 runtime 验证。**
+- 代码 `internal/app/knowledge_docs.go` 已按新口径落地（`task-101`，be-kb；`go test ./internal/app -run 'Knowledge' -count=1` 通过）；Stage 3 设计文档 D1 / D3 / D4 / D5 已在 2026-12-17 同步「leader+secretary 读写、niuma 不可」的当前权限注（保留历史设计记录）。**本文档不声称已做真实 runtime 验证（Frame 在 M10）。**
 - Memory 为空、内容少或过期时：不编；从当前对话与最近决定校准，用一句话复述确认。Memory 是提示、不是硬事实；与当前对话冲突时以当前对话为准，并在合适时更新 memory。
 - 读什么：领域背景、对项目了解到什么程度、已做决定与已有背景、术语习惯、汇报偏好与当前关注点。
 - 写什么：只写长期有效的信息；简短、带日期，区分 explicit（boss 明说）与 observed（你观察到的）；不写猜测、一次性细节、凭据。leader 和 secretary 都能写，建议用 `knowledge_append` 追加带日期条目（或各自维护小文件），避免两人用 `knowledge_write` 互相覆盖整份文件。
 
-### 3.3 与既有 `boss-alignment` 的关系
+### 3.3 与既有 `boss-alignment` 的关系（M9 落地后：`boss-alignment` 已退役）
+
+> **M9 落地结果（2026-12-17）**：`boss-alignment` 已随 M9 的 6 内置 skills 清单一并退役（fresh / 旧库 platform 行清理）；`boss-communication` 成为 6 内置之一，默认选中 leader 与 secretary。下表为 M9 落地前的并存讨论，保留为历史记录。
 
 - `boss-alignment`（builtin，中文 4 条）：复述目标 / 范围 / 验收后动手、只给结论 / 选择 / 风险（BLUF）、不替 boss 做目标决定、偏离时拉回并告知。
 - 本 skill：读 boss memory → 知识定位 → 术语翻译 / 详略 / 风险与不确定性的表达；不重复固定 workflow，也不重复 `boss-alignment` 的目标对齐与 BLUF 规则。
 - **建议先并存**（一个管“对齐什么、怎么向上汇报”，一个管“对谁讲、用什么语言讲”），但不建议同时默认选中两份都强调结论先行的内容而造成堆叠。是否合并或替换 `boss-alignment`，留给 lead（和 boss）定。
 
-### 3.4 后续落地（本稿未做，不声称完成）
+### 3.4 落地状态（2026-12-17）
 
-- 加入内置 skill seed（如 `internal/domain/agents/skills/boss-communication.md` + `BuiltinSkills` / 中文名映射）；
-- 是否对 leader / secretary 默认选中（niuma 不应选中，且不可读写 boss root）；
-- 在 Frame / 真实 runtime 实测本 skill（M10），按结果 trim / promote；
-- 同步旧权限口径设计文档（D1 / D3 / D4 等）；若 M9 改 seed / 默认选中，补对应测试。
+已落（M9，2026-12-17）：
+- 作为内置 skill `boss-communication` 加入 seed（`internal/domain/agents/skills/boss-communication.md` + `BuiltinSkills` / 中文名映射；顶部有 `Goal`，词数 **390**）；
+- **默认选中 leader 与 secretary**（niuma 不可选、不可读写 boss root）；leader 默认 4 个、secretary 默认 `boss-communication`；
+- `knowledge/boss/` 权限：**leader + secretary 可读 / 写 / 删**，niuma 不可（代码 + 测试；D1/D3/D4/D5 当前权限注已同步）；
+- 旧 `boss-alignment` 退役，不再并存；skills 权限矩阵与 `defaultSelected` 仅 boss 等按 M9 方案落地；对应测试通过（`go test ./... -count=1` 全绿）。
 
-### 3.5 待确认（给 lead / boss）
+未做 / 待：
+- Frame / 真实 runtime 实测（**M10**；OpenCode 免费模型 / 可加 Claude），按结果 trim / promote / 改文案；
+- **boss 审阅**本 skill 文案与默认选中（M9 gate）。
+
+### 3.5 待确认（M9 落地前记录；多数已定为建议值，保留历史）
+
+> **M9 落地结果（2026-12-17）**：`id`/`name`/`description` 采用建议值；`boss-alignment` 退役、`boss-communication` 默认 leader+secretary；`knowledge/boss/` 为 leader+secretary 可读/写/删；写回约定按正文「带日期 append」；D1/D3/D4/D5 已同步。尚待：boss 审阅 + M10 Frame 实测。
 
 1. `id` / `name` / `description` 是否用上面的建议值（description 是否需要更短）。
 2. 与 `boss-alignment`：并存、合并，还是替换？（我倾向 M9 先并存。）

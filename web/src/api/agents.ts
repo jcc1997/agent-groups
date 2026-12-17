@@ -165,6 +165,7 @@ export function normalizeEffectiveConfig(raw: unknown): EffectiveAgentConfig | u
     provider: pickString(record, 'provider'),
     roleTemplate: pickString(record, 'roleTemplate', 'role_template'),
     prompt: pickString(record, 'prompt', 'instructions'),
+    personaTemplateId: pickString(record, 'personaTemplateId', 'persona_template_id'),
     skills,
     customSkills: normalizeCustomSkills(record.customSkills ?? record.custom_skills),
     permissions,
@@ -246,6 +247,9 @@ function normalizeAgentBase(payload: unknown): Agent {
       pickString(asRecord(pick(record, 'effectiveConfig', 'effective_config')), 'language'),
     worktree: pickString(record, 'worktree', 'worktreePath', 'worktree_path'),
     branch: pickString(record, 'branch', 'currentBranch', 'current_branch'),
+    personaTemplateId:
+      pickString(record, 'personaTemplateId', 'persona_template_id') ??
+      pickString(asRecord(pick(record, 'effectiveConfig', 'effective_config')), 'personaTemplateId', 'persona_template_id'),
     workspace: undefined,
     workspaceBinding: undefined,
     createdAt: pickString(record, 'createdAt', 'created_at'),
@@ -375,6 +379,7 @@ export async function createAgent(input: CreateLeaderInput | CreateAgentInput): 
   if (extended.leaderId) body.leaderId = extended.leaderId
   if (extended.roleTemplate) body.roleTemplate = extended.roleTemplate
   if (extended.prompt) body.prompt = extended.prompt
+  if (extended.personaTemplateId) body.personaTemplateId = extended.personaTemplateId
   if (extended.skills?.length) body.skills = extended.skills
   if (extended.customSkills?.length) {
     body.customSkills = extended.customSkills.map((item) =>

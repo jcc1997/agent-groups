@@ -236,6 +236,25 @@ type Skill struct {
 	UpdatedAt       string `json:"updatedAt"`
 }
 
+// PersonaTemplate is a reusable role/persona prompt template (M9, schema v9
+// persona_templates). Builtin platform templates are read-only; custom ones
+// are created by the boss and copied into an agent's config.prompt on use
+// (personaTemplateId is provenance only, never a live link).
+type PersonaTemplate struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Description   string `json:"description,omitempty"`
+	Body          string `json:"body"`
+	Role          string `json:"role,omitempty"`
+	Builtin       bool   `json:"builtin"`
+	Enabled       bool   `json:"enabled"`
+	SortOrder     int    `json:"sortOrder,omitempty"`
+	CreatedBy     string `json:"createdBy,omitempty"`
+	CreatedByKind string `json:"createdByKind,omitempty"`
+	CreatedAt     string `json:"createdAt,omitempty"`
+	UpdatedAt     string `json:"updatedAt,omitempty"`
+}
+
 // SuggestedName is GET /api/v1/agents/name-suggestion (onboarding setup v2):
 // slug is the would-be agent id, name its title-cased display form.
 type SuggestedName struct {
@@ -561,8 +580,12 @@ type CreateAgentInput struct {
 	// default local node for a leader; niuma default to their leader's node.
 	NodeID string `json:"nodeId,omitempty"`
 	// Typed convenience fields merged into Config (stage1 create-leader form).
-	RoleTemplate        string        `json:"roleTemplate,omitempty"`
-	Prompt              string        `json:"prompt,omitempty"`
+	RoleTemplate string `json:"roleTemplate,omitempty"`
+	Prompt       string `json:"prompt,omitempty"`
+	// PersonaTemplateID records which persona template pre-filled Prompt (M9
+	// provenance only, stored in config.personaTemplateId; "none" = no persona
+	// baseline). It never links the template to the agent after creation.
+	PersonaTemplateID   string        `json:"personaTemplateId,omitempty"`
 	Skills              []string      `json:"skills,omitempty"`
 	CustomSkills        []CustomSkill `json:"customSkills,omitempty"`
 	DefaultProjectID    string        `json:"defaultProjectId,omitempty"`
@@ -759,13 +782,17 @@ type MetaOutput struct {
 	PromptDefaults *PromptDefaults `json:"promptDefaults,omitempty"`
 }
 
-// PromptDefaults is the built-in platform/role layer text exposed to Settings
-// so the global prompt editor starts from the real current copy.
+// PromptDefaults is the fixed-layer and default-persona text exposed to
+// Settings / prompt preview (M9 layered prompt model). The old global role_*
+// override fields are gone: role personas are per-agent editable templates.
 type PromptDefaults struct {
-	PlatformIntro string `json:"platformIntro"`
-	RoleLeader    string `json:"roleLeader"`
-	RoleNiuma     string `json:"roleNiuma"`
-	RoleSecretary string `json:"roleSecretary"`
+	PlatformIntro           string `json:"platformIntro"`
+	CollaborationWorkflow   string `json:"collaborationWorkflow"`
+	HardRules               string `json:"hardRules"`
+	DefaultSecretaryPersona string `json:"defaultSecretaryPersona"`
+	DefaultNiumaPersona     string `json:"defaultNiumaPersona"`
+	DefaultLeaderTemplateID string `json:"defaultLeaderTemplateId"`
+	PromptVersion           string `json:"promptVersion"`
 }
 
 // DshDefaults is the safe subset of local DSH CLI configuration exposed to the

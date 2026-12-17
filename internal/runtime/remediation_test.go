@@ -58,7 +58,7 @@ func TestPromptInjectionWorktreeDSH(t *testing.T) {
 	spec.WorktreePath = worktree
 	spec.Branch = "agent/ag-niuma1"
 	spec.SystemPrompt = "SYS-PROMPT-UNIQUE\n## 团队\n只向 leader 汇报。"
-	spec.Skills = []Skill{{ID: "team-delivery", Title: "团队协作"}, {ID: "git-workflow", Title: "Git 工作流", Content: "先拉后改，小步提交。"}}
+	spec.Skills = []Skill{{ID: "team-delivery", Title: "团队协作"}, {ID: "review-practice", Title: "评审实践", Content: "提交前自评并保留证据。"}}
 
 	if err := m.Spawn(ctx, spec); err != nil {
 		t.Fatalf("Spawn: %v", err)

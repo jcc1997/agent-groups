@@ -26,6 +26,7 @@ import '../styles/settings.css'
 import AgentsSection from './settings/AgentsSection.vue'
 import NodesSection from './settings/NodesSection.vue'
 import NotificationsSection from './settings/NotificationsSection.vue'
+import PromptTemplatesSection from './settings/PromptTemplatesSection.vue'
 import SecretarySection from './settings/SecretarySection.vue'
 import SkillsRepoSection from './settings/SkillsRepoSection.vue'
 import Button from './ui/Button.vue'
@@ -36,14 +37,13 @@ import SectionHeader from './ui/SectionHeader.vue'
 import SelectInput from './ui/SelectInput.vue'
 import SplitLayout from './ui/SplitLayout.vue'
 import Switch from './ui/Switch.vue'
-import Tag from './ui/Tag.vue'
-import Textarea from './ui/Textarea.vue'
 
 /**
  * Settings (/settings/:section?) — prototype directory + sections, with every
  * real settings capability kept: token rotate, runtime detection, Secretary,
- * agents overview, execution nodes, prompts (leader/secretary/niuma), skills
- * repository, theme, browser notifications, data/log/autogit and about.
+ * agents overview, execution nodes, prompts (fixed layers + Leader persona
+ * templates), skills repository, theme, browser notifications, data/log/autogit
+ * and about.
  */
 const props = defineProps<PageProps>()
 
@@ -172,8 +172,7 @@ async function loadPage(): Promise<void> {
     settings.load(),
     refreshAutoGit(),
   ])
-  // Meta may already be cached before settings land (defaults = saved prompts),
-  // so the saved-key watcher alone would not fire on first load.
+  // The saved-key watcher alone would not fire when settings were cached first.
   syncSettingsDraft(true)
 }
 
@@ -257,7 +256,7 @@ async function recheckRuntimes(): Promise<void> {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Settings (prompts + log level + autogit)                                    */
+/* Settings (log level + autogit)                                              */
 /* -------------------------------------------------------------------------- */
 
 const dataDir = computed(() => meta.dataDir || meta.meta?.dataDir || '—')
@@ -274,31 +273,19 @@ const versionText = computed(() => (meta.meta?.version ? `v${meta.meta.version}`
 const serverText = computed(() =>
   settings.settings ? `${settings.settings.server.host}:${settings.settings.server.port}` : '—',
 )
-const platformIntro = computed(() => meta.meta?.promptDefaults?.platformIntro || '')
-
 interface SettingsDraft {
   logLevel: string
   autoGit: boolean
-  roleLeader: string
-  roleSecretary: string
-  roleNiuma: string
 }
 
 const pendingLogLevel = ref('info')
 const pendingAutoGit = ref(true)
-const pendingRoleLeader = ref('')
-const pendingRoleSecretary = ref('')
-const pendingRoleNiuma = ref('')
 
 function savedSettingsDraft(): SettingsDraft {
-  const defaults = meta.meta?.promptDefaults
   const current = settings.settings
   return {
     logLevel: current?.obs.logLevel ?? 'info',
     autoGit: current?.autogit.enabled ?? true,
-    roleLeader: current?.prompts?.roleLeader || defaults?.roleLeader || '',
-    roleSecretary: current?.prompts?.roleSecretary || defaults?.roleSecretary || '',
-    roleNiuma: current?.prompts?.roleNiuma || defaults?.roleNiuma || '',
   }
 }
 
@@ -306,28 +293,16 @@ function pendingSettingsDraft(): SettingsDraft {
   return {
     logLevel: pendingLogLevel.value,
     autoGit: pendingAutoGit.value,
-    roleLeader: pendingRoleLeader.value,
-    roleSecretary: pendingRoleSecretary.value,
-    roleNiuma: pendingRoleNiuma.value,
   }
 }
 
 function sameSettingsDraft(a: SettingsDraft, b: SettingsDraft): boolean {
-  return (
-    a.logLevel === b.logLevel &&
-    a.autoGit === b.autoGit &&
-    a.roleLeader === b.roleLeader &&
-    a.roleSecretary === b.roleSecretary &&
-    a.roleNiuma === b.roleNiuma
-  )
+  return a.logLevel === b.logLevel && a.autoGit === b.autoGit
 }
 
 function applySettingsDraft(value: SettingsDraft): void {
   pendingLogLevel.value = value.logLevel
   pendingAutoGit.value = value.autoGit
-  pendingRoleLeader.value = value.roleLeader
-  pendingRoleSecretary.value = value.roleSecretary
-  pendingRoleNiuma.value = value.roleNiuma
 }
 
 let baselineSettings: SettingsDraft | null = null
@@ -365,11 +340,6 @@ async function saveSettings(): Promise<void> {
   const patch: Record<string, unknown> = {}
   if (pending.logLevel !== saved.logLevel) patch.obs = { logLevel: pending.logLevel }
   if (pending.autoGit !== saved.autoGit) patch.autogit = { enabled: pending.autoGit }
-  const prompts: Record<string, string> = {}
-  if (pending.roleLeader !== saved.roleLeader) prompts.roleLeader = pending.roleLeader
-  if (pending.roleSecretary !== saved.roleSecretary) prompts.roleSecretary = pending.roleSecretary
-  if (pending.roleNiuma !== saved.roleNiuma) prompts.roleNiuma = pending.roleNiuma
-  if (Object.keys(prompts).length) patch.prompts = prompts
   if (!Object.keys(patch).length) {
     saveMessage.value = '没有需要保存的修改。'
     return
@@ -385,7 +355,7 @@ async function saveSettings(): Promise<void> {
     syncSettingsDraft(true)
     saveMessage.value = outcome.restartRequired
       ? '已写入 config.toml；server.host/port 变更需要重启 hub 后生效。'
-      : '已写入 config.toml；提示词变更在下一次运行生效。'
+      : '已写入 config.toml。'
     ui.toast('设置已保存')
     void refreshAutoGit()
   } catch (cause) {
@@ -562,41 +532,8 @@ onBeforeUnmount(() => {
         <!-- 06 提示词 -->
         <section id="set-prompts" class="set-section" data-testid="settings-section-prompts">
           <SectionHeader num="06" title="提示词" />
-          <div class="set-body prompt-fields">
-            <div class="prompt-layer">
-              <div class="prompt-layer-head"><span>平台介绍</span><Tag>产品固定</Tag></div>
-              <p>{{ platformIntro || '—' }}</p>
-            </div>
-            <label class="field">
-              <span class="field-label">leader 通用职责</span>
-              <Textarea
-                v-model="pendingRoleLeader"
-                rows="3"
-                data-testid="settings-prompt-role-leader"
-                aria-label="leader 通用职责"
-                :disabled="!settings.settings"
-              />
-            </label>
-            <label class="field">
-              <span class="field-label">secretary 通用职责</span>
-              <Textarea
-                v-model="pendingRoleSecretary"
-                rows="3"
-                data-testid="settings-prompt-role-secretary"
-                aria-label="secretary 通用职责"
-                :disabled="!settings.settings"
-              />
-            </label>
-            <label class="field">
-              <span class="field-label">niuma 通用职责</span>
-              <Textarea
-                v-model="pendingRoleNiuma"
-                rows="3"
-                data-testid="settings-prompt-role-niuma"
-                aria-label="niuma 通用职责"
-                :disabled="!settings.settings"
-              />
-            </label>
+          <div class="set-body">
+            <PromptTemplatesSection :on-navigate="props.onNavigate" />
           </div>
         </section>
 

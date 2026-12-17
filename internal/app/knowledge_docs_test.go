@@ -249,10 +249,11 @@ func TestKnowledgeDocsReadMaterializesLargeOutputToTmp(t *testing.T) {
 func TestKnowledgeDocsBossRootPermissions(t *testing.T) {
 	e := newM7Env(t)
 	leaderID, _ := e.createLeader("Leader A")
+	otherLeaderID, _ := e.createLeader("Leader B")
 	niumaID, _ := e.createNiuma(leaderID, "Niuma A")
 	secID, _ := e.seedSecretary()
 
-	// Niuma can never touch the boss root (read/list/search/write).
+	// Niuma can never touch the boss root (list/read/search/write/append/delete).
 	for _, call := range []struct {
 		tool string
 		args map[string]any
@@ -261,49 +262,94 @@ func TestKnowledgeDocsBossRootPermissions(t *testing.T) {
 		{"knowledge_read", map[string]any{"root": "boss", "path": "prefs/tone.md"}},
 		{"knowledge_search", map[string]any{"root": "boss", "query": "terse"}},
 		{"knowledge_write", map[string]any{"root": "boss", "path": "x.md", "content": "x"}},
+		{"knowledge_append", map[string]any{"root": "boss", "path": "x.md", "content": "x"}},
+		{"knowledge_delete", map[string]any{"root": "boss", "path": "x.md"}},
 	} {
 		_, serr := e.callTool(niumaID, call.tool, call.args)
 		if serr == nil || serr.Code != shared.CodeKnowledgeRootForbidden {
 			t.Fatalf("niuma %s boss root: want KNOWLEDGE_ROOT_FORBIDDEN, got %v", call.tool, serr)
 		}
 	}
-	// Leader may read but not write/delete the boss root.
-	if _, serr := e.callTool(leaderID, "knowledge_write", map[string]any{"root": "boss", "path": "prefs/tone.md", "content": "terse"}); serr == nil || serr.Code != shared.CodeKnowledgeRootForbidden {
-		t.Fatalf("leader write boss root: want KNOWLEDGE_ROOT_FORBIDDEN, got %v", serr)
-	}
-	if _, serr := e.callTool(leaderID, "knowledge_delete", map[string]any{"root": "boss", "path": "prefs/tone.md"}); serr == nil || serr.Code != shared.CodeKnowledgeRootForbidden {
-		t.Fatalf("leader delete boss root: want KNOWLEDGE_ROOT_FORBIDDEN, got %v", serr)
-	}
 
-	// Secretary writes the boss root.
-	if _, serr := e.callTool(secID, "knowledge_write", map[string]any{"root": "boss", "path": "prefs/tone.md", "content": "boss prefers terse replies\n"}); serr != nil {
-		t.Fatalf("secretary write boss root: %v", serr)
+	// M9: a leader can write, append, read, list, search and delete the boss root.
+	if _, serr := e.callTool(leaderID, "knowledge_write", map[string]any{"root": "boss", "path": "prefs/tone.md", "content": "boss prefers terse replies\n"}); serr != nil {
+		t.Fatalf("leader write boss root: %v", serr)
 	}
 	abs := e.docsDir("boss", "prefs", "tone.md")
 	if raw, err := os.ReadFile(abs); err != nil || !strings.Contains(string(raw), "terse") {
 		t.Fatalf("boss root file missing at %s: %v %q", abs, err, raw)
 	}
-	// Leader + secretary can read/list/search it.
+	if _, serr := e.callTool(leaderID, "knowledge_append", map[string]any{"root": "boss", "path": "prefs/tone.md", "content": "no fluff\n"}); serr != nil {
+		t.Fatalf("leader append boss root: %v", serr)
+	}
+	if raw, _ := os.ReadFile(abs); !strings.Contains(string(raw), "terse") || !strings.Contains(string(raw), "no fluff") {
+		t.Fatalf("leader append boss root content = %q", raw)
+	}
 	if out, serr := e.callTool(leaderID, "knowledge_read", map[string]any{"root": "boss", "path": "prefs/tone.md"}); serr != nil {
 		t.Fatalf("leader read boss root: %v", serr)
-	} else if c, _ := out["content"].(string); !strings.Contains(c, "terse") {
+	} else if c, _ := out["content"].(string); !strings.Contains(c, "terse") || !strings.Contains(c, "no fluff") {
 		t.Fatalf("leader read boss content = %v", out)
 	}
 	if lst, serr := e.callTool(leaderID, "knowledge_list", map[string]any{"root": "boss"}); serr != nil || len(lst["files"].([]any)) != 1 {
 		t.Fatalf("leader list boss root: out=%v err=%v", lst, serr)
 	}
+	if lst, serr := e.callTool(leaderID, "knowledge_list", map[string]any{"root": "boss", "path": "prefs"}); serr != nil || len(lst["files"].([]any)) != 1 {
+		t.Fatalf("leader list boss subdir: out=%v err=%v", lst, serr)
+	}
 	if hit, serr := e.callTool(leaderID, "knowledge_search", map[string]any{"root": "boss", "query": "terse"}); serr != nil || len(hit["hits"].([]any)) != 1 {
 		t.Fatalf("leader search boss root: out=%v err=%v", hit, serr)
 	}
-	// Secretary can append/delete; leader cannot append.
-	if _, serr := e.callTool(leaderID, "knowledge_append", map[string]any{"root": "boss", "path": "prefs/tone.md", "content": "more"}); serr == nil || serr.Code != shared.CodeKnowledgeRootForbidden {
-		t.Fatalf("leader append boss root: want KNOWLEDGE_ROOT_FORBIDDEN, got %v", serr)
+	if _, serr := e.callTool(leaderID, "knowledge_delete", map[string]any{"root": "boss", "path": "prefs/tone.md"}); serr != nil {
+		t.Fatalf("leader delete boss root: %v", serr)
 	}
-	if _, serr := e.callTool(secID, "knowledge_append", map[string]any{"root": "boss", "path": "prefs/tone.md", "content": "no fluff\n"}); serr != nil {
+	if _, err := os.Stat(abs); !os.IsNotExist(err) {
+		t.Fatalf("leader-deleted boss file still exists: %v", err)
+	}
+	if _, serr := e.callTool(leaderID, "knowledge_read", map[string]any{"root": "boss", "path": "prefs/tone.md"}); serr == nil || serr.Code != shared.CodeNotFound {
+		t.Fatalf("leader read after boss delete: want NOT_FOUND, got %v", serr)
+	}
+
+	// The secretary can still write, append, read/list/search and delete the boss root.
+	if _, serr := e.callTool(secID, "knowledge_write", map[string]any{"root": "boss", "path": "prefs/style.md", "content": "secretary notes\n"}); serr != nil {
+		t.Fatalf("secretary write boss root: %v", serr)
+	}
+	if _, serr := e.callTool(secID, "knowledge_append", map[string]any{"root": "boss", "path": "prefs/style.md", "content": "no fluff\n"}); serr != nil {
 		t.Fatalf("secretary append boss root: %v", serr)
 	}
-	if _, serr := e.callTool(secID, "knowledge_delete", map[string]any{"root": "boss", "path": "prefs/tone.md"}); serr != nil {
+	secAbs := e.docsDir("boss", "prefs", "style.md")
+	if raw, err := os.ReadFile(secAbs); err != nil || !strings.Contains(string(raw), "no fluff") {
+		t.Fatalf("secretary boss file missing at %s: %v %q", secAbs, err, raw)
+	}
+	if out, serr := e.callTool(secID, "knowledge_read", map[string]any{"root": "boss", "path": "prefs/style.md"}); serr != nil || !strings.Contains(out["content"].(string), "secretary notes") {
+		t.Fatalf("secretary read boss root: out=%v err=%v", out, serr)
+	}
+	if lst, serr := e.callTool(secID, "knowledge_list", map[string]any{"root": "boss"}); serr != nil || len(lst["files"].([]any)) != 1 {
+		t.Fatalf("secretary list boss root: out=%v err=%v", lst, serr)
+	}
+	if hit, serr := e.callTool(secID, "knowledge_search", map[string]any{"root": "boss", "query": "secretary notes"}); serr != nil || len(hit["hits"].([]any)) != 1 {
+		t.Fatalf("secretary search boss root: out=%v err=%v", hit, serr)
+	}
+	if _, serr := e.callTool(secID, "knowledge_delete", map[string]any{"root": "boss", "path": "prefs/style.md"}); serr != nil {
 		t.Fatalf("secretary delete boss root: %v", serr)
+	}
+	if _, err := os.Stat(secAbs); !os.IsNotExist(err) {
+		t.Fatalf("secretary-deleted boss file still exists: %v", err)
+	}
+
+	// root=agent stays confined to the caller's own directory: a leader cannot
+	// write another leader's agent root via traversal or a plain relative path.
+	otherAbs := e.docsDir("agents", otherLeaderID, "hijack.md")
+	if _, serr := e.callTool(leaderID, "knowledge_write", map[string]any{"root": "agent", "path": "../" + otherLeaderID + "/hijack.md", "content": "x"}); serr == nil || serr.Code != shared.CodeKnowledgePathInvalid {
+		t.Fatalf("leader cross-agent write: want KNOWLEDGE_PATH_INVALID, got %v", serr)
+	}
+	if _, serr := e.callTool(leaderID, "knowledge_write", map[string]any{"root": "agent", "path": "hijack.md", "content": "own only"}); serr != nil {
+		t.Fatalf("leader own agent write: %v", serr)
+	}
+	if _, err := os.Stat(otherAbs); !os.IsNotExist(err) {
+		t.Fatalf("leader wrote into another agent root: %v", err)
+	}
+	if _, serr := e.callTool(otherLeaderID, "knowledge_read", map[string]any{"root": "agent", "path": "hijack.md"}); serr == nil || serr.Code != shared.CodeNotFound {
+		t.Fatalf("other leader read hijacked agent doc: want NOT_FOUND, got %v", serr)
 	}
 
 	// Niuma can still use its own agent root.

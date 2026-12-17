@@ -1,6 +1,6 @@
 # Stage 5 设计：固定协作流程 + 可编辑角色人格 / 模板 / Skills 权限
 
-- 状态：**设计稿，待 boss 审；M9 实施前确认；候选 prompt/skill（[prompt-skill-candidate-01.md](prompt-skill-candidate-01.md)）已交 boss 看（待反馈）**（2026-12-17，基于 HEAD `6ed11d9` 审计）；待 boss 审 + Frame 实测（方法见 [`prompt-skill-frame.md`](prompt-skill-frame.md)，本稿不重复）。
+- 状态：**M9 已按方案实现（2026-12-17），待 boss 审阅；本稿保留为实施前设计基线（实际落地与差异以 [m9-review.md](m9-review.md) 为准）**；候选 prompt/skill（[prompt-skill-candidate-01.md](prompt-skill-candidate-01.md)）已交 boss 看（待反馈）；待 boss 审 + Frame 实测（方法见 [`prompt-skill-frame.md`](prompt-skill-frame.md)，本稿不重复）。
 - 范围：只定“放哪一层、怎么编辑、怎么存、怎么选”；具体 workflow / 人格 / skill 文案由 Frame + boss 定，本稿不写、不评。
 - 对齐 boss 分层：固定 prompt 只留 **平台介绍/能力** + **协作流程**（brief / leader 经 niuma / secretary 职责 / leader→boss rollup）；必要工具/安全硬边界固定但不算人格。Secretary 人格可编辑；Leader 人格是多套模板（创建时选、改后可存自定义复用）；非平台自带 skills 由 boss / leader / secretary 自建；niuma 专属 prompt 仍由 leader 配（niuma 是否自建 skill 未定）。
 - 层命名与 Frame 对齐：**L0 固定层**（PlatformIntro + CollaborationWorkflow）、**L1 执行边界**（HardRules / 工具事实 / 身份 / 审批 / 安全）、**L2 人格**（Persona / 模板）、**L3 Skills**；注入顺序见 §2（L1 虽最后注入，归属仍是执行边界、不是人格）。
@@ -48,7 +48,7 @@
 - **固定 workflow 的契约点**（不写文案，Frame 写；建议所有角色共用同一段，角色侧重交给 persona）：
   1. leader→niuma 用 **brief**：目标 / 范围 / 验收标准 / 时限；niuma 回执与交付带结论、证据、未决；阻塞/变更先回报 leader；
   2. leader **通过 niuma 完成工作**：niuma 不直接对 boss/其他 leader；leader 不绕过团队单干（措辞由 Frame 定）；
-  3. **secretary 工作内容**：复述/澄清 boss 意图、授权内把工作整理成给 leader 的 brief、追进展/风险/待决、会议组织与记录（结论/负责人/下一步/未决）、只经 leader 推进、不替 boss 决策、不冒充 boss；
+  3. **secretary 工作内容**：帮助 boss 使用 Hub，并按 boss 指示做传话/文书/记录（如会议纪要→项目知识库、转达决定）；经 leader 推进、不直接指挥 niuma、不替 boss 决策、不冒充 boss；没有自主决定权；
   4. **leader→boss rollup**：结论先行、选项+建议、风险/待决、一次一个待办；
   5. 工具/审批/身份/安全等硬边界只在 L1，不在 workflow 重复。
 - **旧 `role_*` 全局覆盖**：从组装与 UI **移除**（不保留、不映射成模板）：`config.toml [prompts]` 三字段仅保留解析一版并忽略（启动 warn）；Settings 06 去掉三个 textarea；`/meta.promptDefaults` 去掉 role*；`settings_update` 白名单/文案移除 prompts；不把旧职责文本灌进 persona（会与固定 workflow 重复并夹带规则）。
@@ -71,9 +71,9 @@
   - `GET /api/v1/agents/{id}/prompt-preview`：返回 5 层 key/来源/文本 + workflow version / personaTemplateId；或并入 detail 派生字段（推荐独立只读 endpoint）。
   - `/meta.promptDefaults` 改为 `{platformIntro, collaborationWorkflow, hardRules, defaultSecretaryPersona, defaultNiumaPersona, defaultLeaderTemplateId, promptVersion}`（删 role*）；`/api/v1/settings` 的 prompts 弃用；`/api/v1/secretary`、`/api/v1/skills` 契约不变。
 - **MCP / 权限**：
-  - `loadLeaderActor` → `loadSkillActor` 允许 `leader|secretary`；handlers 以 `actorKind=actor.Role` 调 service；`Update/DeleteRepoSkill` 归属：actorKind∈{leader,secretary} 时必须 `created_by_kind==actorKind && created_by==actorID`（boss HTTP 不变，overrides all）。
-  - **`defaultSelected` 仅 boss 可设**：leader/secretary 创建强制 false、更新传 true → `TOOL_FORBIDDEN`（推荐显式拒绝）；`enabled` 归 owner 可改；`skill_list/get` 对 leader 与 secretary 均可读全部 enabled（含 platform/他人条目，供选用）；niuma 维持 `TOOL_FORBIDDEN`。
-  - 工具总数仍 65、`tools/list` 不按角色过滤，只改描述为“leader/secretary 自建/改自己的技能（niuma 不可用）”；audit 沿用 `skill.*`（actor=secretary agent id）；暂不新增 secretary 自选/改自己 config 的 MCP（选择仍由 boss 界面，见 §6）。
+  - `loadLeaderActor` → `loadSkillActor` 允许 `leader|secretary`；handlers 以 `actorKind=actor.Role` 调 service；`Update/DeleteRepoSkill` 权限（**2026-12-17 boss 调整**）：**secretary 可改/删除 platform 固定 skill 以外的一切**（leader / secretary / boss-created）；**leader 可改/删任何 leader 创建的 skill**（含其他 leader 的；不能 platform / secretary / boss-created）；boss HTTP 不变（overrides all）；niuma `TOOL_FORBIDDEN`。
+  - **`defaultSelected` 仅 boss 可设**：leader/secretary 创建强制 false、更新传 true → `TOOL_FORBIDDEN`（推荐显式拒绝）；`enabled` 按上述改/删权限可改；`skill_list/get` 对 leader 与 secretary 均可读全部 enabled（含 platform/他人条目，供选用）；niuma 维持 `TOOL_FORBIDDEN`。
+  - 工具总数仍 65、`tools/list` 不按角色过滤，工具描述说明新权限矩阵（leader 可改 leader-created；secretary 可改除平台固定外；niuma 不可用；defaultSelected 仅 boss）；audit 沿用 `skill.*`（actor=操作 agent id）；暂不新增 secretary 自选/改自己 config 的 MCP（选择仍由 boss 界面，见 §6）。
 - **UI**：
   - 共享 `PersonaTemplatePicker`/“保存为我的模板”对话框（下拉+预览+可编辑 textarea+另存），接 `CreateLeaderDialog`、`Onboarding` leader 步骤、`LeaderConfig`/`LeaderConfigPanel` 02；02 = 固定层只读预览 + 人格 textarea（保留 `config-prompt-input`）+ 从模板选/另存为模板；niuma TeamPanel 文案改“niuma 人格/分工（仅此 niuma，由 leader 配置）”。
   - Onboarding secretary / Settings → Secretary：改用后端默认人格（`/meta`），字段标签“Secretary 人格（Persona）”，固定层只读预览；删除三处重复 prompt 常量。

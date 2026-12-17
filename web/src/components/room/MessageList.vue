@@ -19,7 +19,7 @@ defineProps<{
       :images="message.images"
       :replies="message.replies"
       :at="message.at"
-      :role="message.from === 'boss' || message.name === '你' ? 'Boss' : message.from === 'secretary' ? '幕僚长' : ''"
+      :role="message.from === 'boss' || message.name === '你' ? 'Boss' : message.from === 'secretary' ? 'Secretary' : ''"
       :tone="message.from === 'boss' || message.name === '你' ? 'boss' : message.from === 'secretary' ? 'secretary' : 'leader'"
     />
   </div>

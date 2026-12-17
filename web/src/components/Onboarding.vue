@@ -8,13 +8,17 @@ import { listRooms } from '../api/rooms'
 import { runtimeDisplayName } from '../api/meta'
 import { createSecretary as apiCreateSecretary } from '../api/secretary'
 import { patchSettings } from '../api/settings'
-import type { CreateAgentInput, CreateSecretaryInput, RuntimeInfo } from '../api/types'
+import { DEFAULT_SECRETARY_SKILL_ID, DEFAULT_SECRETARY_SKILL_NAME } from '../lib/settingsView'
+import type { CreateAgentInput, CreateSecretaryInput, PersonaTemplate, RuntimeInfo } from '../api/types'
+import { pickDefaultLeaderTemplate } from '../lib/personaTemplates'
 import { useAgentsStore } from '../stores/agents'
 import { useMetaStore } from '../stores/meta'
+import { usePersonaTemplatesStore } from '../stores/personaTemplates'
 import { useProjectsStore } from '../stores/projects'
 import { useSecretaryStore } from '../stores/secretary'
 import { useSkillsStore } from '../stores/skills'
 import { useUiStore } from '../stores/ui'
+import PersonaTemplatePicker from './persona/PersonaTemplatePicker.vue'
 import Avatar from './ui/Avatar.vue'
 import Button from './ui/Button.vue'
 import Icon from './ui/Icon.vue'
@@ -46,10 +50,7 @@ const ui = useUiStore()
 
 const TOTAL_STEPS = 8
 const DEFAULT_SECRETARY_NAME = 'Old Humpy'
-const DEFAULT_SECRETARY_SKILL = 'secretary-duty'
 const DEFAULT_PROJECT_NAME = '我的第一个项目'
-const DEFAULT_LEADER_PROMPT = '汇报先给结论、选择与风险；不确定时先确认目标和验收标准，不要自行扩大范围。'
-const DEFAULT_SECRETARY_PROMPT = '你是 boss 的秘书：把 boss 的指令整理成给 leader 的 prompt；替 boss 追踪每个 leader 的状态；在会上控场、记录结论与未决项；用 secretary-duty 的方法工作。'
 
 interface IntroSlide {
   title: string
@@ -64,8 +65,8 @@ const introSlides: IntroSlide[] = [
     visual: 'welcome',
   },
   {
-    title: '秘书替你管 leader',
-    body: '你把目标交给秘书；秘书替你对接 leader、起草 prompt、追进展、汇总汇报。niuma 的细节仍在 leader 那里。',
+    title: '秘书帮你用 Hub、传话与整理文书',
+    body: '你把指示交给秘书；秘书帮你使用 Hub、按你的指示传话、整理文书与会议纪要，不替你做决定。leader 负责交付，niuma 的细节在 leader 那里。',
     visual: 'roles',
   },
   {
@@ -312,7 +313,11 @@ const secretaryModel = ref('')
 const secretaryProvider = ref('')
 const secretaryPrompt = ref('')
 const secretaryPromptTouched = ref(false)
-const secretarySkills = ref<string[]>([DEFAULT_SECRETARY_SKILL])
+/** Default Secretary persona from GET /meta.promptDefaults (M9); no local copy. */
+const defaultSecretaryPersona = computed(
+  () => meta.meta?.promptDefaults?.defaultSecretaryPersona?.trim() || '',
+)
+const secretarySkills = ref<string[]>([DEFAULT_SECRETARY_SKILL_ID])
 const secretaryModelTouched = ref(false)
 const secretaryProviderTouched = ref(false)
 const secretaryNameSuggesting = ref(false)
@@ -336,7 +341,7 @@ const secretarySummary = computed(() => {
     name: info?.agent.name || secretaryName.value.trim() || DEFAULT_SECRETARY_NAME,
     runtime: info?.agent.runtime || runtimeNameOf(secretaryRuntime.value) || '—',
     model: info?.agent.model || secretaryModel.value.trim() || 'runtime 默认',
-    prompt: info?.prompt || secretaryPrompt.value.trim() || DEFAULT_SECRETARY_PROMPT,
+    prompt: info?.prompt || secretaryPrompt.value.trim() || defaultSecretaryPersona.value || '（使用平台默认人格）',
     skills: skillList,
   }
 })
@@ -501,7 +506,11 @@ const leaderModelTouched = ref(false)
 const leaderProviderTouched = ref(false)
 const leaderName = ref('')
 const leaderSlug = ref('')
-const leaderPrompt = ref(DEFAULT_LEADER_PROMPT)
+const leaderPrompt = ref('')
+const leaderPromptTouched = ref(false)
+const leaderPersonaTemplateId = ref('')
+const templateStore = usePersonaTemplatesStore()
+let leaderTemplateInit: Promise<void> | null = null
 const leaderNameSuggesting = ref(false)
 const leaderCreating = ref(false)
 const leaderCreated = ref<{ id: string; name: string; slug: string } | null>(savedLeader)
@@ -566,10 +575,37 @@ async function refreshLeaderName(force = true): Promise<void> {
   }
 }
 
+/** Select the default leader template and prefill the editable persona body. */
+async function ensureLeaderTemplate(): Promise<void> {
+  if (leaderPersonaTemplateId.value || leaderCreated.value) return
+  if (!leaderTemplateInit) {
+    leaderTemplateInit = (async () => {
+      await Promise.allSettled([meta.load(), templateStore.load()])
+      if (leaderPersonaTemplateId.value || leaderCreated.value) return
+      const template = pickDefaultLeaderTemplate(
+        templateStore.templates,
+        meta.meta?.promptDefaults?.defaultLeaderTemplateId,
+      )
+      if (!template) return
+      leaderPersonaTemplateId.value = template.id
+      if (!leaderPromptTouched.value && !leaderPrompt.value.trim()) leaderPrompt.value = template.body
+    })().finally(() => {
+      leaderTemplateInit = null
+    })
+  }
+  await leaderTemplateInit
+}
+
+function applyLeaderTemplate(template: PersonaTemplate): void {
+  leaderPrompt.value = template.body
+  leaderPromptTouched.value = true
+}
+
 async function prepareLeaderStep(): Promise<void> {
   await loadNodes()
   pickLeaderNode()
   if (!leaderName.value.trim() && !leaderSlug.value) await refreshLeaderName(false)
+  await ensureLeaderTemplate()
 }
 
 async function startCreatedLeader(): Promise<void> {
@@ -607,7 +643,8 @@ async function handleLeaderPrimary(): Promise<void> {
     const input: CreateAgentInput = {
       role: 'leader',
       runtime: leaderRuntime.value,
-      prompt: leaderPrompt.value.trim() || DEFAULT_LEADER_PROMPT,
+      prompt: leaderPrompt.value.trim() || undefined,
+      personaTemplateId: leaderPersonaTemplateId.value || undefined,
     }
     if (leaderName.value.trim()) input.name = leaderName.value.trim()
     if (leaderSlug.value) input.slug = leaderSlug.value
@@ -785,11 +822,10 @@ watch(
 )
 
 watch(
-  () => meta.meta?.promptDefaults?.roleSecretary,
+  () => meta.meta?.promptDefaults?.defaultSecretaryPersona,
   (value) => {
     if (secretaryCreated.value || secretaryPromptTouched.value) return
-    if (secretaryPrompt.value && secretaryPrompt.value !== DEFAULT_SECRETARY_PROMPT) return
-    secretaryPrompt.value = value?.trim() || DEFAULT_SECRETARY_PROMPT
+    secretaryPrompt.value = value?.trim() || ''
   },
   { immediate: true },
 )
@@ -1190,21 +1226,43 @@ onBeforeUnmount(() => {
                   DSH 需要模型与 Provider 才能创建/启动。
                 </p>
                 <label class="field ob-prompt-field">
-                  <span class="field-label">专属 prompt</span>
+                  <span class="field-label">Secretary 人格（Persona）</span>
                   <Textarea
                     v-model="secretaryPrompt"
                     data-testid="setup-secretary-prompt"
                     rows="4"
+                    placeholder="默认填入平台 Secretary 人格；可继续修改。"
                     :disabled="secretaryBusy"
                     @input="secretaryPromptTouched = true"
                   />
+                  <span class="ob-setup-meta">固定层（平台介绍、协作流程、硬规则）由平台只读注入；这里只编辑 Secretary 人格。</span>
                 </label>
+                <details class="ob-fixed-layers" data-testid="setup-secretary-fixed-layers">
+                  <summary>查看固定层（只读）</summary>
+                  <div class="ob-fixed-layer">
+                    <b>平台介绍</b>
+                    <p>{{ meta.meta?.promptDefaults?.platformIntro || '—' }}</p>
+                  </div>
+                  <div class="ob-fixed-layer">
+                    <b>协作流程</b>
+                    <p>{{ meta.meta?.promptDefaults?.collaborationWorkflow || '—' }}</p>
+                  </div>
+                  <div class="ob-fixed-layer">
+                    <b>硬规则</b>
+                    <p>{{ meta.meta?.promptDefaults?.hardRules || '—' }}</p>
+                  </div>
+                </details>
                 <div class="ob-secretary-skill">
                   <span class="field-label">Skills</span>
                   <div class="ob-skill-options">
                     <label v-if="!skillOptions.length" class="ob-skill-option">
-                      <input type="checkbox" checked disabled data-testid="setup-secretary-skill-secretary-duty" />
-                      <span>secretary-duty</span>
+                      <input
+                        type="checkbox"
+                        checked
+                        disabled
+                        :data-testid="`setup-secretary-skill-${DEFAULT_SECRETARY_SKILL_ID}`"
+                      />
+                      <span>{{ DEFAULT_SECRETARY_SKILL_NAME }}</span>
                     </label>
                     <label
                       v-for="skill in skillOptions"
@@ -1378,13 +1436,26 @@ onBeforeUnmount(() => {
                 <p v-if="leaderIsDsh && leaderDshIncomplete" class="ob-setup-warn">
                   DSH 需要模型与 Provider 才能创建/启动。
                 </p>
+                <div class="field ob-prompt-field">
+                  <span class="field-label">人物模板（Persona）</span>
+                  <PersonaTemplatePicker
+                    v-model="leaderPersonaTemplateId"
+                    :prompt="leaderPrompt"
+                    role="leader"
+                    test-id="setup-leader"
+                    :disabled="leaderCreating"
+                    @apply="applyLeaderTemplate"
+                  />
+                </div>
                 <label class="field ob-prompt-field">
-                  <span class="field-label">Prompt</span>
+                  <span class="field-label">Leader 人格（Persona）</span>
                   <Textarea
                     v-model="leaderPrompt"
                     data-testid="setup-leader-prompt"
                     rows="4"
+                    placeholder="可从上方模板预填，也可以直接写这套 Leader 的人格；留空则使用默认人格。"
                     :disabled="leaderCreating"
+                    @input="leaderPromptTouched = true"
                   />
                 </label>
               </div>
@@ -1573,6 +1644,24 @@ onBeforeUnmount(() => {
 .ob-secretary-setup .ob-leader-grid {
   margin-top: var(--space-1);
 }
+
+details.ob-fixed-layers {
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  background: var(--sheet-2);
+  padding: var(--space-2-5) var(--space-3);
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+details.ob-fixed-layers > summary {
+  cursor: pointer;
+  font-weight: 500;
+  color: var(--ink);
+}
+.ob-fixed-layer { margin-top: var(--space-2); }
+.ob-fixed-layer b { display: block; font-size: 11.5px; }
+.ob-fixed-layer p { margin: var(--space-0-5) 0 0; white-space: pre-wrap; word-break: break-word; }
 
 @media (max-width: 720px) {
   .setup-error-bar {

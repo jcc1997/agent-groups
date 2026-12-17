@@ -71,6 +71,8 @@ export interface EffectiveAgentConfig {
   provider?: string
   roleTemplate?: string
   prompt?: string
+  /** Provenance of the persona prompt only: template id or "none" (M9). */
+  personaTemplateId?: string
   skills?: string[]
   customSkills?: CustomSkill[]
   permissions?: EffectiveAgentPermissions
@@ -126,6 +128,8 @@ export interface Agent {
   unreadCount?: number
   roleTemplate?: string
   language?: string
+  /** Provenance of the persona prompt only: template id or "none" (M9). */
+  personaTemplateId?: string
   /** Convenience projection: workspace binding path. */
   workspace?: string
   workspaceBinding?: WorkspaceBinding
@@ -264,11 +268,67 @@ export interface MetaInfo {
   promptDefaults?: PromptDefaults
 }
 
+/**
+ * M9 prompt layers exposed by GET /meta.promptDefaults. Fixed L0 texts are
+ * read-only; the default persona texts feed Secretary/Niuma defaults and the
+ * default leader template id selects the initial template in pickers.
+ */
 export interface PromptDefaults {
   platformIntro?: string
-  roleLeader?: string
-  roleNiuma?: string
-  roleSecretary?: string
+  collaborationWorkflow?: string
+  hardRules?: string
+  defaultSecretaryPersona?: string
+  defaultNiumaPersona?: string
+  defaultLeaderTemplateId?: string
+  promptVersion?: string
+}
+
+/** Reusable leader persona template (M9 persona_templates, schema v9). */
+export interface PersonaTemplate {
+  id: string
+  name: string
+  description?: string
+  body: string
+  role: string
+  builtin: boolean
+  enabled: boolean
+  sortOrder?: number
+  createdBy?: string
+  createdByKind?: string
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface PersonaTemplateInput {
+  name?: string
+  description?: string
+  body?: string
+  role?: string
+  enabled?: boolean
+  sortOrder?: number
+}
+
+/** One layer of GET /agents/{id}/prompt-preview (M9). */
+export interface PromptPreviewLayer {
+  key: string
+  title?: string
+  source?: string
+  text: string
+  templateId?: string
+  included?: boolean
+}
+
+/** GET /api/v1/agents/{id}/prompt-preview: effective prompt layers (M9). */
+export interface PromptPreview {
+  agentId: string
+  role?: string
+  promptVersion?: string
+  personaSource?: string
+  personaTemplateId?: string
+  skillMode?: string
+  skillIds?: string[]
+  layers: PromptPreviewLayer[]
+  text?: string
 }
 
 export interface DshDefaults {
@@ -305,6 +365,8 @@ export interface CreateAgentInput extends CreateLeaderInput {
   leaderId?: string
   roleTemplate?: string
   prompt?: string
+  /** Persona template provenance: template id, or "none" for no persona (M9). */
+  personaTemplateId?: string
   skills?: string[]
   customSkills?: CustomSkill[]
   defaultProjectId?: string
@@ -398,7 +460,6 @@ export interface InstanceSettings {
   mcp: { toolTimeoutMs: number }
   autogit: { enabled: boolean; debounceMs: number }
   onboarding?: { completed: boolean }
-  prompts: { roleLeader: string; roleNiuma: string; roleSecretary: string }
 }
 
 /** M4 whiteboard read model (GET /api/v1/boards/{requirementId}). */

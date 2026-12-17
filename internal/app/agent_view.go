@@ -64,38 +64,51 @@ func (a *App) loadAgentConfig(ctx context.Context, agentID string) (agents.Confi
 }
 
 // effectiveConfigFor resolves the effective config of one agent:
-// leaders and the secretary against platform defaults (role layer chosen from
-// agent.Role); niuma against leader → role template → platform defaults
-// (D1 §3.2 inheritance order).
+// leaders and the secretary against platform defaults (role selected from
+// agent.Role, with the M9 persona resolved in-memory); niuma against leader →
+// role template → platform defaults (D1 §3.2 inheritance order; never the
+// leader's persona). Persona fallback is not written back to the DB.
 func (a *App) effectiveConfigFor(ctx context.Context, agent shared.Agent) (agents.Effective, agents.Config, agents.Config, *shared.Error) {
 	selfCfg, derr := a.loadAgentConfig(ctx, agent.ID)
 	if derr != nil {
 		return agents.Effective{}, agents.Config{}, agents.Config{}, derr
 	}
+	var eff agents.Effective
+	var leaderCfg agents.Config
 	if agent.Role != shared.RoleNiuma || agent.LeaderID == "" {
-		eff := agents.EffectiveLeader(selfCfg)
-		// EffectiveLeader resolves the leader platform defaults; the role layer
-		// (FinalInstructionsWith → RoleCommon / prompts.role_*) must use the
-		// agent's actual role — a secretary is not a leader.
+		eff = agents.EffectiveLeader(selfCfg)
+		// EffectiveLeader resolves the leader platform defaults; the role used
+		// for the fixed workflow / persona block must be the agent's real role —
+		// a secretary is not a leader.
 		eff.Role = agent.Role
-		if derr := a.hydrateEffectiveSkills(ctx, &eff); derr != nil {
+	} else {
+		leaderRaw, err := a.store.GetAgentConfig(ctx, agent.LeaderID)
+		if err != nil {
+			return agents.Effective{}, agents.Config{}, agents.Config{}, internal(err)
+		}
+		leaderCfg, derr = agents.Decode(leaderRaw)
+		if derr != nil {
 			return agents.Effective{}, agents.Config{}, agents.Config{}, derr
 		}
-		return eff, selfCfg, agents.Config{}, nil
+		eff = agents.EffectiveNiuma(leaderCfg, selfCfg)
 	}
-	leaderRaw, err := a.store.GetAgentConfig(ctx, agent.LeaderID)
-	if err != nil {
-		return agents.Effective{}, agents.Config{}, agents.Config{}, internal(err)
-	}
-	leaderCfg, derr := agents.Decode(leaderRaw)
-	if derr != nil {
-		return agents.Effective{}, agents.Config{}, agents.Config{}, derr
-	}
-	eff := agents.EffectiveNiuma(leaderCfg, selfCfg)
+	// M9: resolve the persona that will actually be injected (stored prompt,
+	// explicit no-persona baseline, persona template fallback, or role default).
+	a.fillEffectivePersona(ctx, &eff)
 	if derr := a.hydrateEffectiveSkills(ctx, &eff); derr != nil {
 		return agents.Effective{}, agents.Config{}, agents.Config{}, derr
 	}
 	return eff, selfCfg, leaderCfg, nil
+}
+
+// effectiveSkillMode mirrors buildAgentSpec's skill injection mode: DSH reads
+// materialized skill files natively; every other runtime folds the skills block
+// into the prompt.
+func effectiveSkillMode(eff agents.Effective, agent shared.Agent) agents.SkillMode {
+	if firstNonEmpty(eff.Runtime, agent.Runtime) == shared.RuntimeDSH {
+		return agents.SkillModeNative
+	}
+	return agents.SkillModePrompt
 }
 
 // inheritedFlags reports which fields currently come from the parent layer.
@@ -323,19 +336,6 @@ func (a *App) decorateAgent(ctx context.Context, agent shared.Agent) shared.Agen
 // CLI config and does not pass any workspace/worktree path or branch. Missing
 // DSH model/provider and the agent's working directory are node-local concerns
 // (the node's executor resolves dshconfig.Read() and owns <workspaceRoot>/<id>).
-// promptOverrides reads instance-wide platform/role prompt edits from config.toml.
-func (a *App) promptOverrides() agents.PromptOverrides {
-	cfg, err := a.Settings()
-	if err != nil {
-		return agents.PromptOverrides{}
-	}
-	return agents.PromptOverrides{
-		RoleLeader:    cfg.Prompts.RoleLeader,
-		RoleNiuma:     cfg.Prompts.RoleNiuma,
-		RoleSecretary: cfg.Prompts.RoleSecretary,
-	}
-}
-
 func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.AgentSpec, error) {
 	// The per-agent MCP token is minted once at creation and kept in
 	// agents/<id>.json (0600); only its hash lives in the DB.
@@ -367,11 +367,8 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 
 	skillIDs := eff.SkillIDs()
 	skillsJSON, _ := json.Marshal(skillIDs)
-	skillMode := agents.SkillModePrompt
-	if effectiveRuntime == shared.RuntimeDSH {
-		skillMode = agents.SkillModeNative
-	}
-	finalPrompt := agents.FinalInstructionsWith(eff, a.promptOverrides(), skillMode)
+	skillMode := effectiveSkillMode(eff, agent)
+	finalPrompt := agents.FinalInstructionsFor(eff, skillMode)
 	env := map[string]string{
 		"AG_AGENT_TOKEN":         rawToken,
 		"AG_AGENT_ID":            agent.ID,
@@ -380,7 +377,7 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 		"AG_AGENT_ROLE_TEMPLATE": eff.RoleTemplate,
 		"AG_AGENT_PROJECT_ID":    eff.DefaultProjectID,
 		"AG_AGENT_SYSTEM_PROMPT": finalPrompt,
-		"AG_AGENT_GUIDANCE":      agents.RoleCommon(agent.Role),
+		"AG_AGENT_GUIDANCE":      agents.CollaborationWorkflow(),
 		"AG_AGENT_SKILLS":        string(skillsJSON),
 		"AG_AGENT_LANGUAGE":      eff.Language,
 	}
@@ -418,7 +415,7 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 		SystemPrompt: finalPrompt,
 		Skills:       skills,
 		SkillMode:    string(skillMode),
-		Guidance:     agents.RoleCommon(agent.Role),
+		Guidance:     agents.CollaborationWorkflow(),
 	}
 	return spec, nil
 }

@@ -1,9 +1,9 @@
 # Stage 5：v1 发布与持续交付
 
-- 状态：**进行中（2026-12-17 启动；Stage 4 已于 2026-12-17 验收通过并关闭）**；目标已确认（2026-12-14）；**M8 完成（2026-12-17），下一步 M9（待 boss 反馈）**
-- 上游：Stage 1–4 已验收关闭（Stage 1–3 2026-12-16；Stage 4 2026-12-17）+ 当前 v1 实现（schema v8；M6 + M7）
+- 状态：**进行中（2026-12-17 启动；Stage 4 已于 2026-12-17 验收通过并关闭）**；目标已确认（2026-12-14）；**M8 完成（2026-12-17）；M9 实现+验证完成（2026-12-17），待 boss 审阅；M10 未开始（gate：boss 确认 M9 后再进 M10）**
+- 上游：Stage 1–4 已验收关闭（Stage 1–3 2026-12-16；Stage 4 2026-12-17）+ 当前 v1 实现（schema **v9**：M9 `persona_templates`；M6 + M7 + M8 OpenCode runtime）
 - 关联：[ROADMAP](../../ROADMAP.md)、[Stage 4 验收记录 / 遗留清单](../stage4/acceptance.md)、[CR-001](../changes/CR-001-distributed-execution.md)、[CR-003 SECRETARY](../changes/CR-003-secretary-role.md)
-- 当前进度（2026-12-17）：**M8 完成**——OpenCode 第 5 runtime 已提交 `82e3ea8`（2 个免费模型真实 smoke PASS；MCP 65 工具、系统提示 marker、同 session 续聊），两个 prompt bug 修复 `0da6929`；lead 合并后 HEAD 复跑最终门禁：`make check` 绿、E2E **29/29**、distributed **F1–F11 ALL PASS 63.0s**；证据见 [opencode-runtime.md](opencode-runtime.md)。**下一步 M9 角色层落地**：待 boss 对 [prompt-layers-design.md](prompt-layers-design.md) / 候选 [prompt-skill-candidate-01.md](prompt-skill-candidate-01.md) 反馈后启动；**交付后先给 boss 看 / 确认，再进入 M10**。
+- 当前进度（2026-12-17）：**M8 完成**——OpenCode 第 5 runtime 已提交 `82e3ea8`（2 个免费模型真实 smoke PASS；MCP 65 工具、系统提示 marker、同 session 续聊），两个 prompt bug 修复 `0da6929`；lead 合并后 HEAD 复跑：`make check` 绿、E2E **29/29**、distributed **F1–F11 ALL PASS 63.0s**；证据见 [opencode-runtime.md](opencode-runtime.md)。**M9 角色层落地：实现+验证完成（2026-12-17），待 boss 审阅；M10 未开始（gate：boss 确认 M9 后再进 M10）**——schema **v9** `persona_templates`（5 内置人格）、固定 L0 + 可编辑 persona + 5 层 prompt-preview、内置 skills **6**（默认 leader 4 / secretary `boss-communication`；退役 4）、skills 权限矩阵、`knowledge/boss/` leader+secretary 读写、Secretary 低自主定位、niuma 不继承 leader 人格；QA 单 runner E2E **32/32 passed**（45990，1.3m）、`go test ./... -count=1` 全绿；lead 合并后 HEAD 复跑最终门禁：`make check` 绿、E2E **32/32 passed**、distributed **F1–F11 ALL PASS 65.0s**；**审核入口：[m9-review.md](m9-review.md)**（[m9-builtin-personas.md](m9-builtin-personas.md)、[boss-communication-skill.md](boss-communication-skill.md)、[prompt-skill-candidate-01.md](prompt-skill-candidate-01.md)、[project-playbook-skill.md](project-playbook-skill.md)）。
 
 ## 0.0 启动与 Stage 4 遗留（2026-12-17）
 
@@ -12,7 +12,7 @@
 > OK，stage4 先通过。后续小问题我们通过 stage5 开始自举完成
 
 - 上游：Stage 1–3（2026-12-16）与 Stage 4（2026-12-17）均已验收关闭；验收记录见 [Stage 4 验收记录](../stage4/acceptance.md)。
-- **Stage 5 第一优先 / 工作流（按 M8–M14，见 §0.1）**：**M8 完成（2026-12-17）**（评测底座 + OpenCode 第 5 runtime；证据 [opencode-runtime.md](opencode-runtime.md)）→ **M9 角色层落地（待开始；前置：boss 对 [prompt-layers-design.md](prompt-layers-design.md) / 候选 [prompt-skill-candidate-01.md](prompt-skill-candidate-01.md) 的反馈；交付后先给 boss 看/确认，再进入 M10）** → M10 角色层实测 + 项目层生长 skill → M11 文档重建/清理 → M12 发布流水线 + 公网部署硬化 → M13 v1 发布 → **M14 自举（boss 实际开始使用时启动；工程侧交付自举 skill，真实迭代由 boss 操作）**。角色层当前依据：[prompt-skill-frame.md](prompt-skill-frame.md)（`frame-v0` 已冻结）、[prompt-layers-design.md](prompt-layers-design.md)（设计稿，待 boss 审）；旧 [role-layer-guidance.md](role-layer-guidance.md) 已作废（历史参考）。
+- **Stage 5 第一优先 / 工作流（按 M8–M14，见 §0.1）**：**M8 完成（2026-12-17）**（评测底座 + OpenCode 第 5 runtime；证据 [opencode-runtime.md](opencode-runtime.md)）→ **M9 角色层落地：实现+验证完成（2026-12-17），待 boss 审阅；M10 未开始（gate：boss 确认 M9 后再进 M10）**（审核包 [m9-review.md](m9-review.md)）→ M10 角色层实测 + 项目层生长 skill → M11 文档重建/清理 → M12 发布流水线 + 公网部署硬化 → M13 v1 发布 → **M14 自举（boss 实际开始使用时启动；工程侧交付自举 skill，真实迭代由 boss 操作）**。旧 [role-layer-guidance.md](role-layer-guidance.md) 已作废（历史参考）；当前 5 内置人格/6 内置 skills 见 [m9-review.md](m9-review.md)。
 
 ### Stage 4 遗留清单（随 Stage 4 验收接受；由 Stage 5 自举/发布处理，均未声称已修复）
 
@@ -22,7 +22,7 @@
 4. **E2E 单 runner 偶发 SQLite 并发/快照锁**：`08-autogit` 曾 1 次 `database is locked (517)`（HTTP 500 INTERNAL），立即复跑 29/29 passed；并发两个 runner 时亦偶发 busy——后续硬化项，**未修复**；
 5. **真实 runtime 覆盖**：F12 仅 Claude；Codex/DSH/Pi 真实 Node smoke、真实模型 UI 走查未做（Pi 外部阻塞）；
 6. **旧 23 篇 `docs/stage4/review/` 未逐篇重写**（基线较早，以 as-built/evidence 为准）；
-7. **角色层与项目层指引**：旧 [`role-layer-guidance.md`](role-layer-guidance.md) 草稿已作废（历史参考）；当前角色层方案按 [prompt-skill-frame.md](prompt-skill-frame.md)（`frame-v0` 已冻结）、[prompt-layers-design.md](prompt-layers-design.md)（设计稿，待 boss 审）与候选 [prompt-skill-candidate-01.md](prompt-skill-candidate-01.md)（已交 boss 看，待反馈；未接入代码）由 **M9/M10** 落地/确认；**项目层生长 skill** 由 M10 交付并实测；
+7. **角色层与项目层指引**：旧 [`role-layer-guidance.md`](role-layer-guidance.md) 草稿已作废（历史参考）；**M9 角色层已实现+验证完成（2026-12-17），待 boss 审阅；M10 未开始（gate）**（审核包：[m9-review.md](m9-review.md)；5 内置人格/6 内置 skills/权限见该包）；**项目层生长 skill** 由 M10 交付并实测（[project-playbook-skill.md](project-playbook-skill.md) 候选）；
 8. 其它后置：项目/知识 boss 全文搜索（Cmd+K 知识全文）、图片/消息富文本 token 后端契约；`cancel` 帧 harness 未单独断言；`agents.node_id` 仍 nullable。
 
 > 以上不是已完成事项，也不是 Stage 4 的阻塞项；Stage 4 已验收关闭，Stage 5 按上述工作流逐项推进。
@@ -40,13 +40,13 @@
 
 ## 0.1 Stage 5 里程碑（M8–M14，2026-12-17 boss 确认）
 
-> 2026-12-17 boss 确认 Stage 5 继续，并给出两点调整：**M9 角色层落地时先给 boss 看**；**M14 自举是 boss 实际开始使用生产实例时才启动**——工程侧交付一个自举 skill 给 Agent Groups 项目团队，真实迭代由 boss 操作，不由 lead 代跑。Frame 依据：[prompt-skill-frame.md](prompt-skill-frame.md)（`frame-v0` 已冻结）；分层设计稿：[prompt-layers-design.md](prompt-layers-design.md)（设计稿，待 boss 审；M9 实施前确认）；M9 候选草案：[prompt-skill-candidate-01.md](prompt-skill-candidate-01.md)（已交 boss 看，待反馈；未接入代码）。
+> 2026-12-17 boss 确认 Stage 5 继续，并给出两点调整：**M9 角色层落地时先给 boss 看**；**M14 自举是 boss 实际开始使用生产实例时才启动**——工程侧交付一个自举 skill 给 Agent Groups 项目团队，真实迭代由 boss 操作，不由 lead 代跑。Frame 依据：[prompt-skill-frame.md](prompt-skill-frame.md)（`frame-v0` 已冻结）；分层设计稿：[prompt-layers-design.md](prompt-layers-design.md)（设计稿，待 boss 审；M9 实施前确认）；M9 候选示例：[prompt-skill-candidate-01.md](prompt-skill-candidate-01.md)（中文对照示例）；**M9 审核包：[m9-review.md](m9-review.md)**（审核入口、5 内置人格/6 内置 skills/权限/验证/待 boss 审阅项）。
 
 | 里程碑 | 内容 | 退出 / 交付标准 | 状态 | 依赖 / gate |
 |---|---|---|---|---|
 | **M8 评测底座 + OpenCode runtime** | Frame v0 已冻结；prompt 分层设计稿；修复 Secretary 角色层 / niuma 继承 leader prompt 两 bug（已提交 `0da6929`）；**接入 OpenCode 第 5 runtime**（adapter / 注册 / 检测 / Node 能力 / Manager / UI；提交 `82e3ea8`）；**真实免费模型 smoke 2 个 PASS**：`opencode/deepseek-v4.1-flash-free`（turn1 whoami/room_say，stop→start 同 session 召回 marker）与 `opencode/big-pickle`；MCP 65 工具、系统提示 instructions marker 生效；Frame eval harness 骨架 | OpenCode 免费模型真实链路通过；bugfix / 回归绿；Frame / 设计冻结；**最终门禁（lead 合并后 HEAD 复跑）：`make check` 绿、E2E 29/29、distributed F1–F11 ALL PASS 63.0s** | **完成（2026-12-17）**；证据：[opencode-runtime.md](opencode-runtime.md) | — |
-| **M9 角色层落地** | 固定 L0 `PlatformIntro` + `CollaborationWorkflow`；移除写死 `RoleCommon` / 旧 `role_*` 注入；schema v9 `persona_templates`（Leader 内置 + 自定义保存/复用/`"none"` 基线）；Secretary 人格编辑；niuma 不继承 leader；leader/secretary 自建 skill、`defaultSelected` 仅 boss；UI 模板选择/保存、Settings 06 固定层预览、Prompt Preview | 上述全部落地并通过回归；**交付后先给 boss 看 / 确认，再进入 M10** | **待开始（前置：boss 对 prompt-layers 设计 / 候选 prompt-skill-candidate-01 反馈；交付后先给 boss 看）** | 依赖 M8（已完成）；**boss 对设计/候选反馈 → 启动；boss 审阅 gate → M10** |
-| **M10 角色层实测 + 项目层生长 skill** | Frame v0 + OpenCode 免费模型（可加 Claude）跑首批真实评测（Leader 设计型模板 vs 无人物基线，2–3 场景 × k 次 + 负控制）；按结果 trim / promote / 改文案；交付项目层生长 skill 并实测；真实 runtime 覆盖补齐 | 首批真实评测有结论并回写；项目层生长 skill 交付并实测；真实 runtime 覆盖补齐 | **待开始** | 依赖 M9 经 boss 确认；依赖 M8 eval harness |
+| **M9 角色层落地** | 固定 L0 `PlatformIntro` + `CollaborationWorkflow` + `hardRules` → 可编辑 Persona 模板（**5 内置**：`leader-design-veteran`[default] / `leader-eng-pragmatic` / `leader-product-delivery` / `secretary-default` / `niuma-default`；schema **v9** `persona_templates`；custom boss CRUD、copy-on-create + provenance、`"none"` 基线；prompt-preview 5 层）；移除 `RoleCommon` / 旧 `role_*` 注入；Secretary 低自主助理 / 文书定位；niuma 不继承 leader 人格；内置 skills **6**（`platform-model` / `boss-communication` / `team-delivery` / `task-execution` / `requirement-design` / `review-practice`；默认 leader 4、secretary `boss-communication`；退役 `boss-alignment` / `team-roles` / `secretary-duty` / `git-workflow`）；skills 权限矩阵 + `knowledge/boss/` leader+secretary 读写；UI 模板选择/保存、Settings 06 固定层预览、Prompt Preview | 实现+验证完成（**E2E 32/32 passed**，45990 单 runner，1.3m；`go test ./... -count=1` 全绿；`go build`/gofmt/vet 干净）；**待 boss 审阅；M10 未开始（gate：boss 确认 M9 后再进 M10）** | **实现+验证完成，待 boss 审阅（2026-12-17）**；审核包：[m9-review.md](m9-review.md) | 依赖 M8（已完成）；**boss 审阅 M9 → M10（未开始）** |
+| **M10 角色层实测 + 项目层生长 skill** | Frame v0 + OpenCode 免费模型（可加 Claude）跑首批真实评测（Leader 设计型模板 vs 无人物基线，2–3 场景 × k 次 + 负控制）；按结果 trim / promote / 改文案；交付项目层生长 skill 并实测；真实 runtime 覆盖补齐 | 首批真实评测有结论并回写；项目层生长 skill 交付并实测；真实 runtime 覆盖补齐 | **未开始（gate：boss 确认 M9 后再进 M10）** | 依赖 M9 经 boss 审阅确认；依赖 M8 eval harness（已完成） |
 | **M11 v1 文档重建 + 旧过程文档清理** | 新文档骨架；迁移有价值内容；确认无引用后删除 `mvp/`、`docs/stage1–4/`、`docs/changes/`、旧 review / 原型等 | 新文档完整、可对外；旧过程文档清理完成（无引用） | **待开始** | 可在 M9/M10 期间并行；删除前确认无代码 / 构建引用 |
 | **M12 发布流水线 + 公网部署硬化** | GitHub Actions `v*` 校验 / 构建 / SSH 部署 43.153.79.19 / systemd / 健康版本 / 备份回滚；公网域名 + 受信 TLS 证书 / 自动续期 + 反代（WSS/MCP/SSE）；真实公网直连 Node 验收；token 轮换 / 运维硬化；不碰 22/80/22067/22070 | 流水线可重复执行；公网 TLS 真实可用；公网直连 Node 验收通过；运维硬化项落地 | **待开始** | 依赖 M11 文档（部署 guide）与 M8/M9 稳定实现 |
 | **M13 v1 发布** | 切 `v1` tag、release notes / changelog；生产部署到 43.153.79.19（真实 data dir）；生产验证 / 回滚状态；发布目标达成 | `v1` tag + release notes；生产部署验证通过且可回滚；发布目标达成 | **待开始** | 依赖 M12 流水线与公网部署硬化 |
@@ -69,7 +69,7 @@
 平台只提供协作基础设施（room / 知识 / 记忆 / 工具等），**不规定、不内置项目怎么协作**；但“怎么协作”本身要作为指引交付，分两层：
 
 1. **角色层（平台提供的 prompt / skills）**：每个角色是谁、该做什么、不该做什么、上下级怎么沟通。
-   - **Secretary**：理解 boss 的意图，在授权范围内准确执行；纯管理、少个人主张，不替 boss 做主；
+   - **Secretary**：帮助 boss 使用 Hub，按 boss 指示做传话和文书工作（如会议纪要、知识归档等）；没有决定权和自主性，不替 boss 做主；
    - **Leader**：项目的 owner；有自己的判断和审美（代码审美、设计审美），主动给建议、表达倾向、必要时反驳，有想法、有质量标尺；
    - **Niuma**：纪律化的执行者；按 leader 分配和上下级沟通规范，一板一眼完成任务并给证据。
 2. **项目层（不预置，用 skill 引导生长）**：平台**不提前说明**某个项目应该有什么流程或 playbook，也**不内置**某类项目的例子。提供一个引导生长的 skill：让团队在真实工作里观察、商议、试用，把有效的做法沉淀成项目 skill / 知识，再按结果修订或淘汰，随项目目标与领域演进。

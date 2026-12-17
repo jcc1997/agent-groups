@@ -18,12 +18,12 @@ import (
 // audit actor=secretary / delegated_by=boss derived server-side).
 
 func registerSettingsTools() {
-	registerTool("settings_get", "读取实例设置（config.toml；prompts/server/delivery/autogit 等普通设置，永不含密钥/token）。仅 secretary 可调用。", `{
+	registerTool("settings_get", "读取实例设置（config.toml；server/delivery/autogit 等普通设置，永不含密钥/token）。仅 secretary 可调用。", `{
 		"type":"object","properties":{},"additionalProperties":false}`, toolSettingsGet)
 
-	registerTool("settings_update", "更新实例设置（JSON merge-patch，与 PATCH /api/v1/settings 同形；如 prompts.roleSecretary、onboarding.completed、autogit 等）。禁止密钥/token 字段。仅 secretary 可调用。", `{
+	registerTool("settings_update", "更新实例设置（JSON merge-patch，与 PATCH /api/v1/settings 同形；如 onboarding.completed、autogit、server/delivery 等）。禁止密钥/token 字段；旧 [prompts] role_* 自 M9 起忽略。仅 secretary 可调用。", `{
 		"type":"object","properties":{
-			"patch":{"type":"object","description":"可选：显式包裹的 settings merge-patch；也可直接把顶层设置字段平铺传入（如 prompts / onboarding / server / delivery / autogit）"}
+			"patch":{"type":"object","description":"可选：显式包裹的 settings merge-patch；也可直接把顶层设置字段平铺传入（如 onboarding / server / delivery / autogit）"}
 		},"additionalProperties":true}`, toolSettingsUpdate)
 }
 

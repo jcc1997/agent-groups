@@ -195,7 +195,7 @@
 | 写边界 | 所有写操作审计 actor=secretary、delegatedBy=boss、来源 room/message；高风险动作保留 boss 原始指令引用 |
 | 消息身份 | `authorKind=secretary`，不能伪装成 boss；UI 可显示 “Secretary（代表 boss）”；`decision` 由 secretary 发出时 authorKind 仍=secretary |
 | 硬闸门 | 身份/token、全局单例/不可删除、membership、site 不变量、会议只能 boss/secretary confirm/close/create、`decision` 仅 boss/secretary、无 DB 记忆/无 summarizer、数据完整性；**不把 workflow 规则（删除先确认、无纪要不能关会等）做成硬闸门** |
-| Settings → Secretary | runtime/model/provider/system prompt/skills（默认 secretary-duty）/状态/启动·停止·重启/重置会话/site；修改走正常配置保存与审计（`agent_config_audits`，before/after） |
+| Settings → Secretary | runtime/model/provider/persona 人格/skills（M9 起默认 `boss-communication`；旧 `secretary-duty` 已退役）/状态/启动·停止·重启/重置会话/site；修改走正常配置保存与审计（`agent_config_audits`，before/after） |
 
 - 没有新增 “secretary 二次确认弹窗 / 审批硬门槛”；是否先问 boss 由 prompt/skill/hard rules 决定（B 已定）。
 - 没有新增 “密钥类”字段暴露；Settings 读取/工具返回不含 token/API key/凭据；DSH/CLI 凭据沿用 per-agent 目录（0600、不进 git/日志）。
@@ -226,13 +226,15 @@
   5. “审计 attribution 不对”：查 `audit_log.actor_id/delegated_by/source_*` 与 `messages.author_kind`；secretary 写绝不能记成 boss。
 - 不做一次性总结 LLM/摘要服务；turn 记录里不会出现 summary job；没有新 metrics 硬要求（若需要可加 `hub_meetings_open` 等少量计数，属可选项，不是 v1 门禁）。
 
+> **Stage 5 M9 调整（2026-12-17，待 boss 审阅）**：角色层改为固定 L0 + 可编辑 Persona（5 内置，schema v9）+ skills（6 内置；`secretary-duty` 已退役，secretary 默认 `boss-communication`）；**`knowledge/boss/` 当前权限 leader + secretary 可读/写/删，niuma 不可**。下文对 `secretary-duty` 的引用为 2026-12-16 CR-003 时的规则面记录（历史）；当前见 [M9 审核包](../stage5/m9-review.md)。
+
 ### 14.4 安全与威胁面
 
-1. **提示词-only 规则的风险**：secretary 具有 boss 级能力，可能越权删除/改配置/裁决；按 boss 决策不设硬闸门。缓解：`secretary-duty` 明确要求高风险先确认；审计保留 boss 原指令；定期查审计。**接受该 residual risk**。
+1. **提示词-only 规则的风险**：secretary 具有 boss 级能力，可能越权删除/改配置/裁决；按 boss 决策不设硬闸门。缓解：固定 workflow / secretary persona 明确要求高风险先确认（原 `secretary-duty`，M9 已退役）；审计保留 boss 原指令；定期查审计。**接受该 residual risk**。
 2. **secretary 读取面**：不是全局读——仅成员 room；`knowledge/agents/<other>` 不可读；`knowledge/boss` 可写（这是其职责）；防越权靠 membership/root 校验与路径规范化（禁止 `..`、绝对路径、符号链接逃逸）。
 3. **身份伪造**：MCP 调用以 token 绑定 agentId，工具参数无 actor 字段；secretary 不能以 `room_say` 伪造 authorKind=boss；`decision` 的 author 仍按 token 身份记 secretary（UI 标注代表 boss）。
 4. **消息来源引用**：`source_message_id` 必须属于该 secretary 可见/被投递的消息；不接受任意字符串伪造成“boss 指令”。若无法定位就为空，不阻断操作（workflow 非硬闸门）。
-5. **自由文档权限**：`knowledge/boss/` 对所有 leader 可读（CR 明确）；`knowledge/agents/<id>/` 默认隔离（owner + boss），secretary 对别的 agent 目录不可读；项目知识沿用项目权限。文件系统权限（数据目录 0700、文件 0600）与自动 git 持久化沿用 D4/D5。
+5. **自由文档权限**：`knowledge/boss/` 对所有 leader 可读；**Stage5 M9 2026-12-17 起 leader + secretary 均可读/写/删（niuma 不可）**；`knowledge/agents/<id>/` 默认隔离（owner + boss），secretary 对别的 agent 目录不可读；项目知识沿用项目权限。文件系统权限（数据目录 0700、文件 0600）与自动 git 持久化沿用 D4/D5。
 6. **无 DB 记忆/无 summarizer**：减少数据面；`boss_memories` 删除后，旧 DB 中不再保留该表；自由文档可能包含敏感偏好，属于数据目录 0700 + git（本地无 remote）保护范围，不进日志。
 7. **部署安全**：不新增端口/服务/进程；Node/WSS/TLS 沿用 D8；secretary 的 runtime 权限模式同普通 agent（默认非 danger-full-access）；Node 凭据/会话不上传 Hub。
 8. **Site 一致性/恶意客户端**：site 只能由服务端应用服务变更（send/force_recall/meeting/room_enter）；客户端不能直接 PATCH site；强制召回仅 boss/secretary 合法触发；审计可追溯。

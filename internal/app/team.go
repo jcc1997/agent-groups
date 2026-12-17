@@ -123,11 +123,8 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 		return shared.WorkerCreated{}, shared.BadArg("unsupported runtime " + rt)
 	}
 	prompt := strings.TrimSpace(in.Prompt)
-	if prompt == "" {
-		// Compatibility for older callers; the UI/tool schema requires an explicit
-		// niuma prompt, while old automation still gets a safe default.
-		prompt = "执行 leader 分配的任务；在团队房间汇报结论与证据；不直接联系 boss。"
-	}
+	// M9: an empty niuma prompt is stored empty; effective persona resolution
+	// falls back to the built-in default niuma persona (never the leader's).
 	roleTemplate := firstNonEmpty(in.RoleTemplate, in.Role, leaderEff.RoleTemplate, shared.RoleTemplateGeneral)
 	niumaCfg := agents.DefaultNiumaConfig(leaderCfg, in)
 	niumaCfg.Prompt = prompt

@@ -1,11 +1,14 @@
 package sqlite
 
 import (
+	"context"
 	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"agent-groups/internal/domain/agents"
 )
 
 func TestOpenMigratesToLatest(t *testing.T) {
@@ -22,21 +25,21 @@ func TestOpenMigratesToLatest(t *testing.T) {
 	if got != LatestVersion {
 		t.Fatalf("user_version = %d, want %d", got, LatestVersion)
 	}
-	if LatestVersion != 8 {
-		t.Fatalf("LatestVersion = %d, want 8", LatestVersion)
+	if LatestVersion != 9 {
+		t.Fatalf("LatestVersion = %d, want 9", LatestVersion)
 	}
 
-	// 26 regular tables + kb_fts (virtual); exclude FTS shadow tables.
+	// 27 regular tables + kb_fts (virtual); exclude FTS shadow tables.
 	var count int
 	err = db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'kb_fts_%'`).Scan(&count)
 	if err != nil {
 		t.Fatalf("count tables: %v", err)
 	}
-	if count != 27 {
-		t.Fatalf("table count = %d, want 27 (26 regular + kb_fts)", count)
+	if count != 28 {
+		t.Fatalf("table count = %d, want 28 (27 regular + kb_fts)", count)
 	}
 
-	for _, name := range []string{"meta", "access_tokens", "projects", "requirements", "tasks", "task_notes", "rooms", "room_members", "messages", "threads", "thread_followers", "cursors", "deliveries", "notices", "acceptances", "agents", "agent_configs", "agent_config_audits", "kb_fts", "audit_log", "outbox", "skills", "nodes", "node_join_tokens", "agent_sites", "meeting_participants", "meetings"} {
+	for _, name := range []string{"meta", "access_tokens", "projects", "requirements", "tasks", "task_notes", "rooms", "room_members", "messages", "threads", "thread_followers", "cursors", "deliveries", "notices", "acceptances", "agents", "agent_configs", "agent_config_audits", "kb_fts", "audit_log", "outbox", "skills", "nodes", "node_join_tokens", "agent_sites", "meeting_participants", "meetings", "persona_templates"} {
 		var found string
 		if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE name = ?`, name).Scan(&found); err != nil {
 			t.Fatalf("table %q missing: %v", name, err)
@@ -110,8 +113,15 @@ func TestV7SchemaColumnsAndIndexes(t *testing.T) {
 	if !deliveries["seq"] {
 		t.Fatalf("deliveries missing column %q", "seq")
 	}
+	// M9 / schema v9: persona_templates.
+	personas := columns("persona_templates")
+	for _, c := range []string{"id", "name", "description", "body", "role", "builtin", "enabled", "sort_order", "created_by", "created_by_kind", "created_at", "updated_at"} {
+		if !personas[c] {
+			t.Fatalf("persona_templates missing column %q", c)
+		}
+	}
 
-	for _, idx := range []string{"idx_agent_sites_room", "idx_rooms_boss_singleton", "idx_agents_singleton_secretary", "idx_meetings_status", "idx_messages_decision_ref", "idx_deliveries_agent_seq"} {
+	for _, idx := range []string{"idx_agent_sites_room", "idx_rooms_boss_singleton", "idx_agents_singleton_secretary", "idx_meetings_status", "idx_messages_decision_ref", "idx_deliveries_agent_seq", "idx_persona_templates_role"} {
 		var name string
 		if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?`, idx).Scan(&name); err != nil {
 			t.Fatalf("index %q missing: %v", idx, err)
@@ -200,7 +210,7 @@ func TestMigrationCreatesDatabaseSnapshot(t *testing.T) {
 	}
 }
 
-func TestSkillsV7Seed(t *testing.T) {
+func TestSkillsM9Seed(t *testing.T) {
 	db, err := Open(filepath.Join(t.TempDir(), "hub.db"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -211,40 +221,53 @@ func TestSkillsV7Seed(t *testing.T) {
 	if err := db.QueryRow(`SELECT count(*) FROM skills WHERE created_by_kind = 'platform'`).Scan(&count); err != nil {
 		t.Fatalf("count skills: %v", err)
 	}
-	if count != 9 {
-		t.Fatalf("platform skills = %d, want 9", count)
+	if count != 6 {
+		t.Fatalf("platform skills = %d, want 6 (M9 builtin list)", count)
+	}
+	var total int
+	if err := db.QueryRow(`SELECT count(*) FROM skills`).Scan(&total); err != nil {
+		t.Fatalf("count all skills: %v", err)
+	}
+	if total != 6 {
+		t.Fatalf("fresh DB skills = %d, want only the 6 platform builtins", total)
 	}
 	var defaults int
 	if err := db.QueryRow(`SELECT count(*) FROM skills WHERE default_selected = 1 AND enabled = 1`).Scan(&defaults); err != nil {
 		t.Fatalf("count defaults: %v", err)
 	}
-	if defaults != 5 {
-		t.Fatalf("default selected skills = %d, want 5", defaults)
+	if defaults != 4 {
+		t.Fatalf("default selected skills = %d, want 4", defaults)
 	}
-	for _, id := range []string{"platform-model", "boss-alignment", "team-delivery", "task-execution", "team-roles"} {
+	for _, id := range []string{"platform-model", "boss-communication", "team-delivery", "task-execution"} {
 		var found string
-		if err := db.QueryRow(`SELECT id FROM skills WHERE id = ? AND default_selected = 1`, id).Scan(&found); err != nil {
+		if err := db.QueryRow(`SELECT id FROM skills WHERE id = ? AND default_selected = 1 AND enabled = 1`, id).Scan(&found); err != nil {
 			t.Fatalf("default skill %q missing: %v", id, err)
 		}
 	}
-	var dutyName string
-	var dutyDefault, dutyEnabled int
-	if err := db.QueryRow(`SELECT name, default_selected, enabled FROM skills WHERE id = 'secretary-duty'`).Scan(&dutyName, &dutyDefault, &dutyEnabled); err != nil {
-		t.Fatalf("secretary-duty seed missing: %v", err)
+	// Selectable but not default: requirement-design / review-practice.
+	for _, id := range []string{"requirement-design", "review-practice"} {
+		var def, enabled int
+		if err := db.QueryRow(`SELECT default_selected, enabled FROM skills WHERE id = ?`, id).Scan(&def, &enabled); err != nil {
+			t.Fatalf("skill %q missing: %v", id, err)
+		}
+		if def != 0 || enabled != 1 {
+			t.Fatalf("skill %q = default:%d enabled:%d, want 0/1", id, def, enabled)
+		}
 	}
-	if dutyName != "秘书职责" || dutyDefault != 0 || dutyEnabled != 1 {
-		t.Fatalf("secretary-duty seed = name:%q default:%d enabled:%d", dutyName, dutyDefault, dutyEnabled)
-	}
-	var body string
-	if err := db.QueryRow(`SELECT body FROM skills WHERE id = 'platform-model'`).Scan(&body); err != nil || len(body) == 0 {
-		t.Fatalf("seeded body missing: %q err=%v", body, err)
+	// Retired builtins are not seeded on a fresh DB.
+	for _, id := range []string{"boss-alignment", "team-roles", "secretary-duty", "git-workflow"} {
+		var n int
+		if err := db.QueryRow(`SELECT count(*) FROM skills WHERE id = ?`, id).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("retired skill %q seeded (n=%d err=%v)", id, n, err)
+		}
 	}
 	for id, wantName := range map[string]string{
-		"platform-model": "平台模型", "boss-alignment": "老板对齐",
-		"team-delivery": "团队交付", "task-execution": "任务执行",
-		"git-workflow": "Git 工作流", "requirement-design": "需求设计",
-		"team-roles": "团队角色", "review-practice": "评审实践",
-		"secretary-duty": "秘书职责",
+		"platform-model":     "平台模型",
+		"boss-communication": "与 boss 沟通",
+		"team-delivery":      "团队交付",
+		"task-execution":     "任务执行",
+		"requirement-design": "需求设计",
+		"review-practice":    "评审实践",
 	} {
 		var name string
 		if err := db.QueryRow(`SELECT name FROM skills WHERE id = ?`, id).Scan(&name); err != nil {
@@ -253,6 +276,165 @@ func TestSkillsV7Seed(t *testing.T) {
 		if name != wantName {
 			t.Fatalf("skill %q name = %q, want %q", id, name, wantName)
 		}
+	}
+	// Every builtin body carries a leading Goal sentence (H1 stripped in the row).
+	for _, id := range agents.BuiltinSkills {
+		var body string
+		if err := db.QueryRow(`SELECT body FROM skills WHERE id = ?`, id).Scan(&body); err != nil {
+			t.Fatalf("seeded body %q missing: %v", id, err)
+		}
+		first := strings.SplitN(body, "\n", 2)[0]
+		if !strings.HasPrefix(first, "**Goal:**") && !strings.HasPrefix(first, "**目标：**") {
+			t.Fatalf("seeded body %q does not start with a Goal sentence: %q", id, first)
+		}
+	}
+	// boss-communication uses the approved English body + explicit description.
+	var bcName, bcDesc, bcBody string
+	var bcDefault, bcEnabled int
+	if err := db.QueryRow(`SELECT name, description, body, default_selected, enabled FROM skills WHERE id = 'boss-communication'`).
+		Scan(&bcName, &bcDesc, &bcBody, &bcDefault, &bcEnabled); err != nil {
+		t.Fatalf("boss-communication row: %v", err)
+	}
+	const wantDesc = "Before writing anything the boss will read, read the boss's knowledge profile and preferences, then translate internal details into the boss's language."
+	if bcName != "与 boss 沟通" || bcDesc != wantDesc || bcDefault != 1 || bcEnabled != 1 {
+		t.Fatalf("boss-communication = name:%q desc:%q default:%d enabled:%d", bcName, bcDesc, bcDefault, bcEnabled)
+	}
+	for _, want := range []string{"**Goal:** Help the boss understand and decide quickly", "knowledge/boss/", "knowledge_search"} {
+		if !strings.Contains(bcBody, want) {
+			t.Fatalf("boss-communication body missing %q", want)
+		}
+	}
+	// Auto-derived descriptions skip the Goal line (not the Goal itself).
+	for _, id := range []string{"platform-model", "team-delivery", "task-execution", "requirement-design", "review-practice"} {
+		var desc string
+		if err := db.QueryRow(`SELECT description FROM skills WHERE id = ?`, id).Scan(&desc); err != nil || desc == "" {
+			t.Fatalf("description for %q = %q err=%v", id, desc, err)
+		}
+		if strings.Contains(desc, "**目标") || strings.HasPrefix(desc, "**Goal") {
+			t.Fatalf("description for %q took the Goal line: %q", id, desc)
+		}
+	}
+}
+
+// TestM9SkillSeedUpgradeRetireAndBackfill simulates a pre-M9 database with the
+// old 9 builtins: reopening must (a) remove the retired platform rows,
+// (b) backfill boss-communication (default selected on schema >= 9), and
+// (c) never delete/overwrite user-created skills (even with a retired id).
+func TestM9SkillSeedUpgradeRetireAndBackfill(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.db")
+	first, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	// Replace the fresh M9 seed with the pre-M9 9-builtin platform set.
+	if _, err := first.Exec(`DELETE FROM skills WHERE created_by_kind = 'platform'`); err != nil {
+		t.Fatalf("clear platform skills: %v", err)
+	}
+	old := []struct {
+		id, name string
+		def      int
+	}{
+		{"platform-model", "平台模型", 1}, {"boss-alignment", "老板对齐", 1},
+		{"team-delivery", "团队交付", 1}, {"task-execution", "任务执行", 1},
+		{"git-workflow", "Git 工作流", 0}, {"requirement-design", "需求设计", 0},
+		{"team-roles", "团队角色", 1}, {"review-practice", "评审实践", 0},
+		{"secretary-duty", "秘书职责", 0},
+	}
+	for _, s := range old {
+		if _, err := first.Exec(
+			`INSERT INTO skills (id, name, description, body, created_by, created_by_kind, default_selected, enabled, created_at, updated_at)
+			 VALUES (?, ?, '旧描述', '旧正文', 'platform', 'platform', ?, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+			s.id, s.name, s.def); err != nil {
+			t.Fatalf("seed old skill %q: %v", s.id, err)
+		}
+	}
+	// A user-created row that reuses a retired id (after the platform row was
+	// removed) must survive the cleanup; same for ordinary custom rows.
+	if _, err := first.Exec(`DELETE FROM skills WHERE id = 'git-workflow' AND created_by_kind = 'platform'`); err != nil {
+		t.Fatalf("remove platform git-workflow: %v", err)
+	}
+	if _, err := first.Exec(
+		`INSERT INTO skills (id, name, description, body, created_by, created_by_kind, default_selected, enabled, created_at, updated_at)
+		 VALUES ('git-workflow', 'Leader 自建 Git', 'leader 自建', 'leader body', 'leader-a', 'leader', 0, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatalf("insert leader git-workflow: %v", err)
+	}
+	if _, err := first.Exec(
+		`INSERT INTO skills (id, name, description, body, created_by, created_by_kind, default_selected, enabled, created_at, updated_at)
+		 VALUES ('boss-custom', '老板自建', 'boss 自建', 'boss body', 'boss', 'boss', 0, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatalf("insert boss custom skill: %v", err)
+	}
+	_ = first.Close()
+
+	second, err := Open(path)
+	if err != nil {
+		t.Fatalf("reopen (upgrade/backfill): %v", err)
+	}
+	var platform, defaults, total int
+	_ = second.QueryRow(`SELECT count(*) FROM skills WHERE created_by_kind = 'platform'`).Scan(&platform)
+	_ = second.QueryRow(`SELECT count(*) FROM skills WHERE default_selected = 1 AND enabled = 1`).Scan(&defaults)
+	_ = second.QueryRow(`SELECT count(*) FROM skills`).Scan(&total)
+	if platform != 6 || defaults != 4 || total != 8 {
+		t.Fatalf("after reopen platform=%d defaults=%d total=%d, want 6/4/8", platform, defaults, total)
+	}
+	// Retired platform rows (boss-alignment/team-roles/secretary-duty) are gone.
+	for _, id := range []string{"boss-alignment", "team-roles", "secretary-duty"} {
+		var n int
+		if err := second.QueryRow(`SELECT count(*) FROM skills WHERE id = ?`, id).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("retired platform skill %q still present (n=%d err=%v)", id, n, err)
+		}
+	}
+	// boss-communication was backfilled as default-selected.
+	var bcDef, bcEnabled int
+	var bcName, bcDesc string
+	if err := second.QueryRow(`SELECT name, description, default_selected, enabled FROM skills WHERE id = 'boss-communication'`).
+		Scan(&bcName, &bcDesc, &bcDef, &bcEnabled); err != nil {
+		t.Fatalf("boss-communication backfill missing: %v", err)
+	}
+	if bcName != "与 boss 沟通" || bcDef != 1 || bcEnabled != 1 {
+		t.Fatalf("boss-communication backfill = name:%q default:%d enabled:%d", bcName, bcDef, bcEnabled)
+	}
+	if !strings.Contains(bcDesc, "Before writing anything the boss will read") {
+		t.Fatalf("boss-communication description = %q", bcDesc)
+	}
+	// Default set is exactly the four M9 defaults.
+	var defaultIDs []string
+	rows, err := second.Query(`SELECT id FROM skills WHERE default_selected = 1 AND enabled = 1 ORDER BY id`)
+	if err != nil {
+		t.Fatalf("list defaults: %v", err)
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatalf("scan default: %v", err)
+		}
+		defaultIDs = append(defaultIDs, id)
+	}
+	_ = rows.Close()
+	if got := strings.Join(defaultIDs, ","); got != "boss-communication,platform-model,task-execution,team-delivery" {
+		t.Fatalf("default ids after upgrade = %s", got)
+	}
+	// User-created rows (incl. leader-created git-workflow with a retired id) survive.
+	for id, kind := range map[string]string{"git-workflow": "leader", "boss-custom": "boss"} {
+		var gotKind, gotName string
+		if err := second.QueryRow(`SELECT created_by_kind, name FROM skills WHERE id = ?`, id).Scan(&gotKind, &gotName); err != nil {
+			t.Fatalf("user skill %q lost during cleanup: %v", id, err)
+		}
+		if gotKind != kind {
+			t.Fatalf("user skill %q created_by_kind = %q, want %q", id, gotKind, kind)
+		}
+	}
+	// Reopen again: idempotent (no duplicate boss-communication / resurrected rows).
+	_ = second.Close()
+	third, err := Open(path)
+	if err != nil {
+		t.Fatalf("third open: %v", err)
+	}
+	defer func() { _ = third.Close() }()
+	_ = third.QueryRow(`SELECT count(*) FROM skills WHERE created_by_kind = 'platform'`).Scan(&platform)
+	_ = third.QueryRow(`SELECT count(*) FROM skills WHERE default_selected = 1 AND enabled = 1`).Scan(&defaults)
+	_ = third.QueryRow(`SELECT count(*) FROM skills`).Scan(&total)
+	if platform != 6 || defaults != 4 || total != 8 {
+		t.Fatalf("after second reopen platform=%d defaults=%d total=%d, want 6/4/8", platform, defaults, total)
 	}
 }
 
@@ -322,16 +504,17 @@ func seedV6Fixture(t *testing.T, path string) {
 	}
 }
 
-// TestMigrateV6ToV8Mechanical covers the v7 migration path (kind remap, site
-// backfill, drop tables, kept rows) followed by the v8 delivery-seq migration.
-func TestMigrateV6ToV8Mechanical(t *testing.T) {
+// TestMigrateV6ToV9Mechanical covers the v7 migration path (kind remap, site
+// backfill, drop tables, kept rows) followed by the v8 delivery-seq and v9
+// persona-templates migrations.
+func TestMigrateV6ToV9Mechanical(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "hub.db")
 	seedV6Fixture(t, path)
 
 	db, err := Open(path)
 	if err != nil {
-		t.Fatalf("upgrade v6->v8: %v", err)
+		t.Fatalf("upgrade v6->v9: %v", err)
 	}
 	defer func() { _ = db.Close() }()
 
@@ -400,12 +583,12 @@ func TestMigrateV6ToV8Mechanical(t *testing.T) {
 		t.Fatalf("audit rows not preserved: %d", auditCount)
 	}
 
-	// 9 platform skills / 5 defaults after upgrade (secretary-duty appended only).
+	// M9 builtin list after upgrade: 6 platform skills / 4 defaults.
 	var skills, defaults int
 	_ = db.QueryRow(`SELECT count(*) FROM skills WHERE created_by_kind = 'platform'`).Scan(&skills)
 	_ = db.QueryRow(`SELECT count(*) FROM skills WHERE default_selected = 1 AND enabled = 1`).Scan(&defaults)
-	if skills != 9 || defaults != 5 {
-		t.Fatalf("skills after upgrade = %d, defaults = %d; want 9/5", skills, defaults)
+	if skills != 6 || defaults != 4 {
+		t.Fatalf("skills after upgrade = %d, defaults = %d; want 6/4", skills, defaults)
 	}
 
 	// singleton constraints are enforced after migration.
@@ -423,7 +606,7 @@ func TestMigrateV6ToV8Mechanical(t *testing.T) {
 	}
 }
 
-func TestMigrateV1ToV8(t *testing.T) {
+func TestMigrateV1ToV9(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hub.db")
 	old, err := openWithMigrations(path, migrations[:1])
 	if err != nil {
@@ -439,7 +622,7 @@ func TestMigrateV1ToV8(t *testing.T) {
 
 	db, err := Open(path)
 	if err != nil {
-		t.Fatalf("open v1->v8: %v", err)
+		t.Fatalf("open v1->v9: %v", err)
 	}
 	defer func() { _ = db.Close() }()
 	if v, _ := db.SchemaVersion(); v != LatestVersion {
@@ -459,11 +642,11 @@ func TestMigrateV1ToV8(t *testing.T) {
 	}
 }
 
-// TestMigrateV7ToV8BackfillAndUnique seeds a v7 DB with legacy delivery rows
+// TestMigrateV7ToV9BackfillAndUnique seeds a v7 DB with legacy delivery rows
 // (mixed queued/sent/applied/failed, out-of-order and tied created_at) and
 // verifies schema v8's per-agent seq backfill, status normalization, preserved
 // columns and the (agent_id, seq) unique index.
-func TestMigrateV7ToV8BackfillAndUnique(t *testing.T) {
+func TestMigrateV7ToV9BackfillAndUnique(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hub.db")
 	v7, err := openWithMigrations(path, migrations[:7])
 	if err != nil {
@@ -491,11 +674,11 @@ func TestMigrateV7ToV8BackfillAndUnique(t *testing.T) {
 
 	db, err := Open(path)
 	if err != nil {
-		t.Fatalf("upgrade v7->v8: %v", err)
+		t.Fatalf("upgrade v7->v9: %v", err)
 	}
 	defer func() { _ = db.Close() }()
-	if v, _ := db.SchemaVersion(); v != 8 {
-		t.Fatalf("user_version = %d, want 8", v)
+	if v, _ := db.SchemaVersion(); v != LatestVersion {
+		t.Fatalf("user_version = %d, want %d", v, LatestVersion)
 	}
 	if _, err := os.Stat(path + ".bak"); err != nil {
 		t.Fatalf("pre-v8 migration .bak missing: %v", err)
@@ -552,13 +735,14 @@ func TestMigrateV7ToV8BackfillAndUnique(t *testing.T) {
 		t.Fatalf("second (agent-c, seq=0) should violate unique index, err=%v", err)
 	}
 
-	// v8 adds no tables and does not touch skills seeding.
+	// v8 adds no table; v9 adds persona_templates only. Opening the migrated DB
+	// seeds the M9 builtin list: 6 platform skills / 4 defaults.
 	var tables, skills, defaults int
 	_ = db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'kb_fts_%'`).Scan(&tables)
 	_ = db.QueryRow(`SELECT count(*) FROM skills WHERE created_by_kind = 'platform'`).Scan(&skills)
 	_ = db.QueryRow(`SELECT count(*) FROM skills WHERE default_selected = 1 AND enabled = 1`).Scan(&defaults)
-	if tables != 27 || skills != 9 || defaults != 5 {
-		t.Fatalf("after v8 tables=%d skills=%d defaults=%d, want 27/9/5", tables, skills, defaults)
+	if tables != 28 || skills != 6 || defaults != 4 {
+		t.Fatalf("after v9 tables=%d skills=%d defaults=%d, want 28/6/4", tables, skills, defaults)
 	}
 }
 
@@ -619,6 +803,203 @@ func TestV8MigrationFailureRollsBack(t *testing.T) {
 	}
 	if _, err := os.Stat(path + ".bak"); err != nil {
 		t.Fatalf("pre-v8 migration .bak missing: %v", err)
+	}
+}
+
+// TestMigrateV8ToV9PersonaSeeds upgrades a v8 database to v9 and verifies the
+// new persona_templates table, its index, the 5 builtin seeds and that v8
+// delivery data survives untouched.
+func TestMigrateV8ToV9PersonaSeeds(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.db")
+	v8, err := openWithMigrations(path, migrations[:8])
+	if err != nil {
+		t.Fatalf("open v8 fixture: %v", err)
+	}
+	if v, _ := v8.SchemaVersion(); v != 8 {
+		t.Fatalf("fixture version = %d, want 8", v)
+	}
+	if _, err := v8.Exec(`INSERT INTO deliveries (id, agent_id, room_id, message_ids, requested_mode, status, created_at, seq) VALUES ('dlv-v8', 'agent-a', 'room-1', '[]', 'followup', 'pending', '2026-01-01T00:00:00Z', 1)`); err != nil {
+		t.Fatalf("seed v8 delivery: %v", err)
+	}
+	_ = v8.Close()
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("upgrade v8->v9: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	if v, _ := db.SchemaVersion(); v != LatestVersion || v != 9 {
+		t.Fatalf("user_version = %d, want 9", v)
+	}
+	if _, err := os.Stat(path + ".bak"); err != nil {
+		t.Fatalf("pre-v9 migration .bak missing: %v", err)
+	}
+	// v8 data is preserved.
+	var seq int64
+	if err := db.QueryRow(`SELECT seq FROM deliveries WHERE id = 'dlv-v8'`).Scan(&seq); err != nil || seq != 1 {
+		t.Fatalf("v8 delivery after v9 = seq:%d err=%v, want seq:1", seq, err)
+	}
+	// Only the new table + index were added.
+	var idx string
+	if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_persona_templates_role'`).Scan(&idx); err != nil {
+		t.Fatalf("idx_persona_templates_role missing: %v", err)
+	}
+	// Exactly 5 builtin platform seeds: 3 leader + 1 secretary + 1 niuma.
+	var total, builtin, enabled, platform, leaders, secretaries, niumas int
+	if err := db.QueryRow(`SELECT count(*), COALESCE(SUM(builtin),0), COALESCE(SUM(enabled),0), COALESCE(SUM(CASE WHEN created_by = 'platform' AND created_by_kind = 'platform' THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN role = 'leader' THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN role = 'secretary' THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN role = 'niuma' THEN 1 ELSE 0 END),0) FROM persona_templates`).Scan(&total, &builtin, &enabled, &platform, &leaders, &secretaries, &niumas); err != nil {
+		t.Fatalf("count persona_templates: %v", err)
+	}
+	if total != 5 || builtin != 5 || enabled != 5 || platform != 5 || leaders != 3 || secretaries != 1 || niumas != 1 {
+		t.Fatalf("persona seeds = total:%d builtin:%d enabled:%d platform:%d leader:%d secretary:%d niuma:%d, want 5/5/5/5/3/1/1", total, builtin, enabled, platform, leaders, secretaries, niumas)
+	}
+	// Every seed from agents.PersonaSeeds() is present, with its fields and
+	// platform provenance/timestamps.
+	seeds := agents.PersonaSeeds()
+	if len(seeds) != 5 {
+		t.Fatalf("agents.PersonaSeeds() = %d seeds, want 5", len(seeds))
+	}
+	for _, s := range seeds {
+		var name, description, body, role, createdBy, createdByKind, createdAt, updatedAt string
+		var gotBuiltin, gotEnabled, sortOrder int
+		err := db.QueryRow(`SELECT name, description, body, role, builtin, enabled, sort_order, created_by, created_by_kind, created_at, updated_at FROM persona_templates WHERE id = ?`, s.ID).Scan(
+			&name, &description, &body, &role, &gotBuiltin, &gotEnabled, &sortOrder, &createdBy, &createdByKind, &createdAt, &updatedAt)
+		if err != nil {
+			t.Fatalf("seed %q missing after v9: %v", s.ID, err)
+		}
+		if name != s.Name || description != s.Description || body != s.Body || role != s.Role || sortOrder != s.SortOrder {
+			t.Fatalf("seed %q mismatch: got name=%q role=%q sort=%d bodyLen=%d, want name=%q role=%q sort=%d bodyLen=%d", s.ID, name, role, sortOrder, len(body), s.Name, s.Role, s.SortOrder, len(s.Body))
+		}
+		if gotBuiltin != 1 || gotEnabled != 1 || createdBy != "platform" || createdByKind != "platform" {
+			t.Fatalf("seed %q provenance = builtin:%d enabled:%d by:%q/%q", s.ID, gotBuiltin, gotEnabled, createdBy, createdByKind)
+		}
+		if body == "" || name == "" || createdAt == "" || updatedAt == "" {
+			t.Fatalf("seed %q has empty field: name=%q bodyLen=%d createdAt=%q updatedAt=%q", s.ID, name, len(body), createdAt, updatedAt)
+		}
+	}
+	// Default leader template id from agents points at a builtin leader seed.
+	if agents.DefaultLeaderTemplateID == "" {
+		t.Fatalf("agents.DefaultLeaderTemplateID is empty")
+	}
+	var defRole string
+	var defBuiltin int
+	if err := db.QueryRow(`SELECT role, builtin FROM persona_templates WHERE id = ?`, agents.DefaultLeaderTemplateID).Scan(&defRole, &defBuiltin); err != nil {
+		t.Fatalf("default leader template %q missing: %v", agents.DefaultLeaderTemplateID, err)
+	}
+	if defRole != "leader" || defBuiltin != 1 {
+		t.Fatalf("default leader template = role:%q builtin:%d, want leader/1", defRole, defBuiltin)
+	}
+	// The store listing is ordered by sort_order,id and reports the same 5.
+	store := db.NewStore()
+	all, err := store.ListPersonaTemplates(context.Background(), "", false)
+	if err != nil || len(all) != 5 {
+		t.Fatalf("ListPersonaTemplates after v9 = %d err=%v, want 5", len(all), err)
+	}
+	for i := 1; i < len(all); i++ {
+		prev, cur := all[i-1], all[i]
+		if prev.SortOrder > cur.SortOrder || (prev.SortOrder == cur.SortOrder && prev.ID > cur.ID) {
+			t.Fatalf("persona templates not ordered by sort_order,id: %q(%d) before %q(%d)", prev.ID, prev.SortOrder, cur.ID, cur.SortOrder)
+		}
+	}
+}
+
+// TestSeedPlatformPersonasIdempotentAndNonDestructive verifies re-seeding is
+// idempotent, never overwrites an existing (boss-touched) builtin row, and
+// re-adds a missing builtin after schema >= 9.
+func TestSeedPlatformPersonasIdempotentAndNonDestructive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	seeds := agents.PersonaSeeds()
+	if len(seeds) != 5 {
+		t.Fatalf("agents.PersonaSeeds() = %d seeds, want 5", len(seeds))
+	}
+	if err := db.seedPlatformPersonas(); err != nil {
+		t.Fatalf("repeat seed: %v", err)
+	}
+
+	var count int
+	if err := db.QueryRow(`SELECT count(*) FROM persona_templates`).Scan(&count); err != nil || count != 5 {
+		t.Fatalf("count after repeat seed = %d err=%v, want 5", count, err)
+	}
+
+	// Existing rows are never overwritten: simulate a locally modified builtin
+	// (app makes builtins read-only, but the store must still not clobber them).
+	target := seeds[0]
+	if _, err := db.Exec(`UPDATE persona_templates SET name = 'LOCAL NAME', body = 'LOCAL BODY', enabled = 0 WHERE id = ?`, target.ID); err != nil {
+		t.Fatalf("mutate builtin: %v", err)
+	}
+	if err := db.seedPlatformPersonas(); err != nil {
+		t.Fatalf("seed after mutate: %v", err)
+	}
+	var name, body string
+	var enabled int
+	if err := db.QueryRow(`SELECT name, body, enabled FROM persona_templates WHERE id = ?`, target.ID).Scan(&name, &body, &enabled); err != nil {
+		t.Fatalf("read mutated builtin: %v", err)
+	}
+	if name != "LOCAL NAME" || body != "LOCAL BODY" || enabled != 0 {
+		t.Fatalf("seed overwrote existing row: name=%q body=%q enabled=%d", name, body, enabled)
+	}
+
+	// Missing builtins are re-seeded (schema >= 9 补种).
+	missing := seeds[len(seeds)-1]
+	if _, err := db.Exec(`DELETE FROM persona_templates WHERE id = ?`, missing.ID); err != nil {
+		t.Fatalf("delete builtin: %v", err)
+	}
+	_ = db.Close()
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer func() { _ = reopened.Close() }()
+	if err := reopened.QueryRow(`SELECT body FROM persona_templates WHERE id = ?`, missing.ID).Scan(&body); err != nil {
+		t.Fatalf("missing builtin %q not re-seeded on Open: %v", missing.ID, err)
+	}
+	if body != missing.Body {
+		t.Fatalf("re-seeded builtin %q body mismatch", missing.ID)
+	}
+	if err := reopened.QueryRow(`SELECT count(*) FROM persona_templates`).Scan(&count); err != nil || count != 5 {
+		t.Fatalf("count after reopen = %d err=%v, want 5", count, err)
+	}
+}
+
+// TestV9MigrationFailureRollsBack makes sure a failing v9 script leaves the DB
+// at v8 with no partial persona_templates table and v8 data intact.
+func TestV9MigrationFailureRollsBack(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.db")
+	v8, err := openWithMigrations(path, migrations[:8])
+	if err != nil {
+		t.Fatalf("open v8 fixture: %v", err)
+	}
+	if _, err := v8.Exec(`INSERT INTO deliveries (id, agent_id, room_id, message_ids, requested_mode, status, created_at, seq) VALUES ('dlv_rollback9', 'agent-a', 'room-1', '[]', 'followup', 'pending', '2026-01-01T00:00:00Z', 1)`); err != nil {
+		t.Fatalf("seed v8 delivery: %v", err)
+	}
+	_ = v8.Close()
+
+	broken := append([]migration{}, migrations[:8]...)
+	broken = append(broken, migration{version: 9, name: "broken v9", sql: "CREATE TABLE persona_templates (id TEXT PRIMARY KEY); CREATE INDEX idx_persona_templates_role ON persona_templates(no_such_column);"})
+	if _, err := openWithMigrations(path, broken); err == nil {
+		t.Fatalf("expected broken v9 migration to fail")
+	}
+	db, err := openWithMigrations(path, migrations[:8])
+	if err != nil {
+		t.Fatalf("reopen after failed v9: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	if v, _ := db.SchemaVersion(); v != 8 {
+		t.Fatalf("user_version after failed v9 = %d, want 8", v)
+	}
+	var tbl string
+	if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'persona_templates'`).Scan(&tbl); err == nil {
+		t.Fatalf("partial v9 persona_templates table was not rolled back")
+	}
+	var seq int64
+	if err := db.QueryRow(`SELECT seq FROM deliveries WHERE id = 'dlv_rollback9'`).Scan(&seq); err != nil || seq != 1 {
+		t.Fatalf("v8 delivery lost after v9 rollback: seq=%d err=%v", seq, err)
+	}
+	if _, err := os.Stat(path + ".bak"); err != nil {
+		t.Fatalf("pre-v9 migration .bak missing: %v", err)
 	}
 }
 

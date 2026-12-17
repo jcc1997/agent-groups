@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import type { RuntimeInfo } from '../../api/types'
+import type { PersonaTemplate, RuntimeInfo } from '../../api/types'
 import type { ExecutionNode } from '../../api/nodes'
 import { suggestAgentName } from '../../api/agents'
+import { pickDefaultLeaderTemplate } from '../../lib/personaTemplates'
+import { useMetaStore } from '../../stores/meta'
+import { usePersonaTemplatesStore } from '../../stores/personaTemplates'
 import { useSkillsStore } from '../../stores/skills'
+import PersonaTemplatePicker from '../persona/PersonaTemplatePicker.vue'
 import Button from '../ui/Button.vue'
 import Field from '../ui/Field.vue'
 import Icon from '../ui/Icon.vue'
@@ -19,7 +23,7 @@ const props = defineProps<{
   submitting: boolean
   error: string
   onClose: () => void
-  onSubmit: (value: { name: string; runtime: string; model?: string; prompt?: string; skills?: string[]; nodeId?: string }) => void
+  onSubmit: (value: { name: string; runtime: string; model?: string; prompt?: string; skills?: string[]; nodeId?: string; personaTemplateId?: string }) => void
 }>()
 
 const onlineNodes = computed(() => (props.nodes ?? []).filter((node) => node.status === 'online'))
@@ -42,9 +46,12 @@ const FALLBACK_RUNTIMES: RuntimeInfo[] = [
 
 const name = ref('')
 const nameTouched = ref(false)
-const DEFAULT_LEADER_PROMPT =
-  '汇报先给结论、选择与风险；不确定时先确认目标和验收标准，不要自行扩大范围。'
-const prompt = ref(DEFAULT_LEADER_PROMPT)
+const prompt = ref('')
+const promptTouched = ref(false)
+const personaTemplateId = ref('')
+const metaStore = useMetaStore()
+const templateStore = usePersonaTemplatesStore()
+let templateInitDone = false
 
 const available = computed<RuntimeInfo[]>(() => {
   const ready = props.runtimes.filter((runtime) => runtime.state === 'ready')
@@ -96,8 +103,29 @@ function updateSkills(ids: string[]): void {
   skillsTouched.value = true
 }
 
+/** Select the default leader template and prefill the editable persona body. */
+async function initPersonaTemplate(): Promise<void> {
+  if (templateInitDone) return
+  templateInitDone = true
+  await Promise.allSettled([metaStore.load(), templateStore.load()])
+  if (personaTemplateId.value) return
+  const template = pickDefaultLeaderTemplate(
+    templateStore.templates,
+    metaStore.meta?.promptDefaults?.defaultLeaderTemplateId,
+  )
+  if (!template) return
+  personaTemplateId.value = template.id
+  if (!promptTouched.value && !prompt.value.trim()) prompt.value = template.body
+}
+
+function applyTemplate(template: PersonaTemplate): void {
+  prompt.value = template.body
+  promptTouched.value = true
+}
+
 onMounted(async () => {
   void refreshName(false)
+  void initPersonaTemplate()
   await skillsStore.load(true)
   // Default-check repo defaultSelected entries until the user changes them.
   if (!skillsTouched.value) selectedSkills.value = [...skillsStore.defaultSelection]
@@ -116,6 +144,7 @@ function submit(): void {
     runtime: runtimeValue.value,
     model: model.value.trim() && model.value !== '__default__' ? model.value.trim() : undefined,
     prompt: prompt.value.trim() || undefined,
+    ...(personaTemplateId.value ? { personaTemplateId: personaTemplateId.value } : {}),
     ...(selectedSkills.value.length ? { skills: selectedSkills.value } : {}),
     ...(nodeId.value ? { nodeId: nodeId.value } : {}),
   })
@@ -124,7 +153,7 @@ function submit(): void {
 
 <template>
   <div class="create-backdrop" @click.self="props.onClose">
-    <form class="create-dialog" data-testid="create-leader-dialog" @submit.prevent="submit">
+    <form class="create-dialog create-leader-dialog" data-testid="create-leader-dialog" @submit.prevent="submit">
       <div class="create-dialog-head">
         <div>
           <div class="kicker">LEADER</div>
@@ -177,8 +206,25 @@ function submit(): void {
         />
       </Field>
 
-      <Field label="专属 prompt" hint="会写入该 leader 的 system prompt；之后的个人配置仍可修改。">
-        <Textarea v-model="prompt" data-testid="dialog-prompt-input" rows="3" placeholder="会写入 system prompt；只对该 leader 生效。" />
+      <Field label="人物模板（Persona）" hint="选中模板会把人格正文填入下方输入框，可继续修改；修改后仍记录来源模板。内置模板只读，可另存为我的模板。">
+        <PersonaTemplatePicker
+          v-model="personaTemplateId"
+          :prompt="prompt"
+          role="leader"
+          test-id="leader"
+          :disabled="props.submitting"
+          @apply="applyTemplate"
+        />
+      </Field>
+
+      <Field label="Leader 人格（Persona）" hint="只对该 leader 生效；固定层（平台介绍、协作流程、硬规则）由平台只读注入，不在此编辑。保存后下次启动/重启该 leader 生效。">
+        <Textarea
+          v-model="prompt"
+          data-testid="dialog-prompt-input"
+          rows="5"
+          placeholder="可从上方模板预填，也可以直接写这套 Leader 的人格；留空则使用默认人格。"
+          @input="promptTouched = true"
+        />
       </Field>
 
       <div class="dialog-skills" data-testid="dialog-skills">

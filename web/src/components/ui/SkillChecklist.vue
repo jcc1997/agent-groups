@@ -39,6 +39,19 @@ function remove(id: string): void {
   if (props.disabled) return
   props.onUpdate(props.modelValue.filter((item) => item !== id))
 }
+
+/** Ownership label shown next to each skill (M9): who created it. */
+const ownerLabels: Record<string, string> = {
+  platform: '平台自带',
+  boss: '老板',
+  leader: 'Leader',
+  secretary: 'Secretary',
+}
+
+function ownerLabel(skill: Skill): string {
+  const kind = skill.createdByKind ?? ''
+  return ownerLabels[kind] ?? ''
+}
 </script>
 
 <template>
@@ -58,6 +71,8 @@ function remove(id: string): void {
       :data-testid="`${props.testIdPrefix}-${skill.id}`"
       :data-skill-id="skill.id"
       :data-enabled="skill.enabled ? 'true' : 'false'"
+      :data-created-by-kind="skill.createdByKind || ''"
+      :data-default-selected="skill.defaultSelected ? 'true' : 'false'"
     >
       <input
         type="checkbox"
@@ -69,7 +84,12 @@ function remove(id: string): void {
         <span class="skill-name">
           {{ skill.name }}
           <span class="skill-id mono">{{ skill.id }}</span>
-          <Tag v-if="skill.defaultSelected" class="skill-flag">默认</Tag>
+          <Tag v-if="ownerLabel(skill)" class="skill-flag skill-flag--owner" :data-testid="`${props.testIdPrefix}-owner-${skill.id}`">{{ ownerLabel(skill) }}</Tag>
+          <Tag
+            v-if="skill.defaultSelected"
+            class="skill-flag"
+            title="boss 设置的全局默认：仅用于新建 leader 的默认勾选；此处不可修改"
+          >新 leader 默认</Tag>
           <Tag v-if="!skill.enabled" class="skill-flag skill-flag--off">已停用</Tag>
         </span>
         <span v-if="skill.description" class="skill-desc">{{ skill.description }}</span>
@@ -116,6 +136,7 @@ function remove(id: string): void {
 .skill-desc { font-size: 10.5px; color: var(--muted); line-height: 1.5; }
 .skill-flag { font-size: 8px; }
 .skill-flag--off { color: var(--amber); }
+.skill-flag--owner { color: var(--muted); }
 .skill-checklist--compact .skill-row { padding: var(--space-1) var(--space-1-5); }
 .skill-checklist-empty { font-size: 10.5px; color: var(--muted); line-height: 1.6; }
 </style>

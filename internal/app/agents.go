@@ -76,6 +76,12 @@ func (a *App) CreateLeaderBy(ctx context.Context, actorID string, in shared.Crea
 	}
 
 	cfg := agents.DefaultLeaderConfig(in)
+	// M9: resolve the leader's initial persona (prompt wins; explicit template
+	// copies its body; "none" keeps the no-persona baseline; otherwise the
+	// default leader template body) and record provenance only.
+	if perr := a.applyLeaderCreationPersona(ctx, in, &cfg); perr != nil {
+		return shared.CreateAgentResult{}, perr
+	}
 	// Skills v2: empty selection means the repo entries marked defaultSelected.
 	if len(cfg.Skills) == 0 && !in.SkillsProvided() {
 		defaults, derr := a.defaultSkillSelection(ctx)

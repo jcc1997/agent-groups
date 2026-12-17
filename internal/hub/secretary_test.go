@@ -79,8 +79,8 @@ func TestSecretaryHTTPNotFoundAuthAndCreate(t *testing.T) {
 	if bossRoomID == "" || data["currentRoomId"] != bossRoomID {
 		t.Fatalf("POST /secretary roomId/currentRoomId = %v/%v", data["roomId"], data["currentRoomId"])
 	}
-	if skills, ok := data["skills"].([]any); !ok || len(skills) != 1 || skills[0] != "secretary-duty" {
-		t.Fatalf("POST /secretary skills = %v, want [secretary-duty]", data["skills"])
+	if skills, ok := data["skills"].([]any); !ok || len(skills) != 1 || skills[0] != "boss-communication" {
+		t.Fatalf("POST /secretary skills = %v, want [boss-communication]", data["skills"])
 	}
 	if data["config"] == nil || data["effectiveConfig"] == nil {
 		t.Fatalf("POST /secretary missing config projections: %v", data)

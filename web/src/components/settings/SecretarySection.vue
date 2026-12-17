@@ -5,7 +5,8 @@ import { errorMessage } from '../../api/client'
 import { runtimeDisplayName } from '../../api/meta'
 import {
   DEFAULT_SECRETARY_NAME,
-  DEFAULT_SECRETARY_PROMPT,
+  DEFAULT_SECRETARY_SKILL_ID,
+  DEFAULT_SECRETARY_SKILL_NAME,
   runtimeNeedsProvider,
   sameStringSet,
   secretaryIsRunning,
@@ -57,9 +58,23 @@ const draft = reactive<SecretaryDraft>({
   runtimeId: '',
   model: '',
   provider: '',
-  prompt: DEFAULT_SECRETARY_PROMPT,
+  prompt: '',
   skills: [],
 })
+
+/** Default Secretary persona from GET /meta.promptDefaults (M9); no local copy. */
+const defaultSecretaryPersona = computed(
+  () => meta.meta?.promptDefaults?.defaultSecretaryPersona?.trim() || '',
+)
+
+const fixed = computed(() => meta.meta?.promptDefaults)
+
+/** Fill the textarea with the platform default persona (does not save by itself). */
+function restoreDefaultPrompt(): void {
+  if (busy.value) return
+  draft.prompt = defaultSecretaryPersona.value
+  clearMessages()
+}
 const baseline = ref<SecretaryDraft | null>(null)
 const createOpen = ref(false)
 const nameRefreshing = ref(false)
@@ -107,7 +122,7 @@ function savedSnapshot(): SecretaryDraft | null {
       info.effectiveConfig?.provider ||
       configProvider ||
       (isDsh ? meta.meta?.dshDefaults?.provider || '' : ''),
-    prompt: info.prompt || DEFAULT_SECRETARY_PROMPT,
+    prompt: info.prompt || defaultSecretaryPersona.value || '',
     skills: [...(info.skills ?? [])],
   }
 }
@@ -221,8 +236,11 @@ const skillOptions = computed(() => {
   return list
 })
 const skillsError = computed(() => skills.available === false || Boolean(skills.error))
-const dutyEnabled = computed(() => skills.skills.some((skill) => skill.id === 'secretary-duty' && skill.enabled))
-const dutyWarning = computed(() => skills.loaded && !dutyEnabled.value)
+/** M9 default Secretary skill: boss-communication (the legacy duty skill is retired). */
+const defaultSkillEnabled = computed(() =>
+  skills.skills.some((skill) => skill.id === DEFAULT_SECRETARY_SKILL_ID && skill.enabled),
+)
+const defaultSkillWarning = computed(() => skills.loaded && !defaultSkillEnabled.value)
 
 function onRuntimeChange(event: Event): void {
   draft.runtimeId = (event.target as HTMLSelectElement).value
@@ -568,17 +586,46 @@ onBeforeUnmount(() => {
         切换 runtime 会重启并开启新 session；旧 session 不能跨 runtime 恢复。
       </p>
 
-      <label class="field secretary-prompt-field">
-        <span class="field-label">System prompt</span>
+      <div class="secretary-prompt-field">
+        <div class="secretary-prompt-head">
+          <label class="field-label" for="secretary-prompt">Secretary 人格（Persona）</label>
+          <button
+            type="button"
+            class="settings-text-btn"
+            data-testid="secretary-prompt-restore-default"
+            :disabled="busy || !defaultSecretaryPersona || draft.prompt === defaultSecretaryPersona"
+            @click="restoreDefaultPrompt"
+          >恢复默认人格</button>
+        </div>
         <textarea
+          id="secretary-prompt"
           v-model="draft.prompt"
           class="textarea"
-          rows="4"
+          rows="6"
           data-testid="secretary-prompt"
-          aria-label="System prompt"
+          aria-label="Secretary 人格（Persona）"
+          placeholder="默认填入平台 Secretary 人格；可继续修改。"
           :disabled="busy"
         ></textarea>
-      </label>
+        <p class="set-hint secretary-save-hint">
+          助理 / 文书定位：帮 boss 使用 Hub、按指示传话与整理文书；无决定权。固定层（平台介绍、协作流程、硬规则）由平台只读注入，不在此编辑。
+        </p>
+      </div>
+      <details class="secretary-fixed-layers" data-testid="secretary-fixed-layers">
+        <summary>查看固定层（只读）</summary>
+        <div class="secretary-fixed-layer">
+          <b>平台介绍</b>
+          <p data-testid="secretary-fixed-platform">{{ fixed?.platformIntro || '—' }}</p>
+        </div>
+        <div class="secretary-fixed-layer">
+          <b>协作流程</b>
+          <p data-testid="secretary-fixed-workflow">{{ fixed?.collaborationWorkflow || '—' }}</p>
+        </div>
+        <div class="secretary-fixed-layer">
+          <b>硬规则</b>
+          <p data-testid="secretary-fixed-hardrules">{{ fixed?.hardRules || '—' }}</p>
+        </div>
+      </details>
 
       <div class="secretary-skill-block">
         <div class="secretary-skill-head">
@@ -617,8 +664,8 @@ onBeforeUnmount(() => {
           </label>
         </div>
         <p v-else-if="skills.loaded" class="secretary-skill-note">仓库里还没有 skill。</p>
-        <p v-if="dutyWarning" class="secretary-inline-warn" role="status" data-testid="secretary-duty-warning">
-          仓库中未启用 secretary-duty；下次启动不再注入。
+        <p v-if="defaultSkillWarning" class="secretary-inline-warn" role="status" data-testid="secretary-default-skill-warning">
+          仓库中未启用 {{ DEFAULT_SECRETARY_SKILL_ID }}（{{ DEFAULT_SECRETARY_SKILL_NAME }}）；下次启动不再注入。
         </p>
       </div>
 
@@ -676,7 +723,7 @@ onBeforeUnmount(() => {
       <p v-if="resetArmed" class="secretary-inline-warn" role="status" data-testid="secretary-reset-warning">
         重置会清空对话上下文；长期知识文档保留。
       </p>
-      <p v-else class="set-hint secretary-save-hint">保存后下一次运行生效。</p>
+      <p v-else class="set-hint secretary-save-hint">保存后下次启动/重启该 Secretary 生效（停止 → 启动）。</p>
     </div>
 
     <SecretaryCreateDialog v-if="createOpen" :on-close="closeCreate" :on-navigate="props.onNavigate" />
@@ -776,6 +823,12 @@ onBeforeUnmount(() => {
   font-size: 10px;
   color: var(--muted);
 }
+.secretary-prompt-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-1); }
+.secretary-fixed-layers { border: 1px solid var(--hair); border-radius: 6px; background: var(--sheet-2); padding: var(--space-2-5) var(--space-3); font-size: 11px; line-height: 1.6; color: var(--ink-2); }
+.secretary-fixed-layers > summary { cursor: pointer; font-weight: 500; color: var(--ink); }
+.secretary-fixed-layer { margin-top: var(--space-2); }
+.secretary-fixed-layer b { display: block; font-size: 11.5px; }
+.secretary-fixed-layer p { margin: var(--space-0-5) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 720px) {
   .secretary-form-grid,
   .secretary-form-grid--three {

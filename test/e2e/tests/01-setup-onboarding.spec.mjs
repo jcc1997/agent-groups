@@ -14,6 +14,17 @@ test('E1 8-step onboarding creates Secretary, leader and project and lands on /s
   const iso = await startIsolatedHub();
   try {
     const hub = iso.hub;
+    // M9 prompt defaults + builtin leader template (used to verify the
+    // onboarding 06 persona/skill defaults and 07 template prefill).
+    const initialMeta = await apiFetch(hub, '/api/v1/meta');
+    expect(initialMeta.status).toBe(200);
+    const pd = initialMeta.body.data.promptDefaults;
+    expect(pd.defaultLeaderTemplateId).toBe('leader-design-veteran');
+    expect(pd.defaultSecretaryPersona).toBeTruthy();
+    const leaderTemplates = (await apiFetch(hub, '/api/v1/persona-templates?role=leader')).body.data.templates;
+    const defaultLeaderTpl = leaderTemplates.find((tpl) => tpl.id === 'leader-design-veteran');
+    expect(defaultLeaderTpl?.builtin).toBe(true);
+
     await openApp(page, { hub });
     await expect(page.getByTestId('setup-page')).toBeVisible({ timeout: 25_000 });
     await expect(page.getByTestId('setup-page')).toHaveAttribute('data-step', '1');
@@ -43,6 +54,13 @@ test('E1 8-step onboarding creates Secretary, leader and project and lands on /s
     await expect(page.getByTestId('setup-leader-skip')).toHaveCount(0);
     await expect(page.getByTestId('setup-next')).toHaveCount(0);
     await expect(page.getByTestId('setup-skip-intro')).toHaveCount(0);
+    // M9: 06 defaults to the new Secretary persona from meta + boss-communication.
+    await expect(page.getByTestId('setup-secretary-prompt')).toHaveValue(pd.defaultSecretaryPersona, { timeout: 15_000 });
+    await expect(page.getByTestId('setup-secretary-fixed-layers')).toBeVisible();
+    await expect(page.getByTestId('setup-secretary-fixed-layers')).toContainText(pd.collaborationWorkflow);
+    await expect(page.getByTestId('setup-secretary-fixed-layers')).toContainText(pd.hardRules);
+    await expect(page.getByTestId('setup-secretary-skill-boss-communication')).toBeChecked({ timeout: 15_000 });
+    await expect(page.getByTestId('setup-secretary-skill-secretary-duty')).toHaveCount(0);
 
     await page.getByTestId('setup-secretary-name').fill('E2E 秘书');
     await page.getByTestId('setup-secretary-runtime').selectOption('fake');
@@ -61,6 +79,8 @@ test('E1 8-step onboarding creates Secretary, leader and project and lands on /s
     expect(secretary.agent.name).toBe('E2E 秘书');
     expect(secretary.agent.runtime).toBe('fake');
     expect(secretary.agent.status).not.toBe('stopped');
+    expect(secretary.skills).toEqual(['boss-communication']);
+    expect(secretary.prompt).toBe(pd.defaultSecretaryPersona);
 
     await page.getByTestId('setup-secretary-create').click();
     await expect(page.getByTestId('setup-page')).toHaveAttribute('data-step', '7');
@@ -68,6 +88,9 @@ test('E1 8-step onboarding creates Secretary, leader and project and lands on /s
     // 07: first leader (optional, but exercised here on the default fake runtime).
     await expect(page.getByTestId('setup-leader-step')).toBeVisible();
     await expect(page.getByTestId('setup-leader-node-select')).toBeVisible({ timeout: 15_000 });
+    // M9: default builtin template pre-fills the editable Leader persona.
+    await expect(page.getByTestId('setup-leader-template-select')).toHaveValue('leader-design-veteran', { timeout: 15_000 });
+    await expect(page.getByTestId('setup-leader-prompt')).toHaveValue(defaultLeaderTpl.body, { timeout: 15_000 });
     await page.getByTestId('setup-leader-name').fill('E2E 首个 Leader');
     await page.getByTestId('setup-leader-runtime').selectOption('fake');
     await expect(page.getByTestId('setup-leader-create')).toBeEnabled({ timeout: 20_000 });
@@ -84,6 +107,16 @@ test('E1 8-step onboarding creates Secretary, leader and project and lands on /s
     expect(leader.role).toBe('leader');
     expect(leader.runtime).toBe('fake');
     expect(leader.status).not.toBe('stopped');
+    const leaderDetail = await apiFetch(hub, `/api/v1/agents/${leader.id}`);
+    expect(leaderDetail.status).toBe(200);
+    expect(leaderDetail.body.data.config.personaTemplateId).toBe('leader-design-veteran');
+    expect(leaderDetail.body.data.config.prompt).toBe(defaultLeaderTpl.body);
+    expect([...(leaderDetail.body.data.effectiveConfig.skills || [])].sort()).toEqual([
+      'boss-communication',
+      'platform-model',
+      'task-execution',
+      'team-delivery',
+    ]);
 
     // 08: first project (optional) → finish.
     await expect(page.getByTestId('setup-project-step')).toBeVisible();
@@ -99,7 +132,7 @@ test('E1 8-step onboarding creates Secretary, leader and project and lands on /s
       const res = await apiFetch(hub, '/api/v1/meta');
       return res.body?.data?.onboardingCompleted === true ? res.body.data : null;
     }, { timeout: 15_000, message: 'onboardingCompleted true' });
-    expect(meta.db_schema_version).toBe(8);
+    expect(meta.db_schema_version).toBe(9);
     expect(meta.needsSecretary).not.toBe(true);
     const projects = await apiFetch(hub, '/api/v1/projects');
     expect((projects.body.data.projects || []).some((p) => p.name === 'E2E 首个项目')).toBe(true);

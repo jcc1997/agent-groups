@@ -36,10 +36,17 @@ const titleInput = ref<HTMLInputElement | null>(null)
 const bodyInput = ref<HTMLTextAreaElement | null>(null)
 
 const creatorLabels: Record<string, string> = {
-  platform: '平台',
-  boss: 'boss',
-  leader: 'leader',
+  platform: '平台自带',
+  boss: '老板',
+  leader: 'Leader',
+  secretary: 'Secretary',
 }
+
+const ownerLabel = computed(() => {
+  const kind = props.skill?.createdByKind ?? ''
+  if (!kind) return ''
+  return creatorLabels[kind] ?? kind
+})
 
 const previewHtml = computed(() => renderMarkdown(body.value))
 
@@ -75,7 +82,7 @@ const metaText = computed(() => {
   const kind = skill.createdByKind ?? ''
   const creator = creatorLabels[kind] ?? kind
   const parts: string[] = []
-  if (creator) parts.push(`创建者：${creator}${skill.createdBy ? ` · ${skill.createdBy}` : ''}`)
+  if (creator) parts.push(`归属：${creator}${skill.createdBy ? ` · ${skill.createdBy}` : ''}`)
   if (skill.updatedAt) parts.push(`更新于 ${shortTime(skill.updatedAt)}`)
   else if (skill.createdAt) parts.push(`创建于 ${shortTime(skill.createdAt)}`)
   return parts.join(' · ')
@@ -270,7 +277,8 @@ onMounted(() => {
       </div>
 
       <div class="doc-meta-row">
-        <label class="doc-switch">
+        <span v-if="ownerLabel" class="doc-owner" data-testid="skill-owner-tag" :data-created-by-kind="props.skill?.createdByKind || ''">归属：{{ ownerLabel }}</span>
+        <label class="doc-switch" title="仅 boss 可设默认选中；leader / secretary 自建 skill 不能设为全局默认">
           <span>默认选中</span>
           <Switch v-model="defaultSelected" data-testid="skill-default" aria-label="默认选中" />
         </label>
@@ -280,6 +288,9 @@ onMounted(() => {
         </label>
         <span v-if="metaText" class="doc-meta">{{ metaText }}</span>
       </div>
+      <p class="doc-owner-note" data-testid="skill-default-hint">
+        “默认选中”仅 boss 在设置页可设，用于新建 leader 的默认勾选；leader / secretary 自建 skill 不会成为全局默认。boss 可管理全部条目（含平台自带），内置 skill 由平台自带、leader / secretary 不可改删。
+      </p>
 
       <footer class="doc-footer">
         <Button
@@ -683,4 +694,6 @@ onMounted(() => {
     padding-bottom: calc(var(--space-3) + var(--safe-bottom, 0px));
   }
 }
+.doc-owner { font-family: var(--mono); font-size: 9px; color: var(--ink-2); border: 1px solid var(--hair); border-radius: 3px; padding: 1px 5px; white-space: nowrap; }
+.doc-owner-note { margin: 0; padding: var(--space-1-5) var(--space-6); font-size: 10px; line-height: 1.55; color: var(--muted); }
 </style>

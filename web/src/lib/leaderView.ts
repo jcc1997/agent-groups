@@ -280,7 +280,7 @@ function seedOfMessage(chat: ChatMessage, ctx: MessageViewContext, from: Message
 
 function roleOfMessage(from: Message['from']): string | undefined {
   if (from === 'boss') return 'Boss'
-  if (from === 'secretary') return '幕僚长'
+  if (from === 'secretary') return 'Secretary'
   return undefined
 }
 
@@ -333,7 +333,7 @@ function threadReplyOf(chat: ChatMessage, ctx: MessageViewContext): ThreadReply 
   return {
     id: chat.id,
     name: nameOfMessage(chat, ctx, from),
-    role: from === 'boss' ? 'Boss' : from === 'secretary' ? '幕僚长' : undefined,
+    role: from === 'boss' ? 'Boss' : from === 'secretary' ? 'Secretary' : undefined,
     seed: seedOfMessage(chat, ctx, from, nameOfMessage(chat, ctx, from)),
     text: chat.text,
     at: formatClock(chat.ts),
@@ -375,7 +375,7 @@ export function messageSeed(message: Message): string {
 }
 
 export function messageRole(message: Message): string {
-  return (message as Message & MessageMeta).role ?? (message.from === 'boss' ? 'Boss' : message.from === 'secretary' ? '幕僚长' : '')
+  return (message as Message & MessageMeta).role ?? (message.from === 'boss' ? 'Boss' : message.from === 'secretary' ? 'Secretary' : '')
 }
 
 /* -------------------------------------------------------------------------- */

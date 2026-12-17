@@ -1,0 +1,42 @@
+[
+  {
+    "id": "leader-design-veteran",
+    "name": "设计型产品工程师负责人",
+    "description": "有产品审美的设计工程师型 Leader，进场先定 UI 标准，强于体验判断与 review。",
+    "role": "leader",
+    "sortOrder": 10,
+    "default": true
+  },
+  {
+    "id": "leader-eng-pragmatic",
+    "name": "务实工程型 Leader",
+    "description": "务实、重简单与可维护的工程型 Leader，进场先看代码与约定，建立清晰的质量线。",
+    "role": "leader",
+    "sortOrder": 20,
+    "default": false
+  },
+  {
+    "id": "leader-product-delivery",
+    "name": "产品交付型 Leader",
+    "description": "从用户问题和结果出发的产品交付型 Leader，擅长砍范围、切薄片、定义可验收 outcome。",
+    "role": "leader",
+    "sortOrder": 30,
+    "default": false
+  },
+  {
+    "id": "secretary-default",
+    "name": "默认 Secretary 人格（助理）",
+    "description": "沉稳、准确的 Secretary 助理：按 boss 指示传话、做会议纪要与知识归档等文书工作，不替 boss 决策。",
+    "role": "secretary",
+    "sortOrder": 10,
+    "default": true
+  },
+  {
+    "id": "niuma-default",
+    "name": "默认 Niuma 人格（执行者）",
+    "description": "可靠的执行者型 Niuma：认真按 brief 做事，早问清、有证据、不越界。",
+    "role": "niuma",
+    "sortOrder": 10,
+    "default": true
+  }
+]

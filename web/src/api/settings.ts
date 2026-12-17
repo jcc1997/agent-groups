@@ -9,7 +9,6 @@ function normalizeInstanceSettings(payload: unknown): InstanceSettings {
   const mcp = asRecord(pick(root, 'mcp'))
   const autogit = asRecord(pick(root, 'autogit'))
   const onboarding = asRecord(pick(root, 'onboarding'))
-  const prompts = asRecord(pick(root, 'prompts'))
   return {
     server: {
       host: pickString(server, 'host') ?? '127.0.0.1',
@@ -30,11 +29,6 @@ function normalizeInstanceSettings(payload: unknown): InstanceSettings {
     },
     onboarding: {
       completed: pick(onboarding, 'completed') === true,
-    },
-    prompts: {
-      roleLeader: pickString(prompts, 'roleLeader', 'role_leader') ?? '',
-      roleNiuma: pickString(prompts, 'roleNiuma', 'role_niuma') ?? '',
-      roleSecretary: pickString(prompts, 'roleSecretary', 'role_secretary') ?? '',
     },
   }
 }

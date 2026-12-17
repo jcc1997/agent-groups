@@ -52,7 +52,7 @@ const composerTokenSources = computed(() => [
   {
     type: 'mention',
     label: '成员',
-    items: [{ type: 'mention', id: props.secretary.id, label: 'Secretary', description: '幕僚长' }] as ComposerToken[],
+    items: [{ type: 'mention', id: props.secretary.id, label: 'Secretary', description: '助理 / 文书' }] as ComposerToken[],
   },
 ])
 
@@ -125,7 +125,7 @@ watch(
             <MessageBubble
               :name="message.name"
               :seed="message.from === 'boss' ? '你' : message.from === 'secretary' ? 'secretary' : message.name"
-              :role="message.from === 'boss' ? 'Boss' : message.from === 'secretary' ? '幕僚长' : ''"
+              :role="message.from === 'boss' ? 'Boss' : message.from === 'secretary' ? 'Secretary' : ''"
               :text="message.text"
               :html="message.html"
               :images="message.images"

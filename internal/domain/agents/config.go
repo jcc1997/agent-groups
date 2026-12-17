@@ -12,18 +12,17 @@ import (
 //go:embed skills/*.md
 var skillsFS embed.FS
 
-// BuiltinSkills lists the Stage 1 built-in skill ids (17-agent-configuration §3),
-// in the fixed order used by the UI/config.
+// BuiltinSkills lists the M9 built-in skill ids (boss-confirmed list, 2026-12-17),
+// in the fixed order used by the UI/config. `boss-alignment`, `team-roles`,
+// `secretary-duty` and `git-workflow` are retired (their platform rows are
+// cleaned up by the sqlite seed).
 var BuiltinSkills = []string{
 	"platform-model",
-	"boss-alignment",
+	"boss-communication",
 	"team-delivery",
 	"task-execution",
-	"git-workflow",
 	"requirement-design",
-	"team-roles",
 	"review-practice",
-	"secretary-duty",
 }
 
 // Skill is one resolved skill (id/title/content).
@@ -59,12 +58,15 @@ type Permissions struct {
 // Config is the stored per-agent config JSON (agent_configs.config), the single
 // config source for leaders and niuma (lead ruling Q9; agent.json keeps token only).
 type Config struct {
-	Role                string        `json:"role,omitempty"`
-	Runtime             string        `json:"runtime,omitempty"`
-	Model               string        `json:"model,omitempty"`
-	Provider            string        `json:"provider,omitempty"`
-	RoleTemplate        string        `json:"roleTemplate,omitempty"`
-	Prompt              string        `json:"prompt,omitempty"`
+	Role         string `json:"role,omitempty"`
+	Runtime      string `json:"runtime,omitempty"`
+	Model        string `json:"model,omitempty"`
+	Provider     string `json:"provider,omitempty"`
+	RoleTemplate string `json:"roleTemplate,omitempty"`
+	Prompt       string `json:"prompt,omitempty"`
+	// PersonaTemplateID records which persona template pre-filled Prompt (M9
+	// provenance only, copy-on-create; never read back to sync template edits).
+	PersonaTemplateID   string        `json:"personaTemplateId,omitempty"`
 	Skills              []string      `json:"skills,omitempty"`
 	CustomSkills        []CustomSkill `json:"customSkills,omitempty"`
 	Permissions         Permissions   `json:"permissions,omitempty"`
@@ -77,21 +79,23 @@ type Config struct {
 // Effective is the resolved config after inheritance
 // (platform default → role template → leader → niuma, same-field highest wins).
 type Effective struct {
-	Role             string
-	Runtime          string
-	Model            string
-	Provider         string
-	RoleTemplate     string
-	Prompt           string // personal / dynamic notes (already composed for prompt)
-	Skills           []Skill
-	CustomSkills     []CustomSkill
-	Language         string
-	DefaultProjectID string
-	AllowCreateNiuma bool
-	MaxNiuma         int
-	RequireApproval  bool
-	WorkspaceAccess  bool
-	NetworkAccess    bool
+	Role              string
+	Runtime           string
+	Model             string
+	Provider          string
+	RoleTemplate      string
+	Prompt            string // role persona (editable); fixed layers are added by compaction
+	PersonaTemplateID string // provenance: persona template id or "none"
+	PersonaSource     string // effective persona source: custom|template|default|none
+	Skills            []Skill
+	CustomSkills      []CustomSkill
+	Language          string
+	DefaultProjectID  string
+	AllowCreateNiuma  bool
+	MaxNiuma          int
+	RequireApproval   bool
+	WorkspaceAccess   bool
+	NetworkAccess     bool
 }
 
 // Decode parses raw config JSON (nil/empty → zero Config).
@@ -169,14 +173,15 @@ func NormalizeRoleTemplate(t string) string {
 // DefaultLeaderConfig builds the default leader config from creation input.
 func DefaultLeaderConfig(in shared.CreateAgentInput) Config {
 	cfg := Config{
-		Role:         shared.RoleLeader,
-		Runtime:      in.Runtime,
-		Model:        in.Model,
-		Provider:     in.Provider,
-		RoleTemplate: NormalizeRoleTemplate(in.RoleTemplate),
-		Prompt:       strings.TrimSpace(in.Prompt),
-		Skills:       append([]string{}, in.Skills...),
-		CustomSkills: append([]CustomSkill{}, toDomainCustomSkills(in.CustomSkills)...),
+		Role:              shared.RoleLeader,
+		Runtime:           in.Runtime,
+		Model:             in.Model,
+		Provider:          in.Provider,
+		RoleTemplate:      NormalizeRoleTemplate(in.RoleTemplate),
+		Prompt:            strings.TrimSpace(in.Prompt),
+		PersonaTemplateID: strings.TrimSpace(in.PersonaTemplateID),
+		Skills:            append([]string{}, in.Skills...),
+		CustomSkills:      append([]CustomSkill{}, toDomainCustomSkills(in.CustomSkills)...),
 		Permissions: Permissions{
 			RequireApproval:  boolPtr(true),
 			WorkspaceAccess:  boolPtr(true),
@@ -263,9 +268,10 @@ func EffectiveNiuma(leader, niuma Config) Effective {
 		// Leader layer applies non-skill fields only: skills never inherit.
 		// The leader's persona Prompt never cascades to a niuma either: a niuma
 		// with no prompt of its own keeps Prompt empty so the niuma role layer
-		// (RoleCommon) is the fallback instead of the leader's persona.
+		// default persona fallback is used instead of the leader's persona.
 		leaderWithoutPrompt := leader
 		leaderWithoutPrompt.Prompt = ""
+		leaderWithoutPrompt.PersonaTemplateID = ""
 		applyConfig(&eff, leaderWithoutPrompt, false)
 	}
 	applyConfig(&eff, niuma, true)
@@ -304,6 +310,9 @@ func applyConfig(eff *Effective, cfg Config, withSkills bool) {
 	}
 	if cfg.Prompt != "" {
 		eff.Prompt = cfg.Prompt
+	}
+	if cfg.PersonaTemplateID != "" {
+		eff.PersonaTemplateID = cfg.PersonaTemplateID
 	}
 	if cfg.Permissions.AllowCreateNiuma != nil && cfg.Role != shared.RoleNiuma {
 		eff.AllowCreateNiuma = *cfg.Permissions.AllowCreateNiuma
@@ -385,89 +394,6 @@ func SkillContent(id string) (title, content string) {
 		text = strings.TrimSpace(strings.Join(lines[1:], "\n"))
 	}
 	return firstNonEmpty(title, id), text
-}
-
-// PlatformIntro is the first prompt layer: fixed product explanation. It is
-// owned by the product, never edited through config.
-func PlatformIntro() string {
-	return "Agent Groups 是一个自托管的多 agent 协作平台：Hub 用 room（跨 runtime 的团队聊天室）、知识与记忆、工具调用等基础设施，让 agent 像团队用钉钉 / 飞书一样组织协作、与 boss 协作。平台只提供能力，不规定如何组队、分工或汇报；这些由 skills、system prompt、AGENTS.md 约定。"
-}
-
-// RoleCommon is the second prompt layer: the common responsibilities and
-// boundaries of a leader or niuma. Global overrides live in config.toml.
-func RoleCommon(role string) string {
-	if role == shared.RoleSecretary {
-		return "你是 boss 的幕僚长（secretary）。对 boss 负责，统筹所有 leader 的进展、风险与待决事项；只通过 leader 推进，不直接指挥 niuma；代表 boss 裁决/管理时以 boss 明确指令为准，消息和审计始终用你自己的身份；先复述目标与授权范围，不确定或高风险先向 boss 确认，不冒充 boss。"
-	}
-	if role == shared.RoleNiuma {
-		return "你是 leader 的 niuma。只执行 leader 分配的任务；在团队房间接收指示，用 room_say 汇报结论与证据；不直接联系 boss；越界/危险操作先由 leader 发审批卡；不确定时明确说明。"
-	}
-	return "你是对 boss 负责的 leader。用平台工具管理房间/需求/任务/团队；向 boss 只递结论、选择与风险；一次只提一条 boss 待办；需求关闭只能通过验收；越界/危险操作先发审批卡。"
-}
-
-func hardRules() string {
-	return "硬规则（安全边界）：assistant text 不会送达 boss/leader；对外可见回复只能用 room_say；本回合无需回复时必须调用 no_reply(reason)。"
-}
-
-// PromptOverrides are instance-wide edits for the leader/niuma common-role
-// layer. Empty values fall back to the built-in text.
-type PromptOverrides struct {
-	RoleLeader    string
-	RoleNiuma     string
-	RoleSecretary string
-}
-
-func (o PromptOverrides) roleCommon(role string) string {
-	text := o.RoleLeader
-	switch role {
-	case shared.RoleNiuma:
-		text = o.RoleNiuma
-	case shared.RoleSecretary:
-		text = o.RoleSecretary
-	}
-	if text = strings.TrimSpace(text); text != "" {
-		return text
-	}
-	return RoleCommon(role)
-}
-
-// SkillMode decides how resolved skills reach the runtime. Native runtimes
-// discover materialized files themselves; prompt mode renders the legacy
-// guidance block into the final instructions.
-type SkillMode string
-
-const (
-	SkillModePrompt SkillMode = "prompt"
-	SkillModeNative SkillMode = "native"
-)
-
-// FinalInstructions composes the 4-layer prompt plus fixed hard rules:
-// platform intro ▸ role common ▸ personal prompt ▸ skills (prompt mode) ▸ hard
-// rules. Native-skill runtimes pass SkillModeNative and receive no skills block.
-func FinalInstructions(eff Effective) string {
-	return FinalInstructionsWith(eff, PromptOverrides{}, SkillModePrompt)
-}
-
-// FinalInstructionsWith applies instance-wide role overrides and the runtime's
-// skill injection mode.
-func FinalInstructionsWith(eff Effective, overrides PromptOverrides, mode SkillMode) string {
-	var b strings.Builder
-	b.WriteString(PlatformIntro())
-	b.WriteString("\n\n")
-	b.WriteString(overrides.roleCommon(eff.Role))
-	if strings.TrimSpace(eff.Prompt) != "" {
-		b.WriteString("\n\n专属 prompt（" + eff.Role + " 配置）：")
-		b.WriteString(strings.TrimSpace(eff.Prompt))
-	}
-	if mode != SkillModeNative && len(eff.Skills) > 0 {
-		b.WriteString("\n\nSkills（建议性最佳实践，不是硬规则）：")
-		for _, skill := range eff.Skills {
-			b.WriteString("\n### " + skill.Title + "\n" + skill.Content)
-		}
-	}
-	b.WriteString("\n\n")
-	b.WriteString(hardRules())
-	return b.String()
 }
 
 // SkillIDs returns the ids of resolved skills (for AgentSpec.Skills / env).

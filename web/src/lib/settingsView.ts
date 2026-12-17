@@ -120,8 +120,12 @@ export function runtimeNeedsProvider(runtimeId: string): boolean {
 
 export const DEFAULT_SECRETARY_NAME = 'Old Humpy'
 
-export const DEFAULT_SECRETARY_PROMPT =
-  '你是 boss 的秘书：把 boss 的指令整理成给 leader 的 prompt；替 boss 追踪每个 leader 的状态；在会上控场、记录结论与未决项；用 secretary-duty 的方法工作。'
+/**
+ * Default skill assigned to a new Secretary (M9 roster): the builtin
+ * `boss-communication` ("与 boss 沟通"). The legacy duty skill id is retired.
+ */
+export const DEFAULT_SECRETARY_SKILL_ID = 'boss-communication'
+export const DEFAULT_SECRETARY_SKILL_NAME = '与 boss 沟通'
 
 export type SecretaryStatusKey = 'working' | 'idle' | 'stopped' | 'unresponsive' | 'unknown'
 

@@ -26,7 +26,7 @@ const (
 )
 
 // DefaultSecretarySkills is the default skill selection for a new secretary.
-var DefaultSecretarySkills = []string{"secretary-duty"}
+var DefaultSecretarySkills = []string{"boss-communication"}
 
 // CreateSecretaryInput is the POST /api/v1/secretary body (M7 W3/W4).
 type CreateSecretaryInput struct {
@@ -168,6 +168,11 @@ func (a *App) CreateSecretary(ctx context.Context, in CreateSecretaryInput) (Cre
 	prompt := strings.TrimSpace(in.Prompt)
 	if prompt == "" {
 		prompt = strings.TrimSpace(in.SystemPrompt)
+	}
+	if prompt == "" {
+		// M9: a new secretary starts from the embedded default persona; the boss
+		// can edit it later (fixed layers are always injected separately).
+		prompt = agents.DefaultSecretaryPersona()
 	}
 	skillIDs := append([]string{}, in.Skills...)
 	if len(skillIDs) == 0 {

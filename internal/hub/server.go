@@ -102,6 +102,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/agents/{id}/start", s.requireBoss(http.HandlerFunc(s.handleStartAgent)))
 	mux.Handle("POST /api/v1/agents/{id}/stop", s.requireBoss(http.HandlerFunc(s.handleStopAgent)))
 	mux.Handle("PATCH /api/v1/agents/{id}/config", s.requireBoss(http.HandlerFunc(s.handleUpdateAgentConfig)))
+	mux.Handle("GET /api/v1/agents/{id}/prompt-preview", s.requireBoss(http.HandlerFunc(s.handleGetAgentPromptPreview)))
 	mux.Handle("GET /api/v1/agents/{id}/config/audits", s.requireBoss(http.HandlerFunc(s.handleListConfigAudits)))
 	mux.Handle("POST /api/v1/agents/{id}/config/rollback", s.requireBoss(http.HandlerFunc(s.handleRollbackConfig)))
 	mux.Handle("GET /api/v1/rooms", s.requireBoss(http.HandlerFunc(s.handleListRooms)))
@@ -146,6 +147,12 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/skills/{id}", s.requireBoss(http.HandlerFunc(s.handleGetSkill)))
 	mux.Handle("PATCH /api/v1/skills/{id}", s.requireBoss(http.HandlerFunc(s.handlePatchSkill)))
 	mux.Handle("DELETE /api/v1/skills/{id}", s.requireBoss(http.HandlerFunc(s.handleDeleteSkill)))
+
+	// M9 persona templates (reusable role persona prompts; builtin read-only).
+	mux.Handle("GET /api/v1/persona-templates", s.requireBoss(http.HandlerFunc(s.handleListPersonaTemplates)))
+	mux.Handle("POST /api/v1/persona-templates", s.requireBoss(http.HandlerFunc(s.handleCreatePersonaTemplate)))
+	mux.Handle("PATCH /api/v1/persona-templates/{id}", s.requireBoss(http.HandlerFunc(s.handlePatchPersonaTemplate)))
+	mux.Handle("DELETE /api/v1/persona-templates/{id}", s.requireBoss(http.HandlerFunc(s.handleDeletePersonaTemplate)))
 	mux.Handle("GET /api/v1/settings", s.requireBoss(http.HandlerFunc(s.handleGetSettings)))
 	mux.Handle("PATCH /api/v1/settings", s.requireBoss(http.HandlerFunc(s.handlePatchSettings)))
 	mux.Handle("POST /api/v1/token/rotate", s.requireBoss(http.HandlerFunc(s.handleRotateToken)))

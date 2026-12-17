@@ -225,6 +225,7 @@ func (a *App) Start(ctx context.Context) {
 	runCtx := a.ctx
 	a.mu.Unlock()
 
+	a.warnLegacyPromptOverrides()
 	a.dispatcher.start(runCtx)
 	// M6.6: converge agents left in an unconfirmed transitional state by a
 	// previous hub process (starting/running → stalled; idle/stopped untouched)
@@ -246,6 +247,31 @@ func (a *App) Start(ctx context.Context) {
 		defer a.wg.Done()
 		a.consumeRuntimeEvents(runCtx)
 	}()
+}
+
+// warnLegacyPromptOverrides logs a one-line warning at startup when an old
+// config.toml still carries the retired global [prompts] role_* overrides. M9
+// ignores them at runtime (fixed L0 + per-agent personas/templates instead);
+// the TOML keys stay parseable for one release so existing configs load.
+func (a *App) warnLegacyPromptOverrides() {
+	cfg, err := a.Settings()
+	if err != nil {
+		return
+	}
+	set := make([]string, 0, 3)
+	if strings.TrimSpace(cfg.Prompts.RoleLeader) != "" {
+		set = append(set, "role_leader")
+	}
+	if strings.TrimSpace(cfg.Prompts.RoleNiuma) != "" {
+		set = append(set, "role_niuma")
+	}
+	if strings.TrimSpace(cfg.Prompts.RoleSecretary) != "" {
+		set = append(set, "role_secretary")
+	}
+	if len(set) > 0 {
+		a.log.Warn("legacy config.toml [prompts] overrides are ignored since M9; edit per-agent personas or persona templates instead",
+			"ignoredKeys", strings.Join(set, ","))
+	}
 }
 
 // reconcileAgentsOnStartup is the M6.6 hub startup reconcile. A fresh hub has no
@@ -365,10 +391,13 @@ func (a *App) Meta(ctx context.Context) (shared.MetaOutput, error) {
 			CredentialsAvailable: localDSH.CredentialsAvailable,
 		},
 		PromptDefaults: &shared.PromptDefaults{
-			PlatformIntro: agents.PlatformIntro(),
-			RoleLeader:    agents.RoleCommon(shared.RoleLeader),
-			RoleNiuma:     agents.RoleCommon(shared.RoleNiuma),
-			RoleSecretary: agents.RoleCommon(shared.RoleSecretary),
+			PlatformIntro:           agents.PlatformIntro(),
+			CollaborationWorkflow:   agents.CollaborationWorkflow(),
+			HardRules:               agents.HardRules(),
+			DefaultSecretaryPersona: agents.DefaultSecretaryPersona(),
+			DefaultNiumaPersona:     agents.DefaultNiumaPersona(),
+			DefaultLeaderTemplateID: agents.DefaultLeaderTemplateID,
+			PromptVersion:           agents.PromptVersion,
 		},
 		Obs: shared.ObsMeta{
 			Enabled: a.obsEnabled,

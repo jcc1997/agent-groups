@@ -9,10 +9,10 @@ import { freePort, repoRoot, startIsolatedHub } from '../helpers.mjs';
 const sqlite = (dbPath, sql) => execFileSync('sqlite3', [dbPath, sql], { encoding: 'utf8' }).trim();
 
 // B8/T3 (Stage 4): an old v1 data dir fixture (schema_v1 + user_version=1,
-// only a boss token and one project) must be mechanically migrated to v8 by
-// the new binary: user_version=8, old tables gone, new tables present, seed
+// only a boss token and one project) must be mechanically migrated to v9 by
+// the new binary: user_version=9, old tables gone, new tables present, seed
 // skills installed, and the existing project still readable through the API.
-test('T3 v1 data dir fixture upgrades to schema v8 with old tables dropped and project readable', async () => {
+test('T3 v1 data dir fixture upgrades to schema v9 with old tables dropped and project readable', async () => {
   const schema = fs.readFileSync(path.join(repoRoot, 'internal/infra/sqlite/schema_v1.sql'), 'utf8');
   const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-e2e-v1-'));
   const dbPath = path.join(fixtureDir, 'hub.db');
@@ -44,7 +44,7 @@ INSERT INTO projects (id, name, description, status, created_at, updated_at)
     });
     expect(metaResp.status).toBe(200);
     const meta = await metaResp.json();
-    expect(meta.data.db_schema_version).toBe(8);
+    expect(meta.data.db_schema_version).toBe(9);
 
     // The migrated project is readable through the real API.
     const projectsResp = await fetch(`${hub.baseURL}/api/v1/projects`, {
@@ -56,7 +56,7 @@ INSERT INTO projects (id, name, description, status, created_at, updated_at)
     expect(names).toContain('旧版本项目');
 
     // File-level DB assertions after migration.
-    expect(sqlite(dbPath, 'PRAGMA user_version;')).toBe('8');
+    expect(sqlite(dbPath, 'PRAGMA user_version;')).toBe('9');
     const tables = sqlite(dbPath, "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;")
       .split('\n')
       .filter(Boolean);
@@ -65,9 +65,44 @@ INSERT INTO projects (id, name, description, status, created_at, updated_at)
     expect(tables).not.toContain('subscriptions');
     expect(tables).toContain('agent_sites');
     expect(tables).toContain('meeting_participants');
-    // M7 seed: 9 platform skills including secretary-duty.
-    expect(Number(sqlite(dbPath, 'SELECT COUNT(*) FROM skills;'))).toBeGreaterThanOrEqual(9);
-    expect(Number(sqlite(dbPath, "SELECT COUNT(*) FROM skills WHERE id='secretary-duty';"))).toBe(1);
+    expect(tables).toContain('persona_templates');
+    // M9 seed: 6 builtin platform skills (boss-communication included; retired
+    // boss-alignment / team-roles / secretary-duty / git-workflow are gone).
+    const skillIds = sqlite(dbPath, 'SELECT id FROM skills ORDER BY id;').split('\n').filter(Boolean);
+    expect(skillIds).toEqual([
+      'boss-communication',
+      'platform-model',
+      'requirement-design',
+      'review-practice',
+      'task-execution',
+      'team-delivery',
+    ]);
+    for (const retired of ['boss-alignment', 'team-roles', 'secretary-duty', 'git-workflow']) {
+      expect(skillIds).not.toContain(retired);
+    }
+    const defaultSkillIds = sqlite(dbPath, 'SELECT id FROM skills WHERE default_selected = 1 ORDER BY id;')
+      .split('\n')
+      .filter(Boolean);
+    expect(defaultSkillIds).toEqual(['boss-communication', 'platform-model', 'task-execution', 'team-delivery']);
+    // M9 persona templates: 5 builtin read-only rows (3 leader, 1 secretary, 1 niuma).
+    expect(Number(sqlite(dbPath, 'SELECT COUNT(*) FROM persona_templates;'))).toBe(5);
+    expect(Number(sqlite(dbPath, 'SELECT COUNT(*) FROM persona_templates WHERE builtin = 1;'))).toBe(5);
+    expect(sqlite(dbPath, "SELECT role || ':' || id FROM persona_templates WHERE role IN ('secretary','niuma') ORDER BY id;"))
+      .toBe('niuma:niuma-default\nsecretary:secretary-default');
+
+    // M9 meta: fixed layers + default personas + default leader template, and
+    // no legacy global role_* overrides.
+    const promptDefaults = meta.data.promptDefaults || {};
+    expect(promptDefaults.platformIntro).toBeTruthy();
+    expect(promptDefaults.collaborationWorkflow).toBeTruthy();
+    expect(promptDefaults.hardRules).toBeTruthy();
+    expect(promptDefaults.defaultSecretaryPersona).toBeTruthy();
+    expect(promptDefaults.defaultNiumaPersona).toBeTruthy();
+    expect(promptDefaults.defaultLeaderTemplateId).toBe('leader-design-veteran');
+    expect(promptDefaults.promptVersion).toBeTruthy();
+    for (const retired of ['roleLeader', 'roleNiuma', 'roleSecretary']) {
+      expect(promptDefaults).not.toHaveProperty(retired);
+    }
 
     // CR-004: the old todos endpoint is gone for real.
     const todos = await fetch(`${hub.baseURL}/api/v1/todos?status=all`, {

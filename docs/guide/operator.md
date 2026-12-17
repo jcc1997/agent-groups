@@ -63,7 +63,7 @@ Hub 与执行节点可以分机部署：Node 主动出站 `wss://<hub>/api/v1/no
 ├─ agents/<agentId>.json # agent token 文件（0600，不进 git；不再是 <id>/agent.json）
 ├─ tmp/<agentId>/.agent-groups/tmp/  # agent 临时输出（大输出走这里；不进 git）
 ├─ knowledge/agents/<agentId>/       # 自由文档：agent 自身开放项/简报等（进 git）
-├─ knowledge/boss/                   # 自由文档：boss 偏好等，秘书维护（进 git）
+├─ knowledge/boss/                   # 自由文档：boss 偏好等；leader+secretary 可读/写/删（M9），niuma 不可（进 git）
 ├─ projects/<projectId>/knowledge/   # 项目知识库 markdown（进 git）
 ├─ projects/<projectId>/requirements/<requirementId>/board/<pageId>.md  # 需求白板（进 git；旧 boards/ 不迁）
 ├─ logs/                # hub/节点日志、turn 记录等（不进 git）
@@ -121,6 +121,7 @@ max_per_agent_mb = 200  # 单 agent tmp 上限
 - leader 是团队负责人，可通过 UI（Leader 配置 → 团队）或 MCP 工具 `worker_spawn/list/stop/config` 管理 niuma；niuma 继承 leader 的 runtime/model/权限（可覆盖），**skills 不继承**，由 leader 在创建/配置 niuma 时从共享仓库选择，人数上限 `max_niuma`（默认 5，1–20）；
 - niuma 与 leader 的沟通在每个 leader 的共享 office 房间（kind=office，多 niuma 共处；boss/secretary 不可见、不可读，只可见 niuma 状态/任务）；
 - 项目仓库：项目可配置 `repo_url/default_branch`，仅作为**元数据**（Hub 不 clone、不管理 repo/worktree/项目仓库目录）；agent 的工作目录由执行节点所有（节点工作区根默认 `~/.agent-groups-workspace`，每个 agent 为 `<workspaceRoot>/<agentId>`，见 [`distributed-node.md`](distributed-node.md)）；
+- **角色层与 Skills（M9，2026-12-17）**：固定 L0（平台介绍 + 协作流程 + hardRules）→ 可编辑 Persona（5 内置模板，schema v9；leader 创建时选、可另存；secretary 默认 `secretary-default`，低自主助理/文书；niuma 不继承 leader 人格）→ skills（6 内置：`platform-model`、`boss-communication`、`team-delivery`、`task-execution`、`requirement-design`、`review-practice`；默认 leader 4、secretary `boss-communication`；旧 `secretary-duty` / `boss-alignment` / `team-roles` / `git-workflow` 退役）。权限：secretary 可改/删 platform 固定外一切；leader 可改/删 leader-created；`defaultSelected` 仅 boss；niuma 不可。`knowledge/boss/` 为 leader+secretary 可读/写/删（niuma 不可）。详见 [`m9-review.md`](../stage5/m9-review.md)（待 boss 审阅）；
 
 ## 6. Runtime 准备
 
@@ -130,7 +131,7 @@ max_per_agent_mb = 200  # 单 agent tmp 上限
 |---|---|---|
 | **Claude Code** | 安装 `claude` CLI，并在终端完成登录（`claude` 首次登录） | 平台按 agent 隔离工作目录；使用本机已有登录态 |
 | **Codex** | 安装 `codex` CLI，`codex login` | 每 agent 独立 `CODEX_HOME`；只读复制用户 `~/.codex/config.toml`（provider 路由）+ 登录态，不写用户目录 |
-| **DSH** | 安装 `dsh` CLI；创建 leader 时默认继承本机 DSH 的 model/provider 与凭据（per-agent DSH_HOME 隔离）；也可显式覆盖 model/provider，并在 hub 环境提供 provider 凭据 | hub 直连 DSH Host + Node 插件（控制面）；provider 凭据环境变量：`opencode-go → OPENCODE_GO_API_KEY`、`opencode → OPENCODE_API_KEY`、`deepseek → DEEPSEEK_API_KEY`、`openai → OPENAI_API_KEY`、`anthropic → ANTHROPIC_API_KEY` 等；provider 名可在 agent 配置里指定（当前 UI 只暴露 model，provider 可通过 `PATCH /api/v1/agents/{id}/config` 的 `{"provider":"opencode-go"}` 设置） |
+| **DSH** | 安装 `dsh` CLI；创建 leader 时默认继承本机 DSH 的 model/provider 与凭据（per-agent DSH_HOME 隔离）；也可显式覆盖 model/provider，并在 hub 环境提供 provider 凭据 | hub 直连 DSH Host + Node 插件（控制面）；provider 凭据环境变量：`opencode-go → OPENCODE_GO_API_KEY`、`opencode → OPENCODE_API_KEY`、`deepseek → DEEPSEEK_API_KEY`、`openai → OPENAI_API_KEY`、`anthropic → ANTHROPIC_API_KEY` 等；provider 可在创建/配置表单（model + provider）填写或 `PATCH /api/v1/agents/{id}/config` 设置 |
 | **Pi** | 安装 `pi` CLI + 提供 provider 凭据环境变量 | 当前开发机未安装/未配置，真机回合待补验收 |
 | **OpenCode** | 安装 `opencode` CLI（v2，`opencode --version` 应输出 `opencode v2.x`）；**免费模型无需登录/API Key** | 每 agent 隔离 OpenCode home（`<nodeData>/agents/<id>/opencode-home`）与 `opencode/opencode.json`（0600）；默认空 model 使用免费 `opencode/deepseek-v4.1-flash-free`，model 可写 `provider/model` 或裸模型名（provider 缺省 `opencode`）；**不读取**全局 `opencode auth login` 登录态，付费 provider 凭据用 hub/node 环境变量（如 `OPENCODE_API_KEY`、`DEEPSEEK_API_KEY`、`ANTHROPIC_API_KEY`）；非交互 turn 固定 `--auto`；细节/限制见 [stage5/opencode-runtime.md](../stage5/opencode-runtime.md) |
 

@@ -199,6 +199,7 @@ interface CreateValue {
   nodeId?: string
   prompt?: string
   skills?: string[]
+  personaTemplateId?: string
 }
 
 async function createLeader(value: CreateValue): Promise<void> {
@@ -211,6 +212,7 @@ async function createLeader(value: CreateValue): Promise<void> {
       model: value.model?.trim() || undefined,
       nodeId: value.nodeId || undefined,
       prompt: value.prompt?.trim() || undefined,
+      personaTemplateId: value.personaTemplateId || undefined,
       skills: value.skills?.length ? value.skills : undefined,
     })
     if (!created?.id) throw new Error('创建失败：hub 未返回 leader id。')
@@ -259,7 +261,7 @@ function seedOfMessage(message: LeaderMessage): string {
 
 function roleOfMessage(message: LeaderMessage): string {
   if (message.from === 'boss') return 'Boss'
-  if (message.from === 'secretary') return '幕僚长'
+  if (message.from === 'secretary') return 'Secretary'
   return ''
 }
 

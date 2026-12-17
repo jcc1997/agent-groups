@@ -5,7 +5,8 @@ import { errorMessage } from '../../api/client'
 import { runtimeDisplayName } from '../../api/meta'
 import {
   DEFAULT_SECRETARY_NAME,
-  DEFAULT_SECRETARY_PROMPT,
+  DEFAULT_SECRETARY_SKILL_ID,
+  DEFAULT_SECRETARY_SKILL_NAME,
   runtimeNeedsProvider,
   settingsRuntimeLabel,
 } from '../../lib/settingsView'
@@ -36,8 +37,13 @@ const name = ref(DEFAULT_SECRETARY_NAME)
 const runtimeId = ref('')
 const model = ref('')
 const provider = ref('')
-const prompt = ref(DEFAULT_SECRETARY_PROMPT)
-const selectedSkills = ref<string[]>(['secretary-duty'])
+const prompt = ref('')
+const promptTouched = ref(false)
+const defaultSecretaryPersona = computed(
+  () => meta.meta?.promptDefaults?.defaultSecretaryPersona?.trim() || '',
+)
+const fixed = computed(() => meta.meta?.promptDefaults)
+const selectedSkills = ref<string[]>([DEFAULT_SECRETARY_SKILL_ID])
 const skillsTouched = ref(false)
 
 const nameRefreshing = ref(false)
@@ -131,14 +137,33 @@ watch(runtimeId, (next, previous) => {
   if (next === previous) return
   applyRuntimeDefaults(next)
 })
+/** Default Secretary skill (M9): boss-communication, only when enabled in the repo. */
+function selectDefaultSecretarySkill(): void {
+  const skill = skills.skills.find((item) => item.id === DEFAULT_SECRETARY_SKILL_ID)
+  selectedSkills.value = skill && skill.enabled ? [DEFAULT_SECRETARY_SKILL_ID] : []
+}
 watch(
   () => skills.loaded,
   (loaded) => {
     if (!loaded || skillsTouched.value || created.value) return
-    const duty = skills.skills.find((skill) => skill.id === 'secretary-duty')
-    selectedSkills.value = duty && duty.enabled ? ['secretary-duty'] : []
+    selectDefaultSecretarySkill()
   },
 )
+// Default Secretary persona comes from GET /meta.promptDefaults (M9).
+watch(
+  defaultSecretaryPersona,
+  (value) => {
+    if (created.value || promptTouched.value) return
+    prompt.value = value
+  },
+  { immediate: true },
+)
+
+function restoreDefaultPrompt(): void {
+  if (submitting.value || starting.value) return
+  prompt.value = defaultSecretaryPersona.value
+  promptTouched.value = false
+}
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Escape') return
@@ -257,10 +282,7 @@ onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
   await Promise.allSettled([meta.load(), skills.load(), agents.load()])
   ensureRuntime()
-  if (skills.loaded && !skillsTouched.value) {
-    const duty = skills.skills.find((skill) => skill.id === 'secretary-duty')
-    selectedSkills.value = duty && duty.enabled ? ['secretary-duty'] : []
-  }
+  if (skills.loaded && !skillsTouched.value) selectDefaultSecretarySkill()
   await nextTick()
   nameInput.value?.focus()
   nameInput.value?.select()
@@ -390,16 +412,37 @@ onBeforeUnmount(() => {
           </label>
         </div>
 
-        <label class="field">
-          <span class="field-label">System prompt</span>
+        <div class="field">
+          <div class="secretary-prompt-head">
+            <label class="field-label" for="secretary-create-prompt">Secretary 人格（Persona）</label>
+            <button
+              type="button"
+              class="settings-text-btn"
+              data-testid="secretary-create-prompt-restore-default"
+              :disabled="!defaultSecretaryPersona || prompt === defaultSecretaryPersona"
+              @click="restoreDefaultPrompt"
+            >恢复默认人格</button>
+          </div>
           <textarea
+            id="secretary-create-prompt"
             v-model="prompt"
             class="textarea"
-            rows="4"
+            rows="6"
             data-testid="secretary-create-prompt"
-            aria-label="System prompt"
+            aria-label="Secretary 人格（Persona）"
+            placeholder="默认填入平台 Secretary 人格；可继续修改。"
+            @input="promptTouched = true"
           ></textarea>
-        </label>
+          <p class="secretary-create-note">
+            助理 / 文书定位：帮 boss 使用 Hub、按指示传话与整理文书；无决定权。固定层（平台介绍、协作流程、硬规则）由平台只读注入，不在此编辑。
+          </p>
+        </div>
+        <details class="secretary-fixed-layers" data-testid="secretary-create-fixed-layers">
+          <summary>查看固定层（只读）</summary>
+          <div class="secretary-fixed-layer"><b>平台介绍</b><p>{{ fixed?.platformIntro || '—' }}</p></div>
+          <div class="secretary-fixed-layer"><b>协作流程</b><p>{{ fixed?.collaborationWorkflow || '—' }}</p></div>
+          <div class="secretary-fixed-layer"><b>硬规则</b><p>{{ fixed?.hardRules || '—' }}</p></div>
+        </details>
 
         <div class="field">
           <span class="field-label">Skills</span>
@@ -429,8 +472,8 @@ onBeforeUnmount(() => {
             </label>
           </div>
           <p v-else-if="skills.loaded" class="secretary-create-note">仓库里还没有 skill。</p>
-          <p v-if="skills.loaded && !skills.skills.some((skill) => skill.id === 'secretary-duty' && skill.enabled)" class="secretary-inline-warn" role="status">
-            仓库中未启用 secretary-duty。
+          <p v-if="skills.loaded && !skills.skills.some((skill) => skill.id === DEFAULT_SECRETARY_SKILL_ID && skill.enabled)" class="secretary-inline-warn" role="status" data-testid="secretary-create-default-skill-warning">
+            仓库中未启用 {{ DEFAULT_SECRETARY_SKILL_ID }}（{{ DEFAULT_SECRETARY_SKILL_NAME }}）；可勾选其它 skill 或稍后启用。
           </p>
         </div>
 
@@ -521,6 +564,12 @@ onBeforeUnmount(() => {
   line-height: 1.6;
   color: var(--red);
 }
+.secretary-prompt-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-1); }
+.secretary-fixed-layers { border: 1px solid var(--hair); border-radius: 6px; background: var(--sheet-2); padding: var(--space-2-5) var(--space-3); font-size: 11px; line-height: 1.6; color: var(--ink-2); }
+.secretary-fixed-layers > summary { cursor: pointer; font-weight: 500; color: var(--ink); }
+.secretary-fixed-layer { margin-top: var(--space-2); }
+.secretary-fixed-layer b { display: block; font-size: 11.5px; }
+.secretary-fixed-layer p { margin: var(--space-0-5) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 720px) {
   .secretary-create-dialog .form-grid,
   .secretary-create-dialog .form-grid.secretary-create-grid--three {
