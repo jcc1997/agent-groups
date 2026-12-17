@@ -1,161 +1,172 @@
-// Command fakeopencode is a test double for `opencode run` (v2.0.32 JSONL
-// output). It is spawned by the opencode adapter tests and records argv/env/
-// stdin so the tests can assert config isolation, model/session flags and
-// message delivery without touching the real CLI or the network.
+// Command fakeopencode is a test double for OpenCode v2's persistent server
+// (`opencode serve --stdio`). It implements the subset of the v2 HTTP+SSE API
+// the persistent driver uses, so adapter tests can assert process lifecycle,
+// session continuity, event mapping, steering, interrupts, permissions and
+// config isolation without touching the real CLI or the network.
 //
 // Env knobs:
 //
-//	FAKE_OPENCODE_RECORD=<path>   append one JSON record per invocation
-//	FAKE_OPENCODE_SLEEP_MS=<n>    sleep before emitting the reply
-//	FAKE_OPENCODE_HANG_FIRST=1    first invocation hangs (for cancel/timeout)
-//	FAKE_OPENCODE_ERROR=<kind>    quota|auth|model|crash (once or every time)
-//	FAKE_OPENCODE_ERROR_ONCE=1    only the first invocation returns the error
-//	FAKE_OPENCODE_TOOL=1          emit a tool_use event before the text
+//	FAKE_OPENCODE_RECORD=<path>     append one JSON record per API interaction
+//	FAKE_OPENCODE_SLEEP_MS=<n>      delay before a turn produces its reply
+//	FAKE_OPENCODE_HANG_FIRST=1      first prompt hangs until interrupted
+//	FAKE_OPENCODE_CRASH_ON_PROMPT=1 exit the server when a prompt starts
+//	FAKE_OPENCODE_ERROR=<kind>      free-limit|quota|auth|model (structured failure)
+//	FAKE_OPENCODE_ERROR_ONCE=1      only the first turn returns the error
+//	FAKE_OPENCODE_TOOL=1            emit tool events (also: prompt contains USE_TOOL)
+//	FAKE_OPENCODE_TOOL_FAIL=1       emit session.tool.failed instead of success
+//	FAKE_OPENCODE_ASK_PERMISSION=1  emit permission.asked and wait for the reply
+//	FAKE_OPENCODE_PERM_ACTION=<a>   action for the asked permission
+//	FAKE_OPENCODE_PERM_RESOURCE=<r> resource for the asked permission
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
-	"io"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
-type record struct {
-	Args       []string          `json:"args"`
-	Session    string            `json:"session"`
-	Model      string            `json:"model"`
-	Format     string            `json:"format"`
-	Auto       bool              `json:"auto"`
-	Standalone bool              `json:"standalone"`
-	Message    string            `json:"message"`
-	Cwd        string            `json:"cwd"`
-	Env        map[string]string `json:"env"`
+type record map[string]any
+
+type persisted struct {
+	Sessions map[string]*fakeSession `json:"sessions"`
+	Counters map[string]int          `json:"counters"`
+}
+
+type fakeSession struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Turns int    `json:"turns"`
+}
+
+type fakeServer struct {
+	mu         sync.Mutex
+	state      persisted
+	statePath  string
+	recordPath string
+	clients    map[chan []byte]bool
+	running    map[string]*runningTurn
+	pending    map[string]chan string
+	eventSeq   int
+}
+
+type runningTurn struct {
+	interrupt chan struct{}
+	once      sync.Once
 }
 
 func main() {
-	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "-v") {
-		fmt.Println("opencode v2.0.32 (fake)")
+	if len(os.Args) >= 2 && (os.Args[1] == "--version" || os.Args[1] == "-v") {
+		fmt.Println("opencode v2.6.0 (fake)")
 		return
 	}
+	if len(os.Args) < 2 || os.Args[1] != "serve" {
+		fmt.Fprintln(os.Stderr, "fakeopencode: only `serve --stdio` is implemented")
+		os.Exit(2)
+	}
 	args := os.Args[1:]
-	var session, model, format string
-	var auto, standalone bool
-	var rest []string
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "run":
-		case "--session", "-s":
-			if i+1 < len(args) {
-				session = args[i+1]
-				i++
-			}
-		case "--model", "-m":
-			if i+1 < len(args) {
-				model = args[i+1]
-				i++
-			}
-		case "--format":
-			if i+1 < len(args) {
-				format = args[i+1]
-				i++
-			}
-		case "--auto":
-			auto = true
-		case "--standalone":
-			standalone = true
-		default:
-			rest = append(rest, args[i])
+	if !hasFlag(args, "--stdio") {
+		fmt.Fprintln(os.Stderr, "fakeopencode: serve requires --stdio")
+		os.Exit(2)
+	}
+	srv := newFakeServer()
+	srv.record(record{
+		"type": "server_start", "pid": os.Getpid(), "args": args,
+		"cwd": cwd(), "env": selectedEnv(),
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "fakeopencode: listen:", err)
+		os.Exit(1)
+	}
+	url := "http://" + ln.Addr().String()
+	fmt.Println(`{"url":"` + url + `"}`)
+
+	httpSrv := &http.Server{Handler: srv}
+	go func() { _ = httpSrv.Serve(ln) }()
+
+	// stdio lifecycle: the real v2 server exits when its stdin closes.
+	_, _ = bufio.NewReader(os.Stdin).ReadBytes(0)
+	_ = httpSrv.Close()
+	_ = ln.Close()
+	os.Exit(0)
+}
+
+func hasFlag(args []string, flag string) bool {
+	for _, a := range args {
+		if a == flag {
+			return true
 		}
 	}
-	msg, _ := io.ReadAll(os.Stdin)
-	message := strings.TrimSpace(string(msg))
-	home := os.Getenv("HOME")
-	// Like real OpenCode, a run without --session creates a fresh session id
-	// and reports it in every JSONL event (and in a startup error).
-	if session == "" {
-		session = fmt.Sprintf("ses_fake_gen_%d", os.Getpid())
-	}
+	return false
+}
 
-	rec := record{
-		Args: args, Session: session, Model: model, Format: format,
-		Auto: auto, Standalone: standalone, Message: message, Cwd: cwd(),
-		Env: map[string]string{},
-	}
+func cwd() string {
+	dir, _ := os.Getwd()
+	return dir
+}
+
+func selectedEnv() map[string]string {
+	out := map[string]string{}
 	for _, key := range []string{
 		"HOME", "PWD", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME",
 		"OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_DISABLE_PROJECT_CONFIG",
-		"OPENCODE_DISABLE_AUTOUPDATE", "AG_AGENT_TOKEN", "AG_AGENT_DIR",
+		"OPENCODE_DISABLE_AUTOUPDATE", "AG_AGENT_TOKEN", "AG_AGENT_DIR", "OPENCODE_API_KEY",
+		"OPENCODE_PASSWORD",
 	} {
-		rec.Env[key] = os.Getenv(key)
-	}
-	appendRecord(rec)
-
-	// Session persistence is simulated in the per-agent HOME so a new adapter
-	// invocation with the same --session sees the previous turns, exactly like
-	// OpenCode's session DB.
-	sessionLog := filepath.Join(home, "fake-opencode", safe(session)+".jsonl")
-	prior := readLines(sessionLog)
-	turnNo := len(prior) + 1
-	appendLine(sessionLog, message)
-
-	// "hang first invocation" counter lives in HOME.
-	hang := os.Getenv("FAKE_OPENCODE_HANG_FIRST") == "1" && bumpCounter(filepath.Join(home, "fake-opencode-hang"))
-	trace("session=%s turn=%d hang=%v pid=%d ppid=%d home=%s trace=%q", session, turnNo, hang, os.Getpid(), os.Getppid(), home, os.Getenv("FAKE_OPENCODE_TRACE"))
-	if hang {
-		time.Sleep(30 * time.Second)
-	}
-	if ms, _ := strconv.Atoi(os.Getenv("FAKE_OPENCODE_SLEEP_MS")); ms > 0 {
-		time.Sleep(time.Duration(ms) * time.Millisecond)
-	}
-	if errKind := os.Getenv("FAKE_OPENCODE_ERROR"); errKind != "" {
-		once := os.Getenv("FAKE_OPENCODE_ERROR_ONCE") == "1"
-		if !once || bumpCounter(filepath.Join(home, "fake-opencode-error")) {
-			emitError(errKind, session)
-			return
+		value := os.Getenv(key)
+		if key == "OPENCODE_PASSWORD" {
+			// Never write the password literal into records: tests only assert it is set.
+			out["OPENCODE_PASSWORD_SET"] = strconv.FormatBool(value != "")
+			continue
 		}
+		if key == "OPENCODE_API_KEY" {
+			out["OPENCODE_API_KEY_SET"] = strconv.FormatBool(value != "")
+			continue
+		}
+		out[key] = value
 	}
-
-	if strings.Contains(message, "USE_TOOL") {
-		fmt.Printf("{\"type\":\"step_start\",\"sessionID\":%q,\"part\":{\"type\":\"step-start\"}}\n", session)
-		fmt.Printf("{\"type\":\"tool_use\",\"sessionID\":%q,\"part\":{\"id\":\"call-1\",\"tool\":\"platform_room_say\",\"state\":{\"status\":\"completed\"}}}\n", session)
-	}
-	reply := fmt.Sprintf("session=%s turn=%d echo=%s", session, turnNo, message)
-	if strings.Contains(message, "RECALL") && len(prior) > 0 {
-		reply = fmt.Sprintf("recall=%s session=%s turn=%d", prior[0], session, turnNo)
-	}
-	fmt.Printf("{\"type\":\"step_start\",\"sessionID\":%q,\"part\":{\"type\":\"step-start\"}}\n", session)
-	fmt.Printf("{\"type\":\"text\",\"sessionID\":%q,\"part\":{\"type\":\"text\",\"text\":%q}}\n", session, reply)
-	fmt.Printf("{\"type\":\"step_finish\",\"sessionID\":%q,\"part\":{\"type\":\"step-finish\",\"reason\":\"stop\"}}\n", session)
+	return out
 }
 
-func emitError(kind, session string) {
-	switch kind {
-	case "quota":
-		fmt.Printf("{\"type\":\"error\",\"sessionID\":%q,\"error\":{\"type\":\"provider.quota\",\"message\":\"Free usage limit reached. Subscribe to OpenCode Go to keep going.\",\"status\":429}}\n", session)
-		os.Exit(1)
-	case "auth":
-		fmt.Printf("{\"type\":\"error\",\"sessionID\":%q,\"error\":{\"type\":\"provider.auth\",\"message\":\"unauthorized: missing api key\",\"status\":401}}\n", session)
-		os.Exit(1)
-	case "model":
-		fmt.Printf("{\"type\":\"error\",\"sessionID\":%q,\"error\":{\"type\":\"provider.error\",\"message\":\"model not found\",\"status\":404}}\n", session)
-		os.Exit(1)
-	default: // crash: no JSON error event, only stderr + non-zero exit
-		fmt.Fprintln(os.Stderr, "fake opencode crashes: panel exploded")
-		os.Exit(2)
+func newFakeServer() *fakeServer {
+	home := os.Getenv("HOME")
+	s := &fakeServer{
+		statePath:  filepath.Join(home, "fake-opencode-state.json"),
+		recordPath: os.Getenv("FAKE_OPENCODE_RECORD"),
+		clients:    map[chan []byte]bool{},
+		running:    map[string]*runningTurn{},
+		pending:    map[string]chan string{},
+		state:      persisted{Sessions: map[string]*fakeSession{}, Counters: map[string]int{}},
 	}
+	if data, err := os.ReadFile(s.statePath); err == nil {
+		_ = json.Unmarshal(data, &s.state)
+	}
+	if s.state.Sessions == nil {
+		s.state.Sessions = map[string]*fakeSession{}
+	}
+	if s.state.Counters == nil {
+		s.state.Counters = map[string]int{}
+	}
+	return s
 }
 
-func appendRecord(rec record) {
-	path := os.Getenv("FAKE_OPENCODE_RECORD")
-	if path == "" {
+func (s *fakeServer) record(rec record) {
+	if s.recordPath == "" {
 		return
 	}
-	data, _ := json.Marshal(rec)
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	data, err := json.Marshal(rec)
+	if err != nil {
+		return
+	}
+	f, err := os.OpenFile(s.recordPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return
 	}
@@ -163,73 +174,340 @@ func appendRecord(rec record) {
 	_ = f.Close()
 }
 
-func readLines(path string) []string {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil
+func (s *fakeServer) saveLocked() {
+	data, err := json.Marshal(s.state)
+	if err == nil {
+		_ = os.WriteFile(s.statePath, data, 0o600)
 	}
-	var out []string
-	for _, line := range strings.Split(strings.TrimRight(string(data), "\n"), "\n") {
-		if line != "" {
-			out = append(out, line)
+}
+
+func (s *fakeServer) bumpCounter(key string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state.Counters[key]++
+	s.saveLocked()
+	return s.state.Counters[key]
+}
+
+// ---------------------------------------------------------------------------
+// SSE fanout
+// ---------------------------------------------------------------------------
+
+func (s *fakeServer) emit(sessionID, typ string, data map[string]any) {
+	s.mu.Lock()
+	s.eventSeq++
+	ev := map[string]any{"id": fmt.Sprintf("evt_fake_%d", s.eventSeq), "type": typ, "data": data}
+	payload, _ := json.Marshal(ev)
+	// Real v2 encodes the event as a JSON string inside the SSE data field.
+	encoded, _ := json.Marshal(string(payload))
+	frame := append(append([]byte("data: "), encoded...), '\n', '\n')
+	for ch := range s.clients {
+		select {
+		case ch <- frame:
+		default:
 		}
 	}
-	return out
+	s.mu.Unlock()
 }
 
-func appendLine(path, line string) {
-	_ = os.MkdirAll(filepath.Dir(path), 0o700)
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
+func (s *fakeServer) serveEvents(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "no flusher", http.StatusInternalServerError)
 		return
 	}
-	_, _ = f.WriteString(line + "\n")
-	_ = f.Close()
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	ch := make(chan []byte, 256)
+	s.mu.Lock()
+	s.clients[ch] = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.clients, ch)
+		s.mu.Unlock()
+	}()
+	_, _ = w.Write([]byte(": connected\n\n"))
+	flusher.Flush()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case frame := <-ch:
+			if _, err := w.Write(frame); err != nil {
+				return
+			}
+			flusher.Flush()
+		}
+	}
 }
 
-// bumpCounter returns true on the first call and false afterwards.
-func bumpCounter(path string) bool {
-	data, err := os.ReadFile(path)
-	if err == nil && strings.TrimSpace(string(data)) != "" {
-		return false
-	}
-	_ = os.WriteFile(path, []byte("1\n"), 0o600)
-	return true
+// ---------------------------------------------------------------------------
+// HTTP API
+// ---------------------------------------------------------------------------
+
+func (s *fakeServer) authOK(r *http.Request) bool {
+	user, pass, ok := r.BasicAuth()
+	return ok && user == "opencode" && pass == os.Getenv("OPENCODE_PASSWORD")
 }
 
-func safe(s string) string {
-	if s == "" {
-		return "none"
+func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if !s.authOK(r) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"_tag":"UnauthorizedError","message":"Authentication required"}`))
+		return
 	}
-	var b strings.Builder
-	for _, r := range s {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
-			b.WriteRune(r)
+	path := strings.TrimPrefix(r.URL.Path, "/api/")
+	parts := strings.Split(path, "/")
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/api/event":
+		s.serveEvents(w, r)
+	case r.Method == http.MethodPost && path == "session":
+		s.handleCreateSession(w, r)
+	case len(parts) == 2 && parts[0] == "session" && r.Method == http.MethodGet:
+		s.handleGetSession(w, r, parts[1])
+	case len(parts) == 3 && parts[0] == "session" && parts[2] == "prompt" && r.Method == http.MethodPost:
+		s.handlePrompt(w, r, parts[1])
+	case len(parts) == 3 && parts[0] == "session" && parts[2] == "interrupt" && r.Method == http.MethodPost:
+		s.handleInterrupt(w, r, parts[1])
+	case len(parts) == 5 && parts[0] == "session" && parts[2] == "permission" && parts[4] == "reply" && r.Method == http.MethodPost:
+		s.handlePermissionReply(w, r, parts[1], parts[3])
+	default:
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"_tag":"NotFoundError","message":"not found"}`))
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (s *fakeServer) handleCreateSession(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID          string           `json:"id"`
+		Title       string           `json:"title"`
+		Model       map[string]any   `json:"model"`
+		Location    map[string]any   `json:"location"`
+		Permissions []map[string]any `json:"permissions"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	s.record(record{"type": "session_create", "id": req.ID, "title": req.Title,
+		"model": req.Model, "location": req.Location, "permissions": req.Permissions})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.state.Sessions[req.ID]
+	if !ok || req.ID == "" {
+		id := req.ID
+		if id == "" {
+			s.state.Counters["session"]++
+			id = fmt.Sprintf("ses_fake_%d_%d", os.Getpid(), s.state.Counters["session"])
+		}
+		sess = &fakeSession{ID: id, Title: req.Title}
+		s.state.Sessions[id] = sess
+		s.saveLocked()
+	} else if req.Title != "" {
+		sess.Title = req.Title
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{
+		"id": sess.ID, "title": sess.Title, "model": req.Model, "permissions": req.Permissions,
+		"location": req.Location, "cost": 0,
+	}})
+}
+
+func (s *fakeServer) handleGetSession(w http.ResponseWriter, r *http.Request, sid string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.state.Sessions[sid]
+	if !ok {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"id": sess.ID, "title": sess.Title}})
+}
+
+func (s *fakeServer) handlePrompt(w http.ResponseWriter, r *http.Request, sid string) {
+	var req struct {
+		Text     string `json:"text"`
+		Delivery string `json:"delivery"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if req.Delivery == "" {
+		req.Delivery = "steer"
+	}
+	s.mu.Lock()
+	sess, ok := s.state.Sessions[sid]
+	if !ok {
+		s.mu.Unlock()
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"_tag":"SessionNotFoundError","message":"session not found"}`))
+		return
+	}
+	rt := s.running[sid]
+	steer := req.Delivery == "steer" && rt != nil
+	s.record(record{"type": "prompt", "sessionID": sid, "text": req.Text, "delivery": req.Delivery, "steered": steer})
+	msgID := fmt.Sprintf("msg_fake_%d", time.Now().UnixNano())
+	if steer {
+		s.mu.Unlock()
+		s.emit(sid, "session.inbox.enqueued", map[string]any{"sessionID": sid, "inboxID": msgID, "item": map[string]any{"type": "user", "payload": map[string]any{"text": req.Text}, "delivery": "steer"}})
+		s.emit(sid, "session.inbox.delivered", map[string]any{"sessionID": sid, "inboxID": msgID})
+		writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"id": msgID, "sessionID": sid, "type": "user", "payload": map[string]any{"text": req.Text}, "delivery": "steer"}})
+		return
+	}
+	sess.Turns++
+	turnNo := sess.Turns
+	s.state.Sessions[sid] = sess
+	s.saveLocked()
+	rt = &runningTurn{interrupt: make(chan struct{})}
+	s.running[sid] = rt
+	s.mu.Unlock()
+	go s.runTurn(sid, req.Text, turnNo, rt)
+	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"id": msgID, "sessionID": sid, "type": "user", "payload": map[string]any{"text": req.Text}, "delivery": req.Delivery}})
+}
+
+func (s *fakeServer) handleInterrupt(w http.ResponseWriter, r *http.Request, sid string) {
+	s.record(record{"type": "interrupt", "sessionID": sid})
+	s.mu.Lock()
+	rt := s.running[sid]
+	s.mu.Unlock()
+	if rt != nil {
+		rt.once.Do(func() { close(rt.interrupt) })
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"sessionID": sid}})
+}
+
+func (s *fakeServer) handlePermissionReply(w http.ResponseWriter, r *http.Request, sid, requestID string) {
+	var req struct {
+		Decision string `json:"decision"`
+		Message  string `json:"message"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	s.record(record{"type": "permission_reply", "sessionID": sid, "requestID": requestID, "decision": req.Decision})
+	s.mu.Lock()
+	ch := s.pending[requestID]
+	delete(s.pending, requestID)
+	s.mu.Unlock()
+	if ch != nil {
+		select {
+		case ch <- req.Decision:
+		default:
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ---------------------------------------------------------------------------
+// turn execution
+// ---------------------------------------------------------------------------
+
+func envInt(key string) int {
+	n, _ := strconv.Atoi(os.Getenv(key))
+	return n
+}
+
+func (s *fakeServer) runTurn(sid, text string, turnNo int, rt *runningTurn) {
+	defer func() {
+		s.mu.Lock()
+		if s.running[sid] == rt {
+			delete(s.running, sid)
+		}
+		s.mu.Unlock()
+	}()
+	s.emit(sid, "session.execution.started", map[string]any{"sessionID": sid})
+	s.emit(sid, "session.step.started", map[string]any{"sessionID": sid})
+
+	if kind := os.Getenv("FAKE_OPENCODE_ERROR"); kind != "" {
+		once := os.Getenv("FAKE_OPENCODE_ERROR_ONCE") == "1"
+		if !once || s.bumpCounter("error_"+kind) == 1 {
+			typ, status, msg := "provider.quota", 429, "quota exhausted"
+			switch kind {
+			case "free-limit":
+				typ, status, msg = "provider.free-limit", 429, "Free usage limit reached"
+			case "auth":
+				typ, status, msg = "provider.auth", 401, "invalid API key"
+			case "model":
+				typ, status, msg = "provider.model-not-found", 404, "model not found"
+			}
+			er := map[string]any{"type": typ, "status": status, "message": msg}
+			s.emit(sid, "session.step.failed", map[string]any{"sessionID": sid, "error": er})
+			s.emit(sid, "session.execution.failed", map[string]any{"sessionID": sid, "error": er})
+			return
+		}
+	}
+	if os.Getenv("FAKE_OPENCODE_CRASH_ON_PROMPT") == "1" {
+		os.Exit(2)
+	}
+	if os.Getenv("FAKE_OPENCODE_HANG_FIRST") == "1" && s.bumpCounter("hang") == 1 {
+		select {
+		case <-rt.interrupt:
+			s.emit(sid, "session.execution.interrupted", map[string]any{"sessionID": sid, "reason": "user"})
+		case <-time.After(20 * time.Second):
+			s.emit(sid, "session.execution.interrupted", map[string]any{"sessionID": sid, "reason": "inactivity"})
+		}
+		return
+	}
+	if ms := envInt("FAKE_OPENCODE_SLEEP_MS"); ms > 0 {
+		time.Sleep(time.Duration(ms) * time.Millisecond)
+	}
+	prefix := ""
+	if os.Getenv("FAKE_OPENCODE_ASK_PERMISSION") == "1" || strings.Contains(text, "ASK_PERMISSION") {
+		action := os.Getenv("FAKE_OPENCODE_PERM_ACTION")
+		if action == "" {
+			action = "platform_room_say"
+		}
+		resource := os.Getenv("FAKE_OPENCODE_PERM_RESOURCE")
+		if resource == "" {
+			resource = "room_say"
+		}
+		requestID := fmt.Sprintf("per_%d", time.Now().UnixNano())
+		ch := make(chan string, 1)
+		s.mu.Lock()
+		s.pending[requestID] = ch
+		s.mu.Unlock()
+		s.emit(sid, "permission.asked", map[string]any{
+			"id": requestID, "sessionID": sid, "action": action, "resources": []string{resource},
+			"metadata": map[string]any{}, "source": map[string]any{"type": "tool", "messageID": "msg_fake", "id": "call-perm"},
+		})
+		decision := "reject"
+		select {
+		case decision = <-ch:
+		case <-time.After(10 * time.Second):
+		case <-rt.interrupt:
+			s.emit(sid, "session.execution.interrupted", map[string]any{"sessionID": sid, "reason": "user"})
+			return
+		}
+		s.emit(sid, "permission.replied", map[string]any{"sessionID": sid, "requestID": requestID, "reply": decision})
+		prefix += "permission=" + decision + "; "
+	}
+	if os.Getenv("FAKE_OPENCODE_TOOL") == "1" || strings.Contains(text, "USE_TOOL") {
+		s.emit(sid, "session.tool.input.started", map[string]any{"sessionID": sid, "assistantMessageID": "msg_fake_asst", "id": "call-1", "name": "platform_room_say"})
+		s.emit(sid, "session.tool.called", map[string]any{"sessionID": sid, "assistantMessageID": "msg_fake_asst", "id": "call-1", "input": map[string]any{"text": "hi"}, "executed": true})
+		if os.Getenv("FAKE_OPENCODE_TOOL_FAIL") == "1" {
+			s.emit(sid, "session.tool.failed", map[string]any{"sessionID": sid, "assistantMessageID": "msg_fake_asst", "id": "call-1", "error": map[string]any{"type": "tool.error", "message": "boom"}, "executed": false})
+			prefix += "tool=failed; "
 		} else {
-			b.WriteByte('_')
+			s.emit(sid, "session.tool.success", map[string]any{"sessionID": sid, "assistantMessageID": "msg_fake_asst", "id": "call-1", "content": []any{"ok"}, "executed": true})
+			prefix += "tool=platform_room_say; "
 		}
 	}
-	return b.String()
-}
-
-func cwd() string {
-	dir, err := os.Getwd()
-	if err != nil {
-		return ""
+	reply := fmt.Sprintf("%sturn=%d; session=%s; echo=%s", prefix, turnNo, sid, text)
+	cut := len(reply) / 2
+	if cut == 0 {
+		cut = len(reply)
 	}
-	return dir
-}
-
-// trace appends diagnostics when FAKE_OPENCODE_TRACE is set (test debugging).
-func trace(format string, args ...any) {
-	path := os.Getenv("FAKE_OPENCODE_TRACE")
-	if path == "" {
-		return
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return
-	}
-	fmt.Fprintf(f, format+"\n", args...)
-	_ = f.Close()
+	s.emit(sid, "session.text.delta", map[string]any{"sessionID": sid, "assistantMessageID": "msg_fake_asst", "ordinal": 0, "delta": reply[:cut]})
+	s.emit(sid, "session.text.delta", map[string]any{"sessionID": sid, "assistantMessageID": "msg_fake_asst", "ordinal": 1, "delta": reply[cut:]})
+	s.emit(sid, "session.usage.updated", map[string]any{"sessionID": sid, "cost": 0, "tokens": map[string]any{"input": 12, "output": 6, "reasoning": 0, "cache": map[string]any{"read": 0, "write": 0}}})
+	s.emit(sid, "session.execution.succeeded", map[string]any{"sessionID": sid})
 }

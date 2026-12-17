@@ -1,50 +1,72 @@
 // Package opencode is the OpenCode runtime adapter (Stage 5, the fifth formal
-// runtime). It drives OpenCode v2 (`opencode run --format json`) over the
-// normalized stdio JSONL driver contract (D2 §1.2), like the other in-process
-// drivers (codex / claude / pi).
+// runtime). It drives one long-lived OpenCode v2 server per agent
+// (`opencode serve --stdio --port 0 --hostname 127.0.0.1`) over the v2 HTTP
+// API and translates the hub's stdio JSONL contract into sessions, prompts,
+// SSE events, interrupts and permission replies.
 //
-// OpenCode's non-interactive `run` command is one-shot: one `opencode run`
-// process executes one turn and exits. Continuity is carried by the OpenCode
-// session id (`ses_...`, passed back with `--session`); the adapter keeps the
-// same session id across restarts and reports it in the `ready` frame so the
-// hub can resume it after stop/start or idle sleep/wake. A fresh agent has no
-// session id yet: OpenCode v2.0.32 rejects an explicit --session id that does
-// not exist with a bogus "Free usage limit reached" on free models, so the
-// first turn runs without --session and the id is learned from the JSONL
-// output (published via a follow-up ready frame before turn.end).
+// Why a resident server: older revisions spawned `opencode run` once per
+// turn. That one-shot path is removed (M10 remediation, 2026-12-17): it cold
+// started every turn, could not steer or cancel mid-turn and could not expose
+// a persistent session/process. The resident driver keeps one server process
+// (and one OpenCode session) alive across turns, so follow-up turns reuse the
+// same process, session context and provider-side cache.
+//
+// Lifecycle: the driver starts `opencode serve --stdio --port 0` at startup.
+// The server prints one JSON line `{"url":"http://127.0.0.1:<random port>"}`
+// and exits by itself when its stdin closes. Only loopback is used (the URL
+// is validated to be http://127.0.0.1:*); a random per-agent password is
+// passed to the child through OPENCODE_PASSWORD and sent as HTTP Basic auth
+// (`opencode:<password>`); the URL and password are never written to config,
+// session files, logs or manifests. A per-agent random port means many
+// resident servers can coexist without port contention.
 //
 // Isolation: every agent gets a private OpenCode home under
-// <agentDir>/opencode-home (HOME + XDG_CONFIG/HOME/data/state/cache) and an
-// explicit OPENCODE_CONFIG file under <agentDir>/opencode/opencode.json.
-// Project-level opencode.json files are disabled (OPENCODE_DISABLE_PROJECT_CONFIG)
-// so a repository config can neither override the platform MCP mount nor
-// change permissions/model. The user's global ~/.config/opencode and
-// ~/.local/share/opencode/auth.json are never read or touched (free models
-// need no credentials; paid providers are supplied via process env). The
-// platform MCP token stays in the child process environment: the config only
-// contains the `{env:AG_AGENT_TOKEN}` indirection, never the secret value.
+// <agentDir>/opencode-home (HOME + XDG dirs) and an explicit config file under
+// <agentDir>/opencode/opencode.json; project-level opencode.json files are
+// disabled (OPENCODE_DISABLE_PROJECT_CONFIG) so a repository config can
+// neither override the platform MCP mount nor change permissions/model. The
+// user's global ~/.config/opencode and ~/.local/share/opencode/auth.json are
+// never read or touched. Provider credentials for paid/Go models come from
+// the child process environment only (e.g. OPENCODE_API_KEY passed by the
+// node operation environment); free models need no credentials.
 //
-// Prompt injection: the app-composed final instruction text (AgentSpec.SystemPrompt)
-// is written to <agentDir>/opencode/instructions.md (0600) and referenced from
-// the config's `instructions` list; OpenCode loads it on every turn (verified
-// against opencode v2.0.32: a unique marker in SystemPrompt is recalled by the
-// model). Skills are folded into that text by the app, like the other runtimes.
+// Prompt injection: the app-composed final instruction text (AgentSpec's
+// SystemPrompt) is written to <agentDir>/opencode/instructions.md (0600) and
+// referenced from the config's `instructions` list; OpenCode loads it for
+// every session.
 //
 // MCP: the platform endpoint is mounted as a remote MCP server named
-// "platform" with `protocol: "legacy"` (the hub speaks MCP 2025-06-18; v2
-// probes the newer 2026-07-28 revision first) and `codemode: false` so the
-// tools stay on the provider's native tool list (`platform_room_say`, ...).
-// Turns run with `--auto`: in non-interactive `run` mode that is what makes
-// the platform MCP tools callable (verified with a real MCP endpoint).
+// "platform" with `protocol: "legacy"` (the hub speaks MCP 2025-06-18) and
+// `codemode: false` so tools stay on the provider's native tool list. The
+// auth header references the token through `{env:AG_AGENT_TOKEN}`; the config
+// never contains the literal token. SECURITY NOTE: the OpenCode HTTP API's
+// GET /api/config resolves `{env:...}` references and returns the plaintext
+// token (verified against v2.6.0). The local API URL/password therefore stay
+// inside this driver: they are never exposed to the model, the hub UI or
+// logs, and the server binds 127.0.0.1 only. The same caveat applies to any
+// future proxy/debug endpoint around this driver.
+//
+// Permissions: there is no `--auto` any more. Every session is created with
+// an explicit permission ruleset (see buildPermissionRules) and permission
+// requests arriving as `permission.asked` SSE events are answered by
+// permissionDecision: platform MCP tools and workspace reads/edits are
+// allowed, reads of hub logs/data and credential stores are denied, and shell
+// execution is rejected in the default workspace-write mode because OpenCode
+// v2 executes bash unsandboxed (danger-full-access is the explicit opt-in).
 package opencode
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -74,14 +96,24 @@ const (
 
 	maxQueuedSends = 8
 
-	// maxLineBytes bounds one JSONL stdout line (tool output can be large).
+	// maxLineBytes bounds one JSONL stdout line / SSE event line.
 	maxLineBytes = 32 << 20
 
-	// shutdownGrace is how long a stop waits for `opencode run` after SIGTERM
-	// before killing its process group.
-	shutdownGrace = 1500 * time.Millisecond
-	killGrace     = 1200 * time.Millisecond
-	versionGrace  = 5 * time.Second
+	versionGrace     = 5 * time.Second
+	serverStartGrace = 15 * time.Second
+	shutdownGrace    = 1500 * time.Millisecond
+	killGrace        = 1200 * time.Millisecond
+	// interruptGrace is how long cancel/timeout waits for the server's
+	// execution.interrupted event after POST /interrupt before killing it.
+	interruptGrace = 5 * time.Second
+	// sseReconnectDelay is the backoff before retrying GET /api/event after a
+	// stream error (idle only; a mid-turn stream loss fails the turn).
+	sseReconnectDelay = 300 * time.Millisecond
+
+	promptTimeout        = 30 * time.Second
+	sessionCreateTimeout = 20 * time.Second
+	interruptHTTPTimeout = 5 * time.Second
+	permissionTimeout    = 8 * time.Second
 )
 
 // Config is the adapter config document: the D2 §4 base fields plus OpenCode
@@ -94,7 +126,7 @@ type Config struct {
 	Debug         *bool    `json:"debug,omitempty"`
 }
 
-// modelRef is the resolved `provider/model` passed to `--model`.
+// modelRef is the resolved `provider/model` used for sessions.
 type modelRef struct {
 	Full      string // e.g. opencode/deepseek-v4.1-flash-free
 	Provider  string // e.g. opencode
@@ -136,18 +168,21 @@ func resolveModel(provider, model string) (modelRef, error) {
 	return modelRef{Full: provider + "/" + model, Provider: provider, Model: model}, nil
 }
 
-// turnState is one in-flight `opencode run` turn.
+// turnState is one in-flight OpenCode execution for the hub.
 type turnState struct {
-	requestID string
-	startedAt time.Time
-	timer     *time.Timer
-
+	requestID       string
+	startedAt       time.Time
+	timer           *time.Timer
 	cancelRequested bool
 	timedOut        bool
-
-	errCode      string
-	errMessage   string
-	errRetryable bool
+	errCode         string
+	errMessage      string
+	errRetryable    bool
+	steers          int
+	toolCalls       int
+	toolNames       map[string]string
+	toolStarted     map[string]bool
+	usage           map[string]any
 }
 
 type queuedSend struct {
@@ -156,42 +191,7 @@ type queuedSend struct {
 	degraded  bool
 }
 
-type childExit struct {
-	gen    int
-	err    error
-	stderr string
-}
-
-// tailBuffer keeps the last max bytes written to it (runtime stderr).
-type tailBuffer struct {
-	mu  sync.Mutex
-	buf []byte
-	max int
-}
-
-func (t *tailBuffer) Write(p []byte) (int, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.buf = append(t.buf, p...)
-	if len(t.buf) > t.max {
-		t.buf = t.buf[len(t.buf)-t.max:]
-	}
-	return len(p), nil
-}
-
-func (t *tailBuffer) String() string {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return string(t.buf)
-}
-
-func (t *tailBuffer) Reset() {
-	t.mu.Lock()
-	t.buf = nil
-	t.mu.Unlock()
-}
-
-// Adapter is one OpenCode adapter instance.
+// Adapter is one resident per-agent OpenCode driver.
 type Adapter struct {
 	cfg         Config
 	emit        *adapterutil.Emitter
@@ -207,30 +207,49 @@ type Adapter struct {
 	cwd        string
 	bin        string
 
-	model                 modelRef
-	sessionID             string
-	resumed               bool
-	lastAdvertisedSession string
-	runtimeVersion        string
+	model          modelRef
+	sessionID      string
+	resumed        bool
+	runtimeVersion string
 
-	ready bool
+	// Local server connection details. Never logged or persisted.
+	baseURL    string
+	password   string
+	httpClient *http.Client
+	transport  *http.Transport
 
-	cmds      chan adapterproto.Inbound
-	events    chan []byte
-	childExit chan childExit
-	timeouts  chan struct{}
-	closed    chan struct{}
-	closeOnce sync.Once
-
-	turn       *turnState
-	queue      []queuedSend
-	seq        int
 	cmd        *exec.Cmd
+	stdin      io.WriteCloser
 	stderrTail *tailBuffer
+	serverDone chan struct{}
+	serverMu   sync.Mutex
+	serverErr  error
+	waitOnce   sync.Once
 
+	sseCtx       context.Context
+	sseCancel    context.CancelFunc
+	sseReady     chan struct{}
+	sseReadyOnce sync.Once
+
+	cmds        chan adapterproto.Inbound
+	sseCh       chan opencodeEvent
+	sseErr      chan error
+	timeouts    chan string
+	forceEnd    chan string
+	stopCh      chan struct{}
+	stopOnce    sync.Once
+	cleanupOnce sync.Once
+
+	turn        *turnState
+	queue       []queuedSend
+	seq         int
+	cancelTimer *time.Timer
+
+	ready    bool
 	finished bool
 	exitCode int
 	fatalMsg string
+	runErr   error
 }
 
 // New builds an OpenCode adapter from cfg.
@@ -242,11 +261,6 @@ func New(cfg Config) (*Adapter, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A fresh agent has no session yet. OpenCode v2.0.32 rejects an explicit
-	// --session id that does not exist yet with "Free usage limit reached" on
-	// free models, so the first turn creates the session implicitly and the id
-	// is learned from the JSONL output (see advertiseSession). Resuming an
-	// existing session works with --session.
 	sessionID := strings.TrimSpace(cfg.SessionID)
 	resumed := sessionID != ""
 	if cfg.TurnTimeoutMs <= 0 {
@@ -259,17 +273,23 @@ func New(cfg Config) (*Adapter, error) {
 			timeout = maxTurnTimeout
 		}
 	}
+	transport := &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 4}
 	a := &Adapter{
 		cfg:         cfg,
 		model:       model,
 		sessionID:   sessionID,
 		resumed:     resumed,
 		turnTimeout: timeout,
-		cmds:        make(chan adapterproto.Inbound, 32),
-		events:      make(chan []byte, 4096),
-		childExit:   make(chan childExit, 4),
-		timeouts:    make(chan struct{}, 1),
-		closed:      make(chan struct{}),
+		transport:   transport,
+		httpClient:  &http.Client{Transport: transport},
+		cmds:        make(chan adapterproto.Inbound, 64),
+		sseCh:       make(chan opencodeEvent, 512),
+		sseErr:      make(chan error, 1),
+		timeouts:    make(chan string, 1),
+		forceEnd:    make(chan string, 1),
+		stopCh:      make(chan struct{}),
+		serverDone:  make(chan struct{}),
+		sseReady:    make(chan struct{}),
 		stderrTail:  &tailBuffer{max: 16 << 10},
 	}
 	a.debug = (cfg.Debug != nil && *cfg.Debug) || os.Getenv("OPENCODE_ADAPTER_DEBUG") == "1"
@@ -277,6 +297,9 @@ func New(cfg Config) (*Adapter, error) {
 }
 
 func (a *Adapter) exitErr() error {
+	if a.runErr != nil {
+		return a.runErr
+	}
 	if a.exitCode == 0 {
 		return nil
 	}
@@ -290,25 +313,29 @@ func (a *Adapter) logf(format string, args ...any) {
 	if !a.debug {
 		return
 	}
+	msg := fmt.Sprintf("[opencode-adapter] "+format, args...)
+	msg = a.sanitize(msg)
 	if a.errWriter != nil {
-		fmt.Fprintf(a.errWriter, "[opencode-adapter] "+format+"\n", args...)
+		fmt.Fprintln(a.errWriter, msg)
 		return
 	}
-	fmt.Fprintf(os.Stderr, "[opencode-adapter] "+format+"\n", args...)
+	fmt.Fprintln(os.Stderr, msg)
 }
 
-// Run executes the adapter until the runtime stops.
+// Run executes the resident driver until the runtime stops.
 func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) (err error) {
 	a.emit = adapterutil.NewEmitter(stdout)
 	a.errWriter = stderr
 	defer func() {
 		if r := recover(); r != nil {
 			// Contain a driver panic inside the hub process: kill the vendor
-			// process group and report the failure so the supervisor restarts
-			// the driver and resumes the session.
-			a.killChildNow()
+			// server process group and report the failure so the supervisor
+			// restarts the driver and resumes the session.
+			a.killServerNow()
+			a.cleanup()
 			err = fmt.Errorf("opencode driver panic: %v", r)
 		}
+		a.cleanup()
 		adapterutil.RemoveAgentPID(a.agentDir, 0)
 	}()
 	if stdin == nil {
@@ -325,6 +352,30 @@ func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Wr
 	}
 	a.bin = bin
 	a.runtimeVersion = a.probeVersion()
+	if err := a.startServer(ctx); err != nil {
+		a.fatal("SPAWN_FAILED", a.sanitize(err.Error()))
+		return a.exitErr()
+	}
+	if err := a.createSession(ctx); err != nil {
+		a.fatal("SPAWN_FAILED", a.sanitize("create opencode session: "+err.Error()))
+		return a.exitErr()
+	}
+	a.sseCtx, a.sseCancel = context.WithCancel(context.Background())
+	// Subscribe to the SSE event stream BEFORE announcing ready, so a send
+	// accepted immediately after ready can never race ahead of our subscription
+	// and lose the first execution events.
+	go a.readSSE(a.sseCtx)
+	select {
+	case <-a.sseReady:
+	case <-time.After(2 * time.Second):
+		a.logf("opencode event stream did not connect within 2s; continuing")
+	case <-a.serverDone:
+		a.handleServerExit()
+		return a.exitErr()
+	case <-ctx.Done():
+		a.shutdown()
+		return a.exitErr()
+	}
 	a.ready = true
 	a.logf("ready session=%s model=%s version=%s", a.sessionID, a.model.Full, a.runtimeVersion)
 	a.emit.Ready(adapterutil.ReadyFrame{
@@ -335,7 +386,6 @@ func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Wr
 		Provider:       a.model.Provider,
 		RuntimeVersion: a.runtimeVersion,
 	})
-	a.lastAdvertisedSession = a.sessionID
 	if a.sessionID != "" {
 		_ = writeFileAtomic(filepath.Join(a.configDir, "session.txt"), []byte(a.sessionID+"\n"), 0o600)
 	}
@@ -538,28 +588,318 @@ func (a *Adapter) probeVersion() string {
 	return adapterutil.Truncate(line, 120)
 }
 
-// runArgs builds the per-turn `opencode run` argv. Caller-provided extra args
-// come first; the flags the adapter depends on (JSONL format, standalone
-// private server, --auto, the resolved model and the session) come last so they
-// cannot be silently overridden.
-func (a *Adapter) runArgs() []string {
-	args := []string{"run"}
+// serverArgs builds the resident server argv. Caller-provided extra args come
+// first; the flags the driver depends on come last so they win.
+func (a *Adapter) serverArgs() []string {
+	args := []string{"serve"}
 	args = append(args, a.cfg.RuntimeArgs...)
 	args = append(args, a.cfg.OpencodeArgs...)
-	args = append(args,
-		"--standalone",
-		"--format", "json",
-		"--auto",
-		"--model", a.model.Full,
-	)
-	// Only pass --session when we have an id that already exists (learned from
-	// the previous turn or restored from the persisted agent record). OpenCode
-	// v2.0.32 reports a bogus "Free usage limit reached" for `--session <new>`
-	// on free models; the first turn creates the session implicitly instead.
-	if a.sessionID != "" {
-		args = append(args, "--session", a.sessionID)
-	}
+	args = append(args, "--stdio", "--port", "0", "--hostname", "127.0.0.1")
 	return args
+}
+
+func randomToken(n int) (string, error) {
+	buf := make([]byte, n)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(buf), nil
+}
+
+// startServer spawns the resident `opencode serve --stdio` process and waits
+// for its URL line. Only loopback URLs are accepted.
+func (a *Adapter) startServer(ctx context.Context) error {
+	pw, err := randomToken(32)
+	if err != nil {
+		return fmt.Errorf("generate server password: %w", err)
+	}
+	a.password = pw
+	args := a.serverArgs()
+	cmd := exec.Command(a.bin, args...)
+	cmd.Dir = a.cwd
+	env := make([]string, 0, len(a.childEnv())+2)
+	for _, kv := range a.childEnv() {
+		if strings.HasPrefix(kv, "OPENCODE_PASSWORD=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	cmd.Env = append(env, "OPENCODE_PASSWORD="+a.password)
+	cmd.Stderr = a.stderrTail
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("opencode server stdout: %w", err)
+	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return fmt.Errorf("opencode server stdin: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start opencode serve: %w", err)
+	}
+	a.cmd = cmd
+	a.stdin = stdin
+	adapterutil.WriteAgentPID(a.agentDir, cmd.Process.Pid)
+
+	reader := bufio.NewReaderSize(stdout, 1<<20)
+	type firstLine struct {
+		line []byte
+		err  error
+	}
+	lineCh := make(chan firstLine, 1)
+	go func() {
+		line, err := reader.ReadBytes('\n')
+		lineCh <- firstLine{line: line, err: err}
+	}()
+	var raw []byte
+	select {
+	case got := <-lineCh:
+		if got.err != nil && len(got.line) == 0 {
+			a.abortServer()
+			return fmt.Errorf("read opencode server url: %w", got.err)
+		}
+		raw = got.line
+	case <-time.After(serverStartGrace):
+		a.abortServer()
+		return fmt.Errorf("opencode server did not print its url within %s", serverStartGrace)
+	case <-ctx.Done():
+		a.abortServer()
+		return ctx.Err()
+	}
+	var announced struct {
+		URL string `json:"url"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(raw), &announced); err != nil || announced.URL == "" {
+		a.abortServer()
+		return fmt.Errorf("opencode server url line is invalid: %s", adapterutil.Truncate(strings.TrimSpace(string(raw)), 200))
+	}
+	parsed, err := url.Parse(announced.URL)
+	if err != nil || parsed.Scheme != "http" || parsed.Hostname() != "127.0.0.1" || parsed.Port() == "" {
+		a.abortServer()
+		return fmt.Errorf("opencode server announced a non-loopback url (refusing): %q", adapterutil.Truncate(announced.URL, 120))
+	}
+	if strings.TrimSpace(parsed.Path) != "" && parsed.Path != "/" {
+		a.abortServer()
+		return fmt.Errorf("opencode server url has an unexpected path")
+	}
+	a.baseURL = "http://" + parsed.Host
+	go a.drainStdout(reader, stdout)
+	a.startWaiter()
+	a.logf("opencode server started pid=%d version=%s", cmd.Process.Pid, a.runtimeVersion)
+	return nil
+}
+
+// drainStdout keeps reading server stdout (diagnostics) so the pipe can never
+// fill up and block the server. Log lines are not expected without --print-logs.
+func (a *Adapter) drainStdout(reader *bufio.Reader, stdout io.ReadCloser) {
+	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(make([]byte, 16*1024), 1<<20)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line != "" {
+			a.logf("opencode server stdout: %s", adapterutil.Truncate(line, 400))
+		}
+	}
+	_ = stdout.Close()
+}
+
+// startWaiter starts the single cmd.Wait goroutine that reaps the server and
+// closes serverDone. startWaiter must only be called once stdout reading is no
+// longer needed (or after startup failed and the process is being killed).
+func (a *Adapter) startWaiter() {
+	if a.cmd == nil {
+		return
+	}
+	a.waitOnce.Do(func() { go a.waitServer() })
+}
+
+// abortServer reaps and kills a server that failed startup.
+func (a *Adapter) abortServer() {
+	if a.cmd == nil {
+		return
+	}
+	a.startWaiter()
+	a.killServerNow()
+}
+
+func (a *Adapter) waitServer() {
+	err := a.cmd.Wait()
+	a.serverMu.Lock()
+	a.serverErr = err
+	a.serverMu.Unlock()
+	adapterutil.RemoveAgentPID(a.agentDir, 0)
+	close(a.serverDone)
+}
+
+func (a *Adapter) serverExitError() error {
+	a.serverMu.Lock()
+	defer a.serverMu.Unlock()
+	return a.serverErr
+}
+
+func (a *Adapter) signalGroup(sig syscall.Signal) {
+	cmd := a.cmd
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	pid := cmd.Process.Pid
+	if err := syscall.Kill(-pid, sig); err != nil {
+		_ = cmd.Process.Signal(sig)
+	}
+}
+
+// killServerNow force-kills the server process group (panic / fatal / grace
+// expiry paths). The waiter closes serverDone so cleanup does not block.
+func (a *Adapter) killServerNow() {
+	a.signalGroup(syscall.SIGKILL)
+	if a.stdin != nil {
+		_ = a.stdin.Close()
+	}
+}
+
+// cleanup terminates the resident server (if still running): close stdin so
+// the stdio-mode server exits by itself, then SIGTERM/SIGKILL the process
+// group after the grace periods. Idempotent and safe to call from any path.
+func (a *Adapter) cleanup() {
+	a.cleanupOnce.Do(func() {
+		a.stopOnce.Do(func() { close(a.stopCh) })
+		if a.sseCancel != nil {
+			a.sseCancel()
+		}
+		if a.turn != nil && a.turn.timer != nil {
+			a.turn.timer.Stop()
+		}
+		a.turn = nil
+		if a.cancelTimer != nil {
+			a.cancelTimer.Stop()
+			a.cancelTimer = nil
+		}
+		if a.stdin != nil {
+			_ = a.stdin.Close()
+		}
+		if a.cmd != nil && a.cmd.Process != nil {
+			a.startWaiter()
+			select {
+			case <-a.serverDone:
+			case <-time.After(shutdownGrace):
+				a.signalGroup(syscall.SIGTERM)
+				select {
+				case <-a.serverDone:
+				case <-time.After(killGrace):
+					a.signalGroup(syscall.SIGKILL)
+					select {
+					case <-a.serverDone:
+					case <-time.After(killGrace):
+					}
+				}
+			}
+		}
+		a.cmd = nil
+		a.transport.CloseIdleConnections()
+		adapterutil.RemoveAgentPID(a.agentDir, 0)
+	})
+}
+
+func (a *Adapter) stopping() bool {
+	select {
+	case <-a.stopCh:
+		return true
+	default:
+		return false
+	}
+}
+
+// ---------------------------------------------------------------------------
+// HTTP client (v2 API)
+// ---------------------------------------------------------------------------
+
+func (a *Adapter) authHeader() string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte("opencode:"+a.password))
+}
+
+func (a *Adapter) doJSON(ctx context.Context, method, path string, body any, timeout time.Duration) (int, []byte, error) {
+	var reader io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return 0, nil, fmt.Errorf("encode request: %w", err)
+		}
+		reader = bytes.NewReader(data)
+	}
+	reqCtx := ctx
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		reqCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	req, err := http.NewRequestWithContext(reqCtx, method, a.baseURL+path, reader)
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Authorization", a.authHeader())
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := a.httpClient.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return resp.StatusCode, nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return resp.StatusCode, data, fmt.Errorf("%s %s: HTTP %d: %s", method, path, resp.StatusCode,
+			adapterutil.Truncate(strings.TrimSpace(string(data)), 300))
+	}
+	return resp.StatusCode, data, nil
+}
+
+// createSession creates a fresh OpenCode session, or resumes the persisted one
+// by passing its id (POST /api/session returns an existing session unchanged).
+func (a *Adapter) createSession(ctx context.Context) error {
+	body := map[string]any{
+		"title":       "ag-" + a.cfg.AgentID,
+		"model":       map[string]any{"providerID": a.model.Provider, "id": a.model.Model},
+		"location":    map[string]any{"directory": a.cwd},
+		"permissions": buildPermissionRules(a.cfg.PermissionMode, a.cwd),
+	}
+	requestedID := a.sessionID
+	if requestedID != "" {
+		body["id"] = requestedID
+	}
+	_, data, err := a.doJSON(ctx, http.MethodPost, "/api/session", body, sessionCreateTimeout)
+	if err != nil {
+		return err
+	}
+	var resp struct {
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return fmt.Errorf("decode session response: %w", err)
+	}
+	if resp.Data.ID == "" {
+		return errors.New("session response has no id")
+	}
+	if requestedID != "" && resp.Data.ID != requestedID {
+		return fmt.Errorf("resume session %q failed: server returned %q", requestedID, resp.Data.ID)
+	}
+	a.sessionID = resp.Data.ID
+	return nil
+}
+
+// postPrompt enqueues one user message in the session. delivery is "queue"
+// (start/continue as a new turn) or "steer" (inject into the running turn).
+func (a *Adapter) postPrompt(text, delivery string) error {
+	path := "/api/session/" + url.PathEscape(a.sessionID) + "/prompt"
+	_, _, err := a.doJSON(context.Background(), http.MethodPost, path,
+		map[string]any{"text": text, "delivery": delivery}, promptTimeout)
+	return err
 }
 
 // ---------------------------------------------------------------------------
@@ -571,13 +911,13 @@ func (a *Adapter) readStdin(r io.Reader) {
 	for in := range commands {
 		select {
 		case a.cmds <- in:
-		case <-a.closed:
+		case <-a.stopCh:
 			return
 		}
 	}
 	select {
 	case a.cmds <- adapterproto.Inbound{Type: "__eof"}:
-	case <-a.closed:
+	case <-a.stopCh:
 	}
 }
 
@@ -590,12 +930,17 @@ func (a *Adapter) loop(ctx context.Context) {
 				return
 			}
 			a.handleInbound(in)
-		case line := <-a.events:
-			a.handleEventLine(line)
-		case ev := <-a.childExit:
-			a.onChildExit(ev)
-		case <-a.timeouts:
-			a.onTurnTimeout()
+		case ev := <-a.sseCh:
+			a.handleEvent(ev)
+		case err := <-a.sseErr:
+			a.onSSEError(err)
+		case <-a.serverDone:
+			a.handleServerExit()
+			return
+		case requestID := <-a.timeouts:
+			a.onTurnTimeout(requestID)
+		case requestID := <-a.forceEnd:
+			a.onForceEnd(requestID)
 		case <-ctx.Done():
 			a.shutdown()
 			return
@@ -647,9 +992,21 @@ func (a *Adapter) handleSend(in adapterproto.Inbound) {
 		a.emit.SendResult(in.RequestID, false, "", false, "UNSUPPORTED_MODE", "opencode adapter does not support mode "+mode)
 		return
 	}
-	// OpenCode `run` is one-shot: a steer cannot be injected into the running
-	// turn. It is queued as the next followup turn and the degradation is
-	// reported explicitly (D2 §1.3: steer may degrade, never silently).
+	// Steer into the running turn: OpenCode's inbox delivery:"steer" is
+	// injected before the agent's next model call without starting a new turn.
+	if mode == "steer" && a.turn != nil {
+		if err := a.postPrompt(in.Text, "steer"); err != nil {
+			message := a.sanitize("opencode steer: " + err.Error())
+			a.emit.SendResult(in.RequestID, false, "", false, "STEER_FAILED", message)
+			return
+		}
+		a.turn.steers++
+		a.logf("steer accepted requestId=%s active=%s", in.RequestID, a.turn.requestID)
+		a.emit.SendResult(in.RequestID, true, "steer", false, "", "")
+		return
+	}
+	// Followups and idle steers run as separate turns; an idle steer is
+	// explicitly reported as degraded to followup (never silently).
 	applied := "followup"
 	degraded := mode == "steer"
 	if a.turn != nil || len(a.queue) > 0 {
@@ -677,69 +1034,91 @@ func (a *Adapter) handleCancel(in adapterproto.Inbound) {
 	if a.turn.timer != nil {
 		a.turn.timer.Stop()
 	}
-	// Killing the process group is the only interrupt the one-shot CLI offers;
-	// the session (and the previous completed turns) remains resumable.
-	a.signalChild(a.cmd, syscall.SIGKILL)
+	a.requestInterrupt(a.turn.requestID)
 }
 
-func (a *Adapter) onTurnTimeout() {
-	if a.turn == nil || a.turn.timedOut || a.turn.cancelRequested {
+func (a *Adapter) onTurnTimeout(requestID string) {
+	if a.turn == nil || a.turn.requestID != requestID || a.turn.timedOut || a.turn.cancelRequested {
 		return
 	}
 	a.turn.timedOut = true
 	if a.turn.timer != nil {
 		a.turn.timer.Stop()
 	}
-	a.signalChild(a.cmd, syscall.SIGKILL)
+	a.requestInterrupt(requestID)
 }
 
-func (a *Adapter) startTurn(in adapterproto.Inbound, appliedAs string, degraded, alreadyReported bool) {
-	requestID := in.RequestID
-	cmd := exec.Command(a.bin, a.runArgs()...)
-	cmd.Dir = a.cwd
-	cmd.Env = a.childEnv()
-	cmd.Stdin = strings.NewReader(in.Text)
-	cmd.Stderr = a.stderrTail
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	stdout, pipeErr := cmd.StdoutPipe()
-	if pipeErr == nil {
-		pipeErr = cmd.Start()
-	}
-	if pipeErr != nil {
-		message := a.sanitize("start opencode: " + pipeErr.Error())
-		if alreadyReported {
-			// The hub already got send_result ok while this send was queued.
-			a.emit.Event("turn.start", map[string]any{"requestId": requestID})
-			a.emit.Event("error", map[string]any{"code": "SPAWN_FAILED", "message": adapterutil.Truncate(message, 2000)})
-			a.emit.Event("turn.end", map[string]any{"reason": "error", "requestId": requestID})
-		} else {
-			a.emit.SendResult(requestID, false, "", false, "SPAWN_FAILED", message)
-		}
-		a.dispatchNextQueued()
-		return
-	}
-	a.seq++
-	gen := a.seq
-	a.cmd = cmd
-	a.stderrTail.Reset()
-	adapterutil.WriteAgentPID(a.agentDir, cmd.Process.Pid)
-
-	turn := &turnState{requestID: requestID, startedAt: time.Now()}
-	a.turn = turn
-	if a.turnTimeout > 0 {
-		turn.timer = time.AfterFunc(a.turnTimeout, func() {
+// requestInterrupt asks the server to stop the running execution. If the
+// server does not confirm with execution.interrupted within interruptGrace,
+// onForceEnd kills the server process group (the driver then exits with an
+// error so the supervisor restarts it).
+func (a *Adapter) requestInterrupt(requestID string) {
+	sid := a.sessionID
+	if a.cancelTimer == nil {
+		a.cancelTimer = time.AfterFunc(interruptGrace, func() {
 			select {
-			case a.timeouts <- struct{}{}:
+			case a.forceEnd <- requestID:
 			default:
 			}
 		})
 	}
-	go a.readChild(gen, cmd, stdout)
+	go func() {
+		path := "/api/session/" + url.PathEscape(sid) + "/interrupt"
+		if _, _, err := a.doJSON(context.Background(), http.MethodPost, path, nil, interruptHTTPTimeout); err != nil {
+			a.logf("interrupt request failed: %v", err)
+			select {
+			case a.forceEnd <- requestID:
+			default:
+			}
+		}
+	}()
+}
+
+func (a *Adapter) onForceEnd(requestID string) {
+	t := a.turn
+	if t == nil || t.requestID != requestID {
+		return
+	}
+	a.logf("interrupt grace expired for requestId=%s; killing opencode server", requestID)
+	a.finishTurn()
+	a.killServerNow()
+}
+
+func (a *Adapter) startTurn(in adapterproto.Inbound, appliedAs string, degraded, alreadyReported bool) {
+	requestID := in.RequestID
+	t0 := time.Now()
+	if err := a.postPrompt(in.Text, "queue"); err != nil {
+		message := a.sanitize("opencode prompt: " + err.Error())
+		if alreadyReported {
+			a.emit.Event("turn.start", map[string]any{"requestId": requestID})
+			a.emit.Event("error", map[string]any{"code": "PROMPT_FAILED", "message": adapterutil.Truncate(message, 2000)})
+			a.emit.Event("turn.end", map[string]any{"reason": "error", "requestId": requestID})
+		} else {
+			a.emit.SendResult(requestID, false, "", false, "SPAWN_FAILED", message)
+			a.dispatchNextQueued()
+		}
+		return
+	}
+	turn := &turnState{
+		requestID:   requestID,
+		startedAt:   t0,
+		toolNames:   map[string]string{},
+		toolStarted: map[string]bool{},
+	}
+	a.turn = turn
+	if a.turnTimeout > 0 {
+		turn.timer = time.AfterFunc(a.turnTimeout, func() {
+			select {
+			case a.timeouts <- requestID:
+			default:
+			}
+		})
+	}
 	if !alreadyReported {
 		a.emit.SendResult(requestID, true, appliedAs, degraded, "", "")
 	}
+	a.logf("turn started requestId=%s model=%s session=%s", requestID, a.model.Full, a.sessionID)
 	a.emit.Event("turn.start", map[string]any{"requestId": requestID})
-	a.logf("turn started requestId=%s pid=%d model=%s session=%s", requestID, cmd.Process.Pid, a.model.Full, a.sessionID)
 }
 
 func (a *Adapter) dispatchNextQueued() {
@@ -750,129 +1129,18 @@ func (a *Adapter) dispatchNextQueued() {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// child stdout (JSONL) → normalized events
-// ---------------------------------------------------------------------------
-
-func (a *Adapter) readChild(gen int, cmd *exec.Cmd, stdout io.ReadCloser) {
-	scanner := bufio.NewScanner(stdout)
-	scanner.Buffer(make([]byte, 64*1024), maxLineBytes)
-readLoop:
-	for scanner.Scan() {
-		line := append([]byte(nil), scanner.Bytes()...)
-		select {
-		case a.events <- line:
-		case <-a.closed:
-			break readLoop
-		}
-	}
-	scanErr := scanner.Err()
-	err := cmd.Wait()
-	adapterutil.RemoveAgentPID(a.agentDir, cmd.Process.Pid)
-	if scanErr != nil && err == nil {
-		err = fmt.Errorf("read opencode stdout: %w", scanErr)
-	}
-	ev := childExit{gen: gen, err: err, stderr: a.stderrTail.String()}
-	// Always deliver the exit event: shutdown() waits on this channel after
-	// closing a.closed, and the buffered channel never blocks for the single
-	// active child.
-	a.childExit <- ev
-}
-
-// opencodeLine is the subset of `opencode run --format json` JSONL we consume.
-type opencodeLine struct {
-	Type      string          `json:"type"`
-	SessionID string          `json:"sessionID"`
-	Part      json.RawMessage `json:"part"`
-	Error     *opencodeError  `json:"error"`
-}
-
-type opencodeError struct {
-	Type    string `json:"type"`
-	Message string `json:"message"`
-	Status  int    `json:"status"`
-}
-
-type opencodePart struct {
-	Type  string `json:"type"`
-	Text  string `json:"text"`
-	Tool  string `json:"tool"`
-	ID    string `json:"id"`
-	State *struct {
-		Status string `json:"status"`
-	} `json:"state"`
-}
-
-func (a *Adapter) handleEventLine(line []byte) {
-	var ev opencodeLine
-	if err := json.Unmarshal(line, &ev); err != nil {
-		a.logf("unparsed opencode stdout line: %v", err)
+func (a *Adapter) setTurnError(code, message string, retryable bool) {
+	if a.turn == nil {
 		return
 	}
-	if ev.SessionID != "" && ev.SessionID != a.sessionID {
-		a.logf("opencode reported session %s (adapter session %s)", ev.SessionID, a.sessionID)
-		a.sessionID = ev.SessionID
-	}
-	switch ev.Type {
-	case "text":
-		var part opencodePart
-		if json.Unmarshal(ev.Part, &part) != nil || part.Text == "" {
-			return
-		}
-		if a.turn != nil {
-			a.emit.Event("text", map[string]any{"text": part.Text})
-		}
-	case "tool_use":
-		var part opencodePart
-		if json.Unmarshal(ev.Part, &part) != nil {
-			return
-		}
-		ok := part.State != nil && part.State.Status == "completed"
-		a.emit.Event("status", map[string]any{
-			"phase":      "tool_end",
-			"tool":       part.Tool,
-			"toolCallId": part.ID,
-			"ok":         ok,
-		})
-	case "error":
-		if ev.Error == nil {
-			a.recordError(&opencodeError{Type: "error", Message: "opencode reported an unspecified error"})
-			return
-		}
-		a.recordError(ev.Error)
-	case "step_start", "step_finish":
-		// step_finish carries token/cost bookkeeping; the hub event model does
-		// not consume it. step_start marks a model/tool step inside the turn.
-	case "":
-		a.logf("opencode JSONL line without type")
-	default:
-		a.logf("unhandled opencode event type=%q", ev.Type)
-	}
+	a.turn.errCode = code
+	a.turn.errMessage = a.sanitize(message)
+	a.turn.errRetryable = retryable
 }
 
-// classifyProviderError maps an OpenCode JSONL error onto the D2 error model.
-func classifyProviderError(e *opencodeError) (code string, retryable bool) {
-	if e == nil {
-		return "TURN_FAILED", false
-	}
-	typ := strings.ToLower(e.Type)
-	msg := strings.ToLower(e.Message)
-	switch {
-	case e.Status == 429 || strings.Contains(typ, "quota") || strings.Contains(typ, "rate") ||
-		strings.Contains(msg, "usage limit") || strings.Contains(msg, "rate limit"):
-		return "TURN_FAILED", true
-	case e.Status == 401 || e.Status == 403 || strings.Contains(typ, "auth") ||
-		strings.Contains(msg, "unauthorized") || strings.Contains(msg, "api key") || strings.Contains(msg, "not logged in"):
-		return "AUTH_REQUIRED", false
-	case strings.Contains(msg, "model") && (strings.Contains(msg, "not found") || strings.Contains(msg, "not exist") || strings.Contains(msg, "invalid")):
-		return "RUNTIME_VERSION_UNSUPPORTED", false
-	default:
-		return "TURN_FAILED", false
-	}
-}
-
-func (a *Adapter) recordError(e *opencodeError) {
-	if a.turn == nil {
+// recordTurnError maps a structured OpenCode error onto the D2 error model.
+func (a *Adapter) recordTurnError(e *opencodeError) {
+	if a.turn == nil || e == nil {
 		return
 	}
 	code, retryable := classifyProviderError(e)
@@ -891,49 +1159,9 @@ func (a *Adapter) recordError(e *opencodeError) {
 	a.turn.errRetryable = retryable
 }
 
-// advertiseSession publishes a session id learned from the vendor JSONL via a
-// follow-up ready frame. The hub supervisor updates its session from ready
-// frames only (an event-timestamp field is not trusted for session state), and
-// emitting it before turn.end makes the corresponding turn.finished event carry
-// the new session id.
-func (a *Adapter) advertiseSession() {
-	if a.sessionID == "" || a.sessionID == a.lastAdvertisedSession {
-		return
-	}
-	a.lastAdvertisedSession = a.sessionID
-	a.emit.Ready(adapterutil.ReadyFrame{
-		Runtime:        Name,
-		SessionID:      a.sessionID,
-		Resumed:        a.resumed,
-		Model:          a.model.Model,
-		Provider:       a.model.Provider,
-		RuntimeVersion: a.runtimeVersion,
-	})
-	_ = writeFileAtomic(filepath.Join(a.configDir, "session.txt"), []byte(a.sessionID+"\n"), 0o600)
-	a.logf("session discovered: %s", a.sessionID)
-}
-
-func (a *Adapter) onChildExit(ev childExit) {
-	if a.cmd == nil && a.turn == nil {
-		return
-	}
-	// All stdout lines were enqueued before the childExit event; drain them
-	// before deciding how the turn ended.
-	for {
-		select {
-		case line := <-a.events:
-			a.handleEventLine(line)
-			continue
-		default:
-		}
-		break
-	}
-	a.cmd = nil
-	// The first turn's JSONL carries the session id OpenCode created
-	// implicitly. Publish it via a second ready frame before turn.end so the
-	// supervisor's session (and the subsequent turn.finished event) already
-	// carry it — stop/start and idle sleep/wake can then resume this session.
-	a.advertiseSession()
+// finishTurn emits the terminal error (if any) and turn.end for the active
+// turn, then starts the next queued send.
+func (a *Adapter) finishTurn() {
 	t := a.turn
 	if t == nil {
 		return
@@ -941,8 +1169,11 @@ func (a *Adapter) onChildExit(ev childExit) {
 	if t.timer != nil {
 		t.timer.Stop()
 	}
+	if a.cancelTimer != nil {
+		a.cancelTimer.Stop()
+		a.cancelTimer = nil
+	}
 	a.turn = nil
-
 	reason := "end_turn"
 	switch {
 	case t.cancelRequested:
@@ -961,90 +1192,36 @@ func (a *Adapter) onChildExit(ev childExit) {
 			"message":   adapterutil.Truncate(t.errMessage, 2000),
 			"retryable": t.errRetryable,
 		})
-	case ev.err != nil:
-		reason = "error"
-		message := "opencode exited with error: " + ev.err.Error()
-		if tail := strings.TrimSpace(a.sanitize(ev.stderr)); tail != "" {
-			message += "; stderr tail: " + adapterutil.Truncate(tail, 800)
-		}
-		a.emit.Event("error", map[string]any{
-			"code":      "RUNTIME_EXIT",
-			"message":   adapterutil.Truncate(message, 2000),
-			"retryable": false,
-		})
 	}
-	a.logf("turn finished requestId=%s reason=%s", t.requestID, reason)
-	a.emit.Event("turn.end", map[string]any{
+	data := map[string]any{
 		"reason":     reason,
 		"requestId":  t.requestID,
 		"durationMs": time.Since(t.startedAt).Milliseconds(),
-	})
-	a.dispatchNextQueued()
-}
-
-// ---------------------------------------------------------------------------
-// lifecycle
-// ---------------------------------------------------------------------------
-
-func (a *Adapter) closeClosed() {
-	a.closeOnce.Do(func() { close(a.closed) })
-}
-
-func (a *Adapter) signalChild(cmd *exec.Cmd, sig syscall.Signal) {
-	if cmd == nil || cmd.Process == nil {
-		return
 	}
-	pid := cmd.Process.Pid
-	if err := syscall.Kill(-pid, sig); err != nil {
-		_ = cmd.Process.Signal(sig)
-		return
+	if t.steers > 0 {
+		data["steers"] = t.steers
+	}
+	if t.toolCalls > 0 {
+		data["toolCalls"] = t.toolCalls
+	}
+	if t.usage != nil {
+		data["usage"] = t.usage
+	}
+	a.logf("turn finished requestId=%s reason=%s", t.requestID, reason)
+	a.emit.Event("turn.end", data)
+	if !a.finished {
+		a.dispatchNextQueued()
 	}
 }
 
-// shutdown is the graceful stop path: SIGTERM the process group, wait up to
-// shutdownGrace, then SIGKILL. The session itself stays in OpenCode's DB.
+// shutdown is the graceful stop path (stop command / stdin EOF / ctx cancel).
 func (a *Adapter) shutdown() {
 	if a.finished {
 		return
 	}
 	a.finished = true
-	if a.turn != nil && a.turn.timer != nil {
-		a.turn.timer.Stop()
-	}
-	a.turn = nil
 	a.queue = nil
-	a.closeClosed()
-	cmd := a.cmd
-	if cmd != nil && cmd.Process != nil {
-		pid := cmd.Process.Pid
-		a.signalChild(cmd, syscall.SIGTERM)
-		select {
-		case <-a.childExit:
-		case <-time.After(shutdownGrace):
-			a.signalChild(cmd, syscall.SIGKILL)
-			select {
-			case <-a.childExit:
-			case <-time.After(killGrace):
-			}
-		}
-		adapterutil.RemoveAgentPID(a.agentDir, pid)
-	}
-	a.cmd = nil
-}
-
-// killChildNow force-kills the current process group and waits briefly for the
-// childExit event so no vendor process outlives the driver (panic / fatal path).
-func (a *Adapter) killChildNow() {
-	cmd := a.cmd
-	if cmd == nil || cmd.Process == nil {
-		return
-	}
-	a.signalChild(cmd, syscall.SIGKILL)
-	select {
-	case <-a.childExit:
-	case <-time.After(killGrace):
-	}
-	a.cmd = nil
+	a.cleanup()
 }
 
 func (a *Adapter) fatal(code, message string) {
@@ -1056,16 +1233,611 @@ func (a *Adapter) fatal(code, message string) {
 	a.fatalMsg = code + ": " + message
 	a.emit.Fatal(code, adapterutil.Truncate(message, 3000))
 	a.finished = true
-	a.closeClosed()
-	if a.turn != nil && a.turn.timer != nil {
-		a.turn.timer.Stop()
+	if a.cmd != nil {
+		a.killServerNow()
 	}
-	a.turn = nil
-	a.killChildNow()
 }
 
-// sanitize removes token/secret-looking environment values from diagnostics.
-// The hub log and error events must never leak a credential.
+// handleServerExit runs when the resident server process exits on its own.
+// If it was not requested, the active turn fails with RUNTIME_EXIT and the
+// driver returns an error so the supervisor restarts it (the session id is
+// persisted in the agent state and reused for resume).
+func (a *Adapter) handleServerExit() {
+	if a.finished {
+		return
+	}
+	a.finished = true
+	err := a.serverExitError()
+	msg := "opencode server exited unexpectedly"
+	if err != nil {
+		msg += ": " + err.Error()
+	}
+	if tail := strings.TrimSpace(a.sanitize(a.stderrTail.String())); tail != "" {
+		msg += "; stderr tail: " + adapterutil.Truncate(tail, 800)
+	}
+	if a.turn != nil {
+		a.setTurnError("RUNTIME_EXIT", msg, false)
+		a.finishTurn()
+	}
+	a.runErr = errors.New(msg)
+	a.queue = nil
+}
+
+// ---------------------------------------------------------------------------
+// SSE event stream
+// ---------------------------------------------------------------------------
+
+type opencodeEvent struct {
+	Type string          `json:"type"`
+	Data json.RawMessage `json:"data"`
+}
+
+func parseSSEEvent(payload string) (opencodeEvent, error) {
+	var ev opencodeEvent
+	raw := []byte(strings.TrimSpace(payload))
+	if len(raw) == 0 {
+		return ev, errors.New("empty SSE event")
+	}
+	// Real v2 encodes the event as a JSON string inside the SSE data field;
+	// accept a bare JSON object as well (future-proof / test doubles).
+	if raw[0] == '"' {
+		var inner string
+		if err := json.Unmarshal(raw, &inner); err != nil {
+			return ev, err
+		}
+		raw = []byte(inner)
+	}
+	if err := json.Unmarshal(raw, &ev); err != nil {
+		return ev, err
+	}
+	if ev.Type == "" {
+		return ev, errors.New("event without type")
+	}
+	return ev, nil
+}
+
+func (a *Adapter) readSSE(ctx context.Context) {
+	client := &http.Client{Transport: a.transport}
+	for {
+		if a.stopping() {
+			return
+		}
+		err := a.readSSEOnce(ctx, client)
+		if a.stopping() {
+			return
+		}
+		if err == nil {
+			err = errors.New("event stream closed")
+		}
+		a.logf("opencode event stream ended: %v", err)
+		select {
+		case a.sseErr <- err:
+		default:
+		}
+		select {
+		case <-a.stopCh:
+			return
+		case <-time.After(sseReconnectDelay):
+		}
+	}
+}
+
+func (a *Adapter) readSSEOnce(ctx context.Context, client *http.Client) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.baseURL+"/api/event", nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", a.authHeader())
+	req.Header.Set("Accept", "text/event-stream")
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("GET /api/event: HTTP %d: %s", resp.StatusCode, adapterutil.Truncate(strings.TrimSpace(string(body)), 200))
+	}
+	a.sseReadyOnce.Do(func() { close(a.sseReady) })
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 64*1024), maxLineBytes)
+	var data []string
+	for scanner.Scan() {
+		line := strings.TrimRight(scanner.Text(), "\r")
+		switch {
+		case strings.HasPrefix(line, "data:"):
+			value := strings.TrimPrefix(line, "data:")
+			value = strings.TrimPrefix(value, " ")
+			data = append(data, value)
+		case line == "":
+			if len(data) == 0 {
+				continue
+			}
+			payload := strings.Join(data, "\n")
+			data = data[:0]
+			ev, err := parseSSEEvent(payload)
+			if err != nil {
+				a.logf("unhandled opencode SSE payload: %v", err)
+				continue
+			}
+			select {
+			case a.sseCh <- ev:
+			case <-a.stopCh:
+				return nil
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	return io.EOF
+}
+
+func (a *Adapter) onSSEError(err error) {
+	if a.finished || err == nil {
+		return
+	}
+	a.logf("opencode event stream error: %v", err)
+	if a.turn == nil {
+		// Idle: the reader retries with a short backoff; no turn to fail.
+		return
+	}
+	// A dying server tears down the SSE stream and exits at almost the same
+	// moment; give the waiter a short window so a crash is reported as
+	// RUNTIME_EXIT (server exited) instead of a bare stream disconnect.
+	select {
+	case <-a.serverDone:
+		a.handleServerExit()
+		return
+	case <-time.After(150 * time.Millisecond):
+	}
+	// Losing the event stream mid-turn means we could miss the execution end
+	// and leave the turn hanging; fail visibly and let the supervisor restart.
+	a.finished = true
+	a.setTurnError("RUNTIME_EXIT", "opencode event stream disconnected: "+err.Error(), true)
+	a.finishTurn()
+	a.runErr = fmt.Errorf("opencode event stream disconnected: %w", err)
+	a.queue = nil
+}
+
+// ---------------------------------------------------------------------------
+// SSE event → normalized hub events
+// ---------------------------------------------------------------------------
+
+type sessionEventData struct {
+	SessionID string `json:"sessionID"`
+}
+
+type textDeltaEvent struct {
+	SessionID string `json:"sessionID"`
+	Delta     string `json:"delta"`
+}
+
+type toolEvent struct {
+	SessionID string         `json:"sessionID"`
+	ID        string         `json:"id"`
+	Name      string         `json:"name"`
+	Error     *opencodeError `json:"error"`
+}
+
+type usageEventData struct {
+	SessionID string          `json:"sessionID"`
+	Cost      json.RawMessage `json:"cost"`
+	Tokens    json.RawMessage `json:"tokens"`
+}
+
+type failedEventData struct {
+	SessionID string        `json:"sessionID"`
+	Error     opencodeError `json:"error"`
+}
+
+type interruptedEventData struct {
+	SessionID string `json:"sessionID"`
+	Reason    string `json:"reason"`
+}
+
+func (a *Adapter) eventForSession(ev opencodeEvent) bool {
+	var d sessionEventData
+	if err := json.Unmarshal(ev.Data, &d); err != nil || d.SessionID == "" {
+		return false
+	}
+	return d.SessionID == a.sessionID
+}
+
+func (a *Adapter) toolNameLocked(id, name string) string {
+	if a.turn == nil {
+		return name
+	}
+	if name != "" {
+		a.turn.toolNames[id] = name
+	}
+	if stored := a.turn.toolNames[id]; stored != "" {
+		return stored
+	}
+	return id
+}
+
+func (a *Adapter) handleEvent(ev opencodeEvent) {
+	switch ev.Type {
+	case "session.text.delta":
+		if a.turn == nil || !a.eventForSession(ev) {
+			return
+		}
+		var d textDeltaEvent
+		if json.Unmarshal(ev.Data, &d) != nil || d.Delta == "" {
+			return
+		}
+		a.emit.Event("text", map[string]any{"text": d.Delta})
+
+	case "session.tool.input.started":
+		if a.turn == nil || !a.eventForSession(ev) {
+			return
+		}
+		var d toolEvent
+		if json.Unmarshal(ev.Data, &d) != nil || d.ID == "" {
+			return
+		}
+		name := a.toolNameLocked(d.ID, d.Name)
+		if !a.turn.toolStarted[d.ID] {
+			a.turn.toolStarted[d.ID] = true
+			a.turn.toolCalls++
+			a.emit.Event("status", map[string]any{"phase": "tool_start", "tool": name, "toolCallId": d.ID})
+		}
+
+	case "session.tool.called":
+		if a.turn == nil || !a.eventForSession(ev) {
+			return
+		}
+		var d toolEvent
+		if json.Unmarshal(ev.Data, &d) != nil || d.ID == "" || a.turn.toolStarted[d.ID] {
+			return
+		}
+		a.turn.toolStarted[d.ID] = true
+		a.turn.toolCalls++
+		a.emit.Event("status", map[string]any{"phase": "tool_start", "tool": a.toolNameLocked(d.ID, d.Name), "toolCallId": d.ID})
+
+	case "session.tool.success", "session.tool.failed":
+		if a.turn == nil || !a.eventForSession(ev) {
+			return
+		}
+		var d toolEvent
+		if json.Unmarshal(ev.Data, &d) != nil || d.ID == "" {
+			return
+		}
+		name := a.toolNameLocked(d.ID, "")
+		if !a.turn.toolStarted[d.ID] {
+			a.turn.toolStarted[d.ID] = true
+			a.turn.toolCalls++
+			a.emit.Event("status", map[string]any{"phase": "tool_start", "tool": name, "toolCallId": d.ID})
+		}
+		ok := ev.Type == "session.tool.success"
+		event := map[string]any{"phase": "tool_end", "tool": name, "toolCallId": d.ID, "ok": ok}
+		if !ok && d.Error != nil && d.Error.Message != "" {
+			event["error"] = adapterutil.Truncate(a.sanitize(d.Error.Message), 300)
+		}
+		a.emit.Event("status", event)
+
+	case "session.usage.updated":
+		if !a.eventForSession(ev) {
+			return
+		}
+		var d usageEventData
+		if json.Unmarshal(ev.Data, &d) != nil {
+			return
+		}
+		var cost, tokens any
+		if len(d.Cost) > 0 {
+			_ = json.Unmarshal(d.Cost, &cost)
+		}
+		if len(d.Tokens) > 0 {
+			_ = json.Unmarshal(d.Tokens, &tokens)
+		}
+		usage := map[string]any{"tokens": tokens, "cost": cost}
+		if a.turn != nil {
+			a.turn.usage = usage
+		}
+		a.emit.Event("usage", usage)
+
+	case "session.execution.started":
+		// turn.start is emitted by startTurn once the prompt was accepted.
+		// execution.started is informational here (and may be replayed).
+		if a.turn != nil && a.eventForSession(ev) {
+			a.logf("execution started requestId=%s", a.turn.requestID)
+		}
+
+	case "session.execution.succeeded":
+		if a.eventForSession(ev) && a.turn != nil {
+			a.finishTurn()
+		}
+
+	case "session.execution.failed":
+		if !a.eventForSession(ev) {
+			return
+		}
+		var d failedEventData
+		_ = json.Unmarshal(ev.Data, &d)
+		if a.turn == nil {
+			a.logf("execution failed without an active turn: type=%s message=%s", d.Error.Type, d.Error.Message)
+			return
+		}
+		a.recordTurnError(&d.Error)
+		a.finishTurn()
+
+	case "session.execution.interrupted":
+		if a.turn == nil || !a.eventForSession(ev) {
+			return
+		}
+		var d interruptedEventData
+		_ = json.Unmarshal(ev.Data, &d)
+		if !a.turn.cancelRequested && !a.turn.timedOut {
+			a.setTurnError("TURN_FAILED", fmt.Sprintf("opencode execution interrupted (reason=%s)", d.Reason), true)
+		}
+		a.finishTurn()
+
+	case "permission.asked":
+		a.handlePermissionAsked(ev)
+
+	default:
+		a.logf("unhandled opencode event type=%q", ev.Type)
+	}
+}
+
+// opencodeError is the structured error carried by execution/step/tool events
+// (v2 event payload) and the legacy provider error shape.
+type opencodeError struct {
+	Type    string `json:"type"`
+	Message string `json:"message"`
+	Status  int    `json:"status"`
+}
+
+// classifyProviderError maps an OpenCode structured error onto the D2 error model.
+func classifyProviderError(e *opencodeError) (code string, retryable bool) {
+	if e == nil {
+		return "TURN_FAILED", false
+	}
+	typ := strings.ToLower(e.Type)
+	msg := strings.ToLower(e.Message)
+	switch {
+	case strings.Contains(typ, "free-limit") || strings.Contains(typ, "free_limit") || strings.Contains(msg, "free usage limit"):
+		return "TURN_FAILED", true
+	case e.Status == 429 || strings.Contains(typ, "quota") || strings.Contains(typ, "rate") ||
+		strings.Contains(msg, "usage limit") || strings.Contains(msg, "rate limit"):
+		return "TURN_FAILED", true
+	case e.Status == 401 || e.Status == 403 || strings.Contains(typ, "auth") || strings.Contains(typ, "credential") ||
+		strings.Contains(msg, "unauthorized") || strings.Contains(msg, "api key") || strings.Contains(msg, "not logged in"):
+		return "AUTH_REQUIRED", false
+	case strings.Contains(typ, "model") && (strings.Contains(typ, "not") || strings.Contains(typ, "unavailable")) ||
+		strings.Contains(msg, "model") && (strings.Contains(msg, "not found") || strings.Contains(msg, "not exist") || strings.Contains(msg, "invalid") || strings.Contains(msg, "unavailable")):
+		return "RUNTIME_VERSION_UNSUPPORTED", false
+	default:
+		return "TURN_FAILED", false
+	}
+}
+
+// ---------------------------------------------------------------------------
+// permissions
+// ---------------------------------------------------------------------------
+
+// permissionRule mirrors OpenCode v2 Session.get ruleset entries:
+// {"action","resource","effect"} with effect allow|deny|ask.
+type permissionRule struct {
+	Action   string `json:"action"`
+	Resource string `json:"resource"`
+	Effect   string `json:"effect"`
+}
+
+type permissionAskedData struct {
+	ID        string   `json:"id"`
+	SessionID string   `json:"sessionID"`
+	Action    string   `json:"action"`
+	Resources []string `json:"resources"`
+	Save      []string `json:"save"`
+	Message   string   `json:"message"`
+}
+
+func normalizePermissionMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "danger-full-access", "bypasspermissions", "full":
+		return "full"
+	case "read-only", "readonly", "plan":
+		return "read-only"
+	case "", "workspace-write", "acceptedits", "default", "dontask":
+		return "workspace-write"
+	default:
+		return "workspace-write"
+	}
+}
+
+// buildPermissionRules returns the session permissions ruleset sent on
+// POST /api/session. It replaces the old `--auto` (allow everything) mode:
+//   - baseline allow keeps platform MCP tools and normal workspace tools working;
+//   - sensitive reads (hub logs/data, credential stores, .ssh) are denied;
+//   - .env reads ask (and the driver rejects them);
+//   - workspace-write additionally routes shell/edit/write through `ask`, so
+//     permissionDecision can allow workspace edits and reject unsandboxed shell;
+//   - read-only denies all mutating actions;
+//   - danger-full-access is the explicit opt-in where asks are approved.
+func buildPermissionRules(mode, cwd string) []permissionRule {
+	nm := normalizePermissionMode(mode)
+	rules := []permissionRule{
+		{Action: "*", Resource: "*", Effect: "allow"},
+		{Action: "read", Resource: "*.env", Effect: "ask"},
+		{Action: "read", Resource: "*.env.*", Effect: "ask"},
+		{Action: "read", Resource: "*hub.log*", Effect: "deny"},
+		{Action: "read", Resource: "*hub-data*", Effect: "deny"},
+		{Action: "read", Resource: "*/.agent-groups*", Effect: "deny"},
+		{Action: "read", Resource: "*auth.json*", Effect: "deny"},
+		{Action: "read", Resource: "*opencode.db*", Effect: "deny"},
+		{Action: "read", Resource: "*/.ssh/*", Effect: "deny"},
+		{Action: "read", Resource: "*id_rsa*", Effect: "deny"},
+		{Action: "read", Resource: "*id_ed25519*", Effect: "deny"},
+	}
+	switch nm {
+	case "full":
+		// Explicit opt-in: no additional asks; sensitive-read denies stay.
+	case "read-only":
+		for _, action := range []string{"edit", "write", "patch", "bash", "shell", "delete"} {
+			rules = append(rules, permissionRule{Action: action, Resource: "*", Effect: "deny"})
+		}
+	default: // workspace-write
+		for _, action := range []string{"edit", "write", "patch", "bash", "shell", "webfetch"} {
+			rules = append(rules, permissionRule{Action: action, Resource: "*", Effect: "ask"})
+		}
+	}
+	// Platform MCP tools are always allowed (they are the agent's only external
+	// channel and never touch the local filesystem).
+	for _, action := range []string{"platform_*", "mcp__platform__*", "platform.*"} {
+		rules = append(rules, permissionRule{Action: action, Resource: "*", Effect: "allow"})
+	}
+	return rules
+}
+
+var sensitiveResourceMarkers = []string{
+	"hub.log", "hub-data", ".agent-groups", "auth.json", "opencode.db",
+	"/.ssh/", "id_rsa", "id_ed25519", "credentials", ".credentials",
+}
+
+func isSensitiveResource(resource string) bool {
+	lower := strings.ToLower(strings.TrimSpace(resource))
+	if lower == "" {
+		return false
+	}
+	for _, marker := range sensitiveResourceMarkers {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	base := strings.ToLower(filepath.Base(strings.TrimSpace(resource)))
+	if base == ".env" || strings.HasPrefix(base, ".env.") {
+		return true
+	}
+	return false
+}
+
+func withinWorkspace(resource, cwd string) bool {
+	resource = strings.TrimSpace(resource)
+	if resource == "" || cwd == "" {
+		return false
+	}
+	if strings.Contains(resource, "\x00") {
+		return false
+	}
+	if !filepath.IsAbs(resource) {
+		// Relative paths are resolved against the agent workspace.
+		resource = filepath.Join(cwd, resource)
+	}
+	resource = filepath.Clean(resource)
+	cwd = filepath.Clean(cwd)
+	if resource == cwd {
+		return true
+	}
+	return strings.HasPrefix(resource, cwd+string(os.PathSeparator))
+}
+
+func selfOrPlatformAction(action string) bool {
+	if action == "" {
+		return false
+	}
+	if strings.HasPrefix(action, "platform") || strings.Contains(action, "platform") {
+		return true
+	}
+	return false
+}
+
+// permissionDecision answers a permission.asked event without a human in the
+// loop. Default (workspace-write): platform MCP tools, workspace reads/edits
+// and web reads are allowed; sensitive reads, out-of-workspace writes and
+// unsandboxed shell execution are rejected. Full access approves everything
+// except sensitive reads (which stay denied). read-only rejects mutations.
+func (a *Adapter) permissionDecision(p permissionAskedData) (decision, reason string) {
+	mode := normalizePermissionMode(a.cfg.PermissionMode)
+	action := strings.ToLower(strings.TrimSpace(p.Action))
+	if action == "question" {
+		return "once", "question"
+	}
+	if selfOrPlatformAction(action) {
+		return "once", "platform MCP tool"
+	}
+	if mode == "full" {
+		return "once", "danger-full-access"
+	}
+	sensitive := false
+	for _, r := range p.Resources {
+		if isSensitiveResource(r) {
+			sensitive = true
+			break
+		}
+	}
+	switch action {
+	case "read":
+		if sensitive {
+			return "reject", "sensitive resource"
+		}
+		if mode == "workspace-write" {
+			for _, r := range p.Resources {
+				if r != "" && !withinWorkspace(r, a.cwd) {
+					return "reject", "read outside workspace"
+				}
+			}
+		}
+		return "once", "read"
+	case "edit", "write", "patch", "create", "delete", "move", "apply_patch":
+		if mode == "read-only" {
+			return "reject", "read-only mode"
+		}
+		if sensitive {
+			return "reject", "sensitive resource"
+		}
+		for _, r := range p.Resources {
+			if r != "" && !withinWorkspace(r, a.cwd) {
+				return "reject", "write outside workspace"
+			}
+		}
+		return "once", "workspace edit"
+	case "bash", "shell", "terminal", "execute", "exec":
+		// OpenCode v2 runs shell commands unsandboxed with the server env (which
+		// includes the MCP token). workspace-write therefore rejects shell; use
+		// danger-full-access to opt in explicitly.
+		return "reject", "shell disabled in workspace-write mode (no OS sandbox); use danger-full-access"
+	case "webfetch", "websearch":
+		return "once", "network read"
+	default:
+		// Unknown tool actions are treated as non-mutating MCP/tool calls; the
+		// mutating and shell actions are all enumerated above.
+		return "once", "non-mutating tool"
+	}
+}
+
+func (a *Adapter) handlePermissionAsked(ev opencodeEvent) {
+	var p permissionAskedData
+	if err := json.Unmarshal(ev.Data, &p); err != nil || p.ID == "" {
+		return
+	}
+	if p.SessionID != a.sessionID {
+		return
+	}
+	decision, reason := a.permissionDecision(p)
+	a.logf("permission asked id=%s action=%s -> %s (%s)", p.ID, p.Action, decision, reason)
+	a.emit.Event("status", map[string]any{
+		"phase": "permission", "action": p.Action, "decision": decision, "reason": reason,
+	})
+	sid, rid := p.SessionID, p.ID
+	go func() {
+		path := "/api/session/" + url.PathEscape(sid) + "/permission/" + url.PathEscape(rid) + "/reply"
+		if _, _, err := a.doJSON(context.Background(), http.MethodPost, path,
+			map[string]any{"decision": decision, "message": reason}, permissionTimeout); err != nil {
+			a.logf("permission reply failed id=%s: %v", rid, err)
+		}
+	}()
+}
+
+// ---------------------------------------------------------------------------
+// diagnostics helpers
+// ---------------------------------------------------------------------------
+
+// sanitize removes token/secret-looking environment values (and the generated
+// server password) from diagnostics. The hub log and error events must never
+// leak a credential.
 func (a *Adapter) sanitize(s string) string {
 	if s == "" {
 		return ""
@@ -1077,6 +1849,7 @@ func (a *Adapter) sanitize(s string) string {
 			out = strings.ReplaceAll(out, value, "[REDACTED]")
 		}
 	}
+	redact(a.password)
 	for key, value := range a.cfg.Env {
 		if secretLike(key) {
 			redact(value)
@@ -1100,6 +1873,29 @@ func secretLike(key string) bool {
 		}
 	}
 	return false
+}
+
+// tailBuffer keeps the last max bytes written to it (stderr diagnostics).
+type tailBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+	max int
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > t.max {
+		t.buf = append([]byte(nil), t.buf[len(t.buf)-t.max:]...)
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(t.buf)
 }
 
 // writeFileAtomic writes data to path with mode via tmp+rename.

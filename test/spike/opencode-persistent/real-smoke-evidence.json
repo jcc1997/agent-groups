@@ -1,0 +1,226 @@
+{
+  "root": "/tmp/ag-opencode-persistent-final/run-MXRI1E2Z",
+  "startedAt": "2026-12-17T11:51:51.952Z",
+  "model": "opencode-go/subq-savant-1.4-free",
+  "provider": "opencode-go",
+  "opencodeMeta": {
+    "bin": "/opt/homebrew/bin/opencode",
+    "available": true,
+    "version": "opencode v2.6.0"
+  },
+  "opencodeNodeCapability": {
+    "id": "opencode",
+    "version": "opencode v2.6.0"
+  },
+  "localNodeId": "node_20261217T115152_52e078d1",
+  "leaderId": "humble-henry",
+  "roomId": "room_20261217T115153_b963f502",
+  "createdAgent": {
+    "runtime": "opencode",
+    "model": "opencode-go/subq-savant-1.4-free",
+    "nodeId": "node_20261217T115152_52e078d1"
+  },
+  "afterStart": {
+    "status": "idle",
+    "sessionId": "ses_d7c27cd40ffe5u13F0qdWGsfBw",
+    "processState": "active"
+  },
+  "systemPrompt": {
+    "path": "/tmp/ag-opencode-persistent-final/run-MXRI1E2Z/hub-data-node/agents/humble-henry/prompt/system.md",
+    "bytes": 13142,
+    "containsSysMarker": true,
+    "injectedInstructionsBytes": 13083,
+    "instructionsContainSysMarker": true
+  },
+  "adapterConfig": {
+    "path": "/tmp/ag-opencode-persistent-final/run-MXRI1E2Z/hub-data-node/agents/humble-henry/opencode/opencode.json",
+    "exists": true,
+    "mode": "600",
+    "model": "opencode-go/subq-savant-1.4-free",
+    "instructions": [
+      "/tmp/ag-opencode-persistent-final/run-MXRI1E2Z/hub-data-node/agents/humble-henry/opencode/instructions.md"
+    ],
+    "mcpPlatform": {
+      "type": "remote",
+      "url": "http://127.0.0.1:55445/mcp",
+      "oauth": false,
+      "protocol": "legacy",
+      "codemode": false,
+      "headers": {
+        "Authorization": "Bearer {env:AG_AGENT_TOKEN}"
+      }
+    },
+    "containsMode": true,
+    "agentTokenLiteralPresent": false
+  },
+  "turn1": {
+    "reply": {
+      "id": "msg_20261217T115202_67cb62c1",
+      "seq": 2,
+      "authorKind": "leader",
+      "authorId": "humble-henry",
+      "text": "agentId: humble-henry | 系统提示口令: OC_SYSPROMPT_MXRI1E2Z | 标记: OC_TURN1_MXRI1E2Z"
+    },
+    "containsAgentId": true,
+    "containsSystemPromptMarker": true,
+    "containsTurnMarker": true,
+    "lastTurn": {
+      "status": "replied",
+      "roomId": "room_20261217T115153_b963f502",
+      "at": "2026-12-17T11:52:08Z"
+    },
+    "turnRecords": [
+      {
+        "phase": "start",
+        "toolCalls": []
+      },
+      {
+        "phase": "end",
+        "outcome": "completed",
+        "sessionId": "ses_d7c27cd40ffe5u13F0qdWGsfBw",
+        "runtimeVersion": "opencode v2.6.0",
+        "runtime": "opencode",
+        "toolCalls": [
+          {
+            "name": "whoami",
+            "status": "ok"
+          },
+          {
+            "name": "room_say",
+            "status": "ok"
+          }
+        ]
+      }
+    ],
+    "toolCalls": [
+      {
+        "name": "whoami",
+        "status": "ok"
+      },
+      {
+        "name": "room_say",
+        "status": "ok"
+      }
+    ],
+    "durationMs": 12574,
+    "runtimeVersion": "opencode v2.6.0"
+  },
+  "afterTurn1": {
+    "sessionId": "ses_d7c27cd40ffe5u13F0qdWGsfBw",
+    "sessionState": "live",
+    "processState": "active"
+  },
+  "afterRestart": {
+    "status": "idle",
+    "sessionId": "ses_d7c27cd40ffe5u13F0qdWGsfBw",
+    "sameSession": true
+  },
+  "turn2": {
+    "reply": {
+      "id": "msg_20261217T115215_36c52cae",
+      "seq": 4,
+      "authorKind": "leader",
+      "authorId": "humble-henry",
+      "text": "上一轮的唯一标记是 OC_TURN1_MXRI1E2Z；新标记 OC_RECALL_MXRI1E2Z。"
+    },
+    "recallsTurn1Marker": true,
+    "containsNewMarker": true,
+    "sessionIdSameAsTurn1": true,
+    "lastTurn": {
+      "status": "replied",
+      "roomId": "room_20261217T115153_b963f502",
+      "at": "2026-12-17T11:52:18Z"
+    },
+    "turnRecords": [
+      {
+        "phase": "start",
+        "toolCalls": []
+      },
+      {
+        "phase": "end",
+        "outcome": "completed",
+        "sessionId": "ses_d7c27cd40ffe5u13F0qdWGsfBw",
+        "runtimeVersion": "opencode v2.6.0",
+        "toolCalls": [
+          {
+            "name": "room_say",
+            "status": "ok"
+          }
+        ]
+      }
+    ],
+    "toolCalls": [
+      {
+        "name": "room_say",
+        "status": "ok"
+      }
+    ],
+    "durationMs": 7778
+  },
+  "final": {
+    "status": "idle",
+    "sessionId": "ses_d7c27cd40ffe5u13F0qdWGsfBw",
+    "processState": "active"
+  },
+  "opencodeDbPath": "/tmp/ag-opencode-persistent-final/run-MXRI1E2Z/hub-data-node/agents/humble-henry/opencode-home/.local/share/opencode/opencode.db",
+  "persistent": {
+    "pids": {
+      "afterStart": 24526,
+      "afterTurn1": 24526,
+      "afterStop": [],
+      "afterTurn2": 24781
+    },
+    "afterStart": {
+      "servers": [
+        {
+          "pid": 24526,
+          "ppid": 24489,
+          "cmd": "/opt/homebrew/bin/opencode serve --stdio --port 0 --hostname 127.0.0.1"
+        }
+      ],
+      "runs": []
+    },
+    "afterTurn1": {
+      "servers": [
+        {
+          "pid": 24526,
+          "ppid": 24489,
+          "cmd": "/opt/homebrew/bin/opencode serve --stdio --port 0 --hostname 127.0.0.1"
+        }
+      ],
+      "runs": []
+    },
+    "afterStop": {
+      "servers": [],
+      "runs": []
+    },
+    "afterTurn2": {
+      "servers": [
+        {
+          "pid": 24781,
+          "ppid": 24489,
+          "cmd": "/opt/homebrew/bin/opencode serve --stdio --port 0 --hostname 127.0.0.1"
+        }
+      ],
+      "runs": []
+    },
+    "sameServerAcrossTurnsWithinRun": true,
+    "serverStoppedCleanlyOnStop": true,
+    "serverRestartedForResume": true,
+    "noRunProcesses": true,
+    "argv": "/opt/homebrew/bin/opencode serve --stdio --port 0 --hostname 127.0.0.1",
+    "argvHasServeStdio": true,
+    "argvHasLoopback": true,
+    "argvHasPortZero": true,
+    "argvHasAuto": false,
+    "turn1WallMs": 9027,
+    "turn2WallMs": 7020,
+    "afterFinalStop": {
+      "servers": [],
+      "runs": []
+    },
+    "noOrphanAfterFinalStop": true
+  },
+  "ok": true,
+  "finishedAt": "2026-12-17T11:52:19.377Z"
+}
