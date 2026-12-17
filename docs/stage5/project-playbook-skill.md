@@ -13,7 +13,7 @@
 
 **Goal:** Build a small, living playbook that helps this project run professionally and efficiently — covering how the team collaborates and the tools and practices it uses, grown from real work here and informed by how others in the field do it, not copied from somewhere else.
 
-A playbook is more than how people talk to each other. It covers how this project runs professionally and efficiently: its workflow, the tools it uses, the quality bar it keeps, and the routines that make the work go smoothly. A software project may find that version control and worktrees, tickets and pull requests, automated checks and how bugs are raised belong in its playbook; a research group may have weekly meetings and shared papers. What belongs here is whatever this project needs to do its work well.
+A playbook is more than how people talk to each other. It covers how this project runs professionally and efficiently: its workflow, the tools it uses, the quality bar it keeps, and the routines that make the work go smoothly. A software team may write down how changes are reviewed and tested, and how bugs are reported; a research group may write down how findings are shared and discussed. These are only illustrations — write down what this project actually needs to do its work well.
 
 Don't start with a fixed methodology. Grow one from the work this team actually does.
 
@@ -38,7 +38,7 @@ The test: a new teammate could get set up, do a piece of work, and hand it off t
 >
 > **目标：** 长出一份小而活的 playbook，让这个项目专业、高效地运转——既包括团队怎么协作，也包括用什么工具、按什么做法做事；从这里的真实工作里长出来，也参考这个领域成熟的做法，但不是从别处抄来的。
 >
-> 一份 playbook 不只是人们怎么说话。它涵盖这个项目如何专业、高效地运行：工作流、用的工具、坚持的质量标准，以及让工作顺畅的日常做法。软件项目可能会把版本控制与 worktree、ticket 与 pull request、自动化检查、bug 怎么提等写进 playbook；科研小组可能会有每周的会议和论文分享。该写什么，取决于这个项目需要什么才能把事做好。
+> 一份 playbook 不只是人们怎么说话。它涵盖这个项目如何专业、高效地运行：工作流、用的工具、坚持的质量标准，以及让工作顺畅的日常做法。软件团队可能会写下变更如何评审、如何测试，以及 bug 怎么提；科研小组可能会写下发现如何分享、如何讨论。这些只是示例——写这个项目把事做好真正需要的东西。
 >
 > 不要从一个固定的方法论开始。从这支团队真实做的工作里，长出它自己的做法。
 >
@@ -59,7 +59,7 @@ The test: a new teammate could get set up, do a piece of work, and hand it off t
 ## 设计备注
 
 - **目标与范围**：按 boss 2026-12-17 反馈，强调 **专业化、高效** 的运行——不只是协作，也包括工具链、流程、质量和日常做法；Goal 已改。
-- 只说“软件项目可能… / 科研小组可能…”作为范围示例（git/worktree、ticket/MR、自动化检查、bug 流程、周会/论文分享），不写成任何项目的固定要求；不列完整模板，具体项目自己长；
+- 只给**轻量范围示例**（软件团队：变更如何评审/测试、bug 怎么提；科研小组：发现如何分享/讨论）；**不列工具清单**（不写 git/worktree/ticket/MR/自动化检查等），避免模型照抄；不写成固定要求/模板，具体项目自己长；
 - 提一句“先参考行业成熟做法”，但只写原则/检查点可借鉴、要结合本项目适配；
 - 不重复固定 workflow（brief / leader via niuma / secretary / rollup）；
 - 落地方式（M10）：作为通用内置 skill `project-playbook` 加入 skill seed（是否默认给 leader 在 M10 定），并用 Frame 实跑验证；当前只交审核稿。
