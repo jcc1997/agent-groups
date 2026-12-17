@@ -312,7 +312,7 @@ func TestConfigPersonaTemplateIDRoundTrip(t *testing.T) {
 // six embedded skills in fixed order, each body starting with a concrete Goal
 // sentence; the six retired builtins are no longer embedded.
 func TestBuiltinSkillsM9ListAndGoal(t *testing.T) {
-	want := []string{"platform-model", "managing-up", "team-delivery", "task-execution", "task-framing", "review-practice"}
+	want := []string{"platform-model", "managing-up", "team-delivery", "task-execution", "task-framing", "project-playbook", "review-practice"}
 	if len(BuiltinSkills) != len(want) {
 		t.Fatalf("BuiltinSkills = %v, want %d entries", BuiltinSkills, len(want))
 	}
@@ -358,6 +358,17 @@ func TestBuiltinSkillsM9ListAndGoal(t *testing.T) {
 		}
 		if strings.Contains(content, "requirement-design") {
 			t.Fatalf("task-framing must not refer to the retired requirement-design skill")
+		}
+	}
+	// project-playbook is the M10 builtin: doc text block verbatim (H1 + Goal +
+	// workflow-as-spine + "leader owns the playbook").
+	if title, content := SkillContent("project-playbook"); title != "Growing this project's playbook" {
+		t.Fatalf("project-playbook title = %q, want Growing this project's playbook", title)
+	} else {
+		for _, want := range []string{"**Goal:** Build a small, living playbook", "A playbook is how this project runs: its workflow.", "The leader owns the playbook"} {
+			if !strings.Contains(content, want) {
+				t.Fatalf("project-playbook body missing %q", want)
+			}
 		}
 	}
 }

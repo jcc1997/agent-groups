@@ -1,8 +1,9 @@
-# 通用 skill 候选：`project-playbook`（项目 playbook 的生长）
+# M10 内置 skill：`project-playbook`（项目 playbook 的生长）
 
-- 状态：**M10 候选草案，待 boss 看（2026-12-17）；M10 交付、未 seed、尚未跑 Frame**（当前不进入 6 个 M9 内置 skills）。
+- 状态：**boss 已确认；已作为 M10 内置 skill `project-playbook` 落地（2026-12-17）；7 内置之一、leader 默认 6 之一；M10 实测进行中（尚无结果）**。
+- 内置文件：`internal/domain/agents/skills/project-playbook.md`（H1 `# Growing this project's playbook`；正文 **568 词**，含 `**Goal:**` 首段）；seed/默认已落（leader 默认 6 = 除 `review-practice`）。
 - 定位：**项目层的“建 Playbook”skill（how to build a playbook）**——不是提前告诉项目“该有什么流程”，而是引导团队从真实工作里长出、试用并迭代自己的 Playbook。Playbook 本身就是“这个项目怎么运转 / 它的 workflow”。
-- 建议 id：`project-playbook`；name：`项目 playbook 的生长`；description：`Guide a team to build and keep its own project playbook — how this project runs — from real work, instead of adopting a preset process.`
+- 内置 id：`project-playbook`；name：`项目 playbook 的生长`；description：`Guide a team to build and keep its own project playbook — how this project runs — from real work, instead of adopting a preset process.`
 - 与 `self-hosting` 的区别：本 skill 是**跨项目通用**的元 skill；M14 的 `self-hosting` 是给 Agent Groups 项目团队自己的项目级 skill，两者不互相替代。
 - 模型可见正文用英文；下面中文仅供审核，不进入 prompt。
 
@@ -62,4 +63,4 @@ The test: a new teammate could get set up, do a piece of work, and hand it off t
 - 只给**轻量范围示例**（软件团队：变更如何评审/测试、bug 怎么提；科研小组：发现如何分享/讨论）；**不列工具清单**（不写 git/worktree/ticket/MR/自动化检查等），避免模型照抄；不写成固定要求/模板，具体项目自己长；
 - 提一句“先参考行业成熟做法”，但只写原则/检查点可借鉴、要结合本项目适配；
 - 不重复固定 workflow（brief / leader via niuma / secretary / rollup）；
-- 落地方式（M10）：作为通用内置 skill `project-playbook` 加入 skill seed（是否默认给 leader 在 M10 定），并用 Frame 实跑验证；当前只交审核稿。
+- **落地状态（2026-12-17）**：boss 已确认；已作为 M10 第 7 个内置 skill `project-playbook` 落地（leader 默认 6 之一；`internal/domain/agents/skills/project-playbook.md`，正文 568 词含 H1）；seed/默认已落（旧库 schema>=9 补种）。**M10 实测进行中（Frame 首批评测，尚无结果）**。

@@ -114,6 +114,7 @@ test('E1 8-step onboarding creates Secretary, leader and project and lands on /s
     expect([...(leaderDetail.body.data.effectiveConfig.skills || [])].sort()).toEqual([
       'managing-up',
       'platform-model',
+      'project-playbook',
       'task-execution',
       'task-framing',
       'team-delivery',

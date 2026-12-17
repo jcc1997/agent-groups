@@ -221,24 +221,24 @@ func TestSkillsM9Seed(t *testing.T) {
 	if err := db.QueryRow(`SELECT count(*) FROM skills WHERE created_by_kind = 'platform'`).Scan(&count); err != nil {
 		t.Fatalf("count skills: %v", err)
 	}
-	if count != 6 {
-		t.Fatalf("platform skills = %d, want 6 (M9 builtin list)", count)
+	if count != 7 {
+		t.Fatalf("platform skills = %d, want 7 (M10 builtin list)", count)
 	}
 	var total int
 	if err := db.QueryRow(`SELECT count(*) FROM skills`).Scan(&total); err != nil {
 		t.Fatalf("count all skills: %v", err)
 	}
-	if total != 6 {
-		t.Fatalf("fresh DB skills = %d, want only the 6 platform builtins", total)
+	if total != 7 {
+		t.Fatalf("fresh DB skills = %d, want only the 7 platform builtins", total)
 	}
 	var defaults int
 	if err := db.QueryRow(`SELECT count(*) FROM skills WHERE default_selected = 1 AND enabled = 1`).Scan(&defaults); err != nil {
 		t.Fatalf("count defaults: %v", err)
 	}
-	if defaults != 5 {
-		t.Fatalf("default selected skills = %d, want 5", defaults)
+	if defaults != 6 {
+		t.Fatalf("default selected skills = %d, want 6", defaults)
 	}
-	for _, id := range []string{"platform-model", "managing-up", "team-delivery", "task-execution", "task-framing"} {
+	for _, id := range []string{"platform-model", "managing-up", "team-delivery", "task-execution", "task-framing", "project-playbook"} {
 		var found string
 		if err := db.QueryRow(`SELECT id FROM skills WHERE id = ? AND default_selected = 1 AND enabled = 1`, id).Scan(&found); err != nil {
 			t.Fatalf("default skill %q missing: %v", id, err)
@@ -263,12 +263,13 @@ func TestSkillsM9Seed(t *testing.T) {
 		}
 	}
 	for id, wantName := range map[string]string{
-		"platform-model":  "平台模型",
-		"managing-up":     "与 boss 沟通",
-		"team-delivery":   "团队交付",
-		"task-execution":  "任务执行",
-		"task-framing":    "接任务先定框",
-		"review-practice": "评审实践",
+		"platform-model":   "平台模型",
+		"managing-up":      "与 boss 沟通",
+		"team-delivery":    "团队交付",
+		"task-execution":   "任务执行",
+		"task-framing":     "接任务先定框",
+		"project-playbook": "项目 playbook 的生长",
+		"review-practice":  "评审实践",
 	} {
 		var name string
 		if err := db.QueryRow(`SELECT name FROM skills WHERE id = ?`, id).Scan(&name); err != nil {
@@ -319,6 +320,22 @@ func TestSkillsM9Seed(t *testing.T) {
 	for _, want := range []string{"**Goal:** Turn a raw request into a clear, agreed frame", "depends_on", "single acceptance check", "terminal state"} {
 		if !strings.Contains(tfBody, want) {
 			t.Fatalf("task-framing body missing %q", want)
+		}
+	}
+	// project-playbook: M10 builtin, explicit name/description, leader default.
+	var ppName, ppDesc, ppBody string
+	var ppDefault, ppEnabled int
+	if err := db.QueryRow(`SELECT name, description, body, default_selected, enabled FROM skills WHERE id = 'project-playbook'`).
+		Scan(&ppName, &ppDesc, &ppBody, &ppDefault, &ppEnabled); err != nil {
+		t.Fatalf("project-playbook row: %v", err)
+	}
+	const wantPPDesc = "Guide a team to build and keep its own project playbook — how this project runs — from real work, instead of adopting a preset process."
+	if ppName != "项目 playbook 的生长" || ppDesc != wantPPDesc || ppDefault != 1 || ppEnabled != 1 {
+		t.Fatalf("project-playbook = name:%q desc:%q default:%d enabled:%d", ppName, ppDesc, ppDefault, ppEnabled)
+	}
+	for _, want := range []string{"**Goal:** Build a small, living playbook", "A playbook is how this project runs: its workflow.", "The leader owns the playbook"} {
+		if !strings.Contains(ppBody, want) {
+			t.Fatalf("project-playbook body missing %q", want)
 		}
 	}
 	// Auto-derived descriptions skip the Goal line (not the Goal itself).
@@ -391,8 +408,8 @@ func TestM9SkillSeedUpgradeRetireAndBackfill(t *testing.T) {
 	_ = second.QueryRow(`SELECT count(*) FROM skills WHERE created_by_kind = 'platform'`).Scan(&platform)
 	_ = second.QueryRow(`SELECT count(*) FROM skills WHERE default_selected = 1 AND enabled = 1`).Scan(&defaults)
 	_ = second.QueryRow(`SELECT count(*) FROM skills`).Scan(&total)
-	if platform != 6 || defaults != 5 || total != 8 {
-		t.Fatalf("after reopen platform=%d defaults=%d total=%d, want 6/5/8", platform, defaults, total)
+	if platform != 7 || defaults != 6 || total != 9 {
+		t.Fatalf("after reopen platform=%d defaults=%d total=%d, want 7/6/9", platform, defaults, total)
 	}
 	// Retired platform rows (incl. requirement-design and the legacy
 	// boss-communication pre-rename id) are gone.
@@ -424,7 +441,16 @@ func TestM9SkillSeedUpgradeRetireAndBackfill(t *testing.T) {
 	if tfName != "接任务先定框" || tfDef != 1 || tfEnabled != 1 || tfDesc != "Help the leader turn a raw request into a clear, agreed frame before planning or delegating." {
 		t.Fatalf("task-framing backfill = name:%q desc:%q default:%d enabled:%d", tfName, tfDesc, tfDef, tfEnabled)
 	}
-	// Default set is exactly the five M9 defaults.
+	var ppDef, ppEnabled int
+	var ppName, ppDesc string
+	if err := second.QueryRow(`SELECT name, description, default_selected, enabled FROM skills WHERE id = 'project-playbook'`).
+		Scan(&ppName, &ppDesc, &ppDef, &ppEnabled); err != nil {
+		t.Fatalf("project-playbook backfill missing: %v", err)
+	}
+	if ppName != "项目 playbook 的生长" || ppDef != 1 || ppEnabled != 1 || ppDesc != "Guide a team to build and keep its own project playbook — how this project runs — from real work, instead of adopting a preset process." {
+		t.Fatalf("project-playbook backfill = name:%q desc:%q default:%d enabled:%d", ppName, ppDesc, ppDef, ppEnabled)
+	}
+	// Default set is exactly the six M10 defaults.
 	var defaultIDs []string
 	rows, err := second.Query(`SELECT id FROM skills WHERE default_selected = 1 AND enabled = 1 ORDER BY id`)
 	if err != nil {
@@ -438,7 +464,7 @@ func TestM9SkillSeedUpgradeRetireAndBackfill(t *testing.T) {
 		defaultIDs = append(defaultIDs, id)
 	}
 	_ = rows.Close()
-	if got := strings.Join(defaultIDs, ","); got != "managing-up,platform-model,task-execution,task-framing,team-delivery" {
+	if got := strings.Join(defaultIDs, ","); got != "managing-up,platform-model,project-playbook,task-execution,task-framing,team-delivery" {
 		t.Fatalf("default ids after upgrade = %s", got)
 	}
 	// User-created rows (incl. leader-created git-workflow with a retired id) survive.
@@ -461,8 +487,8 @@ func TestM9SkillSeedUpgradeRetireAndBackfill(t *testing.T) {
 	_ = third.QueryRow(`SELECT count(*) FROM skills WHERE created_by_kind = 'platform'`).Scan(&platform)
 	_ = third.QueryRow(`SELECT count(*) FROM skills WHERE default_selected = 1 AND enabled = 1`).Scan(&defaults)
 	_ = third.QueryRow(`SELECT count(*) FROM skills`).Scan(&total)
-	if platform != 6 || defaults != 5 || total != 8 {
-		t.Fatalf("after second reopen platform=%d defaults=%d total=%d, want 6/5/8", platform, defaults, total)
+	if platform != 7 || defaults != 6 || total != 9 {
+		t.Fatalf("after second reopen platform=%d defaults=%d total=%d, want 7/6/9", platform, defaults, total)
 	}
 }
 
@@ -611,12 +637,12 @@ func TestMigrateV6ToV9Mechanical(t *testing.T) {
 		t.Fatalf("audit rows not preserved: %d", auditCount)
 	}
 
-	// M9 builtin list after upgrade: 6 platform skills / 5 defaults.
+	// M10 builtin list after upgrade: 7 platform skills / 6 defaults.
 	var skills, defaults int
 	_ = db.QueryRow(`SELECT count(*) FROM skills WHERE created_by_kind = 'platform'`).Scan(&skills)
 	_ = db.QueryRow(`SELECT count(*) FROM skills WHERE default_selected = 1 AND enabled = 1`).Scan(&defaults)
-	if skills != 6 || defaults != 5 {
-		t.Fatalf("skills after upgrade = %d, defaults = %d; want 6/5", skills, defaults)
+	if skills != 7 || defaults != 6 {
+		t.Fatalf("skills after upgrade = %d, defaults = %d; want 7/6", skills, defaults)
 	}
 
 	// singleton constraints are enforced after migration.
@@ -764,13 +790,13 @@ func TestMigrateV7ToV9BackfillAndUnique(t *testing.T) {
 	}
 
 	// v8 adds no table; v9 adds persona_templates only. Opening the migrated DB
-	// seeds the M9 builtin list: 6 platform skills / 5 defaults.
+	// seeds the M10 builtin list: 7 platform skills / 6 defaults.
 	var tables, skills, defaults int
 	_ = db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'kb_fts_%'`).Scan(&tables)
 	_ = db.QueryRow(`SELECT count(*) FROM skills WHERE created_by_kind = 'platform'`).Scan(&skills)
 	_ = db.QueryRow(`SELECT count(*) FROM skills WHERE default_selected = 1 AND enabled = 1`).Scan(&defaults)
-	if tables != 28 || skills != 6 || defaults != 5 {
-		t.Fatalf("after v9 tables=%d skills=%d defaults=%d, want 28/6/5", tables, skills, defaults)
+	if tables != 28 || skills != 7 || defaults != 6 {
+		t.Fatalf("after v9 tables=%d skills=%d defaults=%d, want 28/7/6", tables, skills, defaults)
 	}
 }
 
@@ -1097,8 +1123,8 @@ func TestRetiredBossCommunicationLegacyRowCleanup(t *testing.T) {
 	_ = second.QueryRow(`SELECT count(*) FROM skills WHERE id = 'boss-communication'`).Scan(&n)
 	_ = second.QueryRow(`SELECT count(*) FROM skills WHERE created_by_kind = 'platform'`).Scan(&platform)
 	_ = second.QueryRow(`SELECT count(*) FROM skills WHERE default_selected = 1 AND enabled = 1`).Scan(&defaults)
-	if n != 0 || platform != 6 || defaults != 5 {
-		t.Fatalf("after cleanup boss-communication=%d platform=%d defaults=%d, want 0/6/5", n, platform, defaults)
+	if n != 0 || platform != 7 || defaults != 6 {
+		t.Fatalf("after cleanup boss-communication=%d platform=%d defaults=%d, want 0/7/6", n, platform, defaults)
 	}
 	// A leader-created skill reusing the old id is user data and must survive.
 	if _, err := second.Exec(insertSkill, "boss-communication", "Leader 自建沟通", "leader 自建", "leader body", "leader-a", "leader", 0); err != nil {
@@ -1120,7 +1146,7 @@ func TestRetiredBossCommunicationLegacyRowCleanup(t *testing.T) {
 	}
 	_ = third.QueryRow(`SELECT count(*) FROM skills WHERE created_by_kind = 'platform'`).Scan(&platform)
 	_ = third.QueryRow(`SELECT count(*) FROM skills WHERE default_selected = 1 AND enabled = 1`).Scan(&defaults)
-	if platform != 6 || defaults != 5 {
-		t.Fatalf("after user-row reopen platform=%d defaults=%d, want 6/5", platform, defaults)
+	if platform != 7 || defaults != 6 {
+		t.Fatalf("after user-row reopen platform=%d defaults=%d, want 7/6", platform, defaults)
 	}
 }

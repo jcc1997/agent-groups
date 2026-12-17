@@ -1,6 +1,6 @@
 # M9 内置人格与固定文案审核稿（中英对照）
 
-- 状态：**M9 内置人格与固定文案审核稿（2026-12-17）**。本文把 M9 当前内置的固定 L0 文案与 5 个内置 persona 的英文原文、中文对照放在一处，供 boss 在 M9 审核时看全；**尚未跑 Frame，M10 才实测**。
+- 状态：**M9 内置人格与固定文案审核稿（2026-12-17；M9 已通过 boss 审阅）**。本文把 M9 当前内置的固定 L0 文案与 5 个内置 persona 的英文原文、中文对照放在一处，供 boss 在 M9 审核时看全；**M10 首批评测进行中（尚未有结果）**。
 - 事实来源：以下英文原文逐字复制当前工作树的内容文件；**中文对照仅供审核，不进入 prompt**。模型实际收到的只有英文原文；`manifest.json` 里的中文 `name` / `description` 仅用于 UI 选择器与种子说明，不在 persona 正文里。
   - 固定 L0：`internal/domain/agents/prompts/platform-intro.md`、`internal/domain/agents/prompts/collaboration-workflow.md`
   - 5 个内置 persona：`internal/domain/agents/personas/*.md` + `internal/domain/agents/personas/manifest.json`

@@ -1,6 +1,6 @@
 # 通用 skill 候选：与 boss 沟通（`managing-up`）
 
-- 状态：**已作为 M9 内置 skill `managing-up` 落地（2026-12-17；内置 seed、默认 leader / secretary 选中、`knowledge/boss/` leader+secretary 可读/写/删）；待 boss 审阅 / Frame 实测（M10）**。词数 390；中文对照保留。
+- 状态：**已作为 M9 内置 skill `managing-up` 落地（2026-12-17；内置 seed、默认 leader / secretary 选中、`knowledge/boss/` leader+secretary 可读/写/删）；M9 已通过 boss 审阅（2026-12-17）；待 Frame 实测（M10）**。词数 390；中文对照保留。
 - 类型：通用内置 skill（cross-project）；适用于会直接对 boss 说话的 **leader / secretary**；niuma 不对 boss，也不可读写 `knowledge/boss/`，不适用。不是固定 prompt，后续可由 boss 编辑、选用。
 - 定位：补“开口之前先做功课”的方法——**先读 boss memory 了解 boss 的知识定位，再组织对话**；不重复固定 L0 协作流程（brief / rollup 等），也不是一套固定的汇报格式。
 - 建议 skill 仓库条目：
@@ -81,7 +81,7 @@ Before you write anything the boss will read — a message, report, question, or
 
 已落（M9，2026-12-17）：
 - 作为内置 skill `managing-up` 加入 seed（`internal/domain/agents/skills/managing-up.md` + `BuiltinSkills` / 中文名映射；顶部有 `Goal`，词数 **390**）；
-- **默认选中 leader 与 secretary**（niuma 不可选、不可读写 boss root）；**leader 默认 5 个**、secretary 默认仅 `managing-up`；
+- **默认选中 leader 与 secretary**（niuma 不可选、不可读写 boss root）；**leader 默认 5 个（M9 时；M10 后当前 6 个）**、secretary 默认仅 `managing-up`；
 - `knowledge/boss/` 权限：**leader + secretary 可读 / 写 / 删**，niuma 不可（代码 + 测试；D1/D3/D4/D5 当前权限注已同步）；
 - 旧 `boss-alignment` 退役，不再并存；skills 权限矩阵与 `defaultSelected` 仅 boss 等按 M9 方案落地；对应测试通过（`go test ./... -count=1` 全绿）。
 

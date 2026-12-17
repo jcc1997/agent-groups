@@ -121,6 +121,7 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
   expect([...(leaderPreview.skillIds || [])].sort()).toEqual([
     'managing-up',
     'platform-model',
+    'project-playbook',
     'task-execution',
     'task-framing',
     'team-delivery',

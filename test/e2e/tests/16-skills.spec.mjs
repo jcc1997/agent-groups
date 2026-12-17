@@ -27,8 +27,9 @@ test('S1 skill repository CRUD, independent leader/niuma selections, hot reload'
   // Creates the base instance if this spec is run alone (secretary defaults matter below).
   await ensureOnboardingCompleted(hub);
 
-  // M9 addendum seed: exactly the 6 builtin platform skills (task-framing
-  // replaces requirement-design; managing-up is the renamed boss-communication).
+  // M10 seed: exactly the 7 builtin platform skills (project-playbook added;
+  // task-framing replaces requirement-design; managing-up is the renamed
+  // boss-communication).
   const seeded = await apiFetch(hub, '/api/v1/skills');
   expect(seeded.status).toBe(200);
   const seededList = skillList(seeded.body);
@@ -36,20 +37,38 @@ test('S1 skill repository CRUD, independent leader/niuma selections, hot reload'
   expect(seededIds).toEqual([
     'managing-up',
     'platform-model',
+    'project-playbook',
     'review-practice',
     'task-execution',
     'task-framing',
     'team-delivery',
   ]);
-  expect(seededList.filter((s) => s.createdByKind === 'platform').length).toBe(6);
+  expect(seededList.filter((s) => s.createdByKind === 'platform').length).toBe(7);
   for (const retired of ['boss-alignment', 'team-roles', 'secretary-duty', 'git-workflow', 'requirement-design', 'boss-communication']) {
     expect(seededIds).not.toContain(retired);
   }
-  // Boss-controlled default selection: exactly the 5 M9 defaults
+  // Boss-controlled default selection: exactly the 6 M10 defaults
   // (review-practice stays selectable but is not default-selected).
   const defaultIds = seededList.filter((s) => s.defaultSelected).map((s) => s.id || s.slug).sort();
-  expect(defaultIds).toEqual(['managing-up', 'platform-model', 'task-execution', 'task-framing', 'team-delivery']);
+  expect(defaultIds).toEqual([
+    'managing-up',
+    'platform-model',
+    'project-playbook',
+    'task-execution',
+    'task-framing',
+    'team-delivery',
+  ]);
   expect(seededList.find((s) => s.id === 'managing-up')?.name).toBe('与 boss 沟通');
+  // project-playbook is the 7th builtin (M10), default-selected for leaders.
+  const playbook = seededList.find((s) => s.id === 'project-playbook');
+  expect(playbook?.name).toBe('项目 playbook 的生长');
+  expect(playbook?.description).toContain('build and keep its own project playbook');
+  expect(playbook?.defaultSelected).toBe(true);
+  const playbookDetail = await apiFetch(hub, '/api/v1/skills/project-playbook');
+  expect(playbookDetail.status).toBe(200);
+  const playbookBody = playbookDetail.body.data?.skill?.body || playbookDetail.body.data?.body || '';
+  expect(playbookBody).toContain('**Goal:**');
+  expect(playbookBody.toLowerCase()).toContain('workflow');
   // task-framing replaces requirement-design: Chinese name, English description
   // and body includes its Goal + the formal-requirement rules.
   const framing = seededList.find((s) => s.id === 'task-framing');
@@ -93,10 +112,11 @@ test('S1 skill repository CRUD, independent leader/niuma selections, hot reload'
   // Two leaders select different, independent skill sets.
   const leaderA = await createLeaderApi(hub, { name: uid('E2E Skills A') });
   const leaderB = await createLeaderApi(hub, { name: uid('E2E Skills B') });
-  // New leaders start from the 5 default-selected skills (M9 addendum default = 5).
+  // New leaders start from the 6 default-selected skills (M10 default = 6).
   expect([...skillsOf(await detailOf(hub, leaderA.agentId))].sort()).toEqual([
     'managing-up',
     'platform-model',
+    'project-playbook',
     'task-execution',
     'task-framing',
     'team-delivery',
@@ -104,6 +124,7 @@ test('S1 skill repository CRUD, independent leader/niuma selections, hot reload'
   expect([...skillsOf(await detailOf(hub, leaderB.agentId))].sort()).toEqual([
     'managing-up',
     'platform-model',
+    'project-playbook',
     'task-execution',
     'task-framing',
     'team-delivery',
@@ -205,6 +226,12 @@ test('S1-UI skills repo editor on /settings/skills and leader skill selection on
   await expect(framingRow).toHaveAttribute('data-default-selected', 'true');
   await expect(framingRow.getByTestId('skill-row-default-tag')).toBeVisible();
   await expect(framingRow).toContainText('接任务先定框');
+  const playbookRow = page.locator('[data-testid="skill-row"][data-skill-id="project-playbook"]');
+  await expect(playbookRow).toBeVisible({ timeout: 15_000 });
+  await expect(playbookRow).toHaveAttribute('data-created-by-kind', 'platform');
+  await expect(playbookRow).toHaveAttribute('data-default-selected', 'true');
+  await expect(playbookRow.getByTestId('skill-row-default-tag')).toBeVisible();
+  await expect(playbookRow).toContainText('项目 playbook 的生长');
   const reviewRow = page.locator('[data-testid="skill-row"][data-skill-id="review-practice"]');
   await expect(reviewRow).toHaveAttribute('data-created-by-kind', 'platform');
   await expect(reviewRow).toHaveAttribute('data-default-selected', 'false');
@@ -260,7 +287,7 @@ test('S1-UI skills repo editor on /settings/skills and leader skill selection on
   // reflect this leader's effective selection. Wait for the detail-driven
   // state (name value + checked state == before) before toggling; a late
   // applyDetail would otherwise overwrite the click and save would post the
-  // default 5-skill set (full-suite flake).
+  // default 6-skill set (full-suite flake).
   const modelBox = page.getByTestId('leader-skill-platform-model');
   await expect(modelBox).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId('config-name-input')).toHaveValue(leader.agent.name, { timeout: 15_000 });

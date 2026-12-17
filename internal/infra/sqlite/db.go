@@ -219,12 +219,12 @@ func splitStatements(script string) []string {
 var retiredPlatformSkills = []string{"boss-alignment", "team-roles", "secretary-duty", "git-workflow", "requirement-design", "boss-communication"}
 
 // seedPlatformSkills seeds the platform skills from the embedded markdown
-// bodies. A fresh DB (empty skills table) gets the six M9 builtins with five
+// bodies. A fresh DB (empty skills table) gets the seven M10 builtins with six
 // default-selected entries. Opening an existing DB:
 //   - removes platform-created rows of the six retired builtins (never
 //     boss/leader/secretary-created rows);
-//   - appends `managing-up` and `task-framing` once on schema >= 9
-//     (INSERT OR IGNORE) and sets their default_selected flags;
+//   - appends `managing-up`, `task-framing` and `project-playbook` once on
+//     schema >= 9 (INSERT OR IGNORE) and sets their default_selected flags;
 //   - repairs legacy id-as-name rows, but never overwrites bodies or renames a
 //     boss-touched row.
 func (db *DB) seedPlatformSkills() error {
@@ -247,11 +247,11 @@ func (db *DB) seedPlatformSkills() error {
 	if err := db.QueryRow(`SELECT count(*) FROM skills`).Scan(&count); err != nil {
 		return err
 	}
-	// Boss-confirmed M9 defaults: 5 (the leader default set = every builtin except
-	// `review-practice`, which stays selectable but is not default-selected).
+	// Boss-confirmed M10 defaults: 6 (the leader default set = every builtin
+	// except `review-practice`, which stays selectable but is not default-selected).
 	defaultSelected := map[string]bool{
 		"platform-model": true, "managing-up": true, "team-delivery": true,
-		"task-execution": true, "task-framing": true,
+		"task-execution": true, "task-framing": true, "project-playbook": true,
 	}
 	for _, id := range agents.BuiltinSkills {
 		title, body := agents.SkillContent(id)
@@ -266,7 +266,7 @@ func (db *DB) seedPlatformSkills() error {
 		if description == "" {
 			description = seedSkillDescription(body)
 		}
-		insert := count == 0 || (schemaVersion >= 9 && (id == "managing-up" || id == "task-framing"))
+		insert := count == 0 || (schemaVersion >= 9 && (id == "managing-up" || id == "task-framing" || id == "project-playbook"))
 		if insert {
 			sel := 0
 			if defaultSelected[id] {
@@ -296,12 +296,13 @@ func (db *DB) seedPlatformSkills() error {
 // platformSkillNames are the human-readable (Chinese) titles for the embedded
 // platform skills; prompt artifacts render `### <name>`.
 var platformSkillNames = map[string]string{
-	"platform-model":  "平台模型",
-	"managing-up":     "与 boss 沟通",
-	"team-delivery":   "团队交付",
-	"task-execution":  "任务执行",
-	"task-framing":    "接任务先定框",
-	"review-practice": "评审实践",
+	"platform-model":   "平台模型",
+	"managing-up":      "与 boss 沟通",
+	"team-delivery":    "团队交付",
+	"task-execution":   "任务执行",
+	"task-framing":     "接任务先定框",
+	"project-playbook": "项目 playbook 的生长",
+	"review-practice":  "评审实践",
 }
 
 // platformSkillDescriptions holds explicit short descriptions where deriving
@@ -309,8 +310,9 @@ var platformSkillNames = map[string]string{
 // its Goal line + a long first paragraph). Others keep the first-line fallback,
 // which skips the leading Goal line.
 var platformSkillDescriptions = map[string]string{
-	"managing-up":  "Before writing anything the boss will read, read the boss's knowledge profile and preferences, then translate internal details into the boss's language.",
-	"task-framing": "Help the leader turn a raw request into a clear, agreed frame before planning or delegating.",
+	"managing-up":      "Before writing anything the boss will read, read the boss's knowledge profile and preferences, then translate internal details into the boss's language.",
+	"task-framing":     "Help the leader turn a raw request into a clear, agreed frame before planning or delegating.",
+	"project-playbook": "Guide a team to build and keep its own project playbook — how this project runs — from real work, instead of adopting a preset process.",
 }
 
 // isGoalLine reports whether line is a skill's leading Goal sentence

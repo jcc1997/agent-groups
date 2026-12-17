@@ -16,8 +16,8 @@ func TestSkillsRepositoryHTTPAndAgentConfig(t *testing.T) {
 		t.Fatalf("list skills = %d %v", status, body)
 	}
 	seeded := body["data"].(map[string]any)["skills"].([]any)
-	if len(seeded) != 6 {
-		t.Fatalf("seeded skills = %d, want 6 (M9 builtin list)", len(seeded))
+	if len(seeded) != 7 {
+		t.Fatalf("seeded skills = %d, want 7 (M10 builtin list)", len(seeded))
 	}
 
 	// Boss CRUD.
@@ -80,7 +80,7 @@ func TestSkillsRepositoryHTTPAndAgentConfig(t *testing.T) {
 	}
 	detail := body["data"].(map[string]any)
 	eff := detail["effectiveConfig"].(map[string]any)
-	if len(eff["skills"].([]any)) != 5 {
+	if len(eff["skills"].([]any)) != 6 {
 		t.Fatalf("leader default effective skills = %v", eff["skills"])
 	}
 	if status, _ := env.do(http.MethodPost, "/api/v1/agents", env.boss, map[string]any{

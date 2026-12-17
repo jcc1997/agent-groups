@@ -1,6 +1,6 @@
-# Agent-facing Glossary（协作术语表候选 v0）
+# Agent-facing Glossary（协作术语表 v1）
 
-- 状态：**候选 v0（2026-12-17；boss 已确认 Handback / Swarm 等术语）**；**已作为固定 L0 的 `Terms we use` 段嵌入 `internal/domain/agents/prompts/collaboration-workflow.md`（PromptVersion `prompt-v5`）**，所有角色、所有 runtime 都会直接收到；本文件是审核/说明版，**不是运行时读取的 skill**。
+- 状态：**v1（2026-12-17 boss 已确认：Frame / Brief / Swarm / Handback / Rollup / Playbook；prompt-v5）**；**已作为固定 L0 的 `Terms we use` 段嵌入 `internal/domain/agents/prompts/collaboration-workflow.md`（PromptVersion `prompt-v5`）**，所有角色、所有 runtime 都会直接收到；本文件是审核/说明版，**不是运行时读取的 skill**。
 - **为什么不做成 skill**：这些是协作流程本身用的词，必须始终可见——niuma 不使用 `skill_*`、DSH native 不折叠 prompt-mode skills、skill 还要靠选择/默认；固定 L0 才能保证 leader / secretary / niuma 都看到。`project-playbook` 是 how-to skill；这个术语表是协作语言。
 - **只收 agent 需要理解并使用的协作术语**。产品/平台概念（Persona、Skill、Acceptance、Task、Requirement 等）不进这张表，留在各自工具/文档里。
 - 英文词用于 prompt / skill；中文只用于审核与说明。一个词只有一个含义；prompt/skill 可以直接引用（如 “write a Brief”），不再各写一套解释。
@@ -39,7 +39,7 @@
 
 ### Handback
 
-- **是什么**：niuma 对一个 Brief 的交付回复。
+- **是什么**：niuma 对一个 Brief 的交付回复（替代旧术语 Report；prompt-v5 / M9 审阅反馈）。
 - **包含**：先说 result，再给 evidence，最后说 unresolved 或需要决定的事。
 - **不是**：不是 activity log 或进度流水账；不隐藏失败与未完成项。
 - **谁/何时**：niuma → leader；leader 据此 review，再决定 Rollup 或追问。

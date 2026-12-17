@@ -32,8 +32,8 @@
 ## 2.2 Leader 配置
 
 - `/setup` 8 步：01–04 介绍 → 05 执行节点 → **06 创建秘书（必选；名称默认 `Old Humpy`、可改/refresh，runtime/model/provider、**人格模板**默认 `secretary-default`（低自主助理/文书定位，可改/另存）、默认 skill `managing-up`）** → 07 可选首个 leader（名称/refresh、节点、runtime/model、**人格模板**默认 `leader-design-veteran`，可改/另存）→ 08 可选首个项目（默认名 + 自动 git；07/08 可跳过）。
-- Leader 配置页（`/leaders/:id/config`，5 个分区）：基础（runtime/模型/provider/语言/继承/工作区/默认项目）、提示词/人格（固定层只读预览 + 5 内置模板选择/另存 + Prompt Preview）、Skills（6 内置 skills + 自建/改；权限矩阵见下）、工具与权限（含 max_niuma）、团队；
-- **角色层与 Skills（M9，2026-12-17）**：固定 L0（平台介绍 + 协作流程 + hardRules）→ 可编辑 Persona（5 内置模板：`leader-design-veteran`[默认] / `leader-eng-pragmatic` / `leader-product-delivery` / `secretary-default` / `niuma-default`）→ skills（6 内置：`platform-model`、`managing-up`、`team-delivery`、`task-execution`、`task-framing`、`review-practice`；**leader 默认 5**、secretary 仅 `managing-up`、niuma 无默认；退役 **5**：`secretary-duty` / `boss-alignment` / `team-roles` / `git-workflow` / `requirement-design`；旧别名 `boss-communication` 清理）。secretary 可改/删 platform 固定外一切；leader 可改/删 leader-created；`defaultSelected` 仅 boss；niuma 不可。`knowledge/boss/` 为 **leader + secretary 可读/写/删**（niuma 不可）。详见 [`m9-review.md`](../stage5/m9-review.md)（待 boss 审阅）；`managing-up`（原名 `boss-communication`）与 `task-framing`（替代 `requirement-design`）为 M9 审阅反馈 addendum。
+- Leader 配置页（`/leaders/:id/config`，5 个分区）：基础（runtime/模型/provider/语言/继承/工作区/默认项目）、提示词/人格（固定层只读预览 + 5 内置模板选择/另存 + Prompt Preview）、Skills（当前 7 内置 skills / leader 默认 6；M9 时 6/5；+ 自建/改；权限矩阵见下）、工具与权限（含 max_niuma）、团队；
+- **角色层与 Skills（M9 起，2026-12-17；M10 追加 `project-playbook`）**：固定 L0（平台介绍 + 协作流程 + hardRules + `Terms we use` glossary prompt-v5：Frame / Brief / Swarm / Handback / Rollup / Playbook）→ 可编辑 Persona（5 内置模板：`leader-design-veteran`[默认] / `leader-eng-pragmatic` / `leader-product-delivery` / `secretary-default` / `niuma-default`）→ 当前 skills（**7 内置**：`platform-model`、`managing-up`、`team-delivery`、`task-execution`、`task-framing`、**`project-playbook`**、`review-practice`；**leader 默认 6**（除 `review-practice`）、secretary 仅 `managing-up`、niuma 无默认；M9 通过时 6 内置 / leader 默认 5；退役 **6**：`secretary-duty` / `boss-alignment` / `team-roles` / `git-workflow` / `requirement-design` / `boss-communication` 旧别名）。secretary 可改/删 platform 固定外一切；leader 可改/删 leader-created；`defaultSelected` 仅 boss；niuma 不可。`knowledge/boss/` 为 **leader + secretary 可读/写/删**（niuma 不可）。详见 [`m9-review.md`](../stage5/m9-review.md)（M9 已通过 boss 审阅，2026-12-17；M10 进行中）与 [`glossary.md`](../stage5/glossary.md)、[`project-playbook-skill.md`](../stage5/project-playbook-skill.md)；`managing-up`（原名 `boss-communication`）与 `task-framing`（替代 `requirement-design`）为 M9 审阅反馈 addendum。
 - 保存后下一次对话生效；配置变更有审计记录，可在 API `GET /agents/{id}/config/audits` 查看并回滚。
 
 ## 3. 和 agent 对话
@@ -88,7 +88,7 @@ leader 需要你做决定时，会在 Leader 房间发**消息卡**；**同一 l
 - **访问**：token 轮换；生成新 token 后旧 token 立即失效，其他已登录浏览器会掉线，需要用新 token 重新打开；新 token 只在发起轮换的浏览器里自动保存。
 - **运行时**：查看 runtime 是否检测到、版本；装了新 runtime 后点重新检测；
 - **Secretary**：秘书的 runtime/model/provider/**人格**（默认 `secretary-default`，低自主助理/文书定位，可编辑/另存）/**skills**（默认 `managing-up`）/状态/site；可保存、启动/停止、重启、重置会话；重置会话不清空知识文档；无新建/删除入口（秘书全局唯一、不可删除）；
-- **Agents / 执行节点 / 提示词 / Skills 仓库**：leader 配置、执行节点加入/重命名/撤销、提示词（06 固定层预览 + 人格模板；旧 `role_*` 全局覆盖已移除）、技能仓库（6 内置 + 自建/权限/`defaultSelected` 仅 boss）；
+- **Agents / 执行节点 / 提示词 / Skills 仓库**：leader 配置、执行节点加入/重命名/撤销、提示词（06 固定层预览 + 人格模板；旧 `role_*` 全局覆盖已移除）、技能仓库（当前 7 内置；leader 默认 6；+ 自建/权限/`defaultSelected` 仅 boss）；
 - **外观/语言、通知**：主题/语言、浏览器通知授权；
 - **数据 / 关于**：数据目录与日志路径、日志级别、自动 git 开关与状态、版本信息；
 - 安全提醒：hub 默认只监听本机，不要把 127.0.0.1 端口直接暴露公网。
