@@ -1,8 +1,10 @@
 # Agent-facing Glossary（协作术语表候选 v0）
 
-- 状态：**候选，待 boss 审**（2026-12-17）；不是 prompt；尚未把现有 prompt/skill 全部改成引用本表。
+- 状态：**候选 v0，待 boss 审（2026-12-17）**；**已作为固定 L0 的 `Terms we use` 段嵌入 `internal/domain/agents/prompts/collaboration-workflow.md`（PromptVersion `prompt-v2`）**，所有角色、所有 runtime 都会直接收到；本文件是审核/说明版，**不是运行时读取的 skill**。
+- **为什么不做成 skill**：这些是协作流程本身用的词，必须始终可见——niuma 不使用 `skill_*`、DSH native 不折叠 prompt-mode skills、skill 还要靠选择/默认；固定 L0 才能保证 leader / secretary / niuma 都看到。`project-playbook` 是 how-to skill；这个术语表是协作语言。
 - **只收 agent 需要理解并使用的协作术语**。产品/平台概念（Persona、Skill、Acceptance、Task、Requirement 等）不进这张表，留在各自工具/文档里。
 - 英文词用于 prompt / skill；中文只用于审核与说明。一个词只有一个含义；prompt/skill 可以直接引用（如 “write a Brief”），不再各写一套解释。
+- 固定 L0 中的术语定义是当前 agent 可见版本；本文件保留更完整的中文解释与关系说明，便于 boss 审核和后续同步。
 - **不与评测 Frame 撞名**：`prompt-skill-frame.md` 的 Frame v0 是内部评测方法，不面向 agent，本表不收录；内部文档改称 **Eval Frame / 评测 Frame v0**。本表里的 **Frame** 专指 leader 接任务时的定框产物。
 
 ## 关系
