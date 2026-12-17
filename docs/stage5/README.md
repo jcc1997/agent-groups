@@ -11,7 +11,7 @@
 > OK，stage4 先通过。后续小问题我们通过 stage5 开始自举完成
 
 - 上游：Stage 1–3（2026-12-16）与 Stage 4（2026-12-17）均已验收关闭；验收记录见 [Stage 4 验收记录](../stage4/acceptance.md)。
-- **Stage 5 第一优先 / 工作流（按现有目标）**：角色层 prompt/skills 落地（`role-layer-guidance.md` 英文草稿，**待 boss 确认/实施**）→ 项目层生长 skill → 文档清理重建 → GitHub Actions tag 自动部署到 43.153.79.19 → 生产实例自举迭代（用 Agent Groups 规划/开发/验收/上线 Agent Groups）。
+- **Stage 5 第一优先 / 工作流（按 M8–M14，见 §0.1）**：M8 评测底座 + OpenCode runtime（进行中）→ **M9 角色层落地（交付后先给 boss 看/确认，再进入 M10）** → M10 角色层实测 + 项目层生长 skill → M11 文档重建/清理 → M12 发布流水线 + 公网部署硬化 → M13 v1 发布 → **M14 自举（boss 实际开始使用时启动；工程侧交付自举 skill，真实迭代由 boss 操作）**。角色层当前依据：[prompt-skill-frame.md](prompt-skill-frame.md)（`frame-v0` 已冻结）、[prompt-layers-design.md](prompt-layers-design.md)（设计稿，待 boss 审）；旧 [role-layer-guidance.md](role-layer-guidance.md) 已作废（历史参考）。
 
 ### Stage 4 遗留清单（随 Stage 4 验收接受；由 Stage 5 自举/发布处理，均未声称已修复）
 
@@ -21,10 +21,35 @@
 4. **E2E 单 runner 偶发 SQLite 并发/快照锁**：`08-autogit` 曾 1 次 `database is locked (517)`（HTTP 500 INTERNAL），立即复跑 29/29 passed；并发两个 runner 时亦偶发 busy——后续硬化项，**未修复**；
 5. **真实 runtime 覆盖**：F12 仅 Claude；Codex/DSH/Pi 真实 Node smoke、真实模型 UI 走查未做（Pi 外部阻塞）；
 6. **旧 23 篇 `docs/stage4/review/` 未逐篇重写**（基线较早，以 as-built/evidence 为准）；
-7. **角色层 prompt/skill 草稿**（[`role-layer-guidance.md`](role-layer-guidance.md)，英文版）与**项目层生长 skill** 尚待 Stage 5 落地/确认；
+7. **角色层与项目层指引**：旧 [`role-layer-guidance.md`](role-layer-guidance.md) 草稿已作废（历史参考）；当前角色层方案按 [prompt-skill-frame.md](prompt-skill-frame.md)（`frame-v0` 已冻结）与 [prompt-layers-design.md](prompt-layers-design.md)（设计稿，待 boss 审）由 **M9/M10** 落地/确认；**项目层生长 skill** 由 M10 交付并实测；
 8. 其它后置：项目/知识 boss 全文搜索（Cmd+K 知识全文）、图片/消息富文本 token 后端契约；`cancel` 帧 harness 未单独断言；`agents.node_id` 仍 nullable。
 
 > 以上不是已完成事项，也不是 Stage 4 的阻塞项；Stage 4 已验收关闭，Stage 5 按上述工作流逐项推进。
+
+### Stage 4 遗留归属（2026-12-17）
+
+| Stage 4 遗留 | 归属 |
+|---|---|
+| 公网直连 WSS/TLS 证书验证与部署硬化 | **M12** |
+| 真实 runtime 覆盖（OpenCode / Codex / DSH / Pi、真实模型 UI 走查） | **M8 / M10** |
+| E2E 偶发 SQLite 锁 / 稳定性 | **M8 / M12**（视需要） |
+| 旧 23 篇 review 与旧过程文档 | **M11** |
+| 角色层 prompt/skills、项目层生长 skill | **M9 / M10**（旧 `role-layer-guidance` 已作废） |
+| 远程 tmp 跨机传输、跨机 F6–F8、Cmd+K 知识全文、图片/富文本 token、`cancel` harness 等非发布阻塞项 | **M14 / 自举 backlog** |
+
+## 0.1 Stage 5 里程碑（M8–M14，2026-12-17 boss 确认）
+
+> 2026-12-17 boss 确认 Stage 5 继续，并给出两点调整：**M9 角色层落地时先给 boss 看**；**M14 自举是 boss 实际开始使用生产实例时才启动**——工程侧交付一个自举 skill 给 Agent Groups 项目团队，真实迭代由 boss 操作，不由 lead 代跑。Frame 依据：[prompt-skill-frame.md](prompt-skill-frame.md)（`frame-v0` 已冻结）；分层设计稿：[prompt-layers-design.md](prompt-layers-design.md)（设计稿，待 boss 审；M9 实施前确认）。
+
+| 里程碑 | 内容 | 退出 / 交付标准 | 状态 | 依赖 / gate |
+|---|---|---|---|---|
+| **M8 评测底座 + OpenCode runtime** | Frame v0 已冻结；prompt 分层设计稿；修复 Secretary 角色层 / niuma 继承 leader prompt 两 bug（已提交 `0da6929`）；接入 OpenCode 第 5 runtime + 免费模型真实 smoke / 回归（be-opencode 进行中）；Frame eval harness 骨架 | OpenCode 免费模型真实链路通过；bugfix / 回归绿；Frame / 设计冻结 | **进行中** | — |
+| **M9 角色层落地** | 固定 L0 `PlatformIntro` + `CollaborationWorkflow`；移除写死 `RoleCommon` / 旧 `role_*` 注入；schema v9 `persona_templates`（Leader 内置 + 自定义保存/复用/`"none"` 基线）；Secretary 人格编辑；niuma 不继承 leader；leader/secretary 自建 skill、`defaultSelected` 仅 boss；UI 模板选择/保存、Settings 06 固定层预览、Prompt Preview | 上述全部落地并通过回归；**交付后先给 boss 看 / 确认，再进入 M10** | **待开始** | 依赖 M8（Frame / 设计冻结）；**boss 审阅 gate → M10** |
+| **M10 角色层实测 + 项目层生长 skill** | Frame v0 + OpenCode 免费模型（可加 Claude）跑首批真实评测（Leader 设计型模板 vs 无人物基线，2–3 场景 × k 次 + 负控制）；按结果 trim / promote / 改文案；交付项目层生长 skill 并实测；真实 runtime 覆盖补齐 | 首批真实评测有结论并回写；项目层生长 skill 交付并实测；真实 runtime 覆盖补齐 | **待开始** | 依赖 M9 经 boss 确认；依赖 M8 eval harness |
+| **M11 v1 文档重建 + 旧过程文档清理** | 新文档骨架；迁移有价值内容；确认无引用后删除 `mvp/`、`docs/stage1–4/`、`docs/changes/`、旧 review / 原型等 | 新文档完整、可对外；旧过程文档清理完成（无引用） | **待开始** | 可在 M9/M10 期间并行；删除前确认无代码 / 构建引用 |
+| **M12 发布流水线 + 公网部署硬化** | GitHub Actions `v*` 校验 / 构建 / SSH 部署 43.153.79.19 / systemd / 健康版本 / 备份回滚；公网域名 + 受信 TLS 证书 / 自动续期 + 反代（WSS/MCP/SSE）；真实公网直连 Node 验收；token 轮换 / 运维硬化；不碰 22/80/22067/22070 | 流水线可重复执行；公网 TLS 真实可用；公网直连 Node 验收通过；运维硬化项落地 | **待开始** | 依赖 M11 文档（部署 guide）与 M8/M9 稳定实现 |
+| **M13 v1 发布** | 切 `v1` tag、release notes / changelog；生产部署到 43.153.79.19（真实 data dir）；生产验证 / 回滚状态；发布目标达成 | `v1` tag + release notes；生产部署验证通过且可回滚；发布目标达成 | **待开始** | 依赖 M12 流水线与公网部署硬化 |
+| **M14 自举启动（boss 实际操作）** | **在 boss 实际开始使用生产实例时启动；不由 lead 自动执行真实迭代**。工程侧交付一个**自举 skill**（给生产实例中的 Agent Groups 项目团队用；引导团队按自己商定的流程推进自举，不预置具体开发流程/playbook）；boss 在项目中完成真实迭代（选 Stage4 遗留 / 下一改进 → 开发 → 评审 / 验收 → 合并 → 打 tag → 流水线部署回同一实例），并把流程沉淀进项目知识 / skills | 自举 skill 交付；boss 在项目中完成真实迭代并把流程沉淀进项目知识 / skills；**boss 验收后 Stage 5 关闭** | **待开始** | 依赖 M13 v1 发布 + **boss 实际开始使用**；不自动触发 |
 
 ## 核心目标
 
@@ -50,7 +75,7 @@
 
 平台不提供也不强制代码 / 仓库管理；这类具体流程如果有，也由 leader / 项目团队自己定义并执行。角色层用默认 prompt / skill 提供，项目层由项目知识 / skills 承载（leader 可用 `skill_*` 维护自己创建的 skills）。
 
-角色层的 prompt / skill 草稿见 [`role-layer-guidance.md`](role-layer-guidance.md)（待 boss 确认）。
+角色层当前方案见 [prompt-skill-frame.md](prompt-skill-frame.md)（`frame-v0` 已冻结）与 [prompt-layers-design.md](prompt-layers-design.md)（设计稿，待 boss 审；M9 实施前确认）；旧 [role-layer-guidance.md](role-layer-guidance.md) 已作废（历史参考）。
 
 ## 1. 文档清理与重建
 
@@ -119,12 +144,12 @@ v1 上线后：
 ## 4. 执行顺序
 
 1. ~~完成 Stage4 M6（Hub–Node）并验收~~ ✅ 已完成：Stage 4 已于 2026-12-17 验收通过并关闭（含 M6、M7、Stage 4 重构）；
-2. 建新文档骨架，迁移仍有价值的内容；
-3. 补齐 how agent group up 指引（角色层 prompt / skills + 引导项目层生长的 skill）；
-4. 删除旧过程文档；
-5. 配 GitHub Actions + 远程部署；
-6. v1 发布；
-7. 自举迭代。
+2. 建新文档骨架，迁移仍有价值的内容（→ **M11**）；
+3. 补齐 how agent group up 指引（固定层/协作流程 + 可编辑人格/模板/skills + 引导项目层生长的 skill）（→ **M9 / M10**；M9 先给 boss 看）；
+4. 删除旧过程文档（→ **M11**）；
+5. 配 GitHub Actions + 远程部署与公网 TLS 硬化（→ **M12**）；
+6. v1 发布（→ **M13**）；
+7. 自举迭代（→ **M14**：boss 实际开始使用时启动；工程侧交付自举 skill，真实迭代由 boss 操作）。
 
 ## 5. 退出标准
 
@@ -133,4 +158,5 @@ v1 上线后：
 - 旧过程文档全部移除；
 - tag 部署流水线可重复执行；
 - 43.153.79.19 上 Hub 正常，Node 可接入；
-- 生产实例中完成一次“用 Agent Groups 开发 Agent Groups”的闭环。
+- 生产实例中完成一次“用 Agent Groups 开发 Agent Groups”的闭环（**M14，由 boss 实际操作**）。
+- M8–M14 按 §0.1 推进：**M9 交付后先给 boss 看 / 确认**；**M14 在 boss 实际开始使用生产实例时启动**（工程侧交付自举 skill；真实迭代由 boss 操作，不由 lead 代跑）；boss 验收后 Stage 5 关闭。

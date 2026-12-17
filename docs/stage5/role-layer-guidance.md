@@ -1,6 +1,6 @@
 # 角色层 how-to：prompt 与 skill（草稿）
 
-- 状态：草稿，待 boss 确认（2026-12-16）；Stage 5 实施时再落进 `RoleCommon` 与内置 skills。
+- 状态：**旧分层草稿，已作废（历史参考）**：2026-12-17 boss 定为固定平台+协作流程、Secretary/Leader 人格可编辑、Leader 多套模板、skills 角色自建；本稿的 `RoleCommon` 写死三套人格 / role duty 默认 skill 不再采用；当前见 [prompt-skill-frame.md](prompt-skill-frame.md) / [prompt-layers-design.md](prompt-layers-design.md)。
 - 范围：只写角色层。项目层不在这里定义，由「项目层生长」skill 引导（另稿）。
 - 语言：模型注入的 prompt / skill 正文用英文（2026-12-16 按 boss 反馈）；说明文字仍用中文。
 - 载体分工：
