@@ -52,12 +52,17 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
     expect(pd).not.toHaveProperty(retired);
   }
   expect(pd.defaultLeaderTemplateId).toBe('leader-design-veteran');
-  expect(pd.promptVersion).toBe('prompt-v5');
+  expect(pd.promptVersion).toBe('prompt-v6');
   for (const key of ['platformIntro', 'collaborationWorkflow', 'hardRules', 'defaultSecretaryPersona', 'defaultNiumaPersona']) {
     expect(typeof pd[key], `promptDefaults.${key}`).toBe('string');
     expect(pd[key].length, `promptDefaults.${key} length`).toBeGreaterThan(40);
   }
   expect(pd.collaborationWorkflow).toContain('The secretary helps the boss');
+  // prompt-v6 fixed L0 additions: let the niuma own the Brief (no repeated
+  // check-ins) and use a reviewer from a different model family when possible.
+  expect(pd.collaborationWorkflow).toContain('After you give a Brief, let the niuma own it');
+  expect(pd.collaborationWorkflow).toContain("don't check in repeatedly");
+  expect(pd.collaborationWorkflow).toContain('different model family');
 
   // No editable global role prompt fields anywhere in Settings 06.
   await openShell(page, { path: '/settings/prompts' });
@@ -74,6 +79,8 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
   await expect(page.getByTestId('prompt-layer-version')).toHaveText(pd.promptVersion);
   await expect(page.getByTestId('prompt-layer-platform')).toContainText(pd.platformIntro);
   await expect(page.getByTestId('prompt-layer-workflow')).toContainText(pd.collaborationWorkflow);
+  await expect(page.getByTestId('prompt-layer-workflow')).toContainText('After you give a Brief, let the niuma own it');
+  await expect(page.getByTestId('prompt-layer-workflow')).toContainText('different model family');
   await expect(page.getByTestId('prompt-layer-hardrules')).toContainText(pd.hardRules);
   await expect(fixedBlock.locator('textarea, input, select, [contenteditable="true"]')).toHaveCount(0);
 
@@ -117,6 +124,10 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
   }
   expect(layerOf(leaderPreview, 'persona')?.text).toBe(defaultLeaderTemplate.body);
   expect(layerOf(leaderPreview, 'persona')?.included).toBe(true);
+  // prompt-v6 additions are present in the real assembled prompt text too.
+  expect(leaderPreview.text).toContain('After you give a Brief, let the niuma own it');
+  expect(leaderPreview.text).toContain("don't check in repeatedly");
+  expect(leaderPreview.text).toContain('different model family');
   expect(layerOf(leaderPreview, 'skills')?.source).toBe('prompt');
   expect([...(leaderPreview.skillIds || [])].sort()).toEqual([
     'managing-up',
@@ -144,6 +155,8 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
   expect(layerOf(secretaryPreview, 'persona')?.text).toBe(secretary.prompt || pd.defaultSecretaryPersona);
   expect(layerOf(secretaryPreview, 'persona')?.text).not.toBe(defaultLeaderTemplate.body);
   expect(secretaryPreview.text).toContain('The secretary helps the boss');
+  expect(secretaryPreview.text).toContain('After you give a Brief, let the niuma own it');
+  expect(secretaryPreview.text).toContain('different model family');
   expect([...(secretaryPreview.skillIds || [])]).toEqual(['managing-up']);
 
   // Fixed layers are always present even for the explicit no-persona baseline.

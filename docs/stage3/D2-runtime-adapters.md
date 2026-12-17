@@ -11,7 +11,7 @@
 - **v1.2 / CR-003 修订（2026-12-15；2026-12-16 验收通过）**：SECRETARY 是普通 `role=secretary` agent，复用 4 个 runtime、session、Node 放置、skills/prompt；不新增 adapter/服务/协议；Settings → Secretary、onboarding 06、重置会话、runtime 切换新 session 与 Node 放置见 §15。site/currentRoom 是 Hub 状态，不在 runtime/adapter。
 
 > **Stage 5 M9 调整（2026-12-17，M9 已通过 boss 审阅）**：prompt 组装已改为固定 L0（PlatformIntro + CollaborationWorkflow + hardRules）→ 可编辑 Persona（5 内置模板，schema v9）→ skills（6 内置；默认 leader 5、secretary `managing-up`；`task-framing` 替代 `requirement-design`）；旧 `RoleCommon` / `role_*` 注入与 `secretary-duty` 已退役；niuma 不再继承 leader prompt。本文 §15 的 CR-003 `role_secretary` / `secretary-duty` 记录为 2026-12-15 历史设计。当前实现见 [M9 审核包](../stage5/m9-review.md)。
-> **M10（2026-12-17，进行中）**：新增内置 skill `project-playbook` 为第 7 个；当前内置 **7** / leader 默认 **6**（除 `review-practice`）、secretary 仍仅 `managing-up`、niuma 无默认、退役 **6**（含旧别名 `boss-communication`）；M9 通过时快照为 6/5（末尾计数为上条 M9 快照）。评测进行中，尚无结果；见 [Stage 5 README](../stage5/README.md) §0.1。
+> **M10（2026-12-17，进行中）**：新增内置 skill `project-playbook` 为第 7 个；当前内置 **7** / leader 默认 **6**（除 `review-practice`）、secretary 仍仅 `managing-up`、niuma 无默认、退役 **6**（含旧别名 `boss-communication`）；M9 通过时快照为 6/5（末尾计数为上条 M9 快照）。**prompt-v6**（2026-12-17）：固定 L0 追加 Brief 后信任 niuma、不反复 check-in、等 Handback 再 review；校验/审查用不同模型家族（独立性优先于大小/价格；无则说明+独立证据）。评测进行中，尚无结果；见 [Stage 5 README](../stage5/README.md) §0.1。
 
 ## 1. 总体设计
 
