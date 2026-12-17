@@ -137,7 +137,7 @@ watch(runtimeId, (next, previous) => {
   if (next === previous) return
   applyRuntimeDefaults(next)
 })
-/** Default Secretary skill (M9): boss-communication, only when enabled in the repo. */
+/** Default Secretary skill (M9): managing-up, only when enabled in the repo. */
 function selectDefaultSecretarySkill(): void {
   const skill = skills.skills.find((item) => item.id === DEFAULT_SECRETARY_SKILL_ID)
   selectedSkills.value = skill && skill.enabled ? [DEFAULT_SECRETARY_SKILL_ID] : []

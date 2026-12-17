@@ -1,13 +1,13 @@
-# 通用 skill 候选：与 boss 沟通（`boss-communication`）
+# 通用 skill 候选：与 boss 沟通（`managing-up`）
 
-- 状态：**已作为 M9 内置 skill `boss-communication` 落地（2026-12-17；内置 seed、默认 leader / secretary 选中、`knowledge/boss/` leader+secretary 可读/写/删）；待 boss 审阅 / Frame 实测（M10）**。词数 390；中文对照保留。
+- 状态：**已作为 M9 内置 skill `managing-up` 落地（2026-12-17；内置 seed、默认 leader / secretary 选中、`knowledge/boss/` leader+secretary 可读/写/删）；待 boss 审阅 / Frame 实测（M10）**。词数 390；中文对照保留。
 - 类型：通用内置 skill（cross-project）；适用于会直接对 boss 说话的 **leader / secretary**；niuma 不对 boss，也不可读写 `knowledge/boss/`，不适用。不是固定 prompt，后续可由 boss 编辑、选用。
 - 定位：补“开口之前先做功课”的方法——**先读 boss memory 了解 boss 的知识定位，再组织对话**；不重复固定 L0 协作流程（brief / rollup 等），也不是一套固定的汇报格式。
 - 建议 skill 仓库条目：
 
 | 字段 | 建议值 |
 |---|---|
-| `id` | `boss-communication` |
+| `id` | `managing-up` |
 | `name`（中文名） | 与 boss 沟通 |
 | `description`（EN） | Before writing anything the boss will read, read the boss's knowledge profile and preferences, then translate internal details into the boss's language. |
 | `description`（ZH） | 写任何 boss 会看的内容之前，先读 boss 的知识画像与偏好，把内部细节翻译成 boss 能懂的话。 |
@@ -71,7 +71,7 @@ Before you write anything the boss will read — a message, report, question, or
 
 ### 3.3 与既有 `boss-alignment` 的关系（M9 落地后：`boss-alignment` 已退役）
 
-> **M9 落地结果（2026-12-17）**：`boss-alignment` 已随 M9 的 6 内置 skills 清单一并退役（fresh / 旧库 platform 行清理）；`boss-communication` 成为 6 内置之一，默认选中 leader 与 secretary。下表为 M9 落地前的并存讨论，保留为历史记录。
+> **M9 落地结果（2026-12-17）**：`boss-alignment` 已随 M9 的 6 内置 skills 清单一并退役（fresh / 旧库 platform 行清理）；`managing-up` 成为 6 内置之一，默认选中 leader 与 secretary。下表为 M9 落地前的并存讨论，保留为历史记录。
 
 - `boss-alignment`（builtin，中文 4 条）：复述目标 / 范围 / 验收后动手、只给结论 / 选择 / 风险（BLUF）、不替 boss 做目标决定、偏离时拉回并告知。
 - 本 skill：读 boss memory → 知识定位 → 术语翻译 / 详略 / 风险与不确定性的表达；不重复固定 workflow，也不重复 `boss-alignment` 的目标对齐与 BLUF 规则。
@@ -80,8 +80,8 @@ Before you write anything the boss will read — a message, report, question, or
 ### 3.4 落地状态（2026-12-17）
 
 已落（M9，2026-12-17）：
-- 作为内置 skill `boss-communication` 加入 seed（`internal/domain/agents/skills/boss-communication.md` + `BuiltinSkills` / 中文名映射；顶部有 `Goal`，词数 **390**）；
-- **默认选中 leader 与 secretary**（niuma 不可选、不可读写 boss root）；leader 默认 4 个、secretary 默认 `boss-communication`；
+- 作为内置 skill `managing-up` 加入 seed（`internal/domain/agents/skills/managing-up.md` + `BuiltinSkills` / 中文名映射；顶部有 `Goal`，词数 **390**）；
+- **默认选中 leader 与 secretary**（niuma 不可选、不可读写 boss root）；leader 默认 4 个、secretary 默认 `managing-up`；
 - `knowledge/boss/` 权限：**leader + secretary 可读 / 写 / 删**，niuma 不可（代码 + 测试；D1/D3/D4/D5 当前权限注已同步）；
 - 旧 `boss-alignment` 退役，不再并存；skills 权限矩阵与 `defaultSelected` 仅 boss 等按 M9 方案落地；对应测试通过（`go test ./... -count=1` 全绿）。
 
@@ -91,7 +91,7 @@ Before you write anything the boss will read — a message, report, question, or
 
 ### 3.5 待确认（M9 落地前记录；多数已定为建议值，保留历史）
 
-> **M9 落地结果（2026-12-17）**：`id`/`name`/`description` 采用建议值；`boss-alignment` 退役、`boss-communication` 默认 leader+secretary；`knowledge/boss/` 为 leader+secretary 可读/写/删；写回约定按正文「带日期 append」；D1/D3/D4/D5 已同步。尚待：boss 审阅 + M10 Frame 实测。
+> **M9 落地结果（2026-12-17）**：`id`/`name`/`description` 采用建议值；`boss-alignment` 退役、`managing-up` 默认 leader+secretary；`knowledge/boss/` 为 leader+secretary 可读/写/删；写回约定按正文「带日期 append」；D1/D3/D4/D5 已同步。尚待：boss 审阅 + M10 Frame 实测。
 
 1. `id` / `name` / `description` 是否用上面的建议值（description 是否需要更短）。
 2. 与 `boss-alignment`：并存、合并，还是替换？（我倾向 M9 先并存。）
@@ -101,4 +101,4 @@ Before you write anything the boss will read — a message, report, question, or
 
 ---
 
-自检（2026-12-17）：英文正文 390 词（`wc -w`，仅正文，含 Goal 行）；仅新增本文件，未改其它文档 / 代码，未 commit；`git diff --no-index --check /dev/null docs/stage5/boss-communication-skill.md` 无输出。
+自检（2026-12-17）：英文正文 390 词（`wc -w`，仅正文，含 Goal 行）；仅新增本文件，未改其它文档 / 代码，未 commit；`git diff --no-index --check /dev/null docs/stage5/managing-up-skill.md` 无输出。

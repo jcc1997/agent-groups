@@ -312,7 +312,7 @@ func TestConfigPersonaTemplateIDRoundTrip(t *testing.T) {
 // six embedded skills in fixed order, each body starting with a concrete Goal
 // sentence; the four retired builtins are no longer embedded.
 func TestBuiltinSkillsM9ListAndGoal(t *testing.T) {
-	want := []string{"platform-model", "boss-communication", "team-delivery", "task-execution", "requirement-design", "review-practice"}
+	want := []string{"platform-model", "managing-up", "team-delivery", "task-execution", "requirement-design", "review-practice"}
 	if len(BuiltinSkills) != len(want) {
 		t.Fatalf("BuiltinSkills = %v, want %d entries", BuiltinSkills, len(want))
 	}
@@ -334,11 +334,11 @@ func TestBuiltinSkillsM9ListAndGoal(t *testing.T) {
 			t.Fatalf("retired builtin %q is still embedded", retired)
 		}
 	}
-	// boss-communication is the approved English draft (Goal + boss-memory guidance).
-	if title, content := SkillContent("boss-communication"); title != "与 boss 沟通" {
-		t.Fatalf("boss-communication title = %q, want 与 boss 沟通", title)
+	// managing-up is the approved English draft (Goal + boss-memory guidance).
+	if title, content := SkillContent("managing-up"); title != "与 boss 沟通" {
+		t.Fatalf("managing-up title = %q, want 与 boss 沟通", title)
 	} else if !strings.Contains(content, "**Goal:** Help the boss understand and decide quickly") || !strings.Contains(content, "knowledge/boss/") {
-		t.Fatalf("boss-communication body does not match the approved draft")
+		t.Fatalf("managing-up body does not match the approved draft")
 	}
 	// CR-004 removed the one-pending-boss-todo rule; platform-model must not
 	// still teach the stale limit.

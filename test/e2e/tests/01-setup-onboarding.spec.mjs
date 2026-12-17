@@ -54,12 +54,12 @@ test('E1 8-step onboarding creates Secretary, leader and project and lands on /s
     await expect(page.getByTestId('setup-leader-skip')).toHaveCount(0);
     await expect(page.getByTestId('setup-next')).toHaveCount(0);
     await expect(page.getByTestId('setup-skip-intro')).toHaveCount(0);
-    // M9: 06 defaults to the new Secretary persona from meta + boss-communication.
+    // M9: 06 defaults to the new Secretary persona from meta + managing-up.
     await expect(page.getByTestId('setup-secretary-prompt')).toHaveValue(pd.defaultSecretaryPersona, { timeout: 15_000 });
     await expect(page.getByTestId('setup-secretary-fixed-layers')).toBeVisible();
     await expect(page.getByTestId('setup-secretary-fixed-layers')).toContainText(pd.collaborationWorkflow);
     await expect(page.getByTestId('setup-secretary-fixed-layers')).toContainText(pd.hardRules);
-    await expect(page.getByTestId('setup-secretary-skill-boss-communication')).toBeChecked({ timeout: 15_000 });
+    await expect(page.getByTestId('setup-secretary-skill-managing-up')).toBeChecked({ timeout: 15_000 });
     await expect(page.getByTestId('setup-secretary-skill-secretary-duty')).toHaveCount(0);
 
     await page.getByTestId('setup-secretary-name').fill('E2E 秘书');
@@ -79,7 +79,7 @@ test('E1 8-step onboarding creates Secretary, leader and project and lands on /s
     expect(secretary.agent.name).toBe('E2E 秘书');
     expect(secretary.agent.runtime).toBe('fake');
     expect(secretary.agent.status).not.toBe('stopped');
-    expect(secretary.skills).toEqual(['boss-communication']);
+    expect(secretary.skills).toEqual(['managing-up']);
     expect(secretary.prompt).toBe(pd.defaultSecretaryPersona);
 
     await page.getByTestId('setup-secretary-create').click();
@@ -112,7 +112,7 @@ test('E1 8-step onboarding creates Secretary, leader and project and lands on /s
     expect(leaderDetail.body.data.config.personaTemplateId).toBe('leader-design-veteran');
     expect(leaderDetail.body.data.config.prompt).toBe(defaultLeaderTpl.body);
     expect([...(leaderDetail.body.data.effectiveConfig.skills || [])].sort()).toEqual([
-      'boss-communication',
+      'managing-up',
       'platform-model',
       'task-execution',
       'team-delivery',

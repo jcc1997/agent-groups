@@ -66,11 +66,11 @@ INSERT INTO projects (id, name, description, status, created_at, updated_at)
     expect(tables).toContain('agent_sites');
     expect(tables).toContain('meeting_participants');
     expect(tables).toContain('persona_templates');
-    // M9 seed: 6 builtin platform skills (boss-communication included; retired
+    // M9 seed: 6 builtin platform skills (managing-up included; retired
     // boss-alignment / team-roles / secretary-duty / git-workflow are gone).
     const skillIds = sqlite(dbPath, 'SELECT id FROM skills ORDER BY id;').split('\n').filter(Boolean);
     expect(skillIds).toEqual([
-      'boss-communication',
+      'managing-up',
       'platform-model',
       'requirement-design',
       'review-practice',
@@ -83,7 +83,7 @@ INSERT INTO projects (id, name, description, status, created_at, updated_at)
     const defaultSkillIds = sqlite(dbPath, 'SELECT id FROM skills WHERE default_selected = 1 ORDER BY id;')
       .split('\n')
       .filter(Boolean);
-    expect(defaultSkillIds).toEqual(['boss-communication', 'platform-model', 'task-execution', 'team-delivery']);
+    expect(defaultSkillIds).toEqual(['managing-up', 'platform-model', 'task-execution', 'team-delivery']);
     // M9 persona templates: 5 builtin read-only rows (3 leader, 1 secretary, 1 niuma).
     expect(Number(sqlite(dbPath, 'SELECT COUNT(*) FROM persona_templates;'))).toBe(5);
     expect(Number(sqlite(dbPath, 'SELECT COUNT(*) FROM persona_templates WHERE builtin = 1;'))).toBe(5);

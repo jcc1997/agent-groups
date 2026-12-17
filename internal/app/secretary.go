@@ -26,7 +26,7 @@ const (
 )
 
 // DefaultSecretarySkills is the default skill selection for a new secretary.
-var DefaultSecretarySkills = []string{"boss-communication"}
+var DefaultSecretarySkills = []string{"managing-up"}
 
 // CreateSecretaryInput is the POST /api/v1/secretary body (M7 W3/W4).
 type CreateSecretaryInput struct {

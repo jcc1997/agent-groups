@@ -221,7 +221,7 @@ var retiredPlatformSkills = []string{"boss-alignment", "team-roles", "secretary-
 // default selection. Opening an existing DB:
 //   - removes platform-created rows of the four retired builtins (never
 //     boss/leader/secretary-created rows);
-//   - appends `boss-communication` once on schema >= 9 (INSERT OR IGNORE) and
+//   - appends `managing-up` once on schema >= 9 (INSERT OR IGNORE) and
 //     sets its default_selected flag;
 //   - repairs legacy id-as-name rows, but never overwrites bodies or renames a
 //     boss-touched row.
@@ -248,7 +248,7 @@ func (db *DB) seedPlatformSkills() error {
 	// Boss-confirmed M9 defaults: 4 (the leader default set). `requirement-design`
 	// and `review-practice` stay selectable but are not default-selected.
 	defaultSelected := map[string]bool{
-		"platform-model": true, "boss-communication": true, "team-delivery": true,
+		"platform-model": true, "managing-up": true, "team-delivery": true,
 		"task-execution": true,
 	}
 	for _, id := range agents.BuiltinSkills {
@@ -264,7 +264,7 @@ func (db *DB) seedPlatformSkills() error {
 		if description == "" {
 			description = seedSkillDescription(body)
 		}
-		insert := count == 0 || (schemaVersion >= 9 && id == "boss-communication")
+		insert := count == 0 || (schemaVersion >= 9 && id == "managing-up")
 		if insert {
 			sel := 0
 			if defaultSelected[id] {
@@ -295,7 +295,7 @@ func (db *DB) seedPlatformSkills() error {
 // platform skills; prompt artifacts render `### <name>`.
 var platformSkillNames = map[string]string{
 	"platform-model":     "平台模型",
-	"boss-communication": "与 boss 沟通",
+	"managing-up":        "与 boss 沟通",
 	"team-delivery":      "团队交付",
 	"task-execution":     "任务执行",
 	"requirement-design": "需求设计",
@@ -303,11 +303,11 @@ var platformSkillNames = map[string]string{
 }
 
 // platformSkillDescriptions holds explicit short descriptions where deriving
-// one from the body's first line would be wrong (boss-communication opens with
+// one from the body's first line would be wrong (managing-up opens with
 // its Goal line + a long first paragraph). Others keep the first-line fallback,
 // which skips the leading Goal line.
 var platformSkillDescriptions = map[string]string{
-	"boss-communication": "Before writing anything the boss will read, read the boss's knowledge profile and preferences, then translate internal details into the boss's language.",
+	"managing-up": "Before writing anything the boss will read, read the boss's knowledge profile and preferences, then translate internal details into the boss's language.",
 }
 
 // isGoalLine reports whether line is a skill's leading Goal sentence

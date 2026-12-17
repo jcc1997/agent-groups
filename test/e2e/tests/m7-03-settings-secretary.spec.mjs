@@ -62,8 +62,8 @@ test('M7-05 Settings → Secretary reads and saves real config, restart/reset, n
   await expect(section.getByTestId('secretary-fixed-hardrules')).toHaveText(pd.hardRules);
   await expect(fixedLayers.locator('textarea, input, select, [contenteditable="true"]')).toHaveCount(0);
 
-  // M9 skills: boss-communication is the Secretary default; retired ids are gone.
-  await expect(section.getByTestId('secretary-skill-boss-communication')).toBeChecked({ timeout: 15_000 });
+  // M9 skills: managing-up is the Secretary default; retired ids are gone.
+  await expect(section.getByTestId('secretary-skill-managing-up')).toBeChecked({ timeout: 15_000 });
   await expect(section.getByTestId('secretary-skill-secretary-duty')).toHaveCount(0);
   await expect(section.getByTestId('secretary-skill-platform-model')).not.toBeChecked();
   await expect(section.getByTestId('secretary-default-skill-warning')).toHaveCount(0);
@@ -110,7 +110,7 @@ test('M7-05 Settings → Secretary reads and saves real config, restart/reset, n
       ? info
       : null;
   }, { timeout: 15_000, message: 'secretary model/prompt/skills saved' });
-  expect(saved.skills).toContain('boss-communication');
+  expect(saved.skills).toContain('managing-up');
   expect(saved.skills).toContain('platform-model');
   await expect(section.getByTestId('secretary-save-error')).toHaveCount(0);
 
@@ -154,7 +154,7 @@ test('M7-05 Settings → Secretary reads and saves real config, restart/reset, n
   // A session reset only clears conversation context: saved config survives.
   expect(reset.agent.model).toBe(modelValue);
   expect(reset.prompt).toBe(promptValue);
-  expect(reset.skills).toEqual(expect.arrayContaining(['boss-communication', 'platform-model']));
+  expect(reset.skills).toEqual(expect.arrayContaining(['managing-up', 'platform-model']));
 
   // M9 恢复默认人格: restores the meta default Secretary persona and saves it.
   await expect(restoreDefaultBtn).toBeEnabled();
@@ -167,7 +167,7 @@ test('M7-05 Settings → Secretary reads and saves real config, restart/reset, n
     const info = await getSecretaryApi(hub);
     return info.prompt === pd.defaultSecretaryPersona ? info : null;
   }, { timeout: 15_000, message: 'secretary persona restored to meta default' });
-  expect(restored.skills).toEqual(expect.arrayContaining(['boss-communication', 'platform-model']));
+  expect(restored.skills).toEqual(expect.arrayContaining(['managing-up', 'platform-model']));
   await expect(section.getByTestId('secretary-save-error')).toHaveCount(0);
 
   // Stop → status stopped and start button appears; start → running again.
@@ -271,7 +271,7 @@ test('M7-05 legacy instance without Secretary gets the one-time create entry and
         : null;
     }, { timeout: 15_000, message: 'secretary created + started' });
     expect(created.agent.runtime).toBe('fake');
-    expect(created.skills).toEqual(['boss-communication']);
+    expect(created.skills).toEqual(['managing-up']);
     const after = await apiFetch(hub, '/api/v1/meta');
     expect(after.body.data.onboardingCompleted).toBe(true);
     expect(after.body.data.needsSecretary).not.toBe(true);

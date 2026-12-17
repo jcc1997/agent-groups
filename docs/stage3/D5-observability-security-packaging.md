@@ -195,7 +195,7 @@
 | 写边界 | 所有写操作审计 actor=secretary、delegatedBy=boss、来源 room/message；高风险动作保留 boss 原始指令引用 |
 | 消息身份 | `authorKind=secretary`，不能伪装成 boss；UI 可显示 “Secretary（代表 boss）”；`decision` 由 secretary 发出时 authorKind 仍=secretary |
 | 硬闸门 | 身份/token、全局单例/不可删除、membership、site 不变量、会议只能 boss/secretary confirm/close/create、`decision` 仅 boss/secretary、无 DB 记忆/无 summarizer、数据完整性；**不把 workflow 规则（删除先确认、无纪要不能关会等）做成硬闸门** |
-| Settings → Secretary | runtime/model/provider/persona 人格/skills（M9 起默认 `boss-communication`；旧 `secretary-duty` 已退役）/状态/启动·停止·重启/重置会话/site；修改走正常配置保存与审计（`agent_config_audits`，before/after） |
+| Settings → Secretary | runtime/model/provider/persona 人格/skills（M9 起默认 `managing-up`；旧 `secretary-duty` 已退役）/状态/启动·停止·重启/重置会话/site；修改走正常配置保存与审计（`agent_config_audits`，before/after） |
 
 - 没有新增 “secretary 二次确认弹窗 / 审批硬门槛”；是否先问 boss 由 prompt/skill/hard rules 决定（B 已定）。
 - 没有新增 “密钥类”字段暴露；Settings 读取/工具返回不含 token/API key/凭据；DSH/CLI 凭据沿用 per-agent 目录（0600、不进 git/日志）。
@@ -226,7 +226,7 @@
   5. “审计 attribution 不对”：查 `audit_log.actor_id/delegated_by/source_*` 与 `messages.author_kind`；secretary 写绝不能记成 boss。
 - 不做一次性总结 LLM/摘要服务；turn 记录里不会出现 summary job；没有新 metrics 硬要求（若需要可加 `hub_meetings_open` 等少量计数，属可选项，不是 v1 门禁）。
 
-> **Stage 5 M9 调整（2026-12-17，待 boss 审阅）**：角色层改为固定 L0 + 可编辑 Persona（5 内置，schema v9）+ skills（6 内置；`secretary-duty` 已退役，secretary 默认 `boss-communication`）；**`knowledge/boss/` 当前权限 leader + secretary 可读/写/删，niuma 不可**。下文对 `secretary-duty` 的引用为 2026-12-16 CR-003 时的规则面记录（历史）；当前见 [M9 审核包](../stage5/m9-review.md)。
+> **Stage 5 M9 调整（2026-12-17，待 boss 审阅）**：角色层改为固定 L0 + 可编辑 Persona（5 内置，schema v9）+ skills（6 内置；`secretary-duty` 已退役，secretary 默认 `managing-up`）；**`knowledge/boss/` 当前权限 leader + secretary 可读/写/删，niuma 不可**。下文对 `secretary-duty` 的引用为 2026-12-16 CR-003 时的规则面记录（历史）；当前见 [M9 审核包](../stage5/m9-review.md)。
 
 ### 14.4 安全与威胁面
 

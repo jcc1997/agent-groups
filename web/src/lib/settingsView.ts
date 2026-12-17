@@ -122,9 +122,9 @@ export const DEFAULT_SECRETARY_NAME = 'Old Humpy'
 
 /**
  * Default skill assigned to a new Secretary (M9 roster): the builtin
- * `boss-communication` ("与 boss 沟通"). The legacy duty skill id is retired.
+ * `managing-up` ("与 boss 沟通"). The legacy duty skill id is retired.
  */
-export const DEFAULT_SECRETARY_SKILL_ID = 'boss-communication'
+export const DEFAULT_SECRETARY_SKILL_ID = 'managing-up'
 export const DEFAULT_SECRETARY_SKILL_NAME = '与 boss 沟通'
 
 export type SecretaryStatusKey = 'working' | 'idle' | 'stopped' | 'unresponsive' | 'unknown'

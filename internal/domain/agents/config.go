@@ -18,7 +18,7 @@ var skillsFS embed.FS
 // cleaned up by the sqlite seed).
 var BuiltinSkills = []string{
 	"platform-model",
-	"boss-communication",
+	"managing-up",
 	"team-delivery",
 	"task-execution",
 	"requirement-design",

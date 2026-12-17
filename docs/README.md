@@ -8,7 +8,7 @@
 - [`stage3/`](stage3/README.md)：Stage 3 技术方案与工程架构设计（D1–D8 已验收关闭，2026-12-16）
 - [`stage4/`](stage4/README.md)：Stage 4 按里程碑重建（**已验收关闭，2026-12-17**；M0–M5 + Stage 4 重构（M7 SECRETARY + CR-004 + 前端还原）+ M6.3b–M6.7，schema v8；E2E 29/29、distributed F1–F11 本地/远程 ALL PASS、F12 真实 Claude PASS、跨机 C1–C5 ALL PASS）；验收记录见 [`stage4/acceptance.md`](stage4/acceptance.md)；代码 review 材料见 [`stage4/review/`](stage4/review/README.md)
 - [`changes/`](changes/README.md)：跨 stage 变更请求（CR-001–004）
-- [`stage5/`](stage5/README.md)：v1 发布与持续交付（**进行中，2026-12-17 启动**；**M8 完成**：[OpenCode 第 5 runtime](stage5/opencode-runtime.md) + 免费模型真实 smoke；**M9 角色层落地：实现+验证完成，待 boss 审阅；M10 未开始（gate）**——schema v9、5 内置人格、6 内置 skills/权限、`knowledge/boss/` leader+secretary 读写；QA E2E 32/32、Go tests 全绿；审核包 [m9-review](stage5/m9-review.md)、[m9-builtin-personas](stage5/m9-builtin-personas.md)、[boss-communication](stage5/boss-communication-skill.md)；M10–M14 后续；含 §0.1 里程碑与 Stage 4 遗留归属）
+- [`stage5/`](stage5/README.md)：v1 发布与持续交付（**进行中，2026-12-17 启动**；**M8 完成**：[OpenCode 第 5 runtime](stage5/opencode-runtime.md) + 免费模型真实 smoke；**M9 角色层落地：实现+验证完成，待 boss 审阅；M10 未开始（gate）**——schema v9、5 内置人格、6 内置 skills/权限、`knowledge/boss/` leader+secretary 读写；QA E2E 32/32、Go tests 全绿；审核包 [m9-review](stage5/m9-review.md)、[m9-builtin-personas](stage5/m9-builtin-personas.md)、[managing-up](stage5/managing-up-skill.md)；M10–M14 后续；含 §0.1 里程碑与 Stage 4 遗留归属）
 - [`stage-extra/`](stage-extra/README.md)：延后能力（容器/镜像交付、能力插件研究；不属于 v1）
 
 阶段进度和 handoff 见根目录 [`ROADMAP.md`](../ROADMAP.md)。

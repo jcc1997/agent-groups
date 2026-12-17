@@ -60,7 +60,7 @@ test('M9 leader persona template: dialog select/prefill/edit → provenance; con
   const templateSelect = page.getByTestId('leader-template-select');
   await expect(templateSelect).toHaveValue('leader-design-veteran', { timeout: 15_000 });
   await expect(page.getByTestId('dialog-prompt-input')).toHaveValue(defaultTpl.body);
-  await expect(page.getByTestId('dialog-skill-boss-communication')).toBeChecked({ timeout: 15_000 });
+  await expect(page.getByTestId('dialog-skill-managing-up')).toBeChecked({ timeout: 15_000 });
   await expect(page.getByTestId('dialog-skill-platform-model')).toBeChecked();
   await expect(page.getByTestId('dialog-skill-task-execution')).toBeChecked();
   await expect(page.getByTestId('dialog-skill-team-delivery')).toBeChecked();
@@ -96,7 +96,7 @@ test('M9 leader persona template: dialog select/prefill/edit → provenance; con
   expect(detail.config.personaTemplateId).toBe('leader-eng-pragmatic');
   expect(detail.effectiveConfig.prompt).toBe(editedPrompt);
   expect([...(detail.effectiveConfig.skills || [])].sort()).toEqual([
-    'boss-communication',
+    'managing-up',
     'platform-model',
     'task-execution',
     'team-delivery',

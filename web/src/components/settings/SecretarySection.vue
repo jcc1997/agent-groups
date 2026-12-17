@@ -236,7 +236,7 @@ const skillOptions = computed(() => {
   return list
 })
 const skillsError = computed(() => skills.available === false || Boolean(skills.error))
-/** M9 default Secretary skill: boss-communication (the legacy duty skill is retired). */
+/** M9 default Secretary skill: managing-up (the legacy duty skill is retired). */
 const defaultSkillEnabled = computed(() =>
   skills.skills.some((skill) => skill.id === DEFAULT_SECRETARY_SKILL_ID && skill.enabled),
 )

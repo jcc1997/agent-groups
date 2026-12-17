@@ -219,7 +219,7 @@ func TestSecretaryCreateDefaultsBossRoomSitesAndToken(t *testing.T) {
 	e := newSecEnv(t)
 	res := e.mustCreateSecretary(CreateSecretaryInput{Model: "sec-model", Provider: "sec-provider"})
 
-	// Defaults: fixed id/role, Old Humpy, boss-communication, created (NOT started).
+	// Defaults: fixed id/role, Old Humpy, managing-up, created (NOT started).
 	if res.Agent.ID != "secretary" || res.Agent.Role != shared.RoleSecretary {
 		t.Fatalf("agent identity = %+v", res.Agent)
 	}
@@ -232,8 +232,8 @@ func TestSecretaryCreateDefaultsBossRoomSitesAndToken(t *testing.T) {
 	if res.Agent.Runtime != shared.RuntimeDSH || res.Agent.Model != "sec-model" {
 		t.Fatalf("runtime/model = %s/%s", res.Agent.Runtime, res.Agent.Model)
 	}
-	if len(res.Skills) != 1 || res.Skills[0] != "boss-communication" {
-		t.Fatalf("default skills = %v, want [boss-communication]", res.Skills)
+	if len(res.Skills) != 1 || res.Skills[0] != "managing-up" {
+		t.Fatalf("default skills = %v, want [managing-up]", res.Skills)
 	}
 	if res.Token == "" {
 		t.Fatalf("one-time token missing")
@@ -303,7 +303,7 @@ func TestSecretaryCreateDefaultsBossRoomSitesAndToken(t *testing.T) {
 	if info.CurrentRoom == nil || info.CurrentRoom.Kind != shared.RoomBoss {
 		t.Fatalf("GetSecretary currentRoom = %+v", info.CurrentRoom)
 	}
-	if len(info.Skills) != 1 || info.Skills[0] != "boss-communication" {
+	if len(info.Skills) != 1 || info.Skills[0] != "managing-up" {
 		t.Fatalf("GetSecretary skills = %v", info.Skills)
 	}
 	if len(info.Config) == 0 || len(info.EffectiveConfig) == 0 {
@@ -373,13 +373,13 @@ func TestSecretaryCreateRejectsBadInput(t *testing.T) {
 	// Custom name/prompt/skills are honored.
 	res := e.mustCreateSecretary(CreateSecretaryInput{
 		Runtime: shared.RuntimeDSH, Name: "Ada Lovelace", Prompt: "be brief",
-		Skills: []string{"boss-communication", "review-practice"},
+		Skills: []string{"managing-up", "review-practice"},
 	})
 	if res.Agent.Name != "Ada Lovelace" || res.Prompt != "be brief" {
 		t.Fatalf("custom name/prompt = %q / %q", res.Agent.Name, res.Prompt)
 	}
 	// Effective skill ids are sorted (Effective.SkillIDs contract).
-	if len(res.Skills) != 2 || res.Skills[0] != "boss-communication" || res.Skills[1] != "review-practice" {
+	if len(res.Skills) != 2 || res.Skills[0] != "managing-up" || res.Skills[1] != "review-practice" {
 		t.Fatalf("custom skills = %v", res.Skills)
 	}
 	// systemPrompt is accepted as an alias when prompt is absent.

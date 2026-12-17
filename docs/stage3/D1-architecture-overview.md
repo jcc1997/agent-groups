@@ -16,7 +16,7 @@
 - **v0.6 修订（2026-12-14，D8）**：新增 **Node 进程（ag-node）**；Hub 只做控制面，runtime manager/进程在 Node。进程统一为 **hub + node + agent**。D8 为本篇的增量设计；未实现前以 D8 为目标态。
 - **v0.7 修订（2026-12-15，CR-003；2026-12-16 验收通过）**：新增全局 `role=secretary`；`site=currentRoomId`（presence + 实时投递边界）；room kinds 改为 `boss|leader|office|meeting|acceptance`（direct→leader、work→office，保留 acceptance）；多 leader 全局会议；长期记忆改为自由文档目录（删除 `boss_memories`）；审计 `delegatedBy`。9 个领域不变，SECRETARY 归 `agents`；详见文末「CR-003 增量」。
 
-> **Stage 5 M9 调整（2026-12-17；待 boss 审阅）**：角色层已改为固定 L0（PlatformIntro + CollaborationWorkflow + hardRules）→ 可编辑 Persona（5 内置模板，schema **v9** `persona_templates`）→ skills（**6 内置**：platform-model / boss-communication / team-delivery / task-execution / requirement-design / review-practice；默认 leader 4、secretary `boss-communication`；`secretary-duty`、`boss-alignment`、`team-roles`、`git-workflow` 退役）；旧 `RoleCommon`/`role_*` 注入已移除。**`knowledge/boss/` 当前权限：leader + secretary 可读/写/删，niuma 不可**（本节下文 2026-12-16 CR-003 的“仅 secretary 写”为历史记录）。当前实现见 [M9 审核包](../stage5/m9-review.md)。
+> **Stage 5 M9 调整（2026-12-17；待 boss 审阅）**：角色层已改为固定 L0（PlatformIntro + CollaborationWorkflow + hardRules）→ 可编辑 Persona（5 内置模板，schema **v9** `persona_templates`）→ skills（**6 内置**：platform-model / managing-up / team-delivery / task-execution / requirement-design / review-practice；默认 leader 4、secretary `managing-up`；`secretary-duty`、`boss-alignment`、`team-roles`、`git-workflow` 退役）；旧 `RoleCommon`/`role_*` 注入已移除。**`knowledge/boss/` 当前权限：leader + secretary 可读/写/删，niuma 不可**（本节下文 2026-12-16 CR-003 的“仅 secretary 写”为历史记录）。当前实现见 [M9 审核包](../stage5/m9-review.md)。
 
 ## 1. 设计原则
 
@@ -85,7 +85,7 @@ agent-group/                    # 当前仓库根目录（不另起仓库、不�
 
 **todos**：as-built 管待办、会议、验收；**CR-004 target 删除该 domain，卡片即消息、待办为派生视图；当前代码保留 todos 直到清理**。验收通过/打回必须带结论；审批卡是 rooms 的消息。**会议**：leader 只能 `meeting_request`（在 leader room 出卡片 + 待办），boss/secretary 确认后建 meeting room（多 leader、可选 niuma、v1 必有 boss+secretary）；只有 boss/secretary 可 `meeting_close`；关会按 `preMeetingSiteId` 回位；纪要/结论是 prompt/skill workflow，**不是 close 硬闸门**；没有一次性总结 LLM/服务。
 
-**agents**：管 agent 生命周期、配置、提示词、skills、通用 skill 仓库（2026-12-12 已实现：DB v4 + `internal/app/skills.go`；仓库归本域）。角色 = boss（不是 `agents` 行，是 token/成员 principal）+ leader + niuma + **全局唯一 secretary**。niuma 归属唯一 leader；配置继承顺序 niuma > leader > 平台默认。**提示词当前（M9，2026-12-17）**：固定 L0（PlatformIntro + CollaborationWorkflow + hardRules）→ 可编辑 Persona（5 内置模板）→ skills；旧 4 层角色职责 / `role_secretary` / `secretary-duty` 为 CR-003 历史（见顶部 M9 注）。**leader 与 niuma 无继承关系，各自独立配置；niuma 不继承 leader 人格 / skills（M9）；secretary 在 Settings → Secretary 独立配置，默认 `boss-communication`**。SECRETARY 与 boss 管理能力同级、**无额外 per-tool 硬闸门**；身份/审计区别（自己的 token；消息 authorKind=secretary；audit actor=secretary、delegatedBy=boss）。生命周期按状态机迁移；secretary 不可删除、可启停/重启/重置会话。
+**agents**：管 agent 生命周期、配置、提示词、skills、通用 skill 仓库（2026-12-12 已实现：DB v4 + `internal/app/skills.go`；仓库归本域）。角色 = boss（不是 `agents` 行，是 token/成员 principal）+ leader + niuma + **全局唯一 secretary**。niuma 归属唯一 leader；配置继承顺序 niuma > leader > 平台默认。**提示词当前（M9，2026-12-17）**：固定 L0（PlatformIntro + CollaborationWorkflow + hardRules）→ 可编辑 Persona（5 内置模板）→ skills；旧 4 层角色职责 / `role_secretary` / `secretary-duty` 为 CR-003 历史（见顶部 M9 注）。**leader 与 niuma 无继承关系，各自独立配置；niuma 不继承 leader 人格 / skills（M9）；secretary 在 Settings → Secretary 独立配置，默认 `managing-up`**。SECRETARY 与 boss 管理能力同级、**无额外 per-tool 硬闸门**；身份/审计区别（自己的 token；消息 authorKind=secretary；audit actor=secretary、delegatedBy=boss）。生命周期按状态机迁移；secretary 不可删除、可启停/重启/重置会话。
 
 **nodes**：管执行节点身份/token、能力上报、在线状态、node 连接注册；不做 agent 执行，不管理仓库/代码。Node 离线是 agent 启动与 delivery 的闸门；放置关系由 agents 持有 `node_id`。
 
@@ -435,7 +435,7 @@ sequenceDiagram
 
 - onboarding 8 步：01–04 介绍 → 05 接入执行节点 → **06 创建秘书（必选）** → 07 首个 leader（可选）→ 08 首个项目（可选）；06 失败停在本步。
 - 创建秘书同时建 boss room、把 secretary 加入所有 leader room（及既有 acceptance / open meeting room）。
-- Settings → Secretary：runtime / model / provider / **persona 人格（默认 `secretary-default`）** / **skills（默认 `boss-communication`；M9）** / 状态 / 启动·停止·重启 / 重置会话 / site 展示；全局唯一、无新建/删除入口。
+- Settings → Secretary：runtime / model / provider / **persona 人格（默认 `secretary-default`）** / **skills（默认 `managing-up`；M9）** / 状态 / 启动·停止·重启 / 重置会话 / site 展示；全局唯一、无新建/删除入口。
 - 既有实例没有 secretary：秘书 tab / Settings 一次性创建，走同一流程。
 
 ## 7. 版本与兼容策略

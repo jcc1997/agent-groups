@@ -165,7 +165,7 @@ func TestLeaderSkillDefaultsNoInheritanceAndSkipsMissing(t *testing.T) {
 		t.Fatalf("decode leader config: %v", err)
 	}
 	sort.Strings(cfg.Skills)
-	wantDefaults := []string{"boss-communication", "platform-model", "task-execution", "team-delivery"}
+	wantDefaults := []string{"managing-up", "platform-model", "task-execution", "team-delivery"}
 	sort.Strings(wantDefaults)
 	if strings.Join(cfg.Skills, ",") != strings.Join(wantDefaults, ",") {
 		t.Fatalf("leader default skills = %v, want %v", cfg.Skills, wantDefaults)

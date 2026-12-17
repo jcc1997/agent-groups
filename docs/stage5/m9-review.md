@@ -1,7 +1,7 @@
 # M9 角色层落地审核包（2026-12-17）
 
 - 状态：**M9 实现+验证完成（2026-12-17），待 boss 审阅；M10 未开始（gate：boss 确认 M9 后再进入 M10）**
-- 范围一句话：**固定 L0（PlatformIntro + CollaborationWorkflow + hardRules）→ 可编辑 Persona 模板（5 内置）→ skills（6 内置 / 默认矩阵 / 归属权限）+ boss memory 权限 + 通用 `boss-communication` skill**；Secretary 新低自主定位；niuma 不继承 leader 人格。
+- 范围一句话：**固定 L0（PlatformIntro + CollaborationWorkflow + hardRules）→ 可编辑 Persona 模板（5 内置）→ skills（6 内置 / 默认矩阵 / 归属权限）+ boss memory 权限 + 通用 `managing-up` skill**；Secretary 新低自主定位；niuma 不继承 leader 人格。
 - 上游：[prompt-skill-frame.md](prompt-skill-frame.md)（`frame-v0` 已冻结）、[prompt-layers-design.md](prompt-layers-design.md)（设计稿）、[M9 前序状态](README.md) §0.1。
 
 ## 1. 你可以看什么（中文审核入口）
@@ -9,7 +9,7 @@
 | 文件 | 看什么 |
 |---|---|
 | [m9-builtin-personas.md](m9-builtin-personas.md) | 固定 L0 文案 + **5 套内置 Persona** 的英文原文与中文对照（模型实际只收英文原文） |
-| [boss-communication-skill.md](boss-communication-skill.md) | 通用 `boss-communication` skill 英文正文 + 中文对照（已作为 M9 内置 skill 落地） |
+| [managing-up-skill.md](managing-up-skill.md) | 通用 `managing-up` skill 英文正文 + 中文对照（已作为 M9 内置 skill 落地） |
 | [prompt-skill-candidate-01.md](prompt-skill-candidate-01.md) | 候选 01：`leader-design-veteran` 人格 + `ui-standards` skill 示例及中文对照（示例来源，非当前内置原文） |
 | [project-playbook-skill.md](project-playbook-skill.md) | M10 候选：项目层生长 skill（`project-playbook`；先给看，**未 seed**） |
 | [prompt-layers-design.md](prompt-layers-design.md) | 分层设计稿：固定层 / Persona / Skills / 权限与存储方案 |
@@ -21,9 +21,9 @@ UI 入口（可点开对照）：`/leaders` → 创建 leader（模板选择/预
 
 - **Schema v9**：新增 `persona_templates`（`id/name/description/body/role/builtin/enabled/sort_order/created_by/created_by_kind/timestamps`）；**5 内置**：`leader-design-veteran`（default）/ `leader-eng-pragmatic` / `leader-product-delivery` / `secretary-default` / `niuma-default`。内置只读；custom 由 boss CRUD；创建 leader 时 copy-on-create + 记 provenance（`personaTemplateId`，仅来源不联动，模板更新不回写已有 agent）；`"none"` 为无人物基线（仅 API/评测使用）；`GET /api/v1/agents/{id}/prompt-preview` 返回 **5 层**（固定 L0、Persona、Skills、HardRules 等来源/文本）。
 - **Prompt 组装**：`PlatformIntro → CollaborationWorkflow → Persona → Skills（prompt 模式折入；DSH native 不折）→ HardRules`；旧 `RoleCommon` / `PromptOverrides` / `role_*` 注入**已移除**；legacy `config.toml [prompts].role_*` 仍解析但忽略 + warn。**Secretary 现在使用自己的角色层**（旧 bug 修）；**niuma 不继承 leader prompt**（旧 bug 修；空时回退 `niuma-default`）。Secretary 定位改为**低自主助理 / 文书**：按 boss 指示传话、会议纪要、知识归档，不自行决策。
-- **内置 skills 6**：`platform-model`、`boss-communication`、`team-delivery`、`task-execution`、`requirement-design`、`review-practice`；**默认 leader 4**（platform-model / team-delivery / task-execution / boss-communication）、**secretary 默认 boss-communication**、**niuma 由 leader 选**；**退役 4**：`boss-alignment`、`team-roles`、`secretary-duty`、`git-workflow`（fresh / 旧库 platform 行清理）；每个 skill 顶部有 `Goal`；`platform-model` 旧“只能一条 boss 待办”已修。
+- **内置 skills 6**：`platform-model`、`managing-up`、`team-delivery`、`task-execution`、`requirement-design`、`review-practice`；**默认 leader 4**（platform-model / team-delivery / task-execution / managing-up）、**secretary 默认 managing-up**、**niuma 由 leader 选**；**退役 4**：`boss-alignment`、`team-roles`、`secretary-duty`、`git-workflow`（fresh / 旧库 platform 行清理）；每个 skill 顶部有 `Goal`；`platform-model` 旧“只能一条 boss 待办”已修。
 - **Skills 权限**：**secretary 可改/删 platform 固定外的一切**（leader / secretary / boss-created）；**leader 可改/删任何 leader-created**；**niuma forbidden**；**`defaultSelected` 仅 boss**；boss overrides all；`skill_list/get` 对 leader/secretary 可读全部 enabled。
-- **Boss memory**：`knowledge/boss/`（旧 `boss_memories` 已删）。**leader + secretary 可读 / 写 / 删；niuma 不可**。`boss-communication` 指导先读 boss 知识定位再说话、不抛内部术语、把长期信息写回（带日期 append）。
+- **Boss memory**：`knowledge/boss/`（旧 `boss_memories` 已删）。**leader + secretary 可读 / 写 / 删；niuma 不可**。`managing-up` 指导先读 boss 知识定位再说话、不抛内部术语、把长期信息写回（带日期 append）。
 - **旧稿**：[role-layer-guidance.md](role-layer-guidance.md) 仍为**已作废历史参考**；`boss-alignment` 等 4 个旧 builtin 退役。
 
 ## 3. 验证证据（2026-12-17）
@@ -34,7 +34,7 @@ UI 入口（可点开对照）：`/leaders` → 创建 leader（模板选择/预
 
 ## 4. 已知 / 观察（不阻塞 M9 审阅；M10 / 后续看）
 
-- **Frame 尚未跑**：M10 才用 OpenCode 免费模型（可加 Claude）做首批真实评测（Leader 设计型模板 vs 无人物基线、2–3 场景 × k 次 + 负控制）；`boss-communication` / `project-playbook` 内容未经 Frame。
+- **Frame 尚未跑**：M10 才用 OpenCode 免费模型（可加 Claude）做首批真实评测（Leader 设计型模板 vs 无人物基线、2–3 场景 × k 次 + 负控制）；`managing-up` / `project-playbook` 内容未经 Frame。
 - 模板“用于 N 个 leader”计数未显示（agent 列表暂无 provenance 反向查询）；persona 保存无自动热更（下次启动 / Stop→Start 生效）；旧 `[prompts].role_*` 仍 parse + GET settings 显示但忽略；obs start/end 记录顺序倒置（14-obs 已改成等两者；非 M9 阻塞）；旧 DB 已存在 builtin 文案不自动刷新（旧数据不保留；fresh 正确）；`platform-model` `skill_get` 可能 >1KB 走 tmp（既有策略）。
 - D1 / D3 / D4 / D5 旧 `knowledge/boss/` 权限与旧 skills 清单已按 M9 调整同步（见各文 Stage5 注）；旧 Stage4 验收/ historical 记录未改。
 
@@ -42,7 +42,7 @@ UI 入口（可点开对照）：`/leaders` → 创建 leader（模板选择/预
 
 1. 5 套人格文案与默认（`leader-design-veteran` 默认）是否 OK；
 2. 固定 workflow 文案与 Secretary 低自主 / 文书定位；
-3. 6 内置 skills 清单、默认矩阵、退役 4 个、`boss-communication` 文案；
+3. 6 内置 skills 清单、默认矩阵、退役 4 个、`managing-up` 文案；
 4. skills 权限矩阵（secretary 可改 platform 外一切；leader 可改 leader-created；defaultSelected 仅 boss）与 `knowledge/boss/` leader+secretary 读写；
 5. 是否按当前状态进入 M10（Frame 首批实测 + 项目层 `project-playbook` 交付）；**未得到确认前 M10 不开始**。
 

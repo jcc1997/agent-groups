@@ -238,7 +238,7 @@ func TestSkillsM9Seed(t *testing.T) {
 	if defaults != 4 {
 		t.Fatalf("default selected skills = %d, want 4", defaults)
 	}
-	for _, id := range []string{"platform-model", "boss-communication", "team-delivery", "task-execution"} {
+	for _, id := range []string{"platform-model", "managing-up", "team-delivery", "task-execution"} {
 		var found string
 		if err := db.QueryRow(`SELECT id FROM skills WHERE id = ? AND default_selected = 1 AND enabled = 1`, id).Scan(&found); err != nil {
 			t.Fatalf("default skill %q missing: %v", id, err)
@@ -263,7 +263,7 @@ func TestSkillsM9Seed(t *testing.T) {
 	}
 	for id, wantName := range map[string]string{
 		"platform-model":     "平台模型",
-		"boss-communication": "与 boss 沟通",
+		"managing-up":        "与 boss 沟通",
 		"team-delivery":      "团队交付",
 		"task-execution":     "任务执行",
 		"requirement-design": "需求设计",
@@ -288,20 +288,20 @@ func TestSkillsM9Seed(t *testing.T) {
 			t.Fatalf("seeded body %q does not start with a Goal sentence: %q", id, first)
 		}
 	}
-	// boss-communication uses the approved English body + explicit description.
+	// managing-up uses the approved English body + explicit description.
 	var bcName, bcDesc, bcBody string
 	var bcDefault, bcEnabled int
-	if err := db.QueryRow(`SELECT name, description, body, default_selected, enabled FROM skills WHERE id = 'boss-communication'`).
+	if err := db.QueryRow(`SELECT name, description, body, default_selected, enabled FROM skills WHERE id = 'managing-up'`).
 		Scan(&bcName, &bcDesc, &bcBody, &bcDefault, &bcEnabled); err != nil {
-		t.Fatalf("boss-communication row: %v", err)
+		t.Fatalf("managing-up row: %v", err)
 	}
 	const wantDesc = "Before writing anything the boss will read, read the boss's knowledge profile and preferences, then translate internal details into the boss's language."
 	if bcName != "与 boss 沟通" || bcDesc != wantDesc || bcDefault != 1 || bcEnabled != 1 {
-		t.Fatalf("boss-communication = name:%q desc:%q default:%d enabled:%d", bcName, bcDesc, bcDefault, bcEnabled)
+		t.Fatalf("managing-up = name:%q desc:%q default:%d enabled:%d", bcName, bcDesc, bcDefault, bcEnabled)
 	}
 	for _, want := range []string{"**Goal:** Help the boss understand and decide quickly", "knowledge/boss/", "knowledge_search"} {
 		if !strings.Contains(bcBody, want) {
-			t.Fatalf("boss-communication body missing %q", want)
+			t.Fatalf("managing-up body missing %q", want)
 		}
 	}
 	// Auto-derived descriptions skip the Goal line (not the Goal itself).
@@ -318,7 +318,7 @@ func TestSkillsM9Seed(t *testing.T) {
 
 // TestM9SkillSeedUpgradeRetireAndBackfill simulates a pre-M9 database with the
 // old 9 builtins: reopening must (a) remove the retired platform rows,
-// (b) backfill boss-communication (default selected on schema >= 9), and
+// (b) backfill managing-up (default selected on schema >= 9), and
 // (c) never delete/overwrite user-created skills (even with a retired id).
 func TestM9SkillSeedUpgradeRetireAndBackfill(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hub.db")
@@ -383,18 +383,18 @@ func TestM9SkillSeedUpgradeRetireAndBackfill(t *testing.T) {
 			t.Fatalf("retired platform skill %q still present (n=%d err=%v)", id, n, err)
 		}
 	}
-	// boss-communication was backfilled as default-selected.
+	// managing-up was backfilled as default-selected.
 	var bcDef, bcEnabled int
 	var bcName, bcDesc string
-	if err := second.QueryRow(`SELECT name, description, default_selected, enabled FROM skills WHERE id = 'boss-communication'`).
+	if err := second.QueryRow(`SELECT name, description, default_selected, enabled FROM skills WHERE id = 'managing-up'`).
 		Scan(&bcName, &bcDesc, &bcDef, &bcEnabled); err != nil {
-		t.Fatalf("boss-communication backfill missing: %v", err)
+		t.Fatalf("managing-up backfill missing: %v", err)
 	}
 	if bcName != "与 boss 沟通" || bcDef != 1 || bcEnabled != 1 {
-		t.Fatalf("boss-communication backfill = name:%q default:%d enabled:%d", bcName, bcDef, bcEnabled)
+		t.Fatalf("managing-up backfill = name:%q default:%d enabled:%d", bcName, bcDef, bcEnabled)
 	}
 	if !strings.Contains(bcDesc, "Before writing anything the boss will read") {
-		t.Fatalf("boss-communication description = %q", bcDesc)
+		t.Fatalf("managing-up description = %q", bcDesc)
 	}
 	// Default set is exactly the four M9 defaults.
 	var defaultIDs []string
@@ -410,7 +410,7 @@ func TestM9SkillSeedUpgradeRetireAndBackfill(t *testing.T) {
 		defaultIDs = append(defaultIDs, id)
 	}
 	_ = rows.Close()
-	if got := strings.Join(defaultIDs, ","); got != "boss-communication,platform-model,task-execution,team-delivery" {
+	if got := strings.Join(defaultIDs, ","); got != "managing-up,platform-model,task-execution,team-delivery" {
 		t.Fatalf("default ids after upgrade = %s", got)
 	}
 	// User-created rows (incl. leader-created git-workflow with a retired id) survive.
@@ -423,7 +423,7 @@ func TestM9SkillSeedUpgradeRetireAndBackfill(t *testing.T) {
 			t.Fatalf("user skill %q created_by_kind = %q, want %q", id, gotKind, kind)
 		}
 	}
-	// Reopen again: idempotent (no duplicate boss-communication / resurrected rows).
+	// Reopen again: idempotent (no duplicate managing-up / resurrected rows).
 	_ = second.Close()
 	third, err := Open(path)
 	if err != nil {

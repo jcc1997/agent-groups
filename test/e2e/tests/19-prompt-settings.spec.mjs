@@ -119,7 +119,7 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
   expect(layerOf(leaderPreview, 'persona')?.included).toBe(true);
   expect(layerOf(leaderPreview, 'skills')?.source).toBe('prompt');
   expect([...(leaderPreview.skillIds || [])].sort()).toEqual([
-    'boss-communication',
+    'managing-up',
     'platform-model',
     'task-execution',
     'team-delivery',
@@ -142,7 +142,7 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
   expect(layerOf(secretaryPreview, 'persona')?.text).toBe(secretary.prompt || pd.defaultSecretaryPersona);
   expect(layerOf(secretaryPreview, 'persona')?.text).not.toBe(defaultLeaderTemplate.body);
   expect(secretaryPreview.text).toContain('The secretary helps the boss');
-  expect([...(secretaryPreview.skillIds || [])]).toEqual(['boss-communication']);
+  expect([...(secretaryPreview.skillIds || [])]).toEqual(['managing-up']);
 
   // Fixed layers are always present even for the explicit no-persona baseline.
   const noneRes = await apiFetch(hub, '/api/v1/agents', {
