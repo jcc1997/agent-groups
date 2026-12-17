@@ -36,6 +36,7 @@ Agent Groups 的 v1 用户/贡献者文档入口。内部过程、里程碑证�
 - [stage5/README.md](stage5/README.md)：Stage 5 进行中（M8–M14）的进度、决策与证据；包含评测归档 [evals/](stage5/evals/frame-v0-pilot-subq/report.md)
 - [stage5/m10-closeout.md](stage5/m10-closeout.md)：M10 收口记录（OpenCode 常驻整改完成判定、真实 smoke 证据与已知边界）
 - [stage5/m12-acceptance.md](stage5/m12-acceptance.md)：M12 验收记录（发布流水线、公网 TLS、公网直连 Node、备份/回滚）
+- [stage5/m13-release-acceptance.md](stage5/m13-release-acceptance.md)：M13 验收记录（v1.0.0 tag、GitHub Release、生产部署与最终门禁）
 - [ROADMAP.md](../ROADMAP.md)：路线与决策日志（Stage 1–4 过程文档已按 M11 清理，历史可从 git 查阅）
 - `docs/stage5/` 中的 M9 审阅包、人格/skill 文案与评测报告为内部资料；对外以本文档列表中的 v1 文档为准
 

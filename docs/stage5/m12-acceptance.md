@@ -66,4 +66,4 @@
 
 ## 4. 判定
 
-M12 退出标准逐项满足：**发布流水线可重复执行**（rc.6 成功且可用 workflow_dispatch 重复）、**公网 TLS 真实可用**（Let's Encrypt + curl 验签）、**公网直连 Node 验收通过**（WSS + online + revoke）、**备份/回滚状态可验证**（快照、手工回滚、两次自动回滚负向测试）。后续进入 M13 v1 发布。
+M12 退出标准逐项满足：**发布流水线可重复执行**（rc.6 成功且可用 workflow_dispatch 重复）、**公网 TLS 真实可用**（Let's Encrypt + curl 验签）、**公网直连 Node 验收通过**（WSS + online + revoke）、**备份/回滚状态可验证**（快照、手工回滚、两次自动回滚负向测试）。后续已进入 M13 v1.0.0 发布（见 [M13 验收记录](m13-release-acceptance.md)）。
