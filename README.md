@@ -74,6 +74,7 @@ make dev-hub     # 只起 hub 热重载
 |---|---|
 | [docs/guide/boss-usage.md](docs/guide/boss-usage.md) | Boss 使用手册：界面、团队、对话、卡片、验收、项目与知识库、设置 |
 | [docs/guide/operator.md](docs/guide/operator.md) | 安装、配置、数据目录、token、runtime、自动 git、升级与日志 |
+| [docs/guide/deploy.md](docs/guide/deploy.md) | v1 生产部署：43.153.79.19、Caddy TLS、GitHub Actions、备份/回滚与公网 Node 验收 |
 | [docs/guide/distributed-node.md](docs/guide/distributed-node.md) | Node 部署、TLS 反代、systemd/launchd、升级与撤销 |
 | [docs/guide/troubleshooting.md](docs/guide/troubleshooting.md) | 常见故障与排障入口 |
 | [docs/architecture.md](docs/architecture.md) | 系统架构、领域模型、SQLite v9、MCP 65 工具、安全与观测 |

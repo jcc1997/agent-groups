@@ -1,0 +1,4 @@
+43-153-79-19.sslip.io {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:4517
+}

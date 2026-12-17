@@ -8,6 +8,7 @@ Agent Groups 的 v1 用户/贡献者文档入口。内部过程、里程碑证�
 |---|---|
 | [guide/boss-usage.md](guide/boss-usage.md) | Boss 使用手册：界面、团队、对话、卡片、验收、项目/知识库、设置 |
 | [guide/operator.md](guide/operator.md) | 安装、运行、数据目录、token、配置、runtime 准备、自动 git、升级、日志 |
+| [guide/deploy.md](guide/deploy.md) | v1 生产部署：43.153.79.19、Caddy 自动 TLS、GitHub Actions 发布、备份/回滚、公网直连 Node 验收 |
 | [guide/distributed-node.md](guide/distributed-node.md) | 把 Hub 与 Node 分开部署：TLS 反代、join、systemd/launchd、撤销 |
 | [guide/troubleshooting.md](guide/troubleshooting.md) | 常见故障与排障入口 |
 

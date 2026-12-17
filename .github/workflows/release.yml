@@ -1,0 +1,83 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release label to build and deploy (e.g. v1.0.0-rc.1)"
+        required: true
+        default: "v1.0.0-rc.1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-groups-deploy
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: "10"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "pnpm"
+          cache-dependency-path: "web/pnpm-lock.yaml"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: "go.mod"
+          cache: true
+
+      - name: Resolve version
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            V="${{ inputs.version }}"
+          else
+            V="${{ github.ref_name }}"
+          fi
+          case "$V" in
+            ""|*[!A-Za-z0-9._-]*) echo "invalid version label: $V" >&2; exit 1 ;;
+          esac
+          echo "value=$V" >> "$GITHUB_OUTPUT"
+
+      - name: Run PR gate
+        run: make check
+
+      - name: Build Linux binary with embedded web
+        run: make build VERSION="${{ steps.version.outputs.value }}"
+
+      - name: Verify built version
+        run: ./bin/agent-groups version | grep -F "${{ steps.version.outputs.value }}"
+
+      - name: Configure deploy SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$DEPLOY_SSH_KEY"
+          test -n "$DEPLOY_KNOWN_HOSTS"
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$HOME/.ssh/deploy_key"
+          chmod 600 "$HOME/.ssh/deploy_key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+
+      - name: Deploy to 43.153.79.19
+        env:
+          DEPLOY_HOST: 43.153.79.19
+          DEPLOY_USER: root
+        run: bash scripts/deploy.sh "${{ steps.version.outputs.value }}"
