@@ -23,7 +23,7 @@ Answer these in a few lines you can share:
 
 If the request is really a proposed solution, name the problem behind it and check whether this is the right shape. If two openings would lead to very different work, ask the boss only the question that changes the frame — with your recommendation — rather than silently picking one. If the frame is clear enough, state your assumptions and move on; don't turn framing into a questionnaire.
 
-Write the frame where the work lives: the task, the room, or the brief for niuma. Keep it short — a paragraph and a few bullets beat a template. Use it to shape the brief and the acceptance check; carry it into requirement-design when the work becomes a formal requirement. When facts change, update the frame and tell the people it affects. A frame is not a plan; it's what the plan has to be true to.
+Write the frame where the work lives: the task, the room, or the brief for niuma. Keep it short — a paragraph and a few bullets beat a template. Use it to shape the brief and the acceptance check. When the work becomes a formal requirement, write the frame into its goal, constraints and a single acceptance check; split the work into tasks that can each be verified on their own, express dependencies with `depends_on`, and let the requirement close only through acceptance — never by editing it to a final state. When facts change, update the frame and tell the people it affects. A frame is not a plan; it's what the plan has to be true to.
 
 The test: could someone else say what winning looks like without asking you again?
 ```
@@ -45,14 +45,14 @@ The test: could someone else say what winning looks like without asking you agai
 >
 > 如果请求其实是一个已经想好的方案，先把背后的问题说出来，检查这个形状对不对。如果两种开局会导致很不一样的工作，只问 boss 那个会改变框的问题——带上你的推荐——不要默默替他选。如果框已经够清楚，说出你的假设然后往下走；不要把定框变成问卷。
 >
-> 把框写在活所在的地方：任务、房间，或给 niuma 的 brief。保持短——一段话加几个要点胜过模板。用它来塑造 brief 和验收口径；当工作变成正式需求时，把它带进 requirement-design。事实变了，就更新框并告诉受影响的人。一个框不是计划；它是计划必须对得上的东西。
+> 把框写在活所在的地方：任务、房间，或给 niuma 的 brief。保持短——一段话加几个要点胜过模板。用它来塑造 brief 和验收口径。当工作变成正式需求时，把框写进它的 goal、constraints 和唯一 acceptance；拆成可以各自独立验证的 task，依赖用 `depends_on` 表达；需求只能通过验收关闭——不要直接改终态。事实变了，就更新框并告诉受影响的人。一个框不是计划；它是计划必须对得上的东西。
 >
 > 检验标准：不用再问你，别人也能说出赢是什么样。
 
 ## 设计备注
 
-- **为什么补**：当前固定 workflow 从“给 niuma 的 brief”开始；`requirement-design` 面向正式需求对象；在“任务刚进来 → 写 brief”之间没有给 leader 的通用动作。`task-framing` 填这个口：先把题框清楚，再计划/分工。
+- **为什么补**：当前固定 workflow 从“给 niuma 的 brief”开始；在“任务刚进来 → 写 brief”之间没有给 leader 的通用动作。`task-framing` 填这个口：先把题框清楚，再计划/分工。`requirement-design` 与其重叠，已按 boss 确认退役并入（正式需求的 goal/constraints/唯一 acceptance、拆 task、`depends_on`、只能通过验收关闭等平台规则写进本 skill）。
 - **命名**：候选叫 `task-framing`；不叫 `frame`（会与 `prompt-skill-frame.md` 的评测 Frame v0 混淆）；中文名“接任务先定框”，显示 id 可用 `task-framing`。
-- **落地建议**：作为第 7 个内置 skill，默认给 leader（leader 默认集变为 platform-model / team-delivery / task-execution / managing-up / task-framing）；secretary 可选；niuma 不对 boss，不默认。现在只是候选稿，**未 seed**。
-- **与既有 skill 的关系**：不重复 `managing-up`（对 boss 怎么说话），不重复固定 workflow 的 brief/rollup；`requirement-design` 仍是正式需求/验收的对象化做法，`task-framing` 是它的前置通用动作。
+- **落地**：boss 已确认补充；`task-framing` 作为内置 skill（6 个之一）、leader 默认；`requirement-design` 退役。当前 seed/测试落盘中。
+- **与既有 skill 的关系**：不重复 `managing-up`（对 boss 怎么说话），不重复固定 workflow 的 brief/rollup；`requirement-design` 退役后其平台规则并入本 skill。
 - **Goal**：按要求正文首行带 `**Goal:**`；`**目标：**` 对照见中文。
