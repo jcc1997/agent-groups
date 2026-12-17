@@ -15,6 +15,8 @@ Don't start with a fixed methodology. Grow one from the work this team actually 
 
 Watch how work really happens here: what keeps getting repeated, where people get stuck or re-explain the same thing, what "good" looks like in practice, and where handoffs lose information. Ask the people doing the work what they wish were written down.
 
+Before inventing, look outward. Read how established teams and standards in this field approach it; borrow principles and checks, not a whole process. Then adapt them to this team's constraints and keep only what actually works here.
+
 When a practice looks worth keeping, treat it as a proposal, not a law. State the problem it solves, when it applies, what following it looks like, and how you'll know it's working. Try it on a few real tasks before you codify it. Let the people affected push back.
 
 Write it down where the team will find it: project knowledge for this project's specific conventions, and the shared skill library for a repeatable practice others can adopt (give it a short name, a clear "use when", and a concrete how-to). Keep entries short and usable. A checklist, an example or a pointer to a real artifact is worth more than a manifesto.
@@ -32,6 +34,8 @@ The leader owns the playbook and makes sure it stays useful; everyone who does t
 >
 > 观察这里的工作实际是怎么发生的：什么总在重复，哪里会卡住或反复解释同一件事，实践里“做得好”是什么样，哪里的交接会丢信息。问问正在做事的人，他们希望什么被写下来。
 >
+> 先向外看。读一读这个领域里成熟团队和标准是怎么做的；借鉴原则和检查点，而不是整套照搬流程。然后结合这支团队的约束做调整，只保留真正有效的部分。
+>
 > 当一个做法看起来值得保留，把它当作一个提案，而不是法令。说清它解决什么问题、什么时候适用、照它做是什么样的、怎么知道它有效。先在几个真实任务上试，再把它定下来。让受影响的人可以提反对意见。
 >
 > 写到团队能找到的地方：这个项目特有的约定放项目知识；可重复、别人也能采用的做法放共享 skills 库（给它一个短名字、清楚的“何时使用”和具体做法）。条目要短、能用。一张检查表、一个例子、指向真实产物的链接，比一篇宣言更有用。
@@ -43,5 +47,6 @@ The leader owns the playbook and makes sure it stays useful; everyone who does t
 ## 设计备注
 
 - 不预设任何项目类型/流程例子（不写 MR、worktree、论文调研之类），避免把项目层又变回平台模板；
+- 提一句“先参考行业成熟做法”，但只写原则/检查点可借鉴、要结合本项目适配，不列具体行业做法；
 - 不重复固定 workflow（brief / leader via niuma / secretary / rollup）；
 - 落地方式（M10）：作为通用内置 skill `project-playbook` 加入 skill seed（是否默认给 leader 在 M10 定），并用 Frame 实跑验证；当前只交审核稿。
