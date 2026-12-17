@@ -1,8 +1,8 @@
 # 通用 skill 候选：`project-playbook`（项目 playbook 的生长）
 
 - 状态：**M10 候选草案，待 boss 看（2026-12-17）；M10 交付、未 seed、尚未跑 Frame**（当前不进入 6 个 M9 内置 skills）。
-- 定位：**项目层的生长 skill**——不是提前告诉项目“该有什么流程/playbook”，而是引导团队从真实工作里长出、试用并迭代自己的做法。
-- 建议 id：`project-playbook`；name：`项目 playbook 的生长`；description：`Guide a team to grow its own project playbook and workflow from real work, instead of adopting a preset process.`
+- 定位：**项目层的“建 Playbook”skill（how to build a playbook）**——不是提前告诉项目“该有什么流程”，而是引导团队从真实工作里长出、试用并迭代自己的 Playbook。Playbook 本身就是“这个项目怎么运转 / 它的 workflow”。
+- 建议 id：`project-playbook`；name：`项目 playbook 的生长`；description：`Guide a team to build and keep its own project playbook — how this project runs — from real work, instead of adopting a preset process.`
 - 与 `self-hosting` 的区别：本 skill 是**跨项目通用**的元 skill；M14 的 `self-hosting` 是给 Agent Groups 项目团队自己的项目级 skill，两者不互相替代。
 - 模型可见正文用英文；下面中文仅供审核，不进入 prompt。
 
@@ -11,9 +11,9 @@
 ```text
 # Growing this project's playbook
 
-**Goal:** Build a small, living playbook that helps this project run professionally and efficiently — centered on a clear workflow for how work moves from idea to done, with the tools, quality bar and routines that support it; grown from real work here and informed by how others in the field do it, not copied from somewhere else.
+**Goal:** Build a small, living playbook — the shared answer to how this project runs professionally and efficiently: its workflow from idea to done, and the tools, quality bar and routines that support it; grown from real work here and informed by how others in the field do it, not copied from somewhere else.
 
-A playbook is more than how people talk to each other. Its core is the project's workflow: how work moves from a request or idea to a finished, accepted result — the stages, who does what, where handoffs and decisions happen, and which checks must pass before something counts as done. Around that workflow sit the tools it uses, the quality bar it keeps, and the routines that make the work go smoothly. A software team may write down how changes are reviewed and tested, and how bugs are reported; a research group may write down how findings are shared and discussed. These are only illustrations — write down what this project actually needs to do its work well.
+A playbook is how this project runs: its workflow. It is more than how people talk to each other. It is the shared answer to how work moves from a request or idea to a finished, accepted result — the stages, who does what, where handoffs and decisions happen, and which checks must pass before something counts as done — together with the tools the project uses, the quality bar it keeps, and the routines that make the work go smoothly. A software team may write down how changes are reviewed and tested, and how bugs are reported; a research group may write down how findings are shared and discussed. These are only illustrations — write down what this project actually needs to do its work well.
 
 Don't start with a fixed methodology. Grow one from the work this team actually does.
 
@@ -23,7 +23,7 @@ Before inventing, look outward. Read how established teams and standards in this
 
 When a practice looks worth keeping, treat it as a proposal, not a law. State the problem it solves, when it applies, what following it looks like, and how you'll know it's working. Try it on a few real tasks before you codify it. Let the people affected push back.
 
-Write it down where the team will find it: project knowledge for this project's specific conventions, and the shared skill library for a repeatable practice others can adopt (give it a short name, a clear "use when", and a concrete how-to). Make the workflow the spine: every entry should make a step easier to do well, or make the next handoff clearer. Include the tools, commands, links, templates and checks someone needs to do the work, not just principles. Keep entries short and usable. A checklist, an example or a pointer to a real artifact is worth more than a manifesto. If a step keeps repeating, make it a template, a script or a check so the efficient path is also the easy path.
+Write it down where the team will find it: project knowledge for this project's specific conventions, and the shared skill library for a repeatable practice others can adopt (give it a short name, a clear "use when", and a concrete how-to). Make the workflow the spine of the playbook: every entry should make a step easier to do well, or make the next handoff clearer. Include the tools, commands, links, templates and checks someone needs to do the work, not just principles. Keep entries short and usable. A checklist, an example or a pointer to a real artifact is worth more than a manifesto. If a step keeps repeating, make it a template, a script or a check so the efficient path is also the easy path.
 
 Keep the library small and alive. After a few real uses, keep what helps, rewrite what's unclear, and retire what nobody follows or that no longer fits. If a new need appears, run the same loop again. The goal is a playbook that belongs to this project — not one copied from somewhere else.
 
@@ -36,9 +36,9 @@ The test: a new teammate could get set up, do a piece of work, and hand it off t
 
 > # 这个项目 playbook 的生长
 >
-> **目标：** 长出一份小而活的 playbook，让这个项目专业、高效地运转——**核心是一套清楚的工作流（workflow）**：工作如何从想法走到完成，以及支撑它的工具、质量标准和日常做法；从这里的真实工作里长出来，也参考这个领域成熟的做法，但不是从别处抄来的。
+> **目标：** 长出一份小而活的 playbook——**这个项目怎么专业、高效地运转**的共同答案：它从想法走到完成的 workflow，以及支撑它的工具、质量标准和日常做法；从这里的真实工作里长出来，也参考这个领域成熟的做法，但不是从别处抄来的。
 >
-> 一份 playbook 不只是人们怎么说话。它的核心是这个项目的**工作流（workflow）**：工作如何从一个请求或想法走到一个完成、被接受的结果——分为哪些阶段、谁做什么、在哪里交接和决策、哪些检查必须通过才算“完成”。围绕这条工作流的，是它用的工具、坚持的质量标准，以及让工作顺畅的日常做法。软件团队可能会写下变更如何评审、如何测试，以及 bug 怎么提；科研小组可能会写下发现如何分享、如何讨论。这些只是示例——写这个项目把事做好真正需要的东西。
+> **Playbook 就是 how this project runs：它的 workflow。** 它不只是人们怎么说话。它是“工作如何从一个请求或想法走到一个完成、被接受的结果”的共同答案——分为哪些阶段、谁做什么、在哪里交接和决策、哪些检查必须通过才算“完成”，再加上这个项目使用的工具、坚持的质量标准，以及让工作顺畅的日常做法。软件团队可能会写下变更如何评审、如何测试，以及 bug 怎么提；科研小组可能会写下发现如何分享、如何讨论。这些只是示例——写这个项目把事做好真正需要的东西。
 >
 > 不要从一个固定的方法论开始。从这支团队真实做的工作里，长出它自己的做法。
 >
@@ -58,7 +58,7 @@ The test: a new teammate could get set up, do a piece of work, and hand it off t
 
 ## 设计备注
 
-- **目标与范围**：按 boss 2026-12-17 反馈，强调 **专业化、高效** 的运行——不只是协作，也包括工具链、流程、质量和日常做法；按 boss 后续反馈，**以 workflow 为核心**（工作如何从 idea 走到 done：阶段、谁做、交接/决策点、完成检查），工具/质量/routines 围绕它；Goal、首段、写作要求已改。
+- **目标与范围**：按 boss 2026-12-17 反馈，强调 **专业化、高效** 的运行——不只是协作，也包括工具链、流程、质量和日常做法；并明确 **Playbook = how this project runs（也就是 what the workflow is）**，不是另一个叫 workflow 的对象；`project-playbook` skill 是 **how to build a playbook**（Goal、首段、定位、写作要求已改）。
 - 只给**轻量范围示例**（软件团队：变更如何评审/测试、bug 怎么提；科研小组：发现如何分享/讨论）；**不列工具清单**（不写 git/worktree/ticket/MR/自动化检查等），避免模型照抄；不写成固定要求/模板，具体项目自己长；
 - 提一句“先参考行业成熟做法”，但只写原则/检查点可借鉴、要结合本项目适配；
 - 不重复固定 workflow（brief / leader via niuma / secretary / rollup）；

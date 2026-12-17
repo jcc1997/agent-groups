@@ -7,7 +7,7 @@
 
 ## 关系
 
-**Frame**（leader 先定框）→ **Brief**（leader 给 niuma 的活）→ **Report**（niuma 交回的结果）→ **Rollup**（leader 给 boss 的结论）。**Playbook** 是项目自己长出来的、覆盖整个 workflow 的活文档。
+**Frame**（leader 先定框）→ **Brief**（leader 给 niuma 的活）→ **Report**（niuma 交回的结果）→ **Rollup**（leader 给 boss 的结论）。**Playbook** 就是这个项目怎么运转（how this project runs）；`project-playbook` skill 是 **how to build a playbook**。
 
 ## 术语
 
@@ -43,16 +43,17 @@
 
 ### Playbook
 
-- **是什么**：项目自己长出来、持续演进的“怎么运转”文档——它的**核心是 workflow**：工作如何从 request / idea 走到 finished、accepted 的结果（阶段、谁做什么、在哪里交接和决策、完成前要过哪些检查）；周围是 tools、quality bar 和日常 routines。
+- **是什么**：**这个项目怎么运转（how this project runs）——也就是它的 workflow**：工作如何从 request / idea 走到 finished、accepted 的结果（阶段、谁做什么、在哪里交接和决策、完成前要过哪些检查），以及支撑它的 tools、quality bar 和日常 routines。Playbook 自己就是那个东西，不是“包含一份 workflow 的文档”。
 - **不是**：不是平台预置的方法论；不是一次性的计划；不是某个人脑子里的默认习惯。
 - **怎么变**：从真实工作里发现做法 → 当提案试用 → 写进项目知识 / skills → 按真实使用修订或淘汰；参考行业成熟做法但不照抄。
-- **谁/何时**：leader 拥有、团队共同改进；决定工作怎么做的所有时刻都参考它。`project-playbook` skill 负责引导它生长（M10）。
+- **谁/何时**：leader 拥有、团队共同改进；决定工作怎么做的所有时刻都参考它。`project-playbook` skill 是 **how to build / grow a Playbook**（M10）——怎么从真实工作里长出来、试用、写下来、修订/淘汰。
 
 ## 用法约定
 
 - 用大写术语原名（Frame / Brief / Report / Rollup / Playbook），不要用 summary、task brief、report 等近义词混着指同一件事。
 - **Frame vs Brief**：Frame 是“这道题是什么、什么算赢”；Brief 是“你这次具体做什么”。
 - **Report vs Rollup**：Report 是 niuma → leader；Rollup 是 leader → boss。
+- **Playbook vs workflow**：Playbook 是那个东西（how this project runs）；workflow 是在描述它是什么（what the workflow is）。不把 workflow 当成另一个要单独维护的对象；`project-playbook` skill 是 how to build it。
 - 不新增平台对象/字段来表示这些词；它们首先是**协作语言**，落地仍是 room 消息、task、requirement 或 knowledge 里的内容。
 
 ## 不进本表
