@@ -89,7 +89,7 @@ make dev-hub     # 只起 hub 热重载
 
 - **M9 已通过 boss 审阅**（2026-12-17）：schema v9 `persona_templates`（5 内置模板）；固定 L0 + glossary（Frame / Brief / Swarm / Handback / Rollup / Playbook）；**prompt-v6**（Brief 后信任 niuma、不反复 check-in、等 Handback 再 review；校验/审查用不同模型家族，独立性优先于大小/价格，无则说明+独立证据）；**7 内置 skills / leader 默认 6**；`knowledge/boss/` leader+secretary 读写。
 - **M10 进行中**：`project-playbook` 已落为第 7 个内置 skill；首轮 prompt/skill 评测已收尾，裁决 **`inconclusive`**（4 valid / 2 timeout；one-shot adapter provisional；不 promote/reject），boss 已决定暂停 prompt/skill 深度测评，Frame v0 留档为可选方法；**OpenCode 常驻整改实现中（task-121，`serve --stdio`）**——只接受 per-agent 常驻 driver，**`opencode run` one-shot 路径删除、不保留 fallback**；完成前不算合规正式接入（标准见 [docs/runtime-integration-standard.md](docs/runtime-integration-standard.md)）；M10 收口条件为常驻 adapter 通过 2-turn smoke。
-- **M11**：v1 文档重建与旧过程文档清理（进行中/本次交付）；**M12** 发布流水线 + 公网部署硬化、**M13** v1 发布、**M14** 自举尚未开始。
+- **M11**：v1 文档重建与旧过程文档清理已完成（2026-12-17）；**M12** 发布流水线 + 公网部署硬化、**M13** v1 发布、**M14** 自举尚未开始。
 - Runtime：Claude Code / Codex / Pi / DSH 符合常驻标准；OpenCode 正在常驻整改（task-121，`serve --stdio`），完成前不算合规正式接入；Pi 真机回合尚未补齐验收。
 - 已知边界：token 丢失暂无 CLI 找回/重置；无桌面端/安装包；容器/镜像/exec 不在 v1（见 [docs/future](docs/future/README.md)）；图片上送/富文本 token、boss 全文搜索等后置；无成本统计面板；公网直连 TLS 证书/自动部署硬化尚未完成。
 - 许可证：仓库当前**没有 LICENSE 文件**，待 boss 决定；在添加前请勿假定可用许可（见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
