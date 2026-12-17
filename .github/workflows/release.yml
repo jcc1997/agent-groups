@@ -40,6 +40,10 @@ jobs:
           go-version-file: "go.mod"
           cache: true
 
+      - name: Install frontend dependencies
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+
       - name: Resolve version
         id: version
         run: |
