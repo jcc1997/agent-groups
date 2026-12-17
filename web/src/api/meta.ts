@@ -9,10 +9,11 @@ const RUNTIME_NAMES: Record<string, string> = {
   'claude-code': 'Claude Code',
   claudecode: 'Claude Code',
   pi: 'Pi',
+  opencode: 'OpenCode',
   fake: 'Fake (dev/E2E)',
 }
 
-const RUNTIME_ORDER = ['dsh', 'codex', 'claude', 'pi', 'fake']
+const RUNTIME_ORDER = ['dsh', 'codex', 'claude', 'pi', 'opencode', 'fake']
 
 export function runtimeDisplayName(id: string): string {
   const key = id.toLowerCase()

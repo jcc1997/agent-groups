@@ -21,8 +21,9 @@ type RuntimeInfo struct {
 	Error     string `json:"error,omitempty"`
 }
 
-// runtimeNames is the fixed runtime set of D2 (fake is the in-process E2E one).
-var runtimeNames = []string{"fake", "dsh", "codex", "claude", "pi"}
+// runtimeNames is the fixed runtime set of D2 plus the Stage 5 OpenCode runtime
+// (fake is the in-process E2E one).
+var runtimeNames = []string{"fake", "dsh", "codex", "claude", "pi", "opencode"}
 
 // RuntimeNames returns the runtime ids the hub knows about, in display order.
 func RuntimeNames() []string {

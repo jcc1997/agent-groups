@@ -10,6 +10,8 @@
 
 > 没有安装任何 runtime 时：开发/演示可用 `AG_E2E_FAKE_RUNTIME=1` 启动 hub，会出现一个 `fake` runtime（不调真实模型，但消息/审批/验收流程都能走）。
 
+> 用免费模型试 prompt / skills：在 hub/node 机器上安装 `opencode`（v2）后，创建 leader/secretary 时 Runtime 选 **OpenCode**，model 留空即使用免费 `opencode/deepseek-v4.1-flash-free`（也可填 `opencode/big-pickle` 等免费模型；`opencode models` 可看当前可用清单）。不需要登录或 API Key；细节见 [`stage5/opencode-runtime.md`](../stage5/opencode-runtime.md)。
+
 ## 2. 界面地图
 
 - **左侧导航**：Leader、会议、项目、设置；顶栏有 site 在场面板与全局搜索（⌘K / Ctrl+K）。
@@ -94,6 +96,6 @@ leader 需要你做决定时，会在 Leader 房间发**消息卡**；**同一 l
 
 - token 丢失且无法登录时，只能重置数据目录（会丢数据）；
 - 未实现桌面端/安装包：从源码 `make build` 后运行；
-- 容器/镜像能力不在 v1（已转 Stage Extra）；Pi 真机回合暂未验收；
+- 容器/镜像能力不在 v1（已转 Stage Extra）；Pi 真机回合暂未验收；OpenCode（第 5 个 runtime）已接入并有本机真实免费模型 smoke，远程 Node 真实模型 smoke 未做、不读取 `opencode auth login` 全局登录态；
 - 图片上送/消息富文本 token、项目/知识 boss 全文搜索为已知后置；Stage 4 重构与 M6 收口实现+验证完成（E2E 29/29 通过、distributed F1–F11 本地/远程 ALL PASS、F12 真实 Claude smoke PASS），**Stage 4 已于 2026-12-17 验收通过并关闭；Stage 5 进行中（2026-12-17 启动）**；
 - 无成本统计/用量面板（v1 不做）；排障手段以日志与运行状态为主。

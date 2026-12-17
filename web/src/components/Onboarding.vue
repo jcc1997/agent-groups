@@ -275,6 +275,11 @@ function runtimeDefaults(runtimeId: string): { model: string; provider: string }
     const defaults = meta.meta?.dshDefaults
     return { model: defaults?.model ?? '', provider: defaults?.provider ?? '' }
   }
+  if (runtimeId === 'opencode') {
+    // OpenCode's zero-config default is a FREE model; show it so the choice is
+    // explicit and an operator can swap it (or clear the model to fall back).
+    return { model: 'deepseek-v4.1-flash-free', provider: 'opencode' }
+  }
   return { model: '', provider: '' }
 }
 
@@ -318,6 +323,7 @@ const leaderRoomCount = ref(0)
 
 const secretaryAvailable = computed(() => readyRuntimes.value.length > 0)
 const secretaryIsDsh = computed(() => secretaryRuntime.value === 'dsh')
+const secretaryIsOpencode = computed(() => secretaryRuntime.value === 'opencode')
 const secretaryDshIncomplete = computed(
   () => secretaryIsDsh.value && (!secretaryModel.value.trim() || !secretaryProvider.value.trim()),
 )
@@ -505,6 +511,7 @@ const skippedLeader = ref(savedProgress?.skippedLeader === true)
 const leaderNode = computed<ExecutionNode | null>(() => nodes.value.find((node) => node.id === leaderNodeId.value) ?? null)
 const leaderNodeUsable = computed(() => leaderNode.value?.status === 'online')
 const leaderIsDsh = computed(() => leaderRuntime.value === 'dsh')
+const leaderIsOpencode = computed(() => leaderRuntime.value === 'opencode')
 const leaderDshIncomplete = computed(
   () => leaderIsDsh.value && (!leaderModel.value.trim() || !leaderProvider.value.trim()),
 )
@@ -1160,7 +1167,7 @@ onBeforeUnmount(() => {
                       v-model="secretaryModel"
                       data-testid="setup-secretary-model"
                       autocomplete="off"
-                      :placeholder="secretaryIsDsh ? '继承本机 DSH 模型' : 'runtime 默认'"
+                      :placeholder="secretaryIsDsh ? '继承本机 DSH 模型' : secretaryIsOpencode ? '免费默认：deepseek-v4.1-flash-free' : 'runtime 默认'"
                       :disabled="secretaryBusy"
                       @input="secretaryModelTouched = true"
                     />
@@ -1172,12 +1179,13 @@ onBeforeUnmount(() => {
                     v-model="secretaryProvider"
                     data-testid="setup-secretary-provider"
                     autocomplete="off"
-                    :placeholder="secretaryIsDsh ? '继承本机 DSH provider' : '可选'"
+                    :placeholder="secretaryIsDsh ? '继承本机 DSH provider' : secretaryIsOpencode ? 'opencode（可留空）' : '可选'"
                     :disabled="secretaryBusy"
                     @input="secretaryProviderTouched = true"
                   />
                 </label>
                 <p v-if="secretaryIsDsh && dshDefaultsHint" class="ob-setup-meta ob-dsh-hint">{{ dshDefaultsHint }}</p>
+                <p v-if="secretaryIsOpencode" class="ob-setup-meta ob-dsh-hint">OpenCode 留空默认使用免费模型；可填 <code>opencode/&lt;model&gt;</code> 或裸模型名。</p>
                 <p v-if="secretaryIsDsh && secretaryDshIncomplete" class="ob-setup-warn">
                   DSH 需要模型与 Provider 才能创建/启动。
                 </p>
@@ -1342,7 +1350,7 @@ onBeforeUnmount(() => {
                       v-model="leaderModel"
                       data-testid="setup-leader-model"
                       autocomplete="off"
-                      :placeholder="leaderIsDsh ? '继承本机 DSH 模型' : 'runtime 默认'"
+                      :placeholder="leaderIsDsh ? '继承本机 DSH 模型' : leaderIsOpencode ? '免费默认：deepseek-v4.1-flash-free' : 'runtime 默认'"
                       :disabled="leaderCreating"
                       @input="leaderModelTouched = true"
                     />
@@ -1354,12 +1362,13 @@ onBeforeUnmount(() => {
                     v-model="leaderProvider"
                     data-testid="setup-leader-provider"
                     autocomplete="off"
-                    :placeholder="leaderIsDsh ? '继承本机 DSH provider' : '可选'"
+                    :placeholder="leaderIsDsh ? '继承本机 DSH provider' : leaderIsOpencode ? 'opencode（可留空）' : '可选'"
                     :disabled="leaderCreating"
                     @input="leaderProviderTouched = true"
                   />
                 </label>
                 <p v-if="leaderIsDsh && dshDefaultsHint" class="ob-setup-meta ob-dsh-hint">{{ dshDefaultsHint }}</p>
+                <p v-if="leaderIsOpencode" class="ob-setup-meta ob-dsh-hint">OpenCode 留空默认使用免费模型；可填 <code>opencode/&lt;model&gt;</code> 或裸模型名。</p>
                 <p v-if="leaderNode && readyRuntimes.length === 0" class="ob-setup-warn">
                   没有可用的 runtime。请在该节点安装并登录任一 runtime 后重新检测；也可以跳过 leader，先进入产品。
                 </p>

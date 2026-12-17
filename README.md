@@ -1,13 +1,13 @@
 # Agent Groups
 
-> 一个人管理一支 AI 团队的单机平台。**Stage 4 整改完成（待 boss review）**：E2E 20 用例全绿（含团队/内嵌 SPA/迁移/观测/管理员流程/Skills v2/agent slug 命名），真实 Claude/Codex 回合与 Docker mount/clone 验证通过；DSH/Pi 真机需凭据（外部阻塞）。问题清单与整改记录：[`docs/stage4/remediation/`](docs/stage4/remediation/gap-register.md)；review 材料：[`docs/stage4/review/`](docs/stage4/review/README.md)。
+> 一个人管理一支 AI 团队的自托管平台。**Stage 4 已于 2026-12-17 验收关闭；Stage 5 进行中（M8–M14，当前 M8：OpenCode runtime）**。验收记录：[`docs/stage4/acceptance.md`](docs/stage4/acceptance.md)；Stage 5 里程碑与遗留：[`docs/stage5/README.md`](docs/stage5/README.md) §0.1。v1 对外文档重建在 M11，本 README 仍是过渡版。
 
 ## 它是什么
 
 - 你是 boss：在浏览器里给 leader 派活、看汇报、做离散决策（审批 / 验收），不需要盯着 agent 执行过程；
-- 团队：leader（每个 leader 带若干 niuma）+ 房间（直聊 / 会议 / 验收）；
-- 4 种 runtime：DSH / Codex / Claude Code / Pi，按 agent 选择；
-- 本地运行：数据、日志、自动 git 全在本机，无云依赖、不上传。
+- 团队：Secretary（全局幕僚长）+ 多个 leader（每个带若干 niuma）+ 房间（boss room / leader room / 共享 office / 会议 / 验收）；
+- **5 种 runtime**：DSH / Codex / Claude Code / Pi / **OpenCode**（自带免费模型，适合评测），按 agent 选择；
+- 可单机运行，也可 Hub + Node 跨机执行；数据、日志、自动 git 默认留在本机，无云依赖、不上传。
 
 ## 环境要求
 
@@ -16,7 +16,7 @@
 | Go 1.27+ | 构建 hub | `go version` |
 | Node 24 + pnpm | 构建内嵌前端 | `pnpm --version`；首次构建会装依赖 |
 | git | 自动 git、代码工作区 | `git --version` |
-| 至少一个 runtime | 真实 agent 回合 | DSH / Codex / Claude Code / Pi 按官方方式安装并登录/配置 |
+| 至少一个 runtime | 真实 agent 回合 | DSH / Codex / Claude Code / Pi / OpenCode 按官方方式安装并登录/配置（OpenCode 免费模型免登录，见 [`opencode-runtime.md`](docs/stage5/opencode-runtime.md)） |
 
 ## 快速开始
 
@@ -93,11 +93,9 @@ make dev-hub    # 只起 hub，热重载同上；不开 Vite
 
 ## 当前状态与已知限制
 
-**Stage 4 整改完成（待 boss review）**：E2E 18 个 spec / 20 用例全绿（含团队/内嵌 SPA/迁移/观测/管理员流程/Skills v2/agent slug 命名）；真实 Claude/Codex 回合与 Docker mount/clone 验证通过。完整记录：[`docs/stage4/remediation/gap-register.md`](docs/stage4/remediation/gap-register.md)。
+**Stage 4 已验收关闭（2026-12-17）；Stage 5 进行中（M8–M14）。**
 
-主要已知限制 / 外部阻塞（详见 [`docs/stage4/README.md`](docs/stage4/README.md)）：
-
-- DSH 真实模型回合需 provider 凭据；Pi 需 CLI+凭据（本机缺失，代码已完成/fail-fast）；
-- 远端 CI 未接入（本地 `make check` / `make e2e` 已就绪）；token 丢失只能重置数据目录；
-- 安装脚本/签名/公证/自动更新/nightly 延后；`make build` 才会内嵌前端；
-- 容器 exec 无取消/流式；数据目录须在 Docker Desktop 共享路径；原生 skill 发现未实现（skill 由平台注入）。
+- 已交付：M6.3b–M6.7（Node 分布式执行：sleep/wake、schema v8 seq/replay、reconcile/revoke、跨机验证）、M7 SECRETARY、CR-004 卡片即消息、Stage 1 原型前端还原；`make check` / `go test ./...` 绿、E2E 29/29、distributed F1–F11 本地/远程 ALL PASS、F12 真实 Claude smoke PASS（详见 [`docs/stage4/acceptance.md`](docs/stage4/acceptance.md)、[`docs/stage4/evidence/README.md`](docs/stage4/evidence/README.md)）；
+- Stage 5 当前 M8：接入 OpenCode 第 5 个 runtime（含免费模型真实 smoke），见 [`docs/stage5/opencode-runtime.md`](docs/stage5/opencode-runtime.md)；
+- 已知边界与后置（公网直连 TLS/部署硬化、远程 tmp 跨机传输、真实 runtime 覆盖、偶发 SQLite 锁等）随 Stage 4 验收接受，由 Stage 5 M8–M14 处理，见 [`docs/stage5/README.md`](docs/stage5/README.md) §0.1；
+- `make build` 才会内嵌前端；token 丢失当前只能重置数据目录（Stage 5 补 CLI）；容器/镜像/exec 已移出 v1（Stage Extra）。

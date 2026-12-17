@@ -68,6 +68,7 @@ const RUNTIME_ALIASES: Record<string, string> = {
   'claude-code': 'claude',
   claudecode: 'claude',
   pi: 'pi',
+  opencode: 'opencode',
   fake: 'fake',
   'fake (dev/e2e)': 'fake',
 }

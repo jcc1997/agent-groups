@@ -13,17 +13,19 @@ const (
 	RuntimeCodex  = "codex"
 	RuntimeClaude = "claude"
 	RuntimePi     = "pi"
+	// RuntimeOpencode is the OpenCode v2 CLI runtime (Stage 5, fifth runtime).
+	RuntimeOpencode = "opencode"
 	// RuntimeFake is the in-process deterministic runtime used for dev/E2E.
 	RuntimeFake = "fake"
 )
 
 // Runtimes returns the supported runtimes in display order.
 func Runtimes() []string {
-	return []string{RuntimeDSH, RuntimeCodex, RuntimeClaude, RuntimePi}
+	return []string{RuntimeDSH, RuntimeCodex, RuntimeClaude, RuntimePi, RuntimeOpencode}
 }
 
 // IsRuntime reports whether rt is an agent runtime accepted by the agents
-// domain (the four real runtimes plus the in-process fake used for dev/E2E).
+// domain (the five real runtimes plus the in-process fake used for dev/E2E).
 func IsRuntime(rt string) bool {
 	if rt == RuntimeFake {
 		return true

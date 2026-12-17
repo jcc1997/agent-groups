@@ -12,7 +12,7 @@ make build          # 构建前端 → 内嵌进 Go 二进制 → bin/agent-grou
 make test           # 单元测试
 ```
 
-产物是单文件 `bin/agent-groups`：包含 hub、内嵌 Web UI、DSH 插件的管理逻辑；运行时进程为 **hub 进程 + ag-node 执行节点进程 + agent 进程**（dsh / codex / claude / pi 本体由节点上的 runtime 拉起）。hub 是控制面；单机安装时 hub 会自动拉起本机节点（`agent-groups node run`），agent 仍由节点执行。
+产物是单文件 `bin/agent-groups`：包含 hub、内嵌 Web UI、DSH 插件的管理逻辑；运行时进程为 **hub 进程 + ag-node 执行节点进程 + agent 进程**（dsh / codex / claude / pi / opencode 本体由节点上的 runtime 拉起）。hub 是控制面；单机安装时 hub 会自动拉起本机节点（`agent-groups node run`），agent 仍由节点执行。
 
 > 不要用裸 `go build`：前端没有内嵌时 hub 仍能启动，但 `GET /` 返回 503 `WEB_NOT_BUILT`。
 
@@ -132,8 +132,9 @@ max_per_agent_mb = 200  # 单 agent tmp 上限
 | **Codex** | 安装 `codex` CLI，`codex login` | 每 agent 独立 `CODEX_HOME`；只读复制用户 `~/.codex/config.toml`（provider 路由）+ 登录态，不写用户目录 |
 | **DSH** | 安装 `dsh` CLI；创建 leader 时默认继承本机 DSH 的 model/provider 与凭据（per-agent DSH_HOME 隔离）；也可显式覆盖 model/provider，并在 hub 环境提供 provider 凭据 | hub 直连 DSH Host + Node 插件（控制面）；provider 凭据环境变量：`opencode-go → OPENCODE_GO_API_KEY`、`opencode → OPENCODE_API_KEY`、`deepseek → DEEPSEEK_API_KEY`、`openai → OPENAI_API_KEY`、`anthropic → ANTHROPIC_API_KEY` 等；provider 名可在 agent 配置里指定（当前 UI 只暴露 model，provider 可通过 `PATCH /api/v1/agents/{id}/config` 的 `{"provider":"opencode-go"}` 设置） |
 | **Pi** | 安装 `pi` CLI + 提供 provider 凭据环境变量 | 当前开发机未安装/未配置，真机回合待补验收 |
+| **OpenCode** | 安装 `opencode` CLI（v2，`opencode --version` 应输出 `opencode v2.x`）；**免费模型无需登录/API Key** | 每 agent 隔离 OpenCode home（`<nodeData>/agents/<id>/opencode-home`）与 `opencode/opencode.json`（0600）；默认空 model 使用免费 `opencode/deepseek-v4.1-flash-free`，model 可写 `provider/model` 或裸模型名（provider 缺省 `opencode`）；**不读取**全局 `opencode auth login` 登录态，付费 provider 凭据用 hub/node 环境变量（如 `OPENCODE_API_KEY`、`DEEPSEEK_API_KEY`、`ANTHROPIC_API_KEY`）；非交互 turn 固定 `--auto`；细节/限制见 [stage5/opencode-runtime.md](../stage5/opencode-runtime.md) |
 
-模型选择：创建 leader 时可填 model（留空用 runtime 默认）；每个 runtime 自己负责模型/provider 路由。
+模型选择：创建 leader 时可填 model（留空用 runtime 默认；OpenCode 留空 = 免费默认 `opencode/deepseek-v4.1-flash-free`）；每个 runtime 自己负责模型/provider 路由。
 
 **开发/演示**：`AG_E2E_FAKE_RUNTIME=1` 会在 `/meta` 暴露一个 `fake` runtime（进程内假 agent，走完整消息/审批/验收链路，不调模型）。
 
@@ -155,7 +156,7 @@ max_per_agent_mb = 200  # 单 agent tmp 上限
 ## 10. 日志与排障入口
 
 - hub 结构化日志（JSON）**同时写 `<data>/logs/hub.log`（rotating：20MB×5、7 天、总上限 500MB）和 stderr**；后台运行时 stderr 可重定向（§2）；token/密钥/正文已脱敏；
-- 观测文件（B5）：`<data>/obs/traces.jsonl`（span JSONL）、`<data>/obs/metrics.jsonl`（10s 快照）、`<data>/logs/turns/<agentId>/<date>.jsonl`（回合记录，不含正文）；runtime 日志 `<data>/logs/{adapter,dsh}-<agentId>.log`；
+- 观测文件（B5）：`<data>/obs/traces.jsonl`（span JSONL）、`<data>/obs/metrics.jsonl`（10s 快照）、`<data>/logs/turns/<agentId>/<date>.jsonl`（回合记录，不含正文）；runtime 日志 `<data>/logs/{adapter,dsh}-<agentId>.log`（OpenCode 的适配器日志同样写 `adapter-<agentId>.log`；OpenCode 自身的 `opencode.log` 在 `<nodeData>/agents/<id>/opencode-home/.local/share/opencode/log/`）；
 - `/api/v1/meta` 提供 `data_dir`、`log_dir`、`logs: {hub, turns}`、runtime 检测结果、DB schema 版本；
 - 异步构建/exec 日志：`<data>/logs/{images,execs}/<id>.log`；
 - 排障顺序：找 agent/房间最近 turn 记录拿 traceId → 按 traceId grep hub.log/adapter 日志 → 看 tool.call/delivery 失败码；

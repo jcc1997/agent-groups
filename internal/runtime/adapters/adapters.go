@@ -1,5 +1,5 @@
 // Package adapters is the hub-side driver registry for the non-DSH runtimes
-// (D2 v0.3 §1.1): codex / claude / pi are in-process library drivers, each one
+// (D2 v0.3 §1.1): codex / claude / pi / opencode are in-process library drivers, each one
 // goroutine per agent inside the hub process. There is no adapter subprocess and
 // no adapter CLI subcommand.
 //
@@ -14,15 +14,17 @@ import (
 	"agent-groups/internal/runtime/adapterproto"
 	"agent-groups/internal/runtime/adapters/claude"
 	"agent-groups/internal/runtime/adapters/codex"
+	"agent-groups/internal/runtime/adapters/opencode"
 	"agent-groups/internal/runtime/adapters/pi"
 )
 
 // Runtime ids with an in-process driver.
 const (
-	RuntimeCodex  = "codex"
-	RuntimeClaude = "claude"
-	RuntimePi     = "pi"
-	RuntimeDSH    = "dsh"
+	RuntimeCodex    = "codex"
+	RuntimeClaude   = "claude"
+	RuntimePi       = "pi"
+	RuntimeOpencode = "opencode"
+	RuntimeDSH      = "dsh"
 )
 
 // Driver is the in-process driver contract shared with the manager (D2 v0.3 §1.1).
@@ -40,6 +42,8 @@ func NewDriver(runtimeName string, base adapterproto.Config) (adapterproto.Drive
 		return claude.New(claude.Config{Config: base, TurnTimeoutMs: base.Limits.TurnIdleTimeoutMs})
 	case RuntimePi:
 		return pi.New(pi.Config{Config: base, TurnTimeoutMs: base.Limits.TurnIdleTimeoutMs})
+	case RuntimeOpencode:
+		return opencode.New(opencode.Config{Config: base, TurnTimeoutMs: base.Limits.TurnIdleTimeoutMs})
 	default:
 		return nil, fmt.Errorf("no in-process driver for runtime %q", runtimeName)
 	}

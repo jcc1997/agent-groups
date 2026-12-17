@@ -8,9 +8,9 @@ import (
 )
 
 // TestNewDriver checks the in-process driver factory used by the manager
-// (D2 v0.3 §1.1): codex/claude/pi construct drivers, dsh/fake/unknown do not.
+// (D2 v0.3 §1.1): codex/claude/pi/opencode construct drivers, dsh/fake/unknown do not.
 func TestNewDriver(t *testing.T) {
-	for _, runtimeName := range []string{adapters.RuntimeCodex, adapters.RuntimeClaude, adapters.RuntimePi} {
+	for _, runtimeName := range []string{adapters.RuntimeCodex, adapters.RuntimeClaude, adapters.RuntimePi, adapters.RuntimeOpencode} {
 		driver, err := adapters.NewDriver(runtimeName, adapterproto.Config{
 			AgentID: "ag-test",
 			Runtime: runtimeName,

@@ -475,9 +475,9 @@ func (m *Manager) validateSpec(spec *AgentSpec) error {
 		return newError(CodeInvalidSpec, false, "agent id is required")
 	}
 	switch spec.Runtime {
-	case "dsh", "codex", "claude", "pi", "fake":
+	case "dsh", "codex", "claude", "pi", "opencode", "fake":
 	default:
-		return newError(CodeInvalidSpec, false, "unknown runtime %q (want dsh|codex|claude|pi|fake)", spec.Runtime)
+		return newError(CodeInvalidSpec, false, "unknown runtime %q (want dsh|codex|claude|pi|opencode|fake)", spec.Runtime)
 	}
 	if spec.Env == nil {
 		spec.Env = make(map[string]string)

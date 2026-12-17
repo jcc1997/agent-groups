@@ -19,7 +19,7 @@ Hub（:4517，控制面）──── WSS /api/v1/nodes/ws（Node 主动出站�
 ```
 
 - **Hub = 控制面**：会话、消息、房间、知识/白板、审批、投递队列（per-agent seq / pending / replay）、审计。Hub **不保存 agent 工作区**，也不直接跑 agent。
-- **Node = 执行面**：在目标机器上拉起 runtime（dsh / codex / claude / pi）、维护 `<workspaceRoot>/<agentId>` 工作目录、缓存 runtime spec 与 session 状态（`state.json`）。
+- **Node = 执行面**：在目标机器上拉起 runtime（dsh / codex / claude / pi / opencode）、维护 `<workspaceRoot>/<agentId>` 工作目录、缓存 runtime spec 与 session 状态（`state.json`）。
 - **Node 只出站连 Hub**：`node run` 主动建立 `wss://<hub>/api/v1/nodes/ws` 长连接，不需要在 Node 上开放入站端口。
 - **没有 node↔node 通道**：所有 agent 协作（消息、room、listing、白板、知识）都经 Hub；Node 只接受 `hub.agent.start/deliver/stop/cancel` 等 agent 命令帧，**没有 shell/exec API**（F10）。
 - 单机安装时 Hub 会自动拉起本机节点（`<hubData>-node`，数据格式与本文节点一致）；本文只讲独立部署。
@@ -33,7 +33,7 @@ Hub（:4517，控制面）──── WSS /api/v1/nodes/ws（Node 主动出站�
 | 网络 | Node → Hub 反向代理：出站 TCP 443（HTTPS + WSS）；出站到各 runtime 的模型服务/包源（按 runtime 而定）；Node 无需入站 |
 | 证书 | Hub 域名的有效 TLS 证书（Caddy 自动申请，或运维提供证书） |
 | 时钟 | Node/Hub NTP 同步（join token 过期、心跳 `lastSeen`、idle sleep 都依赖时间） |
-| Runtime | 至少一种 runtime CLI 已安装并在 **Node 服务用户**的 PATH/登录态里（`dsh` / `codex` / `claude` / `pi`）；`node.hello` 会按能力上报，Hub 创建/启动 agent 时校验 |
+| Runtime | 至少一种 runtime CLI 已安装并在 **Node 服务用户**的 PATH/登录态里（`dsh` / `codex` / `claude` / `pi` / `opencode`）；`node.hello` 会按能力上报，Hub 创建/启动 agent 时校验。OpenCode 免费模型无需登录；其 per-agent home 在同机数据目录下，不依赖服务用户的全局 `~/.config/opencode`/`auth.json` |
 | 目录 | Node 数据目录（默认 `~/.agent-groups-node` 或 `$AG_NODE_HOME`）与 workspace 根（默认 `~/.agent-groups-workspace` 或 `$AG_NODE_WORKSPACE_ROOT`） |
 
 本文占位符：`hub.example.com`、`/opt/agent-groups/...`、`/var/lib/agent-groups*`、`<node-name>`、`<join-token>`、`<agentgroups>` 用户。请按实际环境替换。
@@ -225,7 +225,7 @@ sudo systemctl enable --now agent-groups-node
 journalctl -u agent-groups-node -f
 ```
 
-- **务必用同一个用户**安装/登录 runtime：systemd `User=` 的 PATH、HOME、`~/.codex`、`~/.claude` 等登录态要可见；否则 Hub 会报 `RUNTIME_UNAVAILABLE`。
+- **务必用同一个用户**安装/登录 runtime：systemd `User=` 的 PATH、HOME、`~/.codex`、`~/.claude` 等登录态要可见；否则 Hub 会报 `RUNTIME_UNAVAILABLE`。OpenCode 只需 `opencode` 二进制在该用户的 PATH 里（免费模型无需登录；per-agent 隔离 home 落在 `<nodeData>/agents/<id>/opencode-home`，已包含在数据目录 `ReadWritePaths` 内）。
 - `Restart=on-failure`：被撤销后 `node run` 可能以非零退出（token 被拒）；**撤销后请 `systemctl disable --now agent-groups-node`**，换新 node 重新 join（见 §6）。
 - 如需要更强隔离，可自行加 `ProtectSystem=strict` 等 hardening；确保上表 `ReadWritePaths` 包含数据目录/workspace，以及 runtime 的 HOME（如 DSH/Codex 缓存目录）。
 
@@ -279,7 +279,7 @@ launchctl print gui/$(id -u)/com.example.agent-groups-node
 launchctl bootout gui/$(id -u)/com.example.agent-groups-node
 ```
 
-- launchd 的 PATH 很短：把 runtime CLI（dsh/codex/claude/pi）所在目录加入 `PATH`，并确保运行 launchd 的登录用户就是登录过 runtime 的用户。
+- launchd 的 PATH 很短：把 runtime CLI（dsh/codex/claude/pi/opencode）所在目录加入 `PATH`，并确保运行 launchd 的登录用户就是登录过 runtime 的用户。
 - `KeepAlive.SuccessfulExit=false`：正常退出不拉起；被撤销后若因 token 被拒反复非零退出，请 `bootout` 该 agent。
 - 日志写 `~/Library/Logs/agent-groups-node.log`（不要把 token 写进参数）。
 
@@ -337,7 +337,7 @@ Hub 侧立即生效：
 | UI 节点 `offline`/`NODE_OFFLINE` | node 服务没跑；Node→Hub 网络/DNS/TLS 不通；反代没转 WebSocket；心跳超时（45s → offline，5min+） | `journalctl -u agent-groups-node -f` / launchd 日志；`node status`；`curl https://hub.example.com/api/v1/meta`；检查反代 Upgrade/超时配置与 NTP；`node run` 是否在重连 |
 | `PROTOCOL_MISMATCH` / node 反复断开 | Hub/Node 二进制版本不一致 | 两端部署同一构建产物；升级后重启 |
 | `node token rejected` / WS 401 / `node revoked` | 节点已被撤销或 node.json 损坏/属于旧 node | 停服务；Hub 上重新生成 join token，`node join` 新 node；检查 `<nodeData>/node.json` 存在且 0600 |
-| `RUNTIME_UNAVAILABLE`（start） | Node 上没有该 runtime CLI / 服务用户 PATH 不对 / 能力未刷新 | 在服务用户下安装/登录 runtime（`claude`、`codex`、`dsh`、`pi`）；systemd 配 PATH；重启 node 让 capabilities 刷新 |
+| `RUNTIME_UNAVAILABLE`（start） | Node 上没有该 runtime CLI / 服务用户 PATH 不对 / 能力未刷新 | 在服务用户下安装/登录 runtime（`claude`、`codex`、`dsh`、`pi`、`opencode`）；systemd 配 PATH；重启 node 让 capabilities 刷新 |
 | `RUNTIME_CONFIG_REQUIRED` | agent 没设 model/provider，且 Node 上没有本地 DSH 默认 | 在 Hub 编辑 agent 指定 model/provider，或配置 Node 本地 DSH 默认 |
 | 给离线节点发消息没有回复 | 正常：delivery 为 `pending`，等 node hello 重连后按 seq replay | 查看该 agent delivery 行（`pending` 非 `failed`）；启动 node；不要手动改 DB |
 | 重启后重复回复/丢回复 | 检查 `lastAppliedSeq` 与 delivery 状态 | Node `state.json` 的 `lastAppliedSeq` 应 >= 已 applied 的 seq；Hub 日志会有 `delivery settled via lastAppliedSeq` / `hello reconcile`；重复 seq 由 Node 幂等 ack；仍异常请保留 hub.log + node 日志 |

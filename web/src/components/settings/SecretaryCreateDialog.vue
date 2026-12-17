@@ -374,7 +374,7 @@ onBeforeUnmount(() => {
               v-model="model"
               class="input"
               data-testid="secretary-create-model"
-              placeholder="runtime 默认"
+              :placeholder="runtimeId === 'opencode' ? '留空 = 免费 opencode/deepseek-v4.1-flash-free' : 'runtime 默认'"
               autocomplete="off"
             />
           </label>

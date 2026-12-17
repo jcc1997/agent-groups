@@ -546,7 +546,7 @@ onBeforeUnmount(() => {
             v-model="draft.model"
             class="input"
             data-testid="secretary-model"
-            placeholder="runtime 默认"
+            :placeholder="draft.runtimeId === 'opencode' ? '留空 = 免费 opencode/deepseek-v4.1-flash-free' : 'runtime 默认'"
             autocomplete="off"
             :disabled="busy"
           />

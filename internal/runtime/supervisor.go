@@ -500,11 +500,9 @@ func (s *agentSupervisor) isPrepared() bool {
 // handshake. It is idempotent: the first ready closes readyCh, later ones are
 // reported as status events so the hub can re-render agent state.
 func (s *agentSupervisor) handleReady(sessionID string, resumed bool, runtimeName string) {
-	first := false
-	s.readyOnce.Do(func() {
-		first = true
-		close(s.readyCh)
-	})
+	// Publish the session/state BEFORE releasing waitReady: callers of
+	// Spawn()/Manager.SessionID() may read the session as soon as readyCh is
+	// closed (observed as a flaky "" → session race on a restarted driver).
 	s.mu.Lock()
 	if sessionID != "" {
 		s.session = sessionID
@@ -512,6 +510,12 @@ func (s *agentSupervisor) handleReady(sessionID string, resumed bool, runtimeNam
 	s.state = StateIdle
 	session := s.session
 	s.mu.Unlock()
+
+	first := false
+	s.readyOnce.Do(func() {
+		first = true
+		close(s.readyCh)
+	})
 
 	if resumed {
 		s.log.Info("runtime resumed session", "runtime", runtimeName, "session", session)

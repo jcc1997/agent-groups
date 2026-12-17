@@ -153,10 +153,10 @@ func (a *App) secretaryInfo(ctx context.Context, ag shared.Agent) (SecretaryInfo
 func (a *App) CreateSecretary(ctx context.Context, in CreateSecretaryInput) (CreateSecretaryResult, error) {
 	runtimeName := strings.TrimSpace(in.Runtime)
 	if runtimeName == "" {
-		return CreateSecretaryResult{}, shared.BadArg("runtime is required (dsh|codex|claude|pi)")
+		return CreateSecretaryResult{}, shared.BadArg("runtime is required (dsh|codex|claude|pi|opencode)")
 	}
 	if !shared.IsRuntime(runtimeName) {
-		return CreateSecretaryResult{}, shared.BadArg("unsupported runtime " + runtimeName + " (want dsh|codex|claude|pi; fake for dev/E2E)")
+		return CreateSecretaryResult{}, shared.BadArg("unsupported runtime " + runtimeName + " (want dsh|codex|claude|pi|opencode; fake for dev/E2E)")
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" {

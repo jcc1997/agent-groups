@@ -55,7 +55,7 @@ func (a *App) WriteMetricsSnapshot(ctx context.Context) {
 		restarts[rt] = int(count)
 	}
 	a.runtimeFatalMu.Unlock()
-	for _, rt := range []string{"dsh", "codex", "claude", "pi"} {
+	for _, rt := range shared.Runtimes() {
 		if _, ok := restarts[rt]; !ok {
 			restarts[rt] = 0
 		}

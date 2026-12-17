@@ -36,6 +36,8 @@ import (
 //	Pi    : `--append-system-prompt <text>` (pi 1.6.0 help)
 //	Codex : thread/start|resume `developerInstructions` (codex-cli 0.134.0
 //	        app-server JSON schema)
+//	OpenCode: isolated per-agent instructions file referenced by config
+//	        `instructions` (opencode v2.0.32; see adapters/opencode)
 //	fake  : ignored
 //
 // Resume is idempotent: the same text is rewritten on every spawn (same path,

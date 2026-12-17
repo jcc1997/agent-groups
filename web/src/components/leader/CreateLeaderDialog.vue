@@ -37,6 +37,7 @@ const FALLBACK_RUNTIMES: RuntimeInfo[] = [
   { id: 'codex', name: 'Codex', state: 'unknown', stateRaw: 'unknown', models: [] },
   { id: 'claude', name: 'Claude Code', state: 'unknown', stateRaw: 'unknown', models: [] },
   { id: 'pi', name: 'Pi', state: 'unknown', stateRaw: 'unknown', models: [] },
+  { id: 'opencode', name: 'OpenCode', state: 'unknown', stateRaw: 'unknown', models: [] },
 ]
 
 const name = ref('')
@@ -171,7 +172,7 @@ function submit(): void {
           v-else
           v-model="model"
           data-testid="dialog-model-input"
-          placeholder="runtime 默认（可留空）"
+          :placeholder="runtimeValue === 'opencode' ? '留空 = 免费模型 opencode/deepseek-v4.1-flash-free' : 'runtime 默认（可留空）'"
           autocomplete="off"
         />
       </Field>

@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"os/exec"
 	"testing"
 	"time"
 )
@@ -57,5 +58,30 @@ func TestCapabilitiesFakeRuntimeGate(t *testing.T) {
 	other := decodeCapabilities(t, Capabilities(ctx))
 	if _, ok := findRuntime(other, "fake"); ok {
 		t.Fatalf("fake runtime advertised for AG_E2E_FAKE_RUNTIME=true: %+v", other)
+	}
+}
+
+// TestCapabilitiesOpencodeIsDynamic pins that a Node advertises opencode only
+// when the CLI is actually visible on its PATH — never as a hard-coded list
+// entry (remote nodes without opencode must keep their old capability set).
+func TestCapabilitiesOpencodeIsDynamic(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	t.Setenv("AG_E2E_FAKE_RUNTIME", "")
+	caps := decodeCapabilities(t, Capabilities(ctx))
+	_, installed := exec.LookPath("opencode")
+	version, advertised := findRuntime(caps, "opencode")
+	if installed != nil {
+		if advertised {
+			t.Fatalf("opencode advertised without an opencode binary on PATH: %+v", caps)
+		}
+		return
+	}
+	if !advertised {
+		t.Fatalf("opencode binary on PATH but not advertised in capabilities: %+v", caps)
+	}
+	if version == "" {
+		t.Fatalf("opencode capability has no probed version: %+v", caps)
 	}
 }

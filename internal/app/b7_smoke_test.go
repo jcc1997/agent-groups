@@ -61,8 +61,9 @@ func TestDSHStartDefersDefaultsToNode(t *testing.T) {
 		t.Fatalf("spec2 model/provider = %q/%q", spec2.Model, spec2.Provider)
 	}
 
-	// codex/claude/pi keep CLI defaults: empty model/provider is allowed.
-	for _, runtimeName := range []string{shared.RuntimeCodex, shared.RuntimeClaude, shared.RuntimePi} {
+	// codex/claude/pi/opencode keep CLI defaults: empty model/provider is allowed
+	// (opencode resolves its free default inside the adapter).
+	for _, runtimeName := range []string{shared.RuntimeCodex, shared.RuntimeClaude, shared.RuntimePi, shared.RuntimeOpencode} {
 		res, cerr := env.app.CreateLeader(ctx, shared.CreateAgentInput{Name: runtimeName, Runtime: runtimeName})
 		if cerr != nil {
 			t.Fatalf("create %s leader: %v", runtimeName, cerr)
