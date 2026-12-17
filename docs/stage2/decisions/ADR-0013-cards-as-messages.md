@@ -1,6 +1,6 @@
 # ADR-0013：卡片即消息，todos 降级为派生视图
 
-- 状态：**已定（2026-12-15）；随 Stage 2–3 验收关闭（2026-12-16）；后端 todos/相关清理已随 2026-12-16 Stage 4 重构实现（E2E 29/29 通过，待 boss 验收）；旧数据不保留（均为测试数据）**
+- 状态：**已定（2026-12-15）；随 Stage 2–3 验收关闭（2026-12-16）；后端 todos/相关清理已随 2026-12-16 Stage 4 重构实现（E2E 29/29 通过；2026-12-17 随 Stage 4 验收通过）；旧数据不保留（均为测试数据）**
 - 关联：[CR-004](../../changes/CR-004-cards-as-messages.md)、[Stage1 09](../../stage1/09-agent-behavior.md)、[D1](../../stage3/D1-architecture-overview.md)、[D3](../../stage3/D3-tools-api-contracts.md)、[D4](../../stage3/D4-storage-autogit.md)
 
 ## 决策

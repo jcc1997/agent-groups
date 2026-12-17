@@ -3,7 +3,7 @@
 
 > **v1.2 范围修正（CR-002，2026-12-15）**：容器 / 镜像 / exec 能力已移出 v1，转入 [Stage Extra](../stage-extra/README.md)。本文件中所有 container/image 相关工具、async 契约、错误码、配置、权限均不再属于 v1 合同，仅保留为历史设计记录。
 
-> **CR-003 / M7 测试与前端增量（2026-12-15，计划；2026-12-16 随 Stage 3 验收通过；Stage 4 重构 + M6 收口已落地并验证）**：见 §15——onboarding 8 步（06 秘书必选）、秘书 tab/boss room、site 显示与切换、会议 request→confirm→auto-jump→multi-leader→close、@secretary、Settings → Secretary、knowledge 目录、acceptance 回归。**2026-12-16 最终验证：E2E 29/29 passed（23 个 spec 文件 / 29 tests，单 runner，1.2m）；旧 21 条已按新 IA/契约重写/扩展为 29 条**；`make check` 绿、`go test ./... -count=1` 全绿；`test/distributed` **F1–F11 本地 64.7s / 远程 Linux 49.7s ALL PASS（`--strict`）**，**F12 真实 Claude Code sleep→wake 同 session PASS**（仅 Claude）；M6 已收口、M7 主体已落，**M6+M7 实现+验证完成，待 boss 验收（Stage 4 尚未关闭，Stage 5 未开始）**。
+> **CR-003 / M7 测试与前端增量（2026-12-15，计划；2026-12-16 随 Stage 3 验收通过；Stage 4 重构 + M6 收口已落地并验证）**：见 §15——onboarding 8 步（06 秘书必选）、秘书 tab/boss room、site 显示与切换、会议 request→confirm→auto-jump→multi-leader→close、@secretary、Settings → Secretary、knowledge 目录、acceptance 回归。**2026-12-16 最终验证：E2E 29/29 passed（23 个 spec 文件 / 29 tests，单 runner，1.2m）；旧 21 条已按新 IA/契约重写/扩展为 29 条**；`make check` 绿、`go test ./... -count=1` 全绿；`test/distributed` **F1–F11 本地 64.7s / 远程 Linux 49.7s ALL PASS（`--strict`）**，**F12 真实 Claude Code sleep→wake 同 session PASS**（仅 Claude）；M6 已收口、M7 主体已落；**M6+M7 已随 Stage 4 于 2026-12-17 验收通过；Stage 4 已关闭，Stage 5 进行中（2026-12-17 启动）**。
 
 
 - 版本：v0.8（CR-003 / M7 测试计划 2026-12-15；2026-12-16 验收通过；D8 flow 测试 2026-12-14；不改原 Stage4 UI 门禁）
@@ -260,7 +260,7 @@ D8 新增第三类测试：**分布式 flow 测试（headless，多进程/多机
 
 ## 15. CR-003 / M7 测试与验收增量（2026-12-15 计划；2026-12-16 验收通过；Stage 4 重构已落地并验证）
 
-> **状态：E2E 29/29 passed（2026-12-16，23 个 spec 文件 / 29 tests，1.2m，exit 0，qa-e2e-2 最终；`make build` 后单 runner `E2E_HUB_PORT=45995 E2E_WEB_PORT=5273 npx playwright test`）**。本章用例是 M7 的验收输入；旧 21 条已按新 IA/契约重写/扩展为 29 条（E1=8 步 onboarding、E10 替换为全局多 leader 会议；新增 secretary/site、mentions、Settings Secretary 等 M7 用例）；覆盖 8 步 onboarding + 06 必选 secretary、Leader 房/审批/验收、meeting request→confirm 自动跳→多 leader/site→close 回位、Secretary tab/boss room/site/SitePanel、@Secretary 冷召回+/skill、Settings Secretary、autogit/restart/embedded/migration v1→v8/team/office/OBS/ADMIN/skills/names/project/prompts/nodes。**M6 已收口、M7 主体已落；M6+M7 实现+验证完成，待 boss 验收；Stage 4 尚未关闭，Stage 5 未开始**。M6 最终：`test/distributed` **F1–F11 本地 64.7s / 远程 Linux 49.7s ALL PASS（`--strict`）**，**F12 真实 Claude Code sleep→wake 同 session PASS**（仅 Claude；Codex/DSH/Pi 未跑，Pi 外部阻塞）；远程验收为同机单 runner + fake runtime（非跨机 Hub↔Node）。测试口径：需单 runner（并发两个 runner 时 SQLite 偶发 busy；最终验收中 `08-autogit` 曾 1 次 `database is locked (517)`，立即复跑 29/29 passed，记为后续硬化项）；09 重启用 isolated hub（旧 hub 重启后不自动 resume 的缺口曾属 M6.6，已由 M6.6/F8 replay 收口）；MCP 1KB 截断需读 tmp；Cmd+K 知识全文、图片/富文本 token 后置。
+> **状态：E2E 29/29 passed（2026-12-16，23 个 spec 文件 / 29 tests，1.2m，exit 0，qa-e2e-2 最终；`make build` 后单 runner `E2E_HUB_PORT=45995 E2E_WEB_PORT=5273 npx playwright test`）**。本章用例是 M7 的验收输入；旧 21 条已按新 IA/契约重写/扩展为 29 条（E1=8 步 onboarding、E10 替换为全局多 leader 会议；新增 secretary/site、mentions、Settings Secretary 等 M7 用例）；覆盖 8 步 onboarding + 06 必选 secretary、Leader 房/审批/验收、meeting request→confirm 自动跳→多 leader/site→close 回位、Secretary tab/boss room/site/SitePanel、@Secretary 冷召回+/skill、Settings Secretary、autogit/restart/embedded/migration v1→v8/team/office/OBS/ADMIN/skills/names/project/prompts/nodes。**M6 已收口、M7 主体已落；M6+M7 已随 Stage 4 于 2026-12-17 验收通过；Stage 4 已关闭，Stage 5 进行中**。M6 最终：`test/distributed` **F1–F11 本地 64.7s / 远程 Linux 49.7s ALL PASS（`--strict`）**，**F12 真实 Claude Code sleep→wake 同 session PASS**（仅 Claude；Codex/DSH/Pi 未跑，Pi 外部阻塞）；远程验收为同机单 runner + fake runtime；**2026-12-17 跨机 Hub↔Node 补验 C1–C5 ALL PASS（Mac Hub ↔ `ssh cloud` Linux Node，SSH 反向隧道，112.2s，fake runtime 仅远程）**。测试口径：需单 runner（并发两个 runner 时 SQLite 偶发 busy；最终验收中 `08-autogit` 曾 1 次 `database is locked (517)`，立即复跑 29/29 passed，记为后续硬化项）；09 重启用 isolated hub（旧 hub 重启后不自动 resume 的缺口曾属 M6.6，已由 M6.6/F8 replay 收口）；MCP 1KB 截断需读 tmp；Cmd+K 知识全文、图片/富文本 token 后置。
 
 ### 15.1 单元测试（PR，新增/扩展；计划）
 
@@ -296,7 +296,7 @@ D8 新增第三类测试：**分布式 flow 测试（headless，多进程/多机
 | M7-E10 | acceptance room 回归（CR-003 修正） | 既有 E5：submit→验收房→boss 通过；检查 membership/site；尝试把 niuma 放入 acceptance；验收关闭/回退 | acceptance 仍是合法 site：boss/leader/secretary 可处；niuma 不可（非成员/拒绝）；`acceptance_submit` 不切 site，验收房发消息才切；秘书可代表 boss decision（authorKind=secretary）；通过/打回/关闭后仍在该房的 boss/leader 回 leader room；既有验收待办/关闭/通知不退化 |
 | M7-E11 | 既有数据升级 + 一次性创建秘书 | 用无 secretary 的旧数据目录启动 → 秘书 tab/Settings 显示一次性创建 → 创建 → 检查既有 leader/acceptance/open meeting 回填、boss room、site | 只创建一次；不出现第二个/删除入口；旧 leader room 含 secretary；acceptance 房含 secretary；旧 kind 已映射（direct→leader、work→office）；boss/secretary site=boss room；迁移失败回滚 |
 
-- **执行顺序与结果**：E1（新 8 步）→ 既有 E2–E9 回归 → M7 用例。2026-12-16 最终：旧 21 条已按新 IA 改写/扩展（E1/E10 由新流程替换，旧文件删除），新增 M7 用例，**全量 23 spec 文件 / 29 tests，29/29 passed（1.2m，exit 0）**。本轮同步修复：fake 回声风暴、boss 被当 agent 投递、boss/secretary site 标签、fake whoami 1KB spill、09 跨 worker 重启、16-skills 加载时序、共享 office 多 niuma 等。**待 boss 验收；Stage 4 尚未关闭。**
+- **执行顺序与结果**：E1（新 8 步）→ 既有 E2–E9 回归 → M7 用例。2026-12-16 最终：旧 21 条已按新 IA 改写/扩展（E1/E10 由新流程替换，旧文件删除），新增 M7 用例，**全量 23 spec 文件 / 29 tests，29/29 passed（1.2m，exit 0）**。本轮同步修复：fake 回声风暴、boss 被当 agent 投递、boss/secretary site 标签、fake whoami 1KB spill、09 跨 worker 重启、16-skills 加载时序、共享 office 多 niuma 等。**2026-12-17 随 Stage 4 验收通过；Stage 4 已关闭，Stage 5 进行中。**
 - 里程碑退出：`make check` 绿；M6/M7 单测；E2E **29/29 通过**（旧 21 基线已按新 IA 重写/扩展 + M7 新增用例）；distributed **F1–F11 本地/远程 ALL PASS + F12 真实 Claude PASS**；验收清单（[M7](../stage4/M7-secretary.md)）逐项证据；boss 手工走查 onboarding/秘书 tab/boss room/site/会议/设置/知识目录与最终验收。
 
 ### 15.3 分布式 flow（D8 关联）
@@ -316,4 +316,4 @@ D8 新增第三类测试：**分布式 flow 测试（headless，多进程/多机
 - [ ] 知识目录/权限/无 boss_memories/无 DB 记忆/无 summarizer；
 - [ ] acceptance 仍为合法 site（boss/leader/secretary；niuma 不可）与原流程回归；
 - [ ] `make check` 绿；E2E 计划用例全绿并回写数量；文档 as-built 回写；
-- [ ] **以上为 M7 验收目标；E2E 29/29 已通过（2026-12-16）；M6+M7 实现+验证完成，boss 最终验收与 Stage 4 关闭待完成（Stage 5 未开始）。**
+- **M7 验收结论（2026-12-17）**：以上验收目标已随 Stage 4 验收通过（见 [acceptance.md](../stage4/acceptance.md)）；E2E 29/29、distributed F1–F11 本地/远程、F12 Claude、跨机 C1–C5 均通过；Stage 4 已关闭，Stage 5 进行中。

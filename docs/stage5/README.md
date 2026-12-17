@@ -1,8 +1,30 @@
 # Stage 5：v1 发布与持续交付
 
-- 状态：目标已确认（2026-12-14），待 Stage4 M6 + M7（CR-003 SECRETARY）完成后启动
-- 上游：Stage 1–4 过程文档 + 当前 v1 实现
-- 关联：[ROADMAP](../../ROADMAP.md)、[CR-001](../changes/CR-001-distributed-execution.md)、[CR-003 SECRETARY](../changes/CR-003-secretary-role.md)
+- 状态：**进行中（2026-12-17 启动；Stage 4 已于 2026-12-17 验收通过并关闭）**；目标已确认（2026-12-14）
+- 上游：Stage 1–4 已验收关闭（Stage 1–3 2026-12-16；Stage 4 2026-12-17）+ 当前 v1 实现（schema v8；M6 + M7）
+- 关联：[ROADMAP](../../ROADMAP.md)、[Stage 4 验收记录 / 遗留清单](../stage4/acceptance.md)、[CR-001](../changes/CR-001-distributed-execution.md)、[CR-003 SECRETARY](../changes/CR-003-secretary-role.md)
+
+## 0.0 启动与 Stage 4 遗留（2026-12-17）
+
+**2026-12-17 boss 验收通过 Stage 4 并关闭；Stage 5 启动。** boss 决定：
+
+> OK，stage4 先通过。后续小问题我们通过 stage5 开始自举完成
+
+- 上游：Stage 1–3（2026-12-16）与 Stage 4（2026-12-17）均已验收关闭；验收记录见 [Stage 4 验收记录](../stage4/acceptance.md)。
+- **Stage 5 第一优先 / 工作流（按现有目标）**：角色层 prompt/skills 落地（`role-layer-guidance.md` 英文草稿，**待 boss 确认/实施**）→ 项目层生长 skill → 文档清理重建 → GitHub Actions tag 自动部署到 43.153.79.19 → 生产实例自举迭代（用 Agent Groups 规划/开发/验收/上线 Agent Groups）。
+
+### Stage 4 遗留清单（随 Stage 4 验收接受；由 Stage 5 自举/发布处理，均未声称已修复）
+
+1. **公网直连 WSS/TLS 证书验证与部署硬化**：真实证书签发/续期、安装器/升级回滚、token 轮换、备份/HA（当前 TLS 反代/守护进程为 [`distributed-node.md`](../guide/distributed-node.md) 示例；2026-12-17 跨机补验经 SSH 反向隧道，不等于公网直连 TLS 证书验证）；
+2. **远程 tmp 跨机传输**；
+3. **跨机真实模型 / 跨机 F6–F8 故障注入**（跨机补验用 fake runtime；F12 仅本机 Claude）；
+4. **E2E 单 runner 偶发 SQLite 并发/快照锁**：`08-autogit` 曾 1 次 `database is locked (517)`（HTTP 500 INTERNAL），立即复跑 29/29 passed；并发两个 runner 时亦偶发 busy——后续硬化项，**未修复**；
+5. **真实 runtime 覆盖**：F12 仅 Claude；Codex/DSH/Pi 真实 Node smoke、真实模型 UI 走查未做（Pi 外部阻塞）；
+6. **旧 23 篇 `docs/stage4/review/` 未逐篇重写**（基线较早，以 as-built/evidence 为准）；
+7. **角色层 prompt/skill 草稿**（[`role-layer-guidance.md`](role-layer-guidance.md)，英文版）与**项目层生长 skill** 尚待 Stage 5 落地/确认；
+8. 其它后置：项目/知识 boss 全文搜索（Cmd+K 知识全文）、图片/消息富文本 token 后端契约；`cancel` 帧 harness 未单独断言；`agents.node_id` 仍 nullable。
+
+> 以上不是已完成事项，也不是 Stage 4 的阻塞项；Stage 4 已验收关闭，Stage 5 按上述工作流逐项推进。
 
 ## 核心目标
 
@@ -96,7 +118,7 @@ v1 上线后：
 
 ## 4. 执行顺序
 
-1. 完成 Stage4 M6（Hub–Node）并验收；
+1. ~~完成 Stage4 M6（Hub–Node）并验收~~ ✅ 已完成：Stage 4 已于 2026-12-17 验收通过并关闭（含 M6、M7、Stage 4 重构）；
 2. 建新文档骨架，迁移仍有价值的内容；
 3. 补齐 how agent group up 指引（角色层 prompt / skills + 引导项目层生长的 skill）；
 4. 删除旧过程文档；

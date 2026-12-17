@@ -5,7 +5,7 @@
 - **卡片是特殊消息，不是独立 todo**；删除“一个 leader 同时只能有一条待办”规则；同一 leader / room 可同时存在多张未决卡，各自独立处理；
 - Leader 列表固定展示**最后一条消息预览**（最后一条是卡则带标签）；同一 leader 的房间多张未决卡全部在 room 时间线展示，列表不聚合；
 - 目标不再有 `todos` 表 / `internal/domain/todos` / `/api/v1/todos` / `todo.updated` / `TODO_EXISTS`；注意力/待办改为消息派生视图；
-- **后端代码清理**：决策时（2026-12-15）暂延后；2026-12-16 起已随「Stage 4 重构」落地（todos domain/表/API/SSE/tool/one-pending 全删，消息派生 `card` 投影），E2E 29/29 通过，待 boss 验收；详见 [CR-004](../changes/CR-004-cards-as-messages.md)、[ADR-0013](../stage2/decisions/ADR-0013-cards-as-messages.md)。
+- **后端代码清理**：决策时（2026-12-15）暂延后；2026-12-16 起已随「Stage 4 重构」落地（todos domain/表/API/SSE/tool/one-pending 全删，消息派生 `card` 投影），E2E 29/29 通过；2026-12-17 随 Stage 4 验收通过；详见 [CR-004](../changes/CR-004-cards-as-messages.md)、[ADR-0013](../stage2/decisions/ADR-0013-cards-as-messages.md)。
 
 ## v1.16（2026-12-15，CR-003：SECRETARY + site / 房间模型 + 会议重做 + 知识重规划）
 
@@ -76,7 +76,7 @@
 
 - 搜索：PC 居中 dialog / mobile 全屏页；Leader/项目/需求/知识库分组；
 - 浏览器通知：权限请求、任何房间新消息提醒、点击进入 room；设置页提供权限状态与模拟入口；
-- Stage 1 待 boss 最终验收确认。
+- Stage 1 待 boss 最终验收确认（历史；2026-12-16 已验收关闭）。
 
 ## v1.6（2026-12-03，Vue 原型交互补齐）
 

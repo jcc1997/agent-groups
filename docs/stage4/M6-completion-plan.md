@@ -1,9 +1,9 @@
 # M6 收口计划：M6.3 余项与 M6.4–M6.7
 
 > 只读审计基线：HEAD `575b0c0`（当时 schema v7、共享 office、M7 主体已落、E2E 29/29、`test/distributed` F1–F4 ALL PASS）；本文是收口前的只读审计与施工计划，决策记录保留，不改代码。
-> 收口前结论（历史）：M6.3 第一片（placement/WSS/protocol v1/Node Executor/nodeBroker/F1–F4）已落；当时 M6.3 余项与 M6.4–M6.7 尚未完成，是 Stage 4 未关闭的主因。
+> 收口前结论（历史）：M6.3 第一片（placement/WSS/protocol v1/Node Executor/nodeBroker/F1–F4）已落；当时 M6.3 余项与 M6.4–M6.7 尚未完成，是当时 Stage 4 的主要缺口（后于 2026-12-17 随 Stage 4 验收关闭）。
 
-> **执行结果（2026-12-16，M6 实现+验证完成，待 boss 验收；Stage 4 尚未关闭，Stage 5 未开始）**：
+> **执行结果（2026-12-16 完成；2026-12-17 随 Stage 4 验收通过并关闭，Stage 5 已启动）**：boss 验收「OK，stage4 先通过。后续小问题我们通过 stage5 开始自举完成」；见 [acceptance.md](acceptance.md)。
 >
 > | 切片 | 结果 | 关键交付 / 证据 |
 > |---|---|---|
@@ -15,7 +15,7 @@
 > | **F12** 真实 runtime | ✅ PASS（仅 Claude） | 本机真实 ag-node + Claude Code `haiku`：sleep→wake 同 `sessionId` 并召回上一轮 marker；[evidence/F12-real-runtime.md](evidence/F12-real-runtime.md) |
 >
 > **最终门禁**：`make check` 绿（`247d5f7`）；`go test ./... -count=1` 全绿；`gofmt`/`go vet`/`go build ./...` 通过；E2E **29/29 passed**（schema v8 适配后 `6652b3b`，23 spec 文件 / 29 tests，单 runner，1.2m，exit 0）；distributed 本地 F1–F11 **64.7s** / 远程 **49.7s** ALL PASS；F12 PASS。提交：`247d5f7`（M6.3b–M6.6）、`6652b3b`（E2E schema v8）、`7cbb203`（distributed-node guide + 本文）、`1d4f9e8`（final harness + evidence）。
-> **边界（如实）**：F12 只测 Claude（Codex/DSH/Pi 未跑，Pi 外部阻塞）；远程验收为同一 Linux 主机单 runner（hub+5 nodes，fake runtime），未做跨机 Hub↔Node、未跑远程真实 claude；ack 丢失短路由 Go fake-WS 测试覆盖；TLS 反代/守护进程为文档示例，真实证书/安装器/token 轮换留 Stage 5；远程 tmp 跨机传输留 Stage 5；并发 E2E 建议单 runner。**M6+M7 待 boss 验收，Stage 4 尚未关闭、Stage 5 未开始。**
+> **边界（如实）**：F12 只测 Claude（Codex/DSH/Pi 未跑，Pi 外部阻塞）；远程验收为同一 Linux 主机单 runner（hub+5 nodes，fake runtime），该次未做跨机（跨机补验另见 2026-12-17 `M6.7-cross-machine.md`：Mac Hub ↔ `ssh cloud` Linux Node，SSH 反向隧道，C1–C5 ALL PASS 112.2s，fake runtime 仅远程）、未跑远程真实 claude；ack 丢失短路由 Go fake-WS 测试覆盖；TLS 反代/守护进程为文档示例，真实证书/安装器/token 轮换留 Stage 5；远程 tmp 跨机传输留 Stage 5；并发 E2E 建议单 runner。**M6+M7 于 2026-12-17 随 Stage 4 验收通过；Stage 4 已关闭，Stage 5 进行中；以上边界随验收接受、由 Stage 5 自举/发布处理（不视为已修复）。**
 
 ## 1. 收口前现状与 M6-F5–F12 差距（历史审计基线；2026-12-16 已全部收口，见顶部「执行结果」）
 
@@ -85,4 +85,4 @@
 2. **F12 真实 resume 验收口径（已按推荐执行）**：「≥1 个有凭据真实 runtime 在 Node 上完成 sleep→wake 同 session 续聊并召回 marker」→ **实际：Claude Code PASS**（[evidence/F12-real-runtime.md](evidence/F12-real-runtime.md)）；Codex/DSH/Pi 未跑（Pi 外部阻塞；DSH 凭据待补），4×真机 smoke 仍按 D6 为里程碑手工项、非 CI 门禁。
 3. **远程验收许可/范围**：`cloud` 可 SSH（只读探测已证）；需许可是否清理旧 `/tmp/ag-s4` 进程/目录、是否只允许新 `/tmp/ag-flow-*`；推荐新目录跑、不碰既有服务，旧进程可留或经批准清理。
 4. **部署/TLS 归属**：推荐 M6.6 只交可复现的部署/TLS/daemon 文档 + 反代示例，实际证书/安装器/签名/轮换留 Stage5；若要求远程 TLS 实测则需反代/域名/证书资源。
-5. **Stage4 关闭判定**：M6.4–M6.7 全绿 + F1–F12 证据（F10/F11 为证据/清理项，F12 按上口径）+ `make check`/E2E 29/29/远程记录 + as-built 文档回写 + M7 boss 验收（W1–W11 已落、E2E 29/29，待验收）+ review 材料更新与 boss 确认；完成后才关闭 Stage4、启动 Stage5。可后置 Stage5：TLS 自动化/安装器/证书、token 轮换、远程 CI、签名/公证、Pi/DSH 凭据、并发 E2E SQLite、富文本/知识全文（已后置）。
+5. **Stage4 关闭判定**：M6.4–M6.7 全绿 + F1–F12 证据（F10/F11 为证据/清理项，F12 按上口径）+ `make check`/E2E 29/29/远程记录 + as-built 文档回写 + M7 boss 验收（W1–W11 已落、E2E 29/29）+ review 材料更新与 boss 确认；完成后才关闭 Stage4、启动 Stage5。可后置 Stage5：TLS 自动化/安装器/证书、token 轮换、远程 CI、签名/公证、Pi/DSH 凭据、并发 E2E SQLite、富文本/知识全文（已后置）。**实际结果（2026-12-17）**：boss 验收通过 Stage 4 并关闭（M6+M7 在范围内；2026-12-17 跨机 C1–C5 补验 ALL PASS）；review 23 篇未逐篇重写（以 as-built/evidence 为准）；遗留边界随验收接受，由 Stage 5 自举/发布处理。见 [acceptance.md](acceptance.md)。

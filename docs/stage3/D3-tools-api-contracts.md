@@ -690,7 +690,7 @@ Authorization: Bearer <node token>
 
 ## 13. CR-003 / M7 目标契约（2026-12-15；2026-12-16 验收通过）
 
-> **状态：已实现主体（2026-12-16 Stage 4 重构；E2E 29/29 通过，待 boss 验收）。** §2–§12 记录 CR-003 之前的 v1 设计 / Stage 4 as-built 历史（其中 51→56→61→52 工具、`meeting_request/meeting_close` 旧语义、`memory_capture`/`boss_memory_*`、`boss_memories`、leader-only `kb_write`、`direct`/`work` 房均以本节为准修订）；实际落地：**生产 MCP 工具 65**（52 + `knowledge_*` 6 + `agent_*` 7 + `settings_*` 2 + `meeting_confirm`/`meeting_create` 2 − memory 4；测试专用 `test_sleep` 不计），`/secretary`、`/sites`、`/meetings*`、`/agents/{id}/restart|reset-session`、`DELETE /agents/{id}`、消息 `card` 投影/`pending_cards`、SSE `site.changed`/`meeting.updated`/`message.updated` 均已落地，详见 [M7 as-built 注记](../stage4/M7-secretary.md)。
+> **状态：已实现并随 Stage 4 验收通过（2026-12-17；2026-12-16 Stage 4 重构，E2E 29/29 通过）。** §2–§12 记录 CR-003 之前的 v1 设计 / Stage 4 as-built 历史（其中 51→56→61→52 工具、`meeting_request/meeting_close` 旧语义、`memory_capture`/`boss_memory_*`、`boss_memories`、leader-only `kb_write`、`direct`/`work` 房均以本节为准修订）；实际落地：**生产 MCP 工具 65**（52 + `knowledge_*` 6 + `agent_*` 7 + `settings_*` 2 + `meeting_confirm`/`meeting_create` 2 − memory 4；测试专用 `test_sleep` 不计），`/secretary`、`/sites`、`/meetings*`、`/agents/{id}/restart|reset-session`、`DELETE /agents/{id}`、消息 `card` 投影/`pending_cards`、SSE `site.changed`/`meeting.updated`/`message.updated` 均已落地，详见 [M7 as-built 注记](../stage4/M7-secretary.md)。
 >
 > 工具名/数量：**已定稿为 65 个生产工具**（52 + 6 knowledge + 7 agent + 2 settings + 2 meeting − 4 memory；另含测试专用 `test_sleep` 不计入）；as-built 52 个是 CR-002 清理后的历史数字。最终工具名以代码注册表与测试常量为准（`wantToolCount = 65`）。
 

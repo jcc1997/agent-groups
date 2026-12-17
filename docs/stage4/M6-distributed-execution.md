@@ -1,6 +1,6 @@
 # M6：Hub–Node 分布式执行
 
-- 状态：**M6 实现+验证完成（2026-12-16，待 boss 验收；Stage 4 尚未关闭，Stage 5 未开始）**；M6.1–M6.7 全部落地并验证：M6.3 第一片 → UI 节点选择器 + M6.3b 清理 → M6.4 sleep/wake → M6.5 schema **v8** seq/replay/离线排队 → M6.6 reconcile/revoke/安全部署文档 → M6.7 远程 Linux（`test/distributed` **F1–F11 本地 64.7s / 远程 49.7s ALL PASS，`--strict`**）+ F12 真实 Claude sleep→wake 同 session PASS；2026-12-17 跨机 Hub↔Node 补验（Mac Hub ↔ `ssh cloud` Linux Node，SSH 反向同端口隧道）**C1–C5 ALL PASS 112.2s**；`make check`/`go test ./... -count=1` 绿、E2E **29/29 passed**（schema v8 适配后）；证据见 [evidence/README.md](evidence/README.md)（[M6.7-remote-linux.md](evidence/M6.7-remote-linux.md)、[M6.7-cross-machine.md](evidence/M6.7-cross-machine.md)、[F12-real-runtime.md](evidence/F12-real-runtime.md)）；范围不变
+- 状态：**M6 已随 Stage 4 验收通过并关闭（2026-12-17；Stage 5 进行中，2026-12-17 启动）**；M6.1–M6.7 全部落地并验证：M6.3 第一片 → UI 节点选择器 + M6.3b 清理 → M6.4 sleep/wake → M6.5 schema **v8** seq/replay/离线排队 → M6.6 reconcile/revoke/安全部署文档 → M6.7 远程 Linux（`test/distributed` **F1–F11 本地 64.7s / 远程 49.7s ALL PASS，`--strict`**）+ F12 真实 Claude sleep→wake 同 session PASS；2026-12-17 跨机 Hub↔Node 补验（Mac Hub ↔ `ssh cloud` Linux Node，SSH 反向同端口隧道）**C1–C5 ALL PASS 112.2s**（`4ea91c5`）；`make check`/`go test ./... -count=1` 绿、E2E **29/29 passed**（schema v8 适配后）；证据见 [evidence/README.md](evidence/README.md)（[M6.7-remote-linux.md](evidence/M6.7-remote-linux.md)、[M6.7-cross-machine.md](evidence/M6.7-cross-machine.md)、[F12-real-runtime.md](evidence/F12-real-runtime.md)）；范围不变。**验收（2026-12-17）**：boss 验收通过 Stage 4（M6 在验收范围内）；已知边界随验收接受、由 Stage 5 自举/发布处理（见 [acceptance.md](acceptance.md)、[evidence/README.md](evidence/README.md)）。
 - 前置：[Stage2 ADR-0011 + S4/S5](../stage2/decisions/ADR-0011-hub-node-execution.md)、[Stage3 D8](../stage3/D8-hub-node-execution.md)、[Stage1 25](../stage1/25-distributed-execution.md)
 - 目标：Hub 纯控制面；每台执行机器 `ag-node`；agent 可跨机器运行；单机也走 hub+node 两进程
 - 非目标：不做代码/仓库管理、不做 agent 迁移、不做 run 调度、不做 Stage4 旧数据兼容
@@ -154,7 +154,7 @@
 - 2026-12-16：E2E 随 schema v8 适配（`6652b3b`），**29/29 passed**（23 spec 文件 / 29 tests，单 runner，1.2m，exit 0）；
 - 2026-12-16：**最终 distributed 验收**（`1d4f9e8`）——本地 **F1–F11 ALL PASS（64.7s）**、远程 Linux OpenCloudOS **F1–F11 ALL PASS（49.7s，`--strict`）**；**F12 真实 Claude Code sleep→wake 同 session PASS**（本机真实 ag-node）；证据 [evidence/README.md](evidence/README.md)；
 - 2026-12-17：**跨机 Hub↔Node 补验**（`test/distributed/cross-machine.mjs`，SSH 反向同端口隧道 46321）：Mac 本机 Hub ↔ `ssh cloud` Linux Node **C1–C5 ALL PASS（112.2s）**（对齐 F1/F2/F4/F5/F9；fake runtime 仅远程；join/online → 远端执行/回复落库 → stop/restart 同 session → idle sleep/wake 同 session → revoke 退出/旧 token 401）；证据 [evidence/M6.7-cross-machine.md](evidence/M6.7-cross-machine.md)；
-- 下一步：**M6 + M7 实现+验证完成，待 boss 验收；Stage 4 尚未关闭，Stage 5 未开始**。后置项见 [README.md](README.md)「已知限制」与 [evidence/README.md](evidence/README.md)。
+- 下一步：**M6 已随 Stage 4 验收通过（2026-12-17）；Stage 4 已关闭，Stage 5 进行中**。遗留边界见 [acceptance.md](acceptance.md)「已知边界」、[README.md](README.md) 与 [evidence/README.md](evidence/README.md)，由 Stage 5 自举/发布处理。
 
 ## 交付物
 
@@ -176,4 +176,4 @@
 - review 材料完成并 boss 确认；
 - Stage 4 才能重新标记完成，Stage 5 才可开始。
 
-**退出判定（2026-12-16；2026-12-17 跨机补验）**：M6.1–M6.7 实现+验证完成；F1–F12 证据齐（F1–F11 本地/远程 ALL PASS；F12 Claude PASS；跨机 Hub↔Node C1–C5 ALL PASS，fake runtime/SSH 隧道）；`make check` 绿、`go test ./... -count=1` 全绿、E2E 29/29 passed、单机 hub+node 与远程 Linux Node 均通过；review 材料未另补（以 as-built/evidence 为准）；**待 boss 验收确认，Stage 4 尚未关闭，Stage 5 未开始**。
+**退出判定（2026-12-16；2026-12-17 跨机补验）**：M6.1–M6.7 实现+验证完成；F1–F12 证据齐（F1–F11 本地/远程 ALL PASS；F12 Claude PASS；跨机 Hub↔Node C1–C5 ALL PASS，fake runtime/SSH 隧道）；`make check` 绿、`go test ./... -count=1` 全绿、E2E 29/29 passed、单机 hub+node 与远程 Linux Node 均通过；review 材料未另补（以 as-built/evidence 为准）；**2026-12-17 boss 验收通过 Stage 4，Stage 4 已关闭，Stage 5 已启动（2026-12-17）**；遗留边界随验收接受、由 Stage 5 处理（见 [acceptance.md](acceptance.md)）。

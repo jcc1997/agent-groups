@@ -1,6 +1,6 @@
 # Skills 与提示词需求方案
 
-- 状态：Skills v2 已实现（2026-12-12）；提示词 4 层 + skills hybrid 已实现（2026-12-14；DSH 原生，Claude/Codex/Pi 暂 fallback）；**2026-12-15 CR-003 增补 `role_secretary` 与 `secretary-duty`：已随 2026-12-16 Stage 4 重构的 M7 主体落地（E2E 29/29 通过，待 boss 验收）**；剩余非阻塞项见 §5
+- 状态：Skills v2 已实现（2026-12-12）；提示词 4 层 + skills hybrid 已实现（2026-12-14；DSH 原生，Claude/Codex/Pi 暂 fallback）；**2026-12-15 CR-003 增补 `role_secretary` 与 `secretary-duty`：已随 2026-12-16 Stage 4 重构的 M7 主体落地（E2E 29/29 通过；2026-12-17 随 Stage 4 验收通过）**；剩余非阻塞项见 §5
 - 日期：2026-12-12（2026-12-15 CR-003 更新）
 - 依据：[`17-agent-configuration.md`](17-agent-configuration.md)、[`26-secretary-role.md`](26-secretary-role.md)、[`../stage4/remediation/prompt-skill-refactor.md`](../stage4/remediation/prompt-skill-refactor.md)、[`screens/leader-config.md`](screens/leader-config.md)、[`screens/team.md`](screens/team.md)、[`screens/create-leader.md`](screens/create-leader.md)、[`screens/secretary.md`](screens/secretary.md)、[`screens/settings.md`](screens/settings.md)、[`21-open-decisions.md`](21-open-decisions.md)、[`20-validation-plan.md`](20-validation-plan.md)、[`13-prototype.md`](13-prototype.md)
 - boss 已确认（2026-12-12）：**统一 skill 仓库**；leader 之间独立的是“已选 skills”，不是仓库；人与 leader 共同管理；leader 的已选 skills 由人配置；niuma 的已选 skills 由 leader 创建时决定、之后可改并热更；无继承；无推荐组合；创建 leader 默认选中、由人调整；仓库列表 + 搜索 + 详情编辑；leader 只改自己创建的、boss 改所有；允许删除，启动时缺失即不再包含

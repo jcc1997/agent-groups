@@ -3,7 +3,7 @@
 设计依据：[`docs/stage3/README.md`](../stage3/README.md)（D1–D8 含 CR-003 增量，**已验收；Stage 3 于 2026-12-16 关闭**）+ ADR-0001–0013。
 仓库根目录即产品代码目录（不另起仓库、不建 `app/`）。
 
-> **2026-12-16：Stage 1–3 已验收关闭；「Stage 4 重构」M6 + M7 实现+验证完成，待 boss 验收（Stage 4 尚未关闭，Stage 5 未开始）**——M6 收口完成（M6.3b–M6.7；schema v8；`test/distributed` F1–F11 本地/远程 ALL PASS；F12 真实 Claude smoke PASS）；M7 SECRETARY + CR-004 + 前端还原主体已落、E2E 29/29 通过；以 Stage 1 原型为前端还原基准，旧数据不保留/丢弃（均为测试数据，无需迁移兼容）。保留 M0–M5 既有 as-built；顺序仍为 M6 → M7 SECRETARY → Stage 5，**Stage 4 在 boss 验收通过前不关闭，Stage 5 不开始**。
+> **2026-12-17：Stage 4 已验收关闭（Stage 5 进行中）**——boss 验收通过：「OK，stage4 先通过。后续小问题我们通过 stage5 开始自举完成」；验收记录见 [acceptance.md](acceptance.md)。Stage 1–4 均已验收关闭；Stage 5 于 2026-12-17 启动（见 [docs/stage5/README.md](../stage5/README.md) §0.0）。Stage 4 交付：M0–M5 + Stage 4 重构（M7 SECRETARY + CR-004 + 前端还原）+ M6.3b–M6.7（含 2026-12-17 跨机 Hub↔Node 补验 C1–C5）；`make check`/`go test ./... -count=1` 绿、E2E 29/29、distributed F1–F11 本地/远程 ALL PASS、F12 真实 Claude PASS；已知边界随验收接受、由 Stage 5 自举/发布处理（见文末）。
 
 > **2026-12-15 CR-003（SECRETARY，纳入 v1）**：Stage 2–4 重新打开（reopened for CR-003）。新增 [ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md)、[M7 SECRETARY](M7-secretary.md)；v1 收口顺序改为 **M6 分布式执行 → M7 SECRETARY → Stage 5**；**Stage 4 在 M7 完成前不关闭**。Stage1 角色/房间/交互与 D1–D8 设计增量并行更新；2026-12-16 已验收关闭 Stage 1–3。
 
@@ -15,8 +15,8 @@
 | M3 | 验收闭环（E2E E5 绿：验收房间 + 图 board/approval + 需求关闭） | ✅ 2026-12-09 |
 | M4 | 项目/需求/任务/知识库/白板/容器 + Codex/Claude/Pi adapter（DSH/Claude/Codex 真机单回合 smoke PASS；Pi 待凭据） | ✅ 2026-12-09 |
 | M5 | 会议 + 自动 git + tmp 输出策略 + SPA 内嵌 + 设置收尾（E2E E6–E10 绿） | ✅ 2026-12-09 |
-| **M6** | **Hub–Node 分布式执行（异地部署/Node/放置/休眠/replay）** | **实现+验证完成，待 boss 验收（2026-12-16）**：M6.3b 清理 / M6.4 sleep-wake / M6.5 schema v8 seq-replay-离线排队 / M6.6 reconcile-revoke-安全部署文档 / M6.7 远程 Linux/跨机补验均完成；`test/distributed` F1–F11 本地 64.7s / 远程 49.7s ALL PASS（`--strict`），2026-12-17 跨机 Hub↔Node（SSH 反向同端口隧道）C1–C5 ALL PASS 112.2s，F12 真实 Claude sleep→wake 同 session PASS；证据见 [M6](M6-distributed-execution.md)、[evidence](evidence/README.md) |
-| **M7** | **SECRETARY（CR-003：全局秘书、boss room、multi-leader meeting、site、自由知识目录）** | **主体已落、E2E 通过、待 boss 验收（2026-12-16，Stage 4 重构）**：W1–W11 主体实现（schema v7；M6.5 起 v8 / site×delivery / secretary 单例 / 8 步 onboarding / boss room / 全局会议 / 知识目录 / 审计 / 前端还原）；E2E 29/29 passed；**待 boss 验收**；见 [M7-secretary.md](M7-secretary.md) |
+| **M6** | **Hub–Node 分布式执行（异地部署/Node/放置/休眠/replay）** | **✅ 已验收通过（2026-12-17）**：M6.3b 清理 / M6.4 sleep-wake / M6.5 schema v8 seq-replay-离线排队 / M6.6 reconcile-revoke-安全部署文档 / M6.7 远程 Linux/跨机补验均完成；`test/distributed` F1–F11 本地 64.7s / 远程 49.7s ALL PASS（`--strict`），2026-12-17 跨机 Hub↔Node（SSH 反向同端口隧道）C1–C5 ALL PASS 112.2s，F12 真实 Claude sleep→wake 同 session PASS；证据见 [M6](M6-distributed-execution.md)、[evidence](evidence/README.md) |
+| **M7** | **SECRETARY（CR-003：全局秘书、boss room、multi-leader meeting、site、自由知识目录）** | **✅ 已验收通过（2026-12-17；Stage 4 重构）**：W1–W11 主体实现（schema v7；M6.5 起 v8 / site×delivery / secretary 单例 / 8 步 onboarding / boss room / 全局会议 / 知识目录 / 审计 / 前端还原）；E2E 29/29 passed；见 [M7-secretary.md](M7-secretary.md) |
 
 当前质量门槛（2026-12-16 Stage 4 重构 + M6 收口后）：
 
@@ -33,11 +33,13 @@
 
 **CR-003 重新打开范围**：角色（全局 secretary）、room kinds（boss/leader/office/meeting/acceptance）、site/currentRoom、大会（多 leader 全局会议）、记忆（自由文档，删除 `boss_memories`）、审计（delegatedBy）、onboarding 8 步与 UI；对应 [ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md)、D1/D2/D3/D4/D5/D6/D7/D8 增量与 [M7](M7-secretary.md)。M6 范围不变，只做分布式执行；M7 在其后。
 
-**CR-004（2026-12-15；2026-12-16 已实现）**：卡片即消息、todos domain/表/API/SSE/tool/one-pending 已全删；消息派生 `card` 投影与多未决卡、`pending_cards`；E2E 29/29 通过；旧数据不保留（均为测试数据，无需迁移兼容）；待 boss 验收。见 [CR-004](../changes/CR-004-cards-as-messages.md) / [ADR-0013](../stage2/decisions/ADR-0013-cards-as-messages.md)。
+**CR-004（2026-12-15；2026-12-16 已实现；2026-12-17 随 Stage 4 验收通过）**：卡片即消息、todos domain/表/API/SSE/tool/one-pending 已全删；消息派生 `card` 投影与多未决卡、`pending_cards`；E2E 29/29 通过；旧数据不保留（均为测试数据，无需迁移兼容）。见 [CR-004](../changes/CR-004-cards-as-messages.md) / [ADR-0013](../stage2/decisions/ADR-0013-cards-as-messages.md)。
 
 里程碑记录：
 
+- [acceptance.md](acceptance.md) — **Stage 4 验收记录（已验收关闭，2026-12-17）**
 - [M0-engineering-foundation.md](M0-engineering-foundation.md)
+- [M6-completion-plan.md](M6-completion-plan.md)
 - [M7-secretary.md](M7-secretary.md)
 
 ## M6
@@ -47,15 +49,15 @@
 - 证据：[evidence/README.md](evidence/README.md)（[M6.7-remote-linux.md](evidence/M6.7-remote-linux.md)、[M6.7-cross-machine.md](evidence/M6.7-cross-machine.md)、[F12-real-runtime.md](evidence/F12-real-runtime.md)）
 - Flow 验收不走 UI；UI 仍用 Playwright E2E 29/29 回归。
 - headless harness：[`test/distributed/README.md`](../../test/distributed/README.md)（`node test/distributed/run.mjs`，F1–F11 ALL PASS）。
-- 实施状态：M6.1–M6.7 实现+验证完成（2026-12-16），待 boss 验收；M6.8（容器清理）已于 2026-12-15 完成。
+- 实施状态：M6.1–M6.7 实现+验证完成（2026-12-16），**已随 Stage 4 验收通过（2026-12-17）**；M6.8（容器清理）已于 2026-12-15 完成。
 
 ## M7
 
 - 计划/验收：[M7-secretary.md](M7-secretary.md)
 - 决策：[ADR-0012](../stage2/decisions/ADR-0012-secretary-site-presence.md)、[CR-003](../changes/CR-003-secretary-role.md)
 - 技术：[D1](../stage3/D1-architecture-overview.md)、[D3 §13](../stage3/D3-tools-api-contracts.md)、[D4 §9](../stage3/D4-storage-autogit.md)、[D5 §14](../stage3/D5-observability-security-packaging.md)、[D6 §15](../stage3/D6-testing-ci-frontend.md)、[D2 §15](../stage3/D2-runtime-adapters.md)、[D8 §17](../stage3/D8-hub-node-execution.md)
-- 前置：M6 完成；M7 完成前 Stage 4 不关闭，Stage 5 不开始。
-- 实施状态：W1–W11 主体已落（2026-12-16）；as-built 注记与后置项见 [M7-secretary.md](M7-secretary.md) 状态头。
+- 前置：M6 完成（已满足）；M7 已随 Stage 4 验收通过（2026-12-17）。
+- 实施状态：W1–W11 主体已落（2026-12-16），**已随 Stage 4 验收通过（2026-12-17）**；as-built 与边界见 [M7-secretary.md](M7-secretary.md) 状态头。
 
 ## 代码 review 材料（review/）
 
@@ -70,7 +72,7 @@ Stage 4 = 实现 + boss 代码 review。review 导航见 [`review/README.md`](re
 - 设计披露：D2 v0.3 §1.1/§1.1.1（三方案对比与结论）、ADR-0003 修订记录（含原决策缺口与回退条件）。
 - 验证（历史 2026-12-09）：`go test ./...` 绿、`go test -race ./internal/runtime/...` 绿；E2E E1–E10 全绿；真实 Claude/Codex 单回合经 in-process driver 通过；真实 DSH+插件+HTTP MCP 回归通过。真实 Pi 仍待凭据。（当前 M6 收口后的验证见上「当前质量门槛」。）
 
-## 已知限制 / 外部阻塞（2026-12-16 M6 收口后更新）
+## 已知边界（随 Stage 4 验收接受；后续由 Stage 5 自举/发布处理，2026-12-17）
 
 1. **真实 runtime Node 端 smoke**：M6-F12 只覆盖 Claude Code（本机真实 ag-node）；Codex/DSH/Pi 的 Node 端真实 smoke 未跑——Pi 本机无 CLI/凭据（外部阻塞），DSH provider key 仍待凭据；
 2. **远程部署/安全**：`docs/guide/distributed-node.md` 的 TLS 反代、systemd/launchd、目录权限为可复制示例；真实证书自动签发、安装器、node token 轮换 UI/API、HA 留 Stage 5；远程 tmp 跨机传输留 Stage 5；**跨机 Hub↔Node 已验 SSH 反向同端口隧道 + fake runtime**，但公网直连 WSS/TLS 证书验证与跨机真实模型仍未测；

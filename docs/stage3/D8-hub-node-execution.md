@@ -5,7 +5,7 @@
 
 > **CR-003 增量（2026-12-15；2026-12-16 验收通过；仅高层 note）**：SECRETARY 是 Node 上的普通 runtime agent，site/currentRoom 是 Hub 控制面状态；不新增 Node 角色/进程/协议；D8 分布式范围不变。详见 §17。
 >
-> **As-built 状态（2026-12-16）：M6 实现+验证完成，待 boss 验收；Stage 4 尚未关闭，Stage 5 未开始。** M6.3b 清理、M6.4 sleep/wake、M6.5 schema **v8** 持久 seq/replay/离线排队、M6.6 reconcile/ownership fence/revoke/安全部署文档、M6.7 远程 Linux 均已完成；`test/distributed` **F1–F11 本地 64.7s / 远程 Linux 49.7s ALL PASS（`--strict`）**；**F12 真实 Claude Code sleep→wake 同 session PASS**（仅 Claude）；`make check`/`go test ./... -count=1` 绿、E2E **29/29 passed**（schema v8 适配后）。本设计仍为准；实现/证据入口：[M6-distributed-execution.md](../stage4/M6-distributed-execution.md)、[M6-completion-plan.md](../stage4/M6-completion-plan.md)、[evidence/README.md](../stage4/evidence/README.md)、[test/distributed/README.md](../../test/distributed/README.md)；后置/边界见 M6 文末与 evidence。
+> **As-built 状态（2026-12-17）：M6 已随 Stage 4 验收通过并关闭；Stage 5 进行中（2026-12-17 启动）。** M6.3b 清理、M6.4 sleep/wake、M6.5 schema **v8** 持久 seq/replay/离线排队、M6.6 reconcile/ownership fence/revoke/安全部署文档、M6.7 远程 Linux 均已完成；`test/distributed` **F1–F11 本地 64.7s / 远程 Linux 49.7s ALL PASS（`--strict`）**；**F12 真实 Claude Code sleep→wake 同 session PASS**（仅 Claude）；`make check`/`go test ./... -count=1` 绿、E2E **29/29 passed**（schema v8 适配后）。**2026-12-17 跨机 Hub↔Node 补验 C1–C5 ALL PASS（`4ea91c5`；Mac Hub ↔ `ssh cloud` Linux Node，SSH 反向隧道，fake runtime 仅远程，112.2s）**；本设计仍为准；实现/证据入口：[M6-distributed-execution.md](../stage4/M6-distributed-execution.md)、[M6-completion-plan.md](../stage4/M6-completion-plan.md)、[evidence/README.md](../stage4/evidence/README.md)、[test/distributed/README.md](../../test/distributed/README.md)；后置/边界见 M6 文末与 evidence。
 
 
 - 版本：v1.2（含 CR-003 高层 note；2026-12-16 验收通过）
@@ -34,7 +34,7 @@
 
 ### 1.3 设计 vs 当前实现
 
-| 能力 | 设计 | 当前 as-built（2026-12-16，M6 实现+验证完成，待 boss 验收） |
+| 能力 | 设计 | 当前 as-built（2026-12-16 完成；2026-12-17 随 Stage 4 验收通过） |
 |---|---|---|
 | Node 注册/token/心跳/能力 | 必需 | ✅ HTTP join + WSS hello/heartbeat |
 | Node 管理 UI / Setup 自动本机 Node | 必需 | ✅ |
@@ -380,7 +380,7 @@ GET    /agents                + nodeId、processState/sessionState/nodeStatus/no
 - Node-only 协作边界；
 - 真实 runtime session resume。
 
-当前证据（M6 实现+验证完成，2026-12-16，待 boss 验收）：
+当前证据（M6 完成于 2026-12-16；2026-12-17 随 Stage 4 验收通过）：
 
 - **最终 distributed 验收（`1d4f9e8`）**：`node test/distributed/run.mjs --strict` **F1–F11 ALL PASS**——本地 64.7s、远程 Linux（`ssh cloud`/OpenCloudOS 9.4，单 runner 同机 hub+5 nodes，fake runtime）49.7s，leftover processes none；**F12 真实 Claude Code sleep→wake 同 session PASS**。详见 [evidence/README.md](../stage4/evidence/README.md)、[M6.7-remote-linux.md](../stage4/evidence/M6.7-remote-linux.md)、[F12-real-runtime.md](../stage4/evidence/F12-real-runtime.md)。
 - **M6.3 第一片证据（历史）**：
@@ -408,7 +408,7 @@ Stage 4 M6 分阶段：
 
 ## 16. 待办
 
-M6 实现+验证已完成（2026-12-16，待 boss 验收）；以下为实现后仍保留的边界/后置（不阻塞 M6/M7 验收）：
+M6 实现+验证已完成（2026-12-16），并于 2026-12-17 随 Stage 4 验收通过；以下为随验收接受、由 Stage 5 处理的边界/后置：
 
 - 真实 Node 端 smoke 仅 Claude（F12）；Codex/DSH/Pi 未跑（Pi 外部阻塞、DSH 凭据待补）；真实 DSH/Pi 模型回合仍受凭据阻塞；
 - 远程验收为同一 Linux 主机单 runner + fake runtime（非跨机 Hub↔Node、未跑远程真实 claude）；远程 tmp 跨机传输留 Stage 5；

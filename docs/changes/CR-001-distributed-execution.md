@@ -1,7 +1,7 @@
 # CR-001：Hub–Node 分布式执行
 
 - 日期：2026-12-14
-- 状态：方向已确认；S4/S5 与 D8 已通过并随 Stage 2–3 验收关闭（2026-12-16）；**Stage 4 M6 实现+验证完成（2026-12-16，待 boss 验收；Stage 4 尚未关闭）**
+- 状态：方向已确认；S4/S5 与 D8 已通过并随 Stage 2–3 验收关闭（2026-12-16）；**M6 实现+验证完成（2026-12-16），已随 Stage 4 验收通过（2026-12-17）；Stage 4 已关闭，Stage 5 进行中**
 - 触发：Hub 要部署到远程服务器，agent 要能运行在 Mac/其他机器上，并使用本机 CLI/凭据/文件
 
 ## 变更内容
@@ -41,4 +41,4 @@
 - [x] S4/S5 证据：已通过（2026-12-15；见 [S4](../stage2/spikes/S4-node-transport.md)、[S5](../stage2/spikes/S5-session-sleep-resume.md)）。
 - [x] D8 协议/数据评审：设计完成并随 Stage 3 验收通过（2026-12-16；见 [D8](../stage3/D8-hub-node-execution.md)）。
 - [x] Node 管理模块导航位置：Stage 1 原型已确认（2026-12-16；见 [screens/nodes.md](../stage1/screens/nodes.md)）。
-- 实施进度见 [ROADMAP](../../ROADMAP.md) / [M6](../stage4/M6-distributed-execution.md)：**M6 收口完成（2026-12-16）**——M6.3b 清理、UI 节点选择器、M6.4 sleep/wake、M6.5 schema v8 seq/replay/离线排队、M6.6 reconcile/revoke、M6.7 远程 Linux 均落地并验证；`test/distributed` F1–F11 本地 64.7s / 远程 Linux 49.7s ALL PASS，F12 真实 Claude PASS；证据见 [evidence/README.md](../stage4/evidence/README.md)。M6+M7 待 boss 验收，Stage 4 尚未关闭、Stage 5 未开始。
+- 实施进度见 [ROADMAP](../../ROADMAP.md) / [M6](../stage4/M6-distributed-execution.md)：**M6 收口完成（2026-12-16）**——M6.3b 清理、UI 节点选择器、M6.4 sleep/wake、M6.5 schema v8 seq/replay/离线排队、M6.6 reconcile/revoke、M6.7 远程 Linux 均落地并验证；`test/distributed` F1–F11 本地 64.7s / 远程 Linux 49.7s ALL PASS，F12 真实 Claude PASS；2026-12-17 跨机 Hub↔Node 补验 C1–C5 ALL PASS（`4ea91c5`）；证据见 [evidence/README.md](../stage4/evidence/README.md) / [acceptance.md](../stage4/acceptance.md)。**M6+M7 已随 Stage 4 于 2026-12-17 验收通过；Stage 4 已关闭，Stage 5 进行中**。

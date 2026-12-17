@@ -1,6 +1,6 @@
 # CR-004：卡片即消息，移除 todos domain
 
-- 状态：**已实现（2026-12-16 Stage 4 重构）**：Stage1 文档与原型已验收（2026-12-16）；后端 todos 及相关清理已随「Stage 4 重构」完成（schema v7）；旧数据不保留（均为测试数据，无需迁移兼容）；**E2E 29/29 通过（23 spec / 29 tests，2026-12-16）；待 boss 最终验收（Stage 4 尚未关闭）**
+- 状态：**已实现（2026-12-16 Stage 4 重构）**：Stage1 文档与原型已验收（2026-12-16）；后端 todos 及相关清理已随「Stage 4 重构」完成（schema v7）；旧数据不保留（均为测试数据，无需迁移兼容）；**E2E 29/29 通过（23 spec / 29 tests，2026-12-16）；2026-12-17 随 Stage 4 验收通过（Stage 4 已关闭，Stage 5 进行中）**
 - 影响：Stage1 需求（已验收）、Stage3 目标设计（已随 Stage 1–3 验收关闭，2026-12-16）、Stage4（Stage 4 重构：纳入，与 M7 / 后端重构一并完成）
 - 关联：[Stage1 09-agent-behavior](../stage1/09-agent-behavior.md)、[Stage1 screens/leaders](../stage1/screens/leaders.md)、[prototype-ui-spec](../stage1/ui-design/prototype-ui-spec.md)
 
@@ -42,7 +42,7 @@
 - 已删除 `GET /api/v1/todos` 与 SSE `todo.created` / `todo.updated`；
 - 消息是唯一事实源：所有读取入口对卡片消息附带只读 `card` 投影（approval / notice / acceptance / meeting_request），状态由 decision / acceptances / meetings 派生；`message.updated` 通知卡片状态变化，**不原地改 messages 行**；
 - delivery envelope 的 `pendingTodo` 改为 `pending_cards`（按 agent 派生未决卡摘要，不落库）；通知/审计基于 message/card；
-- 相关单测已按 card 语义改写；E2E 已按新 IA/契约重写/扩展为 23 spec 文件 / 29 tests，29/29 passed（2026-12-16）；待 boss 最终验收；
+- 相关单测已按 card 语义改写；E2E 已按新 IA/契约重写/扩展为 23 spec 文件 / 29 tests，29/29 passed（2026-12-16）；2026-12-17 随 Stage 4 验收通过；
 - 旧数据不保留（均为测试数据），无需迁移兼容；旧 todos 数据随旧库丢弃，不转换。
 
-> 实现状态：已完成（2026-12-16），E2E 29/29 passed、Go tests/check 绿；M6 收口后 distributed **F1–F11 本地 64.7s / 远程 Linux 49.7s ALL PASS（`--strict`）**、**F12 真实 Claude Code PASS**（仅 Claude，见 [evidence](../stage4/evidence/README.md)）。遗留：M6+M7 待 boss 验收；Stage 4 尚未关闭，Stage 5 未开始。
+> 实现状态：已完成（2026-12-16），E2E 29/29 passed、Go tests/check 绿；M6 收口后 distributed **F1–F11 本地 64.7s / 远程 Linux 49.7s ALL PASS（`--strict`）**、**F12 真实 Claude Code PASS**（仅 Claude，见 [evidence](../stage4/evidence/README.md)）。**M6+M7 已随 Stage 4 于 2026-12-17 验收通过；Stage 4 已关闭，Stage 5 进行中**（含 2026-12-17 跨机 C1–C5 补验 ALL PASS）。

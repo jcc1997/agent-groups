@@ -95,7 +95,7 @@ docs/stage2/decisions/
 - 范围：全局唯一 `role=secretary`、boss room、leader room/office 重命名、site=currentRoomId（presence + 实时投递边界）、多 leader 全局会议、自由文档知识目录（删除 `boss_memories`）、审计 `delegatedBy`；
 - 本阶段只新增 **ADR-0012** 并更新索引；ADR-0001–0011 不重开；实施与架构细节分别落 D1/D3/D4/D5/D6/D7/D8 与 Stage 4 M7；
 - **不新增 spike**：本决策是产品对象/权限/状态机调整，不引入新的外部技术不确定性；分布式执行仍按 ADR-0011/S4/S5；
-- 出口（已满足）：ADR-0012 经 boss 确认 + Stage 3 CR-003 增量设计评审通过（见 [`docs/stage3/plan.md`](../stage3/plan.md)）；Stage 2 已于 2026-12-16 关闭。M6/M7 实施归 Stage 4（M7 主体已落、E2E 通过，待 boss 验收），不属 Stage 2 关闭条件。
+- 出口（已满足）：ADR-0012 经 boss 确认 + Stage 3 CR-003 增量设计评审通过（见 [`docs/stage3/plan.md`](../stage3/plan.md)）；Stage 2 已于 2026-12-16 关闭。M6/M7 实施归 Stage 4（M7 主体已落、E2E 通过；已随 Stage 4 验收通过，2026-12-17），不属 Stage 2 关闭条件。
 
 ## CR-004（2026-12-15 追加 ADR-0013；2026-12-16 确认）
 

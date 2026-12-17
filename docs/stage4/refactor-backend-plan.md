@@ -1,6 +1,6 @@
 # Stage 4 后端重构计划：M7 SECRETARY + CR-004 卡片即消息 + 原型真实 API
 
-- 状态：**主体已落地并验证（2026-12-16）**——本文是重构前只读审计基线为 HEAD `ee2069d` 的施工计划，已按 B1–B5 执行；验证结果：`make check`/Go tests 绿、E2E 29/29 passed、`test/distributed` F1–F4 ALL PASS；M7 主体已落、E2E 通过、待 boss 验收（Stage 4 尚未关闭、M6.4–M6.7 未做）；当前实现状态见 [stage4/README.md](README.md)、[M7-secretary.md](M7-secretary.md) 与 [ROADMAP.md](../../ROADMAP.md)。
+- 状态：**主体已落地并验证（2026-12-16）**——本文是重构前只读审计基线为 HEAD `ee2069d` 的施工计划，已按 B1–B5 执行；验证结果：`make check`/Go tests 绿、E2E 29/29 passed、distributed 最终 F1–F11 本地/远程 ALL PASS + F12 Claude PASS + 跨机 C1–C5 ALL PASS；**M7 与 M6 已随 Stage 4 于 2026-12-17 验收通过，Stage 4 已关闭、Stage 5 进行中**（见 [acceptance.md](acceptance.md)）；当前实现状态见 [stage4/README.md](README.md)、[M7-secretary.md](M7-secretary.md) 与 [ROADMAP.md](../../ROADMAP.md)。
 - 依据：M7-secretary、D1/D3 §13/D4 §9/D5 §14/D6 §15、CR-003/CR-004、ADR-0012/0013、prototype-vue、`docs/stage4/refactor-frontend-plan.md`。
 - 口径：Stage 4 未发布；**旧业务数据不保留、不做兼容迁移**（dev/E2E 旧 dataDir 重建；仅迁移测试/升级路径保留机械处理）。认证保持现状：boss token 仅 HTTP，agent（含 secretary）各自 agent token 仅 MCP。Node/WSS/broker/executor 协议与 M6.3 不改；M6.4–M6.7 继续后置。仓库无 audio 相关代码/API，不安排改动。
 

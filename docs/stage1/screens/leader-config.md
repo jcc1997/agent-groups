@@ -3,7 +3,7 @@
 - 页面 ID：`leader-config`
 - 路由：`#/leaders/<leaderId>/config`
 - 版本：v2.1（2026-12-15，CR-003：提示词/知识/秘书边界；交互要求补齐）
-- 状态：已实现（2026-12-14）；CR-003 增量已随 2026-12-16 Stage 4 重构实现（E2E 29/29 通过，待 boss 验收）
+- 状态：已实现（2026-12-14）；CR-003 增量已随 2026-12-16 Stage 4 重构实现（E2E 29/29 通过；2026-12-17 随 Stage 4 验收通过）
 - 关联：[CR-003](../../changes/CR-003-secretary-role.md)、[leaders.md](leaders.md)、[team.md](team.md)、[settings.md](settings.md)、[create-leader.md](create-leader.md)
 
 ## 1. 目标

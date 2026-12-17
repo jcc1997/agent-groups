@@ -1,6 +1,6 @@
 # Stage 4 重构 · 前端还原计划
 
-- 状态：**主体已落地并验证（2026-12-16）**——原为 fe-audit 只读审计产出（不改生产代码/测试，不 commit）；本轮已按 A–F 片执行前端还原；验证结果：E2E 29/29 passed（23 spec 文件 / 29 tests，单 runner）、`pnpm audit:spacing` 通过、`tokens.css` 与原型 diff 为空；待 boss 验收（Stage 4 尚未关闭）；当前状态见 [stage4/README.md](README.md) 与 [ROADMAP.md](../../ROADMAP.md)。
+- 状态：**主体已落地并验证（2026-12-16）**——原为 fe-audit 只读审计产出（不改生产代码/测试，不 commit）；本轮已按 A–F 片执行前端还原；验证结果：E2E 29/29 passed（23 spec 文件 / 29 tests，单 runner）、`pnpm audit:spacing` 通过、`tokens.css` 与原型 diff 为空；**已随 Stage 4 于 2026-12-17 验收通过（Stage 4 关闭、Stage 5 进行中）**；当前状态见 [stage4/README.md](README.md)、[acceptance.md](acceptance.md) 与 [ROADMAP.md](../../ROADMAP.md)。
 - 事实源：canonical 原型 `docs/stage1/ui-design/prototype-vue/`（CR-003；Vue 3.5 + TS + Vite，组件用 props 回调、hash 路由适配层）、`prototype-ui-spec.md`、`visual-diff/cr003/` 12 张验收图；现 `web/src/**`；`test/e2e` 21 条。
 - 结论：**UI 以原型为唯一真源**。保留 `web/src/api/**` + `stores/**` 的真实数据层，把 router / App 组合 / shell / pages / 共享组件 / styles 换成原型版；原型 `data.ts` + `App.vue` mock state 不复制；§6 的真实能力全部接进原型 IA，不丢。
 - 基线：web/src 112 文件、8 个 CSS；原型 107 文件、13 个 CSS（多 board/meeting/meetings/message-width/secretary/skills）。`styles/tokens.css` 两边 `diff` 为空——**不要改 token**；原型 `index.html` 有 `@layer tokens, base, components, pages, utilities;`，`main.ts` 的 CSS import 顺序就是层序，web 照抄。

@@ -1,5 +1,5 @@
 > 2026-12-16：**Stage 1 已验收关闭**（CR-003 验收范围通过）；本目录版本 **v1.17**。
-> 2026-12-15 CR-004：卡片即消息、todos domain/表删除（方向已定；后端清理已随 2026-12-16 Stage 4 重构实现，E2E 29/29 通过，待 boss 验收）。
+> 2026-12-15 CR-004：卡片即消息、todos domain/表删除（方向已定；后端清理已随 2026-12-16 Stage 4 重构实现，E2E 29/29 通过；2026-12-17 随 Stage 4 验收通过）。
 > 2026-12-15 CR-003：SECRETARY（全局秘书）纳入 v1（M7）；本目录因 CR-003 重新打开（2026-12-16 验收关闭）。
 > 2026-12-15 CR-002：容器/镜像/exec 能力移出 v1，转 Stage Extra；本目录不再要求该能力。
 
@@ -8,7 +8,7 @@
 - 状态：**v1.17（CR-004 卡片即消息；CR-003 Secretary）——已验收关闭（2026-12-16）**；v1.15 基线：异地部署 / 多执行节点、容器能力已移出 v1、agent id=slug + 展示名、Skills v2 已实现
 - 日期：2026-12-15
 - 说明：本目录只描述**产品行为**（形态、交互、体验、文案、状态），不写版本范围、里程碑与技术实现。
-  - 版本范围 / 推进节奏：见 [`ROADMAP.md`](../../ROADMAP.md)（v1 收口顺序：M6 分布式执行 → **M7 SECRETARY** → Stage 5；CR-004 后端清理已随 Stage 4 重构实现，E2E 29/29 通过，待 boss 验收）
+  - 版本范围 / 推进节奏：见 [`ROADMAP.md`](../../ROADMAP.md)（v1 收口顺序：M6 分布式执行 → **M7 SECRETARY** → Stage 5；CR-004 后端清理已随 Stage 4 重构实现，E2E 29/29 通过；2026-12-17 随 Stage 4 验收通过）
   - 变更：见 [`../changes/CR-004-cards-as-messages.md`](../changes/CR-004-cards-as-messages.md)、[`../changes/CR-003-secretary-role.md`](../changes/CR-003-secretary-role.md)
   - MVP 结论与资产：见 [`mvp/docs/mvp-final/`](../../mvp/docs/mvp-final/README.md)
 
