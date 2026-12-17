@@ -1,6 +1,6 @@
 # Agent-facing Glossary（协作术语表候选 v0）
 
-- 状态：**候选 v0，待 boss 审（2026-12-17）**；**已作为固定 L0 的 `Terms we use` 段嵌入 `internal/domain/agents/prompts/collaboration-workflow.md`（PromptVersion `prompt-v2`）**，所有角色、所有 runtime 都会直接收到；本文件是审核/说明版，**不是运行时读取的 skill**。
+- 状态：**候选 v0，待 boss 审（2026-12-17）**；**已作为固定 L0 的 `Terms we use` 段嵌入 `internal/domain/agents/prompts/collaboration-workflow.md`（PromptVersion `prompt-v3`）**，所有角色、所有 runtime 都会直接收到；本文件是审核/说明版，**不是运行时读取的 skill**。
 - **为什么不做成 skill**：这些是协作流程本身用的词，必须始终可见——niuma 不使用 `skill_*`、DSH native 不折叠 prompt-mode skills、skill 还要靠选择/默认；固定 L0 才能保证 leader / secretary / niuma 都看到。`project-playbook` 是 how-to skill；这个术语表是协作语言。
 - **只收 agent 需要理解并使用的协作术语**。产品/平台概念（Persona、Skill、Acceptance、Task、Requirement 等）不进这张表，留在各自工具/文档里。
 - 英文词用于 prompt / skill；中文只用于审核与说明。一个词只有一个含义；prompt/skill 可以直接引用（如 “write a Brief”），不再各写一套解释。
@@ -9,7 +9,7 @@
 
 ## 关系
 
-**Frame**（leader 先定框）→ **Brief**（leader 给 niuma 的活）→ **Report**（niuma 交回的结果）→ **Rollup**（leader 给 boss 的结论）。**Playbook** 就是这个项目怎么运转（how this project runs）；`project-playbook` skill 是 **how to build a playbook**。
+**Frame**（leader 先定框）→ **Brief**（leader 给 niuma 的活）→ **Handback**（niuma 交回的结果）→ **Rollup**（leader 给 boss 的结论）。**Playbook** 就是这个项目怎么运转（how this project runs）；`project-playbook` skill 是 **how to build a playbook**。
 
 ## 术语
 
@@ -27,9 +27,9 @@
 - **包含**：goal、scope、acceptance check、constraints 或 deadline。
 - **不是**：不是背景介绍或随便一条聊天消息；不是 Rollup。
 - **谁/何时**：leader 写、niuma 执行；可以写在 task / room / 给 niuma 的消息里。
-- **下一步**：niuma 按 Brief 工作 → 交 Report。
+- **下一步**：niuma 按 Brief 工作 → 交 Handback。
 
-### Report
+### Handback
 
 - **是什么**：niuma 对一个 Brief 的交付回复。
 - **包含**：先说 result，再给 evidence，最后说 unresolved 或需要决定的事。
@@ -40,7 +40,7 @@
 
 - **是什么**：leader 向 boss 做的结论式汇报（阶段性、完成后或需要 boss 拍板时）。
 - **包含**：conclusion；options 与 trade-off，加你的 recommendation；risks；需要 boss 拍板的事。
-- **不是**：不是原始 activity log；不是把 niuma 的 Report 原样转发。
+- **不是**：不是原始 activity log；不是把 niuma 的 Handback 原样转发。
 - **谁/何时**：leader → boss；之后由 boss 定方向/拍板。
 
 ### Playbook
@@ -52,9 +52,9 @@
 
 ## 用法约定
 
-- 用大写术语原名（Frame / Brief / Report / Rollup / Playbook），不要用 summary、task brief、report 等近义词混着指同一件事。
+- 用大写术语原名（Frame / Brief / Handback / Rollup / Playbook），不要用 summary、task brief、report 等近义词混着指同一件事。
 - **Frame vs Brief**：Frame 是“这道题是什么、什么算赢”；Brief 是“你这次具体做什么”。
-- **Report vs Rollup**：Report 是 niuma → leader；Rollup 是 leader → boss。
+- **Handback vs Rollup**：Handback 是 niuma → leader；Rollup 是 leader → boss。
 - **Playbook vs workflow**：Playbook 是那个东西（how this project runs）；workflow 是在描述它是什么（what the workflow is）。不把 workflow 当成另一个要单独维护的对象；`project-playbook` skill 是 how to build it。
 - 不新增平台对象/字段来表示这些词；它们首先是**协作语言**，落地仍是 room 消息、task、requirement 或 knowledge 里的内容。
 
