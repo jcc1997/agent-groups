@@ -10,7 +10,7 @@
 - v0.3 修订（boss 2026-12-09）：**取消 adapter 子进程与 `agent-groups adapter` 子命令**；进程统一为 **hub 进程 + agent 进程** 两类。codex/claude/pi 的协议驱动以 **hub 内 driver goroutine（库代码）** 直接驱动各自的 agent 进程；DSH 仍为 hub 内控制面 + dsh（agent 进程）内插件。新增 §1.1.1 进程边界选型的方案对比与结论（原 v0.2 把“adapter 是独立进程”当成了未披露的前置假设，属设计披露缺口）。
 - **v1.2 / CR-003 修订（2026-12-15；2026-12-16 验收通过）**：SECRETARY 是普通 `role=secretary` agent，复用 4 个 runtime、session、Node 放置、skills/prompt；不新增 adapter/服务/协议；Settings → Secretary、onboarding 06、重置会话、runtime 切换新 session 与 Node 放置见 §15。site/currentRoom 是 Hub 状态，不在 runtime/adapter。
 
-> **Stage 5 M9 调整（2026-12-17，待 boss 审阅）**：prompt 组装已改为固定 L0（PlatformIntro + CollaborationWorkflow + hardRules）→ 可编辑 Persona（5 内置模板，schema v9）→ skills（6 内置；默认 leader 4、secretary `managing-up`）；旧 `RoleCommon` / `role_*` 注入与 `secretary-duty` 已退役；niuma 不再继承 leader prompt。本文 §15 的 CR-003 `role_secretary` / `secretary-duty` 记录为 2026-12-15 历史设计。当前实现见 [M9 审核包](../stage5/m9-review.md)。
+> **Stage 5 M9 调整（2026-12-17，待 boss 审阅）**：prompt 组装已改为固定 L0（PlatformIntro + CollaborationWorkflow + hardRules）→ 可编辑 Persona（5 内置模板，schema v9）→ skills（6 内置；默认 leader 5、secretary `managing-up`；`task-framing` 替代 `requirement-design`）；旧 `RoleCommon` / `role_*` 注入与 `secretary-duty` 已退役；niuma 不再继承 leader prompt。本文 §15 的 CR-003 `role_secretary` / `secretary-duty` 记录为 2026-12-15 历史设计。当前实现见 [M9 审核包](../stage5/m9-review.md)。
 
 ## 1. 总体设计
 

@@ -56,15 +56,16 @@ test('M9 leader persona template: dialog select/prefill/edit → provenance; con
   await expect(dialog).toBeVisible({ timeout: 20_000 });
 
   // Default template + persona prefill come from meta.defaultLeaderTemplateId
-  // and the builtin template body; the 4 default skills are pre-checked.
+  // and the builtin template body; the 5 default skills are pre-checked.
   const templateSelect = page.getByTestId('leader-template-select');
   await expect(templateSelect).toHaveValue('leader-design-veteran', { timeout: 15_000 });
   await expect(page.getByTestId('dialog-prompt-input')).toHaveValue(defaultTpl.body);
   await expect(page.getByTestId('dialog-skill-managing-up')).toBeChecked({ timeout: 15_000 });
   await expect(page.getByTestId('dialog-skill-platform-model')).toBeChecked();
   await expect(page.getByTestId('dialog-skill-task-execution')).toBeChecked();
+  await expect(page.getByTestId('dialog-skill-task-framing')).toBeChecked();
   await expect(page.getByTestId('dialog-skill-team-delivery')).toBeChecked();
-  await expect(page.getByTestId('dialog-skill-requirement-design')).not.toBeChecked();
+  await expect(page.getByTestId('dialog-skill-requirement-design')).toHaveCount(0);
   await expect(page.getByTestId('dialog-skill-review-practice')).not.toBeChecked();
   await expect(page.getByTestId('dialog-skill-secretary-duty')).toHaveCount(0);
 
@@ -90,7 +91,7 @@ test('M9 leader persona template: dialog select/prefill/edit → provenance; con
   await expect(page).toHaveURL(new RegExp(`/leaders/${leaderId}/direct`), { timeout: 20_000 });
 
   // Persisted config: edited persona is stored verbatim, provenance points to
-  // the selected template, and the default 4 skills are selected.
+  // the selected template, and the default 5 skills are selected.
   const detail = await agentDetail(hub, leaderId);
   expect(detail.config.prompt).toBe(editedPrompt);
   expect(detail.config.personaTemplateId).toBe('leader-eng-pragmatic');
@@ -99,6 +100,7 @@ test('M9 leader persona template: dialog select/prefill/edit → provenance; con
     'managing-up',
     'platform-model',
     'task-execution',
+    'task-framing',
     'team-delivery',
   ]);
 

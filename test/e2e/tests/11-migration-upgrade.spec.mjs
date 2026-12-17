@@ -66,24 +66,24 @@ INSERT INTO projects (id, name, description, status, created_at, updated_at)
     expect(tables).toContain('agent_sites');
     expect(tables).toContain('meeting_participants');
     expect(tables).toContain('persona_templates');
-    // M9 seed: 6 builtin platform skills (managing-up included; retired
-    // boss-alignment / team-roles / secretary-duty / git-workflow are gone).
+    // M9 addendum seed: 6 builtin platform skills (task-framing replaces
+    // requirement-design; managing-up included). Retired platform ids are gone.
     const skillIds = sqlite(dbPath, 'SELECT id FROM skills ORDER BY id;').split('\n').filter(Boolean);
     expect(skillIds).toEqual([
       'managing-up',
       'platform-model',
-      'requirement-design',
       'review-practice',
       'task-execution',
+      'task-framing',
       'team-delivery',
     ]);
-    for (const retired of ['boss-alignment', 'team-roles', 'secretary-duty', 'git-workflow']) {
+    for (const retired of ['boss-alignment', 'team-roles', 'secretary-duty', 'git-workflow', 'requirement-design', 'boss-communication']) {
       expect(skillIds).not.toContain(retired);
     }
     const defaultSkillIds = sqlite(dbPath, 'SELECT id FROM skills WHERE default_selected = 1 ORDER BY id;')
       .split('\n')
       .filter(Boolean);
-    expect(defaultSkillIds).toEqual(['managing-up', 'platform-model', 'task-execution', 'team-delivery']);
+    expect(defaultSkillIds).toEqual(['managing-up', 'platform-model', 'task-execution', 'task-framing', 'team-delivery']);
     // M9 persona templates: 5 builtin read-only rows (3 leader, 1 secretary, 1 niuma).
     expect(Number(sqlite(dbPath, 'SELECT COUNT(*) FROM persona_templates;'))).toBe(5);
     expect(Number(sqlite(dbPath, 'SELECT COUNT(*) FROM persona_templates WHERE builtin = 1;'))).toBe(5);

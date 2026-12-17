@@ -226,7 +226,7 @@
   5. “审计 attribution 不对”：查 `audit_log.actor_id/delegated_by/source_*` 与 `messages.author_kind`；secretary 写绝不能记成 boss。
 - 不做一次性总结 LLM/摘要服务；turn 记录里不会出现 summary job；没有新 metrics 硬要求（若需要可加 `hub_meetings_open` 等少量计数，属可选项，不是 v1 门禁）。
 
-> **Stage 5 M9 调整（2026-12-17，待 boss 审阅）**：角色层改为固定 L0 + 可编辑 Persona（5 内置，schema v9）+ skills（6 内置；`secretary-duty` 已退役，secretary 默认 `managing-up`）；**`knowledge/boss/` 当前权限 leader + secretary 可读/写/删，niuma 不可**。下文对 `secretary-duty` 的引用为 2026-12-16 CR-003 时的规则面记录（历史）；当前见 [M9 审核包](../stage5/m9-review.md)。
+> **Stage 5 M9 调整（2026-12-17，待 boss 审阅）**：角色层改为固定 L0 + 可编辑 Persona（5 内置，schema v9）+ skills（6 内置：platform-model / managing-up / team-delivery / task-execution / task-framing / review-practice；leader 默认 5、secretary 默认仅 `managing-up`；`task-framing` 替代 `requirement-design`，旧 5 个已退役）；**`knowledge/boss/` 当前权限 leader + secretary 可读/写/删，niuma 不可**。下文对 `secretary-duty` 的引用为 2026-12-16 CR-003 时的规则面记录（历史）；当前见 [M9 审核包](../stage5/m9-review.md)。
 
 ### 14.4 安全与威胁面
 

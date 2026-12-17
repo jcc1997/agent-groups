@@ -310,9 +310,9 @@ func TestConfigPersonaTemplateIDRoundTrip(t *testing.T) {
 
 // TestBuiltinSkillsM9ListAndGoal pins the boss-confirmed M9 builtin skill list:
 // six embedded skills in fixed order, each body starting with a concrete Goal
-// sentence; the four retired builtins are no longer embedded.
+// sentence; the six retired builtins are no longer embedded.
 func TestBuiltinSkillsM9ListAndGoal(t *testing.T) {
-	want := []string{"platform-model", "managing-up", "team-delivery", "task-execution", "requirement-design", "review-practice"}
+	want := []string{"platform-model", "managing-up", "team-delivery", "task-execution", "task-framing", "review-practice"}
 	if len(BuiltinSkills) != len(want) {
 		t.Fatalf("BuiltinSkills = %v, want %d entries", BuiltinSkills, len(want))
 	}
@@ -329,7 +329,7 @@ func TestBuiltinSkillsM9ListAndGoal(t *testing.T) {
 			t.Fatalf("builtin %q must start with a Goal sentence, got %q", id, first)
 		}
 	}
-	for _, retired := range []string{"boss-alignment", "team-roles", "secretary-duty", "git-workflow"} {
+	for _, retired := range []string{"boss-alignment", "team-roles", "secretary-duty", "git-workflow", "requirement-design", "boss-communication"} {
 		if _, content := SkillContent(retired); content != "" {
 			t.Fatalf("retired builtin %q is still embedded", retired)
 		}
@@ -344,5 +344,20 @@ func TestBuiltinSkillsM9ListAndGoal(t *testing.T) {
 	// still teach the stale limit.
 	if _, content := SkillContent("platform-model"); strings.Contains(content, "只能有一条") {
 		t.Fatalf("platform-model still claims the removed one-pending-boss-todo rule")
+	}
+	// task-framing is the approved frame candidate with the retired
+	// requirement-design platform rules merged in (goal/constraints/acceptance,
+	// independently verifiable tasks + depends_on, acceptance-only closure).
+	if title, content := SkillContent("task-framing"); title != "接任务先定框" {
+		t.Fatalf("task-framing title = %q, want 接任务先定框", title)
+	} else {
+		for _, want := range []string{"**Goal:** Turn a raw request into a clear, agreed frame", "goal, constraints and single acceptance check", "depends_on", "terminal state", "independently"} {
+			if !strings.Contains(content, want) {
+				t.Fatalf("task-framing body missing %q", want)
+			}
+		}
+		if strings.Contains(content, "requirement-design") {
+			t.Fatalf("task-framing must not refer to the retired requirement-design skill")
+		}
 	}
 }

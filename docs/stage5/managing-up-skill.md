@@ -81,7 +81,7 @@ Before you write anything the boss will read — a message, report, question, or
 
 已落（M9，2026-12-17）：
 - 作为内置 skill `managing-up` 加入 seed（`internal/domain/agents/skills/managing-up.md` + `BuiltinSkills` / 中文名映射；顶部有 `Goal`，词数 **390**）；
-- **默认选中 leader 与 secretary**（niuma 不可选、不可读写 boss root）；leader 默认 4 个、secretary 默认 `managing-up`；
+- **默认选中 leader 与 secretary**（niuma 不可选、不可读写 boss root）；**leader 默认 5 个**、secretary 默认仅 `managing-up`；
 - `knowledge/boss/` 权限：**leader + secretary 可读 / 写 / 删**，niuma 不可（代码 + 测试；D1/D3/D4/D5 当前权限注已同步）；
 - 旧 `boss-alignment` 退役，不再并存；skills 权限矩阵与 `defaultSelected` 仅 boss 等按 M9 方案落地；对应测试通过（`go test ./... -count=1` 全绿）。
 

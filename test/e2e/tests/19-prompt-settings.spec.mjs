@@ -122,6 +122,7 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
     'managing-up',
     'platform-model',
     'task-execution',
+    'task-framing',
     'team-delivery',
   ]);
 

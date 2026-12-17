@@ -115,6 +115,7 @@ test('E1 8-step onboarding creates Secretary, leader and project and lands on /s
       'managing-up',
       'platform-model',
       'task-execution',
+      'task-framing',
       'team-delivery',
     ]);
 

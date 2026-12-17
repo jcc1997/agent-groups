@@ -631,7 +631,7 @@ ALTER TABLE agents ADD COLUMN node_id TEXT;  -- 当前 nullable；M6.3 对新 ag
 
 ## 9. CR-003 / M7 目标 schema 与文件布局（2026-12-15；2026-12-16 验收通过）
 
-> **Stage 5 M9 调整（2026-12-17，待 boss 审阅）**：schema 当前为 **v9**（`schema_v9.sql` 新增 `persona_templates`：5 内置 Persona 模板；不新增表/列以外变更）；内置 skills 为 **6 个**（platform-model / managing-up / team-delivery / task-execution / requirement-design / review-practice；默认 leader 4、secretary `managing-up`；`secretary-duty`/`boss-alignment`/`team-roles`/`git-workflow` 退役）；**`knowledge/boss/` 当前权限：leader + secretary 可读/写/删，niuma 不可**。当前实现见 [M9 审核包](../stage5/m9-review.md)。
+> **Stage 5 M9 调整（2026-12-17，待 boss 审阅）**：schema 当前为 **v9**（`schema_v9.sql` 新增 `persona_templates`：5 内置 Persona 模板；不新增表/列以外变更）；内置 skills 为 **6 个**（platform-model / managing-up / team-delivery / task-execution / task-framing / review-practice；默认 leader 5、secretary `managing-up`；`secretary-duty`/`boss-alignment`/`team-roles`/`git-workflow`/`requirement-design` 退役；`task-framing` 替代 `requirement-design`）；**`knowledge/boss/` 当前权限：leader + secretary 可读/写/删，niuma 不可**。当前实现见 [M9 审核包](../stage5/m9-review.md)。
 >
 > **本节历史（M7/M6）已实现并随 Stage 4 验收通过（2026-12-17；2026-12-16 Stage 4 重构，E2E 29/29 通过）**：`schema_v7.sql` 单 append-only（**M7 落地时为 v7，`LatestVersion=7`**），迁移后 **26 普通表 + `kb_fts` = 27 个对象**（v6 27+1 → 去 3 加 2：删 `todos`/`boss_memories`/`subscriptions`，加 `agent_sites`/`meeting_participants`；重建 `meetings`、`audit_log` 加 3 列、boss/secretary partial unique、seed 9 skills/默认 5）。**M6.5 起**：`schema_v8.sql` 将 `LatestVersion` 升为 **8**（`deliveries` 增加 `seq` 并按 agent 回填 1..N；旧 `queued/sent` 归一为 `pending/dispatched`；`UNIQUE(agent_id, seq)`；不新增表/列）；fresh DB 仍 **v1→v8**，M7 迁移 v7 作为历史步骤保留。§1–§8 是 v1–v6 as-built 历史；其中 `boss_memories`、`subscriptions`、`direct|work` room kind、`meetings.leader_id`、`memory_capture` 相关结构均**不代表 v1 目标**。目标态删除 `boss_memories`、不新建 open_items/leader_briefs/记忆表；旧数据不保留（todos/旧 meeting/memory/subscription 丢弃），白板新路径 `projects/<pid>/requirements/<rid>/board/<pageId>.md`，旧 `boards/` 不迁。
 >
@@ -767,7 +767,7 @@ CREATE TABLE meeting_participants (
   ALTER TABLE audit_log ADD COLUMN source_message_id TEXT; -- 触发消息（boss 原始指令引用）
   ```
   - secretary 写操作 `actor_id=secretary agentId`、`delegated_by='boss'`；消息作者/动作/结果/高风险原指令引用按 D5 §14。
-- `skills`（历史 M7）：seed 平台 skill `secretary-duty`；**Stage5 M9 2026-12-17 起**改为 6 个内置 skills（platform-model / managing-up / team-delivery / task-execution / requirement-design / review-practice；默认 leader 4、secretary `managing-up`、niuma 由 leader 选）；`secretary-duty`/`boss-alignment`/`team-roles`/`git-workflow` 退役；`knowledge/boss/` 当前 leader+secretary 可读/写/删。见 [m9-review](../stage5/m9-review.md)。
+- `skills`（历史 M7）：seed 平台 skill `secretary-duty`；**Stage5 M9 2026-12-17 起**改为 6 个内置 skills（platform-model / managing-up / team-delivery / task-execution / task-framing / review-practice；默认 leader 5、secretary `managing-up`、niuma 由 leader 选）；`secretary-duty`/`boss-alignment`/`team-roles`/`git-workflow`/`requirement-design` 退役（`task-framing` 替代 `requirement-design`）；`knowledge/boss/` 当前 leader+secretary 可读/写/删。见 [m9-review](../stage5/m9-review.md)。
 - `config.toml [prompts]`：增加 `role_secretary`；`role_leader`/`role_niuma` 不变；`GET /meta.promptDefaults` 增加 `roleSecretary`。
 - `access_tokens`：secretary 与其它 agent 相同（agent token，绑定 agent_id）；无 schema 变更；不复用 boss token。
 - `todos`：**已按 v7 DROP 本表，改为消息卡派生（CR-004；2026-12-16 Stage 4 重构实现）**；`internal/domain/todos`、SQLite todo 读写、`GET /todos`、`todo.*` SSE、one-pending 校验同步删除。

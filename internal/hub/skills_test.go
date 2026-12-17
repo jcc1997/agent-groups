@@ -80,7 +80,7 @@ func TestSkillsRepositoryHTTPAndAgentConfig(t *testing.T) {
 	}
 	detail := body["data"].(map[string]any)
 	eff := detail["effectiveConfig"].(map[string]any)
-	if len(eff["skills"].([]any)) != 4 {
+	if len(eff["skills"].([]any)) != 5 {
 		t.Fatalf("leader default effective skills = %v", eff["skills"])
 	}
 	if status, _ := env.do(http.MethodPost, "/api/v1/agents", env.boss, map[string]any{
@@ -110,7 +110,7 @@ func TestSkillsRepositoryHTTPAndAgentConfig(t *testing.T) {
 	}
 	// Leaders are not hot reloaded.
 	status, body = env.do(http.MethodPatch, "/api/v1/agents/"+leaderID+"/config", env.boss, map[string]any{
-		"skills": []string{"requirement-design"},
+		"skills": []string{"task-framing"},
 	})
 	if status != http.StatusOK || body["data"].(map[string]any)["hotReloaded"] == true {
 		t.Fatalf("leader patch hotReloaded = %d %v", status, body)

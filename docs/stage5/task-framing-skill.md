@@ -1,7 +1,7 @@
 # 通用 skill 候选：`task-framing`（接任务先定框）
 
-- 状态：**候选草案，待 boss 看**（2026-12-17）；未加入内置 skill seed、未跑 Frame。
-- 建议 id：`task-framing`（不叫 `frame`，避免和评测方法 **Frame v0** 撞名）；name：`接任务先定框`；description：`Help the leader turn a raw request into a clear, agreed frame before planning or delegating.`
+- 状态：**boss 已确认、已作为 M9 内置 skill `task-framing` 落地（2026-12-17）；6 内置之一、leader 默认 5 之一；未跑 Frame / M10 实测**（当前内置包含原 `requirement-design` 的正式需求规则；`requirement-design` 已退役）。
+- 内置 id：`task-framing`（不叫 `frame`，避免和评测方法 **Frame v0** 撞名）；name：`接任务先定框`；description：`Help the leader turn a raw request into a clear, agreed frame before planning or delegating.`
 - 定位：**leader 接到任务后的第一个动作**——在 plan / brief / requirement-design 之前，先把问题、结果、边界、约束和未知框清楚。不是固定 workflow 的替代，不写死项目做法。
 - 模型可见正文用英文；下面中文仅供审核，不进入 prompt。
 
@@ -53,6 +53,6 @@ The test: could someone else say what winning looks like without asking you agai
 
 - **为什么补**：当前固定 workflow 从“给 niuma 的 brief”开始；在“任务刚进来 → 写 brief”之间没有给 leader 的通用动作。`task-framing` 填这个口：先把题框清楚，再计划/分工。`requirement-design` 与其重叠，已按 boss 确认退役并入（正式需求的 goal/constraints/唯一 acceptance、拆 task、`depends_on`、只能通过验收关闭等平台规则写进本 skill）。
 - **命名**：候选叫 `task-framing`；不叫 `frame`（会与 `prompt-skill-frame.md` 的评测 Frame v0 混淆）；中文名“接任务先定框”，显示 id 可用 `task-framing`。
-- **落地**：boss 已确认补充；`task-framing` 作为内置 skill（6 个之一）、leader 默认；`requirement-design` 退役。当前 seed/测试落盘中。
+- **落地**：boss 已确认；`task-framing` 已作为 M9 内置 skill 落地（6 个之一；**leader 默认 5 之一**）；`requirement-design` 已退役（旧 DB platform 行清理，用户自建保留）。seed/默认/测试已落（2026-12-17）。
 - **与既有 skill 的关系**：不重复 `managing-up`（对 boss 怎么说话），不重复固定 workflow 的 brief/rollup；`requirement-design` 退役后其平台规则并入本 skill。
 - **Goal**：按要求正文首行带 `**Goal:**`；`**目标：**` 对照见中文。

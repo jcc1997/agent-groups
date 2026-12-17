@@ -12,16 +12,17 @@ import (
 //go:embed skills/*.md
 var skillsFS embed.FS
 
-// BuiltinSkills lists the M9 built-in skill ids (boss-confirmed list, 2026-12-17),
-// in the fixed order used by the UI/config. `boss-alignment`, `team-roles`,
-// `secretary-duty` and `git-workflow` are retired (their platform rows are
+// BuiltinSkills lists the M9 built-in skill ids (boss-confirmed list, 2026-12-17;
+// `requirement-design` retired in favour of `task-framing`), in the fixed order
+// used by the UI/config. `boss-alignment`, `team-roles`, `secretary-duty`,
+// `git-workflow` and `requirement-design` are retired (their platform rows are
 // cleaned up by the sqlite seed).
 var BuiltinSkills = []string{
 	"platform-model",
 	"managing-up",
 	"team-delivery",
 	"task-execution",
-	"requirement-design",
+	"task-framing",
 	"review-practice",
 }
 
