@@ -24,6 +24,20 @@
 3. 安装 [deploy/agent-groups-hub.service](../../deploy/agent-groups-hub.service) → `/etc/systemd/system/agent-groups-hub.service`；`systemctl daemon-reload`；创建 `/opt/agent-groups/releases`、`/var/lib/agent-groups`。
 4. 通过 GitHub Actions 首次部署（见下）。
 
+### Runtime 准备（OpenCode；2026-12-17 已在该机执行）
+
+```bash
+ssh cloud 'curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path'
+ssh cloud 'ln -sfn /root/.opencode/bin/opencode /usr/local/bin/opencode'
+ssh cloud 'systemctl restart agent-groups-hub'
+```
+
+- 安装器落在 `/root/.opencode/bin/opencode`，**不在 systemd 默认 PATH**；必须 symlink 到 `/usr/local/bin/opencode`（或给 unit 配 PATH）。
+- 安装后 `/api/v1/meta` 立即检测到 opencode；node 的 `capabilities.runtimes` 只在节点连接时上报，**必须重启 hub**（本机 node 由 hub 拉起）才会出现 opencode 能力。
+- 空 model 默认免费 `opencode/deepseek-v4.1-flash-free`，无需 API key；付费 provider 凭据走 hub/node 环境变量（adapter 不读全局 `opencode auth login`）。
+- 验证与证据见 [M12 验收记录 §5](../stage5/m12-acceptance.md)。
+
+
 ## 3. GitHub Actions 发布流水线
 
 工作流：[`.github/workflows/release.yml`](../../.github/workflows/release.yml)。触发：

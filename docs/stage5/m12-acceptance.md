@@ -67,3 +67,12 @@
 ## 4. 判定
 
 M12 退出标准逐项满足：**发布流水线可重复执行**（rc.6 成功且可用 workflow_dispatch 重复）、**公网 TLS 真实可用**（Let's Encrypt + curl 验签）、**公网直连 Node 验收通过**（WSS + online + revoke）、**备份/回滚状态可验证**（快照、手工回滚、两次自动回滚负向测试）。后续已进入 M13 v1.0.0 发布（见 [M13 验收记录](m13-release-acceptance.md)）。
+
+## 5. 发布后补充：生产 VM 安装 OpenCode runtime（2026-12-17）
+
+- **背景**：生产 VM 初始无任何 runtime（`/api/v1/meta` 的 claude/codex/dsh/opencode/pi 均 `available:false`）。按 boss 指示“远程 VM 上没有 runtime，搞一个 opencode cli”安装。
+- **安装**：官方 OpenCode 2 安装器 `curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path` → `/root/.opencode/bin/opencode`（**v2.6.1**，未改 shell rc）；`ln -sfn /root/.opencode/bin/opencode /usr/local/bin/opencode`，使其进入 systemd 默认 PATH。
+- **生效**：`/api/v1/meta` 的 runtime 检测是请求时执行的，安装后立即 `opencode: available=true`（path `/usr/local/bin/opencode`，`opencode v2.6.1`）；但 node 的 `capabilities.runtimes` 在节点连接时上报——安装后仍是旧值（`null`）。`systemctl restart agent-groups-hub`（21:04:22 CST）让本机 node 重连后，`/api/v1/nodes` 显示 `runtimes:[{"id":"opencode","version":"opencode v2.6.1"}]`。重启不产生新 boss token（`ensureBossToken` 只在首次启动打印），旧 token 调 meta 仍 200。
+- **验证**（临时数据目录，不碰生产数据）：用仓库 M10 `test/spike/opencode-persistent/real_smoke.mjs`（staging 到 VM `/tmp`，`SMOKE_MODEL=opencode/deepseek-v4.1-flash-free`、`SMOKE_PROVIDER=opencode`）跑真机 2-turn smoke：**PASS**（run-MXRKKVK7，2026-12-17T13:03:00Z–13:03:14Z）。`whoami`+`room_say` 均 ok；turn1 wall 5029ms / turn2 wall 4016ms（turn duration 3970/2558ms）；单常驻 `opencode serve --stdio --port 0 --hostname 127.0.0.1` 同 pid 跨两轮，stop→start 同 session `ses_d7be6aadaffeYiC881Xt34TFAd`（新 server pid）；无 `opencode run`、无 `--auto`、stop 后无残留/孤儿；config 0600；prompt marker 生效。**首次证明 OpenCode runtime 在 Linux 生产 VM 可用**（M10 只在 macOS arm64 验过）。
+- **清理**：smoke 临时 hub/数据/证据与 `/tmp/ag-*` 探针目录已删；探针遗留的 `opencode serve --service`（临时 HOME=`/tmp/ag-oc-probe/home`）已停。生产 `agents/rooms/projects` 仍 0/0/0，数据未被 smoke 触碰。
+- **边界**：默认空 model 仍为免费 `opencode/deepseek-v4.1-flash-free`；生产未配置付费 provider 凭据（`OPENCODE_API_KEY` 等），也未 `opencode auth login`（adapter 不读全局登录态，属预期）。安装版本 v2.6.1 比 M10 实测的 v2.6.0 高一个 patch，本 smoke 已覆盖。
