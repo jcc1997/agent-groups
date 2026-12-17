@@ -471,8 +471,18 @@ func TestM64AgentNotRunningWakesAtMostOnce(t *testing.T) {
 	}
 	// M6.5: AGENT_NOT_RUNNING while DB status is still idle/running is a
 	// transport-class error → the row stays pending (replay later), not failed.
-	pending := m64WaitDeliveries(t, env, agentID, "pending", 1)
-	if len(pending) == 0 || !strings.Contains(pending[0].LastError, shared.CodeAgentNotRunning) {
+	// The ack/retry is processed asynchronously: wait for the pending row to
+	// carry the transport-class error instead of racing the initial insert.
+	var pending []shared.Delivery
+	waitUntil(t, "pending delivery with AGENT_NOT_RUNNING", func() bool {
+		rows := m65RowsOf(env, agentID, "pending")
+		if len(rows) != 1 || !strings.Contains(rows[0].LastError, shared.CodeAgentNotRunning) {
+			return false
+		}
+		pending = rows
+		return true
+	})
+	if len(pending) != 1 || !strings.Contains(pending[0].LastError, shared.CodeAgentNotRunning) {
 		t.Fatalf("pending delivery = %+v, want AGENT_NOT_RUNNING last error", pending)
 	}
 	if failed, _ := env.store.ListDeliveriesByStatus(ctx, "failed", 10); len(failed) != 0 {

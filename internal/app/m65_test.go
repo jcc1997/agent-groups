@@ -407,10 +407,15 @@ func TestM65SiteChangeCancelsOldPending(t *testing.T) {
 	if _, err := env.app.RoomEnter(ctx, leaderID, officeRoom.ID); err != nil {
 		t.Fatalf("room_enter office: %v", err)
 	}
-	failed := m65RowsOf(env, leaderID, "failed")
-	if len(failed) != 1 || failed[0].ID != pending[0].ID || failed[0].Seq != oldSeq {
-		t.Fatalf("old-site row not failed: %+v", failed)
-	}
+	var failed []shared.Delivery
+	waitUntil(t, "old-site delivery failed", func() bool {
+		rows := m65RowsOf(env, leaderID, "failed")
+		if len(rows) != 1 || rows[0].ID != pending[0].ID || rows[0].Seq != oldSeq {
+			return false
+		}
+		failed = rows
+		return true
+	})
 	if !strings.Contains(failed[0].LastError, "site changed") {
 		t.Fatalf("old-site failure reason = %q", failed[0].LastError)
 	}
@@ -422,8 +427,19 @@ func TestM65SiteChangeCancelsOldPending(t *testing.T) {
 	if _, err := env.app.RoomEnter(ctx, leaderID, roomID); err != nil {
 		t.Fatalf("room_enter leader room: %v", err)
 	}
-	m64WaitDeliveries(t, env, leaderID, "pending", 1)
-	newPending := m65RowsOf(env, leaderID, "pending")
+	// RoomEnter enqueues the new-site backlog asynchronously; wait for the
+	// fresh row (the previous pending row may still be visible briefly).
+	var newPending []shared.Delivery
+	waitUntil(t, "new-site backlog pending", func() bool {
+		rows := m65RowsOf(env, leaderID, "pending")
+		for _, r := range rows {
+			if r.Seq > oldSeq && r.RoomID == roomID {
+				newPending = rows
+				return true
+			}
+		}
+		return false
+	})
 	if len(newPending) != 1 || newPending[0].Seq <= oldSeq || newPending[0].RoomID != roomID {
 		t.Fatalf("new-site backlog pending = %+v (oldSeq=%d)", newPending, oldSeq)
 	}
