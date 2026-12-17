@@ -18,7 +18,7 @@ Agent Groups 的 v1 用户/贡献者文档入口。内部过程、里程碑证�
 |---|---|
 | [architecture.md](architecture.md) | 进程边界（Hub/Node/runtime）、数据目录、SQLite schema v9、rooms/tasks/acceptance、知识、MCP 65 工具、自动 git、安全与观测 |
 | [collaboration.md](collaboration.md) | 固定 L0、prompt-v6、5 内置 persona、7 内置 skills / leader 默认 6、权限、`knowledge/boss/`、Playbook |
-| [runtime.md](runtime.md) | 5 个 runtime 矩阵、隔离约定、OpenCode 常驻整改现状 |
+| [runtime.md](runtime.md) | 5 个 runtime 矩阵、隔离约定、OpenCode 常驻现状（M10 整改完成） |
 | [runtime-integration-standard.md](runtime-integration-standard.md) | 新 runtime 准入标准（per-agent 常驻 driver；不接受 one-shot，不保留 fallback） |
 | [glossary.md](glossary.md) | Agent 协作术语：Frame / Brief / Swarm / Handback / Rollup / Playbook |
 | [future/README.md](future/README.md) | 延后能力：容器/镜像交付、能力插件系统（不属于 v1） |
@@ -27,12 +27,15 @@ Agent Groups 的 v1 用户/贡献者文档入口。内部过程、里程碑证�
 
 - [CONTRIBUTING.md](../CONTRIBUTING.md)：开发环境、常用命令、测试与 PR 约定
 - [SECURITY.md](../SECURITY.md)：安全报告、token/数据/运行时安全与已知边界
-- [CHANGELOG.md](../CHANGELOG.md)：当前开发版主要变更（v1 尚未发布）
+- [CHANGELOG.md](../CHANGELOG.md)：v1.0.0 主要变更（2026-12-17 发布）
+- [release-notes/v1.0.0.md](release-notes/v1.0.0.md)：v1.0.0 发布说明
 - [AGENTS.md](../AGENTS.md)：仓库约定（基础设施 vs 协作指引、数据目录、runtime 标准）
 
 ## 内部过程与历史
 
 - [stage5/README.md](stage5/README.md)：Stage 5 进行中（M8–M14）的进度、决策与证据；包含评测归档 [evals/](stage5/evals/frame-v0-pilot-subq/report.md)
+- [stage5/m10-closeout.md](stage5/m10-closeout.md)：M10 收口记录（OpenCode 常驻整改完成判定、真实 smoke 证据与已知边界）
+- [stage5/m12-acceptance.md](stage5/m12-acceptance.md)：M12 验收记录（发布流水线、公网 TLS、公网直连 Node、备份/回滚）
 - [ROADMAP.md](../ROADMAP.md)：路线与决策日志（Stage 1–4 过程文档已按 M11 清理，历史可从 git 查阅）
 - `docs/stage5/` 中的 M9 审阅包、人格/skill 文案与评测报告为内部资料；对外以本文档列表中的 v1 文档为准
 

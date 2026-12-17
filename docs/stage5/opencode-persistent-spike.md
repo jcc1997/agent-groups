@@ -1,5 +1,6 @@
 # OpenCode 常驻接入 Spike（M10 整改可行性）— Stage 5
 
+- **后续状态（2026-12-17）**：本 spike 的结论已落地——M10 已完成常驻整改（commit `c8fbab9`），`opencode serve --stdio` v2 HTTP+SSE driver 替换了 one-shot 路径且不保留 fallback；真实 2-turn smoke 证据、边界与完成判定见 [m10-closeout.md](m10-closeout.md)。本页保留为 spike 完成时点的历史记录（当时尚未改生产代码）。
 - 日期：2026-12-17（时间盒 20–30 分钟）；HEAD `09215d9` + 未提交 eval artifacts；**未改生产代码、未 commit**。
 - 环境：macOS arm64，`/opt/homebrew/bin/opencode` = **opencode v2.6.0**（`opencode-runtime.md` 记录的是 v2.0.32，存在版本漂移）。
 - 标准：按 `docs/stage5/runtime-integration-standard.md` 逐项核对。结论：**可常驻；推荐 `opencode serve --stdio`（v2 HTTP API）做 per-agent 长驻 driver**；`acp` 可作备选但覆盖/验证不足；默认 `serve`/`service` 与 `run` 不合规。

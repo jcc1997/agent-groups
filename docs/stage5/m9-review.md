@@ -1,6 +1,8 @@
 # M9 角色层落地审核包（2026-12-17）
 
-- 状态：**M9 已通过 boss 审阅（2026-12-17）；审阅反馈已并入（managing-up / task-framing / glossary prompt-v5）；M10 已启动/进行中（2026-12-17 开始）**
+> **后续状态（2026-12-17 收口）**：M10 已完成——OpenCode 常驻整改收口见 [m10-closeout.md](m10-closeout.md)；首轮 pilot `frame-v0-pilot-subq` 已收尾，裁决 `inconclusive`（provisional one-shot adapter；不 promote/reject），boss 已决定暂停 prompt/skill 深度测评、Frame v0 留档为可选方法（[report.md](evals/frame-v0-pilot-subq/report.md)）。下文 M9 审阅时点记录中的“M10 已启动/进行中、首批评测尚未有结果”保留为历史。
+
+- 状态：**M9 已通过 boss 审阅（2026-12-17）；审阅反馈已并入（managing-up / task-framing / glossary prompt-v5）；M10 已启动/进行中（2026-12-17 开始；历史状态，后续已完成，见上方）**
 - 审阅结论：boss 确认「**OK 没问题；接下来下个 milestone 就行**」（此前「OKOK 很好没问题，按照你说的来做」）；M9 通过审阅，进入 M10；M11–M14 未开始，Stage 5 进行中（未完成）。
 - **后续（M10，2026-12-17）**：M10 新增 `project-playbook` 为第 7 个内置 skill、leader 默认 6 → **当前 7 内置 / leader 默认 6**（见 [Stage5 README](README.md) §0.1）；M10 **prompt-v6** 追加 trust / cross-family reviewer 两条固定 L0 规范（术语定义不变）；**M10 首轮 pilot 已收尾：SubQ slim 4 valid / 2 timeout（ITT），judge 不同家族 4/4 blind inputs → t3 C0 偏好、t4 P 偏好、primary Δ0 → `inconclusive`（provisional；one-shot adapter；不 promote/reject）**；**boss 决定不再扩大 prompt/skill 深度测评，Frame v0 留档为可选方法**（[report](evals/frame-v0-pilot-subq/report.md)）；**本包为 M9 快照，仍按 6 内置 / leader 默认 5 / 退役 5 / prompt-v5 记录**。
 - 范围一句话：**固定 L0（PlatformIntro + CollaborationWorkflow + hardRules + `Terms we use` glossary prompt-v5：Frame / Brief / Swarm / Handback / Rollup / Playbook）→ 可编辑 Persona 模板（5 内置）→ skills（6 内置 / 默认矩阵 / 归属权限）+ boss memory 权限 + 通用 `managing-up` skill**；Secretary 新低自主定位；niuma 不继承 leader 人格。
@@ -40,7 +42,7 @@ UI 入口（可点开对照）：`/leaders` → 创建 leader（模板选择/预
 
 ## 4. 已知 / 观察（不阻塞 M9 审阅；M10 / 后续看）
 
-- **M10 进行中（2026-12-17 开始），首批评测尚未有结果**：Frame v0 + OpenCode 免费模型（可加 Claude）首批评测（Leader 设计型模板 vs 无人物基线、2–3 场景 × k 次 + 负控制）+ `project-playbook` 交付与实测 + 真实 runtime 覆盖；`managing-up` / `project-playbook` 内容待评测。
+- **M10 进行中（2026-12-17 开始），首批评测尚未有结果（历史）**：Frame v0 + OpenCode 免费模型（可加 Claude）首批评测（Leader 设计型模板 vs 无人物基线、2–3 场景 × k 次 + 负控制）+ `project-playbook` 交付与实测 + 真实 runtime 覆盖；`managing-up` / `project-playbook` 内容待评测。
 - 模板“用于 N 个 leader”计数未显示（agent 列表暂无 provenance 反向查询）；persona 保存无自动热更（下次启动 / Stop→Start 生效）；旧 `[prompts].role_*` 仍 parse + GET settings 显示但忽略；obs start/end 记录顺序倒置（14-obs 已改成等两者；非 M9 阻塞）；旧 DB 已存在 builtin 文案不自动刷新（旧数据不保留；fresh 正确）；`platform-model` `skill_get` 可能 >1KB 走 tmp（既有策略）。
 - D1 / D3 / D4 / D5 旧 `knowledge/boss/` 权限与旧 skills 清单已按 M9 调整同步（见各文 Stage5 注）；旧 Stage4 验收/ historical 记录未改。
 
@@ -56,4 +58,4 @@ boss 确认 M9 并指示进入下一 milestone：**「OK 没问题；接下来�
 5. 术语固定 L0 `Terms we use`（glossary **prompt-v5**）：**Frame / Brief / Swarm / Handback / Rollup / Playbook**；Swarm 是 leader 并行打法、Rollup 含持续汇报、Handback 替代 Report；术语表不是 skill（见 [glossary.md](glossary.md)）；
 6. 最终门禁：`make check` PR gate OK、E2E **32/32 passed**、distributed **F1–F11 ALL PASS 65.1s**、go test 全绿。
 
-**结论**：M9 已通过 boss 审阅（2026-12-17）；审阅反馈已全部并入。**M10 已启动/进行中（2026-12-17 开始）**：Frame v0 + OpenCode 免费模型首批真实评测 + `project-playbook` 交付与实测 + 真实 runtime 覆盖；尚未有评测结论/交付，下一审核/交付 gate 待 M10 评测结果回写。M11–M14 未开始；Stage 5 进行中、尚未完成。
+**结论**：M9 已通过 boss 审阅（2026-12-17）；审阅反馈已全部并入。**M10 已启动/进行中（2026-12-17 开始；历史）**：Frame v0 + OpenCode 免费模型首批真实评测 + `project-playbook` 交付与实测 + 真实 runtime 覆盖；尚未有评测结论/交付，下一审核/交付 gate 待 M10 评测结果回写。M11–M14 未开始；Stage 5 进行中、尚未完成。

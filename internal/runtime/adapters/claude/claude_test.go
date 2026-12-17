@@ -55,6 +55,24 @@ func waitReady(t *testing.T, harness *testutil.Harness, wantSession string) *ada
 	return ready
 }
 
+// waitFile polls until a fixture has written its sidecar file. "ready" only
+// means the adapter spawned the CLI; a loaded machine may take longer for the
+// child process to execute its own startup code and write its dump.
+func waitFile(t *testing.T, path string, timeout time.Duration) []byte {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		data, err := os.ReadFile(path)
+		if err == nil {
+			return data
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 func decodeData(t *testing.T, raw json.RawMessage, target any) {
 	t.Helper()
 	if err := json.Unmarshal(raw, target); err != nil {
@@ -237,10 +255,7 @@ func TestClaudeAllowlistsPlatformMCPTools(t *testing.T) {
 	})
 	waitReady(t, harness, "sess-claude-1")
 
-	data, err := os.ReadFile(dumpPath)
-	if err != nil {
-		t.Fatalf("read dumped claude args: %v", err)
-	}
+	data := waitFile(t, dumpPath, 5*time.Second)
 	var args []string
 	if err := json.Unmarshal(bytes.TrimSpace(data), &args); err != nil {
 		t.Fatalf("decode claude args: %v", err)

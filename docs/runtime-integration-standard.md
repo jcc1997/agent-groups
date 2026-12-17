@@ -42,17 +42,20 @@
 | Codex | 长驻 `codex app-server` JSON-RPC | ✅ |
 | Pi | 长驻 `pi --mode rpc` | ✅ |
 | DSH | 长驻 Host + plugin socket | ✅ |
-| **OpenCode** | **常驻整改实现中（task-121）：per-agent `opencode serve --stdio`；`opencode run` one-shot 路径删除，不保留 fallback** | ❌ **整改未完成；唯一接受形态 = persistent** |
+| **OpenCode** | **per-agent 常驻 `opencode serve --stdio --port 0 --hostname 127.0.0.1`（v2 HTTP API + SSE）；`opencode run` one-shot 路径已删除，不保留 fallback（M10，`c8fbab9`）** | ✅ **已符合常驻标准（M10 收口，2026-12-17）** |
 
-**OpenCode 整改要求**：改成 per-agent 长驻 driver（spike 推荐 `opencode serve --stdio` v2 HTTP API；见 [stage5/opencode-persistent-spike.md](stage5/opencode-persistent-spike.md)）；**直接删除 `opencode run` one-shot 路径，不保留 fallback**（2026-12-17 boss 明确）。在新的常驻 adapter 通过真实 2-turn smoke 前，M10 不算完成；现有 one-shot 评测数据只作 provisional，不作正式结论。
+**OpenCode 整改结果（M10 已完成，2026-12-17）**：按上述要求改为 per-agent 常驻 driver（`opencode serve --stdio` v2 HTTP API + SSE；spike 见 [stage5/opencode-persistent-spike.md](stage5/opencode-persistent-spike.md)）；**`opencode run` one-shot 路径已删除，不保留 fallback**。真实 2-turn smoke 通过（同 session / 同常驻 server、MCP 工具、instructions marker、stop→start 恢复；证据与边界见 [stage5/m10-closeout.md](stage5/m10-closeout.md)），M10 收口条件已满足；现有 one-shot 评测数据仍只作 provisional，不作正式结论。
 
 ## 为什么（教训）
 
 OpenCode one-shot 版暴露：每轮冷启动（PONG ~14s、真实任务 80s+、t1 240s 超时）；无法 steer；session 首轮假 quota；`--auto` 让模型能读 hub.log/env token；模型未直接看到 platform MCP 工具时转 shell/curl；token/cost 观测不全。以上都是常驻 driver 应当避免/控制的事项。
 
+M10 常驻 driver 的对应处理：同一 agent 复用常驻 server 与 session（不再每轮冷启动）；steer 走 v2 中途注入；`--auto` 替换为显式 permission ruleset + `permission.asked` 审批（`workspace-write` 默认拒绝 bash/shell）；平台 MCP 直连挂载；空 model 仍默认免费模型。真实 mid-turn steer/cancel、`permission.asked`、敏感文件读取尚未真机实测（fake server 单测覆盖），见 [stage5/m10-closeout.md](stage5/m10-closeout.md)。
+
 ## 相关
 
 - [runtime.md](runtime.md)（5 个 runtime 当前矩阵与 OpenCode 现状）
+- [stage5/m10-closeout.md](stage5/m10-closeout.md)（M10 收口记录：OpenCode 常驻整改完成判定、smoke 证据与边界）
 - [stage5/opencode-persistent-spike.md](stage5/opencode-persistent-spike.md)（常驻 spike 记录，内部）
 - [stage5/opencode-runtime.md](stage5/opencode-runtime.md)（M8 接入记录与已知限制，历史）
 - [README.md](../README.md)「当前状态与已知限制」、[ROADMAP.md](../ROADMAP.md) 决策日志

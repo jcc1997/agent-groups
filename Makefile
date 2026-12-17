@@ -1,4 +1,4 @@
-.PHONY: build web test fmt run dev dev-hub clean check lint fmt-check web-check e2e
+.PHONY: build build-linux web test fmt run dev dev-hub clean check lint fmt-check web-check e2e
 
 VERSION ?= 0.1.0-dev
 
@@ -11,6 +11,11 @@ web:
 
 build: web
 	go build -ldflags "-X main.version=$(VERSION)" -o bin/agent-groups ./cmd/agent-groups
+
+# Manual deploy helper: build the Linux x86_64 binary (with embedded web) on a
+# different host, e.g. macOS. CI (ubuntu-latest) can use `make build` directly.
+build-linux: web
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-X main.version=$(VERSION)" -o bin/agent-groups-linux-amd64 ./cmd/agent-groups
 
 test:
 	go test ./...

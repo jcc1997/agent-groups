@@ -1,6 +1,8 @@
 # OpenCode runtime（第 5 个正式 runtime）— Stage 5
 
-- 状态：**已接入并通过真实免费模型 smoke（2026-12-17；M8 完成；历史记录）**；**当前整改口径见 [docs/runtime.md](../runtime.md) 与 [docs/runtime-integration-standard.md](../runtime-integration-standard.md)：只接受 per-agent 常驻 driver（task-121，`serve --stdio`），不接受 one-shot、不保留 fallback；本页 one-shot 接入/限制为 M8 历史记录**。`make check` 绿、E2E 29/29、distributed F1–F11 本地 ALL PASS；lead 合并 `82e3ea8` 后在 HEAD 复跑：`make check` 绿、E2E 29/29、distributed F1–F11 ALL PASS **63.0s**（本页 §8 的 64.0s 为合并前实测）。**2026-12-17 M10 更正：当前实现是每 turn spawn 一次 `opencode run` 的 one-shot 例外，不符合统一常驻标准；已列为 M10 必须整改项，见 [runtime-integration-standard.md](runtime-integration-standard.md) 与常驻 spike。**
+> **M8 历史记录（2026-12-17）**：本页记录 M8 时期的 `opencode run` one-shot 接入、smoke 与当时限制，**不是当前行为**。M10 已完成常驻整改：现行为 per-agent 常驻 `opencode serve --stdio`（v2 HTTP+SSE），`opencode run` 路径已删除、无 fallback；当前口径见 [docs/runtime.md](../runtime.md)、[docs/runtime-integration-standard.md](../runtime-integration-standard.md) 与 [m10-closeout.md](m10-closeout.md)。
+
+- 状态：**已接入并通过真实免费模型 smoke（2026-12-17；M8 完成；历史记录）**；**当前行为见 [docs/runtime.md](../runtime.md)、[docs/runtime-integration-standard.md](../runtime-integration-standard.md) 与 [m10-closeout.md](m10-closeout.md)：per-agent 常驻 driver（`opencode serve --stdio`），不接受 one-shot、不保留 fallback；本页 one-shot 接入/限制为 M8 历史记录**。`make check` 绿、E2E 29/29、distributed F1–F11 本地 ALL PASS；lead 合并 `82e3ea8` 后在 HEAD 复跑：`make check` 绿、E2E 29/29、distributed F1–F11 ALL PASS **63.0s**（本页 §8 的 64.0s 为合并前实测）。**2026-12-17 M10 整改前更正：当时实现是每 turn spawn 一次 `opencode run` 的 one-shot 例外，不符合统一常驻标准；已列为 M10 必须整改项——该整改已完成（`c8fbab9`），见 [m10-closeout.md](m10-closeout.md)。**
 - 运行时：`opencode`（OpenCode v2.0.32，`/opt/homebrew/bin/opencode`）；平台内为 in-process driver（与 codex / claude / pi 同层），外层仍是 Hub + Node 架构。
 - 关联：[operator 指南](../guide/operator.md#6-runtime-准备)、[distributed-node 指南](../guide/distributed-node.md)、[`internal/runtime/adapters/opencode/`](../../internal/runtime/adapters/opencode/)。
 

@@ -9,7 +9,7 @@ flowchart LR
   Boss["Boss 浏览器"] -->|HTTP / SSE / 一次性 token| Hub["Hub（控制面）<br/>HTTP API · MCP 65 工具 · SQLite · 自动 git"]
   Hub -->|WSS · join token · NodeBroker| N1["Node A（执行面）"]
   Hub -->|WSS| N2["Node B（远程 Linux/macOS）"]
-  N1 --> A1["agent 进程 / 常驻 driver<br/>Claude · Codex · Pi · DSH · OpenCode*"]
+  N1 --> A1["agent 进程 / 常驻 driver<br/>Claude · Codex · Pi · DSH · OpenCode"]
   N1 --> A2["agent 进程 / 常驻 driver"]
   N2 --> A3["agent 进程 / 常驻 driver"]
 ```
@@ -17,7 +17,7 @@ flowchart LR
 - **单二进制**：`agent-groups`（`hub` 为默认子命令；`node` 子命令运行执行节点）。同一台机器上 Hub 会自动拉起一个本机 Node；也可以把 Node 部署到别的机器（见 [guide/distributed-node.md](guide/distributed-node.md)）。
 - **Hub = 控制面**：HTTP/JSON API、SSE 事件、Web UI（`go:embed` 构建产物）、MCP endpoint（65 个工具）、SQLite、文件型数据与自动 git、审计、投递（delivery）与 outbox、NodeBroker。
 - **Node = 执行面**：拉起/管理各 agent 的 runtime 进程（或常驻连接）、per-agent workspace、session/状态、MCP/指令注入、取消/超时/重启；通过 WSS 与 Hub 通信，使用一次性 join token 加入并受 ownership fence / 撤销约束。
-- **Runtime 接入标准**：所有 runtime 均为 **per-agent 常驻 driver**；不接受 one-shot CLI，也不保留 one-shot fallback。当前 Claude/Codex/Pi/DSH 已符合；**OpenCode 常驻整改实现中（task-121，`serve --stdio`）**，完成前不算合规正式接入。详见 [runtime-integration-standard.md](runtime-integration-standard.md) 与 [runtime.md](runtime.md)。
+- **Runtime 接入标准**：所有 runtime 均为 **per-agent 常驻 driver**；不接受 one-shot CLI，也不保留 one-shot fallback。当前 Claude/Codex/DSH/OpenCode 已符合常驻标准（OpenCode 于 M10 完成整改：`opencode serve --stdio`，`opencode run` 路径已删除、不保留 fallback；Pi 已接入常驻 driver、真机回合尚未补齐验收）。详见 [runtime-integration-standard.md](runtime-integration-standard.md) 与 [runtime.md](runtime.md)。
 - **无云依赖**：数据、日志、自动 git 留在本机；默认只监听 `127.0.0.1:4517`。
 
 ## 2. 数据目录与 SQLite
@@ -62,7 +62,7 @@ flowchart LR
 
 ## 6. 安全、权限与观测
 
-- 默认本地监听；公网访问需自行反代 + HTTPS（部署硬化/证书自动化仍在 M12 规划，未完成）。不要直接暴露 127.0.0.1 端口。
+- 默认本地监听；公网访问需经反代 + HTTPS。v1 生产部署已用 Caddy + Let's Encrypt（`43-153-79-19.sslip.io`；见 [guide/deploy.md](guide/deploy.md)）；不要直接暴露 127.0.0.1 端口。
 - Boss 登录使用一次性显示 token（浏览器 sessionStorage）；设置页可轮换。**当前没有 CLI 找回/重置 token**。
 - 人工权限通过 boss 身份/agent 角色校验；secretary / leader / niuma 的权限与知识边界见 [collaboration.md](collaboration.md)。运行时隔离（per-agent HOME/XDG、workspace、凭据只走 env/0600）见 [runtime-integration-standard.md](runtime-integration-standard.md)。
 - **日志/观测**：`<data>/logs/hub.log`（JSON、轮转、脱敏）、turn records、`<data>/obs/traces.jsonl` / `metrics.jsonl`、`/api/v1/meta`（schema、数据路径、runtime 检测）；完整 OTel 后端尚未落地（以结构化日志 + DB 状态为准）。排障见 [guide/troubleshooting.md](guide/troubleshooting.md)。

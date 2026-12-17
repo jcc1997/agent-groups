@@ -1,6 +1,8 @@
 # 通用 skill 候选：与 boss 沟通（`managing-up`）
 
-- 状态：**已作为 M9 内置 skill `managing-up` 落地（2026-12-17；内置 seed、默认 leader / secretary 选中、`knowledge/boss/` leader+secretary 可读/写/删）；M9 已通过 boss 审阅（2026-12-17）；待 Frame 实测（M10）**。词数 390；中文对照保留。
+> **后续状态（2026-12-17 收口）**：M9 已通过 boss 审阅并落地；M10 已完成（OpenCode 常驻整改收口见 [m10-closeout.md](m10-closeout.md)）；首轮 pilot 已收尾，裁决 `inconclusive`（provisional one-shot adapter；不 promote/reject），boss 已决定暂停 prompt/skill 深度测评、Frame v0 留档为可选方法（[report.md](evals/frame-v0-pilot-subq/report.md)）。下文“待 Frame 实测（M10）/尚待 M10 Frame 实测”为 M9 时点记录。
+
+- 状态：**已作为 M9 内置 skill `managing-up` 落地（2026-12-17；内置 seed、默认 leader / secretary 选中、`knowledge/boss/` leader+secretary 可读/写/删）；M9 已通过 boss 审阅（2026-12-17）；待 Frame 实测（M10；历史状态，后续见上方）**。词数 390；中文对照保留。
 - 类型：通用内置 skill（cross-project）；适用于会直接对 boss 说话的 **leader / secretary**；niuma 不对 boss，也不可读写 `knowledge/boss/`，不适用。不是固定 prompt，后续可由 boss 编辑、选用。
 - 定位：补“开口之前先做功课”的方法——**先读 boss memory 了解 boss 的知识定位，再组织对话**；不重复固定 L0 协作流程（brief / rollup 等），也不是一套固定的汇报格式。
 - 建议 skill 仓库条目：
@@ -91,7 +93,7 @@ Before you write anything the boss will read — a message, report, question, or
 
 ### 3.5 待确认（M9 落地前记录；多数已定为建议值，保留历史）
 
-> **M9 落地结果（2026-12-17）**：`id`/`name`/`description` 采用建议值；`boss-alignment` 退役、`managing-up` 默认 leader+secretary；`knowledge/boss/` 为 leader+secretary 可读/写/删；写回约定按正文「带日期 append」；D1/D3/D4/D5 已同步。尚待：boss 审阅 + M10 Frame 实测。
+> **M9 落地结果（2026-12-17）**：`id`/`name`/`description` 采用建议值；`boss-alignment` 退役、`managing-up` 默认 leader+secretary；`knowledge/boss/` 为 leader+secretary 可读/写/删；写回约定按正文「带日期 append」；D1/D3/D4/D5 已同步。尚待：boss 审阅 + M10 Frame 实测（历史；后续见上方）。
 
 1. `id` / `name` / `description` 是否用上面的建议值（description 是否需要更短）。
 2. 与 `boss-alignment`：并存、合并，还是替换？（我倾向 M9 先并存。）

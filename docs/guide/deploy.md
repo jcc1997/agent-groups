@@ -1,6 +1,6 @@
 # 部署（v1 Hub：43.153.79.19 / 43-153-79-19.sslip.io）
 
-> 状态：2026-12-17 首次部署与公网 TLS。M12 交付：GitHub Actions `v*` 流水线、Caddy 自动 TLS、systemd 重启/健康检查/回滚。
+> 状态：**M12 完成、v1.0.0 已发布**（2026-12-17）。GitHub Actions `v*` 流水线、Caddy 自动 TLS、systemd 重启/健康检查/回滚均已在 43.153.79.19 验收；完整证据见 [M12 验收记录](../stage5/m12-acceptance.md)。
 > 本页只描述 Hub 部署；Node 见 [distributed-node.md](distributed-node.md)。
 
 ## 1. 机器与目录
@@ -43,10 +43,13 @@
 ## 4. 手工部署 / 回滚
 
 ```bash
-# 手工部署（与 CI 同一脚本；需先建好本地 SSH key 与 bin/agent-groups）
-make build VERSION=v1.0.0
-DEPLOY_SSH_KEY=~/.ssh/id_ed25519_cloud_20260520 scripts/deploy.sh v1.0.0
+# 手工部署（与 CI 同一脚本；需先建好本地 SSH key 与 Linux 二进制）
+make build-linux VERSION=v1.0.0     # Linux x86_64 → bin/agent-groups-linux-amd64（macOS 也适用）
+DEPLOY_SSH_KEY=~/.ssh/id_ed25519_cloud_20260520 \
+  DEPLOY_BIN=bin/agent-groups-linux-amd64 scripts/deploy.sh v1.0.0
 ```
+
+`scripts/deploy.sh` 不做交叉编译，也不会检查二进制平台；**在 macOS 上必须用 `make build-linux`**（在 Linux 上 `make build` 的产物可直接部署）。把宿主机二进制传到 Linux 会触发 `Exec format error`（本机负向测试曾触发自动回滚并恢复服务；见 [M12 验收记录](../stage5/m12-acceptance.md)）。
 
 - **自动回滚**：部署后健康检查失败时，`scripts/deploy.sh` 会把 `current` 切回上一个 release 并 `systemctl restart agent-groups-hub`。
 - **手工回滚二进制**：`ssh cloud 'ls -1dt /opt/agent-groups/releases/* | head'` 找到上一版本后 `ln -sfn <release> /opt/agent-groups/current && systemctl restart agent-groups-hub`；验证 `/api/v1/health` 的 `version`。

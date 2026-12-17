@@ -11,8 +11,8 @@ Agent Groups 分两层，写代码或写 prompt 时先分清：
 
 ## Runtime 接入标准（2026-12-17，boss 确认）
 
-- **所有 runtime 都是 per-agent 常驻 driver**（一个长驻 agent 进程/连接跨多轮复用）：Claude、Codex、Pi、DSH 已符合；**OpenCode 当前仍是每 turn `opencode run` 的 one-shot 例外，M10 必须整改**。
-- **以后接任何新 runtime 都按这个标准**：长驻进程、同 session 续聊、流式事件、cancel/followup/steer、MCP 直连、指令注入、隔离/权限收紧、token 只走 env、真实 2-turn smoke。**不接受每 turn one-shot CLI，也不保留 one-shot fallback**（2026-12-17 boss 明确：OpenCode 的 `opencode run` 路径直接删除，只接受 persistent）。
+- **所有 runtime 都是 per-agent 常驻 driver**（一个长驻 agent 进程/连接跨多轮复用）：Claude、Codex、Pi、DSH、OpenCode 均已接入常驻 driver；**OpenCode 已于 M10 完成常驻整改**（per-agent `opencode serve --stdio`；`opencode run` one-shot 路径已删除、不保留 fallback；见 `docs/stage5/m10-closeout.md`）。
+- **以后接任何新 runtime 都按这个标准**：长驻进程、同 session 续聊、流式事件、cancel/followup/steer、MCP 直连、指令注入、隔离/权限收紧、token 只走 env、真实 2-turn smoke。**不接受每 turn one-shot CLI，也不保留 one-shot fallback**（2026-12-17 boss 明确：OpenCode 的 `opencode run` 路径直接删除，只接受 persistent；该整改已完成，见 `docs/stage5/m10-closeout.md`）。
 - 完整标准与检查项：`docs/runtime-integration-standard.md`。
 
 ## 数据目录：测试 vs 正式（最重要）

@@ -8,7 +8,7 @@ Agent Groups 支持的 runtime 及当前状态。接入规范见 [runtime-integr
 | **Codex** | 长驻 `codex app-server` JSON-RPC | 已符合常驻标准 | `codex login`；每 agent 独立 `CODEX_HOME`，只读复制用户配置 |
 | **Pi** | 长驻 `pi --mode rpc` | 已接入（常驻 driver）；真机回合尚未补齐验收 | provider 凭据走 hub/node 环境变量 |
 | **DSH** | 长驻 DSH Host + plugin（Unix socket） | 已符合常驻标准 | 由 DSH 插件控制面连接；per-agent `DSH_HOME`；provider 凭据走环境 |
-| **OpenCode** | **只接受 per-agent 常驻 driver**（`opencode serve --stdio`）；**不接受 one-shot CLI，不保留 `opencode run` fallback** | **常驻整改实现中（task-121，`serve --stdio`）；未完成** | 见下方「OpenCode 现状」 |
+| **OpenCode** | 长驻 `opencode serve --stdio --port 0 --hostname 127.0.0.1`（v2 HTTP API + SSE） | 已符合常驻标准（M10 完成，`c8fbab9`） | 见下方「OpenCode 现状」 |
 | `fake` | 进程内假 agent | 仅测试/开发 | `AG_E2E_FAKE_RUNTIME=1`；不调用模型，不可作为正式 runtime |
 
 ## 通用约定
@@ -20,12 +20,13 @@ Agent Groups 支持的 runtime 及当前状态。接入规范见 [runtime-integr
 - **模型/provider**：创建或配置 agent 时填写；空 model 使用 runtime 默认（OpenCode 默认免费模型 `opencode/deepseek-v4.1-flash-free`，可用性随 OpenCode 上架变化；可通过 `opencode models` 查看可用项）。不同 runtime 的凭据来源见 [guide/operator.md](guide/operator.md#6-runtime-准备)。
 - **Node 部署/安全/撤销**：[guide/distributed-node.md](guide/distributed-node.md)。
 
-## OpenCode 现状（常驻整改中）
+## OpenCode 现状（M10 常驻整改完成）
 
-- OpenCode 是第 5 个 runtime，M8 接入；但当时实现是**每 turn spawn 一次 `opencode run`** 的 one-shot 例外，**不符合当前标准**。
-- 2026-12-17 boss 明确：**只接受 persistent；直接删掉 `opencode run` one-shot 路径，不保留 fallback**。当前 task-121 正在实现 **per-agent 常驻 `opencode serve --stdio`**；在常驻 adapter 通过真实 2-turn smoke 之前，**不视为合规的正式 runtime，M10 不算完成**。
-- 可行性 spike（2-turn 同 session；v2.6.0）见内部文档 [stage5/opencode-persistent-spike.md](stage5/opencode-persistent-spike.md)；接入历史与已知限制见 [stage5/opencode-runtime.md](stage5/opencode-runtime.md)（内部过程资料）。
-- 当前不能用 one-shot 路径作为正式接入或临时 fallback；已有 M8 的 one-shot smoke 记录只作历史证据。
+- OpenCode 是第 5 个 runtime，M8 以 one-shot `opencode run` 接入；2026-12-17 M10 已完成常驻整改（commit `c8fbab9`）：per-agent 常驻 `opencode serve --stdio --port 0 --hostname 127.0.0.1` 的 v2 HTTP+SSE driver，**`opencode run` one-shot 路径已删除、不保留 fallback**。
+- 真实 2-turn smoke 通过（OpenCode v2.6.0）：同一常驻 server / 同一 session `ses_d7c27cd40ffe5u13F0qdWGsfBw` 跨两轮与 stop→start 复用；`whoami` / `room_say` MCP 工具 ok、system prompt / instructions marker 生效；单常驻 server 进程、stop 后无残留、无 `opencode run` 进程；turn1 12574ms / turn2 7778ms。证据与收口判定见 [stage5/m10-closeout.md](stage5/m10-closeout.md)。
+- 权限：不再使用 `--auto`；每个 session 下发显式 permission ruleset，`permission.asked` 由 driver 自动应答——默认 `workspace-write` 允许平台 MCP 与 workspace 内读写，拒绝敏感读取（hub.log / hub-data / 凭据等）与 workspace 外读/写，并**默认拒绝 bash/shell**（OpenCode v2 bash 无 OS sandbox；`danger-full-access` 为显式 opt-in，敏感读取仍拒绝）；`read-only` 拒绝变更操作。
+- 已知边界：真实 mid-turn steer/cancel、`permission.asked`、敏感文件读取未做真机实测（由 fake server 单测覆盖）；SSE 断线重连不重放已错过事件；空 model 默认免费 `opencode/deepseek-v4.1-flash-free`；OpenCode v2 的 `GET /api/config` 会回显 env 明文，因此本地 API URL / password 只在 driver 内使用、不对外泄露。
+- 接入历史（M8 one-shot 接入与当时限制）见 [stage5/opencode-runtime.md](stage5/opencode-runtime.md)（M8 历史记录）；常驻可行性 spike 见 [stage5/opencode-persistent-spike.md](stage5/opencode-persistent-spike.md)（已完成落地）。
 
 ## 相关
 

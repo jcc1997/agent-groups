@@ -2,7 +2,7 @@
 
 > 面向：把 **Hub 控制面** 与 **ag-node 执行节点** 分开部署的运维。
 > 单机安装、数据目录、配置、升级/回滚见 [`operator.md`](operator.md)；产品使用见 [`boss-usage.md`](boss-usage.md)。
-> 状态：协议 v1 的节点注册、hello/snapshot 投影、seq 持久投递、离线 replay、撤销与 reconcile 已实现。**TLS 证书自动签发、systemd/launchd 安装器、token 轮换、HA** 尚未自动化（属 M12 部署硬化规划）；本页给出可复制的示例与手工步骤（占位域名/路径，不含任何真实密钥）。
+> 状态：协议 v1 的节点注册、hello/snapshot 投影、seq 持久投递、离线 replay、撤销与 reconcile 已实现。v1 生产主机的 TLS 自动签发已由 Caddy 完成，公网直连 Node（WSS）已验收（[M12 验收记录](../stage5/m12-acceptance.md)）；**systemd/launchd 安装器、token 轮换计划任务、HA** 尚未自动化；本页其余为可复制的示例与手工步骤（占位域名/路径，不含任何真实密钥）。
 
 ## 1. 拓扑与边界
 

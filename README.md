@@ -2,7 +2,7 @@
 
 一个人管理一支 AI 团队的自托管平台：你是 **boss**，通过浏览器给 leader 派活、看汇报、做决定；平台把 **Hub（控制面）+ Node（执行面）+ 多种 runtime** 组织在一起，让 leader、secretary 和 niuma 像团队一样协作。数据、日志和自动 git 默认都在本机，不依赖云服务。
 
-> **当前状态**：v1 仍在开发收尾，尚未发布 v1 正式版。里程碑 M8/M9 已完成；M10（OpenCode 常驻整改）进行中；M12 发布流水线与公网部署硬化、M13 发布尚未开始。详见 [ROADMAP.md](ROADMAP.md) 与 [docs/stage5/README.md](docs/stage5/README.md)（内部过程与证据）。
+> **当前状态**：**v1.0.0 已发布（2026-12-17）**，生产部署于 `https://43-153-79-19.sslip.io`。里程碑 M8–M13 已完成（含 M12 公网部署与 M13 v1 发布）；M14 自举待 boss 实际开始使用生产实例后启动。详见 [CHANGELOG.md](CHANGELOG.md)、[ROADMAP.md](ROADMAP.md) 与 [docs/stage5/README.md](docs/stage5/README.md)（内部过程与证据）。
 
 ## 它是什么
 
@@ -66,7 +66,7 @@ make dev-hub     # 只起 hub 热重载
 - 数据目录优先级：`--data-dir` > `$AG_HOME` > `~/.agent-groups`；目录 0700、配置/DB 0600。**`~/.agent-groups` 是正式数据目录，不要拿测试数据覆盖它。**
 - 关键内容：`config.toml`（唯一配置源）、`hub.db`（SQLite，schema **v9**）、`.git/`（文件型数据自动 commit）、`knowledge/`、`projects/`、`agents/`（token 文件）、`logs/`、`obs/`。
 - 自动 git 只覆盖文件型数据；DB 不在 git 中、无备份功能。详见 [docs/guide/operator.md](docs/guide/operator.md)。
-- 默认只监听 `127.0.0.1`；不要直接把本机端口暴露公网。公网 TLS / 部署硬化仍在 M12 规划内。
+- 默认只监听 `127.0.0.1`；不要直接把本机端口暴露公网。v1 生产部署由 Caddy 做 TLS 反代（见 [docs/guide/deploy.md](docs/guide/deploy.md)）；本机开发仍用 loopback。
 
 ## 文档
 
@@ -79,7 +79,7 @@ make dev-hub     # 只起 hub 热重载
 | [docs/guide/troubleshooting.md](docs/guide/troubleshooting.md) | 常见故障与排障入口 |
 | [docs/architecture.md](docs/architecture.md) | 系统架构、领域模型、SQLite v9、MCP 65 工具、安全与观测 |
 | [docs/collaboration.md](docs/collaboration.md) | 角色层/prompt-v6、Persona 模板、内置 skills 7/6、权限与知识边界 |
-| [docs/runtime.md](docs/runtime.md) | 5 个 runtime 矩阵、隔离与现状（含 OpenCode 常驻整改） |
+| [docs/runtime.md](docs/runtime.md) | 5 个 runtime 矩阵、隔离与现状（OpenCode 常驻整改已完成） |
 | [docs/glossary.md](docs/glossary.md) | Agent 协作术语（Frame / Brief / Swarm / Handback / Rollup / Playbook） |
 | [docs/future/README.md](docs/future/README.md) | 延后能力（容器/镜像交付、能力插件系统） |
 | [docs/README.md](docs/README.md) | 完整 v1 文档索引 |
@@ -89,10 +89,10 @@ make dev-hub     # 只起 hub 热重载
 ## 当前状态与已知限制
 
 - **M9 已通过 boss 审阅**（2026-12-17）：schema v9 `persona_templates`（5 内置模板）；固定 L0 + glossary（Frame / Brief / Swarm / Handback / Rollup / Playbook）；**prompt-v6**（Brief 后信任 niuma、不反复 check-in、等 Handback 再 review；校验/审查用不同模型家族，独立性优先于大小/价格，无则说明+独立证据）；**7 内置 skills / leader 默认 6**；`knowledge/boss/` leader+secretary 读写。
-- **M10 进行中**：`project-playbook` 已落为第 7 个内置 skill；首轮 prompt/skill 评测已收尾，裁决 **`inconclusive`**（4 valid / 2 timeout；one-shot adapter provisional；不 promote/reject），boss 已决定暂停 prompt/skill 深度测评，Frame v0 留档为可选方法；**OpenCode 常驻整改实现中（task-121，`serve --stdio`）**——只接受 per-agent 常驻 driver，**`opencode run` one-shot 路径删除、不保留 fallback**；完成前不算合规正式接入（标准见 [docs/runtime-integration-standard.md](docs/runtime-integration-standard.md)）；M10 收口条件为常驻 adapter 通过 2-turn smoke。
-- **M11**：v1 文档重建与旧过程文档清理已完成（2026-12-17）；**M12** 发布流水线 + 公网部署硬化、**M13** v1 发布、**M14** 自举尚未开始。
-- Runtime：Claude Code / Codex / Pi / DSH 符合常驻标准；OpenCode 正在常驻整改（task-121，`serve --stdio`），完成前不算合规正式接入；Pi 真机回合尚未补齐验收。
-- 已知边界：token 丢失暂无 CLI 找回/重置；无桌面端/安装包；容器/镜像/exec 不在 v1（见 [docs/future](docs/future/README.md)）；图片上送/富文本 token、boss 全文搜索等后置；无成本统计面板；公网直连 TLS 证书/自动部署硬化尚未完成。
+- **M10 已完成（工程侧）**：`project-playbook` 已落为第 7 个内置 skill；首轮 prompt/skill 评测已收尾，裁决 **`inconclusive`**（4 valid / 2 timeout；当时为 one-shot adapter，provisional；不 promote/reject），boss 已决定暂停 prompt/skill 深度测评，Frame v0 留档为可选方法；**OpenCode 常驻整改已完成（commit `c8fbab9`）**——per-agent 常驻 `opencode serve --stdio`（v2 HTTP+SSE），**`opencode run` one-shot 路径已删除、不保留 fallback**；真实 2-turn smoke 通过（同 session/同 server、MCP 工具、instructions marker、stop→start 恢复），M10 收口条件已满足（标准见 [docs/runtime-integration-standard.md](docs/runtime-integration-standard.md)，收口记录与边界见 [docs/stage5/m10-closeout.md](docs/stage5/m10-closeout.md)）。
+- **M11–M13 已完成（2026-12-17）**：M11 文档重建与旧过程文档清理；**M12** 发布流水线 + 公网部署硬化（GitHub Actions `v*`、Caddy Let's Encrypt TLS、systemd、备份与自动回滚、公网直连 Node + MCP/SSE 验收，见 [M12 验收记录](docs/stage5/m12-acceptance.md)）；**M13 v1.0.0 已发布并部署到 https://43-153-79-19.sslip.io**（见 [release notes](docs/release-notes/v1.0.0.md)）。**M14** 自举待 boss 实际开始使用生产实例后启动。
+- Runtime：Claude Code / Codex / Pi / DSH / OpenCode 均已接入 per-agent 常驻 driver（OpenCode 于 M10 完成常驻整改，`opencode serve --stdio`，`opencode run` 路径已删除、不保留 fallback）；Pi 真机回合尚未补齐验收。
+- 已知边界：token 丢失暂无 CLI 找回/重置；无桌面端/安装包；容器/镜像/exec 不在 v1（见 [docs/future](docs/future/README.md)）；图片上送/富文本 token、boss 全文搜索等后置；无成本统计面板；OpenCode 常驻 driver 的真实 mid-turn steer/cancel、`permission.asked` 与敏感文件读取未真机实测（fake server 单测覆盖），默认 `workspace-write` 拒绝 bash/shell（`danger-full-access` 显式 opt-in）；生产为单机部署（无 HA/异地备份），Caddy 负责 TLS 自动续期。
 - 许可证：仓库当前**没有 LICENSE 文件**，待 boss 决定；在添加前请勿假定可用许可（见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
 
 ## 参与与安全

@@ -10,7 +10,7 @@
 
 > 没有安装任何 runtime 时：开发/演示可用 `AG_E2E_FAKE_RUNTIME=1` 启动 hub，会出现一个 `fake` runtime（不调真实模型，但消息/审批/验收流程都能走）。
 
-> 可选 runtime 包括 Claude Code / Codex / Pi / DSH / OpenCode。**OpenCode 正在做常驻整改（task-121，`serve --stdio`），只接受 persistent、不接受 one-shot / fallback，完成前不算合规正式接入**；其免费模型（`opencode/deepseek-v4.1-flash-free` 等）与配置细节见 [`runtime.md`](../runtime.md)。
+> 可选 runtime 包括 Claude Code / Codex / Pi / DSH / OpenCode。**OpenCode 已完成常驻整改（M10，`opencode serve --stdio`），与其它 runtime 一样只接受 persistent、不接受 one-shot / fallback**；其免费模型（`opencode/deepseek-v4.1-flash-free` 等）与配置细节见 [`runtime.md`](../runtime.md)。
 
 ## 2. 界面地图
 
@@ -34,7 +34,7 @@
 - `/setup` 8 步：01–04 介绍 → 05 执行节点 → **06 创建秘书（必选；名称默认 `Old Humpy`、可改/refresh，runtime/model/provider、**人格模板**默认 `secretary-default`（低自主助理/文书定位，可改/另存）、默认 skill `managing-up`）** → 07 可选首个 leader（名称/refresh、节点、runtime/model、**人格模板**默认 `leader-design-veteran`，可改/另存）→ 08 可选首个项目（默认名 + 自动 git；07/08 可跳过）。
 - Leader 配置页（`/leaders/:id/config`，5 个分区）：基础（runtime/模型/provider/语言/继承/工作区/默认项目）、提示词/人格（固定层只读预览 + 5 内置模板选择/另存 + Prompt Preview）、Skills（当前 7 内置 skills、leader 默认 6；+ 自建/改；权限矩阵见下）、工具与权限（含 max_niuma）、团队；
 - **角色层与 Skills（当前 prompt-v6）**：固定 L0（平台介绍 + 协作流程 + `Terms we use` 术语表 + hardRules）→ 可编辑 Persona（5 内置模板：`leader-design-veteran`[默认] / `leader-eng-pragmatic` / `leader-product-delivery` / `secretary-default` / `niuma-default`）→ Skills（**7 内置**：`platform-model`、`managing-up`、`team-delivery`、`task-execution`、`task-framing`、`project-playbook`、`review-practice`；**leader 默认 6**（除 `review-practice`）、secretary 仅 `managing-up`、niuma 无默认）。prompt-v6 追加：Brief 后信任 niuma、不反复 check-in、等 Handback 再 review；校验/审查用不同模型家族（独立性优先于大小/价格；无则说明+独立证据）。退役 6：`secretary-duty` / `boss-alignment` / `team-roles` / `git-workflow` / `requirement-design` / `boss-communication` 旧别名。secretary 可改/删 platform 固定外一切；leader 可改/删 leader-created；`defaultSelected` 仅 boss；niuma 不可。`knowledge/boss/` 为 **leader + secretary 可读/写/删**（niuma 不可）。详见 [collaboration.md](../collaboration.md)、[glossary.md](../glossary.md)。
-- **评测/运行状态**：prompt/skill 首轮评测已收尾（`inconclusive`；provisional），boss 已决定暂停 prompt/skill 深度测评，Frame v0 留档可选；**OpenCode 常驻整改实现中（task-121，`serve --stdio`）**，不接受 one-shot、不保留 fallback（详见 [runtime.md](../runtime.md) 与 [stage5/README.md](../stage5/README.md)）。
+- **评测/运行状态**：prompt/skill 首轮评测已收尾（`inconclusive`；provisional），boss 已决定暂停 prompt/skill 深度测评，Frame v0 留档可选；**OpenCode 常驻整改已完成（M10，`opencode serve --stdio`）**，不接受 one-shot、不保留 fallback（详见 [runtime.md](../runtime.md) 与 [stage5/m10-closeout.md](../stage5/m10-closeout.md)）。
 - 保存后下一次对话生效；配置变更有审计记录，可在 API `GET /agents/{id}/config/audits` 查看并回滚。
 
 ## 3. 和 agent 对话
@@ -98,6 +98,6 @@ leader 需要你做决定时，会在 Leader 房间发**消息卡**；**同一 l
 
 - token 丢失且无法登录时，只能重置数据目录（会丢数据）；
 - 未实现桌面端/安装包：从源码 `make build` 后运行；
-- 容器/镜像能力不在 v1（见 [future](../future/README.md)）；Pi 真机回合尚未补齐验收；OpenCode 常驻整改实现中（task-121，`serve --stdio`；不接受 one-shot / fallback）；
-- 图片上送/消息富文本 token、项目/知识 boss 全文搜索、成本统计面板为已知后置；公网 TLS/部署硬化（M12）尚未完成；
+- 容器/镜像能力不在 v1（见 [future](../future/README.md)）；Pi 真机回合尚未补齐验收；OpenCode 常驻整改已完成（M10，`opencode serve --stdio`；不接受 one-shot / fallback），真实 mid-turn steer/cancel、`permission.asked` 与敏感文件读取尚未真机实测（见 [m10-closeout.md](../stage5/m10-closeout.md)）；
+- 图片上送/消息富文本 token、项目/知识 boss 全文搜索、成本统计面板为已知后置；公网 TLS/部署硬化（M12）已完成，v1.0.0 已发布并部署；
 - token 丢失且无法登录只能重置数据目录；排障以日志与运行状态为主（见 [troubleshooting.md](troubleshooting.md)）。

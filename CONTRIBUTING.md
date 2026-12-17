@@ -21,7 +21,7 @@ make dev         # Vite HMR + hub 热重载（.dev/data）
 
 - [AGENTS.md](AGENTS.md)：架构分层（Hub 提供能力，协作习惯放指引）、数据目录规则、runtime 接入标准（**per-agent 常驻 driver；不接受 one-shot，不保留 fallback**）。
 - [docs/README.md](docs/README.md)：v1 文档索引；[docs/architecture.md](docs/architecture.md)、[docs/collaboration.md](docs/collaboration.md)、[docs/runtime.md](docs/runtime.md) 是当前实现摘要。
-- 文档与代码行为同步更新；不要写未完成功能为已完成（OpenCode 常驻整改、M12 部署硬化进行中/未做需如实标注）。
+- 文档与代码行为同步更新；不要写未完成功能为已完成（M10、M12、M13 已完成，见 [M10 收口](docs/stage5/m10-closeout.md)、[M12 验收](docs/stage5/m12-acceptance.md) 与 [release notes](docs/release-notes/v1.0.0.md)；M14 自举待 boss 实际开始使用）。
 
 ## 开发原则
 

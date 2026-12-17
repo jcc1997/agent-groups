@@ -1,6 +1,8 @@
 # M9 内置人格与固定文案审核稿（中英对照）
 
-- 状态：**M9 内置人格与固定文案审核稿（2026-12-17；M9 已通过 boss 审阅）**。本文把 M9 当前内置的固定 L0 文案与 5 个内置 persona 的英文原文、中文对照放在一处，供 boss 在 M9 审核时看全；**M10 首批评测进行中（尚未有结果）**。
+> **后续状态（2026-12-17 收口）**：M10 已完成（OpenCode 常驻整改收口见 [m10-closeout.md](m10-closeout.md)）；首轮 pilot 已收尾，裁决 `inconclusive`（provisional one-shot adapter；不 promote/reject），boss 已决定暂停 prompt/skill 深度测评、Frame v0 留档为可选方法（[report.md](evals/frame-v0-pilot-subq/report.md)）。下文 M9 审核时点内容（含“M10 首批评测进行中”）保留为历史。
+
+- 状态：**M9 内置人格与固定文案审核稿（2026-12-17；M9 已通过 boss 审阅）**。本文把 M9 当前内置的固定 L0 文案与 5 个内置 persona 的英文原文、中文对照放在一处，供 boss 在 M9 审核时看全；**M10 首批评测进行中（尚未有结果；历史状态，后续已收尾，见上方）**。
 - 事实来源：以下英文原文逐字复制当前工作树的内容文件；**中文对照仅供审核，不进入 prompt**。模型实际收到的只有英文原文；`manifest.json` 里的中文 `name` / `description` 仅用于 UI 选择器与种子说明，不在 persona 正文里。
   - 固定 L0：`internal/domain/agents/prompts/platform-intro.md`、`internal/domain/agents/prompts/collaboration-workflow.md`
   - 5 个内置 persona：`internal/domain/agents/personas/*.md` + `internal/domain/agents/personas/manifest.json`
