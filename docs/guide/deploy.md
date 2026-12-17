@@ -37,6 +37,15 @@ ssh cloud 'systemctl restart agent-groups-hub'
 - 空 model 默认免费 `opencode/deepseek-v4.1-flash-free`，无需 API key；付费 provider 凭据走 hub/node 环境变量（adapter 不读全局 `opencode auth login`）。
 - 验证与证据见 [M12 验收记录 §5](../stage5/m12-acceptance.md)。
 
+#### OpenCode Go 凭据（2026-12-17 已配）
+
+- **不读** `opencode auth login` 的全局登录态（per-agent 隔离 HOME）；凭据走 hub/node 进程 env：
+  `/etc/agent-groups/opencode.env`（0600，`OPENCODE_API_KEY=<key>`）+ drop-in
+  `/etc/systemd/system/agent-groups-hub.service.d/10-opencode-env.conf`（`EnvironmentFile=`）
+  → `systemctl daemon-reload && systemctl restart agent-groups-hub`。
+- 重启后 hub 与 local node 的 `/proc/<pid>/environ` 均应含 `OPENCODE_API_KEY=`（不要打印值）；
+  用 `opencode-go/subq-savant-1.4-free`（provider `opencode-go`）跑 2-turn smoke 验证（见 [M12 验收记录 §6](../stage5/m12-acceptance.md)）。
+
 
 ## 3. GitHub Actions 发布流水线
 
