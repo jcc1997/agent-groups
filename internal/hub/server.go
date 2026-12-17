@@ -264,12 +264,7 @@ func (s *Server) guardLocalHost(next http.Handler) http.Handler {
 		return next // server mode: the reverse proxy owns host validation
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hostname := r.Host
-		if h, _, err := net.SplitHostPort(r.Host); err == nil {
-			hostname = h
-		}
-		hostname = strings.Trim(hostname, "[]")
-		if hostname != "" && !isLoopbackHost(hostname) {
+		if !s.hostAllowed(r.Host) {
 			writeError(w, shared.Forbidden("host is not allowed"))
 			return
 		}
@@ -281,9 +276,49 @@ func (s *Server) guardLocalHost(next http.Handler) http.Handler {
 	})
 }
 
+// publicOrigin parses and validates the configured externally reachable origin.
+// It is only used for the loopback-host guard: deployments behind a reverse
+// proxy bind to 127.0.0.1, but browsers and remote nodes arrive with the public
+// Host header / Origin.
+func (s *Server) publicOrigin() *url.URL {
+	raw := strings.TrimSpace(s.cfg.Server.PublicURL)
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return nil
+	}
+	if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
+		return nil
+	}
+	return u
+}
+
+func hostnameOnly(host string) string {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return strings.ToLower(strings.Trim(host, "[]"))
+}
+
+// hostAllowed accepts loopback Host headers (local UI/CLI/tests) and the exact
+// hostname from server.public_url (reverse-proxied public deployment). Any
+// other Host is rejected to prevent DNS-rebinding.
+func (s *Server) hostAllowed(host string) bool {
+	hostname := hostnameOnly(host)
+	if hostname == "" || isLoopbackHost(hostname) {
+		return true
+	}
+	if u := s.publicOrigin(); u != nil && strings.EqualFold(hostname, u.Hostname()) {
+		return true
+	}
+	return false
+}
+
 // originAllowed validates the browser Origin header (D3 §3.2 "校验 Origin/Host"):
-// loopback origins (or the configured host) only; clients without Origin (curl,
-// agent MCP clients) are allowed.
+// loopback origins, the configured server host, or the configured public origin;
+// clients without Origin (curl, agent MCP clients) are allowed.
 func (s *Server) originAllowed(r *http.Request) bool {
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
 	if origin == "" {
@@ -300,7 +335,12 @@ func (s *Server) originAllowed(r *http.Request) bool {
 	if isLoopbackHost(host) {
 		return true
 	}
-	if s.cfg.Server.Host != "" && host == s.cfg.Server.Host {
+	if s.cfg.Server.Host != "" && strings.EqualFold(host, strings.Trim(s.cfg.Server.Host, "[]")) {
+		return true
+	}
+	if pu := s.publicOrigin(); pu != nil &&
+		strings.EqualFold(u.Scheme, pu.Scheme) &&
+		strings.EqualFold(host, pu.Hostname()) {
 		return true
 	}
 	return false
