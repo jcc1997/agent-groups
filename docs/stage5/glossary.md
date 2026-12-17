@@ -1,0 +1,61 @@
+# Agent-facing Glossary（协作术语表候选 v0）
+
+- 状态：**候选，待 boss 审**（2026-12-17）；不是 prompt；尚未把现有 prompt/skill 全部改成引用本表。
+- **只收 agent 需要理解并使用的协作术语**。产品/平台概念（Persona、Skill、Acceptance、Task、Requirement 等）不进这张表，留在各自工具/文档里。
+- 英文词用于 prompt / skill；中文只用于审核与说明。一个词只有一个含义；prompt/skill 可以直接引用（如 “write a Brief”），不再各写一套解释。
+- **不与评测 Frame 撞名**：`prompt-skill-frame.md` 的 Frame v0 是内部评测方法，不面向 agent，本表不收录；内部文档改称 **Eval Frame / 评测 Frame v0**。本表里的 **Frame** 专指 leader 接任务时的定框产物。
+
+## 关系
+
+**Frame**（leader 先定框）→ **Brief**（leader 给 niuma 的活）→ **Report**（niuma 交回的结果）→ **Rollup**（leader 给 boss 的结论）。**Playbook** 是项目自己长出来的、覆盖整个 workflow 的活文档。
+
+## 术语
+
+### Frame
+
+- **是什么**：leader 在接到任务时、动手做计划或写 Brief 之前，对这道题的简短定框。
+- **包含**：outcome（要什么结果、为谁、为什么现在）、done（结果、检查、证据）、这一轮做什么/不做什么、约束、假设与未知。
+- **不是**：不是计划；不是问卷；不是给 boss 的 Rollup。
+- **谁/何时**：leader 在任务刚进来时写；用来塑造 Brief 和验收口径；事实变了就更新。
+- **来源**：`task-framing` skill。
+
+### Brief
+
+- **是什么**：leader 交给 niuma 的一次任务指派。
+- **包含**：goal、scope、acceptance check、constraints 或 deadline。
+- **不是**：不是背景介绍或随便一条聊天消息；不是 Rollup。
+- **谁/何时**：leader 写、niuma 执行；可以写在 task / room / 给 niuma 的消息里。
+- **下一步**：niuma 按 Brief 工作 → 交 Report。
+
+### Report
+
+- **是什么**：niuma 对一个 Brief 的交付回复。
+- **包含**：先说 result，再给 evidence，最后说 unresolved 或需要决定的事。
+- **不是**：不是 activity log 或进度流水账；不隐藏失败与未完成项。
+- **谁/何时**：niuma → leader；leader 据此 review，再决定 Rollup 或追问。
+
+### Rollup
+
+- **是什么**：leader 向 boss 做的结论式汇报（阶段性、完成后或需要 boss 拍板时）。
+- **包含**：conclusion；options 与 trade-off，加你的 recommendation；risks；需要 boss 拍板的事。
+- **不是**：不是原始 activity log；不是把 niuma 的 Report 原样转发。
+- **谁/何时**：leader → boss；之后由 boss 定方向/拍板。
+
+### Playbook
+
+- **是什么**：项目自己长出来、持续演进的“怎么运转”文档——它的**核心是 workflow**：工作如何从 request / idea 走到 finished、accepted 的结果（阶段、谁做什么、在哪里交接和决策、完成前要过哪些检查）；周围是 tools、quality bar 和日常 routines。
+- **不是**：不是平台预置的方法论；不是一次性的计划；不是某个人脑子里的默认习惯。
+- **怎么变**：从真实工作里发现做法 → 当提案试用 → 写进项目知识 / skills → 按真实使用修订或淘汰；参考行业成熟做法但不照抄。
+- **谁/何时**：leader 拥有、团队共同改进；决定工作怎么做的所有时刻都参考它。`project-playbook` skill 负责引导它生长（M10）。
+
+## 用法约定
+
+- 用大写术语原名（Frame / Brief / Report / Rollup / Playbook），不要用 summary、task brief、report 等近义词混着指同一件事。
+- **Frame vs Brief**：Frame 是“这道题是什么、什么算赢”；Brief 是“你这次具体做什么”。
+- **Report vs Rollup**：Report 是 niuma → leader；Rollup 是 leader → boss。
+- 不新增平台对象/字段来表示这些词；它们首先是**协作语言**，落地仍是 room 消息、task、requirement 或 knowledge 里的内容。
+
+## 不进本表
+
+- Persona、Skill、Acceptance、Task、Requirement、Room、Knowledge、运行时的名字、工具名：这些是平台/产品词汇，在各自文档或工具描述里有定义，不需要 agent 用这组协作术语来理解。
+- 评测 Frame v0（Eval Frame）：给我们的评测流程用，不进 agent prompt，也不属于本表。
