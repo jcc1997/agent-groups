@@ -446,6 +446,12 @@ func (s *fakeServer) runTurn(sid, text string, turnNo int, rt *runningTurn) {
 		}
 	}
 	if os.Getenv("FAKE_OPENCODE_CRASH_ON_PROMPT") == "1" {
+		// Give the prompt HTTP response a moment to reach the driver before the
+		// server dies. Otherwise the driver may legitimately see the request
+		// fail with EOF (before an active turn exists) instead of observing an
+		// active turn that dies with RUNTIME_EXIT; the latter is what this
+		// fixture is meant to exercise.
+		time.Sleep(200 * time.Millisecond)
 		os.Exit(2)
 	}
 	if os.Getenv("FAKE_OPENCODE_HANG_FIRST") == "1" && s.bumpCounter("hang") == 1 {
