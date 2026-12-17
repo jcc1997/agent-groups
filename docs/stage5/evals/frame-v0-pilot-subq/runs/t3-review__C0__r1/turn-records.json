@@ -1,0 +1,45 @@
+[
+  {
+    "agentId": "patient-daniel",
+    "deliveryId": "dlv_20261217T110555_49d0af9e",
+    "messages": [
+      {
+        "kind": "text",
+        "roomId": "room_20261217T110554_40763f01",
+        "seq": 1
+      }
+    ],
+    "mode": "followup",
+    "phase": "start",
+    "roomId": "room_20261217T110554_40763f01",
+    "traceId": "3d7a15e6611810f4024987edd4920646",
+    "turn": {
+      "startedAt": "2026-12-17T11:05:55Z"
+    }
+  },
+  {
+    "agentId": "patient-daniel",
+    "phase": "end",
+    "toolCalls": [
+      {
+        "argsSummary": "messages,roomId",
+        "durationMs": 1,
+        "errorCode": "",
+        "name": "room_say",
+        "status": "ok"
+      }
+    ],
+    "turn": {
+      "deliveryIds": [
+        "dlv_20261217T110555_49d0af9e"
+      ],
+      "durationMs": 92414,
+      "endedAt": "2026-12-17T11:07:28Z",
+      "outcome": "completed",
+      "roomId": "room_20261217T110554_40763f01",
+      "runtime": "opencode",
+      "runtimeVersion": "opencode v2.6.0",
+      "sessionId": "ses_d7c51e23cffeT7Ja3m6AO09f4Z"
+    }
+  }
+]

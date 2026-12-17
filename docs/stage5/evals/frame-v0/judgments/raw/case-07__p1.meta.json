@@ -1,0 +1,25 @@
+{
+  "case": "case-07",
+  "pass": "p1",
+  "task": "t4-note",
+  "rep": 1,
+  "judge_model": "opencode/mimo-v2.6-flash-free",
+  "input_sha256": "9508b5b4c00062e544ee25d205c791483c63d7792dba0176a68fccc0377464f2",
+  "started_at": "2026-12-17T10:25:09.310Z",
+  "duration_ms": 1221,
+  "exit_code": 1,
+  "signal": null,
+  "timed_out": false,
+  "session_ids": [
+    "ses_d7c773569ffeDNjZwjbMg6ZFSY"
+  ],
+  "event_errors": [
+    "{\"type\":\"provider.quota\",\"message\":\"Free usage limit reached. Free models work in OpenCode (https://opencode.ai); subscribe to OpenCode Go to keep going: https://opencode.ai/go?utm_source=gateway&utm_medium=refusal&utm_campaign=free-limit\",\"status\":429,\"response\":{\"body\":\"{\\\"type\\\":\\\"error\\\",\\\"error\\\":{\\\"type\\\":\\\"FreeUsageLimitError\\\",\\\"message\\\":\\\"Free usage limit reached. Free models work in Ope"
+  ],
+  "raw_jsonl": "judgments/raw/case-07__p1.jsonl",
+  "raw_text": "judgments/raw/case-07__p1.txt",
+  "parse_ok": false,
+  "parse_error": "provider.quota: Free usage limit reached (opencode free model; judge call failed before any answer; no retry, no score)",
+  "stderr_excerpt": "",
+  "failure_class": "provider.quota"
+}

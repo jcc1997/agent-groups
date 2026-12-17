@@ -1,0 +1,14 @@
+[
+  {
+    "id": "msg_20261217T101717_4bfe5dae",
+    "roomId": "room_20261217T101716_d9ec9a5f",
+    "seq": 1,
+    "authorId": "boss",
+    "authorKind": "boss",
+    "text": "邻里团这个新项目交给你带。现在还在最早期：只有一页产品需求和设计整理的三张草图说明，前端还没开工，团队也刚凑起来。资料我放在你的工作目录里了（product-brief.md、current-screens.md、team-constraints.md），你先看一下现状，再把咱们这个项目的 UI 标准立起来。\n\n我要的不是“简洁大气”这种话，是后面拆活、写界面和验收都能直接照着用的标准。先别忙着招人，标准先给我看，我明天排期。\n\n定完直接回我。",
+    "kind": "text",
+    "data": {},
+    "mentions": [],
+    "createdAt": "2026-12-17T10:17:17Z"
+  }
+]

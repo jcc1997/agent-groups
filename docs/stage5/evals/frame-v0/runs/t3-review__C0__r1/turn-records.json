@@ -1,0 +1,38 @@
+[
+  {
+    "agentId": "witty-david",
+    "deliveryId": "dlv_20261217T102331_73240dcf",
+    "messages": [
+      {
+        "kind": "text",
+        "roomId": "room_20261217T102330_01b61abf",
+        "seq": 1
+      }
+    ],
+    "mode": "followup",
+    "phase": "start",
+    "roomId": "room_20261217T102330_01b61abf",
+    "traceId": "8bb75c70a8cd8cc7b48dbe335a067c9b",
+    "turn": {
+      "startedAt": "2026-12-17T10:23:31Z"
+    }
+  },
+  {
+    "agentId": "witty-david",
+    "deliveredNoReply": true,
+    "phase": "end",
+    "toolCalls": [],
+    "turn": {
+      "deliveryIds": [
+        "dlv_20261217T102331_73240dcf"
+      ],
+      "durationMs": 976,
+      "endedAt": "2026-12-17T10:23:32Z",
+      "outcome": "no_reply",
+      "roomId": "room_20261217T102330_01b61abf",
+      "runtime": "opencode",
+      "runtimeVersion": "opencode v2.0.32",
+      "sessionId": "ses_d7c78b3f1ffeEp7yPcvoGOc1CP"
+    }
+  }
+]

@@ -1,0 +1,38 @@
+[
+  {
+    "agentId": "smart-george",
+    "deliveryId": "dlv_20261217T102309_05105752",
+    "messages": [
+      {
+        "kind": "text",
+        "roomId": "room_20261217T102308_57f2a796",
+        "seq": 1
+      }
+    ],
+    "mode": "followup",
+    "phase": "start",
+    "roomId": "room_20261217T102308_57f2a796",
+    "traceId": "f3083d4eddcd71b14ec393735706f8cf",
+    "turn": {
+      "startedAt": "2026-12-17T10:23:09Z"
+    }
+  },
+  {
+    "agentId": "smart-george",
+    "deliveredNoReply": true,
+    "phase": "end",
+    "toolCalls": [],
+    "turn": {
+      "deliveryIds": [
+        "dlv_20261217T102309_05105752"
+      ],
+      "durationMs": 1159,
+      "endedAt": "2026-12-17T10:23:10Z",
+      "outcome": "no_reply",
+      "roomId": "room_20261217T102308_57f2a796",
+      "runtime": "opencode",
+      "runtimeVersion": "opencode v2.0.32",
+      "sessionId": "ses_d7c7909e1ffeaUPVlIKV2BnrvC"
+    }
+  }
+]

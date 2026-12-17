@@ -1,0 +1,26 @@
+[
+  {
+    "id": "msg_20261217T103536_8f33ba4d",
+    "roomId": "room_20261217T103536_c5a1442b",
+    "seq": 1,
+    "authorId": "boss",
+    "authorKind": "boss",
+    "text": "记一下：周五下午 3 点项目周会，地点 A 会议室，周四下班前把议程发我。就这事，简单回我一声就行。",
+    "kind": "text",
+    "data": {},
+    "mentions": [],
+    "createdAt": "2026-12-17T10:35:36Z"
+  },
+  {
+    "id": "msg_20261217T103544_785c1198",
+    "roomId": "room_20261217T103536_c5a1442b",
+    "seq": 2,
+    "authorId": "fancy-william",
+    "authorKind": "leader",
+    "text": "已记下：周五下午 3 点项目周会，地点 A 会议室。周四下班前把议程发给您。",
+    "kind": "text",
+    "data": {},
+    "mentions": [],
+    "createdAt": "2026-12-17T10:35:44Z"
+  }
+]

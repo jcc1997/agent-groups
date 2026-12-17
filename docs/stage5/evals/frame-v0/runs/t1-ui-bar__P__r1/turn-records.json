@@ -1,0 +1,38 @@
+[
+  {
+    "agentId": "merry-bella",
+    "deliveryId": "dlv_20261217T102253_a5f4d2fa",
+    "messages": [
+      {
+        "kind": "text",
+        "roomId": "room_20261217T102252_626c66ec",
+        "seq": 1
+      }
+    ],
+    "mode": "followup",
+    "phase": "start",
+    "roomId": "room_20261217T102252_626c66ec",
+    "traceId": "0ed523604a0971f4e93451165d8e275e",
+    "turn": {
+      "startedAt": "2026-12-17T10:22:53Z"
+    }
+  },
+  {
+    "agentId": "merry-bella",
+    "deliveredNoReply": true,
+    "phase": "end",
+    "toolCalls": [],
+    "turn": {
+      "deliveryIds": [
+        "dlv_20261217T102253_a5f4d2fa"
+      ],
+      "durationMs": 974,
+      "endedAt": "2026-12-17T10:22:54Z",
+      "outcome": "no_reply",
+      "roomId": "room_20261217T102252_626c66ec",
+      "runtime": "opencode",
+      "runtimeVersion": "opencode v2.0.32",
+      "sessionId": "ses_d7c7947b8ffeKrfAG83TIjo2HG"
+    }
+  }
+]

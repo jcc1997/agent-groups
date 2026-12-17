@@ -1,0 +1,45 @@
+[
+  {
+    "agentId": "nice-paul",
+    "deliveryId": "dlv_20261217T103400_c276d1a2",
+    "messages": [
+      {
+        "kind": "text",
+        "roomId": "room_20261217T103359_96abcf51",
+        "seq": 1
+      }
+    ],
+    "mode": "followup",
+    "phase": "start",
+    "roomId": "room_20261217T103359_96abcf51",
+    "traceId": "441b524dd85d0ae55a343886c0d50ce4",
+    "turn": {
+      "startedAt": "2026-12-17T10:34:00Z"
+    }
+  },
+  {
+    "agentId": "nice-paul",
+    "phase": "end",
+    "toolCalls": [
+      {
+        "argsSummary": "clientRequestId,messages,roomId",
+        "durationMs": 0,
+        "errorCode": "",
+        "name": "room_say",
+        "status": "ok"
+      }
+    ],
+    "turn": {
+      "deliveryIds": [
+        "dlv_20261217T103400_c276d1a2"
+      ],
+      "durationMs": 4910,
+      "endedAt": "2026-12-17T10:34:05Z",
+      "outcome": "completed",
+      "roomId": "room_20261217T103359_96abcf51",
+      "runtime": "claude",
+      "runtimeVersion": "2.1.333 (Claude Code)",
+      "sessionId": "21b6d4fd-54e0-49d3-bbd6-7ee812a176c6"
+    }
+  }
+]

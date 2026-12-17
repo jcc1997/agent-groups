@@ -1,0 +1,12 @@
+<view class="page">
+  <view class="filter-bar">
+    <view class="filter-tab {{filter === 'all' ? 'active' : ''}}" data-filter="all" bindtap="onFilter">全部</view>
+    <view class="filter-tab {{filter === 'pending' ? 'active' : ''}}" data-filter="pending" bindtap="onFilter">待自提</view>
+    <view class="filter-tab {{filter === 'done' ? 'active' : ''}}" data-filter="done" bindtap="onFilter">已完成</view>
+  </view>
+  <view wx:if="{{orders.length === 0}}" class="empty">暂无数据</view>
+  <view wx:for="{{orders}}" wx:key="id" class="order-card">
+    <view class="order-title">{{item.title}}</view>
+    <view class="order-status">{{item.statusText}}</view>
+  </view>
+</view>

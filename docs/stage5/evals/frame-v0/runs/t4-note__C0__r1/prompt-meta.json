@@ -1,0 +1,19 @@
+{
+  "agentId": "friendly-jane",
+  "role": "leader",
+  "roleTemplate": "general",
+  "runtime": "opencode",
+  "model": "opencode/deepseek-v4.1-flash-free",
+  "cwd": "/tmp/ag-frame-v0/run-t4-note-C0-r1-MXRECH7L/workspace/friendly-jane",
+  "maxNiuma": 5,
+  "injected": true,
+  "bytes": 10338,
+  "skillMode": "prompt",
+  "skillIds": [
+    "managing-up",
+    "platform-model",
+    "task-execution",
+    "task-framing",
+    "team-delivery"
+  ]
+}

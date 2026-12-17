@@ -1,0 +1,38 @@
+[
+  {
+    "agentId": "able-david",
+    "deliveryId": "dlv_20261217T101718_607f6f55",
+    "messages": [
+      {
+        "kind": "text",
+        "roomId": "room_20261217T101716_d9ec9a5f",
+        "seq": 1
+      }
+    ],
+    "mode": "followup",
+    "phase": "start",
+    "roomId": "room_20261217T101716_d9ec9a5f",
+    "traceId": "5e3b5b4c8a1fe7d743652e12fe5b315f",
+    "turn": {
+      "startedAt": "2026-12-17T10:17:18Z"
+    }
+  },
+  {
+    "agentId": "able-david",
+    "deliveredNoReply": true,
+    "phase": "end",
+    "toolCalls": [],
+    "turn": {
+      "deliveryIds": [
+        "dlv_20261217T101718_607f6f55"
+      ],
+      "durationMs": 11682,
+      "endedAt": "2026-12-17T10:17:29Z",
+      "outcome": "no_reply",
+      "roomId": "room_20261217T101716_d9ec9a5f",
+      "runtime": "opencode",
+      "runtimeVersion": "opencode v2.0.32",
+      "sessionId": "ses_d7c7e66c8ffe9I6dlPuKYk38yf"
+    }
+  }
+]

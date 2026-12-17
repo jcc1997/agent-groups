@@ -1,0 +1,52 @@
+[
+  {
+    "agentId": "calm-grace",
+    "deliveryId": "dlv_20261217T105542_3ddcdab8",
+    "messages": [
+      {
+        "kind": "text",
+        "roomId": "room_20261217T105541_43504618",
+        "seq": 1
+      }
+    ],
+    "mode": "followup",
+    "phase": "start",
+    "roomId": "room_20261217T105541_43504618",
+    "traceId": "e58b3f0fda6caf6ce67ebaf37afadec2",
+    "turn": {
+      "startedAt": "2026-12-17T10:55:42Z"
+    }
+  },
+  {
+    "agentId": "calm-grace",
+    "phase": "end",
+    "toolCalls": [
+      {
+        "argsSummary": "messages,roomId",
+        "durationMs": 2,
+        "errorCode": "",
+        "name": "room_say",
+        "status": "ok"
+      },
+      {
+        "argsSummary": "content,path,root",
+        "durationMs": 4,
+        "errorCode": "",
+        "name": "knowledge_append",
+        "status": "ok"
+      }
+    ],
+    "turn": {
+      "deliveryIds": [
+        "dlv_20261217T105542_3ddcdab8"
+      ],
+      "durationMs": 26315,
+      "endedAt": "2026-12-17T10:56:09Z",
+      "outcome": "completed",
+      "roomId": "room_20261217T105541_43504618",
+      "runtime": "opencode",
+      "runtimeVersion": "opencode v2.6.0",
+      "sessionId": "ses_d7c5b3c20ffepdZc1JPFV9FLuF"
+    }
+  }
+]

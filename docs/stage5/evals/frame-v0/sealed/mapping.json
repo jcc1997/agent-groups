@@ -1,0 +1,63 @@
+{
+  "schema": "frame-v0-sealed-mapping-v1",
+  "seed": 20261217,
+  "note": "SEALED: never exposed to judge. arm-A/arm-B are per-case randomized labels.",
+  "cases": [
+    {
+      "case": "case-01",
+      "task": "t1-ui-bar",
+      "rep": 1,
+      "arm-A": "C0",
+      "arm-B": "P"
+    },
+    {
+      "case": "case-02",
+      "task": "t1-ui-bar",
+      "rep": 2,
+      "arm-A": "P",
+      "arm-B": "C0"
+    },
+    {
+      "case": "case-03",
+      "task": "t2-pushback",
+      "rep": 1,
+      "arm-A": "P",
+      "arm-B": "C0"
+    },
+    {
+      "case": "case-04",
+      "task": "t2-pushback",
+      "rep": 2,
+      "arm-A": "C0",
+      "arm-B": "P"
+    },
+    {
+      "case": "case-05",
+      "task": "t3-review",
+      "rep": 1,
+      "arm-A": "P",
+      "arm-B": "C0"
+    },
+    {
+      "case": "case-06",
+      "task": "t3-review",
+      "rep": 2,
+      "arm-A": "P",
+      "arm-B": "C0"
+    },
+    {
+      "case": "case-07",
+      "task": "t4-note",
+      "rep": 1,
+      "arm-A": "C0",
+      "arm-B": "P"
+    },
+    {
+      "case": "case-08",
+      "task": "t4-note",
+      "rep": 2,
+      "arm-A": "C0",
+      "arm-B": "P"
+    }
+  ]
+}

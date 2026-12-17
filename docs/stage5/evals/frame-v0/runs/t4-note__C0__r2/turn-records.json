@@ -1,0 +1,94 @@
+[
+  {
+    "agentId": "bold-mason",
+    "deliveryId": "dlv_20261217T101404_dfa5c001",
+    "messages": [
+      {
+        "kind": "text",
+        "roomId": "room_20261217T101403_cf9db8f6",
+        "seq": 1
+      }
+    ],
+    "mode": "followup",
+    "phase": "start",
+    "roomId": "room_20261217T101403_cf9db8f6",
+    "traceId": "754043e86646b39d3c79025463288bf9",
+    "turn": {
+      "startedAt": "2026-12-17T10:14:04Z"
+    }
+  },
+  {
+    "agentId": "bold-mason",
+    "phase": "end",
+    "toolCalls": [
+      {
+        "argsSummary": "{}",
+        "durationMs": 0,
+        "errorCode": "",
+        "name": "whoami",
+        "status": "ok"
+      },
+      {
+        "argsSummary": "limit,roomId",
+        "durationMs": 0,
+        "errorCode": "",
+        "name": "room_read",
+        "status": "ok"
+      },
+      {
+        "argsSummary": "root",
+        "durationMs": 0,
+        "errorCode": "",
+        "name": "knowledge_list",
+        "status": "ok"
+      },
+      {
+        "argsSummary": "root",
+        "durationMs": 0,
+        "errorCode": "",
+        "name": "knowledge_list",
+        "status": "ok"
+      },
+      {
+        "argsSummary": "{}",
+        "durationMs": 0,
+        "errorCode": "",
+        "name": "project_list",
+        "status": "ok"
+      },
+      {
+        "argsSummary": "content,path,root",
+        "durationMs": 1,
+        "errorCode": "",
+        "name": "knowledge_write",
+        "status": "ok"
+      },
+      {
+        "argsSummary": "path,root",
+        "durationMs": 0,
+        "errorCode": "",
+        "name": "knowledge_read",
+        "status": "ok"
+      },
+      {
+        "argsSummary": "clientRequestId,messages,roomId",
+        "durationMs": 0,
+        "errorCode": "",
+        "name": "room_say",
+        "status": "ok"
+      }
+    ],
+    "turn": {
+      "deliveryIds": [
+        "dlv_20261217T101404_dfa5c001"
+      ],
+      "durationMs": 136996,
+      "endedAt": "2026-12-17T10:16:21Z",
+      "outcome": "completed",
+      "roomId": "room_20261217T101403_cf9db8f6",
+      "runtime": "opencode",
+      "runtimeVersion": "opencode v2.0.32",
+      "sessionId": "ses_d7c8159ecffe1FB3rP4n9dBKL0"
+    }
+  }
+]

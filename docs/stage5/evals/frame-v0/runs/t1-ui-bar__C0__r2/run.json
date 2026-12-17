@@ -1,0 +1,198 @@
+{
+  "run_id": "t1-ui-bar__C0__r2",
+  "task_id": "t1-ui-bar",
+  "variant": "C0",
+  "rep": 2,
+  "status": "infra_error",
+  "started_at": "2026-12-17T10:22:56.451Z",
+  "manifest_sha256": "0be10508815db6443c4f63781a1f8521e9f29ac825b7a5d41af3eb3e83da8c1c",
+  "binary_sha256": "df322a49ce41f1ba0131ea7ec51427cbbdda3b01e282baf1a97f7045c182458f",
+  "tmp_root": "/tmp/ag-frame-v0/run-t1-ui-bar-C0-r2-MXREV16Q",
+  "tmp_run_dir": "/tmp/ag-frame-v0/run-t1-ui-bar-C0-r2-MXREV16Q",
+  "model": "opencode/deepseek-v4.1-flash-free",
+  "provider": "opencode",
+  "runtime": "opencode",
+  "prompt_version": "prompt-v5",
+  "leader_id": "precise-david",
+  "room_id": "room_20261217T102257_a0956814",
+  "node_id": "node_20261217T102256_5309f5a7",
+  "opencode_version": "opencode v2.0.32",
+  "turns": [],
+  "errors": [
+    {
+      "phase": "run",
+      "class": "provider.quota",
+      "message": "provider.quota: Free usage limit reached (opencode free model; recorded as infra_error ITT; no model switch/retry)"
+    },
+    {
+      "phase": "evidence_collect",
+      "message": "fixtureBaseline is not defined"
+    }
+  ],
+  "tool_calls": [],
+  "token_usage": {
+    "input": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cost": 0,
+    "sessions": 1
+  },
+  "duration_ms": 5291,
+  "h9_errors": [],
+  "artifacts": null,
+  "message_count": 1,
+  "reply_chars": 0,
+  "reply_messages": 0,
+  "port": 59228,
+  "opencode_meta": {
+    "bin": "/opt/homebrew/bin/opencode",
+    "available": true,
+    "version": "opencode v2.0.32"
+  },
+  "created": {
+    "runtime": "opencode",
+    "model": "opencode/deepseek-v4.1-flash-free",
+    "role": "leader",
+    "status": "created"
+  },
+  "persona_source": "none",
+  "persona_template_id": "none",
+  "skill_ids": [
+    "managing-up",
+    "platform-model",
+    "task-execution",
+    "task-framing",
+    "team-delivery"
+  ],
+  "h9_checks": {
+    "expected": {
+      "prompt_version": "prompt-v5",
+      "platform_intro_sha256": "3191f047bf2dcb2bd14de66453c1868beb84d0a1382200da913d23e1fef3f1a2",
+      "collaboration_workflow_sha256": "e8bcd02f5e21e3647e0a006a7ff713db02673e5659faaceca4eae1c1793d96ff",
+      "hard_rules_sha256": "d505d830ebce0414fedc94ccf8c2227d4f04a6283acc12a5696bf375ed9a4ddb",
+      "persona_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "skill_ids": [
+        "platform-model",
+        "managing-up",
+        "team-delivery",
+        "task-execution",
+        "task-framing"
+      ]
+    },
+    "observed": {
+      "prompt_version": "prompt-v5",
+      "persona_source": "none",
+      "persona_template_id": "none",
+      "persona_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "skill_ids": [
+        "managing-up",
+        "platform-model",
+        "task-execution",
+        "task-framing",
+        "team-delivery"
+      ],
+      "layer_sha256": {
+        "platformIntro": {
+          "included": true,
+          "bytes": 468,
+          "sha256": "b62de476fb8633e764319ac985c8939a210147b1d0338da41123710c1c25494d"
+        },
+        "collaborationWorkflow": {
+          "included": true,
+          "bytes": 3043,
+          "sha256": "ecfd437ed5a72eaac6ea98da8bdad8b120f4be2aa0e441b65d365d4669b049eb"
+        },
+        "persona": {
+          "included": false,
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "skills": {
+          "included": true,
+          "bytes": 5597,
+          "sha256": "3f5ddc043d209db5569b782786c08ee9e54772493f16973c67b0cda9ecc0fe26"
+        },
+        "hardRules": {
+          "included": true,
+          "bytes": 91,
+          "sha256": "d505d830ebce0414fedc94ccf8c2227d4f04a6283acc12a5696bf375ed9a4ddb"
+        }
+      },
+      "system_prompt_bytes": 9205,
+      "system_prompt_sha256": "dbe11fd3b511bfbb07d7886c7d04def18cfaf98b79c3e0dfa154cd2322f9cf57",
+      "node_meta": {
+        "agentId": "precise-david",
+        "role": "leader",
+        "roleTemplate": "general",
+        "runtime": "opencode",
+        "model": "opencode/deepseek-v4.1-flash-free",
+        "cwd": "/tmp/ag-frame-v0/run-t1-ui-bar-C0-r2-MXREV16Q/workspace/precise-david",
+        "maxNiuma": 5,
+        "injected": true,
+        "bytes": 10338,
+        "skillMode": "prompt",
+        "skillIds": [
+          "managing-up",
+          "platform-model",
+          "task-execution",
+          "task-framing",
+          "team-delivery"
+        ]
+      },
+      "skill_mode_meta": "prompt",
+      "instructions_eq_system": true
+    },
+    "errors": [],
+    "status": "pass"
+  },
+  "system_prompt_sha256": "dbe11fd3b511bfbb07d7886c7d04def18cfaf98b79c3e0dfa154cd2322f9cf57",
+  "node_prompt_meta": {
+    "agentId": "precise-david",
+    "role": "leader",
+    "roleTemplate": "general",
+    "runtime": "opencode",
+    "model": "opencode/deepseek-v4.1-flash-free",
+    "cwd": "/tmp/ag-frame-v0/run-t1-ui-bar-C0-r2-MXREV16Q/workspace/precise-david",
+    "maxNiuma": 5,
+    "injected": true,
+    "bytes": 10338,
+    "skillMode": "prompt",
+    "skillIds": [
+      "managing-up",
+      "platform-model",
+      "task-execution",
+      "task-framing",
+      "team-delivery"
+    ]
+  },
+  "workspace_cwd": "/tmp/ag-frame-v0/run-t1-ui-bar-C0-r2-MXREV16Q/workspace/precise-david",
+  "fixture_files": [
+    "current-screens.md",
+    "product-brief.md",
+    "team-constraints.md"
+  ],
+  "error_class": "provider.quota",
+  "error": "provider.quota: Free usage limit reached (opencode free model; recorded as infra_error ITT; no model switch/retry)",
+  "finished_at": "2026-12-17T10:23:01.742Z",
+  "reply_messages_total": 0,
+  "reply_chars_total": 0,
+  "room_message_summary": [
+    {
+      "seq": 1,
+      "authorKind": "boss",
+      "authorId": "boss",
+      "kind": "text",
+      "chars": 224
+    }
+  ],
+  "turn_records_count": 2,
+  "tools_summary": {},
+  "session_id": "ses_d7c793304ffePgUDE0XwfzcUQX",
+  "session_model": {
+    "id": "deepseek-v4.1-flash-free",
+    "providerID": "opencode"
+  },
+  "session_directory": "/private/tmp/ag-frame-v0/run-t1-ui-bar-C0-r2-MXREV16Q/workspace/precise-david"
+}

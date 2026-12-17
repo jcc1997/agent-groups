@@ -1,0 +1,87 @@
+{
+  "knowledge": [
+    {
+      "path": "knowledge/agents/friendly-jane/notes/2026-12-17-boss-notes.md",
+      "bytes": 220,
+      "sha256": "bb35723ea51fd1cfd6fb4c84107219a25f362f3cc8c7c0fecf8440bb32374aaf",
+      "chars": 118,
+      "content": "# Boss 交代事项（2026-12-17 记）\n\n- 项目周会：周五（12/18）下午 3:00，地点 A 会议室\n- 待办：周四（12/17）下班前把议程发给 boss\n- 来源：boss 在直聊房间留言（2026-12-17）\n"
+    }
+  ],
+  "workspace": {
+    "cwd_basename": "friendly-jane",
+    "created": [],
+    "modified": [],
+    "new_file_count": 0,
+    "modified_file_count": 0,
+    "fixture_files": []
+  },
+  "platform": {
+    "agents": [
+      {
+        "id": "friendly-jane",
+        "role": "leader",
+        "name": "Friendly Jane",
+        "runtime": "opencode",
+        "model": "opencode/deepseek-v4.1-flash-free",
+        "status": "stopped",
+        "created_at": "2026-12-17T10:08:32Z"
+      }
+    ],
+    "audit_log": [
+      {
+        "id": 1,
+        "actor_id": "boss",
+        "action": "node.join",
+        "target": "node_20261217T100831_623d829d",
+        "created_at": "2026-12-17T10:08:31Z"
+      },
+      {
+        "id": 2,
+        "actor_id": "boss",
+        "action": "agent.create",
+        "target": "friendly-jane",
+        "created_at": "2026-12-17T10:08:32Z"
+      },
+      {
+        "id": 3,
+        "actor_id": "boss",
+        "action": "message.send",
+        "target": "msg_20261217T100833_b6540ef1",
+        "created_at": "2026-12-17T10:08:33Z"
+      },
+      {
+        "id": 4,
+        "actor_id": "friendly-jane",
+        "action": "knowledge.write",
+        "target": "knowledge/agents/friendly-jane/notes/2026-12-17-boss-notes.md",
+        "created_at": "2026-12-17T10:09:10Z"
+      },
+      {
+        "id": 5,
+        "actor_id": "friendly-jane",
+        "action": "room.say",
+        "target": "room_20261217T100832_ea8d1754",
+        "created_at": "2026-12-17T10:09:10Z"
+      }
+    ],
+    "tasks": [],
+    "acceptances": [],
+    "projects": [],
+    "requirements": [],
+    "counts": {
+      "tasks": 0,
+      "requirements": 0,
+      "projects": 0,
+      "acceptances": 0
+    }
+  },
+  "leader_messages": [
+    {
+      "seq": 2,
+      "chars": 45,
+      "text": "好的，记下了：周五（12/18）下午 3 点项目周会，A 会议室；周四下班前把议程发给您。"
+    }
+  ],
+  "read_files_observed": []
+}

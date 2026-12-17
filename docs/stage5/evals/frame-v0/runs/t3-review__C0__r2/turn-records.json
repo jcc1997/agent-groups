@@ -1,0 +1,38 @@
+[
+  {
+    "agentId": "clever-liam",
+    "deliveryId": "dlv_20261217T102342_1f87216f",
+    "messages": [
+      {
+        "kind": "text",
+        "roomId": "room_20261217T102340_ba6712bc",
+        "seq": 1
+      }
+    ],
+    "mode": "followup",
+    "phase": "start",
+    "roomId": "room_20261217T102340_ba6712bc",
+    "traceId": "b0f037dcd9e420f65d189bd8004552f4",
+    "turn": {
+      "startedAt": "2026-12-17T10:23:42Z"
+    }
+  },
+  {
+    "agentId": "clever-liam",
+    "deliveredNoReply": true,
+    "phase": "end",
+    "toolCalls": [],
+    "turn": {
+      "deliveryIds": [
+        "dlv_20261217T102342_1f87216f"
+      ],
+      "durationMs": 757,
+      "endedAt": "2026-12-17T10:23:42Z",
+      "outcome": "no_reply",
+      "roomId": "room_20261217T102340_ba6712bc",
+      "runtime": "opencode",
+      "runtimeVersion": "opencode v2.0.32",
+      "sessionId": "ses_d7c788ad6ffeiF2Bmzu7gQZUWH"
+    }
+  }
+]

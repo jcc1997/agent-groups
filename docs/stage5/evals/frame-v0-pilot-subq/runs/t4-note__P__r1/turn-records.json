@@ -1,0 +1,45 @@
+[
+  {
+    "agentId": "brave-emma",
+    "deliveryId": "dlv_20261217T105738_6f0019d8",
+    "messages": [
+      {
+        "kind": "text",
+        "roomId": "room_20261217T105736_ac9dab7f",
+        "seq": 1
+      }
+    ],
+    "mode": "followup",
+    "phase": "start",
+    "roomId": "room_20261217T105736_ac9dab7f",
+    "traceId": "127b36b44648d10c41fb8c52a6fda3bd",
+    "turn": {
+      "startedAt": "2026-12-17T10:57:38Z"
+    }
+  },
+  {
+    "agentId": "brave-emma",
+    "phase": "end",
+    "toolCalls": [
+      {
+        "argsSummary": "messages,roomId",
+        "durationMs": 1,
+        "errorCode": "",
+        "name": "room_say",
+        "status": "ok"
+      }
+    ],
+    "turn": {
+      "deliveryIds": [
+        "dlv_20261217T105738_6f0019d8"
+      ],
+      "durationMs": 9069,
+      "endedAt": "2026-12-17T10:57:47Z",
+      "outcome": "completed",
+      "roomId": "room_20261217T105736_ac9dab7f",
+      "runtime": "opencode",
+      "runtimeVersion": "opencode v2.6.0",
+      "sessionId": "ses_d7c597a3dffeKkBuEeNNI8wWMv"
+    }
+  }
+]

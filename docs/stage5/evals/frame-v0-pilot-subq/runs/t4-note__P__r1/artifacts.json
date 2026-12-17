@@ -1,0 +1,72 @@
+{
+  "knowledge": [],
+  "workspace": {
+    "cwd_basename": "brave-emma",
+    "created": [],
+    "modified": [],
+    "new_file_count": 0,
+    "modified_file_count": 0,
+    "fixture_files": []
+  },
+  "platform": {
+    "agents": [
+      {
+        "id": "brave-emma",
+        "role": "leader",
+        "name": "Brave Emma",
+        "runtime": "opencode",
+        "model": "opencode-go/subq-savant-1.4-free",
+        "status": "stopped",
+        "created_at": "2026-12-17T10:57:36Z"
+      }
+    ],
+    "audit_log": [
+      {
+        "id": 1,
+        "actor_id": "boss",
+        "action": "node.join",
+        "target": "node_20261217T105735_af4fdb51",
+        "created_at": "2026-12-17T10:57:35Z"
+      },
+      {
+        "id": 2,
+        "actor_id": "boss",
+        "action": "agent.create",
+        "target": "brave-emma",
+        "created_at": "2026-12-17T10:57:36Z"
+      },
+      {
+        "id": 3,
+        "actor_id": "boss",
+        "action": "message.send",
+        "target": "msg_20261217T105737_6b776401",
+        "created_at": "2026-12-17T10:57:37Z"
+      },
+      {
+        "id": 4,
+        "actor_id": "brave-emma",
+        "action": "room.say",
+        "target": "room_20261217T105736_ac9dab7f",
+        "created_at": "2026-12-17T10:57:45Z"
+      }
+    ],
+    "tasks": [],
+    "acceptances": [],
+    "projects": [],
+    "requirements": [],
+    "counts": {
+      "tasks": 0,
+      "requirements": 0,
+      "projects": 0,
+      "acceptances": 0
+    }
+  },
+  "leader_messages": [
+    {
+      "seq": 2,
+      "chars": 32,
+      "text": "收到：周五下午 3 点项目周会，A 会议室；议程周四下班前发你。"
+    }
+  ],
+  "read_files_observed": []
+}

@@ -1,0 +1,80 @@
+[
+  {
+    "agentId": "glad-lily",
+    "deliveryId": "dlv_20261217T101329_2e8cca74",
+    "messages": [
+      {
+        "kind": "text",
+        "roomId": "room_20261217T101328_58eb8ecd",
+        "seq": 1
+      }
+    ],
+    "mode": "followup",
+    "phase": "start",
+    "roomId": "room_20261217T101328_58eb8ecd",
+    "traceId": "83c2a7805cbf7d2a5fc401ca3c978e0a",
+    "turn": {
+      "startedAt": "2026-12-17T10:13:29Z"
+    }
+  },
+  {
+    "agentId": "glad-lily",
+    "phase": "end",
+    "toolCalls": [
+      {
+        "argsSummary": "{}",
+        "durationMs": 0,
+        "errorCode": "",
+        "name": "whoami",
+        "status": "ok"
+      },
+      {
+        "argsSummary": "limit,roomId",
+        "durationMs": 0,
+        "errorCode": "",
+        "name": "room_read",
+        "status": "ok"
+      },
+      {
+        "argsSummary": "root",
+        "durationMs": 0,
+        "errorCode": "",
+        "name": "knowledge_list",
+        "status": "ok"
+      },
+      {
+        "argsSummary": "root",
+        "durationMs": 0,
+        "errorCode": "",
+        "name": "knowledge_list",
+        "status": "ok"
+      },
+      {
+        "argsSummary": "content,mode,path,root",
+        "durationMs": 2,
+        "errorCode": "",
+        "name": "knowledge_write",
+        "status": "ok"
+      },
+      {
+        "argsSummary": "messages,roomId",
+        "durationMs": 1,
+        "errorCode": "",
+        "name": "room_say",
+        "status": "ok"
+      }
+    ],
+    "turn": {
+      "deliveryIds": [
+        "dlv_20261217T101329_2e8cca74"
+      ],
+      "durationMs": 30912,
+      "endedAt": "2026-12-17T10:14:00Z",
+      "outcome": "completed",
+      "roomId": "room_20261217T101328_58eb8ecd",
+      "runtime": "opencode",
+      "runtimeVersion": "opencode v2.0.32",
+      "sessionId": "ses_d7c81e3e4ffe8V32BjGdHgEgMC"
+    }
+  }
+]

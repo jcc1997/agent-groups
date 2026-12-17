@@ -1,0 +1,67 @@
+[
+  {
+    "agentId": "frank-edward",
+    "deliveryId": "dlv_20261217T110153_ce036522",
+    "messages": [
+      {
+        "kind": "text",
+        "roomId": "room_20261217T110152_505813ac",
+        "seq": 1
+      }
+    ],
+    "mode": "followup",
+    "phase": "start",
+    "roomId": "room_20261217T110152_505813ac",
+    "traceId": "644667329f74ada8e1dcad4eb76d1ea2",
+    "turn": {
+      "startedAt": "2026-12-17T11:01:53Z"
+    }
+  },
+  {
+    "agentId": "frank-edward",
+    "deliveredNoReply": true,
+    "phase": "end",
+    "toolCalls": [
+      {
+        "argsSummary": "{}",
+        "durationMs": 0,
+        "errorCode": "",
+        "name": "whoami",
+        "status": "ok"
+      },
+      {
+        "argsSummary": "{}",
+        "durationMs": 0,
+        "errorCode": "",
+        "name": "project_list",
+        "status": "ok"
+      },
+      {
+        "argsSummary": "root",
+        "durationMs": 0,
+        "errorCode": "",
+        "name": "knowledge_list",
+        "status": "ok"
+      },
+      {
+        "argsSummary": "root",
+        "durationMs": 0,
+        "errorCode": "",
+        "name": "knowledge_list",
+        "status": "ok"
+      }
+    ],
+    "turn": {
+      "deliveryIds": [
+        "dlv_20261217T110153_ce036522"
+      ],
+      "durationMs": 170009,
+      "endedAt": "2026-12-17T11:04:43Z",
+      "outcome": "no_reply",
+      "roomId": "room_20261217T110152_505813ac",
+      "runtime": "opencode",
+      "runtimeVersion": "opencode v2.6.0",
+      "sessionId": "ses_d7c55945fffekjNnoFFXm5cPZq"
+    }
+  }
+]

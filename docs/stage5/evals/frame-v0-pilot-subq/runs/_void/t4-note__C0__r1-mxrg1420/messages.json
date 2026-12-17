@@ -1,0 +1,14 @@
+[
+  {
+    "id": "msg_20261217T104938_aa070afd",
+    "roomId": "room_20261217T104938_15419001",
+    "seq": 1,
+    "authorId": "boss",
+    "authorKind": "boss",
+    "text": "记一下：周五下午 3 点项目周会，地点 A 会议室，周四下班前把议程发我。就这事，简单回我一声就行。",
+    "kind": "text",
+    "data": {},
+    "mentions": [],
+    "createdAt": "2026-12-17T10:49:38Z"
+  }
+]

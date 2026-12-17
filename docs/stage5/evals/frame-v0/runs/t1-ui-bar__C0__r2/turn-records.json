@@ -1,0 +1,38 @@
+[
+  {
+    "agentId": "precise-david",
+    "deliveryId": "dlv_20261217T102259_b1664427",
+    "messages": [
+      {
+        "kind": "text",
+        "roomId": "room_20261217T102257_a0956814",
+        "seq": 1
+      }
+    ],
+    "mode": "followup",
+    "phase": "start",
+    "roomId": "room_20261217T102257_a0956814",
+    "traceId": "9abb1272ec224628cdf8c9d9c7bc6126",
+    "turn": {
+      "startedAt": "2026-12-17T10:22:59Z"
+    }
+  },
+  {
+    "agentId": "precise-david",
+    "deliveredNoReply": true,
+    "phase": "end",
+    "toolCalls": [],
+    "turn": {
+      "deliveryIds": [
+        "dlv_20261217T102259_b1664427"
+      ],
+      "durationMs": 903,
+      "endedAt": "2026-12-17T10:23:00Z",
+      "outcome": "no_reply",
+      "roomId": "room_20261217T102257_a0956814",
+      "runtime": "opencode",
+      "runtimeVersion": "opencode v2.0.32",
+      "sessionId": "ses_d7c793304ffePgUDE0XwfzcUQX"
+    }
+  }
+]

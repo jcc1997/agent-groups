@@ -1,0 +1,11 @@
+created default config: /tmp/ag-frame-v0-subq/run-t4-note-C0-r1-MXRFTC83/hub-data/config.toml
+{"time":"2026-12-17T18:49:37.191977+08:00","level":"INFO","msg":"auto-git commit","message":"auto: pre-migration checkpoint","component":"hub"}
+{"time":"2026-12-17T18:49:37.215343+08:00","level":"INFO","msg":"local execution node registered","nodeId":"node_20261217T104937_5d02c6b6","name":"HVYX0Q9WXL","component":"hub"}
+{"time":"2026-12-17T18:49:37.216903+08:00","level":"INFO","msg":"local execution node started","nodeId":"node_20261217T104937_5d02c6b6","pid":56868,"log":"/tmp/ag-frame-v0-subq/run-t4-note-C0-r1-MXRFTC83/hub-data/logs/node.log","component":"hub"}
+{"time":"2026-12-17T18:49:38.169101+08:00","level":"INFO","msg":"node websocket connected","nodeId":"node_20261217T104937_5d02c6b6","name":"HVYX0Q9WXL","agents":0,"component":"hub"}
+agent-groups 0.1.0-dev listening at http://127.0.0.1:63196
+MCP endpoint: http://127.0.0.1:63196/mcp
+open: http://127.0.0.1:63196/?token=[REDACTED]
+(boss token is shown only once; keep it safe)
+{"time":"2026-12-17T18:49:43.793701+08:00","level":"INFO","msg":"auto-git commit","message":"auto: onboarding Gentle Lily","component":"hub"}
+

@@ -1,0 +1,38 @@
+[
+  {
+    "agentId": "quick-edward",
+    "deliveryId": "dlv_20261217T102304_0caac781",
+    "messages": [
+      {
+        "kind": "text",
+        "roomId": "room_20261217T102303_96cde4ed",
+        "seq": 1
+      }
+    ],
+    "mode": "followup",
+    "phase": "start",
+    "roomId": "room_20261217T102303_96cde4ed",
+    "traceId": "26645b9f1582eaf538352e9075de731c",
+    "turn": {
+      "startedAt": "2026-12-17T10:23:04Z"
+    }
+  },
+  {
+    "agentId": "quick-edward",
+    "deliveredNoReply": true,
+    "phase": "end",
+    "toolCalls": [],
+    "turn": {
+      "deliveryIds": [
+        "dlv_20261217T102304_0caac781"
+      ],
+      "durationMs": 944,
+      "endedAt": "2026-12-17T10:23:05Z",
+      "outcome": "no_reply",
+      "roomId": "room_20261217T102303_96cde4ed",
+      "runtime": "opencode",
+      "runtimeVersion": "opencode v2.0.32",
+      "sessionId": "ses_d7c791e6effenzBm6rzyLGYF1j"
+    }
+  }
+]

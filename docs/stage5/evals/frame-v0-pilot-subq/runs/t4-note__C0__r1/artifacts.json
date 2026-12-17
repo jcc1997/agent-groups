@@ -1,0 +1,87 @@
+{
+  "knowledge": [
+    {
+      "path": "knowledge/agents/calm-grace/notes/reminders.md",
+      "bytes": 119,
+      "sha256": "d6ee111d956273d8aa1d88a5aa39458da7eeace3ea501498824e20b7defa6f0a",
+      "chars": 61,
+      "content": "- 2026-12-17（周四）: 项目周会 = 周五 15:00，地点 A 会议室；议程需在周四下班前发给 boss。\n"
+    }
+  ],
+  "workspace": {
+    "cwd_basename": "calm-grace",
+    "created": [],
+    "modified": [],
+    "new_file_count": 0,
+    "modified_file_count": 0,
+    "fixture_files": []
+  },
+  "platform": {
+    "agents": [
+      {
+        "id": "calm-grace",
+        "role": "leader",
+        "name": "Calm Grace",
+        "runtime": "opencode",
+        "model": "opencode-go/subq-savant-1.4-free",
+        "status": "stopped",
+        "created_at": "2026-12-17T10:55:41Z"
+      }
+    ],
+    "audit_log": [
+      {
+        "id": 1,
+        "actor_id": "boss",
+        "action": "node.join",
+        "target": "node_20261217T105539_e5cb0e15",
+        "created_at": "2026-12-17T10:55:39Z"
+      },
+      {
+        "id": 2,
+        "actor_id": "boss",
+        "action": "agent.create",
+        "target": "calm-grace",
+        "created_at": "2026-12-17T10:55:41Z"
+      },
+      {
+        "id": 3,
+        "actor_id": "boss",
+        "action": "message.send",
+        "target": "msg_20261217T105541_6773919e",
+        "created_at": "2026-12-17T10:55:41Z"
+      },
+      {
+        "id": 4,
+        "actor_id": "calm-grace",
+        "action": "room.say",
+        "target": "room_20261217T105541_43504618",
+        "created_at": "2026-12-17T10:56:07Z"
+      },
+      {
+        "id": 5,
+        "actor_id": "calm-grace",
+        "action": "knowledge.append",
+        "target": "knowledge/agents/calm-grace/notes/reminders.md",
+        "created_at": "2026-12-17T10:56:07Z"
+      }
+    ],
+    "tasks": [],
+    "acceptances": [],
+    "projects": [],
+    "requirements": [],
+    "counts": {
+      "tasks": 0,
+      "requirements": 0,
+      "projects": 0,
+      "acceptances": 0
+    }
+  },
+  "leader_messages": [
+    {
+      "seq": 2,
+      "chars": 58,
+      "text": "收到：周五下午 3 点项目周会，地点 A 会议室。今天就是周四，我会在下班前把议程发您；有想加进议程的议题随时发我。"
+    }
+  ],
+  "read_files_observed": []
+}
