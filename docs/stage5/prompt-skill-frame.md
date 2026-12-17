@@ -2,7 +2,7 @@
 
 - 状态：**已冻结为 `frame-v0`（2026-12-17，boss 确认默认项；同日按 boss 对 Secretary 职责的澄清同步 H4 与相关场景）**；写于 prompt/skill 改动与实测之前；之后变更须升版本。**M10 首轮 pilot 已跑（`frame-v0-pilot-subq`，见 [report.md](evals/frame-v0-pilot-subq/report.md)）：裁决 `inconclusive`（4 valid / 2 timeout；one-shot adapter provisional；不 promote/reject）**；**boss 决定不再扩大 prompt/skill 深度测评，Frame v0 留档为可选方法；不再按 §10 扩充**。
 - 范围：定义“什么叫好、怎么评”，并冻结证据与裁决规则；**不规定**某套人格文案、模板内容或具体 skill 正文。
-- 上游：[Stage 5 README](README.md)、Stage 4 验收与遗留 [`../stage4/acceptance.md`](../stage4/acceptance.md)、M6 F12 真实 runtime 证据。
+- 上游：[Stage 5 README](README.md)、Stage 4 验收与遗留（过程文档已按 M11 清理，git 历史可查）。
 - 与旧稿的关系：[`role-layer-guidance.md`](role-layer-guidance.md) 的英文 prompt/skill 草稿及旧 `RoleCommon` 写死三套人格的结构，已被 boss 最新决定（固定层/可编辑层见 §1）取代；**旧稿只作历史参考，不是 Frame 结论，也不得直接当候选基线**。后续需按本 Frame 重构。
 
 ## 0. 一页速览

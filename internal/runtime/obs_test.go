@@ -3,7 +3,7 @@ package runtime
 // Part 3 (D5 observability + reliability) tests: runtime.send span hook,
 // traceparent propagation through driver/DSH frames, version/session enrichment
 // on events, DSH disconnect delivery queue (D2 §5), log paths, close ordering.
-// Shapes: docs/stage4/remediation/obs-shape.md.
+// Shapes: recorded in internal obs code and docs/architecture.md §6.
 
 import (
 	"context"

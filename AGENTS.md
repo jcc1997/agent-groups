@@ -13,7 +13,7 @@ Agent Groups 分两层，写代码或写 prompt 时先分清：
 
 - **所有 runtime 都是 per-agent 常驻 driver**（一个长驻 agent 进程/连接跨多轮复用）：Claude、Codex、Pi、DSH 已符合；**OpenCode 当前仍是每 turn `opencode run` 的 one-shot 例外，M10 必须整改**。
 - **以后接任何新 runtime 都按这个标准**：长驻进程、同 session 续聊、流式事件、cancel/followup/steer、MCP 直连、指令注入、隔离/权限收紧、token 只走 env、真实 2-turn smoke。**不接受每 turn one-shot CLI，也不保留 one-shot fallback**（2026-12-17 boss 明确：OpenCode 的 `opencode run` 路径直接删除，只接受 persistent）。
-- 完整标准与检查项：`docs/stage5/runtime-integration-standard.md`。
+- 完整标准与检查项：`docs/runtime-integration-standard.md`。
 
 ## 数据目录：测试 vs 正式（最重要）
 

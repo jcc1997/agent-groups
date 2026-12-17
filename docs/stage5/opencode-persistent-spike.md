@@ -12,7 +12,7 @@
 | `opencode serve --stdio --port 0 --hostname 127.0.0.1` | 长驻进程；stdout 首行 `{"url":"http://127.0.0.1:<随机端口>"}`；stdin 关闭即退出；HTTP Basic `opencode:<OPENCODE_PASSWORD>`；v2 OpenAPI | **推荐（主）** | 2-turn 真机 PASS；每 agent 随机端口不冲突；SSE 事件/权限/steer/cancel/token-cost 均为显式 API |
 | `opencode acp` | 长驻 stdio NDJSON JSON-RPC（Agent Client Protocol v1） | 备选（不推荐首发） | `initialize` 握手 PASS（ §5 ）；未跑 turn；model/instructions/cost/steer 语义未验证 |
 | `opencode serve`（无 `--stdio`）/ `--service` | 机器级后台服务，默认固定端口 4096，共享全局 DB | 不推荐 | 本机已有 `serve --service` 常驻进程（非本 spike 启动）；per-agent 隔离会端口冲突且共享状态 |
-| `opencode run` | 每 turn 一次性进程（当前 adapter） | 仅临时 fallback | 违反标准 §1/3；无 steer；每轮冷启动 |
+| `opencode run` | 每 turn 一次性进程（当前 adapter） | **删除，不保留 fallback**（boss 明确） | 违反标准 §1/3；无 steer；每轮冷启动 |
 
 注：`serve --stdio` 就是 `run --standalone` 内部自用的 private server 形态（二进制内 `cli.standalone.endpoint` 以 `serve --stdio --port 0` + `OPENCODE_PASSWORD` 启动客户端），即 v2 HTTP API 是 OpenCode 自己的完整控制面，不是旁路。
 
@@ -56,7 +56,7 @@
 
 - 保留：`Config`/`resolveModel`、`setupPaths`+`childEnv` 隔离、instructions 写入、MCP config 生成、`probeVersion`、`classifyProviderError`、turn 队列/超时框架、ready 帧。
 - 替换：`runArgs`+每 turn `exec.Command("opencode run …")` → `Run()` 启动一次 `opencode serve --stdio --port 0 --hostname 127.0.0.1`（子进程 env 加随机 `OPENCODE_PASSWORD`），读 stdout 首行取 url；HTTP Basic 客户端 + SSE goroutine；`POST /api/session`（带持久 id）建/恢复；每 send `POST …/prompt`（运行中 steer 用 `delivery:"steer"`，普通 followup 用 `"queue"`）；cancel/timeout `POST …/interrupt`；事件映射：`text.delta→text`、`tool.called/success/failed→status(tool…)`、`execution.succeeded→turn.end(end_turn)`、`execution.failed→归因错误`、`usage.updated→tokens/cost`；stop/panic 杀进程组并依赖 stdin 关闭自退。
-- 粗估：adapter **~450–700 LOC**（HTTP/SSE 客户端+映射为主）+ fake server/单测 **~350–500 LOC**；`run` 可留 `mode:"run"` 临时 fallback 一版，默认 `persistent`。
+- 粗估：adapter **~450–700 LOC**（HTTP/SSE 客户端+映射为主）+ fake server/单测 **~350–500 LOC**；**`opencode run` one-shot 路径直接删除，不保留 fallback**（boss 2026-12-17 明确；唯一接受形态 = persistent）。
 - 风险：① 安全——本地 API 权限大（`/api/config` 回显 env 明文、可改 MCP/配置），password 只留子进程 env、只绑 127.0.0.1、URL/password 不外泄；② API 漂移——v2.6.0 vs 文档 v2.0.32（175 paths/647 schemas、model 配置形态已变），需按版本做契约测试/锁版本；③ 权限收紧策略需产品拍板；④ SSE 断线重连/事件去重、fake 与真机差异；⑤ resume 与 mid-turn steer/cancel 未实测。
 - 未知项（下一步最优先）：stop→start 同 session 恢复；mid-turn steer/interrupt 真机；权限 ask/reply 真机；真实 MCP 工具调用；ACP 全流程与 model/instructions/cost 能力；长稳（≥30 turn 内存/SSE 质量）。
 
@@ -67,5 +67,5 @@
 ## 6. 结论
 
 - **可常驻：是**。`opencode serve --stdio` + v2 HTTP API 作为 per-agent 长驻 driver 真机 2-turn PASS；标准 1/2/4/8 关键项已证，3/5/6 有明确 API 与初步证据、需补功能实测。
-- **推荐**：以 `serve --stdio` HTTP v2 为主方案推进 M10；`opencode run` 仅作临时 fallback 并标注非最终形态；`acp` 作为备选保留（若要求 ACP 标准化/无端口，再补全流程 spike）。
+- **推荐**：以 `serve --stdio` HTTP v2 为主方案推进 M10；**`opencode run` one-shot 路径删除、不保留 fallback**；`acp` 作为备选保留（若要求 ACP 标准化/无端口，再补全流程 spike）。
 - 本 spike 未改生产代码、未 commit、未触碰 eval-m10 文件/进程、未调用 Codex/OpenAI、未使用付费调用（2 个免费 turn）。

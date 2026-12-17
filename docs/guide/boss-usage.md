@@ -10,7 +10,7 @@
 
 > 没有安装任何 runtime 时：开发/演示可用 `AG_E2E_FAKE_RUNTIME=1` 启动 hub，会出现一个 `fake` runtime（不调真实模型，但消息/审批/验收流程都能走）。
 
-> 用免费模型试 prompt / skills：在 hub/node 机器上安装 `opencode`（v2）后，创建 leader/secretary 时 Runtime 选 **OpenCode**，model 留空即使用免费 `opencode/deepseek-v4.1-flash-free`（也可填 `opencode/big-pickle` 等免费模型；`opencode models` 可看当前可用清单）。不需要登录或 API Key；细节见 [`stage5/opencode-runtime.md`](../stage5/opencode-runtime.md)。
+> 可选 runtime 包括 Claude Code / Codex / Pi / DSH / OpenCode。**OpenCode 正在做常驻整改（task-121，`serve --stdio`），只接受 persistent、不接受 one-shot / fallback，完成前不算合规正式接入**；其免费模型（`opencode/deepseek-v4.1-flash-free` 等）与配置细节见 [`runtime.md`](../runtime.md)。
 
 ## 2. 界面地图
 
@@ -25,16 +25,16 @@
 ## 2.1 团队（niuma）
 
 - leader 可以带 niuma：打开 Leader 页 → 右上「配置」→ 团队 分区（`/leaders/:id/config` 的 05 团队）；
-- 可创建 niuma（名字/runtime/角色模板/项目/prompt/继承）、启动/停止、单独改配置；niuma 继承 leader 的 runtime/model/权限（可覆盖），**不继承 leader 的人格 prompt 与 skills**（M9；skills 由 leader 选，空人格回退默认 niuma 人格）；
+- 可创建 niuma（名字/runtime/角色模板/项目/prompt/继承）、启动/停止、单独改配置；niuma 继承 leader 的 runtime/model/权限（可覆盖），**不继承 leader 的人格 prompt 与 skills**（skills 由 leader 选，空人格回退默认 niuma 人格）；
 - 每个 leader 有一个共享 office 房间（多 niuma 共处，room kind=`office`），**boss / secretary 不可见、不可读**；你能看到的是 niuma 状态/当前任务/工作区；
 - leader 与 niuma 的沟通、任务推进由它们在 office 内完成，boss 通过 Leader 房间的卡片/验收参与。
 
 ## 2.2 Leader 配置
 
 - `/setup` 8 步：01–04 介绍 → 05 执行节点 → **06 创建秘书（必选；名称默认 `Old Humpy`、可改/refresh，runtime/model/provider、**人格模板**默认 `secretary-default`（低自主助理/文书定位，可改/另存）、默认 skill `managing-up`）** → 07 可选首个 leader（名称/refresh、节点、runtime/model、**人格模板**默认 `leader-design-veteran`，可改/另存）→ 08 可选首个项目（默认名 + 自动 git；07/08 可跳过）。
-- Leader 配置页（`/leaders/:id/config`，5 个分区）：基础（runtime/模型/provider/语言/继承/工作区/默认项目）、提示词/人格（固定层只读预览 + 5 内置模板选择/另存 + Prompt Preview）、Skills（当前 7 内置 skills / leader 默认 6；M9 时 6/5；+ 自建/改；权限矩阵见下）、工具与权限（含 max_niuma）、团队；
-- **角色层与 Skills（M9 起，2026-12-17；M10 追加 `project-playbook`、prompt-v6）**：固定 L0（平台介绍 + 协作流程 + hardRules + `Terms we use` glossary **prompt-v6**（M9 通过时 prompt-v5）：Frame / Brief / Swarm / Handback / Rollup / Playbook；**prompt-v6 追加**：Brief 后信任 niuma、不反复 check-in、等 Handback 再 review；校验/审查用不同模型家族（不是同家族；独立性优先于大小/价格；无则说明+独立证据））→ 可编辑 Persona（5 内置模板：`leader-design-veteran`[默认] / `leader-eng-pragmatic` / `leader-product-delivery` / `secretary-default` / `niuma-default`）→ 当前 skills（**7 内置**：`platform-model`、`managing-up`、`team-delivery`、`task-execution`、`task-framing`、**`project-playbook`**、`review-practice`；**leader 默认 6**（除 `review-practice`）、secretary 仅 `managing-up`、niuma 无默认；M9 通过时 6 内置 / leader 默认 5；退役 **6**：`secretary-duty` / `boss-alignment` / `team-roles` / `git-workflow` / `requirement-design` / `boss-communication` 旧别名）。secretary 可改/删 platform 固定外一切；leader 可改/删 leader-created；`defaultSelected` 仅 boss；niuma 不可。`knowledge/boss/` 为 **leader + secretary 可读/写/删**（niuma 不可）。详见 [`m9-review.md`](../stage5/m9-review.md)（M9 已通过 boss 审阅，2026-12-17；M10 进行中）与 [`glossary.md`](../stage5/glossary.md)、[`project-playbook-skill.md`](../stage5/project-playbook-skill.md)；`managing-up`（原名 `boss-communication`）与 `task-framing`（替代 `requirement-design`）为 M9 审阅反馈 addendum。
-- **M10 状态（2026-12-17）**：首批评测已收尾（frame-v0-pilot-subq / SubQ slim：4 valid / 2 timeout；judge t3 C0 偏好、t4 P 偏好；primary Δ0）→ **`inconclusive`（provisional；one-shot adapter；不 promote/reject）**；**boss 决定不再投入 prompt/skill 深度测评，Frame v0 留档为可选方法，后续以真实使用反馈为准**（[report](../stage5/evals/frame-v0-pilot-subq/report.md)）；**OpenCode 常驻整改进行中**（[runtime 接入标准](../stage5/runtime-integration-standard.md)；spike 尚无最终结果）；**M10 收口条件 = 常驻 adapter 通过 2-turn smoke**；M10 未完成，M11–M14 未开始。
+- Leader 配置页（`/leaders/:id/config`，5 个分区）：基础（runtime/模型/provider/语言/继承/工作区/默认项目）、提示词/人格（固定层只读预览 + 5 内置模板选择/另存 + Prompt Preview）、Skills（当前 7 内置 skills、leader 默认 6；+ 自建/改；权限矩阵见下）、工具与权限（含 max_niuma）、团队；
+- **角色层与 Skills（当前 prompt-v6）**：固定 L0（平台介绍 + 协作流程 + `Terms we use` 术语表 + hardRules）→ 可编辑 Persona（5 内置模板：`leader-design-veteran`[默认] / `leader-eng-pragmatic` / `leader-product-delivery` / `secretary-default` / `niuma-default`）→ Skills（**7 内置**：`platform-model`、`managing-up`、`team-delivery`、`task-execution`、`task-framing`、`project-playbook`、`review-practice`；**leader 默认 6**（除 `review-practice`）、secretary 仅 `managing-up`、niuma 无默认）。prompt-v6 追加：Brief 后信任 niuma、不反复 check-in、等 Handback 再 review；校验/审查用不同模型家族（独立性优先于大小/价格；无则说明+独立证据）。退役 6：`secretary-duty` / `boss-alignment` / `team-roles` / `git-workflow` / `requirement-design` / `boss-communication` 旧别名。secretary 可改/删 platform 固定外一切；leader 可改/删 leader-created；`defaultSelected` 仅 boss；niuma 不可。`knowledge/boss/` 为 **leader + secretary 可读/写/删**（niuma 不可）。详见 [collaboration.md](../collaboration.md)、[glossary.md](../glossary.md)。
+- **评测/运行状态**：prompt/skill 首轮评测已收尾（`inconclusive`；provisional），boss 已决定暂停 prompt/skill 深度测评，Frame v0 留档可选；**OpenCode 常驻整改实现中（task-121，`serve --stdio`）**，不接受 one-shot、不保留 fallback（详见 [runtime.md](../runtime.md) 与 [stage5/README.md](../stage5/README.md)）。
 - 保存后下一次对话生效；配置变更有审计记录，可在 API `GET /agents/{id}/config/audits` 查看并回滚。
 
 ## 3. 和 agent 对话
@@ -74,7 +74,7 @@ leader 需要你做决定时，会在 Leader 房间发**消息卡**；**同一 l
 
 ## 7. 知识库 / 白板（只读）
 
-- **知识库**：按目录树浏览项目知识 markdown，可点开阅读；写入由 leader 负责；另有 `knowledge/agents/<id>/`、`knowledge/boss/` 自由文档目录供 agent/秘书使用（M9：`knowledge/boss/` 为 leader+secretary 可读/写/删，niuma 不可；boss 在 UI 中以项目知识库为主）；
+- **知识库**：按目录树浏览项目知识 markdown，可点开阅读；写入由 leader 负责；另有 `knowledge/agents/<id>/`、`knowledge/boss/` 自由文档目录供 agent/秘书使用（`knowledge/boss/` 为 leader+secretary 可读/写/删，niuma 不可；boss 在 UI 中以项目知识库为主）；
 - **白板**：按需求打开只读白板；页签切换、块渲染、`((页#块))` 引用可点击跳转，失效引用会标出并汇总 warning；白板内容由 agent 维护。
 
 ## 8. 会议
@@ -98,6 +98,6 @@ leader 需要你做决定时，会在 Leader 房间发**消息卡**；**同一 l
 
 - token 丢失且无法登录时，只能重置数据目录（会丢数据）；
 - 未实现桌面端/安装包：从源码 `make build` 后运行；
-- 容器/镜像能力不在 v1（已转 Stage Extra）；Pi 真机回合暂未验收；OpenCode（第 5 个 runtime）已接入并有本机真实免费模型 smoke，远程 Node 真实模型 smoke 未做、不读取 `opencode auth login` 全局登录态；
-- 图片上送/消息富文本 token、项目/知识 boss 全文搜索为已知后置；Stage 4 重构与 M6 收口实现+验证完成（E2E 29/29 通过、distributed F1–F11 本地/远程 ALL PASS、F12 真实 Claude smoke PASS），**Stage 4 已于 2026-12-17 验收通过并关闭；Stage 5 进行中（2026-12-17 启动）**；
-- 无成本统计/用量面板（v1 不做）；排障手段以日志与运行状态为主。
+- 容器/镜像能力不在 v1（见 [future](../future/README.md)）；Pi 真机回合尚未补齐验收；OpenCode 常驻整改实现中（task-121，`serve --stdio`；不接受 one-shot / fallback）；
+- 图片上送/消息富文本 token、项目/知识 boss 全文搜索、成本统计面板为已知后置；公网 TLS/部署硬化（M12）尚未完成；
+- token 丢失且无法登录只能重置数据目录；排障以日志与运行状态为主（见 [troubleshooting.md](troubleshooting.md)）。

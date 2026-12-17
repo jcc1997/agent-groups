@@ -58,4 +58,4 @@
 - 异步任务日志：`<data>/logs/images|execs/`；
 - 节点日志：本机自动节点在 `<data>/logs/node.log`；节点数据目录 `<data>-node`；
 - `/meta` 里的 `log_dir` 与 `logs` 字段列出约定路径；
-- D5 设计的 OTel trace / turn 记录 / 指标尚未落地（Stage 5），当前以结构化日志 + DB 状态为准。
+- 完整 OTel trace / turn 记录 / 指标后端尚未落地；当前以结构化日志 + DB 状态为准（见 [operator.md](operator.md) §10）。

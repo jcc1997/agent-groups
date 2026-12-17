@@ -1,7 +1,7 @@
 # plugins/dsh — Agent Groups DSH Host-only 插件（控制面）
 
 一个 DSH Host 进程只服务平台上一个 agent。本插件是 hub ↔ DSH Host 的**控制面**，
-形态与决策依据见 `docs/stage3/D2-runtime-adapters.md` §3.1、`docs/stage2/spikes/S1-packaging-memory.md` §四。
+形态与决策依据见 [docs/runtime.md](../../docs/runtime.md) 与 [docs/runtime-integration-standard.md](../../docs/runtime-integration-standard.md)。
 
 职责：
 

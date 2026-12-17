@@ -1,16 +1,38 @@
-# 文档目录
+# 文档索引（v1）
 
-使用文档 + 按 stage 组织的设计/交付文档：
+Agent Groups 的 v1 用户/贡献者文档入口。内部过程、里程碑证据与评测归档单独保留在 [stage5/](stage5/README.md)（不属于对外主文档）。
 
-- [`guide/`](guide/operator.md)：使用与运维（boss 使用手册 / 安装运维 / 排障）
-- [`stage1/`](stage1/README.md)：产品定义、交互规范、Vue 原型（已验收关闭，2026-12-16）
-- [`stage2/`](stage2/plan.md)：架构与选型计划、当前 ADR（ADR-0001–0013；已验收关闭，2026-12-16）
-- [`stage3/`](stage3/README.md)：Stage 3 技术方案与工程架构设计（D1–D8 已验收关闭，2026-12-16）
-- [`stage4/`](stage4/README.md)：Stage 4 按里程碑重建（**已验收关闭，2026-12-17**；M0–M5 + Stage 4 重构（M7 SECRETARY + CR-004 + 前端还原）+ M6.3b–M6.7，schema v8；E2E 29/29、distributed F1–F11 本地/远程 ALL PASS、F12 真实 Claude PASS、跨机 C1–C5 ALL PASS）；验收记录见 [`stage4/acceptance.md`](stage4/acceptance.md)；代码 review 材料见 [`stage4/review/`](stage4/review/README.md)
-- [`changes/`](changes/README.md)：跨 stage 变更请求（CR-001–004）
-- [`stage5/`](stage5/README.md)：v1 发布与持续交付（**进行中，2026-12-17 启动**；**M8 完成**：[OpenCode 第 5 runtime](stage5/opencode-runtime.md) + 免费模型真实 smoke；**M9 已通过 boss 审阅（2026-12-17）；M10 进行中（2026-12-17 开始）**——schema v9、5 内置人格、glossary **prompt-v6**（M9 时 prompt-v5；当前 v6 加 trust/cross-family reviewer；Frame / Brief / Swarm / Handback / Rollup / Playbook）、**当前 7 内置 skills（leader 默认 6；`project-playbook` 已落；M9 时 6/5）**；`managing-up` / `task-framing` 替代 `requirement-design` /权限、`knowledge/boss/` leader+secretary 读写；最终门禁 make check OK / E2E 32/32 / distributed 65.1s / Go tests 全绿；审核包 [m9-review](stage5/m9-review.md)、[m9-builtin-personas](stage5/m9-builtin-personas.md)、[glossary](stage5/glossary.md)、[managing-up](stage5/managing-up-skill.md)、[task-framing](stage5/task-framing-skill.md)、[project-playbook](stage5/project-playbook-skill.md)；M10 进行中（首批评测收尾 inconclusive、暂停深评；OpenCode 常驻整改进行中；M10 未完成）、M11–M14 后续；[report](stage5/evals/frame-v0-pilot-subq/report.md)、[runtime 标准](stage5/runtime-integration-standard.md)；含 §0.1 里程碑与 Stage 4 遗留归属）
-- [`stage-extra/`](stage-extra/README.md)：延后能力（容器/镜像交付、能力插件研究；不属于 v1）
+## 使用与运维
 
-阶段进度和 handoff 见根目录 [`ROADMAP.md`](../ROADMAP.md)。
+| 文档 | 看什么 |
+|---|---|
+| [guide/boss-usage.md](guide/boss-usage.md) | Boss 使用手册：界面、团队、对话、卡片、验收、项目/知识库、设置 |
+| [guide/operator.md](guide/operator.md) | 安装、运行、数据目录、token、配置、runtime 准备、自动 git、升级、日志 |
+| [guide/distributed-node.md](guide/distributed-node.md) | 把 Hub 与 Node 分开部署：TLS 反代、join、systemd/launchd、撤销 |
+| [guide/troubleshooting.md](guide/troubleshooting.md) | 常见故障与排障入口 |
 
-MVP 文档在 [`../mvp/docs/`](../mvp/docs/README.md)，不属于当前产品文档。
+## 理解系统
+
+| 文档 | 看什么 |
+|---|---|
+| [architecture.md](architecture.md) | 进程边界（Hub/Node/runtime）、数据目录、SQLite schema v9、rooms/tasks/acceptance、知识、MCP 65 工具、自动 git、安全与观测 |
+| [collaboration.md](collaboration.md) | 固定 L0、prompt-v6、5 内置 persona、7 内置 skills / leader 默认 6、权限、`knowledge/boss/`、Playbook |
+| [runtime.md](runtime.md) | 5 个 runtime 矩阵、隔离约定、OpenCode 常驻整改现状 |
+| [runtime-integration-standard.md](runtime-integration-standard.md) | 新 runtime 准入标准（per-agent 常驻 driver；不接受 one-shot，不保留 fallback） |
+| [glossary.md](glossary.md) | Agent 协作术语：Frame / Brief / Swarm / Handback / Rollup / Playbook |
+| [future/README.md](future/README.md) | 延后能力：容器/镜像交付、能力插件系统（不属于 v1） |
+
+## 参与、安全与变更
+
+- [CONTRIBUTING.md](../CONTRIBUTING.md)：开发环境、常用命令、测试与 PR 约定
+- [SECURITY.md](../SECURITY.md)：安全报告、token/数据/运行时安全与已知边界
+- [CHANGELOG.md](../CHANGELOG.md)：当前开发版主要变更（v1 尚未发布）
+- [AGENTS.md](../AGENTS.md)：仓库约定（基础设施 vs 协作指引、数据目录、runtime 标准）
+
+## 内部过程与历史
+
+- [stage5/README.md](stage5/README.md)：Stage 5 进行中（M8–M14）的进度、决策与证据；包含评测归档 [evals/](stage5/evals/frame-v0-pilot-subq/report.md)
+- [ROADMAP.md](../ROADMAP.md)：路线与决策日志（Stage 1–4 过程文档已按 M11 清理，历史可从 git 查阅）
+- `docs/stage5/` 中的 M9 审阅包、人格/skill 文案与评测报告为内部资料；对外以本文档列表中的 v1 文档为准
+
+> **M11 清理说明**：`mvp/`、`docs/stage1–4/`、`docs/changes/` 已删除；`docs/stage-extra/` 的有价值内容迁至 [future/](future/README.md)。`docs/stage5/` 与评测归档保留。旧链接若来自历史 discussion/issue，请在 git 历史中查看（`git log -- docs/stage3` 等）。

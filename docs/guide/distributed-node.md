@@ -2,7 +2,7 @@
 
 > 面向：把 **Hub 控制面** 与 **ag-node 执行节点** 分开部署的运维。
 > 单机安装、数据目录、配置、升级/回滚见 [`operator.md`](operator.md)；产品使用见 [`boss-usage.md`](boss-usage.md)。
-> 状态（Stage 4 / M6.6）：协议 v1 的节点注册、hello/snapshot 投影、seq 持久投递、离线 replay、撤销与 reconcile 已实现。**TLS 证书自动签发、systemd/launchd 安装器、token 轮换、HA** 属于 Stage 5，本页给出可复制的示例与手工步骤（占位域名/路径，不含任何真实密钥）。
+> 状态：协议 v1 的节点注册、hello/snapshot 投影、seq 持久投递、离线 replay、撤销与 reconcile 已实现。**TLS 证书自动签发、systemd/launchd 安装器、token 轮换、HA** 尚未自动化（属 M12 部署硬化规划）；本页给出可复制的示例与手工步骤（占位域名/路径，不含任何真实密钥）。
 
 ## 1. 拓扑与边界
 
@@ -348,9 +348,8 @@ Hub 侧立即生效：
 
 日志位置：Hub `<hubData>/logs/hub.log`（JSON；`[obs] log_level = "debug"` 更详细）；Node 前台 stderr，systemd 用 `journalctl -u agent-groups-node`，launchd 见 plist 的 `StandardOutPath/StandardErrorPath`。日志不含 token；如自行配置反代访问日志，请确认不记录 `Authorization` 头。
 
-## 8. 已知边界（Stage 5 及以后）
+## 8. 已知边界
 
 - 本页的证书/反代/systemd/launchd 是手工示例；自动签发、安装脚本、签名/公证、自动升级未做。
 - 没有 node token 轮换 UI/API（轮换 = 撤销旧节点 + 重新 join）；没有多 Hub/HA。
 - 跨节点不共享工作区/文件（`<workspaceRoot>/<agentId>` 留在各 Node 本机）；大文件/远程 tmp 传输不在本阶段。
-- 实际远程 Linux 验收步骤与证据见 Stage 4 验收记录（另行维护，不在本页）。

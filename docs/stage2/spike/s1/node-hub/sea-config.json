@@ -1,9 +1,0 @@
-{
-  "main": "hub.js",
-  "output": "sea-prep.blob",
-  "disableExperimentalSEAWarning": true,
-  "assets": {
-    "index.html": "assets/index.html",
-    "app.js": "assets/app.js"
-  }
-}

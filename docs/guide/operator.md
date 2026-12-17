@@ -63,14 +63,14 @@ Hub 与执行节点可以分机部署：Node 主动出站 `wss://<hub>/api/v1/no
 ├─ agents/<agentId>.json # agent token 文件（0600，不进 git；不再是 <id>/agent.json）
 ├─ tmp/<agentId>/.agent-groups/tmp/  # agent 临时输出（大输出走这里；不进 git）
 ├─ knowledge/agents/<agentId>/       # 自由文档：agent 自身开放项/简报等（进 git）
-├─ knowledge/boss/                   # 自由文档：boss 偏好等；leader+secretary 可读/写/删（M9），niuma 不可（进 git）
+├─ knowledge/boss/                   # 自由文档：boss 偏好等；leader+secretary 可读/写/删，niuma 不可（进 git）
 ├─ projects/<projectId>/knowledge/   # 项目知识库 markdown（进 git）
 ├─ projects/<projectId>/requirements/<requirementId>/board/<pageId>.md  # 需求白板（进 git；旧 boards/ 不迁）
 ├─ logs/                # hub/节点日志、turn 记录等（不进 git）
 └─ obs/                 # traces/metrics（不进 git）
 ```
 
-以上是 hub 数据目录；agent 的实际工作目录/会话由执行节点管理（默认见上 `<workspaceRoot>/<agentId>`），节点自身数据在 `<data>-node`（`node.json` 0600、`agents/<agentId>/state.json` 0600、runtime 目录/节点日志等；远程独立节点见 [`distributed-node.md`](distributed-node.md)）。Stage 4 重构不保留旧数据：旧 `agents/<id>/`、旧 `boards/`、旧 `todos`/`boss_memories` 等不迁移。
+以上是 hub 数据目录；agent 的实际工作目录/会话由执行节点管理（默认见上 `<workspaceRoot>/<agentId>`），节点自身数据在 `<data>-node`（`node.json` 0600、`agents/<agentId>/state.json` 0600、runtime 目录/节点日志等；远程独立节点见 [`distributed-node.md`](distributed-node.md)）。旧版本数据不保证迁移；当前 schema 为 v9（append-only 迁移）。
 
 权限：数据目录 0700；`config.toml`/DB/agent 文件 0600。**只监听 127.0.0.1**，不要直接暴露公网；确需外部访问请自行反代 + HTTPS。
 
@@ -78,7 +78,7 @@ Hub 与执行节点可以分机部署：Node 主动出站 `wss://<hub>/api/v1/no
 
 - **boss token**：首次启动打印一次，浏览器存 sessionStorage；设置页可轮换（旧 token 立即失效，浏览器会写入新 token）；
 - **agent token**：创建 leader 时自动生成，供该 agent 调 MCP；运行时由平台注入环境变量，人不需要管；
-- **token 丢失**：当前版本**没有 CLI 找回/重置**（只存哈希）；如果既无法登录也不记得 token，只能重置数据目录（见 §9）。Stage 5 会补 `agent-groups token` 命令。
+- **token 丢失**：当前版本**没有 CLI 找回/重置**（只存哈希）；如果既无法登录也不记得 token，只能重置数据目录（见 §9）。
 - token 不进日志、不写进 config.toml；自动 git 也不会提交它。
 
 ## 5. 配置（config.toml）
@@ -121,8 +121,8 @@ max_per_agent_mb = 200  # 单 agent tmp 上限
 - leader 是团队负责人，可通过 UI（Leader 配置 → 团队）或 MCP 工具 `worker_spawn/list/stop/config` 管理 niuma；niuma 继承 leader 的 runtime/model/权限（可覆盖），**skills 不继承**，由 leader 在创建/配置 niuma 时从共享仓库选择，人数上限 `max_niuma`（默认 5，1–20）；
 - niuma 与 leader 的沟通在每个 leader 的共享 office 房间（kind=office，多 niuma 共处；boss/secretary 不可见、不可读，只可见 niuma 状态/任务）；
 - 项目仓库：项目可配置 `repo_url/default_branch`，仅作为**元数据**（Hub 不 clone、不管理 repo/worktree/项目仓库目录）；agent 的工作目录由执行节点所有（节点工作区根默认 `~/.agent-groups-workspace`，每个 agent 为 `<workspaceRoot>/<agentId>`，见 [`distributed-node.md`](distributed-node.md)）；
-- **角色层与 Skills（M9 起，2026-12-17；M10 追加 `project-playbook`、prompt-v6）**：固定 L0（平台介绍 + 协作流程 + hardRules + `Terms we use` glossary **prompt-v6**（M9 通过时 prompt-v5）：Frame / Brief / Swarm / Handback / Rollup / Playbook；**prompt-v6 追加**：Brief 后信任 niuma、不反复 check-in、等 Handback 再 review；校验/审查用不同模型家族（不是同家族；独立性优先于大小/价格；无则说明+独立证据））→ 可编辑 Persona（5 内置模板，schema v9；leader 创建时选、可另存；secretary 默认 `secretary-default`，低自主助理/文书；niuma 不继承 leader 人格）→ 当前 skills（**7 内置**：`platform-model`、`managing-up`、`team-delivery`、`task-execution`、`task-framing`、**`project-playbook`**、`review-practice`；**leader 默认 6**（除 `review-practice`）、secretary 仅 `managing-up`、niuma 无默认；M9 通过时 6 内置 / leader 默认 5；退役 **6**：`secretary-duty` / `boss-alignment` / `team-roles` / `git-workflow` / `requirement-design` / `boss-communication` 旧别名）。权限：secretary 可改/删 platform 固定外一切；leader 可改/删 leader-created；`defaultSelected` 仅 boss；niuma 不可。`knowledge/boss/` 为 leader+secretary 可读/写/删（niuma 不可）。详见 [`m9-review.md`](../stage5/m9-review.md)（M9 已通过 boss 审阅，2026-12-17；M10 进行中）与 [`glossary.md`](../stage5/glossary.md)、[`project-playbook-skill.md`](../stage5/project-playbook-skill.md)；
-- **M10 状态（2026-12-17）**：首批评测已收尾（frame-v0-pilot-subq / SubQ slim：4 valid / 2 timeout；judge t3 C0 偏好、t4 P 偏好；primary Δ0）→ **`inconclusive`（provisional；one-shot adapter；不 promote/reject）**；**boss 决定不再投入 prompt/skill 深度测评，Frame v0 留档为可选方法，后续以真实使用反馈为准**（[report](../stage5/evals/frame-v0-pilot-subq/report.md)）；**OpenCode 常驻整改进行中**（[runtime 接入标准](../stage5/runtime-integration-standard.md)；spike 尚无最终结果）；**M10 收口条件 = 常驻 adapter 通过 2-turn smoke**；M10 未完成，M11–M14 未开始。
+- **角色层与 Skills（当前 prompt-v6）**：固定 L0（平台介绍 + 协作流程 + `Terms we use` 术语表 + hardRules）→ 可编辑 Persona（5 内置模板，schema v9；leader 创建时选、可另存；secretary 默认 `secretary-default`，低自主助理/文书；niuma 不继承 leader 人格）→ Skills（**7 内置**：`platform-model`、`managing-up`、`team-delivery`、`task-execution`、`task-framing`、`project-playbook`、`review-practice`；**leader 默认 6**（除 `review-practice`）、secretary 仅 `managing-up`、niuma 无默认；退役 6 见 [collaboration.md](../collaboration.md)）。权限：secretary 可改/删 platform 固定外一切；leader 可改/删 leader-created；`defaultSelected` 仅 boss；niuma 不可。`knowledge/boss/` 为 leader+secretary 可读/写/删（niuma 不可）。详见 [collaboration.md](../collaboration.md)、[glossary.md](../glossary.md)。
+- **运行状态**：prompt/skill 深度测评已暂停（首轮 `inconclusive`；Frame v0 留档可选）；**OpenCode 常驻整改实现中（task-121，`serve --stdio`；不接受 one-shot / fallback）**；M10 进行中，M11 文档重建已完成、M12–M14 未开始。详见 [runtime.md](../runtime.md) 与 [stage5/README.md](../stage5/README.md)。
 
 ## 6. Runtime 准备
 
@@ -134,7 +134,7 @@ max_per_agent_mb = 200  # 单 agent tmp 上限
 | **Codex** | 安装 `codex` CLI，`codex login` | 每 agent 独立 `CODEX_HOME`；只读复制用户 `~/.codex/config.toml`（provider 路由）+ 登录态，不写用户目录 |
 | **DSH** | 安装 `dsh` CLI；创建 leader 时默认继承本机 DSH 的 model/provider 与凭据（per-agent DSH_HOME 隔离）；也可显式覆盖 model/provider，并在 hub 环境提供 provider 凭据 | hub 直连 DSH Host + Node 插件（控制面）；provider 凭据环境变量：`opencode-go → OPENCODE_GO_API_KEY`、`opencode → OPENCODE_API_KEY`、`deepseek → DEEPSEEK_API_KEY`、`openai → OPENAI_API_KEY`、`anthropic → ANTHROPIC_API_KEY` 等；provider 可在创建/配置表单（model + provider）填写或 `PATCH /api/v1/agents/{id}/config` 设置 |
 | **Pi** | 安装 `pi` CLI + 提供 provider 凭据环境变量 | 当前开发机未安装/未配置，真机回合待补验收 |
-| **OpenCode** | 安装 `opencode` CLI（v2，`opencode --version` 应输出 `opencode v2.x`）；**免费模型无需登录/API Key** | 每 agent 隔离 OpenCode home（`<nodeData>/agents/<id>/opencode-home`）与 `opencode/opencode.json`（0600）；默认空 model 使用免费 `opencode/deepseek-v4.1-flash-free`，model 可写 `provider/model` 或裸模型名（provider 缺省 `opencode`）；**不读取**全局 `opencode auth login` 登录态，付费 provider 凭据用 hub/node 环境变量（如 `OPENCODE_API_KEY`、`DEEPSEEK_API_KEY`、`ANTHROPIC_API_KEY`）；非交互 turn 固定 `--auto`；细节/限制见 [stage5/opencode-runtime.md](../stage5/opencode-runtime.md)；**当前仍为每 turn `opencode run` 的 one-shot 例外，M10 常驻整改进行中**（[runtime 接入标准](../stage5/runtime-integration-standard.md)） |
+| **OpenCode** | 安装 `opencode` CLI（v2，`opencode --version` 应输出 `opencode v2.x`）；**免费模型无需登录/API Key** | 每 agent 隔离 OpenCode home（`<nodeData>/agents/<id>/opencode-home`）与 `opencode/opencode.json`（0600）；默认空 model 使用免费 `opencode/deepseek-v4.1-flash-free`，model 可写 `provider/model` 或裸模型名（provider 缺省 `opencode`）；**不读取**全局 `opencode auth login` 登录态，付费 provider 凭据用 hub/node 环境变量（如 `OPENCODE_API_KEY`、`DEEPSEEK_API_KEY`、`ANTHROPIC_API_KEY`）；**常驻整改实现中（task-121，`serve --stdio`）；只接受 per-agent 常驻 driver，不接受 one-shot、不保留 fallback**；细节见 [runtime.md](../runtime.md)（[runtime 接入标准](../runtime-integration-standard.md)） |
 
 模型选择：创建 leader 时可填 model（留空用 runtime 默认；OpenCode 留空 = 免费默认 `opencode/deepseek-v4.1-flash-free`）；每个 runtime 自己负责模型/provider 路由。
 

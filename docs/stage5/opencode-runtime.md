@@ -1,6 +1,6 @@
 # OpenCode runtime（第 5 个正式 runtime）— Stage 5
 
-- 状态：**已接入并通过真实免费模型 smoke（2026-12-17；M8 完成）**；`make check` 绿、E2E 29/29、distributed F1–F11 本地 ALL PASS；lead 合并 `82e3ea8` 后在 HEAD 复跑：`make check` 绿、E2E 29/29、distributed F1–F11 ALL PASS **63.0s**（本页 §8 的 64.0s 为合并前实测）。**2026-12-17 M10 更正：当前实现是每 turn spawn 一次 `opencode run` 的 one-shot 例外，不符合统一常驻标准；已列为 M10 必须整改项，见 [runtime-integration-standard.md](runtime-integration-standard.md) 与常驻 spike。**
+- 状态：**已接入并通过真实免费模型 smoke（2026-12-17；M8 完成；历史记录）**；**当前整改口径见 [docs/runtime.md](../runtime.md) 与 [docs/runtime-integration-standard.md](../runtime-integration-standard.md)：只接受 per-agent 常驻 driver（task-121，`serve --stdio`），不接受 one-shot、不保留 fallback；本页 one-shot 接入/限制为 M8 历史记录**。`make check` 绿、E2E 29/29、distributed F1–F11 本地 ALL PASS；lead 合并 `82e3ea8` 后在 HEAD 复跑：`make check` 绿、E2E 29/29、distributed F1–F11 ALL PASS **63.0s**（本页 §8 的 64.0s 为合并前实测）。**2026-12-17 M10 更正：当前实现是每 turn spawn 一次 `opencode run` 的 one-shot 例外，不符合统一常驻标准；已列为 M10 必须整改项，见 [runtime-integration-standard.md](runtime-integration-standard.md) 与常驻 spike。**
 - 运行时：`opencode`（OpenCode v2.0.32，`/opt/homebrew/bin/opencode`）；平台内为 in-process driver（与 codex / claude / pi 同层），外层仍是 Hub + Node 架构。
 - 关联：[operator 指南](../guide/operator.md#6-runtime-准备)、[distributed-node 指南](../guide/distributed-node.md)、[`internal/runtime/adapters/opencode/`](../../internal/runtime/adapters/opencode/)。
 

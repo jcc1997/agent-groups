@@ -1,0 +1,72 @@
+# 架构总览（v1 当前实现）
+
+本文描述当前代码的 as-built 架构；不是 v1 发布后的完整规格。里程碑与内部证据见 [stage5/](stage5/README.md) 与 [ROADMAP](../ROADMAP.md)。
+
+## 1. 进程与边界
+
+```mermaid
+flowchart LR
+  Boss["Boss 浏览器"] -->|HTTP / SSE / 一次性 token| Hub["Hub（控制面）<br/>HTTP API · MCP 65 工具 · SQLite · 自动 git"]
+  Hub -->|WSS · join token · NodeBroker| N1["Node A（执行面）"]
+  Hub -->|WSS| N2["Node B（远程 Linux/macOS）"]
+  N1 --> A1["agent 进程 / 常驻 driver<br/>Claude · Codex · Pi · DSH · OpenCode*"]
+  N1 --> A2["agent 进程 / 常驻 driver"]
+  N2 --> A3["agent 进程 / 常驻 driver"]
+```
+
+- **单二进制**：`agent-groups`（`hub` 为默认子命令；`node` 子命令运行执行节点）。同一台机器上 Hub 会自动拉起一个本机 Node；也可以把 Node 部署到别的机器（见 [guide/distributed-node.md](guide/distributed-node.md)）。
+- **Hub = 控制面**：HTTP/JSON API、SSE 事件、Web UI（`go:embed` 构建产物）、MCP endpoint（65 个工具）、SQLite、文件型数据与自动 git、审计、投递（delivery）与 outbox、NodeBroker。
+- **Node = 执行面**：拉起/管理各 agent 的 runtime 进程（或常驻连接）、per-agent workspace、session/状态、MCP/指令注入、取消/超时/重启；通过 WSS 与 Hub 通信，使用一次性 join token 加入并受 ownership fence / 撤销约束。
+- **Runtime 接入标准**：所有 runtime 均为 **per-agent 常驻 driver**；不接受 one-shot CLI，也不保留 one-shot fallback。当前 Claude/Codex/Pi/DSH 已符合；**OpenCode 常驻整改实现中（task-121，`serve --stdio`）**，完成前不算合规正式接入。详见 [runtime-integration-standard.md](runtime-integration-standard.md) 与 [runtime.md](runtime.md)。
+- **无云依赖**：数据、日志、自动 git 留在本机；默认只监听 `127.0.0.1:4517`。
+
+## 2. 数据目录与 SQLite
+
+- 数据根：`--data-dir` > `$AG_HOME` > `~/.agent-groups`；目录 0700、配置/DB/凭据 0600。**不要把测试数据写入 `~/.agent-groups`**。
+- 关键文件：`config.toml`（唯一配置源）、`hub.db`（SQLite，WAL）、`.git/`（文件型数据自动 commit，无 remote）、`knowledge/`、`projects/`、`agents/<agentId>.json`（agent token）、`logs/`、`obs/`、`tmp/`。
+- **Schema 当前 v9**（`internal/infra/sqlite/schema_v*.sql` 为 append-only 迁移；启动时自动执行，迁移前做 checkpoint + `hub.db.bak`）。主要表/域：
+  - agents / agent_configs / agent_config_audits；persona_templates（v9）；skills；
+  - rooms / room_members / messages / notices / deliveries / outbox / cursors；threads / thread_followers；
+  - projects / requirements / tasks / task_notes / acceptances；meetings / meeting_participants；agent_sites；
+  - nodes / node_join_tokens；access_tokens / audit_log / meta；项目知识 FTS 表（`kb_fts*`）。
+- **旧数据不保留**：开发期数据不迁移/不转换；升级按 append-only schema 迁移，DB 不在自动 git 里（无备份功能）。
+
+## 3. 领域模型
+
+- **角色**：boss（人）；`secretary`（全局唯一，低自主助理/文书）；`leader`（项目结果负责人，带 niuma）；`niuma`（执行者）。角色层见 [collaboration.md](collaboration.md)。
+- **房间 kind**（代码常量）：`boss`（boss room/秘书）、`leader`（leader 直聊）、`office`（leader 与 niuma 共享办公室，boss/secretary 不可见）、`meeting`、`acceptance`。消息与卡片都落在房间时间线（**cards-as-messages**）；已取消独立 `todos` 域/表。
+- **需求/任务/验收**：requirement 是工作对象；task 可依赖、可分配；acceptance 为验收门，需求只能通过验收关闭（不是改终态）。验收、裁决、审批以卡片消息呈现。
+- **会议**：request → confirm → 进行中 → close；会议有 board / chat；成员经 `meeting_participants` 管理。
+- **Site**：`agent_sites` 记录 agent 当前所在房间/presence；`site=currentRoomId` 影响投递边界；boss 可签发/切换 site。
+- **Knowledge**：
+  - `knowledge/agents/<agentId>/`：个人自由文档（owner 读写；boss 可读）；
+  - `knowledge/boss/`：boss 偏好/知识；**leader + secretary 可读/写/删；niuma 不可**；
+  - `projects/<projectId>/knowledge/`：项目知识（markdown + FTS 索引 `kb_*`）；
+  - 需求白板：`projects/<projectId>/requirements/<requirementId>/board/<pageId>.md`（`page_*`/`block_*`/`board_*` 工具）。
+  - 自由文档不建 DB 索引（`knowledge_search` 文件遍历）；项目知识优先 `kb_search`。写入有大小上限、路径校验（禁止 `..`/绝对路径/符号链接逃逸）。
+- **Skills 与 Persona**：`skills` 表存内置与自建 skill；`persona_templates` 存 5 个内置 + boss 自建模板（内置只读）；agent 配置可存 `personaTemplateId` 来源。详见 [collaboration.md](collaboration.md)。
+
+## 4. MCP 与工具
+
+- Hub 内置一个 MCP HTTP endpoint（不是独立进程），**65 个工具**按 actor 权限过滤/校验；工具覆盖 room 读写与回复、agent 管理、worker（niuma）管理、task/requirement/acceptance、knowledge/kb/board、meeting、skill、settings、audit/notice 等。
+- Agent token（`agb_...` 风格）由平台在创建 agent 时生成并注入 runtime 环境变量；token 不进日志/config/自动 git。工具调用按 actor 身份鉴权，参数不信任调用方伪造 actor。
+- 主要工具族示例：`whoami`、`room_say`/`room_read`/`room_enter`、`agent_*`、`worker_*`、`task_*`、`requirement_*`、`acceptance_submit`、`knowledge_*`、`kb_*`、`page_*`/`block_*`、`meeting_*`、`skill_*`、`settings_*`、`project_*`。
+- DSH 由 Hub 的 Unix socket + DSH Host 插件连接；其他 runtime 通过 Node driver 启动并注入 MCP 配置。
+
+## 5. 投递、节点与恢复
+
+- 所有 agent 只经 Hub；消息入 room 后形成 delivery，经 NodeBroker 下发；支持 SSE 事件、pending/dispatched/failed 状态、重试、离线 pending/replay/ack、`deliveries.seq` 与 `UNIQUE(agent_id, seq)`；Node 维护 `lastAppliedSeq`。
+- Node 注册：`node` 子命令 + 一次性 join token；Hello/snapshot 对齐；revoke 后拒绝继续执行；节点与 agent 有 ownership/放置校验。
+- 单实例：启动时 `<data>/.lock` flock；同一数据目录不允许两个 Hub 同时运行。
+- 自动 git：覆盖文件型数据（`config.toml`、知识库、白板、需求/验收更新等）；DB/logs/tmp/agents token 文件/obs 不进 git。**没有备份功能**；文件可用 `git checkout` 回退。
+
+## 6. 安全、权限与观测
+
+- 默认本地监听；公网访问需自行反代 + HTTPS（部署硬化/证书自动化仍在 M12 规划，未完成）。不要直接暴露 127.0.0.1 端口。
+- Boss 登录使用一次性显示 token（浏览器 sessionStorage）；设置页可轮换。**当前没有 CLI 找回/重置 token**。
+- 人工权限通过 boss 身份/agent 角色校验；secretary / leader / niuma 的权限与知识边界见 [collaboration.md](collaboration.md)。运行时隔离（per-agent HOME/XDG、workspace、凭据只走 env/0600）见 [runtime-integration-standard.md](runtime-integration-standard.md)。
+- **日志/观测**：`<data>/logs/hub.log`（JSON、轮转、脱敏）、turn records、`<data>/obs/traces.jsonl` / `metrics.jsonl`、`/api/v1/meta`（schema、数据路径、runtime 检测）；完整 OTel 后端尚未落地（以结构化日志 + DB 状态为准）。排障见 [guide/troubleshooting.md](guide/troubleshooting.md)。
+
+## 7. 与旧文档的关系
+
+Stage 1–4 的详细设计/验收、CR 变更与 `mvp/` 过程资产已按 M11 清理（git 历史仍可查）。本文与 [collaboration.md](collaboration.md)、[runtime.md](runtime.md) 是 v1 当前态摘要；完整内部证据与评测归档保留在 [stage5/](stage5/README.md)。

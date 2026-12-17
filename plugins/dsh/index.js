@@ -7,7 +7,7 @@
 //
 // `apply` stays synchronous: the hub channel and agent acquisition run behind a
 // Cordis effect whose disposer tears everything down on Host shutdown or on an
-// HMR plugin replacement (see docs/stage2/spikes/S1-packaging-memory.md §四).
+// HMR plugin replacement (see docs/runtime.md and docs/runtime-integration-standard.md).
 import fs from 'node:fs'
 import { HostBridge } from './lib/host-bridge.js'
 import { createLogger } from './lib/log.js'

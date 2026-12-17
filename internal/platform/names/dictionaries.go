@@ -3,7 +3,7 @@
 // The word bank is curated for Agent Groups: adjectives are ordinary English
 // adjectives, person names are given names/nicknames. Both are lowercase,
 // slug-safe words. The same bank is mirrored by the prototype generator
-// (docs/stage1/ui-design/prototype-vue/src/lib/agentNames.ts) until a shared
+// (the Stage 1 prototype generator; prototype removed by M11) until a shared
 // generated artifact exists.
 package names
 
