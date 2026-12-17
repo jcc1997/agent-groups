@@ -261,7 +261,12 @@ func EffectiveNiuma(leader, niuma Config) Effective {
 	eff := platformDefaults(shared.RoleNiuma)
 	if niuma.InheritLeaderConfig == nil || *niuma.InheritLeaderConfig {
 		// Leader layer applies non-skill fields only: skills never inherit.
-		applyConfig(&eff, leader, false)
+		// The leader's persona Prompt never cascades to a niuma either: a niuma
+		// with no prompt of its own keeps Prompt empty so the niuma role layer
+		// (RoleCommon) is the fallback instead of the leader's persona.
+		leaderWithoutPrompt := leader
+		leaderWithoutPrompt.Prompt = ""
+		applyConfig(&eff, leaderWithoutPrompt, false)
 	}
 	applyConfig(&eff, niuma, true)
 	// A niuma never creates niuma (layers above already unioned skills/custom).

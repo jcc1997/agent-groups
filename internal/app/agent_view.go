@@ -64,8 +64,9 @@ func (a *App) loadAgentConfig(ctx context.Context, agentID string) (agents.Confi
 }
 
 // effectiveConfigFor resolves the effective config of one agent:
-// leaders against platform defaults; niuma against leader → role template →
-// platform defaults (D1 §3.2 inheritance order).
+// leaders and the secretary against platform defaults (role layer chosen from
+// agent.Role); niuma against leader → role template → platform defaults
+// (D1 §3.2 inheritance order).
 func (a *App) effectiveConfigFor(ctx context.Context, agent shared.Agent) (agents.Effective, agents.Config, agents.Config, *shared.Error) {
 	selfCfg, derr := a.loadAgentConfig(ctx, agent.ID)
 	if derr != nil {
@@ -73,6 +74,10 @@ func (a *App) effectiveConfigFor(ctx context.Context, agent shared.Agent) (agent
 	}
 	if agent.Role != shared.RoleNiuma || agent.LeaderID == "" {
 		eff := agents.EffectiveLeader(selfCfg)
+		// EffectiveLeader resolves the leader platform defaults; the role layer
+		// (FinalInstructionsWith → RoleCommon / prompts.role_*) must use the
+		// agent's actual role — a secretary is not a leader.
+		eff.Role = agent.Role
 		if derr := a.hydrateEffectiveSkills(ctx, &eff); derr != nil {
 			return agents.Effective{}, agents.Config{}, agents.Config{}, derr
 		}

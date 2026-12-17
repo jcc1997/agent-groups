@@ -118,3 +118,88 @@ func TestFinalInstructionsPromptOverrides(t *testing.T) {
 		t.Fatalf("niuma override mismatch:\n%s", niuma)
 	}
 }
+
+func TestEffectiveNiumaDoesNotInheritLeaderPrompt(t *testing.T) {
+	leader := Config{
+		Role:             shared.RoleLeader,
+		Runtime:          shared.RuntimeDSH,
+		Model:            "leader-model",
+		Provider:         "leader-provider",
+		RoleTemplate:     shared.RoleTemplateDev,
+		Prompt:           "LEADER-PERSONA",
+		DefaultProjectID: "proj-1",
+		Language:         "en",
+		Permissions: Permissions{
+			RequireApproval:  boolPtr(false),
+			MaxNiuma:         intPtr(4),
+			AllowCreateNiuma: boolPtr(true),
+		},
+	}
+
+	t.Run("empty niuma prompt stays empty; other leader fields still inherit", func(t *testing.T) {
+		eff := EffectiveNiuma(leader, Config{})
+		if eff.Prompt != "" {
+			t.Fatalf("niuma must not inherit leader.Prompt, got %q", eff.Prompt)
+		}
+		if eff.Role != shared.RoleNiuma {
+			t.Fatalf("niuma effective role = %q, want niuma", eff.Role)
+		}
+		// Non-prompt inheritance is unchanged.
+		if eff.Runtime != shared.RuntimeDSH || eff.Model != "leader-model" || eff.Provider != "leader-provider" {
+			t.Fatalf("niuma runtime/model/provider inheritance changed: %+v", eff)
+		}
+		if eff.RoleTemplate != shared.RoleTemplateDev || eff.DefaultProjectID != "proj-1" || eff.Language != "en" {
+			t.Fatalf("niuma template/project/language inheritance changed: %+v", eff)
+		}
+		if eff.RequireApproval {
+			t.Fatalf("niuma should inherit leader RequireApproval=false")
+		}
+		if eff.AllowCreateNiuma || eff.MaxNiuma != 0 {
+			t.Fatalf("niuma must never create niuma: allow=%v max=%d", eff.AllowCreateNiuma, eff.MaxNiuma)
+		}
+		text := FinalInstructions(eff)
+		if strings.Contains(text, "LEADER-PERSONA") {
+			t.Fatalf("leader persona leaked into niuma final instructions:\n%s", text)
+		}
+		if !strings.Contains(text, RoleCommon(shared.RoleNiuma)) {
+			t.Fatalf("niuma final instructions missing niuma role layer:\n%s", text)
+		}
+		if strings.Contains(text, RoleCommon(shared.RoleLeader)) {
+			t.Fatalf("leader role layer leaked into niuma final instructions:\n%s", text)
+		}
+	})
+
+	t.Run("inherit disabled: nothing inherited and prompt stays empty", func(t *testing.T) {
+		eff := EffectiveNiuma(leader, Config{InheritLeaderConfig: boolPtr(false)})
+		if eff.Prompt != "" {
+			t.Fatalf("niuma prompt with inherit=false = %q, want empty", eff.Prompt)
+		}
+		if eff.Runtime != "" || eff.Model != "" || eff.Provider != "" || eff.DefaultProjectID != "" {
+			t.Fatalf("inherit=false leaked leader fields: %+v", eff)
+		}
+		// Platform defaults still apply (general role template, zh language).
+		if eff.RoleTemplate != shared.RoleTemplateGeneral || eff.Language != "zh" {
+			t.Fatalf("inherit=false defaults = template %q language %q, want general/zh", eff.RoleTemplate, eff.Language)
+		}
+		if text := FinalInstructions(eff); strings.Contains(text, "LEADER-PERSONA") || !strings.Contains(text, RoleCommon(shared.RoleNiuma)) {
+			t.Fatalf("inherit=false niuma final instructions wrong:\n%s", text)
+		}
+	})
+
+	t.Run("own niuma prompt still applies and overrides", func(t *testing.T) {
+		eff := EffectiveNiuma(leader, Config{Prompt: "NIUMA-PERSONA", Model: "niuma-model"})
+		if eff.Prompt != "NIUMA-PERSONA" {
+			t.Fatalf("niuma own prompt = %q, want NIUMA-PERSONA", eff.Prompt)
+		}
+		if eff.Model != "niuma-model" || eff.Provider != "leader-provider" {
+			t.Fatalf("niuma own model/leader provider = %q/%q", eff.Model, eff.Provider)
+		}
+		text := FinalInstructions(eff)
+		if !strings.Contains(text, "NIUMA-PERSONA") || strings.Contains(text, "LEADER-PERSONA") {
+			t.Fatalf("niuma persona/leader leak in final instructions:\n%s", text)
+		}
+		if !strings.Contains(text, RoleCommon(shared.RoleNiuma)) {
+			t.Fatalf("niuma final instructions missing niuma role layer:\n%s", text)
+		}
+	})
+}
