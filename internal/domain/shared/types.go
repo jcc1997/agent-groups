@@ -454,6 +454,18 @@ type Node struct {
 	RevokedAt    string          `json:"revokedAt,omitempty"`
 	// Status is a read projection: online|recently_lost|offline|revoked.
 	Status string `json:"status,omitempty"`
+	// Compatibility projection (hub build ↔ node build, see internal/version):
+	// Compatible is false when the node's reported build is outside this hub's
+	// declared node range (and is not the hub's own build); such nodes still
+	// connect and can be updated, but new agents cannot be placed/started on
+	// them. CompatRange is the hub's declared range (">=1.0.1 <1.1.0").
+	Compatible  bool   `json:"compatible"`
+	CompatRange string `json:"compatRange,omitempty"`
+	// UpdateAvailable/LatestVersion are read projections over the hub-hosted
+	// node distribution (<dataDir>/node-dist): true when a newer compatible
+	// build exists for this node's platform/arch.
+	UpdateAvailable bool   `json:"updateAvailable,omitempty"`
+	LatestVersion   string `json:"latestVersion,omitempty"`
 }
 
 // NodeStatus values exposed by the API (D8).
@@ -478,6 +490,18 @@ type NodeJoinInput struct {
 type NodeJoinResult struct {
 	Node  Node   `json:"node"`
 	Token string `json:"token"`
+}
+
+// NodeUpdateTicket is the POST /api/v1/nodes/{id}/update response: the
+// node.update frame sent to the node's WebSocket (hub-hosted artifact).
+type NodeUpdateTicket struct {
+	NodeID    string `json:"nodeId"`
+	CommandID string `json:"commandId"`
+	Version   string `json:"version"`
+	Platform  string `json:"platform"`
+	Path      string `json:"path"`
+	SHA256    string `json:"sha256"`
+	Size      int64  `json:"size"`
 }
 
 // Project is a work project (D4 projects).

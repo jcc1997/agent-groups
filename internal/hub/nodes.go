@@ -107,6 +107,17 @@ func (s *Server) handleNodeCapabilities(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
+// handleRequestNodeUpdate is POST /api/v1/nodes/{id}/update (boss token): pick
+// a newer hub-hosted build for the node's platform and send node.update.
+func (s *Server) handleRequestNodeUpdate(w http.ResponseWriter, r *http.Request) {
+	ticket, err := s.app.RequestNodeUpdate(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, ticket)
+}
+
 func (s *Server) handleNodeJoinCommandHint(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, map[string]any{
 		"command": "ag node join --hub <hub-url> --token <join-token> --name <name>",

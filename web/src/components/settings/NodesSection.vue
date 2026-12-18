@@ -6,6 +6,7 @@ import {
   issueNodeJoinToken,
   listNodes,
   renameNode,
+  requestNodeUpdate,
   revokeNode,
   type ExecutionNode,
   type NodeJoinToken,
@@ -54,9 +55,11 @@ const renameValue = ref('')
 const renameSaving = ref(false)
 const renameError = ref('')
 const revokingId = ref('')
+const updatingId = ref('')
 
 let copyTimer = 0
 let pollTimer = 0
+let updateReloadTimer = 0
 
 const hubURL = computed(() => meta.meta?.publicUrl || `${window.location.protocol}//${window.location.host}`)
 const activeNodes = computed(() => nodes.value.filter((node) => node.status !== 'revoked'))
@@ -221,6 +224,26 @@ async function onRevoke(node: ExecutionNode): Promise<void> {
   }
 }
 
+async function onUpdate(node: ExecutionNode): Promise<void> {
+  if (updatingId.value) return
+  updatingId.value = node.id
+  error.value = ''
+  try {
+    const ticket = await requestNodeUpdate(node.id)
+    const target = ticket.version || node.latestVersion || '新版本'
+    ui.toast(`已下发更新到 ${target}，节点将重启并重连`)
+    window.clearTimeout(updateReloadTimer)
+    updateReloadTimer = window.setTimeout(() => {
+      void load()
+    }, 3000)
+  } catch (cause) {
+    error.value = `更新失败：${errorMessage(cause)}`
+    ui.toast(error.value, 'error')
+  } finally {
+    updatingId.value = ''
+  }
+}
+
 function onKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Escape') return
   if (joinOpen.value) {
@@ -247,6 +270,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   window.clearTimeout(copyTimer)
   window.clearInterval(pollTimer)
+  window.clearTimeout(updateReloadTimer)
 })
 </script>
 
@@ -290,6 +314,12 @@ onBeforeUnmount(() => {
             <span class="node-state-chip" :class="nodeTone(node)" data-testid="node-status">
               <span class="dot"></span>{{ nodeStatus(node).label }}
             </span>
+            <span
+              v-if="!node.compatible"
+              class="node-compat-badge"
+              data-testid="node-incompat-badge"
+              :title="node.compatRange ? `兼容范围 ${node.compatRange}` : '节点构建与当前 Hub 不兼容'"
+            >版本不兼容 · 需更新</span>
             <template v-if="renamingId === node.id">
               <input
                 v-model="renameValue"
@@ -312,6 +342,15 @@ onBeforeUnmount(() => {
             </template>
           </span>
           <span v-if="renamingId !== node.id" class="node-row-actions">
+            <Button
+              v-if="node.status === 'online' && node.updateAvailable"
+              size="sm"
+              variant="quiet"
+              data-testid="node-update"
+              :loading="updatingId === node.id"
+              :title="node.latestVersion ? `更新到 ${node.latestVersion}` : '更新节点构建'"
+              :on-click="() => onUpdate(node)"
+            >更新</Button>
             <Button size="sm" variant="quiet" data-testid="node-rename" :on-click="() => startRename(node)">重命名</Button>
             <Button
               size="sm"
@@ -334,6 +373,9 @@ onBeforeUnmount(() => {
           </span>
           <span class="node-meta-item">
             <span class="node-meta-k">daemon</span><span class="mono">{{ node.version || '—' }}</span>
+          </span>
+          <span v-if="node.compatRange" class="node-meta-item" data-testid="node-compat-range">
+            <span class="node-meta-k">兼容范围</span><span class="mono">{{ node.compatRange }}</span>
           </span>
           <span class="node-meta-item">
             <span class="node-meta-k">agents</span>{{ nodeAgentCount(node.id) }}
@@ -522,5 +564,19 @@ onBeforeUnmount(() => {
 .nodes-revoked-meta {
   font-size: 9.5px;
   color: var(--muted);
+}
+.node-compat-badge {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--red);
+  border-radius: 3px;
+  padding: var(--space-0-75) var(--space-1-75);
+  background: var(--red-soft);
+  color: var(--red);
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 </style>

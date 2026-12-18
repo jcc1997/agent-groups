@@ -8,9 +8,11 @@ import (
 	"time"
 
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/nodedist"
 	"agent-groups/internal/nodewire"
 	"agent-groups/internal/platform/id"
 	"agent-groups/internal/platform/token"
+	"agent-groups/internal/version"
 )
 
 const (
@@ -68,7 +70,7 @@ func (a *App) JoinNode(ctx context.Context, in shared.NodeJoinInput) (shared.Nod
 	if err := a.store.CreateNode(ctx, node); err != nil {
 		return shared.NodeJoinResult{}, internal(err)
 	}
-	node = decorateNode(node, now)
+	node = a.decorateNode(node, now)
 	_ = a.store.InsertAudit(ctx, shared.BossMemberID, "node.join", nodeID,
 		jsonString(map[string]any{"name": name, "platform": in.Platform, "arch": in.Arch}), now.Format(time.RFC3339))
 	return shared.NodeJoinResult{Node: node, Token: rawToken}, nil
@@ -82,7 +84,7 @@ func (a *App) ListNodes(ctx context.Context) ([]shared.Node, error) {
 	}
 	now := time.Now().UTC()
 	for i := range rows {
-		rows[i] = decorateNode(rows[i], now)
+		rows[i] = a.decorateNode(rows[i], now)
 	}
 	return rows, nil
 }
@@ -96,7 +98,7 @@ func (a *App) GetNode(ctx context.Context, nodeID string) (shared.Node, error) {
 	if !found {
 		return shared.Node{}, mapNotFound("node not found")
 	}
-	return decorateNode(node, time.Now().UTC()), nil
+	return a.decorateNode(node, time.Now().UTC()), nil
 }
 
 // RenameNode updates a node's display name.
@@ -269,7 +271,7 @@ func (a *App) defaultNodeID(ctx context.Context) (string, error) {
 		if row.RevokedAt != "" {
 			continue
 		}
-		if decorateNode(row, now).Status == shared.NodeOnline {
+		if a.decorateNode(row, now).Status == shared.NodeOnline {
 			online = append(online, row)
 		}
 	}
@@ -308,7 +310,11 @@ func (a *App) resolveNodeForCreate(ctx context.Context, nodeID string) (shared.N
 		return shared.Node{}, shared.NewError(shared.CodeNodeOffline, "node is revoked: "+node.Name).
 			WithHint("choose another execution node")
 	}
-	return decorateNode(node, time.Now().UTC()), nil
+	node = a.decorateNode(node, time.Now().UTC())
+	if !node.Compatible {
+		return shared.Node{}, nodeIncompatibleError(node)
+	}
+	return node, nil
 }
 
 // resolveNodeForAgent returns the node an existing agent is placed on. It
@@ -335,7 +341,7 @@ func (a *App) resolveNodeForAgent(ctx context.Context, agent shared.Agent) (shar
 		return shared.Node{}, shared.NewError(shared.CodeNodeOffline, "node is revoked: "+node.Name).
 			WithHint("the agent cannot run on a revoked node")
 	}
-	return decorateNode(node, time.Now().UTC()), nil
+	return a.decorateNode(node, time.Now().UTC()), nil
 }
 
 // validateNodeForStart enforces D8 §5 at start time: the target node must be
@@ -349,6 +355,9 @@ func (a *App) validateNodeForStart(ctx context.Context, agent shared.Agent, runt
 		return shared.Node{}, shared.NewError(shared.CodeNodeOffline,
 			fmt.Sprintf("node %q is %s; cannot start agent %s", node.Name, node.Status, agent.ID)).
 			WithHint("wait for the node to reconnect or start the agent on an online node")
+	}
+	if !node.Compatible {
+		return shared.Node{}, nodeIncompatibleError(node)
 	}
 	if runtimeName != "" && !nodeHasRuntime(node, runtimeName) {
 		return shared.Node{}, shared.NewError(shared.CodeRuntimeUnavailable,
@@ -412,31 +421,67 @@ func (a *App) NodeFromToken(ctx context.Context, rawToken string) (shared.Node, 
 	if !found || node.RevokedAt != "" {
 		return shared.Node{}, shared.NewError(shared.CodeUnauthorized, "invalid node token")
 	}
-	return decorateNode(node, time.Now().UTC()), nil
+	return a.decorateNode(node, time.Now().UTC()), nil
 }
 
-func decorateNode(node shared.Node, now time.Time) shared.Node {
+// decorateNode fills the read projections on a node row: liveness status,
+// build compatibility with this hub, and hub-hosted update availability.
+func (a *App) decorateNode(node shared.Node, now time.Time) shared.Node {
+	// Build compatibility is derived from the reported node build (stored from
+	// node.hello / join / heartbeat) and this hub's declared node range.
+	node.Compatible = version.CompatibleWithHub(a.version, node.Version)
+	node.CompatRange = version.CompatRangeString()
 	if node.RevokedAt != "" {
 		node.Status = shared.NodeRevoked
 		return node
 	}
 	if node.LastSeenAt == "" {
 		node.Status = shared.NodeOffline
-		return node
-	}
-	seen, err := time.Parse(time.RFC3339, node.LastSeenAt)
-	if err != nil {
+	} else if seen, err := time.Parse(time.RFC3339, node.LastSeenAt); err != nil {
 		node.Status = shared.NodeOffline
-		return node
+	} else {
+		age := now.Sub(seen)
+		switch {
+		case age <= nodeOnlineWindow:
+			node.Status = shared.NodeOnline
+		case age <= nodeLostWindow:
+			node.Status = shared.NodeRecentlyLost
+		default:
+			node.Status = shared.NodeOffline
+		}
 	}
-	age := now.Sub(seen)
-	switch {
-	case age <= nodeOnlineWindow:
-		node.Status = shared.NodeOnline
-	case age <= nodeLostWindow:
-		node.Status = shared.NodeRecentlyLost
-	default:
-		node.Status = shared.NodeOffline
+	// Hub-hosted updates are a best-effort projection: missing node-dist simply
+	// means no update is offered.
+	if platform := nodePlatformKey(node); platform != "" && a.dataDir != "" {
+		if target, ok := nodedist.PickUpdate(a.dataDir, node.Version, platform, a.version); ok {
+			node.UpdateAvailable = true
+			node.LatestVersion = target.Version
+		}
 	}
 	return node
+}
+
+// nodePlatformKey is the node-dist platform key ("<os>-<arch>", e.g.
+// "linux-amd64") for a node row; empty when the node never reported both.
+func nodePlatformKey(node shared.Node) string {
+	platform := strings.ToLower(strings.TrimSpace(node.Platform))
+	arch := strings.ToLower(strings.TrimSpace(node.Arch))
+	if platform == "" || arch == "" {
+		return ""
+	}
+	return platform + "-" + arch
+}
+
+// nodeIncompatibleError is the actionable rejection for placing or starting a
+// new agent on a node whose build is outside this hub's compatibility range.
+func nodeIncompatibleError(node shared.Node) error {
+	reported := strings.TrimSpace(node.Version)
+	if reported == "" {
+		reported = "unknown"
+	}
+	return shared.NewError(shared.CodeNodeVersionIncompatible,
+		fmt.Sprintf("node %q build %s is not compatible with this hub (requires %s)",
+			node.Name, reported, version.CompatRangeString())).
+		WithHint("update the node first (Settings → 执行节点 → 更新, or POST /api/v1/nodes/" + node.ID +
+			"/update), then retry; or place the agent on a compatible node")
 }

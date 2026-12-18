@@ -54,7 +54,7 @@ ssh cloud 'systemctl restart agent-groups-hub'
 - 推送 **`v*` tag**（v1 发布用 `v1.0.0`）；
 - 或 Actions → release → **Run workflow**（手动输入版本标签，如 `v1.0.0-rc.1`；M12 验收用）。
 
-步骤：`make check` → `make build VERSION=<tag>`（web 嵌入 + Linux 二进制）→ 校验版本 → SSH 到主机 → `scripts/deploy.sh`：快照数据、上传到新 release、切 current、重启 systemd、轮询 `http://127.0.0.1:4517/api/v1/health` 直到版本匹配；失败自动切回上一个二进制并重启，工作流失败。
+步骤：`make check` → `make build VERSION=<tag>`（web 嵌入 + Linux 二进制）→ 校验版本 → `scripts/build-node-dist.sh <tag>`（生成 `dist/node/<tag>/`：各平台 Node 二进制 + manifest，供 Hub 托管自更新，见 §7）→ SSH 到主机 → `scripts/deploy.sh`：快照数据、上传到新 release、切 current、重启 systemd、轮询 `http://127.0.0.1:4517/api/v1/health` 直到版本匹配；若本地存在 `dist/node/<tag>/manifest.json`，随后上传到 `<数据目录>/node-dist/<tag>/`；失败自动切回上一个二进制并重启，工作流失败。
 
 仓库 Secrets（Settings → Secrets and variables → Actions；`gh secret set ... -R jcc1997/agent-groups`）：
 
@@ -97,3 +97,60 @@ DEPLOY_SSH_KEY=~/.ssh/id_ed25519_cloud_20260520 \
 - 生产数据目录是 `/var/lib/agent-groups`；不要在本机或测试中指向它。
 - `43.153.79.19` 是当前 v1 单机 Hub；备份恢复/HA 尚未自动化（M12 范围是部署+回滚+备份快照）。
 - 旧服务（multica / hermes / 旧 nginx 代理 / strelaysrv）已清理；不要再在本机部署与 Agent Groups 无关的服务。
+
+## 7. 节点版本兼容与 Hub 托管自更新（node-dist）
+
+### 7.1 兼容范围
+
+- 唯一声明处：`internal/version/compat.go` 的 `NodeCompatMin = "1.0.1"`、`NodeCompatMax = "1.1.0"`（**含下限、不含上限**，即 `>=1.0.1 <1.1.0`）。每次发布若改动 Hub↔Node 契约，必须 review 并更新这两个常量（`internal/version/version_test.go` 锁定当前值）。
+- 比较只看 `v?MAJOR.MINOR.PATCH` 数字元组；后缀（`-m14fix3`、`-4-gde59d76-mcpfix`、`-rc.6`）不影响兼容性。`v1.0.1-m14fix2` 与 `v1.0.1-m14fix3` 都在范围内兼容。
+- **同构建例外**：节点上报的构建标签与 Hub 自身构建标签一致（忽略前导 `v`）时视为兼容——覆盖 Hub 自动拉起的本机 Node（同一二进制）以及 `0.1.0-dev` 开发/E2E 构建。
+- `GET /api/v1/nodes`、`GET /api/v1/nodes/{id}` 返回 `compatible`（bool）、`compatRange`（`>=1.0.1 <1.1.0`）、`updateAvailable`、`latestVersion`。
+- `node.welcome` 携带 `hubVersion`、`nodeCompatMin`、`nodeCompatMax`；Node 连接时若自身构建不在范围内会记录一条 warning（仍继续连接）。
+- 不兼容节点**仍可连接/心跳**（否则无法被更新），但不能在其上**创建或启动新 agent**：返回 `409 NODE_VERSION_INCOMPATIBLE`（含更新提示）；`nodewire.ProtocolVersion = 1` 仍是唯一的握手硬拒绝（`PROTOCOL_MISMATCH`）；已在运行的 agent 不受影响。设置页「执行节点」对不兼容节点显示「版本不兼容 · 需更新」badge 与兼容范围。
+
+### 7.2 Hub 托管 Node 产物（node-dist）
+
+布局（Hub 数据目录下）：
+
+```text
+/var/lib/agent-groups/node-dist/<version>/
+  manifest.json
+  agent-groups-linux-amd64
+  agent-groups-linux-arm64
+  agent-groups-darwin-amd64
+  agent-groups-darwin-arm64
+```
+
+`manifest.json`（哈希、大小与兼容范围由 `internal/nodedist` 生成）：
+
+```json
+{
+  "version": "v1.0.1-m14fix3",
+  "compat": {"min": "1.0.1", "max": "1.1.0"},
+  "platforms": {
+    "linux-amd64": {"file": "agent-groups-linux-amd64", "sha256": "<64-hex>", "size": 15151264}
+  }
+}
+```
+
+构建（仓库根目录，默认四平台；也可只构建子集）：
+
+```bash
+make node-dist VERSION=v1.0.1-m14fix3
+# = make web（内嵌前端后交叉编译）+ ./scripts/build-node-dist.sh v1.0.1-m14fix3
+# 指定平台：./scripts/build-node-dist.sh v1.0.1-m14fix3 linux-amd64 darwin-arm64
+# 产物：dist/node/<version>/（.gitignore 忽略，不提交）
+```
+
+部署：`scripts/deploy.sh` 在 `dist/node/<version>/manifest.json` 存在时自动打包上传并解压到 Hub 的 `<数据目录>/node-dist/<version>/`（staging + 原子替换该版本目录；不存在时跳过，保持原二进制部署流程不变）。`release.yml` 在 `make build` 后自动调用 `scripts/build-node-dist.sh`。
+
+### 7.3 触发与执行更新
+
+1. Boss 调用 `POST /api/v1/nodes/{id}/update`（boss token；设置页「更新」按钮同一接口）。Hub 在 `node-dist` 中选择：平台键 = `<node.platform>-<node.arch>`、manifest 版本**高于**节点当前构建、且与本 Hub 兼容的最高版本。没有可用构建返回 `409 NODE_UPDATE_UNAVAILABLE`；节点离线返回 `503 NODE_OFFLINE`。成功响应 JSON 含目标 `version`、`platform`、`path`、`sha256`、`size`、`commandId`。
+2. Hub 经节点 WebSocket 发送 `node.update` 帧：`{commandId, version, platform, path, sha256, size}`，`path` 为 Hub 相对路径 `/api/v1/node-dist/<version>/<platform>`。
+3. Node 校验平台与自身 `GOOS-GOARCH` 一致、目标版本与当前不同，并用**节点自己的 bearer token**（非 boss token）GET 该路径。下载端点 `GET /api/v1/node-dist/{version}/{platform}` 只接受有效且未撤销的节点 token（缺失/boss/agent/已撤销节点均 `401`），且**只服务 manifest 显式列出的文件**（未列出的文件/平台/版本、软链或穿越路径一律 `404`）。
+4. Node 流式下载到**解析软链后的可执行文件同目录**临时文件，校验字节数与 sha256 + chmod 0755 + fsync；任一失败删除临时文件、旧二进制保持不变，并通过 `node.ack` 回报 `UPDATE_FAILED` 与原因。下载在独立 goroutine 中执行，不阻塞心跳。
+5. 校验通过后原子 rename 覆盖可执行文件并 `syscall.Exec` 原地替换进程映像（PID 不变，systemd/launchd 无需改动）；新进程重连后 `node.hello` 上报新版本，节点页随之显示新版本。同一节点同时只执行一个更新。
+
+> ⚠️ **旧节点首次需手工升级一次**：没有 `node.update` 处理逻辑的旧节点会忽略该帧，无法被 Hub 驱动自更新。先用新版本二进制手工替换/重启一次该节点的 `ag node run`，之后即可用 `POST /api/v1/nodes/{id}/update` 或设置页「更新」按钮。

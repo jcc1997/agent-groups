@@ -114,20 +114,32 @@ func autoAckNodeReply(frame nodewire.Frame) (nodewire.Ack, bool) {
 // registers an auto-acking fake WebSocket connection.
 func addTestNode(t *testing.T, env *appEnv, name, capsJSON string, conn *fakeNodeConn) shared.Node {
 	t.Helper()
+	return addTestNodeWithVersion(t, env, name, "test", capsJSON, conn)
+}
+
+// addTestNodeWithVersion is addTestNode with an explicit reported build label
+// (used by compatibility/update tests); platform is linux/amd64.
+func addTestNodeWithVersion(t *testing.T, env *appEnv, name, versionLabel, capsJSON string, conn *fakeNodeConn) shared.Node {
+	t.Helper()
+	return addTestNodeOnPlatform(t, env, name, versionLabel, "linux", "amd64", capsJSON, conn)
+}
+
+func addTestNodeOnPlatform(t *testing.T, env *appEnv, name, versionLabel, platform, arch, capsJSON string, conn *fakeNodeConn) shared.Node {
+	t.Helper()
 	ctx := context.Background()
 	rawJoin, _, err := env.app.IssueNodeJoinToken(ctx)
 	if err != nil {
 		t.Fatalf("issue join token: %v", err)
 	}
 	joined, err := env.app.JoinNode(ctx, shared.NodeJoinInput{
-		Token: rawJoin, Name: name, Version: "test", Platform: "linux", Arch: "amd64",
+		Token: rawJoin, Name: name, Version: versionLabel, Platform: platform, Arch: arch,
 		Capabilities: json.RawMessage(capsJSON),
 	})
 	if err != nil {
 		t.Fatalf("join node: %v", err)
 	}
 	node, err := env.app.NodeConnected(ctx, joined.Node.ID, nodewire.Hello{
-		Protocol: nodewire.ProtocolVersion, Version: "test", Platform: "linux", Arch: "amd64",
+		Protocol: nodewire.ProtocolVersion, Version: versionLabel, Platform: platform, Arch: arch,
 		Capabilities: json.RawMessage(capsJSON),
 	})
 	if err != nil {

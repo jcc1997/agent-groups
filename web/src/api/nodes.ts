@@ -1,5 +1,5 @@
 import { api } from './client'
-import { asRecord, listOf, pick, pickString } from './normalize'
+import { asRecord, listOf, pick, pickNumber, pickString } from './normalize'
 
 export type NodeStatus = 'online' | 'recently_lost' | 'offline' | 'revoked'
 
@@ -16,6 +16,13 @@ export interface ExecutionNode {
   version: string
   platform: string
   arch: string
+  /** Hub↔node build compatibility projection; missing (old hub) defaults to true. */
+  compatible: boolean
+  /** Declared hub node range, e.g. ">=1.0.1 <1.1.0". */
+  compatRange: string
+  /** True when a newer compatible build is published in the hub's node-dist. */
+  updateAvailable: boolean
+  latestVersion: string
   lastSeenAt?: string
   createdAt?: string
   revokedAt?: string
@@ -25,6 +32,16 @@ export interface ExecutionNode {
 export interface NodeJoinToken {
   token: string
   expiresAt: string
+}
+
+export interface NodeUpdateTicket {
+  nodeId: string
+  commandId: string
+  version: string
+  platform: string
+  path: string
+  sha256: string
+  size: number
 }
 
 function normalizeStatus(raw: string): NodeStatus {
@@ -49,6 +66,10 @@ function normalizeNode(raw: Record<string, unknown>): ExecutionNode {
     version: pickString(raw, 'version') ?? '',
     platform: pickString(raw, 'platform') ?? '',
     arch: pickString(raw, 'arch') ?? '',
+    compatible: pick(raw, 'compatible') !== false,
+    compatRange: pickString(raw, 'compatRange') ?? '',
+    updateAvailable: pick(raw, 'updateAvailable') === true,
+    latestVersion: pickString(raw, 'latestVersion') ?? '',
     lastSeenAt: pickString(raw, 'lastSeenAt') ?? undefined,
     createdAt: pickString(raw, 'createdAt') ?? undefined,
     revokedAt: pickString(raw, 'revokedAt') ?? undefined,
@@ -77,4 +98,23 @@ export async function renameNode(id: string, name: string): Promise<ExecutionNod
 
 export async function revokeNode(id: string): Promise<void> {
   await api.delete(`/nodes/${encodeURIComponent(id)}`)
+}
+
+/**
+ * Ask the hub to push a hub-hosted node build to this node (POST
+ * /api/v1/nodes/{id}/update). The node downloads, verifies sha256/size,
+ * replaces its executable atomically and re-execs itself; it reconnects with
+ * the new version. Returns the update target the hub announced.
+ */
+export async function requestNodeUpdate(id: string): Promise<NodeUpdateTicket> {
+  const data = asRecord(await api.post<unknown>(`/nodes/${encodeURIComponent(id)}/update`, { body: {} }))
+  return {
+    nodeId: pickString(data, 'nodeId') ?? '',
+    commandId: pickString(data, 'commandId') ?? '',
+    version: pickString(data, 'version') ?? '',
+    platform: pickString(data, 'platform') ?? '',
+    path: pickString(data, 'path') ?? '',
+    sha256: pickString(data, 'sha256') ?? '',
+    size: pickNumber(data, 'size') ?? 0,
+  }
 }

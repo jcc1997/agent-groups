@@ -50,6 +50,10 @@ const (
 	TypeAgentStop    = "hub.agent.stop"
 	TypeAgentCancel  = "hub.agent.cancel"
 	TypeNodeRevoked  = "hub.node.revoked"
+	// TypeNodeUpdate tells the node to download/install a hub-hosted build and
+	// re-exec itself (M14). Additive: old nodes ignore the unknown frame type
+	// (they must be upgraded manually once before hub-driven updates work).
+	TypeNodeUpdate = "node.update"
 )
 
 // AgentEvent type values mirror runtime.EventType strings. They are duplicated
@@ -112,6 +116,13 @@ type Welcome struct {
 	NodeID   string `json:"nodeId"`
 	Protocol int    `json:"protocol"`
 	Error    string `json:"error,omitempty"`
+	// Build compatibility (additive/omitempty, M14): the hub's own build label
+	// and the node build range it accepts. A node outside the range still
+	// connects (so it can be updated) and only logs a warning; ProtocolVersion
+	// remains the sole hard handshake gate. Older hubs omit these fields.
+	HubVersion    string `json:"hubVersion,omitempty"`
+	NodeCompatMin string `json:"nodeCompatMin,omitempty"`
+	NodeCompatMax string `json:"nodeCompatMax,omitempty"`
 }
 
 // Heartbeat keeps the node online over the WebSocket.
@@ -209,6 +220,20 @@ type AgentCancel struct {
 // its agents and must not reconnect.
 type NodeRevoked struct {
 	Reason string `json:"reason,omitempty"`
+}
+
+// NodeUpdate is the Hub → Node payload instructing the node to install a
+// hub-hosted build. Path is hub-relative (e.g.
+// /api/v1/node-dist/<version>/<platform>) and is fetched with the node's own
+// bearer token; SHA256 (lowercase hex) and Size bind the download to the
+// manifest entry. CommandID always equals the frame ID.
+type NodeUpdate struct {
+	CommandID string `json:"commandId"`
+	Version   string `json:"version"`
+	Platform  string `json:"platform"`
+	Path      string `json:"path"`
+	SHA256    string `json:"sha256"`
+	Size      int64  `json:"size"`
 }
 
 // AgentEvent is the node.agent.event payload (normalized runtime event).

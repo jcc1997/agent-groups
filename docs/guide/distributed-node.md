@@ -350,6 +350,8 @@ Hub 侧立即生效：
 
 ## 8. 已知边界
 
+> **节点构建兼容与自更新**：Hub 只接受声明范围内的 Node 构建（当前 `>=1.0.1 <1.1.0`，后缀不影响；同一构建标签视为兼容）。不兼容节点仍能连上以便升级，但不能在其上创建/启动新 agent（`NODE_VERSION_INCOMPATIBLE`）。Hub 托管各平台 Node 二进制，boss 可在设置页「执行节点」点击「更新」或调用 `POST /api/v1/nodes/{id}/update`；没有 `node.update` 处理逻辑的旧节点需先手工升级一次。完整部署、产物构建（`make node-dist`）与安全边界见 [deploy.md](deploy.md) §7。
+
 - 本页的证书/反代/systemd/launchd 是手工示例；自动签发、安装脚本、签名/公证、自动升级未做。
 - 没有 node token 轮换 UI/API（轮换 = 撤销旧节点 + 重新 join）；没有多 Hub/HA。
 - 跨节点不共享工作区/文件（`<workspaceRoot>/<agentId>` 留在各 Node 本机）；大文件/远程 tmp 传输不在本阶段。

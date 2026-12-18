@@ -1,4 +1,4 @@
-.PHONY: build build-linux web test fmt run dev dev-hub clean check lint fmt-check web-check e2e
+.PHONY: build build-linux node-dist web test fmt run dev dev-hub clean check lint fmt-check web-check e2e
 
 VERSION ?= 0.1.0-dev
 
@@ -16,6 +16,13 @@ build: web
 # different host, e.g. macOS. CI (ubuntu-latest) can use `make build` directly.
 build-linux: web
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-X main.version=$(VERSION)" -o bin/agent-groups-linux-amd64 ./cmd/agent-groups
+
+# Hub-hosted node binaries + manifest for node self-update:
+# dist/node/<version>/{manifest.json,agent-groups-<platform>...}.
+# scripts/deploy.sh uploads the matching dist/node/<version>/ to the hub's
+# <dataDir>/node-dist/<version>/ automatically when it exists.
+node-dist: web
+	./scripts/build-node-dist.sh "$(VERSION)"
 
 test:
 	go test ./...

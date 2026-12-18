@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/nodewire"
+	"agent-groups/internal/version"
 )
 
 // Sentinel errors returned by RunWS so the caller can tell terminal protocol /
@@ -132,6 +134,14 @@ func (c *Client) RunWS(ctx context.Context, cfg Config, exec *Executor) error {
 		return fmt.Errorf("%w: hub protocol=%d error=%q (node protocol=%d)",
 			ErrProtocolMismatch, welcome.Protocol, welcome.Error, nodewire.ProtocolVersion)
 	}
+	// Build compatibility is advisory: the hub accepts connections from
+	// out-of-range nodes so they can update, and tells us its range here.
+	// Warn once per connection when this node's build is outside it.
+	if !version.CompatibleBuild(welcome.HubVersion, Version, welcome.NodeCompatMin, welcome.NodeCompatMax) {
+		slog.Warn("node build is outside the hub's compatible range; update the node",
+			"nodeVersion", Version, "hubVersion", welcome.HubVersion,
+			"compatMin", welcome.NodeCompatMin, "compatMax", welcome.NodeCompatMax)
+	}
 	fmt.Printf("node websocket connected: %s (%s)\n", cfg.Name, cfg.NodeID)
 
 	heartbeat := time.NewTicker(wsHeartbeatInterval)
@@ -143,7 +153,7 @@ func (c *Client) RunWS(ctx context.Context, cfg Config, exec *Executor) error {
 	readLoopDone := make(chan struct{})
 	go func() {
 		defer close(readLoopDone)
-		readErr <- c.readLoop(ctx, conn, exec, writer)
+		readErr <- c.readLoop(ctx, cfg, conn, exec, writer)
 	}()
 
 	// The event pump is bound to this connection: it stops (and is awaited)
@@ -218,7 +228,7 @@ func (c *Client) RunWS(ctx context.Context, cfg Config, exec *Executor) error {
 
 // readLoop reads frames from the Hub connection and hands agent commands to
 // the Executor's asynchronous queue. It never calls Spawn/Send itself.
-func (c *Client) readLoop(ctx context.Context, conn *websocket.Conn, exec *Executor, writer *wsWriter) error {
+func (c *Client) readLoop(ctx context.Context, cfg Config, conn *websocket.Conn, exec *Executor, writer *wsWriter) error {
 	for {
 		typ, data, err := conn.Read(ctx)
 		if err != nil {
@@ -242,6 +252,24 @@ func (c *Client) readLoop(ctx context.Context, conn *websocket.Conn, exec *Execu
 				continue
 			}
 			exec.Dispatch(frame, reply)
+
+		case nodewire.TypeNodeUpdate:
+			// Self-update runs off the read loop so heartbeats/agent frames keep
+			// flowing while the artifact downloads. A second update while one is
+			// in flight is rejected with UPDATE_FAILED.
+			if !c.beginNodeUpdate() {
+				payload, _ := json.Marshal(nodewire.Ack{
+					CommandID: frame.ID, ErrorCode: shared.CodeUpdateFailed,
+					Error: "another node update is already in progress",
+				})
+				_ = writer.write(ctx, nodewire.Frame{ID: frame.ID, Type: nodewire.TypeNodeAck, Payload: payload})
+				continue
+			}
+			updateFrame := frame
+			go func() {
+				defer c.endNodeUpdate()
+				c.handleNodeUpdate(ctx, cfg, updateFrame, writer)
+			}()
 
 		case nodewire.TypeNodeRevoked:
 			var revoked nodewire.NodeRevoked
