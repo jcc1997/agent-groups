@@ -1,47 +1,63 @@
-// Stops the throwaway hub started by global-setup and removes its temp data.
+// Stops the throwaway hubs started for this suite port and removes their temp
+// data dirs, including any isolated hub left in the isolated registry.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveHubPort } from './fixtures/harness-config.mjs';
+import {
+  removeHarnessTempDirs,
+  stopHarnessInstance,
+} from './fixtures/harness-lifecycle.mjs';
+import { cleanupIsolatedRegistry } from './fixtures/harness-registry.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const portKey = process.env.E2E_HUB_PORT || '45995';
-const stateFile = path.join(here, '.tmp', `hub-${portKey}.json`);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-function alive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
+const tmpDir = path.join(here, '.tmp');
+const portKey = String(resolveHubPort(process.env));
+const stateFile = path.join(tmpDir, `hub-${portKey}.json`);
+const sharedFile = path.join(tmpDir, `shared-${portKey}.json`);
+const isolatedRegistryFile = path.join(tmpDir, `isolated-${portKey}.json`);
 
 export default async function globalTeardown() {
-  if (!fs.existsSync(stateFile)) return;
-  let state;
+  const errors = [];
+
+  // Isolated hubs are normally stopped by the test fixture; this sweeps any
+  // leftovers (e.g. fixture teardown failed) before the runner exits.
   try {
-    state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-  } catch {
-    fs.rmSync(stateFile, { force: true });
-    return;
+    await cleanupIsolatedRegistry(isolatedRegistryFile, { verifyOwnership: false });
+  } catch (err) {
+    errors.push(err);
   }
 
-  try { process.kill(state.pid, 'SIGTERM'); } catch {}
-  // Give the hub a moment to stop its local node and flush SQLite/WAL files.
-  for (let i = 0; i < 20 && alive(state.pid); i += 1) await sleep(100);
-  if (alive(state.pid)) {
-    try { process.kill(state.pid, 'SIGKILL'); } catch {}
-    await sleep(200);
+  let stateRemoved = false;
+  if (fs.existsSync(stateFile)) {
+    let state = null;
+    try {
+      state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    } catch {
+      // Unreadable state: nothing safe to signal, only the stale file goes.
+    }
+    try {
+      if (state && Number.isInteger(state.pid) && state.pid > 0) {
+        await stopHarnessInstance(state, { verifyOwnership: false });
+      } else if (state) {
+        removeHarnessTempDirs(state);
+      }
+      stateRemoved = true;
+    } catch (err) {
+      errors.push(err);
+    }
+  } else {
+    stateRemoved = true;
   }
-  await sleep(300);
 
-  for (const dir of [state.dataDir, state.nodeDataDir, state.workspaceDir]) {
-    if (!dir) continue;
-    // Only ever delete directories the harness created under the OS temp dir.
-    if (!String(dir).startsWith(state.dataDir) && dir !== state.dataDir) continue;
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  // Never discard a state file whose process tree/dirs failed to clean: the
+  // next global setup needs it to retry the same instance.
+  if (stateRemoved) fs.rmSync(stateFile, { force: true });
+  fs.rmSync(sharedFile, { force: true });
+
+  if (errors.length) {
+    throw new Error(
+      `E2E teardown failed on port ${portKey}: ${errors.map((e) => e?.message || e).join('; ')}`,
+    );
   }
-  fs.rmSync(stateFile, { force: true });
-  fs.rmSync(path.join(here, '.tmp', `shared-${portKey}.json`), { force: true });
 }

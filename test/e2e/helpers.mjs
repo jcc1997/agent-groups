@@ -14,15 +14,26 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { expect } from '@playwright/test';
+import { DEV_HUB_PORT, resolveHubPort } from './fixtures/harness-config.mjs';
+import {
+  childExited,
+  isHarnessTempDir,
+  POSIX,
+  redactHarnessOutput,
+  removeHarnessTempDirs,
+  stopHarnessInstance,
+} from './fixtures/harness-lifecycle.mjs';
+import { registerIsolatedInstance, unregisterIsolatedInstance } from './fixtures/harness-registry.mjs';
 
 export const here = path.dirname(fileURLToPath(import.meta.url));
 export const repoRoot = path.resolve(here, '../..');
 const tmpDir = path.join(here, '.tmp');
 // State is keyed by the hub port so two E2E runs on different ports (45995 /
 // 45996) in the same checkout never clobber each other's hub.json.
-export const stateKey = process.env.E2E_HUB_PORT || '45995';
+export const stateKey = String(resolveHubPort(process.env));
 export const stateFile = path.join(tmpDir, `hub-${stateKey}.json`);
 const sharedFile = path.join(tmpDir, `shared-${stateKey}.json`);
+const isolatedRegistryFile = path.join(tmpDir, `isolated-${stateKey}.json`);
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let uidCounter = 0;
 /** Unique-ish label suffix so repeated tests never collide on names/titles. */
@@ -499,86 +510,168 @@ export function freePort() {
 }
 
 /**
- * Starts a throwaway hub on its own free port + temp data dir. Used for tests
- * that need a pristine instance (first-run onboarding variants, legacy
- * instance, migration fixture). The web UI is the binary's embedded SPA.
+ * Starts a throwaway hub on its own free (ephemeral) port + temp data dir.
+ * Used for tests that need a pristine instance (first-run onboarding,
+ * restart, legacy instance, migration fixture). The web UI is the binary's
+ * embedded SPA.
+ *
+ * Isolation contract:
+ * - dataDir must be an `ag-e2e-*` directory directly under the OS temp dir
+ *   (fresh mkdtemp when omitted); production dirs are rejected before spawn;
+ * - the hub runs detached in its own process group, with fake runtimes only,
+ *   a sibling `<dataDir>-node` node data dir and an in-temp workspace root;
+ * - every started instance is registered in `.tmp/isolated-<portKey>.json`
+ *   (no tokens) so stale cleanup can find it after a crashed runner;
+ * - stop() terminates the whole group (hub + local node + helpers), verifies
+ *   it is gone, removes harness temp dirs unless `keepData`, and unregisters;
+ * - startup failure also tears down the process group and removes temp dirs.
  */
 export async function startIsolatedHub(options = {}) {
   const bin = process.env.E2E_HUB_BIN || path.join(repoRoot, 'bin', 'agent-groups');
   if (!fs.existsSync(bin)) throw new Error(`hub binary not found at ${bin}; run "make build" first`);
-  const dataDir = options.dataDir || fs.mkdtempSync(path.join(os.tmpdir(), 'ag-e2e-isolated-'));
-  const ownsDataDir = !options.dataDir;
+
+  const detached = POSIX;
+  let port;
+  if (options.port !== undefined && options.port !== null && options.port !== '') {
+    port = Number(options.port);
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+      throw new Error(`isolated hub port must be an integer between 1024 and 65535 (got ${JSON.stringify(options.port)})`);
+    }
+    if (port === DEV_HUB_PORT) throw new Error(`isolated hub may not use make dev port ${DEV_HUB_PORT}`);
+  } else {
+    port = await freePort();
+  }
+
+  let dataDir;
+  if (options.dataDir) {
+    dataDir = path.resolve(String(options.dataDir));
+    if (!isHarnessTempDir(dataDir)) {
+      throw new Error(
+        `isolated hub dataDir must be an ag-e2e-* directory directly under ${os.tmpdir()} (got ${dataDir})`,
+      );
+    }
+    if (fs.existsSync(dataDir) && fs.lstatSync(dataDir).isSymbolicLink()) {
+      throw new Error(`isolated hub dataDir must not be a symlink (got ${dataDir})`);
+    }
+  } else {
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-e2e-isolated-'));
+  }
   const workspaceDir = path.join(dataDir, 'workspace');
   const nodeDataDir = `${dataDir}-node`;
-  const port = options.port || (await freePort());
-  const hub = spawn(bin, ['hub', '--data-dir', dataDir, '--port', String(port)], {
-    cwd: repoRoot,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: {
-      ...process.env,
-      AG_E2E_FAKE_RUNTIME: '1',
-      AG_NODE_WORKSPACE_ROOT: workspaceDir,
-    },
-  });
-  let output = '';
-  hub.stdout.on('data', (c) => { output += c.toString(); });
-  hub.stderr.on('data', (c) => { output += c.toString(); });
-
-  const deadline = Date.now() + 30_000;
-  let token = '';
-  while (Date.now() < deadline) {
-    const match = output.match(/[?&]token=([A-Za-z0-9_-]+)/);
-    if (match) { token = match[1]; break; }
-    // Restarted hub on an existing data dir does not print the token again.
-    if (options.token) { token = options.token; break; }
-    if (hub.exitCode !== null) break;
-    await sleep(100);
-  }
-  if (!token) {
-    try { hub.kill('SIGKILL'); } catch {}
-    throw new Error(`isolated hub did not print a boss token. output:\n${output}`);
-  }
-  let healthy = false;
-  while (Date.now() < deadline) {
-    try {
-      const resp = await fetch(`http://127.0.0.1:${port}/api/v1/health`);
-      if (resp.ok) { healthy = true; break; }
-    } catch {}
-    if (hub.exitCode !== null) break;
-    await sleep(100);
-  }
-  if (!healthy) {
-    try { hub.kill('SIGKILL'); } catch {}
-    throw new Error(`isolated hub never became healthy. output:\n${output}`);
-  }
-
-  const state = {
+  const record = {
     dataDir,
     workspaceDir,
     nodeDataDir,
     port,
-    baseURL: `http://127.0.0.1:${port}`,
-    token,
-    pid: hub.pid,
+    pid: null,
+    processGroup: detached,
   };
 
-  async function stop({ keepData = false } = {}) {
-    try { hub.kill('SIGTERM'); } catch {}
-    for (let i = 0; i < 25; i += 1) {
-      if (hub.exitCode !== null) break;
+  let hub = null;
+  let output = '';
+  try {
+    hub = spawn(bin, ['hub', '--data-dir', dataDir, '--port', String(port)], {
+      cwd: repoRoot,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached,
+      env: {
+        ...process.env,
+        AG_E2E_FAKE_RUNTIME: '1',
+        AG_NODE_WORKSPACE_ROOT: workspaceDir,
+      },
+    });
+    record.pid = hub.pid;
+    hub.stdout.on('data', (c) => { output += c.toString(); });
+    hub.stderr.on('data', (c) => { output += c.toString(); });
+
+    const deadline = Date.now() + 30_000;
+    // Restarted hubs on an existing data dir do not print the token again;
+    // the caller passes it in and we only wait for health below.
+    let token = options.token ? String(options.token) : '';
+    while (!token && Date.now() < deadline) {
+      const match = output.match(/[?&]token=([A-Za-z0-9_-]+)/);
+      if (match) {
+        token = match[1];
+        break;
+      }
+      if (childExited(hub)) break;
       await sleep(100);
     }
-    if (hub.exitCode === null) {
-      try { hub.kill('SIGKILL'); } catch {}
-      await sleep(200);
+    if (!token) {
+      throw new Error(`isolated hub did not print a boss token. output:\n${redactHarnessOutput(output)}`);
     }
-    if (!keepData && ownsDataDir) {
-      await sleep(200);
-      for (const dir of [dataDir, nodeDataDir, workspaceDir]) {
-        try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch {}
+
+    let healthy = false;
+    while (Date.now() < deadline) {
+      try {
+        const resp = await fetch(`http://127.0.0.1:${port}/api/v1/health`, {
+          signal: AbortSignal.timeout(1500),
+        });
+        if (resp.ok) {
+          healthy = true;
+          break;
+        }
+      } catch {
+        // not listening yet
+      }
+      if (childExited(hub)) break;
+      await sleep(100);
+    }
+    if (!healthy) {
+      throw new Error(`isolated hub never became healthy on port ${port}. output:\n${redactHarnessOutput(output)}`);
+    }
+
+    const state = {
+      ...record,
+      baseURL: `http://127.0.0.1:${port}`,
+      token,
+      pid: hub.pid,
+      startedAt: new Date().toISOString(),
+    };
+    registerIsolatedInstance(isolatedRegistryFile, state);
+
+    async function stop({ keepData = false } = {}) {
+      const result = await stopHarnessInstance(state, {
+        child: hub,
+        keepData,
+        processGroup: state.processGroup,
+      });
+      if (!keepData) {
+        try {
+          unregisterIsolatedInstance(isolatedRegistryFile, state);
+        } catch {
+          // The registry is diagnostic; a leftover record is swept and
+          // removed by the next global setup/teardown because the tree and
+          // data dirs are already gone.
+        }
+      }
+      return result;
+    }
+
+    return { hub: state, state, stop, output: () => output };
+  } catch (err) {
+    const cleanupErrors = [];
+    if (hub) {
+      try {
+        await stopHarnessInstance(record, { child: hub, processGroup: detached });
+      } catch (cleanupErr) {
+        cleanupErrors.push(cleanupErr);
+      }
+    } else {
+      try {
+        removeHarnessTempDirs(record);
+      } catch (cleanupErr) {
+        cleanupErrors.push(cleanupErr);
       }
     }
+    try {
+      unregisterIsolatedInstance(isolatedRegistryFile, record);
+    } catch {
+      // Best effort; stale cleanup retries any remaining record.
+    }
+    const cleanupNote = cleanupErrors.length
+      ? `; cleanup failed: ${cleanupErrors.map((e) => e?.message || String(e)).join('; ')}`
+      : '';
+    throw new Error(`startIsolatedHub failed: ${redactHarnessOutput(err?.message || String(err))}${cleanupNote}`);
   }
-
-  return { hub: state, state, stop, output: () => output };
 }

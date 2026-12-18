@@ -1,108 +1,195 @@
-// Stage 4 E2E harness: starts a real hub binary with a throwaway data dir for
-// the whole Playwright run, extracts the first-run boss token from stdout, and
-// exposes it (plus the data dir / pid / log path) to tests via `.tmp/hub.json`.
+// Stage 4/E1 E2E harness: starts a real hub binary with a throwaway data dir
+// for the shared serial suite, extracts the first-run boss token from stdout,
+// and exposes it (plus the data dir / pid / log path) to tests via
+// `.tmp/hub-<port>.json`.
 //
 // Isolation rules (AGENTS.md):
 //   - the data dir is always a fresh mkdtemp under the OS temp dir; never
-//     `.dev/data` and never `~/.agent-groups`;
-//   - the hub runs on an E2E-only port (default 45995, override E2E_HUB_PORT)
-//     so it can never collide with `make dev` (4517);
-//   - the local execution node's data dir is `<dataDir>-node` and its workspace
-//     is a temp dir, both removed by global-teardown.
+//     `.dev/data`, repo `./data` and never `~/.agent-groups`;
+//   - the hub runs detached in its own process group on an E2E-only port
+//     (default 45995, override E2E_HUB_PORT) so it can never collide with
+//     `make dev` (4517); shutdown signals the whole tree (hub + auto-started
+//     local node, whose data dir is `<dataDir>-node`, + helpers);
+//   - global-teardown removes the temp dirs on normal exit; if the runner
+//     dies before teardown, the next global-setup cleans stale shared/isolated
+//     records before starting; only `ag-e2e-*` dirs under os.tmpdir() are ever
+//     deleted and stale PIDs are identity-checked before signalling.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveHubPort } from './fixtures/harness-config.mjs';
+import {
+  childExited,
+  isTreeAlive,
+  POSIX,
+  redactHarnessOutput,
+  removeHarnessTempDirs,
+  sleep,
+  stopHarnessInstance,
+} from './fixtures/harness-lifecycle.mjs';
+import { cleanupIsolatedRegistry } from './fixtures/harness-registry.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../..');
 const tmpDir = path.join(here, '.tmp');
-const portKey = process.env.E2E_HUB_PORT || '45995';
+const portKey = String(resolveHubPort(process.env));
 const stateFile = path.join(tmpDir, `hub-${portKey}.json`);
+const sharedFile = path.join(tmpDir, `shared-${portKey}.json`);
 const logFile = path.join(tmpDir, `hub-${portKey}.log`);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const isolatedRegistryFile = path.join(tmpDir, `isolated-${portKey}.json`);
 
-async function waitForHealth(baseURL, hub, deadline) {
-  while (Date.now() < deadline) {
-    try {
-      const resp = await fetch(`${baseURL}/api/v1/health`);
-      if (resp.ok) return true;
-    } catch {
-      // not listening yet
-    }
-    if (hub.exitCode !== null) return false;
-    await sleep(100);
+async function removeStaleSharedState() {
+  if (!fs.existsSync(stateFile)) return;
+  let stale = null;
+  try {
+    stale = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  } catch {
+    // Unreadable state: nothing safe to signal, only the stale file goes.
   }
-  return false;
+  try {
+    if (stale && Number.isInteger(stale.pid) && stale.pid > 0) {
+      await stopHarnessInstance(stale, { verifyOwnership: true });
+    } else if (stale) {
+      removeHarnessTempDirs(stale);
+    }
+  } catch (err) {
+    throw new Error(`failed to clean stale shared hub on port ${portKey}: ${err.message}`);
+  }
+  fs.rmSync(stateFile, { force: true });
 }
 
 export default async function globalSetup() {
   fs.mkdirSync(tmpDir, { recursive: true });
-  // Remove state from a previous interrupted run before starting a new hub.
-  for (const name of [`hub-${portKey}.json`, `shared-${portKey}.json`]) {
-    fs.rmSync(path.join(tmpDir, name), { force: true });
-  }
-
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-e2e-'));
-  const workspaceDir = path.join(dataDir, 'workspace');
-  const nodeDataDir = `${dataDir}-node`;
-  const port = Number(process.env.E2E_HUB_PORT || 45995);
+  const port = resolveHubPort(process.env);
   const bin = process.env.E2E_HUB_BIN || path.join(repoRoot, 'bin', 'agent-groups');
-
   if (!fs.existsSync(bin)) {
     throw new Error(`hub binary not found at ${bin}; run "make build" first`);
   }
 
-  const out = fs.createWriteStream(logFile, { flags: 'w' });
-  const hub = spawn(bin, ['hub', '--data-dir', dataDir, '--port', String(port)], {
-    cwd: repoRoot,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: {
-      ...process.env,
-      AG_E2E_FAKE_RUNTIME: '1',
-      AG_NODE_WORKSPACE_ROOT: workspaceDir,
-    },
-  });
+  // Clean state from a previous interrupted run for THIS port only; a
+  // concurrent run on another E2E_HUB_PORT has its own files/registry.
+  await removeStaleSharedState();
+  await cleanupIsolatedRegistry(isolatedRegistryFile, { verifyOwnership: true });
+  fs.rmSync(sharedFile, { force: true });
 
-  let output = '';
-  hub.stdout.on('data', (c) => { output += c.toString(); out.write(c); });
-  hub.stderr.on('data', (c) => { output += c.toString(); out.write(c); });
-
-  const deadline = Date.now() + 30_000;
-  let token = '';
-  while (Date.now() < deadline) {
-    const match = output.match(/[?&]token=([A-Za-z0-9_-]+)/);
-    if (match) { token = match[1]; break; }
-    if (hub.exitCode !== null) break;
-    await sleep(100);
-  }
-  if (!token) {
-    try { hub.kill('SIGTERM'); } catch {}
-    throw new Error(`hub did not print a boss token. output:\n${output}`);
-  }
-
-  // The token is printed before the HTTP listener is guaranteed ready; wait for
-  // health so the first test can never race the boot.
-  if (!(await waitForHealth(`http://127.0.0.1:${port}`, hub, deadline))) {
-    try { hub.kill('SIGTERM'); } catch {}
-    throw new Error(`hub did not become healthy on port ${port}. output:\n${output}`);
-  }
-
-  const state = {
+  const detached = POSIX;
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-e2e-'));
+  const workspaceDir = path.join(dataDir, 'workspace');
+  const record = {
     dataDir,
     workspaceDir,
-    nodeDataDir,
-    port,
-    baseURL: `http://127.0.0.1:${port}`,
-    token,
-    pid: hub.pid,
-    logFile,
-    startedAt: new Date().toISOString(),
+    nodeDataDir: `${dataDir}-node`,
+    pid: null,
+    processGroup: detached,
   };
-  fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
+  let hub = null;
+  let out = null;
 
-  process.on('exit', () => {
-    try { hub.kill('SIGTERM'); } catch {}
-  });
+  try {
+    out = fs.createWriteStream(logFile, { flags: 'w' });
+    out.on('error', () => {});
+    hub = spawn(bin, ['hub', '--data-dir', dataDir, '--port', String(port)], {
+      cwd: repoRoot,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached,
+      env: {
+        ...process.env,
+        AG_E2E_FAKE_RUNTIME: '1',
+        AG_NODE_WORKSPACE_ROOT: workspaceDir,
+      },
+    });
+    record.pid = hub.pid;
+
+    let output = '';
+    hub.stdout.on('data', (c) => { output += c.toString(); out.write(c); });
+    hub.stderr.on('data', (c) => { output += c.toString(); out.write(c); });
+
+    const deadline = Date.now() + 30_000;
+    let token = '';
+    while (Date.now() < deadline) {
+      const match = output.match(/[?&]token=([A-Za-z0-9_-]+)/);
+      if (match) { token = match[1]; break; }
+      if (childExited(hub)) break;
+      await sleep(100);
+    }
+    if (!token) {
+      throw new Error(`hub did not print a boss token. output:\n${redactHarnessOutput(output)}`);
+    }
+
+    // The token is printed before the HTTP listener is guaranteed ready; wait
+    // for health so the first test can never race the boot.
+    let healthy = false;
+    while (Date.now() < deadline) {
+      try {
+        const resp = await fetch(`http://127.0.0.1:${port}/api/v1/health`, {
+          signal: AbortSignal.timeout(1500),
+        });
+        if (resp.ok) { healthy = true; break; }
+      } catch {
+        // not listening yet
+      }
+      if (childExited(hub)) break;
+      await sleep(100);
+    }
+    if (!healthy) {
+      throw new Error(`hub did not become healthy on port ${port}. output:\n${redactHarnessOutput(output)}`);
+    }
+
+    const state = {
+      dataDir,
+      workspaceDir,
+      nodeDataDir: record.nodeDataDir,
+      port,
+      baseURL: `http://127.0.0.1:${port}`,
+      token,
+      pid: hub.pid,
+      processGroup: detached,
+      logFile,
+      startedAt: new Date().toISOString(),
+    };
+    const tmpState = `${stateFile}.${process.pid}.tmp`;
+    fs.writeFileSync(tmpState, JSON.stringify(state, null, 2));
+    fs.renameSync(tmpState, stateFile);
+
+    // Best-effort synchronous safety net if the runner exits without running
+    // global teardown. Normal runs are cleaned asynchronously by teardown.
+    process.once('exit', () => {
+      try {
+        if (isTreeAlive(state.pid, { processGroup: state.processGroup })) {
+          if (POSIX && state.processGroup) {
+            try { process.kill(-state.pid, 'SIGTERM'); } catch {}
+            try { process.kill(-state.pid, 'SIGKILL'); } catch {}
+          }
+          try { process.kill(state.pid, 'SIGKILL'); } catch {}
+        }
+        removeHarnessTempDirs(state);
+        fs.rmSync(stateFile, { force: true });
+        fs.rmSync(sharedFile, { force: true });
+      } catch {
+        // exit handlers cannot await; teardown/next setup handles leftovers.
+      }
+    });
+  } catch (err) {
+    const cleanupErrors = [];
+    try {
+      if (hub) {
+        await stopHarnessInstance(record, { child: hub, processGroup: detached });
+      } else {
+        removeHarnessTempDirs(record);
+      }
+    } catch (cleanupErr) {
+      cleanupErrors.push(cleanupErr);
+    }
+    fs.rmSync(stateFile, { force: true });
+    fs.rmSync(`${stateFile}.${process.pid}.tmp`, { force: true });
+    try { out?.destroy(); } catch {}
+    const cleanupNote = cleanupErrors.length
+      ? `; cleanup failed: ${cleanupErrors.map((e) => e?.message || e).join('; ')}`
+      : '';
+    throw new Error(
+      `E2E global setup failed on port ${port}: ${redactHarnessOutput(err?.message || String(err))}${cleanupNote}`,
+    );
+  }
 }
