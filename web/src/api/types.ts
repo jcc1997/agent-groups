@@ -201,6 +201,11 @@ export interface Message {
   kind: MessageKind
   text: string
   data: Record<string, unknown>
+  /**
+   * Image attachments normalized from `data.images` (data URLs). The payload
+   * itself stays in `data` so retries can re-send it unchanged.
+   */
+  images?: string[]
   /** Card projection for approval/notice/acceptance/meeting_request messages. */
   card?: MessageCardPayload
   /** Agent ids mentioned by this message (`@secretary` etc.). */

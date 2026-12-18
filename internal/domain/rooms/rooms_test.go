@@ -116,3 +116,29 @@ func TestDecisionable(t *testing.T) {
 		t.Fatalf("meeting_request is not decisionable via decision message")
 	}
 }
+
+func TestValidateBossMessageImageOnly(t *testing.T) {
+	if _, err := ValidateBossMessage(shared.BossMessageInput{Kind: shared.MessageText}); err == nil {
+		t.Fatal("empty text without images must be rejected")
+	}
+	kind, err := ValidateBossMessage(shared.BossMessageInput{
+		Kind: shared.MessageText,
+		Data: json.RawMessage(`{"images":["data:image/png;base64,AAAA"]}`),
+	})
+	if err != nil {
+		t.Fatalf("image-only message rejected: %v", err)
+	}
+	if kind != shared.MessageText {
+		t.Fatalf("kind = %q, want text", kind)
+	}
+	if _, err := ValidateBossMessage(shared.BossMessageInput{Kind: shared.MessageText, Text: "hi"}); err != nil {
+		t.Fatalf("text message rejected: %v", err)
+	}
+	if _, err := ValidateBossMessage(shared.BossMessageInput{
+		Kind: shared.MessageText,
+		Text: "hi",
+		Data: json.RawMessage(`{"images":[]}`),
+	}); err != nil {
+		t.Fatalf("text message with empty images rejected: %v", err)
+	}
+}

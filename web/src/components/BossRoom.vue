@@ -61,7 +61,7 @@ function updateDraft(value: string): void {
 }
 
 async function send(payload: ComposerPayload): Promise<void> {
-  if (!payload.text.trim()) return
+  if (!payload.text.trim() && !payload.images.length) return
   sendError.value = ''
   const result = await Promise.resolve(props.onSend(payload))
   if (result) {

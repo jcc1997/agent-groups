@@ -4,6 +4,7 @@
 package delivery
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -58,8 +59,12 @@ func RenderEnvelope(messages []shared.Message, notices []shared.Notice, pendingC
 			fmt.Fprintf(&b, "room: %s%s latest_seq=%d unread=%d\n", roomID, thread, msgs[len(msgs)-1].Seq, len(msgs))
 			for _, m := range msgs {
 				line := fmt.Sprintf("#%d [%s] %s: %s", m.Seq, m.Kind, AuthorLabel(m), m.Text)
-				if len(m.Data) > 0 && string(m.Data) != "{}" && string(m.Data) != "null" {
-					line += " data=" + string(m.Data)
+				data, images := envelopeData(m.Data)
+				if data != "" {
+					line += " data=" + data
+				}
+				if images > 0 {
+					line += fmt.Sprintf(" [images: %d]", images)
 				}
 				b.WriteString(line + "\n")
 			}
@@ -80,6 +85,35 @@ func RenderEnvelope(messages []shared.Message, notices []shared.Notice, pendingC
 // RenderNoticesOnly renders a notices-only push (idle inbox flush).
 func RenderNoticesOnly(notices []shared.Notice) string {
 	return RenderEnvelope(nil, notices, nil)
+}
+
+// envelopeData strips chat image attachments from message data before it
+// enters an agent prompt: the data URLs are for the boss UI only and would
+// otherwise flood the model context. It returns the remaining JSON (empty when
+// nothing is left) and the number of images that were removed.
+func envelopeData(raw json.RawMessage) (string, int) {
+	if len(raw) == 0 || string(raw) == "{}" || string(raw) == "null" {
+		return "", 0
+	}
+	var data map[string]any
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return string(raw), 0
+	}
+	images := 0
+	if value, ok := data["images"]; ok {
+		if list, ok := value.([]any); ok {
+			images = len(list)
+		}
+		delete(data, "images")
+	}
+	if len(data) == 0 {
+		return "", images
+	}
+	encoded, err := json.Marshal(data)
+	if err != nil {
+		return string(raw), images
+	}
+	return string(encoded), images
 }
 
 // CoalesceMessageIDs returns the message ids of a batch in order.

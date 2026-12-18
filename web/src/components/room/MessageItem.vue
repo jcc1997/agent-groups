@@ -4,6 +4,7 @@ import type { Agent, ChatMessage } from '../../api/types'
 import { bossAuthor, messageAuthorName, type CardDecision } from '../../lib/cards'
 import { formatClock } from '../../lib/format'
 import Avatar from '../ui/Avatar.vue'
+import MessageImages from '../ui/MessageImages.vue'
 import AcceptanceCard from './AcceptanceCard.vue'
 import ApprovalCard from './ApprovalCard.vue'
 import DecisionCard from './DecisionCard.vue'
@@ -58,7 +59,10 @@ const isCardKind = computed(() =>
         <span v-else-if="props.message.failed" class="msg-state failed">发送失败</span>
       </div>
 
-      <div v-if="props.message.kind === 'text'" class="msg-text">{{ props.message.text }}</div>
+      <template v-if="props.message.kind === 'text'">
+        <div v-if="props.message.text" class="msg-text">{{ props.message.text }}</div>
+        <MessageImages v-if="props.message.images?.length" :images="props.message.images" />
+      </template>
 
       <ApprovalCard
         v-else-if="props.message.kind === 'approval_request'"

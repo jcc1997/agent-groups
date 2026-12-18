@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ThreadReply } from '../../types'
 import Avatar from './Avatar.vue'
+import MessageImages from './MessageImages.vue'
 
 defineProps<{ replies: ThreadReply[] }>()
 </script>
@@ -16,9 +17,7 @@ defineProps<{ replies: ThreadReply[] }>()
           <span v-if="reply.at" class="thread-time">{{ reply.at }}</span>
         </div>
         <div class="thread-reply-text">{{ reply.text }}</div>
-        <div v-if="reply.images?.length" class="msg-images">
-          <img v-for="src in reply.images" :key="src" :src="src" alt="附件图片" />
-        </div>
+        <MessageImages v-if="reply.images?.length" :images="reply.images" />
       </div>
     </div>
   </div>

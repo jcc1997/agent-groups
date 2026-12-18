@@ -3,6 +3,7 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 import type { ThreadReply } from '../../types'
 import Avatar from './Avatar.vue'
 import Icon from '../Icon.vue'
+import MessageImages from './MessageImages.vue'
 import MessageThread from './MessageThread.vue'
 
 const props = defineProps<{
@@ -108,9 +109,7 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="props.html" class="msg-text-rich" v-html="props.html"></div>
       <div v-else class="msg-text">{{ props.text }}</div>
-      <div v-if="props.images?.length" class="msg-images">
-        <img v-for="src in props.images" :key="src" :src="src" alt="附件图片" />
-      </div>
+      <MessageImages v-if="props.images?.length" :images="props.images" />
       <slot />
       <button
         v-if="props.replies?.length"

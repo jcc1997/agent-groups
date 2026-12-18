@@ -193,10 +193,12 @@ export const useRoomsStore = defineStore('rooms', () => {
   async function sendText(
     roomId: string,
     text: string,
-    options: { mentions?: string[]; threadRootId?: string } = {},
+    options: { images?: string[]; mentions?: string[]; threadRootId?: string } = {},
   ): Promise<string | null> {
     const trimmed = text.trim()
-    if (!trimmed) return null
+    const images = (options.images ?? []).filter((image) => Boolean(image))
+    if (!trimmed && !images.length) return null
+    const data = images.length ? { images } : undefined
     const clientRequestId = newClientRequestId()
     const optimistic: ChatMessage = {
       id: `local_${clientRequestId}`,
@@ -206,7 +208,8 @@ export const useRoomsStore = defineStore('rooms', () => {
       authorKind: 'boss',
       kind: 'text',
       text: trimmed,
-      data: {},
+      data: data ?? {},
+      images: images.length ? images : undefined,
       mentions: options.mentions?.length ? options.mentions : undefined,
       threadRootId: options.threadRootId,
       ts: new Date().toISOString(),
@@ -218,6 +221,7 @@ export const useRoomsStore = defineStore('rooms', () => {
       const message = await apiSendMessage(roomId, {
         kind: 'text',
         text: trimmed,
+        data,
         mentions: options.mentions,
         threadRootId: options.threadRootId,
         clientRequestId,

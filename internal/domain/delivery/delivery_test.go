@@ -51,3 +51,22 @@ func TestAuthorLabel(t *testing.T) {
 		t.Fatalf("agent label = %q", got)
 	}
 }
+
+func TestRenderEnvelopeStripsImagePayloads(t *testing.T) {
+	msgs := []shared.Message{
+		{ID: "msg_1", RoomID: "room_1", Seq: 1, AuthorKind: shared.AuthorBoss, AuthorID: "boss", Kind: shared.MessageText,
+			Data: []byte(`{"images":["data:image/png;base64,AAAA"],"note":"caption"}`)},
+		{ID: "msg_2", RoomID: "room_1", Seq: 2, AuthorKind: shared.AuthorBoss, AuthorID: "boss", Kind: shared.MessageText,
+			Data: []byte(`{"images":["data:image/png;base64,AAAA"]}`)},
+	}
+	text := RenderEnvelope(msgs, nil, nil)
+	if strings.Contains(text, "base64") || strings.Contains(text, "data:image") {
+		t.Fatalf("envelope leaked image payload:\n%s", text)
+	}
+	if !strings.Contains(text, `data={"note":"caption"}`) {
+		t.Fatalf("envelope dropped non-image data:\n%s", text)
+	}
+	if got := strings.Count(text, "[images: 1]"); got != 2 {
+		t.Fatalf("image markers = %d, want 2:\n%s", got, text)
+	}
+}

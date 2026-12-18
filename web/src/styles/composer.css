@@ -103,6 +103,14 @@
   line-height: 1;
 }
 
+.composer-image-error {
+  margin: 0;
+  padding: 0 var(--space-2) var(--space-2) var(--space-9);
+  color: var(--danger, #b3261e);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
 /* Mobile composers: give the send action a real inset from the box edge. */
 @media (max-width: 720px) {
   .room > .composer { padding-left: var(--space-3-5); padding-right: var(--space-3-5); }

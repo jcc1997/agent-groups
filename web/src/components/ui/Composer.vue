@@ -4,6 +4,12 @@ import { useFileDialog } from '@vueuse/core'
 import Icon from '../Icon.vue'
 import type { ComposerPayload, ComposerToken } from '../../types'
 import {
+  IMAGE_LIMITS,
+  formatBytes,
+  prepareImage,
+  totalImageBytes,
+} from '../../lib/imageAttachments'
+import {
   boardReferenceId,
   createTokenElement,
   parseBoardReference,
@@ -15,7 +21,7 @@ import {
 } from '../../lib/composerTokens'
 import ComposerCandidates from './ComposerCandidates.vue'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   modelValue: string
   onUpdate: (value: string) => void
   onSend: (payload: ComposerPayload) => void
@@ -27,14 +33,21 @@ const props = defineProps<{
   skillIds?: string[]
   /** Real shared skill repository rows (from stores/skills) — drives the `/` and `/skill` candidates. */
   skillOptions?: { id: string; name?: string; description?: string; enabled?: boolean }[]
-  /** Images have no backend contract yet; hidden by default (no fake uploads). */
+  /**
+   * Image attachments. They are sent as data URLs inside the message `data`
+   * payload (the Hub has no separate upload storage), so they persist with the
+   * message. Enabled unless a surface explicitly opts out.
+   */
   allowImages?: boolean
   tokenRequest?: { token: ComposerToken; nonce: number }
-}>()
+}>(), {
+  allowImages: true,
+})
 
 const editor = ref<HTMLElement | null>(null)
 const composerBox = ref<HTMLElement | null>(null)
 const images = ref<string[]>([])
+const imageError = ref('')
 const trigger = ref<ComposerTriggerState | null>(null)
 /** Escape / outside click hides the popover without erasing the typed text. */
 const dismissed = ref(false)
@@ -139,6 +152,7 @@ function send() {
   })
   if (editor.value) editor.value.innerHTML = ''
   images.value = []
+  imageError.value = ''
   trigger.value = null
   dismissed.value = false
   activeIndex.value = 0
@@ -191,25 +205,43 @@ function onKeydown(event: KeyboardEvent) {
     send()
   }
 }
+function imagesAllowed(): boolean {
+  return props.allowImages !== false
+}
 function pickFiles() {
-  if (!props.allowImages) return
+  if (!imagesAllowed()) return
   openFileDialog()
 }
-function addFiles(files: FileList | null) {
-  if (!files) return
+async function addFiles(files: FileList | null | undefined): Promise<void> {
+  if (!files?.length || !imagesAllowed()) return
+  imageError.value = ''
+  const errors: string[] = []
   for (const file of Array.from(files)) {
-    if (!file.type.startsWith('image/')) continue
-    images.value.push(URL.createObjectURL(file))
+    if (images.value.length >= IMAGE_LIMITS.maxImages) {
+      errors.push(`一条消息最多 ${IMAGE_LIMITS.maxImages} 张图片。`)
+      break
+    }
+    const prepared = await prepareImage(file)
+    if (prepared.error || !prepared.dataUrl) {
+      if (prepared.error) errors.push(prepared.error)
+      continue
+    }
+    if (totalImageBytes([...images.value, prepared.dataUrl]) > IMAGE_LIMITS.maxTotalEncodedBytes) {
+      errors.push(`图片总大小超过 ${formatBytes(IMAGE_LIMITS.maxTotalEncodedBytes)}，请减少图片数量或换小图。`)
+      continue
+    }
+    images.value.push(prepared.dataUrl)
   }
+  imageError.value = errors.join(' ')
 }
 onFileDialogChange((files) => {
-  addFiles(files)
+  void addFiles(files)
 })
 function onPaste(event: ClipboardEvent) {
   const files = event.clipboardData?.files
   if (files?.length) {
     event.preventDefault()
-    addFiles(files)
+    void addFiles(files)
     return
   }
   const text = event.clipboardData?.getData('text/plain') || ''
@@ -223,8 +255,8 @@ function onPaste(event: ClipboardEvent) {
   insertToken(token)
 }
 function removeImage(index: number) {
-  const [src] = images.value.splice(index, 1)
-  if (src) URL.revokeObjectURL(src)
+  images.value.splice(index, 1)
+  imageError.value = ''
 }
 function onDocumentPointerDown(event: PointerEvent) {
   if (!popoverOpen.value) return
@@ -236,7 +268,6 @@ function onDocumentPointerDown(event: PointerEvent) {
   dismissed.value = true
 }
 onBeforeUnmount(() => {
-  for (const src of images.value) URL.revokeObjectURL(src)
   document.removeEventListener('pointerdown', onDocumentPointerDown)
 })
 
@@ -298,8 +329,11 @@ watch(
           <button type="button" aria-label="移除图片" @click="removeImage(index)">×</button>
         </div>
       </div>
+      <p v-if="imageError" class="composer-image-error" role="alert" data-testid="composer-image-error">
+        {{ imageError }}
+      </p>
       <div class="composer-input-row">
-        <button v-if="props.allowImages" class="composer-attach" type="button" aria-label="添加图片" @click="pickFiles">
+        <button v-if="imagesAllowed()" class="composer-attach" type="button" aria-label="添加图片" @click="pickFiles">
           <Icon name="plus" :size="17" />
         </button>
         <div

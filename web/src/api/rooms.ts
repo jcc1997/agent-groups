@@ -177,6 +177,9 @@ export function normalizeMessage(payload: unknown): Message {
   } else {
     data = asRecord(dataValue)
   }
+  const images = listOf(data, 'images').filter(
+    (item): item is string => typeof item === 'string' && item.length > 0,
+  )
   return {
     id: pickString(record, 'id', 'messageId', 'message_id', 'msgId', 'msg_id') ?? '',
     seq: pickNumber(record, 'seq', 'sequence', 'order') ?? 0,
@@ -188,6 +191,7 @@ export function normalizeMessage(payload: unknown): Message {
       pickString(record, 'text', 'content', 'body', 'message') ??
       (kind === 'text' ? '' : pickString(data, 'summary', 'title', 'action') ?? ''),
     data,
+    ...(images.length ? { images } : {}),
     card: normalizeCardPayload(pick(record, 'card')),
     mentions: normalizeMentions(pick(record, 'mentions')),
     ts: pickString(record, 'ts', 'createdAt', 'created_at', 'time', 'at', 'sentAt', 'sent_at'),

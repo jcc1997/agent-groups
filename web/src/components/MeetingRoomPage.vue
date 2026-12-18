@@ -350,10 +350,14 @@ async function send(payload: ComposerPayload): Promise<void> {
   const id = roomId.value
   if (!id || closed.value) return
   const text = payload.text.trim()
-  if (!text) return
+  const images = payload.images ?? []
+  if (!text && !images.length) return
   sendError.value = ''
   const mentions = (payload.mentions || []).filter((agentId) => agentId && agentId !== 'boss')
-  const result = await rooms.sendText(id, text, mentions.length ? { mentions } : {})
+  const result = await rooms.sendText(id, text, {
+    images,
+    mentions: mentions.length ? mentions : undefined,
+  })
   if (result) {
     sendError.value = result
     return

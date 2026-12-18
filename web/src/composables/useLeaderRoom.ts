@@ -361,10 +361,11 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   }
 
   async function sendTo(targetRoomId: string, payload: ComposerPayload): Promise<string | null> {
-    if (!payload.text.trim()) return '消息不能为空。'
+    if (!payload.text.trim() && !payload.images.length) return '消息不能为空。'
     if (!targetRoomId) return '房间还没有准备好，稍后再试。'
     const mentions = mentionsFor(payload)
     return rooms.sendText(targetRoomId, payload.text, {
+      images: payload.images,
       mentions: mentions.length ? mentions : undefined,
       threadRootId: threadTarget.value?.id,
     })
@@ -753,6 +754,7 @@ export function useBossRoom() {
     if (!rid) return '老板房尚未准备好，稍后再试。'
     const mentions = mentionsFor(payload)
     const result = await rooms.sendText(rid, payload.text, {
+      images: payload.images,
       mentions: mentions.length ? mentions : undefined,
     })
     if (result) ui.toast(`发送失败：${result}`, 'error')

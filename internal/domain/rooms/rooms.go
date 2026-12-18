@@ -121,6 +121,21 @@ func ValidateApprovalData(raw json.RawMessage) *shared.Error {
 	return nil
 }
 
+// imageCount returns the number of chat image attachments in message data.
+// Images ride inside `data` as data URLs (no separate upload storage).
+func imageCount(raw json.RawMessage) int {
+	if len(raw) == 0 {
+		return 0
+	}
+	var data struct {
+		Images []json.RawMessage `json:"images"`
+	}
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return 0
+	}
+	return len(data.Images)
+}
+
 // ValidateBossMessage validates a boss POST /api/v1/rooms/{id}/messages body.
 // It returns the normalized kind.
 func ValidateBossMessage(in shared.BossMessageInput) (string, *shared.Error) {
@@ -130,7 +145,9 @@ func ValidateBossMessage(in shared.BossMessageInput) (string, *shared.Error) {
 	}
 	switch kind {
 	case shared.MessageText:
-		if strings.TrimSpace(in.Text) == "" {
+		// An image-only message is allowed: the text may be empty when the
+		// data carries image attachments. Everything else still needs text.
+		if strings.TrimSpace(in.Text) == "" && imageCount(in.Data) == 0 {
 			return "", shared.BadArg("text is required")
 		}
 		if len(in.Text) > MaxTextBytes {
