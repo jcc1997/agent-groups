@@ -154,6 +154,18 @@ func ValidateTaskPatch(hasStatus bool, status string, hasTitle bool, title strin
 }
 
 // CanEdit reports whether the actor may modify a work object owned by ownerID.
+//
+// D3 §13.5: the secretary has boss-level project/requirement/task access, so
+// leaders and the secretary are project actors; niuma only edits objects it
+// owns.
 func CanEdit(actorRole, actorID, ownerID string) bool {
-	return actorRole == shared.RoleLeader || actorID == ownerID
+	return IsProjectActor(actorRole) || actorID == ownerID
+}
+
+// IsProjectActor reports whether role may act on project-class objects
+// (projects, requirements, tasks) without being their owner. D3 §13.5 gives
+// the secretary boss-level project/requirement/task access; niuma keeps its
+// existing owner-scoped range.
+func IsProjectActor(role string) bool {
+	return role == shared.RoleLeader || role == shared.RoleSecretary
 }

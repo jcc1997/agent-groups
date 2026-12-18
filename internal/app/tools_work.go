@@ -14,14 +14,14 @@ import (
 // registerWorkTools adds the M3 work-domain tools and project/requirement/task
 // read/create/update surface (D3 §2.1).
 func registerWorkTools() {
-	registerTool("project_create", "创建项目（leader 专用）。", `{
+	registerTool("project_create", "创建项目（leader/secretary）。", `{
 		"type":"object","properties":{
 			"name":{"type":"string"},
 			"description":{"type":"string"}
 		},"required":["name"],"additionalProperties":false}`, toolProjectCreate)
 	registerTool("project_read", "读取项目详情（含需求列表）。", `{
 		"type":"object","properties":{"projectId":{"type":"string"}},"required":["projectId"],"additionalProperties":false}`, toolProjectRead)
-	registerTool("project_update", "更新项目（leader 专用）。", `{
+	registerTool("project_update", "更新项目（leader/secretary）。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"name":{"type":"string"},
@@ -29,17 +29,18 @@ func registerWorkTools() {
 			"status":{"type":"string","enum":["active","archived"]}
 		},"required":["projectId"],"additionalProperties":false}`, toolProjectUpdate)
 	registerTool("project_list", "列出项目。", `{"type":"object","properties":{},"additionalProperties":false}`, toolProjectList)
-	registerTool("requirement_create", "创建需求（leader 专用；owner 为当前 leader）。", `{
+	registerTool("requirement_create", "创建需求（leader/secretary；leader 创建时 owner 为该 leader；secretary 创建时默认无 leader owner，可用 ownerAgentId 指定负责 leader）。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"title":{"type":"string"},
 			"goal":{"type":"string"},
 			"acceptance":{"type":"string"},
-			"constraints":{"type":"string"}
+			"constraints":{"type":"string"},
+			"ownerAgentId":{"type":"string","description":"可选（仅 secretary）：负责此需求的 leader agentId；省略时无 leader owner，任意 leader 可接手验收"}
 		},"required":["projectId","title"],"additionalProperties":false}`, toolRequirementCreate)
 	registerTool("requirement_read", "读取需求详情（含任务列表）。", `{
 		"type":"object","properties":{"requirementId":{"type":"string"}},"required":["requirementId"],"additionalProperties":false}`, toolRequirementRead)
-	registerTool("requirement_update", "更新需求（leader 专用）。", `{
+	registerTool("requirement_update", "更新需求（leader/secretary）。", `{
 		"type":"object","properties":{
 			"requirementId":{"type":"string"},
 			"title":{"type":"string"},
@@ -48,7 +49,7 @@ func registerWorkTools() {
 			"constraints":{"type":"string"},
 			"status":{"type":"string","enum":["draft","open","accepting","accepted","rejected","closed","cancelled"]}
 		},"required":["requirementId"],"additionalProperties":false}`, toolRequirementUpdate)
-	registerTool("task_create", "创建任务（leader 专用）。", `{
+	registerTool("task_create", "创建任务（leader/secretary）。", `{
 		"type":"object","properties":{
 			"requirementId":{"type":"string"},
 			"title":{"type":"string"},
@@ -58,7 +59,7 @@ func registerWorkTools() {
 		},"required":["requirementId","title"],"additionalProperties":false}`, toolTaskCreate)
 	registerTool("task_read", "读取任务详情。", `{
 		"type":"object","properties":{"taskId":{"type":"string"}},"required":["taskId"],"additionalProperties":false}`, toolTaskRead)
-	registerTool("task_update", "更新任务（leader 或任务 owner）。", `{
+	registerTool("task_update", "更新任务（leader/secretary 或任务 owner）。", `{
 		"type":"object","properties":{
 			"taskId":{"type":"string"},
 			"title":{"type":"string"},
@@ -70,18 +71,18 @@ func registerWorkTools() {
 		},"required":["taskId"],"additionalProperties":false}`, toolTaskUpdate)
 	registerTool("task_list", "列出某个需求下的任务。", `{
 		"type":"object","properties":{"requirementId":{"type":"string"}},"required":["requirementId"],"additionalProperties":false}`, toolTaskList)
-	registerTool("task_assign", "把任务指派给 leader 自己的 niuma（或自己/置空）；D3 §2.1 任务组。", `{
+	registerTool("task_assign", "把任务指派给 niuma（leader 仅自己的 niuma；secretary 可指派任意 niuma）或自己/置空；D3 §2.1 任务组。", `{
 		"type":"object","properties":{
 			"taskId":{"type":"string"},
 			"ownerAgentId":{"type":"string","description":"niuma agentId；空字符串/null 表示回收"}
 		},"required":["taskId"],"additionalProperties":false}`, toolTaskAssign)
-	registerTool("task_status", "更新任务状态（blocked 必须带原因，写入任务备注）。", `{
+	registerTool("task_status", "更新任务状态（leader/secretary 或任务 owner；blocked 必须带原因，写入任务备注）。", `{
 		"type":"object","properties":{
 			"taskId":{"type":"string"},
 			"status":{"type":"string","enum":["backlog","in_progress","blocked","done","cancelled"]},
 			"reason":{"type":"string","description":"blocked 或状态变化说明"}
 		},"required":["taskId","status"],"additionalProperties":false}`, toolTaskStatus)
-	registerTool("task_note", "给任务追加一条备注（写 task_notes 表）。", `{
+	registerTool("task_note", "给任务追加一条备注（leader/secretary 或任务 owner；写 task_notes 表）。", `{
 		"type":"object","properties":{
 			"taskId":{"type":"string"},
 			"text":{"type":"string"}
@@ -110,7 +111,11 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 		return nil, err
 	}
 	if agent.Role != shared.RoleLeader {
-		return nil, shared.ForbiddenTool("acceptance_submit is only allowed for leaders")
+		denied := shared.ForbiddenTool("acceptance_submit is only allowed for leaders")
+		if agent.Role == shared.RoleSecretary {
+			denied = denied.WithHint("the requirement's leader submits acceptance; the secretary can relay the boss's decision via room_say kind=decision")
+		}
+		return nil, denied
 	}
 	req, found, err := a.store.GetRequirement(ctx, in.RequirementID)
 	if err != nil {
@@ -252,8 +257,8 @@ func toolProjectCreate(ctx context.Context, a *App, agentID string, raw json.Raw
 	if err != nil {
 		return nil, err
 	}
-	if agent.Role != shared.RoleLeader {
-		return nil, shared.ForbiddenTool("project_create is only allowed for leaders")
+	if !work.IsProjectActor(agent.Role) {
+		return nil, shared.ForbiddenTool("project_create is only allowed for leaders and the secretary")
 	}
 	if verr := work.ValidateProjectCreate(args.Name); verr != nil {
 		return nil, verr
@@ -313,8 +318,8 @@ func toolProjectUpdate(ctx context.Context, a *App, agentID string, raw json.Raw
 	if err != nil {
 		return nil, err
 	}
-	if agent.Role != shared.RoleLeader {
-		return nil, shared.ForbiddenTool("project_update is only allowed for leaders")
+	if !work.IsProjectActor(agent.Role) {
+		return nil, shared.ForbiddenTool("project_update is only allowed for leaders and the secretary")
 	}
 	p, found, err := a.store.GetProject(ctx, args.ProjectID)
 	if err != nil {
@@ -362,11 +367,12 @@ func toolProjectList(ctx context.Context, a *App, agentID string, _ json.RawMess
 
 func toolRequirementCreate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var args struct {
-		ProjectID   string `json:"projectId"`
-		Title       string `json:"title"`
-		Goal        string `json:"goal"`
-		Acceptance  string `json:"acceptance"`
-		Constraints string `json:"constraints"`
+		ProjectID    string `json:"projectId"`
+		Title        string `json:"title"`
+		Goal         string `json:"goal"`
+		Acceptance   string `json:"acceptance"`
+		Constraints  string `json:"constraints"`
+		OwnerAgentID string `json:"ownerAgentId"`
 	}
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
@@ -375,8 +381,8 @@ func toolRequirementCreate(ctx context.Context, a *App, agentID string, raw json
 	if err != nil {
 		return nil, err
 	}
-	if agent.Role != shared.RoleLeader {
-		return nil, shared.ForbiddenTool("requirement_create is only allowed for leaders")
+	if !work.IsProjectActor(agent.Role) {
+		return nil, shared.ForbiddenTool("requirement_create is only allowed for leaders and the secretary")
 	}
 	in := work.RequirementInput{ProjectID: args.ProjectID, Title: args.Title, Goal: args.Goal, Acceptance: args.Acceptance, Constraints: args.Constraints}
 	if verr := work.ValidateRequirementCreate(in); verr != nil {
@@ -387,6 +393,27 @@ func toolRequirementCreate(ctx context.Context, a *App, agentID string, raw json
 	} else if !found {
 		return nil, shared.NotFound("project not found")
 	}
+	owner := agentID
+	if agent.Role == shared.RoleSecretary {
+		// D3 §13.5: the secretary can create requirements but does not submit
+		// leader acceptance. ownerAgentId may name the responsible leader;
+		// otherwise leave the requirement without a leader owner so any leader
+		// can pick it up.
+		owner = ""
+		if ownerAgentID := strings.TrimSpace(args.OwnerAgentID); ownerAgentID != "" {
+			target, found, err := a.store.GetAgent(ctx, ownerAgentID)
+			if err != nil {
+				return nil, internal(err)
+			}
+			if !found {
+				return nil, shared.NotFound("owner agent not found")
+			}
+			if target.Role != shared.RoleLeader {
+				return nil, shared.BadArg("ownerAgentId must be a leader")
+			}
+			owner = ownerAgentID
+		}
+	}
 	now := nowString()
 	r := shared.Requirement{
 		ID:           id.New("req"),
@@ -395,7 +422,7 @@ func toolRequirementCreate(ctx context.Context, a *App, agentID string, raw json
 		Goal:         args.Goal,
 		Acceptance:   args.Acceptance,
 		Constraints:  args.Constraints,
-		OwnerAgentID: agentID,
+		OwnerAgentID: owner,
 		Status:       shared.RequirementOpen,
 		CreatedAt:    now,
 		UpdatedAt:    now,
@@ -469,7 +496,7 @@ func toolRequirementUpdate(ctx context.Context, a *App, agentID string, raw json
 		return nil, shared.NotFound("requirement not found")
 	}
 	if !work.CanEdit(agent.Role, agentID, r.OwnerAgentID) {
-		return nil, shared.Forbidden("only the owning leader can update this requirement")
+		return nil, shared.Forbidden("only the requirement owner, a leader, or the secretary can update this requirement")
 	}
 	if args.Status != nil {
 		if verr := work.ValidateRequirementPatch(true, *args.Status, "", false); verr != nil {
@@ -522,8 +549,8 @@ func toolTaskCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 	if err != nil {
 		return nil, err
 	}
-	if agent.Role != shared.RoleLeader {
-		return nil, shared.ForbiddenTool("task_create is only allowed for leaders")
+	if !work.IsProjectActor(agent.Role) {
+		return nil, shared.ForbiddenTool("task_create is only allowed for leaders and the secretary")
 	}
 	if verr := work.ValidateTaskCreate(work.TaskInput{RequirementID: args.RequirementID, Title: args.Title, Description: args.Description}); verr != nil {
 		return nil, verr
@@ -610,7 +637,7 @@ func toolTaskUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		return nil, shared.NotFound("task not found")
 	}
 	if !work.CanEdit(agent.Role, agentID, t.OwnerAgentID) {
-		return nil, shared.Forbidden("only the task owner or a leader can update this task")
+		return nil, shared.Forbidden("only the task owner, a leader, or the secretary can update this task")
 	}
 	if args.Status != nil {
 		if verr := work.ValidateTaskPatch(true, *args.Status, false, ""); verr != nil {
@@ -690,8 +717,8 @@ func toolTaskAssign(ctx context.Context, a *App, agentID string, raw json.RawMes
 	if err != nil {
 		return nil, err
 	}
-	if actor.Role != shared.RoleLeader {
-		return nil, shared.ForbiddenTool("task_assign is leader-only")
+	if !work.IsProjectActor(actor.Role) {
+		return nil, shared.ForbiddenTool("task_assign is only allowed for leaders and the secretary")
 	}
 	task, found, err := a.store.GetTask(ctx, args.TaskID)
 	if err != nil {
@@ -712,7 +739,7 @@ func toolTaskAssign(ctx context.Context, a *App, agentID string, raw json.RawMes
 		if !found {
 			return nil, shared.NotFound("owner agent not found")
 		}
-		if target.Role != shared.RoleNiuma || target.LeaderID != agentID {
+		if actor.Role != shared.RoleSecretary && (target.Role != shared.RoleNiuma || target.LeaderID != actor.ID) {
 			return nil, shared.Forbidden("task owner must be one of this leader's niuma (or the leader themself)")
 		}
 	}
@@ -753,7 +780,7 @@ func toolTaskStatus(ctx context.Context, a *App, agentID string, raw json.RawMes
 		return nil, shared.NotFound("task not found")
 	}
 	if !work.CanEdit(actor.Role, actor.ID, task.OwnerAgentID) {
-		return nil, shared.Forbidden("only the task owner or a leader can update this task")
+		return nil, shared.Forbidden("only the task owner, a leader, or the secretary can update this task")
 	}
 	reason := strings.TrimSpace(args.Reason)
 	if args.Status == shared.TaskBlocked && reason == "" {
@@ -818,7 +845,7 @@ func toolTaskNote(ctx context.Context, a *App, agentID string, raw json.RawMessa
 		return nil, shared.NotFound("task not found")
 	}
 	if !work.CanEdit(actor.Role, actor.ID, task.OwnerAgentID) {
-		return nil, shared.Forbidden("only the task owner or a leader can note this task")
+		return nil, shared.Forbidden("only the task owner, a leader, or the secretary can note this task")
 	}
 	note := shared.TaskNote{
 		ID: id.New("tnote"), TaskID: task.ID, AuthorID: actor.ID,

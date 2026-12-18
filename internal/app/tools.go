@@ -83,7 +83,7 @@ func init() {
 		"properties":{"noticeId":{"type":"string"}},
 		"required":["noticeId"],
 		"additionalProperties":false}`, toolNoticeRead)
-	registerTool("acceptance_submit", "提交验收：创建验收房间 + 首条验收卡 + 待办（leader 专用）。", `{
+	registerTool("acceptance_submit", "提交验收：创建验收房间 + 首条验收卡（leader 专用；secretary 不建验收，可用 room_say kind=decision 代 boss 裁决，由负责 leader 提交）。", `{
 		"type":"object",
 		"properties":{
 			"requirementId":{"type":"string"},
