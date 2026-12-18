@@ -6,8 +6,11 @@
 // Env knobs:
 //
 //	FAKE_CLAUDE_TURN_MS=<n>       keep a turn open <=n ms (collecting steers)
+//	FAKE_CLAUDE_TURN_FILE=<path>  per-turn hold ms, re-read on every turn
+//	                              (overrides FAKE_CLAUDE_TURN_MS while readable)
 //	FAKE_CLAUDE_RESUME_FAIL=1     --resume fails with "No conversation found"
 //	FAKE_CLAUDE_RECORD=<path>     append received message texts
+//	FAKE_CLAUDE_DUMP_ENV=<path>   write selected child env vars as JSON (test evidence)
 package main
 
 import (
@@ -37,6 +40,7 @@ func main() {
 		fmt.Println("2.1.333 (Claude Code)")
 		return
 	}
+	dumpEnv()
 	if path := os.Getenv("FAKE_CLAUDE_DUMP_ARGS"); path != "" {
 		data, _ := json.Marshal(args)
 		_ = os.MkdirAll(filepath.Dir(path), 0o700)
@@ -174,11 +178,38 @@ func emit(v any) {
 }
 
 func holdDuration() time.Duration {
+	if path := os.Getenv("FAKE_CLAUDE_TURN_FILE"); path != "" {
+		if data, err := os.ReadFile(path); err == nil {
+			if ms, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+				return time.Duration(ms) * time.Millisecond
+			}
+		}
+	}
 	ms, err := strconv.Atoi(os.Getenv("FAKE_CLAUDE_TURN_MS"))
 	if err != nil || ms <= 0 {
 		return 0
 	}
 	return time.Duration(ms) * time.Millisecond
+}
+
+// dumpEnv writes a small, explicit allowlist of child environment variables so
+// conformance tests can assert credential/MCP delivery without printing the
+// whole environment.
+func dumpEnv() {
+	path := os.Getenv("FAKE_CLAUDE_DUMP_ENV")
+	if path == "" {
+		return
+	}
+	values := map[string]string{}
+	for _, key := range []string{"AG_AGENT_TOKEN", "AG_AGENT_DIR", "CONFORMANCE_PROVIDER_KEY"} {
+		values[key] = os.Getenv(key)
+	}
+	data, err := json.MarshalIndent(values, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(path), 0o700)
+	_ = os.WriteFile(path, append(data, '\n'), 0o600)
 }
 
 func record(entry string) {

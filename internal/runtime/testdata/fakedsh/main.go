@@ -17,6 +17,12 @@
 //	FAKE_DSH_EXIT_AFTER_READY=1  exit(1) right after ready_result
 //	FAKE_DSH_EMIT_TEXT=1         also emit turn.text events
 //	FAKE_DSH_IGNORE_CANCEL=1     reply cancel_result ok:false UNSUPPORTED
+//	FAKE_DSH_HOLD_MS=<n>         keep a turn open n ms (async so cancel/steer
+//	                             can arrive mid-turn; default 0 = synchronous)
+//	FAKE_DSH_HOLD_FILE=<path>    per-turn hold ms, re-read on every deliver
+//	                             (overrides FAKE_DSH_HOLD_MS while readable)
+//	FAKE_DSH_TIMEOUT_FIRST=1     first turn reports an error(TURN_TIMEOUT) +
+//	                             turn.finished(reason=timeout) instead of completing
 package main
 
 import (
@@ -73,10 +79,64 @@ var (
 	reader  *bufio.Reader
 
 	turnSeq            int
-	running            bool
 	currentTraceparent string
 	droppedOnce        bool
+	timeoutFirstDone   bool
 )
+
+// fakeActiveTurn is one in-flight fake turn. finish is idempotent so a cancel
+// racing the hold timer emits exactly one turn.finished/status idle pair.
+type fakeActiveTurn struct {
+	id   int
+	once sync.Once
+}
+
+var (
+	activeMu sync.Mutex
+	active   *fakeActiveTurn
+)
+
+func currentFakeTurn() *fakeActiveTurn {
+	activeMu.Lock()
+	defer activeMu.Unlock()
+	return active
+}
+
+func (t *fakeActiveTurn) finish(reason string) {
+	t.once.Do(func() {
+		activeMu.Lock()
+		if active == t {
+			active = nil
+		}
+		activeMu.Unlock()
+		sendEvent("turn.finished", map[string]any{"turn": t.id, "reason": reason, "durationMs": 1})
+		sendEvent("status", map[string]any{"status": "idle"})
+	})
+}
+
+// holdDuration is the per-turn hold budget: the value in FAKE_DSH_HOLD_FILE
+// (re-read per turn so tests can hold one turn and release the next) else
+// FAKE_DSH_HOLD_MS.
+func holdDuration() time.Duration {
+	if path := os.Getenv("FAKE_DSH_HOLD_FILE"); path != "" {
+		if data, err := os.ReadFile(path); err == nil {
+			if ms, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+				return time.Duration(ms) * time.Millisecond
+			}
+		}
+	}
+	return time.Duration(envInt("FAKE_DSH_HOLD_MS")) * time.Millisecond
+}
+
+// timeoutFirst reports whether this delivery should simulate a DSH Host-side
+// turn timeout (the Manager itself has no DSH turn timer).
+func timeoutFirst() bool {
+	if os.Getenv("FAKE_DSH_TIMEOUT_FIRST") != "1" || timeoutFirstDone {
+		return false
+	}
+	timeoutFirstDone = true
+	return true
+}
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "--version" {
@@ -195,30 +255,44 @@ func handleDeliver(f *frame) {
 		mode = "followup"
 	}
 	applied := mode
-	if mode == "steer" && !running {
+	if mode == "steer" && currentFakeTurn() == nil {
 		// Match the real plugin: idle steer degrades to followup explicitly.
 		applied = "followup"
 	}
 	ok := true
 	send(&frame{Type: "deliver_result", RequestID: f.RequestID, OK: &ok, AppliedMode: applied, Applied: applied, Traceparent: currentTraceparent})
 	turnSeq++
-	if running {
+	if currentFakeTurn() != nil {
 		logf("deliver while running: turn %d steer applied=%s", turnSeq, applied)
 		return
 	}
-	running = true
+	started := &fakeActiveTurn{id: turnSeq}
+	activeMu.Lock()
+	active = started
+	activeMu.Unlock()
 	sendEvent("turn.started", map[string]any{"turn": turnSeq})
 	sendEvent("status", map[string]any{"status": "running"})
 	if emitText {
 		sendEvent("turn.text", map[string]any{"turn": turnSeq, "text": "fake assistant text"})
 	}
-	sendEvent("turn.finished", map[string]any{"turn": turnSeq, "reason": "completed", "durationMs": 1})
-	sendEvent("status", map[string]any{"status": "idle"})
-	running = false
+	if timeoutFirst() {
+		sendEvent("error", map[string]any{"code": "TURN_TIMEOUT", "message": "fake dsh turn timed out", "retryable": true})
+		started.finish("timeout")
+		return
+	}
+	if hold := holdDuration(); hold > 0 {
+		go func() {
+			time.Sleep(hold)
+			started.finish("completed")
+		}()
+		return
+	}
+	started.finish("completed")
 }
 
 func handleCancel(f *frame) {
-	cancelled := running
+	cur := currentFakeTurn()
+	cancelled := cur != nil
 	if ignoreCancel {
 		ok := false
 		send(&frame{Type: "cancel_result", RequestID: f.RequestID, OK: &ok, Error: map[string]any{"code": "UNSUPPORTED", "message": "cancel unsupported"}})
@@ -227,9 +301,7 @@ func handleCancel(f *frame) {
 	ok := true
 	send(&frame{Type: "cancel_result", RequestID: f.RequestID, OK: &ok, Cancelled: &cancelled})
 	if cancelled {
-		sendEvent("turn.finished", map[string]any{"turn": turnSeq, "reason": "aborted", "durationMs": 1})
-		sendEvent("status", map[string]any{"status": "idle"})
-		running = false
+		cur.finish("aborted")
 	}
 }
 
@@ -357,6 +429,7 @@ func dumpEnv() {
 		"AG_CWD", "AG_AGENT_ROLE", "AG_AGENT_LEADER_ID", "AG_AGENT_ROLE_TEMPLATE",
 		"AG_AGENT_PROJECT_ID", "AG_AGENT_WORKTREE", "AG_AGENT_BRANCH",
 		"AG_AGENT_MAX_NIUMA", "AG_PROMPT_DIR", "AG_SESSION_ID", "AG_MODEL", "AG_PROVIDER",
+		"AG_AGENT_TOKEN", "CONFORMANCE_PROVIDER_KEY", "DSH_PERMISSION_MODE",
 	}
 	values := map[string]string{}
 	for _, key := range keys {

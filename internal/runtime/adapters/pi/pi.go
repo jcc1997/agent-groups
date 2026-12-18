@@ -254,8 +254,8 @@ func (a *Adapter) logf(format string, args ...any) {
 func (a *Adapter) turnTimeout() time.Duration {
 	if a.cfg.TurnTimeoutMs > 0 {
 		limit := time.Duration(a.cfg.TurnTimeoutMs) * time.Millisecond
-		if limit < 30*time.Second {
-			limit = 30 * time.Second
+		if limit < minTurnTimeout {
+			limit = minTurnTimeout
 		}
 		if limit > 175*time.Second {
 			limit = 175 * time.Second
@@ -263,6 +263,20 @@ func (a *Adapter) turnTimeout() time.Duration {
 		return limit
 	}
 	return defaultTurnTimeout
+}
+
+// minTurnTimeout is the adapter-enforced minimum explicit turn timeout (30s).
+// It is a variable only so the runtime conformance suite can shorten it
+// temporarily; production code never changes the default.
+var minTurnTimeout = 30 * time.Second
+
+// SetMinTurnTimeoutForTest lowers the adapter's minimum turn-timeout floor for
+// a conformance run and returns the previous value. It exists only for the
+// Manager-visible TURN_TIMEOUT/recovery check; production never calls it.
+func SetMinTurnTimeoutForTest(limit time.Duration) time.Duration {
+	old := minTurnTimeout
+	minTurnTimeout = limit
+	return old
 }
 
 // ---------------------------------------------------------------------------

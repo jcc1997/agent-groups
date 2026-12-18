@@ -48,12 +48,25 @@ const (
 	steerTimeout      = 30 * time.Second
 	interruptTimeout  = 10 * time.Second
 	defaultTurnLimit  = 170 * time.Second
-	minTurnLimit      = 30 * time.Second
 	maxTurnLimit      = 175 * time.Second
 	shutdownGrace     = 4 * time.Second
 	processKillGrace  = 3 * time.Second
 	maxCodexLineBytes = 32 << 20
 )
+
+// minTurnLimit is the adapter-enforced minimum hard turn limit (30s). It is a
+// variable only so the runtime conformance suite can shorten it temporarily;
+// production code never changes the default.
+var minTurnLimit = 30 * time.Second
+
+// SetMinTurnLimitForTest lowers the adapter's minimum turn-timeout floor for a
+// conformance run and returns the previous value. It exists only for the
+// Manager-visible TURN_TIMEOUT/recovery check; production never calls it.
+func SetMinTurnLimitForTest(limit time.Duration) time.Duration {
+	old := minTurnLimit
+	minTurnLimit = limit
+	return old
+}
 
 // Config is the adapter config document: the D2 §4 base fields plus codex
 // specific optional extensions.

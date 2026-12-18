@@ -24,13 +24,14 @@ import (
 // codex/claude/pi drivers. They live outside the product code so `go test`
 // exercises the real process/socket/guard paths without model calls.
 var (
-	testBinDir    string
-	fakeDSHBin    string
-	fakeCodexBin  string
-	fakeClaudeBin string
-	fakePiBin     string
-	nodePath      string
-	fakePluginMJS string
+	testBinDir      string
+	fakeDSHBin      string
+	fakeCodexBin    string
+	fakeClaudeBin   string
+	fakePiBin       string
+	fakeOpencodeBin string
+	nodePath        string
+	fakePluginMJS   string
 )
 
 func TestMain(m *testing.M) {
@@ -43,6 +44,7 @@ func TestMain(m *testing.M) {
 	fakeCodexBin = filepath.Join(dir, "fakecodex")
 	fakeClaudeBin = filepath.Join(dir, "fakeclaude")
 	fakePiBin = filepath.Join(dir, "fakepi")
+	fakeOpencodeBin = filepath.Join(dir, "fakeopencode")
 	build := func(out, pkg string) {
 		cmd := exec.Command("go", "build", "-o", out, pkg)
 		cmd.Stdout = os.Stderr
@@ -57,6 +59,7 @@ func TestMain(m *testing.M) {
 	build(fakeCodexBin, "./adapters/codex/testdata/fakecodex")
 	build(fakeClaudeBin, "./adapters/claude/testdata/fakeclaude")
 	build(fakePiBin, "./adapters/pi/testdata/fakepi")
+	build(fakeOpencodeBin, "./adapters/opencode/testdata/fakeopencode")
 	nodePath, _ = exec.LookPath("node")
 	if wd, err := os.Getwd(); err == nil {
 		fakePluginMJS = filepath.Join(wd, "testdata", "fake-plugin.mjs")

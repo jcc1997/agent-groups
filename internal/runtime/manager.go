@@ -518,7 +518,7 @@ func (m *Manager) validateSpec(spec *AgentSpec) error {
 		}
 	}
 	if spec.TurnTimeoutMs > 0 {
-		minMs, maxMs := 30000, 175000
+		minMs, maxMs := turnTimeoutMinMs, 175000
 		if spec.Runtime == adapters.RuntimeOpencode {
 			// OpenCode's turn timeout is inactivity-based; allow explicit
 			// per-agent overrides up to its 30m ceiling instead of the 175s
@@ -540,6 +540,12 @@ func (m *Manager) validateSpec(spec *AgentSpec) error {
 	}
 	return nil
 }
+
+// turnTimeoutMinMs is the lower bound validateSpec applies to an explicit
+// per-agent turn timeout. It matches the documented 30s minimum; tests may
+// lower it (restoring it afterwards) to exercise the timeout/recovery path
+// quickly without waiting 30s per runtime.
+var turnTimeoutMinMs = 30000
 
 func generateToken() string {
 	buf := make([]byte, 24)
