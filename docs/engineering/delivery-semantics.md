@@ -9,6 +9,8 @@
 写入边界：仅新增 `internal/node/delivery_window_test.go`、`test/distributed/delivery-windows.mjs`、`docs/engineering/delivery-semantics.md`；未改生产代码、既有测试、schema 或 Web。
 
 > **2026-12-18 复核注记（N1 已合入 main `6cd5833`，APPROVE WITH FOLLOW-UPS）**：独立复跑确认矩阵/脚本/无 sleep 证据与文档缺口；负责人裁决 **O1**：当前接受 wire **at-least-once** + Node 以 `lastAppliedSeq`/持久化 Seq 去重，不宣称“落盘后绝不重发 wire”（默认立即重试可能重发 wire，runtime 不再重复接收）；**O2**（`persistState` 失败仍返回成功 ACK）与 **O3**（固定 `state.json.tmp` 并发写风险）保留为后续可靠性项；harness 未实际覆盖 auto-drain 重试路径，覆盖表措辞应以复核为准。详见 [self-bootstrap-case.md §7](self-bootstrap-case.md)。
+>
+> **2026-12-18 补充：office Handback 投递（`req_20261218T113304_f38e3aaa`）**：N1 基线之后新增一个窄口径站点门禁例外——office（leader 的共享团队房）内由 niuma 成员发出的消息，即使 leader 当前 site 在 leader room / meeting 等其他房间，也必须持久化并投递给该 office 的 leader（空闲时唤醒；重连后 pending 仍重放），且不改变 leader site、不新增成员、不通知无关成员或非 office 房间。既有 deliveries `seq`、合批/去重、ACK/检查点、重试、hello replay 与 cursor 语义不变；实现见 `internal/app/office_delivery.go`。本文 §2–§7 的 N1 窗口/观察结论基于未含该例外的基线，不因本例外改变。
 
 ## 1. 证据组成
 

@@ -234,6 +234,24 @@ func (a *App) deliverChunk(ctx context.Context, b *deliveryBatch) {
 // M7 site gate: messages queued for an old site are dropped before a row is
 // created (no dangling row); notices/system reminders are cross-room and flow.
 func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
+	// A coalescing window normally holds one room, but the office-leader
+	// exception lets a leader's window contain both its current site's room
+	// and a niuma-authored office room. Delivery rows are single-room units
+	// (site gate, stale-row cancellation and replay all key on the row room),
+	// so deliver each room's messages as its own row in order.
+	if len(b.messages) > 1 {
+		if parts := splitDeliveryMessagesByRoom(b.messages); len(parts) > 1 {
+			for i, part := range parts {
+				child := &deliveryBatch{agentID: b.agentID, roomID: part[0].RoomID, messages: part}
+				if i == 0 {
+					child.hasNotices = b.hasNotices
+					child.system = b.system
+				}
+				a.deliverChunkLocked(ctx, child)
+			}
+			return
+		}
+	}
 	flushStart := time.Now()
 	ctx, flushSpan := a.startSpan(ctx, "delivery.flush", map[string]any{
 		"agent.id": b.agentID, "room.id": b.roomID, "batchSize": len(b.messages),
@@ -254,18 +272,33 @@ func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
 	}
 
 	// M7 site gate: verify immediately before persisting and filter out any
-	// queued message whose room is not the agent's current site.
+	// queued message whose room is not the agent's current site. Exception:
+	// niuma-authored office messages are deliverable to that office's leader
+	// regardless of the leader's current site (office-leader guarantee).
 	if len(b.messages) > 0 {
 		siteRoomID, _, ok, serr := a.resolveSiteRoomID(ctx, a.store, b.agentID)
-		if serr != nil || !ok {
+		if serr != nil {
 			a.log.Warn("delivery dropped: no current site", "agentId", b.agentID, "batchRoom", b.roomID)
 			return
 		}
 		kept := make([]shared.Message, 0, len(b.messages))
 		for _, m := range b.messages {
-			if m.RoomID == siteRoomID {
+			if ok && m.RoomID == siteRoomID {
+				kept = append(kept, m)
+				continue
+			}
+			officeDelivery, oerr := a.isOfficeLeaderDelivery(ctx, a.store, b.agentID, m)
+			if oerr != nil {
+				a.log.Warn("office-leader delivery check failed", "agentId", b.agentID, "messageId", m.ID, "error", oerr)
+				continue
+			}
+			if officeDelivery {
 				kept = append(kept, m)
 			}
+		}
+		if !ok && len(kept) == 0 {
+			a.log.Warn("delivery dropped: no current site", "agentId", b.agentID, "batchRoom", b.roomID)
+			return
 		}
 		if len(kept) != len(b.messages) {
 			a.log.Info("delivery filtered by site", "agentId", b.agentID, "site", siteRoomID,

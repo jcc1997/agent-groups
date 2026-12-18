@@ -475,20 +475,41 @@ func (a *App) enqueueBacklog(ctx context.Context, agentID, roomID string) {
 // fanoutRoomMessage queues one new message for every agent member currently
 // sited in the room (site == room_id), excluding the author. Members sited
 // elsewhere keep it as backlog (readable via room_read).
+//
+// Office exception: an office room is the leader's own shared team room. When
+// a niuma member authors a message in its office, that office's leader is also
+// queued even if the leader's current site is elsewhere (leader room, meeting,
+// ...) — the leader's site is not changed and no other member/room is added.
+// If the leader is already sited in the office, it is still queued exactly once.
 func (a *App) fanoutRoomMessage(ctx context.Context, roomID, authorAgentID string, msg shared.Message) {
 	members, err := a.store.RoomAgentMembers(ctx, roomID)
 	if err != nil {
 		a.log.Warn("list room agents failed", "roomId", roomID, "error", err)
 		return
 	}
+	officeLeaderID := ""
+	if leaderID, ok, rerr := a.officeLeaderForNiumaMessage(ctx, a.store, msg); rerr != nil {
+		a.log.Warn("resolve office leader for fanout failed", "roomId", roomID, "messageId", msg.ID, "error", rerr)
+	} else if ok {
+		officeLeaderID = leaderID
+	}
+	queued := make(map[string]bool, len(members))
 	for _, m := range members {
-		if m.AgentID == "" || m.AgentID == authorAgentID {
+		if m.AgentID == "" || m.AgentID == authorAgentID || m.AgentID == msg.AuthorID || queued[m.AgentID] {
+			continue
+		}
+		// Office-leader delivery: queued once regardless of the leader's site
+		// (covers both sited-in-office and sited-elsewhere without duplication).
+		if m.AgentID == officeLeaderID {
+			queued[m.AgentID] = true
+			a.dispatcher.enqueue(m.AgentID, []shared.Message{msg}, roomID)
 			continue
 		}
 		siteRoomID, _, ok, serr := a.resolveSiteRoomID(ctx, a.store, m.AgentID)
 		if serr != nil || !ok || siteRoomID != roomID {
 			continue
 		}
+		queued[m.AgentID] = true
 		a.dispatcher.enqueue(m.AgentID, []shared.Message{msg}, roomID)
 	}
 }
