@@ -4,7 +4,10 @@
 // Env knobs:
 //
 //	FAKE_PI_HOLD_MS=<n>    keep a run open <=n ms (so steer/abort can arrive)
+//	FAKE_PI_HOLD_FILE=<path> per-run hold ms, re-read on every prompt
+//	                         (overrides FAKE_PI_HOLD_MS while readable)
 //	FAKE_PI_RECORD=<path>  append "prompt:"/"steer:" records
+//	FAKE_PI_DUMP_ENV=<path> write selected child env vars as JSON (test evidence)
 package main
 
 import (
@@ -38,6 +41,7 @@ type command struct {
 
 func main() {
 	args := os.Args[1:]
+	dumpEnv()
 	if path := os.Getenv("FAKE_PI_DUMP_ARGS"); path != "" {
 		data, _ := json.Marshal(args)
 		_ = os.MkdirAll(filepath.Dir(path), 0o700)
@@ -178,11 +182,38 @@ func emit(v any) {
 }
 
 func holdDuration() time.Duration {
+	if path := os.Getenv("FAKE_PI_HOLD_FILE"); path != "" {
+		if data, err := os.ReadFile(path); err == nil {
+			if ms, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+				return time.Duration(ms) * time.Millisecond
+			}
+		}
+	}
 	ms, err := strconv.Atoi(os.Getenv("FAKE_PI_HOLD_MS"))
 	if err != nil || ms <= 0 {
 		return 0
 	}
 	return time.Duration(ms) * time.Millisecond
+}
+
+// dumpEnv writes a small, explicit allowlist of child environment variables so
+// conformance tests can assert credential delivery without printing the whole
+// environment.
+func dumpEnv() {
+	path := os.Getenv("FAKE_PI_DUMP_ENV")
+	if path == "" {
+		return
+	}
+	values := map[string]string{}
+	for _, key := range []string{"AG_AGENT_TOKEN", "AG_AGENT_DIR", "CONFORMANCE_PROVIDER_KEY"} {
+		values[key] = os.Getenv(key)
+	}
+	data, err := json.MarshalIndent(values, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(path), 0o700)
+	_ = os.WriteFile(path, append(data, '\n'), 0o600)
 }
 
 func record(entry string) {

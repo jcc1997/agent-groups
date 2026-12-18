@@ -8,6 +8,8 @@
 //
 //	FAKE_OPENCODE_RECORD=<path>     append one JSON record per API interaction
 //	FAKE_OPENCODE_SLEEP_MS=<n>      delay before a turn produces its reply
+//	FAKE_OPENCODE_SLEEP_FILE=<path> per-turn delay ms, re-read for each turn
+//	                               (overrides FAKE_OPENCODE_SLEEP_MS while readable)
 //	FAKE_OPENCODE_PROGRESS_MS=<n>   with SLEEP_MS: emit a meaningful progress event every n ms while the turn runs
 //	FAKE_OPENCODE_PROGRESS_KIND=<k> progress event kind: text|tool|usage|permission (default text)
 //	FAKE_OPENCODE_FOREIGN_PROGRESS_MS=<n> while a hung turn is silent, emit text deltas for an unrelated session every n ms
@@ -439,6 +441,20 @@ func envInt(key string) int {
 	return n
 }
 
+// sleepDurationMs returns the reply delay for the next turn: the value in
+// FAKE_OPENCODE_SLEEP_FILE (re-read per turn, so tests can hold one turn and
+// release the next) else FAKE_OPENCODE_SLEEP_MS.
+func sleepDurationMs() int {
+	if path := os.Getenv("FAKE_OPENCODE_SLEEP_FILE"); path != "" {
+		if data, err := os.ReadFile(path); err == nil {
+			if ms, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+				return ms
+			}
+		}
+	}
+	return envInt("FAKE_OPENCODE_SLEEP_MS")
+}
+
 func (s *fakeServer) runTurn(sid, text string, turnNo int, rt *runningTurn) {
 	defer func() {
 		s.mu.Lock()
@@ -481,8 +497,10 @@ func (s *fakeServer) runTurn(sid, text string, turnNo int, rt *runningTurn) {
 		s.hangTurn(sid, rt)
 		return
 	}
-	if ms := envInt("FAKE_OPENCODE_SLEEP_MS"); ms > 0 {
-		s.sleepWithProgress(sid, time.Duration(ms)*time.Millisecond)
+	if ms := sleepDurationMs(); ms > 0 {
+		if s.sleepWithProgress(sid, time.Duration(ms)*time.Millisecond, rt) {
+			return
+		}
 	}
 	prefix := ""
 	if os.Getenv("FAKE_OPENCODE_ASK_PERMISSION") == "1" || strings.Contains(text, "ASK_PERMISSION") {
@@ -573,12 +591,23 @@ func (s *fakeServer) hangTurn(sid string, rt *runningTurn) {
 // sleepWithProgress waits for total while emitting progress events at
 // FAKE_OPENCODE_PROGRESS_MS intervals (when set), then returns so runTurn can
 // emit the final reply. Tests use it to make a turn run longer than the
-// configured timeout while still reporting continuous activity.
-func (s *fakeServer) sleepWithProgress(sid string, total time.Duration) {
+// configured timeout while still reporting continuous activity. Like the real
+// server, a held turn honours the interrupt: it returns true after emitting
+// session.execution.interrupted so runTurn does not emit a reply.
+func (s *fakeServer) sleepWithProgress(sid string, total time.Duration, rt *runningTurn) bool {
+	var interrupt <-chan struct{}
+	if rt != nil {
+		interrupt = rt.interrupt
+	}
 	interval := time.Duration(envInt("FAKE_OPENCODE_PROGRESS_MS")) * time.Millisecond
 	if interval <= 0 {
-		time.Sleep(total)
-		return
+		select {
+		case <-time.After(total):
+			return false
+		case <-interrupt:
+			s.emit(sid, "session.execution.interrupted", map[string]any{"sessionID": sid, "reason": "user"})
+			return true
+		}
 	}
 	kind := os.Getenv("FAKE_OPENCODE_PROGRESS_KIND")
 	if kind == "" {
@@ -592,10 +621,13 @@ func (s *fakeServer) sleepWithProgress(sid string, total time.Duration) {
 	for {
 		select {
 		case <-deadline.C:
-			return
+			return false
 		case <-ticker.C:
 			seq++
 			s.emitProgress(sid, kind, seq)
+		case <-interrupt:
+			s.emit(sid, "session.execution.interrupted", map[string]any{"sessionID": sid, "reason": "user"})
+			return true
 		}
 	}
 }

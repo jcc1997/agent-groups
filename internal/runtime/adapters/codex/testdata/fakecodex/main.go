@@ -8,10 +8,13 @@
 //
 //	FAKE_CODEX_RESUME_FAIL=1   thread/resume returns a JSON-RPC error
 //	FAKE_CODEX_HOLD_MS=<n>     keep a turn open <=n ms (0 = complete at once)
+//	FAKE_CODEX_HOLD_FILE=<path> per-turn hold ms, re-read on every turn
+//	                           (overrides FAKE_CODEX_HOLD_MS while readable)
 //	FAKE_CODEX_RECORD=<path>   append "turn:<id>"/"steer:<text>" records
 //	FAKE_CODEX_CRASH_FILE=<path> + FAKE_CODEX_CRASH_TIMES=<n>
 //	                           exit(1) right after the first n thread/start
 //	                           responses (drives manager restart/backoff tests)
+//	FAKE_CODEX_DUMP_ENV=<path> write selected child env vars as JSON (test evidence)
 package main
 
 import (
@@ -19,6 +22,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,6 +50,7 @@ func main() {
 		fmt.Println("codex-cli 0.134.0")
 		return
 	}
+	dumpEnv()
 	startCount = crashTick()
 	logf("fakecodex app-server started args=%v start=%d", os.Args[1:], startCount)
 	scanner := bufio.NewScanner(os.Stdin)
@@ -125,7 +130,9 @@ func handle(req rpcRequest) {
 		respond(req.ID, map[string]any{"turnId": activeTurn})
 	case "turn/interrupt":
 		respond(req.ID, map[string]any{})
-		finishTurn(activeTurn, "interrupted")
+		if activeTurn != "" {
+			finishTurn(activeTurn, "interrupted")
+		}
 	default:
 		respondError(req.ID, -32601, "method not found: "+req.Method)
 	}
@@ -191,11 +198,38 @@ func write(v any) {
 }
 
 func holdDuration() time.Duration {
+	if path := os.Getenv("FAKE_CODEX_HOLD_FILE"); path != "" {
+		if data, err := os.ReadFile(path); err == nil {
+			if ms, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+				return time.Duration(ms) * time.Millisecond
+			}
+		}
+	}
 	ms, err := strconv.Atoi(os.Getenv("FAKE_CODEX_HOLD_MS"))
 	if err != nil || ms <= 0 {
 		return 0
 	}
 	return time.Duration(ms) * time.Millisecond
+}
+
+// dumpEnv writes a small, explicit allowlist of child environment variables so
+// conformance tests can assert credential delivery without printing the whole
+// environment.
+func dumpEnv() {
+	path := os.Getenv("FAKE_CODEX_DUMP_ENV")
+	if path == "" {
+		return
+	}
+	values := map[string]string{}
+	for _, key := range []string{"AG_AGENT_TOKEN", "AG_AGENT_DIR", "CONFORMANCE_PROVIDER_KEY"} {
+		values[key] = os.Getenv(key)
+	}
+	data, err := json.MarshalIndent(values, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(path), 0o700)
+	_ = os.WriteFile(path, append(data, '\n'), 0o600)
 }
 
 // recordParams appends {"method":..,"params":..} JSONL when
