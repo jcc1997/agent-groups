@@ -123,6 +123,21 @@ func TestRequirementInFlightGuardOnWorkTools(t *testing.T) {
 		t.Fatalf("blocked task_note wrote %d audits", got)
 	}
 
+	// Board writes are outside the 7-tool in-flight guard: the secretary keeps
+	// existing boss-level board access on the active owner's in-flight
+	// requirement and the write is audited under the existing board action.
+	if _, toolErr := f.env.callTool(f.sec, "block_insert", map[string]any{
+		"requirementId": req, "text": "secretary board note while owner works",
+	}); toolErr != nil {
+		t.Fatalf("secretary block_insert on in-flight requirement: %v", toolErr)
+	}
+	if got := f.countAudit("board.block_insert"); got != 1 {
+		t.Fatalf("board.block_insert audit count = %d, want 1", got)
+	}
+	if got := f.stored(req); got.OwnerAgentID != f.leaderA || got.UpdatedAt != old {
+		t.Fatalf("board write changed requirement ownership/updated_at: %+v", got)
+	}
+
 	// The owner keeps full control while in flight.
 	updated, toolErr := f.env.callTool(f.leaderA, "requirement_update", map[string]any{
 		"requirementId": req, "title": "guarded-work-renamed",

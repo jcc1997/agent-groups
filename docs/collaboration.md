@@ -33,6 +33,8 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 
 **项目类权限（2026-12-18）**：`project_*`、`requirement_*`、`task_*`（含白板与项目知识）可由 **leader 和 secretary** 使用；secretary 是 boss 级 project actor（D3 §13.5），不受“仅自己的需求/团队”限制——`task_assign` 可指派任意 niuma；`requirement_create` 可传 `ownerAgentId` 指定负责 leader，省略时需求暂没有 leader owner，任意 leader 可接手验收。`acceptance_submit` 仍仅 leader（secretary 不创建验收，可 `room_say kind=decision` 代 boss 裁决，由负责 leader 提交）；`worker_*`、`meeting_request` 也仍仅 leader（secretary 走 boss 级 `agent_*`/`meeting_create`）。niuma 范围不变。
 
+**in-flight 归属保护例外（2026-12-18）**：当需求属于其他 active leader 且处于 in-flight（有 `in_progress` 任务或 owner 运行中）时，secretary 虽是 boss 级 project actor，也作为非 Boss 操作者被 in-flight guard 拒绝——例外仅覆盖 `requirement_owner`、`requirement_update`、`task_create`、`task_update`、`task_status`、`task_assign`、`task_note` 这 7 个 MCP 工具；只有 owner 本人（及其授权 niuma 处理自己的任务）或 Boss 通过 `POST /api/v1/requirements/{id}/owner`（必填 reason/scope，写审计，不发放绕过 token）可变更/覆盖。白板写入不在该 guard 范围（仍按既有 board 权限与 `board.*` 审计）；无主、旧 owner（`left`/`archived`）与非 in-flight 需求仍按既有 secretary project access。详见 [engineering/requirement-ownership.md](engineering/requirement-ownership.md)。
+
 固定 L0 的协作词汇（[glossary.md](glossary.md)）：**Frame / Brief / Swarm / Handback / Rollup / Playbook**。其中 `Swarm` 是 leader 的并行打法（不是平台工具/对象），`Rollup` 是持续汇报，`Handback` 是 niuma 交付回复（替代旧称 Report）。术语表固定嵌入 L0，不是 skill。
 
 ### prompt-v6（当前）

@@ -521,6 +521,37 @@ func TestRequirementOwnerProjection(t *testing.T) {
 	}
 }
 
+// TestRequirementNonLeaderOwnerTreatedAsLeftAndClaimable covers the `left`
+// definition for an existing agent that is no longer a leader (for example an
+// old secretary/niuma owner left behind after role changes).
+func TestRequirementNonLeaderOwnerTreatedAsLeftAndClaimable(t *testing.T) {
+	f := newOwnerFixture(t)
+	req := f.createOwned(f.leaderB, "non-leader-owner")
+	if _, err := f.env.db.Exec(`UPDATE requirements SET owner_agent_id = ? WHERE id = ?`, f.sec, req); err != nil {
+		t.Fatalf("set non-leader owner: %v", err)
+	}
+	assertOwnerProjection(t, f.readReq(f.leaderA, req), "left", f.nameSec, false, false, 0, nil)
+
+	old := f.touchOld(req)
+	res, toolErr := f.owner(f.leaderA, req, "claim", "", "claim from non-leader owner")
+	if toolErr != nil {
+		t.Fatalf("leader claim from non-leader owner: %v", toolErr)
+	}
+	if res["changed"] != true || res["previousOwnerAgentId"] != f.sec {
+		t.Fatalf("claim from non-leader owner result = %v", res)
+	}
+	assertOwnerProjection(t, res["requirement"].(map[string]any), "active", f.nameA, false, false, 0, nil)
+	if after := f.stored(req); after.OwnerAgentID != f.leaderA || after.UpdatedAt == old {
+		t.Fatalf("claim from non-leader owner stored = %+v", after)
+	}
+	audits := f.audits(req)
+	if len(audits) != 1 || audits[0].Action != "requirement.claim" || audits[0].Actor != f.leaderA ||
+		audits[0].Detail["from"] != f.sec || audits[0].Detail["to"] != f.leaderA ||
+		audits[0].Detail["fromOwnerStatus"] != "left" {
+		t.Fatalf("claim from non-leader owner audit = %+v", audits)
+	}
+}
+
 // TestRequirementClaimLifecycle covers claim permissions for unowned, left,
 // archived and active-other owners, audit rows, updated_at, preservation, and
 // the in-flight guard.

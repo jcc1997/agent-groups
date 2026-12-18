@@ -105,18 +105,19 @@ export function requirementOwnerView(requirement: Requirement): RequirementOwner
   if (status === 'active' && inFlight) {
     warning = {
       tone: 'danger',
-      title: '负责人正在处理中，暂不可认领或接管',
+      title: '负责人正在处理中，其他人暂不可认领或接管',
       detail:
         `${ownerLabel} 是当前在职负责人，需求处于 in-flight（${inFlightReason}）。` +
-        '非 Boss 的 leader / secretary 认领、转移、释放、修改需求或开始新工作都会被拒绝；' +
-        '如确需变更，由 Boss 显式覆盖所有权（必填 reason / scope，写入审计，不发放绕过 token）。',
+        '除负责人本人（及其授权 niuma 继续处理自己的任务）外，其他非 Boss 的 leader / secretary ' +
+        '的认领、转移、释放、需求信息修改或任务变更（requirement_owner / requirement_update / task_* 工具）会被拒绝；' +
+        '白板写入不在该拦截范围。如确需变更归属，由 Boss 显式覆盖所有权（必填 reason / scope，写入审计，不发放绕过 token）。',
     }
   } else if (status === 'active') {
     warning = {
       tone: 'info',
       title: '由在职 leader 负责',
       detail:
-        `${ownerLabel} 是当前在职负责人，目前没有进行中工作。leader 不能直接认领；` +
+        `${ownerLabel} 是当前在职负责人，目前没有进行中工作。其他 leader 不能直接认领；` +
         '转交需负责人本人 transfer，或由 secretary 在非 in-flight 时转交，或由 Boss 覆盖所有权。',
     }
   } else if (status === 'left') {
@@ -124,7 +125,7 @@ export function requirementOwnerView(requirement: Requirement): RequirementOwner
       tone: 'warn',
       title: '原负责人已离开，可认领',
       detail:
-        `${ownerLabel} 已不在 agent 列表中（旧 owner 残留），需求可被认领：` +
+        `${ownerLabel} 已离开或不再是 leader（旧 owner 残留），需求可被认领：` +
         `leader 可 claim 归自己，secretary 可指定在职 leader 接手。历史任务、分支和验收证据都会保留` +
         `${inFlight ? `；仍有 ${inFlightReason}，认领后继续生效` : ''}。`,
     }

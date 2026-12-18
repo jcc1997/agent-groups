@@ -227,7 +227,7 @@ func InFlightProtectedError(c OwnerChange) *shared.Error {
 	msg := fmt.Sprintf("requirement is owned by another active leader and in-flight: %s — %s",
 		ownerLabel(c), strings.Join(reasons, "; "))
 	hint := fmt.Sprintf(
-		"non-Boss actors cannot claim, change, take over or start work on another active leader's in-flight requirement; ask the owner to transfer/release it, or ask Boss to override via POST /api/v1/requirements/%s/owner with {\"ownerAgentId\":\"<active leader id, or empty to release>\",\"reason\":\"...\",\"scope\":\"in-flight\"} (Boss token)",
+		"non-Boss actors cannot claim, change, take over or start work on another active leader's in-flight requirement via requirement_owner, requirement_update or task_* tools (whiteboard writes are not guarded); ask the owner to transfer/release it, or ask Boss to override via POST /api/v1/requirements/%s/owner with {\"ownerAgentId\":\"<active leader id, or empty to release>\",\"reason\":\"...\",\"scope\":\"in-flight\"} (Boss token)",
 		c.RequirementID)
 	return &shared.Error{
 		Code:    shared.CodeForbidden,

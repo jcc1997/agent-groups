@@ -139,9 +139,12 @@ describe('requirementOwnerView (pure state helpers)', () => {
     expect(view.inFlightLabel).toContain('负责人运行中')
     expect(view.inFlightTaskCount).toBe(2)
     expect(view.warning.tone).toBe('danger')
-    expect(view.warning.title).toContain('暂不可认领或接管')
+    expect(view.warning.title).toContain('其他人暂不可认领或接管')
     expect(view.warning.detail).toContain('Sunny Hana')
     expect(view.warning.detail).toContain('in-flight')
+    expect(view.warning.detail).toContain('除负责人本人')
+    expect(view.warning.detail).toContain('授权 niuma')
+    expect(view.warning.detail).toContain('白板写入不在该拦截范围')
     expect(view.claimHint).toBe('')
     expect(view.overridePath).toBe('/api/v1/requirements/req_1/owner')
     expect(view.overrideHint).toContain('POST /api/v1/requirements/req_1/owner')
@@ -192,6 +195,7 @@ describe('requirementOwnerView (pure state helpers)', () => {
     expect(view.warning.tone).toBe('warn')
     expect(view.warning.title).toContain('原负责人已离开')
     expect(view.warning.detail).toContain('proud-james')
+    expect(view.warning.detail).toContain('已离开或不再是 leader')
     expect(view.warning.detail).toContain('保留')
     expect(view.claimHint).toContain('requirement_owner')
     expect(view.claimHint).toContain('claim')
@@ -222,6 +226,15 @@ describe('requirementOwnerView (pure state helpers)', () => {
     expect(unowned.warning.tone).toBe('claim')
     expect(unowned.inFlightLabel).toBe('')
     expect(unowned.claimHint).toContain('requirement_owner')
+
+    // left also covers an existing owner who is no longer a leader.
+    const nonLeader = requirementOwnerView(
+      makeRequirement({ ownerAgentId: 'niuma-1', ownerStatus: 'left', ownerName: 'Former Helper' }),
+    )
+    expect(nonLeader.statusLabel).toBe('已离开')
+    expect(nonLeader.ownerLabel).toBe('Former Helper')
+    expect(nonLeader.warning.detail).toContain('已离开或不再是 leader')
+    expect(nonLeader.canLeaderClaim).toBe(true)
   })
 
   it('falls back to ownerAgentId / in-flight fields when older payloads omit ownerStatus/inFlight', () => {
@@ -259,8 +272,10 @@ describe('RequirementDetail owner status, in-flight warning and guidance', () =>
 
     const warning = wrapper.get('[data-testid="requirement-owner-warning"]')
     expect(warning.classes()).toContain('tone-danger')
-    expect(warning.text()).toContain('暂不可认领或接管')
+    expect(warning.text()).toContain('其他人暂不可认领或接管')
     expect(warning.text()).toContain('in-flight')
+    expect(warning.text()).toContain('除负责人本人')
+    expect(warning.text()).toContain('白板写入不在该拦截范围')
     expect(wrapper.find('[data-testid="requirement-owner-claim-hint"]').exists()).toBe(false)
     const overrideHint = wrapper.get('[data-testid="requirement-owner-override-hint"]')
     expect(overrideHint.text()).toContain('POST /api/v1/requirements/req_1/owner')
@@ -293,6 +308,7 @@ describe('RequirementDetail owner status, in-flight warning and guidance', () =>
     expect(warning.classes()).toContain('tone-warn')
     expect(warning.text()).toContain('原负责人已离开，可认领')
     expect(warning.text()).toContain('proud-james')
+    expect(warning.text()).toContain('已离开或不再是 leader')
     const claimHint = wrapper.get('[data-testid="requirement-owner-claim-hint"]')
     expect(claimHint.text()).toContain('requirement_owner')
     expect(claimHint.text()).toContain('claim')
