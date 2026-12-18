@@ -26,6 +26,7 @@ Agent Groups 的 v1 用户/贡献者文档入口。内部过程、里程碑证�
 ## 参与、安全与变更
 
 - [项目运行手册 Playbook](engineering/playbook.md) · 需求、并行分工、工程验收、发布与回退
+- [自举工作模式案例（2026-12-18）](engineering/self-bootstrap-case.md) · 后续自举时审查 Hub 是否引导 leader/niuma 按此模式工作，并发现平台缺陷的基准案例
 
 - [CONTRIBUTING.md](../CONTRIBUTING.md)：开发环境、常用命令、测试与 PR 约定
 - [SECURITY.md](../SECURITY.md)：安全报告、token/数据/运行时安全与已知边界
