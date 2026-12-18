@@ -57,7 +57,36 @@ const available = computed<RuntimeInfo[]>(() => {
   const ready = props.runtimes.filter((runtime) => runtime.state === 'ready')
   return ready.length ? ready : props.runtimes
 })
-const options = computed<RuntimeInfo[]>(() => (available.value.length ? available.value : FALLBACK_RUNTIMES))
+
+const selectedNode = computed(() => onlineNodes.value.find((node) => node.id === nodeId.value) ?? null)
+
+function runtimeName(id: string): string {
+  return (
+    props.runtimes.find((runtime) => runtime.id === id)?.name ??
+    FALLBACK_RUNTIMES.find((runtime) => runtime.id === id)?.name ??
+    id
+  )
+}
+
+// A selected execution node is authoritative for what can run there: the
+// dialog lists the runtimes that node reported in its capabilities.
+const nodeRuntimes = computed<RuntimeInfo[]>(() => {
+  const node = selectedNode.value
+  if (!node) return []
+  return node.runtimes.map((runtime) => ({
+    id: runtime.id,
+    name: runtimeName(runtime.id),
+    state: 'ready' as const,
+    stateRaw: 'ready',
+    version: runtime.version,
+    models: runtime.models ?? [],
+  }))
+})
+
+const options = computed<RuntimeInfo[]>(() => {
+  if (selectedNode.value) return nodeRuntimes.value
+  return available.value.length ? available.value : FALLBACK_RUNTIMES
+})
 const runtimeId = ref('')
 
 const activeRuntime = computed<RuntimeInfo | undefined>(() => {
@@ -131,10 +160,12 @@ onMounted(async () => {
   if (!skillsTouched.value) selectedSkills.value = [...skillsStore.defaultSelection]
 })
 
-const allUnavailable = computed(
-  () => props.runtimes.length > 0 && props.runtimes.every((runtime) => runtime.state !== 'ready'),
-)
-const noDetection = computed(() => props.runtimes.length === 0)
+const nodeMissingRuntimes = computed(() => Boolean(selectedNode.value) && nodeRuntimes.value.length === 0)
+const allUnavailable = computed(() => {
+  if (selectedNode.value) return nodeRuntimes.value.length === 0
+  return props.runtimes.length > 0 && props.runtimes.every((runtime) => runtime.state !== 'ready')
+})
+const noDetection = computed(() => !selectedNode.value && props.runtimes.length === 0)
 const canSubmit = computed(() => !props.submitting && !allUnavailable.value)
 
 function submit(): void {
@@ -243,7 +274,10 @@ function submit(): void {
           :on-update="updateSkills"
         />
       </div>
-      <p v-if="noDetection" class="dialog-hint">
+      <p v-if="nodeMissingRuntimes" class="dialog-hint">
+        该节点未上报可用的 runtime。请在该节点安装并登录 runtime 后重连，或换一个执行节点。
+      </p>
+      <p v-else-if="noDetection" class="dialog-hint">
         暂无 runtime 检测结果，仍可先创建 leader。
       </p>
       <p v-else-if="allUnavailable" class="dialog-hint">
