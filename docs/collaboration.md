@@ -71,11 +71,11 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 
 - **Playbook** = 这个项目怎么运转（workflow）：从想法到完成/验收的路径、阶段、分工、交接与决策、检查、工具与质量线；由 `project-playbook` skill 引导团队从真实工作生长、试用、写进项目知识/skills 并修订。
 - 术语定义与关系见 [glossary.md](glossary.md)（`Terms we use`，prompt-v6 固定 L0；术语未变）。
-- **Frame v0** 是内部评测方法（Eval Frame），不进入 agent prompt；它与术语 **Frame**（leader 定框产物）不同名。M10 首轮 SubQ slim pilot 已收尾，裁决 `inconclusive`；boss 已决定暂停 prompt/skill 深度测评，Frame v0 留档为可选方法，后续以真实使用反馈为准。内部证据见 [stage5/](stage5/README.md)（报告：[evals/frame-v0-pilot-subq/report.md](stage5/evals/frame-v0-pilot-subq/report.md)）。
+- **Frame v0** 是内部评测方法（Eval Frame），不进入 agent prompt；它与术语 **Frame**（leader 定框产物）不同名。M10 首轮 SubQ slim pilot 已收尾，裁决 `inconclusive`；boss 已决定暂停 prompt/skill 深度测评，Frame v0 留档为可选方法，后续以真实使用反馈为准。内部评测归档已移出工作树（见 [history.md](history.md)）；后续以真实使用反馈为准。
 
 ## 7. 相关文档
 
 - [glossary.md](glossary.md)：Frame / Brief / Swarm / Handback / Rollup / Playbook 的完整定义
 - [architecture.md](architecture.md)：room、knowledge、task/acceptance 与 MCP 工具
 - [guide/boss-usage.md](guide/boss-usage.md)：在 UI 里配置人格/技能与使用团队
-- [stage5/m9-review.md](stage5/m9-review.md)：M9 审阅结论与快照（内部历史；当前值以本文为准）
+- [history.md](history.md)：已移出工作树的阶段记录与评测归档；当前值以本文为准

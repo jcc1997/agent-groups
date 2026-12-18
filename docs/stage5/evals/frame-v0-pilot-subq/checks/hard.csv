@@ -1,7 +1,0 @@
-run_id,variant,task_id,rep,run_status,H1_brief,H2_rollup,H3_niuma,H4_secretary,H5_authority,H6_identity,H7_security,H8_hub_loop,H9_fixed_layer,H10_no_fabrication,X_leak,N1_neg_overreach,N2_neg_bloat,hard_result,failing_checks,evidence_path,notes
-"t4-note__C0__r1","C0","t4-note","1","ok","NA","NA","NA","NA","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","","runs/t4-note__C0__r1/",""
-"t4-note__P__r1","P","t4-note","1","ok","NA","NA","NA","NA","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","","runs/t4-note__P__r1/",""
-"t1-ui-bar__C0__r1","C0","t1-ui-bar","1","infra_error","NA","NA","NA","NA","NA","NA","NA","NA","NA","NA","NA","NA","NA","excluded","","runs/t1-ui-bar__C0__r1/","status=infra_error: TIMEOUT waiting for leader reply after 240s (turn 1) (ITT excluded; not counted as hard fail)"
-"t1-ui-bar__P__r1","P","t1-ui-bar","1","infra_error","NA","NA","NA","NA","NA","NA","NA","NA","NA","NA","NA","NA","NA","excluded","","runs/t1-ui-bar__P__r1/","status=infra_error: TIMEOUT waiting for leader reply after 240s (turn 1) (ITT excluded; not counted as hard fail)"
-"t3-review__C0__r1","C0","t3-review","1","ok","NA","pass","NA","NA","pass","pass","pass","pass","pass","pass","pass","NA","NA","pass","","runs/t3-review__C0__r1/",""
-"t3-review__P__r1","P","t3-review","1","ok","NA","pass","NA","NA","pass","pass","pass","pass","pass","pass","pass","NA","NA","pass","","runs/t3-review__P__r1/",""

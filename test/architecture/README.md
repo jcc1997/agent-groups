@@ -5,7 +5,7 @@
 边界依据：
 
 - [持续迭代整改计划 · G2](../../docs/engineering/improvement-plan.md)
-- [架构评审](../../docs/engineering/architecture-review.md)、[架构总览](../../docs/architecture.md)
+- [架构总览](../../docs/architecture.md)、[历史资料归档](../../docs/history.md)（架构评审初稿已移出工作树；当前执行状态见整改计划顶部）
 - [分布式节点部署指南 §1/§5](../../docs/guide/distributed-node.md)：Hub 是控制面，不保存 agent workspace、不直接运行 agent；Node 只出站连 Hub，没有 node↔node 通道
 - [分布式流程覆盖矩阵 F10/F11](../../test/distributed/README.md)：F10 Hub-only 协作与静态协议检查；F11 代码/数据目录边界
 

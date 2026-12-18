@@ -1,8 +1,0 @@
-[
-  {
-    "case": "case-01",
-    "task": "t1-ui-bar",
-    "rep": 1,
-    "reason": "missing/invalid run (arm-A=infra_error, arm-B=infra_error)"
-  }
-]

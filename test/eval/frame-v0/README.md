@@ -1,5 +1,7 @@
 # Frame v0 real-Agent-Groups eval harness
 
+> **历史说明（2026-12-18）**：Frame v0 评测已暂停并归档为可选方法；其评测素材/报告（原 `docs/stage5/evals/**`、`prompt-skill-frame.md`）已移出当前工作树（见 [docs/history.md](../../../docs/history.md)，git 快照 `a4bb3f0` 可恢复）。本 harness 仅作可选历史工具保留；运行前需自行把素材恢复到本机并设置 `AG_FRAME_EVAL_DIR`，不要再依赖已删除的默认路径。
+
 Realistic, pre-registered prompt/persona pilot runner for `docs/stage5/prompt-skill-frame.md` (frame-v0).
 It starts a **real Hub (+ auto local node)** from a frozen `bin/agent-groups` binary, creates a fresh
 leader on a real runtime, sends boss messages, waits for `room_say` replies, and saves redacted evidence.

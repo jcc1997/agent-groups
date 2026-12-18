@@ -2,7 +2,7 @@
 
 一个人管理一支 AI 团队的自托管平台：你是 **boss**，通过浏览器给 leader 派活、看汇报、做决定；平台把 **Hub（控制面）+ Node（执行面）+ 多种 runtime** 组织在一起，让 leader、secretary 和 niuma 像团队一样协作。数据、日志和自动 git 默认都在本机，不依赖云服务。
 
-> **当前状态**：生产已部署 **`v1.0.1-m14fix7`（2026-12-18）**，地址 `https://43-153-79-19.sslip.io`；此前 `v1.0.0` 于 2026-12-17 发布。里程碑 M8–M13 已完成（含 M12 公网部署与 M13 v1 发布）；**M14 自举已开始（2026-12-18，首轮 leader 正在执行）**。已上线 node 内置 keep-awake、delivery auto-drain、node-local tool output、SQLite 517 修复；生产旧 leader/聊天已清理并保留 requirements。详见 [CHANGELOG.md](CHANGELOG.md)、[自举工作模式案例](docs/engineering/self-bootstrap-case.md)、[Leader 工作评价 Frame](docs/engineering/leader-work-evaluation.md) 与 [ROADMAP.md](ROADMAP.md)。
+> **当前状态**：生产已部署 **`v1.0.1-m14fix7`（2026-12-18）**，地址 `https://43-153-79-19.sslip.io`；此前 `v1.0.0` 于 2026-12-17 发布。M8–M13 已完成；**M14 自举已开始（2026-12-18，首轮 leader 正在执行）**。已上线 node 内置 keep-awake、delivery auto-drain、node-local tool output、SQLite 517 修复；生产旧 leader/聊天已清理并保留 requirements。详见 [CHANGELOG.md](CHANGELOG.md)、[自举工作模式案例](docs/engineering/self-bootstrap-case.md)、[Leader 工作评价 Frame](docs/engineering/leader-work-evaluation.md)；历史过程资料见 [docs/history.md](docs/history.md)。
 
 ## 它是什么
 
@@ -92,13 +92,11 @@ make dev-hub     # 只起 hub 热重载
 | [docs/future/README.md](docs/future/README.md) | 延后能力（容器/镜像交付、能力插件系统） |
 | [docs/README.md](docs/README.md) | 完整 v1 文档索引 |
 
-内部过程、里程碑证据与评测归档在 [docs/stage5/README.md](docs/stage5/README.md)（不属于对外主文档）。
+历史里程碑、审阅与评测归档已移出当前工作树（Git 历史仍可查，见 [docs/history.md](docs/history.md)）；当前操作文档以本页与 [docs/README.md](docs/README.md) 为准。
 
 ## 当前状态与已知限制
 
-- **M9 已通过 boss 审阅**（2026-12-17）：schema v9 `persona_templates`（5 内置模板）；固定 L0 + glossary（Frame / Brief / Swarm / Handback / Rollup / Playbook）；**prompt-v6**（Brief 后信任 niuma、不反复 check-in、等 Handback 再 review；校验/审查用不同模型家族，独立性优先于大小/价格，无则说明+独立证据）；**7 内置 skills / leader 默认 6**；`knowledge/boss/` leader+secretary 读写。
-- **M10 已完成（工程侧）**：`project-playbook` 已落为第 7 个内置 skill；首轮 prompt/skill 评测已收尾，裁决 **`inconclusive`**（4 valid / 2 timeout；当时为 one-shot adapter，provisional；不 promote/reject），boss 已决定暂停 prompt/skill 深度测评，Frame v0 留档为可选方法；**OpenCode 常驻整改已完成（commit `c8fbab9`）**——per-agent 常驻 `opencode serve --stdio`（v2 HTTP+SSE），**`opencode run` one-shot 路径已删除、不保留 fallback**；真实 2-turn smoke 通过（同 session/同 server、MCP 工具、instructions marker、stop→start 恢复），M10 收口条件已满足（标准见 [docs/runtime-integration-standard.md](docs/runtime-integration-standard.md)，收口记录与边界见 [docs/stage5/m10-closeout.md](docs/stage5/m10-closeout.md)）。
-- **M11–M13 已完成（2026-12-17）**：M11 文档重建与旧过程文档清理；**M12** 发布流水线 + 公网部署硬化（GitHub Actions `v*`、Caddy Let's Encrypt TLS、systemd、备份与自动回滚、公网直连 Node + MCP/SSE 验收，见 [M12 验收记录](docs/stage5/m12-acceptance.md)）；**M13 v1.0.0 已发布并部署到 https://43-153-79-19.sslip.io**（见 [release notes](docs/release-notes/v1.0.0.md)）。**M14 自举已开始（2026-12-18）**：生产已升到 `v1.0.1-m14fix7`，旧数据已清空并保留 requirements，首轮 leader 正在 Hub 上执行；证据与评价见 [self-bootstrap-case.md](docs/engineering/self-bootstrap-case.md) 与 [leader-work-evaluation.md](docs/engineering/leader-work-evaluation.md)。
+- **当前生产（2026-12-18）**：`v1.0.1-m14fix7`，Hub 与 VM/Jinchao-Mac 节点已更新；旧数据清空并保留 requirements（28 条）；**M14 自举已开始**，首轮 leader 正在 Hub 执行。复核裁决/平台缺陷/清理记录见 [self-bootstrap-case.md](docs/engineering/self-bootstrap-case.md) 与 [leader-work-evaluation.md](docs/engineering/leader-work-evaluation.md)。
 - Runtime：Claude Code / Codex / Pi / DSH / OpenCode 均已接入 per-agent 常驻 driver（OpenCode 于 M10 完成常驻整改，`opencode serve --stdio`，`opencode run` 路径已删除、不保留 fallback）；Pi 真机回合尚未补齐验收。
 - 已知边界：token 丢失暂无 CLI 找回/重置；无桌面端/安装包；容器/镜像/exec 不在 v1（见 [docs/future](docs/future/README.md)）；图片上送/富文本 token、boss 全文搜索等后置；无成本统计面板；OpenCode 规则层已有真实 v2.6.0 测试，**真实 Mac 的 `permission.asked→reply→ReadTool`、own-tmp 读取与 symlink 拒绝仍待真机验收**；node-local tmp 默认按写触发 7 天/200 MiB/512 dirs 清理、单帧上限 4 MiB、旧节点需升级；`make check` 尚未接入 `pnpm test:unit` 与 PR CI（G1/G3 待做）；生产为单机部署（无 HA/异地备份），Caddy 负责 TLS 自动续期。
 - 许可证：仓库当前**没有 LICENSE 文件**，待 boss 决定；在添加前请勿假定可用许可（见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
@@ -109,4 +107,4 @@ make dev-hub     # 只起 hub 热重载
 - 安全报告与部署安全：[SECURITY.md](SECURITY.md)
 - 变更记录：[CHANGELOG.md](CHANGELOG.md)
 - 仓库内约定（架构分层、数据目录、runtime 标准）：[AGENTS.md](AGENTS.md)
-- 路线与历史：[ROADMAP.md](ROADMAP.md)（Stage 1–4 过程文档已按 M11 清理，历史可从 git 恢复）
+- 历史资料：[docs/history.md](docs/history.md)（旧 ROADMAP、Stage 5 过程/评测、架构评审初稿、v1.0.0 release notes 已移出工作树，保留在 git 历史）

@@ -26,7 +26,7 @@ make dev         # Vite HMR + hub 热重载（.dev/data）
 - [AGENTS.md](AGENTS.md)：架构分层（Hub 提供能力，协作习惯放指引）、数据目录规则、runtime 接入标准（**per-agent 常驻 driver；不接受 one-shot，不保留 fallback**）。
 - [docs/README.md](docs/README.md)：v1 文档索引；[docs/architecture.md](docs/architecture.md)、[docs/collaboration.md](docs/collaboration.md)、[docs/runtime.md](docs/runtime.md) 是当前实现摘要。
 - [docs/engineering/improvement-plan.md](docs/engineering/improvement-plan.md)：整改计划与 **2026-12-18 执行状态**（W1/A1/G2/E1/N1/R1、SQLite/node-local 已合入；G1/G3 等待做；复核 follow-ups 见 [self-bootstrap-case §7](docs/engineering/self-bootstrap-case.md)）。
-- 文档与代码行为同步更新；不要写未完成功能为已完成（M10、M12、M13 已完成；M14 自举已于 2026-12-18 开始，生产 `v1.0.1-m14fix7`；见 [M10 收口](docs/stage5/m10-closeout.md)、[M12 验收](docs/stage5/m12-acceptance.md)、[release notes](docs/release-notes/v1.0.0.md) 与 [自举案例](docs/engineering/self-bootstrap-case.md)）。
+- 文档与代码行为同步更新；不要写未完成功能为已完成。M14 自举已于 2026-12-18 开始，生产 `v1.0.1-m14fix7`（见 [CHANGELOG](CHANGELOG.md) 与 [自举案例](docs/engineering/self-bootstrap-case.md)）；历史里程碑/评测/审阅资料已移出工作树，见 [docs/history.md](docs/history.md)。
 
 ## 开发原则
 
@@ -39,7 +39,7 @@ make dev         # Vite HMR + hub 热重载（.dev/data）
 ## 提交与 PR
 
 - 小步提交，说明动机/行为变化/验证命令与结果；不伪造测试证据。
-- 不把内部过程文档（`docs/stage5/` 的 milestone 记录）当对外合同；v1 文档入口是 [docs/README.md](docs/README.md)。
+- 过程/里程碑/评测归档不再保留在当前工作树（见 [docs/history.md](docs/history.md)）；当前文档入口是 [docs/README.md](docs/README.md)。
 - 题目/分支/提交信息用清晰的英文或中文均可；涉及 UI 变更请附前后行为说明。
 
 ## 许可证

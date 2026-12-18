@@ -1,6 +1,6 @@
 # 部署（v1 Hub：43.153.79.19 / 43-153-79-19.sslip.io）
 
-> 状态：**M12 完成、v1.0.0 已发布**（2026-12-17）。GitHub Actions `v*` 流水线、Caddy 自动 TLS、systemd 重启/健康检查/回滚均已在 43.153.79.19 验收；完整证据见 [M12 验收记录](../stage5/m12-acceptance.md)。
+> 状态：当前生产 **`v1.0.1-m14fix7`（2026-12-18）**，此前 v1.0.0 于 2026-12-17 发布。GitHub Actions `v*` 流水线、Caddy 自动 TLS、systemd 重启/健康检查/回滚均已在 43.153.79.19 验收；历史 M12 验收记录见 [history.md](../history.md)。
 > 本页只描述 Hub 部署；Node 见 [distributed-node.md](distributed-node.md)。
 
 ## 1. 机器与目录
@@ -35,7 +35,7 @@ ssh cloud 'systemctl restart agent-groups-hub'
 - 安装器落在 `/root/.opencode/bin/opencode`，**不在 systemd 默认 PATH**；必须 symlink 到 `/usr/local/bin/opencode`（或给 unit 配 PATH）。
 - 安装后 `/api/v1/meta` 立即检测到 opencode；node 的 `capabilities.runtimes` 只在节点连接时上报，**必须重启 hub**（本机 node 由 hub 拉起）才会出现 opencode 能力。
 - 空 model 默认免费 `opencode/deepseek-v4.1-flash-free`，无需 API key；付费 provider 凭据走 hub/node 环境变量（adapter 不读全局 `opencode auth login`）。
-- 验证与证据见 [M12 验收记录 §5](../stage5/m12-acceptance.md)。
+- 历史验证与证据见 [history.md](../history.md)（git 历史中的 M12 验收记录）。
 
 #### OpenCode Go 凭据（2026-12-17 已配）
 
@@ -44,7 +44,7 @@ ssh cloud 'systemctl restart agent-groups-hub'
   `/etc/systemd/system/agent-groups-hub.service.d/10-opencode-env.conf`（`EnvironmentFile=`）
   → `systemctl daemon-reload && systemctl restart agent-groups-hub`。
 - 重启后 hub 与 local node 的 `/proc/<pid>/environ` 均应含 `OPENCODE_API_KEY=`（不要打印值）；
-  用 `opencode-go/subq-savant-1.4-free`（provider `opencode-go`）跑 2-turn smoke 验证（见 [M12 验收记录 §6](../stage5/m12-acceptance.md)）。
+  用 `opencode-go/subq-savant-1.4-free`（provider `opencode-go`）跑 2-turn smoke 验证（历史记录见 [history.md](../history.md)）。
 
 
 ## 3. GitHub Actions 发布流水线
@@ -72,7 +72,7 @@ DEPLOY_SSH_KEY=~/.ssh/id_ed25519_cloud_20260520 \
   DEPLOY_BIN=bin/agent-groups-linux-amd64 scripts/deploy.sh v1.0.0
 ```
 
-`scripts/deploy.sh` 不做交叉编译，也不会检查二进制平台；**在 macOS 上必须用 `make build-linux`**（在 Linux 上 `make build` 的产物可直接部署）。把宿主机二进制传到 Linux 会触发 `Exec format error`（本机负向测试曾触发自动回滚并恢复服务；见 [M12 验收记录](../stage5/m12-acceptance.md)）。
+`scripts/deploy.sh` 不做交叉编译，也不会检查二进制平台；**在 macOS 上必须用 `make build-linux`**（在 Linux 上 `make build` 的产物可直接部署）。把宿主机二进制传到 Linux 会触发 `Exec format error`（本机负向测试曾触发自动回滚并恢复服务；历史记录见 [history.md](../history.md)）。
 
 - **自动回滚**：部署后健康检查失败时，`scripts/deploy.sh` 会把 `current` 切回上一个 release 并 `systemctl restart agent-groups-hub`。
 - **手工回滚二进制**：`ssh cloud 'ls -1dt /opt/agent-groups/releases/* | head'` 找到上一版本后 `ln -sfn <release> /opt/agent-groups/current && systemctl restart agent-groups-hub`；验证 `/api/v1/health` 的 `version`。

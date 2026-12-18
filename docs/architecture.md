@@ -1,6 +1,6 @@
 # 架构总览（v1 当前实现）
 
-本文描述当前代码的 as-built 架构；不是 v1 发布后的完整规格。里程碑与内部证据见 [stage5/](stage5/README.md) 与 [ROADMAP](../ROADMAP.md)。
+本文描述当前代码的 as-built 架构；不是 v1 发布后的完整规格。历史里程碑与内部证据见 [history.md](history.md)（git 历史可查）。
 
 ## 1. 进程与边界
 
@@ -70,4 +70,4 @@ flowchart LR
 
 ## 7. 与旧文档的关系
 
-Stage 1–4 的详细设计/验收、CR 变更与 `mvp/` 过程资产已按 M11 清理（git 历史仍可查）。本文与 [collaboration.md](collaboration.md)、[runtime.md](runtime.md) 是 v1 当前态摘要；完整内部证据与评测归档保留在 [stage5/](stage5/README.md)。
+历史设计/验收、CR 变更、早期 `mvp/` 与评测归档已移出当前工作树（git 历史可查，见 [history.md](history.md)）。本文与 [collaboration.md](collaboration.md)、[runtime.md](runtime.md) 是当前态摘要。

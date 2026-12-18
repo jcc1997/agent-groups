@@ -17,7 +17,7 @@
 - 每个 agent 独立 workspace、HOME/XDG、runtime home；provider key / agent token 只经 env 或 0600 文件注入；不读用户全局 auth（OpenCode 明确不读 `opencode auth login` 的全局登录态）。
 - Runtime 必须按 [docs/runtime-integration-standard.md](docs/runtime-integration-standard.md) 接入：per-agent 常驻 driver，不接受 one-shot CLI / fallback；权限不能无脑全开，需限制 workspace 外读取与敏感文件（hub.log、DB、env token 等）。
 - 团队权限：leader 可管理自己创建且属于自己的 skills；secretary 可改/删 platform 固定项之外的 skills；niuma 不可读写 skill 仓库；`knowledge/boss/` 仅 leader+secretary 可读写删（niuma 不可）。详见 [docs/collaboration.md](docs/collaboration.md)。
-- **OpenCode 已于 M10 完成常驻整改**（`opencode serve --stdio`；`opencode run` 路径已删除）：不再使用 `--auto`，改用显式 permission ruleset + `permission.asked` 审批；默认 `workspace-write` 允许平台 MCP 与 workspace 内读写，拒绝 hub.log / hub-data / 凭据等敏感读取与 workspace 外写入，并拒绝 bash/shell（OpenCode v2 bash 无 OS sandbox；`danger-full-access` 为显式 opt-in，敏感读取仍拒绝）。Node 本地工具 tmp：本 agent 自己 workspace 的 `<cwd>/.agent-groups/tmp/**` 读取规则为 `ask`（不是 allow），强制经 driver 的 `permissionDecision` 解析 symlink/真实路径，仅在该 agent 自己的 tmp 根内放行；symlink 逃逸/符号链接 tmp 根等一律 reject（含 `danger-full-access`）；其他 `.agent-groups`（绝对路径与相对路径）规则层 deny，其他 workspace tmp、Hub/Node 数据与敏感读取仍拒绝。OpenCode 规则匹配本身按字面路径（最后匹配生效），其他普通 workspace 路径的既有 symlink 行为不在本改动范围。真实 mid-turn steer/cancel、`permission.asked` 与敏感文件读取尚未真机实测（fake server 单测 + 真实 v2.6.0 规则层 permission 端点测试覆盖），见 [docs/runtime.md](docs/runtime.md) 与 [docs/stage5/m10-closeout.md](docs/stage5/m10-closeout.md)。
+- **OpenCode 已于 M10 完成常驻整改**（`opencode serve --stdio`；`opencode run` 路径已删除）：不再使用 `--auto`，改用显式 permission ruleset + `permission.asked` 审批；默认 `workspace-write` 允许平台 MCP 与 workspace 内读写，拒绝 hub.log / hub-data / 凭据等敏感读取与 workspace 外写入，并拒绝 bash/shell（OpenCode v2 bash 无 OS sandbox；`danger-full-access` 为显式 opt-in，敏感读取仍拒绝）。Node 本地工具 tmp：本 agent 自己 workspace 的 `<cwd>/.agent-groups/tmp/**` 读取规则为 `ask`（不是 allow），强制经 driver 的 `permissionDecision` 解析 symlink/真实路径，仅在该 agent 自己的 tmp 根内放行；symlink 逃逸/符号链接 tmp 根等一律 reject（含 `danger-full-access`）；其他 `.agent-groups`（绝对路径与相对路径）规则层 deny，其他 workspace tmp、Hub/Node 数据与敏感读取仍拒绝。OpenCode 规则匹配本身按字面路径（最后匹配生效），其他普通 workspace 路径的既有 symlink 行为不在本改动范围。真实 mid-turn steer/cancel、`permission.asked` 与敏感文件读取尚未真机实测（fake server 单测 + 真实 v2.6.0 规则层 permission 端点测试覆盖），见 [docs/runtime.md](docs/runtime.md)；历史 M10 记录见 [docs/history.md](docs/history.md)；真实 Mac 的 `permission.asked→reply→ReadTool` 端到端与 symlink 拒绝仍待现场验收。
 
 ## 数据与凭据卫生
 
@@ -27,6 +27,6 @@
 
 ## 已知边界
 
-- M12 发布流水线、公网部署硬化、证书自动化、真实公网直连 Node 验收已完成（2026-12-17；见 [M12 验收记录](docs/stage5/m12-acceptance.md)）；M14 自举安全复核待后续。
+- M12 发布流水线、公网部署硬化、证书自动化、真实公网直连 Node 验收已完成（2026-12-17；历史记录见 [docs/history.md](docs/history.md)）；M14 自举已于 2026-12-18 开始，安全复核与 follow-ups 见 [docs/engineering/self-bootstrap-case.md](docs/engineering/self-bootstrap-case.md)。
 - 无审计/日志完整性签名；无多租户隔离；无细粒度 RBAC（按现有角色与 ownership 约束）。
 - 本地数据目录足以读 DB 的人可读到平台数据；请用操作系统权限与整机加固保护。
