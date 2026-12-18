@@ -12,6 +12,22 @@ import (
 	"agent-groups/internal/platform/id"
 )
 
+// bossUnreadCount mirrors the agent unread projection for one room: messages
+// after the boss read cursor. GET messages advances that cursor, so the count
+// clears once the boss has read the room. A failed projection stays 0 rather
+// than failing the room list (decoration, like agent unreadCount).
+func (a *App) bossUnreadCount(ctx context.Context, roomID string) int {
+	cursor, err := a.store.CursorGet(ctx, shared.BossMemberID, rooms.RoomScope(roomID))
+	if err != nil {
+		return 0
+	}
+	unread, err := a.store.CountMessagesAfter(ctx, roomID, cursor)
+	if err != nil {
+		return 0
+	}
+	return unread
+}
+
 // ListRooms implements GET /api/v1/rooms (optionally filtered by agentId).
 func (a *App) ListRooms(ctx context.Context, agentID string) ([]shared.RoomSummary, error) {
 	var (
@@ -55,7 +71,7 @@ func (a *App) GetRoom(ctx context.Context, roomID string) (shared.RoomDetail, er
 		return shared.RoomDetail{}, internal(err)
 	}
 	detail := shared.RoomDetail{
-		RoomSummary: shared.RoomSummary{Room: room, LatestSeq: seq},
+		RoomSummary: shared.RoomSummary{Room: room, LatestSeq: seq, UnreadCount: a.bossUnreadCount(ctx, roomID)},
 		Members:     members,
 	}
 	if room.Kind == shared.RoomMeeting {

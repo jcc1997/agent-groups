@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import type { Room } from '../../api/types'
 import { isRoomClosed, roomKindLabel } from '../../lib/agent'
+import UnreadPill from '../ui/UnreadPill.vue'
 
 /**
  * RoomTabs (D6 §7.6 component boundary): every boss-visible room of the selected
@@ -13,6 +14,8 @@ const props = defineProps<{
   rooms: Room[]
   activeRoomId: string
   onSelect: (target: Room | 'direct') => void
+  /** Live unread lookup (store-backed); falls back to the room summary field. */
+  unreadOf?: (roomId: string) => number
 }>()
 
 const order: Record<string, number> = { direct: 0, meeting: 1, acceptance: 2 }
@@ -21,9 +24,12 @@ const order: Record<string, number> = { direct: 0, meeting: 1, acceptance: 2 }
 const visibleRooms = computed(() => props.rooms.filter((room) => room.kind !== 'work'))
 
 const items = computed(() => {
-  const direct = visibleRooms.value.find((room) => room.kind === 'direct')
+  const unreadFor = (room?: Room): number => (room ? props.unreadOf?.(room.id) ?? room.unreadCount ?? 0 : 0)
+  // The hub calls the boss↔leader room `leader` (legacy payloads: `direct`).
+  const isDirect = (room: Room): boolean => room.kind === 'direct' || room.kind === 'leader'
+  const direct = visibleRooms.value.find(isDirect)
   const rest = visibleRooms.value
-    .filter((room) => room.kind !== 'direct')
+    .filter((room) => !isDirect(room))
     .slice()
     .sort((a, b) => {
       const kind = (order[a.kind] ?? 9) - (order[b.kind] ?? 9)
@@ -40,6 +46,7 @@ const items = computed(() => {
       label: '直聊',
       badge: '',
       closed: false,
+      unread: unreadFor(direct),
       active: props.activeRoomId === 'direct' || !props.activeRoomId,
     },
     ...rest.map((room) => {
@@ -51,6 +58,7 @@ const items = computed(() => {
         label: roomKindLabel(room.kind),
         badge: multiple && room.title ? room.title : closed ? '已结束' : room.kind === 'acceptance' ? '待处理' : '',
         closed,
+        unread: unreadFor(room),
         active: props.activeRoomId === room.id,
       }
     }),
@@ -85,10 +93,16 @@ const visible = computed(() => (expanded.value ? items.value : items.value.slice
       :data-room-kind="item.id === 'direct' ? 'direct' : item.room?.kind"
       role="tab"
       :aria-selected="item.active"
+      :aria-label="!item.active && item.unread > 0 ? `${item.label}，${item.unread} 条未读消息` : undefined"
       @click="select(item.id)"
     >
       <span class="room-switch-kind">{{ item.label }}</span>
       <span v-if="item.badge" class="room-switch-badge">{{ item.badge }}</span>
+      <UnreadPill
+        v-if="!item.active && item.unread > 0"
+        :count="item.unread"
+        :test-id="`room-option-unread-${item.id}`"
+      />
     </button>
     <button
       v-if="items.length > 4 && !expanded"

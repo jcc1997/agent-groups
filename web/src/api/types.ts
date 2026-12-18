@@ -162,6 +162,8 @@ export interface Room {
   agentId?: string
   title?: string
   latestSeq: number
+  /** Messages after the boss read cursor (room entry red dot). */
+  unreadCount?: number
   members: string[]
   meeting?: MeetingInfo
   /** Requirement bound to a meeting/acceptance room (M7). */

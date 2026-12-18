@@ -330,7 +330,7 @@ func (a *App) BossRooms(ctx context.Context, agentID string) ([]shared.RoomSumma
 		if err != nil {
 			return nil, internal(err)
 		}
-		out = append(out, shared.RoomSummary{Room: room, LatestSeq: seq})
+		out = append(out, shared.RoomSummary{Room: room, LatestSeq: seq, UnreadCount: a.bossUnreadCount(ctx, room.ID)})
 	}
 	return out, nil
 }

@@ -8,6 +8,8 @@ const props = defineProps<{
   onNavigate: (path: string) => void
   runtimeSummary?: string
   dataDir?: string
+  /** Sections with at least one unread room (red dot on the nav entry). */
+  unread?: Partial<Record<NavSection, boolean>>
 }>()
 </script>
 
@@ -20,6 +22,7 @@ const props = defineProps<{
       :label="item.label"
       :icon="item.icon"
       :active="props.active === item.id"
+      :unread="props.unread?.[item.id]"
       :test-id="'nav-' + item.id"
       :on-click="() => props.onNavigate(item.path)"
     />

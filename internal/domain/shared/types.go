@@ -890,6 +890,9 @@ type AgentDetail struct {
 type RoomSummary struct {
 	Room      Room  `json:"room"`
 	LatestSeq int64 `json:"latestSeq"`
+	// UnreadCount counts messages after the boss read cursor, the same cursor
+	// that feeds the agent unread projection. Room entries show it as a dot.
+	UnreadCount int `json:"unreadCount"`
 }
 
 // RoomDetail is GET /api/v1/rooms/{id}.

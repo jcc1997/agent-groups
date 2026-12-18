@@ -4,6 +4,7 @@ import { errorMessage } from '../api/client'
 import { listRooms } from '../api/rooms'
 import type { ChatMessage } from '../api/types'
 import { getDraft, setDraft } from '../lib/drafts'
+import { roomLabel } from '../lib/leader'
 import type { LeaderMessage, LeaderView, MessageViewContext } from '../lib/leaderView'
 import { buildSecretaryView, messageViews } from '../lib/leaderView'
 import { routePath } from '../router'
@@ -123,6 +124,23 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     if (acceptanceRoomId.value || room.value === 'acceptance') list.push('acceptance')
     return list
   })
+
+  // Room switcher entries carry the unread projection of their room (same boss
+  // cursor as the leader list rows), so a tab shows a red count until read.
+  const roomTabItems = computed(() =>
+    roomsTabs.value.map((kind) => {
+      const roomId = kind === 'acceptance' ? acceptanceRoomId.value : directRoomId.value
+      const unread = rooms.unreadOf(roomId)
+      const label = roomLabel(kind)
+      return {
+        id: kind,
+        label,
+        ...(unread > 0
+          ? { badge: unread > 99 ? '99+' : String(unread), alert: true, ariaLabel: `${label}，${unread} 条未读消息` }
+          : {}),
+      }
+    }),
+  )
 
   const currentRoomId = computed(() => (room.value === 'acceptance' ? acceptanceRoomId.value : directRoomId.value))
   const currentRoom = computed(() => (currentRoomId.value ? rooms.roomsById[currentRoomId.value] : undefined))
@@ -590,6 +608,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     isConfig,
     room,
     rooms: roomsTabs,
+    roomTabItems,
     leaderId,
     directRoomId,
     acceptanceRoomId,

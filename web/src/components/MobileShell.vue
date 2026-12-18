@@ -18,6 +18,8 @@ const props = defineProps<{
   onTheme: () => void
   onSearch: () => void
   connected?: boolean
+  /** Sections with at least one unread room (tab red dot). */
+  unread?: Partial<Record<NavSection, boolean>>
 }>()
 </script>
 
@@ -33,6 +35,6 @@ const props = defineProps<{
     <MobileTopbar :dark="props.dark" :boss-site="props.bossSite" :connected="props.connected" :on-site-panel="props.onSitePanel" :on-theme="props.onTheme" :on-search="props.onSearch" />
     <DetailContextbar v-if="props.detail" v-bind="props.context" />
     <main class="main"><slot /></main>
-    <MobileTabbar v-if="!props.detail" :active="props.active" :on-navigate="props.onNavigate" />
+    <MobileTabbar v-if="!props.detail" :active="props.active" :on-navigate="props.onNavigate" :unread="props.unread" />
   </div>
 </template>

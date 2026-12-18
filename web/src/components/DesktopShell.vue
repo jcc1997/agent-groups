@@ -20,6 +20,8 @@ const props = defineProps<{
   connected?: boolean
   runtimeSummary?: string
   dataDir?: string
+  /** Sections with at least one unread room (nav red dot). */
+  unread?: Partial<Record<NavSection, boolean>>
 }>()
 
 const navWidth = ref(208)
@@ -70,7 +72,7 @@ useEventListener(window, 'blur', onPointerUp)
   >
     <AppTopbar :boss-site="props.bossSite" :connected="props.connected" :on-site-panel="props.onSitePanel" :on-theme="props.onTheme" :on-settings="props.onSettings" :on-search="props.onSearch" />
     <div class="workspace">
-      <GlobalNav :active="props.active" :on-navigate="props.onNavigate" :compact="compact" :runtime-summary="props.runtimeSummary" :data-dir="props.dataDir" />
+      <GlobalNav :active="props.active" :on-navigate="props.onNavigate" :compact="compact" :runtime-summary="props.runtimeSummary" :data-dir="props.dataDir" :unread="props.unread" />
       <button
         type="button"
         class="nav-resizer"
