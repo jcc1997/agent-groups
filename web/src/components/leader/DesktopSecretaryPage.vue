@@ -66,7 +66,9 @@ const leaders = computed<LeaderView[]>(() => {
     const direct = rooms.roomsOf(agent.id).find((room) => room.kind === 'leader' || room.kind === 'direct')
     if (direct) directIds[agent.id] = direct.id
   }
-  return buildLeaderViews(agents.agents, nodes.value, directIds)
+  // The secretary page keeps its previous list (archived included): the
+  // archived filter belongs to the Leader workspace, not this page.
+  return buildLeaderViews(agents.agents, nodes.value, directIds, { includeArchived: true })
 })
 
 const {
@@ -111,7 +113,7 @@ async function loadData(force = false): Promise<void> {
       meetings.load(),
     ])
     if (agents.error) pageError.value = agents.error
-    const list = buildLeaderViews(agents.agents, nodes.value)
+    const list = buildLeaderViews(agents.agents, nodes.value, {}, { includeArchived: true })
     await Promise.allSettled(list.map((item) => rooms.loadAgentRooms(item.id, force)))
   } catch (cause) {
     pageError.value = errorMessage(cause)

@@ -69,6 +69,8 @@ export interface LeaderView extends Leader {
   skillIds: string[]
   unread: boolean
   unreadCount: number
+  /** Soft-archived agent (statusRaw=archived); hidden from the list by default. */
+  archived: boolean
 }
 
 export interface SecretaryView extends Secretary {
@@ -89,6 +91,15 @@ function cardPayloadToView(payload: MessageCardPayload | null | undefined): View
     card: payload,
   }
   return messageCardView(pseudo, [])
+}
+
+/**
+ * Archived agents are soft-deleted: the API keeps them (statusRaw=archived)
+ * while the normalized `status` collapses to `stopped`, so the raw status is
+ * the only reliable archive signal.
+ */
+export function isArchivedAgent(agent: Pick<Agent, 'statusRaw'>): boolean {
+  return (agent.statusRaw ?? '').toLowerCase() === 'archived'
 }
 
 export function leaderToView(
@@ -125,18 +136,30 @@ export function leaderToView(
     nodeTone: node.tone,
     nodeTitle: node.title,
     skillIds: agent.effectiveConfig?.skills ?? [],
+    archived: isArchivedAgent(agent),
     agent,
   }
 }
 
-/** Leader rows derived from GET /agents (secretary + niuma are excluded). */
+export interface LeaderViewOptions {
+  /** Keep soft-archived leaders in the list (default false: they are hidden). */
+  includeArchived?: boolean
+}
+
+/**
+ * Leader rows derived from GET /agents (secretary + niuma are excluded).
+ * Archived leaders are hidden by default; pass `includeArchived` to show them
+ * (the leader index exposes that as a "显示已归档" toggle).
+ */
 export function buildLeaderViews(
   agents: Agent[],
   nodes: ExecutionNode[] = [],
   directRoomIds: Record<string, string> = {},
+  options: LeaderViewOptions = {},
 ): LeaderView[] {
   return agents
     .filter((agent) => agent.role !== 'niuma' && agent.role !== 'secretary')
+    .filter((agent) => options.includeArchived === true || !isArchivedAgent(agent))
     .map((agent) => leaderToView(agent, nodes, directRoomIds[agent.id] ?? ''))
 }
 

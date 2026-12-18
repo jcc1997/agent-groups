@@ -9,6 +9,7 @@ import {
   bossSiteKind,
   buildLeaderViews,
   buildSecretaryView,
+  isArchivedAgent,
   leaderSiteKinds,
   nodeMetaFor,
   secretaryLatestText,
@@ -68,6 +69,15 @@ const pageError = ref('')
 const showCreate = ref(false)
 const createError = ref('')
 const creating = ref(false)
+/** Archived leaders are hidden by default; the index header toggles them in. */
+const showArchived = ref(false)
+
+const archivedLeaderCount = computed(
+  () =>
+    agents.agents.filter(
+      (agent) => agent.role !== 'niuma' && agent.role !== 'secretary' && isArchivedAgent(agent),
+    ).length,
+)
 
 const leaders = computed<LeaderView[]>(() => {
   const directIds: Record<string, string> = {}
@@ -76,7 +86,9 @@ const leaders = computed<LeaderView[]>(() => {
     const direct = rooms.roomsOf(agent.id).find((room) => room.kind === 'leader' || room.kind === 'direct')
     if (direct) directIds[agent.id] = direct.id
   }
-  return buildLeaderViews(agents.agents, nodes.value, directIds)
+  return buildLeaderViews(agents.agents, nodes.value, directIds, {
+    includeArchived: showArchived.value,
+  })
 })
 
 const secretaryView = computed(() => buildSecretaryView(secretaryStore.info, []))
@@ -109,7 +121,9 @@ async function loadData(force = false): Promise<void> {
       meetings.load(),
     ])
     if (agents.error) pageError.value = agents.error
-    const list = buildLeaderViews(agents.agents, nodes.value)
+    // Preload rooms for every leader (archived included) so toggling the
+    // archived filter on never shows rows without their direct room id.
+    const list = buildLeaderViews(agents.agents, nodes.value, {}, { includeArchived: true })
     await Promise.allSettled(list.map((item) => rooms.loadAgentRooms(item.id, force)))
     pageLoaded.value = true
   } catch (cause) {
@@ -407,6 +421,9 @@ const replyTarget = computed(() => {
           :secretary-node="secretaryNode"
           :secretary-loading="secretaryStore.loading && !secretaryStore.loaded"
           :active-id="selectedId"
+          :show-archived="showArchived"
+          :archived-count="archivedLeaderCount"
+          :on-toggle-archived="() => (showArchived = !showArchived)"
           :on-select="selectLeader"
           :on-select-secretary="selectSecretary"
           :on-create-secretary="createSecretary"
