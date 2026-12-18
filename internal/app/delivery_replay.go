@@ -238,9 +238,10 @@ func (a *App) failDeliveryRow(ctx context.Context, row shared.Delivery, reason s
 }
 
 // deliveryErrorTerminal classifies a send error. Transport-class errors
-// (NODE_OFFLINE / NODE_ACK_TIMEOUT / WAKE_TIMEOUT / AGENT_NOT_RUNNING while the
-// DB status is still runnable / closed connections / unknown in-process errors)
-// are retryable and keep the row pending for replay. Explicit terminal errors
+// (NODE_OFFLINE / NODE_ACK_TIMEOUT / WAKE_TIMEOUT / QUEUE_FULL / other runtime
+// backpressure / AGENT_NOT_RUNNING while the DB status is still runnable /
+// closed connections / unknown in-process errors) are retryable and keep the
+// row pending for auto-drain retry and replay. Explicit terminal errors
 // (agent stopped/error/archived, missing runtime/config, bad protocol args)
 // fail the row.
 func (a *App) deliveryErrorTerminal(ctx context.Context, agentID string, err error) bool {
@@ -253,7 +254,7 @@ func (a *App) deliveryErrorTerminal(ctx context.Context, agentID string, err err
 		return false
 	}
 	switch se.Code {
-	case shared.CodeNodeOffline, shared.CodeWakeTimeout, "NODE_ACK_TIMEOUT":
+	case shared.CodeNodeOffline, shared.CodeWakeTimeout, "NODE_ACK_TIMEOUT", "QUEUE_FULL", "BUSY":
 		return false
 	case shared.CodeAgentNotRunning:
 		agent, found, gerr := a.store.GetAgent(ctx, agentID)

@@ -131,22 +131,24 @@ type cachedDelivery struct {
 
 const requestDedupeCap = 256
 
-// rememberDelivery stores the terminal result of one requestId, bounded to the
-// last requestDedupeCap entries (oldest evicted first).
+// cacheableDeliveryResult reports whether a send outcome may be remembered for
+// requestId dedupe. Only successfully applied deliveries are cacheable:
+// failures — retryable/backpressure errors such as QUEUE_FULL, BUSY,
+// DELIVER_TIMEOUT, TURN_FAILED, NOT_READY as well as terminal argument/config
+// errors — were not applied, so retrying the same requestId must re-evaluate
+// the runtime instead of permanently replaying a stale error. Applied successes
+// stay cached so a retried delivery id never starts a second turn.
+func cacheableDeliveryResult(err error) bool {
+	return err == nil
+}
+
+// rememberDelivery stores the terminal applied result of one requestId, bounded
+// to the last requestDedupeCap entries (oldest evicted first).
 func (s *agentSupervisor) rememberDelivery(requestID string, applied Mode, err error) {
-	if requestID == "" {
+	if requestID == "" || !cacheableDeliveryResult(err) {
 		return
 	}
 	entry := cachedDelivery{applied: applied}
-	if err != nil {
-		entry.hasErr = true
-		entry.errCode = CodeOf(err)
-		if entry.errCode == "" {
-			entry.errCode = CodeTurnFailed
-		}
-		entry.errMsg = err.Error()
-		entry.retryable = IsCode(err, CodeDeliverTimeout, CodeTurnFailed, CodeNotReady)
-	}
 	s.dedupeMu.Lock()
 	defer s.dedupeMu.Unlock()
 	if _, exists := s.dedupe[requestID]; exists {

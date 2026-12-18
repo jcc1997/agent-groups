@@ -55,7 +55,7 @@ flowchart LR
 
 ## 5. 投递、节点与恢复
 
-- 所有 agent 只经 Hub；消息入 room 后形成 delivery，经 NodeBroker 下发；支持 SSE 事件、pending/dispatched/failed 状态、重试、离线 pending/replay/ack、`deliveries.seq` 与 `UNIQUE(agent_id, seq)`；Node 维护 `lastAppliedSeq`。
+- 所有 agent 只经 Hub；消息入 room 后形成 delivery，经 NodeBroker 下发；支持 SSE 事件、pending/dispatched/failed 状态、重试、离线 pending/replay/ack、`deliveries.seq` 与 `UNIQUE(agent_id, seq)`；Node 维护 `lastAppliedSeq`。回压（`QUEUE_FULL`）或可重试传输失败留下的 pending 由 Hub 有界退避自动重投（runtime turn 结束/idle 事件加速），不依赖节点重连。
 - Node 注册：`node` 子命令 + 一次性 join token；Hello/snapshot 对齐；revoke 后拒绝继续执行；节点与 agent 有 ownership/放置校验。
 - **构建兼容与节点自更新（M14）**：`internal/version/compat.go` 声明 Hub 兼容的 Node 构建范围（当前 `>=1.0.1 <1.1.0`，同构建标签视为兼容）；不兼容节点仍可连接但禁止创建/启动新 agent（`NODE_VERSION_INCOMPATIBLE`）。Hub 从 `<data>/node-dist/<version>/`（manifest + 各平台二进制）托管 Node 产物，boss 通过 `POST /api/v1/nodes/{id}/update` 下发 `node.update`；Node 用自身 token 从 `GET /api/v1/node-dist/{version}/{platform}` 下载、校验 sha256/size、原子替换并 `syscall.Exec` 原地更新（旧节点需手工升级一次）。详见 [guide/deploy.md](guide/deploy.md) §7。
 - 单实例：启动时 `<data>/.lock` flock；同一数据目录不允许两个 Hub 同时运行。

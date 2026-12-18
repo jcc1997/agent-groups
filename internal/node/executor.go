@@ -584,10 +584,13 @@ func (e *Executor) worker(agentID string, q *agentQueue) {
 		}
 		// A retried command may have been queued before the first attempt
 		// finished: re-check the done cache when the job reaches the head.
-		// seq>0 deliveries are answered by handleDeliver from the persisted
-		// lastAppliedSeq instead, so the ack carries the CURRENT processState
-		// (a cached ack may still say "active" after the agent went asleep).
-		if ack, cached := e.done.get(job.commandID); cached && ack.Seq <= 0 {
+		// Only successful acks are cached: a failed command (e.g. QUEUE_FULL
+		// backpressure or a transient transport error) must be re-evaluated
+		// when the Hub retries the same command/delivery id. seq>0 deliveries
+		// are answered by handleDeliver from the persisted lastAppliedSeq
+		// instead, so the ack carries the CURRENT processState (a cached ack
+		// may still say "active" after the agent went asleep).
+		if ack, cached := e.done.get(job.commandID); cached && ack.Seq <= 0 && ack.ErrorCode == "" && ack.Error == "" {
 			e.reply(job.reply, ack)
 			q.finishJob()
 			e.maybeArmIdle(agentID)
@@ -597,7 +600,7 @@ func (e *Executor) worker(agentID string, q *agentQueue) {
 		if ack.CommandID == "" {
 			ack.CommandID = job.commandID
 		}
-		if job.commandID != "" {
+		if job.commandID != "" && ack.ErrorCode == "" && ack.Error == "" {
 			e.done.put(job.commandID, ack)
 		}
 		e.reply(job.reply, ack)

@@ -39,7 +39,19 @@ func (a *App) handleRuntimeEvent(ctx context.Context, ev runtime.Event) {
 	case runtime.EventTurnStarted:
 		a.turnStarted(ev.AgentID)
 	case runtime.EventTurnFinished:
-		defer func() { a.turnFinished(ctx, ev.AgentID) }()
+		// A finished turn frees runtime queue capacity: after recording the
+		// turn, retry any deliveries left pending by QUEUE_FULL/backpressure.
+		defer func() {
+			a.turnFinished(ctx, ev.AgentID)
+			a.kickPendingDrain(ev.AgentID)
+		}()
+	case runtime.EventReady:
+		// A (re)started idle runtime can accept previously deferred deliveries.
+		defer a.kickPendingDrain(ev.AgentID)
+	case runtime.EventStatus:
+		if ev.Status == shared.AgentIdle {
+			defer a.kickPendingDrain(ev.AgentID)
+		}
 	}
 	status := agents.StatusFromRuntimeEvent(string(ev.Type), ev.Status)
 	if status == "" {

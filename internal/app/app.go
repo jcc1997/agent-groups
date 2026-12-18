@@ -55,6 +55,11 @@ type Deps struct {
 	DeliveryBatchLimit   int
 	DeliveryRetryMax     int
 	DeliveryRetryBackoff time.Duration
+	// DeliveryPendingRetryBase / DeliveryPendingRetryMax bound the automatic
+	// pending-delivery re-drain backoff after transport/backpressure failures
+	// (defaults 500ms initial, 30s cap). Zero selects the defaults.
+	DeliveryPendingRetryBase time.Duration
+	DeliveryPendingRetryMax  time.Duration
 	// TmpRetention / TmpMaxPerAgentMB clean tool-output tmp dirs (D3 §5 tmp.*).
 	TmpRetentionDays int
 	TmpMaxPerAgentMB int
@@ -88,6 +93,8 @@ type App struct {
 	batchLimit           int
 	deliveryRetryMax     int
 	deliveryRetryBackoff time.Duration
+	pendingRetryBase     time.Duration
+	pendingRetryMax      time.Duration
 	tmpRetentionDays     int
 	tmpMaxPerAgentMB     int
 	tracer               *obs.Tracer
@@ -103,6 +110,13 @@ type App struct {
 	log                  *slog.Logger
 
 	dispatcher *deliveryDispatcher
+
+	// Pending-delivery auto-drain scheduler state (delivery_auto_drain.go).
+	pendingMu      sync.Mutex
+	pendingWake    chan struct{}
+	pendingTracked map[string]bool
+	pendingKicked  map[string]bool
+	pendingStopped bool
 
 	// inflight tracks rooms whose delivery envelope is currently being handed
 	// to the runtime; agents may call room_say during that turn even though the
@@ -188,6 +202,8 @@ func New(d Deps) *App {
 		batchLimit:           clampBatchLimit(d.DeliveryBatchLimit),
 		deliveryRetryMax:     d.DeliveryRetryMax,
 		deliveryRetryBackoff: d.DeliveryRetryBackoff,
+		pendingRetryBase:     d.DeliveryPendingRetryBase,
+		pendingRetryMax:      d.DeliveryPendingRetryMax,
 		tmpRetentionDays:     d.TmpRetentionDays,
 		tmpMaxPerAgentMB:     d.TmpMaxPerAgentMB,
 		tracer:               d.Tracer,
@@ -202,6 +218,9 @@ func New(d Deps) *App {
 		nodeConns:            map[string]NodeConnection{},
 		turns:                map[string]*turnState{},
 		e2eFakeRuntime:       os.Getenv("AG_E2E_FAKE_RUNTIME") == "1",
+		pendingWake:          make(chan struct{}, 1),
+		pendingTracked:       map[string]bool{},
+		pendingKicked:        map[string]bool{},
 	}
 	a.dispatcher = newDeliveryDispatcher(a)
 	if rt == nil {
@@ -233,6 +252,7 @@ func (a *App) Start(ctx context.Context) {
 
 	a.warnLegacyPromptOverrides()
 	a.dispatcher.start(runCtx)
+	a.startPendingDeliveryRetryLoop(runCtx)
 	// M6.6: converge agents left in an unconfirmed transitional state by a
 	// previous hub process (starting/running → stalled; idle/stopped untouched)
 	// before pending deliveries start waiting for a node hello.
@@ -319,6 +339,9 @@ func (a *App) Shutdown(ctx context.Context) {
 	cancel := a.cancel
 	a.cancel = nil
 	a.mu.Unlock()
+	a.pendingMu.Lock()
+	a.pendingStopped = true
+	a.pendingMu.Unlock()
 	if cancel != nil {
 		cancel()
 	}

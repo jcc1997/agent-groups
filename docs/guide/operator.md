@@ -104,7 +104,7 @@ debounce_ms = 5000
 [delivery]
 window_ms = 1000        # 投递合并窗口
 batch_limit = 20        # 单次投递信封消息上限
-retry_max = 3           # 投递失败重试次数
+retry_max = 3           # 投递即时重试次数（之后仍 pending 的行由 Hub 自动退避重投，首 500ms、上限 30s）
 retry_backoff_ms = 200
 
 [tmp]

@@ -314,6 +314,12 @@ func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
 		return
 	}
 	if remaining {
+		// Older pending rows are still undeliverable (transport/backpressure):
+		// keep the new row pending behind them and make sure the bounded
+		// auto-drain retries them when capacity returns.
+		if ctx.Err() == nil {
+			a.notePendingDelivery(b.agentID)
+		}
 		a.log.Info("delivery persisted pending: older pending seq exists", "deliveryId", stored.ID,
 			"seq", stored.Seq, "agentId", b.agentID)
 		return
@@ -342,6 +348,9 @@ func (a *App) deliverSystemLocked(ctx context.Context, b *deliveryBatch) {
 	}
 	// Never put a system seq ahead of an older pending delivery.
 	if a.replayPendingForAgentLocked(ctx, b.agentID) {
+		if ctx.Err() == nil {
+			a.notePendingDelivery(b.agentID)
+		}
 		a.log.Info("system reminder dropped: older pending delivery exists", "agentId", b.agentID)
 		return
 	}
@@ -381,8 +390,9 @@ func (d *deliveryDispatcher) pendingCount() int {
 // M6.5 state transitions: before every wire attempt the row is marked
 // `dispatched` (no attempts increment); a failed attempt increments attempts and
 // reverts the row to `pending` with last_error. Transport-class errors return
-// after the retry budget and leave the row pending for hello replay; terminal
-// errors return immediately so the caller can finalise `failed`.
+// after the retry budget and leave the row pending for the bounded auto-drain
+// retry (and hello replay); terminal errors return immediately so the caller
+// can finalise `failed`.
 func (a *App) sendWithRetry(ctx context.Context, agentID, text, requestID string, seq int64) (runtime.Mode, error) {
 	maxAttempts := a.deliveryRetryMax
 	if maxAttempts < 1 {
@@ -431,6 +441,12 @@ func (a *App) sendWithRetry(ctx context.Context, agentID, text, requestID string
 			case <-time.After(a.deliveryRetryBackoff * time.Duration(attempt)):
 			}
 		}
+	}
+	if ctx.Err() == nil {
+		// The row remains pending after the bounded immediate attempts:
+		// schedule the auto-drain backoff retry (capacity may free when the
+		// current runtime turn finishes).
+		a.notePendingDelivery(agentID)
 	}
 	return "", lastErr
 }
