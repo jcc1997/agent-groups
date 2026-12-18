@@ -23,6 +23,14 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 | **Leader** | 项目结果负责人 | Frame → 考虑 Swarm → Brief → 收 Handback 并 review → 向 boss Rollup；带 niuma 团队（默认 max 5）；默认人格 `leader-design-veteran` |
 | **Niuma** | 执行者 | 只接受 leader 的 Brief；在约定范围执行，交 Handback（结果/证据/未决）；**不继承 leader 人格或 skills**；空人格回退 `niuma-default` |
 
+### Office 房间与 Handback 投递（2026-12-18，`req_20261218T113304_f38e3aaa`）
+
+- 每个 leader 的 office 房间就是该 leader 的共享团队房间：成员仅该 leader 与其 niuma；boss / secretary 不是 office 成员。
+- niuma 在 office 中发出的消息（包括 `mentions=[]` 的 Handback）必须投递给该 office 的 leader 并唤醒其空闲 runtime；即使 leader 当前 site 在 Leader 房间 / 会议等其他房间，也不改变 leader 的 site、不新增成员、不通知无关成员或其他房间。
+- 若 leader 已在该 office，同一消息仍只投递一次；niuma 连发多条消息沿用现有合批、去重、per-agent `seq`、ACK、重试与重连重放语义（同一合批窗口内按房间形成投递行，不按原始消息逐条唤醒）。
+- 合批窗口尚未 flush 时 leader 切换 site（如 `room_enter`、boss 在 Leader 房间发消息强制召回）也不丢消息：仅丢弃旧 site 房间的未投递消息以及该批次的 `system`/notice 标记（沿用旧 `dropAgent` 语义；pending notices 仍由投递刷新时从 DB 重新加载），已排队的 niuma office 消息保留并与目标房间 backlog 合并去重/保持顺序，不重复投递、不撤销新 site。
+- 该保证按结构判定（office 房间 + niuma 成员作者 + 该 office 的 leader 成员接收者），不依赖 `@mention` 或文本前缀；非 office 房间、非 niuma 作者不适用。
+
 **项目类权限（2026-12-18）**：`project_*`、`requirement_*`、`task_*`（含白板与项目知识）可由 **leader 和 secretary** 使用；secretary 是 boss 级 project actor（D3 §13.5），不受“仅自己的需求/团队”限制——`task_assign` 可指派任意 niuma；`requirement_create` 可传 `ownerAgentId` 指定负责 leader，省略时需求暂没有 leader owner，任意 leader 可接手验收。`acceptance_submit` 仍仅 leader（secretary 不创建验收，可 `room_say kind=decision` 代 boss 裁决，由负责 leader 提交）；`worker_*`、`meeting_request` 也仍仅 leader（secretary 走 boss 级 `agent_*`/`meeting_create`）。niuma 范围不变。
 
 固定 L0 的协作词汇（[glossary.md](glossary.md)）：**Frame / Brief / Swarm / Handback / Rollup / Playbook**。其中 `Swarm` 是 leader 的并行打法（不是平台工具/对象），`Rollup` 是持续汇报，`Handback` 是 niuma 交付回复（替代旧称 Report）。术语表固定嵌入 L0，不是 skill。

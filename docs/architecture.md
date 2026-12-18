@@ -37,7 +37,7 @@ flowchart LR
 - **房间 kind**（代码常量）：`boss`（boss room/秘书）、`leader`（leader 直聊）、`office`（leader 与 niuma 共享办公室，boss/secretary 不可见）、`meeting`、`acceptance`。消息与卡片都落在房间时间线（**cards-as-messages**）；已取消独立 `todos` 域/表。
 - **需求/任务/验收**：requirement 是工作对象；task 可依赖、可分配；acceptance 为验收门，需求只能通过验收关闭（不是改终态）。验收、裁决、审批以卡片消息呈现。
 - **会议**：request → confirm → 进行中 → close；会议有 board / chat；成员经 `meeting_participants` 管理。
-- **Site**：`agent_sites` 记录 agent 当前所在房间/presence；`site=currentRoomId` 影响投递边界；boss 可签发/切换 site。
+- **Site**：`agent_sites` 记录 agent 当前所在房间/presence；`site=currentRoomId` 影响投递边界；boss 可签发/切换 site。**Office 例外**：niuma 在 office 发言（如 `mentions=[]` 的 Handback）必须投递给该 office 的 leader，即使 leader 当前 site 在其他房间；不移动 leader site、不新增成员、不扩散到非 office 房间或无关成员（见 [collaboration.md](collaboration.md)）。
 - **Knowledge**：
   - `knowledge/agents/<agentId>/`：个人自由文档（owner 读写；boss 可读）；
   - `knowledge/boss/`：boss 偏好/知识；**leader + secretary 可读/写/删；niuma 不可**；

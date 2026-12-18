@@ -27,7 +27,7 @@
 - leader 可以带 niuma：打开 Leader 页 → 右上「配置」→ 团队 分区（`/leaders/:id/config` 的 05 团队）；
 - 可创建 niuma（名字/runtime/角色模板/项目/prompt/继承）、启动/停止、单独改配置；niuma 继承 leader 的 runtime/model/权限（可覆盖），**不继承 leader 的人格 prompt 与 skills**（skills 由 leader 选，空人格回退默认 niuma 人格）；
 - 每个 leader 有一个共享 office 房间（多 niuma 共处，room kind=`office`），**boss / secretary 不可见、不可读**；你能看到的是 niuma 状态/当前任务/工作区；
-- leader 与 niuma 的沟通、任务推进由它们在 office 内完成，boss 通过 Leader 房间的卡片/验收参与。
+- leader 与 niuma 的沟通、任务推进由它们在 office 内完成，boss 通过 Leader 房间的卡片/验收参与；niuma 在 office 的发言（含 `mentions=[]` 的 Handback）会通知该 office 的 leader，即使 leader 当前在 Leader 房间 / 会议等其他房间，也不会因此把 leader 的 site 拉回 office。
 
 ## 2.2 Leader 配置
 

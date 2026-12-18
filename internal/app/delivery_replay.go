@@ -302,6 +302,12 @@ func (a *App) cancelStaleSiteDeliveries(ctx context.Context, agentID, currentRoo
 		if row.RoomID == "" || row.RoomID == "system" || row.RoomID == currentRoomID {
 			continue
 		}
+		// Office-leader guarantee: niuma-authored office messages remain
+		// deliverable to that office's leader even after the leader's site
+		// changes, so a pending row for them is not stale.
+		if a.deliveryRowOfficeLeader(ctx, agentID, row) {
+			continue
+		}
 		a.markDeliveryCancelled(row.ID)
 		_ = a.store.FinalizeDelivery(ctx, row.ID, shared.DeliveryFailed, "", "site changed: delivery room is no longer the agent's current site")
 		a.log.Info("delivery cancelled: site changed", "deliveryId", row.ID, "agentId", agentID,
@@ -360,9 +366,24 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 	if len(msgs) > 0 {
 		// Site gate: room messages are only delivered while their room is the
 		// agent's current site; a stale-site pending row is failed, never sent
-		// and never advances the old-room cursor.
+		// and never advances the old-room cursor. Office-leader guarantee:
+		// niuma-authored office messages stay deliverable to that office's
+		// leader even when the leader's current site is elsewhere.
 		siteRoomID, _, ok, serr := a.resolveSiteRoomID(ctx, a.store, row.AgentID)
-		if serr != nil || !ok || siteRoomID != row.RoomID {
+		allowed := serr == nil
+		if allowed {
+			for _, m := range msgs {
+				if ok && m.RoomID == siteRoomID {
+					continue
+				}
+				officeDelivery, oerr := a.isOfficeLeaderDelivery(ctx, a.store, row.AgentID, m)
+				if oerr != nil || !officeDelivery {
+					allowed = false
+					break
+				}
+			}
+		}
+		if !allowed {
 			a.failDeliveryRow(ctx, row, "site changed: delivery room is no longer the agent's site", false)
 			return replayFailed
 		}
