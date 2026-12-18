@@ -89,18 +89,27 @@ func (d *deliveryDispatcher) enqueue(agentID string, msgs []shared.Message, room
 	d.scheduleLocked(b)
 }
 
-// dropAgent discards any pending (not yet flushed) batch for agentID. Used when
-// the agent's site changes: the old-site queue must never be delivered, and the
-// new site's backlog is re-queued from seq > cursor.
-func (d *deliveryDispatcher) dropAgent(agentID string) {
+// takeAgent removes and returns the unflushed coalescing batch for agentID,
+// stopping its window timer. It returns nil when nothing is queued. A site
+// change uses it to salvage still-deliverable office-leader messages before
+// dropping the stale old-site rest.
+func (d *deliveryDispatcher) takeAgent(agentID string) *deliveryBatch {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if b, ok := d.batches[agentID]; ok {
-		if b.timer != nil {
-			b.timer.Stop()
-		}
-		delete(d.batches, agentID)
+	b, ok := d.batches[agentID]
+	if !ok {
+		return nil
 	}
+	if b.timer != nil {
+		b.timer.Stop()
+	}
+	delete(d.batches, agentID)
+	return b
+}
+
+// dropAgent discards any pending (not yet flushed) batch for agentID.
+func (d *deliveryDispatcher) dropAgent(agentID string) {
+	_ = d.takeAgent(agentID)
 }
 
 // enqueueSystem queues a non-room platform message (e.g. no_reply reminder).

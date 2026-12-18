@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"sort"
 
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
@@ -28,6 +29,15 @@ import (
 // The same predicate is used by fanout, flush-site filtering, hello/auto-drain
 // replay and stale-row cancellation so a pending office delivery survives the
 // leader moving elsewhere or reconnecting.
+//
+// Unflushed coalescing windows are covered too: on a site change the in-memory
+// batch is taken before stale rows are cancelled; only office-leader messages
+// are retained and merged with the new room's backlog (order/dedupe preserved)
+// while old-site messages are dropped as before.
+//
+// Archived/stopped leaders still match structurally (membership rows remain);
+// the existing terminal-delivery path then fails the row with the agent-status
+// reason instead of sending/waking, consistent with ordinary room delivery.
 
 // officeLeaderForNiumaMessage returns the leader of msg's office room iff msg
 // was authored by a niuma member of that same open office room. It returns
@@ -138,4 +148,76 @@ func splitDeliveryMessagesByRoom(msgs []shared.Message) [][]shared.Message {
 		parts = append(parts, byRoom[roomID])
 	}
 	return parts
+}
+
+// retainedOfficeLeaderMessages filters an unflushed batch removed by a site
+// change to the messages that remain deliverable under the office-leader
+// guarantee. Stale old-site messages (and the batch's notices/system flags)
+// are dropped as before; retained office-leader messages keep their original
+// order. On a classification read error the message is kept so the flush-time
+// site gate makes the final decision (dropping it if it is not office-leader
+// deliverable after all), avoiding silent loss on a transient store error.
+func (a *App) retainedOfficeLeaderMessages(ctx context.Context, agentID string, b *deliveryBatch) []shared.Message {
+	if b == nil || len(b.messages) == 0 {
+		return nil
+	}
+	kept := make([]shared.Message, 0, len(b.messages))
+	for _, m := range b.messages {
+		ok, err := a.isOfficeLeaderDelivery(ctx, a.store, agentID, m)
+		if err != nil {
+			a.log.Warn("office-leader retention check failed; deferring to site gate",
+				"agentId", agentID, "messageId", m.ID, "error", err)
+			kept = append(kept, m)
+			continue
+		}
+		if ok {
+			kept = append(kept, m)
+		}
+	}
+	return kept
+}
+
+// queueSiteChangeMessages combines office-leader messages retained from a
+// discarded in-memory batch with the new room's backlog. Retained messages
+// were queued before the site change, so they stay ahead of newly queued
+// backlog from another room (handback followed by a later recall ping). When
+// the new room is the retained messages' own room, merge both lists by seq so
+// an older unread message cannot land after a newer retained one; duplicate
+// message ids are queued once.
+func queueSiteChangeMessages(roomID string, retained, backlog []shared.Message) []shared.Message {
+	if len(retained) == 0 {
+		return backlog
+	}
+	if len(backlog) == 0 {
+		return dedupeSiteChangeMessages(retained)
+	}
+	sameRoom := true
+	for _, m := range retained {
+		if m.RoomID != roomID {
+			sameRoom = false
+			break
+		}
+	}
+	combined := make([]shared.Message, 0, len(retained)+len(backlog))
+	combined = append(combined, retained...)
+	combined = append(combined, backlog...)
+	if sameRoom {
+		sort.SliceStable(combined, func(i, j int) bool { return combined[i].Seq < combined[j].Seq })
+	}
+	return dedupeSiteChangeMessages(combined)
+}
+
+func dedupeSiteChangeMessages(msgs []shared.Message) []shared.Message {
+	seen := make(map[string]bool, len(msgs))
+	out := make([]shared.Message, 0, len(msgs))
+	for _, m := range msgs {
+		if m.ID != "" && seen[m.ID] {
+			continue
+		}
+		if m.ID != "" {
+			seen[m.ID] = true
+		}
+		out = append(out, m)
+	}
+	return out
 }

@@ -663,3 +663,294 @@ func TestOfficeLeaderGuaranteeNotBroadened(t *testing.T) {
 		t.Fatalf("niuma office message route = leader:%q ok=%v err=%v, want %s/true", lid, ok, err, leaderID)
 	}
 }
+
+// TestOfficeLeaderQueuedHandbackSurvivesRoomEnterBeforeFlush covers the
+// unflushed-batch variant of the site-change hazard: a handback is queued in
+// the coalescing window (no delivery row yet), then the leader room_enters
+// another room before the window fires. Only stale old-site messages may be
+// dropped; the handback must be retained and delivered once with office
+// context, and the leader's site must remain the newly entered room.
+func TestOfficeLeaderQueuedHandbackSurvivesRoomEnterBeforeFlush(t *testing.T) {
+	e := newM7EnvWindow(t, 400*time.Millisecond)
+	leaderID, leaderRoom := e.createLeader("Leader A")
+	niumaID, officeRoom := e.createNiuma(leaderID, "Niuma A")
+	res, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{
+		Title: "Sync", ParticipantIDs: []string{leaderID},
+	})
+	if err != nil {
+		t.Fatalf("create meeting: %v", err)
+	}
+	meetingRoom := res["roomId"].(string)
+	if e.siteRow(leaderID) != meetingRoom {
+		t.Fatalf("leader site = %s, want meeting %s", e.siteRow(leaderID), meetingRoom)
+	}
+	// Old-site message queued in the same unflushed window as the handback.
+	staleMsg := e.bossSend(meetingRoom, "stale old-site meeting message")
+
+	handback := "Handback: queued before room_enter flush"
+	out, toolErr := e.callTool(niumaID, "room_say", map[string]any{
+		"roomId": officeRoom, "mentions": []string{},
+		"messages": []map[string]any{{"kind": "text", "text": handback}},
+	})
+	if toolErr != nil {
+		t.Fatalf("niuma handback room_say: %v", toolErr)
+	}
+	msgID := officeSentMessages(t, out)[0]["id"].(string)
+	stored, found, err := e.store.GetMessage(e.ctx, msgID)
+	if err != nil || !found {
+		t.Fatalf("stored handback message: found=%v err=%v", found, err)
+	}
+	if got := len(e.rt.sendsFor(leaderID)); got != 0 {
+		t.Fatalf("precondition: handback should still be queued unflushed, got %d sends", got)
+	}
+
+	// Site changes before the window fires: old-site queue must drop the stale
+	// meeting message but retain the niuma-authored office handback.
+	if _, err := e.app.RoomEnter(e.ctx, leaderID, leaderRoom); err != nil {
+		t.Fatalf("leader room_enter leader room: %v", err)
+	}
+	if e.siteRow(leaderID) != leaderRoom {
+		t.Fatalf("leader site = %s, want new room %s", e.siteRow(leaderID), leaderRoom)
+	}
+	sends := e.waitSends(leaderID, 1)
+	if len(sends) != 1 {
+		t.Fatalf("leader sends = %d, want 1 retained handback:\n%+v", len(sends), sends)
+	}
+	time.Sleep(480 * time.Millisecond)
+	sends = e.rt.sendsFor(leaderID)
+	if len(sends) != 1 {
+		t.Fatalf("leader sends after window = %d, want 1 (no duplicate):\n%+v", len(sends), sends)
+	}
+	for _, want := range []string{handback, officeRoom, niumaID} {
+		if !strings.Contains(sends[0].text, want) {
+			t.Fatalf("retained handback delivery missing %q:\n%s", want, sends[0].text)
+		}
+	}
+	if strings.Contains(sends[0].text, "stale old-site meeting message") {
+		t.Fatalf("stale old-site message leaked into retained delivery:\n%s", sends[0].text)
+	}
+	if got := e.siteRow(leaderID); got != leaderRoom {
+		t.Fatalf("leader site = %s, want unchanged new room %s", got, leaderRoom)
+	}
+	rows := officeRowsFor(t, e.store, leaderID, "applied")
+	if len(rows) != 1 || rows[0].RoomID != officeRoom || rows[0].Seq != 1 {
+		t.Fatalf("applied rows = %+v, want one office row seq1", rows)
+	}
+	if ids := parseDeliveryMessageIDs(rows[0].MessageIDs); len(ids) != 1 || ids[0] != msgID {
+		t.Fatalf("delivery ids = %v, want [%s]", ids, msgID)
+	}
+	if pending := officeRowsFor(t, e.store, leaderID, "pending"); len(pending) != 0 {
+		t.Fatalf("pending rows after retained delivery = %+v", pending)
+	}
+	if failed := officeRowsFor(t, e.store, leaderID, "failed"); len(failed) != 0 {
+		t.Fatalf("failed rows after retained delivery = %+v", failed)
+	}
+	if cursor, _ := e.store.CursorGet(e.ctx, leaderID, rooms.RoomScope(officeRoom)); cursor < stored.Seq {
+		t.Fatalf("office cursor = %d, want >= %d", cursor, stored.Seq)
+	}
+	if cursor, _ := e.store.CursorGet(e.ctx, leaderID, rooms.RoomScope(meetingRoom)); cursor >= staleMsg.Seq {
+		t.Fatalf("dropped old-site meeting cursor advanced to %d (message seq %d)", cursor, staleMsg.Seq)
+	}
+}
+
+// TestOfficeLeaderQueuedHandbackSurvivesBossForceRecallBeforeFlush covers the
+// reviewer's force-recall variant: while the handback is still in the
+// coalescing window, Boss posts in the leader room and force-recalls the
+// leader. The handback and Boss ping must both be delivered exactly once (the
+// handback with office context), without duplicating the Boss message queued
+// by both force-recall backlog and normal fanout, and the site must remain the
+// leader room.
+func TestOfficeLeaderQueuedHandbackSurvivesBossForceRecallBeforeFlush(t *testing.T) {
+	e := newM7EnvWindow(t, 400*time.Millisecond)
+	leaderID, leaderRoom := e.createLeader("Leader A")
+	niumaID, officeRoom := e.createNiuma(leaderID, "Niuma A")
+	res, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{
+		Title: "Sync", ParticipantIDs: []string{leaderID},
+	})
+	if err != nil {
+		t.Fatalf("create meeting: %v", err)
+	}
+	if e.siteRow(leaderID) != res["roomId"].(string) {
+		t.Fatalf("leader site = %s, want meeting %s", e.siteRow(leaderID), res["roomId"])
+	}
+	handback := "Handback: queued before boss force recall"
+	out, toolErr := e.callTool(niumaID, "room_say", map[string]any{
+		"roomId": officeRoom, "mentions": []string{},
+		"messages": []map[string]any{{"kind": "text", "text": handback}},
+	})
+	if toolErr != nil {
+		t.Fatalf("niuma handback room_say: %v", toolErr)
+	}
+	msgID := officeSentMessages(t, out)[0]["id"].(string)
+	stored, found, err := e.store.GetMessage(e.ctx, msgID)
+	if err != nil || !found {
+		t.Fatalf("stored handback message: found=%v err=%v", found, err)
+	}
+	if got := len(e.rt.sendsFor(leaderID)); got != 0 {
+		t.Fatalf("precondition: handback should still be queued unflushed, got %d sends", got)
+	}
+
+	// Boss posts in the leader room within the window: this force-recalls the
+	// leader (site change) and inserts a new leader-room message for backlog +
+	// fanout.
+	bossMsg := e.bossSend(leaderRoom, "boss ping force recall")
+	if got := e.siteRow(leaderID); got != leaderRoom {
+		t.Fatalf("leader site after force recall = %s, want %s", got, leaderRoom)
+	}
+	sends := e.waitSends(leaderID, 2)
+	if len(sends) != 2 {
+		t.Fatalf("leader sends = %d, want 2 (retained handback + boss ping):\n%+v", len(sends), sends)
+	}
+	time.Sleep(480 * time.Millisecond)
+	sends = e.rt.sendsFor(leaderID)
+	if len(sends) != 2 {
+		t.Fatalf("leader sends after window = %d, want 2:\n%+v", len(sends), sends)
+	}
+	joined := sends[0].text + "\n" + sends[1].text
+	for _, want := range []string{handback, "boss ping force recall", officeRoom, leaderRoom, niumaID} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("delivered envelopes missing %q:\n%s", want, joined)
+		}
+	}
+	for _, text := range []string{handback, "boss ping force recall"} {
+		if got := strings.Count(joined, text); got != 1 {
+			t.Fatalf("message %q delivered %d times, want once:\n%s", text, got, joined)
+		}
+	}
+	if got := e.siteRow(leaderID); got != leaderRoom {
+		t.Fatalf("leader site = %s, want unchanged %s", got, leaderRoom)
+	}
+	rows := officeRowsFor(t, e.store, leaderID, "applied")
+	if len(rows) != 2 {
+		t.Fatalf("applied rows = %+v, want 2 (office + leader room)", rows)
+	}
+	byRoom := map[string]shared.Delivery{}
+	for _, row := range rows {
+		if _, dup := byRoom[row.RoomID]; dup {
+			t.Fatalf("duplicate delivery row for room %s: %+v", row.RoomID, rows)
+		}
+		byRoom[row.RoomID] = row
+	}
+	officeRow, ok := byRoom[officeRoom]
+	if !ok {
+		t.Fatalf("missing office delivery row: %+v", rows)
+	}
+	if ids := parseDeliveryMessageIDs(officeRow.MessageIDs); len(ids) != 1 || ids[0] != msgID {
+		t.Fatalf("office row ids = %v, want [%s]", ids, msgID)
+	}
+	leaderRow, ok := byRoom[leaderRoom]
+	if !ok {
+		t.Fatalf("missing leader-room delivery row: %+v", rows)
+	}
+	if ids := parseDeliveryMessageIDs(leaderRow.MessageIDs); len(ids) != 1 || ids[0] != bossMsg.ID {
+		t.Fatalf("leader-room row ids = %v, want [%s]", ids, bossMsg.ID)
+	}
+	if officeRow.Seq == leaderRow.Seq {
+		t.Fatalf("rows share seq %d: %+v", officeRow.Seq, rows)
+	}
+	if pending := officeRowsFor(t, e.store, leaderID, "pending"); len(pending) != 0 {
+		t.Fatalf("pending rows = %+v", pending)
+	}
+	if failed := officeRowsFor(t, e.store, leaderID, "failed"); len(failed) != 0 {
+		t.Fatalf("failed rows = %+v", failed)
+	}
+	if cursor, _ := e.store.CursorGet(e.ctx, leaderID, rooms.RoomScope(officeRoom)); cursor < stored.Seq {
+		t.Fatalf("office cursor = %d, want >= %d", cursor, stored.Seq)
+	}
+	if cursor, _ := e.store.CursorGet(e.ctx, leaderID, rooms.RoomScope(leaderRoom)); cursor < bossMsg.Seq {
+		t.Fatalf("leader-room cursor = %d, want >= %d", cursor, bossMsg.Seq)
+	}
+}
+
+// TestOfficeLeaderQueuedHandbacksDedupeWhenReturningToOfficeBeforeFlush: the
+// leader returns to the office (the retained messages' own room) before flush;
+// the office backlog and retained batch contain the same two niuma messages, so
+// they must be delivered once each, in order, in one coalesced row.
+func TestOfficeLeaderQueuedHandbacksDedupeWhenReturningToOfficeBeforeFlush(t *testing.T) {
+	e := newM7EnvWindow(t, 400*time.Millisecond)
+	leaderID, _ := e.createLeader("Leader A")
+	niumaID, officeRoom := e.createNiuma(leaderID, "Niuma A")
+	res, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{
+		Title: "Sync", ParticipantIDs: []string{leaderID},
+	})
+	if err != nil {
+		t.Fatalf("create meeting: %v", err)
+	}
+	if e.siteRow(leaderID) != res["roomId"].(string) {
+		t.Fatalf("leader site = %s, want meeting %s", e.siteRow(leaderID), res["roomId"])
+	}
+	texts := []string{"handback one queued before return", "handback two queued before return"}
+	payload := make([]map[string]any, 0, len(texts))
+	for _, text := range texts {
+		payload = append(payload, map[string]any{"kind": "text", "text": text})
+	}
+	out, toolErr := e.callTool(niumaID, "room_say", map[string]any{
+		"roomId": officeRoom, "mentions": []string{}, "messages": payload,
+	})
+	if toolErr != nil {
+		t.Fatalf("niuma handbacks room_say: %v", toolErr)
+	}
+	sent := officeSentMessages(t, out)
+	ids := make([]string, 0, len(sent))
+	for _, m := range sent {
+		ids = append(ids, m["id"].(string))
+	}
+	if got := len(e.rt.sendsFor(leaderID)); got != 0 {
+		t.Fatalf("precondition: handbacks should still be queued unflushed, got %d sends", got)
+	}
+
+	if _, err := e.app.RoomEnter(e.ctx, leaderID, officeRoom); err != nil {
+		t.Fatalf("leader room_enter office: %v", err)
+	}
+	if got := e.siteRow(leaderID); got != officeRoom {
+		t.Fatalf("leader site = %s, want office %s", got, officeRoom)
+	}
+	sends := e.waitSends(leaderID, 1)
+	if len(sends) != 1 {
+		t.Fatalf("leader sends = %d, want 1 coalesced retained batch:\n%+v", len(sends), sends)
+	}
+	time.Sleep(480 * time.Millisecond)
+	sends = e.rt.sendsFor(leaderID)
+	if len(sends) != 1 {
+		t.Fatalf("leader sends after window = %d, want 1 (no duplicate):\n%+v", len(sends), sends)
+	}
+	firstIdx := strings.Index(sends[0].text, texts[0])
+	secondIdx := strings.Index(sends[0].text, texts[1])
+	if firstIdx < 0 || secondIdx < 0 || firstIdx >= secondIdx {
+		t.Fatalf("retained handbacks missing/out of order:\n%s", sends[0].text)
+	}
+	for _, text := range texts {
+		if got := strings.Count(sends[0].text, text); got != 1 {
+			t.Fatalf("handback %q delivered %d times, want once:\n%s", text, got, sends[0].text)
+		}
+	}
+	rows := officeRowsFor(t, e.store, leaderID, "applied")
+	if len(rows) != 1 || rows[0].RoomID != officeRoom || rows[0].Seq != 1 {
+		t.Fatalf("applied rows = %+v, want one office row seq1", rows)
+	}
+	rowIDs := parseDeliveryMessageIDs(rows[0].MessageIDs)
+	if len(rowIDs) != len(ids) {
+		t.Fatalf("delivery ids = %v, want %v", rowIDs, ids)
+	}
+	for i := range ids {
+		if rowIDs[i] != ids[i] {
+			t.Fatalf("delivery ids = %v, want %v", rowIDs, ids)
+		}
+	}
+	latest, err := e.store.LatestSeq(e.ctx, officeRoom, "")
+	if err != nil {
+		t.Fatalf("latest office seq: %v", err)
+	}
+	if cursor, _ := e.store.CursorGet(e.ctx, leaderID, rooms.RoomScope(officeRoom)); cursor != latest {
+		t.Fatalf("office cursor = %d, want %d", cursor, latest)
+	}
+	if got := e.siteRow(leaderID); got != officeRoom {
+		t.Fatalf("leader site = %s, want unchanged office %s", got, officeRoom)
+	}
+	if pending := officeRowsFor(t, e.store, leaderID, "pending"); len(pending) != 0 {
+		t.Fatalf("pending rows = %+v", pending)
+	}
+	if failed := officeRowsFor(t, e.store, leaderID, "failed"); len(failed) != 0 {
+		t.Fatalf("failed rows = %+v", failed)
+	}
+}

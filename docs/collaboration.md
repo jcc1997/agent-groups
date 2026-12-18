@@ -28,6 +28,7 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 - 每个 leader 的 office 房间就是该 leader 的共享团队房间：成员仅该 leader 与其 niuma；boss / secretary 不是 office 成员。
 - niuma 在 office 中发出的消息（包括 `mentions=[]` 的 Handback）必须投递给该 office 的 leader 并唤醒其空闲 runtime；即使 leader 当前 site 在 Leader 房间 / 会议等其他房间，也不改变 leader 的 site、不新增成员、不通知无关成员或其他房间。
 - 若 leader 已在该 office，同一消息仍只投递一次；niuma 连发多条消息沿用现有合批、去重、per-agent `seq`、ACK、重试与重连重放语义（同一合批窗口内按房间形成投递行，不按原始消息逐条唤醒）。
+- 合批窗口尚未 flush 时 leader 切换 site（如 `room_enter`、boss 在 Leader 房间发消息强制召回）也不丢消息：仅丢弃旧 site 房间的未投递消息，已排队的 niuma office 消息保留并与目标房间 backlog 合并去重/保持顺序，不重复投递、不撤销新 site。
 - 该保证按结构判定（office 房间 + niuma 成员作者 + 该 office 的 leader 成员接收者），不依赖 `@mention` 或文本前缀；非 office 房间、非 niuma 作者不适用。
 
 **项目类权限（2026-12-18）**：`project_*`、`requirement_*`、`task_*`（含白板与项目知识）可由 **leader 和 secretary** 使用；secretary 是 boss 级 project actor（D3 §13.5），不受“仅自己的需求/团队”限制——`task_assign` 可指派任意 niuma；`requirement_create` 可传 `ownerAgentId` 指定负责 leader，省略时需求暂没有 leader owner，任意 leader 可接手验收。`acceptance_submit` 仍仅 leader（secretary 不创建验收，可 `room_say kind=decision` 代 boss 裁决，由负责 leader 提交）；`worker_*`、`meeting_request` 也仍仅 leader（secretary 走 boss 级 `agent_*`/`meeting_create`）。niuma 范围不变。

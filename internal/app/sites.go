@@ -425,51 +425,74 @@ func (a *App) PublishSiteChanges(ctx context.Context, changes []SiteChange) {
 }
 
 // afterSiteChangeDelivery re-computes real-time delivery after a site change:
-// pending batches for the old site are dropped and the backlog of the new room
-// (seq > cursor) is queued. Boss has no runtime/delivery and is a no-op.
+// pending batches for the old site are dropped, valid niuma-authored
+// office-leader messages from the unflushed in-memory batch are retained and
+// requeued (office guarantee; only stale old-site-room messages are dropped),
+// and the backlog of the new room (seq > cursor) is queued. Boss has no
+// runtime/delivery and is a no-op.
 func (a *App) afterSiteChangeDelivery(ctx context.Context, c SiteChange) {
 	if c.AgentID == "" || c.AgentID == shared.BossMemberID || c.CurrentRoomID == "" {
 		return
 	}
+	// Stop and take the unflushed window first so it cannot be flushed stale
+	// while the site change is being applied; stale persisted rows are then
+	// cancelled, and only valid office-leader messages are salvaged.
+	discarded := a.dispatcher.takeAgent(c.AgentID)
 	// M6.5: pending/dispatched rows for the old site are cancelled (failed
 	// "site changed", cursor untouched) before the new site's backlog is queued.
 	a.cancelStaleSiteDeliveries(ctx, c.AgentID, c.CurrentRoomID)
-	a.dispatcher.dropAgent(c.AgentID)
-	a.enqueueBacklog(ctx, c.AgentID, c.CurrentRoomID)
+	retained := a.retainedOfficeLeaderMessages(ctx, c.AgentID, discarded)
+	a.enqueueBacklogWithRetained(ctx, c.AgentID, c.CurrentRoomID, retained)
 }
 
 // enqueueBacklog queues top-level messages of roomID with seq > the agent's
 // cursor (backlog catch-up after a site change / room_enter / meeting enter or
 // leave). It never advances cursors; the delivery flush does that after Send.
 func (a *App) enqueueBacklog(ctx context.Context, agentID, roomID string) {
+	a.enqueueBacklogWithRetained(ctx, agentID, roomID, nil)
+}
+
+// enqueueBacklogWithRetained queues the new room's backlog together with any
+// office-leader messages retained from the unflushed pre-site-change batch. The
+// two sets are merged/deduped in the same coalesced dispatch so a retained
+// handback is neither lost nor sent twice, and stale old-site messages remain
+// dropped. It never advances cursors; the delivery flush does that after Send.
+func (a *App) enqueueBacklogWithRetained(ctx context.Context, agentID, roomID string, retained []shared.Message) {
 	if agentID == "" || agentID == shared.BossMemberID || roomID == "" {
 		return // boss is a principal without a runtime/delivery queue
-	}
-	cursor, err := a.store.CursorGet(ctx, agentID, rooms.RoomScope(roomID))
-	if err != nil {
-		a.log.Warn("backlog cursor read failed", "agentId", agentID, "roomId", roomID, "error", err)
-		return
-	}
-	msgs, err := a.store.MessagesAfter(ctx, roomID, "", cursor, 500)
-	if err != nil {
-		a.log.Warn("backlog read failed", "agentId", agentID, "roomId", roomID, "error", err)
-		return
 	}
 	// M6.5: never queue a backlog message that is already covered by a
 	// pending/dispatched delivery row for this agent (avoids duplicate seqs for
 	// the same message when replay and backlog overlap).
 	pendingIDs := a.pendingDeliveryMessageIDs(ctx, agentID)
-	kept := make([]shared.Message, 0, len(msgs))
-	for _, m := range msgs {
-		if m.AuthorID == agentID || pendingIDs[m.ID] {
-			continue
+	retainedKept := make([]shared.Message, 0, len(retained))
+	for _, m := range retained {
+		if !pendingIDs[m.ID] {
+			retainedKept = append(retainedKept, m)
 		}
-		kept = append(kept, m)
 	}
-	if len(kept) == 0 {
+
+	var backlog []shared.Message
+	cursor, err := a.store.CursorGet(ctx, agentID, rooms.RoomScope(roomID))
+	if err != nil {
+		a.log.Warn("backlog cursor read failed", "agentId", agentID, "roomId", roomID, "error", err)
+	} else if msgs, err := a.store.MessagesAfter(ctx, roomID, "", cursor, 500); err != nil {
+		a.log.Warn("backlog read failed", "agentId", agentID, "roomId", roomID, "error", err)
+	} else {
+		kept := make([]shared.Message, 0, len(msgs))
+		for _, m := range msgs {
+			if m.AuthorID == agentID || pendingIDs[m.ID] {
+				continue
+			}
+			kept = append(kept, m)
+		}
+		backlog = kept
+	}
+	combined := queueSiteChangeMessages(roomID, retainedKept, backlog)
+	if len(combined) == 0 {
 		return
 	}
-	a.dispatcher.enqueue(agentID, kept, roomID)
+	a.dispatcher.enqueue(agentID, combined, roomID)
 }
 
 // fanoutRoomMessage queues one new message for every agent member currently
