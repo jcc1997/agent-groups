@@ -21,3 +21,4 @@ test/e2e/playwright-report/
 # Generated web embed for the hub binary (make web)
 internal/hub/webdist/files/*
 !internal/hub/webdist/files/.gitkeep
+.worktrees/
