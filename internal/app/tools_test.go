@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1057,10 +1058,10 @@ func TestKnowledgeToolsAndMemoryRemoved(t *testing.T) {
 		t.Fatalf("kb_read = %v", read)
 	}
 
-	// Large output materializes under the agent cwd tmp dir (D3 §2.2).
+	// Large output stays inline as a bounded window with paging metadata (D3 §2.2).
 	var big strings.Builder
 	for i := 0; i < 300; i++ {
-		big.WriteString("line with enough content to exceed the inline limit\n")
+		fmt.Fprintf(&big, "line-%03d with enough content to exceed the inline limit\n", i)
 	}
 	if _, toolErr := env.callTool(leaderID, "kb_write", map[string]any{
 		"projectId": projectID, "path": "big.md", "content": big.String(),
@@ -1074,12 +1075,11 @@ func TestKnowledgeToolsAndMemoryRemoved(t *testing.T) {
 		t.Fatalf("kb_read big: %v", toolErr)
 	}
 	bigMap := bigRead.(map[string]any)
-	if bigMap["truncated"] != true || bigMap["tmpDir"] == "" {
+	if bigMap["truncated"] != true || bigMap["nextOffset"] == nil {
 		t.Fatalf("big read = %v", bigMap)
 	}
-	tmpFile := filepath.Join(bigMap["tmpDir"].(string), "output.txt")
-	if raw, err := os.ReadFile(tmpFile); err != nil || len(raw) < 1000 {
-		t.Fatalf("materialized output = %d bytes err=%v", len(raw), err)
+	if inline, _ := bigMap["content"].(string); inline == "" || len(inline) > maxInlineBytes {
+		t.Fatalf("big read inline content = %d bytes", len(inline))
 	}
 
 	// kb_context assembles searched fragments with a budget.
@@ -1333,5 +1333,14 @@ func TestToolResultOverflowPolicy(t *testing.T) {
 	}
 	if pageMap["bytes"] == nil || pageMap["lines"] == nil || pageMap["hint"] == nil {
 		t.Fatalf("overflow metadata = %v", pageMap)
+	}
+	// The envelope always carries an inline preview: agents on other nodes
+	// cannot read the hub-local tmp file.
+	preview, _ := pageMap["preview"].(string)
+	if preview == "" || len(preview) > maxPreviewBytes {
+		t.Fatalf("preview bytes = %d, want 1..%d", len(preview), maxPreviewBytes)
+	}
+	if !strings.Contains(preview, "长消息内容") {
+		t.Fatalf("preview missing payload head: %q", preview)
 	}
 }

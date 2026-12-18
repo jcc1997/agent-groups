@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
@@ -20,6 +21,9 @@ import (
 const (
 	maxInlineBytes = 1024
 	maxInlineLines = 100
+	// maxPreviewBytes bounds the inline preview attached to truncated tool
+	// results, so the envelope itself stays well under the inline cap.
+	maxPreviewBytes = 512
 )
 
 func registerKnowledgeTools() {
@@ -29,7 +33,7 @@ func registerKnowledgeTools() {
 			"query":{"type":"string"},
 			"limit":{"type":"integer","minimum":1,"maximum":100,"description":"默认 20"}
 		},"required":["projectId","query"],"additionalProperties":false}`, toolKBSearch)
-	registerTool("kb_read", "读取知识库文件（大文件落 agent cwd 下的 tmp 目录并返回路径）。", `{
+	registerTool("kb_read", "读取知识库文件；内容过大时按内联上限截断并返回 nextOffset，可用 offsetLines/maxLines 分页续读。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"path":{"type":"string","description":"相对 projects/<id>/knowledge 的路径"},
@@ -324,41 +328,90 @@ func (a *App) renderToolText(agentID, tool, name, content string, offsetLines, m
 	if len(lines) > 0 && lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
 	}
-	if offsetLines > len(lines) {
-		offsetLines = len(lines)
+	total := len(lines)
+	if offsetLines > total {
+		offsetLines = total
 	}
-	remaining := lines[offsetLines:]
 	windowSize := maxLines
 	if windowSize <= 0 || windowSize > maxInlineLines {
 		windowSize = maxInlineLines
 	}
-	window := remaining
-	truncatedDueToLines := false
+	window := lines[offsetLines:]
 	if len(window) > windowSize {
 		window = window[:windowSize]
-		truncatedDueToLines = true
 	}
-	inline := strings.Join(window, "\n")
-	truncated := truncatedDueToLines || offsetLines > 0
-	if len(inline) > maxInlineBytes || truncatedDueToLines || (offsetLines == 0 && len(content) > maxInlineBytes) {
-		out, err := a.materializeOutput(agentID, tool, content)
-		if err != nil {
-			return map[string]any{"path": name, "bytes": len(content), "lines": len(lines),
-				"truncated": true, "hint": "output too large; materialization failed: " + err.Error()}
+	// The inline cap applies to the requested window, not the whole document,
+	// and to the marshaled envelope: add whole lines while the JSON payload
+	// (metadata included) stays within maxInlineBytes.
+	const threadHint = "内容已截断：用 offsetLines/maxLines 继续读取下一段"
+	// Reserve a little room for fields the caller adds after rendering (e.g.
+	// knowledge_read's root) and for JSON escaping differences.
+	budget := maxInlineBytes - 64
+	out := map[string]any{
+		"path":        name,
+		"content":     "",
+		"bytes":       len(content),
+		"lines":       total,
+		"offsetLines": offsetLines,
+		"truncated":   false,
+	}
+	setWindow := func(shown []string) {
+		next := offsetLines + len(shown)
+		out["content"] = strings.Join(shown, "\n")
+		out["truncated"] = next < total
+		if next < total {
+			out["nextOffset"] = next
+			out["hint"] = threadHint
+		} else {
+			delete(out, "nextOffset")
+			delete(out, "hint")
 		}
-		out["path"] = name
-		out["lines"] = len(lines)
-		out["offsetLines"] = offsetLines
-		out["hint"] = "用你自己的文件/bash 工具按窗口读 tmp 目录里的 output.txt（head/sed/grep），不要整文件 cat"
-		return out
 	}
-	return map[string]any{
-		"path":      name,
-		"content":   inline,
-		"bytes":     len(content),
-		"lines":     len(lines),
-		"truncated": truncated,
+	shown := make([]string, 0, len(window))
+	for i, line := range window {
+		shown = append(shown, line)
+		setWindow(shown)
+		raw, _ := json.Marshal(out)
+		if len(raw) <= budget {
+			continue
+		}
+		if i == 0 {
+			// A single line exceeds the cap: keep a byte-safe prefix.
+			out["note"] = "这一行过长，已按字节截断并跳过剩余部分"
+			break
+		}
+		shown = shown[:len(shown)-1]
+		setWindow(shown)
+		break
 	}
+	// Safety net for JSON escaping / rune boundaries: trim until it fits.
+	for {
+		raw, _ := json.Marshal(out)
+		if len(raw) <= maxInlineBytes {
+			break
+		}
+		current, _ := out["content"].(string)
+		if current == "" {
+			break
+		}
+		out["content"] = truncateUTF8(current, len(current)-1)
+	}
+	return out
+}
+
+// truncateUTF8 returns s cut to at most max bytes without splitting a rune.
+func truncateUTF8(s string, max int) string {
+	if max < 0 {
+		max = 0
+	}
+	if len(s) <= max {
+		return s
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 // materializeOutput writes a large tool output to a hub-local tmp dir
@@ -385,8 +438,10 @@ func (a *App) materializeOutput(agentID, tool, content string) (map[string]any, 
 }
 
 // limitToolResult enforces the D3 §2.2 inline cap (1KB or 100 lines) for every
-// MCP tool result: larger payloads are materialized under the agent cwd tmp dir
-// and the handler returns {truncated,tmpDir,file,bytes,lines,hint,...}.
+// MCP tool result: larger payloads are materialized under the hub data tmp dir
+// and the handler returns {truncated,tmpDir,file,bytes,lines,tool,preview,hint}.
+// The preview keeps the response useful for agents on other nodes, which cannot
+// read the hub-local tmp file.
 func (a *App) limitToolResult(agentID, tool string, data any) any {
 	if data == nil {
 		return data
@@ -399,13 +454,14 @@ func (a *App) limitToolResult(agentID, tool string, data any) any {
 	if len(raw) <= maxInlineBytes && lines <= maxInlineLines {
 		return data
 	}
-	out, err := a.materializeOutput(agentID, tool, string(raw))
-	if err != nil {
-		return data
+	out, merr := a.materializeOutput(agentID, tool, string(raw))
+	if merr != nil {
+		out = map[string]any{"truncated": true, "bytes": len(raw)}
 	}
 	out["lines"] = lines
 	out["tool"] = tool
-	out["hint"] = "结果超过内联上限（1KB/100 行）；完整 JSON 在 tmpDir/output.txt，用你自己的文件/bash 工具按窗口读"
+	out["preview"] = truncateUTF8(string(raw), maxPreviewBytes)
+	out["hint"] = "结果超过内联上限（1KB/100 行），preview 为开头片段；完整 JSON 在 tmpDir/output.txt（tmpDir 在 Hub 本机，远端节点不可读，请调整该工具参数缩小结果）"
 	return out
 }
 

@@ -30,7 +30,7 @@ func registerKnowledgeDocsTools() {
 			"path":{"type":"string","description":"相对子目录（可选）"},
 			"limit":{"type":"integer","minimum":1,"maximum":1000,"description":"默认 200"}
 		},"required":["root"],"additionalProperties":false}`, toolKnowledgeList)
-	registerTool("knowledge_read", "读取自由知识文档（相对路径；大文件落 agent tmp 目录并返回路径）。", `{
+	registerTool("knowledge_read", "读取自由知识文档（相对路径；内容过大时按内联上限截断并返回 nextOffset，可用 offsetLines/maxLines 分页续读）。", `{
 		"type":"object","properties":{
 			"root":{"type":"string","enum":["agent","boss","project"]},
 			"projectId":{"type":"string","description":"root=project 时必填"},

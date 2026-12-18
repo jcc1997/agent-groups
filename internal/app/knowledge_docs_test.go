@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -219,30 +220,65 @@ func TestKnowledgeDocsPathSymlinkAndSizeGuards(t *testing.T) {
 	}
 }
 
-func TestKnowledgeDocsReadMaterializesLargeOutputToTmp(t *testing.T) {
+func TestKnowledgeDocsReadLargeOutputStaysInlineAndPages(t *testing.T) {
 	e := newM7Env(t)
 	leaderID, _ := e.createLeader("Leader A")
-	content := strings.Repeat("line-of-knowledge\n", 200) // > 1KB inline cap
+	var b strings.Builder
+	for i := 0; i < 200; i++ {
+		fmt.Fprintf(&b, "line-%03d %s\n", i, strings.Repeat("x", 8))
+	}
+	content := b.String() // > 1KB inline cap
 	if _, serr := e.callTool(leaderID, "knowledge_write", map[string]any{"root": "agent", "path": "big-read.md", "content": content}); serr != nil {
 		t.Fatalf("write large: %v", serr)
 	}
+
 	out, serr := e.callTool(leaderID, "knowledge_read", map[string]any{"root": "agent", "path": "big-read.md"})
 	if serr != nil {
 		t.Fatalf("read large: %v", serr)
 	}
 	if tr, _ := out["truncated"].(bool); !tr {
-		t.Fatalf("large knowledge_read should be truncated to tmp: %v", out)
+		t.Fatalf("large knowledge_read should be truncated: %v", out)
 	}
-	tmpDir, _ := out["tmpDir"].(string)
-	if tmpDir == "" {
-		t.Fatalf("large knowledge_read missing tmpDir: %v", out)
+	if _, hasTmp := out["tmpDir"]; hasTmp {
+		t.Fatalf("large knowledge_read must stay inline, got tmpDir: %v", out)
 	}
-	raw, err := os.ReadFile(filepath.Join(tmpDir, "output.txt"))
-	if err != nil {
-		t.Fatalf("read materialized output: %v", err)
+	inline, _ := out["content"].(string)
+	if inline == "" || len(inline) > maxInlineBytes {
+		t.Fatalf("inline content bytes = %d, want 1..%d", len(inline), maxInlineBytes)
 	}
-	if !strings.Contains(string(raw), "line-of-knowledge") {
-		t.Fatalf("materialized output missing content")
+	if !strings.HasPrefix(inline, "line-000 ") {
+		t.Fatalf("inline content should start at line 0, got %q", inline[:min(len(inline), 20)])
+	}
+	if got := out["lines"].(float64); got != 200 {
+		t.Fatalf("lines = %v, want 200", got)
+	}
+	next, _ := out["nextOffset"].(float64)
+	if next <= 0 || next >= 200 {
+		t.Fatalf("nextOffset = %v, want 0<next<200", next)
+	}
+
+	// The requested window drives the payload now: a small window is returned
+	// in full even though the whole file is large.
+	page, serr := e.callTool(leaderID, "knowledge_read", map[string]any{"root": "agent", "path": "big-read.md", "offsetLines": int(next), "maxLines": 5})
+	if serr != nil {
+		t.Fatalf("read window: %v", serr)
+	}
+	pageInline, _ := page["content"].(string)
+	pageLines := strings.Split(pageInline, "\n")
+	if len(pageLines) != 5 || !strings.HasPrefix(pageLines[0], fmt.Sprintf("line-%03d ", int(next))) {
+		t.Fatalf("window content = %q", pageInline)
+	}
+
+	// The last page fits entirely and is not truncated.
+	last, serr := e.callTool(leaderID, "knowledge_read", map[string]any{"root": "agent", "path": "big-read.md", "offsetLines": 195, "maxLines": 100})
+	if serr != nil {
+		t.Fatalf("read last page: %v", serr)
+	}
+	if tr, _ := last["truncated"].(bool); tr {
+		t.Fatalf("last page should not be truncated: %v", last)
+	}
+	if got := len(strings.Split(last["content"].(string), "\n")); got != 5 {
+		t.Fatalf("last page lines = %d, want 5", got)
 	}
 }
 
