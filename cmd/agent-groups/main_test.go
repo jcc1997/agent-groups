@@ -6,6 +6,51 @@ import (
 	"testing"
 )
 
+func TestMCPEndpointURLPrefersPublicURL(t *testing.T) {
+	tests := []struct {
+		name      string
+		publicURL string
+		host      string
+		port      int
+		want      string
+	}{
+		{name: "public url", publicURL: "https://hub.example.com", host: "127.0.0.1", port: 4517, want: "https://hub.example.com/mcp"},
+		{name: "public url trailing slash", publicURL: "https://hub.example.com/", host: "127.0.0.1", port: 4517, want: "https://hub.example.com/mcp"},
+		{name: "loopback fallback", publicURL: "", host: "127.0.0.1", port: 4517, want: "http://127.0.0.1:4517/mcp"},
+		{name: "wildcard host fallback", publicURL: "", host: "0.0.0.0", port: 4517, want: "http://127.0.0.1:4517/mcp"},
+		{name: "malformed public url fallback", publicURL: "ftp://hub.example.com", host: "127.0.0.1", port: 4517, want: "http://127.0.0.1:4517/mcp"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := mcpEndpointURL(tt.publicURL, tt.host, tt.port); got != tt.want {
+				t.Fatalf("mcpEndpointURL(%q, %q, %d) = %q, want %q", tt.publicURL, tt.host, tt.port, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestOpenAccessURLUsesPublicOriginWhenConfigured(t *testing.T) {
+	tests := []struct {
+		name      string
+		publicURL string
+		addr      string
+		token     string
+		want      string
+	}{
+		{name: "public url", publicURL: "https://hub.example.com", addr: "127.0.0.1:4517", token: "tok_abc-123", want: "https://hub.example.com/?token=tok_abc-123"},
+		{name: "public url trailing path", publicURL: "https://hub.example.com/", addr: "127.0.0.1:4517", token: "tok_abc", want: "https://hub.example.com/?token=tok_abc"},
+		{name: "no public url", publicURL: "", addr: "127.0.0.1:4517", token: "tok_abc", want: "http://127.0.0.1:4517/?token=tok_abc"},
+		{name: "malformed public url", publicURL: "hub.example.com", addr: "127.0.0.1:4517", token: "tok_abc", want: "http://127.0.0.1:4517/?token=tok_abc"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := openAccessURL(tt.publicURL, tt.addr, tt.token); got != tt.want {
+				t.Fatalf("openAccessURL(%q, %q, %q) = %q, want %q", tt.publicURL, tt.addr, tt.token, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestResolveWebDir(t *testing.T) {
 	built := t.TempDir()
 	if err := os.WriteFile(filepath.Join(built, "index.html"), []byte("<html></html>"), 0o600); err != nil {

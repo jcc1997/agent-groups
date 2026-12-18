@@ -63,7 +63,7 @@ flowchart LR
 ## 6. 安全、权限与观测
 
 - 默认本地监听；公网访问需经反代 + HTTPS。v1 生产部署已用 Caddy + Let's Encrypt（`43-153-79-19.sslip.io`；见 [guide/deploy.md](guide/deploy.md)）；不要直接暴露 127.0.0.1 端口。
-- Boss 登录使用一次性显示 token（浏览器 sessionStorage）；设置页可轮换。**当前没有 CLI 找回/重置 token**。
+- Boss 登录使用一次性显示 token（浏览器 localStorage，跨标签页/重启保留）；设置页可轮换。**当前没有 CLI 找回/重置 token**。
 - 人工权限通过 boss 身份/agent 角色校验；secretary / leader / niuma 的权限与知识边界见 [collaboration.md](collaboration.md)。运行时隔离（per-agent HOME/XDG、workspace、凭据只走 env/0600）见 [runtime-integration-standard.md](runtime-integration-standard.md)。
 - **日志/观测**：`<data>/logs/hub.log`（JSON、轮转、脱敏）、turn records、`<data>/obs/traces.jsonl` / `metrics.jsonl`、`/api/v1/meta`（schema、数据路径、runtime 检测）；完整 OTel 后端尚未落地（以结构化日志 + DB 状态为准）。排障见 [guide/troubleshooting.md](guide/troubleshooting.md)。
 

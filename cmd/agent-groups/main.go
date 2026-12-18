@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -152,7 +153,7 @@ func runHub(args []string) error {
 	}
 
 	addr := net.JoinHostPort(cfg.Server.Host, fmt.Sprintf("%d", cfg.Server.Port))
-	mcpURL := mcpEndpointURL(cfg.Server.Host, cfg.Server.Port)
+	mcpURL := mcpEndpointURL(cfg.Server.PublicURL, cfg.Server.Host, cfg.Server.Port)
 
 	// OTel tracer with local JSONL exporter (obs-shape §3; full sampling).
 	tracer, terr := obs.NewTracer(dataDir)
@@ -228,7 +229,7 @@ func runHub(args []string) error {
 		fmt.Printf("web UI: serving %s (dev --web-dir, compiled-in build ignored)\n", webDir)
 	}
 	if rawBossToken != "" {
-		fmt.Printf("open: http://%s/?token=%s\n", addr, rawBossToken)
+		fmt.Printf("open: %s\n", openAccessURL(cfg.Server.PublicURL, addr, rawBossToken))
 		fmt.Println("(boss token is shown only once; keep it safe)")
 	}
 
@@ -286,12 +287,44 @@ func resolveDataDir(flagValue string) (string, error) {
 	return filepath.Join(home, ".agent-groups"), nil
 }
 
+// publicOrigin extracts the externally reachable origin from the configured
+// server.public_url. It reports false when unset or malformed so callers fall
+// back to loopback (local/dev deployments).
+func publicOrigin(publicURL string) (string, bool) {
+	raw := strings.TrimSpace(publicURL)
+	if raw == "" {
+		return "", false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", false
+	}
+	return u.Scheme + "://" + u.Host, true
+}
+
 // mcpEndpointURL is the shared MCP URL injected into every runtime (D3 §1.1).
-func mcpEndpointURL(host string, port int) string {
+// When a public URL is configured (hub listens on loopback behind a reverse
+// proxy), remote nodes must be handed that reachable URL, not 127.0.0.1.
+func mcpEndpointURL(publicURL, host string, port int) string {
+	if origin, ok := publicOrigin(publicURL); ok {
+		return origin + "/mcp"
+	}
 	if host == "" || host == "0.0.0.0" || host == "::" {
 		host = "127.0.0.1"
 	}
 	return "http://" + net.JoinHostPort(host, fmt.Sprintf("%d", port)) + "/mcp"
+}
+
+// openAccessURL is the one-time boss access link printed on first boot. With a
+// configured public URL it must use that origin: the hub itself only listens on
+// loopback behind the reverse proxy, so a 127.0.0.1 link is useless to a remote
+// boss trying to re-enter.
+func openAccessURL(publicURL, addr, rawToken string) string {
+	origin := "http://" + addr
+	if configured, ok := publicOrigin(publicURL); ok {
+		origin = configured
+	}
+	return origin + "/?token=" + url.QueryEscape(rawToken)
 }
 
 // ensureBossToken creates the first boss token on first run and returns the raw

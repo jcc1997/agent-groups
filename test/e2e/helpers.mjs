@@ -60,7 +60,7 @@ export function remember(key, value) {
 
 /**
  * Opens the real app with the first-run `?token=` link (the same way a boss
- * would). The app is expected to move the token into sessionStorage, strip it
+ * would). The app is expected to move the token into localStorage, strip it
  * from the URL, and render either the 8-step onboarding or the app shell.
  */
 export async function openApp(page, options = {}) {

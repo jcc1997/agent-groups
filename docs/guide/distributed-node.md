@@ -294,7 +294,7 @@ launchctl bootout gui/$(id -u)/com.example.agent-groups-node
 
 - 防火墙：只放行 443；若限制出站，至少允许 Node 访问 Hub 域名（控制面）；agent 的模型调用由 Node 上的 runtime 直接出站（按 runtime/凭据）。
 - **权限**：Hub 数据目录 0700；`config.toml`/`hub.db`/`hubData/agents/<id>.json`（agent token 文件）0600；Node 数据目录 0700；`node.json` 0600；`state.json` 0600；workspace 根 0700、每个 `<workspaceRoot>/<agentId>` 0700；服务 unit 设置 `UMask=0077`。
-- **凭据**：boss token（浏览器 sessionStorage）、agent token（Hub `agents/<id>.json`）、node token（`node.json`）、join token（一次性 15min）都不要进入 git、日志、截图或文档；Hub/Node 日志已做脱敏，但仍请检查反向代理访问日志不要记录 Authorization。
+- **凭据**：boss token（浏览器 localStorage）、agent token（Hub `agents/<id>.json`）、node token（`node.json`）、join token（一次性 15min）都不要进入 git、日志、截图或文档；Hub/Node 日志已做脱敏，但仍请检查反向代理访问日志不要记录 Authorization。
 
 ## 6. 生命周期：升级 / 回滚 / 撤销
 

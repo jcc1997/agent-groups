@@ -41,7 +41,7 @@ make dev-hub    # 只起 hub（热重载），不开 Vite
 
 - 实现：`scripts/dev.sh` 用 0.5s 轮询 `cmd/`、`internal/**/*.go` 的 mtime，变化后 `go build` 并重启 hub；构建失败保留旧进程；
 - 开发数据目录固定 `./.dev/data`（`DEV_DATA_DIR` 可覆盖），与 `make run` 的 `./data` 隔离；
-- 开发界面走 `http://127.0.0.1:5180/`（`DEV_WEB_PORT` 可覆盖），Vite 代理 `/api/v1`、`/events`；token 只在 hub 首次启动打印，浏览器 sessionStorage 丢了就重置 `.dev/data`；
+- 开发界面走 `http://127.0.0.1:5180/`（`DEV_WEB_PORT` 可覆盖），Vite 代理 `/api/v1`、`/events`；token 只在 hub 首次启动打印，浏览器 localStorage 丢了就重置 `.dev/data`；
 - 不开 Vite、只想验证构建产物时：`./bin/agent-groups --data-dir ./.dev/data --web-dir ./web/dist`（`--web-dir` 仅开发用；默认加载编译期 `go:embed` 的 SPA，不存在时返回 503 `WEB_NOT_BUILT`）。
 
 ### 2.2 分布式执行节点（ag-node）
@@ -76,7 +76,7 @@ Hub 与执行节点可以分机部署：Node 主动出站 `wss://<hub>/api/v1/no
 
 ## 4. Token 管理
 
-- **boss token**：首次启动打印一次，浏览器存 sessionStorage；设置页可轮换（旧 token 立即失效，浏览器会写入新 token）；
+- **boss token**：首次启动打印一次（journal/终端里的 `open:` 链接优先用 `server.public_url`，未配置时才是本机 `127.0.0.1`），浏览器存 localStorage（跨标签页/重启保留）；设置页可轮换（旧 token 立即失效，浏览器会写入新 token）；
 - **agent token**：创建 leader 时自动生成，供该 agent 调 MCP；运行时由平台注入环境变量，人不需要管；
 - **token 丢失**：当前版本**没有 CLI 找回/重置**（只存哈希）；如果既无法登录也不记得 token，只能重置数据目录（见 §9）。
 - token 不进日志、不写进 config.toml；自动 git 也不会提交它。

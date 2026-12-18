@@ -4,7 +4,7 @@ import { go, hubState, openShell } from '../helpers.mjs';
 // B8/T1 (Stage 4): the single hub binary serves the embedded SPA itself — no
 // Vite dev server involved. Checks index shell, hashed assets, client-side
 // deep routes, JSON 404 for unknown API paths, and a real browser session on
-// the hub origin (sessionStorage token survives a hard reload of a deep route).
+// the hub origin (localStorage token survives a hard reload and new tabs).
 test('T1 embedded SPA served by the hub binary: assets, deep routes and 4 nav entries', async ({ page, request }) => {
   const hub = hubState();
 
@@ -61,9 +61,45 @@ test('T1 embedded SPA served by the hub binary: assets, deep routes and 4 nav en
   await expect(page.getByTestId('nodes-section')).toBeVisible({ timeout: 20_000 });
 
   // A hard reload of the deep route keeps the SPA working (token in
-  // sessionStorage, server falls back to index.html).
+  // localStorage, server falls back to index.html).
   await page.reload({ waitUntil: 'domcontentloaded' });
   await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('settings-panel')).toBeVisible({ timeout: 20_000 });
   expect(page.url()).toContain('/settings/nodes');
+});
+
+// A boss opening the hub in a second tab (or after a browser restart) must not
+// be sent back to the token gate: the token lives in localStorage, while
+// sessionStorage is per-tab and would look like a lost/rotated boss token.
+test('T1b boss login survives a new tab without re-entering the token', async ({ page, context }) => {
+  const hub = hubState();
+  await openShell(page);
+  const second = await context.newPage();
+  await second.goto(`${hub.baseURL}/leaders`, { waitUntil: 'domcontentloaded' });
+  await expect(second.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
+  await expect(second.getByTestId('access-gate')).toHaveCount(0);
+  expect(second.url()).not.toMatch(/[?&]token=/);
+  await second.reload({ waitUntil: 'domcontentloaded' });
+  await expect(second.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
+  await second.close();
+});
+
+// A page load that lands while the hub is restarting (deploy) must retry
+// /meta instead of dropping a valid stored token to the AccessGate.
+test('T1c transient meta failure at boot retries instead of showing the token gate', async ({ page }) => {
+  await openShell(page);
+  let aborted = 0;
+  await page.route('**/api/v1/meta', async (route) => {
+    if (aborted < 2) {
+      aborted += 1;
+      await route.abort('failed');
+      return;
+    }
+    await route.continue();
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
+  await expect(page.getByTestId('access-gate')).toHaveCount(0);
+  expect(aborted).toBe(2);
+  await page.unroute('**/api/v1/meta');
 });

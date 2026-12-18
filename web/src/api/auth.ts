@@ -3,27 +3,53 @@ import { ref } from 'vue'
 /**
  * Boss access token plumbing (D3 §3.1).
  *
- * Flow: the hub prints an access URL once (`http://127.0.0.1:4517/?token=...`).
- * We move the token into sessionStorage and immediately strip it from the
+ * Flow: the hub prints an access URL once (`https://.../?token=...`).
+ * We move the token into localStorage and immediately strip it from the
  * address bar with history.replaceState, so refresh/back never re-exposes it.
+ * localStorage keeps the login across tabs and browser restarts (a hub restart
+ * or deploy must not look like a lost/rotated token); sessionStorage remains a
+ * mirror/fallback for environments where localStorage is unavailable and for
+ * tabs that still hold a pre-upgrade session token.
  */
 
 const TOKEN_KEY = 'ag.boss.token'
 
 function readStorage(): string {
   try {
-    return sessionStorage.getItem(TOKEN_KEY) ?? ''
+    const fromLocal = localStorage.getItem(TOKEN_KEY)
+    if (fromLocal) return fromLocal
   } catch {
-    return ''
+    // localStorage disabled: fall back to the session mirror below.
   }
+  try {
+    const fromSession = sessionStorage.getItem(TOKEN_KEY)
+    if (fromSession) {
+      // Migrate a tab holding a pre-upgrade session-only token.
+      try {
+        localStorage.setItem(TOKEN_KEY, fromSession)
+      } catch {
+        // keep using sessionStorage when localStorage is unavailable.
+      }
+      return fromSession
+    }
+  } catch {
+    // sessionStorage unavailable.
+  }
+  return ''
 }
 
 function writeStorage(value: string): void {
   try {
+    if (value) localStorage.setItem(TOKEN_KEY, value)
+    else localStorage.removeItem(TOKEN_KEY)
+  } catch {
+    // Private mode with localStorage disabled: sessionStorage mirror below.
+  }
+  try {
     if (value) sessionStorage.setItem(TOKEN_KEY, value)
     else sessionStorage.removeItem(TOKEN_KEY)
   } catch {
-    // Private mode with sessionStorage disabled: keep the in-memory token only.
+    // Storage disabled: keep the in-memory token only.
   }
 }
 
@@ -58,8 +84,22 @@ export function setAuthToken(token: string): void {
 }
 
 export function clearAuthToken(): void {
+  const rejected = authToken.value
   authToken.value = ''
-  writeStorage('')
+  // Only drop a stored token that is the one that failed: another tab may have
+  // rotated to a newer token in the meantime, and that must survive.
+  try {
+    const stored = localStorage.getItem(TOKEN_KEY)
+    if (stored !== null && (!rejected || stored === rejected)) localStorage.removeItem(TOKEN_KEY)
+  } catch {
+    // ignore
+  }
+  try {
+    const stored = sessionStorage.getItem(TOKEN_KEY)
+    if (stored !== null && (!rejected || stored === rejected)) sessionStorage.removeItem(TOKEN_KEY)
+  } catch {
+    // ignore
+  }
 }
 
 /** Access URL to show/copy on the settings page. */

@@ -7,7 +7,7 @@ import { useSessionStore } from '../stores/session'
  *
  * The real session logic lives in `stores/session` + `api/auth`:
  * - `?token=` is consumed once on boot and stripped from the URL;
- * - a successful token is stored in sessionStorage and unlocks the shell;
+ * - a successful token is stored in localStorage and unlocks the shell;
  * - a 401 / revoked token falls back here with the store-owned error copy.
  */
 const session = useSessionStore()
