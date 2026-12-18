@@ -65,6 +65,14 @@ func (a *App) CreateLeaderBy(ctx context.Context, actorID string, in shared.Crea
 			return shared.CreateAgentResult{}, nerr
 		}
 		nodeID = node.ID
+		// Fail fast: a leader whose node does not advertise its runtime cannot
+		// ever start (validateNodeForStart would reject it later). Catch it at
+		// creation instead of failing on the first message.
+		if in.Runtime != "" && !nodeHasRuntime(node, in.Runtime) {
+			return shared.CreateAgentResult{}, shared.NewError(shared.CodeRuntimeUnavailable,
+				"runtime \""+in.Runtime+"\" is not available on node \""+node.Name+"\"").
+				WithHint("choose a node that advertises this runtime, or install/login the runtime on that node")
+		}
 	}
 	roomID := id.New("room")
 	// M7: every leader owns one shared office room (leader + its niuma only;
@@ -312,6 +320,8 @@ func (a *App) StartAgent(ctx context.Context, agentID string) (shared.Agent, err
 		return shared.Agent{}, internal(err)
 	}
 	if err := a.runtime.Spawn(ctx, spec); err != nil {
+		a.setLastError(agentID, err.Error())
+		a.log.Warn("agent spawn failed", "agentId", agentID, "error", err)
 		_ = a.store.UpdateAgentStatus(ctx, agentID, shared.AgentError, "", nowString())
 		a.publishAgentStatus(ctx, agentID, "spawn failed")
 		if e, ok := shared.AsError(err); ok {
@@ -510,6 +520,11 @@ func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, 
 	})
 	if err != nil {
 		return shared.AgentDetail{}, internal(err)
+	}
+	// The in-memory broker cache is not covered by the DB transaction: drop it
+	// too so a later auto-wake cannot resurrect the old runtime's session id.
+	if runtimeChanged && a.broker != nil {
+		a.broker.ForgetSession(agentID)
 	}
 	detail, detailErr := a.GetAgentDetail(ctx, agentID)
 	if detailErr != nil {

@@ -402,8 +402,9 @@ func TestExecutorSeqCheckpointAcrossRestart(t *testing.T) {
 		t.Fatalf("rejected seq3 advanced checkpoint: %+v", p2)
 	}
 
-	// hub.agent.start revives it (persisted session fallback); then seq 3 applies.
-	sa := dispatchAck(t, exec2, startFrame("cmd_rs_start2", "restart-seq", nodewire.AgentSpec{AgentID: "restart-seq", Runtime: "fake", Token: token}))
+	// hub.agent.start revives it with the session id carried by the hub spec
+	// (the node no longer fills an empty spec.SessionID from its own cache).
+	sa := dispatchAck(t, exec2, startFrame("cmd_rs_start2", "restart-seq", nodewire.AgentSpec{AgentID: "restart-seq", Runtime: "fake", Token: token, SessionID: "sess-restart-seq"}))
 	if sa.ErrorCode != "" || sa.ProcessState != nodewire.ProcessStateActive || sa.SessionID != "sess-restart-seq" {
 		t.Fatalf("start after restart ack = %+v", sa)
 	}

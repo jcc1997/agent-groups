@@ -268,6 +268,8 @@ func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.handleCreateSession(w, r)
 	case len(parts) == 2 && parts[0] == "session" && r.Method == http.MethodGet:
 		s.handleGetSession(w, r, parts[1])
+	case len(parts) == 3 && parts[0] == "session" && parts[2] == "model" && r.Method == http.MethodPost:
+		s.handleSessionModel(w, r, parts[1])
 	case len(parts) == 3 && parts[0] == "session" && parts[2] == "prompt" && r.Method == http.MethodPost:
 		s.handlePrompt(w, r, parts[1])
 	case len(parts) == 3 && parts[0] == "session" && parts[2] == "interrupt" && r.Method == http.MethodPost:
@@ -283,6 +285,24 @@ func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// handleSessionModel mirrors POST /api/session/{id}/model (session.switchModel):
+// 204 on success. The fake records the switch so tests can assert it.
+func (s *fakeServer) handleSessionModel(w http.ResponseWriter, r *http.Request, sid string) {
+	var req struct {
+		Model struct {
+			ID         string `json:"id"`
+			ProviderID string `json:"providerID"`
+		} `json:"model"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Model.ID == "" || req.Model.ProviderID == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"_tag":"InvalidRequestError","message":"model is required"}`))
+		return
+	}
+	s.record(record{"type": "session_model_switch", "sessionID": sid, "id": req.Model.ID, "providerID": req.Model.ProviderID})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *fakeServer) handleCreateSession(w http.ResponseWriter, r *http.Request) {

@@ -200,3 +200,27 @@ secretary 权限（req_…49a55eb4）也不阻塞 leader 自举（leader 可代�
 - `node snapshot` 噪声（可顺手修）。
 
 这些留着正好作为自举团队的第一批真实任务；本页不代做。
+
+## 7. 实施记录（2026-12-18，commit 见 git）
+
+已按 §5 的 P0 范围落地代码（未纳入非阻塞 14 条）：
+
+- **R1 session 生命周期**
+  - `internal/app/node_broker.go`：新增 `ForgetSession(agentID)`；删除 `autoWakeAgent` 里「spec.SessionID 为空 → 用 broker 缓存回填」的兜底。
+  - `internal/app/agents.go` / `m7_agents.go`：切 runtime（清 session 的同一事务后）与 `reset-session` 时同时清 broker 缓存。
+  - `internal/node/executor.go`：`handleStart` 不再用 `st.sessionID` 回填空的 `spec.SessionID`（hub 的 `agents.session_id` 为单一真源；node 重启的 resume 依赖 hub spec 携带 session）。
+  - `internal/runtime/adapters/claude/claude.go`：`useResume` 改为 `persisted || transcriptExists()`（刚用 `--session-id` 建、还没跑过 turn 的「空 session」不再被 `--resume` 打成 `RESUME_FAILED`）；启动期 `RESUME_FAILED` 会**换新 UUID 的 fresh session 重试一次**（不再 6 次 crash 退避 → error）；`Ready.Resumed` 改为实际是否 resume。
+  - `internal/runtime/adapters/opencode/opencode.go`：resume 已有 session 后调用 `POST /api/session/{id}/model`（session.switchModel），让改 model 对已有 session 生效（不再只有新建 session 才用新 model）；fake server 增加该路由。
+  - 改测试：node 的「重启后从 state.json 恢复 session」改为「hub spec 带 session」；新增 `TestExecutorStartEmptySessionDoesNotReuseCachedSession`、Claude fresh/resume-fallback 两个用例、OpenCode resume 断言 `session_model_switch`。
+- **R2 节点 runtime**
+  - `web/src/components/leader/CreateLeaderDialog.vue`：runtime 选项改为所选 node 的 `capabilities.runtimes`（保留无 nodes 时的旧回退）；节点无 runtime / 无在线节点有明确提示；切 node/runtime 时清空 model。
+  - `internal/app/agents.go`（CreateLeaderBy）与 `team.go`（CreateNiuma）：node 必须上报该 runtime，否则创建时直接 `RUNTIME_UNAVAILABLE`（fly fast，不再建出永远起不来的 agent）。
+  - 改 `placement_test`：创建期即拒；保留「offline node 可创建、start 才拒」。
+- **R3 权限默认**
+  - `internal/domain/agents/config.go`：`Config.PermissionMode` / `Effective.PermissionMode`（`workspace-write|danger-full-access|read-only`，可显式配置，带校验）；`platformDefaults` 对 **leader 与 niuma 默认 `danger-full-access`**，**secretary 仍 `workspace-write`**；`buildAgentSpec` 用 effective 值；`effectiveConfigJSON` 带 `permissionMode`；新增 `TestPermissionModeDefaults`。
+  - 说明：`permissionMode` 已经是 config 字段，可通过 `PATCH /api/v1/agents/{id}/config` 设置/降级；UI 的权限模式切换与「被降级提示」未做（非阻塞，后续）。
+- **R4 故障可见**
+  - `internal/app/last_error.go`（新）：per-agent 内存 `lastError`（事件报错的 message + at）；`runtime_events.go` 的 `status=error` 事件 / `StartAgent` spawn 失败时记录并 `log.Warn`；`ready/idle` 清除；`decorateAgent` → `shared.Agent.LastError`（`GET /api/v1/agents/{id}` 可见）；delivery 失败文字带原因（`agent is error: <lastError>`）。
+  - 说明：内存态（hub 重启清空），不在 DB；够定位即可，未新增 schema v10。
+- **门禁**：`make check` → PR gate OK（R1–R4 全部单测绿）；更新后的 app/node/claude/opencode 测试均过。
+- **未做 / 待 boss**：`v1.0.0-4-gde59d76-mcpfix` 的源码改动还在 chenmengnan 那台机器上（未 push），我们无法取回；部署时会以下列基线决定（见下）。`runtime-ui` 半截 gz 未处理。

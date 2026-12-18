@@ -187,19 +187,77 @@ func TestClaudeIdleSteerDegradesExplicitly(t *testing.T) {
 	}
 }
 
-func TestClaudeResumeFailureIsFatal(t *testing.T) {
+// A session id from the hub can point at a conversation Claude no longer has
+// (e.g. a session created with --session-id that never ran a turn). The adapter
+// must start it fresh instead of dying with RESUME_FAILED and entering the
+// supervisor retry loop (the Funny Sam bug).
+func TestClaudeMissingTranscriptStartsFresh(t *testing.T) {
 	fake := testutil.Build(t, "internal/runtime/adapters/claude/testdata/fakeclaude")
 	testutil.InstallFakeCLI(t, fake, "claude")
 	t.Setenv("FAKE_CLAUDE_RESUME_FAIL", "1")
+	t.Setenv("HOME", t.TempDir())
 	harness, _ := startClaude(t, func(cfg *claude.Config) {
 		cfg.SessionID = "sess-gone"
 	})
-	fatal := harness.WaitFrame(t, 15*time.Second, func(frame *adapterproto.Frame) bool { return frame.Type == "fatal" })
-	if fatal.Error == nil || fatal.Error.Code != "RESUME_FAILED" {
-		t.Fatalf("fatal error = %v, want RESUME_FAILED", fatal.Error)
+	ready := waitReady(t, harness, "sess-gone")
+	if ready.Resumed {
+		t.Fatalf("ready.resumed = true, want false (fresh session)")
 	}
-	if err := harness.WaitExit(t, 10*time.Second); err == nil {
-		t.Fatalf("adapter should exit non-zero on resume failure")
+	harness.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := harness.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
+	}
+}
+
+// When a transcript exists but Claude still says the conversation is gone
+// (deleted/corrupt/cwd changed), the adapter retries once with a fresh session
+// under the same id instead of reporting RESUME_FAILED.
+func TestClaudeResumeFailureFallsBackToFreshSession(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/claude/testdata/fakeclaude")
+	testutil.InstallFakeCLI(t, fake, "claude")
+	t.Setenv("FAKE_CLAUDE_RESUME_FAIL", "1")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	agentDir := t.TempDir()
+	t.Setenv("AG_AGENT_DIR", agentDir)
+	resolved, err := filepath.EvalSymlinks(agentDir)
+	if err != nil {
+		t.Fatalf("eval symlinks: %v", err)
+	}
+	var slug strings.Builder
+	for _, r := range resolved {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			slug.WriteRune(r)
+		} else {
+			slug.WriteByte('-')
+		}
+	}
+	dir := filepath.Join(home, ".claude", "projects", slug.String())
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatalf("mkdir transcript dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sess-gone.jsonl"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatalf("write transcript: %v", err)
+	}
+	cfg := claude.Config{Config: adapterproto.Config{
+		AgentID: "ag-claude-test", Runtime: "claude", Model: "haiku",
+		Cwd: agentDir, SessionID: "sess-gone", PermissionMode: "workspace-write",
+	}}
+	adapter, err := claude.New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	harness := testutil.StartAdapter(t, adapter.Run)
+	ready := waitReady(t, harness, "")
+	if ready.Resumed {
+		t.Fatalf("ready.resumed = true after fallback, want false")
+	}
+	if ready.SessionID == "" || ready.SessionID == "sess-gone" {
+		t.Fatalf("fallback should rotate to a fresh session id, got %q", ready.SessionID)
+	}
+	harness.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := harness.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
 	}
 }
 

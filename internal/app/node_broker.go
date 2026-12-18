@@ -253,6 +253,17 @@ func (b *nodeBroker) SessionID(agentID string) string {
 	return b.sessions[agentID]
 }
 
+// ForgetSession drops the last session id remembered for agentID. The hub's
+// agents.session_id column is the single source of truth: when the hub clears
+// a session (reset-session, runtime switch) the broker must not resurrect the
+// old id through its in-memory cache — that is how a Claude UUID once got
+// handed to OpenCode (POST /api/session 400) after a runtime switch.
+func (b *nodeBroker) ForgetSession(agentID string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.sessions, agentID)
+}
+
 // RuntimeVersion reports the last runtime version the node reported for agentID.
 func (b *nodeBroker) RuntimeVersion(agentID string) string {
 	b.mu.Lock()
@@ -830,12 +841,12 @@ func (a *App) autoWakeAgent(ctx context.Context, agentID, reason string) error {
 	if serr != nil {
 		return serr
 	}
-	if strings.TrimSpace(spec.SessionID) == "" {
-		// Fall back to the last session id the node reported for this agent.
-		if sid := a.broker.SessionID(agentID); sid != "" {
-			spec.SessionID = sid
-		}
-	}
+	// NOTE: no broker-session fallback here. The DB (agents.session_id) is the
+	// single source of truth for resuming; buildAgentSpec already carries it.
+	// Falling back to b.sessions could resurrect a session the hub had just
+	// cleared (runtime switch / reset-session) — the failure that turned
+	// Funny Sam's Claude UUID into an OpenCode "Expected a string starting
+	// with ses" 400 loop.
 	if err := a.runtime.Spawn(ctx, spec); err != nil {
 		if se, ok := shared.AsError(err); ok && se.Code == "NODE_ACK_TIMEOUT" {
 			return shared.NewError(shared.CodeWakeTimeout,

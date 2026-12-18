@@ -60,12 +60,16 @@ type Permissions struct {
 // Config is the stored per-agent config JSON (agent_configs.config), the single
 // config source for leaders and niuma (lead ruling Q9; agent.json keeps token only).
 type Config struct {
-	Role         string `json:"role,omitempty"`
-	Runtime      string `json:"runtime,omitempty"`
-	Model        string `json:"model,omitempty"`
-	Provider     string `json:"provider,omitempty"`
-	RoleTemplate string `json:"roleTemplate,omitempty"`
-	Prompt       string `json:"prompt,omitempty"`
+	Role     string `json:"role,omitempty"`
+	Runtime  string `json:"runtime,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	// PermissionMode is the runtime tool-permission mode: workspace-write
+	// (default for secretary: shell asks/denied), danger-full-access (leader /
+	// niuma default: full tools, no per-call approval), read-only.
+	PermissionMode string `json:"permissionMode,omitempty"`
+	RoleTemplate   string `json:"roleTemplate,omitempty"`
+	Prompt         string `json:"prompt,omitempty"`
 	// PersonaTemplateID records which persona template pre-filled Prompt (M9
 	// provenance only, copy-on-create; never read back to sync template edits).
 	PersonaTemplateID   string        `json:"personaTemplateId,omitempty"`
@@ -85,6 +89,7 @@ type Effective struct {
 	Runtime           string
 	Model             string
 	Provider          string
+	PermissionMode    string
 	RoleTemplate      string
 	Prompt            string // role persona (editable); fixed layers are added by compaction
 	PersonaTemplateID string // provenance: persona template id or "none"
@@ -146,6 +151,11 @@ func Validate(cfg Config) *shared.Error {
 	}
 	if cfg.Language != "" && cfg.Language != "zh" && cfg.Language != "en" {
 		return shared.BadArg("language must be zh|en")
+	}
+	switch cfg.PermissionMode {
+	case "", "workspace-write", "danger-full-access", "read-only":
+	default:
+		return shared.BadArg("permissionMode must be workspace-write|danger-full-access|read-only")
 	}
 	if cfg.Permissions.MaxNiuma != nil {
 		if *cfg.Permissions.MaxNiuma < 1 || *cfg.Permissions.MaxNiuma > 20 {
@@ -284,10 +294,20 @@ func EffectiveNiuma(leader, niuma Config) Effective {
 }
 
 func platformDefaults(role string) Effective {
+	// Role-based permission default (2026-12-18): a leader (and the niuma
+	// working for it) must be able to do real work — shell, git clone, tests —
+	// without per-call approval. The old implicit default (manager's
+	// workspace-write) denied shell and blocked the first self-bootstrap step.
+	// Secretary stays on the tighter workspace-write mode.
+	pm := "workspace-write"
+	if role == shared.RoleLeader || role == shared.RoleNiuma {
+		pm = "danger-full-access"
+	}
 	return Effective{
 		Role:             role,
 		RoleTemplate:     shared.RoleTemplateGeneral,
 		Language:         "zh",
+		PermissionMode:   pm,
 		AllowCreateNiuma: role == shared.RoleLeader,
 		MaxNiuma:         shared.DefaultMaxNiuma,
 		RequireApproval:  true,
@@ -306,6 +326,9 @@ func applyConfig(eff *Effective, cfg Config, withSkills bool) {
 	}
 	if cfg.Provider != "" {
 		eff.Provider = cfg.Provider
+	}
+	if cfg.PermissionMode != "" {
+		eff.PermissionMode = cfg.PermissionMode
 	}
 	if cfg.RoleTemplate != "" {
 		eff.RoleTemplate = cfg.RoleTemplate

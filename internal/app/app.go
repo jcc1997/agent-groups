@@ -133,6 +133,11 @@ type App struct {
 	turnsMu sync.Mutex
 	turns   map[string]*turnState
 
+	// lastErrors is the last runtime/spawn failure per agent (diagnostic
+	// projection; cleared on the next healthy ready/turn). See last_error.go.
+	lastErrMu  sync.Mutex
+	lastErrors map[string]agentLastError
+
 	// boardMu serialises whiteboard read-modify-write (content truth is markdown,
 	// D4 §2.2: single-process mutex is the serialization point).
 	boardMu sync.Mutex
@@ -189,6 +194,7 @@ func New(d Deps) *App {
 		turnRecorder:         obs.NewTurnRecorder(filepath.Join(d.DataDir, "logs")),
 		metricsWriter:        obs.NewMetricsWriter(d.DataDir),
 		runtimeFatal:         map[string]int64{},
+		lastErrors:           map[string]agentLastError{},
 		rateWindows:          map[string][]time.Time{},
 		startedAt:            time.Now().UTC(),
 		log:                  logger,

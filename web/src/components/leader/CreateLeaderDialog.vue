@@ -57,7 +57,34 @@ const available = computed<RuntimeInfo[]>(() => {
   const ready = props.runtimes.filter((runtime) => runtime.state === 'ready')
   return ready.length ? ready : props.runtimes
 })
-const options = computed<RuntimeInfo[]>(() => (available.value.length ? available.value : FALLBACK_RUNTIMES))
+
+/** A leader can only run a runtime the selected node advertises: the node's
+ * capabilities.runtimes is the source of truth (not the hub's own detection).
+ * Node capabilities carry id/version/models; merge display name/models from
+ * the hub runtime detection when it knows the runtime. */
+const selectedNode = computed(() => onlineNodes.value.find((node) => node.id === nodeId.value))
+const hasNodeList = computed(() => Array.isArray(props.nodes) && props.nodes.length > 0)
+const nodeRuntimeOptions = computed<RuntimeInfo[]>(() => {
+  const node = selectedNode.value
+  if (!node) return []
+  return node.runtimes.map((cap): RuntimeInfo => {
+    const known = props.runtimes.find((runtime) => runtime.id === cap.id)
+    return {
+      id: cap.id,
+      name: known?.name ?? cap.id,
+      state: 'ready',
+      stateRaw: 'ready',
+      version: cap.version ?? known?.version,
+      models: cap.models?.length ? cap.models : (known?.models ?? []),
+    }
+  })
+})
+const options = computed<RuntimeInfo[]>(() => {
+  if (hasNodeList.value) return nodeRuntimeOptions.value
+  return available.value.length ? available.value : FALLBACK_RUNTIMES
+})
+const selectedNodeHasNoRuntime = computed(() => hasNodeList.value && !!selectedNode.value && nodeRuntimeOptions.value.length === 0)
+const noOnlineNode = computed(() => hasNodeList.value && onlineNodes.value.length === 0)
 const runtimeId = ref('')
 
 const activeRuntime = computed<RuntimeInfo | undefined>(() => {
@@ -78,6 +105,9 @@ watch(
 )
 const modelOptions = computed(() => activeRuntime.value?.models ?? [])
 const model = ref('')
+// Never carry a model (or free-text model) from one runtime/node to another.
+watch(nodeId, () => { model.value = '' })
+watch(runtimeValue, () => { model.value = '' })
 
 const skillsStore = useSkillsStore()
 const selectedSkills = ref<string[]>([])
@@ -132,10 +162,10 @@ onMounted(async () => {
 })
 
 const allUnavailable = computed(
-  () => props.runtimes.length > 0 && props.runtimes.every((runtime) => runtime.state !== 'ready'),
+  () => options.value.length === 0 || options.value.every((runtime) => runtime.state !== 'ready'),
 )
-const noDetection = computed(() => props.runtimes.length === 0)
-const canSubmit = computed(() => !props.submitting && !allUnavailable.value)
+const noDetection = computed(() => !hasNodeList.value && props.runtimes.length === 0)
+const canSubmit = computed(() => !props.submitting && !allUnavailable.value && !noOnlineNode.value)
 
 function submit(): void {
   if (!canSubmit.value) return
@@ -243,7 +273,13 @@ function submit(): void {
           :on-update="updateSkills"
         />
       </div>
-      <p v-if="noDetection" class="dialog-hint">
+      <p v-if="noOnlineNode" class="dialog-hint" data-testid="dialog-no-online-node">
+        当前没有在线的执行节点，无法创建 leader。请先到「设置 → 执行节点」接入或等待节点上线。
+      </p>
+      <p v-else-if="selectedNodeHasNoRuntime" class="dialog-hint" data-testid="dialog-node-no-runtime">
+        所选节点没有上报任何可用 runtime。请选择其他节点，或先在该节点安装 / 登录 runtime 后重新连接。
+      </p>
+      <p v-else-if="noDetection" class="dialog-hint">
         暂无 runtime 检测结果，仍可先创建 leader。
       </p>
       <p v-else-if="allUnavailable" class="dialog-hint">

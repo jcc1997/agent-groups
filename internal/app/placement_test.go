@@ -67,25 +67,22 @@ func TestPlacementCreateWithoutAnyNodeFails(t *testing.T) {
 	}
 }
 
-func TestPlacementStartRequiresOnlineNodeAndRuntime(t *testing.T) {
+func TestPlacementRejectsRuntimeNotOnNodeAtCreateAndRequiresOnlineAtStart(t *testing.T) {
 	env := newNodeModeEnv(t)
 	ctx := context.Background()
 
-	// Online node that does not advertise the agent's runtime.
+	// Online node that does not advertise the agent's runtime: rejected at
+	// creation (fail fast) instead of producing an agent that can never start.
 	dshOnly := addTestNode(t, env, "dsh-only", `{"runtimes":[{"id":"dsh","version":"0.2.2"}]}`, nil)
 	env.app.SetLocalNodeID(dshOnly.ID)
-	r1, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{Name: "缺运行时", Runtime: shared.RuntimeFake})
-	if err != nil {
-		t.Fatalf("create leader: %v", err)
-	}
-	if _, err := env.app.StartAgent(ctx, r1.Agent.ID); err == nil {
-		t.Fatalf("start on node without runtime must fail")
+	if _, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{Name: "缺运行时", Runtime: shared.RuntimeFake}); err == nil {
+		t.Fatalf("create leader with a runtime the node does not advertise must fail")
 	} else if e, ok := shared.AsError(err); !ok || e.Code != shared.CodeRuntimeUnavailable {
-		t.Fatalf("start error = %v, want RUNTIME_UNAVAILABLE", err)
+		t.Fatalf("create error = %v, want RUNTIME_UNAVAILABLE", err)
 	}
-	agent, _, _ := env.store.GetAgent(ctx, r1.Agent.ID)
-	if agent.Status != shared.AgentCreated {
-		t.Fatalf("agent status after runtime rejection = %q, want created", agent.Status)
+	// A runtime the node actually advertises is accepted.
+	if _, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{Name: "匹配运行时", Runtime: "dsh"}); err != nil {
+		t.Fatalf("create leader with advertised runtime: %v", err)
 	}
 
 	// Registered but never-heartbeated (offline) node.

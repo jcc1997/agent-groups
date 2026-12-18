@@ -329,9 +329,13 @@ func (a *App) deliverSystemLocked(ctx context.Context, b *deliveryBatch) {
 	if agent, found, err := a.store.GetAgent(ctx, b.agentID); err == nil && found {
 		switch agent.Status {
 		case shared.AgentStopped, shared.AgentError, shared.AgentArchived:
+			errText := "agent is " + agent.Status
+			if le := a.lastErrorFor(agent.ID); le != "" {
+				errText += ": " + le
+			}
 			a.publish("delivery.failed", map[string]any{
 				"agentId": b.agentID, "roomId": "system", "messages": 0,
-				"error": "agent is " + agent.Status,
+				"error": errText,
 			})
 			return
 		}

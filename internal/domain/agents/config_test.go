@@ -372,3 +372,24 @@ func TestBuiltinSkillsM9ListAndGoal(t *testing.T) {
 		}
 	}
 }
+
+// TestPermissionModeDefaults pins the 2026-12-18 permission policy: leader and
+// niuma default to full tool access (the self-bootstrap blockers), secretary
+// keeps the tighter workspace-write mode; an explicit config value wins.
+func TestPermissionModeDefaults(t *testing.T) {
+	if got := EffectiveLeader(Config{}).PermissionMode; got != "danger-full-access" {
+		t.Fatalf("leader default permissionMode = %q, want danger-full-access", got)
+	}
+	if got := EffectiveLeader(Config{PermissionMode: "workspace-write"}).PermissionMode; got != "workspace-write" {
+		t.Fatalf("leader explicit permissionMode = %q, want workspace-write", got)
+	}
+	if got := EffectiveNiuma(Config{}, Config{}).PermissionMode; got != "danger-full-access" {
+		t.Fatalf("niuma default permissionMode = %q, want danger-full-access", got)
+	}
+	if got := platformDefaults(shared.RoleSecretary).PermissionMode; got != "workspace-write" {
+		t.Fatalf("secretary default permissionMode = %q, want workspace-write", got)
+	}
+	if err := Validate(Config{PermissionMode: "bogus"}); err == nil {
+		t.Fatalf("Validate accepted unknown permissionMode")
+	}
+}

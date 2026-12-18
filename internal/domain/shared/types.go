@@ -206,6 +206,10 @@ type Agent struct {
 	Inherited map[string]bool `json:"inherited,omitempty"`
 	// LastTurn is the last runtime turn outcome (D2 §8.1; projection).
 	LastTurn *LastTurn `json:"lastTurn,omitempty"`
+	// LastError is the most recent runtime/spawn failure message (projection;
+	// in-memory, cleared on the next healthy ready). Lets the UI show WHY an
+	// agent is in status=error instead of the opaque "agent is error".
+	LastError string `json:"lastError,omitempty"`
 	// LastMessage is the last boss-visible message text in the agent's room.
 	LastMessage string `json:"lastMessage,omitempty"`
 	// LastMessageKind is the kind of the latest boss-visible message.

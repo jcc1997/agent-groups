@@ -100,12 +100,14 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 	if nodeID == "" {
 		nodeID = leader.NodeID
 	}
+	var placementNode shared.Node
 	if a.nodeExecution {
 		node, nerr := a.resolveNodeForCreate(ctx, nodeID)
 		if nerr != nil {
 			return shared.WorkerCreated{}, nerr
 		}
 		nodeID = node.ID
+		placementNode = node
 	}
 
 	// task-30: niuma id is the generated slug; the display name is optional and
@@ -121,6 +123,11 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 	rt := firstNonEmpty(in.Runtime, leaderEff.Runtime, leader.Runtime)
 	if !shared.IsRuntime(rt) {
 		return shared.WorkerCreated{}, shared.BadArg("unsupported runtime " + rt)
+	}
+	if a.nodeExecution && !nodeHasRuntime(placementNode, rt) {
+		return shared.WorkerCreated{}, shared.NewError(shared.CodeRuntimeUnavailable,
+			"runtime \""+rt+"\" is not available on node \""+placementNode.Name+"\"").
+			WithHint("choose a node that advertises this runtime, or install/login the runtime on that node")
 	}
 	prompt := strings.TrimSpace(in.Prompt)
 	// M9: an empty niuma prompt is stored empty; effective persona resolution

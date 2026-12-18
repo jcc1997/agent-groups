@@ -184,6 +184,7 @@ type Adapter struct {
 	agentDir    string
 	sessionID   string
 	resumeNext  bool
+	didResume   bool
 	persisted   bool
 	sawRuntime  bool
 	turnTimeout time.Duration
@@ -204,6 +205,9 @@ type Adapter struct {
 	finished     bool
 	exitCode     int
 	fatalMsg     string
+	// resumeFallbackTried bounds the startup RESUME_FAILED → fresh-session
+	// retry to one attempt per adapter process.
+	resumeFallbackTried bool
 }
 
 // New builds a Claude adapter from cfg.
@@ -284,7 +288,7 @@ func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Wr
 	a.emit.Ready(adapterutil.ReadyFrame{
 		Runtime:        Name,
 		SessionID:      a.sessionID,
-		Resumed:        a.cfg.SessionID != "",
+		Resumed:        a.didResume,
 		Model:          a.cfg.Model,
 		Provider:       a.cfg.Provider,
 		RuntimeVersion: a.claudeVersion(),
@@ -462,7 +466,14 @@ func claudePermissionMode(platformMode string) string {
 func (a *Adapter) spawn() error {
 	a.gen++
 	gen := a.gen
-	useResume := a.resumeNext || a.persisted || a.transcriptExists()
+	// A session created with --session-id but never used has no transcript;
+	// `--resume` on it fails with "No conversation found" (RESUME_FAILED) and
+	// strands the agent in the supervisor retry loop. Only resume when there is
+	// something to resume: this process persisted it, or the transcript exists.
+	useResume := a.persisted || a.transcriptExists()
+	if a.resumeNext && !useResume {
+		a.logf("resume requested for session %s but no transcript exists; starting it fresh", a.sessionID)
+	}
 
 	args := []string{
 		"-p",
@@ -528,6 +539,7 @@ func (a *Adapter) spawn() error {
 		return fmt.Errorf("start %s: %w", a.bin, err)
 	}
 	a.resumeNext = false
+	a.didResume = useResume
 	p := &procHandle{gen: gen, cmd: cmd, stdin: pipeIn, stderr: newTailBuffer(8 * 1024), done: make(chan struct{})}
 	a.proc = p
 	adapterutil.WriteAgentPID(a.agentDir, cmd.Process.Pid)
@@ -605,7 +617,7 @@ func (a *Adapter) pumpHub(r io.Reader) {
 
 func (a *Adapter) waitStartup(ctx context.Context) {
 	grace := startupGrace
-	if a.resumeNext {
+	if a.didResume {
 		grace = resumeStartupGrace
 	}
 	// Watching the process' own done channel as well as the buffered exit event
@@ -645,6 +657,30 @@ func (a *Adapter) waitStartup(ctx context.Context) {
 			combined += "; " + drained
 		}
 		if isMissingSession(combined) {
+			// A session id from the hub can point at a conversation Claude no
+			// longer has (a session created with --session-id but never used,
+			// a deleted transcript, a changed cwd). Do not strand the agent in
+			// the supervisor retry loop: try once more with a fresh session
+			// under the same id (--session-id), and only then report failure.
+			if a.didResume && !a.resumeFallbackTried {
+				a.resumeFallbackTried = true
+				freshID, idErr := newUUID()
+				if idErr != nil {
+					a.fatalExit(ctx, "RESUME_FAILED", "fresh session id: "+idErr.Error())
+					return
+				}
+				a.logf("resume failed (%s); retrying with fresh session %s", combined, freshID)
+				a.sessionID = freshID
+				a.didResume = false
+				a.persisted = false
+				a.resumeNext = false
+				if err := a.spawn(); err != nil {
+					a.fatalExit(ctx, "RUNTIME_UNAVAILABLE", err.Error())
+					return
+				}
+				a.waitStartup(ctx)
+				return
+			}
 			a.fatalExit(ctx, "RESUME_FAILED", "configured sessionId cannot be resumed: "+combined)
 			return
 		}

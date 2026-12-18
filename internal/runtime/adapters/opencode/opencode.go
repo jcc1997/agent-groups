@@ -360,6 +360,16 @@ func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Wr
 		a.fatal("SPAWN_FAILED", a.sanitize("create opencode session: "+err.Error()))
 		return a.exitErr()
 	}
+	if a.resumed {
+		// OpenCode keeps the model on the session itself (session_v2.model).
+		// Re-posting /api/session with an existing id returns the session
+		// unchanged, so a changed agent config would otherwise be ignored on
+		// every resumed conversation. session.switchModel changes the model of
+		// the existing session from its next model call on.
+		if err := a.switchSessionModel(ctx); err != nil {
+			a.logf("switch session model failed (continuing): %v", err)
+		}
+	}
 	a.sseCtx, a.sseCancel = context.WithCancel(context.Background())
 	// Subscribe to the SSE event stream BEFORE announcing ready, so a send
 	// accepted immediately after ready can never race ahead of our subscription
@@ -891,6 +901,19 @@ func (a *Adapter) createSession(ctx context.Context) error {
 	}
 	a.sessionID = resp.Data.ID
 	return nil
+}
+
+// switchSessionModel applies the configured model to an existing session
+// (POST /api/session/{id}/model, operationId session.switchModel). The
+// conversation (and its context) is preserved; only the model for the next
+// model call changes.
+func (a *Adapter) switchSessionModel(ctx context.Context) error {
+	path := "/api/session/" + url.PathEscape(a.sessionID) + "/model"
+	body := map[string]any{
+		"model": map[string]any{"id": a.model.Model, "providerID": a.model.Provider},
+	}
+	_, _, err := a.doJSON(ctx, http.MethodPost, path, body, sessionCreateTimeout)
+	return err
 }
 
 // postPrompt enqueues one user message in the session. delivery is "queue"

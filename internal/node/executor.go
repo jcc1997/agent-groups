@@ -650,18 +650,19 @@ func (e *Executor) handleStart(ctx context.Context, commandID string, p nodewire
 	}
 	spec.AgentID = agentID
 
-	// Resume the last known runtime session when the Hub did not include it.
-	// This covers both a repeated start and a start after a Node restart
-	// (state.json keeps sessionId; the spec/token stay in memory only). Also
-	// remember the previous process state: hub.agent.start is the Hub's
+	// Remember the previous process state: hub.agent.start is the Hub's
 	// pre-wake path for a sleeping agent, so the log can report the wake.
+	//
+	// Do NOT fill an empty spec.SessionID from st.sessionID. The hub's
+	// agents.session_id is the single source of truth: a cleared session means
+	// the hub wants a fresh one (reset-session / runtime switch). Falling back
+	// to the node cache made reset-session a no-op and let a Claude UUID leak
+	// into an OpenCode start. Hub restarts still resume because the DB
+	// session_id is included in the spec.
 	prevState := ""
 	e.mu.Lock()
 	if st := e.agents[agentID]; st != nil {
 		prevState = st.processState
-		if strings.TrimSpace(spec.SessionID) == "" && st.sessionID != "" {
-			spec.SessionID = st.sessionID
-		}
 	}
 	e.mu.Unlock()
 

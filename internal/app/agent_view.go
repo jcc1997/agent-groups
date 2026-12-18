@@ -190,12 +190,13 @@ func effectiveConfigJSON(role string, eff agents.Effective) json.RawMessage {
 		skills = append(skills, s.ID)
 	}
 	payload := map[string]any{
-		"role":         role,
-		"runtime":      eff.Runtime,
-		"model":        eff.Model,
-		"roleTemplate": eff.RoleTemplate,
-		"prompt":       eff.Prompt,
-		"skills":       skills,
+		"role":           role,
+		"runtime":        eff.Runtime,
+		"model":          eff.Model,
+		"permissionMode": eff.PermissionMode,
+		"roleTemplate":   eff.RoleTemplate,
+		"prompt":         eff.Prompt,
+		"skills":         skills,
 		// Skills v2: customSkills are legacy-only and no longer rendered.
 		"customSkills":     []any{},
 		"permissions":      perms,
@@ -327,6 +328,7 @@ func (a *App) decorateAgent(ctx context.Context, agent shared.Agent) shared.Agen
 	if lt := a.lastTurn(agent.ID); lt != nil {
 		agent.LastTurn = lt
 	}
+	agent.LastError = a.lastErrorFor(agent.ID)
 	return agent
 }
 
@@ -360,7 +362,7 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 		return runtime.AgentSpec{}, internal(err)
 	}
 	provider := stringField(rawCfg, "provider")
-	permissionMode := stringField(rawCfg, "permissionMode")
+	permissionMode := firstNonEmpty(eff.PermissionMode, stringField(rawCfg, "permissionMode"))
 	effectiveRuntime := firstNonEmpty(eff.Runtime, agent.Runtime)
 	effectiveModel := firstNonEmpty(eff.Model, agent.Model)
 	effectiveProvider := firstNonEmpty(eff.Provider, provider)

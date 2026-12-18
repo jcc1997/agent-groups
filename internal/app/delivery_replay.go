@@ -343,7 +343,11 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 		return replayFailed
 	}
 	if agent.Status == shared.AgentStopped || agent.Status == shared.AgentError || agent.Status == shared.AgentArchived {
-		a.failDeliveryRow(ctx, row, "agent is "+agent.Status, true)
+		errText := "agent is " + agent.Status
+		if le := a.lastErrorFor(agent.ID); le != "" {
+			errText += ": " + le
+		}
+		a.failDeliveryRow(ctx, row, errText, true)
 		return replayFailed
 	}
 

@@ -742,6 +742,12 @@ func TestSessionResumeAcrossRestart(t *testing.T) {
 	if creates[1]["id"] != sid {
 		t.Fatalf("second session_create id = %v, want resumed %s", creates[1]["id"], sid)
 	}
+	// Resuming an existing session must align its stored model with the
+	// current config (OpenCode keeps model on the session itself).
+	switches := recordsOf(recs, "session_model_switch")
+	if len(switches) != 1 || switches[0]["sessionID"] != sid {
+		t.Fatalf("session_model_switch on resume = %s, want one for %s", recordString(t, switches...), sid)
+	}
 	prompts := recordsOf(recs, "prompt")
 	if len(prompts) != 2 || prompts[0]["sessionID"] != sid || prompts[1]["sessionID"] != sid {
 		t.Fatalf("prompts across restart = %s", recordString(t, prompts...))

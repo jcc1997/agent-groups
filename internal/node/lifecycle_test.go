@@ -427,8 +427,10 @@ func TestExecutorStatePersistenceAcrossRestart(t *testing.T) {
 		t.Fatalf("deliver after restart called SendWithRequestID (%d)", stub2.recordSendCount())
 	}
 
-	// hub.agent.start with no sessionId falls back to the persisted session.
-	sack := dispatchAck(t, exec2, startFrame("cmd_persist_2", "persist-agent", nodewire.AgentSpec{AgentID: "persist-agent", Runtime: "fake"}))
+	// On restart the hub's sessionId (its agents.session_id is the single source
+	// of truth) is carried in the start spec; the node no longer invents a
+	// session id from its cache when the hub sends an empty one.
+	sack := dispatchAck(t, exec2, startFrame("cmd_persist_2", "persist-agent", nodewire.AgentSpec{AgentID: "persist-agent", Runtime: "fake", SessionID: "sess-persist-agent"}))
 	if sack.ErrorCode != "" || sack.ProcessState != nodewire.ProcessStateActive || sack.SessionID != "sess-persist-agent" {
 		t.Fatalf("start after restart ack = %+v", sack)
 	}
@@ -684,5 +686,33 @@ func TestRunWSSnapshotFramesAndHello(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("RunWS did not return after cancel")
+	}
+}
+
+// TestExecutorStartEmptySessionDoesNotReuseCachedSession pins the hub-is-source-
+// of-truth rule: after the hub clears an agent's session (reset-session /
+// runtime switch) it sends an empty SessionID; the node must NOT fill it from
+// its cached st.sessionID (the old wrong-runtime-UUID bug).
+func TestExecutorStartEmptySessionDoesNotReuseCachedSession(t *testing.T) {
+	stub := newStubBackend()
+	exec := newExecutor(stub, t.TempDir(), t.TempDir(), "test-version", testLogger())
+	t.Cleanup(func() { _ = exec.Close() })
+
+	a1 := dispatchAck(t, exec, startFrame("cmd_empty_1", "fresh-agent", nodewire.AgentSpec{AgentID: "fresh-agent", Runtime: "fake"}))
+	if a1.ErrorCode != "" || a1.SessionID != "sess-fresh-agent" {
+		t.Fatalf("first start ack = %+v", a1)
+	}
+	if sa := dispatchAck(t, exec, stopFrame("cmd_empty_2", "fresh-agent")); sa.ErrorCode != "" {
+		t.Fatalf("stop ack = %+v", sa)
+	}
+
+	// Hub cleared the session: spec.SessionID is empty → fresh session expected.
+	a2 := dispatchAck(t, exec, startFrame("cmd_empty_3", "fresh-agent", nodewire.AgentSpec{AgentID: "fresh-agent", Runtime: "fake"}))
+	if a2.ErrorCode != "" {
+		t.Fatalf("second start ack = %+v", a2)
+	}
+	last := stub.spawns[len(stub.spawns)-1]
+	if last.SessionID != "" {
+		t.Fatalf("start with empty SessionID reused cached session %q (must be fresh)", last.SessionID)
 	}
 }

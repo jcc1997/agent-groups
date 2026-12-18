@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"agent-groups/internal/domain/agents"
@@ -43,6 +44,16 @@ func (a *App) handleRuntimeEvent(ctx context.Context, ev runtime.Event) {
 	status := agents.StatusFromRuntimeEvent(string(ev.Type), ev.Status)
 	if status == "" {
 		return
+	}
+	if status == shared.AgentError {
+		msg := strings.TrimSpace(ev.Error)
+		if msg == "" {
+			msg = "runtime error (no detail reported)"
+		}
+		a.setLastError(ev.AgentID, msg)
+		a.log.Warn("agent runtime error", "agentId", ev.AgentID, "error", msg)
+	} else if status == shared.AgentIdle || status == shared.AgentRunning {
+		a.clearLastError(ev.AgentID)
 	}
 	dbCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

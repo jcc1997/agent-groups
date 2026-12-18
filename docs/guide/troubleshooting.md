@@ -27,7 +27,7 @@
 | 创建 leader 后启动失败（RUNTIME_UNAVAILABLE / READY_TIMEOUT） | `<data>/agents/<id>/host.log`（DSH）或 `driver.log` / `agent.pid` | 确认 CLI 可执行、已登录/已配置 key；看日志尾部错误码 |
 | 发消息后 leader 一直不回 | leader 状态、是否 running；是否 fake runtime | 确认 leader 已启动；fake runtime 需 `AG_E2E_FAKE_RUNTIME=1`；看 hub 日志和该 agent 日志 |
 | 真实模型回合报鉴权错误 | provider 凭据环境变量 | DSH：`OPENCODE_GO_API_KEY` / `OPENCODE_API_KEY` / `DEEPSEEK_API_KEY` 等（provider 名 → `<PROVIDER>_API_KEY`）；Claude/Codex：先在终端完成登录 |
-| OpenCode 工具被拒（bash/shell、敏感文件、workspace 外读写） | 权限模式与 session permission ruleset | 默认 `workspace-write` 拒绝 bash/shell 与敏感读取/workspace 外读写，属于预期安全边界；确需 shell 时显式改用 `danger-full-access`（敏感读取仍拒绝），看 `adapter-<agentId>.log` 的 `permission` 记录；见 [runtime.md](../runtime.md) 与 [m10-closeout.md](../stage5/m10-closeout.md) |
+| OpenCode 工具被拒（bash/shell、敏感文件、workspace 外读写） | 权限模式与 session permission ruleset | **leader / niuma 自 2026-12-18 起默认 `danger-full-access`**（全工具含 shell，无需逐次审核；敏感读取仍 deny）；**secretary 默认 `workspace-write`**（bash/shell 需 ask/被拒）。可显式配置 `permissionMode`（`workspace-write` / `danger-full-access` / `read-only`）降级；看 `adapter-<agentId>.log` 的 `permission` 记录；见 [runtime.md](../runtime.md) 与 [m10-closeout.md](../stage5/m10-closeout.md) |
 | Pi 检测不到 | PATH / 安装位置 | 安装 `pi` CLI；平台会额外检查常见安装路径 |
 | agent 老崩溃 | 崩溃退避与 `fatal` 错误 | 看 agent 日志；修复后重新启动该 leader（状态 error/stalled 时可手动重启） |
 
