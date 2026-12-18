@@ -956,6 +956,55 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   padding: var(--space-1) var(--space-2);
 }
 .requirement-status-pill.done { color: var(--green); }
+.owner-state-chip,
+.requirement-inflight-chip {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 1.4;
+  padding: 2px 6px;
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.owner-state-chip.owner-tone-ok { color: var(--green); }
+.owner-state-chip.owner-tone-warn { color: var(--amber); }
+.owner-state-chip.owner-tone-bad { color: var(--red); }
+.owner-state-chip.owner-tone-muted { color: var(--muted); }
+.requirement-inflight-chip { color: var(--amber); border-color: var(--amber); }
+.requirement-inflight-chip.protected { color: var(--red); border-color: var(--red); }
+.requirement-owner-note {
+  display: grid;
+  gap: var(--space-1-5);
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3) var(--space-3-5);
+  border: 1px solid var(--hair);
+  border-left: 3px solid var(--muted);
+  border-radius: 8px;
+  background: var(--sheet-2);
+}
+.requirement-owner-note.tone-danger { border-left-color: var(--red); }
+.requirement-owner-note.tone-warn,
+.requirement-owner-note.tone-claim { border-left-color: var(--amber); }
+.requirement-owner-note.tone-info { border-left-color: var(--copper); }
+.requirement-owner-note-title { font-size: 12px; font-weight: 600; color: var(--ink); }
+.requirement-owner-note p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.requirement-owner-note code {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--ink);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .requirement-facts {
   display: grid;
   gap: var(--space-0-25);
@@ -1398,6 +1447,8 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .requirement-tree-title:hover { color: var(--copper); }
 .requirement-tree-owner { display: inline-flex; align-items: center; gap: var(--space-1-5); color: var(--muted); font-size: 11px; }
 .requirement-tree-owner .avatar { width: 20px; height: 20px; }
+.requirement-tree-owner--stale { color: var(--copper); }
+.requirement-owner-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1-5); }
 .requirement-tree-count { font-family: var(--mono); font-size: 9px; color: var(--muted); white-space: nowrap; }
 .requirement-tree-detail {
   display: inline-flex;

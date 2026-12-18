@@ -2,6 +2,7 @@
 import { computed, watch } from 'vue'
 import { formatDateTime } from '../../lib/format'
 import { knowledgeFileName } from '../../lib/projectView'
+import { requirementOwnerView } from '../../lib/requirementOwner'
 import { projectStatusLabel, requirementStatusLabel, requirementStatusTone } from '../../lib/status'
 import type { PageProps } from '../../types'
 import BoardContent from '../room/BoardContent.vue'
@@ -215,10 +216,23 @@ function selectKnowledgeFile(path: string): void {
               <span class="requirement-status" :class="requirementStatusTone(req.status)">{{ requirementStatusLabel(req.status) }}</span>
             </span>
             <span class="requirement-card-goal">{{ req.goal || '—' }}</span>
+            <span class="requirement-owner-meta">
+              <span
+                class="owner-state-chip"
+                :class="`owner-tone-${requirementOwnerView(req).statusTone}`"
+                data-testid="requirement-owner-status"
+              >{{ requirementOwnerView(req).statusLabel }}</span>
+              <span
+                v-if="requirementOwnerView(req).inFlight"
+                class="requirement-inflight-chip"
+                :class="{ protected: requirementOwnerView(req).protectedInFlight }"
+                data-testid="requirement-inflight"
+              >{{ requirementOwnerView(req).inFlightLabel }}</span>
+            </span>
             <span class="requirement-card-foot">
               <span class="requirement-card-owner">
                 <Avatar v-if="ownerOf(req)" :name="ownerOf(req)!.name" :seed="ownerOf(req)!.id" size="sm" />
-                {{ ownerOf(req)?.name || '未分配负责人' }}
+                {{ requirementOwnerView(req).ownerLabel }}
               </span>
               <span>查看详情 <Icon name="chevron-right" :size="13" /></span>
             </span>

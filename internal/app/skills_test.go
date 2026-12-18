@@ -85,7 +85,7 @@ func TestSkillRepositoryOwnershipAndAudit(t *testing.T) {
 		t.Fatalf("niuma skill_get: want TOOL_FORBIDDEN, got %v", toolErr)
 	}
 
-	// Tools surface stays the same 65 tools (no role filtering); see wantToolCount.
+	// Tool surface stays at wantToolCount (now 66; no role filtering).
 	if got := len(env.app.ToolSpecs()); got != wantToolCount {
 		t.Fatalf("production tool count = %d, want %d", got, wantToolCount)
 	}
@@ -541,7 +541,7 @@ func wantSkillForbidden(t *testing.T, env *appEnv, actorID, tool string, args ma
 
 // TestSkillPermissionMatrixAndDefaultSelectedLock covers the boss-corrected M9
 // skills permission matrix:
-//   - tool surface stays 65; the five skill_* descriptions name leader/secretary,
+//   - tool surface stays at wantToolCount (66); the five skill_* descriptions name leader/secretary,
 //     the leader-created vs platform-fixed matrix, niuma's limit and boss-only
 //     defaultSelected;
 //   - skill_list/get: leader and secretary read every enabled entry (platform +
@@ -562,7 +562,7 @@ func TestSkillPermissionMatrixAndDefaultSelectedLock(t *testing.T) {
 	secID, _ := env.seedSecretary()
 	niumaID, _, _ := env.spawnWorker(leader1, map[string]any{"name": "开发"})
 
-	// ----- tool surface: still 65; five skill tools stay role-agnostic -----
+	// ----- tool surface: still wantToolCount (66); five skill tools stay role-agnostic -----
 	specs := env.app.ToolSpecs()
 	if len(specs) != wantToolCount {
 		t.Fatalf("production tool count = %d, want %d", len(specs), wantToolCount)

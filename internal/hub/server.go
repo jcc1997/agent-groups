@@ -141,6 +141,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/projects/{id}/knowledge/file", s.requireBoss(http.HandlerFunc(s.handleKnowledgeFile)))
 	mux.Handle("GET /api/v1/requirements", s.requireBoss(http.HandlerFunc(s.handleListRequirements)))
 	mux.Handle("GET /api/v1/requirements/{id}", s.requireBoss(http.HandlerFunc(s.handleGetRequirement)))
+	// Ownership lifecycle: claim/transfer/release happen through the agent
+	// MCP tool requirement_owner (non-Boss, guarded in-flight). The Boss-only
+	// owner endpoint is the override that wins regardless of in-flight state
+	// and requires an explicit reason + scope (audited); the audits endpoint
+	// exposes the ownership trail. Neither issues a bypass token.
+	mux.Handle("POST /api/v1/requirements/{id}/owner", s.requireBoss(http.HandlerFunc(s.handleOverrideRequirementOwner)))
+	mux.Handle("GET /api/v1/requirements/{id}/owner/audits", s.requireBoss(http.HandlerFunc(s.handleRequirementOwnerAudits)))
 	mux.Handle("GET /api/v1/tasks", s.requireBoss(http.HandlerFunc(s.handleListTasks)))
 	mux.Handle("GET /api/v1/tasks/{id}", s.requireBoss(http.HandlerFunc(s.handleGetTask)))
 	mux.Handle("POST /api/v1/requirements/{id}/cancel", s.requireBoss(http.HandlerFunc(s.handleCancelRequirement)))
