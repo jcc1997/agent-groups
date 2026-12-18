@@ -138,6 +138,8 @@ max_per_agent_mb = 200  # 单个 agent 的 Hub 本地回退 tmp 上限
 | **Pi** | 安装 `pi` CLI + 提供 provider 凭据环境变量 | 当前开发机未安装/未配置，真机回合待补验收 |
 | **OpenCode** | 安装 `opencode` CLI（v2，`opencode --version` 应输出 `opencode v2.x`，M10 实测 v2.6.0）；**免费模型无需登录/API Key** | 每 agent 常驻 `opencode serve --stdio --port 0 --hostname 127.0.0.1`（v2 HTTP+SSE；随机 loopback 端口 + 随机 password），隔离 OpenCode home（`<nodeData>/agents/<id>/opencode-home`）与 `opencode/opencode.json`（0600）；默认空 model 使用免费 `opencode/deepseek-v4.1-flash-free`，model 可写 `provider/model` 或裸模型名（provider 缺省 `opencode`）；**不读取**全局 `opencode auth login` 登录态，付费 provider 凭据用 hub/node 环境变量（如 `OPENCODE_API_KEY`、`DEEPSEEK_API_KEY`、`ANTHROPIC_API_KEY`）；**已符合常驻标准（M10 完成）；`opencode run` 路径已删除，不保留 fallback**；leader/niuma 默认 `danger-full-access`（全工具含 shell、无需逐次审核；敏感读取仍 deny），secretary 默认 `workspace-write` 拒绝 bash/shell；`permissionMode` 可显式配置/降级；细节见 [runtime.md](../runtime.md)（[runtime 接入标准](../runtime-integration-standard.md)、[history.md](../history.md)） |
 
+权限模式（所有 runtime）：leader/niuma 默认 `danger-full-access`（产品决策：需直接 shell/git/测试，不能逐次等待审批），secretary 默认 `workspace-write`；`permissionMode` 可显式配置为 `workspace-write` / `danger-full-access` / `read-only`，受限模式不被缺省提升。Claude / Codex / OpenCode 的映射、风险取舍与 fake CLI 参数级证据见 [runtime.md](../runtime.md)。
+
 模型选择：创建 leader 时可填 model（留空用 runtime 默认；OpenCode 留空 = 免费默认 `opencode/deepseek-v4.1-flash-free`）；每个 runtime 自己负责模型/provider 路由。
 
 **开发/演示**：`AG_E2E_FAKE_RUNTIME=1` 会在 `/meta` 暴露一个 `fake` runtime（进程内假 agent，走完整消息/审批/验收链路，不调模型）。

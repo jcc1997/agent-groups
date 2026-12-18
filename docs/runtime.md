@@ -4,8 +4,8 @@ Agent Groups 支持的 runtime 及当前状态。接入规范见 [runtime-integr
 
 | Runtime | 接入方式（当前标准） | 状态 | 备注 |
 |---|---|---|---|
-| **Claude Code** | 长驻 `claude -p --input-format stream-json --output-format stream-json` | 已符合常驻标准 | 使用本机 `claude` CLI 登录态；per-agent workspace |
-| **Codex** | 长驻 `codex app-server` JSON-RPC | 已符合常驻标准 | `codex login`；每 agent 独立 `CODEX_HOME`，只读复制用户配置 |
+| **Claude Code** | 长驻 `claude -p --input-format stream-json --output-format stream-json` | 已符合常驻标准 | 使用本机 `claude` CLI 登录态；per-agent workspace；权限模式映射见下 |
+| **Codex** | 长驻 `codex app-server` JSON-RPC | 已符合常驻标准 | `codex login`；每 agent 独立 `CODEX_HOME`，只读复制用户配置；thread sandbox 跟随权限模式（见下） |
 | **Pi** | 长驻 `pi --mode rpc` | 已接入（常驻 driver）；真机回合尚未补齐验收 | provider 凭据走 hub/node 环境变量 |
 | **DSH** | 长驻 DSH Host + plugin（Unix socket） | 已符合常驻标准 | 由 DSH 插件控制面连接；per-agent `DSH_HOME`；provider 凭据走环境 |
 | **OpenCode** | 长驻 `opencode serve --stdio --port 0 --hostname 127.0.0.1`（v2 HTTP API + SSE） | 已符合常驻标准（M10 完成，`c8fbab9`） | 见下方「OpenCode 现状」 |
@@ -19,6 +19,14 @@ Agent Groups 支持的 runtime 及当前状态。接入规范见 [runtime-integr
 - **Node 放置**：Node 通过 `node` 子命令运行并上报 runtime 能力；只有装了对应 CLI 的 Node 才出现在可放置列表。单机模式 Hub 自动拉起本机 Node。
 - **模型/provider**：创建或配置 agent 时填写；空 model 使用 runtime 默认（OpenCode 默认免费模型 `opencode/deepseek-v4.1-flash-free`，可用性随 OpenCode 上架变化；可通过 `opencode models` 查看可用项）。不同 runtime 的凭据来源见 [guide/operator.md](guide/operator.md#6-runtime-准备)。
 - **Node 部署/安全/撤销**：[guide/distributed-node.md](guide/distributed-node.md)。
+
+## 权限模式（permissionMode，2026-12-18）
+
+- **角色默认（产品决策）**：leader 与 niuma 默认 `danger-full-access`——他们需要直接使用 shell、git 与测试，不能逐次等待审批；secretary 默认 `workspace-write`。`permissionMode` 可显式配置为 `workspace-write` / `danger-full-access` / `read-only`；`workspace-write` 与 `read-only` 始终保持受限，不得因缺省或降级被提升为全权。
+- **Claude Code**：`danger-full-access` → `--permission-mode bypassPermissions` 加 `--allow-dangerously-skip-permissions`（新版 Claude Code 要求二者同时传入）；`workspace-write` → `acceptEdits`，`read-only` → `plan`，后两者均不传 `--allow-dangerously-skip-permissions`；缺省/未知值回退 `acceptEdits`（ADR-0008：不默认 bypass）。
+- **Codex**：`Config.Sandbox` 为空时由 `PermissionMode` 派生 thread sandbox——`danger-full-access`（含 `bypasspermissions`/`full`）→ `danger-full-access`；`read-only`（含 `readonly`/`plan`）→ `read-only`；`workspace-write`/`default`/空/未知 → `workspace-write`；显式 `Sandbox` 始终优先。
+- **风险取舍**：在 Claude 上 `danger-full-access` 是 CLI 级权限 bypass，在 Codex 上是无沙箱的主机访问（可读写主机文件、执行 shell）；这是为让 leader/niuma 完成真实工作而**有意接受的主机级 bypass 风险**（见 [SECURITY.md](../SECURITY.md)）。OpenCode 的 `danger-full-access` 仍由 session ruleset 拒绝敏感读取（见下）；secretary 或显式降级为 `workspace-write`/`read-only` 的 agent 不应被提升到该模式。
+- **证据边界**：上述 Claude 映射由 fake Claude CLI 的 argv dump 断言（`TestClaudePermissionModeArgs`），Codex 由 fake `thread/start` 参数断言（`TestCodexSandboxMapping`、`TestCodexSandboxFollowsPermissionMode`），角色默认由 `TestPermissionModeDefaults` 固定；均为 fake/参数级证据，未在真实 Claude/Codex CLI 上真机验收。
 
 ## OpenCode 现状（M10 常驻整改完成）
 

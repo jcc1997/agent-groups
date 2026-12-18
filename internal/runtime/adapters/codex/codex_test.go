@@ -135,6 +135,99 @@ func TestCodexFollowupSteerCancelStop(t *testing.T) {
 	}
 }
 
+type recordedCodexCall struct {
+	Method string `json:"method"`
+	Params struct {
+		Sandbox string `json:"sandbox"`
+	} `json:"params"`
+}
+
+// recordedThreadSandbox extracts the sandbox from the last thread/start params
+// line recorded by fakecodex.
+func recordedThreadSandbox(t *testing.T, raw []byte) string {
+	t.Helper()
+	found := false
+	sandbox := ""
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var call recordedCodexCall
+		if err := json.Unmarshal([]byte(line), &call); err != nil {
+			t.Fatalf("decode codex record %q: %v", line, err)
+		}
+		if call.Method == "thread/start" {
+			found = true
+			sandbox = call.Params.Sandbox
+		}
+	}
+	if !found {
+		t.Fatalf("no thread/start params recorded:\n%s", raw)
+	}
+	return sandbox
+}
+
+// TestCodexSandboxMapping covers the PermissionMode -> thread sandbox mapping
+// in Config.normalize: full-access modes map to danger-full-access,
+// read-only/readonly/plan map to read-only, and workspace-write/default/empty
+// (and unknown modes) fall back to workspace-write. An explicit Config.Sandbox
+// always wins over PermissionMode. Assertions use the thread/start params
+// recorded by fakecodex (the actual wire payload).
+func TestCodexSandboxMapping(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/codex/testdata/fakecodex")
+	testutil.InstallFakeCLI(t, fake, "codex")
+
+	cases := []struct {
+		name            string
+		permissionMode  string
+		explicitSandbox string
+		wantSandbox     string
+	}{
+		{name: "danger-full-access", permissionMode: "danger-full-access", wantSandbox: "danger-full-access"},
+		{name: "bypassPermissions alias", permissionMode: "bypasspermissions", wantSandbox: "danger-full-access"},
+		{name: "full alias", permissionMode: "full", wantSandbox: "danger-full-access"},
+		{name: "read-only", permissionMode: "read-only", wantSandbox: "read-only"},
+		{name: "readonly alias", permissionMode: "readonly", wantSandbox: "read-only"},
+		{name: "plan alias", permissionMode: "plan", wantSandbox: "read-only"},
+		{name: "workspace-write", permissionMode: "workspace-write", wantSandbox: "workspace-write"},
+		{name: "default", permissionMode: "default", wantSandbox: "workspace-write"},
+		{name: "empty permission mode", permissionMode: "", wantSandbox: "workspace-write"},
+		{name: "unknown fallback", permissionMode: "unknown-mode", wantSandbox: "workspace-write"},
+		{
+			name: "explicit sandbox restricts full access", permissionMode: "danger-full-access",
+			explicitSandbox: "read-only", wantSandbox: "read-only",
+		},
+		{
+			name: "explicit sandbox elevates read-only", permissionMode: "read-only",
+			explicitSandbox: "danger-full-access", wantSandbox: "danger-full-access",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			recordPath := filepath.Join(t.TempDir(), "codex-records")
+			t.Setenv("FAKE_CODEX_RECORD_PARAMS", recordPath)
+			harness, _ := startCodex(t, func(cfg *codex.Config) {
+				cfg.PermissionMode = tc.permissionMode
+				cfg.Sandbox = tc.explicitSandbox
+			})
+			waitReady(t, harness, "thread-1")
+			records, err := os.ReadFile(recordPath)
+			if err != nil {
+				t.Fatalf("read fake codex records: %v", err)
+			}
+			got := recordedThreadSandbox(t, records)
+			harness.Send(t, adapterproto.Inbound{Type: "stop"})
+			if err := harness.WaitExit(t, 10*time.Second); err != nil {
+				t.Fatalf("adapter exit: %v", err)
+			}
+			if got != tc.wantSandbox {
+				t.Fatalf("permissionMode=%q explicitSandbox=%q: thread/start sandbox = %q, want %q\nrecords:\n%s",
+					tc.permissionMode, tc.explicitSandbox, got, tc.wantSandbox, records)
+			}
+		})
+	}
+}
+
 func TestCodexResumeThread(t *testing.T) {
 	fake := testutil.Build(t, "internal/runtime/adapters/codex/testdata/fakecodex")
 	testutil.InstallFakeCLI(t, fake, "codex")
