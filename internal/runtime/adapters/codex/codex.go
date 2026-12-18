@@ -73,7 +73,7 @@ func SetMinTurnLimitForTest(limit time.Duration) time.Duration {
 type Config struct {
 	adapterproto.Config
 	Effort         string   `json:"effort"`         // reasoning effort, default low
-	Sandbox        string   `json:"sandbox"`        // thread sandbox, default read-only
+	Sandbox        string   `json:"sandbox"`        // thread sandbox; empty derives from PermissionMode (danger-full-access, read-only, else workspace-write)
 	ApprovalPolicy string   `json:"approvalPolicy"` // thread approval policy, default never
 	ApprovalMode   string   `json:"approvalMode"`   // decline (default) | accept
 	CodexBin       string   `json:"codexBin"`       // default $CODEX_BIN or "codex"
@@ -97,8 +97,11 @@ func (c *Config) normalize() error {
 		c.Effort = defaultEffort
 	}
 	if c.Sandbox == "" {
-		// The platform permission mode decides the codex sandbox: full access
-		// maps to codex's danger-full-access, read-only stays read-only.
+		// Derive the thread sandbox from the platform permission mode. Only
+		// PermissionMode is consulted here; a non-empty Config.Sandbox always
+		// wins. Full-access modes map to codex's danger-full-access,
+		// read-only/readonly/plan stay read-only, and workspace-write, default,
+		// empty or unknown modes fall back to workspace-write.
 		switch strings.ToLower(strings.TrimSpace(c.PermissionMode)) {
 		case "danger-full-access", "bypasspermissions", "full":
 			c.Sandbox = "danger-full-access"

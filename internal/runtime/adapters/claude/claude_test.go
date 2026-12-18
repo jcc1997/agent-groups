@@ -337,3 +337,75 @@ func TestClaudeAllowlistsPlatformMCPTools(t *testing.T) {
 		t.Fatalf("claude args missing MCP allowlist: %v", args)
 	}
 }
+
+// flagValue returns the value following every occurrence of flag in args and
+// the number of occurrences.
+func flagValue(args []string, flag string) (string, int) {
+	value, count := "", 0
+	for i, arg := range args {
+		if arg != flag {
+			continue
+		}
+		count++
+		if i+1 < len(args) {
+			value = args[i+1]
+		}
+	}
+	return value, count
+}
+
+// TestClaudePermissionModeArgs pins the CLI permission flags derived from the
+// platform permissionMode. Evidence is args-level only: fakeclaude dumps its
+// argv via FAKE_CLAUDE_DUMP_ARGS and no real Claude CLI is available in tests.
+// leader/niuma default to danger-full-access, which maps to
+// --permission-mode bypassPermissions and the --allow-dangerously-skip-permissions
+// opt-in that recent Claude Code requires; workspace-write and read-only stay
+// on restricted modes and must never receive that bypass flag.
+func TestClaudePermissionModeArgs(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/claude/testdata/fakeclaude")
+	testutil.InstallFakeCLI(t, fake, "claude")
+
+	cases := []struct {
+		name           string
+		permissionMode string
+		wantMode       string
+		wantBypass     bool
+	}{
+		{name: "danger-full-access", permissionMode: "danger-full-access", wantMode: "bypassPermissions", wantBypass: true},
+		{name: "bypassPermissions alias", permissionMode: "bypasspermissions", wantMode: "bypassPermissions", wantBypass: true},
+		{name: "workspace-write", permissionMode: "workspace-write", wantMode: "acceptEdits", wantBypass: false},
+		{name: "read-only", permissionMode: "read-only", wantMode: "plan", wantBypass: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dumpPath := filepath.Join(t.TempDir(), "claude-args.json")
+			t.Setenv("FAKE_CLAUDE_DUMP_ARGS", dumpPath)
+			harness, _ := startClaude(t, func(cfg *claude.Config) {
+				cfg.PermissionMode = tc.permissionMode
+			})
+			waitReady(t, harness, "sess-claude-1")
+			data := waitFile(t, dumpPath, 5*time.Second)
+
+			harness.Send(t, adapterproto.Inbound{Type: "stop"})
+			if err := harness.WaitExit(t, 10*time.Second); err != nil {
+				t.Fatalf("adapter exit: %v", err)
+			}
+
+			var args []string
+			if err := json.Unmarshal(bytes.TrimSpace(data), &args); err != nil {
+				t.Fatalf("decode claude args: %v", err)
+			}
+			mode, modeCount := flagValue(args, "--permission-mode")
+			if modeCount != 1 || mode != tc.wantMode {
+				t.Fatalf("permissionMode=%q: --permission-mode = %q (count=%d), want %q; args=%v", tc.permissionMode, mode, modeCount, tc.wantMode, args)
+			}
+			_, bypassCount := flagValue(args, "--allow-dangerously-skip-permissions")
+			if tc.wantBypass && bypassCount != 1 {
+				t.Fatalf("permissionMode=%q: --allow-dangerously-skip-permissions count = %d, want 1; args=%v", tc.permissionMode, bypassCount, args)
+			}
+			if !tc.wantBypass && bypassCount != 0 {
+				t.Fatalf("permissionMode=%q: --allow-dangerously-skip-permissions must be absent, got count=%d; args=%v", tc.permissionMode, bypassCount, args)
+			}
+		})
+	}
+}
