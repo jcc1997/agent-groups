@@ -43,6 +43,17 @@ func TestCanceledQueryDoesNotLeakReadSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	// The test runs one writer + six readers (7 goroutines) while Open() sets
+	// MaxOpenConns(4). With more goroutines than connections database/sql
+	// queues connRequests, and any connection discarded as ErrBadConn (for
+	// example ResetSession after a canceled query's interrupt) makes its
+	// background connectionOpener open a replacement. db.Close() does not join
+	// that opener, so it can still be creating hub.db-wal / hub.db-shm while
+	// t.TempDir cleanup removes the directory ("directory not empty") even
+	// though every assertion passed. Keeping the pool above the goroutine
+	// count removes queued requests: every connection is opened synchronously
+	// by goroutines this test joins before Close/cleanup.
+	db.SetMaxOpenConns(16)
 	if _, err := db.Exec(`CREATE TABLE zzz (id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT)`); err != nil {
 		t.Fatal(err)
 	}
