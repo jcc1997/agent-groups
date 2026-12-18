@@ -1,7 +1,15 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../fixtures/isolated-hub.mjs';
 import { apiFetch, openApp, startIsolatedHub, waitUntilApi } from '../helpers.mjs';
+import {
+  assertDistinctHubs,
+  assertIsolatedHub,
+  expectHubStopped,
+  readSharedHubState,
+} from '../fixtures/isolation-assertions.mjs';
+import { listProcessesForDataDir } from '../fixtures/harness-lifecycle.mjs';
 
 // E1 (rewritten for the Stage 4 IA): first run goes through the real 8-step
 // onboarding UI in the embedded SPA of a pristine, throwaway hub:
@@ -10,8 +18,9 @@ import { apiFetch, openApp, startIsolatedHub, waitUntilApi } from '../helpers.mj
 // The shared E2E hub is deliberately NOT used here so this test can run
 // alone and always starts from a genuinely fresh data dir.
 
-test('E1 8-step onboarding creates Secretary, leader and project and lands on /secretary', async ({ page }) => {
-  const iso = await startIsolatedHub();
+test('E1 8-step onboarding creates Secretary, leader and project and lands on /secretary', async ({ page, isolatedHubs }) => {
+  const iso = await isolatedHubs.start();
+  assertIsolatedHub(iso.hub);
   try {
     const hub = iso.hub;
     // M9 prompt defaults + builtin leader template (used to verify the
@@ -161,8 +170,9 @@ test('E1 8-step onboarding creates Secretary, leader and project and lands on /s
   }
 });
 
-test('M7 onboarding gate: 06 Secretary cannot be skipped and completion is rejected without one', async ({ page }) => {
-  const iso = await startIsolatedHub();
+test('M7 onboarding gate: 06 Secretary cannot be skipped and completion is rejected without one', async ({ page, isolatedHubs }) => {
+  const iso = await isolatedHubs.start();
+  assertIsolatedHub(iso.hub);
   try {
     const hub = iso.hub;
     // Backend gate: onboarding cannot complete before the singleton Secretary exists.
@@ -209,4 +219,43 @@ test('M7 onboarding gate: 06 Secretary cannot be skipped and completion is rejec
   } finally {
     await iso.stop();
   }
+});
+
+test('E1 isolation: two isolated hubs keep distinct PIDs, data dirs and ports and clean up independently', async ({ isolatedHubs }) => {
+  const first = await isolatedHubs.start();
+  const second = await isolatedHubs.start();
+  const shared = readSharedHubState();
+  assertIsolatedHub(first.hub, { shared });
+  assertIsolatedHub(second.hub, { shared });
+  assertDistinctHubs(first.hub, second.hub);
+
+  for (const iso of [first, second]) {
+    const meta = await apiFetch(iso.hub, '/api/v1/meta');
+    expect(meta.status).toBe(200);
+    expect(meta.body.data.onboardingCompleted).toBe(false);
+  }
+
+  // Stopping one hub must neither touch the shared hub/other isolated hub nor
+  // leave its own hub/node processes or harness temp dirs behind.
+  await first.stop();
+  expectHubStopped(first.hub);
+  const stillAlive = await apiFetch(second.hub, '/api/v1/meta');
+  expect(stillAlive.status).toBe(200);
+  assertIsolatedHub(second.hub, { shared });
+
+  await second.stop();
+  expectHubStopped(second.hub);
+});
+
+test('E1 isolation: failed isolated-hub startup removes its temp dirs and child processes', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-e2e-failed-start-'));
+  const nodeDataDir = `${dataDir}-node`;
+  // A corrupt SQLite file makes the real hub exit during startup, before it
+  // is healthy. startIsolatedHub must reject, kill any started children and
+  // remove the fixture's temp dirs instead of leaking them.
+  fs.writeFileSync(path.join(dataDir, 'hub.db'), 'not a sqlite database\n');
+  await expect(startIsolatedHub({ dataDir })).rejects.toThrow(/startIsolatedHub failed/);
+  expect(fs.existsSync(dataDir)).toBe(false);
+  expect(fs.existsSync(nodeDataDir)).toBe(false);
+  expect(listProcessesForDataDir(dataDir, nodeDataDir)).toEqual([]);
 });
