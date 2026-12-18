@@ -242,7 +242,7 @@ func (c *Client) readLoop(ctx context.Context, cfg Config, conn *websocket.Conn,
 			continue
 		}
 		switch frame.Type {
-		case nodewire.TypeAgentStart, nodewire.TypeAgentDeliver, nodewire.TypeAgentStop, nodewire.TypeAgentCancel:
+		case nodewire.TypeAgentStart, nodewire.TypeAgentDeliver, nodewire.TypeAgentStop, nodewire.TypeAgentCancel, nodewire.TypeToolOutputWrite:
 			reply := func(f nodewire.Frame) error { return writer.write(ctx, f) }
 			if exec == nil {
 				payload, _ := json.Marshal(nodewire.Ack{

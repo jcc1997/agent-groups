@@ -54,6 +54,26 @@ const (
 	// re-exec itself (M14). Additive: old nodes ignore the unknown frame type
 	// (they must be upgraded manually once before hub-driven updates work).
 	TypeNodeUpdate = "node.update"
+	// TypeToolOutputWrite asks the node to persist one oversized MCP tool
+	// result JSON under the owning agent's node-local tmp directory. Additive:
+	// protocol version stays 1; old nodes ignore the unknown frame type and
+	// never ack it, so the Hub first checks the node's advertised toolOutput
+	// capability and always bounds the ack wait.
+	TypeToolOutputWrite = "hub.tool.output.write"
+)
+
+// Tool-output wire error codes (additive; returned in Ack.ErrorCode and
+// surfaced in the failure envelope when the result could not be persisted).
+const (
+	// CodeToolOutputUnsupported means the target node is an old build that does
+	// not advertise node-local tool-output support.
+	CodeToolOutputUnsupported = "TOOL_OUTPUT_UNSUPPORTED"
+	// CodeToolOutputTooLarge means the serialized result cannot fit one
+	// MaxFrameBytes WebSocket frame.
+	CodeToolOutputTooLarge = "TOOL_OUTPUT_TOO_LARGE"
+	// CodeToolOutputFailed means the node did not confirm a node-local tmp
+	// file (write error, invalid ack, or interrupted relay).
+	CodeToolOutputFailed = "TOOL_OUTPUT_FAILED"
 )
 
 // AgentEvent type values mirror runtime.EventType strings. They are duplicated
@@ -143,8 +163,14 @@ type Ack struct {
 	// ProcessState is the agent's resulting state after a successful command
 	// (M6.4): start/deliver → active, stop → stopped, cancel → unchanged.
 	ProcessState string `json:"processState,omitempty"`
-	ErrorCode    string `json:"errorCode,omitempty"`
-	Error        string `json:"error,omitempty"`
+	// TmpDir/File/Bytes are set on a successful hub.tool.output.write ack
+	// (additive): the node-local directory, basename and byte count of the
+	// persisted full result JSON (TmpDir/output.txt). Never a Hub-local path.
+	TmpDir    string `json:"tmpDir,omitempty"`
+	File      string `json:"file,omitempty"`
+	Bytes     int    `json:"bytes,omitempty"`
+	ErrorCode string `json:"errorCode,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 // Skill is one resolved skill entry carried in the wire AgentSpec.
@@ -202,6 +228,20 @@ type AgentDeliver struct {
 	Text        string `json:"text"`
 	Mode        string `json:"mode"`
 	Traceparent string `json:"traceparent,omitempty"`
+}
+
+// ToolOutputWrite is the Hub → Node payload for TypeToolOutputWrite: the
+// complete serialized JSON result of one tool call, to be persisted at
+// <workspaceRoot>/<agentId>/.agent-groups/tmp/<sanitizedTool>-<UTCstamp>-<rand>/output.txt.
+// Data is the raw JSON bytes (old D3 semantics); Bytes is the declared length
+// so the node can reject a corrupted/torn payload. No Hub-local path, token or
+// content excerpt other than the result itself crosses the wire.
+type ToolOutputWrite struct {
+	CommandID string `json:"commandId"`
+	AgentID   string `json:"agentId"`
+	Tool      string `json:"tool"`
+	Data      string `json:"data"`
+	Bytes     int    `json:"bytes,omitempty"`
 }
 
 // AgentStop stops an agent process but keeps its runtime session.

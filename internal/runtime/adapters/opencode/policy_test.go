@@ -1,6 +1,8 @@
 package opencode
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -88,6 +90,32 @@ func TestBuildPermissionRules(t *testing.T) {
 			t.Fatalf("danger-full-access ruleset should not ask for %q: %+v", r.Action, full)
 		}
 	}
+	// Node-local tool tmp: the agent's own workspace tmp gets a read allow
+	// appended after the generic .agent-groups deny, while every other
+	// sensitive rule stays in place.
+	tmpRoot := filepath.ToSlash(filepath.Join(cwd, ".agent-groups", "tmp"))
+	denyIdx, allowIdx := -1, -1
+	for i, r := range rules {
+		if r.Action == "read" && r.Resource == "*/.agent-groups*" && r.Effect == "deny" {
+			denyIdx = i
+		}
+		if r.Action == "read" && r.Resource == tmpRoot+"/*" && r.Effect == "allow" {
+			allowIdx = i
+		}
+	}
+	if denyIdx < 0 || allowIdx < 0 || allowIdx < denyIdx {
+		t.Fatalf("own-tool-tmp read allow must follow the generic .agent-groups deny (deny=%d allow=%d): %+v", denyIdx, allowIdx, rules)
+	}
+	for _, resource := range []string{tmpRoot, tmpRoot + "/*", tmpRoot + "/**", tmpRoot + "/**/*"} {
+		if !has("read", resource, "allow") {
+			t.Fatalf("ruleset missing own-tool-tmp read allow for %q: %+v", resource, rules)
+		}
+	}
+	for _, resource := range []string{".agent-groups/tmp", ".agent-groups/tmp/*", ".agent-groups/tmp/**"} {
+		if !has("read", resource, "allow") {
+			t.Fatalf("ruleset missing relative own-tool-tmp read allow for %q: %+v", resource, rules)
+		}
+	}
 	for _, r := range readonly {
 		_ = r
 	}
@@ -131,6 +159,109 @@ func TestPermissionDecision(t *testing.T) {
 				t.Fatalf("permissionDecision(%s, %s, %s) = %s, want %s", tc.mode, tc.action, tc.resource, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestOwnToolTmpPermissionDecision(t *testing.T) {
+	cwd := t.TempDir()
+	tmpDir := filepath.Join(cwd, ".agent-groups", "tmp")
+	runDir := filepath.Join(tmpDir, "kb_read-20261218-000000-deadbeef")
+	if err := os.MkdirAll(runDir, 0o700); err != nil {
+		t.Fatalf("mkdir own tmp: %v", err)
+	}
+	output := filepath.Join(runDir, "output.txt")
+	if err := os.WriteFile(output, []byte(`{"ok":true}`), 0o600); err != nil {
+		t.Fatalf("write own tmp output: %v", err)
+	}
+	newAdapter := func(mode string) *Adapter {
+		return &Adapter{cfg: Config{Config: adapterproto.Config{PermissionMode: mode}}, cwd: cwd}
+	}
+	decide := func(a *Adapter, action, resource string) string {
+		t.Helper()
+		got, reason := a.permissionDecision(permissionAskedData{Action: action, Resources: []string{resource}})
+		if got == "" {
+			t.Fatalf("permissionDecision(%s, %s) = empty (reason=%q)", action, resource, reason)
+		}
+		return got
+	}
+
+	// Own node-local tool tmp is readable (the generic .agent-groups read
+	// deny must not block the agent from reading oversized results).
+	a := newAdapter("workspace-write")
+	if got := decide(a, "read", output); got != "once" {
+		t.Fatalf("read own tool tmp output = %s, want once (was denied by .agent-groups rule)", got)
+	}
+	if got := decide(a, "read", tmpDir); got != "once" {
+		t.Fatalf("read own tool tmp dir = %s, want once", got)
+	}
+	rel, err := filepath.Rel(cwd, output)
+	if err != nil {
+		t.Fatalf("relative path: %v", err)
+	}
+	if got := decide(a, "read", rel); got != "once" {
+		t.Fatalf("read relative own tool tmp output = %s, want once", got)
+	}
+	if got := decide(newAdapter("read-only"), "read", output); got != "once" {
+		t.Fatalf("read-only mode own tool tmp output = %s, want once", got)
+	}
+
+	// Only read access to the own tmp is exempted; mutations keep the
+	// existing sensitive-resource reject and other .agent-groups paths stay
+	// denied.
+	if got := decide(a, "edit", output); got != "reject" {
+		t.Fatalf("edit own tool tmp output = %s, want reject in workspace-write", got)
+	}
+	if got := decide(a, "read", filepath.Join(cwd, ".agent-groups", "other", "secret.txt")); got != "reject" {
+		t.Fatalf("read sibling .agent-groups path = %s, want reject", got)
+	}
+	if got := decide(a, "read", "/Users/x/.agent-groups/hub-data/x.db"); got != "reject" {
+		t.Fatalf("read external .agent-groups path = %s, want reject", got)
+	}
+
+	// A symlink created inside the agent's own tmp cannot redirect the read
+	// exemption outside the tmp root.
+	secret := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(secret, []byte("secret"), 0o600); err != nil {
+		t.Fatalf("write outside secret: %v", err)
+	}
+	link := filepath.Join(runDir, "leak.txt")
+	if err := os.Symlink(secret, link); err != nil {
+		t.Fatalf("symlink leak: %v", err)
+	}
+	if got := decide(a, "read", link); got != "reject" {
+		t.Fatalf("symlink escape inside own tmp = %s, want reject", got)
+	}
+
+	// Replacing .agent-groups/tmp with a symlink to a sensitive dir does not
+	// extend the exemption: the resolved tmp root must stay the own workspace.
+	badCwd := t.TempDir()
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "secret.txt")
+	if err := os.WriteFile(outsideFile, []byte("secret"), 0o600); err != nil {
+		t.Fatalf("write tmp-root target: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(badCwd, ".agent-groups"), 0o700); err != nil {
+		t.Fatalf("mkdir bad cwd .agent-groups: %v", err)
+	}
+	if err := os.Symlink(outsideDir, filepath.Join(badCwd, ".agent-groups", "tmp")); err != nil {
+		t.Fatalf("symlink tmp root: %v", err)
+	}
+	if got := decide(&Adapter{cfg: Config{Config: adapterproto.Config{PermissionMode: "workspace-write"}}, cwd: badCwd}, "read", outsideFile); got != "reject" {
+		t.Fatalf("read through symlinked tmp root = %s, want reject", got)
+	}
+
+	// Another agent's workspace tmp is not this agent's own tmp.
+	otherCwd := t.TempDir()
+	otherRun := filepath.Join(otherCwd, ".agent-groups", "tmp", "kb_read-20261218-000000-aaaaaaaa")
+	if err := os.MkdirAll(otherRun, 0o700); err != nil {
+		t.Fatalf("mkdir other tmp: %v", err)
+	}
+	otherFile := filepath.Join(otherRun, "output.txt")
+	if err := os.WriteFile(otherFile, []byte(`{"other":true}`), 0o600); err != nil {
+		t.Fatalf("write other tmp: %v", err)
+	}
+	if got := decide(a, "read", otherFile); got != "reject" {
+		t.Fatalf("read another workspace's tool tmp = %s, want reject", got)
 	}
 }
 

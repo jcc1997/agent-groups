@@ -460,6 +460,27 @@ func (e *Executor) Dispatch(frame nodewire.Frame, reply ReplyFunc) {
 			return e.handleCancel(ctx, commandID, p)
 		})
 
+	case nodewire.TypeToolOutputWrite:
+		var p nodewire.ToolOutputWrite
+		if err := json.Unmarshal(frame.Payload, &p); err != nil {
+			e.reply(reply, nodewire.Ack{CommandID: frame.ID, ErrorCode: shared.CodeBadArg, Error: "invalid tool.output.write payload"})
+			return
+		}
+		commandID := effectiveCommandID(frame.ID, p.CommandID)
+		agentID := strings.TrimSpace(p.AgentID)
+		// Reject unsafe/foreign agents before creating a per-agent queue.
+		if err := validateAgentID(agentID); err != nil {
+			e.reply(reply, nodewire.Ack{CommandID: commandID, ErrorCode: shared.CodeBadArg, Error: "invalid agentId"})
+			return
+		}
+		if !e.agentOwned(agentID) {
+			e.reply(reply, nodewire.Ack{CommandID: commandID, ErrorCode: shared.CodeToolForbidden, Error: "agent is not owned by this node"})
+			return
+		}
+		e.enqueue(agentID, commandID, reply, func(ctx context.Context) nodewire.Ack {
+			return e.handleToolOutput(commandID, p)
+		})
+
 	default:
 		e.log.Debug("node executor ignoring unknown frame", "type", frame.Type)
 	}

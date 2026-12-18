@@ -27,7 +27,7 @@ nohup ./bin/agent-groups --data-dir ./data >> ./data/stdout.log 2>&1 &
 ```
 
 - 默认数据目录：`--data-dir` > `$AG_HOME` > `~/.agent-groups`；
-- 本机自动节点使用相邻数据目录 `<data>-node`（如默认 `~/.agent-groups-node`），与 hub 数据目录分开、不进 hub 自动 git；执行节点的工作区根默认 `~/.agent-groups-workspace`（可由 `AG_NODE_WORKSPACE_ROOT` 覆盖），每个 agent 的工作目录为 `<workspaceRoot>/<agentId>`；
+- 本机自动节点使用相邻数据目录 `<data>-node`（如默认 `~/.agent-groups-node`），与 hub 数据目录分开、不进 hub 自动 git；执行节点的工作区根默认 `~/.agent-groups-workspace`（可由 `AG_NODE_WORKSPACE_ROOT` 覆盖），每个 agent 的工作目录为 `<workspaceRoot>/<agentId>`；超过内联上限的大工具/知识结果写入该 Node 的 `<workspaceRoot>/<agentId>/.agent-groups/tmp/.../output.txt`（见 §3）；
 - 启动参数：`--host`（默认 127.0.0.1）、`--port`（默认 4517）、`--data-dir`；均为启动覆盖，不写回 `config.toml`；
 - 首次启动会生成 `config.toml`、初始化 `hub.db`，并打印**一次性 boss token URL**；之后启动不再打印 token（见 §4）；
 - 停止：前台 `Ctrl+C`；后台 `kill <pid>`（SIGTERM 优雅退出）。
@@ -61,7 +61,7 @@ Hub 与执行节点可以分机部署：Node 主动出站 `wss://<hub>/api/v1/no
 ├─ .git/                # 文件型数据自动 commit（无 remote）
 ├─ hub.sock             # hub ↔ agent 运行时控制通道（DSH）
 ├─ agents/<agentId>.json # agent token 文件（0600，不进 git；不再是 <id>/agent.json）
-├─ tmp/<agentId>/.agent-groups/tmp/  # agent 临时输出（大输出走这里；不进 git）
+├─ tmp/<agentId>/.agent-groups/tmp/  # 旧版/进程内测试回退的 Hub 本地临时输出（不进 git；生产大输出写 Node 本地 workspace tmp）
 ├─ knowledge/agents/<agentId>/       # 自由文档：agent 自身开放项/简报等（进 git）
 ├─ knowledge/boss/                   # 自由文档：boss 偏好等；leader+secretary 可读/写/删，niuma 不可（进 git）
 ├─ projects/<projectId>/knowledge/   # 项目知识库 markdown（进 git）
@@ -71,6 +71,8 @@ Hub 与执行节点可以分机部署：Node 主动出站 `wss://<hub>/api/v1/no
 ```
 
 以上是 hub 数据目录；agent 的实际工作目录/会话由执行节点管理（默认见上 `<workspaceRoot>/<agentId>`），节点自身数据在 `<data>-node`（`node.json` 0600、`agents/<agentId>/state.json` 0600、runtime 目录/节点日志等；远程独立节点见 [`distributed-node.md`](distributed-node.md)）。旧版本数据不保证迁移；当前 schema 为 v9（append-only 迁移）。
+
+**大工具/知识结果（Node 本地 tmp）**：超过内联上限（1KB/100 行）的 MCP 工具/知识结果由 Hub 经既有 Hub↔Node 通道转给执行该 agent 的 Node，写入 `<workspaceRoot>/<agentId>/.agent-groups/tmp/<sanitizedTool>-<UTCstamp>-<rand>/output.txt`（目录 0700、文件 0600；Node 用 `os.Root` 约束在 agent workspace 内并拒绝 symlink 逃逸）。tool result envelope 返回 `{truncated:true,tmpDir,file:"output.txt",bytes,lines,tool,preview<=512B,hint}`，`tmpDir` 是节点本地路径，agent 可用自己的 read/bash 读取完整 JSON；通知方式就是该工具结果 envelope，不另发消息。`kb_read`/`knowledge_read` 默认（未传 `offsetLines`/`maxLines`）返回完整内容以落到 Node tmp，显式传 `offsetLines`/`maxLines` 返回内联窗口 + `nextOffset`（窗口能放下就直接内联），小文档默认内联。节点离线、旧版节点（未声明 `toolOutput` 能力）或 ack 超时（10s 有界）时返回带 `preview`、`error`、`hint` 的失败 envelope：**不返回 Hub 本地 tmpDir、不回退 Hub 本地路径、不伪造成功**。
 
 权限：数据目录 0700；`config.toml`/DB/agent 文件 0600。**只监听 127.0.0.1**，不要直接暴露公网；确需外部访问请自行反代 + HTTPS。
 
@@ -108,8 +110,8 @@ retry_max = 3           # 投递即时重试次数（之后仍 pending 的行由
 retry_backoff_ms = 200
 
 [tmp]
-retention_days = 7      # agent tmp 输出保留
-max_per_agent_mb = 200  # 单 agent tmp 上限
+retention_days = 7      # Hub 本地回退 tmp 输出保留（进程内测试/旧版；Node 本地 tmp 暂不由此清理）
+max_per_agent_mb = 200  # 单个 agent 的 Hub 本地回退 tmp 上限
 ```
 
 - `[server]` 修改需重启；其余多数即时生效（设置页会提示是否需要重启）；
@@ -162,7 +164,7 @@ max_per_agent_mb = 200  # 单 agent tmp 上限
 - `/api/v1/meta` 提供 `data_dir`、`log_dir`、`logs: {hub, turns}`、runtime 检测结果、DB schema 版本；
 - 异步构建/exec 日志：`<data>/logs/{images,execs}/<id>.log`；
 - 排障顺序：找 agent/房间最近 turn 记录拿 traceId → 按 traceId grep hub.log/adapter 日志 → 看 tool.call/delivery 失败码；
-- 清理：启动+每小时清理 agent tmp（7 天/单 agent 200MB）与过期 logs/obs；
+- 清理：启动+每小时清理 **Hub 本地回退** agent tmp（7 天/单 agent 200MB；仅覆盖 `<data>/tmp`，Node 本地 `<workspaceRoot>/<agentId>/.agent-groups/tmp` 暂未自动清理，需按需手工清理）与过期 logs/obs；
 - Node 日志：前台 stderr；systemd 用 `journalctl -u agent-groups-node`，launchd 见 plist 的 `StandardOutPath`；部署与排障见 [`distributed-node.md`](distributed-node.md)。
 
 排障见 [`troubleshooting.md`](troubleshooting.md)。

@@ -1753,6 +1753,10 @@ func normalizePermissionMode(mode string) string {
 // POST /api/session. It replaces the old `--auto` (allow everything) mode:
 //   - baseline allow keeps platform MCP tools and normal workspace tools working;
 //   - sensitive reads (hub logs/data, credential stores, .ssh) are denied;
+//   - reading the agent's own node-local tool tmp (<cwd>/.agent-groups/tmp/**,
+//     where the Node persists oversized tool/knowledge results) is explicitly
+//     allowed after the generic .agent-groups deny; every other .agent-groups
+//     path, other agents' tmp, hub data and credentials stay denied;
 //   - .env reads ask (and the driver rejects them);
 //   - workspace-write additionally routes shell/edit/write through `ask`, so
 //     permissionDecision can allow workspace edits and reject unsandboxed shell;
@@ -1790,7 +1794,85 @@ func buildPermissionRules(mode, cwd string) []permissionRule {
 	for _, action := range []string{"platform_*", "mcp__platform__*", "platform.*"} {
 		rules = append(rules, permissionRule{Action: action, Resource: "*", Effect: "allow"})
 	}
+	// Node-local tool tmp: the Node writes oversized tool/knowledge results
+	// under <cwd>/.agent-groups/tmp/<tool>-<utc>-<rand>/output.txt. Allow
+	// reading only this agent's own tmp tree; appended last so it overrides
+	// the generic ".agent-groups" read deny for that path alone. Other
+	// workspaces' tmp, hub/node data dirs and credentials keep the deny rules.
+	if tmp := ownToolTmpRoot(cwd); tmp != "" {
+		for _, resource := range []string{
+			tmp, tmp + "/*", tmp + "/**", tmp + "/**/*",
+			// Also cover tools that report a workspace-relative resource.
+			".agent-groups/tmp", ".agent-groups/tmp/*", ".agent-groups/tmp/**", ".agent-groups/tmp/**/*",
+		} {
+			rules = append(rules, permissionRule{Action: "read", Resource: resource, Effect: "allow"})
+		}
+	}
 	return rules
+}
+
+// ownToolTmpRoot is the agent's own node-local tool tmp directory as a slash
+// path (used both for the permission rule and the decision predicate). It is
+// derived only from the adapter's spawned cwd; empty cwd yields no exemption.
+func ownToolTmpRoot(cwd string) string {
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" {
+		return ""
+	}
+	return filepath.ToSlash(filepath.Join(filepath.Clean(cwd), ".agent-groups", "tmp"))
+}
+
+func pathWithinRoot(path, root string) bool {
+	path = filepath.Clean(path)
+	root = filepath.Clean(root)
+	return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
+}
+
+// isOwnToolTmpResource reports whether resource resolves to a path inside the
+// agent's own <cwd>/.agent-groups/tmp tree. The tmp root itself must resolve
+// to exactly <resolvedCwd>/.agent-groups/tmp (so replacing tmp with a symlink
+// to a sensitive dir does not extend the exemption), and the resource must
+// resolve under that root (so a symlink created inside tmp cannot redirect
+// the read to a sensitive file). Resources for other agents' workspaces or
+// other .agent-groups dirs do not match.
+func isOwnToolTmpResource(resource, cwd string) bool {
+	resource = strings.TrimSpace(resource)
+	cwd = strings.TrimSpace(cwd)
+	if resource == "" || cwd == "" || strings.ContainsRune(resource, '\x00') {
+		return false
+	}
+	if !filepath.IsAbs(resource) {
+		resource = filepath.Join(cwd, resource)
+	}
+	resolvedCwd, err := filepath.EvalSymlinks(filepath.Clean(cwd))
+	if err != nil {
+		return false
+	}
+	expectedRoot := filepath.Join(resolvedCwd, ".agent-groups", "tmp")
+	resolvedRoot, err := filepath.EvalSymlinks(filepath.Join(filepath.Clean(cwd), ".agent-groups", "tmp"))
+	if err != nil {
+		return false
+	}
+	if filepath.Clean(resolvedRoot) != expectedRoot {
+		return false
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Clean(resource))
+	if err != nil {
+		return false
+	}
+	return pathWithinRoot(resolved, resolvedRoot)
+}
+
+// permissionActionIsReadOnly reports whether an OpenCode tool action only
+// reads/observes. The own-tool-tmp exemption is limited to these actions;
+// mutating and shell actions keep the existing sensitive-resource checks.
+func permissionActionIsReadOnly(action string) bool {
+	switch action {
+	case "edit", "write", "patch", "create", "delete", "move", "apply_patch",
+		"bash", "shell", "terminal", "execute", "exec":
+		return false
+	}
+	return true
 }
 
 var sensitiveResourceMarkers = []string{
@@ -1863,7 +1945,14 @@ func (a *Adapter) permissionDecision(p permissionAskedData) (decision, reason st
 		return "once", "danger-full-access"
 	}
 	sensitive := false
+	readOnlyAction := permissionActionIsReadOnly(action)
 	for _, r := range p.Resources {
+		if readOnlyAction && isOwnToolTmpResource(r, a.cwd) {
+			// The agent's own node-local tool output is readable: it is
+			// inside its workspace and was written by the Node for this
+			// agent. All other ".agent-groups" resources stay sensitive.
+			continue
+		}
 		if isSensitiveResource(r) {
 			sensitive = true
 			break

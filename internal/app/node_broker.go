@@ -3,7 +3,9 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +30,13 @@ const (
 	nodeDeliverAckTimeout = 20 * time.Second
 	// nodeControlAckTimeout bounds stop/cancel acknowledgement waits.
 	nodeControlAckTimeout = 15 * time.Second
+	// nodeToolOutputAckTimeout bounds the Hub wait for one
+	// hub.tool.output.write ack (oversized tool/knowledge result persisted to
+	// the owning agent's node-local tmp). Nodes that lack support are refused
+	// up front via the advertised capability; this timeout is the backstop
+	// for a connected node that stops acknowledging, so a relay can never hang
+	// a tool call or fall back to a Hub-local path.
+	nodeToolOutputAckTimeout = 10 * time.Second
 
 	nodeBrokerEventsBuffer = 512
 )
@@ -75,6 +84,8 @@ type nodeBroker struct {
 
 	// startAckTimeout is a test seam for nodeStartAckTimeout (wake timeout test).
 	startAckTimeout time.Duration
+	// toolOutputAckTimeout is a test seam for nodeToolOutputAckTimeout.
+	toolOutputAckTimeout time.Duration
 }
 
 func newNodeBroker(a *App) *nodeBroker {
@@ -239,6 +250,119 @@ func (b *nodeBroker) controlCommand(ctx context.Context, agentID, frameType stri
 	b.applyAckCommandLocked(agentID, node.ID, ack, frameType)
 	b.mu.Unlock()
 	return nil
+}
+
+// nodeToolOutput is the node-local tmp location confirmed by a successful
+// hub.tool.output.write ack.
+type nodeToolOutput struct {
+	TmpDir string
+	File   string
+	Bytes  int
+}
+
+// WriteToolOutput relays one oversized tool/knowledge result to the Node that
+// owns agentID and waits (bounded) for the node-local tmp ack. The full
+// serialized JSON travels in the authenticated Hub↔Node WebSocket frame; the
+// Node persists it under <workspaceRoot>/<agentId>/.agent-groups/tmp and
+// returns that node-local tmpDir/file. Old nodes that do not advertise
+// toolOutput support fail fast; a connected but silent node fails after the
+// bounded ack timeout. Never returns or falls back to a Hub-local path.
+func (b *nodeBroker) WriteToolOutput(ctx context.Context, agentID, tool, data string) (nodeToolOutput, error) {
+	if b == nil || b.app == nil {
+		return nodeToolOutput{}, shared.NewError(nodewire.CodeToolOutputFailed, "node broker is not configured")
+	}
+	if len(data) == 0 {
+		return nodeToolOutput{}, shared.NewError(nodewire.CodeToolOutputFailed, "tool output is empty")
+	}
+	agent, found, err := b.app.store.GetAgent(ctx, agentID)
+	if err != nil {
+		return nodeToolOutput{}, internal(err)
+	}
+	if !found {
+		return nodeToolOutput{}, shared.NewError(shared.CodeAgentNotRunning, "agent not found: "+agentID)
+	}
+	node, err := b.app.resolveNodeForAgent(ctx, agent)
+	if err != nil {
+		return nodeToolOutput{}, err
+	}
+	if !nodeSupportsToolOutput(node) {
+		return nodeToolOutput{}, shared.NewError(nodewire.CodeToolOutputUnsupported,
+			"node "+node.Name+" does not support node-local tool output").
+			WithHint("upgrade the node to a build that advertises toolOutput support")
+	}
+	timeout := b.toolOutputTimeout()
+	cmdID := id.New("cmd")
+	payload, err := json.Marshal(nodewire.ToolOutputWrite{
+		CommandID: cmdID, AgentID: agentID, Tool: tool, Data: data, Bytes: len(data),
+	})
+	if err != nil {
+		return nodeToolOutput{}, internal(err)
+	}
+	frame := nodewire.Frame{ID: cmdID, Type: nodewire.TypeToolOutputWrite, Payload: payload}
+	// Both ends call SetReadLimit(MaxFrameBytes): reject a result that cannot
+	// fit one wire frame before creating a pending command.
+	raw, err := json.Marshal(frame)
+	if err != nil {
+		return nodeToolOutput{}, internal(err)
+	}
+	if len(raw) > nodewire.MaxFrameBytes {
+		return nodeToolOutput{}, shared.NewError(nodewire.CodeToolOutputTooLarge,
+			fmt.Sprintf("tool result (%d bytes serialized) exceeds the node wire frame limit (%d bytes)", len(data), nodewire.MaxFrameBytes)).
+			WithHint("narrow the request or use offsetLines/maxLines pagination")
+	}
+	ack, err := b.sendAndWait(ctx, node.ID, agentID, frame, timeout)
+	if err != nil {
+		if se, ok := shared.AsError(err); ok {
+			return nodeToolOutput{}, se
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nodeToolOutput{}, shared.NewError("NODE_ACK_TIMEOUT",
+				fmt.Sprintf("node did not acknowledge tool output for agent %s within %s", agentID, timeout)).
+				WithRetryable()
+		}
+		return nodeToolOutput{}, shared.NewError(nodewire.CodeToolOutputFailed,
+			"node tool output relay failed before acknowledgement").WithRetryable()
+	}
+	tmpDir := strings.TrimSpace(ack.TmpDir)
+	file := strings.TrimSpace(ack.File)
+	if tmpDir == "" || file == "" {
+		return nodeToolOutput{}, shared.NewError(nodewire.CodeToolOutputFailed,
+			"node ack did not include a node-local tmpDir/file")
+	}
+	if file != filepath.Base(file) || file == "." || file == ".." || strings.ContainsAny(file, `/\`) {
+		return nodeToolOutput{}, shared.NewError(nodewire.CodeToolOutputFailed,
+			"node ack returned an invalid tool output file name")
+	}
+	if ack.Bytes != 0 && ack.Bytes != len(data) {
+		return nodeToolOutput{}, shared.NewError(nodewire.CodeToolOutputFailed,
+			"node ack byte count does not match the persisted result")
+	}
+	return nodeToolOutput{TmpDir: tmpDir, File: file, Bytes: len(data)}, nil
+}
+
+// toolOutputTimeout returns nodeToolOutputAckTimeout unless a test set a
+// shorter seam.
+func (b *nodeBroker) toolOutputTimeout() time.Duration {
+	if b.toolOutputAckTimeout > 0 {
+		return b.toolOutputAckTimeout
+	}
+	return nodeToolOutputAckTimeout
+}
+
+// nodeSupportsToolOutput reports whether a node advertised node-local
+// tool-output persistence (hub.tool.output.write). Old nodes omit the field
+// and are refused cleanly instead of being sent an unknown frame.
+func nodeSupportsToolOutput(node shared.Node) bool {
+	if len(node.Capabilities) == 0 {
+		return false
+	}
+	var caps struct {
+		ToolOutput bool `json:"toolOutput"`
+	}
+	if err := json.Unmarshal(node.Capabilities, &caps); err != nil {
+		return false
+	}
+	return caps.ToolOutput
 }
 
 // Events returns the normalized runtime event stream decoded from
@@ -683,6 +807,12 @@ func (b *nodeBroker) upsertProjectionLocked(nodeID, agentID string, mutate func(
 // stop→stopped, cancel→unchanged). Error acks never change the process state.
 func (b *nodeBroker) applyAckCommandLocked(agentID, nodeID string, ack nodewire.Ack, frameType string) {
 	if agentID == "" {
+		return
+	}
+	if frameType == nodewire.TypeToolOutputWrite {
+		// Tool-output persistence is not an agent lifecycle command: its ack
+		// carries only node-local tmpDir/file/bytes metadata and must not
+		// create/update a runtime projection.
 		return
 	}
 	if ack.SessionID != "" {

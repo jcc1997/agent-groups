@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1058,7 +1059,10 @@ func TestKnowledgeToolsAndMemoryRemoved(t *testing.T) {
 		t.Fatalf("kb_read = %v", read)
 	}
 
-	// Large output stays inline as a bounded window with paging metadata (D3 §2.2).
+	// Default kb_read of a large file returns the full content so
+	// limitToolResult spills the complete JSON. This in-process test env has
+	// no Node broker, so the spill is the isolated Hub-local fallback;
+	// production relays to the executing Node's local tmp.
 	var big strings.Builder
 	for i := 0; i < 300; i++ {
 		fmt.Fprintf(&big, "line-%03d with enough content to exceed the inline limit\n", i)
@@ -1075,11 +1079,50 @@ func TestKnowledgeToolsAndMemoryRemoved(t *testing.T) {
 		t.Fatalf("kb_read big: %v", toolErr)
 	}
 	bigMap := bigRead.(map[string]any)
-	if bigMap["truncated"] != true || bigMap["nextOffset"] == nil {
-		t.Fatalf("big read = %v", bigMap)
+	if bigMap["truncated"] != true || bigMap["file"] != "output.txt" || bigMap["tmpDir"] == "" {
+		t.Fatalf("big default read should spill full result metadata: %v", bigMap)
 	}
-	if inline, _ := bigMap["content"].(string); inline == "" || len(inline) > maxInlineBytes {
-		t.Fatalf("big read inline content = %d bytes", len(inline))
+	if _, hasContent := bigMap["content"]; hasContent {
+		t.Fatalf("spilled kb_read must not include inline content: %v", bigMap)
+	}
+	if _, hasNext := bigMap["nextOffset"]; hasNext {
+		t.Fatalf("default full-content spill must not claim nextOffset: %v", bigMap)
+	}
+	bigRaw, rerr := os.ReadFile(filepath.Join(bigMap["tmpDir"].(string), "output.txt"))
+	if rerr != nil {
+		t.Fatalf("read spilled kb_read output: %v", rerr)
+	}
+	if !strings.Contains(string(bigRaw), "line-299 ") || !strings.Contains(string(bigRaw), "line-000 ") {
+		t.Fatalf("spilled kb_read JSON does not contain the full 300-line file: %d bytes", len(bigRaw))
+	}
+	if int(bigMap["bytes"].(float64)) != len(bigRaw) {
+		t.Fatalf("kb_read envelope bytes = %v, want full JSON length %d", bigMap["bytes"], len(bigRaw))
+	}
+	if preview, _ := bigMap["preview"].(string); preview == "" || len(preview) > maxPreviewBytes {
+		t.Fatalf("kb_read preview length = %d, want 1..%d", len(preview), maxPreviewBytes)
+	}
+
+	// Explicit pagination: a bounded inline window + nextOffset even though
+	// the file is large; no tmp spill and a window that fits returns directly.
+	pageBig, toolErr := env.callTool(leaderID, "kb_read", map[string]any{
+		"projectId": projectID, "path": "big.md", "offsetLines": 0, "maxLines": 5,
+	})
+	if toolErr != nil {
+		t.Fatalf("kb_read explicit window: %v", toolErr)
+	}
+	pageMap := pageBig.(map[string]any)
+	if _, hasTmp := pageMap["tmpDir"]; hasTmp {
+		t.Fatalf("explicit kb_read window must stay inline: %v", pageMap)
+	}
+	if pageMap["truncated"] != true || int(pageMap["nextOffset"].(float64)) != 5 {
+		t.Fatalf("explicit kb_read window metadata = %v, want truncated nextOffset=5", pageMap)
+	}
+	pageContent, _ := pageMap["content"].(string)
+	if lines := strings.Split(pageContent, "\n"); len(lines) != 5 || !strings.HasPrefix(lines[0], "line-000 ") {
+		t.Fatalf("explicit kb_read window content = %q", pageContent)
+	}
+	if raw, _ := json.Marshal(pageMap); len(raw) > maxInlineBytes {
+		t.Fatalf("explicit kb_read window envelope = %d bytes, want <= %d", len(raw), maxInlineBytes)
 	}
 
 	// kb_context assembles searched fragments with a budget.
@@ -1314,7 +1357,9 @@ func TestToolResultOverflowPolicy(t *testing.T) {
 	if who.(map[string]any)["agentId"] != leaderID {
 		t.Fatalf("whoami = %v", who)
 	}
-	// Large room_read results are materialized under the agent cwd tmp dir.
+	// Large room_read results are materialized under the Hub-local tmp dir in
+	// this in-process (no broker) unit-test fallback. Node-mode production
+	// always relays to the executing Node's local tmp instead.
 	page, toolErr := env.callTool(leaderID, "room_read", map[string]any{"roomId": roomID})
 	if toolErr != nil {
 		t.Fatalf("room_read: %v", toolErr)
@@ -1342,5 +1387,8 @@ func TestToolResultOverflowPolicy(t *testing.T) {
 	}
 	if !strings.Contains(preview, "长消息内容") {
 		t.Fatalf("preview missing payload head: %q", preview)
+	}
+	if hint, _ := pageMap["hint"].(string); strings.Contains(hint, "Hub 本机") || strings.Contains(hint, "远端节点不可读") {
+		t.Fatalf("fallback hint still claims the old unreadable contract: %q", hint)
 	}
 }
