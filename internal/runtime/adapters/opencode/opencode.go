@@ -91,8 +91,15 @@ const (
 
 	defaultProvider = "opencode"
 
-	defaultTurnTimeout = 170 * time.Second
-	maxTurnTimeout     = 175 * time.Second
+	// DefaultTurnTimeout is the default inactivity budget for one OpenCode
+	// turn. Unlike the hard wall-clock per-turn limits of the other drivers,
+	// meaningful progress from the active turn's session resets this timer;
+	// only a turn silent for this long is interrupted with TURN_TIMEOUT.
+	DefaultTurnTimeout = 10 * time.Minute
+	// MaxTurnTimeout is the ceiling for an explicitly configured OpenCode
+	// turn idle timeout (the manager validates per-agent overrides against
+	// the same ceiling).
+	MaxTurnTimeout = 30 * time.Minute
 
 	maxQueuedSends = 8
 
@@ -170,25 +177,38 @@ func resolveModel(provider, model string) (modelRef, error) {
 
 // turnState is one in-flight OpenCode execution for the hub.
 type turnState struct {
-	requestID       string
-	startedAt       time.Time
-	timer           *time.Timer
-	cancelRequested bool
-	timedOut        bool
-	errCode         string
-	errMessage      string
-	errRetryable    bool
-	steers          int
-	toolCalls       int
-	toolNames       map[string]string
-	toolStarted     map[string]bool
-	usage           map[string]any
+	requestID string
+	startedAt time.Time
+	timer     *time.Timer
+	timerGen  uint64
+	// awaitingExecutionStart is set on a turn started immediately after a
+	// timeout/cancel: progress events from the old execution cannot extend its
+	// idle timer until the new turn's own execution.started is observed.
+	awaitingExecutionStart bool
+	cancelRequested        bool
+	timedOut               bool
+	errCode                string
+	errMessage             string
+	errRetryable           bool
+	steers                 int
+	toolCalls              int
+	toolNames              map[string]string
+	toolStarted            map[string]bool
+	usage                  map[string]any
 }
 
 type queuedSend struct {
 	cmd       adapterproto.Inbound
 	appliedAs string
 	degraded  bool
+}
+
+// turnTimeoutSignal is one armed idle-timer firing. The generation makes a
+// firing from a stopped or superseded timer stale: only the latest timer of
+// the current turn may trigger TURN_TIMEOUT.
+type turnTimeoutSignal struct {
+	requestID string
+	gen       uint64
 }
 
 // Adapter is one resident per-agent OpenCode driver.
@@ -234,16 +254,20 @@ type Adapter struct {
 	cmds        chan adapterproto.Inbound
 	sseCh       chan opencodeEvent
 	sseErr      chan error
-	timeouts    chan string
+	timeouts    chan turnTimeoutSignal
 	forceEnd    chan string
 	stopCh      chan struct{}
 	stopOnce    sync.Once
 	cleanupOnce sync.Once
 
-	turn        *turnState
-	queue       []queuedSend
-	seq         int
-	cancelTimer *time.Timer
+	turn     *turnState
+	queue    []queuedSend
+	seq      int
+	timerSeq uint64
+	// staleProgressBarrier is carried into the next startTurn after a turn
+	// ended by timeout or cancel (see turnState.awaitingExecutionStart).
+	staleProgressBarrier bool
+	cancelTimer          *time.Timer
 
 	ready    bool
 	finished bool
@@ -266,11 +290,11 @@ func New(cfg Config) (*Adapter, error) {
 	if cfg.TurnTimeoutMs <= 0 {
 		cfg.TurnTimeoutMs = cfg.Limits.TurnIdleTimeoutMs
 	}
-	timeout := defaultTurnTimeout
+	timeout := DefaultTurnTimeout
 	if cfg.TurnTimeoutMs > 0 {
 		timeout = time.Duration(cfg.TurnTimeoutMs) * time.Millisecond
-		if timeout > maxTurnTimeout {
-			timeout = maxTurnTimeout
+		if timeout > MaxTurnTimeout {
+			timeout = MaxTurnTimeout
 		}
 	}
 	transport := &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 4}
@@ -285,7 +309,7 @@ func New(cfg Config) (*Adapter, error) {
 		cmds:        make(chan adapterproto.Inbound, 64),
 		sseCh:       make(chan opencodeEvent, 512),
 		sseErr:      make(chan error, 1),
-		timeouts:    make(chan string, 1),
+		timeouts:    make(chan turnTimeoutSignal, 1),
 		forceEnd:    make(chan string, 1),
 		stopCh:      make(chan struct{}),
 		serverDone:  make(chan struct{}),
@@ -960,8 +984,8 @@ func (a *Adapter) loop(ctx context.Context) {
 		case <-a.serverDone:
 			a.handleServerExit()
 			return
-		case requestID := <-a.timeouts:
-			a.onTurnTimeout(requestID)
+		case sig := <-a.timeouts:
+			a.onTurnTimeout(sig)
 		case requestID := <-a.forceEnd:
 			a.onForceEnd(requestID)
 		case <-ctx.Done():
@@ -1060,15 +1084,55 @@ func (a *Adapter) handleCancel(in adapterproto.Inbound) {
 	a.requestInterrupt(a.turn.requestID)
 }
 
-func (a *Adapter) onTurnTimeout(requestID string) {
-	if a.turn == nil || a.turn.requestID != requestID || a.turn.timedOut || a.turn.cancelRequested {
+func (a *Adapter) onTurnTimeout(sig turnTimeoutSignal) {
+	t := a.turn
+	if t == nil || t.requestID != sig.requestID || t.timerGen != sig.gen || t.timedOut || t.cancelRequested {
 		return
 	}
-	a.turn.timedOut = true
-	if a.turn.timer != nil {
-		a.turn.timer.Stop()
+	t.timedOut = true
+	if t.timer != nil {
+		t.timer.Stop()
 	}
-	a.requestInterrupt(requestID)
+	a.requestInterrupt(sig.requestID)
+}
+
+// armTurnTimer installs the idle timer for the active turn. Every call gets a
+// fresh generation, so a callback from a stopped or superseded timer is stale
+// and ignored even if it raced with a reset. The callback only blocks on the
+// buffered signal channel while the loop drains it, or leaves when stopCh
+// closes during cleanup, so timers never leak goroutines.
+func (a *Adapter) armTurnTimer(t *turnState, d time.Duration) {
+	if t == nil || d <= 0 || a.finished {
+		return
+	}
+	a.timerSeq++
+	t.timerGen = a.timerSeq
+	gen := t.timerGen
+	requestID := t.requestID
+	if t.timer != nil {
+		t.timer.Stop()
+	}
+	t.timer = time.AfterFunc(d, func() {
+		select {
+		case a.timeouts <- turnTimeoutSignal{requestID: requestID, gen: gen}:
+		case <-a.stopCh:
+		}
+	})
+}
+
+// noteTurnProgress resets the active turn's idle timer when ev is meaningful
+// progress from that turn's session. Events for another session, events after
+// timeout/cancel, and unknown/telemetry-only events never extend a turn.
+func (a *Adapter) noteTurnProgress(ev opencodeEvent) bool {
+	t := a.turn
+	if t == nil || t.timedOut || t.cancelRequested || t.awaitingExecutionStart || a.finished {
+		return false
+	}
+	if !a.eventForSession(ev) {
+		return false
+	}
+	a.armTurnTimer(t, a.turnTimeout)
+	return true
 }
 
 // requestInterrupt asks the server to stop the running execution. If the
@@ -1123,20 +1187,15 @@ func (a *Adapter) startTurn(in adapterproto.Inbound, appliedAs string, degraded,
 		return
 	}
 	turn := &turnState{
-		requestID:   requestID,
-		startedAt:   t0,
-		toolNames:   map[string]string{},
-		toolStarted: map[string]bool{},
+		requestID:              requestID,
+		startedAt:              t0,
+		toolNames:              map[string]string{},
+		toolStarted:            map[string]bool{},
+		awaitingExecutionStart: a.staleProgressBarrier,
 	}
+	a.staleProgressBarrier = false
 	a.turn = turn
-	if a.turnTimeout > 0 {
-		turn.timer = time.AfterFunc(a.turnTimeout, func() {
-			select {
-			case a.timeouts <- requestID:
-			default:
-			}
-		})
-	}
+	a.armTurnTimer(turn, a.turnTimeout)
 	if !alreadyReported {
 		a.emit.SendResult(requestID, true, appliedAs, degraded, "", "")
 	}
@@ -1191,6 +1250,7 @@ func (a *Adapter) finishTurn() {
 	}
 	if t.timer != nil {
 		t.timer.Stop()
+		t.timer = nil
 	}
 	if a.cancelTimer != nil {
 		a.cancelTimer.Stop()
@@ -1215,6 +1275,12 @@ func (a *Adapter) finishTurn() {
 			"message":   adapterutil.Truncate(t.errMessage, 2000),
 			"retryable": t.errRetryable,
 		})
+	}
+	if reason == "cancelled" || reason == "timeout" {
+		// The old execution may still have progress events in flight while the
+		// next turn starts; block resets until that next turn reports its own
+		// execution.started.
+		a.staleProgressBarrier = true
 	}
 	data := map[string]any{
 		"reason":     reason,
@@ -1490,6 +1556,7 @@ func (a *Adapter) handleEvent(ev opencodeEvent) {
 		if json.Unmarshal(ev.Data, &d) != nil || d.Delta == "" {
 			return
 		}
+		a.noteTurnProgress(ev)
 		a.emit.Event("text", map[string]any{"text": d.Delta})
 
 	case "session.tool.input.started":
@@ -1500,6 +1567,7 @@ func (a *Adapter) handleEvent(ev opencodeEvent) {
 		if json.Unmarshal(ev.Data, &d) != nil || d.ID == "" {
 			return
 		}
+		a.noteTurnProgress(ev)
 		name := a.toolNameLocked(d.ID, d.Name)
 		if !a.turn.toolStarted[d.ID] {
 			a.turn.toolStarted[d.ID] = true
@@ -1512,7 +1580,11 @@ func (a *Adapter) handleEvent(ev opencodeEvent) {
 			return
 		}
 		var d toolEvent
-		if json.Unmarshal(ev.Data, &d) != nil || d.ID == "" || a.turn.toolStarted[d.ID] {
+		if json.Unmarshal(ev.Data, &d) != nil || d.ID == "" {
+			return
+		}
+		a.noteTurnProgress(ev)
+		if a.turn.toolStarted[d.ID] {
 			return
 		}
 		a.turn.toolStarted[d.ID] = true
@@ -1527,6 +1599,7 @@ func (a *Adapter) handleEvent(ev opencodeEvent) {
 		if json.Unmarshal(ev.Data, &d) != nil || d.ID == "" {
 			return
 		}
+		a.noteTurnProgress(ev)
 		name := a.toolNameLocked(d.ID, "")
 		if !a.turn.toolStarted[d.ID] {
 			a.turn.toolStarted[d.ID] = true
@@ -1548,6 +1621,7 @@ func (a *Adapter) handleEvent(ev opencodeEvent) {
 		if json.Unmarshal(ev.Data, &d) != nil {
 			return
 		}
+		a.noteTurnProgress(ev)
 		var cost, tokens any
 		if len(d.Cost) > 0 {
 			_ = json.Unmarshal(d.Cost, &cost)
@@ -1565,6 +1639,10 @@ func (a *Adapter) handleEvent(ev opencodeEvent) {
 		// turn.start is emitted by startTurn once the prompt was accepted.
 		// execution.started is informational here (and may be replayed).
 		if a.turn != nil && a.eventForSession(ev) {
+			// A fresh execution.started marks the new turn's execution and is
+			// the only event allowed to lift the post-timeout/cancel barrier.
+			a.turn.awaitingExecutionStart = false
+			a.noteTurnProgress(ev)
 			a.logf("execution started requestId=%s", a.turn.requestID)
 		}
 
@@ -1839,6 +1917,7 @@ func (a *Adapter) handlePermissionAsked(ev opencodeEvent) {
 	if p.SessionID != a.sessionID {
 		return
 	}
+	a.noteTurnProgress(ev)
 	decision, reason := a.permissionDecision(p)
 	a.logf("permission asked id=%s action=%s -> %s (%s)", p.ID, p.Action, decision, reason)
 	a.emit.Event("status", map[string]any{

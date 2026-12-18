@@ -8,6 +8,9 @@
 //
 //	FAKE_OPENCODE_RECORD=<path>     append one JSON record per API interaction
 //	FAKE_OPENCODE_SLEEP_MS=<n>      delay before a turn produces its reply
+//	FAKE_OPENCODE_PROGRESS_MS=<n>   with SLEEP_MS: emit a meaningful progress event every n ms while the turn runs
+//	FAKE_OPENCODE_PROGRESS_KIND=<k> progress event kind: text|tool|usage|permission (default text)
+//	FAKE_OPENCODE_FOREIGN_PROGRESS_MS=<n> while a hung turn is silent, emit text deltas for an unrelated session every n ms
 //	FAKE_OPENCODE_HANG_FIRST=1      first prompt hangs until interrupted
 //	FAKE_OPENCODE_CRASH_ON_PROMPT=1 exit the server when a prompt starts
 //	FAKE_OPENCODE_ERROR=<kind>      free-limit|quota|auth|model (structured failure)
@@ -475,16 +478,11 @@ func (s *fakeServer) runTurn(sid, text string, turnNo int, rt *runningTurn) {
 		os.Exit(2)
 	}
 	if os.Getenv("FAKE_OPENCODE_HANG_FIRST") == "1" && s.bumpCounter("hang") == 1 {
-		select {
-		case <-rt.interrupt:
-			s.emit(sid, "session.execution.interrupted", map[string]any{"sessionID": sid, "reason": "user"})
-		case <-time.After(20 * time.Second):
-			s.emit(sid, "session.execution.interrupted", map[string]any{"sessionID": sid, "reason": "inactivity"})
-		}
+		s.hangTurn(sid, rt)
 		return
 	}
 	if ms := envInt("FAKE_OPENCODE_SLEEP_MS"); ms > 0 {
-		time.Sleep(time.Duration(ms) * time.Millisecond)
+		s.sleepWithProgress(sid, time.Duration(ms)*time.Millisecond)
 	}
 	prefix := ""
 	if os.Getenv("FAKE_OPENCODE_ASK_PERMISSION") == "1" || strings.Contains(text, "ASK_PERMISSION") {
@@ -536,4 +534,105 @@ func (s *fakeServer) runTurn(sid, text string, turnNo int, rt *runningTurn) {
 	s.emit(sid, "session.text.delta", map[string]any{"sessionID": sid, "assistantMessageID": "msg_fake_asst", "ordinal": 1, "delta": reply[cut:]})
 	s.emit(sid, "session.usage.updated", map[string]any{"sessionID": sid, "cost": 0, "tokens": map[string]any{"input": 12, "output": 6, "reasoning": 0, "cache": map[string]any{"read": 0, "write": 0}}})
 	s.emit(sid, "session.execution.succeeded", map[string]any{"sessionID": sid})
+}
+
+// hangTurn simulates a stalled turn that never completes on its own and
+// returns after emitting session.execution.interrupted when interrupted. With
+// FAKE_OPENCODE_FOREIGN_PROGRESS_MS set it periodically emits text deltas for
+// an unrelated session to prove foreign-session events cannot keep the turn
+// alive.
+func (s *fakeServer) hangTurn(sid string, rt *runningTurn) {
+	foreign := envInt("FAKE_OPENCODE_FOREIGN_PROGRESS_MS")
+	var tick <-chan time.Time
+	if foreign > 0 {
+		ticker := time.NewTicker(time.Duration(foreign) * time.Millisecond)
+		defer ticker.Stop()
+		tick = ticker.C
+	}
+	deadline := time.NewTimer(20 * time.Second)
+	defer deadline.Stop()
+	seq := 0
+	for {
+		select {
+		case <-rt.interrupt:
+			s.emit(sid, "session.execution.interrupted", map[string]any{"sessionID": sid, "reason": "user"})
+			return
+		case <-tick:
+			seq++
+			s.emit("ses_foreign_progress", "session.text.delta", map[string]any{
+				"sessionID": "ses_foreign_progress", "assistantMessageID": "msg_foreign",
+				"ordinal": seq, "delta": fmt.Sprintf("foreign-%d ", seq),
+			})
+		case <-deadline.C:
+			s.emit(sid, "session.execution.interrupted", map[string]any{"sessionID": sid, "reason": "inactivity"})
+			return
+		}
+	}
+}
+
+// sleepWithProgress waits for total while emitting progress events at
+// FAKE_OPENCODE_PROGRESS_MS intervals (when set), then returns so runTurn can
+// emit the final reply. Tests use it to make a turn run longer than the
+// configured timeout while still reporting continuous activity.
+func (s *fakeServer) sleepWithProgress(sid string, total time.Duration) {
+	interval := time.Duration(envInt("FAKE_OPENCODE_PROGRESS_MS")) * time.Millisecond
+	if interval <= 0 {
+		time.Sleep(total)
+		return
+	}
+	kind := os.Getenv("FAKE_OPENCODE_PROGRESS_KIND")
+	if kind == "" {
+		kind = "text"
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	deadline := time.NewTimer(total)
+	defer deadline.Stop()
+	seq := 0
+	for {
+		select {
+		case <-deadline.C:
+			return
+		case <-ticker.C:
+			seq++
+			s.emitProgress(sid, kind, seq)
+		}
+	}
+}
+
+// emitProgress emits one meaningful progress event for an active turn, of a
+// kind the driver treats as progress: output text, tool lifecycle, usage, or
+// a permission request.
+func (s *fakeServer) emitProgress(sid, kind string, seq int) {
+	switch kind {
+	case "tool":
+		id := fmt.Sprintf("call-progress-%d", seq)
+		s.emit(sid, "session.tool.input.started", map[string]any{
+			"sessionID": sid, "assistantMessageID": "msg_progress", "id": id, "name": "platform_room_say",
+		})
+		s.emit(sid, "session.tool.called", map[string]any{
+			"sessionID": sid, "assistantMessageID": "msg_progress", "id": id,
+			"input": map[string]any{"text": "progress"}, "executed": true,
+		})
+		s.emit(sid, "session.tool.success", map[string]any{
+			"sessionID": sid, "assistantMessageID": "msg_progress", "id": id,
+			"content": []any{"ok"}, "executed": true,
+		})
+	case "usage":
+		s.emit(sid, "session.usage.updated", map[string]any{
+			"sessionID": sid, "cost": 0,
+			"tokens": map[string]any{"input": 12, "output": 6, "reasoning": 0, "cache": map[string]any{"read": 0, "write": 0}},
+		})
+	case "permission":
+		requestID := fmt.Sprintf("per_progress_%d", seq)
+		s.emit(sid, "permission.asked", map[string]any{
+			"id": requestID, "sessionID": sid, "action": "platform_room_say", "resources": []string{"room_say"},
+			"metadata": map[string]any{}, "source": map[string]any{"type": "tool", "messageID": "msg_progress", "id": "call-perm-progress"},
+		})
+	default:
+		s.emit(sid, "session.text.delta", map[string]any{
+			"sessionID": sid, "assistantMessageID": "msg_progress", "ordinal": seq,
+			"delta": fmt.Sprintf("progress-%d ", seq),
+		})
+	}
 }
