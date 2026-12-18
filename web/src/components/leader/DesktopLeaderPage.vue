@@ -9,8 +9,10 @@ import {
   bossSiteKind,
   buildLeaderViews,
   buildSecretaryView,
+  isArchivedAgent,
   leaderSiteKinds,
   nodeMetaFor,
+  resolveActiveLeaderId,
   secretaryLatestText,
   secretaryPresence,
   type LeaderMessage,
@@ -68,16 +70,40 @@ const pageError = ref('')
 const showCreate = ref(false)
 const createError = ref('')
 const creating = ref(false)
+/** Archived leaders are hidden by default; the index header toggles them in. */
+const showArchived = ref(false)
 
-const leaders = computed<LeaderView[]>(() => {
+const archivedLeaderCount = computed(
+  () =>
+    agents.agents.filter(
+      (agent) => agent.role !== 'niuma' && agent.role !== 'secretary' && isArchivedAgent(agent),
+    ).length,
+)
+
+const directRoomIds = computed<Record<string, string>>(() => {
   const directIds: Record<string, string> = {}
   for (const agent of agents.agents) {
     if (agent.role === 'niuma' || agent.role === 'secretary') continue
     const direct = rooms.roomsOf(agent.id).find((room) => room.kind === 'leader' || room.kind === 'direct')
     if (direct) directIds[agent.id] = direct.id
   }
-  return buildLeaderViews(agents.agents, nodes.value, directIds)
+  return directIds
 })
+
+/**
+ * Every leader, archived included. The detail pane resolves from this list so a
+ * routed leader stays reachable even when the rows hide it (archived filter).
+ */
+const allLeaders = computed<LeaderView[]>(() =>
+  buildLeaderViews(agents.agents, nodes.value, directRoomIds.value, { includeArchived: true }),
+)
+
+/** Row list: archived leaders follow the header toggle (hidden by default). */
+const leaders = computed<LeaderView[]>(() =>
+  buildLeaderViews(agents.agents, nodes.value, directRoomIds.value, {
+    includeArchived: showArchived.value,
+  }),
+)
 
 const secretaryView = computed(() => buildSecretaryView(secretaryStore.info, []))
 const secretaryNode = computed(() => nodeMetaFor(nodes.value, secretaryView.value?.nodeId))
@@ -109,7 +135,9 @@ async function loadData(force = false): Promise<void> {
       meetings.load(),
     ])
     if (agents.error) pageError.value = agents.error
-    const list = buildLeaderViews(agents.agents, nodes.value)
+    // Preload rooms for every leader (archived included) so toggling the
+    // archived filter on never shows rows without their direct room id.
+    const list = buildLeaderViews(agents.agents, nodes.value, {}, { includeArchived: true })
     await Promise.allSettled(list.map((item) => rooms.loadAgentRooms(item.id, force)))
     pageLoaded.value = true
   } catch (cause) {
@@ -141,8 +169,12 @@ const viewState = computed<'closed' | 'narrow' | 'open'>(() => {
   return paneMode.value
 })
 const compactRoom = computed(() => isCompact.value && roomRoute.value)
-const selectedId = computed(() => activeId.value)
-const leader = computed<LeaderView | undefined>(() => leaders.value.find((item) => item.id === selectedId.value))
+// The route wins over the local selection: a deep link or an archive refresh
+// must never make the open leader unresolvable.
+const selectedId = computed(() => routeLeaderId.value || activeId.value)
+const leader = computed<LeaderView | undefined>(() =>
+  allLeaders.value.find((item) => item.id === selectedId.value),
+)
 const paneOpen = computed(() => viewState.value !== 'closed')
 const paneState = computed<'closed' | 'narrow' | 'open'>(() =>
   leader.value ? viewState.value : roomRoute.value ? 'open' : 'closed',
@@ -151,17 +183,11 @@ const paneState = computed<'closed' | 'narrow' | 'open'>(() =>
 watch(
   leaders,
   (list) => {
-    if (!list.length) {
-      if (!routeLeaderId.value) activeId.value = ''
-      return
-    }
-    if (routeLeaderId.value && list.some((item) => item.id === routeLeaderId.value)) {
-      activeId.value = routeLeaderId.value
-      return
-    }
-    if (!activeId.value || !list.some((item) => item.id === activeId.value)) {
-      activeId.value = list[0].id
-      if (!routeLeaderId.value && paneMode.value === 'closed' && !isCompact.value) paneMode.value = 'narrow'
+    const next = resolveActiveLeaderId(list, activeId.value, routeLeaderId.value)
+    if (next === activeId.value) return
+    activeId.value = next
+    if (!routeLeaderId.value && next && paneMode.value === 'closed' && !isCompact.value) {
+      paneMode.value = 'narrow'
     }
   },
   { immediate: true },
@@ -407,6 +433,9 @@ const replyTarget = computed(() => {
           :secretary-node="secretaryNode"
           :secretary-loading="secretaryStore.loading && !secretaryStore.loaded"
           :active-id="selectedId"
+          :show-archived="showArchived"
+          :archived-count="archivedLeaderCount"
+          :on-toggle-archived="() => (showArchived = !showArchived)"
           :on-select="selectLeader"
           :on-select-secretary="selectSecretary"
           :on-create-secretary="createSecretary"

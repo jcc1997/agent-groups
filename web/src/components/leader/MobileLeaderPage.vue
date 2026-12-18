@@ -7,6 +7,7 @@ import {
   bossSiteKind,
   buildLeaderViews,
   buildSecretaryView,
+  isArchivedAgent,
   leaderSiteKinds,
   nodeMetaFor,
   secretaryLatestText,
@@ -59,16 +60,37 @@ const pageError = ref('')
 const showCreate = ref(false)
 const createError = ref('')
 const creating = ref(false)
+/** Archived leaders are hidden by default; the index header toggles them in. */
+const showArchived = ref(false)
 
-const leaders = computed<LeaderView[]>(() => {
+const archivedLeaderCount = computed(
+  () =>
+    agents.agents.filter(
+      (agent) => agent.role !== 'niuma' && agent.role !== 'secretary' && isArchivedAgent(agent),
+    ).length,
+)
+
+const directRoomIds = computed<Record<string, string>>(() => {
   const directIds: Record<string, string> = {}
   for (const agent of agents.agents) {
     if (agent.role === 'niuma' || agent.role === 'secretary') continue
     const direct = rooms.roomsOf(agent.id).find((room) => room.kind === 'leader' || room.kind === 'direct')
     if (direct) directIds[agent.id] = direct.id
   }
-  return buildLeaderViews(agents.agents, nodes.value, directIds)
+  return directIds
 })
+
+/** Every leader, archived included: the routed room must stay resolvable. */
+const allLeaders = computed<LeaderView[]>(() =>
+  buildLeaderViews(agents.agents, nodes.value, directRoomIds.value, { includeArchived: true }),
+)
+
+/** Row list: archived leaders follow the header toggle (hidden by default). */
+const leaders = computed<LeaderView[]>(() =>
+  buildLeaderViews(agents.agents, nodes.value, directRoomIds.value, {
+    includeArchived: showArchived.value,
+  }),
+)
 
 const secretaryView = computed(() => buildSecretaryView(secretaryStore.info, []))
 const secretaryNode = computed(() => nodeMetaFor(nodes.value, secretaryView.value?.nodeId))
@@ -100,7 +122,9 @@ async function loadData(force = false): Promise<void> {
       meetings.load(),
     ])
     if (agents.error) pageError.value = agents.error
-    const list = buildLeaderViews(agents.agents, nodes.value)
+    // Preload rooms for every leader (archived included) so toggling the
+    // archived filter on never shows rows without their direct room id.
+    const list = buildLeaderViews(agents.agents, nodes.value, {}, { includeArchived: true })
     await Promise.allSettled(list.map((item) => rooms.loadAgentRooms(item.id, force)))
     pageLoaded.value = true
   } catch (cause) {
@@ -123,7 +147,9 @@ const isList = computed(() => props.route.name === 'leaders')
 const routeLeaderId = computed(() =>
   props.route.name === 'leader' || props.route.name === 'leader-config' ? props.route.leaderId : '',
 )
-const leader = computed<LeaderView | undefined>(() => leaders.value.find((item) => item.id === routeLeaderId.value))
+const leader = computed<LeaderView | undefined>(() =>
+  allLeaders.value.find((item) => item.id === routeLeaderId.value),
+)
 
 onMounted(() => {
   void loadData()
@@ -299,6 +325,9 @@ const replyTarget = computed(() => {
         :secretary-latest-text="secretaryLatest"
         :secretary-node="secretaryNode"
         :secretary-loading="secretaryStore.loading && !secretaryStore.loaded"
+        :show-archived="showArchived"
+        :archived-count="archivedLeaderCount"
+        :on-toggle-archived="() => (showArchived = !showArchived)"
         :on-select="selectLeader"
         :on-select-secretary="selectSecretary"
         :on-create-secretary="createSecretary"

@@ -18,6 +18,8 @@ const props = defineProps<{
   presence: LeaderPresence
   latestText: string
   latestTag?: string
+  /** Soft-archived agent: shown only when the archived filter is on. */
+  archived?: boolean
   unread?: boolean
   unreadLabel?: string
   unreadTestId?: string
@@ -29,6 +31,7 @@ defineOptions({ inheritAttrs: false })
 
 const ariaLabel = computed(() => {
   const parts = [props.name, props.slug, LEADER_PRESENCE_LABEL[props.presence]]
+  if (props.archived) parts.push('已归档')
   if (props.latestTag) parts.push(props.latestTag)
   if (props.latestText) parts.push(props.latestText)
   if (props.unread) parts.push('有未读消息')
@@ -66,6 +69,7 @@ const nodeTitle = computed(() => props.nodeTitle || `执行节点：${nodeLabel.
       <span class="leader-top">
         <span class="leader-name">{{ props.name }}</span>
         <span class="leader-slug mono" data-testid="leader-slug">{{ props.slug }}</span>
+        <Tag v-if="props.archived" class="leader-archived" data-testid="leader-archived">已归档</Tag>
         <span
           class="leader-presence"
           :data-presence="props.presence"

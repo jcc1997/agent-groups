@@ -15,6 +15,10 @@ const props = defineProps<{
   secretaryNode?: NodeMeta
   secretaryLoading?: boolean
   activeId?: string
+  /** Show soft-archived leaders in the list (toggle in the list header). */
+  showArchived?: boolean
+  archivedCount?: number
+  onToggleArchived?: () => void
   onSelect: (leader: Leader) => void
   onSelectSecretary: () => void
   onCreateSecretary?: () => void
@@ -26,6 +30,11 @@ function presence(leader: Leader) {
 
 function viewOf(leader: Leader): Partial<LeaderView> {
   return leader as LeaderView
+}
+
+/** The archived badge belongs to the filtered Leader list; other indexes keep their rows unchanged. */
+function archivedOf(leader: Leader): boolean {
+  return props.showArchived === true && viewOf(leader).archived === true
 }
 </script>
 
@@ -45,9 +54,23 @@ function viewOf(leader: Leader): Partial<LeaderView> {
       :on-create="props.onCreateSecretary"
     />
     <div class="index-head">
-      <span>Leaders</span><span>{{ String(props.leaders.length).padStart(2, '0') }}</span>
+      <span>Leaders</span>
+      <span class="index-head-right">
+        <button
+          v-if="(props.archivedCount ?? 0) > 0"
+          type="button"
+          class="archived-toggle"
+          :class="{ 'is-on': props.showArchived }"
+          :aria-pressed="props.showArchived ? 'true' : 'false'"
+          data-testid="leader-toggle-archived"
+          @click.stop="props.onToggleArchived?.()"
+        >{{ props.showArchived ? '隐藏已归档' : `显示已归档 (${props.archivedCount})` }}</button>
+        <span>{{ String(props.leaders.length).padStart(2, '0') }}</span>
+      </span>
     </div>
-    <div v-if="!props.leaders.length" class="leader-empty">还没有 leader。用右上角「＋ 创建 leader」开始。</div>
+    <div v-if="!props.leaders.length" class="leader-empty">
+      {{ (props.archivedCount ?? 0) > 0 ? '没有活跃的 leader。点上方「显示已归档」查看归档项。' : '还没有 leader。用右上角「＋ 创建 leader」开始。' }}
+    </div>
     <AgentRow
       v-for="item in props.leaders"
       :key="item.id"
@@ -66,6 +89,7 @@ function viewOf(leader: Leader): Partial<LeaderView> {
       :presence="presence(item)"
       :latest-text="leaderLastMessage(item)"
       :latest-tag="leaderLatestTag(item)"
+      :archived="archivedOf(item)"
       :unread="hasUnreadMessage(item)"
       unread-test-id="leader-unread"
       unread-label="有未读消息"
@@ -76,6 +100,20 @@ function viewOf(leader: Leader): Partial<LeaderView> {
 </template>
 
 <style scoped>
+.index-head-right { display: inline-flex; align-items: center; gap: var(--space-2); }
+.archived-toggle {
+  border: 1px solid var(--hair);
+  border-radius: 3px;
+  background: none;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: .06em;
+  line-height: 1.6;
+  padding: 0 var(--space-1);
+  cursor: pointer;
+}
+.archived-toggle.is-on { color: var(--copper); border-color: currentColor; }
 /* Touch list: rows are separated by a hairline and never depend on hover. */
 .mobile-leader-index :deep(.leader-row) {
   display: grid;
