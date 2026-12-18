@@ -2,7 +2,7 @@
 
 > **用途**：后续自举时，用这个真实案例审查 Agent Groups 的 Hub / 项目指引有没有**正确引导 leader / niuma 按这套工作模式工作**，并把引导不到或工作台撑不住的地方登记成平台缺陷、走同一个流程修复。
 >
-> 这是一份工程基准（case / oracle），不是运行时 prompt。初稿快照 2026-12-18 15:50；**16:50 最新状态与复核裁决见 §3.2、§4、§7，最新为准**。在途 PR / 任务以各自 Handback 和主分支为准。内容不包含 token / 密钥 / 生产凭据。
+> 这是一份工程基准（case / oracle），不是运行时 prompt。初稿快照 2026-12-18 15:50；**16:50 状态见 §3.2/§4/§7，19:30 首轮自举结果见 §3.2 末条与 [leader-work-evaluation.md](leader-work-evaluation.md) §8**。在途 PR / 任务以各自 Handback 和主分支为准。内容不包含 token / 密钥 / 生产凭据。
 
 ## 0. 一句话
 
@@ -133,6 +133,7 @@ PR URL / 分支 / commit SHA
 - **生产已清空并复核**（16:01，备份与计数见 §6）：旧 leaders/聊天/会议室/secretary 会话/节点 agent 状态/日志/obs/tmp/audit 已清；保留 requirements 28、projects 2、knowledge 30 文件、skills 8、persona_templates 5、nodes 3、tasks 3、task_notes 3、acceptances 2；生产仍 `v1.0.1-m14fix6`，未部署新版本；当前为干净实例（无旧 leader/room，secretary session cleared）。
 - **发布后事故（17:00，已修复并记录为流程缺陷）**：登录出现“老板房尚未准备好，请稍后重试”。根因是 16:01 清理把 `rooms` 全部删除，连 secretary 创建时建的唯一 boss room（`kind=boss`）也删了，`useBossRoom.resolveBossRoomId()` 找不回房间。已从清理前备份核对旧 boss room 结构，重新创建空老板房（`kind=boss`、`title=老板房`、`open`）+ boss/secretary 成员 + `agent_sites` + cursor（**不恢复旧消息**），并用 Playwright 登录点击 Old Humpy 验证 `/secretary` 正常渲染 `boss-room`、无错误。**后续修复**：数据清理必须保留/重建 boss room（以及 boss/secretary 的 site/member/cursor）；Hub 应补“secretary 存在但 boss room 缺失”的自愈与回归测试（此前无此保护）。
 - **合并后门禁（已跑）**：在最新合并代码 `0f3a14c` 上运行 `make check` → **PR gate OK**（Go 全包通过，含 W1/A1/G2/R1/SQLite 等；typecheck OK）；完整 `make e2e` → **40 passed (2.5m)**（E1 隔离/并发用例、E6 node-local 新契约、08 SQLite 回归均通过）。测试前主检出 `web/node_modules` 曾因 worktree 链接失效导致 typecheck 找不到 vue-tsc，已用 `CI=true pnpm install --frozen-lockfile` 重建（ignored 依赖，不入库）。
+- **首轮自举结果（19:30）**：Smart Peter（sunny-hana）+ niuma Swift Iris（honest-victor）完成 `req_20261218T111413_04f71dd5` → **accepted**（round 1）；交付 `38152a3`（26 单测、typecheck、完整 e2e 40/40），**PR #10 merged → `c872298`**（19:29:36Z）；**未部署**（生产仍 `v1.0.1-m14fix7`）。过程暴露并登记：niuma Handback 不通知 Leader 致 42 分钟静默（`req_20261218T113304_f38e3aaa`）、owner 不可改+旧 owner 残留（`req_20261218T111413_7e6bf7c6`）、验收 room 入口缺失/独立 room 过度设计（`req_20261218T112733_60c7cbb4` + `req_20261218T041835_41a46421`）、Leader 提交验收前漏 PR（Boss 指出后补 #10）、`make check` 的 `TestKnowledgeDocsAgentRootLifecycleAndAutogit` 间歇失败（lead 当前 main `-count=3` 通过，待定位）。**首轮总评：部分符合（已验收，非 clean pass）**，逐维评价与修复清单见 [leader-work-evaluation.md](leader-work-evaluation.md) §8。
 - **仍待**：① 发布 `v1.0.1-m14fix7` 与 Mac 节点更新/真机验收（内置 keep-awake、OpenCode ask→reply→ReadTool 实机、旧节点/离线/4MiB 失败、retention）；② G1 CI/G3 verify、W3/A2/R2/R3/W2/N2/N3/R4；③ **项目级 skill**（`self-hosting`、Playbook/开发-测试流程）仍未实现——`self-hosting` 仍在 Hub 全局 skills，Playbook 仍在 repo docs/项目知识；④ 各复核 follow-ups 见 §7。
 
 ## 4. 用本案例 review Hub：应检查什么
@@ -173,7 +174,7 @@ PR URL / 分支 / commit SHA
 
 - 项目运行手册：`docs/engineering/playbook.md`（126 行；2026-12-18 团队更新，最新要求以它为准）。
 - 整改与测试清单：`docs/engineering/improvement-plan.md`（G1–G3、W1–W3、E1、R1–R4、A1–A2、N1–N3）。
-- 主分支：`origin/main` 已含代码合并 **`0f3a14c`** 与案例更新；本轮 PR #1–#9 全部 merged/closed（#1 node-local output、#2 W1、#4 G2、#5 A1、#6 SQLite、#7 E1、#8 N1、#9 R1、#3 文档）；集成门禁：`make check` PR gate OK + `make e2e` **40 passed (2.5m)**（见 §3.2）。
+- 主分支：`origin/main` 现含首轮交付合并 **`c872298`**（PR #10；`38152a3`）与更早代码合并 `0f3a14c`、案例更新；PR #1–#10 全部 merged/closed；集成门禁：`make check` PR gate OK + `make e2e` **40 passed (2.5m)**（见 §3.2）；首轮评价见 [leader-work-evaluation.md](leader-work-evaluation.md) §8。
 - 测试/复核文档：`docs/engineering/e2e-isolation.md`（E1）、`docs/engineering/delivery-semantics.md`（N1）、`test/architecture/README.md`（G2）、`internal/runtime/testdata/conformance/README.md`（R1）、`docs/guide/node-keep-awake.md`。
 - 生产数据清理备份：VM `/var/backups/agent-groups/pre-m14-cleanup-20261218T080027Z.tgz`（~500 MB，含 agent-groups + agent-groups-node）；Mac `~/.agent-groups-backups/mac-node-pre-cleanup-20261218T075957Z.tgz`。清理后核对计数：requirements 28、projects 2、knowledge 30 文件、skills 8、acceptances 2、tasks 3、task_notes 3、nodes 3；rooms/messages/deliveries/rooms_members/cursors/meetings/agent_sites/audit_log 均为 0；agents=1（secretary，session_id 空）；生产版本 `v1.0.1-m14fix6`。
 - 阻塞与复核证据：`e2e-contract-fix` 的 08 `SQLITE_BUSY_SNAPSHOT(517)` 记录/原始日志；`/tmp/sqlite-busy-fix-evidence/`（pre/post 回归压测、两次 post-fix E2E 日志）；PR #1/#2/#4/#5/#6/#7/#8/#9 正文、Handback、独立复核意见；R1 `CONFORMANCE ROW` 15 行输出。
