@@ -973,4 +973,19 @@
   .mobile-topbar .mobile-search { width: 30px; height: 30px; margin-left: var(--space-1); border-radius: 50%; }
 }
 
+/* --- Form controls: mobile text size ------------------------------------ */
+/* Native select popups (and the iOS picker) render around 16px, so a 12.5px
+   control looks mismatched; on iOS, Safari also magnifies the whole page when
+   a focused input/select/textarea is under 16px. Use a responsive 16px on
+   phones so the closed control, its option rows and the native popup agree.
+   Desktop keeps the compact 12.5px. Don't lock the viewport with
+   maximum-scale instead: pinch zoom stays available. */
+@media (max-width: 720px) {
+  .input,
+  .select,
+  .textarea {
+    font-size: 16px;
+  }
+}
+
 .contextbar-site { font-family: var(--mono); font-size: var(--space-2-25); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
