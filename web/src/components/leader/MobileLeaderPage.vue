@@ -70,17 +70,27 @@ const archivedLeaderCount = computed(
     ).length,
 )
 
-const leaders = computed<LeaderView[]>(() => {
+const directRoomIds = computed<Record<string, string>>(() => {
   const directIds: Record<string, string> = {}
   for (const agent of agents.agents) {
     if (agent.role === 'niuma' || agent.role === 'secretary') continue
     const direct = rooms.roomsOf(agent.id).find((room) => room.kind === 'leader' || room.kind === 'direct')
     if (direct) directIds[agent.id] = direct.id
   }
-  return buildLeaderViews(agents.agents, nodes.value, directIds, {
-    includeArchived: showArchived.value,
-  })
+  return directIds
 })
+
+/** Every leader, archived included: the routed room must stay resolvable. */
+const allLeaders = computed<LeaderView[]>(() =>
+  buildLeaderViews(agents.agents, nodes.value, directRoomIds.value, { includeArchived: true }),
+)
+
+/** Row list: archived leaders follow the header toggle (hidden by default). */
+const leaders = computed<LeaderView[]>(() =>
+  buildLeaderViews(agents.agents, nodes.value, directRoomIds.value, {
+    includeArchived: showArchived.value,
+  }),
+)
 
 const secretaryView = computed(() => buildSecretaryView(secretaryStore.info, []))
 const secretaryNode = computed(() => nodeMetaFor(nodes.value, secretaryView.value?.nodeId))
@@ -137,7 +147,9 @@ const isList = computed(() => props.route.name === 'leaders')
 const routeLeaderId = computed(() =>
   props.route.name === 'leader' || props.route.name === 'leader-config' ? props.route.leaderId : '',
 )
-const leader = computed<LeaderView | undefined>(() => leaders.value.find((item) => item.id === routeLeaderId.value))
+const leader = computed<LeaderView | undefined>(() =>
+  allLeaders.value.find((item) => item.id === routeLeaderId.value),
+)
 
 onMounted(() => {
   void loadData()

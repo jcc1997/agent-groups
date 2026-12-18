@@ -1,7 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import type { Agent, AgentStatus } from '../../src/api/types'
-import { buildLeaderViews, isArchivedAgent } from '../../src/lib/leaderView'
+import { buildLeaderViews, isArchivedAgent, resolveActiveLeaderId } from '../../src/lib/leaderView'
 import DesktopLeaderIndex from '../../src/components/leader/DesktopLeaderIndex.vue'
 import MobileLeaderIndex from '../../src/components/leader/MobileLeaderIndex.vue'
 
@@ -41,6 +41,27 @@ describe('buildLeaderViews archived filter', () => {
     expect(isArchivedAgent({ statusRaw: 'stopped' })).toBe(false)
     expect(isArchivedAgent({ statusRaw: 'idle' })).toBe(false)
     expect(isArchivedAgent({ statusRaw: '' })).toBe(false)
+  })
+})
+
+describe('resolveActiveLeaderId', () => {
+  const rows = buildLeaderViews([active, stopped])
+
+  it('keeps an explicit route leader even when the row list hides it', () => {
+    // The e2e regression: the open leader is archived, so it leaves the rows;
+    // the selection must not silently fall back to another agent.
+    expect(resolveActiveLeaderId(rows, 'active-leader', 'archived-leader')).toBe('archived-leader')
+    expect(resolveActiveLeaderId([], '', 'archived-leader')).toBe('archived-leader')
+  })
+
+  it('keeps the current selection while it is visible', () => {
+    expect(resolveActiveLeaderId(rows, 'stopped-leader')).toBe('stopped-leader')
+  })
+
+  it('falls back to the first row only without a route id', () => {
+    expect(resolveActiveLeaderId(rows, 'archived-leader')).toBe('active-leader')
+    expect(resolveActiveLeaderId(rows, '')).toBe('active-leader')
+    expect(resolveActiveLeaderId([], '')).toBe('')
   })
 })
 

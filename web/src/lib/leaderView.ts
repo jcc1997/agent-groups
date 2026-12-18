@@ -163,6 +163,22 @@ export function buildLeaderViews(
     .map((agent) => leaderToView(agent, nodes, directRoomIds[agent.id] ?? ''))
 }
 
+/**
+ * Active leader id for the workspace: an explicit route leader always wins,
+ * even when the row list hides it (archived + filter off), so archiving the
+ * open leader can never silently redirect actions to another agent. Without a
+ * route id, keep the current selection while visible, else take the first row.
+ */
+export function resolveActiveLeaderId(
+  rows: LeaderView[],
+  activeId: string,
+  routeLeaderId = '',
+): string {
+  if (routeLeaderId) return routeLeaderId
+  if (activeId && rows.some((row) => row.id === activeId)) return activeId
+  return rows[0]?.id ?? ''
+}
+
 export function secretaryStatusOf(status: string | undefined): SecretaryStatus {
   if (
     status === 'busy' ||
