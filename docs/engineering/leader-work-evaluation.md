@@ -96,6 +96,7 @@ Top Hub 指引/能力缺陷（≤3，含复现、影响、建议 owner）
 
 - 2026-12-18 17:35：建立评价 Frame；记录第一轮进行中快照（Smart Peter + Swift Iris，req_20261217T141138_582f809d）。本页不是结果判定；后续按轮次追加。
 - 2026-12-18 19:30：首轮已验收并收口；追加 §8 最终评价（结果 accepted、PR #10 合并、过程缺口与 Hub 缺陷清单）。
+- 2026-12-18 21:50：按 Boss 修正口径——owner 误选归因为 Hub 缺陷为主、Leader 未确认归属为次因；更新 §8、追加 §9 修复分工（Now vs 自举后）；[playbook.md](playbook.md) 补领取与归属、Handback 必达、验收 PR/同 SHA 门禁、验收后自动收尾与验收入口过渡。
 
 ## 8. 首轮最终评价（2026-12-18 19:30 CST；已验收）
 
@@ -120,7 +121,7 @@ Top Hub 指引/能力缺陷（≤3，含复现、影响、建议 owner）
 | 维度 | 评价 | 关键证据 / 缺口 |
 |---|---|---|
 | 0 Playbook 入口与完备性评估 | **未验证（新规则）** | 规则在本轮开始后才写入；不追溯。Leader 读了 playbook 并给项目理解；但开始时未显式给“是否够用 + 补缺建议”；Hub 也仍未自动注入项目级 Playbook（`req_20261218T095644_200de290` 仍 open） |
-| 1 Frame / 需求理解 | **⚠️ 部分符合（Leader gap + Hub gap）** | 选小需求的理由清楚；但选了 owner 为已离开 `proud-james` 的需求，未先确认 owner 可验收，导致提交验收被拒、临时换单；Leader 19:10 承认“一开始就该选无主需求或确认归属”。Hub 无 owner 转移、数据清理后 owner 仍指向已删 leader（`req_20261218T111413_7e6bf7c6`） |
+| 1 Frame / 需求理解 | **🧱 Hub gap 为主 + ⚠️ Leader 次因** | 选小需求的理由清楚。旧单 owner 是已离开的 `proud-james`；Hub 不显示 owner 活跃/在途状态、owner 不可改、数据清理未归一旧 owner，Leader 也未先确认归属/询问 Boss，完成实现后才发现不能提交验收，被迫换单、旧单 cancelled。**修正口径**：有人正在 working 的需求不应被他人领取/提交验收，**Boss 明确许可时可以**；owner 离职/归档应可认领/转交。主因记 Hub owner 生命周期（`req_20261218T111413_7e6bf7c6` 已扩为完整需求），Leader 的“先确认”写入 Playbook §3 |
 | 2 Swarm / Brief | **✅ 在期望中（初始范围有遗漏）** | 建了 task（owner niuma）、worktree/分支；首版 Brief/验收没有覆盖 secretary 页列表和“归档当前选中 leader”边界，后续由 Leader review + e2e 抓出；最终补上 |
 | 3 Handback / 证据 | **⚠️ 部分符合** | 三版 Handback 有 commit/命令/结果/限制；最终证据完整。但 19:14 提交验收时**没有 push、没有 PR**（验收卡已知限制里自己写了），直到 Boss 19:22 指出才补 PR #10；且验收提交前的 owner 错误也导致返工 |
 | 4 独立复核与质量 | **✅ 在期望中** | Leader 独立复跑单测/typecheck；抓出 secretary 页一致性并打回；主动跑完整 e2e 并抓出“归档正打开 leader → 重启作用到别人”的真实回归；复验后 40/40。没有弱化断言、隐藏失败——3 轮返工是质量门在起作用 |
@@ -128,26 +129,45 @@ Top Hub 指引/能力缺陷（≤3，含复现、影响、建议 owner）
 | 6 Rollup / 协作 | **✅ 在期望中** | 进展、e2e 发现、验收结果、下一步均结论先行且带证据；不知道答案时直接问 Boss（PR 补交）而非乱做。42 分钟空档是投递缺陷，不算 Leader 不汇报 |
 | 7 Hub 指引自足性 | **🧱 Hub 缺陷为主** | 见 §8.2 |
 
-**总体判断：部分符合（已验收，不是 clean pass）。** 结果面：需求 accepted、PR 合并、证据完整、独立复核有效，质量达到期望；过程面：初始需求 owner、提交前缺 PR、初始验收范围遗漏、验收后自动收尾均暴露 Leader 流程偏差（前两项已由 Boss 指出并修正，第三项写进 Playbook）；同时大量时间消耗在 Hub 的投递/权限/入口/测试稳定性缺口上，不能算 Leader 的锅。
+**总体判断：部分符合（已验收，不是 clean pass）。** 结果面：需求 accepted、PR 合并、证据完整、独立复核有效，质量达到期望；过程面：**owner 误选的主因是 Hub 缺归属/在途状态与转移能力（Leader 未先确认归属/询问 Boss 为次因）**；提交前缺 PR、初始验收范围遗漏、验收后自动收尾是 Leader 流程偏差（已由 Boss 指出/修正并写入 Playbook）；同时大量时间消耗在 Hub 的投递/权限/入口/测试稳定性缺口上，不能算 Leader 的锅。
 
 ### 8.2 本轮暴露的 Hub / 平台缺陷（按影响排序）
 
 1. **niuma Handback 不通知 Leader（42 分钟静默）**：Leader site 离开 office 后，niuma 在 office 发 `mentions=[]` 的 Handback，Hub 没有生成给 Leader 的 delivery（DB：10:12:13Z 后无 sunny-hana delivery，直到 10:54:41Z Boss 消息）。这使回合在两侧都 idle 的情况下卡住；已新建需求 **`req_20261218T113304_f38e3aaa`**（含复现/验收/边界）。
-2. **需求 owner 生命周期/权限缺口**：数据清理保留的 requirements 里 owner 仍是已消失的 `proud-james`；`requirement_update` 无 owner 字段，无认领/转移入口，Leader 只能换单；`req_20261218T111413_7e6bf7c6`（owner 修改）仍 open。建议同时补数据清理时的 owner 归一规则（无主/取消旧 owner）。
+2. **需求 owner 生命周期/在途占用/授权缺口**：数据清理保留的 requirements 里 owner 仍是已消失的 `proud-james`；`requirement_update` 无 owner 字段，无认领/转移入口；Leader 只能换单。**2026-12-18 21:43 已备份并归一 17 条 open/accepting 旧 owner + 1 条 in-progress task（备份 `hub-pre-owner-cleanup-20261218T134343Z.db`），当前 open 29 条无主、1 条归 sunny-hana，旧 accepting 2 条 owner 为空**；Hub 能力/UI 仍待实现，`req_20261218T111413_7e6bf7c6` 已扩为“领取、owner 转移/认领、在途保护与 Boss 授权”。规则：他人活跃在途默认不可领；**Boss 明确许可可以**；owner 离职/归档可认领/转交。
 3. **验收 room 入口缺失 + “独立 room”模型过度设计**：Boss 无法从会议 tab 找到验收房，只能靠直链 `/leaders/sunny-hana/acceptance`；验收提交后也没有任何 UI 入口/卡片直达。已整理：**`req_20261218T112733_60c7cbb4`**（验收去 room 化：验收卡即待办）与 **`req_20261218T041835_41a46421`**（Leader 房间顶部去掉「Leader 直聊/验收」切换）；旧 `req_20261218T111738_30a31990` cancelled；`req_20261218T111754_5e2e7cb2` 收窄为会议入口卡片。当前 pending 验收的验收房需等新方案迁移。
-4. **验收前无 PR / 无自动门禁**：`acceptance_submit` 不检查 PR/远端分支，验收卡仍可提交“未 push、未开 PR”的交付；Boss 人工发现后才补 #10。应由流程门禁或在验收卡界面强制显示/校验 PR；列为流程/产品改进项（尚未新建需求）。
+4. **验收前无 PR / 无自动门禁**：`acceptance_submit` 不检查 PR/远端分支，验收卡仍可提交“未 push、未开 PR”的交付；Boss 人工发现后才补 #10。应由流程门禁或在验收卡界面强制显示/校验 PR；**已开单 `req_20261218T134414_91d9ebce`**；当前先在 Playbook/skill 写为硬规则，Hub 校验后续实现。
 5. **门禁稳定性与无 CI**：Leader 报 `make check` 的 `internal/app TestKnowledgeDocsAgentRootLifecycleAndAutogit` 失败（autogit 未找到 knowledge-delete）；Lead 在 `c872298` 上单跑该测试 `-count=3` 通过 → 至少是间歇/环境相关 flake，需单独复现与定位。PR #10 的 checks=0（G1/G3 未落，现有已知缺口）。
 6. **项目级 Playbook/测试指引自动注入缺失**：`self-hosting` 仍是全局 skill；Leader 靠手动读 repo/项目知识；新增的“先验收 Playbook”第 0 步无法自动到达 Leader。`req_20261218T095644_200de290` 仍 open；本轮 Leader 已把“验收后自动收尾”补进项目知识 Playbook（正向）。
 7. **初始仓库/HOME 发现**：Leader 的 `$HOME` 被重定向到 `opencode-home`，首次找不到仓库路径，靠 Boss 纠正并写入自己的 `knowledge/agents/sunny-hana/environment.md`；建议项目知识/项目级 skill 里直接写明 repo 路径与 HOME 隔离事实（作为 #6 的一部分）。
 
 ### 8.3 下一轮 Leader 改进点（≤3）
 
-1. **选单前先确认 owner/可验收性**：优先无主需求；若归他人或无主历史 owner，先走 owner 修改/认领或新建归属正确的需求，不要先做完再发现不能验收。
+1. **选单前先确认 owner/在途并遵守授权**：`owner=别人且正在 working` 不领取/不提交验收，除非 Boss 明确许可并记录；owner 为空可领；owner 离职/归档先确认/认领/转交；不要先做完再发现不能验收，也不要自行用重复单绕过（Hub 的 owner 能力落地后按 Hub 操作）。
 2. **提交验收前先过“可验收清单”**：PR/远端分支 + PR 链接、确切 SHA、同 SHA 的测试/typecheck/e2e 证据、受影响边界（含 secretary 页、旧 e2e 覆盖的回归），缺一项不交 acceptance_submit。
 3. **验收通过后自动收尾**：rebase → 重跑受影响检查 → 合并 PR → 汇报，不等 Boss 催（已写入项目 Playbook）。
 
 ### 8.4 后续动作
 
-- **已开单**：Handback 通知缺陷 `req_20261218T113304_f38e3aaa`；验收去 room 化 `req_20261218T112733_60c7cbb4`；Leader 顶部切换收敛 `req_20261218T041835_41a46421`；owner 修改 `req_20261218T111413_7e6bf7c6`；项目级 skill 自动注入 `req_20261218T095644_200de290`。
-- **待验证/待决定**：`TestKnowledgeDocsAgentRootLifecycleAndAutogit` 是否可稳定复现；是否给 `acceptance_submit` 加 PR 校验（需要需求/设计）；PR #10 的变更何时部署（生产目前仍 `v1.0.1-m14fix7`，本轮未授权部署；验收只是代码验收）。
+- **已开单**：Handback/office 通知缺陷 `req_20261218T113304_f38e3aaa`；验收去 room 化 `req_20261218T112733_60c7cbb4`；Leader 顶部切换收敛 `req_20261218T041835_41a46421`；owner/in-flight/Boss 授权 `req_20261218T111413_7e6bf7c6`；PR/证据门禁 `req_20261218T134414_91d9ebce`；项目级 skill 自动注入 `req_20261218T095644_200de290`。
+- **待验证/待决定**：`TestKnowledgeDocsAgentRootLifecycleAndAutogit` 是否可稳定复现；PR #10 的变更何时部署（生产目前仍 `v1.0.1-m14fix7`，本轮未授权部署；验收只是代码验收）。
 - **下一轮复评重点**：新第 0 步是否被 Leader 主动执行；Handback 通知缺陷修复后是否仍出现静默空档；验收改为“卡即待办”后 Boss 是否无需直链即可验收。
+
+## 9. 首轮后的修复分工（2026-12-18 21:50）
+
+**划分原则**：不修会再次静默卡住、无法验收/无法调度，且无可靠绕行的，现在修；有明确绕行、可写成下一轮任务的，交给自举后（Leader/niuma）。
+
+### 9.1 现在就得修（Lead/ops，下一轮开始前）
+
+1. **Handback/Office → Leader 投递**：`req_20261218T113304_f38e3aaa`。已决定：Office 是该 Leader 的团队房间，**niuma 在 office 的每条消息都必须给 Leader 产生 delivery/通知，不管 Leader 当前 site 在哪里**；不改 site、不重复、可合并、保留重连/seq 语义。实现已在 `fix/handback-notify` worktree 进行；临时 Playbook 规则（niuma Handback 同时 @Leader）已写入。
+2. **owner 生命周期 / 在途保护 / Boss 授权**：`req_20261218T111413_7e6bf7c6`（已扩展）。数据侧已把 17 条旧 owner 归一为无主 + 1 条任务无主（备份见 §8.2）；Hub 侧实现 owner 活跃/在途投影、claim/release/transfer、活跃他人 in-flight 拦截、Boss override 留痕，正在 `feat/owner-inflight` worktree 进行。
+3. **Playbook/skill 立即规则**：已写进本仓库 [playbook.md](playbook.md) §3/`§5`：先查 owner/在途与 Boss 许可例外、PR+同 SHA 证据门禁、Handback 必达、验收后自动收尾、验收直链过渡。项目知识/项目级 skill 的同步仍待做（`req_20261218T095644_200de290`）。
+
+### 9.2 丢到自举后（Leader/niuma 正常任务）
+
+- **验收去 room 化：验收卡即待办**（`req_20261218T112733_60c7cbb4`）与 **Leader 房间顶部去掉「Leader 直聊/验收」切换/路由收敛**（`req_20261218T041835_41a46421`）——已决定设计，当前有 `/leaders/<id>/acceptance` 直链可验收；建议作为下一轮自举首批任务。
+- **PR/同 SHA 证据的 Hub 硬门禁实现**（`req_20261218T134414_91d9ebce`）——现在先靠 Playbook/skill 规则，硬校验交给自举后。
+- **项目级 skill 自动注入**（`req_20261218T095644_200de290`）。
+- **Boss 只读查看 Office room**（`req_20261218T100259_78d4844a`）、**会议房间入口卡片**（`req_20261218T111754_5e2e7cb2`）。
+- **CI G1/G3 与 `TestKnowledgeDocsAgentRootLifecycleAndAutogit` 间歇失败**（当前 main `-count=3` 通过，需复现/定位；作为质量工程任务）。
+- 其余历史 UI/功能 backlog（未读红点、图片、分页、房型说明等）。

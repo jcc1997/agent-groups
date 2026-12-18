@@ -35,6 +35,8 @@ Hub 需求保存目标、边界、决策、状态和验收结论。先查重，�
 
 下表是交接约定，可直接写在需求白板上。沿用[协作术语](../glossary.md)，无需修改 Hub 状态机。
 
+**开工前先确认归属与在途（2026-12-18 补）**：Leader 写 Frame/派活前，先看需求的 owner 与当前在途状态。`owner` 为空 = 可领取；`owner` 是自己 = 继续；`owner` 是其他**活跃** Leader 且已有在途工作（有 `in_progress` 任务 / 正在运行）= **不得领取、开工或提交验收**；`owner` 已离开/归档或为悬空旧 owner = **待认领/待转交**，先向 Boss/负责人确认并完成 owner 转移（或由 Secretary 转交），不能默认当作自己的。**唯一例外是 Boss 明确许可**：请 Boss 在房间/需求里确认接手范围，并由 Secretary/负责人记录 owner 转移或授权留痕；不要静默抢占、不要为绕开限制新建重复需求/丢历史。Hub 在 owner 转移/在途提示/授权能力落地前，Leader 必须用现有 owner 字段、任务状态和询问 Boss 来确认；缺这些状态时按“待确认”处理。
+
 | 阶段 | 负责人交付 | 放行条件 |
 |---|---|---|
 | 收件 → 可排期 | Leader 写 Frame | 说明谁在什么场景得到什么结果、怎样证明、本轮排除什么、还有哪些未知 |
@@ -51,6 +53,13 @@ Hub 需求保存目标、边界、决策、状态和验收结论。先查重，�
 - 一人同时主写一项，一个可独立回退的改动对应一个 worktree、一个分支、一个 PR。分支如 `codex/req-123-room-sync`。登记文件、共享端口和测试数据目录，冲突由负责人先排顺序。
 - 有接口依赖时先约定输入、输出、错误和一对成功/失败样例。下游可用样例先写测试，真实联调通过前不能宣称完成。共享文件由一人整合。
 - Brief 发出后等 Handback。只在约定时间到达、风险变化或收到求助时介入。交接换人时交出分支、SHA、未提交内容清单、最后通过的检查和下一步，接手人确认后再转移写入权。
+
+### 交接、验收与 PR 门禁（2026-12-18 补）
+
+- **Handback 必达 Leader**：Hub 修好 office→Leader 的投递前（见 `req_20261218T113304_f38e3aaa`），niuma 在 Office 交 Handback 必须同时 `@Leader`；Leader 若不在 Office 也要被通知。没有通知/没有 @ 且 Leader 处于 idle 不算已交回；发现静默立即在可用渠道报。
+- **验收前必须有 PR + 同 SHA 证据**：`acceptance_submit` 前必须已 push 远端分支并开 PR（PR 链接写进 task/验收证据），并在**确切的同一个提交 SHA** 上给出适用检查结果：`make check`、Web 改动 `pnpm test:unit`/`pnpm typecheck`、UI/流程 `make e2e`。只交本地分支、未 push、无 PR 或“未验证”不得提交验收；缺一项先补齐。Boss 若明确豁免，必须记录原因/范围；不得默认绕过。Hub 的 `acceptance_submit` 硬校验落地前，Leader 按本段自查、复核人核对后再交。
+- **验收后自动收尾**：需求 `accepted` 后负责 Leader 不等 Boss 催，自动完成 rebase 最新 main → 重跑受影响检查 → 合并 PR → 汇报合并 SHA/部署需求；需部署时按第 7 节取得 Boss 授权。验收通过只代表代码/证据通过，不等于生产已上线。
+- **验收入口过渡**：在“验收卡即待办、取消独立验收 room”落地前，Boss 可从 `/leaders/<leaderId>/acceptance` 直链进入验收；验收 room 的入口缺失是平台缺陷，不改变验收责任/SLA。
 
 **当前示例（2026-12-18）**。W1、R1、A1、G2、E1、N1 已合入 main 并有复核记录（见 [self-bootstrap-case.md](self-bootstrap-case.md) §7 与 [改进计划](improvement-plan.md)）；尚未完成的是 **G1 自动回归、G3 验证/发布前串联**，以及 W3/R2–R4/A2/N2/N3 等后续（见 [改进计划](improvement-plan.md)）。下一步先让 G1 接已有命令、G3 串联 `make verify`；仍以独立复核 + 确切 SHA 证据合并，不用“首轮结束”作为放行。
 
