@@ -58,7 +58,7 @@ sudo install -m 0755 bin/agent-groups /opt/agent-groups/bin/agent-groups
 - 首次启动会打印一次 boss token URL（只显示一次）；之后不再打印。
 - Hub 数据目录 `0700`；`config.toml` / `hub.db` 等由进程按 `umask 077` 创建为 0600。`<hubData>-node` 只用于单机自动节点；分布式部署时每个远程 node 使用**自己**的数据目录。
 - 反向代理后面的 Hub 也要能访问本机 `/events`（SSE）与 `/api/v1/nodes/ws`（WebSocket），见 §3.3。
-- 投递合并窗口 `[delivery] window_ms`（默认 1000ms）决定消息写入消息表后多久生成 delivery 行；离线时先看到 pending 行需要等窗口过去。
+- 投递合并窗口 `[delivery] window_ms`（默认 1000ms）决定消息写入消息表后多久生成 delivery 行；离线时先看到 pending 行需要等窗口过去。生成 pending 行后，传输/回压类失败（如 `NODE_OFFLINE`、`QUEUE_FULL`）由 Hub 以有界指数退避自动重试（默认 500ms 起、上限 30s）；runtime 的 `turn.finished` / `idle` / `ready` 事件会立即触发一次重试，节点离线时只退避不空转。
 
 Hub 的 systemd unit 示例（可选；与 Node unit 同一模式）：
 
@@ -300,9 +300,9 @@ launchctl bootout gui/$(id -u)/com.example.agent-groups-node
 
 ### 6.1 升级
 
-1. **Hub**：停 hub（systemd stop / SIGTERM）→ 替换二进制 → 启动。DB migration append-only 自动执行（升级前自动写 `hub.db.bak` 与 git checkpoint）。启动时：上次 `starting`/`running` 且未确认的 agent → `stalled`（保留 session，可恢复）；`idle` 不变（等 hello replay / 消息 auto-wake）；pending/dispatched 投保留，等 Node hello 触发 replay。
+1. **Hub**：停 hub（systemd stop / SIGTERM）→ 替换二进制 → 启动。DB migration append-only 自动执行（升级前自动写 `hub.db.bak` 与 git checkpoint）。启动时：上次 `starting`/`running` 且未确认的 agent → `stalled`（保留 session，可恢复）；`idle` 不变（等 hello replay / 消息 auto-wake）；pending/dispatched 投保留，等 Node hello 触发 replay（运行中因 `QUEUE_FULL` 回压或可重试传输失败留下的 pending 由 Hub 有界退避自动重投、不依赖重连或手动重启）。
 2. **Node**：停 node → 替换二进制 → 启动（`node run` 用 node.json 重连，hello 带全量 Agents 快照与 `lastAppliedSeq`）。Hub 收到 hello 后按快照 reconcile，并按 seq 重放未确认投递（`seq<=lastAppliedSeq` 直接结算，不重发）。
-3. **版本一致**：Hub/Node 协议版本必须相同（当前 v1）；版本不匹配会被 `node.welcome{error:PROTOCOL_MISMATCH}` 拒绝。升级时先停两端的执行流量（或先升 Hub 再尽快升 Node）。
+3. **版本一致**：Hub/Node 协议版本必须相同（当前 v1）；版本不匹配会被 `node.welcome{error:PROTOCOL_MISMATCH}` 拒绝。升级时先停两端的执行流量（或先升 Hub 再尽快升 Node）。回压死锁修复不改协议，但需要 **Hub 与 Node 都升级**：Node 侧 runtime supervisor 不再缓存 `QUEUE_FULL` 等失败结果，Hub 侧负责 pending 的有界退避重投与回压解除事件触发。
 
 ### 6.2 回滚
 
@@ -339,7 +339,7 @@ Hub 侧立即生效：
 | `node token rejected` / WS 401 / `node revoked` | 节点已被撤销或 node.json 损坏/属于旧 node | 停服务；Hub 上重新生成 join token，`node join` 新 node；检查 `<nodeData>/node.json` 存在且 0600 |
 | `RUNTIME_UNAVAILABLE`（start） | Node 上没有该 runtime CLI / 服务用户 PATH 不对 / 能力未刷新 | 在服务用户下安装/登录 runtime（`claude`、`codex`、`dsh`、`pi`、`opencode`）；systemd 配 PATH；重启 node 让 capabilities 刷新 |
 | `RUNTIME_CONFIG_REQUIRED` | agent 没设 model/provider，且 Node 上没有本地 DSH 默认 | 在 Hub 编辑 agent 指定 model/provider，或配置 Node 本地 DSH 默认 |
-| 给离线节点发消息没有回复 | 正常：delivery 为 `pending`，等 node hello 重连后按 seq replay | 查看该 agent delivery 行（`pending` 非 `failed`）；启动 node；不要手动改 DB |
+| 给离线节点发消息没有回复 | 正常：delivery 为 `pending`，等 node hello 重连后按 seq replay；节点在线但 runtime 队列满（`QUEUE_FULL`）时 Hub 会退避自动重投 | 查看该 agent delivery 行（`pending` 非 `failed`，`last_error` 可能为 `QUEUE_FULL`）；启动 node 或等待当前 turn 结束；不要手动改 DB |
 | 重启后重复回复/丢回复 | 检查 `lastAppliedSeq` 与 delivery 状态 | Node `state.json` 的 `lastAppliedSeq` 应 >= 已 applied 的 seq；Hub 日志会有 `delivery settled via lastAppliedSeq` / `hello reconcile`；重复 seq 由 Node 幂等 ack；仍异常请保留 hub.log + node 日志 |
 | Agent 卡在 `stalled` | Node 崩溃/重启/断线时 agent 是 running；或 Hub 启动时未确认 | 发消息会 `hub.agent.start` 同 session 自动唤醒；或显式 Start（session 保留）；若 Node 一直 running 但状态卡住，检查 hello reconcile 日志 |
 | 消息在 offline 时被标 failed | 应只有终态错误（agent stopped/error/archived、站点变更、消息缺失、runtime 配置错误）才 failed；`NODE_OFFLINE` 等是 pending | 看 delivery `last_error`；若是 `node revoked`/`agent is stopped` 属预期；否则附日志反馈 |
