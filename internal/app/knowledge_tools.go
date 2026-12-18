@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -14,6 +15,7 @@ import (
 
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/nodewire"
 )
 
 // Tool inline-output limits (D3 §2.2): larger results go to the agent cwd tmp
@@ -37,7 +39,7 @@ func registerKnowledgeTools() {
 			"query":{"type":"string"},
 			"limit":{"type":"integer","minimum":1,"maximum":100,"description":"默认 20"}
 		},"required":["projectId","query"],"additionalProperties":false}`, toolKBSearch)
-	registerTool("kb_read", "读取知识库文件；内容过大时按内联上限截断并返回 nextOffset，可用 offsetLines/maxLines 分页续读。", `{
+	registerTool("kb_read", "读取知识库文件；默认返回完整内容（超过内联上限时写入执行节点本地 tmp，返回 tmpDir/file/preview/hint）；显式传 offsetLines/maxLines 时返回内联窗口与 nextOffset 分页。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"path":{"type":"string","description":"相对 projects/<id>/knowledge 的路径"},
@@ -131,8 +133,8 @@ func toolKBRead(ctx context.Context, a *App, agentID string, raw json.RawMessage
 	var args struct {
 		ProjectID   string `json:"projectId"`
 		Path        string `json:"path"`
-		OffsetLines int    `json:"offsetLines"`
-		MaxLines    int    `json:"maxLines"`
+		OffsetLines *int   `json:"offsetLines"`
+		MaxLines    *int   `json:"maxLines"`
 	}
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
@@ -153,7 +155,16 @@ func toolKBRead(ctx context.Context, a *App, agentID string, raw json.RawMessage
 		}
 		return nil, internal(err)
 	}
-	return a.renderToolText(agentID, "kb_read", args.Path, string(data), args.OffsetLines, args.MaxLines, maxInlineBytes), nil
+	if args.OffsetLines != nil || args.MaxLines != nil {
+		// Explicit pagination: return a bounded inline window + nextOffset
+		// even when the file is large, so a window that fits stays inline.
+		return a.renderToolText(agentID, "kb_read", args.Path, string(data),
+			intOrZero(args.OffsetLines), intOrZero(args.MaxLines), maxInlineBytes), nil
+	}
+	// Default read (no explicit window): return the full content so a small
+	// document stays inline and a large one spills at limitToolResult to the
+	// executing Node's local tmp (full JSON preserved).
+	return renderFullToolText(args.Path, string(data)), nil
 }
 
 func toolKBContext(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
@@ -324,6 +335,44 @@ func toolKBIndex(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	return map[string]any{"projectId": args.ProjectID, "documents": len(docs), "bytes": totalBytes}, nil
 }
 
+// intOrZero returns *p or 0 when p is nil (absent argument).
+func intOrZero(p *int) int {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+// renderFullToolText is the default (no offsetLines/maxLines requested) read
+// shape: the complete content with no windowing or nextOffset, so
+// limitToolResult either returns it inline (small doc) or spills the complete
+// serialized JSON result to the executing Node's local tmp.
+func renderFullToolText(name, content string) map[string]any {
+	return map[string]any{
+		"path":        name,
+		"content":     content,
+		"bytes":       len(content),
+		"lines":       countContentLines(content),
+		"offsetLines": 0,
+		"truncated":   false,
+	}
+}
+
+// countContentLines counts content lines the same way renderToolText slices
+// them: a trailing newline does not add a line; empty content has 0 lines.
+func countContentLines(content string) int {
+	lines := strings.Split(content, "\n")
+	if len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return len(lines)
+}
+
+// renderToolText renders an explicitly requested page (offsetLines and/or
+// maxLines present in the raw tool arguments) as a bounded inline window with
+// nextOffset when more lines remain. It is only used for explicit pagination:
+// default reads return renderFullToolText so limitToolResult can spill the
+// full result to node-local tmp instead of silently truncating it.
 func (a *App) renderToolText(agentID, tool, name, content string, offsetLines, maxLines, inlineBudget int) map[string]any {
 	if offsetLines < 0 {
 		offsetLines = 0
@@ -440,9 +489,13 @@ func truncateUTF8(s string, max int) string {
 	return s[:cut]
 }
 
-// materializeOutput writes a large tool output to a hub-local tmp dir
-// (<data>/tmp/<agentID>/.agent-groups/tmp). It is deliberately not under
-// <data>/agents/ so the hub never materializes a per-agent runtime directory.
+// materializeOutput is the in-process/unit-test fallback for an oversized tool
+// result: it writes <data>/tmp/<agentID>/.agent-groups/tmp/... on the Hub.
+// Production node execution never calls it (limitToolResult relays the result
+// to the owning Node for node-local persistence instead); it exists so tests
+// with an injected fake runtime and no Node broker keep working. It is
+// deliberately not under <data>/agents/ so the hub never materializes a
+// per-agent runtime directory.
 func (a *App) materializeOutput(agentID, tool, content string) (map[string]any, error) {
 	buf := make([]byte, 4)
 	_, _ = rand.Read(buf)
@@ -464,11 +517,17 @@ func (a *App) materializeOutput(agentID, tool, content string) (map[string]any, 
 }
 
 // limitToolResult enforces the D3 §2.2 inline cap (1KB or 100 lines) for every
-// MCP tool result: larger payloads are materialized under the hub data tmp dir
-// and the handler returns {truncated,tmpDir,file,bytes,lines,tool,preview,hint}.
-// The preview keeps the response useful for agents on other nodes, which cannot
-// read the hub-local tmp file.
-func (a *App) limitToolResult(agentID, tool string, data any) any {
+// MCP tool result. In node execution mode (production) an oversized payload is
+// relayed over the authenticated Hub↔Node channel and persisted to the owning
+// agent's node-local tmp; the handler returns the compact envelope
+// {truncated,tmpDir,file,bytes,lines,tool,preview,hint} pointing at that
+// node-local path (readable with the agent's own read/bash tools). If the node
+// is offline/old/silent the envelope carries preview + error + hint and NO
+// Hub-local tmpDir.
+//
+// The only Hub-local fallback below is the in-process runtime test path
+// (nodeExecution=false): production always installs the node broker.
+func (a *App) limitToolResult(ctx context.Context, agentID, tool string, data any) any {
 	if data == nil {
 		return data
 	}
@@ -476,19 +535,103 @@ func (a *App) limitToolResult(agentID, tool string, data any) any {
 	if err != nil {
 		return data
 	}
-	lines := strings.Count(string(raw), "\n") + 1
+	lines := toolResultLines(data, raw)
 	if len(raw) <= maxInlineBytes && lines <= maxInlineLines {
 		return data
 	}
+	preview := truncateUTF8(string(raw), maxPreviewBytes)
+	if a.nodeExecution {
+		res, perr := a.persistToolOutputToNode(ctx, agentID, tool, string(raw))
+		if perr != nil {
+			a.log.Warn("tool output relay failed", "agentId", agentID, "tool", tool,
+				"bytes", len(raw), "error", toolOutputErrorCode(perr), "detail", perr.Error())
+			return toolOutputFailureEnvelope(tool, raw, lines, preview, perr)
+		}
+		a.log.Debug("tool output relayed to node-local tmp", "agentId", agentID, "tool", tool,
+			"bytes", len(raw), "lines", lines)
+		return map[string]any{
+			"truncated": true,
+			"tmpDir":    res.TmpDir,
+			"file":      res.File,
+			"bytes":     len(raw),
+			"lines":     lines,
+			"tool":      tool,
+			"preview":   preview,
+			"hint": "结果超过内联上限（1KB/100 行），preview 为开头片段；完整 JSON 已写入执行该 agent 的节点本地 tmpDir/" +
+				res.File + "，可在该节点用 read/bash 直接读取：" + filepath.Join(res.TmpDir, res.File),
+		}
+	}
+	// In-process runtime tests only (no Node broker): keep the old Hub-local
+	// tmp fallback. Production never reaches this branch.
 	out, merr := a.materializeOutput(agentID, tool, string(raw))
 	if merr != nil {
-		out = map[string]any{"truncated": true, "bytes": len(raw)}
+		return toolOutputFailureEnvelope(tool, raw, lines, preview, merr)
 	}
 	out["lines"] = lines
 	out["tool"] = tool
-	out["preview"] = truncateUTF8(string(raw), maxPreviewBytes)
-	out["hint"] = "结果超过内联上限（1KB/100 行），preview 为开头片段；完整 JSON 在 tmpDir/output.txt（tmpDir 在 Hub 本机，远端节点不可读，请调整该工具参数缩小结果）"
+	out["preview"] = preview
+	file, _ := out["file"].(string)
+	out["hint"] = "结果超过内联上限（1KB/100 行），preview 为开头片段；完整 JSON 已保存到 tmpDir/" + file + "，可用 read/bash 读取"
 	return out
+}
+
+// persistToolOutputToNode relays the full serialized result to the Node that
+// owns agentID (bounded wait) and returns the confirmed node-local tmp path.
+func (a *App) persistToolOutputToNode(ctx context.Context, agentID, tool, raw string) (nodeToolOutput, error) {
+	if a.broker == nil {
+		return nodeToolOutput{}, shared.NewError(nodewire.CodeToolOutputFailed, "node broker is not configured")
+	}
+	return a.broker.WriteToolOutput(ctx, agentID, tool, raw)
+}
+
+// toolResultLines returns the effective line count used by the D3 §2.2 inline
+// cap (1KB or 100 lines) and carried in the envelope `lines` field:
+//   - results with a string `content` (kb_read/knowledge_read and similar
+//     text tools) use the content's real line count (same trailing-newline
+//     rule as the read tools), so a >100-line document spills even when tiny;
+//   - other results use the line count of the pretty-printed serialized JSON
+//     (compact JSON has no literal newlines, so counting raw bytes would
+//     always be 1 and leave the 100-line cap inert).
+func toolResultLines(data any, raw []byte) int {
+	if m, ok := data.(map[string]any); ok {
+		if content, ok := m["content"].(string); ok {
+			if n := countContentLines(content); n > 0 {
+				return n
+			}
+			return 1
+		}
+	}
+	var buf bytes.Buffer
+	if err := json.Indent(&buf, raw, "", "  "); err != nil {
+		return strings.Count(string(raw), "\n") + 1
+	}
+	return strings.Count(buf.String(), "\n") + 1
+}
+
+// toolOutputErrorCode extracts the wire/app error code from a relay error.
+func toolOutputErrorCode(err error) string {
+	code := nodewire.CodeToolOutputFailed
+	if se, ok := shared.AsError(err); ok && se.Code != "" {
+		code = se.Code
+	}
+	return code
+}
+
+// toolOutputFailureEnvelope is returned when an oversized result could not be
+// persisted on the executing Node: the agent still gets a bounded preview and
+// an explicit error code/hint, but never a Hub-local tmpDir/file path.
+func toolOutputFailureEnvelope(tool string, raw []byte, lines int, preview string, err error) map[string]any {
+	code := toolOutputErrorCode(err)
+	return map[string]any{
+		"truncated": true,
+		"bytes":     len(raw),
+		"lines":     lines,
+		"tool":      tool,
+		"preview":   preview,
+		"error":     code,
+		"hint": "结果超过内联上限（1KB/100 行），preview 为开头片段；完整 JSON 未能写入执行该 agent 的节点本地 tmp（" +
+			code + "），未返回 Hub 本地路径。请缩小请求或使用 offsetLines/maxLines 分页，待节点在线/升级后重试",
+	}
 }
 
 // refreshKnowledgeIndex updates the derived FTS row for one written knowledge

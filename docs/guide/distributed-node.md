@@ -173,7 +173,10 @@ sudo install -m 0755 bin/agent-groups /opt/agent-groups/bin/agent-groups
 - 相关环境变量：
   - `AG_NODE_HOME`：默认 node 数据目录（等价 `--data-dir`）；
   - `AG_NODE_WORKSPACE_ROOT`：默认 workspace 根（等价 `--workspace-root`，join 时写入 node.json）；
-  - `AG_NODE_IDLE_TTL_MS`：idle sleep TTL（毫秒；默认 `600000` = 10 分钟；`0` 关闭 idle sleep，仅调试用）。
+  - `AG_NODE_IDLE_TTL_MS`：idle sleep TTL（毫秒；默认 `600000` = 10 分钟；`0` 关闭 idle sleep，仅调试用）；
+  - `AG_NODE_TOOL_TMP_RETENTION_DAYS`：Node 本地工具 tmp 按龄清理天数（默认 `7`；`0` 关闭按龄，容量/数量上限仍生效）；
+  - `AG_NODE_TOOL_TMP_MAX_MB`：单 agent 的 Node 本地工具 tmp 总字节上限（MiB，默认 `200`；非法/非正值回退默认）；
+  - `AG_NODE_TOOL_TMP_MAX_DIRS`：单 agent 的 Node 本地工具 tmp run 目录数上限（默认 `512`；非法/非正值回退默认）。
 - 查看本地配置：`node status --data-dir /var/lib/agent-groups-node`（只打印 hub/节点名/数据/workspace，不打印 token）。
 - Node 目录布局（都在 Node 本机，不在 Hub）：
 
@@ -183,6 +186,7 @@ sudo install -m 0755 bin/agent-groups /opt/agent-groups/bin/agent-groups
 ├─ agents/<agentId>/state.json    # 0600：sessionId / processState / lastAppliedSeq / lastAppliedMode
 └─ agents/<agentId>/...           # runtime 的 per-agent 目录（如 DSH_HOME、runtime 状态）
 <workspaceRoot>/<agentId>/        # 0700：agent 工作目录（Hub 不保存）
+└─ .agent-groups/tmp/<sanitizedTool>-<UTCstamp>-<rand>/output.txt  # 大工具/知识结果完整 JSON（Node 本地；目录 0700/文件 0600；不进 git；Node 每次成功写入后按 AG_NODE_TOOL_TMP_* 自动清理）
 ```
 
 - Node 收到 `hub.node.revoked` 会 `StopAll` 并退出（不再重连）；收到 SIGTERM/ctx 取消会停止 runtime 并优雅关闭连接。
@@ -293,7 +297,7 @@ launchctl bootout gui/$(id -u)/com.example.agent-groups-node
 | Node↔Node | 无 | 没有 node-to-node 帧或地址；协作全部经 Hub（F10） |
 
 - 防火墙：只放行 443；若限制出站，至少允许 Node 访问 Hub 域名（控制面）；agent 的模型调用由 Node 上的 runtime 直接出站（按 runtime/凭据）。
-- **权限**：Hub 数据目录 0700；`config.toml`/`hub.db`/`hubData/agents/<id>.json`（agent token 文件）0600；Node 数据目录 0700；`node.json` 0600；`state.json` 0600；workspace 根 0700、每个 `<workspaceRoot>/<agentId>` 0700；服务 unit 设置 `UMask=0077`。
+- **权限**：Hub 数据目录 0700；`config.toml`/`hub.db`/`hubData/agents/<id>.json`（agent token 文件）0600；Node 数据目录 0700；`node.json` 0600；`state.json` 0600；workspace 根 0700、每个 `<workspaceRoot>/<agentId>` 0700；workspace 内 `.agent-groups/tmp` 及每次运行目录 0700、`output.txt` 0600；服务 unit 设置 `UMask=0077`。
 - **凭据**：boss token（浏览器 localStorage）、agent token（Hub `agents/<id>.json`）、node token（`node.json`）、join token（一次性 15min）都不要进入 git、日志、截图或文档；Hub/Node 日志已做脱敏，但仍请检查反向代理访问日志不要记录 Authorization。
 
 ## 6. 生命周期：升级 / 回滚 / 撤销
@@ -354,4 +358,4 @@ Hub 侧立即生效：
 
 - 本页的证书/反代/systemd/launchd 是手工示例；自动签发、安装脚本、签名/公证、自动升级未做。
 - 没有 node token 轮换 UI/API（轮换 = 撤销旧节点 + 重新 join）；没有多 Hub/HA。
-- 跨节点不共享工作区/文件（`<workspaceRoot>/<agentId>` 留在各 Node 本机）；大文件/远程 tmp 传输不在本阶段。
+- 跨节点不共享工作区/文件（`<workspaceRoot>/<agentId>` 留在各 Node 本机）。大工具/知识结果（超过 1KB 或 100 行；`lines` 对 content 结果按真实内容行数、其他结果按 pretty-print JSON 行数计）由 Hub 经既有 Hub↔Node WebSocket（`hub.tool.output.write`）转给执行该 agent 的 Node，并写入该 Node 的 `<workspaceRoot>/<agentId>/.agent-groups/tmp/<sanitizedTool>-<UTCstamp>-<rand>/output.txt`；tool result envelope 的 `tmpDir/file/preview/hint` 指向该 Node 本地路径（其他节点不可见/不可读）。单次转发必须放入一个 4 MiB（`MaxFrameBytes`）帧，更大结果返回 `TOOL_OUTPUT_TOO_LARGE` 失败 envelope（无 `tmpDir`、不分片；知识文档 ≤256KB 安全，其他超大工具结果需缩小/分页）。节点离线、旧版（未声明 `toolOutput` 能力）、ack 超时（10s 有界）或 ack 非法时返回带 `error`+`preview`+`hint` 的失败 envelope，**不返回 Hub 本地路径、不回退 Hub 本地 tmp**；旧节点需先升级。Node 本地 tmp 由 Node 在每次成功写入后只清理该 agent 自己的 tmp：按 `AG_NODE_TOOL_TMP_RETENTION_DAYS`（默认 7 天）、`AG_NODE_TOOL_TMP_MAX_MB`（默认 200 MiB/agent）、`AG_NODE_TOOL_TMP_MAX_DIRS`（默认 512 run 目录/agent）最旧优先淘汰（当前结果保留；不跟随 symlink、不跨 agent），Hub `[tmp]` 清理只覆盖 Hub 本地回退目录。

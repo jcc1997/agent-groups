@@ -156,7 +156,12 @@ func Capabilities(ctx context.Context) json.RawMessage {
 	}
 	out := struct {
 		Runtimes []rtCap `json:"runtimes"`
-	}{}
+		// ToolOutput advertises support for hub.tool.output.write: the node
+		// can persist oversized tool/knowledge results under the owning
+		// agent's node-local tmp directory. Additive capability: old nodes
+		// omit it and the Hub fails those relays cleanly.
+		ToolOutput bool `json:"toolOutput,omitempty"`
+	}{ToolOutput: true}
 	for _, name := range shared.Runtimes() {
 		info := detection[name]
 		if !info.Available {

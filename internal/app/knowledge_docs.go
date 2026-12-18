@@ -30,7 +30,7 @@ func registerKnowledgeDocsTools() {
 			"path":{"type":"string","description":"相对子目录（可选）"},
 			"limit":{"type":"integer","minimum":1,"maximum":1000,"description":"默认 200"}
 		},"required":["root"],"additionalProperties":false}`, toolKnowledgeList)
-	registerTool("knowledge_read", "读取自由知识文档（相对路径；内容过大时按内联上限截断并返回 nextOffset，可用 offsetLines/maxLines 分页续读）。", `{
+	registerTool("knowledge_read", "读取自由知识文档（相对路径；默认返回完整内容，超过内联上限时写入执行节点本地 tmp 并返回 tmpDir/file/preview/hint；显式传 offsetLines/maxLines 时返回内联窗口与 nextOffset 分页）。", `{
 		"type":"object","properties":{
 			"root":{"type":"string","enum":["agent","boss","project"]},
 			"projectId":{"type":"string","description":"root=project 时必填"},
@@ -194,8 +194,8 @@ func toolKnowledgeRead(ctx context.Context, a *App, agentID string, raw json.Raw
 		Root        string `json:"root"`
 		ProjectID   string `json:"projectId"`
 		Path        string `json:"path"`
-		OffsetLines int    `json:"offsetLines"`
-		MaxLines    int    `json:"maxLines"`
+		OffsetLines *int   `json:"offsetLines"`
+		MaxLines    *int   `json:"maxLines"`
 	}
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
@@ -221,9 +221,18 @@ func toolKnowledgeRead(ctx context.Context, a *App, agentID string, raw json.Raw
 	if rerr2 != nil {
 		return nil, knowledgePathError(rerr2, args.Path)
 	}
-	// Leave room for the root field added below so a window that fits the
-	// inline cap is not rematerialized by limitToolResult.
-	out := a.renderToolText(agentID, "knowledge_read", args.Path, string(data), args.OffsetLines, args.MaxLines, maxInlineBytes-knowledgeReadRootReserve)
+	var out map[string]any
+	if args.OffsetLines != nil || args.MaxLines != nil {
+		// Explicit pagination: bounded inline window + nextOffset. Leave room
+		// for the root field added below so a window that fits the inline cap
+		// stays inline instead of being spilled by limitToolResult.
+		out = a.renderToolText(agentID, "knowledge_read", args.Path, string(data),
+			intOrZero(args.OffsetLines), intOrZero(args.MaxLines), maxInlineBytes-knowledgeReadRootReserve)
+	} else {
+		// Default read: full content; small docs stay inline, large docs spill
+		// to the executing Node's local tmp with the complete JSON preserved.
+		out = renderFullToolText(args.Path, string(data))
+	}
 	out["root"] = root.Kind
 	return out, nil
 }

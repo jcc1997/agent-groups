@@ -91,6 +91,13 @@ type Executor struct {
 	log           *slog.Logger
 	idleTTL       time.Duration
 
+	// Node-local tool-output tmp retention (AG_NODE_TOOL_TMP_* env; defaults
+	// 7 days / 200 MiB per agent / 512 run dirs). Pruned after each successful
+	// tool-output write, scoped to that agent's own .agent-groups/tmp root.
+	toolTmpRetention time.Duration
+	toolTmpMaxBytes  int64
+	toolTmpMaxDirs   int
+
 	ctx    context.Context
 	cancel context.CancelFunc
 
@@ -206,21 +213,24 @@ func newExecutor(backend executorBackend, workspaceRoot, dataDir, version string
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &Executor{
-		backend:       backend,
-		workspaceRoot: workspaceRoot,
-		dataDir:       dataDir,
-		version:       version,
-		log:           logger,
-		idleTTL:       idleTTLFromEnv(),
-		ctx:           ctx,
-		cancel:        cancel,
-		queues:        make(map[string]*agentQueue),
-		agents:        make(map[string]*agentRuntimeState),
-		idleTimers:    make(map[string]*time.Timer),
-		idleGen:       make(map[string]uint64),
-		done:          newAckCache(ackCacheSize),
-		outEvents:     make(chan runtime.Event, 512),
-		snapSignal:    make(chan struct{}, 1),
+		backend:          backend,
+		workspaceRoot:    workspaceRoot,
+		dataDir:          dataDir,
+		version:          version,
+		log:              logger,
+		idleTTL:          idleTTLFromEnv(),
+		toolTmpRetention: toolTmpRetentionFromEnv(),
+		toolTmpMaxBytes:  toolTmpMaxBytesFromEnv(),
+		toolTmpMaxDirs:   toolTmpMaxDirsFromEnv(),
+		ctx:              ctx,
+		cancel:           cancel,
+		queues:           make(map[string]*agentQueue),
+		agents:           make(map[string]*agentRuntimeState),
+		idleTimers:       make(map[string]*time.Timer),
+		idleGen:          make(map[string]uint64),
+		done:             newAckCache(ackCacheSize),
+		outEvents:        make(chan runtime.Event, 512),
+		snapSignal:       make(chan struct{}, 1),
 	}
 	e.loadPersistedStates()
 	if backend != nil {
@@ -458,6 +468,27 @@ func (e *Executor) Dispatch(frame nodewire.Frame, reply ReplyFunc) {
 		commandID := effectiveCommandID(frame.ID, p.CommandID)
 		e.enqueue(strings.TrimSpace(p.AgentID), commandID, reply, func(ctx context.Context) nodewire.Ack {
 			return e.handleCancel(ctx, commandID, p)
+		})
+
+	case nodewire.TypeToolOutputWrite:
+		var p nodewire.ToolOutputWrite
+		if err := json.Unmarshal(frame.Payload, &p); err != nil {
+			e.reply(reply, nodewire.Ack{CommandID: frame.ID, ErrorCode: shared.CodeBadArg, Error: "invalid tool.output.write payload"})
+			return
+		}
+		commandID := effectiveCommandID(frame.ID, p.CommandID)
+		agentID := strings.TrimSpace(p.AgentID)
+		// Reject unsafe/foreign agents before creating a per-agent queue.
+		if err := validateAgentID(agentID); err != nil {
+			e.reply(reply, nodewire.Ack{CommandID: commandID, ErrorCode: shared.CodeBadArg, Error: "invalid agentId"})
+			return
+		}
+		if !e.agentOwned(agentID) {
+			e.reply(reply, nodewire.Ack{CommandID: commandID, ErrorCode: shared.CodeToolForbidden, Error: "agent is not owned by this node"})
+			return
+		}
+		e.enqueue(agentID, commandID, reply, func(ctx context.Context) nodewire.Ack {
+			return e.handleToolOutput(commandID, p)
 		})
 
 	default:

@@ -172,7 +172,7 @@ func (a *App) CallTool(ctx context.Context, agentID, name string, args json.RawM
 		}
 		return nil, err
 	}
-	return a.limitToolResult(agentID, name, data), nil
+	return a.limitToolResult(toolCtx, agentID, name, data), nil
 }
 
 func toolCallStatus(err error) string {

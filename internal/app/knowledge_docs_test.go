@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -220,7 +221,7 @@ func TestKnowledgeDocsPathSymlinkAndSizeGuards(t *testing.T) {
 	}
 }
 
-func TestKnowledgeDocsReadLargeOutputStaysInlineAndPages(t *testing.T) {
+func TestKnowledgeDocsReadDefaultSpillsAndExplicitWindowPages(t *testing.T) {
 	e := newM7Env(t)
 	leaderID, _ := e.createLeader("Leader A")
 	var b strings.Builder
@@ -232,41 +233,93 @@ func TestKnowledgeDocsReadLargeOutputStaysInlineAndPages(t *testing.T) {
 		t.Fatalf("write large: %v", serr)
 	}
 
+	// Default read (no offsetLines/maxLines): the full content is returned so
+	// limitToolResult spills the complete JSON result. This in-process test
+	// env has no Node broker, so the spill is the isolated unit-test
+	// Hub-local fallback; node-mode/E2E tests cover the node-local relay.
 	out, serr := e.callTool(leaderID, "knowledge_read", map[string]any{"root": "agent", "path": "big-read.md"})
 	if serr != nil {
 		t.Fatalf("read large: %v", serr)
 	}
 	if tr, _ := out["truncated"].(bool); !tr {
-		t.Fatalf("large knowledge_read should be truncated: %v", out)
+		t.Fatalf("large default knowledge_read should spill/truncate: %v", out)
 	}
-	if _, hasTmp := out["tmpDir"]; hasTmp {
-		t.Fatalf("large knowledge_read must stay inline, got tmpDir: %v", out)
+	if out["file"] != "output.txt" {
+		t.Fatalf("large default knowledge_read file = %v, want output.txt", out["file"])
 	}
-	inline, _ := out["content"].(string)
-	if inline == "" || len(inline) > maxInlineBytes {
-		t.Fatalf("inline content bytes = %d, want 1..%d", len(inline), maxInlineBytes)
+	tmpDir, _ := out["tmpDir"].(string)
+	if !strings.HasPrefix(tmpDir, filepath.Join(e.dir, "tmp")) {
+		t.Fatalf("unit-test fallback tmpDir = %q, want under %q", tmpDir, filepath.Join(e.dir, "tmp"))
 	}
-	if !strings.HasPrefix(inline, "line-000 ") {
-		t.Fatalf("inline content should start at line 0, got %q", inline[:min(len(inline), 20)])
+	if _, hasContent := out["content"]; hasContent {
+		t.Fatalf("spilled knowledge_read must not include inline content: %v", out)
 	}
+	// Envelope lines is the effective inline-cap line count: for content
+	// results it is the real content line count (also preserved in the
+	// spilled JSON's "lines" field below), not the constant 1 from compact JSON.
 	if got := out["lines"].(float64); got != 200 {
-		t.Fatalf("lines = %v, want 200", got)
+		t.Fatalf("envelope lines = %v, want 200 (real content lines)", got)
 	}
-	next, _ := out["nextOffset"].(float64)
-	if next <= 0 || next >= 200 {
-		t.Fatalf("nextOffset = %v, want 0<next<200", next)
+	if _, hasNext := out["nextOffset"]; hasNext {
+		t.Fatalf("default full-content spill must not claim nextOffset: %v", out)
+	}
+	preview, _ := out["preview"].(string)
+	if preview == "" || len(preview) > maxPreviewBytes {
+		t.Fatalf("preview length = %d, want 1..%d", len(preview), maxPreviewBytes)
+	}
+	if hint, _ := out["hint"].(string); !strings.Contains(hint, "output.txt") || !strings.Contains(hint, "read/bash") {
+		t.Fatalf("hint should point at the readable tmp file: %q", hint)
+	}
+	raw, rerr := os.ReadFile(filepath.Join(tmpDir, "output.txt"))
+	if rerr != nil {
+		t.Fatalf("read spilled knowledge JSON: %v", rerr)
+	}
+	if int(out["bytes"].(float64)) != len(raw) {
+		t.Fatalf("envelope bytes = %v, want full JSON length %d", out["bytes"], len(raw))
+	}
+	var full map[string]any
+	if err := json.Unmarshal(raw, &full); err != nil {
+		t.Fatalf("decode spilled knowledge JSON: %v", err)
+	}
+	if full["content"] != content || full["root"] != "agent" || full["truncated"] != false || full["lines"].(float64) != 200 {
+		t.Fatalf("spilled knowledge JSON does not preserve the full read: root=%v lines=%v truncated=%v", full["root"], full["lines"], full["truncated"])
 	}
 
-	// The requested window drives the payload now: a small window is returned
-	// in full even though the whole file is large.
-	page, serr := e.callTool(leaderID, "knowledge_read", map[string]any{"root": "agent", "path": "big-read.md", "offsetLines": int(next), "maxLines": 5})
+	// Explicit pagination: a small window is returned inline in full even
+	// though the whole file is large, with nextOffset for paging.
+	page, serr := e.callTool(leaderID, "knowledge_read", map[string]any{"root": "agent", "path": "big-read.md", "offsetLines": 10, "maxLines": 5})
 	if serr != nil {
 		t.Fatalf("read window: %v", serr)
 	}
+	if _, hasTmp := page["tmpDir"]; hasTmp {
+		t.Fatalf("explicit knowledge_read window must stay inline: %v", page)
+	}
 	pageInline, _ := page["content"].(string)
 	pageLines := strings.Split(pageInline, "\n")
-	if len(pageLines) != 5 || !strings.HasPrefix(pageLines[0], fmt.Sprintf("line-%03d ", int(next))) {
+	if len(pageLines) != 5 || !strings.HasPrefix(pageLines[0], "line-010 ") {
 		t.Fatalf("window content = %q", pageInline)
+	}
+	if page["truncated"] != true || int(page["nextOffset"].(float64)) != 15 || page["root"] != "agent" {
+		t.Fatalf("explicit window metadata = %v, want truncated nextOffset=15 root=agent", page)
+	}
+	if raw, _ := json.Marshal(page); len(raw) > maxInlineBytes {
+		t.Fatalf("explicit knowledge_read envelope = %d bytes, want <= %d", len(raw), maxInlineBytes)
+	}
+
+	// Presence of offsetLines alone (even 0) selects explicit pagination:
+	// bounded inline window + nextOffset, no spill, even for a large file.
+	offsetOnly, serr := e.callTool(leaderID, "knowledge_read", map[string]any{"root": "agent", "path": "big-read.md", "offsetLines": 0})
+	if serr != nil {
+		t.Fatalf("read offset-only: %v", serr)
+	}
+	if _, hasTmp := offsetOnly["tmpDir"]; hasTmp {
+		t.Fatalf("offsetLines-only knowledge_read must stay inline: %v", offsetOnly)
+	}
+	if next, _ := offsetOnly["nextOffset"].(float64); next <= 0 || next >= 200 {
+		t.Fatalf("offsetLines-only nextOffset = %v, want 0<next<200", offsetOnly["nextOffset"])
+	}
+	if inline, _ := offsetOnly["content"].(string); !strings.HasPrefix(inline, "line-000 ") || inline == "" {
+		t.Fatalf("offsetLines-only content should start at line 0: %q", inline)
 	}
 
 	// The last page fits entirely and is not truncated.
@@ -274,11 +327,32 @@ func TestKnowledgeDocsReadLargeOutputStaysInlineAndPages(t *testing.T) {
 	if serr != nil {
 		t.Fatalf("read last page: %v", serr)
 	}
+	if _, hasTmp := last["tmpDir"]; hasTmp {
+		t.Fatalf("last page should stay inline: %v", last)
+	}
 	if tr, _ := last["truncated"].(bool); tr {
 		t.Fatalf("last page should not be truncated: %v", last)
 	}
+	if _, hasNext := last["nextOffset"]; hasNext {
+		t.Fatalf("last page must not return nextOffset: %v", last)
+	}
 	if got := len(strings.Split(last["content"].(string), "\n")); got != 5 {
 		t.Fatalf("last page lines = %d, want 5", got)
+	}
+
+	// Small docs stay inline (no spill).
+	if _, serr := e.callTool(leaderID, "knowledge_write", map[string]any{"root": "agent", "path": "small-read.md", "content": "# small\ninline ok\n"}); serr != nil {
+		t.Fatalf("write small: %v", serr)
+	}
+	small, serr := e.callTool(leaderID, "knowledge_read", map[string]any{"root": "agent", "path": "small-read.md"})
+	if serr != nil {
+		t.Fatalf("read small: %v", serr)
+	}
+	if small["truncated"] != false || !strings.Contains(small["content"].(string), "inline ok") {
+		t.Fatalf("small knowledge_read = %v, want inline full content", small)
+	}
+	if _, hasTmp := small["tmpDir"]; hasTmp {
+		t.Fatalf("small knowledge_read must not spill: %v", small)
 	}
 }
 
