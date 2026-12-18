@@ -2,7 +2,15 @@
 
 2026-12-18 · 基线 `251c1c3` · [评审结论与代码证据](architecture-review.md) · [仓库约定](../../AGENTS.md)
 
-**状态为计划，16 项均未派发。** 我负责整合、合并顺序和工程验收。表内负责人是建议的唯一写入角色，认领时换成具体执行人。可见 UI 变化及产品行为变化由 Boss 验收。此计划不改变 M14 的启动条件，也不授权发布、跨机操作或使用付费模型。
+**2026-12-18 初稿；执行状态见下方更新块（初稿“16 项均未派发”已过期）。** 我负责整合、合并顺序和工程验收。表内负责人是建议的唯一写入角色，认领时换成具体执行人。可见 UI 变化及产品行为变化由 Boss 验收。此计划不改变 M14 的启动条件，也不授权发布、跨机操作或使用付费模型。
+
+> **执行状态更新（2026-12-18 17:35，main 含 `0f3a14c` + 后续文档提交）**
+>
+> - **已合入 main**（独立复核通过或有 follow-ups 记录，PR 均 closed/merged）：**W1**（#2）、**G2**（#4）、**A1**（#5）、**E1**（#7）、**N1**（#8）、**R1**（#9）；另完成计划外基础修复 **SQLite 517**（#6）与 **node-local tool output / retention / OpenCode ask 守卫**（#1），以及 delivery auto-drain、node keep-awake、tool-output 初版。
+> - **尚未开工/待做**：**G1、G3、W2、W3、R2、R3、R4、A2、N2、N3**；仓库当前仍只有 `release.yml`，没有 PR/main CI（G1），`make check` 也尚未接入 `pnpm test:unit`（G3）。项目级 skill（Playbook/自举/开发-测试流程）也仍未落地。
+> - **复核 follow-ups / 负责人裁决**（不作“已完全达标”宣称；详见 [self-bootstrap-case.md §7](self-bootstrap-case.md)）：W1（G3 接线、test/config 进 typecheck）；G2（F10 dial 目标绑定、execution-plane 白名单两项假阴性）；A1（F1 ownerless 不认领 owner 的产品决策）；E1（teardown/exit 路径 ownership 校验、预启动临时目录清理、09 共享 token 状态）；N1（O1 负责人裁决：接受 wire at-least-once + Node 持久化 Seq 去重，不宣称“落盘后绝不重发 wire”；O2/O3 后续可靠性项）；R1（stage PASS 日志门控、steer 窗口/payload、测试 seams）；SQLite（bundled SQLite 3.51.2/传递依赖升版、既有 app `-race` timing flake）；node-local（真实 Mac OpenCode `permission.asked→reply→ReadTool` 与 symlink 拒绝待真机验收、retention 仅写触发）。
+> - **已验证的合并后基线**：在 `0f3a14c` 上 `make check` → PR gate OK；完整 `make e2e` → **40 passed (2.5m)**（E1 新增隔离/并发用例、E6 node-local 新契约、08 SQLite 回归均通过）。生产已部署 `v1.0.1-m14fix7`（2026-12-18），详见 [self-bootstrap-case.md](self-bootstrap-case.md)。
+> - **未自动继承的后续**：GitHub 私有仓仍无可用分支保护/必需检查，合并由负责人人工把关；真实 runtime/model R4 未做；本轮执行人、证据与状态以 PR/Handback 为准。
 
 ## 一、今天如何开工
 
@@ -82,10 +90,17 @@
 (cd web && pnpm install --frozen-lockfile)
 (cd test/e2e && npm ci && npx playwright install chromium)
 make check
+(cd web && pnpm test:unit)
+(cd web && pnpm typecheck)
 make e2e
+go test ./test/architecture -count=1
+go test ./internal/runtime -run TestRuntimeConformance -count=3 -v
+node test/distributed/delivery-windows.mjs --bin ./bin/agent-groups --timeout 25
 node test/distributed/run.mjs --strict --bin ./bin/agent-groups
 go test -race ./internal/node ./internal/runtime/...
 ```
+
+> 当前 `make check` = gofmt / vet / Go 全测 / web typecheck，**尚不含** `pnpm test:unit`（G3 待接）。`make e2e` 现为 40 tests（含 E1 隔离的 01/09/11）；`test/distributed/run.mjs` 与 `delivery-windows.mjs` 需先 `make build` 出同一 SHA 的 `bin/agent-groups`。未实现 G1 前，PR 没有自动 CI，需作者/复核人本地执行并记录命令与结果；发布/部署按 [Playbook](playbook.md) §7 与 Boss 授权。
 
 ### 交付报告模板
 

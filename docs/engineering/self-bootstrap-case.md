@@ -162,6 +162,8 @@ PR URL / 分支 / commit SHA
 
 ## 5. 后续 Self-bootstrap 时怎么运行这个 review
 
+> 配套：[Leader 工作评价 Frame](leader-work-evaluation.md)（七维标准、归因规则、证据方法、首轮观察记录）。
+
 1. **准备干净实例**：按 Boss 指令清空旧 leader/聊天/会议室/secretary 对话/日志，保留 requirements；部署含项目级 skill 与测试底座的版本；确认新 leader/niuma 自动获得项目级 Playbook/自举/开发-测试 skill。
 2. **给一个真实小任务**：只通过 Boss 发需求；leader 自行 Frame → 判断是否 Swarm → 写 Brief → niuma 交付 → Handback → 独立复核 → 验收 → Rollup。负责人/架构师不旁路指挥。
 3. **逐项对照 §4**，核查 Hub 中实际存在的对象/记录/权限/证据；对任何“做不到/需要 lead 在聊天里临时教/需要人肉补测试或绕开限制”的地方，登记为 Hub 需求（含 Frame、复现、验收），不得由外部 reviewer 代做。

@@ -10,6 +10,7 @@ Agent Groups 的 v1 用户/贡献者文档入口。内部过程、里程碑证�
 | [guide/operator.md](guide/operator.md) | 安装、运行、数据目录、token、配置、runtime 准备、自动 git、升级、日志 |
 | [guide/deploy.md](guide/deploy.md) | v1 生产部署：43.153.79.19、Caddy 自动 TLS、GitHub Actions 发布、备份/回滚、公网直连 Node 验收 |
 | [guide/distributed-node.md](guide/distributed-node.md) | 把 Hub 与 Node 分开部署：TLS 反代、join、systemd/launchd、撤销 |
+| [guide/node-keep-awake.md](guide/node-keep-awake.md) | macOS Node 内置 keep-awake（`caffeinate -i -s -w <pid>`）、不覆盖情况与验证 |
 | [guide/troubleshooting.md](guide/troubleshooting.md) | 常见故障与排障入口 |
 
 ## 理解系统
@@ -23,14 +24,27 @@ Agent Groups 的 v1 用户/贡献者文档入口。内部过程、里程碑证�
 | [glossary.md](glossary.md) | Agent 协作术语：Frame / Brief / Swarm / Handback / Rollup / Playbook |
 | [future/README.md](future/README.md) | 延后能力：容器/镜像交付、能力插件系统（不属于 v1） |
 
+## 测试与质量
+
+| 文档 | 看什么 |
+|---|---|
+| [engineering/improvement-plan.md](engineering/improvement-plan.md) | 整改任务与验收口径；顶部 **2026-12-18 执行状态**（W1/A1/G2/E1/N1/R1 与 SQLite/node-local 已合入；G1/G3/W2/W3/R2–R4/A2/N2/N3 待做；follow-ups） |
+| [engineering/e2e-isolation.md](engineering/e2e-isolation.md) | E1 浏览器隔离边界、清理规则、已知限制与后续 |
+| [engineering/delivery-semantics.md](engineering/delivery-semantics.md) | N1 投递窗口、at-least-once 语义、已记录缺口（O1/O2/O3） |
+| [../test/architecture/README.md](../test/architecture/README.md) | G2 架构依赖规则、允许项与已知假阴性 follow-ups |
+| [../internal/runtime/testdata/conformance/README.md](../internal/runtime/testdata/conformance/README.md) | R1 五 Runtime 契约矩阵、证据来源与已知缺口 |
+| [../web/test/README.md](../web/test/README.md) | W1 Vitest 单测层、隔离约定与运行方式 |
+| [engineering/architecture-review.md](engineering/architecture-review.md) | 架构评审初稿（2026-12-18）；执行状态以上方整改计划为准 |
+
 ## 参与、安全与变更
 
 - [项目运行手册 Playbook](engineering/playbook.md) · 需求、并行分工、工程验收、发布与回退
 - [自举工作模式案例（2026-12-18）](engineering/self-bootstrap-case.md) · 后续自举时审查 Hub 是否引导 leader/niuma 按此模式工作，并发现平台缺陷的基准案例
+- [Leader 工作评价 Frame](engineering/leader-work-evaluation.md) · 判断 Hub 上 leader 工作是否在期望中的七维标准、归因规则、证据方法与首轮观察记录
 
 - [CONTRIBUTING.md](../CONTRIBUTING.md)：开发环境、常用命令、测试与 PR 约定
 - [SECURITY.md](../SECURITY.md)：安全报告、token/数据/运行时安全与已知边界
-- [CHANGELOG.md](../CHANGELOG.md)：v1.0.0 主要变更（2026-12-17 发布）
+- [CHANGELOG.md](../CHANGELOG.md)：v1.0.0 与 2026-12-18 `v1.0.1-m14fix7` 生产热修摘要
 - [release-notes/v1.0.0.md](release-notes/v1.0.0.md)：v1.0.0 发布说明
 - [AGENTS.md](../AGENTS.md)：仓库约定（基础设施 vs 协作指引、数据目录、runtime 标准）
 
@@ -38,7 +52,7 @@ Agent Groups 的 v1 用户/贡献者文档入口。内部过程、里程碑证�
 
 - [持续迭代架构评审](engineering/architecture-review.md) · [整改任务与验收计划](engineering/improvement-plan.md)
 
-- [stage5/README.md](stage5/README.md)：Stage 5 进行中（M8–M14）的进度、决策与证据；包含评测归档 [evals/](stage5/evals/frame-v0-pilot-subq/report.md)
+- [stage5/README.md](stage5/README.md)：Stage 5 历史过程（M8–M13 完成与验收记录）；M14 自举自 2026-12-18 进行中，最新状态见 [self-bootstrap-case.md](engineering/self-bootstrap-case.md) 与 [leader-work-evaluation.md](engineering/leader-work-evaluation.md)；包含评测归档 [evals/](stage5/evals/frame-v0-pilot-subq/report.md)
 - [stage5/m10-closeout.md](stage5/m10-closeout.md)：M10 收口记录（OpenCode 常驻整改完成判定、真实 smoke 证据与已知边界）
 - [stage5/m12-acceptance.md](stage5/m12-acceptance.md)：M12 验收记录（发布流水线、公网 TLS、公网直连 Node、备份/回滚）
 - [stage5/m13-release-acceptance.md](stage5/m13-release-acceptance.md)：M13 验收记录（v1.0.0 tag、GitHub Release、生产部署与最终门禁）

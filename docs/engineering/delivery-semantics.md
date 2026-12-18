@@ -8,6 +8,8 @@
 
 写入边界：仅新增 `internal/node/delivery_window_test.go`、`test/distributed/delivery-windows.mjs`、`docs/engineering/delivery-semantics.md`；未改生产代码、既有测试、schema 或 Web。
 
+> **2026-12-18 复核注记（N1 已合入 main `6cd5833`，APPROVE WITH FOLLOW-UPS）**：独立复跑确认矩阵/脚本/无 sleep 证据与文档缺口；负责人裁决 **O1**：当前接受 wire **at-least-once** + Node 以 `lastAppliedSeq`/持久化 Seq 去重，不宣称“落盘后绝不重发 wire”（默认立即重试可能重发 wire，runtime 不再重复接收）；**O2**（`persistState` 失败仍返回成功 ACK）与 **O3**（固定 `state.json.tmp` 并发写风险）保留为后续可靠性项；harness 未实际覆盖 auto-drain 重试路径，覆盖表措辞应以复核为准。详见 [self-bootstrap-case.md §7](self-bootstrap-case.md)。
+
 ## 1. 证据组成
 
 | 层 | 文件 / 入口 | 控制方式 | 覆盖 |

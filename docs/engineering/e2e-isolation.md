@@ -2,6 +2,8 @@
 
 2026-12-18 · 基线 `a053594` · 对应 [持续迭代整改计划](improvement-plan.md) 的 E1。
 
+> **2026-12-18 复核注记（E1 已合入 main `c9c4a9f`，APPROVE WITH FOLLOW-UPS）**：独立复核确认 01/09/11 隔离、并发、失败与 SIGKILL 清理主路径；同时发现需后续加固的边界：`global-teardown`/退出信号路径仍用 `verifyOwnership:false`（stale PID 复用可能误杀无关进程；正常失败/SIGKILL 路径安全）、binary/port 预校验失败可能泄漏 caller temp dir、cleanup 自身失败/runner 退出时“留给下次重试”并不总成立、09 仍会把隔离 hub 的 secretary token 写入 shared state、未改的 `m7-03` 仍直接 `startIsolatedHub` 并吞清理错误，以及 derived/explicit 端口可能与 4517 重合。以上不阻塞基线，但依赖严格隔离/CI 前应修复；详见 [self-bootstrap-case.md §7](self-bootstrap-case.md)。
+
 本文说明浏览器 E2E 的隔离边界、清理规则、运行方式和已知失败；不改变产品行为，也不修复其他任务负责的 Spec。
 
 ## 1. 范围与不变量

@@ -2,6 +2,8 @@
 
 2026-12-18 · 评审基线 `main@251c1c3` · [整改任务与验收计划](improvement-plan.md) · [当前架构](../architecture.md)
 
+> **2026-12-18 执行更新**：本文保留为架构评审初稿（基线 `251c1c3`）；实际交付状态以 [improvement-plan.md](improvement-plan.md) 顶部“执行状态”与 [self-bootstrap-case.md](self-bootstrap-case.md) §7 为准——W1/A1/G2/E1/N1/R1 与 SQLite/node-local 已合入 main；G1/G3 等待做；各基线 follow-ups 未关闭前不宣称完全达标。
+
 ## 项目负责人决策
 
 保留单二进制、Go 模块化单体、Vue、SQLite、Hub 控制面、Node 执行面和每个 Agent 的常驻 Driver。先让一次不安全的改动能在合并前被发现，再用 Runtime 接入和验收业务验证模块边界。M14 自举优先使用低风险、可独立回退的任务。涉及投递、权限或会话恢复的重构须先有对应行为测试。

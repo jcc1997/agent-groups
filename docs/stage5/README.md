@@ -1,5 +1,7 @@
 # Stage 5：v1 发布与持续交付
 
+> **2026-12-18 更新（M14 已开始）**：生产已由 `v1.0.0` 升到 **`v1.0.1-m14fix7`**；旧数据按 Boss 要求清空并保留 requirements；首轮 leader 已在 Hub 执行。本页 M8–M14 初稿中“M14 待开始/未开始”为历史状态；最新自举进度、复核裁决与平台缺陷见 [self-bootstrap-case.md](../engineering/self-bootstrap-case.md)、[leader-work-evaluation.md](../engineering/leader-work-evaluation.md) 与 [improvement-plan.md](../engineering/improvement-plan.md)。
+
 - 状态：**进行中（2026-12-17 启动；Stage 4 已于 2026-12-17 验收通过并关闭）**；目标已确认（2026-12-14）；**M8 完成（2026-12-17）；M9 已通过 boss 审阅（2026-12-17）；M10 完成（工程侧，2026-12-17）；M11 文档重建+清理完成（2026-12-17；lead 已提交 066975b）；M12 完成（2026-12-17）；M13 完成（2026-12-17）：v1.0.0 已发布并部署到 https://43-153-79-19.sslip.io；M14 待开始（未开始；待 boss 实际开始使用生产实例后触发）；Stage 5 仍进行中、boss 验收后关闭**
 - **2026-12-17 M14 自举进入实操**：boss 已在生产创建 `Agent Groups` 项目；工程侧交付项目级 `self-hosting`（自举）skill 到生产技能仓库（boss-created，非内置，`defaultSelected=false`；id 由 [project-playbook-skill.md](project-playbook-skill.md) 预留）——见 [self-hosting-skill.md](self-hosting-skill.md)。
 - **2026-12-18 M14 首次实操复盘**：boss 实测暴露 3 类严重阻塞（session 跨层残留 / 非 hub 节点 runtime 选项 / leader 权限默认 workspace-write），Stage 4 测试为何没发现、只修阻塞的修复计划见 [m14-bootstrap-blockers.md](m14-bootstrap-blockers.md)。

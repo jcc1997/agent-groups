@@ -42,6 +42,7 @@
 | 无法完成引导/提示需要秘书 | 06 步未创建 secretary（`SECRETARY_REQUIRED`） | 返回引导第 06 步创建秘书（必选，不可跳过）；或从秘书 tab/Settings 一次性创建既有实例的秘书 |
 | 房间只读/发不出消息 | 房间已关闭（会议结束/验收已裁决） | 关闭房间只能查看历史；回到 Leader 房间或 Boss room 继续 |
 | 页面消息不同步 | SSE 断线（弱网/休眠） | 等自动重连；或刷新页面（会补拉缺失消息） |
+| 一登录就报“老板房尚未准备好，请稍后重试” | `secretary` 存在但缺少 singleton `rooms(kind=boss)`（例如清理聊天时把老板房一起删了；`GET /api/v1/secretary` 的 `roomId` 为空） | 先备份 DB → 保留原有 secretary 身份，创建空老板房（`kind=boss`、title 老板房、open）+ `room_members` 的 boss 与 secretary 两行 + 把 `agent_sites` 的 boss/secretary 指向老板房（可补 0 值 cursor）→ 重启/验证 `/secretary`。**不要**恢复旧消息；后续清理必须保留 boss room；Hub 启动自愈仍待补，见 [self-bootstrap-case.md](../engineering/self-bootstrap-case.md) 与 17:00 事故记录 |
 
 ## 数据 / 自动 git
 
@@ -50,7 +51,9 @@
 | 自动 git 不提交 | 确认本机有 `git`；看设置页或 `/api/v1/autogit/status` 的 `lastError`；`git -C <data> log --oneline` |
 | 想回滚文件型数据 | `git -C <data> checkout -- <path>`（DB 不在 git 里，不能回滚） |
 | `database is locked` | 同一数据目录开了两个 hub；只保留一个进程（启动时对 `<data>/.lock` 加 flock，第二实例会直接报错退出） |
+| 全量 E2E 偶发 `SQLITE_BUSY_SNAPSHOT (517)` 或陈旧读 | 旧版 modernc sqlite v1.34.4 的 cancel-query WAL 读快照泄漏（修复见 [self-bootstrap-case.md](../engineering/self-bootstrap-case.md) §7）；`v1.0.1-m14fix7` 起升到 v1.46.1 并有回归测试 |
 | 升级后启动失败 | 看迁移错误；保留旧二进制 + 文件型数据用 git 回滚，DB 用迁移前 `.bak` 兜底 |
+| 想清空旧 leader/聊天但保留 requirements/项目/知识 | **不要直接删全部 rooms**：会把唯一 boss room 一并删除并触发上面的登录报错 | 先停写/备份；保留 requirements、projects、knowledge、skills、nodes 等；清空旧 leader、chat rooms/messages/deliveries/meetings/secretary 会话与日志后，按上一行重建空老板房/boss+secretary 成员/site/cursor；重启验证 `/secretary`。参见 [self-bootstrap-case.md](../engineering/self-bootstrap-case.md) §3.2 |
 | 想彻底重来 | 停 hub → `rm -rf <data>` → 重启（会丢数据，重新生成 token） |
 
 ## 日志与进一步排障
