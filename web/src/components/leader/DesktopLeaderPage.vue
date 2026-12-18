@@ -522,8 +522,8 @@ const replyTarget = computed(() => {
                     :replies="repliesFor(message)"
                     :at="message.at"
                     :tone="message.from === 'boss' ? 'boss' : message.from === 'secretary' ? 'secretary' : 'leader'"
-                    :on-start-thread="() => startThread(message)"
-                    :on-thread-toggle="(open: boolean) => handleThreadToggle(message, open)"
+                    :on-start-thread="roomKind === 'acceptance' ? () => startThread(message) : undefined"
+                    :on-thread-toggle="roomKind === 'acceptance' ? (open: boolean) => handleThreadToggle(message, open) : undefined"
                     :on-mention="mention"
                   >
                     <MessageCard

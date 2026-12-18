@@ -92,6 +92,30 @@ func TestValidateApprovalData(t *testing.T) {
 	}
 }
 
+func TestValidateSayBatchThreadsOnlyOutsideLeaderRooms(t *testing.T) {
+	leader := leaderRoom()
+	// Leader rooms do not support threads: batch-level and per-message roots are rejected.
+	if err := ValidateSayBatch(leader, shared.RoleLeader, SayBatch{
+		ThreadRootID: "msg_1",
+		Messages:     []SayInput{{Kind: shared.MessageText, Text: "x"}},
+	}); err == nil || err.Code != shared.CodeBadArg {
+		t.Fatalf("leader room batch thread: want BAD_ARG, got %v", err)
+	}
+	if err := ValidateSayBatch(leader, shared.RoleLeader, SayBatch{
+		Messages: []SayInput{{Kind: shared.MessageText, Text: "x", ThreadRootID: "msg_1"}},
+	}); err == nil || err.Code != shared.CodeBadArg {
+		t.Fatalf("leader room message thread: want BAD_ARG, got %v", err)
+	}
+	// Other room kinds keep the thread capability.
+	meeting := shared.Room{ID: "room_2", Kind: shared.RoomMeeting, Status: shared.RoomOpen}
+	if err := ValidateSayBatch(meeting, shared.RoleLeader, SayBatch{
+		ThreadRootID: "msg_1",
+		Messages:     []SayInput{{Kind: shared.MessageText, Text: "x"}},
+	}); err != nil {
+		t.Fatalf("meeting room thread: %v", err)
+	}
+}
+
 func TestParseDecision(t *testing.T) {
 	if _, err := ParseDecision(json.RawMessage(`{"refMessageId":"msg_1","decision":"approved"}`)); err != nil {
 		t.Fatalf("valid decision: %v", err)

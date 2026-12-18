@@ -58,6 +58,18 @@ func ValidateSayBatch(room shared.Room, authorRole string, batch SayBatch) *shar
 	if len(batch.Messages) > SayBatchLimit {
 		return shared.BadArg("too many messages in one batch (max 10)")
 	}
+	// Leader rooms are the boss<->leader 1:1 channel and do not support threads;
+	// existing thread replies stay readable but no new thread messages are accepted.
+	if room.Kind == shared.RoomLeader {
+		if strings.TrimSpace(batch.ThreadRootID) != "" {
+			return shared.BadArg("threads are not allowed in leader rooms")
+		}
+		for i, m := range batch.Messages {
+			if strings.TrimSpace(m.ThreadRootID) != "" {
+				return shared.Errorf(shared.CodeBadArg, "messages[%d].threadRootId: threads are not allowed in leader rooms", i)
+			}
+		}
+	}
 	for i, m := range batch.Messages {
 		kind := m.Kind
 		if kind == "" {

@@ -211,6 +211,10 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 	if room.Status == shared.RoomClosed {
 		return shared.Message{}, shared.NewError(shared.CodeRoomClosed, "room is closed")
 	}
+	// Leader rooms do not support threads (mirrors ValidateSayBatch for room_say).
+	if room.Kind == shared.RoomLeader && strings.TrimSpace(in.ThreadRootID) != "" {
+		return shared.Message{}, shared.BadArg("threads are not allowed in leader rooms")
+	}
 	bossMember, err := a.store.IsBossMember(ctx, roomID)
 	if err != nil {
 		return shared.Message{}, internal(err)

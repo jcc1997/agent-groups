@@ -643,7 +643,7 @@ func TestNoticeCardHasNoticeProjectionAndCreatesNoPendingCard(t *testing.T) {
 	}
 }
 
-func TestThreadMessages(t *testing.T) {
+func TestLeaderRoomRejectsThreads(t *testing.T) {
 	env := newAppEnv(t)
 	agentID, _, roomID := env.createLeader("周")
 
@@ -657,52 +657,60 @@ func TestThreadMessages(t *testing.T) {
 	}
 	env.waitCaughtUp(agentID, roomID)
 
-	data, toolErr := env.callTool(agentID, "room_say", map[string]any{
+	// Batch-level threadRootId is rejected for room_say in a leader room.
+	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
 		"roomId":       roomID,
 		"threadRootId": root.ID,
-		"messages": []map[string]any{
-			{"kind": "text", "text": "线程第一条"},
-			{"kind": "text", "text": "线程第二条"},
-		},
-	})
-	if toolErr != nil {
-		t.Fatalf("thread room_say: %v", toolErr)
-	}
-	msgs := data.(map[string]any)["messages"].([]any)
-	if len(msgs) != 2 {
-		t.Fatalf("thread messages = %v", msgs)
-	}
-	for i, raw := range msgs {
-		msg := raw.(map[string]any)
-		if int(msg["seq"].(float64)) != i+1 {
-			t.Fatalf("thread seq[%d] = %v", i, msg["seq"])
-		}
-		if msg["threadRootId"] != root.ID {
-			t.Fatalf("threadRootId = %v", msg["threadRootId"])
-		}
+		"messages":     []map[string]any{{"kind": "text", "text": "线程第一条"}},
+	}); toolErr == nil || toolErr.Code != shared.CodeBadArg {
+		t.Fatalf("batch thread room_say error = %v, want bad_arg", toolErr)
 	}
 
-	// Thread read returns only thread messages; room page stays thread-free.
-	page, err := env.app.ListMessagesPage(context.Background(), roomID, root.ID, 0, 10)
+	// Per-message threadRootId is rejected too.
+	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
+		"roomId":   roomID,
+		"messages": []map[string]any{{"kind": "text", "text": "线程第二条", "threadRootId": root.ID}},
+	}); toolErr == nil || toolErr.Code != shared.CodeBadArg {
+		t.Fatalf("message thread room_say error = %v, want bad_arg", toolErr)
+	}
+
+	// The boss cannot open a thread in the leader room either.
+	if _, err := env.app.BossSendMessage(context.Background(), roomID, shared.BossMessageInput{
+		Kind: shared.MessageText, Text: "boss thread reply", ThreadRootID: root.ID,
+	}); err == nil {
+		t.Fatal("boss thread reply in leader room: want error, got nil")
+	}
+}
+
+func TestThreadsStillWorkInBossRoom(t *testing.T) {
+	env := newAppEnv(t)
+	_, bossRoomID := env.seedSecretary()
+	ctx := context.Background()
+
+	root, err := env.bossText(bossRoomID, "thread root", "")
+	if err != nil {
+		t.Fatalf("boss root: %v", err)
+	}
+	reply, err := env.app.BossSendMessage(ctx, bossRoomID, shared.BossMessageInput{
+		Kind: shared.MessageText, Text: "线程回复", ThreadRootID: root.ID,
+	})
+	if err != nil {
+		t.Fatalf("boss thread reply: %v", err)
+	}
+	if reply.ThreadRootID != root.ID {
+		t.Fatalf("threadRootId = %q, want %q", reply.ThreadRootID, root.ID)
+	}
+
+	page, err := env.app.ListMessagesPage(ctx, bossRoomID, root.ID, 0, 10)
 	if err != nil {
 		t.Fatalf("thread page: %v", err)
 	}
-	if len(page.Messages) != 2 || page.Messages[0].Text != "线程第一条" {
+	if len(page.Messages) != 1 || page.Messages[0].Text != "线程回复" {
 		t.Fatalf("thread page = %+v", page.Messages)
 	}
-	roomPage, err := env.app.ListMessagesPage(context.Background(), roomID, "", 0, 10)
+	roomPage, err := env.app.ListMessagesPage(ctx, bossRoomID, "", 0, 10)
 	if err != nil || len(roomPage.Messages) != 1 {
 		t.Fatalf("room page = %+v err=%v", roomPage.Messages, err)
-	}
-
-	read, toolErr := env.callTool(agentID, "room_read", map[string]any{
-		"roomId": roomID, "threadRootId": root.ID,
-	})
-	if toolErr != nil {
-		t.Fatalf("room_read thread: %v", toolErr)
-	}
-	if got := len(read.(map[string]any)["messages"].([]any)); got != 2 {
-		t.Fatalf("room_read thread messages = %d, want 2", got)
 	}
 }
 
