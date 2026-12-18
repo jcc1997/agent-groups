@@ -184,6 +184,12 @@ func (a *App) retainedOfficeLeaderMessages(ctx context.Context, agentID string, 
 // the new room is the retained messages' own room, merge both lists by seq so
 // an older unread message cannot land after a newer retained one; duplicate
 // message ids are queued once.
+//
+// Caveat (recorded follow-up): the same-room merge sorts by top-level Seq,
+// while replies carry per-thread Seq (and backlog here is top-level only). A
+// retained threaded reply can therefore order relative to top-level backlog by
+// raw Seq when both are retained; no message is lost or duplicated. Strict
+// cross-thread ordering would need a thread-aware key.
 func queueSiteChangeMessages(roomID string, retained, backlog []shared.Message) []shared.Message {
 	if len(retained) == 0 {
 		return backlog

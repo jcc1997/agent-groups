@@ -437,6 +437,10 @@ func (a *App) afterSiteChangeDelivery(ctx context.Context, c SiteChange) {
 	// Stop and take the unflushed window first so it cannot be flushed stale
 	// while the site change is being applied; stale persisted rows are then
 	// cancelled, and only valid office-leader messages are salvaged.
+	// Concurrency residual (recorded follow-up): a newer message enqueued by
+	// another goroutine between takeAgent and the final enqueue may land ahead
+	// of retained messages; no message is lost or duplicated, only cross-room
+	// ordering can shift.
 	discarded := a.dispatcher.takeAgent(c.AgentID)
 	// M6.5: pending/dispatched rows for the old site are cancelled (failed
 	// "site changed", cursor untouched) before the new site's backlog is queued.

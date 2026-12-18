@@ -10,7 +10,7 @@
 
 > **2026-12-18 复核注记（N1 已合入 main `6cd5833`，APPROVE WITH FOLLOW-UPS）**：独立复跑确认矩阵/脚本/无 sleep 证据与文档缺口；负责人裁决 **O1**：当前接受 wire **at-least-once** + Node 以 `lastAppliedSeq`/持久化 Seq 去重，不宣称“落盘后绝不重发 wire”（默认立即重试可能重发 wire，runtime 不再重复接收）；**O2**（`persistState` 失败仍返回成功 ACK）与 **O3**（固定 `state.json.tmp` 并发写风险）保留为后续可靠性项；harness 未实际覆盖 auto-drain 重试路径，覆盖表措辞应以复核为准。详见 [self-bootstrap-case.md §7](self-bootstrap-case.md)。
 >
-> **2026-12-18 补充：office Handback 投递（`req_20261218T113304_f38e3aaa`）**：N1 基线之后新增一个窄口径站点门禁例外——office（leader 的共享团队房）内由 niuma 成员发出的消息，即使 leader 当前 site 在 leader room / meeting 等其他房间，也必须持久化并投递给该 office 的 leader（空闲时唤醒；重连后 pending 仍重放），且不改变 leader site、不新增成员、不通知无关成员或非 office 房间。合批窗口尚未 flush 时发生 site 变更也不丢已排队的 office 消息：只丢弃旧 site 消息，保留的 office 消息与新 site backlog 合并去重/保持顺序。archived/stopped leader 仍按结构匹配，由既有终态投递路径失败（无唤醒/发送，不改变角色边界）。既有 deliveries `seq`、合批/去重、ACK/检查点、重试、hello replay 与 cursor 语义不变；实现见 `internal/app/office_delivery.go`。本文 §2–§7 的 N1 窗口/观察结论基于未含该例外的基线，不因本例外改变。
+> **2026-12-18 补充：office Handback 投递（`req_20261218T113304_f38e3aaa`）**：N1 基线之后新增一个窄口径站点门禁例外——office（leader 的共享团队房）内由 niuma 成员发出的消息，即使 leader 当前 site 在 leader room / meeting 等其他房间，也必须持久化并投递给该 office 的 leader（空闲时唤醒；重连后 pending 仍重放），且不改变 leader site、不新增成员、不通知无关成员或非 office 房间。合批窗口尚未 flush 时发生 site 变更也不丢已排队的 office 消息：只丢弃旧 site 消息及该批次的 `system`/notice 标记（沿用旧 `dropAgent` 语义；pending notices 仍由投递刷新时从 DB 重新加载），保留的 office 消息与新 site backlog 合并去重/保持顺序（同房间按顶层 `seq` 排序）。archived/stopped leader 仍按结构匹配，由既有终态投递路径失败（无唤醒/发送，不改变角色边界）。既有 deliveries `seq`、合批/去重、ACK/检查点、重试、hello replay 与 cursor 语义不变；实现见 `internal/app/office_delivery.go`。本文 §2–§7 的 N1 窗口/观察结论基于未含该例外的基线，不因本例外改变。
 
 ## 1. 证据组成
 
