@@ -221,7 +221,9 @@ func toolKnowledgeRead(ctx context.Context, a *App, agentID string, raw json.Raw
 	if rerr2 != nil {
 		return nil, knowledgePathError(rerr2, args.Path)
 	}
-	out := a.renderToolText(agentID, "knowledge_read", args.Path, string(data), args.OffsetLines, args.MaxLines)
+	// Leave room for the root field added below so a window that fits the
+	// inline cap is not rematerialized by limitToolResult.
+	out := a.renderToolText(agentID, "knowledge_read", args.Path, string(data), args.OffsetLines, args.MaxLines, maxInlineBytes-knowledgeReadRootReserve)
 	out["root"] = root.Kind
 	return out, nil
 }

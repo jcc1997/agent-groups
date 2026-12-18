@@ -24,6 +24,10 @@ const (
 	// maxPreviewBytes bounds the inline preview attached to truncated tool
 	// results, so the envelope itself stays well under the inline cap.
 	maxPreviewBytes = 512
+	// knowledgeReadRootReserve leaves room for the root field that
+	// knowledge_read adds after rendering: `,"root":"project"` is 17 bytes,
+	// the largest of the three roots.
+	knowledgeReadRootReserve = 20
 )
 
 func registerKnowledgeTools() {
@@ -149,7 +153,7 @@ func toolKBRead(ctx context.Context, a *App, agentID string, raw json.RawMessage
 		}
 		return nil, internal(err)
 	}
-	return a.renderToolText(agentID, "kb_read", args.Path, string(data), args.OffsetLines, args.MaxLines), nil
+	return a.renderToolText(agentID, "kb_read", args.Path, string(data), args.OffsetLines, args.MaxLines, maxInlineBytes), nil
 }
 
 func toolKBContext(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
@@ -320,9 +324,12 @@ func toolKBIndex(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	return map[string]any{"projectId": args.ProjectID, "documents": len(docs), "bytes": totalBytes}, nil
 }
 
-func (a *App) renderToolText(agentID, tool, name, content string, offsetLines, maxLines int) map[string]any {
+func (a *App) renderToolText(agentID, tool, name, content string, offsetLines, maxLines, inlineBudget int) map[string]any {
 	if offsetLines < 0 {
 		offsetLines = 0
+	}
+	if inlineBudget <= 0 || inlineBudget > maxInlineBytes {
+		inlineBudget = maxInlineBytes
 	}
 	lines := strings.Split(content, "\n")
 	if len(lines) > 0 && lines[len(lines)-1] == "" {
@@ -342,11 +349,8 @@ func (a *App) renderToolText(agentID, tool, name, content string, offsetLines, m
 	}
 	// The inline cap applies to the requested window, not the whole document,
 	// and to the marshaled envelope: add whole lines while the JSON payload
-	// (metadata included) stays within maxInlineBytes.
+	// (metadata included) stays within the caller's inline budget.
 	const threadHint = "内容已截断：用 offsetLines/maxLines 继续读取下一段"
-	// Reserve a little room for fields the caller adds after rendering (e.g.
-	// knowledge_read's root) and for JSON escaping differences.
-	budget := maxInlineBytes - 64
 	out := map[string]any{
 		"path":        name,
 		"content":     "",
@@ -368,35 +372,57 @@ func (a *App) renderToolText(agentID, tool, name, content string, offsetLines, m
 		}
 	}
 	shown := make([]string, 0, len(window))
+	longLineCut := false
 	for i, line := range window {
 		shown = append(shown, line)
 		setWindow(shown)
 		raw, _ := json.Marshal(out)
-		if len(raw) <= budget {
+		if len(raw) <= inlineBudget {
 			continue
 		}
 		if i == 0 {
-			// A single line exceeds the cap: keep a byte-safe prefix.
-			out["note"] = "这一行过长，已按字节截断并跳过剩余部分"
+			// A single line exceeds the cap: keep a byte-safe prefix of it.
+			longLineCut = true
 			break
 		}
 		shown = shown[:len(shown)-1]
 		setWindow(shown)
 		break
 	}
-	// Safety net for JSON escaping / rune boundaries: trim until it fits.
-	for {
-		raw, _ := json.Marshal(out)
-		if len(raw) <= maxInlineBytes {
-			break
-		}
-		current, _ := out["content"].(string)
-		if current == "" {
-			break
-		}
-		out["content"] = truncateUTF8(current, len(current)-1)
+	if longLineCut {
+		out["note"] = "这一行过长，已按字节截断并跳过剩余部分"
+		out["truncated"] = true
+	}
+	// Safety net for JSON escaping / rune boundaries: trim content to fit the
+	// budget. Binary search keeps this cheap for a very long single line.
+	if trimContentToFit(out, inlineBudget) {
+		out["truncated"] = true
 	}
 	return out
+}
+
+// trimContentToFit shortens out["content"] until the JSON-marshaled envelope
+// fits within limit bytes, returning whether content was shortened. It binary
+// searches rune-safe prefixes instead of remarshaling once per removed byte.
+func trimContentToFit(out map[string]any, limit int) bool {
+	current, _ := out["content"].(string)
+	raw, _ := json.Marshal(out)
+	if len(raw) <= limit {
+		return false
+	}
+	lo, hi := 0, len(current)
+	for lo < hi {
+		mid := lo + (hi-lo+1)/2
+		out["content"] = truncateUTF8(current, mid)
+		raw, _ := json.Marshal(out)
+		if len(raw) <= limit {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	out["content"] = truncateUTF8(current, lo)
+	return len(out["content"].(string)) < len(current)
 }
 
 // truncateUTF8 returns s cut to at most max bytes without splitting a rune.
