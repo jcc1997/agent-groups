@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"agent-groups/internal/runtime/adapterproto"
+	"agent-groups/internal/runtime/adapters"
+	"agent-groups/internal/runtime/adapters/opencode"
 )
 
 // ---------------------------------------------------------------------------
@@ -35,6 +37,13 @@ func (s *agentSupervisor) driverConfig() adapterproto.Config {
 	// place the external agent-process pid file and diagnostics.
 	env["AG_AGENT_DIR"] = s.dir
 	limits := adapterproto.Limits{TurnIdleTimeoutMs: 170000, FollowupQueueMax: 20}
+	if s.spec.Runtime == adapters.RuntimeOpencode {
+		// OpenCode applies an inactivity-based turn timeout with its own
+		// default idle budget and ceiling (see opencode.DefaultTurnTimeout /
+		// MaxTurnTimeout); do not give it the legacy 170s hard-turn default
+		// used by the other drivers.
+		limits.TurnIdleTimeoutMs = int(opencode.DefaultTurnTimeout / time.Millisecond)
+	}
 	if s.spec.TurnTimeoutMs > 0 {
 		limits.TurnIdleTimeoutMs = s.spec.TurnTimeoutMs
 	}

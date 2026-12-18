@@ -601,6 +601,182 @@ func TestTurnTimeoutIsReportedAndRecoverable(t *testing.T) {
 	}
 }
 
+// TestTurnIdleTimeoutResetsOnProgress proves the OpenCode turn timeout is an
+// inactivity budget rather than a wall-clock per-turn cap: a turn that runs
+// several times longer than TurnTimeoutMs but keeps emitting meaningful
+// progress for its active session finishes normally with no TURN_TIMEOUT.
+func TestTurnIdleTimeoutResetsOnProgress(t *testing.T) {
+	for _, kind := range []string{"text", "tool", "usage", "permission"} {
+		t.Run(kind, func(t *testing.T) {
+			const timeoutMs = 300
+			agentDir := t.TempDir()
+			recordPath := filepath.Join(t.TempDir(), "record.jsonl")
+			t.Setenv("FAKE_OPENCODE_RECORD", recordPath)
+			t.Setenv("FAKE_OPENCODE_SLEEP_MS", "800")
+			t.Setenv("FAKE_OPENCODE_PROGRESS_MS", "50")
+			t.Setenv("FAKE_OPENCODE_PROGRESS_KIND", kind)
+
+			h := startAdapter(t, agentDir, func(cfg *opencode.Config) { cfg.TurnTimeoutMs = timeoutMs })
+			waitReady(t, h, "", false)
+
+			h.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r1", Text: "long progressive", Mode: "followup"})
+			if res := h.WaitResult(t, "r1", 10*time.Second); !res.OKValue() {
+				t.Fatalf("r1 result: %v", res.Error)
+			}
+			text := waitTextContains(t, h, 10*time.Second, "echo=long progressive")
+			if !strings.Contains(text, "echo=long progressive") {
+				t.Fatalf("r1 text = %q", text)
+			}
+			waitTurnEnd(t, h, "r1", "end_turn")
+			h.Send(t, adapterproto.Inbound{Type: "stop"})
+			if err := h.WaitExit(t, 10*time.Second); err != nil {
+				t.Fatalf("adapter exit: %v", err)
+			}
+			recs := readRecords(t, recordPath)
+			if n := len(recordsOf(recs, "interrupt")); n != 0 {
+				t.Fatalf("interrupt calls = %d, want 0 (progressing turn must not time out)", n)
+			}
+			if n := len(recordsOf(recs, "server_start")); n != 1 {
+				t.Fatalf("server_start = %d, want 1", n)
+			}
+		})
+	}
+}
+
+// TestForeignSessionProgressDoesNotExtendIdleTimeout proves progress events
+// for another session cannot keep a silent, stalled turn alive: it still times
+// out with the existing TURN_TIMEOUT shape, is interrupted and recoverable.
+func TestForeignSessionProgressDoesNotExtendIdleTimeout(t *testing.T) {
+	const timeoutMs = 300
+	agentDir := t.TempDir()
+	recordPath := filepath.Join(t.TempDir(), "record.jsonl")
+	t.Setenv("FAKE_OPENCODE_RECORD", recordPath)
+	t.Setenv("FAKE_OPENCODE_HANG_FIRST", "1")
+	t.Setenv("FAKE_OPENCODE_FOREIGN_PROGRESS_MS", "30")
+
+	h := startAdapter(t, agentDir, func(cfg *opencode.Config) { cfg.TurnTimeoutMs = timeoutMs })
+	waitReady(t, h, "", false)
+
+	h.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r1", Text: "hang with foreign noise", Mode: "followup"})
+	if res := h.WaitResult(t, "r1", 10*time.Second); !res.OKValue() {
+		t.Fatalf("r1 result: %v", res.Error)
+	}
+	errData := waitData(t, h, 10*time.Second, "error", func(d map[string]any) bool {
+		return d["code"] == "TURN_TIMEOUT"
+	})
+	if errData["retryable"] != true {
+		t.Fatalf("TURN_TIMEOUT retryable = %v, want true", errData["retryable"])
+	}
+	if msg, _ := errData["message"].(string); !strings.Contains(msg, "opencode turn did not finish within") {
+		t.Fatalf("TURN_TIMEOUT message = %q", msg)
+	}
+	waitTurnEnd(t, h, "r1", "timeout")
+
+	h.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r2", Text: "after foreign progress", Mode: "followup"})
+	if res := h.WaitResult(t, "r2", 10*time.Second); !res.OKValue() {
+		t.Fatalf("r2 result: %v", res.Error)
+	}
+	text := waitTextContains(t, h, 10*time.Second, "echo=after foreign progress")
+	if !strings.Contains(text, "echo=after foreign progress") {
+		t.Fatalf("r2 text = %q", text)
+	}
+	waitTurnEnd(t, h, "r2", "end_turn")
+	h.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := h.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
+	}
+	recs := readRecords(t, recordPath)
+	if n := len(recordsOf(recs, "server_start")); n != 1 {
+		t.Fatalf("server_start = %d, want 1 (server reused after timeout)", n)
+	}
+	if n := len(recordsOf(recs, "interrupt")); n != 1 {
+		t.Fatalf("interrupt calls = %d, want 1", n)
+	}
+}
+
+// TestIdleTimerStopsAfterTurnEndAndCancel verifies the per-turn idle timer is
+// stopped at normal turn end and at cancel: waiting longer than the timeout
+// while idle produces no TURN_TIMEOUT/interrupt and the next turn still works.
+func TestIdleTimerStopsAfterTurnEndAndCancel(t *testing.T) {
+	t.Run("after turn end", func(t *testing.T) {
+		const timeoutMs = 200
+		agentDir := t.TempDir()
+		recordPath := filepath.Join(t.TempDir(), "record.jsonl")
+		t.Setenv("FAKE_OPENCODE_RECORD", recordPath)
+
+		h := startAdapter(t, agentDir, func(cfg *opencode.Config) { cfg.TurnTimeoutMs = timeoutMs })
+		waitReady(t, h, "", false)
+
+		h.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r1", Text: "quick one", Mode: "followup"})
+		if res := h.WaitResult(t, "r1", 10*time.Second); !res.OKValue() {
+			t.Fatalf("r1 result: %v", res.Error)
+		}
+		waitTextContains(t, h, 10*time.Second, "echo=quick one")
+		waitTurnEnd(t, h, "r1", "end_turn")
+		time.Sleep(350 * time.Millisecond) // > timeout, while idle
+
+		h.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r2", Text: "second one", Mode: "followup"})
+		if res := h.WaitResult(t, "r2", 10*time.Second); !res.OKValue() {
+			t.Fatalf("r2 result: %v", res.Error)
+		}
+		waitTextContains(t, h, 10*time.Second, "echo=second one")
+		waitTurnEnd(t, h, "r2", "end_turn")
+		h.Send(t, adapterproto.Inbound{Type: "stop"})
+		if err := h.WaitExit(t, 10*time.Second); err != nil {
+			t.Fatalf("adapter exit: %v", err)
+		}
+		recs := readRecords(t, recordPath)
+		if n := len(recordsOf(recs, "interrupt")); n != 0 {
+			t.Fatalf("interrupt calls = %d, want 0", n)
+		}
+		if n := len(recordsOf(recs, "server_start")); n != 1 {
+			t.Fatalf("server_start = %d, want 1", n)
+		}
+	})
+
+	t.Run("after cancel", func(t *testing.T) {
+		const timeoutMs = 250
+		agentDir := t.TempDir()
+		recordPath := filepath.Join(t.TempDir(), "record.jsonl")
+		t.Setenv("FAKE_OPENCODE_RECORD", recordPath)
+		t.Setenv("FAKE_OPENCODE_HANG_FIRST", "1")
+
+		h := startAdapter(t, agentDir, func(cfg *opencode.Config) { cfg.TurnTimeoutMs = timeoutMs })
+		waitReady(t, h, "", false)
+
+		h.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r1", Text: "hang please", Mode: "followup"})
+		if res := h.WaitResult(t, "r1", 10*time.Second); !res.OKValue() {
+			t.Fatalf("r1 result: %v", res.Error)
+		}
+		waitEvent(t, h, 10*time.Second, "turn.start", func(d map[string]any) bool { return d["requestId"] == "r1" })
+		h.Send(t, adapterproto.Inbound{Type: "cancel", RequestID: "c1"})
+		cres := h.WaitResult(t, "c1", 10*time.Second)
+		if cres.Type != "cancel_result" || !cres.OKValue() || cres.Cancelled == nil || !*cres.Cancelled {
+			t.Fatalf("cancel_result = %+v", cres)
+		}
+		waitTurnEnd(t, h, "r1", "cancelled")
+		time.Sleep(350 * time.Millisecond) // > timeout, while idle
+
+		h.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r2", Text: "after cancel", Mode: "followup"})
+		if res := h.WaitResult(t, "r2", 10*time.Second); !res.OKValue() {
+			t.Fatalf("r2 result: %v", res.Error)
+		}
+		waitTextContains(t, h, 10*time.Second, "echo=after cancel")
+		waitTurnEnd(t, h, "r2", "end_turn")
+		h.Send(t, adapterproto.Inbound{Type: "stop"})
+		if err := h.WaitExit(t, 10*time.Second); err != nil {
+			t.Fatalf("adapter exit: %v", err)
+		}
+		recs := readRecords(t, recordPath)
+		if n := len(recordsOf(recs, "interrupt")); n != 1 {
+			t.Fatalf("interrupt calls = %d, want 1 (only the cancel interrupt)", n)
+		}
+		if n := len(recordsOf(recs, "server_start")); n != 1 {
+			t.Fatalf("server_start = %d, want 1", n)
+		}
+	})
+}
+
 // TestProviderErrorsMapAndRecover verifies structured provider failures map to
 // the existing error taxonomy and the resident driver keeps serving afterwards.
 func TestProviderErrorsMapAndRecover(t *testing.T) {

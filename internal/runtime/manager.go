@@ -33,6 +33,7 @@ import (
 
 	"agent-groups/internal/runtime/adapterproto"
 	"agent-groups/internal/runtime/adapters"
+	"agent-groups/internal/runtime/adapters/opencode"
 )
 
 // State is the lifecycle state of one supervised runtime agent (D2 §2).
@@ -517,11 +518,18 @@ func (m *Manager) validateSpec(spec *AgentSpec) error {
 		}
 	}
 	if spec.TurnTimeoutMs > 0 {
-		if spec.TurnTimeoutMs < 30000 {
-			spec.TurnTimeoutMs = 30000
+		minMs, maxMs := 30000, 175000
+		if spec.Runtime == adapters.RuntimeOpencode {
+			// OpenCode's turn timeout is inactivity-based; allow explicit
+			// per-agent overrides up to its 30m ceiling instead of the 175s
+			// hard wall-clock cap kept for the other runtimes.
+			maxMs = int(opencode.MaxTurnTimeout / time.Millisecond)
 		}
-		if spec.TurnTimeoutMs > 175000 {
-			spec.TurnTimeoutMs = 175000
+		if spec.TurnTimeoutMs < minMs {
+			spec.TurnTimeoutMs = minMs
+		}
+		if spec.TurnTimeoutMs > maxMs {
+			spec.TurnTimeoutMs = maxMs
 		}
 	}
 	if spec.FollowupQueueMax < 0 {

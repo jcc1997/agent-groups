@@ -45,16 +45,6 @@ func (a *App) handleRuntimeEvent(ctx context.Context, ev runtime.Event) {
 	if status == "" {
 		return
 	}
-	if status == shared.AgentError {
-		msg := strings.TrimSpace(ev.Error)
-		if msg == "" {
-			msg = "runtime error (no detail reported)"
-		}
-		a.setLastError(ev.AgentID, msg)
-		a.log.Warn("agent runtime error", "agentId", ev.AgentID, "error", msg)
-	} else if status == shared.AgentIdle || status == shared.AgentRunning {
-		a.clearLastError(ev.AgentID)
-	}
 	dbCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	agent, found, err := a.store.GetAgent(dbCtx, ev.AgentID)
@@ -87,5 +77,26 @@ func (a *App) handleRuntimeEvent(ctx context.Context, ev runtime.Event) {
 	}
 	agent.Status = status
 	agent.UpdatedAt = nowString()
+	a.updateLastErrorForStatus(ev.AgentID, status, ev.Error)
 	a.publish("agent.status", map[string]any{"agent": agent, "reason": string(ev.Type)})
+}
+
+// updateLastErrorForStatus keeps the in-memory lastError projection in line
+// with the status that was actually persisted for a runtime event. It must be
+// called only after UpdateAgentStatusFrom succeeded: a rejected transition
+// (for example turn.finished -> idle while the agent stays in error) leaves
+// the diagnostic reason untouched, whereas a real transition into
+// idle/running (or into starting while recovering from error) clears it.
+func (a *App) updateLastErrorForStatus(agentID, status, eventError string) {
+	switch status {
+	case shared.AgentError:
+		msg := strings.TrimSpace(eventError)
+		if msg == "" {
+			msg = "runtime error (no detail reported)"
+		}
+		a.setLastError(agentID, msg)
+		a.log.Warn("agent runtime error", "agentId", agentID, "error", msg)
+	case shared.AgentIdle, shared.AgentRunning, shared.AgentStarting:
+		a.clearLastError(agentID)
+	}
 }

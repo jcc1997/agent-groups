@@ -224,3 +224,24 @@ secretary 权限（req_…49a55eb4）也不阻塞 leader 自举（leader 可代�
   - 说明：内存态（hub 重启清空），不在 DB；够定位即可，未新增 schema v10。
 - **门禁**：`make check` → PR gate OK（R1–R4 全部单测绿）；更新后的 app/node/claude/opencode 测试均过。
 - **未做 / 待 boss**：`v1.0.0-4-gde59d76-mcpfix` 的源码改动还在 chenmengnan 那台机器上（未 push），我们无法取回；部署时会以下列基线决定（见下）。`runtime-ui` 半截 gz 未处理。
+
+### 7.1 后续修复：OpenCode 空闲超时 + error 下保留 lastError（2026-12-18）
+
+生产证据（§2.1/§2.4 的 proud-james、swift-harry）：编码 turn 内工具调用全部正常完成、持续有进展，但仍在 170s 被
+`TURN_TIMEOUT: opencode turn did not finish within 2m50s` 打断；agent 转 `status=error` 后，`turn.finished`→idle 的无效转换
+又把 `lastError` 清空，`GET /api/v1/agents/{id}` 只剩 error 没有原因。
+
+- **OpenCode 空闲计时**（`internal/runtime/adapters/opencode/opencode.go`）：turn 超时从 start 起一次性 wall-clock 改为
+  **空闲计时**。活跃 turn 所属 session 的进展事件（text delta、`tool.input.started`/`called`/`success`/`failed`、
+  `usage.updated`、`execution.started`、`permission.asked`）重置计时；其他 session、超时/取消后的迟到事件、未知事件不重置。
+  每次 arm 产生新 generation，已停止/被替代 timer 的迟到回调被丢弃；cancel/finish/cleanup 停止 timer，空闲期不残留。
+  取消/超时后启动的下一轮在收到自己的 `session.execution.started` 前，进展事件不重置计时（旧执行的迟到事件不能续命）。
+  默认空闲预算 `DefaultTurnTimeout = 10m`，显式配置上限 `MaxTurnTimeout = 30m`；真正静默超时仍 interrupt +
+  `TURN_TIMEOUT`（`code`/`message`/`retryable` 形状不变，同一常驻 server 可继续下一轮）。
+- **配置传递**（`internal/runtime/driverproc.go`、`internal/runtime/manager.go`）：仅对 OpenCode 传默认
+  `Limits.TurnIdleTimeoutMs = 600000`（不再注入 170000），manager 对 OpenCode 的显式覆盖按 `[30s, 30m]` 校验，
+  >175s 的显式值不再被截断；其他 runtime 的 170s 默认与 `[30s, 175s]` 校验保持不变。
+- **lastError 与持久化状态一致**（`internal/app/runtime_events.go`）：`setLastError`/`clearLastError` 移到
+  `UpdateAgentStatusFrom` 成功之后。error 事件真正持久化为 error 才 set；`turn.finished`→idle 被拒绝（agent 仍 error）时保留
+  原 `lastError`；真正成功转换到 running/idle（含 recovery 的 `error → starting → idle`）才清除。
+- **测试**：OpenCode `TestTurnIdleTimeoutResetsOnProgress`（text/tool/usage/permission 四类进展；turn 实际 800ms > timeout 300ms 仍正常 `end_turn` 且 0 次 interrupt）、`TestForeignSessionProgressDoesNotExtendIdleTimeout`（其他 session 持续进展仍 300ms 静默超时、interrupt、下一轮可恢复）、`TestIdleTimerStopsAfterTurnEndAndCancel`、既有 `TestTurnTimeoutIsReportedAndRecoverable`、`TestTurnTimeoutDefaultsAndCeiling`；runtime `TestTurnTimeoutSpecClampPerRuntime`、`TestDriverConfigTurnIdleTimeout`；app `TestLastErrorKeptWhileErrorSurvivesTurnFinishedAndClearedOnRecovery`。
