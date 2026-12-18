@@ -483,6 +483,11 @@ func (a *Adapter) spawn() error {
 		"--model", a.cfg.Model,
 		"--permission-mode", claudePermissionMode(a.cfg.PermissionMode),
 	}
+	// Recent Claude Code versions only accept bypassPermissions when the
+	// bypass option is explicitly enabled as well.
+	if claudePermissionMode(a.cfg.PermissionMode) == "bypassPermissions" {
+		args = append(args, "--allow-dangerously-skip-permissions")
+	}
 	if a.mcpConfig != "" {
 		args = append(args, "--mcp-config", a.mcpConfig, "--strict-mcp-config")
 		if len(a.cfg.Tools) > 0 {

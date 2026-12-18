@@ -97,7 +97,16 @@ func (c *Config) normalize() error {
 		c.Effort = defaultEffort
 	}
 	if c.Sandbox == "" {
-		c.Sandbox = defaultSandbox
+		// The platform permission mode decides the codex sandbox: full access
+		// maps to codex's danger-full-access, read-only stays read-only.
+		switch strings.ToLower(strings.TrimSpace(c.PermissionMode)) {
+		case "danger-full-access", "bypasspermissions", "full":
+			c.Sandbox = "danger-full-access"
+		case "read-only", "readonly", "plan":
+			c.Sandbox = "read-only"
+		default:
+			c.Sandbox = defaultSandbox
+		}
 	}
 	if c.ApprovalPolicy == "" {
 		c.ApprovalPolicy = defaultPolicy

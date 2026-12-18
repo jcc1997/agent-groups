@@ -192,3 +192,25 @@ func TestCodexMissingBinaryIsRUNTIMENotFound(t *testing.T) {
 }
 
 func jsonUnmarshal(raw []byte, target any) error { return json.Unmarshal(raw, target) }
+
+func TestCodexSandboxFollowsPermissionMode(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/codex/testdata/fakecodex")
+	testutil.InstallFakeCLI(t, fake, "codex")
+	recordPath := filepath.Join(t.TempDir(), "codex-records")
+	t.Setenv("FAKE_CODEX_RECORD_PARAMS", recordPath)
+	harness, _ := startCodex(t, func(cfg *codex.Config) {
+		cfg.PermissionMode = "danger-full-access"
+	})
+	waitReady(t, harness, "thread-1")
+	records, err := os.ReadFile(recordPath)
+	if err != nil {
+		t.Fatalf("read fake codex records: %v", err)
+	}
+	if !strings.Contains(string(records), `"sandbox":"danger-full-access"`) {
+		t.Fatalf("thread/start sandbox does not follow permission mode:\n%s", records)
+	}
+	harness.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := harness.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
+	}
+}
