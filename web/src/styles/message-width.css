@@ -8,6 +8,27 @@
    100% }` rule without touching app.css. */
 :root {
   --message-max: 76%;
+  /* One readable measure for every conversation column. It is centered in the
+     room, so the left and right margins stay balanced however wide the window
+     (expanded room pane included) instead of hugging one edge. */
+  --chat-measure: 760px;
+  /* Smallest gutter between a conversation and the room edge (phones). */
+  --chat-gutter: var(--space-4);
+}
+
+/* Every room timeline shares the same centered measure. This also replaces the
+   per-surface `max-width: none` overrides (acceptance, boss room, meeting
+   discussion) so a long conversation can never stretch to the window edges. */
+.timeline {
+  width: 100%;
+  max-width: var(--chat-measure);
+  margin-inline: auto;
+}
+
+/* Meeting discussion bodies have no horizontal padding of their own; give them
+   the same gutter as the room shell so avatars and cards stay off the border. */
+.conversation-body {
+  padding-inline: var(--chat-gutter);
 }
 
 .msg > .ui-message__body > .msg-text,
@@ -54,4 +75,12 @@
 .msg .msg-images img {
   max-width: min(220px, 100%);
   height: auto;
+}
+/* Code blocks scroll inside the bubble instead of widening the chat column. */
+.msg .msg-text-rich pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.msg .msg-text-rich code {
+  overflow-wrap: anywhere;
 }
