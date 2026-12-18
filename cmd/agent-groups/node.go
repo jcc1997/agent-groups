@@ -108,6 +108,16 @@ func runNodeRun(args []string) error {
 	if err := os.MkdirAll(cfg.WorkspaceRoot, 0o700); err != nil {
 		return fmt.Errorf("create workspace root: %w", err)
 	}
+
+	// Always-on keep-awake, no switch: a sleeping macOS host loses the node's
+	// outbound WebSocket until it wakes up. Start before the first heartbeat so
+	// the initial retry loop, reconnects and idle periods are all covered. Off
+	// macOS this is a no-op; a helper failure only logs a WARN. Stop covers
+	// normal return and signal shutdown; caffeinate -w <pid> also exits with the
+	// node process if it dies abruptly.
+	keepAwake := node.StartKeepAwake(context.Background(), slog.Default())
+	defer keepAwake.Stop()
+
 	client := node.NewClient(cfg.HubURL)
 	beat := func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
