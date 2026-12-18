@@ -2,6 +2,7 @@
 
 - 状态：**进行中（2026-12-17 启动；Stage 4 已于 2026-12-17 验收通过并关闭）**；目标已确认（2026-12-14）；**M8 完成（2026-12-17）；M9 已通过 boss 审阅（2026-12-17）；M10 完成（工程侧，2026-12-17）；M11 文档重建+清理完成（2026-12-17；lead 已提交 066975b）；M12 完成（2026-12-17）；M13 完成（2026-12-17）：v1.0.0 已发布并部署到 https://43-153-79-19.sslip.io；M14 待开始（未开始；待 boss 实际开始使用生产实例后触发）；Stage 5 仍进行中、boss 验收后关闭**
 - **2026-12-17 M14 自举进入实操**：boss 已在生产创建 `Agent Groups` 项目；工程侧交付项目级 `self-hosting`（自举）skill 到生产技能仓库（boss-created，非内置，`defaultSelected=false`；id 由 [project-playbook-skill.md](project-playbook-skill.md) 预留）——见 [self-hosting-skill.md](self-hosting-skill.md)。
+- **2026-12-18 M14 首次实操复盘**：boss 实测暴露 3 类严重阻塞（session 跨层残留 / 非 hub 节点 runtime 选项 / leader 权限默认 workspace-write），Stage 4 测试为何没发现、只修阻塞的修复计划见 [m14-bootstrap-blockers.md](m14-bootstrap-blockers.md)。
 - 上游：Stage 1–4 已验收关闭（Stage 1–3 2026-12-16；Stage 4 2026-12-17）+ 当前 v1 实现（schema **v9**：M9 `persona_templates`；M6 + M7 + M8 OpenCode runtime）
 - 关联：[ROADMAP](../../ROADMAP.md)、Stage 4 验收记录、CR-001/CR-003 等旧过程文档（M11 已清理，git 历史可查）
 - **Runtime 接入标准（2026-12-17 boss 确认）**：所有 runtime 必须 **per-agent 常驻 driver**（Claude / Codex / Pi / DSH / OpenCode 均已符合），**不得每 turn spawn 一次 one-shot CLI 作为正式接入**；**OpenCode 常驻整改已于 M10 完成（`c8fbab9`：per-agent `opencode serve --stdio` v2 HTTP+SSE；`opencode run` 路径已删除、不保留 fallback；收口见 [m10-closeout.md](m10-closeout.md)）**。以后新接 runtime 同此标准。见 [runtime-integration-standard.md](runtime-integration-standard.md)。
