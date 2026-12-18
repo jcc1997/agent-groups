@@ -7,7 +7,6 @@ import type { RuntimeInfo } from '../api/types'
 
 export type SettingsSectionId =
   | 'access'
-  | 'runtime'
   | 'secretary'
   | 'agents'
   | 'nodes'
@@ -30,16 +29,15 @@ export interface SettingsSectionDef {
 
 export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
   { id: 'access', anchor: 'set-access', num: '01', label: '访问', title: '访问' },
-  { id: 'runtime', anchor: 'set-runtime', num: '02', label: '运行时', title: 'Agent 运行时' },
-  { id: 'secretary', anchor: 'set-secretary', num: '03', label: 'Secretary', title: 'Secretary' },
-  { id: 'agents', anchor: 'set-agents', num: '04', label: 'Agents', title: 'Agents' },
-  { id: 'nodes', anchor: 'set-nodes', num: '05', label: '执行节点', title: '执行节点' },
-  { id: 'prompts', anchor: 'set-prompts', num: '06', label: '提示词', title: '提示词' },
-  { id: 'skills', anchor: 'set-skills', num: '07', label: 'Skills 仓库', title: 'Skills 仓库' },
-  { id: 'appearance', anchor: 'set-appearance', num: '08', label: '外观', title: '外观 / 语言' },
-  { id: 'notifications', anchor: 'set-notifications', num: '09', label: '通知', title: '通知' },
-  { id: 'data', anchor: 'set-data', num: '10', label: '数据', title: '数据' },
-  { id: 'about', anchor: 'set-about', num: '11', label: '关于', title: '关于' },
+  { id: 'secretary', anchor: 'set-secretary', num: '02', label: 'Secretary', title: 'Secretary' },
+  { id: 'agents', anchor: 'set-agents', num: '03', label: 'Agents', title: 'Agents' },
+  { id: 'nodes', anchor: 'set-nodes', num: '04', label: '执行节点', title: '执行节点' },
+  { id: 'prompts', anchor: 'set-prompts', num: '05', label: '提示词', title: '提示词' },
+  { id: 'skills', anchor: 'set-skills', num: '06', label: 'Skills 仓库', title: 'Skills 仓库' },
+  { id: 'appearance', anchor: 'set-appearance', num: '07', label: '外观', title: '外观 / 语言' },
+  { id: 'notifications', anchor: 'set-notifications', num: '08', label: '通知', title: '通知' },
+  { id: 'data', anchor: 'set-data', num: '09', label: '数据', title: '数据' },
+  { id: 'about', anchor: 'set-about', num: '10', label: '关于', title: '关于' },
 ] as const
 
 /** Map an arbitrary `/settings/:section` segment to a real section (defaults to 01 访问). */

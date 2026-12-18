@@ -10,7 +10,7 @@ import Textarea from '../ui/Textarea.vue'
 import TextInput from '../ui/TextInput.vue'
 
 /**
- * M9 Settings → 06 template library editor. Builtin templates are read-only
+ * M9 Settings → 05 template library editor. Builtin templates are read-only
  * (view only); custom templates can be created / edited / enabled.
  * `template === null` opens the "new leader persona template" form.
  */

@@ -344,7 +344,7 @@ onBeforeUnmount(() => {
       <template v-else-if="!readyRuntimes.length">
         <div class="secretary-create-blocked" data-testid="secretary-create-no-runtime">
           <p>没有可用 runtime，无法创建秘书。</p>
-          <p class="secretary-create-note">在 05 执行节点接入节点，或安装 runtime 后重新检测。</p>
+          <p class="secretary-create-note">在 04 执行节点接入节点，或安装 runtime 后重新检测。</p>
         </div>
         <div class="create-actions">
           <Button type="button" :on-click="close">取消</Button>

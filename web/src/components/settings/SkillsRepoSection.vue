@@ -12,7 +12,7 @@ import TextInput from '../ui/TextInput.vue'
 import SkillEditorDialog from '../skills/SkillEditorDialog.vue'
 
 /**
- * Settings → 07 Skills 仓库. Flat shared repository + search + the full real
+ * Settings → 06 Skills 仓库. Flat shared repository + search + the full real
  * document-style editor dialog (create/edit slug/name/description/body,
  * Markdown preview, defaultSelected, enabled, delete).
  */

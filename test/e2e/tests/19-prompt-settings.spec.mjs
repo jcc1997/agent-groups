@@ -28,7 +28,7 @@ async function previewOf(hub, agentId) {
   return res.body.data;
 }
 
-// T8 (M9 rewrite): Settings → 06 提示词 is no longer an editable global role
+// T8 (M9 rewrite): Settings → 05 提示词 is no longer an editable global role
 // prompt form. The three fixed layers and the default Secretary / Niuma
 // personas are read-only previews; /meta exposes the 7 M9 promptDefaults and
 // no legacy role_* fields; legacy [prompts] role_* overrides are ignored by the

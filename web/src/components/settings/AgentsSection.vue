@@ -9,7 +9,7 @@ import Avatar from '../ui/Avatar.vue'
 import Tag from '../ui/Tag.vue'
 
 /**
- * Settings → 04 Agents: read-only overview of leaders + niuma (never the
+ * Settings → 03 Agents: read-only overview of leaders + niuma (never the
  * secretary; it lives in its own section). Node names/tones are joined from
  * the real `/nodes` list; the data path falls back to `<dataDir>/agents/<id>`.
  */

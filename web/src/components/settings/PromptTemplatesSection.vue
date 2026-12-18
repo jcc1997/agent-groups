@@ -14,7 +14,7 @@ import Tag from '../ui/Tag.vue'
 import PersonaTemplateEditorDialog from './PersonaTemplateEditorDialog.vue'
 
 /**
- * M9 Settings → 06 提示词.
+ * M9 Settings → 05 提示词.
  *  - Fixed L0/L1 layers (platform intro / collaboration workflow / hard rules)
  *    are read-only and always injected; no editable global role prompts remain.
  *  - Default Secretary / Niuma personas are read-only fallbacks from /meta.

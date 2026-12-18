@@ -3,13 +3,12 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getAutoGitStatus } from '../api/autogit'
 import { accessUrl, authToken, maskedToken } from '../api/auth'
 import { errorMessage } from '../api/client'
-import type { AutoGitStatus, RuntimeInfo } from '../api/types'
+import type { AutoGitStatus } from '../api/types'
 import {
   KNOWLEDGE_DIRS,
   SETTINGS_SECTIONS,
   formatShortTime,
   normalizeSettingsSection,
-  runtimeStateLabel,
   type SettingsSectionId,
 } from '../lib/settingsView'
 import { routePath } from '../router'
@@ -236,26 +235,6 @@ async function rotateToken(): Promise<void> {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Runtime detection                                                          */
-/* -------------------------------------------------------------------------- */
-
-const runtimeRows = computed<RuntimeInfo[]>(() => meta.runtimes)
-
-function runtimeVersion(runtime: RuntimeInfo): string {
-  if (runtime.version) return `版本 ${runtime.version}`
-  if (runtime.binPath) return runtime.binPath
-  if (runtime.message) return runtime.message
-  return '版本未知'
-}
-
-async function recheckRuntimes(): Promise<void> {
-  if (meta.loading) return
-  await meta.load(true)
-  if (meta.error) ui.toast(`重新检测失败：${meta.error}`, 'error')
-  else ui.toast('已重新检测 runtime')
-}
-
-/* -------------------------------------------------------------------------- */
 /* Settings (log level + autogit)                                              */
 /* -------------------------------------------------------------------------- */
 
@@ -401,14 +380,6 @@ onBeforeUnmount(() => {
   <section class="settings-page" data-testid="settings-panel">
     <PageHeader title="设置" />
 
-    <ErrorBanner
-      v-if="meta.error"
-      :message="`runtime 检测失败：${meta.error}`"
-      hint="请确认 hub 正在运行。"
-      :on-retry="() => meta.load(true)"
-      test-id="settings-runtime-error"
-    />
-
     <SplitLayout variant="directory">
       <template #index>
         <div class="settings-index" role="navigation" aria-label="设置分区">
@@ -459,95 +430,49 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
-        <!-- 02 Agent 运行时 -->
-        <section id="set-runtime" class="set-section" data-testid="settings-section-runtime">
-          <SectionHeader num="02" title="Agent 运行时" />
-          <div class="set-body">
-            <div v-if="runtimeRows.length" class="runtime-table" data-testid="settings-runtime">
-              <div
-                v-for="runtime in runtimeRows"
-                :key="runtime.id"
-                class="rt-row"
-                data-testid="runtime-row"
-                :data-runtime-id="runtime.id"
-                :data-runtime-state="runtime.state"
-              >
-                <div>
-                  <div class="rt-name">{{ runtime.name }}</div>
-                  <div class="rt-version">{{ runtimeVersion(runtime) }}</div>
-                </div>
-                <span
-                  class="rt-status"
-                  :class="runtime.state === 'ready' ? 'ready' : 'warn'"
-                  :title="runtime.message || runtime.stateRaw"
-                >
-                  <span class="dot"></span>{{ runtimeStateLabel(runtime.state) }}
-                </span>
-                <span class="rt-action">
-                  <Button
-                    variant="quiet"
-                    size="sm"
-                    :title="`重新检测 ${runtime.name}`"
-                    data-testid="runtime-recheck"
-                    :loading="meta.loading"
-                    :on-click="recheckRuntimes"
-                  >重新检测</Button>
-                </span>
-              </div>
-            </div>
-            <div v-else-if="meta.loading" class="set-loading" role="status" data-testid="runtime-loading">
-              正在检测 runtime…
-            </div>
-            <div v-else class="set-empty" data-testid="runtime-empty">
-              暂无 runtime 检测结果。
-              <button type="button" class="set-text-btn" :disabled="meta.loading" @click="recheckRuntimes">重新检测</button>
-            </div>
-          </div>
-        </section>
-
-        <!-- 03 Secretary -->
+        <!-- 02 Secretary -->
         <section id="set-secretary" class="set-section" data-testid="settings-section-secretary">
-          <SectionHeader num="03" title="Secretary" />
+          <SectionHeader num="02" title="Secretary" />
           <div class="set-body">
             <SecretarySection :on-navigate="props.onNavigate" />
           </div>
         </section>
 
-        <!-- 04 Agents -->
+        <!-- 03 Agents -->
         <section id="set-agents" class="set-section" data-testid="settings-section-agents">
-          <SectionHeader num="04" title="Agents" />
+          <SectionHeader num="03" title="Agents" />
           <div class="set-body">
             <AgentsSection />
           </div>
         </section>
 
-        <!-- 05 执行节点 -->
+        <!-- 04 执行节点 -->
         <section id="set-nodes" class="set-section" data-testid="settings-section-nodes">
-          <SectionHeader num="05" title="执行节点" />
+          <SectionHeader num="04" title="执行节点" />
           <div class="set-body">
             <NodesSection />
           </div>
         </section>
 
-        <!-- 06 提示词 -->
+        <!-- 05 提示词 -->
         <section id="set-prompts" class="set-section" data-testid="settings-section-prompts">
-          <SectionHeader num="06" title="提示词" />
+          <SectionHeader num="05" title="提示词" />
           <div class="set-body">
             <PromptTemplatesSection :on-navigate="props.onNavigate" />
           </div>
         </section>
 
-        <!-- 07 Skills 仓库 -->
+        <!-- 06 Skills 仓库 -->
         <section id="set-skills" class="set-section" data-testid="settings-section-skills">
-          <SectionHeader num="07" title="Skills 仓库" />
+          <SectionHeader num="06" title="Skills 仓库" />
           <div class="set-body">
             <SkillsRepoSection />
           </div>
         </section>
 
-        <!-- 08 外观 / 语言 -->
+        <!-- 07 外观 / 语言 -->
         <section id="set-appearance" class="set-section" data-testid="settings-section-appearance">
-          <SectionHeader num="08" title="外观 / 语言" />
+          <SectionHeader num="07" title="外观 / 语言" />
           <div class="set-body">
             <ListRow variant="setting">
               <div class="def-k">暗色模式</div>
@@ -565,17 +490,17 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
-        <!-- 09 通知 -->
+        <!-- 08 通知 -->
         <section id="set-notifications" class="set-section" data-testid="settings-section-notifications">
-          <SectionHeader num="09" title="通知" />
+          <SectionHeader num="08" title="通知" />
           <div class="set-body">
             <NotificationsSection />
           </div>
         </section>
 
-        <!-- 10 数据 -->
+        <!-- 09 数据 -->
         <section id="set-data" class="set-section" data-testid="settings-section-data">
-          <SectionHeader num="10" title="数据" />
+          <SectionHeader num="09" title="数据" />
           <div class="set-body">
             <ErrorBanner
               v-if="settings.error && !settings.settings"
@@ -681,9 +606,9 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
-        <!-- 11 关于 -->
+        <!-- 10 关于 -->
         <section id="set-about" class="set-section" data-testid="settings-section-about">
-          <SectionHeader num="11" title="关于" />
+          <SectionHeader num="10" title="关于" />
           <div class="set-body">
             <div class="def-row">
               <div><div class="def-k">Agent Groups</div></div>
@@ -713,13 +638,6 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.set-loading,
-.set-empty {
-  font-size: 11.5px;
-  line-height: 1.6;
-  color: var(--muted);
-  padding: var(--space-1) 0;
-}
 .set-inline-error {
   margin: var(--space-2) 0 0;
   font-size: 11px;

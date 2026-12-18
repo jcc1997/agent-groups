@@ -19,7 +19,7 @@ import { useUiStore } from '../../stores/ui'
 import Button from '../ui/Button.vue'
 
 /**
- * Settings → 05 执行节点. Real node registry backed by /nodes:
+ * Settings → 04 执行节点. Real node registry backed by /nodes:
  * list/poll, one-time join token + `ag node join` command + copy, inline
  * rename, revoke with confirm, revoked history. No fake "default node" or
  * simulated join; missing hub fields degrade to what the hub actually reports.

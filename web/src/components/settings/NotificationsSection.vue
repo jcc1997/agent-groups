@@ -14,7 +14,7 @@ import ListRow from '../ui/ListRow.vue'
 import Switch from '../ui/Switch.vue'
 
 /**
- * Settings → 09 通知. Real browser Notification API only: permission state is
+ * Settings → 08 通知. Real browser Notification API only: permission state is
  * read from `Notification.permission`, requested on user gesture, and the
  * switch persists a local preference (ag.notifications) that gates delivery.
  */
