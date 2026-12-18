@@ -519,18 +519,29 @@ type Project struct {
 
 // Requirement is a work requirement (D4 requirements).
 type Requirement struct {
-	ID              string `json:"id"`
-	ProjectID       string `json:"projectId"`
-	Title           string `json:"title"`
-	Goal            string `json:"goal"`
-	Acceptance      string `json:"acceptance"`
-	Constraints     string `json:"constraints"`
-	OwnerAgentID    string `json:"ownerAgentId"`
-	Status          string `json:"status"`
-	AcceptanceRound int    `json:"acceptanceRound"`
-	CreatedAt       string `json:"createdAt"`
-	UpdatedAt       string `json:"updatedAt"`
-	ClosedAt        string `json:"closedAt,omitempty"`
+	ID           string `json:"id"`
+	ProjectID    string `json:"projectId"`
+	Title        string `json:"title"`
+	Goal         string `json:"goal"`
+	Acceptance   string `json:"acceptance"`
+	Constraints  string `json:"constraints"`
+	OwnerAgentID string `json:"ownerAgentId"`
+	// Ownership + in-flight projection (derived on read, never persisted):
+	// ownerStatus is active|left|archived|none, ownerName resolves the owner
+	// agent, inFlight is true when an in_progress task exists or the active
+	// owner agent is currently running, and inFlightTask* summarizes the
+	// in_progress tasks. Kept additive for older clients.
+	OwnerStatus       string   `json:"ownerStatus,omitempty"`
+	OwnerName         string   `json:"ownerName,omitempty"`
+	OwnerRunning      bool     `json:"ownerRunning"`
+	InFlight          bool     `json:"inFlight"`
+	InFlightTaskIDs   []string `json:"inFlightTaskIds,omitempty"`
+	InFlightTaskCount int      `json:"inFlightTaskCount"`
+	Status            string   `json:"status"`
+	AcceptanceRound   int      `json:"acceptanceRound"`
+	CreatedAt         string   `json:"createdAt"`
+	UpdatedAt         string   `json:"updatedAt"`
+	ClosedAt          string   `json:"closedAt,omitempty"`
 }
 
 // Task is a work task (D4 tasks).
@@ -854,6 +865,41 @@ type ProjectDetail struct {
 type RequirementDetail struct {
 	Requirement Requirement `json:"requirement"`
 	Tasks       []Task      `json:"tasks"`
+}
+
+// RequirementOwnerOverrideInput is the Boss HTTP body for
+// POST /api/v1/requirements/{id}/owner. OwnerAgentID points at an active
+// (non-archived) leader; an explicit empty string releases ownership. The
+// pointer distinguishes an omitted field (bad arg) from an intentional release.
+// Reason and Scope are both required and recorded in the audit entry.
+type RequirementOwnerOverrideInput struct {
+	OwnerAgentID *string `json:"ownerAgentId"`
+	Reason       string  `json:"reason"`
+	Scope        string  `json:"scope"`
+}
+
+// RequirementOwnerResult is the result of an ownership operation (MCP
+// requirement_owner or Boss POST /requirements/{id}/owner). Changed=false is
+// an idempotent no-op (the requested owner was already current), with no
+// updated_at write and no audit row.
+type RequirementOwnerResult struct {
+	Requirement          Requirement `json:"requirement"`
+	PreviousOwnerAgentID string      `json:"previousOwnerAgentId"`
+	Changed              bool        `json:"changed"`
+	Action               string      `json:"action"`
+}
+
+// RequirementOwnerAudit is one ownership audit_log row exposed to the Boss
+// (GET /api/v1/requirements/{id}/owner/audits). Detail carries
+// from/to/fromOwnerStatus/reason/scope/override/in-flight context.
+type RequirementOwnerAudit struct {
+	ID          int64           `json:"id"`
+	ActorID     string          `json:"actorId"`
+	Action      string          `json:"action"`
+	Target      string          `json:"target,omitempty"`
+	Detail      json.RawMessage `json:"detail"`
+	CreatedAt   string          `json:"createdAt"`
+	DelegatedBy string          `json:"delegatedBy,omitempty"`
 }
 
 // KnowledgeFile is one file under projects/<id>/knowledge (M4 read API).

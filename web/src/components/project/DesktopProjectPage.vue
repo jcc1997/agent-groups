@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import type { Project, Requirement, Task } from '../../api/types'
 import { formatDateTime } from '../../lib/format'
+import { requirementOwnerView } from '../../lib/requirementOwner'
 import { requirementStatusLabel, requirementStatusTone, taskStatusLabel, taskStatusTone } from '../../lib/status'
 import type { PageProps } from '../../types'
 import BoardContent from '../room/BoardContent.vue'
@@ -339,10 +340,24 @@ function selectKnowledgeFile(path: string): void {
                     {{ req.title }}
                   </button>
                   <span class="requirement-status" :class="requirementStatusTone(req.status)">{{ requirementStatusLabel(req.status) }}</span>
-                  <span v-if="ownerOf(req)" class="requirement-tree-owner">
-                    <Avatar :name="ownerOf(req)!.name" :seed="ownerOf(req)!.id" size="sm" />
-                    {{ ownerOf(req)!.name }}
+                  <span
+                    class="requirement-tree-owner"
+                    :class="{ 'requirement-tree-owner--stale': requirementOwnerView(req).status !== 'active' }"
+                  >
+                    <Avatar v-if="ownerOf(req)" :name="ownerOf(req)!.name" :seed="ownerOf(req)!.id" size="sm" />
+                    {{ requirementOwnerView(req).ownerLabel }}
                   </span>
+                  <span
+                    class="owner-state-chip"
+                    :class="`owner-tone-${requirementOwnerView(req).statusTone}`"
+                    data-testid="requirement-owner-status"
+                  >{{ requirementOwnerView(req).statusLabel }}</span>
+                  <span
+                    v-if="requirementOwnerView(req).inFlight"
+                    class="requirement-inflight-chip"
+                    :class="{ protected: requirementOwnerView(req).protectedInFlight }"
+                    data-testid="requirement-inflight"
+                  >{{ requirementOwnerView(req).inFlightLabel }}</span>
                   <button type="button" class="requirement-tree-detail" @click="openRequirement(req.id)">
                     详情 <Icon name="chevron-right" :size="13" />
                   </button>

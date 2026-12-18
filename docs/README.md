@@ -17,7 +17,7 @@ Agent Groups 当前操作与工程文档入口。**历史里程碑、审阅包�
 
 | 文档 | 看什么 |
 |---|---|
-| [architecture.md](architecture.md) | 进程边界（Hub/Node/runtime）、数据目录、SQLite schema v9、rooms/tasks/acceptance、知识、MCP 65 工具、自动 git、安全与观测 |
+| [architecture.md](architecture.md) | 进程边界（Hub/Node/runtime）、数据目录、SQLite schema v9、rooms/tasks/acceptance、知识、MCP 66 工具、自动 git、安全与观测 |
 | [collaboration.md](collaboration.md) | 固定 L0、prompt-v6、5 内置 persona、7 内置 skills / leader 默认 6、权限、`knowledge/boss/`、Playbook |
 | [runtime.md](runtime.md) | 5 个 runtime 矩阵、隔离约定、OpenCode 常驻现状 |
 | [runtime-integration-standard.md](runtime-integration-standard.md) | 新 runtime 准入标准（per-agent 常驻 driver；不接受 one-shot，不保留 fallback） |
@@ -40,6 +40,7 @@ Agent Groups 当前操作与工程文档入口。**历史里程碑、审阅包�
 | 文档 | 看什么 |
 |---|---|
 | [engineering/playbook.md](engineering/playbook.md) | 项目运行手册：Leader 开工前 Playbook 验收、Frame / Brief / Swarm / Handback / Rollup、独立复核、合并与发布门禁 |
+| [engineering/requirement-ownership.md](engineering/requirement-ownership.md) | 需求 owner 生命周期与 in-flight 保护：投影字段、认领/转移/释放权限、Boss 覆盖 API、审计、UI 状态与后续缺口 |
 | [engineering/self-bootstrap-case.md](engineering/self-bootstrap-case.md) | 自举工作模式案例、平台缺陷清单、复核裁决与数据清理记录 |
 | [engineering/leader-work-evaluation.md](engineering/leader-work-evaluation.md) | 判断 Hub 上 Leader 工作是否在期望中的七维标准、归因规则、证据方法与首轮观察记录 |
 

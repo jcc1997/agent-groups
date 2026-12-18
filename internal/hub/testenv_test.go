@@ -26,10 +26,11 @@ import (
 	"agent-groups/internal/runtime"
 )
 
-// wantToolCount is the final production MCP tool surface per B1's frozen
-// contract: 52 - 4 (memory) + 6 knowledge_* + 2 meeting tools + 7 agent_* +
-// 2 settings_* management tools = 65.
-const wantToolCount = 65
+// wantToolCount is the production MCP tool surface per B1's contract:
+// 52 - 4 (memory) + 6 knowledge_* + 2 meeting tools + 7 agent_* +
+// 2 settings_* management tools = 65, plus requirement_owner (ownership
+// lifecycle: claim/transfer/release) = 66.
+const wantToolCount = 66
 
 // fakeRuntime implements runtime.Port for HTTP/MCP tests.
 type fakeRuntime struct {

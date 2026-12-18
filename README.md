@@ -85,7 +85,7 @@ make dev-hub     # 只起 hub 热重载
 | [docs/engineering/leader-work-evaluation.md](docs/engineering/leader-work-evaluation.md) | 如何判断 Hub 上 leader 是否在期望中、归因规则与首轮观察 |
 | [docs/engineering/improvement-plan.md](docs/engineering/improvement-plan.md) | 整改计划、2026-12-18 执行状态与 follow-ups |
 | [docs/engineering/self-bootstrap-case.md](docs/engineering/self-bootstrap-case.md) | 自举工作模式案例、平台缺陷清单与复核裁决 |
-| [docs/architecture.md](docs/architecture.md) | 系统架构、领域模型、SQLite v9、MCP 65 工具、安全与观测 |
+| [docs/architecture.md](docs/architecture.md) | 系统架构、领域模型、SQLite v9、MCP 66 工具、安全与观测 |
 | [docs/collaboration.md](docs/collaboration.md) | 角色层/prompt-v6、Persona 模板、内置 skills 7/6、权限与知识边界 |
 | [docs/runtime.md](docs/runtime.md) | 5 个 runtime 矩阵、隔离与现状（OpenCode 常驻整改已完成） |
 | [docs/glossary.md](docs/glossary.md) | Agent 协作术语（Frame / Brief / Swarm / Handback / Rollup / Playbook） |

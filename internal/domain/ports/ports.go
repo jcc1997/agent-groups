@@ -110,6 +110,9 @@ type Queries interface {
 	ListRequirements(ctx context.Context, projectID string) ([]shared.Requirement, error)
 	UpdateRequirement(ctx context.Context, r shared.Requirement) error
 	SetRequirementStatus(ctx context.Context, id, status, closedAt, updatedAt string) error
+	// SetRequirementOwner changes only owner_agent_id + updated_at (ownership
+	// lifecycle: claim/transfer/release/override); tasks/evidence are preserved.
+	SetRequirementOwner(ctx context.Context, id, ownerAgentID, updatedAt string) error
 	CreateTask(ctx context.Context, t shared.Task) error
 	GetTask(ctx context.Context, id string) (shared.Task, bool, error)
 	ListTasks(ctx context.Context, requirementID string) ([]shared.Task, error)
@@ -124,6 +127,9 @@ type Queries interface {
 	SetAcceptanceStatus(ctx context.Context, id, status, resolvedAt string) error
 	InsertAudit(ctx context.Context, actorID, action, target, detail, createdAt string) error
 	InsertAuditEntry(ctx context.Context, e shared.AuditEntry) error
+	// ListRequirementOwnerAudits returns ownership audit rows for one
+	// requirement (target = requirement id), newest first.
+	ListRequirementOwnerAudits(ctx context.Context, target string, actions []string, limit int) ([]shared.RequirementOwnerAudit, error)
 
 	// ----- skills repository (v4) -----
 	ListSkills(ctx context.Context, q string, includeDisabled bool) ([]shared.Skill, error)

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"agent-groups/internal/domain/shared"
 )
@@ -133,6 +134,15 @@ func (c *conn) SetRequirementStatus(ctx context.Context, id, status, closedAt, u
 	_, err := c.exec(ctx,
 		`UPDATE requirements SET status = ?, closed_at = ?, updated_at = ? WHERE id = ?`,
 		status, nullable(closedAt), updatedAt, id)
+	return err
+}
+
+// SetRequirementOwner changes only the ownership columns, preserving the
+// requirement row, its tasks, history and evidence.
+func (c *conn) SetRequirementOwner(ctx context.Context, id, ownerAgentID, updatedAt string) error {
+	_, err := c.exec(ctx,
+		`UPDATE requirements SET owner_agent_id = ?, updated_at = ? WHERE id = ?`,
+		ownerAgentID, updatedAt, id)
 	return err
 }
 
@@ -297,4 +307,51 @@ func (c *conn) InsertAudit(ctx context.Context, actorID, action, target, detail,
 		`INSERT INTO audit_log (actor_id, action, target, detail, created_at) VALUES (?, ?, ?, ?, ?)`,
 		actorID, action, nullable(target), detail, createdAt)
 	return err
+}
+
+// ListRequirementOwnerAudits returns ownership audit rows for one requirement,
+// newest first. actions is the allowlist of ownership audit action names.
+func (c *conn) ListRequirementOwnerAudits(ctx context.Context, target string, actions []string, limit int) ([]shared.RequirementOwnerAudit, error) {
+	out := []shared.RequirementOwnerAudit{}
+	if len(actions) == 0 {
+		return out, nil
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(actions)), ",")
+	args := make([]any, 0, len(actions)+2)
+	args = append(args, target)
+	for _, action := range actions {
+		args = append(args, action)
+	}
+	args = append(args, limit)
+	rows, err := c.query(ctx,
+		`SELECT id, actor_id, action, COALESCE(target, ''), detail, created_at, COALESCE(delegated_by, '')
+		   FROM audit_log
+		  WHERE target = ? AND action IN (`+placeholders+`)
+		  ORDER BY id DESC LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var (
+			audit  shared.RequirementOwnerAudit
+			detail string
+		)
+		if err := rows.Scan(&audit.ID, &audit.ActorID, &audit.Action, &audit.Target, &detail, &audit.CreatedAt, &audit.DelegatedBy); err != nil {
+			return nil, err
+		}
+		if detail != "" && json.Valid([]byte(detail)) {
+			audit.Detail = json.RawMessage(detail)
+		} else {
+			audit.Detail = json.RawMessage("{}")
+		}
+		out = append(out, audit)
+	}
+	return out, rows.Err()
 }

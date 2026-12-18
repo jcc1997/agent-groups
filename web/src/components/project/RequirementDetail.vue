@@ -11,6 +11,7 @@ import {
   requirementAcceptancePath,
   requirementHasAcceptanceHistory,
 } from '../../lib/projectView'
+import { requirementOwnerView } from '../../lib/requirementOwner'
 import { requirementStatusLabel, requirementStatusTone, taskStatusLabel, taskStatusTone } from '../../lib/status'
 import Avatar from '../ui/Avatar.vue'
 import Button from '../ui/Button.vue'
@@ -70,6 +71,7 @@ let acceptanceSeq = 0
 
 const agentsById = computed(() => new Map(props.agents.map((agent) => [agent.id, agent])))
 const owner = computed(() => (props.requirement.ownerAgentId ? agentsById.value.get(props.requirement.ownerAgentId) : undefined))
+const ownerView = computed(() => requirementOwnerView(props.requirement))
 const statusTone = computed(() => requirementStatusTone(props.requirement.status))
 
 const acceptanceEmptyCopy = computed(() => {
@@ -176,7 +178,7 @@ watch(
       <div class="requirement-head-row">
         <div class="requirement-detail-meta">
           <button
-            v-if="owner"
+            v-if="owner && ownerView.status === 'active'"
             type="button"
             class="requirement-leader"
             data-testid="requirement-owner"
@@ -190,6 +192,36 @@ watch(
             </span>
             <span class="requirement-leader-go">打开房间 <Icon name="chevron-right" :size="13" /></span>
           </button>
+          <div
+            v-else
+            class="requirement-leader requirement-leader-static"
+            data-testid="requirement-owner"
+            :data-owner-status="ownerView.status"
+          >
+            <Avatar
+              v-if="props.requirement.ownerAgentId"
+              :name="ownerView.ownerLabel"
+              :seed="props.requirement.ownerAgentId"
+              size="md"
+            />
+            <span class="requirement-leader-copy">
+              <b>{{ ownerView.ownerLabel }}</b>
+              <small>
+                {{ ownerView.statusLabel }}<template v-if="owner"> · {{ owner.runtime }} · {{ ownerPresence(owner) }}</template>
+              </small>
+            </span>
+          </div>
+          <span
+            class="owner-state-chip"
+            :class="`owner-tone-${ownerView.statusTone}`"
+            data-testid="requirement-owner-status"
+          >{{ ownerView.statusLabel }}</span>
+          <span
+            v-if="ownerView.inFlight"
+            class="requirement-inflight-chip"
+            :class="{ protected: ownerView.protectedInFlight }"
+            data-testid="requirement-inflight"
+          >{{ ownerView.inFlightLabel }}</span>
           <span class="requirement-status-pill" :class="statusTone" data-testid="requirement-status">
             {{ requirementStatusLabel(props.requirement.status) }}
           </span>
@@ -222,6 +254,24 @@ watch(
         test-id="requirement-action-error"
       />
     </header>
+
+    <section
+      v-if="ownerView.warning"
+      class="requirement-owner-note"
+      :class="`tone-${ownerView.warning.tone}`"
+      data-testid="requirement-owner-warning"
+      :data-owner-status="ownerView.status"
+      :data-in-flight="ownerView.inFlight ? 'true' : 'false'"
+    >
+      <b class="requirement-owner-note-title">{{ ownerView.warning.title }}</b>
+      <p>{{ ownerView.warning.detail }}</p>
+      <p v-if="ownerView.claimHint" class="requirement-owner-note-hint" data-testid="requirement-owner-claim-hint">
+        <code>{{ ownerView.claimHint }}</code>
+      </p>
+      <p v-if="ownerView.overrideHint" class="requirement-owner-note-hint" data-testid="requirement-owner-override-hint">
+        <code>{{ ownerView.overrideHint }}</code>
+      </p>
+    </section>
 
     <div class="requirement-facts">
       <section class="requirement-fact">
@@ -379,6 +429,13 @@ watch(
 }
 .requirement-actions [data-testid='requirement-cancel'] {
   color: var(--red);
+}
+.requirement-leader-static {
+  cursor: default;
+}
+.requirement-leader-static:hover {
+  border-color: var(--hair);
+  background: var(--sheet);
 }
 .requirement-action-error {
   margin-top: var(--space-3);

@@ -1,5 +1,5 @@
 import { api } from './client'
-import { asRecord, asNumber, asString, listOf, omitEmpty, pick, pickString, pickNumber } from './normalize'
+import { asRecord, asNumber, asString, listOf, omitEmpty, pick, pickBool, pickString, pickNumber } from './normalize'
 import type { Project, Requirement, Task } from './types'
 
 function normalizeProject(payload: unknown): Project {
@@ -17,6 +17,21 @@ function normalizeProject(payload: unknown): Project {
 
 export function normalizeRequirement(payload: unknown): Requirement {
   const record = asRecord(payload)
+  const ownerAgentId = pickString(record, 'ownerAgentId', 'owner_agent_id', 'leaderId', 'leader_id')
+  const rawOwnerStatus = (pickString(record, 'ownerStatus', 'owner_status') ?? '').toLowerCase()
+  const ownerStatus =
+    rawOwnerStatus === 'active' || rawOwnerStatus === 'left' || rawOwnerStatus === 'archived' || rawOwnerStatus === 'none'
+      ? rawOwnerStatus
+      : ownerAgentId
+        ? 'active'
+        : 'none'
+  const rawInFlightIds = pick(record, 'inFlightTaskIds', 'in_flight_task_ids')
+  const inFlightTaskIds = Array.isArray(rawInFlightIds)
+    ? rawInFlightIds.map((value) => asString(value)).filter((value): value is string => Boolean(value))
+    : []
+  const inFlightTaskCount = pickNumber(record, 'inFlightTaskCount', 'in_flight_task_count') ?? inFlightTaskIds.length
+  const ownerRunning = pickBool(record, 'ownerRunning', 'owner_running') ?? false
+  const inFlight = pickBool(record, 'inFlight', 'in_flight') ?? (inFlightTaskCount > 0 || ownerRunning)
   return {
     id: pickString(record, 'id', 'requirementId', 'requirement_id') ?? '',
     projectId: pickString(record, 'projectId', 'project_id') ?? '',
@@ -24,7 +39,13 @@ export function normalizeRequirement(payload: unknown): Requirement {
     goal: pickString(record, 'goal', 'summary') ?? '',
     acceptance: pickString(record, 'acceptance', 'acceptanceCriteria', 'acceptance_criteria') ?? '',
     constraints: pickString(record, 'constraints', 'constraint') ?? '',
-    ownerAgentId: pickString(record, 'ownerAgentId', 'owner_agent_id', 'leaderId', 'leader_id'),
+    ownerAgentId,
+    ownerStatus,
+    ownerName: pickString(record, 'ownerName', 'owner_name'),
+    ownerRunning,
+    inFlight,
+    inFlightTaskIds,
+    inFlightTaskCount,
     status: (pickString(record, 'status', 'state') ?? 'draft').toLowerCase(),
     acceptanceRound: pickNumber(record, 'acceptanceRound', 'acceptance_round', 'round') ?? 0,
     createdAt: pickString(record, 'createdAt', 'created_at'),

@@ -49,6 +49,13 @@ func registerWorkTools() {
 			"constraints":{"type":"string"},
 			"status":{"type":"string","enum":["draft","open","accepting","accepted","rejected","closed","cancelled"]}
 		},"required":["requirementId"],"additionalProperties":false}`, toolRequirementUpdate)
+	registerTool("requirement_owner", "需求归属管理（leader/secretary）：claim=认领（leader 只能认领无主或原 owner 已离开/已归档的需求且归自己；secretary 可为指定 active leader 认领/接管）；transfer=转给另一个 active leader；release=释放为无主。其他 active leader 正在处理（in-flight：有 in_progress 任务或 owner 运行中）的需求会被拒绝，需 Boss 通过 POST /api/v1/requirements/{id}/owner 显式覆盖并记录 reason/scope。", `{
+		"type":"object","properties":{
+			"requirementId":{"type":"string"},
+			"action":{"type":"string","enum":["claim","transfer","release"]},
+			"ownerAgentId":{"type":"string","description":"claim：leader 省略/空=自己，secretary 必填目标 active leader；transfer：必填目标 active leader；release：省略或空"},
+			"reason":{"type":"string","description":"可选：写入审计的原因"}
+		},"required":["requirementId","action"],"additionalProperties":false}`, toolRequirementOwner)
 	registerTool("task_create", "创建任务（leader/secretary）。", `{
 		"type":"object","properties":{
 			"requirementId":{"type":"string"},
@@ -301,6 +308,10 @@ func toolProjectRead(ctx context.Context, a *App, agentID string, raw json.RawMe
 	if err != nil {
 		return nil, internal(err)
 	}
+	requirements, err = a.decorateRequirements(ctx, a.store, requirements)
+	if err != nil {
+		return nil, internal(err)
+	}
 	return map[string]any{"project": p, "requirements": requirements}, nil
 }
 
@@ -442,7 +453,11 @@ func toolRequirementCreate(ctx context.Context, a *App, agentID string, raw json
 		}
 	}
 	a.gitTrigger("requirement-create", r.Title)
-	return r, nil
+	decorated, derr := a.decorateStoredRequirement(ctx, r)
+	if derr != nil {
+		return nil, internal(derr)
+	}
+	return decorated, nil
 }
 
 func toolRequirementRead(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
@@ -466,6 +481,10 @@ func toolRequirementRead(ctx context.Context, a *App, agentID string, raw json.R
 		return nil, shared.NotFound("requirement not found")
 	}
 	tasks, err := a.store.ListTasks(ctx, r.ID)
+	if err != nil {
+		return nil, internal(err)
+	}
+	r, err = a.decorateRequirement(ctx, a.store, r, tasks)
 	if err != nil {
 		return nil, internal(err)
 	}
@@ -498,6 +517,9 @@ func toolRequirementUpdate(ctx context.Context, a *App, agentID string, raw json
 	if !work.CanEdit(agent.Role, agentID, r.OwnerAgentID) {
 		return nil, shared.Forbidden("only the requirement owner, a leader, or the secretary can update this requirement")
 	}
+	if aerr := a.checkRequirementWorkGuard(ctx, a.store, agent, r, "requirement_update"); aerr != nil {
+		return nil, aerr
+	}
 	if args.Status != nil {
 		if verr := work.ValidateRequirementPatch(true, *args.Status, "", false); verr != nil {
 			return nil, verr
@@ -529,7 +551,11 @@ func toolRequirementUpdate(ctx context.Context, a *App, agentID string, raw json
 		return nil, internal(err)
 	}
 	a.gitTrigger("requirement-update", r.ID)
-	return r, nil
+	decorated, derr := a.decorateStoredRequirement(ctx, r)
+	if derr != nil {
+		return nil, internal(derr)
+	}
+	return decorated, nil
 }
 
 // ----- task tools -----
@@ -555,19 +581,6 @@ func toolTaskCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 	if verr := work.ValidateTaskCreate(work.TaskInput{RequirementID: args.RequirementID, Title: args.Title, Description: args.Description}); verr != nil {
 		return nil, verr
 	}
-	if _, found, err := a.store.GetRequirement(ctx, args.RequirementID); err != nil {
-		return nil, internal(err)
-	} else if !found {
-		return nil, shared.NotFound("requirement not found")
-	}
-	owner := args.OwnerAgentID
-	if owner == "" {
-		owner = agentID
-	} else if _, found, err := a.store.GetAgent(ctx, owner); err != nil {
-		return nil, internal(err)
-	} else if !found {
-		return nil, shared.NotFound("owner agent not found")
-	}
 	now := nowString()
 	t := shared.Task{
 		ID:            id.New("task"),
@@ -575,17 +588,47 @@ func toolTaskCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		Title:         strings.TrimSpace(args.Title),
 		Description:   args.Description,
 		Status:        shared.TaskBacklog,
-		OwnerAgentID:  owner,
 		Branch:        args.Branch,
 		MRURL:         "",
 		DependsOn:     "[]",
 		CreatedAt:     now,
 		UpdatedAt:     now,
 	}
-	if err := a.store.CreateTask(ctx, t); err != nil {
+	// The ownership/in-flight guard runs in the same transaction as the
+	// insert: a non-owner project actor cannot start new work on another
+	// active leader's in-flight requirement. Unowned and stale-owner
+	// requirements stay open.
+	err = a.store.WithTx(ctx, func(q ports.Queries) error {
+		req, found, gerr := q.GetRequirement(ctx, args.RequirementID)
+		if gerr != nil {
+			return gerr
+		}
+		if !found {
+			return shared.NotFound("requirement not found")
+		}
+		if aerr := a.checkRequirementWorkGuard(ctx, q, agent, req, "task_create"); aerr != nil {
+			return aerr
+		}
+		owner := args.OwnerAgentID
+		if owner == "" {
+			owner = agentID
+		} else if _, ok, oerr := q.GetAgent(ctx, owner); oerr != nil {
+			return oerr
+		} else if !ok {
+			return shared.NotFound("owner agent not found")
+		}
+		t.OwnerAgentID = owner
+		if cerr := q.CreateTask(ctx, t); cerr != nil {
+			return cerr
+		}
+		return a.auditWith(ctx, q, agentID, "task.create", t.ID, "", "", map[string]any{"requirementId": t.RequirementID})
+	})
+	if err != nil {
+		if e, ok := shared.AsError(err); ok {
+			return nil, e
+		}
 		return nil, internal(err)
 	}
-	a.audit(ctx, a.store, agentID, "task.create", t.ID, map[string]any{"requirementId": t.RequirementID})
 	return t, nil
 }
 
@@ -638,6 +681,16 @@ func toolTaskUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 	}
 	if !work.CanEdit(agent.Role, agentID, t.OwnerAgentID) {
 		return nil, shared.Forbidden("only the task owner, a leader, or the secretary can update this task")
+	}
+	req, reqFound, rerr := a.store.GetRequirement(ctx, t.RequirementID)
+	if rerr != nil {
+		return nil, internal(rerr)
+	}
+	if !reqFound {
+		return nil, shared.NotFound("requirement not found")
+	}
+	if aerr := a.checkRequirementWorkGuard(ctx, a.store, agent, req, "task_update"); aerr != nil {
+		return nil, aerr
 	}
 	if args.Status != nil {
 		if verr := work.ValidateTaskPatch(true, *args.Status, false, ""); verr != nil {
@@ -727,6 +780,16 @@ func toolTaskAssign(ctx context.Context, a *App, agentID string, raw json.RawMes
 	if !found {
 		return nil, shared.NotFound("task not found")
 	}
+	req, reqFound, rerr := a.store.GetRequirement(ctx, task.RequirementID)
+	if rerr != nil {
+		return nil, internal(rerr)
+	}
+	if !reqFound {
+		return nil, shared.NotFound("requirement not found")
+	}
+	if aerr := a.checkRequirementWorkGuard(ctx, a.store, actor, req, "task_assign"); aerr != nil {
+		return nil, aerr
+	}
 	owner := ""
 	if args.OwnerAgentID != nil {
 		owner = strings.TrimSpace(*args.OwnerAgentID)
@@ -781,6 +844,16 @@ func toolTaskStatus(ctx context.Context, a *App, agentID string, raw json.RawMes
 	}
 	if !work.CanEdit(actor.Role, actor.ID, task.OwnerAgentID) {
 		return nil, shared.Forbidden("only the task owner, a leader, or the secretary can update this task")
+	}
+	req, reqFound, rerr := a.store.GetRequirement(ctx, task.RequirementID)
+	if rerr != nil {
+		return nil, internal(rerr)
+	}
+	if !reqFound {
+		return nil, shared.NotFound("requirement not found")
+	}
+	if aerr := a.checkRequirementWorkGuard(ctx, a.store, actor, req, "task_status"); aerr != nil {
+		return nil, aerr
 	}
 	reason := strings.TrimSpace(args.Reason)
 	if args.Status == shared.TaskBlocked && reason == "" {
@@ -846,6 +919,16 @@ func toolTaskNote(ctx context.Context, a *App, agentID string, raw json.RawMessa
 	}
 	if !work.CanEdit(actor.Role, actor.ID, task.OwnerAgentID) {
 		return nil, shared.Forbidden("only the task owner, a leader, or the secretary can note this task")
+	}
+	req, reqFound, rerr := a.store.GetRequirement(ctx, task.RequirementID)
+	if rerr != nil {
+		return nil, internal(rerr)
+	}
+	if !reqFound {
+		return nil, shared.NotFound("requirement not found")
+	}
+	if aerr := a.checkRequirementWorkGuard(ctx, a.store, actor, req, "task_note"); aerr != nil {
+		return nil, aerr
 	}
 	note := shared.TaskNote{
 		ID: id.New("tnote"), TaskID: task.ID, AuthorID: actor.ID,

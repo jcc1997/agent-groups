@@ -218,6 +218,10 @@ func (a *App) BossProjectDetail(ctx context.Context, projectID string) (shared.P
 	if err != nil {
 		return shared.ProjectDetail{}, internal(err)
 	}
+	requirements, err = a.decorateRequirements(ctx, a.store, requirements)
+	if err != nil {
+		return shared.ProjectDetail{}, internal(err)
+	}
 	return shared.ProjectDetail{Project: project, Requirements: requirements}, nil
 }
 
@@ -235,6 +239,10 @@ func (a *App) BossRequirements(ctx context.Context, projectID string) ([]shared.
 	if err != nil {
 		return nil, internal(err)
 	}
+	list, err = a.decorateRequirements(ctx, a.store, list)
+	if err != nil {
+		return nil, internal(err)
+	}
 	return list, nil
 }
 
@@ -248,6 +256,10 @@ func (a *App) BossRequirementDetail(ctx context.Context, requirementID string) (
 		return shared.RequirementDetail{}, mapNotFound("requirement not found")
 	}
 	tasks, err := a.store.ListTasks(ctx, requirementID)
+	if err != nil {
+		return shared.RequirementDetail{}, internal(err)
+	}
+	requirement, err = a.decorateRequirement(ctx, a.store, requirement, tasks)
 	if err != nil {
 		return shared.RequirementDetail{}, internal(err)
 	}
@@ -424,7 +436,11 @@ func (a *App) BossCancelRequirement(ctx context.Context, requirementID, reason s
 		return shared.Requirement{}, mapNotFound("requirement not found")
 	}
 	if req.Status == shared.RequirementCancelled {
-		return req, nil
+		decorated, derr := a.decorateStoredRequirement(ctx, req)
+		if derr != nil {
+			return shared.Requirement{}, internal(derr)
+		}
+		return decorated, nil
 	}
 	now := nowString()
 	req.Status = shared.RequirementCancelled
@@ -436,7 +452,11 @@ func (a *App) BossCancelRequirement(ctx context.Context, requirementID, reason s
 	a.audit(ctx, a.store, shared.BossMemberID, "requirement.cancel", req.ID,
 		map[string]any{"reason": reason})
 	a.gitTrigger("requirement-update", req.ID+" cancelled")
-	return req, nil
+	decorated, derr := a.decorateStoredRequirement(ctx, req)
+	if derr != nil {
+		return shared.Requirement{}, internal(derr)
+	}
+	return decorated, nil
 }
 
 // BossReopenRequirement implements POST /api/v1/requirements/{id}/reopen:
@@ -464,7 +484,11 @@ func (a *App) BossReopenRequirement(ctx context.Context, requirementID string) (
 	a.audit(ctx, a.store, shared.BossMemberID, "requirement.reopen", req.ID,
 		map[string]any{"acceptanceRound": req.AcceptanceRound})
 	a.gitTrigger("requirement-update", req.ID+" reopened")
-	return req, nil
+	decorated, derr := a.decorateStoredRequirement(ctx, req)
+	if derr != nil {
+		return shared.Requirement{}, internal(derr)
+	}
+	return decorated, nil
 }
 
 // BossConfigAudits lists agent config change records (N16).
