@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -534,7 +535,7 @@ func (a *App) limitToolResult(ctx context.Context, agentID, tool string, data an
 	if err != nil {
 		return data
 	}
-	lines := strings.Count(string(raw), "\n") + 1
+	lines := toolResultLines(data, raw)
 	if len(raw) <= maxInlineBytes && lines <= maxInlineLines {
 		return data
 	}
@@ -542,8 +543,12 @@ func (a *App) limitToolResult(ctx context.Context, agentID, tool string, data an
 	if a.nodeExecution {
 		res, perr := a.persistToolOutputToNode(ctx, agentID, tool, string(raw))
 		if perr != nil {
+			a.log.Warn("tool output relay failed", "agentId", agentID, "tool", tool,
+				"bytes", len(raw), "error", toolOutputErrorCode(perr), "detail", perr.Error())
 			return toolOutputFailureEnvelope(tool, raw, lines, preview, perr)
 		}
+		a.log.Debug("tool output relayed to node-local tmp", "agentId", agentID, "tool", tool,
+			"bytes", len(raw), "lines", lines)
 		return map[string]any{
 			"truncated": true,
 			"tmpDir":    res.TmpDir,
@@ -579,14 +584,44 @@ func (a *App) persistToolOutputToNode(ctx context.Context, agentID, tool, raw st
 	return a.broker.WriteToolOutput(ctx, agentID, tool, raw)
 }
 
-// toolOutputFailureEnvelope is returned when an oversized result could not be
-// persisted on the executing Node: the agent still gets a bounded preview and
-// an explicit error code/hint, but never a Hub-local tmpDir/file path.
-func toolOutputFailureEnvelope(tool string, raw []byte, lines int, preview string, err error) map[string]any {
+// toolResultLines returns the effective line count used by the D3 §2.2 inline
+// cap (1KB or 100 lines) and carried in the envelope `lines` field:
+//   - results with a string `content` (kb_read/knowledge_read and similar
+//     text tools) use the content's real line count (same trailing-newline
+//     rule as the read tools), so a >100-line document spills even when tiny;
+//   - other results use the line count of the pretty-printed serialized JSON
+//     (compact JSON has no literal newlines, so counting raw bytes would
+//     always be 1 and leave the 100-line cap inert).
+func toolResultLines(data any, raw []byte) int {
+	if m, ok := data.(map[string]any); ok {
+		if content, ok := m["content"].(string); ok {
+			if n := countContentLines(content); n > 0 {
+				return n
+			}
+			return 1
+		}
+	}
+	var buf bytes.Buffer
+	if err := json.Indent(&buf, raw, "", "  "); err != nil {
+		return strings.Count(string(raw), "\n") + 1
+	}
+	return strings.Count(buf.String(), "\n") + 1
+}
+
+// toolOutputErrorCode extracts the wire/app error code from a relay error.
+func toolOutputErrorCode(err error) string {
 	code := nodewire.CodeToolOutputFailed
 	if se, ok := shared.AsError(err); ok && se.Code != "" {
 		code = se.Code
 	}
+	return code
+}
+
+// toolOutputFailureEnvelope is returned when an oversized result could not be
+// persisted on the executing Node: the agent still gets a bounded preview and
+// an explicit error code/hint, but never a Hub-local tmpDir/file path.
+func toolOutputFailureEnvelope(tool string, raw []byte, lines int, preview string, err error) map[string]any {
+	code := toolOutputErrorCode(err)
 	return map[string]any{
 		"truncated": true,
 		"bytes":     len(raw),

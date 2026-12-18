@@ -3,6 +3,7 @@ package opencode
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -90,30 +91,42 @@ func TestBuildPermissionRules(t *testing.T) {
 			t.Fatalf("danger-full-access ruleset should not ask for %q: %+v", r.Action, full)
 		}
 	}
-	// Node-local tool tmp: the agent's own workspace tmp gets a read allow
-	// appended after the generic .agent-groups deny, while every other
-	// sensitive rule stays in place.
+	// Node-local tool tmp: the agent's own workspace tmp gets read `ask` rules
+	// appended after the generic .agent-groups denies (absolute and relative)
+	// so OpenCode routes those reads through permissionDecision's symlink
+	// guard; no allow rule may open .agent-groups lexically.
 	tmpRoot := filepath.ToSlash(filepath.Join(cwd, ".agent-groups", "tmp"))
 	denyIdx, allowIdx := -1, -1
 	for i, r := range rules {
-		if r.Action == "read" && r.Resource == "*/.agent-groups*" && r.Effect == "deny" {
+		if r.Action == "read" && r.Effect == "deny" && strings.Contains(r.Resource, ".agent-groups") {
 			denyIdx = i
 		}
-		if r.Action == "read" && r.Resource == tmpRoot+"/*" && r.Effect == "allow" {
+		if r.Action == "read" && r.Effect == "allow" && strings.Contains(r.Resource, ".agent-groups") {
+			t.Fatalf("ruleset must not allow .agent-groups lexically (symlink bypass): %+v", r)
+		}
+		if r.Action == "read" && r.Resource == tmpRoot+"/*" && r.Effect == "ask" {
 			allowIdx = i
 		}
 	}
 	if denyIdx < 0 || allowIdx < 0 || allowIdx < denyIdx {
-		t.Fatalf("own-tool-tmp read allow must follow the generic .agent-groups deny (deny=%d allow=%d): %+v", denyIdx, allowIdx, rules)
+		t.Fatalf("own-tool-tmp read ask must follow the generic .agent-groups deny (deny=%d ask=%d): %+v", denyIdx, allowIdx, rules)
 	}
-	for _, resource := range []string{tmpRoot, tmpRoot + "/*", tmpRoot + "/**", tmpRoot + "/**/*"} {
-		if !has("read", resource, "allow") {
-			t.Fatalf("ruleset missing own-tool-tmp read allow for %q: %+v", resource, rules)
+	for _, resource := range []string{".agent-groups*", "./.agent-groups*"} {
+		if !has("read", resource, "deny") {
+			t.Fatalf("ruleset missing relative .agent-groups deny for %q: %+v", resource, rules)
 		}
 	}
-	for _, resource := range []string{".agent-groups/tmp", ".agent-groups/tmp/*", ".agent-groups/tmp/**"} {
-		if !has("read", resource, "allow") {
-			t.Fatalf("ruleset missing relative own-tool-tmp read allow for %q: %+v", resource, rules)
+	for _, resource := range []string{tmpRoot, tmpRoot + "/*", tmpRoot + "/**", tmpRoot + "/**/*"} {
+		if !has("read", resource, "ask") {
+			t.Fatalf("ruleset missing own-tool-tmp read ask for %q: %+v", resource, rules)
+		}
+	}
+	for _, resource := range []string{
+		".agent-groups/tmp", ".agent-groups/tmp/*", ".agent-groups/tmp/**",
+		"./.agent-groups/tmp", "./.agent-groups/tmp/*", "./.agent-groups/tmp/**",
+	} {
+		if !has("read", resource, "ask") {
+			t.Fatalf("ruleset missing relative own-tool-tmp read ask for %q: %+v", resource, rules)
 		}
 	}
 	for _, r := range readonly {
@@ -231,6 +244,15 @@ func TestOwnToolTmpPermissionDecision(t *testing.T) {
 	if got := decide(a, "read", link); got != "reject" {
 		t.Fatalf("symlink escape inside own tmp = %s, want reject", got)
 	}
+	// The own-tmp guard also runs in danger-full-access: OpenCode routes the
+	// read here via our `ask` rule, so a symlink escape must not be approved.
+	full := newAdapter("danger-full-access")
+	if got := decide(full, "read", output); got != "once" {
+		t.Fatalf("full mode own tool tmp real output = %s, want once", got)
+	}
+	if got := decide(full, "read", link); got != "reject" {
+		t.Fatalf("full mode symlink escape inside own tmp = %s, want reject", got)
+	}
 
 	// Replacing .agent-groups/tmp with a symlink to a sensitive dir does not
 	// extend the exemption: the resolved tmp root must stay the own workspace.
@@ -246,8 +268,14 @@ func TestOwnToolTmpPermissionDecision(t *testing.T) {
 	if err := os.Symlink(outsideDir, filepath.Join(badCwd, ".agent-groups", "tmp")); err != nil {
 		t.Fatalf("symlink tmp root: %v", err)
 	}
-	if got := decide(&Adapter{cfg: Config{Config: adapterproto.Config{PermissionMode: "workspace-write"}}, cwd: badCwd}, "read", outsideFile); got != "reject" {
+	// FileAccess.resolve is lexical, so a read through the symlinked tmp root
+	// would be reported as this relative own-tmp resource.
+	lexicalOutside := filepath.Join(badCwd, ".agent-groups", "tmp", "secret.txt")
+	if got := decide(&Adapter{cfg: Config{Config: adapterproto.Config{PermissionMode: "workspace-write"}}, cwd: badCwd}, "read", lexicalOutside); got != "reject" {
 		t.Fatalf("read through symlinked tmp root = %s, want reject", got)
+	}
+	if got := decide(&Adapter{cfg: Config{Config: adapterproto.Config{PermissionMode: "danger-full-access"}}, cwd: badCwd}, "read", lexicalOutside); got != "reject" {
+		t.Fatalf("full mode read through symlinked tmp root = %s, want reject", got)
 	}
 
 	// Another agent's workspace tmp is not this agent's own tmp.
@@ -262,6 +290,128 @@ func TestOwnToolTmpPermissionDecision(t *testing.T) {
 	}
 	if got := decide(a, "read", otherFile); got != "reject" {
 		t.Fatalf("read another workspace's tool tmp = %s, want reject", got)
+	}
+}
+
+// evalOpenCodeRules mirrors the installed OpenCode v2.6.0 session ruleset
+// evaluator (extracted from the v2.6.0 binary): glob `*` becomes `.*` (so it
+// matches `/`), `?` becomes `.`, patterns are anchored and matched
+// case-insensitively, rules are scanned in order and the LAST matching rule
+// wins (findLast), and no match defaults to "ask".
+func evalOpenCodeRules(rules []permissionRule, action, resource string) string {
+	match := func(value, pattern string) bool {
+		value = strings.ReplaceAll(value, "\\", "/")
+		pattern = strings.ReplaceAll(pattern, "\\", "/")
+		var b strings.Builder
+		for _, r := range pattern {
+			switch r {
+			case '*':
+				b.WriteString(".*")
+			case '?':
+				b.WriteString(".")
+			default:
+				b.WriteString(regexp.QuoteMeta(string(r)))
+			}
+		}
+		re, err := regexp.Compile("(?is)^" + b.String() + "$")
+		if err != nil {
+			return false
+		}
+		return re.MatchString(value)
+	}
+	effect := "ask"
+	for _, r := range rules {
+		if match(action, r.Action) && match(resource, r.Resource) {
+			effect = r.Effect
+		}
+	}
+	return effect
+}
+
+// TestOpenCodeV26RuleLayerOwnTmp covers the actual v2.6.0 rule-evaluation
+// shape with the resources FileAccess.resolve emits: workspace files are
+// relative (`.agent-groups/tmp/...`), outside-workspace files are absolute.
+// Own-tmp reads must evaluate to `ask` (guarded by permissionDecision), while
+// every other .agent-groups path is denied at the rule layer for both
+// relative and absolute forms.
+func TestOpenCodeV26RuleLayerOwnTmp(t *testing.T) {
+	cwd := t.TempDir()
+	ownAbs := filepath.ToSlash(filepath.Join(cwd, ".agent-groups", "tmp", "run", "output.txt"))
+	cases := []struct {
+		name     string
+		action   string
+		resource string
+		want     string
+	}{
+		{"own tmp relative output", "read", ".agent-groups/tmp/run/output.txt", "ask"},
+		{"own tmp relative symlink name", "read", ".agent-groups/tmp/run/link.txt", "ask"},
+		{"own tmp relative dir", "read", ".agent-groups/tmp", "ask"},
+		{"own tmp relative run dir", "read", ".agent-groups/tmp/run", "ask"},
+		{"own tmp dot-relative", "read", "./.agent-groups/tmp/run/output.txt", "ask"},
+		{"own tmp absolute", "read", ownAbs, "ask"},
+		{"relative other agent-groups denied", "read", ".agent-groups/other/secret.txt", "deny"},
+		{"relative agent-groups root denied", "read", ".agent-groups", "deny"},
+		{"dot-relative other agent-groups denied", "read", "./.agent-groups/other/secret.txt", "deny"},
+		{"other agent tmp absolute denied", "read", "/tmp/other-agent/.agent-groups/tmp/run/output.txt", "deny"},
+		{"other agent other absolute denied", "read", "/tmp/other-agent/.agent-groups/other/secret.txt", "deny"},
+		{"workspace normal read allowed", "read", "src/main.go", "allow"},
+		{"env read asks", "read", ".env", "ask"},
+		{"ssh read denied", "read", "/Users/x/.ssh/id_rsa", "deny"},
+	}
+	for _, mode := range []string{"workspace-write", "read-only", "danger-full-access"} {
+		rules := buildPermissionRules(mode, cwd)
+		for _, tc := range cases {
+			if got := evalOpenCodeRules(rules, tc.action, tc.resource); got != tc.want {
+				t.Errorf("mode=%s %s (%s %q) = %s, want %s", mode, tc.name, tc.action, tc.resource, got, tc.want)
+			}
+		}
+	}
+}
+
+// TestOwnTmpAskFlowsThroughPermissionDecision ties the rule-layer result to
+// the driver guard: the rule evaluates to ask (so OpenCode raises
+// permission.asked and does not read directly), and the guard then allows the
+// real own tmp file but rejects a symlink inside tmp in every mode.
+func TestOwnTmpAskFlowsThroughPermissionDecision(t *testing.T) {
+	cwd := t.TempDir()
+	runDir := filepath.Join(cwd, ".agent-groups", "tmp", "kb_read-20261218-000000-deadbeef")
+	if err := os.MkdirAll(runDir, 0o700); err != nil {
+		t.Fatalf("mkdir own tmp: %v", err)
+	}
+	output := filepath.Join(runDir, "output.txt")
+	if err := os.WriteFile(output, []byte(`{"ok":true}`), 0o600); err != nil {
+		t.Fatalf("write output: %v", err)
+	}
+	secret := filepath.Join(t.TempDir(), "hub.db")
+	if err := os.WriteFile(secret, []byte("secret"), 0o600); err != nil {
+		t.Fatalf("write secret: %v", err)
+	}
+	link := filepath.Join(runDir, "link.txt")
+	if err := os.Symlink(secret, link); err != nil {
+		t.Fatalf("symlink secret: %v", err)
+	}
+	relOutput := ".agent-groups/tmp/" + filepath.Base(runDir) + "/output.txt"
+	relLink := ".agent-groups/tmp/" + filepath.Base(runDir) + "/link.txt"
+	relOther := ".agent-groups/other/secret.txt"
+
+	for _, mode := range []string{"workspace-write", "read-only", "danger-full-access"} {
+		rules := buildPermissionRules(mode, cwd)
+		if got := evalOpenCodeRules(rules, "read", relOutput); got != "ask" {
+			t.Fatalf("mode=%s rule for real output = %s, want ask", mode, got)
+		}
+		if got := evalOpenCodeRules(rules, "read", relLink); got != "ask" {
+			t.Fatalf("mode=%s rule for symlink name = %s, want ask (guard must run)", mode, got)
+		}
+		if got := evalOpenCodeRules(rules, "read", relOther); got != "deny" {
+			t.Fatalf("mode=%s rule for other .agent-groups = %s, want deny", mode, got)
+		}
+		a := &Adapter{cfg: Config{Config: adapterproto.Config{PermissionMode: mode}}, cwd: cwd}
+		if got, reason := a.permissionDecision(permissionAskedData{Action: "read", Resources: []string{relOutput}}); got != "once" {
+			t.Fatalf("mode=%s guard for real output = %s (%s), want once", mode, got, reason)
+		}
+		if got, reason := a.permissionDecision(permissionAskedData{Action: "read", Resources: []string{relLink}}); got != "reject" {
+			t.Fatalf("mode=%s guard for symlink = %s (%s), want reject", mode, got, reason)
+		}
 	}
 }
 

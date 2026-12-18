@@ -254,11 +254,11 @@ func TestKnowledgeDocsReadDefaultSpillsAndExplicitWindowPages(t *testing.T) {
 	if _, hasContent := out["content"]; hasContent {
 		t.Fatalf("spilled knowledge_read must not include inline content: %v", out)
 	}
-	// Envelope lines counts lines of the serialized JSON result (old D3
-	// semantics), not document lines; the document lines are preserved in the
-	// spilled JSON's own "lines" field below.
-	if got := out["lines"].(float64); got < 1 {
-		t.Fatalf("envelope lines = %v, want >= 1 (serialized JSON lines)", got)
+	// Envelope lines is the effective inline-cap line count: for content
+	// results it is the real content line count (also preserved in the
+	// spilled JSON's "lines" field below), not the constant 1 from compact JSON.
+	if got := out["lines"].(float64); got != 200 {
+		t.Fatalf("envelope lines = %v, want 200 (real content lines)", got)
 	}
 	if _, hasNext := out["nextOffset"]; hasNext {
 		t.Fatalf("default full-content spill must not claim nextOffset: %v", out)

@@ -23,6 +23,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,7 +36,58 @@ const (
 	toolOutputRunDirAttempts = 5
 	// maxToolNameLen keeps the sanitized tool segment in the tmp dir name short.
 	maxToolNameLen = 48
+
+	// Bounded Node-local tool-output retention defaults. They mirror the Hub
+	// [tmp] policy (7 days / 200 MiB) and add a per-agent run-dir count cap so
+	// tiny but numerous results cannot grow without bound. They are pruned by
+	// the Node itself on each successful write; the Hub only cleans its own
+	// in-process/legacy fallback tmp dir.
+	defaultToolTmpRetention = 7 * 24 * time.Hour
+	defaultToolTmpMaxBytes  = 200 << 20
+	defaultToolTmpMaxDirs   = 512
 )
+
+// toolTmpRetentionFromEnv parses AG_NODE_TOOL_TMP_RETENTION_DAYS (default 7;
+// 0 disables age-based pruning while size/count bounds remain active).
+func toolTmpRetentionFromEnv() time.Duration {
+	raw := strings.TrimSpace(os.Getenv("AG_NODE_TOOL_TMP_RETENTION_DAYS"))
+	if raw == "" {
+		return defaultToolTmpRetention
+	}
+	days, err := strconv.Atoi(raw)
+	if err != nil || days < 0 {
+		return defaultToolTmpRetention
+	}
+	return time.Duration(days) * 24 * time.Hour
+}
+
+// toolTmpMaxBytesFromEnv parses AG_NODE_TOOL_TMP_MAX_MB (default 200 MiB per
+// agent; invalid/non-positive values keep the bounded default).
+func toolTmpMaxBytesFromEnv() int64 {
+	raw := strings.TrimSpace(os.Getenv("AG_NODE_TOOL_TMP_MAX_MB"))
+	if raw == "" {
+		return defaultToolTmpMaxBytes
+	}
+	mb, err := strconv.Atoi(raw)
+	if err != nil || mb <= 0 {
+		return defaultToolTmpMaxBytes
+	}
+	return int64(mb) << 20
+}
+
+// toolTmpMaxDirsFromEnv parses AG_NODE_TOOL_TMP_MAX_DIRS (default 512 run
+// dirs per agent; invalid/non-positive values keep the bounded default).
+func toolTmpMaxDirsFromEnv() int {
+	raw := strings.TrimSpace(os.Getenv("AG_NODE_TOOL_TMP_MAX_DIRS"))
+	if raw == "" {
+		return defaultToolTmpMaxDirs
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		return defaultToolTmpMaxDirs
+	}
+	return n
+}
 
 // handleToolOutput validates ownership/path and persists one tool-output
 // frame's complete serialized JSON result in the owning agent's workspace tmp.
@@ -161,9 +214,139 @@ func (e *Executor) persistToolOutput(agentID, tool, data string) (string, string
 			_ = root.RemoveAll(runRel)
 			return "", "", err
 		}
+		// Bounded retention: prune older/smaller-limited run dirs under this
+		// agent's own tmp root (never other agents or outside the workspace).
+		if perr := pruneToolTmp(root, runName, e.toolTmpRetention, e.toolTmpMaxBytes, e.toolTmpMaxDirs); perr != nil {
+			e.log.Warn("tool output tmp prune failed", "agentId", agentID,
+				"error", e.sanitizeError(perr.Error(), ""))
+		}
 		return filepath.Join(root.Name(), ".agent-groups", "tmp", runName), "output.txt", nil
 	}
 	return "", "", errors.New("could not allocate a unique tool output directory")
+}
+
+// pruneToolTmp enforces the Node-local tool-output retention policy inside one
+// agent's .agent-groups/tmp root. It is strictly path-scoped: all reads/removes
+// go through the already-open agent workspace os.Root and its tmp sub-root, so
+// nothing outside that tree can be touched; symlink entries are never followed
+// (RemoveAll removes the link itself). The just-written keepRun directory is
+// never removed by this pass; oldest other entries are evicted first until the
+// age, total-byte and run-count bounds hold (a single newest result larger than
+// the byte cap is retained until the next write evicts it as oldest).
+func pruneToolTmp(root *os.Root, keepRun string, retention time.Duration, maxBytes int64, maxDirs int) error {
+	if maxBytes <= 0 {
+		maxBytes = defaultToolTmpMaxBytes
+	}
+	if maxDirs <= 0 {
+		maxDirs = defaultToolTmpMaxDirs
+	}
+	tmpRoot, err := root.OpenRoot(filepath.Join(".agent-groups", "tmp"))
+	if err != nil {
+		return fmt.Errorf("open tmp root: %w", err)
+	}
+	defer tmpRoot.Close()
+	dir, err := tmpRoot.Open(".")
+	if err != nil {
+		return fmt.Errorf("open tmp root dir: %w", err)
+	}
+	entries, derr := dir.ReadDir(-1)
+	_ = dir.Close()
+	if derr != nil {
+		return fmt.Errorf("read tmp root: %w", derr)
+	}
+
+	type runEntry struct {
+		name   string
+		size   int64
+		newest time.Time
+	}
+	now := time.Now()
+	cutoff := now
+	if retention > 0 {
+		cutoff = now.Add(-retention)
+	}
+	remaining := make([]runEntry, 0, len(entries)+1)
+	for _, ent := range entries {
+		name := ent.Name()
+		if name == keepRun || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+			continue
+		}
+		size, newest, err := rootTreeStats(tmpRoot, name)
+		if err != nil {
+			// Entry vanished or races with the agent; the next write retries.
+			continue
+		}
+		if retention > 0 && newest.Before(cutoff) {
+			_ = tmpRoot.RemoveAll(name)
+			continue
+		}
+		remaining = append(remaining, runEntry{name: name, size: size, newest: newest})
+	}
+	// Account the just-written result in the size/count budget, but never
+	// evict it in the same pass.
+	curSize, _, _ := rootTreeStats(tmpRoot, keepRun)
+	total := curSize
+	count := 1
+	for _, c := range remaining {
+		total += c.size
+		count++
+	}
+	sort.Slice(remaining, func(i, j int) bool {
+		if !remaining[i].newest.Equal(remaining[j].newest) {
+			return remaining[i].newest.Before(remaining[j].newest)
+		}
+		return remaining[i].name < remaining[j].name
+	})
+	for i := 0; i < len(remaining) && (count > maxDirs || total > maxBytes); i++ {
+		c := remaining[i]
+		if err := tmpRoot.RemoveAll(c.name); err == nil {
+			count--
+			total -= c.size
+		}
+	}
+	return nil
+}
+
+// rootTreeStats returns the total size and latest modification time inside rel
+// (relative to root) without following symlinks: Lstat is used for every
+// component so a link's target outside the root is never traversed, read or
+// counted.
+func rootTreeStats(root *os.Root, rel string) (int64, time.Time, error) {
+	info, err := root.Lstat(rel)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	newest := info.ModTime()
+	if info.Mode()&os.ModeSymlink != 0 {
+		return 0, newest, nil
+	}
+	if !info.IsDir() {
+		if info.Mode().IsRegular() {
+			return info.Size(), newest, nil
+		}
+		return 0, newest, nil
+	}
+	f, err := root.Open(rel)
+	if err != nil {
+		return 0, newest, err
+	}
+	entries, derr := f.ReadDir(-1)
+	_ = f.Close()
+	if derr != nil {
+		return 0, newest, derr
+	}
+	var total int64
+	for _, ent := range entries {
+		size, mtime, err := rootTreeStats(root, filepath.Join(rel, ent.Name()))
+		if err != nil {
+			continue
+		}
+		total += size
+		if mtime.After(newest) {
+			newest = mtime
+		}
+	}
+	return total, newest, nil
 }
 
 // ensurePrivateRootDir creates name (relative to root) if needed, then makes

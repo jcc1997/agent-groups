@@ -47,7 +47,7 @@ test('E6 oversized tool/knowledge result lands in node-local tmp and is readable
   expect(path.dirname(read.tmpDir)).toBe(expectNodeTmpPrefix);
   expect(path.basename(read.tmpDir)).toMatch(/^kb_read-\d{8}-\d{6}-[0-9a-f]{8}$/);
   expect(read.bytes).toBeGreaterThan(1024);
-  expect(read.lines).toBeGreaterThanOrEqual(1);
+  expect(read.lines).toBe(82); // real content lines, not the constant 1 from compact JSON
   expect(read.content).toBeUndefined();
   expect(typeof read.hint).toBe('string');
   expect(read.hint).toContain('output.txt');
@@ -126,6 +126,7 @@ test('E6 oversized tool/knowledge result lands in node-local tmp and is readable
   expect(path.basename(kr.tmpDir)).toMatch(/^knowledge_read-\d{8}-\d{6}-[0-9a-f]{8}$/);
   expect(kr.hint).toContain('output.txt');
   expect(kr.hint).toContain('read/bash');
+  expect(kr.lines).toBe(82);
   expect(Buffer.byteLength(kr.preview, 'utf8')).toBeGreaterThan(0);
   expect(Buffer.byteLength(kr.preview, 'utf8')).toBeLessThanOrEqual(512);
   const krFile = path.join(kr.tmpDir, kr.file);

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -265,8 +266,8 @@ func TestKBAndKnowledgeReadNodeLocalSpillAndPaging(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read node-local kb output: %v", err)
 	}
-	if int(read["bytes"].(float64)) != len(raw) || int(read["lines"].(float64)) != strings.Count(string(raw), "\n")+1 {
-		t.Fatalf("kb_read bytes/lines = %v/%v, want %d/%d (full JSON bytes / serialized JSON lines)", read["bytes"], read["lines"], len(raw), strings.Count(string(raw), "\n")+1)
+	if int(read["bytes"].(float64)) != len(raw) || int(read["lines"].(float64)) != 120 {
+		t.Fatalf("kb_read bytes/lines = %v/%v, want %d/120 (full JSON bytes / real content lines)", read["bytes"], read["lines"], len(raw))
 	}
 	var full map[string]any
 	if err := json.Unmarshal(raw, &full); err != nil || full["content"] != content || full["path"] != "big.md" {
@@ -430,5 +431,94 @@ func TestKBAndKnowledgeReadNodeLocalSpillAndPaging(t *testing.T) {
 	}
 	if _, hasTmp := krSmall["tmpDir"]; hasTmp {
 		t.Fatalf("small knowledge_read must not spill: %v", krSmall)
+	}
+}
+
+// TestToolResultLineCapIsEffective proves the 100-line half of the D3 §2.2
+// inline cap is real: `lines` is no longer the constant 1 from compact JSON.
+// Content results count real content lines; generic results count the
+// pretty-printed JSON lines.
+func TestToolResultLineCapIsEffective(t *testing.T) {
+	e := newM7Env(t)
+	leaderID, _ := e.createLeader("Leader")
+	proj, serr := e.callTool(leaderID, "project_create", map[string]any{"name": "line-cap"})
+	if serr != nil {
+		t.Fatalf("project_create: %v", serr)
+	}
+	projectID := proj["id"].(string)
+
+	// 100 tiny lines (~200 bytes, well under 1KB) stay inline.
+	content100 := strings.Repeat("a\n", 100)
+	if _, serr := e.callTool(leaderID, "kb_write", map[string]any{
+		"projectId": projectID, "path": "hundred.md", "content": content100,
+	}); serr != nil {
+		t.Fatalf("write 100 lines: %v", serr)
+	}
+	read100, serr := e.callTool(leaderID, "kb_read", map[string]any{"projectId": projectID, "path": "hundred.md"})
+	if serr != nil {
+		t.Fatalf("read 100 lines: %v", serr)
+	}
+	if read100["truncated"] != false || read100["content"] != content100 {
+		t.Fatalf("100-line kb_read = %v, want inline full content", read100)
+	}
+	if int(read100["lines"].(float64)) != 100 {
+		t.Fatalf("100-line read lines = %v, want 100", read100["lines"])
+	}
+	if _, hasTmp := read100["tmpDir"]; hasTmp {
+		t.Fatalf("100-line kb_read must not spill: %v", read100)
+	}
+
+	// 101 tiny lines (~202 bytes < 1KB) exceed the 100-line cap and must spill.
+	content101 := strings.Repeat("a\n", 101)
+	if _, serr := e.callTool(leaderID, "kb_write", map[string]any{
+		"projectId": projectID, "path": "over100.md", "content": content101,
+	}); serr != nil {
+		t.Fatalf("write 101 lines: %v", serr)
+	}
+	read101, serr := e.callTool(leaderID, "kb_read", map[string]any{"projectId": projectID, "path": "over100.md"})
+	if serr != nil {
+		t.Fatalf("read 101 lines: %v", serr)
+	}
+	if read101["truncated"] != true || read101["tmpDir"] == nil || read101["file"] != "output.txt" {
+		t.Fatalf("101-line kb_read should spill by line cap: %v", read101)
+	}
+	if int(read101["lines"].(float64)) != 101 {
+		t.Fatalf("101-line read lines = %v, want 101", read101["lines"])
+	}
+	if int(read101["bytes"].(float64)) > maxInlineBytes {
+		t.Fatalf("101-line spill was not line-cap driven: bytes=%v (> %d)", read101["bytes"], maxInlineBytes)
+	}
+	if _, hasContent := read101["content"]; hasContent {
+		t.Fatalf("101-line spilled envelope must not include content: %v", read101)
+	}
+
+	// Generic results without a `content` field use pretty-printed JSON lines:
+	// 120 zeroes compact to ~240 bytes (<1KB) but pretty-print to 122 lines.
+	generic := make([]int, 120)
+	got := e.app.limitToolResult(context.Background(), leaderID, "room_read", generic)
+	env, ok := got.(map[string]any)
+	if !ok {
+		t.Fatalf("120-element generic result = %T, want spill envelope", got)
+	}
+	if env["truncated"] != true || env["lines"] != 122 {
+		t.Fatalf("generic 120-element envelope = %v, want truncated lines=122", env)
+	}
+	if bytes, _ := env["bytes"].(int); bytes > maxInlineBytes {
+		t.Fatalf("generic 120-element spill was not line-cap driven: bytes=%v", env["bytes"])
+	}
+	// 90 zeroes pretty-print to 92 lines (<100) and ~180 bytes: stays inline.
+	smallGeneric := make([]int, 90)
+	if got := e.app.limitToolResult(context.Background(), leaderID, "room_read", smallGeneric); len(got.([]int)) != 90 {
+		t.Fatalf("90-element generic result should stay inline, got %T", got)
+	}
+
+	// Direct helper sanity for the effective-line metric.
+	raw101, _ := json.Marshal(map[string]any{"path": "x", "content": content101, "truncated": false})
+	if n := toolResultLines(map[string]any{"content": content101}, raw101); n != 101 {
+		t.Fatalf("toolResultLines(content 101 lines) = %d, want 101", n)
+	}
+	rawZero, _ := json.Marshal(generic)
+	if n := toolResultLines(generic, rawZero); n != 122 {
+		t.Fatalf("toolResultLines(120 zeroes) = %d, want 122 pretty-JSON lines", n)
 	}
 }

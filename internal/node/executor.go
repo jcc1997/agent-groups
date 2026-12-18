@@ -91,6 +91,13 @@ type Executor struct {
 	log           *slog.Logger
 	idleTTL       time.Duration
 
+	// Node-local tool-output tmp retention (AG_NODE_TOOL_TMP_* env; defaults
+	// 7 days / 200 MiB per agent / 512 run dirs). Pruned after each successful
+	// tool-output write, scoped to that agent's own .agent-groups/tmp root.
+	toolTmpRetention time.Duration
+	toolTmpMaxBytes  int64
+	toolTmpMaxDirs   int
+
 	ctx    context.Context
 	cancel context.CancelFunc
 
@@ -206,21 +213,24 @@ func newExecutor(backend executorBackend, workspaceRoot, dataDir, version string
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &Executor{
-		backend:       backend,
-		workspaceRoot: workspaceRoot,
-		dataDir:       dataDir,
-		version:       version,
-		log:           logger,
-		idleTTL:       idleTTLFromEnv(),
-		ctx:           ctx,
-		cancel:        cancel,
-		queues:        make(map[string]*agentQueue),
-		agents:        make(map[string]*agentRuntimeState),
-		idleTimers:    make(map[string]*time.Timer),
-		idleGen:       make(map[string]uint64),
-		done:          newAckCache(ackCacheSize),
-		outEvents:     make(chan runtime.Event, 512),
-		snapSignal:    make(chan struct{}, 1),
+		backend:          backend,
+		workspaceRoot:    workspaceRoot,
+		dataDir:          dataDir,
+		version:          version,
+		log:              logger,
+		idleTTL:          idleTTLFromEnv(),
+		toolTmpRetention: toolTmpRetentionFromEnv(),
+		toolTmpMaxBytes:  toolTmpMaxBytesFromEnv(),
+		toolTmpMaxDirs:   toolTmpMaxDirsFromEnv(),
+		ctx:              ctx,
+		cancel:           cancel,
+		queues:           make(map[string]*agentQueue),
+		agents:           make(map[string]*agentRuntimeState),
+		idleTimers:       make(map[string]*time.Timer),
+		idleGen:          make(map[string]uint64),
+		done:             newAckCache(ackCacheSize),
+		outEvents:        make(chan runtime.Event, 512),
+		snapSignal:       make(chan struct{}, 1),
 	}
 	e.loadPersistedStates()
 	if backend != nil {

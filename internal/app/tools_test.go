@@ -1082,6 +1082,9 @@ func TestKnowledgeToolsAndMemoryRemoved(t *testing.T) {
 	if bigMap["truncated"] != true || bigMap["file"] != "output.txt" || bigMap["tmpDir"] == "" {
 		t.Fatalf("big default read should spill full result metadata: %v", bigMap)
 	}
+	if got := int(bigMap["lines"].(float64)); got != 300 {
+		t.Fatalf("big default read envelope lines = %d, want 300 real content lines", got)
+	}
 	if _, hasContent := bigMap["content"]; hasContent {
 		t.Fatalf("spilled kb_read must not include inline content: %v", bigMap)
 	}

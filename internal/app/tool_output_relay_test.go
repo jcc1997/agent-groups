@@ -1,8 +1,10 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,7 +95,7 @@ func relayBigData() map[string]any {
 		"path":      "big.md",
 		"content":   strings.Repeat("大结果内容 line\n", 80),
 		"bytes":     3200,
-		"lines":     81,
+		"lines":     80,
 		"truncated": false,
 	}
 }
@@ -123,8 +125,12 @@ func TestToolResultRelayPersistsToNodeLocalTmp(t *testing.T) {
 	if strings.HasPrefix(tmpDir, filepath.Join(h.env.dir, "tmp")) {
 		t.Fatalf("tmpDir = %q leaked Hub-local tmp fallback", tmpDir)
 	}
-	if m["bytes"] != len(raw) || m["lines"] != strings.Count(string(raw), "\n")+1 || m["tool"] != "kb_read" {
-		t.Fatalf("envelope metadata = %v (want bytes=%d lines=%d tool=kb_read)", m, len(raw), strings.Count(string(raw), "\n")+1)
+	wantLines := countContentLines(data["content"].(string))
+	if wantLines != 80 {
+		t.Fatalf("test fixture content lines = %d, want 80", wantLines)
+	}
+	if m["bytes"] != len(raw) || m["lines"] != wantLines || m["tool"] != "kb_read" {
+		t.Fatalf("envelope metadata = %v (want bytes=%d lines=%d tool=kb_read)", m, len(raw), wantLines)
 	}
 	preview, _ := m["preview"].(string)
 	if preview == "" || len(preview) > maxPreviewBytes || !utf8.ValidString(preview) || !strings.HasPrefix(string(raw), preview) {
@@ -290,6 +296,72 @@ func TestToolResultRelayFailureNeverReturnsHubLocalPath(t *testing.T) {
 		got := h.env.app.limitToolResult(context.Background(), leaderID, "kb_read", big)
 		assertFailureEnvelope(t, got, nodewire.CodeToolOutputFailed)
 	})
+
+	t.Run("node ack returns traversal file name", func(t *testing.T) {
+		h := newRelayHarness(t, relayToolOutputCaps, func(h *relayHarness, frame nodewire.Frame, p nodewire.ToolOutputWrite) bool {
+			payload, _ := json.Marshal(nodewire.Ack{
+				CommandID: frame.ID, TmpDir: filepath.Join(h.workspace, p.AgentID, ".agent-groups", "tmp", "run"),
+				File: "../escape.txt", Bytes: len(p.Data),
+			})
+			h.env.app.HandleNodeFrame(h.node.ID, nodewire.Frame{ID: frame.ID, Type: nodewire.TypeNodeAck, Payload: payload})
+			return true
+		})
+		leaderID, _ := m64CreateLeader(t, h.env)
+		got := h.env.app.limitToolResult(context.Background(), leaderID, "kb_read", big)
+		assertFailureEnvelope(t, got, nodewire.CodeToolOutputFailed)
+	})
+
+	t.Run("node ack returns absolute file name", func(t *testing.T) {
+		h := newRelayHarness(t, relayToolOutputCaps, func(h *relayHarness, frame nodewire.Frame, p nodewire.ToolOutputWrite) bool {
+			payload, _ := json.Marshal(nodewire.Ack{
+				CommandID: frame.ID, TmpDir: filepath.Join(h.workspace, p.AgentID, ".agent-groups", "tmp", "run"),
+				File: "/etc/passwd", Bytes: len(p.Data),
+			})
+			h.env.app.HandleNodeFrame(h.node.ID, nodewire.Frame{ID: frame.ID, Type: nodewire.TypeNodeAck, Payload: payload})
+			return true
+		})
+		leaderID, _ := m64CreateLeader(t, h.env)
+		got := h.env.app.limitToolResult(context.Background(), leaderID, "kb_read", big)
+		assertFailureEnvelope(t, got, nodewire.CodeToolOutputFailed)
+	})
+
+	t.Run("node ack byte count mismatch", func(t *testing.T) {
+		h := newRelayHarness(t, relayToolOutputCaps, func(h *relayHarness, frame nodewire.Frame, p nodewire.ToolOutputWrite) bool {
+			d := filepath.Join(h.workspace, p.AgentID, ".agent-groups", "tmp", "run")
+			_ = os.MkdirAll(d, 0o700)
+			payload, _ := json.Marshal(nodewire.Ack{
+				CommandID: frame.ID, TmpDir: d, File: "output.txt", Bytes: len(p.Data) + 1,
+			})
+			h.env.app.HandleNodeFrame(h.node.ID, nodewire.Frame{ID: frame.ID, Type: nodewire.TypeNodeAck, Payload: payload})
+			return true
+		})
+		leaderID, _ := m64CreateLeader(t, h.env)
+		got := h.env.app.limitToolResult(context.Background(), leaderID, "kb_read", big)
+		assertFailureEnvelope(t, got, nodewire.CodeToolOutputFailed)
+	})
+
+	t.Run("node disconnects during relay", func(t *testing.T) {
+		h := newRelayHarness(t, relayToolOutputCaps, func(h *relayHarness, _ nodewire.Frame, _ nodewire.ToolOutputWrite) bool {
+			// Drop the connection after the command was sent but before any ack.
+			h.env.app.UnregisterNodeConnection(h.node.ID, h.conn)
+			return true
+		})
+		leaderID, _ := m64CreateLeader(t, h.env)
+		got := h.env.app.limitToolResult(context.Background(), leaderID, "kb_read", big)
+		assertFailureEnvelope(t, got, shared.CodeNodeOffline)
+		if len(h.toolFrames()) != 1 {
+			t.Fatalf("disconnect relay frames = %d, want 1 sent frame", len(h.toolFrames()))
+		}
+		h.env.app.broker.mu.Lock()
+		pending := len(h.env.app.broker.pending)
+		h.env.app.broker.mu.Unlock()
+		if pending != 0 {
+			t.Fatalf("disconnect relay left %d pending command(s)", pending)
+		}
+		if _, err := os.Stat(filepath.Join(h.env.dir, "tmp")); !os.IsNotExist(err) {
+			t.Fatalf("disconnect failure wrote Hub-local fallback tmp: err=%v", err)
+		}
+	})
 }
 
 func TestToolResultRelayRejectsOversizedFrame(t *testing.T) {
@@ -316,5 +388,46 @@ func TestToolResultRelayRejectsOversizedFrame(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(h.env.dir, "tmp")); !os.IsNotExist(err) {
 		t.Fatalf("oversized failure wrote Hub-local fallback tmp: err=%v", err)
+	}
+}
+
+// TestToolResultRelayStructuredLogs verifies the Hub log lines operators use
+// for troubleshooting: WARN "tool output relay failed" on a failed relay and
+// DEBUG "tool output relayed to node-local tmp" on success, with metadata but
+// never the result content.
+func TestToolResultRelayStructuredLogs(t *testing.T) {
+	big := relayBigData()
+
+	// Failure path: node offline.
+	h := newRelayHarness(t, relayToolOutputCaps, nil)
+	leaderID, _ := m64CreateLeader(t, h.env)
+	h.env.app.UnregisterNodeConnection(h.node.ID, h.conn)
+	var failLog bytes.Buffer
+	h.env.app.log = slog.New(slog.NewTextHandler(&failLog, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	h.env.app.limitToolResult(context.Background(), leaderID, "kb_read", big)
+	failText := failLog.String()
+	for _, want := range []string{"level=WARN", "msg=\"tool output relay failed\"", "agentId=" + leaderID, "tool=kb_read", "error=NODE_OFFLINE", "detail="} {
+		if !strings.Contains(failText, want) {
+			t.Fatalf("failure log missing %q: %s", want, failText)
+		}
+	}
+	if strings.Contains(failText, "大结果内容") {
+		t.Fatalf("failure log leaked tool result content: %s", failText)
+	}
+
+	// Success path.
+	h2 := newRelayHarness(t, relayToolOutputCaps, nil)
+	leader2, _ := m64CreateLeader(t, h2.env)
+	var okLog bytes.Buffer
+	h2.env.app.log = slog.New(slog.NewTextHandler(&okLog, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	h2.env.app.limitToolResult(context.Background(), leader2, "kb_read", big)
+	okText := okLog.String()
+	for _, want := range []string{"level=DEBUG", "msg=\"tool output relayed to node-local tmp\"", "agentId=" + leader2, "tool=kb_read", "bytes=", "lines=80"} {
+		if !strings.Contains(okText, want) {
+			t.Fatalf("success log missing %q: %s", want, okText)
+		}
+	}
+	if strings.Contains(okText, "大结果内容") {
+		t.Fatalf("success log leaked tool result content: %s", okText)
 	}
 }
