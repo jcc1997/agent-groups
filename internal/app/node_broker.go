@@ -884,7 +884,7 @@ func (a *App) decorateRuntimeProjection(ctx context.Context, agent *shared.Agent
 	agent.SessionState = deriveSessionState(processState, effectiveSession)
 	if nodeID := strings.TrimSpace(agent.NodeID); nodeID != "" {
 		if node, found, err := a.store.GetNode(ctx, nodeID); err == nil && found {
-			dn := decorateNode(node, time.Now().UTC())
+			dn := a.decorateNode(node, time.Now().UTC())
 			agent.NodeStatus = dn.Status
 			agent.NodeName = dn.Name
 		}

@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"agent-groups/internal/domain/shared"
@@ -90,6 +91,11 @@ func SaveConfig(dataDir string, cfg Config) error {
 type Client struct {
 	BaseURL string
 	HTTP    *http.Client
+
+	// Node self-update serialization: at most one update install runs at a
+	// time. Guarded by updateMu.
+	updateMu   sync.Mutex
+	updateBusy bool
 }
 
 func NewClient(baseURL string) *Client {

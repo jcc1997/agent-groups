@@ -66,6 +66,13 @@ jobs:
       - name: Verify built version
         run: ./bin/agent-groups version | grep -F "${{ steps.version.outputs.value }}"
 
+      # Hub-hosted node binaries + manifest for node self-update. deploy.sh
+      # uploads dist/node/<version>/ to <dataDir>/node-dist/<version>/ when
+      # present; old nodes without the node.update handler need one manual
+      # upgrade first.
+      - name: Build hub-hosted node distribution
+        run: ./scripts/build-node-dist.sh "${{ steps.version.outputs.value }}"
+
       - name: Configure deploy SSH
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}

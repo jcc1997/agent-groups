@@ -8,6 +8,7 @@ web/dist/
 
 # Go build output
 bin/
+dist/
 
 # Development loop scratch space (make dev)
 .dev/

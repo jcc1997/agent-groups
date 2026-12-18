@@ -12,6 +12,7 @@ import (
 
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/nodewire"
+	"agent-groups/internal/version"
 )
 
 // nodeWSConn is the hub-side app.NodeConnection for one WebSocket.
@@ -65,9 +66,7 @@ func (s *Server) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	}
 	if hello.Protocol != nodewire.ProtocolVersion {
 		s.log.Warn("node protocol mismatch", "nodeId", node.ID, "got", hello.Protocol, "want", nodewire.ProtocolVersion)
-		payload, _ := json.Marshal(nodewire.Welcome{
-			NodeID: node.ID, Protocol: nodewire.ProtocolVersion, Error: shared.CodeProtocolMismatch,
-		})
+		payload := s.nodeWelcomePayload(node.ID, nodewire.ProtocolVersion, shared.CodeProtocolMismatch)
 		writeCtx, wcancel := context.WithTimeout(r.Context(), 5*time.Second)
 		_ = conn.Send(writeCtx, nodewire.Frame{Type: nodewire.TypeNodeWelcome, Payload: payload})
 		wcancel()
@@ -83,8 +82,16 @@ func (s *Server) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	s.app.RegisterNodeConnection(node.ID, conn)
 	defer s.app.UnregisterNodeConnection(node.ID, conn)
 	s.log.Info("node websocket connected", "nodeId", node.ID, "name", node.Name, "agents", len(hello.Agents))
+	// Build compatibility is advisory at handshake time: incompatible nodes
+	// still connect (so they can be updated), but the hub logs and surfaces it
+	// and blocks placing/starting new agents on them.
+	if !node.Compatible {
+		s.log.Warn("node build outside hub compatibility range; update required",
+			"nodeId", node.ID, "nodeVersion", node.Version, "hubVersion", s.version,
+			"compatRange", node.CompatRange)
+	}
 
-	welcome, _ := json.Marshal(nodewire.Welcome{NodeID: node.ID, Protocol: nodewire.ProtocolVersion})
+	welcome := s.nodeWelcomePayload(node.ID, nodewire.ProtocolVersion, "")
 	writeCtx, wcancel := context.WithTimeout(r.Context(), 5*time.Second)
 	_ = conn.Send(writeCtx, nodewire.Frame{Type: nodewire.TypeNodeWelcome, Payload: welcome})
 	wcancel()
@@ -127,6 +134,21 @@ func (s *Server) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 			s.app.HandleNodeFrame(node.ID, frame)
 		}
 	}
+}
+
+// nodeWelcomePayload builds node.welcome with this hub's build label and
+// declared node compatibility range so the node can warn on an out-of-range
+// build. ProtocolVersion alone remains the hard handshake gate.
+func (s *Server) nodeWelcomePayload(nodeID string, protocol int, errCode string) []byte {
+	payload, _ := json.Marshal(nodewire.Welcome{
+		NodeID:        nodeID,
+		Protocol:      protocol,
+		Error:         errCode,
+		HubVersion:    s.version,
+		NodeCompatMin: version.NodeCompatMin,
+		NodeCompatMax: version.NodeCompatMax,
+	})
+	return payload
 }
 
 func readNodeFrame[T any](ctx context.Context, c *websocket.Conn, want string) (T, error) {

@@ -18,7 +18,7 @@ BIN="${DEPLOY_BIN:-bin/agent-groups}"
 HEALTH_URL="${DEPLOY_HEALTH_URL:-http://127.0.0.1:4517/api/v1/health}"
 
 case "$VERSION" in
-  ""|*[!A-Za-z0-9._-]*) echo "invalid version label: $VERSION" >&2; exit 1 ;;
+  ""|.|..|*[!A-Za-z0-9._-]*) echo "invalid version label: $VERSION" >&2; exit 1 ;;
 esac
 [ -x "$BIN" ] || { echo "built binary not found: $BIN (run make build first)" >&2; exit 1; }
 [ -f "$SSH_KEY" ] || { echo "SSH key not found: $SSH_KEY" >&2; exit 1; }
@@ -82,5 +82,52 @@ echo "health OK: version=$VERSION"
   if [ "$d" != "$prev" ]; then rm -rf "$d"; fi
 done) || true
 REMOTE
+
+# Optional hub-hosted node distribution: when dist/node/<version>/manifest.json
+# was built for this release (scripts/build-node-dist.sh / `make node-dist`),
+# upload it to <DATA_DIR>/node-dist/<version>/ so nodes can self-update from
+# the hub. Absent dist/ keeps the previous binary-only deploy behavior.
+NODE_DIST_ROOT="${DEPLOY_NODE_DIST_ROOT:-dist/node}"
+DIST_DIR="$NODE_DIST_ROOT/$VERSION"
+if [ -f "$DIST_DIR/manifest.json" ]; then
+  echo "uploading node-dist $VERSION to $TARGET:$DATA_DIR/node-dist/$VERSION"
+  ARCHIVE_PATH="$(mktemp "${TMPDIR:-/tmp}/ag-node-dist.XXXXXX")"
+  trap 'rm -f "$ARCHIVE_PATH"' EXIT
+  tar -C "$DIST_DIR" -czf "$ARCHIVE_PATH" .
+  REMOTE_ARCHIVE="/tmp/agent-groups-node-dist-${RELEASE}.tgz"
+  scp -i "$SSH_KEY" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
+    "$ARCHIVE_PATH" "$TARGET:$REMOTE_ARCHIVE"
+  ssh "${SSH_OPTS[@]}" "$TARGET" "bash -s -- '$VERSION' '$DATA_DIR' '$REMOTE_ARCHIVE'" <<'NODEDIST'
+set -euo pipefail
+VERSION="$1"
+DATA_DIR="$2"
+ARCHIVE="$3"
+DEST="$DATA_DIR/node-dist"
+STAGE="$DEST/.staging-$VERSION-$$"
+OLD="$DEST/.old-$VERSION-$$"
+trap 'rm -f "$ARCHIVE"; rm -rf "$STAGE"' EXIT
+mkdir -p "$DEST"
+chmod 700 "$DEST"
+rm -rf "$STAGE" "$OLD"
+mkdir -p "$STAGE"
+tar -xzf "$ARCHIVE" -C "$STAGE"
+chmod 755 "$STAGE"/agent-groups-* 2>/dev/null || true
+chmod 644 "$STAGE/manifest.json"
+# Replace only this version dir; other published versions remain available.
+if [ -d "$DEST/$VERSION" ]; then mv "$DEST/$VERSION" "$OLD"; fi
+if ! mv "$STAGE" "$DEST/$VERSION"; then
+  if [ -d "$OLD" ]; then mv "$OLD" "$DEST/$VERSION"; fi
+  echo "failed to publish node-dist $VERSION; previous tree restored" >&2
+  exit 1
+fi
+rm -rf "$OLD"
+test -f "$DEST/$VERSION/manifest.json"
+echo "node-dist installed: $DEST/$VERSION"
+NODEDIST
+  rm -f "$ARCHIVE_PATH"
+  trap - EXIT
+else
+  echo "node-dist for $VERSION not found under $NODE_DIST_ROOT (skipping node update artifacts)"
+fi
 
 echo "deployed $VERSION; https://43-153-79-19.sslip.io"
