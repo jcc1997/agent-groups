@@ -14,6 +14,7 @@ import {
   createAgent,
   getAgentDetail,
   patchAgentConfigResult,
+  restartAgent,
   type AgentDetail,
 } from '../api/agents'
 import { errorMessage } from '../api/client'
@@ -83,11 +84,18 @@ const error = ref('')
 const savedHint = ref('')
 const saving = ref(false)
 const savingSkills = ref(false)
+const restarting = ref(false)
 const skillsHint = ref('')
 const detail = ref<AgentDetail | null>(null)
 const nodes = ref<ExecutionNode[]>([])
 
 const agent = computed<Agent | undefined>(() => detail.value?.agent ?? agents.byId.get(props.leaderId))
+const isArchived = computed(() => (agent.value?.statusRaw ?? '').toLowerCase() === 'archived')
+const agentStatusText = computed(() => {
+  const current = agent.value
+  if (!current) return ''
+  return isArchived.value ? '已归档' : agentStatusLabel(current)
+})
 
 /* ------------------------------- fields --------------------------------- */
 
@@ -358,6 +366,49 @@ async function saveSkillsOnly(): Promise<void> {
   }
 }
 
+/* -------------------------------- restart -------------------------------- */
+
+const RESTART_CONFIRM_BODY =
+  '重启会中断正在进行的回复并重启 Leader 进程；会话、工作区与知识库会保留。'
+const RESTART_CONFIRM_DIRTY =
+  '当前有未保存的修改：这些修改不会被保存或应用，重启后将被丢弃。'
+
+async function restartLeader(): Promise<void> {
+  if (restarting.value || isArchived.value) return
+  const result = await ui.confirm({
+    title: '重启 Leader？',
+    body: dirty.value
+      ? `${RESTART_CONFIRM_BODY} ${RESTART_CONFIRM_DIRTY}`
+      : RESTART_CONFIRM_BODY,
+    confirmLabel: '重启',
+    cancelLabel: '取消',
+    danger: true,
+    confirmTestId: 'config-restart-confirm',
+    cancelTestId: 'config-restart-cancel',
+  })
+  if (!result.ok || restarting.value) return
+  restarting.value = true
+  error.value = ''
+  savedHint.value = ''
+  try {
+    const updated = await restartAgent(props.leaderId)
+    if (updated) agents.upsert(updated)
+    await load()
+    if (error.value) {
+      // Restart itself succeeded; only the follow-up detail refresh failed.
+      ui.toast(`Leader 已重启，但配置刷新失败：${error.value}`, 'error')
+      return
+    }
+    savedHint.value = 'Leader 已重启；会话与工作区保留。'
+    ui.toast(savedHint.value)
+  } catch (cause) {
+    error.value = `重启失败：${errorMessage(cause)}`
+    ui.toast(error.value, 'error')
+  } finally {
+    restarting.value = false
+  }
+}
+
 /* ------------------------------- navigation ----------------------------- */
 
 async function confirmDiscardIfDirty(): Promise<boolean> {
@@ -580,21 +631,39 @@ onBeforeUnmount(() => {
     <div class="config-head">
       <div>
         <div class="config-title">Leader 配置</div>
-        <div class="config-sub">{{ agent?.name || props.leaderId }}</div>
+        <div class="config-sub">
+          <span>{{ agent?.name || props.leaderId }}</span>
+          <span
+            v-if="agent"
+            class="config-status"
+            :data-status="isArchived ? 'archived' : agent.status"
+            data-testid="config-agent-status"
+          >{{ agentStatusText }}</span>
+        </div>
       </div>
       <div class="config-actions">
         <Button data-testid="config-cancel" :on-click="handleBack">取消</Button>
         <Button
+          data-testid="config-restart"
+          :loading="restarting"
+          :disabled="loading || restarting || saving || savingSkills || isArchived"
+          :title="isArchived ? '已归档的 Leader 不可重启' : '重启 Leader（会中断进行中的回复）'"
+          :on-click="restartLeader"
+        >重启</Button>
+        <Button
           variant="solid"
           data-testid="config-save"
           :loading="saving"
-          :disabled="loading"
+          :disabled="loading || restarting"
           :on-click="save"
         >保存</Button>
       </div>
     </div>
 
-    <div v-if="savedHint" class="config-toast" role="status">{{ savedHint }}</div>
+    <p v-if="isArchived" class="config-note config-archived-note" data-testid="config-restart-archived-note">
+      该 Leader 已归档，不可重启；如需继续使用，请新建 Leader。
+    </p>
+    <div v-if="savedHint" class="config-toast" role="status" data-testid="config-feedback">{{ savedHint }}</div>
     <p v-if="error" class="config-error" data-testid="config-error" role="alert">{{ error }}</p>
     <p v-if="dirty" class="config-dirty" data-testid="config-dirty">有未保存修改</p>
 
@@ -969,7 +1038,12 @@ onBeforeUnmount(() => {
   left: 16px;
   background: var(--sheet);
 }
-.config-sub { font-family: var(--mono); font-size: 9.5px; color: var(--muted); margin-top: var(--space-0-5); }
+.config-sub { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1); font-family: var(--mono); font-size: 9.5px; color: var(--muted); margin-top: var(--space-0-5); }
+.config-status { border: 1px solid var(--hair); border-radius: 999px; padding: 0 var(--space-1-5); font-size: 8.5px; line-height: 1.6; }
+.config-status[data-status='error'] { color: var(--red); border-color: var(--red); }
+.config-status[data-status='archived'] { color: var(--amber); border-color: var(--amber); }
+.config-actions { flex-wrap: wrap; justify-content: flex-end; row-gap: var(--space-1); }
+.config-archived-note { margin: 0 0 var(--space-2); }
 .config-error { margin: 0 0 var(--space-2); color: var(--red); font-size: 11px; line-height: 1.6; }
 .config-dirty { margin: 0 0 var(--space-2); font-family: var(--mono); font-size: 9px; color: var(--amber); }
 .config-inherit-tag { display: inline-block; margin-top: var(--space-0-5); font-family: var(--mono); font-size: 8px; color: var(--amber); border: 1px solid var(--amber); border-radius: 3px; padding: 0 3px; }
