@@ -33,6 +33,8 @@ Agent Groups 的 v1 用户/贡献者文档入口。内部过程、里程碑证�
 
 ## 内部过程与历史
 
+- [持续迭代架构评审](engineering/architecture-review.md) · [整改任务与验收计划](engineering/improvement-plan.md)
+
 - [stage5/README.md](stage5/README.md)：Stage 5 进行中（M8–M14）的进度、决策与证据；包含评测归档 [evals/](stage5/evals/frame-v0-pilot-subq/report.md)
 - [stage5/m10-closeout.md](stage5/m10-closeout.md)：M10 收口记录（OpenCode 常驻整改完成判定、真实 smoke 证据与已知边界）
 - [stage5/m12-acceptance.md](stage5/m12-acceptance.md)：M12 验收记录（发布流水线、公网 TLS、公网直连 Node、备份/回滚）
