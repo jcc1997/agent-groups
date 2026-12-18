@@ -128,10 +128,11 @@ PR URL / 分支 / commit SHA
 
 ### 3.2 16:50 最新快照（覆盖初稿状态）
 
-- **代码与远端**：`origin/main` 与本地 main 均为 **`0f3a14c`**（已 push）。PR **#1–#9 全部 merged/closed**：W1、A1、G2、E1、N1、R1、SQLite 517 修复、node-local tool output、PR #3 案例文档。
+- **代码与远端**：`origin/main` 已含代码合并 **`0f3a14c`** 与本案例文档更新（当前 HEAD 以 `git log` 为准）；PR **#1–#9 全部 merged/closed**：W1、A1、G2、E1、N1、R1、SQLite 517 修复、node-local tool output、PR #3 案例文档。
 - **已合入的底座与修复**：delivery auto-drain（`3ebd796`）、node 内置 keep-awake（`cd7725c`）、node-local tool output + 保留策略 + OpenCode `ask` 守卫（PR #1 / `315e9d3`）、SQLite 517 修复（`5fd88a0` + 测试确定性 `2b3b11f`）、W1 Vitest 16 tests、A1 验收契约、G2 架构边界测试、E1 E2E 隔离（套件现 40 tests）、N1 投递窗口基线/文档、R1 五 runtime conformance 基线、案例文档。
 - **生产已清空并复核**（16:01，备份与计数见 §6）：旧 leaders/聊天/会议室/secretary 会话/节点 agent 状态/日志/obs/tmp/audit 已清；保留 requirements 28、projects 2、knowledge 30 文件、skills 8、persona_templates 5、nodes 3、tasks 3、task_notes 3、acceptances 2；生产仍 `v1.0.1-m14fix6`，未部署新版本；当前为干净实例（无旧 leader/room，secretary session cleared）。
-- **仍待**：① 在最新 main `0f3a14c` 跑合并后 `make check` + 完整 E2E（目标 40/40，E6 已随 node-local 契约更新）；② 发布 `v1.0.1-m14fix7` 与 Mac 节点更新/真机验收（内置 keep-awake、OpenCode ask→reply→ReadTool 实机、旧节点/离线/4MiB 失败、retention）；③ G1 CI/G3 verify、W3/A2/R2/R3/W2/N2/N3/R4；④ **项目级 skill**（`self-hosting`、Playbook/开发-测试流程）仍未实现——`self-hosting` 仍在 Hub 全局 skills，Playbook 仍在 repo docs/项目知识；⑤ 各复核 follow-ups 见 §7。
+- **合并后门禁（已跑）**：在最新合并代码 `0f3a14c` 上运行 `make check` → **PR gate OK**（Go 全包通过，含 W1/A1/G2/R1/SQLite 等；typecheck OK）；完整 `make e2e` → **40 passed (2.5m)**（E1 隔离/并发用例、E6 node-local 新契约、08 SQLite 回归均通过）。测试前主检出 `web/node_modules` 曾因 worktree 链接失效导致 typecheck 找不到 vue-tsc，已用 `CI=true pnpm install --frozen-lockfile` 重建（ignored 依赖，不入库）。
+- **仍待**：① 发布 `v1.0.1-m14fix7` 与 Mac 节点更新/真机验收（内置 keep-awake、OpenCode ask→reply→ReadTool 实机、旧节点/离线/4MiB 失败、retention）；② G1 CI/G3 verify、W3/A2/R2/R3/W2/N2/N3/R4；③ **项目级 skill**（`self-hosting`、Playbook/开发-测试流程）仍未实现——`self-hosting` 仍在 Hub 全局 skills，Playbook 仍在 repo docs/项目知识；④ 各复核 follow-ups 见 §7。
 
 ## 4. 用本案例 review Hub：应检查什么
 
@@ -169,11 +170,11 @@ PR URL / 分支 / commit SHA
 
 - 项目运行手册：`docs/engineering/playbook.md`（126 行；2026-12-18 团队更新，最新要求以它为准）。
 - 整改与测试清单：`docs/engineering/improvement-plan.md`（G1–G3、W1–W3、E1、R1–R4、A1–A2、N1–N3）。
-- 主分支：本地/远端 main **`0f3a14c`**；本轮 PR #1–#9 全部 merged/closed（#1 node-local output、#2 W1、#4 G2、#5 A1、#6 SQLite、#7 E1、#8 N1、#9 R1、#3 文档）。
+- 主分支：`origin/main` 已含代码合并 **`0f3a14c`** 与案例更新；本轮 PR #1–#9 全部 merged/closed（#1 node-local output、#2 W1、#4 G2、#5 A1、#6 SQLite、#7 E1、#8 N1、#9 R1、#3 文档）；集成门禁：`make check` PR gate OK + `make e2e` **40 passed (2.5m)**（见 §3.2）。
 - 测试/复核文档：`docs/engineering/e2e-isolation.md`（E1）、`docs/engineering/delivery-semantics.md`（N1）、`test/architecture/README.md`（G2）、`internal/runtime/testdata/conformance/README.md`（R1）、`docs/guide/node-keep-awake.md`。
 - 生产数据清理备份：VM `/var/backups/agent-groups/pre-m14-cleanup-20261218T080027Z.tgz`（~500 MB，含 agent-groups + agent-groups-node）；Mac `~/.agent-groups-backups/mac-node-pre-cleanup-20261218T075957Z.tgz`。清理后核对计数：requirements 28、projects 2、knowledge 30 文件、skills 8、acceptances 2、tasks 3、task_notes 3、nodes 3；rooms/messages/deliveries/rooms_members/cursors/meetings/agent_sites/audit_log 均为 0；agents=1（secretary，session_id 空）；生产版本 `v1.0.1-m14fix6`。
 - 阻塞与复核证据：`e2e-contract-fix` 的 08 `SQLITE_BUSY_SNAPSHOT(517)` 记录/原始日志；`/tmp/sqlite-busy-fix-evidence/`（pre/post 回归压测、两次 post-fix E2E 日志）；PR #1/#2/#4/#5/#6/#7/#8/#9 正文、Handback、独立复核意见；R1 `CONFORMANCE ROW` 15 行输出。
-- 待办（16:50）：最新 main 集成 `make check` + 完整 E2E（40/40）；发布/部署 `v1.0.1-m14fix7`、Mac 节点更新与真机验收；G1 CI/G3 verify 与测试剩余任务；项目级 skill（自举 + Playbook/开发-测试流程）；§7 follow-ups。
+- 待办（16:50）：发布/部署 `v1.0.1-m14fix7`、Mac 节点更新与真机验收；G1 CI/G3 verify 与测试剩余任务；项目级 skill（自举 + Playbook/开发-测试流程）；§7 follow-ups。合并后 `make check` + 完整 E2E 40/40 已在 `0f3a14c` 上完成（见 §3.2）。
 
 ## 7. 复核 follow-ups 与负责人裁决（16:50）
 
@@ -192,4 +193,5 @@ PR URL / 分支 / commit SHA
   - 最终复核：High/Medium/Low 全部有代码/测试/文档落地；follow-ups：真实 OpenCode `permission.asked→reply→ReadTool` 端到端与实机读 tmp/symlink 拒绝未在 Mac 真机跑；danger-full-access 对大小写路径的 guard 边界（rule 大小写不敏感 vs Go 大小写敏感）仅文档/低风险；不可读 tmp 子目录可能跳过 retention 统计；prune 仅写触发；>4MiB 明确失败；旧 Node 需升级。生产部署后必须做真机验收。
 - **测试架构仍未完整**：本轮补齐 W1/A1/G2/E1/N1/R1 + SQLite/node-local 回归；**G1 CI workflow、G3 `make verify` 串联、W3、A2/R2/R3/W2/N2/N3/R4 仍是后续**（G1/G3 属负责人/发布门禁）。
 - **项目级 skill 仍未落地**：`self-hosting` 现仍在 Hub 全局 skills（非默认选中），Playbook 在 `docs/engineering/playbook.md`/项目知识；**尚未实现项目作用域 skill 与自动注入**，这是接下来自举前必须补的 Hub 能力。
+- **合并后集成门禁已过**：`0f3a14c` 上 `make check` PR gate OK；完整 `make e2e` **40 passed (2.5m)**，覆盖 E1 新增 2 条隔离用例、E6 node-local 新契约、08 SQLite 回归。测试环境修复（主检出 ignored `web/node_modules` 链接失效 → 重新 `pnpm install --frozen-lockfile`）不涉及代码改动。
 - **数据清理与自举关系**：本轮已按 Boss 指示清空旧数据并保留 requirements；清理后没有旧 leader/rooms/pending，新的自举轮次应在干净实例上使用项目级 skill/测试底座重新开始，并用本案例 §4 复核 Hub。
