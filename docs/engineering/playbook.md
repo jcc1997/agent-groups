@@ -35,7 +35,7 @@ Hub 需求保存目标、边界、决策、状态和验收结论。先查重，�
 
 下表是交接约定，可直接写在需求白板上。沿用[协作术语](../glossary.md)，无需修改 Hub 状态机。
 
-**开工前先确认归属与在途（2026-12-18 补）**：Leader 写 Frame/派活前，先看需求的 owner 与当前在途状态。`owner` 为空 = 可领取；`owner` 是自己 = 继续；`owner` 是其他**活跃** Leader 且已有在途工作（有 `in_progress` 任务 / 正在运行）= **不得领取、开工或提交验收**；`owner` 已离开/归档或为悬空旧 owner = **待认领/待转交**，先向 Boss/负责人确认并完成 owner 转移（或由 Secretary 转交），不能默认当作自己的。**唯一例外是 Boss 明确许可**：请 Boss 在房间/需求里确认接手范围，并由 Secretary/负责人记录 owner 转移或授权留痕；不要静默抢占、不要为绕开限制新建重复需求/丢历史。Hub 在 owner 转移/在途提示/授权能力落地前，Leader 必须用现有 owner 字段、任务状态和询问 Boss 来确认；缺这些状态时按“待确认”处理。
+**开工前先确认归属与在途（2026-12-18 更新；Hub m14fix8 已上线）**：Leader 写 Frame/派活前，先看 `requirement_read`/列表里的 `ownerAgentId`、`ownerStatus`（active/left/archived/none）、`ownerName`、`ownerRunning`、`inFlight`、`inFlightTaskIds/Count`。`owner` 为空 = 可领取；`owner` 是自己 = 继续；`owner` 是其他**活跃** Leader 且已有在途工作（有 `in_progress` 任务 / 正在运行）= **不得领取、开工或提交验收**；`owner` 已离开/归档（`left`/`archived`）或为悬空旧 owner = **待认领/待转交**。操作：Leader/Secretary 用 MCP `requirement_owner`（`claim|transfer|release`）；Leader 只能把无主/失效 owner 认领给自己、释放/转交自己的需求；Secretary 可处理非受保护需求；目标须现存未归档 Leader；no-op 不改 `updated_at`/不写审计。他人活跃在途需求的 **7 个 MCP 工具**（`requirement_owner`、`requirement_update`、`task_create`、`task_update`、`task_status`、`task_assign`、`task_note`）对非 owner 的 Leader/Secretary 默认 `FORBIDDEN`，错误带 owner/在途原因与 hint；owner 本人及 task-owning niuma 可继续；白板写入不在该守卫范围（仍按 board 权限与 `board.*` 审计）。**唯一例外是 Boss 明确许可**：Boss（或经其指示的 Secretary）调用 `POST /api/v1/requirements/<id>/owner`，必填 `ownerAgentId`（显式 `""` 表示释放）、`reason`、`scope`，写 `requirement.owner.override` 审计；用 `GET /api/v1/requirements/<id>/owner/audits` 查审计。不要静默抢占、不要为绕开限制新建重复需求/丢历史；无主需求在 claim 前不受 in-flight 守卫保护（先 `requirement_owner claim` 再做编辑/`acceptance_submit`）；归档/离开不会自动清 owner（`left`/`archived` 可认领/转交）；UI 只有状态/警告/审计提示（无操作按钮），操作走 MCP/HTTP；`scope` 为必填自由文本。
 
 | 阶段 | 负责人交付 | 放行条件 |
 |---|---|---|
@@ -56,7 +56,7 @@ Hub 需求保存目标、边界、决策、状态和验收结论。先查重，�
 
 ### 交接、验收与 PR 门禁（2026-12-18 补）
 
-- **Handback 必达 Leader**：Hub 修好 office→Leader 的投递前（见 `req_20261218T113304_f38e3aaa`），niuma 在 Office 交 Handback 必须同时 `@Leader`；Leader 若不在 Office 也要被通知。没有通知/没有 @ 且 Leader 处于 idle 不算已交回；发现静默立即在可用渠道报。
+- **Handback 必达 Leader**：**Hub m14fix8 起** office 中由 niuma 成员发出的消息（含 `mentions=[]` 的 Handback）由 Hub 可靠投递给该 office 的 Leader 并唤醒（不受 Leader 当前 site 影响；不改 site、不新增成员/角色；合批/去重/seq/ACK/replay 沿用）。**不再需要 `@Leader` 兜底**；`@Leader` 可保留为提醒，但不是送达前提。未 flush 批次遇 site 变化不丢；仅旧 site 消息及该批次 `system`/notice 标记沿用旧 `dropAgent` 语义丢弃（pending notices 仍由投递刷新从 DB 重载）。archived/stopped leader 仍由终态路径失败（`agent is archived/stopped`，无发送/唤醒），不改变角色边界。若 Leader idle 仍长时间无投递/唤醒，按事故核对 delivery 与节点通知，不要假设 Handback 没发。
 - **验收前必须有 PR + 同 SHA 证据**：`acceptance_submit` 前必须已 push 远端分支并开 PR（PR 链接写进 task/验收证据），并在**确切的同一个提交 SHA** 上给出适用检查结果：`make check`、Web 改动 `pnpm test:unit`/`pnpm typecheck`、UI/流程 `make e2e`。只交本地分支、未 push、无 PR 或“未验证”不得提交验收；缺一项先补齐。Boss 若明确豁免，必须记录原因/范围；不得默认绕过。Hub 的 `acceptance_submit` 硬校验落地前，Leader 按本段自查、复核人核对后再交。
 - **验收后自动收尾**：需求 `accepted` 后负责 Leader 不等 Boss 催，自动完成 rebase 最新 main → 重跑受影响检查 → 合并 PR → 汇报合并 SHA/部署需求；需部署时按第 7 节取得 Boss 授权。验收通过只代表代码/证据通过，不等于生产已上线。
 - **验收入口过渡**：在“验收卡即待办、取消独立验收 room”落地前，Boss 可从 `/leaders/<leaderId>/acceptance` 直链进入验收；验收 room 的入口缺失是平台缺陷，不改变验收责任/SLA。
