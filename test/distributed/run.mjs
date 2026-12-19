@@ -407,7 +407,10 @@ async function joinOfflineNode3() {
 
 async function joinAndRunNode4NoFake() {
   // Node 4 is online but runs WITHOUT AG_E2E_FAKE_RUNTIME, so its advertised
-  // capabilities never include the fake runtime → start must return RUNTIME_UNAVAILABLE.
+  // capabilities never include the fake runtime. Under the current fail-fast
+  // contract, creating an agent with the fake runtime on node4 is rejected at
+  // creation with 503 RUNTIME_UNAVAILABLE (no agent left behind); node4 stays
+  // online for the later flows.
   const noFakeEnv = childEnv();
   delete noFakeEnv.AG_E2E_FAKE_RUNTIME;
   noFakeEnv.AG_NODE_WORKSPACE_ROOT = dirs.node4Ws;
@@ -1188,26 +1191,33 @@ const flowDefs = {
         `offline-start failure left agent in active status ${offAfter.agent.status}`);
       ev(`start on offline node3 → HTTP 503 ${offStart.error.code}: "${short(offStart.error.message)}"; agent status=${offAfter.agent.status}`);
 
-      // -- online node without the effective runtime → RUNTIME_UNAVAILABLE --
+      // -- online node without the effective runtime → RUNTIME_UNAVAILABLE at create --
+      // Since 70e5b22 the Hub validates the node's advertised runtime when an
+      // agent is created (fail fast; internal/app/placement_test.go pins the
+      // create-time 503 RUNTIME_UNAVAILABLE). Creating on node4 (online, no
+      // fake runtime) must be rejected without leaving an agent behind, and
+      // the healthy node must stay online for the flows that follow.
+      const agentsBefore = (expectOk(await api.get('/api/v1/agents'), 'GET /agents before runtime-mismatch create').agents || []).map((a) => a.id).sort();
       const rtCreated = await createLeader(api, { name: 'verify-leader-runtime', nodeId: ctx.ids.node4 });
-      const rtData = expectOk(rtCreated, 'POST /agents on node4 (online, no fake runtime)');
-      checkEqual(rtData.agent.nodeId, ctx.ids.node4, 'runtime-mismatch leader nodeId');
-      ev(`leader created on node4 ${rtData.agent.nodeId} (online, runtimes=[${runtimeIds(ctx.nodes.node4).join(', ')}])`);
-      const rtStart = await api.post(`/api/v1/agents/${rtData.agent.id}/start`, {});
-      checkEqual(rtStart.status, 503, `start with unavailable runtime HTTP status (got ${rtStart.status} ${JSON.stringify(rtStart.error || {})})`);
-      checkEqual(rtStart.error && rtStart.error.code, 'RUNTIME_UNAVAILABLE', 'start with unavailable runtime error code');
-      const rtAfter = await getAgent(api, rtData.agent.id);
-      check(rtAfter.agent.status !== 'idle' && rtAfter.agent.status !== 'running',
-        `runtime-mismatch start failure left agent in active status ${rtAfter.agent.status}`);
-      ev(`start on online node4 without fake runtime → HTTP 503 ${rtStart.error.code}: "${short(rtStart.error.message)}"; agent status=${rtAfter.agent.status}`);
+      checkEqual(rtCreated.status, 503, `create with unavailable runtime HTTP status (got ${rtCreated.status} ${JSON.stringify(rtCreated.error || {})})`);
+      checkEqual(rtCreated.error && rtCreated.error.code, 'RUNTIME_UNAVAILABLE', 'create with unavailable runtime error code');
+      ev(`POST /agents on node4 (online, runtimes=[${runtimeIds(ctx.nodes.node4).join(', ')}]) → HTTP 503 ${rtCreated.error.code}: "${short(rtCreated.error.message)}"`);
+      const agentsAfter = expectOk(await api.get('/api/v1/agents'), 'GET /agents after runtime-mismatch create').agents || [];
+      const leakedAgents = agentsAfter.filter((a) => !agentsBefore.includes(a.id));
+      checkEqual(leakedAgents.length, 0, `runtime-mismatch create left agent(s) behind: ${leakedAgents.map((a) => `${a.id}@${a.nodeId || '?'}`).join(', ')}`);
+      check(!agentsAfter.some((a) => a.name === 'verify-leader-runtime'),
+        'runtime-mismatch create left an agent named verify-leader-runtime');
+      const node4After = await getNode(api, ctx.ids.node4);
+      checkEqual(node4After.status, 'online', 'node4 must stay online after runtime-mismatch rejection');
+      ev(`POST /agents on node4 rejected at creation: no agent left behind (agents=${agentsAfter.length}); node4 status=${node4After.status}`);
 
       // after all negative cases, previous nodes still healthy
       const finalNodes = await listNodes(api);
-      for (const id of [ctx.ids.local, ctx.ids.node2]) {
+      for (const id of [ctx.ids.local, ctx.ids.node2, ctx.ids.node4]) {
         const n = finalNodes.find((x) => x.id === id);
         check(n && n.status === 'online', `node ${id} not online at end of F4 (status=${n && n.status})`);
       }
-      ev('end state: local + node2 nodes online, hub healthy');
+      ev('end state: local + node2 + node4 nodes online, hub healthy');
     },
   },
 

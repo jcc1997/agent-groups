@@ -206,7 +206,7 @@ make check
 
 ## 7. 发布与回退
 
-1. 集成人固定候选 SHA、目标环境、上一稳定版本与操作者。跑第 5 节全部适用项及完整 E2E、分布式严格模式；G3 起同一 SHA 本地跑 `make verify` 覆盖完整回归（见 [ci.md](ci.md)，当前 F4 漂移修复前会停在 `test-distributed`）。真实环境缺项逐条列出，必测未完成不得发布。
+1. 集成人固定候选 SHA、目标环境、上一稳定版本与操作者。跑第 5 节全部适用项及完整 E2E、分布式严格模式；G3 起同一 SHA 本地跑 `make verify` 覆盖完整回归（见 [ci.md](ci.md)）。真实环境缺项逐条列出，必测未完成不得发布。
 2. 发布人核对[部署指南](../guide/deploy.md)、备份可恢复性、旧版能否读取新数据和停止条件。取得 Boss 对版本、环境和回退边界的授权后才可推送 `v*` 标签或触发手动发布，两者都可能部署。
 3. 发布后核对实际版本、Hub 健康、Node 重连，在获准环境完成请求到验收的最小路径。记录时间、版本、结果和脱敏证据。生产验证需要另行确认的数据操作不得代做。
 4. 版本不符、核心路径失败、重复副作用或异常写入时停止推广。兼容且已获授权时由发布人恢复上一稳定版本并重跑同一冒烟。涉及不兼容数据时停止写入扩散，交 Boss 决定恢复方案，禁止直接覆盖库。代码修复独立回退，保留有效回归测试。
@@ -237,7 +237,7 @@ Rollup   按任务：任务/需求（状态：完成/已合并/已部署/进行�
 
 ### 版本记录
 
-- **v3.1（2026-12-20，G3 同步）**：只同步已变化的验证事实、不改规则——G3 本地验证入口落地，`make check` 纳入 web `pnpm test:unit`，新增 `make verify`（check → contract → race → distributed → e2e）与 [ci.md](ci.md)；更新 §3/§5/§7 中“check 不含 test:unit / G3 未落地 / 仍只有 make check 人工门禁”的表述。G1 自动 CI、发布工作流接入与远端 required checks 仍待做；`test-distributed` F4 漂移（LEAD-20261220-10）待修。
+- **v3.1（2026-12-20，G3 同步）**：只同步已变化的验证事实、不改规则——G3 本地验证入口落地，`make check` 纳入 web `pnpm test:unit`，新增 `make verify`（check → contract → race → distributed → e2e）与 [ci.md](ci.md)；更新 §3/§5/§7 中“check 不含 test:unit / G3 未落地 / 仍只有 make check 人工门禁”的表述。G1 自动 CI、发布工作流接入与远端 required checks 仍待做；`test-distributed` F4 漂移（LEAD-20261220-10）已修复。
 - **v3.0（2026-12-19，review 修订）**：仓库为唯一规范源。合并 Hub 项目知识 Playbook v2.4 的全部规范规则（真源与追踪、开工认领/风险分级、每个 PR 最低证据、合并顺序与回退、测试层次表、新节点 checklist、Runtime 与节点能力约定含 macOS 钥匙串、平台技能自动发布、验收两层、Playbook 维护），并按 prompt-v8 对齐 ack-first（leader+niuma）/no_reply 边界/working-thinking 指示/Rollup 默认按任务逐项状态；v2.4 的 follow-ups / SSE 事故追踪以“非规范”附录保留；分支统一为 `req/<需求ID>-<slug>`。线上 `playbook.md` 由 `scripts/livecheck playbook-payload` 生成（带 source_commit/sha256 provenance），不再手工维护。
 - 此前（仓库试行版 1；Hub 项目知识 v2–v2.4）的修改见 git 历史与 [hub-collaboration-frame.md](hub-collaboration-frame.md)。
 
