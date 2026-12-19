@@ -38,7 +38,10 @@ set -euo pipefail
 sub="${1:-}"
 shift || true
 case "$sub" in
-  inspect) printf '%s\n' "${FAKE_DOCKER_STATUS:-running}" ;;
+  inspect)
+    printf '%s\n' "$*" >> "${FAKE_DOCKER_INSPECT_LOG:-/dev/null}"
+    printf '%s\n' "${FAKE_DOCKER_STATUS:-running}"
+    ;;
   exec) printf '%s\n' "${FAKE_PREVIEW_TOKEN:-agb_preview_demo}" ;;
   run) printf '%s\n' "$*" >> "${FAKE_DOCKER_RUN_LOG:-/dev/null}" ;;
   *) : ;;
@@ -94,6 +97,7 @@ reset_remote() {
   export CADDYFILE="$root/etc/caddy/Caddyfile"
   export CADDY_PREVIEW_FILE="$root/etc/caddy/preview.caddy"
   export FAKE_DOCKER_RUN_LOG="$root/docker-run.log"
+  export FAKE_DOCKER_INSPECT_LOG="$root/docker-inspect.log"
   mkdir -p "$(dirname "$CADDYFILE")"
   printf 'localhost:80 {\n}\n' > "$CADDYFILE"
 }
@@ -168,6 +172,28 @@ test_up_rejects_invalid_scenario() {
   [ ! -e "$PREVIEW_ROOT/state/bad.env" ] || fail "invalid scenario reached remote state"
 }
 
+test_up_rejects_multiline_name() {
+  reset_remote multiname
+  bad_name="$(printf 'pwn\nid')"
+  if "$PREVIEW" up --pr "$SHA" --name "$bad_name" --scenario demo \
+      > "$T/mln-name.out" 2> "$T/mln-name.err"; then
+    fail "up accepted a multiline --name"
+  fi
+  grep -q 'invalid name' "$T/mln-name.err" || fail "up did not reject multiline --name in validator"
+  [ ! -e "$PREVIEW_ROOT/state" ] || fail "multiline --name reached remote state"
+}
+
+test_up_rejects_multiline_scenario() {
+  reset_remote multiscenario
+  bad_scenario="$(printf 'demo\nid')"
+  if "$PREVIEW" up --pr "$SHA" --name mls --scenario "$bad_scenario" \
+      > "$T/mln-scn.out" 2> "$T/mln-scn.err"; then
+    fail "up accepted a multiline --scenario"
+  fi
+  grep -q 'invalid scenario' "$T/mln-scn.err" || fail "up did not reject multiline --scenario in validator"
+  [ ! -e "$PREVIEW_ROOT/state" ] || fail "multiline --scenario reached remote state"
+}
+
 test_list_does_not_source_state() {
   reset_remote list
   mkdir -p "$PREVIEW_ROOT/state"
@@ -189,6 +215,27 @@ test_list_does_not_source_state() {
   [ ! -e "$T/marker-list-ref" ] || fail "list executed REF from state file"
   grep -q 'port=9001' "$T/list2.out" || fail "list omitted port"
   grep -q 'status=running' "$T/list2.out" || fail "list omitted status"
+  grep -q 'ag-preview-crafted' "$FAKE_DOCKER_INSPECT_LOG" || fail "list did not inspect the valid container"
+
+  bad_state="$PREVIEW_ROOT/state/crafted-bad.env"
+  {
+    printf 'NAME=crafted-bad\n'
+    printf 'PORT=9004\n'
+    printf 'BACKEND=19004\n'
+    printf "CONTAINER=ag-preview-x'; touch %s; #\n" "$T/marker-list-container"
+    printf 'IMAGE=ag-preview:crafted-bad\n'
+    printf 'SCENARIO=demo\n'
+    printf 'TOKEN=agb_preview_demo\n'
+    printf 'PUBLIC_URL=https://preview.invalid:9004\n'
+    printf 'CREATED_AT=2026-12-20T00:00:00Z\n'
+  } > "$bad_state"
+  "$PREVIEW" list > "$T/list3.out" 2> "$T/list3.err" || { cat "$T/list3.err" >&2; fail "list with invalid CONTAINER failed"; }
+  [ ! -e "$T/marker-list-container" ] || fail "list executed command from state CONTAINER"
+  grep -q 'port=9004' "$T/list3.out" || fail "list omitted malformed entry port"
+  grep -q 'status=invalid' "$T/list3.out" || fail "list did not mark unsafe CONTAINER invalid"
+  if grep -q 'ag-preview-x' "$FAKE_DOCKER_INSPECT_LOG"; then
+    fail "list passed unsafe CONTAINER to docker inspect"
+  fi
 }
 
 test_state_backed_docker_fields_are_validated() {
@@ -276,6 +323,8 @@ run_test() {
 FAILED=0
 run_test test_up_ref_is_not_executed_or_persisted
 run_test test_up_rejects_invalid_scenario
+run_test test_up_rejects_multiline_name
+run_test test_up_rejects_multiline_scenario
 run_test test_list_does_not_source_state
 run_test test_state_backed_docker_fields_are_validated
 run_test test_token_output_is_not_executed_or_persisted

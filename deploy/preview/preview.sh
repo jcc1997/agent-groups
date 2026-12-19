@@ -285,9 +285,9 @@ cmd_up() {
 preview_url() {
   st="$(ssh_run "cat '$(state_path "$1")' 2>/dev/null")" || return 1
   [ -n "$st" ] || return 1
-  token="$(printf '%s\n' "$st" | sed -n 's/^TOKEN=//p')"
-  pub="$(printf '%s\n' "$st" | sed -n 's/^PUBLIC_URL=//p')"
-  scenario="$(printf '%s\n' "$st" | sed -n 's/^SCENARIO=//p')"
+  token="$(printf '%s\n' "$st" | sed -n 's/^TOKEN=//p' | head -n1)"
+  pub="$(printf '%s\n' "$st" | sed -n 's/^PUBLIC_URL=//p' | head -n1)"
+  scenario="$(printf '%s\n' "$st" | sed -n 's/^SCENARIO=//p' | head -n1)"
   printf '%s/?token=%s&scenario=%s\n' "$pub" "$token" "$scenario"
 }
 
@@ -325,10 +325,23 @@ cmd_list() {
     backend=\$(sed -n 's/^BACKEND=//p' \"\$f\" | head -n1)
     container=\$(sed -n 's/^CONTAINER=//p' \"\$f\" | head -n1)
     scenario=\$(sed -n 's/^SCENARIO=//p' \"\$f\" | head -n1)
-    if [ -n \"\$container\" ]; then
-      status=\$(docker inspect -f '{{.State.Status}}' \"\$container\" 2>/dev/null || echo missing)
-    else
+    if [ -z \"\$container\" ]; then
       status=missing
+    else
+      valid_container=0
+      case \"\$container\" in
+        ag-preview-[a-z0-9]*)
+          case \"\$container\" in
+            *[!a-z0-9._-]*) ;;
+            *) valid_container=1 ;;
+          esac
+          ;;
+      esac
+      if [ \"\$valid_container\" = 1 ]; then
+        status=\$(docker inspect -f '{{.State.Status}}' \"\$container\" 2>/dev/null || echo missing)
+      else
+        status=invalid
+      fi
     fi
     printf '%-40s port=%s backend=%s status=%s scenario=%s\n' \"\$name\" \"\$port\" \"\$backend\" \"\$status\" \"\$scenario\"
   done"

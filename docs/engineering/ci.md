@@ -25,9 +25,9 @@
 
 | 目标 | 覆盖 | 主要依赖/工具 | 参考耗时（本机 2026-12-20 实测） |
 |---|---|---|---|
-| `make check` | PR 门禁：`lint`（`gofmt -l cmd internal` 检查 + `go vet ./...`）、`test`（`go test ./...` 全 Go 包）、`web-check`（`cd web && pnpm typecheck`）、`test-web`（Web Vitest 64 tests）、`test-preview`（preview 脚本回归）。G3 起包含 Web 单测；LEAD-20261220-07 起包含 preview 脚本回归 | Go 1.27+、Node 24 + pnpm、`web/node_modules`、bash/git；不需要 sqlite3 CLI/Chromium/凭据 | 冷缓存约 53s + preview ~4s；Go 测试缓存命中约 4s |
+| `make check` | PR 门禁：`lint`（`gofmt -l cmd internal` 检查 + `go vet ./...`）、`test`（`go test ./...` 全 Go 包）、`web-check`（`cd web && pnpm typecheck`）、`test-web`（Web Vitest 64 tests）、`test-preview`（preview 脚本回归）。G3 起包含 Web 单测；LEAD-20261220-07 起包含 preview 脚本回归 | Go 1.27+、Node 24 + pnpm、`web/node_modules`、bash/git；不需要 sqlite3 CLI/Chromium/凭据 | 冷缓存约 53s + preview ~6s；Go 测试缓存命中约 4s |
 | `make test-web` | 仅 `cd web && pnpm test:unit`：Vitest + jsdom + Pinia，8 文件 64 tests；无 Hub、浏览器、网络、凭据 | Node 24 + pnpm、`web/node_modules` | 约 1–2s（`pnpm` 输出时长 ~0.6–1.1s） |
-| `make test-preview` | `bash test/preview/preview_test.sh`：`deploy/preview/preview.sh` 的 6 个回归用例（`--pr` 注入不执行且不落 `REF`、非法 `--scenario` 拒绝、`list` 不 source state、state 的 Docker 字段与 token 校验、正常 `up`/`list`/`url`/`logs`/`down`）。全部本地 stub，不连 Hub 主机、不读写 `~/.agent-groups` | bash、git、tar、sed、mktemp；无需 Go/Node/网络/凭据 | 约 4s |
+| `make test-preview` | `bash test/preview/preview_test.sh`：`deploy/preview/preview.sh` 的 8 个回归用例（`--pr` 注入不执行且不落 `REF`；`--scenario`/`--name` 路径穿越与换行拒绝；`list` 不 source state 且 Docker 调用前校验 `CONTAINER`；state 的 Docker 字段与 token 校验；正常 `up`/`list`/`url`/`logs`/`down`）。全部本地 stub，不连 Hub 主机、不读写 `~/.agent-groups` | bash、git、tar、sed、mktemp；无需 Go/Node/网络/凭据 | 约 6s |
 | `make test-contract` | 三组契约套件（见下）：G2 架构边界、R1 runtime conformance ×3、A1 验收行为契约 | Go 1.27+；无浏览器/pnpm/sqlite3/凭据 | 约 44s（runtime ~41s，架构 ~1.2s，app 契约 ~0.6s） |
 | `make test-race` | `go test -race ./internal/node ./internal/runtime/... -count=1`：Node 生命周期与全部 runtime 包/适配器的 race 检测 | Go 1.27+ + C 编译器/cgo；无 Node/pnpm/Chromium/凭据 | 约 35s |
 | `make test-distributed` | 先 `build`（web 构建内嵌 + `bin/agent-groups`），再 `node test/distributed/run.mjs --strict --bin ./bin/agent-groups`：真实 Hub 二进制 + 多 Node 进程（fake runtime 仅测试）跑 M6 F1–F11 | Go + Node 24 + pnpm（build）；Node ≥ 20 运行 harness；`sqlite3` 可选；不得与 `make e2e` 并发 | 实测 78s（build ~13s + harness 64.9s，11/11 PASSED） |
@@ -46,14 +46,14 @@
 
 ### make test-preview
 
-`bash test/preview/preview_test.sh`：针对 `deploy/preview/preview.sh`（验收预览工具链）的 6 个 shell 回归用例。脚本把 `ssh`/`docker`/`caddy`/`curl`/`ss`/`go` 替换为本地 stub，在一次性临时目录里搭建临时 git 仓库、`PREVIEW_ROOT` 与 `CADDYFILE`；**不发起真实 ssh、不调用 Hub 主机上的 Docker/Caddy、不读写 `~/.agent-groups` 或生产数据**。覆盖：
+`bash test/preview/preview_test.sh`：针对 `deploy/preview/preview.sh`（验收预览工具链）的 8 个 shell 回归用例。脚本把 `ssh`/`docker`/`caddy`/`curl`/`ss`/`go` 替换为本地 stub，在一次性临时目录里搭建临时 git 仓库、`PREVIEW_ROOT` 与 `CADDYFILE`；**不发起真实 ssh、不调用 Hub 主机上的 Docker/Caddy、不读写 `~/.agent-groups` 或生产数据**。覆盖：
 
-- `--pr` 的 git ref 含命令替换时不执行、state 不再写 `REF`；`--scenario` 非法值（含路径穿越）在远端副作用前拒绝；
-- `list` 逐行解析 state 字段、从不 source；state 里伪造的 `REF`/`SCENARIO` 命令替换不执行；
+- `--pr` 的 git ref 含命令替换时不执行、state 不再写 `REF`；`--scenario` 非法值（含路径穿越）与 `--name`/`--scenario` 换行多行值在远端副作用前拒绝（整串 `case` 校验）；
+- `list` 逐行解析 state 字段、从不 source；state 里伪造的 `REF`/`SCENARIO` 命令替换不执行；非法 `CONTAINER` 不送 `docker inspect`，输出 `status=invalid`；
 - state 的 `CONTAINER`/`IMAGE` 在 `down`/`logs` 前校验、容器输出的 boss token 形状校验；
 - 正常 `up` → `list` → `url` → `logs` → `down` 流程仍可用。
 
-`set -euo pipefail`，无 skip 开关，任一断言失败非零退出。耗时约 4s。
+`set -euo pipefail`，无 skip 开关，任一断言失败非零退出。耗时约 6s。
 
 ### make test-contract
 
@@ -107,5 +107,6 @@ go test ./internal/app -run 'TestAcceptanceContract' -count=1
 ## 已解决红项与已知 flake（不弱化测试）
 
 - **已解决：`make test-distributed` F4 漂移（LEAD-20261220-10，2026-12-20）**：`70e5b22` 起创建 agent 时会校验节点是否声明运行时，无 fake runtime 的 node4 上 `POST /agents` 直接 503 `RUNTIME_UNAVAILABLE`（`internal/app/placement_test.go` 钉住该行为）；`test/distributed/run.mjs` F4 已改为断言创建即 503、无 agent 残留、node4 保持 online（并保留其余生命周期/离线 node3 反例），`make test-distributed` 现为 11 PASSED / 0 FAILED / 0 SKIPPED（harness 64.9s）。
-- **R1 runtime conformance 偶发时序失败**：2026-12-20 多次 `go test ./internal/runtime -run TestRuntimeConformance -count=3` 观察到两种失败签名——`TestRuntimeConformance/dsh/cancel_then_send: state after cancel+send = "running", <nil>; want idle`（author 4 次中 1 次；随后 3 次通过）与 `TestRuntimeConformance/dsh/two_consecutive_turns: state after two turns = "running", want idle`（reviewer-g3 首跑 6413c1c 即中，复跑通过），均伴随打印 `CONFORMANCE STAGE ... result=PASS`，与 R1 已登记的 stage PASS 日志门控/定时窗口 follow-up 一致。重跑请记录同 SHA 结果，不要修改断言。
+- **R1 runtime conformance 偶发时序失败**：2026-12-20 多次 `go test ./internal/runtime -run TestRuntimeConformance -count=3` 观察到三种失败签名——`TestRuntimeConformance/dsh/cancel_then_send: state after cancel+send = "running", <nil>; want idle`（author 4 次中 1 次；随后 3 次通过）、`TestRuntimeConformance/dsh/two_consecutive_turns: state after two turns = "running"; want idle`（reviewer-g3 首跑 6413c1c 即中，复跑通过）与 `TestRuntimeConformance/dsh/timeout_and_recovery: state after timeout recovery="running"; want idle`（reviewer-su 首跑 PR #33 即中，孤立复跑与第二次 `make check` 通过），均伴随打印 `CONFORMANCE STAGE ... result=PASS`，与 R1 已登记的 stage PASS 日志门控/定时窗口 follow-up 一致。重跑请记录同 SHA 结果，不要修改断言。
+- **`internal/app` task delivery 偶发时序失败**：2026-12-20 本轮提交前首次 `make check` 观察到 `TestTaskAssignRejectsNonRunnableTargetsAndMarksRunnableInProgress/runnable-running`（`ownerAgentStatus=idle`，期望 `running`）；孤立复跑与同 SHA 完整重跑均通过，未修改断言；待单独 follow-up 定位。
 - Playwright E2E 与 distributed harness 共享端口/单 runner 约定：不要并行跑 `make e2e` 与 `make test-distributed`；`make verify` 已串行。
