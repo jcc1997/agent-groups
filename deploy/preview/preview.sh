@@ -51,7 +51,35 @@ ssh_run() {
 }
 
 valid_name() {
-  printf '%s' "$1" | grep -Eq '^[a-z0-9][a-z0-9._-]*$'
+  case "${1:-}" in
+    ''|*[!a-z0-9._-]*) return 1 ;;
+    [a-z0-9]*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+valid_container() {
+  case "${1:-}" in
+    ''|*[!a-z0-9._-]*) return 1 ;;
+    ag-preview-[a-z0-9]*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+valid_image() {
+  case "${1:-}" in
+    ''|*[!a-z0-9.:_-]*) return 1 ;;
+    ag-preview:[a-z0-9]*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+valid_token() {
+  case "${1:-}" in
+    ''|*[!A-Za-z0-9._-]*) return 1 ;;
+    [A-Za-z0-9]*) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 require_name() {
@@ -142,6 +170,7 @@ cmd_up() {
   fi
   valid_name "$name" || die "invalid name '$name'"
 
+  valid_name "$scenario" || die "invalid scenario '$scenario' (want [a-z0-9][a-z0-9._-]*)"
   [ -f "$SELF_DIR/fixtures/$scenario/data.tar.gz" ] || die "unknown scenario '$scenario' (no deploy/preview/fixtures/$scenario/data.tar.gz)"
 
   ensure_remote_layout
@@ -222,27 +251,28 @@ cmd_up() {
 
   token="$(ssh_run "docker exec '$container' cat /data/.preview-token 2>/dev/null || docker logs '$container' 2>&1 | sed -n 's#.*token=\([^ ]*\).*#\1#p' | head -n1")"
   [ -n "$token" ] || die "could not determine the preview boss token"
+  valid_token "$token" || die "invalid preview boss token"
 
   created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  ssh_run "cat > '$(state_path "$name")' <<EOF
-NAME=$name
-PORT=$port
-BACKEND=$backend
-CONTAINER=$container
-IMAGE=$image
-REF=$ref
-SHA=$sha
-SCENARIO=$scenario
-TOKEN=$token
-PUBLIC_URL=$public_url
-CREATED_AT=$created
-EOF
-cat > '$PREVIEW_ROOT/caddy/$name.caddy' <<EOF
-$PREVIEW_DOMAIN:$port {
-	encode zstd gzip
-	reverse_proxy 127.0.0.1:$backend
-}
-EOF"
+  state_file="$(state_path "$name")"
+  {
+    printf 'NAME=%s\n' "$name"
+    printf 'PORT=%s\n' "$port"
+    printf 'BACKEND=%s\n' "$backend"
+    printf 'CONTAINER=%s\n' "$container"
+    printf 'IMAGE=%s\n' "$image"
+    printf 'SHA=%s\n' "$sha"
+    printf 'SCENARIO=%s\n' "$scenario"
+    printf 'TOKEN=%s\n' "$token"
+    printf 'PUBLIC_URL=%s\n' "$public_url"
+    printf 'CREATED_AT=%s\n' "$created"
+  } | ssh_run "cat > '$state_file'"
+  {
+    printf '%s:%s {\n' "$PREVIEW_DOMAIN" "$port"
+    printf '\tencode zstd gzip\n'
+    printf '\treverse_proxy 127.0.0.1:%s\n' "$backend"
+    printf '}\n'
+  } | ssh_run "cat > '$PREVIEW_ROOT/caddy/$name.caddy'"
 
   ensure_caddy_import
   sync_caddy
@@ -255,9 +285,9 @@ EOF"
 preview_url() {
   st="$(ssh_run "cat '$(state_path "$1")' 2>/dev/null")" || return 1
   [ -n "$st" ] || return 1
-  token="$(printf '%s\n' "$st" | sed -n 's/^TOKEN=//p')"
-  pub="$(printf '%s\n' "$st" | sed -n 's/^PUBLIC_URL=//p')"
-  scenario="$(printf '%s\n' "$st" | sed -n 's/^SCENARIO=//p')"
+  token="$(printf '%s\n' "$st" | sed -n 's/^TOKEN=//p' | head -n1)"
+  pub="$(printf '%s\n' "$st" | sed -n 's/^PUBLIC_URL=//p' | head -n1)"
+  scenario="$(printf '%s\n' "$st" | sed -n 's/^SCENARIO=//p' | head -n1)"
   printf '%s/?token=%s&scenario=%s\n' "$pub" "$token" "$scenario"
 }
 
@@ -272,8 +302,10 @@ cmd_down() {
   done
   require_name "$name"
   ssh_run "test -f '$(state_path "$name")'" || die "no preview named '$name'"
-  container="$(ssh_run "sed -n 's/^CONTAINER=//p' '$(state_path "$name")'")"
-  image="$(ssh_run "sed -n 's/^IMAGE=//p' '$(state_path "$name")'")"
+  container="$(ssh_run "sed -n 's/^CONTAINER=//p' '$(state_path "$name")' | head -n1")"
+  image="$(ssh_run "sed -n 's/^IMAGE=//p' '$(state_path "$name")' | head -n1")"
+  valid_container "$container" || die "invalid state for '$name' (CONTAINER)"
+  valid_image "$image" || die "invalid state for '$name' (IMAGE)"
   ssh_run "docker rm -f '$container' >/dev/null 2>&1 || true
     rm -f '$(state_path "$name")' '$PREVIEW_ROOT/caddy/$name.caddy'"
   sync_caddy
@@ -285,11 +317,33 @@ cmd_down() {
 
 cmd_list() {
   ensure_remote_layout
+  # State files are data, not shell code: never source them on the Hub host.
   ssh_run "for f in '$PREVIEW_ROOT'/state/*.env; do
     [ -f \"\$f\" ] || continue
-    . \"\$f\"
-    status=\$(docker inspect -f '{{.State.Status}}' \"\$CONTAINER\" 2>/dev/null || echo missing)
-    printf '%-40s port=%s backend=%s status=%s scenario=%s\n' \"\$NAME\" \"\$PORT\" \"\$BACKEND\" \"\$status\" \"\$SCENARIO\"
+    name=\$(sed -n 's/^NAME=//p' \"\$f\" | head -n1)
+    port=\$(sed -n 's/^PORT=//p' \"\$f\" | head -n1)
+    backend=\$(sed -n 's/^BACKEND=//p' \"\$f\" | head -n1)
+    container=\$(sed -n 's/^CONTAINER=//p' \"\$f\" | head -n1)
+    scenario=\$(sed -n 's/^SCENARIO=//p' \"\$f\" | head -n1)
+    if [ -z \"\$container\" ]; then
+      status=missing
+    else
+      valid_container=0
+      case \"\$container\" in
+        ag-preview-[a-z0-9]*)
+          case \"\$container\" in
+            *[!a-z0-9._-]*) ;;
+            *) valid_container=1 ;;
+          esac
+          ;;
+      esac
+      if [ \"\$valid_container\" = 1 ]; then
+        status=\$(docker inspect -f '{{.State.Status}}' \"\$container\" 2>/dev/null || echo missing)
+      else
+        status=invalid
+      fi
+    fi
+    printf '%-40s port=%s backend=%s status=%s scenario=%s\n' \"\$name\" \"\$port\" \"\$backend\" \"\$status\" \"\$scenario\"
   done"
 }
 
@@ -314,7 +368,8 @@ cmd_logs() {
     esac
   done
   require_name "$name"
-  container="$(ssh_run "sed -n 's/^CONTAINER=//p' '$(state_path "$name")'")"
+  container="$(ssh_run "sed -n 's/^CONTAINER=//p' '$(state_path "$name")' | head -n1")"
+  valid_container "$container" || die "invalid state for '$name' (CONTAINER)"
   ssh_run "docker logs --tail 200 '$container'"
 }
 

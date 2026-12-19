@@ -97,6 +97,22 @@ still loads, but the API is closed). To hand out a preview without sharing the
 token, rotate it in the preview UI - but note the fixture token is a mock-data
 token, never a production secret.
 
+## Input and state safety
+
+- `--name` and `--scenario` are restricted to `[a-z0-9][a-z0-9._-]*`; the
+  scenario must also name an existing `fixtures/<scenario>/data.tar.gz`.
+  `--pr` is resolved to a commit SHA with `git rev-parse`, and the raw ref is
+  no longer stored in the state file.
+- State files (`$PREVIEW_ROOT/state/<name>.env`) are parsed as data line by
+  line, never sourced. `CONTAINER`/`IMAGE` read from a state file are validated
+  before Docker sees them, and the boss token read from the container must be
+  token-shaped (`[A-Za-z0-9][A-Za-z0-9._-]*`).
+- State and Caddy files are written over stdin (not through an unquoted remote
+  here-document), so the Hub host shell does not interpret their values.
+- `make test-preview` (also part of `make check`) runs the regression suite in
+  `test/preview/preview_test.sh`. It uses stubbed `ssh`/`docker`/`caddy`/`curl`/
+  `ss`/`go` and a temporary `PREVIEW_ROOT`; it never contacts the Hub host.
+
 ## Risks / rollback
 
 - Caddy change is one `import` line; the original file is backed up as

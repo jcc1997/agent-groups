@@ -14,6 +14,7 @@
 - **R1**（PR #9）：五 runtime × 8 阶段 Manager-visible conformance。
 - **G3 本地验证入口切片**（LEAD-20261220-03，2026-12-20）：`make check` 纳入 web `pnpm test:unit`；新增 `test-web`/`test-contract`/`test-distributed`/`test-race`/`verify`；说明见 [ci.md](ci.md)。**未完成**：G1 `ci.yml`、`release.yml` 接入 `make verify`/同 SHA 门禁、远端 required checks。
 - **F4 分布式 harness 漂移修复**（LEAD-20261220-10，2026-12-20）：`test/distributed/run.mjs` F4 已改为断言产品创建时 runtime 校验——无 fake runtime 的 node4 上 `POST /agents` 返回 503 `RUNTIME_UNAVAILABLE`、无 agent 残留、node4 仍 online；保留其余生命周期与离线 node3 反例。`make test-distributed` 11 PASSED / 0 FAILED / 0 SKIPPED，`make verify` 全绿（见 [ci.md](ci.md)）。
+- **LEAD-20261220-07 preview 脚本注入修复**（2026-12-20，Round 3 换手交付，见 [lead-round3-2026-12-20.md](lead-round3-2026-12-20.md)）：`preview.sh` 不再在 Hub 主机 source state 或经未引用 heredoc 写 state；校验 `scenario`/state 字段/token；新增 `make test-preview`（8 用例）并纳入 `make check`。
 - **计划外基础修复**：SQLite 517（modernc v1.46.1 + 回归测试）、node-local tool output / retention / OpenCode ask 守卫、delivery auto-drain、node 内置 keep-awake、tool-output 内联/分页初版。
 - **合并后门禁（2026-12-18）**：`0f3a14c` 上 `make check` PR gate OK；完整 `make e2e` **40 passed (2.5m)**。
 
@@ -45,8 +46,9 @@
 ```bash
 (cd web && pnpm install --frozen-lockfile)
 (cd test/e2e && npm ci && npx playwright install chromium)
-make check                # gofmt / vet / Go 全测 / web typecheck / web 单测（64 tests）
+make check                # gofmt / vet / Go 全测 / web typecheck / web 单测（64 tests）/ preview 脚本回归
 make test-web             # 仅 cd web && pnpm test:unit（已含于 check）
+make test-preview         # 仅 bash test/preview/preview_test.sh（本地 stub；已含于 check）
 make test-contract        # ./test/architecture + ./internal/runtime TestRuntimeConformance×3 + ./internal/app TestAcceptanceContract
 make test-race            # go test -race ./internal/node ./internal/runtime/... -count=1
 make test-distributed     # make build → node test/distributed/run.mjs --strict --bin ./bin/agent-groups
@@ -55,7 +57,7 @@ make verify               # 顺序执行 check → test-contract → test-race �
 node test/distributed/delivery-windows.mjs --bin ./bin/agent-groups --timeout 25  # N1 窗口（按需追加）
 ```
 
-> G3 起 `make check` = gofmt / vet / Go 全测 / web typecheck / web `pnpm test:unit`（64 tests）；`make e2e` 现为 45 tests（含 E1 隔离 01/09/11）；`make test-distributed` 先 build 同一 SHA 的 `bin/agent-groups`，F4 漂移（LEAD-20261220-10）已修复，`make test-distributed` 11/11 通过、`make verify` 全绿。仍无 PR/main 自动 CI（G1 待做）：作者/复核人/集成人本地执行并记录命令、通过与耗时（各目标依赖、跳过语义见 [ci.md](ci.md)）。
+> G3 起 `make check` = gofmt / vet / Go 全测 / web typecheck / web `pnpm test:unit`（64 tests）；LEAD-20261220-07 起另含 `preview` 脚本回归（8 用例，本地 stub）。`make e2e` 现为 45 tests（含 E1 隔离 01/09/11）；`make test-distributed` 先 build 同一 SHA 的 `bin/agent-groups`，F4 漂移（LEAD-20261220-10）已修复，`make test-distributed` 11/11 通过、`make verify` 全绿。仍无 PR/main 自动 CI（G1 待做）：作者/复核人/集成人本地执行并记录命令、通过与耗时（各目标依赖、跳过语义见 [ci.md](ci.md)）。
 
 ## 四、合并与验收规则
 
