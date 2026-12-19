@@ -63,6 +63,12 @@ Hub 需求保存目标、边界、决策、状态和验收结论。先查重，�
 
 **当前示例（2026-12-18）**。W1、R1、A1、G2、E1、N1 已合入 main 并有复核记录（见 [self-bootstrap-case.md](self-bootstrap-case.md) §7 与 [改进计划](improvement-plan.md)）；尚未完成的是 **G1 自动回归、G3 验证/发布前串联**，以及 W3/R2–R4/A2/N2/N3 等后续（见 [改进计划](improvement-plan.md)）。下一步先让 G1 接已有命令、G3 串联 `make verify`；仍以独立复核 + 确切 SHA 证据合并，不用“首轮结束”作为放行。
 
+### 协作回复与房间成员（2026-12-19 补；prompt-v7 / m14fix9）
+
+- **先回复，后干活**：收到新请求、改派、纠正或启动指令，先在当前房间用 `room_say` 回一条“收到 + 用自己的话说的理解（必要时 Frame/下一步）”，再建 task / 开始执行；`no_reply` 只用于确实无需对外回复，不能用来跳过开工前回执。
+- **先看同房有谁**：协调 / 交接 / 催办前先调 `room_members`（默认当前房间；仅房间成员可查，返回角色、显示名、agentId 状态；归档/left 如实显示）或 `whoami.currentRoomMembers`；用 `room_say` 点名相关成员的 `agentId` 直接沟通 / handoff，不默认让 Boss 逐 @ 转达；涉及自己角色 / 工作 / handoff 的消息即使没 @ 也应回复，无关消息可 `no_reply`。
+- **技能已更新**：`managing-up` 已含 `decision-first` 与 `in-your-own-words` 原文；固定协作流程已含 `<Reply first, then work>`、同房成员、`requirement_owner` 与禁止重复单绕行规则。线上 `skills.managing-up` 已显式同步；旧 session 需重启或新 session 才会加载 `prompt-v7`。
+
 ## 4. 新执行人首次开工
 
 0. **先验收项目 Playbook（开工前置）**：先读当前项目 Playbook（`docs/engineering/playbook.md`、项目级指引与项目知识），逐项判断它是否真实存在、与当前仓库/流程一致，以及是否足以支撑本轮的 **Frame / Brief / Swarm / Handback / Rollup**：目标与验收、谁决定、写入边界与 worktree、测试与质量门、独立复核、阻塞与升级、发布与数据边界。缺项、过期或只有空模板时，Leader 先向 Boss 提出具体补全建议（缺哪节、谁补、何时生效），不要靠口头默契或静默自创流程；可先用低风险小需求验证，但把 Playbook gap 单独记录并在 Rollup 报出。**本条不追溯既往；从生效后的下一轮/下一位 Leader 开始执行。**

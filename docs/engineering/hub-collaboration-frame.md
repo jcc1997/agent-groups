@@ -1,6 +1,6 @@
 # Hub 协作问题调查与 Frame（2026-12-19 草案）
 
-> 状态：**Boss 已用 `/decision-first` 采纳并开工**（2026-12-19）。§1–§2 为当时只读调查证据（描述修复前行为，保留为历史）；决策与落地进度见 §3。
+> 状态：**已落地并部署**（2026-12-19；`v1.0.1-m14fix9`，PR #19/#20/#21 均已合并；prompt-v7/`room_members`/owner 权限已上线验证）。§1–§2 为当时只读调查证据（描述修复前行为，保留为历史）；决策与落地证据见 §3。
 > 对象：Hub 上 leader / secretary / niuma 的多 Agent 协作（房间沟通、需求归属权限、技能与提示层）。
 > 观察窗口：2026-12-19 02:51–03:13Z（10:51–11:13 CST）新 leader `young-zoe` · Curious Mason 的房间与需求事件；辅以当前 Hub API/MCP/DB、Mac node 日志、内置 skill/prompt。
 
@@ -169,6 +169,6 @@
 
 - **“正在工作”/`inFlight`**：只按被明确标记的工作（`status=in_progress` 的 task）判定；`ownerRunning` 仅展示/审计，不再算 in-flight、不触发保护。PR #20（`inFlight` + owner 权限纠偏）已合并 `0215816`；PR #19（macOS keychain 修复）已合并 `b13a73d`。
 - **owner 权限**：非 in-flight 需求（含 active-other / unowned / stale）leader 可 claim（归自己）/transfer（active leader）/release，secretary 可 claim/transfer/release；in-flight active-other 仅 owner 本人或 Boss override，非 owner leader/secretary 对 7 个 MCP 工具继续 FORBIDDEN；`requirement_update` 收到 `ownerAgentId` 明确 BAD_ARG 提示用 `requirement_owner`（不再静默忽略）。A1 验收契约/不自动清理现有 duplicate/cancelled 数据不变。
-- **技能/协作规范（F1/F3/F4）**：PR #21（`managing-up` 两段原文、`prompt-v7` 先回复后干活、`room_members`/`whoami` 成员可见、peer 协作/`requirement_owner` 指引、工具面 67）已提交，独立复核后合并；线上 `skills.managing-up` 需显式同步，新 session/重启才加载 `prompt-v7`。
-- **文档同步**：本 Frame 与 Playbook 已更新；`docs/architecture.md`/`docs/collaboration.md` 的旧 inFlight 描述随 PR #21/合并后 lead 清理；项目知识 playbook 与线上 skill 在最终部署前同步。
-- **部署/验证**：本文件更新时生产仍 `v1.0.1-m14fix8`；合并完成后统一构建/部署下一版本并验证 Mac node 无钥匙串弹窗、`prompt-v7` 注入、room_members/owner 权限真实回放。现有 `req_...004413` cancelled 与 `req_...6896d821` 保持不改（产品/运维后续决定）。
+- **技能/协作规范（F1/F3/F4）**：PR #21 已合并 `8616267`（`managing-up` 两段原文、`prompt-v7` 先回复后干活、`room_members`/`whoami` 成员可见、peer 协作/`requirement_owner` 指引、工具面 67；reviewer 确认 40 E2E/merged-tree 验证，team-ui 失败为预存 race，已另开单）。线上 `skills.managing-up` 已显式同步（备份 `hub-pre-managing-up-20261219T042831Z.db`）；restart idle leaders/secretary/niuma 后 `prompt/system.md` 与 `/prompt-preview` 均验证 `prompt-v7` + `Reply first, then work` + `room_members` + `decision-first` + `in-your-own-words`；MCP 实测 67 工具含 `room_members`。
+- **文档同步**：`docs/architecture.md`/`docs/collaboration.md` 旧 inFlight 描述已随 PR #21 更新；Playbook 与 Frame 已更新；Hub 项目知识 `playbook.md` 已同步为 v2.2（10945 bytes，含 owner 改派/先回复/room_members/prompt-v7/keychain 口径）；PR #19 低优先 docs/注释 follow-ups 仍留 backlog。
+- **部署/验证（2026-12-19 12:29–12:36 CST）**：构建并部署 **`v1.0.1-m14fix9`**（Hub/VM node/Mac node 全部 m14fix9；Mac node 12:32:46 自动更新成功，清理旧重复 `caffeinate` helper，保留单个）；Hub/VM/Mac node 在线兼容；无残留 `git-credential-osxkeychain`/`git-remote-https` 进程；`prompt/system.md` 已切换 prompt-v7；owner 投影实测无 task/已完成 task 的需求 `inFlight=false`（`ownerRunning` 仅展示）；5 个 error niuma 已依次重启恢复 idle 并加载 prompt-v7。现有 `req_...004413` cancelled 与 `req_...6896d821` 保持不改（产品/运维后续决定）。
