@@ -4,6 +4,8 @@ export interface TabItem {
   label: string
   badge?: string
   alert?: boolean
+  /** Accessible name override (e.g. include the unread count). */
+  ariaLabel?: string
   children?: { id: string; label: string }[]
 }
 
@@ -31,6 +33,7 @@ const props = defineProps<{
           :class="{ active: item.id === props.modelValue }"
           role="tab"
           :aria-selected="item.id === props.modelValue"
+          :aria-label="item.ariaLabel"
           @click="props.onSelect(item.id)"
         >{{ item.label }}</button>
         <div v-if="item.id === props.modelValue" class="nested-tabs__secondary">
@@ -53,8 +56,9 @@ const props = defineProps<{
         :class="{ active: item.id === props.modelValue }"
         role="tab"
         :aria-selected="item.id === props.modelValue"
+        :aria-label="item.ariaLabel"
         @click="props.onSelect(item.id)"
-      >{{ item.label }}</button>
+      >{{ item.label }}<span v-if="item.badge" class="tab-badge" :class="{ alert: item.alert }">{{ item.badge }}</span></button>
     </template>
   </div>
 
@@ -66,6 +70,7 @@ const props = defineProps<{
       :class="{ active: item.id === props.modelValue }"
       role="tab"
       :aria-selected="item.id === props.modelValue"
+      :aria-label="item.ariaLabel"
       @click="props.onSelect(item.id)"
     >{{ item.label }}<span v-if="item.badge" class="tab-badge" :class="{ alert: item.alert }">{{ item.badge }}</span></button>
   </div>

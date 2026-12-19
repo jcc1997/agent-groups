@@ -23,6 +23,7 @@ import Avatar from './ui/Avatar.vue'
 import Button from './ui/Button.vue'
 import ErrorBanner from './ui/ErrorBanner.vue'
 import PageHeader from './ui/PageHeader.vue'
+import UnreadPill from './ui/UnreadPill.vue'
 
 /**
  * Global meetings list (`/meetings`): 待你确认 → 进行中 → 已结束.
@@ -89,12 +90,22 @@ function lastDiscussion(meeting: Meeting): string {
   return '会议已开始'
 }
 
+/** Unread room messages for a meeting entry (same boss cursor as the nav dot). */
+function unreadOf(meeting: Meeting): number {
+  return rooms.unreadOf(meeting.roomId)
+}
+
 /** Fetch the newest message previews for open meeting rooms (once per room). */
 function ensureOpenPreviews(): void {
+  // Wait for room summaries: an unread room must never be "read" by a preview.
+  if (!rooms.allRoomsLoaded) return
   for (const meeting of openMeetings.value) {
     const roomId = meeting.roomId
     if (!roomId || previewRequested.has(roomId)) continue
     if (rooms.loadingMessages[roomId]) continue
+    // GET messages advances the boss read cursor, which would clear the entry's
+    // red dot. Keep the dot; the tile shows "N 条未读" instead of a preview.
+    if (unreadOf(meeting) > 0) continue
     previewRequested.add(roomId)
     if (!rooms.messagesOf(roomId).length) void rooms.loadMessages(roomId, { limit: 100 })
   }
@@ -180,7 +191,7 @@ function retry(): void {
 }
 
 watch(
-  () => openMeetings.value.map((meeting) => `${meeting.id}:${meeting.roomId || ''}`).join('|'),
+  () => `${openMeetings.value.map((meeting) => `${meeting.id}:${meeting.roomId || ''}`).join('|')}|${rooms.allRoomsLoaded}`,
   () => ensureOpenPreviews(),
   { immediate: true },
 )
@@ -192,6 +203,7 @@ onMounted(() => {
   void agents.load()
   void projects.loadProjects()
   void secretary.load()
+  void rooms.loadAllRooms()
   ensureOpenPreviews()
   restoreScroll()
 })
@@ -267,11 +279,15 @@ onMounted(() => {
             data-testid="meeting-row"
             :data-meeting-id="meeting.id"
             :data-status="meeting.status"
+            :data-unread="unreadOf(meeting) > 0 ? 'true' : undefined"
             @click="openMeeting(meeting)"
           >
-            <span class="meeting-tile-top"><span class="meeting-time">{{ meeting.createdAt }}</span></span>
+            <span class="meeting-tile-top">
+              <span class="meeting-time">{{ meeting.createdAt }}</span>
+              <UnreadPill v-if="unreadOf(meeting) > 0" :count="unreadOf(meeting)" test-id="meeting-unread" />
+            </span>
             <span class="meeting-tile-title">{{ meeting.title }}</span>
-            <span class="meeting-tile-desc">{{ lastDiscussion(meeting) }}</span>
+            <span class="meeting-tile-desc">{{ unreadOf(meeting) > 0 ? `${unreadOf(meeting)} 条未读消息` : lastDiscussion(meeting) }}</span>
             <span class="meeting-tile-foot">
               <span class="meeting-people">
                 <span v-for="id in meeting.participantIds" :key="id" class="meeting-avatar">

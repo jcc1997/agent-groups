@@ -69,6 +69,7 @@ export function normalizeRoom(payload: unknown): Room {
       undefined,
     title: pickString(record, 'title', 'name', 'subject'),
     latestSeq: pickNumber(record, 'latestSeq', 'latest_seq', 'lastSeq', 'last_seq', 'seq') ?? 0,
+    unreadCount: pickNumber(record, 'unreadCount', 'unread_count') ?? undefined,
     members: normalizeMembers(record),
     meeting: normalizeMeeting(pick(record, 'meeting')),
     requirementId: pickString(record, 'requirementId', 'requirement_id'),
@@ -201,7 +202,11 @@ function normalizeRoomSummary(entry: unknown): Room {
   const nested = asRecord(pick(record, 'room'))
   if (Object.keys(nested).length) {
     const room = normalizeRoom(nested)
-    return { ...room, latestSeq: pickNumber(record, 'latestSeq', 'latest_seq') ?? room.latestSeq }
+    return {
+      ...room,
+      latestSeq: pickNumber(record, 'latestSeq', 'latest_seq') ?? room.latestSeq,
+      unreadCount: pickNumber(record, 'unreadCount', 'unread_count') ?? room.unreadCount,
+    }
   }
   return normalizeRoom(entry)
 }
@@ -230,6 +235,7 @@ export async function getRoom(id: string): Promise<Room> {
   return {
     ...base,
     latestSeq: latestSeq ?? base.latestSeq,
+    unreadCount: pickNumber(record, 'unreadCount', 'unread_count') ?? base.unreadCount,
     members: memberIds.length ? memberIds : base.members,
     agentId: base.agentId ?? agentId,
   }

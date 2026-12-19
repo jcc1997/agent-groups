@@ -11,7 +11,7 @@ import ConfirmHost from './components/ui/ConfirmHost.vue'
 import ToastHost from './components/ui/ToastHost.vue'
 import { onUnauthorized } from './api/client'
 import { useViewport } from './composables/useViewport'
-import { routeMeta, routePath, viewRouteFromRouter } from './router'
+import { routeMeta, routePath, viewRouteFromRouter, type NavSection } from './router'
 import { useAgentsStore } from './stores/agents'
 import { useEventsStore } from './stores/events'
 import { useMeetingsStore } from './stores/meetings'
@@ -73,6 +73,20 @@ const bossSiteText = computed(() => sites.bossSiteText)
 const runtimeSummary = computed(() => `${metaStore.readyRuntimeCount} / ${metaStore.runtimes.length}`)
 const dataDir = computed(() => metaStore.dataDir || '—')
 const connected = computed(() => events.status === 'live' || events.status === 'connecting' || events.status === 'idle')
+
+/**
+ * Nav red dots aggregate the room unread projection: a section lights up while
+ * any of its rooms still has messages after the boss read cursor.
+ */
+const navUnread = computed<Partial<Record<NavSection, boolean>>>(() => {
+  const out: Partial<Record<NavSection, boolean>> = {}
+  for (const room of Object.values(rooms.roomsById)) {
+    if (rooms.unreadOf(room.id) <= 0) continue
+    if (room.kind === 'meeting') out.meetings = true
+    else if (room.kind !== 'office') out.leaders = true
+  }
+  return out
+})
 
 /* -------------------------------------------------------------------------- */
 /* Mobile page-stack context                                                   */
@@ -183,6 +197,8 @@ async function ensureShellData(): Promise<void> {
     meetings.load(),
     secretary.load(),
     projects.loadProjects(),
+    // Room summaries carry the boss unread projection used by nav / room entries.
+    rooms.loadAllRooms(),
   ])
 }
 
@@ -349,6 +365,7 @@ function openSettings(): void {
         :connected="connected"
         :runtime-summary="runtimeSummary"
         :data-dir="dataDir"
+        :unread="navUnread"
         :on-site-panel="openSitePanel"
         :on-theme="toggleTheme"
         :on-settings="openSettings"
@@ -371,6 +388,7 @@ function openSettings(): void {
         :on-search="openSearch"
         :on-navigate="go"
         :dark="ui.dark"
+        :unread="navUnread"
       >
         <RouteContent :route="viewRoute" :mobile="true" :on-navigate="go" />
       </MobileShell>

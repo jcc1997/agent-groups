@@ -121,6 +121,12 @@ export const useEventsStore = defineStore('events', () => {
         rooms.applyIncomingMessage(event.data)
         // Refresh list previews / unread counts / lastCard (leader list derives from agents).
         void agents.load(true)
+        // The Secretary row derives from GET /secretary; mirror the room unread
+        // projection so the boss-room entry updates live without a refetch.
+        const roomId =
+          pickString(event.data, 'roomId', 'room_id') ??
+          pickString(asRecord(pick(event.data, 'message')), 'roomId', 'room_id')
+        if (roomId && roomId === secretary.roomId) secretary.setUnreadCount(rooms.unreadOf(roomId))
         // A meeting_request card may arrive before/after meeting.created; refresh list quietly.
         const message = asRecord(pick(event.data, 'message'))
         if (pickString(message, 'kind', 'kindRaw') === 'meeting_request') void meetings.load(true)

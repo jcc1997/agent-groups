@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import type { PageProps, Leader, RoomKind } from '../../types'
 import { useLeaderRoom } from '../../composables/useLeaderRoom'
-import { leaderPresence, leaderPresenceLabel, roomLabel } from '../../lib/leader'
+import { leaderPresence, leaderPresenceLabel } from '../../lib/leader'
 import {
   bossSiteKind,
   buildLeaderViews,
@@ -170,7 +170,7 @@ function createSecretary(): void {
 const {
   isConfig,
   room: roomKind,
-  rooms: roomTabs,
+  roomTabItems,
   acceptanceRoomId,
   currentRoomId,
   currentMessages,
@@ -362,7 +362,7 @@ const replyTarget = computed(() => {
           <div v-if="!isConfig" class="room-tabs-row">
             <Tabs
               variant="nested"
-              :items="roomTabs.map((r) => ({ id: r, label: roomLabel(r) }))"
+              :items="roomTabItems"
               :model-value="roomKind"
               :on-select="(id) => navigateRoom(id as RoomKind)"
             />

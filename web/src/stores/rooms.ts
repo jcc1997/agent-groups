@@ -28,6 +28,12 @@ export const useRoomsStore = defineStore('rooms', () => {
   const roomIdsByAgent = ref<Record<string, string[]>>({})
   const messagesByRoom = ref<Record<string, ChatMessage[]>>({})
   const latestSeqByRoom = ref<Record<string, number>>({})
+  // Boss unread per room. Seeded from the room summary projection and kept
+  // live from SSE; reading a room (GET messages advances the boss cursor) clears it.
+  const unreadByRoom = ref<Record<string, number>>({})
+  const allRoomsLoaded = ref(false)
+  const allRoomsLoading = ref(false)
+  const allRoomsError = ref('')
   const loadingRoom = ref<Record<string, boolean>>({})
   const loadingMessages = ref<Record<string, boolean>>({})
   const roomError = ref<Record<string, string>>({})
@@ -43,10 +49,27 @@ export const useRoomsStore = defineStore('rooms', () => {
     return latestSeqByRoom.value[roomId] ?? 0
   }
 
+  /** Unread count for a room entry: local live value, else the API summary. */
+  function unreadOf(roomId: string | undefined): number {
+    if (!roomId) return 0
+    const local = unreadByRoom.value[roomId]
+    if (typeof local === 'number') return local
+    return roomsById.value[roomId]?.unreadCount ?? 0
+  }
+
+  function setUnread(roomId: string, count: number): void {
+    if (!roomId) return
+    unreadByRoom.value[roomId] = Math.max(0, count)
+  }
+
   function upsertRoom(room: Room): void {
     if (!room.id) return
     const existing = roomsById.value[room.id]
     roomsById.value[room.id] = existing ? { ...existing, ...room } : room
+    // Seed the live unread entry once; local reads/SSE deltas win afterwards.
+    if (typeof room.unreadCount === 'number' && unreadByRoom.value[room.id] === undefined) {
+      unreadByRoom.value[room.id] = Math.max(0, room.unreadCount)
+    }
     const owner = room.agentId
     if (owner) {
       const ids = roomIdsByAgent.value[owner] ?? (roomIdsByAgent.value[owner] = [])
@@ -65,13 +88,14 @@ export const useRoomsStore = defineStore('rooms', () => {
     if (seq > latestSeqOf(roomId)) latestSeqByRoom.value[roomId] = seq
   }
 
-  function mergeMessage(roomId: string, message: Message): void {
+  /** Merge one message; returns true only when it appended a new room entry. */
+  function mergeMessage(roomId: string, message: Message): boolean {
     const list = messagesByRoom.value[roomId] ?? (messagesByRoom.value[roomId] = [])
     const idIndex = list.findIndex((item) => item.id === message.id && !item.pending && !item.failed)
     if (idIndex >= 0) {
       list.splice(idIndex, 1, { ...list[idIndex], ...message, pending: false, failed: false, errorText: undefined })
       noteLatestSeq(roomId, message.seq)
-      return
+      return false
     }
     const incomingClientRequestId = message.clientRequestId
     const pendingIndex = incomingClientRequestId
@@ -86,12 +110,13 @@ export const useRoomsStore = defineStore('rooms', () => {
     if (pendingIndex >= 0) {
       list.splice(pendingIndex, 1, { ...message, clientRequestId: message.clientRequestId })
       noteLatestSeq(roomId, message.seq)
-      return
+      return false
     }
-    if (!message.id) return
+    if (!message.id) return false
     list.push({ ...message })
     sortMessages(list)
     noteLatestSeq(roomId, message.seq)
+    return true
   }
 
   async function loadAgentRooms(agentId: string, force = false): Promise<Room[]> {
@@ -110,6 +135,23 @@ export const useRoomsStore = defineStore('rooms', () => {
       return roomsOf(agentId)
     } finally {
       agentRoomsLoading.value[agentId] = false
+    }
+  }
+
+  async function loadAllRooms(force = false): Promise<Room[]> {
+    if (allRoomsLoaded.value && !force) return Object.values(roomsById.value)
+    allRoomsLoading.value = true
+    allRoomsError.value = ''
+    try {
+      const list = await listRooms()
+      for (const room of list) upsertRoom(room)
+      allRoomsLoaded.value = true
+      return list
+    } catch (cause) {
+      allRoomsError.value = errorMessage(cause)
+      return Object.values(roomsById.value)
+    } finally {
+      allRoomsLoading.value = false
     }
   }
 
@@ -147,6 +189,8 @@ export const useRoomsStore = defineStore('rooms', () => {
         page.latestSeq,
         ...page.messages.map((message) => message.seq),
       )
+      // GET messages advanced the boss read cursor to the room's latest seq.
+      setUnread(roomId, 0)
       return page
     } catch (cause) {
       messagesError.value[roomId] = errorMessage(cause)
@@ -166,7 +210,12 @@ export const useRoomsStore = defineStore('rooms', () => {
       pickString(data, 'roomId', 'room_id') ?? pickString(pick(data, 'message') as Record<string, unknown>, 'roomId', 'room_id')
     const rawMessage = pick(data, 'message') ?? pick(data, 'msg')
     if (!roomId || !rawMessage) return
-    mergeMessage(roomId, normalizeMessage(rawMessage))
+    const message = normalizeMessage(rawMessage)
+    const isNew = mergeMessage(roomId, message)
+    // The boss's own messages advance the boss cursor server-side; everything
+    // else raises the room entry counter until the room is read.
+    if (!isNew || message.author === 'boss' || message.authorKind === 'boss') return
+    setUnread(roomId, unreadOf(roomId) + 1)
   }
 
   function applyRoomUpdate(data: Record<string, unknown>): void {
@@ -300,6 +349,9 @@ export const useRoomsStore = defineStore('rooms', () => {
       list.splice(index, 1, { ...message, clientRequestId: message.clientRequestId ?? clientRequestId })
       sortMessages(list)
       noteLatestSeq(roomId, message.seq)
+      // A room-level send advances the boss cursor server-side: the entry is
+      // read up to this message, so the room unread projection clears too.
+      if (!message.threadRootId) setUnread(roomId, 0)
       return
     }
     const local = list[index]
@@ -339,6 +391,10 @@ export const useRoomsStore = defineStore('rooms', () => {
     roomIdsByAgent.value = {}
     messagesByRoom.value = {}
     latestSeqByRoom.value = {}
+    unreadByRoom.value = {}
+    allRoomsLoaded.value = false
+    allRoomsLoading.value = false
+    allRoomsError.value = ''
     roomError.value = {}
     messagesError.value = {}
     agentRoomsError.value = {}
@@ -349,6 +405,10 @@ export const useRoomsStore = defineStore('rooms', () => {
     roomIdsByAgent,
     messagesByRoom,
     latestSeqByRoom,
+    unreadByRoom,
+    allRoomsLoaded,
+    allRoomsLoading,
+    allRoomsError,
     loadingRoom,
     loadingMessages,
     roomError,
@@ -357,8 +417,11 @@ export const useRoomsStore = defineStore('rooms', () => {
     agentRoomsError,
     messagesOf,
     latestSeqOf,
+    unreadOf,
+    setUnread,
     roomsOf,
     upsertRoom,
+    loadAllRooms,
     loadAgentRooms,
     loadRoom,
     loadMessages,
