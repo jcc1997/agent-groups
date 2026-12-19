@@ -679,6 +679,7 @@ onMounted(() => {
             <BoardWorkspace
               :requirement-id="requirementId || undefined"
               :board-title="boardTitle"
+              :room-id="roomId"
               :view="boardView"
               :readonly="closed"
               :discussion-only="discussionOnly"

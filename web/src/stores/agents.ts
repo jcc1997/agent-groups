@@ -4,6 +4,7 @@ import { createAgent, listAgents, normalizeAgent, startAgent, stopAgent } from '
 import { errorMessage } from '../api/client'
 import { asRecord, pick, pickString } from '../api/normalize'
 import type { Agent, CreateAgentInput } from '../api/types'
+import { useWorkingStore } from './working'
 
 export const useAgentsStore = defineStore('agents', () => {
   const agents = ref<Agent[]>([])
@@ -32,7 +33,12 @@ export const useAgentsStore = defineStore('agents', () => {
     loading.value = true
     error.value = ''
     try {
-      agents.value = await listAgents()
+      const requestedAt = Date.now()
+      const list = await listAgents()
+      agents.value = list
+      // H3: reload/reconnect restores the working pill from the hub's
+      // read-only projection only (never inferred from a persisted status).
+      useWorkingStore().reconcileAgents(list, requestedAt)
       loaded.value = true
       return agents.value
     } catch (cause) {

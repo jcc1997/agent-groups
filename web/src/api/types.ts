@@ -112,6 +112,10 @@ export interface Agent {
   currentRoom?: { id: string; kind: string; title?: string }
   /** Read-only current room from GET /agents/{id} (lead ruling Q2). */
   currentRoomId?: string
+  /** H3 read-only working indicator projection (server in-memory turn state; never persisted). */
+  working?: boolean
+  workingRoomId?: string
+  workingSince?: string
   /** Boss-visible room id: leader=direct room, niuma=team room (kind=work). */
   roomId?: string
   effectiveConfig?: EffectiveAgentConfig

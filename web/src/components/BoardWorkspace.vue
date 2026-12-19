@@ -13,6 +13,7 @@ import BoardContent from './room/BoardContent.vue'
 import MeetingDesktop from './room/MeetingDesktop.vue'
 import MeetingMedium from './room/MeetingMedium.vue'
 import MeetingMobile from './room/MeetingMobile.vue'
+import WorkingIndicator from './room/WorkingIndicator.vue'
 
 /**
  * Meeting workspace: read-only requirement board + discussion (Stage 4 D).
@@ -33,6 +34,8 @@ const props = withDefaults(
   defineProps<{
     /** Linked requirement id → `GET /api/v1/boards/{requirementId}` (never fetched for discussion-only). */
     requirementId?: string
+    /** Meeting room id (H3: scopes the transient working indicator, never a message). */
+    roomId?: string
     /** Board header title (usually the requirement title). */
     boardTitle?: string
     /** Mobile panel from the meeting route (`board` | `chat`); desktop and medium show both panes. */
@@ -167,6 +170,7 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
         </div>
         <p v-else-if="!messages.length" class="meeting-chat-empty">还没有讨论消息。</p>
         <MessageList v-else :messages="messages" />
+        <WorkingIndicator v-if="props.roomId" :room-id="props.roomId" />
         <div v-if="failedMessages.length" class="meeting-send-failed" role="alert">
           <p class="meeting-send-failed-title">消息发送失败，请重试。</p>
           <div v-for="item in failedMessages" :key="item.id" class="meeting-send-failed-row">
@@ -193,6 +197,7 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
     v-else-if="size === 'large'"
     :requirement-id="props.requirementId"
     :board-title="props.boardTitle"
+    :room-id="props.roomId"
     :messages="messages"
     :messages-loading="props.messagesLoading"
     :messages-error="props.messagesError"
@@ -214,6 +219,7 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
     v-else-if="size === 'medium'"
     :requirement-id="props.requirementId"
     :board-title="props.boardTitle"
+    :room-id="props.roomId"
     :messages="messages"
     :messages-loading="props.messagesLoading"
     :messages-error="props.messagesError"
@@ -238,6 +244,7 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
     :view="props.view || 'board'"
     :requirement-id="props.requirementId"
     :board-title="props.boardTitle"
+    :room-id="props.roomId"
     :messages="messages"
     :messages-loading="props.messagesLoading"
     :messages-error="props.messagesError"

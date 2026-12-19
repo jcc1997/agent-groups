@@ -147,6 +147,11 @@ type App struct {
 	turnsMu sync.Mutex
 	turns   map[string]*turnState
 
+	// working is the ephemeral H3 in-room working/thinking indicator state
+	// (agent.working SSE); never persisted into messages or the DB.
+	workingMu sync.Mutex
+	working   map[string]workingState
+
 	// lastErrors is the last runtime/spawn failure per agent (diagnostic
 	// projection; cleared on the next healthy ready/turn). See last_error.go.
 	lastErrMu  sync.Mutex
@@ -217,6 +222,7 @@ func New(d Deps) *App {
 		inflight:             map[string]map[string]bool{},
 		nodeConns:            map[string]NodeConnection{},
 		turns:                map[string]*turnState{},
+		working:              map[string]workingState{},
 		e2eFakeRuntime:       os.Getenv("AG_E2E_FAKE_RUNTIME") == "1",
 		pendingWake:          make(chan struct{}, 1),
 		pendingTracked:       map[string]bool{},

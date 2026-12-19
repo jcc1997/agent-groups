@@ -8,6 +8,7 @@ import Button from '../ui/Button.vue'
 import Composer from '../ui/Composer.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import MessageList from './MessageList.vue'
+import WorkingIndicator from './WorkingIndicator.vue'
 
 /**
  * Mobile (≤720) meeting workspace: the route picks the panel — `board` shows
@@ -18,6 +19,7 @@ const props = defineProps<{
   view: BoardViewKind
   requirementId?: string
   boardTitle?: string
+  roomId?: string
   messages: ChatMessage[]
   messagesLoading?: boolean
   messagesError?: string
@@ -67,6 +69,7 @@ const failedMessages = computed(() => props.messages.filter((message) => message
       </div>
       <p v-else-if="!props.messages.length" class="meeting-chat-empty">还没有讨论消息。</p>
       <MessageList v-else :messages="props.messages" />
+      <WorkingIndicator v-if="props.roomId" :room-id="props.roomId" />
 
       <div v-if="failedMessages.length" class="meeting-send-failed" role="alert">
         <p class="meeting-send-failed-title">消息发送失败，请重试。</p>

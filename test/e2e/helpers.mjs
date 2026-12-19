@@ -578,6 +578,9 @@ export async function startIsolatedHub(options = {}) {
         ...process.env,
         AG_E2E_FAKE_RUNTIME: '1',
         AG_NODE_WORKSPACE_ROOT: workspaceDir,
+        // Optional per-instance test overrides (e.g. AG_FAKE_TURN_HOLD_MS for
+        // deterministic H3 working-indicator observation); never shared-hub env.
+        ...(options.env && typeof options.env === 'object' ? options.env : {}),
       },
     });
     record.pid = hub.pid;

@@ -352,7 +352,7 @@ func (a *App) RoomVisibleToBoss(ctx context.Context, roomID string) (bool, error
 // boss stream (lead ruling Q3); events without a roomId pass through.
 func (a *App) BossEventVisible(typ string, data json.RawMessage) bool {
 	switch typ {
-	case "message.created", "message.updated", "room.updated", "room.closed", "delivery.failed":
+	case "message.created", "message.updated", "room.updated", "room.closed", "delivery.failed", EventAgentWorking:
 	default:
 		return true
 	}
