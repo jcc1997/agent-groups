@@ -100,10 +100,11 @@ Boss 让我接手 Agent Groups，按 [BIBLE](../../BIBLE.md) 和[当前战略](.
 | LEAD-20261220-04 | G1 自动回归 CI workflow（PR gate / main verify） | lead（既有 P0 待办） | 待认领（第 3 轮候选） | open |
 | LEAD-20261220-05 | 线上 29 条 open 需求 25 条无主、1 条 30h+ 无主 in_progress 任务；需 Hub 写入口的人认领/清理 | lead（00:11 直查发现） | 待有 Hub 入口的人 | open（需 Boss 授权/入口） |
 | LEAD-20261220-06 | 真实使用回看未做（部署后 0 消息；到窗口需按 hub-flow frame §3–§7 回看 H1/H2/H3/P1/H4） | lead | 待有 Hub 入口的人（Boss/Secretary） | open（窗口到点） |
-| LEAD-20261220-07 | **[High] `preview.sh` 命令注入面**：`--pr` 的 ref/`SCENARIO` 写入 state 文件后，`list` 用 `. "$f"` 在 Hub 主机（root）执行 → git ref 含 `$()`/反引号即可注入（PR #28 引入） | `niuma-audit`（团队自主发现） | lead 定级 **High**（优先于其它 open 候选）、待认领（第 3 轮） | open |
-| LEAD-20261220-08 | **[Medium] H4 直批无终态守卫**：对已 cancelled/closed 需求的残留待验收卡点「通过」会把需求改回 accepted 并重写 closedAt（旧 room approve 同样有缺口；语义需产品裁决） | `niuma-audit` | 待裁决（Boss/Leader 语义选择） | open |
+| LEAD-20261220-07 | **[High] `preview.sh` 命令注入面**：`--pr` 的 ref/`SCENARIO` 写入 state 文件后，`list` 用 `. "$f"` 在 Hub 主机（root）执行 → git ref 含 `$()`/反引号即可注入（PR #28 引入） | `niuma-audit`（团队自主发现） | **已解决**：继任 Leader 交付 PR #33 合并 `21c2411`（候选 `375f6e1`；reviewer-su → APPROVE WITH FOLLOW-UPS，Low follow-ups 已修；审计描述更新：注入其实在 `up` 的未引用 heredoc 即发生，见 §7.7） | **已解决**（PR #33 合并 `21c2411`） |
+| LEAD-20261220-08 | **[Medium] H4 直批无终态守卫**：对已 cancelled/closed 需求的残留待验收卡点「通过」会把需求改回 accepted 并重写 closedAt（旧 room approve 同样有缺口；语义需产品裁决） | `niuma-audit` | **需 Boss 产品语义裁决**（是否拒绝/保留终态） | open |
 | LEAD-20261220-09 | **[Low] 旧 `/rooms/acceptance/:id` 重定向丢 query**（含一次性 `?token=`；`router.ts` 未像 meeting 重定向那样带 `to.query`） | `niuma-audit` | 待认领 | open |
-| LEAD-20261220-10 | **`test/distributed` F4 与产品创建时 runtime 校验漂移**：`70e5b22` 起无该 runtime 的节点创建即 503 `RUNTIME_UNAVAILABLE`，旧 harness F4 仍期待创建成功、只 `/start` 报 503 → `make test-distributed`/`make verify` 红（基线 56e905d 既有，非 G3 引入） | `niuma-g3`（执行中自主发现） | `niuma-g3`（已指派 follow-up） | 进行中 |
+| LEAD-20261220-10 | **`test/distributed` F4 与产品创建时 runtime 校验漂移**：`70e5b22` 起无该 runtime 的节点创建即 503 `RUNTIME_UNAVAILABLE`，旧 harness F4 仍期待创建成功、只 `/start` 报 503 → `make test-distributed`/`make verify` 红（基线 56e905d 既有，非 G3 引入） | `niuma-g3`（执行中自主发现） | **已解决**：PR #34 合并 `6f2f33c`（候选 `6e29f5c`；reviewer-g3 → APPROVE WITH FOLLOW-UPS；候选 375f6e1 上 `make verify` exit 0） | **已解决**（PR #34 合并 `6f2f33c`） |
+| LEAD-20261220-11 | F4 移除旧的 start-time `RUNTIME_UNAVAILABLE` 断言后，创建后能力刷新仍可达的 start-time guard（internal/app/nodes.go StartAgent 路径）缺专用单测 | `reviewer-g3`（复核中发现） | 待认领 | open |
 
 > 说明：LEAD-01/02 是团队子代理自主发现并已解决的流程记录类 Issue；LEAD-03 来自既有计划而非自主发现。CP1 的「至少一项团队自主发现的 Issue 得到解决」由独立审视者判定是否成立，我不自行认定；如有产品类新发现（`niuma-audit` 输出）会补进本表。
 
@@ -135,3 +136,17 @@ Boss 让我接手 Agent Groups，按 [BIBLE](../../BIBLE.md) 和[当前战略](.
 - **同 SHA 验证**：`make check` OK（Go 30 pkg；web 64/64）；`make test-contract` OK ~44s（G2 架构 + R1 conformance×3 + A1 验收契约 10 test funcs）；`make test-race` OK ~35s；`make e2e` **45 passed**（191s，单独跑）；`make test-distributed` **FAIL**（既有 F4 drift，1 FAILED/10 PASSED/0 SKIPPED）；`make verify` exit 2 停在 test-distributed。
 - **reviewer-g3 → APPROVE WITH FOLLOW-UPS**（独立 worktree `.worktrees/review-g3` 同 SHA 复跑 check/control/test-contract/test-race/test-distributed；核对无产品代码/断言/依赖改动、136 相对链接 0 缺失、无敏感泄露）。Follow-ups 与处置：① R1 flake 记录补全（reviewer 首跑 test-contract 中 `dsh/two_consecutive_turns` timing flake，复跑通过）→ 已写入 ci.md / improvement-plan；② improvement-plan 的 40 tests 旧数 → 已改 45（并注明交付时 40）；③ ci.md 的 exit code 表述 → 已澄清 harness exit 1 vs make exit 2。
 - **仍待**（不在本切片）：LEAD-10 F4 修复后复验 `make verify` 全绿；G1 ci.yml + release.yml 同 SHA 门禁（LEAD-04）；Playbook v3.1 线上同步（需 Hub 写入口，无 token）；R1 timing flake 归因。
+
+## 8. 三轮完成与 CP1 提交状态（2026-12-20 01:35 CST）
+
+| 轮次 | 交付 | 状态 | 证据 |
+|---|---|---|---|
+| 1 恢复 | 本记录 + 全新上下文的接续验证 + account of incident | 已合并：PR #30 → `30d78b2` | §1–§7.5；reviewer-30 → APPROVE WITH FOLLOW-UPS |
+| 2 改进 | G3 本地验证入口切片（`make check` 纳入 64 Web 单测；`test-web`/`test-contract`/`test-distributed`/`test-race`/`verify`；ci.md；Playbook v3.1） | 已合并：PR #31 → `228ef6e`；closeout PR #32 → `412ce61` | §7.6；reviewer-g3 → APPROVE WITH FOLLOW-UPS；对照实验 |
+| 3 换手 | 继任 Leader（全新上下文、隔离 worktree）自选 **LEAD-07 [High]** 并交付 preview.sh 注入修复 + 8 用例 + 文档；`make verify` exit 0 | 已合并：PR #33 → `21c2411`（候选 `375f6e1`） | §7.7；reviewer-su → APPROVE WITH FOLLOW-UPS |
+| follow-up | LEAD-10 F4 分布式 harness 漂移修复（团队自主发现） | 已合并：PR #34 → `6f2f33c`（候选 `6e29f5c`） | §7.7；reviewer-g3 → APPROVE WITH FOLLOW-UPS |
+
+- **合并后树核验**：`main=21c2411`；`git diff 21c2411 375f6e1` 为空（已验证候选树 == 合并树）。候选 `375f6e1` 上：`make check` exit 0（Go 30 包、Web 8 files/64 tests、preview 8 passed）；`make verify` **exit 0**（首次同 SHA 遇 R1 `timeout_and_recovery` timing flake，同一 SHA 重跑 42.0s conformance 通过后全绿：test-contract → test-race → test-distributed 11/11 → e2e 45 passed → `VERIFY OK`；约 6 分钟）。
+- **Boss 介入**：本接管以来只有 00:01 CST 的启动语（授权）；没有为推进上述任何一步再找 Boss（记录可证；聊天原文未审计 → 该句按仓库记录记，未知如实保留）。
+- **仍需 Boss / 有写入口的人**：① §6 的 `~/.agent-groups` 事故处置与 Hub 身份/入口；② H1/H2/H3/P1/H4 的 Boss 验收与 ≥24h 真实使用回看；③ 线上 Playbook v3.1 同步（`kb_write` + livecheck，需 Hub 写入口；当前线上仍 v3.0 → 存在文档漂移，已记录）；④ LEAD-08 的产品语义裁决；⑤ LEAD-04 G1 CI、LEAD-09、LEAD-11、LEAD-05/06 等 open 项排序。
+- **未知/未验证**：真实 Hub 主机 SSH/Docker/Caddy 的 preview 回归未演练（测试用本地 stub）；真实模型/真机验收未做；R1 timing flake 仍在；未创建 Hub 需求记录（LEAD IDs 仅存在于仓库登记，待有入口补登）；CP1 报告由独立审视者写，本文不预判结论。
