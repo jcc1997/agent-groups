@@ -178,6 +178,10 @@ h1, h2, h3, p { margin: 0; }
 .field-label { font-size: 11px; color: var(--muted); }
 .input, .select, .textarea { width: 100%; border: 1px solid var(--hair-strong); background: var(--paper); border-radius: 6px; padding: var(--space-2-25) var(--space-2-5); outline: none; font-size: 12.5px; }
 .input:focus, .select:focus, .textarea:focus { border-color: var(--copper); box-shadow: 0 0 0 2px rgba(160,78,44,.10); }
+/* Keep native option rows on the control's own size instead of a larger UA
+   default (Android Chrome renders the popup from these). iOS ignores this and
+   draws its own picker, so mobile.css only needs to stop the focus zoom. */
+.select option { font: inherit; }
 .textarea { min-height: 90px; resize: vertical; }
 .switch-row { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--hair); padding: var(--space-3-25) 0; gap: var(--space-5); }
 .switch-row b { display: block; font-size: 12.5px; font-weight: 500; }
