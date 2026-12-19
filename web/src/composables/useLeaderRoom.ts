@@ -4,7 +4,6 @@ import { errorMessage } from '../api/client'
 import { listRooms } from '../api/rooms'
 import type { ChatMessage } from '../api/types'
 import { getDraft, setDraft } from '../lib/drafts'
-import { roomLabel } from '../lib/leader'
 import type { LeaderMessage, LeaderView, MessageViewContext } from '../lib/leaderView'
 import { buildSecretaryView, messageViews } from '../lib/leaderView'
 import { routePath } from '../router'
@@ -54,7 +53,7 @@ function mentionIdsFromPayload(payload: ComposerPayload, extra: ComposerToken[] 
 }
 
 /* -------------------------------------------------------------------------- */
-/* Leader workspace (direct room + acceptance room)                            */
+/* Leader workspace (single direct room; acceptance rooms are legacy-only)    */
 /* -------------------------------------------------------------------------- */
 
 export interface LeaderRoomOptions {
@@ -78,39 +77,9 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   /* ------------------------------ route/room ----------------------------- */
 
   const isConfig = computed(() => route().name === 'leader-config')
-  const room = computed<RoomKind>(() => {
-    const current = route()
-    return current.name === 'leader' ? current.room : 'direct'
-  })
   const leaderId = computed(() => leader.value?.id ?? '')
 
   const leaderRooms = computed(() => (leaderId.value ? rooms.roomsOf(leaderId.value) : []))
-  const openAcceptanceRooms = computed(() =>
-    leaderRooms.value
-      .filter((item) => item.kind === 'acceptance' && item.status !== 'closed')
-      .sort((a, b) => (b.latestSeq ?? 0) - (a.latestSeq ?? 0)),
-  )
-  // Deep links from the 待验收 queue carry ?room=<acceptanceRoomId> so the
-  // exact card/room opens even when a leader has several open acceptances.
-  const acceptanceRoomHint = computed(() => {
-    const current = route()
-    return current.name === 'leader' && current.room === 'acceptance' ? current.acceptanceRoomId ?? '' : ''
-  })
-  const acceptanceRoomId = computed(() => {
-    const hint = acceptanceRoomHint.value
-    if (hint) {
-      // Only an OPEN hinted room overrides the usual open-room selection: once
-      // a decision closes it, acceptanceRoomId drops to '' (never falls back to
-      // a different open acceptance room) so settleAcceptance returns the Boss
-      // to the leader room, as it does when the leader has no other open card.
-      const selected = leaderRooms.value.find(
-        (item) => item.id === hint && item.kind === 'acceptance' && item.status !== 'closed',
-      )
-      return selected ? selected.id : ''
-    }
-    return openAcceptanceRooms.value[0]?.id ?? ''
-  })
-  const acceptanceRoomsLoaded = ref(false)
 
   const directRoomId = computed(() => {
     const current = leader.value
@@ -119,30 +88,11 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     return direct?.id ?? current.directRoomId ?? ''
   })
 
-  const roomsTabs = computed<RoomKind[]>(() => {
-    const list: RoomKind[] = ['direct']
-    if (acceptanceRoomId.value || room.value === 'acceptance') list.push('acceptance')
-    return list
-  })
-
-  // Room switcher entries carry the unread projection of their room (same boss
-  // cursor as the leader list rows), so a tab shows a red count until read.
-  const roomTabItems = computed(() =>
-    roomsTabs.value.map((kind) => {
-      const roomId = kind === 'acceptance' ? acceptanceRoomId.value : directRoomId.value
-      const unread = rooms.unreadOf(roomId)
-      const label = roomLabel(kind)
-      return {
-        id: kind,
-        label,
-        ...(unread > 0
-          ? { badge: unread > 99 ? '99+' : String(unread), alert: true, ariaLabel: `${label}，${unread} 条未读消息` }
-          : {}),
-      }
-    }),
-  )
-
-  const currentRoomId = computed(() => (room.value === 'acceptance' ? acceptanceRoomId.value : directRoomId.value))
+  // There is one Leader room view. Legacy acceptance rooms are never exposed
+  // in the Leader workspace: `roomsTabs` is kept for callers but only lists
+  // the direct room.
+  const roomsTabs = computed<RoomKind[]>(() => ['direct'])
+  const currentRoomId = computed(() => directRoomId.value)
   const currentRoom = computed(() => (currentRoomId.value ? rooms.roomsById[currentRoomId.value] : undefined))
 
   /* --------------------------- messages / decisions ---------------------- */
@@ -166,40 +116,22 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     return messageViews(rooms.messagesOf(rid), contextFor(rid))
   })
 
-  const acceptanceMessageViews = computed(() => {
-    const rid = acceptanceRoomId.value
-    if (!rid) return { top: [] as LeaderMessage[], repliesByRoot: new Map<string, ThreadReply[]>() }
-    return messageViews(rooms.messagesOf(rid), contextFor(rid))
-  })
-
   const messages = computed<LeaderMessage[]>(() => directMessageViews.value.top)
-  const acceptanceMessages = computed<LeaderMessage[]>(() => acceptanceMessageViews.value.top)
-  const currentMessages = computed<LeaderMessage[]>(() =>
-    room.value === 'acceptance' ? acceptanceMessages.value : messages.value,
-  )
+  const currentMessages = computed<LeaderMessage[]>(() => messages.value)
 
   /* ------------------------------- drafts -------------------------------- */
 
   const directKey = computed(() => (leaderId.value ? `${leaderId.value}:direct` : ''))
-  const acceptanceKey = computed(() => (leaderId.value ? `${leaderId.value}:acceptance` : ''))
   // `lib/drafts` is a localStorage cache (NOT reactive): a writable computed
   // over getDraft would stay cached and never reflect typing. Hold refs and
   // sync them to the per-room key explicitly instead.
   const draft = ref(getDraft(directKey.value))
-  const acceptanceDraft = ref(getDraft(acceptanceKey.value))
   watch(directKey, (key) => {
     draft.value = getDraft(key)
   })
-  watch(acceptanceKey, (key) => {
-    acceptanceDraft.value = getDraft(key)
-  })
   watch(draft, (value) => setDraft(directKey.value, value))
-  watch(acceptanceDraft, (value) => setDraft(acceptanceKey.value, value))
   function updateDraft(value: string): void {
     draft.value = value
-  }
-  function updateAcceptanceDraft(value: string): void {
-    acceptanceDraft.value = value
   }
 
   /* ------------------------------- threads -------------------------------- */
@@ -223,7 +155,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     const out: ComposerToken[] = []
     const seen = new Set<string>()
     const secretaryId = secretaryStore.id
-    // A leader room / acceptance room always contains the secretary (M7).
+    // A leader room always contains the secretary (M7).
     if (secretaryId) {
       out.push({ type: 'mention', id: secretaryId, label: 'Secretary', description: '助理 / 文书' })
       seen.add(secretaryId)
@@ -304,26 +236,6 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     )
   })
 
-  const acceptanceClosedNotice = ref('')
-
-  function settleAcceptance(): void {
-    if (room.value !== 'acceptance') return
-    if (rooms.agentRoomsError[leaderId.value]) return
-    // The selected room (hinted deep link or first open room) is still open:
-    // stay in the acceptance tab. Once it closes, settle even when the same
-    // leader has other unrelated open acceptance rooms.
-    if (acceptanceRoomId.value) {
-      acceptanceClosedNotice.value = ''
-      return
-    }
-    const list = leaderRooms.value.filter((item) => item.kind === 'acceptance')
-    if (!acceptanceRoomsLoaded.value) return
-    const notice = list.length ? '验收已裁决' : '这个 leader 现在没有待裁决的验收。'
-    acceptanceClosedNotice.value = notice
-    ui.toast(notice, 'info')
-    navigate(routePath({ name: 'leader', leaderId: leaderId.value, room: 'direct' }))
-  }
-
   async function load(loadOptions: { force?: boolean } = {}): Promise<void> {
     const current = leader.value
     if (!current) return
@@ -332,7 +244,6 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     try {
       await rooms.loadAgentRooms(current.id, loadOptions.force === true)
       if (seq !== loadSeq) return
-      acceptanceRoomsLoaded.value = true
       const directId = directRoomId.value
       if (directId) {
         if (!rooms.roomsById[directId] || loadOptions.force) await rooms.loadRoom(directId)
@@ -340,21 +251,11 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
         await rooms.loadMessages(directId, { limit: 100 })
         if (seq !== loadSeq) return
       }
-      if (room.value === 'acceptance') {
-        const accId = acceptanceRoomId.value
-        if (accId) {
-          await rooms.loadRoom(accId)
-          if (seq !== loadSeq) return
-          await rooms.loadMessages(accId, { limit: 100 })
-          if (seq !== loadSeq) return
-        }
-      }
       // GET messages marks the room read for the boss cursor; refresh the
       // derived unread counts so the list row / secretary pin clear.
       void agents.load(true)
       void secretaryStore.load(true)
       initialised.value = true
-      settleAcceptance()
     } finally {
       if (seq === loadSeq) loading.value = false
     }
@@ -367,7 +268,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   // A primitive key (not an array literal): a getter returning a fresh array
   // would look "changed" on every re-evaluation and reload in a loop.
   watch(
-    () => `${leader.value?.id ?? ''}|${room.value}|${acceptanceRoomId.value}`,
+    () => leader.value?.id ?? '',
     () => {
       threadTarget.value = null
       void load()
@@ -378,7 +279,6 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   watch(
     () => leader.value?.id ?? '',
     () => {
-      acceptanceClosedNotice.value = ''
       decisionError.value = ''
       actionError.value = ''
       threadTarget.value = null
@@ -421,17 +321,6 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     return null
   }
 
-  async function sendAcceptance(payload: ComposerPayload): Promise<string | null> {
-    const result = await sendTo(acceptanceRoomId.value, payload)
-    if (result) {
-      acceptanceDraft.value = payload.html || payload.text
-      ui.toast(`发送失败：${result}`, 'error')
-      return result
-    }
-    if (threadTarget.value) threadTarget.value = null
-    return null
-  }
-
   async function retrySend(localId: string): Promise<string | null> {
     const rid = currentRoomId.value
     if (!rid) return '房间还没有准备好。'
@@ -448,7 +337,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   const confirmingMeetingId = ref('')
 
   function messageForCard(cardId: string): LeaderMessage | undefined {
-    return [...messages.value, ...acceptanceMessages.value].find(
+    return messages.value.find(
       (message) => message.id === cardId || message.card?.id === cardId,
     )
   }
@@ -591,10 +480,6 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
 
   /* ------------------------------- navigation ---------------------------- */
 
-  function navigateRoom(value: RoomKind): void {
-    if (!leaderId.value) return
-    navigate(routePath({ name: 'leader', leaderId: leaderId.value, room: value }))
-  }
   function openConfig(): void {
     if (!leaderId.value) return
     navigate(routePath({ name: 'leader-config', leaderId: leaderId.value }))
@@ -606,29 +491,21 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
 
   return {
     isConfig,
-    room,
     rooms: roomsTabs,
-    roomTabItems,
     leaderId,
     directRoomId,
-    acceptanceRoomId,
     directRoom: computed(() => (directRoomId.value ? rooms.roomsById[directRoomId.value] : undefined)),
-    acceptanceRoom: computed(() => (acceptanceRoomId.value ? rooms.roomsById[acceptanceRoomId.value] : undefined)),
     currentRoomId,
     currentRoom,
     messages,
-    acceptanceMessages,
     currentMessages,
     threadTarget,
     startThread,
     cancelThread,
     repliesFor,
     draft,
-    acceptanceDraft,
     updateDraft,
-    updateAcceptanceDraft,
     send,
-    sendAcceptance,
     retrySend,
     decidingId,
     decisionError,
@@ -650,11 +527,9 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     error,
     reload,
     load,
-    acceptanceClosedNotice,
     unreplied,
     retryingUnreplied,
     retryUnreplied,
-    navigateRoom,
     openConfig,
     backToDirect,
   }

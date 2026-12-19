@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import type { PageProps } from '../types'
-import { listAcceptances, rejectAcceptance, supersedeAcceptance } from '../api/acceptances'
+import { approveAcceptance, listAcceptances, rejectAcceptance, supersedeAcceptance } from '../api/acceptances'
 import type { AcceptanceListItem } from '../api/types'
 import { errorMessage } from '../api/client'
 import { useUiStore } from '../stores/ui'
@@ -13,12 +13,13 @@ import PageHeader from './ui/PageHeader.vue'
 /**
  * H1 Boss pending-acceptance queue (`/acceptances`, desktop + mobile).
  *
- * Read-only listing of every submitted acceptance plus the two Boss outcomes
- * outside the card room: reject (reason required) and supersede (reason
- * required, optional replacement requirement). Approve/reject also remain in
- * the existing acceptance card/room; "查看验收卡" deep-links to the exact room.
+ * The acceptance UX: every submitted acceptance plus the Boss outcomes —
+ * approve, reject (reason required) and supersede (reason required, optional
+ * replacement requirement). There is no acceptance room/tab any more: details
+ * and evidence live on this card, and approve works even when the submitting
+ * leader or the legacy acceptance room row is missing.
  */
-const props = defineProps<PageProps>()
+defineProps<PageProps>()
 const ui = useUiStore()
 
 const items = ref<AcceptanceListItem[]>([])
@@ -107,10 +108,6 @@ function leaderNote(item: AcceptanceListItem): string {
   return ''
 }
 
-function canOpen(item: AcceptanceListItem): boolean {
-  return Boolean(item.leaderId) && item.leaderStatus !== 'missing' && item.leaderId !== ''
-}
-
 function isImageUrl(item: AcceptanceListItem, url: string): boolean {
   return item.images.includes(url)
 }
@@ -119,17 +116,40 @@ function displayUrl(url: string): string {
   return url.replace(/^https?:\/\//i, '').replace(/\/$/, '')
 }
 
-function openCard(item: AcceptanceListItem): void {
-  if (!canOpen(item)) return
-  const room = item.roomId ? `?room=${encodeURIComponent(item.roomId)}` : ''
-  props.onNavigate(`/leaders/${encodeURIComponent(item.leaderId)}/acceptance${room}`)
+async function approveItem(item: AcceptanceListItem): Promise<void> {
+  if (busyId.value) return
+  const result = await ui.confirm({
+    title: '通过这次验收？',
+    body: `将通过「${item.requirementTitle || item.requirementId}」：需求标记为已验收并关闭，尚未完成的关联任务会收敛为 done。`,
+    confirmLabel: '通过',
+    note: {
+      label: '说明（可选）',
+      placeholder: '可以补充一句给 leader 的说明',
+      required: false,
+    },
+    confirmTestId: 'acceptance-queue-confirm-approve',
+    noteTestId: 'acceptance-queue-approve-note',
+  })
+  if (!result.ok) return
+  busyId.value = item.id
+  actionError.value = ''
+  try {
+    await approveAcceptance(item.id, (result.note ?? '').trim() || undefined)
+    ui.toast('已通过验收，需求已关闭')
+    await load(true)
+  } catch (cause) {
+    actionError.value = `通过失败：${errorMessage(cause)}`
+    ui.toast(`通过失败：${errorMessage(cause)}`, 'error')
+  } finally {
+    busyId.value = ''
+  }
 }
 
 async function rejectItem(item: AcceptanceListItem): Promise<void> {
   if (busyId.value) return
   const result = await ui.confirm({
     title: '打回这次验收？',
-    body: `将打回「${item.requirementTitle || item.requirementId}」：验收房间关闭，需求回到可继续状态。`,
+    body: `打回后 Leader 会收到原因；旧验收记为 rejected，需求回到可继续状态（已通过/已取消等终态保持不变）。`,
     confirmLabel: '打回',
     danger: true,
     note: {
@@ -357,12 +377,11 @@ async function submitSupersede(): Promise<void> {
         <footer class="queue-actions">
           <Button
             size="sm"
-            variant="outline"
-            data-testid="acceptance-queue-open"
-            :disabled="!canOpen(item)"
-            :title="canOpen(item) ? '打开这张验收卡所在的验收房间' : 'Leader 缺失，无法打开原验收房间；仍可在此打回或标记替代'"
-            :on-click="() => openCard(item)"
-          >{{ canOpen(item) ? '查看验收卡' : 'Leader 缺失' }}</Button>
+            variant="solid"
+            data-testid="acceptance-queue-approve"
+            :disabled="busyId === item.id"
+            :on-click="() => approveItem(item)"
+          >通过</Button>
           <Button
             size="sm"
             data-testid="acceptance-queue-reject"

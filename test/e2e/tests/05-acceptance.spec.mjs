@@ -5,6 +5,7 @@ import {
   apiFetch,
   createLeaderApi,
   getRoomApi,
+  go,
   hubState,
   listMessagesApi,
   listSitesApi,
@@ -37,24 +38,24 @@ async function submitAcceptance(hub, leader, summary) {
   });
   expect(submitted.roomId).toBeTruthy();
   expect(submitted.messageId).toBeTruthy();
+  expect(submitted.acceptanceId).toBeTruthy();
   return { project, requirement, submitted };
 }
 
-async function openAcceptanceRoomFromUi(page, leader) {
-  await page.locator(`[data-testid="leader-row"][data-agent-id="${leader.agentId}"]`).click();
-  await expect(page).toHaveURL(new RegExp(`/leaders/${leader.agentId}/direct`), { timeout: 15_000 });
-  const tab = page.getByRole('tab', { name: '验收' });
-  await expect(tab).toBeVisible({ timeout: 25_000 });
-  await tab.click();
-  await expect(page).toHaveURL(new RegExp(`/leaders/${leader.agentId}/acceptance`), { timeout: 15_000 });
-  await expect(page.getByTestId('acceptance-card')).toBeVisible({ timeout: 25_000 });
+async function openQueue(page) {
+  await page.getByTestId('nav-acceptances').click();
+  await expect(page).toHaveURL(/\/acceptances$/);
+  await expect(page.getByTestId('acceptances-page')).toBeVisible({ timeout: 20_000 });
 }
 
-// E5 (rewritten): leader submits acceptance → acceptance room at
-// `/leaders/:id/acceptance` with the real card → boss approves in the UI →
-// requirement accepted + room closed + back to the leader room + knowledge
-// memory written; no todos involved.
-test('E5 acceptance room is approved in the UI and closes the requirement', async ({ page }) => {
+function queueRow(page, acceptanceId) {
+  return page.locator(`[data-testid="acceptance-queue-item"][data-acceptance-id="${acceptanceId}"]`);
+}
+
+// E5 (rewritten): leader submits acceptance → Boss resolves it from the
+// `/acceptances` queue (no acceptance room/tab any more) → requirement
+// accepted + room closed + knowledge memory written; no todos involved.
+test('E5 acceptance is approved from the 待验收 queue and closes the requirement', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('E5 验收') });
   const { project, requirement, submitted } = await submitAcceptance(hub, leader, '完成登录页');
@@ -63,25 +64,36 @@ test('E5 acceptance room is approved in the UI and closes the requirement', asyn
   const sitesAfterSubmit = await siteMap(hub);
   expect(sitesAfterSubmit[leader.agentId].currentRoomId).toBe(leader.roomId);
   expect(sitesAfterSubmit.boss.currentRoomId).not.toBe(submitted.roomId);
+  // The submitted card is unread for the Boss (per-room unread projection; the
+  // legacy acceptance room is never opened from the UI any more). The global
+  // Leader-nav-dot visibility/absence is asserted in the isolated-hub spec
+  // 24-acceptance-unread-isolated.spec.mjs: this shared suite hub also carries
+  // unrelated unread direct leader rooms from earlier specs.
+  const beforeRoom = await getRoomApi(hub, submitted.roomId);
+  expect(beforeRoom.unreadCount).toBeGreaterThan(0);
 
   await openShell(page);
-  await openAcceptanceRoomFromUi(page, leader);
-  const card = page.locator(`[data-testid="acceptance-card"][data-message-id="${submitted.messageId}"]`);
-  await expect(card).toBeVisible({ timeout: 20_000 });
-  await expect(card).toHaveAttribute('data-status', 'pending');
-  await expect(card).toContainText('完成登录页');
-  await expect(card).toContainText('go test ./...');
+  await openQueue(page);
+  const row = queueRow(page, submitted.acceptanceId);
+  await expect(row).toBeVisible({ timeout: 20_000 });
+  await expect(row).toContainText('完成登录页');
+  await expect(row).toContainText('go test ./...');
+  // The old "查看验收卡" acceptance-room deep link is gone.
+  await expect(row.getByTestId('acceptance-queue-open')).toHaveCount(0);
 
-  await card.getByTestId('acceptance-accept').click();
+  // 通过 asks for confirmation (optional note), then approves directly.
+  await row.getByTestId('acceptance-queue-approve').click();
   await expect(page.getByTestId('confirm-dialog')).toBeVisible();
-  await page.getByTestId('decision-note').fill('验收通过，辛苦');
-  await page.getByTestId('acceptance-confirm-accept').click();
-
-  // After the real decision the acceptance room closes; the leader page falls
-  // back to the leader room and shows the closed notice.
-  await expect(page).toHaveURL(new RegExp(`/leaders/${leader.agentId}/direct`), { timeout: 25_000 });
-  await expect(page.getByTestId('acceptance-closed')).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByTestId('acceptance-card')).toHaveCount(0);
+  await page.getByTestId('acceptance-queue-approve-note').fill('验收通过，辛苦');
+  await page.getByTestId('acceptance-queue-confirm-approve').click();
+  await expect(row).toHaveCount(0, { timeout: 20_000 });
+  // Approving from the queue marks the closed legacy room read for the Boss
+  // (server unread projection; the live nav-dot clear is covered by the
+  // isolated-hub spec).
+  await waitUntilApi(async () => (await getRoomApi(hub, submitted.roomId)).unreadCount === 0, {
+    timeout: 15_000,
+    message: 'acceptance room unreadCount cleared after queue approve',
+  });
 
   const req = await waitUntilApi(async () => {
     const res = await apiFetch(hub, `/api/v1/requirements/${requirement.id}`);
@@ -96,7 +108,21 @@ test('E5 acceptance room is approved in the UI and closes the requirement', asyn
   const decidedCard = roomMsgs.find((m) => m.id === submitted.messageId);
   expect(decidedCard.card.kind).toBe('acceptance');
   expect(decidedCard.card.status).toBe('approved');
-  expect(roomMsgs.some((m) => m.kind === 'decision' && m.data?.decision === 'approved')).toBe(true);
+
+  // Decision audit records the direct approval with outcome=accepted.
+  const audits = await apiFetch(hub, `/api/v1/acceptances/${submitted.acceptanceId}/audits`);
+  expect(audits.status).toBe(200);
+  const decision = (audits.body.data.audits || []).find((a) => a.action === 'decision');
+  expect(decision?.actorId).toBe('boss');
+  const decisionDetail = typeof decision?.detail === 'string' ? JSON.parse(decision.detail) : decision?.detail;
+  expect(decisionDetail).toMatchObject({
+    decision: 'approved',
+    outcome: 'accepted',
+    reason: '验收通过，辛苦',
+    requirementId: requirement.id,
+    round: 1,
+    acceptanceId: submitted.acceptanceId,
+  });
 
   // Real acceptance memory file under the project knowledge dir.
   const memoryPath = path.join(hub.dataDir, 'projects', project.id, 'knowledge', 'acceptance', `${requirement.id}.md`);
@@ -117,25 +143,28 @@ test('E5 acceptance room is approved in the UI and closes the requirement', asyn
   expect(todos.status).toBe(404);
 });
 
-// E5 (reject branch): rejecting an acceptance closes the room but keeps the
+// E5 (reject branch): rejecting from the queue closes the room but keeps the
 // requirement open; the requirement is not "accepted" and cannot be reopened
 // until it has been accepted at least once.
-test('E5 acceptance reject closes the room, keeps requirement open and records the rejected card', async ({ page }) => {
+test('E5 acceptance reject from the queue closes the room, keeps requirement open and records the rejected card', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('E5 打回') });
   const { requirement, submitted } = await submitAcceptance(hub, leader, '第一版登录页');
+  expect((await getRoomApi(hub, submitted.roomId)).unreadCount).toBeGreaterThan(0);
 
   await openShell(page);
-  await openAcceptanceRoomFromUi(page, leader);
-  const card = page.locator(`[data-testid="acceptance-card"][data-message-id="${submitted.messageId}"]`);
-  await expect(card).toHaveAttribute('data-status', 'pending');
-  await card.getByTestId('acceptance-reject').click();
+  await openQueue(page);
+  const row = queueRow(page, submitted.acceptanceId);
+  await expect(row).toBeVisible({ timeout: 20_000 });
+  await row.getByTestId('acceptance-queue-reject').click();
   await expect(page.getByTestId('confirm-dialog')).toBeVisible();
-  await page.getByTestId('decision-note').fill('登录页在移动端仍然溢出');
-  await page.getByTestId('acceptance-confirm-reject').click();
-
-  await expect(page).toHaveURL(new RegExp(`/leaders/${leader.agentId}/direct`), { timeout: 25_000 });
-  await expect(page.getByTestId('acceptance-closed')).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId('acceptance-queue-reason').fill('登录页在移动端仍然溢出');
+  await page.getByTestId('acceptance-queue-confirm-reject').click();
+  await expect(row).toHaveCount(0, { timeout: 20_000 });
+  await waitUntilApi(async () => (await getRoomApi(hub, submitted.roomId)).unreadCount === 0, {
+    timeout: 15_000,
+    message: 'acceptance room unreadCount cleared after queue reject',
+  });
 
   const req = await waitUntilApi(async () => {
     const res = await apiFetch(hub, `/api/v1/requirements/${requirement.id}`);
@@ -166,4 +195,42 @@ test('E5 acceptance reject closes the room, keeps requirement open and records t
       sites[leader.agentId].currentRoomId === leader.roomId
     );
   }, { timeout: 15_000, message: 'sites left acceptance room after reject' });
+});
+
+// H4: the Leader workspace is a single direct-room view — no `Leader 房间` /
+// `验收` tab row, and old acceptance-room links (incl. `?room=`) redirect to
+// `/leaders/:leaderId/direct` instead of 404.
+test('E5 Leader workspace has no acceptance tabs and legacy acceptance links redirect to the direct room', async ({ page }) => {
+  const hub = hubState();
+  const leader = await createLeaderApi(hub, { name: uid('E5 单房间') });
+  const { submitted } = await submitAcceptance(hub, leader, '单房间检查');
+
+  await openShell(page);
+  await page.locator(`[data-testid="leader-row"][data-agent-id="${leader.agentId}"]`).click();
+  await expect(page).toHaveURL(new RegExp(`/leaders/${leader.agentId}/direct`), { timeout: 15_000 });
+  await expect(page.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 });
+  // No top tab row at all: neither `Leader 房间` nor `验收`.
+  await expect(page.getByRole('tab')).toHaveCount(0);
+  await expect(page.locator('.room-tabs-row')).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'Leader 房间' })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: '验收' })).toHaveCount(0);
+
+  // Old acceptance-room deep link with ?room= redirects to the direct room.
+  await go(page, `/leaders/${leader.agentId}/acceptance?room=${submitted.roomId}`);
+  await expect(page).toHaveURL(new RegExp(`/leaders/${leader.agentId}/direct$`), { timeout: 15_000 });
+  await expect(page.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId('acceptance-card')).toHaveCount(0);
+  await expect(page.getByRole('tab')).toHaveCount(0);
+
+  // Bare legacy acceptance URL also lands on the same single Leader view.
+  await go(page, `/leaders/${leader.agentId}/acceptance`);
+  await expect(page).toHaveURL(new RegExp(`/leaders/${leader.agentId}/direct$`), { timeout: 15_000 });
+  await expect(page.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 });
+
+  // Leave the shared suite hub clean: this submission only backed the link check.
+  const cleanup = await apiFetch(hub, `/api/v1/acceptances/${submitted.acceptanceId}/reject`, {
+    method: 'POST',
+    body: JSON.stringify({ reason: 'E5 单房间链接检查清理' }),
+  });
+  expect(cleanup.status).toBe(200);
 });

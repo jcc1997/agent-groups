@@ -160,6 +160,7 @@ func (s *Server) Handler() http.Handler {
 	// reject / supersede outcomes + outcome audit trail (Boss token only).
 	mux.Handle("GET /api/v1/acceptances", s.requireBoss(http.HandlerFunc(s.handleListAcceptances)))
 	mux.Handle("GET /api/v1/acceptances/{id}/audits", s.requireBoss(http.HandlerFunc(s.handleAcceptanceAudits)))
+	mux.Handle("POST /api/v1/acceptances/{id}/approve", s.requireBoss(http.HandlerFunc(s.handleApproveAcceptance)))
 	mux.Handle("POST /api/v1/acceptances/{id}/reject", s.requireBoss(http.HandlerFunc(s.handleRejectAcceptance)))
 	mux.Handle("POST /api/v1/acceptances/{id}/supersede", s.requireBoss(http.HandlerFunc(s.handleSupersedeAcceptance)))
 	mux.Handle("GET /api/v1/boards/{requirementId}", s.requireBoss(http.HandlerFunc(s.handleGetBoard)))

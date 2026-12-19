@@ -126,3 +126,16 @@ export async function listAcceptanceAudits(acceptanceId: string): Promise<Accept
     }
   })
 }
+
+/**
+ * POST /api/v1/acceptances/{id}/approve — direct Boss approval.
+ * Needs no acceptance room / leader member row; optional note is recorded on
+ * the decision audit and the leader notice (when the leader still exists).
+ */
+export async function approveAcceptance(acceptanceId: string, note?: string): Promise<AcceptanceOutcomeResult> {
+  const data = await api.post<unknown>(`/acceptances/${encodeURIComponent(acceptanceId)}/approve`, {
+    body: note?.trim() ? { note: note.trim() } : {},
+    timeoutMs: 25_000,
+  })
+  return normalizeOutcome(data)
+}

@@ -41,11 +41,13 @@ export function roomLabel(room: RoomKind): string {
   return room === 'acceptance' ? '验收' : 'Leader 房间'
 }
 
-/** Rooms a leader exposes inside the Leader workspace (meetings are global). */
-export function roomsForLeader(leader: Leader): RoomKind[] {
-  const rooms: RoomKind[] = ['direct']
-  if (leader.acceptance) rooms.push('acceptance')
-  return rooms
+/**
+ * Rooms a leader exposes inside the Leader workspace (meetings are global).
+ * Acceptance rooms are legacy-only: the Boss works from `/acceptances`, so
+ * the Leader workspace exposes a single direct room and no acceptance tab.
+ */
+export function roomsForLeader(_leader: Leader): RoomKind[] {
+  return ['direct']
 }
 
 export function hasUnreadMessage(leader: Leader): boolean {

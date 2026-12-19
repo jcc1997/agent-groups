@@ -40,7 +40,7 @@
 |---|---|---|
 | 看不到审批/知会卡 | leader 还没发；或卡片不在这个房间 | 确认在对应 Leader 房间（或 Boss room）；让 leader 重发 |
 | 同一 leader 有多张未决卡 | 正常行为（卡片即消息，不再限制同时只有一条待办） | 在房间时间线逐张处理；裁决只影响目标卡 |
-| 验收卡不出现 | leader 未提交验收 | 确认 leader 已调用验收提交；验收在 `/leaders/:id/acceptance` |
+| 验收卡不出现 | leader 未提交验收 | 确认 leader 已调用验收提交；在「待验收」`/acceptances` 清单处理（验收房间/tab 已退休，旧 `/leaders/:id/acceptance` 链接会重定向到该 leader 的 `/leaders/:id/direct`） |
 | 无法完成引导/提示需要秘书 | 06 步未创建 secretary（`SECRETARY_REQUIRED`） | 返回引导第 06 步创建秘书（必选，不可跳过）；或从秘书 tab/Settings 一次性创建既有实例的秘书 |
 | 房间只读/发不出消息 | 房间已关闭（会议结束/验收已裁决） | 关闭房间只能查看历史；回到 Leader 房间或 Boss room 继续 |
 | 同房 agent 只对 `@` 自己响应、不先回执、不直接 handoff，或看不到房间成员 | 运行中的 session 仍用旧 prompt；旧库的 `managing-up` body 未更新（`seedPlatformSkills` 对已有 DB 只补缺行、不覆盖已有 body）；或固定层/prompt-v8 代码仍是旧版 hub | 核对 `GET /api/v1/agents/{id}/prompt-preview` 的 `promptVersion` 应为 `prompt-v8`、固定流程含 `Reply first, then work` / `for leaders and niuma alike` / `working/thinking indicator` / `task-by-task status` / `room_members` / `requirement_owner`、技能含两份原文。旧库先更新 `skills.managing-up` body（boss `PATCH /api/v1/skills/managing-up`）：更新成功后平台技能自动发布——当前 `idle` 且选中它的 agent 会 Stop→Start 热更并保留 session；`running`/`starting`/`stalled` 选中 agent **不会被打断或重载**（记为 `deferred`，下一次显式 restart/Stop→Start 生效），`stopped`/`error`/`created` 下一次 Start 生效，`archived` 跳过；未选中该技能的 agent 不会自动加上（`defaultSelected` 不追溯现有 agent）。若该 agent 未选中 `managing-up`，显式勾选/重启或新建 session；固定层或 prompt-v8 代码更新需部署新 hub 并重启 agent。确认 MCP 工具面 69 且有 `room_members`；成员视图可用 `whoami.currentRoomMembers` 或 `room_members` 验证（非成员返回 `FORBIDDEN`、未知房间 `NOT_FOUND`） |
