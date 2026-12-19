@@ -1,6 +1,7 @@
 # Hub 协作流程改动 Frame：目标、判定与真实数据回看（2026-12-19）
 
 > **预注册**于 2026-12-19 18:37 CST；上线后按 Boss 的真实使用数据回看。测试、独立复核、PR 只用于放行，**不等于生效**。
+> **Rollout**：2026-12-19 19:24–19:32 CST，生产 `v1.0.1-m14fix12`；真实使用回看尚未发生（§8），当前结论=**待评估**，不判通过。
 > 关联 Hub 需求：H1 `req_20261218T112733_60c7cbb4` · H2 `req_20261219T103151_eb8491ec` · H3 `req_20261217T140447_29e2b3b9` · P1 `req_20261219T103151_7a7e3538`。
 > 基线：2026-12-19 18:34 CST，生产 `v1.0.1-m14fix11`（Hub started 08:15:50Z），`main=08320a5`，`prompt-v7`。Rollout 记录见 §8。
 
@@ -93,9 +94,32 @@
 
 ## 8. Rollout 记录（部署后补）
 
-- PR/merge SHA：TBD
-- 部署版本/时间：TBD
-- Live skill 发布/审计/备份：TBD
-- Project Playbook/Frame 同步：TBD
-- 实际落地行为名/API/事件/UI 入口：TBD
-- 真实使用回看日期/样本：TBD
+- **PR / merge SHA（全部独立复核 APPROVE，无遗留 blocker）**
+  - H1 验收闭环：PR #27，head `5db8f9f`，merge `b0569ae`（reviewer：先 REQUEST CHANGES → B1/B2/B3 复验 APPROVE）
+  - H2 派活/在途：PR #25，head `14148f7`，merge `e309088`（reviewer APPROVE WITH FOLLOW-UPS）
+  - H3 提示层 + P1：PR #24，head `46be12a`，merge `1af60d7`（reviewer：r1 REQUEST CHANGES → 补全 Playbook v3.0/sync 守卫/文档后 APPROVE WITH FOLLOW-UPS）
+  - H3 功能层：PR #26，head `f68dce2`，merge `0586fcb`（reviewer：r1 REQUEST CHANGES 晚到事件 B1 → 修复后 APPROVE）
+  - 文档：Frame `9327a62`+`746e271`（active-turn）；anchors/MCP 69 `0827234`
+- **部署**：`v1.0.1-m14fix12`，release `/opt/agent-groups/releases/20261219T112445Z-v1.0.1-m14fix12`；Hub health started `2026-12-19T11:26:25Z`（19:26:25 CST）；VM local node `m14fix12` online；Mac node 保持 `m14fix9` compat；Hub-only，无 node-dist/未强制 node 更新。数据备份 `/var/backups/agent-groups/data-20261219T112445Z.tgz`（491M）。部署前所有非归档 agent 均 idle/stopped，未打断 running。
+- **Live skill 同步（P1 首次真实演练）**
+  - `livecheck check` 基线 exit 1：5 个 platform skills 漂移（`managing-up`/`platform-model`/`review-practice`/`task-framing`/`team-delivery`）；`project-playbook`/`task-execution` 已一致；Playbook 漂移；所有 prompt/release anchors OK。
+  - `sync-skills --apply` PATCH 5 个：`managing-up` 11:28:21Z、`platform-model` 11:28:26Z、`review-practice` 11:28:32Z、`task-framing` 11:28:32Z、`team-delivery` 11:28:38Z；live body 与 repo sha256 一致。
+  - `skill.publish` 审计 **0 → 5**；`managing-up`: eligible/hotReloaded `[secretary, sunny-hana, young-zoe]`；`platform-model`/`task-framing`/`team-delivery`: `[sunny-hana, young-zoe]`；`review-practice`: eligible `[]`；全部 `deferred=[]`、`failed` 无。备份 `/var/backups/agent-groups/hub-pre-p1-20261219T112900Z.db`（1,267,760B）。
+  - Agents 当时全部 idle/stopped；发生 idle 热重载，无 running 被打断。`fair-emma` 原本 sleeping 旧 session，19:32:01 在 idle 下重启后 prompt 文件为 v8。
+- **Playbook 同步**
+  - repo canonical `docs/engineering/playbook.md` v3.0：33070B，sha256 `be5620cbf8670608e0f8ad5d4509f595971dd4757a4a5aeb304c538eb788c605`。
+  - live 项目知识 `playbook.md`：33342B（provenance + canonical），`kb_write` 11:29:16Z，source_commit `0827234`，备份 `/var/backups/agent-groups/playbook-pre-v30-20261219T113000Z.md`（16915B）。`hub-flow-evolution-frame.md` 随本文件同步项目知识。
+  - 最终 `livecheck check` → **exit 0 / RESULT: OK**（skills、Playbook+provenance、prompt-v8/release anchors 全部一致）。
+- **Live 只读验收快照（19:27–19:32 CST；未代 Boss/Leader 做业务决策）**
+  - H1 `GET /api/v1/acceptances?status=submitted` → **8 张**：2 张旧 leader `leader_missing,stale`（`2644734a` 31h、`f0babdac` 30h，无 URL）；4 张 UI 17h（各 1 URL）；`887ab61f` 8h（2 URLs）；`7e6bf7c6` 8h（1 URL）。注意：`7e6bf7c6`/`93e8d135` 在快照中**未被自动标 duplicate/superseded_candidate**（显式 withdraw/supersede 仍可用；flag 启发式 follow-up）。旧卡未自动清理，等 Boss/Leader 真实处理。
+  - H2 `GET /api/v1/tasks/stale` → **6**：`37056bd7` `unowned_in_progress`（stale true）；`46718035/0b70e3d3/c10f78af/ef929411/1d2a1399` 均 `backlog_awaiting_acceptance`。旧任务未自动改；`reconcile` 未在 prod 调用。
+  - H3 prompt：`/prompt-preview` 对 `sunny-hana`/`young-zoe`/`secretary`/`fair-emma` 均 `prompt-v8`，含 `for leaders and niuma alike`、`own-words restatement`、`working/thinking indicator`、`task-by-task status`、`acceptance Rollup`。实际 `prompt/system.md`：sunny/young/secretary 19:28 热重载后 v8；fair-emma 19:32 重启后 v8；其余 stopped niuma 下次 Start 加载；旧 session 需重启/new session（既有规则）。
+  - H3 功能：SSE `agent.working`（`working:true/false`, `reason`, `agentId`, `roomId`, `since`）+ 低噪声 `agent working state` 日志 + DOM `[data-testid="working-indicator"]`；不写 messages。Rollout 当时无真实 running turn，故真实 UI/SSE 观察待后续真实使用；E2E/isolated-hub 证据（`/tmp/ag-h3-evidence`）仅作就绪证明。
+  - 工具面 69（新增 `acceptance_withdraw`/`acceptance_supersede`）；README/architecture/runtime/operator/troubleshooting 已由 67 更新为 69；release anchors 均 `v1.0.1-m14fix12`。
+- **验证汇总（放行证据，不等于生效）**
+  - 合并后 `make check` → `PR gate OK`（all Go + vue-tsc）。
+  - 合并后再次 build `bin/agent-groups`（m14fix12），关键 E2E **7 passed**（`05-acceptance` 2、`19-prompt-settings` 2、`23-acceptance-closure` 1、`23-working-indicator` 2）；完整 `make e2e` 未跑。
+  - 独立复核：H1 最终 APPROVE（B1/B2/B3 复验）；H2 APPROVE WITH FOLLOW-UPS；H3P APPROVE WITH FOLLOW-UPS（Playbook 完整性/sync 守卫修复后）；H3F APPROVE（B1 晚到事件修复、`-race` 通过）。
+  - 预存 flake 单列：`TestM66RevokeNodeReconcile` / `TestM65*` 偶发（单独/复跑过）、`TestClaudeResume...`、`TestRuntimeConformance/dsh`、并发 E2E team-ui；均非本轮代码阻塞。
+- **真实使用回看（待做）**：rollout 时 Hub 最后真实消息仍是 06:52Z、所有 agents idle、无新业务动作；因此当前 **证据不足/待评估**。按 §2 窗口（上线后 ≥3 个真实需求或 ≥2 次 Leader/niuma 真实互动，且 ≥24h；48h 无使用记“未评估”）回看，逐项填 §3–§7 结果；不拿本记录中的测试/只读快照冒充生效。旧 8 卡/6 task 的清理动作在真实使用时记录；不计作生效证据。
+- **已知 follow-ups（不影响放行）**：H1 flag 对已有 `7e6bf7c6`/`93e8d135` 未自动识别；H2 terminal task 可被 task_assign/task_update 重开、notice/audit 非原子、reopen 语义、UI 不展示 flags/notices、无 H2 E2E、`/tasks/stale` 含 unowned backlog、guard 与 audit 非事务；H3P H2 task-truth 规则暂未并入 Playbook；H3F 极窄 SSE 发布顺序窗口；H3P `sync-skills` 空 `createdByKind` 按 platform；完整 `make e2e` 未跑；其余原 backlog 保持。
