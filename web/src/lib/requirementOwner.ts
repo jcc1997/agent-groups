@@ -27,16 +27,16 @@ export interface RequirementOwnerView {
   /** Resolved owner name/id, or "未分配负责人" for an unowned requirement. */
   ownerLabel: string
   inFlight: boolean
-  /** e.g. "进行中工作 2 · 负责人运行中"; empty when not in flight. */
+  /** e.g. "进行中工作 2 · 负责人运行中"; empty when not in flight (in_progress task). */
   inFlightLabel: string
   inFlightTaskCount: number
   inFlightTaskIds: string[]
   ownerRunning: boolean
-  /** True only for another active leader's requirement while in flight. */
+  /** True only for another active leader's requirement with an in_progress task. */
   protectedInFlight: boolean
-  /** Leaders may claim only unowned or stale (left/archived) requirements. */
+  /** Leaders may claim any requirement that is not protected in flight. */
   canLeaderClaim: boolean
-  /** MCP guidance when the requirement is claimable; empty otherwise. */
+  /** MCP ownership guidance when the requirement is not protected; empty otherwise. */
   claimHint: string
   warning: RequirementOwnerWarning
   /** Boss-only override endpoint for this requirement. */
@@ -75,7 +75,9 @@ export function requirementOwnerLabel(requirement: Pick<Requirement, 'ownerStatu
 
 export function requirementOwnerInFlight(requirement: Pick<Requirement, 'inFlight' | 'inFlightTaskCount' | 'ownerRunning'>): boolean {
   if (typeof requirement.inFlight === 'boolean') return requirement.inFlight
-  return (requirement.inFlightTaskCount ?? 0) > 0 || Boolean(requirement.ownerRunning)
+  // ownerRunning is informational only: only explicitly marked in_progress
+  // work makes a requirement in flight.
+  return (requirement.inFlightTaskCount ?? 0) > 0
 }
 
 export function requirementOwnerView(requirement: Requirement): RequirementOwnerView {
@@ -88,18 +90,25 @@ export function requirementOwnerView(requirement: Requirement): RequirementOwner
   const ownerRunning = Boolean(requirement.ownerRunning)
   const inFlight = requirementOwnerInFlight(requirement)
   const protectedInFlight = status === 'active' && inFlight
-  const canLeaderClaim = status !== 'active'
+  // Not protected (no in_progress task, or unowned/stale owner) => leaders and
+  // the secretary may claim/transfer/release. Only an active other owner with
+  // in_progress work is protected.
+  const canLeaderClaim = !protectedInFlight
   const overridePath = `/api/v1/requirements/${encodeURIComponent(requirement.id)}/owner`
 
-  const inFlightParts: string[] = []
+  const taskParts: string[] = []
   if (inFlightTaskCount > 0) {
     const firstIds = inFlightTaskIds.slice(0, 2).join('、')
     const more = inFlightTaskIds.length > 2 ? ' 等' : ''
-    inFlightParts.push(`进行中工作 ${inFlightTaskCount}${firstIds ? `（${firstIds}${more}）` : ''}`)
+    taskParts.push(`进行中工作 ${inFlightTaskCount}${firstIds ? `（${firstIds}${more}）` : ''}`)
   }
-  if (ownerRunning) inFlightParts.push('负责人运行中')
-  const inFlightReason = inFlightParts.join('；') || '进行中工作'
-  const inFlightLabel = inFlightParts.join(' · ')
+  const inFlightReason = taskParts.join('；') || '进行中工作'
+  const inFlightParts = [...taskParts]
+  if (inFlight && ownerRunning) inFlightParts.push('负责人运行中')
+  const inFlightLabel = inFlight ? inFlightParts.join(' · ') || '进行中工作' : ''
+  const ownerRunningNote = ownerRunning
+    ? '负责人当前在运行（ownerRunning 仅为信息展示，不构成 in-flight，也不锁定归属）。'
+    : ''
 
   let warning: RequirementOwnerWarning
   if (status === 'active' && inFlight) {
@@ -110,15 +119,18 @@ export function requirementOwnerView(requirement: Requirement): RequirementOwner
         `${ownerLabel} 是当前在职负责人，需求处于 in-flight（${inFlightReason}）。` +
         '除负责人本人（及其授权 niuma 继续处理自己的任务）外，其他非 Boss 的 leader / secretary ' +
         '的认领、转移、释放、需求信息修改或任务变更（requirement_owner / requirement_update / task_* 工具）会被拒绝；' +
-        '白板写入不在该拦截范围。如确需变更归属，由 Boss 显式覆盖所有权（必填 reason / scope，写入审计，不发放绕过 token）。',
+        '白板写入不在该拦截范围。如确需变更归属，由 Boss 显式覆盖所有权（必填 reason / scope，写入审计，不发放绕过 token）。' +
+        'in-flight 仅由 in_progress 任务判定；ownerRunning 仅为运行状态信息，不锁定归属。',
     }
   } else if (status === 'active') {
     warning = {
       tone: 'info',
-      title: '由在职 leader 负责',
+      title: '由在职 leader 负责，当前没有进行中工作',
       detail:
-        `${ownerLabel} 是当前在职负责人，目前没有进行中工作。其他 leader 不能直接认领；` +
-        '转交需负责人本人 transfer，或由 secretary 在非 in-flight 时转交，或由 Boss 覆盖所有权。',
+        `${ownerLabel} 是当前在职负责人，目前没有 in_progress 任务（未被标为正在工作）。` +
+        `${ownerRunningNote}` +
+        'leader / secretary 可经 MCP requirement_owner 修改归属：leader 可 claim 归自己、transfer 给在职 leader 或 release 为无主；' +
+        'secretary 可 claim（指定在职 leader）/ transfer / release。',
     }
   } else if (status === 'left') {
     warning = {
@@ -161,7 +173,7 @@ export function requirementOwnerView(requirement: Requirement): RequirementOwner
     protectedInFlight,
     canLeaderClaim,
     claimHint: canLeaderClaim
-      ? 'MCP：requirement_owner { requirementId, action: "claim" }（leader 归自己；secretary 需传 ownerAgentId 指定在职 leader）'
+      ? 'MCP：requirement_owner { requirementId, action: "claim" | "transfer" | "release" }（无 in_progress 任务时 leader/secretary 可 claim/transfer/release；leader 可 claim 归自己，secretary 需传 ownerAgentId 指定在职 leader）'
       : '',
     warning,
     overridePath,

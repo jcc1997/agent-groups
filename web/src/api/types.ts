@@ -417,9 +417,10 @@ export interface Requirement {
   ownerAgentId?: string
   /**
    * Ownership + in-flight read projection (derived by the Hub, additive):
-   * ownerStatus is active|left|archived|none; inFlight is true when an
-   * in_progress task exists or the active owner is running; inFlightTask*
-   * detail the in_progress tasks. Absent on older responses.
+   * ownerStatus is active|left|archived|none; inFlight is true only when an
+   * in_progress task exists (ownerRunning is informational and never makes
+   * the requirement in flight); inFlightTask* detail the in_progress tasks.
+   * Absent on older responses.
    */
   ownerStatus?: 'active' | 'left' | 'archived' | 'none' | string
   ownerName?: string

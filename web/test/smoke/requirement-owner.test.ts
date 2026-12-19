@@ -109,7 +109,8 @@ describe('normalizeRequirement ownership projection', () => {
     expect(ownerless.inFlight).toBe(false)
 
     const running = normalizeRequirement({ id: 'req_5', ownerAgentId: 'some-leader', ownerRunning: true, status: 'open' })
-    expect(running.inFlight).toBe(true)
+    expect(running.inFlight).toBe(false)
+    expect(running.ownerRunning).toBe(true)
     expect(running.inFlightTaskCount).toBe(0)
 
     const taskOnly = normalizeRequirement({ id: 'req_6', ownerAgentId: 'some-leader', inFlightTaskIds: ['task_1'], status: 'open' })
@@ -152,24 +153,35 @@ describe('requirementOwnerView (pure state helpers)', () => {
     expect(view.overrideHint).toContain('scope')
   })
 
-  it('active owner running without in-progress tasks is still protected', () => {
-    const view = requirementOwnerView(makeRequirement({ ownerRunning: true, inFlight: true }))
-    expect(view.protectedInFlight).toBe(true)
-    expect(view.inFlightLabel).toBe('负责人运行中')
-    expect(view.warning.tone).toBe('danger')
-    expect(view.overrideHint).toContain('/owner')
+  it('active owner running without in-progress tasks is informational only, not in flight', () => {
+    const view = requirementOwnerView(makeRequirement({ ownerRunning: true, inFlight: false }))
+    expect(view.inFlight).toBe(false)
+    expect(view.protectedInFlight).toBe(false)
+    expect(view.canLeaderClaim).toBe(true)
+    expect(view.inFlightLabel).toBe('')
+    expect(view.warning.tone).toBe('info')
+    expect(view.warning.detail).toContain('ownerRunning')
+    expect(view.warning.detail).toContain('不构成 in-flight')
+    expect(view.claimHint).toContain('requirement_owner')
+    expect(view.overrideHint).toBe('')
   })
 
-  it('active idle owner is not protected, not claimable by another leader, and has no override hint', () => {
+  it('active non-in-flight owner is not protected: leaders/secretaries may claim, transfer or release', () => {
     const view = requirementOwnerView(makeRequirement())
     expect(view.statusLabel).toBe('在职')
     expect(view.inFlight).toBe(false)
     expect(view.protectedInFlight).toBe(false)
-    expect(view.canLeaderClaim).toBe(false)
+    expect(view.canLeaderClaim).toBe(true)
     expect(view.inFlightLabel).toBe('')
     expect(view.warning.tone).toBe('info')
-    expect(view.warning.title).toBe('由在职 leader 负责')
-    expect(view.claimHint).toBe('')
+    expect(view.warning.title).toContain('当前没有进行中工作')
+    expect(view.warning.detail).toContain('requirement_owner')
+    expect(view.warning.detail).toContain('claim')
+    expect(view.warning.detail).toContain('transfer')
+    expect(view.warning.detail).toContain('release')
+    expect(view.claimHint).toContain('requirement_owner')
+    expect(view.claimHint).toContain('transfer')
+    expect(view.claimHint).toContain('release')
     expect(view.overrideHint).toBe('')
   })
 
@@ -330,7 +342,7 @@ describe('RequirementDetail owner status, in-flight warning and guidance', () =>
     expect(wrapper.find('[data-testid="requirement-owner-override-hint"]').exists()).toBe(false)
   })
 
-  it('shows an archived owner as claimable and an active idle owner as info-only', () => {
+  it('shows an archived owner as claimable and an active non-in-flight owner as changeable', () => {
     const archived = mountDetail(
       makeRequirement({ ownerAgentId: 'old-leader', ownerStatus: 'archived', ownerName: 'Old Leader' }),
       [],
@@ -346,8 +358,20 @@ describe('RequirementDetail owner status, in-flight warning and guidance', () =>
     expect(idle.find('[data-testid="requirement-inflight"]').exists()).toBe(false)
     const warning = idle.get('[data-testid="requirement-owner-warning"]')
     expect(warning.classes()).toContain('tone-info')
-    expect(warning.text()).toContain('由在职 leader 负责')
-    expect(idle.find('[data-testid="requirement-owner-claim-hint"]').exists()).toBe(false)
+    expect(warning.text()).toContain('当前没有进行中工作')
+    expect(warning.text()).toContain('requirement_owner')
+    expect(idle.find('[data-testid="requirement-owner-claim-hint"]').exists()).toBe(true)
     expect(idle.find('[data-testid="requirement-owner-override-hint"]').exists()).toBe(false)
+  })
+
+  it('does not show the protected chip or warning for an active owner who is only running', () => {
+    const wrapper = mountDetail(makeRequirement({ ownerRunning: true, inFlight: false }))
+    expect(wrapper.find('[data-testid="requirement-inflight"]').exists()).toBe(false)
+    const warning = wrapper.get('[data-testid="requirement-owner-warning"]')
+    expect(warning.classes()).toContain('tone-info')
+    expect(warning.text()).toContain('ownerRunning')
+    expect(warning.text()).toContain('不构成 in-flight')
+    expect(wrapper.find('[data-testid="requirement-owner-claim-hint"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="requirement-owner-override-hint"]').exists()).toBe(false)
   })
 })
