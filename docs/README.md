@@ -18,7 +18,7 @@ Agent Groups 当前操作与工程文档入口。**历史里程碑、审阅包�
 
 | 文档 | 看什么 |
 |---|---|
-| [architecture.md](architecture.md) | 进程边界（Hub/Node/runtime）、数据目录、SQLite schema v9、rooms/tasks/acceptance、知识、MCP 67 工具、自动 git、安全与观测 |
+| [architecture.md](architecture.md) | 进程边界（Hub/Node/runtime）、数据目录、SQLite schema v9、rooms/tasks/acceptance、知识、MCP 69 工具、自动 git、安全与观测 |
 | [collaboration.md](collaboration.md) | 固定 L0、prompt-v8、5 内置 persona、7 内置 skills / leader 默认 6、权限、`knowledge/boss/`、Playbook |
 | [runtime.md](runtime.md) | 5 个 runtime 矩阵、隔离约定、OpenCode 常驻现状 |
 | [runtime-integration-standard.md](runtime-integration-standard.md) | 新 runtime 准入标准（per-agent 常驻 driver；不接受 one-shot，不保留 fallback） |

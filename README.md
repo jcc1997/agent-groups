@@ -2,7 +2,7 @@
 
 一个人管理一支 AI 团队的自托管平台：你是 **boss**，通过浏览器给 leader 派活、看汇报、做决定；平台把 **Hub（控制面）+ Node（执行面）+ 多种 runtime** 组织在一起，让 leader、secretary 和 niuma 像团队一样协作。数据、日志和自动 git 默认都在本机，不依赖云服务。
 
-> **当前状态**：生产已部署 **`v1.0.1-m14fix11`（2026-12-19）**，地址 `https://43-153-79-19.sslip.io`；此前 `v1.0.0` 于 2026-12-17 发布。M8–M13 已完成；**M14 自举已开始（2026-12-18，首轮 leader 正在执行）**。已上线 node 内置 keep-awake、delivery auto-drain、node-local tool output、SQLite 517 修复；生产旧 leader/聊天已清理并保留 requirements。详见 [CHANGELOG.md](CHANGELOG.md)、[自举工作模式案例](docs/engineering/self-bootstrap-case.md)、[Leader 工作评价 Frame](docs/engineering/leader-work-evaluation.md)；历史过程资料见 [docs/history.md](docs/history.md)。
+> **当前状态**：生产已部署 **`v1.0.1-m14fix12`（2026-12-19）**，地址 `https://43-153-79-19.sslip.io`；此前 `v1.0.0` 于 2026-12-17 发布。M8–M13 已完成；**M14 自举已开始（2026-12-18，首轮 leader 正在执行）**。已上线 node 内置 keep-awake、delivery auto-drain、node-local tool output、SQLite 517 修复；生产旧 leader/聊天已清理并保留 requirements。详见 [CHANGELOG.md](CHANGELOG.md)、[自举工作模式案例](docs/engineering/self-bootstrap-case.md)、[Leader 工作评价 Frame](docs/engineering/leader-work-evaluation.md)；历史过程资料见 [docs/history.md](docs/history.md)。
 
 ## 它是什么
 
@@ -85,7 +85,7 @@ make dev-hub     # 只起 hub 热重载
 | [docs/engineering/leader-work-evaluation.md](docs/engineering/leader-work-evaluation.md) | 如何判断 Hub 上 leader 是否在期望中、归因规则与首轮观察 |
 | [docs/engineering/improvement-plan.md](docs/engineering/improvement-plan.md) | 整改计划、2026-12-18 执行状态与 follow-ups |
 | [docs/engineering/self-bootstrap-case.md](docs/engineering/self-bootstrap-case.md) | 自举工作模式案例、平台缺陷清单与复核裁决 |
-| [docs/architecture.md](docs/architecture.md) | 系统架构、领域模型、SQLite v9、MCP 67 工具、安全与观测 |
+| [docs/architecture.md](docs/architecture.md) | 系统架构、领域模型、SQLite v9、MCP 69 工具、安全与观测 |
 | [docs/collaboration.md](docs/collaboration.md) | 角色层/prompt-v8、Persona 模板、内置 skills 7/6、权限与知识边界 |
 | [docs/runtime.md](docs/runtime.md) | 5 个 runtime 矩阵、隔离与现状（OpenCode 常驻整改已完成） |
 | [docs/glossary.md](docs/glossary.md) | Agent 协作术语（Frame / Brief / Swarm / Handback / Rollup / Playbook） |
@@ -96,7 +96,7 @@ make dev-hub     # 只起 hub 热重载
 
 ## 当前状态与已知限制
 
-- **当前生产（2026-12-19）**：`v1.0.1-m14fix11`，Hub 与 VM/Jinchao-Mac 节点已更新；旧数据清空并保留 requirements（28 条）；**M14 自举已开始**，首轮 leader 正在 Hub 执行。复核裁决/平台缺陷/清理记录见 [self-bootstrap-case.md](docs/engineering/self-bootstrap-case.md) 与 [leader-work-evaluation.md](docs/engineering/leader-work-evaluation.md)。
+- **当前生产（2026-12-19）**：`v1.0.1-m14fix12`，Hub 与 VM/Jinchao-Mac 节点已更新；旧数据清空并保留 requirements（28 条）；**M14 自举已开始**，首轮 leader 正在 Hub 执行。复核裁决/平台缺陷/清理记录见 [self-bootstrap-case.md](docs/engineering/self-bootstrap-case.md) 与 [leader-work-evaluation.md](docs/engineering/leader-work-evaluation.md)。
 - Runtime：Claude Code / Codex / Pi / DSH / OpenCode 均已接入 per-agent 常驻 driver（OpenCode 于 M10 完成常驻整改，`opencode serve --stdio`，`opencode run` 路径已删除、不保留 fallback）；Pi 真机回合尚未补齐验收。
 - 已知边界：token 丢失暂无 CLI 找回/重置；无桌面端/安装包；容器/镜像/exec 不在 v1（见 [docs/future](docs/future/README.md)）；图片上送/富文本 token、boss 全文搜索等后置；无成本统计面板；OpenCode 规则层已有真实 v2.6.0 测试，**真实 Mac 的 `permission.asked→reply→ReadTool`、own-tmp 读取与 symlink 拒绝仍待真机验收**；node-local tmp 默认按写触发 7 天/200 MiB/512 dirs 清理、单帧上限 4 MiB、旧节点需升级；`make check` 尚未接入 `pnpm test:unit` 与 PR CI（G1/G3 待做）；生产为单机部署（无 HA/异地备份），Caddy 负责 TLS 自动续期。
 - 许可证：仓库当前**没有 LICENSE 文件**，待 boss 决定；在添加前请勿假定可用许可（见 [CONTRIBUTING.md](CONTRIBUTING.md)）。

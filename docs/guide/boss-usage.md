@@ -116,5 +116,5 @@ leader 需要你做决定时，会在 Leader 房间发**消息卡**；**同一 l
 - token 丢失且无法登录时，只能重置数据目录（会丢数据）；
 - 未实现桌面端/安装包：从源码 `make build` 后运行；
 - 容器/镜像能力不在 v1（见 [future](../future/README.md)）；Pi 真机回合尚未补齐验收；OpenCode 常驻整改已完成（M10，`opencode serve --stdio`；不接受 one-shot / fallback），真实 mid-turn steer/cancel、`permission.asked` 与敏感文件读取尚未真机实测（见 [history.md](../history.md)；规则层 v2.6.0 测试已有，真实 Mac 端到端待验收）；
-- 图片上送/消息富文本 token、项目/知识 boss 全文搜索、成本统计面板为已知后置；公网 TLS/部署硬化（M12）已完成，当前生产 `v1.0.1-m14fix11`（2026-12-19）；
+- 图片上送/消息富文本 token、项目/知识 boss 全文搜索、成本统计面板为已知后置；公网 TLS/部署硬化（M12）已完成，当前生产 `v1.0.1-m14fix12`（2026-12-19）；
 - token 丢失且无法登录只能重置数据目录；排障以日志与运行状态为主（见 [troubleshooting.md](troubleshooting.md)）。
