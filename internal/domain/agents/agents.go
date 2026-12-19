@@ -45,6 +45,20 @@ func ValidStatus(status string) bool {
 	return false
 }
 
+// Runnable reports whether an agent in status can be assigned work and is
+// expected to run it: starting/idle/running/stalled are runnable (an idle or
+// stalled process is resumed by delivery; a starting one is coming up).
+// created has never started, stopped/error are explicit non-runnable terminal
+// states and archived is terminal. Assigning a task never starts an agent:
+// stopped/error/archived/created targets are rejected explicitly instead.
+func Runnable(status string) bool {
+	switch status {
+	case shared.AgentStarting, shared.AgentIdle, shared.AgentRunning, shared.AgentStalled:
+		return true
+	}
+	return false
+}
+
 // CanTransition enforces the agent state machine (D1 §5.2).
 func CanTransition(from, to string) bool {
 	if from == to {

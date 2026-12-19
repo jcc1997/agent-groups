@@ -149,7 +149,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/requirements/{id}/owner", s.requireBoss(http.HandlerFunc(s.handleOverrideRequirementOwner)))
 	mux.Handle("GET /api/v1/requirements/{id}/owner/audits", s.requireBoss(http.HandlerFunc(s.handleRequirementOwnerAudits)))
 	mux.Handle("GET /api/v1/tasks", s.requireBoss(http.HandlerFunc(s.handleListTasks)))
+	// H2 task truth: Boss query for flagged stale/unowned/awaiting-acceptance
+	// tasks + explicit audited reconciliation of linked tasks.
+	mux.Handle("GET /api/v1/tasks/stale", s.requireBoss(http.HandlerFunc(s.handleListStaleTasks)))
 	mux.Handle("GET /api/v1/tasks/{id}", s.requireBoss(http.HandlerFunc(s.handleGetTask)))
+	mux.Handle("POST /api/v1/requirements/{id}/tasks/reconcile", s.requireBoss(http.HandlerFunc(s.handleReconcileRequirementTasks)))
 	mux.Handle("POST /api/v1/requirements/{id}/cancel", s.requireBoss(http.HandlerFunc(s.handleCancelRequirement)))
 	mux.Handle("POST /api/v1/requirements/{id}/reopen", s.requireBoss(http.HandlerFunc(s.handleReopenRequirement)))
 	mux.Handle("GET /api/v1/boards/{requirementId}", s.requireBoss(http.HandlerFunc(s.handleGetBoard)))

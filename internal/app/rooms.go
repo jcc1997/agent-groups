@@ -466,6 +466,17 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 			if err := q.SetRequirementStatus(ctx, acceptance.RequirementID, reqStatus, closedAt, now); err != nil {
 				return err
 			}
+			// Acceptance approval/close converges still-open linked tasks
+			// (accepted -> done; rejection reopens for rework and leaves
+			// tasks untouched). Audited per changed task as task.status
+			// (detail.auto=true, detail.source="acceptance").
+			convReq := requirement
+			convReq.Status = reqStatus
+			convReq.ClosedAt = closedAt
+			convReq.UpdatedAt = now
+			if _, cerr := a.convergeRequirementTasksTx(ctx, q, convReq, actor.ID, "acceptance", now); cerr != nil {
+				return cerr
+			}
 			if err := q.CloseRoom(ctx, roomID, now); err != nil {
 				return err
 			}

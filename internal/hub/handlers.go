@@ -249,6 +249,36 @@ func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, task)
 }
 
+// handleListStaleTasks implements GET /api/v1/tasks/stale (Boss token): tasks
+// carrying task-truth flags worth attention (stale / unowned non-terminal /
+// awaitingAcceptance). Flags are derived on read; no stored task is changed.
+func (s *Server) handleListStaleTasks(w http.ResponseWriter, r *http.Request) {
+	tasks, err := s.app.BossFlaggedTasks(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, map[string]any{"tasks": tasks})
+}
+
+// handleReconcileRequirementTasks implements POST
+// /api/v1/requirements/{id}/tasks/reconcile (Boss token): the explicit audited
+// path to converge linked open tasks for a terminal requirement or reset stale
+// in_progress tasks to backlog. Body: {reason, dryRun?}.
+func (s *Server) handleReconcileRequirementTasks(w http.ResponseWriter, r *http.Request) {
+	var in shared.TaskReconcileInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	res, err := s.app.BossReconcileRequirementTasks(r.Context(), r.PathValue("id"), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, res)
+}
+
 func (s *Server) handleKnowledgeTree(w http.ResponseWriter, r *http.Request) {
 	tree, err := s.app.KnowledgeTree(r.Context(), r.PathValue("id"))
 	if err != nil {

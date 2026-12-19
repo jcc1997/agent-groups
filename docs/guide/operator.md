@@ -127,6 +127,74 @@ max_per_agent_mb = 200  # 单个 agent 的 Hub 本地回退 tmp 上限
 - **平台技能更新发布**：boss 更新 `createdByKind=platform` 技能（`body`/`name`/`description`/`enabled`/slug rename）成功后，自动发布给现有非 archived 且 `config.skills` 选中该 id 的 agent（leader/secretary/niuma），不逐个改 agent 配置。**安全规则：只对 `idle` 的选中 agent 立即 Stop→Start 热更（保留 session；不打断回合）；`running`/`starting`/`stalled` 绝不 Stop/Start 或重载，保持原状态/会话/运行中 spec；它们与 `stopped`/`error`/`created` 一起记为 `deferred`，`archived` 跳过。**deferred 在各自下一次显式 restart/Stop→Start（busy）或 Start（stopped/error/created）生效，不会在 busy agent 之后变 idle 时自动补热更。`defaultSelected` 变化与新建/删除平台技能不追溯现有 agent；禁用期间修改不热更，重新启用时发布；非平台技能不自动发布/热更。每次有效更新落 `skill.publish` 审计（`eligibleAgents`/`hotReloaded`/`deferred`/`skippedArchived`/`failed`/`warnings`）；单个 agent 热更失败只记 warning/failed 并写日志，不回滚技能保存。详见 [collaboration.md](../collaboration.md) §4。
 - **运行状态**：**当前生产 `v1.0.1-m14fix11`（2026-12-19；Hub/VM 内置 local node 已更新；Mac 独立 node 保持 `m14fix9` 兼容，未强制更新）**；prompt/skill 深度测评已暂停（首轮 `inconclusive`，Frame v0 仅留档）；OpenCode 为 per-agent 常驻 `opencode serve --stdio`（one-shot 路径已删除，不接受 fallback）。详见 [runtime.md](../runtime.md)、[CHANGELOG.md](../../CHANGELOG.md) 与 [history.md](../history.md)（历史记录）。
 
+### 5.2 任务与投递可信（H2，2026-12-19）
+
+> 需求 `req_20261219T103151_eb8491ec`（task 即工作 token + 不可运行目标显式失败与失败可见）。**不自动重启/唤醒、不自动改派/重分配**；所有自动变化都有审计。
+
+**任务指派（`task_assign`）**
+
+- 目标必须**可运行**：`starting`/`idle`/`running`/`stalled`。`created`/`stopped`/`error`/`archived` 或缺失目标一律显式失败（`CONFLICT` / `NOT_FOUND`），错误带 `hint`（先由 Secretary/Boss `agent_start` 或 UI 启动后重试，或改派给其他可运行 niuma）与 `details`（`ownerAgentId`/`ownerName`/`ownerStatus`/`runnable:false`/`assigned:false`/`autoRestart:false`/`autoReassign:false`）；任务 owner/status 不变、不写成功 `task.assign` 审计。
+- 拒绝落 `audit_log`：action **`task.assign.rejected`**，actor=调用者，target=任务 id（`task_create` 显式 owner 被拒时 target=需求 id、detail `taskId:""`），detail 含 `taskId`/`requirementId`/`ownerAgentId`/`ownerName`/`ownerStatus`/`reason`/`errorCode`/`source`（`task_assign`|`task_update`|`task_create`）/`runnable:false`/`assigned:false`/`autoRestart:false`/`autoReassign:false`；同时 hub.log WARN `task assignment rejected: owner not runnable`（带 actorId/source/taskId/ownerAgentId/ownerStatus/reason）。
+- 成功指派到可运行目标：owner 写入且任务**自动置 `in_progress`**（不留在 `backlog`；`inFlight` 随之为 true）。`audit_log` action **`task.assign`**（actor=调用者，target=任务 id）detail 含 `ownerAgentId`/`previousOwnerAgentId`/`ownerStatus`/`fromStatus`/`toStatus`/`autoInProgress`/`autoBacklog`/`assigned`/`runnable`/`autoRestart:false`/`autoReassign:false`。`ownerAgentId` 置空（回收）时 `in_progress` 任务回 `backlog`（`autoBacklog:true`）。`task_create` 显式 `ownerAgentId`、`task_update` 的 `ownerAgentId` 走同一可运行校验（各自 `source`）；`task_create` 显式 owner 直接 `in_progress`，隐式 creator 默认仍 `backlog`。**旧行区分**：旧 `task.assign` detail 只有 `ownerAgentId`，缺 `toStatus`/`autoInProgress`；旧 `task.assign.rejected` 不存在。
+
+**投递失败可见（发送者通知 + 审计 + 日志）**
+
+- 房间消息终态投递失败（目标 `stopped`/`error`/`archived`/缺失、运行时/配置错误等导致 row=`failed`）时，除既有 failed row + SSE `delivery.failed` 外：
+  - 给消息作者（agent 发送者；boss 作者仍走 SSE toast；系统/作者为接收方本身除外）插入**持久 Notice** `kind='delivery.failed'`（`notices` 表，`agent_id`=发送者；下一次投递 envelope 的 `pending_notices` 可见，也可 `notice_list`/`notice_read`）；payload 含 `deliveryId`/`roomId`/`agentId`(未收到者)/`agentName`/`agentStatus`/`error`(why)/`messageIds`/`message`/`hint`/`autoRestart:false`/`autoReassign:false`。发送者自身 stopped 时 Notice 保持 pending 持久保存。
+  - `audit_log` action **`delivery.failed`**，actor=首个 agent 发送者（无 agent 发送者时 `boss`），target=未收到消息的接收方 agent id，`source_room_id`=房间 id、`source_message_id`=首条失败消息 id；detail 含 `deliveryId`/`roomId`/`agentId`/`agentName`/`agentStatus`/`error`/`messageIds`/`senderIds`/`notifiedSenderIds`/`noticeIds`/`messagesMissing`/`autoRestart:false`/`autoReassign:false`。
+  - hub.log WARN `delivery failed: failure visible to sender(s) in notice inbox + audit`（字段 deliveryId/roomId/agentId/agentName/agentStatus/error/senderIds/noticeIds/autoRestart/autoReassign）；既有 INFO `delivery failed terminally` 保留。
+- 消息行、广播/群发、failed row、replay/cursor 语义不变；不解析 `@Name` 文本，接收方取投递行 `agent_id`、发送者取消息真实 `author_id`；消息不删除。恢复路径：启动/唤醒目标（Secretary/Boss `agent_start` 或 UI）后重发，或改派给其他可运行 niuma；平台不自动做其中任何一步。**旧行区分**：`notices.kind='delivery.failed'`、`audit_log.action='delivery.failed'` 与上述 WARN 均为新行。
+
+**任务真值只读投影（`shared.Task` 派生字段，不落库）**
+
+所有任务读取（`GET /api/v1/requirements/{id}` 的 `tasks`、`GET /api/v1/tasks?requirementId=&assigneeAgentId=`、`GET /api/v1/tasks/{id}`、MCP `task_read`/`task_list`/`requirement_read` 与 `task_*` 返回）带派生字段：
+
+| 字段 | 含义 |
+|---|---|
+| `ownerAgentStatus` | owner agent 当前状态；无 owner=`none`，记录不存在=`missing` |
+| `ownerRunnable` | owner 存在且状态为 `starting`/`idle`/`running`/`stalled` |
+| `unowned` | `ownerAgentId` 为空 |
+| `awaitingAcceptance` | 需求 `status=accepting` 且任务 `status=backlog`（已交验收待 Boss 裁决仍记 backlog） |
+| `stale` / `staleReasons` | 需要显式清理/改派的陈旧状态；reason：`unowned_in_progress`（in_progress 无 owner）、`owner_not_runnable`（in_progress owner 缺失/created/stopped/error/archived）、`backlog_awaiting_acceptance`、`requirement_closed_with_open_task`（需求 accepted/closed/cancelled 但任务未终态） |
+
+- `inFlight` **保持原定义**=`至少一个 in_progress 任务`（陈旧/无主 in_progress 仍计入）；读投影绝不改写任务状态。
+- Boss 查询：`GET /api/v1/tasks/stale`（Boss token）返回带关注标记的任务（`stale=true` 或 `awaitingAcceptance=true` 或非终态且 `unowned=true`）。
+- SQL 对照（flag 为派生值，SQL 只做等价快照；精确值以 API/JSON 为准）：
+  ```sql
+  -- 陈旧 in_progress（无 owner / owner 缺失 / owner 不可运行）
+  SELECT t.id, t.requirement_id, t.title, t.owner_agent_id, a.status AS owner_status
+    FROM tasks t LEFT JOIN agents a ON a.id = t.owner_agent_id
+   WHERE t.status = 'in_progress'
+     AND (t.owner_agent_id IS NULL OR t.owner_agent_id = '' OR a.id IS NULL
+          OR a.status NOT IN ('starting','idle','running','stalled'));
+  -- 已交验收仍 backlog
+  SELECT t.id, t.requirement_id, t.title FROM tasks t JOIN requirements r ON r.id = t.requirement_id
+   WHERE t.status = 'backlog' AND r.status = 'accepting';
+  -- 需求已终态但任务未终态（旧数据）
+  SELECT t.id, t.requirement_id, t.status, r.status AS requirement_status
+    FROM tasks t JOIN requirements r ON r.id = t.requirement_id
+   WHERE r.status IN ('accepted','closed','cancelled') AND t.status NOT IN ('done','cancelled');
+  -- 非终态无主任务
+  SELECT id, requirement_id, status FROM tasks
+   WHERE (owner_agent_id IS NULL OR owner_agent_id = '') AND status NOT IN ('done','cancelled');
+  ```
+
+**验收/关闭收敛与显式审计清理**
+
+- **自动收敛**（最小 hook）：验收 **approved**（`decision` 事务内）→ 需求 `accepted`，关联未终态任务（backlog/in_progress/blocked）→ `done`；Boss **cancel** 或 `requirement_update status=cancelled` → 需求 `cancelled`，未终态任务 → `cancelled`；**rejected** 需求回 `open` 返工，任务保持不动；已 `done`/`cancelled` 任务不改；不改 task owner/branch/mrUrl/历史。每个变化任务写 `audit_log action='task.status'`：`{status, fromStatus, reason, auto:true, source:"acceptance"|"cancel"|"requirement_update", requirementId, requirementStatus}`，并写一条 summary **`requirement.tasks.converged`**（target=需求 id，actor=裁决者，detail `{requirementId, requirementStatus, toStatus, changes:[{taskId,title,from,to,reason}], changedCount, source, auto:true}`）；无变化不写 summary。既有 `decision`/`requirement.cancel` 审计保留。
+- **显式审计清理旧数据**（`POST /api/v1/requirements/{id}/tasks/reconcile`，Boss token，body `{reason, dryRun?}`）：需求 accepted/closed → 未终态任务 `done`；cancelled → 未终态任务 `cancelled`；非终态需求 → 仅把陈旧 in_progress（无主或 owner 缺失/不可运行）重置 `backlog`（健康 in_progress 与所有 owner/历史保留）。`dryRun:true` 只返回 `changed` 计划不写库不写审计；非 dry-run 必填 `reason`（缺省 `BAD_ARG`）。每条变更任务写 `task.status`（`auto:true, source:"reconcile"`），并写 **`requirement.tasks.reconcile`**（actor=`boss`，target=需求 id，detail `{requirementId, requirementStatus, reason, changes, changedCount, dryRun:false, autoRestart:false, autoReassign:false}`）；幂等，零变化也写 summary 审计。**只在该显式调用时清理，读取/启动不自动重写旧数据。**
+- **旧/新行区分**：新 audit action=`task.assign.rejected`/`delivery.failed`/`requirement.tasks.converged`/`requirement.tasks.reconcile`；`task.assign` 新行有 `toStatus`/`fromStatus`/`autoInProgress`；`task.status` 新自动行 `detail.auto=true` 且有 `source`（旧 `task.status` 只有 `status`/`reason`）；`notices.kind='delivery.failed'`。SQL 例：
+  ```sql
+  SELECT id, actor_id, action, target, created_at, detail FROM audit_log
+   WHERE action IN ('task.assign.rejected','delivery.failed','requirement.tasks.converged','requirement.tasks.reconcile')
+      OR (action = 'task.assign' AND json_extract(detail,'$.toStatus') IS NOT NULL)
+      OR (action = 'task.status' AND json_extract(detail,'$.auto') = 1)
+   ORDER BY id DESC;
+  SELECT id, agent_id, kind, status, created_at, payload FROM notices
+   WHERE kind = 'delivery.failed' ORDER BY created_at DESC;
+  ```
+  以 `created_at >= '<上线时间>'` 或新 action/新 detail 键区分上线前后；历史任务仅靠派生 flags 识别，不因部署被改写。
+
 ## 6. Runtime 准备
 
 平台在 `/api/v1/meta` 与 `/setup` 页展示检测结果（PATH + 常见安装位置，缓存 30s；设置页可重新检测）。至少装一个：
