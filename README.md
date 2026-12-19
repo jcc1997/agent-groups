@@ -1,5 +1,7 @@
 # Agent Groups
 
+[从愿景到自举 · Bible](BIBLE.md) · 新 Leader 从这里接手。
+
 一个人管理一支 AI 团队的自托管平台：你是 **boss**，通过浏览器给 leader 派活、看汇报、做决定；平台把 **Hub（控制面）+ Node（执行面）+ 多种 runtime** 组织在一起，让 leader、secretary 和 niuma 像团队一样协作。数据、日志和自动 git 默认都在本机，不依赖云服务。
 
 > **当前状态**：生产已部署 **`v1.0.1-m14fix13`（2026-12-19）**，地址 `https://43-153-79-19.sslip.io`；此前 `v1.0.0` 于 2026-12-17 发布。M8–M13 已完成；**M14 自举已开始（2026-12-18，首轮 leader 正在执行）**。已上线 node 内置 keep-awake、delivery auto-drain、node-local tool output、SQLite 517 修复；生产旧 leader/聊天已清理并保留 requirements。详见 [CHANGELOG.md](CHANGELOG.md)、[自举工作模式案例](docs/engineering/self-bootstrap-case.md)、[Leader 工作评价 Frame](docs/engineering/leader-work-evaluation.md)；历史过程资料见 [docs/history.md](docs/history.md)。

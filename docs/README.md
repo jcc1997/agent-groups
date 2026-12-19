@@ -1,5 +1,7 @@
 # 文档索引
 
+[创始人来信](../FOUNDERS-LETTER.md) → [项目 Bible](../BIBLE.md) → [当前战略](strategy.md) → [战略检查点](checkpoints/README.md) · [CP0 基线](checkpoints/000-baseline.md)
+
 Agent Groups 当前操作与工程文档入口。**历史里程碑、审阅包、评测归档、旧路线/评审初稿已移出工作树，见 [history.md](history.md)（git 历史可查）。**
 
 ## 使用与运维

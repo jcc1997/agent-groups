@@ -1,5 +1,7 @@
 # Agent-facing Glossary（协作术语表 v1）
 
+> [Bible](../BIBLE.md) 补充 Alignment、Breakdown、Loop、Infra 与 Bootstrap。下文记录当前运行时词表，新增概念尚未注入固定提示。
+
 - 状态：**v1（2026-12-17 boss 已确认：Frame / Brief / Swarm / Handback / Rollup / Playbook；M9 审阅时为 prompt-v5；当前 PromptVersion = prompt-v8）**；**已作为固定 L0 的 `Terms we use` 段嵌入 `internal/domain/agents/prompts/collaboration-workflow.md`（PromptVersion `prompt-v8`）**，所有角色、所有 runtime 都会直接收到；本文件是审核/说明版，**不是运行时读取的 skill**。
 - **prompt-v6 追加（2026-12-17，M10；prompt-v7/v8 沿用）**：固定 L0 另加两条 leader 协作规范——**Brief 后信任 niuma**（不反复 check-in，等 Handback 再按 Brief 和证据 review）与 **校验/审查用不同模型家族**（独立性与作者模型家族不同，强于模型大小/价格；无其他家族可用时如实说明，靠独立证据）；**术语定义不变**。
 - **prompt-v7 追加（2026-12-19；prompt-v8 沿用）**：固定 L0 协作流程新增三条全角色规则——**先回复再干活**、**同房成员可见与直接协作（`room_members` / `whoami.currentRoomMembers`）**、**需求归属只走 `requirement_owner` / Boss 覆盖**；`managing-up` 同时补入 decision-first 与 in-your-own-words 原文。
