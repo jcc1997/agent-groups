@@ -28,6 +28,29 @@ func (a *App) bossUnreadCount(ctx context.Context, roomID string) int {
 	return unread
 }
 
+// markAcceptanceRoomReadTx advances the Boss read cursor to the room's latest
+// seq inside an open transaction. Legacy acceptance rooms are never opened
+// from the UI (the queue is the only acceptance surface and the old routes
+// redirect to the direct Leader room), so every path that closes one must mark
+// it read. Otherwise its submitted card message(s) stay after the Boss cursor
+// forever and keep the Leader nav unread dot lit. The old room-decision path
+// advanced the actor cursor via its new decision message; direct approve,
+// reject/supersede/withdraw, secretary decisions and the read-only close have
+// no Boss decision message, so they advance the Boss cursor explicitly.
+func (a *App) markAcceptanceRoomReadTx(ctx context.Context, q ports.Queries, roomID, now string) error {
+	if roomID == "" {
+		return nil
+	}
+	latest, err := q.LatestSeq(ctx, roomID, "")
+	if err != nil {
+		return err
+	}
+	if latest <= 0 {
+		return nil
+	}
+	return q.CursorSet(ctx, shared.BossMemberID, rooms.RoomScope(roomID), latest, now)
+}
+
 // ListRooms implements GET /api/v1/rooms (optionally filtered by agentId).
 func (a *App) ListRooms(ctx context.Context, agentID string) ([]shared.RoomSummary, error) {
 	var (
@@ -186,6 +209,9 @@ func (a *App) CloseRoom(ctx context.Context, roomID string) (shared.Room, error)
 				return rerr
 			}
 			changes = cs
+			if merr := a.markAcceptanceRoomReadTx(ctx, q, roomID, now); merr != nil {
+				return merr
+			}
 			return q.InsertAudit(ctx, shared.BossMemberID, "room.close", roomID, jsonString(map[string]any{"kind": room.Kind}), now)
 		})
 		if err != nil {
@@ -513,6 +539,11 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 				return cerr
 			}
 			if err := q.CloseRoom(ctx, roomID, now); err != nil {
+				return err
+			}
+			// Acceptance rooms are legacy-only; closing one must also mark it
+			// read for the Boss (secretary decisions included).
+			if err := a.markAcceptanceRoomReadTx(ctx, q, roomID, now); err != nil {
 				return err
 			}
 			roomClosed = true

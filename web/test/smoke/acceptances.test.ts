@@ -186,6 +186,11 @@ describe('H1 acceptance queue (Boss 待验收)', () => {
     await flushPromises()
     await nextTick()
     expect(document.body.querySelector('[data-testid="confirm-dialog"]')).not.toBeNull()
+    // Reject copy is roomless: it tells the Boss the Leader is notified, no
+    // closed acceptance-room wording.
+    const dialogText = document.body.querySelector('[data-testid="confirm-dialog"]')!.textContent ?? ''
+    expect(dialogText).not.toContain('验收房间')
+    expect(dialogText).toContain('Leader 会收到原因')
     const reason = document.body.querySelector<HTMLTextAreaElement>('[data-testid="acceptance-queue-reason"]')
     expect(reason).not.toBeNull()
     reason!.value = '移动端仍然溢出'

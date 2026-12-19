@@ -56,6 +56,15 @@ async function approveFromQueue(page, acceptanceId, note = '') {
   await expect(row).toHaveCount(0, { timeout: 20_000 });
 }
 
+// A resolved acceptance room is never opened from the UI; the queue outcome
+// must clear the Boss unread projection (otherwise the Leader nav dot sticks).
+async function expectAcceptanceRoomRead(hub, roomId, label) {
+  await waitUntilApi(async () => (await getRoomApi(hub, roomId)).unreadCount === 0, {
+    timeout: 15_000,
+    message: label,
+  });
+}
+
 test('E23 acceptance closure: 待验收 queue resolves approve/reject/supersede/withdraw + orphan/mobile', async ({ page }) => {
   const hub = hubState();
   const stamp = uid('E23');
@@ -132,6 +141,8 @@ test('E23 acceptance closure: 待验收 queue resolves approve/reject/supersede/
   await expect(page.getByTestId('acceptance-queue')).toBeVisible({ timeout: 20_000 });
   // No acceptance-room deep link remains: the queue is the acceptance UX.
   await expect(page.getByTestId('acceptance-queue-open')).toHaveCount(0);
+  // Pending legacy acceptance rooms are unread and light the Leader nav dot.
+  await expect(page.getByTestId('nav-leaders-unread')).toBeVisible({ timeout: 15_000 });
   const row = (acceptanceId) => queueRow(page, acceptanceId);
 
   const approveRow = row(accApprove.acceptanceId);
@@ -152,7 +163,9 @@ test('E23 acceptance closure: 待验收 queue resolves approve/reject/supersede/
   await expect(row(accMobile.acceptanceId).getByTestId('acceptance-queue-flag-evidence_missing')).toBeVisible();
 
   // ---- Approve normal card directly from the queue (confirm + optional note) ----
+  expect((await getRoomApi(hub, accApprove.roomId)).unreadCount).toBeGreaterThan(0);
   await approveFromQueue(page, accApprove.acceptanceId, '验收通过，辛苦');
+  await expectAcceptanceRoomRead(hub, accApprove.roomId, 'queue approve clears acceptance room unread');
   const approvedReq = await waitUntilApi(async () => {
     const res = await apiFetch(hub, `/api/v1/requirements/${reqApprove}`);
     return res.body?.data?.requirement?.status === 'accepted' ? res.body.data.requirement : null;
@@ -202,6 +215,7 @@ test('E23 acceptance closure: 待验收 queue resolves approve/reject/supersede/
   await page.getByTestId('acceptance-queue-reason').fill('移动端仍然溢出');
   await page.getByTestId('acceptance-queue-confirm-reject').click();
   await expect(row(accReject.acceptanceId)).toHaveCount(0, { timeout: 20_000 });
+  await expectAcceptanceRoomRead(hub, accReject.roomId, 'queue reject clears acceptance room unread');
   const rejectedReq = await apiOK(hub, `/api/v1/requirements/${reqReject}`);
   expect(rejectedReq.requirement.status).toBe('open');
   expect(rejectedReq.requirement.closedAt || '').toBe('');
@@ -213,6 +227,7 @@ test('E23 acceptance closure: 待验收 queue resolves approve/reject/supersede/
 
   // ---- Orphan card from an archived leader: approved directly from the queue ----
   await approveFromQueue(page, accOrphan.acceptanceId, '归档 leader 的旧提交验收通过');
+  await expectAcceptanceRoomRead(hub, accOrphan.roomId, 'orphan queue approve clears acceptance room unread');
   const orphanReqAfter = await waitUntilApi(async () => {
     const res = await apiFetch(hub, `/api/v1/requirements/${orphanReq.id}`);
     return res.body?.data?.requirement?.status === 'accepted' ? res.body.data.requirement : null;
@@ -235,6 +250,7 @@ test('E23 acceptance closure: 待验收 queue resolves approve/reject/supersede/
   await page.getByTestId('acceptance-supersede-reason').fill('由新图片池需求替代');
   await page.getByTestId('acceptance-supersede-submit').click();
   await expect(row(accSuper.acceptanceId)).toHaveCount(0, { timeout: 20_000 });
+  await expectAcceptanceRoomRead(hub, accSuper.roomId, 'queue supersede clears acceptance room unread');
   const oldReqAfter = await apiOK(hub, `/api/v1/requirements/${reqOld}`);
   expect(oldReqAfter.requirement.status).toBe('cancelled');
   expect(oldReqAfter.requirement.closedAt).toBeTruthy();
@@ -261,6 +277,7 @@ test('E23 acceptance closure: 待验收 queue resolves approve/reject/supersede/
   expect((withdrawnList.acceptances || []).map((item) => item.id)).toContain(accWithdraw.acceptanceId);
   await page.getByTestId('acceptance-queue-refresh').click();
   await expect(row(accWithdraw.acceptanceId)).toHaveCount(0, { timeout: 15_000 });
+  await expectAcceptanceRoomRead(hub, accWithdraw.roomId, 'withdraw clears acceptance room unread');
   // Mobile queue item stayed pending (no auto-decision of other cards).
   await expect(row(accMobile.acceptanceId)).toBeVisible();
 
@@ -275,10 +292,15 @@ test('E23 acceptance closure: 待验收 queue resolves approve/reject/supersede/
   const mobileReqBefore = await apiOK(hub, `/api/v1/requirements/${reqMobile}`);
   expect(mobileReqBefore.requirement.status).toBe('accepting');
   await approveFromQueue(page, accMobile.acceptanceId, '移动端直接通过');
+  await expectAcceptanceRoomRead(hub, accMobile.roomId, 'mobile queue approve clears acceptance room unread');
   const mobileReqAfter = await apiOK(hub, `/api/v1/requirements/${reqMobile}`);
   expect(mobileReqAfter.requirement.status).toBe('accepted');
   expect(mobileReqAfter.requirement.closedAt).toBeTruthy();
 
   // Old cards never auto-decide: approve/reject were explicit UI actions above.
   expect((await listAcceptances(hub, 'status=submitted')).acceptances || []).toHaveLength(0);
+  // Every legacy acceptance room resolved above is read (per-room unreadCount
+  // assertions above). The shared hub can still show a Leader nav dot for
+  // unrelated direct leader rooms from earlier specs; the global nav-dot
+  // absence check lives in 05 with a single-leader fixture.
 });

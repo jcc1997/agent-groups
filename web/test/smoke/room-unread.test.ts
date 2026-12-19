@@ -79,6 +79,43 @@ describe('room unread projection (real Pinia store, fetch stub)', () => {
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/rooms/room-1/messages?limit=100')
     expect(rooms.unreadOf('room-1')).toBe(0)
   })
+
+  it('clears a closed legacy acceptance room unread entry (never opened from the UI)', () => {
+    const rooms = useRoomsStore()
+    rooms.upsertRoom(room({ id: 'acc-closed-1', kind: 'acceptance', unreadCount: 1 }))
+    rooms.setUnread('acc-closed-1', 1)
+    expect(rooms.unreadOf('acc-closed-1')).toBe(1)
+
+    rooms.applyRoomClosed({ room: { id: 'acc-closed-1', kind: 'acceptance', status: 'open' } })
+
+    expect(rooms.unreadOf('acc-closed-1')).toBe(0)
+    expect(rooms.roomsById['acc-closed-1']?.status).toBe('closed')
+  })
+
+  it('keeps unread for non-acceptance rooms when a room closes', () => {
+    const rooms = useRoomsStore()
+    rooms.upsertRoom(room({ id: 'meeting-closed-1', kind: 'meeting', unreadCount: 2 }))
+    rooms.setUnread('meeting-closed-1', 2)
+
+    rooms.applyRoomClosed({ room: { id: 'meeting-closed-1', kind: 'meeting', status: 'open' } })
+
+    expect(rooms.unreadOf('meeting-closed-1')).toBe(2)
+  })
+
+  it('does not raise unread for a late message update in a closed room', () => {
+    const rooms = useRoomsStore()
+    rooms.upsertRoom(room({ id: 'acc-closed-2', kind: 'acceptance', status: 'closed', unreadCount: 0 }))
+    rooms.setUnread('acc-closed-2', 0)
+
+    // The approve response publishes room.closed and then message.updated for
+    // the card; the card was never loaded locally, so it looks "new".
+    rooms.applyIncomingMessage({
+      roomId: 'acc-closed-2',
+      message: { id: 'msg-card', seq: 1, author: 'leader-a', authorKind: 'leader', kind: 'acceptance', text: 'card' },
+    })
+
+    expect(rooms.unreadOf('acc-closed-2')).toBe(0)
+  })
 })
 
 describe('unread indicators', () => {

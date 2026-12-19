@@ -149,7 +149,7 @@ async function rejectItem(item: AcceptanceListItem): Promise<void> {
   if (busyId.value) return
   const result = await ui.confirm({
     title: '打回这次验收？',
-    body: `将打回「${item.requirementTitle || item.requirementId}」：验收房间关闭，需求回到可继续状态。`,
+    body: `打回后 Leader 会收到原因；旧验收记为 rejected，需求回到可继续状态（已通过/已取消等终态保持不变）。`,
     confirmLabel: '打回',
     danger: true,
     note: {

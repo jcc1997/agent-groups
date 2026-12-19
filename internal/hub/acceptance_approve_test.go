@@ -36,6 +36,20 @@ func TestAcceptanceApproveHTTPDirectAndOrphan(t *testing.T) {
 	approvedReq := newReq("H4 HTTP 直接通过需求")
 	accApprove, accApproveRoom := hubClosureSubmit(t, env, mcpToken, approvedReq, "完成直接通过", []string{"PR #40 https://github.com/jcc1997/agent-groups/pull/40"})
 	approvePath := "/api/v1/acceptances/" + accApprove + "/approve"
+	unreadCount := func(roomID string) int {
+		t.Helper()
+		_, roomBody := env.do(http.MethodGet, "/api/v1/rooms/"+roomID, env.boss, nil)
+		raw, ok := roomBody["data"].(map[string]any)
+		if !ok {
+			t.Fatalf("room detail missing for %s: %v", roomID, roomBody)
+		}
+		n, _ := raw["unreadCount"].(float64)
+		return int(n)
+	}
+	// The submitted card is unread before approval (it lights the Leader nav dot).
+	if got := unreadCount(accApproveRoom); got == 0 {
+		t.Fatalf("acceptance room unreadCount before approve = 0, want > 0")
+	}
 
 	// Boss-only: no token -> 401, agent token -> 403; unknown id -> 404.
 	if status, _ := env.do(http.MethodPost, approvePath, "", map[string]any{}); status != http.StatusUnauthorized {
@@ -71,6 +85,10 @@ func TestAcceptanceApproveHTTPDirectAndOrphan(t *testing.T) {
 	room, found, err := env.store.GetRoom(ctx, accApproveRoom)
 	if err != nil || !found || room.Status != shared.RoomClosed {
 		t.Fatalf("approved room = %+v found=%v err=%v", room, found, err)
+	}
+	// Direct approve must mark the closed acceptance room read for the Boss.
+	if got := unreadCount(accApproveRoom); got != 0 {
+		t.Fatalf("acceptance room unreadCount after approve = %d, want 0", got)
 	}
 
 	// Audit: action=decision, outcome=accepted, actor=boss, round/ids/reason.
@@ -117,9 +135,12 @@ func TestAcceptanceApproveHTTPDirectAndOrphan(t *testing.T) {
 
 	// Rejected card: approve conflicts (409).
 	rejectedReq := newReq("H4 HTTP 已打回需求")
-	accRejected, _ := hubClosureSubmit(t, env, mcpToken, rejectedReq, "已打回", []string{"PR #41"})
+	accRejected, accRejectedRoom := hubClosureSubmit(t, env, mcpToken, rejectedReq, "已打回", []string{"PR #41"})
 	if status, body := env.do(http.MethodPost, "/api/v1/acceptances/"+accRejected+"/reject", env.boss, map[string]any{"reason": "返工"}); status != http.StatusOK {
 		t.Fatalf("reject status = %d body=%v", status, body)
+	}
+	if got := unreadCount(accRejectedRoom); got != 0 {
+		t.Fatalf("acceptance room unreadCount after reject = %d, want 0", got)
 	}
 	if status, _ := env.do(http.MethodPost, "/api/v1/acceptances/"+accRejected+"/approve", env.boss, map[string]any{}); status != http.StatusConflict {
 		t.Fatalf("approve rejected card status = %d, want 409", status)

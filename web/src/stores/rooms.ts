@@ -215,6 +215,10 @@ export const useRoomsStore = defineStore('rooms', () => {
     // The boss's own messages advance the boss cursor server-side; everything
     // else raises the room entry counter until the room is read.
     if (!isNew || message.author === 'boss' || message.authorKind === 'boss') return
+    // Closed rooms are historical: a late card/message update (e.g. the
+    // acceptance card `message.updated` after `room.closed`) must not light an
+    // unread dot for a room the Boss can no longer open from the UI.
+    if (roomsById.value[roomId]?.status === 'closed') return
     setUnread(roomId, unreadOf(roomId) + 1)
   }
 
@@ -224,19 +228,34 @@ export const useRoomsStore = defineStore('rooms', () => {
     if (room.id) upsertRoom(room)
   }
 
+  /**
+   * Legacy acceptance rooms are never opened from the UI any more (Boss works
+   * from `/acceptances`, old room routes redirect to direct). Closing one must
+   * therefore clear its local unread entry too — otherwise the unread dot in
+   * the Leader nav would stay lit until a reload even after the server cursor
+   * advanced. Other room kinds keep their existing unread semantics.
+   */
+  function clearClosedAcceptanceUnread(roomId: string): void {
+    if (roomsById.value[roomId]?.kind === 'acceptance') setUnread(roomId, 0)
+  }
+
   function applyRoomClosed(data: Record<string, unknown>): void {
     const rawRoom = pick(data, 'room')
     if (rawRoom && typeof rawRoom === 'object') {
       const room = normalizeRoom(rawRoom)
       if (room.id) {
         upsertRoom({ ...room, status: 'closed' })
+        clearClosedAcceptanceUnread(room.id)
         return
       }
     }
     const roomId = pickString(data, 'roomId', 'room_id', 'id')
     if (!roomId) return
     const existing = roomsById.value[roomId]
-    if (existing) roomsById.value[roomId] = { ...existing, status: 'closed' }
+    if (existing) {
+      roomsById.value[roomId] = { ...existing, status: 'closed' }
+      clearClosedAcceptanceUnread(roomId)
+    }
   }
 
   async function sendText(

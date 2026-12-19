@@ -727,7 +727,10 @@ func (a *App) BossSupersedeAcceptance(ctx context.Context, acceptanceID string, 
 // sites roll back, the leader inbox gets the same acceptance.resolved notice
 // when the leader still exists, acceptance knowledge is written, and a
 // `decision` audit with outcome=accepted is recorded. Replaying an already
-// accepted card returns changed=false and writes no duplicate audit.
+// accepted card returns changed=false and writes no duplicate audit. Closing
+// an existing acceptance room also advances the Boss read cursor to its latest
+// seq (the queue is the only acceptance surface, so the room would otherwise
+// stay unread and light the Leader nav dot forever).
 func (a *App) BossApproveAcceptance(ctx context.Context, acceptanceID string, in shared.AcceptanceApproveInput) (shared.AcceptanceOutcomeResult, error) {
 	note := strings.TrimSpace(in.Note)
 	acc, found, err := a.store.GetAcceptance(ctx, acceptanceID)
@@ -814,6 +817,9 @@ func (a *App) BossApproveAcceptance(ctx context.Context, acceptanceID string, in
 				room.Status = shared.RoomClosed
 				room.ClosedAt = now
 				roomClosed = true
+			}
+			if merr := a.markAcceptanceRoomReadTx(ctx, q, room.ID, now); merr != nil {
+				return merr
 			}
 			rb, rerr := a.rollbackAcceptanceSitesTx(ctx, q, room.ID, current.LeaderID, shared.BossMemberID, "")
 			if rerr != nil {
@@ -1104,6 +1110,9 @@ func (a *App) resolveAcceptance(ctx context.Context, actor actorInfo, acceptance
 			roomClosed = true
 		}
 		if roomFound {
+			if merr := a.markAcceptanceRoomReadTx(ctx, q, room.ID, now); merr != nil {
+				return merr
+			}
 			rb, rerr := a.rollbackAcceptanceSitesTx(ctx, q, room.ID, current.LeaderID, actor.ID, "")
 			if rerr != nil {
 				return rerr

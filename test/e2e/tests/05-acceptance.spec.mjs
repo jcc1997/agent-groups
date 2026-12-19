@@ -64,8 +64,13 @@ test('E5 acceptance is approved from the 待验收 queue and closes the requirem
   const sitesAfterSubmit = await siteMap(hub);
   expect(sitesAfterSubmit[leader.agentId].currentRoomId).toBe(leader.roomId);
   expect(sitesAfterSubmit.boss.currentRoomId).not.toBe(submitted.roomId);
+  // The submitted card is unread for the Boss and lights the Leader nav dot:
+  // the legacy acceptance room is never opened from the UI any more.
+  const beforeRoom = await getRoomApi(hub, submitted.roomId);
+  expect(beforeRoom.unreadCount).toBeGreaterThan(0);
 
   await openShell(page);
+  await expect(page.getByTestId('nav-leaders-unread')).toBeVisible({ timeout: 15_000 });
   await openQueue(page);
   const row = queueRow(page, submitted.acceptanceId);
   await expect(row).toBeVisible({ timeout: 20_000 });
@@ -80,6 +85,13 @@ test('E5 acceptance is approved from the 待验收 queue and closes the requirem
   await page.getByTestId('acceptance-queue-approve-note').fill('验收通过，辛苦');
   await page.getByTestId('acceptance-queue-confirm-approve').click();
   await expect(row).toHaveCount(0, { timeout: 20_000 });
+  // Approving from the queue marks the closed legacy room read for the Boss:
+  // both the live Leader nav dot and the server unread projection clear.
+  await expect(page.getByTestId('nav-leaders-unread')).toHaveCount(0, { timeout: 15_000 });
+  await waitUntilApi(async () => (await getRoomApi(hub, submitted.roomId)).unreadCount === 0, {
+    timeout: 15_000,
+    message: 'acceptance room unreadCount cleared after queue approve',
+  });
 
   const req = await waitUntilApi(async () => {
     const res = await apiFetch(hub, `/api/v1/requirements/${requirement.id}`);
@@ -136,8 +148,10 @@ test('E5 acceptance reject from the queue closes the room, keeps requirement ope
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('E5 打回') });
   const { requirement, submitted } = await submitAcceptance(hub, leader, '第一版登录页');
+  expect((await getRoomApi(hub, submitted.roomId)).unreadCount).toBeGreaterThan(0);
 
   await openShell(page);
+  await expect(page.getByTestId('nav-leaders-unread')).toBeVisible({ timeout: 15_000 });
   await openQueue(page);
   const row = queueRow(page, submitted.acceptanceId);
   await expect(row).toBeVisible({ timeout: 20_000 });
@@ -146,6 +160,11 @@ test('E5 acceptance reject from the queue closes the room, keeps requirement ope
   await page.getByTestId('acceptance-queue-reason').fill('登录页在移动端仍然溢出');
   await page.getByTestId('acceptance-queue-confirm-reject').click();
   await expect(row).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.getByTestId('nav-leaders-unread')).toHaveCount(0, { timeout: 15_000 });
+  await waitUntilApi(async () => (await getRoomApi(hub, submitted.roomId)).unreadCount === 0, {
+    timeout: 15_000,
+    message: 'acceptance room unreadCount cleared after queue reject',
+  });
 
   const req = await waitUntilApi(async () => {
     const res = await apiFetch(hub, `/api/v1/requirements/${requirement.id}`);
