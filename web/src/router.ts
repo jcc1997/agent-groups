@@ -44,10 +44,16 @@ const routes: RouteRecordRaw[] = [
     meta: { title: 'Leader 房间' },
   },
   {
+    // Legacy acceptance-room links: acceptance rooms are no longer a UI
+    // surface. The old route (and its `?room=` query) lands on the single
+    // direct Leader room so bookmarks do not 404.
     path: '/leaders/:leaderId/acceptance',
     name: 'leader-acceptance',
-    component: EmptyRoute,
-    meta: { title: '验收' },
+    redirect: (to) => {
+      const query = { ...to.query }
+      delete query.room
+      return { path: `/leaders/${encodeURIComponent(String(to.params.leaderId))}/direct`, query }
+    },
   },
   {
     path: '/leaders/:leaderId/config',
@@ -63,7 +69,11 @@ const routes: RouteRecordRaw[] = [
   },
   {
     path: '/leaders/:leaderId',
-    redirect: (to) => ({ path: `/leaders/${String(to.params.leaderId)}/direct`, query: to.query }),
+    redirect: (to) => {
+      const query = { ...to.query }
+      delete query.room
+      return { path: `/leaders/${encodeURIComponent(String(to.params.leaderId))}/direct`, query }
+    },
   },
   { path: '/secretary', name: 'secretary', component: EmptyRoute, meta: { title: 'Secretary' } },
   { path: '/meetings', name: 'meetings', component: EmptyRoute, meta: { title: '会议' } },
@@ -120,11 +130,7 @@ const routes: RouteRecordRaw[] = [
         const room = await getRoom(String(to.params.id))
         const leaderId = room.agentId || room.members.find((member) => member !== 'boss' && member !== 'secretary')
         if (leaderId) {
-          return {
-            name: 'leader-acceptance',
-            params: { leaderId },
-            query: { ...to.query, room: String(to.params.id) },
-          }
+          return { path: `/leaders/${encodeURIComponent(leaderId)}/direct` }
         }
       } catch {
         // fall through to leaders
@@ -169,10 +175,8 @@ export function routePath(route: Route): string {
     case 'leaders':
       return '/leaders'
     case 'leader':
-      if (route.room === 'acceptance' && route.acceptanceRoomId) {
-        return `/leaders/${encodeURIComponent(route.leaderId)}/acceptance?room=${encodeURIComponent(route.acceptanceRoomId)}`
-      }
-      return `/leaders/${encodeURIComponent(route.leaderId)}/${route.room}`
+      // Acceptance rooms are legacy-only: one Leader room view per leader.
+      return `/leaders/${encodeURIComponent(route.leaderId)}/direct`
     case 'leader-config':
       return `/leaders/${encodeURIComponent(route.leaderId)}/config`
     case 'acceptances':
@@ -294,19 +298,15 @@ export function viewRouteFromRouter(
   route: Pick<RouteLocationNormalizedLoaded, 'name' | 'params'> & { query?: Record<string, unknown> },
 ): Route {
   const params = route.params
-  const query = route.query ?? {}
   switch (route.name) {
     case 'leaders':
       return { name: 'leaders' }
     case 'leader':
       return { name: 'leader', leaderId: String(params.leaderId), room: 'direct' }
     case 'leader-acceptance':
-      return {
-        name: 'leader',
-        leaderId: String(params.leaderId),
-        room: 'acceptance',
-        acceptanceRoomId: typeof query.room === 'string' && query.room ? query.room : undefined,
-      }
+      // Old acceptance-room URLs are redirected to the direct Leader room; if
+      // this helper is called directly it resolves to that same single view.
+      return { name: 'leader', leaderId: String(params.leaderId), room: 'direct' }
     case 'leader-config':
       return { name: 'leader-config', leaderId: String(params.leaderId) }
     case 'acceptances':

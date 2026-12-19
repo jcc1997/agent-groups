@@ -17,7 +17,7 @@
 - **左侧导航**：Leader、**待验收**、会议、项目、设置（手机底部导航同）；顶栏有 site 在场面板与全局搜索（⌘K / Ctrl+K）。
 - **Leader 列表**：最顶部固定「秘书」入口（未读、专属头像），点击进入 Boss room；下面是 leader 行（展示最后一条消息预览；最后一条是卡时带标签和标题）；
 - **Boss room**（`/secretary`）：与秘书对话的固定房间；只有实际发消息才把 boss（及随行的秘书）的 site 切到这里；
-- **Leader 房间**（`/leaders/:id/direct`）：与某个 leader 的常驻房间；消息、审批卡、会议请求卡、知会卡、裁决结果都在时间线里；右上可进入验收（`/leaders/:id/acceptance`）与配置（`/leaders/:id/config`）；
+- **Leader 房间**（`/leaders/:id/direct`）：与某个 leader 的常驻房间；消息、审批卡、会议请求卡、知会卡、裁决结果都在时间线里；右上可进入配置（`/leaders/:id/config`）。Leader 页只有这一个房间视图，没有「Leader 房间 / 验收」tab；旧验收房间链接（`/leaders/:id/acceptance`、`?room=`）会重定向到这里；
 - **会议**（`/meetings`）：全局会议列表（待你确认 / 进行中 / 已结束）；会议房有 board / chat（移动端也有 chat 视图），结束只读；
 - **项目**：项目 → 需求树 → 任务列表（branch/MR、负责人、依赖）；知识库文件树/阅读；需求白板（只读）；
 - **设置**（`/settings/:section`）：访问、Secretary、Agents、执行节点、提示词、Skills 仓库、外观/语言、通知、数据、关于（10 节），支持深链。
@@ -52,7 +52,7 @@ leader 需要你做决定时，会在 Leader 房间发**消息卡**；**同一 l
 |---|---|---|
 | **审批卡** | 越界/风险/成本类请求：要做什么、风险、选项 | 同意 / 拒绝（可附说明；拒绝建议写原因） |
 | **会议请求卡** | leader 申请开一次会议（主题、agenda、参与人） | 确认（创建会议室并进入）/ 暂不开（会议取消） |
-| **验收请求** | leader 提交验收，在验收房间展示 | 通过 / 打回（见 §5） |
+| **验收请求** | leader 提交验收；Boss 在「待验收」清单处理（验收房间已退休，不再有验收 tab） | 通过 / 打回（见 §5） |
 | **知会卡** | 不需要决策、但你应知道 | 无需操作 |
 | **裁决结果** | 你刚才裁决的记录（消息） | 只读 |
 
@@ -61,13 +61,14 @@ leader 需要你做决定时，会在 Leader 房间发**消息卡**；**同一 l
 
 ## 5. 验收
 
-1. leader 完成工作并自验后，提交验收（Leader 行/验收入口出现标记）；
-2. **待验收清单**（左侧/底部导航「待验收」，`/acceptances`）列出所有 `submitted` 验收卡：
+1. leader 完成工作并自验后，提交验收（进入「待验收」清单；Leader 页没有验收 tab / 验收房间入口，历史 acceptance 行保留但不在 UI 暴露）；
+2. **待验收清单**（左侧/底部导航「待验收」，`/acceptances`）是 Boss 唯一验收界面，列出所有 `submitted` 验收卡：
    - 每张卡显示需求 ID/标题、概要、提交 leader 与状态、提交时间与已等待时长、分支、证据、可解析的链接/图片、PR/MR、commit SHA、检查记录；
    - 标记（flag）按当前数据只读派生，不改历史数据：`leader_archived`（Leader 已归档）、`leader_missing`（Leader 缺失）、`duplicate`（同一需求还有其它待验收卡）、`superseded_candidate`（同项目有更新的相似需求，或同 leader 有共享 PR/SHA/分支的更新提交）、`stale`（等待 ≥24h，或需求/房间已结束/缺失）、`evidence_missing`、`evidence_mismatch`（同一 PR/SHA 也出现在另一个需求的待验收卡）；
-   - 「查看验收卡」深链到该卡所在验收房间（`/leaders/:leaderId/acceptance?room=<acceptanceRoomId>`；同一 leader 多个待验收房间时打开对应房间）；Leader 已归档仍可打开旧卡；Leader 缺失时按钮禁用，但本页仍可打回/替代；
-3. **通过**（仍在验收卡上）：需求 accepted/关闭、该 leader 团队停止、验收房间关闭，回到该 leader 的 Leader 房间；
-4. **打回**（验收卡或待验收清单，原因必填）：
+   - 详情与证据都在该卡上，没有「查看验收卡」深链；旧验收房间链接 `…/acceptance`（含 `?room=`）会重定向到该 leader 的 `/leaders/:leaderId/direct`，不会 404；
+   - 通过不依赖验收房间或 leader 成员行：Leader 已归档/缺失、遗留验收卡没有房间行时，仍可在清单里直接通过；
+3. **通过**（待验收清单「通过」，确认弹窗可附可选说明）：`POST /api/v1/acceptances/{id}/approve`（Boss token；body 可空或 `{note?}`）；需求 accepted/关闭、关联未终态任务收敛为 done、该 leader 团队停止、存在的验收房间关闭（若房间/leader 已缺失则跳过）；幂等重放返回 `changed:false` 且不重复写审计；
+4. **打回**（待验收清单，原因必填）：
    - 旧验收记为 `rejected`，验收房间关闭，leader 收到原因；
    - 需求回到 `open`（可继续/返工；若同一需求还有其它待验收卡则保持 `accepting`），下一轮重新提交时轮次 `round` 递增；**若需求已是终态 `accepted`/`closed`/`cancelled`，则保留终态与 `closedAt`，打回残留旧卡不会把已通过/已取消需求改回 `open`**；
    - 验收卡 / 决策消息 / 审计保留；
@@ -79,7 +80,7 @@ leader 需要你做决定时，会在 Leader 房间发**消息卡**；**同一 l
 7. 不自动裁决旧卡：历史遗留的归档 leader 卡、重复卡、已被新需求取代的卡都由上述操作显式收尾；待验收清单与卡片路径不需要手工 SQL；通过/打回/替代/撤回都会写审计并可回查；
 8. 观察与核对（Boss 只读 API）：
    - `GET /api/v1/acceptances?status=submitted`（也可 `accepted|rejected|withdrawn|superseded`，或 `requirementId=<id>` 过滤；返回 `acceptances[]` 含 `flags`、`ageHours`、`submittedAt`、`resolvedAt`、`evidence/urls/images/prs/shas/checks`）；
-   - `GET /api/v1/acceptances/{id}/audits` 返回该验收的审计轨迹（新→旧）：`acceptance.submit`、`decision`（通过/打回/房间关闭裁决）、`acceptance.withdraw`、`acceptance.supersede`；`detail` 含 `acceptanceId`、`requirementId`、`round`、`reason`，`acceptance.supersede` 另含 `supersededBy`；`actorId` 为 boss 或 secretary（secretary 行带 `delegatedBy: boss`）或 leader；
+   - `GET /api/v1/acceptances/{id}/audits` 返回该验收的审计轨迹（新→旧）：`acceptance.submit`、`decision`（直接通过写 `outcome:"accepted"`、`decision:"approved"`；打回/旧房间裁决写 `rejected`）、`acceptance.withdraw`、`acceptance.supersede`；`detail` 含 `acceptanceId`、`requirementId`、`round`、`reason`，`acceptance.supersede` 另含 `supersededBy`；`actorId` 为 boss 或 secretary（secretary 行带 `delegatedBy: boss`）或 leader；
    - 需求侧 `GET /api/v1/requirements/{id}` 的 `status` / `acceptanceRound` / `closedAt` 与验收卡状态一致；
    - 需要 SQL 直查时：`SELECT actor_id, action, target, detail, created_at FROM audit_log WHERE target = '<acceptanceId>' ORDER BY id DESC;`；
 9. 验收包格式沿用 Playbook v2.4（结果 + 逐条验收 + preview/复现步骤 + 图片如有）：本版只解析展示已有 evidence/summary 里的链接、图片、PR/SHA/检查文字，不新增 Hub 字段、不做强制校验，也不自动合并/部署。

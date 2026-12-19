@@ -683,6 +683,13 @@ type AcceptanceSupersedeInput struct {
 	ClientRequestID string `json:"clientRequestId,omitempty"`
 }
 
+// AcceptanceApproveInput is POST /api/v1/acceptances/{id}/approve. Note is an
+// optional Boss note recorded on the decision audit and the leader notice; the
+// only required precondition is a submitted acceptance.
+type AcceptanceApproveInput struct {
+	Note string `json:"note,omitempty"`
+}
+
 // AcceptanceOutcomeResult is returned by reject/withdraw/supersede. Changed is
 // false on an idempotent replay (already in the requested state); Message is
 // present when this outcome wrote a decision message (reject).

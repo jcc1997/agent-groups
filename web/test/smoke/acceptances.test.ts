@@ -5,8 +5,10 @@ import AcceptancesPage from '../../src/components/AcceptancesPage.vue'
 import ConfirmHost from '../../src/components/ui/ConfirmHost.vue'
 import AcceptanceCard from '../../src/components/room/AcceptanceCard.vue'
 import { navItems } from '../../src/lib/nav'
+import { roomsForLeader } from '../../src/lib/leader'
 import { routeMeta, routePath, viewRouteFromRouter } from '../../src/router'
 import type { AcceptanceListItem } from '../../src/api/types'
+import type { Leader } from '../../src/types'
 
 function jsonResponse(status: number, payload: unknown): Response {
   return {
@@ -65,6 +67,19 @@ function stubQueueFetch(initial: AcceptanceListItem[]) {
     if (method === 'GET' && url.startsWith('/api/v1/acceptances?')) {
       return jsonResponse(200, { ok: true, data: { acceptances: list, total: list.length, generatedAt: '2026-12-19T00:00:00Z' } })
     }
+    const approve = url.match(/^\/api\/v1\/acceptances\/([^/]+)\/approve$/)
+    if (method === 'POST' && approve) {
+      const id = decodeURIComponent(approve[1])
+      list = list.filter((entry) => entry.id !== id)
+      return jsonResponse(200, {
+        ok: true,
+        data: {
+          acceptance: { id, requirementId: 'req_a', leaderId: 'leader-a', roomId: 'room_a', round: 1, status: 'accepted' },
+          requirement: { id: 'req_a', status: 'accepted', closedAt: '2026-12-19T00:00:00Z' },
+          changed: true,
+        },
+      })
+    }
     const reject = url.match(/^\/api\/v1\/acceptances\/([^/]+)\/reject$/)
     if (method === 'POST' && reject) {
       const id = decodeURIComponent(reject[1])
@@ -104,7 +119,7 @@ describe('H1 acceptance queue (Boss 待验收)', () => {
     vi.useRealTimers()
   })
 
-  it('renders flags, links/images, PR/SHA/checks and deep-links to the exact acceptance room', async () => {
+  it('renders flags, links/images, PR/SHA/checks and keeps every pending card resolvable in place', async () => {
     const first = item()
     const second = item({
       id: 'msg_b',
@@ -156,14 +171,14 @@ describe('H1 acceptance queue (Boss 待验收)', () => {
     expect(rows[0].get('[data-testid="acceptance-queue-sha"]').text()).toBe('0123456789abcdef0123456789abcdef01234567')
     expect(rows[0].findAll('[data-testid="acceptance-queue-check"]').map((node) => node.text())).toContain('make check passed')
 
-    // Second row: leader missing disables open, evidence_missing flag visible.
+    // Second row: leader missing still has an enabled 通过 action (no blocked
+    // "Leader 缺失" placeholder), and evidence_missing flag is visible.
     expect(rows[1].get('[data-testid="acceptance-queue-flag-leader_missing"]').text()).toBe('Leader 缺失')
     expect(rows[1].get('[data-testid="acceptance-queue-flag-evidence_missing"]').text()).toBe('缺少证据')
-    expect(rows[1].get<HTMLButtonElement>('[data-testid="acceptance-queue-open"]').element.disabled).toBe(true)
-
-    // Open deep link carries the exact room id.
-    await rows[0].get('[data-testid="acceptance-queue-open"]').trigger('click')
-    expect(onNavigate).toHaveBeenCalledWith('/leaders/leader-a/acceptance?room=room_a')
+    expect(rows[1].get<HTMLButtonElement>('[data-testid="acceptance-queue-approve"]').element.disabled).toBe(false)
+    // Acceptance rooms are gone from the UI: no 查看验收卡 deep-link button.
+    expect(wrapper.find('[data-testid="acceptance-queue-open"]').exists()).toBe(false)
+    expect(onNavigate).not.toHaveBeenCalled()
 
     // Reject with required reason via the real confirm host → POST then refresh.
     const confirmWrapper = mount(ConfirmHost, { attachTo: document.body })
@@ -245,7 +260,71 @@ describe('H1 acceptance queue (Boss 待验收)', () => {
     expect(document.body.querySelector('[data-testid="acceptance-supersede-error"]')?.textContent).toContain('请填写替代原因')
   })
 
-  it('shared nav exposes 待验收 for desktop and mobile, and router carries the exact room query', () => {
+  it('approves directly from the queue (confirm + optional note) and refreshes the pending list', async () => {
+    const normal = item({ id: 'msg_a', requirementId: 'req_a' })
+    const orphan = item({
+      id: 'msg_b',
+      requirementId: 'req_b',
+      requirementTitle: '孤儿需求',
+      leaderId: 'leader-gone',
+      leaderName: 'leader-gone',
+      leaderStatus: 'missing',
+      roomId: 'room_gone',
+      roomStatus: 'missing',
+      evidence: [],
+      urls: [],
+      images: [],
+      prs: [],
+      shas: [],
+      checks: [],
+      flags: ['leader_missing', 'stale'],
+      supersedeCandidates: [],
+    })
+    const { calls } = stubQueueFetch([normal, orphan])
+    const wrapper = mount(AcceptancesPage, {
+      props: { route: { name: 'acceptances' }, mobile: false, onNavigate: vi.fn() },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const confirmWrapper = mount(ConfirmHost, { attachTo: document.body })
+
+    // The missing-leader card can be approved: no room / no member needed.
+    const orphanRow = wrapper.get('[data-testid="acceptance-queue-item"][data-acceptance-id="msg_b"]')
+    await orphanRow.get('[data-testid="acceptance-queue-approve"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(document.body.querySelector('[data-testid="confirm-dialog"]')).not.toBeNull()
+    const note = document.body.querySelector<HTMLTextAreaElement>('[data-testid="acceptance-queue-approve-note"]')
+    expect(note).not.toBeNull()
+    note!.value = '孤儿卡也通过'
+    note!.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+    document.body.querySelector<HTMLButtonElement>('[data-testid="acceptance-queue-confirm-approve"]')!.click()
+    await flushPromises()
+    const approveCall = calls.find((call) => call.method === 'POST' && call.url.endsWith('/msg_b/approve'))
+    expect(approveCall?.body).toEqual({ note: '孤儿卡也通过' })
+    await nextTick()
+    expect(wrapper.findAll('[data-testid="acceptance-queue-item"]')).toHaveLength(1)
+    expect(wrapper.text()).not.toContain('孤儿需求')
+    expect(wrapper.text()).toContain('共 1 张待验收')
+
+    // Remaining normal card: empty note sends {} and the pending list empties.
+    await wrapper.get('[data-testid="acceptance-queue-approve"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    document.body.querySelector<HTMLButtonElement>('[data-testid="acceptance-queue-confirm-approve"]')!.click()
+    await flushPromises()
+    const secondApprove = calls.filter((call) => call.method === 'POST' && call.url.endsWith('/approve'))
+    expect(secondApprove).toHaveLength(2)
+    expect(secondApprove[1].url).toContain('/msg_a/approve')
+    expect(secondApprove[1].body).toEqual({})
+    await nextTick()
+    expect(wrapper.findAll('[data-testid="acceptance-queue-item"]')).toHaveLength(0)
+    expect(wrapper.text()).toContain('没有待验收的卡片')
+    confirmWrapper.unmount()
+  })
+
+  it('shared nav exposes 待验收 and legacy acceptance URLs resolve to the direct Leader room', () => {
     expect(navItems).toContainEqual({ id: 'acceptances', label: '待验收', icon: 'acceptance', path: '/acceptances' })
     const route = viewRouteFromRouter({ name: 'acceptances', params: {}, query: {} })
     expect(route).toEqual({ name: 'acceptances' })
@@ -254,8 +333,13 @@ describe('H1 acceptance queue (Boss 待验收)', () => {
     expect(routeMeta(route).view).toBe('root')
 
     const legacy = viewRouteFromRouter({ name: 'leader-acceptance', params: { leaderId: 'leader-a' }, query: { room: 'room_x' } })
-    expect(legacy).toEqual({ name: 'leader', leaderId: 'leader-a', room: 'acceptance', acceptanceRoomId: 'room_x' })
-    expect(routePath(legacy)).toBe('/leaders/leader-a/acceptance?room=room_x')
+    expect(legacy).toEqual({ name: 'leader', leaderId: 'leader-a', room: 'direct' })
+    expect(routePath(legacy)).toBe('/leaders/leader-a/direct')
+    // Even a stale route-shaped acceptance room only maps to the direct room.
+    expect(routePath({ name: 'leader', leaderId: 'leader-a', room: 'acceptance' })).toBe('/leaders/leader-a/direct')
+    // The Leader workspace exposes no acceptance tab even when legacy data has one.
+    const withAcceptance = { id: 'leader-a', acceptance: { summary: 'old' } } as unknown as Leader
+    expect(roomsForLeader(withAcceptance)).toEqual(['direct'])
   })
 
   it('acceptance card renders withdrawn / superseded derived statuses', () => {

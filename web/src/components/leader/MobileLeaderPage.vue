@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import type { PageProps, Leader, RoomKind } from '../../types'
+import type { PageProps, Leader } from '../../types'
 import { useLeaderRoom } from '../../composables/useLeaderRoom'
 import { leaderPresence, leaderPresenceLabel } from '../../lib/leader'
 import {
@@ -36,7 +36,6 @@ import IconButton from '../ui/IconButton.vue'
 import MessageBubble from '../ui/MessageBubble.vue'
 import MessageCard from '../MessageCard.vue'
 import PageHeader from '../ui/PageHeader.vue'
-import Tabs from '../ui/Tabs.vue'
 import AcceptanceCard from '../room/AcceptanceCard.vue'
 import WorkingIndicator from '../room/WorkingIndicator.vue'
 import LeaderConfig from '../LeaderConfig.vue'
@@ -169,9 +168,6 @@ function createSecretary(): void {
 
 const {
   isConfig,
-  room: roomKind,
-  roomTabItems,
-  acceptanceRoomId,
   currentRoomId,
   currentMessages,
   threadTarget,
@@ -179,11 +175,8 @@ const {
   cancelThread,
   repliesFor,
   draft,
-  acceptanceDraft,
   updateDraft,
-  updateAcceptanceDraft,
   send,
-  sendAcceptance,
   retrySend,
   decidingId,
   decisionError,
@@ -201,11 +194,9 @@ const {
   initialised: roomInitialised,
   error: roomError,
   reload: reloadRoom,
-  acceptanceClosedNotice,
   unreplied,
   retryingUnreplied,
   retryUnreplied,
-  navigateRoom,
   openConfig,
   backToDirect,
 } = useLeaderRoom({
@@ -359,14 +350,6 @@ const replyTarget = computed(() => {
               </div>
             </div>
           </div>
-          <div v-if="!isConfig" class="room-tabs-row">
-            <Tabs
-              variant="nested"
-              :items="roomTabItems"
-              :model-value="roomKind"
-              :on-select="(id) => navigateRoom(id as RoomKind)"
-            />
-          </div>
           <IconButton
             v-if="!isConfig"
             class="room-config-entry"
@@ -384,9 +367,6 @@ const replyTarget = computed(() => {
           <LeaderConfig v-if="isConfig" :leader-id="leader.id" :on-back="backToDirect" />
 
           <template v-else>
-            <div v-if="acceptanceClosedNotice" class="room-closed-note" data-testid="acceptance-closed" role="status">
-              {{ acceptanceClosedNotice }}
-            </div>
             <p v-if="decisionError" class="room-action-error" role="alert">{{ decisionError }}</p>
             <p v-if="actionError" class="room-action-error" role="alert">{{ actionError }}</p>
 
@@ -408,10 +388,10 @@ const replyTarget = computed(() => {
             </div>
 
             <p v-else-if="roomInitialised && !currentMessages.length && !roomError" class="room-empty-line">
-              {{ roomKind === 'acceptance' ? '还没有验收消息。' : '还没有消息。' }}
+              还没有消息。
             </p>
 
-            <div class="timeline" :class="{ 'acceptance-timeline': roomKind === 'acceptance' }">
+            <div class="timeline">
               <template v-for="message in currentMessages" :key="message.id">
                 <div
                   v-if="message.kind === 'decision'"
@@ -474,21 +454,10 @@ const replyTarget = computed(() => {
       </div>
 
       <Composer
-        v-if="!isConfig && roomKind === 'direct'"
+        v-if="!isConfig"
         :model-value="draft"
         :on-update="updateDraft"
         :on-send="send"
-        :reply-to="replyTarget"
-        :token-sources="composerTokenSources"
-        :skill-ids="leaderSkillIds"
-        :skill-options="skillOptions"
-        :token-request="tokenRequest || undefined"
-      />
-      <Composer
-        v-else-if="!isConfig && roomKind === 'acceptance' && acceptanceRoomId"
-        :model-value="acceptanceDraft"
-        :on-update="updateAcceptanceDraft"
-        :on-send="sendAcceptance"
         :reply-to="replyTarget"
         :token-sources="composerTokenSources"
         :skill-ids="leaderSkillIds"

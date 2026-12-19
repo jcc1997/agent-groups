@@ -717,6 +717,159 @@ func (a *App) BossSupersedeAcceptance(ctx context.Context, acceptanceID string, 
 	return a.SupersedeAcceptance(ctx, bossActor(), acceptanceID, in)
 }
 
+// BossApproveAcceptance implements POST /api/v1/acceptances/{id}/approve.
+// It resolves a submitted acceptance directly (acceptance card -> accepted,
+// requirement -> accepted + closed) without requiring an acceptance room or a
+// live leader/member row: a legacy orphan card whose leader is missing or whose
+// room row is gone can still be approved. The semantics mirror the existing
+// card/room approval path: linked open tasks converge to done through
+// convergeRequirementTasksTx, an open acceptance room (if any) closes and
+// sites roll back, the leader inbox gets the same acceptance.resolved notice
+// when the leader still exists, acceptance knowledge is written, and a
+// `decision` audit with outcome=accepted is recorded. Replaying an already
+// accepted card returns changed=false and writes no duplicate audit.
+func (a *App) BossApproveAcceptance(ctx context.Context, acceptanceID string, in shared.AcceptanceApproveInput) (shared.AcceptanceOutcomeResult, error) {
+	note := strings.TrimSpace(in.Note)
+	acc, found, err := a.store.GetAcceptance(ctx, acceptanceID)
+	if err != nil {
+		return shared.AcceptanceOutcomeResult{}, internal(err)
+	}
+	if !found {
+		return shared.AcceptanceOutcomeResult{}, mapNotFound("acceptance not found")
+	}
+	if acc.Status == shared.AcceptanceAccepted {
+		return a.acceptanceOutcomeResult(ctx, acc.ID, false, nil)
+	}
+	if acc.Status != shared.AcceptanceSubmitted {
+		return shared.AcceptanceOutcomeResult{}, shared.Conflict("acceptance is already " + acc.Status)
+	}
+
+	var (
+		updatedAcc  shared.Acceptance
+		updatedReq  shared.Requirement
+		updatedRoom *shared.Room
+		project     shared.Project
+		roomClosed  bool
+		changed     bool
+		changes     []SiteChange
+	)
+	err = a.store.WithTx(ctx, func(q ports.Queries) error {
+		current, ok, gerr := q.GetAcceptance(ctx, acceptanceID)
+		if gerr != nil {
+			return gerr
+		}
+		if !ok {
+			return mapNotFound("acceptance not found")
+		}
+		if current.Status == shared.AcceptanceAccepted {
+			return nil
+		}
+		if current.Status != shared.AcceptanceSubmitted {
+			return shared.Conflict("acceptance is already " + current.Status)
+		}
+		req, ok, gerr := q.GetRequirement(ctx, current.RequirementID)
+		if gerr != nil {
+			return gerr
+		}
+		if !ok {
+			return mapNotFound("requirement not found")
+		}
+		if proj, pok, perr := q.GetProject(ctx, req.ProjectID); perr != nil {
+			return perr
+		} else if pok {
+			project = proj
+		}
+
+		now := nowString()
+		oldReqStatus := req.Status
+		if gerr := q.SetAcceptanceStatus(ctx, current.ID, shared.AcceptanceAccepted, now); gerr != nil {
+			return gerr
+		}
+		if gerr := q.SetRequirementStatus(ctx, req.ID, shared.RequirementAccepted, now, now); gerr != nil {
+			return gerr
+		}
+		current.Status = shared.AcceptanceAccepted
+		current.ResolvedAt = now
+		req.Status = shared.RequirementAccepted
+		req.ClosedAt = now
+		req.UpdatedAt = now
+
+		// Same H2 invariant as the room approval path: accepting a requirement
+		// converges its still-open linked tasks to done in the same transaction.
+		if _, cerr := a.convergeRequirementTasksTx(ctx, q, req, shared.BossMemberID, "acceptance", now); cerr != nil {
+			return cerr
+		}
+
+		// A room row is optional (legacy orphan accepts): close it when it is
+		// still open, and roll back sites only when the room actually exists.
+		room, roomFound, gerr := q.GetRoom(ctx, current.RoomID)
+		if gerr != nil {
+			return gerr
+		}
+		if roomFound {
+			if room.Status != shared.RoomClosed {
+				if gerr := q.CloseRoom(ctx, room.ID, now); gerr != nil {
+					return gerr
+				}
+				room.Status = shared.RoomClosed
+				room.ClosedAt = now
+				roomClosed = true
+			}
+			rb, rerr := a.rollbackAcceptanceSitesTx(ctx, q, room.ID, current.LeaderID, shared.BossMemberID, "")
+			if rerr != nil {
+				return rerr
+			}
+			changes = append(changes, rb...)
+			rr := room
+			updatedRoom = &rr
+		}
+
+		detail := map[string]any{
+			"acceptanceId":              current.ID,
+			"requirementId":             req.ID,
+			"roomId":                    current.RoomID,
+			"round":                     current.Round,
+			"reason":                    note,
+			"outcome":                   shared.AcceptanceAccepted,
+			"status":                    shared.AcceptanceAccepted,
+			"previousStatus":            shared.AcceptanceSubmitted,
+			"requirementStatus":         req.Status,
+			"previousRequirementStatus": oldReqStatus,
+			"decision":                  shared.DecisionApproved,
+			"cardKind":                  shared.CardAcceptance,
+			"refMessageId":              current.ID,
+		}
+		if aerr := a.auditWith(ctx, q, shared.BossMemberID, "decision", current.ID, current.RoomID, current.ID, detail); aerr != nil {
+			return aerr
+		}
+		updatedAcc = current
+		updatedReq = req
+		changed = true
+		return nil
+	})
+	if err != nil {
+		if e, ok := shared.AsError(err); ok {
+			return shared.AcceptanceOutcomeResult{}, e
+		}
+		return shared.AcceptanceOutcomeResult{}, internal(err)
+	}
+	if changed {
+		if roomClosed && updatedRoom != nil {
+			a.publish("room.closed", map[string]any{"room": *updatedRoom})
+		}
+		a.PublishCardUpdate(ctx, updatedAcc.RoomID, updatedAcc.ID)
+		a.PublishSiteChanges(ctx, changes)
+		// Leader may be missing (legacy orphan): only notify when it exists.
+		if _, found, lerr := a.store.GetAgent(ctx, updatedAcc.LeaderID); lerr == nil && found {
+			a.notifyAcceptanceResolved(ctx, updatedAcc.LeaderID, updatedAcc, shared.DecisionApproved, note)
+			a.stopNiuma(ctx, updatedAcc.LeaderID)
+		}
+		a.writeAcceptanceKnowledge(ctx, project, updatedReq, updatedAcc, note)
+		a.gitTrigger("acceptance", updatedReq.ID+" "+shared.DecisionApproved)
+	}
+	return a.acceptanceOutcomeResult(ctx, acceptanceID, changed, nil)
+}
+
 // SupersedeAcceptance resolves a submitted acceptance as superseded. Allowed
 // for Boss (HTTP) and the secretary (MCP); reason is required and supersededBy
 // is an optional replacement requirement id in the same project. The old
