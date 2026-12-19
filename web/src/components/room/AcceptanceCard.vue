@@ -106,18 +106,27 @@ const legacyStatus = computed<'pending' | 'approved' | 'rejected'>(() => {
   return 'pending'
 })
 
-const status = computed<'pending' | 'approved' | 'rejected'>(() => props.card?.status ?? legacyStatus.value)
+const status = computed<'pending' | 'approved' | 'rejected' | 'withdrawn' | 'superseded'>(() => props.card?.status ?? legacyStatus.value)
 
 const statusLabel = computed(() => {
   if (props.deciding || props.decision?.status === 'sending') return '裁决发送中…'
   if (props.decision?.status === 'failed') return '裁决发送失败'
   if (status.value === 'approved') return '已通过'
   if (status.value === 'rejected') return '已打回'
+  if (status.value === 'withdrawn') return '已撤回'
+  if (status.value === 'superseded') return '已替代'
   return '等待你验收'
 })
 
 const showSummary = computed(() => Boolean(view.value?.summary) && view.value?.summary !== view.value?.title)
 const pending = computed(() => status.value === 'pending' && !props.readonly)
+const resultLabel = computed(() => {
+  if (status.value === 'approved') return '已通过'
+  if (status.value === 'rejected') return '已打回'
+  if (status.value === 'withdrawn') return '已撤回'
+  if (status.value === 'superseded') return '已替代'
+  return ''
+})
 
 function accept(): void {
   if (props.card) props.onAccept?.()
@@ -173,8 +182,8 @@ function reject(): void {
       <p class="acceptance-limits">{{ view.knownLimits }}</p>
     </div>
 
-    <div v-if="status === 'approved' || status === 'rejected'" class="acceptance-result">
-      <span class="acceptance-result-label">{{ status === 'approved' ? '已通过' : '已打回' }}</span>
+    <div v-if="status !== 'pending'" class="acceptance-result">
+      <span class="acceptance-result-label">{{ resultLabel }}</span>
       <span v-if="props.decision?.note" class="acceptance-result-note">{{ props.decision.note }}</span>
     </div>
 
@@ -204,6 +213,8 @@ function reject(): void {
 .acceptance-card { max-width: 560px; padding: var(--space-3-5) var(--space-4); }
 .acceptance-card.approved { border-color: var(--green); }
 .acceptance-card.rejected { border-color: var(--red); }
+.acceptance-card.withdrawn { border-color: var(--hair); opacity: .86; }
+.acceptance-card.superseded { border-color: var(--hair); opacity: .86; }
 .acceptance-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .acceptance-kicker { font-family: var(--mono); font-size: 8.5px; letter-spacing: .08em; color: var(--copper); }
 .acceptance-status { font-family: var(--mono); font-size: 8.5px; color: var(--muted); }

@@ -249,6 +249,68 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 	}, nil
 }
 
+// toolAcceptanceWithdraw lets the submitting leader pull back their own
+// pending acceptance card (MCP only; Boss resolves cards via HTTP/UI).
+func toolAcceptanceWithdraw(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		AcceptanceID string `json:"acceptanceId"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	acceptanceID := strings.TrimSpace(args.AcceptanceID)
+	if acceptanceID == "" {
+		return nil, shared.BadArg("acceptanceId is required")
+	}
+	agent, err := loadAgent(ctx, a, agentID)
+	if err != nil {
+		return nil, err
+	}
+	if agent.Role != shared.RoleLeader {
+		return nil, shared.ForbiddenTool("acceptance_withdraw is only allowed for leaders")
+	}
+	result, werr := a.WithdrawAcceptance(ctx, agentID, acceptanceID)
+	if werr != nil {
+		return nil, werr
+	}
+	return result, nil
+}
+
+// toolAcceptanceSupersede lets the secretary mark a pending acceptance as
+// superseded (the Boss uses POST /api/v1/acceptances/{id}/supersede).
+func toolAcceptanceSupersede(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		AcceptanceID string `json:"acceptanceId"`
+		Reason       string `json:"reason"`
+		SupersededBy string `json:"supersededBy"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	acceptanceID := strings.TrimSpace(args.AcceptanceID)
+	if acceptanceID == "" {
+		return nil, shared.BadArg("acceptanceId is required")
+	}
+	agent, err := loadAgent(ctx, a, agentID)
+	if err != nil {
+		return nil, err
+	}
+	if agent.Role != shared.RoleSecretary {
+		denied := shared.ForbiddenTool("acceptance_supersede is only allowed for secretary")
+		if agent.Role == shared.RoleLeader {
+			denied = denied.WithHint("leaders can withdraw their own pending card with acceptance_withdraw; ask boss/secretary to supersede")
+		}
+		return nil, denied
+	}
+	result, serr := a.SupersedeAcceptance(ctx, agentActor(agent), acceptanceID, shared.AcceptanceSupersedeInput{
+		Reason: args.Reason, SupersededBy: args.SupersededBy,
+	})
+	if serr != nil {
+		return nil, serr
+	}
+	return result, nil
+}
+
 // ----- project tools -----
 
 func toolProjectCreate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {

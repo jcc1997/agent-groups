@@ -217,7 +217,14 @@ func TestM7NoticeAndAcceptanceCardProjection(t *testing.T) {
 	}
 
 	before := e.app.Bus().LastID()
-	e.bossDecide(accRoom, cardID, shared.DecisionRejected)
+	rejectData, _ := json.Marshal(shared.DecisionData{
+		RefMessageID: cardID, Decision: shared.DecisionRejected, Note: "请补充边界用例",
+	})
+	if _, err := e.app.BossSendMessage(e.ctx, accRoom, shared.BossMessageInput{
+		Kind: shared.MessageDecision, Data: rejectData,
+	}); err != nil {
+		t.Fatalf("boss decide reject acceptance: %v", err)
+	}
 	page = e.messagePage(accRoom)
 	if page.Messages[0].Card == nil || page.Messages[0].Card.Status != shared.CardRejected {
 		t.Fatalf("acceptance card after reject = %+v", page.Messages[0].Card)

@@ -124,7 +124,13 @@ type Queries interface {
 	InsertAcceptance(ctx context.Context, a shared.Acceptance) error
 	GetAcceptance(ctx context.Context, id string) (shared.Acceptance, bool, error)
 	GetAcceptanceByRoom(ctx context.Context, roomID string) (shared.Acceptance, bool, error)
+	ListAcceptances(ctx context.Context) ([]shared.Acceptance, error)
+	ListAcceptancesByRequirement(ctx context.Context, requirementID string) ([]shared.Acceptance, error)
 	SetAcceptanceStatus(ctx context.Context, id, status, resolvedAt string) error
+	// ListAcceptanceAudits returns audit rows targeting one acceptance card
+	// (acceptance.submit / decision / acceptance.withdraw /
+	// acceptance.supersede), newest first.
+	ListAcceptanceAudits(ctx context.Context, acceptanceID string, limit int) ([]shared.AcceptanceAudit, error)
 	InsertAudit(ctx context.Context, actorID, action, target, detail, createdAt string) error
 	InsertAuditEntry(ctx context.Context, e shared.AuditEntry) error
 	// ListRequirementOwnerAudits returns ownership audit rows for one

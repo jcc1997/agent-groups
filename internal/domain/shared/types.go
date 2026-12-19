@@ -112,11 +112,13 @@ const (
 	CardAcceptance     = "acceptance"
 	CardMeetingRequest = "meeting_request"
 
-	CardPending   = "pending"
-	CardApproved  = "approved"
-	CardRejected  = "rejected"
-	CardConfirmed = "confirmed"
-	CardDeclined  = "declined"
+	CardPending    = "pending"
+	CardApproved   = "approved"
+	CardRejected   = "rejected"
+	CardWithdrawn  = "withdrawn"
+	CardSuperseded = "superseded"
+	CardConfirmed  = "confirmed"
+	CardDeclined   = "declined"
 )
 
 // Notice statuses (D4 notices).
@@ -159,10 +161,38 @@ const (
 
 // Acceptance statuses (D4 acceptances.status).
 const (
-	AcceptanceSubmitted = "submitted"
-	AcceptanceAccepted  = "accepted"
-	AcceptanceRejected  = "rejected"
+	AcceptanceSubmitted  = "submitted"
+	AcceptanceAccepted   = "accepted"
+	AcceptanceRejected   = "rejected"
+	AcceptanceWithdrawn  = "withdrawn"
+	AcceptanceSuperseded = "superseded"
 )
+
+// ValidAcceptanceStatus reports whether status is a valid acceptance state.
+func ValidAcceptanceStatus(status string) bool {
+	switch status {
+	case AcceptanceSubmitted, AcceptanceAccepted, AcceptanceRejected,
+		AcceptanceWithdrawn, AcceptanceSuperseded:
+		return true
+	}
+	return false
+}
+
+// Acceptance list flags (GET /api/v1/acceptances). Flags are derived from
+// current rows at read time; they never mutate historical acceptances.
+const (
+	AcceptanceFlagLeaderArchived      = "leader_archived"
+	AcceptanceFlagLeaderMissing       = "leader_missing"
+	AcceptanceFlagDuplicate           = "duplicate"
+	AcceptanceFlagSupersededCandidate = "superseded_candidate"
+	AcceptanceFlagStale               = "stale"
+	AcceptanceFlagEvidenceMissing     = "evidence_missing"
+	AcceptanceFlagEvidenceMismatch    = "evidence_mismatch"
+)
+
+// AcceptanceStaleAfterHours is the age threshold used by the derived stale
+// flag (24h). Older submitted cards are marked stale in the Boss queue.
+const AcceptanceStaleAfterHours = 24
 
 // BossMemberID is the stable member_id used for boss cursors (the per-room
 // room_members row has its own id; cursors only need a stable actor key).
@@ -596,6 +626,92 @@ type Acceptance struct {
 	Status        string `json:"status"`
 	CreatedAt     string `json:"createdAt"`
 	ResolvedAt    string `json:"resolvedAt,omitempty"`
+}
+
+// AcceptanceList is GET /api/v1/acceptances (Boss pending-acceptance queue).
+// Acceptances is always a non-nil slice. Total is the filtered row count.
+type AcceptanceList struct {
+	Acceptances []AcceptanceListItem `json:"acceptances"`
+	Total       int                  `json:"total"`
+	GeneratedAt string               `json:"generatedAt"`
+}
+
+// AcceptanceListItem is one Boss-facing acceptance queue row. It joins the
+// acceptance row with its requirement, project, leader/room state and parsed
+// evidence; Flags are derived heuristics (documented in boss-usage.md).
+type AcceptanceListItem struct {
+	ID                  string   `json:"id"`
+	RequirementID       string   `json:"requirementId"`
+	RequirementTitle    string   `json:"requirementTitle"`
+	RequirementStatus   string   `json:"requirementStatus"`
+	ProjectID           string   `json:"projectId"`
+	ProjectName         string   `json:"projectName"`
+	Round               int      `json:"round"`
+	LeaderID            string   `json:"leaderId"`
+	LeaderName          string   `json:"leaderName"`
+	LeaderStatus        string   `json:"leaderStatus"`
+	RoomID              string   `json:"roomId"`
+	RoomStatus          string   `json:"roomStatus"`
+	Status              string   `json:"status"`
+	Summary             string   `json:"summary"`
+	HowVerified         string   `json:"howVerified"`
+	KnownLimits         string   `json:"knownLimits"`
+	Branch              string   `json:"branch"`
+	Evidence            []string `json:"evidence"`
+	URLs                []string `json:"urls"`
+	Images              []string `json:"images"`
+	PRs                 []string `json:"prs"`
+	SHAs                []string `json:"shas"`
+	Checks              []string `json:"checks"`
+	SubmittedAt         string   `json:"submittedAt"`
+	ResolvedAt          string   `json:"resolvedAt,omitempty"`
+	AgeHours            int      `json:"ageHours"`
+	Flags               []string `json:"flags"`
+	SupersedeCandidates []string `json:"supersedeCandidates"`
+}
+
+// AcceptanceRejectInput is POST /api/v1/acceptances/{id}/reject.
+type AcceptanceRejectInput struct {
+	Reason          string `json:"reason"`
+	ClientRequestID string `json:"clientRequestId,omitempty"`
+}
+
+// AcceptanceSupersedeInput is POST /api/v1/acceptances/{id}/supersede.
+type AcceptanceSupersedeInput struct {
+	Reason          string `json:"reason"`
+	SupersededBy    string `json:"supersededBy,omitempty"`
+	ClientRequestID string `json:"clientRequestId,omitempty"`
+}
+
+// AcceptanceOutcomeResult is returned by reject/withdraw/supersede. Changed is
+// false on an idempotent replay (already in the requested state); Message is
+// present when this outcome wrote a decision message (reject).
+type AcceptanceOutcomeResult struct {
+	Acceptance  Acceptance  `json:"acceptance"`
+	Requirement Requirement `json:"requirement"`
+	Room        *Room       `json:"room,omitempty"`
+	Message     *Message    `json:"message,omitempty"`
+	Changed     bool        `json:"changed"`
+}
+
+// AcceptanceAudit is one audit_log row exposed for an acceptance
+// (GET /api/v1/acceptances/{id}/audits): submit/decision/withdraw/supersede.
+type AcceptanceAudit struct {
+	ID              int64           `json:"id"`
+	ActorID         string          `json:"actorId"`
+	Action          string          `json:"action"`
+	Target          string          `json:"target,omitempty"`
+	Detail          json.RawMessage `json:"detail"`
+	CreatedAt       string          `json:"createdAt"`
+	DelegatedBy     string          `json:"delegatedBy,omitempty"`
+	RoomID          string          `json:"roomId,omitempty"`
+	SourceMessageID string          `json:"sourceMessageId,omitempty"`
+}
+
+// AcceptanceAuditList is GET /api/v1/acceptances/{id}/audits.
+type AcceptanceAuditList struct {
+	AcceptanceID string            `json:"acceptanceId"`
+	Audits       []AcceptanceAudit `json:"audits"`
 }
 
 // RuntimeInfo is the detection result for one runtime (G3 /api/v1/meta).

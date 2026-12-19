@@ -619,14 +619,14 @@ func TestAdminToolsSettings(t *testing.T) {
 	}
 }
 
-// TestAdminToolsRegistry asserts the 67-tool surface includes the nine
+// TestAdminToolsRegistry asserts the production tool surface includes the nine
 // management tools exactly once (registration comes from agent_tools_m7.go /
 // settings_tools_m7.go; m7_tools_stub.go is gone).
 func TestAdminToolsRegistry(t *testing.T) {
 	e := newM7Env(t)
 	specs := e.app.ToolSpecs()
-	if len(specs) != 67 {
-		t.Fatalf("production tool count = %d, want 67", len(specs))
+	if len(specs) != wantToolCount {
+		t.Fatalf("production tool count = %d, want %d", len(specs), wantToolCount)
 	}
 	names := map[string]int{}
 	for _, spec := range specs {

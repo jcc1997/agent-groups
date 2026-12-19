@@ -231,6 +231,68 @@ export interface DecisionInfo {
   messageId: string
 }
 
+/** H1 Boss pending-acceptance queue row (GET /api/v1/acceptances). */
+export interface AcceptanceListItem {
+  id: string
+  requirementId: string
+  requirementTitle: string
+  requirementStatus: string
+  projectId: string
+  projectName: string
+  round: number
+  leaderId: string
+  leaderName: string
+  leaderStatus: string
+  roomId: string
+  roomStatus: string
+  status: string
+  summary: string
+  howVerified: string
+  knownLimits: string
+  branch: string
+  evidence: string[]
+  urls: string[]
+  images: string[]
+  prs: string[]
+  shas: string[]
+  checks: string[]
+  submittedAt: string
+  resolvedAt?: string
+  ageHours: number
+  flags: string[]
+  supersedeCandidates: string[]
+}
+
+/** Outcome response for reject / supersede (and MCP withdraw). */
+export interface AcceptanceOutcomeResult {
+  acceptance: {
+    id: string
+    requirementId: string
+    leaderId: string
+    roomId: string
+    round: number
+    status: string
+    resolvedAt?: string
+  }
+  requirement: { id: string; status: string; closedAt?: string }
+  room?: { id: string; status: string }
+  changed: boolean
+  message?: unknown
+}
+
+/** One audit_log row exposed by GET /api/v1/acceptances/{id}/audits. */
+export interface AcceptanceAuditRow {
+  id: number
+  actorId: string
+  action: string
+  target?: string
+  detail?: unknown
+  createdAt: string
+  delegatedBy?: string
+  roomId?: string
+  sourceMessageId?: string
+}
+
 export type RuntimeState = 'ready' | 'missing' | 'unsupported' | 'error' | 'unknown'
 
 export interface RuntimeInfo {

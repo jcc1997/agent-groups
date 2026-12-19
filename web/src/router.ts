@@ -3,7 +3,7 @@ import type { Route } from './types'
 import { getRoom } from './api/rooms'
 import { bootstrapTokenFromUrl } from './api/auth'
 
-export type NavSection = 'leaders' | 'meetings' | 'projects' | 'settings'
+export type NavSection = 'leaders' | 'acceptances' | 'meetings' | 'projects' | 'settings'
 export type RouteView = 'root' | 'detail'
 
 /**
@@ -54,6 +54,12 @@ const routes: RouteRecordRaw[] = [
     name: 'leader-config',
     component: EmptyRoute,
     meta: { title: 'Leader 配置' },
+  },
+  {
+    path: '/acceptances',
+    name: 'acceptances',
+    component: EmptyRoute,
+    meta: { title: '待验收' },
   },
   {
     path: '/leaders/:leaderId',
@@ -113,7 +119,13 @@ const routes: RouteRecordRaw[] = [
       try {
         const room = await getRoom(String(to.params.id))
         const leaderId = room.agentId || room.members.find((member) => member !== 'boss' && member !== 'secretary')
-        if (leaderId) return { name: 'leader-acceptance', params: { leaderId } }
+        if (leaderId) {
+          return {
+            name: 'leader-acceptance',
+            params: { leaderId },
+            query: { ...to.query, room: String(to.params.id) },
+          }
+        }
       } catch {
         // fall through to leaders
       }
@@ -157,9 +169,14 @@ export function routePath(route: Route): string {
     case 'leaders':
       return '/leaders'
     case 'leader':
+      if (route.room === 'acceptance' && route.acceptanceRoomId) {
+        return `/leaders/${encodeURIComponent(route.leaderId)}/acceptance?room=${encodeURIComponent(route.acceptanceRoomId)}`
+      }
       return `/leaders/${encodeURIComponent(route.leaderId)}/${route.room}`
     case 'leader-config':
       return `/leaders/${encodeURIComponent(route.leaderId)}/config`
+    case 'acceptances':
+      return '/acceptances'
     case 'secretary':
       return '/secretary'
     case 'meetings':
@@ -207,6 +224,8 @@ export function routeMeta(route: Route): RouteMeta {
         backPath: `/leaders/${route.leaderId}/direct`,
         backLabel: 'Leader 房间',
       }
+    case 'acceptances':
+      return { section: 'acceptances', view: 'root', depth: 0, title: '待验收' }
     case 'secretary':
       return {
         section: 'leaders',
@@ -271,17 +290,27 @@ export function routeMeta(route: Route): RouteMeta {
 }
 
 /** Map a resolved vue-router location to the prototype-shaped `Route`. */
-export function viewRouteFromRouter(route: Pick<RouteLocationNormalizedLoaded, 'name' | 'params'>): Route {
+export function viewRouteFromRouter(
+  route: Pick<RouteLocationNormalizedLoaded, 'name' | 'params'> & { query?: Record<string, unknown> },
+): Route {
   const params = route.params
+  const query = route.query ?? {}
   switch (route.name) {
     case 'leaders':
       return { name: 'leaders' }
     case 'leader':
       return { name: 'leader', leaderId: String(params.leaderId), room: 'direct' }
     case 'leader-acceptance':
-      return { name: 'leader', leaderId: String(params.leaderId), room: 'acceptance' }
+      return {
+        name: 'leader',
+        leaderId: String(params.leaderId),
+        room: 'acceptance',
+        acceptanceRoomId: typeof query.room === 'string' && query.room ? query.room : undefined,
+      }
     case 'leader-config':
       return { name: 'leader-config', leaderId: String(params.leaderId) }
+    case 'acceptances':
+      return { name: 'acceptances' }
     case 'secretary':
       return { name: 'secretary' }
     case 'meetings':
