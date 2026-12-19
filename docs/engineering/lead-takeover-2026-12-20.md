@@ -96,13 +96,14 @@ Boss 让我接手 Agent Groups，按 [BIBLE](../../BIBLE.md) 和[当前战略](.
 |---|---|---|---|---|
 | LEAD-20261220-01 | 恢复记录接续性缺口（引用未建文件 / 判定标准过弱 / 事故措辞矛盾） | `handoff-check-r1`（新上下文读者） | lead | 已修（本节 + `393c303` 之后的修订提交） |
 | LEAD-20261220-02 | 第 2 轮所选 G3 与 G1 依赖冲突、未登记 Issue/owner | `handoff-check-r1` | lead | 已修（收窄为切片 + 本节登记） |
-| LEAD-20261220-03 | 验证入口切片：`make check` 漏跑 64 个 Web 单测；验证步骤无统一入口（G3 本地部分，源自既有 `improvement-plan`） | lead（承接既有计划） | lead；作者 `niuma-g3`；复核 `reviewer-g3` | 进行中（本轮） |
+| LEAD-20261220-03 | 验证入口切片：`make check` 漏跑 64 个 Web 单测；验证步骤无统一入口（G3 本地部分，源自既有 `improvement-plan`） | lead（承接既有计划） | lead；作者 `niuma-g3`；复核 `reviewer-g3` | **已解决**：PR #31 合并 `228ef6e`（reviewer-g3 → APPROVE WITH FOLLOW-UPS；author 6413c1c） |
 | LEAD-20261220-04 | G1 自动回归 CI workflow（PR gate / main verify） | lead（既有 P0 待办） | 待认领（第 3 轮候选） | open |
 | LEAD-20261220-05 | 线上 29 条 open 需求 25 条无主、1 条 30h+ 无主 in_progress 任务；需 Hub 写入口的人认领/清理 | lead（00:11 直查发现） | 待有 Hub 入口的人 | open（需 Boss 授权/入口） |
 | LEAD-20261220-06 | 真实使用回看未做（部署后 0 消息；到窗口需按 hub-flow frame §3–§7 回看 H1/H2/H3/P1/H4） | lead | 待有 Hub 入口的人（Boss/Secretary） | open（窗口到点） |
 | LEAD-20261220-07 | **[High] `preview.sh` 命令注入面**：`--pr` 的 ref/`SCENARIO` 写入 state 文件后，`list` 用 `. "$f"` 在 Hub 主机（root）执行 → git ref 含 `$()`/反引号即可注入（PR #28 引入） | `niuma-audit`（团队自主发现） | lead 定级 **High**（优先于其它 open 候选）、待认领（第 3 轮） | open |
 | LEAD-20261220-08 | **[Medium] H4 直批无终态守卫**：对已 cancelled/closed 需求的残留待验收卡点「通过」会把需求改回 accepted 并重写 closedAt（旧 room approve 同样有缺口；语义需产品裁决） | `niuma-audit` | 待裁决（Boss/Leader 语义选择） | open |
 | LEAD-20261220-09 | **[Low] 旧 `/rooms/acceptance/:id` 重定向丢 query**（含一次性 `?token=`；`router.ts` 未像 meeting 重定向那样带 `to.query`） | `niuma-audit` | 待认领 | open |
+| LEAD-20261220-10 | **`test/distributed` F4 与产品创建时 runtime 校验漂移**：`70e5b22` 起无该 runtime 的节点创建即 503 `RUNTIME_UNAVAILABLE`，旧 harness F4 仍期待创建成功、只 `/start` 报 503 → `make test-distributed`/`make verify` 红（基线 56e905d 既有，非 G3 引入） | `niuma-g3`（执行中自主发现） | `niuma-g3`（已指派 follow-up） | 进行中 |
 
 > 说明：LEAD-01/02 是团队子代理自主发现并已解决的流程记录类 Issue；LEAD-03 来自既有计划而非自主发现。CP1 的「至少一项团队自主发现的 Issue 得到解决」由独立审视者判定是否成立，我不自行认定；如有产品类新发现（`niuma-audit` 输出）会补进本表。
 
@@ -126,3 +127,11 @@ Boss 让我接手 Agent Groups，按 [BIBLE](../../BIBLE.md) 和[当前战略](.
 - 已核实：`#27/#28/#29` 的 merge SHA/时间/标题；`Makefile` 的 `check` 不含 web 单测；`.github/workflows` 只有 `release.yml`；实跑 `make check`、`pnpm test:unit`（64 passed）；只读 SSH 复核线上计数（requirements 55=8/18/29、tasks 13、acceptances 11=8/3/0、deliveries 214/58、最后消息 13:15:58Z、open rooms 1/2/2）；health/版本/启动时间；相对链接全通；diff 无 token/密钥/消息正文。
 - Follow-ups 及处置：① 文档内时间戳早于实际提交（“00:15/00:16/00:30”）→ 已按 Git 实测改为 00:10–00:11 / 00:11 / 00:15；② “4 niuma stopped” 漏计 → 已改为 5 并列出名单（总计 10：2 leader idle + 1 secretary idle + 5 stopped + 2 archived）；③ PR #30 正文未含后续只读核对与 §7 → 更新正文；④ LEAD-07 优先级未定 → 已在登记表显式定为 High、排在候选之前。
 - 未核实（如实保留）：聊天原文/介入次数、子代理过程本身无 Git 记录（记录在本文及 CP1 材料）。
+
+### 7.6 第 2 轮交付与复核记录（PR #31，author `niuma-g3`，reviewer `reviewer-g3`）
+
+- **交付**：`build(verify)`，候选 SHA `6413c1c`，merge `228ef6e`。`make check` 纳入 `cd web && pnpm test:unit`；新增 `test-web`/`test-contract`/`test-distributed`/`test-race`/`verify`（顺序 fail-fast）；新增 [ci.md](ci.md)；同步 9 个文档（含 Playbook v3.1，事实同步）。
+- **对照实验（同 SHA，作者执行；reviewer-g3 独立复现）**：故意失败 Web 单测 `expect(1).toBe(2)`——基线 56e905d 的 `make check` exit 0（漏过），单跑 `pnpm test:unit` exit 1；改后 `make check` exit 2 停在 `test-web`（1 failed / 64 passed）；删临时测试后 `make check` exit 0（64/64）。reviewer-g3 在 6413c1c 独立重跑同样结果。
+- **同 SHA 验证**：`make check` OK（Go 30 pkg；web 64/64）；`make test-contract` OK ~44s（G2 架构 + R1 conformance×3 + A1 验收契约 10 test funcs）；`make test-race` OK ~35s；`make e2e` **45 passed**（191s，单独跑）；`make test-distributed` **FAIL**（既有 F4 drift，1 FAILED/10 PASSED/0 SKIPPED）；`make verify` exit 2 停在 test-distributed。
+- **reviewer-g3 → APPROVE WITH FOLLOW-UPS**（独立 worktree `.worktrees/review-g3` 同 SHA 复跑 check/control/test-contract/test-race/test-distributed；核对无产品代码/断言/依赖改动、136 相对链接 0 缺失、无敏感泄露）。Follow-ups 与处置：① R1 flake 记录补全（reviewer 首跑 test-contract 中 `dsh/two_consecutive_turns` timing flake，复跑通过）→ 已写入 ci.md / improvement-plan；② improvement-plan 的 40 tests 旧数 → 已改 45（并注明交付时 40）；③ ci.md 的 exit code 表述 → 已澄清 harness exit 1 vs make exit 2。
+- **仍待**（不在本切片）：LEAD-10 F4 修复后复验 `make verify` 全绿；G1 ci.yml + release.yml 同 SHA 门禁（LEAD-04）；Playbook v3.1 线上同步（需 Hub 写入口，无 token）；R1 timing flake 归因。
