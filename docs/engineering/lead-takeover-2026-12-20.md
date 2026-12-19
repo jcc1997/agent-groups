@@ -100,6 +100,9 @@ Boss 让我接手 Agent Groups，按 [BIBLE](../../BIBLE.md) 和[当前战略](.
 | LEAD-20261220-04 | G1 自动回归 CI workflow（PR gate / main verify） | lead（既有 P0 待办） | 待认领（第 3 轮候选） | open |
 | LEAD-20261220-05 | 线上 29 条 open 需求 25 条无主、1 条 30h+ 无主 in_progress 任务；需 Hub 写入口的人认领/清理 | lead（00:15 直查发现） | 待有 Hub 入口的人 | open（需 Boss 授权/入口） |
 | LEAD-20261220-06 | 真实使用回看未做（部署后 0 消息；到窗口需按 hub-flow frame §3–§7 回看 H1/H2/H3/P1/H4） | lead | 待有 Hub 入口的人（Boss/Secretary） | open（窗口到点） |
+| LEAD-20261220-07 | **[High] `preview.sh` 命令注入面**：`--pr` 的 ref/`SCENARIO` 写入 state 文件后，`list` 用 `. "$f"` 在 Hub 主机（root）执行 → git ref 含 `$()`/反引号即可注入（PR #28 引入） | `niuma-audit`（团队自主发现） | 待认领（第 3 轮候选） | open |
+| LEAD-20261220-08 | **[Medium] H4 直批无终态守卫**：对已 cancelled/closed 需求的残留待验收卡点「通过」会把需求改回 accepted 并重写 closedAt（旧 room approve 同样有缺口；语义需产品裁决） | `niuma-audit` | 待裁决（Boss/Leader 语义选择） | open |
+| LEAD-20261220-09 | **[Low] 旧 `/rooms/acceptance/:id` 重定向丢 query**（含一次性 `?token=`；`router.ts` 未像 meeting 重定向那样带 `to.query`） | `niuma-audit` | 待认领 | open |
 
 > 说明：LEAD-01/02 是团队子代理自主发现并已解决的流程记录类 Issue；LEAD-03 来自既有计划而非自主发现。CP1 的「至少一项团队自主发现的 Issue 得到解决」由独立审视者判定是否成立，我不自行认定；如有产品类新发现（`niuma-audit` 输出）会补进本表。
 
@@ -108,3 +111,11 @@ Boss 让我接手 Agent Groups，按 [BIBLE](../../BIBLE.md) 和[当前战略](.
 - **Frame**：需求 LEAD-20261220-03（G3 本地验证入口切片）。场景：作者、独立复核人、集成人在干净检出上需要可重复、跳不过的验证入口；现在 `make check` 漏掉已有 64 个 Web 单测，验证命令散落。本轮结果：`make check` 纳入 `cd web && pnpm test:unit`；新增 `test-web` / `test-contract` / `test-distributed` / `test-race` / `verify` targets；新增 `docs/engineering/ci.md` 说明每层范围、依赖和耗时；相关文档同步。排除：不改产品行为、不加 CI workflow（G1 另立）、不改已有测试断言、不引入新依赖。验收动作与预期：对照实验（故意失败的 Web 单测在改前 `make check` 通过、改后失败、恢复后通过）；各 target 在候选 SHA 通过；`git diff --check` + 相对链接检查。风险：低（构建脚本 + 文档，可 revert）。
 - **Brief**：作者 `niuma-g3`；复核 `reviewer-g3`（独立上下文）；基线 `main` `56e905d`；工作树 `.worktrees/lead-g3-verify`，分支 `lead/g3-verify-entry`；写入范围：`Makefile`、`CONTRIBUTING.md`、`README.md`、`docs/engineering/ci.md`（新）、`docs/engineering/improvement-plan.md`、`docs/engineering/playbook.md`（允许最小事实修订 + 版本记录）、`docs/guide/live-sync.md`（仅版本引用）；**前置**：web 依赖已装；**必测反例**：故意失败单测必须被改后 `make check` 拦住；**交回**：commit SHA、推送分支、PR、同 SHA 命令输出（通过/失败/跳过数）、未验证范围、回退办法。
 - **现实边界**：Playbook 是线上项目知识的 canonical 源；本会话无 Hub 写入口，无法执行 `kb_write` 同步 → 该 PR 合并后需有入口的人按 [live-sync](../guide/live-sync.md) 同步（列为 follow-up）。
+
+
+### 7.4 团队审计发现（`niuma-audit`，只读复核；证据已由 lead 抽查）
+
+- **LEAD-20261220-07（High）**：`deploy/preview/preview.sh:136` 接 `--pr <ref>`，`:227-239` 把 `REF=$ref`（未校验）与 `SCENARIO=$scenario` 写进远端 state 文件，`:288-293` 的 `cmd_list` 用 `. "$f"` source → 合法 git ref（如 `feat/x$(id)`）可注入命令，脚本在 Hub 主机上以 root 运行。修复方向：不再 source state 文件（只解析字段），不写无用的 `REF`，用 `valid_name` 校验 `scenario`；补 shell 测试。**未修复**。
+- **LEAD-20261220-08（Medium）**：`internal/app/acceptance_closure.go:773-793`（`ApproveAcceptance`）直接 `SetRequirementStatus(..., accepted, ...)`，未做 `work.RequirementClosed` 检查（对比 `:973-1000` 的 `acceptanceNextRequirementStatus`）；`web/src/components/AcceptancesPage.vue:381` 对每张 submitted 卡都给「通过」。可复现状态：需求已 cancelled 但还留着 2 张 submitted 卡（`acceptance_closure_test.go:852-879` 构造过该状态）；点通过会把 cancelled 改回 accepted、重写 closedAt。**产品语义待裁决**，本轮不改。
+- **LEAD-20261220-09（Low）**：`web/src/router.ts:128-138` 的 `/rooms/acceptance/:id` 重定向未带 `query: to.query`（`:121-123` 的 meeting 重定向有）；含一次性 `?token=` 的旧链接会丢 token 停在登录页。修复方向：两个 return 都带 `query: to.query`；补 Vitest。**未修复**。
+- 审计同时复核通过：H4 approve 路由 Boss-token 限定；acceptance 状态事务内重查；幂等重放 `changed:false` 无重复审计；Boss unread 游标在 approve/reject/supersede/withdraw/room close 均处理；旧验收房 UI 引用已清。
