@@ -533,7 +533,7 @@ func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, 
 	// Skills v2 hot reload: running niuma apply skill changes immediately.
 	if _, ok := p["skills"]; ok && agent.Role == shared.RoleNiuma {
 		if fresh, found, gerr := a.store.GetAgent(ctx, agentID); gerr == nil && found {
-			hot, warning := a.reloadNiumaAfterConfig(ctx, fresh)
+			hot, warning := a.reloadAgentSkills(ctx, fresh)
 			detail.HotReloaded, detail.Warning = hot, warning
 		}
 	}

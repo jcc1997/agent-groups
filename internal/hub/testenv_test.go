@@ -34,11 +34,12 @@ const wantToolCount = 67
 
 // fakeRuntime implements runtime.Port for HTTP/MCP tests.
 type fakeRuntime struct {
-	mu      sync.Mutex
-	spawns  map[string]runtime.AgentSpec
-	sends   []fakeSend
-	sendErr error
-	events  chan runtime.Event
+	mu          sync.Mutex
+	spawns      map[string]runtime.AgentSpec
+	spawnCounts map[string]int
+	sends       []fakeSend
+	sendErr     error
+	events      chan runtime.Event
 }
 
 type fakeSend struct {
@@ -48,15 +49,29 @@ type fakeSend struct {
 }
 
 func newFakeRuntime() *fakeRuntime {
-	return &fakeRuntime{spawns: map[string]runtime.AgentSpec{}, events: make(chan runtime.Event, 64)}
+	return &fakeRuntime{spawns: map[string]runtime.AgentSpec{}, spawnCounts: map[string]int{}, events: make(chan runtime.Event, 64)}
 }
 
 func (f *fakeRuntime) Spawn(_ context.Context, spec runtime.AgentSpec) error {
 	f.mu.Lock()
 	f.spawns[spec.AgentID] = spec
+	f.spawnCounts[spec.AgentID]++
 	f.mu.Unlock()
 	f.events <- runtime.Event{Type: runtime.EventReady, AgentID: spec.AgentID, Status: shared.AgentIdle}
 	return nil
+}
+
+func (f *fakeRuntime) spawnCountFor(agentID string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.spawnCounts[agentID]
+}
+
+func (f *fakeRuntime) spawnSpecFor(agentID string) (runtime.AgentSpec, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	spec, ok := f.spawns[agentID]
+	return spec, ok
 }
 
 func (f *fakeRuntime) Send(_ context.Context, agentID, text string, mode runtime.Mode) (runtime.Mode, error) {

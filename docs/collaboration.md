@@ -88,6 +88,14 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 
 **权限**：boss 可覆盖一切；**secretary 可改/删 platform 固定项之外的一切**（leader/secretary/boss 自建项）；**leader 可改/删 leader-created**；niuma 不可读写 skill 仓库；`defaultSelected` 仅 boss 可改；`skill_list/get` 对 leader/secretary 可读 enabled 项。UI：`/settings/skills` 与 Leader 配置页 Skills 分区。
 
+**平台技能更新自动发布（发布到现有选中 agent）**：boss 更新 `createdByKind=platform` 的技能成功后，若对现有选中 agent 有**生效变化**（`body`、`name`、`description`、`enabled` 或 slug rename；仅 `defaultSelected` 变化不算），Hub 自动发布给现有**非 archived** 且原始 `config.skills` 选中该 id（rename 时旧/新 id）的 agent（leader / secretary / niuma 均适用），**不逐个改写 agent config**：
+
+- **硬性安全规则：自动发布绝不打断进行中的回合。** 只对 `idle`（没有在途 turn）的选中 agent 立即 Stop→Start 热更（保留 session id，新内容写入新 spec）；`running` / `starting` / `stalled` 的选中 agent **一律不 Stop/Start、不重载、不改状态/会话/运行中 spec**，记为 `deferred`；`stopped` / `error` / `created` 也不自动启动，记为 `deferred`；`archived` 跳过；未选中该技能的 agent 不受影响。
+- `deferred` 的 agent 在下一次显式 **restart / Start** 时用新内容（`running` / `starting` / `stalled`：显式 restart 或 Stop→Start；`stopped` / `error` / `created`：显式 Start）。发布不会在其后自动补热更或后台重试（例如 busy agent 完成回合变 `idle` 不会自动再触发）；需要立即生效请显式 restart。
+- `enabled true→false` 热更后 prompt/技能注入移除该项，`false→true` 热更后加回；rename 先按既有逻辑把已有 config 引用 old→new 再热更。技能禁用期间的 `body`/`name`/`description` 修改只入库、不触发热更（对现有 agent 无生效变化），重新启用时一起发布。
+- **不追溯**：`defaultSelected` 变化、新建与删除平台技能都不改现有 agent 的 `config.skills`、不热更（只影响之后创建的 agent 或显式选择；删除按既有行为由解析跳过，下一次 Start 生效）。非平台技能（leader/secretary/boss 创建）保持原行为：无自动发布/热更；niuma skills 配置热更（其既有语义不变）、rename 引用改写与权限矩阵不变。
+- **可观测**：每次有效发布写一条 `skill.publish` 审计（actor=更新者，target=新 id；detail 含 `skillId`、rename 时的 `oldId`、`changed`、`eligibleAgents`、`hotReloaded`（仅 idle 热更成功者）、`deferred`（busy + stopped/error/created）、`skippedArchived`、`failed`、`warnings`）。单个 idle agent 热更失败只记 warning/failed 并写日志，**不使技能保存失败**；下一次 Start 使用已保存的新内容。
+
 ## 5. Boss memory（`knowledge/boss/`）
 
 - 旧 `boss_memories` 表与 memory 工具已删除；boss 的长期偏好/知识放自由文档 `knowledge/boss/`。

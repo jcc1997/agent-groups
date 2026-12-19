@@ -35,6 +35,7 @@ type fakeRuntime struct {
 	events      chan runtime.Event
 	attempts    map[string]int
 	spawnCounts map[string]int
+	spawnErrs   map[string]error
 	sendErr     error
 }
 
@@ -45,7 +46,7 @@ type fakeSend struct {
 }
 
 func newFakeRuntime() *fakeRuntime {
-	return &fakeRuntime{spawns: map[string]runtime.AgentSpec{}, events: make(chan runtime.Event, 64), attempts: map[string]int{}, spawnCounts: map[string]int{}}
+	return &fakeRuntime{spawns: map[string]runtime.AgentSpec{}, events: make(chan runtime.Event, 64), attempts: map[string]int{}, spawnCounts: map[string]int{}, spawnErrs: map[string]error{}}
 }
 
 func (f *fakeRuntime) setSendErr(err error) {
@@ -60,6 +61,26 @@ func (f *fakeRuntime) spawnCountFor(agentID string) int {
 	return f.spawnCounts[agentID]
 }
 
+// setSpawnErr makes the next Spawn calls for agentID fail until cleared
+// (nil clears). Used to exercise hot-reload failure handling.
+func (f *fakeRuntime) setSpawnErr(agentID string, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err == nil {
+		delete(f.spawnErrs, agentID)
+		return
+	}
+	f.spawnErrs[agentID] = err
+}
+
+// spawnSpecFor returns the most recent AgentSpec recorded for agentID.
+func (f *fakeRuntime) spawnSpecFor(agentID string) (runtime.AgentSpec, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	spec, ok := f.spawns[agentID]
+	return spec, ok
+}
+
 func (f *fakeRuntime) attemptsFor(agentID string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -68,6 +89,10 @@ func (f *fakeRuntime) attemptsFor(agentID string) int {
 
 func (f *fakeRuntime) Spawn(_ context.Context, spec runtime.AgentSpec) error {
 	f.mu.Lock()
+	if err := f.spawnErrs[spec.AgentID]; err != nil {
+		f.mu.Unlock()
+		return err
+	}
 	f.spawns[spec.AgentID] = spec
 	f.spawnCounts[spec.AgentID]++
 	f.mu.Unlock()
