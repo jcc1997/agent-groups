@@ -100,6 +100,8 @@ DEPLOY_SSH_KEY=~/.ssh/id_ed25519_cloud_20260520 \
 
 ## 7. 节点版本兼容与 Hub 托管自更新（node-dist）
 
+> **Hub-only 发布不需要更新 node**（2026-12-19 补）：兼容范围内旧 node（如 Hub m14fix10 + node m14fix9）可继续连接/运行；`scripts/deploy.sh` 只重启 Hub、不自动发送 `node.update`，node 更新只在显式 `POST /api/v1/nodes/{id}/update`（或设置页「更新」）后发生。Hub 重启会重启**由 Hub 拉起的本机 execution node 子进程**（VM/单机部署的 node 即本机子进程；日志 `local execution node started`），该 node 的 agent 运行时停止、下一次投递 auto-wake（session 保留）；**独立远端 node 不随 Hub 重启**。Hub-only 发布可不生成/上传 `node-dist`、不发 node 更新；只有 node 二进制或 Hub↔Node 契约变更时才发布 node-dist，并在空闲窗口逐节点更新（更新会 re-exec node，影响该 node 的 agent，进行中回合会被打断）。
+
 ### 7.1 兼容范围
 
 - 唯一声明处：`internal/version/compat.go` 的 `NodeCompatMin = "1.0.1"`、`NodeCompatMax = "1.1.0"`（**含下限、不含上限**，即 `>=1.0.1 <1.1.0`）。每次发布若改动 Hub↔Node 契约，必须 review 并更新这两个常量（`internal/version/version_test.go` 锁定当前值）。
