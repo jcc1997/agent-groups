@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"agent-groups/internal/runtime/adapterproto"
+	"agent-groups/internal/runtime/adapters/adapterutil"
 )
 
 // reply is the outcome of one deliver/send or cancel request.
@@ -946,7 +947,10 @@ func sanitizedEnv(extra map[string]string) []string {
 		seen[key] = true
 	}
 	_ = seen
-	return env
+	// DSH host and host-side dsh CLI commands inherit the hub environment;
+	// apply the same macOS token-backed git auth shaping as the in-process
+	// adapter children so shell tools never reach osxkeychain.
+	return adapterutil.EnsureGitAuthEnvForRuntime(env)
 }
 
 func sortStrings(values []string) {

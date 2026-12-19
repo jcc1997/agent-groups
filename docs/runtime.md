@@ -20,6 +20,13 @@ Agent Groups 支持的 runtime 及当前状态。接入规范见 [runtime-integr
 - **模型/provider**：创建或配置 agent 时填写；空 model 使用 runtime 默认（OpenCode 默认免费模型 `opencode/deepseek-v4.1-flash-free`，可用性随 OpenCode 上架变化；可通过 `opencode models` 查看可用项）。不同 runtime 的凭据来源见 [guide/operator.md](guide/operator.md#6-runtime-准备)。
 - **Node 部署/安全/撤销**：[guide/distributed-node.md](guide/distributed-node.md)。
 
+## macOS 上 agent 的 git 认证（GitHub.com HTTPS）
+
+- 仅当节点（`agent-groups node run`）进程环境带有非空 `GH_TOKEN` 或 `GITHUB_TOKEN` 且系统为 macOS 时，平台为所有 agent/runtime 子进程环境（Claude/Codex/Pi/OpenCode 的 agent 进程、DSH Host 及 host-side DSH CLI）注入 `GIT_TERMINAL_PROMPT=0`，并在已有 `GIT_CONFIG_*` 环境配置之后追加两条 **GitHub.com HTTPS 作用域** 的 Git 环境配置：`credential.https://github.com.helper=`（空值重置）与 `credential.https://github.com.helper=!gh auth git-credential`。
+- 因此 agent 对 `https://github.com/...` 的 `git push/fetch/clone` 走 `gh` 非交互认证，**不会调用 osxkeychain**，也不会因隔离 HOME + `x-access-token` 弹 macOS 钥匙串对话框。需节点 `PATH` 中有 `gh` 且 token 有效；若 `gh` 缺失/无效或 token 失效，GitHub.com HTTPS 认证会直接失败（`GIT_TERMINAL_PROMPT=0` 非交互，且不会回退到 osxkeychain）。显式 `-c credential.helper=...` 命令仍可用；token 只留在环境变量，不写入 git config/参数/日志/仓库。
+- 重置只作用于 GitHub.com HTTPS：**不设置、不修改 `GIT_CONFIG_NOSYSTEM`**，也不修改系统/全局 gitconfig；其他 host 的凭据助手（系统/全局/本地配置）保持原样，SSH remote 认证不受影响。无 token、或非 macOS 时不注入（行为不变）。
+- 范围仅 **GitHub.com HTTPS**；GitHub Enterprise（GHE）、其他非 GitHub host、GitHub plain HTTP 与 SSH 不在本修复范围，保留原行为（其他 host 若系统配置了 osxkeychain 仍可能使用它）。`GIT_TERMINAL_PROMPT=0` 对所有子进程 git 命令生效。
+
 ## 权限模式（permissionMode，2026-12-18）
 
 - **角色默认（产品决策）**：leader 与 niuma 默认 `danger-full-access`——他们需要直接使用 shell、git 与测试，不能逐次等待审批；secretary 默认 `workspace-write`。`permissionMode` 可显式配置为 `workspace-write` / `danger-full-access` / `read-only`；`workspace-write` 与 `read-only` 始终保持受限，不得因缺省或降级被提升为全权。
