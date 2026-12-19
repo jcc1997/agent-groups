@@ -293,7 +293,9 @@ func ProcessEnv(base, overrides map[string]string) []string {
 	for _, key := range keys {
 		env = append(env, key+"="+merged[key])
 	}
-	return env
+	// On macOS with a GitHub token present, keep child git auth
+	// non-interactive and never invoke the system osxkeychain helper.
+	return EnsureGitAuthEnvForRuntime(env)
 }
 
 // AgentDir resolves the per-agent directory for pid files and diagnostics: the
