@@ -121,5 +121,10 @@
   - 合并后再次 build `bin/agent-groups`（m14fix12），关键 E2E **7 passed**（`05-acceptance` 2、`19-prompt-settings` 2、`23-acceptance-closure` 1、`23-working-indicator` 2）；完整 `make e2e` 未跑。
   - 独立复核：H1 最终 APPROVE（B1/B2/B3 复验）；H2 APPROVE WITH FOLLOW-UPS；H3P APPROVE WITH FOLLOW-UPS（Playbook 完整性/sync 守卫修复后）；H3F APPROVE（B1 晚到事件修复、`-race` 通过）。
   - 预存 flake 单列：`TestM66RevokeNodeReconcile` / `TestM65*` 偶发（单独/复跑过）、`TestClaudeResume...`、`TestRuntimeConformance/dsh`、并发 E2E team-ui；均非本轮代码阻塞。
-- **真实使用回看（待做）**：rollout 时 Hub 最后真实消息仍是 06:52Z、所有 agents idle、无新业务动作；因此当前 **证据不足/待评估**。按 §2 窗口（上线后 ≥3 个真实需求或 ≥2 次 Leader/niuma 真实互动，且 ≥24h；48h 无使用记“未评估”）回看，逐项填 §3–§7 结果；不拿本记录中的测试/只读快照冒充生效。旧 8 卡/6 task 的清理动作在真实使用时记录；不计作生效证据。
+- **受控真实模型小试（2026-12-19 20:26–20:30 CST；非真实业务，不计生效）**
+  - 临时会议 `mtg_20261219T122627_1a264fd4`（room `room_20261219T122627_f77dbdaa`），participants：Boss、Old Humpy、Smart Peter（`sunny-hana`, leader）、Fair Emma（`fair-emma`, niuma）；两 agent 模型均为免费 `opencode-go/subq-savant-1.4-free`。Boss 20:26:56Z 发一条需行动但只读的请求：先回执（复述+下一步）→ 各自读一个已有需求标题 → 回报。
+  - **Fair Emma**：12:27:23Z 先发回执（收到+复述要求+下一步，27s 后），12:27:40Z 再发结果（引用实际读到的 `req_20261218T042700_ec32ff06` 标题）。**Smart Peter**：12:27:43Z 先发回执（复述+下一步，47s 后），12:27:55Z 再发结果（引用 `req_20261218T043033_1b365742` 标题）。
+  - 审计：消息后仅 `room.say`（4 次=双方各回执/结果）与 `no_reply`（secretary 按“不用回复”沉默；peer 信息性消息不回，无刷屏）；无 `task.create`/`requirement.create`/`task.assign`/状态修改；reqs/tasks/accepts=55/13/11 全程不变。12:30:15Z 关闭会议，4 人 site 全部恢复；两 agent idle。
+  - 边界：**1 次、2 个 agent、只读简单任务**，只证明 prompt-v8 下免费模型可以做到“先回执再干活”；不证明复杂任务/长期真实使用，**不计入 §3–§7 的真实使用通过判定**。证据截图 `/tmp/ack-first-trial-meeting-full.png`。
+- **真实使用回看（待做）**：rollout 后到 20:30 无真实业务动作（仅上条受控小试）；因此当前 **证据不足/待评估**。按 §2 窗口（上线后 ≥3 个真实需求或 ≥2 次 Leader/niuma 真实互动，且 ≥24h；48h 无使用记“未评估”）回看，逐项填 §3–§7 结果；不拿本记录中的测试/只读快照/受控小试冒充生效。旧 8 卡/6 task 的清理动作在真实使用时记录；不计作生效证据。
 - **已知 follow-ups（不影响放行）**：H1 flag 对已有 `7e6bf7c6`/`93e8d135` 未自动识别；H2 terminal task 可被 task_assign/task_update 重开、notice/audit 非原子、reopen 语义、UI 不展示 flags/notices、无 H2 E2E、`/tasks/stale` 含 unowned backlog、guard 与 audit 非事务；H3P H2 task-truth 规则暂未并入 Playbook；H3F 极窄 SSE 发布顺序窗口；H3P `sync-skills` 空 `createdByKind` 按 platform；完整 `make e2e` 未跑；其余原 backlog 保持。
