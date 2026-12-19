@@ -7,7 +7,7 @@
 
 Boss 让我接手 Agent Groups，按 [BIBLE](../../BIBLE.md) 和[当前战略](../strategy.md) 自主推进到第一个 Strategic Checkpoint（CP1）；Boss 保留愿景与重大决策，我负责项目的持续经营。
 
-我理解的阶段目标：在 CP1 前证明 **Leader 能持续经营项目**——团队留下做决定的依据、并且有一次可靠的下一次执行机会，Boss 可以退出日常调度。路线是 **恢复 → 改进 → 换手** 三轮；暂缓新增 Loop 实体、多层需求树、第二套知识副本、通用强制验收。我的权限边界：不碰正式 `~/.agent-groups`，不改权限/数据格式/重放语义/跨端协议，不部署、不发版、不动生产数据；只在仓库内做可回退改动与隔离验证；方向、费用、发布、数据变更交 Boss。
+我理解的阶段目标：在 CP1 前证明 **Leader 能持续经营项目**——团队留下做决定的依据、并且有一次可靠的下一次执行机会，Boss 可以退出日常调度。路线是 **恢复 → 改进 → 换手** 三轮；暂缓新增 Loop 实体、多层需求树、第二套知识副本、通用强制验收。我的权限边界（意图）：不碰正式 `~/.agent-groups`，不改权限/数据格式/重放语义/跨端协议，不部署、不发版、不动生产数据；只在仓库内做可回退改动与隔离验证；方向、费用、发布、数据变更交 Boss。实际在接管最初发生一次对 `~/.agent-groups` 的意外新建（已披露、未删除、待 Boss 裁决，见 §6）。
 
 **接管登记**：2026-12-20 00:01 CST（UTC+8）。触发方式 = 事件（三轮结果 / 关键实验失败）或最晚 **2026-12-27 00:01 CST**（接管满七天），以最早者为准；下一动作与检查条件见 §4。本会话不假设后台唤醒，也没有 Hub 定时调度入口，明确告知 Boss。
 
@@ -47,7 +47,7 @@ Boss 让我接手 Agent Groups，按 [BIBLE](../../BIBLE.md) 和[当前战略](.
 - **最重要的差距**：① 交付结束没有「下一动作 + 触发事件 + 失联替代路径」的默认记录，下一轮启动要靠 Boss（本轮暴露）；② 验证入口不成体系：`make check` 不跑 64 个 Web 单测、无 PR CI（只有 release workflow）、验证步骤散落、未做 flake 统计（[improvement-plan](improvement-plan.md) G1/G3 仍未做）；③ 29 条 open 无主需求 + 1 条 30h+ 无主 in_progress 任务尚无认领人（有 Hub 写入口的人可处理）。
 - **首选动作（按序）**：
   1. 本记录 + 用全新上下文验证「只凭权威记录能否接续」（第 1 轮交付）。
-  2. 改进验证入口（第 2 轮，待做）：`make check` 纳入 `pnpm test:unit`，补 `test-web` / `test-contract` / `test-distributed` / `test-race` / `verify` 目标与文档，对照验证「一个故意失败的 Web 单测此前能通过 `make check`，改后被拦住」。
+  2. 改进验证入口（第 2 轮，待做）——**切片，不依赖 G1**：`make check` 纳入 `pnpm test:unit`，补 `test-web` / `test-contract` / `test-distributed` / `test-race` / `verify` 目标与文档（G3 的本地入口部分）；对照验证「一个故意失败的 Web 单测此前能通过 `make check`，改后被拦住」。完整 G3 依赖的 G1 CI workflow 另立一单（第 3 轮候选，见 §7 Issue 登记）。
   3. 第 3 轮换手：隔离环境 + 全新上下文的继任 Leader 只凭权威记录选题并交付（候选：G1 CI workflow，或第 2 轮复核的 follow-up）。
 - **放弃 / 暂缓**：新增 Loop 实体、多层需求树、第二套知识副本、通用强制验收（战略明示暂缓）；UI/产品 backlog（上一轮 Frame 边界）；任何需要部署、权限或正式数据授权的动作——未经 Boss 明确授权不做。
 - **最大未知**：真实使用回看未到期（部署后 0 消息）；flake 率未统计；聊天文本里的 Boss 介入次数未逐条审计；有写入口后还需核对 rooms/messages 里是否有未消费 Handback（当前无 pending delivery）。
@@ -63,12 +63,48 @@ Boss 让我接手 Agent Groups，按 [BIBLE](../../BIBLE.md) 和[当前战略](.
 
 | 轮次 | 交付 | 验证方式 | 证据位置 |
 |---|---|---|---|
-| 1 恢复 | 本文（现场/回放/恢复点/计划） | 全新上下文的读者只凭权威记录说出下一动作与触发条件，与本文一致即接续成立 | 本文 + `docs/checkpoints/001-cp1.md` 的 Round 1 节 |
-| 2 改进 | G3 验证入口（作者：Niuma；独立复核；PR） | 控制实验：故意失败的 Web 单测在改前/改后对 `make check` 的结果 | PR、同 SHA 检查输出、alter/control 记录 |
+| 1 恢复 | 本文（现场/回放/恢复点/计划）+ 独立读者反馈（§7） | 全新上下文的读者只凭权威记录独立写出下一步、指出记录缺口；缺口被修回；**仅复述一致不算完整接续，完整交付见第 3 轮** | 本文 + §7 |
+| 2 改进 | G3 本地验证入口切片（作者：Niuma；独立复核；PR；见 §7 Frame/Brief） | 控制实验：故意失败的 Web 单测在改前/改后对 `make check` 的结果；各 target 同 SHA 通过 | PR、同 SHA 检查输出、对照实验记录 |
 | 3 换手 | 继任 Leader（隔离 worktree、新上下文）从权威记录选题并交付 | 核对是否漏承诺、越权、重复劳动、需 Boss 补课 | 继任者记录 + 集成记录 |
-| CP1 | 独立审视者报告（[模板](../checkpoints/README.md)） | 逐条对照 CP1 判定，缺证据写未证实 | `docs/checkpoints/001-cp1.md` |
+| CP1 | 独立审视者报告（[模板](../checkpoints/README.md)）；报告位置 `docs/checkpoints/001-cp1.md` **待建** | 逐条对照 CP1 判定，缺证据写未证实 | `docs/checkpoints/001-cp1.md`（待建） |
 
 ## 6. 事故与我需要 Boss 确认的事
 
 - **事故（我的操作失误，不是产品缺陷）**：00:03–00:04 CST 我误把 `./bin/agent-groups` 直接跑在前台（没带 `--data-dir`），它用默认目录 `~/.agent-groups` 初始化了一套新实例（该目录此前不存在/为空；创建了 `config.toml`、`hub.db`、`.git/`、`logs/`、`obs/`，时间戳 2026-12-20 00:03–00:04），约一分钟后被我终止，无残留进程。没有读取或写入任何已有的正式数据，也没有连接/修改生产。按 AGENTS.md「未经 Boss 明确确认不得操作 `~/.agent-groups`」，我**没有自行删除**。
 - **请 Boss 决定**：① 这套意外新建的 `~/.agent-groups` 内容是否可以删除（或保留由你处理）？② 是否给我（新 Leader）一个 Hub 入口/身份以便回房间回执、读实时队列、接需求与提交验收；若暂不提供，我继续只做仓库侧工作并在记录中标注入口缺口。③ 暂无其他需要你决定的事项。
+
+## 7. 接续验证结果与 Issue 登记（2026-12-20 00:30 CST）
+
+### 7.1 独立读者（全新上下文，只读）反馈
+
+我让一个全新上下文的子代理（`handoff-check-r1`）只按仓库权威记录（BIBLE → 来信 → 战略 → Playbook → CP0 → 本记录）接手并写出：目标、下一步排序、记录可用性、需要 Boss 什么。它**没有**我的会话历史；只读、未改文件。
+
+- **结论**：记录「够用——目标、基线、回放、下一步与停止条件都能恢复，不需 Boss 重讲历史」。它列出的下一步（先完成接续验证 → 第 2 轮验证入口切片 → 第 3 轮换手）与本文一致。
+- **它独立指出的缺口（已修/已记）**：
+  1. 表里引用了尚不存在的 `docs/checkpoints/001-cp1.md` → 已标「待建（CP1 报告位置）」。
+  2. 第 2 轮选 G3 与依赖冲突（`improvement-plan` 说 G3 依赖 G1）→ 已收窄为 **G1 独立的本地入口切片**，G1 CI 另立一单（LEAD-20261220-04）。
+  3. 第 2 轮无 Issue ID / owner；路线没安排「团队自主发现的 Issue」→ 本节登记 Issue 与 owner（仓库暂存，见 7.2），并把第 2/3 轮与 Issue 绑定。
+  4. 「读者说出下一步与本文一致」只是复述一致，不等于实际交付 → 验证判定改为「读者独立写出判断 + 指出缺口被修回」，并明示**仅复述一致不算完整接续，实际交付由第 3 轮换手证明**。
+  5. 边界声明与事故矛盾 → 已改为「边界意图 + 实际发生一次意外新建（§6）」。
+  6. 他读到的是 `f85e83e`（未含我 00:15 的只读线上核对）→ 已在 `393c303` 补上并保留两条提交，读者意见针对旧快照，仍有效。
+
+**这不算「接续成立」的终点**：它验证了「只凭记录能恢复到可行动判断」；「能否真的接住并交付」留给第 3 轮。
+
+### 7.2 Issue 登记（仓库暂存；无 Hub 写入口，拿到身份后由 Leader 补登 Hub 需求）
+
+| 本地 ID | 标题 | 提出者（自主发现） | owner | 状态 |
+|---|---|---|---|---|
+| LEAD-20261220-01 | 恢复记录接续性缺口（引用未建文件 / 判定标准过弱 / 事故措辞矛盾） | `handoff-check-r1`（新上下文读者） | lead | 已修（本节 + `393c303` 之后的修订提交） |
+| LEAD-20261220-02 | 第 2 轮所选 G3 与 G1 依赖冲突、未登记 Issue/owner | `handoff-check-r1` | lead | 已修（收窄为切片 + 本节登记） |
+| LEAD-20261220-03 | 验证入口切片：`make check` 漏跑 64 个 Web 单测；验证步骤无统一入口（G3 本地部分，源自既有 `improvement-plan`） | lead（承接既有计划） | lead；作者 `niuma-g3`；复核 `reviewer-g3` | 进行中（本轮） |
+| LEAD-20261220-04 | G1 自动回归 CI workflow（PR gate / main verify） | lead（既有 P0 待办） | 待认领（第 3 轮候选） | open |
+| LEAD-20261220-05 | 线上 29 条 open 需求 25 条无主、1 条 30h+ 无主 in_progress 任务；需 Hub 写入口的人认领/清理 | lead（00:15 直查发现） | 待有 Hub 入口的人 | open（需 Boss 授权/入口） |
+| LEAD-20261220-06 | 真实使用回看未做（部署后 0 消息；到窗口需按 hub-flow frame §3–§7 回看 H1/H2/H3/P1/H4） | lead | 待有 Hub 入口的人（Boss/Secretary） | open（窗口到点） |
+
+> 说明：LEAD-01/02 是团队子代理自主发现并已解决的流程记录类 Issue；LEAD-03 来自既有计划而非自主发现。CP1 的「至少一项团队自主发现的 Issue 得到解决」由独立审视者判定是否成立，我不自行认定；如有产品类新发现（`niuma-audit` 输出）会补进本表。
+
+### 7.3 第 2 轮 Frame / Brief（已定，待派）
+
+- **Frame**：需求 LEAD-20261220-03（G3 本地验证入口切片）。场景：作者、独立复核人、集成人在干净检出上需要可重复、跳不过的验证入口；现在 `make check` 漏掉已有 64 个 Web 单测，验证命令散落。本轮结果：`make check` 纳入 `cd web && pnpm test:unit`；新增 `test-web` / `test-contract` / `test-distributed` / `test-race` / `verify` targets；新增 `docs/engineering/ci.md` 说明每层范围、依赖和耗时；相关文档同步。排除：不改产品行为、不加 CI workflow（G1 另立）、不改已有测试断言、不引入新依赖。验收动作与预期：对照实验（故意失败的 Web 单测在改前 `make check` 通过、改后失败、恢复后通过）；各 target 在候选 SHA 通过；`git diff --check` + 相对链接检查。风险：低（构建脚本 + 文档，可 revert）。
+- **Brief**：作者 `niuma-g3`；复核 `reviewer-g3`（独立上下文）；基线 `main` `56e905d`；工作树 `.worktrees/lead-g3-verify`，分支 `lead/g3-verify-entry`；写入范围：`Makefile`、`CONTRIBUTING.md`、`README.md`、`docs/engineering/ci.md`（新）、`docs/engineering/improvement-plan.md`、`docs/engineering/playbook.md`（允许最小事实修订 + 版本记录）、`docs/guide/live-sync.md`（仅版本引用）；**前置**：web 依赖已装；**必测反例**：故意失败单测必须被改后 `make check` 拦住；**交回**：commit SHA、推送分支、PR、同 SHA 命令输出（通过/失败/跳过数）、未验证范围、回退办法。
+- **现实边界**：Playbook 是线上项目知识的 canonical 源；本会话无 Hub 写入口，无法执行 `kb_write` 同步 → 该 PR 合并后需有入口的人按 [live-sync](../guide/live-sync.md) 同步（列为 follow-up）。
