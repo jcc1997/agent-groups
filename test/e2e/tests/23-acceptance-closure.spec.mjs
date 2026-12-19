@@ -141,8 +141,6 @@ test('E23 acceptance closure: 待验收 queue resolves approve/reject/supersede/
   await expect(page.getByTestId('acceptance-queue')).toBeVisible({ timeout: 20_000 });
   // No acceptance-room deep link remains: the queue is the acceptance UX.
   await expect(page.getByTestId('acceptance-queue-open')).toHaveCount(0);
-  // Pending legacy acceptance rooms are unread and light the Leader nav dot.
-  await expect(page.getByTestId('nav-leaders-unread')).toBeVisible({ timeout: 15_000 });
   const row = (acceptanceId) => queueRow(page, acceptanceId);
 
   const approveRow = row(accApprove.acceptanceId);
