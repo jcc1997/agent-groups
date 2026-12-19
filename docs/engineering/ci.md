@@ -62,7 +62,7 @@ go test ./internal/app -run 'TestAcceptanceContract' -count=1
 
 ### make test-distributed
 
-先跑 `build`（`web` + `go build -ldflags ... -o bin/agent-groups ./cmd/agent-groups`），再 `node test/distributed/run.mjs --strict --bin ./bin/agent-groups`：真实 Hub 二进制 + 多 Node 进程（fake runtime 仅测试用）跑 M6 F1–F11，全部用一次性临时目录。当前 F1–F11 均已实现、无 pending flow；`--strict` 下任何 SKIP 也非零退出（默认全选 11 个 flow）。失败 exit 1 并保留 run 目录与日志尾部；setup/build 失败 exit 2。依赖 Go + Node 24 + pnpm（build 的 web 目标）；Node ≥ 20 运行 harness；`sqlite3` 可选；不需要 Chromium/凭据。实测 77s（build ~12s + harness 64.6s，停在 F4 失败）。**不要与 `make e2e` 并发**（同一 checkout 的端口/SQLite 单 runner 约定）。
+先跑 `build`（`web` + `go build -ldflags ... -o bin/agent-groups ./cmd/agent-groups`），再 `node test/distributed/run.mjs --strict --bin ./bin/agent-groups`：真实 Hub 二进制 + 多 Node 进程（fake runtime 仅测试用）跑 M6 F1–F11，全部用一次性临时目录。当前 F1–F11 均已实现、无 pending flow；`--strict` 下任何 SKIP 也非零退出（默认全选 11 个 flow）。harness 自身失败 exit 1 并保留 run 目录与日志尾部；setup/build 失败 exit 2；经 `make test-distributed` 调用时 make 对任何失败报 exit 2。依赖 Go + Node 24 + pnpm（build 的 web 目标）；Node ≥ 20 运行 harness；`sqlite3` 可选；不需要 Chromium/凭据。实测 77s（build ~12s + harness 64.6s，停在 F4 失败）。**不要与 `make e2e` 并发**（同一 checkout 的端口/SQLite 单 runner 约定）。
 
 ### make e2e
 
@@ -93,5 +93,5 @@ go test ./internal/app -run 'TestAcceptanceContract' -count=1
 ## 当前已知红项与 flake（不弱化测试）
 
 - **`make test-distributed` F4 确定性失败（基线 56e905d 既有漂移，follow-up LEAD-20261220-10）**：`70e5b22` 起创建 agent 时会校验节点是否声明运行时，无 fake runtime 的 node4 上 `POST /agents` 直接 503 `RUNTIME_UNAVAILABLE`（`internal/app/placement_test.go` 钉住该行为）；而 `test/distributed/run.mjs` F4（最后更新 `1d4f9e8`）仍按旧契约期待创建成功、仅 `/start` 返回 503，因此 F4 FAIL（实测 `1 FAILED / 10 PASSED / 0 SKIPPED`）。该问题与本切片无关，本切片未改产品代码或测试断言；修复前 `make test-distributed`、`make verify` 会在 F4 处红。
-- **R1 runtime conformance 偶发时序失败**：2026-12-20 本机 4 次 `go test ./internal/runtime -run TestRuntimeConformance -count=3` 中 1 次失败：`TestRuntimeConformance/dsh/cancel_then_send: state after cancel+send = "running", <nil>; want idle`（并打印 `CONFORMANCE STAGE ... result=PASS`，与 R1 已登记的 stage PASS 日志门控/定时窗口 follow-up 一致）；随后 3 次同命令通过（~41s/次）。重跑请记录同 SHA 结果，不要修改断言。
+- **R1 runtime conformance 偶发时序失败**：2026-12-20 多次 `go test ./internal/runtime -run TestRuntimeConformance -count=3` 观察到两种失败签名——`TestRuntimeConformance/dsh/cancel_then_send: state after cancel+send = "running", <nil>; want idle`（author 4 次中 1 次；随后 3 次通过）与 `TestRuntimeConformance/dsh/two_consecutive_turns: state after two turns = "running", want idle`（reviewer-g3 首跑 6413c1c 即中，复跑通过），均伴随打印 `CONFORMANCE STAGE ... result=PASS`，与 R1 已登记的 stage PASS 日志门控/定时窗口 follow-up 一致。重跑请记录同 SHA 结果，不要修改断言。
 - Playwright E2E 与 distributed harness 共享端口/单 runner 约定：不要并行跑 `make e2e` 与 `make test-distributed`；`make verify` 已串行。

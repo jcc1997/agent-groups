@@ -9,14 +9,14 @@
 - **W1**（PR #2）：`web` Vitest + Vue Test Utils + Pinia/jsdom 单测层（16 tests）。
 - **A1**（PR #5）：验收行为契约基线（84 checks×3；含回滚/零残留）。
 - **G2**（PR #4）：Go 架构依赖边界检查（6 规则、7 允许项、5 fixtures）。
-- **E1**（PR #7）：01/09/11 浏览器测试隔离（套件现 40 tests；08 由 SQLite 修复稳定）。
+- **E1**（PR #7）：01/09/11 浏览器测试隔离（套件交付时 40 tests；2026-12-20 现 **45 tests**；08 由 SQLite 修复稳定）。
 - **N1**（PR #8）：W1–W3 投递窗口矩阵 + `delivery-semantics.md`。
 - **R1**（PR #9）：五 runtime × 8 阶段 Manager-visible conformance。
 - **G3 本地验证入口切片**（LEAD-20261220-03，2026-12-20）：`make check` 纳入 web `pnpm test:unit`；新增 `test-web`/`test-contract`/`test-distributed`/`test-race`/`verify`；说明见 [ci.md](ci.md)。**未完成**：G1 `ci.yml`、`release.yml` 接入 `make verify`/同 SHA 门禁、远端 required checks。
 - **计划外基础修复**：SQLite 517（modernc v1.46.1 + 回归测试）、node-local tool output / retention / OpenCode ask 守卫、delivery auto-drain、node 内置 keep-awake、tool-output 内联/分页初版。
 - **合并后门禁（2026-12-18）**：`0f3a14c` 上 `make check` PR gate OK；完整 `make e2e` **40 passed (2.5m)**。
 
-**已知 follow-ups（不作为“已完全达标”宣称；按需另立任务）**：G2 F10 dial 目标绑定与 execution-plane 白名单两项假阴性；A1 F1 ownerless requirement 不认领 owner 的产品决策；E1 cleanup ownership/预启动临时目录/09 shared token；N1 O1 已裁决为 wire at-least-once + Node 去重、O2/O3 后续；R1 stage PASS 日志门控/steer 窗口与 payload/测试 seams（2026-12-20 `dsh/cancel_then_send` 偶发 `state=running` want idle）；W1 的 G3 接线已完成（见上）；node-local 真实 Mac `permission.asked→reply→ReadTool` 端到端与 symlink 拒绝；SQLite 传递依赖升版与既有 app `-race` timing 观察；**F4 分布式 harness 与创建时 runtime 校验漂移（LEAD-20261220-10）**：`test/distributed` F4 仍期待在无 fake runtime 节点创建 leader 成功、仅 `/start` 报 503，`70e5b22` 起创建即 `RUNTIME_UNAVAILABLE`，致 `make test-distributed`/`make verify` 红。逐条证据见 [self-bootstrap-case.md §7](self-bootstrap-case.md)。
+**已知 follow-ups（不作为“已完全达标”宣称；按需另立任务）**：G2 F10 dial 目标绑定与 execution-plane 白名单两项假阴性；A1 F1 ownerless requirement 不认领 owner 的产品决策；E1 cleanup ownership/预启动临时目录/09 shared token；N1 O1 已裁决为 wire at-least-once + Node 去重、O2/O3 后续；R1 stage PASS 日志门控/steer 窗口与 payload/测试 seams（2026-12-20 另见 `dsh/cancel_then_send` 与 `dsh/two_consecutive_turns` 偶发 `state=running` want idle，见 [ci.md](ci.md)）；W1 的 G3 接线已完成（见上）；node-local 真实 Mac `permission.asked→reply→ReadTool` 端到端与 symlink 拒绝；SQLite 传递依赖升版与既有 app `-race` timing 观察；**F4 分布式 harness 与创建时 runtime 校验漂移（LEAD-20261220-10）**：`test/distributed` F4 仍期待在无 fake runtime 节点创建 leader 成功、仅 `/start` 报 503，`70e5b22` 起创建即 `RUNTIME_UNAVAILABLE`，致 `make test-distributed`/`make verify` 红。逐条证据见 [self-bootstrap-case.md §7](self-bootstrap-case.md)。
 
 ## 二、尚未开工 / 待做
 
