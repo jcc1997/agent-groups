@@ -156,3 +156,15 @@ make node-dist VERSION=v1.0.1-m14fix3
 5. 校验通过后原子 rename 覆盖可执行文件并 `syscall.Exec` 原地替换进程映像（PID 不变，systemd/launchd 无需改动）；新进程重连后 `node.hello` 上报新版本，节点页随之显示新版本。同一节点同时只执行一个更新。
 
 > ⚠️ **旧节点首次需手工升级一次**：没有 `node.update` 处理逻辑的旧节点会忽略该帧，无法被 Hub 驱动自更新。先用新版本二进制手工替换/重启一次该节点的 `ag node run`，之后即可用 `POST /api/v1/nodes/{id}/update` 或设置页「更新」按钮。
+
+## 9. 验收预览环境（未合并 PR）
+
+验收未合并 PR 时不必自己部署或造数据：`deploy/preview/` 提供一条命令，在 Hub 所在机器上起一个隔离的 Hub 容器（对应 PR 的二进制 + 内嵌前端 + mock 数据），通过 Caddy 以 `https://43-153-79-19.sslip.io:<9000-9100>` 暴露，并复用应用自己的 boss 登录 token。
+
+```bash
+deploy/preview/preview.sh up --pr <未合并分支> --scenario demo   # 输出可直接打开的 URL
+deploy/preview/preview.sh list
+deploy/preview/preview.sh down --name <name> [--purge]
+```
+
+容器限 1G 内存、独立 data dir（`/opt/agent-groups-preview/`），不接触 `/var/lib/agent-groups`；Caddy 只增加一个 `import` 行且每次 reload 前先 validate。详细设计与 mock 数据（fixtures）见 `deploy/preview/README.md`。
