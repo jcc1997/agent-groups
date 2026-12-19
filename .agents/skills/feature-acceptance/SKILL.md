@@ -30,3 +30,13 @@ Read [references/rollup.md](references/rollup.md) before composing the rollup. S
 For each ID give **where to look**, **what to see**, and **status**. Keep it boss-facing: no raw logs or dumps. The rollup only puts ready IDs in front of the accept owner for a decision; it never marks them accepted.
 
 Statuses: **ready-for-acceptance** = worker DONE, required evidence present for this commit, mechanical checks pass, preview reachable; **not ready** = in progress, open issues, missing/stale evidence, failing check, or no preview; **blocked** = needs a decision, access, or dependency outside the worker's control (say what/who); **cancelled** = dropped, duplicate, or superseded (say why).
+
+## Status rollup (default for "what's going on / progress")
+
+This is not the acceptance table above. Use it when the Boss asks for status/current situation, not when handing over a frozen snapshot for accept/reject:
+
+- One line per active task/requirement: **name (or short id) — state — what changed / next step**. States: done / merged / deployed / in progress / blocked / waiting-for-acceptance / needs Boss action.
+- Then only blockers and what the Boss must decide or do, with owner.
+- Omit tasks unchanged since the last report unless blocked or waiting on the Boss.
+- No process diary, raw commands/logs, commit/SHA dumps, full evidence or test inventories by default; link the PR/evidence/doc and expand only if the Boss asks or a decision needs it.
+- One rollup per task/scope, not a re-narration of what was done. Keep it short enough to scan in one pass.

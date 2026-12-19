@@ -349,6 +349,8 @@ func TestBuiltinSkillsM9ListAndGoal(t *testing.T) {
 			"new or corrected request",
 			"Decision first",
 			"In your own words",
+			"Rollup: task status, not a diary",
+			"task-by-task status",
 		} {
 			if !strings.Contains(content, want) {
 				t.Fatalf("managing-up body missing %q", want)
@@ -461,13 +463,14 @@ func TestPromptV7CollaborationGuidance(t *testing.T) {
 		{"managing-up", []string{
 			"When you can infer a reasonable answer, decide, state assumptions, proceed, and let the user veto; ask only when truly blocked.",
 			"Restate in your own words what you think the user's goals are and what problem they're trying to solve.",
+			"Rollup: task status, not a diary",
 		}},
 		{"platform-model", []string{
 			"`room_members`", "`currentRoomMembers`", "`agentId`", "`room_say`",
 			"`requirement_owner`", "`requirement_update`", "`claim`", "`transfer`", "`release`",
 			"in-flight", "重复替换需求", "`no_reply`",
 		}},
-		{"team-delivery", []string{"`room_members`", "`currentRoomMembers`", "`agentId`", "`room_say`", "`no_reply`"}},
+		{"team-delivery", []string{"`room_members`", "`currentRoomMembers`", "`agentId`", "`room_say`", "`no_reply`", "Rollup 默认按任务状态"}},
 		{"task-framing", []string{"`room_say`", "`no_reply`", "`room_members`", "`whoami`"}},
 	} {
 		_, content := SkillContent(tc.id)

@@ -25,3 +25,13 @@ Before you write anything the boss will read — a message, report, question, or
 **A simple profile outline, if useful:** What the boss knows · What is new to them · How they prefer to hear it · Current focus. Update it as you learn; don't turn it into a dossier.
 
 **Example:** "The delivery seq is missing" → "Some updates can arrive out of order after a reconnect. I'd fix that before Friday — say if you want the details."
+
+## Rollup: task status, not a diary
+
+When the boss asks for status / a Rollup, default to **task-by-task status** — one line per active task or requirement:
+
+- Name (or short id) — state (`done` / `merged` / `deployed` / `in progress` / `blocked` / `waiting for acceptance` / `needs Boss action`) — what changed or the next step.
+- Then only what needs the boss: decisions, approvals, blockers and who owns them.
+- Omit tasks with no change since the last report unless they are blocked or waiting on the boss.
+- Do not dump commit lists, commands, test logs, full evidence or process narrative by default. Link the PR/evidence/doc for detail; expand only when the boss asks or a decision depends on it.
+- An **acceptance Rollup** for a frozen snapshot (per brief ID: ready / not ready / blocked / cancelled, where/what to check, commit + preview) is a different artifact; do not use it for general "what's going on".
