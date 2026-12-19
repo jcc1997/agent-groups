@@ -1,6 +1,6 @@
 # Hub 协作问题调查与 Frame（2026-12-19 草案）
 
-> 状态：**调查完成，Frame 待 Boss 确认**。本轮只读调查；除本文件外不改技能、代码或生产数据。
+> 状态：**Boss 已用 `/decision-first` 采纳并开工**（2026-12-19）。§1–§2 为当时只读调查证据（描述修复前行为，保留为历史）；决策与落地进度见 §3。
 > 对象：Hub 上 leader / secretary / niuma 的多 Agent 协作（房间沟通、需求归属权限、技能与提示层）。
 > 观察窗口：2026-12-19 02:51–03:13Z（10:51–11:13 CST）新 leader `young-zoe` · Curious Mason 的房间与需求事件；辅以当前 Hub API/MCP/DB、Mac node 日志、内置 skill/prompt。
 
@@ -164,3 +164,11 @@
 1. 以 F1（技能原文补入）作为直接最小修复；先更新仓库+测试，再按授权更新线上 skill/重启验证。
 2. 为 F2–F4 分别建/更新 Hub 需求（或合并到已有 `req_...7e6bf7c6` / `req_...140034` / 新需求），写明 owner、验收与回放证据；
 3. 用一次新会话/新 Leader 的真实消息回放验收 C1–C4；无权限/行为偏差分别归因 Hub gap / Leader gap。
+
+## 3. 决策与落地（2026-12-19，Boss `/decision-first`）
+
+- **“正在工作”/`inFlight`**：只按被明确标记的工作（`status=in_progress` 的 task）判定；`ownerRunning` 仅展示/审计，不再算 in-flight、不触发保护。PR #20（`inFlight` + owner 权限纠偏）已合并 `0215816`；PR #19（macOS keychain 修复）已合并 `b13a73d`。
+- **owner 权限**：非 in-flight 需求（含 active-other / unowned / stale）leader 可 claim（归自己）/transfer（active leader）/release，secretary 可 claim/transfer/release；in-flight active-other 仅 owner 本人或 Boss override，非 owner leader/secretary 对 7 个 MCP 工具继续 FORBIDDEN；`requirement_update` 收到 `ownerAgentId` 明确 BAD_ARG 提示用 `requirement_owner`（不再静默忽略）。A1 验收契约/不自动清理现有 duplicate/cancelled 数据不变。
+- **技能/协作规范（F1/F3/F4）**：PR #21（`managing-up` 两段原文、`prompt-v7` 先回复后干活、`room_members`/`whoami` 成员可见、peer 协作/`requirement_owner` 指引、工具面 67）已提交，独立复核后合并；线上 `skills.managing-up` 需显式同步，新 session/重启才加载 `prompt-v7`。
+- **文档同步**：本 Frame 与 Playbook 已更新；`docs/architecture.md`/`docs/collaboration.md` 的旧 inFlight 描述随 PR #21/合并后 lead 清理；项目知识 playbook 与线上 skill 在最终部署前同步。
+- **部署/验证**：本文件更新时生产仍 `v1.0.1-m14fix8`；合并完成后统一构建/部署下一版本并验证 Mac node 无钥匙串弹窗、`prompt-v7` 注入、room_members/owner 权限真实回放。现有 `req_...004413` cancelled 与 `req_...6896d821` 保持不改（产品/运维后续决定）。
