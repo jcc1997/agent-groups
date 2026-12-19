@@ -399,6 +399,12 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 			if !ok {
 				return shared.Conflict("acceptance record not found")
 			}
+			if acceptance.Status != shared.AcceptanceSubmitted {
+				return shared.Conflict("acceptance is already " + acceptance.Status)
+			}
+			if dd.Decision == shared.DecisionRejected && strings.TrimSpace(dd.Note) == "" {
+				return shared.BadArg("rejection reason is required")
+			}
 			leaderID = acceptance.LeaderID
 			requirement, ok, err = q.GetRequirement(ctx, acceptance.RequirementID)
 			if err != nil {
@@ -452,16 +458,29 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 		if isAcceptance {
 			status := shared.AcceptanceRejected
 			reqStatus := shared.RequirementOpen // lead ruling Q11: reject → rework (open)
+			closedAt := ""
 			if dd.Decision == shared.DecisionApproved {
 				status = shared.AcceptanceAccepted
 				reqStatus = shared.RequirementAccepted
+				closedAt = now
+			} else {
+				// Reject → continue; if another submitted card on the same
+				// requirement remains pending, keep the requirement accepting
+				// instead of opening it underneath that card (duplicate case).
+				peers, perr := q.ListAcceptancesByRequirement(ctx, acceptance.RequirementID)
+				if perr != nil {
+					return perr
+				}
+				otherSubmitted := 0
+				for _, p := range peers {
+					if p.ID != acceptance.ID && p.Status == shared.AcceptanceSubmitted {
+						otherSubmitted++
+					}
+				}
+				reqStatus, closedAt, _ = acceptanceNextRequirementStatus(requirement, shared.AcceptanceRejected, otherSubmitted, now)
 			}
 			if err := q.SetAcceptanceStatus(ctx, acceptance.ID, status, now); err != nil {
 				return err
-			}
-			closedAt := ""
-			if reqStatus == shared.RequirementAccepted {
-				closedAt = now
 			}
 			if err := q.SetRequirementStatus(ctx, acceptance.RequirementID, reqStatus, closedAt, now); err != nil {
 				return err
@@ -487,9 +506,18 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 			}
 			changes = append(changes, rb...)
 		}
-		return a.auditWith(ctx, q, actor.ID, "decision", dd.RefMessageID, roomID, dd.RefMessageID, map[string]any{
+		auditDetail := map[string]any{
 			"roomId": roomID, "decision": dd.Decision, "cardKind": card.Kind, "refMessageId": dd.RefMessageID,
-		})
+		}
+		// Acceptance decisions carry the requirement/round/reason so the audit
+		// trail is queryable and comparable with withdraw/supersede outcomes.
+		if isAcceptance {
+			auditDetail["acceptanceId"] = acceptance.ID
+			auditDetail["requirementId"] = acceptance.RequirementID
+			auditDetail["round"] = acceptance.Round
+			auditDetail["reason"] = strings.TrimSpace(dd.Note)
+		}
+		return a.auditWith(ctx, q, actor.ID, "decision", dd.RefMessageID, roomID, dd.RefMessageID, auditDetail)
 	})
 	if err != nil {
 		if e, ok := shared.AsError(err); ok {

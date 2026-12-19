@@ -95,6 +95,20 @@ func init() {
 		},
 		"required":["requirementId","summary"],
 		"additionalProperties":false}`, toolAcceptanceSubmit)
+	registerTool("acceptance_withdraw", "撤回自己提交的待验收卡（仅提交该验收的 leader；房间关闭、需求回到可继续状态，卡状态 withdrawn；写 acceptance.withdraw 审计）。", `{
+		"type":"object",
+		"properties":{"acceptanceId":{"type":"string","description":"验收卡 / acceptance id（acceptance_submit 返回的 acceptanceId）"}},
+		"required":["acceptanceId"],
+		"additionalProperties":false}`, toolAcceptanceWithdraw)
+	registerTool("acceptance_supersede", "把待验收卡标记为已被替代（仅 secretary；boss 走 HTTP POST /api/v1/acceptances/{id}/supersede；必填 reason，可选 supersededBy 新需求 id；写 acceptance.supersede 审计）。", `{
+		"type":"object",
+		"properties":{
+			"acceptanceId":{"type":"string","description":"验收卡 / acceptance id"},
+			"reason":{"type":"string","description":"替代原因（必填）"},
+			"supersededBy":{"type":"string","description":"替代需求 id（可选，须同项目）"}
+		},
+		"required":["acceptanceId","reason"],
+		"additionalProperties":false}`, toolAcceptanceSupersede)
 	registerWorkTools()
 	registerBoardTools()
 	registerKnowledgeTools()
@@ -112,7 +126,7 @@ func init() {
 
 // ToolSpecs returns the MCP tools in a stable order (D3 §1.5 tools/list).
 func (a *App) ToolSpecs() []ToolSpec {
-	order := []string{"whoami", "room_read", "room_say", "no_reply", "notice_list", "notice_read", "acceptance_submit"}
+	order := []string{"whoami", "room_read", "room_say", "no_reply", "notice_list", "notice_read", "acceptance_submit", "acceptance_withdraw", "acceptance_supersede"}
 	seen := map[string]bool{}
 	out := make([]ToolSpec, 0, len(toolRegistry))
 	for _, name := range order {

@@ -7,6 +7,7 @@ import DesktopSecretaryPage from './leader/DesktopSecretaryPage.vue'
 import MobileSecretaryPage from './leader/MobileSecretaryPage.vue'
 import MeetingsPage from './MeetingsPage.vue'
 import MeetingRoomPage from './MeetingRoomPage.vue'
+import AcceptancesPage from './AcceptancesPage.vue'
 import DesktopProjectPage from './project/DesktopProjectPage.vue'
 import MobileProjectPage from './project/MobileProjectPage.vue'
 import SettingsPage from './SettingsPage.vue'
@@ -38,6 +39,7 @@ const isLeaders = computed(
 )
 const isMeetings = computed(() => props.route.name === 'meetings')
 const isMeeting = computed(() => props.route.name === 'meeting')
+const isAcceptances = computed(() => props.route.name === 'acceptances')
 const isProjects = computed(
   () =>
     props.route.name === 'projects' ||
@@ -59,6 +61,7 @@ const isProjects = computed(
   </template>
   <MeetingsPage v-else-if="isMeetings" v-bind="pageProps" />
   <MeetingRoomPage v-else-if="isMeeting" v-bind="pageProps" />
+  <AcceptancesPage v-else-if="isAcceptances" v-bind="pageProps" />
   <template v-else-if="isProjects">
     <MobileProjectPage v-if="props.mobile" v-bind="pageProps" />
     <DesktopProjectPage v-else v-bind="pageProps" />

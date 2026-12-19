@@ -156,6 +156,12 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/requirements/{id}/tasks/reconcile", s.requireBoss(http.HandlerFunc(s.handleReconcileRequirementTasks)))
 	mux.Handle("POST /api/v1/requirements/{id}/cancel", s.requireBoss(http.HandlerFunc(s.handleCancelRequirement)))
 	mux.Handle("POST /api/v1/requirements/{id}/reopen", s.requireBoss(http.HandlerFunc(s.handleReopenRequirement)))
+	// H1 acceptance closure: Boss pending-acceptance read model + explicit
+	// reject / supersede outcomes + outcome audit trail (Boss token only).
+	mux.Handle("GET /api/v1/acceptances", s.requireBoss(http.HandlerFunc(s.handleListAcceptances)))
+	mux.Handle("GET /api/v1/acceptances/{id}/audits", s.requireBoss(http.HandlerFunc(s.handleAcceptanceAudits)))
+	mux.Handle("POST /api/v1/acceptances/{id}/reject", s.requireBoss(http.HandlerFunc(s.handleRejectAcceptance)))
+	mux.Handle("POST /api/v1/acceptances/{id}/supersede", s.requireBoss(http.HandlerFunc(s.handleSupersedeAcceptance)))
 	mux.Handle("GET /api/v1/boards/{requirementId}", s.requireBoss(http.HandlerFunc(s.handleGetBoard)))
 	mux.Handle("GET /api/v1/skills", s.requireBoss(http.HandlerFunc(s.handleListSkills)))
 	mux.Handle("POST /api/v1/skills", s.requireBoss(http.HandlerFunc(s.handleCreateSkill)))

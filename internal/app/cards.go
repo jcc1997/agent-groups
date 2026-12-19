@@ -111,6 +111,10 @@ func (a *App) cardFor(ctx context.Context, m shared.Message) *shared.Card {
 				c.Status = shared.CardApproved
 			case shared.AcceptanceRejected:
 				c.Status = shared.CardRejected
+			case shared.AcceptanceWithdrawn:
+				c.Status = shared.CardWithdrawn
+			case shared.AcceptanceSuperseded:
+				c.Status = shared.CardSuperseded
 			default:
 				c.Status = shared.CardPending
 			}

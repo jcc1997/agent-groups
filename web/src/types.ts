@@ -13,8 +13,9 @@ export type BoardViewKind = 'board' | 'chat'
 
 export type Route =
   | { name: 'leaders' }
-  | { name: 'leader'; leaderId: string; room: RoomKind }
+  | { name: 'leader'; leaderId: string; room: RoomKind; acceptanceRoomId?: string }
   | { name: 'leader-config'; leaderId: string }
+  | { name: 'acceptances' }
   | { name: 'secretary' }
   | { name: 'meetings' }
   | { name: 'meeting'; meetingId: string; boardView?: BoardViewKind }
@@ -77,7 +78,7 @@ export interface AcceptanceCard {
   branch?: string
   round?: number
   requirementId?: string
-  status: 'pending' | 'approved' | 'rejected'
+  status: 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'superseded'
 }
 
 export type MessageCard = ApprovalCard | NoticeCard | MeetingRequestCard | AcceptanceCard

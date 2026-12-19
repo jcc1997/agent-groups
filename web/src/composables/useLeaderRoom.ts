@@ -89,7 +89,26 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
       .filter((item) => item.kind === 'acceptance' && item.status !== 'closed')
       .sort((a, b) => (b.latestSeq ?? 0) - (a.latestSeq ?? 0)),
   )
-  const acceptanceRoomId = computed(() => openAcceptanceRooms.value[0]?.id ?? '')
+  // Deep links from the 待验收 queue carry ?room=<acceptanceRoomId> so the
+  // exact card/room opens even when a leader has several open acceptances.
+  const acceptanceRoomHint = computed(() => {
+    const current = route()
+    return current.name === 'leader' && current.room === 'acceptance' ? current.acceptanceRoomId ?? '' : ''
+  })
+  const acceptanceRoomId = computed(() => {
+    const hint = acceptanceRoomHint.value
+    if (hint) {
+      // Only an OPEN hinted room overrides the usual open-room selection: once
+      // a decision closes it, acceptanceRoomId drops to '' (never falls back to
+      // a different open acceptance room) so settleAcceptance returns the Boss
+      // to the leader room, as it does when the leader has no other open card.
+      const selected = leaderRooms.value.find(
+        (item) => item.id === hint && item.kind === 'acceptance' && item.status !== 'closed',
+      )
+      return selected ? selected.id : ''
+    }
+    return openAcceptanceRooms.value[0]?.id ?? ''
+  })
   const acceptanceRoomsLoaded = ref(false)
 
   const directRoomId = computed(() => {
@@ -272,12 +291,14 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   function settleAcceptance(): void {
     if (room.value !== 'acceptance') return
     if (rooms.agentRoomsError[leaderId.value]) return
-    const list = leaderRooms.value.filter((item) => item.kind === 'acceptance')
-    const open = list.find((item) => item.status !== 'closed')
-    if (open) {
+    // The selected room (hinted deep link or first open room) is still open:
+    // stay in the acceptance tab. Once it closes, settle even when the same
+    // leader has other unrelated open acceptance rooms.
+    if (acceptanceRoomId.value) {
       acceptanceClosedNotice.value = ''
       return
     }
+    const list = leaderRooms.value.filter((item) => item.kind === 'acceptance')
     if (!acceptanceRoomsLoaded.value) return
     const notice = list.length ? '验收已裁决' : '这个 leader 现在没有待裁决的验收。'
     acceptanceClosedNotice.value = notice

@@ -289,6 +289,41 @@ func (c *conn) GetAcceptanceByRoom(ctx context.Context, roomID string) (shared.A
 	return a, true, nil
 }
 
+func (c *conn) ListAcceptances(ctx context.Context) ([]shared.Acceptance, error) {
+	rows, err := c.query(ctx, `SELECT `+acceptanceColumns+` FROM acceptances ORDER BY created_at ASC, id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []shared.Acceptance{}
+	for rows.Next() {
+		a, err := scanAcceptance(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (c *conn) ListAcceptancesByRequirement(ctx context.Context, requirementID string) ([]shared.Acceptance, error) {
+	rows, err := c.query(ctx,
+		`SELECT `+acceptanceColumns+` FROM acceptances WHERE requirement_id = ? ORDER BY created_at ASC, id ASC`, requirementID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []shared.Acceptance{}
+	for rows.Next() {
+		a, err := scanAcceptance(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
 func (c *conn) SetAcceptanceStatus(ctx context.Context, id, status, resolvedAt string) error {
 	_, err := c.exec(ctx, `UPDATE acceptances SET status = ?, resolved_at = ? WHERE id = ?`,
 		status, nullable(resolvedAt), id)
@@ -344,6 +379,45 @@ func (c *conn) ListRequirementOwnerAudits(ctx context.Context, target string, ac
 			detail string
 		)
 		if err := rows.Scan(&audit.ID, &audit.ActorID, &audit.Action, &audit.Target, &detail, &audit.CreatedAt, &audit.DelegatedBy); err != nil {
+			return nil, err
+		}
+		if detail != "" && json.Valid([]byte(detail)) {
+			audit.Detail = json.RawMessage(detail)
+		} else {
+			audit.Detail = json.RawMessage("{}")
+		}
+		out = append(out, audit)
+	}
+	return out, rows.Err()
+}
+
+// ListAcceptanceAudits returns audit_log rows whose target is an acceptance
+// card id, restricted to the outcome lifecycle actions, newest first.
+func (c *conn) ListAcceptanceAudits(ctx context.Context, acceptanceID string, limit int) ([]shared.AcceptanceAudit, error) {
+	out := []shared.AcceptanceAudit{}
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	rows, err := c.query(ctx,
+		`SELECT id, actor_id, action, COALESCE(target, ''), detail, created_at,
+		        COALESCE(delegated_by, ''), COALESCE(source_room_id, ''), COALESCE(source_message_id, '')
+		   FROM audit_log
+		  WHERE target = ? AND action IN ('acceptance.submit', 'decision', 'acceptance.withdraw', 'acceptance.supersede')
+		  ORDER BY id DESC LIMIT ?`, acceptanceID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var (
+			audit  shared.AcceptanceAudit
+			detail string
+		)
+		if err := rows.Scan(&audit.ID, &audit.ActorID, &audit.Action, &audit.Target, &detail, &audit.CreatedAt,
+			&audit.DelegatedBy, &audit.RoomID, &audit.SourceMessageID); err != nil {
 			return nil, err
 		}
 		if detail != "" && json.Valid([]byte(detail)) {

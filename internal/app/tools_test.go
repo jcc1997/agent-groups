@@ -400,20 +400,20 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 	if cards := env.pendingCards(leaderID); len(cards) != 1 || cards[0].ID != secondCardID || cards[0].Status != shared.CardPending {
 		t.Fatalf("pending cards after first accept = %+v", cards)
 	}
-	// Rejecting the second round reopens the requirement (rework) and resolves
-	// the remaining pending card.
+	// Rejecting a leftover pending card on an already-terminal requirement
+	// resolves that card but must NOT resurrect the accepted requirement.
 	if _, err := env.app.BossSendMessage(ctx, secondRoomID, shared.BossMessageInput{
 		Kind: shared.MessageDecision,
-		Data: []byte(`{"refMessageId":"` + secondCardID + `","decision":"rejected"}`),
+		Data: []byte(`{"refMessageId":"` + secondCardID + `","decision":"rejected","note":"移动端仍溢出"}`),
 	}); err != nil {
 		t.Fatalf("reject second acceptance: %v", err)
 	}
 	if cards := env.pendingCards(leaderID); len(cards) != 0 {
 		t.Fatalf("pending cards after all decisions = %+v", cards)
 	}
-	reopened, _, _ := env.store.GetRequirement(ctx, requirementID)
-	if reopened.Status != shared.RequirementOpen {
-		t.Fatalf("requirement after second-round reject = %v, want open (rework)", reopened.Status)
+	afterReject, _, _ := env.store.GetRequirement(ctx, requirementID)
+	if afterReject.Status != shared.RequirementAccepted || afterReject.ClosedAt == "" || afterReject.ClosedAt != req.ClosedAt {
+		t.Fatalf("requirement after rejecting leftover card = %+v, want terminal accepted preserved (closedAt=%q)", afterReject, req.ClosedAt)
 	}
 	// Rejected path: resubmission reopens the requirement.
 	req2, toolErr := env.callTool(leaderID, "requirement_create", map[string]any{
@@ -432,7 +432,7 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 	acc2Map := acc2.(map[string]any)
 	if _, err := env.app.BossSendMessage(ctx, acc2Map["roomId"].(string), shared.BossMessageInput{
 		Kind: shared.MessageDecision,
-		Data: []byte(`{"refMessageId":"` + acc2Map["messageId"].(string) + `","decision":"rejected"}`),
+		Data: []byte(`{"refMessageId":"` + acc2Map["messageId"].(string) + `","decision":"rejected","note":"验收点未满足"}`),
 	}); err != nil {
 		t.Fatalf("reject decision: %v", err)
 	}

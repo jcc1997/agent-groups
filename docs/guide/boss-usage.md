@@ -14,7 +14,7 @@
 
 ## 2. 界面地图
 
-- **左侧导航**：Leader、会议、项目、设置；顶栏有 site 在场面板与全局搜索（⌘K / Ctrl+K）。
+- **左侧导航**：Leader、**待验收**、会议、项目、设置（手机底部导航同）；顶栏有 site 在场面板与全局搜索（⌘K / Ctrl+K）。
 - **Leader 列表**：最顶部固定「秘书」入口（未读、专属头像），点击进入 Boss room；下面是 leader 行（展示最后一条消息预览；最后一条是卡时带标签和标题）；
 - **Boss room**（`/secretary`）：与秘书对话的固定房间；只有实际发消息才把 boss（及随行的秘书）的 site 切到这里；
 - **Leader 房间**（`/leaders/:id/direct`）：与某个 leader 的常驻房间；消息、审批卡、会议请求卡、知会卡、裁决结果都在时间线里；右上可进入验收（`/leaders/:id/acceptance`）与配置（`/leaders/:id/config`）；
@@ -62,11 +62,27 @@ leader 需要你做决定时，会在 Leader 房间发**消息卡**；**同一 l
 ## 5. 验收
 
 1. leader 完成工作并自验后，提交验收（Leader 行/验收入口出现标记）；
-2. 打开验收房间（`/leaders/:id/acceptance`）：首条是验收卡（做了什么、怎么验证、证据、已知限制），之后可以追问；
-3. 你选择 **通过** 或 **打回**：
-   - 通过：需求关闭、该 leader 的团队停止、验收房间关闭，回到该 leader 的 Leader 房间；
-   - 打回：必须填写原因；leader 收到后返工，验收房间关闭；
-4. 验收通过/打回都会记录在案；验收卡与回执不会被删除。
+2. **待验收清单**（左侧/底部导航「待验收」，`/acceptances`）列出所有 `submitted` 验收卡：
+   - 每张卡显示需求 ID/标题、概要、提交 leader 与状态、提交时间与已等待时长、分支、证据、可解析的链接/图片、PR/MR、commit SHA、检查记录；
+   - 标记（flag）按当前数据只读派生，不改历史数据：`leader_archived`（Leader 已归档）、`leader_missing`（Leader 缺失）、`duplicate`（同一需求还有其它待验收卡）、`superseded_candidate`（同项目有更新的相似需求，或同 leader 有共享 PR/SHA/分支的更新提交）、`stale`（等待 ≥24h，或需求/房间已结束/缺失）、`evidence_missing`、`evidence_mismatch`（同一 PR/SHA 也出现在另一个需求的待验收卡）；
+   - 「查看验收卡」深链到该卡所在验收房间（`/leaders/:leaderId/acceptance?room=<acceptanceRoomId>`；同一 leader 多个待验收房间时打开对应房间）；Leader 已归档仍可打开旧卡；Leader 缺失时按钮禁用，但本页仍可打回/替代；
+3. **通过**（仍在验收卡上）：需求 accepted/关闭、该 leader 团队停止、验收房间关闭，回到该 leader 的 Leader 房间；
+4. **打回**（验收卡或待验收清单，原因必填）：
+   - 旧验收记为 `rejected`，验收房间关闭，leader 收到原因；
+   - 需求回到 `open`（可继续/返工；若同一需求还有其它待验收卡则保持 `accepting`），下一轮重新提交时轮次 `round` 递增；**若需求已是终态 `accepted`/`closed`/`cancelled`，则保留终态与 `closedAt`，打回残留旧卡不会把已通过/已取消需求改回 `open`**；
+   - 验收卡 / 决策消息 / 审计保留；
+5. **替代**（待验收清单「标记已替代」，或 Boss `POST /api/v1/acceptances/{id}/supersede`；secretary 可用 MCP `acceptance_supersede`）：
+   - 原因必填；可选填替代需求 ID（须同项目）——例如旧图片池验收由新需求替代时填写新需求 ID；
+   - 旧验收记为 `superseded`，验收房间关闭；旧需求关闭为 `cancelled`（若已是终态则保持；同一需求仍有其它待验收卡时——无论是否填写替代需求 ID——先保持 `accepting`，直至最后一张收尾）；新需求不改动；
+   - 只标替代、不填替代需求 ID 时，同样收尾旧卡与旧需求；
+6. **撤回**（leader 专用 MCP `acceptance_withdraw {acceptanceId}`）：仅提交该验收的 leader 可撤回自己的 `submitted` 卡；旧验收记为 `withdrawn`、房间关闭，非终态需求回到 `open`/`accepting`（终态需求保持终态与 `closedAt`）；其他 leader、niuma、secretary 不可代撤；
+7. 不自动裁决旧卡：历史遗留的归档 leader 卡、重复卡、已被新需求取代的卡都由上述操作显式收尾；待验收清单与卡片路径不需要手工 SQL；通过/打回/替代/撤回都会写审计并可回查；
+8. 观察与核对（Boss 只读 API）：
+   - `GET /api/v1/acceptances?status=submitted`（也可 `accepted|rejected|withdrawn|superseded`，或 `requirementId=<id>` 过滤；返回 `acceptances[]` 含 `flags`、`ageHours`、`submittedAt`、`resolvedAt`、`evidence/urls/images/prs/shas/checks`）；
+   - `GET /api/v1/acceptances/{id}/audits` 返回该验收的审计轨迹（新→旧）：`acceptance.submit`、`decision`（通过/打回/房间关闭裁决）、`acceptance.withdraw`、`acceptance.supersede`；`detail` 含 `acceptanceId`、`requirementId`、`round`、`reason`，`acceptance.supersede` 另含 `supersededBy`；`actorId` 为 boss 或 secretary（secretary 行带 `delegatedBy: boss`）或 leader；
+   - 需求侧 `GET /api/v1/requirements/{id}` 的 `status` / `acceptanceRound` / `closedAt` 与验收卡状态一致；
+   - 需要 SQL 直查时：`SELECT actor_id, action, target, detail, created_at FROM audit_log WHERE target = '<acceptanceId>' ORDER BY id DESC;`；
+9. 验收包格式沿用 Playbook v2.4（结果 + 逐条验收 + preview/复现步骤 + 图片如有）：本版只解析展示已有 evidence/summary 里的链接、图片、PR/SHA/检查文字，不新增 Hub 字段、不做强制校验，也不自动合并/部署。
 
 ## 6. 项目 / 需求 / 任务（只读）
 

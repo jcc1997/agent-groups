@@ -815,7 +815,7 @@ func TestAcceptanceAndCancelConvergeLinkedTasks(t *testing.T) {
 	rejMap := truthMap(t, rejAcc)
 	if _, err := env.app.BossSendMessage(ctx, rejMap["roomId"].(string), shared.BossMessageInput{
 		Kind: shared.MessageDecision,
-		Data: json.RawMessage(`{"refMessageId":"` + rejMap["messageId"].(string) + `","decision":"rejected"}`),
+		Data: json.RawMessage(`{"refMessageId":"` + rejMap["messageId"].(string) + `","decision":"rejected","note":"rework needed"}`),
 	}); err != nil {
 		t.Fatalf("reject acceptance: %v", err)
 	}

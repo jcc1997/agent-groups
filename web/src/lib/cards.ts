@@ -292,6 +292,8 @@ function acceptanceStatus(raw: unknown, cardId: string, messages: ChatMessage[])
   const status = normalizedStatus(raw)
   if (status === 'approved' || status === 'accept' || status === 'accepted' || status === 'passed') return 'approved'
   if (status === 'rejected' || status === 'reject' || status === 'declined') return 'rejected'
+  if (status === 'withdrawn' || status === 'withdraw') return 'withdrawn'
+  if (status === 'superseded' || status === 'supersede') return 'superseded'
   if (status === 'pending' || status === 'submitted') return 'pending'
   const decision = decisionForCard(cardId, messages)
   if (decision) return isDecisionRejected(decision) ? 'rejected' : 'approved'

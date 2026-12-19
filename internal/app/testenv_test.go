@@ -24,7 +24,7 @@ import (
 // 52 - 4 (memory removed) + 6 (knowledge_*) + 2 (meeting tools)
 // + 7 agent_* + 2 settings_* management tools = 65, plus requirement_owner
 // (ownership lifecycle: claim/transfer/release) + room_members = 67.
-const wantToolCount = 67
+const wantToolCount = 69
 
 // fakeRuntime implements runtime.Port for application-layer tests.
 type fakeRuntime struct {
