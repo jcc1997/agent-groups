@@ -66,6 +66,12 @@ type skillComparison struct {
 	RepoSHA   string
 	LiveSHA   string
 	Note      string
+
+	// LiveMissing marks a repo skill with no live skill row at all (PATCH cannot
+	// create it; sync-skills must refuse --apply). LiveKind is the live
+	// createdByKind so the sync path can refuse to touch non-platform skills.
+	LiveMissing bool
+	LiveKind    string
 }
 
 // compareSkillBodies compares normalized bodies (H1 stripped from repo markdown,
@@ -89,9 +95,11 @@ func compareSkillBodies(repo []repoSkill, live []liveSkill) []skillComparison {
 		lv, ok := liveByID[rs.ID]
 		if !ok {
 			c.Note = "live skill missing"
+			c.LiveMissing = true
 			out = append(out, c)
 			continue
 		}
+		c.LiveKind = lv.CreatedByKind
 		c.LiveBody = normalizePlain(lv.Body)
 		c.LiveBytes = len(c.LiveBody)
 		c.LiveSHA = sha256Hex([]byte(c.LiveBody))
@@ -114,6 +122,7 @@ func compareSkillBodies(repo []repoSkill, live []liveSkill) []skillComparison {
 			LiveBytes: len(body),
 			LiveSHA:   sha256Hex([]byte(body)),
 			Note:      "live platform skill not present in repo",
+			LiveKind:  lv.CreatedByKind,
 		})
 	}
 	return out

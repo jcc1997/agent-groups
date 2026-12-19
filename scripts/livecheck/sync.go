@@ -62,6 +62,16 @@ func runSyncSkills(args []string) int {
 		return 2
 	}
 	filter := parseSkillFilter(*only)
+	known := make(map[string]bool, len(repoSkills))
+	for _, r := range repoSkills {
+		known[r.ID] = true
+	}
+	for id := range filter {
+		if !known[id] {
+			fmt.Fprintf(os.Stderr, "livecheck sync-skills: unknown --skill %q (not a repo builtin skill)\n", id)
+			return 2
+		}
+	}
 	all := compareSkillBodies(repoSkills, liveSkills)
 	drifted := make([]skillComparison, 0)
 	for _, r := range all {
@@ -82,9 +92,21 @@ func runSyncSkills(args []string) int {
 	for _, r := range drifted {
 		fmt.Printf("PLAN  PATCH /api/v1/skills/%s  repo=%dB sha256=%s  -> live=%dB sha256=%s  (%s)\n",
 			r.ID, r.RepoBytes, r.RepoSHA, r.LiveBytes, r.LiveSHA, r.Note)
+		bad := false
 		if r.RepoBody == "" {
-			unsyncable++
+			bad = true
 			fmt.Printf("      cannot sync %s: no repo body\n", r.ID)
+		}
+		if r.LiveMissing {
+			bad = true
+			fmt.Printf("      cannot sync %s: live skill missing (PATCH cannot create it; create the platform skill first)\n", r.ID)
+		}
+		if r.LiveKind != "" && r.LiveKind != "platform" {
+			bad = true
+			fmt.Printf("      cannot sync %s: live createdByKind=%q (sync-skills only PATCHes platform skills)\n", r.ID, r.LiveKind)
+		}
+		if bad {
+			unsyncable++
 		}
 	}
 	if !*apply {
@@ -95,7 +117,7 @@ func runSyncSkills(args []string) int {
 		return 0
 	}
 	if unsyncable > 0 {
-		fmt.Fprintln(os.Stderr, "livecheck sync-skills: refusing --apply because some drifted skills have no repo body")
+		fmt.Fprintln(os.Stderr, "livecheck sync-skills: refusing --apply: unsyncable drift (missing live skill / non-platform live skill / no repo body) — see PLAN lines")
 		return 1
 	}
 
@@ -181,9 +203,28 @@ func runPlaybookPayload(args []string) int {
 		fmt.Fprintf(os.Stderr, "livecheck playbook-payload: source commit %q is not a hex git commit\n", commit)
 		return 2
 	}
+	if _, gerr := gitOutput(root, "rev-parse", "--git-dir"); gerr != nil {
+		fmt.Fprintln(os.Stderr, "livecheck playbook-payload: repo root is not a git repository:", gerr)
+		return 2
+	}
+	if _, gerr := gitOutput(root, "cat-file", "-e", commit+"^{commit}"); gerr != nil {
+		fmt.Fprintf(os.Stderr, "livecheck playbook-payload: source commit %s does not exist in this git repo\n", commit)
+		return 2
+	}
+	if _, gerr := gitOutput(root, "merge-base", "--is-ancestor", commit, "HEAD"); gerr != nil {
+		fmt.Fprintf(os.Stderr, "livecheck playbook-payload: source commit %s is not an ancestor of HEAD\n", commit)
+		return 2
+	}
 	if !*allowDirty {
 		if dirty, gerr := gitOutput(root, "status", "--porcelain", "--", repoPlaybookPath); gerr == nil && dirty != "" {
 			fmt.Fprintf(os.Stderr, "livecheck playbook-payload: %s has uncommitted changes; commit first (or use --allow-dirty)\n", repoPlaybookPath)
+			return 2
+		}
+		if diff, derr := gitOutput(root, "diff", "--name-only", commit, "--", repoPlaybookPath); derr != nil {
+			fmt.Fprintln(os.Stderr, "livecheck playbook-payload: git diff against source commit:", derr)
+			return 2
+		} else if strings.TrimSpace(diff) != "" {
+			fmt.Fprintf(os.Stderr, "livecheck playbook-payload: source commit %s does not contain the current %s; commit it or pass the right --source-commit\n", commit, repoPlaybookPath)
 			return 2
 		}
 	}
