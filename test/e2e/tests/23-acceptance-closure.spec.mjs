@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   apiFetch,
   apiOK,
@@ -29,6 +31,17 @@ async function listAcceptances(hub, query) {
 
 function queueRow(page, acceptanceId) {
   return page.locator(`[data-testid="acceptance-queue-item"][data-acceptance-id="${acceptanceId}"]`);
+}
+
+// MCP tool results over the 1KB inline budget spill to a node-local tmp file
+// (`{truncated:true,tmpDir,file,...}`). The withdraw outcome (acceptance +
+// requirement + room) sits right at that boundary, so unwrap the spill when
+// present instead of assuming the inline shape.
+function unwrapToolOutcome(value) {
+  if (value?.truncated === true && value.tmpDir && value.file) {
+    return JSON.parse(fs.readFileSync(path.join(value.tmpDir, value.file), 'utf8'));
+  }
+  return value;
 }
 
 // H4: approve is now a first-class action on the 待验收 queue (confirm dialog,
@@ -236,7 +249,8 @@ test('E23 acceptance closure: 待验收 queue resolves approve/reject/supersede/
   expect((supersededList.acceptances || []).some((item) => item.id === accSuper.acceptanceId)).toBe(true);
 
   // ---- Leader withdraw via MCP (no Boss SQL): card/room/requirement settled ----
-  const withdrawOut = await mcpTool(hub, leader.token, 'acceptance_withdraw', { acceptanceId: accWithdraw.acceptanceId });
+  const withdrawRaw = await mcpTool(hub, leader.token, 'acceptance_withdraw', { acceptanceId: accWithdraw.acceptanceId });
+  const withdrawOut = unwrapToolOutcome(withdrawRaw);
   expect(withdrawOut.acceptance.status).toBe('withdrawn');
   const withdrawReq = await apiOK(hub, `/api/v1/requirements/${reqWithdraw}`);
   expect(withdrawReq.requirement.status).toBe('open');

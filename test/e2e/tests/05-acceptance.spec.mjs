@@ -207,4 +207,11 @@ test('E5 Leader workspace has no acceptance tabs and legacy acceptance links red
   await go(page, `/leaders/${leader.agentId}/acceptance`);
   await expect(page).toHaveURL(new RegExp(`/leaders/${leader.agentId}/direct$`), { timeout: 15_000 });
   await expect(page.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 });
+
+  // Leave the shared suite hub clean: this submission only backed the link check.
+  const cleanup = await apiFetch(hub, `/api/v1/acceptances/${submitted.acceptanceId}/reject`, {
+    method: 'POST',
+    body: JSON.stringify({ reason: 'E5 单房间链接检查清理' }),
+  });
+  expect(cleanup.status).toBe(200);
 });
