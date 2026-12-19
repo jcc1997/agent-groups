@@ -196,6 +196,9 @@ func (a *App) CreateRepoSkill(ctx context.Context, actorID, actorKind string, in
 // (see skillMutationAllowed). When Slug changes it renames the PK, rewrites
 // every agent config reference and writes both skill.update and skill.rename
 // audit rows in one transaction. Only boss may set defaultSelected=true.
+// After a platform-created skill update commits with an effective change, the
+// new content is published to existing selected agents (see skill_publish.go;
+// audited as skill.publish); publish failures never fail the save.
 func (a *App) UpdateRepoSkill(ctx context.Context, actorID, actorKind, id string, in SkillPatchInput) (shared.Skill, error) {
 	current, found, err := a.store.GetSkill(ctx, id)
 	if err != nil {
@@ -308,7 +311,16 @@ func (a *App) UpdateRepoSkill(ctx context.Context, actorID, actorKind, id string
 		}
 		return shared.Skill{}, internal(err)
 	}
-	return a.GetSkillRepo(ctx, newID)
+	updated, gerr := a.GetSkillRepo(ctx, newID)
+	if gerr != nil {
+		return shared.Skill{}, gerr
+	}
+	// Skills v2 platform publish: after a platform-fixed skill update commits,
+	// push the new effective content to existing agents that selected it. The
+	// save stays successful even if an individual hot reload or audit fails
+	// (captured in the skill.publish audit row and logs).
+	a.publishPlatformSkillUpdate(ctx, actorID, current, updated)
+	return updated, nil
 }
 
 // rewriteSkillRefs replaces one id inside an agent config's skills array while
@@ -456,23 +468,6 @@ func (a *App) hydrateEffectiveSkills(ctx context.Context, eff *agents.Effective)
 	}
 	eff.Skills = hydrated
 	return nil
-}
-
-// reloadNiumaAfterConfig attempts the hot reload (stop+start, session kept) for
-// a running niuma whose skills changed; it never fails the config write.
-func (a *App) reloadNiumaAfterConfig(ctx context.Context, agent shared.Agent) (bool, string) {
-	switch agent.Status {
-	case shared.AgentIdle, shared.AgentRunning, shared.AgentStarting, shared.AgentStalled:
-	default:
-		return false, ""
-	}
-	if _, err := a.StopAgent(ctx, agent.ID); err != nil {
-		return false, "技能已保存，但热更停止失败（下一次启动生效）: " + err.Error()
-	}
-	if _, err := a.StartAgent(ctx, agent.ID); err != nil {
-		return false, "技能已保存，但热更启动失败（下一次启动生效）: " + err.Error()
-	}
-	return true, ""
 }
 
 // ----- MCP tool handlers -----

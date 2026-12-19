@@ -377,7 +377,7 @@ func (a *App) WorkerConfigPatch(ctx context.Context, actorID, niumaID string, pa
 	}
 	if _, ok := patchObj["skills"]; ok {
 		if fresh, found, gerr := a.store.GetAgent(ctx, niumaID); gerr == nil && found {
-			hot, warning := a.reloadNiumaAfterConfig(ctx, fresh)
+			hot, warning := a.reloadAgentSkills(ctx, fresh)
 			detail.HotReloaded, detail.Warning = hot, warning
 		}
 	}
