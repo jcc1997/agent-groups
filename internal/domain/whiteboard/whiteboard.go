@@ -68,9 +68,14 @@ func NewPageID(title string) string {
 //	# Page title
 //
 //	^blockid
-//	block text (one or more non-blank lines)
+//	block text (may contain blank lines)
 //
-// Blank lines separate blocks; a block ends at the first blank line.
+//	^blockid2
+//	...
+//
+// Blocks are delimited by `^blockid` marker lines; blank lines are preserved
+// inside a block (they do not terminate it). Serialize writes a marker for
+// every block, so multiline/multi-paragraph text round-trips.
 func Parse(pageID string, raw []byte) (shared.BoardPage, error) {
 	page := shared.BoardPage{ID: pageID, Blocks: []shared.BoardBlock{}}
 	if !ValidPageID(pageID) {
@@ -100,14 +105,18 @@ func Parse(pageID string, raw []byte) (shared.BoardPage, error) {
 			current = &shared.BoardBlock{ID: id}
 			continue
 		}
-		if strings.TrimSpace(trimmed) == "" {
-			flush()
-			continue
-		}
 		if current == nil {
+			if strings.TrimSpace(trimmed) == "" {
+				continue
+			}
 			if strings.HasPrefix(strings.TrimSpace(trimmed), "# ") && page.Title == "" {
 				page.Title = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(trimmed), "# "))
 			}
+			continue
+		}
+		if current.Text == "" && strings.TrimSpace(trimmed) == "" {
+			// Ignore blank lines before the first line of a block; blank
+			// lines after content start are part of the block text.
 			continue
 		}
 		if current.Text == "" {
