@@ -282,6 +282,30 @@ func (a *App) StartAgent(ctx context.Context, agentID string) (shared.Agent, err
 		return agent, nil
 	}
 
+	// max_niuma caps concurrently running niuma processes per leader (boss
+	// ruling 2026-12-19). Restarting a stopped/errored niuma must not push the
+	// leader over the limit either; the niuma being started is excluded from
+	// the count. Leaders themselves are not capped here.
+	if agent.Role == shared.RoleNiuma && agent.LeaderID != "" {
+		leader, lfound, lerr := a.store.GetAgent(ctx, agent.LeaderID)
+		if lerr != nil {
+			return shared.Agent{}, internal(lerr)
+		}
+		if lfound && leader.Role == shared.RoleLeader {
+			leaderEff, _, _, derr := a.effectiveConfigFor(ctx, leader)
+			if derr != nil {
+				return shared.Agent{}, derr
+			}
+			count, cerr := a.activeNiumaCount(ctx, agent.LeaderID, agent.ID)
+			if cerr != nil {
+				return shared.Agent{}, internal(cerr)
+			}
+			if count >= leaderEff.MaxNiuma {
+				return shared.Agent{}, maxNiumaReached(leaderEff.MaxNiuma)
+			}
+		}
+	}
+
 	// M6.3 placement check: before the hub writes "starting", the target node
 	// must be online and advertise the agent's effective runtime. Injected
 	// in-process runtime tests (nodeExecution=false) skip this block.

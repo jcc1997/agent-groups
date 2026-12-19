@@ -465,7 +465,7 @@ async function save(): Promise<void> {
                 <Switch v-model="permissions.requireApproval" data-testid="config-require-approval" />
               </div>
               <div class="config-toggle-row">
-                <span>最大下属数（maxNiuma）<Tag v-if="isInherited('permissions.maxNiuma')">继承</Tag></span>
+                <span>同时运行的下属数上限（maxNiuma）<Tag v-if="isInherited('permissions.maxNiuma')">继承</Tag></span>
                 <TextInput v-model="permissions.maxNiuma" class="config-num-input" type="number" min="1" max="20" data-testid="config-max-niuma" />
               </div>
             </div>

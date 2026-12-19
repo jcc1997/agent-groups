@@ -120,7 +120,7 @@ max_per_agent_mb = 200  # 单个 agent 的 Hub 本地回退 tmp 上限
 
 ## 5.1 团队（niuma）与工作区
 
-- leader 是团队负责人，可通过 UI（Leader 配置 → 团队）或 MCP 工具 `worker_spawn/list/stop/config` 管理 niuma；niuma 继承 leader 的 runtime/model/权限（可覆盖），**skills 不继承**，由 leader 在创建/配置 niuma 时从共享仓库选择，人数上限 `max_niuma`（默认 5，1–20）；
+- leader 是团队负责人，可通过 UI（Leader 配置 → 团队）或 MCP 工具 `worker_spawn/list/stop/config` 管理 niuma；niuma 继承 leader 的 runtime/model/权限（可覆盖），**skills 不继承**，由 leader 在创建/配置 niuma 时从共享仓库选择，**同时运行的 niuma 进程数**上限 `max_niuma`（默认 5，1–20；stopped/archived 不占名额，可继续新建）；
 - niuma 与 leader 的沟通在每个 leader 的共享 office 房间（kind=office，多 niuma 共处；boss/secretary 不可见、不可读，只可见 niuma 状态/任务）；
 - 项目仓库：项目可配置 `repo_url/default_branch`，仅作为**元数据**（Hub 不 clone、不管理 repo/worktree/项目仓库目录）；agent 的工作目录由执行节点所有（节点工作区根默认 `~/.agent-groups-workspace`，每个 agent 为 `<workspaceRoot>/<agentId>`，见 [`distributed-node.md`](distributed-node.md)）；
 - **角色层与 Skills（当前 prompt-v6）**：固定 L0（平台介绍 + 协作流程 + `Terms we use` 术语表 + hardRules）→ 可编辑 Persona（5 内置模板，schema v9；leader 创建时选、可另存；secretary 默认 `secretary-default`，低自主助理/文书；niuma 不继承 leader 人格）→ Skills（**7 内置**：`platform-model`、`managing-up`、`team-delivery`、`task-execution`、`task-framing`、`project-playbook`、`review-practice`；**leader 默认 6**（除 `review-practice`）、secretary 仅 `managing-up`、niuma 无默认；退役 6 见 [collaboration.md](../collaboration.md)）。权限：secretary 可改/删 platform 固定外一切；leader 可改/删 leader-created；`defaultSelected` 仅 boss；niuma 不可。`knowledge/boss/` 为 leader+secretary 可读/写/删（niuma 不可）。详见 [collaboration.md](../collaboration.md)、[glossary.md](../glossary.md)。

@@ -79,19 +79,12 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 		return shared.WorkerCreated{}, shared.NewError(shared.CodeToolForbidden, "leader is not allowed to create niuma").
 			WithHint("boss can enable permissions.allowCreateNiuma on the leader config")
 	}
-	children, err := a.store.AgentsByLeader(ctx, leaderID)
+	count, err := a.activeNiumaCount(ctx, leaderID, "")
 	if err != nil {
 		return shared.WorkerCreated{}, internal(err)
 	}
-	count := 0
-	for _, child := range children {
-		if child.Role == shared.RoleNiuma && child.Status != shared.AgentArchived {
-			count++
-		}
-	}
 	if count >= leaderEff.MaxNiuma {
-		return shared.WorkerCreated{}, shared.Conflict("leader has reached max_niuma (" + itoa(leaderEff.MaxNiuma) + ")").
-			WithHint("stop/归档一个 niuma first, or raise permissions.maxNiuma on the leader config (1..20)")
+		return shared.WorkerCreated{}, maxNiumaReached(leaderEff.MaxNiuma)
 	}
 
 	// M6.3 placement: niuma default to the leader's node; an explicit nodeId may
@@ -248,6 +241,46 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 		Config:          cfgRaw,
 		EffectiveConfig: effectiveConfigJSON(shared.RoleNiuma, eff),
 	}, nil
+}
+
+// niumaHoldsSlot reports whether a niuma in this status still counts toward
+// the leader's max_niuma limit. The limit caps concurrently running niuma
+// processes (boss ruling 2026-12-19): terminal states release their slot so a
+// leader can create a replacement after stop/archive.
+func niumaHoldsSlot(status string) bool {
+	switch status {
+	case shared.AgentStopped, shared.AgentError, shared.AgentArchived:
+		return false
+	default:
+		return true
+	}
+}
+
+// activeNiumaCount counts the niuma of one leader that currently hold a
+// max_niuma slot. skipAgentID excludes one niuma (the one being started) so a
+// restart is judged against the others.
+func (a *App) activeNiumaCount(ctx context.Context, leaderID, skipAgentID string) (int, error) {
+	children, err := a.store.AgentsByLeader(ctx, leaderID)
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, child := range children {
+		if child.Role != shared.RoleNiuma || child.ID == skipAgentID {
+			continue
+		}
+		if niumaHoldsSlot(child.Status) {
+			count++
+		}
+	}
+	return count, nil
+}
+
+// maxNiumaReached is the shared rejection for spawn and restart: the message
+// names the limit and the hint gives an actionable path.
+func maxNiumaReached(max int) *shared.Error {
+	return shared.Conflict("leader has reached max_niuma (" + itoa(max) + ")").
+		WithHint("stop/archive a running niuma first (stopped/archived niuma no longer count), or ask the boss/secretary to raise permissions.maxNiuma on the leader config (1..20)")
 }
 
 // ListWorkers lists a leader's niuma with projections (MCP + boss HTTP).

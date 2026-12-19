@@ -244,6 +244,58 @@ func TestWorkerPermissionsAndMaxNiuma(t *testing.T) {
 	}
 }
 
+// max_niuma caps concurrently running niuma processes: stopped/archived/errored
+// niuma release their slot, and a restart cannot push the leader over the cap.
+func TestMaxNiumaCountsOnlyRunningProcesses(t *testing.T) {
+	env := newAppEnv(t)
+	leaderID, _, _ := env.createLeader("周")
+	ctx := context.Background()
+	if _, err := env.app.UpdateAgentConfig(ctx, leaderID, []byte(`{"permissions":{"maxNiuma":2}}`)); err != nil {
+		t.Fatalf("patch leader: %v", err)
+	}
+
+	w1, _, _ := env.spawnWorker(leaderID, map[string]any{"name": "w1"})
+	w2, _, _ := env.spawnWorker(leaderID, map[string]any{"name": "w2"})
+
+	// Over the limit: rejected, and no agent is created (no side effects).
+	if _, toolErr := env.callTool(leaderID, "worker_spawn", map[string]any{"name": "w3"}); toolErr == nil || toolErr.Code != shared.CodeConflict {
+		t.Fatalf("over max_niuma: want CONFLICT, got %v", toolErr)
+	} else if !strings.Contains(toolErr.Hint, "stop") || !strings.Contains(toolErr.Hint, "maxNiuma") {
+		t.Fatalf("max_niuma hint must be actionable: %q", toolErr.Hint)
+	}
+	if workers, err := env.app.ListWorkers(ctx, leaderID, ""); err != nil || len(workers) != 2 {
+		t.Fatalf("rejected spawn must not create a niuma: %d err=%v", len(workers), err)
+	}
+
+	// Stopping releases the slot.
+	if _, toolErr := env.callTool(leaderID, "worker_stop", map[string]any{"agentId": w1}); toolErr != nil {
+		t.Fatalf("worker_stop: %v", toolErr)
+	}
+	w3, _, _ := env.spawnWorker(leaderID, map[string]any{"name": "w3"})
+
+	// A stopped niuma cannot be restarted while the leader is full again.
+	if _, err := env.app.StartAgent(ctx, w1); err == nil {
+		t.Fatalf("restart over max_niuma: want error")
+	} else if e, ok := shared.AsError(err); !ok || e.Code != shared.CodeConflict {
+		t.Fatalf("restart over max_niuma: want CONFLICT, got %v", err)
+	}
+
+	// Archived niuma release their slot and keep their row (history kept).
+	if err := env.store.UpdateAgentStatus(ctx, w2, shared.AgentArchived, "", nowString()); err != nil {
+		t.Fatalf("archive: %v", err)
+	}
+	env.spawnWorker(leaderID, map[string]any{"name": "w4"})
+	if ag, ok, err := env.store.GetAgent(ctx, w2); err != nil || !ok || ag.Status != shared.AgentArchived {
+		t.Fatalf("archived niuma row must be kept: %+v ok=%v err=%v", ag, ok, err)
+	}
+
+	// Errored niuma do not hold a slot either.
+	if err := env.store.UpdateAgentStatus(ctx, w3, shared.AgentError, "", nowString()); err != nil {
+		t.Fatalf("error: %v", err)
+	}
+	env.spawnWorker(leaderID, map[string]any{"name": "w5"})
+}
+
 func TestTeamDeliveryAndRoomEnter(t *testing.T) {
 	env := newAppEnv(t)
 	leaderID, _, directRoomID := env.createLeader("周")
