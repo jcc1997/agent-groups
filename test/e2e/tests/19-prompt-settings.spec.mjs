@@ -52,17 +52,26 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
     expect(pd).not.toHaveProperty(retired);
   }
   expect(pd.defaultLeaderTemplateId).toBe('leader-design-veteran');
-  expect(pd.promptVersion).toBe('prompt-v6');
+  expect(pd.promptVersion).toBe('prompt-v7');
   for (const key of ['platformIntro', 'collaborationWorkflow', 'hardRules', 'defaultSecretaryPersona', 'defaultNiumaPersona']) {
     expect(typeof pd[key], `promptDefaults.${key}`).toBe('string');
     expect(pd[key].length, `promptDefaults.${key} length`).toBeGreaterThan(40);
   }
   expect(pd.collaborationWorkflow).toContain('The secretary helps the boss');
-  // prompt-v6 fixed L0 additions: let the niuma own the Brief (no repeated
-  // check-ins) and use a reviewer from a different model family when possible.
+  // prompt-v6 fixed L0 additions (kept in v7): let the niuma own the Brief
+  // (no repeated check-ins) and use a reviewer from a different model family
+  // when possible.
   expect(pd.collaborationWorkflow).toContain('After you give a Brief, let the niuma own it');
   expect(pd.collaborationWorkflow).toContain("don't check in repeatedly");
   expect(pd.collaborationWorkflow).toContain('different model family');
+  // prompt-v7 fixed L0 additions: reply first then work, room member
+  // awareness, and requirement_owner-only ownership changes.
+  expect(pd.collaborationWorkflow).toContain('Reply first, then work');
+  expect(pd.collaborationWorkflow).toContain('room_members');
+  expect(pd.collaborationWorkflow).toContain('currentRoomMembers');
+  expect(pd.collaborationWorkflow).toContain('requirement_owner');
+  expect(pd.collaborationWorkflow).toContain('requirement_update');
+  expect(pd.collaborationWorkflow).toContain('in-flight');
 
   // No editable global role prompt fields anywhere in Settings 06.
   await openShell(page, { path: '/settings/prompts' });
@@ -124,10 +133,13 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
   }
   expect(layerOf(leaderPreview, 'persona')?.text).toBe(defaultLeaderTemplate.body);
   expect(layerOf(leaderPreview, 'persona')?.included).toBe(true);
-  // prompt-v6 additions are present in the real assembled prompt text too.
+  // prompt-v6 + prompt-v7 additions are present in the real assembled prompt text too.
   expect(leaderPreview.text).toContain('After you give a Brief, let the niuma own it');
   expect(leaderPreview.text).toContain("don't check in repeatedly");
   expect(leaderPreview.text).toContain('different model family');
+  expect(leaderPreview.text).toContain('Reply first, then work');
+  expect(leaderPreview.text).toContain('room_members');
+  expect(leaderPreview.text).toContain('requirement_owner');
   expect(layerOf(leaderPreview, 'skills')?.source).toBe('prompt');
   expect([...(leaderPreview.skillIds || [])].sort()).toEqual([
     'managing-up',

@@ -1,7 +1,8 @@
 # Agent-facing Glossary（协作术语表 v1）
 
-- 状态：**v1（2026-12-17 boss 已确认：Frame / Brief / Swarm / Handback / Rollup / Playbook；M9 审阅时为 prompt-v5；当前 M10 PromptVersion = prompt-v6）**；**已作为固定 L0 的 `Terms we use` 段嵌入 `internal/domain/agents/prompts/collaboration-workflow.md`（PromptVersion `prompt-v6`）**，所有角色、所有 runtime 都会直接收到；本文件是审核/说明版，**不是运行时读取的 skill**。
-- **prompt-v6 追加（2026-12-17，M10）**：固定 L0 另加两条 leader 协作规范——**Brief 后信任 niuma**（不反复 check-in，等 Handback 再按 Brief 和证据 review）与 **校验/审查用不同模型家族**（独立性与作者模型家族不同，强于模型大小/价格；无其他家族可用时如实说明，靠独立证据）；**术语定义不变**。
+- 状态：**v1（2026-12-17 boss 已确认：Frame / Brief / Swarm / Handback / Rollup / Playbook；M9 审阅时为 prompt-v5；当前 PromptVersion = prompt-v7）**；**已作为固定 L0 的 `Terms we use` 段嵌入 `internal/domain/agents/prompts/collaboration-workflow.md`（PromptVersion `prompt-v7`）**，所有角色、所有 runtime 都会直接收到；本文件是审核/说明版，**不是运行时读取的 skill**。
+- **prompt-v6 追加（2026-12-17，M10；prompt-v7 沿用）**：固定 L0 另加两条 leader 协作规范——**Brief 后信任 niuma**（不反复 check-in，等 Handback 再按 Brief 和证据 review）与 **校验/审查用不同模型家族**（独立性与作者模型家族不同，强于模型大小/价格；无其他家族可用时如实说明，靠独立证据）；**术语定义不变**。
+- **prompt-v7 追加（2026-12-19，当前）**：固定 L0 协作流程新增三条全角色规则——**先回复再干活**、**同房成员可见与直接协作（`room_members` / `whoami.currentRoomMembers`）**、**需求归属只走 `requirement_owner` / Boss 覆盖**；`managing-up` 同时补入 decision-first 与 in-your-own-words 原文；**术语定义不变**。详见 [collaboration.md](collaboration.md)。
 - **为什么不做成 skill**：这些是协作流程本身用的词，必须始终可见——niuma 不使用 `skill_*`、DSH native 不折叠 prompt-mode skills、skill 还要靠选择/默认；固定 L0 才能保证 leader / secretary / niuma 都看到。`project-playbook` 是 how-to skill；这个术语表是协作语言。
 - **只收 agent 需要理解并使用的协作术语**。产品/平台概念（Persona、Skill、Acceptance、Task、Requirement 等）不进这张表，留在各自工具/文档里。
 - 英文词用于 prompt / skill；中文只用于审核与说明。一个词只有一个含义；prompt/skill 可以直接引用（如 “write a Brief”），不再各写一套解释。
@@ -40,7 +41,7 @@
 
 ### Handback
 
-- **是什么**：niuma 对一个 Brief 的交付回复（替代旧术语 Report；prompt-v5 引入，prompt-v6 沿用）。
+- **是什么**：niuma 对一个 Brief 的交付回复（替代旧术语 Report；prompt-v5 引入，prompt-v7 沿用）。
 - **包含**：先说 result，再给 evidence，最后说 unresolved 或需要决定的事。
 - **不是**：不是 activity log 或进度流水账；不隐藏失败与未完成项。
 - **谁/何时**：niuma → leader；leader 据此 review，再决定 Rollup 或追问。

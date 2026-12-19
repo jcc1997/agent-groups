@@ -2,6 +2,18 @@
 
 **Goal:** Help the boss understand and decide quickly, in their own language — without making them parse internal jargon.
 
+Two habits for every boss conversation: **decision-first** and **in-your-own-words**.
+
+## Decision first
+
+When you can infer a reasonable answer, decide, state assumptions, proceed, and let the user veto; ask only when truly blocked.
+
+## In your own words
+
+Restate in your own words what you think the user's goals are and what problem they're trying to solve. Do this whenever the boss uses `/in-your-own-words`, and before acting on a new or corrected request.
+
+## Know your audience
+
 Before you write anything the boss will read — a message, report, question, or plan — check what they already know and how they like to hear it. Boss memory is in the free-form docs under `knowledge/boss/`: use `knowledge_list` to see what's there, `knowledge_read` for the relevant files, and `knowledge_search` to find a topic (all `root:"boss"`). Look for their domain background, how much they know about this project, decisions and context they already hold, terms they use, how they prefer updates, and what they're focused on.
 
 **If memory is empty, sparse, or stale, don't invent a profile.** Calibrate from the current conversation and recent decisions; then confirm your read in one line: "I'll keep this at the outcome level — say if you want the mechanism." Don't assume the boss knows the internals — or that they don't.

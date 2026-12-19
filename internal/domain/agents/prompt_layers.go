@@ -24,7 +24,7 @@ var promptFS embed.FS
 
 // PromptVersion identifies the fixed-layer wording/assembly contract (bump when
 // PlatformIntro / CollaborationWorkflow / HardRules / assembly changes).
-const PromptVersion = "prompt-v6"
+const PromptVersion = "prompt-v7"
 
 // DefaultLeaderTemplateID is the builtin leader persona template used when a
 // new leader has neither an explicit prompt nor a chosen persona template.

@@ -23,7 +23,7 @@
 | **Skill** | 7 个内置 skill（leader 默认 6 个），可按权限自建/编辑；`project-playbook` 用于生长项目 playbook |
 | **Persona 模板** | 5 个内置模板（默认 `leader-design-veteran`），创建 leader 时可复制/另存；内置只读 |
 | **Node** | 执行节点：per-agent 常驻 runtime driver、工作区、session 与运行时隔离；节点可 join / 撤销 |
-| **Glossary** | Agent 共用术语：Frame / Brief / Swarm / Handback / Rollup / Playbook（固定 L0 `Terms we use`，prompt-v6） |
+| **Glossary** | Agent 共用术语：Frame / Brief / Swarm / Handback / Rollup / Playbook（固定 L0 `Terms we use`，prompt-v7） |
 
 ## 快速开始
 
@@ -85,8 +85,8 @@ make dev-hub     # 只起 hub 热重载
 | [docs/engineering/leader-work-evaluation.md](docs/engineering/leader-work-evaluation.md) | 如何判断 Hub 上 leader 是否在期望中、归因规则与首轮观察 |
 | [docs/engineering/improvement-plan.md](docs/engineering/improvement-plan.md) | 整改计划、2026-12-18 执行状态与 follow-ups |
 | [docs/engineering/self-bootstrap-case.md](docs/engineering/self-bootstrap-case.md) | 自举工作模式案例、平台缺陷清单与复核裁决 |
-| [docs/architecture.md](docs/architecture.md) | 系统架构、领域模型、SQLite v9、MCP 66 工具、安全与观测 |
-| [docs/collaboration.md](docs/collaboration.md) | 角色层/prompt-v6、Persona 模板、内置 skills 7/6、权限与知识边界 |
+| [docs/architecture.md](docs/architecture.md) | 系统架构、领域模型、SQLite v9、MCP 67 工具、安全与观测 |
+| [docs/collaboration.md](docs/collaboration.md) | 角色层/prompt-v7、Persona 模板、内置 skills 7/6、权限与知识边界 |
 | [docs/runtime.md](docs/runtime.md) | 5 个 runtime 矩阵、隔离与现状（OpenCode 常驻整改已完成） |
 | [docs/glossary.md](docs/glossary.md) | Agent 协作术语（Frame / Brief / Swarm / Handback / Rollup / Playbook） |
 | [docs/future/README.md](docs/future/README.md) | 延后能力（容器/镜像交付、能力插件系统） |

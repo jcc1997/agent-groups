@@ -334,11 +334,26 @@ func TestBuiltinSkillsM9ListAndGoal(t *testing.T) {
 			t.Fatalf("retired builtin %q is still embedded", retired)
 		}
 	}
-	// managing-up is the approved English draft (Goal + boss-memory guidance).
+	// managing-up is the approved English draft (Goal + boss-memory guidance)
+	// plus the two source skill sentences, verbatim, with their triggers.
 	if title, content := SkillContent("managing-up"); title != "与 boss 沟通" {
 		t.Fatalf("managing-up title = %q, want 与 boss 沟通", title)
-	} else if !strings.Contains(content, "**Goal:** Help the boss understand and decide quickly") || !strings.Contains(content, "knowledge/boss/") {
-		t.Fatalf("managing-up body does not match the approved draft")
+	} else {
+		for _, want := range []string{
+			"**Goal:** Help the boss understand and decide quickly",
+			"knowledge/boss/",
+			"When you can infer a reasonable answer, decide, state assumptions, proceed, and let the user veto; ask only when truly blocked.",
+			"Restate in your own words what you think the user's goals are and what problem they're trying to solve.",
+			"decision-first",
+			"`/in-your-own-words`",
+			"new or corrected request",
+			"Decision first",
+			"In your own words",
+		} {
+			if !strings.Contains(content, want) {
+				t.Fatalf("managing-up body missing %q", want)
+			}
+		}
 	}
 	// CR-004 removed the one-pending-boss-todo rule; platform-model must not
 	// still teach the stale limit.
@@ -391,5 +406,75 @@ func TestPermissionModeDefaults(t *testing.T) {
 	}
 	if err := Validate(Config{PermissionMode: "bogus"}); err == nil {
 		t.Fatalf("Validate accepted unknown permissionMode")
+	}
+}
+
+// TestPromptV7CollaborationGuidance pins prompt-v7: reply first then work,
+// room member awareness + direct peer collaboration, and requirement_owner
+// ownership guidance are in the fixed L0 workflow every role receives, and the
+// working skills carry the role-specific reminders.
+func TestPromptV7CollaborationGuidance(t *testing.T) {
+	if PromptVersion != "prompt-v7" {
+		t.Fatalf("PromptVersion = %q, want prompt-v7", PromptVersion)
+	}
+	wf := CollaborationWorkflow()
+	for _, want := range []string{
+		"Reply first, then work.",
+		"FIRST send a short visible `room_say` reply in the room",
+		"receipt plus your own-words understanding of the goal and problem",
+		"Do not use `no_reply` to skip an expected receipt",
+		"`no_reply` is only for turns where no outward reply is genuinely expected",
+		"`room_members`",
+		"`whoami`",
+		"`currentRoomMembers`",
+		"`agentId`",
+		"A message concerning your role, work, or a handoff deserves a reply even without an `@`",
+		"`requirement_owner`",
+		"`claim`, `transfer`, `release`",
+		"`requirement_update` cannot change the owner",
+		"Never create a duplicate replacement requirement or cancel the original",
+		"in-flight",
+		"ask its owner or the boss",
+	} {
+		if !strings.Contains(wf, want) {
+			t.Fatalf("CollaborationWorkflow (prompt-v7) missing %q", want)
+		}
+	}
+
+	// The fixed workflow is injected for every role (leader/secretary/niuma),
+	// so the reply-first + room/owner rules cover the secretary even though her
+	// only default skill is managing-up.
+	for _, role := range []string{shared.RoleLeader, shared.RoleSecretary, shared.RoleNiuma} {
+		text := FinalInstructionsFor(Effective{Role: role}, SkillModeNative)
+		for _, want := range []string{wf, "Reply first, then work.", "`room_members`", "`requirement_owner`", "currentRoomMembers"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("assembled prompt for role %s missing fixed workflow text %q", role, want)
+			}
+		}
+	}
+
+	// Skills carry the concise role reminders without duplicating policy.
+	for _, tc := range []struct {
+		id   string
+		want []string
+	}{
+		{"managing-up", []string{
+			"When you can infer a reasonable answer, decide, state assumptions, proceed, and let the user veto; ask only when truly blocked.",
+			"Restate in your own words what you think the user's goals are and what problem they're trying to solve.",
+		}},
+		{"platform-model", []string{
+			"`room_members`", "`currentRoomMembers`", "`agentId`", "`room_say`",
+			"`requirement_owner`", "`requirement_update`", "`claim`", "`transfer`", "`release`",
+			"in-flight", "重复替换需求", "`no_reply`",
+		}},
+		{"team-delivery", []string{"`room_members`", "`currentRoomMembers`", "`agentId`", "`room_say`", "`no_reply`"}},
+		{"task-framing", []string{"`room_say`", "`no_reply`", "`room_members`", "`whoami`"}},
+	} {
+		_, content := SkillContent(tc.id)
+		for _, want := range tc.want {
+			if !strings.Contains(content, want) {
+				t.Fatalf("builtin %q missing prompt-v7 guidance %q", tc.id, want)
+			}
+		}
 	}
 }

@@ -36,7 +36,7 @@ func registerTool(name, description, schema string, h toolHandler) {
 }
 
 func init() {
-	registerTool("whoami", "返回当前 agent 的身份、角色、当前房间与 boss 直聊房间 id。", `{"type":"object","properties":{},"additionalProperties":false}`,
+	registerTool("whoami", "返回当前 agent 的身份、角色、当前房间、当前房间成员（currentRoomMembers）与 boss 直聊房间 id。", `{"type":"object","properties":{},"additionalProperties":false}`,
 		toolWhoAmI)
 	registerTool("room_read", "读取房间（或线程）消息，返回消息列表与 latestSeq。", `{
 		"type":"object",
@@ -102,6 +102,7 @@ func init() {
 	registerWorkerTools()
 	registerSkillTools()
 	registerRoomEnterTool()
+	registerRoomMembersTool()
 	// B3 implements these in agent_tools_m7.go / settings_tools_m7.go and
 	// removes app/m7_tools_stub.go. Reserved here so the final tool surface is
 	// 65 (52 - 4 memory + 6 knowledge + 2 meeting + 7 agent_* + 2 settings_*).
@@ -338,19 +339,24 @@ func toolWhoAmI(ctx context.Context, a *App, agentID string, _ json.RawMessage) 
 			"id": rr.ID, "roomId": rr.ID, "kind": rr.Kind, "title": rr.Title, "status": rr.Status,
 		})
 	}
+	currentRoomMembers, merr := a.roomMemberViews(ctx, site.CurrentRoomID)
+	if merr != nil {
+		return nil, merr
+	}
 	out := map[string]any{
-		"agentId":       agent.ID,
-		"role":          agent.Role,
-		"displayName":   agent.Name,
-		"leaderId":      agent.LeaderID,
-		"currentRoomId": site.CurrentRoomID,
-		"currentRoom":   site.Room,
-		"homeRoomId":    home.ID,
-		"roomId":        site.CurrentRoomID, // legacy alias for currentRoomId
-		"rooms":         roomList,
-		"runtime":       agent.Runtime,
-		"model":         agent.Model,
-		"status":        agent.Status,
+		"agentId":            agent.ID,
+		"role":               agent.Role,
+		"displayName":        agent.Name,
+		"leaderId":           agent.LeaderID,
+		"currentRoomId":      site.CurrentRoomID,
+		"currentRoom":        site.Room,
+		"currentRoomMembers": currentRoomMembers,
+		"homeRoomId":         home.ID,
+		"roomId":             site.CurrentRoomID, // legacy alias for currentRoomId
+		"rooms":              roomList,
+		"runtime":            agent.Runtime,
+		"model":              agent.Model,
+		"status":             agent.Status,
 	}
 	if agent.Role != shared.RoleSecretary {
 		if sec, ok, _ := a.secretaryAgent(ctx); ok {
