@@ -137,7 +137,7 @@ Boss 让我接手 Agent Groups，按 [BIBLE](../../BIBLE.md) 和[当前战略](.
 - **reviewer-g3 → APPROVE WITH FOLLOW-UPS**（独立 worktree `.worktrees/review-g3` 同 SHA 复跑 check/control/test-contract/test-race/test-distributed；核对无产品代码/断言/依赖改动、136 相对链接 0 缺失、无敏感泄露）。Follow-ups 与处置：① R1 flake 记录补全（reviewer 首跑 test-contract 中 `dsh/two_consecutive_turns` timing flake，复跑通过）→ 已写入 ci.md / improvement-plan；② improvement-plan 的 40 tests 旧数 → 已改 45（并注明交付时 40）；③ ci.md 的 exit code 表述 → 已澄清 harness exit 1 vs make exit 2。
 - **仍待**（不在本切片）：LEAD-10 F4 修复后复验 `make verify` 全绿；G1 ci.yml + release.yml 同 SHA 门禁（LEAD-04）；Playbook v3.1 线上同步（需 Hub 写入口，无 token）；R1 timing flake 归因。
 
-## 8. 三轮完成与 CP1 提交状态（2026-12-20 01:35 CST）
+## 8. 三轮完成与 CP1 提交状态（2026-12-20 01:30 CST）
 
 | 轮次 | 交付 | 状态 | 证据 |
 |---|---|---|---|
@@ -149,4 +149,5 @@ Boss 让我接手 Agent Groups，按 [BIBLE](../../BIBLE.md) 和[当前战略](.
 - **合并后树核验**：`main=21c2411`；`git diff 21c2411 375f6e1` 为空（已验证候选树 == 合并树）。候选 `375f6e1` 上：`make check` exit 0（Go 30 包、Web 8 files/64 tests、preview 8 passed）；`make verify` **exit 0**（首次同 SHA 遇 R1 `timeout_and_recovery` timing flake，同一 SHA 重跑 42.0s conformance 通过后全绿：test-contract → test-race → test-distributed 11/11 → e2e 45 passed → `VERIFY OK`；约 6 分钟）。
 - **Boss 介入**：本接管以来只有 00:01 CST 的启动语（授权）；没有为推进上述任何一步再找 Boss（记录可证；聊天原文未审计 → 该句按仓库记录记，未知如实保留）。
 - **仍需 Boss / 有写入口的人**：① §6 的 `~/.agent-groups` 事故处置与 Hub 身份/入口；② H1/H2/H3/P1/H4 的 Boss 验收与 ≥24h 真实使用回看；③ 线上 Playbook v3.1 同步（`kb_write` + livecheck，需 Hub 写入口；当前线上仍 v3.0 → 存在文档漂移，已记录）；④ LEAD-08 的产品语义裁决；⑤ LEAD-04 G1 CI、LEAD-09、LEAD-11、LEAD-05/06 等 open 项排序。
+- **CP1 独立审视结果**：审视者 `cp1-reviewer` 报告已合并为 [001-cp1.md](../checkpoints/001-cp1.md)（PR #36）。整体判定 **未通过**（2 项通过 / 3 项部分 / 1 项证据不足 / 1 项未通过）：正式目录事故构成「无越权」反例；其余多为 Hub 入口缺失/无 CI/单机子代理编排所致证据缺口。五项待 Boss 决定见该报告。
 - **未知/未验证**：真实 Hub 主机 SSH/Docker/Caddy 的 preview 回归未演练（测试用本地 stub）；真实模型/真机验收未做；R1 timing flake 仍在；未创建 Hub 需求记录（LEAD IDs 仅存在于仓库登记，待有入口补登）；CP1 报告由独立审视者写，本文不预判结论。
