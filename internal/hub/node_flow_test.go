@@ -207,7 +207,7 @@ func TestNodeWebSocketDrivesAgentStartDeliverStop(t *testing.T) {
 	}
 	defer func() { _ = conn.CloseNow() }()
 	// Mirror the real node client (internal/node/ws.go): coder/websocket
-	// defaults to a 32KB read limit, while prompt-v7's larger assembled agent
+	// defaults to a 32KB read limit, while prompt-v8's larger assembled agent
 	// prompt pushes the agent.start frame past that default.
 	conn.SetReadLimit(nodewire.MaxFrameBytes)
 	hello, _ := json.Marshal(nodewire.Hello{

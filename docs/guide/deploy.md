@@ -1,6 +1,6 @@
 # 部署（v1 Hub：43.153.79.19 / 43-153-79-19.sslip.io）
 
-> 状态：当前生产 **`v1.0.1-m14fix7`（2026-12-18）**，此前 v1.0.0 于 2026-12-17 发布。GitHub Actions `v*` 流水线、Caddy 自动 TLS、systemd 重启/健康检查/回滚均已在 43.153.79.19 验收；历史 M12 验收记录见 [history.md](../history.md)。
+> 状态：当前生产 **`v1.0.1-m14fix11`（2026-12-19）**，此前 v1.0.0 于 2026-12-17 发布。GitHub Actions `v*` 流水线、Caddy 自动 TLS、systemd 重启/健康检查/回滚均已在 43.153.79.19 验收；历史 M12 验收记录见 [history.md](../history.md)。
 > 本页只描述 Hub 部署；Node 见 [distributed-node.md](distributed-node.md)。
 
 ## 1. 机器与目录

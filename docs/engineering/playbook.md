@@ -1,6 +1,8 @@
-# Agent Groups 项目运行手册
+# Agent Groups 项目运行手册（v3.0）
 
-2026-12-19 · 项目负责人制定 · 仓库试行版 1 · 适用于日常需求、缺陷、自举和工程整改
+2026-12-19 · 项目负责人制定 · canonical v3.0（仓库唯一规范源）· 适用于日常需求、缺陷、自举和工程整改
+
+> **真源与同步**：本文件是 Agent Groups Playbook 的唯一规范源；合并了仓库试行版 1 与 Hub 项目知识 Playbook v2.4（2026-12-19）的全部规则。Hub 项目知识 `playbook.md` 由 `go run ./scripts/livecheck playbook-payload` 生成（正文 + source_commit/sha256 provenance），**不要手工改线上**；漂移校验 `go run ./scripts/livecheck check`（见 [guide/live-sync.md](../guide/live-sync.md)）。
 
 **每个需求由一位 Leader 从接单负责到验收。每个可合并的改动有一个作者、一位独立复核人和一份对应提交的验证记录。** Boss 看结果、做取舍、授权高风险操作。团队自行组织实现、验证和交接。
 
@@ -16,6 +18,16 @@
 
 这是跨需求排序。整改表内的 P0/P1 用于同一整改目标内部排序。每轮只选一个主结果，保留一席解决当前最昂贵的回归或交付障碍。只有一席时先保主路径，将回归测试纳入同一交付。插单时写清替换哪项、停在哪个 SHA、由谁恢复。优先级冲突由 Boss 定夺。
 
+**开工前先认领**：每项工作先认领：记录任务／需求 ID、基线 SHA、唯一执行人、写入文件、前置 PR。一个文件同一时刻只有一名写入者；需要多人改同一文件时先拆 PR。
+
+**风险分级（先定级再开工）**：
+- 低风险（文档、UI 细节、孤立校验）、可独立回退 → 优先做；
+- 中／高风险（投递 delivery、权限、会话恢复、数据格式）→ 先有行为测试，再重构；
+- 需要改变既有权限、数据格式或重放保证的 → 另开决策项，不顺手改。
+
+- 一次改动 = 一个 worktree／分支 = 一个 PR；不混多个需求。
+- 修 bug 必须带回归测试：拒绝路径验证无副作用，成功路径验证提交后事件。
+
 **架构决策底线**沿用 [AGENTS.md](../../AGENTS.md) 与[架构总览](../architecture.md)（早期架构评审初稿已归档，见[历史资料](../history.md)）。保持单二进制、模块化单体和 SQLite。Hub 提供协作能力，Node 承担执行，组队与汇报规则留在指引。新增 Runtime 必须每 Agent 常驻，禁止单轮 CLI 回退。要改变权限、存储格式、消息重放语义或跨端协议，先在需求里写下现状、候选方案、兼容窗口、失败影响和回退方式，经独立架构复核与 Boss 决策再实现。
 
 ## 2. 谁决定，在哪里留记录
@@ -30,6 +42,8 @@
 | 获授权的集成人、发布人 | 分别负责合并和环境变更。合并权限不含发布权限 |
 
 Hub 需求保存目标、边界、决策、状态和验收结论。先查重，重复项指回原单。房间记录协作，重要决定回填需求。GitHub 分支和 PR 保存代码与检查证据，双向引用需求 ID。仓库保存可复用规则，节点账号、当班人员和实例差异放项目知识。若 Hub 不可用，先在可用渠道保存脱敏时间线，恢复后由 Leader 补登并查重。
+
+**真源与追踪**：产品问题／需求一律登记为 Hub 需求（goal／验收／约束），不重复开 GitHub issue；GitHub 只用于代码协作（分支 `req/<需求ID>-<slug>`，PR 描述引用需求 ID + 证据）；需要外部贡献或公开 issue 时，再开 GitHub issue 并与 Hub 需求互链。决定与背景写进需求白板／房间，不只留在聊天里。
 
 ## 3. 一张需求怎么走完
 
@@ -59,7 +73,7 @@ Hub 需求保存目标、边界、决策、状态和验收结论。先查重，�
 
 ### 并行时的具体规则
 
-- 一人同时主写一项，一个可独立回退的改动对应一个 worktree、一个分支、一个 PR。分支如 `codex/req-123-room-sync`。登记文件、共享端口和测试数据目录，冲突由负责人先排顺序。
+- 一人同时主写一项，一个可独立回退的改动对应一个 worktree、一个分支、一个 PR。分支如 `req/<需求ID>-<slug>`。登记文件、共享端口和测试数据目录，冲突由负责人先排顺序。
 - 有接口依赖时先约定输入、输出、错误和一对成功/失败样例。下游可用样例先写测试，真实联调通过前不能宣称完成。共享文件由一人整合。
 - Brief 发出后等 Handback。只在约定时间到达、风险变化或收到求助时介入。交接换人时交出分支、SHA、未提交内容清单、最后通过的检查和下一步，接手人确认后再转移写入权。
 
@@ -67,7 +81,7 @@ Hub 需求保存目标、边界、决策、状态和验收结论。先查重，�
 
 - **Handback 必达 Leader**：**Hub m14fix8 起** office 中由 niuma 成员发出的消息（含 `mentions=[]` 的 Handback）由 Hub 可靠投递给该 office 的 Leader 并唤醒（不受 Leader 当前 site 影响；不改 site、不新增成员/角色；合批/去重/seq/ACK/replay 沿用）。**不再需要 `@Leader` 兜底**；`@Leader` 可保留为提醒，但不是送达前提。未 flush 批次遇 site 变化不丢；仅旧 site 消息及该批次 `system`/notice 标记沿用旧 `dropAgent` 语义丢弃（pending notices 仍由投递刷新从 DB 重载）。archived/stopped leader 仍由终态路径失败（`agent is archived/stopped`，无发送/唤醒），不改变角色边界。若 Leader idle 仍长时间无投递/唤醒，按事故核对 delivery 与节点通知，不要假设 Handback 没发。
 - **验收前必须有 PR + 同 SHA 证据**：`acceptance_submit` 前必须已 push 远端分支并开 PR（PR 链接写进 task/验收证据），并在**确切的同一个提交 SHA** 上给出适用检查结果：`make check`、Web 改动 `pnpm test:unit`/`pnpm typecheck`、UI/流程 `make e2e`。只交本地分支、未 push、无 PR 或“未验证”不得提交验收；缺一项先补齐。Boss 若明确豁免，必须记录原因/范围；不得默认绕过。Hub 的 `acceptance_submit` 硬校验落地前，Leader 按本段自查、复核人核对后再交。
-- **验收后自动收尾**：需求 `accepted` 后负责 Leader 不等 Boss 催，自动完成 rebase 最新 main → 重跑受影响检查 → 合并 PR → 汇报合并 SHA/部署需求；需部署时按第 7 节取得 Boss 授权。验收通过只代表代码/证据通过，不等于生产已上线。
+- **验收后自动收尾**：需求 `accepted` 后负责 Leader 不等 Boss 催，自动完成 rebase 最新 main → 重跑受影响检查 → 合并 PR → 汇报合并 SHA/部署需求；需部署时按第 7 节取得 Boss 授权。验收通过只代表代码/证据通过，不等于生产已上线。合并前若 main 有他人未合改动，先确认冲突风险。
 - **验收入口过渡**：在“验收卡即待办、取消独立验收 room”落地前，Boss 可从 `/leaders/<leaderId>/acceptance` 直链进入验收；验收 room 的入口缺失是平台缺陷，不改变验收责任/SLA。
 
 ### 验收交付标准（2026-12-19 补；沿用现有验收卡，不加 Hub 字段或强制校验）
@@ -79,14 +93,22 @@ Boss 的体验验收以“能否据此直接判断”为标准；Leader 在现�
 - **版本与检查**：PR/commit SHA，以及该 SHA 上跑过的检查（命令与通过/失败/跳过数）；批量验收注明 batch 候选 SHA 与各 PR 的关系，不拿 batch e2e 冒充单 PR 同 SHA 证据。PR+同 SHA 要求沿用上文。
 - **独立复核与遗留**：有代码/行为改动时写 reviewer、结论（通过/有条件/退回）和未解决的 follow-up；剩余风险/未验证/回退一并列出。
 - 证据避免原始长日志/全量 diff，给链接或关键内容；SHA/分支变化后旧证据过期，需重交。Boss 豁免缺项须记录原因与范围；没有证据或明确写“未验证”的项不能算已通过。
+- **验收分两层**：工程验收 = 负责 leader 核对同一 SHA 的证据（测试输出、lint、e2e、截图说明）；boss 验收 = 可见 UI 变化与产品行为变化必须交 boss，验收通过前需求不关闭。需要独立 review 时，尽量用与作者不同模型家族的模型；没有别的家族可用时说明，并依赖独立证据。
 
 **当前示例（2026-12-18）**。W1、R1、A1、G2、E1、N1 已合入 main 并有复核记录（见 [self-bootstrap-case.md](self-bootstrap-case.md) §7 与 [改进计划](improvement-plan.md)）；尚未完成的是 **G1 自动回归、G3 验证/发布前串联**，以及 W3/R2–R4/A2/N2/N3 等后续（见 [改进计划](improvement-plan.md)）。下一步先让 G1 接已有命令、G3 串联 `make verify`；仍以独立复核 + 确切 SHA 证据合并，不用“首轮结束”作为放行。
 
-### 协作回复与房间成员（2026-12-19 补；prompt-v7 / m14fix9）
+### 协作回复与房间成员（2026-12-19 补；prompt-v8 / m14fix11）
 
-- **先回复，后干活**：收到新请求、改派、纠正或启动指令，先在当前房间用 `room_say` 回一条“收到 + 用自己的话说的理解（必要时 Frame/下一步）”，再建 task / 开始执行；`no_reply` 只用于确实无需对外回复，不能用来跳过开工前回执。
+- **先回执，再干活——leader 与 niuma 同样适用**：收到需其行动/回应的消息（新请求、Brief/任务、改派、纠正、评审/验收反馈、直接提问）后，尽快先在当前房间用 `room_say` 回一条“收到 + 用自己的话复述理解（own-words / in-your-own-words）+ 下一步（必要时 Frame）”，再建 task / 开始执行。不得静默开工，不得用 `no_reply` 跳过应收到的回执；`no_reply` 只用于纯通知/无关消息，不为这类消息刷无意义回执。
+- **working/thinking 指示**：agent 开始干活时 Hub 在其当前房间投影 working/thinking 指示（仅状态；不写 messages/DB 历史、不是聊天消息），它不能替代回执；回执仍由 prompt 行为保证（Hub 不自动替 agent 发回执）。
 - **先看同房有谁**：协调 / 交接 / 催办前先调 `room_members`（默认当前房间；仅房间成员可查，返回角色、显示名、agentId 状态；归档/left 如实显示）或 `whoami.currentRoomMembers`；用 `room_say` 点名相关成员的 `agentId` 直接沟通 / handoff，不默认让 Boss 逐 @ 转达；涉及自己角色 / 工作 / handoff 的消息即使没 @ 也应回复，无关消息可 `no_reply`。
-- **技能已更新**：`managing-up` 已含 `decision-first` 与 `in-your-own-words` 原文；固定协作流程已含 `<Reply first, then work>`、同房成员、`requirement_owner` 与禁止重复单绕行规则。线上 `skills.managing-up` 已显式同步；旧 session 需重启或新 session 才会加载 `prompt-v7`。
+- **技能与 fixed L0 已更新**：固定协作流程（prompt-v8）含 ack-first（leader+niuma）、own-words/next-step、no_reply 边界、working/thinking 状态说明与 task-by-task Rollup；`managing-up` / `task-framing` / `team-delivery` / `platform-model` / `review-practice` 同步 ack-first 提醒（`managing-up` 仍含 decision-first 与 in-your-own-words 原文）。线上 skills 由 `scripts/livecheck` 检查/同步；旧 session 需重启或新 session 才加载 prompt-v8。
+
+### 平台技能更新自动发布（2026-12-19；m14fix10）
+
+- **平台 skill 更新自动发布**：`createdByKind=platform` 的 skill 更新 `body`/`name`/`description`/`enabled` 或 rename 生效后，Hub 自动发布给现有非归档且 `config.skills` 选中该 id 的 agent（leader/secretary/niuma 均适用）；**不改 agent 配置/skills 选择**。`defaultSelected` 变化、新建/删除平台 skill 只影响新建或显式选择，不追溯现有 agent；非平台（leader/secretary/boss 自建）skill 不自动发布/热更。
+- **硬性安全规则（禁止打断进行中的回合）**：只对 `idle` 的选中 agent 立即 Stop→Start 热更并保留 session；`running`/`starting`/`stalled` 绝不 Stop/Start/重载，保持原状态/会话/运行中 spec，记 `deferred`，下一次显式 restart/Stop→Start 生效；`stopped`/`error`/`created` 不自动启动、记 `deferred`，下一次 Start 生效；`archived` 跳过；未选中 agent 不动。发布不会随后台/回合结束自动补热更，需显式 restart/Start。
+- 禁用期间改内容/改名不触发热更，重新启用时一起发布；rename 先沿用既有 config 引用 old→new 再热更。审计 `skill.publish`：actor、`skillId`、`oldId`、`changed`、`eligibleAgents`、`hotReloaded`、`deferred`、`skippedArchived`、`failed`、`warnings`；单 agent 热更失败只记 warning/failed，不回滚技能保存，下次 Start 用新内容。无 schema/API 形状/prompt 版本/工具数变更。
 
 ## 4. 新执行人首次开工
 
@@ -109,9 +131,49 @@ make check
 
 开发用 `make dev`（`.dev/data`），`make run` 使用项目内 `./data`。E2E 使用临时数据，当前 `make e2e` 固定端口 45990，同机串行预约。**禁止直接启动默认数据目录的二进制做验证，禁止操作正式目录 `~/.agent-groups`。** 日志、截图和测试数据先脱敏，仓库不收构建产物、密钥或测试输出。
 
+**新节点接入 checklist**
+
+1. 平台侧：节点在线（心跳），能力上报含可用 runtime；缺失则记录明确错误。
+2. 环境：git／go／node／pnpm／make；缺什么装什么（node 由 fnm 管理时要确保它在 node 进程的 PATH 上）。注意节点 umask 差异（如 077 vs 022），会让文件权限类测试误报。
+3. 凭据：每节点独立 SSH key 并加到 GitHub 账号（不共用）；`git fetch` 必须能非交互跑通；模型凭据由平台注入，不落盘。
+4. 仓库：位置因机器而异（Hub 机器用 /var/lib/agent-groups/repos/agent-groups；其他节点 clone 到本地目录）；worktree 只同机共享。
+5. 数据纪律：绝不碰正式 ~/.agent-groups；开发只用 .dev/data 或临时目录。
+6. 冒烟：make check 通过 + 一个最小 agent turn（收发一条消息）。
+
+**Runtime 与节点能力约定**
+
+- Runtime 的 ID、展示名、顺序、默认配置、能力声明应是单一声明来源，不要散落在多层表单。
+- 区分三件事：平台支持、节点已安装、实例当前可用。
+- 前端展示能力不能替代服务端授权：节点能力以服务端校验为准。
+- 节点未探测到、协议过旧、显式不支持要给出不同错误。
+- 工具结果必须对远端节点可用：不能只依赖 Hub 本机的 tmp 路径（内联预览／分页，或节点侧落盘）。
+- **macOS node 钥匙串修复（m14fix9 / PR #19）**：当 node/agent 环境有非空 `GH_TOKEN`/`GITHUB_TOKEN` 时，仅对 `https://github.com` HTTPS 注入 `credential.https://github.com.helper=` reset + `!gh auth git-credential` 与 `GIT_TERMINAL_PROMPT=0`，改用 gh 非交互认证、不调用 osxkeychain；不设置/不修改 `GIT_CONFIG_NOSYSTEM` 或系统/全局 gitconfig；其他 host/SSH 保持原样；需要 `gh` 在 PATH 且 token 有效，缺失时非交互失败（不回退 keychain）。详见 `docs/runtime.md`。
+
 ## 5. 合并前按风险追加检查
 
 所有改动运行 `make check` 和 `git diff --check`。文档核对链接与示例。下列要求叠加，检查结果必须对应最终提交。现有 [Makefile](../../Makefile) 的 check 仅涵盖 Go 格式、vet、Go 测试和前端类型检查。
+
+**每个 PR 的最低证据**
+
+1. `make check`（gofmt／vet／单元测试／前端 typecheck）必须通过；W1 落地后 web 改动加跑 `pnpm test:unit`。
+2. UI／流程改动加跑 `make e2e`。
+3. 跳过的集成测试不计入通过数；证据贴命令输出，挂在准确的 SHA 上，不口头声称。
+4. PR 检查应快速失败；main 与发布候选对准确提交跑全量回归（CI 就绪后由 CI 执行）。
+5. 真实模型调用单独控制凭据与成本，不和确定性回归混在一起。
+6. 文档（需求／review／使用指南）与代码行为同步更新。
+7. 测试只用临时目录或仓库指定开发目录，不碰正式数据（~/.agent-groups）；token、原始日志、含密钥的截图不入库。
+
+**测试放在哪一层**
+
+| 改动类型 | 首选测试 |
+|---|---|
+| 领域规则／业务不变量 | domain 单测（可脱离 App） |
+| 应用事务／工具入口 | app 集成测试（拒绝路径断言无副作用） |
+| 数据模型 | 迁移测试：旧数据读取、失败回滚、重复启动 |
+| Runtime adapter | 共享行为矩阵 + 真实环境两轮记录 |
+| Node 生命周期／协议 | 多进程与崩溃窗口用例 |
+| 前端行为 | store／组件测试（中间层），布局另测 |
+| 端到端 | Playwright（真实 Hub、临时目录） |
 
 | 涉及范围 | 还要证明什么 |
 |---|---|
@@ -121,6 +183,13 @@ make check
 | Node、投递或并发 | `make build` 后跑 `node test/distributed/run.mjs --strict --bin ./bin/agent-groups` 和 `go test -race ./internal/node ./internal/runtime/...`。断线重连后比对最终状态及副作用次数 |
 | 存储、协议或权限 | 用临时旧版样本验证升级、重复启动、失败恢复，验证不兼容或越权请求被拒绝。附新旧版本组合及不可逆点 |
 | CI 和发布链 | 隔离演练一次失败能阻断下游、一次修复能放行。禁用部署副作用，禁止用正式标签试验 |
+
+**合并顺序与回退**
+
+- 依赖任务按顺序合并：G1→G3、R1→R2→R3→W2、A1→A2、N1→N2；相互独立的 PR 可任意合并。
+- 合并前 rebase 到最新 main 并重跑相关测试；发布候选重新验证准确 SHA。
+- 失败先保留最小复现；实现可单独 revert，已合入的行为测试要保留。
+- 不做破坏性数据迁移；涉及兼容性时先保留旧字段读取，再回退消费者。
 
 **人工合并检查**。当前仓库只有[发布工作流](../../.github/workflows/release.yml)。G1/G3 生效前由集成人逐项核验证据，缺少 CI 结果不能推定通过。独立复核优先用不同模型家族，无条件时注明并独立抽验。高风险变更复跑关键反例。基线变化时同步最新 main，在新 SHA 重跑相关检查。记录首次失败、同 SHA 重跑、跳过和原因，必测缺证据则退回。主干合入后集成人在合并 SHA 跑 check 和受影响的追加检查，记录结果后解除依赖。
 
@@ -158,8 +227,22 @@ Rollup   按任务：任务/需求（状态：完成/已合并/已部署/进行�
 ```
 
 - **验收包（2026-12-19 补）**：按 §3「验收交付标准」放现有验收卡/验收消息；不要求新增 Hub 字段、状态或强制校验。
-- **日常 Rollup 默认按任务状态**（2026-12-19 补）：一行一个任务/需求 + 状态 + 变化/下一步，再列阻塞与需 Boss 动作；不重复未变化任务；不贴过程流水/命令/全量证据/SHA 清单（细节放链接，Boss 要或决策需要才展开）。只有“冻结快照交 Boss 验收”才用验收 Rollup（按 brief ID 的 ready/not ready/blocked/cancelled 表 + commit/preview），日常“现在啥情况”不要用验收表，也不要把验收表写成过程报告。
+- **日常 Rollup 默认按任务状态（task-by-task status）**（2026-12-19 补）：一行一个任务/需求 + 状态 + 变化/下一步，再列阻塞与需 Boss 动作；不重复未变化任务；不贴过程流水/命令/全量证据/SHA 清单（细节放链接，Boss 要或决策需要才展开）。只有“冻结快照交 Boss 验收”才用验收 Rollup（acceptance Rollup；按 brief ID 的 ready/not ready/blocked/cancelled 表 + commit/preview），日常“现在啥情况”不要用验收表，也不要把验收表写成过程报告。
 - 每个工作日开始，负责人先看主干、阻塞、待验收和文件冲突，再放新任务。结束时每位 Leader 合并汇报一次变化，跨时段任务写下恢复点。
 - 每轮结束，抽一张需求从结果反查到测试、提交和决策。缺证据就补齐，重复手工步骤优先转脚本或检查。
 - 每周按[整改计划](improvement-plan.md)统计检查耗时、重跑与跳过，另看最长阻塞和验收退回原因。选一个最影响交付的问题，指定负责人及下周验证方式。
 - 首批三个真实需求结束后，由项目负责人收集执行人与复核人反馈，删除无收益步骤。通过 PR 更新本手册并记录理由，Boss 确认后同步项目知识库的版本与链接。仓库文档更新不会自动改变运行时指令或授权。
+
+- **Playbook 维护**：本文件带版本号 + 日期 + 作者；实例特有内容放项目知识，产品通用约定放仓库 docs，两边互相留指针。需求台账随修复更新；每个修复附证据。每轮复盘一条：哪里不顺 → 怎么改。
+
+### 版本记录
+
+- **v3.0（2026-12-19，review 修订）**：仓库为唯一规范源。合并 Hub 项目知识 Playbook v2.4 的全部规范规则（真源与追踪、开工认领/风险分级、每个 PR 最低证据、合并顺序与回退、测试层次表、新节点 checklist、Runtime 与节点能力约定含 macOS 钥匙串、平台技能自动发布、验收两层、Playbook 维护），并按 prompt-v8 对齐 ack-first（leader+niuma）/no_reply 边界/working-thinking 指示/Rollup 默认按任务逐项状态；v2.4 的 follow-ups / SSE 事故追踪以“非规范”附录保留；分支统一为 `req/<需求ID>-<slug>`。线上 `playbook.md` 由 `scripts/livecheck playbook-payload` 生成（带 source_commit/sha256 provenance），不再手工维护。
+- 此前（仓库试行版 1；Hub 项目知识 v2–v2.4）的修改见 git 历史与 [hub-collaboration-frame.md](hub-collaboration-frame.md)。
+
+### 已知 follow-ups 与事故追踪（非规范；2026-12-19 快照）
+
+> 以下为 v2.4 保留的追踪信息，不是流程规则；不据此放行或阻塞验收。
+
+- **已知 follow-ups**：F3 guard 部分读在事务外；task-owning project actor 自锁；`requirement_create` 仍可指 archived leader；UI 无 owner 按钮/审计页；预存 flake（M66 revoke reconcile、Claude resume fallback、team-ui name suggestion race）已有需求跟踪；现有 cancelled/duplicate 需求待 Boss/运维决定。
+- **运行事故/SSE**：2026-12-19 05:16Z lead 手工重启 running 的 Sunny-hana 打断了回复（消息 05:14:48 已 delivered/applied）；之后平台发布硬规则只 idle 热更。SSE 后端/前端链路实测实时 0.86–2.19s 到达（Caddy 无压缩缓冲）；根因不是 SSE。前端 SSE 实时/重连 E2E 与连接可观测性缺口由 `req_20261219T061551_30eac4d5` 跟踪；发布并发/取消/TOCTOU/文案收尾由 `req_20261219T055814_cf151e49` 跟踪。

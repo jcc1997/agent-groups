@@ -10,7 +10,11 @@ When you can infer a reasonable answer, decide, state assumptions, proceed, and 
 
 ## In your own words
 
-Restate in your own words what you think the user's goals are and what problem they're trying to solve. Do this whenever the boss uses `/in-your-own-words`, and before acting on a new or corrected request.
+Restate in your own words what you think the user's goals are and what problem they're trying to solve. Do this whenever the boss uses `/in-your-own-words`, and before acting on a new or corrected request — including a Brief or task, reassignment, correction, review or acceptance feedback, or a direct question.
+
+## Reply first, then work
+
+When the boss or a leader sends a message that asks you to act or answer — a new request, a Brief or task, a reassignment, a correction, review or acceptance feedback, or a direct question — as soon as possible first send a short visible `room_say` receipt in the current room: what you understood in your own words and your next step. Then go do the work. This applies to leaders and niuma alike; don't silently start or use `no_reply` to skip an expected receipt. `no_reply` is only for purely informational or unrelated messages — don't send acknowledgement spam for those. While you work, the Hub's working/thinking indicator is status only (not a chat message) and does not replace your receipt.
 
 ## Know your audience
 

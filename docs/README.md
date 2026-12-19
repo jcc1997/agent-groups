@@ -9,6 +9,7 @@ Agent Groups 当前操作与工程文档入口。**历史里程碑、审阅包�
 | [guide/boss-usage.md](guide/boss-usage.md) | Boss 使用手册：界面、团队、对话、卡片、验收、项目/知识库、设置 |
 | [guide/operator.md](guide/operator.md) | 安装、运行、数据目录、token、配置、runtime 准备、自动 git、升级、日志 |
 | [guide/deploy.md](guide/deploy.md) | 生产部署：43.153.79.19、Caddy 自动 TLS、GitHub Actions 发布、备份/回滚、公网直连 Node 验收 |
+| [guide/live-sync.md](guide/live-sync.md) | 线上 platform skills / Playbook 同步与漂移校验（lead 执行；`scripts/livecheck`） |
 | [guide/distributed-node.md](guide/distributed-node.md) | 把 Hub 与 Node 分开部署：TLS 反代、join、systemd/launchd、撤销 |
 | [guide/node-keep-awake.md](guide/node-keep-awake.md) | macOS Node 内置 keep-awake（`caffeinate -i -s -w <pid>`）、不覆盖情况与验证 |
 | [guide/troubleshooting.md](guide/troubleshooting.md) | 常见故障与排障；含“老板房尚未准备好”与数据清理注意 |
@@ -18,7 +19,7 @@ Agent Groups 当前操作与工程文档入口。**历史里程碑、审阅包�
 | 文档 | 看什么 |
 |---|---|
 | [architecture.md](architecture.md) | 进程边界（Hub/Node/runtime）、数据目录、SQLite schema v9、rooms/tasks/acceptance、知识、MCP 67 工具、自动 git、安全与观测 |
-| [collaboration.md](collaboration.md) | 固定 L0、prompt-v7、5 内置 persona、7 内置 skills / leader 默认 6、权限、`knowledge/boss/`、Playbook |
+| [collaboration.md](collaboration.md) | 固定 L0、prompt-v8、5 内置 persona、7 内置 skills / leader 默认 6、权限、`knowledge/boss/`、Playbook |
 | [runtime.md](runtime.md) | 5 个 runtime 矩阵、隔离约定、OpenCode 常驻现状 |
 | [runtime-integration-standard.md](runtime-integration-standard.md) | 新 runtime 准入标准（per-agent 常驻 driver；不接受 one-shot，不保留 fallback） |
 | [glossary.md](glossary.md) | Agent 协作术语：Frame / Brief / Swarm / Handback / Rollup / Playbook |
