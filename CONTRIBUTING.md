@@ -8,8 +8,9 @@
 
 ```bash
 make build       # 构建前端并内嵌 → bin/agent-groups
-make check       # PR gate：gofmt / go vet / Go 全测 / 前端 typecheck / Web 单测（64 tests）
+make check       # PR gate：gofmt / go vet / Go 全测 / 前端 typecheck / Web 单测（64 tests）/ preview 脚本回归
 make test-web    # 仅 Web Vitest 单测（64 tests；G3 起 make check 已包含）
+make test-preview  # 仅 deploy/preview/preview.sh 回归（本地 stub；LEAD-20261220-07 起含于 check）
 make test-contract   # G2 架构边界 + R1 runtime conformance ×3 + A1 验收契约
 make test-race   # Node + runtime -race
 make test-distributed  # 先 make build，再跑 F1–F11 分布式严格模式
@@ -20,7 +21,7 @@ make dev         # Vite HMR + hub 热重载（.dev/data）
 ```
 
 - 各目标覆盖、依赖（go、node/pnpm、sqlite3、Chromium）、参考耗时与跳过语义见 [docs/engineering/ci.md](docs/engineering/ci.md)。涉及前端/流程：至少跑 `make check`，必要时 `make e2e`；涉及分布式：`make test-distributed`（内部先 build）；N1 窗口：`node test/distributed/delivery-windows.mjs --bin ./bin/agent-groups --timeout 25`（`--retry-max 0` 可加）。发布候选/完整回归：`make verify`。
-- 测试快速索引：单测/组件在 `web/test/`（[README](web/test/README.md)）；架构边界在 `test/architecture/`；关闭走查与隔离在 `test/e2e/`（[e2e-isolation](docs/engineering/e2e-isolation.md)）；投递语义见 [delivery-semantics](docs/engineering/delivery-semantics.md)；R1 契约见 [conformance README](internal/runtime/testdata/conformance/README.md)。当前仍无 PR/main 自动 CI 工作流（G1 待做；G3 本地验证入口已落地，`make check` 含 `pnpm test:unit`），本地证据需挂确切 SHA。
+- 测试快速索引：单测/组件在 `web/test/`（[README](web/test/README.md)）；架构边界在 `test/architecture/`；关闭走查与隔离在 `test/e2e/`（[e2e-isolation](docs/engineering/e2e-isolation.md)）；投递语义见 [delivery-semantics](docs/engineering/delivery-semantics.md)；R1 契约见 [conformance README](internal/runtime/testdata/conformance/README.md)；验收预览脚本回归在 `test/preview/`（本地 stub，不连 Hub 主机）。当前仍无 PR/main 自动 CI 工作流（G1 待做；G3 本地验证入口已落地，`make check` 含 `pnpm test:unit` 与 preview 脚本回归），本地证据需挂确切 SHA。
 - 只改文档时：`git diff --check` + 相对链接检查即可；不需要跑完整门禁。
 
 ## 仓库约定（先读）

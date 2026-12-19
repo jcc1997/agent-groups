@@ -1,4 +1,4 @@
-.PHONY: build build-linux node-dist web test fmt run dev dev-hub clean check lint fmt-check web-check test-web test-contract test-distributed test-race verify e2e
+.PHONY: build build-linux node-dist web test fmt run dev dev-hub clean check lint fmt-check web-check test-web test-preview test-contract test-distributed test-race verify e2e
 
 VERSION ?= 0.1.0-dev
 
@@ -45,9 +45,13 @@ web-check:
 test-web:
 	cd web && pnpm test:unit
 
+# Preview toolchain regression tests (local stubs; never contacts the Hub host).
+test-preview:
+	bash test/preview/preview_test.sh
+
 # PR gate (D6 §5.1 + G3): gofmt/vet + Go unit tests + frontend typecheck +
-# web unit tests.
-check: lint test web-check test-web
+# web unit tests + preview toolchain regression tests.
+check: lint test web-check test-web test-preview
 	@echo "PR gate OK"
 
 # Contract suites (G2 architecture boundaries, R1 runtime conformance ×3,

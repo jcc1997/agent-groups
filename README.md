@@ -52,8 +52,9 @@ AG_E2E_FAKE_RUNTIME=1 ./bin/agent-groups --data-dir ./data
 ```bash
 make build       # 构建前端并内嵌，生成 bin/agent-groups
 make test        # go test ./...
-make check       # gofmt / go vet / Go 全测 / 前端 typecheck / Web 单测（64 tests；PR gate）
+make check       # gofmt / go vet / Go 全测 / 前端 typecheck / Web 单测（64 tests）/ preview 脚本回归（PR gate）
 make test-web    # 仅 Web Vitest 单测（G3 起已含于 make check）
+make test-preview  # 仅 deploy/preview/preview.sh 回归（本地 stub；LEAD-20261220-07 起已含于 make check）
 make test-contract   # G2 架构边界 + R1 runtime conformance ×3 + A1 验收契约
 make test-race   # Node + runtime -race
 make test-distributed  # 构建后跑 F1–F11 分布式严格模式
@@ -86,7 +87,7 @@ make dev-hub     # 只起 hub 热重载
 | [docs/guide/node-keep-awake.md](docs/guide/node-keep-awake.md) | macOS Node 内置 keep-awake（`caffeinate -i -s -w <pid>`）与验证 |
 | [docs/guide/troubleshooting.md](docs/guide/troubleshooting.md) | 常见故障与排障入口 |
 | [docs/engineering/playbook.md](docs/engineering/playbook.md) | 项目运行手册：Frame / Brief / Handback / Rollup、合并与发布门禁 |
-| [docs/engineering/ci.md](docs/engineering/ci.md) | 本地验证入口（check / test-web / test-contract / test-race / test-distributed / e2e / verify）：覆盖、依赖、耗时、跳过语义；G1 自动 CI 仍待做 |
+| [docs/engineering/ci.md](docs/engineering/ci.md) | 本地验证入口（check / test-web / test-preview / test-contract / test-race / test-distributed / e2e / verify）：覆盖、依赖、耗时、跳过语义；G1 自动 CI 仍待做 |
 | [docs/engineering/leader-work-evaluation.md](docs/engineering/leader-work-evaluation.md) | 如何判断 Hub 上 leader 是否在期望中、归因规则与首轮观察 |
 | [docs/engineering/improvement-plan.md](docs/engineering/improvement-plan.md) | 整改计划、2026-12-18 执行状态与 follow-ups |
 | [docs/engineering/self-bootstrap-case.md](docs/engineering/self-bootstrap-case.md) | 自举工作模式案例、平台缺陷清单与复核裁决 |
