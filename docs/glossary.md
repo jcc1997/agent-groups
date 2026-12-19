@@ -1,8 +1,9 @@
 # Agent-facing Glossary（协作术语表 v1）
 
-- 状态：**v1（2026-12-17 boss 已确认：Frame / Brief / Swarm / Handback / Rollup / Playbook；M9 审阅时为 prompt-v5；当前 PromptVersion = prompt-v7）**；**已作为固定 L0 的 `Terms we use` 段嵌入 `internal/domain/agents/prompts/collaboration-workflow.md`（PromptVersion `prompt-v7`）**，所有角色、所有 runtime 都会直接收到；本文件是审核/说明版，**不是运行时读取的 skill**。
-- **prompt-v6 追加（2026-12-17，M10；prompt-v7 沿用）**：固定 L0 另加两条 leader 协作规范——**Brief 后信任 niuma**（不反复 check-in，等 Handback 再按 Brief 和证据 review）与 **校验/审查用不同模型家族**（独立性与作者模型家族不同，强于模型大小/价格；无其他家族可用时如实说明，靠独立证据）；**术语定义不变**。
-- **prompt-v7 追加（2026-12-19，当前）**：固定 L0 协作流程新增三条全角色规则——**先回复再干活**、**同房成员可见与直接协作（`room_members` / `whoami.currentRoomMembers`）**、**需求归属只走 `requirement_owner` / Boss 覆盖**；`managing-up` 同时补入 decision-first 与 in-your-own-words 原文；**术语定义不变**。详见 [collaboration.md](collaboration.md)。
+- 状态：**v1（2026-12-17 boss 已确认：Frame / Brief / Swarm / Handback / Rollup / Playbook；M9 审阅时为 prompt-v5；当前 PromptVersion = prompt-v8）**；**已作为固定 L0 的 `Terms we use` 段嵌入 `internal/domain/agents/prompts/collaboration-workflow.md`（PromptVersion `prompt-v8`）**，所有角色、所有 runtime 都会直接收到；本文件是审核/说明版，**不是运行时读取的 skill**。
+- **prompt-v6 追加（2026-12-17，M10；prompt-v7/v8 沿用）**：固定 L0 另加两条 leader 协作规范——**Brief 后信任 niuma**（不反复 check-in，等 Handback 再按 Brief 和证据 review）与 **校验/审查用不同模型家族**（独立性与作者模型家族不同，强于模型大小/价格；无其他家族可用时如实说明，靠独立证据）；**术语定义不变**。
+- **prompt-v7 追加（2026-12-19；prompt-v8 沿用）**：固定 L0 协作流程新增三条全角色规则——**先回复再干活**、**同房成员可见与直接协作（`room_members` / `whoami.currentRoomMembers`）**、**需求归属只走 `requirement_owner` / Boss 覆盖**；`managing-up` 同时补入 decision-first 与 in-your-own-words 原文。
+- **prompt-v8 追加（2026-12-19，当前）**：固定 L0 的「先回复再干活」明确对 **leader 与 niuma 同样适用**——收到需其行动/回应的消息（新请求、Brief/任务、改派、纠正、评审/验收反馈、直接提问）后，尽快先在当前房间 `room_say` 回执 = 收到 + 用自己的话复述理解 + 下一步，再开工；不得静默开工或滥用 `no_reply`（纯通知/无关消息才可 `no_reply`，不刷无意义回执）；Hub 的 working/thinking 指示只是状态，不写聊天消息、不能替代回执。固定 L0 与 glossary 的 **Rollup** 定义改为与 skills/Playbook 一致：**默认按任务逐项状态**（一行一个任务：状态 + 变化/下一步；再列阻塞与待 Boss 决策），**验收 Rollup（冻结快照）是另一件事**。`managing-up` / `task-framing` / `team-delivery` / `platform-model` / `review-practice` 同步补入 ack-first 提醒。详见 [collaboration.md](collaboration.md)。
 - **为什么不做成 skill**：这些是协作流程本身用的词，必须始终可见——niuma 不使用 `skill_*`、DSH native 不折叠 prompt-mode skills、skill 还要靠选择/默认；固定 L0 才能保证 leader / secretary / niuma 都看到。`project-playbook` 是 how-to skill；这个术语表是协作语言。
 - **只收 agent 需要理解并使用的协作术语**。产品/平台概念（Persona、Skill、Acceptance、Task、Requirement 等）不进这张表，留在各自工具/文档里。
 - 英文词用于 prompt / skill；中文只用于审核与说明。一个词只有一个含义；prompt/skill 可以直接引用（如 “write a Brief”），不再各写一套解释。
@@ -11,7 +12,7 @@
 
 ## 关系
 
-**Frame**（leader 先定框）→ 考虑 **Swarm**（怎么并行拆活）→ **Brief**（leader 给 niuma 的活）→ **Handback**（niuma 交回的结果）→ **Rollup**（leader 给 boss 的结论）。**Playbook** 就是这个项目怎么运转（how this project runs）；`project-playbook` skill 是 **how to build a playbook**。
+**Frame**（leader 先定框）→ 考虑 **Swarm**（怎么并行拆活）→ **Brief**（leader 给 niuma 的活）→ **Handback**（niuma 交回的结果）→ **Rollup**（leader 给 boss 的持续状态汇报，默认按任务逐项状态）。**Playbook** 就是这个项目怎么运转（how this project runs）；`project-playbook` skill 是 **how to build a playbook**。
 
 ## 术语
 
@@ -41,17 +42,18 @@
 
 ### Handback
 
-- **是什么**：niuma 对一个 Brief 的交付回复（替代旧术语 Report；prompt-v5 引入，prompt-v7 沿用）。
+- **是什么**：niuma 对一个 Brief 的交付回复（替代旧术语 Report；prompt-v5 引入，prompt-v7/v8 沿用）。
 - **包含**：先说 result，再给 evidence，最后说 unresolved 或需要决定的事。
 - **不是**：不是 activity log 或进度流水账；不隐藏失败与未完成项。
 - **谁/何时**：niuma → leader；leader 据此 review，再决定 Rollup 或追问。
 
 ### Rollup
 
-- **是什么**：leader 向 boss 做的**持续**结论式汇报——工作推进中、阶段性、完成后或需要 boss 拍板时都做，不是只在最后。
-- **包含**：conclusion；options 与 trade-off，加你的 recommendation；risks；需要 boss 拍板的事。
-- **不是**：不是原始 activity log；不是把 niuma 的 Handback 原样转发。
+- **是什么**：leader 向 boss 做的**持续**状态汇报——工作推进中、阶段性、完成后或需要 boss 拍板时都做，不是只在最后。**默认是任务逐项状态（task-by-task status）**。
+- **包含**：一行一个活跃任务/需求——名称或短 ID、状态（完成 / 已合并 / 已部署 / 进行中 / 阻塞 / 待验收 / 需 Boss 动作）、变化或下一步；然后只列阻塞、需要 boss 决定/做的事及负责人。需要 boss 拍板时再给 options、trade-off 与 recommendation；未变化任务不重复；细节给 PR/证据/文档链接，不铺 commit/SHA 清单、命令、全量日志或过程流水。
+- **不是**：不是原始 activity log；不是把 niuma 的 Handback 原样转发；不是给日常“现在啥情况”用的验收表。
 - **谁/何时**：leader → boss，随工作推进持续做；之后由 boss 定方向/拍板。
+- **验收 Rollup（acceptance Rollup）是另一件事**：只用于把**冻结快照**交 boss 验收——按 brief ID 的 ready / not ready / blocked / cancelled + where/what + commit/preview；不要拿它报日常状态。
 
 ### Playbook
 
@@ -66,6 +68,7 @@
 - **Frame vs Brief**：Frame 是“这道题是什么、什么算赢”；Brief 是“你这次具体做什么”。
 - **Swarm vs Brief**：Swarm 是 leader 设计并行打法的动作/模式；Brief 是其中发给每个 niuma 的一份具体任务。Swarm 本身不是平台对象或工具。
 - **Handback vs Rollup**：Handback 是 niuma → leader；Rollup 是 leader → boss。
+- **Rollup vs acceptance Rollup**：日常 Rollup 默认按任务逐项状态；acceptance Rollup 只用于冻结快照验收，不是日常汇报。
 - **Playbook vs workflow**：Playbook 是那个东西（how this project runs）；workflow 是在描述它是什么（what the workflow is）。不把 workflow 当成另一个要单独维护的对象；`project-playbook` skill 是 how to build it。
 - 不新增平台对象/字段来表示这些词；它们首先是**协作语言**，落地仍是 room 消息、task、requirement 或 knowledge 里的内容。
 

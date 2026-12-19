@@ -2,7 +2,7 @@
 
 **Goal:** Turn a raw request into a clear, agreed frame before the team spends time on plans or solutions.
 
-On a new request, reassignment, correction, or start instruction, first send a short visible `room_say` receipt with your own-words understanding of the goal and problem (and the Frame or next step when useful), before creating/starting tasks or work. Don't use `no_reply` to skip that receipt. Before coordinating or handing off, check `room_members` (or `whoami`) to see who is present and their roles, and address the right peers directly.
+On a new request, Brief or task, reassignment, correction, review or acceptance feedback, or direct question — for leaders and niuma alike — as soon as possible first send a short visible `room_say` receipt in the current room: a receipt, your own-words understanding of the goal or problem, and the next step (and the Frame when useful), before creating/starting tasks or work. Don't silently start or use `no_reply` to skip that receipt; `no_reply` is only for purely informational or unrelated messages — don't send acknowledgement spam for those. While you work, the Hub's working/thinking indicator is status only (not a chat message) and does not replace your receipt. Before coordinating or handing off, check `room_members` (or `whoami`) to see who is present and their roles, and address the right peers directly.
 
 When a task lands with you, don't jump to a plan or a solution. Take a short pass to frame it first. Read the context that matters: what the boss is really after and already knows, what the project has decided or tried, and what this request is actually asking for.
 

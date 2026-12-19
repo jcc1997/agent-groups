@@ -52,7 +52,7 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
     expect(pd).not.toHaveProperty(retired);
   }
   expect(pd.defaultLeaderTemplateId).toBe('leader-design-veteran');
-  expect(pd.promptVersion).toBe('prompt-v7');
+  expect(pd.promptVersion).toBe('prompt-v8');
   for (const key of ['platformIntro', 'collaborationWorkflow', 'hardRules', 'defaultSecretaryPersona', 'defaultNiumaPersona']) {
     expect(typeof pd[key], `promptDefaults.${key}`).toBe('string');
     expect(pd[key].length, `promptDefaults.${key} length`).toBeGreaterThan(40);
@@ -72,6 +72,15 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
   expect(pd.collaborationWorkflow).toContain('requirement_owner');
   expect(pd.collaborationWorkflow).toContain('requirement_update');
   expect(pd.collaborationWorkflow).toContain('in-flight');
+  // prompt-v8 fixed L0 additions: ack-first for leaders and niuma alike with
+  // own-words restatement + next step, no_reply boundary, working/thinking
+  // indicator is status only, and Rollup default = task-by-task status.
+  expect(pd.collaborationWorkflow).toContain('for leaders and niuma alike');
+  expect(pd.collaborationWorkflow).toContain('own-words restatement');
+  expect(pd.collaborationWorkflow).toContain('purely informational or unrelated messages');
+  expect(pd.collaborationWorkflow).toContain('working/thinking indicator');
+  expect(pd.collaborationWorkflow).toContain('task-by-task status');
+  expect(pd.collaborationWorkflow).toContain('acceptance Rollup');
 
   // No editable global role prompt fields anywhere in Settings 06.
   await openShell(page, { path: '/settings/prompts' });
@@ -133,11 +142,15 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
   }
   expect(layerOf(leaderPreview, 'persona')?.text).toBe(defaultLeaderTemplate.body);
   expect(layerOf(leaderPreview, 'persona')?.included).toBe(true);
-  // prompt-v6 + prompt-v7 additions are present in the real assembled prompt text too.
+  // prompt-v6 + prompt-v7 + prompt-v8 additions are present in the real
+  // assembled prompt text too.
   expect(leaderPreview.text).toContain('After you give a Brief, let the niuma own it');
   expect(leaderPreview.text).toContain("don't check in repeatedly");
   expect(leaderPreview.text).toContain('different model family');
   expect(leaderPreview.text).toContain('Reply first, then work');
+  expect(leaderPreview.text).toContain('for leaders and niuma alike');
+  expect(leaderPreview.text).toContain('working/thinking indicator');
+  expect(leaderPreview.text).toContain('task-by-task status');
   expect(leaderPreview.text).toContain('room_members');
   expect(leaderPreview.text).toContain('requirement_owner');
   expect(layerOf(leaderPreview, 'skills')?.source).toBe('prompt');

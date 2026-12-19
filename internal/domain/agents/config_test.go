@@ -411,21 +411,38 @@ func TestPermissionModeDefaults(t *testing.T) {
 	}
 }
 
-// TestPromptV7CollaborationGuidance pins prompt-v7: reply first then work,
-// room member awareness + direct peer collaboration, and requirement_owner
-// ownership guidance are in the fixed L0 workflow every role receives, and the
-// working skills carry the role-specific reminders.
-func TestPromptV7CollaborationGuidance(t *testing.T) {
-	if PromptVersion != "prompt-v7" {
-		t.Fatalf("PromptVersion = %q, want prompt-v7", PromptVersion)
+// TestPromptV8CollaborationGuidance pins prompt-v8: ack-first applies to
+// leaders and niuma alike (receipt + own-words restatement + next step before
+// work; no_reply only for purely informational/unrelated messages; the Hub
+// working/thinking indicator is status only and never replaces the receipt);
+// the default Rollup is task-by-task status (an acceptance Rollup snapshot is
+// distinct); prompt-v7's room-member and requirement_owner rules stay intact.
+func TestPromptV8CollaborationGuidance(t *testing.T) {
+	if PromptVersion != "prompt-v8" {
+		t.Fatalf("PromptVersion = %q, want prompt-v8", PromptVersion)
 	}
 	wf := CollaborationWorkflow()
 	for _, want := range []string{
-		"Reply first, then work.",
-		"FIRST send a short visible `room_say` reply in the room",
-		"receipt plus your own-words understanding of the goal and problem",
-		"Do not use `no_reply` to skip an expected receipt",
-		"`no_reply` is only for turns where no outward reply is genuinely expected",
+		"Reply first, then work — for leaders and niuma alike.",
+		"a new request, a Brief or task, a reassignment, a correction, review or acceptance feedback, or a direct question",
+		"as soon as possible first send a short visible `room_say` reply in the current room",
+		"a receipt, your own-words restatement of the goal or question",
+		"and the next step (the Frame when useful)",
+		"Do not silently start, and do not use `no_reply` to skip an expected receipt",
+		"purely informational or unrelated messages",
+		"do not send acknowledgement spam",
+		"working/thinking indicator",
+		"is not a chat message, and does not replace your receipt",
+		"by default a Rollup is **task-by-task status**",
+		"one line per active task or requirement",
+		"An acceptance Rollup for a frozen snapshot is a separate artifact",
+	} {
+		if !strings.Contains(wf, want) {
+			t.Fatalf("CollaborationWorkflow (prompt-v8) missing %q", want)
+		}
+	}
+	// The prompt-v7 room-member + ownership rules must not be weakened.
+	for _, want := range []string{
 		"`room_members`",
 		"`whoami`",
 		"`currentRoomMembers`",
@@ -439,7 +456,17 @@ func TestPromptV7CollaborationGuidance(t *testing.T) {
 		"ask its owner or the boss",
 	} {
 		if !strings.Contains(wf, want) {
-			t.Fatalf("CollaborationWorkflow (prompt-v7) missing %q", want)
+			t.Fatalf("CollaborationWorkflow (prompt-v8) missing prompt-v7 rule %q", want)
+		}
+	}
+	// The old conclusion/options-first Rollup definition conflicted with the
+	// task-by-task default already taught by managing-up/team-delivery/Playbook.
+	for _, banned := range []string{
+		"each Rollup gives the conclusion, the options and trade-off",
+		"a leader's ongoing report to the boss — conclusion, options",
+	} {
+		if strings.Contains(wf, banned) {
+			t.Fatalf("CollaborationWorkflow (prompt-v8) still carries the old Rollup definition %q", banned)
 		}
 	}
 
@@ -448,7 +475,7 @@ func TestPromptV7CollaborationGuidance(t *testing.T) {
 	// only default skill is managing-up.
 	for _, role := range []string{shared.RoleLeader, shared.RoleSecretary, shared.RoleNiuma} {
 		text := FinalInstructionsFor(Effective{Role: role}, SkillModeNative)
-		for _, want := range []string{wf, "Reply first, then work.", "`room_members`", "`requirement_owner`", "currentRoomMembers"} {
+		for _, want := range []string{wf, "Reply first, then work — for leaders and niuma alike.", "`room_members`", "`requirement_owner`", "currentRoomMembers", "task-by-task status"} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("assembled prompt for role %s missing fixed workflow text %q", role, want)
 			}
@@ -463,20 +490,25 @@ func TestPromptV7CollaborationGuidance(t *testing.T) {
 		{"managing-up", []string{
 			"When you can infer a reasonable answer, decide, state assumptions, proceed, and let the user veto; ask only when truly blocked.",
 			"Restate in your own words what you think the user's goals are and what problem they're trying to solve.",
+			"Reply first, then work",
+			"leaders and niuma alike",
+			"working/thinking indicator",
 			"Rollup: task status, not a diary",
+			"task-by-task status",
 		}},
 		{"platform-model", []string{
 			"`room_members`", "`currentRoomMembers`", "`agentId`", "`room_say`",
 			"`requirement_owner`", "`requirement_update`", "`claim`", "`transfer`", "`release`",
-			"in-flight", "重复替换需求", "`no_reply`",
+			"in-flight", "重复替换需求", "`no_reply`", "leader 与 niuma 都一样", "working/thinking",
 		}},
-		{"team-delivery", []string{"`room_members`", "`currentRoomMembers`", "`agentId`", "`room_say`", "`no_reply`", "Rollup 默认按任务状态"}},
-		{"task-framing", []string{"`room_say`", "`no_reply`", "`room_members`", "`whoami`"}},
+		{"team-delivery", []string{"`room_members`", "`currentRoomMembers`", "`agentId`", "`room_say`", "`no_reply`", "Rollup 默认按任务状态", "先回执，再干活", "leader 同样适用", "working/thinking"}},
+		{"task-framing", []string{"`room_say`", "`no_reply`", "`room_members`", "`whoami`", "leaders and niuma alike", "review or acceptance feedback", "working/thinking indicator"}},
+		{"review-practice", []string{"review / acceptance feedback", "`room_say`", "`no_reply`"}},
 	} {
 		_, content := SkillContent(tc.id)
 		for _, want := range tc.want {
 			if !strings.Contains(content, want) {
-				t.Fatalf("builtin %q missing prompt-v7 guidance %q", tc.id, want)
+				t.Fatalf("builtin %q missing prompt-v8 guidance %q", tc.id, want)
 			}
 		}
 	}

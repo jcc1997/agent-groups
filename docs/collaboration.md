@@ -1,6 +1,6 @@
 # 协作指引：角色层、Skills 与术语
 
-Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的指引里。当前实现以 **PromptVersion `prompt-v7`** 为准。
+Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的指引里。当前实现以 **PromptVersion `prompt-v8`** 为准。
 
 ## 1. 固定 L0 → 可编辑 Persona → Skills → hardRules
 
@@ -35,16 +35,16 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 
 **需求归属与 in-flight 保护（2026-12-19 修正）**：`inFlight` **仅**当需求存在 `in_progress` 任务（显式工作标记）；`ownerRunning`（owner agent 正在 running）只作展示/审计信息，**不参与** in-flight 判定、不触发 guard、不锁定归属。`requirement_owner`（`claim`/`transfer`/`release`）规则：**非 in-flight** 时任意 leader 或 secretary 都可变更 owner——leader 的 `claim` 只能归自己，可 `transfer` 给 active 未归档 leader，可 `release`；适用于其他 active leader 的 owner、无主及旧 owner（`left`/`archived`）；无主/旧 owner 即使有旧 `in_progress` 任务也可由 leader `claim` 归自己 / secretary `claim`/`transfer`/`release`。**in-flight 且 owner 是另一位 active leader** 时，非 owner 的 leader/secretary 不能 `claim`/`transfer`/`release`，也不能通过 7 个受 guard 的 MCP 工具（`requirement_owner`、`requirement_update`、`task_create`、`task_update`、`task_status`、`task_assign`、`task_note`）改需求/任务；当前 owner 本人仍可 `release`/`transfer` 自己的需求，其余唯一例外是 Boss 通过 `POST /api/v1/requirements/{id}/owner` 显式覆盖（必填 reason/scope，写审计，不发放绕过 token）；owner 本人及其 task-owning niuma 仍可继续工作。白板写入不在该 guard 范围（仍按既有 board 权限与 `board.*` 审计）。`requirement_update` 不能改 owner：原始参数含 `ownerAgentId`/`owner_agent_id` 时直接 `BAD_ARG` 并提示改用 `requirement_owner` 或 Boss 覆盖（不再静默忽略）；不要为绕过归属/in-flight 规则新建重复替换需求或 cancel 原单。详见 [engineering/requirement-ownership.md](engineering/requirement-ownership.md)。
 
-固定 L0 的协作词汇（[glossary.md](glossary.md)）：**Frame / Brief / Swarm / Handback / Rollup / Playbook**。其中 `Swarm` 是 leader 的并行打法（不是平台工具/对象），`Rollup` 是持续汇报，`Handback` 是 niuma 交付回复（替代旧称 Report）。术语表固定嵌入 L0，不是 skill。
+固定 L0 的协作词汇（[glossary.md](glossary.md)）：**Frame / Brief / Swarm / Handback / Rollup / Playbook**。其中 `Swarm` 是 leader 的并行打法（不是平台工具/对象），`Rollup` 默认是**按任务逐项状态**的持续汇报（验收 Rollup 是冻结快照的另一件产物），`Handback` 是 niuma 交付回复（替代旧称 Report）。术语表固定嵌入 L0，不是 skill。
 
-### prompt-v6（2026-12-17，M10；prompt-v7 沿用）
+### prompt-v6（2026-12-17，M10；prompt-v7/v8 沿用）
 
 在 prompt-v5 术语表之上追加两条 leader 协作规范：
 
 - **Brief 后信任 niuma**：给出 Brief 后让 niuma 自己负责，不反复 check-in、不替它重做；等 **Handback**，再对着 Brief 和证据 review。
 - **跨模型家族校验/审查**：结果需要 review 或验证时，尽量用与作者**不同模型家族**的模型（独立性比模型大小/价格重要；不要求 free/小）；没有别的家族可用时如实说明，并依赖独立证据。
 
-### prompt-v7（2026-12-19，当前）
+### prompt-v7（2026-12-19；prompt-v8 沿用）
 
 在 prompt-v6 之上，固定 L0 `CollaborationWorkflow` 追加三条所有角色共享的规则（leader / secretary / niuma 都会收到）：
 
@@ -56,6 +56,15 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 
 - **Decision first**：`When you can infer a reasonable answer, decide, state assumptions, proceed, and let the user veto; ask only when truly blocked.`
 - **In your own words**：`Restate in your own words what you think the user's goals are and what problem they're trying to solve.`（用于 `/in-your-own-words`，以及新请求/纠正后动手前）。
+
+### prompt-v8（2026-12-19，当前）
+
+在 prompt-v7 之上，固定 L0 `CollaborationWorkflow` 与相关 skills 对齐 H3（接消息先回执 + 干活中 working/thinking 可见）：
+
+- **先回执，再干活——leader 与 niuma 同样适用**：收到需其行动/回应的消息（新请求、Brief/任务、改派、纠正、评审/验收反馈、直接提问）后，尽快先在当前房间 `room_say` 回一条回执 = 收到 + 用自己的话复述理解（own-words / in-your-own-words）+ 下一步（必要时 Frame），然后再创建/启动任务或开工。不得静默开工或滥用 `no_reply`；`no_reply` 只用于纯通知/无关消息，也不为这类消息刷无意义回执。
+- **working/thinking 指示与回执的关系**：agent 开始干活时 Hub 在其当前房间投影其 working/thinking 指示（仅状态，不写 messages/DB 历史）。它只是状态，不是聊天消息，也不能替代回执；回执仍由 prompt 行为保证（Hub 不自动替 agent 发回执）。
+- **Rollup 定义对齐**：固定 L0 与 glossary 的 Rollup 改为与 `managing-up` / `team-delivery` / Playbook 一致——**默认按任务逐项状态**（一行一个任务/需求：名称或短 ID — 状态 — 变化或下一步；再列阻塞与需 Boss 决策），**验收 Rollup** 是冻结快照的另一件产物（按 brief 的 ready / not ready / blocked / cancelled + where/what + commit/preview），不用于日常状态。
+- **Skills 同步**：`managing-up`、`task-framing`、`team-delivery`、`platform-model` 补 leader/niuma 的 ack-first + own-words + next-step 提醒、`no_reply` 边界与 working/thinking 说明；`review-practice` 补 review/验收反馈先回执；`task-execution`、`project-playbook` 检查后无需改动。
 
 **房间成员可见性（`room_members` / `whoami.currentRoomMembers`）**：只读、仅房间成员可查；可选 `roomId`，默认调用方当前房间；未知房间 `NOT_FOUND`、非成员 `FORBIDDEN`；不写审计、不移动 site/cursor。成员含 `role`/`displayName`/`joinedAt`，agent 成员另含 `agentId` 与 `status`（如 `idle`/`running`/`stopped`/`error`/`archived`）；归档成员的成员行保留并标 `archived`，缺失 agent 记录的遗留行标 `left`；boss 行无 `agentId`/`status`。排序确定：`joinedAt` → 角色（boss/leader/secretary/niuma）→ `agentId` → `displayName` → `status`。两视图共用 **4KB/100 行**内联预算（见 [architecture.md](architecture.md) §4），不暴露 token/session/config。
 
@@ -105,7 +114,7 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 ## 6. Playbook、术语与评测
 
 - **Playbook** = 这个项目怎么运转（workflow）：从想法到完成/验收的路径、阶段、分工、交接与决策、检查、工具与质量线；由 `project-playbook` skill 引导团队从真实工作生长、试用、写进项目知识/skills 并修订。
-- 术语定义与关系见 [glossary.md](glossary.md)（`Terms we use`，prompt-v7 固定 L0；术语未变）。
+- 术语定义与关系见 [glossary.md](glossary.md)（`Terms we use`，prompt-v8 固定 L0；Rollup 默认口径已对齐）。
 - **Frame v0** 是内部评测方法（Eval Frame），不进入 agent prompt；它与术语 **Frame**（leader 定框产物）不同名。M10 首轮 SubQ slim pilot 已收尾，裁决 `inconclusive`；boss 已决定暂停 prompt/skill 深度测评，Frame v0 留档为可选方法，后续以真实使用反馈为准。内部评测归档已移出工作树（见 [history.md](history.md)）；后续以真实使用反馈为准。
 
 ## 7. 相关文档

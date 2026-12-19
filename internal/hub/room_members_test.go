@@ -10,11 +10,11 @@ import (
 	"agent-groups/internal/domain/shared"
 )
 
-// TestMcpRoomMembersWhoamiAndPromptV7 covers room_members over the real MCP
+// TestMcpRoomMembersWhoamiAndPromptV8 covers room_members over the real MCP
 // HTTP endpoint / tools/list, whoami.currentRoomMembers equality, membership
-// authorization, unknown rooms, read-only behavior, and prompt-v7 previews for
+// authorization, unknown rooms, read-only behavior, and prompt-v8 previews for
 // leader + secretary.
-func TestMcpRoomMembersWhoamiAndPromptV7(t *testing.T) {
+func TestMcpRoomMembersWhoamiAndPromptV8(t *testing.T) {
 	env := newTestEnv(t)
 	leaderID, token, roomID := env.createLeader("HTTP Room Leader", "fake", "")
 	_, _, otherRoom := env.createLeader("HTTP Other Leader", "fake", "")
@@ -149,12 +149,14 @@ func TestMcpRoomMembersWhoamiAndPromptV7(t *testing.T) {
 		t.Fatalf("leader prompt-preview status=%d body=%v", status, body)
 	}
 	pd := body["data"].(map[string]any)
-	if pd["promptVersion"] != "prompt-v7" {
-		t.Fatalf("leader promptVersion = %v, want prompt-v7", pd["promptVersion"])
+	if pd["promptVersion"] != "prompt-v8" {
+		t.Fatalf("leader promptVersion = %v, want prompt-v8", pd["promptVersion"])
 	}
 	previewText, _ := pd["text"].(string)
 	for _, want := range []string{
-		"Reply first, then work.",
+		"Reply first, then work — for leaders and niuma alike.",
+		"working/thinking indicator",
+		"task-by-task status",
 		"`room_members`",
 		"`currentRoomMembers`",
 		"`requirement_owner`",
@@ -196,12 +198,14 @@ func TestMcpRoomMembersWhoamiAndPromptV7(t *testing.T) {
 		t.Fatalf("secretary prompt-preview status=%d body=%v", status, body)
 	}
 	spd := body["data"].(map[string]any)
-	if spd["promptVersion"] != "prompt-v7" || spd["role"] != shared.RoleSecretary {
+	if spd["promptVersion"] != "prompt-v8" || spd["role"] != shared.RoleSecretary {
 		t.Fatalf("secretary preview header = %v/%v", spd["promptVersion"], spd["role"])
 	}
 	secText, _ := spd["text"].(string)
 	for _, want := range []string{
-		"Reply first, then work.",
+		"Reply first, then work — for leaders and niuma alike.",
+		"working/thinking indicator",
+		"task-by-task status",
 		"`room_members`",
 		"`requirement_owner`",
 		"When you can infer a reasonable answer, decide, state assumptions, proceed, and let the user veto; ask only when truly blocked.",
