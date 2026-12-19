@@ -84,12 +84,13 @@ func (a *App) decorateStoredRequirement(ctx context.Context, req shared.Requirem
 
 // checkRequirementWorkGuard enforces the in-flight protection for project
 // actors (leaders and the secretary) other than the owner: while another
-// active leader owns the requirement and it is in flight (an in_progress task
-// exists or the owner is running), non-owner actors must not change the
-// requirement, create/update its tasks or start new work on it. The owner
-// acting on their own requirement is always allowed; unowned and stale
-// (left/archived owner) requirements are not blocked here; Boss override goes
-// through the Boss HTTP owner endpoint instead of these tools.
+// active leader owns the requirement and it is in flight (at least one
+// in_progress task exists), non-owner actors must not change the requirement,
+// create/update its tasks or start new work on it. ownerRunning is
+// informational only and never triggers this guard. The owner acting on their
+// own requirement is always allowed; unowned and stale (left/archived owner)
+// requirements are not blocked here; Boss override goes through the Boss HTTP
+// owner endpoint instead of these tools.
 func (a *App) checkRequirementWorkGuard(ctx context.Context, q ports.Queries, actor shared.Agent, req shared.Requirement, action string) *shared.Error {
 	if !work.IsProjectActor(actor.Role) {
 		return nil

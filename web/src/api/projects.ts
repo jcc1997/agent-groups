@@ -31,7 +31,9 @@ export function normalizeRequirement(payload: unknown): Requirement {
     : []
   const inFlightTaskCount = pickNumber(record, 'inFlightTaskCount', 'in_flight_task_count') ?? inFlightTaskIds.length
   const ownerRunning = pickBool(record, 'ownerRunning', 'owner_running') ?? false
-  const inFlight = pickBool(record, 'inFlight', 'in_flight') ?? (inFlightTaskCount > 0 || ownerRunning)
+  // inFlight is derived from explicitly marked in_progress work only;
+  // ownerRunning is informational and never makes a requirement in flight.
+  const inFlight = pickBool(record, 'inFlight', 'in_flight') ?? inFlightTaskCount > 0
   return {
     id: pickString(record, 'id', 'requirementId', 'requirement_id') ?? '',
     projectId: pickString(record, 'projectId', 'project_id') ?? '',

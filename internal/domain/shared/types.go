@@ -528,9 +528,10 @@ type Requirement struct {
 	OwnerAgentID string `json:"ownerAgentId"`
 	// Ownership + in-flight projection (derived on read, never persisted):
 	// ownerStatus is active|left|archived|none, ownerName resolves the owner
-	// agent, inFlight is true when an in_progress task exists or the active
-	// owner agent is currently running, and inFlightTask* summarizes the
-	// in_progress tasks. Kept additive for older clients.
+	// agent, inFlight is true only when an in_progress task exists, and
+	// inFlightTask* summarizes those tasks. ownerRunning reports whether the
+	// active owner agent's runtime status is running; it is informational only
+	// and never makes inFlight true. Kept additive for older clients.
 	OwnerStatus       string   `json:"ownerStatus,omitempty"`
 	OwnerName         string   `json:"ownerName,omitempty"`
 	OwnerRunning      bool     `json:"ownerRunning"`

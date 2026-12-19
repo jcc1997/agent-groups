@@ -177,19 +177,24 @@ func TestRequirementInFlightGuardOnWorkTools(t *testing.T) {
 		t.Fatalf("niuma owner task_update: %v", toolErr)
 	}
 
-	// Owner currently running (no in-progress task on this requirement) is
-	// also protected, and names that reason.
+	// Owner currently running WITHOUT an in-progress task is NOT in flight:
+	// ownerRunning is informational only and never triggers the guard.
 	reqRun := f.createOwned(f.leaderA, "running-only")
 	if err := f.env.store.UpdateAgentStatus(f.ctx, f.leaderA, shared.AgentRunning, "sess-guard", nowString()); err != nil {
 		t.Fatalf("set leader A running: %v", err)
 	}
-	_, toolErr = f.env.callTool(f.leaderB, "task_create", map[string]any{"requirementId": reqRun, "title": "new work"})
-	requireOwnerProtectedError(t, toolErr, reqRun, f.leaderA, f.nameA, "task_create", nil, true)
-	if got := f.taskCount(reqRun); got != 0 {
-		t.Fatalf("blocked task_create on running owner added tasks: %d", got)
+	assertOwnerProjection(t, f.readReq(f.leaderA, reqRun), "active", f.nameA, true, false, 0, nil)
+	if _, toolErr := f.env.callTool(f.leaderB, "task_create", map[string]any{"requirementId": reqRun, "title": "work on running owner"}); toolErr != nil {
+		t.Fatalf("task_create with ownerRunning only: %v", toolErr)
 	}
-	if _, toolErr := f.env.callTool(f.leaderA, "task_create", map[string]any{"requirementId": reqRun, "title": "owner work"}); toolErr != nil {
-		t.Fatalf("owner task_create while running: %v", toolErr)
+	if _, toolErr := f.env.callTool(f.leaderB, "requirement_update", map[string]any{"requirementId": reqRun, "title": "running-only edited"}); toolErr != nil {
+		t.Fatalf("requirement_update with ownerRunning only: %v", toolErr)
+	}
+	if _, toolErr := f.owner(f.leaderB, reqRun, "claim", "", "owner is only running, not marked working"); toolErr != nil {
+		t.Fatalf("leader claim with ownerRunning only: %v", toolErr)
+	}
+	if got := f.stored(reqRun); got.OwnerAgentID != f.leaderB {
+		t.Fatalf("claim with ownerRunning only owner = %q, want %q", got.OwnerAgentID, f.leaderB)
 	}
 	if err := f.env.store.UpdateAgentStatus(f.ctx, f.leaderA, shared.AgentIdle, "sess-guard", nowString()); err != nil {
 		t.Fatalf("reset leader A idle: %v", err)

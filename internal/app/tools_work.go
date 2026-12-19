@@ -40,7 +40,7 @@ func registerWorkTools() {
 		},"required":["projectId","title"],"additionalProperties":false}`, toolRequirementCreate)
 	registerTool("requirement_read", "读取需求详情（含任务列表）。", `{
 		"type":"object","properties":{"requirementId":{"type":"string"}},"required":["requirementId"],"additionalProperties":false}`, toolRequirementRead)
-	registerTool("requirement_update", "更新需求（leader/secretary）。", `{
+	registerTool("requirement_update", "更新需求（leader/secretary）。不能修改 owner/ownerAgentId；归属变更请用 requirement_owner（claim/transfer/release）或 Boss HTTP 覆盖。", `{
 		"type":"object","properties":{
 			"requirementId":{"type":"string"},
 			"title":{"type":"string"},
@@ -49,7 +49,7 @@ func registerWorkTools() {
 			"constraints":{"type":"string"},
 			"status":{"type":"string","enum":["draft","open","accepting","accepted","rejected","closed","cancelled"]}
 		},"required":["requirementId"],"additionalProperties":false}`, toolRequirementUpdate)
-	registerTool("requirement_owner", "需求归属管理（leader/secretary）：claim=认领（leader 只能认领无主或原 owner 已离开/已归档的需求且归自己；secretary 可为指定 active leader 认领/接管）；transfer=转给另一个 active leader；release=释放为无主。其他 active leader 正在处理（in-flight：有 in_progress 任务或 owner 运行中）的需求会被拒绝，需 Boss 通过 POST /api/v1/requirements/{id}/owner 显式覆盖并记录 reason/scope。", `{
+	registerTool("requirement_owner", "需求归属管理（leader/secretary）。inFlight 仅指有 in_progress 任务（ownerRunning 只是运行状态信息，不锁定归属）。未 in-flight（无 in_progress 任务）时，任何 leader/secretary 都可以改 owner：leader 可 claim 归自己、transfer 给在职 leader、release 置空；secretary 可 claim（须指定在职 leader）/transfer/release；目标是 active 且未归档的 leader。另一 active leader 拥有且 in-flight（有 in_progress 任务）时，非 owner 的 leader/secretary 不能 claim/transfer/release（requirement_update 与 task_* 也会被守卫拒绝），需 owner 本人或 Boss 通过 POST /api/v1/requirements/{id}/owner 显式覆盖（必填 reason/scope，写审计）；无主/旧 owner 且有 in_progress 任务仍可 claim。", `{
 		"type":"object","properties":{
 			"requirementId":{"type":"string"},
 			"action":{"type":"string","enum":["claim","transfer","release"]},
@@ -492,6 +492,12 @@ func toolRequirementRead(ctx context.Context, a *App, agentID string, raw json.R
 }
 
 func toolRequirementUpdate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	// requirement_update must not silently ignore an ownership field: owner
+	// changes use requirement_owner (claim|transfer|release) or the Boss HTTP
+	// override. Reject before any read/write/audit so nothing is mutated.
+	if key, ok := requirementUpdateOwnerArg(raw); ok {
+		return nil, requirementUpdateOwnerArgError(key, requirementUpdateRequirementID(raw))
+	}
 	var args struct {
 		RequirementID string  `json:"requirementId"`
 		Title         *string `json:"title"`
@@ -556,6 +562,44 @@ func toolRequirementUpdate(ctx context.Context, a *App, agentID string, raw json
 		return nil, internal(derr)
 	}
 	return decorated, nil
+}
+
+// requirementUpdateOwnerArg reports whether the raw requirement_update
+// arguments carry an ownership key (ownerAgentId / owner_agent_id, any
+// casing). Such an argument used to be silently ignored; it now fails with
+// BAD_ARG pointing at requirement_owner or the Boss override.
+func requirementUpdateOwnerArg(raw json.RawMessage) (string, bool) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return "", false // decodeArgs reports the malformed JSON
+	}
+	for key := range fields {
+		if strings.EqualFold(strings.ReplaceAll(key, "_", ""), "owneragentid") {
+			return key, true
+		}
+	}
+	return "", false
+}
+
+func requirementUpdateRequirementID(raw json.RawMessage) string {
+	var fields struct {
+		RequirementID string `json:"requirementId"`
+	}
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(fields.RequirementID)
+}
+
+func requirementUpdateOwnerArgError(key, requirementID string) *shared.Error {
+	overridePath := "POST /api/v1/requirements/" + requirementID + "/owner"
+	if requirementID == "" {
+		overridePath = "POST /api/v1/requirements/{id}/owner"
+	}
+	hint := "use requirement_owner with action claim|transfer|release (for leaders/secretary; allowed when the requirement has no in_progress task), or ask Boss to override via " +
+		overridePath + " with {\"ownerAgentId\":\"<active leader id, or empty to release>\",\"reason\":\"...\",\"scope\":\"...\"} (Boss token)"
+	return shared.BadArg("requirement_update cannot change ownership (" + key + "); owner changes use requirement_owner (claim|transfer|release) or the Boss override").
+		WithHint(hint)
 }
 
 // ----- task tools -----
