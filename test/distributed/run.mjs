@@ -407,7 +407,10 @@ async function joinOfflineNode3() {
 
 async function joinAndRunNode4NoFake() {
   // Node 4 is online but runs WITHOUT AG_E2E_FAKE_RUNTIME, so its advertised
-  // capabilities never include the fake runtime → start must return RUNTIME_UNAVAILABLE.
+  // capabilities never include the fake runtime. Under the current fail-fast
+  // contract, creating an agent with the fake runtime on node4 is rejected at
+  // creation with 503 RUNTIME_UNAVAILABLE (no agent left behind); node4 stays
+  // online for the later flows.
   const noFakeEnv = childEnv();
   delete noFakeEnv.AG_E2E_FAKE_RUNTIME;
   noFakeEnv.AG_NODE_WORKSPACE_ROOT = dirs.node4Ws;
