@@ -82,7 +82,7 @@ Hub 需求保存目标、边界、决策、状态和验收结论。先查重，�
 - **Handback 必达 Leader**：**Hub m14fix8 起** office 中由 niuma 成员发出的消息（含 `mentions=[]` 的 Handback）由 Hub 可靠投递给该 office 的 Leader 并唤醒（不受 Leader 当前 site 影响；不改 site、不新增成员/角色；合批/去重/seq/ACK/replay 沿用）。**不再需要 `@Leader` 兜底**；`@Leader` 可保留为提醒，但不是送达前提。未 flush 批次遇 site 变化不丢；仅旧 site 消息及该批次 `system`/notice 标记沿用旧 `dropAgent` 语义丢弃（pending notices 仍由投递刷新从 DB 重载）。archived/stopped leader 仍由终态路径失败（`agent is archived/stopped`，无发送/唤醒），不改变角色边界。若 Leader idle 仍长时间无投递/唤醒，按事故核对 delivery 与节点通知，不要假设 Handback 没发。
 - **验收前必须有 PR + 同 SHA 证据**：`acceptance_submit` 前必须已 push 远端分支并开 PR（PR 链接写进 task/验收证据），并在**确切的同一个提交 SHA** 上给出适用检查结果：`make check`、Web 改动 `pnpm test:unit`/`pnpm typecheck`、UI/流程 `make e2e`。只交本地分支、未 push、无 PR 或“未验证”不得提交验收；缺一项先补齐。Boss 若明确豁免，必须记录原因/范围；不得默认绕过。Hub 的 `acceptance_submit` 硬校验落地前，Leader 按本段自查、复核人核对后再交。
 - **验收后自动收尾**：需求 `accepted` 后负责 Leader 不等 Boss 催，自动完成 rebase 最新 main → 重跑受影响检查 → 合并 PR → 汇报合并 SHA/部署需求；需部署时按第 7 节取得 Boss 授权。验收通过只代表代码/证据通过，不等于生产已上线。合并前若 main 有他人未合改动，先确认冲突风险。
-- **验收入口过渡**：在“验收卡即待办、取消独立验收 room”落地前，Boss 可从 `/leaders/<leaderId>/acceptance` 直链进入验收；验收 room 的入口缺失是平台缺陷，不改变验收责任/SLA。
+- **验收入口（2026-12-19 晚 H4 后）**：Boss 在 `/acceptances`「待验收」列表直接通过/打回/标记替代（`POST /api/v1/acceptances/{id}/approve|reject|supersede`）；Leader 页面是单一 Leader 房间，不再有 `Leader 房间 / 验收` tabs 或验收房入口；旧 `/leaders/<leaderId>/acceptance`（含 `?room=`）与 `/rooms/acceptance/:id` 重定向到 Leader 直聊。验收责任/证据标准、验收记录与审计不变；历史验收房只作记录，不再有 UI 入口。
 
 ### 验收交付标准（2026-12-19 补；沿用现有验收卡，不加 Hub 字段或强制校验）
 
