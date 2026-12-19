@@ -30,7 +30,26 @@ const (
 	// knowledge_read adds after rendering: `,"root":"project"` is 17 bytes,
 	// the largest of the three roots.
 	knowledgeReadRootReserve = 20
+	// memberViewInlineBytes is the larger inline budget for the two member
+	// views (whoami, room_members). A normal leader room (boss + leader +
+	// secretary) or office (leader + up to 20 niuma) would otherwise exceed
+	// the generic 1KB cap; these compact read-only views are the primary
+	// identity/coordination surface, and whoami's long-standing inline keys
+	// must stay directly readable for backwards compatibility. Larger rooms
+	// still spill to node-local tmp under the same envelope policy.
+	memberViewInlineBytes = 4096
 )
+
+// toolInlineByteBudget returns the inline byte cap for one tool. Every tool
+// keeps the D3 §2.2 1KB default except the two bounded member views.
+func toolInlineByteBudget(tool string) int {
+	switch tool {
+	case "whoami", "room_members":
+		return memberViewInlineBytes
+	default:
+		return maxInlineBytes
+	}
+}
 
 func registerKnowledgeTools() {
 	registerTool("kb_search", "检索项目知识库（FTS5 派生索引；2 字查询走 LIKE 兜底）。", `{
@@ -516,8 +535,9 @@ func (a *App) materializeOutput(agentID, tool, content string) (map[string]any, 
 	}, nil
 }
 
-// limitToolResult enforces the D3 §2.2 inline cap (1KB or 100 lines) for every
-// MCP tool result. In node execution mode (production) an oversized payload is
+// limitToolResult enforces the D3 §2.2 inline cap (1KB or 100 lines, except the
+// 4KB budget for the compact whoami/room_members member views) for every MCP
+// tool result. In node execution mode (production) an oversized payload is
 // relayed over the authenticated Hub↔Node channel and persisted to the owning
 // agent's node-local tmp; the handler returns the compact envelope
 // {truncated,tmpDir,file,bytes,lines,tool,preview,hint} pointing at that
@@ -536,8 +556,13 @@ func (a *App) limitToolResult(ctx context.Context, agentID, tool string, data an
 		return data
 	}
 	lines := toolResultLines(data, raw)
-	if len(raw) <= maxInlineBytes && lines <= maxInlineLines {
+	budget := toolInlineByteBudget(tool)
+	if len(raw) <= budget && lines <= maxInlineLines {
 		return data
+	}
+	budgetLabel := "1KB"
+	if budget != maxInlineBytes {
+		budgetLabel = fmt.Sprintf("%dKB", budget/1024)
 	}
 	preview := truncateUTF8(string(raw), maxPreviewBytes)
 	if a.nodeExecution {
@@ -557,7 +582,7 @@ func (a *App) limitToolResult(ctx context.Context, agentID, tool string, data an
 			"lines":     lines,
 			"tool":      tool,
 			"preview":   preview,
-			"hint": "结果超过内联上限（1KB/100 行），preview 为开头片段；完整 JSON 已写入执行该 agent 的节点本地 tmpDir/" +
+			"hint": "结果超过内联上限（" + budgetLabel + "/100 行），preview 为开头片段；完整 JSON 已写入执行该 agent 的节点本地 tmpDir/" +
 				res.File + "，可在该节点用 read/bash 直接读取：" + filepath.Join(res.TmpDir, res.File),
 		}
 	}
@@ -571,7 +596,7 @@ func (a *App) limitToolResult(ctx context.Context, agentID, tool string, data an
 	out["tool"] = tool
 	out["preview"] = preview
 	file, _ := out["file"].(string)
-	out["hint"] = "结果超过内联上限（1KB/100 行），preview 为开头片段；完整 JSON 已保存到 tmpDir/" + file + "，可用 read/bash 读取"
+	out["hint"] = "结果超过内联上限（" + budgetLabel + "/100 行），preview 为开头片段；完整 JSON 已保存到 tmpDir/" + file + "，可用 read/bash 读取"
 	return out
 }
 

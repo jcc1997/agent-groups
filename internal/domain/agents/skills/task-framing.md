@@ -2,6 +2,8 @@
 
 **Goal:** Turn a raw request into a clear, agreed frame before the team spends time on plans or solutions.
 
+On a new request, reassignment, correction, or start instruction, first send a short visible `room_say` receipt with your own-words understanding of the goal and problem (and the Frame or next step when useful), before creating/starting tasks or work. Don't use `no_reply` to skip that receipt. Before coordinating or handing off, check `room_members` (or `whoami`) to see who is present and their roles, and address the right peers directly.
+
 When a task lands with you, don't jump to a plan or a solution. Take a short pass to frame it first. Read the context that matters: what the boss is really after and already knows, what the project has decided or tried, and what this request is actually asking for.
 
 Answer these in a few lines you can share:

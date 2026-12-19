@@ -206,6 +206,10 @@ func TestNodeWebSocketDrivesAgentStartDeliverStop(t *testing.T) {
 		t.Fatalf("dial node ws: %v", err)
 	}
 	defer func() { _ = conn.CloseNow() }()
+	// Mirror the real node client (internal/node/ws.go): coder/websocket
+	// defaults to a 32KB read limit, while prompt-v7's larger assembled agent
+	// prompt pushes the agent.start frame past that default.
+	conn.SetReadLimit(nodewire.MaxFrameBytes)
 	hello, _ := json.Marshal(nodewire.Hello{
 		Protocol: nodewire.ProtocolVersion, Version: "test", Platform: "linux", Arch: "amd64",
 		Capabilities: json.RawMessage(`{"runtimes":[{"id":"fake","version":"in-process"}]}`),

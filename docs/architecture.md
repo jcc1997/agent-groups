@@ -6,7 +6,7 @@
 
 ```mermaid
 flowchart LR
-  Boss["Boss 浏览器"] -->|HTTP / SSE / 一次性 token| Hub["Hub（控制面）<br/>HTTP API · MCP 66 工具 · SQLite · 自动 git"]
+  Boss["Boss 浏览器"] -->|HTTP / SSE / 一次性 token| Hub["Hub（控制面）<br/>HTTP API · MCP 67 工具 · SQLite · 自动 git"]
   Hub -->|WSS · join token · NodeBroker| N1["Node A（执行面）"]
   Hub -->|WSS| N2["Node B（远程 Linux/macOS）"]
   N1 --> A1["agent 进程 / 常驻 driver<br/>Claude · Codex · Pi · DSH · OpenCode"]
@@ -15,7 +15,7 @@ flowchart LR
 ```
 
 - **单二进制**：`agent-groups`（`hub` 为默认子命令；`node` 子命令运行执行节点）。同一台机器上 Hub 会自动拉起一个本机 Node；也可以把 Node 部署到别的机器（见 [guide/distributed-node.md](guide/distributed-node.md)）。
-- **Hub = 控制面**：HTTP/JSON API、SSE 事件、Web UI（`go:embed` 构建产物）、MCP endpoint（66 个工具）、SQLite、文件型数据与自动 git、审计、投递（delivery）与 outbox、NodeBroker。
+- **Hub = 控制面**：HTTP/JSON API、SSE 事件、Web UI（`go:embed` 构建产物）、MCP endpoint（67 个工具）、SQLite、文件型数据与自动 git、审计、投递（delivery）与 outbox、NodeBroker。
 - **Node = 执行面**：拉起/管理各 agent 的 runtime 进程（或常驻连接）、per-agent workspace、session/状态、MCP/指令注入、取消/超时/重启；通过 WSS 与 Hub 通信，使用一次性 join token 加入并受 ownership fence / 撤销约束。
 - **Runtime 接入标准**：所有 runtime 均为 **per-agent 常驻 driver**；不接受 one-shot CLI，也不保留 one-shot fallback。当前 Claude/Codex/DSH/OpenCode 已符合常驻标准（OpenCode 于 M10 完成整改：`opencode serve --stdio`，`opencode run` 路径已删除、不保留 fallback；Pi 已接入常驻 driver、真机回合尚未补齐验收）。详见 [runtime-integration-standard.md](runtime-integration-standard.md) 与 [runtime.md](runtime.md)。
 - **无云依赖**：数据、日志、自动 git 留在本机；默认只监听 `127.0.0.1:4517`。
@@ -36,7 +36,7 @@ flowchart LR
 - **角色**：boss（人）；`secretary`（全局唯一，低自主助理/文书）；`leader`（项目结果负责人，带 niuma）；`niuma`（执行者）。角色层见 [collaboration.md](collaboration.md)。
 - **房间 kind**（代码常量）：`boss`（boss room/秘书）、`leader`（leader 直聊）、`office`（leader 与 niuma 共享办公室，boss/secretary 不可见）、`meeting`、`acceptance`。消息与卡片都落在房间时间线（**cards-as-messages**）；已取消独立 `todos` 域/表。
 - **需求/任务/验收**：requirement 是工作对象；task 可依赖、可分配；acceptance 为验收门，需求只能通过验收关闭（不是改终态）。验收、裁决、审批以卡片消息呈现。
-- **需求 owner 生命周期与 in-flight 保护**：requirement 的 owner 仍以 `requirements.owner_agent_id` 为唯一事实（无新表）；读路径派生 `ownerStatus`（active/left/archived/none）、`ownerName`、`inFlight`（任一 `in_progress` 任务或 owner 正在运行）与 in-flight 任务明细。leader/secretary 通过 MCP `requirement_owner` 认领/转移/释放；其他 active leader 的 in-flight 需求对非 Boss 操作者的归属操作及 7 个 MCP 工具（`requirement_owner` / `requirement_update` / `task_*`）拒绝并给出可执行错误（白板写入不在 guard 范围；owner 本人与其授权 niuma 仍可工作）；Boss 通过 `POST /api/v1/requirements/{id}/owner` 显式覆盖（必填 reason/scope、写审计、不发放绕过 token），`GET /api/v1/requirements/{id}/owner/audits` 可读归属审计。规则、权限矩阵与 UI 见 [engineering/requirement-ownership.md](engineering/requirement-ownership.md)。
+- **需求 owner 生命周期与 in-flight 保护**：requirement 的 owner 仍以 `requirements.owner_agent_id` 为唯一事实（无新表）；读路径派生 `ownerStatus`（active/left/archived/none）、`ownerName`、`inFlight`（**仅**当存在 `in_progress` 任务；无任务或仅 backlog/blocked/done/cancelled 时为 false）、`ownerRunning`（owner agent 当前是否 running；仅展示/审计信息，**不参与** in-flight 判定、不触发 guard、不锁定归属）与 in-flight 任务明细。leader/secretary 通过 MCP `requirement_owner` 完成 `claim`/`transfer`/`release`：**非 in-flight** 时任意 leader 或 secretary 均可改 owner（leader `claim` 仅归自己，可 `transfer` 给 active 未归档 leader / `release`；含其他 active leader 的 owner、无主、旧 owner `left`/`archived`）；in-flight 且 owner 是另一位 active leader 时仅 owner 本人（`release`/`transfer`）或 Boss 通过 `POST /api/v1/requirements/{id}/owner` 显式覆盖（必填 reason/scope、写审计、不发放绕过 token）；非 owner 的 leader/secretary 对 7 个受 guard 的 MCP 工具（`requirement_owner` / `requirement_update` / `task_*`）的调用被拒并给出可执行错误（白板写入不在 guard 范围；owner 本人与其授权 niuma 仍可工作）。`requirement_update` 不能改 owner（原始参数含 `ownerAgentId`/`owner_agent_id` → `BAD_ARG`，提示用 `requirement_owner` 或 Boss 覆盖）；不得为绕过归属/in-flight 规则新建重复替换需求或 cancel 原单。`GET /api/v1/requirements/{id}/owner/audits` 可读归属审计。规则、权限矩阵与 UI 见 [engineering/requirement-ownership.md](engineering/requirement-ownership.md)。
 - **会议**：request → confirm → 进行中 → close；会议有 board / chat；成员经 `meeting_participants` 管理。
 - **Site**：`agent_sites` 记录 agent 当前所在房间/presence；`site=currentRoomId` 影响投递边界；boss 可签发/切换 site。**Office 例外**：niuma 在 office 发言（如 `mentions=[]` 的 Handback）必须投递给该 office 的 leader，即使 leader 当前 site 在其他房间；不移动 leader site、不新增成员、不扩散到非 office 房间或无关成员（见 [collaboration.md](collaboration.md)）。
 - **Knowledge**：
@@ -49,9 +49,10 @@ flowchart LR
 
 ## 4. MCP 与工具
 
-- Hub 内置一个 MCP HTTP endpoint（不是独立进程），**66 个工具**按 actor 权限过滤/校验；工具覆盖 room 读写与回复、agent 管理、worker（niuma）管理、task/requirement/acceptance、requirement ownership（`requirement_owner`）、knowledge/kb/board、meeting、skill、settings、audit/notice 等。
+- Hub 内置一个 MCP HTTP endpoint（不是独立进程），**67 个工具**按 actor 权限过滤/校验；工具覆盖 room 读写、成员查询与回复、agent 管理、worker（niuma）管理、task/requirement/acceptance、requirement ownership（`requirement_owner`）、knowledge/kb/board、meeting、skill、settings、audit/notice 等。
 - Agent token（`agb_...` 风格）由平台在创建 agent 时生成并注入 runtime 环境变量；token 不进日志/config/自动 git。工具调用按 actor 身份鉴权，参数不信任调用方伪造 actor。
-- 主要工具族示例：`whoami`、`room_say`/`room_read`/`room_enter`、`agent_*`、`worker_*`、`task_*`、`requirement_*`、`acceptance_submit`、`knowledge_*`、`kb_*`、`page_*`/`block_*`、`meeting_*`、`skill_*`、`settings_*`、`project_*`。
+- 主要工具族示例：`whoami`、`room_members`、`room_say`/`room_read`/`room_enter`、`agent_*`、`worker_*`、`task_*`、`requirement_*`、`acceptance_submit`、`knowledge_*`、`kb_*`、`page_*`/`block_*`、`meeting_*`、`skill_*`、`settings_*`、`project_*`。
+- **房间成员可见性**：MCP `room_members`（可选 `roomId`，默认调用方当前房间；仅房间成员可查，未知房间 `NOT_FOUND`、非成员 `FORBIDDEN`；只读、不写审计）与 `whoami.currentRoomMembers` 返回同一紧凑成员视图：`role`、`displayName`、`joinedAt`，agent 成员另含 `agentId` 与 `status`（agent 生命周期状态，如 `idle`/`running`/`stopped`/`error`/`archived`；归档成员的 `room_members` 行保留并显示 `archived`，缺失 agent 记录的遗留行显示 `left`；boss 行无 `agentId`/`status`）。顺序固定为 `joinedAt`→角色（boss/leader/secretary/niuma）→`agentId`→`displayName`→`status`；不返回 token、session、config 等。两成员视图共用 **4KB/100 行**内联预算（普通房间保持内联、`whoami` 旧字段向后兼容）；其他 MCP 结果仍为 1KB/100 行，超限按既有策略写节点本地 tmp 并返回 envelope。
 - DSH 由 Hub 的 Unix socket + DSH Host 插件连接；其他 runtime 通过 Node driver 启动并注入 MCP 配置。
 
 ## 5. 投递、节点与恢复
