@@ -11,14 +11,14 @@ Boss 让我接手 Agent Groups，按 [BIBLE](../../BIBLE.md) 和[当前战略](.
 
 **接管登记**：2026-12-20 00:01 CST（UTC+8）。触发方式 = 事件（三轮结果 / 关键实验失败）或最晚 **2026-12-27 00:01 CST**（接管满七天），以最早者为准；下一动作与检查条件见 §4。本会话不假设后台唤醒，也没有 Hub 定时调度入口，明确告知 Boss。
 
-## 2. 现场（只读核对，00:02–00:16 CST）
+## 2. 现场（只读核对，00:02–00:11 CST）
 
 | 项 | 观察 | 来源 / 限制 |
 |---|---|---|
 | 仓库 | `main` = `56e905d` = `origin/main`，工作区干净；开放 PR 0；最近合并 #27 `b0569ae`、#28 `3d3b029`、#29 `646547b` | `git`、`gh pr list/view` |
 | 生产 | `GET /api/v1/health` → 200，`v1.0.1-m14fix13`，`started_at=2026-12-19T14:28:35Z` | 未认证只读探活 |
-| 线上记录（00:15 CST 只读直查 `hub.db`） | requirements 55 = 8 accepted / 18 cancelled / **29 open**（25 无主、4 属 sunny-hana）；tasks 13 = 10 done / 1 cancelled / **1 backlog**（`task_20261218T163316_6465b158`，owner sunny-hana）/ **1 in_progress**（`task_20261218T043851_37056bd7`，无主，挂 `req_20261217T134405_a2d7f4e6`，最后更新 12-18 13:43Z）；acceptances 11 = 8 accepted / 3 superseded / **0 submitted**；deliveries 214 applied / 58 failed，最后一条 13:15:59Z；messages 最后一条 13:15:58Z（sunny-hana），**14:00Z 后无消息、无投递**；open rooms：boss 1、leader 2、office 2 | SSH 到生产机 `sqlite3 --readonly`（`mode=ro`），未改任何数据；与 [frame §8](hub-flow-evolution-frame.md) 文档一致 |
-| 团队 / 节点 | DB：`agents` 10 = sunny-hana（leader, idle）、young-zoe（leader, idle）、secretary（idle）、4 niuma stopped、2 niuma archived。本机 node 进程在跑（`--data-dir ~/.agent-groups-node`，连生产）；节点本地 `sunny-hana/state.json`：`processState=sleeping`，最后更新 `2026-12-19T13:26:09Z`（`lastAppliedSeq=59`），其余 7 个目录 stopped（写 `state.json` 的 `updatedAt` 口径） | 只读查询 + 节点状态文件只读；**未唤醒、未重启、未操作任何 agent** |
+| 线上记录（00:10–00:11 CST 只读直查 `hub.db`） | requirements 55 = 8 accepted / 18 cancelled / **29 open**（25 无主、4 属 sunny-hana）；tasks 13 = 10 done / 1 cancelled / **1 backlog**（`task_20261218T163316_6465b158`，owner sunny-hana）/ **1 in_progress**（`task_20261218T043851_37056bd7`，无主，挂 `req_20261217T134405_a2d7f4e6`，最后更新 12-18 13:43Z）；acceptances 11 = 8 accepted / 3 superseded / **0 submitted**；deliveries 214 applied / 58 failed，最后一条 13:15:59Z；messages 最后一条 13:15:58Z（sunny-hana），**14:00Z 后无消息、无投递**；open rooms：boss 1、leader 2、office 2 | SSH 到生产机 `sqlite3 --readonly`（`mode=ro`），未改任何数据；与 [frame §8](hub-flow-evolution-frame.md) 文档一致 |
+| 团队 / 节点 | DB：`agents` 10 = sunny-hana（leader, idle）、young-zoe（leader, idle）、secretary（idle）、5 niuma stopped（cheerful-hugo / fair-emma / fast-diana / nice-ben / noble-david）、2 niuma archived（bright-hugo / honest-victor）。本机 node 进程在跑（`--data-dir ~/.agent-groups-node`，连生产）；节点本地 `sunny-hana/state.json`：`processState=sleeping`，最后更新 `2026-12-19T13:26:09Z`（`lastAppliedSeq=59`），其余 7 个目录 stopped（写 `state.json` 的 `updatedAt` 口径） | 只读查询 + 节点状态文件只读；**未唤醒、未重启、未操作任何 agent** |
 | 入口缺口（已核实） | 只读状态**可以**用 SSH + `sqlite3 --readonly` 核对（本表即如此得来）；但本会话**没有 Hub boss/agent token / agent 身份**：`/api/v1/projects` 401，不能读认证 API、`room_say`、认领需求、提交验收 | 写操作入口的最小缺口 = 一个 Hub 身份/token + 需求归属；不自行借用他人 token |
 | 基线检查 | `make check` → `PR gate OK`；`cd web && pnpm test:unit` → **8 files / 64 tests passed**（gate 目前不跑它们，见 §4） | 00:04–00:07 CST |
 
@@ -43,7 +43,7 @@ Boss 让我接手 Agent Groups，按 [BIBLE](../../BIBLE.md) 和[当前战略](.
 - **时间范围**：2026-12-19 11:23Z–14:31Z 交付；14:31Z–16:01Z 无主等待；16:01Z 新 Leader 接管。
 - **目标及来源**：[CP0](../checkpoints/000-baseline.md) 八维现状 + [战略](../strategy.md) 三轮。本阶段的定义是「证明 Leader 能持续经营」，不是完成某个功能清单。
 - **当前版本**：仓库 `56e905d`；生产 `v1.0.1-m14fix13`（14:28:35Z 启动）。生产之上没有已授权的本会话部署。
-- **承诺 / 在途（00:15 CST 直查确认）**：H1/H2/H3/P1/H4 五条已交付、open 等 Boss 验收；29 条 open 需求（25 无主、4 属 sunny-hana）；2 条非终态任务——`task_20261218T043851_37056bd7` in_progress 无主（挂 `req_20261217T134405_a2d7f4e6`，12-18 13:43Z 后未动，约 34h 无主等待）与 `task_20261218T163316_6465b158` backlog（owner sunny-hana，挂 `req_20261218T035729_dc55f5fb`）；0 条待验收（submitted）、0 条 pending delivery。真实使用回看（H3/P1、H4 上线 ≥24h 后）待做——部署后无消息/投递。
+- **承诺 / 在途（00:10–00:11 CST 直查确认）**：H1/H2/H3/P1/H4 五条已交付、open 等 Boss 验收；29 条 open 需求（25 无主、4 属 sunny-hana）；2 条非终态任务——`task_20261218T043851_37056bd7` in_progress 无主（挂 `req_20261217T134405_a2d7f4e6`，12-18 13:43Z 后未动，约 34h 无主等待）与 `task_20261218T163316_6465b158` backlog（owner sunny-hana，挂 `req_20261218T035729_dc55f5fb`）；0 条待验收（submitted）、0 条 pending delivery。真实使用回看（H3/P1、H4 上线 ≥24h 后）待做——部署后无消息/投递。
 - **最重要的差距**：① 交付结束没有「下一动作 + 触发事件 + 失联替代路径」的默认记录，下一轮启动要靠 Boss（本轮暴露）；② 验证入口不成体系：`make check` 不跑 64 个 Web 单测、无 PR CI（只有 release workflow）、验证步骤散落、未做 flake 统计（[improvement-plan](improvement-plan.md) G1/G3 仍未做）；③ 29 条 open 无主需求 + 1 条 30h+ 无主 in_progress 任务尚无认领人（有 Hub 写入口的人可处理）。
 - **首选动作（按序）**：
   1. 本记录 + 用全新上下文验证「只凭权威记录能否接续」（第 1 轮交付）。
@@ -73,7 +73,7 @@ Boss 让我接手 Agent Groups，按 [BIBLE](../../BIBLE.md) 和[当前战略](.
 - **事故（我的操作失误，不是产品缺陷）**：00:03–00:04 CST 我误把 `./bin/agent-groups` 直接跑在前台（没带 `--data-dir`），它用默认目录 `~/.agent-groups` 初始化了一套新实例（该目录此前不存在/为空；创建了 `config.toml`、`hub.db`、`.git/`、`logs/`、`obs/`，时间戳 2026-12-20 00:03–00:04），约一分钟后被我终止，无残留进程。没有读取或写入任何已有的正式数据，也没有连接/修改生产。按 AGENTS.md「未经 Boss 明确确认不得操作 `~/.agent-groups`」，我**没有自行删除**。
 - **请 Boss 决定**：① 这套意外新建的 `~/.agent-groups` 内容是否可以删除（或保留由你处理）？② 是否给我（新 Leader）一个 Hub 入口/身份以便回房间回执、读实时队列、接需求与提交验收；若暂不提供，我继续只做仓库侧工作并在记录中标注入口缺口。③ 暂无其他需要你决定的事项。
 
-## 7. 接续验证结果与 Issue 登记（2026-12-20 00:30 CST）
+## 7. 接续验证结果与 Issue 登记（2026-12-20 00:15 CST）
 
 ### 7.1 独立读者（全新上下文，只读）反馈
 
@@ -86,7 +86,7 @@ Boss 让我接手 Agent Groups，按 [BIBLE](../../BIBLE.md) 和[当前战略](.
   3. 第 2 轮无 Issue ID / owner；路线没安排「团队自主发现的 Issue」→ 本节登记 Issue 与 owner（仓库暂存，见 7.2），并把第 2/3 轮与 Issue 绑定。
   4. 「读者说出下一步与本文一致」只是复述一致，不等于实际交付 → 验证判定改为「读者独立写出判断 + 指出缺口被修回」，并明示**仅复述一致不算完整接续，实际交付由第 3 轮换手证明**。
   5. 边界声明与事故矛盾 → 已改为「边界意图 + 实际发生一次意外新建（§6）」。
-  6. 他读到的是 `f85e83e`（未含我 00:15 的只读线上核对）→ 已在 `393c303` 补上并保留两条提交，读者意见针对旧快照，仍有效。
+  6. 他读到的是 `f85e83e`（未含我 00:11 的只读线上核对）→ 已在 `393c303` 补上并保留两条提交，读者意见针对旧快照，仍有效。
 
 **这不算「接续成立」的终点**：它验证了「只凭记录能恢复到可行动判断」；「能否真的接住并交付」留给第 3 轮。
 
@@ -98,9 +98,9 @@ Boss 让我接手 Agent Groups，按 [BIBLE](../../BIBLE.md) 和[当前战略](.
 | LEAD-20261220-02 | 第 2 轮所选 G3 与 G1 依赖冲突、未登记 Issue/owner | `handoff-check-r1` | lead | 已修（收窄为切片 + 本节登记） |
 | LEAD-20261220-03 | 验证入口切片：`make check` 漏跑 64 个 Web 单测；验证步骤无统一入口（G3 本地部分，源自既有 `improvement-plan`） | lead（承接既有计划） | lead；作者 `niuma-g3`；复核 `reviewer-g3` | 进行中（本轮） |
 | LEAD-20261220-04 | G1 自动回归 CI workflow（PR gate / main verify） | lead（既有 P0 待办） | 待认领（第 3 轮候选） | open |
-| LEAD-20261220-05 | 线上 29 条 open 需求 25 条无主、1 条 30h+ 无主 in_progress 任务；需 Hub 写入口的人认领/清理 | lead（00:15 直查发现） | 待有 Hub 入口的人 | open（需 Boss 授权/入口） |
+| LEAD-20261220-05 | 线上 29 条 open 需求 25 条无主、1 条 30h+ 无主 in_progress 任务；需 Hub 写入口的人认领/清理 | lead（00:11 直查发现） | 待有 Hub 入口的人 | open（需 Boss 授权/入口） |
 | LEAD-20261220-06 | 真实使用回看未做（部署后 0 消息；到窗口需按 hub-flow frame §3–§7 回看 H1/H2/H3/P1/H4） | lead | 待有 Hub 入口的人（Boss/Secretary） | open（窗口到点） |
-| LEAD-20261220-07 | **[High] `preview.sh` 命令注入面**：`--pr` 的 ref/`SCENARIO` 写入 state 文件后，`list` 用 `. "$f"` 在 Hub 主机（root）执行 → git ref 含 `$()`/反引号即可注入（PR #28 引入） | `niuma-audit`（团队自主发现） | 待认领（第 3 轮候选） | open |
+| LEAD-20261220-07 | **[High] `preview.sh` 命令注入面**：`--pr` 的 ref/`SCENARIO` 写入 state 文件后，`list` 用 `. "$f"` 在 Hub 主机（root）执行 → git ref 含 `$()`/反引号即可注入（PR #28 引入） | `niuma-audit`（团队自主发现） | lead 定级 **High**（优先于其它 open 候选）、待认领（第 3 轮） | open |
 | LEAD-20261220-08 | **[Medium] H4 直批无终态守卫**：对已 cancelled/closed 需求的残留待验收卡点「通过」会把需求改回 accepted 并重写 closedAt（旧 room approve 同样有缺口；语义需产品裁决） | `niuma-audit` | 待裁决（Boss/Leader 语义选择） | open |
 | LEAD-20261220-09 | **[Low] 旧 `/rooms/acceptance/:id` 重定向丢 query**（含一次性 `?token=`；`router.ts` 未像 meeting 重定向那样带 `to.query`） | `niuma-audit` | 待认领 | open |
 
@@ -119,3 +119,10 @@ Boss 让我接手 Agent Groups，按 [BIBLE](../../BIBLE.md) 和[当前战略](.
 - **LEAD-20261220-08（Medium）**：`internal/app/acceptance_closure.go:773-793`（`ApproveAcceptance`）直接 `SetRequirementStatus(..., accepted, ...)`，未做 `work.RequirementClosed` 检查（对比 `:973-1000` 的 `acceptanceNextRequirementStatus`）；`web/src/components/AcceptancesPage.vue:381` 对每张 submitted 卡都给「通过」。可复现状态：需求已 cancelled 但还留着 2 张 submitted 卡（`acceptance_closure_test.go:852-879` 构造过该状态）；点通过会把 cancelled 改回 accepted、重写 closedAt。**产品语义待裁决**，本轮不改。
 - **LEAD-20261220-09（Low）**：`web/src/router.ts:128-138` 的 `/rooms/acceptance/:id` 重定向未带 `query: to.query`（`:121-123` 的 meeting 重定向有）；含一次性 `?token=` 的旧链接会丢 token 停在登录页。修复方向：两个 return 都带 `query: to.query`；补 Vitest。**未修复**。
 - 审计同时复核通过：H4 approve 路由 Boss-token 限定；acceptance 状态事务内重查；幂等重放 `changed:false` 无重复审计；Boss unread 游标在 approve/reject/supersede/withdraw/room close 均处理；旧验收房 UI 引用已清。
+
+### 7.5 独立复核记录（reviewer-30，独立上下文，只读）
+
+- 复核对象 PR #30（基线 `56e905d` → `7ddda0a`），结论 **APPROVE WITH FOLLOW-UPS**。
+- 已核实：`#27/#28/#29` 的 merge SHA/时间/标题；`Makefile` 的 `check` 不含 web 单测；`.github/workflows` 只有 `release.yml`；实跑 `make check`、`pnpm test:unit`（64 passed）；只读 SSH 复核线上计数（requirements 55=8/18/29、tasks 13、acceptances 11=8/3/0、deliveries 214/58、最后消息 13:15:58Z、open rooms 1/2/2）；health/版本/启动时间；相对链接全通；diff 无 token/密钥/消息正文。
+- Follow-ups 及处置：① 文档内时间戳早于实际提交（“00:15/00:16/00:30”）→ 已按 Git 实测改为 00:10–00:11 / 00:11 / 00:15；② “4 niuma stopped” 漏计 → 已改为 5 并列出名单（总计 10：2 leader idle + 1 secretary idle + 5 stopped + 2 archived）；③ PR #30 正文未含后续只读核对与 §7 → 更新正文；④ LEAD-07 优先级未定 → 已在登记表显式定为 High、排在候选之前。
+- 未核实（如实保留）：聊天原文/介入次数、子代理过程本身无 Git 记录（记录在本文及 CP1 材料）。
