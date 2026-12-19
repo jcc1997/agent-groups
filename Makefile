@@ -1,4 +1,4 @@
-.PHONY: build build-linux node-dist web test fmt run dev dev-hub clean check lint fmt-check web-check e2e
+.PHONY: build build-linux node-dist web test fmt run dev dev-hub clean check lint fmt-check web-check test-web test-contract test-distributed test-race verify e2e
 
 VERSION ?= 0.1.0-dev
 
@@ -40,13 +40,46 @@ lint: fmt-check
 web-check:
 	cd web && pnpm typecheck
 
-# PR gate (D6 §5.1): gofmt/vet + unit tests + frontend typecheck.
-check: lint test web-check
+# W1 Vitest unit tests (in-process jsdom; no Hub, browser or credentials).
+# Needs `cd web && pnpm install --frozen-lockfile` once.
+test-web:
+	cd web && pnpm test:unit
+
+# PR gate (D6 §5.1 + G3): gofmt/vet + Go unit tests + frontend typecheck +
+# web unit tests.
+check: lint test web-check test-web
 	@echo "PR gate OK"
+
+# Contract suites (G2 architecture boundaries, R1 runtime conformance ×3,
+# A1 acceptance behavior contract). No browser or built binary needed.
+test-contract:
+	go test ./test/architecture -count=1
+	go test ./internal/runtime -run TestRuntimeConformance -count=3
+	go test ./internal/app -run 'TestAcceptanceContract' -count=1
+
+# Distributed harness against the real binary: F1–F11 in strict mode (a SKIP
+# fails too). Single runner; do not run alongside `make e2e`.
+test-distributed: build
+	node test/distributed/run.mjs --strict --bin ./bin/agent-groups
+
+# Race detector over Node lifecycle + all runtime packages.
+test-race:
+	go test -race ./internal/node ./internal/runtime/... -count=1
 
 # main gate (D6 §5.2): build the real binary, then run Playwright E1–E10.
 e2e: build
 	cd test/e2e && E2E_HUB_PORT=45990 npx playwright test
+
+# Full local verification ladder for a candidate SHA (G3): sequential and
+# fail-fast, since the distributed harness and E2E both assume a single runner
+# (shared ports/temp state). Prerequisites: docs/engineering/ci.md.
+verify:
+	$(MAKE) check
+	$(MAKE) test-contract
+	$(MAKE) test-race
+	$(MAKE) test-distributed
+	$(MAKE) e2e
+	@echo "VERIFY OK"
 
 run: build
 	./bin/agent-groups hub --data-dir ./data
