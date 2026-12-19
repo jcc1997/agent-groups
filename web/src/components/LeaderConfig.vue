@@ -893,7 +893,7 @@ onBeforeUnmount(() => {
               </ListRow>
               <ListRow variant="setting">
                 <div class="switch-copy">
-                  <b>最大下属数（maxNiuma）<Tag v-if="isInherited('permissions.maxNiuma')">继承</Tag></b>
+                  <b>同时运行的下属数上限（maxNiuma）<Tag v-if="isInherited('permissions.maxNiuma')">继承</Tag></b>
                 </div>
                 <template #trailing>
                   <TextInput

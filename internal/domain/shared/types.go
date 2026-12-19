@@ -594,7 +594,8 @@ const (
 	RoleTemplateQA      = "qa"
 )
 
-// DefaultMaxNiuma is the platform default team limit (stage1 16 §6/17 §4).
+// DefaultMaxNiuma is the platform default cap on concurrently running niuma
+// per leader (stage1 16 §6/17 §4); stopped/archived niuma do not count.
 const DefaultMaxNiuma = 5
 
 // CreateAgentInput is the POST /api/v1/agents body (leader creation).
