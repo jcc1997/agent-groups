@@ -20,7 +20,7 @@
 - **Leader 房间**（`/leaders/:id/direct`）：与某个 leader 的常驻房间；消息、审批卡、会议请求卡、知会卡、裁决结果都在时间线里；右上可进入验收（`/leaders/:id/acceptance`）与配置（`/leaders/:id/config`）；
 - **会议**（`/meetings`）：全局会议列表（待你确认 / 进行中 / 已结束）；会议房有 board / chat（移动端也有 chat 视图），结束只读；
 - **项目**：项目 → 需求树 → 任务列表（branch/MR、负责人、依赖）；知识库文件树/阅读；需求白板（只读）；
-- **设置**（`/settings/:section`）：访问、运行时、Secretary、Agents、执行节点、提示词、Skills 仓库、外观/语言、通知、数据、关于（11 节），支持深链。
+- **设置**（`/settings/:section`）：访问、Secretary、Agents、执行节点、提示词、Skills 仓库、外观/语言、通知、数据、关于（10 节），支持深链。
 
 ## 2.1 团队（niuma）
 
@@ -104,9 +104,9 @@ leader 需要你做决定时，会在 Leader 房间发**消息卡**；**同一 l
 ## 9. 设置与安全
 
 - **访问**：token 轮换；生成新 token 后旧 token 立即失效，其他已登录浏览器会掉线，需要用新 token 重新打开；新 token 只在发起轮换的浏览器里自动保存。
-- **运行时**：查看 runtime 是否检测到、版本；装了新 runtime 后点重新检测；
+- **运行时检测**：不再单独成节；创建或编辑 Secretary 时会检测 runtime 并可「重新检测」，各执行节点的可用 runtime 见「执行节点」；
 - **Secretary**：秘书的 runtime/model/provider/**人格**（默认 `secretary-default`，低自主助理/文书定位，可编辑/另存）/**skills**（默认 `managing-up`）/状态/site；可保存、启动/停止、重启、重置会话；重置会话不清空知识文档；无新建/删除入口（秘书全局唯一、不可删除）；
-- **Agents / 执行节点 / 提示词 / Skills 仓库**：leader 配置、执行节点加入/重命名/撤销、提示词（06 固定层预览 + 人格模板；旧 `role_*` 全局覆盖已移除）、技能仓库（当前 7 内置；leader 默认 6；+ 自建/权限/`defaultSelected` 仅 boss）；
+- **Agents / 执行节点 / 提示词 / Skills 仓库**：leader 配置、执行节点加入/重命名/撤销、提示词（05 固定层预览 + 人格模板；旧 `role_*` 全局覆盖已移除）、技能仓库（当前 7 内置；leader 默认 6；+ 自建/权限/`defaultSelected` 仅 boss）；
 - **外观/语言、通知**：主题/语言、浏览器通知授权；
 - **数据 / 关于**：数据目录与日志路径、日志级别、自动 git 开关与状态、版本信息；
 - 安全提醒：hub 默认只监听本机，不要把 127.0.0.1 端口直接暴露公网。

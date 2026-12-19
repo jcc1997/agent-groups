@@ -27,7 +27,7 @@ import Tag from '../ui/Tag.vue'
 import SecretaryCreateDialog from './SecretaryCreateDialog.vue'
 
 /**
- * Settings → 03 Secretary.
+ * Settings → 02 Secretary.
  * One global singleton backed by GET/POST /secretary + PATCH /agents/{id}/config
  * + start/stop/restart/reset-session. No delete, no second instance, no site
  * editing; the only site rendering is the read-only identity chip (boss site,
