@@ -52,11 +52,13 @@ AG_E2E_FAKE_RUNTIME=1 ./bin/agent-groups --data-dir ./data
 ```bash
 make build       # 构建前端并内嵌，生成 bin/agent-groups
 make test        # go test ./...
-make check       # gofmt / go vet / Go 全测 / 前端 typecheck（PR gate；尚未接入 test:unit，见 G3）
-(cd web && pnpm test:unit)               # W1 Vitest 单测（16 tests）
-make e2e         # 构建后跑 40 个 Playwright 测试（含 E1 隔离；单 runner）
-go test ./test/architecture -count=1     # G2 架构边界
-go test ./internal/runtime -run TestRuntimeConformance -count=3 -v  # R1 五 runtime 契约
+make check       # gofmt / go vet / Go 全测 / 前端 typecheck / Web 单测（64 tests；PR gate）
+make test-web    # 仅 Web Vitest 单测（G3 起已含于 make check）
+make test-contract   # G2 架构边界 + R1 runtime conformance ×3 + A1 验收契约
+make test-race   # Node + runtime -race
+make test-distributed  # 构建后跑 F1–F11 分布式严格模式
+make e2e         # 构建后跑 45 个 Playwright 测试（含 E1 隔离；单 runner）
+make verify      # 完整本地回归：check → contract → race → distributed → e2e（同一 SHA）
 make run         # 构建后以 ./data 启动
 make dev         # Vite HMR + hub 热重载（.dev/data，仅开发）
 make dev-hub     # 只起 hub 热重载
@@ -84,6 +86,7 @@ make dev-hub     # 只起 hub 热重载
 | [docs/guide/node-keep-awake.md](docs/guide/node-keep-awake.md) | macOS Node 内置 keep-awake（`caffeinate -i -s -w <pid>`）与验证 |
 | [docs/guide/troubleshooting.md](docs/guide/troubleshooting.md) | 常见故障与排障入口 |
 | [docs/engineering/playbook.md](docs/engineering/playbook.md) | 项目运行手册：Frame / Brief / Handback / Rollup、合并与发布门禁 |
+| [docs/engineering/ci.md](docs/engineering/ci.md) | 本地验证入口（check / test-web / test-contract / test-race / test-distributed / e2e / verify）：覆盖、依赖、耗时、跳过语义；G1 自动 CI 仍待做 |
 | [docs/engineering/leader-work-evaluation.md](docs/engineering/leader-work-evaluation.md) | 如何判断 Hub 上 leader 是否在期望中、归因规则与首轮观察 |
 | [docs/engineering/improvement-plan.md](docs/engineering/improvement-plan.md) | 整改计划、2026-12-18 执行状态与 follow-ups |
 | [docs/engineering/self-bootstrap-case.md](docs/engineering/self-bootstrap-case.md) | 自举工作模式案例、平台缺陷清单与复核裁决 |
@@ -100,7 +103,7 @@ make dev-hub     # 只起 hub 热重载
 
 - **当前生产（2026-12-19）**：`v1.0.1-m14fix13`，Hub 与 VM/Jinchao-Mac 节点已更新；旧数据清空并保留 requirements（28 条）；**M14 自举已开始**，首轮 leader 正在 Hub 执行。复核裁决/平台缺陷/清理记录见 [self-bootstrap-case.md](docs/engineering/self-bootstrap-case.md) 与 [leader-work-evaluation.md](docs/engineering/leader-work-evaluation.md)。
 - Runtime：Claude Code / Codex / Pi / DSH / OpenCode 均已接入 per-agent 常驻 driver（OpenCode 于 M10 完成常驻整改，`opencode serve --stdio`，`opencode run` 路径已删除、不保留 fallback）；Pi 真机回合尚未补齐验收。
-- 已知边界：token 丢失暂无 CLI 找回/重置；无桌面端/安装包；容器/镜像/exec 不在 v1（见 [docs/future](docs/future/README.md)）；图片上送/富文本 token、boss 全文搜索等后置；无成本统计面板；OpenCode 规则层已有真实 v2.6.0 测试，**真实 Mac 的 `permission.asked→reply→ReadTool`、own-tmp 读取与 symlink 拒绝仍待真机验收**；node-local tmp 默认按写触发 7 天/200 MiB/512 dirs 清理、单帧上限 4 MiB、旧节点需升级；`make check` 尚未接入 `pnpm test:unit` 与 PR CI（G1/G3 待做）；生产为单机部署（无 HA/异地备份），Caddy 负责 TLS 自动续期。
+- 已知边界：token 丢失暂无 CLI 找回/重置；无桌面端/安装包；容器/镜像/exec 不在 v1（见 [docs/future](docs/future/README.md)）；图片上送/富文本 token、boss 全文搜索等后置；无成本统计面板；OpenCode 规则层已有真实 v2.6.0 测试，**真实 Mac 的 `permission.asked→reply→ReadTool`、own-tmp 读取与 symlink 拒绝仍待真机验收**；node-local tmp 默认按写触发 7 天/200 MiB/512 dirs 清理、单帧上限 4 MiB、旧节点需升级；G3 本地验证入口已落地（`make check` 含 `pnpm test:unit`，`make verify` 串联 check → contract → race → distributed → E2E，见 [docs/engineering/ci.md](docs/engineering/ci.md)），但仍无 PR/main 自动 CI（G1 待做），且 `test-distributed` 的 F4 与现行创建时 runtime 校验存在既有漂移（LEAD-20261220-10）；生产为单机部署（无 HA/异地备份），Caddy 负责 TLS 自动续期。
 - 许可证：仓库当前**没有 LICENSE 文件**，待 boss 决定；在添加前请勿假定可用许可（见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
 
 ## 参与与安全

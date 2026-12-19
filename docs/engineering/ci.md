@@ -1,0 +1,97 @@
+# 本地验证入口与 CI 现状（G3）
+
+2026-12-20 · 对应 LEAD-20261220-03（G3 本地验证入口切片）· 规范见 [Playbook](playbook.md) §5 · 整改项见 [improvement-plan.md](improvement-plan.md) · 贡献者速查见 [CONTRIBUTING.md](../../CONTRIBUTING.md)
+
+本页说明当前 [Makefile](../../Makefile) 的本地验证目标：各自覆盖什么、依赖哪些工具、参考耗时、失败/跳过语义，以及 **G1 自动回归 CI 仍未落地**。所有目标只看命令退出码：失败即非零退出，`make verify` 立即停在失败步骤；没有 `|| true`、吞日志或自动跳过整个目标的旁路开关。
+
+## 环境与一次性准备
+
+- **Go 1.27+**（`go.mod`）；`go test -race` 另需 C 编译器/cgo（macOS 为 Xcode Command Line Tools；Linux 为 gcc/clang）。
+- **Node 24 + pnpm 10**：`web` 单测/typecheck/build 与 E2E；`test/distributed` harness 需 Node ≥ 20（Node 24 已测）。
+- **sqlite3 CLI**：`make e2e` 的 `11-migration-upgrade` 通过 `test/e2e/fixtures/v1-database.mjs` 调用真实 `sqlite3`，完整 E2E 需要它；`test/distributed` 中可选（只用于白盒 DB 证据，缺失时相关断言退化为说明）。
+- **Chromium**：仅 `make e2e` 需要，由 Playwright 安装/缓存。
+- 不需要模型凭据或 Hub token（E2E/distributed 用 fake runtime）；测试只使用一次性临时目录（`.dev/`、`./data` 仅开发用），不得触碰 `~/.agent-groups`。
+
+```bash
+(cd web && pnpm install --frozen-lockfile)          # typecheck / test:unit / build
+(cd test/e2e && npm ci)                             # 仅 make e2e
+(cd test/e2e && npx playwright install chromium)    # 仅 make e2e（本机已有缓存时可省）
+```
+
+`make build` 的 `web` 目标会再执行 `pnpm install --frozen-lockfile && pnpm build` 并把产物复制进 `internal/hub/webdist/files/`（`web/dist`、`internal/hub/webdist/files/*` 均被忽略，不入库）。
+
+## 目标一览
+
+| 目标 | 覆盖 | 主要依赖/工具 | 参考耗时（本机 2026-12-20 实测） |
+|---|---|---|---|
+| `make check` | PR 门禁：`lint`（`gofmt -l cmd internal` 检查 + `go vet ./...`）、`test`（`go test ./...` 全 Go 包）、`web-check`（`cd web && pnpm typecheck`）、`test-web`（Web Vitest 64 tests）。G3 起包含 Web 单测 | Go 1.27+、Node 24 + pnpm、`web/node_modules`；不需要 sqlite3 CLI/Chromium/凭据 | 冷缓存约 53s；Go 测试缓存命中约 4s |
+| `make test-web` | 仅 `cd web && pnpm test:unit`：Vitest + jsdom + Pinia，8 文件 64 tests；无 Hub、浏览器、网络、凭据 | Node 24 + pnpm、`web/node_modules` | 约 1–2s（`pnpm` 输出时长 ~0.6–1.1s） |
+| `make test-contract` | 三组契约套件（见下）：G2 架构边界、R1 runtime conformance ×3、A1 验收行为契约 | Go 1.27+；无浏览器/pnpm/sqlite3/凭据 | 约 44s（runtime ~41s，架构 ~1.2s，app 契约 ~0.6s） |
+| `make test-race` | `go test -race ./internal/node ./internal/runtime/... -count=1`：Node 生命周期与全部 runtime 包/适配器的 race 检测 | Go 1.27+ + C 编译器/cgo；无 Node/pnpm/Chromium/凭据 | 约 35s |
+| `make test-distributed` | 先 `build`（web 构建内嵌 + `bin/agent-groups`），再 `node test/distributed/run.mjs --strict --bin ./bin/agent-groups`：真实 Hub 二进制 + 多 Node 进程（fake runtime 仅测试）跑 M6 F1–F11 | Go + Node 24 + pnpm（build）；Node ≥ 20 运行 harness；`sqlite3` 可选；不得与 `make e2e` 并发 | 实测 77s（build ~12s + harness 64.6s，停在 F4 失败）；全绿预计 ~90–120s |
+| `make e2e` | 先 `build`，再 `cd test/e2e && E2E_HUB_PORT=45990 npx playwright test`：Playwright 45 tests（真实 Hub 二进制 + fake runtime；单 worker；端口 45990；含 E1 隔离与 11 迁移升级） | build 依赖 + `test/e2e/node_modules`（`npm ci`）+ Chromium + `sqlite3` CLI；不需要模型凭据 | 实测 191s（含 build；Playwright 3.1m，45 passed） |
+| `make verify` | 完整本地回归阶梯：`check` → `test-contract` → `test-race` → `test-distributed` → `e2e`，顺序执行、失败即停；同一检出/SHA | 以上全部 | 全绿预计约 6–7 min（e2e 3.1m 为主）；2026-12-20 实测在 `test-distributed` 的 F4 处停下，未继续到 e2e |
+
+## 各目标说明
+
+### make check
+
+`check: lint test web-check test-web`：`lint` = `fmt-check`（`gofmt -l cmd internal`）+ `go vet ./...`；`test` = `go test ./...`；`web-check` = `cd web && pnpm typecheck`（vue-tsc）；`test-web` = `cd web && pnpm test:unit`。G3 起 `check` 已包含 `cd web && pnpm test:unit`（此前只跑 typecheck，Web 单测失败会被门禁漏过）。需要 `web/node_modules`；不需要 sqlite3 CLI、Chromium 或凭据。
+
+### make test-web
+
+`cd web && pnpm test:unit` → `vitest run`（`web/vitest.config.ts`：jsdom、`test/**/*.test.ts`）。当前 8 个文件 64 tests（`web/test/smoke/`：acceptances/components/leader-view/meta-store/requirement-owner/room-unread/ui-store/working）。纯进程内，无 Hub、浏览器、网络、凭据；`test/setup.ts` 的 fetch guard 会拦未 stub 的网络。耗时约 1–2s。`vitest run` 遇失败或无用例（未设 `--passWithNoTests`）非零退出；无 skip 开关。
+
+### make test-contract
+
+```bash
+go test ./test/architecture -count=1
+go test ./internal/runtime -run TestRuntimeConformance -count=3
+go test ./internal/app -run 'TestAcceptanceContract' -count=1
+```
+
+- `./test/architecture`：G2 依赖边界规则、允许项与负向 fixtures（[README](../../test/architecture/README.md)），~1.2s。
+- `./internal/runtime -run TestRuntimeConformance -count=3`：R1 五 runtime × 8 阶段契约矩阵重复 3 轮。`-run` 是前缀正则，同时选中 `TestRuntimeConformance`、`TestRuntimeConformanceNegativeControls`、`TestRuntimeConformanceProductionCapabilityList`（[README](../../internal/runtime/testdata/conformance/README.md)），~41s。
+- `./internal/app -run 'TestAcceptanceContract' -count=1`：A1 `acceptance_submit` 验收行为契约（成功/拒绝/校验/回滚等），~0.6s。
+
+只依赖 Go；不用浏览器/pnpm/sqlite3 CLI/凭据。整目标约 44s。`-count` 禁用测试缓存；任一行失败 make 即停止。R1 套件有已登记的定时窗口 flake（见下）。
+
+### make test-race
+
+`go test -race ./internal/node ./internal/runtime/... -count=1`：Node 生命周期与全部 runtime 包/适配器的 race 检测。依赖 Go + C 编译器/cgo；其余不需要。约 35s。`-count=1` 禁用测试缓存。需要真实 vendor CLI 的 smoke 默认 `t.Skip`（如 `AG_RUN_REAL_DRIVER_INTEGRATION=1`、`AG_RUN_DSH_INTEGRATION=1`、`OPENCODE_REAL_TEST=1`），不属于确定性门禁、不计为通过；确定性测试没有跳过开关。
+
+### make test-distributed
+
+先跑 `build`（`web` + `go build -ldflags ... -o bin/agent-groups ./cmd/agent-groups`），再 `node test/distributed/run.mjs --strict --bin ./bin/agent-groups`：真实 Hub 二进制 + 多 Node 进程（fake runtime 仅测试用）跑 M6 F1–F11，全部用一次性临时目录。当前 F1–F11 均已实现、无 pending flow；`--strict` 下任何 SKIP 也非零退出（默认全选 11 个 flow）。失败 exit 1 并保留 run 目录与日志尾部；setup/build 失败 exit 2。依赖 Go + Node 24 + pnpm（build 的 web 目标）；Node ≥ 20 运行 harness；`sqlite3` 可选；不需要 Chromium/凭据。实测 77s（build ~12s + harness 64.6s，停在 F4 失败）。**不要与 `make e2e` 并发**（同一 checkout 的端口/SQLite 单 runner 约定）。
+
+### make e2e
+
+先 `build`，再 `cd test/e2e && E2E_HUB_PORT=45990 npx playwright test`：真实 Hub 二进制 + fake runtime；`workers: 1`；每 spec 超时 120s、action 15s；01/09/11 隔离用例使用独立临时 Hub；当前 **45 tests**。依赖 `test/e2e/node_modules`（`npm ci`）、Chromium、`sqlite3` CLI（11 迁移升级用例）；build 依赖同前。本机实测 191s（含 build；Playwright 3.1m，45 passed）。失败非零退出；套件无 `test.skip`，Playwright 配置无重试。需与 distributed 串行。
+
+### make verify
+
+顺序递归 make：`check` → `test-contract` → `test-race` → `test-distributed` → `e2e`（用 `$(MAKE)` 逐行执行，任一步失败立即停止；不是并列 prerequisites，避免 `-j` 时并发导致端口/数据冲突）。同一检出 SHA、同一本地构建。依赖以上全部（Go + C 编译器/cgo、Node 24 + pnpm、`web/node_modules`、`test/e2e/node_modules`、Chromium、sqlite3 CLI）。全绿预计约 6–7 min（e2e 3.1m 为主）；2026-12-20 本机实测在 `test-distributed` 的 F4 处停下（`make e2e` 单独跑 45 passed / 191s）。无跳过开关。
+
+### 跳过/失败语义汇总
+
+- 各目标没有“跳过整个 target”的环境开关；缺工具（go/C 编译器、node/pnpm、sqlite3、Chromium）会让对应命令直接失败。
+- `make verify` 顺序执行且 fail-fast，前一步失败不会继续跑下游。
+- `make test-distributed` 用 `--strict`：任何 SKIP/PENDING 按失败处理；当前无 pending flow。
+- `make test-race` 中包含的 env-gated 真实 vendor smoke 默认 `t.Skip`，不属确定性门禁、不计为通过。
+- `make e2e` 无 `test.skip`、无重试配置，失败非零退出。
+- `make test-web` 用 `vitest run`、未开 `--passWithNoTests`：失败或用例缺失都非零退出。
+- Go 命令带 `-count=1`/`-count=3`，不依赖测试缓存；`make check` 的 `go test ./...` 可命中缓存（耗时更短）。
+- 失败时保留同 SHA 记录并如实报告；不通过删断言、加 skip 或改门禁换绿。
+
+## G1 自动回归 CI 仍待落地
+
+- 目前仓库只有 [`.github/workflows/release.yml`](../../.github/workflows/release.yml)（`v*` tag 或手动触发发布/部署）。它的 PR gate 步骤仍是 `make check`（G3 后自动包含 `pnpm test:unit`），**不跑** `make verify`/`test-contract`/`test-race`/`test-distributed`/`make e2e`，也不是 PR/main 自动触发。
+- **G1（`.github/workflows/ci.yml`）尚未实现**：计划 PR 跑 `make check` + 核心浏览器冒烟，main 跑完整 E2E 与分布式严格模式；当前无 PR/main 自动 CI、无远端 required checks/分支保护（私有仓）。
+- 发布候选/合并仍按 [Playbook](playbook.md) §5/§7 由作者/复核人/集成人在准确 SHA 本地执行并记录命令、通过与耗时；发布候选跑 `make verify`（修复下述 F4 漂移后才能全绿）。
+- 剩余 G3/发布链工作（不属本切片）：`.github/workflows/ci.yml`（G1）、`release.yml` 接入 `make verify`/同 SHA 门禁与失败阻断下游发布、远端 required checks 配置与演练。
+
+## 当前已知红项与 flake（不弱化测试）
+
+- **`make test-distributed` F4 确定性失败（基线 56e905d 既有漂移，follow-up LEAD-20261220-10）**：`70e5b22` 起创建 agent 时会校验节点是否声明运行时，无 fake runtime 的 node4 上 `POST /agents` 直接 503 `RUNTIME_UNAVAILABLE`（`internal/app/placement_test.go` 钉住该行为）；而 `test/distributed/run.mjs` F4（最后更新 `1d4f9e8`）仍按旧契约期待创建成功、仅 `/start` 返回 503，因此 F4 FAIL（实测 `1 FAILED / 10 PASSED / 0 SKIPPED`）。该问题与本切片无关，本切片未改产品代码或测试断言；修复前 `make test-distributed`、`make verify` 会在 F4 处红。
+- **R1 runtime conformance 偶发时序失败**：2026-12-20 本机 4 次 `go test ./internal/runtime -run TestRuntimeConformance -count=3` 中 1 次失败：`TestRuntimeConformance/dsh/cancel_then_send: state after cancel+send = "running", <nil>; want idle`（并打印 `CONFORMANCE STAGE ... result=PASS`，与 R1 已登记的 stage PASS 日志门控/定时窗口 follow-up 一致）；随后 3 次同命令通过（~41s/次）。重跑请记录同 SHA 结果，不要修改断言。
+- Playwright E2E 与 distributed harness 共享端口/单 runner 约定：不要并行跑 `make e2e` 与 `make test-distributed`；`make verify` 已串行。

@@ -31,7 +31,8 @@ Agent Groups 当前操作与工程文档入口。**历史里程碑、审阅包�
 
 | 文档 | 看什么 |
 |---|---|
-| [engineering/improvement-plan.md](engineering/improvement-plan.md) | 质量整改任务、**2026-12-18 执行状态**（W1/A1/G2/E1/N1/R1 与 SQLite/node-local 已合入；G1/G3 等待做；follow-ups） |
+| [engineering/improvement-plan.md](engineering/improvement-plan.md) | 质量整改任务、执行状态（W1/A1/G2/E1/N1/R1、SQLite/node-local 与 G3 本地验证入口已落地；G1 自动 CI 待做；follow-ups） |
+| [engineering/ci.md](engineering/ci.md) | 本地验证入口（make check / test-web / test-contract / test-race / test-distributed / e2e / verify）：覆盖、依赖、参考耗时、跳过语义；G1 自动 CI 仍待做 |
 | [engineering/e2e-isolation.md](engineering/e2e-isolation.md) | E1 浏览器隔离边界、清理规则、已知限制与后续 |
 | [engineering/delivery-semantics.md](engineering/delivery-semantics.md) | N1 投递窗口、at-least-once 语义、已记录缺口（O1/O2/O3）与负责人裁决 |
 | [../test/architecture/README.md](../test/architecture/README.md) | G2 架构依赖规则、允许项与已知假阴性 follow-ups |

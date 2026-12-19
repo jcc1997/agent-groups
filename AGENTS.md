@@ -35,11 +35,11 @@ Agent Groups 分两层，写代码或写 prompt 时先分清：
 
 - `make dev`：启动 Vite + hub，固定使用 `.dev/data`（test only）。
 - `make e2e`：构建后用一次性临时数据目录跑 Playwright。
-- `make check`：gofmt / vet / 单元测试 / 前端 typecheck。
+- `make check`：gofmt / vet / Go 单元测试 / 前端 typecheck / Web 单测（64 tests）。
 - 正式使用：构建出的 binary 默认读 `~/.agent-groups`；不要用 `make dev` 对着正式目录跑。
 
 ## 仓库工作习惯
 
 - 不提交构建产物、测试结果、`.dev/` 数据和密钥。
-- 改动后至少跑 `make check`；涉及 UI/流程时再跑 `make e2e`。
+- 改动后至少跑 `make check`；涉及 UI/流程时再跑 `make e2e`；发布候选/完整本地回归跑 `make verify`（见 [docs/engineering/ci.md](docs/engineering/ci.md)）。
 - 文档（需求 / review / 使用指南）与代码行为同步更新。
