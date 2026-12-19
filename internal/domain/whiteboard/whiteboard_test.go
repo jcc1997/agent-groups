@@ -49,6 +49,41 @@ func TestParseEmptyAndMalformed(t *testing.T) {
 	}
 }
 
+func TestParsePreservesMultilineBlocks(t *testing.T) {
+	raw := []byte("# 需求\n\n^b_frame\n# Frame\n\n## 结果\n第一段。\n\n## 范围\n第二段。\n\n^b_tail\n尾块\n")
+	page, err := Parse("main", raw)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(page.Blocks) != 2 {
+		t.Fatalf("blocks = %+v", page.Blocks)
+	}
+	wantFrame := "# Frame\n\n## 结果\n第一段。\n\n## 范围\n第二段。"
+	if page.Blocks[0].Text != wantFrame {
+		t.Fatalf("frame block text = %q, want %q", page.Blocks[0].Text, wantFrame)
+	}
+	if page.Blocks[1].Text != "尾块" {
+		t.Fatalf("tail block text = %q", page.Blocks[1].Text)
+	}
+	if got := string(Serialize(page)); got != string(raw) {
+		t.Fatalf("multiline round trip mismatch:\n%s\n---\n%s", raw, got)
+	}
+}
+
+func TestParsePreservesInternalBlankLines(t *testing.T) {
+	raw := []byte("# T\n\n^b_1\nA\n\n\nB\n\n^b_2\nC\n")
+	page, err := Parse("main", raw)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(page.Blocks) != 2 || page.Blocks[0].Text != "A\n\n\nB" || page.Blocks[1].Text != "C" {
+		t.Fatalf("blocks = %+v", page.Blocks)
+	}
+	if got := string(Serialize(page)); got != string(raw) {
+		t.Fatalf("blank-line round trip mismatch: %q", got)
+	}
+}
+
 func TestRefsIn(t *testing.T) {
 	refs := RefsIn("看这里 ((page_a#b_123)) 还有 ((page_b#b_456))")
 	if len(refs) != 2 || refs[0].PageID != "page_a" || refs[1].BlockID != "b_456" {
