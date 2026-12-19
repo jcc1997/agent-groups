@@ -263,6 +263,10 @@ func (a *App) BossRequirementDetail(ctx context.Context, requirementID string) (
 	if err != nil {
 		return shared.RequirementDetail{}, internal(err)
 	}
+	tasks, err = a.decorateTasks(ctx, a.store, requirement, tasks)
+	if err != nil {
+		return shared.RequirementDetail{}, internal(err)
+	}
 	return shared.RequirementDetail{Requirement: requirement, Tasks: tasks}, nil
 }
 
@@ -271,7 +275,8 @@ func (a *App) BossTasks(ctx context.Context, requirementID string) ([]shared.Tas
 	if requirementID == "" {
 		return nil, shared.BadArg("requirementId is required")
 	}
-	if _, found, err := a.store.GetRequirement(ctx, requirementID); err != nil {
+	req, found, err := a.store.GetRequirement(ctx, requirementID)
+	if err != nil {
 		return nil, internal(err)
 	} else if !found {
 		return nil, mapNotFound("requirement not found")
@@ -280,7 +285,7 @@ func (a *App) BossTasks(ctx context.Context, requirementID string) ([]shared.Tas
 	if err != nil {
 		return nil, internal(err)
 	}
-	return list, nil
+	return a.decorateTasks(ctx, a.store, req, list)
 }
 
 // BossTask implements GET /api/v1/tasks/{id}.
@@ -292,7 +297,11 @@ func (a *App) BossTask(ctx context.Context, taskID string) (shared.Task, error) 
 	if !found {
 		return shared.Task{}, mapNotFound("task not found")
 	}
-	return task, nil
+	decorated, derr := a.decorateTaskByID(ctx, a.store, task)
+	if derr != nil {
+		return shared.Task{}, internal(derr)
+	}
+	return decorated, nil
 }
 
 // ----- boss team / room visibility / requirement lifecycle (B1/B3 rulings) -----
@@ -409,7 +418,11 @@ func (a *App) BossTasksFiltered(ctx context.Context, requirementID, assigneeAgen
 			return nil, internal(err)
 		}
 		if requirementID == "" {
-			return tasks, nil
+			decorated, derr := a.decorateTaskListAcrossRequirements(ctx, a.store, tasks)
+			if derr != nil {
+				return nil, internal(derr)
+			}
+			return decorated, nil
 		}
 		filtered := make([]shared.Task, 0, len(tasks))
 		for _, task := range tasks {
@@ -417,7 +430,11 @@ func (a *App) BossTasksFiltered(ctx context.Context, requirementID, assigneeAgen
 				filtered = append(filtered, task)
 			}
 		}
-		return filtered, nil
+		decorated, derr := a.decorateTaskListAcrossRequirements(ctx, a.store, filtered)
+		if derr != nil {
+			return nil, internal(derr)
+		}
+		return decorated, nil
 	case requirementID != "":
 		return a.BossTasks(ctx, requirementID)
 	default:
@@ -446,11 +463,24 @@ func (a *App) BossCancelRequirement(ctx context.Context, requirementID, reason s
 	req.Status = shared.RequirementCancelled
 	req.ClosedAt = now
 	req.UpdatedAt = now
-	if err := a.store.UpdateRequirement(ctx, req); err != nil {
+	err = a.store.WithTx(ctx, func(q ports.Queries) error {
+		if uerr := q.UpdateRequirement(ctx, req); uerr != nil {
+			return uerr
+		}
+		// Closing/cancelling the requirement converges every still-open linked
+		// task to cancelled (no permanent backlog/in_progress after close),
+		// audited per task (task.status detail.auto=true/source=cancel).
+		if _, cerr := a.convergeRequirementTasksTx(ctx, q, req, shared.BossMemberID, "cancel", now); cerr != nil {
+			return cerr
+		}
+		return a.auditWith(ctx, q, shared.BossMemberID, "requirement.cancel", req.ID, "", "", map[string]any{"reason": reason})
+	})
+	if err != nil {
+		if e, ok := shared.AsError(err); ok {
+			return shared.Requirement{}, e
+		}
 		return shared.Requirement{}, internal(err)
 	}
-	a.audit(ctx, a.store, shared.BossMemberID, "requirement.cancel", req.ID,
-		map[string]any{"reason": reason})
 	a.gitTrigger("requirement-update", req.ID+" cancelled")
 	decorated, derr := a.decorateStoredRequirement(ctx, req)
 	if derr != nil {

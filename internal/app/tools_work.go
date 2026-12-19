@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"agent-groups/internal/domain/agents"
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/domain/work"
@@ -78,7 +79,7 @@ func registerWorkTools() {
 		},"required":["taskId"],"additionalProperties":false}`, toolTaskUpdate)
 	registerTool("task_list", "列出某个需求下的任务。", `{
 		"type":"object","properties":{"requirementId":{"type":"string"}},"required":["requirementId"],"additionalProperties":false}`, toolTaskList)
-	registerTool("task_assign", "把任务指派给 niuma（leader 仅自己的 niuma；secretary 可指派任意 niuma）或自己/置空；D3 §2.1 任务组。", `{
+	registerTool("task_assign", "把任务指派给可运行的 niuma（leader 仅自己的 niuma；secretary 可指派任意 niuma）或自己/置空；目标必须可运行（starting/idle/running/stalled），stopped/error/archived/created/missing 显式拒绝并写 task.assign.rejected 审计（不自动启动/改派）；成功指派到可运行目标时任务自动置 in_progress（task.assign 审计记录 fromStatus/toStatus），置空时 in_progress 回 backlog。D3 §2.1 任务组。", `{
 		"type":"object","properties":{
 			"taskId":{"type":"string"},
 			"ownerAgentId":{"type":"string","description":"niuma agentId；空字符串/null 表示回收"}
@@ -488,6 +489,10 @@ func toolRequirementRead(ctx context.Context, a *App, agentID string, raw json.R
 	if err != nil {
 		return nil, internal(err)
 	}
+	tasks, err = a.decorateTasks(ctx, a.store, r, tasks)
+	if err != nil {
+		return nil, internal(err)
+	}
 	return map[string]any{"requirement": r, "tasks": tasks}, nil
 }
 
@@ -553,7 +558,17 @@ func toolRequirementUpdate(ctx context.Context, a *App, agentID string, raw json
 		r.Constraints = *args.Constraints
 	}
 	r.UpdatedAt = nowString()
-	if err := a.store.UpdateRequirement(ctx, r); err != nil {
+	err = a.store.WithTx(ctx, func(q ports.Queries) error {
+		if uerr := q.UpdateRequirement(ctx, r); uerr != nil {
+			return uerr
+		}
+		_, cerr := a.convergeRequirementTasksTx(ctx, q, r, agentID, "requirement_update", r.UpdatedAt)
+		return cerr
+	})
+	if err != nil {
+		if e, ok := shared.AsError(err); ok {
+			return nil, e
+		}
 		return nil, internal(err)
 	}
 	a.gitTrigger("requirement-update", r.ID)
@@ -625,6 +640,16 @@ func toolTaskCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 	if verr := work.ValidateTaskCreate(work.TaskInput{RequirementID: args.RequirementID, Title: args.Title, Description: args.Description}); verr != nil {
 		return nil, verr
 	}
+	explicitOwner := strings.TrimSpace(args.OwnerAgentID)
+	if explicitOwner != "" {
+		target, tfound, gerr := a.store.GetAgent(ctx, explicitOwner)
+		if gerr != nil {
+			return nil, internal(gerr)
+		}
+		if !tfound || !agents.Runnable(target.Status) {
+			return nil, a.rejectTaskOwner(ctx, agentID, args.RequirementID, "", args.RequirementID, explicitOwner, target, tfound, "task_create")
+		}
+	}
 	now := nowString()
 	t := shared.Task{
 		ID:            id.New("task"),
@@ -653,7 +678,7 @@ func toolTaskCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		if aerr := a.checkRequirementWorkGuard(ctx, q, agent, req, "task_create"); aerr != nil {
 			return aerr
 		}
-		owner := args.OwnerAgentID
+		owner := explicitOwner
 		if owner == "" {
 			owner = agentID
 		} else if _, ok, oerr := q.GetAgent(ctx, owner); oerr != nil {
@@ -662,10 +687,20 @@ func toolTaskCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 			return shared.NotFound("owner agent not found")
 		}
 		t.OwnerAgentID = owner
+		// Explicit ownerAgentId on create is an assignment to a runnable
+		// target: the task is work and starts in_progress. The implicit
+		// creator-owned default stays backlog (creating a task is not yet
+		// working on it).
+		if explicitOwner != "" {
+			t.Status = shared.TaskInProgress
+		}
 		if cerr := q.CreateTask(ctx, t); cerr != nil {
 			return cerr
 		}
-		return a.auditWith(ctx, q, agentID, "task.create", t.ID, "", "", map[string]any{"requirementId": t.RequirementID})
+		return a.auditWith(ctx, q, agentID, "task.create", t.ID, "", "", map[string]any{
+			"requirementId": t.RequirementID, "ownerAgentId": t.OwnerAgentID, "status": t.Status,
+			"fromStatus": shared.TaskBacklog, "autoInProgress": explicitOwner != "",
+		})
 	})
 	if err != nil {
 		if e, ok := shared.AsError(err); ok {
@@ -673,7 +708,11 @@ func toolTaskCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		}
 		return nil, internal(err)
 	}
-	return t, nil
+	out, derr := a.decorateTaskByID(ctx, a.store, t)
+	if derr != nil {
+		return nil, internal(derr)
+	}
+	return out, nil
 }
 
 func toolTaskRead(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
@@ -696,7 +735,11 @@ func toolTaskRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 	if !found {
 		return nil, shared.NotFound("task not found")
 	}
-	return t, nil
+	out, derr := a.decorateTaskByID(ctx, a.store, t)
+	if derr != nil {
+		return nil, internal(derr)
+	}
+	return out, nil
 }
 
 func toolTaskUpdate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
@@ -736,6 +779,8 @@ func toolTaskUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 	if aerr := a.checkRequirementWorkGuard(ctx, a.store, agent, req, "task_update"); aerr != nil {
 		return nil, aerr
 	}
+	previousOwner := t.OwnerAgentID
+	fromStatus := t.Status
 	if args.Status != nil {
 		if verr := work.ValidateTaskPatch(true, *args.Status, false, ""); verr != nil {
 			return nil, verr
@@ -755,14 +800,24 @@ func toolTaskUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		t.Description = *args.Description
 	}
 	if args.OwnerAgentID != nil {
-		if *args.OwnerAgentID != "" {
-			if _, found, err := a.store.GetAgent(ctx, *args.OwnerAgentID); err != nil {
-				return nil, internal(err)
-			} else if !found {
-				return nil, shared.NotFound("owner agent not found")
+		newOwner := strings.TrimSpace(*args.OwnerAgentID)
+		if newOwner != "" {
+			target, tfound, gerr := a.store.GetAgent(ctx, newOwner)
+			if gerr != nil {
+				return nil, internal(gerr)
+			}
+			if !tfound || !agents.Runnable(target.Status) {
+				return nil, a.rejectTaskOwner(ctx, agentID, t.ID, t.ID, t.RequirementID, newOwner, target, tfound, "task_update")
 			}
 		}
-		t.OwnerAgentID = *args.OwnerAgentID
+		t.OwnerAgentID = newOwner
+		if args.Status == nil {
+			if newOwner != "" {
+				t.Status = shared.TaskInProgress
+			} else if t.Status == shared.TaskInProgress {
+				t.Status = shared.TaskBacklog
+			}
+		}
 	}
 	if args.Branch != nil {
 		t.Branch = *args.Branch
@@ -774,7 +829,21 @@ func toolTaskUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 	if err := a.store.UpdateTask(ctx, t); err != nil {
 		return nil, internal(err)
 	}
-	return t, nil
+	if args.OwnerAgentID != nil {
+		a.audit(ctx, a.store, agentID, "task.assign", t.ID, map[string]any{
+			"ownerAgentId": t.OwnerAgentID, "previousOwnerAgentId": previousOwner,
+			"fromStatus": fromStatus, "toStatus": t.Status,
+			"autoInProgress": t.Status == shared.TaskInProgress && fromStatus != shared.TaskInProgress && args.Status == nil && t.OwnerAgentID != "",
+			"autoBacklog":    t.Status == shared.TaskBacklog && fromStatus == shared.TaskInProgress && t.OwnerAgentID == "",
+			"assigned":       t.OwnerAgentID != "", "source": "task_update",
+			"autoRestart": false, "autoReassign": false,
+		})
+	}
+	out, derr := a.decorateTask(ctx, a.store, req, t)
+	if derr != nil {
+		return nil, internal(derr)
+	}
+	return out, nil
 }
 
 func toolTaskList(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
@@ -793,6 +862,14 @@ func toolTaskList(ctx context.Context, a *App, agentID string, raw json.RawMessa
 	list, err := a.store.ListTasks(ctx, args.RequirementID)
 	if err != nil {
 		return nil, internal(err)
+	}
+	req, _, rerr := a.store.GetRequirement(ctx, args.RequirementID)
+	if rerr != nil {
+		return nil, internal(rerr)
+	}
+	list, derr := a.decorateTasks(ctx, a.store, req, list)
+	if derr != nil {
+		return nil, internal(derr)
 	}
 	return map[string]any{"tasks": list}, nil
 }
@@ -838,26 +915,53 @@ func toolTaskAssign(ctx context.Context, a *App, agentID string, raw json.RawMes
 	if args.OwnerAgentID != nil {
 		owner = strings.TrimSpace(*args.OwnerAgentID)
 	}
-	if owner != "" && owner != agentID {
+	now := nowString()
+	previousOwner := task.OwnerAgentID
+	fromStatus := task.Status
+	ownerStatus := ""
+	if owner != "" {
 		target, found, err := a.store.GetAgent(ctx, owner)
 		if err != nil {
 			return nil, internal(err)
 		}
-		if !found {
-			return nil, shared.NotFound("owner agent not found")
-		}
-		if actor.Role != shared.RoleSecretary && (target.Role != shared.RoleNiuma || target.LeaderID != actor.ID) {
+		if found && owner != agentID && actor.Role != shared.RoleSecretary &&
+			(target.Role != shared.RoleNiuma || target.LeaderID != actor.ID) {
 			return nil, shared.Forbidden("task owner must be one of this leader's niuma (or the leader themself)")
 		}
+		// Never fake an assignment to a missing or non-runnable agent, and
+		// never auto-start/restart it: reject with who/why + hint, leave the
+		// task exactly as it was, and record an audited rejection.
+		if !found || !agents.Runnable(target.Status) {
+			return nil, a.rejectTaskOwner(ctx, agentID, task.ID, task.ID, task.RequirementID, owner, target, found, "task_assign")
+		}
+		ownerStatus = target.Status
 	}
-	now := nowString()
 	task.OwnerAgentID = owner
+	// Assignment to a runnable target is explicit work: the task moves to
+	// in_progress (never stays backlog after assignment). Clearing the owner
+	// means nobody is working: an in_progress marker resets to backlog.
+	if owner != "" {
+		task.Status = shared.TaskInProgress
+	} else if task.Status == shared.TaskInProgress {
+		task.Status = shared.TaskBacklog
+	}
 	task.UpdatedAt = now
 	if err := a.store.UpdateTask(ctx, task); err != nil {
 		return nil, internal(err)
 	}
-	a.audit(ctx, a.store, agentID, "task.assign", task.ID, map[string]any{"ownerAgentId": owner})
-	return task, nil
+	a.audit(ctx, a.store, agentID, "task.assign", task.ID, map[string]any{
+		"ownerAgentId": owner, "previousOwnerAgentId": previousOwner, "ownerStatus": ownerStatus,
+		"fromStatus": fromStatus, "toStatus": task.Status,
+		"autoInProgress": owner != "" && fromStatus != shared.TaskInProgress,
+		"autoBacklog":    owner == "" && fromStatus == shared.TaskInProgress,
+		"assigned":       owner != "", "runnable": owner != "",
+		"autoRestart": false, "autoReassign": false,
+	})
+	out, derr := a.decorateTask(ctx, a.store, req, task)
+	if derr != nil {
+		return nil, internal(derr)
+	}
+	return out, nil
 }
 
 func toolTaskStatus(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
@@ -929,7 +1033,11 @@ func toolTaskStatus(ctx context.Context, a *App, agentID string, raw json.RawMes
 		return nil, internal(err)
 	}
 	a.audit(ctx, a.store, agentID, "task.status", task.ID, map[string]any{"status": args.Status, "reason": reason})
-	out := map[string]any{"task": task}
+	decoratedTask, derr := a.decorateTask(ctx, a.store, req, task)
+	if derr != nil {
+		return nil, internal(derr)
+	}
+	out := map[string]any{"task": decoratedTask}
 	if noteID != "" {
 		out["noteId"] = noteID
 	}

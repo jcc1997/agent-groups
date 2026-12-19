@@ -228,6 +228,10 @@ func (a *App) failDeliveryRow(ctx context.Context, row shared.Delivery, reason s
 	a.log.Info("delivery failed terminally", "deliveryId", row.ID, "agentId", row.AgentID,
 		"seq", row.Seq, "roomId", row.RoomID, "error", reason)
 	if notify {
+		// Surface the failure to the agent sender(s) in a durable inbox
+		// notice + audit + log (who did not receive and why); storage,
+		// replay and cursor semantics are unchanged.
+		a.notifyDeliveryFailure(ctx, row, reason)
 		a.publish("delivery.failed", map[string]any{
 			"agentId":  row.AgentID,
 			"roomId":   row.RoomID,

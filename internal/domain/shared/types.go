@@ -558,6 +558,22 @@ type Task struct {
 	DependsOn     string `json:"dependsOn"`
 	CreatedAt     string `json:"createdAt"`
 	UpdatedAt     string `json:"updatedAt"`
+
+	// Derived task-truth projection (read model; never persisted). Filled by
+	// the application layer on task reads; raw store rows carry zero values.
+	//   ownerAgentStatus  owner agent runtime status (none|missing|<status>)
+	//   ownerRunnable     owner exists and can receive work
+	//   unowned           no owner is assigned
+	//   awaitingAcceptance  backlog task under an accepting requirement
+	//                     (delivered work awaiting the Boss decision)
+	//   stale / staleReasons  stored state no longer reflects real work; an
+	//                     explicit audited reconcile or reassignment is needed.
+	OwnerAgentStatus   string   `json:"ownerAgentStatus,omitempty"`
+	OwnerRunnable      bool     `json:"ownerRunnable"`
+	Unowned            bool     `json:"unowned"`
+	AwaitingAcceptance bool     `json:"awaitingAcceptance"`
+	Stale              bool     `json:"stale"`
+	StaleReasons       []string `json:"staleReasons,omitempty"`
 }
 
 // Acceptance is one acceptance round (D4 acceptances; id = card message id).

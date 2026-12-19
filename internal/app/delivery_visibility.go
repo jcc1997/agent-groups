@@ -1,0 +1,141 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+
+	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/platform/id"
+)
+
+// Delivery failure visibility (H2 req_20261219T103151_eb8491ec).
+//
+// When a room delivery row fails terminally (target stopped/error/archived/
+// missing, runtime/config error), the failure used to be visible only as a
+// failed delivery row + SSE toast. The agent sender (e.g. a leader whose
+// office message @Fast-Diana'd a stopped niuma) never learned that the
+// message did not arrive. notifyDeliveryFailure records the failure where the
+// sender can actually see it:
+//   - a durable Notice (kind "delivery.failed") for each agent author of the
+//     undelivered messages (other than the target), naming who did not
+//     receive (agentId/agentName/agentStatus) and why (error), with a hint to
+//     start/wake or reassign and the explicit note that nothing was
+//     auto-restarted or auto-reassigned;
+//   - one audit row (action "delivery.failed", target = recipient agent id)
+//     with senderIds/notifiedSenderIds/noticeIds/roomId/messageIds/agentName/
+//     agentStatus/error;
+//   - a structured WARN log with the same who/why fields.
+//
+// It only adds visibility: message rows, delivery rows/cursors, fanout and
+// replay semantics are unchanged. Message authors that are not agents (boss
+// authored -> SSE delivery.failed toast + audit; system) get no inbox notice.
+// If the sender itself is stopped, the notice stays durable pending and is
+// delivered on its next start/replay.
+func (a *App) notifyDeliveryFailure(ctx context.Context, row shared.Delivery, reason string) {
+	ids := parseDeliveryMessageIDs(row.MessageIDs)
+	if len(ids) == 0 {
+		return
+	}
+	msgs, missing := a.loadDeliveryMessages(ctx, ids)
+	if len(msgs) == 0 {
+		return
+	}
+
+	targetName := row.AgentID
+	targetStatus := "missing"
+	if target, found, err := a.store.GetAgent(ctx, row.AgentID); err == nil && found {
+		targetName = target.Name
+		targetStatus = target.Status
+	}
+
+	// Attribute the failure to the agent author(s) of the undelivered
+	// messages in first-seen order. No @Name parsing: the recipient is the
+	// delivery row's target and the sender is the stored message author.
+	senders := make([]shared.Agent, 0, 2)
+	seen := map[string]bool{}
+	for _, m := range msgs {
+		if m.AuthorID == "" || m.AuthorID == row.AgentID || m.AuthorID == shared.BossMemberID || m.AuthorID == shared.AuthorSystem || seen[m.AuthorID] {
+			continue
+		}
+		ag, found, err := a.store.GetAgent(ctx, m.AuthorID)
+		if err != nil || !found {
+			continue
+		}
+		if ag.Role != shared.RoleLeader && ag.Role != shared.RoleNiuma && ag.Role != shared.RoleSecretary {
+			continue
+		}
+		seen[m.AuthorID] = true
+		senders = append(senders, ag)
+	}
+
+	messageIDs := make([]string, 0, len(msgs))
+	for _, m := range msgs {
+		messageIDs = append(messageIDs, m.ID)
+	}
+	senderIDs := make([]string, 0, len(senders))
+	notifiedIDs := make([]string, 0, len(senders))
+	noticeIDs := make([]string, 0, len(senders))
+	for _, sender := range senders {
+		senderIDs = append(senderIDs, sender.ID)
+		payload := map[string]any{
+			"deliveryId":   row.ID,
+			"roomId":       row.RoomID,
+			"agentId":      row.AgentID,
+			"agentName":    targetName,
+			"agentStatus":  targetStatus,
+			"error":        reason,
+			"messageIds":   messageIDs,
+			"message":      targetName + " (" + row.AgentID + ") 未收到消息：" + reason,
+			"hint":         "消息未丢弃，仍在房间记录中；请先启动/唤醒接收方（Secretary/Boss 调 agent_start 或 UI 启动）后重发，或把工作改派给其他可运行的 niuma；平台不会自动重启或自动改派。",
+			"autoRestart":  false,
+			"autoReassign": false,
+		}
+		raw, _ := json.Marshal(payload)
+		notice := shared.Notice{
+			ID:        id.New("not"),
+			AgentID:   sender.ID,
+			Kind:      "delivery.failed",
+			Payload:   raw,
+			Priority:  0,
+			Status:    shared.NoticePending,
+			CreatedAt: nowString(),
+		}
+		if err := a.store.InsertNotice(ctx, notice); err != nil {
+			a.log.Warn("delivery failure notice insert failed",
+				"deliveryId", row.ID, "agentId", row.AgentID, "senderId", sender.ID, "error", err)
+			continue
+		}
+		noticeIDs = append(noticeIDs, notice.ID)
+		notifiedIDs = append(notifiedIDs, sender.ID)
+		if a.dispatcher != nil {
+			a.dispatcher.enqueueNotices(sender.ID)
+		}
+	}
+
+	actorID := shared.BossMemberID
+	if len(senders) > 0 {
+		actorID = senders[0].ID
+	}
+	detail := map[string]any{
+		"deliveryId":        row.ID,
+		"roomId":            row.RoomID,
+		"agentId":           row.AgentID,
+		"agentName":         targetName,
+		"agentStatus":       targetStatus,
+		"error":             reason,
+		"messageIds":        messageIDs,
+		"senderIds":         senderIDs,
+		"notifiedSenderIds": notifiedIDs,
+		"noticeIds":         noticeIDs,
+		"messagesMissing":   missing,
+		"autoRestart":       false,
+		"autoReassign":      false,
+	}
+	if err := a.auditWith(ctx, a.store, actorID, "delivery.failed", row.AgentID, row.RoomID, msgs[0].ID, detail); err != nil {
+		a.log.Warn("delivery failure audit write failed", "deliveryId", row.ID, "agentId", row.AgentID, "error", err)
+	}
+	a.log.Warn("delivery failed: failure visible to sender(s) in notice inbox + audit",
+		"deliveryId", row.ID, "roomId", row.RoomID, "agentId", row.AgentID, "agentName", targetName,
+		"agentStatus", targetStatus, "error", reason, "senderIds", senderIDs, "noticeIds", noticeIDs,
+		"autoRestart", false, "autoReassign", false)
+}
