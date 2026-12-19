@@ -58,4 +58,19 @@ describe('image messages (data → view → render)', () => {
     })
     expect(wrapper.findAll('[data-testid="msg-image"]')).toHaveLength(1)
   })
+
+  it('image-only message skips the empty text bubble and its gap', () => {
+    const wrapper = mount(MessageBubble, {
+      props: { name: '你', text: '', images: [IMG], tone: 'boss' },
+    })
+    expect(wrapper.find('.msg-text').exists()).toBe(false)
+    expect(wrapper.classes()).toContain('images-only')
+    expect(wrapper.findAll('[data-testid="msg-image"]')).toHaveLength(1)
+  })
+
+  it('text + image keeps the text bubble', () => {
+    const wrapper = mount(MessageBubble, { props: { name: '你', text: '看图', images: [IMG] } })
+    expect(wrapper.find('.msg-text').text()).toBe('看图')
+    expect(wrapper.classes()).not.toContain('images-only')
+  })
 })

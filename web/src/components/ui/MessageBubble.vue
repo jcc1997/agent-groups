@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { ThreadReply } from '../../types'
 import Avatar from './Avatar.vue'
 import Icon from '../Icon.vue'
@@ -23,6 +23,8 @@ const props = defineProps<{
 }>()
 
 const threadOpen = ref(false)
+/** Image-only bubble: no text/html, so the text node (and its bubble) is skipped. */
+const imagesOnly = computed(() => !props.text && !props.html && Boolean(props.images?.length))
 const longPressed = ref(false)
 let pressTimer: ReturnType<typeof setTimeout> | null = null
 let startX = 0
@@ -88,7 +90,7 @@ onBeforeUnmount(() => {
     v-if="props.variant !== 'compact'"
     class="msg ui-message"
     data-testid="message-item"
-    :class="{ boss: props.tone === 'boss', secretary: props.tone === 'secretary', 'has-thread': Boolean(props.replies?.length), 'thread-open': threadOpen }"
+    :class="{ boss: props.tone === 'boss', secretary: props.tone === 'secretary', 'has-thread': Boolean(props.replies?.length), 'thread-open': threadOpen, 'images-only': imagesOnly }"
     @click="handleClick"
     @pointerdown="startLongPress"
     @pointermove="moveLongPress"
@@ -108,7 +110,7 @@ onBeforeUnmount(() => {
         <span>{{ props.name }}</span><span v-if="props.role">{{ props.role }}</span><span v-if="props.at" class="msg-time">{{ props.at }}</span>
       </div>
       <div v-if="props.html" class="msg-text-rich" v-html="props.html"></div>
-      <div v-else class="msg-text">{{ props.text }}</div>
+      <div v-else-if="props.text" class="msg-text">{{ props.text }}</div>
       <MessageImages v-if="props.images?.length" :images="props.images" />
       <slot />
       <button

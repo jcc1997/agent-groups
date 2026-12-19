@@ -16,7 +16,7 @@ defineProps<{ replies: ThreadReply[] }>()
           <span class="thread-role">{{ reply.role || (reply.name === '你' ? 'boss' : 'leader') }}</span>
           <span v-if="reply.at" class="thread-time">{{ reply.at }}</span>
         </div>
-        <div class="thread-reply-text">{{ reply.text }}</div>
+        <div v-if="reply.text" class="thread-reply-text">{{ reply.text }}</div>
         <MessageImages v-if="reply.images?.length" :images="reply.images" />
       </div>
     </div>
