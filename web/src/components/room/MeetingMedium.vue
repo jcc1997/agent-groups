@@ -8,6 +8,7 @@ import Button from '../ui/Button.vue'
 import Composer from '../ui/Composer.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import MessageList from './MessageList.vue'
+import WorkingIndicator from './WorkingIndicator.vue'
 
 /**
  * Medium (721–1199) meeting workspace: board fills the room and the
@@ -17,6 +18,7 @@ import MessageList from './MessageList.vue'
 const props = defineProps<{
   requirementId?: string
   boardTitle?: string
+  roomId?: string
   messages: ChatMessage[]
   messagesLoading?: boolean
   messagesError?: string
@@ -79,6 +81,7 @@ function openChat(): void {
         </div>
         <p v-else-if="!props.messages.length" class="meeting-chat-empty">还没有讨论消息。</p>
         <MessageList v-else :messages="props.messages" />
+        <WorkingIndicator v-if="props.roomId" :room-id="props.roomId" />
 
         <div v-if="failedMessages.length" class="meeting-send-failed" role="alert">
           <p class="meeting-send-failed-title">消息发送失败，请重试。</p>

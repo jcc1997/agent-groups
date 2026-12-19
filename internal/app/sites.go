@@ -413,6 +413,10 @@ func (a *App) PublishSiteChanges(ctx context.Context, changes []SiteChange) {
 		}
 		a.publish("site.changed", payload)
 	}
+	// H3: a working agent's indicator follows its current site; moving into an
+	// office room (or out of an active turn) clears it instead of leaving the
+	// pill stale in the previous room.
+	a.applyWorkingSiteChanges(ctx, changes)
 	for _, c := range changes {
 		// "boss" is a principal/site row, not an agent: there is no runtime or
 		// delivery for it. Only its site.changed event is emitted (above); agent

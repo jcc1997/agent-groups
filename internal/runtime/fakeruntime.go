@@ -61,6 +61,12 @@ func (s *agentSupervisor) sendFake(ctx context.Context, text string, mode Mode) 
 	traceparent := traceparentFromContextValue(ctx)
 	s.setLastTraceparent(traceparent)
 	s.handleRuntimeEvent("turn.started", map[string]any{"turn": turn}, nil, traceparent)
+	// Optional deterministic hold between turn.started and the reply so E2E
+	// tests can observe the ephemeral H3 working indicator. Default 0 keeps
+	// the fake runtime instantaneous.
+	if err := s.holdFakeTurn(ctx); err != nil {
+		return mode, err
+	}
 	// Echo guard: when the delivery already contains a fake reply (nested
 	// delivery envelope / constant-template reply from another agent), do NOT
 	// auto-reply again — otherwise two fake agents sharing a room would ping-pong
@@ -76,6 +82,41 @@ func (s *agentSupervisor) sendFake(ctx context.Context, text string, mode Mode) 
 	}
 	s.handleRuntimeEvent("turn.finished", map[string]any{"turn": turn, "reason": "completed"}, nil, traceparent)
 	return mode, nil
+}
+
+// fakeTurnHold returns the optional AG_FAKE_TURN_HOLD_MS delay (E2E/test only;
+// never read from production configuration).
+func fakeTurnHold() time.Duration {
+	raw := strings.TrimSpace(os.Getenv("AG_FAKE_TURN_HOLD_MS"))
+	if raw == "" {
+		return 0
+	}
+	ms, err := strconv.Atoi(raw)
+	if err != nil || ms <= 0 {
+		return 0
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
+// holdFakeTurn waits for the optional fake turn hold, aborting promptly on
+// context/stop so a held fake turn still honours cancellation.
+func (s *agentSupervisor) holdFakeTurn(ctx context.Context) error {
+	hold := fakeTurnHold()
+	if hold <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(hold)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-s.stopCh:
+		return errStopped
+	case <-s.m.rootCtx.Done():
+		return errStopped
+	}
 }
 
 func (s *agentSupervisor) nextFakeTurn() int {

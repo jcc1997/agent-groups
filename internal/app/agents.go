@@ -569,6 +569,11 @@ func (a *App) publishAgentStatus(ctx context.Context, agentID, reason string) {
 	if err != nil || !found {
 		return
 	}
+	// Any non-running terminal/idle status always clears the ephemeral working
+	// indicator (stop, archive/delete, node revoke, reconcile, spawn failure).
+	if agent.Status != shared.AgentRunning {
+		a.agentWorkingStopped(agentID, reason)
+	}
 	a.publish("agent.status", map[string]any{"agent": agent, "reason": reason})
 }
 

@@ -53,6 +53,14 @@ func (a *App) handleRuntimeEvent(ctx context.Context, ev runtime.Event) {
 			defer a.kickPendingDrain(ev.AgentID)
 		}
 	}
+	// Lifecycle status first (existing agent.status semantics), then the
+	// ephemeral working indicator: start/clear must still happen when the DB
+	// status transition is rejected or the event carries no persisted status.
+	a.applyRuntimeStatus(ctx, ev)
+	a.applyRuntimeWorking(ctx, ev)
+}
+
+func (a *App) applyRuntimeStatus(ctx context.Context, ev runtime.Event) {
 	status := agents.StatusFromRuntimeEvent(string(ev.Type), ev.Status)
 	if status == "" {
 		return

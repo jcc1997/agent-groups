@@ -197,6 +197,13 @@ type Agent struct {
 	// CurrentRoomID/CurrentRoom are the agent's site projection (M7).
 	CurrentRoomID string   `json:"currentRoomId,omitempty"`
 	CurrentRoom   *RoomRef `json:"currentRoom,omitempty"`
+	// Working/WorkingRoomID/WorkingSince are the H3 read-only projection of
+	// the ephemeral in-room working indicator (in-memory runtime turn state;
+	// never persisted). Filled by decorateAgent for a boss-visible active turn;
+	// absent/false means no indicator (idle, cleared or office room).
+	Working       bool   `json:"working,omitempty"`
+	WorkingRoomID string `json:"workingRoomId,omitempty"`
+	WorkingSince  string `json:"workingSince,omitempty"`
 	// CurrentTaskID/Title are projections of the agent's latest non-terminal task.
 	CurrentTaskID    string `json:"currentTaskId,omitempty"`
 	CurrentTaskTitle string `json:"currentTaskTitle,omitempty"`

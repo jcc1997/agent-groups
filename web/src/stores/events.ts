@@ -9,6 +9,7 @@ import { useRoomsStore } from './rooms'
 import { useSecretaryStore } from './secretary'
 import { useSitesStore } from './sites'
 import { useUiStore } from './ui'
+import { useWorkingStore } from './working'
 
 /**
  * Global event stream state (D3 §3.3, D6 §7.5).
@@ -61,6 +62,9 @@ export const useEventsStore = defineStore('events', () => {
         if (next === 'reconnecting' || next === 'offline') {
           wasDisconnected = true
           lastError.value = '连接断开，正在重连…'
+          // No stale "working" pill while the event stream is down; the
+          // reconnect catch-up reconciles the authoritative projection.
+          useWorkingStore().clearAll()
         }
         if (next === 'live') {
           liveCount.value += 1
@@ -83,10 +87,12 @@ export const useEventsStore = defineStore('events', () => {
     const agents = useAgentsStore()
     const sites = useSitesStore()
     const meetings = useMeetingsStore()
-    await Promise.allSettled([agents.load(true), sites.load(true), meetings.load(true)])
+    const secretary = useSecretaryStore()
+    await Promise.allSettled([agents.load(true), sites.load(true), meetings.load(true), secretary.load(true)])
   }
 
   function stop(): void {
+    useWorkingStore().clearAll()
     connection?.stop()
     connection = null
     unbindWindow()
@@ -106,6 +112,7 @@ export const useEventsStore = defineStore('events', () => {
     const meetings = useMeetingsStore()
     const secretary = useSecretaryStore()
     const ui = useUiStore()
+    const working = useWorkingStore()
 
     lastEventId.value = event.id ?? lastEventId.value
 
@@ -138,15 +145,31 @@ export const useEventsStore = defineStore('events', () => {
         const candidate = pick(event.data, 'agent')
         const agentRecord = candidate && typeof candidate === 'object' ? asRecord(candidate) : asRecord(event.data)
         const agentId = pickString(agentRecord, 'id', 'agentId', 'agent_id') ?? pickString(event.data, 'agentId', 'agent_id')
+        const statusRaw = pickString(agentRecord, 'status', 'state') ?? pickString(event.data, 'status', 'state') ?? ''
         if (agentId && secretary.id && agentId === secretary.id) {
-          const statusRaw = pickString(agentRecord, 'status', 'state') ?? pickString(event.data, 'status', 'state')
           if (statusRaw) secretary.applyAgentPatch({ status: statusRaw as AgentStatus, statusRaw })
+        }
+        // Fallback clear: any non-running status clears the working pill even
+        // if its agent.working clear event was missed (reply/end/error/stop).
+        if (agentId && statusRaw) {
+          const raw = statusRaw.toLowerCase()
+          if (!['running', 'working', 'busy', 'active', 'turn_running'].includes(raw)) working.clearAgent(agentId)
         }
         break
       }
-      case 'site.changed':
+      case 'agent.working': {
+        working.handleSseData(event.data)
+        break
+      }
+      case 'site.changed': {
+        const data = asRecord(event.data)
+        working.applySiteChange(
+          pickString(data, 'agentId', 'agent_id') ?? '',
+          pickString(data, 'currentRoomId', 'current_room_id') ?? undefined,
+        )
         void sites.applySiteChanged()
         break
+      }
       case 'meeting.created':
       case 'meeting.updated':
         meetings.applyEvent(event.data)
@@ -168,6 +191,7 @@ export const useEventsStore = defineStore('events', () => {
 
   function reset(): void {
     stop()
+    useWorkingStore().reset()
     liveCount.value = 0
     resyncEpoch.value = 0
     lastError.value = ''

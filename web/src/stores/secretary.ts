@@ -17,6 +17,7 @@ import type {
   CreateSecretaryResult,
   SecretaryInfo,
 } from '../api/types'
+import { useWorkingStore } from './working'
 
 /**
  * M7 global singleton Secretary store.
@@ -54,10 +55,12 @@ export const useSecretaryStore = defineStore('secretary', () => {
     loading.value = true
     error.value = ''
     try {
+      const requestedAt = Date.now()
       const next = await getSecretary()
       info.value = next
       notCreated.value = next === null
       loaded.value = true
+      useWorkingStore().reconcileSecretary(next?.agent ?? null, requestedAt)
       return next
     } catch (cause) {
       error.value = errorMessage(cause)

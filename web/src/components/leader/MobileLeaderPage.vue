@@ -38,6 +38,7 @@ import MessageCard from '../MessageCard.vue'
 import PageHeader from '../ui/PageHeader.vue'
 import Tabs from '../ui/Tabs.vue'
 import AcceptanceCard from '../room/AcceptanceCard.vue'
+import WorkingIndicator from '../room/WorkingIndicator.vue'
 import LeaderConfig from '../LeaderConfig.vue'
 import CreateLeaderDialog from './CreateLeaderDialog.vue'
 import MobileLeaderIndex from './MobileLeaderIndex.vue'
@@ -171,6 +172,7 @@ const {
   room: roomKind,
   rooms: roomTabs,
   acceptanceRoomId,
+  currentRoomId,
   currentMessages,
   threadTarget,
   startThread,
@@ -465,6 +467,7 @@ const replyTarget = computed(() => {
                   >重发</button>
                 </div>
               </template>
+              <WorkingIndicator v-if="currentRoomId" :room-id="currentRoomId" />
             </div>
           </template>
         </div>

@@ -301,6 +301,11 @@ func (a *App) decorateAgent(ctx context.Context, agent shared.Agent) shared.Agen
 		rc := site.Room
 		agent.CurrentRoom = &rc
 	}
+	if working, roomID, since := a.workingProjection(agent.ID); working {
+		agent.Working = true
+		agent.WorkingRoomID = roomID
+		agent.WorkingSince = since
+	}
 	if room, ok, err := a.roomForAgent(ctx, agent); err == nil && ok {
 		agent.RoomID = room.ID
 		if latest, found, lerr := a.store.LatestMessage(ctx, room.ID); lerr == nil && found {

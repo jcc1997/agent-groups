@@ -45,6 +45,12 @@ func (a *App) UnregisterNodeConnection(nodeID string, conn NodeConnection) {
 	a.nodeConnsMu.Unlock()
 	if removed {
 		a.broker.failPendingForNode(nodeID)
+		// H3: a node transport loss must not leave a stale working indicator.
+		// Clear the live in-memory state only; DB status reconciliation stays
+		// owned by the existing node hello/reconnect path.
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		a.clearWorkingForNode(ctx, nodeID, "node.disconnected")
+		cancel()
 	}
 }
 
