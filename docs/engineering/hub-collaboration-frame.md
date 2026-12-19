@@ -1,6 +1,6 @@
 # Hub 协作问题调查与 Frame（2026-12-19 草案）
 
-> 状态：**已落地并部署**（2026-12-19；最新 `v1.0.1-m14fix10`，PR #19/#20/#21/#22；平台 skill 自动发布、rollup 规范、prompt-v7/`room_members`/owner 权限已上线；Mac node 保持兼容的 `m14fix9`，未强制更新）。§1–§2 为当时只读调查证据（描述修复前行为，保留为历史）；决策与落地证据见 §3。
+> 状态：**已落地并部署**（2026-12-19；最新 `v1.0.1-m14fix11`，PR #19/#20/#21/#22/#23；平台 skill 自动发布、rollup 规范、白板多段文本修复、prompt-v7/`room_members`/owner 权限已上线；Mac node 保持兼容的 `m14fix9`，未强制更新）。§1–§2 为当时只读调查证据（描述修复前行为，保留为历史）；决策与落地证据见 §3。
 > 对象：Hub 上 leader / secretary / niuma 的多 Agent 协作（房间沟通、需求归属权限、技能与提示层）。
 > 观察窗口：2026-12-19 02:51–03:13Z（10:51–11:13 CST）新 leader `young-zoe` · Curious Mason 的房间与需求事件；辅以当前 Hub API/MCP/DB、Mac node 日志、内置 skill/prompt。
 
@@ -177,4 +177,5 @@
 - **部署/验证（2026-12-19 14:00–14:02 CST）**：构建 `v1.0.1-m14fix10`（`f94b1aa`，含 rollup `b863b37` 与已合并 PR #15），等所有 agent idle 的窗口后部署（sunny-hana 14:00:40 转 idle；14:00:47 部署，14:02:24 完成；避免打断进行中回合）。Hub/VM 内置 local execution node `m14fix10` 在线；Mac 独立 node 保持兼容 `m14fix9`、未随 Hub 重启。14:08:24 手动触发 Mac node.update 下载 10min 超时失败（14:18:24，未安装/未重启）；14:18 已撤掉多余 `node-dist/m14fix10`（备份 `node-dist-v1.0.1-m14fix10-20261219T062725Z`），Mac `updateAvailable` 清除。VM 上 agents 因 local node 子进程随 Hub 重启而停；14:25 收到投递 auto-wake `young-zoe`/`secretary`（session 保留）。备份 `data-20261219T060047Z.tgz`（460M）。
 - **Hub/Node 更新边界（2026-12-19 补）**：Hub 更新不要求 node 更新；兼容范围内远端旧 node（如 m14fix9）可继续连 m14fix10。`deploy.sh` 只重启 Hub，不发送 `node.update`；只有显式 `POST /api/v1/nodes/{id}/update` 才下载/安装 node 更新。Hub 重启会重启由 Hub 拉起的**本机 local execution node 子进程**（VM 部署的 node 即本机子进程，日志 `local execution node started`），其 agents 停止、下一次投递 auto-wake；独立远端 node 不受影响。Hub-only 发布跳过 `make node-dist`/node 更新；只有 node 二进制/契约变更时才发布 node-dist 并在空闲窗口逐节点更新（更新会 re-exec node，影响该 node 的 agent，进行中回合会被打断）。
 - **05:14–05:30Z 事故与 SSE 排查**：Boss 05:14:48 消息 `delivery seq43` 05:14:49 已 applied；lead 05:16:09 为加载 skill 误重启 running 的 Sunny-hana，打断回复，05:28:20 @ 后 05:28:36 恢复。SSE 实测 Caddy→client 实时事件 0.86–2.19s、无压缩缓冲；不是 SSE/刷新问题。教训：绝不重启 running；平台发布硬规则只 idle 热更。前端 SSE 实时/重连 E2E 缺口 `req_...30eac4d5`（另跟踪）。
-- **文档**：`docs/guide/boss-usage.md` 非平台自建技能文案已改“需显式启动/重启（不自动打断）”；项目知识 `playbook.md` v2.3（14270B）同步；后续需求 `req_...cf151e49`（平台发布收尾）/`req_...30eac4d5`（SSE 测试）。
+- **文档**：`docs/guide/boss-usage.md` 非平台自建技能文案已改“需显式启动/重启（不自动打断）”；项目知识 `playbook.md` v2.4（16915B）新增**需求讨论与开做**（当前需求单 + Leader 房间；结论回写 goal/acceptance/constraints；不加 Hub 卡/状态/Boss 确认）与**验收交付标准**（最少验收包：逐条验收 + preview/复现步骤 + 图片如有；无则文字验收结果）；后续需求 `req_...cf151e49`（平台发布收尾）/`req_...30eac4d5`（SSE 测试）。
+- **白板多段文本修复（2026-12-19 16:14 CST；PR #23 / `a59eed5`；`req_...275ddf5c`）**：`whiteboard.Parse` 改为只按 `^blockid` marker 分块、保留块内空行；`board_read`/`block_read` 恢复已有 Frame 正文（实测 `93e8d135`/`ec32ff06`/`887ab61f` 板页 438/439/544 字，含 `## 结果/范围`），无需迁移/重写旧文件。reviewer `APPROVE WITH FOLLOW-UPS`；review 的 make check/go tests 通过（一次预存 `internal/runtime` host.pid 时机 flake，单测/复跑通过）。随 `m14fix11` 上线（Hub-only，未发 node-dist）；Mac 保持 `m14fix9` compat。
