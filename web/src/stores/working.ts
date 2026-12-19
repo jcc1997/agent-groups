@@ -121,6 +121,8 @@ export const useWorkingStore = defineStore('working', () => {
       present.add(agent.id)
       if (lastEventAt[agent.id] !== undefined && lastEventAt[agent.id] >= requestedAt) continue
       if (agent.working === true) {
+        // Current site is authoritative for placement; workingRoomId is only a
+        // fallback if a mid-move snapshot omitted currentRoomId.
         const roomId = agent.currentRoomId || agent.workingRoomId
         if (!roomId) {
           delete next[agent.id]

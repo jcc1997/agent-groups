@@ -60,8 +60,10 @@ Agent Groups 支持的 runtime 及当前状态。接入规范见 [runtime-integr
 - **清理**：`turn.finished`、非 running 的 `status`（`idle`/`error`/`stalled`/`offline`/`disconnected`/`restarting`/`ready` 等）、`fatal`、`ready`、`stop`/`archive`/`delete`、节点 WebSocket 断连（`UnregisterNodeConnection` 仅清 live 状态，DB 状态仍由既有 node hello/reconcile 负责）。清理事件仍带原 `agentId`/`roomId`/`since`，`working:false`。
 - **只对 boss 可见房间发布**：office 房间与 office 消息同等不可见（`BossEventVisible` 过滤 `agent.working`）；niuma 只有会议房间是 boss 可见的当前 site（office 保持不可见）。
 - **当前 site 变更**：回合进行中 agent 移动 site（`room_enter` / 被召回 / 会议确认等）时发布一条 `working:true` + 新 `roomId`（`reason:"site.changed"`，保留 `since`），旧房间不残留；移到 office（不可见）或不再 running 时发 `working:false`。
-- **中途回执不隐藏**：回合内 Agent 的 `room_say`（先回执/ack）不清除指示；回合结束（通常紧接最终回复）即清。因此“先回复再长干活”期间仍显示“干活中…”。不做 token 级流式。
-- **只读投影（重载/API）**：`GET /api/v1/agents`、`GET /api/v1/agents/{id}`（以及 `/api/v1/secretary` 的 `agent`）带 `working: true`、`workingRoomId`、`workingSince`；只在 live boss-visible 回合出现（无新表/列/迁移）。前端重载与 SSE 重连时从该投影 + `currentRoomId` 恢复，**不**根据持久 `status=running` 推断——清理/断连后即使旧状态行仍为 running，也不会复活旧指示。Hub 重启后无 live 回合，投影为空。
+- **终态/迟到事件与站点竞态**：`agentWorkingStarted` 在 `workingMu` 内重读持久行，只有 `status=running` 才可开始/移动指示；`stop`/`archive`/`delete`/`error` 之后的迟到 `turn.started` / `status:running` 一律拒绝并清理 stale（不产生 `agent.working`），`applyWorkingSiteChanges` 也走同一校验，不会因旧 tracked 状态跳过检查而重启终态 agent 的指示。`turn.finished`/stop/archive/delete 的清理路径保持不变。
+- **中途回执不隐藏（active-turn 语义，2026-12-19 确认）**：回合内 Agent 的 `room_say`（先回执/ack）不清除指示；回合结束（通常紧接最终回复）、出错、stop/archive/delete、断连才清。因此“先回复再长干活”（prompt-v8 ack-first）期间仍显示“干活中…”，回执本身不会让指示消失；不做 token 级流式。
+- **只读投影（重载/API）**：`GET /api/v1/agents`、`GET /api/v1/agents/{id}`（以及 `/api/v1/secretary` 的 `agent`）带 `working: true`、`workingRoomId`、`workingSince`；只在 live boss-visible 回合出现（无新表/列/迁移）。前端重载与 SSE 重连时从该投影 + `currentRoomId` 恢复：**当前 site（`currentRoomId`）优先于 `workingRoomId`**（后者仅在快照缺当前 site 时作回退，避免 site 变更瞬态把指示放回旧房间）；**不**根据持久 `status=running` 推断——清理/断连/终态后即使旧状态行仍为 running，也不会复活旧指示；真实运行中的 live 回合会恢复，已清空/终态/无 live 回合不显示。
+- **Hub 重启的边界**：Hub 重启会清空其内存 working 状态与 SSE 指示（本机 local node 随 Hub 停止，通常已无 live 回合）；**远端执行节点上仍在跑的活动回合**不会在重启后自动重建指示，直到该节点重新连接并有后续 runtime 事件（如新的 `turn.started` / `status:running`）到达；既有启动 reconcile / node hello 仍负责 DB 状态，不新增 working 持久化。
 - **不影响**既有 `agent.status`、`message.created`、`site.changed`、投递/游标/消息表逻辑。
 
 SSE 事件（`event: message` 内的 JSON 形状）：
@@ -110,11 +112,12 @@ SSE 事件（`event: message` 内的 JSON 形状）：
   # msg="agent working state" event=agent.working agentId=... agentName=... role=... roomId=... working=true|false reason=...
   ```
 
-- **浏览器/Playwright 实时 DOM**：`[data-testid="working-indicator"][data-room-id="<roomId>"]`、`[data-testid="working-agent"][data-agent-id="<agentId>"]`（文本含“干活中”）；发送消息后应在 `turn.started` 后迅速出现；回复/回合结束/错误/断连/重载为空闲后 `working-indicator` 数量回到 0。
+- **浏览器/Playwright 实时 DOM**：`[data-testid="working-indicator"][data-room-id="<roomId>"]`、`[data-testid="working-agent"][data-agent-id="<agentId>"]`（文本含“干活中”）；发送消息后应在 `turn.started` 后迅速出现；中途 ack 不使其消失（active-turn），最终回复/回合结束、错误、stop/archive/delete、断连时空闲后 `working-indicator` 数量回到 0；刷新后按投影恢复或保持为空。
 - **自动证据**：
 
   ```bash
   # 后端：app 生命周期/清理/多 agent/site 移动/office 隐藏/stop/archive/node disconnect
+  # + B1 终态后迟到事件/站点竞态拒绝、active-turn 中途 ack 不清除回归
   go test ./internal/app -run TestWorking -count=1 -v
   # Hub SSE 实流：agent.working start/clear、无消息持久化、office 不泄漏
   go test ./internal/hub -run TestAgentWorkingSSE -count=1 -v

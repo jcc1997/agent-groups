@@ -153,6 +153,43 @@ describe('working store: reload reconciliation from the hub projection', () => {
     expect(store.agentsInRoom('meeting-1').map((agent) => agent.agentId)).toEqual(['leader-1'])
   })
 
+  it('prefers the current site currentRoomId over a stale workingRoomId during reconcile', () => {
+    const store = useWorkingStore()
+    store.reconcileAgents(
+      [
+        {
+          id: 'leader-1',
+          name: 'Leader One',
+          role: 'leader',
+          status: 'busy',
+          currentRoomId: 'meeting-2',
+          working: true,
+          workingRoomId: 'room-old',
+        },
+      ],
+      Date.now() - 1000,
+    )
+    expect(store.agentsInRoom('room-old')).toEqual([])
+    expect(store.agentsInRoom('meeting-2').map((agent) => agent.agentId)).toEqual(['leader-1'])
+    // Fallback only when the snapshot has no currentRoomId.
+    store.reconcileAgents(
+      [
+        {
+          id: 'leader-1',
+          name: 'Leader One',
+          role: 'leader',
+          status: 'busy',
+          currentRoomId: undefined,
+          working: true,
+          workingRoomId: 'room-fallback',
+        },
+      ],
+      Date.now() - 1000,
+    )
+    expect(store.agentsInRoom('meeting-2')).toEqual([])
+    expect(store.agentsInRoom('room-fallback').map((agent) => agent.agentId)).toEqual(['leader-1'])
+  })
+
   it('never lets an older REST snapshot overwrite a newer live event (reload race)', () => {
     const store = useWorkingStore()
     const requestStartedAt = Date.now() - 5000

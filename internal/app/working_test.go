@@ -477,3 +477,203 @@ func TestWorkingClearedOnStopArchiveAndNodeDisconnect(t *testing.T) {
 		}
 	})
 }
+
+// TestWorkingLateEventsAfterTerminalRejected is the B1 regression: late
+// runtime events that lost a race with stop/archive/error must never
+// resurrect the indicator in memory, on the SSE stream or in the reload
+// projection. A second probe agent's turn.started is queued after the late
+// events as a deterministic FIFO barrier through the single runtime-event
+// loop.
+func TestWorkingLateEventsAfterTerminalRejected(t *testing.T) {
+	type lateCase struct {
+		name          string
+		workingBefore bool
+		terminal      func(t *testing.T, e *m7Env, agentID string)
+		wantStatus    string
+		late          []runtime.Event
+	}
+	stop := func(t *testing.T, e *m7Env, agentID string) {
+		t.Helper()
+		if _, err := e.app.StopAgent(e.ctx, agentID); err != nil {
+			t.Fatalf("stop agent: %v", err)
+		}
+	}
+	archive := func(t *testing.T, e *m7Env, agentID string) {
+		t.Helper()
+		if _, err := e.app.DeleteAgent(e.ctx, shared.BossMemberID, agentID); err != nil {
+			t.Fatalf("archive agent: %v", err)
+		}
+	}
+	fatal := func(t *testing.T, e *m7Env, agentID string) {
+		t.Helper()
+		e.rt.events <- runtime.Event{Type: runtime.EventFatal, AgentID: agentID}
+		waitUntil(t, "agent error after fatal", func() bool {
+			return workingAgentDetail(t, e, agentID).Status == shared.AgentError
+		})
+	}
+	cases := []lateCase{
+		{"stop_then_turn.started", false, stop, shared.AgentStopped, []runtime.Event{{Type: runtime.EventTurnStarted}}},
+		{"stop_then_status_running", false, stop, shared.AgentStopped, []runtime.Event{{Type: runtime.EventStatus, Status: "running"}}},
+		{"stop_while_working_then_turn.started", true, stop, shared.AgentStopped, []runtime.Event{{Type: runtime.EventTurnStarted}}},
+		{"stop_while_working_then_status_running", true, stop, shared.AgentStopped, []runtime.Event{{Type: runtime.EventStatus, Status: "running"}}},
+		{"archive_then_turn.started", false, archive, shared.AgentArchived, []runtime.Event{{Type: runtime.EventTurnStarted}}},
+		{"archive_then_status_running", false, archive, shared.AgentArchived, []runtime.Event{{Type: runtime.EventStatus, Status: "running"}}},
+		{"archive_while_working_then_turn.started", true, archive, shared.AgentArchived, []runtime.Event{{Type: runtime.EventTurnStarted}}},
+		{"archive_while_working_then_status_running", true, archive, shared.AgentArchived, []runtime.Event{{Type: runtime.EventStatus, Status: "running"}}},
+		{"fatal_then_turn.started", false, fatal, shared.AgentError, []runtime.Event{{Type: runtime.EventTurnStarted}}},
+		{"fatal_then_status_running", false, fatal, shared.AgentError, []runtime.Event{{Type: runtime.EventStatus, Status: "running"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newM7Env(t)
+			targetID, _ := startWorkingLeader(t, e, "Leader Late")
+			probeID, _ := startWorkingLeader(t, e, "Leader Probe")
+			if tc.workingBefore {
+				beforeWork := e.app.Bus().LastID()
+				e.rt.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: targetID, TurnID: "pre"}
+				waitWorkingEvent(t, e, beforeWork, targetID, true)
+			}
+			tc.terminal(t, e, targetID)
+			waitUntil(t, "terminal status persisted", func() bool {
+				return workingAgentDetail(t, e, targetID).Status == tc.wantStatus
+			})
+			waitUntil(t, "terminal cleared working state", func() bool {
+				return !e.app.agentIsWorking(targetID)
+			})
+			beforeLate := e.app.Bus().LastID()
+			for _, ev := range tc.late {
+				ev.AgentID = targetID
+				ev.TurnID = "late"
+				e.rt.events <- ev
+			}
+			// FIFO barrier: the probe turn.started is queued after the late
+			// events; its working start proves they were fully processed.
+			probeBefore := e.app.Bus().LastID()
+			e.rt.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: probeID, TurnID: "probe"}
+			waitWorkingEvent(t, e, probeBefore, probeID, true)
+
+			for _, p := range workingEvents(e, beforeLate) {
+				if p["agentId"] == targetID {
+					t.Fatalf("late event for %s produced agent.working: %v", tc.wantStatus, p)
+				}
+			}
+			if e.app.agentIsWorking(targetID) {
+				t.Fatalf("late event resurrected in-memory working state for %s", tc.wantStatus)
+			}
+			ag := workingAgentDetail(t, e, targetID)
+			if ag.Status != tc.wantStatus || ag.Working || ag.WorkingRoomID != "" || ag.WorkingSince != "" {
+				t.Fatalf("after late event: status=%q working=%v room=%q since=%q; want status=%q and no indicator", ag.Status, ag.Working, ag.WorkingRoomID, ag.WorkingSince, tc.wantStatus)
+			}
+		})
+	}
+}
+
+// TestWorkingSiteChangeAfterTerminalRejected covers the
+// applyWorkingSiteChanges race deterministically: the terminal DB status and
+// the new site are committed while a stale in-memory working entry is still
+// tracked (the window before the terminal clear takes workingMu). A visible
+// site change must neither move nor restart the indicator for that agent; it
+// rejects the non-running row and clears the stale state once.
+func TestWorkingSiteChangeAfterTerminalRejected(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status string
+	}{
+		{"stopped", shared.AgentStopped},
+		{"archived", shared.AgentArchived},
+		{"error", shared.AgentError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newM7Env(t)
+			targetID, targetRoom := startWorkingLeader(t, e, "Leader Race")
+			_, otherRoom := e.createLeader("Leader Other")
+			if otherRoom == targetRoom {
+				t.Fatalf("precondition: rooms should differ")
+			}
+			startBefore := e.app.Bus().LastID()
+			e.rt.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: targetID, TurnID: "race"}
+			waitWorkingEvent(t, e, startBefore, targetID, true)
+			if !e.app.agentIsWorking(targetID) {
+				t.Fatalf("precondition: target not tracked working")
+			}
+			if err := e.store.UpdateAgentStatus(e.ctx, targetID, tc.status, "", nowString()); err != nil {
+				t.Fatalf("commit terminal status: %v", err)
+			}
+			if err := e.store.SetSite(e.ctx, targetID, otherRoom, nowString()); err != nil {
+				t.Fatalf("commit new site: %v", err)
+			}
+			beforeSite := e.app.Bus().LastID()
+			e.app.applyWorkingSiteChanges(e.ctx, []SiteChange{{
+				AgentID: targetID, Role: shared.RoleLeader,
+				PreviousRoomID: targetRoom, CurrentRoomID: otherRoom,
+				Reason: SiteReasonRoomEnter,
+			}})
+			if e.app.agentIsWorking(targetID) {
+				t.Fatalf("site change kept/restarted working state for %s agent", tc.status)
+			}
+			events := workingEvents(e, beforeSite)
+			for _, p := range events {
+				if p["working"] == true {
+					t.Fatalf("site change restarted working=true for %s agent: %v", tc.status, p)
+				}
+			}
+			if len(events) != 1 {
+				t.Fatalf("site change clear events = %d, want 1: %v", len(events), events)
+			}
+			assertWorkingPayload(t, events[0], targetID, "Leader Race", shared.RoleLeader, targetRoom, "site.changed", false)
+			ag := workingAgentDetail(t, e, targetID)
+			if ag.Status != tc.status || ag.Working || ag.WorkingRoomID != "" || ag.WorkingSince != "" {
+				t.Fatalf("after site-change race: status=%q working=%v room=%q since=%q", ag.Status, ag.Working, ag.WorkingRoomID, ag.WorkingSince)
+			}
+		})
+	}
+}
+
+// TestWorkingStaysVisibleThroughInterimAck locks the accepted active-turn
+// semantics (2026-12-19): an interim visible ack posted by the agent while
+// the turn is still running does NOT clear the pill; the final turn.finished
+// (normally right after the final reply) does.
+func TestWorkingStaysVisibleThroughInterimAck(t *testing.T) {
+	e := newM7Env(t)
+	leaderID, leaderRoom := startWorkingLeader(t, e, "Leader Ack")
+	before := e.app.Bus().LastID()
+	e.rt.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: leaderID, TurnID: "ack"}
+	start := waitWorkingEvent(t, e, before, leaderID, true)
+	assertWorkingPayload(t, start, leaderID, "Leader Ack", shared.RoleLeader, leaderRoom, "turn.started", true)
+
+	if _, toolErr := e.callTool(leaderID, "room_say", map[string]any{
+		"messages": []map[string]any{{"text": "收到，我先复述一下理解，然后开始干活"}},
+	}); toolErr != nil {
+		t.Fatalf("interim room_say ack failed: %v", toolErr)
+	}
+	time.Sleep(60 * time.Millisecond)
+	if !e.app.agentIsWorking(leaderID) {
+		t.Fatalf("interim ack cleared the working indicator; want active-turn semantics")
+	}
+	ag := workingAgentDetail(t, e, leaderID)
+	if !ag.Working || ag.WorkingRoomID != leaderRoom || ag.Status != shared.AgentRunning {
+		t.Fatalf("after interim ack: status=%q working=%v room=%q", ag.Status, ag.Working, ag.WorkingRoomID)
+	}
+	clears := 0
+	for _, p := range workingEvents(e, before) {
+		if p["working"] == false {
+			clears++
+		}
+	}
+	if clears != 0 {
+		t.Fatalf("interim ack emitted %d working=false events, want 0", clears)
+	}
+	// The ack is an ordinary chat message; the indicator itself never wrote one.
+	if latest, _ := e.store.LatestSeq(e.ctx, leaderRoom, ""); latest != 1 {
+		t.Fatalf("latestSeq after interim ack = %d, want 1 (the ack only)", latest)
+	}
+
+	finishBefore := e.app.Bus().LastID()
+	e.rt.events <- runtime.Event{Type: runtime.EventTurnFinished, AgentID: leaderID, TurnID: "ack"}
+	stop := waitWorkingEvent(t, e, finishBefore, leaderID, false)
+	assertWorkingPayload(t, stop, leaderID, "Leader Ack", shared.RoleLeader, leaderRoom, "turn.finished", false)
+	waitUntil(t, "idle and cleared after turn.finished", func() bool {
+		ag := workingAgentDetail(t, e, leaderID)
+		return ag.Status == shared.AgentIdle && !ag.Working
+	})
+}

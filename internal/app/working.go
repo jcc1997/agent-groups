@@ -31,9 +31,9 @@ type workingState struct {
 }
 
 // applyRuntimeWorking maps one normalized runtime event to the working
-// projection. It runs for every runtime event that reaches the hub, after the
-// DB status attempt, so start/clear does not depend on whether the lifecycle
-// transition was accepted (e.g. a turn starting while the row is still error).
+// projection. Clears always run (even when a status transition was rejected);
+// starts are validated against the fresh persisted status inside
+// agentWorkingStarted, so a late event can never resurrect a terminal agent.
 func (a *App) applyRuntimeWorking(ctx context.Context, ev runtime.Event) {
 	switch ev.Type {
 	case runtime.EventTurnStarted:
@@ -69,12 +69,16 @@ func isWorkingRuntimeStatus(status string) bool {
 // emits agent.working when the (agent, room) pair changed. Repeated turn/status
 // signals for the same room are deduplicated so SSE consumers never see
 // duplicate indicators.
+//
+// Only a live running row may be announced. The persisted row is re-read while
+// holding workingMu: terminal transitions (stop/archive/delete, error, fatal)
+// commit the DB status first and then clear through agentWorkingStopped (which
+// takes the same mutex), so a late turn.started / status:running event either
+// observes the terminal row here and is rejected, or its insert is removed by
+// that clear. This also closes the stop-vs-site-change race in
+// applyWorkingSiteChanges (previously a tracked entry skipped the status check).
 func (a *App) agentWorkingStarted(ctx context.Context, agentID, reason string) {
 	if agentID == "" || agentID == shared.BossMemberID {
-		return
-	}
-	agent, found, err := a.store.GetAgent(ctx, agentID)
-	if err != nil || !found {
 		return
 	}
 	roomID, _, ok, serr := a.resolveSiteRoomID(ctx, a.store, agentID)
@@ -90,6 +94,20 @@ func (a *App) agentWorkingStarted(ctx context.Context, agentID, reason string) {
 	}
 	now := nowString()
 	a.workingMu.Lock()
+	// Authoritative liveness check under the same lock as the map mutation:
+	// never start/restart from stopped, archived, error or any other non-running
+	// state, even if the runtime keeps emitting late events for that agent.
+	agent, found, err := a.store.GetAgent(ctx, agentID)
+	if err != nil {
+		a.workingMu.Unlock()
+		return
+	}
+	if !found || agent.Status != shared.AgentRunning {
+		a.workingMu.Unlock()
+		// Clear any stale entry left by a losing race (no-op when untracked).
+		a.agentWorkingStopped(agentID, reason)
+		return
+	}
 	prev, existed := a.working[agentID]
 	if existed && prev.RoomID == roomID {
 		a.workingMu.Unlock()
@@ -177,6 +195,10 @@ func (a *App) publishWorking(agentID string, st workingState, working bool, reas
 // active: a visible new room moves the indicator (one agent.working working=true
 // with the new roomId); moving into a non-visible room or leaving an active
 // turn clears it. Called after PublishSiteChanges emits site.changed.
+//
+// The status check lives inside agentWorkingStarted (under workingMu) rather
+// than in a racy pre-check here: a site change arriving after stop/archive
+// must not restart an indicator from a stale tracked entry.
 func (a *App) applyWorkingSiteChanges(ctx context.Context, changes []SiteChange) {
 	for _, c := range changes {
 		if c.AgentID == "" || c.AgentID == shared.BossMemberID || c.CurrentRoomID == "" {
@@ -186,13 +208,6 @@ func (a *App) applyWorkingSiteChanges(ctx context.Context, changes []SiteChange)
 		if err != nil || !visible {
 			a.agentWorkingStopped(c.AgentID, "site.changed")
 			continue
-		}
-		if !a.agentIsWorking(c.AgentID) {
-			ag, found, gerr := a.store.GetAgent(ctx, c.AgentID)
-			if gerr != nil || !found || ag.Status != shared.AgentRunning {
-				a.agentWorkingStopped(c.AgentID, "site.changed")
-				continue
-			}
 		}
 		a.agentWorkingStarted(ctx, c.AgentID, "site.changed")
 	}
