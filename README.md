@@ -103,7 +103,7 @@ make dev-hub     # 只起 hub 热重载
 
 - **当前生产（2026-12-19）**：`v1.0.1-m14fix13`，Hub 与 VM/Jinchao-Mac 节点已更新；旧数据清空并保留 requirements（28 条）；**M14 自举已开始**，首轮 leader 正在 Hub 执行。复核裁决/平台缺陷/清理记录见 [self-bootstrap-case.md](docs/engineering/self-bootstrap-case.md) 与 [leader-work-evaluation.md](docs/engineering/leader-work-evaluation.md)。
 - Runtime：Claude Code / Codex / Pi / DSH / OpenCode 均已接入 per-agent 常驻 driver（OpenCode 于 M10 完成常驻整改，`opencode serve --stdio`，`opencode run` 路径已删除、不保留 fallback）；Pi 真机回合尚未补齐验收。
-- 已知边界：token 丢失暂无 CLI 找回/重置；无桌面端/安装包；容器/镜像/exec 不在 v1（见 [docs/future](docs/future/README.md)）；图片上送/富文本 token、boss 全文搜索等后置；无成本统计面板；OpenCode 规则层已有真实 v2.6.0 测试，**真实 Mac 的 `permission.asked→reply→ReadTool`、own-tmp 读取与 symlink 拒绝仍待真机验收**；node-local tmp 默认按写触发 7 天/200 MiB/512 dirs 清理、单帧上限 4 MiB、旧节点需升级；G3 本地验证入口已落地（`make check` 含 `pnpm test:unit`，`make verify` 串联 check → contract → race → distributed → E2E，见 [docs/engineering/ci.md](docs/engineering/ci.md)），但仍无 PR/main 自动 CI（G1 待做），且 `test-distributed` 的 F4 与现行创建时 runtime 校验存在既有漂移（LEAD-20261220-10）；生产为单机部署（无 HA/异地备份），Caddy 负责 TLS 自动续期。
+- 已知边界：token 丢失暂无 CLI 找回/重置；无桌面端/安装包；容器/镜像/exec 不在 v1（见 [docs/future](docs/future/README.md)）；图片上送/富文本 token、boss 全文搜索等后置；无成本统计面板；OpenCode 规则层已有真实 v2.6.0 测试，**真实 Mac 的 `permission.asked→reply→ReadTool`、own-tmp 读取与 symlink 拒绝仍待真机验收**；node-local tmp 默认按写触发 7 天/200 MiB/512 dirs 清理、单帧上限 4 MiB、旧节点需升级；G3 本地验证入口已落地（`make check` 含 `pnpm test:unit`，`make verify` 串联 check → contract → race → distributed → E2E，见 [docs/engineering/ci.md](docs/engineering/ci.md)），但仍无 PR/main 自动 CI（G1 待做）；生产为单机部署（无 HA/异地备份），Caddy 负责 TLS 自动续期。
 - 许可证：仓库当前**没有 LICENSE 文件**，待 boss 决定；在添加前请勿假定可用许可（见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
 
 ## 参与与安全
