@@ -130,12 +130,14 @@ const routes: RouteRecordRaw[] = [
         const room = await getRoom(String(to.params.id))
         const leaderId = room.agentId || room.members.find((member) => member !== 'boss' && member !== 'secretary')
         if (leaderId) {
-          return { path: `/leaders/${encodeURIComponent(leaderId)}/direct` }
+          // Keep the query (the one-time `?token=` may still be in it) like the
+          // meeting redirect above; dropping it strands old links on login.
+          return { path: `/leaders/${encodeURIComponent(leaderId)}/direct`, query: to.query }
         }
       } catch {
         // fall through to leaders
       }
-      return { name: 'leaders' }
+      return { name: 'leaders', query: to.query }
     },
   },
   {
