@@ -495,7 +495,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	}
 	if latest > cursor && !a.isInflight(agentID, room.ID) {
 		return nil, shared.NewError(shared.CodeNotCaughtUp, "agent has unread messages in this room").
-			WithHint("call room_read first / wait for the delivery envelope to advance the cursor")
+			WithHint("room_read (reading) never advances the delivery cursor; wait for a new delivery, switch site with room_enter to trigger redelivery, or ask the Secretary to restart this agent (req_20261220T034101_2ece041d)")
 	}
 
 	// Idempotent batch replay on clientRequestId (D3 §2.5).
