@@ -261,6 +261,63 @@ func TestClaudeResumeFailureFallsBackToFreshSession(t *testing.T) {
 	}
 }
 
+// A resume failure can be discovered only after waitStartup's grace window has
+// already emitted a ready frame for the resumed session (slow/loaded machine).
+// The adapter must recover with a fresh session and re-announce ready instead
+// of exiting with RESUME_FAILED.
+func TestClaudeLateResumeFailureFallsBackToFreshSession(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/claude/testdata/fakeclaude")
+	testutil.InstallFakeCLI(t, fake, "claude")
+	t.Setenv("FAKE_CLAUDE_RESUME_FAIL", "1")
+	// Larger than the resume startup grace: the first ready frame reports the
+	// resumed session, then the CLI exits with "No conversation found".
+	t.Setenv("FAKE_CLAUDE_RESUME_FAIL_DELAY_MS", "2500")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	agentDir := t.TempDir()
+	t.Setenv("AG_AGENT_DIR", agentDir)
+	resolved, err := filepath.EvalSymlinks(agentDir)
+	if err != nil {
+		t.Fatalf("eval symlinks: %v", err)
+	}
+	var slug strings.Builder
+	for _, r := range resolved {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			slug.WriteRune(r)
+		} else {
+			slug.WriteByte('-')
+		}
+	}
+	dir := filepath.Join(home, ".claude", "projects", slug.String())
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatalf("mkdir transcript dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sess-gone.jsonl"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatalf("write transcript: %v", err)
+	}
+	cfg := claude.Config{Config: adapterproto.Config{
+		AgentID: "ag-claude-late", Runtime: "claude", Model: "haiku",
+		Cwd: agentDir, SessionID: "sess-gone", PermissionMode: "workspace-write",
+	}}
+	adapter, err := claude.New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	harness := testutil.StartAdapter(t, adapter.Run)
+	// The first ready may still claim the resumed session; recovery is the
+	// later ready frame that reports the rotated fresh session.
+	ready := harness.WaitFrame(t, 10*time.Second, func(frame *adapterproto.Frame) bool {
+		return frame.Type == "ready" && !frame.Resumed
+	})
+	if ready.SessionID == "" || ready.SessionID == "sess-gone" {
+		t.Fatalf("fallback should rotate to a fresh session id, got %q", ready.SessionID)
+	}
+	harness.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := harness.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
+	}
+}
+
 func TestClaudeMissingBinaryIsRUNTIMENotFound(t *testing.T) {
 	agentDir := t.TempDir()
 	t.Setenv("AG_AGENT_DIR", agentDir)
