@@ -141,3 +141,55 @@ func sendNodeEvent(t *testing.T, env *appEnv, nodeID string, ev nodewire.AgentEv
 		ID: "evt-" + ev.Type + "-" + ev.Status, Type: nodewire.TypeNodeEvent, Payload: payload,
 	})
 }
+
+// TestDeliveryDeadlockCutByRetryableTimeoutClassification pins the hub half of
+// the C fix (req_20261220T034101_2ece041d): once the node classifies a
+// retryable TURN_TIMEOUT as the recoverable `stalled` status instead of
+// terminal `error`, the pending delivery is applied, the cursor catches up and
+// room_say succeeds without a manual agent_start or site switch.
+//
+// The red→green proof for the classification itself lives at its source in
+// internal/runtime (TestSupervisorRetryableTurnTimeoutIsStalledNotError and
+// TestDSHRetryableTimeoutKeepsAgentRecoverable): this app-level harness injects
+// already-translated node events, so it cannot observe the supervisor change.
+func TestDeliveryDeadlockCutByRetryableTimeoutClassification(t *testing.T) {
+	env := newBackpressureNodeEnv(t, 20*time.Millisecond, 80*time.Millisecond)
+	gate := &queueGate{busy: true}
+	agentID, roomID, nodeID, _ := setupBackpressureLeader(t, env, gate, "node-deadlock-stalled")
+	ctx := context.Background()
+
+	// Long turn in progress: the boss message is pending (QUEUE_FULL).
+	if _, err := env.bossText(roomID, "blocked on long turn", ""); err != nil {
+		t.Fatalf("bossText: %v", err)
+	}
+	_ = m64WaitDeliveries(t, env, agentID, "pending", 1)
+	waitUntil(t, "first deliver attempt", func() bool { return len(gate.attemptSeqs()) >= 1 })
+
+	// Fixed source classification: retryable TURN_TIMEOUT → stalled, not error.
+	sendNodeEvent(t, env, nodeID, nodewire.AgentEvent{
+		AgentID: agentID, Type: nodewire.EventStatus, Status: "stalled",
+		Error: "TURN_TIMEOUT: opencode turn did not finish within 10m0s",
+	})
+	waitUntil(t, "agent stalled after retryable TURN_TIMEOUT", func() bool {
+		ag, found, err := env.store.GetAgent(ctx, agentID)
+		return err == nil && found && ag.Status == shared.AgentStalled
+	})
+
+	// Turn ends: capacity frees and the pending row drains on turn.finished.
+	gate.setBusy(false)
+	env.app.markTurnNoReply(agentID)
+	sendNodeEvent(t, env, nodeID, nodewire.AgentEvent{
+		AgentID: agentID, Type: nodewire.EventTurnFinished, Status: "completed",
+	})
+
+	_ = m64WaitDeliveries(t, env, agentID, "applied", 1)
+	waitUntil(t, "cursor caught up after applied delivery", func() bool {
+		cur, _ := env.store.CursorGet(ctx, agentID, "room:"+roomID)
+		return cur >= 1
+	})
+	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "unblocked"}},
+	}); toolErr != nil {
+		t.Fatalf("room_say after recovery = %v, want success", toolErr)
+	}
+}

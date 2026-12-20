@@ -812,14 +812,24 @@ func (r *conformanceRun) stageTimeoutAndRecovery(t *testing.T) {
 	if err := validateTurnSequence(conformanceTurnEvents(window)); err != nil {
 		t.Errorf("turn event ordering across timeout: %v; window: %s", err, describeEvents(window))
 	}
-	timeoutErrors := 0
+	timeoutEvents, timeoutErrors := 0, 0
 	for _, ev := range window {
-		if ev.Type == EventStatus && ev.Status == "error" && strings.Contains(ev.Error, "TURN_TIMEOUT") {
+		if ev.Type != EventStatus || !strings.Contains(ev.Error, "TURN_TIMEOUT") {
+			continue
+		}
+		timeoutEvents++
+		// C 方案（req_20261220T034101_2ece041d）：可重试的回合超时在 supervisor
+		// 源头归类为可恢复的 stalled，只有连续超阈值或不可重试时才升级为 error。
+		switch ev.Status {
+		case "error":
 			timeoutErrors++
+		case "stalled":
+		default:
+			t.Errorf("TURN_TIMEOUT status = %q, want error or stalled", ev.Status)
 		}
 	}
-	if timeoutErrors == 0 {
-		t.Errorf("timeout turn produced no TURN_TIMEOUT error event; window: %s", describeEvents(window))
+	if timeoutEvents == 0 {
+		t.Errorf("timeout turn produced no TURN_TIMEOUT event; window: %s", describeEvents(window))
 	}
 	if !conformanceTimeoutFinish(finish.Status) {
 		t.Errorf("timeout turn finish status = %q, want timeout or interrupted", finish.Status)
@@ -848,8 +858,8 @@ func (r *conformanceRun) stageTimeoutAndRecovery(t *testing.T) {
 	if err := validateTurnSequence(conformanceTurnEvents(r.sink.all()[from:end2])); err != nil {
 		t.Errorf("combined timeout + recovery turn ordering: %v", err)
 	}
-	t.Logf("timeout: turn.finished status=%q TURN_TIMEOUT errors=%d timeout=%dms; recovery applied=%q session=%q",
-		finish.Status, timeoutErrors, conformanceTurnTimeoutMs, applied2, r.timeoutSession)
+	t.Logf("timeout: turn.finished status=%q TURN_TIMEOUT events=%d errors=%d timeout=%dms; recovery applied=%q session=%q",
+		finish.Status, timeoutEvents, timeoutErrors, conformanceTurnTimeoutMs, applied2, r.timeoutSession)
 	t.Logf("timeout evidence: %s", r.row.TimeoutEvidence)
 	r.passed(t, "timeout_and_recovery", r.row.Provenance)
 }

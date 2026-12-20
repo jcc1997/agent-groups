@@ -74,8 +74,22 @@ type agentSupervisor struct {
 	stopCh     chan struct{}
 	stopOnce   sync.Once
 
+	// retryableTimeoutStreak counts consecutive retryable turn timeouts for
+	// this agent. It is only touched by handleRuntimeEvent (the single frame
+	// reader) and resets when a turn finishes for any non-timeout reason.
+	retryableTimeoutStreak int
+
 	writeMu sync.Mutex // serializes command writes to the driver pipe
 }
+
+// retryableTimeoutEscalationThreshold is how many consecutive retryable turn
+// timeouts the supervisor tolerates before classifying the failure as a
+// terminal `error` event. A retryable timeout is recoverable by definition:
+// the runtime has already ended the turn and can accept the next one, so the
+// hub must not persist it as a terminal error on the first occurrence
+// (req_20261220T034101_2ece041d: TURN_TIMEOUT -> error -> pending delivery
+// finalised failed -> cursor stuck -> room_say NOT_CAUGHT_UP).
+const retryableTimeoutEscalationThreshold = 3
 
 func newSupervisor(m *Manager, spec AgentSpec) *agentSupervisor {
 	dir := filepath.Join(m.dataDir, "agents", spec.AgentID)
@@ -851,6 +865,12 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 		if reason == "" {
 			reason = flatString("reason")
 		}
+		// A timeout keeps the streak: it is exactly the retryable failure the
+		// streak counts. Any other end reason (completed/cancelled/error) means
+		// the next timeout starts a new streak.
+		if reason != "timeout" {
+			s.retryableTimeoutStreak = 0
+		}
 		s.emit(Event{Type: EventTurnFinished, AgentID: s.spec.AgentID, TurnID: turnID, Status: reason})
 	case "status":
 		status := dataString(data, "status")
@@ -880,7 +900,25 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 	case "error":
 		code := dataString(data, "code")
 		message := dataString(data, "message")
-		s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "error", Error: strings.TrimSpace(code + ": " + message)})
+		detail := strings.TrimSpace(code + ": " + message)
+		retryable, _ := data["retryable"].(bool)
+		if retryable && code == "TURN_TIMEOUT" {
+			// The adapter explicitly marked this timeout retryable: keep the
+			// agent recoverable (`stalled`) instead of driving the hub into the
+			// terminal `error` state, and only escalate after a run of them.
+			s.retryableTimeoutStreak++
+			status := "stalled"
+			if s.retryableTimeoutStreak >= retryableTimeoutEscalationThreshold {
+				status = "error"
+			}
+			s.log.Warn("retryable turn timeout",
+				"streak", s.retryableTimeoutStreak,
+				"threshold", retryableTimeoutEscalationThreshold,
+				"classifiedAs", status)
+			s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: status, Error: detail})
+			return
+		}
+		s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "error", Error: detail})
 	default:
 		s.log.Debug("ignoring runtime event", "event", name)
 	}
