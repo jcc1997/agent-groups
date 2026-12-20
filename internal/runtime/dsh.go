@@ -229,7 +229,6 @@ func (s *agentSupervisor) sendDSH(ctx context.Context, text string, mode Mode) (
 	if rep.degraded && applied != mode {
 		s.log.Warn("dsh plugin degraded delivery mode", "requested", mode, "applied", applied)
 	}
-	s.setState(StateRunning)
 	return applied, nil
 }
 
