@@ -179,6 +179,12 @@ func (a *App) markPendingNoticesDelivered(ctx context.Context, agentID string, n
 // advance, notices marked delivered, turn record/span + delivery note (for live
 // and replayed unsent rows; ack-lost settlement uses settleAppliedDelivery).
 func (a *App) completeDeliverySuccess(ctx context.Context, row shared.Delivery, applied runtime.Mode, msgs []shared.Message, notices []shared.Notice) {
+	// Advance the cursor BEFORE persisting the terminal `applied` row: anyone
+	// who waits for the row (tests, replay, operators) must never observe
+	// "applied" with a stale cursor. Cursor writes are idempotent and an
+	// ahead-of-row cursor is repaired by replay, so this order is also the
+	// safer one if the process dies between the two writes.
+	a.advanceCursorForMessages(ctx, row.AgentID, msgs)
 	_ = a.store.FinalizeDelivery(ctx, row.ID, shared.DeliveryApplied, string(applied), "")
 	roomID := row.RoomID
 	if roomID == "" && len(msgs) > 0 {
@@ -198,7 +204,6 @@ func (a *App) completeDeliverySuccess(ctx context.Context, row shared.Delivery, 
 		traceID = a.tracer.TraceIDFrom(ctx)
 	}
 	a.turnRecordStart(row.ID, row.AgentID, roomID, msgRefs, traceID)
-	a.advanceCursorForMessages(ctx, row.AgentID, msgs)
 	a.markPendingNoticesDelivered(ctx, row.AgentID, notices)
 }
 
