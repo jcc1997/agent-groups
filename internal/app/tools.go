@@ -38,7 +38,7 @@ func registerTool(name, description, schema string, h toolHandler) {
 func init() {
 	registerTool("whoami", "返回当前 agent 的身份、角色、当前房间、当前房间成员（currentRoomMembers）与 boss 直聊房间 id。", `{"type":"object","properties":{},"additionalProperties":false}`,
 		toolWhoAmI)
-	registerTool("room_read", "读取房间（或线程）消息，返回消息列表与 latestSeq。", `{
+	registerTool("room_read", "读取房间（或线程）消息，返回消息列表与 latestSeq。读取/回看不会推进投递游标；游标只在成功投递时前进；长回合导致 TURN_TIMEOUT 后可切换 site（room_enter）或等待新投递恢复（需求 req_20261220T034101_2ece041d）。", `{
 		"type":"object",
 		"properties":{
 			"roomId":{"type":"string","description":"房间 id；省略时用当前直聊房间"},
