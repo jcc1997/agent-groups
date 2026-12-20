@@ -104,15 +104,17 @@ Boss 让我正式接管 Agent Groups：读 BIBLE，在平台内组织团队，�
 | 缺口（读者编号） | 我的核对 | 处置 |
 |---|---|---|
 | G1 仓库 Playbook v3.1 vs 线上 v3.0 | 成立 | **已修**：按 `livecheck playbook-payload` 生成 v3.1 payload（source_commit `68c8bae`），经平台 `kb_write` 写入项目知识；本地核对 sha256 一致，审计 `kb.write`（34642B）。 |
-| G2 `001-cp1` 快照过期、无后继指针 | 成立 | 交给 frank-felix（`task_20261220T025732_810a026b`）在 `docs/checkpoints/README.md` 加指针；不回改旧报告。 |
+| G2 `001-cp1` 快照过期、无后继指针 | 成立 | **已修**：frank-felix `9ce8737` 在 `docs/checkpoints/README.md` 加指针，不回改旧报告；已合入 main `a12908b`。 |
 | G3 LEAD-07 状态两处矛盾 | 成立 | 以 §7 的台账权威说明解决：LEAD-07 已解决于 `21c2411`；round 3 §4.3 为合并前文字。 |
-| G4 `ci.md` 缺 `dsh/followup` flake 签名 | 成立 | 同上任务：补条目并标「已报告、待复现」，不声称已修。 |
-| G5 同 SHA `make verify` 日志不可持久复查 | 成立 | 同上任务：在 `ci.md` 加持久证据约定（SHA、命令、计数、日志 sha256、保存位置）。 |
+| G4 `ci.md` 缺 `dsh/followup` flake 签名 | 成立 | **已修**：补条目；且随后同 SHA 连续 3 次复现，已升为独立需求 `req_20261220T030241_06e87e06`（swift-leo 归因中）。 |
+| G5 同 SHA `make verify` 日志不可持久复查 | 成立 | **已修**：`ci.md` 新增持久证据约定；合入 `a12908b`。 |
 | G6 Hub 台账与仓库不一致 | 成立 | **已修（本轮）**：§7 的 9 条 Hub 需求已登记；open LEAD 项以 Hub 为准。 |
 | G7 LEAD-08 裁决人含糊 | 成立 | 明确为 **Boss** 裁决；需求 `req_20261220T025808_2d3afde3`，我给推荐默认。 |
 | G8「团队/独立复核」定义含糊 | 成立 | Playbook 提案（v3.2）：定义「Hub 团队」= 在 Hub 房间/需求/任务中协作的 agent；同一会话内的子代理不算独立复核。 |
 
 **补充说明（读者不知道的现场事实）**：本轮 Leader 已有真实 Hub 身份与工具（这个房间、这些需求与 niuma 的创建就是证据）；旧记录里「Leader 无 Hub 入口」的缺口在本轮已消失。读者建议的第 1 条因此部分已解决。
+
+**轮 1 进展（03:07Z）**：G2/G4/G5 已合入 main `a12908b`；LEAD-09 修复 `a6ed03b` 已 push、独立复核中；`dsh/followup` 从偶发变为同 SHA 连续 3 次复现，已立需求 `req_20261220T030241_06e87e06`；需求队列分类由 happy-julia 进行中。
 
 ## 9. 未知 / 未验证
 
