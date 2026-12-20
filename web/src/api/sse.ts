@@ -188,25 +188,29 @@ export class SseConnection {
       if (field === 'data') data += (data ? '\n' : '') + value
       else if (field === 'event') eventName = value
       else if (field === 'id') {
-        if (value) {
-          this.lastEventId = value
-          id = value
-        }
+        if (value) id = value
       } else if (field === 'retry') {
         const parsed = Number(value)
         if (Number.isFinite(parsed) && parsed >= 200) this.baseBackoff = parsed
       }
     }
 
-    if (!data && !eventName) return
+    if (!data && !eventName) {
+      // An id-only block is still a cursor update (SSE spec), but emits nothing.
+      if (id !== undefined) this.lastEventId = id
+      return
+    }
     let payload: Record<string, unknown> = {}
     if (data) {
       try {
         payload = asRecord(JSON.parse(data))
       } catch {
+        // Drop the malformed frame WITHOUT advancing the cursor: a reconnect
+        // would otherwise resume past the message this frame carried.
         return
       }
     }
+    if (id !== undefined) this.lastEventId = id
 
     const nested = asRecord(pick(payload, 'data'))
     const type = pickString(payload, 'type') ?? eventName ?? 'message'
