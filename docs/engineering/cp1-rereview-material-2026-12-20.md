@@ -60,11 +60,12 @@
 - 质量：web `pnpm test:unit` 67 passed（LEAD-09 分支）；preview 8/8；`git diff --check`；相对链接核对。
 - **main `c445b17` 复核（Lead，umask 022）**：`make check` 唯一失败是既有 `TestM66RevokeNodeReconcile`（孤立跑 2/3 通过，已知预存 flake，已有需求 `req_20261219T042021_26d3f5cc`）；`internal/runtime` **PASS**（R1 flake 修复生效）；`make web-check test-web test-preview` 全绿。
 - **已知质量反例**：仍无自动 CI；`make check` 受预存 flake 影响，不能一次全绿。未用重跑掩盖，记录在 [ci.md](ci.md)。
-- **过程偏差**：本机无 gh/token，无法创建 PR；本轮以「分支 push + 独立复核 + main 合并提交」交付（`a12908b`），已在记录与 Rollup 声明；待 Boss 决定是否补 PR 能力。
+- **过程偏差（Boss 2026-12-20 10:58Z 指令后已停止）**：本机无 gh/token，无法创建 PR；在指令前以「分支 push + 独立复核 + main 合并提交」交付 5 次（`a12908b`、`e00a94d`、`01d298f`、`c445b17`、`822331c`）。Boss 已明确：此后改动只留分支 + 独立复核 + 同 SHA 本地证据，PR/合并由 Secretary 或 Boss 处理；GitHub gh/token 由 Boss 补齐。上列 5 次合并按能力偏差如实记录，不当作正常流程。
+- **平台问题已登记**（Boss 要求）：`req_20261220T105937_a92d6725`（agent 独立 HOME 与节点级 git/gh 凭据注入、可探测）· `req_20261220T105937_f0906d49`（TURN_TIMEOUT 置 error 后不自动恢复）· `req_20261220T034101_2ece041d`（失败投递不推进 cursor → room_say NOT_CAUGHT_UP，含 03:25–03:29Z hub.log/deliveries 证据与修复建议）。
 
 ## 8. 需要 Boss 决定
 
-1. GitHub 权限：给 token / 由 secretary 代开 PR / 接受无 PR 流程（推荐：给最小 repo token）。
+1. GitHub 权限：**Boss 已决定**（2026-12-20）：继续用 `id_ed25519_agentgroups`；节点默认 SSH 身份统一；gh + 仅限本仓库的 fine-grained token 由 Boss 补齐。补好前不直接推 main，PR/合并挂起交 Secretary/Boss。
 2. `~/.agent-groups` 空实例：删除 / 保留。
 3. LEAD-08：终态需求的待验收卡被点「通过」时应拒绝并收尾（推荐），还是允许改回 accepted。
 4. 默认数据目录防呆：无 `--data-dir` 且默认目录不存在时拒绝启动（推荐），还是仅警告。
