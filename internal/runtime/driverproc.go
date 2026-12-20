@@ -348,7 +348,6 @@ func (s *agentSupervisor) sendDriver(ctx context.Context, text string, mode Mode
 	if applied != ModeSteer && applied != ModeFollowup {
 		return "", newError(CodeProtocolMismatch, false, "driver returned unknown applied mode %q", string(applied))
 	}
-	s.setState(StateRunning)
 	return applied, nil
 }
 
