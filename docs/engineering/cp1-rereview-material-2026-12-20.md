@@ -25,7 +25,7 @@
 |---|---|---|
 | 1 恢复 | 接手记录 + 独立读者 + 8 缺口分类/修回 | 已合入：`a12908b`（G2/G4/G5）；记录 `a63fc8b` `1b6b85c` |
 | 2 改进 | automation 承担下一次检查（对照）；R1 conformance flake 归因 | 进行中：需求 `req_20261220T025808_0aa73952`（Frame 在白板 `frame-2`）、`req_20261220T030241_06e87e06` |
-| 3 换手 | 全新上下文继任者（不同模型家族）独立选题并交付 | 进行中：需求 `req_20261220T025808_146a4cb5`，niuma `smart-ruby` |
+| 3 换手 | 全新上下文继任者（不同模型家族）独立选题并交付 | **已交付**：需求 `req_20261220T025808_146a4cb5`，niuma `smart-ruby`（`opencode/deepseek-v4.1-flash-free`）独立判断后选 LEAD-11，提交 `b629a6f`，合入 main `c445b17`；Handback 因平台投递死锁未送达，证据保存在 [evidence/cp1-r3](evidence/cp1-r3/README.md) |
 
 ## 3. 团队自主发现的 Issue 得到解决
 
@@ -40,12 +40,13 @@
 | 候选 | 原例 | 对照 / 结果 |
 |---|---|---|
 | automation 承担下一次检查 | 2026-12-20 01:41–10:44 CST 约 9h 无主等待，靠 Boss 启动语恢复 | `aut_2915ed3d4001ix5aiYkpzDhUpC`（03:39Z 自查）、`aut_291646f6600105E27dHeIpbkjc`（11:40Z 真实使用回看）；触发结果待记录 |
-| R1 flake 归因 | 同 SHA `dsh/followup` 连续 3 次 `state=running want idle` | 进行中（`swift-leo`，wt-flake） |
+| R1 flake 归因 | 同 SHA `dsh/followup` 连续 3 次 `state=running want idle` | **已定位并修复**（`swift-leo`，`ad0aeaf`，合入 `01d298f`）：`sendDSH`/`sendDriver` 在 deliver ack 后 `setState(Running)` 覆盖已到达的 turn.finished→idle。修前 `-count=10` 10/10 轮失败；修后 dsh conformance 10/10 通过；新增回归用例。Lead 独立复现：基线 FAIL → 修复 PASS |
 
 ## 5. 换人 / 全新上下文成功接管
 
-- `smart-ruby`：全新上下文 niuma，模型 `opencode/deepseek-v4.1-flash-free`（不同家族），只读权威记录后独立写判断并选题交付。Handback 原样保留在 Hub 房间。
-- 保留：仍是 niuma 角色而非另一位 Leader 运行时；同机。
+- `smart-ruby`：全新上下文 niuma，模型 `opencode/deepseek-v4.1-flash-free`（不同家族），只读权威记录后先写独立判断（[judgment](evidence/cp1-r3/judgment.md)），再选题交付。
+- **它的排序与 Leader 不同**（它把 G1 CI 放第一、Hub 闭环第二、产品/测试缺口第三），因 G1 无 CI 权限、Hub 闭环需授权，最终选 LEAD-11；这说明它不是跟随 Leader 的预排序。交付 `b629a6f`（对照实验：临时移除 guard → 测试失败；恢复 → PASS），Lead 实跑通过，合入 `c445b17`。
+- 保留：仍是 niuma 角色而非另一位 Leader 运行时；同机；Handback 未送达（平台投递死锁），证据是事后从工作区保存的。
 
 ## 6. 全程无可避免的 Boss 调度
 
@@ -57,7 +58,8 @@
 
 - 未操作 `~/.agent-groups`；所有写入在仓库 worktree、Hub 平台数据（由平台写入）与临时测试目录内。上一轮的正式目录事故记录见 [001-cp1](../checkpoints/001-cp1.md)；本轮无新增。
 - 质量：web `pnpm test:unit` 67 passed（LEAD-09 分支）；preview 8/8；`git diff --check`；相对链接核对。
-- **已知质量反例**：`make check` 在本机未全绿——R1 `dsh/followup` 同 SHA 连续失败（已立需求归因），以及既有 umask/权限类失败。未用重跑掩盖，记录在 [ci.md](ci.md)。
+- **main `c445b17` 复核（Lead，umask 022）**：`make check` 唯一失败是既有 `TestM66RevokeNodeReconcile`（孤立跑 2/3 通过，已知预存 flake，已有需求 `req_20261219T042021_26d3f5cc`）；`internal/runtime` **PASS**（R1 flake 修复生效）；`make web-check test-web test-preview` 全绿。
+- **已知质量反例**：仍无自动 CI；`make check` 受预存 flake 影响，不能一次全绿。未用重跑掩盖，记录在 [ci.md](ci.md)。
 - **过程偏差**：本机无 gh/token，无法创建 PR；本轮以「分支 push + 独立复核 + main 合并提交」交付（`a12908b`），已在记录与 Rollup 声明；待 Boss 决定是否补 PR 能力。
 
 ## 8. 需要 Boss 决定
