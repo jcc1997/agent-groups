@@ -463,6 +463,7 @@ func (a *App) BossCancelRequirement(ctx context.Context, requirementID, reason s
 	req.Status = shared.RequirementCancelled
 	req.ClosedAt = now
 	req.UpdatedAt = now
+	var finalized acceptanceFinalize
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		if uerr := q.UpdateRequirement(ctx, req); uerr != nil {
 			return uerr
@@ -473,6 +474,13 @@ func (a *App) BossCancelRequirement(ctx context.Context, requirementID, reason s
 		if _, cerr := a.convergeRequirementTasksTx(ctx, q, req, shared.BossMemberID, "cancel", now); cerr != nil {
 			return cerr
 		}
+		// A terminal requirement owns no pending acceptance card: resolve each
+		// submitted card as superseded in the same transaction (LEAD-08).
+		fin, ferr := a.finalizeAcceptancesTx(ctx, q, req, shared.BossMemberID, "requirement cancelled", "requirement.cancel", now)
+		if ferr != nil {
+			return ferr
+		}
+		finalized = fin
 		return a.auditWith(ctx, q, shared.BossMemberID, "requirement.cancel", req.ID, "", "", map[string]any{"reason": reason})
 	})
 	if err != nil {
@@ -481,6 +489,7 @@ func (a *App) BossCancelRequirement(ctx context.Context, requirementID, reason s
 		}
 		return shared.Requirement{}, internal(err)
 	}
+	a.publishAcceptanceFinalize(ctx, finalized)
 	a.gitTrigger("requirement-update", req.ID+" cancelled")
 	decorated, derr := a.decorateStoredRequirement(ctx, req)
 	if derr != nil {

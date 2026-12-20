@@ -215,13 +215,17 @@ func TestBossAcceptanceListDerivesQueueSignalsAndFlags(t *testing.T) {
 	reqMissing := closureRequirement(t, env, leaderA, projectID, "无证据提交")
 	cardMissing := closureSubmit(t, env, leaderA, reqMissing, "做完了但没写证据", "", "feat/no-evidence", nil)
 
-	// 6) Stale because the requirement is already terminal (Boss cancel; the
-	// pending card is NOT auto-decided by the cancel).
+	// 6) Stale because the requirement is already terminal. Boss cancel now
+	// auto-supersedes pending cards (covered by
+	// TestBossCancelRequirementFinalizesPendingAcceptances), so this legacy
+	// submitted card is produced by placing the requirement in the terminal
+	// state directly, like a pre-fix row.
 	reqTerminal := closureRequirement(t, env, leaderA, projectID, "已取消需求")
 	cardTerminal := closureSubmit(t, env, leaderA, reqTerminal, "取消后残留卡", "go test ./...", "feat/cancelled",
 		[]string{"commit:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"})
-	if _, err := env.app.BossCancelRequirement(ctx, reqTerminal, "不再需要"); err != nil {
-		t.Fatalf("cancel requirement: %v", err)
+	terminalAt := nowString()
+	if err := env.store.SetRequirementStatus(ctx, reqTerminal, shared.RequirementCancelled, terminalAt, terminalAt); err != nil {
+		t.Fatalf("fixture terminal requirement: %v", err)
 	}
 
 	// Listing is read-only: no state or audit rows change.
@@ -243,7 +247,7 @@ func TestBossAcceptanceListDerivesQueueSignalsAndFlags(t *testing.T) {
 		t.Fatalf("submitted list total=%d len=%d, want 8", list.Total, len(list.Acceptances))
 	}
 	if closureAcceptanceState(t, env, cardTerminal.AcceptanceID).Status != shared.AcceptanceSubmitted {
-		t.Fatalf("cancel auto-resolved the pending acceptance")
+		t.Fatalf("terminal fixture auto-resolved the pending acceptance")
 	}
 
 	// Rich card: parsed URLs / images / PRs / SHAs / checks and display fields.
@@ -850,7 +854,8 @@ func TestAcceptanceOutcomeTerminalGuardsAndSupersedePeer(t *testing.T) {
 	}
 
 	// B1 (list/API reject + leader withdraw) on a cancelled requirement with two
-	// pending cards: neither action may reopen or clear closedAt.
+	// pending cards: the cancel now finalizes both cards as superseded (LEAD-08),
+	// so later actions are refused and none may reopen or clear closedAt.
 	reqCancel := closureRequirement(t, env, leaderA, projectID, "终态-已取消需求")
 	can1 := closureSubmit(t, env, leaderA, reqCancel, "取消前提交一", "go test ./...", "feat/b1", []string{"PR #42"})
 	can2 := closureSubmit(t, env, leaderA, reqCancel, "取消前提交二", "go test ./...", "feat/b1", []string{"PR #42"})
@@ -859,20 +864,25 @@ func TestAcceptanceOutcomeTerminalGuardsAndSupersedePeer(t *testing.T) {
 		t.Fatalf("cancel requirement = %+v err=%v", cancelled, err)
 	}
 	cancelledAt := cancelled.ClosedAt
-	if _, err := env.app.BossRejectAcceptance(ctx, can1.AcceptanceID, shared.AcceptanceRejectInput{Reason: "已取消，旧卡收尾"}); err != nil {
-		t.Fatalf("BossRejectAcceptance on cancelled requirement: %v", err)
+	for _, sub := range []closureSubmission{can1, can2} {
+		if acc := closureAcceptanceState(t, env, sub.AcceptanceID); acc.Status != shared.AcceptanceSuperseded {
+			t.Fatalf("card after cancel = %+v, want superseded", acc)
+		}
+	}
+	if _, err := env.app.BossRejectAcceptance(ctx, can1.AcceptanceID, shared.AcceptanceRejectInput{Reason: "已取消，旧卡收尾"}); err == nil {
+		t.Fatalf("reject on auto-superseded card succeeded")
 	}
 	if after := closureRequirementState(t, env, reqCancel); after.Status != shared.RequirementCancelled || after.ClosedAt != cancelledAt {
 		t.Fatalf("API reject resurrected cancelled requirement: %+v, want cancelled closedAt=%q", after, cancelledAt)
 	}
-	if _, wErr := env.callTool(leaderA, "acceptance_withdraw", map[string]any{"acceptanceId": can2.AcceptanceID}); wErr != nil {
-		t.Fatalf("withdraw on cancelled requirement: %v", wErr)
+	if _, wErr := env.callTool(leaderA, "acceptance_withdraw", map[string]any{"acceptanceId": can2.AcceptanceID}); wErr == nil {
+		t.Fatalf("withdraw on auto-superseded card succeeded")
 	}
 	if after := closureRequirementState(t, env, reqCancel); after.Status != shared.RequirementCancelled || after.ClosedAt != cancelledAt {
 		t.Fatalf("withdraw resurrected cancelled requirement: %+v, want cancelled closedAt=%q", after, cancelledAt)
 	}
-	if acc := closureAcceptanceState(t, env, can2.AcceptanceID); acc.Status != shared.AcceptanceWithdrawn {
-		t.Fatalf("withdrawn card on cancelled requirement = %+v", acc)
+	if acc := closureAcceptanceState(t, env, can2.AcceptanceID); acc.Status != shared.AcceptanceSuperseded {
+		t.Fatalf("card after refused withdraw = %+v, want superseded", acc)
 	}
 
 	// B1 (withdraw): duplicate-after-approve withdraw must preserve accepted.
@@ -1158,4 +1168,125 @@ func TestSupersedeConvergesLinkedTasks(t *testing.T) {
 	}
 	assertTask(withdrawTask, shared.TaskBacklog)
 	assertNoTaskAudits(reqWithdraw, withdrawTask)
+}
+
+// ----- LEAD-08: acceptance cards are subordinate to the requirement state machine -----
+
+// A requirement that becomes terminal owns no pending acceptance card: Boss
+// cancel resolves every submitted card as superseded (the existing "no longer
+// applicable" outcome) in the same transaction, preserving the requirement's
+// terminal status/closedAt, while already-resolved cards stay untouched.
+func TestBossCancelRequirementFinalizesPendingAcceptances(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	leaderID, _, _ := env.createLeader("取消收尾 leader")
+	projectID := closureProject(t, env, leaderID, "取消收尾项目")
+	reqID := closureRequirement(t, env, leaderID, projectID, "取消收尾需求")
+
+	first := closureSubmit(t, env, leaderID, reqID, "待收尾一", "go test ./...", "feat/cancel", []string{"commit:dddddddddddddddddddddddddddddddddddddddd"})
+	second := closureSubmit(t, env, leaderID, reqID, "待收尾二", "go test ./...", "feat/cancel", []string{"commit:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"})
+	already := closureSubmit(t, env, leaderID, reqID, "已打回卡", "go test ./...", "feat/cancel", []string{"commit:ffffffffffffffffffffffffffffffffffffffff"})
+	if _, err := env.app.BossRejectAcceptance(ctx, already.AcceptanceID, shared.AcceptanceRejectInput{Reason: "先打回"}); err != nil {
+		t.Fatalf("reject before cancel: %v", err)
+	}
+
+	cancelled, err := env.app.BossCancelRequirement(ctx, reqID, "需求作废")
+	if err != nil {
+		t.Fatalf("BossCancelRequirement: %v", err)
+	}
+	if cancelled.Status != shared.RequirementCancelled || cancelled.ClosedAt == "" {
+		t.Fatalf("cancel result = %+v", cancelled)
+	}
+	cancelledAt := cancelled.ClosedAt
+
+	for _, sub := range []closureSubmission{first, second} {
+		card := closureAcceptanceState(t, env, sub.AcceptanceID)
+		if card.Status != shared.AcceptanceSuperseded || card.ResolvedAt == "" {
+			t.Fatalf("card %s after cancel = %+v, want superseded", sub.AcceptanceID, card)
+		}
+		if room := closureRoomState(t, env, sub.RoomID); room.Status != shared.RoomClosed {
+			t.Fatalf("room %s after cancel = %+v, want closed", sub.RoomID, room)
+		}
+		audits := closureAuditsByAction(t, env, sub.AcceptanceID, "acceptance.supersede")
+		if len(audits) != 1 {
+			t.Fatalf("card %s supersede audits = %d, want 1", sub.AcceptanceID, len(audits))
+		}
+		detail := closureDetail(t, audits[0])
+		if detail["auto"] != true || detail["source"] != "requirement.cancel" ||
+			detail["requirementStatus"] != shared.RequirementCancelled || detail["reason"] != "requirement cancelled" {
+			t.Fatalf("card %s supersede detail = %#v", sub.AcceptanceID, detail)
+		}
+	}
+	if card := closureAcceptanceState(t, env, already.AcceptanceID); card.Status != shared.AcceptanceRejected {
+		t.Fatalf("already rejected card changed by cancel: %+v", card)
+	}
+
+	// Idempotent cancel: no further card/requirement writes or audits.
+	supersedeCount := func() int {
+		var n int
+		if err := env.db.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE action = ?`, "acceptance.supersede").Scan(&n); err != nil {
+			t.Fatalf("count supersede audits: %v", err)
+		}
+		return n
+	}
+	before := supersedeCount()
+	if _, err := env.app.BossCancelRequirement(ctx, reqID, "再取消一次"); err != nil {
+		t.Fatalf("second cancel: %v", err)
+	}
+	if after := supersedeCount(); after != before {
+		t.Fatalf("second cancel wrote supersede audits: %d -> %d", before, after)
+	}
+	if req := closureRequirementState(t, env, reqID); req.Status != shared.RequirementCancelled || req.ClosedAt != cancelledAt {
+		t.Fatalf("second cancel changed requirement: %+v", req)
+	}
+
+	// Approving one of the auto-superseded cards is refused without writes.
+	if _, err := env.app.BossApproveAcceptance(ctx, first.AcceptanceID, shared.AcceptanceApproveInput{}); err == nil {
+		t.Fatalf("approve on auto-superseded card succeeded")
+	}
+	if req := closureRequirementState(t, env, reqID); req.Status != shared.RequirementCancelled || req.ClosedAt != cancelledAt {
+		t.Fatalf("approve after cancel changed requirement: %+v", req)
+	}
+}
+
+// The legacy acceptance-room decision path applies the same terminal guard:
+// an approve on a terminal requirement is refused, preserves the requirement
+// and closes the card as superseded instead of resurrecting the requirement.
+func TestAcceptanceRoomApproveTerminalRequirementRefused(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	leaderID, _, _ := env.createLeader("旧房终态守卫 leader")
+	projectID := closureProject(t, env, leaderID, "旧房终态守卫项目")
+	reqID := closureRequirement(t, env, leaderID, projectID, "旧房终态守卫需求")
+	acc := closureSubmit(t, env, leaderID, reqID, "旧房残留卡", "go test ./...", "feat/room-terminal",
+		[]string{"commit:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})
+	closedAt := "2026-12-19T08:00:00Z"
+	if err := env.store.SetRequirementStatus(ctx, reqID, shared.RequirementCancelled, closedAt, nowString()); err != nil {
+		t.Fatalf("fixture set requirement cancelled: %v", err)
+	}
+
+	data, _ := json.Marshal(shared.DecisionData{RefMessageID: acc.AcceptanceID, Decision: shared.DecisionApproved, Note: "不该通过"})
+	if _, err := env.app.BossSendMessage(ctx, acc.RoomID, shared.BossMessageInput{Kind: shared.MessageDecision, Data: data}); err == nil {
+		t.Fatalf("room approve on terminal requirement succeeded")
+	} else if e, ok := shared.AsError(err); !ok || e.Code != shared.CodeConflict ||
+		e.Message != "requirement is already closed or accepted" || e.Hint == "" {
+		t.Fatalf("room approve terminal error = %v", err)
+	}
+
+	if req := closureRequirementState(t, env, reqID); req.Status != shared.RequirementCancelled || req.ClosedAt != closedAt {
+		t.Fatalf("room approve changed terminal requirement: %+v", req)
+	}
+	if card := closureAcceptanceState(t, env, acc.AcceptanceID); card.Status != shared.AcceptanceSuperseded {
+		t.Fatalf("room approve leftover card = %+v, want superseded", card)
+	}
+	if room := closureRoomState(t, env, acc.RoomID); room.Status != shared.RoomClosed {
+		t.Fatalf("room approve acceptance room = %+v, want closed", room)
+	}
+	var messages int
+	if err := env.db.QueryRow(`SELECT COUNT(*) FROM messages WHERE room_id = ?`, acc.RoomID).Scan(&messages); err != nil {
+		t.Fatalf("count room messages: %v", err)
+	}
+	if messages != 1 {
+		t.Fatalf("room messages after refused approve = %d, want only the acceptance card", messages)
+	}
 }
