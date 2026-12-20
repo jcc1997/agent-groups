@@ -23,6 +23,12 @@ export interface SseConnectionOptions {
 
 const MAX_BACKOFF_MS = 15_000
 const BASE_BACKOFF_MS = 500
+/**
+ * A connection counts as healthy only after it delivered an event or stayed
+ * open this long. Resetting the backoff merely because the HTTP handshake
+ * succeeded would let a flapping stream retry at the base delay forever.
+ */
+const STABLE_CONNECTION_MS = 10_000
 
 export class SseConnection {
   private readonly path: string
@@ -36,6 +42,8 @@ export class SseConnection {
   private lastEventId?: string
   private baseBackoff = BASE_BACKOFF_MS
   private buffer = ''
+  private openedAt = 0
+  private deliveredEvent = false
 
   constructor(options: SseConnectionOptions) {
     this.path = options.path ?? '/api/v1/events'
@@ -54,6 +62,8 @@ export class SseConnection {
     this.clearRetryTimer()
     this.controller?.abort()
     this.controller = null
+    this.openedAt = 0
+    this.deliveredEvent = false
     this.onState('idle', 0)
   }
 
@@ -78,6 +88,12 @@ export class SseConnection {
       window.clearTimeout(this.retryTimer)
       this.retryTimer = null
     }
+  }
+
+  /** The current connection proved itself: an event arrived or it stayed up. */
+  private connectionStable(): boolean {
+    if (this.deliveredEvent) return true
+    return this.openedAt > 0 && Date.now() - this.openedAt >= STABLE_CONNECTION_MS
   }
 
   private scheduleReconnect(): void {
@@ -133,7 +149,11 @@ export class SseConnection {
         throw new Error(`events stream unavailable (HTTP ${response.status})`)
       }
 
-      this.attempt = 0
+      // Do not reset the backoff here: a handshake that immediately ends
+      // (flapping) must keep backing off. The attempt is reset only once the
+      // connection delivered an event or lived past STABLE_CONNECTION_MS.
+      this.openedAt = Date.now()
+      this.deliveredEvent = false
       this.onState('live', 0)
 
       const reader = response.body.getReader()
@@ -154,6 +174,7 @@ export class SseConnection {
         this.onState('offline', 0)
         return
       }
+      if (this.connectionStable()) this.attempt = 0
       this.scheduleReconnect()
     } finally {
       if (this.controller === controller) this.controller = null
@@ -214,6 +235,7 @@ export class SseConnection {
 
     const nested = asRecord(pick(payload, 'data'))
     const type = pickString(payload, 'type') ?? eventName ?? 'message'
+    this.deliveredEvent = true
     this.onEvent({
       id: id ?? this.lastEventId,
       type,

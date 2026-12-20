@@ -61,6 +61,23 @@ function connect(): {
   return { conn, events, states }
 }
 
+// The frame parser is private by design; these tests drive it directly through
+// its consume() entry point (no fetch, no timers).
+interface ConsumeCapable {
+  consume(chunk: string): void
+}
+
+function feed(conn: SseConnection, chunk: string): void {
+  ;(conn as unknown as ConsumeCapable).consume(chunk)
+}
+
+function newConnection() {
+  const onEvent = vi.fn()
+  const onState = vi.fn()
+  const conn = new SseConnection({ onEvent, onState })
+  return { conn, onEvent, onState }
+}
+
 describe('SseConnection', () => {
   it('parses id/event/data frames, unwraps nested data and ignores heartbeats', async () => {
     vi.stubGlobal(
@@ -259,6 +276,93 @@ describe('SseConnection', () => {
     expect(states.some(([state]) => state === 'reconnecting')).toBe(false)
   })
 
+  it('keeps backing off when a successful connection immediately ends (flapping)', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const fetchMock = vi.fn(() => Promise.resolve(responseFrom([])))
+    vi.stubGlobal('fetch', fetchMock)
+    const { conn } = connect()
+    await flush()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    vi.advanceTimersByTime(500)
+    await flush()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    // The second connection also opened successfully and ended immediately.
+    // It must not reset the attempt counter: the next wait is 1000ms, not 500.
+    vi.advanceTimersByTime(500)
+    await flush()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    vi.advanceTimersByTime(500)
+    await flush()
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    conn.stop()
+  })
+
+  it('resets the attempt after a delivered event on a short connection', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const short = pendingResponse()
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('down'))
+      .mockResolvedValueOnce(short.response)
+      .mockResolvedValue(responseFrom([]))
+    vi.stubGlobal('fetch', fetchMock)
+    const { conn } = connect()
+    await flush()
+
+    vi.advanceTimersByTime(500)
+    await flush()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    short.push('data: {"type":"x","data":{}}\n\n')
+    await flush()
+    short.close()
+    await flush()
+
+    // An event proves the stream works, so the next wait is back to 500ms.
+    vi.advanceTimersByTime(499)
+    await flush()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    vi.advanceTimersByTime(1)
+    await flush()
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    conn.stop()
+  })
+
+  it('resets the attempt after a connection stays up past the stability threshold', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const longLived = pendingResponse()
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('down'))
+      .mockResolvedValueOnce(longLived.response)
+      .mockResolvedValue(responseFrom([]))
+    vi.stubGlobal('fetch', fetchMock)
+    const { conn } = connect()
+    await flush()
+
+    vi.advanceTimersByTime(500)
+    await flush()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    // No event, but the stream stayed open long enough to count as healthy.
+    vi.advanceTimersByTime(10_000)
+    longLived.close()
+    await flush()
+
+    vi.advanceTimersByTime(499)
+    await flush()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    vi.advanceTimersByTime(1)
+    await flush()
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    conn.stop()
+  })
+
   it('restart() resets the attempt counter and reconnects immediately', async () => {
     vi.useFakeTimers()
     vi.spyOn(Math, 'random').mockReturnValue(0)
@@ -284,24 +388,6 @@ describe('SseConnection', () => {
     conn.stop()
   })
 })
-import { SseConnection } from '../../src/api/sse'
-
-// The frame parser is private by design; these tests drive it directly through
-// its consume() entry point (no fetch, no timers).
-interface ConsumeCapable {
-  consume(chunk: string): void
-}
-
-function feed(conn: SseConnection, chunk: string): void {
-  ;(conn as unknown as ConsumeCapable).consume(chunk)
-}
-
-function newConnection() {
-  const onEvent = vi.fn()
-  const onState = vi.fn()
-  const conn = new SseConnection({ onEvent, onState })
-  return { conn, onEvent, onState }
-}
 
 describe('SseConnection frame cursor', () => {
   it('does not advance lastEventId for a malformed JSON frame', () => {
