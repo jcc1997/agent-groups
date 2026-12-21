@@ -629,7 +629,7 @@ func (a *Adapter) onTimer(t timerEvent) {
 			return
 		}
 		turnID := a.activeTurn
-		a.emit.ErrorEvent("TURN_TIMEOUT", fmt.Sprintf("turn %s exceeded the %dms adapter turn limit; interrupting", turnID, a.cfg.TurnTimeoutMs))
+		a.emit.RetryableErrorEvent("TURN_TIMEOUT", fmt.Sprintf("turn %s exceeded the %dms adapter turn limit; interrupting", turnID, a.cfg.TurnTimeoutMs))
 		a.request("turn/interrupt", map[string]any{"threadId": a.threadID, "turnId": turnID}, interruptTimeout, func(callResult) {})
 		a.schedule(timerForceEnd, 0, 5*time.Second)
 	case timerForceEnd:

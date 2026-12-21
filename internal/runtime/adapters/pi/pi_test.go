@@ -193,3 +193,48 @@ func TestPiMissingBinaryFailsFast(t *testing.T) {
 		t.Fatalf("adapter should exit non-zero when pi is missing")
 	}
 }
+
+// TestPiTurnTimeoutErrorIsRetryable verifies the pi adapter marks its
+// TURN_TIMEOUT error event retryable so the supervisor keeps the agent
+// recoverable instead of terminal error.
+func TestPiTurnTimeoutErrorIsRetryable(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/pi/testdata/fakepi")
+	testutil.InstallFakeCLI(t, fake, "pi")
+	t.Setenv("FAKE_PI_HOLD_MS", "5000")
+	oldMin := pi.SetMinTurnTimeoutForTest(50 * time.Millisecond)
+	t.Cleanup(func() { pi.SetMinTurnTimeoutForTest(oldMin) })
+
+	harness, _ := startPi(t, func(cfg *pi.Config) {
+		cfg.TurnTimeoutMs = 150
+	})
+	waitReady(t, harness, "ag-pi-test")
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "timeout-1", Text: "hold past timeout", Mode: "followup"})
+
+	errFrame := harness.WaitFrame(t, 5*time.Second, func(frame *adapterproto.Frame) bool {
+		if frame.Type != "event" || frame.Event != "error" {
+			return false
+		}
+		var probe struct {
+			Code string `json:"code"`
+		}
+		_ = json.Unmarshal(frame.Data, &probe)
+		return probe.Code == "TURN_TIMEOUT"
+	})
+	var data struct {
+		Code      string `json:"code"`
+		Message   string `json:"message"`
+		Retryable *bool  `json:"retryable"`
+	}
+	decodeData(t, errFrame.Data, &data)
+	if data.Code != "TURN_TIMEOUT" || data.Retryable == nil || !*data.Retryable {
+		t.Fatalf("TURN_TIMEOUT error data = %+v, want retryable=true", data)
+	}
+	if data.Message == "" {
+		t.Fatalf("TURN_TIMEOUT error lost its message: %+v", data)
+	}
+
+	harness.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := harness.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
+	}
+}
