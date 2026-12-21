@@ -493,9 +493,19 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	if err != nil {
 		return nil, internal(err)
 	}
-	if latest > cursor && !a.isInflight(agentID, room.ID) {
+	// A dead-letter resolves a message without delivering it: cursor stays put,
+	// so "caught up" is max(cursor, resolved watermark). See delivery_resolved.go.
+	resolved, err := a.store.CursorGet(ctx, agentID, resolvedScope(room.ID))
+	if err != nil {
+		return nil, internal(err)
+	}
+	caughtUp := cursor
+	if resolved > caughtUp {
+		caughtUp = resolved
+	}
+	if latest > caughtUp && !a.isInflight(agentID, room.ID) {
 		return nil, shared.NewError(shared.CodeNotCaughtUp, "agent has unread messages in this room").
-			WithHint("call room_read first / wait for the delivery envelope to advance the cursor")
+			WithHint("call room_read first / wait for the delivery envelope or dead-letter resolution to advance the cursor")
 	}
 
 	// Idempotent batch replay on clientRequestId (D3 §2.5).

@@ -285,6 +285,10 @@ func (a *App) failDeliveryRow(ctx context.Context, row shared.Delivery, class de
 		if err := a.auditWith(ctx, a.store, "system", "delivery.dead_lettered", row.AgentID, row.RoomID, sourceMessage, detail); err != nil {
 			a.log.Warn("dead-letter audit write failed", "deliveryId", row.ID, "error", err)
 		}
+		// I2: the dead-letter is now resolved, so the contiguous resolved prefix
+		// may move and unblock room_say even though cursor stays behind. The
+		// per-agent delivery lock is held by every failDeliveryRow caller.
+		a.advanceResolvedWatermarkLocked(ctx, row.AgentID, row.RoomID)
 	}
 }
 

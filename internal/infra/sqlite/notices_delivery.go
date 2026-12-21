@@ -372,6 +372,17 @@ func (c *conn) ListPendingDeliveryAgents(ctx context.Context) ([]string, error) 
 	return out, rows.Err()
 }
 
+// ListDeliveriesForAgentAfterSeq pages one agent's rows of any status ordered
+// by seq ASC. Callers page until a short page to see the whole history.
+func (c *conn) ListDeliveriesForAgentAfterSeq(ctx context.Context, agentID string, afterSeq int64, limit int) ([]shared.Delivery, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 500
+	}
+	return c.listDeliveries(ctx,
+		`SELECT `+deliveryColumns+` FROM deliveries WHERE agent_id = ? AND seq > ? ORDER BY seq ASC, rowid ASC LIMIT ?`,
+		agentID, afterSeq, limit)
+}
+
 func boolInt(b bool) int {
 	if b {
 		return 1

@@ -95,6 +95,10 @@ type Queries interface {
 	// ListDeliveriesForReplay returns one agent's deliveries ordered by seq
 	// ASC; empty statuses means pending+dispatched (D8 §7.2 replay set).
 	ListDeliveriesForReplay(ctx context.Context, agentID string, statuses []string) ([]shared.Delivery, error)
+	// ListDeliveriesForAgentAfterSeq pages one agent's deliveries (any status)
+	// ordered by seq ASC after afterSeq. Used to prove the contiguous resolved
+	// prefix of a room without a full-table scan.
+	ListDeliveriesForAgentAfterSeq(ctx context.Context, agentID string, afterSeq int64, limit int) ([]shared.Delivery, error)
 	// ListPendingDeliveryAgents returns distinct agents with pending/dispatched
 	// deliveries for hub-startup replay enumeration.
 	ListPendingDeliveryAgents(ctx context.Context) ([]string, error)

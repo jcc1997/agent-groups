@@ -1,7 +1,7 @@
 # A 方案：从补丁到不变式（F1 vs F2）
 
 - 需求 `req_20261220T034101_2ece041d`；前置 C 已合入（`0e81f16`，可重试超时不再第一次就 `error`）。
-- 性质：设计文档；I1+I4 已实现（`ff10713`），I2 resolved watermark 与 I3 error 有限恢复仍待做。关联 [delivery-deadlock-investigation.md](delivery-deadlock-investigation.md)、[delivery-semantics.md](delivery-semantics.md)。
+- 性质：设计文档；I1+I4（`ff10713`）与 I2（resolved watermark）已实现，I3 error 有限恢复仍待做。关联 [delivery-deadlock-investigation.md](delivery-deadlock-investigation.md)、[delivery-semantics.md](delivery-semantics.md)。
 
 ## 结论先行
 
@@ -60,7 +60,7 @@ F2 的四个不变式：**I1** 每行最终 applied 或显式 dead-letter；**I2
 
 ### I2：已解决位置（推荐 watermark，不先改 cursor）
 
-- **推荐**：保留 `cursor` 原义（成功投递位置），在既有 `cursors` 表加一个派生 scope `room:<id>:resolved`（`scope` 是 TEXT，无需 schema 迁移）。`room_say` 闸用 `max(cursor, resolved)`。
+- **已实现**：保留 `cursor` 原义（成功投递位置），在既有 `cursors` 表加一个派生 scope `room:<id>:resolved`（`scope` 是 TEXT，无需 schema 迁移）。`room_say` 闸用 `max(cursor, resolved)`。
 - `resolved` 只在 dead-letter 时前进，且**只走连续已解决前缀**：从当前值逐条看房间消息，每条都必须被该 agent 的 applied 或 dead-letter 行覆盖，遇到第一条未解决就停。
 - `deferred` 原因**不推进**，保留 cursor，让换站/重启后的 backlog 再次提供该消息。
 - 可逆：回退时忽略/删除该 scope，行为立刻回到今天；`cursor` 从未被改写。
@@ -132,7 +132,7 @@ F2 的四个不变式：**I1** 每行最终 applied 或显式 dead-letter；**I2
 ## 推荐与分期
 
 1. **期 1（低风险、可逆）**：I1+I4 分类、重试预算、可见 dead-letter、手动 requeue（复用 A2 的原行方式）。
-2. **期 2（真正消灭死锁）**：`resolved` watermark 接 `room_say` 闸；之后再做 I3 的 A1 有限恢复，并评估是否重定义 cursor。
+2. **期 2（真正消灭死锁，已实现）**：`resolved` watermark 接 `room_say` 闸；之后再做 I3 的 A1 有限恢复，并评估是否重定义 cursor。
 
 ## 需 Boss 授权
 

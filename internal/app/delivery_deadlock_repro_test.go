@@ -17,7 +17,7 @@ import (
 // docs/engineering/delivery-deadlock-investigation.md for the desired
 // semantics, the failing pre-fix run, and the fix candidates).
 //
-// Chain pinned here (all on the 822331c baseline, test env only):
+// Chain pinned here (test env only):
 //
 //  1. A boss message arrives while the agent's long turn occupies the
 //     node: QUEUE_FULL leaves the delivery row pending and room_say is
@@ -26,21 +26,16 @@ import (
 //     TURN_TIMEOUT error event, translated to status=error, and the hub
 //     persists agent status `error` (lastError = "TURN_TIMEOUT: ...").
 //  3. The turn finishes and queue capacity frees, but nothing reconciles
-//     error -> idle: agent status stays `error` (turn.finished and a
-//     later status=idle are both rejected by the state machine).
-//  4. Auto-drain then finalises the pending row `failed` with
-//     "agent is error: TURN_TIMEOUT: ..." without sending it; the cursor
-//     never advances and no message is accepted by the node.
-//  5. room_read succeeds but does not advance the cursor, so room_say
-//     keeps returning NOT_CAUGHT_UP. The only recoveries today are a
-//     manual agent_start plus a site re-entry that re-queues the
-//     seq>cursor backlog as fresh rows.
-//
-// Desired future assertions (fix candidates in the investigation doc):
-// after step 3 the agent auto-recovers to a runnable status when the node
-// process is idle, the pending row is applied instead of terminally
-// failed (or re-queued), the cursor catches up, and room_say succeeds
-// without manual start / site switch.
+//     error -> idle yet: agent status stays `error` (turn.finished and a
+//     later status=idle are both rejected by the state machine). This is
+//     the remaining I3 gap.
+//  4. Auto-drain exhausts the retry budget and finalises the pending row as
+//     an abandoned dead-letter ("agent is error: TURN_TIMEOUT: ...") without
+//     sending it; the cursor never advances and no message is accepted by
+//     the node.
+//  5. room_read succeeds but does not advance the cursor. The I2 resolved
+//     watermark advanced on the dead-letter, so max(cursor, resolved) covers
+//     latest and room_say succeeds even though cursor is still 0.
 func TestDeliveryDeadlockAfterTurnTimeoutErrorRepro(t *testing.T) {
 	env := newBackpressureNodeEnv(t, 20*time.Millisecond, 80*time.Millisecond)
 	gate := &queueGate{busy: true}
@@ -114,8 +109,8 @@ func TestDeliveryDeadlockAfterTurnTimeoutErrorRepro(t *testing.T) {
 		t.Fatalf("agent status after turn.finished+idle = %q founded=%v err=%v, want error (no auto-recovery)", ag.Status, found, err)
 	}
 
-	// 5) room_read works but does not unblock room_say: reading is not
-	// delivery, and the gate keys on cursor < latest.
+	// 5) room_read works and does not advance the cursor; the I2 watermark
+	// (advanced by the dead-letter) is what lets the agent speak again.
 	if _, toolErr := env.callTool(agentID, "room_read", map[string]any{
 		"roomId": roomID, "limit": 10,
 	}); toolErr != nil {
@@ -124,10 +119,13 @@ func TestDeliveryDeadlockAfterTurnTimeoutErrorRepro(t *testing.T) {
 	if cur, _ := env.store.CursorGet(ctx, agentID, "room:"+roomID); cur != 0 {
 		t.Fatalf("cursor = %d after room_read, want 0 (read does not advance)", cur)
 	}
+	if resolved := env.app.resolvedWatermarkFor(ctx, agentID, roomID); resolved < 1 {
+		t.Fatalf("resolved watermark = %d, want >= 1 after dead-letter", resolved)
+	}
 	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
-		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "still blocked"}},
-	}); toolErr == nil || toolErr.Code != shared.CodeNotCaughtUp {
-		t.Fatalf("room_say after room_read = %v, want NOT_CAUGHT_UP (deadlock)", toolErr)
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "unblocked by watermark"}},
+	}); toolErr != nil {
+		t.Fatalf("room_say after dead-letter watermark = %v, want success", toolErr)
 	}
 }
 
