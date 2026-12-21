@@ -2,12 +2,12 @@
 
 **仓库是唯一规范源。** 本文只写 **lead 合并 PR、部署新 Hub 之后** 的线上同步步骤；脚本不写生产，必须由 lead 显式执行。生产 token 只从环境变量读，不写文件、不进日志；本页所有命令都不回显 token。
 
-> 2026-12-20：仓库 Playbook 已升到 v3.1（仅同步 G3 本地验证入口事实，规则未变）；线上仍是 v3.0，需由 lead 按 §3 生成 v3.1 payload 并 `kb_write` 后 `livecheck check` 才会全绿（本次无 Hub token，未操作线上）。
+> 合并后按 §3 用已合并的提交生成 payload 并核对线上版本与摘要。以实际 check 结果为准。
 
 相关：
 
 - `scripts/livecheck`：漂移检查 + skill 同步 + Playbook payload 生成（Go，`go test ./scripts/livecheck`）。
-- `docs/engineering/playbook.md`：canonical Playbook v3.1（合并原仓库试行版 1 与 Hub 项目知识 v2.4 的规则；v3.1 仅同步 G3 本地验证入口事实）。
+- `docs/engineering/playbook.md`：canonical Playbook v3.2。
 - `internal/domain/agents/skills/*.md`：7 个内置 platform skill 的 source of truth（H1 标题不进 body）。
 
 ## 0. 前置
@@ -69,13 +69,13 @@ ssh cloud "sqlite3 'file:/var/lib/agent-groups/hub.db?mode=ro' \"SELECT id,creat
 
 ## 3. 同步项目知识 Playbook（lead 的 `kb_write`，一次）
 
-canonical 文本 = `docs/engineering/playbook.md`（v3.1）；线上副本 = **provenance 注释 + canonical 正文**，由脚本生成，**不要手工改线上**。
+canonical 文本 = `docs/engineering/playbook.md`（v3.2）；线上副本 = **provenance 注释 + canonical 正文**，由脚本生成，**不要手工改线上**。
 
 ```bash
 go run ./scripts/livecheck playbook-payload \
   --source-commit "$(git rev-parse HEAD)" \
   --output /tmp/ag-playbook-sync.md
-# stderr 打印：playbook payload: version=v3.1 source_commit=<SHA> repo_sha256=<sha256> bytes=<n> synced_at=<RFC3339>
+# stderr 打印：playbook payload: version=v3.2 source_commit=<SHA> repo_sha256=<sha256> bytes=<n> synced_at=<RFC3339>
 ```
 
 然后由 lead 用 `kb_write` 写入（content 用上面的 `/tmp/ag-playbook-sync.md` 全文；建议先读回确认）：
@@ -86,7 +86,7 @@ go run ./scripts/livecheck playbook-payload \
 
 - `projectId` 是 Agent Groups 项目 id（`proj_20261217T130611_7d231ba0`；也可用 `--project-id` 覆盖，`check` 会自动选唯一 active 项目）。
 - payload 顶部：
-  `<!-- agent-groups:playbook-source` / `source_path: docs/engineering/playbook.md` / `source_commit: <SHA>` / `source_sha256: <sha256 of repo file bytes>` / `playbook_version: v3.1` / `synced_at: <RFC3339>` / `-->`，其余是 canonical 正文（一致）。
+  `<!-- agent-groups:playbook-source` / `source_path: docs/engineering/playbook.md` / `source_commit: <SHA>` / `source_sha256: <sha256 of repo file bytes>` / `playbook_version: v3.2` / `synced_at: <RFC3339>` / `-->`，其余是 canonical 正文（一致）。
 - `kb_write` 成功后 `kb.write` 审计 + 自动 git 语义照旧。
 
 ## 4. 最终只读校验（必须全绿）
