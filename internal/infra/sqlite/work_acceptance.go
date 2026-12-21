@@ -238,18 +238,22 @@ func (c *conn) UpdateTask(ctx context.Context, t shared.Task) error {
 
 // ----- acceptances -----
 
-const acceptanceColumns = `id, requirement_id, leader_id, room_id, summary, branch, evidence, round, status, created_at, resolved_at`
+const acceptanceColumns = `id, requirement_id, leader_id, room_id, summary, branch, evidence, round, status, created_at, resolved_at, requirement_ids`
 
 func scanAcceptance(row scanner) (shared.Acceptance, error) {
 	var a shared.Acceptance
 	var roomID, resolvedAt sql.NullString
+	var requirementIDs string
 	err := row.Scan(&a.ID, &a.RequirementID, &a.LeaderID, &roomID, &a.Summary, &a.Branch, &a.Evidence,
-		&a.Round, &a.Status, &a.CreatedAt, &resolvedAt)
+		&a.Round, &a.Status, &a.CreatedAt, &resolvedAt, &requirementIDs)
 	if err != nil {
 		return a, err
 	}
 	a.RoomID = nullString(roomID)
 	a.ResolvedAt = nullString(resolvedAt)
+	if requirementIDs != "" && requirementIDs != "[]" {
+		_ = json.Unmarshal([]byte(requirementIDs), &a.RequirementIDs)
+	}
 	return a, nil
 }
 
@@ -257,11 +261,17 @@ func (c *conn) InsertAcceptance(ctx context.Context, a shared.Acceptance) error 
 	if a.Evidence == "" {
 		a.Evidence = "[]"
 	}
+	requirementIDs := "[]"
+	if list := a.AllRequirementIDs(); len(list) > 1 {
+		if raw, err := json.Marshal(list); err == nil {
+			requirementIDs = string(raw)
+		}
+	}
 	_, err := c.exec(ctx,
-		`INSERT INTO acceptances (id, requirement_id, leader_id, room_id, summary, branch, evidence, round, status, created_at, resolved_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO acceptances (id, requirement_id, leader_id, room_id, summary, branch, evidence, round, status, created_at, resolved_at, requirement_ids)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.ID, a.RequirementID, a.LeaderID, nullable(a.RoomID), a.Summary, a.Branch, a.Evidence,
-		a.Round, a.Status, a.CreatedAt, nullable(a.ResolvedAt))
+		a.Round, a.Status, a.CreatedAt, nullable(a.ResolvedAt), requirementIDs)
 	return err
 }
 
@@ -307,21 +317,38 @@ func (c *conn) ListAcceptances(ctx context.Context) ([]shared.Acceptance, error)
 }
 
 func (c *conn) ListAcceptancesByRequirement(ctx context.Context, requirementID string) ([]shared.Acceptance, error) {
-	rows, err := c.query(ctx,
-		`SELECT `+acceptanceColumns+` FROM acceptances WHERE requirement_id = ? ORDER BY created_at ASC, id ASC`, requirementID)
+	// n:1 links live in the JSON requirement_ids column; the table is small, so
+	// filter in Go instead of relying on JSON string matching.
+	all, err := c.ListAcceptances(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
 	out := []shared.Acceptance{}
-	for rows.Next() {
-		a, err := scanAcceptance(rows)
-		if err != nil {
-			return nil, err
+	for _, a := range all {
+		for _, id := range a.AllRequirementIDs() {
+			if id == requirementID {
+				out = append(out, a)
+				break
+			}
 		}
-		out = append(out, a)
 	}
-	return out, rows.Err()
+	return out, nil
+}
+
+// UpdateAcceptanceSubmission rewrites the mutable submission fields of a
+// still-pending acceptance (n:1 links, round, summary, branch, evidence).
+func (c *conn) UpdateAcceptanceSubmission(ctx context.Context, a shared.Acceptance) error {
+	requirementIDs := "[]"
+	if list := a.AllRequirementIDs(); len(list) > 1 {
+		if raw, err := json.Marshal(list); err == nil {
+			requirementIDs = string(raw)
+		}
+	}
+	_, err := c.exec(ctx,
+		`UPDATE acceptances SET requirement_id = ?, requirement_ids = ?, summary = ?, branch = ?, evidence = ?, round = ?
+		 WHERE id = ?`,
+		a.RequirementID, requirementIDs, a.Summary, a.Branch, a.Evidence, a.Round, a.ID)
+	return err
 }
 
 func (c *conn) SetAcceptanceStatus(ctx context.Context, id, status, resolvedAt string) error {

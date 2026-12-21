@@ -77,22 +77,33 @@ func (a *App) cardFor(ctx context.Context, m shared.Message) *shared.Card {
 	case shared.MessageAcceptance:
 		data := cardDataMap(m.Data)
 		c := &shared.Card{
-			Kind:          shared.CardAcceptance,
-			ID:            m.ID,
-			Status:        shared.CardPending,
-			RequirementID: stringOf(data["requirementId"]),
-			Summary:       stringOf(data["summary"]),
-			HowVerified:   stringOf(data["howVerified"]),
-			Evidence:      stringSliceOf(data["evidence"]),
-			KnownLimits:   stringOf(data["knownLimits"]),
-			Branch:        stringOf(data["branch"]),
+			Kind:           shared.CardAcceptance,
+			ID:             m.ID,
+			Status:         shared.CardPending,
+			RequirementID:  stringOf(data["requirementId"]),
+			RequirementIDs: stringSliceOf(data["requirementIds"]),
+			Summary:        stringOf(data["summary"]),
+			HowVerified:    stringOf(data["howVerified"]),
+			Evidence:       stringSliceOf(data["evidence"]),
+			KnownLimits:    stringOf(data["knownLimits"]),
+			Branch:         stringOf(data["branch"]),
+			Note:           stringOf(data["note"]),
 		}
 		if v, ok := data["round"].(float64); ok {
 			c.Round = int(v)
 		}
-		if acc, found, err := a.store.GetAcceptance(ctx, m.ID); err == nil && found {
+		// Result cards carry the acceptance id in data; the original card
+		// message is itself the acceptance (legacy layout).
+		acceptanceID := stringOf(data["acceptanceId"])
+		if acceptanceID == "" {
+			acceptanceID = m.ID
+		}
+		if acc, found, err := a.store.GetAcceptance(ctx, acceptanceID); err == nil && found {
 			if c.RequirementID == "" {
 				c.RequirementID = acc.RequirementID
+			}
+			if len(c.RequirementIDs) == 0 {
+				c.RequirementIDs = acc.AllRequirementIDs()
 			}
 			if c.Summary == "" {
 				c.Summary = acc.Summary
@@ -122,6 +133,23 @@ func (a *App) cardFor(ctx context.Context, m shared.Message) *shared.Card {
 		if c.RequirementID != "" {
 			if req, found, err := a.store.GetRequirement(ctx, c.RequirementID); err == nil && found && strings.TrimSpace(req.Title) != "" {
 				c.Title = truncateCardTitle("验收：" + req.Title)
+			}
+		}
+		// The Boss decision lives in the same conversation stream as a decision
+		// message referencing this card: it carries the note / reject reason and
+		// is the fallback status when the acceptance row is gone (legacy).
+		if c.Note == "" {
+			if dec, found, derr := a.store.DecisionForRef(ctx, m.ID); derr == nil && found {
+				if dd, perr := rooms.ParseDecision(dec.Data); perr == nil {
+					c.Note = strings.TrimSpace(dd.Note)
+					if c.Status == shared.CardPending {
+						if dd.Decision == shared.DecisionApproved {
+							c.Status = shared.CardApproved
+						} else {
+							c.Status = shared.CardRejected
+						}
+					}
+				}
 			}
 		}
 		if c.Title == "" {

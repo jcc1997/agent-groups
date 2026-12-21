@@ -241,7 +241,9 @@ export interface DecisionInfo {
 export interface AcceptanceListItem {
   id: string
   requirementId: string
+  requirementIds?: string[]
   requirementTitle: string
+  requirementTitles?: string[]
   requirementStatus: string
   projectId: string
   projectName: string

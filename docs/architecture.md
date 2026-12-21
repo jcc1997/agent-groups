@@ -15,7 +15,7 @@ flowchart LR
 ```
 
 - **单二进制**：`agent-groups`（`hub` 为默认子命令；`node` 子命令运行执行节点）。同一台机器上 Hub 会自动拉起一个本机 Node；也可以把 Node 部署到别的机器（见 [guide/distributed-node.md](guide/distributed-node.md)）。
-- **Hub = 控制面**：HTTP/JSON API、SSE 事件、Web UI（`go:embed` 构建产物）、MCP endpoint（69 个工具）、SQLite、文件型数据与自动 git、审计、投递（delivery）与 outbox、NodeBroker。
+- **Hub = 控制面**：HTTP/JSON API、SSE 事件、Web UI（`go:embed` 构建产物）、MCP endpoint（70 个工具）、SQLite、文件型数据与自动 git、审计、投递（delivery）与 outbox、NodeBroker。
 - **Node = 执行面**：拉起/管理各 agent 的 runtime 进程（或常驻连接）、per-agent workspace、session/状态、MCP/指令注入、取消/超时/重启；通过 WSS 与 Hub 通信，使用一次性 join token 加入并受 ownership fence / 撤销约束。
 - **Runtime 接入标准**：所有 runtime 均为 **per-agent 常驻 driver**；不接受 one-shot CLI，也不保留 one-shot fallback。当前 Claude/Codex/DSH/OpenCode 已符合常驻标准（OpenCode 于 M10 完成整改：`opencode serve --stdio`，`opencode run` 路径已删除、不保留 fallback；Pi 已接入常驻 driver、真机回合尚未补齐验收）。详见 [runtime-integration-standard.md](runtime-integration-standard.md) 与 [runtime.md](runtime.md)。
 - **无云依赖**：数据、日志、自动 git 留在本机；默认只监听 `127.0.0.1:4517`。
@@ -50,7 +50,7 @@ flowchart LR
 
 ## 4. MCP 与工具
 
-- Hub 内置一个 MCP HTTP endpoint（不是独立进程），**69 个工具**按 actor 权限过滤/校验；工具覆盖 room 读写、成员查询与回复、agent 管理、worker（niuma）管理、task/requirement/acceptance、requirement ownership（`requirement_owner`）、knowledge/kb/board、meeting、skill、settings、audit/notice 等。
+- Hub 内置一个 MCP HTTP endpoint（不是独立进程），**70 个工具**按 actor 权限过滤/校验；工具覆盖 room 读写、成员查询与回复、agent 管理、worker（niuma）管理、task/requirement/acceptance、requirement ownership（`requirement_owner`）、knowledge/kb/board、meeting、skill、settings、audit/notice 等。
 - Agent token（`agb_...` 风格）由平台在创建 agent 时生成并注入 runtime 环境变量；token 不进日志/config/自动 git。工具调用按 actor 身份鉴权，参数不信任调用方伪造 actor。
 - 主要工具族示例：`whoami`、`room_members`、`room_say`/`room_read`/`room_enter`、`agent_*`、`worker_*`、`task_*`、`requirement_*`、`acceptance_submit`、`knowledge_*`、`kb_*`、`page_*`/`block_*`、`meeting_*`、`skill_*`、`settings_*`、`project_*`。
 - **房间成员可见性**：MCP `room_members`（可选 `roomId`，默认调用方当前房间；仅房间成员可查，未知房间 `NOT_FOUND`、非成员 `FORBIDDEN`；只读、不写审计）与 `whoami.currentRoomMembers` 返回同一紧凑成员视图：`role`、`displayName`、`joinedAt`，agent 成员另含 `agentId` 与 `status`（agent 生命周期状态，如 `idle`/`running`/`stopped`/`error`/`archived`；归档成员的 `room_members` 行保留并显示 `archived`，缺失 agent 记录的遗留行显示 `left`；boss 行无 `agentId`/`status`）。顺序固定为 `joinedAt`→角色（boss/leader/secretary/niuma）→`agentId`→`displayName`→`status`；不返回 token、session、config 等。两成员视图共用 **4KB/100 行**内联预算（普通房间保持内联、`whoami` 旧字段向后兼容）；其他 MCP 结果仍为 1KB/100 行，超限按既有策略写节点本地 tmp 并返回 envelope。

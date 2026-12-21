@@ -32,6 +32,9 @@ const props = defineProps<{
   chatOpen: boolean
   onChatOpenChange: (value: boolean) => void
   readonly?: boolean
+  hasEarlier?: boolean
+  loadingEarlier?: boolean
+  onLoadEarlier?: () => void
   onRetrySend?: (localId: string) => void
   sendError?: string
   onBoardLoaded?: (board: Board) => void
@@ -80,7 +83,13 @@ function openChat(): void {
           </div>
         </div>
         <p v-else-if="!props.messages.length" class="meeting-chat-empty">还没有讨论消息。</p>
-        <MessageList v-else :messages="props.messages" />
+        <MessageList
+          v-else
+          :messages="props.messages"
+          :has-earlier="props.hasEarlier"
+          :loading-earlier="props.loadingEarlier"
+          :on-load-earlier="props.onLoadEarlier"
+        />
         <WorkingIndicator v-if="props.roomId" :room-id="props.roomId" />
 
         <div v-if="failedMessages.length" class="meeting-send-failed" role="alert">

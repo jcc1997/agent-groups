@@ -1,5 +1,6 @@
 import { computed, ref, watch } from 'vue'
 import { retryAgent } from '../api/agents'
+import { approveAcceptance, rejectAcceptance } from '../api/acceptances'
 import { errorMessage } from '../api/client'
 import { uploadImages } from '../api/images'
 import { listRooms } from '../api/rooms'
@@ -119,6 +120,19 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
 
   const messages = computed<LeaderMessage[]>(() => directMessageViews.value.top)
   const currentMessages = computed<LeaderMessage[]>(() => messages.value)
+
+  // Older history is not silently dropped when the room opens on its newest
+  // window: the view can offer an explicit "load earlier" action.
+  const hasEarlierMessages = computed(() =>
+    directRoomId.value ? rooms.hasEarlierMessages(directRoomId.value) : false,
+  )
+  const loadingEarlier = computed(() =>
+    Boolean(directRoomId.value && rooms.loadingEarlier[directRoomId.value]),
+  )
+  async function loadEarlierMessages(): Promise<void> {
+    const roomId = directRoomId.value
+    if (roomId) await rooms.loadEarlier(roomId)
+  }
 
   /* ------------------------------- drafts -------------------------------- */
 
@@ -249,7 +263,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
       if (directId) {
         if (!rooms.roomsById[directId] || loadOptions.force) await rooms.loadRoom(directId)
         if (seq !== loadSeq) return
-        await rooms.loadMessages(directId, { limit: 100 })
+        await rooms.loadMessages(directId)
         if (seq !== loadSeq) return
       }
       // GET messages marks the room read for the boss cursor; refresh the
@@ -384,15 +398,29 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
           },
     )
     if (!result.ok) return
-    const rid = currentRoomId.value
-    if (!rid) return
     decidingId.value = message.id
     decisionError.value = ''
-    const error = await rooms.sendDecision(rid, {
-      refMessageId: card.id || message.id,
-      decision,
-      note: result.note,
-    })
+    // Acceptance decisions update the card itself through the acceptance
+    // outcome API (no standalone decision message); approval cards keep the
+    // room decision message.
+    let error: string | null = null
+    if (isAcceptance) {
+      try {
+        const acceptanceId = card.id || message.id
+        if (approved) await approveAcceptance(acceptanceId, result.note)
+        else await rejectAcceptance(acceptanceId, result.note ?? '')
+      } catch (cause) {
+        error = errorMessage(cause)
+      }
+    } else {
+      const rid = currentRoomId.value
+      if (!rid) return
+      error = await rooms.sendDecision(rid, {
+        refMessageId: card.id || message.id,
+        decision,
+        note: result.note,
+      })
+    }
     if (error) {
       decisionError.value = '裁决失败，请重试。'
       ui.toast(`裁决失败：${error}`, 'error')
@@ -402,8 +430,8 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     ui.toast(
       isAcceptance
         ? approved
-          ? '验收已通过，房间将关闭'
-          : '已打回，leader 会收到说明'
+          ? '验收已通过'
+          : '已打回，leader 会收到原因'
         : approved
           ? '已同意，leader 会继续执行'
           : '已拒绝，leader 会收到原因',
@@ -455,7 +483,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     }
     ui.toast('已暂缓会议请求', 'info')
     const rid = currentRoomId.value
-    if (rid) await rooms.loadMessages(rid, { limit: 100 })
+    if (rid) await rooms.loadMessages(rid)
   }
 
   /* ------------------------------ unreplied ------------------------------ */
@@ -508,6 +536,9 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     currentRoom,
     messages,
     currentMessages,
+    hasEarlierMessages,
+    loadingEarlier,
+    loadEarlierMessages,
     threadTarget,
     startThread,
     cancelThread,
@@ -597,6 +628,18 @@ export function useBossRoom() {
   })
   const messages = computed<LeaderMessage[]>(() => messageViewsComputed.value.top)
 
+  // Same explicit backfill affordance as the leader room.
+  const hasEarlierMessages = computed(() =>
+    bossRoomId.value ? rooms.hasEarlierMessages(bossRoomId.value) : false,
+  )
+  const loadingEarlier = computed(() =>
+    Boolean(bossRoomId.value && rooms.loadingEarlier[bossRoomId.value]),
+  )
+  async function loadEarlierMessages(): Promise<void> {
+    const roomId = bossRoomId.value
+    if (roomId) await rooms.loadEarlier(roomId)
+  }
+
   async function load(loadOptions: { force?: boolean } = {}): Promise<void> {
     loading.value = true
     error.value = ''
@@ -612,7 +655,7 @@ export function useBossRoom() {
         return
       }
       await rooms.loadRoom(rid)
-      await rooms.loadMessages(rid, { limit: 100 })
+      await rooms.loadMessages(rid)
       if (rooms.roomError[rid] && !rooms.messagesError[rid]) error.value = rooms.roomError[rid]
       if (rooms.messagesError[rid]) error.value = rooms.messagesError[rid]
       // Reading the room advances the boss read cursor; refresh unread counts.
@@ -709,6 +752,9 @@ export function useBossRoom() {
     bossRoomId,
     messages,
     rawMessages,
+    hasEarlierMessages,
+    loadingEarlier,
+    loadEarlierMessages,
     loading,
     initialised,
     error,

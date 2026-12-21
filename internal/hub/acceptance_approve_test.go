@@ -72,7 +72,7 @@ func TestAcceptanceApproveHTTPDirectAndOrphan(t *testing.T) {
 		data["acceptance"].(map[string]any)["resolvedAt"] == "" ||
 		data["requirement"].(map[string]any)["status"] != shared.RequirementAccepted ||
 		data["requirement"].(map[string]any)["closedAt"] == "" ||
-		data["room"].(map[string]any)["status"] != shared.RoomClosed {
+		data["room"].(map[string]any)["status"] != shared.RoomOpen {
 		t.Fatalf("approve result = %v", data)
 	}
 	if _, present := data["message"]; present {
@@ -83,12 +83,13 @@ func TestAcceptanceApproveHTTPDirectAndOrphan(t *testing.T) {
 		t.Fatalf("approved requirement = %+v found=%v err=%v", req, found, err)
 	}
 	room, found, err := env.store.GetRoom(ctx, accApproveRoom)
-	if err != nil || !found || room.Status != shared.RoomClosed {
-		t.Fatalf("approved room = %+v found=%v err=%v", room, found, err)
+	if err != nil || !found || room.Kind != shared.RoomLeader || room.Status != shared.RoomOpen {
+		t.Fatalf("approved room = %+v found=%v err=%v, want the open leader room", room, found, err)
 	}
-	// Direct approve must mark the closed acceptance room read for the Boss.
-	if got := unreadCount(accApproveRoom); got != 0 {
-		t.Fatalf("acceptance room unreadCount after approve = %d, want 0", got)
+	// The decision updates the card in place (no decision message), so the Boss
+	// cursor is not advanced and the leader room stays unread until read.
+	if got := unreadCount(accApproveRoom); got == 0 {
+		t.Fatalf("leader room unreadCount after approve = %d, want > 0", got)
 	}
 
 	// Audit: action=decision, outcome=accepted, actor=boss, round/ids/reason.
@@ -139,8 +140,8 @@ func TestAcceptanceApproveHTTPDirectAndOrphan(t *testing.T) {
 	if status, body := env.do(http.MethodPost, "/api/v1/acceptances/"+accRejected+"/reject", env.boss, map[string]any{"reason": "返工"}); status != http.StatusOK {
 		t.Fatalf("reject status = %d body=%v", status, body)
 	}
-	if got := unreadCount(accRejectedRoom); got != 0 {
-		t.Fatalf("acceptance room unreadCount after reject = %d, want 0", got)
+	if got := unreadCount(accRejectedRoom); got == 0 {
+		t.Fatalf("leader room unreadCount after reject = %d, want > 0", got)
 	}
 	if status, _ := env.do(http.MethodPost, "/api/v1/acceptances/"+accRejected+"/approve", env.boss, map[string]any{}); status != http.StatusConflict {
 		t.Fatalf("approve rejected card status = %d, want 409", status)

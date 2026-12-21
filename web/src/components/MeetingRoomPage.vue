@@ -175,6 +175,14 @@ const chatError = computed(() => {
   if (!id) return ''
   return rooms.roomError[id] || rooms.messagesError[id] || ''
 })
+// The room opens on its newest window; older history stays reachable instead
+// of being silently truncated (the store backfills forward from seq 0).
+const hasEarlierMessages = computed(() => (roomId.value ? rooms.hasEarlierMessages(roomId.value) : false))
+const loadingEarlier = computed(() => Boolean(roomId.value && rooms.loadingEarlier[roomId.value]))
+async function loadEarlierMessages(): Promise<void> {
+  const id = roomId.value
+  if (id) await rooms.loadEarlier(id)
+}
 
 async function loadRoomAndMessages(showSkeleton = true): Promise<void> {
   const id = roomId.value
@@ -182,7 +190,7 @@ async function loadRoomAndMessages(showSkeleton = true): Promise<void> {
   const seq = ++roomSeq
   if (showSkeleton) chatLoading.value = true
   try {
-    await Promise.allSettled([rooms.loadRoom(id), rooms.loadMessages(id, { limit: 100 })])
+    await Promise.allSettled([rooms.loadRoom(id), rooms.loadMessages(id)])
   } finally {
     if (seq === roomSeq) chatLoading.value = false
   }
@@ -709,6 +717,9 @@ onMounted(() => {
               :skill-options="skillOptions"
               :on-retry-send="retrySend"
               :send-error="sendError"
+              :has-earlier="hasEarlierMessages"
+              :loading-earlier="loadingEarlier"
+              :on-load-earlier="loadEarlierMessages"
             />
           </div>
         </div>

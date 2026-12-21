@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import type { PageProps, Leader } from '../../types'
 import { consumeListFocusPending, markListFocusPending } from '../../lib/listFocusIntent'
 import { useLeaderRoom } from '../../composables/useLeaderRoom'
+import { useChatScroll } from '../../composables/useChatScroll'
 import { useViewport } from '../../composables/useViewport'
 import { leaderPresence, leaderPresenceLabel } from '../../lib/leader'
 import {
@@ -298,11 +299,33 @@ const {
   retryUnreplied,
   openConfig,
   backToDirect,
+  hasEarlierMessages,
+  loadingEarlier,
+  loadEarlierMessages,
 } = useLeaderRoom({
   route: () => props.route,
   leader: () => leader.value,
   navigate: (path) => props.onNavigate(path),
 })
+
+// Chat scrolling: open on the newest message, follow only from the bottom,
+// hint otherwise, and pull one earlier page near the top.
+const roomBodyRef = ref<HTMLElement | null>(null)
+const {
+  hasNewMessages,
+  scrollToBottom,
+  onScroll,
+  resetToBottom,
+} = useChatScroll({
+  el: roomBodyRef,
+  count: () => currentMessages.value.length,
+  lastId: () => currentMessages.value.at(-1)?.id,
+  hasEarlier: () => hasEarlierMessages.value,
+  loadingEarlier: () => loadingEarlier.value,
+  loadEarlier: () => loadEarlierMessages(),
+})
+
+watch(currentRoomId, () => resetToBottom())
 
 const roomBusy = computed(() => roomLoading.value || messagesLoading.value)
 const leaderPresenceValue = computed(() =>
@@ -480,7 +503,7 @@ const replyTarget = computed(() => {
           </div>
         </header>
 
-        <div class="room-body">
+        <div ref="roomBodyRef" class="room-body" @scroll.passive="onScroll">
           <div class="room-inner">
             <LeaderConfig v-if="isConfig" :leader-id="leader.id" :on-back="backToDirect" />
 
@@ -511,6 +534,16 @@ const replyTarget = computed(() => {
               >
                 还没有消息。
               </p>
+
+              <div v-if="hasEarlierMessages" class="load-earlier-row">
+                <button
+                  type="button"
+                  class="btn btn-sm load-earlier"
+                  data-testid="load-earlier"
+                  :disabled="loadingEarlier"
+                  @click="loadEarlierMessages"
+                >{{ loadingEarlier ? '加载中…' : '加载更早的消息' }}</button>
+              </div>
 
               <div class="timeline">
                 <template v-for="message in currentMessages" :key="message.id">
@@ -572,6 +605,13 @@ const replyTarget = computed(() => {
               </div>
             </template>
           </div>
+          <button
+            v-if="hasNewMessages"
+            type="button"
+            class="new-messages-pill"
+            data-testid="new-messages"
+            @click="scrollToBottom"
+          >有新消息 ↓</button>
         </div>
 
         <Composer
@@ -621,6 +661,8 @@ const replyTarget = computed(() => {
 }
 .room-action-error { margin: 0 0 var(--space-2); font-size: 11px; color: var(--red); line-height: 1.6; }
 .room-empty-line { margin: var(--space-5) 0; font-size: 11px; color: var(--muted); }
+.load-earlier-row { display: flex; justify-content: center; margin: var(--space-2) 0; }
+.load-earlier { color: var(--muted); }
 .leader-msg-fail {
   display: flex;
   align-items: center;

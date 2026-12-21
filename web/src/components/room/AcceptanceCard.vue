@@ -42,6 +42,8 @@ interface AcceptanceView {
   branch?: string
   round?: number
   requirementId?: string
+  requirementIds?: string[]
+  note?: string
 }
 
 function normalizeList(value: string[] | string | undefined): string[] {
@@ -77,6 +79,8 @@ const legacyView = computed<AcceptanceView | null>(() => {
     knownLimits: view.knownLimits,
     branch: view.branch,
     requirementId: view.requirementId,
+    requirementIds: view.requirementIds,
+    note: view.note,
   }
 })
 
@@ -92,6 +96,8 @@ const view = computed<AcceptanceView | null>(() => {
       branch: card.branch,
       round: card.round,
       requirementId: card.requirementId,
+      requirementIds: card.requirementIds,
+      note: card.note,
     }
   }
   return legacyView.value
@@ -118,6 +124,10 @@ const statusLabel = computed(() => {
   return '等待你验收'
 })
 
+const decisionNote = computed(() => {
+  const note = view.value?.note ?? props.decision?.note ?? ''
+  return typeof note === 'string' ? note.trim() : ''
+})
 const showSummary = computed(() => Boolean(view.value?.summary) && view.value?.summary !== view.value?.title)
 const pending = computed(() => status.value === 'pending' && !props.readonly)
 const resultLabel = computed(() => {
@@ -154,8 +164,10 @@ function reject(): void {
     <div class="acceptance-title">{{ view.title }}</div>
     <p v-if="showSummary" class="acceptance-summary">{{ view.summary }}</p>
 
-    <div v-if="view.requirementId || view.branch || view.round" class="acceptance-refs">
-      <span v-if="view.requirementId" class="mono">需求 {{ view.requirementId }}</span>
+    <div v-if="view.requirementId || view.requirementIds?.length || view.branch || view.round" class="acceptance-refs">
+      <span v-if="view.requirementIds?.length || view.requirementId" class="mono" data-testid="acceptance-requirement-ids">
+        需求 {{ (view.requirementIds?.length ? view.requirementIds : [view.requirementId]).join(' / ') }}
+      </span>
       <span v-if="view.branch" class="mono">分支 {{ view.branch }}</span>
       <span v-if="view.round" class="mono">第 {{ view.round }} 轮</span>
     </div>
@@ -184,7 +196,9 @@ function reject(): void {
 
     <div v-if="status !== 'pending'" class="acceptance-result">
       <span class="acceptance-result-label">{{ resultLabel }}</span>
-      <span v-if="props.decision?.note" class="acceptance-result-note">{{ props.decision.note }}</span>
+      <span v-if="decisionNote" class="acceptance-result-note" data-testid="acceptance-decision-note">
+        {{ status === 'rejected' ? '打回原因' : 'Boss 备注' }}：{{ decisionNote }}
+      </span>
     </div>
 
     <p v-if="props.errorText || props.decision?.errorText" class="acceptance-error" role="alert">

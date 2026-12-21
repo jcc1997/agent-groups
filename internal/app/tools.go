@@ -83,17 +83,18 @@ func init() {
 		"properties":{"noticeId":{"type":"string"}},
 		"required":["noticeId"],
 		"additionalProperties":false}`, toolNoticeRead)
-	registerTool("acceptance_submit", "提交验收：创建验收房间 + 首条验收卡（leader 专用；secretary 不建验收，可用 room_say kind=decision 代 boss 裁决，由负责 leader 提交）。", `{
+	registerTool("acceptance_submit", "提交验收：在 leader 房间对话流发验收卡（leader 专用；secretary 不建验收，可用 room_say kind=decision 代 boss 裁决，由负责 leader 提交）。一张卡可关联多个需求（requirementIds，兼容单 requirementId）。", `{
 		"type":"object",
 		"properties":{
-			"requirementId":{"type":"string"},
+			"requirementId":{"type":"string","description":"主需求（兼容单需求；与 requirementIds 二选一）"},
+			"requirementIds":{"type":"array","items":{"type":"string"},"description":"关联的多个需求（n:1；首项为主需求，须同项目）"},
 			"branch":{"type":"string","description":"任务分支（记录证据）"},
 			"summary":{"type":"string","description":"做了什么（一句话）"},
 			"howVerified":{"type":"string","description":"怎么验证的"},
 			"evidence":{"type":"array","items":{"type":"string"},"description":"证据列表，如 commit:abc123 / cmd:go test ./..."},
 			"knownLimits":{"type":"string","description":"已知限制"}
 		},
-		"required":["requirementId","summary"],
+		"required":["summary"],
 		"additionalProperties":false}`, toolAcceptanceSubmit)
 	registerTool("acceptance_withdraw", "撤回自己提交的待验收卡（仅提交该验收的 leader；房间关闭、需求回到可继续状态，卡状态 withdrawn；写 acceptance.withdraw 审计）。", `{
 		"type":"object",

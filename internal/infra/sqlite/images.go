@@ -6,7 +6,7 @@ import (
 	"agent-groups/internal/domain/shared"
 )
 
-// Image pool storage (schema v10): metadata rows for content-addressed files.
+// Image pool storage (schema v11): metadata rows for content-addressed files.
 // The bytes live under the Hub data directory; this table only carries the
 // SHA-256 (dedupe key), size/type, uploader and the first message reference
 // that grants room-scoped read access.

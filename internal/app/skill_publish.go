@@ -191,13 +191,13 @@ func configSelectsAnySkill(cfg agents.Config, ids []string) bool {
 // selected agents receive. It never returns an error: post-commit publish
 // problems are logged and captured in the audit detail so the skill save
 // itself stays successful.
-func (a *App) publishPlatformSkillUpdate(ctx context.Context, actorID string, oldSkill, newSkill shared.Skill) {
+func (a *App) publishPlatformSkillUpdate(ctx context.Context, actorID string, oldSkill, newSkill shared.Skill) skillPublishAudit {
 	if newSkill.CreatedByKind != skillKindPlatform {
-		return
+		return skillPublishAudit{}
 	}
 	changed, fields := platformSkillChange(oldSkill, newSkill)
 	if !changed {
-		return
+		return skillPublishAudit{}
 	}
 	detail := skillPublishAudit{
 		SkillID:        newSkill.ID,
@@ -221,7 +221,7 @@ func (a *App) publishPlatformSkillUpdate(ctx context.Context, actorID string, ol
 		a.log.Warn("skill publish: list agents failed", "skillId", newSkill.ID, "error", err)
 		detail.Warnings = append(detail.Warnings, "list agents: "+err.Error())
 		a.writeSkillPublishAudit(ctx, actorID, detail)
-		return
+		return detail
 	}
 	sort.SliceStable(all, func(i, j int) bool { return all[i].ID < all[j].ID })
 
@@ -289,6 +289,7 @@ func (a *App) publishPlatformSkillUpdate(ctx context.Context, actorID string, ol
 		a.log.Warn("skill publish: agent hot reload failed", "skillId", newSkill.ID, "agentId", agent.ID, "warning", warning)
 	}
 	a.writeSkillPublishAudit(ctx, actorID, detail)
+	return detail
 }
 
 // writeSkillPublishAudit persists one skill.publish audit row; an audit write

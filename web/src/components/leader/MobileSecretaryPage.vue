@@ -26,6 +26,9 @@ const {
   send: sendBoss,
   retrySend: retryBossSend,
   secretary: secretaryView,
+  hasEarlierMessages: bossHasEarlier,
+  loadingEarlier: bossLoadingEarlier,
+  loadEarlierMessages: loadEarlierBossMessages,
 } = useBossRoom()
 
 const bossSiteText = computed(() => sites.bossSiteText)
@@ -62,6 +65,9 @@ function openSettings(): void {
         :loading="bossLoading && !bossInitialised"
         :error="bossError"
         :skill-options="bossSkillOptions"
+        :has-earlier="bossHasEarlier"
+        :loading-earlier="bossLoadingEarlier"
+        :on-load-earlier="loadEarlierBossMessages"
         :on-retry="reloadBoss"
         :on-retry-message="retryMessage"
         :on-send="sendBoss"

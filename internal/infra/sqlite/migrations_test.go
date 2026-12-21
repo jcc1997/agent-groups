@@ -25,8 +25,8 @@ func TestOpenMigratesToLatest(t *testing.T) {
 	if got != LatestVersion {
 		t.Fatalf("user_version = %d, want %d", got, LatestVersion)
 	}
-	if LatestVersion != 10 {
-		t.Fatalf("LatestVersion = %d, want 10", LatestVersion)
+	if LatestVersion != 11 {
+		t.Fatalf("LatestVersion = %d, want 11", LatestVersion)
 	}
 
 	// 28 regular tables + kb_fts (virtual); exclude FTS shadow tables.
@@ -789,7 +789,8 @@ func TestMigrateV7ToV9BackfillAndUnique(t *testing.T) {
 		t.Fatalf("second (agent-c, seq=0) should violate unique index, err=%v", err)
 	}
 
-	// v8 adds no table; v9 adds persona_templates; v10 adds image_pool.
+	// v8 adds no table; v9 adds persona_templates; v10 adds an acceptances
+	// column; v11 adds image_pool.
 	// Opening the migrated DB seeds the M10 builtin list: 7 platform skills /
 	// 6 defaults.
 	var tables, skills, defaults int
@@ -957,9 +958,9 @@ func TestMigrateV8ToV9PersonaSeeds(t *testing.T) {
 	}
 }
 
-// TestMigrateV9ToV10ImagePool upgrades a v9 database and verifies the new
+// TestMigrateV9ToV11ImagePool upgrades a v9 database and verifies the new
 // image_pool table/index, the pre-migration snapshot, and that v9 data survives.
-func TestMigrateV9ToV10ImagePool(t *testing.T) {
+func TestMigrateV9ToV11ImagePool(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hub.db")
 	v9, err := openWithMigrations(path, migrations[:9])
 	if err != nil {
@@ -975,22 +976,22 @@ func TestMigrateV9ToV10ImagePool(t *testing.T) {
 
 	db, err := Open(path)
 	if err != nil {
-		t.Fatalf("upgrade v9->v10: %v", err)
+		t.Fatalf("upgrade v9->v11: %v", err)
 	}
 	defer func() { _ = db.Close() }()
 	if v, _ := db.SchemaVersion(); v != LatestVersion {
 		t.Fatalf("user_version = %d, want %d", v, LatestVersion)
 	}
 	if _, err := os.Stat(path + ".bak"); err != nil {
-		t.Fatalf("pre-v10 migration .bak missing: %v", err)
+		t.Fatalf("pre-v11 migration .bak missing: %v", err)
 	}
 	var seq int64
 	if err := db.QueryRow(`SELECT seq FROM deliveries WHERE id = 'dlv-v9'`).Scan(&seq); err != nil || seq != 1 {
-		t.Fatalf("v9 delivery after v10 = seq:%d err=%v, want 1", seq, err)
+		t.Fatalf("v9 delivery after v11 = seq:%d err=%v, want 1", seq, err)
 	}
 	var got string
 	if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE name = 'image_pool'`).Scan(&got); err != nil {
-		t.Fatalf("image_pool missing after v10: %v", err)
+		t.Fatalf("image_pool missing after v11: %v", err)
 	}
 	var idx string
 	if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_image_pool_room'`).Scan(&idx); err != nil {
