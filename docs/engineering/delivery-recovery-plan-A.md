@@ -7,16 +7,33 @@
 ## 一图看懂
 
 ```mermaid
-flowchart TD
-  X["存量问题<br/>error agent · failed 投递行 · 卡住的 cursor"] --> G{"窄口条件<br/>正向 idle 证据 + 可重试 TURN_TIMEOUT<br/>节点 active + 无在途 + 未超配额"}
-  G -- 不满足 --> H["保持现状<br/>不写数据，只记日志"]
-  G -- 满足 --> A1["A1 error→idle<br/>原子守卫 + 审计"]
-  A1 --> A2["A2 failed 行原地重投<br/>保留原 id/seq，每行 1 次"]
-  A2 --> R{"消息送达？"}
-  R -- 是 --> OK["cursor 前进<br/>room_say 解闸"]
-  R -- 否 --> Q{"配额/次数用完？"}
-  Q -- 否 --> A2
-  Q -- 是 --> H2["保持现状<br/>报 Leader / 人工处理"]
+sequenceDiagram
+  autonumber
+  participant Q as 存量问题
+  participant L as 守护逻辑
+  participant H as Hub 存储
+  participant N as 节点
+
+  Q->>L: error agent · failed 行 · 卡住的 cursor
+  N-->>L: 正向证据：turn.finished / status=idle
+  L->>L: 窄口判断：可重试 TURN_TIMEOUT · 节点 active · 无在途 · 未超配额
+  alt 不满足
+    L-->>Q: 保持现状（不写数据，只记日志）
+  else 满足
+    L->>H: A1 error→idle（原子守卫）
+    L->>H: 写审计 agent.reconcile_recovered
+    L->>H: A2 failed 行→pending（原 id/seq，每行 1 次）
+    L->>N: 重投（既有自动排水，按 seq）
+    N-->>L: applied / failed
+    alt 送达
+      L->>H: cursor 前进
+      L-->>Q: room_say 解闸
+    else 未送达且配额/次数用完
+      L-->>Q: 保持现状，报 Leader/人工
+    else 未送达且仍有配额
+      L->>N: 再重投（不超过上限）
+    end
+  end
 ```
 
 ## 三句话

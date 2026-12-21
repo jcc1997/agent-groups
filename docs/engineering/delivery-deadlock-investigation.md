@@ -10,14 +10,26 @@
 ## 一图看懂
 
 ```mermaid
-flowchart TD
-  A["1 长回合超时<br/>adapter 发 TURN_TIMEOUT retryable=true<br/>随后 turn.end reason=timeout"]
-  B["2 supervisor 丢分类<br/>Event 没有 code/retryable<br/>统一翻译成 status=error"]
-  C["3 Hub 持久化终态 error<br/>状态机不接受 error→idle"]
-  D["4 pending 行被终态化 failed<br/>不重投；cursor 只在成功时前进"]
-  E["5 发送闸只认 cursor<br/>room_read 不推进 cursor"]
-  F["死锁：收不到 → 说不出<br/>room_say = NOT_CAUGHT_UP<br/>只能人工 agent_start + 换站重投"]
-  A --> B --> C --> D --> E --> F
+sequenceDiagram
+  autonumber
+  participant T as 长回合 / Adapter
+  participant S as Supervisor
+  participant H as Hub 状态机
+  participant D as 投递与 Cursor
+  participant R as room_say 闸
+
+  T->>S: 1 长回合超时：TURN_TIMEOUT retryable=true
+  T->>S: 1 turn.end reason=timeout
+  S->>H: 2 丢分类：统一翻译成 status=error
+  H->>H: 3 持久化终态 error（拒绝 error→idle）
+  D->>H: 4 读 agent 状态
+  H-->>D: error
+  D->>D: 4 pending 行终态化 failed（不重投）
+  Note over D: cursor 只在成功时前进 → 停在旧值
+  R->>D: 5 room_say 检查 latest > cursor
+  D-->>R: cursor 落后
+  R-->>R: 5 NOT_CAUGHT_UP（room_read 不推进）
+  Note over R,D: 死锁：收不到 → 说不出；只能人工 agent_start + 换站重投
 ```
 
 ## 五段证据（关键 file:line）
