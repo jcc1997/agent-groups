@@ -113,6 +113,12 @@ type Executor struct {
 
 	done *ackCache
 
+	// P1 heartbeat digest event counter (guarded by mu): per-agent monotonic
+	// eventSeq and last event timestamp. Kept outside agentRuntimeState so an
+	// event that races ahead of start bookkeeping is still counted.
+	eventSeqs   map[string]int64
+	lastEventAt map[string]string
+
 	// outEvents is the fan-out of runtime events: the Executor's own observer
 	// reads backend.Events() for turn/lifecycle accounting and re-emits every
 	// event here for the connection pump and tests.
@@ -229,6 +235,8 @@ func newExecutor(backend executorBackend, workspaceRoot, dataDir, version string
 		idleTimers:       make(map[string]*time.Timer),
 		idleGen:          make(map[string]uint64),
 		done:             newAckCache(ackCacheSize),
+		eventSeqs:        make(map[string]int64),
+		lastEventAt:      make(map[string]string),
 		outEvents:        make(chan runtime.Event, 512),
 		snapSignal:       make(chan struct{}, 1),
 	}
@@ -575,6 +583,14 @@ func (q *agentQueue) idle() bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	return len(q.jobs) == 0 && !q.busy
+}
+
+// depth returns how many pending jobs are waiting in the queue (excluding a
+// job currently executing).
+func (q *agentQueue) depth() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.jobs)
 }
 
 func (e *Executor) enqueue(agentID, commandID string, reply ReplyFunc, run func(context.Context) nodewire.Ack) {
@@ -1217,6 +1233,13 @@ func (e *Executor) observeEvent(ev runtime.Event) {
 	sessionChanged := false
 
 	e.mu.Lock()
+	// P1 heartbeat digest: eventSeq advances whenever the executor observes an
+	// event for this agent (the point just before runEventLoop fans it out as
+	// node.agent.event). It is monotonic for the node process, which also
+	// guarantees monotonicity within one Hub connection; an event dropped by a
+	// full forward buffer still advances the counter so the Hub sees a gap.
+	e.eventSeqs[agentID]++
+	e.lastEventAt[agentID] = time.Now().UTC().Format(time.RFC3339Nano)
 	st := e.agents[agentID]
 	hadState := st != nil
 	if st != nil && ev.SessionID != "" && ev.SessionID != st.sessionID {
@@ -1257,6 +1280,68 @@ func (e *Executor) observeEvent(ev runtime.Event) {
 			e.notifySnapshot()
 		}
 	}
+}
+
+// defaultDigestQueueLimit mirrors the runtime manager's default follow-up
+// queue cap when an agent spec leaves FollowupQueueMax unset.
+const defaultDigestQueueLimit = 20
+
+// HealthDigest returns the node-local running summary carried by
+// node.heartbeat (P1): one AgentDigest per known agent, sorted by agentId.
+//
+//   - processState / sessionId / lastAppliedSeq / turnActive come from the
+//     same node-local state as Snapshot();
+//   - eventSeq is the per-agent monotonic counter advanced in observeEvent
+//     (see the comment there);
+//   - queueDepth is the waiting-job count of the per-agent executor FIFO and
+//     queueFull is true when that depth reaches the spec's positive
+//     FollowupQueueMax (or the runtime default when unset).
+func (e *Executor) HealthDigest() []nodewire.AgentDigest {
+	if e == nil {
+		return []nodewire.AgentDigest{}
+	}
+	ids := e.knownAgentIDs()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		seen[id] = true
+	}
+	for id := range e.eventSeqs {
+		if !seen[id] {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+
+	out := make([]nodewire.AgentDigest, 0, len(ids))
+	for _, agentID := range ids {
+		st := e.agents[agentID]
+		d := nodewire.AgentDigest{
+			AgentID:     agentID,
+			EventSeq:    e.eventSeqs[agentID],
+			LastEventAt: e.lastEventAt[agentID],
+		}
+		if st != nil {
+			d.ProcessState = st.processState
+			d.LastAppliedSeq = st.lastAppliedSeq
+			d.SessionID = st.sessionID
+			d.TurnActive = st.turnActive
+		}
+		if d.SessionID == "" && e.backend != nil {
+			d.SessionID = e.backend.SessionID(agentID)
+		}
+		if q := e.queues[agentID]; q != nil {
+			d.QueueDepth = q.depth()
+		}
+		limit := defaultDigestQueueLimit
+		if st != nil && st.hasSpec && st.spec.FollowupQueueMax > 0 {
+			limit = st.spec.FollowupQueueMax
+		}
+		d.QueueFull = limit > 0 && d.QueueDepth >= limit
+		out = append(out, d)
+	}
+	return out
 }
 
 // runtimeSpec explicitly rebuilds the runtime.AgentSpec from the wire DTO.

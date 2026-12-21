@@ -27,6 +27,9 @@ func (a *App) RegisterNodeConnection(nodeID string, conn NodeConnection) {
 	}
 	a.nodeConns[nodeID] = conn
 	a.nodeConnsMu.Unlock()
+	// P1: mark connection evidence connected; the hub immediately follows up
+	// with RecordNodeConnected(nodeID, helloEpoch) to bind the new epoch.
+	a.markNodeConnected(nodeID)
 	if replaced {
 		// Commands sent on the replaced socket will never be acked; fail them
 		// immediately so callers can retry instead of waiting for the timeout.
@@ -44,6 +47,7 @@ func (a *App) UnregisterNodeConnection(nodeID string, conn NodeConnection) {
 	}
 	a.nodeConnsMu.Unlock()
 	if removed {
+		a.RecordNodeDisconnected(nodeID)
 		a.broker.failPendingForNode(nodeID)
 		// H3: a node transport loss must not leave a stale working indicator.
 		// Clear the live in-memory state only; DB status reconciliation stays

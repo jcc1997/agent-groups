@@ -481,6 +481,8 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 		b.app.log.Warn("node frame ignored: node unknown or revoked", "nodeId", nodeID, "type", frame.Type)
 		return
 	}
+	// P1: accepted frames refresh the node's in-memory last-frame evidence.
+	b.app.RecordNodeFrame(nodeID)
 	switch frame.Type {
 	case nodewire.TypeNodeAck:
 		var ack nodewire.Ack
@@ -524,6 +526,15 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 		case p.ch <- ack:
 		default:
 		}
+	case nodewire.TypeNodePong:
+		// P1 active-probe reply: pure in-memory connection evidence (the hub
+		// ingress already checked the frame epoch before routing here).
+		var p nodewire.NodePong
+		if err := json.Unmarshal(frame.Payload, &p); err != nil {
+			b.app.log.Warn("node pong payload invalid", "nodeId", nodeID, "error", err)
+			return
+		}
+		b.app.RecordNodePong(nodeID, p)
 	case nodewire.TypeNodeSnapshot:
 		var snap nodewire.Snapshot
 		if err := json.Unmarshal(frame.Payload, &snap); err != nil {
