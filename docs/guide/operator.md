@@ -66,11 +66,14 @@ Hub 与执行节点可以分机部署：Node 主动出站 `wss://<hub>/api/v1/no
 ├─ knowledge/boss/                   # 自由文档：boss 偏好等；leader+secretary 可读/写/删，niuma 不可（进 git）
 ├─ projects/<projectId>/knowledge/   # 项目知识库 markdown（进 git）
 ├─ projects/<projectId>/requirements/<requirementId>/board/<pageId>.md  # 需求白板（进 git；旧 boards/ 不迁）
+├─ images/<sha 前两位>/<sha256>  # 图片池内容寻址文件（0700/0600；不经 UI 暴露路径）
 ├─ logs/                # hub/节点日志、turn 记录等（不进 git）
 └─ obs/                 # traces/metrics（不进 git）
 ```
 
-以上是 hub 数据目录；agent 的实际工作目录/会话由执行节点管理（默认见上 `<workspaceRoot>/<agentId>`），节点自身数据在 `<data>-node`（`node.json` 0600、`agents/<agentId>/state.json` 0600、runtime 目录/节点日志等；远程独立节点见 [`distributed-node.md`](distributed-node.md)）。旧版本数据不保证迁移；当前 schema 为 v9（append-only 迁移）。
+以上是 hub 数据目录；agent 的实际工作目录/会话由执行节点管理（默认见上 `<workspaceRoot>/<agentId>`），节点自身数据在 `<data>-node`（`node.json` 0600、`agents/<agentId>/state.json` 0600、runtime 目录/节点日志等；远程独立节点见 [`distributed-node.md`](distributed-node.md)）。旧版本数据不保证迁移；当前 schema 为 v10（append-only 迁移）。
+
+**图片池**：聊天图片不再以 base64 写进消息，而是上传到 Hub 图片池（`image_pool` 表 + `images/` 文件），消息 `data.images` 只存引用。默认单张 5 MiB、池总量 1 GiB（超限拒绝且无残留），png/jpeg/gif/webp 按 magic bytes 判定，sha256 去重。下载走 `GET /api/v1/images/{id}`（boss/agent/node token；agent 需为图片绑定房间成员或上传者）；旧 base64 消息保留原样仍可读（兼容读取，不迁移）。节点投递时会把图片写到 `<workspaceRoot>/<agentId>/.agent-groups/images/` 并把可读路径注入信封。
 
 **大工具/知识结果（Node 本地 tmp）**：超过内联上限（默认 1KB 或 100 行；`whoami`/`room_members` 的成员视图为 4KB/100 行，见 [architecture.md](../architecture.md) §4；`lines` 对带 `content` 的结果按真实内容行数计、其他结果按 pretty-print JSON 行数计，因此 100 行上限真实生效）的 MCP 工具/知识结果由 Hub 经既有 Hub↔Node 通道转给执行该 agent 的 Node，写入 `<workspaceRoot>/<agentId>/.agent-groups/tmp/<sanitizedTool>-<UTCstamp>-<rand>/output.txt`（目录 0700、文件 0600；Node 用 `os.Root` 约束在 agent workspace 内并拒绝 symlink 逃逸）。tool result envelope 返回 `{truncated:true,tmpDir,file:"output.txt",bytes,lines,tool,preview<=512B,hint}`，`tmpDir` 是节点本地路径，agent 可用自己的 read/bash 读取完整 JSON；通知方式就是该工具结果 envelope，不另发消息。`kb_read`/`knowledge_read` 默认（未传 `offsetLines`/`maxLines`）返回完整内容以落到 Node tmp，显式传 `offsetLines`/`maxLines` 返回内联窗口 + `nextOffset`（窗口能放下就直接内联），小文档默认内联。**帧上限**：单次转发的完整序列化结果必须能放入一个 4 MiB（`nodewire.MaxFrameBytes`）WebSocket 帧；更大的结果返回 `TOOL_OUTPUT_TOO_LARGE` 失败 envelope（含 `preview`/`error`/`hint`、无 `tmpDir`，不做分片传输；知识文档写入上限 256KB 故 kb/knowledge 安全，其他超大工具结果请缩小请求或分页）。节点离线、旧版节点（未声明 `toolOutput` 能力）、ack 超时（10s 有界）、ack 枚举非法或字节数不符时返回带 `preview`、`error`、`hint` 的失败 envelope：**不返回 Hub 本地 tmpDir、不回退 Hub 本地路径、不伪造成功**。**Node 本地 tmp 自动保留策略**：Node 在每次成功写入后只清理该 agent 自己的 `<workspaceRoot>/<agentId>/.agent-groups/tmp`：`AG_NODE_TOOL_TMP_RETENTION_DAYS`（默认 7 天；`0` 关闭按龄）、`AG_NODE_TOOL_TMP_MAX_MB`（默认 200 MiB/agent）、`AG_NODE_TOOL_TMP_MAX_DIRS`（默认 512 个 run 目录/agent）；按最旧优先淘汰，当前刚写入结果不在当次淘汰范围（单条超过字节上限时保留到下次写入再按最旧淘汰），不跟随 symlink、不触碰其他 agent/非 tmp 文件。Hub `[tmp]` 清理仍只覆盖 Hub 本地回退目录。
 

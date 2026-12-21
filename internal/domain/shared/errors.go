@@ -18,6 +18,7 @@ const (
 	CodeNotCaughtUp               = "NOT_CAUGHT_UP"
 	CodeAsyncBusy                 = "ASYNC_BUSY"
 	CodeRateLimited               = "RATE_LIMITED"
+	CodePayloadTooLarge           = "PAYLOAD_TOO_LARGE"
 	CodeToolFailed                = "TOOL_FAILED"
 	CodeToolForbidden             = "TOOL_FORBIDDEN"
 	CodeToolNotFound              = "TOOL_NOT_FOUND"
@@ -133,6 +134,8 @@ func HTTPStatus(code string) int {
 		return http.StatusConflict
 	case CodeAsyncBusy, CodeRateLimited:
 		return http.StatusTooManyRequests
+	case CodePayloadTooLarge:
+		return http.StatusRequestEntityTooLarge
 	case CodeRuntimeUnavailable, CodeRuntimeVersionUnsupported, CodeNodeOffline:
 		return http.StatusServiceUnavailable
 	case CodeWakeTimeout:

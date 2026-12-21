@@ -296,6 +296,10 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 		}
 		now := nowString()
 		mentionsJSON, _ := json.Marshal(mentions)
+		data, imageIDs, derr := a.normalizeMessageImages(ctx, q, rooms.NormalizeData(in.Data))
+		if derr != nil {
+			return derr
+		}
 		msg = shared.Message{
 			ID:           id.New("msg"),
 			RoomID:       roomID,
@@ -305,12 +309,15 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 			AuthorKind:   shared.AuthorBoss,
 			Text:         in.Text,
 			Kind:         shared.MessageText,
-			Data:         rooms.NormalizeData(in.Data),
+			Data:         data,
 			Mentions:     mentionsJSON,
 			ClientMsgID:  scopedClientID(shared.BossMemberID, clientMsgID, 0),
 			CreatedAt:    now,
 		}
 		if err := q.InsertMessage(ctx, msg); err != nil {
+			return err
+		}
+		if err := a.bindImageReferences(ctx, q, imageIDs, roomID, msg.ID); err != nil {
 			return err
 		}
 		if in.ThreadRootID == "" {

@@ -24,11 +24,12 @@ flowchart LR
 
 - 数据根：`--data-dir` > `$AG_HOME` > `~/.agent-groups`；目录 0700、配置/DB/凭据 0600。**不要把测试数据写入 `~/.agent-groups`**。
 - 关键文件：`config.toml`（唯一配置源）、`hub.db`（SQLite，WAL）、`.git/`（文件型数据自动 commit，无 remote）、`knowledge/`、`projects/`、`agents/<agentId>.json`（agent token）、`logs/`、`obs/`、`tmp/`。
-- **Schema 当前 v9**（`internal/infra/sqlite/schema_v*.sql` 为 append-only 迁移；启动时自动执行，迁移前做 checkpoint + `hub.db.bak`）。主要表/域：
-  - agents / agent_configs / agent_config_audits；persona_templates（v9）；skills；
+- **Schema 当前 v10**（`internal/infra/sqlite/schema_v*.sql` 为 append-only 迁移；启动时自动执行，迁移前做 checkpoint + `hub.db.bak`）。主要表/域：
+  - agents / agent_configs / agent_config_audits；persona_templates（v9）；skills；image_pool（v10）；
   - rooms / room_members / messages / notices / deliveries / outbox / cursors；threads / thread_followers；
   - projects / requirements / tasks / task_notes / acceptances；meetings / meeting_participants；agent_sites；
   - nodes / node_join_tokens；access_tokens / audit_log / meta；项目知识 FTS 表（`kb_fts*`）。
+- **图片池（v10）**：文件内容寻址存于 `<data>/images/<sha 前两位>/<sha256>`（目录 0700、文件 0600，UI 只见 id/URL，不见路径）；`image_pool` 行记录 sha256/大小/类型/上传者与首个引用消息（房间权限判定用）。`POST /api/v1/images` 上传（boss token；png/jpeg/gif/webp，单张默认 5 MiB、池默认 1 GiB，sha256 去重），`GET /api/v1/images/{id}` 下载（boss/agent/node token；agent 需是图片所绑定房间的成员或上传者）。消息 `data.images` 只存引用（服务端补齐 url/sha256/size/contentType），旧 base64 消息**兼容读取、不迁移**；投递信封带图片地址，node 把图落到 `<workspaceRoot>/<agentId>/.agent-groups/images/` 并在信封里注入 agent 可读路径。
 - **旧数据不保留**：开发期数据不迁移/不转换；升级按 append-only schema 迁移，DB 不在自动 git 里（无备份功能）。
 
 ## 3. 领域模型

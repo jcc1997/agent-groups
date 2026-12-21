@@ -152,6 +152,9 @@ func runNodeRun(args []string) error {
 	if err != nil {
 		return fmt.Errorf("init node executor: %w", err)
 	}
+	// Deliveries carry Hub image URLs; materialize them under each agent's
+	// workspace with the node token so agents can read the files.
+	exec.SetImageFetcher(node.HubImageFetcher{Client: client, Token: cfg.Token})
 	defer func() { _ = exec.Close() }()
 
 	for {
