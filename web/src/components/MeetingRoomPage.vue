@@ -189,7 +189,7 @@ async function loadRoomAndMessages(showSkeleton = true): Promise<void> {
   const seq = ++roomSeq
   if (showSkeleton) chatLoading.value = true
   try {
-    await Promise.allSettled([rooms.loadRoom(id), rooms.loadMessages(id, { limit: 100 })])
+    await Promise.allSettled([rooms.loadRoom(id), rooms.loadMessages(id)])
   } finally {
     if (seq === roomSeq) chatLoading.value = false
   }

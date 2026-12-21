@@ -23,10 +23,12 @@ function sortMessages(list: ChatMessage[]): void {
   list.sort((a, b) => (a.seq > 0 && b.seq > 0 ? a.seq - b.seq : 0))
 }
 
-/** Upper bound for one initial load's forward catch-up pages (100 msgs each). */
-const MAX_INITIAL_PAGES = 20
-/** Upper bound for one "load earlier" call's backfill pages (100 msgs each). */
-const MAX_EARLIER_PAGES = 20
+/** Upper bound for one initial load's forward catch-up (messages). */
+const MAX_INITIAL_MESSAGES = 2000
+/** Messages loaded when a room opens on its newest page. */
+const INITIAL_MESSAGES = 20
+/** Messages loaded per "load earlier" (scroll-up) page. */
+const EARLIER_MESSAGES = 10
 
 export const useRoomsStore = defineStore('rooms', () => {
   const roomsById = ref<Record<string, Room>>({})
@@ -38,12 +40,8 @@ export const useRoomsStore = defineStore('rooms', () => {
   const latestSeqByRoom = ref<Record<string, number>>({})
   // Lowest seq loaded locally, used to describe how much history is present.
   const earliestSeqByRoom = ref<Record<string, number>>({})
-  // Older-history backfill. The API has no `beforeSeq`, so "load earlier" walks
-  // forward from 0 to the oldest seq of the window the room opened on.
-  // historyTargetByRoom is that window edge, backfillCursorByRoom how far the
-  // forward walk has got, historySettledByRoom that nothing earlier exists.
-  const historyTargetByRoom = ref<Record<string, number>>({})
-  const backfillCursorByRoom = ref<Record<string, number>>({})
+  // Older-history loading: once a backwards page comes back short (or reaches
+  // seq 1) there is nothing earlier left, so the UI stops asking.
   const historySettledByRoom = ref<Record<string, boolean>>({})
   const loadingEarlier = ref<Record<string, boolean>>({})
   // Boss unread per room. Seeded from the room summary projection and kept
@@ -74,13 +72,11 @@ export const useRoomsStore = defineStore('rooms', () => {
   /**
    * True while the history before the loaded window may still exist. A room
    * that was fully loaded from seq 0 settles immediately; one that opened on a
-   * newer window stays "earlier available" until the backfill bridges the gap.
+   * newer window stays "earlier available" until a backwards page runs out.
    */
   function hasEarlierMessages(roomId: string): boolean {
     if (historySettledByRoom.value[roomId]) return false
-    const target = historyTargetByRoom.value[roomId] ?? 0
-    if (target <= 1) return false
-    return (backfillCursorByRoom.value[roomId] ?? 0) < target - 1
+    return earliestSeqOf(roomId) > 1
   }
 
   function noteEarliestSeq(roomId: string, seq: number): void {
@@ -225,7 +221,7 @@ export const useRoomsStore = defineStore('rooms', () => {
     loadingMessages.value[roomId] = true
     messagesError.value[roomId] = ''
     try {
-      const limit = options.limit ?? 100
+      const limit = options.limit ?? INITIAL_MESSAGES
       const incremental = options.afterSeq !== undefined
       let cursor = options.afterSeq
       if (cursor === undefined) {
@@ -237,7 +233,10 @@ export const useRoomsStore = defineStore('rooms', () => {
       }
       const startedAtZero = cursor === 0
       let page: MessagePage | undefined
-      for (let fetched = 0; fetched < (incremental ? 1 : MAX_INITIAL_PAGES); fetched += 1) {
+      // Incremental syncs stay one page; an initial open may catch up a bounded
+      // number of messages when the room projection was stale.
+      const maxPages = incremental ? 1 : Math.ceil(MAX_INITIAL_MESSAGES / limit)
+      for (let fetched = 0; fetched < maxPages; fetched += 1) {
         // afterSeq=0 is the server default; omit it to keep the first-page URL clean.
         page = await listMessages(roomId, { afterSeq: cursor || undefined, limit })
         for (const message of page.messages) mergeMessage(roomId, message)
@@ -249,11 +248,6 @@ export const useRoomsStore = defineStore('rooms', () => {
       if (startedAtZero) {
         // Forward from the very first message with a short page: fully loaded.
         if (page && page.messages.length < limit) historySettledByRoom.value[roomId] = true
-      } else if (historyTargetByRoom.value[roomId] === undefined) {
-        // Opened on a newer window: remember its oldest seq as the backfill
-        // target so "load earlier" knows when the gap is bridged.
-        const earliest = earliestSeqOf(roomId)
-        if (earliest > 1) historyTargetByRoom.value[roomId] = earliest
       }
       // GET messages advanced the boss read cursor to the room's latest seq.
       setUnread(roomId, 0)
@@ -272,33 +266,33 @@ export const useRoomsStore = defineStore('rooms', () => {
   }
 
   /**
-   * Backfill the history before the window a room opened on. The API has no
-   * `beforeSeq`, so this walks forward from the last backfilled seq up to the
-   * window edge, one bounded batch of pages per call. Pages merge into the
-   * existing list (SSE messages included); the catch-up cursor is untouched
-   * because backfilled seqs are all older than the latest loaded one.
+   * Load one earlier page (10 messages by default) above the loaded window.
+   * The API has no `beforeSeq`, but top-level seqs are contiguous, so asking
+   * for `limit` messages after `earliest-limit-1` returns exactly the page just
+   * above what is loaded. Pages merge into the existing list (SSE messages
+   * included) and never move the catch-up cursor, which stays at the highest
+   * loaded seq.
    */
   async function loadEarlier(roomId: string, options: { limit?: number } = {}): Promise<void> {
     if (loadingEarlier.value[roomId] || !hasEarlierMessages(roomId)) return
-    const target = historyTargetByRoom.value[roomId] ?? 0
     loadingEarlier.value[roomId] = true
     messagesError.value[roomId] = ''
     try {
-      const limit = options.limit ?? 100
-      let cursor = backfillCursorByRoom.value[roomId] ?? 0
-      for (let fetched = 0; fetched < MAX_EARLIER_PAGES && cursor < target - 1; fetched += 1) {
-        // Never ask past the window edge: the already-loaded page starts there.
-        const pageSize = Math.min(limit, target - 1 - cursor)
-        const page = await listMessages(roomId, { afterSeq: cursor || undefined, limit: pageSize })
-        for (const message of page.messages) mergeMessage(roomId, message)
-        if (page.room) upsertRoom(page.room)
-        const last = page.messages.reduce((max, message) => Math.max(max, message.seq), cursor)
-        // A short page means there is nothing left after this cursor at all.
-        cursor = page.messages.length < pageSize ? Math.max(last, target - 1) : last
-        backfillCursorByRoom.value[roomId] = cursor
-        if (page.messages.length < pageSize) break
+      const limit = options.limit ?? EARLIER_MESSAGES
+      const before = earliestSeqOf(roomId)
+      if (before <= 1) {
+        historySettledByRoom.value[roomId] = true
+        return
       }
-      if (cursor >= target - 1) historySettledByRoom.value[roomId] = true
+      const afterSeq = before - limit - 1
+      const page = await listMessages(roomId, { afterSeq: afterSeq > 0 ? afterSeq : undefined, limit })
+      for (const message of page.messages) mergeMessage(roomId, message)
+      if (page.room) upsertRoom(page.room)
+      const after = earliestSeqOf(roomId)
+      // Short page, reached seq 1, or no progress (a seq gap): nothing earlier.
+      if (page.messages.length < limit || after <= 1 || after >= before) {
+        historySettledByRoom.value[roomId] = true
+      }
     } catch (cause) {
       messagesError.value[roomId] = errorMessage(cause)
     } finally {
@@ -512,8 +506,6 @@ export const useRoomsStore = defineStore('rooms', () => {
     messagesByRoom.value = {}
     latestSeqByRoom.value = {}
     earliestSeqByRoom.value = {}
-    historyTargetByRoom.value = {}
-    backfillCursorByRoom.value = {}
     historySettledByRoom.value = {}
     loadingEarlier.value = {}
     unreadByRoom.value = {}
