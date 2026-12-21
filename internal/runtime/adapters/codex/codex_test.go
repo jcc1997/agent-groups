@@ -308,10 +308,56 @@ func TestCodexSandboxFollowsPermissionMode(t *testing.T) {
 	}
 }
 
-// TestCodexTurnTimeoutErrorIsRetryable verifies the codex adapter's adapter
-// turn-limit TURN_TIMEOUT error event is marked retryable so the supervisor
-// keeps the agent recoverable instead of terminal error.
-func TestCodexTurnTimeoutErrorIsRetryable(t *testing.T) {
+// waitCodexTimeoutTurn consumes frames until the current turn's turn.end and
+// returns the retryable flags of every TURN_TIMEOUT error event seen in it.
+func waitCodexTimeoutTurn(t *testing.T, harness *testutil.Harness, timeout time.Duration) []bool {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	var retryables []bool
+	for {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			t.Fatalf("timed out waiting for turn.end; TURN_TIMEOUT events so far: %v", retryables)
+		}
+		frame := harness.WaitFrame(t, remaining, func(frame *adapterproto.Frame) bool {
+			if frame.Type != "event" {
+				return false
+			}
+			if frame.Event == "turn.end" {
+				return true
+			}
+			if frame.Event != "error" {
+				return false
+			}
+			var probe struct {
+				Code string `json:"code"`
+			}
+			_ = json.Unmarshal(frame.Data, &probe)
+			return probe.Code == "TURN_TIMEOUT"
+		})
+		if frame.Event == "turn.end" {
+			return retryables
+		}
+		var data struct {
+			Code      string `json:"code"`
+			Message   string `json:"message"`
+			Retryable *bool  `json:"retryable"`
+		}
+		if err := json.Unmarshal(frame.Data, &data); err != nil {
+			t.Fatalf("decode TURN_TIMEOUT error: %v", err)
+		}
+		if data.Message == "" {
+			t.Fatalf("TURN_TIMEOUT error lost its message: %+v", data)
+		}
+		retryables = append(retryables, data.Retryable != nil && *data.Retryable)
+	}
+}
+
+// TestCodexTurnTimeoutEmitsOncePerTurn verifies that the two timerTurnLimit
+// schedules per turn (turn/start response and turn/started notification)
+// collapse to one retryable TURN_TIMEOUT error event, and a later new turn can
+// still time out once.
+func TestCodexTurnTimeoutEmitsOncePerTurn(t *testing.T) {
 	fake := testutil.Build(t, "internal/runtime/adapters/codex/testdata/fakecodex")
 	testutil.InstallFakeCLI(t, fake, "codex")
 	t.Setenv("FAKE_CODEX_HOLD_MS", "5000")
@@ -322,31 +368,13 @@ func TestCodexTurnTimeoutErrorIsRetryable(t *testing.T) {
 		cfg.TurnTimeoutMs = 150
 	})
 	waitReady(t, harness, "thread-1")
-	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "timeout-1", Text: "hold past timeout", Mode: "followup"})
 
-	errFrame := harness.WaitFrame(t, 5*time.Second, func(frame *adapterproto.Frame) bool {
-		if frame.Type != "event" || frame.Event != "error" {
-			return false
+	for _, reqID := range []string{"timeout-1", "timeout-2"} {
+		harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: reqID, Text: "hold past timeout", Mode: "followup"})
+		got := waitCodexTimeoutTurn(t, harness, 5*time.Second)
+		if len(got) != 1 || !got[0] {
+			t.Fatalf("turn %s TURN_TIMEOUT retryable flags = %v, want exactly one retryable TURN_TIMEOUT", reqID, got)
 		}
-		var probe struct {
-			Code string `json:"code"`
-		}
-		_ = json.Unmarshal(frame.Data, &probe)
-		return probe.Code == "TURN_TIMEOUT"
-	})
-	var data struct {
-		Code      string `json:"code"`
-		Message   string `json:"message"`
-		Retryable *bool  `json:"retryable"`
-	}
-	if err := json.Unmarshal(errFrame.Data, &data); err != nil {
-		t.Fatalf("decode TURN_TIMEOUT error: %v", err)
-	}
-	if data.Code != "TURN_TIMEOUT" || data.Retryable == nil || !*data.Retryable {
-		t.Fatalf("TURN_TIMEOUT error data = %+v, want retryable=true", data)
-	}
-	if data.Message == "" {
-		t.Fatalf("TURN_TIMEOUT error lost its message: %+v", data)
 	}
 
 	harness.Send(t, adapterproto.Inbound{Type: "stop"})
