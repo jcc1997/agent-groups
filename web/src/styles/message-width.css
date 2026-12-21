@@ -84,3 +84,139 @@
 .msg .msg-text-rich code {
   overflow-wrap: anywhere;
 }
+
+/* ---------------------------------------------------------------------------
+   Markdown message bodies.
+   Chat text is stored raw and rendered by the shared, escaping-first renderer
+   (web/src/lib/markdown.ts). These rules keep the rendered blocks inside the
+   bubble on desktop and mobile: prose wraps, code blocks scroll horizontally,
+   and inline code/media never exceed the column.
+   --------------------------------------------------------------------------- */
+.msg-text,
+.msg-text-rich {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.msg-text > :first-child,
+.msg-text-rich > :first-child {
+  margin-top: 0;
+}
+.msg-text > :last-child,
+.msg-text-rich > :last-child {
+  margin-bottom: 0;
+}
+.msg-text p,
+.msg-text-rich p {
+  margin: 0 0 var(--space-1);
+}
+.msg-text ul,
+.msg-text ol,
+.msg-text-rich ul,
+.msg-text-rich ol {
+  margin: var(--space-1) 0;
+  padding-left: var(--space-5);
+}
+.msg-text li + li,
+.msg-text-rich li + li {
+  margin-top: var(--space-0-5);
+}
+.msg-text li > p,
+.msg-text-rich li > p {
+  margin: 0;
+}
+.msg-text blockquote,
+.msg-text-rich blockquote {
+  margin: var(--space-1) 0;
+  padding-left: var(--space-2-5);
+  border-left: 2px solid var(--hair-strong);
+  color: var(--muted);
+}
+.msg-text h1,
+.msg-text h2,
+.msg-text h3,
+.msg-text h4,
+.msg-text h5,
+.msg-text h6,
+.msg-text-rich h1,
+.msg-text-rich h2,
+.msg-text-rich h3,
+.msg-text-rich h4,
+.msg-text-rich h5,
+.msg-text-rich h6 {
+  margin: var(--space-2) 0 var(--space-1);
+  font-family: var(--serif);
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.msg-text hr,
+.msg-text-rich hr {
+  margin: var(--space-2) 0;
+  border: 0;
+  border-top: 1px solid var(--hair);
+}
+.msg-text a,
+.msg-text-rich a {
+  color: var(--copper);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+.msg-text a:hover,
+.msg-text-rich a:hover {
+  color: var(--copper-ink);
+}
+.msg-text pre,
+.msg-text-rich pre {
+  max-width: 100%;
+  margin: var(--space-1) 0;
+  padding: var(--space-1-5) var(--space-2);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  background: var(--sheet-2);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.msg-text pre code,
+.msg-text-rich pre code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: var(--mono);
+  font-size: inherit;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.msg-text :not(pre) > code,
+.msg-text-rich :not(pre) > code {
+  padding: 0 .3em;
+  border-radius: 3px;
+  background: var(--sheet-2);
+  font-family: var(--mono);
+  font-size: .92em;
+  overflow-wrap: anywhere;
+}
+.msg-text img,
+.msg-text-rich img {
+  max-width: 100%;
+  height: auto;
+}
+.msg-text-rich table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+.msg-text-rich th,
+.msg-text-rich td {
+  padding: var(--space-0-5) var(--space-1-5);
+  border: 1px solid var(--hair);
+  text-align: left;
+}
+
