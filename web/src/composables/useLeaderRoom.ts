@@ -261,7 +261,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
       if (directId) {
         if (!rooms.roomsById[directId] || loadOptions.force) await rooms.loadRoom(directId)
         if (seq !== loadSeq) return
-        await rooms.loadMessages(directId, { limit: 100 })
+        await rooms.loadMessages(directId)
         if (seq !== loadSeq) return
       }
       // GET messages marks the room read for the boss cursor; refresh the
@@ -459,7 +459,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     }
     ui.toast('已暂缓会议请求', 'info')
     const rid = currentRoomId.value
-    if (rid) await rooms.loadMessages(rid, { limit: 100 })
+    if (rid) await rooms.loadMessages(rid)
   }
 
   /* ------------------------------ unreplied ------------------------------ */
@@ -631,7 +631,7 @@ export function useBossRoom() {
         return
       }
       await rooms.loadRoom(rid)
-      await rooms.loadMessages(rid, { limit: 100 })
+      await rooms.loadMessages(rid)
       if (rooms.roomError[rid] && !rooms.messagesError[rid]) error.value = rooms.roomError[rid]
       if (rooms.messagesError[rid]) error.value = rooms.messagesError[rid]
       // Reading the room advances the boss read cursor; refresh unread counts.

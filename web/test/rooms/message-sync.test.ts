@@ -136,8 +136,8 @@ describe('boss room message sync across the page boundary', () => {
 /**
  * The newest-window fix above must not silently drop the older history: a room
  * that opens on its newest page has to keep a way back to the messages before
- * it. The API has no `beforeSeq`, so the way back is forward pagination from 0,
- * bounded per call.
+ * it. The API has no `beforeSeq`, so the way back is bounded pages merged into
+ * the loaded window.
  */
 describe('older history stays reachable after opening a long room', () => {
   it('loads earlier messages on demand instead of silently truncating history', async () => {
@@ -153,23 +153,26 @@ describe('older history stays reachable after opening a long room', () => {
     // ...and the older history is explicitly reachable, not silently gone.
     expect(rooms.hasEarlierMessages('room-1')).toBe(true)
 
-    await rooms.loadEarlier('room-1')
+    while (rooms.hasEarlierMessages('room-1')) await rooms.loadEarlier('room-1')
 
     const seqs = rooms.messagesOf('room-1').map((message) => message.seq)
     expect(seqs).toEqual(rows(1, 250).map((message) => message.seq))
+    expect(new Set(seqs).size).toBe(seqs.length)
     expect(rooms.hasEarlierMessages('room-1')).toBe(false)
   })
 
   it('keeps SSE increments that arrive while earlier messages load and leaves the cursor at the max loaded seq', async () => {
     let releaseBackfill!: () => void
+    let held = false
     const fetchMock = vi.fn((url: string) => {
       const parsed = new URL(url, 'http://localhost')
       const afterSeq = Number(parsed.searchParams.get('afterSeq') ?? 0)
       const limit = Number(parsed.searchParams.get('limit') ?? 50)
-      if (afterSeq === 0) {
-        // Hold the first backfill page so a live message can land mid-flight.
+      if (limit === 10 && !held) {
+        // Hold the first scroll-up page so a live message can land mid-flight.
+        held = true
         return new Promise<Response>((resolve) => {
-          releaseBackfill = () => resolve(envelope({ messages: rows(1, 100), latestSeq: 250 }))
+          releaseBackfill = () => resolve(envelope({ messages: rows(141, 150), latestSeq: 250 }))
         })
       }
       const page = rows(1, 250).filter((message) => message.seq > afterSeq).slice(0, limit)
@@ -185,6 +188,7 @@ describe('older history stays reachable after opening a long room', () => {
     rooms.applyIncomingMessage({ roomId: 'room-1', message: row(251) })
     releaseBackfill()
     await loading
+    while (rooms.hasEarlierMessages('room-1')) await rooms.loadEarlier('room-1')
 
     const seqs = rooms.messagesOf('room-1').map((message) => message.seq)
     expect(seqs).toEqual([...rows(1, 250).map((message) => message.seq), 251])
@@ -201,5 +205,45 @@ describe('older history stays reachable after opening a long room', () => {
     await rooms.loadMessages('room-1', { limit: 100 })
 
     expect(rooms.hasEarlierMessages('room-1')).toBe(false)
+  })
+})
+
+/**
+ * Chat pagination (req_20261217T140447_1219716b): a room opens on the newest
+ * ~20 messages and each scroll-up page adds 10 more, in order, without
+ * duplicates or losses, while live SSE messages keep merging in.
+ */
+describe('chat pagination: newest window and scroll-up pages', () => {
+  it('opens a long room on its newest twenty messages by default', async () => {
+    const fetchMock = hub(rows(1, 250))
+    vi.stubGlobal('fetch', fetchMock)
+    const rooms = useRoomsStore()
+    rooms.upsertRoom({ id: 'room-1', kind: 'leader', status: 'open', latestSeq: 250, members: [] })
+
+    await rooms.loadMessages('room-1')
+
+    expect(rooms.messagesOf('room-1').map((message) => message.seq)).toEqual(
+      rows(231, 250).map((message) => message.seq),
+    )
+    expect(rooms.hasEarlierMessages('room-1')).toBe(true)
+  })
+
+  it('adds exactly ten earlier messages per scroll-up call, in order and without duplicates', async () => {
+    const fetchMock = hub(rows(1, 250))
+    vi.stubGlobal('fetch', fetchMock)
+    const rooms = useRoomsStore()
+    rooms.upsertRoom({ id: 'room-1', kind: 'leader', status: 'open', latestSeq: 250, members: [] })
+
+    await rooms.loadMessages('room-1')
+
+    await rooms.loadEarlier('room-1')
+    expect(rooms.messagesOf('room-1').map((message) => message.seq)).toEqual(
+      rows(221, 250).map((message) => message.seq),
+    )
+
+    await rooms.loadEarlier('room-1')
+    const seqs = rooms.messagesOf('room-1').map((message) => message.seq)
+    expect(seqs).toEqual(rows(211, 250).map((message) => message.seq))
+    expect(new Set(seqs).size).toBe(seqs.length)
   })
 })

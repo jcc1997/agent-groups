@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { ComposerPayload, ComposerToken, Secretary } from '../types'
 import type { LeaderMessage } from '../lib/leaderView'
 import { getDraft, setDraft } from '../lib/drafts'
+import { useChatScroll } from '../composables/useChatScroll'
 import Avatar from './ui/Avatar.vue'
 import Composer from './ui/Composer.vue'
 import ErrorBanner from './ui/ErrorBanner.vue'
@@ -30,7 +31,6 @@ const props = defineProps<{
 const draftKey = computed(() => `boss-room:${props.secretary.id || 'secretary'}`)
 const draft = ref(getDraft(draftKey.value))
 const sendError = ref('')
-const bodyRef = ref<HTMLElement | null>(null)
 
 watch(draftKey, (key) => {
   draft.value = getDraft(key)
@@ -50,6 +50,22 @@ const bossSkillIds = computed(() =>
 const visibleMessages = computed(() =>
   (props.messages ?? []).filter((message) => (message as LeaderMessage).kind !== 'decision'),
 )
+
+const bodyRef = ref<HTMLElement | null>(null)
+const {
+  atBottom,
+  hasNewMessages,
+  scrollToBottom,
+  onScroll,
+  resetToBottom,
+} = useChatScroll({
+  el: bodyRef,
+  count: () => visibleMessages.value.length,
+  lastId: () => visibleMessages.value.at(-1)?.id,
+  hasEarlier: () => Boolean(props.hasEarlier),
+  loadingEarlier: () => Boolean(props.loadingEarlier),
+  loadEarlier: () => props.onLoadEarlier?.(),
+})
 
 const composerTokenSources = computed(() => [
   {
@@ -74,25 +90,23 @@ async function send(payload: ComposerPayload): Promise<void> {
     return
   }
   draft.value = ''
-}
-
-function scrollToBottom(): void {
-  void nextTick(() => {
-    const el = bodyRef.value
-    if (el) el.scrollTop = el.scrollHeight
-  })
-}
-
-watch(() => props.messages.length, scrollToBottom)
-watch(() => props.secretary.id, () => {
-  sendError.value = ''
   scrollToBottom()
-})
+}
+
+watch(
+  () => props.secretary.id,
+  () => {
+    sendError.value = ''
+    resetToBottom()
+  },
+)
 
 watch(
   () => props.thinking,
   (value) => {
-    if (value) scrollToBottom()
+    // The typing row sits at the bottom: keep it visible only when the reader
+    // is already there, never while they are reading older messages.
+    if (value && atBottom.value) scrollToBottom()
   },
 )
 </script>
@@ -110,7 +124,7 @@ watch(
       </div>
     </header>
 
-    <div ref="bodyRef" class="boss-room-body">
+    <div ref="bodyRef" class="boss-room-body" @scroll.passive="onScroll">
       <div class="boss-room-inner">
         <ErrorBanner
           v-if="props.error"
@@ -159,6 +173,13 @@ watch(
           </div>
         </div>
       </div>
+      <button
+        v-if="hasNewMessages"
+        type="button"
+        class="new-messages-pill"
+        data-testid="new-messages"
+        @click="scrollToBottom"
+      >有新消息 ↓</button>
     </div>
 
     <div class="boss-room-composer">

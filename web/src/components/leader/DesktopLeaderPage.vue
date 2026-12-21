@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import type { PageProps, Leader } from '../../types'
 import { consumeListFocusPending, markListFocusPending } from '../../lib/listFocusIntent'
 import { useLeaderRoom } from '../../composables/useLeaderRoom'
+import { useChatScroll } from '../../composables/useChatScroll'
 import { useViewport } from '../../composables/useViewport'
 import { leaderPresence, leaderPresenceLabel } from '../../lib/leader'
 import {
@@ -307,6 +308,25 @@ const {
   navigate: (path) => props.onNavigate(path),
 })
 
+// Chat scrolling: open on the newest message, follow only from the bottom,
+// hint otherwise, and pull one earlier page near the top.
+const roomBodyRef = ref<HTMLElement | null>(null)
+const {
+  hasNewMessages,
+  scrollToBottom,
+  onScroll,
+  resetToBottom,
+} = useChatScroll({
+  el: roomBodyRef,
+  count: () => currentMessages.value.length,
+  lastId: () => currentMessages.value.at(-1)?.id,
+  hasEarlier: () => hasEarlierMessages.value,
+  loadingEarlier: () => loadingEarlier.value,
+  loadEarlier: () => loadEarlierMessages(),
+})
+
+watch(currentRoomId, () => resetToBottom())
+
 const roomBusy = computed(() => roomLoading.value || messagesLoading.value)
 const leaderPresenceValue = computed(() =>
   leaderPresence(leader.value?.status, leaderSites.value[leader.value?.id ?? '']),
@@ -483,7 +503,7 @@ const replyTarget = computed(() => {
           </div>
         </header>
 
-        <div class="room-body">
+        <div ref="roomBodyRef" class="room-body" @scroll.passive="onScroll">
           <div class="room-inner">
             <LeaderConfig v-if="isConfig" :leader-id="leader.id" :on-back="backToDirect" />
 
@@ -585,6 +605,13 @@ const replyTarget = computed(() => {
               </div>
             </template>
           </div>
+          <button
+            v-if="hasNewMessages"
+            type="button"
+            class="new-messages-pill"
+            data-testid="new-messages"
+            @click="scrollToBottom"
+          >有新消息 ↓</button>
         </div>
 
         <Composer
