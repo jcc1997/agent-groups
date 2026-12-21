@@ -122,9 +122,12 @@ func acceptanceRequirementIDs(in shared.AcceptanceSubmitInput) []string {
 	return out
 }
 
-// updatableAcceptance finds the leader's still-pending acceptance card in the
-// room that links exactly the same requirement set (order-insensitive): the
-// n:1 card is updated in place instead of posting a second one.
+// updatableAcceptance finds the leader's acceptance card in the room that
+// links exactly the same requirement set (order-insensitive) and can take
+// another round: a still-pending card is updated in place, and a card the Boss
+// already rejected is reused for the next submission instead of posting a
+// second one. Other terminal states (accepted/withdrawn/superseded) are never
+// reused.
 func (a *App) updatableAcceptance(ctx context.Context, q ports.Queries, leaderID, roomID string, requirementIDs []string) (shared.Acceptance, bool, error) {
 	if len(requirementIDs) == 0 {
 		return shared.Acceptance{}, false, nil
@@ -140,7 +143,10 @@ func (a *App) updatableAcceptance(ctx context.Context, q ports.Queries, leaderID
 	var best shared.Acceptance
 	found := false
 	for _, card := range cards {
-		if card.Status != shared.AcceptanceSubmitted || card.LeaderID != leaderID || card.RoomID != roomID {
+		if card.Status != shared.AcceptanceSubmitted && card.Status != shared.AcceptanceRejected {
+			continue
+		}
+		if card.LeaderID != leaderID || card.RoomID != roomID {
 			continue
 		}
 		links := card.AllRequirementIDs()
@@ -157,7 +163,10 @@ func (a *App) updatableAcceptance(ctx context.Context, q ports.Queries, leaderID
 		if !match {
 			continue
 		}
-		if !found || card.CreatedAt > best.CreatedAt {
+		// Newest wins; on equal timestamps (second precision) a pending card
+		// beats a rejected one so an open round is never re-created.
+		if !found || card.CreatedAt > best.CreatedAt ||
+			(card.CreatedAt == best.CreatedAt && card.Status == shared.AcceptanceSubmitted && best.Status == shared.AcceptanceRejected) {
 			best = card
 			found = true
 		}
@@ -246,9 +255,10 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 	}
 
 	var (
-		card        shared.Message
-		acceptance  shared.Acceptance
-		cardUpdated bool
+		card           shared.Message
+		acceptance     shared.Acceptance
+		cardUpdated    bool
+		reusedRejected bool
 	)
 	now := nowString()
 	cardID := id.New("msg")
@@ -299,6 +309,10 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 			return ferr
 		} else if found {
 			cardUpdated = true
+			// A rejected card is reopened for the next round: same message and
+			// acceptance id, new content, round and status (submitted, no
+			// resolved_at) so the card projection returns to pending.
+			reusedRejected = existing.Status == shared.AcceptanceRejected
 			cardID = existing.ID
 			card.ID = existing.ID
 			if stored, ok, gerr := q.GetMessage(ctx, existing.ID); gerr != nil {
@@ -309,6 +323,8 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 			}
 			acceptance.ID = existing.ID
 			acceptance.CreatedAt = existing.CreatedAt
+			acceptance.Status = shared.AcceptanceSubmitted
+			acceptance.ResolvedAt = ""
 			if err := q.UpdateAcceptanceSubmission(ctx, acceptance); err != nil {
 				return err
 			}
@@ -345,6 +361,9 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 		}
 		if cardUpdated {
 			detail["updated"] = true
+		}
+		if reusedRejected {
+			detail["reusedRejected"] = true
 		}
 		return a.auditWith(ctx, q, agentID, "acceptance.submit", cardID, leaderRoom.ID, cardID, detail)
 	})

@@ -1,12 +1,14 @@
 #!/usr/bin/env node
-// Showcase scenario: an acceptance card waiting for the Boss.
+// Showcase scenario: an acceptance card the Boss already rejected.
 //
-// Seeds a leader (Smart Peter) with a project/requirement and a pending
-// acceptance card directly in its leader-room conversation, plus a short
-// conversation around it. The Boss opens Smart Peter's leader room, clicks
-// approve/reject on the card (optionally with a note/reason) and the card
-// itself updates in place: approved with the Boss note, rejected with the
-// reject reason. /acceptances shows the same pending item as the inbox.
+// Seeds a leader (Smart Peter) with a project, two linked requirements and an
+// acceptance card in its leader-room conversation, then the Boss rejects the
+// card with a reason. The fixture starts on the rejected card: the Boss sees
+// the reject reason on it, the leader re-submits the same requirement set
+// (acceptance_submit with the pinned leader token, see the fixture README) and
+// the SAME card returns to pending with round+1, fresh content/evidence and no
+// stale decision note. The Boss can then approve/reject that card again.
+// /acceptances lists the item as rejected until the resubmission.
 //
 // Usage: node acceptance-card.mjs --base http://127.0.0.1:4517 --token agb_...
 // No npm dependencies (Node 18+ fetch).
@@ -116,7 +118,7 @@ const run = async () => {
     roomId: leaderRoom,
     messages: [
       { text: 'Boss，验收卡就在下面这条对话流里，直接在卡片上点「通过」或「打回」（可填备注/原因）。' },
-      { text: '这张卡关联了两个需求（n:1）：通过后同一张卡显示「已通过 + Boss 备注」且两个需求都关闭，打回后显示「已打回 + 打回原因」且两个需求都回可继续；/acceptances 只是待办 inbox，也能看到同一条。' },
+      { text: '这张卡关联了两个需求（n:1）：通过后同一张卡显示「已通过 + Boss 备注」且两个需求都关闭；打回后显示「已打回 + 打回原因」且两个需求都回可继续。打回后我可以在同一张卡上重提，不会再发一张新卡。' },
       { kind: 'notice', text: 'Showcase fixture: 数据均为隔离 mock，不会触碰生产。' },
     ],
   });
@@ -132,6 +134,20 @@ const run = async () => {
     ],
     knownLimits: 'showcase 数据为隔离 mock；卡片为 best-effort。',
   });
+  const acceptanceId = acceptance.acceptanceId || acceptance.id;
+
+  // Start the fixture on a rejected card: the Boss asks for another round and
+  // the leader will re-submit on the same card (see the fixture README).
+  await api(`/api/v1/acceptances/${acceptanceId}/reject`, {
+    method: 'POST',
+    body: { reason: '证据不足：请在证据里补上多需求关联的测试输出，并说明回归范围。' },
+  });
+  await mcp(leaderToken, 'room_say', {
+    roomId: leaderRoom,
+    messages: [
+      { text: '收到打回原因。下一轮我会在同一张卡上补测试输出和回归范围后重提，不会再发新卡。' },
+    ],
+  });
 
   console.log(JSON.stringify({
     leaderId,
@@ -139,7 +155,7 @@ const run = async () => {
     projectId: project.id,
     requirementId,
     requirement2Id,
-    acceptanceId: acceptance.acceptanceId || acceptance.id,
+    acceptanceId,
   }, null, 2));
 };
 

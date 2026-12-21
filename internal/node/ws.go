@@ -2,6 +2,8 @@ package node
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,11 +38,26 @@ var (
 const (
 	wsDialTimeout        = 15 * time.Second
 	wsWelcomeTimeout     = 15 * time.Second
-	wsHeartbeatInterval  = 15 * time.Second
 	wsWriteTimeout       = 10 * time.Second
 	wsCloseWaitTimeout   = 3 * time.Second
 	wsRevokedStopTimeout = 15 * time.Second
 )
+
+// wsHeartbeatInterval is the node.heartbeat cadence (15s, matching the Hub
+// liveness windows). It is a var so unit tests can shorten it.
+var wsHeartbeatInterval = 15 * time.Second
+
+// newConnectionEpoch returns the random hex epoch for one WebSocket
+// connection (fresh on every connect/reconnect; P1).
+func newConnectionEpoch() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		// crypto/rand failure is practically impossible; keep a non-empty
+		// unique-ish fallback so the writer never sends an empty epoch.
+		return fmt.Sprintf("%x", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b[:])
+}
 
 func nodeWSURL(hubURL string) (string, error) {
 	u, err := url.Parse(hubURL)
@@ -97,7 +114,10 @@ func (c *Client) RunWS(ctx context.Context, cfg Config, exec *Executor) error {
 	// full resolved SystemPrompt + Skills, so use the shared wire bound.
 	conn.SetReadLimit(nodewire.MaxFrameBytes)
 
-	writer := newWSWriter(conn)
+	// P1: every connection gets a fresh epoch. The writer stamps it on every
+	// Node→Hub frame and hello/heartbeat carry it explicitly.
+	epoch := newConnectionEpoch()
+	writer := newWSWriter(conn, epoch)
 	defer writer.closeNow()
 
 	var agents []nodewire.AgentSnapshot
@@ -109,6 +129,7 @@ func (c *Client) RunWS(ctx context.Context, cfg Config, exec *Executor) error {
 		Version:      Version,
 		Platform:     platformName(),
 		Arch:         archName(),
+		Epoch:        epoch,
 		Capabilities: Capabilities(ctx),
 		Agents:       agents,
 	})
@@ -214,7 +235,12 @@ func (c *Client) RunWS(ctx context.Context, cfg Config, exec *Executor) error {
 
 		case <-heartbeat.C:
 			heartbeatSeq++
-			payload, _ := json.Marshal(nodewire.Heartbeat{Seq: heartbeatSeq})
+			payload, _ := json.Marshal(nodewire.Heartbeat{
+				Seq:    heartbeatSeq,
+				Epoch:  epoch,
+				SentAt: time.Now().UTC().Format(time.RFC3339Nano),
+				Agents: exec.HealthDigest(),
+			})
 			if err := writer.write(ctx, nodewire.Frame{Type: nodewire.TypeNodeHeartbeat, Payload: payload}); err != nil {
 				shutdown(false)
 				if ctx.Err() != nil {
@@ -270,6 +296,18 @@ func (c *Client) readLoop(ctx context.Context, cfg Config, conn *websocket.Conn,
 				defer c.endNodeUpdate()
 				c.handleNodeUpdate(ctx, cfg, updateFrame, writer)
 			}()
+
+		case nodewire.TypeNodePing:
+			// P1 active probe: reply immediately with node.pong on the same
+			// frame ID and EchoSeq=ping.Seq; no agent action is taken.
+			var ping nodewire.NodePing
+			_ = json.Unmarshal(frame.Payload, &ping)
+			pongPayload, _ := json.Marshal(nodewire.NodePong{
+				Seq:     ping.Seq,
+				EchoSeq: ping.Seq,
+				SentAt:  time.Now().UTC().Format(time.RFC3339Nano),
+			})
+			_ = writer.write(ctx, nodewire.Frame{ID: frame.ID, Type: nodewire.TypeNodePong, Payload: pongPayload})
 
 		case nodewire.TypeNodeRevoked:
 			var revoked nodewire.NodeRevoked
@@ -359,13 +397,21 @@ func readFrameWithin(ctx context.Context, conn *websocket.Conn, timeout time.Dur
 // per-agent ack workers onto one WebSocket connection.
 type wsWriter struct {
 	conn   *websocket.Conn
+	epoch  string
 	mu     sync.Mutex
 	closed bool
 }
 
-func newWSWriter(conn *websocket.Conn) *wsWriter { return &wsWriter{conn: conn} }
+func newWSWriter(conn *websocket.Conn, epoch string) *wsWriter {
+	return &wsWriter{conn: conn, epoch: epoch}
+}
 
 func (w *wsWriter) write(ctx context.Context, frame nodewire.Frame) error {
+	// Every Node→Hub frame carries this connection's epoch; inbound frames
+	// are never copied/echoed (callers build fresh outbound frames).
+	if w.epoch != "" {
+		frame.Epoch = w.epoch
+	}
 	raw, err := json.Marshal(frame)
 	if err != nil {
 		return err

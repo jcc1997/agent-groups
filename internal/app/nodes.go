@@ -205,7 +205,7 @@ func (a *App) reconcileRevokedNode(ctx context.Context, nodeID string) {
 		}
 		for _, row := range rows {
 			a.markDeliveryCancelled(row.ID)
-			_ = a.store.FinalizeDelivery(ctx, row.ID, shared.DeliveryFailed, "", "node revoked: delivery cancelled")
+			_ = a.store.FinalizeDeliveryFailure(ctx, row.ID, deliveryFailureDeferred.String(), "node revoked: delivery cancelled")
 			a.log.Info("revoke reconcile: pending delivery failed", "nodeId", nodeID, "agentId", ag.ID,
 				"deliveryId", row.ID, "seq", row.Seq, "was", row.Status)
 		}
@@ -435,7 +435,19 @@ func (a *App) decorateNode(node shared.Node, now time.Time) shared.Node {
 		node.Status = shared.NodeRevoked
 		return node
 	}
-	if node.LastSeenAt == "" {
+	// P1-D active node judgement: when this process has connection evidence
+	// (Connected or a recorded heartbeat), derive status from that evidence
+	// instead of the DB LastSeenAt TTL: connected + fresh heartbeat/frame is
+	// online; disconnected or heartbeat/frame stale (> nodeHeartbeatStale) is
+	// offline. Nodes with no in-process evidence (old tests / never connected)
+	// keep the legacy TTL fallback below.
+	if ev := a.NodeEvidence(node.ID); ev.Connected || !ev.LastHeartbeatAt.IsZero() {
+		if state, _ := nodeChannelVerdict(ev, now); state == nodeChannelOnline {
+			node.Status = shared.NodeOnline
+		} else {
+			node.Status = shared.NodeOffline
+		}
+	} else if node.LastSeenAt == "" {
 		node.Status = shared.NodeOffline
 	} else if seen, err := time.Parse(time.RFC3339, node.LastSeenAt); err != nil {
 		node.Status = shared.NodeOffline

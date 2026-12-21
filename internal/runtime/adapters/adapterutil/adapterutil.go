@@ -143,10 +143,20 @@ func (e *Emitter) Event(name string, data map[string]any) {
 
 // ErrorEvent emits an event:error frame.
 func (e *Emitter) ErrorEvent(code, message string) {
+	e.errorEvent(code, message, false)
+}
+
+// RetryableErrorEvent emits an event:error frame marked retryable so the
+// supervisor keeps the agent recoverable (e.g. TURN_TIMEOUT).
+func (e *Emitter) RetryableErrorEvent(code, message string) {
+	e.errorEvent(code, message, true)
+}
+
+func (e *Emitter) errorEvent(code, message string, retryable bool) {
 	e.Event("error", map[string]any{
 		"code":      code,
 		"message":   Truncate(message, 2000),
-		"retryable": false,
+		"retryable": retryable,
 	})
 }
 

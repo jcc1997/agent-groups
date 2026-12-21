@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -58,11 +59,17 @@ func (s *Server) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	defer conn.closeNow()
 
 	readCtx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-	hello, err := readNodeFrame[nodewire.Hello](readCtx, c, nodewire.TypeNodeHello)
+	hello, helloFrame, err := readNodeFrame[nodewire.Hello](readCtx, c, nodewire.TypeNodeHello)
 	cancel()
 	if err != nil {
 		_ = c.Close(websocket.StatusPolicyViolation, "node.hello required")
 		return
+	}
+	// P1 connection epoch: prefer the hello frame's epoch stamped by the node
+	// writer, falling back to the hello payload (old nodes: both empty).
+	connEpoch := strings.TrimSpace(helloFrame.Epoch)
+	if connEpoch == "" {
+		connEpoch = strings.TrimSpace(hello.Epoch)
 	}
 	if hello.Protocol != nodewire.ProtocolVersion {
 		s.log.Warn("node protocol mismatch", "nodeId", node.ID, "got", hello.Protocol, "want", nodewire.ProtocolVersion)
@@ -81,7 +88,10 @@ func (s *Server) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	}
 	s.app.RegisterNodeConnection(node.ID, conn)
 	defer s.app.UnregisterNodeConnection(node.ID, conn)
-	s.log.Info("node websocket connected", "nodeId", node.ID, "name", node.Name, "agents", len(hello.Agents))
+	// Bind the in-memory connection evidence to this hello's epoch (resets
+	// any previous connection's digest/pong timestamps).
+	s.app.RecordNodeConnected(node.ID, connEpoch)
+	s.log.Info("node websocket connected", "nodeId", node.ID, "name", node.Name, "agents", len(hello.Agents), "epoch", connEpoch)
 	// Build compatibility is advisory at handshake time: incompatible nodes
 	// still connect (so they can be updated), but the hub logs and surfaces it
 	// and blocks placing/starting new agents on them.
@@ -118,19 +128,37 @@ func (s *Server) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		if err := json.Unmarshal(data, &frame); err != nil {
 			continue
 		}
+		// P1 epoch fence: a frame carrying a non-empty epoch that differs from
+		// this connection's hello epoch is dropped. Old nodes omit the epoch
+		// (frame.Epoch == ""), so they pass and keep the legacy behavior.
+		if frame.Epoch != "" && frame.Epoch != connEpoch {
+			s.log.Debug("node frame dropped: epoch mismatch",
+				"nodeId", node.ID, "type", frame.Type,
+				"frameEpoch", frame.Epoch, "connEpoch", connEpoch)
+			continue
+		}
 		switch frame.Type {
 		case nodewire.TypeNodeHeartbeat:
 			var hb nodewire.Heartbeat
 			_ = json.Unmarshal(frame.Payload, &hb)
+			if hb.Epoch != "" && hb.Epoch != connEpoch {
+				s.log.Debug("node heartbeat dropped: epoch mismatch",
+					"nodeId", node.ID, "heartbeatEpoch", hb.Epoch, "connEpoch", connEpoch)
+				continue
+			}
+			// P1: record the full heartbeat (epoch timestamp + optional agent
+			// digest) as in-memory connection evidence.
+			s.app.RecordNodeHeartbeat(node.ID, hb)
 			// Liveness/capability refresh only — NodeConnected does not touch the
 			// M6.4 snapshot projection (the handshake hello is stale by now).
 			if _, err := s.app.NodeConnected(r.Context(), node.ID, hello); err != nil {
 				s.log.Warn("node heartbeat over ws failed", "nodeId", node.ID, "error", err)
 			}
-		case nodewire.TypeNodeAck, nodewire.TypeNodeEvent, nodewire.TypeNodeSnapshot:
+		case nodewire.TypeNodeAck, nodewire.TypeNodeEvent, nodewire.TypeNodeSnapshot, nodewire.TypeNodePong:
 			// Acks wake the broker's pending command, agent events feed the
-			// existing runtime-event consumer, and node.agent.snapshot replaces
-			// the node's full agent projection (M6.4). Routing is non-blocking.
+			// existing runtime-event consumer, node.agent.snapshot replaces
+			// the node's full agent projection (M6.4), and node.pong records
+			// the active-probe reply. Routing is non-blocking.
 			s.app.HandleNodeFrame(node.ID, frame)
 		}
 	}
@@ -151,25 +179,25 @@ func (s *Server) nodeWelcomePayload(nodeID string, protocol int, errCode string)
 	return payload
 }
 
-func readNodeFrame[T any](ctx context.Context, c *websocket.Conn, want string) (T, error) {
+func readNodeFrame[T any](ctx context.Context, c *websocket.Conn, want string) (T, nodewire.Frame, error) {
 	var zero T
 	typ, data, err := c.Read(ctx)
 	if err != nil {
-		return zero, err
+		return zero, nodewire.Frame{}, err
 	}
 	if typ != websocket.MessageText {
-		return zero, errors.New("node frame must be text")
+		return zero, nodewire.Frame{}, errors.New("node frame must be text")
 	}
 	var frame nodewire.Frame
 	if err := json.Unmarshal(data, &frame); err != nil {
-		return zero, err
+		return zero, nodewire.Frame{}, err
 	}
 	if frame.Type != want {
-		return zero, errors.New("unexpected node frame: " + frame.Type)
+		return zero, nodewire.Frame{}, errors.New("unexpected node frame: " + frame.Type)
 	}
 	var out T
 	if err := json.Unmarshal(frame.Payload, &out); err != nil {
-		return zero, err
+		return zero, nodewire.Frame{}, err
 	}
-	return out, nil
+	return out, frame, nil
 }

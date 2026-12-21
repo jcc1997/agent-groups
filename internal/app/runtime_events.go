@@ -71,6 +71,11 @@ func (a *App) applyRuntimeStatus(ctx context.Context, ev runtime.Event) {
 	if err != nil || !found {
 		return
 	}
+	if agent.Status == shared.AgentError && status == shared.AgentIdle {
+		if a.tryRecoverAgentFromError(dbCtx, agent, ev) {
+			return
+		}
+	}
 	if !agents.CanTransition(agent.Status, status) {
 		if status != shared.AgentError {
 			return
@@ -97,25 +102,30 @@ func (a *App) applyRuntimeStatus(ctx context.Context, ev runtime.Event) {
 	}
 	agent.Status = status
 	agent.UpdatedAt = nowString()
-	a.updateLastErrorForStatus(ev.AgentID, status, ev.Error)
+	a.updateLastErrorForStatus(ev.AgentID, status, ev, sessionID)
 	a.publish("agent.status", map[string]any{"agent": agent, "reason": string(ev.Type)})
 }
 
-// updateLastErrorForStatus keeps the in-memory lastError projection in line
-// with the status that was actually persisted for a runtime event. It must be
-// called only after UpdateAgentStatusFrom succeeded: a rejected transition
-// (for example turn.finished -> idle while the agent stays in error) leaves
-// the diagnostic reason untouched, whereas a real transition into
-// idle/running (or into starting while recovering from error) clears it.
-func (a *App) updateLastErrorForStatus(agentID, status, eventError string) {
+// updateLastErrorForStatus keeps the in-memory lastError projection and the
+// explicit error classification in line with the status that was actually
+// persisted for a runtime event. It must be called only after
+// UpdateAgentStatusFrom succeeded: a rejected transition (for example
+// turn.finished -> idle while the agent stays in error) leaves both untouched,
+// whereas a real transition into idle/running (or into starting while
+// recovering from error) clears them.
+func (a *App) updateLastErrorForStatus(agentID, status string, ev runtime.Event, sessionID string) {
 	switch status {
 	case shared.AgentError:
-		msg := strings.TrimSpace(eventError)
+		msg := strings.TrimSpace(ev.Error)
 		if msg == "" {
 			msg = "runtime error (no detail reported)"
 		}
 		a.setLastError(agentID, msg)
-		a.log.Warn("agent runtime error", "agentId", agentID, "error", msg)
+		// Record THIS error's explicit classification (default zero value is
+		// non-recoverable; never inferred from ev.Error text).
+		a.recordAgentErrorClass(agentID, ev, sessionID)
+		a.log.Warn("agent runtime error", "agentId", agentID, "error", msg,
+			"errorCode", ev.ErrorCode, "retryable", ev.ErrorRetryable, "recoverable", ev.ErrorRecoverable)
 	case shared.AgentIdle, shared.AgentRunning, shared.AgentStarting:
 		a.clearLastError(agentID)
 	}

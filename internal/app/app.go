@@ -60,6 +60,13 @@ type Deps struct {
 	// (defaults 500ms initial, 30s cap). Zero selects the defaults.
 	DeliveryPendingRetryBase time.Duration
 	DeliveryPendingRetryMax  time.Duration
+	// Delivery retry budgets before a pending row is dead-lettered (F2 I1/I4).
+	// Backpressure rows are bounded much tighter than transport rows; zero
+	// selects the defaults in delivery_budget.go.
+	DeliveryBackpressureMaxAttempts int
+	DeliveryBackpressureMaxAge      time.Duration
+	DeliveryTransportMaxAttempts    int
+	DeliveryTransportMaxAge         time.Duration
 	// TmpRetention / TmpMaxPerAgentMB clean tool-output tmp dirs (D3 §5 tmp.*).
 	TmpRetentionDays int
 	TmpMaxPerAgentMB int
@@ -102,19 +109,26 @@ type App struct {
 	deliveryRetryBackoff time.Duration
 	pendingRetryBase     time.Duration
 	pendingRetryMax      time.Duration
-	tmpRetentionDays     int
-	tmpMaxPerAgentMB     int
-	tracer               *obs.Tracer
-	turnRecorder         *obs.TurnRecorder
-	metricsWriter        *obs.MetricsWriter
-	sseConnections       int64
-	errorCounter         int64
-	runtimeFatalMu       sync.Mutex
-	runtimeFatal         map[string]int64
-	rateMu               sync.Mutex
-	rateWindows          map[string][]time.Time
-	startedAt            time.Time
-	log                  *slog.Logger
+
+	// Delivery retry budgets before a row is dead-lettered (F2 I1/I4).
+	backpressureMaxAttempts int
+	backpressureMaxAge      time.Duration
+	transportMaxAttempts    int
+	transportMaxAge         time.Duration
+
+	tmpRetentionDays int
+	tmpMaxPerAgentMB int
+	tracer           *obs.Tracer
+	turnRecorder     *obs.TurnRecorder
+	metricsWriter    *obs.MetricsWriter
+	sseConnections   int64
+	errorCounter     int64
+	runtimeFatalMu   sync.Mutex
+	runtimeFatal     map[string]int64
+	rateMu           sync.Mutex
+	rateWindows      map[string][]time.Time
+	startedAt        time.Time
+	log              *slog.Logger
 
 	dispatcher *deliveryDispatcher
 
@@ -142,6 +156,25 @@ type App struct {
 	nodeConnsMu sync.RWMutex
 	nodeConns   map[string]NodeConnection
 
+	// P1 in-memory connection evidence per node (epoch/heartbeat digest/pong);
+	// never persisted (see node_evidence.go).
+	nodeEvidenceMu sync.Mutex
+	nodeEvidence   map[string]*nodeEvidence
+
+	// P1-C read-only channel-health projection bookkeeping: first time each
+	// agent entered its current abnormal health state (in-memory only, updated
+	// when the projection is computed; never persisted).
+	healthMu    sync.Mutex
+	healthSince map[string]healthSinceState
+
+	// P1-D reconciler in-memory bookkeeping (node health transitions, agent
+	// health transition dedupe, auto-recovery backoff/quota log dedupe).
+	// Never persisted; quota counts come from audit_log.
+	reconcilerMu       sync.Mutex
+	reconcilerNodes    map[string]nodeReconcilerState
+	reconcilerAgents   map[string]agentReconcilerState
+	reconcilerPingFail map[string]bool
+
 	// M6.3 node execution: enabled when Deps.Runtime is nil. broker implements
 	// runtime.Port over the node WebSocket; localNodeID is the auto-started
 	// local node used as the default placement target.
@@ -163,6 +196,14 @@ type App struct {
 	// projection; cleared on the next healthy ready/turn). See last_error.go.
 	lastErrMu  sync.Mutex
 	lastErrors map[string]agentLastError
+
+	// errorClasses records the explicit classification of each agent's CURRENT
+	// error event (code/retryable/recoverable/session; in-memory only). The Hub
+	// narrow error->idle recovery (agent_recovery.go) trusts only this record,
+	// never error text or stale dead-letter rows. Entering error writes it;
+	// returning to idle/running/starting (or a new session) clears it.
+	errClassMu sync.Mutex
+	errClasses map[string]agentErrorClass
 
 	// boardMu serialises whiteboard read-modify-write (content truth is markdown,
 	// D4 §2.2: single-process mutex is the serialization point).
@@ -216,6 +257,11 @@ func New(d Deps) *App {
 		deliveryRetryBackoff: d.DeliveryRetryBackoff,
 		pendingRetryBase:     d.DeliveryPendingRetryBase,
 		pendingRetryMax:      d.DeliveryPendingRetryMax,
+		backpressureMaxAttempts: d.DeliveryBackpressureMaxAttempts,
+		backpressureMaxAge:      d.DeliveryBackpressureMaxAge,
+		transportMaxAttempts:    d.DeliveryTransportMaxAttempts,
+		transportMaxAge:         d.DeliveryTransportMaxAge,
+
 		tmpRetentionDays:     d.TmpRetentionDays,
 		tmpMaxPerAgentMB:     d.TmpMaxPerAgentMB,
 		imageFileLimit:       d.ImageMaxBytes,
@@ -225,11 +271,16 @@ func New(d Deps) *App {
 		metricsWriter:        obs.NewMetricsWriter(d.DataDir),
 		runtimeFatal:         map[string]int64{},
 		lastErrors:           map[string]agentLastError{},
+		errClasses:           map[string]agentErrorClass{},
 		rateWindows:          map[string][]time.Time{},
 		startedAt:            time.Now().UTC(),
 		log:                  logger,
 		inflight:             map[string]map[string]bool{},
 		nodeConns:            map[string]NodeConnection{},
+		nodeEvidence:         map[string]*nodeEvidence{},
+		healthSince:          map[string]healthSinceState{},
+		reconcilerNodes:      map[string]nodeReconcilerState{},
+		reconcilerAgents:     map[string]agentReconcilerState{},
 		turns:                map[string]*turnState{},
 		working:              map[string]workingState{},
 		e2eFakeRuntime:       os.Getenv("AG_E2E_FAKE_RUNTIME") == "1",
@@ -288,6 +339,13 @@ func (a *App) Start(ctx context.Context) {
 		defer a.wg.Done()
 		a.consumeRuntimeEvents(runCtx)
 	}()
+	if a.nodeExecution && a.broker != nil {
+		a.wg.Add(1)
+		go func() {
+			defer a.wg.Done()
+			a.nodeReconcilerLoop(runCtx)
+		}()
+	}
 }
 
 // warnLegacyPromptOverrides logs a one-line warning at startup when an old
@@ -598,6 +656,14 @@ func (a *App) isInflight(agentID, roomID string) bool {
 	a.inflightMu.Lock()
 	defer a.inflightMu.Unlock()
 	return a.inflight[agentID][roomID]
+}
+
+// hasInflight reports whether any delivery for agentID is being handed to the
+// runtime right now.
+func (a *App) hasInflight(agentID string) bool {
+	a.inflightMu.Lock()
+	defer a.inflightMu.Unlock()
+	return len(a.inflight[agentID]) > 0
 }
 
 // isUniqueViolation reports a SQLite UNIQUE constraint failure without
