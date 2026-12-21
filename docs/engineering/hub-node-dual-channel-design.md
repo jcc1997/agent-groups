@@ -27,6 +27,29 @@ Node 是运行进程的唯一事实源，Hub 是期望态与投递日志的唯�
 
 原则：**事实只在一处被写入**；Hub 不凭事件猜进程态，Node 不决定生命周期。Hub 重启后事实可从 `node.hello` 快照重建。
 
+## 2.1 一图看懂
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant A as Agent runtime
+  participant N as Node
+  participant H as Hub
+  participant G as 发送闸
+
+  Note over N,H: 回程 = Agent → Node → Hub
+  A->>N: turn.started / 进度 / turn.finished
+  N->>H: 事件（WS）+ 心跳摘要 + 快照
+  Note over H,N: 去程 = Hub → Node → Agent
+  H->>N: delivery / ping
+  N->>A: 注入 / 唤醒
+  A-->>N: 已应用
+  N-->>H: applied ack
+  H->>H: 行 applied + cursor 前进
+  H->>G: caught up
+  G-->>A: room_say 放行
+```
+
 ## 3. 最小协议扩展（双向）
 
 ### 3.1 Node→Hub：心跳携带运行摘要
@@ -138,3 +161,27 @@ Node 是运行进程的唯一事实源，Hub 是期望态与投递日志的唯�
 - 去程：QUEUE_FULL 降级并自愈；ack 丢失重试去重；回合超时（opencode/claude/codex/pi）只记 lastError、投递继续；死信 + watermark 解闸 + 手动重投。
 - 兼容/回归：delivery-windows、e2e F1–F11、拒绝路径零副作用、关键用例 `-race`。
 - 验收：任一单边异常在阈值内被判为异常并自动恢复，无需人工；不再出现 NOT_CAUGHT_UP 死锁；at-least-once/seq 顺序/cursor 语义不回退。
+
+## 11. F2 实施现状（本 PR，2026-12-21）
+
+已完成并复核（`lead/deadlock-fix`，PR #48）：
+
+| 交付 | SHA | 内容 |
+|---|---|---|
+| C 源头分类 | `0e81f16` | 可重试 `TURN_TIMEOUT` → `stalled`；连续 3 次才 `error`（带 `TURN_TIMEOUT_ESCALATED`）；不可重试仍 `error` |
+| I1 + I4 | `ff10713` | `failure_class`（abandoned/deferred）、按类重试预算（回压 20 次/10m，传输 60 次/24h）、dead-letter notice + 审计、Secretary 专用 `delivery_requeue`（原行 id/seq） |
+| I2 | `ac18fc0` | `room:<id>:resolved` 连续已解决前缀；`room_say` 闸取 `max(cursor, resolved)`；不跨 pending/dispatched；审计 `cursor.resolved_advanced` |
+| I3 | `9704e5c` | 窄口 `error→idle`：正向证据 + Node active + 无在途 + 可重试超时 + 每小时 3 次（从审计计数，重启有效）；不改全局状态机 |
+
+验证：`go test ./internal/app ./internal/runtime ./internal/infra/sqlite ./internal/hub ./internal/node -count=1` 全 PASS；关键路径 `-race -count=3` PASS；死锁复现用例从红转绿（`room_say` 成功、行已解决、状态可恢复）。
+
+**偏差与未完成（诚实记录）**：
+- schema v10 新增可空列 `deliveries.failure_class`（部署时需要迁移）；旧 `failed` 行该列为 NULL，不能直接 requeue。
+- 重试预算目前是代码默认 + Deps 注入，未进 `config.toml`。
+- Boss 的 HTTP 入口未加；目前 Secretary 可通过 MCP `delivery_requeue`。
+- 本节 §3–§5 的协议扩展与健康投影（心跳摘要、epoch、eventSeq、ping/pong、可见状态归约）**尚未实现**，属于 P1。
+
+## 12. 待 Boss 裁决
+
+1. 是否现在投入 P1（协议扩展 + 健康投影 + 可观测），还是先让 F2 在真实使用中跑一段，用证据决定（Leader 建议后者）。
+2. 已裁决：`resolved` 参与发言闸（接受「已解决」语义）· 自动恢复默认每小时 3 次、500ms→30s · dead-letter 终局可手动重投。
