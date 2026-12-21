@@ -181,7 +181,15 @@ sequenceDiagram
 - Boss 的 HTTP 入口未加；目前 Secretary 可通过 MCP `delivery_requeue`。
 - 本节 §3–§5 的协议扩展与健康投影（心跳摘要、epoch、eventSeq、ping/pong、可见状态归约）**尚未实现**，属于 P1。
 
-## 12. 待 Boss 裁决
+## 12. 讨论收敛与待 Boss 裁决
 
-1. 是否现在投入 P1（协议扩展 + 健康投影 + 可观测），还是先让 F2 在真实使用中跑一段，用证据决定（Leader 建议后者）。
+**已收敛（Mellow Lucy + Able Mason）**：
+- P1（协议扩展 + 健康投影）是目标模型的一部分，不是可推迟的附加项：只靠 `hello`/按需快照测不到空闲 agent 的回程、运行中挂死与事件断档。
+- 协议扩展保持最小：心跳载荷**可选**字段（`epoch` / `processState` / `queueDepth` / `lastAppliedSeq` / `eventSeq`）+ 现有命令 ack 度量去程 + 低频 ping；旧 Node 无摘要时退回现有行为，不阻塞连接。
+- 健康是**派生**：事实只用 Node 摘要/快照 + 投递 ack；Hub 内存派生，只持久最小重启兜底位；低频 sweep 只做超时判定与触发恢复。
+- 状态迁移由**一个 reconciler** 统一执行（compare-and-set + 审计），不为每种事件各开口子。
+- 投递层（F2，I1–I4）是本方案的子集，已在 PR #48 全部落地。
+
+**待 Boss 裁决**：
+1. P1 的优先级：现在同一期做，还是等 F2 在真实使用中跑一段再定？（两位 Leader 都认为 P1 最终必须做；分歧只在时机。Leader 原建议先跑一段，Able Mason 主张现在。）
 2. 已裁决：`resolved` 参与发言闸（接受「已解决」语义）· 自动恢复默认每小时 3 次、500ms→30s · dead-letter 终局可手动重投。
