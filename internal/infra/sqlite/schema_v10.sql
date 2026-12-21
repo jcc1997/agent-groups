@@ -1,9 +1,5 @@
--- v10: F2 I1/I4 delivery failure classification and manual requeue epoch.
--- `abandoned` = explicit dead-letter (retry budget exhausted, missing payload).
--- `deferred`  = terminal for now but re-offered later by backlog (site changed,
---               agent stopped, runtime unavailable). NULL = legacy/unclassified.
-ALTER TABLE deliveries ADD COLUMN failure_class TEXT;
--- requeued_at marks the latest manual requeue (NULL for rows never requeued).
--- Age-based retry budgets use max(created_at, requeued_at), so an old
--- dead-letter gets a fresh bounded budget while created_at is preserved.
-ALTER TABLE deliveries ADD COLUMN requeued_at TEXT;
+-- n:1 requirement : acceptance (req_20261221T070639_b9538eaf / Boss supplement).
+-- One acceptance card may cover several requirements. requirement_id stays the
+-- primary (first) requirement for compatibility, requirement_ids is the full
+-- ordered JSON list. Legacy rows keep '[]' and fall back to requirement_id.
+ALTER TABLE acceptances ADD COLUMN requirement_ids TEXT NOT NULL DEFAULT '[]';

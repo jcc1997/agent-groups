@@ -305,11 +305,15 @@ func (s *agentSupervisor) runOnceDSH() error {
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	procReady := s.beginProcRecord()
 	if err := cmd.Start(); err != nil {
+		s.finishProcRecord(procReady)
 		return newError(CodeSpawnFailed, true, "start dsh host: %v", err)
 	}
 	pid := cmd.Process.Pid
 	s.setProc(cmd.Process, "host.pid")
+	// host.pid is on disk now: a ready frame may be published from here on.
+	s.finishProcRecord(procReady)
 	s.log.Info("dsh host started", "pid", pid, "socket", s.m.socketPath)
 
 	waitCh := make(chan error, 1)

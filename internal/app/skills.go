@@ -65,6 +65,10 @@ func registerSkillTools() {
 		},"required":["id"],"additionalProperties":false}`, toolSkillUpdate)
 	registerTool("skill_delete", "删除一个技能（leader/secretary 可用：leader 可删任何 leader 创建的技能；secretary 可删 platform（平台固定）外的任何技能；引用方解析时跳过；niuma 不可用）。", `{
 		"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`, toolSkillDelete)
+	registerTool("platform_skills_resync", "把线上 platform skills 同步到二进制内嵌的仓库版本（只更新漂移项，走既有 skill.publish 自动发布；仅 secretary 可调用）。dryRun 只报告不写。", `{
+		"type":"object","properties":{
+			"dryRun":{"type":"boolean","description":"只报告漂移，不写库、不发审计"}
+		},"additionalProperties":false}`, toolPlatformSkillsResync)
 }
 
 // skillKindPlatform marks platform-fixed repository entries (seeded skills).

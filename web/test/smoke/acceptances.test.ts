@@ -120,7 +120,10 @@ describe('H1 acceptance queue (Boss 待验收)', () => {
   })
 
   it('renders flags, links/images, PR/SHA/checks and keeps every pending card resolvable in place', async () => {
-    const first = item()
+    const first = item({
+      requirementIds: ['req_a', 'req_extra'],
+      requirementTitles: ['对账页改造', '导出改造'],
+    })
     const second = item({
       id: 'msg_b',
       requirementId: 'req_b',
@@ -178,7 +181,11 @@ describe('H1 acceptance queue (Boss 待验收)', () => {
     expect(rows[1].get<HTMLButtonElement>('[data-testid="acceptance-queue-approve"]').element.disabled).toBe(false)
     // Acceptance rooms are gone from the UI: no 查看验收卡 deep-link button.
     expect(wrapper.find('[data-testid="acceptance-queue-open"]').exists()).toBe(false)
-    expect(onNavigate).not.toHaveBeenCalled()
+    // n:1: the queue lists every linked requirement.
+    expect(rows[0].get('[data-testid="acceptance-queue-requirement-ids"]').text()).toContain('导出改造')
+    // The queue is an inbox: it can jump to the leader-room conversation.
+    await rows[0].get('[data-testid="acceptance-queue-open-room"]').trigger('click')
+    expect(onNavigate).toHaveBeenCalledWith('/leaders/leader-a/direct')
 
     // Reject with required reason via the real confirm host → POST then refresh.
     const confirmWrapper = mount(ConfirmHost, { attachTo: document.body })

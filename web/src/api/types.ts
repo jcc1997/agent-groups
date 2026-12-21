@@ -3,6 +3,8 @@
  * layer normalizes hub JSON into these shapes.
  */
 
+import type { ChatImage } from '../lib/chatImages'
+
 export type AgentStatus =
   | 'idle'
   | 'busy'
@@ -207,6 +209,8 @@ export interface Message {
   kind: MessageKind
   text: string
   data: Record<string, unknown>
+  /** Chat images normalized from `data.images` (pool references or legacy inline data URLs). */
+  images?: ChatImage[]
   /** Card projection for approval/notice/acceptance/meeting_request messages. */
   card?: MessageCardPayload
   /** Agent ids mentioned by this message (`@secretary` etc.). */
@@ -237,7 +241,9 @@ export interface DecisionInfo {
 export interface AcceptanceListItem {
   id: string
   requirementId: string
+  requirementIds?: string[]
   requirementTitle: string
+  requirementTitles?: string[]
   requirementStatus: string
   projectId: string
   projectName: string

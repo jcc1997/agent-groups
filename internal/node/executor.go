@@ -128,6 +128,10 @@ type Executor struct {
 	// snapSignal is a coalescing "the full snapshot changed" signal for the
 	// connection-scoped snapshot pump.
 	snapSignal chan struct{}
+
+	// images materializes Hub-pool images into the agent workspace for
+	// deliveries (nil keeps deliveries text-only).
+	images ImageFetcher
 }
 
 // NewExecutor creates the Node execution plane. dataDir is the Node data
@@ -250,6 +254,11 @@ func newExecutor(backend executorBackend, workspaceRoot, dataDir, version string
 	}
 	return e
 }
+
+// SetImageFetcher wires the Hub image downloader used to materialize delivery
+// images into the agent workspace. Wire it once at node startup before
+// deliveries are handled; nil keeps deliveries text-only.
+func (e *Executor) SetImageFetcher(f ImageFetcher) { e.images = f }
 
 // Close stops all agent workers and the underlying runtime manager. It is
 // idempotent.
@@ -873,6 +882,11 @@ func (e *Executor) handleDeliver(ctx context.Context, commandID string, p nodewi
 		e.notifySnapshot()
 		e.log.Info("agent woken from idle sleep", "agentId", agentID, "sessionId", wokenSession, "deliveryId", p.DeliveryID)
 	}
+
+	// Hub-pool images are written into the agent workspace and their readable
+	// paths injected into the envelope before the runtime sees it. Duplicate
+	// seq deliveries returned above are never re-fetched.
+	p.Text = e.injectDeliveryImages(ctx, agentID, p.Text)
 
 	applied, err := e.backend.SendWithRequestID(ctx, agentID, p.Text, mode, requestID)
 	if err != nil {

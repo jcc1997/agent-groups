@@ -139,6 +139,13 @@ type Queries interface {
 	ListAcceptances(ctx context.Context) ([]shared.Acceptance, error)
 	ListAcceptancesByRequirement(ctx context.Context, requirementID string) ([]shared.Acceptance, error)
 	SetAcceptanceStatus(ctx context.Context, id, status, resolvedAt string) error
+	// UpdateAcceptanceSubmission rewrites the mutable submission fields of an
+	// acceptance card reused for a new round (n:1 links, round, summary,
+	// branch, evidence) and reopens it (submitted, resolved_at cleared).
+	UpdateAcceptanceSubmission(ctx context.Context, a shared.Acceptance) error
+	// UpdateMessageContent rewrites one message's text/data in place (the
+	// updatable acceptance card: decision note and re-submitted evidence).
+	UpdateMessageContent(ctx context.Context, id, text string, data json.RawMessage) error
 	// ListAcceptanceAudits returns audit rows targeting one acceptance card
 	// (acceptance.submit / decision / acceptance.withdraw /
 	// acceptance.supersede), newest first.
@@ -151,6 +158,16 @@ type Queries interface {
 	// ListRequirementOwnerAudits returns ownership audit rows for one
 	// requirement (target = requirement id), newest first.
 	ListRequirementOwnerAudits(ctx context.Context, target string, actions []string, limit int) ([]shared.RequirementOwnerAudit, error)
+
+	// ----- image pool (schema v11) -----
+	InsertImage(ctx context.Context, img shared.Image) error
+	GetImage(ctx context.Context, id string) (shared.Image, bool, error)
+	GetImageBySHA(ctx context.Context, sha256 string) (shared.Image, bool, error)
+	// SetImageReference binds a not-yet-referenced image to the first message
+	// that references it (room + message id); later references leave it as is.
+	SetImageReference(ctx context.Context, id, roomID, messageID string) error
+	// ImagePoolBytes is the sum of stored image sizes (quota accounting).
+	ImagePoolBytes(ctx context.Context) (int64, error)
 
 	// ----- skills repository (v4) -----
 	ListSkills(ctx context.Context, q string, includeDisabled bool) ([]shared.Skill, error)

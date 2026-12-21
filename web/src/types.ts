@@ -7,6 +7,8 @@
  * ever consume these props + callbacks.
  */
 
+import type { ChatImage } from './lib/chatImages'
+
 /** Route-level room segment (`/leaders/:leaderId/direct|acceptance`). */
 export type RoomKind = 'direct' | 'acceptance'
 export type BoardViewKind = 'board' | 'chat'
@@ -78,7 +80,11 @@ export interface AcceptanceCard {
   branch?: string
   round?: number
   requirementId?: string
+  /** All requirements covered by the n:1 acceptance card (primary first). */
+  requirementIds?: string[]
   status: 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'superseded'
+  /** Boss note (approved) or reject reason (rejected) of an acceptance result card. */
+  note?: string
 }
 
 export type MessageCard = ApprovalCard | NoticeCard | MeetingRequestCard | AcceptanceCard
@@ -94,7 +100,7 @@ export interface ThreadReply {
   seed?: string
   text: string
   html?: string
-  images?: string[]
+  images?: ChatImage[]
   tokens?: ComposerToken[]
   at?: string
 }
@@ -108,7 +114,7 @@ export interface Message {
   name: string
   text: string
   html?: string
-  images?: string[]
+  images?: ChatImage[]
   replies?: ThreadReply[]
   at?: string
   tokens?: ComposerToken[]
@@ -133,7 +139,7 @@ export interface ChatMessage {
   seed?: string
   text: string
   html?: string
-  images?: string[]
+  images?: ChatImage[]
   replies?: ThreadReply[]
   at?: string
   tokens?: ComposerToken[]
@@ -157,7 +163,8 @@ export interface ComposerToken {
 export interface ComposerPayload {
   html: string
   text: string
-  images: string[]
+  /** Attached image files; the send path uploads them and keeps only references. */
+  images: File[]
   tokens?: ComposerToken[]
   /** Derived from mention tokens: agent ids for `POST /rooms/{id}/messages`. */
   mentions?: string[]

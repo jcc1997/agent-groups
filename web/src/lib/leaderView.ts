@@ -351,6 +351,7 @@ function baseMessageFields(chat: ChatMessage, ctx: MessageViewContext, all: Chat
     name,
     text: chat.kind === 'decision' ? '' : chat.text,
     html: chat.kind === 'decision' ? undefined : undefined,
+    images: chat.images,
     at: formatClock(chat.ts),
     card: cardOfMessage(chat, context),
     tokens: undefined,
@@ -375,6 +376,7 @@ function threadReplyOf(chat: ChatMessage, ctx: MessageViewContext): ThreadReply 
     role: from === 'boss' ? 'Boss' : from === 'secretary' ? 'Secretary' : undefined,
     seed: seedOfMessage(chat, ctx, from, nameOfMessage(chat, ctx, from)),
     text: chat.text,
+    images: chat.images,
     at: formatClock(chat.ts),
   }
 }
@@ -387,7 +389,21 @@ function threadReplyOf(chat: ChatMessage, ctx: MessageViewContext): ThreadReply 
  */
 export function messageViews(raw: ChatMessage[], ctx: MessageViewContext): MessageViews {
   const all = raw ?? []
-  const topRaw = all.filter((chat) => !chat.threadRootId)
+  // A decision that resolves an acceptance card is absorbed by that card (its
+  // status/note come from the card projection), so it is not rendered as a
+  // second, standalone decision line in the same stream.
+  const acceptanceCardIDs = new Set(
+    all
+      .filter((chat) => chat.kind === 'acceptance' || chat.card?.kind === 'acceptance')
+      .map((chat) => chat.id),
+  )
+  const absorbedDecision = (chat: ChatMessage): boolean => {
+    if (chat.kind !== 'decision' || chat.pending || chat.failed) return false
+    const data = (chat.data ?? {}) as Record<string, unknown>
+    const ref = typeof data.refMessageId === 'string' ? data.refMessageId : ''
+    return ref !== '' && acceptanceCardIDs.has(ref)
+  }
+  const topRaw = all.filter((chat) => !chat.threadRootId && !absorbedDecision(chat))
   const repliesByRoot = new Map<string, ThreadReply[]>()
   for (const chat of all) {
     if (!chat.threadRootId) continue

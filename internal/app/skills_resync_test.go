@@ -1,0 +1,219 @@
+package app
+
+import (
+	"path/filepath"
+	"testing"
+
+	"agent-groups/internal/domain/agents"
+	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/infra/sqlite"
+)
+
+// Platform skills resync regressions (req_20261219T103151_7a7e3538).
+
+func resyncAuditCounts(t *testing.T, e *m7Env) map[string]int {
+	t.Helper()
+	db, err := sqlite.Open(filepath.Join(e.dir, "hub.db"))
+	if err != nil {
+		t.Fatalf("open audit db: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	rows, err := db.Query(`SELECT action, count(*) FROM audit_log GROUP BY action`)
+	if err != nil {
+		t.Fatalf("audit counts: %v", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]int{}
+	for rows.Next() {
+		var action string
+		var n int
+		if err := rows.Scan(&action, &n); err != nil {
+			t.Fatalf("scan audit count: %v", err)
+		}
+		out[action] = n
+	}
+	return out
+}
+
+func resyncIDs(t *testing.T, out map[string]any, field string) []string {
+	t.Helper()
+	raw, ok := out[field].([]any)
+	if !ok {
+		t.Fatalf("result field %q = %#v, want a list", field, out[field])
+	}
+	ids := make([]string, 0, len(raw))
+	for _, v := range raw {
+		ids = append(ids, v.(string))
+	}
+	return ids
+}
+
+func hasID(ids []string, want string) bool {
+	for _, id := range ids {
+		if id == want {
+			return true
+		}
+	}
+	return false
+}
+
+// driftPlatformSkill changes one live platform skill body without publishing.
+func driftPlatformSkill(t *testing.T, e *m7Env, id, body string) {
+	t.Helper()
+	sk, found, err := e.store.GetSkill(e.ctx, id)
+	if err != nil || !found {
+		t.Fatalf("get skill %s: found=%v err=%v", id, found, err)
+	}
+	if err := e.store.UpdateSkill(e.ctx, id, sk.Name, sk.Description, body, sk.DefaultSelected, sk.Enabled, nowString()); err != nil {
+		t.Fatalf("drift skill %s: %v", id, err)
+	}
+}
+
+func TestPlatformSkillsResyncUpdatesDriftAndAudits(t *testing.T) {
+	e := newM7Env(t)
+	secID, _ := e.seedSecretary()
+	driftPlatformSkill(t, e, "managing-up", "drifted body")
+
+	out, toolErr := e.callTool(secID, "platform_skills_resync", map[string]any{})
+	if toolErr != nil {
+		t.Fatalf("platform_skills_resync: %v", toolErr)
+	}
+	if got := out["checked"].(float64); got != float64(len(agents.BuiltinSkills)) {
+		t.Fatalf("checked = %v, want %d", got, len(agents.BuiltinSkills))
+	}
+	if updated := resyncIDs(t, out, "updated"); len(updated) != 1 || updated[0] != "managing-up" {
+		t.Fatalf("updated = %v, want [managing-up]", updated)
+	}
+	if unchanged := resyncIDs(t, out, "unchanged"); len(unchanged) != len(agents.BuiltinSkills)-1 {
+		t.Fatalf("unchanged = %v, want the other %d skills", unchanged, len(agents.BuiltinSkills)-1)
+	}
+
+	_, canonical := agents.SkillContent("managing-up")
+	live, _, _ := e.store.GetSkill(e.ctx, "managing-up")
+	if live.Body != canonical {
+		t.Fatalf("live body not resynced: %d bytes, want canonical %d", len(live.Body), len(canonical))
+	}
+	counts := resyncAuditCounts(t, e)
+	if counts["skill.update"] != 1 || counts["skill.publish"] != 1 || counts["skill.resync"] != 1 {
+		t.Fatalf("audit counts = %v, want one skill.update/publish/resync", counts)
+	}
+
+	// Idempotent: a second run finds no drift and writes nothing.
+	out2, toolErr := e.callTool(secID, "platform_skills_resync", map[string]any{})
+	if toolErr != nil {
+		t.Fatalf("second platform_skills_resync: %v", toolErr)
+	}
+	if updated := resyncIDs(t, out2, "updated"); len(updated) != 0 {
+		t.Fatalf("second run updated = %v, want none", updated)
+	}
+	if again := resyncAuditCounts(t, e); again["skill.publish"] != 1 || again["skill.resync"] != 1 {
+		t.Fatalf("idempotent rerun wrote audits: %v", again)
+	}
+}
+
+func TestPlatformSkillsResyncNoDriftWritesNothing(t *testing.T) {
+	e := newM7Env(t)
+	secID, _ := e.seedSecretary()
+	before, err := e.store.ListSkills(e.ctx, "", true)
+	if err != nil {
+		t.Fatalf("list skills: %v", err)
+	}
+	auditBefore := resyncAuditCounts(t, e)
+
+	out, toolErr := e.callTool(secID, "platform_skills_resync", map[string]any{})
+	if toolErr != nil {
+		t.Fatalf("platform_skills_resync: %v", toolErr)
+	}
+	if updated := resyncIDs(t, out, "updated"); len(updated) != 0 {
+		t.Fatalf("updated = %v, want none", updated)
+	}
+	after, _ := e.store.ListSkills(e.ctx, "", true)
+	if len(after) != len(before) {
+		t.Fatalf("skill count changed: %d -> %d", len(before), len(after))
+	}
+	for i := range before {
+		if before[i].UpdatedAt != after[i].UpdatedAt {
+			t.Fatalf("skill %s rewritten on a no-drift run", before[i].ID)
+		}
+	}
+	auditAfter := resyncAuditCounts(t, e)
+	if len(auditAfter) != len(auditBefore) {
+		t.Fatalf("no-drift run wrote audit: before=%v after=%v", auditBefore, auditAfter)
+	}
+}
+
+func TestPlatformSkillsResyncDryRunWritesNothing(t *testing.T) {
+	e := newM7Env(t)
+	secID, _ := e.seedSecretary()
+	driftPlatformSkill(t, e, "team-delivery", "dry-run drift")
+	auditBefore := resyncAuditCounts(t, e)
+
+	out, toolErr := e.callTool(secID, "platform_skills_resync", map[string]any{"dryRun": true})
+	if toolErr != nil {
+		t.Fatalf("dry-run resync: %v", toolErr)
+	}
+	if updated := resyncIDs(t, out, "updated"); len(updated) != 1 || updated[0] != "team-delivery" {
+		t.Fatalf("dry-run updated = %v, want [team-delivery]", updated)
+	}
+	live, _, _ := e.store.GetSkill(e.ctx, "team-delivery")
+	if live.Body != "dry-run drift" {
+		t.Fatalf("dry run wrote the body: %q", live.Body)
+	}
+	if after := resyncAuditCounts(t, e); len(after) != len(auditBefore) {
+		t.Fatalf("dry run wrote audit: before=%v after=%v", auditBefore, after)
+	}
+}
+
+func TestPlatformSkillsResyncPermission(t *testing.T) {
+	e := newM7Env(t)
+	leaderID, _ := e.createLeader("Resync Leader")
+	driftPlatformSkill(t, e, "platform-model", "leader must not resync")
+	auditBefore := resyncAuditCounts(t, e)
+
+	_, toolErr := e.callTool(leaderID, "platform_skills_resync", map[string]any{})
+	if toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
+		t.Fatalf("leader resync = %v, want TOOL_FORBIDDEN", toolErr)
+	}
+	if live, _, _ := e.store.GetSkill(e.ctx, "platform-model"); live.Body != "leader must not resync" {
+		t.Fatalf("forbidden call changed the skill body")
+	}
+	if after := resyncAuditCounts(t, e); len(after) != len(auditBefore) {
+		t.Fatalf("forbidden call wrote audit: before=%v after=%v", auditBefore, after)
+	}
+}
+
+func TestPlatformSkillsResyncDefersRunningAgent(t *testing.T) {
+	e := newM7Env(t)
+	secID, _ := e.seedSecretary()
+	leaderID, _ := e.createLeader("Busy Leader")
+	if err := e.store.UpdateAgentStatus(e.ctx, leaderID, shared.AgentRunning, "", nowString()); err != nil {
+		t.Fatalf("set running: %v", err)
+	}
+	driftPlatformSkill(t, e, "managing-up", "drift while running")
+
+	out, toolErr := e.callTool(secID, "platform_skills_resync", map[string]any{})
+	if toolErr != nil {
+		t.Fatalf("resync: %v", toolErr)
+	}
+	if deferred := resyncIDs(t, out, "deferred"); !hasID(deferred, leaderID) {
+		t.Fatalf("deferred = %v, want running leader %s", deferred, leaderID)
+	}
+	if ag, _, _ := e.store.GetAgent(e.ctx, leaderID); ag.Status != shared.AgentRunning {
+		t.Fatalf("running agent status changed to %q", ag.Status)
+	}
+}
+
+func TestPlatformSkillsResyncReportsMissingEmbeddedSkill(t *testing.T) {
+	e := newM7Env(t)
+	secID, _ := e.seedSecretary()
+	if err := e.store.DeleteSkill(e.ctx, "review-practice"); err != nil {
+		t.Fatalf("delete builtin: %v", err)
+	}
+	out, toolErr := e.callTool(secID, "platform_skills_resync", map[string]any{})
+	if toolErr != nil {
+		t.Fatalf("resync: %v", toolErr)
+	}
+	if failed := resyncIDs(t, out, "failed"); !hasID(failed, "review-practice") {
+		t.Fatalf("failed = %v, want review-practice", failed)
+	}
+}

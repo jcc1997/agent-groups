@@ -1,5 +1,6 @@
 import { api } from './client'
 import { asRecord, listOf, omitEmpty, pick, pickNumber, pickString } from './normalize'
+import { parseChatImages } from '../lib/chatImages'
 import type { MeetingInfo, Message, MessageCardPayload, Room, RoomKind, SendMessageInput } from './types'
 
 export const BOSS_AUTHOR = 'boss'
@@ -178,6 +179,9 @@ export function normalizeMessage(payload: unknown): Message {
   } else {
     data = asRecord(dataValue)
   }
+  // New messages carry pool references, older ones inline data URLs; both are
+  // normalized to ChatImage so every renderer handles one shape.
+  const images = parseChatImages(pick(data, 'images') ?? pick(data, 'image'))
   return {
     id: pickString(record, 'id', 'messageId', 'message_id', 'msgId', 'msg_id') ?? '',
     seq: pickNumber(record, 'seq', 'sequence', 'order') ?? 0,
@@ -189,6 +193,7 @@ export function normalizeMessage(payload: unknown): Message {
       pickString(record, 'text', 'content', 'body', 'message') ??
       (kind === 'text' ? '' : pickString(data, 'summary', 'title', 'action') ?? ''),
     data,
+    ...(images.length ? { images } : {}),
     card: normalizeCardPayload(pick(record, 'card')),
     mentions: normalizeMentions(pick(record, 'mentions')),
     ts: pickString(record, 'ts', 'createdAt', 'created_at', 'time', 'at', 'sentAt', 'sent_at'),

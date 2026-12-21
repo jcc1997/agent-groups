@@ -257,7 +257,7 @@ func (in acceptanceContractInput) evidenceJSON() string {
 // messageData is the expected messages.data JSON for the acceptance card. Note
 // the omitted evidence stays JSON null inside the message/card data, while the
 // acceptances row stores "[]" — current behavior pinned by the success tests.
-func (in acceptanceContractInput) messageData(requirementID string, round int) map[string]any {
+func (in acceptanceContractInput) messageData(requirementID, requirementTitle string, round int) map[string]any {
 	var evidence any
 	if in.evidence != nil {
 		values := make([]any, len(in.evidence))
@@ -267,29 +267,32 @@ func (in acceptanceContractInput) messageData(requirementID string, round int) m
 		evidence = values
 	}
 	return map[string]any{
-		"requirementId": requirementID,
-		"summary":       in.summary,
-		"howVerified":   in.howVerified,
-		"evidence":      evidence,
-		"knownLimits":   in.knownLimits,
-		"branch":        in.branch,
-		"round":         float64(round),
+		"requirementId":     requirementID,
+		"requirementIds":    []any{requirementID},
+		"requirementTitles": []any{requirementTitle},
+		"summary":           in.summary,
+		"howVerified":       in.howVerified,
+		"evidence":          evidence,
+		"knownLimits":       in.knownLimits,
+		"branch":            in.branch,
+		"round":             float64(round),
 	}
 }
 
 func (in acceptanceContractInput) expectedCard(cardID, requirementID, requirementTitle string, round int) shared.Card {
 	return shared.Card{
-		Kind:          shared.CardAcceptance,
-		ID:            cardID,
-		Status:        shared.CardPending,
-		Title:         "验收：" + requirementTitle,
-		RequirementID: requirementID,
-		Summary:       in.summary,
-		HowVerified:   in.howVerified,
-		Evidence:      in.evidence,
-		KnownLimits:   in.knownLimits,
-		Branch:        in.branch,
-		Round:         round,
+		Kind:           shared.CardAcceptance,
+		ID:             cardID,
+		Status:         shared.CardPending,
+		Title:          "验收：" + requirementTitle,
+		RequirementID:  requirementID,
+		RequirementIDs: []string{requirementID},
+		Summary:        in.summary,
+		HowVerified:    in.howVerified,
+		Evidence:       in.evidence,
+		KnownLimits:    in.knownLimits,
+		Branch:         in.branch,
+		Round:          round,
 	}
 }
 
@@ -335,6 +338,27 @@ func acceptanceSubmitAndVerifySuccess(t *testing.T, f *acceptanceContractFixture
 	if actor.Role != shared.RoleLeader {
 		t.Fatalf("success helper actor %s role = %q, want leader", actorID, actor.Role)
 	}
+	leaderRoomID := f.leaderARoom
+	if actorID == f.leaderBID {
+		leaderRoomID = f.leaderBRoom
+	}
+	roomBefore, found, err := f.env.store.GetRoom(ctx, leaderRoomID)
+	if err != nil || !found {
+		t.Fatalf("pre-read leader room %s: found=%v err=%v", leaderRoomID, found, err)
+	}
+	membersBefore, err := f.env.store.RoomMembers(ctx, leaderRoomID)
+	if err != nil {
+		t.Fatalf("pre-read leader room members: %v", err)
+	}
+	latestBefore, err := f.env.store.LatestSeq(ctx, leaderRoomID, "")
+	if err != nil {
+		t.Fatalf("pre-read leader room latestSeq: %v", err)
+	}
+	var cursorRowsBefore int
+	if err := f.env.db.QueryRow(`SELECT COUNT(*) FROM cursors WHERE member_id = ? AND scope = ?`,
+		actorID, rooms.RoomScope(leaderRoomID)).Scan(&cursorRowsBefore); err != nil {
+		t.Fatalf("pre-read leader cursor row: %v", err)
+	}
 
 	snapBefore := acceptanceSnapshotDB(t, f.env.db)
 	eventsBefore := f.env.app.Bus().LastID()
@@ -352,8 +376,8 @@ func acceptanceSubmitAndVerifySuccess(t *testing.T, f *acceptanceContractFixture
 	if !ok {
 		t.Fatalf("acceptance_submit response type = %T, want map", outAny)
 	}
-	if len(out) != 4 {
-		t.Fatalf("acceptance_submit response keys = %v, want exactly acceptanceId/roomId/messageId/round", acceptanceSortedKeys(out))
+	if len(out) != 6 {
+		t.Fatalf("acceptance_submit response keys = %v, want exactly acceptanceId/roomId/messageId/round/requirementId/requirementIds", acceptanceSortedKeys(out))
 	}
 	roomID, _ := out["roomId"].(string)
 	cardID, _ := out["acceptanceId"].(string)
@@ -362,28 +386,32 @@ func acceptanceSubmitAndVerifySuccess(t *testing.T, f *acceptanceContractFixture
 	if roomID == "" || cardID == "" || messageID == "" {
 		t.Fatalf("acceptance_submit ids missing: %v", out)
 	}
+	if roomID != leaderRoomID {
+		t.Fatalf("acceptance card room = %q, want the leader room %q (no separate acceptance room)", roomID, leaderRoomID)
+	}
 	if cardID != messageID {
 		t.Fatalf("acceptanceId=%q != messageId=%q (the acceptance row id is the card message id)", cardID, messageID)
 	}
 	if int(roundFloat) != wantRound || roundFloat != float64(wantRound) {
 		t.Fatalf("response round = %v, want %d", out["round"], wantRound)
 	}
-
-	// --- side-effect invariants: only the six acceptance tables may change ---
-	// (rooms +1, room_members +2/+3, messages +1, acceptances +1,
-	// requirements replaced 1:1, audit_log +1). Sites, cursors, deliveries,
-	// notices, agents, tokens, tasks, etc. must be byte-for-byte unchanged.
-	wantMemberRows := 2
-	if f.secretaryID != "" {
-		wantMemberRows = 3
+	if out["requirementId"] != requirementID {
+		t.Fatalf("response requirementId = %v, want %s", out["requirementId"], requirementID)
 	}
+	if ids, _ := out["requirementIds"].([]any); len(ids) != 1 || ids[0] != requirementID {
+		t.Fatalf("response requirementIds = %v, want [%s]", out["requirementIds"], requirementID)
+	}
+
+	// --- side-effect invariants: the card lands in the existing leader room ---
+	// (messages +1, acceptances +1, requirements replaced 1:1, audit_log +1 and
+	// the submitting leader's cursor upserted). Sites, deliveries, notices,
+	// agents, tokens, tasks, etc. must be byte-for-byte unchanged.
 	wantChanges := map[string][2]int{ // table -> {added rows, removed rows}
-		"rooms":        {1, 0},
-		"room_members": {wantMemberRows, 0},
 		"messages":     {1, 0},
 		"acceptances":  {1, 0},
 		"requirements": {1, 1},
 		"audit_log":    {1, 0},
+		"cursors":      {1, cursorRowsBefore},
 	}
 	snapAfter := acceptanceSnapshotDB(t, f.env.db)
 	acceptanceRequireDBChanges(t, snapBefore, snapAfter, wantChanges)
@@ -391,49 +419,41 @@ func acceptanceSubmitAndVerifySuccess(t *testing.T, f *acceptanceContractFixture
 	// --- read back persisted state (SQLite, not in-memory response only) ---
 	room, found, err := f.env.store.GetRoom(ctx, roomID)
 	if err != nil || !found {
-		t.Fatalf("acceptance room %s not found: found=%v err=%v", roomID, found, err)
+		t.Fatalf("leader room %s not found: found=%v err=%v", roomID, found, err)
 	}
-	now := room.CreatedAt
-	acceptanceRequireTimestamp(t, "createdAt", now)
-	wantRoom := shared.Room{
-		ID:            roomID,
-		Kind:          shared.RoomAcceptance,
-		Title:         "验收：" + reqBefore.Title,
-		RequirementID: requirementID,
-		Status:        shared.RoomOpen,
-		CreatedAt:     now,
-	}
-	if !reflect.DeepEqual(room, wantRoom) {
-		t.Fatalf("acceptance room = %+v, want %+v", room, wantRoom)
+	if !reflect.DeepEqual(room, roomBefore) {
+		t.Fatalf("acceptance_submit changed the leader room: before=%+v after=%+v", roomBefore, room)
 	}
 
-	messages, err := f.env.store.MessagesAfter(ctx, roomID, "", 0, 10)
+	messages, err := f.env.store.MessagesAfter(ctx, roomID, "", latestBefore, 10)
 	if err != nil {
 		t.Fatalf("messages after: %v", err)
 	}
 	if len(messages) != 1 || messages[0].ID != cardID {
-		t.Fatalf("acceptance room messages = %+v, want only card %s", messages, cardID)
+		t.Fatalf("new leader room messages = %+v, want only card %s", messages, cardID)
 	}
 	latest, err := f.env.store.LatestSeq(ctx, roomID, "")
-	if err != nil || latest != 1 {
-		t.Fatalf("acceptance room latestSeq = %d err=%v, want 1", latest, err)
+	if err != nil || latest != latestBefore+1 {
+		t.Fatalf("leader room latestSeq = %d err=%v, want %d", latest, err, latestBefore+1)
 	}
 
 	msg, found, err := f.env.store.GetMessage(ctx, cardID)
 	if err != nil || !found {
 		t.Fatalf("acceptance card message %s not found: found=%v err=%v", cardID, found, err)
 	}
+	now := msg.CreatedAt
+	acceptanceRequireTimestamp(t, "createdAt", now)
 	wantMsg := shared.Message{
 		ID:         cardID,
 		RoomID:     roomID,
-		Seq:        1,
+		Seq:        latestBefore + 1,
 		AuthorID:   actorID,
 		AuthorKind: shared.RoleLeader,
 		Text:       in.summary,
 		Kind:       shared.MessageAcceptance,
 		CreatedAt:  now,
 	}
-	acceptanceRequireMessageFields(t, "stored card message", msg, wantMsg, in.messageData(requirementID, wantRound))
+	acceptanceRequireMessageFields(t, "stored card message", msg, wantMsg, in.messageData(requirementID, reqBefore.Title, wantRound))
 	if msg.Card != nil {
 		t.Fatalf("stored messages row must not persist card projection: %+v", msg.Card)
 	}
@@ -474,43 +494,13 @@ func acceptanceSubmitAndVerifySuccess(t *testing.T, f *acceptanceContractFixture
 		t.Fatalf("requirement owner after submit = %q, want %q (unchanged)", reqAfter.OwnerAgentID, wantOwnerID)
 	}
 
-	// --- members: boss + submitting leader + secretary (when one exists) ---
+	// --- members: the existing leader room membership is unchanged ---
 	members, err := f.env.store.RoomMembers(ctx, roomID)
 	if err != nil {
-		t.Fatalf("acceptance members: %v", err)
+		t.Fatalf("leader room members: %v", err)
 	}
-	type memberKey struct{ role, agentID string }
-	type memberWant struct{ role, agentID, displayName string }
-	wantMemberList := []memberWant{
-		{shared.RoleBoss, "", "Boss"},
-		{shared.RoleLeader, actorID, actor.Name},
-	}
-	if f.secretaryID != "" {
-		wantMemberList = append(wantMemberList, memberWant{shared.RoleSecretary, f.secretaryID, f.secretaryName})
-	}
-	gotMemberSet := map[memberKey]string{}
-	for _, m := range members {
-		if m.RoomID != roomID {
-			t.Fatalf("member %+v belongs to room %q, want %q", m, m.RoomID, roomID)
-		}
-		if m.ID == "" {
-			t.Fatalf("member %+v has empty row id", m)
-		}
-		if m.JoinedAt != now {
-			t.Fatalf("member %+v joinedAt = %q, want %q", m, m.JoinedAt, now)
-		}
-		key := memberKey{m.Role, m.AgentID}
-		if _, dup := gotMemberSet[key]; dup {
-			t.Fatalf("duplicate member %+v", m)
-		}
-		gotMemberSet[key] = m.DisplayName
-	}
-	wantMemberSet := map[memberKey]string{}
-	for _, w := range wantMemberList {
-		wantMemberSet[memberKey{w.role, w.agentID}] = w.displayName
-	}
-	if !reflect.DeepEqual(gotMemberSet, wantMemberSet) {
-		t.Fatalf("acceptance members = %+v, want %+v (boss + submitting leader + secretary if present; no other leader/niuma)", gotMemberSet, wantMemberSet)
+	if !reflect.DeepEqual(members, membersBefore) {
+		t.Fatalf("leader room members changed: before=%+v after=%+v", membersBefore, members)
 	}
 
 	// --- derived card projection (never persisted on the message row) ---
@@ -573,44 +563,31 @@ func acceptanceSubmitAndVerifySuccess(t *testing.T, f *acceptanceContractFixture
 		t.Fatalf("audit detail = %q: %v", auditDetail, err)
 	}
 	wantAuditDetail := map[string]any{
-		"requirementId": requirementID,
-		"roomId":        roomID,
-		"round":         float64(wantRound),
+		"requirementId":  requirementID,
+		"requirementIds": []any{requirementID},
+		"roomId":         roomID,
+		"round":          float64(wantRound),
 	}
 	if !reflect.DeepEqual(auditDetailMap, wantAuditDetail) {
 		t.Fatalf("audit detail = %#v, want %#v", auditDetailMap, wantAuditDetail)
 	}
 
-	// --- SSE events: exactly room.updated, then message.created ---
+	// --- SSE events: exactly one message.created ---
 	evs := acceptanceEventsSince(t, f, eventsBefore)
-	if len(evs) != 2 {
-		t.Fatalf("acceptance_submit published %d events, want exactly 2: %s", len(evs), acceptanceEventTypes(evs))
+	if len(evs) != 1 {
+		t.Fatalf("acceptance_submit published %d events, want exactly 1: %s", len(evs), acceptanceEventTypes(evs))
 	}
-	if evs[0].ID != eventsBefore+1 || evs[1].ID != eventsBefore+2 {
-		t.Fatalf("event ids = %d,%d, want %d,%d (contiguous publish order)", evs[0].ID, evs[1].ID, eventsBefore+1, eventsBefore+2)
+	if evs[0].ID != eventsBefore+1 {
+		t.Fatalf("event id = %d, want %d (contiguous publish order)", evs[0].ID, eventsBefore+1)
 	}
-	if evs[0].Type != "room.updated" || evs[1].Type != "message.created" {
-		t.Fatalf("event order = [%s, %s], want [room.updated, message.created]", evs[0].Type, evs[1].Type)
+	if evs[0].Type != "message.created" {
+		t.Fatalf("event type = %s, want message.created", evs[0].Type)
 	}
-	if got := f.env.app.Bus().LastID(); got != eventsBefore+2 {
-		t.Fatalf("bus LastID = %d, want %d", got, eventsBefore+2)
-	}
-	var roomPayload map[string]json.RawMessage
-	if err := json.Unmarshal(evs[0].Data, &roomPayload); err != nil {
-		t.Fatalf("decode room.updated payload: %v", err)
-	}
-	if len(roomPayload) != 1 || roomPayload["room"] == nil {
-		t.Fatalf("room.updated payload keys = %v, want only room", acceptanceSortedRawKeys(roomPayload))
-	}
-	var evRoom shared.Room
-	if err := json.Unmarshal(roomPayload["room"], &evRoom); err != nil {
-		t.Fatalf("decode room.updated room: %v", err)
-	}
-	if !reflect.DeepEqual(evRoom, wantRoom) {
-		t.Fatalf("room.updated room = %+v, want %+v", evRoom, wantRoom)
+	if got := f.env.app.Bus().LastID(); got != eventsBefore+1 {
+		t.Fatalf("bus LastID = %d, want %d", got, eventsBefore+1)
 	}
 	var msgPayload map[string]json.RawMessage
-	if err := json.Unmarshal(evs[1].Data, &msgPayload); err != nil {
+	if err := json.Unmarshal(evs[0].Data, &msgPayload); err != nil {
 		t.Fatalf("decode message.created payload: %v", err)
 	}
 	if len(msgPayload) != 2 || msgPayload["roomId"] == nil || msgPayload["message"] == nil {
@@ -627,19 +604,27 @@ func acceptanceSubmitAndVerifySuccess(t *testing.T, f *acceptanceContractFixture
 	if evMsg.RoomID != roomID || evMsg.ID != cardID {
 		t.Fatalf("message.created message id/room = %q/%q, want %q/%q", evMsg.ID, evMsg.RoomID, cardID, roomID)
 	}
-	acceptanceRequireMessageFields(t, "message.created message", evMsg, wantMsg, in.messageData(requirementID, wantRound))
+	acceptanceRequireMessageFields(t, "message.created message", evMsg, wantMsg, in.messageData(requirementID, reqBefore.Title, wantRound))
 	acceptanceRequireCard(t, "message.created card", evMsg.Card, wantCard)
 
 	// --- Site, cursors, runtime sends ---
 	// acceptance_submit does not move any site (M7 D3 §13.3); the raw table is
 	// also covered by the DB snapshot above.
 	acceptanceRequireSiteRooms(t, f, f.siteRooms)
-	f.assertCursorsUnchanged(t, cursorsBefore)
-	for _, principal := range f.principals() {
-		cur, err := f.env.store.CursorGet(ctx, principal, rooms.RoomScope(roomID))
-		if err != nil || cur != 0 {
-			t.Fatalf("cursor for %s in new acceptance room = %d err=%v, want 0", principal, cur, err)
+	cursorsAfter := f.cursorSnapshot(t)
+	for key, want := range cursorsBefore {
+		if key == actorID+"|"+roomID {
+			continue
 		}
+		if got := cursorsAfter[key]; got != want {
+			t.Fatalf("cursor %s changed %d -> %d", key, want, got)
+		}
+	}
+	if got := cursorsAfter[actorID+"|"+roomID]; got != latestBefore+1 {
+		t.Fatalf("submitting leader cursor in leader room = %d, want %d", got, latestBefore+1)
+	}
+	if got := cursorsAfter[shared.BossMemberID+"|"+roomID]; got != 0 {
+		t.Fatalf("boss cursor in leader room = %d, want 0 (card stays unread)", got)
 	}
 	f.assertNoRuntimeSends(t)
 
@@ -936,6 +921,7 @@ func acceptanceRequireCard(t *testing.T, label string, got *shared.Card, want sh
 	}
 	if got.Kind != want.Kind || got.ID != want.ID || got.Status != want.Status ||
 		got.Title != want.Title || got.RequirementID != want.RequirementID ||
+		!reflect.DeepEqual(got.RequirementIDs, want.RequirementIDs) ||
 		got.Summary != want.Summary || got.HowVerified != want.HowVerified ||
 		got.KnownLimits != want.KnownLimits || got.Branch != want.Branch || got.Round != want.Round {
 		t.Fatalf("%s: card = %+v, want %+v", label, *got, want)
@@ -1273,8 +1259,8 @@ func TestAcceptanceContractNoOwnerRequirement(t *testing.T) {
 		second := acceptanceSubmitAndVerifySuccess(t, f, f.leaderAID, f.reqNoOwnerID, acceptanceContractInput{
 			summary: "leader A 随后也提交无主需求验收",
 		}, 2, "")
-		if second.roomID == first.roomID || second.cardID == first.cardID {
-			t.Fatalf("second submit reused first room/card: first=%s/%s second=%s/%s", first.roomID, first.cardID, second.roomID, second.cardID)
+		if second.roomID != f.leaderARoom || first.roomID != f.leaderBRoom || second.cardID == first.cardID {
+			t.Fatalf("cards should land in each leader's own room: first=%s/%s second=%s/%s", first.roomID, first.cardID, second.roomID, second.cardID)
 		}
 		if second.requirement.Status != shared.RequirementAccepting || second.requirement.AcceptanceRound != 2 || second.requirement.OwnerAgentID != "" {
 			t.Fatalf("requirement after second leader submit = %+v, want accepting round=2 owner=\"\"", second.requirement)
@@ -1286,18 +1272,14 @@ func TestAcceptanceContractNoOwnerRequirement(t *testing.T) {
 		if cards := f.env.pendingCards(f.leaderAID); len(cards) != 1 || cards[0].ID != second.cardID || cards[0].Status != shared.CardPending {
 			t.Fatalf("leader A pending cards = %+v, want only second pending card %s", cards, second.cardID)
 		}
-		roomsForReq := 0
 		allRooms, err := f.env.store.ListRooms(f.ctx)
 		if err != nil {
 			t.Fatalf("list rooms: %v", err)
 		}
 		for _, r := range allRooms {
-			if r.Kind == shared.RoomAcceptance && r.RequirementID == f.reqNoOwnerID && r.Status == shared.RoomOpen {
-				roomsForReq++
+			if r.Kind == shared.RoomAcceptance && r.RequirementID == f.reqNoOwnerID {
+				t.Fatalf("acceptance_submit created a separate acceptance room: %+v", r)
 			}
-		}
-		if roomsForReq != 2 {
-			t.Fatalf("open acceptance rooms for ownerless requirement = %d, want 2 (current behavior)", roomsForReq)
 		}
 	})
 }
@@ -1512,44 +1494,34 @@ func TestAcceptanceContractResubmissionAdvancesRound(t *testing.T) {
 		t.Fatalf("pending cards after round 1 = %+v, want only %s", cards, first.cardID)
 	}
 
-	second := acceptanceSubmitAndVerifySuccess(t, f, f.leaderAID, f.reqOwnedID, acceptanceContractInput{
+	// Same requirement set: the pending card is updated in place (round 2),
+	// not duplicated.
+	secondOut, toolErr := f.env.callTool(f.leaderAID, "acceptance_submit", acceptanceContractInput{
 		summary:  "第二轮验收提交（补充证据）",
 		evidence: []string{"cmd:second-round", "commit:def5678"},
-	}, 2, f.leaderAID)
-	if second.roomID == first.roomID || second.cardID == first.cardID {
-		t.Fatalf("second round reused first room/card: first=%s/%s second=%s/%s", first.roomID, first.cardID, second.roomID, second.cardID)
+	}.args(f.reqOwnedID))
+	if toolErr != nil {
+		t.Fatalf("second acceptance_submit: %v", toolErr)
 	}
-
-	// Both unresolved cards coexist for the submitting leader (CR-004).
+	second := secondOut.(map[string]any)
+	if second["acceptanceId"] != first.cardID || second["round"].(float64) != 2 {
+		t.Fatalf("second submit = %v, want the same card at round 2", second)
+	}
 	cards := f.env.pendingCards(f.leaderAID)
-	if len(cards) != 2 {
-		t.Fatalf("pending cards after round 2 = %+v, want 2", cards)
+	if len(cards) != 1 || cards[0].ID != first.cardID || cards[0].Round != 2 {
+		t.Fatalf("pending cards after round 2 = %+v, want only the updated card at round 2", cards)
 	}
-	byID := map[string]shared.Card{}
-	for _, c := range cards {
-		byID[c.ID] = c
+	msg, found, err := f.env.store.GetMessage(f.ctx, first.cardID)
+	if err != nil || !found {
+		t.Fatalf("updated card message: found=%v err=%v", found, err)
 	}
-	if c, ok := byID[first.cardID]; !ok || c.Status != shared.CardPending || c.Round != 1 {
-		t.Fatalf("pending first card = %+v ok=%v, want pending round 1", c, ok)
+	data := cardDataMap(msg.Data)
+	if data["round"] != float64(2) || data["summary"] != "第二轮验收提交（补充证据）" {
+		t.Fatalf("updated card data = %#v", data)
 	}
-	if c, ok := byID[second.cardID]; !ok || c.Status != shared.CardPending || c.Round != 2 {
-		t.Fatalf("pending second card = %+v ok=%v, want pending round 2", c, ok)
-	}
-
-	// Prior acceptance/room rows remain untouched (open, submitted) and the
-	// requirement records round 2; DB change checks in the helper already proved
-	// no other table changed and both rounds produced exactly one row each.
-	firstRoom, found, err := f.env.store.GetRoom(f.ctx, first.roomID)
-	if err != nil || !found || firstRoom.Status != shared.RoomOpen {
-		t.Fatalf("first acceptance room after resubmission = %+v found=%v err=%v, want open", firstRoom, found, err)
-	}
-	firstAcc, found, err := f.env.store.GetAcceptance(f.ctx, first.cardID)
-	if err != nil || !found || firstAcc.Status != shared.AcceptanceSubmitted || firstAcc.Round != 1 {
-		t.Fatalf("first acceptance after resubmission = %+v found=%v err=%v, want submitted round 1", firstAcc, found, err)
-	}
-	secondAcc, found, err := f.env.store.GetAcceptance(f.ctx, second.cardID)
-	if err != nil || !found || secondAcc.Status != shared.AcceptanceSubmitted || secondAcc.Round != 2 {
-		t.Fatalf("second acceptance = %+v found=%v err=%v, want submitted round 2", secondAcc, found, err)
+	acc, found, err := f.env.store.GetAcceptance(f.ctx, first.cardID)
+	if err != nil || !found || acc.Status != shared.AcceptanceSubmitted || acc.Round != 2 {
+		t.Fatalf("updated acceptance = %+v found=%v err=%v, want submitted round 2", acc, found, err)
 	}
 	req, found, err := f.env.store.GetRequirement(f.ctx, f.reqOwnedID)
 	if err != nil || !found || req.Status != shared.RequirementAccepting || req.AcceptanceRound != 2 {
@@ -1575,17 +1547,17 @@ func TestAcceptanceContractTransactionFailureRollsBack(t *testing.T) {
 		{
 			name:      "InsertAcceptance",
 			failAt:    "InsertAcceptance",
-			wantTrace: []string{"GetAgentByRole", "CreateRoom", "InsertMessage", "InsertAcceptance"},
+			wantTrace: []string{"InsertMessage", "InsertAcceptance"},
 		},
 		{
 			name:      "UpdateRequirement",
 			failAt:    "UpdateRequirement",
-			wantTrace: []string{"GetAgentByRole", "CreateRoom", "InsertMessage", "InsertAcceptance", "UpdateRequirement"},
+			wantTrace: []string{"InsertMessage", "InsertAcceptance", "UpdateRequirement"},
 		},
 		{
 			name:      "InsertAuditEntry",
 			failAt:    "InsertAuditEntry",
-			wantTrace: []string{"GetAgentByRole", "CreateRoom", "InsertMessage", "InsertAcceptance", "UpdateRequirement", "InsertAuditEntry"},
+			wantTrace: []string{"InsertMessage", "InsertAcceptance", "UpdateRequirement", "InsertAuditEntry"},
 		},
 	}
 	for _, stage := range stages {

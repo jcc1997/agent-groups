@@ -844,6 +844,27 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .msg-images img { max-width: 220px; max-height: 180px; border-radius: 8px; border: 1px solid var(--hair); display: block; }
 .msg.boss .msg-images { justify-content: flex-end; }
 
+/* "New messages" pill: sticks to the bottom of a chat scroller while the
+   reader is above the newest message (chat pagination). */
+.new-messages-pill {
+  position: sticky;
+  bottom: var(--space-3);
+  z-index: 2;
+  display: block;
+  width: fit-content;
+  margin: var(--space-2) auto 0;
+  border: 1px solid var(--hair-strong);
+  border-radius: 999px;
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 1.6;
+  padding: var(--space-1) var(--space-3);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+}
+.new-messages-pill:hover { border-color: var(--ink-2); }
+
 /* Project overview: expandable requirement list. */
 .requirement-list { margin-top: var(--space-5); border-top: 1px solid var(--hair); }
 .requirement-item { border-bottom: 1px solid var(--hair); }

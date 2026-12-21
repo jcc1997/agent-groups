@@ -232,7 +232,13 @@ func TestRepairGitignore(t *testing.T) {
 	if strings.Contains(got, "\nagents/\n") || !strings.Contains(got, "\n/agents/\n") {
 		t.Fatalf("repairGitignore = %q", got)
 	}
-	if repairGitignore("hub.sock\n/agents/\n") != "hub.sock\n/agents/\n" {
-		t.Fatalf("already-anchored gitignore should be unchanged")
+	if !strings.Contains(got, "\n/images/\n") {
+		t.Fatalf("repairGitignore should ignore the image pool: %q", got)
+	}
+	if got := repairGitignore("hub.sock\n/agents/\n/images/\n"); got != "hub.sock\n/agents/\n/images/\n" {
+		t.Fatalf("already-anchored gitignore should be unchanged, got %q", got)
+	}
+	if got := repairGitignore("hub.sock\n/agents/\n"); !strings.Contains(got, "\n/images/\n") {
+		t.Fatalf("repairGitignore should add /images/ to an old ignore file: %q", got)
 	}
 }

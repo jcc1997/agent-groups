@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { ComposerPayload, ComposerToken, Secretary } from '../types'
 import type { LeaderMessage } from '../lib/leaderView'
 import { getDraft, setDraft } from '../lib/drafts'
+import { useChatScroll } from '../composables/useChatScroll'
 import Avatar from './ui/Avatar.vue'
 import Composer from './ui/Composer.vue'
 import ErrorBanner from './ui/ErrorBanner.vue'
@@ -18,6 +19,9 @@ const props = defineProps<{
   loading?: boolean
   error?: string
   skillOptions?: { id: string; name?: string; description?: string; enabled?: boolean }[]
+  hasEarlier?: boolean
+  loadingEarlier?: boolean
+  onLoadEarlier?: () => void
   onRetry?: () => void
   onRetryMessage?: (localId: string) => void
   onSend: (payload: ComposerPayload) => Promise<string | null> | void
@@ -27,7 +31,6 @@ const props = defineProps<{
 const draftKey = computed(() => `boss-room:${props.secretary.id || 'secretary'}`)
 const draft = ref(getDraft(draftKey.value))
 const sendError = ref('')
-const bodyRef = ref<HTMLElement | null>(null)
 
 watch(draftKey, (key) => {
   draft.value = getDraft(key)
@@ -48,6 +51,22 @@ const visibleMessages = computed(() =>
   (props.messages ?? []).filter((message) => (message as LeaderMessage).kind !== 'decision'),
 )
 
+const bodyRef = ref<HTMLElement | null>(null)
+const {
+  atBottom,
+  hasNewMessages,
+  scrollToBottom,
+  onScroll,
+  resetToBottom,
+} = useChatScroll({
+  el: bodyRef,
+  count: () => visibleMessages.value.length,
+  lastId: () => visibleMessages.value.at(-1)?.id,
+  hasEarlier: () => Boolean(props.hasEarlier),
+  loadingEarlier: () => Boolean(props.loadingEarlier),
+  loadEarlier: () => props.onLoadEarlier?.(),
+})
+
 const composerTokenSources = computed(() => [
   {
     type: 'mention',
@@ -60,36 +79,36 @@ function updateDraft(value: string): void {
   draft.value = value
 }
 
-async function send(payload: ComposerPayload): Promise<void> {
-  if (!payload.text.trim()) return
+async function send(payload: ComposerPayload): Promise<string | null> {
+  if (!payload.text.trim() && !payload.images.length) return '消息不能为空。'
   sendError.value = ''
   const result = await Promise.resolve(props.onSend(payload))
   if (result) {
     sendError.value = `发送失败：${result}`
-    // Composer cleared the editor; restore the draft so retry keeps the text.
+    // The composer keeps the text/attachments on a failed send; restore the
+    // draft too so a remount (route switch) does not lose it.
     draft.value = payload.html || payload.text
-    return
+    return result
   }
   draft.value = ''
-}
-
-function scrollToBottom(): void {
-  void nextTick(() => {
-    const el = bodyRef.value
-    if (el) el.scrollTop = el.scrollHeight
-  })
-}
-
-watch(() => props.messages.length, scrollToBottom)
-watch(() => props.secretary.id, () => {
-  sendError.value = ''
   scrollToBottom()
-})
+  return null
+}
+
+watch(
+  () => props.secretary.id,
+  () => {
+    sendError.value = ''
+    resetToBottom()
+  },
+)
 
 watch(
   () => props.thinking,
   (value) => {
-    if (value) scrollToBottom()
+    // The typing row sits at the bottom: keep it visible only when the reader
+    // is already there, never while they are reading older messages.
+    if (value && atBottom.value) scrollToBottom()
   },
 )
 </script>
@@ -107,7 +126,7 @@ watch(
       </div>
     </header>
 
-    <div ref="bodyRef" class="boss-room-body">
+    <div ref="bodyRef" class="boss-room-body" @scroll.passive="onScroll">
       <div class="boss-room-inner">
         <ErrorBanner
           v-if="props.error"
@@ -120,6 +139,14 @@ watch(
           <span class="skeleton-line short"></span>
         </div>
         <p v-else-if="!visibleMessages.length && !props.error" class="boss-room-empty">还没有消息。</p>
+        <button
+          v-if="props.hasEarlier"
+          type="button"
+          class="boss-load-earlier"
+          data-testid="load-earlier"
+          :disabled="props.loadingEarlier"
+          @click="props.onLoadEarlier?.()"
+        >{{ props.loadingEarlier ? '加载中…' : '加载更早的消息' }}</button>
         <div class="timeline boss-timeline">
           <template v-for="message in visibleMessages" :key="message.id">
             <MessageBubble
@@ -148,6 +175,13 @@ watch(
           </div>
         </div>
       </div>
+      <button
+        v-if="hasNewMessages"
+        type="button"
+        class="new-messages-pill"
+        data-testid="new-messages"
+        @click="scrollToBottom"
+      >有新消息 ↓</button>
     </div>
 
     <div class="boss-room-composer">
@@ -156,6 +190,7 @@ watch(
         <Composer
           v-if="!stopped"
           placeholder="对 Secretary 说点什么…"
+          allow-images
           :model-value="draft"
           :on-update="updateDraft"
           :on-send="send"
@@ -179,6 +214,20 @@ watch(
 <style scoped>
 .boss-room-loading { display: grid; gap: var(--space-2); padding: var(--space-4) 0; }
 .boss-room-empty { margin: var(--space-6) 0; font-size: 11px; color: var(--muted); }
+.boss-load-earlier {
+  display: block;
+  margin: 0 auto var(--space-3);
+  border: 1px solid var(--hair-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.6;
+  padding: var(--space-0-5) var(--space-2-5);
+  cursor: pointer;
+}
+.boss-load-earlier:hover:not(:disabled) { border-color: var(--ink-2); color: var(--ink); }
+.boss-load-earlier:disabled { opacity: .5; cursor: default; }
 .boss-msg-fail {
   display: flex;
   align-items: center;

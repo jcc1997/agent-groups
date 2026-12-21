@@ -100,8 +100,10 @@ export interface AcceptanceCardView {
   evidence: AcceptanceEvidenceItem[]
   knownLimits: string
   requirementId?: string
+  requirementIds?: string[]
   branch?: string
   commit?: string
+  note?: string
 }
 
 export function acceptanceCardView(message: Message): AcceptanceCardView {
@@ -125,8 +127,10 @@ export function acceptanceCardView(message: Message): AcceptanceCardView {
     evidence: normalizeEvidence(pick(data, 'evidence', 'artifacts') ?? []),
     knownLimits: textOf(data, 'knownLimits', 'known_limits', 'limits', 'limitations'),
     requirementId: pickString(data, 'requirementId', 'requirement_id'),
+    requirementIds: normalizeStringList(pick(data, 'requirementIds', 'requirement_ids') ?? []),
     branch: pickString(data, 'branch'),
     commit: pickString(data, 'commit'),
+    note: pickString(data, 'note', 'decisionNote', 'decision_note'),
   }
 }
 
@@ -373,6 +377,9 @@ export function messageCardView(message: Message, messages: ChatMessage[] = []):
     : normalizeStringList(howVerifiedRaw)
   const evidenceRaw = pick(payload, 'evidence', 'artifacts') ?? pick(data, 'evidence', 'artifacts')
   const roundRaw = pick(payload, 'round') ?? pick(data, 'round')
+  const requirementIds = normalizeStringList(
+    pick(payload, 'requirementIds', 'requirement_ids') ?? pick(data, 'requirementIds', 'requirement_ids') ?? [],
+  )
   const card: ViewAcceptanceCard = {
     kind: 'acceptance',
     id,
@@ -390,7 +397,9 @@ export function messageCardView(message: Message, messages: ChatMessage[] = []):
     round: typeof roundRaw === 'number' ? roundRaw : Number.isFinite(Number(roundRaw)) && roundRaw !== undefined ? Number(roundRaw) : undefined,
     requirementId:
       pickString(payload, 'requirementId', 'requirement_id') || view.requirementId || undefined,
+    requirementIds: requirementIds.length ? requirementIds : view.requirementIds,
     status: acceptanceStatus(payload.status, id, messages),
+    note: pickString(payload, 'note') || view.note || undefined,
   }
   return card
 }

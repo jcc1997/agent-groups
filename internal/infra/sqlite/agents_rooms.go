@@ -529,6 +529,13 @@ func (c *conn) InsertMessage(ctx context.Context, m shared.Message) error {
 	return err
 }
 
+// UpdateMessageContent rewrites a message's text/data in place. Only the
+// updatable acceptance card uses it; room/thread/seq/author stay untouched.
+func (c *conn) UpdateMessageContent(ctx context.Context, id, text string, data json.RawMessage) error {
+	_, err := c.exec(ctx, `UPDATE messages SET text = ?, data = ? WHERE id = ?`, text, jsonOrEmpty(data), id)
+	return err
+}
+
 func (c *conn) MessagesByClientIDs(ctx context.Context, ids []string) ([]shared.Message, error) {
 	if len(ids) == 0 {
 		return nil, nil

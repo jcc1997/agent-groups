@@ -114,6 +114,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/rooms/{id}/messages", s.requireBoss(http.HandlerFunc(s.handleListMessages)))
 	mux.Handle("POST /api/v1/rooms/{id}/messages", s.requireBoss(http.HandlerFunc(s.handlePostMessage)))
 	mux.Handle("POST /api/v1/rooms/{id}/close", s.requireBoss(http.HandlerFunc(s.handleCloseRoom)))
+	// Image pool: upload is boss-only; download also accepts agent/node tokens
+	// (node delivers images to agents) and authorises by room membership.
+	mux.Handle("POST /api/v1/images", s.requireBoss(http.HandlerFunc(s.handleUploadImage)))
+	mux.Handle("GET /api/v1/images/{id}", http.HandlerFunc(s.handleGetImage))
 	mux.Handle("GET /api/v1/events", s.requireBoss(http.HandlerFunc(s.handleEvents)))
 
 	// M7 (B2) secretary + sites + agent lifecycle control plane (boss token only).

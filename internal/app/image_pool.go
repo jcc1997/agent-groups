@@ -1,0 +1,295 @@
+package app
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"agent-groups/internal/domain/ports"
+	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/platform/id"
+	"agent-groups/internal/platform/token"
+)
+
+// Hub image pool (LEAD images requirement): content-addressed files under
+// <dataDir>/images, referenced from messages as data.images. Message rows only
+// store references; legacy base64 messages stay untouched and readable (their
+// data is never re-validated on read, only on write).
+
+const (
+	// ImageMaxBytes is the per-file limit (5 MiB).
+	ImageMaxBytes int64 = 5 << 20
+	// ImagePoolMaxBytes is the default total pool quota (1 GiB).
+	ImagePoolMaxBytes int64 = 1 << 30
+)
+
+var imageTypeExt = map[string]string{
+	"image/png":  ".png",
+	"image/jpeg": ".jpg",
+	"image/gif":  ".gif",
+	"image/webp": ".webp",
+}
+
+// sniffImageType recognises the allowed image types from magic bytes; the
+// client Content-Type header is never trusted.
+func sniffImageType(data []byte) (string, bool) {
+	switch {
+	case len(data) >= 8 && string(data[:8]) == "\x89PNG\r\n\x1a\n":
+		return "image/png", true
+	case len(data) >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff:
+		return "image/jpeg", true
+	case len(data) >= 6 && (string(data[:6]) == "GIF87a" || string(data[:6]) == "GIF89a"):
+		return "image/gif", true
+	case len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP":
+		return "image/webp", true
+	}
+	return "", false
+}
+
+func (a *App) imageMaxBytes() int64 {
+	if a.imageFileLimit > 0 {
+		return a.imageFileLimit
+	}
+	return ImageMaxBytes
+}
+
+func (a *App) imagePoolMaxBytes() int64 {
+	if a.imageTotalLimit > 0 {
+		return a.imageTotalLimit
+	}
+	return ImagePoolMaxBytes
+}
+
+// imageFilePath is the Hub-local content path; it is never exposed to clients.
+func (a *App) imageFilePath(sha256 string) string {
+	return filepath.Join(a.dataDir, "images", sha256[:2], sha256)
+}
+
+// imageURL is the download path stored in message references: absolute when
+// server.public_url is configured (the delivery envelope needs an absolute Hub
+// address), relative otherwise.
+func (a *App) imageURL(imageID string) string {
+	path := "/api/v1/images/" + imageID
+	if base := strings.TrimRight(strings.TrimSpace(a.publicURL), "/"); base != "" {
+		return base + path
+	}
+	return path
+}
+
+// ImageUploadLimit is the per-file size limit enforced by UploadImage (the
+// HTTP handler caps the request body with it).
+func (a *App) ImageUploadLimit() int64 { return a.imageMaxBytes() }
+
+func imageUploadResult(a *App, img shared.Image) shared.ImageUploadResult {
+	return shared.ImageUploadResult{
+		ID: img.ID, URL: a.imageURL(img.ID), SHA256: img.SHA256, Size: img.Size, ContentType: img.ContentType,
+	}
+}
+
+// UploadImage stores raw image bytes in the pool (sha256 dedupe) and returns the
+// reference the web client puts in message data. Limits are enforced before any
+// file is written, so a rejected upload leaves no residue.
+func (a *App) UploadImage(ctx context.Context, uploaderID string, data []byte) (shared.ImageUploadResult, error) {
+	// Serialize uploads so the quota check and the file/row write are one
+	// decision (the pool is a single-writer local resource).
+	a.imageMu.Lock()
+	defer a.imageMu.Unlock()
+	if len(data) == 0 {
+		return shared.ImageUploadResult{}, shared.BadArg("image body is empty")
+	}
+	if int64(len(data)) > a.imageMaxBytes() {
+		return shared.ImageUploadResult{}, shared.NewError(shared.CodePayloadTooLarge,
+			fmt.Sprintf("image is %d bytes, limit is %d", len(data), a.imageMaxBytes())).
+			WithHint("compress or resize the image before uploading")
+	}
+	contentType, ok := sniffImageType(data)
+	if !ok {
+		return shared.ImageUploadResult{}, shared.BadArg("unsupported image type").
+			WithHint("allowed types: png, jpeg, gif, webp")
+	}
+	sum := sha256.Sum256(data)
+	sha := hex.EncodeToString(sum[:])
+	if existing, found, err := a.store.GetImageBySHA(ctx, sha); err != nil {
+		return shared.ImageUploadResult{}, internal(err)
+	} else if found {
+		// The row wins; make sure its content file still exists (a manual
+		// deletion must not turn the dedupe hit into a broken download).
+		if _, serr := os.Stat(a.imageFilePath(sha)); serr != nil {
+			if werr := writeFileAtomic(a.imageFilePath(sha), data); werr != nil {
+				return shared.ImageUploadResult{}, internal(werr)
+			}
+		}
+		return imageUploadResult(a, existing), nil
+	}
+	used, err := a.store.ImagePoolBytes(ctx)
+	if err != nil {
+		return shared.ImageUploadResult{}, internal(err)
+	}
+	if used+int64(len(data)) > a.imagePoolMaxBytes() {
+		return shared.ImageUploadResult{}, shared.Conflict("image pool quota exceeded").
+			WithHint(fmt.Sprintf("pool holds %d of %d bytes; delete or shrink old images", used, a.imagePoolMaxBytes()))
+	}
+	path := a.imageFilePath(sha)
+	if err := writeFileAtomic(path, data); err != nil {
+		return shared.ImageUploadResult{}, internal(err)
+	}
+	img := shared.Image{
+		ID:          id.New("img"),
+		SHA256:      sha,
+		Size:        int64(len(data)),
+		ContentType: contentType,
+		CreatedBy:   uploaderID,
+		CreatedAt:   nowString(),
+	}
+	if err := a.store.InsertImage(ctx, img); err != nil {
+		if isUniqueViolation(err) {
+			// Concurrent identical upload: the other writer's row wins and the
+			// content-addressed file is shared.
+			if existing, found, gerr := a.store.GetImageBySHA(ctx, sha); gerr == nil && found {
+				return imageUploadResult(a, existing), nil
+			}
+		}
+		_ = os.Remove(path)
+		return shared.ImageUploadResult{}, internal(err)
+	}
+	return imageUploadResult(a, img), nil
+}
+
+// ImageForRead authorises a download and returns the row plus its Hub-local
+// file path. Boss and nodes (trusted infrastructure that runs agents) can read
+// any pool image; an agent can read images it uploaded or that a message in one
+// of its rooms references.
+func (a *App) ImageForRead(ctx context.Context, imageID, principalKind, principalID string) (shared.Image, string, error) {
+	img, found, err := a.store.GetImage(ctx, imageID)
+	if err != nil {
+		return shared.Image{}, "", internal(err)
+	}
+	if !found {
+		return shared.Image{}, "", mapNotFound("image not found")
+	}
+	switch principalKind {
+	case token.KindBoss, token.KindNode:
+		// Hub operator / node infrastructure: full read.
+	case token.KindAgent:
+		allowed := img.CreatedBy == principalID
+		if !allowed && img.RoomID != "" {
+			_, member, merr := a.store.GetRoomMemberByAgent(ctx, img.RoomID, principalID)
+			if merr != nil {
+				return shared.Image{}, "", internal(merr)
+			}
+			allowed = member
+		}
+		if !allowed {
+			return shared.Image{}, "", shared.Forbidden("agent is not a member of the image's room")
+		}
+	default:
+		return shared.Image{}, "", shared.Forbidden("token kind not allowed")
+	}
+	path := a.imageFilePath(img.SHA256)
+	if _, err := os.Stat(path); err != nil {
+		return shared.Image{}, "", internal(fmt.Errorf("image content missing for %s: %w", img.ID, err))
+	}
+	return img, path, nil
+}
+
+// normalizeMessageImages validates data.images against the pool and rewrites
+// each entry with the authoritative url/sha256/size/contentType. It returns the
+// referenced image ids so the caller can bind them to the new message.
+//
+// Choice for old data: compatibility read, no migration. Rows written before
+// the pool keep their base64 strings in data.images; this function only runs on
+// new writes, so old messages stay readable and are never rewritten.
+func (a *App) normalizeMessageImages(ctx context.Context, q ports.Queries, data json.RawMessage) (json.RawMessage, []string, error) {
+	if len(data) == 0 {
+		return data, nil, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, nil, shared.BadArg("message data must be a JSON object")
+	}
+	rawImages, ok := fields["images"]
+	if !ok {
+		return data, nil, nil
+	}
+	var entries []json.RawMessage
+	if err := json.Unmarshal(rawImages, &entries); err != nil {
+		return nil, nil, shared.BadArg("images must be an array")
+	}
+	refs := make([]shared.ImageRef, 0, len(entries))
+	ids := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		var probe struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(entry, &probe); err != nil || strings.TrimSpace(probe.ID) == "" {
+			return nil, nil, shared.BadArg("images entries must be objects with an id").
+				WithHint(`upload via POST /api/v1/images and send {"id":"img_..."}; legacy base64 images stay readable but cannot be sent again`)
+		}
+		img, found, err := q.GetImage(ctx, probe.ID)
+		if err != nil {
+			return nil, nil, internal(err)
+		}
+		if !found {
+			return nil, nil, mapNotFound("image not found: " + probe.ID)
+		}
+		refs = append(refs, shared.ImageRef{
+			ID: img.ID, URL: a.imageURL(img.ID), SHA256: img.SHA256, Size: img.Size, ContentType: img.ContentType,
+		})
+		ids = append(ids, img.ID)
+	}
+	encoded, err := json.Marshal(refs)
+	if err != nil {
+		return nil, nil, internal(err)
+	}
+	fields["images"] = encoded
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return nil, nil, internal(err)
+	}
+	return out, ids, nil
+}
+
+// bindImageReferences records the first message reference of each image (in the
+// same transaction as the message insert) so reads can check room membership.
+func (a *App) bindImageReferences(ctx context.Context, q ports.Queries, ids []string, roomID, messageID string) error {
+	for _, imageID := range ids {
+		if err := q.SetImageReference(ctx, imageID, roomID, messageID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// writeFileAtomic writes data to path (0700 dirs, 0600 file) via a temp file and
+// rename so a crash never leaves a torn image behind.
+func writeFileAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create image dir: %w", err)
+	}
+	tmp, err := os.CreateTemp(dir, ".upload-*")
+	if err != nil {
+		return fmt.Errorf("create image temp: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write image: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close image: %w", err)
+	}
+	if err := os.Chmod(tmpName, 0o600); err != nil {
+		return fmt.Errorf("chmod image: %w", err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return fmt.Errorf("rename image: %w", err)
+	}
+	return nil
+}

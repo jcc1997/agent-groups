@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { uploadImages } from '../api/images'
 import { readDraft, writeDraft } from '../lib/drafts'
 import type { ComposerToken, ComposerTokenSource } from '../lib/composerTokens'
 import {
@@ -174,6 +175,14 @@ const chatError = computed(() => {
   if (!id) return ''
   return rooms.roomError[id] || rooms.messagesError[id] || ''
 })
+// The room opens on its newest window; older history stays reachable instead
+// of being silently truncated (the store backfills forward from seq 0).
+const hasEarlierMessages = computed(() => (roomId.value ? rooms.hasEarlierMessages(roomId.value) : false))
+const loadingEarlier = computed(() => Boolean(roomId.value && rooms.loadingEarlier[roomId.value]))
+async function loadEarlierMessages(): Promise<void> {
+  const id = roomId.value
+  if (id) await rooms.loadEarlier(id)
+}
 
 async function loadRoomAndMessages(showSkeleton = true): Promise<void> {
   const id = roomId.value
@@ -181,7 +190,7 @@ async function loadRoomAndMessages(showSkeleton = true): Promise<void> {
   const seq = ++roomSeq
   if (showSkeleton) chatLoading.value = true
   try {
-    await Promise.allSettled([rooms.loadRoom(id), rooms.loadMessages(id, { limit: 100 })])
+    await Promise.allSettled([rooms.loadRoom(id), rooms.loadMessages(id)])
   } finally {
     if (seq === roomSeq) chatLoading.value = false
   }
@@ -346,19 +355,32 @@ function updateDraft(value: string): void {
 
 const sendError = ref('')
 
-async function send(payload: ComposerPayload): Promise<void> {
+async function send(payload: ComposerPayload): Promise<string | null> {
   const id = roomId.value
-  if (!id || closed.value) return
+  if (!id || closed.value) return '房间不可用。'
   const text = payload.text.trim()
-  if (!text) return
+  if (!text && !payload.images.length) return '消息不能为空。'
   sendError.value = ''
+  let images = undefined as Awaited<ReturnType<typeof uploadImages>>['images'] | undefined
+  if (payload.images.length) {
+    const uploaded = await uploadImages(payload.images)
+    if (uploaded.error) {
+      sendError.value = uploaded.error
+      return uploaded.error
+    }
+    images = uploaded.images
+  }
   const mentions = (payload.mentions || []).filter((agentId) => agentId && agentId !== 'boss')
-  const result = await rooms.sendText(id, text, mentions.length ? { mentions } : {})
+  const options: { mentions?: string[]; images?: typeof images } = {}
+  if (mentions.length) options.mentions = mentions
+  if (images?.length) options.images = images
+  const result = await rooms.sendText(id, text, options)
   if (result) {
     sendError.value = result
-    return
+    return result
   }
   draft.value = ''
+  return null
 }
 
 async function retrySend(localId: string): Promise<void> {
@@ -695,6 +717,9 @@ onMounted(() => {
               :skill-options="skillOptions"
               :on-retry-send="retrySend"
               :send-error="sendError"
+              :has-earlier="hasEarlierMessages"
+              :loading-earlier="loadingEarlier"
+              :on-load-earlier="loadEarlierMessages"
             />
           </div>
         </div>
