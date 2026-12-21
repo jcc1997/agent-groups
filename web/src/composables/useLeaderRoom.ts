@@ -120,6 +120,19 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   const messages = computed<LeaderMessage[]>(() => directMessageViews.value.top)
   const currentMessages = computed<LeaderMessage[]>(() => messages.value)
 
+  // Older history is not silently dropped when the room opens on its newest
+  // window: the view can offer an explicit "load earlier" action.
+  const hasEarlierMessages = computed(() =>
+    directRoomId.value ? rooms.hasEarlierMessages(directRoomId.value) : false,
+  )
+  const loadingEarlier = computed(() =>
+    Boolean(directRoomId.value && rooms.loadingEarlier[directRoomId.value]),
+  )
+  async function loadEarlierMessages(): Promise<void> {
+    const roomId = directRoomId.value
+    if (roomId) await rooms.loadEarlier(roomId)
+  }
+
   /* ------------------------------- drafts -------------------------------- */
 
   const directKey = computed(() => (leaderId.value ? `${leaderId.value}:direct` : ''))
@@ -249,7 +262,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
       if (directId) {
         if (!rooms.roomsById[directId] || loadOptions.force) await rooms.loadRoom(directId)
         if (seq !== loadSeq) return
-        await rooms.loadMessages(directId, { limit: 100 })
+        await rooms.loadMessages(directId)
         if (seq !== loadSeq) return
       }
       // GET messages marks the room read for the boss cursor; refresh the
@@ -461,7 +474,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     }
     ui.toast('已暂缓会议请求', 'info')
     const rid = currentRoomId.value
-    if (rid) await rooms.loadMessages(rid, { limit: 100 })
+    if (rid) await rooms.loadMessages(rid)
   }
 
   /* ------------------------------ unreplied ------------------------------ */
@@ -514,6 +527,9 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     currentRoom,
     messages,
     currentMessages,
+    hasEarlierMessages,
+    loadingEarlier,
+    loadEarlierMessages,
     threadTarget,
     startThread,
     cancelThread,
@@ -603,6 +619,18 @@ export function useBossRoom() {
   })
   const messages = computed<LeaderMessage[]>(() => messageViewsComputed.value.top)
 
+  // Same explicit backfill affordance as the leader room.
+  const hasEarlierMessages = computed(() =>
+    bossRoomId.value ? rooms.hasEarlierMessages(bossRoomId.value) : false,
+  )
+  const loadingEarlier = computed(() =>
+    Boolean(bossRoomId.value && rooms.loadingEarlier[bossRoomId.value]),
+  )
+  async function loadEarlierMessages(): Promise<void> {
+    const roomId = bossRoomId.value
+    if (roomId) await rooms.loadEarlier(roomId)
+  }
+
   async function load(loadOptions: { force?: boolean } = {}): Promise<void> {
     loading.value = true
     error.value = ''
@@ -618,7 +646,7 @@ export function useBossRoom() {
         return
       }
       await rooms.loadRoom(rid)
-      await rooms.loadMessages(rid, { limit: 100 })
+      await rooms.loadMessages(rid)
       if (rooms.roomError[rid] && !rooms.messagesError[rid]) error.value = rooms.roomError[rid]
       if (rooms.messagesError[rid]) error.value = rooms.messagesError[rid]
       // Reading the room advances the boss read cursor; refresh unread counts.
@@ -704,6 +732,9 @@ export function useBossRoom() {
     bossRoomId,
     messages,
     rawMessages,
+    hasEarlierMessages,
+    loadingEarlier,
+    loadEarlierMessages,
     loading,
     initialised,
     error,

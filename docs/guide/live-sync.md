@@ -14,12 +14,12 @@
 
 - PR 已合并、新 Hub 二进制已部署（固定层 prompt-v8 需新二进制；无新二进制时 `prompt-preview` 仍是 prompt-v7）。
 - 在干净的主干检出上执行（`git status --short` 只应有未跟踪的 `web/node_modules`）；记录 `git rev-parse HEAD`（下文 `<SHA>`）。
-- 设置环境（**不要**把 token 写进 shell 历史/文件）：
+- 设置环境（**不要**把 token 写进 shell 历史/文件）。**platform skills 同步已改为平台内操作（§2），不需要 boss token**；只有可选的只读漂移检查（§1）与 Playbook 段落（§3 的 `kb_write` 走 MCP）需要时，才由环境注入：
 
 ```bash
 export AG_HUB_URL="https://43-153-79-19.sslip.io"
-# AG_BOSS_TOKEN 由环境注入（boss token）；不要 echo、不要写脚本
-: "${AG_BOSS_TOKEN:?set AG_BOSS_TOKEN in the environment}"
+# 仅 §1 的 livecheck check 需要 boss token；由环境注入，不要 echo、不要写脚本
+# export AG_BOSS_TOKEN=...（不要在这里明文赋值）
 ```
 
 - 先备份（只读备份；时间戳自行记录）：
@@ -43,29 +43,23 @@ go run ./scripts/livecheck check
 ssh cloud "sqlite3 'file:/var/lib/agent-groups/hub.db?mode=ro' \"SELECT count(*) FROM audit_log WHERE action='skill.publish';\""
 ```
 
-## 2. 同步 platform skills（PATCH；会触达线上）
+## 2. 同步 platform skills（平台内操作；不需要 boss token）
 
-脚本只发送 `PATCH /api/v1/skills/{id}` `{"body":"<repo body>"}`（body 不含 H1，和 Hub 现有 body 一致；不改 name/enabled/defaultSelected）。由平台自己的 `createdByKind=platform` 更新路径自动发布：**只热更 idle 的选中 agent；running/starting/stalled 记 `deferred` 不打断**。
+canonical body 就是二进制内嵌的 `internal/domain/agents/skills/*.md`，不读外部仓库、不需要 PATCH 请求。由 **Secretary** 通过 MCP 调用 `platform_skills_resync`：
 
-```bash
-# 2a. 先看计划（不发送任何写请求）
-go run ./scripts/livecheck sync-skills
+- 先 dry run：`{"dryRun": true}` → 只报告 `updated`，不写库、不发审计。
+- 再执行：`{}` → 只更新 live body 与内嵌 canonical 不一致的 platform skill；全等时**不写任何表**。
+- 返回：`{dryRun, checked, updated[], unchanged[], deferred[], failed[], warnings[]}`；幂等，可重复调用。
+- 更新走既有 `createdByKind=platform` 发布路径：**只热更 idle 的选中 agent；running/starting/stalled 记 `deferred` 不打断**；stopped/error/created 不自动启动；archived 跳过。`deferred` 是安全预期，不是失败。
+- `failed` 表示内嵌 skill 在 live 库缺失、非 platform 所有或更新失败；操作**只更新不创建**，缺失项仍按 `docs/collaboration.md` §4 的 platform skill 创建流程人工处理。
 
-# 2b. 显式确认后执行（lead-only；会 PATCH 每个 drifted skill）
-go run ./scripts/livecheck sync-skills --apply
-```
-
-预期输出：每个 drift 一行 `PLAN PATCH /api/v1/skills/<id> ...` → `PATCHED <id> body_sha256=<sha> updated_at=...` → `RESULT: OK — all selected skill bodies now match the repo`。
-若某 skill 报 `live skill missing`，脚本不会创建它（PATCH 不能新建）：按 `docs/collaboration.md` §4 的 platform skill 创建/发布流程人工处理后在重跑。
-可选 `--skill id1,id2` 限制范围；默认全部 repo 内置 skill。
-
-**验收审计（必须核对）**——每个有效 PATCH 应写一条 `skill.publish` 审计（基线 0；本轮应有 N 条，N = 本次 drifted skill 数）：
+审计：每个有效更新保留 `skill.update` + `skill.publish`（detail 的 `changed` 含 `body`、并有 `eligibleAgents`/`hotReloaded`/`deferred`/`skippedArchived`/`failed`/`warnings`），并写一条汇总 `skill.resync`（actor、updated/unchanged/deferred/failed 计数）。
 
 ```bash
-ssh cloud "sqlite3 'file:/var/lib/agent-groups/hub.db?mode=ro' \"SELECT id,created_at,action,target,substr(detail,1,500) FROM audit_log WHERE action IN ('skill.publish','skill.update') ORDER BY id DESC LIMIT 20;\""
+ssh cloud "sqlite3 'file:/var/lib/agent-groups/hub.db?mode=ro' \"SELECT id,created_at,action,target,substr(detail,1,500) FROM audit_log WHERE action IN ('skill.resync','skill.publish','skill.update') ORDER BY id DESC LIMIT 20;\""
 ```
 
-`skill.publish` detail 应含 `skillId` / `changed`（含 `body`）/ `eligibleAgents` / `hotReloaded` / `deferred` / `skippedArchived` / `failed` / `warnings`；`deferred` 是安全预期（不打断 running）；若某 idle 选中 agent 失败会记 `failed`/`warnings` 但不回滚保存。
+`scripts/livecheck` 的 `sync-skills --apply` 不再是线上同步入口；它的 `check` / `playbook-payload` 仍可用于只读校验与 §3。
 
 ## 3. 同步项目知识 Playbook（lead 的 `kb_write`，一次）
 
@@ -108,8 +102,8 @@ echo "exit=$?"      # 必须为 0，最后一行 RESULT: OK
 
 | drift 行 | 处理 |
 |---|---|
-| `SKILL x DRIFT body differs` | `sync-skills` dry-run 后 `--apply` → §2 审计 |
-| `SKILL x DRIFT live skill missing` | 需按 platform skill 创建流程新建；PATCH 无法创建（脚本会拒绝 apply） |
+| `SKILL x DRIFT body differs` | Secretary 调 `platform_skills_resync`（先 `dryRun`）→ §2 审计 |
+| `SKILL x DRIFT live skill missing` | 平台操作只更新不创建：按 §2 / collaboration §4 的 platform skill 创建流程新建后重跑 |
 | `PLAYBOOK DRIFT ... provenance=false` | §3 payload + `kb_write`（旧版无 provenance 正常） |
 | `PLAYBOOK DRIFT ... source_sha256 does not match` | repo Playbook 改过但线上还是旧 hash：重跑 §3 |
 | `ANCHOR ... prompt ... got=prompt-v7 want=prompt-v8` | 未部署新 Hub 或 docs 未更新；先 deploy / 修 docs |

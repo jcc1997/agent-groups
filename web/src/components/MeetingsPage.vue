@@ -107,7 +107,7 @@ function ensureOpenPreviews(): void {
     // red dot. Keep the dot; the tile shows "N 条未读" instead of a preview.
     if (unreadOf(meeting) > 0) continue
     previewRequested.add(roomId)
-    if (!rooms.messagesOf(roomId).length) void rooms.loadMessages(roomId, { limit: 100 })
+    if (!rooms.messagesOf(roomId).length) void rooms.loadMessages(roomId)
   }
 }
 
