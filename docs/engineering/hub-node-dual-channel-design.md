@@ -191,7 +191,7 @@ sequenceDiagram
 - 合并树（`2c818e1`）：`go test ./internal/app ./internal/nodewire ./internal/node ./internal/hub -count=1` 全 PASS（app 57.728s / nodewire 1.985s / node 17.526s / hub 17.820s）。app 全量在多次运行中一次出现过已知时序 flake `TestM66RevokeNodeReconcile`（`cursor advanced by cancelled delivery: 0 → 1`），基线 `1c50323` 同样可复现（约 2–3/20 次），重跑通过，不属 P1 改动引入。
 
 **偏差与未完成（诚实记录）**：
-- F2：schema v10 新增可空列 `deliveries.failure_class`（部署时自动迁移，迁移前有本地 `.bak` 快照）；旧 `failed` 行该列为 NULL，不能直接 requeue。重试预算目前是代码默认 + Deps 注入，未进 `config.toml`。Boss 的 HTTP 入口未加；目前 Secretary 可通过 MCP `delivery_requeue`。
+- F2：schema v10 同一迁移新增可空列 `deliveries.failure_class` 与 `deliveries.requeued_at`（部署时自动迁移，迁移前有本地 `.bak` 快照）；旧 `failed` 行 `failure_class` 为 NULL，不能直接 requeue，旧行 `requeued_at` 为 NULL 时年龄预算回退 `created_at`；重投按原始 `max(created_at, requeued_at)` 计算有界预算，且重投前校验 Node 检查点（projection 缺失/seq≤lastApplied 拒绝），replay 仅对 attempts>0 或 dispatched 行按 lastAppliedSeq 结算。重试预算目前是代码默认 + Deps 注入，未进 `config.toml`。Boss 的 HTTP 入口未加；目前 Secretary 可通过 MCP `delivery_requeue`。
 - P1 Web UI：Agent 视图/API 已带 `health`（回程/去程/overall/reason/since/最近证据时间），但 **Web UI 健康标签未做**，仅 API JSON 字段。
 - P1 Reconciler 限次：每 agent 每小时 3 次恢复动作 + 退避；配额耗尽时只停止动作并记录日志/审计，**不写 `status=error`**（避免把“暂时没恢复”误报成终态，留待后续）。
 - P1 可观测：`eventSeq` 已随心跳摘要上报并记录，但**断档尚未触发按需 `node.agent.snapshot`**（仅记录/可观测，留待后续）。

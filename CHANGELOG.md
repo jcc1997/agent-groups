@@ -7,7 +7,7 @@
 ### 投递完成性与错误分类（F2，I1–I4 + C 源头分类）
 
 - **源头错误分类（C）**：可重试 `TURN_TIMEOUT` → `stalled`；连续 3 次才升级 `error`（带 `TURN_TIMEOUT_ESCALATED`）；不可重试仍 `error`。
-- **I1 + I4**：`deliveries.failure_class`（`abandoned` / `deferred`）区分死信与可延迟失败；按类重试预算（回压 20 次/10m，传输 60 次/24h）；预算耗尽写 dead-letter notice + 审计；Secretary 新增 MCP 工具 `delivery_requeue`，按原行 id/seq 手动重投并重置预算。
+- **I1 + I4**：`deliveries.failure_class`（`abandoned` / `deferred`）区分死信与可延迟失败；`deliveries.requeued_at` 记录最近一次手动重投，年龄预算按 `max(created_at, requeued_at)`（旧行 NULL 兼容 created_at）；按类重试预算（回压 20 次/10m，传输 60 次/24h）；预算耗尽写 dead-letter notice + 审计；Secretary 新增 MCP 工具 `delivery_requeue`，按原行 id/seq 手动重投并重置预算。重投前校验 Node 检查点 projection（缺失/seq≤lastApplied 返回 CONFLICT、原死信零副作用保留，hint 新发消息）；replay 仅对确有发送尝试证据（attempts>0 或 dispatched/sent）的行按 lastAppliedSeq 结算，requeued 且 attempts=0 的旧 seq 不会假 applied，直接 dead-letter 保留原因。
 - **I2**：新增 `room:<id>:resolved` 连续已解决前缀（复用现有 cursors scope，无新表/列）；`room_say` 发言闸取 `max(cursor, resolved)`，不跨 pending/dispatched；审计 `cursor.resolved_advanced`。
 - **I3**：窄口 `error→idle` 恢复（正向证据 + Node active + 无在途 + 可重试超时 + 每小时 3 次，从审计计数、重启有效），不改全局状态机。
 - **适配器超时分类统一**：claude/codex/pi 的 `TURN_TIMEOUT` error 事件标 `retryable:true`（`adapterutil.RetryableErrorEvent`，opencode 原有已带）；codex 加 per-turn guard，一个超时回合只发一次 `TURN_TIMEOUT`（新回合可再次触发），避免 supervisor 连续阈值被重复计数。
@@ -21,7 +21,7 @@
 
 ### 发布注意（含 Mellow Lucy review 要求）
 
-- **schema v10 迁移**：新增可空列 `deliveries.failure_class`（`internal/infra/sqlite/schema_v10.sql`，启动时随 migration 自动应用，迁移前有本地 `hub.db.bak` 快照）。旧版本写下的 `failed` 行该列为 NULL，**不能直接 `delivery_requeue`**；回滚到旧二进制前需备份并按迁移回滚注意处理（旧代码不读该列但 DB `user_version=10` 会被旧版本拒绝打开，需回滚 DB 快照）。
+- **schema v10 迁移**：同一 v10 迁移新增两个可空列 `deliveries.failure_class` 与 `deliveries.requeued_at`（`internal/infra/sqlite/schema_v10.sql`，启动时随 migration 自动应用，迁移前有本地 `hub.db.bak` 快照）。旧版本写下的 `failed` 行 `failure_class` 为 NULL，**不能直接 `delivery_requeue`**；旧行 `requeued_at` 为 NULL 时年龄预算回退 `created_at`。回滚到旧二进制前需备份并按迁移回滚注意处理（旧代码不读新列但 DB `user_version=10` 会被旧版本拒绝打开，需回滚 DB 快照）。
 - **MCP 工具面 69 → 70**：新增 Secretary 专用 `delivery_requeue`（F2 dead-letter 手动重投）；工具面计数与相关测试已按 70 对齐。
 - **重试预算**：F2 重试预算目前是代码默认 + Deps 注入，**未进 `config.toml`**（回压 20 次/10m，传输 60 次/24h）；调参需改代码/注入，不是配置项。
 - **协议兼容与旧 Node 回退**：P1 新字段全部可选/omitempty，`ProtocolVersion` 保持 1；旧 Node（无 epoch/无摘要）连新 Hub：epoch fence 放行、心跳照常刷新 LastSeenAt、健康投影显示 `unknown/legacy_node_no_digest`、reconciler 不发 ping 不误报；新 Node 连旧 Hub 时旧 Hub 忽略新字段。健康投影与 reconciler 状态均为内存派生，不新增表/列，Hub 重启由 `node.hello`/心跳重建。

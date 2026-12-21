@@ -9,8 +9,9 @@ import (
 	"agent-groups/internal/domain/shared"
 )
 
-// F2 I1/I4 storage contract: failure classification and manual requeue keep
-// the original row id/seq/message_ids and reset the retry budget
+// F2 I1/I4 storage contract (schema v10: failure_class + requeued_at):
+// failure classification and manual requeue keep the original row
+// id/seq/message_ids/created_at, stamp requeued_at and reset the retry budget
 // (req_20261220T034101_2ece041d).
 func TestDeliveryFailureClassAndRequeue(t *testing.T) {
 	db, err := Open(filepath.Join(t.TempDir(), "hub.db"))
