@@ -96,7 +96,7 @@ func init() {
 		},
 		"required":["summary"],
 		"additionalProperties":false}`, toolAcceptanceSubmit)
-	registerTool("acceptance_withdraw", "撤回自己提交的待验收卡（仅提交该验收的 leader；房间关闭、需求回到可继续状态，卡状态 withdrawn；写 acceptance.withdraw 审计）。", `{
+	registerTool("acceptance_withdraw", "关闭自己提交的待验收验收（撤回=关闭；仅提交该验收的 leader；关联非终态需求回到可继续状态，卡状态显示已关闭/内部 withdrawn；写 acceptance.withdraw 审计；关闭后再次 acceptance_submit 会新开一张验收卡）。", `{
 		"type":"object",
 		"properties":{"acceptanceId":{"type":"string","description":"验收卡 / acceptance id（acceptance_submit 返回的 acceptanceId）"}},
 		"required":["acceptanceId"],

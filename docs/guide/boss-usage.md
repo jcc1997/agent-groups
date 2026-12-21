@@ -76,8 +76,8 @@ leader 需要你做决定时，会在 Leader 房间发**消息卡**；**同一 l
    - 原因必填；可选填替代需求 ID（须同项目）——例如旧图片池验收由新需求替代时填写新需求 ID；
    - 旧验收记为 `superseded`，验收房间关闭；旧需求关闭为 `cancelled`（若已是终态则保持；同一需求仍有其它待验收卡时——无论是否填写替代需求 ID——先保持 `accepting`，直至最后一张收尾）；新需求不改动；
    - 只标替代、不填替代需求 ID 时，同样收尾旧卡与旧需求；
-6. **撤回**（leader 专用 MCP `acceptance_withdraw {acceptanceId}`）：仅提交该验收的 leader 可撤回自己的 `submitted` 卡；旧验收记为 `withdrawn`、房间关闭，非终态需求回到 `open`/`accepting`（终态需求保持终态与 `closedAt`）；其他 leader、niuma、secretary 不可代撤；
-7. 不自动裁决旧卡：历史遗留的归档 leader 卡、重复卡、已被新需求取代的卡都由上述操作显式收尾；待验收清单与卡片路径不需要手工 SQL；通过/打回/替代/撤回都会写审计并可回查；
+6. **撤回（=关闭；卡片显示「已关闭」）**（leader 专用 MCP `acceptance_withdraw {acceptanceId}`）：仅提交该验收的 leader 可关闭自己的 `submitted` 卡；旧验收记为 `withdrawn`、房间关闭，非终态需求回到 `open`/`accepting`（终态需求保持终态与 `closedAt`）；其他 leader、niuma、secretary 不可代为关闭；关闭后再次提交会新开一张验收卡（新 message/acceptance id、`round` 递增，不复用已关闭旧卡）；
+7. 不自动裁决旧卡：历史遗留的归档 leader 卡、重复卡、已被新需求取代的卡都由上述操作显式收尾；待验收清单与卡片路径不需要手工 SQL；通过/打回/替代/撤回（关闭）都会写审计并可回查；
 8. 观察与核对（Boss 只读 API）：
    - `GET /api/v1/acceptances?status=submitted`（也可 `accepted|rejected|withdrawn|superseded`，或 `requirementId=<id>` 过滤；返回 `acceptances[]` 含 `flags`、`ageHours`、`submittedAt`、`resolvedAt`、`evidence/urls/images/prs/shas/checks`）；
    - `GET /api/v1/acceptances/{id}/audits` 返回该验收的审计轨迹（新→旧）：`acceptance.submit`、`decision`（直接通过写 `outcome:"accepted"`、`decision:"approved"`；打回/旧房间裁决写 `rejected`）、`acceptance.withdraw`、`acceptance.supersede`；`detail` 含 `acceptanceId`、`requirementId`、`round`、`reason`，`acceptance.supersede` 另含 `supersededBy`；`actorId` 为 boss 或 secretary（secretary 行带 `delegatedBy: boss`）或 leader；

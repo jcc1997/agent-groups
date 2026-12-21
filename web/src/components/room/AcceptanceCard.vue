@@ -119,7 +119,7 @@ const statusLabel = computed(() => {
   if (props.decision?.status === 'failed') return '裁决发送失败'
   if (status.value === 'approved') return '已通过'
   if (status.value === 'rejected') return '已打回'
-  if (status.value === 'withdrawn') return '已撤回'
+  if (status.value === 'withdrawn') return '已关闭'
   if (status.value === 'superseded') return '已替代'
   return '等待你验收'
 })
@@ -133,7 +133,7 @@ const pending = computed(() => status.value === 'pending' && !props.readonly)
 const resultLabel = computed(() => {
   if (status.value === 'approved') return '已通过'
   if (status.value === 'rejected') return '已打回'
-  if (status.value === 'withdrawn') return '已撤回'
+  if (status.value === 'withdrawn') return '已关闭'
   if (status.value === 'superseded') return '已替代'
   return ''
 })

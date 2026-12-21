@@ -422,7 +422,7 @@ func toolAcceptanceSupersede(ctx context.Context, a *App, agentID string, raw js
 	if agent.Role != shared.RoleSecretary {
 		denied := shared.ForbiddenTool("acceptance_supersede is only allowed for secretary")
 		if agent.Role == shared.RoleLeader {
-			denied = denied.WithHint("leaders can withdraw their own pending card with acceptance_withdraw; ask boss/secretary to supersede")
+			denied = denied.WithHint("leaders can close their own pending card with acceptance_withdraw; ask boss/secretary to supersede")
 		}
 		return nil, denied
 	}

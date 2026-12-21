@@ -791,6 +791,82 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 	}
 }
 
+// A closed (withdrawn) acceptance is final history: the next submission for the
+// same requirement set opens a NEW card (new message/acceptance id, round+1)
+// and never reopens the closed one (Boss 2026-12-21: 撤回 = 关闭).
+func TestAcceptanceSubmitAfterWithdrawOpensNewCard(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	leaderID, _, _ := env.createLeader("关闭后重开 leader")
+	projectID := closureProject(t, env, leaderID, "关闭后重开项目")
+	reqID := closureRequirement(t, env, leaderID, projectID, "关闭后重开需求")
+
+	first := closureSubmit(t, env, leaderID, reqID, "第一轮：先关闭", "go test ./...", "feat/reopen", []string{"commit:aaaaaaa"})
+	if first.Round != 1 {
+		t.Fatalf("first round = %d, want 1", first.Round)
+	}
+	if _, err := env.callTool(leaderID, "acceptance_withdraw", map[string]any{"acceptanceId": first.AcceptanceID}); err != nil {
+		t.Fatalf("acceptance_withdraw: %v", err)
+	}
+	closed := closureAcceptanceState(t, env, first.AcceptanceID)
+	if closed.Status != shared.AcceptanceWithdrawn || closed.ResolvedAt == "" {
+		t.Fatalf("closed acceptance = %+v", closed)
+	}
+	if got := closureCardStatus(t, env, first.RoomID, first.AcceptanceID); got != shared.CardWithdrawn {
+		t.Fatalf("closed card status = %q, want withdrawn", got)
+	}
+	if req := closureRequirementState(t, env, reqID); req.Status != shared.RequirementOpen {
+		t.Fatalf("requirement after close = %+v, want open", req)
+	}
+
+	second := closureSubmit(t, env, leaderID, reqID, "第二轮：关闭后重开", "go test ./...", "feat/reopen", []string{"commit:bbbbbbb"})
+	if second.AcceptanceID == first.AcceptanceID || second.MessageID == first.MessageID {
+		t.Fatalf("resubmit after close reused the closed card: first=%+v second=%+v", first, second)
+	}
+	if second.Round != first.Round+1 {
+		t.Fatalf("resubmit round = %d, want %d", second.Round, first.Round+1)
+	}
+	if got := closureAcceptanceState(t, env, second.AcceptanceID).Status; got != shared.AcceptanceSubmitted {
+		t.Fatalf("new acceptance status = %q, want submitted", got)
+	}
+	if got := closureCardStatus(t, env, second.RoomID, second.AcceptanceID); got != shared.CardPending {
+		t.Fatalf("new card status = %q, want pending", got)
+	}
+	// The closed card stays closed history: its row and its message projection
+	// are not rewritten by the new submission.
+	if got := closureAcceptanceState(t, env, first.AcceptanceID).Status; got != shared.AcceptanceWithdrawn {
+		t.Fatalf("old card after resubmit = %q, want withdrawn", got)
+	}
+	if got := closureCardStatus(t, env, first.RoomID, first.AcceptanceID); got != shared.CardWithdrawn {
+		t.Fatalf("old card projection after resubmit = %q, want withdrawn", got)
+	}
+	page, err := env.app.ListMessagesPage(ctx, first.RoomID, "", 0, 100)
+	if err != nil {
+		t.Fatalf("ListMessagesPage: %v", err)
+	}
+	cards := map[string]bool{}
+	for _, msg := range page.Messages {
+		if msg.Kind == shared.MessageAcceptance {
+			cards[msg.ID] = true
+		}
+	}
+	if !cards[first.AcceptanceID] || !cards[second.AcceptanceID] || len(cards) != 2 {
+		t.Fatalf("acceptance messages = %v, want both cards", cards)
+	}
+	// Each card carries its own submit audit: the closed card was not updated
+	// in place for round 2.
+	if got := len(closureAuditsByAction(t, env, first.AcceptanceID, "acceptance.submit")); got != 1 {
+		t.Fatalf("old card submit audits = %d, want 1", got)
+	}
+	if got := len(closureAuditsByAction(t, env, second.AcceptanceID, "acceptance.submit")); got != 1 {
+		t.Fatalf("new card submit audits = %d, want 1", got)
+	}
+	req := closureRequirementState(t, env, reqID)
+	if req.Status != shared.RequirementAccepting || req.AcceptanceRound != second.Round {
+		t.Fatalf("requirement after reopen = %+v, want accepting round %d", req, second.Round)
+	}
+}
+
 // ----- B1/B2 regressions: terminal requirements are never resurrected and a
 // pending peer card keeps a non-terminal requirement accepting even when
 // supersede names a replacement requirement. -----

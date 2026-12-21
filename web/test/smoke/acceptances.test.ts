@@ -365,7 +365,7 @@ describe('H1 acceptance queue (Boss 待验收)', () => {
     }
     const withdrawn = mount(AcceptanceCard, { props: { card: { ...base, status: 'withdrawn' } } })
     expect(withdrawn.attributes('data-status')).toBe('withdrawn')
-    expect(withdrawn.text()).toContain('已撤回')
+    expect(withdrawn.text()).toContain('已关闭')
     expect(withdrawn.find('[data-testid="acceptance-accept"]').exists()).toBe(false)
     const superseded = mount(AcceptanceCard, { props: { card: { ...base, status: 'superseded' } } })
     expect(superseded.attributes('data-status')).toBe('superseded')

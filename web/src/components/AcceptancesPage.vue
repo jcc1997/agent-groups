@@ -260,7 +260,7 @@ async function submitSupersede(): Promise<void> {
     <EmptyState
       v-else-if="loaded && !error && items.length === 0"
       title="没有待验收的卡片"
-      description="leader 提交验收后会出现在这里；已通过 / 打回 / 撤回 / 替代的卡片不再列出。"
+      description="leader 提交验收后会出现在这里；已通过 / 打回 / 关闭 / 替代的卡片不再列出。"
     />
 
     <div v-else-if="items.length" class="acceptance-queue" data-testid="acceptance-queue">
