@@ -121,7 +121,7 @@ const run = async () => {
     howVerified: '点开 /acceptances，对 pending 验收卡点「通过」或「打回」（可填备注/原因），然后打开 Smart Peter 的 leader 房间，看到 Boss 身份的验收结果卡片出现在对话流，并显示备注或打回原因。',
     evidence: [
       'PR:https://github.com/jcc1997/agent-groups/pull/56',
-      'commit:0770d46',
+      'commit:b708ddc',
     ],
     knownLimits: 'showcase 数据为隔离 mock；卡片为 best-effort。',
   });
