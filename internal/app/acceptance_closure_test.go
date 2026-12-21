@@ -533,6 +533,14 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 	if dup3.Round != 3 {
 		t.Fatalf("resubmit after reject round = %d, want 3", dup3.Round)
 	}
+	// The rejected card is reused for the next round: same message/acceptance id,
+	// no second card in the room, and the card is pending again.
+	if dup3.AcceptanceID != dup1.AcceptanceID || dup3.MessageID != dup1.MessageID {
+		t.Fatalf("resubmit after reject = %+v, want the rejected card %s reused", dup3, dup1.AcceptanceID)
+	}
+	if got := closureCardStatus(t, env, dup1.RoomID, dup1.AcceptanceID); got != shared.CardPending {
+		t.Fatalf("reused card status = %q, want pending", got)
+	}
 
 	// --- withdraw: leader-only, own card only, replay idempotent ---
 	reqWithdraw := closureRequirement(t, env, leaderA, projectID, "撤回路径")
@@ -1290,8 +1298,11 @@ func TestBossCancelRequirementFinalizesPendingAcceptances(t *testing.T) {
 	if _, err := env.app.BossRejectAcceptance(ctx, already.AcceptanceID, shared.AcceptanceRejectInput{Reason: "先打回"}); err != nil {
 		t.Fatalf("reject before cancel: %v", err)
 	}
-	// A new card after the rejection (the updatable card was resolved).
-	pending := closureSubmit(t, env, leaderID, reqID, "待收尾卡", "go test ./...", "feat/cancel", []string{"commit:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"})
+	// A pending peer card: resubmitting the same requirement set would reuse the
+	// rejected card above, so link a second requirement to keep a separate
+	// pending card (and the rejected card resolved) for the cancel.
+	reqPeer := closureRequirement(t, env, leaderID, projectID, "取消收尾同伴")
+	pending := closureSubmitPeer(t, env, leaderID, reqID, reqPeer, "待收尾卡")
 
 	cancelled, err := env.app.BossCancelRequirement(ctx, reqID, "需求作废")
 	if err != nil {
