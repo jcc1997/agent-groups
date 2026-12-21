@@ -376,3 +376,71 @@ func TestAcceptanceOutcomePathsClearBossUnread(t *testing.T) {
 		t.Fatalf("acceptance room unreadCount after read-only close = %d, want 0", got)
 	}
 }
+
+// LEAD-08 terminal guard: a submitted card left over on an already terminal
+// requirement (closed or cancelled) is refused, never resurrects the
+// requirement or rewrites closedAt, and is closed as superseded instead of
+// staying pending forever.
+func TestBossApproveAcceptanceTerminalRequirementRefused(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	leaderID, _, _ := env.createLeader("H4 终态守卫 leader")
+	projectID := closureProject(t, env, leaderID, "H4 终态守卫项目")
+
+	for _, status := range []string{shared.RequirementClosed, shared.RequirementCancelled} {
+		status := status
+		t.Run(status, func(t *testing.T) {
+			reqID := closureRequirement(t, env, leaderID, projectID, "终态守卫-"+status)
+			acc := closureSubmit(t, env, leaderID, reqID, "终态下残留卡", "go test ./...", "feat/h4-terminal",
+				[]string{"commit:cccccccccccccccccccccccccccccccccccccccc"})
+			closedAt := "2026-12-19T09:00:00Z"
+			if err := env.store.SetRequirementStatus(ctx, reqID, status, closedAt, nowString()); err != nil {
+				t.Fatalf("fixture set requirement %s: %v", status, err)
+			}
+
+			if _, err := env.app.BossApproveAcceptance(ctx, acc.AcceptanceID, shared.AcceptanceApproveInput{Note: "不该通过"}); err == nil {
+				t.Fatalf("approve on %s requirement succeeded", status)
+			} else if e, ok := shared.AsError(err); !ok || e.Code != shared.CodeConflict ||
+				e.Message != "requirement is already closed or accepted" || e.Hint == "" {
+				t.Fatalf("approve on %s requirement error = %v", status, err)
+			}
+
+			if req := closureRequirementState(t, env, reqID); req.Status != status || req.ClosedAt != closedAt {
+				t.Fatalf("refused approve changed terminal requirement: %+v, want %s closedAt=%s", req, status, closedAt)
+			}
+			if card := closureAcceptanceState(t, env, acc.AcceptanceID); card.Status != shared.AcceptanceSuperseded || card.ResolvedAt == "" {
+				t.Fatalf("leftover card after refused approve = %+v, want superseded", card)
+			}
+			if got := closureCardStatus(t, env, acc.RoomID, acc.AcceptanceID); got != shared.CardSuperseded {
+				t.Fatalf("card projection after refused approve = %q, want superseded", got)
+			}
+			if room := closureRoomState(t, env, acc.RoomID); room.Status != shared.RoomClosed {
+				t.Fatalf("acceptance room after refused approve = %+v, want closed", room)
+			}
+			supersedes := closureAuditsByAction(t, env, acc.AcceptanceID, "acceptance.supersede")
+			if len(supersedes) != 1 {
+				t.Fatalf("supersede audits = %d, want 1: %+v", len(supersedes), supersedes)
+			}
+			detail := closureDetail(t, supersedes[0])
+			if detail["auto"] != true || detail["source"] != "acceptance.approve" ||
+				detail["requirementStatus"] != status || detail["outcome"] != shared.AcceptanceSuperseded {
+				t.Fatalf("supersede audit detail = %#v", detail)
+			}
+			if decisions := closureAuditsByAction(t, env, acc.AcceptanceID, "decision"); len(decisions) != 0 {
+				t.Fatalf("refused approve wrote decision audits: %+v", decisions)
+			}
+
+			// Replay: the card is no longer submitted, so the guard is stable:
+			// no second supersede audit and no requirement write.
+			if _, err := env.app.BossApproveAcceptance(ctx, acc.AcceptanceID, shared.AcceptanceApproveInput{}); err == nil {
+				t.Fatalf("replayed approve succeeded")
+			}
+			if supersedes := closureAuditsByAction(t, env, acc.AcceptanceID, "acceptance.supersede"); len(supersedes) != 1 {
+				t.Fatalf("replay wrote extra supersede audits: %+v", supersedes)
+			}
+			if req := closureRequirementState(t, env, reqID); req.Status != status || req.ClosedAt != closedAt {
+				t.Fatalf("replay changed terminal requirement: %+v", req)
+			}
+		})
+	}
+}
