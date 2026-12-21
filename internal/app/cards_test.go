@@ -187,10 +187,15 @@ func TestM7NoticeAndAcceptanceCardProjection(t *testing.T) {
 	cardID := accOut["acceptanceId"].(string)
 
 	page := e.messagePage(accRoom)
-	if len(page.Messages) != 1 || page.Messages[0].Card == nil {
-		t.Fatalf("acceptance room messages = %+v", page.Messages)
+	var c *shared.Card
+	for _, m := range page.Messages {
+		if m.ID == cardID && m.Card != nil {
+			c = m.Card
+		}
 	}
-	c := page.Messages[0].Card
+	if c == nil {
+		t.Fatalf("acceptance card %s not projected in leader room messages = %+v", cardID, page.Messages)
+	}
 	if c.Kind != shared.CardAcceptance || c.Status != shared.CardPending || c.ID != cardID {
 		t.Fatalf("acceptance card = %+v", c)
 	}
@@ -226,8 +231,14 @@ func TestM7NoticeAndAcceptanceCardProjection(t *testing.T) {
 		t.Fatalf("boss decide reject acceptance: %v", err)
 	}
 	page = e.messagePage(accRoom)
-	if page.Messages[0].Card == nil || page.Messages[0].Card.Status != shared.CardRejected {
-		t.Fatalf("acceptance card after reject = %+v", page.Messages[0].Card)
+	var rejected *shared.Card
+	for _, m := range page.Messages {
+		if m.ID == cardID && m.Card != nil {
+			rejected = m.Card
+		}
+	}
+	if rejected == nil || rejected.Status != shared.CardRejected || rejected.Note != "请补充边界用例" {
+		t.Fatalf("acceptance card after reject = %+v", rejected)
 	}
 	evs := e.eventTypesSince(before)
 	if len(evs["message.updated"]) != 1 {

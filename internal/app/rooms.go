@@ -560,20 +560,25 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 			if _, cerr := a.convergeRequirementTasksTx(ctx, q, convReq, actor.ID, "acceptance", now); cerr != nil {
 				return cerr
 			}
-			if err := q.CloseRoom(ctx, roomID, now); err != nil {
-				return err
+			// Legacy acceptance rooms close on decision; a conversation-first
+			// acceptance card lives in the leader room, which must stay open
+			// (no close, no site rollback, no unread reset there).
+			if room.Kind == shared.RoomAcceptance {
+				if err := q.CloseRoom(ctx, roomID, now); err != nil {
+					return err
+				}
+				// Acceptance rooms are legacy-only; closing one must also mark it
+				// read for the Boss (secretary decisions included).
+				if err := a.markAcceptanceRoomReadTx(ctx, q, roomID, now); err != nil {
+					return err
+				}
+				roomClosed = true
+				rb, rerr := a.rollbackAcceptanceSitesTx(ctx, q, roomID, leaderID, actor.ID, msg.ID)
+				if rerr != nil {
+					return rerr
+				}
+				changes = append(changes, rb...)
 			}
-			// Acceptance rooms are legacy-only; closing one must also mark it
-			// read for the Boss (secretary decisions included).
-			if err := a.markAcceptanceRoomReadTx(ctx, q, roomID, now); err != nil {
-				return err
-			}
-			roomClosed = true
-			rb, rerr := a.rollbackAcceptanceSitesTx(ctx, q, roomID, leaderID, actor.ID, msg.ID)
-			if rerr != nil {
-				return rerr
-			}
-			changes = append(changes, rb...)
 		}
 		auditDetail := map[string]any{
 			"roomId": roomID, "decision": dd.Decision, "cardKind": card.Kind, "refMessageId": dd.RefMessageID,
@@ -662,10 +667,9 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 			}
 			a.writeAcceptanceKnowledge(ctx, project, requirement, acceptance, dd.Note)
 		}
-		// The decision closes the acceptance room; mirror it as a visible Boss
-		// result card (approved with note / rejected with reason) in the
-		// leader's own room.
-		a.postAcceptanceResultCard(ctx, acceptance.LeaderID, requirement, acceptance, dd.Decision, dd.Note)
+		// The decision message itself is the card's result source (status from
+		// the acceptance row, note/reason from the decision), so the card in
+		// the conversation stream updates in place - no second card.
 	}
 	return msg, nil
 }

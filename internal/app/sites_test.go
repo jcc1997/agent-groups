@@ -590,7 +590,7 @@ func TestM7AcceptanceDoesNotMoveSiteAndCloseRestoresLeaderRoom(t *testing.T) {
 		t.Fatalf("create requirement: %v", err)
 	}
 
-	// acceptance_submit: creates room/card/members, does NOT move any site.
+	// acceptance_submit: posts the card into the leader room, does NOT move any site.
 	before := e.app.Bus().LastID()
 	out, serr := e.callTool(leaderID, "acceptance_submit", map[string]any{
 		"requirementId": req.ID, "summary": "done", "howVerified": "go test", "evidence": []string{"cmd:go test ./..."}, "branch": "feat/x",
@@ -603,8 +603,8 @@ func TestM7AcceptanceDoesNotMoveSiteAndCloseRestoresLeaderRoom(t *testing.T) {
 	if got := e.siteRow(leaderID); got != leaderRoom {
 		t.Fatalf("acceptance_submit changed leader site to %s", got)
 	}
-	if got := e.siteRow(shared.BossMemberID); got == accRoom {
-		t.Fatalf("acceptance_submit moved boss site into acceptance room")
+	if got := e.siteRow(shared.BossMemberID); got == leaderRoom {
+		t.Fatalf("acceptance_submit moved boss site into the leader room")
 	}
 	// Room members: boss + leader + secretary; niuma never.
 	members, _ := e.store.RoomMembers(e.ctx, accRoom)
@@ -636,8 +636,8 @@ func TestM7AcceptanceDoesNotMoveSiteAndCloseRestoresLeaderRoom(t *testing.T) {
 		t.Fatalf("leader site = %s, want %s", got, accRoom)
 	}
 
-	// Approve: closes room, acceptance accepted, boss/leader back to leader room,
-	// secretary follows boss; card message.updated; no todo events.
+	// Approve: acceptance accepted, the leader room stays open, boss/leader are
+	// in the leader room, secretary follows boss; card message.updated; no todo events.
 	before = e.app.Bus().LastID()
 	e.bossDecide(accRoom, cardID, shared.DecisionApproved)
 	if got := e.siteRow(shared.BossMemberID); got != leaderRoom {
@@ -657,8 +657,8 @@ func TestM7AcceptanceDoesNotMoveSiteAndCloseRestoresLeaderRoom(t *testing.T) {
 		t.Fatalf("decision emitted todo events")
 	}
 	roomNow, _, _ := e.store.GetRoom(e.ctx, accRoom)
-	if roomNow.Status != shared.RoomClosed {
-		t.Fatalf("acceptance room status = %s, want closed", roomNow.Status)
+	if roomNow.Kind != shared.RoomLeader || roomNow.Status != shared.RoomOpen {
+		t.Fatalf("leader room status = %+v, want open", roomNow)
 	}
 	acc, _, _ := e.store.GetAcceptance(e.ctx, cardID)
 	if acc.Status != shared.AcceptanceAccepted {

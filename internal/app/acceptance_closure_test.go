@@ -431,7 +431,7 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 		t.Fatalf("BossRejectAcceptance: %v", err)
 	}
 	if !rejected.Changed || rejected.Acceptance.Status != shared.AcceptanceRejected || rejected.Acceptance.ResolvedAt == "" ||
-		rejected.Requirement.Status != shared.RequirementOpen || rejected.Room == nil || rejected.Room.Status != shared.RoomClosed ||
+		rejected.Requirement.Status != shared.RequirementOpen || rejected.Room == nil || rejected.Room.Status != shared.RoomOpen ||
 		rejected.Message == nil || rejected.Message.Kind != shared.MessageDecision {
 		t.Fatalf("reject result = %+v", rejected)
 	}
@@ -462,7 +462,7 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 	}
 	decisions := 0
 	for _, m := range msgPage.Messages {
-		if m.Kind == shared.MessageDecision {
+		if m.Kind == shared.MessageDecision && m.Reference == accReject.AcceptanceID {
 			decisions++
 		}
 	}
@@ -529,8 +529,8 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 	if req := closureRequirementState(t, env, reqWithdraw); req.Status != shared.RequirementOpen || req.ClosedAt != "" {
 		t.Fatalf("requirement after withdraw = %+v", req)
 	}
-	if room := closureRoomState(t, env, accWithdraw.RoomID); room.Status != shared.RoomClosed {
-		t.Fatalf("room after withdraw = %+v", room)
+	if room := closureRoomState(t, env, accWithdraw.RoomID); room.Kind != shared.RoomLeader || room.Status != shared.RoomOpen {
+		t.Fatalf("leader room after withdraw = %+v, want open", room)
 	}
 	if got := closureCardStatus(t, env, accWithdraw.RoomID, accWithdraw.AcceptanceID); got != shared.CardWithdrawn {
 		t.Fatalf("withdrawn card status = %q", got)
@@ -612,8 +612,8 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 	if replacement := closureRequirementState(t, env, reqReplacement); replacement.Status != shared.RequirementDraft && replacement.Status != shared.RequirementOpen {
 		t.Fatalf("replacement requirement mutated: %+v", replacement)
 	}
-	if room := closureRoomState(t, env, accSuper.RoomID); room.Status != shared.RoomClosed {
-		t.Fatalf("superseded room = %+v", room)
+	if room := closureRoomState(t, env, accSuper.RoomID); room.Kind != shared.RoomLeader || room.Status != shared.RoomOpen {
+		t.Fatalf("leader room after supersede = %+v, want open", room)
 	}
 	if got := closureCardStatus(t, env, accSuper.RoomID, accSuper.AcceptanceID); got != shared.CardSuperseded {
 		t.Fatalf("superseded card status = %q", got)
@@ -661,11 +661,12 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 		t.Fatalf("requirement after superseding all duplicates = %+v", req)
 	}
 
-	// --- closed-room reject fallback: resolves without posting into a closed room ---
+	// --- closed-room reject fallback: resolves and records the reason on the card ---
 	reqClosed := closureRequirement(t, env, leaderA, projectID, "已关闭房间残留卡")
 	accClosed := closureSubmit(t, env, leaderA, reqClosed, "残留", "go test ./...", "feat/closed", []string{"PR #23"})
+	legacyClosed := closureSeedLegacyRoom(t, env, leaderA, accClosed)
 	closedAt := nowString()
-	if err := env.store.CloseRoom(ctx, accClosed.RoomID, closedAt); err != nil {
+	if err := env.store.CloseRoom(ctx, legacyClosed, closedAt); err != nil {
 		t.Fatalf("force close acceptance room: %v", err)
 	}
 	closedRes, cErr := env.app.BossRejectAcceptance(ctx, accClosed.AcceptanceID, shared.AcceptanceRejectInput{Reason: "房间已关闭，打回重做"})
@@ -684,14 +685,19 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 		closedDetail["round"] != float64(1) || closedAudits[0].ActorID != shared.BossMemberID {
 		t.Fatalf("closed-room reject audit = actor %q detail %+v", closedAudits[0].ActorID, closedDetail)
 	}
-	closedMsgs, err := env.app.ListMessagesPage(ctx, accClosed.RoomID, "", 0, 100)
+	closedMsgs, err := env.app.ListMessagesPage(ctx, legacyClosed, "", 0, 100)
 	if err != nil {
 		t.Fatalf("list closed room: %v", err)
 	}
-	if len(closedMsgs.Messages) != 1 {
-		t.Fatalf("closed-room reject wrote into closed room: %d messages", len(closedMsgs.Messages))
+	// The Boss decision message is recorded in the closed legacy room as the
+	// card's note source (the room stays closed; nothing is reopened).
+	if len(closedMsgs.Messages) != 2 {
+		t.Fatalf("closed-room reject messages = %d, want card + decision record", len(closedMsgs.Messages))
 	}
-	if got := closureCardStatus(t, env, accClosed.RoomID, accClosed.AcceptanceID); got != shared.CardRejected {
+	if room := closureRoomState(t, env, legacyClosed); room.Status != shared.RoomClosed {
+		t.Fatalf("closed-room reject reopened the room: %+v", room)
+	}
+	if got := closureCardStatus(t, env, legacyClosed, accClosed.AcceptanceID); got != shared.CardRejected {
 		t.Fatalf("closed-room rejected card status = %q", got)
 	}
 
@@ -1204,8 +1210,8 @@ func TestBossCancelRequirementFinalizesPendingAcceptances(t *testing.T) {
 		if card.Status != shared.AcceptanceSuperseded || card.ResolvedAt == "" {
 			t.Fatalf("card %s after cancel = %+v, want superseded", sub.AcceptanceID, card)
 		}
-		if room := closureRoomState(t, env, sub.RoomID); room.Status != shared.RoomClosed {
-			t.Fatalf("room %s after cancel = %+v, want closed", sub.RoomID, room)
+		if room := closureRoomState(t, env, sub.RoomID); room.Kind != shared.RoomLeader || room.Status != shared.RoomOpen {
+			t.Fatalf("leader room %s after cancel = %+v, want open", sub.RoomID, room)
 		}
 		audits := closureAuditsByAction(t, env, sub.AcceptanceID, "acceptance.supersede")
 		if len(audits) != 1 {
@@ -1279,8 +1285,8 @@ func TestAcceptanceRoomApproveTerminalRequirementRefused(t *testing.T) {
 	if card := closureAcceptanceState(t, env, acc.AcceptanceID); card.Status != shared.AcceptanceSuperseded {
 		t.Fatalf("room approve leftover card = %+v, want superseded", card)
 	}
-	if room := closureRoomState(t, env, acc.RoomID); room.Status != shared.RoomClosed {
-		t.Fatalf("room approve acceptance room = %+v, want closed", room)
+	if room := closureRoomState(t, env, acc.RoomID); room.Kind != shared.RoomLeader || room.Status != shared.RoomOpen {
+		t.Fatalf("room approve leader room = %+v, want open", room)
 	}
 	var messages int
 	if err := env.db.QueryRow(`SELECT COUNT(*) FROM messages WHERE room_id = ?`, acc.RoomID).Scan(&messages); err != nil {

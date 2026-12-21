@@ -188,7 +188,7 @@ func TestAcceptanceClosureHTTPListSignalsPermissionsAndOutcomes(t *testing.T) {
 	rejected := body["data"].(map[string]any)
 	if rejected["changed"] != true || rejected["acceptance"].(map[string]any)["status"] != shared.AcceptanceRejected ||
 		rejected["requirement"].(map[string]any)["status"] != shared.RequirementAccepting ||
-		rejected["room"].(map[string]any)["status"] != shared.RoomClosed {
+		rejected["room"].(map[string]any)["status"] != shared.RoomOpen {
 		t.Fatalf("reject result = %v", rejected)
 	}
 	// Audit trail via HTTP: decision actor=boss, reason/round/acceptance/requirement.

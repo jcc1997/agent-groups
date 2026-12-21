@@ -131,6 +131,23 @@ func (a *App) cardFor(ctx context.Context, m shared.Message) *shared.Card {
 				c.Title = truncateCardTitle("验收：" + req.Title)
 			}
 		}
+		// The Boss decision lives in the same conversation stream as a decision
+		// message referencing this card: it carries the note / reject reason and
+		// is the fallback status when the acceptance row is gone (legacy).
+		if c.Note == "" {
+			if dec, found, derr := a.store.DecisionForRef(ctx, m.ID); derr == nil && found {
+				if dd, perr := rooms.ParseDecision(dec.Data); perr == nil {
+					c.Note = strings.TrimSpace(dd.Note)
+					if c.Status == shared.CardPending {
+						if dd.Decision == shared.DecisionApproved {
+							c.Status = shared.CardApproved
+						} else {
+							c.Status = shared.CardRejected
+						}
+					}
+				}
+			}
+		}
 		if c.Title == "" {
 			if c.Summary != "" {
 				c.Title = truncateCardTitle("验收：" + c.Summary)

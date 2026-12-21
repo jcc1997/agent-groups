@@ -825,13 +825,14 @@ func (a *App) BossApproveAcceptance(ctx context.Context, acceptanceID string, in
 			return cerr
 		}
 
-		// A room row is optional (legacy orphan accepts): close it when it is
-		// still open, and roll back sites only when the room actually exists.
+		// A room row is optional (legacy orphan accepts). Only a legacy
+		// acceptance room is closed and rolled back: conversation-first cards
+		// live in the leader room, which stays open.
 		room, roomFound, gerr := q.GetRoom(ctx, current.RoomID)
 		if gerr != nil {
 			return gerr
 		}
-		if roomFound {
+		if roomFound && room.Kind == shared.RoomAcceptance {
 			if room.Status != shared.RoomClosed {
 				if gerr := q.CloseRoom(ctx, room.ID, now); gerr != nil {
 					return gerr
@@ -896,10 +897,9 @@ func (a *App) BossApproveAcceptance(ctx context.Context, acceptanceID string, in
 			a.notifyAcceptanceResolved(ctx, updatedAcc.LeaderID, updatedAcc, shared.DecisionApproved, note)
 			a.stopNiuma(ctx, updatedAcc.LeaderID)
 		}
-		// The queue only closes the acceptance room, so the leader would
-		// otherwise never see the approval in the room it lands in. Post the
-		// visible Boss card after the transaction committed (best-effort).
-		a.postAcceptanceResultCard(ctx, updatedAcc.LeaderID, updatedReq, updatedAcc, shared.DecisionApproved, note)
+		// The card lives in the conversation stream: record the Boss decision
+		// message that carries the note (the card projection reads it).
+		a.recordAcceptanceDecision(ctx, updatedAcc, shared.DecisionApproved, note)
 		a.writeAcceptanceKnowledge(ctx, project, updatedReq, updatedAcc, note)
 		a.gitTrigger("acceptance", updatedReq.ID+" "+shared.DecisionApproved)
 	}
@@ -1060,7 +1060,8 @@ func (a *App) finalizeAcceptanceTx(ctx context.Context, q ports.Queries, card sh
 	if err != nil {
 		return shared.Acceptance{}, nil, nil, err
 	}
-	if roomFound {
+	// Only legacy acceptance rooms close; a card in the leader room keeps it open.
+	if roomFound && room.Kind == shared.RoomAcceptance {
 		if room.Status != shared.RoomClosed {
 			if err := q.CloseRoom(ctx, room.ID, now); err != nil {
 				return shared.Acceptance{}, nil, nil, err
@@ -1238,15 +1239,17 @@ func (a *App) resolveAcceptance(ctx context.Context, actor actorInfo, acceptance
 		if gerr != nil {
 			return gerr
 		}
-		if roomFound && room.Status != shared.RoomClosed {
-			if gerr := q.CloseRoom(ctx, room.ID, now); gerr != nil {
-				return gerr
+		// Conversation-first cards live in the leader room: only a legacy
+		// acceptance room is closed and has its sites rolled back.
+		if roomFound && room.Kind == shared.RoomAcceptance {
+			if room.Status != shared.RoomClosed {
+				if gerr := q.CloseRoom(ctx, room.ID, now); gerr != nil {
+					return gerr
+				}
+				room.Status = shared.RoomClosed
+				room.ClosedAt = now
+				roomClosed = true
 			}
-			room.Status = shared.RoomClosed
-			room.ClosedAt = now
-			roomClosed = true
-		}
-		if roomFound {
 			if merr := a.markAcceptanceRoomReadTx(ctx, q, room.ID, now); merr != nil {
 				return merr
 			}
@@ -1310,9 +1313,9 @@ func (a *App) resolveAcceptance(ctx context.Context, actor actorInfo, acceptance
 		a.PublishSiteChanges(ctx, changes)
 		if outcome == shared.AcceptanceRejected {
 			a.notifyAcceptanceResolved(ctx, updatedAcc.LeaderID, updatedAcc, shared.DecisionRejected, reason)
-			// The acceptance room is (or was) closed; the leader still gets
-			// the visible Boss result card with the reject reason.
-			a.postAcceptanceResultCard(ctx, updatedAcc.LeaderID, updatedReq, updatedAcc, shared.DecisionRejected, reason)
+			// Closed-room fallback: still record the Boss decision message so
+			// the card projection shows the reject reason.
+			a.recordAcceptanceDecision(ctx, updatedAcc, shared.DecisionRejected, reason)
 		}
 		a.gitTrigger("acceptance", updatedReq.ID+" "+outcome)
 	}
@@ -1387,89 +1390,43 @@ func (a *App) notifyAcceptanceResolved(ctx context.Context, leaderID string, acc
 	a.dispatcher.enqueueNotices(leaderID)
 }
 
-// postAcceptanceResultCard posts a Boss-authored acceptance result card into
-// the leader's own room after an acceptance was approved or rejected. The
-// acceptance queue/room only closes the acceptance room, so without this card
-// the leader would never see the outcome in the room where the site rollback
-// lands them. It runs after the acceptance transaction committed and is
-// best-effort: a missing leader/room is skipped silently and a write failure is
-// only logged - the acceptance outcome is already persisted and must stay that
-// way. The deterministic client message id keeps replays and concurrent
-// decisions from posting a second card.
-func (a *App) postAcceptanceResultCard(ctx context.Context, leaderID string, req shared.Requirement, acc shared.Acceptance, decision, note string) {
-	if leaderID == "" || acc.ID == "" {
+// recordAcceptanceDecision writes the Boss decision message for an acceptance
+// resolved from the /acceptances queue (approve) or the closed-room reject
+// fallback. The acceptance card projection reads this message for its note /
+// reject reason, so both entry points leave the same state in the conversation
+// stream. It runs after the acceptance transaction committed and is
+// best-effort: a missing room is skipped silently, a write failure is only
+// logged, and the deterministic client message id makes it idempotent.
+func (a *App) recordAcceptanceDecision(ctx context.Context, acc shared.Acceptance, decision, note string) {
+	if acc.ID == "" || acc.RoomID == "" {
 		return
 	}
 	if decision != shared.DecisionApproved && decision != shared.DecisionRejected {
 		return
 	}
-	room, ok, err := a.store.LeaderRoomForAgent(ctx, leaderID)
+	room, ok, err := a.store.GetRoom(ctx, acc.RoomID)
 	if err != nil {
-		a.log.Warn("acceptance result card: leader room lookup failed",
-			"leaderId", leaderID, "acceptanceId", acc.ID, "error", err)
+		a.log.Warn("acceptance decision record: room lookup failed",
+			"acceptanceId", acc.ID, "roomId", acc.RoomID, "error", err)
 		return
 	}
-	if !ok || room.Status == shared.RoomClosed {
+	if !ok {
 		return
 	}
-	clientMsgID := scopedClientID(shared.BossMemberID, "acceptance-result:"+acc.ID, 0)
+	clientMsgID := scopedClientID(shared.BossMemberID, "acceptance-decision:"+acc.ID, 0)
 	if existing, merr := a.messagesByClientIDs(ctx, []string{clientMsgID}); merr != nil {
-		a.log.Warn("acceptance result card: idempotency lookup failed", "acceptanceId", acc.ID, "error", merr)
+		a.log.Warn("acceptance decision record: idempotency lookup failed", "acceptanceId", acc.ID, "error", merr)
 		return
 	} else if len(existing) == 1 {
 		return
 	}
 
 	note = strings.TrimSpace(note)
-	verb := "验收通过："
-	if decision == shared.DecisionRejected {
-		verb = "验收打回："
+	text := note
+	if text == "" {
+		text = decision
 	}
-	display := verb + req.Title
-	if note != "" {
-		display += "（" + note + "）"
-	}
-	data := map[string]any{
-		"acceptanceId":     acc.ID,
-		"requirementId":    req.ID,
-		"requirementTitle": req.Title,
-		"summary":          acc.Summary,
-		"branch":           acc.Branch,
-		"round":            acc.Round,
-		"decision":         decision,
-		"note":             note,
-		"refMessageId":     acc.ID,
-		"cardKind":         shared.CardAcceptance,
-	}
-	if acc.Evidence != "" {
-		var evidence []string
-		if json.Unmarshal([]byte(acc.Evidence), &evidence) == nil && len(evidence) > 0 {
-			data["evidence"] = evidence
-		}
-	}
-	// The acceptance row does not keep the self-verification fields; copy them
-	// from the original card message so the result card stays self-contained.
-	if orig, found, gerr := a.store.GetMessage(ctx, acc.ID); gerr == nil && found {
-		var origData map[string]any
-		if json.Unmarshal(orig.Data, &origData) == nil {
-			for _, key := range []string{"howVerified", "knownLimits"} {
-				if v, vok := origData[key]; vok {
-					data[key] = v
-				}
-			}
-			if acc.Summary == "" {
-				if v, vok := origData["summary"]; vok {
-					data["summary"] = v
-				}
-			}
-			if _, vok := data["evidence"]; !vok {
-				if v, vok := origData["evidence"]; vok {
-					data["evidence"] = v
-				}
-			}
-		}
-	}
-	raw, _ := json.Marshal(data)
+	data, _ := json.Marshal(shared.DecisionData{RefMessageID: acc.ID, Decision: decision, Note: note})
 	now := nowString()
 	var msg shared.Message
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
@@ -1483,10 +1440,11 @@ func (a *App) postAcceptanceResultCard(ctx context.Context, leaderID string, req
 			Seq:         seq + 1,
 			AuthorID:    shared.BossMemberID,
 			AuthorKind:  shared.AuthorBoss,
-			Text:        display,
-			Kind:        shared.MessageAcceptance,
-			Data:        rooms.NormalizeData(raw),
+			Text:        text,
+			Kind:        shared.MessageDecision,
+			Data:        rooms.NormalizeData(data),
 			Mentions:    json.RawMessage("[]"),
+			Reference:   acc.ID,
 			ClientMsgID: clientMsgID,
 			CreatedAt:   now,
 		}
@@ -1497,12 +1455,13 @@ func (a *App) postAcceptanceResultCard(ctx context.Context, leaderID string, req
 	})
 	if err != nil {
 		if !isUniqueViolation(err) {
-			a.log.Warn("acceptance result card insert failed",
+			a.log.Warn("acceptance decision record insert failed",
 				"acceptanceId", acc.ID, "roomId", room.ID, "error", err)
 		}
 		return
 	}
 	msg = a.DecorateMessage(ctx, msg)
 	a.publish("message.created", map[string]any{"roomId": room.ID, "message": msg})
+	a.PublishCardUpdate(ctx, room.ID, acc.ID)
 	a.fanoutRoomMessage(ctx, room.ID, "", msg)
 }

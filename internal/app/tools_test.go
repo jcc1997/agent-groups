@@ -335,12 +335,14 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 
 	room, found, err := env.store.GetRoom(ctx, roomID)
 	if err != nil || !found {
-		t.Fatalf("acceptance room not found: %v", err)
+		t.Fatalf("acceptance card room not found: %v", err)
 	}
-	if room.Kind != shared.RoomAcceptance || room.RequirementID != requirementID {
-		t.Fatalf("acceptance room = %+v", room)
+	// Conversation-first acceptance: the card lives in the leader's own room,
+	// no separate acceptance room is created.
+	if room.Kind != shared.RoomLeader {
+		t.Fatalf("acceptance card room = %+v, want the leader room", room)
 	}
-	// M7 membership: boss + leader + secretary; niuma is never an acceptance member.
+	// M7 membership: boss + leader + secretary; niuma is never a leader-room member.
 	members, err := env.store.RoomMembers(ctx, roomID)
 	if err != nil {
 		t.Fatalf("acceptance members: %v", err)
@@ -366,7 +368,7 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 	}
 
 	// CR-004: multiple unresolved cards may coexist; a second acceptance submit
-	// is allowed and opens a round-2 acceptance room + card.
+	// is allowed and posts a round-2 card into the same leader room.
 	accSecondData, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
 		"requirementId": requirementID, "summary": "again",
 	})
@@ -376,14 +378,14 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 	secondAcc := accSecondData.(map[string]any)
 	secondRoomID := secondAcc["roomId"].(string)
 	secondCardID := secondAcc["messageId"].(string)
-	if secondRoomID == roomID || secondCardID == cardID || int(secondAcc["round"].(float64)) != 2 {
-		t.Fatalf("second acceptance = %v, want round 2 room/card", secondAcc)
+	if secondRoomID != roomID || secondCardID == cardID || int(secondAcc["round"].(float64)) != 2 {
+		t.Fatalf("second acceptance = %v, want round 2 card in the same leader room", secondAcc)
 	}
 	if cards := env.pendingCards(leaderID); len(cards) != 2 {
 		t.Fatalf("pending cards after second submit = %+v, want 2", cards)
 	}
 
-	// Boss accepts: requirement accepted, room closed, memory written.
+	// Boss accepts: requirement accepted, leader room stays open, memory written.
 	if _, err := env.app.BossSendMessage(ctx, roomID, shared.BossMessageInput{
 		Kind: shared.MessageDecision,
 		Data: []byte(`{"refMessageId":"` + cardID + `","decision":"approved","note":"通过"}`),
@@ -398,8 +400,8 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 		t.Fatalf("requirement after accept = %+v", req)
 	}
 	room, _, _ = env.store.GetRoom(ctx, roomID)
-	if room.Status != shared.RoomClosed {
-		t.Fatalf("acceptance room status = %v", room.Status)
+	if room.Status != shared.RoomOpen {
+		t.Fatalf("leader room status after accept = %v, want open", room.Status)
 	}
 	// Deciding card1 only resolves card1: the second pending card remains.
 	if cards := env.pendingCards(leaderID); len(cards) != 1 || cards[0].ID != secondCardID || cards[0].Status != shared.CardPending {

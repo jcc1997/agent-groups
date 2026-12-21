@@ -7,6 +7,7 @@ import (
 
 	"agent-groups/internal/domain/agents"
 	"agent-groups/internal/domain/ports"
+	"agent-groups/internal/domain/rooms"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/domain/work"
 	"agent-groups/internal/platform/id"
@@ -99,10 +100,13 @@ func registerWorkTools() {
 
 // ----- acceptance -----
 
-// toolAcceptanceSubmit creates the acceptance room + first acceptance card in
-// one transaction (M3/M7, D3 §2.4): members are boss + leader + secretary;
-// niuma can never join. acceptance_submit itself does NOT change any site
-// (CR-004: no todo; the card is derived from messages + acceptances).
+// toolAcceptanceSubmit posts the acceptance card into the leader's own room
+// (conversation-first acceptance, req_20261221T070009_cc70193d) and records the
+// acceptance row in one transaction. No acceptance room is created any more:
+// the Boss decides on the card in the conversation stream, and /acceptances is
+// only the pending inbox. Legacy acceptance rooms stay readable. The leader's
+// own cursor advances past the card; acceptance_submit does NOT change any
+// site (CR-004: no todo; the card is derived from messages + acceptances).
 func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var in shared.AcceptanceSubmitInput
 	if derr := decodeArgs(raw, &in); derr != nil {
@@ -149,27 +153,24 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 		evidenceJSON = []byte("[]")
 	}
 
+	leaderRoom, roomFound, rerr := a.store.LeaderRoomForAgent(ctx, agentID)
+	if rerr != nil {
+		return nil, internal(rerr)
+	}
+	if !roomFound {
+		return nil, shared.NotFound("leader room not found")
+	}
+
 	var (
-		room       shared.Room
 		card       shared.Message
 		acceptance shared.Acceptance
 	)
 	now := nowString()
-	roomID := id.New("room")
 	cardID := id.New("msg")
 	round := req.AcceptanceRound + 1
-	room = shared.Room{
-		ID:            roomID,
-		Kind:          shared.RoomAcceptance,
-		Title:         "验收：" + req.Title,
-		RequirementID: req.ID,
-		Status:        shared.RoomOpen,
-		CreatedAt:     now,
-	}
 	card = shared.Message{
 		ID:         cardID,
-		RoomID:     roomID,
-		Seq:        1,
+		RoomID:     leaderRoom.ID,
 		AuthorID:   agentID,
 		AuthorKind: shared.RoleLeader,
 		Text:       in.Summary,
@@ -190,7 +191,7 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 		ID:            cardID,
 		RequirementID: req.ID,
 		LeaderID:      agentID,
-		RoomID:        roomID,
+		RoomID:        leaderRoom.ID,
 		Summary:       in.Summary,
 		Branch:        in.Branch,
 		Evidence:      string(evidenceJSON),
@@ -200,21 +201,15 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 	}
 
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
-		members := []shared.RoomMember{
-			{ID: id.New("mbr"), RoomID: roomID, Role: shared.RoleBoss, DisplayName: "Boss", JoinedAt: now},
-			{ID: id.New("mbr"), RoomID: roomID, AgentID: agentID, Role: shared.RoleLeader, DisplayName: agent.Name, JoinedAt: now},
-		}
-		// M7: acceptance rooms include the secretary (boss + leader + secretary;
-		// niuma is never a member).
-		if sec, ok, serr := q.GetAgentByRole(ctx, shared.RoleSecretary); serr != nil {
+		seq, serr := q.LatestSeq(ctx, leaderRoom.ID, "")
+		if serr != nil {
 			return serr
-		} else if ok {
-			members = append(members, shared.RoomMember{ID: id.New("mbr"), RoomID: roomID, AgentID: sec.ID, Role: shared.RoleSecretary, DisplayName: sec.Name, JoinedAt: now})
 		}
-		if err := q.CreateRoom(ctx, room, members); err != nil {
+		card.Seq = seq + 1
+		if err := q.InsertMessage(ctx, card); err != nil {
 			return err
 		}
-		if err := q.InsertMessage(ctx, card); err != nil {
+		if err := q.CursorSet(ctx, agentID, rooms.RoomScope(leaderRoom.ID), card.Seq, now); err != nil {
 			return err
 		}
 		if err := q.InsertAcceptance(ctx, acceptance); err != nil {
@@ -226,8 +221,8 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 		if err := q.UpdateRequirement(ctx, req); err != nil {
 			return err
 		}
-		return a.auditWith(ctx, q, agentID, "acceptance.submit", cardID, roomID, cardID,
-			map[string]any{"requirementId": req.ID, "roomId": roomID, "round": round})
+		return a.auditWith(ctx, q, agentID, "acceptance.submit", cardID, leaderRoom.ID, cardID,
+			map[string]any{"requirementId": req.ID, "roomId": leaderRoom.ID, "round": round})
 	})
 	if err != nil {
 		if e, ok := shared.AsError(err); ok {
@@ -236,14 +231,13 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 		return nil, internal(err)
 	}
 
-	// acceptance_submit does NOT change any site (M7 D3 §13.3). Only the
-	// room/card events go out; members see the card when they open the room or
-	// after a later send/room_enter.
-	a.publish("room.updated", map[string]any{"room": room})
-	a.publish("message.created", map[string]any{"roomId": roomID, "message": a.DecorateMessage(ctx, card)})
+	// acceptance_submit does NOT change any site (M7 D3 §13.3). The card lands
+	// in the leader room conversation stream; the Boss sees it there (or via
+	// the /acceptances inbox).
+	a.publish("message.created", map[string]any{"roomId": leaderRoom.ID, "message": a.DecorateMessage(ctx, card)})
 	return map[string]any{
 		"acceptanceId": cardID,
-		"roomId":       roomID,
+		"roomId":       leaderRoom.ID,
 		"messageId":    cardID,
 		"round":        round,
 	}, nil

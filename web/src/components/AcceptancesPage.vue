@@ -19,7 +19,7 @@ import PageHeader from './ui/PageHeader.vue'
  * and evidence live on this card, and approve works even when the submitting
  * leader or the legacy acceptance room row is missing.
  */
-defineProps<PageProps>()
+const props = defineProps<PageProps>()
 const ui = useUiStore()
 
 const items = ref<AcceptanceListItem[]>([])
@@ -175,6 +175,13 @@ async function rejectItem(item: AcceptanceListItem): Promise<void> {
   } finally {
     busyId.value = ''
   }
+}
+
+// The queue is an inbox: the acceptance card itself lives in the leader room
+// conversation stream, which is where approve/reject can also be done.
+function openConversation(item: AcceptanceListItem): void {
+  if (!item.leaderId) return
+  props.onNavigate(`/leaders/${encodeURIComponent(item.leaderId)}/direct`)
 }
 
 function openSupersede(item: AcceptanceListItem): void {
@@ -375,6 +382,13 @@ async function submitSupersede(): Promise<void> {
         </div>
 
         <footer class="queue-actions">
+          <Button
+            v-if="item.leaderId"
+            size="sm"
+            variant="quiet"
+            data-testid="acceptance-queue-open-room"
+            :on-click="() => openConversation(item)"
+          >去对话流</Button>
           <Button
             size="sm"
             variant="solid"

@@ -393,8 +393,8 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     ui.toast(
       isAcceptance
         ? approved
-          ? '验收已通过，房间将关闭'
-          : '已打回，leader 会收到说明'
+          ? '验收已通过'
+          : '已打回，leader 会收到原因'
         : approved
           ? '已同意，leader 会继续执行'
           : '已拒绝，leader 会收到原因',
