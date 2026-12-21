@@ -21,13 +21,11 @@ func waitAgentLastError(t *testing.T, env *appEnv, agentID, want string) {
 	t.Fatalf("agent %s lastError = %q, want %q", agentID, env.app.lastErrorFor(agentID), want)
 }
 
-// TestLastErrorKeptWhileErrorSurvivesTurnFinishedAndClearedOnRecovery is the
-// regression for the TURN_TIMEOUT diagnostic disappearing: the adapter emits
-// status=error (hub persists status=error + lastError) and then
-// turn.finished/turn.end, which maps to idle. error -> idle is not a valid
-// transition, so the agent stays error and lastError must survive; only a
-// transition the store actually persisted into running/idle clears it.
-func TestLastErrorKeptWhileErrorSurvivesTurnFinishedAndClearedOnRecovery(t *testing.T) {
+// TestLastErrorPreservedOnRejectedTurnFinishedAndClearedOnRecovery is the
+// regression for the TURN_TIMEOUT diagnostic lifetime: a non-recoverable error
+// survives a rejected turn.finished, while a retryable TURN_TIMEOUT is
+// reconciled error->idle by I3 (positive evidence) and clears the diagnostic.
+func TestLastErrorPreservedOnRejectedTurnFinishedAndClearedOnRecovery(t *testing.T) {
 	env := newAppEnv(t)
 	agentID, _, _ := env.createLeader("周")
 	ctx := context.Background()
@@ -37,30 +35,37 @@ func TestLastErrorKeptWhileErrorSurvivesTurnFinishedAndClearedOnRecovery(t *test
 	}
 	waitStatus(t, env, agentID, shared.AgentIdle)
 
+	// A non-recoverable error is not reconciled: turn.finished is rejected and
+	// the diagnostic must survive.
+	const hardErr = "RUNTIME_EXIT: process gone"
+	env.rt.events <- runtime.Event{
+		Type: runtime.EventStatus, AgentID: agentID, Status: shared.AgentError, Error: hardErr,
+	}
+	waitStatus(t, env, agentID, shared.AgentError)
+	waitAgentLastError(t, env, agentID, hardErr)
+	env.rt.events <- runtime.Event{Type: runtime.EventTurnFinished, AgentID: agentID, Status: "error"}
+	time.Sleep(100 * time.Millisecond)
+	if got := env.agent(agentID).Status; got != shared.AgentError {
+		t.Fatalf("status after turn.finished while error = %q, want error", got)
+	}
+	if got := env.app.lastErrorFor(agentID); got != hardErr {
+		t.Fatalf("lastError after rejected turn.finished = %q, want preserved %q", got, hardErr)
+	}
+
+	// A retryable TURN_TIMEOUT with positive evidence is recovered by I3 and the
+	// diagnostic is cleared by the persisted error->idle transition.
 	const errMsg = "TURN_TIMEOUT: opencode turn did not finish within 10m0s"
 	env.rt.events <- runtime.Event{
 		Type: runtime.EventStatus, AgentID: agentID, Status: shared.AgentError, Error: errMsg,
 	}
 	waitStatus(t, env, agentID, shared.AgentError)
 	waitAgentLastError(t, env, agentID, errMsg)
-	detail, err := env.app.GetAgentDetail(ctx, agentID)
-	if err != nil || detail.Agent.LastError != errMsg {
-		t.Fatalf("detail.Agent.LastError = %q err=%v, want %q", detail.Agent.LastError, err, errMsg)
-	}
-
-	// The adapter's turn.finished/turn.end maps to idle. The transition is
-	// rejected because the persisted status is error; the reason must stay.
 	env.rt.events <- runtime.Event{Type: runtime.EventTurnFinished, AgentID: agentID, Status: "timeout"}
-	time.Sleep(100 * time.Millisecond)
-	if got := env.agent(agentID).Status; got != shared.AgentError {
-		t.Fatalf("status after turn.finished while error = %q, want error", got)
-	}
-	if got := env.app.lastErrorFor(agentID); got != errMsg {
-		t.Fatalf("lastError after rejected turn.finished = %q, want preserved %q", got, errMsg)
-	}
-	detail, err = env.app.GetAgentDetail(ctx, agentID)
-	if err != nil || detail.Agent.LastError != errMsg {
-		t.Fatalf("detail.Agent.LastError after turn.finished = %q err=%v, want %q", detail.Agent.LastError, err, errMsg)
+	waitStatus(t, env, agentID, shared.AgentIdle)
+	waitAgentLastError(t, env, agentID, "")
+	detail, err := env.app.GetAgentDetail(ctx, agentID)
+	if err != nil || detail.Agent.LastError != "" {
+		t.Fatalf("detail.Agent.LastError after I3 recovery = %q err=%v, want empty", detail.Agent.LastError, err)
 	}
 
 	// A successful transition to running clears the diagnostic. Simulate the

@@ -82,6 +82,9 @@ func TestSupervisorRetryableTurnTimeoutEscalatesAfterThreshold(t *testing.T) {
 			t.Fatalf("timeout %d status = %q, want %q (all: %v)", i+1, ev.Status, want[i], statusesOf(got))
 		}
 	}
+	if !strings.Contains(got[len(got)-1].Error, "TURN_TIMEOUT_ESCALATED") {
+		t.Fatalf("escalated timeout error = %q, want the independent TURN_TIMEOUT_ESCALATED marker", got[len(got)-1].Error)
+	}
 }
 
 func TestSupervisorRetryableTimeoutStreakResetsOnNormalTurnEnd(t *testing.T) {

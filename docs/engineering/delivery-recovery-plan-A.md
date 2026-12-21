@@ -1,7 +1,7 @@
 # A 方案：从补丁到不变式（F1 vs F2）
 
 - 需求 `req_20261220T034101_2ece041d`；前置 C 已合入（`0e81f16`，可重试超时不再第一次就 `error`）。
-- 性质：设计文档；I1+I4（`ff10713`）与 I2（resolved watermark）已实现，I3 error 有限恢复仍待做。关联 [delivery-deadlock-investigation.md](delivery-deadlock-investigation.md)、[delivery-semantics.md](delivery-semantics.md)。
+- 性质：设计文档；I1+I4（`ff10713`）、I2（resolved watermark）与 I3（error 有限恢复）均已实现。关联 [delivery-deadlock-investigation.md](delivery-deadlock-investigation.md)、[delivery-semantics.md](delivery-semantics.md)。
 
 ## 结论先行
 
@@ -68,7 +68,7 @@ F2 的四个不变式：**I1** 每行最终 applied 或显式 dead-letter；**I2
 
 ### I3：error 有限恢复
 
-只在 `turn.finished` / `status=idle` 等正向证据、Node `ProcessState=active`、无在途投递、错误分类为可重试超时时，允许一次带审计的 `error→idle`；不改全局状态机，用 `UpdateAgentStatusFrom(from=[error])` 窄口。设计上每 agent 每小时最多 3 次（I3 尚未实现），耗尽后保持 `error` 只由人工处理（即 F1 的 A1，原样纳入 F2）。
+只在 `turn.finished` / `status=idle` 等正向证据、Node `ProcessState=active`、无在途投递、错误分类为可重试超时时，允许一次带审计的 `error→idle`；不改全局状态机，用 `UpdateAgentStatusFrom(from=[error])` 窄口。每 agent 每小时最多 3 次（默认值），耗尽后保持 `error` 只由人工处理。C 升级后的 `TURN_TIMEOUT_ESCALATED` 明确不恢复，因此 I3 不削弱 C 的阈值。
 
 ## 三个必答问题
 
@@ -101,7 +101,7 @@ F2 的四个不变式：**I1** 每行最终 applied 或显式 dead-letter；**I2
 | watermark 前进过多 | agent 没读就发言 | 连续前缀 + 只对 abandoned + 审计 + 消息仍可读 |
 | dead-letter 误判 | 消息不自动送达 | 可见通知 + 手动 requeue + 原行重投 |
 | 重试预算过低 | dead-letter 噪声变多 | 分类预算 + 观察指标 + 可调 |
-| error 误恢复 | 多跑一轮坏 turn | 正向证据 + 审计（I3 的每小时上限待实现） |
+| error 误恢复 | 多跑一轮坏 turn | 正向证据 + 每小时上限 + 审计 |
 | requeue 重复 | 重复应用 | 原 id/seq + Node 检查点去重 |
 
 ## 回退
@@ -132,7 +132,7 @@ F2 的四个不变式：**I1** 每行最终 applied 或显式 dead-letter；**I2
 ## 推荐与分期
 
 1. **期 1（低风险、可逆）**：I1+I4 分类、重试预算、可见 dead-letter、手动 requeue（复用 A2 的原行方式）。
-2. **期 2（真正消灭死锁，已实现）**：`resolved` watermark 接 `room_say` 闸；之后再做 I3 的 A1 有限恢复，并评估是否重定义 cursor。
+2. **期 2（真正消灭死锁，已实现）**：`resolved` watermark 接 `room_say` 闸；I3 的 A1 有限恢复已随后实现。
 
 ## 需 Boss 授权
 

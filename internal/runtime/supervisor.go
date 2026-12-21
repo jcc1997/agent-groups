@@ -910,6 +910,9 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 			status := "stalled"
 			if s.retryableTimeoutStreak >= retryableTimeoutEscalationThreshold {
 				status = "error"
+				// Independent marker so the hub's finite error recovery (F2 I3)
+				// never undoes this escalation.
+				detail = "TURN_TIMEOUT_ESCALATED: " + message
 			}
 			s.log.Warn("retryable turn timeout",
 				"streak", s.retryableTimeoutStreak,

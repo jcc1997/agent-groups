@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"testing"
 	"time"
 
@@ -11,31 +10,23 @@ import (
 	"agent-groups/internal/nodewire"
 )
 
-// TestDeliveryDeadlockAfterTurnTimeoutErrorRepro is a deterministic,
-// characterization repro of the production deadlock in
+// TestDeliveryDeadlockAfterTurnTimeoutErrorRepro is the deterministic
+// end-to-end regression for the production deadlock in
 // req_20261220T034101_2ece041d + req_20261220T105937_f0906d49 (see
-// docs/engineering/delivery-deadlock-investigation.md for the desired
-// semantics, the failing pre-fix run, and the fix candidates).
+// docs/engineering/delivery-deadlock-investigation.md). I1+I2+I3 are in:
+// the chain below must now recover without a manual agent_start or site switch.
 //
-// Chain pinned here (test env only):
+// Chain exercised here (test env only):
 //
 //  1. A boss message arrives while the agent's long turn occupies the
 //     node: QUEUE_FULL leaves the delivery row pending and room_say is
 //     NOT_CAUGHT_UP (cursor does not move).
-//  2. The turn exceeds its budget: the runtime reports a *retryable*
-//     TURN_TIMEOUT error event, translated to status=error, and the hub
-//     persists agent status `error` (lastError = "TURN_TIMEOUT: ...").
-//  3. The turn finishes and queue capacity frees, but nothing reconciles
-//     error -> idle yet: agent status stays `error` (turn.finished and a
-//     later status=idle are both rejected by the state machine). This is
-//     the remaining I3 gap.
-//  4. Auto-drain exhausts the retry budget and finalises the pending row as
-//     an abandoned dead-letter ("agent is error: TURN_TIMEOUT: ...") without
-//     sending it; the cursor never advances and no message is accepted by
-//     the node.
-//  5. room_read succeeds but does not advance the cursor. The I2 resolved
-//     watermark advanced on the dead-letter, so max(cursor, resolved) covers
-//     latest and room_say succeeds even though cursor is still 0.
+//  2. A retryable TURN_TIMEOUT error event is injected as status=error, and
+//     the hub persists agent status `error` (lastError = "TURN_TIMEOUT: ...").
+//  3. The turn finishes and queue capacity frees. turn.finished is positive
+//     evidence, so I3 reconciles error -> idle (Node active, no in-flight
+//     delivery, timeout class, hourly quota).
+//  4. The pending row is delivered, the cursor advances, and room_say works.
 func TestDeliveryDeadlockAfterTurnTimeoutErrorRepro(t *testing.T) {
 	env := newBackpressureNodeEnv(t, 20*time.Millisecond, 80*time.Millisecond)
 	gate := &queueGate{busy: true}
@@ -70,62 +61,52 @@ func TestDeliveryDeadlockAfterTurnTimeoutErrorRepro(t *testing.T) {
 		return err == nil && found && ag.Status == shared.AgentError
 	})
 
-	// 3) Turn ends, capacity frees, node reports finished + idle. The
-	// hub status machine rejects error -> idle, so the agent stays
-	// error even though the node process is idle.
+	// 3) Turn ends and capacity frees. The pending row may be delivered or (if
+	// the drain won the race with the injected error) dead-lettered; both
+	// resolve the message. turn.finished/idle are positive evidence, so I3 must
+	// reconcile error -> idle.
 	gate.setBusy(false)
 	env.app.markTurnNoReply(agentID)
 	sendNodeEvent(t, env, nodeID, nodewire.AgentEvent{
 		AgentID: agentID, Type: nodewire.EventTurnFinished, Status: "completed",
 	})
+	waitUntil(t, "pending delivery resolved", func() bool {
+		return len(m65RowsOf(env, agentID, "pending")) == 0 && len(m65RowsOf(env, agentID, "dispatched")) == 0
+	})
+	// Give the idle evidence one clean shot after the drain released the
+	// per-agent delivery lock.
 	sendNodeEvent(t, env, nodeID, nodewire.AgentEvent{
 		AgentID: agentID, Type: nodewire.EventStatus, Status: "idle",
 	})
-
-	// 4) Auto-drain finalises the pending row as failed (never sent),
-	// cursor stays behind, node accepts nothing, agent is not revived.
-	failed := m64WaitDeliveries(t, env, agentID, "failed", 1)
-	if len(failed) != 1 || failed[0].ID != rowID ||
-		!strings.Contains(failed[0].LastError, "agent is error") ||
-		!strings.Contains(failed[0].LastError, "TURN_TIMEOUT") {
-		t.Fatalf("failed rows = %+v, want original row failed with agent-is-error TURN_TIMEOUT", failed)
+	waitUntil(t, "agent recovered from timeout error", func() bool {
+		ag, found, err := env.store.GetAgent(ctx, agentID)
+		return err == nil && found && ag.Status == shared.AgentIdle
+	})
+	if got := env.app.lastErrorFor(agentID); got != "" {
+		t.Fatalf("lastError after recovery = %q, want cleared", got)
 	}
-	if rows := m65RowsOf(env, agentID, "pending"); len(rows) != 0 {
-		t.Fatalf("pending rows after terminal drain = %+v, want 0", rows)
+	if applied, failed := m65RowsOf(env, agentID, "applied"), m65RowsOf(env, agentID, "failed"); len(applied)+len(failed) != 1 ||
+		(len(applied) == 1 && applied[0].ID != rowID) || (len(failed) == 1 && failed[0].ID != rowID) {
+		t.Fatalf("delivery outcome applied=%+v failed=%+v, want the original row %s resolved", applied, failed, rowID)
 	}
-	if rows := m65RowsOf(env, agentID, "applied"); len(rows) != 0 {
-		t.Fatalf("applied rows = %+v, want 0 (message never delivered)", rows)
-	}
-	if got := gate.acceptedPayloads(); len(got) != 0 {
-		t.Fatalf("accepted payloads = %+v, want none", got)
+	if got := env.app.caughtUpSeq(ctx, agentID, roomID); got < 1 {
+		t.Fatalf("caught-up seq = %d, want >= 1 (cursor or resolved watermark)", got)
 	}
 	if starts := conn.framesOfType(nodewire.TypeAgentStart); len(starts) != 0 {
 		t.Fatalf("error agent auto-woken with %d hub.agent.start frames, want 0", len(starts))
 	}
-	if cur, _ := env.store.CursorGet(ctx, agentID, "room:"+roomID); cur != 0 {
-		t.Fatalf("cursor = %d after failed row, want 0 (deadlock predicate)", cur)
-	}
-	if ag, found, err := env.store.GetAgent(ctx, agentID); err != nil || !found || ag.Status != shared.AgentError {
-		t.Fatalf("agent status after turn.finished+idle = %q founded=%v err=%v, want error (no auto-recovery)", ag.Status, found, err)
-	}
 
-	// 5) room_read works and does not advance the cursor; the I2 watermark
-	// (advanced by the dead-letter) is what lets the agent speak again.
+	// 4) room_read works, and room_say succeeds without a manual agent_start or
+	// site switch: the whole deadlock chain is gone.
 	if _, toolErr := env.callTool(agentID, "room_read", map[string]any{
 		"roomId": roomID, "limit": 10,
 	}); toolErr != nil {
 		t.Fatalf("room_read: %v", toolErr)
 	}
-	if cur, _ := env.store.CursorGet(ctx, agentID, "room:"+roomID); cur != 0 {
-		t.Fatalf("cursor = %d after room_read, want 0 (read does not advance)", cur)
-	}
-	if resolved := env.app.resolvedWatermarkFor(ctx, agentID, roomID); resolved < 1 {
-		t.Fatalf("resolved watermark = %d, want >= 1 after dead-letter", resolved)
-	}
 	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
-		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "unblocked by watermark"}},
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "recovered"}},
 	}); toolErr != nil {
-		t.Fatalf("room_say after dead-letter watermark = %v, want success", toolErr)
+		t.Fatalf("room_say after recovery = %v, want success", toolErr)
 	}
 }
 

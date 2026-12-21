@@ -611,6 +611,14 @@ func (a *App) isInflight(agentID, roomID string) bool {
 	return a.inflight[agentID][roomID]
 }
 
+// hasInflight reports whether any delivery for agentID is being handed to the
+// runtime right now.
+func (a *App) hasInflight(agentID string) bool {
+	a.inflightMu.Lock()
+	defer a.inflightMu.Unlock()
+	return len(a.inflight[agentID]) > 0
+}
+
 // isUniqueViolation reports a SQLite UNIQUE constraint failure without
 // importing the sqlite driver from the application layer.
 func isUniqueViolation(err error) bool {

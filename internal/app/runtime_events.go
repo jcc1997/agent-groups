@@ -71,6 +71,11 @@ func (a *App) applyRuntimeStatus(ctx context.Context, ev runtime.Event) {
 	if err != nil || !found {
 		return
 	}
+	if agent.Status == shared.AgentError && status == shared.AgentIdle {
+		if a.tryRecoverAgentFromError(dbCtx, agent, ev) {
+			return
+		}
+	}
 	if !agents.CanTransition(agent.Status, status) {
 		if status != shared.AgentError {
 			return
