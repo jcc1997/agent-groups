@@ -1,8 +1,12 @@
-# A 方案：存量投递对账恢复（最小设计，一图看懂）
+# A 方案：从补丁到不变式（F1 vs F2）
 
-- 需求：`req_20261220T034101_2ece041d`（长回合 TURN_TIMEOUT 后 room_say 被 NOT_CAUGHT_UP 卡住）
-- 前置：C 已合入（`0e81f16`）——可重试超时不再第一次就打成 `error`。
-- 性质：**只设计，不实现**。所有动作都需 Boss 授权（见末尾）。
+- 需求 `req_20261220T034101_2ece041d`；前置 C 已合入（`0e81f16`，可重试超时不再第一次就 `error`）。
+- 性质：**只设计，不实现**。关联 [delivery-deadlock-investigation.md](delivery-deadlock-investigation.md)、[delivery-semantics.md](delivery-semantics.md)。
+
+## 结论先行
+
+**推荐 F2 作为目标契约，分两期落地（I3 随后）；F1 保留为 F2 的一个子集，不作为最终答案。**
+F1 只修「可重试超时」这一类；任何其他终局失败（site changed、messages missing、runtime 配置错、agent stopped）仍会让 `cursor` 永久落后、`room_say` 永久被挡。F2 把「每条消息最终 applied 或显式 dead-letter」「已解决位置不被终局失败卡住」「error 有限恢复」「重试有界」变成不变式，死锁在定义上无法长期存在。
 
 ## 一图看懂
 
@@ -10,138 +14,136 @@
 sequenceDiagram
   autonumber
   participant Q as 存量问题
-  participant L as 守护逻辑
-  participant H as Hub 存储
   participant N as 节点
+  participant H as Hub 投递/状态
+  participant G as 发送闸
+  participant P as 人（Leader/Secretary）
 
-  Q->>L: error agent · failed 行 · 卡住的 cursor
-  N-->>L: 正向证据：turn.finished / status=idle
-  L->>L: 窄口判断：可重试 TURN_TIMEOUT · 节点 active · 无在途 · 未超配额
-  alt 不满足
-    L-->>Q: 保持现状（不写数据，只记日志）
-  else 满足
-    L->>H: A1 error→idle（原子守卫）
-    L->>H: 写审计 agent.reconcile_recovered
-    L->>H: A2 failed 行→pending（原 id/seq，每行 1 次）
-    L->>N: 重投（既有自动排水，按 seq）
-    N-->>L: applied / failed
-    alt 送达
-      L->>H: cursor 前进
-      L-->>Q: room_say 解闸
-    else 未送达且配额/次数用完
-      L-->>Q: 保持现状，报 Leader/人工
-    else 未送达且仍有配额
-      L->>N: 再重投（不超过上限）
-    end
+  Q->>H: error agent · failed 行 · 落后 cursor
+  N-->>H: 正向证据：turn.finished / idle / active
+  H->>H: error 有限恢复（可重试超时 + 配额）并审计
+  H->>N: 重试投递（有上限 + 退避）
+  alt applied
+    N-->>H: applied（lastAppliedSeq）
+    H->>G: cursor 前进
+    G-->>Q: room_say 解闸
+  else 重试耗尽
+    H->>H: 显式 dead-letter（原因 + 审计）
+    H->>P: 可见通知（可手动 requeue）
+    H->>H: resolved watermark 前进（仅连续已解决前缀）
+    H->>G: watermark 覆盖 latest
+    G-->>Q: room_say 解闸（消息仍可 room_read）
   end
 ```
 
-## 三句话
+## F1 与 F2
 
-1. **A1**：只对「有正向证据、最后错误是可重试超时、节点确实活着、没有在途、且没超配额」的 agent，允许一次 `error→idle`；不是全局放开。
-2. **A2**：只对这类失败的投递行原地重投，保留原 id/seq，靠已有的 Node 去重与 `lastAppliedSeq` 结算保证不重复副作用；每行 1 次、每 agent 每小时有上限。
-3. **必须成对**：只做 A1，cursor 不前进，`room_say` 仍被挡住；A2 才能让消息真正送达并解闸。read-ack（A3）只治「说不出」，不做。
-
-## 为什么需要 A
-
-C 只切断**新事件**的源头。存量还有三类：已经 `error` 的 agent、已经被终态化为 `failed` 的投递行、因此停在旧 `cursor` 的房间。`room_say` 只认 `latest > cursor`，而 `room_read` 不推进 cursor，于是「收不到」被放大成「说不出」，目前只能人工 `agent_start` + 换站两步恢复。
-
-详细证据见 [delivery-deadlock-investigation.md](delivery-deadlock-investigation.md)；投递保证（at-least-once、Node 检查点去重）见 [delivery-semantics.md](delivery-semantics.md)。
-
-## 关键决策
-
-| 决策 | 结论 | 理由 |
+| | F1（A1/A2 补丁） | F2（不变式） |
 |---|---|---|
-| A1 + A2 | **必须成对** | 只恢复状态不重投，旧消息仍丢、cursor 仍不动 |
-| A3 read-ack | **不做** | 只让 agent 能说话，不解决漏收，且削弱「先赶上再发言」 |
-| 重投方式 | **原行原地**（同 id/seq） | 复用 Node requestId 去重，不新建重复行 |
-| 全局状态机 | **不改** `CanTransition` | 只在审计窄口里做一次条件迁移 |
-| 默认配额 | 每小时 3 次对账 / 3 行重投 / 每行 1 次 | 有上限，避免无限复活 |
-| C 的阈值 | **不削弱** | 连续 3 次超时才 error，A 的配额不许把它变成无限重试 |
-| 上线方式 | 开关默认关，先 A1 后 A2 | 可观察、可回退 |
+| 范围 | 只处理可重试超时造成的 error/failed | 所有终局失败 |
+| 核心动作 | 条件 `error→idle` + 有限重投 + 配额 | applied 或显式 dead-letter；已解决位置前进；error 有限恢复；重试有界 |
+| 可逆性 | 高（关开关即可） | 高，**前提是保留 cursor、另加 watermark**；直接重定义 cursor 则前向不可逆 |
+| 语义变化 | 小，仅超时类恢复 | 「caught up」从「已读」变为「已解决」 |
+| 风险/工作量 | 中 / 小 | 中高 / 中 |
+| 能否彻底 | 否（只修一类） | 是（I2 落地后定义上不会长期死锁） |
 
-## A1：窄口条件
+F2 的四个不变式：**I1** 每行最终 applied 或显式 dead-letter；**I2** 已解决位置不因终局失败永久落后；**I3** agent error 只在正向存活证据下有限恢复并审计；**I4** 重试有上限与退避，dead-letter 人工可见可处理。
 
-触发只认两种正向证据：该 agent 的 `turn.finished` 或 `status=idle`。全部满足才执行：
+## F2 怎么落地
 
-1. agent 当前是 `error`；
-2. 最后错误可判为可重试 TURN_TIMEOUT（优先内存，Hub 重启后从失败行的 `last_error` 解析）；
-3. Node 模式下进程快照为 `active`（进程在、spec 在）；快照缺失则拒绝；
-4. 没有在途投递，且能拿到该 agent 的投递锁；
-5. 最近 1 小时对账次数未超上限。
+### I1 + I4：显式结局，不再永久悬置
 
-执行：`UpdateAgentStatusFrom(idle, from=[error])` 原子更新 → 清 `lastError` → 发 `agent.status` → 写审计 → 进 A2。若更新返回 false（并发 stop/archive），静默放弃。
+- 物理上可继续用 `failed`，但必须有分类：`abandoned`（放弃：超时耗尽、消息缺失）与 `deferred`（可等：site changed、agent stopped、runtime unavailable）。只有 `abandoned` 算 dead-letter。
+- 每条 `abandoned` 都必须有：原因、尝试次数、发送者 notice、SSE、审计、以及 **Secretary/Boss 的手动 requeue**（复用原行 id/seq）。
+- 重试预算：按 attempts + 最大存活时间 + 既有指数退避（500ms→30s）收敛；耗尽后 dead-letter，不再无限 pending。传输类（节点离线）预算应明显长于回压类。
+- 现状依据：终局行 `internal/app/delivery_replay.go:356-362`；重试与退避 `internal/app/delivery_auto_drain.go:37-41`。
 
-## A2：失败行怎么重投
+### I2：已解决位置（推荐 watermark，不先改 cursor）
 
-- 只挑：`status=failed`、`last_error` 含 `agent is error: TURN_TIMEOUT`、`seq>0`、房间仍是当前 site（或命中既有 office 例外）。
-- 先看 Node 的 `lastAppliedSeq`：`seq<=lastApplied` 直接走既有 settle（置 applied、修 cursor、不重发）。
-- 否则原地改回 `pending`，保留 id/seq/message_ids，然后 `kickPendingDrain`，由既有自动排水按 seq 顺序发送。
-- 每行最多 1 次、每 agent 每小时最多 3 行；再次失败就保持 `failed`，不再自动重试。
-- 备选「用 backlog 新建行」只在 Boss 拒绝改 failed 行时考虑；它会产生新的 requestId，存在重复起一轮的风险。
+- **推荐**：保留 `cursor` 原义（成功投递位置），在既有 `cursors` 表加一个派生 scope `room:<id>:resolved`（`scope` 是 TEXT，无需 schema 迁移）。`room_say` 闸用 `max(cursor, resolved)`。
+- `resolved` 只在 dead-letter 时前进，且**只走连续已解决前缀**：从当前值逐条看房间消息，每条都必须被该 agent 的 applied 或 dead-letter 行覆盖，遇到第一条未解决就停。
+- `deferred` 原因**不推进**，保留 cursor，让换站/重启后的 backlog 再次提供该消息。
+- 可逆：回退时忽略/删除该 scope，行为立刻回到今天；`cursor` 从未被改写。
+- 备选（不推荐先行）：直接把 cursor 定义为「已处理位置」。`CursorSet` 是 MAX 单调，跳错不能回退，且会影响 `enqueueBacklog`（`internal/app/sites.go:459-505`）。
+
+### I3：error 有限恢复
+
+只在 `turn.finished` / `status=idle` 等正向证据、Node `ProcessState=active`、无在途投递、错误分类为可重试超时时，允许一次带审计的 `error→idle`；不改全局状态机，用 `UpdateAgentStatusFrom(from=[error])` 窄口。每 agent 每小时最多 3 次，耗尽后保持 `error` 只由人工处理（即 F1 的 A1，原样纳入 F2）。
+
+## 三个必答问题
+
+### 1) F2 是否改变 at-least-once / 去重 / 顺序？
+
+- **at-least-once：不改变**。已送达消息仍是至少一次；dead-letter 是新增的**显式放弃**终局，不是静默丢失，且可手动 requeue（之后仍按至少一次）。
+- **去重与顺序：不改变**。requeue 保留原 delivery id/seq，Node 的 `lastAppliedSeq` 与 requestId 去重继续生效；每 agent 仍按 seq 升序发送，dead-letter 只是把较低 seq 解决掉（[delivery-semantics.md](delivery-semantics.md)）。
+- 唯一语义变化：`caught up` 从「所有消息都读过」变成「所有消息都解决（applied 或显式放弃）」。这是 I2 的代价，必须由 Boss 明确接受。
+
+### 2) dead-letter 后消息是否仍可读？
+
+**是。** 房间消息行不动；`room_read` 按 room/seq 读，与 cursor 无关（`internal/app/tools.go:384-421`）；notice/audit 记录“谁没收到、为什么”。可选给 agent 一条 dead-letter 摘要通知。手动 requeue 用原行 id/seq，内容可再次投递。
+注意：一旦 watermark 前进，`enqueueBacklog` 不会自动再提供这些消息，必须显式 requeue。
+
+### 3) cursor 跳过是否安全？
+
+- **直接跳到 dead-letter 行的最大 seq：不安全。** 可能跨过从未入队的 backlog（agent 当时在别的房间），而 cursor 是 MAX 单调，跳错不能回退。
+- **安全版本**：只推进「连续已解决前缀」，只在投递锁/事务内推进，绝不跨过 pending/dispatched；只对 `abandoned` 推进，`deferred` 保持原位。
+- 因此推荐先加独立 `resolved` watermark（可回退、不影响 backlog）；确认稳定后再讨论是否重定义 cursor。
 
 ## 兼容窗口
 
-- 纯 Hub 侧改动：不改 wire、不改 Node、不加表/列；新旧节点可混跑。
-- 默认开关关闭；配置项建议 `delivery.reconcile_enabled` 与 `delivery.reconcile_requeue_enabled`。
-- 数据无迁移：重投只是把现有行改回 pending；已 applied 的行和已前进的 cursor 本来就是正确账实。
+- 纯 Hub 侧：不改 wire、不改 Node、不加表/列；`resolved` 用现有 cursors scope，旧 Hub 忽略它，缺失即旧行为。`failed` 的物理状态与 API 枚举先保持不变，新增分类放 `last_error` + 审计；若 UI 要显示 `dead_letter`，需同步所有读方。
+- 分批：只读统计 → dead-letter 可见性与手动 requeue → resolved watermark 接闸 → error 有限恢复。每步独立开关。
 
-## 失败影响与回退
+## 失败影响
 
 | 风险 | 后果 | 对冲 |
 |---|---|---|
-| 误判可重试 | 多跑一轮，再失败一次；不丢消息 | 只认超时 + 节点 active + 在途检查 + 配额 + 审计 |
-| 快照陈旧/僵尸进程 | 发送失败，行走既有 pending 或再次 failed | 不改投递失败语义，配额止损 |
-| 重复执行 | 最多一次额外 turn | 原 requestId 去重 + `lastAppliedSeq` 结算 |
-| 与 stop/archive 竞争 | 复活已停止 agent | `from=[error]` 原子守卫 + 锁内检查 |
+| watermark 前进过多 | agent 没读就发言 | 连续前缀 + 只对 abandoned + 审计 + 消息仍可读 |
+| dead-letter 误判 | 消息不自动送达 | 可见通知 + 手动 requeue + 原行重投 |
+| 重试预算过低 | dead-letter 噪声变多 | 分类预算 + 观察指标 + 可调 |
+| error 误恢复 | 多跑一轮坏 turn | 正向证据 + 每小时 3 次上限 + 审计 |
+| requeue 重复 | 重复应用 | 原 id/seq + Node 检查点去重 |
 
-**回退**：关开关即恢复今天的行为，无需数据迁移；已重投的行就是普通 pending 行，已 applied 的行和 cursor 不回滚。
+## 回退
+
+- 推荐路径（watermark）：关开关或删除 `room:<id>:resolved` scope 即恢复旧行为；cursor 未被改写，dead-letter 行可手动 requeue。
+- 若采用 cursor 重定义：前向不可逆，回退只能“重新入队 skip 掉的消息”，不能回退 cursor。这是不建议先改 cursor 的主要原因。
+- 推荐路径无 schema 迁移，无数据回填。
 
 ## 审计
 
-actor 统一为 `system`，写既有 `audit_log`：
-
 | action | target | 关键 detail |
 |---|---|---|
+| `delivery.dead_lettered` | agentId | deliveryId、seq、roomId、原因分类、attempts、messageIds、通知对象 |
+| `delivery.requeued_manual` | agentId | deliveryId、seq、actor、原因、原 last_error |
+| `cursor.resolved_advanced` | agentId | roomId、旧/新 watermark、覆盖的 deliveryIds、连续前缀证明 |
 | `agent.reconcile_recovered` | agentId | 旧/新状态、错误分类、证据事件、节点进程状态、窗口内次数 |
-| `delivery.requeued` | agentId | deliveryId、seq、roomId、原 last_error、lastAppliedSeq、窗口内次数 |
-| `delivery.reconciled_settled` | agentId | 走 settle 不重发的 deliveryId/seq |
 
-配额用 `audit_log` 计数实现，不加列。**拒绝路径零副作用**：分类不符、进程非 active、有在途、超配额、站点不符都只记日志，不改任何表。
+拒绝路径（分类不符、进程非 active、有在途、超配额、非连续前缀）**不写任何表**，只记结构化日志。
 
-## 测试计划
+## 测试
 
-- **A1 恢复**：turn.finished / status=idle 两条触发；Hub 重启后（内存清空、只剩失败行）仍能分类。
-- **A1 拒绝**：非可重试错误、进程 stopped/sleeping/缺失、在途、锁被占、超配额、并发 stop/archive。
-- **A2 成功**：失败行 → pending → applied → cursor 前进 → room_say 成功。
-- **A2 边界**：`seq<=lastApplied` 只 settle 不重发；再次失败不循环；非标记行不重投；站点不符跳过；多行严格按 seq；ACK 丢失只应用一次。
-- **拒绝断言**：对比前后 agent 行、deliveries、cursors、notices、audit 计数全部不变。
+- **不变式/属性**：排水静止后没有超过预算的 pending；每个终局行都是 applied 或 dead-letter；watermark 永不超过连续已解决前缀；`latest > max(cursor, watermark)` 时一定存在未解决消息（不误放行），全部解决时闸一定放行。
+- **场景**：超时 → dead-letter → 闸解 → room_say 成功；发送者收到 notice；手动 requeue 用原 id/seq 送达；site changed/stopped 不推进 watermark 且重入后 backlog 再提供；非可重试 error 保持 error 直到人工；并发 enqueue 与 dead-letter；Hub/Node 重启后 watermark 与 dead-letter 持久。
+- **回归**：现有投递窗口/回压/M6.5/M6.6/room gate 用例；`test/distributed/delivery-windows.mjs`。
+- **拒绝路径**：逐字段对比 agents/deliveries/cursors/notices/audit 前后不变。
 - 命令：`go test ./internal/app ./internal/runtime ./internal/node ./internal/infra/sqlite -count=1`，关键用例加 `-race`。
+
+## 推荐与分期
+
+1. **期 1（低风险、可逆）**：I1+I4 分类、重试预算、可见 dead-letter、手动 requeue（复用 A2 的原行方式）。
+2. **期 2（真正消灭死锁）**：`resolved` watermark 接 `room_say` 闸；之后再做 I3 的 A1 有限恢复，并评估是否重定义 cursor。
 
 ## 需 Boss 授权
 
-1. A1：允许一次带条件的 `error→idle`（审计窄口，不改全局状态机）。
-2. A2：允许把指定标记的 `failed` 行原地改回 `pending` 并重发（触及投递/重放语义）。
-3. 配额默认值：每小时 3 次对账 / 3 行重投 / 每行 1 次。
-4. 开关默认关闭，先 A1 观察、再 A2。
-5. 是否保留 A3 read-ack 作为应急兜底（建议不保留）。
-6. C/A 交互：A 是否可对 C 升级后的 error 也做有限对账，或先给升级错误加独立标记（否则会削弱 C 的阈值）。
+1. dead-letter 作为显式终局，并允许 Secretary/Boss 手动 requeue（触及投递/重放语义）。
+2. `resolved` watermark 参与 `room_say` 闸：即接受「已解决」而非「已读」作为可发言条件（触及 D3 §2.5 顺序语义）。
+3. 重试预算与退避默认值（按错误分类）。
+4. error 有限恢复的条件、每小时上限。
+5. 分期与开关默认值。
+6. 是否最终重定义 cursor（前向不可逆），还是长期保留 watermark。
 
 ## 明确不做
 
-- 不改 cursor 推进规则，不把未投递消息标记已读，不长期放宽 `room_say` 闸。
-- 不对非超时失败重投，不自动重启 runtime、不自动改派。
-- 不宣称 exactly-once，不改 Node 投递窗口协议。
-- 最小集不加表/列/索引，不做数据回填。
-
-## 证据索引（只列关键）
-
-| 主题 | 位置 |
-|---|---|
-| 状态机终态 | `internal/domain/agents/agents.go:62-100` |
-| 事件→状态与拒绝 | `internal/app/runtime_events.go:34-102` |
-| 失败行终态化 | `internal/app/delivery_replay.go:326-425` |
-| 成功结算/游标 | `internal/app/delivery_replay.go:144-222` |
-| 自动排水 | `internal/app/delivery_auto_drain.go:230-281` |
-| 发送闸 / room_read | `internal/app/tools.go:384-499` |
-| 投递行/游标存储 | `internal/infra/sqlite/notices_delivery.go:263-314`、`internal/infra/sqlite/agents_rooms.go:138-154` |
+- 不把 at-least-once 宣称成 exactly-once；不静默丢弃消息；不无限复活 error agent。
+- 不自动重启 runtime、不自动改派；最小路径不加表/列/索引或做数据回填；不让高 seq 先于低 seq 发送。
