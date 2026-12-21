@@ -516,7 +516,12 @@ func (s *agentSupervisor) handleReady(sessionID string, resumed bool, runtimeNam
 	if sessionID != "" {
 		s.session = sessionID
 	}
-	s.state = StateIdle
+	// Reconcile instead of clobbering: a reconnect ready must not overwrite an
+	// active turn's running state (the turn events own running → idle). Only a
+	// non-running lifecycle state settles to idle here.
+	if s.state != StateRunning {
+		s.state = StateIdle
+	}
 	session := s.session
 	s.mu.Unlock()
 
