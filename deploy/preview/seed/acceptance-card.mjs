@@ -105,24 +105,30 @@ const run = async () => {
     goal: 'acceptance_submit 直接在 leader 房间对话流发验收卡；Boss 在卡片上点通过/打回后，同一张卡更新为已通过+Boss 备注或已打回+打回原因；/acceptances 仅作待办 inbox。',
   });
   const requirementId = requirement.id;
+  const requirement2 = await mcp(leaderToken, 'requirement_create', {
+    projectId: project.id,
+    title: '验收卡多需求关联（同项目）',
+    goal: '一张验收卡同时关联多个需求：通过时全部 accepted/closed，打回时全部回可继续。',
+  });
+  const requirement2Id = requirement2.id;
 
   await mcp(leaderToken, 'room_say', {
     roomId: leaderRoom,
     messages: [
       { text: 'Boss，验收卡就在下面这条对话流里，直接在卡片上点「通过」或「打回」（可填备注/原因）。' },
-      { text: '通过后同一张卡显示「已通过 + Boss 备注」，打回后显示「已打回 + 打回原因」；/acceptances 只是待办 inbox，也能看到同一条。' },
+      { text: '这张卡关联了两个需求（n:1）：通过后同一张卡显示「已通过 + Boss 备注」且两个需求都关闭，打回后显示「已打回 + 打回原因」且两个需求都回可继续；/acceptances 只是待办 inbox，也能看到同一条。' },
       { kind: 'notice', text: 'Showcase fixture: 数据均为隔离 mock，不会触碰生产。' },
     ],
   });
 
   const acceptance = await mcp(leaderToken, 'acceptance_submit', {
-    requirementId,
+    requirementIds: [requirementId, requirement2Id],
     branch: 'feat/acceptance-conversation-flow',
     summary: '对话流内验收：leader 房间直接出验收卡，Boss 在卡片上通过/打回并回写备注/原因',
     howVerified: '进入 Smart Peter 的 leader 房间，在对话流的验收卡上点「通过」或「打回」（可填备注/原因），看到同一张卡状态更新并显示备注/原因；再打开 /acceptances，同一条待办可跳回对话流。',
     evidence: [
       'PR:https://github.com/jcc1997/agent-groups/pull/56',
-      'commit:3504492',
+      'commit:0fa0d2d',
     ],
     knownLimits: 'showcase 数据为隔离 mock；卡片为 best-effort。',
   });
@@ -132,6 +138,7 @@ const run = async () => {
     leaderRoom,
     projectId: project.id,
     requirementId,
+    requirement2Id,
     acceptanceId: acceptance.acceptanceId || acceptance.id,
   }, null, 2));
 };

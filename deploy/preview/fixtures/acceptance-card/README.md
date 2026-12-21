@@ -1,8 +1,9 @@
 # acceptance-card fixture
 
-Showcase data for PR #56 (req_20261221T070009_cc70193d): a leader (`Smart
-Peter`) with a project, a requirement and one pending acceptance card posted
-directly in its leader-room conversation.
+Showcase data for PR #56 (req_20261221T070009_cc70193d + n:1 supplement
+req_20261221T070639_b9538eaf): a leader (`Smart Peter`) with a project, two
+requirements and one pending acceptance card (linked to both) posted directly
+in its leader-room conversation.
 
 Showcase steps:
 1. Open Smart Peter's leader room; the pending acceptance card is already in
