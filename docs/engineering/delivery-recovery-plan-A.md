@@ -1,7 +1,7 @@
 # A 方案：从补丁到不变式（F1 vs F2）
 
 - 需求 `req_20261220T034101_2ece041d`；前置 C 已合入（`0e81f16`，可重试超时不再第一次就 `error`）。
-- 性质：**只设计，不实现**。关联 [delivery-deadlock-investigation.md](delivery-deadlock-investigation.md)、[delivery-semantics.md](delivery-semantics.md)。
+- 性质：设计文档；I1+I4 已实现（`ff10713`），I2 resolved watermark 与 I3 error 有限恢复仍待做。关联 [delivery-deadlock-investigation.md](delivery-deadlock-investigation.md)、[delivery-semantics.md](delivery-semantics.md)。
 
 ## 结论先行
 
@@ -55,7 +55,7 @@ F2 的四个不变式：**I1** 每行最终 applied 或显式 dead-letter；**I2
 
 - 物理上可继续用 `failed`，但必须有分类：`abandoned`（放弃：超时耗尽、消息缺失）与 `deferred`（可等：site changed、agent stopped、runtime unavailable）。只有 `abandoned` 算 dead-letter。
 - 每条 `abandoned` 都必须有：原因、尝试次数、发送者 notice、SSE、审计、以及 **Secretary/Boss 的手动 requeue**（复用原行 id/seq）。
-- 重试预算：按 attempts + 最大存活时间 + 既有指数退避（500ms→30s）收敛；耗尽后 dead-letter，不再无限 pending。传输类（节点离线）预算应明显长于回压类。
+- 重试预算：按 attempts + 最大存活时间 + 既有指数退避（500ms→30s）收敛；耗尽后 dead-letter，不再无限 pending。传输类（节点离线）预算应明显长于回压类。**已实现默认值（I1+I4）**：回压 20 次/10m，传输 60 次/24h，未知错误按传输；手动 requeue 重置该行预算（当前没有每小时重投上限）。
 - 现状依据：终局行 `internal/app/delivery_replay.go:356-362`；重试与退避 `internal/app/delivery_auto_drain.go:37-41`。
 
 ### I2：已解决位置（推荐 watermark，不先改 cursor）
@@ -68,7 +68,7 @@ F2 的四个不变式：**I1** 每行最终 applied 或显式 dead-letter；**I2
 
 ### I3：error 有限恢复
 
-只在 `turn.finished` / `status=idle` 等正向证据、Node `ProcessState=active`、无在途投递、错误分类为可重试超时时，允许一次带审计的 `error→idle`；不改全局状态机，用 `UpdateAgentStatusFrom(from=[error])` 窄口。每 agent 每小时最多 3 次，耗尽后保持 `error` 只由人工处理（即 F1 的 A1，原样纳入 F2）。
+只在 `turn.finished` / `status=idle` 等正向证据、Node `ProcessState=active`、无在途投递、错误分类为可重试超时时，允许一次带审计的 `error→idle`；不改全局状态机，用 `UpdateAgentStatusFrom(from=[error])` 窄口。设计上每 agent 每小时最多 3 次（I3 尚未实现），耗尽后保持 `error` 只由人工处理（即 F1 的 A1，原样纳入 F2）。
 
 ## 三个必答问题
 
@@ -101,7 +101,7 @@ F2 的四个不变式：**I1** 每行最终 applied 或显式 dead-letter；**I2
 | watermark 前进过多 | agent 没读就发言 | 连续前缀 + 只对 abandoned + 审计 + 消息仍可读 |
 | dead-letter 误判 | 消息不自动送达 | 可见通知 + 手动 requeue + 原行重投 |
 | 重试预算过低 | dead-letter 噪声变多 | 分类预算 + 观察指标 + 可调 |
-| error 误恢复 | 多跑一轮坏 turn | 正向证据 + 每小时 3 次上限 + 审计 |
+| error 误恢复 | 多跑一轮坏 turn | 正向证据 + 审计（I3 的每小时上限待实现） |
 | requeue 重复 | 重复应用 | 原 id/seq + Node 检查点去重 |
 
 ## 回退
