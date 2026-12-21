@@ -101,6 +101,7 @@ Boss 的体验验收以“能否据此直接判断”为标准；Leader 在现�
 
 - **需求 : 验收 = n : 1（2026-12-21 Boss 补）**：一张验收卡可对应多个需求（`requirementIds`，兼容单 `requirementId`）；卡片、`/acceptances` 待办 inbox、验收详情展示全部对应需求；通过时所有关联需求 `accepted/closed` 且任务收敛，打回时关联需求回到可继续状态并保留原因/审计。Hub 功能单 `req_20261221T070639_b9538eaf`。
 - **打回后可以重新再提（2026-12-21 统一认知；Boss 纠正：复用同一张旧卡）**：验收被打回后需求回到可继续状态，Leader 修复后再次调用 `acceptance_submit` 重新提交；待验收期间同需求集合的再次提交更新同一张验收卡（内容/round）；**打回后重新提交复用同一张已打回的旧验收卡**——同一 message id/acceptance id 原地回到 pending（round+1、内容/证据/showcase 步骤更新，上一轮打回原因不再显示，历史审计保留），不新发卡、对话流不新增重复卡；Boss 在同一张卡上再次裁决。`/acceptances` 仅显示当前 pending 待办。
+- **验收可以直接关闭；撤回 = 关闭（Boss 2026-12-21 确认）**：现有 `acceptance_withdraw` 即「关闭验收」（当前由提交验收的 Leader 操作）：验收卡原地显示「已关闭」，关联非终态需求回到可继续状态（有其它 pending 卡则保持 accepting），`/acceptances` 待验收待办移除，写 `acceptance.withdraw` 审计；关闭后再次 `acceptance_submit` 会新开一张验收卡（新 message/acceptance id、round+1），不沿用已关闭旧卡。
 - **验收卡内容（当前项目约定）**：① **对应需求（可多个）** ② 功能简述 ③ PR 与验收环境链接（含 commit SHA）④ showcase 步骤。
   - 「对应需求（可多个）」是 **Hub 平台功能**（需求单 `req_20261221T070639_b9538eaf`：n:1 需求-验收关系，验收卡支持关联 1..N 个需求并在审批时正确处理），不是单个项目约定；
   - 功能简述、PR/验收环境链接、showcase 步骤属于当前项目约定（项目知识 `acceptance/card-convention.md` 同步记录）。
