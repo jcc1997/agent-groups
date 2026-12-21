@@ -119,6 +119,19 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   const messages = computed<LeaderMessage[]>(() => directMessageViews.value.top)
   const currentMessages = computed<LeaderMessage[]>(() => messages.value)
 
+  // Older history is not silently dropped when the room opens on its newest
+  // window: the view can offer an explicit "load earlier" action.
+  const hasEarlierMessages = computed(() =>
+    directRoomId.value ? rooms.hasEarlierMessages(directRoomId.value) : false,
+  )
+  const loadingEarlier = computed(() =>
+    Boolean(directRoomId.value && rooms.loadingEarlier[directRoomId.value]),
+  )
+  async function loadEarlierMessages(): Promise<void> {
+    const roomId = directRoomId.value
+    if (roomId) await rooms.loadEarlier(roomId)
+  }
+
   /* ------------------------------- drafts -------------------------------- */
 
   const directKey = computed(() => (leaderId.value ? `${leaderId.value}:direct` : ''))
@@ -499,6 +512,9 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     currentRoom,
     messages,
     currentMessages,
+    hasEarlierMessages,
+    loadingEarlier,
+    loadEarlierMessages,
     threadTarget,
     startThread,
     cancelThread,
@@ -587,6 +603,18 @@ export function useBossRoom() {
     return messageViews(rawMessages.value, ctx)
   })
   const messages = computed<LeaderMessage[]>(() => messageViewsComputed.value.top)
+
+  // Same explicit backfill affordance as the leader room.
+  const hasEarlierMessages = computed(() =>
+    bossRoomId.value ? rooms.hasEarlierMessages(bossRoomId.value) : false,
+  )
+  const loadingEarlier = computed(() =>
+    Boolean(bossRoomId.value && rooms.loadingEarlier[bossRoomId.value]),
+  )
+  async function loadEarlierMessages(): Promise<void> {
+    const roomId = bossRoomId.value
+    if (roomId) await rooms.loadEarlier(roomId)
+  }
 
   async function load(loadOptions: { force?: boolean } = {}): Promise<void> {
     loading.value = true
@@ -689,6 +717,9 @@ export function useBossRoom() {
     bossRoomId,
     messages,
     rawMessages,
+    hasEarlierMessages,
+    loadingEarlier,
+    loadEarlierMessages,
     loading,
     initialised,
     error,
