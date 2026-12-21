@@ -23,10 +23,16 @@ function sortMessages(list: ChatMessage[]): void {
   list.sort((a, b) => (a.seq > 0 && b.seq > 0 ? a.seq - b.seq : 0))
 }
 
+/** Upper bound for one initial load's forward catch-up pages (100 msgs each). */
+const MAX_INITIAL_PAGES = 20
+
 export const useRoomsStore = defineStore('rooms', () => {
   const roomsById = ref<Record<string, Room>>({})
   const roomIdsByAgent = ref<Record<string, string[]>>({})
   const messagesByRoom = ref<Record<string, ChatMessage[]>>({})
+  // Highest message seq loaded locally: the resume cursor for catch-up. The
+  // room's own latestSeq is a projection and must never be used as a cursor --
+  // it can point past a page that was never loaded.
   const latestSeqByRoom = ref<Record<string, number>>({})
   // Boss unread per room. Seeded from the room summary projection and kept
   // live from SSE; reading a room (GET messages advances the boss cursor) clears it.
@@ -170,7 +176,13 @@ export const useRoomsStore = defineStore('rooms', () => {
     }
   }
 
-  /** REST catch-up. `afterSeq` keeps the page incremental after first load. */
+  /**
+   * REST catch-up. An explicit `afterSeq` keeps the call incremental; without
+   * one the room opens on its newest page (starting at seq 0 would leave a long
+   * room stuck on its oldest page forever) and then catches up to latest.
+   * Pages are merged into the room list, never swapped in: messages that SSE
+   * delivered while the request was in flight must survive the response.
+   */
   async function loadMessages(
     roomId: string,
     options: { afterSeq?: number; limit?: number } = {},
@@ -178,17 +190,26 @@ export const useRoomsStore = defineStore('rooms', () => {
     loadingMessages.value[roomId] = true
     messagesError.value[roomId] = ''
     try {
-      const page = await listMessages(roomId, options)
-      const locals = messagesOf(roomId).filter((message) => message.pending || message.failed)
-      const merged: ChatMessage[] = [...page.messages, ...locals]
-      sortMessages(merged)
-      messagesByRoom.value[roomId] = merged
-      if (page.room) upsertRoom(page.room)
-      latestSeqByRoom.value[roomId] = Math.max(
-        latestSeqOf(roomId),
-        page.latestSeq,
-        ...page.messages.map((message) => message.seq),
-      )
+      const limit = options.limit ?? 100
+      const incremental = options.afterSeq !== undefined
+      let cursor = options.afterSeq
+      if (cursor === undefined) {
+        // Resume after what is already loaded, else jump to the newest window
+        // using the room projection (top-level seqs are contiguous).
+        const loaded = latestSeqOf(roomId)
+        const roomLatest = roomsById.value[roomId]?.latestSeq ?? 0
+        cursor = loaded > 0 ? loaded : roomLatest > limit ? roomLatest - limit : 0
+      }
+      let page: MessagePage | undefined
+      for (let fetched = 0; fetched < (incremental ? 1 : MAX_INITIAL_PAGES); fetched += 1) {
+        // afterSeq=0 is the server default; omit it to keep the first-page URL clean.
+        page = await listMessages(roomId, { afterSeq: cursor || undefined, limit })
+        for (const message of page.messages) mergeMessage(roomId, message)
+        if (page.room) upsertRoom(page.room)
+        const loaded = latestSeqOf(roomId)
+        if (page.messages.length < limit || loaded >= page.latestSeq) break
+        cursor = loaded
+      }
       // GET messages advanced the boss read cursor to the room's latest seq.
       setUnread(roomId, 0)
       return page
