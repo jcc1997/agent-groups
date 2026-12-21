@@ -44,6 +44,17 @@ type Event struct {
 	Traceparent    string // W3C traceparent from the delivery frame (may be empty)
 	SessionID      string // runtime session/thread id at event time
 	RuntimeVersion string // vendor runtime version at event time
+
+	// Explicit error classification for status=error/stalled events (additive;
+	// zero values mean "not recoverable"). ErrorCode is the adapter/supervisor
+	// code (TURN_TIMEOUT, TURN_TIMEOUT_ESCALATED, ...), ErrorRetryable mirrors
+	// the adapter retryable flag, and ErrorRecoverable is true only when the
+	// supervisor explicitly classifies THIS error as eligible for the Hub's
+	// narrow error->idle recovery (F2 I3). Consumers must never parse Error
+	// text to infer recoverability.
+	ErrorCode        string
+	ErrorRetryable   bool
+	ErrorRecoverable bool
 }
 
 // AgentSpec is everything a runtime needs to spawn one agent (mapped from the

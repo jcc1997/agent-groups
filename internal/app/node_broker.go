@@ -582,15 +582,18 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 			b.mu.Unlock()
 		}
 		ev := runtime.Event{
-			Type:           runtime.EventType(we.Type),
-			AgentID:        we.AgentID,
-			TurnID:         we.TurnID,
-			Text:           we.Text,
-			Status:         we.Status,
-			Error:          we.Error,
-			Traceparent:    we.Traceparent,
-			SessionID:      we.SessionID,
-			RuntimeVersion: we.RuntimeVersion,
+			Type:             runtime.EventType(we.Type),
+			AgentID:          we.AgentID,
+			TurnID:           we.TurnID,
+			Text:             we.Text,
+			Status:           we.Status,
+			Error:            we.Error,
+			Traceparent:      we.Traceparent,
+			SessionID:        we.SessionID,
+			RuntimeVersion:   we.RuntimeVersion,
+			ErrorCode:        we.ErrorCode,
+			ErrorRetryable:   we.ErrorRetryable,
+			ErrorRecoverable: we.ErrorRecoverable,
 		}
 		select {
 		case b.events <- ev:

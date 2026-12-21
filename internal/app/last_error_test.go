@@ -52,15 +52,19 @@ func TestLastErrorPreservedOnRejectedTurnFinishedAndClearedOnRecovery(t *testing
 		t.Fatalf("lastError after rejected turn.finished = %q, want preserved %q", got, hardErr)
 	}
 
-	// A retryable TURN_TIMEOUT with positive evidence is recovered by I3 and the
-	// diagnostic is cleared by the persisted error->idle transition.
+	// A retryable TURN_TIMEOUT with positive evidence (and explicit runtime
+	// classification) is recovered by I3 and the diagnostic is cleared by the
+	// persisted error->idle transition.
 	const errMsg = "TURN_TIMEOUT: opencode turn did not finish within 10m0s"
-	env.rt.events <- runtime.Event{
-		Type: runtime.EventStatus, AgentID: agentID, Status: shared.AgentError, Error: errMsg,
+	retryableErr := runtime.Event{
+		Type: runtime.EventStatus, AgentID: agentID, Status: shared.AgentError,
+		Error: errMsg, SessionID: "sess-last-error",
+		ErrorCode: "TURN_TIMEOUT", ErrorRetryable: true, ErrorRecoverable: true,
 	}
+	env.rt.events <- retryableErr
 	waitStatus(t, env, agentID, shared.AgentError)
 	waitAgentLastError(t, env, agentID, errMsg)
-	env.rt.events <- runtime.Event{Type: runtime.EventTurnFinished, AgentID: agentID, Status: "timeout"}
+	env.rt.events <- runtime.Event{Type: runtime.EventTurnFinished, AgentID: agentID, Status: "timeout", SessionID: "sess-last-error"}
 	waitStatus(t, env, agentID, shared.AgentIdle)
 	waitAgentLastError(t, env, agentID, "")
 	detail, err := env.app.GetAgentDetail(ctx, agentID)
@@ -84,9 +88,7 @@ func TestLastErrorPreservedOnRejectedTurnFinishedAndClearedOnRecovery(t *testing
 
 	// Error again, then recover normally through StartAgent: error -> starting
 	// -> ready/idle is a successful persisted transition and clears lastError.
-	env.rt.events <- runtime.Event{
-		Type: runtime.EventStatus, AgentID: agentID, Status: shared.AgentError, Error: errMsg,
-	}
+	env.rt.events <- retryableErr
 	waitStatus(t, env, agentID, shared.AgentError)
 	waitAgentLastError(t, env, agentID, errMsg)
 

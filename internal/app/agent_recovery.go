@@ -22,43 +22,68 @@ import (
 const (
 	// defaultAgentRecoveryPerHour bounds how often one agent may be reconciled
 	// out of error in a rolling hour. It is also the guard that keeps C's
-	// "3 consecutive timeouts -> error" meaningful: the escalated error is
-	// explicitly not recoverable (see isRecoverableTurnTimeoutError).
+	// "3 consecutive timeouts -> error" meaningful (escalated errors are
+	// classified non-recoverable and never reach this path).
 	defaultAgentRecoveryPerHour = 3
 	agentRecoveryWindow         = time.Hour
 )
 
-// isRecoverableTurnTimeoutError reports whether text describes a plain
-// retryable turn timeout. C's escalated error (TURN_TIMEOUT_ESCALATED, emitted
-// only after the consecutive-timeout threshold) is deliberately excluded so I3
-// does not undo C's escalation.
-func isRecoverableTurnTimeoutError(text string) bool {
-	upper := strings.ToUpper(text)
-	return strings.Contains(upper, "TURN_TIMEOUT") && !strings.Contains(upper, "TURN_TIMEOUT_ESCALATED")
+// agentErrorClass is the explicit classification of the agent's CURRENT error
+// (in-memory only; recorded when a status=error event is persisted, cleared on
+// recovery / entry into idle/running/starting / new-session mismatch / any new
+// lastError). Recoverability is never inferred from error text.
+type agentErrorClass struct {
+	Code        string
+	Retryable   bool
+	Recoverable bool
+	SessionID   string
+	RecordedAt  string
 }
 
-// recoverableTimeoutEvidence returns the last error text and whether it
-// classifies as a recoverable turn timeout. It prefers the in-memory
-// lastError and falls back to the newest abandoned dead-letter row so a Hub
-// restart does not lose the classification.
-func (a *App) recoverableTimeoutEvidence(ctx context.Context, agentID string) (string, bool) {
-	if msg := a.lastErrorFor(agentID); msg != "" {
-		return msg, isRecoverableTurnTimeoutError(msg)
+// recordAgentErrorClass stores the explicit classification carried by ev.
+// Missing fields are zero values = non-recoverable (old nodes / restarts).
+func (a *App) recordAgentErrorClass(agentID string, ev runtime.Event, sessionID string) {
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" {
+		return
 	}
-	rows, err := a.store.ListDeliveriesForReplay(ctx, agentID, []string{shared.DeliveryFailed})
-	if err != nil {
-		return "", false
+	sess := strings.TrimSpace(ev.SessionID)
+	if sess == "" {
+		sess = strings.TrimSpace(sessionID)
 	}
-	for i := len(rows) - 1; i >= 0; i-- {
-		row := rows[i]
-		if row.FailureClass != deliveryFailureAbandoned.String() {
-			continue
-		}
-		if isRecoverableTurnTimeoutError(row.LastError) {
-			return row.LastError, true
-		}
+	a.errClassMu.Lock()
+	defer a.errClassMu.Unlock()
+	if a.errClasses == nil {
+		a.errClasses = map[string]agentErrorClass{}
 	}
-	return "", false
+	a.errClasses[agentID] = agentErrorClass{
+		Code:        strings.TrimSpace(ev.ErrorCode),
+		Retryable:   ev.ErrorRetryable,
+		Recoverable: ev.ErrorRecoverable,
+		SessionID:   sess,
+		RecordedAt:  time.Now().UTC().Format(time.RFC3339),
+	}
+}
+
+func (a *App) clearAgentErrorClass(agentID string) {
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" {
+		return
+	}
+	a.errClassMu.Lock()
+	delete(a.errClasses, agentID)
+	a.errClassMu.Unlock()
+}
+
+func (a *App) agentErrorClassFor(agentID string) (agentErrorClass, bool) {
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" {
+		return agentErrorClass{}, false
+	}
+	a.errClassMu.Lock()
+	defer a.errClassMu.Unlock()
+	c, ok := a.errClasses[agentID]
+	return c, ok
 }
 
 // nodeProcessStateForReconcile returns the node's process state when the hub
@@ -95,10 +120,28 @@ func (a *App) tryRecoverAgentFromError(ctx context.Context, agent shared.Agent, 
 		return false
 	}
 
-	lastError, ok := a.recoverableTimeoutEvidence(ctx, agent.ID)
-	if !ok {
+	// Trust only the explicit classification recorded when THIS error was
+	// persisted. Missing (restart / old node / spawn failure), escalated,
+	// non-retryable or text-only errors are rejected with zero DB side effects.
+	class, ok := a.agentErrorClassFor(agent.ID)
+	if !ok || !class.Recoverable {
 		return false
 	}
+	// Session must not cross: if both the stored error session and the incoming
+	// recovery-evidence session are non-empty and differ, this is a different
+	// runtime session — clear the stale classification and reject. A new
+	// session must wait for its own explicit error classification.
+	incomingSession := strings.TrimSpace(ev.SessionID)
+	if incomingSession == "" {
+		if provider, ok := a.runtime.(interface{ SessionID(string) string }); ok {
+			incomingSession = strings.TrimSpace(provider.SessionID(agent.ID))
+		}
+	}
+	if class.SessionID != "" && incomingSession != "" && class.SessionID != incomingSession {
+		a.clearAgentErrorClass(agent.ID)
+		return false
+	}
+	lastError := a.lastErrorFor(agent.ID)
 	processState, active := a.nodeProcessStateForReconcile(agent.ID)
 	if !active {
 		return false
@@ -130,6 +173,9 @@ func (a *App) tryRecoverAgentFromError(ctx context.Context, agent shared.Agent, 
 		"previousStatus":         previousStatus,
 		"newStatus":              shared.AgentIdle,
 		"errorClass":             "retryable_turn_timeout",
+		"errorCode":              class.Code,
+		"errorRetryable":         class.Retryable,
+		"errorSessionId":         class.SessionID,
 		"lastError":              lastError,
 		"evidenceEvent":          evidence,
 		"nodeProcessState":       processState,
