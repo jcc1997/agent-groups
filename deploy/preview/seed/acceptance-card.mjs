@@ -2,10 +2,11 @@
 // Showcase scenario: an acceptance card waiting for the Boss.
 //
 // Seeds a leader (Smart Peter) with a project/requirement and a pending
-// acceptance card, plus a short leader-room conversation. The Boss opens
-// /acceptances and approves OR rejects the pending item; either way the hub
-// posts a Boss-authored acceptance result card into Smart Peter's leader room
-// (approved with the Boss note, rejected with the reject reason).
+// acceptance card directly in its leader-room conversation, plus a short
+// conversation around it. The Boss opens Smart Peter's leader room, clicks
+// approve/reject on the card (optionally with a note/reason) and the card
+// itself updates in place: approved with the Boss note, rejected with the
+// reject reason. /acceptances shows the same pending item as the inbox.
 //
 // Usage: node acceptance-card.mjs --base http://127.0.0.1:4517 --token agb_...
 // No npm dependencies (Node 18+ fetch).
@@ -100,28 +101,28 @@ const run = async () => {
 
   const requirement = await mcp(leaderToken, 'requirement_create', {
     projectId: project.id,
-    title: '验收结果（通过/打回）以 Boss 身份在对应 leader 房间发验收结果卡片',
-    goal: 'Boss 在 /acceptances 点击通过或打回后，系统以 Boss 身份在 leader 房间发一张可见的验收结果卡片：通过带 Boss 备注，打回带打回原因。',
+    title: '对话流内验收：leader 房间直接出验收卡，Boss 在卡片上通过/打回并回写备注/原因',
+    goal: 'acceptance_submit 直接在 leader 房间对话流发验收卡；Boss 在卡片上点通过/打回后，同一张卡更新为已通过+Boss 备注或已打回+打回原因；/acceptances 仅作待办 inbox。',
   });
   const requirementId = requirement.id;
 
   await mcp(leaderToken, 'room_say', {
     roomId: leaderRoom,
     messages: [
-      { text: 'Boss，这个需求的验收卡已经提交，请到待验收队列点「通过」或「打回」。' },
-      { text: '无论通过还是打回，这个对话流里都会出现一张 Boss 身份的验收结果卡片：通过时附 Boss 备注，打回时附打回原因——这就是本次 showcase 的最终效果。' },
+      { text: 'Boss，验收卡就在下面这条对话流里，直接在卡片上点「通过」或「打回」（可填备注/原因）。' },
+      { text: '通过后同一张卡显示「已通过 + Boss 备注」，打回后显示「已打回 + 打回原因」；/acceptances 只是待办 inbox，也能看到同一条。' },
       { kind: 'notice', text: 'Showcase fixture: 数据均为隔离 mock，不会触碰生产。' },
     ],
   });
 
   const acceptance = await mcp(leaderToken, 'acceptance_submit', {
     requirementId,
-    branch: 'fix/acceptance-room-card',
-    summary: '验收结果（通过/打回）以 Boss 身份在对应 leader 房间发验收结果卡片',
-    howVerified: '点开 /acceptances，对 pending 验收卡点「通过」或「打回」（可填备注/原因），然后打开 Smart Peter 的 leader 房间，看到 Boss 身份的验收结果卡片出现在对话流，并显示备注或打回原因。',
+    branch: 'feat/acceptance-conversation-flow',
+    summary: '对话流内验收：leader 房间直接出验收卡，Boss 在卡片上通过/打回并回写备注/原因',
+    howVerified: '进入 Smart Peter 的 leader 房间，在对话流的验收卡上点「通过」或「打回」（可填备注/原因），看到同一张卡状态更新并显示备注/原因；再打开 /acceptances，同一条待办可跳回对话流。',
     evidence: [
       'PR:https://github.com/jcc1997/agent-groups/pull/56',
-      'commit:b708ddc',
+      'commit:3504492',
     ],
     knownLimits: 'showcase 数据为隔离 mock；卡片为 best-effort。',
   });
