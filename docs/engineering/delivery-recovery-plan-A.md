@@ -13,7 +13,7 @@ F1 只修「可重试超时」这一类；任何其他终局失败（site change
 ```mermaid
 sequenceDiagram
   autonumber
-  participant Q as 存量问题
+  participant Q as 问题现场
   participant N as 节点
   participant H as Hub 投递/状态
   participant G as 发送闸
