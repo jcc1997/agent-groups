@@ -158,8 +158,11 @@ func TestAcceptanceApproveMultiRequirementConvergesAll(t *testing.T) {
 	if err != nil || replay.Changed {
 		t.Fatalf("multi approve replay = %+v err=%v", replay, err)
 	}
-	if got := len(acceptanceDecisionMessages(t, env, leaderRoomID)); got != 1 {
-		t.Fatalf("decision messages after replay = %d, want 1", got)
+	if got := bossDecisionMessagesInRoom(t, env, leaderRoomID); got != 0 {
+		t.Fatalf("Boss decision lines after multi approve = %d, want 0", got)
+	}
+	if got := len(acceptanceMessagesInRoom(t, env, leaderRoomID)); got != 1 {
+		t.Fatalf("acceptance cards after multi approve = %d, want 1", got)
 	}
 }
 

@@ -1494,44 +1494,34 @@ func TestAcceptanceContractResubmissionAdvancesRound(t *testing.T) {
 		t.Fatalf("pending cards after round 1 = %+v, want only %s", cards, first.cardID)
 	}
 
-	second := acceptanceSubmitAndVerifySuccess(t, f, f.leaderAID, f.reqOwnedID, acceptanceContractInput{
+	// Same requirement set: the pending card is updated in place (round 2),
+	// not duplicated.
+	secondOut, toolErr := f.env.callTool(f.leaderAID, "acceptance_submit", acceptanceContractInput{
 		summary:  "第二轮验收提交（补充证据）",
 		evidence: []string{"cmd:second-round", "commit:def5678"},
-	}, 2, f.leaderAID)
-	if second.roomID != first.roomID || second.cardID == first.cardID {
-		t.Fatalf("second round should post a new card in the same leader room: first=%s/%s second=%s/%s", first.roomID, first.cardID, second.roomID, second.cardID)
+	}.args(f.reqOwnedID))
+	if toolErr != nil {
+		t.Fatalf("second acceptance_submit: %v", toolErr)
 	}
-
-	// Both unresolved cards coexist for the submitting leader (CR-004).
+	second := secondOut.(map[string]any)
+	if second["acceptanceId"] != first.cardID || second["round"].(float64) != 2 {
+		t.Fatalf("second submit = %v, want the same card at round 2", second)
+	}
 	cards := f.env.pendingCards(f.leaderAID)
-	if len(cards) != 2 {
-		t.Fatalf("pending cards after round 2 = %+v, want 2", cards)
+	if len(cards) != 1 || cards[0].ID != first.cardID || cards[0].Round != 2 {
+		t.Fatalf("pending cards after round 2 = %+v, want only the updated card at round 2", cards)
 	}
-	byID := map[string]shared.Card{}
-	for _, c := range cards {
-		byID[c.ID] = c
+	msg, found, err := f.env.store.GetMessage(f.ctx, first.cardID)
+	if err != nil || !found {
+		t.Fatalf("updated card message: found=%v err=%v", found, err)
 	}
-	if c, ok := byID[first.cardID]; !ok || c.Status != shared.CardPending || c.Round != 1 {
-		t.Fatalf("pending first card = %+v ok=%v, want pending round 1", c, ok)
+	data := cardDataMap(msg.Data)
+	if data["round"] != float64(2) || data["summary"] != "第二轮验收提交（补充证据）" {
+		t.Fatalf("updated card data = %#v", data)
 	}
-	if c, ok := byID[second.cardID]; !ok || c.Status != shared.CardPending || c.Round != 2 {
-		t.Fatalf("pending second card = %+v ok=%v, want pending round 2", c, ok)
-	}
-
-	// Prior acceptance rows remain untouched (submitted) in the same leader
-	// room and the requirement records round 2; DB change checks in the helper
-	// already proved no other table changed and both rounds produced one row each.
-	firstRoom, found, err := f.env.store.GetRoom(f.ctx, first.roomID)
-	if err != nil || !found || firstRoom.Status != shared.RoomOpen {
-		t.Fatalf("leader room after resubmission = %+v found=%v err=%v, want open", firstRoom, found, err)
-	}
-	firstAcc, found, err := f.env.store.GetAcceptance(f.ctx, first.cardID)
-	if err != nil || !found || firstAcc.Status != shared.AcceptanceSubmitted || firstAcc.Round != 1 {
-		t.Fatalf("first acceptance after resubmission = %+v found=%v err=%v, want submitted round 1", firstAcc, found, err)
-	}
-	secondAcc, found, err := f.env.store.GetAcceptance(f.ctx, second.cardID)
-	if err != nil || !found || secondAcc.Status != shared.AcceptanceSubmitted || secondAcc.Round != 2 {
-		t.Fatalf("second acceptance = %+v found=%v err=%v, want submitted round 2", secondAcc, found, err)
+	acc, found, err := f.env.store.GetAcceptance(f.ctx, first.cardID)
+	if err != nil || !found || acc.Status != shared.AcceptanceSubmitted || acc.Round != 2 {
+		t.Fatalf("updated acceptance = %+v found=%v err=%v, want submitted round 2", acc, found, err)
 	}
 	req, found, err := f.env.store.GetRequirement(f.ctx, f.reqOwnedID)
 	if err != nil || !found || req.Status != shared.RequirementAccepting || req.AcceptanceRound != 2 {

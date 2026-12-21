@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"agent-groups/internal/domain/shared"
@@ -101,8 +100,8 @@ func TestBossApproveAcceptanceDirectOpenRoomConvergesTasks(t *testing.T) {
 	if aerr != nil {
 		t.Fatalf("GetRoom after approve: %v", aerr)
 	}
-	if afterRoom.UnreadCount != 0 {
-		t.Fatalf("acceptance room unreadCount after approve = %d, want 0 (Leader nav dot must clear)", afterRoom.UnreadCount)
+	if afterRoom.UnreadCount == 0 {
+		t.Fatalf("leader room unreadCount after approve = %d, want > 0 (no decision message advances the Boss cursor)", afterRoom.UnreadCount)
 	}
 	if got := closureCardStatus(t, env, acc.RoomID, acc.AcceptanceID); got != shared.CardApproved {
 		t.Fatalf("card status after approve = %q", got)
@@ -186,7 +185,7 @@ func TestBossApproveAcceptanceDirectOpenRoomConvergesTasks(t *testing.T) {
 func TestBossApproveAcceptanceOrphanMissingLeaderAndRoomRow(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
-	leaderID, _, _ := env.createLeader("H4 孤儿 leader")
+	leaderID, _, leaderRoomID := env.createLeader("H4 孤儿 leader")
 	projectID := closureProject(t, env, leaderID, "H4 孤儿项目")
 	reqID := closureRequirement(t, env, leaderID, projectID, "H4 孤儿需求")
 	acc := closureSubmit(t, env, leaderID, reqID, "孤儿提交", "go test ./...", "feat/h4-orphan", []string{"commit:bbbbbbb"})
@@ -224,8 +223,8 @@ func TestBossApproveAcceptanceOrphanMissingLeaderAndRoomRow(t *testing.T) {
 	if n := approveNoticeCount(t, env, "leader_missing_h4"); n != 0 {
 		t.Fatalf("missing leader got %d acceptance.resolved notices", n)
 	}
-	if n := acceptanceDecisionRecordCount(t, env); n != 0 {
-		t.Fatalf("missing leader got %d acceptance decision records", n)
+	if n := bossDecisionMessagesInRoom(t, env, leaderRoomID); n != 0 {
+		t.Fatalf("missing leader got %d Boss decision messages", n)
 	}
 	decisionAudits := closureAuditsByAction(t, env, acc.AcceptanceID, "decision")
 	if len(decisionAudits) != 1 {
@@ -296,8 +295,10 @@ func TestBossApproveAcceptanceClosedRoomAndNonSubmittedStates(t *testing.T) {
 	if _, err := env.app.BossRejectAcceptance(ctx, accRej.AcceptanceID, shared.AcceptanceRejectInput{Reason: "返工"}); err != nil {
 		t.Fatalf("BossRejectAcceptance: %v", err)
 	}
-	if roomAfterReject, gerr := env.app.GetRoom(ctx, accRej.RoomID); gerr != nil || roomAfterReject.UnreadCount != 0 {
-		t.Fatalf("acceptance room unreadCount after reject = %+v err=%v, want 0", roomAfterReject, gerr)
+	// No decision message advances the Boss cursor: the leader room stays
+	// unread until the Boss reads the updated card.
+	if roomAfterReject, gerr := env.app.GetRoom(ctx, accRej.RoomID); gerr != nil || roomAfterReject.UnreadCount == 0 {
+		t.Fatalf("leader room unreadCount after reject = %+v err=%v, want > 0", roomAfterReject, gerr)
 	}
 	if _, err := env.app.BossApproveAcceptance(ctx, accRej.AcceptanceID, shared.AcceptanceApproveInput{}); err == nil {
 		t.Fatalf("approve rejected acceptance succeeded")
@@ -484,7 +485,7 @@ func TestBossApproveAcceptanceTerminalRequirementRefused(t *testing.T) {
 	}
 }
 
-// ----- H5: conversation-first acceptance (card in the leader room) -----
+// ----- H5: conversation-first acceptance (one updatable card) -----
 
 // acceptanceMessagesInRoom returns the acceptance cards in the room.
 func acceptanceMessagesInRoom(t *testing.T, env *appEnv, roomID string) []shared.Message {
@@ -502,29 +503,19 @@ func acceptanceMessagesInRoom(t *testing.T, env *appEnv, roomID string) []shared
 	return out
 }
 
-// acceptanceDecisionMessages returns the Boss decision messages recorded for
-// an acceptance (deterministic client id from the /acceptances path included).
-func acceptanceDecisionMessages(t *testing.T, env *appEnv, roomID string) []shared.Message {
+// bossDecisionMessagesInRoom counts the standalone Boss decision lines in a
+// room: acceptance decisions must update the card instead of posting one.
+func bossDecisionMessagesInRoom(t *testing.T, env *appEnv, roomID string) int {
 	t.Helper()
 	page, err := env.app.ListMessagesPage(context.Background(), roomID, "", 0, 100)
 	if err != nil {
 		t.Fatalf("ListMessagesPage(%s): %v", roomID, err)
 	}
-	out := []shared.Message{}
+	n := 0
 	for _, m := range page.Messages {
 		if m.Kind == shared.MessageDecision && m.AuthorID == shared.BossMemberID {
-			out = append(out, m)
+			n++
 		}
-	}
-	return out
-}
-
-func acceptanceDecisionRecordCount(t *testing.T, env *appEnv) int {
-	t.Helper()
-	var n int
-	if err := env.db.QueryRow(`SELECT COUNT(*) FROM messages WHERE kind = ? AND client_msg_id LIKE ?`,
-		shared.MessageDecision, shared.BossMemberID+":acceptance-decision:%").Scan(&n); err != nil {
-		t.Fatalf("count acceptance decision records: %v", err)
 	}
 	return n
 }
@@ -540,11 +531,11 @@ func acceptanceMessageByID(t *testing.T, env *appEnv, roomID, messageID string) 
 	return shared.Message{}
 }
 
-func decisionDataOf(t *testing.T, m shared.Message) map[string]any {
+func messageDataMap(t *testing.T, m shared.Message) map[string]any {
 	t.Helper()
 	var data map[string]any
 	if err := json.Unmarshal(m.Data, &data); err != nil {
-		t.Fatalf("decode decision data %s: %v", m.Data, err)
+		t.Fatalf("decode message data %s: %v", m.Data, err)
 	}
 	return data
 }
@@ -567,50 +558,31 @@ func TestBossApproveAcceptanceUpdatesCardInLeaderRoom(t *testing.T) {
 		t.Fatalf("BossApproveAcceptance: res=%+v err=%v", res, err)
 	}
 
-	// Same card, updated in place: no second acceptance card.
+	// Same card, updated in place: one acceptance message, no decision line.
 	cards := acceptanceMessagesInRoom(t, env, leaderRoomID)
 	if len(cards) != 1 || cards[0].ID != acc.AcceptanceID {
 		t.Fatalf("acceptance cards in leader room = %+v, want only the original %s", cards, acc.AcceptanceID)
 	}
 	card := cards[0]
+	data := messageDataMap(t, card)
+	if data["decision"] != shared.DecisionApproved || data["note"] != "验收通过，辛苦" ||
+		data["decidedBy"] != shared.BossMemberID || data["decidedAt"] == nil {
+		t.Fatalf("updated card data = %#v", data)
+	}
 	if card.Card == nil || card.Card.Kind != shared.CardAcceptance || card.Card.Status != shared.CardApproved ||
 		card.Card.Note != "验收通过，辛苦" || card.Card.RequirementID != reqID {
 		t.Fatalf("approved card projection = %+v", card.Card)
 	}
-
-	// The decision message is the note source and is stored once.
-	decisions := acceptanceDecisionMessages(t, env, leaderRoomID)
-	if len(decisions) != 1 {
-		t.Fatalf("boss decision messages in leader room = %d, want 1", len(decisions))
-	}
-	if decisions[0].Reference != acc.AcceptanceID {
-		t.Fatalf("decision reference = %q, want %q", decisions[0].Reference, acc.AcceptanceID)
-	}
-	data := decisionDataOf(t, decisions[0])
-	if data["decision"] != shared.DecisionApproved || data["note"] != "验收通过，辛苦" || data["refMessageId"] != acc.AcceptanceID {
-		t.Fatalf("decision data = %#v", data)
+	if n := bossDecisionMessagesInRoom(t, env, leaderRoomID); n != 0 {
+		t.Fatalf("Boss decision lines in leader room = %d, want 0", n)
 	}
 
-	// SSE: the decision message.created and the card message.updated.
+	// SSE: message.updated for the same card (no decision message.created).
 	replay, _, cancel := env.app.Bus().Subscribe(before, 512)
 	cancel()
-	sawDecision, sawCardUpdate := false, false
+	sawCardUpdate := false
 	for _, ev := range replay {
 		switch ev.Type {
-		case "message.created":
-			var payload struct {
-				RoomID  string `json:"roomId"`
-				Message struct {
-					ID   string `json:"id"`
-					Kind string `json:"kind"`
-				} `json:"message"`
-			}
-			if err := json.Unmarshal(ev.Data, &payload); err != nil {
-				t.Fatalf("decode message.created: %v", err)
-			}
-			if payload.RoomID == leaderRoomID && payload.Message.ID == decisions[0].ID && payload.Message.Kind == shared.MessageDecision {
-				sawDecision = true
-			}
 		case "message.updated":
 			var payload struct {
 				RoomID  string `json:"roomId"`
@@ -624,10 +596,20 @@ func TestBossApproveAcceptanceUpdatesCardInLeaderRoom(t *testing.T) {
 			if payload.RoomID == leaderRoomID && payload.Message.ID == acc.AcceptanceID {
 				sawCardUpdate = true
 			}
+		case "message.created":
+			var payload struct {
+				Message struct {
+					Kind string `json:"kind"`
+				} `json:"message"`
+			}
+			_ = json.Unmarshal(ev.Data, &payload)
+			if payload.Message.Kind == shared.MessageDecision {
+				t.Fatalf("acceptance approval published a decision message.created")
+			}
 		}
 	}
-	if !sawDecision || !sawCardUpdate {
-		t.Fatalf("SSE decision.created=%v card.updated=%v, want both", sawDecision, sawCardUpdate)
+	if !sawCardUpdate {
+		t.Fatalf("approval did not publish message.updated for card %s", acc.AcceptanceID)
 	}
 
 	// The original leader-inbox notice is kept.
@@ -635,7 +617,7 @@ func TestBossApproveAcceptanceUpdatesCardInLeaderRoom(t *testing.T) {
 		t.Fatalf("acceptance.resolved notices = %d, want 1", n)
 	}
 
-	// Replay is idempotent: no new card, decision message or notice.
+	// Replay is idempotent: card data unchanged, no second card.
 	replayRes, rerr := env.app.BossApproveAcceptance(ctx, acc.AcceptanceID, shared.AcceptanceApproveInput{})
 	if rerr != nil || replayRes.Changed {
 		t.Fatalf("approve replay = %+v err=%v", replayRes, rerr)
@@ -643,8 +625,8 @@ func TestBossApproveAcceptanceUpdatesCardInLeaderRoom(t *testing.T) {
 	if got := len(acceptanceMessagesInRoom(t, env, leaderRoomID)); got != 1 {
 		t.Fatalf("acceptance cards after replay = %d, want 1", got)
 	}
-	if got := len(acceptanceDecisionMessages(t, env, leaderRoomID)); got != 1 {
-		t.Fatalf("decision messages after replay = %d, want 1", got)
+	if got := messageDataMap(t, acceptanceMessageByID(t, env, leaderRoomID, acc.AcceptanceID))["decidedAt"]; got != data["decidedAt"] {
+		t.Fatalf("replay rewrote card decidedAt %v -> %v", data["decidedAt"], got)
 	}
 }
 
@@ -674,8 +656,11 @@ func TestAcceptanceRoomDecisionUpdatesCard(t *testing.T) {
 	if card.Card == nil || card.Card.Status != shared.CardApproved || card.Card.Note != "房内通过" {
 		t.Fatalf("approved card projection = %+v", card.Card)
 	}
-	if got := acceptanceMessageByID(t, env, leaderRoomID, acc.AcceptanceID).Text; !strings.Contains(got, "房内裁决") {
-		t.Fatalf("card text = %q", got)
+	if data := messageDataMap(t, card); data["decision"] != shared.DecisionApproved || data["note"] != "房内通过" {
+		t.Fatalf("approved card data = %#v", data)
+	}
+	if n := bossDecisionMessagesInRoom(t, env, leaderRoomID); n != 0 {
+		t.Fatalf("Boss decision lines after in-room approval = %d, want 0", n)
 	}
 }
 
@@ -704,11 +689,17 @@ func TestAcceptanceRoomRejectUpdatesCard(t *testing.T) {
 	if card.Card == nil || card.Card.Status != shared.CardRejected || card.Card.Note != "证据不足，请补测试" {
 		t.Fatalf("rejected card projection = %+v", card.Card)
 	}
+	if data := messageDataMap(t, card); data["decision"] != shared.DecisionRejected || data["note"] != "证据不足，请补测试" {
+		t.Fatalf("rejected card data = %#v", data)
+	}
 	if got := closureAcceptanceState(t, env, acc.AcceptanceID).Status; got != shared.AcceptanceRejected {
 		t.Fatalf("acceptance status = %q, want rejected", got)
 	}
 	if n := approveNoticeCount(t, env, leaderID); n != 1 {
 		t.Fatalf("acceptance.resolved notices = %d, want 1", n)
+	}
+	if n := bossDecisionMessagesInRoom(t, env, leaderRoomID); n != 0 {
+		t.Fatalf("Boss decision lines after in-room reject = %d, want 0", n)
 	}
 }
 
@@ -727,7 +718,7 @@ func TestBossRejectAcceptanceClosedRoomUpdatesCard(t *testing.T) {
 	}
 
 	// Closed legacy room: BossRejectAcceptance resolves the card directly
-	// (resolveAcceptance) and still records the reason on the card.
+	// (resolveAcceptance) and still writes the reason on the card.
 	if _, err := env.app.BossRejectAcceptance(ctx, acc.AcceptanceID, shared.AcceptanceRejectInput{Reason: "房间关了也要给原因"}); err != nil {
 		t.Fatalf("BossRejectAcceptance closed room: %v", err)
 	}
@@ -735,14 +726,17 @@ func TestBossRejectAcceptanceClosedRoomUpdatesCard(t *testing.T) {
 	if card.Card == nil || card.Card.Status != shared.CardRejected || card.Card.Note != "房间关了也要给原因" {
 		t.Fatalf("rejected card projection = %+v", card.Card)
 	}
+	if data := messageDataMap(t, card); data["decision"] != shared.DecisionRejected || data["note"] != "房间关了也要给原因" {
+		t.Fatalf("rejected card data = %#v", data)
+	}
 
-	// Replay is idempotent: no second decision message.
+	// Replay is idempotent: no rewrite.
 	replay, err := env.app.BossRejectAcceptance(ctx, acc.AcceptanceID, shared.AcceptanceRejectInput{Reason: "房间关了也要给原因"})
 	if err != nil || replay.Changed {
 		t.Fatalf("reject replay = %+v err=%v", replay, err)
 	}
-	if got := acceptanceDecisionRecordCount(t, env); got != 1 {
-		t.Fatalf("decision records after replay = %d, want 1", got)
+	if got := messageDataMap(t, acceptanceMessageByID(t, env, legacyRoom, acc.AcceptanceID))["decidedAt"]; got != messageDataMap(t, card)["decidedAt"] {
+		t.Fatalf("replay rewrote card decidedAt")
 	}
 }
 
@@ -754,16 +748,16 @@ func TestBossApproveAcceptanceCardFailureDoesNotBlockApproval(t *testing.T) {
 	reqID := closureRequirement(t, env, leaderID, projectID, "H5 发卡失败需求")
 	acc := closureSubmit(t, env, leaderID, reqID, "发卡失败", "go test ./...", "feat/h5-fail", []string{"commit:bbbbbbb"})
 
-	// Inject a real insert failure for the recorded decision at the DB
-	// boundary: the decision record must stay best-effort after the approval.
-	if _, err := env.db.Exec(`CREATE TRIGGER h5_fail_acceptance_decision BEFORE INSERT ON messages
-		WHEN NEW.client_msg_id LIKE 'boss:acceptance-decision:%'
-		BEGIN SELECT RAISE(ABORT, 'injected acceptance decision failure'); END`); err != nil {
+	// Inject a real update failure for the card at the DB boundary: the card
+	// write must stay best-effort after the acceptance transaction.
+	if _, err := env.db.Exec(`CREATE TRIGGER h5_fail_acceptance_card_update BEFORE UPDATE ON messages
+		WHEN OLD.kind = 'acceptance' AND NEW.data != OLD.data
+		BEGIN SELECT RAISE(ABORT, 'injected acceptance card update failure'); END`); err != nil {
 		t.Fatalf("create failure trigger: %v", err)
 	}
 	res, err := env.app.BossApproveAcceptance(ctx, acc.AcceptanceID, shared.AcceptanceApproveInput{Note: "仍然通过"})
 	if err != nil || !res.Changed || res.Acceptance.Status != shared.AcceptanceAccepted {
-		t.Fatalf("approve with failing decision record = %+v err=%v, want committed acceptance", res, err)
+		t.Fatalf("approve with failing card update = %+v err=%v, want committed acceptance", res, err)
 	}
 	if got := closureAcceptanceState(t, env, acc.AcceptanceID).Status; got != shared.AcceptanceAccepted {
 		t.Fatalf("acceptance status = %q, want accepted", got)
@@ -771,11 +765,60 @@ func TestBossApproveAcceptanceCardFailureDoesNotBlockApproval(t *testing.T) {
 	if req := closureRequirementState(t, env, reqID); req.Status != shared.RequirementAccepted {
 		t.Fatalf("requirement status = %q, want accepted", req.Status)
 	}
-	if got := acceptanceDecisionRecordCount(t, env); got != 0 {
-		t.Fatalf("decision records after injected failure = %d, want 0", got)
-	}
 	card := acceptanceMessageByID(t, env, leaderRoomID, acc.AcceptanceID)
 	if card.Card == nil || card.Card.Status != shared.CardApproved || card.Card.Note != "" {
 		t.Fatalf("card projection after injected failure = %+v, want approved without note", card.Card)
+	}
+	if data := messageDataMap(t, card); data["decision"] != nil || data["note"] != nil {
+		t.Fatalf("card data after injected failure = %#v, want no decision", data)
+	}
+}
+
+func TestAcceptanceResubmitUpdatesSameCard(t *testing.T) {
+	env := newAppEnv(t)
+	leaderID, _, leaderRoomID := env.createLeader("H5 重提交 leader")
+	projectID := closureProject(t, env, leaderID, "H5 重提交项目")
+	reqID := closureRequirement(t, env, leaderID, projectID, "H5 重提交需求")
+	first := closureSubmit(t, env, leaderID, reqID, "第一版", "go test ./...", "feat/h5-resubmit", []string{"commit:1111111"})
+
+	// Same requirement set: the pending card is updated (content/round), not
+	// duplicated.
+	secondOut, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
+		"requirementId": reqID,
+		"summary":       "第二版补证据",
+		"howVerified":   "go test ./... && make check",
+		"evidence":      []string{"commit:2222222", "cmd:make check"},
+		"branch":        "feat/h5-resubmit",
+	})
+	if toolErr != nil {
+		t.Fatalf("second acceptance_submit: %v", toolErr)
+	}
+	second := secondOut.(map[string]any)
+	if second["acceptanceId"] != first.AcceptanceID {
+		t.Fatalf("second submit acceptanceId = %v, want the same updatable card %s", second["acceptanceId"], first.AcceptanceID)
+	}
+	if got := second["round"].(float64); got != 2 {
+		t.Fatalf("second submit round = %v, want 2", got)
+	}
+	cards := acceptanceMessagesInRoom(t, env, leaderRoomID)
+	if len(cards) != 1 {
+		t.Fatalf("acceptance cards after resubmit = %d, want 1", len(cards))
+	}
+	data := messageDataMap(t, cards[0])
+	if data["summary"] != "第二版补证据" || data["round"] != float64(2) || data["howVerified"] != "go test ./... && make check" {
+		t.Fatalf("updated card data = %#v", data)
+	}
+	if ev, _ := data["evidence"].([]any); len(ev) != 2 {
+		t.Fatalf("updated card evidence = %#v", data["evidence"])
+	}
+	acc := closureAcceptanceState(t, env, first.AcceptanceID)
+	if acc.Round != 2 || acc.Summary != "第二版补证据" {
+		t.Fatalf("updated acceptance row = %+v", acc)
+	}
+	if req := closureRequirementState(t, env, reqID); req.AcceptanceRound != 2 {
+		t.Fatalf("requirement round after resubmit = %+v, want 2", req)
+	}
+	if audits := closureAuditsByAction(t, env, first.AcceptanceID, "acceptance.submit"); len(audits) != 2 {
+		t.Fatalf("submit audits = %d, want 2", len(audits))
 	}
 }

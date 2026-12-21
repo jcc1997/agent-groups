@@ -122,6 +122,49 @@ func acceptanceRequirementIDs(in shared.AcceptanceSubmitInput) []string {
 	return out
 }
 
+// updatableAcceptance finds the leader's still-pending acceptance card in the
+// room that links exactly the same requirement set (order-insensitive): the
+// n:1 card is updated in place instead of posting a second one.
+func (a *App) updatableAcceptance(ctx context.Context, q ports.Queries, leaderID, roomID string, requirementIDs []string) (shared.Acceptance, bool, error) {
+	if len(requirementIDs) == 0 {
+		return shared.Acceptance{}, false, nil
+	}
+	cards, err := q.ListAcceptancesByRequirement(ctx, requirementIDs[0])
+	if err != nil {
+		return shared.Acceptance{}, false, err
+	}
+	want := make(map[string]bool, len(requirementIDs))
+	for _, id := range requirementIDs {
+		want[id] = true
+	}
+	var best shared.Acceptance
+	found := false
+	for _, card := range cards {
+		if card.Status != shared.AcceptanceSubmitted || card.LeaderID != leaderID || card.RoomID != roomID {
+			continue
+		}
+		links := card.AllRequirementIDs()
+		if len(links) != len(want) {
+			continue
+		}
+		match := true
+		for _, id := range links {
+			if !want[id] {
+				match = false
+				break
+			}
+		}
+		if !match {
+			continue
+		}
+		if !found || card.CreatedAt > best.CreatedAt {
+			best = card
+			found = true
+		}
+	}
+	return best, found, nil
+}
+
 // toolAcceptanceSubmit posts the acceptance card into the leader's own room
 // (conversation-first acceptance, req_20261221T070009_cc70193d) and records the
 // acceptance row in one transaction. One card may cover several requirements
@@ -203,8 +246,9 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 	}
 
 	var (
-		card       shared.Message
-		acceptance shared.Acceptance
+		card        shared.Message
+		acceptance  shared.Acceptance
+		cardUpdated bool
 	)
 	now := nowString()
 	cardID := id.New("msg")
@@ -249,19 +293,43 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 	}
 
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
-		seq, serr := q.LatestSeq(ctx, leaderRoom.ID, "")
-		if serr != nil {
-			return serr
-		}
-		card.Seq = seq + 1
-		if err := q.InsertMessage(ctx, card); err != nil {
-			return err
-		}
-		if err := q.CursorSet(ctx, agentID, rooms.RoomScope(leaderRoom.ID), card.Seq, now); err != nil {
-			return err
-		}
-		if err := q.InsertAcceptance(ctx, acceptance); err != nil {
-			return err
+		// One updatable card: a re-submission for the same requirement set
+		// rewrites the pending card (content/round) instead of posting a second.
+		if existing, found, ferr := a.updatableAcceptance(ctx, q, agentID, leaderRoom.ID, requirementIDs); ferr != nil {
+			return ferr
+		} else if found {
+			cardUpdated = true
+			cardID = existing.ID
+			card.ID = existing.ID
+			if stored, ok, gerr := q.GetMessage(ctx, existing.ID); gerr != nil {
+				return gerr
+			} else if ok {
+				card.Seq = stored.Seq
+				card.CreatedAt = stored.CreatedAt
+			}
+			acceptance.ID = existing.ID
+			acceptance.CreatedAt = existing.CreatedAt
+			if err := q.UpdateAcceptanceSubmission(ctx, acceptance); err != nil {
+				return err
+			}
+			if err := q.UpdateMessageContent(ctx, card.ID, card.Text, card.Data); err != nil {
+				return err
+			}
+		} else {
+			seq, serr := q.LatestSeq(ctx, leaderRoom.ID, "")
+			if serr != nil {
+				return serr
+			}
+			card.Seq = seq + 1
+			if err := q.InsertMessage(ctx, card); err != nil {
+				return err
+			}
+			if err := q.CursorSet(ctx, agentID, rooms.RoomScope(leaderRoom.ID), card.Seq, now); err != nil {
+				return err
+			}
+			if err := q.InsertAcceptance(ctx, acceptance); err != nil {
+				return err
+			}
 		}
 		for _, req := range reqs {
 			req.Status = shared.RequirementAccepting
@@ -271,8 +339,14 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 				return err
 			}
 		}
-		return a.auditWith(ctx, q, agentID, "acceptance.submit", cardID, leaderRoom.ID, cardID,
-			map[string]any{"requirementId": primary.ID, "requirementIds": requirementIDs, "roomId": leaderRoom.ID, "round": round})
+		detail := map[string]any{
+			"requirementId": primary.ID, "requirementIds": requirementIDs,
+			"roomId": leaderRoom.ID, "round": round,
+		}
+		if cardUpdated {
+			detail["updated"] = true
+		}
+		return a.auditWith(ctx, q, agentID, "acceptance.submit", cardID, leaderRoom.ID, cardID, detail)
 	})
 	if err != nil {
 		if e, ok := shared.AsError(err); ok {
@@ -283,8 +357,12 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 
 	// acceptance_submit does NOT change any site (M7 D3 §13.3). The card lands
 	// in the leader room conversation stream; the Boss sees it there (or via
-	// the /acceptances inbox).
-	a.publish("message.created", map[string]any{"roomId": leaderRoom.ID, "message": a.DecorateMessage(ctx, card)})
+	// the /acceptances inbox). A re-submission updates the existing card.
+	if cardUpdated {
+		a.PublishCardUpdate(ctx, leaderRoom.ID, cardID)
+	} else {
+		a.publish("message.created", map[string]any{"roomId": leaderRoom.ID, "message": a.DecorateMessage(ctx, card)})
+	}
 	return map[string]any{
 		"acceptanceId":   cardID,
 		"roomId":         leaderRoom.ID,

@@ -127,6 +127,12 @@ type Queries interface {
 	ListAcceptances(ctx context.Context) ([]shared.Acceptance, error)
 	ListAcceptancesByRequirement(ctx context.Context, requirementID string) ([]shared.Acceptance, error)
 	SetAcceptanceStatus(ctx context.Context, id, status, resolvedAt string) error
+	// UpdateAcceptanceSubmission rewrites the mutable submission fields of a
+	// still-pending acceptance (n:1 links, round, summary, branch, evidence).
+	UpdateAcceptanceSubmission(ctx context.Context, a shared.Acceptance) error
+	// UpdateMessageContent rewrites one message's text/data in place (the
+	// updatable acceptance card: decision note and re-submitted evidence).
+	UpdateMessageContent(ctx context.Context, id, text string, data json.RawMessage) error
 	// ListAcceptanceAudits returns audit rows targeting one acceptance card
 	// (acceptance.submit / decision / acceptance.withdraw /
 	// acceptance.supersede), newest first.

@@ -489,42 +489,6 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 			}
 		}
 
-		seq, err := q.LatestSeq(ctx, roomID, "")
-		if err != nil {
-			return err
-		}
-		text := strings.TrimSpace(dd.Note)
-		if text == "" {
-			text = dd.Decision
-		}
-		msg = shared.Message{
-			ID:          id.New("msg"),
-			RoomID:      roomID,
-			Seq:         seq + 1,
-			AuthorID:    actor.ID,
-			AuthorKind:  actor.AuthorKind,
-			Text:        text,
-			Kind:        shared.MessageDecision,
-			Data:        rooms.NormalizeData(in.Data),
-			Mentions:    json.RawMessage("[]"),
-			Reference:   dd.RefMessageID,
-			ClientMsgID: scopedClientID(actor.ID, clientMsgID, 0),
-			CreatedAt:   now,
-		}
-		if err := q.InsertMessage(ctx, msg); err != nil {
-			return err
-		}
-		if err := q.CursorSet(ctx, actor.ID, rooms.RoomScope(roomID), msg.Seq, now); err != nil {
-			return err
-		}
-		// Sender-site rules run while the room is still open; acceptance close
-		// then restores boss/leader to the leader room in the same transaction.
-		sendChanges, serr := a.applySendSiteRulesTx(ctx, q, room, actor, msg.ID, nil)
-		if serr != nil {
-			return serr
-		}
-		changes = append(changes, sendChanges...)
-
 		if isAcceptance {
 			status := shared.AcceptanceRejected
 			if dd.Decision == shared.DecisionApproved {
@@ -541,6 +505,22 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 				return uerr
 			}
 			requirement = updatedReqs[0]
+			// The acceptance card is the one updatable message: record the
+			// outcome on it instead of posting a decision line.
+			cardData := cardDataMap(card.Data)
+			cardData["decision"] = dd.Decision
+			cardData["note"] = strings.TrimSpace(dd.Note)
+			cardData["decidedAt"] = now
+			cardData["decidedBy"] = actor.ID
+			rawCardData, merr := json.Marshal(cardData)
+			if merr != nil {
+				return merr
+			}
+			if err := q.UpdateMessageContent(ctx, card.ID, card.Text, rawCardData); err != nil {
+				return err
+			}
+			card.Data = rawCardData
+			msg = card
 			// Legacy acceptance rooms close on decision; a conversation-first
 			// acceptance card lives in the leader room, which must stay open
 			// (no close, no site rollback, no unread reset there).
@@ -554,12 +534,48 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 					return err
 				}
 				roomClosed = true
-				rb, rerr := a.rollbackAcceptanceSitesTx(ctx, q, roomID, leaderID, actor.ID, msg.ID)
+				rb, rerr := a.rollbackAcceptanceSitesTx(ctx, q, roomID, leaderID, actor.ID, card.ID)
 				if rerr != nil {
 					return rerr
 				}
 				changes = append(changes, rb...)
 			}
+		} else {
+			seq, serr := q.LatestSeq(ctx, roomID, "")
+			if serr != nil {
+				return serr
+			}
+			text := strings.TrimSpace(dd.Note)
+			if text == "" {
+				text = dd.Decision
+			}
+			msg = shared.Message{
+				ID:          id.New("msg"),
+				RoomID:      roomID,
+				Seq:         seq + 1,
+				AuthorID:    actor.ID,
+				AuthorKind:  actor.AuthorKind,
+				Text:        text,
+				Kind:        shared.MessageDecision,
+				Data:        rooms.NormalizeData(in.Data),
+				Mentions:    json.RawMessage("[]"),
+				Reference:   dd.RefMessageID,
+				ClientMsgID: scopedClientID(actor.ID, clientMsgID, 0),
+				CreatedAt:   now,
+			}
+			if err := q.InsertMessage(ctx, msg); err != nil {
+				return err
+			}
+			if err := q.CursorSet(ctx, actor.ID, rooms.RoomScope(roomID), msg.Seq, now); err != nil {
+				return err
+			}
+			// Sender-site rules run while the room is still open; acceptance close
+			// then restores boss/leader to the leader room in the same transaction.
+			sendChanges, serr := a.applySendSiteRulesTx(ctx, q, room, actor, msg.ID, nil)
+			if serr != nil {
+				return serr
+			}
+			changes = append(changes, sendChanges...)
 		}
 		auditDetail := map[string]any{
 			"roomId": roomID, "decision": dd.Decision, "cardKind": card.Kind, "refMessageId": dd.RefMessageID,
@@ -589,16 +605,18 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 	}
 
 	// Post-commit side effects (published/delivered, not part of the DB tx).
-	if clientMsgID != "" {
-		msg.ClientMsgID = clientMsgID
-	}
 	authorAgentID := ""
-	if actor.Role == shared.RoleSecretary {
-		authorAgentID = actor.ID
+	if !isAcceptance {
+		if clientMsgID != "" {
+			msg.ClientMsgID = clientMsgID
+		}
+		if actor.Role == shared.RoleSecretary {
+			authorAgentID = actor.ID
+		}
+		a.publish("message.created", map[string]any{"roomId": roomID, "message": a.DecorateMessage(ctx, msg)})
 	}
-	a.publish("message.created", map[string]any{"roomId": roomID, "message": a.DecorateMessage(ctx, msg)})
-	// The card message row is not mutated; re-derive its card and emit
-	// message.updated so clients refresh the card status.
+	// The acceptance card was updated in place; re-derive it and emit
+	// message.updated so clients refresh the card status/note.
 	a.PublishCardUpdate(ctx, roomID, dd.RefMessageID)
 
 	// One notice per decision for the leader inbox.
@@ -629,7 +647,9 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 		a.dispatcher.enqueueNotices(card.AuthorID)
 	}
 	a.PublishSiteChanges(ctx, changes)
-	a.fanoutRoomMessage(ctx, roomID, authorAgentID, msg)
+	if !isAcceptance {
+		a.fanoutRoomMessage(ctx, roomID, authorAgentID, msg)
+	}
 
 	if roomClosed {
 		closed := room

@@ -1,5 +1,6 @@
 import { computed, ref, watch } from 'vue'
 import { retryAgent } from '../api/agents'
+import { approveAcceptance, rejectAcceptance } from '../api/acceptances'
 import { errorMessage } from '../api/client'
 import { listRooms } from '../api/rooms'
 import type { ChatMessage } from '../api/types'
@@ -375,15 +376,29 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
           },
     )
     if (!result.ok) return
-    const rid = currentRoomId.value
-    if (!rid) return
     decidingId.value = message.id
     decisionError.value = ''
-    const error = await rooms.sendDecision(rid, {
-      refMessageId: card.id || message.id,
-      decision,
-      note: result.note,
-    })
+    // Acceptance decisions update the card itself through the acceptance
+    // outcome API (no standalone decision message); approval cards keep the
+    // room decision message.
+    let error: string | null = null
+    if (isAcceptance) {
+      try {
+        const acceptanceId = card.id || message.id
+        if (approved) await approveAcceptance(acceptanceId, result.note)
+        else await rejectAcceptance(acceptanceId, result.note ?? '')
+      } catch (cause) {
+        error = errorMessage(cause)
+      }
+    } else {
+      const rid = currentRoomId.value
+      if (!rid) return
+      error = await rooms.sendDecision(rid, {
+        refMessageId: card.id || message.id,
+        decision,
+        note: result.note,
+      })
+    }
     if (error) {
       decisionError.value = '裁决失败，请重试。'
       ui.toast(`裁决失败：${error}`, 'error')

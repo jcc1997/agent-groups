@@ -335,6 +335,22 @@ func (c *conn) ListAcceptancesByRequirement(ctx context.Context, requirementID s
 	return out, nil
 }
 
+// UpdateAcceptanceSubmission rewrites the mutable submission fields of a
+// still-pending acceptance (n:1 links, round, summary, branch, evidence).
+func (c *conn) UpdateAcceptanceSubmission(ctx context.Context, a shared.Acceptance) error {
+	requirementIDs := "[]"
+	if list := a.AllRequirementIDs(); len(list) > 1 {
+		if raw, err := json.Marshal(list); err == nil {
+			requirementIDs = string(raw)
+		}
+	}
+	_, err := c.exec(ctx,
+		`UPDATE acceptances SET requirement_id = ?, requirement_ids = ?, summary = ?, branch = ?, evidence = ?, round = ?
+		 WHERE id = ?`,
+		a.RequirementID, requirementIDs, a.Summary, a.Branch, a.Evidence, a.Round, a.ID)
+	return err
+}
+
 func (c *conn) SetAcceptanceStatus(ctx context.Context, id, status, resolvedAt string) error {
 	_, err := c.exec(ctx, `UPDATE acceptances SET status = ?, resolved_at = ? WHERE id = ?`,
 		status, nullable(resolvedAt), id)

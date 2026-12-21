@@ -367,8 +367,8 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 		t.Fatalf("acceptance card fields = %+v", cards[0])
 	}
 
-	// CR-004: multiple unresolved cards may coexist; a second acceptance submit
-	// is allowed and posts a round-2 card into the same leader room.
+	// The acceptance card is updatable: a second submit for the same
+	// requirement set rewrites it (round 2) instead of adding a card.
 	accSecondData, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
 		"requirementId": requirementID, "summary": "again",
 	})
@@ -376,13 +376,27 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 		t.Fatalf("second acceptance_submit: %v", toolErr)
 	}
 	secondAcc := accSecondData.(map[string]any)
-	secondRoomID := secondAcc["roomId"].(string)
-	secondCardID := secondAcc["messageId"].(string)
-	if secondRoomID != roomID || secondCardID == cardID || int(secondAcc["round"].(float64)) != 2 {
-		t.Fatalf("second acceptance = %v, want round 2 card in the same leader room", secondAcc)
+	if secondAcc["roomId"] != roomID || secondAcc["messageId"] != cardID || int(secondAcc["round"].(float64)) != 2 {
+		t.Fatalf("second acceptance = %v, want the same card updated to round 2", secondAcc)
 	}
-	if cards := env.pendingCards(leaderID); len(cards) != 2 {
-		t.Fatalf("pending cards after second submit = %+v, want 2", cards)
+	if cards := env.pendingCards(leaderID); len(cards) != 1 || cards[0].ID != cardID {
+		t.Fatalf("pending cards after second submit = %+v, want only the updated card", cards)
+	}
+
+	// A card covering a different requirement set is a separate pending card
+	// (used below to pin the terminal guard).
+	reqExtra := closureRequirement(t, env, leaderID, projectID, "同项目第二个需求")
+	peerData, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
+		"requirementIds": []string{requirementID, reqExtra}, "summary": "跨需求卡",
+	})
+	if toolErr != nil {
+		t.Fatalf("peer acceptance_submit: %v", toolErr)
+	}
+	peerAcc := peerData.(map[string]any)
+	peerCardID := peerAcc["messageId"].(string)
+	peerRoomID := peerAcc["roomId"].(string)
+	if peerCardID == cardID {
+		t.Fatalf("peer acceptance reused the first card: %v", peerAcc)
 	}
 
 	// Boss accepts: requirement accepted, leader room stays open, memory written.
@@ -403,17 +417,17 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 	if room.Status != shared.RoomOpen {
 		t.Fatalf("leader room status after accept = %v, want open", room.Status)
 	}
-	// Deciding card1 only resolves card1: the second pending card remains.
-	if cards := env.pendingCards(leaderID); len(cards) != 1 || cards[0].ID != secondCardID || cards[0].Status != shared.CardPending {
+	// Deciding the first card only resolves it: the peer card remains.
+	if cards := env.pendingCards(leaderID); len(cards) != 1 || cards[0].ID != peerCardID || cards[0].Status != shared.CardPending {
 		t.Fatalf("pending cards after first accept = %+v", cards)
 	}
 	// Rejecting a leftover pending card on an already-terminal requirement
 	// resolves that card but must NOT resurrect the accepted requirement.
-	if _, err := env.app.BossSendMessage(ctx, secondRoomID, shared.BossMessageInput{
+	if _, err := env.app.BossSendMessage(ctx, peerRoomID, shared.BossMessageInput{
 		Kind: shared.MessageDecision,
-		Data: []byte(`{"refMessageId":"` + secondCardID + `","decision":"rejected","note":"移动端仍溢出"}`),
+		Data: []byte(`{"refMessageId":"` + peerCardID + `","decision":"rejected","note":"移动端仍溢出"}`),
 	}); err != nil {
-		t.Fatalf("reject second acceptance: %v", err)
+		t.Fatalf("reject peer acceptance: %v", err)
 	}
 	if cards := env.pendingCards(leaderID); len(cards) != 0 {
 		t.Fatalf("pending cards after all decisions = %+v", cards)
@@ -421,6 +435,9 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 	afterReject, _, _ := env.store.GetRequirement(ctx, requirementID)
 	if afterReject.Status != shared.RequirementAccepted || afterReject.ClosedAt == "" || afterReject.ClosedAt != req.ClosedAt {
 		t.Fatalf("requirement after rejecting leftover card = %+v, want terminal accepted preserved (closedAt=%q)", afterReject, req.ClosedAt)
+	}
+	if peer := closureRequirementState(t, env, reqExtra); peer.Status != shared.RequirementOpen {
+		t.Fatalf("peer requirement after rejecting the shared card = %+v, want open", peer)
 	}
 	// Rejected path: resubmission reopens the requirement.
 	req2, toolErr := env.callTool(leaderID, "requirement_create", map[string]any{
