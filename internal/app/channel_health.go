@@ -30,6 +30,9 @@ var (
 	// pingFreshWindow: a node.pong within this window is fresh outbound-path
 	// evidence used when no per-agent process state exists.
 	pingFreshWindow = 45 * time.Second
+	// pingTimeout: a hub-initiated node.ping unanswered for longer than this is
+	// outbound-path failure evidence (design §4.1 / §7).
+	pingTimeout = 10 * time.Second
 )
 
 // Channel health vocabulary (matches shared.ChannelHealth JSON fields).
@@ -55,6 +58,7 @@ const (
 	reasonQueueFull          = "queue_full"
 	reasonWakeRequired       = "wake_required"
 	reasonProcessStopped     = "process_stopped"
+	reasonPingTimeout        = "ping_timeout"
 )
 
 // healthSinceState remembers when an agent first entered its current abnormal
@@ -153,9 +157,15 @@ func computeChannelHealth(agent shared.Agent, proj nodeAgentProjection, hasProj 
 	}
 
 	// 2) Old node without heartbeat digest: keep legacy behavior, report
-	//    unknown instead of a false alarm.
+	//    unknown instead of a false alarm. An epoch-capable node that has not
+	//    sent a digest yet can still be probed: an unanswered ping turns only
+	//    its outbound side down (old nodes without epoch never receive pings).
 	if !ev.HasDigest {
 		h.Inbound, h.Outbound, h.Overall, h.Reason = channelUnknown, channelUnknown, healthUnknown, reasonLegacyNodeNoDigest
+		if pingTimedOut(ev, now) {
+			h.Outbound = channelDown
+			h.Reason = reasonPingTimeout
+		}
 		return h
 	}
 
@@ -216,6 +226,15 @@ func computeChannelHealth(agent shared.Agent, proj nodeAgentProjection, hasProj 
 	default:
 		outbound = channelUnknown
 	}
+	// P1-D outbound ping timeout: only for nodes with digest/epoch capability
+	// (old nodes never receive pings and keep legacy unknown), while connected
+	// and after a later ping went unanswered past pingTimeout. This turns the
+	// outbound side down (outbound_down when inbound is ok; both_down when the
+	// inbound side is also down).
+	if pingTimedOut(ev, now) {
+		outbound = channelDown
+		outboundReason = reasonPingTimeout
+	}
 
 	h.Inbound = inbound
 	h.Outbound = outbound
@@ -269,6 +288,23 @@ func digestSilent(lastEventAt string, now time.Time) bool {
 
 func freshPong(lastPongAt, now time.Time) bool {
 	return !lastPongAt.IsZero() && now.Sub(lastPongAt) <= pingFreshWindow
+}
+
+// pingTimedOut reports whether a hub-sent node.ping is still unanswered after
+// pingTimeout. It only applies to capability nodes (epoch or digest) that are
+// currently connected; LastPingSentAt must be strictly later than LastPongAt so
+// an older pong cannot mask a newer probe.
+func pingTimedOut(ev NodeEvidenceSnapshot, now time.Time) bool {
+	if ev.Epoch == "" && !ev.HasDigest {
+		return false
+	}
+	if !ev.Connected || ev.LastPingSentAt.IsZero() {
+		return false
+	}
+	if !ev.LastPingSentAt.After(ev.LastPongAt) {
+		return false
+	}
+	return now.Sub(ev.LastPingSentAt) > pingTimeout
 }
 
 func isWakeableDBStatus(status string) bool {

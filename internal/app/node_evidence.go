@@ -25,10 +25,12 @@ type nodeEvidence struct {
 	lastHeartbeatAt time.Time
 	lastDigestAt    time.Time
 	lastPongAt      time.Time
+	lastPingSentAt  time.Time
 	digest          map[string]nodewire.AgentDigest
 	lastPongSeq     int64
 	lastPongEchoSeq int64
 	lastPongSentAt  string
+	lastPingSeq     int64
 }
 
 // NodeEvidenceSnapshot is a caller-owned copy of one node's connection
@@ -41,6 +43,7 @@ type NodeEvidenceSnapshot struct {
 	LastHeartbeatAt time.Time
 	LastDigestAt    time.Time
 	LastPongAt      time.Time
+	LastPingSentAt  time.Time
 	Digest          map[string]nodewire.AgentDigest
 	// HasDigest reports whether at least one heartbeat with an Agents digest
 	// has been recorded on this connection (old nodes: false).
@@ -48,6 +51,7 @@ type NodeEvidenceSnapshot struct {
 	LastPongSeq     int64
 	LastPongEchoSeq int64
 	LastPongSentAt  string
+	LastPingSeq     int64
 }
 
 func (a *App) nodeEvidenceLocked(nodeID string) *nodeEvidence {
@@ -154,6 +158,26 @@ func (a *App) RecordNodeHeartbeat(nodeID string, hb nodewire.Heartbeat) {
 	ev.lastDigestAt = now
 }
 
+// RecordNodePingSent records one hub-initiated node.ping probe send. It is
+// pure in-memory outbound evidence (never persisted); at is the send timestamp
+// used for channel-health ping timeout checks.
+func (a *App) RecordNodePingSent(nodeID string, seq int64, at time.Time) {
+	nodeID = strings.TrimSpace(nodeID)
+	if nodeID == "" {
+		return
+	}
+	if at.IsZero() {
+		at = time.Now().UTC()
+	} else {
+		at = at.UTC()
+	}
+	a.nodeEvidenceMu.Lock()
+	defer a.nodeEvidenceMu.Unlock()
+	ev := a.nodeEvidenceLocked(nodeID)
+	ev.lastPingSentAt = at
+	ev.lastPingSeq = seq
+}
+
 // RecordNodePong records one node.pong probe reply (routed from the broker's
 // HandleFrame TypeNodePong branch).
 func (a *App) RecordNodePong(nodeID string, p nodewire.NodePong) {
@@ -191,10 +215,12 @@ func (a *App) NodeEvidence(nodeID string) NodeEvidenceSnapshot {
 	snap.LastHeartbeatAt = ev.lastHeartbeatAt
 	snap.LastDigestAt = ev.lastDigestAt
 	snap.LastPongAt = ev.lastPongAt
+	snap.LastPingSentAt = ev.lastPingSentAt
 	snap.HasDigest = !ev.lastDigestAt.IsZero()
 	snap.LastPongSeq = ev.lastPongSeq
 	snap.LastPongEchoSeq = ev.lastPongEchoSeq
 	snap.LastPongSentAt = ev.lastPongSentAt
+	snap.LastPingSeq = ev.lastPingSeq
 	if len(ev.digest) > 0 {
 		snap.Digest = make(map[string]nodewire.AgentDigest, len(ev.digest))
 		for id, d := range ev.digest {

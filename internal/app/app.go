@@ -160,6 +160,14 @@ type App struct {
 	healthMu    sync.Mutex
 	healthSince map[string]healthSinceState
 
+	// P1-D reconciler in-memory bookkeeping (node health transitions, agent
+	// health transition dedupe, auto-recovery backoff/quota log dedupe).
+	// Never persisted; quota counts come from audit_log.
+	reconcilerMu       sync.Mutex
+	reconcilerNodes    map[string]nodeReconcilerState
+	reconcilerAgents   map[string]agentReconcilerState
+	reconcilerPingFail map[string]bool
+
 	// M6.3 node execution: enabled when Deps.Runtime is nil. broker implements
 	// runtime.Port over the node WebSocket; localNodeID is the auto-started
 	// local node used as the default placement target.
@@ -254,6 +262,8 @@ func New(d Deps) *App {
 		nodeConns:        map[string]NodeConnection{},
 		nodeEvidence:     map[string]*nodeEvidence{},
 		healthSince:      map[string]healthSinceState{},
+		reconcilerNodes:  map[string]nodeReconcilerState{},
+		reconcilerAgents: map[string]agentReconcilerState{},
 		turns:            map[string]*turnState{},
 		working:          map[string]workingState{},
 		e2eFakeRuntime:   os.Getenv("AG_E2E_FAKE_RUNTIME") == "1",
@@ -312,6 +322,13 @@ func (a *App) Start(ctx context.Context) {
 		defer a.wg.Done()
 		a.consumeRuntimeEvents(runCtx)
 	}()
+	if a.nodeExecution && a.broker != nil {
+		a.wg.Add(1)
+		go func() {
+			defer a.wg.Done()
+			a.nodeReconcilerLoop(runCtx)
+		}()
+	}
 }
 
 // warnLegacyPromptOverrides logs a one-line warning at startup when an old

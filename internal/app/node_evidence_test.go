@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"agent-groups/internal/nodewire"
 )
@@ -65,6 +66,13 @@ func TestNodeEvidenceLifecycleAndCopy(t *testing.T) {
 	ev = env.app.NodeEvidence(node.ID)
 	if ev.LastPongAt.IsZero() || ev.LastPongSeq != 9 || ev.LastPongEchoSeq != 8 || ev.LastPongSentAt != "2026-12-21T03:00:02Z" {
 		t.Fatalf("pong evidence = %+v", ev)
+	}
+
+	pingAt := time.Date(2026, 12, 21, 3, 0, 3, 0, time.UTC)
+	env.app.RecordNodePingSent(node.ID, 12, pingAt)
+	ev = env.app.NodeEvidence(node.ID)
+	if !ev.LastPingSentAt.Equal(pingAt) || ev.LastPingSeq != 12 {
+		t.Fatalf("ping-sent evidence = %+v, want seq=12 at=%v", ev, pingAt)
 	}
 
 	env.app.UnregisterNodeConnection(node.ID, conn)

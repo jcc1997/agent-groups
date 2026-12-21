@@ -187,6 +187,11 @@ func TestM64NodeStatusProjection(t *testing.T) {
 	if detail.Agent.NodeName != "node-proj" || detail.Agent.NodeStatus != shared.NodeOnline {
 		t.Fatalf("initial node projection = name:%q status:%q", detail.Agent.NodeName, detail.Agent.NodeStatus)
 	}
+	// P1-D: decorateNode prefers in-process connection evidence when present.
+	// Clear it here so this test keeps pinning the legacy DB TTL fallback.
+	env.app.nodeEvidenceMu.Lock()
+	delete(env.app.nodeEvidence, node.ID)
+	env.app.nodeEvidenceMu.Unlock()
 	// recently_lost: last seen > 45s but <= 5min.
 	lost := time.Now().UTC().Add(-2 * time.Minute).Format(time.RFC3339)
 	if err := env.store.UpdateNodeHeartbeat(ctx, node.ID, "test", "linux", "amd64", `{"runtimes":[{"id":"fake"}]}`, lost); err != nil {
