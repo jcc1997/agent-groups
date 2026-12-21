@@ -128,7 +128,7 @@ const run = async () => {
     howVerified: '进入 Smart Peter 的 leader 房间，在对话流的验收卡上点「通过」或「打回」（可填备注/原因），看到同一张卡状态更新并显示备注/原因；再打开 /acceptances，同一条待办可跳回对话流。',
     evidence: [
       'PR:https://github.com/jcc1997/agent-groups/pull/56',
-      'commit:0fa0d2d',
+      'commit:df6e1c2',
     ],
     knownLimits: 'showcase 数据为隔离 mock；卡片为 best-effort。',
   });
