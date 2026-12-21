@@ -462,8 +462,14 @@ func (s *agentSupervisor) currentState() State {
 
 func (s *agentSupervisor) setState(state State) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Terminal states are final for this supervisor instance: a late runtime
+	// event (e.g. turn.finished from the reader goroutine after stop() returned)
+	// must not revive a stopped/crashed agent back to idle or running.
+	if (s.state == StateStopped || s.state == StateCrashed) && state != StateStopped && state != StateCrashed {
+		return
+	}
 	s.state = state
-	s.mu.Unlock()
 }
 
 func (s *agentSupervisor) currentSessionID() string {
