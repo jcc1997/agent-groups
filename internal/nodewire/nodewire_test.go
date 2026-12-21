@@ -122,3 +122,46 @@ func TestP1OptionalWireFieldsRoundTrip(t *testing.T) {
 		t.Fatalf("pong roundtrip = %+v err=%v", pong, err)
 	}
 }
+
+// TestAgentEventErrorClassificationOptional verifies the explicit error
+// classification fields are additive/omitempty: an old node event omits them
+// (Hub treats it as non-recoverable), and a new event round-trips them.
+func TestAgentEventErrorClassificationOptional(t *testing.T) {
+	legacyRaw, err := json.Marshal(AgentEvent{AgentID: "a1", Type: EventStatus, Status: "error", Error: "TURN_TIMEOUT: old"})
+	if err != nil {
+		t.Fatalf("marshal legacy event: %v", err)
+	}
+	for _, key := range []string{"errorCode", "errorRetryable", "errorRecoverable"} {
+		if strings.Contains(string(legacyRaw), key) {
+			t.Fatalf("legacy event emitted optional %q: %s", key, legacyRaw)
+		}
+	}
+	var legacy AgentEvent
+	if err := json.Unmarshal(legacyRaw, &legacy); err != nil {
+		t.Fatalf("unmarshal legacy event: %v", err)
+	}
+	if legacy.ErrorRecoverable || legacy.ErrorRetryable || legacy.ErrorCode != "" {
+		t.Fatalf("legacy event classification = %+v, want zero/false", legacy)
+	}
+
+	want := AgentEvent{
+		AgentID: "a1", Type: EventStatus, Status: "stalled", Error: "TURN_TIMEOUT: retryable",
+		SessionID: "sess-1", ErrorCode: "TURN_TIMEOUT", ErrorRetryable: true, ErrorRecoverable: true,
+	}
+	raw, err := json.Marshal(want)
+	if err != nil {
+		t.Fatalf("marshal classified event: %v", err)
+	}
+	for _, field := range []string{`"errorCode":"TURN_TIMEOUT"`, `"errorRetryable":true`, `"errorRecoverable":true`} {
+		if !strings.Contains(string(raw), field) {
+			t.Fatalf("classified event missing %s: %s", field, raw)
+		}
+	}
+	var got AgentEvent
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("unmarshal classified event: %v", err)
+	}
+	if got != want {
+		t.Fatalf("classified event roundtrip = %+v, want %+v", got, want)
+	}
+}

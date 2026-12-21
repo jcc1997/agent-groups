@@ -190,6 +190,14 @@ type App struct {
 	lastErrMu  sync.Mutex
 	lastErrors map[string]agentLastError
 
+	// errorClasses records the explicit classification of each agent's CURRENT
+	// error event (code/retryable/recoverable/session; in-memory only). The Hub
+	// narrow error->idle recovery (agent_recovery.go) trusts only this record,
+	// never error text or stale dead-letter rows. Entering error writes it;
+	// returning to idle/running/starting (or a new session) clears it.
+	errClassMu sync.Mutex
+	errClasses map[string]agentErrorClass
+
 	// boardMu serialises whiteboard read-modify-write (content truth is markdown,
 	// D4 §2.2: single-process mutex is the serialization point).
 	boardMu sync.Mutex
@@ -255,6 +263,7 @@ func New(d Deps) *App {
 		metricsWriter:    obs.NewMetricsWriter(d.DataDir),
 		runtimeFatal:     map[string]int64{},
 		lastErrors:       map[string]agentLastError{},
+		errClasses:       map[string]agentErrorClass{},
 		rateWindows:      map[string][]time.Time{},
 		startedAt:        time.Now().UTC(),
 		log:              logger,

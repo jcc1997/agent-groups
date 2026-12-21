@@ -292,7 +292,11 @@ func (s *agentSupervisor) handleDriverFrame(frame *adapterproto.Frame) {
 	case "fatal":
 		err := errorFromProto(frame.Error)
 		s.log.Error("driver reported a fatal error", "error", err)
-		s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "error", Error: err.Error()})
+		ev := Event{
+			Type: EventStatus, AgentID: s.spec.AgentID, Status: "error", Error: err.Error(),
+			ErrorCode: err.Code, ErrorRetryable: err.Retryable, ErrorRecoverable: false,
+		}
+		s.emit(ev)
 		s.recordFatal(err)
 		// The contract says the driver exits after a fatal frame; cancel its
 		// context as well so a misbehaving driver still terminates cleanly.

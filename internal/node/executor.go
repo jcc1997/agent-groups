@@ -1583,15 +1583,18 @@ func effectiveCommandID(frameID, payloadCommandID string) string {
 // agentEventFromRuntime maps runtime.Event to the wire node.agent.event DTO.
 func agentEventFromRuntime(ev runtime.Event) nodewire.AgentEvent {
 	return nodewire.AgentEvent{
-		AgentID:        ev.AgentID,
-		Type:           string(ev.Type),
-		TurnID:         ev.TurnID,
-		Text:           ev.Text,
-		Status:         ev.Status,
-		Error:          ev.Error,
-		Traceparent:    ev.Traceparent,
-		SessionID:      ev.SessionID,
-		RuntimeVersion: ev.RuntimeVersion,
+		AgentID:          ev.AgentID,
+		Type:             string(ev.Type),
+		TurnID:           ev.TurnID,
+		Text:             ev.Text,
+		Status:           ev.Status,
+		Error:            ev.Error,
+		Traceparent:      ev.Traceparent,
+		SessionID:        ev.SessionID,
+		RuntimeVersion:   ev.RuntimeVersion,
+		ErrorCode:        ev.ErrorCode,
+		ErrorRetryable:   ev.ErrorRetryable,
+		ErrorRecoverable: ev.ErrorRecoverable,
 	}
 }
 

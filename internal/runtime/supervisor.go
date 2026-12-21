@@ -908,20 +908,33 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 			// terminal `error` state, and only escalate after a run of them.
 			s.retryableTimeoutStreak++
 			status := "stalled"
+			errCode := code
+			recoverable := true
 			if s.retryableTimeoutStreak >= retryableTimeoutEscalationThreshold {
 				status = "error"
 				// Independent marker so the hub's finite error recovery (F2 I3)
 				// never undoes this escalation.
 				detail = "TURN_TIMEOUT_ESCALATED: " + message
+				errCode = "TURN_TIMEOUT_ESCALATED"
+				recoverable = false
 			}
 			s.log.Warn("retryable turn timeout",
 				"streak", s.retryableTimeoutStreak,
 				"threshold", retryableTimeoutEscalationThreshold,
 				"classifiedAs", status)
-			s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: status, Error: detail})
+			s.emit(Event{
+				Type: EventStatus, AgentID: s.spec.AgentID, Status: status, Error: detail,
+				ErrorCode: errCode, ErrorRetryable: retryable, ErrorRecoverable: recoverable,
+			})
 			return
 		}
-		s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "error", Error: detail})
+		// Explicit classification: the adapter error code/retryable flag is
+		// passed through truthfully and recoverability is never inferred from
+		// the Error text (a non-retryable TURN_TIMEOUT is terminal error).
+		s.emit(Event{
+			Type: EventStatus, AgentID: s.spec.AgentID, Status: "error", Error: detail,
+			ErrorCode: code, ErrorRetryable: retryable, ErrorRecoverable: false,
+		})
 	default:
 		s.log.Debug("ignoring runtime event", "event", name)
 	}

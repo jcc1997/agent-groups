@@ -345,4 +345,10 @@ type AgentEvent struct {
 	Traceparent    string `json:"traceparent,omitempty"`
 	SessionID      string `json:"sessionId,omitempty"`
 	RuntimeVersion string `json:"runtimeVersion,omitempty"`
+	// Explicit error classification (additive/omitempty; P1 review fix): old
+	// nodes omit these and the Hub treats the error as non-recoverable. Never
+	// infer recoverability from the human-readable Error text.
+	ErrorCode        string `json:"errorCode,omitempty"`
+	ErrorRetryable   bool   `json:"errorRetryable,omitempty"`
+	ErrorRecoverable bool   `json:"errorRecoverable,omitempty"`
 }

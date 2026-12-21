@@ -60,6 +60,10 @@ func TestSupervisorRetryableTurnTimeoutIsStalledNotError(t *testing.T) {
 	if !strings.Contains(got[0].Error, "TURN_TIMEOUT") {
 		t.Fatalf("timeout event lost its diagnostic: %q", got[0].Error)
 	}
+	if got[0].ErrorCode != "TURN_TIMEOUT" || !got[0].ErrorRetryable || !got[0].ErrorRecoverable {
+		t.Fatalf("retryable stall classification = code:%q retryable:%v recoverable:%v, want TURN_TIMEOUT/true/true",
+			got[0].ErrorCode, got[0].ErrorRetryable, got[0].ErrorRecoverable)
+	}
 }
 
 func TestSupervisorRetryableTurnTimeoutEscalatesAfterThreshold(t *testing.T) {
@@ -81,9 +85,20 @@ func TestSupervisorRetryableTurnTimeoutEscalatesAfterThreshold(t *testing.T) {
 		if ev.Status != want[i] {
 			t.Fatalf("timeout %d status = %q, want %q (all: %v)", i+1, ev.Status, want[i], statusesOf(got))
 		}
+		if i < len(got)-1 {
+			if ev.ErrorCode != "TURN_TIMEOUT" || !ev.ErrorRetryable || !ev.ErrorRecoverable {
+				t.Fatalf("timeout %d classification = code:%q retryable:%v recoverable:%v, want TURN_TIMEOUT/true/true",
+					i+1, ev.ErrorCode, ev.ErrorRetryable, ev.ErrorRecoverable)
+			}
+		}
 	}
-	if !strings.Contains(got[len(got)-1].Error, "TURN_TIMEOUT_ESCALATED") {
-		t.Fatalf("escalated timeout error = %q, want the independent TURN_TIMEOUT_ESCALATED marker", got[len(got)-1].Error)
+	last := got[len(got)-1]
+	if !strings.Contains(last.Error, "TURN_TIMEOUT_ESCALATED") {
+		t.Fatalf("escalated timeout error = %q, want the independent TURN_TIMEOUT_ESCALATED marker", last.Error)
+	}
+	if last.ErrorCode != "TURN_TIMEOUT_ESCALATED" || last.ErrorRecoverable {
+		t.Fatalf("escalated classification = code:%q retryable:%v recoverable:%v, want TURN_TIMEOUT_ESCALATED/* /false",
+			last.ErrorCode, last.ErrorRetryable, last.ErrorRecoverable)
 	}
 }
 
@@ -103,12 +118,14 @@ func TestSupervisorRetryableTimeoutStreakResetsOnNormalTurnEnd(t *testing.T) {
 
 func TestSupervisorNonRetryableErrorStillTerminal(t *testing.T) {
 	cases := []struct {
-		name string
-		data map[string]any
+		name          string
+		data          map[string]any
+		wantCode      string
+		wantRetryable bool
 	}{
-		{"non-retryable TURN_TIMEOUT", map[string]any{"code": "TURN_TIMEOUT", "message": "hard timeout", "retryable": false}},
-		{"retryable non-timeout error", map[string]any{"code": "PROVIDER_OVERLOADED", "message": "overloaded", "retryable": true}},
-		{"no classification", map[string]any{"code": "RUNTIME_EXIT", "message": "process exited"}},
+		{"non-retryable TURN_TIMEOUT", map[string]any{"code": "TURN_TIMEOUT", "message": "hard timeout", "retryable": false}, "TURN_TIMEOUT", false},
+		{"retryable non-timeout error", map[string]any{"code": "PROVIDER_OVERLOADED", "message": "overloaded", "retryable": true}, "PROVIDER_OVERLOADED", true},
+		{"no classification", map[string]any{"code": "RUNTIME_EXIT", "message": "process exited"}, "RUNTIME_EXIT", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -119,6 +136,10 @@ func TestSupervisorNonRetryableErrorStillTerminal(t *testing.T) {
 			})
 			if !strings.Contains(ev.Error, tc.data["code"].(string)) {
 				t.Fatalf("error event lost its code: %q", ev.Error)
+			}
+			if ev.ErrorCode != tc.wantCode || ev.ErrorRetryable != tc.wantRetryable || ev.ErrorRecoverable {
+				t.Fatalf("error classification = code:%q retryable:%v recoverable:%v, want %q/%v/false",
+					ev.ErrorCode, ev.ErrorRetryable, ev.ErrorRecoverable, tc.wantCode, tc.wantRetryable)
 			}
 		})
 	}
@@ -148,6 +169,10 @@ func TestDSHRetryableTimeoutKeepsAgentRecoverable(t *testing.T) {
 	})
 	if timeout.Status != "stalled" {
 		t.Fatalf("TURN_TIMEOUT status = %q, want stalled (terminal error would deadlock deliveries)", timeout.Status)
+	}
+	if timeout.ErrorCode != "TURN_TIMEOUT" || !timeout.ErrorRetryable || !timeout.ErrorRecoverable {
+		t.Fatalf("DSH TURN_TIMEOUT classification = code:%q retryable:%v recoverable:%v, want TURN_TIMEOUT/true/true",
+			timeout.ErrorCode, timeout.ErrorRetryable, timeout.ErrorRecoverable)
 	}
 	if sink.has(func(ev Event) bool {
 		return ev.Type == EventStatus && ev.AgentID == agentID && ev.Status == "error" && strings.Contains(ev.Error, "TURN_TIMEOUT")

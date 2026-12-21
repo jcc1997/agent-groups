@@ -50,11 +50,12 @@ func TestDeliveryDeadlockAfterTurnTimeoutErrorRepro(t *testing.T) {
 		t.Fatalf("room_say while pending = %v, want NOT_CAUGHT_UP", toolErr)
 	}
 
-	// 2) Retryable TURN_TIMEOUT (opencode inactivity budget) flips the
-	// hub agent status to error.
+	// 2) Retryable TURN_TIMEOUT error event with explicit recoverable
+	// classification flips the hub agent status to error.
 	sendNodeEvent(t, env, nodeID, nodewire.AgentEvent{
 		AgentID: agentID, Type: nodewire.EventStatus, Status: "error",
-		Error: "TURN_TIMEOUT: opencode turn did not finish within 10m0s",
+		Error: "TURN_TIMEOUT: opencode turn did not finish within 10m0s", SessionID: "sess-repro",
+		ErrorCode: "TURN_TIMEOUT", ErrorRetryable: true, ErrorRecoverable: true,
 	})
 	waitUntil(t, "agent status error after TURN_TIMEOUT", func() bool {
 		ag, found, err := env.store.GetAgent(ctx, agentID)
@@ -68,7 +69,7 @@ func TestDeliveryDeadlockAfterTurnTimeoutErrorRepro(t *testing.T) {
 	gate.setBusy(false)
 	env.app.markTurnNoReply(agentID)
 	sendNodeEvent(t, env, nodeID, nodewire.AgentEvent{
-		AgentID: agentID, Type: nodewire.EventTurnFinished, Status: "completed",
+		AgentID: agentID, Type: nodewire.EventTurnFinished, Status: "completed", SessionID: "sess-repro",
 	})
 	waitUntil(t, "pending delivery resolved", func() bool {
 		return len(m65RowsOf(env, agentID, "pending")) == 0 && len(m65RowsOf(env, agentID, "dispatched")) == 0
@@ -76,7 +77,7 @@ func TestDeliveryDeadlockAfterTurnTimeoutErrorRepro(t *testing.T) {
 	// Give the idle evidence one clean shot after the drain released the
 	// per-agent delivery lock.
 	sendNodeEvent(t, env, nodeID, nodewire.AgentEvent{
-		AgentID: agentID, Type: nodewire.EventStatus, Status: "idle",
+		AgentID: agentID, Type: nodewire.EventStatus, Status: "idle", SessionID: "sess-repro",
 	})
 	waitUntil(t, "agent recovered from timeout error", func() bool {
 		ag, found, err := env.store.GetAgent(ctx, agentID)
