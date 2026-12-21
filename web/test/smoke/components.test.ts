@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ToastHost from '../../src/components/ui/ToastHost.vue'
 import Tabs from '../../src/components/ui/Tabs.vue'
 import Composer from '../../src/components/room/Composer.vue'
+import AcceptanceCard from '../../src/components/room/AcceptanceCard.vue'
 import { useUiStore } from '../../src/stores/ui'
 
 describe('ToastHost.vue (real Pinia store + DOM events)', () => {
@@ -140,5 +141,39 @@ describe('Tabs.vue (click callback and rendered selection)', () => {
     expect(tabs[1]?.attributes('aria-selected')).toBe('true')
     expect(tabs[1]?.text()).toContain('动态')
     expect(tabs[1]?.text()).toContain('2')
+  })
+})
+
+describe('AcceptanceCard.vue (acceptance result note)', () => {
+  const resultCard = {
+    kind: 'acceptance' as const,
+    id: 'msg_result',
+    title: '验收：H5 结果卡',
+    status: 'approved' as const,
+    requirementId: 'req_1',
+    note: '验收通过，辛苦',
+  }
+
+  it('shows the Boss note on an approved result card', () => {
+    const wrapper = mount(AcceptanceCard, { props: { card: resultCard } })
+    expect(wrapper.get('[data-testid="acceptance-card"]').attributes('data-status')).toBe('approved')
+    const note = wrapper.get('[data-testid="acceptance-decision-note"]')
+    expect(note.text()).toContain('Boss 备注')
+    expect(note.text()).toContain('验收通过，辛苦')
+  })
+
+  it('shows the reject reason on a rejected result card', () => {
+    const wrapper = mount(AcceptanceCard, {
+      props: { card: { ...resultCard, status: 'rejected' as const, note: '证据不足，请补测试' } },
+    })
+    expect(wrapper.get('[data-testid="acceptance-card"]').attributes('data-status')).toBe('rejected')
+    const note = wrapper.get('[data-testid="acceptance-decision-note"]')
+    expect(note.text()).toContain('打回原因')
+    expect(note.text()).toContain('证据不足，请补测试')
+  })
+
+  it('renders no note line when the result has no note', () => {
+    const wrapper = mount(AcceptanceCard, { props: { card: { ...resultCard, note: undefined } } })
+    expect(wrapper.find('[data-testid="acceptance-decision-note"]').exists()).toBe(false)
   })
 })

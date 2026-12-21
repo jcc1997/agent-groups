@@ -102,6 +102,7 @@ export interface AcceptanceCardView {
   requirementId?: string
   branch?: string
   commit?: string
+  note?: string
 }
 
 export function acceptanceCardView(message: Message): AcceptanceCardView {
@@ -127,6 +128,7 @@ export function acceptanceCardView(message: Message): AcceptanceCardView {
     requirementId: pickString(data, 'requirementId', 'requirement_id'),
     branch: pickString(data, 'branch'),
     commit: pickString(data, 'commit'),
+    note: pickString(data, 'note', 'decisionNote', 'decision_note'),
   }
 }
 
@@ -391,6 +393,7 @@ export function messageCardView(message: Message, messages: ChatMessage[] = []):
     requirementId:
       pickString(payload, 'requirementId', 'requirement_id') || view.requirementId || undefined,
     status: acceptanceStatus(payload.status, id, messages),
+    note: pickString(payload, 'note') || view.note || undefined,
   }
   return card
 }

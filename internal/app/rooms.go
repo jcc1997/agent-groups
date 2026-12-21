@@ -655,14 +655,17 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 	if isAcceptance {
 		a.gitTrigger("acceptance", requirement.ID+" "+dd.Decision)
 	}
-	if isAcceptance && dd.Decision == shared.DecisionApproved {
-		if acceptance.LeaderID != "" {
-			a.stopNiuma(ctx, acceptance.LeaderID)
+	if isAcceptance {
+		if dd.Decision == shared.DecisionApproved {
+			if acceptance.LeaderID != "" {
+				a.stopNiuma(ctx, acceptance.LeaderID)
+			}
+			a.writeAcceptanceKnowledge(ctx, project, requirement, acceptance, dd.Note)
 		}
-		// Mirror the /acceptances approve card: the acceptance room closes, so
-		// the leader also gets a visible Boss decision card in its own room.
-		a.postAcceptanceApprovedCard(ctx, acceptance.LeaderID, requirement, acceptance, dd.Note)
-		a.writeAcceptanceKnowledge(ctx, project, requirement, acceptance, dd.Note)
+		// The decision closes the acceptance room; mirror it as a visible Boss
+		// result card (approved with note / rejected with reason) in the
+		// leader's own room.
+		a.postAcceptanceResultCard(ctx, acceptance.LeaderID, requirement, acceptance, dd.Decision, dd.Note)
 	}
 	return msg, nil
 }

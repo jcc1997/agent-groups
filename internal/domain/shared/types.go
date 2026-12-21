@@ -398,6 +398,8 @@ type Card struct {
 	KnownLimits   string   `json:"knownLimits,omitempty"`
 	Branch        string   `json:"branch,omitempty"`
 	Round         int      `json:"round,omitempty"`
+	// Note carries the Boss note / reject reason of an acceptance result card.
+	Note string `json:"note,omitempty"`
 }
 
 // RoomRef is the compact room projection used by site / currentRoom fields.

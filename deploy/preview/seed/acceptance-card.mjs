@@ -3,8 +3,9 @@
 //
 // Seeds a leader (Smart Peter) with a project/requirement and a pending
 // acceptance card, plus a short leader-room conversation. The Boss opens
-// /acceptances, approves the pending item, and the PR under review posts a
-// Boss-authored "验收通过" card into Smart Peter's leader room.
+// /acceptances and approves OR rejects the pending item; either way the hub
+// posts a Boss-authored acceptance result card into Smart Peter's leader room
+// (approved with the Boss note, rejected with the reject reason).
 //
 // Usage: node acceptance-card.mjs --base http://127.0.0.1:4517 --token agb_...
 // No npm dependencies (Node 18+ fetch).
@@ -99,16 +100,16 @@ const run = async () => {
 
   const requirement = await mcp(leaderToken, 'requirement_create', {
     projectId: project.id,
-    title: '验收通过后系统以 Boss 身份在对应 leader 房间发验收通过卡片',
-    goal: 'Boss 在 /acceptances 点击通过后，系统以 Boss 身份在 leader 房间发一张可见的验收通过卡片。',
+    title: '验收结果（通过/打回）以 Boss 身份在对应 leader 房间发验收结果卡片',
+    goal: 'Boss 在 /acceptances 点击通过或打回后，系统以 Boss 身份在 leader 房间发一张可见的验收结果卡片：通过带 Boss 备注，打回带打回原因。',
   });
   const requirementId = requirement.id;
 
   await mcp(leaderToken, 'room_say', {
     roomId: leaderRoom,
     messages: [
-      { text: 'Boss，这个需求的验收卡已经提交，请到待验收队列点「通过」。' },
-      { text: '通过之后，这个对话流里应该出现一张 Boss 身份的「验收通过」卡片——这就是本次 showcase 的最终效果。' },
+      { text: 'Boss，这个需求的验收卡已经提交，请到待验收队列点「通过」或「打回」。' },
+      { text: '无论通过还是打回，这个对话流里都会出现一张 Boss 身份的验收结果卡片：通过时附 Boss 备注，打回时附打回原因——这就是本次 showcase 的最终效果。' },
       { kind: 'notice', text: 'Showcase fixture: 数据均为隔离 mock，不会触碰生产。' },
     ],
   });
@@ -116,8 +117,8 @@ const run = async () => {
   const acceptance = await mcp(leaderToken, 'acceptance_submit', {
     requirementId,
     branch: 'fix/acceptance-room-card',
-    summary: '验收通过后系统以 Boss 身份在对应 leader 房间发验收通过卡片',
-    howVerified: '点开 /acceptances，对 pending 验收卡点「通过」，然后打开 Smart Peter 的 leader 房间，看到 Boss 身份的「验收通过」卡片出现在对话流。',
+    summary: '验收结果（通过/打回）以 Boss 身份在对应 leader 房间发验收结果卡片',
+    howVerified: '点开 /acceptances，对 pending 验收卡点「通过」或「打回」（可填备注/原因），然后打开 Smart Peter 的 leader 房间，看到 Boss 身份的验收结果卡片出现在对话流，并显示备注或打回原因。',
     evidence: [
       'PR:https://github.com/jcc1997/agent-groups/pull/56',
       'commit:0770d46',

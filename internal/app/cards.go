@@ -86,11 +86,18 @@ func (a *App) cardFor(ctx context.Context, m shared.Message) *shared.Card {
 			Evidence:      stringSliceOf(data["evidence"]),
 			KnownLimits:   stringOf(data["knownLimits"]),
 			Branch:        stringOf(data["branch"]),
+			Note:          stringOf(data["note"]),
 		}
 		if v, ok := data["round"].(float64); ok {
 			c.Round = int(v)
 		}
-		if acc, found, err := a.store.GetAcceptance(ctx, m.ID); err == nil && found {
+		// Result cards carry the acceptance id in data; the original card
+		// message is itself the acceptance (legacy layout).
+		acceptanceID := stringOf(data["acceptanceId"])
+		if acceptanceID == "" {
+			acceptanceID = m.ID
+		}
+		if acc, found, err := a.store.GetAcceptance(ctx, acceptanceID); err == nil && found {
 			if c.RequirementID == "" {
 				c.RequirementID = acc.RequirementID
 			}
