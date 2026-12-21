@@ -616,6 +616,7 @@ const replyTarget = computed(() => {
 
         <Composer
           v-if="!isConfig"
+          allow-images
           :model-value="draft"
           :on-update="updateDraft"
           :on-send="send"

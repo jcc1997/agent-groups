@@ -93,6 +93,7 @@ const failedMessages = computed(() => props.messages.filter((message) => message
     <div v-if="!props.readonly" class="mobile-meeting-composer">
       <Composer
         placeholder="说点什么…"
+        allow-images
         :model-value="props.draft"
         :on-update="props.onUpdate"
         :on-send="props.onSend"

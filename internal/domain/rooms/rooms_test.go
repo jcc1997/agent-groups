@@ -2,6 +2,7 @@ package rooms
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"agent-groups/internal/domain/shared"
@@ -66,6 +67,47 @@ func TestValidateSayBatchKindsAndLimits(t *testing.T) {
 	closed.Status = shared.RoomClosed
 	if err := ValidateSayBatch(closed, shared.RoleLeader, SayBatch{Messages: []SayInput{{Kind: shared.MessageText, Text: "x"}}}); err == nil || err.Code != shared.CodeRoomClosed {
 		t.Fatalf("closed room: want ROOM_CLOSED, got %v", err)
+	}
+}
+
+// A boss text message may carry only image references: the web composer sends
+// an empty text with data.images. Text and images both empty stays rejected.
+func TestValidateBossMessageTextOrImages(t *testing.T) {
+	images := json.RawMessage(`{"images":[{"id":"img_1","url":"/api/v1/images/img_1"}]}`)
+
+	for name, in := range map[string]shared.BossMessageInput{
+		"text only":        {Text: "hi"},
+		"text with images": {Text: "hi", Data: images},
+		"images only":      {Data: images},
+	} {
+		if kind, err := ValidateBossMessage(in); err != nil || kind != shared.MessageText {
+			t.Fatalf("%s: kind=%q err=%v", name, kind, err)
+		}
+	}
+
+	for name, in := range map[string]shared.BossMessageInput{
+		"no text no data":         {},
+		"blank text":              {Text: "   "},
+		"blank text empty images": {Text: " ", Data: json.RawMessage(`{"images":[]}`)},
+		"empty images array":      {Data: json.RawMessage(`{"images":[]}`)},
+		"null images":             {Data: json.RawMessage(`{"images":null}`)},
+		"images not array":        {Data: json.RawMessage(`{"images":"img_1"}`)},
+		"data without images":     {Data: json.RawMessage(`{"note":"x"}`)},
+	} {
+		if _, err := ValidateBossMessage(in); err == nil || err.Code != shared.CodeBadArg {
+			t.Fatalf("%s: want BAD_ARG, got %v", name, err)
+		}
+	}
+
+	// The text limit is unchanged, with or without images.
+	long := strings.Repeat("x", MaxTextBytes+1)
+	for name, in := range map[string]shared.BossMessageInput{
+		"long text":        {Text: long},
+		"long text images": {Text: long, Data: images},
+	} {
+		if _, err := ValidateBossMessage(in); err == nil || err.Code != shared.CodeBadArg {
+			t.Fatalf("%s: want BAD_ARG, got %v", name, err)
+		}
 	}
 }
 

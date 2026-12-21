@@ -63,6 +63,10 @@ type Deps struct {
 	// TmpRetention / TmpMaxPerAgentMB clean tool-output tmp dirs (D3 §5 tmp.*).
 	TmpRetentionDays int
 	TmpMaxPerAgentMB int
+	// ImageMaxBytes / ImagePoolMaxBytes bound the Hub image pool (per file /
+	// total). Zero selects the defaults (5 MiB / 1 GiB).
+	ImageMaxBytes     int64
+	ImagePoolMaxBytes int64
 	// TurnRecords / Metrics enable obs-shape §4/§5 file writers.
 	TurnRecords bool
 	Metrics     bool
@@ -82,10 +86,13 @@ type App struct {
 	git                  ports.GitCommitter
 	idemMu               sync.Mutex
 	idem                 map[string]string
+	imageMu              sync.Mutex
 	dataDir              string
 	version              string
 	mcpURL               string
 	publicURL            string
+	imageFileLimit       int64
+	imageTotalLimit      int64
 	window               time.Duration
 	obsEnabled           bool
 	mcpToolTimeout       time.Duration
@@ -211,6 +218,8 @@ func New(d Deps) *App {
 		pendingRetryMax:      d.DeliveryPendingRetryMax,
 		tmpRetentionDays:     d.TmpRetentionDays,
 		tmpMaxPerAgentMB:     d.TmpMaxPerAgentMB,
+		imageFileLimit:       d.ImageMaxBytes,
+		imageTotalLimit:      d.ImagePoolMaxBytes,
 		tracer:               d.Tracer,
 		turnRecorder:         obs.NewTurnRecorder(filepath.Join(d.DataDir, "logs")),
 		metricsWriter:        obs.NewMetricsWriter(d.DataDir),

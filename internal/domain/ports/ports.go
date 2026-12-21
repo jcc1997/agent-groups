@@ -144,6 +144,16 @@ type Queries interface {
 	// requirement (target = requirement id), newest first.
 	ListRequirementOwnerAudits(ctx context.Context, target string, actions []string, limit int) ([]shared.RequirementOwnerAudit, error)
 
+	// ----- image pool (schema v11) -----
+	InsertImage(ctx context.Context, img shared.Image) error
+	GetImage(ctx context.Context, id string) (shared.Image, bool, error)
+	GetImageBySHA(ctx context.Context, sha256 string) (shared.Image, bool, error)
+	// SetImageReference binds a not-yet-referenced image to the first message
+	// that references it (room + message id); later references leave it as is.
+	SetImageReference(ctx context.Context, id, roomID, messageID string) error
+	// ImagePoolBytes is the sum of stored image sizes (quota accounting).
+	ImagePoolBytes(ctx context.Context) (int64, error)
+
 	// ----- skills repository (v4) -----
 	ListSkills(ctx context.Context, q string, includeDisabled bool) ([]shared.Skill, error)
 	GetSkill(ctx context.Context, id string) (shared.Skill, bool, error)

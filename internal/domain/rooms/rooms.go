@@ -130,7 +130,7 @@ func ValidateBossMessage(in shared.BossMessageInput) (string, *shared.Error) {
 	}
 	switch kind {
 	case shared.MessageText:
-		if strings.TrimSpace(in.Text) == "" {
+		if strings.TrimSpace(in.Text) == "" && !hasImageReferences(in.Data) {
 			return "", shared.BadArg("text is required")
 		}
 		if len(in.Text) > MaxTextBytes {
@@ -144,6 +144,22 @@ func ValidateBossMessage(in shared.BossMessageInput) (string, *shared.Error) {
 		return "", shared.BadArg("boss messages must be kind=text or kind=decision")
 	}
 	return kind, nil
+}
+
+// hasImageReferences reports whether message data carries at least one image
+// reference. An image-only text message is valid: the web composer sends an
+// empty text with data.images, and the image chain validates each reference.
+func hasImageReferences(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var data struct {
+		Images []json.RawMessage `json:"images"`
+	}
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return false
+	}
+	return len(data.Images) > 0
 }
 
 // ParseDecision parses and validates `decision` message data.

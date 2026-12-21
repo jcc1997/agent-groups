@@ -25,21 +25,21 @@ func TestOpenMigratesToLatest(t *testing.T) {
 	if got != LatestVersion {
 		t.Fatalf("user_version = %d, want %d", got, LatestVersion)
 	}
-	if LatestVersion != 10 {
-		t.Fatalf("LatestVersion = %d, want 10", LatestVersion)
+	if LatestVersion != 11 {
+		t.Fatalf("LatestVersion = %d, want 11", LatestVersion)
 	}
 
-	// 27 regular tables + kb_fts (virtual); exclude FTS shadow tables.
+	// 28 regular tables + kb_fts (virtual); exclude FTS shadow tables.
 	var count int
 	err = db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'kb_fts_%'`).Scan(&count)
 	if err != nil {
 		t.Fatalf("count tables: %v", err)
 	}
-	if count != 28 {
-		t.Fatalf("table count = %d, want 28 (27 regular + kb_fts)", count)
+	if count != 29 {
+		t.Fatalf("table count = %d, want 29 (28 regular + kb_fts)", count)
 	}
 
-	for _, name := range []string{"meta", "access_tokens", "projects", "requirements", "tasks", "task_notes", "rooms", "room_members", "messages", "threads", "thread_followers", "cursors", "deliveries", "notices", "acceptances", "agents", "agent_configs", "agent_config_audits", "kb_fts", "audit_log", "outbox", "skills", "nodes", "node_join_tokens", "agent_sites", "meeting_participants", "meetings", "persona_templates"} {
+	for _, name := range []string{"meta", "access_tokens", "projects", "requirements", "tasks", "task_notes", "rooms", "room_members", "messages", "threads", "thread_followers", "cursors", "deliveries", "notices", "acceptances", "agents", "agent_configs", "agent_config_audits", "kb_fts", "audit_log", "outbox", "skills", "nodes", "node_join_tokens", "agent_sites", "meeting_participants", "meetings", "persona_templates", "image_pool"} {
 		var found string
 		if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE name = ?`, name).Scan(&found); err != nil {
 			t.Fatalf("table %q missing: %v", name, err)
@@ -789,14 +789,16 @@ func TestMigrateV7ToV9BackfillAndUnique(t *testing.T) {
 		t.Fatalf("second (agent-c, seq=0) should violate unique index, err=%v", err)
 	}
 
-	// v8 adds no table; v9 adds persona_templates only. Opening the migrated DB
-	// seeds the M10 builtin list: 7 platform skills / 6 defaults.
+	// v8 adds no table; v9 adds persona_templates; v10 adds an acceptances
+	// column; v11 adds image_pool.
+	// Opening the migrated DB seeds the M10 builtin list: 7 platform skills /
+	// 6 defaults.
 	var tables, skills, defaults int
 	_ = db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'kb_fts_%'`).Scan(&tables)
 	_ = db.QueryRow(`SELECT count(*) FROM skills WHERE created_by_kind = 'platform'`).Scan(&skills)
 	_ = db.QueryRow(`SELECT count(*) FROM skills WHERE default_selected = 1 AND enabled = 1`).Scan(&defaults)
-	if tables != 28 || skills != 7 || defaults != 6 {
-		t.Fatalf("after v9 tables=%d skills=%d defaults=%d, want 28/7/6", tables, skills, defaults)
+	if tables != 29 || skills != 7 || defaults != 6 {
+		t.Fatalf("after latest tables=%d skills=%d defaults=%d, want 29/7/6", tables, skills, defaults)
 	}
 }
 
@@ -953,6 +955,47 @@ func TestMigrateV8ToV9PersonaSeeds(t *testing.T) {
 		if prev.SortOrder > cur.SortOrder || (prev.SortOrder == cur.SortOrder && prev.ID > cur.ID) {
 			t.Fatalf("persona templates not ordered by sort_order,id: %q(%d) before %q(%d)", prev.ID, prev.SortOrder, cur.ID, cur.SortOrder)
 		}
+	}
+}
+
+// TestMigrateV9ToV11ImagePool upgrades a v9 database and verifies the new
+// image_pool table/index, the pre-migration snapshot, and that v9 data survives.
+func TestMigrateV9ToV11ImagePool(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.db")
+	v9, err := openWithMigrations(path, migrations[:9])
+	if err != nil {
+		t.Fatalf("open v9 fixture: %v", err)
+	}
+	if v, _ := v9.SchemaVersion(); v != 9 {
+		t.Fatalf("fixture version = %d, want 9", v)
+	}
+	if _, err := v9.Exec(`INSERT INTO deliveries (id, agent_id, room_id, message_ids, requested_mode, status, created_at, seq) VALUES ('dlv-v9', 'agent-a', 'room-1', '[]', 'followup', 'pending', '2026-01-01T00:00:00Z', 1)`); err != nil {
+		t.Fatalf("seed v9 delivery: %v", err)
+	}
+	_ = v9.Close()
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("upgrade v9->v11: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	if v, _ := db.SchemaVersion(); v != LatestVersion {
+		t.Fatalf("user_version = %d, want %d", v, LatestVersion)
+	}
+	if _, err := os.Stat(path + ".bak"); err != nil {
+		t.Fatalf("pre-v11 migration .bak missing: %v", err)
+	}
+	var seq int64
+	if err := db.QueryRow(`SELECT seq FROM deliveries WHERE id = 'dlv-v9'`).Scan(&seq); err != nil || seq != 1 {
+		t.Fatalf("v9 delivery after v11 = seq:%d err=%v, want 1", seq, err)
+	}
+	var got string
+	if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE name = 'image_pool'`).Scan(&got); err != nil {
+		t.Fatalf("image_pool missing after v11: %v", err)
+	}
+	var idx string
+	if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_image_pool_room'`).Scan(&idx); err != nil {
+		t.Fatalf("idx_image_pool_room missing: %v", err)
 	}
 }
 
