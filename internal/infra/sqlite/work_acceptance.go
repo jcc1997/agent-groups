@@ -335,8 +335,10 @@ func (c *conn) ListAcceptancesByRequirement(ctx context.Context, requirementID s
 	return out, nil
 }
 
-// UpdateAcceptanceSubmission rewrites the mutable submission fields of a
-// still-pending acceptance (n:1 links, round, summary, branch, evidence).
+// UpdateAcceptanceSubmission rewrites the mutable submission fields of an
+// acceptance card reused for a new round (n:1 links, round, summary, branch,
+// evidence) and reopens it: status returns to submitted and the previous
+// resolution timestamp is cleared.
 func (c *conn) UpdateAcceptanceSubmission(ctx context.Context, a shared.Acceptance) error {
 	requirementIDs := "[]"
 	if list := a.AllRequirementIDs(); len(list) > 1 {
@@ -345,9 +347,9 @@ func (c *conn) UpdateAcceptanceSubmission(ctx context.Context, a shared.Acceptan
 		}
 	}
 	_, err := c.exec(ctx,
-		`UPDATE acceptances SET requirement_id = ?, requirement_ids = ?, summary = ?, branch = ?, evidence = ?, round = ?
+		`UPDATE acceptances SET requirement_id = ?, requirement_ids = ?, summary = ?, branch = ?, evidence = ?, round = ?, status = ?, resolved_at = ?
 		 WHERE id = ?`,
-		a.RequirementID, requirementIDs, a.Summary, a.Branch, a.Evidence, a.Round, a.ID)
+		a.RequirementID, requirementIDs, a.Summary, a.Branch, a.Evidence, a.Round, a.Status, nullable(a.ResolvedAt), a.ID)
 	return err
 }
 

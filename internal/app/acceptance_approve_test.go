@@ -822,3 +822,191 @@ func TestAcceptanceResubmitUpdatesSameCard(t *testing.T) {
 		t.Fatalf("submit audits = %d, want 2", len(audits))
 	}
 }
+
+// A rejected card is reused for the next submission: same message/acceptance id
+// comes back as a fresh round (round+1, new content/evidence, no decision note),
+// the requirement returns to accepting, and the Boss can approve on that same
+// card. The old reject audit is kept next to the new submit audit.
+func TestAcceptanceResubmitAfterRejectReusesCard(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	leaderID, _, leaderRoomID := env.createLeader("H5 打回重提 leader")
+	projectID := closureProject(t, env, leaderID, "H5 打回重提项目")
+	reqID := closureRequirement(t, env, leaderID, projectID, "H5 打回重提需求")
+	first := closureSubmit(t, env, leaderID, reqID, "第一版", "go test ./...", "feat/h5-reuse", []string{"commit:1111111"})
+
+	reason := "证据不足：补多需求测试"
+	if _, err := env.app.BossRejectAcceptance(ctx, first.AcceptanceID, shared.AcceptanceRejectInput{Reason: reason}); err != nil {
+		t.Fatalf("reject first card: %v", err)
+	}
+	if got := closureAcceptanceState(t, env, first.AcceptanceID).Status; got != shared.AcceptanceRejected {
+		t.Fatalf("acceptance after reject = %q", got)
+	}
+	if got := closureCardStatus(t, env, leaderRoomID, first.AcceptanceID); got != shared.CardRejected {
+		t.Fatalf("card after reject = %q", got)
+	}
+	if req := closureRequirementState(t, env, reqID); req.Status != shared.RequirementOpen {
+		t.Fatalf("requirement after reject = %+v, want open", req)
+	}
+
+	second := closureSubmit(t, env, leaderID, reqID, "第二版补证据", "go test ./... && make check", "feat/h5-reuse", []string{"commit:2222222", "cmd:make check"})
+	if second.AcceptanceID != first.AcceptanceID || second.MessageID != first.MessageID {
+		t.Fatalf("resubmit after reject = %+v, want the rejected card %s reused", second, first.AcceptanceID)
+	}
+	if second.Round != 2 {
+		t.Fatalf("resubmit round = %d, want 2", second.Round)
+	}
+	cards := acceptanceMessagesInRoom(t, env, leaderRoomID)
+	if len(cards) != 1 {
+		t.Fatalf("acceptance cards after resubmit = %d, want 1 (no new card)", len(cards))
+	}
+	data := messageDataMap(t, cards[0])
+	if data["summary"] != "第二版补证据" || data["round"] != float64(2) ||
+		data["howVerified"] != "go test ./... && make check" || data["branch"] != "feat/h5-reuse" {
+		t.Fatalf("reused card data = %#v", data)
+	}
+	if ev, _ := data["evidence"].([]any); len(ev) != 2 {
+		t.Fatalf("reused card evidence = %#v", data["evidence"])
+	}
+	for _, stale := range []string{"decision", "note", "decidedAt", "decidedBy"} {
+		if v, ok := data[stale]; ok && v != nil {
+			t.Fatalf("reused card kept previous-round %q = %v", stale, v)
+		}
+	}
+	acc := closureAcceptanceState(t, env, first.AcceptanceID)
+	if acc.Status != shared.AcceptanceSubmitted || acc.ResolvedAt != "" || acc.Round != 2 || acc.Summary != "第二版补证据" {
+		t.Fatalf("reused acceptance row = %+v", acc)
+	}
+	if req := closureRequirementState(t, env, reqID); req.Status != shared.RequirementAccepting || req.AcceptanceRound != 2 {
+		t.Fatalf("requirement after resubmit = %+v, want accepting round 2", req)
+	}
+	if got := closureCardStatus(t, env, leaderRoomID, first.AcceptanceID); got != shared.CardPending {
+		t.Fatalf("reused card projection = %q, want pending", got)
+	}
+
+	// The old reject audit is preserved and the new submit is marked as a reuse.
+	decisions := closureAuditsByAction(t, env, first.AcceptanceID, "decision")
+	if len(decisions) != 1 || closureDetail(t, decisions[0])["reason"] != reason {
+		t.Fatalf("reject audits after resubmit = %+v", decisions)
+	}
+	submits := closureAuditsByAction(t, env, first.AcceptanceID, "acceptance.submit")
+	if len(submits) != 2 {
+		t.Fatalf("submit audits after resubmit = %d, want 2", len(submits))
+	}
+	reuseDetail := closureDetail(t, submits[0])
+	if reuseDetail["reusedRejected"] != true || reuseDetail["updated"] != true || reuseDetail["round"] != float64(2) {
+		t.Fatalf("reuse submit audit detail = %#v", reuseDetail)
+	}
+	if oldDetail := closureDetail(t, submits[1]); oldDetail["reusedRejected"] != nil {
+		t.Fatalf("first submit audit marked as reuse: %#v", oldDetail)
+	}
+
+	// Boss approves on the same card: it resolves normally.
+	decisionData, _ := json.Marshal(shared.DecisionData{
+		RefMessageID: first.AcceptanceID, Decision: shared.DecisionApproved, Note: "第二轮通过",
+	})
+	if _, err := env.app.BossSendMessage(ctx, leaderRoomID, shared.BossMessageInput{
+		Kind: shared.MessageDecision, Data: decisionData,
+	}); err != nil {
+		t.Fatalf("approve reused card: %v", err)
+	}
+	if got := closureAcceptanceState(t, env, first.AcceptanceID).Status; got != shared.AcceptanceAccepted {
+		t.Fatalf("acceptance after second approve = %q, want accepted", got)
+	}
+	if req := closureRequirementState(t, env, reqID); req.Status != shared.RequirementAccepted {
+		t.Fatalf("requirement after second approve = %+v", req)
+	}
+	card := acceptanceMessageByID(t, env, leaderRoomID, first.AcceptanceID)
+	if card.Card == nil || card.Card.Status != shared.CardApproved || card.Card.Note != "第二轮通过" || card.Card.Round != 2 {
+		t.Fatalf("approved reused card = %+v", card.Card)
+	}
+}
+
+// Reuse is limited to submitted/rejected cards in the same leader room with the
+// same requirement set: withdrawn/accepted/superseded cards and other rooms
+// never get rewritten.
+func TestAcceptanceResubmitReuseGuards(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	leaderA, _, roomA := env.createLeader("H5 复用边界 A")
+	leaderB, _, roomB := env.createLeader("H5 复用边界 B")
+	projectID := closureProject(t, env, leaderA, "H5 复用边界项目")
+
+	// Withdrawn is not reused.
+	reqW := closureRequirement(t, env, leaderA, projectID, "边界-已撤回")
+	cardW := closureSubmit(t, env, leaderA, reqW, "撤回前", "go test ./...", "feat/guard", []string{"PR #61"})
+	if _, err := env.callTool(leaderA, "acceptance_withdraw", map[string]any{"acceptanceId": cardW.AcceptanceID}); err != nil {
+		t.Fatalf("withdraw: %v", err)
+	}
+	nextW := closureSubmit(t, env, leaderA, reqW, "撤回后重提", "go test ./...", "feat/guard", []string{"PR #61"})
+	if nextW.AcceptanceID == cardW.AcceptanceID {
+		t.Fatalf("withdrawn card was reused: %+v", nextW)
+	}
+	if got := closureAcceptanceState(t, env, cardW.AcceptanceID).Status; got != shared.AcceptanceWithdrawn {
+		t.Fatalf("withdrawn card changed to %q", got)
+	}
+
+	// Accepted is not reused; the terminal requirement refuses the submit and
+	// leaves the accepted card untouched.
+	reqA := closureRequirement(t, env, leaderA, projectID, "边界-已通过")
+	cardA := closureSubmit(t, env, leaderA, reqA, "通过卡", "go test ./...", "feat/guard", []string{"PR #62"})
+	if _, err := env.app.BossApproveAcceptance(ctx, cardA.AcceptanceID, shared.AcceptanceApproveInput{}); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	beforeA := messageDataMap(t, acceptanceMessageByID(t, env, roomA, cardA.AcceptanceID))
+	if _, err := env.callTool(leaderA, "acceptance_submit", map[string]any{"requirementId": reqA, "summary": "不该新建"}); err == nil {
+		t.Fatalf("submit on accepted requirement succeeded")
+	}
+	afterA := messageDataMap(t, acceptanceMessageByID(t, env, roomA, cardA.AcceptanceID))
+	if afterA["round"] != beforeA["round"] || afterA["summary"] != beforeA["summary"] {
+		t.Fatalf("accepted card was rewritten: before=%#v after=%#v", beforeA, afterA)
+	}
+	if got := closureAcceptanceState(t, env, cardA.AcceptanceID).Status; got != shared.AcceptanceAccepted {
+		t.Fatalf("accepted card status = %q", got)
+	}
+
+	// Superseded is not reused (the cancelled requirement refuses the submit).
+	reqS := closureRequirement(t, env, leaderA, projectID, "边界-已替代")
+	cardS := closureSubmit(t, env, leaderA, reqS, "替代前", "go test ./...", "feat/guard", []string{"PR #63"})
+	if _, err := env.app.BossSupersedeAcceptance(ctx, cardS.AcceptanceID, shared.AcceptanceSupersedeInput{Reason: "不再验收"}); err != nil {
+		t.Fatalf("supersede: %v", err)
+	}
+	if _, err := env.callTool(leaderA, "acceptance_submit", map[string]any{"requirementId": reqS, "summary": "不该新建"}); err == nil {
+		t.Fatalf("submit on superseded requirement succeeded")
+	}
+	if got := closureAcceptanceState(t, env, cardS.AcceptanceID).Status; got != shared.AcceptanceSuperseded {
+		t.Fatalf("superseded card status = %q", got)
+	}
+
+	// A different requirement set is a new card; the rejected one stays as is.
+	reqSet := closureRequirement(t, env, leaderA, projectID, "边界-需求集不同")
+	peer := closureRequirement(t, env, leaderA, projectID, "边界-需求集同伴")
+	cardSet := closureSubmit(t, env, leaderA, reqSet, "单需求", "go test ./...", "feat/guard", []string{"PR #64"})
+	if _, err := env.app.BossRejectAcceptance(ctx, cardSet.AcceptanceID, shared.AcceptanceRejectInput{Reason: "再来"}); err != nil {
+		t.Fatalf("reject set card: %v", err)
+	}
+	cardSetPeer := closureSubmitPeer(t, env, leaderA, reqSet, peer, "双需求")
+	if cardSetPeer.AcceptanceID == cardSet.AcceptanceID {
+		t.Fatalf("different requirement set reused the card: %+v", cardSetPeer)
+	}
+	if got := closureAcceptanceState(t, env, cardSet.AcceptanceID).Status; got != shared.AcceptanceRejected {
+		t.Fatalf("rejected card changed by different-set submit: %q", got)
+	}
+
+	// Another leader/room does not reuse it either.
+	reqRoom := closureRequirement(t, env, leaderA, projectID, "边界-房间不同")
+	cardRoomA := closureSubmit(t, env, leaderA, reqRoom, "A 的卡", "go test ./...", "feat/guard", []string{"PR #65"})
+	if _, err := env.app.BossRejectAcceptance(ctx, cardRoomA.AcceptanceID, shared.AcceptanceRejectInput{Reason: "换人重提"}); err != nil {
+		t.Fatalf("reject room card: %v", err)
+	}
+	if _, err := env.callTool(leaderA, "requirement_owner", map[string]any{"requirementId": reqRoom, "action": "release"}); err != nil {
+		t.Fatalf("release owner: %v", err)
+	}
+	cardRoomB := closureSubmit(t, env, leaderB, reqRoom, "B 的卡", "go test ./...", "feat/guard", []string{"PR #65"})
+	if cardRoomB.AcceptanceID == cardRoomA.AcceptanceID || cardRoomB.RoomID == roomA || cardRoomB.RoomID != roomB {
+		t.Fatalf("other room reused the card: A=%+v B=%+v", cardRoomA, cardRoomB)
+	}
+	if got := closureAcceptanceState(t, env, cardRoomA.AcceptanceID).Status; got != shared.AcceptanceRejected {
+		t.Fatalf("rejected card changed by other-room submit: %q", got)
+	}
+}
