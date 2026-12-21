@@ -498,6 +498,10 @@ type Delivery struct {
 	// Empty for non-failed rows and legacy rows written before the split.
 	FailureClass string `json:"failureClass,omitempty"`
 	CreatedAt    string `json:"createdAt"`
+	// RequeuedAt marks the latest manual requeue (schema v11): the age-based
+	// retry budget starts from max(createdAt, requeuedAt) while the original
+	// createdAt is preserved. Empty for rows never requeued.
+	RequeuedAt string `json:"requeuedAt,omitempty"`
 	// Seq is the per-agent monotonic delivery sequence (schema v8, M6.5).
 	// The store allocates 1..N per agent; 0 means unallocated/legacy.
 	Seq int64 `json:"seq,omitempty"`
