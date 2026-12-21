@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"agent-groups/internal/domain/shared"
@@ -196,6 +197,9 @@ func TestBossApproveAcceptanceOrphanMissingLeaderAndRoomRow(t *testing.T) {
 	// No notice is written for a missing leader: approval never depends on it.
 	if n := approveNoticeCount(t, env, "leader_missing_h4"); n != 0 {
 		t.Fatalf("missing leader got %d acceptance.resolved notices", n)
+	}
+	if n := approvalCardCount(t, env); n != 0 {
+		t.Fatalf("missing leader got %d approval cards", n)
 	}
 	decisionAudits := closureAuditsByAction(t, env, acc.AcceptanceID, "decision")
 	if len(decisionAudits) != 1 {
@@ -442,5 +446,188 @@ func TestBossApproveAcceptanceTerminalRequirementRefused(t *testing.T) {
 				t.Fatalf("replay changed terminal requirement: %+v", req)
 			}
 		})
+	}
+}
+
+// ----- H5: visible Boss "acceptance approved" card in the leader room -----
+
+// approvalCardMessages returns the Boss-authored acceptance decision cards in
+// the room (the deterministic client message id marks them).
+func approvalCardMessages(t *testing.T, env *appEnv, roomID string) []shared.Message {
+	t.Helper()
+	page, err := env.app.ListMessagesPage(context.Background(), roomID, "", 0, 100)
+	if err != nil {
+		t.Fatalf("ListMessagesPage(%s): %v", roomID, err)
+	}
+	out := []shared.Message{}
+	for _, m := range page.Messages {
+		if m.Kind == shared.MessageDecision && m.AuthorID == shared.BossMemberID &&
+			strings.HasPrefix(m.ClientMsgID, shared.BossMemberID+":acceptance-approved:") {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func approvalCardCount(t *testing.T, env *appEnv) int {
+	t.Helper()
+	var n int
+	if err := env.db.QueryRow(`SELECT COUNT(*) FROM messages WHERE kind = ? AND client_msg_id LIKE ?`,
+		shared.MessageDecision, shared.BossMemberID+":acceptance-approved:%").Scan(&n); err != nil {
+		t.Fatalf("count approval cards: %v", err)
+	}
+	return n
+}
+
+func approvalCardData(t *testing.T, m shared.Message) map[string]any {
+	t.Helper()
+	var data map[string]any
+	if err := json.Unmarshal(m.Data, &data); err != nil {
+		t.Fatalf("decode approval card data %s: %v", m.Data, err)
+	}
+	return data
+}
+
+func TestBossApproveAcceptancePostsBossCardInLeaderRoom(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	leaderID, _, leaderRoomID := env.createLeader("H5 通过卡片 leader")
+	projectID := closureProject(t, env, leaderID, "H5 通过卡片项目")
+	reqTitle := "H5 通过卡片需求"
+	reqID := closureRequirement(t, env, leaderID, projectID, reqTitle)
+	acc := closureSubmit(t, env, leaderID, reqID, "完成通过卡片", "go test ./...", "feat/h5-card", []string{"commit:aaaaaaa"})
+
+	before := env.app.Bus().LastID()
+	res, err := env.app.BossApproveAcceptance(ctx, acc.AcceptanceID, shared.AcceptanceApproveInput{Note: "验收通过，辛苦"})
+	if err != nil || !res.Changed {
+		t.Fatalf("BossApproveAcceptance: res=%+v err=%v", res, err)
+	}
+
+	cards := approvalCardMessages(t, env, leaderRoomID)
+	if len(cards) != 1 {
+		t.Fatalf("approval cards in leader room = %d, want 1", len(cards))
+	}
+	card := cards[0]
+	if card.AuthorKind != shared.AuthorBoss || card.Kind != shared.MessageDecision {
+		t.Fatalf("approval card author/kind = %s/%s, want boss/decision", card.AuthorKind, card.Kind)
+	}
+	if !strings.Contains(card.Text, reqTitle) || !strings.Contains(card.Text, "验收通过，辛苦") {
+		t.Fatalf("approval card text = %q, want requirement title + boss note", card.Text)
+	}
+	data := approvalCardData(t, card)
+	if data["decision"] != shared.DecisionApproved || data["cardKind"] != shared.CardAcceptance ||
+		data["requirementId"] != reqID || data["acceptanceId"] != acc.AcceptanceID ||
+		data["refMessageId"] != acc.AcceptanceID || data["requirementTitle"] != reqTitle {
+		t.Fatalf("approval card data = %#v", data)
+	}
+	if note, _ := data["note"].(string); !strings.Contains(note, reqTitle) {
+		t.Fatalf("approval card note = %q, want requirement title", note)
+	}
+
+	// SSE: the card is published as message.created for the leader room.
+	replay, _, cancel := env.app.Bus().Subscribe(before, 512)
+	cancel()
+	visible := false
+	for _, ev := range replay {
+		if ev.Type != "message.created" {
+			continue
+		}
+		var payload struct {
+			RoomID  string `json:"roomId"`
+			Message struct {
+				ID string `json:"id"`
+			} `json:"message"`
+		}
+		if err := json.Unmarshal(ev.Data, &payload); err != nil {
+			t.Fatalf("decode message.created: %v", err)
+		}
+		if payload.RoomID == leaderRoomID && payload.Message.ID == card.ID {
+			visible = true
+		}
+	}
+	if !visible {
+		t.Fatalf("approval card %s not published as message.created in room %s", card.ID, leaderRoomID)
+	}
+
+	// The original leader-inbox notice is kept next to the new card.
+	if n := approveNoticeCount(t, env, leaderID); n != 1 {
+		t.Fatalf("acceptance.resolved notices = %d, want 1", n)
+	}
+
+	// Replay is idempotent: changed=false and no second card.
+	replayRes, rerr := env.app.BossApproveAcceptance(ctx, acc.AcceptanceID, shared.AcceptanceApproveInput{})
+	if rerr != nil || replayRes.Changed {
+		t.Fatalf("approve replay = %+v err=%v", replayRes, rerr)
+	}
+	if got := approvalCardCount(t, env); got != 1 {
+		t.Fatalf("approval cards after replay = %d, want 1", got)
+	}
+}
+
+func TestBossApproveAcceptanceCardFailureDoesNotBlockApproval(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	leaderID, _, leaderRoomID := env.createLeader("H5 发卡失败 leader")
+	projectID := closureProject(t, env, leaderID, "H5 发卡失败项目")
+	reqID := closureRequirement(t, env, leaderID, projectID, "H5 发卡失败需求")
+	acc := closureSubmit(t, env, leaderID, reqID, "发卡失败", "go test ./...", "feat/h5-fail", []string{"commit:bbbbbbb"})
+
+	// Inject a real insert failure for the approval card at the DB boundary:
+	// the card write must stay best-effort after the approval transaction.
+	if _, err := env.db.Exec(`CREATE TRIGGER h5_fail_approval_card BEFORE INSERT ON messages
+		WHEN NEW.client_msg_id LIKE 'boss:acceptance-approved:%'
+		BEGIN SELECT RAISE(ABORT, 'injected approval card failure'); END`); err != nil {
+		t.Fatalf("create failure trigger: %v", err)
+	}
+	res, err := env.app.BossApproveAcceptance(ctx, acc.AcceptanceID, shared.AcceptanceApproveInput{Note: "仍然通过"})
+	if err != nil || !res.Changed || res.Acceptance.Status != shared.AcceptanceAccepted {
+		t.Fatalf("approve with failing card = %+v err=%v, want committed acceptance", res, err)
+	}
+	if got := closureAcceptanceState(t, env, acc.AcceptanceID).Status; got != shared.AcceptanceAccepted {
+		t.Fatalf("acceptance status = %q, want accepted", got)
+	}
+	if req := closureRequirementState(t, env, reqID); req.Status != shared.RequirementAccepted {
+		t.Fatalf("requirement status = %q, want accepted", req.Status)
+	}
+	if got := approvalCardCount(t, env); got != 0 {
+		t.Fatalf("approval cards after injected failure = %d, want 0", got)
+	}
+	if cards := approvalCardMessages(t, env, leaderRoomID); len(cards) != 0 {
+		t.Fatalf("leader room cards after injected failure = %d, want 0", len(cards))
+	}
+}
+
+func TestAcceptanceRoomDecisionPostsBossCardInLeaderRoom(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	leaderID, _, leaderRoomID := env.createLeader("H5 房内裁决 leader")
+	projectID := closureProject(t, env, leaderID, "H5 房内裁决项目")
+	reqTitle := "H5 房内裁决需求"
+	reqID := closureRequirement(t, env, leaderID, projectID, reqTitle)
+	acc := closureSubmit(t, env, leaderID, reqID, "房内裁决", "go test ./...", "feat/h5-decide", []string{"commit:ccccccc"})
+
+	decisionData, _ := json.Marshal(shared.DecisionData{
+		RefMessageID: acc.AcceptanceID, Decision: shared.DecisionApproved, Note: "房内通过",
+	})
+	if _, err := env.app.BossSendMessage(ctx, acc.RoomID, shared.BossMessageInput{
+		Kind: shared.MessageDecision, Data: decisionData,
+	}); err != nil {
+		t.Fatalf("boss decide in acceptance room: %v", err)
+	}
+
+	cards := approvalCardMessages(t, env, leaderRoomID)
+	if len(cards) != 1 {
+		t.Fatalf("approval cards in leader room = %d, want 1", len(cards))
+	}
+	data := approvalCardData(t, cards[0])
+	if data["decision"] != shared.DecisionApproved || data["acceptanceId"] != acc.AcceptanceID ||
+		data["requirementId"] != reqID {
+		t.Fatalf("approval card data = %#v", data)
+	}
+	if !strings.Contains(cards[0].Text, reqTitle) {
+		t.Fatalf("approval card text = %q, want requirement title", cards[0].Text)
+	}
+	if got := approvalCardCount(t, env); got != 1 {
+		t.Fatalf("approval cards after room decision = %d, want 1", got)
 	}
 }

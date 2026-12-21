@@ -659,6 +659,9 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 		if acceptance.LeaderID != "" {
 			a.stopNiuma(ctx, acceptance.LeaderID)
 		}
+		// Mirror the /acceptances approve card: the acceptance room closes, so
+		// the leader also gets a visible Boss decision card in its own room.
+		a.postAcceptanceApprovedCard(ctx, acceptance.LeaderID, requirement, acceptance, dd.Note)
 		a.writeAcceptanceKnowledge(ctx, project, requirement, acceptance, dd.Note)
 	}
 	return msg, nil

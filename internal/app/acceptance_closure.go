@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"agent-groups/internal/domain/ports"
+	"agent-groups/internal/domain/rooms"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/domain/work"
 	"agent-groups/internal/platform/id"
@@ -895,6 +896,10 @@ func (a *App) BossApproveAcceptance(ctx context.Context, acceptanceID string, in
 			a.notifyAcceptanceResolved(ctx, updatedAcc.LeaderID, updatedAcc, shared.DecisionApproved, note)
 			a.stopNiuma(ctx, updatedAcc.LeaderID)
 		}
+		// The queue only closes the acceptance room, so the leader would
+		// otherwise never see the approval in the room it lands in. Post the
+		// visible Boss card after the transaction committed (best-effort).
+		a.postAcceptanceApprovedCard(ctx, updatedAcc.LeaderID, updatedReq, updatedAcc, note)
 		a.writeAcceptanceKnowledge(ctx, project, updatedReq, updatedAcc, note)
 		a.gitTrigger("acceptance", updatedReq.ID+" "+shared.DecisionApproved)
 	}
@@ -1377,4 +1382,83 @@ func (a *App) notifyAcceptanceResolved(ctx context.Context, leaderID string, acc
 		return
 	}
 	a.dispatcher.enqueueNotices(leaderID)
+}
+
+// postAcceptanceApprovedCard posts a Boss-authored decision card into the
+// leader's own room after an acceptance was approved. The acceptance queue only
+// closes the acceptance room, so without this card the leader would never see
+// the approval in the room where the site rollback lands them. It runs after
+// the approval transaction committed and is best-effort: a missing leader/room
+// is skipped silently and a write failure is only logged - the acceptance is
+// already accepted and must stay that way. The deterministic client message id
+// keeps replays and concurrent approvals from posting a second card.
+func (a *App) postAcceptanceApprovedCard(ctx context.Context, leaderID string, req shared.Requirement, acc shared.Acceptance, note string) {
+	if leaderID == "" || acc.ID == "" {
+		return
+	}
+	room, ok, err := a.store.LeaderRoomForAgent(ctx, leaderID)
+	if err != nil {
+		a.log.Warn("acceptance approved card: leader room lookup failed",
+			"leaderId", leaderID, "acceptanceId", acc.ID, "error", err)
+		return
+	}
+	if !ok || room.Status == shared.RoomClosed {
+		return
+	}
+	clientMsgID := scopedClientID(shared.BossMemberID, "acceptance-approved:"+acc.ID, 0)
+	if existing, merr := a.messagesByClientIDs(ctx, []string{clientMsgID}); merr != nil {
+		a.log.Warn("acceptance approved card: idempotency lookup failed", "acceptanceId", acc.ID, "error", merr)
+		return
+	} else if len(existing) == 1 {
+		return
+	}
+
+	display := "验收通过：" + req.Title
+	if n := strings.TrimSpace(note); n != "" {
+		display += "（" + n + "）"
+	}
+	data, _ := json.Marshal(map[string]any{
+		"decision":         shared.DecisionApproved,
+		"note":             display,
+		"refMessageId":     acc.ID,
+		"cardKind":         shared.CardAcceptance,
+		"requirementId":    req.ID,
+		"requirementTitle": req.Title,
+		"acceptanceId":     acc.ID,
+	})
+	now := nowString()
+	var msg shared.Message
+	err = a.store.WithTx(ctx, func(q ports.Queries) error {
+		seq, serr := q.LatestSeq(ctx, room.ID, "")
+		if serr != nil {
+			return serr
+		}
+		msg = shared.Message{
+			ID:          id.New("msg"),
+			RoomID:      room.ID,
+			Seq:         seq + 1,
+			AuthorID:    shared.BossMemberID,
+			AuthorKind:  shared.AuthorBoss,
+			Text:        display,
+			Kind:        shared.MessageDecision,
+			Data:        rooms.NormalizeData(data),
+			Mentions:    json.RawMessage("[]"),
+			ClientMsgID: clientMsgID,
+			CreatedAt:   now,
+		}
+		if ierr := q.InsertMessage(ctx, msg); ierr != nil {
+			return ierr
+		}
+		return q.CursorSet(ctx, shared.BossMemberID, rooms.RoomScope(room.ID), msg.Seq, now)
+	})
+	if err != nil {
+		if !isUniqueViolation(err) {
+			a.log.Warn("acceptance approved card insert failed",
+				"acceptanceId", acc.ID, "roomId", room.ID, "error", err)
+		}
+		return
+	}
+	msg = a.DecorateMessage(ctx, msg)
+	a.publish("message.created", map[string]any{"roomId": room.ID, "message": msg})
+	a.fanoutRoomMessage(ctx, room.ID, "", msg)
 }
