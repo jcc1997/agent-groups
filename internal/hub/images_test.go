@@ -122,3 +122,27 @@ func TestImageUploadDownloadAndPermission(t *testing.T) {
 		t.Fatalf("missing image status = %d, want 404", status)
 	}
 }
+
+// The image upload endpoint has its own body limit: images above the generic
+// 1 MiB JSON request limit must reach the pool, and the 5 MiB cap must still be
+// an explicit PAYLOAD_TOO_LARGE (not a generic body-limit error).
+func TestImageUploadBodyLimit(t *testing.T) {
+	env := newTestEnv(t)
+	big := pngPayload(1<<20+(512<<10), 'b') // 1.5 MiB > the 1 MiB JSON limit
+	status, body, _ := env.uploadImage(env.boss, big, "image/png")
+	if status != http.StatusOK {
+		t.Fatalf("1.5 MiB upload status = %d body=%v", status, body)
+	}
+	imageID := body["data"].(map[string]any)["id"].(string)
+	if status, raw, _ := env.getImage(env.boss, imageID); status != http.StatusOK || len(raw) != len(big) {
+		t.Fatalf("1.5 MiB download status=%d len=%d", status, len(raw))
+	}
+
+	status, body, _ = env.uploadImage(env.boss, pngPayload((5<<20)+1, 'c'), "image/png")
+	if status != http.StatusRequestEntityTooLarge {
+		t.Fatalf("over-limit upload status = %d body=%v, want 413", status, body)
+	}
+	if e, ok := body["error"].(map[string]any); !ok || e["code"] != "PAYLOAD_TOO_LARGE" {
+		t.Fatalf("over-limit error = %v", body)
+	}
+}

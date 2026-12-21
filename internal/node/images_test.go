@@ -3,6 +3,8 @@ package node
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,5 +69,34 @@ func TestInjectDeliveryImagesWritesAgentReadableFiles(t *testing.T) {
 	exec.SetImageFetcher(nil)
 	if got := exec.injectDeliveryImages(context.Background(), agentID, text); got != text {
 		t.Fatalf("text changed without fetcher")
+	}
+}
+
+// HubImageFetcher resolves an absolute Hub URL and sends the node token.
+func TestHubImageFetcherAbsoluteURLAndToken(t *testing.T) {
+	payload := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 7}
+	var gotPath, gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotAuth = r.URL.Path, r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+
+	fetcher := HubImageFetcher{Client: NewClient(srv.URL), Token: "agn_test"}
+	raw, contentType, err := fetcher.FetchImage(context.Background(), srv.URL+"/api/v1/images/img_a")
+	if err != nil {
+		t.Fatalf("fetch absolute: %v", err)
+	}
+	if string(raw) != string(payload) || contentType != "image/png" {
+		t.Fatalf("fetch result = %v %q", raw, contentType)
+	}
+	if gotPath != "/api/v1/images/img_a" || gotAuth != "Bearer agn_test" {
+		t.Fatalf("request path=%q auth=%q", gotPath, gotAuth)
+	}
+
+	// Relative envelope URLs resolve against the Hub base URL.
+	if _, _, err := fetcher.FetchImage(context.Background(), "/api/v1/images/img_b"); err != nil || gotPath != "/api/v1/images/img_b" {
+		t.Fatalf("fetch relative path=%q err=%v", gotPath, err)
 	}
 }
