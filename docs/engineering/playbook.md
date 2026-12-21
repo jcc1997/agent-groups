@@ -1,6 +1,6 @@
-# Agent Groups 项目运行手册（v3.1）
+# Agent Groups 项目运行手册（v3.2）
 
-2026-12-20 · 项目负责人制定 · canonical v3.1（仓库唯一规范源）· 适用于日常需求、缺陷、自举和工程整改
+2026-12-21 · 项目负责人制定 · canonical v3.2（仓库唯一规范源）· 适用于日常需求、缺陷、自举和工程整改
 
 > **真源与同步**：本文件是 Agent Groups Playbook 的唯一规范源；合并了仓库试行版 1 与 Hub 项目知识 Playbook v2.4（2026-12-19）的全部规则。Hub 项目知识 `playbook.md` 由 `go run ./scripts/livecheck playbook-payload` 生成（正文 + source_commit/sha256 provenance），**不要手工改线上**；漂移校验 `go run ./scripts/livecheck check`（见 [guide/live-sync.md](../guide/live-sync.md)）。
 
@@ -96,6 +96,15 @@ Boss 的体验验收以“能否据此直接判断”为标准；Leader 在现�
 - **验收分两层**：工程验收 = 负责 leader 核对同一 SHA 的证据（测试输出、lint、e2e、截图说明）；boss 验收 = 可见 UI 变化与产品行为变化必须交 boss，验收通过前需求不关闭。需要独立 review 时，尽量用与作者不同模型家族的模型；没有别的家族可用时说明，并依赖独立证据。
 
 **当前示例（2026-12-20）**。W1、R1、A1、G2、E1、N1 已合入 main 并有复核记录；**G3 本地验证入口已落地**（`make check` 含 `pnpm test:unit`，`make verify` 串联 check → contract → race → distributed → e2e；见 [ci.md](ci.md)）。尚未完成的是 **G1 自动回归 CI、发布工作流接入 `make verify`/同 SHA 门禁**，以及 W3/R2–R4/A2/N2/N3 等后续（见 [self-bootstrap-case.md](self-bootstrap-case.md) §7 与 [改进计划](improvement-plan.md)）。仍以独立复核 + 确切 SHA 证据合并，不用“首轮结束”作为放行。
+
+### 验收卡内容与验收环境（2026-12-21 补；Boss 指示）
+
+- **验收卡内容（当前项目约定）**：① **对应需求（可多个）** ② 功能简述 ③ PR 与验收环境链接（含 commit SHA）④ showcase 步骤。
+  - 「对应需求（可多个）」是 **Hub 平台功能**（需求单 `req_20261221T070639_b9538eaf`：验收卡支持关联 1..N 个需求并在审批时正确处理），不是单个项目约定；
+  - 功能简述、PR/验收环境链接、showcase 步骤属于当前项目约定（项目知识 `acceptance/card-convention.md` 同步记录）。
+- **验收环境是 showcase**：每个待验收需求的 preview 环境必须按该需求准备初始数据和指定的真实 agent runtime；Boss 点开 URL 直接看到最终效果并按 showcase 步骤交互验证，不要求 Boss 自己从头造数据，也不能只是静态 mock 壳。构建/部署在 Hub 侧隔离容器（不碰生产）。需求单 `req_20261221T070418_4abac233`。
+- **验收卡在对话流**：期望流程是 Leader 提交验收卡后卡片直接出现在对应 leader 房间对话流，Boss 在对话流卡片上点通过/打回；`/acceptances` 只作待办 inbox。当前实现仍是独立验收房 + 待验收队列入口，由 Hub 需求 `req_20261221T070009_cc70193d` 跟踪改造。
+- **通过结果回到房间**：Boss 点击通过后，系统应以 Boss 身份在对应 leader 房间自动发一张可见的验收通过卡片（保留 inbox notice；幂等；失败不阻断验收落库），由 Hub 需求 `req_20261221T064840_36e445f8` 跟踪。
 
 ### 协作回复与房间成员（2026-12-19 补；prompt-v8 / m14fix11）
 
@@ -237,6 +246,7 @@ Rollup   按任务：任务/需求（状态：完成/已合并/已部署/进行�
 
 ### 版本记录
 
+- **v3.2（2026-12-21，Able Mason 同步 Boss 指示）**：新增「验收卡内容与验收环境」一节——验收卡内容 = 对应需求（可多个，Hub 功能 `req_20261221T070639_b9538eaf`）+ 功能简述 + PR/验收环境链接 + showcase 步骤；验收环境按需求准备初始数据与真实 runtime 作为 showcase（`req_20261221T070418_4abac233`）；验收卡应发在 leader 对话流、`/acceptances` 仅作待办 inbox（`req_20261221T070009_cc70193d`）；通过后系统以 Boss 身份在 leader 房间发结果卡（`req_20261221T064840_36e445f8`）。同步项目知识 `acceptance/card-convention.md`。
 - **v3.1（2026-12-20，G3 同步）**：只同步已变化的验证事实、不改规则——G3 本地验证入口落地，`make check` 纳入 web `pnpm test:unit`，新增 `make verify`（check → contract → race → distributed → e2e）与 [ci.md](ci.md)；更新 §3/§5/§7 中“check 不含 test:unit / G3 未落地 / 仍只有 make check 人工门禁”的表述。G1 自动 CI、发布工作流接入与远端 required checks 仍待做；`test-distributed` F4 漂移（LEAD-20261220-10）已修复。
 - **v3.0（2026-12-19，review 修订）**：仓库为唯一规范源。合并 Hub 项目知识 Playbook v2.4 的全部规范规则（真源与追踪、开工认领/风险分级、每个 PR 最低证据、合并顺序与回退、测试层次表、新节点 checklist、Runtime 与节点能力约定含 macOS 钥匙串、平台技能自动发布、验收两层、Playbook 维护），并按 prompt-v8 对齐 ack-first（leader+niuma）/no_reply 边界/working-thinking 指示/Rollup 默认按任务逐项状态；v2.4 的 follow-ups / SSE 事故追踪以“非规范”附录保留；分支统一为 `req/<需求ID>-<slug>`。线上 `playbook.md` 由 `scripts/livecheck playbook-payload` 生成（带 source_commit/sha256 provenance），不再手工维护。
 - 此前（仓库试行版 1；Hub 项目知识 v2–v2.4）的修改见 git 历史与 [hub-collaboration-frame.md](hub-collaboration-frame.md)。
