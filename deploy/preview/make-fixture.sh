@@ -77,17 +77,18 @@ sqlite3 "$WORK/data/hub.db" "UPDATE access_tokens SET token_hash='$TOKEN_HASH' W
 COUNT="$(sqlite3 "$WORK/data/hub.db" "SELECT count(*) FROM access_tokens WHERE token_hash='$TOKEN_HASH' AND revoked_at IS NULL;")"
 [ "$COUNT" = "1" ] || { echo "token pin failed (rows=$COUNT)" >&2; exit 1; }
 
-# The acceptance-card showcase also pins Smart Peter's leader token so the
-# Boss can reproduce the leader resubmission on the rejected card (see the
-# fixture README).
+# The acceptance showcases also pin Smart Peter's leader token so the Boss can
+# reproduce leader-side MCP actions (resubmit / close; see each fixture README).
 LEADER_TOKEN=""
-if [ "$SCENARIO" = "acceptance-card" ]; then
-  LEADER_TOKEN="${PREVIEW_FIXTURE_LEADER_TOKEN:-agl_preview_$SCENARIO}"
-  LEADER_HASH="$(printf '%s' "$LEADER_TOKEN" | shasum -a 256 | awk '{print $1}')"
-  sqlite3 "$WORK/data/hub.db" "UPDATE access_tokens SET token_hash='$LEADER_HASH' WHERE agent_id='smart-peter' AND kind='agent' AND revoked_at IS NULL; PRAGMA wal_checkpoint(TRUNCATE);"
-  LEADER_COUNT="$(sqlite3 "$WORK/data/hub.db" "SELECT count(*) FROM access_tokens WHERE token_hash='$LEADER_HASH' AND revoked_at IS NULL;")"
-  [ "$LEADER_COUNT" = "1" ] || { echo "leader token pin failed (rows=$LEADER_COUNT)" >&2; exit 1; }
-fi
+case "$SCENARIO" in
+  acceptance-card|acceptance-close)
+    LEADER_TOKEN="${PREVIEW_FIXTURE_LEADER_TOKEN:-agl_preview_$SCENARIO}"
+    LEADER_HASH="$(printf '%s' "$LEADER_TOKEN" | shasum -a 256 | awk '{print $1}')"
+    sqlite3 "$WORK/data/hub.db" "UPDATE access_tokens SET token_hash='$LEADER_HASH' WHERE agent_id='smart-peter' AND kind='agent' AND revoked_at IS NULL; PRAGMA wal_checkpoint(TRUNCATE);"
+    LEADER_COUNT="$(sqlite3 "$WORK/data/hub.db" "SELECT count(*) FROM access_tokens WHERE token_hash='$LEADER_HASH' AND revoked_at IS NULL;")"
+    [ "$LEADER_COUNT" = "1" ] || { echo "leader token pin failed (rows=$LEADER_COUNT)" >&2; exit 1; }
+    ;;
+esac
 
 # Drop runtime noise; keep the DB and file-based state the UI reads.
 rm -rf "$WORK/data/logs" "$WORK/data/tmp" "$WORK/data/obs" "$WORK/data/.lock"
