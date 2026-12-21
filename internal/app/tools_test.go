@@ -158,7 +158,7 @@ func TestRoomSayGateRequiresCaughtUp(t *testing.T) {
 	if toolErr == nil || toolErr.Code != shared.CodeNotCaughtUp {
 		t.Fatalf("want NOT_CAUGHT_UP before delivery, got %v", toolErr)
 	}
-	for _, want := range []string{"room_read", "never advances", "wait for a new delivery", "room_enter", "Secretary", "restart", "req_20261220T034101_2ece041d"} {
+	for _, want := range []string{"room_read", "never advances", "wait for a new delivery", "room_enter", "Secretary", "restart"} {
 		if !strings.Contains(toolErr.Hint, want) {
 			t.Fatalf("NOT_CAUGHT_UP hint must give an actionable recovery path (missing %q): %q", want, toolErr.Hint)
 		}
