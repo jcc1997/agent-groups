@@ -132,3 +132,74 @@ describe('boss room message sync across the page boundary', () => {
     expect(requestedAfterSeqs(fetchMock)).not.toContain(500)
   })
 })
+
+/**
+ * The newest-window fix above must not silently drop the older history: a room
+ * that opens on its newest page has to keep a way back to the messages before
+ * it. The API has no `beforeSeq`, so the way back is forward pagination from 0,
+ * bounded per call.
+ */
+describe('older history stays reachable after opening a long room', () => {
+  it('loads earlier messages on demand instead of silently truncating history', async () => {
+    const fetchMock = hub(rows(1, 250))
+    vi.stubGlobal('fetch', fetchMock)
+    const rooms = useRoomsStore()
+    rooms.upsertRoom({ id: 'room-1', kind: 'boss', status: 'open', latestSeq: 250, members: [] })
+
+    await rooms.loadMessages('room-1', { limit: 100 })
+
+    // The newest window is visible...
+    expect(rooms.messagesOf('room-1').at(-1)?.seq).toBe(250)
+    // ...and the older history is explicitly reachable, not silently gone.
+    expect(rooms.hasEarlierMessages('room-1')).toBe(true)
+
+    await rooms.loadEarlier('room-1')
+
+    const seqs = rooms.messagesOf('room-1').map((message) => message.seq)
+    expect(seqs).toEqual(rows(1, 250).map((message) => message.seq))
+    expect(rooms.hasEarlierMessages('room-1')).toBe(false)
+  })
+
+  it('keeps SSE increments that arrive while earlier messages load and leaves the cursor at the max loaded seq', async () => {
+    let releaseBackfill!: () => void
+    const fetchMock = vi.fn((url: string) => {
+      const parsed = new URL(url, 'http://localhost')
+      const afterSeq = Number(parsed.searchParams.get('afterSeq') ?? 0)
+      const limit = Number(parsed.searchParams.get('limit') ?? 50)
+      if (afterSeq === 0) {
+        // Hold the first backfill page so a live message can land mid-flight.
+        return new Promise<Response>((resolve) => {
+          releaseBackfill = () => resolve(envelope({ messages: rows(1, 100), latestSeq: 250 }))
+        })
+      }
+      const page = rows(1, 250).filter((message) => message.seq > afterSeq).slice(0, limit)
+      return Promise.resolve(envelope({ messages: page, latestSeq: 250 }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const rooms = useRoomsStore()
+    rooms.upsertRoom({ id: 'room-1', kind: 'boss', status: 'open', latestSeq: 250, members: [] })
+
+    await rooms.loadMessages('room-1', { limit: 100 })
+    const loading = rooms.loadEarlier('room-1')
+
+    rooms.applyIncomingMessage({ roomId: 'room-1', message: row(251) })
+    releaseBackfill()
+    await loading
+
+    const seqs = rooms.messagesOf('room-1').map((message) => message.seq)
+    expect(seqs).toEqual([...rows(1, 250).map((message) => message.seq), 251])
+    // The resume cursor is the highest loaded seq, never the room projection.
+    expect(rooms.latestSeqOf('room-1')).toBe(251)
+  })
+
+  it('does not offer earlier history when the room fits in one page', async () => {
+    const fetchMock = hub(rows(1, 40))
+    vi.stubGlobal('fetch', fetchMock)
+    const rooms = useRoomsStore()
+    rooms.upsertRoom({ id: 'room-1', kind: 'boss', status: 'open', latestSeq: 40, members: [] })
+
+    await rooms.loadMessages('room-1', { limit: 100 })
+
+    expect(rooms.hasEarlierMessages('room-1')).toBe(false)
+  })
+})

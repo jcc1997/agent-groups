@@ -4,11 +4,24 @@ import type { ChatMessage } from '../../types'
 
 defineProps<{
   messages: ChatMessage[]
+  /** Older pages exist but are not loaded yet (the room opened on its newest window). */
+  hasEarlier?: boolean
+  loadingEarlier?: boolean
+  onLoadEarlier?: () => void
 }>()
 </script>
 
 <template>
   <div class="timeline meeting-timeline">
+    <div v-if="hasEarlier" class="load-earlier-row">
+      <button
+        type="button"
+        class="btn btn-sm load-earlier"
+        data-testid="load-earlier"
+        :disabled="loadingEarlier"
+        @click="onLoadEarlier?.()"
+      >{{ loadingEarlier ? '加载中…' : '加载更早的消息' }}</button>
+    </div>
     <MessageBubble
       v-for="message in messages"
       :key="message.id"
@@ -24,3 +37,8 @@ defineProps<{
     />
   </div>
 </template>
+
+<style scoped>
+.load-earlier-row { display: flex; justify-content: center; margin: var(--space-2) 0; }
+.load-earlier { color: var(--muted); }
+</style>

@@ -92,6 +92,9 @@ const {
   send: sendBoss,
   retrySend: retryBossSend,
   secretary: secretaryView,
+  hasEarlierMessages: bossHasEarlier,
+  loadingEarlier: bossLoadingEarlier,
+  loadEarlierMessages: loadEarlierBossMessages,
 } = useBossRoom()
 
 const leaderSites = computed(() => leaderSiteKinds(sites.sites))
@@ -299,6 +302,9 @@ function openSecretarySettings(): void {
           :loading="bossLoading && !bossInitialised"
           :error="bossError"
           :skill-options="bossSkillOptions"
+          :has-earlier="bossHasEarlier"
+          :loading-earlier="bossLoadingEarlier"
+          :on-load-earlier="loadEarlierBossMessages"
           :on-retry="reloadBoss"
           :on-retry-message="retryMessage"
           :on-send="sendBoss"

@@ -18,6 +18,9 @@ const props = defineProps<{
   loading?: boolean
   error?: string
   skillOptions?: { id: string; name?: string; description?: string; enabled?: boolean }[]
+  hasEarlier?: boolean
+  loadingEarlier?: boolean
+  onLoadEarlier?: () => void
   onRetry?: () => void
   onRetryMessage?: (localId: string) => void
   onSend: (payload: ComposerPayload) => Promise<string | null> | void
@@ -120,6 +123,14 @@ watch(
           <span class="skeleton-line short"></span>
         </div>
         <p v-else-if="!visibleMessages.length && !props.error" class="boss-room-empty">还没有消息。</p>
+        <button
+          v-if="props.hasEarlier"
+          type="button"
+          class="boss-load-earlier"
+          data-testid="load-earlier"
+          :disabled="props.loadingEarlier"
+          @click="props.onLoadEarlier?.()"
+        >{{ props.loadingEarlier ? '加载中…' : '加载更早的消息' }}</button>
         <div class="timeline boss-timeline">
           <template v-for="message in visibleMessages" :key="message.id">
             <MessageBubble
@@ -179,6 +190,20 @@ watch(
 <style scoped>
 .boss-room-loading { display: grid; gap: var(--space-2); padding: var(--space-4) 0; }
 .boss-room-empty { margin: var(--space-6) 0; font-size: 11px; color: var(--muted); }
+.boss-load-earlier {
+  display: block;
+  margin: 0 auto var(--space-3);
+  border: 1px solid var(--hair-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.6;
+  padding: var(--space-0-5) var(--space-2-5);
+  cursor: pointer;
+}
+.boss-load-earlier:hover:not(:disabled) { border-color: var(--ink-2); color: var(--ink); }
+.boss-load-earlier:disabled { opacity: .5; cursor: default; }
 .boss-msg-fail {
   display: flex;
   align-items: center;

@@ -199,6 +199,9 @@ const {
   retryUnreplied,
   openConfig,
   backToDirect,
+  hasEarlierMessages,
+  loadingEarlier,
+  loadEarlierMessages,
 } = useLeaderRoom({
   route: () => props.route,
   leader: () => leader.value,
@@ -391,6 +394,16 @@ const replyTarget = computed(() => {
               还没有消息。
             </p>
 
+            <div v-if="hasEarlierMessages" class="load-earlier-row">
+              <button
+                type="button"
+                class="btn btn-sm load-earlier"
+                data-testid="load-earlier"
+                :disabled="loadingEarlier"
+                @click="loadEarlierMessages"
+              >{{ loadingEarlier ? '加载中…' : '加载更早的消息' }}</button>
+            </div>
+
             <div class="timeline">
               <template v-for="message in currentMessages" :key="message.id">
                 <div
@@ -501,6 +514,8 @@ const replyTarget = computed(() => {
 }
 .room-action-error { margin: 0 0 var(--space-2); font-size: 11px; color: var(--red); line-height: 1.6; }
 .room-empty-line { margin: var(--space-5) 0; font-size: 11px; color: var(--muted); }
+.load-earlier-row { display: flex; justify-content: center; margin: var(--space-2) 0; }
+.load-earlier { color: var(--muted); }
 .leader-msg-fail {
   display: flex;
   align-items: center;

@@ -63,6 +63,10 @@ const props = withDefaults(
     skillOptions?: { id: string; name?: string; description?: string; enabled?: boolean }[]
     onRetrySend?: (localId: string) => void
     sendError?: string
+    /** Older history exists but is not loaded (explicit backfill affordance). */
+    hasEarlier?: boolean
+    loadingEarlier?: boolean
+    onLoadEarlier?: () => void
     /** Optional controlled board page id. */
     pageId?: string
     onPageChange?: (pageId: string) => void
@@ -169,7 +173,13 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
           </div>
         </div>
         <p v-else-if="!messages.length" class="meeting-chat-empty">还没有讨论消息。</p>
-        <MessageList v-else :messages="messages" />
+        <MessageList
+          v-else
+          :messages="messages"
+          :has-earlier="props.hasEarlier"
+          :loading-earlier="props.loadingEarlier"
+          :on-load-earlier="props.onLoadEarlier"
+        />
         <WorkingIndicator v-if="props.roomId" :room-id="props.roomId" />
         <div v-if="failedMessages.length" class="meeting-send-failed" role="alert">
           <p class="meeting-send-failed-title">消息发送失败，请重试。</p>
@@ -209,6 +219,9 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
     :skill-ids="props.skillIds"
     :skill-options="props.skillOptions"
     :readonly="props.readonly"
+    :has-earlier="props.hasEarlier"
+    :loading-earlier="props.loadingEarlier"
+    :on-load-earlier="props.onLoadEarlier"
     :on-retry-send="retrySend"
     :send-error="props.sendError"
     :on-board-loaded="onBoardLoaded"
@@ -233,6 +246,9 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
     :readonly="props.readonly"
     :chat-open="chatOpen"
     :on-chat-open-change="(value: boolean) => (chatOpen = value)"
+    :has-earlier="props.hasEarlier"
+    :loading-earlier="props.loadingEarlier"
+    :on-load-earlier="props.onLoadEarlier"
     :on-retry-send="retrySend"
     :send-error="props.sendError"
     :on-board-loaded="onBoardLoaded"
@@ -256,6 +272,9 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
     :skill-ids="props.skillIds"
     :skill-options="props.skillOptions"
     :readonly="props.readonly"
+    :has-earlier="props.hasEarlier"
+    :loading-earlier="props.loadingEarlier"
+    :on-load-earlier="props.onLoadEarlier"
     :on-retry-send="retrySend"
     :send-error="props.sendError"
     :on-board-loaded="onBoardLoaded"
