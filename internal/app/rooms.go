@@ -9,6 +9,7 @@ import (
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/rooms"
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/domain/work"
 	"agent-groups/internal/platform/id"
 )
 
@@ -411,6 +412,8 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 		roomClosed   bool
 		leaderID     string
 		changes      []SiteChange
+		terminalErr  *shared.Error
+		terminalFin  acceptanceFinalize
 	)
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		var ok bool
@@ -458,6 +461,25 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 			project, _, err = q.GetProject(ctx, requirement.ProjectID)
 			if err != nil {
 				return err
+			}
+			// LEAD-08: the legacy room approve path applies the same terminal
+			// guard as the direct approve: a terminal requirement is never
+			// resurrected to accepted and its closedAt is never rewritten. The
+			// leftover card is resolved as superseded in this transaction.
+			if dd.Decision == shared.DecisionApproved && work.RequirementClosed(requirement.Status) {
+				finalCard, closedRoom, rb, ferr := a.finalizeAcceptanceTx(ctx, q, acceptance, requirement, actor.ID,
+					"requirement is already "+requirement.Status, "acceptance.room-approve", now)
+				if ferr != nil {
+					return ferr
+				}
+				terminalFin.acceptances = append(terminalFin.acceptances, finalCard)
+				if closedRoom != nil {
+					terminalFin.rooms = append(terminalFin.rooms, *closedRoom)
+				}
+				terminalFin.changes = append(terminalFin.changes, rb...)
+				terminalErr = shared.Conflict("requirement is already closed or accepted").
+					WithHint("the acceptance card was superseded; a terminal requirement cannot be approved")
+				return nil
 			}
 		}
 
@@ -574,6 +596,10 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 			return shared.Message{}, shared.Conflict("card has already been decided")
 		}
 		return shared.Message{}, internal(err)
+	}
+	if terminalErr != nil {
+		a.publishAcceptanceFinalize(ctx, terminalFin)
+		return shared.Message{}, terminalErr
 	}
 
 	// Post-commit side effects (published/delivered, not part of the DB tx).

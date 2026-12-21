@@ -755,6 +755,8 @@ func (a *App) BossApproveAcceptance(ctx context.Context, acceptanceID string, in
 		roomClosed  bool
 		changed     bool
 		changes     []SiteChange
+		terminalErr *shared.Error
+		terminalFin acceptanceFinalize
 	)
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		current, ok, gerr := q.GetAcceptance(ctx, acceptanceID)
@@ -784,6 +786,25 @@ func (a *App) BossApproveAcceptance(ctx context.Context, acceptanceID string, in
 		}
 
 		now := nowString()
+		// LEAD-08: acceptance cards are subordinate to the requirement state
+		// machine. A leftover submitted card on a terminal requirement is
+		// refused and closed as superseded: approving it would resurrect the
+		// requirement to accepted and rewrite closedAt.
+		if work.RequirementClosed(req.Status) {
+			card, room, rb, ferr := a.finalizeAcceptanceTx(ctx, q, current, req, shared.BossMemberID,
+				"requirement is already "+req.Status, "acceptance.approve", now)
+			if ferr != nil {
+				return ferr
+			}
+			terminalFin.acceptances = append(terminalFin.acceptances, card)
+			if room != nil {
+				terminalFin.rooms = append(terminalFin.rooms, *room)
+			}
+			terminalFin.changes = append(terminalFin.changes, rb...)
+			terminalErr = shared.Conflict("requirement is already closed or accepted").
+				WithHint("the acceptance card was superseded; a terminal requirement cannot be approved")
+			return nil
+		}
 		oldReqStatus := req.Status
 		if gerr := q.SetAcceptanceStatus(ctx, current.ID, shared.AcceptanceAccepted, now); gerr != nil {
 			return gerr
@@ -858,6 +879,10 @@ func (a *App) BossApproveAcceptance(ctx context.Context, acceptanceID string, in
 			return shared.AcceptanceOutcomeResult{}, e
 		}
 		return shared.AcceptanceOutcomeResult{}, internal(err)
+	}
+	if terminalErr != nil {
+		a.publishAcceptanceFinalize(ctx, terminalFin)
+		return shared.AcceptanceOutcomeResult{}, terminalErr
 	}
 	if changed {
 		if roomClosed && updatedRoom != nil {
@@ -997,6 +1022,113 @@ func acceptanceNextRequirementStatus(req shared.Requirement, outcome string, oth
 		return shared.RequirementCancelled, now, true
 	}
 	return req.Status, req.ClosedAt, false
+}
+
+// acceptanceFinalize is the post-commit payload of a card finalization done
+// inside a transaction: which cards changed, which rooms closed and which
+// sites rolled back.
+type acceptanceFinalize struct {
+	acceptances []shared.Acceptance
+	rooms       []shared.Room
+	changes     []SiteChange
+}
+
+// finalizeAcceptanceTx resolves one submitted acceptance as superseded inside
+// q's transaction. Supersede is the existing outcome for a card that is no
+// longer applicable: it never resurrects a terminal requirement
+// (acceptanceNextRequirementStatus preserves status+closedAt), it closes and
+// marks read the card's acceptance room, rolls back its sites and writes the
+// same acceptance.supersede audit trail as an explicit supersede, with
+// auto/source markers for an automatic resolution. It never writes the
+// requirement row itself.
+func (a *App) finalizeAcceptanceTx(ctx context.Context, q ports.Queries, card shared.Acceptance, req shared.Requirement, actorID, reason, source, now string) (shared.Acceptance, *shared.Room, []SiteChange, error) {
+	if err := q.SetAcceptanceStatus(ctx, card.ID, shared.AcceptanceSuperseded, now); err != nil {
+		return shared.Acceptance{}, nil, nil, err
+	}
+	card.Status = shared.AcceptanceSuperseded
+	card.ResolvedAt = now
+	var (
+		closedRoom *shared.Room
+		changes    []SiteChange
+	)
+	room, roomFound, err := q.GetRoom(ctx, card.RoomID)
+	if err != nil {
+		return shared.Acceptance{}, nil, nil, err
+	}
+	if roomFound {
+		if room.Status != shared.RoomClosed {
+			if err := q.CloseRoom(ctx, room.ID, now); err != nil {
+				return shared.Acceptance{}, nil, nil, err
+			}
+			room.Status = shared.RoomClosed
+			room.ClosedAt = now
+			closed := room
+			closedRoom = &closed
+		}
+		if err := a.markAcceptanceRoomReadTx(ctx, q, room.ID, now); err != nil {
+			return shared.Acceptance{}, nil, nil, err
+		}
+		rb, err := a.rollbackAcceptanceSitesTx(ctx, q, room.ID, card.LeaderID, actorID, "")
+		if err != nil {
+			return shared.Acceptance{}, nil, nil, err
+		}
+		changes = append(changes, rb...)
+	}
+	detail := map[string]any{
+		"acceptanceId":              card.ID,
+		"requirementId":             req.ID,
+		"roomId":                    card.RoomID,
+		"round":                     card.Round,
+		"reason":                    reason,
+		"outcome":                   shared.AcceptanceSuperseded,
+		"status":                    shared.AcceptanceSuperseded,
+		"previousStatus":            shared.AcceptanceSubmitted,
+		"requirementStatus":         req.Status,
+		"previousRequirementStatus": req.Status,
+		"auto":                      true,
+		"source":                    source,
+	}
+	if err := a.auditWith(ctx, q, actorID, "acceptance.supersede", card.ID, card.RoomID, "", detail); err != nil {
+		return shared.Acceptance{}, nil, nil, err
+	}
+	return card, closedRoom, changes, nil
+}
+
+// finalizeAcceptancesTx applies finalizeAcceptanceTx to every still-submitted
+// card of a requirement that just became terminal.
+func (a *App) finalizeAcceptancesTx(ctx context.Context, q ports.Queries, req shared.Requirement, actorID, reason, source, now string) (acceptanceFinalize, error) {
+	var out acceptanceFinalize
+	cards, err := q.ListAcceptancesByRequirement(ctx, req.ID)
+	if err != nil {
+		return out, err
+	}
+	for _, card := range cards {
+		if card.Status != shared.AcceptanceSubmitted {
+			continue
+		}
+		updated, room, changes, err := a.finalizeAcceptanceTx(ctx, q, card, req, actorID, reason, source, now)
+		if err != nil {
+			return out, err
+		}
+		out.acceptances = append(out.acceptances, updated)
+		if room != nil {
+			out.rooms = append(out.rooms, *room)
+		}
+		out.changes = append(out.changes, changes...)
+	}
+	return out, nil
+}
+
+// publishAcceptanceFinalize emits the post-commit events for cards and rooms
+// finalized inside a transaction.
+func (a *App) publishAcceptanceFinalize(ctx context.Context, out acceptanceFinalize) {
+	for _, room := range out.rooms {
+		a.publish("room.closed", map[string]any{"room": room})
+	}
+	for _, card := range out.acceptances {
+		a.PublishCardUpdate(ctx, card.RoomID, card.ID)
+	}
+	a.PublishSiteChanges(ctx, out.changes)
 }
 
 // resolveAcceptance performs withdraw / supersede / closed-room reject in one

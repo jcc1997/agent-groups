@@ -476,8 +476,14 @@ func (s *agentSupervisor) currentState() State {
 
 func (s *agentSupervisor) setState(state State) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Terminal states are final for this supervisor instance: a late runtime
+	// event (e.g. turn.finished from the reader goroutine after stop() returned)
+	// must not revive a stopped/crashed agent back to idle or running.
+	if (s.state == StateStopped || s.state == StateCrashed) && state != StateStopped && state != StateCrashed {
+		return
+	}
 	s.state = state
-	s.mu.Unlock()
 }
 
 func (s *agentSupervisor) currentSessionID() string {
@@ -524,7 +530,12 @@ func (s *agentSupervisor) handleReady(sessionID string, resumed bool, runtimeNam
 	if sessionID != "" {
 		s.session = sessionID
 	}
-	s.state = StateIdle
+	// Reconcile instead of clobbering: a reconnect ready must not overwrite an
+	// active turn's running state (the turn events own running → idle). Only a
+	// non-running lifecycle state settles to idle here.
+	if s.state != StateRunning {
+		s.state = StateIdle
+	}
 	session := s.session
 	s.mu.Unlock()
 

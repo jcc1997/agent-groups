@@ -25,7 +25,7 @@ const props = defineProps<{
       <span class="brand-name">Agent Groups</span>
     </div>
     <span class="topbar-spacer"></span>
-    <span class="conn"><span class="dot" :class="{ off: props.connected === false }"></span>{{ props.connected === false ? '重连中…' : '已连接' }}</span>
+    <span class="conn" data-testid="sse-status" :data-state="props.connected === false ? 'disconnected' : 'connected'"><span class="dot" :class="{ off: props.connected === false }"></span>{{ props.connected === false ? '重连中…' : '已连接' }}</span>
     <button
       type="button"
       class="icon-btn mobile-site"

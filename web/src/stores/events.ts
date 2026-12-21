@@ -35,6 +35,11 @@ export const useEventsStore = defineStore('events', () => {
   }
 
   function onWindowOffline(): void {
+    // An offline event need not close an already-open fetch stream.
+    // Keep the connection object (and its cursor) for the online restart.
+    connection?.stop()
+    wasDisconnected = true
+    useWorkingStore().clearAll()
     status.value = 'offline'
   }
 

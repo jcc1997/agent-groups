@@ -9,6 +9,10 @@
 //	FAKE_CLAUDE_TURN_FILE=<path>  per-turn hold ms, re-read on every turn
 //	                              (overrides FAKE_CLAUDE_TURN_MS while readable)
 //	FAKE_CLAUDE_RESUME_FAIL=1     --resume fails with "No conversation found"
+//	FAKE_CLAUDE_RESUME_FAIL_DELAY_MS=<n>
+//	                              wait n ms before emitting that failure and exiting
+//	                              (reproduces a failure discovered after the
+//	                              adapter's resume startup grace)
 //	FAKE_CLAUDE_RECORD=<path>     append received message texts
 //	FAKE_CLAUDE_DUMP_ENV=<path>   write selected child env vars as JSON (test evidence)
 package main
@@ -64,6 +68,9 @@ func main() {
 		}
 	}
 	if resumeID != "" && os.Getenv("FAKE_CLAUDE_RESUME_FAIL") == "1" {
+		if ms, err := strconv.Atoi(os.Getenv("FAKE_CLAUDE_RESUME_FAIL_DELAY_MS")); err == nil && ms > 0 {
+			time.Sleep(time.Duration(ms) * time.Millisecond)
+		}
 		emit(map[string]any{
 			"type":           "result",
 			"subtype":        "error_during_execution",
