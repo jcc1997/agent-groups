@@ -78,7 +78,11 @@ export interface AcceptanceCard {
   branch?: string
   round?: number
   requirementId?: string
+  /** All requirements covered by the n:1 acceptance card (primary first). */
+  requirementIds?: string[]
   status: 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'superseded'
+  /** Boss note (approved) or reject reason (rejected) of an acceptance result card. */
+  note?: string
 }
 
 export type MessageCard = ApprovalCard | NoticeCard | MeetingRequestCard | AcceptanceCard

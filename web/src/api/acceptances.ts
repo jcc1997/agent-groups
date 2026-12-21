@@ -14,7 +14,9 @@ export function normalizeAcceptanceListItem(payload: unknown): AcceptanceListIte
   return {
     id: pickString(record, 'id', 'acceptanceId', 'acceptance_id') ?? '',
     requirementId: pickString(record, 'requirementId', 'requirement_id') ?? '',
+    requirementIds: stringList(pick(record, 'requirementIds', 'requirement_ids') ?? []),
     requirementTitle: pickString(record, 'requirementTitle', 'requirement_title') ?? '',
+    requirementTitles: stringList(pick(record, 'requirementTitles', 'requirement_titles') ?? []),
     requirementStatus: pickString(record, 'requirementStatus', 'requirement_status') ?? '',
     projectId: pickString(record, 'projectId', 'project_id') ?? '',
     projectName: pickString(record, 'projectName', 'project_name') ?? '',

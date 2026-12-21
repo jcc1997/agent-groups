@@ -19,7 +19,7 @@ import PageHeader from './ui/PageHeader.vue'
  * and evidence live on this card, and approve works even when the submitting
  * leader or the legacy acceptance room row is missing.
  */
-defineProps<PageProps>()
+const props = defineProps<PageProps>()
 const ui = useUiStore()
 
 const items = ref<AcceptanceListItem[]>([])
@@ -177,6 +177,13 @@ async function rejectItem(item: AcceptanceListItem): Promise<void> {
   }
 }
 
+// The queue is an inbox: the acceptance card itself lives in the leader room
+// conversation stream, which is where approve/reject can also be done.
+function openConversation(item: AcceptanceListItem): void {
+  if (!item.leaderId) return
+  props.onNavigate(`/leaders/${encodeURIComponent(item.leaderId)}/direct`)
+}
+
 function openSupersede(item: AcceptanceListItem): void {
   if (busyId.value) return
   actionError.value = ''
@@ -276,6 +283,14 @@ async function submitSupersede(): Promise<void> {
               <span v-if="item.projectName">· {{ item.projectName }}</span>
             </div>
             <h2 class="queue-title">{{ item.requirementTitle || '未命名需求' }}</h2>
+            <p
+              v-if="item.requirementIds && item.requirementIds.length > 1"
+              class="queue-linked-requirements mono"
+              data-testid="acceptance-queue-requirement-ids"
+            >
+              关联 {{ item.requirementIds.length }} 个需求：
+              {{ (item.requirementTitles?.length ? item.requirementTitles : item.requirementIds).join(' / ') }}
+            </p>
           </div>
           <div v-if="item.flags.length" class="queue-flags">
             <span
@@ -375,6 +390,13 @@ async function submitSupersede(): Promise<void> {
         </div>
 
         <footer class="queue-actions">
+          <Button
+            v-if="item.leaderId"
+            size="sm"
+            variant="quiet"
+            data-testid="acceptance-queue-open-room"
+            :on-click="() => openConversation(item)"
+          >去对话流</Button>
           <Button
             size="sm"
             variant="solid"
@@ -528,6 +550,12 @@ async function submitSupersede(): Promise<void> {
   font-weight: 500;
   font-size: 20px;
   line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.queue-linked-requirements {
+  margin: var(--space-1) 0 0;
+  font-size: 10px;
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
 .queue-flags {

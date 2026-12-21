@@ -533,10 +533,10 @@ func TestAcceptanceFlowClosesRequirementAndRoom(t *testing.T) {
 		t.Fatalf("acceptance decision status = %d body=%v", status, decBody)
 	}
 
-	// Room closed, requirement accepted, card derived status approved.
+	// Leader room stays open, requirement accepted, card derived status approved.
 	_, roomBody := env.do(http.MethodGet, "/api/v1/rooms/"+acceptanceRoomID, env.boss, nil)
-	if roomStatus := roomBody["data"].(map[string]any)["room"].(map[string]any)["status"]; roomStatus != shared.RoomClosed {
-		t.Fatalf("acceptance room status = %v", roomStatus)
+	if roomStatus := roomBody["data"].(map[string]any)["room"].(map[string]any)["status"]; roomStatus != shared.RoomOpen {
+		t.Fatalf("leader room status = %v, want open", roomStatus)
 	}
 	reqRead, errPayload := env.toolData(mcpToken, "requirement_read", map[string]any{"requirementId": requirementID})
 	if errPayload != nil {

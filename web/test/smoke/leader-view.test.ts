@@ -1,7 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
-import type { Agent, AgentStatus } from '../../src/api/types'
-import { buildLeaderViews, isArchivedAgent, resolveActiveLeaderId } from '../../src/lib/leaderView'
+import type { Agent, AgentStatus, ChatMessage } from '../../src/api/types'
+import { buildLeaderViews, isArchivedAgent, messageViews, resolveActiveLeaderId } from '../../src/lib/leaderView'
 import DesktopLeaderIndex from '../../src/components/leader/DesktopLeaderIndex.vue'
 import MobileLeaderIndex from '../../src/components/leader/MobileLeaderIndex.vue'
 
@@ -116,5 +116,54 @@ describe('leader index archived toggle', () => {
       props: { ...baseProps(), leaders: [buildLeaderViews([active])[0]], archivedCount: 0 },
     })
     expect(wrapper.find('[data-testid="leader-toggle-archived"]').exists()).toBe(false)
+  })
+})
+
+describe('messageViews acceptance decision absorption', () => {
+  const ctx = { leaderId: 'leader-1', leaderName: 'Leader' }
+
+  function chatMessage(partial: Partial<ChatMessage> & Pick<ChatMessage, 'id' | 'kind'>): ChatMessage {
+    return { seq: 1, author: 'leader-1', text: '', data: {}, ...partial }
+  }
+
+  it('hides a settled decision that resolved an acceptance card in the same stream', () => {
+    const views = messageViews(
+      [
+        chatMessage({
+          id: 'msg_acc',
+          kind: 'acceptance',
+          card: { kind: 'acceptance', id: 'msg_acc', title: '验收：X', status: 'approved' },
+        }),
+        chatMessage({
+          id: 'msg_dec',
+          kind: 'decision',
+          author: 'boss',
+          authorKind: 'boss',
+          data: { refMessageId: 'msg_acc', decision: 'approved', note: 'ok' },
+        }),
+      ],
+      ctx,
+    )
+    expect(views.top.map((m) => m.id)).toEqual(['msg_acc'])
+  })
+
+  it('keeps optimistic/failed decisions and decisions without a matching card', () => {
+    const pending = chatMessage({ id: 'msg_pending', kind: 'decision', data: { refMessageId: 'msg_acc' }, pending: true })
+    const failed = chatMessage({ id: 'msg_failed', kind: 'decision', data: { refMessageId: 'msg_acc' }, failed: true })
+    const unmatched = chatMessage({ id: 'msg_other', kind: 'decision', data: { refMessageId: 'msg_missing' } })
+    const views = messageViews(
+      [
+        chatMessage({
+          id: 'msg_acc',
+          kind: 'acceptance',
+          card: { kind: 'acceptance', id: 'msg_acc', title: '验收：X', status: 'pending' },
+        }),
+        pending,
+        failed,
+        unmatched,
+      ],
+      ctx,
+    )
+    expect(views.top.map((m) => m.id)).toEqual(['msg_acc', 'msg_pending', 'msg_failed', 'msg_other'])
   })
 })

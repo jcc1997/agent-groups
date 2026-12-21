@@ -116,7 +116,19 @@ func TestAcceptanceClosureHTTPListSignalsPermissionsAndOutcomes(t *testing.T) {
 		"make check passed: 12 passed, 0 failed",
 	}
 	accA1, _ := hubClosureSubmit(t, env, mcpToken, reqA, "已完成登录页", evidence)
-	accA2, _ := hubClosureSubmit(t, env, mcpToken, reqA, "重复提交", evidence)
+	// A card covering a different requirement set stays a separate pending
+	// card (the n:1 duplicate case).
+	dupData, dupErr := env.toolData(mcpToken, "acceptance_submit", map[string]any{
+		"requirementIds": []string{reqA, reqC},
+		"summary":        "重复提交",
+		"howVerified":    "go test ./...",
+		"branch":         "feat/hub-closure",
+		"evidence":       evidence,
+	})
+	if dupErr != nil {
+		t.Fatalf("duplicate acceptance_submit: %v", dupErr)
+	}
+	accA2 := dupData.(map[string]any)["acceptanceId"].(string)
 	accB, _ := hubClosureSubmit(t, env, mcpToken, reqB, "旧图片池", []string{"PR #19 https://github.com/jcc1997/agent-groups/pull/19"})
 
 	// Read model: all display fields, parsed links/images/PR/SHA/checks, flags.
@@ -188,7 +200,7 @@ func TestAcceptanceClosureHTTPListSignalsPermissionsAndOutcomes(t *testing.T) {
 	rejected := body["data"].(map[string]any)
 	if rejected["changed"] != true || rejected["acceptance"].(map[string]any)["status"] != shared.AcceptanceRejected ||
 		rejected["requirement"].(map[string]any)["status"] != shared.RequirementAccepting ||
-		rejected["room"].(map[string]any)["status"] != shared.RoomClosed {
+		rejected["room"].(map[string]any)["status"] != shared.RoomOpen {
 		t.Fatalf("reject result = %v", rejected)
 	}
 	// Audit trail via HTTP: decision actor=boss, reason/round/acceptance/requirement.
