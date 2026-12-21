@@ -99,6 +99,14 @@ type Queries interface {
 	// deliveries for hub-startup replay enumeration.
 	ListPendingDeliveryAgents(ctx context.Context) ([]string, error)
 	FinalizeDelivery(ctx context.Context, id, status, appliedMode, lastError string) error
+	// FinalizeDeliveryFailure finalises a row as failed with its I1 class
+	// (abandoned = dead-letter, deferred = re-offered later).
+	FinalizeDeliveryFailure(ctx context.Context, id, failureClass, lastError string) error
+	// GetDelivery returns one delivery row by id.
+	GetDelivery(ctx context.Context, id string) (shared.Delivery, bool, error)
+	// RequeueDelivery moves a failed row back to pending (same id/seq),
+	// resetting its retry budget. Returns false when it is no longer failed.
+	RequeueDelivery(ctx context.Context, id string) (bool, error)
 
 	// ----- work -----
 	CreateProject(ctx context.Context, p shared.Project) error

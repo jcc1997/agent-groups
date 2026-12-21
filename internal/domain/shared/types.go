@@ -470,7 +470,12 @@ type Delivery struct {
 	Status        string `json:"status"`
 	Attempts      int    `json:"attempts"`
 	LastError     string `json:"lastError,omitempty"`
-	CreatedAt     string `json:"createdAt"`
+	// FailureClass classifies a terminal failure (F2 I1): "abandoned" is an
+	// explicit dead-letter, "deferred" is terminal-for-now and re-offered by
+	// backlog later (site changed / agent stopped / runtime unavailable).
+	// Empty for non-failed rows and legacy rows written before the split.
+	FailureClass string `json:"failureClass,omitempty"`
+	CreatedAt    string `json:"createdAt"`
 	// Seq is the per-agent monotonic delivery sequence (schema v8, M6.5).
 	// The store allocates 1..N per agent; 0 means unallocated/legacy.
 	Seq int64 `json:"seq,omitempty"`

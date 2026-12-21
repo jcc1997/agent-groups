@@ -205,7 +205,7 @@ func (a *App) reconcileRevokedNode(ctx context.Context, nodeID string) {
 		}
 		for _, row := range rows {
 			a.markDeliveryCancelled(row.ID)
-			_ = a.store.FinalizeDelivery(ctx, row.ID, shared.DeliveryFailed, "", "node revoked: delivery cancelled")
+			_ = a.store.FinalizeDeliveryFailure(ctx, row.ID, deliveryFailureDeferred.String(), "node revoked: delivery cancelled")
 			a.log.Info("revoke reconcile: pending delivery failed", "nodeId", nodeID, "agentId", ag.ID,
 				"deliveryId", row.ID, "seq", row.Seq, "was", row.Status)
 		}

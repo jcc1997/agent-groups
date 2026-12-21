@@ -25,8 +25,8 @@ func TestOpenMigratesToLatest(t *testing.T) {
 	if got != LatestVersion {
 		t.Fatalf("user_version = %d, want %d", got, LatestVersion)
 	}
-	if LatestVersion != 9 {
-		t.Fatalf("LatestVersion = %d, want 9", LatestVersion)
+	if LatestVersion != 10 {
+		t.Fatalf("LatestVersion = %d, want 10", LatestVersion)
 	}
 
 	// 27 regular tables + kb_fts (virtual); exclude FTS shadow tables.
@@ -108,10 +108,13 @@ func TestV7SchemaColumnsAndIndexes(t *testing.T) {
 			t.Fatalf("audit_log missing column %q", c)
 		}
 	}
-	// M6.5 / schema v8: deliveries.seq.
+	// M6.5 / schema v8: deliveries.seq; schema v10: failure_class (F2 I1).
 	deliveries := columns("deliveries")
 	if !deliveries["seq"] {
 		t.Fatalf("deliveries missing column %q", "seq")
+	}
+	if !deliveries["failure_class"] {
+		t.Fatalf("deliveries missing column %q", "failure_class")
 	}
 	// M9 / schema v9: persona_templates.
 	personas := columns("persona_templates")
@@ -877,12 +880,12 @@ func TestMigrateV8ToV9PersonaSeeds(t *testing.T) {
 	}
 	_ = v8.Close()
 
-	db, err := Open(path)
+	db, err := openWithMigrations(path, migrations[:9])
 	if err != nil {
 		t.Fatalf("upgrade v8->v9: %v", err)
 	}
 	defer func() { _ = db.Close() }()
-	if v, _ := db.SchemaVersion(); v != LatestVersion || v != 9 {
+	if v, _ := db.SchemaVersion(); v != 9 {
 		t.Fatalf("user_version = %d, want 9", v)
 	}
 	if _, err := os.Stat(path + ".bak"); err != nil {

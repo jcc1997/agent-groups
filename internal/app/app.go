@@ -60,6 +60,13 @@ type Deps struct {
 	// (defaults 500ms initial, 30s cap). Zero selects the defaults.
 	DeliveryPendingRetryBase time.Duration
 	DeliveryPendingRetryMax  time.Duration
+	// Delivery retry budgets before a pending row is dead-lettered (F2 I1/I4).
+	// Backpressure rows are bounded much tighter than transport rows; zero
+	// selects the defaults in delivery_budget.go.
+	DeliveryBackpressureMaxAttempts int
+	DeliveryBackpressureMaxAge      time.Duration
+	DeliveryTransportMaxAttempts    int
+	DeliveryTransportMaxAge         time.Duration
 	// TmpRetention / TmpMaxPerAgentMB clean tool-output tmp dirs (D3 §5 tmp.*).
 	TmpRetentionDays int
 	TmpMaxPerAgentMB int
@@ -95,19 +102,26 @@ type App struct {
 	deliveryRetryBackoff time.Duration
 	pendingRetryBase     time.Duration
 	pendingRetryMax      time.Duration
-	tmpRetentionDays     int
-	tmpMaxPerAgentMB     int
-	tracer               *obs.Tracer
-	turnRecorder         *obs.TurnRecorder
-	metricsWriter        *obs.MetricsWriter
-	sseConnections       int64
-	errorCounter         int64
-	runtimeFatalMu       sync.Mutex
-	runtimeFatal         map[string]int64
-	rateMu               sync.Mutex
-	rateWindows          map[string][]time.Time
-	startedAt            time.Time
-	log                  *slog.Logger
+
+	// Delivery retry budgets before a row is dead-lettered (F2 I1/I4).
+	backpressureMaxAttempts int
+	backpressureMaxAge      time.Duration
+	transportMaxAttempts    int
+	transportMaxAge         time.Duration
+
+	tmpRetentionDays int
+	tmpMaxPerAgentMB int
+	tracer           *obs.Tracer
+	turnRecorder     *obs.TurnRecorder
+	metricsWriter    *obs.MetricsWriter
+	sseConnections   int64
+	errorCounter     int64
+	runtimeFatalMu   sync.Mutex
+	runtimeFatal     map[string]int64
+	rateMu           sync.Mutex
+	rateWindows      map[string][]time.Time
+	startedAt        time.Time
+	log              *slog.Logger
 
 	dispatcher *deliveryDispatcher
 
@@ -209,24 +223,30 @@ func New(d Deps) *App {
 		deliveryRetryBackoff: d.DeliveryRetryBackoff,
 		pendingRetryBase:     d.DeliveryPendingRetryBase,
 		pendingRetryMax:      d.DeliveryPendingRetryMax,
-		tmpRetentionDays:     d.TmpRetentionDays,
-		tmpMaxPerAgentMB:     d.TmpMaxPerAgentMB,
-		tracer:               d.Tracer,
-		turnRecorder:         obs.NewTurnRecorder(filepath.Join(d.DataDir, "logs")),
-		metricsWriter:        obs.NewMetricsWriter(d.DataDir),
-		runtimeFatal:         map[string]int64{},
-		lastErrors:           map[string]agentLastError{},
-		rateWindows:          map[string][]time.Time{},
-		startedAt:            time.Now().UTC(),
-		log:                  logger,
-		inflight:             map[string]map[string]bool{},
-		nodeConns:            map[string]NodeConnection{},
-		turns:                map[string]*turnState{},
-		working:              map[string]workingState{},
-		e2eFakeRuntime:       os.Getenv("AG_E2E_FAKE_RUNTIME") == "1",
-		pendingWake:          make(chan struct{}, 1),
-		pendingTracked:       map[string]bool{},
-		pendingKicked:        map[string]bool{},
+
+		backpressureMaxAttempts: d.DeliveryBackpressureMaxAttempts,
+		backpressureMaxAge:      d.DeliveryBackpressureMaxAge,
+		transportMaxAttempts:    d.DeliveryTransportMaxAttempts,
+		transportMaxAge:         d.DeliveryTransportMaxAge,
+
+		tmpRetentionDays: d.TmpRetentionDays,
+		tmpMaxPerAgentMB: d.TmpMaxPerAgentMB,
+		tracer:           d.Tracer,
+		turnRecorder:     obs.NewTurnRecorder(filepath.Join(d.DataDir, "logs")),
+		metricsWriter:    obs.NewMetricsWriter(d.DataDir),
+		runtimeFatal:     map[string]int64{},
+		lastErrors:       map[string]agentLastError{},
+		rateWindows:      map[string][]time.Time{},
+		startedAt:        time.Now().UTC(),
+		log:              logger,
+		inflight:         map[string]map[string]bool{},
+		nodeConns:        map[string]NodeConnection{},
+		turns:            map[string]*turnState{},
+		working:          map[string]workingState{},
+		e2eFakeRuntime:   os.Getenv("AG_E2E_FAKE_RUNTIME") == "1",
+		pendingWake:      make(chan struct{}, 1),
+		pendingTracked:   map[string]bool{},
+		pendingKicked:    map[string]bool{},
 	}
 	a.dispatcher = newDeliveryDispatcher(a)
 	if rt == nil {

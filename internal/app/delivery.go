@@ -408,7 +408,7 @@ func (a *App) deliverSystemLocked(ctx context.Context, b *deliveryBatch) {
 	applied, lastErr := a.sendWithRetry(ctx, b.agentID, text, stored.ID, stored.Seq)
 	if lastErr != nil {
 		if a.deliveryErrorTerminal(ctx, b.agentID, lastErr) {
-			a.failDeliveryRow(ctx, stored, lastErr.Error(), true)
+			a.failDeliveryRow(ctx, stored, a.classifyDeliverySendError(ctx, b.agentID, lastErr), lastErr.Error(), true)
 		}
 		return
 	}
@@ -452,7 +452,7 @@ func (a *App) sendWithRetry(ctx context.Context, agentID, text, requestID string
 		// visible as `dispatched` for replay. Attempts are counted on failures.
 		_ = a.store.FinalizeDelivery(ctx, requestID, shared.DeliveryDispatched, "", "")
 		if a.isDeliveryCancelled(requestID) {
-			_ = a.store.FinalizeDelivery(ctx, requestID, shared.DeliveryFailed, "",
+			_ = a.store.FinalizeDeliveryFailure(ctx, requestID, deliveryFailureDeferred.String(),
 				"site changed: delivery room is no longer the agent's current site")
 			return "", errDeliveryCancelled
 		}

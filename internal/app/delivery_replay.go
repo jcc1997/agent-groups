@@ -44,8 +44,10 @@ const (
 
 // ----- per-agent delivery serialization + site-cancel markers -----
 
-func (a *App) lockAgentDelivery(agentID string) func() {
+// agentDeliveryMutex returns the per-agent delivery mutex (created lazily).
+func (a *App) agentDeliveryMutex(agentID string) *sync.Mutex {
 	a.deliveryLocksMu.Lock()
+	defer a.deliveryLocksMu.Unlock()
 	if a.deliveryLocks == nil {
 		a.deliveryLocks = map[string]*sync.Mutex{}
 	}
@@ -54,9 +56,24 @@ func (a *App) lockAgentDelivery(agentID string) func() {
 		mu = &sync.Mutex{}
 		a.deliveryLocks[agentID] = mu
 	}
-	a.deliveryLocksMu.Unlock()
+	return mu
+}
+
+func (a *App) lockAgentDelivery(agentID string) func() {
+	mu := a.agentDeliveryMutex(agentID)
 	mu.Lock()
 	return mu.Unlock
+}
+
+// tryLockAgentDelivery acquires the per-agent delivery lock without blocking.
+// It is used by best-effort background sweeps that must never wait behind a
+// live send.
+func (a *App) tryLockAgentDelivery(agentID string) (func(), bool) {
+	mu := a.agentDeliveryMutex(agentID)
+	if !mu.TryLock() {
+		return nil, false
+	}
+	return mu.Unlock, true
 }
 
 func (a *App) markDeliveryCancelled(id string) {
@@ -221,12 +238,21 @@ func (a *App) settleAppliedDelivery(ctx context.Context, row shared.Delivery, ms
 	a.log.Info("delivery settled via lastAppliedSeq (no re-send)", "deliveryId", row.ID, "agentId", row.AgentID, "seq", row.Seq)
 }
 
-// failDeliveryRow finalises a terminal failure (status failed + optional
-// delivery.failed event). Transport-class errors never call this.
-func (a *App) failDeliveryRow(ctx context.Context, row shared.Delivery, reason string, notify bool) {
-	_ = a.store.FinalizeDelivery(ctx, row.ID, shared.DeliveryFailed, "", reason)
-	a.log.Info("delivery failed terminally", "deliveryId", row.ID, "agentId", row.AgentID,
-		"seq", row.Seq, "roomId", row.RoomID, "error", reason)
+// failDeliveryRow finalises a terminal failure (status failed + failure class
+// + optional delivery.failed event). Transport-class errors never call this.
+// An abandoned row is an explicit dead-letter: it additionally gets a
+// delivery.dead_lettered audit entry so it can be found and requeued manually.
+func (a *App) failDeliveryRow(ctx context.Context, row shared.Delivery, class deliveryFailureClass, reason string, notify bool) {
+	if err := a.store.FinalizeDeliveryFailure(ctx, row.ID, class.String(), reason); err != nil {
+		a.log.Warn("finalize delivery failure failed", "deliveryId", row.ID, "agentId", row.AgentID, "error", err)
+	}
+	if class.isAbandoned() {
+		a.log.Warn("delivery dead-lettered", "deliveryId", row.ID, "agentId", row.AgentID,
+			"seq", row.Seq, "roomId", row.RoomID, "attempts", row.Attempts, "error", reason)
+	} else {
+		a.log.Info("delivery failed terminally (deferred)", "deliveryId", row.ID, "agentId", row.AgentID,
+			"seq", row.Seq, "roomId", row.RoomID, "error", reason)
+	}
 	if notify {
 		// Surface the failure to the agent sender(s) in a durable inbox
 		// notice + audit + log (who did not receive and why); storage,
@@ -238,6 +264,27 @@ func (a *App) failDeliveryRow(ctx context.Context, row shared.Delivery, reason s
 			"messages": deliveryMessageCount(row.MessageIDs),
 			"error":    reason,
 		})
+	}
+	if class.isAbandoned() {
+		ids := parseDeliveryMessageIDs(row.MessageIDs)
+		sourceMessage := ""
+		if len(ids) > 0 {
+			sourceMessage = ids[0]
+		}
+		detail := map[string]any{
+			"deliveryId":   row.ID,
+			"seq":          row.Seq,
+			"roomId":       row.RoomID,
+			"attempts":     row.Attempts,
+			"messageIds":   ids,
+			"failureClass": class.String(),
+			"error":        reason,
+			"autoRetry":    false,
+			"hint":         "manual requeue via delivery_requeue (Secretary/Boss) after the target is runnable",
+		}
+		if err := a.auditWith(ctx, a.store, "system", "delivery.dead_lettered", row.AgentID, row.RoomID, sourceMessage, detail); err != nil {
+			a.log.Warn("dead-letter audit write failed", "deliveryId", row.ID, "error", err)
+		}
 	}
 }
 
@@ -313,7 +360,7 @@ func (a *App) cancelStaleSiteDeliveries(ctx context.Context, agentID, currentRoo
 			continue
 		}
 		a.markDeliveryCancelled(row.ID)
-		_ = a.store.FinalizeDelivery(ctx, row.ID, shared.DeliveryFailed, "", "site changed: delivery room is no longer the agent's current site")
+		_ = a.store.FinalizeDeliveryFailure(ctx, row.ID, deliveryFailureDeferred.String(), "site changed: delivery room is no longer the agent's current site")
 		a.log.Info("delivery cancelled: site changed", "deliveryId", row.ID, "agentId", agentID,
 			"seq", row.Seq, "roomId", row.RoomID, "currentSite", currentRoomID)
 	}
@@ -338,19 +385,19 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 
 	// 2) system reminders have no message rows to rebuild text from.
 	if row.RoomID == "system" {
-		a.failDeliveryRow(ctx, row, "system reminder cannot be replayed after transport failure", false)
+		a.failDeliveryRow(ctx, row, deliveryFailureAbandoned, "system reminder cannot be replayed after transport failure", false)
 		return replayFailed
 	}
 
 	// 3) a room batch whose messages vanished cannot be reconstructed.
 	if len(ids) > 0 && (missing || len(msgs) == 0) {
-		a.failDeliveryRow(ctx, row, "messages missing: cannot rebuild delivery envelope", true)
+		a.failDeliveryRow(ctx, row, deliveryFailureAbandoned, "messages missing: cannot rebuild delivery envelope", true)
 		return replayFailed
 	}
 
 	agent, found, gerr := a.store.GetAgent(ctx, row.AgentID)
 	if gerr != nil || !found {
-		a.failDeliveryRow(ctx, row, "agent not found", true)
+		a.failDeliveryRow(ctx, row, deliveryFailureAbandoned, "agent not found", true)
 		return replayFailed
 	}
 	if agent.Status == shared.AgentStopped || agent.Status == shared.AgentError || agent.Status == shared.AgentArchived {
@@ -358,7 +405,7 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 		if le := a.lastErrorFor(agent.ID); le != "" {
 			errText += ": " + le
 		}
-		a.failDeliveryRow(ctx, row, errText, true)
+		a.failDeliveryRow(ctx, row, classifyAgentTerminalFailure(agent.Status, errText), errText, true)
 		return replayFailed
 	}
 
@@ -388,7 +435,7 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 			}
 		}
 		if !allowed {
-			a.failDeliveryRow(ctx, row, "site changed: delivery room is no longer the agent's site", false)
+			a.failDeliveryRow(ctx, row, deliveryFailureDeferred, "site changed: delivery room is no longer the agent's site", false)
 			return replayFailed
 		}
 	} else if len(notices) == 0 {
@@ -414,7 +461,7 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 			return replayFailed
 		}
 		if a.deliveryErrorTerminal(ctx, row.AgentID, lastErr) {
-			a.failDeliveryRow(ctx, row, lastErr.Error(), true)
+			a.failDeliveryRow(ctx, row, a.classifyDeliverySendError(ctx, row.AgentID, lastErr), lastErr.Error(), true)
 			return replayFailed
 		}
 		// Transport-class: row stays pending (sendWithRetry recorded last_error).
@@ -436,6 +483,9 @@ func (a *App) replayPendingForAgentLocked(ctx context.Context, agentID string) b
 	for _, row := range rows {
 		if ctx.Err() != nil {
 			return true
+		}
+		if a.deadLetterIfBudgetExhausted(ctx, row) {
+			continue
 		}
 		outcome := a.processReplayRowLocked(ctx, row, a.lastAppliedSeqFor(agentID))
 		if outcome == replayDeferred {
