@@ -77,16 +77,17 @@ func (a *App) cardFor(ctx context.Context, m shared.Message) *shared.Card {
 	case shared.MessageAcceptance:
 		data := cardDataMap(m.Data)
 		c := &shared.Card{
-			Kind:          shared.CardAcceptance,
-			ID:            m.ID,
-			Status:        shared.CardPending,
-			RequirementID: stringOf(data["requirementId"]),
-			Summary:       stringOf(data["summary"]),
-			HowVerified:   stringOf(data["howVerified"]),
-			Evidence:      stringSliceOf(data["evidence"]),
-			KnownLimits:   stringOf(data["knownLimits"]),
-			Branch:        stringOf(data["branch"]),
-			Note:          stringOf(data["note"]),
+			Kind:           shared.CardAcceptance,
+			ID:             m.ID,
+			Status:         shared.CardPending,
+			RequirementID:  stringOf(data["requirementId"]),
+			RequirementIDs: stringSliceOf(data["requirementIds"]),
+			Summary:        stringOf(data["summary"]),
+			HowVerified:    stringOf(data["howVerified"]),
+			Evidence:       stringSliceOf(data["evidence"]),
+			KnownLimits:    stringOf(data["knownLimits"]),
+			Branch:         stringOf(data["branch"]),
+			Note:           stringOf(data["note"]),
 		}
 		if v, ok := data["round"].(float64); ok {
 			c.Round = int(v)
@@ -100,6 +101,9 @@ func (a *App) cardFor(ctx context.Context, m shared.Message) *shared.Card {
 		if acc, found, err := a.store.GetAcceptance(ctx, acceptanceID); err == nil && found {
 			if c.RequirementID == "" {
 				c.RequirementID = acc.RequirementID
+			}
+			if len(c.RequirementIDs) == 0 {
+				c.RequirementIDs = acc.AllRequirementIDs()
 			}
 			if c.Summary == "" {
 				c.Summary = acc.Summary

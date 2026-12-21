@@ -25,8 +25,8 @@ func TestOpenMigratesToLatest(t *testing.T) {
 	if got != LatestVersion {
 		t.Fatalf("user_version = %d, want %d", got, LatestVersion)
 	}
-	if LatestVersion != 9 {
-		t.Fatalf("LatestVersion = %d, want 9", LatestVersion)
+	if LatestVersion != 10 {
+		t.Fatalf("LatestVersion = %d, want 10", LatestVersion)
 	}
 
 	// 27 regular tables + kb_fts (virtual); exclude FTS shadow tables.
@@ -882,8 +882,8 @@ func TestMigrateV8ToV9PersonaSeeds(t *testing.T) {
 		t.Fatalf("upgrade v8->v9: %v", err)
 	}
 	defer func() { _ = db.Close() }()
-	if v, _ := db.SchemaVersion(); v != LatestVersion || v != 9 {
-		t.Fatalf("user_version = %d, want 9", v)
+	if v, _ := db.SchemaVersion(); v != LatestVersion {
+		t.Fatalf("user_version = %d, want %d", v, LatestVersion)
 	}
 	if _, err := os.Stat(path + ".bak"); err != nil {
 		t.Fatalf("pre-v9 migration .bak missing: %v", err)

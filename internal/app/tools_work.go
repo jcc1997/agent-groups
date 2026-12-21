@@ -100,19 +100,45 @@ func registerWorkTools() {
 
 // ----- acceptance -----
 
+// acceptanceRequirementIDs normalizes the n:1 link input: requirementIds wins
+// when present, the single requirementId is the one-element fallback. Order is
+// preserved (the first id is the primary/compat requirement), empties and
+// duplicates are dropped.
+func acceptanceRequirementIDs(in shared.AcceptanceSubmitInput) []string {
+	raw := in.RequirementIDs
+	if len(raw) == 0 {
+		raw = []string{in.RequirementID}
+	}
+	out := make([]string, 0, len(raw))
+	seen := map[string]bool{}
+	for _, item := range raw {
+		id := strings.TrimSpace(item)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
+}
+
 // toolAcceptanceSubmit posts the acceptance card into the leader's own room
 // (conversation-first acceptance, req_20261221T070009_cc70193d) and records the
-// acceptance row in one transaction. No acceptance room is created any more:
-// the Boss decides on the card in the conversation stream, and /acceptances is
-// only the pending inbox. Legacy acceptance rooms stay readable. The leader's
-// own cursor advances past the card; acceptance_submit does NOT change any
-// site (CR-004: no todo; the card is derived from messages + acceptances).
+// acceptance row in one transaction. One card may cover several requirements
+// (n:1, req_20261221T070639_b9538eaf): requirementIds is the full ordered list
+// and requirementId stays the primary/first one for compatibility. No
+// acceptance room is created any more: the Boss decides on the card in the
+// conversation stream, and /acceptances is only the pending inbox. Legacy
+// acceptance rooms stay readable. The leader's own cursor advances past the
+// card; acceptance_submit does NOT change any site (CR-004: no todo; the card
+// is derived from messages + acceptances).
 func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var in shared.AcceptanceSubmitInput
 	if derr := decodeArgs(raw, &in); derr != nil {
 		return nil, derr
 	}
-	if strings.TrimSpace(in.RequirementID) == "" {
+	requirementIDs := acceptanceRequirementIDs(in)
+	if len(requirementIDs) == 0 {
 		return nil, shared.BadArg("requirementId is required")
 	}
 	if strings.TrimSpace(in.Summary) == "" {
@@ -129,24 +155,39 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 		}
 		return nil, denied
 	}
-	req, found, err := a.store.GetRequirement(ctx, in.RequirementID)
-	if err != nil {
-		return nil, internal(err)
+	reqs := make([]shared.Requirement, 0, len(requirementIDs))
+	projectID := ""
+	maxRound := 0
+	for _, requirementID := range requirementIDs {
+		req, found, rerr := a.store.GetRequirement(ctx, requirementID)
+		if rerr != nil {
+			return nil, internal(rerr)
+		}
+		if !found {
+			return nil, shared.NotFound("requirement not found")
+		}
+		if work.RequirementClosed(req.Status) {
+			return nil, shared.Conflict("requirement is already closed or accepted")
+		}
+		if req.OwnerAgentID != "" && req.OwnerAgentID != agentID {
+			return nil, shared.Forbidden("requirement belongs to another leader")
+		}
+		if _, ok, perr := a.store.GetProject(ctx, req.ProjectID); perr != nil {
+			return nil, internal(perr)
+		} else if !ok {
+			return nil, shared.NotFound("project not found")
+		}
+		if projectID == "" {
+			projectID = req.ProjectID
+		} else if req.ProjectID != projectID {
+			return nil, shared.BadArg("requirements must belong to the same project")
+		}
+		if req.AcceptanceRound > maxRound {
+			maxRound = req.AcceptanceRound
+		}
+		reqs = append(reqs, req)
 	}
-	if !found {
-		return nil, shared.NotFound("requirement not found")
-	}
-	if work.RequirementClosed(req.Status) {
-		return nil, shared.Conflict("requirement is already closed or accepted")
-	}
-	if req.OwnerAgentID != "" && req.OwnerAgentID != agentID {
-		return nil, shared.Forbidden("requirement belongs to another leader")
-	}
-	if _, ok, err := a.store.GetProject(ctx, req.ProjectID); err != nil {
-		return nil, internal(err)
-	} else if !ok {
-		return nil, shared.NotFound("project not found")
-	}
+	primary := reqs[0]
 
 	evidenceJSON, _ := json.Marshal(in.Evidence)
 	if len(in.Evidence) == 0 {
@@ -167,7 +208,11 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 	)
 	now := nowString()
 	cardID := id.New("msg")
-	round := req.AcceptanceRound + 1
+	round := maxRound + 1
+	requirementTitles := make([]string, 0, len(reqs))
+	for _, req := range reqs {
+		requirementTitles = append(requirementTitles, req.Title)
+	}
 	card = shared.Message{
 		ID:         cardID,
 		RoomID:     leaderRoom.ID,
@@ -176,28 +221,31 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 		Text:       in.Summary,
 		Kind:       shared.MessageAcceptance,
 		Data: json.RawMessage(jsonString(map[string]any{
-			"requirementId": req.ID,
-			"summary":       in.Summary,
-			"howVerified":   in.HowVerified,
-			"evidence":      in.Evidence,
-			"knownLimits":   in.KnownLimits,
-			"branch":        in.Branch,
-			"round":         round,
+			"requirementId":     primary.ID,
+			"requirementIds":    requirementIDs,
+			"requirementTitles": requirementTitles,
+			"summary":           in.Summary,
+			"howVerified":       in.HowVerified,
+			"evidence":          in.Evidence,
+			"knownLimits":       in.KnownLimits,
+			"branch":            in.Branch,
+			"round":             round,
 		})),
 		Mentions:  json.RawMessage("[]"),
 		CreatedAt: now,
 	}
 	acceptance = shared.Acceptance{
-		ID:            cardID,
-		RequirementID: req.ID,
-		LeaderID:      agentID,
-		RoomID:        leaderRoom.ID,
-		Summary:       in.Summary,
-		Branch:        in.Branch,
-		Evidence:      string(evidenceJSON),
-		Round:         round,
-		Status:        shared.AcceptanceSubmitted,
-		CreatedAt:     now,
+		ID:             cardID,
+		RequirementID:  primary.ID,
+		RequirementIDs: requirementIDs,
+		LeaderID:       agentID,
+		RoomID:         leaderRoom.ID,
+		Summary:        in.Summary,
+		Branch:         in.Branch,
+		Evidence:       string(evidenceJSON),
+		Round:          round,
+		Status:         shared.AcceptanceSubmitted,
+		CreatedAt:      now,
 	}
 
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
@@ -215,14 +263,16 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 		if err := q.InsertAcceptance(ctx, acceptance); err != nil {
 			return err
 		}
-		req.Status = shared.RequirementAccepting
-		req.AcceptanceRound = round
-		req.UpdatedAt = now
-		if err := q.UpdateRequirement(ctx, req); err != nil {
-			return err
+		for _, req := range reqs {
+			req.Status = shared.RequirementAccepting
+			req.AcceptanceRound = round
+			req.UpdatedAt = now
+			if err := q.UpdateRequirement(ctx, req); err != nil {
+				return err
+			}
 		}
 		return a.auditWith(ctx, q, agentID, "acceptance.submit", cardID, leaderRoom.ID, cardID,
-			map[string]any{"requirementId": req.ID, "roomId": leaderRoom.ID, "round": round})
+			map[string]any{"requirementId": primary.ID, "requirementIds": requirementIDs, "roomId": leaderRoom.ID, "round": round})
 	})
 	if err != nil {
 		if e, ok := shared.AsError(err); ok {
@@ -236,10 +286,12 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 	// the /acceptances inbox).
 	a.publish("message.created", map[string]any{"roomId": leaderRoom.ID, "message": a.DecorateMessage(ctx, card)})
 	return map[string]any{
-		"acceptanceId": cardID,
-		"roomId":       leaderRoom.ID,
-		"messageId":    cardID,
-		"round":        round,
+		"acceptanceId":   cardID,
+		"roomId":         leaderRoom.ID,
+		"messageId":      cardID,
+		"round":          round,
+		"requirementId":  primary.ID,
+		"requirementIds": requirementIDs,
 	}, nil
 }
 

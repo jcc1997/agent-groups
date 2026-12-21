@@ -407,6 +407,7 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 		card         shared.Message
 		acceptance   shared.Acceptance
 		requirement  shared.Requirement
+		linkedReqs   []shared.Requirement
 		project      shared.Project
 		isAcceptance bool
 		roomClosed   bool
@@ -451,13 +452,12 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 				return shared.BadArg("rejection reason is required")
 			}
 			leaderID = acceptance.LeaderID
-			requirement, ok, err = q.GetRequirement(ctx, acceptance.RequirementID)
-			if err != nil {
-				return err
+			reqs, rerr := a.acceptanceLinkedRequirements(ctx, q, acceptance)
+			if rerr != nil {
+				return rerr
 			}
-			if !ok {
-				return shared.NotFound("requirement not found")
-			}
+			linkedReqs = reqs
+			requirement = linkedReqs[0]
 			project, _, err = q.GetProject(ctx, requirement.ProjectID)
 			if err != nil {
 				return err
@@ -466,20 +466,26 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 			// guard as the direct approve: a terminal requirement is never
 			// resurrected to accepted and its closedAt is never rewritten. The
 			// leftover card is resolved as superseded in this transaction.
-			if dd.Decision == shared.DecisionApproved && work.RequirementClosed(requirement.Status) {
-				finalCard, closedRoom, rb, ferr := a.finalizeAcceptanceTx(ctx, q, acceptance, requirement, actor.ID,
-					"requirement is already "+requirement.Status, "acceptance.room-approve", now)
-				if ferr != nil {
-					return ferr
+			// n:1 cards are guarded on every linked requirement.
+			if dd.Decision == shared.DecisionApproved {
+				for _, linked := range linkedReqs {
+					if !work.RequirementClosed(linked.Status) {
+						continue
+					}
+					finalCard, closedRoom, rb, ferr := a.finalizeAcceptanceTx(ctx, q, acceptance, linked, actor.ID,
+						"requirement is already "+linked.Status, "acceptance.room-approve", now)
+					if ferr != nil {
+						return ferr
+					}
+					terminalFin.acceptances = append(terminalFin.acceptances, finalCard)
+					if closedRoom != nil {
+						terminalFin.rooms = append(terminalFin.rooms, *closedRoom)
+					}
+					terminalFin.changes = append(terminalFin.changes, rb...)
+					terminalErr = shared.Conflict("requirement is already closed or accepted").
+						WithHint("the acceptance card was superseded; a terminal requirement cannot be approved")
+					return nil
 				}
-				terminalFin.acceptances = append(terminalFin.acceptances, finalCard)
-				if closedRoom != nil {
-					terminalFin.rooms = append(terminalFin.rooms, *closedRoom)
-				}
-				terminalFin.changes = append(terminalFin.changes, rb...)
-				terminalErr = shared.Conflict("requirement is already closed or accepted").
-					WithHint("the acceptance card was superseded; a terminal requirement cannot be approved")
-				return nil
 			}
 		}
 
@@ -521,45 +527,20 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 
 		if isAcceptance {
 			status := shared.AcceptanceRejected
-			reqStatus := shared.RequirementOpen // lead ruling Q11: reject → rework (open)
-			closedAt := ""
 			if dd.Decision == shared.DecisionApproved {
 				status = shared.AcceptanceAccepted
-				reqStatus = shared.RequirementAccepted
-				closedAt = now
-			} else {
-				// Reject → continue; if another submitted card on the same
-				// requirement remains pending, keep the requirement accepting
-				// instead of opening it underneath that card (duplicate case).
-				peers, perr := q.ListAcceptancesByRequirement(ctx, acceptance.RequirementID)
-				if perr != nil {
-					return perr
-				}
-				otherSubmitted := 0
-				for _, p := range peers {
-					if p.ID != acceptance.ID && p.Status == shared.AcceptanceSubmitted {
-						otherSubmitted++
-					}
-				}
-				reqStatus, closedAt, _ = acceptanceNextRequirementStatus(requirement, shared.AcceptanceRejected, otherSubmitted, now)
 			}
 			if err := q.SetAcceptanceStatus(ctx, acceptance.ID, status, now); err != nil {
 				return err
 			}
-			if err := q.SetRequirementStatus(ctx, acceptance.RequirementID, reqStatus, closedAt, now); err != nil {
-				return err
+			// n:1: every linked requirement transitions (approve accepted/closed,
+			// reject per acceptanceNextRequirementStatus) and tasks converge for
+			// each requirement that becomes terminal.
+			updatedReqs, uerr := a.applyAcceptanceRequirementsTx(ctx, q, acceptance, linkedReqs, status, actor.ID, now)
+			if uerr != nil {
+				return uerr
 			}
-			// Acceptance approval/close converges still-open linked tasks
-			// (accepted -> done; rejection reopens for rework and leaves
-			// tasks untouched). Audited per changed task as task.status
-			// (detail.auto=true, detail.source="acceptance").
-			convReq := requirement
-			convReq.Status = reqStatus
-			convReq.ClosedAt = closedAt
-			convReq.UpdatedAt = now
-			if _, cerr := a.convergeRequirementTasksTx(ctx, q, convReq, actor.ID, "acceptance", now); cerr != nil {
-				return cerr
-			}
+			requirement = updatedReqs[0]
 			// Legacy acceptance rooms close on decision; a conversation-first
 			// acceptance card lives in the leader room, which must stay open
 			// (no close, no site rollback, no unread reset there).

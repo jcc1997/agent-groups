@@ -257,7 +257,7 @@ func (in acceptanceContractInput) evidenceJSON() string {
 // messageData is the expected messages.data JSON for the acceptance card. Note
 // the omitted evidence stays JSON null inside the message/card data, while the
 // acceptances row stores "[]" — current behavior pinned by the success tests.
-func (in acceptanceContractInput) messageData(requirementID string, round int) map[string]any {
+func (in acceptanceContractInput) messageData(requirementID, requirementTitle string, round int) map[string]any {
 	var evidence any
 	if in.evidence != nil {
 		values := make([]any, len(in.evidence))
@@ -267,29 +267,32 @@ func (in acceptanceContractInput) messageData(requirementID string, round int) m
 		evidence = values
 	}
 	return map[string]any{
-		"requirementId": requirementID,
-		"summary":       in.summary,
-		"howVerified":   in.howVerified,
-		"evidence":      evidence,
-		"knownLimits":   in.knownLimits,
-		"branch":        in.branch,
-		"round":         float64(round),
+		"requirementId":     requirementID,
+		"requirementIds":    []any{requirementID},
+		"requirementTitles": []any{requirementTitle},
+		"summary":           in.summary,
+		"howVerified":       in.howVerified,
+		"evidence":          evidence,
+		"knownLimits":       in.knownLimits,
+		"branch":            in.branch,
+		"round":             float64(round),
 	}
 }
 
 func (in acceptanceContractInput) expectedCard(cardID, requirementID, requirementTitle string, round int) shared.Card {
 	return shared.Card{
-		Kind:          shared.CardAcceptance,
-		ID:            cardID,
-		Status:        shared.CardPending,
-		Title:         "验收：" + requirementTitle,
-		RequirementID: requirementID,
-		Summary:       in.summary,
-		HowVerified:   in.howVerified,
-		Evidence:      in.evidence,
-		KnownLimits:   in.knownLimits,
-		Branch:        in.branch,
-		Round:         round,
+		Kind:           shared.CardAcceptance,
+		ID:             cardID,
+		Status:         shared.CardPending,
+		Title:          "验收：" + requirementTitle,
+		RequirementID:  requirementID,
+		RequirementIDs: []string{requirementID},
+		Summary:        in.summary,
+		HowVerified:    in.howVerified,
+		Evidence:       in.evidence,
+		KnownLimits:    in.knownLimits,
+		Branch:         in.branch,
+		Round:          round,
 	}
 }
 
@@ -373,8 +376,8 @@ func acceptanceSubmitAndVerifySuccess(t *testing.T, f *acceptanceContractFixture
 	if !ok {
 		t.Fatalf("acceptance_submit response type = %T, want map", outAny)
 	}
-	if len(out) != 4 {
-		t.Fatalf("acceptance_submit response keys = %v, want exactly acceptanceId/roomId/messageId/round", acceptanceSortedKeys(out))
+	if len(out) != 6 {
+		t.Fatalf("acceptance_submit response keys = %v, want exactly acceptanceId/roomId/messageId/round/requirementId/requirementIds", acceptanceSortedKeys(out))
 	}
 	roomID, _ := out["roomId"].(string)
 	cardID, _ := out["acceptanceId"].(string)
@@ -391,6 +394,12 @@ func acceptanceSubmitAndVerifySuccess(t *testing.T, f *acceptanceContractFixture
 	}
 	if int(roundFloat) != wantRound || roundFloat != float64(wantRound) {
 		t.Fatalf("response round = %v, want %d", out["round"], wantRound)
+	}
+	if out["requirementId"] != requirementID {
+		t.Fatalf("response requirementId = %v, want %s", out["requirementId"], requirementID)
+	}
+	if ids, _ := out["requirementIds"].([]any); len(ids) != 1 || ids[0] != requirementID {
+		t.Fatalf("response requirementIds = %v, want [%s]", out["requirementIds"], requirementID)
 	}
 
 	// --- side-effect invariants: the card lands in the existing leader room ---
@@ -444,7 +453,7 @@ func acceptanceSubmitAndVerifySuccess(t *testing.T, f *acceptanceContractFixture
 		Kind:       shared.MessageAcceptance,
 		CreatedAt:  now,
 	}
-	acceptanceRequireMessageFields(t, "stored card message", msg, wantMsg, in.messageData(requirementID, wantRound))
+	acceptanceRequireMessageFields(t, "stored card message", msg, wantMsg, in.messageData(requirementID, reqBefore.Title, wantRound))
 	if msg.Card != nil {
 		t.Fatalf("stored messages row must not persist card projection: %+v", msg.Card)
 	}
@@ -554,9 +563,10 @@ func acceptanceSubmitAndVerifySuccess(t *testing.T, f *acceptanceContractFixture
 		t.Fatalf("audit detail = %q: %v", auditDetail, err)
 	}
 	wantAuditDetail := map[string]any{
-		"requirementId": requirementID,
-		"roomId":        roomID,
-		"round":         float64(wantRound),
+		"requirementId":  requirementID,
+		"requirementIds": []any{requirementID},
+		"roomId":         roomID,
+		"round":          float64(wantRound),
 	}
 	if !reflect.DeepEqual(auditDetailMap, wantAuditDetail) {
 		t.Fatalf("audit detail = %#v, want %#v", auditDetailMap, wantAuditDetail)
@@ -594,7 +604,7 @@ func acceptanceSubmitAndVerifySuccess(t *testing.T, f *acceptanceContractFixture
 	if evMsg.RoomID != roomID || evMsg.ID != cardID {
 		t.Fatalf("message.created message id/room = %q/%q, want %q/%q", evMsg.ID, evMsg.RoomID, cardID, roomID)
 	}
-	acceptanceRequireMessageFields(t, "message.created message", evMsg, wantMsg, in.messageData(requirementID, wantRound))
+	acceptanceRequireMessageFields(t, "message.created message", evMsg, wantMsg, in.messageData(requirementID, reqBefore.Title, wantRound))
 	acceptanceRequireCard(t, "message.created card", evMsg.Card, wantCard)
 
 	// --- Site, cursors, runtime sends ---
@@ -911,6 +921,7 @@ func acceptanceRequireCard(t *testing.T, label string, got *shared.Card, want sh
 	}
 	if got.Kind != want.Kind || got.ID != want.ID || got.Status != want.Status ||
 		got.Title != want.Title || got.RequirementID != want.RequirementID ||
+		!reflect.DeepEqual(got.RequirementIDs, want.RequirementIDs) ||
 		got.Summary != want.Summary || got.HowVerified != want.HowVerified ||
 		got.KnownLimits != want.KnownLimits || got.Branch != want.Branch || got.Round != want.Round {
 		t.Fatalf("%s: card = %+v, want %+v", label, *got, want)

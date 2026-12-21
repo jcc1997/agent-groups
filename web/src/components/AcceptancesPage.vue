@@ -283,6 +283,14 @@ async function submitSupersede(): Promise<void> {
               <span v-if="item.projectName">· {{ item.projectName }}</span>
             </div>
             <h2 class="queue-title">{{ item.requirementTitle || '未命名需求' }}</h2>
+            <p
+              v-if="item.requirementIds && item.requirementIds.length > 1"
+              class="queue-linked-requirements mono"
+              data-testid="acceptance-queue-requirement-ids"
+            >
+              关联 {{ item.requirementIds.length }} 个需求：
+              {{ (item.requirementTitles?.length ? item.requirementTitles : item.requirementIds).join(' / ') }}
+            </p>
           </div>
           <div v-if="item.flags.length" class="queue-flags">
             <span
@@ -542,6 +550,12 @@ async function submitSupersede(): Promise<void> {
   font-weight: 500;
   font-size: 20px;
   line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.queue-linked-requirements {
+  margin: var(--space-1) 0 0;
+  font-size: 10px;
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
 .queue-flags {

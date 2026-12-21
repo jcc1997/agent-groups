@@ -5,7 +5,10 @@
 // It carries no business rules and imports nothing from other domain packages.
 package shared
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // Runtime names supported by v1 (D2 §1.1).
 const (
@@ -391,13 +394,14 @@ type Card struct {
 	ProjectID      string   `json:"projectId,omitempty"`
 
 	// acceptance fields
-	RequirementID string   `json:"requirementId,omitempty"`
-	Summary       string   `json:"summary,omitempty"`
-	HowVerified   string   `json:"howVerified,omitempty"`
-	Evidence      []string `json:"evidence,omitempty"`
-	KnownLimits   string   `json:"knownLimits,omitempty"`
-	Branch        string   `json:"branch,omitempty"`
-	Round         int      `json:"round,omitempty"`
+	RequirementID  string   `json:"requirementId,omitempty"`
+	RequirementIDs []string `json:"requirementIds,omitempty"`
+	Summary        string   `json:"summary,omitempty"`
+	HowVerified    string   `json:"howVerified,omitempty"`
+	Evidence       []string `json:"evidence,omitempty"`
+	KnownLimits    string   `json:"knownLimits,omitempty"`
+	Branch         string   `json:"branch,omitempty"`
+	Round          int      `json:"round,omitempty"`
 	// Note carries the Boss note / reject reason of an acceptance result card.
 	Note string `json:"note,omitempty"`
 }
@@ -619,15 +623,34 @@ type Task struct {
 type Acceptance struct {
 	ID            string `json:"id"`
 	RequirementID string `json:"requirementId"`
-	LeaderID      string `json:"leaderId"`
-	RoomID        string `json:"roomId"`
-	Summary       string `json:"summary"`
-	Branch        string `json:"branch"`
-	Evidence      string `json:"evidence"`
-	Round         int    `json:"round"`
-	Status        string `json:"status"`
-	CreatedAt     string `json:"createdAt"`
-	ResolvedAt    string `json:"resolvedAt,omitempty"`
+	// RequirementIDs is the full n:1 link list (primary first); legacy rows
+	// leave it empty and AllRequirementIDs falls back to RequirementID.
+	RequirementIDs []string `json:"requirementIds,omitempty"`
+	LeaderID       string   `json:"leaderId"`
+	RoomID         string   `json:"roomId"`
+	Summary        string   `json:"summary"`
+	Branch         string   `json:"branch"`
+	Evidence       string   `json:"evidence"`
+	Round          int      `json:"round"`
+	Status         string   `json:"status"`
+	CreatedAt      string   `json:"createdAt"`
+	ResolvedAt     string   `json:"resolvedAt,omitempty"`
+}
+
+// AllRequirementIDs returns the deduped n:1 link list, falling back to the
+// primary RequirementID for legacy rows.
+func (a Acceptance) AllRequirementIDs() []string {
+	out := make([]string, 0, len(a.RequirementIDs)+1)
+	seen := map[string]bool{}
+	for _, raw := range append([]string{a.RequirementID}, a.RequirementIDs...) {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
 }
 
 // AcceptanceList is GET /api/v1/acceptances (Boss pending-acceptance queue).
@@ -644,7 +667,9 @@ type AcceptanceList struct {
 type AcceptanceListItem struct {
 	ID                  string   `json:"id"`
 	RequirementID       string   `json:"requirementId"`
+	RequirementIDs      []string `json:"requirementIds,omitempty"`
 	RequirementTitle    string   `json:"requirementTitle"`
+	RequirementTitles   []string `json:"requirementTitles,omitempty"`
 	RequirementStatus   string   `json:"requirementStatus"`
 	ProjectID           string   `json:"projectId"`
 	ProjectName         string   `json:"projectName"`
@@ -1000,12 +1025,13 @@ type DshDefaults struct {
 
 // AcceptanceSubmitInput is the acceptance_submit tool arguments (D3 §2.4).
 type AcceptanceSubmitInput struct {
-	RequirementID string   `json:"requirementId"`
-	Branch        string   `json:"branch,omitempty"`
-	Summary       string   `json:"summary"`
-	HowVerified   string   `json:"howVerified,omitempty"`
-	Evidence      []string `json:"evidence,omitempty"`
-	KnownLimits   string   `json:"knownLimits,omitempty"`
+	RequirementID  string   `json:"requirementId"`
+	RequirementIDs []string `json:"requirementIds,omitempty"`
+	Branch         string   `json:"branch,omitempty"`
+	Summary        string   `json:"summary"`
+	HowVerified    string   `json:"howVerified,omitempty"`
+	Evidence       []string `json:"evidence,omitempty"`
+	KnownLimits    string   `json:"knownLimits,omitempty"`
 }
 
 // ProjectDetail is GET /api/v1/projects/{id}.

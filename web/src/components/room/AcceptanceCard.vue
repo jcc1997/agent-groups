@@ -42,6 +42,7 @@ interface AcceptanceView {
   branch?: string
   round?: number
   requirementId?: string
+  requirementIds?: string[]
   note?: string
 }
 
@@ -78,6 +79,7 @@ const legacyView = computed<AcceptanceView | null>(() => {
     knownLimits: view.knownLimits,
     branch: view.branch,
     requirementId: view.requirementId,
+    requirementIds: view.requirementIds,
     note: view.note,
   }
 })
@@ -94,6 +96,7 @@ const view = computed<AcceptanceView | null>(() => {
       branch: card.branch,
       round: card.round,
       requirementId: card.requirementId,
+      requirementIds: card.requirementIds,
       note: card.note,
     }
   }
@@ -161,8 +164,10 @@ function reject(): void {
     <div class="acceptance-title">{{ view.title }}</div>
     <p v-if="showSummary" class="acceptance-summary">{{ view.summary }}</p>
 
-    <div v-if="view.requirementId || view.branch || view.round" class="acceptance-refs">
-      <span v-if="view.requirementId" class="mono">需求 {{ view.requirementId }}</span>
+    <div v-if="view.requirementId || view.requirementIds?.length || view.branch || view.round" class="acceptance-refs">
+      <span v-if="view.requirementIds?.length || view.requirementId" class="mono" data-testid="acceptance-requirement-ids">
+        需求 {{ (view.requirementIds?.length ? view.requirementIds : [view.requirementId]).join(' / ') }}
+      </span>
       <span v-if="view.branch" class="mono">分支 {{ view.branch }}</span>
       <span v-if="view.round" class="mono">第 {{ view.round }} 轮</span>
     </div>

@@ -176,4 +176,13 @@ describe('AcceptanceCard.vue (acceptance result note)', () => {
     const wrapper = mount(AcceptanceCard, { props: { card: { ...resultCard, note: undefined } } })
     expect(wrapper.find('[data-testid="acceptance-decision-note"]').exists()).toBe(false)
   })
+
+  it('lists every requirement of an n:1 acceptance card', () => {
+    const wrapper = mount(AcceptanceCard, {
+      props: { card: { ...resultCard, requirementIds: ['req_1', 'req_2'] } },
+    })
+    const refs = wrapper.get('[data-testid="acceptance-requirement-ids"]').text()
+    expect(refs).toContain('req_1')
+    expect(refs).toContain('req_2')
+  })
 })
