@@ -74,6 +74,12 @@ type agentSupervisor struct {
 	stopCh     chan struct{}
 	stopOnce   sync.Once
 
+	// procReadyCh is the pid-record barrier for the current external Host
+	// launch: ready must not be published before host.pid exists (orphan
+	// cleanup depends on it). See beginProcRecord/waitProcRecorded.
+	procReadyMu sync.Mutex
+	procReadyCh chan struct{}
+
 	writeMu sync.Mutex // serializes command writes to the driver pipe
 }
 
@@ -509,6 +515,12 @@ func (s *agentSupervisor) isPrepared() bool {
 // handshake. It is idempotent: the first ready closes readyCh, later ones are
 // reported as status events so the hub can re-render agent state.
 func (s *agentSupervisor) handleReady(sessionID string, resumed bool, runtimeName string) {
+	// A DSH Host can report ready before the launching goroutine recorded its
+	// pid file. Never publish ready (or release waitReady) before the process
+	// record exists: orphan cleanup and the host.pid contract depend on it.
+	if runtimeName == "dsh" {
+		s.waitProcRecorded()
+	}
 	// Publish the session/state BEFORE releasing waitReady: callers of
 	// Spawn()/Manager.SessionID() may read the session as soon as readyCh is
 	// closed (observed as a flaky "" → session race on a restarted driver).
@@ -697,6 +709,36 @@ func (s *agentSupervisor) setProc(proc *os.Process, pidName string) {
 	s.mu.Unlock()
 	if proc != nil && pidName != "" {
 		_ = writeFileAtomic(filepath.Join(s.dir, pidName), []byte(strconv.Itoa(proc.Pid)), 0o600)
+	}
+}
+
+// beginProcRecord opens the pid-record barrier for one external Host launch.
+// finishProcRecord must be called exactly once for the returned channel.
+func (s *agentSupervisor) beginProcRecord() chan struct{} {
+	ch := make(chan struct{})
+	s.procReadyMu.Lock()
+	s.procReadyCh = ch
+	s.procReadyMu.Unlock()
+	return ch
+}
+
+func (s *agentSupervisor) finishProcRecord(ch chan struct{}) {
+	s.procReadyMu.Lock()
+	if s.procReadyCh == ch {
+		s.procReadyCh = nil
+	}
+	s.procReadyMu.Unlock()
+	close(ch)
+}
+
+// waitProcRecorded blocks until the current Host launch recorded its pid file.
+// No pending launch (reconnect ready, other runtimes) returns immediately.
+func (s *agentSupervisor) waitProcRecorded() {
+	s.procReadyMu.Lock()
+	ch := s.procReadyCh
+	s.procReadyMu.Unlock()
+	if ch != nil {
+		<-ch
 	}
 }
 
