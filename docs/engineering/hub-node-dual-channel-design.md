@@ -1,0 +1,140 @@
+# Hub↔Node 双向通信：健康、状态与恢复统一设计
+
+日期：2026-12-21 · 作者：Able Mason（leader）· 协作：Mellow Lucy（witty-carol）· 状态：提案（PR #48 review）
+
+本文按「Hub↔Node 双向通信」的高度重写。F2（I1/I2/I3/I4：投递完成性与发言闸）是本设计的投递层子集，保留不弃；本文补齐事实分工、双向协议证据、状态归约与统一恢复。
+
+## 0. 一句话
+
+Node 是运行进程的唯一事实源，Hub 是期望态与投递日志的唯一事实源；agent 的可见状态不是由某条事件直接刻成的，而是「期望态 × Node 报告事实 × 两向通道健康」的确定性归约。两条路（Hub→agent 去程、agent→Hub 回程）都通且无受压才算正常；任一边不通即异常，并标出是哪条边；每种异常都有以正向证据收口的自动恢复，error 不是单向门。
+
+## 1. 现有架构的问题（为什么不能只补状态机）
+
+1. **双写状态、只在一个时机对账**：Node 知道进程真实状态，Hub 另存一份靠事件流拼出来的 agent 状态，只在 `node.hello` 时对账；平时事件直接改 DB 状态。两份事实会分叉。
+2. **协议是单向的**：Node→Hub 有事件/ack/心跳；Hub→Node 只有命令且无独立的通路健康度量。Hub 判节点存活靠读时 TTL（45s online / 5min lost），不主动；agent 级既无活动新鲜度也无回程证明，节点掉线后其下 agent 仍显示旧状态。
+3. **语义混淆**：一次回合失败（超时/模型报错）被写成 agent 终态 `error`；一次投递失败把行终局化且 cursor 不动；两者叠加造成 `room_say` 永久被挡。修复只在末端打补丁就会到处漏。
+
+## 2. 事实与责任分工
+
+| 事实 | 唯一所有者 | Hub 如何获得 |
+|---|---|---|
+| 节点连接与会话 | Node 生成 epoch，Hub 判连接 | WS 连接状态 + 心跳 epoch |
+| 节点心跳/运行摘要 | Node | `node.heartbeat`（扩载荷，15s） |
+| Agent 进程事实：active/sleeping/stopped/absent、队列深度/背压、sessionId、lastAppliedSeq、eventSeq | Node | hello 全量快照（权威重置）+ 心跳摘要 + 事件/ack |
+| Agent 期望态：created/start/stop/archive、placement、配置 | Hub | Hub DB（写操作） |
+| 投递行、seq、cursor、resolved watermark、审计 | Hub | Hub DB |
+| Agent 可见状态、通道健康 | Hub 归约派生 | 由上述证据计算，不独立写入 |
+
+原则：**事实只在一处被写入**；Hub 不凭事件猜进程态，Node 不决定生命周期。Hub 重启后事实可从 `node.hello` 快照重建。
+
+## 3. 最小协议扩展（双向）
+
+### 3.1 Node→Hub：心跳携带运行摘要
+`node.heartbeat` 载荷扩展（字段可选，向后兼容）：
+```
+{
+  seq, epoch, sentAt,
+  agents: [
+    { agentId, processState,           // active | sleeping | stopped
+      queueDepth, queueFull,           // 去程受压情况
+      lastAppliedSeq, eventSeq,        // 交付检查点、事件流序号
+      sessionId, turnActive, lastEventAt }
+  ]
+}
+```
+- `epoch`：Node 每次 WS 重连生成；`hello` 与心跳都带。Hub 丢弃旧 epoch 的心跳/事件。
+- `eventSeq`：Node 为该 agent 生成的事件单调序号（丢失/断档可被 Hub 发现）。
+- 兼容：没有摘要的老 Node，Hub 退回现有行为（WS 事件 + hello 对账 + TTL 展示），不阻塞连接。
+- 现有 `node.agent.snapshot` 保留用于按需全量拉取。
+
+### 3.2 Hub→Node：主动探测
+- 现有命令仍带 commandId + ack。
+- 空闲节点（无命令/无投递超过约 30s）Hub 发轻量 `node.ping`，Node 回 `pong`；用于证明去程（Hub→Node）畅通，并度量 ack 时延。Node 不执行任何 agent 动作。
+
+### 3.3 Hub 侧主动判定
+- WS 关闭 → 节点立即离线（不再等 TTL）。
+- 心跳静默 > 3×间隔（如 45s）→ 节点离线（心跳契约失效即判死）。
+- 任何上层 `decorateNode` 展示使用同一判定结果，不另算一套时间窗。
+
+## 4. 通道健康模型（派生，不另起事实源）
+
+### 4.1 节点级
+- **回程（Node→Hub）**：WS 在线 + 心跳/摘要新鲜 + epoch 匹配。
+- **去程（Hub→Node）**：最近 ping/命令 ack 在窗口内，失败计数未越线。
+- 节点健康 = 两者皆通；任一不通 → 节点异常（原因：连接断 / 心跳静默 / 去程无响应）。
+
+### 4.2 Agent 级
+- **回程（agent→Hub）**：
+  - 节点回程必须通（传输前提）；
+  - 在跑时：`eventSeq` 持续前进或有活动事件，且最近活动在阈值内；超过阈值 = 挂死（回程断）。
+  - 空闲时：心跳摘要中该 agent 的 `processState` 新鲜（active/sleeping/stopped）即算证明；摘要里缺失且 DB 期望在跑 = 回程异常（进程事实丢失）。
+- **去程（Hub→agent）**：
+  - 正向：`applied ack`、唤醒/探测 ack、或摘要显示进程 active / sleeping(可唤醒) 且队列未满；
+  - `queueFull`/QUEUE_FULL = 通但拥塞（降级，**仍属异常一侧**，可自愈）；
+  - ack 超时 / 唤醒失败 / 进程不可用且唤醒失败 / 节点离线 = 去程断。
+- 正常 = 回程通且去程通且无拥塞；异常必须能说出是哪条边 + 原因 + 自何时起 + 最近一次各方向正向证据时间。
+
+### 4.3 存放
+- Hub 内存维护证据时间戳与派生健康，随证据即时更新；持久化只保留最小重启兜底位，重启后以 hello 重建，不是第二份事实源。
+- 低频 reconciler（如 5s）负责超时判定、触发探测/恢复，不单独存状态表。
+
+## 5. 可见状态归约（替换事件直写终态）
+
+输入：期望态（Hub）× 报告事实（Node 摘要/快照/事件）× 通道健康 × 显式动作。
+
+- 回合结果（超时、模型报错、非重试错误）只写 `lastError` / 最近回合结果，**不直接改生命周期状态**。
+- 显式 stop/archive → stopped/archived，不自动唤醒（唯一人工恢复态）；site changed 是路由不是故障。
+- 期望在跑 且 报告 active 且 双向健康 → running/idle（按 turn 状态）；starting 由正向证据（摘要 active / ready）收口为 idle，超时转 stalled 自动重试。
+- 任一通道异常 → `stalled`（带健康原因）；自动恢复预算耗尽 → `error`（需关注），但**任一正向证据回来即自动恢复**（审计 + 次数上限），不是单向门。
+- 状态迁移表保留给显式动作与安全护栏；健康驱动的迁移统一由 reconciler 执行（compare-and-set + 审计），不再为每种事件各开口子。
+- 错误分类收口到 supervisor：所有适配器（opencode/claude/codex/pi/dsh）统一标「可重试/可恢复 vs 不可重试」，不再按 code 特判。
+
+## 6. 投递层（F2，与本文合并为一个方案）
+
+- 每消息每 agent 一行：`pending → applied | dead-letter(abandoned) | deferred`。重试有预算（按失败分类的 attempts + 最大存活时间 + 退避 500ms→30s），传输类/拥塞类预算更长。
+- 行不再因可恢复的 agent `error` 被终局化；只有显式 stop/archive 或预算耗尽才终局。
+- 预算耗尽 → 显式 dead-letter：原因、次数、通知发送者、审计、Secretary/Boss 可手动重投（复用原行 id/seq）。
+- `cursor` 保持「成功投递位置」原义；另用连续已解决前缀 `room:<id>:resolved`（`max(cursor, resolved)` 接 `room_say` 闸）；`deferred` 不推进。
+- at-least-once、seq 顺序、Node `lastAppliedSeq`/requestId 去重不变；不静默丢消息。
+
+## 7. Reconciler：统一恢复路径
+
+每个 tick + 事件驱动；按 agent 限额（默认每小时 3 次，退避 500ms→30s）+ 审计。
+
+| 异常 | 判定依据 | 自动恢复 | 收口证据 |
+|---|---|---|---|
+| 节点离线（双向断） | WS 关闭或心跳静默 > 3×间隔 | Node 自动重连（退避）→ hello 权威快照对账 → pending 行按 lastAppliedSeq 重放 | 快照 active + 首次 applied |
+| 去程无响应（Node 在线） | ping/命令 ack 超时 | 重试 ping/命令；仍无响应则标节点去程异常、暂停投递退避重试 | ack 恢复 |
+| 回程沉默/挂死（Node 在线） | 运行中 eventSeq 停滞或无活动超阈值 | 向 Node 要新鲜快照确认 → 挂死则取消当前轮（interrupt）→ 按存储 spec+session 自动唤醒 | ready / active 摘要 / turn 事件 |
+| 进程事实丢失（摘要 absent/stopped 而期望在跑） | 摘要与期望不符 | 按存储 spec+session 自动唤醒（配额） | 摘要 active/ready |
+| 去程拥塞 | queueFull/QUEUE_FULL | 行保持 pending 退避重试；容量事件（turn.finished/idle/ready）立即重试 | 首次 applied |
+| 投递 ack 超时/丢失 | 无 ack | 原 seq 重试，Node 检查点去重 | ack applied |
+| 回合失败（超时/模型错） | runtime 事件 | 仅记 lastError；投递不阻断、状态不终态化 | 下次成功回合或 ack |
+| 重试耗尽 | 预算用完 | 显式 dead-letter + 通知 + 审计 + 可手动重投；resolved watermark 解闸 | 人工重投后 applied |
+| 显式 stop/archive | 用户动作 | 不自动唤醒；deferred 行不推进水位 | 人工 start |
+
+## 8. 分期落地（同一目标模型，不依赖临时止血）
+
+1. **协议与探测**：心跳摘要 + epoch + eventSeq；Hub 心跳超时判定；node.ping/pong；老节点兼容回退。
+2. **证据与归约**：Hub 内存健康投影；状态归约函数（先只读展示两条通道，再接管健康驱动的迁移）；回合结果只写 lastError；适配器错误分类统一。
+3. **Reconciler 恢复**：节点/回程/去程各路径 + 配额/退避/审计；替换零散恢复（只靠 hello + 人工 start）。
+4. **投递完成性（F2）**：I1/I4（终局分类/重试预算/dead-letter/手动重投）+ I2（resolved watermark 接闸）+ I3 并入归约。
+5. **可观测**：Agent 视图/API 展示 回程 / 去程 / 原因 / 自动恢复次数；SSE 与审计事件（health.degraded / health.recovered / delivery.dead_lettered / agent.recovered）。
+
+每一步可独立开关、可回退；全部落地后旧路径（TTL 判定、error 单向门、可恢复 error 终局化 failed）被替换，不保留双轨。
+
+## 9. 兼容与回退
+
+- 不改 wire 必填字段：摘要为可选扩展；老 Node/新 Hub、新 Node/老 Hub 均按能力降级（老 Hub 忽略新字段）。
+- 不加表/列：resolved 用现有 cursors scope；健康投影内存派生 + 重启由 hello 重建。
+- 回退：协议字段可停用退回现有 hello 对账；归约函数/开关关闭退回旧状态机；watermark 忽略即旧闸行为；cursor 从未被改写。
+- 不做：exactly-once、自动重启显式 stop/archive、跨 Hub 多活、无限复活 error、按高 seq 先发。
+
+## 10. 验证矩阵
+
+- 协议：心跳摘要解析/老节点无摘要回退/epoch 不匹配丢弃/eventSeq 断档触发快照。
+- 节点：WS 断开即离线；心跳静默 45s 判离线；重连 hello 对账并重放；Hub 重启后由 hello 重建健康。
+- 回程：运行中静默 → 回程断 → interrupt+唤醒 → 恢复；摘要缺进程 → 自动唤醒；唤醒失败配额耗尽 → error → 正向证据回来恢复。
+- 去程：QUEUE_FULL 降级并自愈；ack 丢失重试去重；回合超时（opencode/claude/codex/pi）只记 lastError、投递继续；死信 + watermark 解闸 + 手动重投。
+- 兼容/回归：delivery-windows、e2e F1–F11、拒绝路径零副作用、关键用例 `-race`。
+- 验收：任一单边异常在阈值内被判为异常并自动恢复，无需人工；不再出现 NOT_CAUGHT_UP 死锁；at-least-once/seq 顺序/cursor 语义不回退。
