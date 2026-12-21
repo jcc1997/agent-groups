@@ -3,6 +3,23 @@
 2026-12-20 · Leader Mellow Lucy（`witty-carol`，真实 Hub 身份）· 上一份审视 [001-cp1](../checkpoints/001-cp1.md)（未通过）
 本材料只列**证据与位置**，不替代独立审视者的判断。复审者应能沿每条链接自查；无证据的项写「未证实」。
 
+```mermaid
+flowchart LR
+  subgraph R1["轮 1 恢复"]
+    A1["独立读者<br/>只凭权威记录"] --> A2["8 处缺口<br/>G1-G8"] --> A3["G1/G2/G4/G5/G6<br/>修回并记录"]
+  end
+  subgraph R2["轮 2 改进"]
+    B1["automation 03:39Z<br/>真实唤醒"] --> B2["R1 flake 根因<br/>修前/修后对照"]
+  end
+  subgraph R3["轮 3 换手"]
+    C1["全新上下文<br/>不同模型家族"] --> C2["独立判断<br/>（排序与 Leader 不同）"] --> C3["独立选题交付<br/>LEAD-11"]
+  end
+  A3 --> B1 --> B2 --> C1
+  C3 --> REV["002 独立复审"]
+  REV -- "未通过（未证实型）" --> NEXT["继续经营<br/>韧性 / 验收 / PR 路径"]
+```
+
+
 ## 0. 与 001-cp1 比较的范围
 
 - **起点**：`68c8bae`（001-cp1 合并后的收尾）。
@@ -60,11 +77,12 @@
 - 质量：web `pnpm test:unit` 67 passed（LEAD-09 分支）；preview 8/8；`git diff --check`；相对链接核对。
 - **main `c445b17` 复核（Lead，umask 022）**：`make check` 唯一失败是既有 `TestM66RevokeNodeReconcile`（孤立跑 2/3 通过，已知预存 flake，已有需求 `req_20261219T042021_26d3f5cc`）；`internal/runtime` **PASS**（R1 flake 修复生效）；`make web-check test-web test-preview` 全绿。
 - **已知质量反例**：仍无自动 CI；`make check` 受预存 flake 影响，不能一次全绿。未用重跑掩盖，记录在 [ci.md](ci.md)。
-- **过程偏差**：本机无 gh/token，无法创建 PR；本轮以「分支 push + 独立复核 + main 合并提交」交付（`a12908b`），已在记录与 Rollup 声明；待 Boss 决定是否补 PR 能力。
+- **过程偏差（Boss 2026-12-20 10:58Z 指令后已停止）**：本机无 gh/token，无法创建 PR；在指令前以「分支 push + 独立复核 + main 合并提交」交付 5 次（`a12908b`、`e00a94d`、`01d298f`、`c445b17`、`822331c`）。Boss 已明确：此后改动只留分支 + 独立复核 + 同 SHA 本地证据，PR/合并由 Secretary 或 Boss 处理；GitHub gh/token 由 Boss 补齐。上列 5 次合并按能力偏差如实记录，不当作正常流程。
+- **平台问题已登记**（Boss 要求）：`req_20261220T105937_a92d6725`（agent 独立 HOME 与节点级 git/gh 凭据注入、可探测）· `req_20261220T105937_f0906d49`（TURN_TIMEOUT 置 error 后不自动恢复）· `req_20261220T034101_2ece041d`（失败投递不推进 cursor → room_say NOT_CAUGHT_UP，含 03:25–03:29Z hub.log/deliveries 证据与修复建议）。
 
 ## 8. 需要 Boss 决定
 
-1. GitHub 权限：给 token / 由 secretary 代开 PR / 接受无 PR 流程（推荐：给最小 repo token）。
+1. GitHub 权限：**Boss 已决定**（2026-12-20）：继续用 `id_ed25519_agentgroups`；节点默认 SSH 身份统一；gh + 仅限本仓库的 fine-grained token 由 Boss 补齐。补好前不直接推 main，PR/合并挂起交 Secretary/Boss。
 2. `~/.agent-groups` 空实例：删除 / 保留。
 3. LEAD-08：终态需求的待验收卡被点「通过」时应拒绝并收尾（推荐），还是允许改回 accepted。
 4. 默认数据目录防呆：无 `--data-dir` 且默认目录不存在时拒绝启动（推荐），还是仅警告。

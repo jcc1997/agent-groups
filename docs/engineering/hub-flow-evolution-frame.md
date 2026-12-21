@@ -133,3 +133,14 @@
   - 边界：**1 次、2 个 agent、只读简单任务**，只证明 prompt-v8 下免费模型可以做到“先回执再干活”；不证明复杂任务/长期真实使用，**不计入 §3–§7 的真实使用通过判定**。证据截图 `/tmp/ack-first-trial-meeting-full.png`。
 - **真实使用回看（待做）**：rollout 后到 20:30 无真实业务动作（仅上条受控小试）；20:59 按 Boss 指示清理旧 req（见上）；因此当前 **证据不足/待评估**。按 §2 窗口（上线后 ≥3 个真实需求或 ≥2 次 Leader/niuma 真实互动，且 ≥24h；48h 无使用记“未评估”）回看，逐项填 §3–§7 结果；不拿本记录中的测试/只读快照/受控小试/清理动作冒充生效。旧卡清理动作在真实使用时记录。
 - **已知 follow-ups（不影响放行）**：H1 flag 对已有 `7e6bf7c6`/`93e8d135` 未自动识别；H2 terminal task 可被 task_assign/task_update 重开、notice/audit 非原子、reopen 语义、UI 不展示 flags/notices、无 H2 E2E、`/tasks/stale` 含 unowned backlog、guard 与 audit 非事务；H3P H2 task-truth 规则暂未并入 Playbook；H3F 极窄 SSE 发布顺序窗口；H3P `sync-skills` 空 `createdByKind` 按 platform；完整 `make e2e` 未跑；其余原 backlog 保持。
+
+## 8.1 真实使用回看（2026-12-20，11:40Z 窗口到点）
+
+- **窗口**：rollout 2026-12-19T11:32Z 后 ≥24h；Hub 自 rollout 新增 **16 需求 / 18 任务 / 94 消息**（hub.db 只读，12:21Z）。
+- **H1 验收闭环：未通过。** 0 条 submitted / 0 条新验收结果；没有真实 non-approve 样本。旧待验收卡已清零（“不悬挂”项满足）。
+- **H2 派活/在途：部分。** 真实 task_assign 多起并自动 in_progress；34h 无主 in_progress 已改 blocked；旧 backlog 失真仍在；无 stopped 目标的真实派活样本；投递死锁是反例。
+- **H3-P 提示层 / P1：部分。** 回执在 leader+niuma 真实出现；线上 Playbook 已同步 v3.1；platform skills 线上同步仍待 boss token。
+- **H3-F working 指示：部分。** hub.log 有 agent.working 事件（含 niuma fair-emma），无本轮真实 UI 截图/DOM 捕获。
+- **H4 验收去 room 化：未评估。** 窗口内没有验收操作。
+- **总判定：部分 / 证据不足，不判“已生效”**，也不下「Boss 可退出调度」结论。
+- **验收动作**：H1 `req_20261218T112733_60c7cbb4`、H2 `req_20261219T103151_eb8491ec` 已提交 round 1（待 Boss）；H3/P1/H4 待 skills 同步与真实样本。
