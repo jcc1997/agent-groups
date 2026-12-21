@@ -548,6 +548,10 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 			if err != nil {
 				return err
 			}
+			data, imageIDs, derr := a.normalizeMessageImages(ctx, q, rooms.NormalizeData(in.Data))
+			if derr != nil {
+				return derr
+			}
 			msg := shared.Message{
 				ID:           id.New("msg"),
 				RoomID:       room.ID,
@@ -557,7 +561,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 				AuthorKind:   agent.Role,
 				Text:         in.Text,
 				Kind:         kind,
-				Data:         rooms.NormalizeData(in.Data),
+				Data:         data,
 				Mentions:     mentionsJSON,
 				CreatedAt:    now,
 			}
@@ -565,6 +569,9 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 				msg.ClientMsgID = clientIDs[i]
 			}
 			if err := q.InsertMessage(ctx, msg); err != nil {
+				return err
+			}
+			if err := a.bindImageReferences(ctx, q, imageIDs, room.ID, msg.ID); err != nil {
 				return err
 			}
 			createdMsgs = append(createdMsgs, msg)
