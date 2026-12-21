@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import Icon from '../ui/Icon.vue'
 
 const props = defineProps<{
@@ -41,10 +41,10 @@ function onKeydown(event: KeyboardEvent): void {
 
 watch(
   () => props.modelValue,
-  (value) => {
-    if (!value) void nextTick(() => { if (editor.value) editor.value.style.height = 'auto' })
-  },
+  () => void nextTick(autoGrow),
 )
+
+onMounted(() => void nextTick(autoGrow))
 </script>
 
 <template>

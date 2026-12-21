@@ -143,6 +143,17 @@ function updateTrigger() {
   dismissed.value = false
   activeIndex.value = 0
 }
+/**
+ * Plain text of the editor. `innerText` keeps the user's line breaks (a
+ * contenteditable line break becomes `\n`); only the trailing newline the
+ * browser leaves behind is dropped. Internal newlines are never trimmed.
+ */
+function editorText(): string {
+  const element = editor.value
+  if (!element) return ''
+  const raw = typeof element.innerText === 'string' ? element.innerText : element.textContent ?? ''
+  return raw.replace(/\r\n?/g, '\n').replace(/\n+$/, '')
+}
 function sync() {
   props.onUpdate(editor.value?.innerHTML ?? '')
   updateTrigger()
@@ -152,7 +163,7 @@ async function send(): Promise<void> {
   const tokens = readTokens(editor.value)
   const payload: ComposerPayload = {
     html: editor.value?.innerHTML ?? '',
-    text: editor.value?.innerText ?? '',
+    text: editorText(),
     images: validAttachments.value.map((item) => item.file),
     tokens,
     mentions: tokens.filter((token) => token.type === 'mention').map((token) => token.id),
@@ -261,6 +272,20 @@ function clipboardFiles(event: ClipboardEvent): File[] {
     .map((item) => item.getAsFile())
     .filter((file): file is File => Boolean(file))
 }
+/** Inserts pasted text as one plain text node (never the clipboard's HTML). */
+function insertPlainText(text: string): void {
+  const selection = window.getSelection()
+  if (!selection?.rangeCount) return
+  const range = selection.getRangeAt(0)
+  range.deleteContents()
+  const node = document.createTextNode(text)
+  range.insertNode(node)
+  range.setStartAfter(node)
+  range.collapse(true)
+  selection.removeAllRanges()
+  selection.addRange(range)
+  sync()
+}
 function onPaste(event: ClipboardEvent) {
   const files = clipboardFiles(event)
   if (files.length) {
@@ -272,13 +297,20 @@ function onPaste(event: ClipboardEvent) {
   }
   const text = event.clipboardData?.getData('text/plain') || ''
   const reference = parseBoardReference(text)
-  if (!reference) return
-  const token = (props.tokenSources || [])
-    .flatMap((source) => source.items)
-    .find((item) => item.id === boardReferenceId(reference))
-  if (!token) return
+  if (reference) {
+    const token = (props.tokenSources || [])
+      .flatMap((source) => source.items)
+      .find((item) => item.id === boardReferenceId(reference))
+    if (token) {
+      event.preventDefault()
+      insertToken(token)
+      return
+    }
+  }
+  if (!text) return
+  // The composer stays plain text: strip any rich formatting from the paste.
   event.preventDefault()
-  insertToken(token)
+  insertPlainText(text)
 }
 function previewFor(file: File): string {
   if (!file.type.startsWith('image/') || typeof URL.createObjectURL !== 'function') return ''
