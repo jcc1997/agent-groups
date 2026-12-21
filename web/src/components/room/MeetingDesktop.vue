@@ -84,6 +84,7 @@ const failedMessages = computed(() => props.messages.filter((message) => message
       <Composer
         v-if="!props.readonly"
         placeholder="说点什么…"
+        allow-images
         :model-value="props.draft"
         :on-update="props.onUpdate"
         :on-send="props.onSend"

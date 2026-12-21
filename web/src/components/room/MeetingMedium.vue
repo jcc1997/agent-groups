@@ -96,6 +96,7 @@ function openChat(): void {
       <div v-if="!props.readonly" class="medium-composer">
         <Composer
           placeholder="说点什么…"
+          allow-images
           :model-value="props.draft"
           :on-update="props.onUpdate"
           :on-send="props.onSend"

@@ -1,6 +1,7 @@
 export * from './types'
 export * from './client'
 export * from './auth'
+export * from './images'
 export * from './normalize'
 export * from './meta'
 export * from './agents'

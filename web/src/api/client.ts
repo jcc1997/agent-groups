@@ -145,10 +145,16 @@ export async function request<T>(method: string, path: string, options: RequestO
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (authToken.value) headers.Authorization = `Bearer ${authToken.value}`
 
-  let body: string | undefined
+  let body: BodyInit | undefined
   if (options.body !== undefined) {
-    headers['Content-Type'] = 'application/json'
-    body = JSON.stringify(options.body)
+    if (typeof Blob !== 'undefined' && options.body instanceof Blob) {
+      // Raw bytes (image upload): the blob carries its own content type.
+      body = options.body
+      headers['Content-Type'] = options.body.type || 'application/octet-stream'
+    } else {
+      headers['Content-Type'] = 'application/json'
+      body = JSON.stringify(options.body)
+    }
   }
 
   let response: Response
@@ -188,6 +194,59 @@ export async function request<T>(method: string, path: string, options: RequestO
     throw error
   }
   return payload.data as T
+}
+
+/**
+ * Authenticated binary download (chat images). An `<img src>` cannot attach
+ * the bearer header, so callers fetch the bytes here and render an object URL.
+ */
+export async function requestBlob(
+  path: string,
+  options: { signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<Blob> {
+  const controller = new AbortController()
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+  const onOutsideAbort = () => controller.abort()
+  options.signal?.addEventListener('abort', onOutsideAbort)
+
+  const headers: Record<string, string> = { Accept: 'image/*,application/octet-stream' }
+  if (authToken.value) headers.Authorization = `Bearer ${authToken.value}`
+
+  let response: Response
+  try {
+    // Image bytes are immutable per id (ETag + long Cache-Control from the
+    // hub), so let the browser HTTP cache serve a reload instead of re-downloading.
+    response = await fetch(`/api/v1${path}`, {
+      method: 'GET',
+      headers,
+      signal: controller.signal,
+    })
+  } catch (cause) {
+    if (controller.signal.aborted && !options.signal?.aborted) throw timeoutError()
+    throw networkError(cause)
+  } finally {
+    window.clearTimeout(timer)
+    options.signal?.removeEventListener('abort', onOutsideAbort)
+  }
+
+  if (!response.ok) {
+    const raw = await response.text().catch(() => '')
+    let payload: Envelope = {}
+    if (raw) {
+      try {
+        payload = JSON.parse(raw) as Envelope
+      } catch {
+        // A binary error body is not an envelope; keep the HTTP status.
+      }
+    }
+    const error = toApiError(response.status, payload)
+    if (error.code === 'UNAUTHORIZED' || error.code === 'TOKEN_REVOKED' || response.status === 401) {
+      notifyUnauthorized(error)
+    }
+    throw error
+  }
+  return response.blob()
 }
 
 export const api = {
