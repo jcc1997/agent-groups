@@ -105,6 +105,8 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 - **不追溯**：`defaultSelected` 变化、新建与删除平台技能都不改现有 agent 的 `config.skills`、不热更（只影响之后创建的 agent 或显式选择；删除按既有行为由解析跳过，下一次 Start 生效）。非平台技能（leader/secretary/boss 创建）保持原行为：无自动发布/热更；niuma skills 配置热更（其既有语义不变）、rename 引用改写与权限矩阵不变。
 - **可观测**：每次有效发布写一条 `skill.publish` 审计（actor=更新者，target=新 id；detail 含 `skillId`、rename 时的 `oldId`、`changed`、`eligibleAgents`、`hotReloaded`（仅 idle 热更成功者）、`deferred`（busy + stopped/error/created）、`skippedArchived`、`failed`、`warnings`）。单个 idle agent 热更失败只记 warning/failed 并写日志，**不使技能保存失败**；下一次 Start 使用已保存的新内容。
 
+**平台内重同步（2026-12-21）**：platform skills 的 canonical body 内嵌在二进制（`internal/domain/agents/skills/*.md`）。Secretary 可调用 MCP `platform_skills_resync`（可选 `dryRun`）把 live body 与内嵌版本比较，只对漂移项走上面的发布路径；返回 `{checked,updated,unchanged,deferred,failed,warnings}`，幂等，无漂移时零写入。审计保留每项 `skill.update`/`skill.publish`，并写汇总 `skill.resync`。这取代了原先需要 boss token 的外部 PATCH 步骤。
+
 ## 5. Boss memory（`knowledge/boss/`）
 
 - 旧 `boss_memories` 表与 memory 工具已删除；boss 的长期偏好/知识放自由文档 `knowledge/boss/`。

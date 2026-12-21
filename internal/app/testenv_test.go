@@ -23,8 +23,9 @@ import (
 // wantToolCount is the production MCP tool surface per B1's contract:
 // 52 - 4 (memory removed) + 6 (knowledge_*) + 2 (meeting tools)
 // + 7 agent_* + 2 settings_* management tools = 65, plus requirement_owner
-// (ownership lifecycle: claim/transfer/release) + room_members = 67.
-const wantToolCount = 69
+// (ownership lifecycle: claim/transfer/release) + room_members
+// + platform_skills_resync (embedded platform-skill resync) = 70.
+const wantToolCount = 70
 
 // fakeRuntime implements runtime.Port for application-layer tests.
 type fakeRuntime struct {
