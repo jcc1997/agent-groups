@@ -70,6 +70,12 @@ func registerAgentAdminTools() {
 
 	registerTool("agent_delete", "软归档一个 agent（停止运行时 + 吊销 token + status=archived，保留历史）。不能删除 secretary。仅 secretary 可调用。", `{
 		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolAgentDelete)
+
+	registerTool("delivery_requeue", "手动重投一条 failed 投递行（保留原 id/seq/message_ids，重置重试预算）并交由自动排水发送。仅 secretary 可调用；目标 agent 必须可运行、消息存在、房间是当前 site。", `{
+		"type":"object","properties":{
+			"deliveryId":{"type":"string","description":"要重投的 delivery id"},
+			"reason":{"type":"string","description":"可选：重投原因（写入审计）"}
+		},"required":["deliveryId"],"additionalProperties":false}`, toolDeliveryRequeue)
 }
 
 // loadSecretaryActor resolves the caller and enforces the secretary-only rule
@@ -446,4 +452,23 @@ func toolAgentDelete(ctx context.Context, a *App, agentID string, raw json.RawMe
 	}
 	agent = a.decorateAgent(ctx, agent)
 	return map[string]any{"agent": adminAgentView(agent), "deleted": true}, nil
+}
+
+func toolDeliveryRequeue(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	actor, err := loadSecretaryActor(ctx, a, agentID)
+	if err != nil {
+		return nil, err
+	}
+	var args struct {
+		DeliveryID string `json:"deliveryId"`
+		Reason     string `json:"reason"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	row, serr := a.RequeueDelivery(ctx, actor.ID, args.DeliveryID, args.Reason)
+	if serr != nil {
+		return nil, serr
+	}
+	return map[string]any{"delivery": row}, nil
 }

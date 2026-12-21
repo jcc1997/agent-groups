@@ -269,6 +269,9 @@ func (a *App) drainPendingForAgent(ctx context.Context, agentID string) bool {
 		if ctx.Err() != nil {
 			return true
 		}
+		if a.deadLetterIfBudgetExhausted(ctx, row) {
+			continue
+		}
 		if outcome := a.processReplayRowLocked(ctx, row, lastApplied); outcome == replayDeferred {
 			return true
 		}
@@ -331,6 +334,9 @@ func (a *App) pendingDeliveryRetryLoop(ctx context.Context) {
 				continue
 			}
 			if !a.pendingDeliveryTargetReady(ctx, id) {
+				// No drain will run while the node is unreachable, so enforce
+				// the retry budget here (best effort, non-blocking lock).
+				a.deadLetterExpiredPending(ctx, id)
 				st.failures++
 				st.nextAt = now.Add(a.pendingRetryDelay(st.failures))
 				continue

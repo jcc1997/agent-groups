@@ -95,10 +95,22 @@ type Queries interface {
 	// ListDeliveriesForReplay returns one agent's deliveries ordered by seq
 	// ASC; empty statuses means pending+dispatched (D8 §7.2 replay set).
 	ListDeliveriesForReplay(ctx context.Context, agentID string, statuses []string) ([]shared.Delivery, error)
+	// ListDeliveriesForAgentAfterSeq pages one agent's deliveries (any status)
+	// ordered by seq ASC after afterSeq. Used to prove the contiguous resolved
+	// prefix of a room without a full-table scan.
+	ListDeliveriesForAgentAfterSeq(ctx context.Context, agentID string, afterSeq int64, limit int) ([]shared.Delivery, error)
 	// ListPendingDeliveryAgents returns distinct agents with pending/dispatched
 	// deliveries for hub-startup replay enumeration.
 	ListPendingDeliveryAgents(ctx context.Context) ([]string, error)
 	FinalizeDelivery(ctx context.Context, id, status, appliedMode, lastError string) error
+	// FinalizeDeliveryFailure finalises a row as failed with its I1 class
+	// (abandoned = dead-letter, deferred = re-offered later).
+	FinalizeDeliveryFailure(ctx context.Context, id, failureClass, lastError string) error
+	// GetDelivery returns one delivery row by id.
+	GetDelivery(ctx context.Context, id string) (shared.Delivery, bool, error)
+	// RequeueDelivery moves a failed row back to pending (same id/seq),
+	// resetting its retry budget. Returns false when it is no longer failed.
+	RequeueDelivery(ctx context.Context, id string) (bool, error)
 
 	// ----- work -----
 	CreateProject(ctx context.Context, p shared.Project) error
@@ -140,6 +152,9 @@ type Queries interface {
 	ListAcceptanceAudits(ctx context.Context, acceptanceID string, limit int) ([]shared.AcceptanceAudit, error)
 	InsertAudit(ctx context.Context, actorID, action, target, detail, createdAt string) error
 	InsertAuditEntry(ctx context.Context, e shared.AuditEntry) error
+	// CountAuditEntries counts system audit rows for action+target since a
+	// timestamp (durable quota state, e.g. agent error reconciliation).
+	CountAuditEntries(ctx context.Context, action, target, since string) (int, error)
 	// ListRequirementOwnerAudits returns ownership audit rows for one
 	// requirement (target = requirement id), newest first.
 	ListRequirementOwnerAudits(ctx context.Context, target string, actions []string, limit int) ([]shared.RequirementOwnerAudit, error)

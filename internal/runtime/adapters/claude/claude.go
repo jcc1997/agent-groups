@@ -1084,8 +1084,9 @@ func (a *Adapter) handleTurnTimeout(ctx context.Context) {
 	}
 	a.dropCurrentProc()
 	a.finishTurn("timeout", map[string]any{
-		"code":    "TURN_TIMEOUT",
-		"message": fmt.Sprintf("turn exceeded %s", a.turnTimeout),
+		"code":      "TURN_TIMEOUT",
+		"message":   fmt.Sprintf("turn exceeded %s", a.turnTimeout),
+		"retryable": true,
 	}, "")
 }
 

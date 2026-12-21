@@ -1,0 +1,167 @@
+package nodewire
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+// TestP1OptionalWireFieldsRoundTrip verifies the P1 additive protocol fields:
+// new fields survive JSON round-trips, are omitted when empty (old peers keep
+// parsing), and old {seq}-only heartbeat / epoch-less hello/frame still decode.
+func TestP1OptionalWireFieldsRoundTrip(t *testing.T) {
+	// Frame without epoch must not emit the key (old-peer JSON unchanged).
+	raw, err := json.Marshal(Frame{ID: "f1", Type: TypeNodeHeartbeat, Payload: json.RawMessage(`{"seq":1}`)})
+	if err != nil {
+		t.Fatalf("marshal legacy frame: %v", err)
+	}
+	if strings.Contains(string(raw), `"epoch"`) {
+		t.Fatalf("legacy frame emitted epoch key: %s", raw)
+	}
+	var legacyFrame Frame
+	if err := json.Unmarshal([]byte(`{"type":"node.heartbeat","payload":{"seq":7}}`), &legacyFrame); err != nil {
+		t.Fatalf("unmarshal legacy frame: %v", err)
+	}
+	if legacyFrame.Epoch != "" || legacyFrame.Type != TypeNodeHeartbeat {
+		t.Fatalf("legacy frame = %+v", legacyFrame)
+	}
+
+	// Frame with epoch round-trips.
+	withEpoch, err := json.Marshal(Frame{ID: "f2", Type: TypeNodeAck, Epoch: "epoch-abc", Payload: json.RawMessage(`{}`)})
+	if err != nil {
+		t.Fatalf("marshal epoch frame: %v", err)
+	}
+	if !strings.Contains(string(withEpoch), `"epoch":"epoch-abc"`) {
+		t.Fatalf("epoch frame missing epoch: %s", withEpoch)
+	}
+	var epochFrame Frame
+	if err := json.Unmarshal(withEpoch, &epochFrame); err != nil || epochFrame.Epoch != "epoch-abc" {
+		t.Fatalf("epoch frame roundtrip = %+v err=%v", epochFrame, err)
+	}
+
+	// Hello compatibility: old hello has no epoch; new hello round-trips it.
+	var oldHello Hello
+	if err := json.Unmarshal([]byte(`{"protocol":1,"version":"old","platform":"linux","arch":"amd64"}`), &oldHello); err != nil {
+		t.Fatalf("unmarshal legacy hello: %v", err)
+	}
+	if oldHello.Epoch != "" || oldHello.Protocol != ProtocolVersion {
+		t.Fatalf("legacy hello = %+v", oldHello)
+	}
+	newHello := Hello{
+		Protocol: ProtocolVersion, Version: "new", Platform: "linux", Arch: "amd64",
+		Epoch: "epoch-1", Capabilities: json.RawMessage(`{"toolOutput":true}`),
+	}
+	helloRaw, err := json.Marshal(newHello)
+	if err != nil {
+		t.Fatalf("marshal new hello: %v", err)
+	}
+	var helloRT Hello
+	if err := json.Unmarshal(helloRaw, &helloRT); err != nil {
+		t.Fatalf("unmarshal new hello: %v", err)
+	}
+	if helloRT.Epoch != "epoch-1" || helloRT.Protocol != ProtocolVersion {
+		t.Fatalf("new hello roundtrip = %+v", helloRT)
+	}
+
+	// Heartbeat compatibility: old {seq} still decodes; new digest round-trips.
+	hbRaw, err := json.Marshal(Heartbeat{Seq: 3})
+	if err != nil {
+		t.Fatalf("marshal legacy heartbeat: %v", err)
+	}
+	if string(hbRaw) != `{"seq":3}` {
+		t.Fatalf("legacy heartbeat JSON = %s, want {\"seq\":3}", hbRaw)
+	}
+	var oldHB Heartbeat
+	if err := json.Unmarshal([]byte(`{"seq":9}`), &oldHB); err != nil || oldHB.Seq != 9 || oldHB.Epoch != "" || len(oldHB.Agents) != 0 || oldHB.SentAt != "" {
+		t.Fatalf("legacy heartbeat decode = %+v err=%v", oldHB, err)
+	}
+	want := AgentDigest{
+		AgentID: "a1", ProcessState: ProcessStateActive, QueueDepth: 2, QueueFull: true,
+		LastAppliedSeq: 11, EventSeq: 12, SessionID: "sess-1", TurnActive: true,
+		LastEventAt: "2026-12-21T00:00:00Z",
+	}
+	hb := Heartbeat{
+		Seq: 4, Epoch: "epoch-1", SentAt: "2026-12-21T00:00:01Z",
+		Agents: []AgentDigest{want},
+	}
+	fullHB, err := json.Marshal(hb)
+	if err != nil {
+		t.Fatalf("marshal full heartbeat: %v", err)
+	}
+	for _, field := range []string{`"epoch"`, `"sentAt"`, `"agents"`, `"queueDepth"`, `"queueFull"`, `"lastAppliedSeq"`, `"eventSeq"`, `"sessionId"`, `"turnActive"`, `"lastEventAt"`} {
+		if !strings.Contains(string(fullHB), field) {
+			t.Fatalf("full heartbeat missing %s: %s", field, fullHB)
+		}
+	}
+	var hbRT Heartbeat
+	if err := json.Unmarshal(fullHB, &hbRT); err != nil {
+		t.Fatalf("unmarshal full heartbeat: %v", err)
+	}
+	if hbRT.Seq != 4 || hbRT.Epoch != "epoch-1" || hbRT.SentAt != hb.SentAt || len(hbRT.Agents) != 1 || hbRT.Agents[0] != want {
+		t.Fatalf("heartbeat roundtrip = %+v want digest %+v", hbRT, want)
+	}
+
+	// Ping / pong frame types and payload round-trips.
+	if TypeNodePing != "node.ping" || TypeNodePong != "node.pong" {
+		t.Fatalf("ping/pong types = %q/%q", TypeNodePing, TypeNodePong)
+	}
+	pingRaw, err := json.Marshal(NodePing{Seq: 7, SentAt: "2026-12-21T00:00:02Z"})
+	if err != nil {
+		t.Fatalf("marshal ping: %v", err)
+	}
+	var ping NodePing
+	if err := json.Unmarshal(pingRaw, &ping); err != nil || ping.Seq != 7 || ping.SentAt == "" {
+		t.Fatalf("ping roundtrip = %+v err=%v", ping, err)
+	}
+	pongRaw, err := json.Marshal(NodePong{Seq: 7, EchoSeq: 7, SentAt: "2026-12-21T00:00:03Z"})
+	if err != nil {
+		t.Fatalf("marshal pong: %v", err)
+	}
+	var pong NodePong
+	if err := json.Unmarshal(pongRaw, &pong); err != nil || pong.Seq != 7 || pong.EchoSeq != 7 || pong.SentAt == "" {
+		t.Fatalf("pong roundtrip = %+v err=%v", pong, err)
+	}
+}
+
+// TestAgentEventErrorClassificationOptional verifies the explicit error
+// classification fields are additive/omitempty: an old node event omits them
+// (Hub treats it as non-recoverable), and a new event round-trips them.
+func TestAgentEventErrorClassificationOptional(t *testing.T) {
+	legacyRaw, err := json.Marshal(AgentEvent{AgentID: "a1", Type: EventStatus, Status: "error", Error: "TURN_TIMEOUT: old"})
+	if err != nil {
+		t.Fatalf("marshal legacy event: %v", err)
+	}
+	for _, key := range []string{"errorCode", "errorRetryable", "errorRecoverable"} {
+		if strings.Contains(string(legacyRaw), key) {
+			t.Fatalf("legacy event emitted optional %q: %s", key, legacyRaw)
+		}
+	}
+	var legacy AgentEvent
+	if err := json.Unmarshal(legacyRaw, &legacy); err != nil {
+		t.Fatalf("unmarshal legacy event: %v", err)
+	}
+	if legacy.ErrorRecoverable || legacy.ErrorRetryable || legacy.ErrorCode != "" {
+		t.Fatalf("legacy event classification = %+v, want zero/false", legacy)
+	}
+
+	want := AgentEvent{
+		AgentID: "a1", Type: EventStatus, Status: "stalled", Error: "TURN_TIMEOUT: retryable",
+		SessionID: "sess-1", ErrorCode: "TURN_TIMEOUT", ErrorRetryable: true, ErrorRecoverable: true,
+	}
+	raw, err := json.Marshal(want)
+	if err != nil {
+		t.Fatalf("marshal classified event: %v", err)
+	}
+	for _, field := range []string{`"errorCode":"TURN_TIMEOUT"`, `"errorRetryable":true`, `"errorRecoverable":true`} {
+		if !strings.Contains(string(raw), field) {
+			t.Fatalf("classified event missing %s: %s", field, raw)
+		}
+	}
+	var got AgentEvent
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("unmarshal classified event: %v", err)
+	}
+	if got != want {
+		t.Fatalf("classified event roundtrip = %+v, want %+v", got, want)
+	}
+}

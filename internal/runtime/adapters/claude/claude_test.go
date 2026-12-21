@@ -466,3 +466,46 @@ func TestClaudePermissionModeArgs(t *testing.T) {
 		})
 	}
 }
+
+// TestClaudeTurnTimeoutErrorIsRetryable verifies the claude adapter marks its
+// TURN_TIMEOUT error event retryable so the supervisor classifies the agent as
+// recoverable (stalled) instead of terminal error.
+func TestClaudeTurnTimeoutErrorIsRetryable(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/claude/testdata/fakeclaude")
+	testutil.InstallFakeCLI(t, fake, "claude")
+	t.Setenv("FAKE_CLAUDE_TURN_MS", "5000")
+
+	harness, _ := startClaude(t, func(cfg *claude.Config) {
+		cfg.TurnTimeoutMs = 150
+	})
+	waitReady(t, harness, "sess-claude-1")
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "timeout-1", Text: "hold past timeout", Mode: "followup"})
+
+	errFrame := harness.WaitFrame(t, 5*time.Second, func(frame *adapterproto.Frame) bool {
+		if frame.Type != "event" || frame.Event != "error" {
+			return false
+		}
+		var probe struct {
+			Code string `json:"code"`
+		}
+		_ = json.Unmarshal(frame.Data, &probe)
+		return probe.Code == "TURN_TIMEOUT"
+	})
+	var data struct {
+		Code      string `json:"code"`
+		Message   string `json:"message"`
+		Retryable *bool  `json:"retryable"`
+	}
+	decodeData(t, errFrame.Data, &data)
+	if data.Code != "TURN_TIMEOUT" || data.Retryable == nil || !*data.Retryable {
+		t.Fatalf("TURN_TIMEOUT error data = %+v, want retryable=true", data)
+	}
+	if data.Message == "" {
+		t.Fatalf("TURN_TIMEOUT error lost its message: %+v", data)
+	}
+
+	harness.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := harness.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
+	}
+}

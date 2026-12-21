@@ -250,6 +250,8 @@ type Adapter struct {
 
 	activeTurn   string
 	turnStarting bool
+	turnSeq      int64
+	turnTimedOut bool
 	current      *pendingSend
 	queuedSends  []*pendingSend
 	hasText      bool
@@ -625,11 +627,12 @@ func (a *Adapter) onTimer(t timerEvent) {
 		a.debugf("rpc timeout method=%s id=%d", call.method, t.token)
 		call.cb(callResult{errCode: "RPC_TIMEOUT", errMsg: fmt.Sprintf("codex app-server request %q timed out", call.method)})
 	case timerTurnLimit:
-		if a.activeTurn == "" {
+		if a.activeTurn == "" || t.token != a.turnSeq || a.turnTimedOut {
 			return
 		}
+		a.turnTimedOut = true
 		turnID := a.activeTurn
-		a.emit.ErrorEvent("TURN_TIMEOUT", fmt.Sprintf("turn %s exceeded the %dms adapter turn limit; interrupting", turnID, a.cfg.TurnTimeoutMs))
+		a.emit.RetryableErrorEvent("TURN_TIMEOUT", fmt.Sprintf("turn %s exceeded the %dms adapter turn limit; interrupting", turnID, a.cfg.TurnTimeoutMs))
 		a.request("turn/interrupt", map[string]any{"threadId": a.threadID, "turnId": turnID}, interruptTimeout, func(callResult) {})
 		a.schedule(timerForceEnd, 0, 5*time.Second)
 	case timerForceEnd:
@@ -640,6 +643,7 @@ func (a *Adapter) onTimer(t timerEvent) {
 		a.activeTurn = ""
 		a.current = nil
 		a.turnStarting = false
+		a.turnTimedOut = false
 		if a.stopping {
 			a.finish(0, "")
 			return
@@ -984,6 +988,8 @@ func (a *Adapter) onCancel(msg adapterproto.Inbound) {
 // ---------------------------------------------------------------------------
 
 func (a *Adapter) startTurn(ps *pendingSend) {
+	a.turnSeq++
+	a.turnTimedOut = false
 	a.current = ps
 	a.turnStarting = true
 	a.hasText = false
@@ -1019,7 +1025,7 @@ func (a *Adapter) startTurn(ps *pendingSend) {
 		if res.Turn.ID != "" {
 			a.activeTurn = res.Turn.ID
 		}
-		a.schedule(timerTurnLimit, 0, time.Duration(a.cfg.TurnTimeoutMs)*time.Millisecond)
+		a.schedule(timerTurnLimit, a.turnSeq, time.Duration(a.cfg.TurnTimeoutMs)*time.Millisecond)
 		a.sendResultOnce(ps, true, "followup")
 	})
 }
@@ -1052,7 +1058,7 @@ func (a *Adapter) onTurnStarted(params json.RawMessage) {
 	if p.Turn.ID != "" {
 		a.activeTurn = p.Turn.ID
 	}
-	a.schedule(timerTurnLimit, 0, time.Duration(a.cfg.TurnTimeoutMs)*time.Millisecond)
+	a.schedule(timerTurnLimit, a.turnSeq, time.Duration(a.cfg.TurnTimeoutMs)*time.Millisecond)
 	a.emit.Event("turn.start", map[string]any{"turnId": p.Turn.ID, "threadId": p.ThreadID})
 }
 
@@ -1089,6 +1095,7 @@ func (a *Adapter) onTurnCompleted(params json.RawMessage) {
 	a.current = nil
 	a.activeTurn = ""
 	a.turnStarting = false
+	a.turnTimedOut = false
 	if a.stopping {
 		a.finish(0, "")
 		return

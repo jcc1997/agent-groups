@@ -59,6 +59,10 @@ type nodeAgentProjection struct {
 	RuntimeVersion string
 	LastAppliedSeq int64
 	NodeID         string
+	// LastAckedAt is the receive time of the last successful node.ack for a
+	// non-tool-output command (P1-C outbound positive-evidence timestamp;
+	// in-memory only, never persisted).
+	LastAckedAt time.Time
 }
 
 // nodeBroker is the Hub-side executor adapter for ag-node (implements
@@ -481,6 +485,8 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 		b.app.log.Warn("node frame ignored: node unknown or revoked", "nodeId", nodeID, "type", frame.Type)
 		return
 	}
+	// P1: accepted frames refresh the node's in-memory last-frame evidence.
+	b.app.RecordNodeFrame(nodeID)
 	switch frame.Type {
 	case nodewire.TypeNodeAck:
 		var ack nodewire.Ack
@@ -524,6 +530,15 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 		case p.ch <- ack:
 		default:
 		}
+	case nodewire.TypeNodePong:
+		// P1 active-probe reply: pure in-memory connection evidence (the hub
+		// ingress already checked the frame epoch before routing here).
+		var p nodewire.NodePong
+		if err := json.Unmarshal(frame.Payload, &p); err != nil {
+			b.app.log.Warn("node pong payload invalid", "nodeId", nodeID, "error", err)
+			return
+		}
+		b.app.RecordNodePong(nodeID, p)
 	case nodewire.TypeNodeSnapshot:
 		var snap nodewire.Snapshot
 		if err := json.Unmarshal(frame.Payload, &snap); err != nil {
@@ -567,15 +582,18 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 			b.mu.Unlock()
 		}
 		ev := runtime.Event{
-			Type:           runtime.EventType(we.Type),
-			AgentID:        we.AgentID,
-			TurnID:         we.TurnID,
-			Text:           we.Text,
-			Status:         we.Status,
-			Error:          we.Error,
-			Traceparent:    we.Traceparent,
-			SessionID:      we.SessionID,
-			RuntimeVersion: we.RuntimeVersion,
+			Type:             runtime.EventType(we.Type),
+			AgentID:          we.AgentID,
+			TurnID:           we.TurnID,
+			Text:             we.Text,
+			Status:           we.Status,
+			Error:            we.Error,
+			Traceparent:      we.Traceparent,
+			SessionID:        we.SessionID,
+			RuntimeVersion:   we.RuntimeVersion,
+			ErrorCode:        we.ErrorCode,
+			ErrorRetryable:   we.ErrorRetryable,
+			ErrorRecoverable: we.ErrorRecoverable,
 		}
 		select {
 		case b.events <- ev:
@@ -824,6 +842,7 @@ func (b *nodeBroker) applyAckCommandLocked(agentID, nodeID string, ack nodewire.
 	if ack.ErrorCode != "" || ack.Error != "" {
 		return
 	}
+	ackedAt := time.Now().UTC()
 	state := strings.TrimSpace(ack.ProcessState)
 	if state == "" {
 		switch frameType {
@@ -849,6 +868,8 @@ func (b *nodeBroker) applyAckCommandLocked(agentID, nodeID string, ack nodewire.
 		if ack.Seq > p.LastAppliedSeq {
 			p.LastAppliedSeq = ack.Seq
 		}
+		// P1-C: successful command ack is outbound positive evidence.
+		p.LastAckedAt = ackedAt
 	})
 }
 
@@ -1019,6 +1040,9 @@ func (a *App) decorateRuntimeProjection(ctx context.Context, agent *shared.Agent
 			agent.NodeName = dn.Name
 		}
 	}
+	// P1-C read-only bidirectional channel health projection (in-memory derived
+	// from node evidence + broker projection + DB status; never persisted).
+	agent.Health = a.ChannelHealthForAgent(*agent, time.Now().UTC())
 }
 
 // deriveSessionState maps (node process state, known session id) to the M6.4

@@ -91,6 +91,16 @@ func (c *conn) InsertAuditEntry(ctx context.Context, e shared.AuditEntry) error 
 	return err
 }
 
+// CountAuditEntries counts system audit rows for one action + target since a
+// timestamp. Used as durable quota state (agent recovery) without a new table.
+func (c *conn) CountAuditEntries(ctx context.Context, action, target, since string) (int, error) {
+	var n int
+	err := c.queryRow(ctx,
+		`SELECT count(*) FROM audit_log WHERE actor_id = 'system' AND action = ? AND target = ? AND created_at >= ?`,
+		action, target, since).Scan(&n)
+	return n, err
+}
+
 // ----- meetings (M7: creator + participants, global list) -----
 
 const meetingColumns = `id, room_id, title, agenda, created_by, project_id, requirement_id, status, created_at, confirmed_at, confirmed_by, closed_at, closed_by, minutes, decisions, unresolved`

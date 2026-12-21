@@ -708,7 +708,7 @@ func (a *Adapter) onTurnTimeout(requestID string) {
 	if running {
 		a.sendAbort()
 	}
-	a.emit.ErrorEvent("TURN_TIMEOUT", fmt.Sprintf("pi turn did not settle within %s", a.turnTimeout()))
+	a.emit.RetryableErrorEvent("TURN_TIMEOUT", fmt.Sprintf("pi turn did not settle within %s", a.turnTimeout()))
 	a.emit.Event("turn.end", map[string]any{"reason": "timeout", "requestId": requestID})
 	if running {
 		a.current = ""
