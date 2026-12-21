@@ -162,9 +162,9 @@ sequenceDiagram
 - 兼容/回归：delivery-windows、e2e F1–F11、拒绝路径零副作用、关键用例 `-race`。
 - 验收：任一单边异常在阈值内被判为异常并自动恢复，无需人工；不再出现 NOT_CAUGHT_UP 死锁；at-least-once/seq 顺序/cursor 语义不回退。
 
-## 11. F2 实施现状（本 PR，2026-12-21）
+## 11. 实施现状（F2 + P1，本 PR，2026-12-21）
 
-已完成并复核（`lead/deadlock-fix`，PR #48）：
+### 11.1 F2 投递完成性（已完成并复核，`lead/deadlock-fix`，PR #48）
 
 | 交付 | SHA | 内容 |
 |---|---|---|
@@ -173,15 +173,32 @@ sequenceDiagram
 | I2 | `ac18fc0` | `room:<id>:resolved` 连续已解决前缀；`room_say` 闸取 `max(cursor, resolved)`；不跨 pending/dispatched；审计 `cursor.resolved_advanced` |
 | I3 | `9704e5c` | 窄口 `error→idle`：正向证据 + Node active + 无在途 + 可重试超时 + 每小时 3 次（从审计计数，重启有效）；不改全局状态机 |
 
-验证：`go test ./internal/app ./internal/runtime ./internal/infra/sqlite ./internal/hub ./internal/node -count=1` 全 PASS；关键路径 `-race -count=3` PASS；死锁复现用例从红转绿（`room_say` 成功、行已解决、状态可恢复）。
+### 11.2 P1 双向协议、健康投影与恢复（已完成并复核，PR #48）
+
+| 交付 | SHA | 内容 |
+|---|---|---|
+| P1-A 协议与证据采集 | `c30b7cc` | `internal/nodewire/nodewire.go`：可选 `Frame/Hello.Epoch`、`Heartbeat{Epoch,SentAt,Agents[]AgentDigest}`、`node.ping`/`node.pong`（`NodePing`/`NodePong`）；`internal/node/ws.go`、`internal/node/executor.go`：每 WS 连接随机 hex epoch + writer 给所有 Node→Hub 帧盖 epoch（不回显入站）、心跳带 epoch+sentAt+`HealthDigest()`、`node.ping`→立即 `node.pong`；`internal/hub/nodews.go`：记录 hello epoch、后续入站帧 epoch fence（不匹配丢弃、旧 Node 空 epoch 放行）；`internal/app/node_evidence.go`：纯内存记录 Connection/Epoch/心跳摘要/pong 证据（`RecordNodeConnected/Disconnected/Heartbeat/Pong`、`NodeEvidence`、`NodeEpoch`） |
+| P1-B 适配器超时分类 | `dbb10bf`、`f9a76ad` | claude/codex/pi 的 `TURN_TIMEOUT` error 事件标 `retryable:true`（`adapterutil.RetryableErrorEvent`，opencode 原有已带）；codex 加 per-turn guard，一个超时回合只发一次 `TURN_TIMEOUT`（新回合可再次触发），避免 supervisor 连续阈值被重复计时 |
+| P1-C 只读健康投影 | `48fb7e0` | `internal/domain/shared/types.go`：`shared.ChannelHealth` + `Agent.Health`（仅投影不落库）；`internal/app/channel_health.go`：节点在线/断连/心跳超时、旧 Node 无摘要 unknown、agent 摘要缺失/静默、queueFull、sleeping/stopped 规则与 `Since` 内存记录；`decorateRuntimeProjection` 填充，list/detail API 均带出 `health` |
+| P1-D Reconciler | `2c818e1` | `internal/app/node_reconciler.go`：5s tick（仅 nodeExecution）；主动节点判定并接线 `decorateNode`（有本进程证据时 Connected+心跳/frame 新鲜→online，!Connected 或超时→offline，无证据回退原 TTL），状态切换写 `node.channel_degraded`/`node.channel_recovered` 审计并 publish `node.health`；能力节点超 `nodePingInterval=30s` 发 `node.ping` 并记录 `RecordNodePingSent`，ping 超时 `ping_timeout=10s` 使 health `outbound=down`；自动恢复仅对 Connected+digest 新鲜节点：`process_missing`/digest 或投影 stopped/sleeping → `autoWakeAgent("reconciler_<reason>")`，`agent_silent` → `runtime.Cancel`，每 agent 每小时最多 3 次（按 `agent.auto_recover` 审计计数，重启有效）+ 内存退避 500ms→30s，成功 publish `agent.recovered`；健康 overall/reason 变化写 `agent.health_degraded`/`agent.health_recovered` 并 publish `agent.health`；不写 status、不转 error |
+
+**验证摘要**：
+- F2：`go test ./internal/app ./internal/runtime ./internal/infra/sqlite ./internal/hub ./internal/node -count=1` 全 PASS；关键路径 `-race -count=3` PASS；死锁复现用例从红转绿（`room_say` 成功、行已解决、状态可恢复）。
+- P1-A：`go test ./internal/nodewire ./internal/node ./internal/hub ./internal/app -count=1` 全 PASS（nodewire 0.286s / node 15.713s / hub 15.589s / app 50.557s）；新增 nodewire roundtrip、node epoch+heartbeat+ping/pong 与 HealthDigest、hub epoch fence/legacy/no-digest/disconnect、app evidence/pong 用例 `-race` PASS。
+- P1-B：`go test ./internal/runtime/... -count=1` 全绿（runtime 44.654s、adapters 0.887s、adapterutil 14.924s、claude 25.564s、codex 23.810s、opencode 124.491s、pi 18.947s）；`TestClaudeTurnTimeoutErrorIsRetryable` / `TestCodexTurnTimeoutEmitsOncePerTurn` / `TestPiTurnTimeoutErrorIsRetryable` 及 `go test ./internal/runtime -run 'TURN_TIMEOUT|TurnTimeout' -count=1` 全 PASS。
+- P1-C：`go test ./internal/app -run 'ChannelHealth|Health|Decorate' -count=1` PASS（ok 1.780s）；`go test ./internal/app ./internal/domain/shared -count=1` 全绿（app 50.384s / shared 0.857s）；`go test -race ./internal/app -run 'TestChannelHealth' -count=1` PASS。
+- P1-D：`go test ./internal/app -run 'Reconcil|ChannelHealth|Health|Decorate' -count=1` PASS（ok 13.351s）；`go test ./internal/app ./internal/domain/shared -count=1` 全绿（app 59.346s / shared 0.274s）；`go test -race ./internal/app -run 'TestReconciler|TestChannelHealthPingTimeout' -count=1` PASS。
+- 合并树（`2c818e1`）：`go test ./internal/app ./internal/nodewire ./internal/node ./internal/hub -count=1` 全 PASS（app 57.728s / nodewire 1.985s / node 17.526s / hub 17.820s）。app 全量在多次运行中一次出现过已知时序 flake `TestM66RevokeNodeReconcile`（`cursor advanced by cancelled delivery: 0 → 1`），基线 `1c50323` 同样可复现（约 2–3/20 次），重跑通过，不属 P1 改动引入。
 
 **偏差与未完成（诚实记录）**：
-- schema v10 新增可空列 `deliveries.failure_class`（部署时需要迁移）；旧 `failed` 行该列为 NULL，不能直接 requeue。
-- 重试预算目前是代码默认 + Deps 注入，未进 `config.toml`。
-- Boss 的 HTTP 入口未加；目前 Secretary 可通过 MCP `delivery_requeue`。
-- 本节 §3–§5 的协议扩展与健康投影（心跳摘要、epoch、eventSeq、ping/pong、可见状态归约）**尚未实现**，属于 P1。
+- F2：schema v10 新增可空列 `deliveries.failure_class`（部署时自动迁移，迁移前有本地 `.bak` 快照）；旧 `failed` 行该列为 NULL，不能直接 requeue。重试预算目前是代码默认 + Deps 注入，未进 `config.toml`。Boss 的 HTTP 入口未加；目前 Secretary 可通过 MCP `delivery_requeue`。
+- P1 Web UI：Agent 视图/API 已带 `health`（回程/去程/overall/reason/since/最近证据时间），但 **Web UI 健康标签未做**，仅 API JSON 字段。
+- P1 Reconciler 限次：每 agent 每小时 3 次恢复动作 + 退避；配额耗尽时只停止动作并记录日志/审计，**不写 `status=error`**（避免把“暂时没恢复”误报成终态，留待后续）。
+- P1 可观测：`eventSeq` 已随心跳摘要上报并记录，但**断档尚未触发按需 `node.agent.snapshot`**（仅记录/可观测，留待后续）。
+- P1 ping：`node.ping` 的 `Seq` 按连接单调（新连接 `RecordNodeConnected` 清空 evidence 后从 1 开始），非跨重连全局单调；Hub 侧 `LastAckedAt` 取 broker 各 agent projection 的最近成功 ack 时间。
+- P1 端到端：真实 Node↔Hub WebSocket 的 ping→pong 端到端未跑（`internal/node` 与 `internal/hub` 各有协议单测；app reconciler 用 fakeNodeConn 捕获 ping + 注入 pong）；真实 Claude/Codex/Pi CLI 超时后可恢复性未做真实进程端到端验证（fake CLI / conformance 路径已验证适配器事件与运行时分类）。
 
-## 12. 讨论收敛与待 Boss 裁决
+## 12. 讨论收敛与后续项
 
 **已收敛（Mellow Lucy + Able Mason）**：
 - P1（协议扩展 + 健康投影）是目标模型的一部分，不是可推迟的附加项：只靠 `hello`/按需快照测不到空闲 agent 的回程、运行中挂死与事件断档。
@@ -190,6 +207,11 @@ sequenceDiagram
 - 状态迁移由**一个 reconciler** 统一执行（compare-and-set + 审计），不为每种事件各开口子。
 - 投递层（F2，I1–I4）是本方案的子集，已在 PR #48 全部落地。
 
-**待 Boss 裁决**：
-1. P1 的优先级：现在同一期做，还是等 F2 在真实使用中跑一段再定？（两位 Leader 都认为 P1 最终必须做；分歧只在时机。Leader 原建议先跑一段，Able Mason 主张现在。）
+**已裁决并已落地**：
+1. P1 优先级：Boss 已裁决本期实施；P1-A–P1-D 已实现并合入 PR #48（`c30b7cc` / `dbb10bf`+`f9a76ad` / `48fb7e0` / `2c818e1`），现状、验证与偏差见 §11.2。
 2. 已裁决：`resolved` 参与发言闸（接受「已解决」语义）· 自动恢复默认每小时 3 次、500ms→30s · dead-letter 终局可手动重投。
+
+**review 要求 / 后续项**：
+- **Web UI 健康标签**：在现成 Agent 状态展示处只读呈现 `health`（回程/去程/原因/自动恢复次数）留待后续 UI 任务；当前以 API 字段为准。
+- **发布说明**：`CHANGELOG.md` 顶部已新增「未发布（PR #48，待 review）」汇总 F2 + P1 与发布注意（schema v10 迁移、工具面 69→70、重试预算为代码默认、协议可选字段与旧 Node 回退、不改 cursor 语义），发布前按 Mellow Lucy review 要求复核。
+- **待补端到端/后续**：真实 Node↔Hub WS ping→pong 端到端、真实 Claude/Codex/Pi CLI 超时恢复验证、`eventSeq` 断档触发按需快照、reconciler 配额耗尽后的终态策略（当前仅停动作+日志，不写 error）。
