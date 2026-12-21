@@ -1,0 +1,186 @@
+import { describe, expect, it, vi } from 'vitest'
+import { useAgentsStore } from '../../src/stores/agents'
+import { useEventsStore } from '../../src/stores/events'
+import { useMeetingsStore } from '../../src/stores/meetings'
+import { useRoomsStore } from '../../src/stores/rooms'
+import { useSecretaryStore } from '../../src/stores/secretary'
+import { useSitesStore } from '../../src/stores/sites'
+
+/**
+ * Events store on the real Pinia stores: a hand-built SSE stream goes through
+ * SseConnection into handleEvent, and we assert what lands in the rooms
+ * projection plus the reconnect/resync side effects. Only the global
+ * projection loaders are spied (they are REST calls unrelated to SSE).
+ */
+
+const encoder = new TextEncoder()
+
+function pendingResponse() {
+  let controller!: ReadableStreamDefaultController<Uint8Array>
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      controller = c
+    },
+  })
+  return {
+    response: { ok: true, status: 200, body: stream } as unknown as Response,
+    push: (chunk: string) => controller.enqueue(encoder.encode(chunk)),
+    close: () => controller.close(),
+  }
+}
+
+function frame(id: string, type: string, data: Record<string, unknown>): string {
+  return `id: ${id}\nevent: ${type}\ndata: ${JSON.stringify({ type, data })}\n\n`
+}
+
+async function flush(times = 25): Promise<void> {
+  for (let i = 0; i < times; i += 1) await Promise.resolve()
+}
+
+function stubGlobalLoaders() {
+  vi.spyOn(useAgentsStore(), 'load').mockResolvedValue([])
+  vi.spyOn(useMeetingsStore(), 'load').mockResolvedValue([])
+  vi.spyOn(useSitesStore(), 'load').mockResolvedValue([])
+  vi.spyOn(useSecretaryStore(), 'load').mockResolvedValue(null)
+}
+
+describe('events store SSE handling', () => {
+  it('applies message.created and message.updated to the rooms projection', async () => {
+    stubGlobalLoaders()
+    const stream = pendingResponse()
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(stream.response)))
+    const events = useEventsStore()
+    const rooms = useRoomsStore()
+    const agents = useAgentsStore()
+    events.start()
+    await flush()
+
+    stream.push(
+      frame('1', 'message.created', {
+        roomId: 'room-1',
+        message: { id: 'm1', seq: 1, author: 'leader-a', authorKind: 'leader', kind: 'text', text: 'hello' },
+      }),
+    )
+    await flush()
+    expect(rooms.messagesOf('room-1')).toHaveLength(1)
+    expect(rooms.messagesOf('room-1')[0]).toMatchObject({ id: 'm1', text: 'hello' })
+    expect(rooms.unreadOf('room-1')).toBe(1)
+    expect(agents.load).toHaveBeenCalled()
+
+    stream.push(
+      frame('2', 'message.updated', {
+        roomId: 'room-1',
+        message: { id: 'm1', seq: 1, author: 'leader-a', authorKind: 'leader', kind: 'text', text: 'edited' },
+      }),
+    )
+    await flush()
+    expect(rooms.messagesOf('room-1')).toHaveLength(1)
+    expect(rooms.messagesOf('room-1')[0].text).toBe('edited')
+    // An update is not a new message: the unread counter must not move.
+    expect(rooms.unreadOf('room-1')).toBe(1)
+
+    events.stop()
+  })
+
+  it('ignores events without a room/message and unknown event types', async () => {
+    stubGlobalLoaders()
+    const stream = pendingResponse()
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(stream.response)))
+    const events = useEventsStore()
+    const rooms = useRoomsStore()
+    events.start()
+    await flush()
+
+    stream.push(frame('1', 'message.created', {}))
+    stream.push(frame('2', 'message.created', { roomId: 'room-1' }))
+    stream.push(frame('3', 'something.else', { roomId: 'room-1' }))
+    await flush()
+
+    expect(rooms.messagesOf('room-1')).toHaveLength(0)
+    expect(events.lastEventId).toBe('3')
+    events.stop()
+  })
+
+  it('resumes after a disconnect, bumps resyncEpoch and reloads the projections', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    stubGlobalLoaders()
+    const first = pendingResponse()
+    const second = pendingResponse()
+    const fetchMock = vi.fn().mockResolvedValueOnce(first.response).mockResolvedValueOnce(second.response)
+    vi.stubGlobal('fetch', fetchMock)
+    const events = useEventsStore()
+    const rooms = useRoomsStore()
+    const agents = useAgentsStore()
+    events.start()
+    await flush()
+
+    first.push(
+      frame('7', 'message.created', {
+        roomId: 'room-1',
+        message: { id: 'm1', seq: 7, author: 'leader-a', authorKind: 'leader', kind: 'text', text: 'before drop' },
+      }),
+    )
+    await flush()
+    first.close()
+    await flush()
+
+    expect(events.status).toBe('reconnecting')
+    expect(events.lastError).not.toBe('')
+    const epochBefore = events.resyncEpoch
+    const loadsBefore = agents.load.mock.calls.length
+
+    vi.advanceTimersByTime(500)
+    await flush()
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit]
+    expect(url).toContain('after=7')
+    expect(init.headers).toMatchObject({ 'Last-Event-ID': '7' })
+    expect(events.status).toBe('live')
+    expect(events.resyncEpoch).toBe(epochBefore + 1)
+    expect(agents.load.mock.calls.length).toBeGreaterThan(loadsBefore)
+    expect(rooms.messagesOf('room-1')).toHaveLength(1)
+
+    events.stop()
+  })
+
+  it('aborts the open stream while offline and resumes from its cursor', async () => {
+    stubGlobalLoaders()
+    const first = pendingResponse()
+    const next = pendingResponse()
+    const fetcher = vi.fn().mockResolvedValueOnce(first.response).mockResolvedValueOnce(next.response)
+    vi.stubGlobal('fetch', fetcher)
+    const events = useEventsStore()
+    events.start()
+    await flush()
+    first.push(frame('17', 'test', {}))
+    await flush()
+    window.dispatchEvent(new Event('offline'))
+    expect(fetcher.mock.calls[0][1].signal.aborted).toBe(true)
+    first.close()
+    await flush()
+    expect(events.status).toBe('offline')
+    window.dispatchEvent(new Event('online'))
+    await flush()
+    expect(fetcher.mock.calls[1][1].headers['Last-Event-ID']).toBe('17')
+    expect(events.status).toBe('live')
+    expect(events.resyncEpoch).toBe(1)
+    events.stop()
+  })
+
+  it('marks the stream offline on 401 without retrying', async () => {
+    vi.useFakeTimers()
+    const fetchMock = vi.fn(() => Promise.resolve({ ok: false, status: 401, body: null } as unknown as Response))
+    vi.stubGlobal('fetch', fetchMock)
+    const events = useEventsStore()
+    events.start()
+    await flush()
+
+    expect(events.status).toBe('offline')
+    vi.advanceTimersByTime(60_000)
+    await flush()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    events.stop()
+  })
+})

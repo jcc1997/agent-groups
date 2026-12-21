@@ -26,7 +26,7 @@ const props = defineProps<{
     </div>
 
     <span class="topbar-spacer"></span>
-    <span class="conn"><span class="dot" :class="{ off: props.connected === false }"></span>{{ props.connected === false ? '重连中…' : '已连接' }}</span>
+    <span class="conn" data-testid="sse-status" :data-state="props.connected === false ? 'disconnected' : 'connected'"><span class="dot" :class="{ off: props.connected === false }"></span>{{ props.connected === false ? '重连中…' : '已连接' }}</span>
     <button class="site-trigger" type="button" data-testid="site-pill" :title="props.bossSite + ' · 查看所有角色 site'" @click="props.onSitePanel">
       <Icon name="site" :size="13" />
       <span class="site-trigger-text">{{ props.bossSite }}</span>
