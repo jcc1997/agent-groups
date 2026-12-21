@@ -2,6 +2,7 @@ import { computed, ref, watch } from 'vue'
 import { retryAgent } from '../api/agents'
 import { approveAcceptance, rejectAcceptance } from '../api/acceptances'
 import { errorMessage } from '../api/client'
+import { uploadImages } from '../api/images'
 import { listRooms } from '../api/rooms'
 import type { ChatMessage } from '../api/types'
 import { getDraft, setDraft } from '../lib/drafts'
@@ -314,12 +315,20 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   }
 
   async function sendTo(targetRoomId: string, payload: ComposerPayload): Promise<string | null> {
-    if (!payload.text.trim()) return '消息不能为空。'
+    if (!payload.text.trim() && !payload.images.length) return '消息不能为空。'
     if (!targetRoomId) return '房间还没有准备好，稍后再试。'
+    // Upload first, then send only the pool references in the message data.
+    let images = undefined as Awaited<ReturnType<typeof uploadImages>>['images'] | undefined
+    if (payload.images.length) {
+      const uploaded = await uploadImages(payload.images)
+      if (uploaded.error) return uploaded.error
+      images = uploaded.images
+    }
     const mentions = mentionsFor(payload)
     return rooms.sendText(targetRoomId, payload.text, {
       mentions: mentions.length ? mentions : undefined,
       threadRootId: threadTarget.value?.id,
+      images,
     })
   }
 
@@ -709,9 +718,20 @@ export function useBossRoom() {
   async function send(payload: ComposerPayload): Promise<string | null> {
     const rid = bossRoomId.value
     if (!rid) return '老板房尚未准备好，稍后再试。'
+    if (!payload.text.trim() && !payload.images.length) return '消息不能为空。'
+    let images = undefined as Awaited<ReturnType<typeof uploadImages>>['images'] | undefined
+    if (payload.images.length) {
+      const uploaded = await uploadImages(payload.images)
+      if (uploaded.error) {
+        ui.toast(uploaded.error, 'error')
+        return uploaded.error
+      }
+      images = uploaded.images
+    }
     const mentions = mentionsFor(payload)
     const result = await rooms.sendText(rid, payload.text, {
       mentions: mentions.length ? mentions : undefined,
+      images,
     })
     if (result) ui.toast(`发送失败：${result}`, 'error')
     return result

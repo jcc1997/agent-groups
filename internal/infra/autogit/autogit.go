@@ -34,6 +34,7 @@ workspaces/
 /agents/
 tmp/
 cache/
+/images/
 .DS_Store
 `
 
@@ -343,16 +344,25 @@ func ensureGitignore(dir string) error {
 }
 
 // repairGitignore anchors a bare `agents/` (or `agents`) ignore line to `/agents/`
-// so nested knowledge/agents/** / projects/**/agents/** content stays tracked.
+// so nested knowledge/agents/** / projects/**/agents/** content stays tracked,
+// and ensures the Hub image pool (/images/) stays out of auto-git: the pool is
+// a binary content store keyed by the DB metadata, like hub.db itself.
 func repairGitignore(content string) string {
 	lines := strings.Split(content, "\n")
 	changed := false
+	hasImages := false
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
+		if trimmed == "images/" || trimmed == "/images/" {
+			hasImages = true
+		}
 		if trimmed == "agents/" || trimmed == "agents" {
 			lines[i] = "/agents/"
 			changed = true
 		}
+	}
+	if !hasImages {
+		return strings.TrimRight(strings.Join(lines, "\n"), "\n") + "\n/images/\n"
 	}
 	if !changed {
 		return content

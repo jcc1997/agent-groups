@@ -79,18 +79,20 @@ function updateDraft(value: string): void {
   draft.value = value
 }
 
-async function send(payload: ComposerPayload): Promise<void> {
-  if (!payload.text.trim()) return
+async function send(payload: ComposerPayload): Promise<string | null> {
+  if (!payload.text.trim() && !payload.images.length) return '消息不能为空。'
   sendError.value = ''
   const result = await Promise.resolve(props.onSend(payload))
   if (result) {
     sendError.value = `发送失败：${result}`
-    // Composer cleared the editor; restore the draft so retry keeps the text.
+    // The composer keeps the text/attachments on a failed send; restore the
+    // draft too so a remount (route switch) does not lose it.
     draft.value = payload.html || payload.text
-    return
+    return result
   }
   draft.value = ''
   scrollToBottom()
+  return null
 }
 
 watch(
@@ -188,6 +190,7 @@ watch(
         <Composer
           v-if="!stopped"
           placeholder="对 Secretary 说点什么…"
+          allow-images
           :model-value="draft"
           :on-update="updateDraft"
           :on-send="send"

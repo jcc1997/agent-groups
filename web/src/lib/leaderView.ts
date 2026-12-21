@@ -351,6 +351,7 @@ function baseMessageFields(chat: ChatMessage, ctx: MessageViewContext, all: Chat
     name,
     text: chat.kind === 'decision' ? '' : chat.text,
     html: chat.kind === 'decision' ? undefined : undefined,
+    images: chat.images,
     at: formatClock(chat.ts),
     card: cardOfMessage(chat, context),
     tokens: undefined,
@@ -375,6 +376,7 @@ function threadReplyOf(chat: ChatMessage, ctx: MessageViewContext): ThreadReply 
     role: from === 'boss' ? 'Boss' : from === 'secretary' ? 'Secretary' : undefined,
     seed: seedOfMessage(chat, ctx, from, nameOfMessage(chat, ctx, from)),
     text: chat.text,
+    images: chat.images,
     at: formatClock(chat.ts),
   }
 }
