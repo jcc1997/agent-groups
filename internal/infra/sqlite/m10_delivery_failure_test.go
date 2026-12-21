@@ -20,11 +20,11 @@ func TestDeliveryFailureClassAndRequeue(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	s := db.NewStore()
 	ctx := context.Background()
-	now := time.Now().UTC().Format(time.RFC3339)
+	createdAt := time.Now().UTC().Format(time.RFC3339)
 
 	row, err := s.InsertDeliveryWithSeq(ctx, shared.Delivery{
 		ID: "dlv-1", AgentID: "ag-1", RoomID: "room-1", MessageIDs: `["msg-1"]`,
-		RequestedMode: "followup", Status: shared.DeliveryPending, CreatedAt: now,
+		RequestedMode: "followup", Status: shared.DeliveryPending, CreatedAt: createdAt,
 	})
 	if err != nil || row.Seq != 1 {
 		t.Fatalf("insert = %+v err=%v, want seq 1", row, err)
@@ -43,7 +43,11 @@ func TestDeliveryFailureClassAndRequeue(t *testing.T) {
 	if got.Status != shared.DeliveryFailed || got.FailureClass != "abandoned" || got.LastError != "retry budget exhausted" {
 		t.Fatalf("failed row = %+v, want failed/abandoned with reason", got)
 	}
+	if got.RequeuedAt != "" {
+		t.Fatalf("failed row RequeuedAt = %q, want empty before requeue", got.RequeuedAt)
+	}
 
+	beforeRequeue := time.Now().UTC().Add(-time.Second)
 	ok, err := s.RequeueDelivery(ctx, "dlv-1")
 	if err != nil || !ok {
 		t.Fatalf("RequeueDelivery = %v err=%v, want true/nil", ok, err)
@@ -57,6 +61,13 @@ func TestDeliveryFailureClassAndRequeue(t *testing.T) {
 	}
 	if got.ID != "dlv-1" || got.Seq != 1 || got.MessageIDs != `["msg-1"]` {
 		t.Fatalf("requeue changed identity: %+v", got)
+	}
+	if got.CreatedAt != createdAt {
+		t.Fatalf("requeue changed createdAt: %q -> %q, want original preserved", createdAt, got.CreatedAt)
+	}
+	requeuedAt, err := time.Parse(time.RFC3339, got.RequeuedAt)
+	if err != nil || got.RequeuedAt == "" || requeuedAt.Before(beforeRequeue.Add(-time.Second)) {
+		t.Fatalf("requeued row RequeuedAt = %q err=%v, want now", got.RequeuedAt, err)
 	}
 
 	if ok, err := s.RequeueDelivery(ctx, "dlv-1"); err != nil || ok {

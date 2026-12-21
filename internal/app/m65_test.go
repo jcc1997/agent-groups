@@ -278,8 +278,13 @@ func TestM65AckLossSettledByLastAppliedSeq(t *testing.T) {
 	}
 	ids1, _ := json.Marshal([]string{page.Messages[0].ID})
 	ids2, _ := json.Marshal([]string{page.Messages[1].ID})
+	// row1 carries send-attempt evidence (attempts=1) even though it is back to
+	// pending after a failed wire attempt: it may have reached the node and lost
+	// its ack, so lastAppliedSeq settles it without re-sending. A requeued or
+	// never-attempted pending row (attempts=0, status pending) must NOT be
+	// settled from lastAppliedSeq; see the requeue replay test.
 	row1, err := env.store.InsertDeliveryWithSeq(ctx, shared.Delivery{ID: "dlv-loss-1", AgentID: agentID, RoomID: roomID,
-		MessageIDs: string(ids1), RequestedMode: "followup", Status: shared.DeliveryPending, CreatedAt: nowString()})
+		MessageIDs: string(ids1), RequestedMode: "followup", Status: shared.DeliveryPending, Attempts: 1, CreatedAt: nowString()})
 	if err != nil {
 		t.Fatalf("insert row1: %v", err)
 	}

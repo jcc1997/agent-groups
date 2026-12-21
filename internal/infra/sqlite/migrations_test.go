@@ -25,8 +25,8 @@ func TestOpenMigratesToLatest(t *testing.T) {
 	if got != LatestVersion {
 		t.Fatalf("user_version = %d, want %d", got, LatestVersion)
 	}
-	if LatestVersion != 10 {
-		t.Fatalf("LatestVersion = %d, want 10", LatestVersion)
+	if LatestVersion != 11 {
+		t.Fatalf("LatestVersion = %d, want 11", LatestVersion)
 	}
 
 	// 27 regular tables + kb_fts (virtual); exclude FTS shadow tables.
@@ -108,13 +108,17 @@ func TestV7SchemaColumnsAndIndexes(t *testing.T) {
 			t.Fatalf("audit_log missing column %q", c)
 		}
 	}
-	// M6.5 / schema v8: deliveries.seq; schema v10: failure_class (F2 I1).
+	// M6.5 / schema v8: deliveries.seq; schema v10: failure_class (F2 I1);
+	// schema v11: requeued_at (manual requeue budget epoch).
 	deliveries := columns("deliveries")
 	if !deliveries["seq"] {
 		t.Fatalf("deliveries missing column %q", "seq")
 	}
 	if !deliveries["failure_class"] {
 		t.Fatalf("deliveries missing column %q", "failure_class")
+	}
+	if !deliveries["requeued_at"] {
+		t.Fatalf("deliveries missing column %q", "requeued_at")
 	}
 	// M9 / schema v9: persona_templates.
 	personas := columns("persona_templates")

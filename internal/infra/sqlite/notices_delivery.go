@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"agent-groups/internal/domain/shared"
 )
@@ -98,7 +99,7 @@ func (c *conn) MarkNoticesDelivered(ctx context.Context, ids []string, delivered
 // ----- deliveries -----
 
 // deliveryColumns is shared by every delivery SELECT/scan (M6.5: includes seq).
-const deliveryColumns = `id, agent_id, room_id, thread_root_id, message_ids, requested_mode, applied_mode, degraded, status, attempts, last_error, created_at, seq, failure_class`
+const deliveryColumns = `id, agent_id, room_id, thread_root_id, message_ids, requested_mode, applied_mode, degraded, status, attempts, last_error, created_at, seq, failure_class, requeued_at`
 
 // deliveryReplayLimit bounds one ListDeliveriesForReplay page. Callers that
 // mark applied rows progress through a larger backlog on the next call.
@@ -179,10 +180,10 @@ func (c *conn) nextDeliverySeq(ctx context.Context, agentID string) (int64, erro
 
 func scanDelivery(row scanner) (shared.Delivery, error) {
 	var d shared.Delivery
-	var threadRoot, applied, lastErr, failureClass sql.NullString
+	var threadRoot, applied, lastErr, failureClass, requeuedAt sql.NullString
 	var degraded int
 	err := row.Scan(&d.ID, &d.AgentID, &d.RoomID, &threadRoot, &d.MessageIDs, &d.RequestedMode,
-		&applied, &degraded, &d.Status, &d.Attempts, &lastErr, &d.CreatedAt, &d.Seq, &failureClass)
+		&applied, &degraded, &d.Status, &d.Attempts, &lastErr, &d.CreatedAt, &d.Seq, &failureClass, &requeuedAt)
 	if err != nil {
 		return d, err
 	}
@@ -191,6 +192,7 @@ func scanDelivery(row scanner) (shared.Delivery, error) {
 	d.Degraded = degraded != 0
 	d.LastError = nullString(lastErr)
 	d.FailureClass = nullString(failureClass)
+	d.RequeuedAt = nullString(requeuedAt)
 	return d, nil
 }
 
@@ -223,10 +225,10 @@ func (c *conn) insertDelivery(ctx context.Context, d shared.Delivery, explicitSe
 			d.Seq = seq
 		}
 		if _, err := tx.exec(ctx,
-			`INSERT INTO deliveries (id, agent_id, room_id, thread_root_id, message_ids, requested_mode, applied_mode, degraded, status, attempts, last_error, created_at, seq, failure_class)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO deliveries (id, agent_id, room_id, thread_root_id, message_ids, requested_mode, applied_mode, degraded, status, attempts, last_error, created_at, seq, failure_class, requeued_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			d.ID, d.AgentID, d.RoomID, nullable(d.ThreadRootID), d.MessageIDs, d.RequestedMode,
-			nullable(d.AppliedMode), boolInt(d.Degraded), d.Status, d.Attempts, nullable(d.LastError), d.CreatedAt, d.Seq, nullable(d.FailureClass)); err != nil {
+			nullable(d.AppliedMode), boolInt(d.Degraded), d.Status, d.Attempts, nullable(d.LastError), d.CreatedAt, d.Seq, nullable(d.FailureClass), nullable(d.RequeuedAt)); err != nil {
 			return fmt.Errorf("insert delivery %q: %w", d.ID, err)
 		}
 		out = d
@@ -296,9 +298,10 @@ func (c *conn) GetDelivery(ctx context.Context, id string) (shared.Delivery, boo
 // fresh retry budget by resetting attempts, failure class and last error.
 // Returns false when the row is not failed any more (raced with another actor).
 func (c *conn) RequeueDelivery(ctx context.Context, id string) (bool, error) {
+	requeuedAt := time.Now().UTC().Format(time.RFC3339)
 	res, err := c.exec(ctx,
-		`UPDATE deliveries SET status = 'pending', applied_mode = NULL, failure_class = NULL, attempts = 0, last_error = NULL
-		 WHERE id = ? AND status = 'failed'`, id)
+		`UPDATE deliveries SET status = 'pending', applied_mode = NULL, failure_class = NULL, attempts = 0, last_error = NULL, requeued_at = ?
+		 WHERE id = ? AND status = 'failed'`, requeuedAt, id)
 	if err != nil {
 		return false, err
 	}

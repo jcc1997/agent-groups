@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 
@@ -370,6 +371,21 @@ func (a *App) cancelStaleSiteDeliveries(ctx context.Context, agentID, currentRoo
 	}
 }
 
+// deliveryRowHasSendAttempt reports whether a replay row carries evidence that
+// the Hub actually attempted to send it (attempts counted after a failed wire
+// attempt, or status dispatched left by a pre-send crash / lost ack). Only
+// such rows may be settled applied from lastAppliedSeq.
+func deliveryRowHasSendAttempt(row shared.Delivery) bool {
+	if row.Attempts > 0 {
+		return true
+	}
+	switch row.Status {
+	case shared.DeliveryDispatched, "sent":
+		return true
+	}
+	return false
+}
+
 // ----- replay -----
 
 // processReplayRowLocked handles one pending/dispatched delivery row in seq
@@ -381,10 +397,20 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 	ids := parseDeliveryMessageIDs(row.MessageIDs)
 	msgs, missing := a.loadDeliveryMessages(ctx, ids)
 
-	// 1) ack lost / already applied on the node: settle without re-sending.
+	// 1) ack lost / already applied on the node: settle without re-sending,
+	//    but ONLY when this row carries real send-attempt evidence (attempts or
+	//    ever-dispatched). A requeued/never-attempted row whose seq is already
+	//    at/below the node checkpoint cannot be settled (it was never actually
+	//    delivered) nor sent (the Node dedupes it and fake-ACKs) — dead-letter
+	//    it with the reason instead of fabricating an applied row.
 	if row.Seq > 0 && row.Seq <= lastApplied {
-		a.settleAppliedDelivery(ctx, row, msgs)
-		return replayApplied
+		if deliveryRowHasSendAttempt(row) {
+			a.settleAppliedDelivery(ctx, row, msgs)
+			return replayApplied
+		}
+		reason := fmt.Sprintf("requeued/unattempted delivery seq %d <= node lastAppliedSeq %d; refusing false applied without a send attempt (resend as a new message)", row.Seq, lastApplied)
+		a.failDeliveryRow(ctx, row, deliveryFailureAbandoned, reason, true)
+		return replayFailed
 	}
 
 	// 2) system reminders have no message rows to rebuild text from.

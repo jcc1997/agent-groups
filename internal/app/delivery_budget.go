@@ -78,15 +78,36 @@ func (a *App) deliveryBudgetExhausted(row shared.Delivery, now time.Time) (bool,
 		return true, fmt.Sprintf("retry budget exhausted: attempts=%d >= %d (class %s, last error %q)",
 			row.Attempts, maxAttempts, class, row.LastError)
 	}
-	if maxAge > 0 && row.CreatedAt != "" {
-		if created, err := time.Parse(time.RFC3339, row.CreatedAt); err == nil {
-			if age := now.Sub(created); age >= maxAge {
+	if maxAge > 0 {
+		if anchor, ok := deliveryBudgetAnchor(row); ok {
+			if age := now.Sub(anchor); age >= maxAge {
 				return true, fmt.Sprintf("retry budget exhausted: age=%s >= %s (class %s, attempts=%d, last error %q)",
 					age.Round(time.Second), maxAge, class, row.Attempts, row.LastError)
 			}
 		}
 	}
 	return false, ""
+}
+
+// deliveryBudgetAnchor returns the start of the age-based retry budget:
+// max(created_at, requeued_at). Manual requeue grants a fresh bounded budget
+// while preserving the original created_at; rows never requeued (NULL/empty
+// requeued_at) keep using created_at.
+func deliveryBudgetAnchor(row shared.Delivery) (time.Time, bool) {
+	var anchor time.Time
+	if raw := strings.TrimSpace(row.RequeuedAt); raw != "" {
+		if t, err := time.Parse(time.RFC3339, raw); err == nil {
+			anchor = t
+		}
+	}
+	if raw := strings.TrimSpace(row.CreatedAt); raw != "" {
+		if t, err := time.Parse(time.RFC3339, raw); err == nil {
+			if anchor.IsZero() || t.After(anchor) {
+				anchor = t
+			}
+		}
+	}
+	return anchor, !anchor.IsZero()
 }
 
 // deadLetterExpiredPending dead-letters budget-exhausted rows for agentID
