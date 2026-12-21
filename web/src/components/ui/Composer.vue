@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { useFileDialog } from '@vueuse/core'
 import Icon from '../Icon.vue'
+import { IMAGE_LIMITS, validateImageFile } from '../../api/images'
 import type { ComposerPayload, ComposerToken } from '../../types'
 import {
   boardReferenceId,
@@ -18,7 +19,12 @@ import ComposerCandidates from './ComposerCandidates.vue'
 const props = defineProps<{
   modelValue: string
   onUpdate: (value: string) => void
-  onSend: (payload: ComposerPayload) => void
+  /**
+   * Return a non-empty string (or false) to signal a failed send: the composer
+   * then keeps the text and attachments so the user can retry without redoing
+   * the upload. An async result is awaited.
+   */
+  onSend: (payload: ComposerPayload) => void | string | null | boolean | Promise<void | string | null | boolean>
   placeholder?: string
   sendLabel?: string
   replyTo?: { name: string; excerpt: string; onCancel: () => void }
@@ -27,14 +33,25 @@ const props = defineProps<{
   skillIds?: string[]
   /** Real shared skill repository rows (from stores/skills) — drives the `/` and `/skill` candidates. */
   skillOptions?: { id: string; name?: string; description?: string; enabled?: boolean }[]
-  /** Images have no backend contract yet; hidden by default (no fake uploads). */
+  /** Show the image attach/paste/drop entry (the send path must upload the files). */
   allowImages?: boolean
   tokenRequest?: { token: ComposerToken; nonce: number }
 }>()
 
+interface ComposerAttachment {
+  key: string
+  file: File
+  previewUrl: string
+  error?: string
+}
+
 const editor = ref<HTMLElement | null>(null)
 const composerBox = ref<HTMLElement | null>(null)
-const images = ref<string[]>([])
+const attachments = ref<ComposerAttachment[]>([])
+const attachmentError = ref('')
+const dragging = ref(false)
+const busy = ref(false)
+let attachmentSeq = 0
 const trigger = ref<ComposerTriggerState | null>(null)
 /** Escape / outside click hides the popover without erasing the typed text. */
 const dismissed = ref(false)
@@ -47,7 +64,10 @@ const { open: openFileDialog, onChange: onFileDialogChange } = useFileDialog({
 })
 
 const hasText = computed(() => props.modelValue.replace(/<[^>]*>/g, '').trim().length > 0)
-const canSend = computed(() => hasText.value || images.value.length > 0)
+const validAttachments = computed(() => attachments.value.filter((item) => !item.error))
+const canSend = computed(
+  () => !busy.value && (hasText.value || validAttachments.value.length > 0),
+)
 
 const skillCandidates = computed<ComposerCandidate[]>(() => {
   if (trigger.value?.kind !== 'skill') return []
@@ -127,18 +147,33 @@ function sync() {
   props.onUpdate(editor.value?.innerHTML ?? '')
   updateTrigger()
 }
-function send() {
+async function send(): Promise<void> {
   if (!canSend.value) return
   const tokens = readTokens(editor.value)
-  props.onSend({
+  const payload: ComposerPayload = {
     html: editor.value?.innerHTML ?? '',
     text: editor.value?.innerText ?? '',
-    images: [...images.value],
+    images: validAttachments.value.map((item) => item.file),
     tokens,
     mentions: tokens.filter((token) => token.type === 'mention').map((token) => token.id),
-  })
+  }
+  busy.value = true
+  let result: void | string | null | boolean
+  try {
+    result = await props.onSend(payload)
+  } catch {
+    // A consumer that throws still gets the retry-friendly behaviour: keep
+    // the text/attachments instead of losing them to an unhandled rejection.
+    attachmentError.value = '发送失败，请重试。'
+    return
+  } finally {
+    busy.value = false
+  }
+  // Failed send: keep the text and attachments so retry does not redo the upload.
+  if (typeof result === 'string' && result) return
+  if (result === false) return
+  clearAttachments()
   if (editor.value) editor.value.innerHTML = ''
-  images.value = []
   trigger.value = null
   dismissed.value = false
   activeIndex.value = 0
@@ -188,26 +223,49 @@ function onKeydown(event: KeyboardEvent) {
   }
   if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault()
-    send()
+    void send()
   }
 }
 function pickFiles() {
   if (!props.allowImages) return
   openFileDialog()
 }
-function addFiles(files: FileList | null) {
-  if (!files) return
+function addFiles(files: FileList | File[] | null | undefined) {
+  if (!files || !props.allowImages) return
+  attachmentError.value = ''
   for (const file of Array.from(files)) {
-    if (!file.type.startsWith('image/')) continue
-    images.value.push(URL.createObjectURL(file))
+    if (attachments.value.length >= IMAGE_LIMITS.maxPerMessage) {
+      attachmentError.value = `一条消息最多 ${IMAGE_LIMITS.maxPerMessage} 张图片。`
+      break
+    }
+    const error = validateImageFile(file)
+    attachments.value.push({
+      key: `att_${++attachmentSeq}`,
+      file,
+      previewUrl: previewFor(file),
+      error: error ?? undefined,
+    })
   }
 }
 onFileDialogChange((files) => {
   addFiles(files)
 })
+function clipboardFiles(event: ClipboardEvent): File[] {
+  const clipboard = event.clipboardData
+  if (!clipboard) return []
+  if (clipboard.files?.length) return Array.from(clipboard.files)
+  // Some browsers expose pasted images only as DataTransfer items.
+  const items = clipboard.items ? Array.from(clipboard.items) : []
+  return items
+    .filter((item) => item.kind === 'file')
+    .map((item) => item.getAsFile())
+    .filter((file): file is File => Boolean(file))
+}
 function onPaste(event: ClipboardEvent) {
-  const files = event.clipboardData?.files
-  if (files?.length) {
+  const files = clipboardFiles(event)
+  if (files.length) {
+    // Without the image entry, leave the paste to the browser.
+    if (!props.allowImages) return
     event.preventDefault()
     addFiles(files)
     return
@@ -222,9 +280,49 @@ function onPaste(event: ClipboardEvent) {
   event.preventDefault()
   insertToken(token)
 }
-function removeImage(index: number) {
-  const [src] = images.value.splice(index, 1)
-  if (src) URL.revokeObjectURL(src)
+function previewFor(file: File): string {
+  if (!file.type.startsWith('image/') || typeof URL.createObjectURL !== 'function') return ''
+  // Some test/SSR environments expose createObjectURL but cannot read a Blob.
+  try {
+    return URL.createObjectURL(file)
+  } catch {
+    return ''
+  }
+}
+function revokePreview(url: string): void {
+  if (!url || typeof URL.revokeObjectURL !== 'function') return
+  try {
+    URL.revokeObjectURL(url)
+  } catch {
+    // The preview was never a real object URL in this environment.
+  }
+}
+function removeAttachment(index: number) {
+  const [removed] = attachments.value.splice(index, 1)
+  if (removed?.previewUrl) revokePreview(removed.previewUrl)
+  if (!attachments.value.length) attachmentError.value = ''
+}
+function clearAttachments() {
+  for (const attachment of attachments.value) revokePreview(attachment.previewUrl)
+  attachments.value = []
+  attachmentError.value = ''
+}
+function onDragOver(event: DragEvent) {
+  if (!props.allowImages) return
+  event.preventDefault()
+  dragging.value = true
+}
+function onDragLeave(event: DragEvent) {
+  if (!props.allowImages) return
+  const related = event.relatedTarget as Node | null
+  if (related && composerBox.value?.contains(related)) return
+  dragging.value = false
+}
+function onDrop(event: DragEvent) {
+  if (!props.allowImages) return
+  event.preventDefault()
+  dragging.value = false
+  addFiles(event.dataTransfer?.files ?? null)
 }
 function onDocumentPointerDown(event: PointerEvent) {
   if (!popoverOpen.value) return
@@ -236,9 +334,11 @@ function onDocumentPointerDown(event: PointerEvent) {
   dismissed.value = true
 }
 onBeforeUnmount(() => {
-  for (const src of images.value) URL.revokeObjectURL(src)
+  clearAttachments()
   document.removeEventListener('pointerdown', onDocumentPointerDown)
 })
+
+defineExpose({ addFiles })
 
 function focusEditorAtEnd() {
   if (!editor.value) return
@@ -286,20 +386,54 @@ watch(
 
 <template>
   <div class="ui-composer composer">
-    <div ref="composerBox" class="composer-box">
+    <div
+      ref="composerBox"
+      class="composer-box"
+      :class="{ 'is-dragging': dragging }"
+      @dragover="onDragOver"
+      @dragleave="onDragLeave"
+      @drop="onDrop"
+    >
       <div v-if="props.replyTo" class="composer-reply-chip">
         <span class="composer-reply-label">回复 Thread</span>
         <span class="composer-reply-quote">“{{ props.replyTo.excerpt }}”</span>
         <button type="button" aria-label="取消线程回复" @click="props.replyTo.onCancel">×</button>
       </div>
-      <div v-if="images.length" class="composer-attachments">
-        <div v-for="(src, index) in images" :key="src" class="composer-attachment">
-          <img :src="src" alt="附件图片" />
-          <button type="button" aria-label="移除图片" @click="removeImage(index)">×</button>
+      <div v-if="attachments.length" class="composer-attachments" data-testid="composer-attachments">
+        <div
+          v-for="(attachment, index) in attachments"
+          :key="attachment.key"
+          class="composer-attachment"
+          :class="{ 'has-error': attachment.error }"
+          data-testid="composer-attachment"
+        >
+          <img v-if="attachment.previewUrl" :src="attachment.previewUrl" :alt="attachment.file.name || '附件图片'" />
+          <span v-else class="composer-attachment-name">{{ attachment.file.name || '文件' }}</span>
+          <button
+            type="button"
+            aria-label="移除图片"
+            data-testid="composer-attachment-remove"
+            @click="removeAttachment(index)"
+          >×</button>
+          <span
+            v-if="attachment.error"
+            class="composer-attachment-error"
+            data-testid="composer-attachment-error"
+          >{{ attachment.error }}</span>
         </div>
       </div>
+      <p v-if="attachmentError" class="composer-attachment-error" role="alert" data-testid="composer-error">
+        {{ attachmentError }}
+      </p>
       <div class="composer-input-row">
-        <button v-if="props.allowImages" class="composer-attach" type="button" aria-label="添加图片" @click="pickFiles">
+        <button
+          v-if="props.allowImages"
+          class="composer-attach"
+          type="button"
+          aria-label="添加图片"
+          data-testid="composer-attach"
+          @click="pickFiles"
+        >
           <Icon name="plus" :size="17" />
         </button>
         <div

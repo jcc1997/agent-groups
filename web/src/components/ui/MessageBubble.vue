@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
+import type { ChatImage } from '../../lib/chatImages'
 import type { ThreadReply } from '../../types'
 import Avatar from './Avatar.vue'
 import Icon from '../Icon.vue'
+import MessageImages from './MessageImages.vue'
 import MessageThread from './MessageThread.vue'
 
 const props = defineProps<{
@@ -10,7 +12,7 @@ const props = defineProps<{
   seed?: string | number
   text: string
   html?: string
-  images?: string[]
+  images?: ChatImage[]
   role?: string
   tone?: 'leader' | 'boss' | 'secretary'
   at?: string
@@ -107,10 +109,8 @@ onBeforeUnmount(() => {
         <span>{{ props.name }}</span><span v-if="props.role">{{ props.role }}</span><span v-if="props.at" class="msg-time">{{ props.at }}</span>
       </div>
       <div v-if="props.html" class="msg-text-rich" v-html="props.html"></div>
-      <div v-else class="msg-text">{{ props.text }}</div>
-      <div v-if="props.images?.length" class="msg-images">
-        <img v-for="src in props.images" :key="src" :src="src" alt="附件图片" />
-      </div>
+      <div v-else-if="props.text" class="msg-text">{{ props.text }}</div>
+      <MessageImages v-if="props.images?.length" :images="props.images" />
       <slot />
       <button
         v-if="props.replies?.length"

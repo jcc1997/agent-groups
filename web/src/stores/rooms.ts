@@ -16,6 +16,7 @@ import {
 import { errorMessage, newClientRequestId } from '../api/client'
 import { asRecord, pick, pickString } from '../api/normalize'
 import type { ChatMessage, Message, Room } from '../api/types'
+import type { ChatImage } from '../lib/chatImages'
 import { decisionsForRoom } from '../lib/cards'
 
 function sortMessages(list: ChatMessage[]): void {
@@ -261,11 +262,14 @@ export const useRoomsStore = defineStore('rooms', () => {
   async function sendText(
     roomId: string,
     text: string,
-    options: { mentions?: string[]; threadRootId?: string } = {},
+    options: { mentions?: string[]; threadRootId?: string; images?: ChatImage[] } = {},
   ): Promise<string | null> {
     const trimmed = text.trim()
-    if (!trimmed) return null
+    // Messages store references only: id + url (the hub re-validates the url).
+    const images: ChatImage[] = (options.images ?? []).map((image) => ({ id: image.id, url: image.url }))
+    if (!trimmed && !images.length) return null
     const clientRequestId = newClientRequestId()
+    const data = images.length ? { images } : {}
     const optimistic: ChatMessage = {
       id: `local_${clientRequestId}`,
       seq: 0,
@@ -274,7 +278,8 @@ export const useRoomsStore = defineStore('rooms', () => {
       authorKind: 'boss',
       kind: 'text',
       text: trimmed,
-      data: {},
+      data,
+      images: images.length ? images : undefined,
       mentions: options.mentions?.length ? options.mentions : undefined,
       threadRootId: options.threadRootId,
       ts: new Date().toISOString(),
@@ -286,6 +291,7 @@ export const useRoomsStore = defineStore('rooms', () => {
       const message = await apiSendMessage(roomId, {
         kind: 'text',
         text: trimmed,
+        data: images.length ? data : undefined,
         mentions: options.mentions,
         threadRootId: options.threadRootId,
         clientRequestId,
@@ -365,7 +371,13 @@ export const useRoomsStore = defineStore('rooms', () => {
       return
     }
     if (message) {
-      list.splice(index, 1, { ...message, clientRequestId: message.clientRequestId ?? clientRequestId })
+      // Keep the locally known image references if the echo omits them.
+      const local = list[index]
+      list.splice(index, 1, {
+        ...message,
+        images: message.images ?? local?.images,
+        clientRequestId: message.clientRequestId ?? clientRequestId,
+      })
       sortMessages(list)
       noteLatestSeq(roomId, message.seq)
       // A room-level send advances the boss cursor server-side: the entry is
