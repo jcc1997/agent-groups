@@ -1,6 +1,6 @@
-# Agent Groups 项目运行手册（v3.2）
+# Agent Groups 项目运行手册（v3.3）
 
-2026-12-21 · 项目负责人制定 · canonical v3.2（仓库唯一规范源）· 适用于日常需求、缺陷、自举和工程整改
+2026-12-21 · 项目负责人 Mellow Lucy 修订 · canonical v3.3（仓库唯一规范源）· 适用于日常需求、缺陷、自举和工程整改
 
 > **真源与同步**：本文件是 Agent Groups Playbook 的唯一规范源；合并了仓库试行版 1 与 Hub 项目知识 Playbook v2.4（2026-12-19）的全部规则。Hub 项目知识 `playbook.md` 由 `go run ./scripts/livecheck playbook-payload` 生成（正文 + source_commit/sha256 provenance），**不要手工改线上**；漂移校验 `go run ./scripts/livecheck check`（见 [guide/live-sync.md](../guide/live-sync.md)）。
 
@@ -80,7 +80,7 @@ Hub 需求保存目标、边界、决策、状态和验收结论。先查重，�
 ### 交接、验收与 PR 门禁（2026-12-18 补）
 
 - **Handback 必达 Leader**：**Hub m14fix8 起** office 中由 niuma 成员发出的消息（含 `mentions=[]` 的 Handback）由 Hub 可靠投递给该 office 的 Leader 并唤醒（不受 Leader 当前 site 影响；不改 site、不新增成员/角色；合批/去重/seq/ACK/replay 沿用）。**不再需要 `@Leader` 兜底**；`@Leader` 可保留为提醒，但不是送达前提。未 flush 批次遇 site 变化不丢；仅旧 site 消息及该批次 `system`/notice 标记沿用旧 `dropAgent` 语义丢弃（pending notices 仍由投递刷新从 DB 重载）。archived/stopped leader 仍由终态路径失败（`agent is archived/stopped`，无发送/唤醒），不改变角色边界。若 Leader idle 仍长时间无投递/唤醒，按事故核对 delivery 与节点通知，不要假设 Handback 没发。
-- **验收前必须有 PR + 同 SHA 证据**：`acceptance_submit` 前必须已 push 远端分支并开 PR（PR 链接写进 task/验收证据），并在**确切的同一个提交 SHA** 上给出适用检查结果：`make check`（G3 起已含 web `pnpm test:unit`/`pnpm typecheck`）、UI/流程 `make e2e`、发布候选 `make verify`。只交本地分支、未 push、无 PR 或“未验证”不得提交验收；缺一项先补齐。Boss 若明确豁免，必须记录原因/范围；不得默认绕过。Hub 的 `acceptance_submit` 硬校验落地前，Leader 按本段自查、复核人核对后再交。
+- **验收前必须有 PR + 同 SHA 证据**：`acceptance_submit` 前必须已 push 远端分支并开 PR（PR 链接写进 task/验收证据），**且 PR 必须无冲突（mergeable / mergeStateStatus clean）**；有 conflict 先解决、rebase 到最新 main 并重跑受影响检查，再提交验收。并在**确切的同一个提交 SHA** 上给出适用检查结果：`make check`（G3 起已含 web `pnpm test:unit`/`pnpm typecheck`）、UI/流程 `make e2e`、发布候选 `make verify`。只交本地分支、未 push、无 PR、有 conflict 或“未验证”不得提交验收；缺一项先补齐。Boss 若明确豁免，必须记录原因/范围；不得默认绕过。Hub 的 `acceptance_submit` 硬校验落地前，Leader 按本段自查、复核人核对后再交。
 - **验收后自动收尾**：需求 `accepted` 后负责 Leader 不等 Boss 催，自动完成 rebase 最新 main → 重跑受影响检查 → 合并 PR → 汇报合并 SHA/部署需求；需部署时按第 7 节取得 Boss 授权。验收通过只代表代码/证据通过，不等于生产已上线。合并前若 main 有他人未合改动，先确认冲突风险。
 - **验收入口（2026-12-19 晚 H4 后）**：Boss 在 `/acceptances`「待验收」列表直接通过/打回/标记替代（`POST /api/v1/acceptances/{id}/approve|reject|supersede`）；Leader 页面是单一 Leader 房间，不再有 `Leader 房间 / 验收` tabs 或验收房入口；旧 `/leaders/<leaderId>/acceptance`（含 `?room=`）与 `/rooms/acceptance/:id` 重定向到 Leader 直聊。验收责任/证据标准、验收记录与审计不变；历史验收房只作记录，不再有 UI 入口。
 
@@ -250,6 +250,7 @@ Rollup   按任务：任务/需求（状态：完成/已合并/已部署/进行�
 
 ### 版本记录
 
+- **v3.3（2026-12-21，Boss 裁决）**：明确 PR 验收前置条件——PR 必须无 conflict（mergeable/clean），有冲突先解决、rebase 最新 main 并重跑受影响检查，再提交验收；只改流程门禁表述，不改产品行为。
 - **v3.2（2026-12-21，Able Mason 同步 Boss 指示）**：新增「验收卡内容与验收环境」一节——验收卡内容 = 对应需求（可多个，Hub 功能 `req_20261221T070639_b9538eaf`）+ 功能简述 + PR/验收环境链接 + showcase 步骤；验收环境按需求准备初始数据与真实 runtime 作为 showcase（`req_20261221T070418_4abac233`）；验收卡应发在 leader 对话流、`/acceptances` 仅作待办 inbox（`req_20261221T070009_cc70193d`）；通过后系统以 Boss 身份在 leader 房间发结果卡（`req_20261221T064840_36e445f8`）。同步项目知识 `acceptance/card-convention.md`。
 - **v3.1（2026-12-20，G3 同步）**：只同步已变化的验证事实、不改规则——G3 本地验证入口落地，`make check` 纳入 web `pnpm test:unit`，新增 `make verify`（check → contract → race → distributed → e2e）与 [ci.md](ci.md)；更新 §3/§5/§7 中“check 不含 test:unit / G3 未落地 / 仍只有 make check 人工门禁”的表述。G1 自动 CI、发布工作流接入与远端 required checks 仍待做；`test-distributed` F4 漂移（LEAD-20261220-10）已修复。
 - **v3.0（2026-12-19，review 修订）**：仓库为唯一规范源。合并 Hub 项目知识 Playbook v2.4 的全部规范规则（真源与追踪、开工认领/风险分级、每个 PR 最低证据、合并顺序与回退、测试层次表、新节点 checklist、Runtime 与节点能力约定含 macOS 钥匙串、平台技能自动发布、验收两层、Playbook 维护），并按 prompt-v8 对齐 ack-first（leader+niuma）/no_reply 边界/working-thinking 指示/Rollup 默认按任务逐项状态；v2.4 的 follow-ups / SSE 事故追踪以“非规范”附录保留；分支统一为 `req/<需求ID>-<slug>`。线上 `playbook.md` 由 `scripts/livecheck playbook-payload` 生成（带 source_commit/sha256 provenance），不再手工维护。
