@@ -110,6 +110,23 @@ describe('Composer.vue (user input and keyboard interaction)', () => {
     await wrapper.get('[data-testid="chat-composer"]').trigger('keydown', { key: 'Enter' })
     expect(onSend).not.toHaveBeenCalled()
   })
+
+  it('keeps internal line breaks in a multiline draft and sends it', async () => {
+    const onUpdate = vi.fn()
+    const onSend = vi.fn()
+    const wrapper = mount(Composer, { props: { modelValue: '', onUpdate, onSend } })
+    const input = wrapper.get<HTMLTextAreaElement>('[data-testid="chat-composer"]')
+
+    await input.setValue('第一行\n第二行')
+    expect(onUpdate).toHaveBeenLastCalledWith('第一行\n第二行')
+
+    // The parent feeds the multiline draft back through v-model.
+    await wrapper.setProps({ modelValue: '第一行\n第二行' })
+    expect(wrapper.get<HTMLButtonElement>('[data-testid="chat-send"]').element.disabled).toBe(false)
+
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(onSend).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('Tabs.vue (click callback and rendered selection)', () => {
