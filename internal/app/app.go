@@ -154,6 +154,12 @@ type App struct {
 	nodeEvidenceMu sync.Mutex
 	nodeEvidence   map[string]*nodeEvidence
 
+	// P1-C read-only channel-health projection bookkeeping: first time each
+	// agent entered its current abnormal health state (in-memory only, updated
+	// when the projection is computed; never persisted).
+	healthMu    sync.Mutex
+	healthSince map[string]healthSinceState
+
 	// M6.3 node execution: enabled when Deps.Runtime is nil. broker implements
 	// runtime.Port over the node WebSocket; localNodeID is the auto-started
 	// local node used as the default placement target.
@@ -247,6 +253,7 @@ func New(d Deps) *App {
 		inflight:         map[string]map[string]bool{},
 		nodeConns:        map[string]NodeConnection{},
 		nodeEvidence:     map[string]*nodeEvidence{},
+		healthSince:      map[string]healthSinceState{},
 		turns:            map[string]*turnState{},
 		working:          map[string]workingState{},
 		e2eFakeRuntime:   os.Getenv("AG_E2E_FAKE_RUNTIME") == "1",

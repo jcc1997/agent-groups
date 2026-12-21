@@ -199,6 +199,25 @@ const AcceptanceStaleAfterHours = 24
 const BossMemberID = "boss"
 
 // Agent is a leader or niuma (D4 agents).
+// ChannelHealth is the read-only projection of an agent's bidirectional
+// channel health (P1, design §4): Hub→agent outbound and agent→Hub inbound are
+// derived in memory from node heartbeat digest / pong / connection evidence
+// and the agent's DB status. Never persisted.
+type ChannelHealth struct {
+	// Inbound/Outbound: ok | degraded | down | unknown.
+	Inbound  string `json:"inbound"`
+	Outbound string `json:"outbound"`
+	// Overall: normal | degraded | inbound_down | outbound_down | both_down | unknown.
+	Overall string `json:"overall"`
+	// Reason is the dominant cause for an abnormal/degraded/unknown state.
+	Reason string `json:"reason,omitempty"`
+	// Since is when the current abnormal state was first observed (in-memory).
+	Since string `json:"since,omitempty"`
+	// LastInboundAt/LastOutboundAt are the latest positive evidence times.
+	LastInboundAt  string `json:"lastInboundAt,omitempty"`
+	LastOutboundAt string `json:"lastOutboundAt,omitempty"`
+}
+
 type Agent struct {
 	ID        string `json:"id"`
 	Role      string `json:"role"`
@@ -222,6 +241,9 @@ type Agent struct {
 	SessionState string `json:"sessionState,omitempty"`
 	NodeStatus   string `json:"nodeStatus,omitempty"`
 	NodeName     string `json:"nodeName,omitempty"`
+	// Health is the P1 read-only bidirectional channel health projection
+	// (node mode only; absent for in-process runtimes and terminal agents).
+	Health *ChannelHealth `json:"health,omitempty"`
 	// RoomID is filled by list/detail APIs (leader: direct room; niuma: team room).
 	RoomID string `json:"roomId,omitempty"`
 	// CurrentRoomID/CurrentRoom are the agent's site projection (M7).

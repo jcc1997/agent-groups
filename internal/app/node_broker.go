@@ -59,6 +59,10 @@ type nodeAgentProjection struct {
 	RuntimeVersion string
 	LastAppliedSeq int64
 	NodeID         string
+	// LastAckedAt is the receive time of the last successful node.ack for a
+	// non-tool-output command (P1-C outbound positive-evidence timestamp;
+	// in-memory only, never persisted).
+	LastAckedAt time.Time
 }
 
 // nodeBroker is the Hub-side executor adapter for ag-node (implements
@@ -835,6 +839,7 @@ func (b *nodeBroker) applyAckCommandLocked(agentID, nodeID string, ack nodewire.
 	if ack.ErrorCode != "" || ack.Error != "" {
 		return
 	}
+	ackedAt := time.Now().UTC()
 	state := strings.TrimSpace(ack.ProcessState)
 	if state == "" {
 		switch frameType {
@@ -860,6 +865,8 @@ func (b *nodeBroker) applyAckCommandLocked(agentID, nodeID string, ack nodewire.
 		if ack.Seq > p.LastAppliedSeq {
 			p.LastAppliedSeq = ack.Seq
 		}
+		// P1-C: successful command ack is outbound positive evidence.
+		p.LastAckedAt = ackedAt
 	})
 }
 
@@ -1030,6 +1037,9 @@ func (a *App) decorateRuntimeProjection(ctx context.Context, agent *shared.Agent
 			agent.NodeName = dn.Name
 		}
 	}
+	// P1-C read-only bidirectional channel health projection (in-memory derived
+	// from node evidence + broker projection + DB status; never persisted).
+	agent.Health = a.ChannelHealthForAgent(*agent, time.Now().UTC())
 }
 
 // deriveSessionState maps (node process state, known session id) to the M6.4
