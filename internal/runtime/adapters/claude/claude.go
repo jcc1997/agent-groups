@@ -285,6 +285,15 @@ func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Wr
 	if a.finished {
 		return a.exitErr()
 	}
+	a.emitReadyFrame()
+	a.run(ctx, stdin)
+	return a.exitErr()
+}
+
+// emitReadyFrame announces the current session/state to the supervisor. It is
+// emitted once from Run, and again if a resume failure is only discovered after
+// the first ready frame (handleProcExit), so the hub learns the fresh session.
+func (a *Adapter) emitReadyFrame() {
 	a.emit.Ready(adapterutil.ReadyFrame{
 		Runtime:        Name,
 		SessionID:      a.sessionID,
@@ -293,8 +302,38 @@ func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Wr
 		Provider:       a.cfg.Provider,
 		RuntimeVersion: a.claudeVersion(),
 	})
-	a.run(ctx, stdin)
-	return a.exitErr()
+}
+
+// resumeFreshFallback recovers when a resume failure is only discovered after
+// the resume startup grace already expired (the first ready frame claimed the
+// resumed session): rotate to a fresh session under a new id, replace the
+// process and re-announce ready. The supervisor's ready handling is idempotent,
+// so a second ready updates the session instead of being an error. Returns true
+// when the failure was handled (caller must not fatal).
+func (a *Adapter) resumeFreshFallback(ctx context.Context, detail string) bool {
+	if !a.didResume || a.resumeFallbackTried {
+		return false
+	}
+	a.resumeFallbackTried = true
+	freshID, idErr := newUUID()
+	if idErr != nil {
+		a.fatalExit(ctx, "RESUME_FAILED", "fresh session id: "+idErr.Error())
+		return true
+	}
+	a.logf("resume failed (%s); retrying with fresh session %s", detail, freshID)
+	a.sessionID = freshID
+	a.didResume = false
+	a.persisted = false
+	a.resumeNext = false
+	if a.proc != nil {
+		a.dropCurrentProc()
+	}
+	if err := a.spawn(); err != nil {
+		a.fatalExit(ctx, "RUNTIME_UNAVAILABLE", err.Error())
+		return true
+	}
+	a.emitReadyFrame()
+	return true
 }
 
 func (a *Adapter) exitErr() error {
@@ -953,6 +992,9 @@ func (a *Adapter) handleClaudeResult(ctx context.Context, ev *claudeEvent) {
 		// failure arrives as a stray result when no turn exists, and must not be
 		// downgraded to a generic RUNTIME_EXITED.
 		if isMissingSession(message) {
+			if a.resumeFreshFallback(ctx, message) {
+				return
+			}
 			a.fatalExit(ctx, "RESUME_FAILED", "configured sessionId cannot be resumed: "+message)
 			return
 		}
@@ -1083,6 +1125,9 @@ func (a *Adapter) handleProcExit(ctx context.Context, ev procExitEvent) {
 		a.logf("claude exited after finishing the turn; will respawn on next send")
 	default:
 		if isMissingSession(detail) {
+			if a.resumeFreshFallback(ctx, detail) {
+				return
+			}
 			a.fatalExit(ctx, "RESUME_FAILED", "configured sessionId cannot be resumed: "+detail)
 			return
 		}
