@@ -165,10 +165,9 @@ export class SseConnection {
       }
       throw new Error('events stream ended')
     } catch (cause) {
-      if (this.stopped || controller.signal.aborted) {
-        this.onState('idle', 0)
-        return
-      }
+      // stop() already published idle. A late abort must not overwrite
+      // the offline state or a newer connection's status.
+      if (this.stopped || controller.signal.aborted) return
       const detail = cause instanceof Error ? cause.message : String(cause)
       if (detail.includes('401')) {
         this.onState('offline', 0)
