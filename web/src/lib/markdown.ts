@@ -22,7 +22,11 @@ export function escapeHtml(source: string): string {
 function safeHref(raw: string): string | null {
   const href = raw.trim()
   if (!href) return null
-  if (/^(https?:\/\/|mailto:|\/|#)/i.test(href)) return escapeHtml(href)
+  // Absolute web/mail links, same-page anchors and root-relative paths only.
+  // Protocol-relative `//host` is rejected: it would silently leave the hub.
+  if (/^(https?:\/\/|mailto:)/i.test(href)) return escapeHtml(href)
+  if (href.startsWith('#')) return escapeHtml(href)
+  if (/^\/(?!\/)/.test(href)) return escapeHtml(href)
   return null
 }
 

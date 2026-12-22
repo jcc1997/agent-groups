@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { ChatImage } from '../../lib/chatImages'
+import { renderMarkdown } from '../../lib/markdown'
 import type { ThreadReply } from '../../types'
 import Avatar from './Avatar.vue'
 import Icon from '../Icon.vue'
@@ -25,6 +26,8 @@ const props = defineProps<{
 
 const threadOpen = ref(false)
 const longPressed = ref(false)
+/** Message text is stored raw; Markdown is parsed only here, at display time. */
+const textHtml = computed(() => (props.text ? renderMarkdown(props.text) : ''))
 let pressTimer: ReturnType<typeof setTimeout> | null = null
 let startX = 0
 let startY = 0
@@ -109,7 +112,7 @@ onBeforeUnmount(() => {
         <span>{{ props.name }}</span><span v-if="props.role">{{ props.role }}</span><span v-if="props.at" class="msg-time">{{ props.at }}</span>
       </div>
       <div v-if="props.html" class="msg-text-rich" v-html="props.html"></div>
-      <div v-else-if="props.text" class="msg-text">{{ props.text }}</div>
+      <div v-else-if="props.text" class="msg-text msg-text-rich" data-testid="message-text" v-html="textHtml"></div>
       <MessageImages v-if="props.images?.length" :images="props.images" />
       <slot />
       <button
@@ -127,6 +130,6 @@ onBeforeUnmount(() => {
   </article>
   <article v-else class="discussion-msg ui-message ui-message--compact" data-testid="message-item">
     <div class="discussion-who">{{ props.name }}</div>
-    <div class="ui-message__text">{{ props.text }}</div>
+    <div class="ui-message__text msg-text-rich" data-testid="message-text" v-html="textHtml"></div>
   </article>
 </template>
