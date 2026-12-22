@@ -1,3 +1,4 @@
+import { EXPECTED_SCHEMA_VERSION } from '../fixtures/schema-version.mjs';
 import { test, expect } from '../fixtures/isolated-hub.mjs';
 import { assertIsolatedHub, expectHubStopped } from '../fixtures/isolation-assertions.mjs';
 import { createV1DatabaseFixture, sqliteQuery } from '../fixtures/v1-database.mjs';
@@ -5,8 +6,8 @@ import { createV1DatabaseFixture, sqliteQuery } from '../fixtures/v1-database.mj
 const sqlite = (dbPath, sql) => sqliteQuery(dbPath, sql);
 
 // B8/T3 (Stage 4 + E1): an old v1 data dir fixture (schema_v1 + user_version=1,
-// only a boss token and one project) must be mechanically migrated to v9 by
-// the new binary: user_version=9, old tables gone, new tables present, seed
+// only a boss token and one project) must be mechanically migrated to the current schema by
+// the new binary: current user_version, old tables gone, new tables present, seed
 // skills installed, and the existing project still readable through the API.
 //
 // E1: the fixture is a fresh `ag-e2e-v1-*` temp dir built deterministically by
@@ -14,7 +15,7 @@ const sqlite = (dbPath, sql) => sqliteQuery(dbPath, sql);
 // ephemeral port. The isolatedHubs fixture tears down the process tree and
 // removes both temp dirs on success and on failure; the explicit stop below
 // proves cleanup on the successful path.
-test('T3 v1 data dir fixture upgrades to schema v9 with old tables dropped and project readable', async ({ isolatedHubs }) => {
+test('T3 v1 data dir fixture upgrades to the current schema with old tables dropped and project readable', async ({ isolatedHubs }) => {
   const fixture = createV1DatabaseFixture();
   const { dataDir, dbPath, rawToken } = fixture;
   expect(sqlite(dbPath, 'PRAGMA user_version;')).toBe('1');
@@ -31,7 +32,7 @@ test('T3 v1 data dir fixture upgrades to schema v9 with old tables dropped and p
   });
   expect(metaResp.status).toBe(200);
   const meta = await metaResp.json();
-  expect(meta.data.db_schema_version).toBe(9);
+  expect(meta.data.db_schema_version).toBe(EXPECTED_SCHEMA_VERSION);
 
   // The migrated project is readable through the real API.
   const projectsResp = await fetch(`${hub.baseURL}/api/v1/projects`, {
@@ -43,7 +44,9 @@ test('T3 v1 data dir fixture upgrades to schema v9 with old tables dropped and p
   expect(names).toContain(fixture.projectName);
 
   // File-level DB assertions after migration.
-  expect(sqlite(dbPath, 'PRAGMA user_version;')).toBe('9');
+  expect(sqlite(dbPath, 'PRAGMA user_version;')).toBe(String(EXPECTED_SCHEMA_VERSION));
+  const deliveryColumns = sqlite(dbPath, "SELECT name FROM pragma_table_info('deliveries');").split('\n');
+  expect(deliveryColumns).toEqual(expect.arrayContaining(['failure_class', 'requeued_at']));
   const tables = sqlite(dbPath, "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;")
     .split('\n')
     .filter(Boolean);
