@@ -2,11 +2,13 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { ChatImage } from '../../lib/chatImages'
 import { renderMarkdown } from '../../lib/markdown'
+import type { ReferenceCard } from '../../lib/referenceCards'
 import type { ThreadReply } from '../../types'
 import Avatar from './Avatar.vue'
 import Icon from '../Icon.vue'
 import MessageImages from './MessageImages.vue'
 import MessageThread from './MessageThread.vue'
+import ReferenceCardView from './ReferenceCard.vue'
 
 const props = defineProps<{
   name: string
@@ -14,6 +16,8 @@ const props = defineProps<{
   text: string
   html?: string
   images?: ChatImage[]
+  /** Quoted-reference card from message data.ref. */
+  reference?: ReferenceCard
   role?: string
   tone?: 'leader' | 'boss' | 'secretary'
   at?: string
@@ -22,6 +26,7 @@ const props = defineProps<{
   onStartThread?: () => void
   onThreadToggle?: (open: boolean) => void
   onMention?: (name: string) => void
+  onRefQuote?: (card: ReferenceCard) => void
 }>()
 
 const threadOpen = ref(false)
@@ -114,6 +119,11 @@ onBeforeUnmount(() => {
       <div v-if="props.html" class="msg-text-rich" v-html="props.html"></div>
       <div v-else-if="props.text" class="msg-text msg-text-rich" data-testid="message-text" v-html="textHtml"></div>
       <MessageImages v-if="props.images?.length" :images="props.images" />
+      <ReferenceCardView
+        v-if="props.reference"
+        :reference="props.reference"
+        :on-quote="props.onRefQuote"
+      />
       <slot />
       <button
         v-if="props.replies?.length"

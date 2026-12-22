@@ -4,8 +4,10 @@ import type { Agent, ChatMessage } from '../../api/types'
 import { bossAuthor, messageAuthorName, type CardDecision } from '../../lib/cards'
 import { formatClock } from '../../lib/format'
 import { renderMarkdown } from '../../lib/markdown'
+import type { ReferenceCard } from '../../lib/referenceCards'
 import Avatar from '../ui/Avatar.vue'
 import MessageImages from '../ui/MessageImages.vue'
+import ReferenceCardView from '../ui/ReferenceCard.vue'
 import AcceptanceCard from './AcceptanceCard.vue'
 import ApprovalCard from './ApprovalCard.vue'
 import DecisionCard from './DecisionCard.vue'
@@ -17,6 +19,7 @@ const props = defineProps<{
   decisions: Map<string, CardDecision>
   onDecide: (message: ChatMessage, decision: 'approved' | 'rejected') => void
   onRetrySend: (localId: string) => void
+  onRefQuote?: (card: ReferenceCard) => void
 }>()
 
 const isBoss = computed(() => bossAuthor(props.message))
@@ -82,6 +85,12 @@ const textHtml = computed(() =>
         :on-decide="props.onDecide"
       />
       <DecisionCard v-else-if="props.message.kind === 'decision'" :message="props.message" />
+
+      <ReferenceCardView
+        v-if="props.message.reference"
+        :reference="props.message.reference"
+        :on-quote="props.onRefQuote"
+      />
 
       <div v-if="props.message.failed" class="msg-failure">
         <span class="msg-failure-text">{{ props.message.errorText || '发送失败，请重试。' }}</span>

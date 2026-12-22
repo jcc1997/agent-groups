@@ -51,6 +51,8 @@ const {
   requirementActionBusy,
   requirementActionError,
   boardView,
+  boardPageId,
+  boardBlockId,
   canCancel,
   canReopen,
   agents,
@@ -275,6 +277,8 @@ function selectKnowledgeFile(path: string): void {
         <BoardContent
           :requirement-id="selectedRequirement.id"
           :title="`${selectedRequirement.title} · 决议白板`"
+          :page-id="boardPageId || undefined"
+          :focus-block-id="boardBlockId || undefined"
           test-id="board-page"
         />
       </template>

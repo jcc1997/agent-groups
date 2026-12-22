@@ -315,7 +315,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   }
 
   async function sendTo(targetRoomId: string, payload: ComposerPayload): Promise<string | null> {
-    if (!payload.text.trim() && !payload.images.length) return '消息不能为空。'
+    if (!payload.text.trim() && !payload.images.length && !payload.reference) return '消息不能为空。'
     if (!targetRoomId) return '房间还没有准备好，稍后再试。'
     // Upload first, then send only the pool references in the message data.
     let images = undefined as Awaited<ReturnType<typeof uploadImages>>['images'] | undefined
@@ -329,6 +329,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
       mentions: mentions.length ? mentions : undefined,
       threadRootId: threadTarget.value?.id,
       images,
+      reference: payload.reference,
     })
   }
 
@@ -718,7 +719,7 @@ export function useBossRoom() {
   async function send(payload: ComposerPayload): Promise<string | null> {
     const rid = bossRoomId.value
     if (!rid) return '老板房尚未准备好，稍后再试。'
-    if (!payload.text.trim() && !payload.images.length) return '消息不能为空。'
+    if (!payload.text.trim() && !payload.images.length && !payload.reference) return '消息不能为空。'
     let images = undefined as Awaited<ReturnType<typeof uploadImages>>['images'] | undefined
     if (payload.images.length) {
       const uploaded = await uploadImages(payload.images)
@@ -732,6 +733,7 @@ export function useBossRoom() {
     const result = await rooms.sendText(rid, payload.text, {
       mentions: mentions.length ? mentions : undefined,
       images,
+      reference: payload.reference,
     })
     if (result) ui.toast(`发送失败：${result}`, 'error')
     return result

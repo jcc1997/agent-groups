@@ -52,6 +52,10 @@
 .msg > .ui-message__body > .msg-card {
   max-width: min(var(--message-max), var(--msg-card-max, 440px));
 }
+/* Quoted-reference cards share the message-card cap. */
+.msg > .ui-message__body > .reference-card {
+  max-width: min(var(--message-max), var(--msg-card-max, 440px));
+}
 .msg > .ui-message__body > .msg-card.acceptance-card {
   max-width: min(var(--message-max), 560px);
 }

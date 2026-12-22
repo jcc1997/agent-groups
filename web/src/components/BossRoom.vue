@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import type { ComposerPayload, ComposerToken, Secretary } from '../types'
 import type { LeaderMessage } from '../lib/leaderView'
+import type { ReferenceCard } from '../lib/referenceCards'
 import { getDraft, setDraft } from '../lib/drafts'
 import { useChatScroll } from '../composables/useChatScroll'
 import Avatar from './ui/Avatar.vue'
@@ -31,6 +32,10 @@ const props = defineProps<{
 const draftKey = computed(() => `boss-room:${props.secretary.id || 'secretary'}`)
 const draft = ref(getDraft(draftKey.value))
 const sendError = ref('')
+const composerRef = ref<{ insertReference?: (card: ReferenceCard) => void } | null>(null)
+function quoteReference(card: ReferenceCard): void {
+  composerRef.value?.insertReference?.(card)
+}
 
 watch(draftKey, (key) => {
   draft.value = getDraft(key)
@@ -156,6 +161,8 @@ watch(
               :text="message.text"
               :html="message.html"
               :images="message.images"
+              :reference="message.reference"
+              :on-ref-quote="quoteReference"
               :tone="message.from === 'boss' ? 'boss' : message.from === 'secretary' ? 'secretary' : 'leader'"
               :at="message.at"
             />
@@ -189,6 +196,7 @@ watch(
         <p v-if="sendError" class="boss-send-error" role="alert">{{ sendError }}</p>
         <Composer
           v-if="!stopped"
+          ref="composerRef"
           placeholder="对 Secretary 说点什么…"
           allow-images
           :model-value="draft"

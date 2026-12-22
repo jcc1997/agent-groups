@@ -8,6 +8,7 @@
  */
 
 import type { ChatImage } from './lib/chatImages'
+import type { ReferenceCard } from './lib/referenceCards'
 
 /** Route-level room segment (`/leaders/:leaderId/direct|acceptance`). */
 export type RoomKind = 'direct' | 'acceptance'
@@ -101,6 +102,7 @@ export interface ThreadReply {
   text: string
   html?: string
   images?: ChatImage[]
+  reference?: ReferenceCard
   tokens?: ComposerToken[]
   at?: string
 }
@@ -115,6 +117,8 @@ export interface Message {
   text: string
   html?: string
   images?: ChatImage[]
+  /** Quoted-reference card (message data.ref): board / knowledge / file. */
+  reference?: ReferenceCard
   replies?: ThreadReply[]
   at?: string
   tokens?: ComposerToken[]
@@ -140,6 +144,7 @@ export interface ChatMessage {
   text: string
   html?: string
   images?: ChatImage[]
+  reference?: ReferenceCard
   replies?: ThreadReply[]
   at?: string
   tokens?: ComposerToken[]
@@ -168,6 +173,8 @@ export interface ComposerPayload {
   tokens?: ComposerToken[]
   /** Derived from mention tokens: agent ids for `POST /rooms/{id}/messages`. */
   mentions?: string[]
+  /** Quoted-reference card sent as message `data.ref`. */
+  reference?: ReferenceCard
 }
 
 /** Mobile page-stack contextbar payload. */
