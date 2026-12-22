@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import type { Board } from '../../api/types'
 import type { ComposerTokenSource } from '../../lib/composerTokens'
+import type { ReferenceCard } from '../../lib/referenceCards'
 import type { ChatMessage, ComposerPayload } from '../../types'
 import BoardContent from './BoardContent.vue'
 import Button from '../ui/Button.vue'
@@ -25,7 +26,7 @@ const props = defineProps<{
   onRetryMessages?: () => void
   draft: string
   onUpdate: (value: string) => void
-  onSend: (payload: ComposerPayload) => void
+  onSend: (payload: ComposerPayload) => void | string | null | boolean | Promise<void | string | null | boolean>
   tokenSources?: ComposerTokenSource[]
   skillIds?: string[]
   skillOptions?: { id: string; name?: string; description?: string; enabled?: boolean }[]
@@ -37,11 +38,17 @@ const props = defineProps<{
   onLoadEarlier?: () => void
   onRetrySend?: (localId: string) => void
   sendError?: string
+  /** Quote an existing reference card back into this layout's composer. */
+  onRefQuote?: (card: ReferenceCard) => void
   onBoardLoaded?: (board: Board) => void
   onBoardPageChange?: (pageId: string) => void
 }>()
 
 const failedMessages = computed(() => props.messages.filter((message) => message.failed))
+const composer = ref<InstanceType<typeof Composer> | null>(null)
+defineExpose({
+  insertReference: (card: ReferenceCard) => composer.value?.insertReference(card),
+})
 
 function openChat(): void {
   if (props.readonly) return
@@ -89,6 +96,7 @@ function openChat(): void {
           :has-earlier="props.hasEarlier"
           :loading-earlier="props.loadingEarlier"
           :on-load-earlier="props.onLoadEarlier"
+          :on-ref-quote="props.onRefQuote"
         />
         <WorkingIndicator v-if="props.roomId" :room-id="props.roomId" />
 
@@ -104,6 +112,7 @@ function openChat(): void {
 
       <div v-if="!props.readonly" class="medium-composer">
         <Composer
+          ref="composer"
           placeholder="说点什么…"
           allow-images
           :model-value="props.draft"
