@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { PageProps, Leader } from '../../types'
 import { useLeaderRoom } from '../../composables/useLeaderRoom'
 import { useChatScroll } from '../../composables/useChatScroll'
+import { useComposerInset } from '../../composables/useComposerInset'
 import { leaderPresence, leaderPresenceLabel } from '../../lib/leader'
 import {
   bossSiteKind,
@@ -213,6 +214,7 @@ const {
 // hint otherwise, and pull one earlier page near the top.
 const roomBodyRef = ref<HTMLElement | null>(null)
 const {
+  atBottom,
   hasNewMessages,
   scrollToBottom,
   onScroll,
@@ -229,6 +231,19 @@ const {
 watch(currentRoomId, () => resetToBottom())
 
 const roomBusy = computed(() => roomLoading.value || messagesLoading.value)
+// The mobile composer is fixed to the bottom edge; the timeline reserves its
+// measured height (multi-line drafts, attachments, safe area) via CSS.
+const composerRef = ref<InstanceType<typeof Composer> | null>(null)
+const composerEl = computed(() => (composerRef.value?.$el as HTMLElement | undefined) ?? null)
+const { composerHeight, insetStyle: composerInsetStyle } = useComposerInset(composerEl)
+// Growing the composer (multi-line draft, attachment) must not hide the newest
+// message from a reader who is already at the bottom; keep them pinned. A
+// reader up in the history keeps their position.
+watch(composerHeight, async () => {
+  if (!atBottom.value) return
+  await nextTick()
+  scrollToBottom()
+})
 const leaderPresenceValue = computed(() =>
   leaderPresence(leader.value?.status, leaderSites.value[leader.value?.id ?? '']),
 )
@@ -350,7 +365,7 @@ const replyTarget = computed(() => {
       />
     </template>
 
-    <section v-else-if="leader" class="room">
+    <section v-else-if="leader" class="room" :style="composerInsetStyle">
       <header class="room-head">
         <div class="room-head-inner">
           <div class="room-title-row">
@@ -495,6 +510,7 @@ const replyTarget = computed(() => {
 
       <Composer
         v-if="!isConfig"
+        ref="composerRef"
         allow-images
         :model-value="draft"
         :on-update="updateDraft"

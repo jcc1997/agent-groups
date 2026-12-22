@@ -670,10 +670,17 @@
   }
   .app[data-view="detail"] .room-title-row { display: none; }
   .app[data-view="detail"] .room-body {
-    padding: var(--space-4) var(--space-4) calc(var(--space-14) + var(--space-8));
+    /* Reserve the fixed composer's measured height (see useComposerInset);
+       80px + 8px keeps the old 88px inset as the fallback. */
+    padding: var(--space-4) var(--space-4) calc(var(--mobile-composer-h, 80px) + var(--space-2));
     background: var(--paper);
   }
   .app[data-view="detail"] .room-inner { max-width: none; }
+  /* meeting.css sets .room-inner to height:100% for the meeting panes; in the
+     leader room that clips the timeline inside a fixed-height inner box, so
+     the list's bottom inset could never clear the fixed composer. Let the
+     inner box grow with the timeline instead. */
+  .app[data-view="detail"] .mobile-leader-page .room-inner { height: auto; min-height: 100%; }
   .app[data-view="detail"] .room-config-entry { display: none; }
 
   /* Direct chat: one fixed input bar, same position as the meeting board. */
@@ -783,7 +790,7 @@
   .room-subtabs .ui-tab { color: var(--muted); font-size: 10.5px; padding: var(--space-1-5) 0 var(--space-1-25); }
   .room-tabs-row .ui-tabs:first-child .ui-tab { font-size: 13px; padding-bottom: var(--space-1-5); }
   .room-subtabs .ui-tab.active { color: var(--ink); }
-  .app[data-view="detail"] .room-body { padding: var(--space-4) var(--space-4) calc(var(--space-14) + var(--space-8)); }
+  .app[data-view="detail"] .room-body { padding: var(--space-4) var(--space-4) calc(var(--mobile-composer-h, 80px) + var(--space-2)); }
   .app[data-view="detail"] .board-board-area { padding-left: 0; padding-right: 0; }
   .app[data-view="detail"] .board-workspace { min-height: calc(100dvh - 140px); }
 }
