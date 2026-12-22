@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import type { Route } from '../types'
 import type { NavSection } from '../router'
+import type { TeamOverview } from '../lib/teamSummary'
 import AppTopbar from './AppTopbar.vue'
 import GlobalNav from './GlobalNav.vue'
 
@@ -18,8 +19,10 @@ const props = defineProps<{
   onSearch: () => void
   onNavigate: (path: string) => void
   connected?: boolean
-  runtimeSummary?: string
-  dataDir?: string
+  /** Leader/node counts for the bottom-left status footer. */
+  summary?: TeamOverview
+  /** Hub/app version shown in the footer. */
+  version?: string
   /** Sections with at least one unread room (nav red dot). */
   unread?: Partial<Record<NavSection, boolean>>
 }>()
@@ -72,7 +75,7 @@ useEventListener(window, 'blur', onPointerUp)
   >
     <AppTopbar :boss-site="props.bossSite" :connected="props.connected" :on-site-panel="props.onSitePanel" :on-theme="props.onTheme" :on-settings="props.onSettings" :on-search="props.onSearch" />
     <div class="workspace">
-      <GlobalNav :active="props.active" :on-navigate="props.onNavigate" :compact="compact" :runtime-summary="props.runtimeSummary" :data-dir="props.dataDir" :unread="props.unread" />
+      <GlobalNav :active="props.active" :on-navigate="props.onNavigate" :compact="compact" :summary="props.summary" :version="props.version" :unread="props.unread" />
       <button
         type="button"
         class="nav-resizer"
