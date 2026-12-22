@@ -111,6 +111,36 @@ func TestValidateBossMessageTextOrImages(t *testing.T) {
 	}
 }
 
+// A text message may be card-only when it carries data.ref; the target shape,
+// existence and permissions are resolved by the application layer.
+func TestReferenceDataAllowsEmptyText(t *testing.T) {
+	room := leaderRoom()
+	ref := json.RawMessage(`{"ref":{"type":"board","requirementId":"req_1","pageId":"main"}}`)
+	if err := ValidateSayBatch(room, shared.RoleLeader, SayBatch{Messages: []SayInput{{Kind: shared.MessageText, Data: ref}}}); err != nil {
+		t.Fatalf("ref-only text: %v", err)
+	}
+	if _, err := ValidateBossMessage(shared.BossMessageInput{Data: ref}); err != nil {
+		t.Fatalf("boss ref-only text: %v", err)
+	}
+	for name, data := range map[string]json.RawMessage{
+		"empty ref":     json.RawMessage(`{"ref":{}}`),
+		"null ref":      json.RawMessage(`{"ref":null}`),
+		"empty string":  json.RawMessage(`{"ref":""}`),
+		"no ref at all": json.RawMessage(`{"note":"x"}`),
+	} {
+		if err := ValidateSayBatch(room, shared.RoleLeader, SayBatch{Messages: []SayInput{{Kind: shared.MessageText, Data: data}}}); err == nil || err.Code != shared.CodeBadArg {
+			t.Fatalf("%s: want BAD_ARG, got %v", name, err)
+		}
+		if _, err := ValidateBossMessage(shared.BossMessageInput{Data: data}); err == nil || err.Code != shared.CodeBadArg {
+			t.Fatalf("boss %s: want BAD_ARG, got %v", name, err)
+		}
+	}
+	// Text stays required when there is no reference payload.
+	if err := ValidateSayBatch(room, shared.RoleNiuma, SayBatch{Messages: []SayInput{{Kind: shared.MessageText, Text: "  "}}}); err == nil || err.Code != shared.CodeBadArg {
+		t.Fatalf("empty text without ref: want BAD_ARG, got %v", err)
+	}
+}
+
 func TestValidateApprovalData(t *testing.T) {
 	cases := []struct {
 		name string
