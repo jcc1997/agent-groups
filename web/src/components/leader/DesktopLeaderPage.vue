@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { PageProps, Leader } from '../../types'
 import type { ReferenceCard } from '../../lib/referenceCards'
 import { consumeListFocusPending, markListFocusPending } from '../../lib/listFocusIntent'
@@ -324,9 +324,28 @@ const {
   hasEarlier: () => hasEarlierMessages.value,
   loadingEarlier: () => loadingEarlier.value,
   loadEarlier: () => loadEarlierMessages(),
+  autoScroll: () => !isConfig.value,
 })
 
 watch(currentRoomId, () => resetToBottom())
+
+// The Leader config is a long form rendered in the same scroll container as
+// the chat timeline: opening it must land on its header (取消 / 重启 / 保存),
+// not on the bottom the chat scroller restores on mount.
+function landConfigAtTop(): void {
+  if (!isConfig.value) return
+  void nextTick(() => {
+    if (roomBodyRef.value) roomBodyRef.value.scrollTop = 0
+  })
+}
+watch(isConfig, (open) => {
+  if (!open) {
+    resetToBottom()
+    return
+  }
+  landConfigAtTop()
+})
+onMounted(landConfigAtTop)
 
 const roomBusy = computed(() => roomLoading.value || messagesLoading.value)
 /** Quote an existing reference card back into the composer. */
