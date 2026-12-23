@@ -135,20 +135,30 @@ func (a *App) boardRequirement(ctx context.Context, agentID, requirementID strin
 	if !found {
 		return shared.Requirement{}, shared.Agent{}, shared.NotFound("requirement not found")
 	}
-	// M7: the secretary has boss-level project/requirement access (D3 §13.6).
-	if agent.Role == shared.RoleSecretary {
-		return req, agent, nil
-	}
-	if req.OwnerAgentID != "" {
-		allowed := agent.Role == shared.RoleLeader && agent.ID == req.OwnerAgentID
-		if !allowed && agent.Role == shared.RoleNiuma {
-			allowed = agent.LeaderID == req.OwnerAgentID
-		}
-		if !allowed {
-			return shared.Requirement{}, shared.Agent{}, shared.Forbidden("agent does not belong to this requirement's leader")
-		}
+	if aerr := boardAccessAllowed(agent, req); aerr != nil {
+		return shared.Requirement{}, shared.Agent{}, aerr
 	}
 	return req, agent, nil
+}
+
+// boardAccessAllowed applies the whiteboard permission rule: the secretary has
+// boss-level project/requirement access (D3 §13.6); otherwise an owned
+// requirement is limited to its leader (and that leader's niuma).
+func boardAccessAllowed(agent shared.Agent, req shared.Requirement) *shared.Error {
+	if agent.Role == shared.RoleSecretary {
+		return nil
+	}
+	if req.OwnerAgentID == "" {
+		return nil
+	}
+	allowed := agent.Role == shared.RoleLeader && agent.ID == req.OwnerAgentID
+	if !allowed && agent.Role == shared.RoleNiuma {
+		allowed = agent.LeaderID == req.OwnerAgentID
+	}
+	if !allowed {
+		return shared.Forbidden("agent does not belong to this requirement's leader")
+	}
+	return nil
 }
 
 // ensureBoardWritable rejects mutations on closed requirements (D1: 需求关闭后只读).

@@ -98,6 +98,36 @@ const (
 	MessageDecision        = "decision"
 )
 
+// Reference card types carried by message data.ref (quote cards: whiteboard,
+// knowledge file, attachment). A reference stores the target identity only,
+// never the referenced content.
+const (
+	RefKey           = "ref"
+	RefTypeBoard     = "board"
+	RefTypeKnowledge = "knowledge"
+	RefTypeFile      = "file"
+)
+
+// Reference is the normalized payload of a quoted-reference card
+// (message data.ref). The server rewrites client input into exactly this
+// shape; fields not belonging to the target type stay empty.
+type Reference struct {
+	Type string `json:"type"`
+	// board target
+	RequirementID string `json:"requirementId,omitempty"`
+	PageID        string `json:"pageId,omitempty"`
+	BlockID       string `json:"blockId,omitempty"`
+	// knowledge target
+	Root      string `json:"root,omitempty"`
+	ProjectID string `json:"projectId,omitempty"`
+	AgentID   string `json:"agentId,omitempty"`
+	Path      string `json:"path,omitempty"`
+	// file/attachment target (image pool id)
+	ID string `json:"id,omitempty"`
+	// Label is an optional bounded display label supplied by the sender.
+	Label string `json:"label,omitempty"`
+}
+
 // Author kinds (D4 messages.author_kind).
 const (
 	AuthorBoss      = "boss"

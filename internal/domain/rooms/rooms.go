@@ -65,7 +65,10 @@ func ValidateSayBatch(room shared.Room, authorRole string, batch SayBatch) *shar
 		}
 		switch kind {
 		case shared.MessageText:
-			if strings.TrimSpace(m.Text) == "" {
+			// A reference card may be text-free: data.ref carries the card and
+			// its shape is validated by the application layer (it resolves the
+			// target and the caller's permissions).
+			if strings.TrimSpace(m.Text) == "" && !HasReferenceData(m.Data) {
 				return shared.Errorf(shared.CodeBadArg, "messages[%d].text is required", i)
 			}
 		case shared.MessageNotice:
@@ -130,7 +133,7 @@ func ValidateBossMessage(in shared.BossMessageInput) (string, *shared.Error) {
 	}
 	switch kind {
 	case shared.MessageText:
-		if strings.TrimSpace(in.Text) == "" && !hasImageReferences(in.Data) {
+		if strings.TrimSpace(in.Text) == "" && !hasImageReferences(in.Data) && !HasReferenceData(in.Data) {
 			return "", shared.BadArg("text is required")
 		}
 		if len(in.Text) > MaxTextBytes {
@@ -144,6 +147,21 @@ func ValidateBossMessage(in shared.BossMessageInput) (string, *shared.Error) {
 		return "", shared.BadArg("boss messages must be kind=text or kind=decision")
 	}
 	return kind, nil
+}
+
+// HasReferenceData reports whether message data carries a non-empty data.ref
+// object (a quoted-reference card). Only the presence is checked here; the
+// application layer resolves the target and validates its shape/permissions.
+func HasReferenceData(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return false
+	}
+	ref := strings.TrimSpace(string(fields[shared.RefKey]))
+	return ref != "" && ref != "null" && ref != "{}" && ref != `""`
 }
 
 // hasImageReferences reports whether message data carries at least one image

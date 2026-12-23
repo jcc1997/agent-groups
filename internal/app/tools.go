@@ -47,7 +47,7 @@ func init() {
 			"limit":{"type":"integer","minimum":1,"maximum":100,"description":"分页大小，默认 10"}
 		},
 		"additionalProperties":false}`, toolRoomRead)
-	registerTool("room_say", "在房间发言；支持一次多条消息与卡片 kind（text|notice|approval_request，secretary 可单条 kind=decision）。发送成功后发送者 site=房间（secretary 除外）；mentions 由 boss/secretary 触发强制召回。", `{
+	registerTool("room_say", "在房间发言；支持一次多条消息与卡片 kind（text|notice|approval_request，secretary 可单条 kind=decision）。text 消息的 data.ref 可带白板/知识库/文件引用卡片（服务端校验目标存在与读权限并规范化，只存引用）；发送成功后发送者 site=房间（secretary 除外）；mentions 由 boss/secretary 触发强制召回。", `{
 		"type":"object",
 		"properties":{
 			"roomId":{"type":"string","description":"房间 id；省略时用当前 site 房间"},
@@ -58,7 +58,7 @@ func init() {
 				"properties":{
 					"kind":{"type":"string","enum":["text","notice","approval_request","decision"]},
 					"text":{"type":"string"},
-					"data":{"type":"object","description":"卡片载荷；approval_request 需要 action（可选 summary/risk/options）；decision 需要 refMessageId/decision"},
+					"data":{"type":"object","description":"卡片载荷；approval_request 需要 action（可选 summary/risk/options）；decision 需要 refMessageId/decision；text 可带 ref={type:board|knowledge|file,...} 引用白板页/块、知识库文件或附件（服务端校验存在与权限并规范化）"},
 					"threadRootId":{"type":"string"}
 				},
 				"required":["text"],
@@ -559,7 +559,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 			if err != nil {
 				return err
 			}
-			data, imageIDs, derr := a.normalizeMessageImages(ctx, q, rooms.NormalizeData(in.Data))
+			data, imageIDs, derr := a.normalizeMessageData(ctx, q, agentActor(agent), &agent, rooms.NormalizeData(in.Data))
 			if derr != nil {
 				return derr
 			}

@@ -296,7 +296,7 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 		}
 		now := nowString()
 		mentionsJSON, _ := json.Marshal(mentions)
-		data, imageIDs, derr := a.normalizeMessageImages(ctx, q, rooms.NormalizeData(in.Data))
+		data, imageIDs, derr := a.normalizeMessageData(ctx, q, bossActor(), nil, rooms.NormalizeData(in.Data))
 		if derr != nil {
 			return derr
 		}

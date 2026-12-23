@@ -172,29 +172,39 @@ func (a *App) ImageForRead(ctx context.Context, imageID, principalKind, principa
 	if !found {
 		return shared.Image{}, "", mapNotFound("image not found")
 	}
-	switch principalKind {
-	case token.KindBoss, token.KindNode:
-		// Hub operator / node infrastructure: full read.
-	case token.KindAgent:
-		allowed := img.CreatedBy == principalID
-		if !allowed && img.RoomID != "" {
-			_, member, merr := a.store.GetRoomMemberByAgent(ctx, img.RoomID, principalID)
-			if merr != nil {
-				return shared.Image{}, "", internal(merr)
-			}
-			allowed = member
-		}
-		if !allowed {
-			return shared.Image{}, "", shared.Forbidden("agent is not a member of the image's room")
-		}
-	default:
-		return shared.Image{}, "", shared.Forbidden("token kind not allowed")
+	if perr := imageAccessAllowed(ctx, a.store, img, principalKind, principalID); perr != nil {
+		return shared.Image{}, "", perr
 	}
 	path := a.imageFilePath(img.SHA256)
 	if _, err := os.Stat(path); err != nil {
 		return shared.Image{}, "", internal(fmt.Errorf("image content missing for %s: %w", img.ID, err))
 	}
 	return img, path, nil
+}
+
+// imageAccessAllowed applies the image read rule shared by downloads and
+// reference-card validation: boss/node are trusted infrastructure; an agent may
+// read images it uploaded or that are bound to one of its rooms.
+func imageAccessAllowed(ctx context.Context, q ports.Queries, img shared.Image, principalKind, principalID string) *shared.Error {
+	switch principalKind {
+	case token.KindBoss, token.KindNode:
+		// Hub operator / node infrastructure: full read.
+	case token.KindAgent:
+		allowed := img.CreatedBy == principalID
+		if !allowed && img.RoomID != "" {
+			_, member, merr := q.GetRoomMemberByAgent(ctx, img.RoomID, principalID)
+			if merr != nil {
+				return internal(merr)
+			}
+			allowed = member
+		}
+		if !allowed {
+			return shared.Forbidden("agent is not a member of the image's room")
+		}
+	default:
+		return shared.Forbidden("token kind not allowed")
+	}
+	return nil
 }
 
 // normalizeMessageImages validates data.images against the pool and rewrites
