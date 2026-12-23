@@ -1,6 +1,7 @@
 import { api } from './client'
 import { asRecord, listOf, omitEmpty, pick, pickNumber, pickString } from './normalize'
 import { parseChatImages } from '../lib/chatImages'
+import { parseReference } from '../lib/referenceCards'
 import type { MeetingInfo, Message, MessageCardPayload, Room, RoomKind, SendMessageInput } from './types'
 
 export const BOSS_AUTHOR = 'boss'
@@ -182,6 +183,9 @@ export function normalizeMessage(payload: unknown): Message {
   // New messages carry pool references, older ones inline data URLs; both are
   // normalized to ChatImage so every renderer handles one shape.
   const images = parseChatImages(pick(data, 'images') ?? pick(data, 'image'))
+  // Quoted-reference cards are stored as one canonical object under data.ref;
+  // unknown/malformed shapes are ignored (the message text still renders).
+  const reference = parseReference(pick(data, 'ref'))
   return {
     id: pickString(record, 'id', 'messageId', 'message_id', 'msgId', 'msg_id') ?? '',
     seq: pickNumber(record, 'seq', 'sequence', 'order') ?? 0,
@@ -194,6 +198,7 @@ export function normalizeMessage(payload: unknown): Message {
       (kind === 'text' ? '' : pickString(data, 'summary', 'title', 'action') ?? ''),
     data,
     ...(images.length ? { images } : {}),
+    ...(reference ? { reference } : {}),
     card: normalizeCardPayload(pick(record, 'card')),
     mentions: normalizeMentions(pick(record, 'mentions')),
     ts: pickString(record, 'ts', 'createdAt', 'created_at', 'time', 'at', 'sentAt', 'sent_at'),

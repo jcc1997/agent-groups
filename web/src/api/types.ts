@@ -4,6 +4,7 @@
  */
 
 import type { ChatImage } from '../lib/chatImages'
+import type { ReferenceCard } from '../lib/referenceCards'
 
 export type AgentStatus =
   | 'idle'
@@ -211,6 +212,8 @@ export interface Message {
   data: Record<string, unknown>
   /** Chat images normalized from `data.images` (pool references or legacy inline data URLs). */
   images?: ChatImage[]
+  /** Quoted-reference card normalized from `data.ref` (board / knowledge / file). */
+  reference?: ReferenceCard
   /** Card projection for approval/notice/acceptance/meeting_request messages. */
   card?: MessageCardPayload
   /** Agent ids mentioned by this message (`@secretary` etc.). */

@@ -168,6 +168,27 @@
 .composer-reply-quote { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-reply-chip button { margin-left: auto; border: 0; background: none; color: var(--muted); font-size: 14px; line-height: 1; }
 
+/* Quoted-reference chip: board / knowledge / file card attached to the next message. */
+.composer-reference {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin: 0 var(--space-1) var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--hair);
+  border-radius: 5px;
+  background: var(--sheet-2);
+  color: var(--muted);
+}
+.composer-reference-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+}
+.composer-reference button { margin-left: auto; border: 0; background: none; color: var(--muted); font-size: 14px; line-height: 1; }
+
 /* Shared candidate popover for "@" mentions and "/skill", anchored above the
    composer. Teleported to <body> so room/panel overflow never clips it. */
 .composer-candidates {

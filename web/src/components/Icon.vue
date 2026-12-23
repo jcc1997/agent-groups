@@ -20,6 +20,8 @@ const props = defineProps<{ name: string; size?: number }>()
     <template v-else-if="props.name === 'grip'"><circle cx="9" cy="6" r="1.2" fill="currentColor"/><circle cx="15" cy="6" r="1.2" fill="currentColor"/><circle cx="9" cy="12" r="1.2" fill="currentColor"/><circle cx="15" cy="12" r="1.2" fill="currentColor"/><circle cx="9" cy="18" r="1.2" fill="currentColor"/><circle cx="15" cy="18" r="1.2" fill="currentColor"/></template>
     <template v-else-if="props.name === 'link'"><path d="M9.5 14.5 14.5 9.5"/><path d="M7.5 17.5H7a3.5 3.5 0 0 1 0-7h2M17 6.5h-.5a3.5 3.5 0 0 1 0 7h-2"/></template>
     <template v-else-if="props.name === 'file'"><path d="M6 3.5h7l5 5v12H6z"/><path d="M13 3.5v5h5"/></template>
+    <template v-else-if="props.name === 'board'"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9 4.5v15M15 4.5v15"/></template>
+    <template v-else-if="props.name === 'book'"><path d="M5 4.5A2.5 2.5 0 0 1 7.5 2H20v17H7.5A2.5 2.5 0 0 0 5 21.5z"/><path d="M5 19.5A2.5 2.5 0 0 1 7.5 17H20"/></template>
     <template v-else-if="props.name === 'chevron-right'"><path d="m9 6 6 6-6 6"/></template>
     <template v-else-if="props.name === 'plus'"><path d="M12 5v14M5 12h14"/></template>
     <template v-else-if="props.name === 'refresh'"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></template>

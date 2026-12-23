@@ -17,6 +17,7 @@ import { errorMessage, newClientRequestId } from '../api/client'
 import { asRecord, pick, pickString } from '../api/normalize'
 import type { ChatMessage, Message, Room } from '../api/types'
 import type { ChatImage } from '../lib/chatImages'
+import { referenceData, type ReferenceCard } from '../lib/referenceCards'
 import { decisionsForRoom } from '../lib/cards'
 
 function sortMessages(list: ChatMessage[]): void {
@@ -357,14 +358,17 @@ export const useRoomsStore = defineStore('rooms', () => {
   async function sendText(
     roomId: string,
     text: string,
-    options: { mentions?: string[]; threadRootId?: string; images?: ChatImage[] } = {},
+    options: { mentions?: string[]; threadRootId?: string; images?: ChatImage[]; reference?: ReferenceCard } = {},
   ): Promise<string | null> {
     const trimmed = text.trim()
     // Messages store references only: id + url (the hub re-validates the url).
     const images: ChatImage[] = (options.images ?? []).map((image) => ({ id: image.id, url: image.url }))
-    if (!trimmed && !images.length) return null
+    const reference = options.reference
+    if (!trimmed && !images.length && !reference) return null
     const clientRequestId = newClientRequestId()
-    const data = images.length ? { images } : {}
+    const data: Record<string, unknown> = {}
+    if (images.length) data.images = images
+    if (reference) data.ref = referenceData(reference)
     const optimistic: ChatMessage = {
       id: `local_${clientRequestId}`,
       seq: 0,
@@ -375,6 +379,7 @@ export const useRoomsStore = defineStore('rooms', () => {
       text: trimmed,
       data,
       images: images.length ? images : undefined,
+      reference,
       mentions: options.mentions?.length ? options.mentions : undefined,
       threadRootId: options.threadRootId,
       ts: new Date().toISOString(),
@@ -386,7 +391,7 @@ export const useRoomsStore = defineStore('rooms', () => {
       const message = await apiSendMessage(roomId, {
         kind: 'text',
         text: trimmed,
-        data: images.length ? data : undefined,
+        data: Object.keys(data).length ? data : undefined,
         mentions: options.mentions,
         threadRootId: options.threadRootId,
         clientRequestId,

@@ -2,6 +2,7 @@
 import type { ThreadReply } from '../../types'
 import Avatar from './Avatar.vue'
 import MessageImages from './MessageImages.vue'
+import ReferenceCard from './ReferenceCard.vue'
 
 defineProps<{ replies: ThreadReply[] }>()
 </script>
@@ -18,6 +19,7 @@ defineProps<{ replies: ThreadReply[] }>()
         </div>
         <div v-if="reply.text" class="thread-reply-text">{{ reply.text }}</div>
         <MessageImages v-if="reply.images?.length" :images="reply.images" />
+        <ReferenceCard v-if="reply.reference" :reference="reply.reference" />
       </div>
     </div>
   </div>

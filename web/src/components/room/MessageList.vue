@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import MessageBubble from '../ui/MessageBubble.vue'
+import type { ReferenceCard } from '../../lib/referenceCards'
 import type { ChatMessage } from '../../types'
 
 defineProps<{
@@ -8,6 +9,8 @@ defineProps<{
   hasEarlier?: boolean
   loadingEarlier?: boolean
   onLoadEarlier?: () => void
+  /** Quote an existing reference card back into the room composer. */
+  onRefQuote?: (card: ReferenceCard) => void
 }>()
 </script>
 
@@ -30,6 +33,8 @@ defineProps<{
       :text="message.text"
       :html="message.html"
       :images="message.images"
+      :reference="message.reference"
+      :on-ref-quote="onRefQuote"
       :replies="message.replies"
       :at="message.at"
       :role="message.from === 'boss' || message.name === '你' ? 'Boss' : message.from === 'secretary' ? 'Secretary' : ''"

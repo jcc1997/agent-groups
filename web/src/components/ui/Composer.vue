@@ -14,6 +14,12 @@ import {
   type ComposerTokenSource,
   type ComposerTriggerState,
 } from '../../lib/composerTokens'
+import {
+  parseReferenceLink,
+  referenceIcon,
+  referenceTitle,
+  type ReferenceCard,
+} from '../../lib/referenceCards'
 import ComposerCandidates from './ComposerCandidates.vue'
 
 const props = defineProps<{
@@ -48,6 +54,8 @@ interface ComposerAttachment {
 const editor = ref<HTMLElement | null>(null)
 const composerBox = ref<HTMLElement | null>(null)
 const attachments = ref<ComposerAttachment[]>([])
+/** Quoted reference attached to the next message (sent as data.ref). */
+const reference = ref<ReferenceCard | null>(null)
 const attachmentError = ref('')
 const dragging = ref(false)
 const busy = ref(false)
@@ -66,7 +74,7 @@ const { open: openFileDialog, onChange: onFileDialogChange } = useFileDialog({
 const hasText = computed(() => props.modelValue.replace(/<[^>]*>/g, '').trim().length > 0)
 const validAttachments = computed(() => attachments.value.filter((item) => !item.error))
 const canSend = computed(
-  () => !busy.value && (hasText.value || validAttachments.value.length > 0),
+  () => !busy.value && (hasText.value || validAttachments.value.length > 0 || reference.value !== null),
 )
 
 const skillCandidates = computed<ComposerCandidate[]>(() => {
@@ -167,6 +175,7 @@ async function send(): Promise<void> {
     images: validAttachments.value.map((item) => item.file),
     tokens,
     mentions: tokens.filter((token) => token.type === 'mention').map((token) => token.id),
+    reference: reference.value ?? undefined,
   }
   busy.value = true
   let result: void | string | null | boolean
@@ -184,6 +193,7 @@ async function send(): Promise<void> {
   if (typeof result === 'string' && result) return
   if (result === false) return
   clearAttachments()
+  reference.value = null
   if (editor.value) editor.value.innerHTML = ''
   trigger.value = null
   dismissed.value = false
@@ -296,11 +306,18 @@ function onPaste(event: ClipboardEvent) {
     return
   }
   const text = event.clipboardData?.getData('text/plain') || ''
-  const reference = parseBoardReference(text)
-  if (reference) {
+  // Internal board/knowledge/file links become a quoted-reference card.
+  const quoted = parseReferenceLink(text)
+  if (quoted) {
+    event.preventDefault()
+    insertReference(quoted)
+    return
+  }
+  const boardRef = parseBoardReference(text)
+  if (boardRef) {
     const token = (props.tokenSources || [])
       .flatMap((source) => source.items)
-      .find((item) => item.id === boardReferenceId(reference))
+      .find((item) => item.id === boardReferenceId(boardRef))
     if (token) {
       event.preventDefault()
       insertToken(token)
@@ -370,7 +387,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocumentPointerDown)
 })
 
-defineExpose({ addFiles })
+defineExpose({ addFiles, insertReference })
 
 function focusEditorAtEnd() {
   if (!editor.value) return
@@ -381,6 +398,9 @@ function focusEditorAtEnd() {
   const selection = window.getSelection()
   selection?.removeAllRanges()
   selection?.addRange(range)
+}
+function insertReference(card: ReferenceCard): void {
+  reference.value = card
 }
 function insertToken(token: ComposerToken) {
   if (!editor.value) return
@@ -430,6 +450,16 @@ watch(
         <span class="composer-reply-label">回复 Thread</span>
         <span class="composer-reply-quote">“{{ props.replyTo.excerpt }}”</span>
         <button type="button" aria-label="取消线程回复" @click="props.replyTo.onCancel">×</button>
+      </div>
+      <div v-if="reference" class="composer-reference" data-testid="composer-reference">
+        <Icon :name="referenceIcon(reference)" :size="13" />
+        <span class="composer-reference-label" data-testid="composer-reference-label">{{ referenceTitle(reference) }}</span>
+        <button
+          type="button"
+          aria-label="移除引用"
+          data-testid="composer-reference-remove"
+          @click="reference = null"
+        >×</button>
       </div>
       <div v-if="attachments.length" class="composer-attachments" data-testid="composer-attachments">
         <div
