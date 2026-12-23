@@ -39,6 +39,45 @@ describe('renderMarkdown (chat message body)', () => {
     expect(renderMarkdown('## 标题')).toBe('<h2>标题</h2>')
   })
 
+  it('renders GFM pipe tables with header, body and alignment', () => {
+    const html = renderMarkdown(
+      [
+        '| 指标 | 状态 | 备注 |',
+        '| --- | :---: | ---: |',
+        '| 通过 | **232** | `0 失败` |',
+        '| 跳过 | 0 | 无 |',
+      ].join('\n'),
+    )
+    expect(html).toContain('<div class="md-table"><table><thead><tr>')
+    expect(html).toContain('<th>指标</th><th class="md-align-center">状态</th><th class="md-align-right">备注</th>')
+    expect(html).toContain('<tbody>')
+    expect(html).toContain(
+      '<tr><td>通过</td><td class="md-align-center"><strong>232</strong></td><td class="md-align-right"><code>0 失败</code></td></tr>',
+    )
+  })
+
+  it('pads short table rows to the header width and stops at a non-row line', () => {
+    const html = renderMarkdown('| a | b |\n| - | - |\n| 1 |\n\nafter')
+    expect(html).toContain('<tr><td>1</td><td></td></tr>')
+    expect(html).toContain('<p>after</p>')
+  })
+
+  it('keeps escaped pipes inside a table cell', () => {
+    expect(renderMarkdown('| a | b |\n| - | - |\n| x \\| y | z |')).toContain('<td>x | y</td><td>z</td>')
+  })
+
+  it('keeps a pipe inside an inline code span within its table cell', () => {
+    expect(renderMarkdown('| a | b |\n| - | - |\n| `x | y` | z |')).toContain(
+      '<td><code>x | y</code></td><td>z</td>',
+    )
+  })
+
+  it('escapes HTML inside table cells', () => {
+    const html = renderMarkdown('| <script>alert(1)</script> |\n| --- |')
+    expect(html).toContain('&lt;script&gt;')
+    expect(parse(html).querySelector('script')).toBeNull()
+  })
+
   it('renders http(s), mailto, anchor and root-relative links', () => {
     const html = renderMarkdown(
       '[web](https://example.com/a) [mail](mailto:a@b.c) [top](#x) [room](/rooms/1)',

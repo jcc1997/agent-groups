@@ -153,6 +153,22 @@
   font-weight: 600;
   line-height: 1.4;
 }
+/* A long report needs a visible outline: h1 > h2 > h3 > body, not one size. */
+.msg-text h1,
+.msg-text-rich h1 { font-size: 17px; }
+.msg-text h2,
+.msg-text-rich h2 { font-size: 15.5px; }
+.msg-text h3,
+.msg-text-rich h3 { font-size: 14.5px; }
+.msg-text h4,
+.msg-text h5,
+.msg-text h6,
+.msg-text-rich h4,
+.msg-text-rich h5,
+.msg-text-rich h6 {
+  font-size: 13.5px;
+  color: var(--muted);
+}
 .msg-text hr,
 .msg-text-rich hr {
   margin: var(--space-2) 0;
@@ -211,15 +227,41 @@
   max-width: 100%;
   height: auto;
 }
-.msg-text-rich table {
-  display: block;
+/* Pipe tables: the `.md-table` wrapper is the scroll box, so a wide report
+   table scrolls inside the bubble instead of widening the chat column. */
+.msg-text .md-table,
+.msg-text-rich .md-table {
   max-width: 100%;
+  margin: var(--space-1) 0;
   overflow-x: auto;
-  border-collapse: collapse;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
 }
-.msg-text-rich th,
-.msg-text-rich td {
+.msg-text .md-table > table,
+.msg-text-rich .md-table > table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.msg-text .md-table th,
+.msg-text .md-table td,
+.msg-text-rich .md-table th,
+.msg-text-rich .md-table td {
   padding: var(--space-0-5) var(--space-1-5);
   border: 1px solid var(--hair);
   text-align: left;
+  overflow-wrap: anywhere;
 }
+.msg-text .md-table th,
+.msg-text-rich .md-table th {
+  background: var(--sheet-2);
+  font-weight: 600;
+}
+.msg-text .md-align-left,
+.msg-text-rich .md-align-left { text-align: left; }
+.msg-text .md-align-center,
+.msg-text-rich .md-align-center { text-align: center; }
+.msg-text .md-align-right,
+.msg-text-rich .md-align-right { text-align: right; }
