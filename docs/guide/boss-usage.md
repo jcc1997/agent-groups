@@ -8,6 +8,8 @@
 2. 首次进入 `/setup`：8 步引导 —— 01–04 介绍 → 05 接入执行节点 → **06 创建秘书（必选，不可跳过）** → 07 创建首个 leader（可选）→ 08 创建首个项目（可选）；
 3. 完成后进入秘书（Boss room）；之后从左侧导航切换 Leader、会议、项目、设置，顶栏可打开搜索（⌘K / Ctrl+K）与在场面板（site pill）。
 
+> PWA：桌面 Chrome/Edge 或手机浏览器可「安装 / 添加到主屏幕」，安装后以独立窗口打开。离线时显示明确的离线兜底页（不展示伪造的在线数据；API 数据不缓存）；有新版本时页面底部提示，「更新」确认后才刷新，本机草稿不会丢。
+
 > 没有安装任何 runtime 时：开发/演示可用 `AG_E2E_FAKE_RUNTIME=1` 启动 hub，会出现一个 `fake` runtime（不调真实模型，但消息/审批/验收流程都能走）。
 
 > 可选 runtime 包括 Claude Code / Codex / Pi / DSH / OpenCode。**OpenCode 已完成常驻整改（M10，`opencode serve --stdio`），与其它 runtime 一样只接受 persistent、不接受 one-shot / fallback**；其免费模型（`opencode/deepseek-v4.1-flash-free` 等）与配置细节见 [`runtime.md`](../runtime.md)。

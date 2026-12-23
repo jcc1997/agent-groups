@@ -7,6 +7,7 @@ import MobileShell from './components/MobileShell.vue'
 import RouteContent from './components/RouteContent.vue'
 import SearchOverlay from './components/SearchOverlay.vue'
 import SitePanel from './components/SitePanel.vue'
+import PwaUpdatePrompt from './components/PwaUpdatePrompt.vue'
 import ConfirmHost from './components/ui/ConfirmHost.vue'
 import ToastHost from './components/ui/ToastHost.vue'
 import { onUnauthorized } from './api/client'
@@ -40,6 +41,8 @@ const projects = useProjectsStore()
 
 const { size } = useViewport()
 const isMobile = computed(() => size.value === 'small')
+/** Service worker + update prompt only in the built app (Vite dev serves src/). */
+const pwaEnabled = import.meta.env.PROD
 
 const searchOpen = ref(false)
 const sitePanelOpen = ref(false)
@@ -403,6 +406,7 @@ function openSettings(): void {
     />
     <ConfirmHost />
     <ToastHost />
+    <PwaUpdatePrompt v-if="pwaEnabled" />
   </div>
 </template>
 
