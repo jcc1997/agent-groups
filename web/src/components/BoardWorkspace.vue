@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useViewport } from '../composables/useViewport'
 import { buildBoardTokenSources } from '../lib/boardView'
 import type { ComposerTokenSource } from '../lib/composerTokens'
+import type { ReferenceCard } from '../lib/referenceCards'
 import type { Board } from '../api/types'
 import type { BoardViewKind, ChatMessage, ComposerPayload } from '../types'
 import Button from './ui/Button.vue'
@@ -54,7 +55,7 @@ const props = withDefaults(
     /** Composer draft (persisted by the page per room). */
     draft?: string
     onUpdateDraft?: (value: string) => void
-    onSend?: (payload: ComposerPayload) => void
+    onSend?: (payload: ComposerPayload) => void | string | null | boolean | Promise<void | string | null | boolean>
     /** Mention candidates (items are agent ids; labels are display names). */
     tokenSources?: ComposerTokenSource[]
     /** Selected skill ids for the meeting participants (union) + secretary. */
@@ -92,6 +93,21 @@ const chatOpen = ref(false)
 const boardData = ref<Board | null>(null)
 const activeBoardPageId = ref('')
 
+/** Composer handle exposed by Composer / the layout components (`insertReference`). */
+interface ComposerHandle {
+  insertReference: (card: ReferenceCard) => void
+}
+
+/** Discussion-only layout renders its own composer; the three meeting layouts share one ref (v-if branches). */
+const discussionComposer = ref<ComposerHandle | null>(null)
+const meetingComposer = ref<ComposerHandle | null>(null)
+
+/** Quote an existing reference card back into the active meeting composer. */
+function quoteReference(card: ReferenceCard): void {
+  const target = props.discussionOnly ? discussionComposer.value : meetingComposer.value
+  target?.insertReference(card)
+}
+
 const messages = computed<ChatMessage[]>(() => props.messages || [])
 const failedMessages = computed(() => messages.value.filter((message) => message.failed))
 
@@ -111,8 +127,8 @@ function updateDraft(value: string): void {
   props.onUpdateDraft?.(value)
 }
 
-function send(payload: ComposerPayload): void {
-  props.onSend?.(payload)
+function send(payload: ComposerPayload): void | string | null | boolean | Promise<void | string | null | boolean> {
+  return props.onSend?.(payload)
 }
 
 function retrySend(localId: string): void {
@@ -179,6 +195,7 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
           :has-earlier="props.hasEarlier"
           :loading-earlier="props.loadingEarlier"
           :on-load-earlier="props.onLoadEarlier"
+          :on-ref-quote="props.readonly ? undefined : quoteReference"
         />
         <WorkingIndicator v-if="props.roomId" :room-id="props.roomId" />
         <div v-if="failedMessages.length" class="meeting-send-failed" role="alert">
@@ -192,6 +209,7 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
       </div>
       <Composer
         v-if="!props.readonly"
+        ref="discussionComposer"
         placeholder="说点什么…"
         :model-value="props.draft || ''"
         :on-update="updateDraft"
@@ -205,6 +223,7 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
 
   <MeetingDesktop
     v-else-if="size === 'large'"
+    ref="meetingComposer"
     :requirement-id="props.requirementId"
     :board-title="props.boardTitle"
     :room-id="props.roomId"
@@ -223,6 +242,7 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
     :loading-earlier="props.loadingEarlier"
     :on-load-earlier="props.onLoadEarlier"
     :on-retry-send="retrySend"
+    :on-ref-quote="props.readonly ? undefined : quoteReference"
     :send-error="props.sendError"
     :on-board-loaded="onBoardLoaded"
     :on-board-page-change="onBoardPageChange"
@@ -230,6 +250,7 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
 
   <MeetingMedium
     v-else-if="size === 'medium'"
+    ref="meetingComposer"
     :requirement-id="props.requirementId"
     :board-title="props.boardTitle"
     :room-id="props.roomId"
@@ -250,6 +271,7 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
     :loading-earlier="props.loadingEarlier"
     :on-load-earlier="props.onLoadEarlier"
     :on-retry-send="retrySend"
+    :on-ref-quote="props.readonly ? undefined : quoteReference"
     :send-error="props.sendError"
     :on-board-loaded="onBoardLoaded"
     :on-board-page-change="onBoardPageChange"
@@ -257,6 +279,7 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
 
   <MeetingMobile
     v-else
+    ref="meetingComposer"
     :view="props.view || 'board'"
     :requirement-id="props.requirementId"
     :board-title="props.boardTitle"
@@ -276,6 +299,7 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
     :loading-earlier="props.loadingEarlier"
     :on-load-earlier="props.onLoadEarlier"
     :on-retry-send="retrySend"
+    :on-ref-quote="props.readonly ? undefined : quoteReference"
     :send-error="props.sendError"
     :on-board-loaded="onBoardLoaded"
     :on-board-page-change="onBoardPageChange"
