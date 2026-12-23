@@ -42,15 +42,15 @@ describe('leader overview', () => {
       agent({ id: 'n1', role: 'niuma', status: 'busy' }),
       agent({ id: 's1', role: 'secretary', status: 'busy' }),
     ])
-    expect(view).toEqual({ total: 3, working: 1, idle: 2 })
+    expect(view).toEqual({ total: 3, working: 1, idle: 1 })
   })
 
-  it('is empty-safe and keeps unknown statuses in idle without crashing', () => {
+  it('is empty-safe and excludes unknown statuses from idle without crashing', () => {
     expect(leaderOverview([])).toEqual({ total: 0, working: 0, idle: 0 })
     expect(leaderOverview([agent({ status: 'mystery-state' as Agent['status'] })])).toEqual({
       total: 1,
       working: 0,
-      idle: 1,
+      idle: 0,
     })
   })
 })

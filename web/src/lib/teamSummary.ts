@@ -9,8 +9,8 @@ import type { ExecutionNode } from '../api/nodes'
  * patches the node status in place. No extra backend API is involved.
  *
  * Definitions match the platform status vocabulary:
- * - leader working ≈ running (`busy`); everything else counts as idle, so
- *   total = working + idle even for stopped/error/unknown rows.
+ * - leader working ≈ running (`busy`); idle counts only explicitly idle leaders.
+ *   Other states contribute to the total only.
  * - node online = status `online`; revoked nodes are no longer part of the
  *   team, so they are excluded from the total and everything else is offline
  *   (recently_lost / offline / unknown).
@@ -38,12 +38,14 @@ const WORKING_LEADER_STATUSES = new Set(['busy'])
 export function leaderOverview(agents: Array<Pick<Agent, 'role' | 'status'>> = []): LeaderOverview {
   let total = 0
   let working = 0
+  let idle = 0
   for (const agent of agents) {
     if (agent.role !== 'leader') continue
     total += 1
     if (WORKING_LEADER_STATUSES.has(agent.status)) working += 1
+    if (agent.status === 'idle') idle += 1
   }
-  return { total, working, idle: total - working }
+  return { total, working, idle }
 }
 
 export function nodeOverview(nodes: Array<Pick<ExecutionNode, 'status'>> = []): NodeOverview {
