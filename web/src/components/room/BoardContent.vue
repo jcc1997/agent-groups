@@ -33,6 +33,8 @@ const props = withDefaults(
     board?: Board | null
     title?: string
     pageId?: string
+    /** Reference-card deep link: scroll to and flash this block once loaded. */
+    focusBlockId?: string
     loading?: boolean
     readonly?: boolean
     /** Render the board's own title header (default true; set false when the host page already shows it). */
@@ -185,6 +187,23 @@ watch(
     }
   },
   { immediate: true },
+)
+
+// A board reference card can point at one block: after the page renders, jump
+// to it (same scroll + flash as an in-board ((page#block)) reference).
+async function focusBlock(blockId: string): Promise<void> {
+  const page = pages.value.find((item) => item.blocks.some((block) => block.id === blockId))
+  if (!page) return
+  await jumpToRef(page.pageId, blockId)
+}
+
+watch(
+  [pages, () => props.focusBlockId],
+  ([list, blockId]) => {
+    if (!list.length || !blockId) return
+    void focusBlock(blockId)
+  },
+  { immediate: true, flush: 'post' },
 )
 
 onBeforeUnmount(() => {

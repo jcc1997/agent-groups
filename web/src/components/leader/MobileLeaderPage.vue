@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { PageProps, Leader } from '../../types'
+import type { ReferenceCard } from '../../lib/referenceCards'
 import { useLeaderRoom } from '../../composables/useLeaderRoom'
 import { useChatScroll } from '../../composables/useChatScroll'
 import { useComposerInset } from '../../composables/useComposerInset'
@@ -231,6 +232,10 @@ const {
 watch(currentRoomId, () => resetToBottom())
 
 const roomBusy = computed(() => roomLoading.value || messagesLoading.value)
+/** Quote an existing reference card back into the composer. */
+function quoteReference(card: ReferenceCard): void {
+  composerRef.value?.insertReference?.(card)
+}
 // The mobile composer is fixed to the bottom edge; the timeline reserves its
 // measured height (multi-line drafts, attachments, safe area) via CSS.
 const composerRef = ref<InstanceType<typeof Composer> | null>(null)
@@ -458,6 +463,8 @@ const replyTarget = computed(() => {
                   :text="message.text"
                   :html="message.html"
                   :images="message.images"
+                  :reference="message.reference"
+                  :on-ref-quote="quoteReference"
                   :replies="repliesFor(message)"
                   :at="message.at"
                   :tone="message.from === 'boss' ? 'boss' : message.from === 'secretary' ? 'secretary' : 'leader'"

@@ -89,6 +89,17 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   const requirementActionBusy = ref(false)
   const requirementActionError = ref('')
   const boardView = ref(false)
+  /** Reference-card deep link: `?view=board&page=..&block=..` opens that board target. */
+  const boardPageId = computed(() => {
+    if (props.route.name !== 'project-requirement') return ''
+    const value = routerRoute.query.page
+    return (Array.isArray(value) ? value[0] : value) ?? ''
+  })
+  const boardBlockId = computed(() => {
+    if (props.route.name !== 'project-requirement') return ''
+    const value = routerRoute.query.block
+    return (Array.isArray(value) ? value[0] : value) ?? ''
+  })
   const pendingTaskId = ref('')
 
   const agents = computed<Agent[]>(() => agentsStore.agents)
@@ -472,6 +483,8 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     requirementActionBusy,
     requirementActionError,
     boardView,
+    boardPageId,
+    boardBlockId,
     pendingTaskId,
     canCancel,
     canReopen,

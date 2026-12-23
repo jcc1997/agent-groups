@@ -359,7 +359,7 @@ async function send(payload: ComposerPayload): Promise<string | null> {
   const id = roomId.value
   if (!id || closed.value) return '房间不可用。'
   const text = payload.text.trim()
-  if (!text && !payload.images.length) return '消息不能为空。'
+  if (!text && !payload.images.length && !payload.reference) return '消息不能为空。'
   sendError.value = ''
   let images = undefined as Awaited<ReturnType<typeof uploadImages>>['images'] | undefined
   if (payload.images.length) {
@@ -371,9 +371,10 @@ async function send(payload: ComposerPayload): Promise<string | null> {
     images = uploaded.images
   }
   const mentions = (payload.mentions || []).filter((agentId) => agentId && agentId !== 'boss')
-  const options: { mentions?: string[]; images?: typeof images } = {}
+  const options: { mentions?: string[]; images?: typeof images; reference?: typeof payload.reference } = {}
   if (mentions.length) options.mentions = mentions
   if (images?.length) options.images = images
+  if (payload.reference) options.reference = payload.reference
   const result = await rooms.sendText(id, text, options)
   if (result) {
     sendError.value = result

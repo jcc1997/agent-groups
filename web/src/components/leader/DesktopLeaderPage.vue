@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import type { PageProps, Leader } from '../../types'
+import type { ReferenceCard } from '../../lib/referenceCards'
 import { consumeListFocusPending, markListFocusPending } from '../../lib/listFocusIntent'
 import { useLeaderRoom } from '../../composables/useLeaderRoom'
 import { useChatScroll } from '../../composables/useChatScroll'
@@ -328,6 +329,11 @@ const {
 watch(currentRoomId, () => resetToBottom())
 
 const roomBusy = computed(() => roomLoading.value || messagesLoading.value)
+/** Quote an existing reference card back into the composer. */
+const composerRef = ref<{ insertReference?: (card: ReferenceCard) => void } | null>(null)
+function quoteReference(card: ReferenceCard): void {
+  composerRef.value?.insertReference?.(card)
+}
 const leaderPresenceValue = computed(() =>
   leaderPresence(leader.value?.status, leaderSites.value[leader.value?.id ?? '']),
 )
@@ -564,6 +570,8 @@ const replyTarget = computed(() => {
                     :text="message.text"
                     :html="message.html"
                     :images="message.images"
+                    :reference="message.reference"
+                    :on-ref-quote="quoteReference"
                     :replies="repliesFor(message)"
                     :at="message.at"
                     :tone="message.from === 'boss' ? 'boss' : message.from === 'secretary' ? 'secretary' : 'leader'"
@@ -616,6 +624,7 @@ const replyTarget = computed(() => {
 
         <Composer
           v-if="!isConfig"
+          ref="composerRef"
           allow-images
           :model-value="draft"
           :on-update="updateDraft"
