@@ -67,7 +67,9 @@ describe('reference card parsing', () => {
   })
 
   it('recognizes internal links pasted into the composer', () => {
-    expect(parseReferenceLink('https://hub.local/projects/proj-1/requirement/req-1?view=board&page=main&block=b_1')).toMatchObject({
+    expect(parseReferenceLink('https://other.example/api/v1/images/img')).toBeUndefined()
+    expect(parseReferenceLink('//projects/project/board/req')).toBeUndefined()
+    expect(parseReferenceLink('http://localhost/projects/proj-1/requirement/req-1?view=board&page=main&block=b_1')).toMatchObject({
       kind: 'board',
       requirementId: 'req-1',
       pageId: 'main',

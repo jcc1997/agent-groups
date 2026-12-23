@@ -188,11 +188,13 @@ function splitLink(value: string): { path: string; query: URLSearchParams } | nu
   if (/^https?:\/\//i.test(text)) {
     try {
       const url = new URL(text)
+      if (typeof location === 'undefined' || url.origin !== location.origin) return null
       return { path: url.pathname, query: url.searchParams }
     } catch {
       return null
     }
   }
+  if (!text.startsWith('/') || text.startsWith('//')) return null
   const index = text.indexOf('?')
   const path = index >= 0 ? text.slice(0, index) : text
   return { path, query: new URLSearchParams(index >= 0 ? text.slice(index + 1) : '') }
