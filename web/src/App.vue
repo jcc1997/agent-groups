@@ -13,10 +13,12 @@ import ToastHost from './components/ui/ToastHost.vue'
 import { onUnauthorized } from './api/client'
 import { useViewport } from './composables/useViewport'
 import { routeMeta, routePath, viewRouteFromRouter, type NavSection } from './router'
+import { teamOverview } from './lib/teamSummary'
 import { useAgentsStore } from './stores/agents'
 import { useEventsStore } from './stores/events'
 import { useMeetingsStore } from './stores/meetings'
 import { useMetaStore } from './stores/meta'
+import { useNodesStore } from './stores/nodes'
 import { useProjectsStore } from './stores/projects'
 import { useRoomsStore } from './stores/rooms'
 import { useSecretaryStore } from './stores/secretary'
@@ -38,6 +40,7 @@ const sites = useSitesStore()
 const meetings = useMeetingsStore()
 const secretary = useSecretaryStore()
 const projects = useProjectsStore()
+const nodes = useNodesStore()
 
 const { size } = useViewport()
 const isMobile = computed(() => size.value === 'small')
@@ -73,8 +76,9 @@ const showSetup = computed(
 )
 
 const bossSiteText = computed(() => sites.bossSiteText)
-const runtimeSummary = computed(() => `${metaStore.readyRuntimeCount} / ${metaStore.runtimes.length}`)
-const dataDir = computed(() => metaStore.dataDir || '—')
+/** Bottom-left status bar: leaders (working/idle) + nodes (online/offline). */
+const teamSummary = computed(() => teamOverview(agents.agents, nodes.nodes))
+const appVersion = computed(() => metaStore.version)
 const connected = computed(() => events.status === 'live' || events.status === 'connecting' || events.status === 'idle')
 
 /**
@@ -187,6 +191,7 @@ function resetAppState(): void {
   meetings.reset()
   secretary.reset()
   projects.reset()
+  nodes.reset()
 }
 
 async function ensureShellData(): Promise<void> {
@@ -200,6 +205,7 @@ async function ensureShellData(): Promise<void> {
     meetings.load(),
     secretary.load(),
     projects.loadProjects(),
+    nodes.load(),
     // Room summaries carry the boss unread projection used by nav / room entries.
     rooms.loadAllRooms(),
   ])
@@ -248,6 +254,14 @@ watch(
   () => session.phase,
   (phase) => {
     if (phase === 'gate') resetAppState()
+  },
+)
+
+// A reconnect may have missed node.health transitions: refresh the node list.
+watch(
+  () => events.resyncEpoch,
+  (epoch) => {
+    if (epoch) void nodes.load(true)
   },
 )
 
@@ -366,8 +380,8 @@ function openSettings(): void {
         :active="meta.section"
         :boss-site="bossSiteText"
         :connected="connected"
-        :runtime-summary="runtimeSummary"
-        :data-dir="dataDir"
+        :summary="teamSummary"
+        :version="appVersion"
         :unread="navUnread"
         :on-site-panel="openSitePanel"
         :on-theme="toggleTheme"

@@ -5,6 +5,7 @@ import { asRecord, pick, pickString } from '../api/normalize'
 import type { AgentStatus, SseEvent } from '../api/types'
 import { useAgentsStore } from './agents'
 import { useMeetingsStore } from './meetings'
+import { useNodesStore } from './nodes'
 import { useRoomsStore } from './rooms'
 import { useSecretaryStore } from './secretary'
 import { useSitesStore } from './sites'
@@ -116,6 +117,7 @@ export const useEventsStore = defineStore('events', () => {
     const sites = useSitesStore()
     const meetings = useMeetingsStore()
     const secretary = useSecretaryStore()
+    const nodes = useNodesStore()
     const ui = useUiStore()
     const working = useWorkingStore()
 
@@ -170,6 +172,12 @@ export const useEventsStore = defineStore('events', () => {
       }
       case 'agent.working': {
         working.handleSseData(event.data)
+        break
+      }
+      case 'node.health': {
+        // Online/offline transitions patch the node projection in place; the
+        // footer counts follow reactively.
+        nodes.applyHealthEvent(event.data)
         break
       }
       case 'site.changed': {
