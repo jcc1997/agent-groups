@@ -297,6 +297,8 @@ describe('service worker caching policy', () => {
     for (const [url, init] of [
       ['http://localhost/api/v1/meta', {}],
       ['http://localhost/events', {}],
+      ['http://localhost/private/download', {}],
+      ['http://localhost/assets/app.js?token=example', {}],
       ['http://localhost/mcp', {}],
       ['http://localhost/assets/app.js', { headers: { authorization: 'Bearer secret' } }],
       ['http://localhost/assets/app.js', { method: 'POST' }],

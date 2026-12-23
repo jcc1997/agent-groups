@@ -93,7 +93,10 @@ async function handleStatic(request) {
     const response = await fetch(request);
     // Hashed build assets are immutable; the manifest/icons are refreshed by
     // the next CACHE_VERSION bump (activate clears the old cache).
-    if (response.ok) await cache.put(request, response.clone());
+    if (response.ok && !response.redirected && !/no-store|private/i.test(response.headers?.get?.('cache-control') || '')) {
+      // A full disk must not turn a successful asset fetch into a 503.
+      await cache.put(request, response.clone()).catch(() => {});
+    }
     return response;
   } catch {
     return new Response('离线', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
@@ -113,5 +116,6 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(handleNavigation(request));
     return;
   }
+  if (url.search || (!url.pathname.startsWith('/assets/') && !PRECACHE_URLS.includes(url.pathname))) return;
   event.respondWith(handleStatic(request));
 });
