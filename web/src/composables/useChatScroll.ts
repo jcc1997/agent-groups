@@ -32,6 +32,13 @@ export interface ChatScrollOptions {
   bottomThreshold?: number
   /** Distance from the top (px) that asks for an earlier page. */
   topThreshold?: number
+  /**
+   * Automatic scroll-to-bottom is paused while this returns false, e.g. when
+   * the Leader config form renders in the same scroller as the chat timeline.
+   * Bookkeeping (counts, ids) keeps updating so returning to the chat resumes
+   * cleanly.
+   */
+  autoScroll?: () => boolean
 }
 
 export interface ChatScroll {
@@ -62,6 +69,10 @@ export function useChatScroll(options: ChatScrollOptions): ChatScroll {
 
   function notePosition(node: HTMLElement): void {
     anchorFromBottom = node.scrollHeight - node.scrollTop
+  }
+
+  function autoScrollEnabled(): boolean {
+    return options.autoScroll ? options.autoScroll() : true
   }
 
   function distanceFromBottom(): number {
@@ -107,6 +118,7 @@ export function useChatScroll(options: ChatScrollOptions): ChatScroll {
     lastCount = count
     lastId = id
     if (added <= 0) return
+    if (!autoScrollEnabled()) return
     const node = el.value
     if (!appended) {
       // An earlier page was prepended: restore the anchor so the message the
@@ -131,6 +143,7 @@ export function useChatScroll(options: ChatScrollOptions): ChatScroll {
     pendingNew.value = 0
     lastCount = options.count()
     lastId = options.lastId()
+    if (!autoScrollEnabled()) return
     void nextTick(() => scrollToBottom())
   }
 

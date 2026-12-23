@@ -58,12 +58,15 @@ function queueRow(page, acceptanceId) {
 test('E5 acceptance is approved from the 待验收 queue and closes the requirement', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('E5 验收') });
+  // acceptance_submit never moves a site: snapshot before the submit and
+  // compare after. (A fresh hub can already have the Boss sited in this
+  // Leader's room: the Boss gets an initial site row on the first room.)
+  const sitesBeforeSubmit = await siteMap(hub);
   const { project, requirement, submitted } = await submitAcceptance(hub, leader, '完成登录页');
 
-  // acceptance_submit creates the room without moving the leader's site.
   const sitesAfterSubmit = await siteMap(hub);
   expect(sitesAfterSubmit[leader.agentId].currentRoomId).toBe(leader.roomId);
-  expect(sitesAfterSubmit.boss.currentRoomId).not.toBe(submitted.roomId);
+  expect(sitesAfterSubmit.boss.currentRoomId).toBe(sitesBeforeSubmit.boss.currentRoomId);
   // The submitted card is unread for the Boss (per-room unread projection; the
   // legacy acceptance room is never opened from the UI any more). The global
   // Leader-nav-dot visibility/absence is asserted in the isolated-hub spec
@@ -219,7 +222,9 @@ test('E5 Leader workspace has no acceptance tabs and legacy acceptance links red
   await go(page, `/leaders/${leader.agentId}/acceptance?room=${submitted.roomId}`);
   await expect(page).toHaveURL(new RegExp(`/leaders/${leader.agentId}/direct$`), { timeout: 15_000 });
   await expect(page.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByTestId('acceptance-card')).toHaveCount(0);
+  // The submitted card is a normal chat message in the direct room; only the
+  // legacy acceptance panel/tab surface must be gone.
+  await expect(page.locator('[data-testid="message-item"] [data-testid="acceptance-card"]').first()).toBeVisible();
   await expect(page.getByRole('tab')).toHaveCount(0);
 
   // Bare legacy acceptance URL also lands on the same single Leader view.
