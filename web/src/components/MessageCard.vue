@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { Leader, MeetingRequestCard, MessageCard } from '../types'
+import { renderInlineMarkdown } from '../lib/markdown'
 import Button from './ui/Button.vue'
 
 const props = defineProps<{
@@ -50,6 +51,12 @@ function deferMeeting(): void {
   if (props.readonly || props.deciding || !props.onDeferMeeting) return
   if (props.card.kind === 'meeting_request') props.onDeferMeeting(props.card)
 }
+
+/** A link in the title opens normally; it must not toggle the wrapping message/thread. */
+function stopTitleLinkPropagation(event: Event): void {
+  const target = event.target as Element | null
+  if (target?.closest?.('a')) event.stopPropagation()
+}
 </script>
 
 <template>
@@ -65,7 +72,12 @@ function deferMeeting(): void {
           <span>验收</span>
           <span class="msg-card-status">{{ acceptanceStatus }}</span>
         </div>
-        <div class="msg-card-title">{{ props.card.title }}</div>
+        <div
+          class="msg-card-title"
+          v-html="renderInlineMarkdown(props.card.title)"
+          @click="stopTitleLinkPropagation"
+          @pointerdown="stopTitleLinkPropagation"
+        ></div>
         <p v-if="props.card.summary" class="msg-card-row"><span>{{ props.card.summary }}</span></p>
         <div v-if="!props.readonly && props.card.status === 'pending'" class="msg-card-actions" @click.stop>
           <Button size="sm" data-testid="acceptance-reject" :disabled="props.deciding" :on-click="() => decide('rejected')">打回</Button>
@@ -97,7 +109,12 @@ function deferMeeting(): void {
       </span>
     </div>
     <template v-if="props.card.kind === 'approval'">
-      <div class="msg-card-title">{{ props.card.title }}</div>
+      <div
+        class="msg-card-title"
+        v-html="renderInlineMarkdown(props.card.title)"
+        @click="stopTitleLinkPropagation"
+        @pointerdown="stopTitleLinkPropagation"
+      ></div>
       <div class="msg-card-row"><span>要做什么</span><span>{{ props.card.why }}</span></div>
       <div class="msg-card-row"><span>风险</span><span>{{ props.card.risk }}</span></div>
       <div v-if="!props.readonly && props.card.status === 'pending'" class="msg-card-actions" @click.stop>
@@ -117,7 +134,12 @@ function deferMeeting(): void {
       </div>
     </template>
     <template v-else-if="props.card.kind === 'meeting_request'">
-      <div class="msg-card-title">{{ props.card.title }}</div>
+      <div
+        class="msg-card-title"
+        v-html="renderInlineMarkdown(props.card.title)"
+        @click="stopTitleLinkPropagation"
+        @pointerdown="stopTitleLinkPropagation"
+      ></div>
       <div v-if="props.card.agenda" class="msg-card-row"><span>议程</span><span>{{ props.card.agenda }}</span></div>
       <div class="msg-card-row"><span>参会人</span><span>{{ participantNames }} + {{ props.secretaryName || 'Secretary' }}</span></div>
       <div class="msg-card-row"><span>确认后</span><span>全员入会并跳转</span></div>
@@ -139,7 +161,12 @@ function deferMeeting(): void {
       </div>
     </template>
     <template v-else>
-      <div class="msg-card-title">{{ props.card.text }}</div>
+      <div
+        class="msg-card-title"
+        v-html="renderInlineMarkdown(props.card.text)"
+        @click="stopTitleLinkPropagation"
+        @pointerdown="stopTitleLinkPropagation"
+      ></div>
     </template>
   </div>
 </template>
