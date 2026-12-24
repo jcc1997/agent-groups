@@ -1553,11 +1553,12 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   display: grid;
   gap: var(--space-2-5);
 }
-.thread-reply { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: var(--space-2); }
+.thread-reply { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: var(--space-2); min-width: 0; }
 .thread-avatar { width: 22px; height: 22px; }
+.thread-reply-body { min-width: 0; }
 .thread-reply-meta { display: flex; align-items: baseline; gap: var(--space-2); margin-bottom: var(--space-0-5); font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
 .thread-reply-meta span:first-child { color: var(--ink-2); font-family: var(--sans); font-size: 11px; font-weight: 500; }
-.thread-reply-text { font-size: 12px; line-height: 1.65; color: var(--ink-2); }
+.thread-reply-text { min-width: 0; font-size: 12px; line-height: 1.65; color: var(--ink-2); overflow-wrap: anywhere; }
 .msg.boss .msg-thread { margin-left: auto; }
 @media (max-width: 720px) {
   .msg-thread { padding: var(--space-2) var(--space-2-5); }
