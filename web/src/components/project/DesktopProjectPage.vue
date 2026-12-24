@@ -629,6 +629,7 @@ function selectKnowledgeFile(path: string): void {
   text-underline-offset: 2px;
 }
 .project-req-title {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
