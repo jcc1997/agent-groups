@@ -29,16 +29,20 @@ const (
 	CodeRuntimeConfigRequired = "RUNTIME_CONFIG_REQUIRED"
 	CodeProtocolMismatch      = "PROTOCOL_MISMATCH"
 	// Node execution / placement codes (M6.3, D8 §5/§10.2).
-	CodeNodeOffline             = "NODE_OFFLINE"
-	CodeNodeImmutable           = "NODE_IMMUTABLE"
-	CodeNodeVersionIncompatible = "NODE_VERSION_INCOMPATIBLE"
-	CodeNodeUpdateUnavailable   = "NODE_UPDATE_UNAVAILABLE"
-	CodeUpdateFailed            = "UPDATE_FAILED"
-	CodeAgentNotRunning         = "AGENT_NOT_RUNNING"
+	CodeNodeOffline              = "NODE_OFFLINE"
+	CodeNodeImmutable            = "NODE_IMMUTABLE"
+	CodeNodeVersionIncompatible  = "NODE_VERSION_INCOMPATIBLE"
+	CodeNodeUpdateUnavailable    = "NODE_UPDATE_UNAVAILABLE"
+	CodeUpdateFailed             = "UPDATE_FAILED"
+	CodeModelsRefreshUnsupported = "MODELS_REFRESH_UNSUPPORTED"
+	CodeAgentNotRunning          = "AGENT_NOT_RUNNING"
 	// CodeWakeTimeout is returned when an implicit wake (hub.agent.start sent
 	// before a delivery / after AGENT_NOT_RUNNING) does not get a node start ack.
 	CodeWakeTimeout = "WAKE_TIMEOUT"
-	CodeInternal    = "INTERNAL"
+	// CodeNodeAckTimeout is returned when a connected node does not acknowledge
+	// a bounded command (e.g. hub.node.models.refresh) in time.
+	CodeNodeAckTimeout = "NODE_ACK_TIMEOUT"
+	CodeInternal       = "INTERNAL"
 	// M7 secretary / meeting / knowledge codes (D3 §13.7).
 	CodeSecretaryExists           = "SECRETARY_EXISTS"
 	CodeSecretaryNotCreated       = "SECRETARY_NOT_CREATED"
@@ -130,7 +134,7 @@ func HTTPStatus(code string) int {
 		return http.StatusNotFound
 	case CodeConflict, CodeRoomClosed, CodeNotCaughtUp, CodeNodeImmutable, CodeAgentNotRunning,
 		CodeSecretaryExists, CodeSecretaryRequired, CodeMeetingStateConflict,
-		CodeNodeVersionIncompatible, CodeNodeUpdateUnavailable:
+		CodeNodeVersionIncompatible, CodeNodeUpdateUnavailable, CodeModelsRefreshUnsupported:
 		return http.StatusConflict
 	case CodeAsyncBusy, CodeRateLimited:
 		return http.StatusTooManyRequests
@@ -138,7 +142,7 @@ func HTTPStatus(code string) int {
 		return http.StatusRequestEntityTooLarge
 	case CodeRuntimeUnavailable, CodeRuntimeVersionUnsupported, CodeNodeOffline:
 		return http.StatusServiceUnavailable
-	case CodeWakeTimeout:
+	case CodeWakeTimeout, CodeNodeAckTimeout:
 		return http.StatusGatewayTimeout
 	case CodeToolFailed:
 		return http.StatusInternalServerError

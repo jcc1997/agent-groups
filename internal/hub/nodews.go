@@ -151,7 +151,14 @@ func (s *Server) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 			s.app.RecordNodeHeartbeat(node.ID, hb)
 			// Liveness/capability refresh only — NodeConnected does not touch the
 			// M6.4 snapshot projection (the handshake hello is stale by now).
-			if _, err := s.app.NodeConnected(r.Context(), node.ID, hello); err != nil {
+			// New nodes publish their latest capabilities (e.g. background model
+			// discovery results) on the heartbeat; old nodes omit them, so fall
+			// back to the handshake hello capabilities.
+			beatHello := hello
+			if len(hb.Capabilities) > 0 {
+				beatHello.Capabilities = hb.Capabilities
+			}
+			if _, err := s.app.NodeConnected(r.Context(), node.ID, beatHello); err != nil {
 				s.log.Warn("node heartbeat over ws failed", "nodeId", node.ID, "error", err)
 			}
 		case nodewire.TypeNodeAck, nodewire.TypeNodeEvent, nodewire.TypeNodeSnapshot, nodewire.TypeNodePong:

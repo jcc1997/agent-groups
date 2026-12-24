@@ -2,7 +2,9 @@ package hub
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
+	"strings"
 
 	"agent-groups/internal/domain/shared"
 )
@@ -105,6 +107,35 @@ func (s *Server) handleNodeCapabilities(w http.ResponseWriter, r *http.Request) 
 		"nodeId": node.ID, "status": node.Status, "version": node.Version,
 		"platform": node.Platform, "arch": node.Arch, "capabilities": caps,
 	})
+}
+
+// handleNodeModelsRefresh is POST /api/v1/nodes/{id}/models/refresh (boss
+// token): body may be empty, {} or {"runtime":"<runtimeId>"}; returns the full
+// updated node after the node's refreshed capabilities were persisted.
+func (s *Server) handleNodeModelsRefresh(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Runtime string `json:"runtime"`
+	}
+	if r.Body != nil {
+		defer func() { _ = r.Body.Close() }()
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if err != nil {
+			writeError(w, shared.BadArg("read request body failed"))
+			return
+		}
+		if strings.TrimSpace(string(raw)) != "" {
+			if err := json.Unmarshal(raw, &in); err != nil {
+				writeError(w, shared.BadArg("invalid JSON body: "+err.Error()))
+				return
+			}
+		}
+	}
+	node, err := s.app.RefreshNodeModels(r.Context(), r.PathValue("id"), in.Runtime)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, map[string]any{"node": node})
 }
 
 // handleRequestNodeUpdate is POST /api/v1/nodes/{id}/update (boss token): pick
