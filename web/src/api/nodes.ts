@@ -133,12 +133,6 @@ export async function revokeNode(id: string): Promise<void> {
 }
 
 /**
- * Ask the hub to push a hub-hosted node build to this node (POST
- * /api/v1/nodes/{id}/update). The node downloads, verifies sha256/size,
- * replaces its executable atomically and re-execs itself; it reconnects with
- * the new version. Returns the update target the hub announced.
- */
-/**
  * Ask the node to re-probe its runtime model lists now
  * (POST /api/v1/nodes/{id}/models/refresh, contract v1). A 200 only means the
  * refresh flow ran on the node — per-runtime success still lives in each
@@ -154,6 +148,12 @@ export async function refreshNodeModels(id: string, runtime?: string): Promise<E
   return node ? normalizeNode(asRecord(node)) : undefined
 }
 
+/**
+ * Ask the hub to push a hub-hosted node build to this node (POST
+ * /api/v1/nodes/{id}/update). The node downloads, verifies sha256/size,
+ * replaces its executable atomically and re-execs itself; it reconnects with
+ * the new version. Returns the update target the hub announced.
+ */
 export async function requestNodeUpdate(id: string): Promise<NodeUpdateTicket> {
   const data = asRecord(await api.post<unknown>(`/nodes/${encodeURIComponent(id)}/update`, { body: {} }))
   return {
