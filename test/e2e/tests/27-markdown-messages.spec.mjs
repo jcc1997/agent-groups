@@ -129,9 +129,107 @@ test('E27b Markdown renders in messages and code blocks never widen the page', a
   await expectNoHorizontalOverflow();
 });
 
-test('E27c message HTML is escaped and dangerous links are dropped', async ({ page }) => {
+test('E27c a long report renders every block without widening desktop or phone', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('E27c Leader') });
+  await openLeaderRoom(page, leader);
+
+  const marker = uid('report');
+  const longUrl = `https://example.com/${'a'.repeat(160)}`;
+  const report = [
+    `# 长汇报 ${marker}`,
+    '',
+    '## 结论',
+    '',
+    '### 证据',
+    '',
+    '**核心结论**：可读性已达标，*剩余风险* 低。',
+    '',
+    '- 单测通过',
+    '- 类型检查通过',
+    '',
+    '1. 第一步',
+    '2. 第二步',
+    '',
+    '> 引用一句。',
+    '',
+    '| 指标 | 数值 | 说明 | 备注 |',
+    '| --- | ---: | --- | --- |',
+    '| 单测 | 232 | 全部通过 | 30 个测试文件 |',
+    '| 类型 | 0 | 无错误 | vue-tsc --noEmit |',
+    '',
+    '```ts',
+    `const longName = "${'x'.repeat(160)}"`,
+    '```',
+    '',
+    `[长链接](${longUrl})`,
+    '',
+    `裸链接 https://example.com/${'b'.repeat(160)}`,
+  ].join('\n');
+  await postBossMessage(hub, leader.roomId, report);
+
+  const bubble = messageByText(page, marker);
+  await expect(bubble).toBeVisible({ timeout: 20_000 });
+  const body = bubble.getByTestId('message-text');
+  await expect(body.locator('h1')).toContainText('长汇报');
+  await expect(body.locator('h2')).toHaveText('结论');
+  await expect(body.locator('h3')).toHaveText('证据');
+  await expect(body.locator('strong')).toHaveText('核心结论');
+  await expect(body.locator('em')).toHaveText('剩余风险');
+  await expect(body.locator('ul li')).toHaveCount(2);
+  await expect(body.locator('ol li')).toHaveCount(2);
+  await expect(body.locator('blockquote')).toContainText('引用一句');
+  await expect(body.locator('pre code')).toContainText('longName');
+  await expect(body.locator(`a[href="${longUrl}"]`)).toHaveText('长链接');
+  await expect(body.locator('.md-table table')).toHaveCount(1);
+  await expect(body.locator('.md-table thead th')).toHaveCount(4);
+  await expect(body.locator('.md-table tbody tr')).toHaveCount(2);
+  await expect(body.locator('.md-table th.md-align-right')).toHaveText('数值');
+
+  async function expectNoPageOverflow() {
+    const metrics = await page.evaluate(() => ({
+      viewport: window.innerWidth,
+      documentWidth: document.documentElement.scrollWidth,
+    }));
+    expect(metrics.documentWidth).toBeLessThanOrEqual(metrics.viewport + 1);
+
+    // Long prose (bare 160-char URL) wraps inside the bubble.
+    const text = await body.evaluate((element) => ({
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+    }));
+    expect(text.scrollWidth).toBeLessThanOrEqual(text.clientWidth + 1);
+
+    // The table lives in its own scroll box and stays inside the viewport.
+    const box = await body.locator('.md-table').evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        width: rect.width,
+        left: rect.left,
+        right: rect.right,
+        overflowX: getComputedStyle(element).overflowX,
+        viewport: window.innerWidth,
+      };
+    });
+    expect(box.width).toBeGreaterThan(0);
+    expect(box.left).toBeGreaterThanOrEqual(-1);
+    expect(box.right).toBeLessThanOrEqual(box.viewport + 1);
+    expect(box.overflowX).toBe('auto');
+  }
+  await expectNoPageOverflow();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('.mobile-leader-page')).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 });
+  await expect(bubble).toBeVisible({ timeout: 20_000 });
+  // Let the responsive switch and the room-enter animation settle before measuring.
+  await page.waitForTimeout(400);
+  await expectNoPageOverflow();
+});
+
+test('E27d message HTML is escaped and dangerous links are dropped', async ({ page }) => {
+  const hub = hubState();
+  const leader = await createLeaderApi(hub, { name: uid('E27d Leader') });
   await openLeaderRoom(page, leader);
 
   const marker = uid('xss');
