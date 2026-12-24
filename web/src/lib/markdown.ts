@@ -233,6 +233,17 @@ export function renderMarkdown(source: string): string {
   return html.join('\n')
 }
 
+/**
+ * Inline-only Markdown for compact surfaces such as message card titles.
+ *
+ * Shares the same escaping-first inline renderer and link whitelist as chat
+ * bodies, but never emits block wrappers (no <p>, headings, lists, tables,
+ * code fences or blockquotes), so a title stays one compact element.
+ */
+export function renderInlineMarkdown(source: string | null | undefined): string {
+  return renderInline(escapeHtml(source ?? ''))
+}
+
 /** One-line plain-text excerpt for list rows. */
 export function markdownExcerpt(source: string, max = 90): string {
   const flat = (source ?? '')

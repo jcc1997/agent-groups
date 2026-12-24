@@ -265,3 +265,41 @@
 .msg-text-rich .md-align-center { text-align: center; }
 .msg-text .md-align-right,
 .msg-text-rich .md-align-right { text-align: right; }
+
+/* ---------------------------------------------------------------------------
+   Card titles: inline-only safe Markdown (bold, italic, inline code, links).
+   Keep every inline token wrapping inside the card on desktop and phones.
+   --------------------------------------------------------------------------- */
+.msg-card-title,
+.acceptance-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.msg-card-title strong,
+.acceptance-title strong {
+  font-weight: 700;
+}
+.msg-card-title em,
+.acceptance-title em {
+  font-style: italic;
+}
+.msg-card-title code,
+.acceptance-title code {
+  padding: 0 .3em;
+  border-radius: 3px;
+  background: var(--sheet-2);
+  font-family: var(--mono);
+  font-size: .88em;
+  overflow-wrap: anywhere;
+}
+.msg-card-title a,
+.acceptance-title a {
+  color: var(--copper);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+.msg-card-title a:hover,
+.acceptance-title a:hover {
+  color: var(--copper-ink);
+}

@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { ChatMessage } from '../../api/types'
 import { approvalCardView, isDecisionApproved, isDecisionRejected, type CardDecision } from '../../lib/cards'
+import { renderInlineMarkdown } from '../../lib/markdown'
 import Button from '../ui/Button.vue'
 
 const props = defineProps<{
@@ -28,6 +29,12 @@ const decidedTone = computed(() => {
   if (props.decision.status !== 'decided') return ''
   return isDecisionApproved(props.decision.decision) ? 'approved' : 'rejected'
 })
+
+/** A link in the title opens normally; it must not toggle the wrapping message/thread. */
+function stopTitleLinkPropagation(event: Event): void {
+  const target = event.target as Element | null
+  if (target?.closest?.('a')) event.stopPropagation()
+}
 </script>
 
 <template>
@@ -44,7 +51,12 @@ const decidedTone = computed(() => {
         {{ status }}
       </span>
     </div>
-    <div class="msg-card-title">{{ view.action }}</div>
+    <div
+      class="msg-card-title"
+      v-html="renderInlineMarkdown(view.action)"
+      @click="stopTitleLinkPropagation"
+      @pointerdown="stopTitleLinkPropagation"
+    ></div>
     <div v-if="view.summary" class="msg-card-row"><span>要做什么</span><span>{{ view.summary }}</span></div>
     <div v-if="view.risk" class="msg-card-row"><span>风险</span><span class="msg-card-risk">{{ view.risk }}</span></div>
     <div v-if="view.options.length" class="msg-card-row"><span>选项</span><span>{{ view.options.join(' / ') }}</span></div>

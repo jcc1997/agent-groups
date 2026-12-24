@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { ChatMessage } from '../../api/types'
 import { acceptanceCardView, type CardDecision } from '../../lib/cards'
+import { renderInlineMarkdown } from '../../lib/markdown'
 import type { AcceptanceCard as AcceptanceCardData } from '../../types'
 import Button from '../ui/Button.vue'
 
@@ -146,6 +147,12 @@ function reject(): void {
   if (props.card) props.onReject?.()
   else if (props.message) props.onDecide?.(props.message, 'rejected')
 }
+
+/** A link in the title opens normally; it must not toggle the wrapping message/thread. */
+function stopTitleLinkPropagation(event: Event): void {
+  const target = event.target as Element | null
+  if (target?.closest?.('a')) event.stopPropagation()
+}
 </script>
 
 <template>
@@ -161,7 +168,12 @@ function reject(): void {
       <span class="acceptance-kicker">验收 · 已自验</span>
       <span class="acceptance-status">{{ statusLabel }}</span>
     </div>
-    <div class="acceptance-title">{{ view.title }}</div>
+    <div
+      class="acceptance-title"
+      v-html="renderInlineMarkdown(view.title)"
+      @click="stopTitleLinkPropagation"
+      @pointerdown="stopTitleLinkPropagation"
+    ></div>
     <p v-if="showSummary" class="acceptance-summary">{{ view.summary }}</p>
 
     <div v-if="view.requirementId || view.requirementIds?.length || view.branch || view.round" class="acceptance-refs">
