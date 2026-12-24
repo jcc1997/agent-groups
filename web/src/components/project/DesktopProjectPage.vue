@@ -2,6 +2,10 @@
 import { computed, ref, watch } from 'vue'
 import type { Project, Requirement, Task } from '../../api/types'
 import { formatDateTime } from '../../lib/format'
+import {
+  requirementFilterEmptyText,
+  requirementFilterRailEmptyText,
+} from '../../lib/projectFilter'
 import { requirementOwnerView } from '../../lib/requirementOwner'
 import { requirementStatusLabel, requirementStatusTone, taskStatusLabel, taskStatusTone } from '../../lib/status'
 import type { PageProps } from '../../types'
@@ -18,6 +22,7 @@ import SplitLayout from '../ui/SplitLayout.vue'
 import KnowledgeFileView from './KnowledgeFileView.vue'
 import KnowledgeTree from './KnowledgeTree.vue'
 import RequirementDetail from './RequirementDetail.vue'
+import RequirementFilterBar from './RequirementFilterBar.vue'
 import { useProjectWorkspace } from './useProjectWorkspace'
 
 /**
@@ -47,6 +52,10 @@ const {
   project,
   projectDetail,
   requirements,
+  requirementFilter,
+  filteredRequirements,
+  filteredRequirementsOf,
+  setRequirementFilter,
   projectLoading,
   projectError,
   selectedRequirement,
@@ -122,6 +131,10 @@ const showListSkeleton = computed(() => projectsLoading.value && !projects.value
 const showSplit = computed(() => !isProjectsRoot.value || projects.value.length > 0 || Boolean(activeProjectId.value))
 const requirementTasksLoading = computed(() => requirementLoading.value && !requirementDetailOf(requirementId.value))
 const requirementPageError = computed(() => [projectError.value, requirementError.value].filter(Boolean).join(' · '))
+const requirementEmptyText = computed(() =>
+  requirementFilterEmptyText(requirementFilter.value, requirements.value.length > 0),
+)
+const railEmptyText = computed(() => requirementFilterRailEmptyText(requirementFilter.value))
 
 function retryProjects(): void {
   void loadProjects(true)
@@ -155,7 +168,7 @@ function treeTasks(reqId: string): Task[] {
 
 function ensureExpandedRequirement(): void {
   if (!isOverviewRoute.value) return
-  const list = requirements.value
+  const list = filteredRequirements.value
   if (!list.length) {
     expandedReqId.value = ''
     return
@@ -168,7 +181,7 @@ function ensureExpandedRequirement(): void {
 }
 
 watch(
-  () => [routeName.value, activeProjectId.value, requirements.value.map((item) => item.id).join('|')] as const,
+  () => [routeName.value, activeProjectId.value, requirementFilter.value, filteredRequirements.value.map((item) => item.id).join('|')] as const,
   () => {
     ensureExpandedRequirement()
   },
@@ -239,6 +252,13 @@ function selectKnowledgeFile(path: string): void {
       <template #index>
         <nav class="project-list" aria-label="项目列表" data-testid="project-rail">
           <div v-if="!projects.length" class="project-req-hint">{{ projectsLoading ? '加载中…' : '还没有项目' }}</div>
+          <div v-else class="project-filter-row" data-testid="project-filter-row">
+            <RequirementFilterBar
+              :model-value="requirementFilter"
+              fill
+              @update:model-value="setRequirementFilter"
+            />
+          </div>
           <div v-for="item in projects" :key="item.id" class="project-group" :data-project-id="item.id">
             <div class="nav-item" :class="{ active: item.id === activeProjectId }">
               <button
@@ -276,8 +296,14 @@ function selectKnowledgeFile(path: string): void {
                 <button type="button" class="project-req-retry" @click="ensureProject(item.id, true)">重试</button>
               </template>
               <div v-else-if="!requirementsOf(item.id).length" class="project-req-hint">还没有需求</div>
+              <div
+                v-else-if="!filteredRequirementsOf(item.id).length"
+                class="project-req-hint project-req-filter-empty"
+                data-testid="rail-filter-empty"
+                :data-project-id="item.id"
+              >{{ railEmptyText }}</div>
               <button
-                v-for="req in requirementsOf(item.id)"
+                v-for="req in filteredRequirementsOf(item.id)"
                 :key="req.id"
                 type="button"
                 class="project-req"
@@ -322,80 +348,92 @@ function selectKnowledgeFile(path: string): void {
               <Button size="sm" data-testid="project-settings-link" :on-click="openSettings">项目设置</Button>
             </div>
 
-            <div v-if="requirements.length" class="requirement-tree" data-testid="requirement-tree">
-              <article
-                v-for="req in requirements"
-                :key="req.id"
-                class="requirement-tree-item"
-                :class="{ expanded: expandedReqId === req.id }"
-                :data-requirement-id="req.id"
-              >
-                <div class="requirement-tree-row" data-testid="requirement-tree-row" :data-requirement-id="req.id">
-                  <button
-                    type="button"
-                    class="requirement-tree-toggle"
-                    :aria-expanded="expandedReqId === req.id"
-                    aria-label="展开任务"
-                    @click="toggleRequirement(req)"
-                  ><Icon name="chevron-right" :size="13" /></button>
-                  <button type="button" class="requirement-tree-title" :title="req.title" @click="openRequirement(req.id)">
-                    {{ req.title }}
-                  </button>
-                  <span class="requirement-status" :class="requirementStatusTone(req.status)">{{ requirementStatusLabel(req.status) }}</span>
-                  <span
-                    class="requirement-tree-owner"
-                    :class="{ 'requirement-tree-owner--stale': requirementOwnerView(req).status !== 'active' }"
-                  >
-                    <Avatar v-if="ownerOf(req)" :name="ownerOf(req)!.name" :seed="ownerOf(req)!.id" size="sm" />
-                    {{ requirementOwnerView(req).ownerLabel }}
-                  </span>
-                  <span
-                    class="owner-state-chip"
-                    :class="`owner-tone-${requirementOwnerView(req).statusTone}`"
-                    data-testid="requirement-owner-status"
-                  >{{ requirementOwnerView(req).statusLabel }}</span>
-                  <span
-                    v-if="requirementOwnerView(req).inFlight"
-                    class="requirement-inflight-chip"
-                    :class="{ protected: requirementOwnerView(req).protectedInFlight }"
-                    data-testid="requirement-inflight"
-                  >{{ requirementOwnerView(req).inFlightLabel }}</span>
-                  <button type="button" class="requirement-tree-detail" @click="openRequirement(req.id)">
-                    详情 <Icon name="chevron-right" :size="13" />
-                  </button>
-                </div>
-                <div v-if="expandedReqId === req.id" class="requirement-tree-body">
-                  <p class="requirement-tree-goal">{{ req.goal || '—' }}</p>
-                  <div class="requirement-tree-tasks">
-                    <div
-                      v-if="requirementLoadingOf(req.id) && !requirementDetailOf(req.id)"
-                      class="requirement-tree-hint"
-                    >加载中…</div>
-                    <template v-else-if="requirementErrorOf(req.id) && !requirementDetailOf(req.id)">
-                      <div class="requirement-tree-hint requirement-tree-error">{{ requirementErrorOf(req.id) }}</div>
-                      <button type="button" class="requirement-tree-retry" @click="ensureRequirement(req.id, true)">重试</button>
-                    </template>
-                    <div v-else-if="!treeTasks(req.id).length" class="requirement-tree-hint">还没有任务。</div>
-                    <template v-else>
-                      <button
-                        v-for="task in treeTasks(req.id)"
-                        :key="task.id"
-                        type="button"
-                        class="requirement-tree-task"
-                        data-testid="task-row"
-                        :data-task-id="task.id"
-                        :title="task.title"
-                        @click="openTaskFromTree(req, task)"
-                      >
-                        <span class="requirement-tree-task-title">{{ task.title }}</span>
-                        <span class="requirement-tree-task-owner">{{ ownerName(task.ownerAgentId) }}</span>
-                        <span class="task-status" :class="taskStatusTone(task.status)">{{ taskStatusLabel(task.status) }}</span>
-                      </button>
-                    </template>
+            <template v-if="requirements.length">
+              <div v-if="filteredRequirements.length" class="requirement-tree" data-testid="requirement-tree">
+                <article
+                  v-for="req in filteredRequirements"
+                  :key="req.id"
+                  class="requirement-tree-item"
+                  :class="{ expanded: expandedReqId === req.id }"
+                  :data-requirement-id="req.id"
+                >
+                  <div class="requirement-tree-row" data-testid="requirement-tree-row" :data-requirement-id="req.id">
+                    <button
+                      type="button"
+                      class="requirement-tree-toggle"
+                      :aria-expanded="expandedReqId === req.id"
+                      aria-label="展开任务"
+                      @click="toggleRequirement(req)"
+                    ><Icon name="chevron-right" :size="13" /></button>
+                    <button type="button" class="requirement-tree-title" :title="req.title" @click="openRequirement(req.id)">
+                      {{ req.title }}
+                    </button>
+                    <span class="requirement-status" :class="requirementStatusTone(req.status)">{{ requirementStatusLabel(req.status) }}</span>
+                    <span
+                      class="requirement-tree-owner"
+                      :class="{ 'requirement-tree-owner--stale': requirementOwnerView(req).status !== 'active' }"
+                    >
+                      <Avatar v-if="ownerOf(req)" :name="ownerOf(req)!.name" :seed="ownerOf(req)!.id" size="sm" />
+                      {{ requirementOwnerView(req).ownerLabel }}
+                    </span>
+                    <span
+                      class="owner-state-chip"
+                      :class="`owner-tone-${requirementOwnerView(req).statusTone}`"
+                      data-testid="requirement-owner-status"
+                    >{{ requirementOwnerView(req).statusLabel }}</span>
+                    <span
+                      v-if="requirementOwnerView(req).inFlight"
+                      class="requirement-inflight-chip"
+                      :class="{ protected: requirementOwnerView(req).protectedInFlight }"
+                      data-testid="requirement-inflight"
+                    >{{ requirementOwnerView(req).inFlightLabel }}</span>
+                    <button type="button" class="requirement-tree-detail" @click="openRequirement(req.id)">
+                      详情 <Icon name="chevron-right" :size="13" />
+                    </button>
                   </div>
-                </div>
-              </article>
-            </div>
+                  <div v-if="expandedReqId === req.id" class="requirement-tree-body">
+                    <p class="requirement-tree-goal">{{ req.goal || '—' }}</p>
+                    <div class="requirement-tree-tasks">
+                      <div
+                        v-if="requirementLoadingOf(req.id) && !requirementDetailOf(req.id)"
+                        class="requirement-tree-hint"
+                      >加载中…</div>
+                      <template v-else-if="requirementErrorOf(req.id) && !requirementDetailOf(req.id)">
+                        <div class="requirement-tree-hint requirement-tree-error">{{ requirementErrorOf(req.id) }}</div>
+                        <button type="button" class="requirement-tree-retry" @click="ensureRequirement(req.id, true)">重试</button>
+                      </template>
+                      <div v-else-if="!treeTasks(req.id).length" class="requirement-tree-hint">还没有任务。</div>
+                      <template v-else>
+                        <button
+                          v-for="task in treeTasks(req.id)"
+                          :key="task.id"
+                          type="button"
+                          class="requirement-tree-task"
+                          data-testid="task-row"
+                          :data-task-id="task.id"
+                          :title="task.title"
+                          @click="openTaskFromTree(req, task)"
+                        >
+                          <span class="requirement-tree-task-title">{{ task.title }}</span>
+                          <span class="requirement-tree-task-owner">{{ ownerName(task.ownerAgentId) }}</span>
+                          <span class="task-status" :class="taskStatusTone(task.status)">{{ taskStatusLabel(task.status) }}</span>
+                        </button>
+                      </template>
+                    </div>
+                  </div>
+                </article>
+              </div>
+              <div v-else class="doc-section requirement-filter-empty" data-testid="requirements-filter-empty">
+                <div class="doc-text muted">{{ requirementEmptyText }}</div>
+                <button
+                  v-if="requirementFilter !== 'all'"
+                  type="button"
+                  class="requirement-filter-show-all"
+                  data-testid="requirements-filter-show-all"
+                  @click="setRequirementFilter('all')"
+                >查看全部需求</button>
+              </div>
+            </template>
             <div v-else class="doc-section" data-testid="requirements-empty">
               <div class="doc-text muted">还没有需求。</div>
             </div>
@@ -606,6 +644,12 @@ function selectKnowledgeFile(path: string): void {
 }
 .project-list {
   min-width: 0;
+}
+.project-filter-row {
+  margin-bottom: var(--space-2);
+}
+.project-req-filter-empty {
+  font-size: 10.5px;
 }
 .project-req-hint {
   padding: var(--space-1-5) var(--space-2);
