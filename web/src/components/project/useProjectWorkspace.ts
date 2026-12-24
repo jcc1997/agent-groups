@@ -5,6 +5,11 @@ import { getKnowledgeFile, getKnowledgeTree } from '../../api/knowledge'
 import { cancelRequirement, reopenRequirement } from '../../api/projects'
 import type { Agent, KnowledgeFile, KnowledgeFileContent, Project, Requirement, Task } from '../../api/types'
 import { isNotFoundError, requirementCanCancel, requirementCanReopen } from '../../lib/projectView'
+import {
+  DEFAULT_REQUIREMENT_FILTER,
+  filterRequirements,
+  type RequirementFilter,
+} from '../../lib/projectFilter'
 import { routePath } from '../../router'
 import { useAgentsStore } from '../../stores/agents'
 import { useProjectsStore } from '../../stores/projects'
@@ -72,6 +77,17 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     return activeProjectDetail.value?.project ?? projects.value.find((item) => item.id === id)
   })
   const requirements = computed<Requirement[]>(() => activeProjectDetail.value?.requirements ?? [])
+  /** View-only status filter shared by the desktop rail, desktop list and mobile list. */
+  const requirementFilter = ref<RequirementFilter>(DEFAULT_REQUIREMENT_FILTER)
+  const filteredRequirements = computed<Requirement[]>(() =>
+    filterRequirements(requirements.value, requirementFilter.value),
+  )
+  function setRequirementFilter(value: RequirementFilter): void {
+    requirementFilter.value = value
+  }
+  function filteredRequirementsOf(id: string): Requirement[] {
+    return filterRequirements(requirementsOf(id), requirementFilter.value)
+  }
   const projectLoading = computed(() => Boolean(activeProjectId.value && projectsStore.detailLoading[activeProjectId.value]))
   const projectError = computed(() => (activeProjectId.value ? projectsStore.detailError[activeProjectId.value] ?? '' : ''))
 
@@ -458,6 +474,10 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     project,
     projectDetail: activeProjectDetail,
     requirements,
+    requirementFilter,
+    filteredRequirements,
+    filteredRequirementsOf,
+    setRequirementFilter,
     projectLoading,
     projectError,
     loadProjects,

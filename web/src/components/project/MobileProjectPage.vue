@@ -2,6 +2,7 @@
 import { computed, watch } from 'vue'
 import { formatDateTime } from '../../lib/format'
 import { knowledgeFileName } from '../../lib/projectView'
+import { requirementFilterEmptyText } from '../../lib/projectFilter'
 import { requirementOwnerView } from '../../lib/requirementOwner'
 import { projectStatusLabel, requirementStatusLabel, requirementStatusTone } from '../../lib/status'
 import type { PageProps } from '../../types'
@@ -17,6 +18,7 @@ import PageHeader from '../ui/PageHeader.vue'
 import KnowledgeFileView from './KnowledgeFileView.vue'
 import KnowledgeTree from './KnowledgeTree.vue'
 import RequirementDetail from './RequirementDetail.vue'
+import RequirementFilterBar from './RequirementFilterBar.vue'
 import { useProjectWorkspace } from './useProjectWorkspace'
 
 /**
@@ -42,6 +44,9 @@ const {
   project,
   projectDetail,
   requirements,
+  requirementFilter,
+  filteredRequirements,
+  setRequirementFilter,
   projectLoading,
   projectError,
   selectedRequirement,
@@ -105,6 +110,9 @@ const rootTestId = computed(() => {
 const showListSkeleton = computed(() => projectsLoading.value && !projects.value.length)
 const requirementTasksLoading = computed(() => requirementLoading.value && !requirementDetailOf(requirementId.value))
 const requirementPageError = computed(() => [projectError.value, requirementError.value].filter(Boolean).join(' · '))
+const requirementEmptyText = computed(() =>
+  requirementFilterEmptyText(requirementFilter.value, requirements.value.length > 0),
+)
 const knowledgeBaseName = computed(() => knowledgeFileName(knowledgeFileId.value))
 
 watch(
@@ -203,43 +211,62 @@ function selectKnowledgeFile(path: string): void {
         <Button size="sm" :on-click="openProjects">返回项目列表</Button>
       </EmptyState>
       <template v-else-if="projectDetail && project">
-        <div v-if="requirements.length" class="requirement-grid" data-testid="requirement-grid">
-          <button
-            v-for="req in requirements"
-            :key="req.id"
-            type="button"
-            class="requirement-card"
-            data-testid="requirement-row"
-            :data-requirement-id="req.id"
-            @click="openRequirement(req.id)"
-          >
-            <span class="requirement-card-top">
-              <span class="requirement-title">{{ req.title }}</span>
-              <span class="requirement-status" :class="requirementStatusTone(req.status)">{{ requirementStatusLabel(req.status) }}</span>
-            </span>
-            <span class="requirement-card-goal">{{ req.goal || '—' }}</span>
-            <span class="requirement-owner-meta">
-              <span
-                class="owner-state-chip"
-                :class="`owner-tone-${requirementOwnerView(req).statusTone}`"
-                data-testid="requirement-owner-status"
-              >{{ requirementOwnerView(req).statusLabel }}</span>
-              <span
-                v-if="requirementOwnerView(req).inFlight"
-                class="requirement-inflight-chip"
-                :class="{ protected: requirementOwnerView(req).protectedInFlight }"
-                data-testid="requirement-inflight"
-              >{{ requirementOwnerView(req).inFlightLabel }}</span>
-            </span>
-            <span class="requirement-card-foot">
-              <span class="requirement-card-owner">
-                <Avatar v-if="ownerOf(req)" :name="ownerOf(req)!.name" :seed="ownerOf(req)!.id" size="sm" />
-                {{ requirementOwnerView(req).ownerLabel }}
+        <template v-if="requirements.length">
+          <div class="mobile-requirement-toolbar" data-testid="mobile-requirement-toolbar">
+            <RequirementFilterBar
+              :model-value="requirementFilter"
+              @update:model-value="setRequirementFilter"
+            />
+          </div>
+          <div v-if="filteredRequirements.length" class="requirement-grid" data-testid="requirement-grid">
+            <button
+              v-for="req in filteredRequirements"
+              :key="req.id"
+              type="button"
+              class="requirement-card"
+              data-testid="requirement-row"
+              :data-requirement-id="req.id"
+              :title="req.title"
+              @click="openRequirement(req.id)"
+            >
+              <span class="requirement-card-top">
+                <span class="requirement-title">{{ req.title }}</span>
+                <span class="requirement-status" :class="requirementStatusTone(req.status)">{{ requirementStatusLabel(req.status) }}</span>
               </span>
-              <span>查看详情 <Icon name="chevron-right" :size="13" /></span>
-            </span>
-          </button>
-        </div>
+              <span class="requirement-card-goal">{{ req.goal || '—' }}</span>
+              <span class="requirement-owner-meta">
+                <span
+                  class="owner-state-chip"
+                  :class="`owner-tone-${requirementOwnerView(req).statusTone}`"
+                  data-testid="requirement-owner-status"
+                >{{ requirementOwnerView(req).statusLabel }}</span>
+                <span
+                  v-if="requirementOwnerView(req).inFlight"
+                  class="requirement-inflight-chip"
+                  :class="{ protected: requirementOwnerView(req).protectedInFlight }"
+                  data-testid="requirement-inflight"
+                >{{ requirementOwnerView(req).inFlightLabel }}</span>
+              </span>
+              <span class="requirement-card-foot">
+                <span class="requirement-card-owner">
+                  <Avatar v-if="ownerOf(req)" :name="ownerOf(req)!.name" :seed="ownerOf(req)!.id" size="sm" />
+                  {{ requirementOwnerView(req).ownerLabel }}
+                </span>
+                <span>查看详情 <Icon name="chevron-right" :size="13" /></span>
+              </span>
+            </button>
+          </div>
+          <div v-else class="doc-section requirement-filter-empty" data-testid="requirements-filter-empty">
+            <div class="doc-text muted">{{ requirementEmptyText }}</div>
+            <button
+              v-if="requirementFilter !== 'all'"
+              type="button"
+              class="requirement-filter-show-all"
+              data-testid="requirements-filter-show-all"
+              @click="setRequirementFilter('all')"
+            >查看全部需求</button>
+          </div>
+        </template>
         <div v-else class="doc-section" data-testid="requirements-empty">
           <div class="doc-text muted">还没有需求。</div>
         </div>
@@ -531,6 +558,13 @@ function selectKnowledgeFile(path: string): void {
 }
 .requirement-grid {
   margin-top: 0;
+}
+.mobile-requirement-toolbar {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  margin-bottom: var(--space-3);
 }
 .requirement-card {
   color: var(--ink);
