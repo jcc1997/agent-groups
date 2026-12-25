@@ -22,7 +22,9 @@ import { useSkillsStore } from '../../stores/skills'
 import { useUiStore } from '../../stores/ui'
 import Avatar from '../ui/Avatar.vue'
 import Button from '../ui/Button.vue'
+import EmptyState from '../ui/EmptyState.vue'
 import Icon from '../ui/Icon.vue'
+import Skeleton from '../ui/Skeleton.vue'
 import Tag from '../ui/Tag.vue'
 import CoSCreateDialog from './CoSCreateDialog.vue'
 
@@ -481,19 +483,26 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="cos-settings-wrap">
-    <div v-if="cos.loading && !cos.info && !cos.loaded" class="settings-empty" role="status" data-testid="cos-loading">
-      正在读取 CoS…
-    </div>
+    <Skeleton
+      v-if="cos.loading && !cos.info && !cos.loaded"
+      variant="card"
+      :count="2"
+      test-id="cos-loading"
+    />
 
     <div v-else-if="cos.error && !cos.info" class="settings-error" role="alert" data-testid="cos-load-error">
       读取 CoS 失败：{{ cos.error }}
       <button type="button" class="settings-text-btn" @click="retryLoad">重试</button>
     </div>
 
-    <div v-else-if="!cos.info" class="settings-empty" data-testid="cos-empty">
-      <p class="settings-empty-text">还没有 CoS。</p>
+    <EmptyState
+      v-else-if="!cos.info"
+      title="还没有 CoS"
+      description="CoS 帮你使用 Hub、按你的指示传话与整理文书；创建后会有一个老板房，可以直接给它下指示。"
+      data-testid="cos-empty"
+    >
       <Button size="sm" variant="solid" data-testid="cos-create" :on-click="openCreate">创建 CoS</Button>
-    </div>
+    </EmptyState>
 
     <div v-else class="set-body cos-settings">
       <div class="cos-identity" data-testid="cos-identity">

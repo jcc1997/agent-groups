@@ -9,8 +9,10 @@ import { useMetaStore } from '../../stores/meta'
 import { usePersonaTemplatesStore } from '../../stores/personaTemplates'
 import { useUiStore } from '../../stores/ui'
 import Button from '../ui/Button.vue'
+import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import SelectInput from '../ui/SelectInput.vue'
+import Skeleton from '../ui/Skeleton.vue'
 import Tag from '../ui/Tag.vue'
 import PersonaTemplateEditorDialog from './PersonaTemplateEditorDialog.vue'
 
@@ -184,12 +186,18 @@ watch(
         test-id="prompt-template-error"
       />
 
-      <div v-if="store.loading && !templates.length" class="prompt-empty" role="status" data-testid="prompt-template-loading">
-        正在读取模板库…
-      </div>
-      <div v-else-if="store.loaded && !templates.length && store.available !== false" class="prompt-empty" data-testid="prompt-template-empty">
-        模板库为空；可新建第一个 Leader 人格模板。
-      </div>
+      <Skeleton
+        v-if="store.loading && !templates.length"
+        variant="row"
+        :count="2"
+        test-id="prompt-template-loading"
+      />
+      <EmptyState
+        v-else-if="store.loaded && !templates.length && store.available !== false"
+        title="还没有人格模板"
+        description="人格模板用来复用 Leader 的人格正文；点「＋ 新建模板」创建第一个模板，内置模板也会显示在列表里。"
+        data-testid="prompt-template-empty"
+      />
       <div v-else class="pt-list" data-testid="prompt-template-list">
         <article
           v-for="template in templates"
