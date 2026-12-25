@@ -6,7 +6,46 @@
 // the hub only sees this Port and the driver translates the native protocol.
 package runtime
 
-import "context"
+import (
+	"context"
+	"errors"
+)
+
+// State is the lifecycle state of one supervised runtime agent (D2 §2).
+// Part of the runtime.Port contract consumed by the control plane.
+type State string
+
+const (
+	StateSpawning State = "spawning"
+	StateReady    State = "ready"
+	StateRunning  State = "running"
+	StateIdle     State = "idle"
+	StateStopping State = "stopping"
+	StateStopped  State = "stopped"
+	StateCrashed  State = "crashed"
+)
+
+// Runtime contract error codes consumed by the control plane (D2 §1.4).
+const (
+	CodeRuntimeNotFound           = "RUNTIME_NOT_FOUND"
+	CodeRuntimeVersionUnsupported = "RUNTIME_VERSION_UNSUPPORTED"
+	CodeAuthRequired              = "AUTH_REQUIRED"
+	CodeSpawnFailed               = "SPAWN_FAILED"
+	CodeReadyTimeout              = "READY_TIMEOUT"
+	// CodeModelUnavailable is the unified non-retryable error for an explicit
+	// model unavailable failure (unknown model, model not accessible/disabled).
+	CodeModelUnavailable = "MODEL_UNAVAILABLE"
+)
+
+// CodeOf returns the structured error code of err, or "" when it is not a
+// runtime error. Part of the runtime.Port contract consumed by the control plane.
+func CodeOf(err error) string {
+	var re *Error
+	if errors.As(err, &re) {
+		return re.Code
+	}
+	return ""
+}
 
 // Mode is the delivery mode requested by the delivery domain (D1/D2).
 type Mode string

@@ -12,21 +12,12 @@ import (
 // maps adapter/plugin failures onto these codes so the domain can distinguish
 // retryable transport problems from contract violations.
 const (
-	CodeRuntimeNotFound           = "RUNTIME_NOT_FOUND"
-	CodeRuntimeVersionUnsupported = "RUNTIME_VERSION_UNSUPPORTED"
-	CodeAuthRequired              = "AUTH_REQUIRED"
-	CodeSpawnFailed               = "SPAWN_FAILED"
-	CodeReadyTimeout              = "READY_TIMEOUT"
-	CodeBusy                      = "BUSY"
-	CodeUnsupportedMode           = "UNSUPPORTED_MODE"
-	CodeTurnFailed                = "TURN_FAILED"
-	CodeDeliverTimeout            = "DELIVER_TIMEOUT"
-	CodeProtocolMismatch          = "PROTOCOL_MISMATCH"
-	CodePluginVersionMismatch     = "PLUGIN_VERSION_MISMATCH"
-
-	// CodeModelUnavailable is the unified non-retryable error for an explicit
-	// model unavailable failure (unknown model, model not accessible/disabled).
-	CodeModelUnavailable = "MODEL_UNAVAILABLE"
+	CodeBusy                  = "BUSY"
+	CodeUnsupportedMode       = "UNSUPPORTED_MODE"
+	CodeTurnFailed            = "TURN_FAILED"
+	CodeDeliverTimeout        = "DELIVER_TIMEOUT"
+	CodeProtocolMismatch      = "PROTOCOL_MISMATCH"
+	CodePluginVersionMismatch = "PLUGIN_VERSION_MISMATCH"
 
 	// Manager-internal codes (not part of the external D2 table but exposed to
 	// the hub so it can render actionable state).
@@ -75,16 +66,6 @@ func IsCode(err error, codes ...string) bool {
 		}
 	}
 	return false
-}
-
-// CodeOf returns the structured error code of err, or "" when it is not a
-// runtime error.
-func CodeOf(err error) string {
-	var re *Error
-	if errors.As(err, &re) {
-		return re.Code
-	}
-	return ""
 }
 
 // errStopped is an internal sentinel: the supervisor is shutting down and must
