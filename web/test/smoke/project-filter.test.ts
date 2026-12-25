@@ -49,9 +49,9 @@ function makeRouter() {
   return createRouter({
     history: createMemoryHistory(),
     routes: [
-      { path: '/projects/:id', name: 'project', component: page },
+      { path: '/projects/:id/issues', name: 'project', component: page },
       { path: '/projects/:id/issues/:issueId', name: 'project-issue', component: page },
-      { path: '/projects/:id/knowledge/:fileId?', name: 'project-knowledge', component: page },
+      { path: '/projects/:id/docs/:path*', name: 'project-knowledge', component: page },
       { path: '/projects/:id/settings', name: 'project-settings', component: page },
     ],
   })
@@ -93,7 +93,7 @@ async function mountPage(
   vi.stubGlobal('fetch', fetchMock)
 
   const router = makeRouter()
-  await router.push('/projects/proj_1')
+  await router.push('/projects/proj_1/issues')
   await router.isReady()
 
   const route: Route = { name: 'project', projectId: 'proj_1' }

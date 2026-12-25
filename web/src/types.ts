@@ -10,7 +10,7 @@
 import type { ChatImage } from './lib/chatImages'
 import type { ReferenceCard } from './lib/referenceCards'
 
-/** Route-level room segment (`/leaders/:leaderId/direct|acceptance`). */
+/** Room segment on the old leader route view models (new URLs always map to `direct`). */
 export type RoomKind = 'direct' | 'acceptance'
 export type BoardViewKind = 'board' | 'chat'
 
@@ -25,6 +25,7 @@ export type Route =
   | { name: 'projects' }
   | { name: 'project'; projectId: string }
   | { name: 'project-settings'; projectId: string }
+  | { name: 'project-playbook'; projectId: string }
   | { name: 'project-knowledge'; projectId: string; fileId: string }
   | { name: 'project-issue'; projectId: string; issueId: string }
   | { name: 'settings'; section?: string }

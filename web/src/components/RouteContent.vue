@@ -10,6 +10,7 @@ import MeetingRoomPage from './MeetingRoomPage.vue'
 import AcceptancesPage from './AcceptancesPage.vue'
 import DesktopProjectPage from './project/DesktopProjectPage.vue'
 import MobileProjectPage from './project/MobileProjectPage.vue'
+import PageStub from './PageStub.vue'
 import SettingsPage from './SettingsPage.vue'
 
 /**
@@ -62,6 +63,7 @@ const isProjects = computed(
   <MeetingsPage v-else-if="isMeetings" v-bind="pageProps" />
   <MeetingRoomPage v-else-if="isMeeting" v-bind="pageProps" />
   <AcceptancesPage v-else-if="isAcceptances" v-bind="pageProps" />
+  <PageStub v-else-if="props.route.name === 'project-playbook'" title="Playbook" />
   <template v-else-if="isProjects">
     <MobileProjectPage v-if="props.mobile" v-bind="pageProps" />
     <DesktopProjectPage v-else v-bind="pageProps" />
