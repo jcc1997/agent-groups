@@ -12,7 +12,7 @@
 
 **Hub 发给团队的内容只能用第一类。** 产品里的 Leader 和 Niuma 只知道有 Boss，不知道有 CoS。这条约束管的是提示词、skill、成员列表、消息作者、工具返回和错误提示，不管本仓库的文档。
 
-> **实现状态（2026-12-25）**：当前 PromptVersion = prompt-v9，内置提示词里只有 Frame / Brief / Swarm / Handback / Rollup / Playbook。Track、Proposal、「需要决定」和 CoS 还没实现，见 [PRD](project/prd.md)。PRD 确认后，本页按它更新，在那之前不一致的以 PRD 为准。
+> **实现状态（2026-12-25）**：当前 PromptVersion = prompt-v9，内置提示词里只有 Frame / Brief / Swarm / Handback / Rollup / Playbook。CoS 已是代码和提示词里的角色名（原 Secretary）；CoS Chat / site 行为、Track、Proposal 和「需要决定」还没实现，见 [PRD](project/prd.md)。
 
 ## 团队术语
 
@@ -95,11 +95,4 @@
 | **Owner** | issue 的 Leader 就是负责人 |
 | **Charter** | Track 的范围 |
 | **Proposal 的旧含义**（超出授权时请求决定） | Rollup 里的「需要决定」 |
-| **Secretary** | 取消。CoS 不是团队成员，没有席位。代码随 PRD 的 issue 3 移除 |
-
-## 还没定
-
-- 代码和界面里的「issue」是否改名为 issue。
-- issue owner 字段和工具是否改名。
-
-见 [PRD](project/prd.md)。
+| **Secretary** | 旧名；现在叫 CoS（见 Boss 层术语） |

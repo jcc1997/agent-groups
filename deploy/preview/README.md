@@ -1,9 +1,10 @@
-# Acceptance previews (Docker + Caddy + mock data)
+# Acceptance previews (Docker + Caddy + scripted fake runtime)
 
 One isolated Hub per unmerged PR on the Hub host, reachable as
-`https://43-153-79-19.sslip.io:<9000-9100>` and logged in with the instance's
-own boss token. The production instance and `/var/lib/agent-groups` are never
-touched.
+`https://43-153-79-19.sslip.io:<9000-9100>`. Every `up` wipes that preview's
+data directory, so the Hub starts empty, generates a random boss token on
+first start, and `preview.sh` prints a ready-to-open (logged-in) URL. The
+production instance and `/var/lib/agent-groups` are never touched.
 
 ## What runs where
 
@@ -12,9 +13,10 @@ leader machine (repo checkout)                 Hub host 43.153.79.19
 ┌─────────────────────────────┐   ssh/docker  ┌──────────────────────────────────────┐
 │ preview.sh up --pr <ref>    │ ────────────► │ docker: ag-preview-<name>             │
 │  - git archive <ref>        │               │   1G / 1 cpu, 127.0.0.1:<port+10000>  │
-│  - pnpm build + go build    │               │   /data = throwaway dir + fixture    │
-│  - docker build/run via ssh │               │ Caddy: https://<domain>:<port>        │
-└─────────────────────────────┘               └──────────────────────────────────────┘
+│  - pnpm build + go build    │               │   /data = fresh throwaway dir         │
+│  - docker build/run via ssh │               │   /scripts/<name>.yaml (ro, optional) │
+└─────────────────────────────┘               │ Caddy: https://<domain>:<port>        │
+                                              └──────────────────────────────────────┘
 ```
 
 - The binary inside the image is built from the PR ref (web UI embedded), so
@@ -22,8 +24,9 @@ leader machine (repo checkout)                 Hub host 43.153.79.19
 - The container listens on `4517`; Docker publishes it on the host only at
   `127.0.0.1:<port + 10000>`. Caddy terminates TLS on the public port and
   proxies to it. The 9000-9100 range is the one opened in the firewall.
-- Preview data lives in `/opt/agent-groups-preview/data/<name>`; the fixture is
-  mounted read-only from `/opt/agent-groups-preview/fixtures/<scenario>`.
+- Preview data lives in `/opt/agent-groups-preview/data/<name>` (wiped on every
+  `up`); the optional fake-runtime script is copied to
+  `/opt/agent-groups-preview/scripts/<name>.yaml` and mounted read-only.
 - Caddy state: `/etc/caddy/preview.caddy` (generated from
   `/opt/agent-groups-preview/caddy/*.caddy`, imported by `/etc/caddy/Caddyfile`).
 
@@ -35,74 +38,73 @@ leader machine (repo checkout)                 Hub host 43.153.79.19
   source), `ssh`, `tar`, `curl`.
 
 Environment overrides (defaults in `preview.sh`): `PREVIEW_REMOTE`,
-`PREVIEW_SSH_KEY`, `PREVIEW_ORIGIN`, `PREVIEW_ROOT`, `PREVIEW_PORT_MIN/MAX`,
+`PREVIEW_SSH_KEY`, `PREVIEW_ORIGIN`, `PREVIEW_PORT_MIN/MAX`,
 `PREVIEW_PNPM`, `PREVIEW_MEMORY`.
 
 ## Usage
 
 ```sh
-# build + start a preview for an unmerged PR branch
-deploy/preview/preview.sh up --pr req/req_20261218T042700_ec32ff06-chat-padding --scenario demo
+# build + start a preview for an unmerged PR branch (default --script start)
+deploy/preview/preview.sh up --pr issue/01-clean-start
 
-# → https://43-153-79-19.sslip.io:9000/?token=agb_preview_demo&scenario=demo
+# → https://43-153-79-19.sslip.io:9000/?token=<random>
 
 deploy/preview/preview.sh list
-deploy/preview/preview.sh url  --name chat-padding
-deploy/preview/preview.sh logs --name chat-padding
-deploy/preview/preview.sh down --name chat-padding          # stop + remove URL
-deploy/preview/preview.sh down --name chat-padding --purge  # also data + image
+deploy/preview/preview.sh url  --name <name>
+deploy/preview/preview.sh logs --name <name>
+deploy/preview/preview.sh down --name <name>          # stop + remove URL
+deploy/preview/preview.sh down --name <name> --purge  # also data + image
 ```
 
 `up` prints the ready URL. Put it in the acceptance card/room
-(`platform_acceptance_submit` evidence, or `room_say`) so the boss can click it;
-the `?token=` link logs the boss in automatically. The `scenario` query
-parameter only labels which mock-data fixture is running - a preview instance
-serves one scenario, chosen at `up` time (`--scenario`).
+(`acceptance_submit` evidence, or `room_say`) so the boss can click it; the
+`?token=` link logs the boss in automatically.
 
+Options: `--name NAME` (default: slugified branch name + short SHA), `--port N`
+(9000-9100, default: first free port), `--script NAME` (default `start`).
 Ports are allocated from the 9000-9100 range by scanning the state files, so
 several previews can run side by side (memory allows ~2 on the 3.5G host with
 the 1G cap).
 
-## Mock data / fixtures
+## Fresh data dir and fake-runtime script
 
-A fixture is a snapshot of a throwaway Hub data directory plus the boss token
-it was pinned to:
+Every `up` removes `/opt/agent-groups-preview/data/<name>` and starts the Hub
+on an empty directory. On first start the Hub creates a random boss token and
+logs its one-time access URL (`open: …?token=…`); `preview.sh` waits for the
+Hub to answer, reads that token from the container logs, validates its shape,
+and prints `https://43-153-79-19.sslip.io:<port>/?token=<token>`. Tokens are
+random and differ on every `up`.
 
-```
-deploy/preview/fixtures/demo/
-├── data.tar.gz   # hub.db + file state (projects, boards, knowledge, agents)
-├── token         # fixed boss token, e.g. agb_preview_demo
-└── README.md
-```
+`--script <name>` (default `start`) ships `test/e2e/scripts/<name>.yaml` from
+the repo, mounts it read-only at `/scripts/<name>.yaml`, and starts the
+container with `AG_E2E_FAKE_RUNTIME=1`, `AG_FAKE_SCRIPT=/scripts/<name>.yaml`
+and `AG_FAKE_SCRIPT_SPEED=1`. `--script none` starts a plain empty Hub without
+the fake runtime or any script. Available scripts (see
+[test/e2e/scripts/README.md](../../test/e2e/scripts/README.md)):
 
-Regenerate it (needs `go` + `node`; starts a throwaway hub on a random port,
-seeds it through the public HTTP/MCP API, then snapshots it):
+- `start.yaml`: happy start using today's tools.
+- `p0.yaml`: full PRD P0 flow sketch (the format loads today; some tools are
+  not implemented yet).
+- `error-unknown-tool.yaml`: E2E error case (first step calls an unknown tool).
 
-```sh
-deploy/preview/make-fixture.sh demo
-```
-
-Seed scenarios live in `deploy/preview/seed/<scenario>.mjs`; add one file per
-new scenario. Fixtures are committed so a given PR SHA + fixture reproduces the
-same preview everywhere.
-
-The snapshot's `config.toml` is replaced by the entrypoint: the preview always
-binds `0.0.0.0:4517`, advertises the public port URL, and disables autogit/obs.
+The entrypoint writes the preview's `config.toml`: binds `0.0.0.0:4517`,
+advertises the public port URL, and disables autogit/obs.
 
 ## Access control
 
-The preview reuses the app's own boss login: the fixture pins a boss token and
-the URL carries it as `?token=`. Requests without a token get `401` (the SPA
-still loads, but the API is closed). To hand out a preview without sharing the
-token, rotate it in the preview UI - but note the fixture token is a mock-data
-token, never a production secret.
+The preview reuses the app's own boss login: the random first-run boss token is
+carried in the URL as `?token=`. Requests without a token get `401` (the SPA
+still loads, but the API is closed). `preview.sh url --name <name>` prints the
+link again. The token is a throwaway preview credential, never a production
+secret.
 
 ## Input and state safety
 
-- `--name` and `--scenario` are restricted to `[a-z0-9][a-z0-9._-]*`; the
-  scenario must also name an existing `fixtures/<scenario>/data.tar.gz`.
-  `--pr` is resolved to a commit SHA with `git rev-parse`, and the raw ref is
-  no longer stored in the state file.
+- `--name` and `--script` are restricted to `[a-z0-9][a-z0-9._-]*`; `--script`
+  must name an existing `test/e2e/scripts/<script>.yaml` (or `none`), validated
+  before any remote call. `--pr` is resolved to a commit SHA with
+  `git rev-parse`, and the raw ref is not stored in the state file. `--port`
+  must be numeric and within 9000-9100.
 - State files (`$PREVIEW_ROOT/state/<name>.env`) are parsed as data line by
   line, never sourced. `CONTAINER`/`IMAGE` read from a state file are validated
   before Docker sees them, and the boss token read from the container must be
@@ -110,8 +112,9 @@ token, never a production secret.
 - State and Caddy files are written over stdin (not through an unquoted remote
   here-document), so the Hub host shell does not interpret their values.
 - `make test-preview` (also part of `make check`) runs the regression suite in
-  `test/preview/preview_test.sh`. It uses stubbed `ssh`/`docker`/`caddy`/`curl`/
-  `ss`/`go` and a temporary `PREVIEW_ROOT`; it never contacts the Hub host.
+  `test/preview/preview_test.sh`: 11 cases using stubbed
+  `ssh`/`docker`/`caddy`/`curl`/`ss`/`go` and a temporary `PREVIEW_ROOT`; it
+  never contacts the Hub host or reads/writes `~/.agent-groups`.
 
 ## Risks / rollback
 
