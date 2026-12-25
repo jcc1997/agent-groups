@@ -26,6 +26,9 @@ type DeliveryResult struct {
 	Applied       Mode
 	Degraded      bool
 	DegradeReason string
+	// TurnToken identifies the active turn the node observed while producing
+	// this result (additive; empty for in-process/old runtimes).
+	TurnToken string
 }
 
 // EventType enumerates normalized runtime events. Assistant text is debugging
@@ -71,6 +74,9 @@ type Event struct {
 	// stamped when the executor observes the event (0 outside node mode).
 	// It lets the Hub order turnActive updates against acks/snapshots.
 	EventSeq int64
+	// TurnToken identifies the active turn observed at event time (additive,
+	// node mode; empty outside node mode).
+	TurnToken string
 }
 
 // AgentSpec is everything a runtime needs to spawn one agent (mapped from the

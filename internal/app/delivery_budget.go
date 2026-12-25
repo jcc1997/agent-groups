@@ -137,6 +137,11 @@ func (a *App) deadLetterExpiredPending(ctx context.Context, agentID string) {
 // before sending row. It resolves the row as a dead-letter instead of sending
 // when the budget is gone.
 func (a *App) deadLetterIfBudgetExhausted(ctx context.Context, row shared.Delivery) bool {
+	if interruptRowAcceptedFollowup(row) {
+		// An accepted followup already sits in the runtime's queue; its
+		// Cancel-only retry must not be abandoned as a failed transport send.
+		return false
+	}
 	exhausted, reason := a.deliveryBudgetExhausted(row, time.Now())
 	if !exhausted {
 		return false

@@ -157,7 +157,12 @@ func TestT7HelloReconcileStatusMapping(t *testing.T) {
 		{"running-absent", shared.AgentRunning, "", false, none, "", shared.AgentStalled},
 		{"starting-absent", shared.AgentStarting, "", false, none, "", shared.AgentStalled},
 		{"stalled-absent", shared.AgentStalled, "", false, none, "", shared.AgentStalled},
-		{"idle-active", shared.AgentIdle, nodewire.ProcessStateActive, true, yes, "", shared.AgentIdle},
+		{"idle-active", shared.AgentIdle, nodewire.ProcessStateActive, true, yes, "", shared.AgentRunning},
+		{"idle-active-no-process-turn", shared.AgentIdle, "", true, yes, "", shared.AgentRunning},
+		{"running-old-status-idle", shared.AgentRunning, nodewire.ProcessStateActive, true, none, shared.AgentIdle, shared.AgentIdle},
+		{"running-old-status-idle-no-process", shared.AgentRunning, "", true, none, shared.AgentIdle, shared.AgentIdle},
+		{"starting-old-status-idle", shared.AgentStarting, nodewire.ProcessStateActive, true, none, shared.AgentIdle, shared.AgentIdle},
+		{"stalled-old-status-idle", shared.AgentStalled, "", true, none, shared.AgentIdle, shared.AgentIdle},
 		{"idle-sleeping", shared.AgentIdle, nodewire.ProcessStateSleeping, true, none, "", shared.AgentIdle},
 		{"starting-active-no-turn", shared.AgentStarting, nodewire.ProcessStateActive, true, none, "", shared.AgentIdle},
 		{"stopped-active-turn", shared.AgentStopped, nodewire.ProcessStateActive, true, yes, "", shared.AgentStopped},
@@ -850,8 +855,8 @@ func TestT7InterruptCancelFailureAcrossReplayOnlyCancelsNoResend(t *testing.T) {
 
 	interruptRoomSay(t, env, cosID, roomID, "busy followup cancel keeps failing")
 	row := waitPendingDeliveryError(t, env, leaderID, "cancel still failing")
-	if row.RequestedMode != string(runtime.ModeSteer) || row.AppliedMode != "" {
-		t.Fatalf("pending row = requested %q applied %q, want steer/empty", row.RequestedMode, row.AppliedMode)
+	if row.RequestedMode != string(runtime.ModeSteer) || row.AppliedMode != string(runtime.ModeFollowup) {
+		t.Fatalf("pending row = requested %q applied %q, want steer/followup", row.RequestedMode, row.AppliedMode)
 	}
 	if delivers, cancels := len(conn.framesOfType(nodewire.TypeAgentDeliver)), len(conn.framesOfType(nodewire.TypeAgentCancel)); delivers != 1 || cancels != 1 {
 		t.Fatalf("initial attempt deliver=%d cancel=%d, want 1/1", delivers, cancels)
@@ -977,5 +982,260 @@ func TestT7NodeBrokerAckTurnActiveOrderingAndSingleApply(t *testing.T) {
 	p, ok = env.app.broker.agentProjection(leaderID)
 	if !ok || p.TurnActive == nil || !*p.TurnActive || p.TurnSeq != 11 {
 		t.Fatalf("projection after newer ack = %+v, want TurnActive=true TurnSeq=11", p)
+	}
+}
+
+// Review fix #1/#2: a real node ack carries Seq (advancing lastAppliedSeq) and
+// accepts a non-degraded followup; Cancel fails. Replay at
+// lastAppliedSeq == row.Seq must NOT settle directly as RequestedMode=steer:
+// it must persist applied=followup and retry only the bound Cancel until it
+// succeeds (never resend the message).
+func TestT7AcceptedFollowupRealLastAppliedSeqReplayOnlyCancels(t *testing.T) {
+	env := t7NodeModeEnv(t)
+	ctx := context.Background()
+	conn := &fakeNodeConn{}
+	node := addTestNode(t, env, "node-t7-lastapplied-followup", `{"runtimes":[{"id":"fake"}]}`, conn)
+	env.app.SetLocalNodeID(node.ID)
+	leaderID, roomID := m64CreateLeader(t, env)
+	cosID, _ := env.seedCoS()
+	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentRunning, "sess-t7-lastapplied", nowString()); err != nil {
+		t.Fatalf("seed running: %v", err)
+	}
+	snap := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-t7-lastapplied")
+	snap.Status = shared.AgentRunning
+	snap.TurnActive = boolPtrFlag(true)
+	snap.EventSeq = 1
+	snap.TurnToken = "turn-t1"
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{snap}})
+
+	cancelCalls := 0
+	var deliverSeq int64
+	t7SetNodeAck(t, env, node.ID, conn, func(frame nodewire.Frame) (nodewire.Ack, bool) {
+		switch frame.Type {
+		case nodewire.TypeAgentDeliver:
+			var d nodewire.AgentDeliver
+			if err := json.Unmarshal(frame.Payload, &d); err != nil {
+				t.Errorf("decode deliver: %v", err)
+				return nodewire.Ack{}, false
+			}
+			deliverSeq = d.Seq
+			return nodewire.Ack{
+				CommandID: frame.ID, DeliveryID: d.DeliveryID, Seq: d.Seq,
+				AppliedMode: string(runtime.ModeFollowup), Degraded: boolPtrFlag(false),
+				TurnActive: boolPtrFlag(true), EventSeq: 1, TurnToken: "turn-t1",
+			}, true
+		case nodewire.TypeAgentCancel:
+			cancelCalls++
+			var c nodewire.AgentCancel
+			if err := json.Unmarshal(frame.Payload, &c); err != nil {
+				t.Errorf("decode cancel: %v", err)
+			}
+			if c.ExpectedTurnToken != "turn-t1" {
+				t.Errorf("cancel expectedTurnToken = %q, want turn-t1", c.ExpectedTurnToken)
+			}
+			if cancelCalls == 1 {
+				return nodewire.Ack{CommandID: frame.ID, ErrorCode: "CANCEL_FAILED", Error: "cancel failed once"}, true
+			}
+			return nodewire.Ack{CommandID: frame.ID, TurnActive: boolPtrFlag(false), EventSeq: 2}, true
+		default:
+			return t7EchoSessionAck(frame)
+		}
+	})
+
+	interruptRoomSay(t, env, cosID, roomID, "busy accepted followup with real seq")
+	row := waitPendingDeliveryError(t, env, leaderID, "cancel failed once")
+	if deliverSeq == 0 || row.Seq != deliverSeq {
+		t.Fatalf("delivery seq = %d row.Seq = %d, want positive real seq", deliverSeq, row.Seq)
+	}
+	if row.AppliedMode != string(runtime.ModeFollowup) {
+		t.Fatalf("pending accepted row appliedMode = %q, want followup", row.AppliedMode)
+	}
+	if got := env.app.lastAppliedSeqFor(leaderID); got != row.Seq {
+		t.Fatalf("lastAppliedSeq = %d, want row.Seq %d", got, row.Seq)
+	}
+	// Replay at the real lastAppliedSeq: accepted row must still go through
+	// Cancel-only retry (not direct seq settlement) and no resend.
+	env.app.replayAgentDeliveries(ctx, leaderID, env.app.lastAppliedSeqFor(leaderID))
+	applied := waitAppliedDeliveries(t, env, leaderID, 1)
+	if applied[0].ID != row.ID || applied[0].AppliedMode != string(runtime.ModeFollowup) {
+		t.Fatalf("applied row = %+v, want id %s followup", applied[0], row.ID)
+	}
+	if delivers, cancels := len(conn.framesOfType(nodewire.TypeAgentDeliver)), len(conn.framesOfType(nodewire.TypeAgentCancel)); delivers != 1 || cancels != 2 {
+		t.Fatalf("deliver=%d cancel=%d, want 1/2 (no resend, bound cancel retried)", delivers, cancels)
+	}
+}
+
+// Review fix #1: once the original turn T1 is gone and a newer turn T2 is
+// active, an accepted-followup replay must not cancel T2. The hub's turn
+// signature changes (snapshot/ack token/seq) and the row settles applied as
+// followup without another cancel.
+func TestT7AcceptedFollowupTurnSwitchNeverCancelsNewTurn(t *testing.T) {
+	env := t7NodeModeEnv(t)
+	ctx := context.Background()
+	conn := &fakeNodeConn{}
+	node := addTestNode(t, env, "node-t7-turn-switch", `{"runtimes":[{"id":"fake"}]}`, conn)
+	env.app.SetLocalNodeID(node.ID)
+	leaderID, roomID := m64CreateLeader(t, env)
+	cosID, _ := env.seedCoS()
+	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentRunning, "sess-t7-switch", nowString()); err != nil {
+		t.Fatalf("seed running: %v", err)
+	}
+	snap := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-t7-switch")
+	snap.Status = shared.AgentRunning
+	snap.TurnActive = boolPtrFlag(true)
+	snap.EventSeq = 1
+	snap.TurnToken = "turn-t1"
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{snap}})
+
+	cancelCalls := 0
+	t7SetNodeAck(t, env, node.ID, conn, func(frame nodewire.Frame) (nodewire.Ack, bool) {
+		switch frame.Type {
+		case nodewire.TypeAgentDeliver:
+			var d nodewire.AgentDeliver
+			if err := json.Unmarshal(frame.Payload, &d); err != nil {
+				t.Errorf("decode deliver: %v", err)
+			}
+			return nodewire.Ack{
+				CommandID: frame.ID, DeliveryID: d.DeliveryID, Seq: d.Seq,
+				AppliedMode: string(runtime.ModeFollowup), Degraded: boolPtrFlag(false),
+				TurnActive: boolPtrFlag(true), EventSeq: 1, TurnToken: "turn-t1",
+			}, true
+		case nodewire.TypeAgentCancel:
+			cancelCalls++
+			// Node already switched to the queued followup's new turn T2 while
+			// the first cancel ack is lost/fails.
+			next := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-t7-switch")
+			next.Status = shared.AgentRunning
+			next.TurnActive = boolPtrFlag(true)
+			next.EventSeq = 2
+			next.TurnToken = "turn-t2"
+			env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{next}})
+			return nodewire.Ack{CommandID: frame.ID, ErrorCode: "CANCEL_FAILED", Error: "cancel ack lost after turn switch"}, true
+		default:
+			return t7EchoSessionAck(frame)
+		}
+	})
+
+	interruptRoomSay(t, env, cosID, roomID, "followup already started new turn")
+	row := waitPendingDeliveryError(t, env, leaderID, "cancel ack lost after turn switch")
+	if cancelCalls != 1 || row.AppliedMode != string(runtime.ModeFollowup) {
+		t.Fatalf("initial cancel=%d applied=%q, want 1/followup", cancelCalls, row.AppliedMode)
+	}
+	env.app.replayAgentDeliveries(ctx, leaderID, env.app.lastAppliedSeqFor(leaderID))
+	applied := waitAppliedDeliveries(t, env, leaderID, 1)
+	if applied[0].ID != row.ID || applied[0].AppliedMode != string(runtime.ModeFollowup) {
+		t.Fatalf("applied row = %+v, want followup after turn switch", applied[0])
+	}
+	if cancelCalls != 1 {
+		t.Fatalf("accepted followup cancelled T2: cancelCalls=%d, want only original 1", cancelCalls)
+	}
+	if delivers := len(conn.framesOfType(nodewire.TypeAgentDeliver)); delivers != 1 {
+		t.Fatalf("deliver count = %d, want 1", delivers)
+	}
+}
+
+// Review fix #5: hello reconcile reuses unified status side effects: running
+// clears lastError and restores the working projection; idle clears both.
+func TestT7HelloReconcileClearsLastErrorAndUpdatesWorking(t *testing.T) {
+	env := newNodeModeEnv(t)
+	ctx := context.Background()
+	conn := &fakeNodeConn{}
+	node := addTestNode(t, env, "node-t7-reconcile-side-effects", `{"runtimes":[{"id":"fake"}]}`, conn)
+	env.app.SetLocalNodeID(node.ID)
+	leaderID, _ := m64CreateLeader(t, env)
+	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentStarting, "sess-reconcile", nowString()); err != nil {
+		t.Fatalf("seed starting: %v", err)
+	}
+	env.app.setLastErrorWithCode(leaderID, "old reconcile error", "ERR_OLD")
+	if env.app.lastErrorFor(leaderID) == "" {
+		t.Fatalf("seed lastError missing")
+	}
+
+	running := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-reconcile")
+	running.Status = shared.AgentRunning
+	running.TurnActive = boolPtrFlag(true)
+	running.EventSeq = 1
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{running}})
+	// Reconcile directly through the hello path so side effects run.
+	env.app.reconcileHelloAgents(ctx, node.ID, []nodewire.AgentSnapshot{running})
+	ag, _, _ := env.store.GetAgent(ctx, leaderID)
+	if ag.Status != shared.AgentRunning {
+		t.Fatalf("reconciled status = %q, want running", ag.Status)
+	}
+	if got := env.app.lastErrorFor(leaderID); got != "" {
+		t.Fatalf("lastError after reconcile running = %q, want cleared", got)
+	}
+	if working, _, _ := env.app.workingProjection(leaderID); !working {
+		t.Fatalf("working projection after reconcile running = false, want restored true")
+	}
+
+	// running -> idle via explicit legacy old-node idle status: clear error and
+	// clear working, without requiring TurnActive.
+	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentRunning, "sess-reconcile", nowString()); err != nil {
+		t.Fatalf("reset running: %v", err)
+	}
+	env.app.setLastErrorWithCode(leaderID, "second error", "ERR_2")
+	env.app.agentWorkingStarted(ctx, leaderID, "test")
+	idleSnap := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-reconcile")
+	idleSnap.Status = shared.AgentIdle
+	env.app.reconcileHelloAgents(ctx, node.ID, []nodewire.AgentSnapshot{idleSnap})
+	ag, _, _ = env.store.GetAgent(ctx, leaderID)
+	if ag.Status != shared.AgentIdle {
+		t.Fatalf("legacy idle reconcile status = %q, want idle", ag.Status)
+	}
+	if got := env.app.lastErrorFor(leaderID); got != "" {
+		t.Fatalf("lastError after reconcile idle = %q, want cleared", got)
+	}
+	if working, _, _ := env.app.workingProjection(leaderID); working {
+		t.Fatalf("working projection after reconcile idle = true, want cleared")
+	}
+}
+
+// Review fix #6: a stale node.agent.snapshot with an older EventSeq never
+// regresses TurnActive/TurnSeq/TurnToken established by a newer update.
+func TestT7NodeBrokerStaleSnapshotDoesNotRegressTurnState(t *testing.T) {
+	env := newNodeModeEnv(t)
+	conn := &fakeNodeConn{}
+	node := addTestNode(t, env, "node-t7-stale-snapshot", `{"runtimes":[{"id":"fake"}]}`, conn)
+	env.app.SetLocalNodeID(node.ID)
+	leaderID, _ := m64CreateLeader(t, env)
+
+	newer := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-stale")
+	newer.Status = shared.AgentRunning
+	newer.TurnActive = boolPtrFlag(false)
+	newer.EventSeq = 10
+	newer.TurnToken = ""
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{newer}})
+
+	stale := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-stale")
+	stale.Status = shared.AgentRunning
+	stale.TurnActive = boolPtrFlag(true)
+	stale.EventSeq = 5
+	stale.TurnToken = "old-turn"
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{stale}})
+
+	p, ok := env.app.broker.agentProjection(leaderID)
+	if !ok {
+		t.Fatalf("projection missing")
+	}
+	if p.TurnActive == nil || *p.TurnActive || p.TurnSeq != 10 || p.TurnToken != "" {
+		t.Fatalf("projection after stale snapshot = active:%v seq:%d token:%q, want false/10/empty", p.TurnActive, p.TurnSeq, p.TurnToken)
+	}
+	// Also stale active snapshot cannot overwrite a newer active turn token.
+	newerActive := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-stale")
+	newerActive.Status = shared.AgentRunning
+	newerActive.TurnActive = boolPtrFlag(true)
+	newerActive.EventSeq = 20
+	newerActive.TurnToken = "turn-new"
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{newerActive}})
+	staleActive := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-stale")
+	staleActive.Status = shared.AgentRunning
+	staleActive.TurnActive = boolPtrFlag(true)
+	staleActive.EventSeq = 15
+	staleActive.TurnToken = "turn-old"
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{staleActive}})
+	p, _ = env.app.broker.agentProjection(leaderID)
+	if p.TurnActive == nil || !*p.TurnActive || p.TurnSeq != 20 || p.TurnToken != "turn-new" {
+		t.Fatalf("projection after stale active snapshot = active:%v seq:%d token:%q, want true/20/turn-new", p.TurnActive, p.TurnSeq, p.TurnToken)
 	}
 }

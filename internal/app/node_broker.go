@@ -68,7 +68,10 @@ type nodeAgentProjection struct {
 	// TurnSeq is the node-local EventSeq of the last applied TurnActive update
 	// (0 for unversioned/old-node updates). Used to reject stale acks/events.
 	TurnSeq int64
-	NodeID  string
+	// TurnToken identifies the active turn (node-reported; empty on old nodes
+	// or when inactive).
+	TurnToken string
+	NodeID    string
 	// LastAckedAt is the receive time of the last successful node.ack for a
 	// non-tool-output command (P1-C outbound positive-evidence timestamp;
 	// in-memory only, never persisted).
@@ -247,7 +250,13 @@ func (b *nodeBroker) SendWithSeqResult(ctx context.Context, agentID, text string
 	}
 	// HandleFrame already applied this ack once when resolving the pending
 	// command.
-	return runtime.DeliveryResult{Applied: applied, Degraded: degraded, DegradeReason: reason}, nil
+	turnToken := strings.TrimSpace(ack.TurnToken)
+	if turnToken == "" {
+		if p, ok := b.agentProjection(agentID); ok && p.TurnToken != "" {
+			turnToken = p.TurnToken
+		}
+	}
+	return runtime.DeliveryResult{Applied: applied, Degraded: degraded, DegradeReason: reason, TurnToken: turnToken}, nil
 }
 
 // SendWithRequestIDResult adapts the per-request delivery call to the
@@ -278,12 +287,22 @@ func (b *nodeBroker) Cancel(ctx context.Context, agentID string) error {
 	return b.controlCommand(ctx, agentID, nodewire.TypeAgentCancel)
 }
 
+// CancelWithToken cancels only if the node's active turn still matches
+// expectedTurnToken (additive optional extension used by interrupt retries).
+func (b *nodeBroker) CancelWithToken(ctx context.Context, agentID, expectedTurnToken string) error {
+	return b.controlCommandToken(ctx, agentID, nodewire.TypeAgentCancel, expectedTurnToken)
+}
+
 // Stop asks the node to stop the agent process (session data is kept).
 func (b *nodeBroker) Stop(ctx context.Context, agentID string) error {
 	return b.controlCommand(ctx, agentID, nodewire.TypeAgentStop)
 }
 
 func (b *nodeBroker) controlCommand(ctx context.Context, agentID, frameType string) error {
+	return b.controlCommandToken(ctx, agentID, frameType, "")
+}
+
+func (b *nodeBroker) controlCommandToken(ctx context.Context, agentID, frameType, expectedTurnToken string) error {
 	agent, found, err := b.app.store.GetAgent(ctx, agentID)
 	if err != nil {
 		return internal(err)
@@ -302,7 +321,7 @@ func (b *nodeBroker) controlCommand(ctx context.Context, agentID, frameType stri
 	case nodewire.TypeAgentStop:
 		payload, err = json.Marshal(nodewire.AgentStop{CommandID: cmdID, AgentID: agentID})
 	case nodewire.TypeAgentCancel:
-		payload, err = json.Marshal(nodewire.AgentCancel{CommandID: cmdID, AgentID: agentID})
+		payload, err = json.Marshal(nodewire.AgentCancel{CommandID: cmdID, AgentID: agentID, ExpectedTurnToken: expectedTurnToken})
 	default:
 		err = fmt.Errorf("unsupported node frame type %q", frameType)
 	}
@@ -646,7 +665,7 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 			b.mu.Lock()
 			if eventTurnActive != nil {
 				b.upsertProjectionLocked(nodeID, we.AgentID, func(p *nodeAgentProjection) {
-					applyTurnActiveLocked(p, eventTurnActive, we.EventSeq)
+					applyTurnActiveLocked(p, eventTurnActive, we.TurnToken, we.EventSeq)
 				})
 			}
 			if we.SessionID != "" {
@@ -678,6 +697,8 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 			ErrorCode:        we.ErrorCode,
 			ErrorRetryable:   we.ErrorRetryable,
 			ErrorRecoverable: we.ErrorRecoverable,
+			EventSeq:         we.EventSeq,
+			TurnToken:        we.TurnToken,
 		}
 		select {
 		case b.events <- ev:
@@ -882,6 +903,21 @@ func (b *nodeBroker) applySnapshotLocked(nodeID string, agents []nodewire.AgentS
 			continue
 		}
 		prev := old[agentID] // zero value when unknown
+		// Monotonic merge: a snapshot produced at an older EventSeq must not
+		// regress TurnActive/TurnSeq/TurnToken that a newer event or ack
+		// already established.
+		turnActive := cloneBoolPtr(snap.TurnActive)
+		turnSeq := snap.EventSeq
+		turnToken := strings.TrimSpace(snap.TurnToken)
+		if prev.TurnSeq > 0 && (turnSeq == 0 || turnSeq < prev.TurnSeq) {
+			turnActive = cloneBoolPtr(prev.TurnActive)
+			turnSeq = prev.TurnSeq
+			turnToken = prev.TurnToken
+		} else if turnActive != nil && !*turnActive {
+			turnToken = ""
+		} else if turnActive != nil && *turnActive && turnToken == "" {
+			turnToken = prev.TurnToken
+		}
 		next[agentID] = nodeAgentProjection{
 			AgentID:        agentID,
 			Status:         snap.Status,
@@ -889,8 +925,9 @@ func (b *nodeBroker) applySnapshotLocked(nodeID string, agents []nodewire.AgentS
 			SessionID:      snap.SessionID,
 			RuntimeVersion: prev.RuntimeVersion,
 			LastAppliedSeq: snap.LastAppliedSeq,
-			TurnActive:     cloneBoolPtr(snap.TurnActive),
-			TurnSeq:        snap.EventSeq,
+			TurnActive:     turnActive,
+			TurnSeq:        turnSeq,
+			TurnToken:      turnToken,
 			NodeID:         nodeID,
 		}
 		if snap.SessionID != "" {
@@ -940,8 +977,8 @@ func (b *nodeBroker) upsertProjectionLocked(nodeID, agentID string, mutate func(
 // carrying an older sequence number never regresses a newer event/ack/
 // snapshot state. Unversioned frames (old nodes, seq=0) apply only while no
 // versioned state is known.
-func applyTurnActiveLocked(p *nodeAgentProjection, active *bool, seq int64) {
-	if p == nil || active == nil {
+func applyTurnActiveLocked(p *nodeAgentProjection, active *bool, token string, seq int64) {
+	if p == nil {
 		return
 	}
 	if seq > 0 {
@@ -952,7 +989,16 @@ func applyTurnActiveLocked(p *nodeAgentProjection, active *bool, seq int64) {
 	} else if p.TurnSeq > 0 {
 		return
 	}
-	p.TurnActive = cloneBoolPtr(active)
+	if active != nil {
+		p.TurnActive = cloneBoolPtr(active)
+		if !*active {
+			p.TurnToken = ""
+		}
+	}
+	token = strings.TrimSpace(token)
+	if token != "" && (p.TurnActive == nil || *p.TurnActive) {
+		p.TurnToken = token
+	}
 }
 
 // applyAckCommandLocked folds one node.ack into the in-memory projection:
@@ -1004,7 +1050,7 @@ func (b *nodeBroker) applyAckCommandLocked(agentID, nodeID string, ack nodewire.
 		if ack.Seq > p.LastAppliedSeq {
 			p.LastAppliedSeq = ack.Seq
 		}
-		applyTurnActiveLocked(p, ack.TurnActive, ack.EventSeq)
+		applyTurnActiveLocked(p, ack.TurnActive, ack.TurnToken, ack.EventSeq)
 		// P1-C: successful command ack is outbound positive evidence.
 		p.LastAckedAt = ackedAt
 	})

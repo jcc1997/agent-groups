@@ -414,7 +414,16 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 	//    at/below the node checkpoint cannot be settled (it was never actually
 	//    delivered) nor sent (the Node dedupes it and fake-ACKs) — dead-letter
 	//    it with the reason instead of fabricating an applied row.
-	if row.Seq > 0 && row.Seq <= lastApplied {
+	acceptedFollowup := interruptRowAcceptedFollowup(row)
+	if acceptedFollowup {
+		if _, ok := a.interruptAcceptedFollowupTurn(row.ID); !ok {
+			// Preserve the accepted state across process boundaries; with no
+			// bound turn token the retry treats it as already delivered rather
+			// than issuing an unsafe unbound Cancel.
+			a.markInterruptAcceptedFollowupTurn(row.ID, "")
+		}
+	}
+	if row.Seq > 0 && row.Seq <= lastApplied && !acceptedFollowup {
 		if deliveryRowHasSendAttempt(row) {
 			a.settleAppliedDelivery(ctx, row, msgs)
 			return replayApplied

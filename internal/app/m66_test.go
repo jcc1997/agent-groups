@@ -133,7 +133,7 @@ func TestM66HelloReconcileMapping(t *testing.T) {
 		{"starting-active", shared.AgentStarting, nodewire.ProcessStateActive, true, shared.AgentIdle},
 		{"starting-sleeping", shared.AgentStarting, nodewire.ProcessStateSleeping, true, shared.AgentStalled},
 		{"starting-absent", shared.AgentStarting, "", false, shared.AgentStalled},
-		{"running-active", shared.AgentRunning, nodewire.ProcessStateActive, true, shared.AgentRunning},
+		{"running-active", shared.AgentRunning, nodewire.ProcessStateActive, true, shared.AgentIdle},
 		{"running-stopped", shared.AgentRunning, nodewire.ProcessStateStopped, true, shared.AgentStalled},
 		{"running-absent", shared.AgentRunning, "", false, shared.AgentStalled},
 		{"idle-active", shared.AgentIdle, nodewire.ProcessStateActive, true, shared.AgentIdle},

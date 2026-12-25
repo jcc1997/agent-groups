@@ -136,6 +136,10 @@ type AgentSnapshot struct {
 	// (additive; zero on old nodes). Hub uses it to reject stale turnActive
 	// updates from older frames after reconnect.
 	EventSeq int64 `json:"eventSeq,omitempty"`
+	// TurnToken identifies the active turn when TurnActive is true (additive;
+	// empty on old nodes / inactive agents). Cancel can bind to it so retries
+	// never cancel a newer turn.
+	TurnToken string `json:"turnToken,omitempty"`
 }
 
 // Snapshot is the node.agent.snapshot payload: a full, replace-all view of the
@@ -243,6 +247,7 @@ type Ack struct {
 	// counter when the ack was produced (additive; zero on old nodes).
 	TurnActive     *bool  `json:"turnActive,omitempty"`
 	EventSeq       int64  `json:"eventSeq,omitempty"`
+	TurnToken      string `json:"turnToken,omitempty"`
 	SessionID      string `json:"sessionId,omitempty"`
 	RuntimeVersion string `json:"runtimeVersion,omitempty"`
 	// ProcessState is the agent's resulting state after a successful command
@@ -348,6 +353,11 @@ type AgentStop struct {
 type AgentCancel struct {
 	CommandID string `json:"commandId"`
 	AgentID   string `json:"agentId"`
+	// ExpectedTurnToken optionally binds the cancel to the turn the Hub
+	// observed. The node ignores the cancel (success, no backend.Cancel) when
+	// its current active turn token differs, so a retry cannot cancel a newer
+	// turn started by a queued followup.
+	ExpectedTurnToken string `json:"expectedTurnToken,omitempty"`
 }
 
 // ModelsRefresh is the Hub → Node payload for TypeNodeModelsRefresh
@@ -399,4 +409,6 @@ type AgentEvent struct {
 	// (additive/omitempty; old nodes omit it). Used to order turnActive
 	// updates against acks/snapshots.
 	EventSeq int64 `json:"eventSeq,omitempty"`
+	// TurnToken identifies the active turn (additive/omitempty).
+	TurnToken string `json:"turnToken,omitempty"`
 }

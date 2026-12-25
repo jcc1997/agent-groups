@@ -350,8 +350,8 @@ func TestInterruptDeliveryCancelFailureAfterAcceptedFollowupDoesNotResend(t *tes
 	interruptRoomSay(t, env, cosID, leaderRoom, "accepted followup cancel fails")
 
 	row := waitPendingDeliveryError(t, env, leaderID, "cancel did not complete")
-	if row.RequestedMode != string(runtime.ModeSteer) || row.AppliedMode != "" {
-		t.Fatalf("pending row = requested %q applied %q, want steer/empty", row.RequestedMode, row.AppliedMode)
+	if row.RequestedMode != string(runtime.ModeSteer) || row.AppliedMode != string(runtime.ModeFollowup) {
+		t.Fatalf("pending row = requested %q applied %q, want steer/followup", row.RequestedMode, row.AppliedMode)
 	}
 	if len(calls) != 1 || calls[0].mode != runtime.ModeSteer {
 		t.Fatalf("accepted followup was resent after cancel failure: calls=%+v", calls)

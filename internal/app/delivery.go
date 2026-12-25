@@ -508,9 +508,11 @@ func (a *App) sendWithRetryInterrupt(ctx context.Context, agentID, text, request
 		applied runtime.Mode
 		lastErr error
 	)
+	acceptedToken, accepted := a.interruptAcceptedFollowupTurn(requestID)
 	interruptState := &interruptSendState{
-		replaySteer:      requestedSteer,
-		acceptedFollowup: requestedSteer && a.isInterruptAcceptedFollowup(requestID),
+		replaySteer:       requestedSteer,
+		acceptedFollowup:  requestedSteer && accepted,
+		acceptedTurnToken: acceptedToken,
 	}
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if a.isDeliveryCancelled(requestID) {
@@ -540,8 +542,14 @@ func (a *App) sendWithRetryInterrupt(ctx context.Context, agentID, text, request
 		}
 		// Transport-class errors keep the row pending with last_error (never
 		// failed, no delivery.failed, no cursor advance). Terminal errors are
-		// finalised `failed` by the caller after this returns.
-		_ = a.store.UpdateDelivery(ctx, requestID, shared.DeliveryPending, "", false, lastErr.Error())
+		// finalised `failed` by the caller after this returns. An accepted
+		// followup persists its real applied mode=followup so replay never
+		// mistakes it for an unapplied steer row.
+		persistMode := ""
+		if interruptState.acceptedFollowup {
+			persistMode = string(runtime.ModeFollowup)
+		}
+		_ = a.store.UpdateDelivery(ctx, requestID, shared.DeliveryPending, persistMode, false, lastErr.Error())
 		if a.deliveryErrorTerminal(ctx, agentID, lastErr) {
 			return "", lastErr
 		}

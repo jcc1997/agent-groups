@@ -8,6 +8,7 @@ import (
 
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/nodewire"
+	"agent-groups/internal/runtime"
 )
 
 // NodeConnection is one live WebSocket connection to an ag-node.
@@ -160,6 +161,22 @@ func snapshotTurnExplicitlyInactive(snap nodewire.AgentSnapshot, inSnapshot bool
 	return inSnapshot && snap.TurnActive != nil && !*snap.TurnActive
 }
 
+// snapshotLegacyInactive reports an old node (no TurnActive field) explicitly
+// reporting a non-active status such as idle. This is real inactive evidence
+// (running/starting converge to idle); only a missing/unknown status stays
+// conservative.
+func snapshotLegacyInactive(snap nodewire.AgentSnapshot, inSnapshot bool) bool {
+	if !inSnapshot || snap.TurnActive != nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(snap.Status)) {
+	case shared.AgentIdle, shared.AgentStopped, shared.AgentError, shared.AgentStalled,
+		"ready", "sleeping", "offline", "disconnected":
+		return true
+	}
+	return false
+}
+
 // reconcileHelloStatus is the M6.6 hello reconcile transition table for one DB
 // agent of the node (from = current DB status, processState/inSnapshot/turnActive
 // = hello view). Empty result means "leave unchanged".
@@ -173,12 +190,19 @@ func snapshotTurnExplicitlyInactive(snap nodewire.AgentSnapshot, inSnapshot bool
 //	stalled   + active + turn running → running (process came back mid-turn)
 //	stalled   + active (no turn)     → idle    (process came back idle)
 //	stalled   + non-active / absent  → stalled (unchanged)
-//	idle / created                  → unchanged (idle is never auto-started; delivery auto-wake handles it)
-//	stopped / error / archived      → unchanged (explicit user/terminal states are never revived)
-func reconcileHelloStatus(from, processState string, turnActive, turnExplicitlyInactive, inSnapshot bool) string {
+//	idle + active + turn running      → running (process came back mid-turn; DB write lost)
+//	idle / created (otherwise)        → unchanged (idle is never auto-started; delivery auto-wake handles it)
+//	stopped / error / archived        → unchanged (explicit user/terminal states are never revived)
+func reconcileHelloStatus(from, processState string, turnActive, turnExplicitlyInactive, legacyInactive, inSnapshot bool) string {
 	// A confirmed running turn implies an active process even if an old node
 	// omitted processState.
-	active := inSnapshot && (strings.TrimSpace(processState) == nodewire.ProcessStateActive || turnActive)
+	ps := strings.TrimSpace(processState)
+	if ps == nodewire.ProcessStateSleeping || ps == nodewire.ProcessStateStopped {
+		// An explicit process-gone state is stronger evidence than a legacy
+		// status label: running/starting converge to stalled, not idle.
+		legacyInactive = false
+	}
+	active := inSnapshot && (ps == nodewire.ProcessStateActive || turnActive)
 	switch from {
 	case shared.AgentStarting:
 		if active {
@@ -187,13 +211,19 @@ func reconcileHelloStatus(from, processState string, turnActive, turnExplicitlyI
 			}
 			return shared.AgentIdle
 		}
+		if legacyInactive {
+			return shared.AgentIdle
+		}
 		return shared.AgentStalled
 	case shared.AgentRunning:
 		if active {
-			if turnExplicitlyInactive {
+			if turnExplicitlyInactive || legacyInactive {
 				return shared.AgentIdle
 			}
 			return ""
+		}
+		if legacyInactive {
+			return shared.AgentIdle
 		}
 		return shared.AgentStalled
 	case shared.AgentStalled:
@@ -202,6 +232,14 @@ func reconcileHelloStatus(from, processState string, turnActive, turnExplicitlyI
 				return shared.AgentRunning
 			}
 			return shared.AgentIdle
+		}
+		if legacyInactive {
+			return shared.AgentIdle
+		}
+		return ""
+	case shared.AgentIdle:
+		if active && turnActive {
+			return shared.AgentRunning
 		}
 		return ""
 	default:
@@ -237,7 +275,8 @@ func (a *App) reconcileHelloAgents(ctx context.Context, nodeID string, snapshot 
 		snap, inSnapshot := present[ag.ID]
 		turnActive := snapshotTurnActive(snap, inSnapshot)
 		turnInactive := snapshotTurnExplicitlyInactive(snap, inSnapshot)
-		to := reconcileHelloStatus(ag.Status, snap.ProcessState, turnActive, turnInactive, inSnapshot)
+		legacyInactive := snapshotLegacyInactive(snap, inSnapshot)
+		to := reconcileHelloStatus(ag.Status, snap.ProcessState, turnActive, turnInactive, legacyInactive, inSnapshot)
 		if to == "" || to == ag.Status {
 			continue
 		}
@@ -254,6 +293,12 @@ func (a *App) reconcileHelloAgents(ctx context.Context, nodeID string, snapshot 
 		a.log.Info("hello reconcile: agent status converged", "nodeId", nodeID, "agentId", ag.ID,
 			"from", ag.Status, "to", to, "processState", snap.ProcessState, "inSnapshot", inSnapshot)
 		a.publishAgentStatus(ctx, ag.ID, "reconcile")
+		// Reuse the unified runtime status side effects for a converged row:
+		// running/idle clear lastError and the working projection follows the
+		// new status (restored for running, cleared for idle/stalled).
+		ev := runtime.Event{Type: runtime.EventStatus, AgentID: ag.ID, Status: to}
+		a.updateLastErrorForStatus(ctx, ag.ID, to, ev, "")
+		a.applyRuntimeWorking(ctx, ev)
 	}
 }
 

@@ -174,3 +174,78 @@ func TestT7ExecutorSnapshotAndAckShareTurnActiveAndSignal(t *testing.T) {
 	}
 	drainSignals()
 }
+
+// Review fix #1 (node side): cancel bound to the observed turn token is a
+// no-op when the original turn ended and a queued followup started turn T2.
+func TestT7ExecutorCancelBoundToTurnTokenDoesNotKillNextTurn(t *testing.T) {
+	stub := newStubBackend()
+	exec := newExecutor(stub, t.TempDir(), t.TempDir(), "test-version", testLogger())
+	t.Cleanup(func() { _ = exec.Close() })
+
+	const agentID = "bound-cancel-agent"
+	if ack := dispatchAck(t, exec, startFrame("cmd-bound-start", agentID, nodewire.AgentSpec{AgentID: agentID, Runtime: "fake"})); ack.ErrorCode != "" {
+		t.Fatalf("start: %+v", ack)
+	}
+	stub.mu.Lock()
+	stub.states[agentID] = runtime.StateRunning
+	stub.mu.Unlock()
+	stub.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: agentID, TurnID: "turn-t1"}
+
+	waitToken := func(want string) nodewire.AgentSnapshot {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if snap, ok := snapshotFor(exec, agentID); ok && snap.TurnToken == want && snap.TurnActive != nil && *snap.TurnActive {
+				return snap
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		snap, _ := snapshotFor(exec, agentID)
+		t.Fatalf("snapshot = %+v, want active TurnToken=%q", snap, want)
+		return snap
+	}
+	waitToken("turn-t1")
+
+	cancelCalls := 0
+	stub.cancelHook = func(context.Context, string) error {
+		cancelCalls++
+		return nil
+	}
+	cancelWith := func(cmdID, token string) nodewire.Ack {
+		return dispatchAck(t, exec, nodewire.Frame{
+			ID: cmdID, Type: nodewire.TypeAgentCancel,
+			Payload: mustJSON(nodewire.AgentCancel{CommandID: cmdID, AgentID: agentID, ExpectedTurnToken: token}),
+		})
+	}
+	if ack := cancelWith("cmd-bound-cancel-t1", "turn-t1"); ack.ErrorCode != "" {
+		t.Fatalf("bound cancel T1: %+v", ack)
+	}
+	if cancelCalls != 1 {
+		t.Fatalf("cancelCalls after matching token = %d, want 1", cancelCalls)
+	}
+
+	// T1 ends and the queued followup starts T2.
+	stub.events <- runtime.Event{Type: runtime.EventTurnFinished, AgentID: agentID}
+	stub.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: agentID, TurnID: "turn-t2"}
+	waitToken("turn-t2")
+
+	// Retried cancel still bound to T1 must NOT cancel T2.
+	ack := cancelWith("cmd-bound-cancel-t1-retry", "turn-t1")
+	if ack.ErrorCode != "" {
+		t.Fatalf("stale bound cancel: %+v", ack)
+	}
+	if cancelCalls != 1 {
+		t.Fatalf("stale cancel reached backend: cancelCalls=%d, want 1", cancelCalls)
+	}
+	if ack.TurnActive == nil || !*ack.TurnActive || ack.TurnToken != "turn-t2" {
+		t.Fatalf("stale cancel ack = %+v, want active T2 reported", ack)
+	}
+
+	// A cancel bound to the current T2 token is allowed.
+	if ack := cancelWith("cmd-bound-cancel-t2", "turn-t2"); ack.ErrorCode != "" {
+		t.Fatalf("bound cancel T2: %+v", ack)
+	}
+	if cancelCalls != 2 {
+		t.Fatalf("cancelCalls after matching T2 = %d, want 2", cancelCalls)
+	}
+}

@@ -186,11 +186,15 @@ func NewExecutor(dataDir, workspaceRoot, version string, logger *slog.Logger) (*
 // runtime spec lives in memory only (it carries the agent's own MCP token);
 // state.json persists only sessionId/processState/lastAppliedSeq/lastAppliedMode.
 type agentRuntimeState struct {
-	spec            runtime.AgentSpec
-	hasSpec         bool
-	sessionID       string
-	processState    string
-	turnActive      bool
+	spec         runtime.AgentSpec
+	hasSpec      bool
+	sessionID    string
+	processState string
+	turnActive   bool
+	// activeTurnToken identifies the currently active turn (empty when no
+	// turn is active or before the first turn.started event). Hub cancel
+	// retries carry ExpectedTurnToken so they never cancel a newer turn.
+	activeTurnToken string
 	lastAppliedSeq  int64
 	lastAppliedMode string
 	// Last application's degraded metadata is checkpointed with the seq so
@@ -365,9 +369,9 @@ func resolveTurnActive(hasState, turnActive bool, state runtime.State, stateErr 
 
 // turnActiveState returns the unified active-turn state plus the node-local
 // event counter at the same instant (for ordering against event frames).
-func (e *Executor) turnActiveState(agentID string) (active, known bool, seq int64) {
+func (e *Executor) turnActiveState(agentID string) (active, known bool, seq int64, token string) {
 	if e == nil {
-		return false, false, 0
+		return false, false, 0, ""
 	}
 	e.mu.Lock()
 	st := e.agents[agentID]
@@ -376,6 +380,9 @@ func (e *Executor) turnActiveState(agentID string) (active, known bool, seq int6
 	turnActive := false
 	if st != nil {
 		turnActive = st.turnActive
+		if turnActive {
+			token = st.activeTurnToken
+		}
 	}
 	e.mu.Unlock()
 	var state runtime.State
@@ -386,7 +393,10 @@ func (e *Executor) turnActiveState(agentID string) (active, known bool, seq int6
 		stateErr = errors.New("no backend")
 	}
 	active, known = resolveTurnActive(hasState, turnActive, state, stateErr)
-	return active, known, seq
+	if !active {
+		token = ""
+	}
+	return active, known, seq, token
 }
 
 // stampTurnAck sets the unified TurnActive and EventSeq fields on an ack.
@@ -394,8 +404,9 @@ func (e *Executor) stampTurnAck(ack *nodewire.Ack, agentID string) {
 	if ack == nil {
 		return
 	}
-	active, known, seq := e.turnActiveState(agentID)
+	active, known, seq, token := e.turnActiveState(agentID)
 	ack.EventSeq = seq
+	ack.TurnToken = token
 	if known {
 		ack.TurnActive = boolPtr(active)
 	} else {
@@ -406,7 +417,7 @@ func (e *Executor) stampTurnAck(ack *nodewire.Ack, agentID string) {
 // turnActivePtr reports the observed active-turn state for an ack. Nil means
 // neither source knows the agent.
 func (e *Executor) turnActivePtr(agentID string) *bool {
-	active, known, _ := e.turnActiveState(agentID)
+	active, known, _, _ := e.turnActiveState(agentID)
 	if !known {
 		return nil
 	}
@@ -443,6 +454,9 @@ func (e *Executor) Snapshot() []nodewire.AgentSnapshot {
 				snap.TurnActive = boolPtr(active)
 			}
 			snap.EventSeq = e.eventSeqs[agentID]
+			if st != nil && st.turnActive {
+				snap.TurnToken = st.activeTurnToken
+			}
 			if snap.SessionID == "" {
 				snap.SessionID = e.backend.SessionID(agentID)
 			}
@@ -453,6 +467,10 @@ func (e *Executor) Snapshot() []nodewire.AgentSnapshot {
 		if seen[agentID] {
 			continue
 		}
+		turnToken := ""
+		if st.turnActive {
+			turnToken = st.activeTurnToken
+		}
 		out = append(out, nodewire.AgentSnapshot{
 			AgentID:        agentID,
 			Status:         "stopped",
@@ -461,6 +479,7 @@ func (e *Executor) Snapshot() []nodewire.AgentSnapshot {
 			LastAppliedSeq: st.lastAppliedSeq,
 			TurnActive:     boolPtr(st.turnActive),
 			EventSeq:       e.eventSeqs[agentID],
+			TurnToken:      turnToken,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].AgentID < out[j].AgentID })
@@ -848,6 +867,7 @@ func (e *Executor) handleStart(ctx context.Context, commandID string, p nodewire
 	st.sessionID = sessionID
 	st.processState = nodewire.ProcessStateActive
 	st.turnActive = false
+	st.activeTurnToken = ""
 	e.mu.Unlock()
 	e.persistState(agentID)
 	e.notifySnapshot()
@@ -1090,6 +1110,7 @@ func (e *Executor) handleStop(ctx context.Context, commandID string, p nodewire.
 	if st != nil {
 		st.processState = nodewire.ProcessStateStopped
 		st.turnActive = false
+		st.activeTurnToken = ""
 		if sid := e.backend.SessionID(agentID); sid != "" {
 			st.sessionID = sid
 		}
@@ -1118,6 +1139,30 @@ func (e *Executor) handleCancel(ctx context.Context, commandID string, p nodewir
 		ack.ErrorCode = shared.CodeBadArg
 		ack.Error = err.Error()
 		return ack
+	}
+	// A retried cancel is bound to the turn token the Hub observed. If the
+	// turn already ended or a queued followup started a newer turn, the
+	// cancel is already satisfied: acknowledge success without calling
+	// backend.Cancel (which would kill the newer turn).
+	if expected := strings.TrimSpace(p.ExpectedTurnToken); expected != "" {
+		e.mu.Lock()
+		st := e.agents[agentID]
+		current := ""
+		processState := ""
+		if st != nil {
+			processState = st.processState
+			if st.turnActive {
+				current = st.activeTurnToken
+			}
+		}
+		e.mu.Unlock()
+		if current != expected {
+			ack.SessionID = e.backend.SessionID(agentID)
+			ack.RuntimeVersion = e.backend.RuntimeVersion(agentID)
+			ack.ProcessState = processState
+			e.stampTurnAck(&ack, agentID)
+			return ack
+		}
 	}
 	if err := e.backend.Cancel(ctx, agentID); err != nil {
 		ack.ErrorCode = ackErrorCode(err, "cancel")
@@ -1404,11 +1449,18 @@ func (e *Executor) observeEvent(ev runtime.Event) runtime.Event {
 				st.turnActive = true
 				turnChanged = true
 			}
+			token := strings.TrimSpace(ev.TurnID)
+			if token == "" {
+				token = fmt.Sprintf("turn-seq-%d", ev.EventSeq)
+			}
+			st.activeTurnToken = token
+			ev.TurnToken = token
 			e.stopIdleTimerLocked(agentID)
 		}
 	case runtime.EventTurnFinished, runtime.EventFatal:
 		if st != nil && st.turnActive {
 			st.turnActive = false
+			st.activeTurnToken = ""
 			turnChanged = true
 		}
 	}
@@ -1775,6 +1827,7 @@ func agentEventFromRuntime(ev runtime.Event) nodewire.AgentEvent {
 		ErrorRetryable:   ev.ErrorRetryable,
 		ErrorRecoverable: ev.ErrorRecoverable,
 		EventSeq:         ev.EventSeq,
+		TurnToken:        ev.TurnToken,
 	}
 }
 

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"agent-groups/internal/domain/shared"
@@ -38,6 +39,24 @@ type interruptSendState struct {
 	fallbackRequestID string
 	replaySteer       bool
 	acceptedFollowup  bool
+	// acceptedTurnToken is the turn signature observed when the accepted
+	// followup's cancel first failed. Retries cancel only while the turn is
+	// unchanged; if it ended or a newer turn started, the followup is already
+	// delivered/running and must not be cancelled.
+	acceptedTurnToken string
+}
+
+// interruptTurnTrack is the in-process event-derived turn epoch appended to
+// the runtime active-turn signal for signature comparison.
+type interruptTurnTrack struct {
+	seq    uint64
+	active bool
+	token  string
+}
+
+func interruptRowAcceptedFollowup(row shared.Delivery) bool {
+	return strings.EqualFold(strings.TrimSpace(row.RequestedMode), string(runtime.ModeSteer)) &&
+		strings.EqualFold(strings.TrimSpace(row.AppliedMode), string(runtime.ModeFollowup))
 }
 
 // deliveryIsInterrupt classifies one delivery batch (or replayed messages) for
@@ -242,26 +261,36 @@ func interruptFallbackRequestID(requestID string) string {
 }
 
 func (a *App) markInterruptAcceptedFollowup(deliveryID string) {
+	a.markInterruptAcceptedFollowupTurn(deliveryID, "")
+}
+
+func (a *App) markInterruptAcceptedFollowupTurn(deliveryID, turnToken string) {
 	deliveryID = strings.TrimSpace(deliveryID)
 	if deliveryID == "" {
 		return
 	}
 	a.interruptAcceptedMu.Lock()
 	if a.interruptAccepted == nil {
-		a.interruptAccepted = map[string]bool{}
+		a.interruptAccepted = map[string]string{}
 	}
-	a.interruptAccepted[deliveryID] = true
+	a.interruptAccepted[deliveryID] = strings.TrimSpace(turnToken)
 	a.interruptAcceptedMu.Unlock()
 }
 
-func (a *App) isInterruptAcceptedFollowup(deliveryID string) bool {
+func (a *App) interruptAcceptedFollowupTurn(deliveryID string) (string, bool) {
 	deliveryID = strings.TrimSpace(deliveryID)
 	if deliveryID == "" {
-		return false
+		return "", false
 	}
 	a.interruptAcceptedMu.Lock()
 	defer a.interruptAcceptedMu.Unlock()
-	return a.interruptAccepted[deliveryID]
+	token, ok := a.interruptAccepted[deliveryID]
+	return token, ok
+}
+
+func (a *App) isInterruptAcceptedFollowup(deliveryID string) bool {
+	_, ok := a.interruptAcceptedFollowupTurn(deliveryID)
+	return ok
 }
 
 func (a *App) clearInterruptAcceptedFollowup(deliveryID string) {
@@ -272,6 +301,93 @@ func (a *App) clearInterruptAcceptedFollowup(deliveryID string) {
 	a.interruptAcceptedMu.Lock()
 	delete(a.interruptAccepted, deliveryID)
 	a.interruptAcceptedMu.Unlock()
+}
+
+// trackInterruptTurn updates the app-local turn epoch from normalized runtime
+// events (covers in-process runtimes and node-forwarded event frames).
+func (a *App) trackInterruptTurn(ev runtime.Event) {
+	if ev.AgentID == "" {
+		return
+	}
+	a.turnTrackMu.Lock()
+	defer a.turnTrackMu.Unlock()
+	if a.turnTracks == nil {
+		a.turnTracks = map[string]interruptTurnTrack{}
+	}
+	ts := a.turnTracks[ev.AgentID]
+	switch ev.Type {
+	case runtime.EventTurnStarted:
+		ts.seq++
+		ts.active = true
+		ts.token = strings.TrimSpace(ev.TurnToken)
+		if ts.token == "" {
+			ts.token = strings.TrimSpace(ev.TurnID)
+		}
+		if ts.token == "" {
+			ts.token = fmt.Sprintf("turn-%d", ts.seq)
+		}
+	case runtime.EventTurnFinished, runtime.EventFatal, runtime.EventReady:
+		ts.seq++
+		ts.active = false
+		ts.token = ""
+	case runtime.EventStatus:
+		if isWorkingRuntimeStatus(ev.Status) {
+			if !ts.active {
+				ts.seq++
+				ts.active = true
+				if strings.TrimSpace(ev.TurnToken) != "" {
+					ts.token = strings.TrimSpace(ev.TurnToken)
+				} else {
+					ts.token = fmt.Sprintf("status-turn-%d", ts.seq)
+				}
+			}
+		} else {
+			switch strings.ToLower(strings.TrimSpace(ev.Status)) {
+			case shared.AgentIdle, shared.AgentError, shared.AgentStalled, shared.AgentStopped,
+				"ready", "offline", "disconnected", "sleeping":
+				if ts.active || ts.seq == 0 {
+					ts.seq++
+					ts.active = false
+					ts.token = ""
+				}
+			}
+		}
+	}
+	a.turnTracks[ev.AgentID] = ts
+}
+
+// interruptTurnSignature returns a comparable signature of the recipient's
+// current turn plus the node turn token (when available). A changed signature
+// means the turn that accepted the followup ended or was replaced.
+func (a *App) interruptTurnSignature(ctx context.Context, agentID string) (sig, nodeToken string, active, known bool) {
+	if a.nodeExecution && a.broker != nil {
+		if p, ok := a.broker.agentProjection(agentID); ok {
+			if p.TurnActive != nil {
+				active = *p.TurnActive
+				known = true
+			}
+			nodeToken = strings.TrimSpace(p.TurnToken)
+			sig = fmt.Sprintf("node:active=%t", active)
+			if nodeToken != "" {
+				sig += ":turn=" + nodeToken
+			} else {
+				sig += fmt.Sprintf(":seq=%d", p.TurnSeq)
+			}
+			return sig, nodeToken, active, known
+		}
+	}
+	active, known = a.deliveryRuntimeHasActiveTurn(agentID)
+	if !known {
+		active, known = a.deliveryAgentActivity(ctx, agentID)
+	}
+	a.turnTrackMu.Lock()
+	ts := a.turnTracks[agentID]
+	a.turnTrackMu.Unlock()
+	sig = fmt.Sprintf("local:seq=%d:active=%t", ts.seq, active)
+	if ts.token != "" {
+		sig += ":turn=" + ts.token
+	}
+	return sig, "", active, known
 }
 
 func normalizeInterruptApplied(applied, expected runtime.Mode) runtime.Mode {
@@ -300,7 +416,19 @@ func normalizeInterruptApplied(applied, expected runtime.Mode) runtime.Mode {
 //     classification applies and the row is never marked applied.
 func (a *App) sendInterruptAttempt(ctx context.Context, agentID, text, requestID string, seq int64, state *interruptSendState) (runtime.Mode, error) {
 	if state != nil && state.acceptedFollowup {
-		if cerr := a.cancelForInterrupt(ctx, agentID); cerr != nil {
+		sig, nodeToken, active, _ := a.interruptTurnSignature(ctx, agentID)
+		if state.acceptedTurnToken == "" {
+			// The original turn identity is unknown (for example after a Hub
+			// restart): never issue an unbound cancel that could kill a newer
+			// turn. The accepted followup is recorded with its real mode.
+			return runtime.ModeFollowup, nil
+		}
+		if !active || sig != state.acceptedTurnToken {
+			// The original turn ended or a queued followup already started a
+			// new turn: do not cancel; the delivery is accepted/delivered.
+			return runtime.ModeFollowup, nil
+		}
+		if cerr := a.cancelForInterruptBound(ctx, agentID, nodeToken); cerr != nil {
 			return "", cerr
 		}
 		return runtime.ModeFollowup, nil
@@ -360,14 +488,19 @@ func (a *App) sendInterruptAttempt(ctx context.Context, agentID, text, requestID
 				return runtime.ModeFollowup, nil
 			}
 			// Confirmed independent active turn + non-degraded accepted
-			// followup means the message is queued behind that turn. Cancel so
-			// the queued followup runs; adapters preserve their queue on cancel
-			// (Claude/OpenCode local queue, DSH keepInbox), so do not resend.
-			if cerr := a.cancelForInterrupt(ctx, agentID); cerr != nil {
+			// followup means the message is queued behind that turn. Cancel
+			// bound to that turn so the queued followup runs; adapters
+			// preserve their queue on cancel (Claude/OpenCode local queue, DSH
+			// keepInbox), so do not resend.
+			sig, nodeToken, _, _ := a.interruptTurnSignature(ctx, agentID)
+			if state != nil {
+				state.acceptedTurnToken = sig
+			}
+			if cerr := a.cancelForInterruptBound(ctx, agentID, nodeToken); cerr != nil {
 				if state != nil {
 					state.acceptedFollowup = true
 				}
-				a.markInterruptAcceptedFollowup(requestID)
+				a.markInterruptAcceptedFollowupTurn(requestID, sig)
 				return "", cerr
 			}
 			return runtime.ModeFollowup, nil
@@ -414,10 +547,26 @@ func (a *App) interruptFallbackFollowup(ctx context.Context, agentID, text, requ
 }
 
 func (a *App) cancelForInterrupt(ctx context.Context, agentID string) error {
+	return a.cancelForInterruptBound(ctx, agentID, "")
+}
+
+func (a *App) cancelForInterruptBound(ctx context.Context, agentID, expectedTurnToken string) error {
 	if a.runtime == nil {
 		return nil
 	}
-	if err := a.runtime.Cancel(ctx, agentID); err != nil {
+	var err error
+	if expectedTurnToken != "" {
+		if bound, ok := a.runtime.(interface {
+			CancelWithToken(context.Context, string, string) error
+		}); ok {
+			err = bound.CancelWithToken(ctx, agentID, expectedTurnToken)
+		} else {
+			err = a.runtime.Cancel(ctx, agentID)
+		}
+	} else {
+		err = a.runtime.Cancel(ctx, agentID)
+	}
+	if err != nil {
 		a.log.Warn("interrupt delivery cancel failed", "agentId", agentID, "error", err)
 		return err
 	}
