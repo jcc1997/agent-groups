@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -86,7 +87,34 @@ func (d *deliveryDispatcher) enqueue(agentID string, msgs []shared.Message, room
 			b.messages = append(b.messages, m)
 		}
 	}
+	b.messages = sortDeliveryBatchMessages(b.messages)
 	d.scheduleLocked(b)
+}
+
+// sortDeliveryBatchMessages orders each room's coalesced messages by their
+// room-global seq while preserving the first-seen room order. This keeps
+// invite (root + reply) and normal fanout messages from the same room_say
+// batch in seq order regardless of which enqueue path ran first, so the
+// envelope latest_seq is the room's maximum.
+func sortDeliveryBatchMessages(messages []shared.Message) []shared.Message {
+	if len(messages) < 2 {
+		return messages
+	}
+	order := make([]string, 0, 2)
+	byRoom := make(map[string][]shared.Message, 2)
+	for _, m := range messages {
+		if _, seen := byRoom[m.RoomID]; !seen {
+			order = append(order, m.RoomID)
+		}
+		byRoom[m.RoomID] = append(byRoom[m.RoomID], m)
+	}
+	out := make([]shared.Message, 0, len(messages))
+	for _, roomID := range order {
+		group := byRoom[roomID]
+		sort.SliceStable(group, func(i, j int) bool { return group[i].Seq < group[j].Seq })
+		out = append(out, group...)
+	}
+	return out
 }
 
 // takeAgent removes and returns the unflushed coalescing batch for agentID,
@@ -292,16 +320,12 @@ func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
 		}
 		kept := make([]shared.Message, 0, len(b.messages))
 		for _, m := range b.messages {
-			if ok && m.RoomID == siteRoomID {
-				kept = append(kept, m)
+			deliverable, derr := a.messageDeliverableTo(ctx, a.store, b.agentID, m, siteRoomID, ok)
+			if derr != nil {
+				a.log.Warn("delivery routing check failed", "agentId", b.agentID, "messageId", m.ID, "error", derr)
 				continue
 			}
-			officeDelivery, oerr := a.isOfficeLeaderDelivery(ctx, a.store, b.agentID, m)
-			if oerr != nil {
-				a.log.Warn("office-leader delivery check failed", "agentId", b.agentID, "messageId", m.ID, "error", oerr)
-				continue
-			}
-			if officeDelivery {
+			if deliverable {
 				kept = append(kept, m)
 			}
 		}

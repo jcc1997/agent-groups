@@ -314,10 +314,18 @@ func (a *App) decorateAgent(ctx context.Context, agent shared.Agent) shared.Agen
 			agent.LastMessageKind = decorated.Kind
 			agent.LastCard = decorated.Card
 		}
-		cursor, cerr := a.store.CursorGet(ctx, shared.BossMemberID, rooms.RoomScope(room.ID))
-		if cerr == nil {
-			if unread, uerr := a.store.CountMessagesAfter(ctx, room.ID, cursor); uerr == nil {
-				agent.UnreadCount = unread
+		if agent.Role == shared.RoleNiuma {
+			// Niuma unread is its own visibility-filtered count (main addressed
+			// to it + threads it participates in).
+			agent.UnreadCount = a.unreadCountForAgent(ctx, a.store, agent.ID, room.ID)
+		} else {
+			// Leader/CoS Agent.UnreadCount stays the Boss-side projection: how
+			// many room messages (including thread replies) the Boss has not
+			// read yet, using the Boss read cursor.
+			if cursor, cerr := a.store.CursorGet(ctx, shared.BossMemberID, rooms.RoomScope(room.ID)); cerr == nil {
+				if unread, uerr := a.store.CountMessagesAfter(ctx, room.ID, cursor); uerr == nil {
+					agent.UnreadCount = unread
+				}
 			}
 		}
 	}

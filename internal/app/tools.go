@@ -387,7 +387,7 @@ func toolRoomRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 	var args struct {
 		RoomID       string `json:"roomId"`
 		ThreadRootID string `json:"threadRootId"`
-		AfterSeq     int64  `json:"afterSeq"`
+		AfterSeq     *int64 `json:"afterSeq"`
 		Limit        int    `json:"limit"`
 	}
 	if derr := decodeArgs(raw, &args); derr != nil {
@@ -410,7 +410,27 @@ func toolRoomRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 	if args.Limit > 100 {
 		args.Limit = 100
 	}
-	msgs, err := a.store.MessagesAfter(ctx, room.ID, args.ThreadRootID, args.AfterSeq, args.Limit)
+	var msgs []shared.Message
+	if args.ThreadRootID != "" {
+		root, rerr := a.resolveThreadRoot(ctx, a.store, room.ID, args.ThreadRootID)
+		if rerr != nil {
+			return nil, rerr
+		}
+		start := int64(0)
+		if args.AfterSeq != nil {
+			start = *args.AfterSeq
+		}
+		msgs, err = a.store.MessagesAfter(ctx, room.ID, root.ID, start, args.Limit)
+	} else {
+		start, cerr := a.store.CursorGet(ctx, agentID, rooms.RoomScope(room.ID))
+		if cerr != nil {
+			return nil, internal(cerr)
+		}
+		if args.AfterSeq != nil {
+			start = *args.AfterSeq
+		}
+		msgs, err = a.visibleMessagesAfter(ctx, a.store, room, agent, start, args.Limit)
+	}
 	if err != nil {
 		return nil, internal(err)
 	}
@@ -487,10 +507,6 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	// Posting gate: the agent must have caught up to the room timeline; the
 	// cursor advances on successful delivery of new boss messages (D3 §2.5).
 	// Reading/backlog never changes site; the send itself updates the site below.
-	latest, err := a.store.LatestSeq(ctx, room.ID, "")
-	if err != nil {
-		return nil, internal(err)
-	}
 	cursor, err := a.store.CursorGet(ctx, agentID, rooms.RoomScope(room.ID))
 	if err != nil {
 		return nil, internal(err)
@@ -505,7 +521,11 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	if resolved > caughtUp {
 		caughtUp = resolved
 	}
-	if latest > caughtUp && !a.isInflight(agentID, room.ID) {
+	unread, uerr := a.hasUnreadVisibleAfter(ctx, a.store, room, agent, caughtUp)
+	if uerr != nil {
+		return nil, internal(uerr)
+	}
+	if unread && !a.isInflight(agentID, room.ID) {
 		return nil, shared.NewError(shared.CodeNotCaughtUp, "agent has unread messages in this room").
 			WithHint("room_read (reading) never advances the delivery cursor; wait for a new delivery, switch site with room_enter to trigger redelivery, ask the CoS to restart this agent, or wait for the delivery envelope or dead-letter resolution to advance the cursor")
 	}
@@ -542,8 +562,9 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	mentionsJSON, _ = json.Marshal(validMentions)
 
 	var (
-		createdMsgs []shared.Message
-		changes     []SiteChange
+		createdMsgs   []shared.Message
+		pendingInvite []pendingThreadInvite
+		changes       []SiteChange
 	)
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		now := nowString()
@@ -556,7 +577,16 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 			if threadRoot == "" {
 				threadRoot = batch.ThreadRootID
 			}
-			seq, err := q.LatestSeq(ctx, room.ID, threadRoot)
+			var root shared.Message
+			if threadRoot != "" {
+				resolved, rerr := a.resolveThreadRoot(ctx, q, room.ID, threadRoot)
+				if rerr != nil {
+					return rerr
+				}
+				root = resolved
+				threadRoot = root.ID
+			}
+			seq, err := q.LatestSeq(ctx, room.ID, "")
 			if err != nil {
 				return err
 			}
@@ -586,14 +616,19 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 			if err := a.bindImageReferences(ctx, q, imageIDs, room.ID, msg.ID); err != nil {
 				return err
 			}
+			if root.ID != "" {
+				invited, perr := a.prepareThreadMessageTx(ctx, q, room, root, msg, validMentions, now)
+				if perr != nil {
+					return perr
+				}
+				pendingInvite = append(pendingInvite, threadInvitesFor(root, msg, invited)...)
+			}
 			createdMsgs = append(createdMsgs, msg)
 		}
 		if len(createdMsgs) > 0 {
 			last := createdMsgs[len(createdMsgs)-1]
-			if last.ThreadRootID == "" {
-				if err := q.CursorSet(ctx, agentID, rooms.RoomScope(room.ID), last.Seq, now); err != nil {
-					return err
-				}
+			if err := q.CursorSet(ctx, agentID, rooms.RoomScope(room.ID), last.Seq, now); err != nil {
+				return err
 			}
 			// Sender site + boss/cos mention recall rules (M7 D3 §13.3),
 			// applied once per successful send (source = last message id).
@@ -632,9 +667,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	// then queues for members already sited here (dispatcher dedupes message ids).
 	a.PublishSiteChanges(ctx, changes)
 	a.markTurnVisible(agentID, room.ID)
-	for _, m := range createdMsgs {
-		a.fanoutRoomMessage(ctx, room.ID, agentID, m)
-	}
+	a.enqueueSendBatch(ctx, room.ID, agentID, createdMsgs, pendingInvite)
 	return map[string]any{"messages": createdMsgs}, nil
 }
 

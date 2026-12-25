@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"sort"
 	"strings"
 
 	"agent-groups/internal/domain/ports"
@@ -484,12 +485,20 @@ func (a *App) enqueueBacklogWithRetained(ctx context.Context, agentID, roomID st
 	cursor, err := a.store.CursorGet(ctx, agentID, rooms.RoomScope(roomID))
 	if err != nil {
 		a.log.Warn("backlog cursor read failed", "agentId", agentID, "roomId", roomID, "error", err)
-	} else if msgs, err := a.store.MessagesAfter(ctx, roomID, "", cursor, 500); err != nil {
+	} else if msgs, err := a.store.RoomMessagesAfter(ctx, roomID, cursor, 500); err != nil {
 		a.log.Warn("backlog read failed", "agentId", agentID, "roomId", roomID, "error", err)
 	} else {
 		kept := make([]shared.Message, 0, len(msgs))
 		for _, m := range msgs {
 			if m.AuthorID == agentID || pendingIDs[m.ID] {
+				continue
+			}
+			visible, verr := a.messageVisibleIgnoringSite(ctx, a.store, agentID, m)
+			if verr != nil {
+				a.log.Warn("backlog visibility check failed", "agentId", agentID, "messageId", m.ID, "error", verr)
+				continue
+			}
+			if !visible {
 				continue
 			}
 			kept = append(kept, m)
@@ -513,10 +522,45 @@ func (a *App) enqueueBacklogWithRetained(ctx context.Context, agentID, roomID st
 // ...) — the leader's site is not changed and no other member/room is added.
 // If the leader is already sited in the office, it is still queued exactly once.
 func (a *App) fanoutRoomMessage(ctx context.Context, roomID, authorAgentID string, msg shared.Message) {
+	for _, agentID := range a.fanoutRecipients(ctx, roomID, authorAgentID, msg) {
+		a.dispatcher.enqueue(agentID, []shared.Message{msg}, roomID)
+	}
+}
+
+// fanoutRecipients resolves the agents a new room message should be queued
+// for (author excluded), applying office routing and the non-office site rule.
+func (a *App) fanoutRecipients(ctx context.Context, roomID, authorAgentID string, msg shared.Message) []string {
+	if room, found, rerr := a.store.GetRoom(ctx, roomID); rerr != nil {
+		a.log.Warn("load room for fanout failed", "roomId", roomID, "error", rerr)
+		return nil
+	} else if found && room.Kind == shared.RoomOffice {
+		roles, merr := a.loadOfficeMemberRoles(ctx, a.store, roomID)
+		if merr != nil {
+			a.log.Warn("load office members for fanout failed", "roomId", roomID, "error", merr)
+			return nil
+		}
+		if officeRoutableAuthor(roles, msg) {
+			out := make([]string, 0, len(roles.roles))
+			for memberID := range roles.roles {
+				if memberID == "" || memberID == authorAgentID || memberID == msg.AuthorID {
+					continue
+				}
+				addressed, aerr := a.officeMessageAddressedToRole(ctx, a.store, roles, memberID, msg)
+				if aerr != nil {
+					a.log.Warn("office fanout routing check failed", "roomId", roomID, "memberId", memberID, "messageId", msg.ID, "error", aerr)
+					continue
+				}
+				if addressed {
+					out = append(out, memberID)
+				}
+			}
+			return out
+		}
+	}
 	members, err := a.store.RoomAgentMembers(ctx, roomID)
 	if err != nil {
 		a.log.Warn("list room agents failed", "roomId", roomID, "error", err)
-		return
+		return nil
 	}
 	officeLeaderID := ""
 	if leaderID, ok, rerr := a.officeLeaderForNiumaMessage(ctx, a.store, msg); rerr != nil {
@@ -524,24 +568,69 @@ func (a *App) fanoutRoomMessage(ctx context.Context, roomID, authorAgentID strin
 	} else if ok {
 		officeLeaderID = leaderID
 	}
-	queued := make(map[string]bool, len(members))
+	seen := make(map[string]bool, len(members))
+	out := make([]string, 0, len(members))
 	for _, m := range members {
-		if m.AgentID == "" || m.AgentID == authorAgentID || m.AgentID == msg.AuthorID || queued[m.AgentID] {
+		if m.AgentID == "" || m.AgentID == authorAgentID || m.AgentID == msg.AuthorID || seen[m.AgentID] {
 			continue
 		}
 		// Office-leader delivery: queued once regardless of the leader's site
 		// (covers both sited-in-office and sited-elsewhere without duplication).
 		if m.AgentID == officeLeaderID {
-			queued[m.AgentID] = true
-			a.dispatcher.enqueue(m.AgentID, []shared.Message{msg}, roomID)
+			seen[m.AgentID] = true
+			out = append(out, m.AgentID)
 			continue
 		}
 		siteRoomID, _, ok, serr := a.resolveSiteRoomID(ctx, a.store, m.AgentID)
 		if serr != nil || !ok || siteRoomID != roomID {
 			continue
 		}
-		queued[m.AgentID] = true
-		a.dispatcher.enqueue(m.AgentID, []shared.Message{msg}, roomID)
+		seen[m.AgentID] = true
+		out = append(out, m.AgentID)
+	}
+	return out
+}
+
+// enqueueSendBatch merges every outbound message from one room_say/boss-send
+// (thread invites plus normal fanout) per recipient, sorts each recipient's
+// list by room-global seq and enqueues it once, so invite + normal fanout
+// cannot interleave or invert order across the coalescing timer. latest_seq in
+// the resulting envelope is therefore the batch's maximum seq.
+func (a *App) enqueueSendBatch(ctx context.Context, roomID, authorAgentID string, msgs []shared.Message, invites []pendingThreadInvite) {
+	byAgent := map[string][]shared.Message{}
+	order := make([]string, 0)
+	add := func(agentID string, batch ...shared.Message) {
+		if agentID == "" {
+			return
+		}
+		if _, ok := byAgent[agentID]; !ok {
+			order = append(order, agentID)
+		}
+		byAgent[agentID] = append(byAgent[agentID], batch...)
+	}
+	for _, inv := range invites {
+		add(inv.agentID, inv.messages...)
+	}
+	for _, m := range msgs {
+		for _, target := range a.fanoutRecipients(ctx, roomID, authorAgentID, m) {
+			add(target, m)
+		}
+	}
+	for _, agentID := range order {
+		batch := byAgent[agentID]
+		sort.SliceStable(batch, func(i, j int) bool { return batch[i].Seq < batch[j].Seq })
+		seen := make(map[string]bool, len(batch))
+		dedup := make([]shared.Message, 0, len(batch))
+		for _, m := range batch {
+			if m.ID != "" && seen[m.ID] {
+				continue
+			}
+			if m.ID != "" {
+				seen[m.ID] = true
+			}
+			dedup = append(dedup, m)
+		}
+		a.dispatcher.enqueue(agentID, dedup, roomID)
 	}
 }
 

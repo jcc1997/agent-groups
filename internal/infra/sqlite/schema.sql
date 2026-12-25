@@ -105,7 +105,7 @@ CREATE TABLE messages (
   reference      TEXT,                          -- 引用：decision → 审批/验收卡消息 id
   client_msg_id  TEXT,                          -- 幂等键（room_say 批次第 i 条用 <clientRequestId>#<i>）
   created_at     TEXT NOT NULL,
-  UNIQUE(room_id, thread_root_id, seq),
+  UNIQUE(room_id, seq),
   UNIQUE(client_msg_id)
 );
 CREATE INDEX idx_messages_room_seq ON messages(room_id, seq);
