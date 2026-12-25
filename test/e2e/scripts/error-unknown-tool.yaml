@@ -1,0 +1,5 @@
+# error-unknown-tool.yaml —— E2E 错误用例：第一步调一个不存在的工具。
+# 预期：CoS 第 1 段在第 1 步失败，第 2 步不执行；错误进 JSONL 日志和运行时正常报错路径。
+CoS:
+  - - no_such_tool: { n: 1 }
+    - room_say: 这一步不该执行

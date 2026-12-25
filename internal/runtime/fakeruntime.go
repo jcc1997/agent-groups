@@ -53,6 +53,9 @@ func (s *agentSupervisor) runOnceFake() error {
 }
 
 func (s *agentSupervisor) sendFake(ctx context.Context, text string, mode Mode) (Mode, error) {
+	if s.m.fakeScriptEngine() != nil {
+		return s.sendFakeScript(ctx, text, mode)
+	}
 	state := s.currentState()
 	if state != StateIdle && state != StateRunning && state != StateReady {
 		return "", newError(CodeNotReady, true, "agent %s fake runtime is %s", s.spec.AgentID, state)
