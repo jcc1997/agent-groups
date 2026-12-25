@@ -129,6 +129,9 @@ type AgentSnapshot struct {
 	ProcessState   string `json:"processState,omitempty"`
 	SessionID      string `json:"sessionId,omitempty"`
 	LastAppliedSeq int64  `json:"lastAppliedSeq,omitempty"`
+	// TurnActive is additive: true while the node observes an active turn for
+	// this agent. Nil (old nodes / unknown) means "unknown / not busy".
+	TurnActive *bool `json:"turnActive,omitempty"`
 }
 
 // Snapshot is the node.agent.snapshot payload: a full, replace-all view of the
@@ -223,10 +226,15 @@ type Pong = NodePong
 // the hub sent (for deliveries the hub uses the delivery id as command id so
 // retries stay idempotent at the node).
 type Ack struct {
-	CommandID      string `json:"commandId,omitempty"`
-	DeliveryID     string `json:"deliveryId,omitempty"`
-	Seq            int64  `json:"seq,omitempty"`
-	AppliedMode    string `json:"appliedMode,omitempty"`
+	CommandID     string `json:"commandId,omitempty"`
+	DeliveryID    string `json:"deliveryId,omitempty"`
+	Seq           int64  `json:"seq,omitempty"`
+	AppliedMode   string `json:"appliedMode,omitempty"`
+	Degraded      bool   `json:"degraded,omitempty"`
+	DegradeReason string `json:"degradeReason,omitempty"`
+	// TurnActive reports whether the node observed an active turn after the
+	// command. Nil (old nodes) means unknown.
+	TurnActive     *bool  `json:"turnActive,omitempty"`
 	SessionID      string `json:"sessionId,omitempty"`
 	RuntimeVersion string `json:"runtimeVersion,omitempty"`
 	// ProcessState is the agent's resulting state after a successful command

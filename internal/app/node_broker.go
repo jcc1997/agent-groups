@@ -62,7 +62,10 @@ type nodeAgentProjection struct {
 	SessionID      string
 	RuntimeVersion string
 	LastAppliedSeq int64
-	NodeID         string
+	// TurnActive is the node-reported additive active-turn state. Nil means
+	// unknown (old node / no evidence); false is an explicit idle report.
+	TurnActive *bool
+	NodeID     string
 	// LastAckedAt is the receive time of the last successful node.ack for a
 	// non-tool-output command (P1-C outbound positive-evidence timestamp;
 	// in-memory only, never persisted).
@@ -172,20 +175,28 @@ func (b *nodeBroker) SendWithRequestID(ctx context.Context, agentID, text string
 // AgentDeliver.Seq so the Node can dedupe (seq <= lastAppliedSeq) and persist
 // its checkpoint. Retries reuse the same requestID (delivery id) and seq.
 func (b *nodeBroker) SendWithSeq(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.Mode, error) {
+	res, err := b.SendWithSeqResult(ctx, agentID, text, mode, requestID, seq)
+	return res.Applied, err
+}
+
+// SendWithSeqResult is SendWithSeq carrying the additive applied/degraded
+// metadata. The app delivery layer prefers it over the legacy Mode-only
+// interface.
+func (b *nodeBroker) SendWithSeqResult(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.DeliveryResult, error) {
 	requestID = strings.TrimSpace(requestID)
 	if requestID == "" {
 		requestID = id.New("dlv")
 	}
 	agent, found, err := b.app.store.GetAgent(ctx, agentID)
 	if err != nil {
-		return "", internal(err)
+		return runtime.DeliveryResult{}, internal(err)
 	}
 	if !found {
-		return "", shared.NewError(shared.CodeAgentNotRunning, "agent not found: "+agentID)
+		return runtime.DeliveryResult{}, shared.NewError(shared.CodeAgentNotRunning, "agent not found: "+agentID)
 	}
 	node, err := b.app.resolveNodeForAgent(ctx, agent)
 	if err != nil {
-		return "", err
+		return runtime.DeliveryResult{}, err
 	}
 	payload, err := json.Marshal(nodewire.AgentDeliver{
 		CommandID:  requestID,
@@ -196,22 +207,62 @@ func (b *nodeBroker) SendWithSeq(ctx context.Context, agentID, text string, mode
 		Mode:       string(mode),
 	})
 	if err != nil {
-		return "", internal(err)
+		return runtime.DeliveryResult{}, internal(err)
 	}
 	ack, err := b.sendAndWait(ctx, node.ID, agentID, nodewire.Frame{
 		ID: requestID, Type: nodewire.TypeAgentDeliver, Payload: payload,
 	}, nodeDeliverAckTimeout)
 	if err != nil {
-		return "", err
+		return runtime.DeliveryResult{}, err
 	}
-	applied := runtime.Mode(ack.AppliedMode)
+	applied := runtime.Mode(strings.TrimSpace(ack.AppliedMode))
+	degraded := ack.Degraded
+	reason := strings.TrimSpace(ack.DegradeReason)
 	if applied == "" {
-		applied = mode
+		// Old nodes omit appliedMode when they treat a delivery as plain
+		// followup. Never record a requested steer as applied=steer by guess:
+		// default to followup (and mark the steer request degraded).
+		applied = runtime.ModeFollowup
+		if mode == runtime.ModeSteer {
+			degraded = true
+			if reason == "" {
+				reason = "legacy-node-missing-applied-mode"
+			}
+		}
+	}
+	if applied != runtime.ModeSteer && applied != runtime.ModeFollowup {
+		return runtime.DeliveryResult{}, internal(fmt.Errorf("node ack returned unknown applied mode %q", string(applied)))
+	}
+	if applied != mode && !degraded {
+		degraded = true
 	}
 	b.mu.Lock()
 	b.applyAckCommandLocked(agentID, node.ID, ack, nodewire.TypeAgentDeliver)
 	b.mu.Unlock()
-	return applied, nil
+	return runtime.DeliveryResult{Applied: applied, Degraded: degraded, DegradeReason: reason}, nil
+}
+
+// SendWithRequestIDResult adapts the per-request delivery call to the
+// detailed result shape (the Node wire ack carries degraded/reason too).
+func (b *nodeBroker) SendWithRequestIDResult(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string) (runtime.DeliveryResult, error) {
+	return b.SendWithSeqResult(ctx, agentID, text, mode, requestID, 0)
+}
+
+// ActiveTurn reports the node-reported active-turn state for agentID.
+// known=false (old node / no snapshot) means unknown; callers treat it as not
+// busy for interrupts.
+func (b *nodeBroker) ActiveTurn(agentID string) (active bool, known bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, byAgent := range b.snapshots {
+		if p, ok := byAgent[agentID]; ok {
+			if p.TurnActive == nil {
+				return false, false
+			}
+			return *p.TurnActive, true
+		}
+	}
+	return false, false
 }
 
 // Cancel asks the node to cancel the agent's active turn.
@@ -578,8 +629,20 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 				"nodeId", nodeID, "agentId", we.AgentID, "type", we.Type)
 			return
 		}
-		if we.SessionID != "" || we.RuntimeVersion != "" {
+		eventTurnActive := (*bool)(nil)
+		switch we.Type {
+		case string(runtime.EventTurnStarted):
+			eventTurnActive = boolPtrFlag(true)
+		case string(runtime.EventTurnFinished):
+			eventTurnActive = boolPtrFlag(false)
+		}
+		if we.SessionID != "" || we.RuntimeVersion != "" || eventTurnActive != nil {
 			b.mu.Lock()
+			if eventTurnActive != nil {
+				b.upsertProjectionLocked(nodeID, we.AgentID, func(p *nodeAgentProjection) {
+					p.TurnActive = cloneBoolPtr(eventTurnActive)
+				})
+			}
 			if we.SessionID != "" {
 				b.sessions[we.AgentID] = we.SessionID
 			}
@@ -791,6 +854,16 @@ func (b *nodeBroker) applySnapshot(nodeID string, agents []nodewire.AgentSnapsho
 	b.applySnapshotLocked(nodeID, agents)
 }
 
+func boolPtrFlag(v bool) *bool { return &v }
+
+func cloneBoolPtr(p *bool) *bool {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
 func (b *nodeBroker) applySnapshotLocked(nodeID string, agents []nodewire.AgentSnapshot) {
 	if b.snapshots == nil {
 		b.snapshots = map[string]map[string]nodeAgentProjection{}
@@ -810,6 +883,7 @@ func (b *nodeBroker) applySnapshotLocked(nodeID string, agents []nodewire.AgentS
 			SessionID:      snap.SessionID,
 			RuntimeVersion: prev.RuntimeVersion,
 			LastAppliedSeq: snap.LastAppliedSeq,
+			TurnActive:     cloneBoolPtr(snap.TurnActive),
 			NodeID:         nodeID,
 		}
 		if snap.SessionID != "" {
@@ -903,6 +977,9 @@ func (b *nodeBroker) applyAckCommandLocked(agentID, nodeID string, ack nodewire.
 		// full authority and are applied wholesale elsewhere.
 		if ack.Seq > p.LastAppliedSeq {
 			p.LastAppliedSeq = ack.Seq
+		}
+		if ack.TurnActive != nil {
+			p.TurnActive = cloneBoolPtr(ack.TurnActive)
 		}
 		// P1-C: successful command ack is outbound positive evidence.
 		p.LastAckedAt = ackedAt

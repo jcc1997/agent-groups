@@ -20,11 +20,12 @@ import (
 
 // reply is the outcome of one deliver/send or cancel request.
 type reply struct {
-	ok          bool
-	appliedMode Mode
-	degraded    bool
-	cancelled   bool
-	err         error
+	ok            bool
+	appliedMode   Mode
+	degraded      bool
+	degradeReason string
+	cancelled     bool
+	err           error
 }
 
 // agentSupervisor owns the lifecycle of one runtime agent: spawn (DSH Host
@@ -150,11 +151,13 @@ func (s *agentSupervisor) runtimeCwd() string {
 // ruling Q8): a retried delivery with the same requestId must not create a
 // second turn and must return the same applied mode/error.
 type cachedDelivery struct {
-	applied   Mode
-	errCode   string
-	errMsg    string
-	retryable bool
-	hasErr    bool
+	applied       Mode
+	degraded      bool
+	degradeReason string
+	errCode       string
+	errMsg        string
+	retryable     bool
+	hasErr        bool
 }
 
 const requestDedupeCap = 256
@@ -173,13 +176,17 @@ func cacheableDeliveryResult(err error) bool {
 // rememberDelivery stores the terminal applied result of one requestId, bounded
 // to the last requestDedupeCap entries (oldest evicted first).
 func (s *agentSupervisor) rememberDelivery(requestID string, applied Mode, err error) {
+	s.rememberDeliveryResult(requestID, DeliveryResult{Applied: applied}, err)
+}
+
+func (s *agentSupervisor) rememberDeliveryResult(requestID string, res DeliveryResult, err error) {
 	if requestID == "" || !cacheableDeliveryResult(err) {
 		return
 	}
-	entry := cachedDelivery{applied: applied}
+	entry := cachedDelivery{applied: res.Applied, degraded: res.Degraded, degradeReason: res.DegradeReason}
 	s.dedupeMu.Lock()
-	defer s.dedupeMu.Unlock()
 	if _, exists := s.dedupe[requestID]; exists {
+		s.dedupeMu.Unlock()
 		return
 	}
 	s.dedupe[requestID] = entry
@@ -189,30 +196,43 @@ func (s *agentSupervisor) rememberDelivery(requestID string, applied Mode, err e
 		s.dedupeOrder = s.dedupeOrder[1:]
 		delete(s.dedupe, oldest)
 	}
+	s.dedupeMu.Unlock()
 }
 
 // lookupDelivery returns a cached terminal result for requestID.
 func (s *agentSupervisor) lookupDelivery(requestID string) (Mode, error, bool) {
+	res, err, ok := s.lookupDeliveryResult(requestID)
+	return res.Applied, err, ok
+}
+
+func (s *agentSupervisor) lookupDeliveryResult(requestID string) (DeliveryResult, error, bool) {
 	if requestID == "" {
-		return "", nil, false
+		return DeliveryResult{}, nil, false
 	}
 	s.dedupeMu.Lock()
 	entry, ok := s.dedupe[requestID]
 	s.dedupeMu.Unlock()
 	if !ok {
-		return "", nil, false
+		return DeliveryResult{}, nil, false
 	}
 	if entry.hasErr {
-		return "", &Error{Code: entry.errCode, Message: entry.errMsg, Retryable: entry.retryable}, true
+		return DeliveryResult{}, &Error{Code: entry.errCode, Message: entry.errMsg, Retryable: entry.retryable}, true
 	}
-	return entry.applied, nil, true
+	return DeliveryResult{Applied: entry.applied, Degraded: entry.degraded, DegradeReason: entry.degradeReason}, nil, true
 }
 
 // sendWithRequestID is Send with caller-provided idempotency key (lead Q8).
 func (s *agentSupervisor) sendWithRequestID(ctx context.Context, text string, mode Mode, requestID string) (Mode, error) {
-	if applied, err, ok := s.lookupDelivery(requestID); ok {
-		s.log.Info("duplicate delivery requestId; returning cached result", "requestId", requestID, "applied", applied)
-		return applied, err
+	res, err := s.sendWithRequestIDResult(ctx, text, mode, requestID)
+	return res.Applied, err
+}
+
+// sendWithRequestIDResult is sendWithRequestID carrying the additive applied
+// mode / degraded metadata reported by the runtime.
+func (s *agentSupervisor) sendWithRequestIDResult(ctx context.Context, text string, mode Mode, requestID string) (DeliveryResult, error) {
+	if res, err, ok := s.lookupDeliveryResult(requestID); ok {
+		s.log.Info("duplicate delivery requestId; returning cached result", "requestId", requestID, "applied", res.Applied)
+		return res, err
 	}
 	traceparent := s.m.traceparentFromContext(ctx)
 	s.setLastTraceparent(traceparent)
@@ -228,9 +248,9 @@ func (s *agentSupervisor) sendWithRequestID(ctx context.Context, text string, mo
 	if traceparent != "" {
 		ctx = context.WithValue(ctx, traceparentContextKey{}, traceparent)
 	}
-	applied, err := s.send(ctx, text, mode)
+	res, err := s.sendResult(ctx, text, mode)
 	endAttrs := map[string]any{
-		"degraded": applied != "" && applied != mode,
+		"degraded": res.Degraded || (res.Applied != "" && res.Applied != mode),
 		"outcome":  "ok",
 	}
 	if err != nil {
@@ -238,8 +258,8 @@ func (s *agentSupervisor) sendWithRequestID(ctx context.Context, text string, mo
 		endAttrs["error.code"] = CodeOf(err)
 	}
 	span.End(endAttrs)
-	s.rememberDelivery(requestID, applied, err)
-	return applied, err
+	s.rememberDeliveryResult(requestID, res, err)
+	return res, err
 }
 
 // setRuntimeVersion records the vendor runtime version reported by the ready
@@ -637,17 +657,26 @@ func (s *agentSupervisor) waitReply(ctx context.Context, ch chan reply) (reply, 
 	}
 }
 
-// send dispatches one delivery to the runtime appropriate for this agent
-// (in-process driver for codex/claude/pi; socket/plugin for DSH).
+// send dispatches one delivery and returns the applied mode only (legacy
+// internal helper).
 func (s *agentSupervisor) send(ctx context.Context, text string, mode Mode) (Mode, error) {
+	res, err := s.sendResult(ctx, text, mode)
+	return res.Applied, err
+}
+
+// sendResult dispatches one delivery to the runtime appropriate for this agent
+// (in-process driver for codex/claude/pi; socket/plugin for DSH) and keeps the
+// additive degraded metadata.
+func (s *agentSupervisor) sendResult(ctx context.Context, text string, mode Mode) (DeliveryResult, error) {
 	if text == "" {
-		return "", newError(CodeUnsupportedMode, false, "empty message text")
+		return DeliveryResult{}, newError(CodeUnsupportedMode, false, "empty message text")
 	}
 	switch s.spec.Runtime {
 	case "dsh":
 		return s.sendDSH(ctx, text, mode)
 	case "fake":
-		return s.sendFake(ctx, text, mode)
+		applied, err := s.sendFake(ctx, text, mode)
+		return DeliveryResult{Applied: applied}, err
 	default:
 		return s.sendDriver(ctx, text, mode)
 	}

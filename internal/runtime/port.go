@@ -16,6 +16,18 @@ const (
 	ModeFollowup Mode = "followup"
 )
 
+// DeliveryResult is the detailed outcome of one send. Applied is the mode the
+// runtime actually applied. Degraded/DegradeReason are additive diagnostics
+// reported by adapters (for example an idle steer accepted as followup with
+// DegradeReason "agent-idle"); the Hub uses them to distinguish an idle
+// degradation that already started a turn from a busy-turn followup queued
+// behind an active turn.
+type DeliveryResult struct {
+	Applied       Mode
+	Degraded      bool
+	DegradeReason string
+}
+
 // EventType enumerates normalized runtime events. Assistant text is debugging
 // only and never becomes a boss-visible message (D2 §8).
 type EventType string

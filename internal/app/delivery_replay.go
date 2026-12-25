@@ -209,8 +209,12 @@ func (a *App) completeDeliverySuccess(ctx context.Context, row shared.Delivery, 
 		roomID = msgs[0].RoomID
 	}
 	a.noteDelivery(row.AgentID, row.ID, roomID)
+	mode := string(applied)
+	if mode == "" {
+		mode = string(runtime.ModeFollowup)
+	}
 	_, turnSpan := a.startSpan(ctx, "agent.turn", map[string]any{
-		"agent.id": row.AgentID, "room.id": roomID, "delivery.id": row.ID, "mode": "followup",
+		"agent.id": row.AgentID, "room.id": roomID, "delivery.id": row.ID, "mode": mode,
 	})
 	a.noteTurnSpan(row.AgentID, turnSpan)
 	msgRefs := make([]map[string]any, 0, len(msgs))
@@ -490,7 +494,9 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 	a.setInflight(row.AgentID, inflightRooms...)
 	defer a.clearInflight(row.AgentID)
 
-	applied, lastErr := a.sendWithRetry(ctx, row.AgentID, text, row.ID, row.Seq)
+	interrupt := a.deliveryRowIsInterrupt(ctx, agent, row, msgs)
+	requestedSteer := strings.EqualFold(strings.TrimSpace(row.RequestedMode), string(runtime.ModeSteer))
+	applied, lastErr := a.sendWithRetryInterrupt(ctx, row.AgentID, text, row.ID, row.Seq, interrupt, requestedSteer)
 	if lastErr != nil {
 		if errors.Is(lastErr, errDeliveryCancelled) {
 			return replayFailed

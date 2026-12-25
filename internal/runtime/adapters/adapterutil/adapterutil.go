@@ -79,13 +79,14 @@ type ReadyFrame struct {
 
 // ResultFrame is send_result / cancel_result (D2 §1.2).
 type ResultFrame struct {
-	Type        string       `json:"type"`
-	RequestID   string       `json:"requestId,omitempty"`
-	OK          bool         `json:"ok"`
-	AppliedMode string       `json:"appliedMode,omitempty"`
-	Degraded    bool         `json:"degraded,omitempty"`
-	Cancelled   *bool        `json:"cancelled,omitempty"`
-	Error       *ResultError `json:"error,omitempty"`
+	Type          string       `json:"type"`
+	RequestID     string       `json:"requestId,omitempty"`
+	OK            bool         `json:"ok"`
+	AppliedMode   string       `json:"appliedMode,omitempty"`
+	Degraded      bool         `json:"degraded,omitempty"`
+	DegradeReason string       `json:"degradeReason,omitempty"`
+	Cancelled     *bool        `json:"cancelled,omitempty"`
+	Error         *ResultError `json:"error,omitempty"`
 }
 
 // EventFrame is one normalized runtime event (D2 §1.2.1).
@@ -114,10 +115,18 @@ func (e *Emitter) Ready(f ReadyFrame) {
 
 // SendResult emits a send_result frame.
 func (e *Emitter) SendResult(requestID string, ok bool, appliedMode string, degraded bool, errCode, errMsg string) {
+	e.SendResultWithDegrade(requestID, ok, appliedMode, degraded, "", errCode, errMsg)
+}
+
+// SendResultWithDegrade emits a send_result frame carrying the additive
+// degradeReason used by the Hub to distinguish idle degradation from a busy
+// queued followup.
+func (e *Emitter) SendResultWithDegrade(requestID string, ok bool, appliedMode string, degraded bool, degradeReason, errCode, errMsg string) {
 	frame := ResultFrame{Type: "send_result", RequestID: requestID, OK: ok}
 	if ok {
 		frame.AppliedMode = appliedMode
 		frame.Degraded = degraded
+		frame.DegradeReason = degradeReason
 	} else {
 		frame.Error = &ResultError{Code: errCode, Message: Truncate(errMsg, 2000)}
 	}
