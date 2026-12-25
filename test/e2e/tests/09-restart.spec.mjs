@@ -7,7 +7,7 @@ import {
   apiFetch,
   createLeaderApi,
   ensureOnboardingCompleted,
-  getSecretaryApi,
+  getCoSApi,
   listMessagesApi,
   openShell,
   sleep,
@@ -29,7 +29,7 @@ const RESTART_MARKER = 'E9-isolated-restart-marker';
 // down both the first and restarted hub trees and removes their temp dirs.
 //
 // Asserts: before/after profiles differ only by PID while port/data dir stay
-// the same; the current schema after restart; onboarding/secretary/data intact; the
+// the same; the current schema after restart; onboarding/cos/data intact; the
 // auto-started local node reconnects; all 4 nav routes still render.
 test('E9 hub restarts on the same data dir with the current schema, data intact and 4 nav routes working', async ({ page, isolatedHubs }) => {
   let iso = await isolatedHubs.start();
@@ -81,9 +81,9 @@ test('E9 hub restarts on the same data dir with the current schema, data intact 
     expect(Number(userVersion)).toBe(EXPECTED_SCHEMA_VERSION);
   }
 
-  // Data written before the restart is still there (secretary, leader, message).
-  const secretary = await getSecretaryApi(hub);
-  expect(secretary?.agent?.id).toBeTruthy();
+  // Data written before the restart is still there (cos, leader, message).
+  const cos = await getCoSApi(hub);
+  expect(cos?.agent?.id).toBeTruthy();
   const agents = await apiFetch(hub, '/api/v1/agents');
   expect(agents.status).toBe(200);
   expect((agents.body.data.agents || []).some((a) => a.id === leaderId)).toBe(true);

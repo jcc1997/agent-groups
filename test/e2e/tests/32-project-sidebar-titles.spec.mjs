@@ -2,12 +2,12 @@ import { test, expect } from '@playwright/test';
 import { createLeaderApi, go, hubState, mcpTool, openShell, uid } from '../helpers.mjs';
 
 // fix19 regression: on the desktop projects page, expanding a project shows
-// its requirements in the left rail. Long Chinese/English requirement titles
+// its issues in the left rail. Long Chinese/English issue titles
 // must stay inside the rail (ellipsis + full text via title), never crossing
 // the divider into the right pane — at 1280/1440/1920, expanded or collapsed.
 // Mobile rendering is untouched (this page is desktop-only).
-const LONG_CN_TITLE = '修复桌面项目页展开后左侧长中文需求标题溢出栏宽穿过竖线遮挡右侧详情标题的问题复现长标题';
-const LONG_EN_TITLE = 'FixDesktopProjectPageExpandedSidebarLongEnglishRequirementTitlesOverflowRegression';
+const LONG_CN_TITLE = '修复桌面项目页展开后左侧长中文issue标题溢出栏宽穿过竖线遮挡右侧详情标题的问题复现长标题';
+const LONG_EN_TITLE = 'FixDesktopProjectPageExpandedSidebarLongEnglishIssueTitlesOverflowRegression';
 const SHORT_TITLE = '短标题';
 
 async function measureRail(page) {
@@ -15,12 +15,12 @@ async function measureRail(page) {
     const rail = document.querySelector('[data-testid="project-rail"]');
     const aside = rail?.closest('aside') || rail;
     const asideRect = aside?.getBoundingClientRect();
-    const rows = [...document.querySelectorAll('[data-testid="requirement-row"]')].map((row) => {
+    const rows = [...document.querySelectorAll('[data-testid="issue-row"]')].map((row) => {
       const rect = row.getBoundingClientRect();
-      const titleEl = row.querySelector('.project-req-title');
+      const titleEl = row.querySelector('.project-issue-title');
       const titleRect = titleEl?.getBoundingClientRect();
       return {
-        requirementId: row.getAttribute('data-requirement-id'),
+        issueId: row.getAttribute('data-issue-id'),
         titleAttr: row.getAttribute('title'),
         left: rect.left,
         right: rect.right,
@@ -40,21 +40,21 @@ async function measureRail(page) {
   });
 }
 
-test('fix19: long requirement titles stay inside the left rail at desktop widths', async ({ page }) => {
+test('fix19: long issue titles stay inside the left rail at desktop widths', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('T32 长标题') });
   const project = await mcpTool(hub, leader.token, 'project_create', {
     name: `Agent Groups ${uid('长标题项目')}`,
   });
-  const requirements = [];
+  const issues = [];
   for (const title of [LONG_CN_TITLE, LONG_EN_TITLE, SHORT_TITLE]) {
-    requirements.push(await mcpTool(hub, leader.token, 'requirement_create', {
+    issues.push(await mcpTool(hub, leader.token, 'issue_create', {
       projectId: project.id,
       title,
       goal: 'fix19 regression fixture',
     }));
   }
-  const titleById = new Map(requirements.map((req, index) => {
+  const titleById = new Map(issues.map((req, index) => {
     const titles = [LONG_CN_TITLE, LONG_EN_TITLE, SHORT_TITLE];
     return [req.id, titles[index]];
   }));
@@ -69,16 +69,16 @@ test('fix19: long requirement titles stay inside the left rail at desktop widths
     // collapsed it, expand again through the real toggle.
     const expand = page.getByTestId(`project-expand-${project.id}`);
     if ((await expand.getAttribute('aria-expanded')) !== 'true') await expand.click();
-    await expect(page.getByTestId('requirement-row')).toHaveCount(3, { timeout: 15_000 });
+    await expect(page.getByTestId('issue-row')).toHaveCount(3, { timeout: 15_000 });
 
     const measured = await measureRail(page);
     expect(measured.asideRight, `aside right @${width}`).toBeGreaterThan(measured.asideLeft);
-    // The whole rail content (project row + requirement rows) stays left of
+    // The whole rail content (project row + issue rows) stays left of
     // the divider: nothing crosses into the right pane.
     expect(measured.projectRowRight, `project row right @${width}`).toBeLessThanOrEqual(measured.asideRight + 1);
-    expect(measured.rows, `requirement rows @${width}`).toHaveLength(3);
+    expect(measured.rows, `issue rows @${width}`).toHaveLength(3);
     for (const row of measured.rows) {
-      const fullTitle = titleById.get(row.requirementId);
+      const fullTitle = titleById.get(row.issueId);
       expect(row.right, `row right @${width} for ${fullTitle}`).toBeLessThanOrEqual(measured.asideRight + 1);
       expect(row.titleRight, `title right @${width}`).toBeLessThanOrEqual(measured.asideRight + 1);
       // Full text stays available accessibly even when ellipsized.
@@ -86,7 +86,7 @@ test('fix19: long requirement titles stay inside the left rail at desktop widths
     }
     // Long titles are actually ellipsized (content wider than the box),
     // while the short one fits without truncation.
-    const byTitle = new Map(measured.rows.map((row) => [titleById.get(row.requirementId), row]));
+    const byTitle = new Map(measured.rows.map((row) => [titleById.get(row.issueId), row]));
     for (const longTitle of [LONG_CN_TITLE, LONG_EN_TITLE]) {
       const row = byTitle.get(longTitle);
       expect(row.titleScrollWidth, `ellipsized scrollWidth @${width}`).toBeGreaterThan(row.titleClientWidth);
@@ -96,9 +96,9 @@ test('fix19: long requirement titles stay inside the left rail at desktop widths
     // Collapsed state hides the rows; expanding again restores them inside
     // the rail at this width.
     await expand.click();
-    await expect(page.getByTestId('requirement-row')).toHaveCount(0);
+    await expect(page.getByTestId('issue-row')).toHaveCount(0);
     await expand.click();
-    await expect(page.getByTestId('requirement-row')).toHaveCount(3, { timeout: 15_000 });
+    await expect(page.getByTestId('issue-row')).toHaveCount(3, { timeout: 15_000 });
     const remeasured = await measureRail(page);
     for (const row of remeasured.rows) {
       expect(row.right, `re-expanded row right @${width}`).toBeLessThanOrEqual(remeasured.asideRight + 1);

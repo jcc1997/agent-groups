@@ -37,14 +37,14 @@ test('H4 isolated: queue approve keeps the unread leader room open; opening it c
   expect((await listRoomsApi(hub)).filter((entry) => entry.unreadCount > 0)).toEqual([]);
 
   const project = await mcpTool(hub, leader.token, 'project_create', { name: uid('H4 未读隔离项目') });
-  const requirement = await mcpTool(hub, leader.token, 'requirement_create', {
+  const issue = await mcpTool(hub, leader.token, 'issue_create', {
     projectId: project.id,
-    title: uid('H4 未读隔离需求'),
+    title: uid('H4 未读隔离 issue'),
     goal: 'g',
     acceptance: 'a',
   });
   const submitted = await mcpTool(hub, leader.token, 'acceptance_submit', {
-    requirementId: requirement.id,
+    issueId: issue.id,
     summary: '唯一未读来源',
     howVerified: 'go test ./...',
     evidence: ['commit:isolated-unread'],
@@ -85,8 +85,8 @@ test('H4 isolated: queue approve keeps the unread leader room open; opening it c
     const room = await getRoomApi(hub, submitted.roomId);
     return room.room.status === 'open' && room.unreadCount > 0;
   }, { timeout: 15_000, message: 'leader room stays open + unread after queue approve' });
-  const approved = await apiOK(hub, `/api/v1/requirements/${requirement.id}`);
-  expect(approved.requirement.status).toBe('accepted');
+  const approved = await apiOK(hub, `/api/v1/issues/${issue.id}`);
+  expect(approved.issue.status).toBe('accepted');
   const stillUnread = (await listRoomsApi(hub)).filter((entry) => entry.unreadCount > 0);
   expect(stillUnread.map((entry) => entry.room?.id)).toEqual([submitted.roomId]);
   await expect(page.getByTestId('nav-leaders-unread')).toBeVisible();

@@ -31,19 +31,19 @@ test('T2 script error: unknown tool fails step 1, logs readable error and surfac
   });
   const hub = iso.hub;
   try {
-    const secretary = await ensureOnboardingCompleted(hub);
-    const agentId = secretary.agent.id;
-    const roomId = secretary.roomId || secretary.agent.roomId;
+    const cos = await ensureOnboardingCompleted(hub);
+    const agentId = cos.agent.id;
+    const roomId = cos.roomId || cos.agent.roomId;
     expect(agentId).toBeTruthy();
     expect(roomId).toBeTruthy();
 
     // Open Settings first, so the browser proves the live error path arrives
-    // over SSE: Settings → Secretary shows the status tag change to 无响应.
+    // over SSE: Settings → CoS shows the status tag change to 无响应.
     await openApp(page, { hub, path: '/settings' });
     await expect(page.getByTestId('settings-panel')).toBeVisible({ timeout: 25_000 });
-    const secretaryStatus = page.getByTestId('secretary-status');
-    await expect(secretaryStatus).toBeVisible({ timeout: 20_000 });
-    await expect(secretaryStatus).toHaveAttribute('data-status', 'idle', { timeout: 20_000 });
+    const cosStatus = page.getByTestId('cos-status');
+    await expect(cosStatus).toBeVisible({ timeout: 20_000 });
+    await expect(cosStatus).toHaveAttribute('data-status', 'idle', { timeout: 20_000 });
 
     await postBossMessage(hub, roomId, trigger);
 
@@ -83,8 +83,8 @@ test('T2 script error: unknown tool fails step 1, logs readable error and surfac
     // Browser: the visible status turns to 无响应 without a reload. (The
     // current web UI has no agent page and renders no lastError text, so the
     // readable error itself is asserted in the log and agent.lastError above.)
-    await expect(secretaryStatus).toHaveAttribute('data-status', 'unresponsive', { timeout: 20_000 });
-    await expect(secretaryStatus).toContainText('无响应', { timeout: 10_000 });
+    await expect(cosStatus).toHaveAttribute('data-status', 'unresponsive', { timeout: 20_000 });
+    await expect(cosStatus).toContainText('无响应', { timeout: 10_000 });
 
     // Still exactly one failed row; no success row was appended for the skipped step.
     expect(readFakeScriptLog(iso.state.nodeDataDir).filter((row) => row.ok === false)).toHaveLength(1);

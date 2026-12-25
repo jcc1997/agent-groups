@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import {
   createLeaderApi,
-  getSecretaryApi,
+  getCoSApi,
   go,
   hubState,
   openShell,
@@ -20,7 +20,7 @@ function message(page, text) {
 // exposes `data-testid="sse-status"` / `data-state` so connection loss is
 // assertable too.
 
-test('E25a SSE: Boss message appears live in the leader room and in the secretary room without reload', async ({ page }) => {
+test('E25a SSE: Boss message appears live in the leader room and in the CoS room without reload', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('E25 Leader') });
   await openShell(page);
@@ -38,12 +38,12 @@ test('E25a SSE: Boss message appears live in the leader room and in the secretar
   expect(await page.evaluate(() => window.__e25Marker)).toBe('kept');
   await expect(message(page, text)).toHaveCount(1);
 
-  // The same global stream feeds the Secretary room page.
-  const secretary = await getSecretaryApi(hub);
-  await go(page, '/secretary');
+  // The same global stream feeds the CoS room page.
+  const cos = await getCoSApi(hub);
+  await go(page, '/cos');
   await expect(page.getByTestId('sse-status')).toHaveAttribute('data-state', 'connected');
-  const secText = `E25 Secretary 实时 ${uid('msg')}`;
-  await postBossMessage(hub, secretary.roomId, { text: secText });
+  const secText = `E25 CoS 实时 ${uid('msg')}`;
+  await postBossMessage(hub, cos.roomId, { text: secText });
   await expect(message(page, secText)).toBeVisible({ timeout: 20_000 });
 });
 
