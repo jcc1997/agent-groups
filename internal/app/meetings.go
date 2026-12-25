@@ -419,8 +419,9 @@ func toolMeetingConfirm(ctx context.Context, a *App, agentID string, raw json.Ra
 }
 
 // ConfirmMeeting confirms a requested meeting: creates the meeting room, adds
-// members, records every participant's pre_meeting_site_id, moves everyone into
-// the room (boss first, cos follows) and marks the meeting open, in one
+// members, records every participant's pre_meeting_site_id, moves Leader
+// participants into the room (Boss has no site; CoS stays in CoS Chat and
+// Niuma stays in its team office) and marks the meeting open, in one
 // transaction. Replaying confirm on an already-open meeting returns the same
 // room without side effects; other states → MEETING_STATE_CONFLICT.
 func (a *App) ConfirmMeeting(ctx context.Context, actorID, meetingID string) (map[string]any, error) {
@@ -676,10 +677,11 @@ func toolMeetingClose(ctx context.Context, a *App, agentID string, raw json.RawM
 }
 
 // CloseMeeting closes an open meeting (requested → cancelled): room read-only;
-// participants still sited in the meeting room go back to their recorded
-// pre_meeting_site_id (closed/missing pre → home room), recalled members keep
-// their current site; cos follows boss. No minutes gate. Idempotent on
-// already closed/cancelled meetings.
+// Leader participants still sited in the meeting room go back to their
+// recorded pre_meeting_site_id (closed/missing pre → home room), recalled
+// members keep their current site; Boss has no site, CoS stays in CoS Chat
+// and Niuma stays in its team office. No minutes gate. Idempotent on already
+// closed/cancelled meetings.
 func (a *App) CloseMeeting(ctx context.Context, actorID, meetingID string) (map[string]any, error) {
 	actor, err := a.meetingActor(ctx, actorID)
 	if err != nil {

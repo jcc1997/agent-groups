@@ -726,8 +726,8 @@ func RoomRefOf(r Room) RoomRef {
 	return RoomRef{ID: r.ID, Kind: r.Kind, Title: r.Title}
 }
 
-// Site is one principal's site (agent_sites row + projection): boss is
-// addressed as agentId "boss"; other rows use the agent id.
+// Site is one agent principal's site (agent_sites row + projection). Boss
+// has no site; agent rows use the agent id.
 type Site struct {
 	AgentID       string  `json:"agentId"`
 	Role          string  `json:"role,omitempty"`

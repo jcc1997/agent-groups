@@ -234,8 +234,8 @@ func (a *App) CloseRoom(ctx context.Context, roomID string) (shared.Room, error)
 }
 
 // BossSendMessage implements POST /api/v1/rooms/{id}/messages for boss:
-// text messages move the boss site (and the cos), recall the leader when
-// posted in a leader room, and apply boss mentions; decision messages are
+// Boss has no site and CoS stays in CoS Chat; text messages recall Leaders
+// when posted in a leader room and apply boss mentions; decision messages are
 // handled by the decision path (no todo side effects, CR-004).
 func (a *App) BossSendMessage(ctx context.Context, roomID string, in shared.BossMessageInput) (shared.Message, error) {
 	kind, verr := rooms.ValidateBossMessage(in)
@@ -583,8 +583,21 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 			if err := q.InsertMessage(ctx, msg); err != nil {
 				return err
 			}
-			if err := q.CursorSet(ctx, actor.ID, rooms.RoomScope(roomID), msg.Seq, now); err != nil {
-				return err
+			// CoS is fixed to CoS Chat and is not directly delivered in a non-site
+			// room; deciding there must not swallow earlier unread by advancing
+			// its room cursor. Boss decisions keep advancing the Boss cursor.
+			skipCursor := false
+			if actor.Role == shared.RoleCoS {
+				siteID, _, siteOK, serr := a.resolveSiteRoomID(ctx, q, actor.ID)
+				if serr != nil {
+					return serr
+				}
+				skipCursor = siteOK && siteID != roomID
+			}
+			if !skipCursor {
+				if err := q.CursorSet(ctx, actor.ID, rooms.RoomScope(roomID), msg.Seq, now); err != nil {
+					return err
+				}
 			}
 			// Sender-site rules run while the room is still open; acceptance close
 			// then restores boss/leader to the leader room in the same transaction.

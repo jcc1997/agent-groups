@@ -9,7 +9,7 @@ import (
 	"agent-groups/internal/domain/shared"
 )
 
-// ----- agent_sites (M7 site = currentRoomId) -----
+// ----- agent_sites (M7 site = currentRoomId; boss has no row) -----
 
 const siteColumns = `agent_id, current_room_id, updated_at`
 
@@ -35,6 +35,13 @@ func (c *conn) SetSite(ctx context.Context, agentID, roomID, updatedAt string) e
 		`INSERT INTO agent_sites (agent_id, current_room_id, updated_at) VALUES (?, ?, ?)
 		 ON CONFLICT(agent_id) DO UPDATE SET current_room_id = excluded.current_room_id, updated_at = excluded.updated_at`,
 		agentID, roomID, updatedAt)
+	return err
+}
+
+// DeleteSite removes one principal's site row (used for the boss row cleanup:
+// boss has no site).
+func (c *conn) DeleteSite(ctx context.Context, agentID string) error {
+	_, err := c.exec(ctx, `DELETE FROM agent_sites WHERE agent_id = ?`, agentID)
 	return err
 }
 

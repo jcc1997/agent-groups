@@ -240,13 +240,17 @@ func TestMeetingM7RequestValidation(t *testing.T) {
 		}
 	}
 
-	// No site may change on request (leader stays in its leader room).
+	// No site may change on request (leader stays in its leader room; CoS
+	// fixed in CoS Chat; Boss has no site; Niuma fixed in its team office).
 	for principal, want := range map[string]string{
-		leaderA: roomA, leaderB: roomB, "boss": bossRoom, secID: bossRoom, niuma: e.siteRow(niuma),
+		leaderA: roomA, leaderB: roomB, secID: bossRoom, niuma: e.siteRow(niuma),
 	} {
 		if got := e.siteRow(principal); got != want {
 			t.Fatalf("meeting_request moved site[%s] to %s, want %s", principal, got, want)
 		}
+	}
+	if _, has, serr := e.store.GetSite(e.ctx, shared.BossMemberID); serr != nil || has {
+		t.Fatalf("meeting_request created boss site row: has=%v err=%v", has, serr)
 	}
 
 	// meeting_request card in the leader room + message projection.
@@ -432,17 +436,27 @@ func TestMeetingM7ConfirmIdempotentSitesAndAudit(t *testing.T) {
 		t.Fatalf("confirmed meeting row = %+v", mtg)
 	}
 
-	// Every participant is sited in the meeting room; pre-meeting sites were captured.
-	for _, principal := range []string{"boss", secID, leaderA, leaderB, niumaID} {
+	// Only Leaders enter the meeting room; Boss has no site, CoS stays in CoS
+	// Chat and Niuma stays in its team office. Pre-meeting sites captured.
+	for _, principal := range []string{leaderA, leaderB} {
 		if got := e.siteRow(principal); got != roomID {
 			t.Fatalf("site[%s] after confirm = %s, want meeting room %s", principal, got, roomID)
 		}
+	}
+	if _, has, serr := e.store.GetSite(e.ctx, shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss site row after confirm: has=%v err=%v, want none", has, serr)
+	}
+	if got := e.siteRow(secID); got != bossRoom {
+		t.Fatalf("cos site after confirm = %s, want CoS Chat %s", got, bossRoom)
+	}
+	if got := e.siteRow(niumaID); got != officeRoom {
+		t.Fatalf("niuma site after confirm = %s, want office %s", got, officeRoom)
 	}
 	preRows, err := e.store.ListMeetingParticipants(e.ctx, req.ID)
 	if err != nil {
 		t.Fatalf("list participants: %v", err)
 	}
-	wantPre := map[string]string{"boss": bossRoom, secID: bossRoom, leaderA: roomA, leaderB: roomB, niumaID: officeRoom}
+	wantPre := map[string]string{"boss": "", secID: bossRoom, leaderA: roomA, leaderB: roomB, niumaID: officeRoom}
 	if len(preRows) != 5 {
 		t.Fatalf("meeting_participants rows = %d, want 5", len(preRows))
 	}
@@ -462,8 +476,8 @@ func TestMeetingM7ConfirmIdempotentSitesAndAudit(t *testing.T) {
 		t.Fatalf("confirm events meeting.updated=%d room.updated=%d message.updated=%d, want 1/1/1",
 			len(evs["meeting.updated"]), len(evs["room.updated"]), len(evs["message.updated"]))
 	}
-	if len(evs["site.changed"]) != 5 || meetingTestSiteEvents(t, evs["site.changed"], SiteReasonMeetingEnter) != 5 {
-		t.Fatalf("confirm site.changed = %d (meeting_enter=%d), want 5",
+	if len(evs["site.changed"]) != 2 || meetingTestSiteEvents(t, evs["site.changed"], SiteReasonMeetingEnter) != 2 {
+		t.Fatalf("confirm site.changed = %d (meeting_enter=%d), want 2 (leaders only)",
 			len(evs["site.changed"]), meetingTestSiteEvents(t, evs["site.changed"], SiteReasonMeetingEnter))
 	}
 	if len(evs["message.created"]) != 0 {
@@ -513,18 +527,21 @@ func TestMeetingM7ConfirmIdempotentSitesAndAudit(t *testing.T) {
 	if closed["status"] != shared.MeetingClosed || closed["roomId"] != roomID {
 		t.Fatalf("close result = %v", closed)
 	}
-	if !meetingTestSameIDs(closed["restored"], "boss", secID, leaderA, leaderB, niumaID) {
-		t.Fatalf("close restored = %v, want all five participants", closed["restored"])
+	if !meetingTestSameIDs(closed["restored"], leaderA, leaderB) {
+		t.Fatalf("close restored = %v, want the two Leaders", closed["restored"])
 	}
-	if got := meetingTestIDs(closed["stayed"]); len(got) != 0 {
-		t.Fatalf("close stayed = %v, want none", got)
+	if !meetingTestSameIDs(closed["stayed"], "boss", secID, niumaID) {
+		t.Fatalf("close stayed = %v, want boss+cos+niuma (never moved)", closed["stayed"])
 	}
 	for principal, want := range map[string]string{
-		"boss": bossRoom, secID: bossRoom, leaderA: roomA, leaderB: roomB, niumaID: officeRoom,
+		secID: bossRoom, leaderA: roomA, leaderB: roomB, niumaID: officeRoom,
 	} {
 		if got := e.siteRow(principal); got != want {
 			t.Fatalf("site[%s] after close = %s, want %s", principal, got, want)
 		}
+	}
+	if _, has, serr := e.store.GetSite(e.ctx, shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss site row after close: has=%v err=%v, want none", has, serr)
 	}
 	roomAfter, _, _ := e.store.GetRoom(e.ctx, roomID)
 	if roomAfter.Status != shared.RoomClosed {
@@ -542,8 +559,8 @@ func TestMeetingM7ConfirmIdempotentSitesAndAudit(t *testing.T) {
 		t.Fatalf("close events meeting.updated=%d room.closed=%d message.updated=%d, want 1/1/1",
 			len(closeEvs["meeting.updated"]), len(closeEvs["room.closed"]), len(closeEvs["message.updated"]))
 	}
-	if len(closeEvs["site.changed"]) != 5 || meetingTestSiteEvents(t, closeEvs["site.changed"], SiteReasonMeetingLeave) != 5 {
-		t.Fatalf("close site.changed = %d (meeting_leave=%d), want 5",
+	if len(closeEvs["site.changed"]) != 2 || meetingTestSiteEvents(t, closeEvs["site.changed"], SiteReasonMeetingLeave) != 2 {
+		t.Fatalf("close site.changed = %d (meeting_leave=%d), want 2 (leaders only)",
 			len(closeEvs["site.changed"]), meetingTestSiteEvents(t, closeEvs["site.changed"], SiteReasonMeetingLeave))
 	}
 	actor, delegated, _ = meetingTestAudit(t, e, "meeting.close")
@@ -593,7 +610,7 @@ func TestMeetingM7ConfirmConcurrent(t *testing.T) {
 	e := newM7Env(t)
 	leaderA, _ := e.createLeader("Leader A")
 	leaderB, _ := e.createLeader("Leader B")
-	secID, _ := e.seedCoS()
+	secID, bossRoom := e.seedCoS()
 	req, err := e.app.RequestMeeting(e.ctx, leaderA, MeetingCreateInput{Title: "Concurrent", ParticipantIDs: []string{leaderB}})
 	if err != nil {
 		t.Fatalf("request meeting: %v", err)
@@ -640,10 +657,16 @@ func TestMeetingM7ConfirmConcurrent(t *testing.T) {
 	if n := meetingTestRoomCount(e, shared.RoomMeeting); n != 1 {
 		t.Fatalf("meeting rooms after concurrent confirm = %d, want 1", n)
 	}
-	for _, principal := range []string{"boss", secID, leaderA, leaderB} {
+	for _, principal := range []string{leaderA, leaderB} {
 		if got := e.siteRow(principal); got != roomID {
 			t.Fatalf("site[%s] after concurrent confirm = %s, want %s", principal, got, roomID)
 		}
+	}
+	if _, has, serr := e.store.GetSite(e.ctx, shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss site row after concurrent confirm: has=%v err=%v", has, serr)
+	}
+	if got := e.siteRow(secID); got != bossRoom {
+		t.Fatalf("cos site after concurrent confirm = %s, want CoS Chat %s", got, bossRoom)
 	}
 	if rows, _ := e.store.ListMeetingParticipants(e.ctx, req.ID); len(rows) != 4 {
 		t.Fatalf("participants after concurrent confirm = %d, want 4", len(rows))
@@ -654,8 +677,8 @@ func TestMeetingM7ConfirmConcurrent(t *testing.T) {
 		t.Fatalf("concurrent events meeting.updated=%d room.updated=%d message.updated=%d, want 1/1/1",
 			len(evs["meeting.updated"]), len(evs["room.updated"]), len(evs["message.updated"]))
 	}
-	if len(evs["site.changed"]) != 4 {
-		t.Fatalf("concurrent site.changed = %d, want 4", len(evs["site.changed"]))
+	if len(evs["site.changed"]) != 2 {
+		t.Fatalf("concurrent site.changed = %d, want 2 (leaders only)", len(evs["site.changed"]))
 	}
 	if n := meetingTestAuditCount(t, e, "meeting.confirm"); n != 1 {
 		t.Fatalf("concurrent meeting.confirm audit rows = %d, want 1", n)
@@ -663,10 +686,10 @@ func TestMeetingM7ConfirmConcurrent(t *testing.T) {
 }
 
 // TestMeetingM7CloseRestoreAndCancel covers open→closed site restoration: still
-// in-meeting members return to preMeetingSiteId, recalled members keep their
-// current site, a closed pre-meeting room falls back to the home room, the
-// cos follows boss, and requested→cancelled declines the card without
-// touching rooms/sites.
+// in-meeting Leader members return to preMeetingSiteId, recalled members keep
+// their current site, a closed pre-meeting room falls back to the home room,
+// Boss has no site / CoS stays in CoS Chat / Niuma stays in its office, and
+// requested→cancelled declines the card without touching rooms/sites.
 func TestMeetingM7CloseRestoreAndCancel(t *testing.T) {
 	e := newM7Env(t)
 	leaderA, roomA := e.createLeader("Leader A")
@@ -726,13 +749,13 @@ func TestMeetingM7CloseRestoreAndCancel(t *testing.T) {
 	if closed["status"] != shared.MeetingClosed || closed["roomId"] != roomID {
 		t.Fatalf("close result = %v", closed)
 	}
-	// Restored = those still sited in the meeting room (boss, cos, A, C);
-	// stayed = the recalled leader B.
-	if !meetingTestSameIDs(closed["restored"], "boss", secID, leaderA, leaderC) {
-		t.Fatalf("restored = %v, want boss+cos+leaderA+leaderC", closed["restored"])
+	// Restored = Leaders still sited in the meeting room (A, C); stayed = the
+	// recalled leader B plus fixed/no-site principals (Boss, CoS).
+	if !meetingTestSameIDs(closed["restored"], leaderA, leaderC) {
+		t.Fatalf("restored = %v, want leaderA+leaderC", closed["restored"])
 	}
-	if !meetingTestSameIDs(closed["stayed"], leaderB) {
-		t.Fatalf("stayed = %v, want [%s]", closed["stayed"], leaderB)
+	if !meetingTestSameIDs(closed["stayed"], "boss", secID, leaderB) {
+		t.Fatalf("stayed = %v, want boss+cos+leaderB", closed["stayed"])
 	}
 	if got := e.siteRow(leaderA); got != roomA {
 		t.Fatalf("leaderA site after close = %s, want pre site %s", got, roomA)
@@ -743,11 +766,11 @@ func TestMeetingM7CloseRestoreAndCancel(t *testing.T) {
 	if got := e.siteRow(leaderC); got != roomC {
 		t.Fatalf("leaderC site after close = %s, want home fallback %s", got, roomC)
 	}
-	if got := e.siteRow("boss"); got != bossRoom {
-		t.Fatalf("boss site after close = %s, want %s", got, bossRoom)
+	if _, has, serr := e.store.GetSite(e.ctx, shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss site row after close: has=%v err=%v, want none", has, serr)
 	}
 	if got := e.siteRow(secID); got != bossRoom {
-		t.Fatalf("cos site after close = %s, want %s", got, bossRoom)
+		t.Fatalf("cos site after close = %s, want CoS Chat %s", got, bossRoom)
 	}
 	closedRoom, _, _ := e.store.GetRoom(e.ctx, roomID)
 	if closedRoom.Status != shared.RoomClosed {
@@ -762,8 +785,8 @@ func TestMeetingM7CloseRestoreAndCancel(t *testing.T) {
 		t.Fatalf("close events meeting.updated=%d room.closed=%d message.updated=%d, want 1/1/0",
 			len(closeEvs["meeting.updated"]), len(closeEvs["room.closed"]), len(closeEvs["message.updated"]))
 	}
-	if len(closeEvs["site.changed"]) != 4 || meetingTestSiteEvents(t, closeEvs["site.changed"], SiteReasonMeetingLeave) != 4 {
-		t.Fatalf("close site.changed = %d (meeting_leave=%d), want 4",
+	if len(closeEvs["site.changed"]) != 2 || meetingTestSiteEvents(t, closeEvs["site.changed"], SiteReasonMeetingLeave) != 2 {
+		t.Fatalf("close site.changed = %d (meeting_leave=%d), want 2 (leaders only)",
 			len(closeEvs["site.changed"]), meetingTestSiteEvents(t, closeEvs["site.changed"], SiteReasonMeetingLeave))
 	}
 	actor, delegated, _ = meetingTestAudit(t, e, "meeting.close")
@@ -853,7 +876,7 @@ func TestMeetingM7CloseRestoreAndCancel(t *testing.T) {
 func TestMeetingM7CloseAfterBossRecall(t *testing.T) {
 	e := newM7Env(t)
 	leaderA, roomA := e.createLeader("Leader A")
-	secID, _ := e.seedCoS()
+	secID, bossRoom := e.seedCoS()
 	out, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{
 		Title: "Boss recall", ParticipantIDs: []string{leaderA},
 	})
@@ -862,13 +885,17 @@ func TestMeetingM7CloseAfterBossRecall(t *testing.T) {
 	}
 	meetingID := out["meetingId"].(string)
 	roomID := out["roomId"].(string)
-	// Boss speaks in leader A's room: boss + cos move there, and the
-	// leader-room force-recall pulls leader A there too.
+	// Boss speaks in leader A's room: Boss has no site, CoS stays in CoS Chat,
+	// and the leader-room force-recall pulls leader A to roomA.
 	e.bossSend(roomA, "back to your room")
-	for _, principal := range []string{"boss", secID, leaderA} {
-		if got := e.siteRow(principal); got != roomA {
-			t.Fatalf("site[%s] after boss recall = %s, want %s", principal, got, roomA)
-		}
+	if _, has, serr := e.store.GetSite(e.ctx, shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss site row after recall: has=%v err=%v, want none", has, serr)
+	}
+	if got := e.siteRow(secID); got != bossRoom {
+		t.Fatalf("cos site after boss recall = %s, want CoS Chat %s", got, bossRoom)
+	}
+	if got := e.siteRow(leaderA); got != roomA {
+		t.Fatalf("leaderA site after boss recall = %s, want %s", got, roomA)
 	}
 	closed, err := e.app.CloseMeeting(e.ctx, shared.BossMemberID, meetingID)
 	if err != nil {
@@ -883,13 +910,14 @@ func TestMeetingM7CloseAfterBossRecall(t *testing.T) {
 	if !meetingTestSameIDs(closed["stayed"], "boss", secID, leaderA) {
 		t.Fatalf("stayed after boss recall = %v, want boss+cos+leaderA", closed["stayed"])
 	}
-	for _, principal := range []string{"boss", secID, leaderA} {
-		if got := e.siteRow(principal); got != roomA {
-			t.Fatalf("site[%s] after close = %s, want preserved %s", principal, got, roomA)
-		}
+	if got := e.siteRow(leaderA); got != roomA {
+		t.Fatalf("leaderA site after close = %s, want preserved %s", got, roomA)
 	}
-	if e.siteRow("boss") != e.siteRow(secID) {
-		t.Fatalf("cos did not follow boss: boss=%s cos=%s", e.siteRow("boss"), e.siteRow(secID))
+	if _, has, serr := e.store.GetSite(e.ctx, shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss site row after close: has=%v err=%v, want none", has, serr)
+	}
+	if got := e.siteRow(secID); got != bossRoom {
+		t.Fatalf("cos site after close = %s, want CoS Chat %s", got, bossRoom)
 	}
 	roomAfter, _, _ := e.store.GetRoom(e.ctx, roomID)
 	if roomAfter.Status != shared.RoomClosed {

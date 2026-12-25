@@ -10,7 +10,7 @@ import (
 //
 // GET  /api/v1/cos  → CoSInfo (404 COS_NOT_CREATED when absent)
 // POST /api/v1/cos  → one-time creation (+ raw agent token shown once)
-// GET  /api/v1/sites      → every principal's current site (boss + agents)
+// GET  /api/v1/sites      → every agent principal's current site (Boss has no site)
 
 func (s *Server) handleGetCoS(w http.ResponseWriter, r *http.Request) {
 	info, err := s.app.GetCoS(r.Context())

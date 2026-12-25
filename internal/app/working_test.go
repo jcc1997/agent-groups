@@ -245,15 +245,12 @@ func TestWorkingClearsOnErrorStatusFatalReadyDisconnect(t *testing.T) {
 func TestWorkingMultipleAgentsInMeetingRoomIndependent(t *testing.T) {
 	e := newM7Env(t)
 	leaderID, _ := startWorkingLeader(t, e, "Leader Meet")
-	beforeNiuma := e.app.Bus().LastID()
-	niumaID, _ := e.createNiuma(leaderID, "Niuma Meet")
-	waitWorkingReady(t, e, beforeNiuma, niumaID)
+	leader2ID, _ := startWorkingLeader(t, e, "Leader Meet Two")
 
-	// Boss creates an open meeting with leader + niuma participants → both are
-	// sited in the boss-visible meeting room (the only boss-visible room a
-	// niuma can be sited in).
+	// Boss creates an open meeting with two Leaders → both are sited in the
+	// boss-visible meeting room.
 	created, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{
-		Title: "H3 sync", ParticipantIDs: []string{leaderID, niumaID},
+		Title: "H3 sync", ParticipantIDs: []string{leaderID, leader2ID},
 	})
 	if err != nil {
 		t.Fatalf("create meeting: %v", err)
@@ -262,7 +259,7 @@ func TestWorkingMultipleAgentsInMeetingRoomIndependent(t *testing.T) {
 	if meetingRoom == "" {
 		t.Fatalf("meeting room missing: %v", created)
 	}
-	for _, id := range []string{leaderID, niumaID} {
+	for _, id := range []string{leaderID, leader2ID} {
 		if got, _, _, err := e.app.resolveSiteRoomID(e.ctx, e.store, id); err != nil || got != meetingRoom {
 			t.Fatalf("site of %s = %q err=%v, want meeting room %s", id, got, err, meetingRoom)
 		}
@@ -272,15 +269,15 @@ func TestWorkingMultipleAgentsInMeetingRoomIndependent(t *testing.T) {
 	// indicator event (same roomId, independent agentId) and projection.
 	before := e.app.Bus().LastID()
 	e.rt.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: leaderID, TurnID: "m-leader"}
-	e.rt.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: niumaID, TurnID: "m-niuma"}
+	e.rt.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: leader2ID, TurnID: "m-leader2"}
 	leaderStart := waitWorkingEvent(t, e, before, leaderID, true)
-	niumaStart := waitWorkingEvent(t, e, before, niumaID, true)
+	leader2Start := waitWorkingEvent(t, e, before, leader2ID, true)
 	assertWorkingPayload(t, leaderStart, leaderID, "Leader Meet", shared.RoleLeader, meetingRoom, "turn.started", true)
-	assertWorkingPayload(t, niumaStart, niumaID, "Niuma Meet", shared.RoleNiuma, meetingRoom, "turn.started", true)
+	assertWorkingPayload(t, leader2Start, leader2ID, "Leader Meet Two", shared.RoleLeader, meetingRoom, "turn.started", true)
 	if got := len(workingEvents(e, before)); got != 2 {
 		t.Fatalf("agent.working events for two working agents = %d, want 2: %v", got, workingEvents(e, before))
 	}
-	for _, id := range []string{leaderID, niumaID} {
+	for _, id := range []string{leaderID, leader2ID} {
 		ag := workingAgentDetail(t, e, id)
 		if !ag.Working || ag.WorkingRoomID != meetingRoom || ag.Status != shared.AgentRunning {
 			t.Fatalf("agent %s projection = status:%q working:%v room:%q", id, ag.Status, ag.Working, ag.WorkingRoomID)
@@ -290,28 +287,28 @@ func TestWorkingMultipleAgentsInMeetingRoomIndependent(t *testing.T) {
 		t.Fatalf("meeting latestSeq = %d, want 0 (no indicator message persisted)", latest)
 	}
 
-	// Leader finishes first: only the leader clears; niuma keeps its indicator.
+	// Leader 1 finishes first: only it clears; Leader 2 keeps its indicator.
 	leaderFinishBefore := e.app.Bus().LastID()
 	e.rt.events <- runtime.Event{Type: runtime.EventTurnFinished, AgentID: leaderID, TurnID: "m-leader", Status: "completed"}
 	stop := waitWorkingEvent(t, e, leaderFinishBefore, leaderID, false)
 	assertWorkingPayload(t, stop, leaderID, "Leader Meet", shared.RoleLeader, meetingRoom, "turn.finished", false)
-	waitUntil(t, "leader idle while niuma still working", func() bool {
+	waitUntil(t, "leader 1 idle while leader 2 still working", func() bool {
 		l := workingAgentDetail(t, e, leaderID)
-		n := workingAgentDetail(t, e, niumaID)
-		return l.Status == shared.AgentIdle && !l.Working && n.Status == shared.AgentRunning && n.Working
+		l2 := workingAgentDetail(t, e, leader2ID)
+		return l.Status == shared.AgentIdle && !l.Working && l2.Status == shared.AgentRunning && l2.Working
 	})
 	if got := len(workingEvents(e, leaderFinishBefore)); got != 1 {
-		t.Fatalf("leader finish events = %d, want 1 (niuma must not clear): %v", got, workingEvents(e, leaderFinishBefore))
+		t.Fatalf("leader finish events = %d, want 1 (leader 2 must not clear): %v", got, workingEvents(e, leaderFinishBefore))
 	}
 
-	// Niuma finishes → its own working=false only.
-	niumaFinishBefore := e.app.Bus().LastID()
-	e.rt.events <- runtime.Event{Type: runtime.EventTurnFinished, AgentID: niumaID, TurnID: "m-niuma", Status: "completed"}
-	nstop := waitWorkingEvent(t, e, niumaFinishBefore, niumaID, false)
-	assertWorkingPayload(t, nstop, niumaID, "Niuma Meet", shared.RoleNiuma, meetingRoom, "turn.finished", false)
-	waitUntil(t, "niuma idle and cleared", func() bool {
-		n := workingAgentDetail(t, e, niumaID)
-		return n.Status == shared.AgentIdle && !n.Working
+	// Leader 2 finishes → its own working=false only.
+	leader2FinishBefore := e.app.Bus().LastID()
+	e.rt.events <- runtime.Event{Type: runtime.EventTurnFinished, AgentID: leader2ID, TurnID: "m-leader2", Status: "completed"}
+	stop2 := waitWorkingEvent(t, e, leader2FinishBefore, leader2ID, false)
+	assertWorkingPayload(t, stop2, leader2ID, "Leader Meet Two", shared.RoleLeader, meetingRoom, "turn.finished", false)
+	waitUntil(t, "leader 2 idle and cleared", func() bool {
+		l2 := workingAgentDetail(t, e, leader2ID)
+		return l2.Status == shared.AgentIdle && !l2.Working
 	})
 }
 
@@ -376,9 +373,8 @@ func TestWorkingSiteMoveAndOfficeHidden(t *testing.T) {
 	back := waitWorkingEvent(t, e, moveBackBefore, leaderID, true)
 	assertWorkingPayload(t, back, leaderID, "Leader Move", shared.RoleLeader, leaderRoom, "site.changed", true)
 
-	// Creating a meeting moves leader (working, tracked) + niuma (running in
-	// the hidden office, not tracked) into the visible meeting room: both are
-	// now announced working at their current site (meeting room).
+	// Creating a meeting moves the Leader (working, tracked) into the visible
+	// meeting room; Niuma stays fixed in its hidden office (never announced).
 	meetingBefore := e.app.Bus().LastID()
 	created, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{
 		Title: "Move sync", ParticipantIDs: []string{leaderID, niumaID},
@@ -388,22 +384,30 @@ func TestWorkingSiteMoveAndOfficeHidden(t *testing.T) {
 	}
 	meetingRoom, _ := created["roomId"].(string)
 	lMoved := waitWorkingEvent(t, e, meetingBefore, leaderID, true)
-	nStarted := waitWorkingEvent(t, e, meetingBefore, niumaID, true)
 	assertWorkingPayload(t, lMoved, leaderID, "Leader Move", shared.RoleLeader, meetingRoom, "site.changed", true)
-	assertWorkingPayload(t, nStarted, niumaID, "Niuma Office", shared.RoleNiuma, meetingRoom, "site.changed", true)
 	if lMoved["since"] != initialSince {
 		t.Fatalf("leader moved since = %v, want turn start since %v", lMoved["since"], initialSince)
 	}
-	// Only the two visible moves are emitted for this step.
-	if got := len(workingEvents(e, meetingBefore)); got != 2 {
-		t.Fatalf("meeting site move working events = %d, want 2: %v", got, workingEvents(e, meetingBefore))
+	if got := len(workingEvents(e, meetingBefore)); got != 1 {
+		t.Fatalf("meeting site move working events = %d, want 1 (leader only): %v", got, workingEvents(e, meetingBefore))
+	}
+	if got := e.siteRow(niumaID); got != officeRoom {
+		t.Fatalf("niuma site after meeting = %s, want fixed office %s", got, officeRoom)
+	}
+	if nag := workingAgentDetail(t, e, niumaID); nag.Working || nag.WorkingRoomID != "" {
+		t.Fatalf("niuma meeting working projection leaked: working=%v room=%q", nag.Working, nag.WorkingRoomID)
 	}
 
-	// Finishing both clears both; office/hidden states were never left behind.
-	for _, id := range []string{leaderID, niumaID} {
-		endBefore := e.app.Bus().LastID()
-		e.rt.events <- runtime.Event{Type: runtime.EventTurnFinished, AgentID: id}
-		waitWorkingEvent(t, e, endBefore, id, false)
+	// Finishing clears the leader; Niuma's turn finish in the hidden office
+	// emits no indicator event either.
+	leaderEndBefore := e.app.Bus().LastID()
+	e.rt.events <- runtime.Event{Type: runtime.EventTurnFinished, AgentID: leaderID}
+	waitWorkingEvent(t, e, leaderEndBefore, leaderID, false)
+	niumaEndBefore := e.app.Bus().LastID()
+	e.rt.events <- runtime.Event{Type: runtime.EventTurnFinished, AgentID: niumaID}
+	time.Sleep(40 * time.Millisecond)
+	if got := workingEvents(e, niumaEndBefore); len(got) != 0 {
+		t.Fatalf("niuma meeting turn finish emitted working events: %v", got)
 	}
 	waitUntil(t, "all working cleared", func() bool {
 		return !e.app.agentIsWorking(leaderID) && !e.app.agentIsWorking(niumaID)

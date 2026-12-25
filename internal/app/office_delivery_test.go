@@ -623,8 +623,11 @@ func TestOfficeLeaderGuaranteeNotBroadened(t *testing.T) {
 		t.Fatalf("create meeting: %v", err)
 	}
 	meetingRoom := res["roomId"].(string)
-	if e.siteRow(leaderID) != meetingRoom || e.siteRow(niumaID) != meetingRoom {
-		t.Fatalf("meeting sites = leader:%s niuma:%s, want %s", e.siteRow(leaderID), e.siteRow(niumaID), meetingRoom)
+	if e.siteRow(leaderID) != meetingRoom {
+		t.Fatalf("leader meeting site = %s, want %s", e.siteRow(leaderID), meetingRoom)
+	}
+	if e.siteRow(niumaID) != officeRoom {
+		t.Fatalf("niuma meeting site = %s, want fixed office %s", e.siteRow(niumaID), officeRoom)
 	}
 	if _, err := e.app.RoomEnter(e.ctx, leaderID, leaderRoom); err != nil {
 		t.Fatalf("leader leave meeting to leader room: %v", err)

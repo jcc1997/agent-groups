@@ -78,9 +78,10 @@ type Queries interface {
 	CursorSet(ctx context.Context, memberID, scope string, seq int64, updatedAt string) error
 	UpdateRoomMemberDisplayName(ctx context.Context, roomID, agentID, displayName string) error
 
-	// ----- site (M7): one row per principal ('boss' or agents.id) -----
+	// ----- site (M7): one row per agent principal (boss has no site row) -----
 	GetSite(ctx context.Context, agentID string) (shared.Site, bool, error)
 	SetSite(ctx context.Context, agentID, roomID, updatedAt string) error
+	DeleteSite(ctx context.Context, agentID string) error
 	ListSites(ctx context.Context) ([]shared.Site, error)
 
 	// ----- cards (derived) / notices / deliveries -----

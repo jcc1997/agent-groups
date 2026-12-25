@@ -1208,7 +1208,7 @@ func TestMeetingFlow(t *testing.T) {
 	env := newAppEnv(t)
 	leaderID, _, leaderRoomID := env.createLeader("周")
 	otherLeaderID, _, otherRoomID := env.createLeader("李")
-	secID, _ := env.seedCoS()
+	secID, bossRoom := env.seedCoS()
 	ctx := context.Background()
 
 	requested, toolErr := env.callTool(leaderID, "meeting_request", map[string]any{
@@ -1297,11 +1297,17 @@ func TestMeetingFlow(t *testing.T) {
 			t.Fatalf("meeting_request card after confirm = %+v", m.Card)
 		}
 	}
-	for _, principal := range []string{shared.BossMemberID, secID, leaderID, otherLeaderID} {
+	for _, principal := range []string{leaderID, otherLeaderID} {
 		site, serr := env.app.CurrentSite(ctx, principal)
 		if serr != nil || site.CurrentRoomID != roomID {
 			t.Fatalf("site of %s after confirm = %+v err=%v, want %s", principal, site, serr, roomID)
 		}
+	}
+	if _, has, gerr := env.store.GetSite(ctx, shared.BossMemberID); gerr != nil || has {
+		t.Fatalf("boss site row after confirm: has=%v err=%v, want none", has, gerr)
+	}
+	if site, serr := env.app.CurrentSite(ctx, secID); serr != nil || site.CurrentRoomID != bossRoom {
+		t.Fatalf("cos site after confirm = %+v err=%v, want CoS Chat %s", site, serr, bossRoom)
 	}
 
 	// Confirm is idempotent: same roomId, no second room.
@@ -1310,8 +1316,8 @@ func TestMeetingFlow(t *testing.T) {
 		t.Fatalf("idempotent confirm = %v err=%v", again, err)
 	}
 
-	// Boss closes the meeting room: meeting closed, room read-only, sites restored
-	// to their pre-meeting rooms (boss → boss room, leaders → their leader rooms).
+	// Boss closes the meeting room: meeting closed, room read-only, leaders
+	// restored to their leader rooms (Boss has no site; CoS stays in CoS Chat).
 	closed, err := env.app.CloseRoom(ctx, roomID)
 	if err != nil || closed.Status != shared.RoomClosed {
 		t.Fatalf("boss close meeting = %+v err=%v", closed, err)
@@ -1325,6 +1331,12 @@ func TestMeetingFlow(t *testing.T) {
 	}
 	if site, _ := env.app.CurrentSite(ctx, otherLeaderID); site.CurrentRoomID != otherRoomID {
 		t.Fatalf("invitee site after close = %s, want %s", site.CurrentRoomID, otherRoomID)
+	}
+	if _, has, gerr := env.store.GetSite(ctx, shared.BossMemberID); gerr != nil || has {
+		t.Fatalf("boss site row after close: has=%v err=%v, want none", has, gerr)
+	}
+	if site, _ := env.app.CurrentSite(ctx, secID); site.CurrentRoomID != bossRoom {
+		t.Fatalf("cos site after close = %s, want CoS Chat %s", site.CurrentRoomID, bossRoom)
 	}
 
 	// Cancelling an unconfirmed request: requested → cancelled, no room, card declined.
