@@ -107,11 +107,24 @@ func TestWorkerLifecycleConfigInheritanceAndSpawnSpec(t *testing.T) {
 			t.Fatalf("boss must not be a team-room member: %+v", members)
 		}
 	}
-	if visible, _ := env.app.RoomVisibleToBoss(ctx, roomID); visible {
-		t.Fatalf("work room must be invisible to boss")
+	if visible, _ := env.app.RoomVisibleToBoss(ctx, roomID); !visible {
+		t.Fatalf("work room must be visible to boss (T6)")
 	}
-	if rooms, err := env.app.BossRooms(ctx, ""); err != nil || len(rooms) != 1 { // only the direct room
-		t.Fatalf("boss rooms = %+v err=%v", rooms, err)
+	rooms, err := env.app.BossRooms(ctx, "")
+	if err != nil {
+		t.Fatalf("boss rooms: %v", err)
+	}
+	sawRoom, sawOffice := false, false
+	for _, r := range rooms {
+		if r.Room.ID == roomID {
+			sawRoom = true
+		}
+		if r.Room.Kind == shared.RoomOffice {
+			sawOffice = true
+		}
+	}
+	if !sawRoom || !sawOffice {
+		t.Fatalf("boss rooms missing leader/office: %+v", rooms)
 	}
 
 	// agents/<id>.json is token-only (lead ruling Q9: config lives in the DB).
@@ -665,17 +678,21 @@ func TestSharedOfficeAndCoSMembershipRules(t *testing.T) {
 	if !seen[leaderID] || !seen[n1] || !seen[n2] {
 		t.Fatalf("office members = %+v, want leader %s + niuma %s/%s", officeMembers, leaderID, n1, n2)
 	}
-	if visible, _ := env.app.RoomVisibleToBoss(ctx, office1); visible {
-		t.Fatalf("office room must be invisible to the boss")
+	if visible, _ := env.app.RoomVisibleToBoss(ctx, office1); !visible {
+		t.Fatalf("office room must be visible to the boss (T6)")
 	}
 	bossRooms, err := env.app.BossRooms(ctx, "")
 	if err != nil {
 		t.Fatalf("boss rooms: %v", err)
 	}
+	sawOffice := false
 	for _, r := range bossRooms {
-		if r.Room.ID == office1 || r.Room.Kind == shared.RoomOffice {
-			t.Fatalf("boss rooms leaked office: %+v", bossRooms)
+		if r.Room.ID == office1 && r.Room.Kind == shared.RoomOffice {
+			sawOffice = true
 		}
+	}
+	if !sawOffice {
+		t.Fatalf("boss rooms missing office %s: %+v", office1, bossRooms)
 	}
 	// The cos is a member of the boss room + leader room, never the office.
 	secRooms, err := env.store.ListRoomsByAgent(ctx, secID)

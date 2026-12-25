@@ -89,6 +89,7 @@ func (a *App) roomLatestMessageView(ctx context.Context, roomID string) (*shared
 		AuthorID:     msg.AuthorID,
 		AuthorName:   authorName,
 		AuthorRole:   authorRole,
+		BossAuthored: msg.BossAuthored,
 		Kind:         msg.Kind,
 		Text:         msg.Content.PlainText(),
 		ThreadRootID: msg.ThreadRootID,
@@ -413,6 +414,21 @@ func (a *App) BossSendMessage(ctx context.Context, roomID string, in shared.Boss
 	return a.bossText(ctx, roomID, in)
 }
 
+// roomLeaderID returns the first Leader member of a room (for defaulting Boss
+// messages in Leader/team rooms to @Leader).
+func (a *App) roomLeaderID(ctx context.Context, roomID string) string {
+	members, err := a.store.RoomAgentMembers(ctx, roomID)
+	if err != nil {
+		return ""
+	}
+	for _, m := range members {
+		if m.Role == shared.RoleLeader && m.AgentID != "" {
+			return m.AgentID
+		}
+	}
+	return ""
+}
+
 func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessageInput) (shared.Message, error) {
 	room, found, err := a.store.GetRoom(ctx, roomID)
 	if err != nil {
@@ -424,16 +440,47 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 	if room.Status == shared.RoomClosed {
 		return shared.Message{}, shared.NewError(shared.CodeRoomClosed, "room is closed")
 	}
-	bossMember, err := a.store.IsBossMember(ctx, roomID)
-	if err != nil {
-		return shared.Message{}, internal(err)
+
+	// T6: in Leader and team (office) rooms Boss speaks through the CoS
+	// identity, recording the durable boss_authored marker. Other rooms keep
+	// the legacy Boss identity (CoS Chat still shows Boss as Boss). If the CoS
+	// has not been created yet, the legacy Boss identity is retained so those
+	// rooms keep working during onboarding.
+	asCoS := room.Kind == shared.RoomLeader || room.Kind == shared.RoomOffice
+	var (
+		coAuthor *shared.Agent
+		authorID = shared.BossMemberID
+		authKind = shared.AuthorBoss
+	)
+	if asCoS {
+		if sec, ok, gerr := a.store.GetAgentByRole(ctx, shared.RoleCoS); gerr != nil {
+			return shared.Message{}, internal(gerr)
+		} else if ok {
+			coAuthor = &sec
+			authorID, authKind = sec.ID, shared.AuthorCoS
+		}
 	}
-	if !bossMember {
-		return shared.Message{}, shared.Forbidden("boss is not a member of this room")
+	if coAuthor == nil && !asCoS {
+		bossMember, merr := a.store.IsBossMember(ctx, roomID)
+		if merr != nil {
+			return shared.Message{}, internal(merr)
+		}
+		if !bossMember {
+			return shared.Message{}, shared.Forbidden("boss is not a member of this room")
+		}
 	}
+
 	mentions, merr := a.validateBossMentions(ctx, a.store, roomID, in.Mentions)
 	if merr != nil {
 		return shared.Message{}, merr
+	}
+	// Boss-as-CoS in a Leader/team room with no explicit @ defaults to the
+	// room's Leader (stored in mentions so CoS mention rules and delivery both
+	// apply; explicit mentions are honored verbatim).
+	if coAuthor != nil && len(mentions) == 0 {
+		if leaderID := a.roomLeaderID(ctx, roomID); leaderID != "" {
+			mentions = append(mentions, leaderID)
+		}
 	}
 
 	clientMsgID := strings.TrimSpace(in.ClientRequestID)
@@ -475,8 +522,9 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 			RoomID:       roomID,
 			ThreadRootID: resolvedRoot.ID,
 			Seq:          seq + 1,
-			AuthorID:     shared.BossMemberID,
-			AuthorKind:   shared.AuthorBoss,
+			AuthorID:     authorID,
+			AuthorKind:   authKind,
+			BossAuthored: coAuthor != nil,
 			Content:      in.Content,
 			Kind:         shared.MessageText,
 			Data:         data,
@@ -500,13 +548,24 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 		if err := q.CursorSet(ctx, shared.BossMemberID, rooms.RoomScope(roomID), msg.Seq, now); err != nil {
 			return err
 		}
-		sc, serr := a.applySendSiteRulesTx(ctx, q, room, bossActor(), msg.ID, mentions)
+		siteActor := bossActor()
+		if coAuthor != nil {
+			// CoS fixed site: never move CoS; Leader/Niuma follow their rules.
+			siteActor = actorInfo{ID: coAuthor.ID, Role: shared.RoleCoS, AuthorKind: shared.AuthorCoS}
+		}
+		sc, serr := a.applySendSiteRulesTx(ctx, q, room, siteActor, msg.ID, mentions)
 		if serr != nil {
 			return serr
 		}
 		changes = sc
-		return q.InsertAudit(ctx, shared.BossMemberID, "message.send", msg.ID,
-			jsonString(map[string]any{"roomId": roomID, "kind": msg.Kind, "mentions": mentions}), now)
+		detail := map[string]any{
+			"roomId": roomID, "messageId": msg.ID, "kind": msg.Kind, "mentions": mentions,
+			"authorId": msg.AuthorID, "authorKind": msg.AuthorKind,
+		}
+		if msg.BossAuthored {
+			detail["bossAuthored"] = true
+		}
+		return q.InsertAudit(ctx, shared.BossMemberID, "message.send", msg.ID, jsonString(detail), now)
 	})
 	if err != nil {
 		if e, ok := shared.AsError(err); ok {

@@ -228,7 +228,7 @@ func TestCoSHTTPNotFoundAuthAndCreate(t *testing.T) {
 		t.Fatalf("POST /agents slug=cos = %d %v, want 400", status, body)
 	}
 
-	// GET /rooms hides the office room; office is unreadable for the boss.
+	// T6: GET /rooms and GET /rooms/{office} expose the office room to Boss.
 	office, hasOffice, oerr := env.store.OfficeRoomForLeader(t.Context(), leaderID)
 	if oerr != nil || !hasOffice {
 		t.Fatalf("leader has no office room: has=%v err=%v", hasOffice, oerr)
@@ -243,15 +243,12 @@ func TestCoSHTTPNotFoundAuthAndCreate(t *testing.T) {
 		r := raw.(map[string]any)["room"].(map[string]any)
 		rid := r["id"].(string)
 		roomIDs[rid] = true
-		if r["kind"] == shared.RoomOffice || rid == office.ID {
-			t.Fatalf("GET /rooms leaked office room: %v", r)
-		}
 	}
-	if !roomIDs[bossRoomID] || !roomIDs[leaderRoom] {
-		t.Fatalf("GET /rooms missing boss/leader rooms: %v", roomIDs)
+	if !roomIDs[bossRoomID] || !roomIDs[leaderRoom] || !roomIDs[office.ID] {
+		t.Fatalf("GET /rooms missing boss/leader/office rooms: %v", roomIDs)
 	}
-	if status, body := env.do(http.MethodGet, "/api/v1/rooms/"+office.ID, env.boss, nil); status != http.StatusForbidden {
-		t.Fatalf("GET /rooms/office = %d %v, want 403", status, body)
+	if status, body := env.do(http.MethodGet, "/api/v1/rooms/"+office.ID, env.boss, nil); status != http.StatusOK {
+		t.Fatalf("GET /rooms/office = %d %v, want 200", status, body)
 	}
 }
 

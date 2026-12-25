@@ -200,11 +200,33 @@ func (a *App) cardFor(ctx context.Context, m shared.Message) *shared.Card {
 }
 
 // DecorateMessage attaches the derived read-only card projection (if any) to a
-// message. Used by every message read path (REST, MCP, SSE).
+// message. Used by every Boss-facing message read path (REST, SSE) and by
+// internal callers; the BossAuthored marker is retained here.
 func (a *App) DecorateMessage(ctx context.Context, m shared.Message) shared.Message {
 	m.Card = a.cardFor(ctx, m)
 	a.decorateRequestViews(ctx, &m)
 	return m
+}
+
+// DecorateMessageForAgent decorates one message for an agent viewer. Only the
+// CoS may observe the BossAuthored marker; Leader and Niuma views strip it
+// completely (the author stays CoS).
+func (a *App) DecorateMessageForAgent(ctx context.Context, agent shared.Agent, m shared.Message) shared.Message {
+	m = a.DecorateMessage(ctx, m)
+	if agent.Role != shared.RoleCoS {
+		m.BossAuthored = false
+	}
+	return m
+}
+
+// DecorateMessagesForAgent decorates a slice for one agent viewer, stripping
+// the Boss marker unless the viewer is the CoS.
+func (a *App) DecorateMessagesForAgent(ctx context.Context, agent shared.Agent, msgs []shared.Message) []shared.Message {
+	out := make([]shared.Message, len(msgs))
+	for i, m := range msgs {
+		out[i] = a.DecorateMessageForAgent(ctx, agent, m)
+	}
+	return out
 }
 
 // DecorateMessages decorates a slice in place (returns a new slice).

@@ -74,6 +74,10 @@ func RenderEnvelopeWithRoots(messages []shared.Message, notices []shared.Notice,
 			fmt.Fprintf(&b, "room: %s%s latest_seq=%d unread=%d\n", roomID, thread, msgs[len(msgs)-1].Seq, len(msgs))
 			for _, m := range msgs {
 				var line string
+				author := AuthorLabel(m)
+				if m.BossAuthored {
+					author += "（Boss 说的）"
+				}
 				if m.ThreadRootID != "" {
 					rootSeq := m.ThreadRootID
 					excerpt := "[message]"
@@ -81,9 +85,9 @@ func RenderEnvelopeWithRoots(messages []shared.Message, notices []shared.Notice,
 						rootSeq = strconv.FormatInt(root.Seq, 10)
 						excerpt = threadRootExcerpt(root)
 					}
-					line = fmt.Sprintf("#%d %s 在 #%s「%s」的 thread 里：%s", m.Seq, AuthorLabel(m), rootSeq, excerpt, RenderContent(m.Content))
+					line = fmt.Sprintf("#%d %s 在 #%s「%s」的 thread 里：%s", m.Seq, author, rootSeq, excerpt, RenderContent(m.Content))
 				} else {
-					line = fmt.Sprintf("#%d [%s] %s: %s", m.Seq, m.Kind, AuthorLabel(m), RenderContent(m.Content))
+					line = fmt.Sprintf("#%d [%s] %s: %s", m.Seq, m.Kind, author, RenderContent(m.Content))
 				}
 				if len(m.Data) > 0 && string(m.Data) != "{}" && string(m.Data) != "null" {
 					line += " data=" + string(m.Data)

@@ -754,12 +754,15 @@ func (c Content) TextBytes() int {
 // Message is one room message, including card payloads (D4 messages). Content
 // is the ordered content array; legacy card kinds keep Kind/Data.
 type Message struct {
-	ID           string          `json:"id"`
-	RoomID       string          `json:"roomId"`
-	ThreadRootID string          `json:"threadRootId,omitempty"`
-	Seq          int64           `json:"seq"`
-	AuthorID     string          `json:"authorId"`
-	AuthorKind   string          `json:"authorKind"`
+	ID           string `json:"id"`
+	RoomID       string `json:"roomId"`
+	ThreadRootID string `json:"threadRootId,omitempty"`
+	Seq          int64  `json:"seq"`
+	AuthorID     string `json:"authorId"`
+	AuthorKind   string `json:"authorKind"`
+	// BossAuthored marks a message spoken by Boss through the CoS identity.
+	// Visible to Boss and CoS only; stripped from Leader/Niuma views.
+	BossAuthored bool            `json:"bossAuthored,omitempty"`
 	Content      Content         `json:"content"`
 	Kind         string          `json:"kind"`
 	Data         json.RawMessage `json:"data,omitempty"`
@@ -1347,6 +1350,7 @@ type RoomLatestMessage struct {
 	AuthorID     string `json:"authorId"`
 	AuthorName   string `json:"authorName"`
 	AuthorRole   string `json:"authorRole"`
+	BossAuthored bool   `json:"bossAuthored,omitempty"`
 	Kind         string `json:"kind"`
 	Text         string `json:"text"`
 	ThreadRootID string `json:"threadRootId"`

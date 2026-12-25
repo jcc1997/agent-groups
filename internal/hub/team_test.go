@@ -76,33 +76,51 @@ func TestBossTeamEndpoints(t *testing.T) {
 		t.Fatalf("leader agents = %d %v", status, body)
 	}
 
-	// Office rooms are agent-only for the boss.
-	for _, tc := range []struct{ method, path string }{
-		{http.MethodGet, "/api/v1/rooms/" + workRoomID},
-		{http.MethodGet, "/api/v1/rooms/" + workRoomID + "/messages"},
-		{http.MethodPost, "/api/v1/rooms/" + workRoomID + "/messages"},
-		{http.MethodPost, "/api/v1/rooms/" + workRoomID + "/close"},
-	} {
-		var reqBody any
-		if tc.method == http.MethodPost {
-			reqBody = map[string]any{"kind": "text", "content": []any{"hi"}}
-		}
-		status, resp := env.do(tc.method, tc.path, env.boss, reqBody)
-		if status != http.StatusForbidden {
-			t.Fatalf("%s %s status = %d, want 403 (work room hidden from boss)", tc.method, tc.path, status)
-		}
-		if resp["error"].(map[string]any)["code"] != shared.CodeForbidden {
-			t.Fatalf("error = %v", resp["error"])
-		}
+	// T6: create CoS so Boss speaking in the team room uses the CoS identity.
+	status, body = env.do(http.MethodPost, "/api/v1/cos", env.boss, map[string]any{
+		"runtime": "dsh", "model": "sec-model", "provider": "sec-provider",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create cos = %d %v", status, body)
 	}
-	// Boss rooms list excludes office rooms (only the leader room remains).
+	bossRoomID := body["data"].(map[string]any)["roomId"].(string)
+
+	// Boss can read the team room, list it, and post as CoS; close remains BAD_ARG.
+	if status, body := env.do(http.MethodGet, "/api/v1/rooms/"+workRoomID, env.boss, nil); status != http.StatusOK {
+		t.Fatalf("Boss GET office = %d %v, want 200", status, body)
+	}
+	if status, body := env.do(http.MethodGet, "/api/v1/rooms/"+workRoomID+"/messages", env.boss, nil); status != http.StatusOK {
+		t.Fatalf("Boss GET office messages = %d %v, want 200", status, body)
+	}
+	status, body = env.do(http.MethodPost, "/api/v1/rooms/"+workRoomID+"/messages", env.boss, map[string]any{
+		"kind": "text", "content": []any{"hi"},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("Boss POST office message = %d %v, want 200", status, body)
+	}
+	posted := body["data"].(map[string]any)["message"].(map[string]any)
+	if posted["authorId"] != "cos" || posted["authorKind"] != shared.AuthorCoS || posted["bossAuthored"] != true {
+		t.Fatalf("Boss office message = %v, want cos author + bossAuthored", posted)
+	}
+	status, body = env.do(http.MethodPost, "/api/v1/rooms/"+workRoomID+"/close", env.boss, nil)
+	if status != http.StatusBadRequest || body["error"].(map[string]any)["code"] != shared.CodeBadArg {
+		t.Fatalf("POST office close = %d %v, want 400 BAD_ARG", status, body)
+	}
+	// Boss rooms list includes leader, office and CoS Chat rooms.
 	status, body = env.do(http.MethodGet, "/api/v1/rooms", env.boss, nil)
 	if status != http.StatusOK {
 		t.Fatalf("rooms status = %d", status)
 	}
 	rooms := body["data"].(map[string]any)["rooms"].([]any)
-	if len(rooms) != 1 || rooms[0].(map[string]any)["room"].(map[string]any)["id"] != directRoomID {
-		t.Fatalf("boss rooms = %v", rooms)
+	roomIDs := map[string]bool{}
+	for _, raw := range rooms {
+		room := raw.(map[string]any)["room"].(map[string]any)
+		roomIDs[room["id"].(string)] = true
+	}
+	for _, want := range []string{directRoomID, workRoomID, bossRoomID} {
+		if !roomIDs[want] {
+			t.Fatalf("boss rooms missing %s: %v", want, roomIDs)
+		}
 	}
 
 	// Agent detail exposes role/leaderId/config/effective config/inherited.
@@ -222,8 +240,8 @@ func TestSSEFiltersWorkRoomMessages(t *testing.T) {
 	defer func() { _ = resp.Body.Close() }()
 	br := bufio.NewReader(resp.Body)
 
-	// Leader writes into the agent-only work room → message.created must be
-	// filtered from the boss stream (lead ruling Q3).
+	// Leader writes into the team room → T6 exposes message.created on the
+	// boss SSE stream.
 	if _, errPayload := env.toolData(leaderToken, "room_say", map[string]any{
 		"roomId": workRoomID,
 		"messages": []map[string]any{
@@ -233,20 +251,25 @@ func TestSSEFiltersWorkRoomMessages(t *testing.T) {
 		t.Fatalf("leader room_say: %v", errPayload)
 	}
 
-	deadline := time.Now().Add(400 * time.Millisecond)
+	sawOffice := false
+	deadline := time.Now().Add(800 * time.Millisecond)
 	for time.Now().Before(deadline) {
 		remaining := time.Until(deadline)
 		ev, ok := readSSEFrame(t, br, remaining)
 		if !ok {
-			return // no leak: timeout reached
+			break
 		}
 		if ev["type"] != "message.created" {
 			continue
 		}
 		data := ev["data"].(map[string]any)
 		if message, ok := data["message"].(map[string]any); ok && message["roomId"] == workRoomID {
-			t.Fatalf("work-room message leaked to boss SSE: %v", ev)
+			sawOffice = true
+			break
 		}
+	}
+	if !sawOffice {
+		t.Fatalf("work-room message.created not delivered to boss SSE")
 	}
 }
 
@@ -356,16 +379,23 @@ func TestOfficeHiddenAndCoSMembershipHTTP(t *testing.T) {
 	niumaID := body["data"].(map[string]any)["agent"].(map[string]any)["id"].(string)
 	officeID := body["data"].(map[string]any)["roomId"].(string)
 
-	// Boss cannot read the office or see it in /rooms.
-	if status, _ := env.do(http.MethodGet, "/api/v1/rooms/"+officeID, env.boss, nil); status != http.StatusForbidden {
-		t.Fatalf("boss GET office = %d, want 403", status)
+	// T6: Boss can read the office and see it in /rooms.
+	if status, body := env.do(http.MethodGet, "/api/v1/rooms/"+officeID, env.boss, nil); status != http.StatusOK {
+		t.Fatalf("boss GET office = %d %v, want 200", status, body)
+	}
+	if status, body := env.do(http.MethodGet, "/api/v1/rooms/"+officeID+"/messages", env.boss, nil); status != http.StatusOK {
+		t.Fatalf("boss GET office messages = %d %v, want 200", status, body)
 	}
 	_, roomsBody := env.do(http.MethodGet, "/api/v1/rooms", env.boss, nil)
+	hasOffice := false
 	for _, raw := range roomsBody["data"].(map[string]any)["rooms"].([]any) {
 		r := raw.(map[string]any)["room"].(map[string]any)
-		if r["id"] == officeID || r["kind"] == shared.RoomOffice {
-			t.Fatalf("GET /rooms leaked office: %v", roomsBody)
+		if r["id"] == officeID && r["kind"] == shared.RoomOffice {
+			hasOffice = true
 		}
+	}
+	if !hasOffice {
+		t.Fatalf("GET /rooms missing office %s: %v", officeID, roomsBody)
 	}
 	// CoS is not an office member: its whoami room list has no office.
 	who, errPayload := env.toolData(secToken, "whoami", map[string]any{})

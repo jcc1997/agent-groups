@@ -309,7 +309,7 @@ func (a *App) decorateAgent(ctx context.Context, agent shared.Agent) shared.Agen
 	if room, ok, err := a.roomForAgent(ctx, agent); err == nil && ok {
 		agent.RoomID = room.ID
 		if latest, found, lerr := a.store.LatestMessage(ctx, room.ID); lerr == nil && found {
-			decorated := a.DecorateMessage(ctx, latest)
+			decorated := a.DecorateMessageForAgent(ctx, agent, latest)
 			agent.LastMessage = messageSummary(decorated)
 			agent.LastMessageKind = decorated.Kind
 			agent.LastCard = decorated.Card

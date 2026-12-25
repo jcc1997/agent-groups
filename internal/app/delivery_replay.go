@@ -602,6 +602,14 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 		return replayApplied
 	}
 
+	if agent.Role != shared.RoleCoS {
+		// Leader/Niuma envelopes must carry zero Boss trace: the message is
+		// simply CoS-authored to them. The CoS keeps the marker so the
+		// renderer appends "Boss 说的".
+		for i := range msgs {
+			msgs[i].BossAuthored = false
+		}
+	}
 	pendingCards, _ := a.PendingCards(ctx, row.AgentID)
 	text := delivery.RenderEnvelopeWithRoots(msgs, nil, pendingCards, a.threadRootsForMessages(ctx, msgs))
 

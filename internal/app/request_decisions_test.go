@@ -688,14 +688,17 @@ func TestT5BossRequestDecisionAndConcurrency(t *testing.T) {
 			t.Fatalf("boss rejected request view = %v", rejView)
 		}
 
-		// Boss not a member of an office room cannot decide there.
-		reqOffice := t5SendRequest(t, e, niuma, office, shared.RequestKindHandback, "office no boss", "", "")
-		_, err = e.app.BossSendMessage(e.ctx, office, shared.BossMessageInput{
+		// T6: Boss may decide in a team room without membership (speaks as CoS).
+		reqOffice := t5SendRequest(t, e, niuma, office, shared.RequestKindHandback, "office boss decision", "", "")
+		officeMsg, err := e.app.BossSendMessage(e.ctx, office, shared.BossMessageInput{
 			Kind:    shared.MessageText,
 			Content: shared.Content{shared.DecisionPart(shared.DecisionContent{Request: messageID(t, reqOffice), Approve: true})},
 		})
-		if se, ok := shared.AsError(err); !ok || se.Code != shared.CodeForbidden {
-			t.Fatalf("boss decision in non-member room err = %v, want FORBIDDEN", err)
+		if err != nil {
+			t.Fatalf("boss decision in team room: %v", err)
+		}
+		if officeMsg.AuthorID != cosID || officeMsg.AuthorKind != shared.AuthorCoS || !officeMsg.BossAuthored {
+			t.Fatalf("boss office decision = author %s/%s bossAuthored=%v, want cos/%s true", officeMsg.AuthorID, officeMsg.AuthorKind, officeMsg.BossAuthored, cosID)
 		}
 	})
 

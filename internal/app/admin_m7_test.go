@@ -7,9 +7,9 @@ import (
 	"agent-groups/internal/domain/shared"
 )
 
-// TestM7AdminVisibilityHidesOfficeRooms: office rooms are agent-only; boss room
-// lists and SSE filtering keep them out while leader/boss/meeting/acceptance
-// rooms remain visible (B1 admin helper verification for M7).
+// TestM7AdminVisibilityHidesOfficeRooms: T6 opens office rooms to the boss:
+// room lists, reads and SSE message events include team rooms while all other
+// room kinds keep their visibility.
 func TestM7AdminVisibilityHidesOfficeRooms(t *testing.T) {
 	e := newM7Env(t)
 	leaderA, roomA := e.createLeader("Leader A")
@@ -46,25 +46,19 @@ func TestM7AdminVisibilityHidesOfficeRooms(t *testing.T) {
 	seen := map[string]bool{}
 	for _, r := range rooms {
 		seen[r.Room.ID] = true
-		if r.Room.Kind == shared.RoomOffice {
-			t.Fatalf("BossRooms leaked office room %s", r.Room.ID)
-		}
 	}
-	for _, id := range []string{bossRoom.ID, roomA, roomB, meetingRoom, accRoom} {
+	for _, id := range []string{bossRoom.ID, roomA, roomB, meetingRoom, accRoom, officeRoom} {
 		if !seen[id] {
 			t.Fatalf("BossRooms missing visible room %s", id)
 		}
 	}
-	if seen[officeRoom] {
-		t.Fatalf("BossRooms includes office room %s", officeRoom)
-	}
 
-	// RoomVisibleToBoss: office hidden; every other kind visible; unknown false.
+	// RoomVisibleToBoss: office and every other kind visible; unknown false.
 	checks := []struct {
 		roomID string
 		want   bool
 	}{
-		{officeRoom, false},
+		{officeRoom, true},
 		{bossRoom.ID, true},
 		{roomA, true},
 		{roomB, true},
@@ -83,21 +77,21 @@ func TestM7AdminVisibilityHidesOfficeRooms(t *testing.T) {
 	}
 
 	// SSE visibility: message.created / message.updated in office rooms are
-	// hidden from the boss; leader-room events pass; site.changed/meeting.updated
-	// are not room-scoped and pass through.
+	// visible to the boss (T6); leader-room events pass; site.changed/
+	// meeting.updated are not room-scoped and pass through.
 	officeCreated, _ := json.Marshal(map[string]any{
 		"roomId":  officeRoom,
-		"message": map[string]any{"id": "m1", "roomId": officeRoom, "kind": "text", "content": []any{"secret niuma chatter"}},
+		"message": map[string]any{"id": "m1", "roomId": officeRoom, "kind": "text", "content": []any{"team chatter"}},
 	})
-	if e.app.BossEventVisible("message.created", officeCreated) {
-		t.Fatalf("office message.created leaked to boss SSE")
+	if !e.app.BossEventVisible("message.created", officeCreated) {
+		t.Fatalf("office message.created hidden from boss SSE")
 	}
 	officeUpdated, _ := json.Marshal(map[string]any{
 		"roomId":  officeRoom,
 		"message": map[string]any{"id": "m1", "roomId": officeRoom, "kind": "text"},
 	})
-	if e.app.BossEventVisible("message.updated", officeUpdated) {
-		t.Fatalf("office message.updated leaked to boss SSE")
+	if !e.app.BossEventVisible("message.updated", officeUpdated) {
+		t.Fatalf("office message.updated hidden from boss SSE")
 	}
 	leaderCreated, _ := json.Marshal(map[string]any{
 		"roomId":  roomA,

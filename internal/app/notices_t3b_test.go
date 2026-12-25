@@ -548,7 +548,7 @@ func TestT3bNotifiedSeqAntiLoop(t *testing.T) {
 		t.Fatalf("boss send four: %v", err)
 	}
 	push3 := t3bWaitNoticePush(t, e, secID, 3)
-	if !strings.Contains(push3, "unread - 1") || !strings.Contains(push3, "- Boss (4): four") {
+	if !strings.Contains(push3, "unread - 1") || !strings.Contains(push3, "- Old Humpy（Boss 说的） (4): four") {
 		t.Fatalf("third notice push = \n%s", push3)
 	}
 
@@ -570,7 +570,7 @@ func TestT3bNotifiedSeqAntiLoop(t *testing.T) {
 		t.Fatalf("boss send five: %v", err)
 	}
 	push4 := t3bWaitNoticePush(t, e, secID, 4)
-	if !strings.Contains(push4, "unread - 1") || !strings.Contains(push4, "- Boss (1): five") {
+	if !strings.Contains(push4, "unread - 1") || !strings.Contains(push4, "- Old Humpy（Boss 说的） (1): five") {
 		t.Fatalf("fourth notice push = \n%s", push4)
 	}
 }

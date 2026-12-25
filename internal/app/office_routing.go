@@ -55,9 +55,13 @@ func mentionsSet(raw json.RawMessage) map[string]bool {
 }
 
 // officeRoutableAuthor reports whether the author is a member of the office
-// room with a role the PRD 4.4 routing table covers (leader or niuma). Other
+// room with a role the PRD 4.4 routing table covers (leader or niuma), or the
+// message is Boss speaking through the CoS identity (BossAuthored). Other
 // authors (boss/cos/system legacy paths) keep the pre-thread site behavior.
 func officeRoutableAuthor(roles officeMemberRoles, msg shared.Message) bool {
+	if msg.BossAuthored {
+		return true
+	}
 	role, ok := roles.roles[msg.AuthorID]
 	return ok && (role == shared.RoleLeader || role == shared.RoleNiuma)
 }
@@ -74,6 +78,29 @@ func (a *App) officeMessageAddressedToRole(ctx context.Context, q ports.Queries,
 	}
 	role, member := roles.roles[agentID]
 	if !member {
+		return false, nil
+	}
+	mentions := mentionsSet(msg.Mentions)
+	if msg.BossAuthored {
+		// Boss speaking as CoS in a team room: no explicit @ defaults to the
+		// Leader (stored in mentions), so it reaches only the Leader; explicit
+		// mentions reach only those members. Thread replies follow the T2
+		// participation rule (Leader + thread followers).
+		switch role {
+		case shared.RoleLeader:
+			if msg.ThreadRootID != "" {
+				return true, nil
+			}
+			return mentions[agentID], nil
+		case shared.RoleNiuma:
+			if msg.ThreadRootID != "" {
+				return q.IsThreadFollower(ctx, msg.ThreadRootID, agentID)
+			}
+			if follower, err := q.IsThreadFollower(ctx, msg.ID, agentID); err != nil || follower {
+				return follower, err
+			}
+			return mentions[agentID], nil
+		}
 		return false, nil
 	}
 	if role == shared.RoleLeader {
@@ -95,7 +122,6 @@ func (a *App) officeMessageAddressedToRole(ctx context.Context, q ports.Queries,
 	if !hasAuthor {
 		return false, nil
 	}
-	mentions := mentionsSet(msg.Mentions)
 	switch authorRole {
 	case shared.RoleLeader:
 		if len(mentions) == 0 {
@@ -236,7 +262,11 @@ func (r *agentReadCursors) isRead(ctx context.Context, msg shared.Message) (bool
 // effective room floor (e.g. max(afterSeq, room cursor) or the resolved
 // watermark); own messages are never unread.
 func (a *App) messageUnreadForAgent(ctx context.Context, q ports.Queries, room shared.Room, agent shared.Agent, msg shared.Message, read *agentReadCursors, floor int64) (bool, error) {
-	if msg.Seq <= floor || msg.AuthorID == agent.ID {
+	// Boss-as-CoS messages carry AuthorID=CoS so team members see CoS, but the
+	// CoS itself still has to see them as unread/notice-worthy (Boss spoke, not
+	// CoS). Only ordinary CoS-authored messages stay excluded as own.
+	own := msg.AuthorID == agent.ID && !(msg.BossAuthored && agent.Role == shared.RoleCoS)
+	if msg.Seq <= floor || own {
 		return false, nil
 	}
 	if read != nil {
@@ -253,7 +283,7 @@ func (a *App) messageUnreadForAgent(ctx context.Context, q ports.Queries, room s
 // messageVisibleIgnoringSite. Room/thread cursors and own-message exclusion
 // match messageUnreadForAgent.
 func (a *App) messageUnreadIgnoringSite(ctx context.Context, q ports.Queries, agentID string, msg shared.Message, read *agentReadCursors, floor int64) (bool, error) {
-	if msg.Seq <= floor || msg.AuthorID == agentID {
+	if msg.Seq <= floor || (msg.AuthorID == agentID && !msg.BossAuthored) {
 		return false, nil
 	}
 	if read != nil {
