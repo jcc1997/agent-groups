@@ -721,6 +721,79 @@ func TestT3aCoSDirectDeliveryGateUsesFixedSite(t *testing.T) {
 	}
 }
 
+func TestT3aCoSDecisionsOffSitePreserveUnread(t *testing.T) {
+	e := newM7Env(t)
+	leaderA, roomA := e.createLeader("Leader A")
+	secID, bossRoom := e.seedCoS()
+
+	prior := e.bossSend(roomA, "boss asks approval")
+	e.waitSends(leaderA, 1)
+	e.waitCaughtUp(leaderA, roomA)
+	cardOut, terr := e.callTool(leaderA, "room_say", map[string]any{
+		"roomId": roomA,
+		"messages": []map[string]any{{
+			"kind": "approval_request", "content": []any{"approve deploy"},
+			"data": map[string]any{"action": "deploy"},
+		}},
+	})
+	if terr != nil {
+		t.Fatalf("leader approval_request room_say: %v", terr)
+	}
+	cardID, _ := officeSentMessages(t, cardOut)[0]["id"].(string)
+	if cardID == "" {
+		t.Fatalf("approval card id missing in %v", cardOut)
+	}
+
+	// CoS room_say kind=decision in a non-site Leader room must not advance
+	// the CoS cursor there (approval_request branch).
+	before := e.app.Bus().LastID()
+	if _, terr := e.callTool(secID, "room_say", map[string]any{
+		"roomId":   roomA,
+		"messages": []map[string]any{{"kind": "decision", "data": map[string]any{"refMessageId": cardID, "decision": "approved"}}},
+	}); terr != nil {
+		t.Fatalf("cos approval decision room_say: %v", terr)
+	}
+	if got := e.siteRow(secID); got != bossRoom {
+		t.Fatalf("cos site after approval decision = %s, want CoS Chat %s", got, bossRoom)
+	}
+	t3aAssertOffSiteCoSSendKeepsUnread(t, e, secID, roomA, prior.Seq)
+	t3aAssertNoSiteEventsFor(t, "cos approval decision", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
+
+	// Acceptance decision branch updates the card in place (no decision message
+	// and no actor cursor set); verify it also leaves CoS cursor/unread intact.
+	now := nowString()
+	proj := shared.Project{ID: "proj-t3a-dec", Name: "T3a decisions", Status: shared.ProjectActive, CreatedAt: now, UpdatedAt: now}
+	if perr := e.store.CreateProject(e.ctx, proj); perr != nil {
+		t.Fatalf("create project: %v", perr)
+	}
+	req := shared.Issue{ID: "req-t3a-dec", ProjectID: proj.ID, Title: "T3a decision", Goal: "g", OwnerAgentID: leaderA, Status: shared.IssueOpen, CreatedAt: now, UpdatedAt: now}
+	if ierr := e.store.CreateIssue(e.ctx, req); ierr != nil {
+		t.Fatalf("create issue: %v", ierr)
+	}
+	accOut, terr := e.callTool(leaderA, "acceptance_submit", map[string]any{
+		"issueId": req.ID, "summary": "done", "howVerified": "go test", "evidence": []string{"cmd:go test"}, "branch": "feat/x",
+	})
+	if terr != nil {
+		t.Fatalf("acceptance_submit: %v", terr)
+	}
+	accCardID, _ := accOut["acceptanceId"].(string)
+	if accCardID == "" {
+		t.Fatalf("acceptance card id missing in %v", accOut)
+	}
+	before = e.app.Bus().LastID()
+	if _, terr := e.callTool(secID, "room_say", map[string]any{
+		"roomId":   roomA,
+		"messages": []map[string]any{{"kind": "decision", "data": map[string]any{"refMessageId": accCardID, "decision": "approved"}}},
+	}); terr != nil {
+		t.Fatalf("cos acceptance decision room_say: %v", terr)
+	}
+	if got := e.siteRow(secID); got != bossRoom {
+		t.Fatalf("cos site after acceptance decision = %s, want CoS Chat %s", got, bossRoom)
+	}
+	t3aAssertOffSiteCoSSendKeepsUnread(t, e, secID, roomA, prior.Seq)
+	t3aAssertNoSiteEventsFor(t, "cos acceptance decision", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
+}
+
 func TestT3aStaleFixedSiteRowsRepaired(t *testing.T) {
 	e := newM7Env(t)
 	leaderA, roomA := e.createLeader("Leader A")

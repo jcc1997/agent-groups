@@ -583,8 +583,21 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 			if err := q.InsertMessage(ctx, msg); err != nil {
 				return err
 			}
-			if err := q.CursorSet(ctx, actor.ID, rooms.RoomScope(roomID), msg.Seq, now); err != nil {
-				return err
+			// CoS is fixed to CoS Chat and is not directly delivered in a non-site
+			// room; deciding there must not swallow earlier unread by advancing
+			// its room cursor. Boss decisions keep advancing the Boss cursor.
+			skipCursor := false
+			if actor.Role == shared.RoleCoS {
+				siteID, _, siteOK, serr := a.resolveSiteRoomID(ctx, q, actor.ID)
+				if serr != nil {
+					return serr
+				}
+				skipCursor = siteOK && siteID != roomID
+			}
+			if !skipCursor {
+				if err := q.CursorSet(ctx, actor.ID, rooms.RoomScope(roomID), msg.Seq, now); err != nil {
+					return err
+				}
 			}
 			// Sender-site rules run while the room is still open; acceptance close
 			// then restores boss/leader to the leader room in the same transaction.
