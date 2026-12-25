@@ -60,6 +60,82 @@ func t3aCoSCursor(t *testing.T, e *m7Env, agentID, roomID string) int64 {
 	return cursor
 }
 
+// t3aSeedThreadUnread inserts a thread whose root is read by agentID while its
+// reply remains unread. Direct inserts avoid delivery/audit side effects so
+// overlap tests can assert rejection effects precisely.
+func t3aSeedThreadUnread(t *testing.T, e *m7Env, agentID, roomID string) (root, reply shared.Message) {
+	t.Helper()
+	latest, err := e.store.LatestSeq(e.ctx, roomID, "")
+	if err != nil {
+		t.Fatalf("latest seq for %s: %v", roomID, err)
+	}
+	root = t3cInsertMessage(t, e, roomID, latest+1, "", shared.BossMemberID, shared.AuthorBoss, "thread root (read)", nil)
+	t3cAssertSeqs(t, "read thread root", roomReadSeqs(t, e, agentID, map[string]any{"roomId": roomID, "threadRootId": root.ID}), []int64{root.Seq})
+	reply = t3cInsertMessage(t, e, roomID, latest+2, root.ID, shared.BossMemberID, shared.AuthorBoss, "thread reply (unread)", nil)
+	return root, reply
+}
+
+// t3aCallOffSiteCoSOverlapThenRetry sends an off-site CoS batch that must hit
+// the overlap gate: NOT_CAUGHT_UP with details for wantSeqs, no message/site/
+// recall/audit/event side effects, and no room:<id> cursor advance on either
+// the rejection or the successful retry. It returns the retry tool output.
+func t3aCallOffSiteCoSOverlapThenRetry(t *testing.T, e *m7Env, agentID, roomID string, args map[string]any, wantSeqs []int64) map[string]any {
+	t.Helper()
+	cursorBefore := t3aCoSCursor(t, e, agentID, roomID)
+	latestBefore, err := e.store.LatestSeq(e.ctx, roomID, "")
+	if err != nil {
+		t.Fatalf("latest before off-site CoS send: %v", err)
+	}
+	auditBefore := t4AuditCount(t, e, "room.say", roomID)
+	busBefore := e.app.Bus().LastID()
+	siteBefore := e.siteRow(agentID)
+
+	out, terr := e.callTool(agentID, "room_say", args)
+	if out != nil || terr == nil || terr.Code != shared.CodeNotCaughtUp {
+		t.Fatalf("off-site CoS room_say = (%v, %v), want NOT_CAUGHT_UP", out, terr)
+	}
+	t3cAssertSeqs(t, "off-site CoS overlap details", t4DetailSeqs(t, t4DetailMessages(t, terr)), wantSeqs)
+	t4AssertNoRoomSideEffects(t, e, roomID, agentID, siteBefore, busBefore, latestBefore, auditBefore)
+	if got := t3aCoSCursor(t, e, agentID, roomID); got != cursorBefore {
+		t.Fatalf("room cursor after rejected off-site CoS send = %d, want %d", got, cursorBefore)
+	}
+
+	out, terr = e.callTool(agentID, "room_say", args)
+	if terr != nil {
+		t.Fatalf("off-site CoS room_say retry: %v", terr)
+	}
+	if got := t3aCoSCursor(t, e, agentID, roomID); got != cursorBefore {
+		t.Fatalf("room cursor after successful off-site CoS retry = %d, want %d (must not swallow unread)", got, cursorBefore)
+	}
+	return out
+}
+
+// t3aAssertThreadUnreadPreserved verifies the unified unread views and default
+// room_read still expose exactly reply after an off-site CoS overlap flow.
+func t3aAssertThreadUnreadPreserved(t *testing.T, e *m7Env, agentID, roomID string, reply shared.Message) {
+	t.Helper()
+	if got := e.app.unreadCountForAgent(e.ctx, e.store, agentID, roomID); got != 1 {
+		t.Fatalf("unread after off-site CoS overlap flow = %d, want 1 (thread reply preserved)", got)
+	}
+	room, found, rerr := e.store.GetRoom(e.ctx, roomID)
+	if rerr != nil || !found {
+		t.Fatalf("get room for unread check: found=%v err=%v", found, rerr)
+	}
+	agent, found, aerr := e.store.GetAgent(e.ctx, agentID)
+	if aerr != nil || !found {
+		t.Fatalf("get agent for unread check: found=%v err=%v", found, aerr)
+	}
+	if unread, err := e.app.hasUnreadVisibleAfter(e.ctx, e.store, room, agent, 0); err != nil || !unread {
+		t.Fatalf("hasUnreadVisibleAfter after off-site CoS overlap flow = %v err=%v, want true", unread, err)
+	}
+	visible, err := e.app.visibleUnreadMessagesForAgent(e.ctx, e.store, room, agent)
+	if err != nil || len(visible) != 1 || visible[0].ID != reply.ID || visible[0].Seq != reply.Seq {
+		t.Fatalf("visible unread after off-site CoS overlap flow = %v err=%v, want only thread reply seq %d", visible, err, reply.Seq)
+	}
+	seqs := roomReadSeqs(t, e, agentID, map[string]any{"roomId": roomID})
+	t3cAssertSeqs(t, "default room_read preserved thread unread", seqs, []int64{reply.Seq})
+}
+
 // t3aAssertOffSiteCoSSendKeepsUnread verifies an off-site CoS room_say did not
 // advance its cursor in that room: default room_read still returns the prior
 // unread message, then advances the room cursor to the max returned seq and
@@ -216,18 +292,27 @@ func TestT3aCoSSiteFixedAcrossBossMeetingAcceptanceAndRooms(t *testing.T) {
 	assertFixed("after boss leader-room send")
 	t3aAssertNoSiteEventsFor(t, "boss leader-room send", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
 
-	// CoS room_say in a Leader room keeps CoS Chat fixed (even with unread in
-	// the room because CoS is no longer directly delivered there).
+	// CoS room_say in a Leader room keeps CoS Chat fixed and hits the overlap
+	// gate: first rejected with details (main cursor advanced), another
+	// thread's unread preserved, then the same batch succeeds without advancing
+	// room:<roomA>.
+	threadRoot, threadReply := t3aSeedThreadUnread(t, e, secID, roomA)
 	before = e.app.Bus().LastID()
-	cursorBeforeSend := t3aCoSCursor(t, e, secID, roomA)
-	if _, terr := e.callTool(secID, "room_say", map[string]any{
-		"roomId":   roomA,
+	t3aCallOffSiteCoSOverlapThenRetry(t, e, secID, roomA, map[string]any{
+		"roomId": roomA, "clientRequestId": "t3a-cos-leader-room",
 		"messages": []map[string]any{{"kind": "text", "content": []any{"cos to leader A"}}},
-	}); terr != nil {
-		t.Fatalf("cos room_say in leader room: %v", terr)
-	}
+	}, []int64{bossRecall.Seq})
 	assertFixed("after cos room_say leader room")
-	t3aAssertOffSiteCoSSendKeepsUnread(t, e, secID, roomA, bossRecall.Seq, cursorBeforeSend)
+	if cur := t3cCursor(t, e, secID, rooms.MainScope(roomA)); cur != bossRecall.Seq {
+		t.Fatalf("cos main cursor after overlap rejection = %d, want %d", cur, bossRecall.Seq)
+	}
+	if cur := t3cCursor(t, e, secID, rooms.ThreadScope(threadRoot.ID)); cur != threadRoot.Seq {
+		t.Fatalf("cos thread cursor after overlap flow = %d, want %d", cur, threadRoot.Seq)
+	}
+	if cur := t3aCoSCursor(t, e, secID, roomA); cur != 0 {
+		t.Fatalf("cos room cursor after overlap flow = %d, want 0", cur)
+	}
+	t3aAssertThreadUnreadPreserved(t, e, secID, roomA, threadReply)
 	t3aAssertNoSiteEventsFor(t, "cos room_say leader room", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
 
 	// CoS in a team (office) room: office membership stays T6 scope (CoS is not
@@ -240,16 +325,23 @@ func TestT3aCoSSiteFixedAcrossBossMeetingAcceptanceAndRooms(t *testing.T) {
 		t.Fatalf("seed cos office membership fixture: %v", aerr)
 	}
 	priorTeam := sayInOffice(t, e, niumaA, officeA, "", nil, "team prior")
+	threadRoot, threadReply = t3aSeedThreadUnread(t, e, secID, officeA)
 	before = e.app.Bus().LastID()
-	cursorBeforeSend = t3aCoSCursor(t, e, secID, officeA)
-	if _, terr := e.callTool(secID, "room_say", map[string]any{
-		"roomId":   officeA,
+	t3aCallOffSiteCoSOverlapThenRetry(t, e, secID, officeA, map[string]any{
+		"roomId": officeA, "clientRequestId": "t3a-cos-team-room",
 		"messages": []map[string]any{{"kind": "text", "content": []any{"cos to team room"}}},
-	}); terr != nil {
-		t.Fatalf("cos room_say in team room: %v", terr)
-	}
+	}, []int64{messageSeq(t, priorTeam)})
 	assertFixed("after cos room_say team room")
-	t3aAssertOffSiteCoSSendKeepsUnread(t, e, secID, officeA, messageSeq(t, priorTeam), cursorBeforeSend)
+	if cur := t3cCursor(t, e, secID, rooms.MainScope(officeA)); cur != messageSeq(t, priorTeam) {
+		t.Fatalf("cos main cursor in team room after overlap rejection = %d, want %d", cur, messageSeq(t, priorTeam))
+	}
+	if cur := t3cCursor(t, e, secID, rooms.ThreadScope(threadRoot.ID)); cur != threadRoot.Seq {
+		t.Fatalf("cos thread cursor in team room after overlap flow = %d, want %d", cur, threadRoot.Seq)
+	}
+	if cur := t3aCoSCursor(t, e, secID, officeA); cur != 0 {
+		t.Fatalf("cos room cursor in team room after overlap flow = %d, want 0", cur)
+	}
+	t3aAssertThreadUnreadPreserved(t, e, secID, officeA, threadReply)
 	t3aAssertNoSiteEventsFor(t, "cos room_say team room", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
 
 	// CoS room_enter is a fixed-site no-op returning CoS Chat.
@@ -284,16 +376,23 @@ func TestT3aCoSSiteFixedAcrossBossMeetingAcceptanceAndRooms(t *testing.T) {
 	t3aAssertNoSiteEventsFor(t, "meeting enter", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
 
 	meetingPrior := e.bossSend(meetingRoom, "meeting prior")
+	threadRoot, threadReply = t3aSeedThreadUnread(t, e, secID, meetingRoom)
 	before = e.app.Bus().LastID()
-	cursorBeforeSend = t3aCoSCursor(t, e, secID, meetingRoom)
-	if _, terr := e.callTool(secID, "room_say", map[string]any{
-		"roomId":   meetingRoom,
+	t3aCallOffSiteCoSOverlapThenRetry(t, e, secID, meetingRoom, map[string]any{
+		"roomId": meetingRoom, "clientRequestId": "t3a-cos-meeting-room",
 		"messages": []map[string]any{{"kind": "text", "content": []any{"cos in meeting"}}},
-	}); terr != nil {
-		t.Fatalf("cos room_say in meeting: %v", terr)
-	}
+	}, []int64{meetingPrior.Seq})
 	assertFixed("after cos room_say meeting")
-	t3aAssertOffSiteCoSSendKeepsUnread(t, e, secID, meetingRoom, meetingPrior.Seq, cursorBeforeSend)
+	if cur := t3cCursor(t, e, secID, rooms.MainScope(meetingRoom)); cur != meetingPrior.Seq {
+		t.Fatalf("cos main cursor in meeting room after overlap rejection = %d, want %d", cur, meetingPrior.Seq)
+	}
+	if cur := t3cCursor(t, e, secID, rooms.ThreadScope(threadRoot.ID)); cur != threadRoot.Seq {
+		t.Fatalf("cos thread cursor in meeting room after overlap flow = %d, want %d", cur, threadRoot.Seq)
+	}
+	if cur := t3aCoSCursor(t, e, secID, meetingRoom); cur != 0 {
+		t.Fatalf("cos room cursor in meeting room after overlap flow = %d, want 0", cur)
+	}
+	t3aAssertThreadUnreadPreserved(t, e, secID, meetingRoom, threadReply)
 	t3aAssertNoSiteEventsFor(t, "cos room_say meeting", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
 
 	before = e.app.Bus().LastID()
@@ -339,6 +438,154 @@ func TestT3aCoSSiteFixedAcrossBossMeetingAcceptanceAndRooms(t *testing.T) {
 	e.bossDecide(accRoom, cardID, shared.DecisionApproved)
 	assertFixed("after acceptance decision")
 	t3aAssertNoSiteEventsFor(t, "acceptance open/close", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
+}
+
+func TestT3aCoSLeaderRoomOverlapReplyToAndInterrupt(t *testing.T) {
+	t.Run("reply_to thread scope marks only thread and keeps other unread", func(t *testing.T) {
+		e := newM7Env(t)
+		leader, room := e.createLeader("Leader")
+		secID, bossRoom := e.seedCoS()
+
+		mainUnread := t3cInsertMessage(t, e, room, 1, "", shared.BossMemberID, shared.AuthorBoss, "main unread stays", nil)
+		rootA, replyA := t3aSeedThreadUnread(t, e, secID, room)
+		rootB, replyB := t3aSeedThreadUnread(t, e, secID, room)
+
+		args := map[string]any{
+			"roomId": room, "reply_to": rootA.ID, "clientRequestId": "t3a-cos-reply-to-overlap",
+			"messages": []map[string]any{
+				{"kind": "text", "content": []any{"thread reply one"}},
+				{"kind": "text", "content": []any{"thread reply two"}},
+			},
+		}
+		before := e.app.Bus().LastID()
+		out := t3aCallOffSiteCoSOverlapThenRetry(t, e, secID, room, args, []int64{replyA.Seq})
+		if got := e.siteRow(secID); got != bossRoom {
+			t.Fatalf("cos site after reply_to overlap = %s, want CoS Chat %s", got, bossRoom)
+		}
+		if got := e.siteRow(leader); got != room {
+			t.Fatalf("leader site after reply_to overlap = %s, want %s", got, room)
+		}
+		if cur := t3cCursor(t, e, secID, rooms.MainScope(room)); cur != 0 {
+			t.Fatalf("cos main cursor after reply_to overlap = %d, want 0", cur)
+		}
+		if cur := t3cCursor(t, e, secID, rooms.ThreadScope(rootA.ID)); cur != replyA.Seq {
+			t.Fatalf("cos thread A cursor after reply_to overlap = %d, want %d", cur, replyA.Seq)
+		}
+		if cur := t3cCursor(t, e, secID, rooms.ThreadScope(rootB.ID)); cur != rootB.Seq {
+			t.Fatalf("cos thread B cursor after reply_to overlap = %d, want %d (unread preserved)", cur, rootB.Seq)
+		}
+		if cur := t3aCoSCursor(t, e, secID, room); cur != 0 {
+			t.Fatalf("cos room cursor after reply_to overlap = %d, want 0", cur)
+		}
+		sent := officeSentMessages(t, out)
+		if len(sent) != 2 {
+			t.Fatalf("reply_to retry messages = %d, want 2", len(sent))
+		}
+		for i, m := range sent {
+			if m["threadRootId"] != rootA.ID {
+				t.Fatalf("reply_to retry message %d threadRootId = %v, want %s", i, m["threadRootId"], rootA.ID)
+			}
+		}
+		roomObj := mustGetRoom(t, e, room)
+		agent := mustGetAgent(t, e, secID)
+		visible, err := e.app.visibleUnreadMessagesForAgent(e.ctx, e.store, roomObj, agent)
+		if err != nil || len(visible) != 2 || visible[0].ID != mainUnread.ID || visible[1].ID != replyB.ID {
+			t.Fatalf("visible unread after reply_to overlap = %v err=%v, want main %s then thread B reply %s", visible, err, mainUnread.ID, replyB.ID)
+		}
+		t3aAssertNoSiteEventsFor(t, "cos reply_to overlap", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
+		readSeqs := roomReadSeqs(t, e, secID, map[string]any{"roomId": room})
+		t3cAssertSeqs(t, "room_read after reply_to overlap", readSeqs, []int64{mainUnread.Seq, replyB.Seq})
+	})
+
+	t.Run("interrupt main scope rejects without recall then retries", func(t *testing.T) {
+		e, leader, leaderRoom, office, _ := newOfficeWithNiuma(t, "阿牛")
+		cosID, bossRoom := e.seedCoS()
+		if err := e.store.SetSite(e.ctx, leader, office, nowString()); err != nil {
+			t.Fatalf("move leader to office before CoS interrupt: %v", err)
+		}
+		unread := t3cInsertMessage(t, e, leaderRoom, 1, "", shared.BossMemberID, shared.AuthorBoss, "new instruction", nil)
+		args := map[string]any{
+			"roomId": leaderRoom, "interrupt": true,
+			"clientRequestId": "t3a-cos-interrupt-overlap",
+			"messages": []map[string]any{
+				{"kind": "text", "content": []any{"stop and change"}},
+				{"kind": "text", "content": []any{"new plan"}},
+			},
+		}
+		cursorBefore := t3aCoSCursor(t, e, cosID, leaderRoom)
+		latestBefore, err := e.store.LatestSeq(e.ctx, leaderRoom, "")
+		if err != nil {
+			t.Fatalf("latest before interrupt overlap: %v", err)
+		}
+		auditBefore := t4AuditCount(t, e, "room.say", leaderRoom)
+		busBefore := e.app.Bus().LastID()
+		cosSiteBefore := e.siteRow(cosID)
+
+		out, terr := e.callTool(cosID, "room_say", args)
+		if out != nil || terr == nil || terr.Code != shared.CodeNotCaughtUp {
+			t.Fatalf("interrupt room_say = (%v, %v), want NOT_CAUGHT_UP", out, terr)
+		}
+		t3cAssertSeqs(t, "interrupt overlap details", t4DetailSeqs(t, t4DetailMessages(t, terr)), []int64{unread.Seq})
+		t4AssertNoRoomSideEffects(t, e, leaderRoom, cosID, cosSiteBefore, busBefore, latestBefore, auditBefore)
+		if got := e.siteRow(leader); got != office {
+			t.Fatalf("rejected CoS interrupt recalled leader to %s, want %s", got, office)
+		}
+		if got := e.siteRow(cosID); got != bossRoom {
+			t.Fatalf("cos site after rejected interrupt = %s, want CoS Chat %s", got, bossRoom)
+		}
+		if got := t3cCursor(t, e, cosID, rooms.MainScope(leaderRoom)); got != unread.Seq {
+			t.Fatalf("cos main cursor after interrupt rejection = %d, want %d", got, unread.Seq)
+		}
+		if got := t3aCoSCursor(t, e, cosID, leaderRoom); got != cursorBefore {
+			t.Fatalf("cos room cursor after interrupt rejection = %d, want %d", got, cursorBefore)
+		}
+
+		out, terr = e.callTool(cosID, "room_say", args)
+		if terr != nil {
+			t.Fatalf("CoS interrupt retry: %v", terr)
+		}
+		msgs := officeSentMessages(t, out)
+		if len(msgs) != 2 {
+			t.Fatalf("CoS interrupt retry messages = %d, want 2", len(msgs))
+		}
+		for i, m := range msgs {
+			if !t7InterruptData(t, e, m) {
+				t.Fatalf("CoS interrupt retry message %d data = %v, want interrupt true", i, m["data"])
+			}
+		}
+		if got := e.siteRoom(leader); got != leaderRoom {
+			t.Fatalf("leader site after CoS interrupt retry = %s, want recall %s", got, leaderRoom)
+		}
+		if got := e.siteRow(cosID); got != bossRoom {
+			t.Fatalf("cos site after interrupt retry = %s, want CoS Chat %s", got, bossRoom)
+		}
+		if got := t3aCoSCursor(t, e, cosID, leaderRoom); got != cursorBefore {
+			t.Fatalf("cos room cursor after interrupt retry = %d, want %d", got, cursorBefore)
+		}
+		if got := t3cCursor(t, e, cosID, rooms.MainScope(leaderRoom)); got != unread.Seq {
+			t.Fatalf("cos main cursor after interrupt retry = %d, want %d", got, unread.Seq)
+		}
+		if got := t4AuditCount(t, e, "room.say", leaderRoom); got != auditBefore+1 {
+			t.Fatalf("room.say audit after interrupt retry = %d, want %d", got, auditBefore+1)
+		}
+		latestAfter, err := e.store.LatestSeq(e.ctx, leaderRoom, "")
+		if err != nil || latestAfter != unread.Seq+2 {
+			t.Fatalf("latest seq after interrupt retry = %d err=%v, want %d", latestAfter, err, unread.Seq+2)
+		}
+		found := false
+		for _, raw := range e.eventTypesSince(busBefore)["site.changed"] {
+			var p map[string]any
+			if jerr := json.Unmarshal(raw, &p); jerr != nil {
+				t.Fatalf("decode site.changed: %v", jerr)
+			}
+			if p["agentId"] == leader && p["reason"] == SiteReasonForceRecall && p["currentRoomId"] == leaderRoom {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("successful CoS interrupt retry did not publish leader force_recall site.changed")
+		}
+	})
 }
 
 func TestT3aLeaderSiteMovesRoomEnterAndForceRecall(t *testing.T) {
@@ -410,30 +657,35 @@ func TestT3aLeaderSiteMovesRoomEnterAndForceRecall(t *testing.T) {
 		t.Fatalf("leader B room_enter office: %v", err)
 	}
 	before = e.app.Bus().LastID()
-	e.bossSend(meetingRoom, "B please rejoin", leaderB)
+	bossRejoin := e.bossSend(meetingRoom, "B please rejoin", leaderB)
 	if got := e.siteRow(leaderB); got != meetingRoom {
 		t.Fatalf("leader B site after boss mention = %s, want %s", got, meetingRoom)
 	}
 	t3aAssertHasSiteEvent(t, "boss mention recall", t3aSiteChangedEvents(t, e, before), leaderB, SiteReasonForceRecall, meetingRoom)
 
-	// CoS mention also force-recalls a Leader; CoS itself stays in CoS Chat.
+	// CoS mention also force-recalls a Leader, but first hits the overlap gate
+	// for the unread Boss message; the rejection must not recall or move sites.
 	if _, err := e.app.RoomEnter(e.ctx, leaderB, officeB); err != nil {
 		t.Fatalf("leader B leave meeting again: %v", err)
 	}
 	before = e.app.Bus().LastID()
-	if _, terr := e.callTool(secID, "room_say", map[string]any{
-		"roomId":   meetingRoom,
-		"mentions": []string{leaderB},
-		"messages": []map[string]any{{"kind": "text", "content": []any{"B please join"}}},
-	}); terr != nil {
-		t.Fatalf("cos mention room_say: %v", terr)
-	}
+	t3aCallOffSiteCoSOverlapThenRetry(t, e, secID, meetingRoom, map[string]any{
+		"roomId": meetingRoom, "mentions": []string{leaderB},
+		"clientRequestId": "t3a-cos-mention-leader",
+		"messages":        []map[string]any{{"kind": "text", "content": []any{"B please join"}}},
+	}, []int64{bossRejoin.Seq})
 	if got := e.siteRow(leaderB); got != meetingRoom {
 		t.Fatalf("leader B site after cos mention = %s, want %s", got, meetingRoom)
 	}
 	t3aAssertHasSiteEvent(t, "cos mention recall", t3aSiteChangedEvents(t, e, before), leaderB, SiteReasonForceRecall, meetingRoom)
 	if got := e.siteRow(secID); got != bossRoom {
 		t.Fatalf("cos site after mention recall = %s, want CoS Chat %s", got, bossRoom)
+	}
+	if cur := t3cCursor(t, e, secID, rooms.MainScope(meetingRoom)); cur != bossRejoin.Seq {
+		t.Fatalf("cos main cursor after mention overlap = %d, want %d", cur, bossRejoin.Seq)
+	}
+	if cur := t3aCoSCursor(t, e, secID, meetingRoom); cur != 0 {
+		t.Fatalf("cos room cursor after mention overlap = %d, want 0", cur)
 	}
 }
 
@@ -507,20 +759,18 @@ func TestT3aNiumaSiteFixedAndNotRecallable(t *testing.T) {
 	}
 
 	before = e.app.Bus().LastID()
-	e.bossSend(meetingRoom, "Niuma please join", niumaA)
+	bossNiuma := e.bossSend(meetingRoom, "Niuma please join", niumaA)
 	if got := e.siteRow(niumaA); got != office {
 		t.Fatalf("niuma site after boss mention = %s, want office %s", got, office)
 	}
 	t3aAssertNoSiteEventsFor(t, "boss mention niuma", t3aSiteChangedEvents(t, e, before), niumaA)
 
 	before = e.app.Bus().LastID()
-	if _, terr := e.callTool(secID, "room_say", map[string]any{
-		"roomId":   meetingRoom,
-		"mentions": []string{niumaA},
-		"messages": []map[string]any{{"kind": "text", "content": []any{"Niuma please join"}}},
-	}); terr != nil {
-		t.Fatalf("cos mention niuma room_say: %v", terr)
-	}
+	t3aCallOffSiteCoSOverlapThenRetry(t, e, secID, meetingRoom, map[string]any{
+		"roomId": meetingRoom, "mentions": []string{niumaA},
+		"clientRequestId": "t3a-cos-mention-niuma",
+		"messages":        []map[string]any{{"kind": "text", "content": []any{"Niuma please join"}}},
+	}, []int64{bossNiuma.Seq})
 	if got := e.siteRow(niumaA); got != office {
 		t.Fatalf("niuma site after cos mention = %s, want office %s", got, office)
 	}
@@ -528,6 +778,12 @@ func TestT3aNiumaSiteFixedAndNotRecallable(t *testing.T) {
 		t.Fatalf("cos site after mentioning niuma = %s, want CoS Chat %s", got, bossRoom)
 	}
 	t3aAssertNoSiteEventsFor(t, "cos mention niuma", t3aSiteChangedEvents(t, e, before), niumaA, secID)
+	if cur := t3cCursor(t, e, secID, rooms.MainScope(meetingRoom)); cur != bossNiuma.Seq {
+		t.Fatalf("cos main cursor after mention niuma overlap = %d, want %d", cur, bossNiuma.Seq)
+	}
+	if cur := t3aCoSCursor(t, e, secID, meetingRoom); cur != 0 {
+		t.Fatalf("cos room cursor after mention niuma overlap = %d, want 0", cur)
+	}
 
 	// Closing the meeting also leaves Niuma fixed in its office.
 	before = e.app.Bus().LastID()

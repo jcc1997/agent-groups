@@ -580,45 +580,44 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	// new messages are returned in NOT_CAUGHT_UP details and marked read in
 	// their scoped cursor so the sender can decide and call room_say again
 	// without a separate room_read. Reading/backlog never changes site; the
-	// send itself updates the site below. CoS is fixed to CoS Chat and is not
-	// directly delivered in other rooms, so those rooms never advance its
-	// cursor; speaking there is allowed (its room unread is the notice path).
-	skipCaughtUp := false
+	// send itself updates the site below. The gate applies to CoS in non-site
+	// rooms too, but a successful off-site CoS send does not advance room:<id>
+	// (CoS is not directly delivered there; advancing it would swallow earlier
+	// unread outside the targeted scope).
+	skipRoomCursorAdvance := false
 	if agent.Role == shared.RoleCoS {
 		if siteID, _, siteOK, serr := a.resolveSiteRoomID(ctx, a.store, agent.ID); serr == nil && siteOK && siteID != room.ID {
-			skipCaughtUp = true
+			skipRoomCursorAdvance = true
 		}
 	}
-	if !skipCaughtUp {
-		// A dead-letter resolves a message without delivering it: cursor stays put,
-		// so "caught up" is max(cursor, resolved watermark). See delivery_resolved.go.
-		resolved, err := a.store.CursorGet(ctx, agentID, resolvedScope(room.ID))
-		if err != nil {
-			return nil, internal(err)
+	// A dead-letter resolves a message without delivering it: cursor stays put,
+	// so "caught up" is max(cursor, resolved watermark). See delivery_resolved.go.
+	resolved, err := a.store.CursorGet(ctx, agentID, resolvedScope(room.ID))
+	if err != nil {
+		return nil, internal(err)
+	}
+	targets, terr := a.sayBatchTargets(ctx, a.store, room.ID, batch)
+	if terr != nil {
+		if e, ok := shared.AsError(terr); ok {
+			return nil, e
 		}
-		targets, terr := a.sayBatchTargets(ctx, a.store, room.ID, batch)
-		if terr != nil {
-			if e, ok := shared.AsError(terr); ok {
-				return nil, e
-			}
-			return nil, internal(terr)
+		return nil, internal(terr)
+	}
+	blockers, mainMaxSeq, threadMaxSeq, berr := a.collectSayBlockers(ctx, a.store, room, agent, targets, resolved)
+	if berr != nil {
+		if e, ok := shared.AsError(berr); ok {
+			return nil, e
 		}
-		blockers, mainMaxSeq, threadMaxSeq, berr := a.collectSayBlockers(ctx, a.store, room, agent, targets, resolved)
-		if berr != nil {
-			if e, ok := shared.AsError(berr); ok {
-				return nil, e
-			}
-			return nil, internal(berr)
+		return nil, internal(berr)
+	}
+	if len(blockers) > 0 && !a.isInflight(agentID, room.ID) {
+		// The whole batch is rejected (no inserts/site/recall/audit/notice),
+		// but the blocking new messages become read for this sender in their
+		// scoped cursors only; clientRequestId is not consumed.
+		if merr := a.markSayBlockersRead(ctx, agentID, room.ID, mainMaxSeq, threadMaxSeq); merr != nil {
+			return nil, internal(merr)
 		}
-		if len(blockers) > 0 && !a.isInflight(agentID, room.ID) {
-			// The whole batch is rejected (no inserts/site/recall/audit/notice),
-			// but the blocking new messages become read for this sender in their
-			// scoped cursors only; clientRequestId is not consumed.
-			if merr := a.markSayBlockersRead(ctx, agentID, room.ID, mainMaxSeq, threadMaxSeq); merr != nil {
-				return nil, internal(merr)
-			}
-			return nil, a.sayNotCaughtUpError(ctx, blockers)
-		}
+		return nil, a.sayNotCaughtUpError(ctx, blockers)
 	}
 
 	// Mentions are agentIds; non-members are ordinary text (never pulled into
@@ -703,10 +702,11 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		}
 		if len(createdMsgs) > 0 {
 			last := createdMsgs[len(createdMsgs)-1]
-			// Only a delivered/caught-up sender advances its read cursor. CoS
-			// speaking in a non-site room skips that gate and is not delivered
-			// there; advancing to its own seq would swallow earlier unread.
-			if !skipCaughtUp {
+			// A successful off-site CoS send does not advance room:<id> (CoS
+			// is not directly delivered there); advancing would swallow
+			// earlier unread outside the targeted scope. Scoped gate cursors
+			// still apply. On-site sends and other roles advance the cursor.
+			if !skipRoomCursorAdvance {
 				if err := q.CursorSet(ctx, agentID, rooms.RoomScope(room.ID), last.Seq, now); err != nil {
 					return err
 				}
