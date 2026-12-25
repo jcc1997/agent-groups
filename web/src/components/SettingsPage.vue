@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { getAutoGitStatus } from '../api/autogit'
 import { accessUrl, authToken, maskedToken } from '../api/auth'
 import { errorMessage } from '../api/client'
 import type { AutoGitStatus } from '../api/types'
+import { useUnsavedChanges } from '../composables/useUnsavedChanges'
 import {
   KNOWLEDGE_DIRS,
   SETTINGS_SECTIONS,
@@ -318,6 +319,22 @@ watch(
 )
 
 const settingsDirty = computed(() => !sameSettingsDraft(pendingSettingsDraft(), savedSettingsDraft()))
+
+// Child sections report their own unsaved drafts (CoS persona/skills, node
+// rename) so the whole page shares one leave guard.
+const sectionDirty = reactive<Record<string, boolean>>({})
+function setSectionDirty(key: string, dirty: boolean): void {
+  sectionDirty[key] = dirty
+}
+const pageDirty = computed(
+  () => settingsDirty.value || Object.values(sectionDirty).some(Boolean),
+)
+// Section anchors only change `/settings/:section`; they keep the same page
+// and draft, so only real page changes need the leave confirmation.
+useUnsavedChanges(pageDirty, {
+  shouldConfirm: (to, from) => to.name !== from.name,
+})
+
 const saveMessage = ref('')
 const saveError = ref('')
 
@@ -449,7 +466,10 @@ onBeforeUnmount(() => {
         <section id="set-cos" class="set-section" data-testid="settings-section-cos">
           <SectionHeader num="02" title="CoS" />
           <div class="set-body">
-            <CoSSection :on-navigate="props.onNavigate" />
+            <CoSSection
+              :on-navigate="props.onNavigate"
+              :on-dirty-change="(value) => setSectionDirty('cos', value)"
+            />
           </div>
         </section>
 
@@ -465,7 +485,7 @@ onBeforeUnmount(() => {
         <section id="set-nodes" class="set-section" data-testid="settings-section-nodes">
           <SectionHeader num="04" title="执行节点" />
           <div class="set-body">
-            <NodesSection />
+            <NodesSection :on-dirty-change="(value) => setSectionDirty('nodes', value)" />
           </div>
         </section>
 
