@@ -123,7 +123,7 @@ describe('working store: reload reconciliation from the hub projection', () => {
     expect(store.byAgent).toEqual({})
   })
 
-  it('reconciles the secretary separately and keeps its entry across agents reload', () => {
+  it('reconciles the cos separately and keeps its entry across agents reload', () => {
     const store = useWorkingStore()
     store.reconcileAgents(
       [
@@ -131,23 +131,23 @@ describe('working store: reload reconciliation from the hub projection', () => {
       ],
       Date.now() - 1000,
     )
-    // Secretary is not in GET /agents: reconcileSecretary adds it for meetings.
-    store.reconcileSecretary(
-      { id: 'secretary', name: 'Old Humpy', role: 'secretary', status: 'busy', currentRoomId: 'meeting-1', working: true, workingRoomId: 'meeting-1' },
+    // CoS is not in GET /agents: reconcileCoS adds it for meetings.
+    store.reconcileCoS(
+      { id: 'cos', name: 'Old Humpy', role: 'cos', status: 'busy', currentRoomId: 'meeting-1', working: true, workingRoomId: 'meeting-1' },
       Date.now() - 1000,
     )
-    expect(store.agentsInRoom('meeting-1').map((agent) => agent.agentId).sort()).toEqual(['leader-1', 'secretary'])
-    // A later agents refresh must not drop the secretary's indicator.
+    expect(store.agentsInRoom('meeting-1').map((agent) => agent.agentId).sort()).toEqual(['cos', 'leader-1'])
+    // A later agents refresh must not drop the cos's indicator.
     store.reconcileAgents(
       [
         { id: 'leader-1', name: 'Leader One', role: 'leader', status: 'busy', currentRoomId: 'meeting-1', working: true },
       ],
       Date.now() - 1000,
     )
-    expect(store.agentsInRoom('meeting-1').map((agent) => agent.agentId).sort()).toEqual(['leader-1', 'secretary'])
-    // Idle secretary removes only its indicator.
-    store.reconcileSecretary(
-      { id: 'secretary', name: 'Old Humpy', role: 'secretary', status: 'idle', currentRoomId: 'meeting-1', working: false },
+    expect(store.agentsInRoom('meeting-1').map((agent) => agent.agentId).sort()).toEqual(['cos', 'leader-1'])
+    // Idle cos removes only its indicator.
+    store.reconcileCoS(
+      { id: 'cos', name: 'Old Humpy', role: 'cos', status: 'idle', currentRoomId: 'meeting-1', working: false },
       Date.now() - 1000,
     )
     expect(store.agentsInRoom('meeting-1').map((agent) => agent.agentId)).toEqual(['leader-1'])

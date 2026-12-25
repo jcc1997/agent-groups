@@ -1,43 +1,43 @@
 <script setup lang="ts">
 import {
-  REQUIREMENT_FILTER_OPTIONS,
-  type RequirementFilter,
+  ISSUE_FILTER_OPTIONS,
+  type IssueFilter,
 } from '../../lib/projectFilter'
 
 const props = defineProps<{
-  modelValue: RequirementFilter
+  modelValue: IssueFilter
   /** Fill the parent width (compact 4-column control in the desktop rail). */
   fill?: boolean
 }>()
 const emit = defineEmits<{
-  (event: 'update:modelValue', value: RequirementFilter): void
+  (event: 'update:modelValue', value: IssueFilter): void
 }>()
 </script>
 
 <template>
   <div
-    class="requirement-filter"
-    :class="{ 'requirement-filter--fill': props.fill }"
+    class="issue-filter"
+    :class="{ 'issue-filter--fill': props.fill }"
     role="group"
-    aria-label="按状态筛选需求"
-    data-testid="requirement-filter"
+    aria-label="按状态筛选 issue"
+    data-testid="issue-filter"
   >
     <button
-      v-for="option in REQUIREMENT_FILTER_OPTIONS"
+      v-for="option in ISSUE_FILTER_OPTIONS"
       :key="option.value"
       type="button"
-      class="requirement-filter-btn"
+      class="issue-filter-btn"
       :class="{ active: props.modelValue === option.value }"
       :aria-pressed="props.modelValue === option.value"
       :data-filter="option.value"
-      :data-testid="`requirement-filter-${option.value}`"
+      :data-testid="`issue-filter-${option.value}`"
       @click="emit('update:modelValue', option.value)"
     >{{ option.label }}</button>
   </div>
 </template>
 
 <style scoped>
-.requirement-filter {
+.issue-filter {
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -48,12 +48,12 @@ const emit = defineEmits<{
   border-radius: 6px;
   background: var(--sheet-2);
 }
-.requirement-filter--fill {
+.issue-filter--fill {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   width: 100%;
 }
-.requirement-filter-btn {
+.issue-filter-btn {
   min-width: 0;
   border: 0;
   border-radius: 4px;
@@ -66,19 +66,19 @@ const emit = defineEmits<{
   line-height: 1.5;
   white-space: nowrap;
 }
-.requirement-filter--fill .requirement-filter-btn {
+.issue-filter--fill .issue-filter-btn {
   padding: 3px 2px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.requirement-filter-btn:hover {
+.issue-filter-btn:hover {
   color: var(--ink);
 }
-.requirement-filter-btn:focus-visible {
+.issue-filter-btn:focus-visible {
   outline: 2px solid var(--copper);
   outline-offset: -1px;
 }
-.requirement-filter-btn.active {
+.issue-filter-btn.active {
   background: var(--sheet);
   color: var(--ink);
   font-weight: 600;

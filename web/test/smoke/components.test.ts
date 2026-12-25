@@ -167,7 +167,7 @@ describe('AcceptanceCard.vue (acceptance result note)', () => {
     id: 'msg_result',
     title: '验收：H5 结果卡',
     status: 'approved' as const,
-    requirementId: 'req_1',
+    issueId: 'iss_1',
     note: '验收通过，辛苦',
   }
 
@@ -194,12 +194,12 @@ describe('AcceptanceCard.vue (acceptance result note)', () => {
     expect(wrapper.find('[data-testid="acceptance-decision-note"]').exists()).toBe(false)
   })
 
-  it('lists every requirement of an n:1 acceptance card', () => {
+  it('lists every issue of an n:1 acceptance card', () => {
     const wrapper = mount(AcceptanceCard, {
-      props: { card: { ...resultCard, requirementIds: ['req_1', 'req_2'] } },
+      props: { card: { ...resultCard, issueIds: ['iss_1', 'iss_2'] } },
     })
-    const refs = wrapper.get('[data-testid="acceptance-requirement-ids"]').text()
-    expect(refs).toContain('req_1')
-    expect(refs).toContain('req_2')
+    const refs = wrapper.get('[data-testid="acceptance-issue-ids"]').text()
+    expect(refs).toContain('iss_1')
+    expect(refs).toContain('iss_2')
   })
 })

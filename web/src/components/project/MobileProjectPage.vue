@@ -2,9 +2,9 @@
 import { computed, watch } from 'vue'
 import { formatDateTime } from '../../lib/format'
 import { knowledgeFileName } from '../../lib/projectView'
-import { requirementFilterEmptyText } from '../../lib/projectFilter'
-import { requirementOwnerView } from '../../lib/requirementOwner'
-import { projectStatusLabel, requirementStatusLabel, requirementStatusTone } from '../../lib/status'
+import { issueFilterEmptyText } from '../../lib/projectFilter'
+import { issueOwnerView } from '../../lib/issueOwner'
+import { projectStatusLabel, issueStatusLabel, issueStatusTone } from '../../lib/status'
 import type { PageProps } from '../../types'
 import BoardContent from '../room/BoardContent.vue'
 import CreateProjectDialog from '../projects/CreateProjectDialog.vue'
@@ -17,13 +17,13 @@ import IconButton from '../ui/IconButton.vue'
 import PageHeader from '../ui/PageHeader.vue'
 import KnowledgeFileView from './KnowledgeFileView.vue'
 import KnowledgeTree from './KnowledgeTree.vue'
-import RequirementDetail from './RequirementDetail.vue'
-import RequirementFilterBar from './RequirementFilterBar.vue'
+import IssueDetail from './IssueDetail.vue'
+import IssueFilterBar from './IssueFilterBar.vue'
 import { useProjectWorkspace } from './useProjectWorkspace'
 
 /**
  * Mobile projects stack (`/projects` list → `/projects/:id` overview →
- * requirement / knowledge file / settings pages) — F slice.
+ * issue / knowledge file / settings pages) — F slice.
  *
  * The shared mobile shell owns the detail context bar, so detail pages render
  * content only; `/projects` keeps the page header + create action. Real data,
@@ -35,7 +35,7 @@ const ws = useProjectWorkspace(props)
 const {
   routeName,
   projectId,
-  requirementId,
+  issueId,
   activeProjectId,
   knowledgeFileId,
   projects,
@@ -43,18 +43,18 @@ const {
   projectsError,
   project,
   projectDetail,
-  requirements,
-  requirementFilter,
-  filteredRequirements,
-  setRequirementFilter,
+  issues,
+  issueFilter,
+  filteredIssues,
+  setIssueFilter,
   projectLoading,
   projectError,
-  selectedRequirement,
-  requirementTasks,
-  requirementLoading,
-  requirementError,
-  requirementActionBusy,
-  requirementActionError,
+  selectedIssue,
+  issueTasks,
+  issueLoading,
+  issueError,
+  issueActionBusy,
+  issueActionError,
   boardView,
   boardPageId,
   boardBlockId,
@@ -73,23 +73,23 @@ const {
   loadProjects,
   prefetchProjects,
   openProject,
-  openRequirement,
+  openIssue,
   openProjects,
   openKnowledge,
   openLeader,
   openBoard,
-  backToRequirement,
+  backToIssue,
   backToProject,
   ownerOf,
-  refreshRequirement,
+  refreshIssue,
   retryProject,
-  cancelSelectedRequirement,
-  reopenSelectedRequirement,
+  cancelSelectedIssue,
+  reopenSelectedIssue,
   reloadKnowledge,
   reloadFile,
-  requirementsOf,
+  issuesOf,
   projectDetailLoaded,
-  requirementDetailOf,
+  issueDetailOf,
   openCreate,
   closeCreate,
   createProject,
@@ -97,7 +97,7 @@ const {
 
 const isProjectsRoot = computed(() => routeName.value === 'projects')
 const isOverviewRoute = computed(() => routeName.value === 'project')
-const isRequirementRoute = computed(() => routeName.value === 'project-requirement')
+const isIssueRoute = computed(() => routeName.value === 'project-issue')
 const isKnowledgeRoute = computed(() => routeName.value === 'project-knowledge')
 const isSettingsRoute = computed(() => routeName.value === 'project-settings')
 
@@ -108,10 +108,10 @@ const rootTestId = computed(() => {
 })
 
 const showListSkeleton = computed(() => projectsLoading.value && !projects.value.length)
-const requirementTasksLoading = computed(() => requirementLoading.value && !requirementDetailOf(requirementId.value))
-const requirementPageError = computed(() => [projectError.value, requirementError.value].filter(Boolean).join(' · '))
-const requirementEmptyText = computed(() =>
-  requirementFilterEmptyText(requirementFilter.value, requirements.value.length > 0),
+const issueTasksLoading = computed(() => issueLoading.value && !issueDetailOf(issueId.value))
+const issuePageError = computed(() => [projectError.value, issueError.value].filter(Boolean).join(' · '))
+const issueEmptyText = computed(() =>
+  issueFilterEmptyText(issueFilter.value, issues.value.length > 0),
 )
 const knowledgeBaseName = computed(() => knowledgeFileName(knowledgeFileId.value))
 
@@ -127,12 +127,12 @@ function retryProjects(): void {
   void loadProjects(true)
 }
 
-function requirementCount(pid: string): number {
-  return requirementsOf(pid).length
+function issueCount(pid: string): number {
+  return issuesOf(pid).length
 }
 
 function doneCount(pid: string): number {
-  return requirementsOf(pid).filter((item) => requirementStatusTone(item.status) === 'done').length
+  return issuesOf(pid).filter((item) => issueStatusTone(item.status) === 'done').length
 }
 
 function selectKnowledgeFile(path: string): void {
@@ -182,7 +182,7 @@ function selectKnowledgeFile(path: string): void {
         >
           <span class="mobile-project-card-head">
             <span class="mobile-project-card-name">{{ item.name }}</span>
-            <span v-if="projectDetailLoaded(item.id)" class="mobile-project-card-count">{{ requirementCount(item.id) }} 个需求</span>
+            <span v-if="projectDetailLoaded(item.id)" class="mobile-project-card-count">{{ issueCount(item.id) }} 个 issue</span>
           </span>
           <span class="mobile-project-card-foot">
             <span>{{ projectDetailLoaded(item.id) ? `${doneCount(item.id)} 个已完成` : '' }}</span>
@@ -211,64 +211,64 @@ function selectKnowledgeFile(path: string): void {
         <Button size="sm" :on-click="openProjects">返回项目列表</Button>
       </EmptyState>
       <template v-else-if="projectDetail && project">
-        <template v-if="requirements.length">
-          <div class="mobile-requirement-toolbar" data-testid="mobile-requirement-toolbar">
-            <RequirementFilterBar
-              :model-value="requirementFilter"
-              @update:model-value="setRequirementFilter"
+        <template v-if="issues.length">
+          <div class="mobile-issue-toolbar" data-testid="mobile-issue-toolbar">
+            <IssueFilterBar
+              :model-value="issueFilter"
+              @update:model-value="setIssueFilter"
             />
           </div>
-          <div v-if="filteredRequirements.length" class="requirement-grid" data-testid="requirement-grid">
+          <div v-if="filteredIssues.length" class="issue-grid" data-testid="issue-grid">
             <button
-              v-for="req in filteredRequirements"
+              v-for="req in filteredIssues"
               :key="req.id"
               type="button"
-              class="requirement-card"
-              data-testid="requirement-row"
-              :data-requirement-id="req.id"
+              class="issue-card"
+              data-testid="issue-row"
+              :data-issue-id="req.id"
               :title="req.title"
-              @click="openRequirement(req.id)"
+              @click="openIssue(req.id)"
             >
-              <span class="requirement-card-top">
-                <span class="requirement-title">{{ req.title }}</span>
-                <span class="requirement-status" :class="requirementStatusTone(req.status)">{{ requirementStatusLabel(req.status) }}</span>
+              <span class="issue-card-top">
+                <span class="issue-title">{{ req.title }}</span>
+                <span class="issue-status" :class="issueStatusTone(req.status)">{{ issueStatusLabel(req.status) }}</span>
               </span>
-              <span class="requirement-card-goal">{{ req.goal || '—' }}</span>
-              <span class="requirement-owner-meta">
+              <span class="issue-card-goal">{{ req.goal || '—' }}</span>
+              <span class="issue-owner-meta">
                 <span
                   class="owner-state-chip"
-                  :class="`owner-tone-${requirementOwnerView(req).statusTone}`"
-                  data-testid="requirement-owner-status"
-                >{{ requirementOwnerView(req).statusLabel }}</span>
+                  :class="`owner-tone-${issueOwnerView(req).statusTone}`"
+                  data-testid="issue-owner-status"
+                >{{ issueOwnerView(req).statusLabel }}</span>
                 <span
-                  v-if="requirementOwnerView(req).inFlight"
-                  class="requirement-inflight-chip"
-                  :class="{ protected: requirementOwnerView(req).protectedInFlight }"
-                  data-testid="requirement-inflight"
-                >{{ requirementOwnerView(req).inFlightLabel }}</span>
+                  v-if="issueOwnerView(req).inFlight"
+                  class="issue-inflight-chip"
+                  :class="{ protected: issueOwnerView(req).protectedInFlight }"
+                  data-testid="issue-inflight"
+                >{{ issueOwnerView(req).inFlightLabel }}</span>
               </span>
-              <span class="requirement-card-foot">
-                <span class="requirement-card-owner">
+              <span class="issue-card-foot">
+                <span class="issue-card-owner">
                   <Avatar v-if="ownerOf(req)" :name="ownerOf(req)!.name" :seed="ownerOf(req)!.id" size="sm" />
-                  {{ requirementOwnerView(req).ownerLabel }}
+                  {{ issueOwnerView(req).ownerLabel }}
                 </span>
                 <span>查看详情 <Icon name="chevron-right" :size="13" /></span>
               </span>
             </button>
           </div>
-          <div v-else class="doc-section requirement-filter-empty" data-testid="requirements-filter-empty">
-            <div class="doc-text muted">{{ requirementEmptyText }}</div>
+          <div v-else class="doc-section issue-filter-empty" data-testid="issues-filter-empty">
+            <div class="doc-text muted">{{ issueEmptyText }}</div>
             <button
-              v-if="requirementFilter !== 'all'"
+              v-if="issueFilter !== 'all'"
               type="button"
-              class="requirement-filter-show-all"
-              data-testid="requirements-filter-show-all"
-              @click="setRequirementFilter('all')"
-            >查看全部需求</button>
+              class="issue-filter-show-all"
+              data-testid="issues-filter-show-all"
+              @click="setIssueFilter('all')"
+            >查看全部 issue</button>
           </div>
         </template>
-        <div v-else class="doc-section" data-testid="requirements-empty">
-          <div class="doc-text muted">还没有需求。</div>
+        <div v-else class="doc-section" data-testid="issues-empty">
+          <div class="doc-text muted">还没有 issue。</div>
         </div>
 
         <div class="knowledge-section">
@@ -292,67 +292,67 @@ function selectKnowledgeFile(path: string): void {
       </template>
     </template>
 
-    <!-- `/projects/:id/requirement/:reqId`: requirement detail or its read-only board -->
-    <template v-else-if="isRequirementRoute">
-      <template v-if="boardView && selectedRequirement">
+    <!-- `/projects/:id/issues/:issueId`: issue detail or its read-only board -->
+    <template v-else-if="isIssueRoute">
+      <template v-if="boardView && selectedIssue">
         <div class="mobile-project-back">
-          <IconButton label="返回需求" data-testid="board-back" :on-click="backToRequirement">
+          <IconButton label="返回 issue" data-testid="board-back" :on-click="backToIssue">
             <Icon name="arrow-left" :size="15" />
           </IconButton>
-          <span class="kicker mobile-project-back-label">{{ selectedRequirement.title }}</span>
+          <span class="kicker mobile-project-back-label">{{ selectedIssue.title }}</span>
         </div>
         <BoardContent
-          :requirement-id="selectedRequirement.id"
-          :title="`${selectedRequirement.title} · 决议白板`"
+          :issue-id="selectedIssue.id"
+          :title="`${selectedIssue.title} · 决议白板`"
           :page-id="boardPageId || undefined"
           :focus-block-id="boardBlockId || undefined"
           test-id="board-page"
         />
       </template>
-      <template v-else-if="selectedRequirement">
+      <template v-else-if="selectedIssue">
         <ErrorBanner
           v-if="projectError"
-          class="mobile-requirement-project-error"
+          class="mobile-issue-project-error"
           message="项目加载失败，请重试。"
           :hint="projectError"
           :retrying="projectLoading"
-          :on-retry="refreshRequirement"
+          :on-retry="refreshIssue"
           test-id="project-error"
         />
-        <RequirementDetail
+        <IssueDetail
           :project-id="projectId"
-          :requirement="selectedRequirement"
-          :tasks="requirementTasks"
+          :issue="selectedIssue"
+          :tasks="issueTasks"
           :agents="agents"
-          :loading="requirementTasksLoading"
-          :error="requirementError"
-          :action-busy="requirementActionBusy"
-          :action-error="requirementActionError"
+          :loading="issueTasksLoading"
+          :error="issueError"
+          :action-busy="issueActionBusy"
+          :action-error="issueActionError"
           :can-cancel="canCancel"
           :can-reopen="canReopen"
           show-title
-          :on-cancel="cancelSelectedRequirement"
-          :on-reopen="reopenSelectedRequirement"
+          :on-cancel="cancelSelectedIssue"
+          :on-reopen="reopenSelectedIssue"
           :on-open-board="openBoard"
           :on-open-leader="openLeader"
-          :on-retry="refreshRequirement"
+          :on-retry="refreshIssue"
         />
       </template>
       <template v-else>
         <ErrorBanner
-          v-if="requirementPageError"
+          v-if="issuePageError"
           message="加载失败，请重试。"
-          :hint="requirementPageError"
-          :retrying="projectLoading || requirementLoading"
-          :on-retry="refreshRequirement"
-          test-id="requirement-page-error"
+          :hint="issuePageError"
+          :retrying="projectLoading || issueLoading"
+          :on-retry="refreshIssue"
+          test-id="issue-page-error"
         />
-        <div v-else-if="projectLoading || requirementLoading" class="mobile-project-skeleton" aria-hidden="true" data-testid="requirement-loading">
+        <div v-else-if="projectLoading || issueLoading" class="mobile-project-skeleton" aria-hidden="true" data-testid="issue-loading">
           <div class="mobile-project-skeleton-line title"></div>
           <div class="mobile-project-skeleton-line"></div>
           <div class="mobile-project-skeleton-card"></div>
         </div>
-        <EmptyState v-else title="需求不存在" data-testid="requirement-not-found">
+        <EmptyState v-else title="issue 不存在" data-testid="issue-not-found">
           <Button size="sm" :on-click="backToProject">返回项目</Button>
         </EmptyState>
       </template>
@@ -556,54 +556,54 @@ function selectKnowledgeFile(path: string): void {
 .mobile-knowledge-all:hover {
   color: var(--copper);
 }
-.requirement-grid {
+.issue-grid {
   margin-top: 0;
 }
-.mobile-requirement-toolbar {
+.mobile-issue-toolbar {
   display: flex;
   align-items: center;
   min-width: 0;
   max-width: 100%;
   margin-bottom: var(--space-3);
 }
-.requirement-card {
+.issue-card {
   color: var(--ink);
   font-family: var(--sans);
 }
-.requirement-card:active {
+.issue-card:active {
   background: var(--sheet-2);
 }
-.requirement-card .requirement-title {
+.issue-card .issue-title {
   min-width: 0;
   overflow-wrap: anywhere;
   text-align: left;
 }
-.requirement-card-goal {
+.issue-card-goal {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
 }
-.requirement-card-foot {
+.issue-card-foot {
   align-items: center;
   gap: var(--space-2);
 }
-.requirement-card-foot > span {
+.issue-card-foot > span {
   min-width: 0;
 }
-.requirement-card-owner {
+.issue-card-owner {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.requirement-status.warn {
+.issue-status.warn {
   color: var(--amber);
 }
-.requirement-status.bad {
+.issue-status.bad {
   color: var(--red);
 }
-.requirement-status.done {
+.issue-status.done {
   color: var(--green);
 }
 .mobile-settings-title {
@@ -668,7 +668,7 @@ function selectKnowledgeFile(path: string): void {
   width: 42%;
   margin-bottom: var(--space-1);
 }
-.mobile-requirement-project-error {
+.mobile-issue-project-error {
   margin-bottom: var(--space-3);
 }
 @keyframes mobile-project-pulse {

@@ -21,9 +21,9 @@ function jsonResponse(status: number, payload: unknown): Response {
 function item(overrides: Partial<AcceptanceListItem> = {}): AcceptanceListItem {
   return {
     id: 'msg_a',
-    requirementId: 'req_a',
-    requirementTitle: '对账页改造',
-    requirementStatus: 'accepting',
+    issueId: 'iss_a',
+    issueTitle: '对账页改造',
+    issueStatus: 'accepting',
     projectId: 'proj_1',
     projectName: '验收闭环项目',
     round: 1,
@@ -74,8 +74,8 @@ function stubQueueFetch(initial: AcceptanceListItem[]) {
       return jsonResponse(200, {
         ok: true,
         data: {
-          acceptance: { id, requirementId: 'req_a', leaderId: 'leader-a', roomId: 'room_a', round: 1, status: 'accepted' },
-          requirement: { id: 'req_a', status: 'accepted', closedAt: '2026-12-19T00:00:00Z' },
+          acceptance: { id, issueId: 'iss_a', leaderId: 'leader-a', roomId: 'room_a', round: 1, status: 'accepted' },
+          issue: { id: 'iss_a', status: 'accepted', closedAt: '2026-12-19T00:00:00Z' },
           changed: true,
         },
       })
@@ -88,8 +88,8 @@ function stubQueueFetch(initial: AcceptanceListItem[]) {
       return jsonResponse(200, {
         ok: true,
         data: {
-          acceptance: { id, requirementId: 'req_a', leaderId: 'leader-a', roomId: 'room_a', round: 1, status: 'rejected' },
-          requirement: { id: 'req_a', status: 'open' },
+          acceptance: { id, issueId: 'iss_a', leaderId: 'leader-a', roomId: 'room_a', round: 1, status: 'rejected' },
+          issue: { id: 'iss_a', status: 'open' },
           changed: true,
         },
       })
@@ -102,8 +102,8 @@ function stubQueueFetch(initial: AcceptanceListItem[]) {
       return jsonResponse(200, {
         ok: true,
         data: {
-          acceptance: { id, requirementId: 'req_b', leaderId: 'leader-b', roomId: 'room_b', round: 1, status: 'superseded' },
-          requirement: { id: 'req_b', status: 'cancelled', closedAt: '2026-12-19T00:00:00Z' },
+          acceptance: { id, issueId: 'iss_b', leaderId: 'leader-b', roomId: 'room_b', round: 1, status: 'superseded' },
+          issue: { id: 'iss_b', status: 'cancelled', closedAt: '2026-12-19T00:00:00Z' },
           changed: true,
         },
       })
@@ -121,13 +121,13 @@ describe('H1 acceptance queue (Boss 待验收)', () => {
 
   it('renders flags, links/images, PR/SHA/checks and keeps every pending card resolvable in place', async () => {
     const first = item({
-      requirementIds: ['req_a', 'req_extra'],
-      requirementTitles: ['对账页改造', '导出改造'],
+      issueIds: ['iss_a', 'iss_extra'],
+      issueTitles: ['对账页改造', '导出改造'],
     })
     const second = item({
       id: 'msg_b',
-      requirementId: 'req_b',
-      requirementTitle: '图片池改造',
+      issueId: 'iss_b',
+      issueTitle: '图片池改造',
       leaderId: 'leader-b',
       leaderName: '归档 leader B',
       leaderStatus: 'missing',
@@ -181,8 +181,8 @@ describe('H1 acceptance queue (Boss 待验收)', () => {
     expect(rows[1].get<HTMLButtonElement>('[data-testid="acceptance-queue-approve"]').element.disabled).toBe(false)
     // Acceptance rooms are gone from the UI: no 查看验收卡 deep-link button.
     expect(wrapper.find('[data-testid="acceptance-queue-open"]').exists()).toBe(false)
-    // n:1: the queue lists every linked requirement.
-    expect(rows[0].get('[data-testid="acceptance-queue-requirement-ids"]').text()).toContain('导出改造')
+    // n:1: the queue lists every linked issue.
+    expect(rows[0].get('[data-testid="acceptance-queue-issue-ids"]').text()).toContain('导出改造')
     // The queue is an inbox: it can jump to the leader-room conversation.
     await rows[0].get('[data-testid="acceptance-queue-open-room"]').trigger('click')
     expect(onNavigate).toHaveBeenCalledWith('/leaders/leader-a/direct')
@@ -213,11 +213,11 @@ describe('H1 acceptance queue (Boss 待验收)', () => {
     confirmWrapper.unmount()
   })
 
-  it('supersedes with a required reason and optional prefilled candidate requirement', async () => {
+  it('supersedes with a required reason and optional prefilled candidate issue', async () => {
     const only = item({
       id: 'msg_b',
-      requirementId: 'req_b',
-      requirementTitle: '图片池改造',
+      issueId: 'iss_b',
+      issueTitle: '图片池改造',
       leaderId: 'leader-b',
       leaderName: '归档 leader B',
       leaderStatus: 'archived',
@@ -229,7 +229,7 @@ describe('H1 acceptance queue (Boss 待验收)', () => {
       shas: [],
       checks: [],
       flags: ['leader_archived', 'superseded_candidate'],
-      supersedeCandidates: ['req_new'],
+      supersedeCandidates: ['iss_new'],
     })
     const { calls } = stubQueueFetch([only])
     const wrapper = mount(AcceptancesPage, {
@@ -241,15 +241,15 @@ describe('H1 acceptance queue (Boss 待验收)', () => {
     await wrapper.get('[data-testid="acceptance-queue-supersede"]').trigger('click')
     await nextTick()
     expect(document.body.querySelector('[data-testid="acceptance-supersede-dialog"]')).not.toBeNull()
-    expect(document.body.querySelector<HTMLInputElement>('[data-testid="acceptance-supersede-by"]')?.value).toBe('req_new')
+    expect(document.body.querySelector<HTMLInputElement>('[data-testid="acceptance-supersede-by"]')?.value).toBe('iss_new')
     const reason = document.body.querySelector<HTMLTextAreaElement>('[data-testid="acceptance-supersede-reason"]')!
-    reason.value = '已由新图片池需求替代'
+    reason.value = '已由新图片池 issue 替代'
     reason.dispatchEvent(new Event('input', { bubbles: true }))
     await nextTick()
     document.body.querySelector<HTMLButtonElement>('[data-testid="acceptance-supersede-submit"]')!.click()
     await flushPromises()
     const post = calls.find((call) => call.method === 'POST' && call.url.endsWith('/msg_b/supersede'))
-    expect(post?.body).toEqual({ reason: '已由新图片池需求替代', supersededBy: 'req_new' })
+    expect(post?.body).toEqual({ reason: '已由新图片池 issue 替代', supersededBy: 'iss_new' })
     await nextTick()
     expect(document.body.querySelector('[data-testid="acceptance-supersede-dialog"]')).toBeNull()
     expect(wrapper.findAll('[data-testid="acceptance-queue-item"]')).toHaveLength(0)
@@ -273,11 +273,11 @@ describe('H1 acceptance queue (Boss 待验收)', () => {
   })
 
   it('approves directly from the queue (confirm + optional note) and refreshes the pending list', async () => {
-    const normal = item({ id: 'msg_a', requirementId: 'req_a' })
+    const normal = item({ id: 'msg_a', issueId: 'iss_a' })
     const orphan = item({
       id: 'msg_b',
-      requirementId: 'req_b',
-      requirementTitle: '孤儿需求',
+      issueId: 'iss_b',
+      issueTitle: '孤儿 issue',
       leaderId: 'leader-gone',
       leaderName: 'leader-gone',
       leaderStatus: 'missing',
@@ -317,7 +317,7 @@ describe('H1 acceptance queue (Boss 待验收)', () => {
     expect(approveCall?.body).toEqual({ note: '孤儿卡也通过' })
     await nextTick()
     expect(wrapper.findAll('[data-testid="acceptance-queue-item"]')).toHaveLength(1)
-    expect(wrapper.text()).not.toContain('孤儿需求')
+    expect(wrapper.text()).not.toContain('孤儿 issue')
     expect(wrapper.text()).toContain('共 1 张待验收')
 
     // Remaining normal card: empty note sends {} and the pending list empties.
@@ -361,7 +361,7 @@ describe('H1 acceptance queue (Boss 待验收)', () => {
       title: '验收：对账页改造',
       summary: '完成',
       round: 1,
-      requirementId: 'req_a',
+      issueId: 'iss_a',
     }
     const withdrawn = mount(AcceptanceCard, { props: { card: { ...base, status: 'withdrawn' } } })
     expect(withdrawn.attributes('data-status')).toBe('withdrawn')

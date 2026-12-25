@@ -19,14 +19,14 @@ export type Route =
   | { name: 'leader'; leaderId: string; room: RoomKind; acceptanceRoomId?: string }
   | { name: 'leader-config'; leaderId: string }
   | { name: 'acceptances' }
-  | { name: 'secretary' }
+  | { name: 'cos' }
   | { name: 'meetings' }
   | { name: 'meeting'; meetingId: string; boardView?: BoardViewKind }
   | { name: 'projects' }
   | { name: 'project'; projectId: string }
   | { name: 'project-settings'; projectId: string }
   | { name: 'project-knowledge'; projectId: string; fileId: string }
-  | { name: 'project-requirement'; projectId: string; requirementId: string }
+  | { name: 'project-issue'; projectId: string; issueId: string }
   | { name: 'settings'; section?: string }
 
 /** Uniform page contract injected by `RouteContent.vue` (A slice, frozen). */
@@ -66,7 +66,7 @@ export interface MeetingRequestCard {
   /** Backend `card.meetingId`; needed by confirm/defer (`POST /meetings/{id}/...`). */
   meetingId?: string
   projectId?: string
-  requirementId?: string
+  issueId?: string
   status: 'pending' | 'confirmed' | 'declined'
 }
 
@@ -80,9 +80,9 @@ export interface AcceptanceCard {
   knownLimits?: string
   branch?: string
   round?: number
-  requirementId?: string
-  /** All requirements covered by the n:1 acceptance card (primary first). */
-  requirementIds?: string[]
+  issueId?: string
+  /** All issues covered by the n:1 acceptance card (primary first). */
+  issueIds?: string[]
   status: 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'superseded'
   /** Boss note (approved) or reject reason (rejected) of an acceptance result card. */
   note?: string
@@ -107,7 +107,7 @@ export interface ThreadReply {
   at?: string
 }
 
-export type MessageFrom = 'leader' | 'boss' | 'secretary' | 'system'
+export type MessageFrom = 'leader' | 'boss' | 'cos' | 'system'
 
 export interface Message {
   id: string
@@ -215,7 +215,7 @@ export interface Meeting {
   agenda?: string
   roomId?: string
   projectId?: string
-  requirementId?: string
+  issueId?: string
   createdBy?: string
   createdAt: string
   confirmedAt?: string
@@ -227,7 +227,7 @@ export interface Meeting {
   sourceRequestId?: string
 }
 
-export type SecretaryStatus =
+export type CoSStatus =
   | 'busy'
   | 'idle'
   | 'stalled'
@@ -237,8 +237,8 @@ export type SecretaryStatus =
   | 'error'
   | 'unknown'
 
-/** Global singleton secretary. It always shares boss's site. */
-export interface Secretary {
+/** Global singleton cos. It always shares boss's site. */
+export interface CoS {
   id: string
   name: string
   runtime: string
@@ -247,7 +247,7 @@ export interface Secretary {
   provider?: string
   prompt?: string
   skills: string[]
-  status: SecretaryStatus
+  status: CoSStatus
   messages: Message[]
   unreadCount?: number
   currentRoomId?: string
@@ -258,7 +258,7 @@ export interface Secretary {
 export interface SiteEntry {
   id: string
   name: string
-  role: 'boss' | 'secretary' | 'leader' | 'niuma'
+  role: 'boss' | 'cos' | 'leader' | 'niuma'
   roleLabel: string
   site: string
   online?: boolean
@@ -299,7 +299,7 @@ export interface Task {
   branch?: string
 }
 
-export interface Requirement {
+export interface Issue {
   id: string
   title: string
   status: string
@@ -314,7 +314,7 @@ export interface Project {
   id: string
   name: string
   description?: string
-  requirements: Requirement[]
+  issues: Issue[]
 }
 
 export interface BoardBlock {

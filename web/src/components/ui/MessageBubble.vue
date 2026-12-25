@@ -19,7 +19,7 @@ const props = defineProps<{
   /** Quoted-reference card from message data.ref. */
   reference?: ReferenceCard
   role?: string
-  tone?: 'leader' | 'boss' | 'secretary'
+  tone?: 'leader' | 'boss' | 'cos'
   at?: string
   variant?: 'timeline' | 'compact'
   replies?: ThreadReply[]
@@ -97,7 +97,7 @@ onBeforeUnmount(() => {
     v-if="props.variant !== 'compact'"
     class="msg ui-message"
     data-testid="message-item"
-    :class="{ boss: props.tone === 'boss', secretary: props.tone === 'secretary', 'has-thread': Boolean(props.replies?.length), 'thread-open': threadOpen }"
+    :class="{ boss: props.tone === 'boss', cos: props.tone === 'cos', 'has-thread': Boolean(props.replies?.length), 'thread-open': threadOpen }"
     @click="handleClick"
     @pointerdown="startLongPress"
     @pointermove="moveLongPress"

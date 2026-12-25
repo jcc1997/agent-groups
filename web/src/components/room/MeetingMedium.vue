@@ -17,7 +17,7 @@ import WorkingIndicator from './WorkingIndicator.vue'
  * clicking the composer opens the message history inside the same panel.
  */
 const props = defineProps<{
-  requirementId?: string
+  issueId?: string
   boardTitle?: string
   roomId?: string
   messages: ChatMessage[]
@@ -60,7 +60,7 @@ function openChat(): void {
   <div class="meeting-medium" :class="{ 'chat-open': props.chatOpen }">
     <BoardContent
       test-id="meeting-board"
-      :requirement-id="props.requirementId"
+      :issue-id="props.issueId"
       :title="props.boardTitle"
       :readonly="props.readonly"
       :on-loaded="props.onBoardLoaded"

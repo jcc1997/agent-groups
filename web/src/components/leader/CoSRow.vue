@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { LeaderPresence } from '../../lib/leader'
-import type { SecretaryView } from '../../lib/leaderView'
+import type { CoSView } from '../../lib/leaderView'
 import AgentRow from './AgentRow.vue'
 
 const props = defineProps<{
-  secretary: SecretaryView | null
+  cos: CoSView | null
   presence: LeaderPresence
   latestText?: string
   unread?: boolean
@@ -18,49 +18,49 @@ const props = defineProps<{
   onCreate?: () => void
 }>()
 
-const isUnread = computed(() => props.unread ?? (props.secretary?.unreadCount ?? 0) > 0)
+const isUnread = computed(() => props.unread ?? (props.cos?.unreadCount ?? 0) > 0)
 </script>
 
 <template>
-  <div class="secretary-pin">
+  <div class="cos-pin">
     <AgentRow
-      v-if="props.secretary"
-      data-testid="secretary-row"
-      :data-agent-id="props.secretary.id"
+      v-if="props.cos"
+      data-testid="cos-row"
+      :data-agent-id="props.cos.id"
       :data-presence="props.presence"
       :data-unread="isUnread ? 'true' : undefined"
-      :name="props.secretary.name"
-      slug="secretary"
-      seed="secretary"
-      :runtime="props.secretary.runtime"
+      :name="props.cos.name"
+      slug="cos"
+      seed="cos"
+      :runtime="props.cos.runtime"
       :node-label="props.nodeLabel"
       :node-tone="props.nodeTone"
       :node-title="props.nodeTitle"
       :presence="props.presence"
       :latest-text="props.latestText || '还没有消息'"
       :unread="isUnread"
-      unread-label="Secretary 有未读消息"
-      unread-test-id="secretary-unread"
+      unread-label="CoS 有未读消息"
+      unread-test-id="cos-unread"
       :active="props.active"
       :on-click="props.onClick"
     />
-    <div v-else-if="props.loading" class="secretary-missing" aria-hidden="true">
-      <span class="secretary-missing-title">正在加载 Secretary…</span>
+    <div v-else-if="props.loading" class="cos-missing" aria-hidden="true">
+      <span class="cos-missing-title">正在加载 CoS…</span>
     </div>
-    <div v-else class="secretary-missing" data-testid="secretary-missing">
-      <span class="secretary-missing-title">还没有秘书</span>
+    <div v-else class="cos-missing" data-testid="cos-missing">
+      <span class="cos-missing-title">还没有 CoS</span>
       <button
         type="button"
-        class="secretary-missing-create"
-        data-testid="secretary-create"
+        class="cos-missing-create"
+        data-testid="cos-create"
         @click="props.onCreate?.()"
-      >创建秘书</button>
+      >创建 CoS</button>
     </div>
   </div>
 </template>
 
 <style scoped>
-.secretary-missing {
+.cos-missing {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -71,8 +71,8 @@ const isUnread = computed(() => props.unread ?? (props.secretary?.unreadCount ??
   font-size: 11px;
   color: var(--muted);
 }
-.secretary-missing-title { font-size: 12px; color: var(--ink-2); }
-.secretary-missing-create {
+.cos-missing-title { font-size: 12px; color: var(--ink-2); }
+.cos-missing-create {
   border: 1px solid var(--hair-strong);
   border-radius: 5px;
   background: var(--sheet);
@@ -81,5 +81,5 @@ const isUnread = computed(() => props.unread ?? (props.secretary?.unreadCount ??
   padding: var(--space-1) var(--space-2);
   cursor: pointer;
 }
-.secretary-missing-create:hover { background: var(--sheet-2); }
+.cos-missing-create:hover { background: var(--sheet-2); }
 </style>

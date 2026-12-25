@@ -1,9 +1,9 @@
 import { ApiError } from '../api/client'
-import type { KnowledgeFile, Requirement } from '../api/types'
+import type { KnowledgeFile, Issue } from '../api/types'
 import { formatBytes } from './status'
 
 /**
- * Project / requirement / knowledge view helpers (F slice).
+ * Project / issue / knowledge view helpers (F slice).
  *
  * Pure functions only: pages and leaf components stay free of the prototype's
  * mock models and derive everything from the real boss read APIs
@@ -15,39 +15,39 @@ import { formatBytes } from './status'
 /* -------------------------------------------------------------------------- */
 
 /** Backend `knowledge/acceptance/<safe-id>.md` (domain/knowledge.RenderAcceptanceMemory). */
-export function safeRequirementFileId(requirementId: string): string {
-  const cleaned = requirementId.replace(/[^a-zA-Z0-9_-]/g, '-').replace(/^-+|-+$/g, '')
-  return `${cleaned || 'requirement'}.md`
+export function safeIssueFileId(issueId: string): string {
+  const cleaned = issueId.replace(/[^a-zA-Z0-9_-]/g, '-').replace(/^-+|-+$/g, '')
+  return `${cleaned || 'issue'}.md`
 }
 
-export function requirementAcceptancePath(requirementId: string): string {
-  return `acceptance/${safeRequirementFileId(requirementId)}`
+export function issueAcceptancePath(issueId: string): string {
+  return `acceptance/${safeIssueFileId(issueId)}`
 }
 
 /* -------------------------------------------------------------------------- */
-/* Requirement lifecycle flags (N14)                                           */
+/* Issue lifecycle flags (N14)                                           */
 /* -------------------------------------------------------------------------- */
 
-export function requirementCanCancel(requirement: Pick<Requirement, 'status'> | undefined | null): boolean {
-  return Boolean(requirement) && requirement?.status !== 'cancelled'
+export function issueCanCancel(issue: Pick<Issue, 'status'> | undefined | null): boolean {
+  return Boolean(issue) && issue?.status !== 'cancelled'
 }
 
-/** Backend only allows accepted/closed requirements to reopen (round + 1). */
-export function requirementCanReopen(requirement: Pick<Requirement, 'status'> | undefined | null): boolean {
-  return requirement?.status === 'accepted' || requirement?.status === 'closed'
+/** Backend only allows accepted/closed issues to reopen (round + 1). */
+export function issueCanReopen(issue: Pick<Issue, 'status'> | undefined | null): boolean {
+  return issue?.status === 'accepted' || issue?.status === 'closed'
 }
 
 /**
- * Whether an acceptance memory may exist for this requirement. Cancelled or
- * still-open requirements without a round never wrote `acceptance/<id>.md`.
+ * Whether an acceptance memory may exist for this issue. Cancelled or
+ * still-open issues without a round never wrote `acceptance/<id>.md`.
  */
-export function requirementHasAcceptanceHistory(
-  requirement: Pick<Requirement, 'status' | 'acceptanceRound'>,
+export function issueHasAcceptanceHistory(
+  issue: Pick<Issue, 'status' | 'acceptanceRound'>,
 ): boolean {
   return (
-    requirement.acceptanceRound > 0 ||
-    requirement.status === 'accepted' ||
-    requirement.status === 'closed'
+    issue.acceptanceRound > 0 ||
+    issue.status === 'accepted' ||
+    issue.status === 'closed'
   )
 }
 

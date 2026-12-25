@@ -151,11 +151,11 @@ function normalizeMeta(payload: unknown): MetaInfo {
       pick(data, 'onboardingCompleted', 'onboarding_completed') === true ||
       asRecord(pick(data, 'onboarding')).completed === true ||
       pick(asRecord(pick(data, 'onboarding')), 'completed', 'onboardingCompleted') === true,
-    // B4: completed onboarding, but no secretary yet. This is a one-time
-    // "create the secretary from /leaders" state — never a re-run of setup.
-    needsSecretary:
-      pick(data, 'needsSecretary', 'needs_secretary') === true ||
-      asRecord(pick(data, 'onboarding')).needsSecretary === true,
+    // B4: completed onboarding, but no cos yet. This is a one-time
+    // "create the cos from /leaders" state — never a re-run of setup.
+    needsCoS:
+      pick(data, 'needsCoS', 'needs_cos') === true ||
+      asRecord(pick(data, 'onboarding')).needsCoS === true,
     dshDefaults: normalizeDshDefaults(pick(data, 'dshDefaults', 'dsh_defaults')),
     promptDefaults: normalizePromptDefaults(pick(data, 'promptDefaults', 'prompt_defaults')),
   }
@@ -168,7 +168,7 @@ function normalizePromptDefaults(value: unknown): PromptDefaults | undefined {
     platformIntro: pickString(record, 'platformIntro', 'platform_intro'),
     collaborationWorkflow: pickString(record, 'collaborationWorkflow', 'collaboration_workflow'),
     hardRules: pickString(record, 'hardRules', 'hard_rules'),
-    defaultSecretaryPersona: pickString(record, 'defaultSecretaryPersona', 'default_secretary_persona'),
+    defaultCoSPersona: pickString(record, 'defaultCoSPersona', 'default_cos_persona'),
     defaultNiumaPersona: pickString(record, 'defaultNiumaPersona', 'default_niuma_persona'),
     defaultLeaderTemplateId: pickString(record, 'defaultLeaderTemplateId', 'default_leader_template_id'),
     promptVersion: pickString(record, 'promptVersion', 'prompt_version'),

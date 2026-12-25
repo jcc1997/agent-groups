@@ -3,8 +3,8 @@ import { computed } from 'vue'
 import type { PageProps, Route } from '../types'
 import DesktopLeaderPage from './leader/DesktopLeaderPage.vue'
 import MobileLeaderPage from './leader/MobileLeaderPage.vue'
-import DesktopSecretaryPage from './leader/DesktopSecretaryPage.vue'
-import MobileSecretaryPage from './leader/MobileSecretaryPage.vue'
+import DesktopCoSPage from './leader/DesktopCoSPage.vue'
+import MobileCoSPage from './leader/MobileCoSPage.vue'
 import MeetingsPage from './MeetingsPage.vue'
 import MeetingRoomPage from './MeetingRoomPage.vue'
 import AcceptancesPage from './AcceptancesPage.vue'
@@ -30,7 +30,7 @@ const pageProps = computed<PageProps>(() => ({
   onNavigate: props.onNavigate,
 }))
 
-const isSecretary = computed(() => props.route.name === 'secretary')
+const isCoS = computed(() => props.route.name === 'cos')
 const isLeaders = computed(
   () =>
     props.route.name === 'leaders' ||
@@ -46,14 +46,14 @@ const isProjects = computed(
     props.route.name === 'project' ||
     props.route.name === 'project-settings' ||
     props.route.name === 'project-knowledge' ||
-    props.route.name === 'project-requirement',
+    props.route.name === 'project-issue',
 )
 </script>
 
 <template>
-  <template v-if="isSecretary">
-    <MobileSecretaryPage v-if="props.mobile" v-bind="pageProps" />
-    <DesktopSecretaryPage v-else v-bind="pageProps" />
+  <template v-if="isCoS">
+    <MobileCoSPage v-if="props.mobile" v-bind="pageProps" />
+    <DesktopCoSPage v-else v-bind="pageProps" />
   </template>
   <template v-else-if="isLeaders">
     <MobileLeaderPage v-if="props.mobile" v-bind="pageProps" />

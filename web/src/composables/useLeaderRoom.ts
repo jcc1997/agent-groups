@@ -7,13 +7,13 @@ import { listRooms } from '../api/rooms'
 import type { ChatMessage } from '../api/types'
 import { getDraft, setDraft } from '../lib/drafts'
 import type { LeaderMessage, LeaderView, MessageViewContext } from '../lib/leaderView'
-import { buildSecretaryView, messageViews } from '../lib/leaderView'
+import { buildCoSView, messageViews } from '../lib/leaderView'
 import { routePath } from '../router'
 import { useAgentsStore } from '../stores/agents'
 import { useEventsStore } from '../stores/events'
 import { useMeetingsStore } from '../stores/meetings'
 import { useRoomsStore } from '../stores/rooms'
-import { useSecretaryStore } from '../stores/secretary'
+import { useCoSStore } from '../stores/cos'
 import { useSkillsStore } from '../stores/skills'
 import { useUiStore } from '../stores/ui'
 import type {
@@ -70,7 +70,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
 
   const agents = useAgentsStore()
   const rooms = useRoomsStore()
-  const secretaryStore = useSecretaryStore()
+  const cosStore = useCoSStore()
   const meetings = useMeetingsStore()
   const skillsStore = useSkillsStore()
   const ui = useUiStore()
@@ -105,7 +105,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     return {
       leaderId: leaderId.value,
       leaderName: leader.value?.name ?? 'leader',
-      secretaryName: secretaryStore.name || 'Secretary',
+      cosName: cosStore.name || 'CoS',
       decisions: roomId ? rooms.decisionsOf(roomId) : new Map(),
       meetingStatus: (meetingId) => meetingStatusFromStore(meetings, meetingId),
       nameOf,
@@ -169,17 +169,17 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     if (!current) return []
     const out: ComposerToken[] = []
     const seen = new Set<string>()
-    const secretaryId = secretaryStore.id
-    // A leader room always contains the secretary (M7).
-    if (secretaryId) {
-      out.push({ type: 'mention', id: secretaryId, label: 'Secretary', description: '助理 / 文书' })
-      seen.add(secretaryId)
+    const cosId = cosStore.id
+    // A leader room always contains the cos (M7).
+    if (cosId) {
+      out.push({ type: 'mention', id: cosId, label: 'CoS', description: '助理 / 文书' })
+      seen.add(cosId)
     }
     const ids = new Set<string>()
     for (const id of currentRoom.value?.members ?? []) ids.add(id)
     ids.add(current.id)
     for (const id of ids) {
-      if (!id || id === 'boss' || id === 'secretary' || seen.has(id)) continue
+      if (!id || id === 'boss' || id === 'cos' || seen.has(id)) continue
       const agent = agents.byId.get(id)
       const isLeader = agent?.role === 'leader' || id === current.id
       if (!agent && !isLeader) continue
@@ -201,10 +201,10 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
 
   const tokenRequest = ref<{ token: ComposerToken; nonce: number } | null>(null)
   function mention(name: string): void {
-    const secretaryId = secretaryStore.id
+    const cosId = cosStore.id
     let token: ComposerToken | undefined
-    if (secretaryId && (name === secretaryStore.name || name === 'Secretary' || name === '幕僚长' || name === '助理')) {
-      token = { type: 'mention', id: secretaryId, label: 'Secretary', description: '助理 / 文书' }
+    if (cosId && (name === cosStore.name || name === 'CoS' || name === '幕僚长' || name === '助理')) {
+      token = { type: 'mention', id: cosId, label: 'CoS', description: '助理 / 文书' }
     } else {
       token = mentionCandidates.value.find((item) => item.label === name || item.id === name)
     }
@@ -267,9 +267,9 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
         if (seq !== loadSeq) return
       }
       // GET messages marks the room read for the boss cursor; refresh the
-      // derived unread counts so the list row / secretary pin clear.
+      // derived unread counts so the list row / cos pin clear.
       void agents.load(true)
-      void secretaryStore.load(true)
+      void cosStore.load(true)
       initialised.value = true
     } finally {
       if (seq === loadSeq) loading.value = false
@@ -376,7 +376,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
         ? {
             title: approved ? '验收通过？' : '打回这次验收？',
             body: approved
-              ? '验收通过后需求将关闭，leader 的团队会停止。'
+              ? '验收通过后 issue 将关闭，leader 的团队会停止。'
               : '请说明需要修改什么，leader 会收到。',
             confirmLabel: approved ? '通过' : '打回',
             danger: !approved,
@@ -577,13 +577,13 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Boss room (secretary ↔ boss, persistent singleton)                          */
+/* Boss room (cos ↔ boss, persistent singleton)                          */
 /* -------------------------------------------------------------------------- */
 
 export function useBossRoom() {
   const agents = useAgentsStore()
   const rooms = useRoomsStore()
-  const secretaryStore = useSecretaryStore()
+  const cosStore = useCoSStore()
   const meetings = useMeetingsStore()
   const skillsStore = useSkillsStore()
   const ui = useUiStore()
@@ -593,12 +593,12 @@ export function useBossRoom() {
   const initialised = ref(false)
   const error = ref('')
   const resolvedRoomId = ref('')
-  const bossRoomId = computed(() => secretaryStore.roomId || resolvedRoomId.value)
+  const bossRoomId = computed(() => cosStore.roomId || resolvedRoomId.value)
 
   async function resolveBossRoomId(force = false): Promise<string> {
-    if (secretaryStore.roomId) return secretaryStore.roomId
-    if (force) await secretaryStore.load(true)
-    if (secretaryStore.roomId) return secretaryStore.roomId
+    if (cosStore.roomId) return cosStore.roomId
+    if (force) await cosStore.load(true)
+    if (cosStore.roomId) return cosStore.roomId
     const known = Object.values(rooms.roomsById).find((item) => item.kind === 'boss')
     if (known?.id) return known.id
     try {
@@ -620,7 +620,7 @@ export function useBossRoom() {
     const ctx: MessageViewContext = {
       leaderId: '',
       leaderName: '',
-      secretaryName: secretaryStore.name || 'Secretary',
+      cosName: cosStore.name || 'CoS',
       decisions: rooms.decisionsOf(rid),
       meetingStatus: (meetingId) => meetingStatusFromStore(meetings, meetingId),
       nameOf: (agentId) => agents.byId.get(agentId)?.name,
@@ -645,8 +645,8 @@ export function useBossRoom() {
     loading.value = true
     error.value = ''
     try {
-      await secretaryStore.load(loadOptions.force === true)
-      if (secretaryStore.notCreated) {
+      await cosStore.load(loadOptions.force === true)
+      if (cosStore.notCreated) {
         initialised.value = true
         return
       }
@@ -660,7 +660,7 @@ export function useBossRoom() {
       if (rooms.roomError[rid] && !rooms.messagesError[rid]) error.value = rooms.roomError[rid]
       if (rooms.messagesError[rid]) error.value = rooms.messagesError[rid]
       // Reading the room advances the boss read cursor; refresh unread counts.
-      void secretaryStore.load(true)
+      void cosStore.load(true)
       void agents.load(true)
       initialised.value = true
     } catch (cause) {
@@ -682,18 +682,18 @@ export function useBossRoom() {
   )
 
   watch(
-    () => secretaryStore.id,
+    () => cosStore.id,
     (id, previous) => {
       if (id && id !== previous) void load()
     },
   )
 
   const thinking = computed(() => {
-    const status = secretaryStore.status
+    const status = cosStore.status
     return status === 'busy' || status === 'starting'
   })
 
-  const stopped = computed(() => secretaryStore.status === 'stopped')
+  const stopped = computed(() => cosStore.status === 'stopped')
 
   const skillOptions = computed(() =>
     skillsStore.skills.map((skill) => ({
@@ -707,10 +707,10 @@ export function useBossRoom() {
   function mentionsFor(payload: ComposerPayload): string[] {
     const ids = new Set<string>(payload.mentions ?? [])
     const text = (payload.text ?? '').toLowerCase()
-    const secretary = secretaryStore.agent
-    if (secretary?.id) {
-      if (text.includes('@secretary') || (secretary.name && text.includes(`@${secretary.name.toLowerCase()}`))) {
-        ids.add(secretary.id)
+    const cos = cosStore.agent
+    if (cos?.id) {
+      if (text.includes('@cos') || (cos.name && text.includes(`@${cos.name.toLowerCase()}`))) {
+        ids.add(cos.id)
       }
     }
     return [...ids]
@@ -747,8 +747,8 @@ export function useBossRoom() {
     return result
   }
 
-  /** Prototype `Secretary` view-model (with the boss-room messages). */
-  const secretary = computed(() => buildSecretaryView(secretaryStore.info, messages.value))
+  /** Prototype `CoS` view-model (with the boss-room messages). */
+  const cos = computed(() => buildCoSView(cosStore.info, messages.value))
 
   return {
     bossRoomId,
@@ -767,7 +767,7 @@ export function useBossRoom() {
     skillOptions,
     send,
     retrySend,
-    secretarySkills: computed(() => secretaryStore.skills),
-    secretary,
+    cosSkills: computed(() => cosStore.skills),
+    cos,
   }
 }

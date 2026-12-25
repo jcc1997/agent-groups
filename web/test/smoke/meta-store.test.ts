@@ -7,7 +7,7 @@ const META_PAYLOAD = {
   version: '1.2.3',
   dataDir: '/tmp/ag-unit-test-data',
   onboardingCompleted: true,
-  needsSecretary: true,
+  needsCoS: true,
   runtimes: [
     { id: 'dsh', state: 'ready', version: '0.9.0', models: ['deepseek-v4'] },
     { id: 'codex', state: 'missing' },
@@ -51,7 +51,7 @@ describe('meta store (real Pinia store, fetch stub)', () => {
     expect(meta.error).toBe('')
     expect(meta.version).toBe('1.2.3')
     expect(meta.dataDir).toBe('/tmp/ag-unit-test-data')
-    expect(meta.needsSecretary).toBe(true)
+    expect(meta.needsCoS).toBe(true)
     expect(meta.runtimes.map((runtime) => `${runtime.id}:${runtime.state}`)).toEqual([
       'dsh:ready',
       'codex:missing',

@@ -1,27 +1,27 @@
 <script setup lang="ts">
 import type { Leader } from '../../types'
 import { hasUnreadMessage, leaderLastMessage, leaderLatestTag, leaderPresence } from '../../lib/leader'
-import type { LeaderView, NodeMeta, SecretaryView } from '../../lib/leaderView'
+import type { LeaderView, NodeMeta, CoSView } from '../../lib/leaderView'
 import AgentRow from './AgentRow.vue'
-import SecretaryRow from './SecretaryRow.vue'
+import CoSRow from './CoSRow.vue'
 
 const props = defineProps<{
   leaders: Leader[]
   leaderSites: Record<string, string>
-  secretary: SecretaryView | null
-  secretaryUnread?: boolean
-  secretaryPresence?: 'idle' | 'working' | 'meeting' | 'stopped'
-  secretaryLatestText?: string
-  secretaryNode?: NodeMeta
-  secretaryLoading?: boolean
+  cos: CoSView | null
+  cosUnread?: boolean
+  cosPresence?: 'idle' | 'working' | 'meeting' | 'stopped'
+  cosLatestText?: string
+  cosNode?: NodeMeta
+  cosLoading?: boolean
   activeId?: string
   /** Show soft-archived leaders in the list (toggle in the list header). */
   showArchived?: boolean
   archivedCount?: number
   onToggleArchived?: () => void
   onSelect: (leader: Leader) => void
-  onSelectSecretary: () => void
-  onCreateSecretary?: () => void
+  onSelectCoS: () => void
+  onCreateCoS?: () => void
 }>()
 
 function presence(leader: Leader) {
@@ -40,18 +40,18 @@ function archivedOf(leader: Leader): boolean {
 
 <template>
   <div class="mobile-leader-index leader-index leader-index-inner" data-testid="leader-index">
-    <SecretaryRow
-      :secretary="props.secretary"
-      :presence="props.secretaryPresence || 'idle'"
-      :latest-text="props.secretaryLatestText"
-      :unread="props.secretaryUnread"
-      :active="props.activeId === 'secretary'"
-      :loading="props.secretaryLoading"
-      :node-label="props.secretaryNode?.label"
-      :node-tone="props.secretaryNode?.tone"
-      :node-title="props.secretaryNode?.title"
-      :on-click="props.onSelectSecretary"
-      :on-create="props.onCreateSecretary"
+    <CoSRow
+      :cos="props.cos"
+      :presence="props.cosPresence || 'idle'"
+      :latest-text="props.cosLatestText"
+      :unread="props.cosUnread"
+      :active="props.activeId === 'cos'"
+      :loading="props.cosLoading"
+      :node-label="props.cosNode?.label"
+      :node-tone="props.cosNode?.tone"
+      :node-title="props.cosNode?.title"
+      :on-click="props.onSelectCoS"
+      :on-create="props.onCreateCoS"
     />
     <div class="index-head">
       <span>Leaders</span>

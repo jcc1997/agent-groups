@@ -42,8 +42,8 @@ interface AcceptanceView {
   knownLimits: string
   branch?: string
   round?: number
-  requirementId?: string
-  requirementIds?: string[]
+  issueId?: string
+  issueIds?: string[]
   note?: string
 }
 
@@ -79,8 +79,8 @@ const legacyView = computed<AcceptanceView | null>(() => {
     evidence: normalizeEvidence(view.evidence as AcceptanceCardData['evidence']),
     knownLimits: view.knownLimits,
     branch: view.branch,
-    requirementId: view.requirementId,
-    requirementIds: view.requirementIds,
+    issueId: view.issueId,
+    issueIds: view.issueIds,
     note: view.note,
   }
 })
@@ -96,8 +96,8 @@ const view = computed<AcceptanceView | null>(() => {
       knownLimits: card.knownLimits ?? '',
       branch: card.branch,
       round: card.round,
-      requirementId: card.requirementId,
-      requirementIds: card.requirementIds,
+      issueId: card.issueId,
+      issueIds: card.issueIds,
       note: card.note,
     }
   }
@@ -176,9 +176,9 @@ function stopTitleLinkPropagation(event: Event): void {
     ></div>
     <p v-if="showSummary" class="acceptance-summary">{{ view.summary }}</p>
 
-    <div v-if="view.requirementId || view.requirementIds?.length || view.branch || view.round" class="acceptance-refs">
-      <span v-if="view.requirementIds?.length || view.requirementId" class="mono" data-testid="acceptance-requirement-ids">
-        需求 {{ (view.requirementIds?.length ? view.requirementIds : [view.requirementId]).join(' / ') }}
+    <div v-if="view.issueId || view.issueIds?.length || view.branch || view.round" class="acceptance-refs">
+      <span v-if="view.issueIds?.length || view.issueId" class="mono" data-testid="acceptance-issue-ids">
+        issue {{ (view.issueIds?.length ? view.issueIds : [view.issueId]).join(' / ') }}
       </span>
       <span v-if="view.branch" class="mono">分支 {{ view.branch }}</span>
       <span v-if="view.round" class="mono">第 {{ view.round }} 轮</span>

@@ -4,19 +4,19 @@ import { suggestAgentName } from '../../api/agents'
 import { errorMessage } from '../../api/client'
 import { runtimeDisplayName } from '../../api/meta'
 import {
-  DEFAULT_SECRETARY_NAME,
-  DEFAULT_SECRETARY_SKILL_ID,
-  DEFAULT_SECRETARY_SKILL_NAME,
+  DEFAULT_COS_NAME,
+  DEFAULT_COS_SKILL_ID,
+  DEFAULT_COS_SKILL_NAME,
   runtimeNeedsProvider,
   sameStringSet,
-  secretaryIsRunning,
-  secretaryStatusMeta,
+  cosIsRunning,
+  cosStatusMeta,
   settingsRuntimeId,
   settingsRuntimeLabel,
 } from '../../lib/settingsView'
 import { useAgentsStore } from '../../stores/agents'
 import { useMetaStore } from '../../stores/meta'
-import { useSecretaryStore } from '../../stores/secretary'
+import { useCoSStore } from '../../stores/cos'
 import { useSitesStore } from '../../stores/sites'
 import { useSkillsStore } from '../../stores/skills'
 import { useUiStore } from '../../stores/ui'
@@ -24,11 +24,11 @@ import Avatar from '../ui/Avatar.vue'
 import Button from '../ui/Button.vue'
 import Icon from '../ui/Icon.vue'
 import Tag from '../ui/Tag.vue'
-import SecretaryCreateDialog from './SecretaryCreateDialog.vue'
+import CoSCreateDialog from './CoSCreateDialog.vue'
 
 /**
- * Settings → 02 Secretary.
- * One global singleton backed by GET/POST /secretary + PATCH /agents/{id}/config
+ * Settings → 02 CoS.
+ * One global singleton backed by GET/POST /cos + PATCH /agents/{id}/config
  * + start/stop/restart/reset-session. No delete, no second instance, no site
  * editing; the only site rendering is the read-only identity chip (boss site,
  * same store as the topbar pill).
@@ -38,13 +38,13 @@ const props = defineProps<{
 }>()
 
 const meta = useMetaStore()
-const secretary = useSecretaryStore()
+const cos = useCoSStore()
 const sites = useSitesStore()
 const skills = useSkillsStore()
 const agents = useAgentsStore()
 const ui = useUiStore()
 
-interface SecretaryDraft {
+interface CoSDraft {
   name: string
   runtimeId: string
   model: string
@@ -53,7 +53,7 @@ interface SecretaryDraft {
   skills: string[]
 }
 
-const draft = reactive<SecretaryDraft>({
+const draft = reactive<CoSDraft>({
   name: '',
   runtimeId: '',
   model: '',
@@ -62,9 +62,9 @@ const draft = reactive<SecretaryDraft>({
   skills: [],
 })
 
-/** Default Secretary persona from GET /meta.promptDefaults (M9); no local copy. */
-const defaultSecretaryPersona = computed(
-  () => meta.meta?.promptDefaults?.defaultSecretaryPersona?.trim() || '',
+/** Default CoS persona from GET /meta.promptDefaults (M9); no local copy. */
+const defaultCoSPersona = computed(
+  () => meta.meta?.promptDefaults?.defaultCoSPersona?.trim() || '',
 )
 
 const fixed = computed(() => meta.meta?.promptDefaults)
@@ -72,10 +72,10 @@ const fixed = computed(() => meta.meta?.promptDefaults)
 /** Fill the textarea with the platform default persona (does not save by itself). */
 function restoreDefaultPrompt(): void {
   if (busy.value) return
-  draft.prompt = defaultSecretaryPersona.value
+  draft.prompt = defaultCoSPersona.value
   clearMessages()
 }
-const baseline = ref<SecretaryDraft | null>(null)
+const baseline = ref<CoSDraft | null>(null)
 const createOpen = ref(false)
 const nameRefreshing = ref(false)
 const stopping = ref(false)
@@ -89,24 +89,24 @@ let forceDraftSync = false
 let feedbackTimer = 0
 let resetTimer = 0
 
-const statusMeta = computed(() => secretaryStatusMeta(secretary.agent?.status, secretary.agent?.statusRaw))
-const running = computed(() => secretaryIsRunning(statusMeta.value))
+const statusMeta = computed(() => cosStatusMeta(cos.agent?.status, cos.agent?.statusRaw))
+const running = computed(() => cosIsRunning(statusMeta.value))
 const busy = computed(
   () =>
-    secretary.loading ||
-    secretary.saving ||
-    secretary.starting ||
-    secretary.restarting ||
-    secretary.resetting ||
+    cos.loading ||
+    cos.saving ||
+    cos.starting ||
+    cos.restarting ||
+    cos.resetting ||
     stopping.value,
 )
 const displayName = computed(
-  () => draft.name.trim() || baseline.value?.name || secretary.name || DEFAULT_SECRETARY_NAME,
+  () => draft.name.trim() || baseline.value?.name || cos.name || DEFAULT_COS_NAME,
 )
 
 /** Snapshot of what the hub reports as saved (defaults folded in for stable diffs). */
-function savedSnapshot(): SecretaryDraft | null {
-  const info = secretary.info
+function savedSnapshot(): CoSDraft | null {
+  const info = cos.info
   if (!info) return null
   const agent = info.agent
   const rawConfig = info.config ?? {}
@@ -115,24 +115,24 @@ function savedSnapshot(): SecretaryDraft | null {
   const configModel = typeof rawConfig.model === 'string' ? rawConfig.model : ''
   const configProvider = typeof rawConfig.provider === 'string' ? rawConfig.provider : ''
   return {
-    name: agent.name || DEFAULT_SECRETARY_NAME,
+    name: agent.name || DEFAULT_COS_NAME,
     runtimeId,
     model: agent.model || configModel || (isDsh ? meta.meta?.dshDefaults?.model || '' : ''),
     provider:
       info.effectiveConfig?.provider ||
       configProvider ||
       (isDsh ? meta.meta?.dshDefaults?.provider || '' : ''),
-    prompt: info.prompt || defaultSecretaryPersona.value || '',
+    prompt: info.prompt || defaultCoSPersona.value || '',
     skills: [...(info.skills ?? [])],
   }
 }
 
-const saved = computed<SecretaryDraft | null>(() => savedSnapshot())
+const saved = computed<CoSDraft | null>(() => savedSnapshot())
 const savedKey = computed(() => JSON.stringify(saved.value ?? null))
 
-function draftValue(): SecretaryDraft {
+function draftValue(): CoSDraft {
   return {
-    name: draft.name.trim() || baseline.value?.name || DEFAULT_SECRETARY_NAME,
+    name: draft.name.trim() || baseline.value?.name || DEFAULT_COS_NAME,
     runtimeId: draft.runtimeId,
     model: draft.model.trim(),
     provider: draft.provider.trim(),
@@ -141,7 +141,7 @@ function draftValue(): SecretaryDraft {
   }
 }
 
-function sameDraft(a: SecretaryDraft, b: SecretaryDraft): boolean {
+function sameDraft(a: CoSDraft, b: CoSDraft): boolean {
   return (
     a.name === b.name &&
     a.runtimeId === b.runtimeId &&
@@ -152,7 +152,7 @@ function sameDraft(a: SecretaryDraft, b: SecretaryDraft): boolean {
   )
 }
 
-function applyDraft(value: SecretaryDraft): void {
+function applyDraft(value: CoSDraft): void {
   draft.name = value.name
   draft.runtimeId = value.runtimeId
   draft.model = value.model
@@ -184,7 +184,7 @@ watch(savedKey, () => {
   if (!previous || forceDraftSync || sameDraft(draftValue(), previous)) applyDraft(next)
 })
 
-const secretaryDirty = computed(() => {
+const cosDirty = computed(() => {
   const base = baseline.value
   if (!base) return false
   return !sameDraft(draftValue(), base)
@@ -236,9 +236,9 @@ const skillOptions = computed(() => {
   return list
 })
 const skillsError = computed(() => skills.available === false || Boolean(skills.error))
-/** M9 default Secretary skill: managing-up (the legacy duty skill is retired). */
+/** M9 default CoS skill: managing-up (the legacy duty skill is retired). */
 const defaultSkillEnabled = computed(() =>
-  skills.skills.some((skill) => skill.id === DEFAULT_SECRETARY_SKILL_ID && skill.enabled),
+  skills.skills.some((skill) => skill.id === DEFAULT_COS_SKILL_ID && skill.enabled),
 )
 const defaultSkillWarning = computed(() => skills.loaded && !defaultSkillEnabled.value)
 
@@ -289,7 +289,7 @@ function closeCreate(): void {
 }
 
 async function retryLoad(): Promise<void> {
-  await secretary.load(true)
+  await cos.load(true)
 }
 
 async function regenerateName(): Promise<void> {
@@ -311,7 +311,7 @@ async function recheckRuntimes(): Promise<void> {
   else ui.toast('已重新检测 runtime')
 }
 
-async function saveSecretary(): Promise<void> {
+async function saveCoS(): Promise<void> {
   if (busy.value) return
   const base = baseline.value
   if (!base) return
@@ -336,7 +336,7 @@ async function saveSecretary(): Promise<void> {
   }
   forceDraftSync = true
   try {
-    const outcome = await secretary.save(patch)
+    const outcome = await cos.save(patch)
     if (outcome.error) {
       saveError.value = outcome.error
       ui.toast(`保存失败：${outcome.error}`, 'error')
@@ -354,45 +354,45 @@ async function saveSecretary(): Promise<void> {
   }
 }
 
-async function startSecretary(): Promise<void> {
-  if (busy.value || !secretary.id) return
+async function startCoS(): Promise<void> {
+  if (busy.value || !cos.id) return
   clearMessages()
   try {
-    const outcome = await secretary.start()
+    const outcome = await cos.start()
     if (outcome.error) {
       actionError.value = `启动失败：${outcome.error}`
-      retryAction.value = startSecretary
+      retryAction.value = startCoS
       ui.toast(actionError.value, 'error')
       return
     }
-    flash('秘书已启动。')
-    ui.toast('秘书已启动')
+    flash('CoS 已启动。')
+    ui.toast('CoS 已启动')
     void agents.load(true)
   } catch (cause) {
     actionError.value = `启动失败：${errorMessage(cause)}`
-    retryAction.value = startSecretary
+    retryAction.value = startCoS
     ui.toast(actionError.value, 'error')
   }
 }
 
-async function stopSecretary(): Promise<void> {
-  if (busy.value || !secretary.id) return
+async function stopCoS(): Promise<void> {
+  if (busy.value || !cos.id) return
   clearMessages()
   stopping.value = true
   try {
-    const outcome = await secretary.stop()
+    const outcome = await cos.stop()
     if (outcome.error) {
       actionError.value = `停止失败：${outcome.error}`
-      retryAction.value = stopSecretary
+      retryAction.value = stopCoS
       ui.toast(actionError.value, 'error')
       return
     }
-    flash('秘书已停止。')
-    ui.toast('秘书已停止')
+    flash('CoS 已停止。')
+    ui.toast('CoS 已停止')
     void agents.load(true)
   } catch (cause) {
     actionError.value = `停止失败：${errorMessage(cause)}`
-    retryAction.value = stopSecretary
+    retryAction.value = stopCoS
     ui.toast(actionError.value, 'error')
   } finally {
     stopping.value = false
@@ -400,38 +400,38 @@ async function stopSecretary(): Promise<void> {
 }
 
 function toggleStatus(): void {
-  if (running.value) void stopSecretary()
-  else void startSecretary()
+  if (running.value) void stopCoS()
+  else void startCoS()
 }
 
-async function restartSecretary(): Promise<void> {
-  if (busy.value || !secretary.id) return
+async function restartCoS(): Promise<void> {
+  if (busy.value || !cos.id) return
   clearMessages()
   try {
-    const outcome = await secretary.restart()
+    const outcome = await cos.restart()
     if (outcome.error) {
       actionError.value = `重启失败：${outcome.error}`
-      retryAction.value = restartSecretary
+      retryAction.value = restartCoS
       ui.toast(actionError.value, 'error')
       return
     }
-    flash('秘书已重启。')
-    ui.toast('秘书已重启')
+    flash('CoS 已重启。')
+    ui.toast('CoS 已重启')
     void agents.load(true)
   } catch (cause) {
     actionError.value = `重启失败：${errorMessage(cause)}`
-    retryAction.value = restartSecretary
+    retryAction.value = restartCoS
     ui.toast(actionError.value, 'error')
   }
 }
 
 async function confirmReset(): Promise<void> {
-  if (busy.value || !secretary.id) return
+  if (busy.value || !cos.id) return
   resetArmed.value = false
   window.clearTimeout(resetTimer)
   clearMessages()
   try {
-    const outcome = await secretary.resetSession()
+    const outcome = await cos.resetSession()
     if (outcome.error) {
       actionError.value = `重置失败：${outcome.error}`
       retryAction.value = confirmReset
@@ -473,51 +473,51 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="secretary-settings-wrap">
-    <div v-if="secretary.loading && !secretary.info && !secretary.loaded" class="settings-empty" role="status" data-testid="secretary-loading">
-      正在读取 Secretary…
+  <div class="cos-settings-wrap">
+    <div v-if="cos.loading && !cos.info && !cos.loaded" class="settings-empty" role="status" data-testid="cos-loading">
+      正在读取 CoS…
     </div>
 
-    <div v-else-if="secretary.error && !secretary.info" class="settings-error" role="alert" data-testid="secretary-load-error">
-      读取 Secretary 失败：{{ secretary.error }}
+    <div v-else-if="cos.error && !cos.info" class="settings-error" role="alert" data-testid="cos-load-error">
+      读取 CoS 失败：{{ cos.error }}
       <button type="button" class="settings-text-btn" @click="retryLoad">重试</button>
     </div>
 
-    <div v-else-if="!secretary.info" class="settings-empty" data-testid="secretary-empty">
-      <p class="settings-empty-text">还没有秘书。</p>
-      <Button size="sm" variant="solid" data-testid="secretary-create" :on-click="openCreate">创建秘书</Button>
+    <div v-else-if="!cos.info" class="settings-empty" data-testid="cos-empty">
+      <p class="settings-empty-text">还没有 CoS。</p>
+      <Button size="sm" variant="solid" data-testid="cos-create" :on-click="openCreate">创建 CoS</Button>
     </div>
 
-    <div v-else class="set-body secretary-settings">
-      <div class="secretary-identity" data-testid="secretary-identity">
-        <span class="secretary-identity-avatar"><Avatar :name="displayName" seed="secretary" /></span>
-        <div class="secretary-identity-meta">
-          <span class="secretary-identity-name">{{ displayName }}</span>
+    <div v-else class="set-body cos-settings">
+      <div class="cos-identity" data-testid="cos-identity">
+        <span class="cos-identity-avatar"><Avatar :name="displayName" seed="cos" /></span>
+        <div class="cos-identity-meta">
+          <span class="cos-identity-name">{{ displayName }}</span>
           <Tag
-            class="secretary-status-tag"
+            class="cos-status-tag"
             :class="`tone-${statusMeta.tone}`"
-            data-testid="secretary-status"
+            data-testid="cos-status"
             :data-status="statusMeta.key"
           ><span class="dot" aria-hidden="true"></span>{{ statusMeta.label }}</Tag>
-          <span class="secretary-site-chip mono" data-testid="secretary-site" :title="sites.bossSiteText">
+          <span class="cos-site-chip mono" data-testid="cos-site" :title="sites.bossSiteText">
             <Icon name="site" :size="12" /> {{ sites.bossSiteText }}
           </span>
         </div>
       </div>
 
-      <p v-if="secretary.error" class="secretary-inline-error" role="alert" data-testid="secretary-refresh-error">
-        刷新状态失败：{{ secretary.error }}
+      <p v-if="cos.error" class="cos-inline-error" role="alert" data-testid="cos-refresh-error">
+        刷新状态失败：{{ cos.error }}
         <button type="button" class="settings-text-btn" @click="retryLoad">重试</button>
       </p>
 
-      <div class="field secretary-name-field">
-        <label class="field-label" for="secretary-name">名称</label>
-        <span class="secretary-name-row">
+      <div class="field cos-name-field">
+        <label class="field-label" for="cos-name">名称</label>
+        <span class="cos-name-row">
           <input
-            id="secretary-name"
+            id="cos-name"
             v-model="draft.name"
             class="input"
-            data-testid="secretary-name"
+            data-testid="cos-name"
             maxlength="120"
             placeholder="Old Humpy"
             autocomplete="off"
@@ -525,19 +525,19 @@ onBeforeUnmount(() => {
           <Button
             size="sm"
             variant="quiet"
-            data-testid="secretary-name-refresh"
+            data-testid="cos-name-refresh"
             :loading="nameRefreshing"
             :on-click="regenerateName"
           >重新生成</Button>
         </span>
       </div>
 
-      <div class="form-grid secretary-form-grid" :class="{ 'secretary-form-grid--three': needsProvider }">
+      <div class="form-grid cos-form-grid" :class="{ 'cos-form-grid--three': needsProvider }">
         <label class="field">
           <span class="field-label">Runtime</span>
           <select
             class="select"
-            data-testid="secretary-runtime"
+            data-testid="cos-runtime"
             :value="draft.runtimeId"
             :disabled="busy"
             @change="onRuntimeChange"
@@ -553,7 +553,7 @@ onBeforeUnmount(() => {
             v-if="hasModelOptions"
             v-model="draft.model"
             class="select"
-            data-testid="secretary-model"
+            data-testid="cos-model"
             :disabled="busy"
           >
             <option value="">runtime 默认</option>
@@ -563,7 +563,7 @@ onBeforeUnmount(() => {
             v-else
             v-model="draft.model"
             class="input"
-            data-testid="secretary-model"
+            data-testid="cos-model"
             :placeholder="draft.runtimeId === 'opencode' ? '留空 = 免费 opencode/deepseek-v4.1-flash-free' : 'runtime 默认'"
             autocomplete="off"
             :disabled="busy"
@@ -574,7 +574,7 @@ onBeforeUnmount(() => {
           <input
             v-model="draft.provider"
             class="input"
-            data-testid="secretary-provider"
+            data-testid="cos-provider"
             placeholder="runtime 默认"
             autocomplete="off"
             :disabled="busy"
@@ -582,67 +582,67 @@ onBeforeUnmount(() => {
         </label>
       </div>
 
-      <p v-if="switchingRuntime" class="secretary-inline-warn" role="status" data-testid="secretary-runtime-warning">
+      <p v-if="switchingRuntime" class="cos-inline-warn" role="status" data-testid="cos-runtime-warning">
         切换 runtime 会重启并开启新 session；旧 session 不能跨 runtime 恢复。
       </p>
 
-      <div class="secretary-prompt-field">
-        <div class="secretary-prompt-head">
-          <label class="field-label" for="secretary-prompt">Secretary 人格（Persona）</label>
+      <div class="cos-prompt-field">
+        <div class="cos-prompt-head">
+          <label class="field-label" for="cos-prompt">CoS 人格（Persona）</label>
           <button
             type="button"
             class="settings-text-btn"
-            data-testid="secretary-prompt-restore-default"
-            :disabled="busy || !defaultSecretaryPersona || draft.prompt === defaultSecretaryPersona"
+            data-testid="cos-prompt-restore-default"
+            :disabled="busy || !defaultCoSPersona || draft.prompt === defaultCoSPersona"
             @click="restoreDefaultPrompt"
           >恢复默认人格</button>
         </div>
         <textarea
-          id="secretary-prompt"
+          id="cos-prompt"
           v-model="draft.prompt"
           class="textarea"
           rows="6"
-          data-testid="secretary-prompt"
-          aria-label="Secretary 人格（Persona）"
-          placeholder="默认填入平台 Secretary 人格；可继续修改。"
+          data-testid="cos-prompt"
+          aria-label="CoS 人格（Persona）"
+          placeholder="默认填入平台 CoS 人格；可继续修改。"
           :disabled="busy"
         ></textarea>
-        <p class="set-hint secretary-save-hint">
+        <p class="set-hint cos-save-hint">
           助理 / 文书定位：帮 boss 使用 Hub、按指示传话与整理文书；无决定权。固定层（平台介绍、协作流程、硬规则）由平台只读注入，不在此编辑。
         </p>
       </div>
-      <details class="secretary-fixed-layers" data-testid="secretary-fixed-layers">
+      <details class="cos-fixed-layers" data-testid="cos-fixed-layers">
         <summary>查看固定层（只读）</summary>
-        <div class="secretary-fixed-layer">
+        <div class="cos-fixed-layer">
           <b>平台介绍</b>
-          <p data-testid="secretary-fixed-platform">{{ fixed?.platformIntro || '—' }}</p>
+          <p data-testid="cos-fixed-platform">{{ fixed?.platformIntro || '—' }}</p>
         </div>
-        <div class="secretary-fixed-layer">
+        <div class="cos-fixed-layer">
           <b>协作流程</b>
-          <p data-testid="secretary-fixed-workflow">{{ fixed?.collaborationWorkflow || '—' }}</p>
+          <p data-testid="cos-fixed-workflow">{{ fixed?.collaborationWorkflow || '—' }}</p>
         </div>
-        <div class="secretary-fixed-layer">
+        <div class="cos-fixed-layer">
           <b>硬规则</b>
-          <p data-testid="secretary-fixed-hardrules">{{ fixed?.hardRules || '—' }}</p>
+          <p data-testid="cos-fixed-hardrules">{{ fixed?.hardRules || '—' }}</p>
         </div>
       </details>
 
-      <div class="secretary-skill-block">
-        <div class="secretary-skill-head">
+      <div class="cos-skill-block">
+        <div class="cos-skill-head">
           <span class="field-label">Skills</span>
           <button
             type="button"
-            class="secretary-skill-manage"
-            data-testid="secretary-skills-manage"
+            class="cos-skill-manage"
+            data-testid="cos-skills-manage"
             @click="openSkillsRepo"
           >管理 skill 仓库</button>
         </div>
-        <p v-if="skillsError" class="secretary-inline-error" role="alert">
+        <p v-if="skillsError" class="cos-inline-error" role="alert">
           Skills 仓库读取失败。{{ skills.error || '' }}
           <button type="button" class="settings-text-btn" @click="retrySkills">重试</button>
         </p>
-        <p v-else-if="skills.loading && !skills.loaded" class="secretary-skill-note">正在读取 Skills 仓库…</p>
-        <div v-else-if="skillOptions.length" class="skill-cfg-list secretary-skill-list" data-testid="secretary-skills">
+        <p v-else-if="skills.loading && !skills.loaded" class="cos-skill-note">正在读取 Skills 仓库…</p>
+        <div v-else-if="skillOptions.length" class="skill-cfg-list cos-skill-list" data-testid="cos-skills">
           <label
             v-for="skill in skillOptions"
             :key="skill.id"
@@ -654,7 +654,7 @@ onBeforeUnmount(() => {
               type="checkbox"
               :checked="draft.skills.includes(skill.id)"
               :disabled="!skill.enabled || busy"
-              :data-testid="`secretary-skill-${skill.id}`"
+              :data-testid="`cos-skill-${skill.id}`"
               @change="toggleSkill(skill.id)"
             />
             <span class="skill-picker-copy">
@@ -663,75 +663,75 @@ onBeforeUnmount(() => {
             </span>
           </label>
         </div>
-        <p v-else-if="skills.loaded" class="secretary-skill-note">仓库里还没有 skill。</p>
-        <p v-if="defaultSkillWarning" class="secretary-inline-warn" role="status" data-testid="secretary-default-skill-warning">
-          仓库中未启用 {{ DEFAULT_SECRETARY_SKILL_ID }}（{{ DEFAULT_SECRETARY_SKILL_NAME }}）；下次启动不再注入。
+        <p v-else-if="skills.loaded" class="cos-skill-note">仓库里还没有 skill。</p>
+        <p v-if="defaultSkillWarning" class="cos-inline-warn" role="status" data-testid="cos-default-skill-warning">
+          仓库中未启用 {{ DEFAULT_COS_SKILL_ID }}（{{ DEFAULT_COS_SKILL_NAME }}）；下次启动不再注入。
         </p>
       </div>
 
-      <p v-if="!hasReadyRuntime" class="secretary-inline-warn" role="alert" data-testid="secretary-no-runtime">
+      <p v-if="!hasReadyRuntime" class="cos-inline-warn" role="alert" data-testid="cos-no-runtime">
         没有可用 runtime，无法保存配置。
         <button type="button" class="settings-text-btn" :disabled="meta.loading" @click="recheckRuntimes">重新检测</button>
       </p>
 
-      <p v-if="saveError" class="secretary-inline-error" role="alert" data-testid="secretary-save-error">
+      <p v-if="saveError" class="cos-inline-error" role="alert" data-testid="cos-save-error">
         保存失败：{{ saveError }}
-        <button type="button" class="settings-text-btn" :disabled="busy" @click="saveSecretary">重试</button>
+        <button type="button" class="settings-text-btn" :disabled="busy" @click="saveCoS">重试</button>
       </p>
-      <p v-if="actionError" class="secretary-inline-error" role="alert" data-testid="secretary-action-error">
+      <p v-if="actionError" class="cos-inline-error" role="alert" data-testid="cos-action-error">
         {{ actionError }}
         <button type="button" class="settings-text-btn" :disabled="busy" @click="retryAction?.()">重试</button>
       </p>
 
-      <div class="secretary-actions">
+      <div class="cos-actions">
         <Button
           variant="solid"
           size="sm"
-          data-testid="secretary-save"
+          data-testid="cos-save"
           :disabled="busy || !hasReadyRuntime"
-          :loading="secretary.saving"
-          :on-click="saveSecretary"
+          :loading="cos.saving"
+          :on-click="saveCoS"
         >保存配置</Button>
         <Button
           size="sm"
-          :data-testid="running ? 'secretary-stop' : 'secretary-start'"
+          :data-testid="running ? 'cos-stop' : 'cos-start'"
           :disabled="busy || !hasReadyRuntime"
-          :loading="stopping || secretary.starting"
+          :loading="stopping || cos.starting"
           :on-click="toggleStatus"
-        >{{ running ? '停止秘书' : '启动秘书' }}</Button>
+        >{{ running ? '停止 CoS' : '启动 CoS' }}</Button>
         <Button
           v-if="running"
           size="sm"
-          data-testid="secretary-restart"
+          data-testid="cos-restart"
           :disabled="busy"
-          :loading="secretary.restarting"
-          :on-click="restartSecretary"
+          :loading="cos.restarting"
+          :on-click="restartCoS"
         >重启</Button>
         <Button
           size="sm"
           variant="quiet"
-          data-testid="secretary-reset"
+          data-testid="cos-reset"
           :disabled="busy"
-          :loading="secretary.resetting"
+          :loading="cos.resetting"
           :data-armed="resetArmed ? 'true' : 'false'"
           :on-click="onResetClick"
         >{{ resetArmed ? '再点一次确认重置' : '重置会话' }}</Button>
-        <span v-if="feedback" class="config-toast-inline" role="status" data-testid="secretary-feedback">{{ feedback }}</span>
-        <span v-else-if="secretaryDirty" class="secretary-dirty-hint" data-testid="secretary-dirty">有未保存的修改</span>
+        <span v-if="feedback" class="config-toast-inline" role="status" data-testid="cos-feedback">{{ feedback }}</span>
+        <span v-else-if="cosDirty" class="cos-dirty-hint" data-testid="cos-dirty">有未保存的修改</span>
       </div>
 
-      <p v-if="resetArmed" class="secretary-inline-warn" role="status" data-testid="secretary-reset-warning">
+      <p v-if="resetArmed" class="cos-inline-warn" role="status" data-testid="cos-reset-warning">
         重置会清空对话上下文；长期知识文档保留。
       </p>
-      <p v-else class="set-hint secretary-save-hint">保存后下次启动/重启该 Secretary 生效（停止 → 启动）。</p>
+      <p v-else class="set-hint cos-save-hint">保存后下次启动/重启该 CoS 生效（停止 → 启动）。</p>
     </div>
 
-    <SecretaryCreateDialog v-if="createOpen" :on-close="closeCreate" :on-navigate="props.onNavigate" />
+    <CoSCreateDialog v-if="createOpen" :on-close="closeCreate" :on-navigate="props.onNavigate" />
   </div>
 </template>
 
 <style scoped>
-.secretary-settings-wrap {
+.cos-settings-wrap {
   display: block;
 }
 .settings-empty {
@@ -765,25 +765,25 @@ onBeforeUnmount(() => {
   opacity: 0.5;
   cursor: not-allowed;
 }
-.secretary-form-grid {
+.cos-form-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-.secretary-form-grid--three {
+.cos-form-grid--three {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
-.secretary-inline-error {
+.cos-inline-error {
   margin: 0 0 var(--space-2-5);
   font-size: 11px;
   line-height: 1.6;
   color: var(--red);
 }
-.secretary-skill-note {
+.cos-skill-note {
   margin: 0;
   font-size: 11px;
   line-height: 1.6;
   color: var(--muted);
 }
-.secretary-skill-manage {
+.cos-skill-manage {
   margin-left: auto;
   border: 0;
   background: none;
@@ -793,48 +793,48 @@ onBeforeUnmount(() => {
   color: var(--copper-ink);
   cursor: pointer;
 }
-.secretary-skill-manage:hover {
+.cos-skill-manage:hover {
   text-decoration: underline;
 }
-.secretary-status-tag {
+.cos-status-tag {
   gap: var(--space-1);
 }
-.secretary-status-tag .dot {
+.cos-status-tag .dot {
   width: 5px;
   height: 5px;
   background: currentColor;
 }
-.secretary-status-tag.tone-ok {
+.cos-status-tag.tone-ok {
   color: var(--green);
   border-color: var(--green);
 }
-.secretary-status-tag.tone-idle {
+.cos-status-tag.tone-idle {
   color: var(--copper-ink);
   border-color: var(--hair-strong);
 }
-.secretary-status-tag.tone-bad {
+.cos-status-tag.tone-bad {
   color: var(--red);
   border-color: var(--red);
 }
-.secretary-status-tag.tone-muted {
+.cos-status-tag.tone-muted {
   color: var(--muted);
 }
-.secretary-dirty-hint {
+.cos-dirty-hint {
   font-size: 10px;
   color: var(--muted);
 }
-.secretary-prompt-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-1); }
-.secretary-fixed-layers { border: 1px solid var(--hair); border-radius: 6px; background: var(--sheet-2); padding: var(--space-2-5) var(--space-3); font-size: 11px; line-height: 1.6; color: var(--ink-2); }
-.secretary-fixed-layers > summary { cursor: pointer; font-weight: 500; color: var(--ink); }
-.secretary-fixed-layer { margin-top: var(--space-2); }
-.secretary-fixed-layer b { display: block; font-size: 11.5px; }
-.secretary-fixed-layer p { margin: var(--space-0-5) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cos-prompt-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-1); }
+.cos-fixed-layers { border: 1px solid var(--hair); border-radius: 6px; background: var(--sheet-2); padding: var(--space-2-5) var(--space-3); font-size: 11px; line-height: 1.6; color: var(--ink-2); }
+.cos-fixed-layers > summary { cursor: pointer; font-weight: 500; color: var(--ink); }
+.cos-fixed-layer { margin-top: var(--space-2); }
+.cos-fixed-layer b { display: block; font-size: 11.5px; }
+.cos-fixed-layer p { margin: var(--space-0-5) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 720px) {
-  .secretary-form-grid,
-  .secretary-form-grid--three {
+  .cos-form-grid,
+  .cos-form-grid--three {
     grid-template-columns: 1fr;
   }
-  .secretary-actions {
+  .cos-actions {
     row-gap: var(--space-2);
   }
   .config-toast-inline {

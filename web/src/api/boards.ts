@@ -36,10 +36,10 @@ function normalizeWarning(payload: unknown): BoardWarning {
   }
 }
 
-export async function getBoard(requirementId: string): Promise<Board> {
-  const data = asRecord(await api.get<unknown>(`/boards/${encodeURIComponent(requirementId)}`))
+export async function getBoard(issueId: string): Promise<Board> {
+  const data = asRecord(await api.get<unknown>(`/boards/${encodeURIComponent(issueId)}`))
   return {
-    requirementId: pickString(data, 'requirementId', 'requirement_id') ?? requirementId,
+    issueId: pickString(data, 'issueId', 'issue_id') ?? issueId,
     readOnly: pick(data, 'readOnly', 'read_only') !== false,
     pages: listOf(data, 'pages').map(normalizePage).sort((a, b) => a.pageId.localeCompare(b.pageId)),
     warnings: listOf(data, 'warnings').map(normalizeWarning),

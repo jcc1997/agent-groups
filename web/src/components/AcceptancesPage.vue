@@ -15,7 +15,7 @@ import PageHeader from './ui/PageHeader.vue'
  *
  * The acceptance UX: every submitted acceptance plus the Boss outcomes —
  * approve, reject (reason required) and supersede (reason required, optional
- * replacement requirement). There is no acceptance room/tab any more: details
+ * replacement issue). There is no acceptance room/tab any more: details
  * and evidence live on this card, and approve works even when the submitting
  * leader or the legacy acceptance room row is missing.
  */
@@ -37,11 +37,11 @@ const supersedeError = ref('')
 const FLAG_META: Record<string, { label: string; hint: string }> = {
   leader_archived: { label: 'Leader 已归档', hint: '提交这次验收的 leader 已归档' },
   leader_missing: { label: 'Leader 缺失', hint: '找不到提交这次验收的 leader' },
-  duplicate: { label: '疑似重复', hint: '同一需求还有其它待验收卡' },
-  superseded_candidate: { label: '疑似已被替代', hint: '同项目有更新的相似需求，或共享 PR/SHA 的更新验收' },
-  stale: { label: '滞留 / 过期', hint: '已等待 ≥24 小时，或需求 / 房间已结束' },
+  duplicate: { label: '疑似重复', hint: '同一 issue 还有其它待验收卡' },
+  superseded_candidate: { label: '疑似已被替代', hint: '同项目有更新的相似 issue，或共享 PR/SHA 的更新验收' },
+  stale: { label: '滞留 / 过期', hint: '已等待 ≥24 小时，或 issue / 房间已结束' },
   evidence_missing: { label: '缺少证据', hint: '证据、链接、PR/SHA 与检查记录均为空' },
-  evidence_mismatch: { label: '证据重叠', hint: '同一 PR/SHA 也出现在另一个需求的待验收卡' },
+  evidence_mismatch: { label: '证据重叠', hint: '同一 PR/SHA 也出现在另一个 issue 的待验收卡' },
 }
 
 const staleCount = computed(() => items.value.filter((item) => item.flags.includes('stale')).length)
@@ -120,7 +120,7 @@ async function approveItem(item: AcceptanceListItem): Promise<void> {
   if (busyId.value) return
   const result = await ui.confirm({
     title: '通过这次验收？',
-    body: `将通过「${item.requirementTitle || item.requirementId}」：需求标记为已验收并关闭，尚未完成的关联任务会收敛为 done。`,
+    body: `将通过「${item.issueTitle || item.issueId}」：issue 标记为已验收并关闭，尚未完成的关联任务会收敛为 done。`,
     confirmLabel: '通过',
     note: {
       label: '说明（可选）',
@@ -135,7 +135,7 @@ async function approveItem(item: AcceptanceListItem): Promise<void> {
   actionError.value = ''
   try {
     await approveAcceptance(item.id, (result.note ?? '').trim() || undefined)
-    ui.toast('已通过验收，需求已关闭')
+    ui.toast('已通过验收，issue 已关闭')
     await load(true)
   } catch (cause) {
     actionError.value = `通过失败：${errorMessage(cause)}`
@@ -149,7 +149,7 @@ async function rejectItem(item: AcceptanceListItem): Promise<void> {
   if (busyId.value) return
   const result = await ui.confirm({
     title: '打回这次验收？',
-    body: `打回后 Leader 会收到原因；旧验收记为 rejected，需求回到可继续状态（已通过/已取消等终态保持不变）。`,
+    body: `打回后 Leader 会收到原因；旧验收记为 rejected，issue 回到可继续状态（已通过/已取消等终态保持不变）。`,
     confirmLabel: '打回',
     danger: true,
     note: {
@@ -270,7 +270,7 @@ async function submitSupersede(): Promise<void> {
         class="acceptance-queue-item"
         data-testid="acceptance-queue-item"
         :data-acceptance-id="item.id"
-        :data-requirement-id="item.requirementId"
+        :data-issue-id="item.issueId"
         :data-leader-id="item.leaderId"
         :data-room-id="item.roomId"
         :data-flags="item.flags.join(',')"
@@ -278,18 +278,18 @@ async function submitSupersede(): Promise<void> {
         <header class="queue-item-head">
           <div class="queue-item-heading">
             <div class="queue-kicker mono">
-              需求 {{ item.requirementId }}
+              issue {{ item.issueId }}
               <span>· 第 {{ item.round }} 轮</span>
               <span v-if="item.projectName">· {{ item.projectName }}</span>
             </div>
-            <h2 class="queue-title">{{ item.requirementTitle || '未命名需求' }}</h2>
+            <h2 class="queue-title">{{ item.issueTitle || '未命名 issue' }}</h2>
             <p
-              v-if="item.requirementIds && item.requirementIds.length > 1"
-              class="queue-linked-requirements mono"
-              data-testid="acceptance-queue-requirement-ids"
+              v-if="item.issueIds && item.issueIds.length > 1"
+              class="queue-linked-issues mono"
+              data-testid="acceptance-queue-issue-ids"
             >
-              关联 {{ item.requirementIds.length }} 个需求：
-              {{ (item.requirementTitles?.length ? item.requirementTitles : item.requirementIds).join(' / ') }}
+              关联 {{ item.issueIds.length }} 个 issue：
+              {{ (item.issueTitles?.length ? item.issueTitles : item.issueIds).join(' / ') }}
             </p>
           </div>
           <div v-if="item.flags.length" class="queue-flags">
@@ -439,7 +439,7 @@ async function submitSupersede(): Promise<void> {
             <button type="button" class="create-close" aria-label="关闭" data-testid="acceptance-supersede-close" @click="closeSupersede">×</button>
           </div>
           <p class="queue-dialog-body">
-            把「{{ supersedeTarget.requirementTitle || supersedeTarget.requirementId }}」的待验收卡收尾为已替代；旧需求会关闭，新需求不会被改动。
+            把「{{ supersedeTarget.issueTitle || supersedeTarget.issueId }}」的待验收卡收尾为已替代；旧 issue 会关闭，新 issue 不会被改动。
           </p>
           <label class="field queue-dialog-field">
             <span class="field-label">替代原因（必填）</span>
@@ -448,18 +448,18 @@ async function submitSupersede(): Promise<void> {
               class="textarea"
               rows="3"
               data-testid="acceptance-supersede-reason"
-              placeholder="例如：由新的图片池需求替代，旧提交不再验收"
+              placeholder="例如：由新的图片池 issue 替代，旧提交不再验收"
             ></textarea>
           </label>
           <label class="field queue-dialog-field">
-            <span class="field-label">替代需求 ID（可选）</span>
+            <span class="field-label">替代 issue ID（可选）</span>
             <input
               v-model="supersedeBy"
               class="input"
               type="text"
               data-testid="acceptance-supersede-by"
               list="acceptance-supersede-candidates"
-              placeholder="留空表示只标记替代，不指向新需求"
+              placeholder="留空表示只标记替代，不指向新 issue"
               autocomplete="off"
             />
           </label>
@@ -467,7 +467,7 @@ async function submitSupersede(): Promise<void> {
             <option v-for="candidate in supersedeTarget.supersedeCandidates" :key="candidate" :value="candidate"></option>
           </datalist>
           <div v-if="supersedeTarget.supersedeCandidates.length" class="queue-candidate-row">
-            <span class="field-label">候选需求</span>
+            <span class="field-label">候选 issue</span>
             <button
               v-for="candidate in supersedeTarget.supersedeCandidates"
               :key="candidate"
@@ -552,7 +552,7 @@ async function submitSupersede(): Promise<void> {
   line-height: 1.3;
   overflow-wrap: anywhere;
 }
-.queue-linked-requirements {
+.queue-linked-issues {
   margin: var(--space-1) 0 0;
   font-size: 10px;
   color: var(--muted);

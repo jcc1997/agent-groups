@@ -99,8 +99,8 @@ export interface AcceptanceCardView {
   howVerified: string[]
   evidence: AcceptanceEvidenceItem[]
   knownLimits: string
-  requirementId?: string
-  requirementIds?: string[]
+  issueId?: string
+  issueIds?: string[]
   branch?: string
   commit?: string
   note?: string
@@ -118,7 +118,7 @@ export function acceptanceCardView(message: Message): AcceptanceCardView {
       : normalizeStringList(howVerifiedRaw)
   return {
     title:
-      textOf(data, 'title', 'requirementTitle', 'requirement_title') ||
+      textOf(data, 'title', 'issueTitle', 'issue_title') ||
       textOf(data, 'summary') ||
       message.text ||
       '验收',
@@ -126,8 +126,8 @@ export function acceptanceCardView(message: Message): AcceptanceCardView {
     howVerified,
     evidence: normalizeEvidence(pick(data, 'evidence', 'artifacts') ?? []),
     knownLimits: textOf(data, 'knownLimits', 'known_limits', 'limits', 'limitations'),
-    requirementId: pickString(data, 'requirementId', 'requirement_id'),
-    requirementIds: normalizeStringList(pick(data, 'requirementIds', 'requirement_ids') ?? []),
+    issueId: pickString(data, 'issueId', 'issue_id'),
+    issueIds: normalizeStringList(pick(data, 'issueIds', 'issue_ids') ?? []),
     branch: pickString(data, 'branch'),
     commit: pickString(data, 'commit'),
     note: pickString(data, 'note', 'decisionNote', 'decision_note'),
@@ -263,11 +263,11 @@ export function cardKindOf(message: Pick<Message, 'kind' | 'card'>): ViewMessage
 }
 
 /** View author type used by `MessageBubble` / leader lists. */
-export function messageFromOf(message: Pick<Message, 'author' | 'authorKind' | 'authorName'>): 'boss' | 'secretary' | 'leader' | 'system' {
+export function messageFromOf(message: Pick<Message, 'author' | 'authorKind' | 'authorName'>): 'boss' | 'cos' | 'leader' | 'system' {
   const kind = (message.authorKind ?? '').toLowerCase()
   const author = (message.author ?? '').toLowerCase()
   if (kind === 'boss' || author === 'boss' || message.authorName === '你') return 'boss'
-  if (kind === 'secretary' || author === 'secretary') return 'secretary'
+  if (kind === 'cos' || author === 'cos') return 'cos'
   if (kind === 'system' || author === 'system') return 'system'
   return 'leader'
 }
@@ -362,8 +362,8 @@ export function messageCardView(message: Message, messages: ChatMessage[] = []):
       participantIds,
       meetingId: pickString(payload, 'meetingId', 'meeting_id') || pickString(data, 'meetingId', 'meeting_id') || undefined,
       projectId: pickString(payload, 'projectId', 'project_id') || pickString(data, 'projectId', 'project_id') || undefined,
-      requirementId:
-        pickString(payload, 'requirementId', 'requirement_id') || pickString(data, 'requirementId', 'requirement_id') || undefined,
+      issueId:
+        pickString(payload, 'issueId', 'issue_id') || pickString(data, 'issueId', 'issue_id') || undefined,
       status: meetingRequestStatus(payload.status),
     }
     return card
@@ -377,15 +377,15 @@ export function messageCardView(message: Message, messages: ChatMessage[] = []):
     : normalizeStringList(howVerifiedRaw)
   const evidenceRaw = pick(payload, 'evidence', 'artifacts') ?? pick(data, 'evidence', 'artifacts')
   const roundRaw = pick(payload, 'round') ?? pick(data, 'round')
-  const requirementIds = normalizeStringList(
-    pick(payload, 'requirementIds', 'requirement_ids') ?? pick(data, 'requirementIds', 'requirement_ids') ?? [],
+  const issueIds = normalizeStringList(
+    pick(payload, 'issueIds', 'issue_ids') ?? pick(data, 'issueIds', 'issue_ids') ?? [],
   )
   const card: ViewAcceptanceCard = {
     kind: 'acceptance',
     id,
     title:
       pickString(payload, 'title') ||
-      textOf(data, 'title', 'requirementTitle', 'requirement_title') ||
+      textOf(data, 'title', 'issueTitle', 'issue_title') ||
       view.title ||
       '验收',
     summary: pickString(payload, 'summary') || view.summary || '',
@@ -395,9 +395,9 @@ export function messageCardView(message: Message, messages: ChatMessage[] = []):
       pickString(payload, 'knownLimits', 'known_limits') || view.knownLimits || '',
     branch: pickString(payload, 'branch') || view.branch || undefined,
     round: typeof roundRaw === 'number' ? roundRaw : Number.isFinite(Number(roundRaw)) && roundRaw !== undefined ? Number(roundRaw) : undefined,
-    requirementId:
-      pickString(payload, 'requirementId', 'requirement_id') || view.requirementId || undefined,
-    requirementIds: requirementIds.length ? requirementIds : view.requirementIds,
+    issueId:
+      pickString(payload, 'issueId', 'issue_id') || view.issueId || undefined,
+    issueIds: issueIds.length ? issueIds : view.issueIds,
     status: acceptanceStatus(payload.status, id, messages),
     note: pickString(payload, 'note') || view.note || undefined,
   }

@@ -27,7 +27,7 @@ const creatorLabels: Record<string, string> = {
   platform: '平台自带',
   boss: '老板',
   leader: 'Leader',
-  secretary: 'Secretary',
+  cos: 'CoS',
 }
 
 function creatorLabel(skill: Skill): string {
@@ -85,8 +85,8 @@ onMounted(async () => {
     />
 
     <p class="skills-repo-note" data-testid="skills-ownership-note">
-      归属：平台自带 / 老板 / Leader / Secretary。平台自带由平台提供，内置条目不可被 leader / secretary 改删；boss 可管理全部条目。
-      “默认选中”仅 boss 在这里设置，用于新建 leader 的默认勾选；leader / secretary 自建 skill 不能设为全局默认。
+      归属：平台自带 / 老板 / Leader / CoS。平台自带由平台提供，内置条目不可被 leader / CoS 改删；boss 可管理全部条目。
+      “默认选中”仅 boss 在这里设置，用于新建 leader 的默认勾选；leader / CoS 自建 skill 不能设为全局默认。
     </p>
     <div class="skill-repo-toolbar">
       <div class="skill-search">

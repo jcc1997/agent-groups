@@ -17,33 +17,33 @@ import MeetingMobile from './room/MeetingMobile.vue'
 import WorkingIndicator from './room/WorkingIndicator.vue'
 
 /**
- * Meeting workspace: read-only requirement board + discussion (Stage 4 D).
+ * Meeting workspace: read-only issue board + discussion (Stage 4 D).
  *
  * Reuse contract:
  * - Meeting room (`MeetingRoomPage`) passes the real meeting context: linked
- *   `requirementId`, the mapped timeline (`messages`), draft state, send /
+ *   `issueId`, the mapped timeline (`messages`), draft state, send /
  *   retry callbacks, mention + skill candidates.
- * - F's project requirement view can reuse the board read-only either as
- *   `<BoardContent :requirement-id="reqId" :title="reqTitle" />` or as
- *   `<BoardWorkspace :requirement-id="reqId" :board-title="reqTitle" :chat="false" />`.
+ * - F's project issue view can reuse the board read-only either as
+ *   `<BoardContent :issue-id="issueId" :title="reqTitle" />` or as
+ *   `<BoardWorkspace :issue-id="issueId" :board-title="reqTitle" :chat="false" />`.
  *   With `chat=false` no meeting timeline/composer is rendered.
  *
  * `discussionOnly=true` hides the board (a meeting without a linked
- * requirement is discussion only; no meeting-local board is ever created).
+ * issue is discussion only; no meeting-local board is ever created).
  */
 const props = withDefaults(
   defineProps<{
-    /** Linked requirement id → `GET /api/v1/boards/{requirementId}` (never fetched for discussion-only). */
-    requirementId?: string
+    /** Linked issue id → `GET /api/v1/boards/{issueId}` (never fetched for discussion-only). */
+    issueId?: string
     /** Meeting room id (H3: scopes the transient working indicator, never a message). */
     roomId?: string
-    /** Board header title (usually the requirement title). */
+    /** Board header title (usually the issue title). */
     boardTitle?: string
     /** Mobile panel from the meeting route (`board` | `chat`); desktop and medium show both panes. */
     view?: BoardViewKind
     /** Meeting closed → chat is read-only (composer hidden); the board is always read-only. */
     readonly?: boolean
-    /** No linked requirement → discussion only (no whiteboard pane). */
+    /** No linked issue → discussion only (no whiteboard pane). */
     discussionOnly?: boolean
     /** `false` renders the read-only board alone (F's project view reuse). */
     chat?: boolean
@@ -58,7 +58,7 @@ const props = withDefaults(
     onSend?: (payload: ComposerPayload) => void | string | null | boolean | Promise<void | string | null | boolean>
     /** Mention candidates (items are agent ids; labels are display names). */
     tokenSources?: ComposerTokenSource[]
-    /** Selected skill ids for the meeting participants (union) + secretary. */
+    /** Selected skill ids for the meeting participants (union) + cos. */
     skillIds?: string[]
     /** Real shared-repo skills for `/` and `/skill` candidates. */
     skillOptions?: { id: string; name?: string; description?: string; enabled?: boolean }[]
@@ -136,7 +136,7 @@ function retrySend(localId: string): void {
 }
 
 watch(
-  () => props.requirementId,
+  () => props.issueId,
   () => {
     boardData.value = null
     activeBoardPageId.value = ''
@@ -149,7 +149,7 @@ const pageTokenSources = computed<ComposerTokenSource[]>(() => {
   return buildBoardTokenSources(boardData.value, activeBoardPageId.value)
 })
 
-/** Page-node tokens first (only when a linked requirement board is loaded), then mentions. */
+/** Page-node tokens first (only when a linked issue board is loaded), then mentions. */
 const allTokenSources = computed<ComposerTokenSource[]>(() => [
   ...pageTokenSources.value,
   ...(props.tokenSources || []),
@@ -160,7 +160,7 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
   <!-- F reuse: read-only board only -->
   <div v-if="!props.chat" class="board-workspace board-workspace--solo">
     <BoardContent
-      :requirement-id="props.requirementId"
+      :issue-id="props.issueId"
       :title="props.boardTitle"
       :page-id="props.pageId"
       :show-header="props.showBoardHeader !== false"
@@ -169,7 +169,7 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
     />
   </div>
 
-  <!-- No linked requirement: discussion only, no board / no board-node tokens -->
+  <!-- No linked issue: discussion only, no board / no board-node tokens -->
   <div v-else-if="props.discussionOnly" class="meeting-discussion-only" data-testid="meeting-chat" data-discussion-only="true">
     <aside class="conversation" aria-label="讨论">
       <div class="conversation-head"><b>讨论</b></div>
@@ -224,7 +224,7 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
   <MeetingDesktop
     v-else-if="size === 'large'"
     ref="meetingComposer"
-    :requirement-id="props.requirementId"
+    :issue-id="props.issueId"
     :board-title="props.boardTitle"
     :room-id="props.roomId"
     :messages="messages"
@@ -251,7 +251,7 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
   <MeetingMedium
     v-else-if="size === 'medium'"
     ref="meetingComposer"
-    :requirement-id="props.requirementId"
+    :issue-id="props.issueId"
     :board-title="props.boardTitle"
     :room-id="props.roomId"
     :messages="messages"
@@ -281,7 +281,7 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
     v-else
     ref="meetingComposer"
     :view="props.view || 'board'"
-    :requirement-id="props.requirementId"
+    :issue-id="props.issueId"
     :board-title="props.boardTitle"
     :room-id="props.roomId"
     :messages="messages"

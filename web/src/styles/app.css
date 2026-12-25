@@ -872,10 +872,10 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 }
 .new-messages-pill:hover { border-color: var(--ink-2); }
 
-/* Project overview: expandable requirement list. */
-.requirement-list { margin-top: var(--space-5); border-top: 1px solid var(--hair); }
-.requirement-item { border-bottom: 1px solid var(--hair); }
-.requirement-summary {
+/* Project overview: expandable issue list. */
+.issue-list { margin-top: var(--space-5); border-top: 1px solid var(--hair); }
+.issue-item { border-bottom: 1px solid var(--hair); }
+.issue-summary {
   width: 100%;
   display: flex;
   align-items: center;
@@ -886,18 +886,18 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   padding: var(--space-4) 0;
   text-align: left;
 }
-.requirement-summary:hover { background: var(--sheet-2); }
-.requirement-title { font-family: var(--serif); font-size: var(--space-5); font-weight: 500; }
-.requirement-meta { display: flex; align-items: center; gap: var(--space-3); flex: 0 0 auto; }
-.requirement-status, .requirement-count { font-family: var(--mono); font-size: 9px; color: var(--muted); }
-.requirement-status.done { color: var(--green); }
-.requirement-chevron { color: var(--muted); transition: transform .18s var(--ease); }
-.requirement-item.expanded .requirement-chevron { transform: rotate(90deg); }
-.requirement-detail { padding-bottom: var(--space-3); }
+.issue-summary:hover { background: var(--sheet-2); }
+.issue-title { font-family: var(--serif); font-size: var(--space-5); font-weight: 500; }
+.issue-meta { display: flex; align-items: center; gap: var(--space-3); flex: 0 0 auto; }
+.issue-status, .issue-count { font-family: var(--mono); font-size: 9px; color: var(--muted); }
+.issue-status.done { color: var(--green); }
+.issue-chevron { color: var(--muted); transition: transform .18s var(--ease); }
+.issue-item.expanded .issue-chevron { transform: rotate(90deg); }
+.issue-detail { padding-bottom: var(--space-3); }
 @media (max-width: 720px) {
-  .requirement-title { font-size: 17px; }
-  .requirement-meta { gap: var(--space-2); }
-  .requirement-count { display: none; }
+  .issue-title { font-size: 17px; }
+  .issue-meta { gap: var(--space-2); }
+  .issue-count { display: none; }
 }
 
 /* Leader page fills the main content box; subtract only real chrome. */
@@ -915,15 +915,15 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .acceptance-context { max-width: none; margin: 0 0 var(--space-6); }
 .acceptance-timeline { max-width: none; padding-bottom: var(--space-4); }
 
-/* Project requirement cards / requirement detail / task detail. */
-.requirement-grid { display: grid; gap: var(--space-3); margin-top: var(--space-5); }
-.requirement-filter-empty {
+/* Project issue cards / issue detail / task detail. */
+.issue-grid { display: grid; gap: var(--space-3); margin-top: var(--space-5); }
+.issue-filter-empty {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2) var(--space-3);
 }
-.requirement-filter-show-all {
+.issue-filter-show-all {
   border: 0;
   background: none;
   padding: 0;
@@ -934,10 +934,10 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   text-underline-offset: 2px;
   white-space: nowrap;
 }
-.requirement-filter-show-all:hover {
+.issue-filter-show-all:hover {
   color: var(--copper-ink);
 }
-.requirement-card {
+.issue-card {
   display: grid;
   gap: var(--space-2);
   width: 100%;
@@ -947,12 +947,12 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   padding: var(--space-4);
   text-align: left;
 }
-.requirement-card:hover { border-color: var(--hair-strong); background: var(--sheet-2); }
-.requirement-card-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
-.requirement-card .requirement-title { font-family: var(--serif); font-size: var(--space-5); font-weight: 500; }
-.requirement-card-goal { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
-.requirement-card-foot { display: flex; justify-content: space-between; color: var(--muted); font-family: var(--mono); font-size: 9px; }
-.requirement-card-foot span { display: inline-flex; align-items: center; gap: var(--space-1); }
+.issue-card:hover { border-color: var(--hair-strong); background: var(--sheet-2); }
+.issue-card-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
+.issue-card .issue-title { font-family: var(--serif); font-size: var(--space-5); font-weight: 500; }
+.issue-card-goal { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.issue-card-foot { display: flex; justify-content: space-between; color: var(--muted); font-family: var(--mono); font-size: 9px; }
+.issue-card-foot span { display: inline-flex; align-items: center; gap: var(--space-1); }
 .knowledge-section { border-top: 1px solid var(--hair); margin-top: var(--space-6); padding-top: var(--space-4); }
 .knowledge-row { display: flex; justify-content: space-between; border-bottom: 1px solid var(--hair); padding: var(--space-2-5) 0; font-size: 12px; }
 .knowledge-row span { color: var(--muted); font-size: 11px; }
@@ -966,15 +966,15 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .task-detail-grid span { color: var(--muted); }
 .task-detail-grid b { font-weight: 500; }
 .task-detail-text { margin: var(--space-3) 0 0; font-size: 12px; line-height: 1.65; color: var(--ink-2); }
-.requirement-board-card { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); border: 1px solid var(--hair); border-radius: 10px; background: var(--sheet-2); padding: var(--space-4); margin-top: var(--space-4); }
+.issue-board-card { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); border: 1px solid var(--hair); border-radius: 10px; background: var(--sheet-2); padding: var(--space-4); margin-top: var(--space-4); }
 
-/* Requirement detail hierarchy */
-.requirement-detail-head {
+/* Issue detail hierarchy */
+.issue-detail-head {
   border-bottom: 1px solid var(--hair);
   padding-bottom: var(--space-5);
   margin-bottom: var(--space-5);
 }
-.requirement-detail-title {
+.issue-detail-title {
   font-family: var(--serif);
   font-size: 38px;
   line-height: 1.15;
@@ -982,8 +982,8 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   letter-spacing: -.02em;
   margin: var(--space-1) 0 var(--space-4);
 }
-.requirement-detail-meta { display: flex; align-items: center; gap: var(--space-4); }
-.requirement-leader {
+.issue-detail-meta { display: flex; align-items: center; gap: var(--space-4); }
+.issue-leader {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -993,12 +993,12 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   padding: var(--space-2) var(--space-3);
   text-align: left;
 }
-.requirement-leader:hover { border-color: var(--hair-strong); background: var(--sheet-2); }
-.requirement-leader-copy { display: grid; gap: var(--space-0-25); min-width: 0; }
-.requirement-leader-copy b { font-size: 12px; font-weight: 600; }
-.requirement-leader-copy small { font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
-.requirement-leader-go { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-1); color: var(--copper); font-family: var(--mono); font-size: 9px; }
-.requirement-status-pill {
+.issue-leader:hover { border-color: var(--hair-strong); background: var(--sheet-2); }
+.issue-leader-copy { display: grid; gap: var(--space-0-25); min-width: 0; }
+.issue-leader-copy b { font-size: 12px; font-weight: 600; }
+.issue-leader-copy small { font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
+.issue-leader-go { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-1); color: var(--copper); font-family: var(--mono); font-size: 9px; }
+.issue-status-pill {
   margin-left: auto;
   font-family: var(--mono);
   font-size: 9px;
@@ -1007,9 +1007,9 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   border-radius: 4px;
   padding: var(--space-1) var(--space-2);
 }
-.requirement-status-pill.done { color: var(--green); }
+.issue-status-pill.done { color: var(--green); }
 .owner-state-chip,
-.requirement-inflight-chip {
+.issue-inflight-chip {
   display: inline-flex;
   align-items: center;
   flex: 0 0 auto;
@@ -1026,9 +1026,9 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .owner-state-chip.owner-tone-warn { color: var(--amber); }
 .owner-state-chip.owner-tone-bad { color: var(--red); }
 .owner-state-chip.owner-tone-muted { color: var(--muted); }
-.requirement-inflight-chip { color: var(--amber); border-color: var(--amber); }
-.requirement-inflight-chip.protected { color: var(--red); border-color: var(--red); }
-.requirement-owner-note {
+.issue-inflight-chip { color: var(--amber); border-color: var(--amber); }
+.issue-inflight-chip.protected { color: var(--red); border-color: var(--red); }
+.issue-owner-note {
   display: grid;
   gap: var(--space-1-5);
   margin: 0 0 var(--space-4);
@@ -1038,26 +1038,26 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   border-radius: 8px;
   background: var(--sheet-2);
 }
-.requirement-owner-note.tone-danger { border-left-color: var(--red); }
-.requirement-owner-note.tone-warn,
-.requirement-owner-note.tone-claim { border-left-color: var(--amber); }
-.requirement-owner-note.tone-info { border-left-color: var(--copper); }
-.requirement-owner-note-title { font-size: 12px; font-weight: 600; color: var(--ink); }
-.requirement-owner-note p {
+.issue-owner-note.tone-danger { border-left-color: var(--red); }
+.issue-owner-note.tone-warn,
+.issue-owner-note.tone-claim { border-left-color: var(--amber); }
+.issue-owner-note.tone-info { border-left-color: var(--copper); }
+.issue-owner-note-title { font-size: 12px; font-weight: 600; color: var(--ink); }
+.issue-owner-note p {
   margin: 0;
   font-size: 11.5px;
   line-height: 1.6;
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-.requirement-owner-note code {
+.issue-owner-note code {
   font-family: var(--mono);
   font-size: 10px;
   color: var(--ink);
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.requirement-facts {
+.issue-facts {
   display: grid;
   gap: var(--space-0-25);
   border: 1px solid var(--hair);
@@ -1065,26 +1065,26 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   background: var(--hair);
   overflow: hidden;
 }
-.requirement-fact { background: var(--sheet); padding: var(--space-3-5) var(--space-4); display: grid; gap: var(--space-1-5); }
-.requirement-fact-label { font-family: var(--mono); font-size: 8.5px; letter-spacing: .08em; color: var(--copper); }
-.requirement-fact p { margin: 0; font-size: 13px; line-height: 1.7; }
-.requirement-block { border-top: 1px solid var(--hair); margin-top: var(--space-5); padding-top: var(--space-4); }
-.requirement-block-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-2); }
-.requirement-block-head h3 { margin: 0; font-family: var(--serif); font-size: var(--space-6); font-weight: 500; }
-.requirement-block-head span { font-family: var(--mono); font-size: 9px; color: var(--muted); }
-.requirement-empty { color: var(--muted); font-size: 12px; }
-.requirement-card-owner { display: inline-flex; align-items: center; gap: var(--space-1-5); }
-.requirement-card-owner .avatar { width: 22px; height: 22px; font-size: 9px; }
-.requirement-board-card { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
+.issue-fact { background: var(--sheet); padding: var(--space-3-5) var(--space-4); display: grid; gap: var(--space-1-5); }
+.issue-fact-label { font-family: var(--mono); font-size: 8.5px; letter-spacing: .08em; color: var(--copper); }
+.issue-fact p { margin: 0; font-size: 13px; line-height: 1.7; }
+.issue-block { border-top: 1px solid var(--hair); margin-top: var(--space-5); padding-top: var(--space-4); }
+.issue-block-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-2); }
+.issue-block-head h3 { margin: 0; font-family: var(--serif); font-size: var(--space-6); font-weight: 500; }
+.issue-block-head span { font-family: var(--mono); font-size: 9px; color: var(--muted); }
+.issue-empty { color: var(--muted); font-size: 12px; }
+.issue-card-owner { display: inline-flex; align-items: center; gap: var(--space-1-5); }
+.issue-card-owner .avatar { width: 22px; height: 22px; font-size: 9px; }
+.issue-board-card { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
 @media (max-width: 720px) {
-  .requirement-detail-title { font-size: 28px; }
-  .requirement-detail-meta { align-items: flex-start; flex-direction: column; }
-  .requirement-leader { width: 100%; }
-  .requirement-status-pill { margin-left: 0; }
-  .requirement-board-card { align-items: flex-start; flex-direction: column; }
+  .issue-detail-title { font-size: 28px; }
+  .issue-detail-meta { align-items: flex-start; flex-direction: column; }
+  .issue-leader { width: 100%; }
+  .issue-status-pill { margin-left: 0; }
+  .issue-board-card { align-items: flex-start; flex-direction: column; }
 }
 
-/* Project list: project row + expandable requirement sub-list. */
+/* Project list: project row + expandable issue sub-list. */
 .project-group { border-bottom: 1px solid var(--hair); min-width: 0; }
 .project-row { display: flex; align-items: center; gap: var(--space-1); }
 .project-row .project-item { flex: 1; min-width: 0; border-bottom: 0; padding: var(--space-2-75) var(--space-2); }
@@ -1101,7 +1101,7 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 }
 .project-expand svg { transition: transform .18s var(--ease); }
 .project-expand.open svg { transform: rotate(90deg); }
-.project-requirements { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-0-25); padding: var(--space-1) 0 var(--space-2) var(--space-4); min-width: 0; }
+.project-issues { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-0-25); padding: var(--space-1) 0 var(--space-2) var(--space-4); min-width: 0; }
 .project-req {
   display: flex;
   align-items: center;
@@ -1119,11 +1119,11 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   font-size: 11.5px;
   line-height: 1.35;
 }
-.project-req-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-issue-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-req:hover { background: var(--sheet-2); color: var(--ink); }
 .project-req.active { background: var(--sheet-2); color: var(--ink); }
-.project-req-dot { width: 5px; height: 5px; flex: 0 0 auto; border-radius: 50%; background: var(--amber); }
-.project-req-dot.done { background: var(--green); }
+.project-issue-dot { width: 5px; height: 5px; flex: 0 0 auto; border-radius: 50%; background: var(--amber); }
+.project-issue-dot.done { background: var(--green); }
 
 /* Shared nav item: workspace nav and project nav use one treatment. */
 .nav-item {
@@ -1289,8 +1289,8 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   padding-bottom: var(--space-1-5);
 }
 
-/* Requirement detail header: one breadcrumb line, then leader/status line. */
-.requirement-crumb {
+/* Issue detail header: one breadcrumb line, then leader/status line. */
+.issue-crumb {
   font-family: var(--mono);
   font-size: 10px;
   letter-spacing: .03em;
@@ -1299,24 +1299,24 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.requirement-detail-head { padding-bottom: var(--space-4); margin-bottom: var(--space-4); }
-.requirement-detail-meta { flex-wrap: wrap; gap: var(--space-2-5); }
-.requirement-detail-meta .requirement-status-pill { margin-left: auto; }
-.requirement-task-count { font-family: var(--mono); font-size: 9px; color: var(--muted); }
+.issue-detail-head { padding-bottom: var(--space-4); margin-bottom: var(--space-4); }
+.issue-detail-meta { flex-wrap: wrap; gap: var(--space-2-5); }
+.issue-detail-meta .issue-status-pill { margin-left: auto; }
+.issue-task-count { font-family: var(--mono); font-size: 9px; color: var(--muted); }
 @media (max-width: 720px) {
-  .requirement-detail-meta { flex-direction: row; align-items: center; }
-  .requirement-detail-meta .requirement-status-pill { margin-left: 0; }
-  .requirement-leader { flex: 1 1 100%; }
-  .requirement-task-count { display: none; }
-  .requirement-crumb { font-size: 9px; }
+  .issue-detail-meta { flex-direction: row; align-items: center; }
+  .issue-detail-meta .issue-status-pill { margin-left: 0; }
+  .issue-leader { flex: 1 1 100%; }
+  .issue-task-count { display: none; }
+  .issue-crumb { font-size: 9px; }
 }
 
 @media (max-width: 720px) {
-  .requirement-detail-meta { flex-wrap: nowrap; align-items: center; }
-  .requirement-detail-meta .requirement-leader { flex: 1 1 auto; min-width: 0; }
-  .requirement-detail-meta .requirement-status-pill { flex: 0 0 auto; margin-left: 0; }
-  .requirement-leader-go { display: none; }
-  .requirement-leader-copy small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .issue-detail-meta { flex-wrap: nowrap; align-items: center; }
+  .issue-detail-meta .issue-leader { flex: 1 1 auto; min-width: 0; }
+  .issue-detail-meta .issue-status-pill { flex: 0 0 auto; margin-left: 0; }
+  .issue-leader-go { display: none; }
+  .issue-leader-copy small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
 
 /* Knowledge base: compact file tree. */
@@ -1432,15 +1432,15 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .knowledge-file-body th, .knowledge-file-body td { border-bottom: 1px solid var(--hair); padding: var(--space-2); text-align: left; }
 .knowledge-file-body th { font-family: var(--mono); font-size: 9px; color: var(--muted); font-weight: 400; }
 
-/* Project detail hierarchy: page title > project title > requirement card. */
+/* Project detail hierarchy: page title > project title > issue card. */
 .project-head .project-title { font-size: 26px; line-height: 1.2; }
-.requirement-card .requirement-title { font-size: 18px; }
-.requirement-card-foot { align-items: center; }
-.requirement-card-owner { display: inline-flex; align-items: center; gap: var(--space-1-5); line-height: 1.2; }
-.requirement-card-owner .avatar { flex: 0 0 22px; width: 22px; height: 22px; }
+.issue-card .issue-title { font-size: 18px; }
+.issue-card-foot { align-items: center; }
+.issue-card-owner { display: inline-flex; align-items: center; gap: var(--space-1-5); line-height: 1.2; }
+.issue-card-owner .avatar { flex: 0 0 22px; width: 22px; height: 22px; }
 @media (max-width: 720px) {
   .project-head .project-title { font-size: 24px; }
-  .requirement-card .requirement-title { font-size: 16px; }
+  .issue-card .issue-title { font-size: 16px; }
 }
 
 @media (min-width: 721px) {
@@ -1460,19 +1460,19 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 }
 
 /* Slightly larger breathing room above the owner row. */
-.requirement-card-foot { margin-top: var(--space-1); }
+.issue-card-foot { margin-top: var(--space-1); }
 
-/* Desktop requirement tree: expandable requirement -> task list. */
-.requirement-tree { margin-top: var(--space-4); border-top: 1px solid var(--hair); }
-.requirement-tree-item { border-bottom: 1px solid var(--hair); }
-.requirement-tree-row {
+/* Desktop issue tree: expandable issue -> task list. */
+.issue-tree { margin-top: var(--space-4); border-top: 1px solid var(--hair); }
+.issue-tree-item { border-bottom: 1px solid var(--hair); }
+.issue-tree-row {
   display: flex;
   align-items: center;
   gap: var(--space-2-5);
   min-height: 54px;
   padding: var(--space-1) 0;
 }
-.requirement-tree-toggle {
+.issue-tree-toggle {
   flex: 0 0 auto;
   display: grid;
   place-items: center;
@@ -1483,10 +1483,10 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   background: none;
   color: var(--muted);
 }
-.requirement-tree-toggle:hover { background: var(--sheet-2); color: var(--ink); }
-.requirement-tree-toggle svg { transition: transform .16s var(--ease); }
-.requirement-tree-item.expanded .requirement-tree-toggle svg { transform: rotate(90deg); }
-.requirement-tree-title {
+.issue-tree-toggle:hover { background: var(--sheet-2); color: var(--ink); }
+.issue-tree-toggle svg { transition: transform .16s var(--ease); }
+.issue-tree-item.expanded .issue-tree-toggle svg { transform: rotate(90deg); }
+.issue-tree-title {
   flex: 1;
   min-width: 0;
   border: 0;
@@ -1500,13 +1500,13 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.requirement-tree-title:hover { color: var(--copper); }
-.requirement-tree-owner { display: inline-flex; align-items: center; gap: var(--space-1-5); color: var(--muted); font-size: 11px; }
-.requirement-tree-owner .avatar { width: 20px; height: 20px; }
-.requirement-tree-owner--stale { color: var(--copper); }
-.requirement-owner-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1-5); }
-.requirement-tree-count { font-family: var(--mono); font-size: 9px; color: var(--muted); white-space: nowrap; }
-.requirement-tree-detail {
+.issue-tree-title:hover { color: var(--copper); }
+.issue-tree-owner { display: inline-flex; align-items: center; gap: var(--space-1-5); color: var(--muted); font-size: 11px; }
+.issue-tree-owner .avatar { width: 20px; height: 20px; }
+.issue-tree-owner--stale { color: var(--copper); }
+.issue-owner-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1-5); }
+.issue-tree-count { font-family: var(--mono); font-size: 9px; color: var(--muted); white-space: nowrap; }
+.issue-tree-detail {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
@@ -1517,11 +1517,11 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   font-size: 9px;
   white-space: nowrap;
 }
-.requirement-tree-detail:hover { color: var(--copper); }
-.requirement-tree-body { padding: 0 0 var(--space-4) var(--space-8-5); }
-.requirement-tree-goal { margin: 0 0 var(--space-2); color: var(--muted); font-size: 12px; line-height: 1.6; }
-.requirement-tree-tasks { border-top: 1px solid var(--hair); }
-.requirement-tree-task {
+.issue-tree-detail:hover { color: var(--copper); }
+.issue-tree-body { padding: 0 0 var(--space-4) var(--space-8-5); }
+.issue-tree-goal { margin: 0 0 var(--space-2); color: var(--muted); font-size: 12px; line-height: 1.6; }
+.issue-tree-tasks { border-top: 1px solid var(--hair); }
+.issue-tree-task {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 80px 64px;
   align-items: center;
@@ -1530,11 +1530,11 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   border-bottom: 1px solid var(--hair);
   font-size: 12px;
 }
-.requirement-tree-task-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.requirement-tree-task-owner { color: var(--muted); font-size: 11px; }
-.requirement-tree-task .task-status { justify-self: end; }
+.issue-tree-task-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.issue-tree-task-owner { color: var(--muted); font-size: 11px; }
+.issue-tree-task .task-status { justify-self: end; }
 @media (max-width: 980px) {
-  .requirement-tree-owner, .requirement-tree-count { display: none; }
+  .issue-tree-owner, .issue-tree-count { display: none; }
 }
 
 /* Nested tree rules start at the row content, not the viewport edge. */
@@ -1712,8 +1712,8 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   background-position: right var(--space-2-5) center;
 }
 
-/* Task rows in the project requirement tree are directly actionable. */
-.requirement-tree-task {
+/* Task rows in the project issue tree are directly actionable. */
+.issue-tree-task {
   width: 100%;
   border: 0;
   background: none;
@@ -1722,7 +1722,7 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   text-align: left;
   cursor: pointer;
 }
-.requirement-tree-task:hover { background: var(--sheet-2); }
+.issue-tree-task:hover { background: var(--sheet-2); }
 
 /* Final leader-row layout: one title line (status right), slug, last message.
    Keep the title line on one row; long names truncate before tags/status. */

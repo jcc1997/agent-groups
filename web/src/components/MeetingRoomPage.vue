@@ -18,7 +18,7 @@ import { useEventsStore } from '../stores/events'
 import { useMeetingsStore } from '../stores/meetings'
 import { useProjectsStore } from '../stores/projects'
 import { useRoomsStore } from '../stores/rooms'
-import { useSecretaryStore } from '../stores/secretary'
+import { useCoSStore } from '../stores/cos'
 import { useSitesStore } from '../stores/sites'
 import { useSkillsStore } from '../stores/skills'
 import type {
@@ -42,7 +42,7 @@ import Tag from './ui/Tag.vue'
  * Global meeting room (`/meetings/:meetingId`, mobile panel `/chat`).
  *
  * Real data path:
- *   meetings.loadOne(meetingId) → detail (roomId / participants / requirementId)
+ *   meetings.loadOne(meetingId) → detail (roomId / participants / issueId)
  *   → rooms.loadRoom(roomId) + rooms.loadMessages(roomId) → timeline
  *   → rooms.sendText / rooms.retry; meeting close via meetings.close;
  *   sites are never written here — the topbar / room head / closed banner only
@@ -60,7 +60,7 @@ const rooms = useRoomsStore()
 const sites = useSitesStore()
 const agents = useAgentsStore()
 const projects = useProjectsStore()
-const secretary = useSecretaryStore()
+const cos = useCoSStore()
 const skills = useSkillsStore()
 const events = useEventsStore()
 
@@ -85,8 +85,8 @@ const rawMeeting = computed<MeetingSource | undefined>(() => {
 
 const viewCtx = computed<MeetingViewContext>(() => ({
   agentName: (id: string) => agents.byId.get(id)?.name,
-  secretaryId: secretary.agent?.id,
-  secretaryName: secretary.name || undefined,
+  cosId: cos.agent?.id,
+  cosName: cos.name || undefined,
 }))
 
 const meeting = computed<Meeting | undefined>(() =>
@@ -97,11 +97,11 @@ function participantByRole(role: string): { agentId: string; name?: string } | u
   return (meeting.value?.participants ?? []).find((participant) => participant.role === role)
 }
 
-const secretaryId = computed(
-  () => secretary.agent?.id || participantByRole('secretary')?.agentId || '',
+const cosId = computed(
+  () => cos.agent?.id || participantByRole('cos')?.agentId || '',
 )
-const secretaryName = computed(
-  () => secretary.name || participantByRole('secretary')?.name || 'Secretary',
+const cosName = computed(
+  () => cos.name || participantByRole('cos')?.name || 'CoS',
 )
 
 const roomId = computed(() => rawMeeting.value?.roomId || '')
@@ -201,18 +201,18 @@ function retryRoom(): void {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Project / requirement (header + board)                                       */
+/* Project / issue (header + board)                                       */
 /* -------------------------------------------------------------------------- */
 
-const requirementId = computed(() => meeting.value?.requirementId || '')
-const discussionOnly = computed(() => !requirementId.value)
-const requirementDetail = computed(() => {
-  const id = requirementId.value
-  return id ? projects.requirementDetails[id]?.requirement : undefined
+const issueId = computed(() => meeting.value?.issueId || '')
+const discussionOnly = computed(() => !issueId.value)
+const issueDetail = computed(() => {
+  const id = issueId.value
+  return id ? projects.issueDetails[id]?.issue : undefined
 })
-const boardTitle = computed(() => requirementDetail.value?.title || '')
+const boardTitle = computed(() => issueDetail.value?.title || '')
 const projectId = computed(
-  () => meeting.value?.projectId || requirementDetail.value?.projectId || '',
+  () => meeting.value?.projectId || issueDetail.value?.projectId || '',
 )
 const projectName = computed(() => {
   const id = projectId.value
@@ -243,11 +243,11 @@ const invitedMembers = computed<InvitedMember[]>(() => {
 const participantNames = computed(() => invitedMembers.value.map((member) => member.name))
 const memberSummary = computed(() => {
   const names = participantNames.value
-  const secretaryLabel = secretaryName.value
-  return names.length ? `你、${names.join('、')} + ${secretaryLabel}` : `你 + ${secretaryLabel}`
+  const cosLabel = cosName.value
+  return names.length ? `你、${names.join('、')} + ${cosLabel}` : `你 + ${cosLabel}`
 })
 
-/** @ candidates = current meeting members (invited leaders/niuma + Secretary; no self/duplicates). */
+/** @ candidates = current meeting members (invited leaders/niuma + CoS; no self/duplicates). */
 const mentionSources = computed<ComposerTokenSource[]>(() => {
   const items: ComposerToken[] = []
   const seen = new Set<string>()
@@ -261,21 +261,21 @@ const mentionSources = computed<ComposerTokenSource[]>(() => {
       description: member.role === 'niuma' ? 'Niuma' : 'Leader',
     })
   }
-  const secretaryAgentId = secretaryId.value
-  if (secretaryAgentId && !seen.has(secretaryAgentId)) {
-    seen.add(secretaryAgentId)
-    items.push({ type: 'mention', id: secretaryAgentId, label: 'Secretary', description: '助理 / 文书' })
+  const cosAgentId = cosId.value
+  if (cosAgentId && !seen.has(cosAgentId)) {
+    seen.add(cosAgentId)
+    items.push({ type: 'mention', id: cosAgentId, label: 'CoS', description: '助理 / 文书' })
   }
   return items.length ? [{ type: 'mention', label: '成员', items }] : []
 })
 
-/** /skill candidates = union of the meeting participants' + secretary's selected skills. */
+/** /skill candidates = union of the meeting participants' + cos's selected skills. */
 const meetingSkillIds = computed<string[]>(() => {
   const ids = new Set<string>()
   for (const member of invitedMembers.value) {
     for (const skillId of agents.byId.get(member.id)?.effectiveConfig?.skills ?? []) ids.add(skillId)
   }
-  for (const skillId of secretary.skills ?? []) ids.add(skillId)
+  for (const skillId of cos.skills ?? []) ids.add(skillId)
   return [...ids]
 })
 const skillOptions = computed(() =>
@@ -406,7 +406,7 @@ function setView(id: string): void {
 }
 
 function goConfirmLeaderRoom(): void {
-  const path = meeting.value ? meetingLeaderRoomPath(meeting.value, secretaryId.value) : null
+  const path = meeting.value ? meetingLeaderRoomPath(meeting.value, cosId.value) : null
   props.onNavigate(path || routePath({ name: 'meetings' }))
 }
 
@@ -488,9 +488,9 @@ watch(
 )
 
 watch(
-  requirementId,
+  issueId,
   (id) => {
-    if (id) void projects.loadRequirement(id)
+    if (id) void projects.loadIssue(id)
   },
   { immediate: true },
 )
@@ -513,7 +513,7 @@ onMounted(() => {
   void agents.load()
   void sites.load()
   void projects.loadProjects()
-  void secretary.load()
+  void cos.load()
   void skills.load()
 })
 </script>
@@ -662,14 +662,14 @@ onMounted(() => {
                 <span v-for="member in invitedMembers" :key="member.id" class="meeting-avatar">
                   <Avatar :name="member.name" :seed="member.id" size="sm" />
                 </span>
-                <span class="meeting-avatar"><Avatar :name="secretaryName" seed="secretary" size="sm" /></span>
+                <span class="meeting-avatar"><Avatar :name="cosName" seed="cos" size="sm" /></span>
                 <span class="meeting-participant-copy">
                   <b>{{ memberSummary }}</b>
                   <span v-if="projectName">{{ projectName }}</span>
                 </span>
               </div>
               <div class="meeting-room-side">
-                <Tag v-if="discussionOnly">无关联需求 · 仅讨论</Tag>
+                <Tag v-if="discussionOnly">无关联 issue · 仅讨论</Tag>
                 <Tag v-if="isOpen" alert>进行中</Tag>
                 <span class="meeting-room-site mono"><Icon name="site" :size="12" /> {{ sites.bossSiteText }}</span>
                 <Button
@@ -700,7 +700,7 @@ onMounted(() => {
         <div class="room-body meeting-room-body">
           <div class="room-inner">
             <BoardWorkspace
-              :requirement-id="requirementId || undefined"
+              :issue-id="issueId || undefined"
               :board-title="boardTitle"
               :room-id="roomId"
               :view="boardView"

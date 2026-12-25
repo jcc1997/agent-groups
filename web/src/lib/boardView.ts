@@ -5,7 +5,7 @@ import type { ComposerTokenSource } from './composerTokens'
 /**
  * Read-only whiteboard view helpers (Stage 4 D slice).
  *
- * Real `GET /api/v1/boards/{requirementId}` blocks only carry `{id, text,
+ * Real `GET /api/v1/boards/{issueId}` blocks only carry `{id, text,
  * index}` — markdown text with `((pageId#blockId))` cross-page references.
  * These helpers keep that real data model and render it safely (HTML-escaped)
  * with the prototype block typography: plain paragraphs, bullet/numbered
