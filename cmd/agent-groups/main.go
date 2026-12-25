@@ -41,7 +41,12 @@ const defaultMCPQPS = 10
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		slog.Error("agent-groups failed", "error", err)
+		var refusal *sqlite.RefusalError
+		if errors.As(err, &refusal) {
+			fmt.Fprintln(os.Stderr, refusal.Error())
+		} else {
+			slog.Error("agent-groups failed", "error", err)
+		}
 		os.Exit(1)
 	}
 }
@@ -79,6 +84,10 @@ func runHub(args []string) error {
 
 	dataDir, err := resolveDataDir(*dataDirFlag)
 	if err != nil {
+		return err
+	}
+	// 旧数据（v1–99）、更新的数据或损坏的库在碰目录之前就停下，目录一个字节都不改。
+	if err := sqlite.CheckDataDir(dataDir); err != nil {
 		return err
 	}
 	webDir, err := resolveWebDir(*webDirFlag)
@@ -133,7 +142,7 @@ func runHub(args []string) error {
 	slog.SetDefault(obsRuntime.Logger)
 
 	// Auto-git (ADR-0010): debounced commits of file-based data. Created before
-	// the DB open so an upgrade/migration is preceded by a checkpoint commit
+	// the DB open so a pending migration is preceded by a checkpoint commit
 	// (D4 §2.3/§3.4); a missing git binary only logs.
 	committer := autogit.New(dataDir, cfg.Autogit.Enabled, time.Duration(cfg.Autogit.DebounceMs)*time.Millisecond, slog.Default())
 	defer committer.Close()

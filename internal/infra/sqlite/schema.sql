@@ -1,3 +1,5 @@
+-- 新版单一 schema（PRAGMA user_version = 100）。空库启动时执行一次。
+-- 发布后的改动不改本文件，只往 db.go 的 migrations 追加。
 -- ===== 平台 =====
 CREATE TABLE meta (
   key   TEXT PRIMARY KEY,
@@ -18,14 +20,15 @@ CREATE TABLE access_tokens (
 
 -- ===== work: project / requirement / task =====
 CREATE TABLE projects (
-  id          TEXT PRIMARY KEY,
-  name        TEXT NOT NULL,
-  description TEXT NOT NULL DEFAULT '',
-  status      TEXT NOT NULL DEFAULT 'active',   -- active|archived
-  container_config TEXT NOT NULL DEFAULT '{}',  -- JSON: dockerfile/context/ports/cpus/memory（容器默认值）
-  created_at  TEXT NOT NULL,
-  updated_at  TEXT NOT NULL,
-  archived_at TEXT
+  id              TEXT PRIMARY KEY,
+  name            TEXT NOT NULL,
+  description     TEXT NOT NULL DEFAULT '',
+  status          TEXT NOT NULL DEFAULT 'active',   -- active|archived
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL,
+  archived_at     TEXT,
+  repo_url        TEXT NOT NULL DEFAULT '',
+  default_branch  TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE requirements (
@@ -70,7 +73,7 @@ CREATE TABLE task_notes (
 -- ===== rooms: room / member / message / thread / cursor =====
 CREATE TABLE rooms (
   id             TEXT PRIMARY KEY,
-  kind           TEXT NOT NULL,                 -- direct|meeting|acceptance|work
+  kind           TEXT NOT NULL,                 -- boss|leader|office|meeting|acceptance
   title          TEXT NOT NULL DEFAULT '',
   requirement_id TEXT,
   status         TEXT NOT NULL DEFAULT 'open',  -- open|closing|closed
@@ -132,18 +135,6 @@ CREATE TABLE cursors (
 );
 
 -- ===== delivery =====
-CREATE TABLE subscriptions (
-  agent_id     TEXT PRIMARY KEY,
-  member_id    TEXT NOT NULL,
-  room_id      TEXT NOT NULL,
-  state        TEXT NOT NULL,                   -- idle|catchingUp|pushing
-  epoch        INTEGER NOT NULL DEFAULT 0,
-  previous_room_id   TEXT,
-  previous_member_id TEXT,
-  entered_at   TEXT NOT NULL,
-  updated_at   TEXT NOT NULL
-);
-
 CREATE TABLE deliveries (
   id             TEXT PRIMARY KEY,
   agent_id       TEXT NOT NULL,
@@ -153,12 +144,16 @@ CREATE TABLE deliveries (
   requested_mode TEXT NOT NULL,                 -- steer|followup
   applied_mode   TEXT,
   degraded       INTEGER NOT NULL DEFAULT 0,
-  status         TEXT NOT NULL,                 -- queued|sent|applied|failed
+  status         TEXT NOT NULL,                 -- pending|dispatched|applied|failed
   attempts       INTEGER NOT NULL DEFAULT 0,
   last_error     TEXT,
-  created_at     TEXT NOT NULL
+  created_at     TEXT NOT NULL,
+  seq            INTEGER NOT NULL DEFAULT 0,
+  failure_class  TEXT,
+  requeued_at    TEXT
 );
 CREATE INDEX idx_deliveries_agent ON deliveries(agent_id, status);
+CREATE UNIQUE INDEX idx_deliveries_agent_seq ON deliveries(agent_id, seq);
 
 -- agent inbox：平台→agent 的跨房间通知（不占房间 seq/水位；delivery 把 pending 合并推送）
 CREATE TABLE notices (
@@ -173,31 +168,6 @@ CREATE TABLE notices (
 );
 CREATE INDEX idx_notices_agent ON notices(agent_id, status, priority, created_at);
 
--- ===== todos / meeting / acceptance（审批/知会/裁决是 messages，不单独建表） =====
-CREATE TABLE todos (
-  id          TEXT PRIMARY KEY,
-  leader_id   TEXT NOT NULL,
-  kind        TEXT NOT NULL,                    -- meeting|approval|acceptance
-  title       TEXT NOT NULL,
-  ref_id      TEXT,                             -- 卡片消息 id（approval/acceptance）或会议 id
-  context     TEXT NOT NULL DEFAULT '{}',       -- JSON 直达上下文
-  status      TEXT NOT NULL DEFAULT 'pending',  -- pending|done
-  created_at  TEXT NOT NULL,
-  resolved_at TEXT
-);
-CREATE INDEX idx_todos_leader ON todos(leader_id, status);
-
-CREATE TABLE meetings (
-  id             TEXT PRIMARY KEY,
-  room_id        TEXT NOT NULL,
-  leader_id      TEXT NOT NULL,
-  requirement_id TEXT,
-  title          TEXT NOT NULL,
-  status         TEXT NOT NULL DEFAULT 'open',
-  created_at     TEXT NOT NULL,
-  closed_at      TEXT
-);
-
 CREATE TABLE acceptances (
   id              TEXT PRIMARY KEY,             -- = 验收卡消息 id（messages.id）
   requirement_id  TEXT NOT NULL,
@@ -209,13 +179,14 @@ CREATE TABLE acceptances (
   round           INTEGER NOT NULL DEFAULT 1,
   status          TEXT NOT NULL DEFAULT 'submitted', -- submitted|accepted|rejected
   created_at      TEXT NOT NULL,
-  resolved_at     TEXT
+  resolved_at     TEXT,
+  requirement_ids TEXT NOT NULL DEFAULT '[]'
 );
 
 -- ===== agents =====
 CREATE TABLE agents (
   id           TEXT PRIMARY KEY,
-  role         TEXT NOT NULL,                   -- leader|niuma
+  role         TEXT NOT NULL,                   -- leader|niuma|secretary
   name         TEXT NOT NULL,
   leader_id    TEXT,                            -- niuma 所属 leader
   status       TEXT NOT NULL DEFAULT 'created', -- created|starting|idle|running|stalled|stopped|error|archived
@@ -224,9 +195,11 @@ CREATE TABLE agents (
   session_id   TEXT,
   created_at   TEXT NOT NULL,
   updated_at   TEXT NOT NULL,
-  archived_at  TEXT
+  archived_at  TEXT,
+  node_id      TEXT
 );
 CREATE INDEX idx_agents_leader ON agents(leader_id, status);
+CREATE UNIQUE INDEX idx_agents_singleton_secretary ON agents(role) WHERE role = 'secretary';
 
 CREATE TABLE agent_configs (
   agent_id   TEXT PRIMARY KEY REFERENCES agents(id),
@@ -252,76 +225,6 @@ CREATE VIRTUAL TABLE kb_fts USING fts5(
   tokenize = 'trigram'
 );
 
-CREATE TABLE boss_memories (
-  id            TEXT PRIMARY KEY,
-  project_id    TEXT NOT NULL,
-  category      TEXT NOT NULL DEFAULT '',
-  text          TEXT NOT NULL,
-  status        TEXT NOT NULL DEFAULT 'active', -- active|superseded
-  supersedes_id TEXT,
-  evidence      TEXT,
-  importance    INTEGER NOT NULL DEFAULT 0,
-  updated_by    TEXT,
-  created_at    TEXT NOT NULL,
-  updated_at    TEXT NOT NULL
-);
-CREATE INDEX idx_boss_memories_project ON boss_memories(project_id, updated_at);
-
--- ===== whiteboard（内容在文件，无 DB 表） =====
--- 白板 = boards/<requirementId>/*.md（进 git）；页、块、^id 都在 markdown 里，
--- 读时解析、写时由 hub 单进程 mutex 序列化；跨页引用校验解析目标页。
-
--- ===== workspace: images / containers / execs（async 工具状态；不是通用 job 表） =====
-CREATE TABLE images (
-  id           TEXT PRIMARY KEY,
-  project_id   TEXT NOT NULL,
-  tag          TEXT NOT NULL,
-  dockerfile   TEXT NOT NULL DEFAULT 'Dockerfile',
-  context_path TEXT NOT NULL,
-  ref          TEXT,
-  status       TEXT NOT NULL DEFAULT 'building', -- building|ready|failed
-  error        TEXT,
-  log_path     TEXT,                             -- 构建日志 artifact（tmp 目录，可空）
-  created_at   TEXT NOT NULL,
-  built_at     TEXT
-);
-CREATE INDEX idx_images_project ON images(project_id, created_at);
-
-CREATE TABLE containers (
-  id          TEXT PRIMARY KEY,
-  project_id  TEXT NOT NULL,
-  image_id    TEXT NOT NULL REFERENCES images(id),
-  name        TEXT,
-  mode        TEXT NOT NULL,                     -- mount|clone
-  ref         TEXT,
-  status      TEXT NOT NULL DEFAULT 'created',   -- created|running|stopped|exited|removed|failed
-  ports       TEXT NOT NULL DEFAULT '[]',        -- JSON
-  created_by  TEXT NOT NULL,
-  created_at  TEXT NOT NULL,
-  updated_at  TEXT NOT NULL
-);
-CREATE INDEX idx_containers_project ON containers(project_id, status);
-
-CREATE TABLE container_execs (
-  id           TEXT PRIMARY KEY,
-  container_id TEXT NOT NULL REFERENCES containers(id),
-  agent_id     TEXT NOT NULL,
-  command      TEXT NOT NULL,
-  status       TEXT NOT NULL DEFAULT 'running',  -- running|succeeded|failed|unknown
-  exit_code    INTEGER,
-  output_path  TEXT,                             -- 大输出 tmp 目录；小输出内联在 container_logs 返回
-  error        TEXT,
-  created_at   TEXT NOT NULL,
-  finished_at  TEXT
-);
-CREATE INDEX idx_container_execs ON container_execs(container_id, created_at);
-
--- ===== 无 jobs / artifacts 表 =====
--- v0.3：取消通用 job 概念（没有 jobs 表、job_* 工具）；async 工具（image_build / container_exec）
--- 的状态存放于上面的领域表，查询走 image_list / container_logs。
--- 大输出是 agent cwd 下的 tmp 目录（文件系统，不建表，按 mtime 清理）。
--- 审批/知会/裁决是 messages（kind + data），不单独建表。
-
 -- ===== 审计/事件 =====
 CREATE TABLE audit_log (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -330,7 +233,10 @@ CREATE TABLE audit_log (
   target     TEXT,
   detail     TEXT NOT NULL DEFAULT '{}',
   trace_id   TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  delegated_by     TEXT,
+  source_room_id   TEXT,
+  source_message_id TEXT
 );
 CREATE INDEX idx_audit_actor ON audit_log(actor_id, created_at);
 
@@ -341,3 +247,112 @@ CREATE TABLE outbox (
   created_at  TEXT NOT NULL,
   processed_at TEXT
 );
+
+-- ===== skills repository =====
+CREATE TABLE skills (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT 'platform',
+  created_by_kind TEXT NOT NULL DEFAULT 'platform',
+  default_selected INTEGER NOT NULL DEFAULT 0,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_skills_created_by ON skills(created_by_kind, created_by);
+
+-- ===== execution nodes =====
+CREATE TABLE nodes (
+  id            TEXT PRIMARY KEY,
+  name          TEXT NOT NULL,
+  token_hash    TEXT NOT NULL UNIQUE,
+  version       TEXT NOT NULL DEFAULT '',
+  platform      TEXT NOT NULL DEFAULT '',
+  arch          TEXT NOT NULL DEFAULT '',
+  capabilities  TEXT NOT NULL DEFAULT '{}',
+  last_seen_at  TEXT,
+  created_at    TEXT NOT NULL,
+  revoked_at    TEXT
+);
+
+CREATE TABLE node_join_tokens (
+  token_hash  TEXT PRIMARY KEY,
+  expires_at  TEXT NOT NULL,
+  created_at  TEXT NOT NULL,
+  used_at     TEXT
+);
+
+CREATE INDEX idx_nodes_last_seen ON nodes(last_seen_at);
+CREATE INDEX idx_nodes_revoked ON nodes(revoked_at);
+
+-- ===== site: one row per principal (boss or agents.id) =====
+CREATE TABLE agent_sites (
+  agent_id        TEXT PRIMARY KEY,
+  current_room_id TEXT NOT NULL REFERENCES rooms(id),
+  updated_at      TEXT NOT NULL
+);
+CREATE INDEX idx_agent_sites_room ON agent_sites(current_room_id);
+
+CREATE UNIQUE INDEX idx_rooms_boss_singleton ON rooms(kind) WHERE kind = 'boss';
+
+-- ===== meetings =====
+CREATE TABLE meetings (
+  id             TEXT PRIMARY KEY,
+  room_id        TEXT UNIQUE,
+  title          TEXT NOT NULL,
+  agenda         TEXT NOT NULL DEFAULT '',
+  created_by     TEXT NOT NULL,
+  project_id     TEXT,
+  requirement_id TEXT,
+  status         TEXT NOT NULL DEFAULT 'requested',
+  created_at     TEXT NOT NULL,
+  confirmed_at   TEXT,
+  confirmed_by   TEXT,
+  closed_at      TEXT,
+  closed_by      TEXT,
+  minutes        TEXT NOT NULL DEFAULT '',
+  decisions      TEXT NOT NULL DEFAULT '[]',
+  unresolved     TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX idx_meetings_status ON meetings(status, created_at);
+
+CREATE TABLE meeting_participants (
+  meeting_id          TEXT NOT NULL REFERENCES meetings(id),
+  member_id           TEXT NOT NULL,
+  role                TEXT NOT NULL,
+  pre_meeting_site_id TEXT,
+  joined_at           TEXT NOT NULL,
+  PRIMARY KEY (meeting_id, member_id)
+);
+
+-- ===== persona templates =====
+CREATE TABLE persona_templates (
+  id              TEXT PRIMARY KEY,
+  name            TEXT NOT NULL,
+  description     TEXT NOT NULL DEFAULT '',
+  body            TEXT NOT NULL,
+  role            TEXT NOT NULL DEFAULT 'leader',
+  builtin         INTEGER NOT NULL DEFAULT 0,
+  enabled         INTEGER NOT NULL DEFAULT 1,
+  sort_order      INTEGER NOT NULL DEFAULT 0,
+  created_by      TEXT NOT NULL,
+  created_by_kind TEXT NOT NULL,
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL
+);
+CREATE INDEX idx_persona_templates_role ON persona_templates(role, enabled, sort_order);
+
+-- ===== image pool =====
+CREATE TABLE image_pool (
+  id           TEXT PRIMARY KEY,
+  sha256       TEXT NOT NULL UNIQUE,
+  size         INTEGER NOT NULL,
+  content_type TEXT NOT NULL,
+  created_by   TEXT NOT NULL,
+  room_id      TEXT NOT NULL DEFAULT '',
+  message_id   TEXT NOT NULL DEFAULT '',
+  created_at   TEXT NOT NULL
+);
+CREATE INDEX idx_image_pool_room ON image_pool(room_id);

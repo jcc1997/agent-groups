@@ -1,4 +1,4 @@
-// Package sqlite opens the local database and applies append-only migrations.
+// Package sqlite opens the local database and applies schema migrations.
 package sqlite
 
 import (
@@ -6,7 +6,6 @@ import (
 	_ "embed"
 	"fmt"
 	"log/slog"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -16,41 +15,8 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-//go:embed schema_v1.sql
-var schemaV1 string
-
-//go:embed schema_v2.sql
-var schemaV2 string
-
-//go:embed schema_v3.sql
-var schemaV3 string
-
-//go:embed schema_v4.sql
-var schemaV4 string
-
-//go:embed schema_v5.sql
-var schemaV5 string
-
-//go:embed schema_v6.sql
-var schemaV6 string
-
-//go:embed schema_v7.sql
-var schemaV7 string
-
-//go:embed schema_v8.sql
-var schemaV8 string
-
-//go:embed schema_v9.sql
-var schemaV9 string
-
-//go:embed schema_v10.sql
-var schemaV10 string
-
-//go:embed schema_v11.sql
-var schemaV11 string
-
-//go:embed schema_v12.sql
-var schemaV12 string
+//go:embed schema.sql
+var schemaSQL string
 
 // DB wraps *sql.DB with the app's migration rules.
 type DB struct {
@@ -58,14 +24,16 @@ type DB struct {
 }
 
 // Open opens (creating if needed) the database at path and migrates it to the
-// latest schema version.
+// latest schema version. Old-format data and newer data are refused untouched.
 func Open(path string) (*DB, error) {
 	return openWithMigrations(path, migrations)
 }
 
-// openWithMigrations is the test seam for upgrade/rollback scenarios (applies
-// an explicit migration prefix).
+// openWithMigrations is the test seam for after-release migrations.
 func openWithMigrations(path string, migs []migration) (*DB, error) {
+	if err := checkDatabaseFile(path, path, latestVersion(migs)); err != nil {
+		return nil, err
+	}
 	dsn := "file:" + path +
 		"?_txlock=immediate&_pragma=busy_timeout(5000)" +
 		"&_pragma=journal_mode(WAL)" +
@@ -81,27 +49,16 @@ func openWithMigrations(path string, migs []migration) (*DB, error) {
 		return nil, fmt.Errorf("ping sqlite: %w", err)
 	}
 	db := &DB{DB: raw}
-	// H9/D4 §2.3: snapshot the DB file (.bak, not git) before applying pending
-	// migrations so a failed upgrade has a local rollback file.
-	if current, err := db.SchemaVersion(); err == nil && current > 0 && current < LatestVersion {
-		if err := db.snapshotBeforeMigration(path); err != nil {
-			slog.Warn("pre-migration DB snapshot failed", "path", path, "error", err)
-		}
-	}
 	if err := db.migrateWith(migs); err != nil {
 		_ = raw.Close()
 		return nil, err
 	}
-	if version, err := db.SchemaVersion(); err == nil && version >= 4 {
-		if err := db.seedPlatformSkills(); err != nil {
-			slog.Warn("seed platform skills failed", "error", err)
-		}
+	if err := db.seedPlatformSkills(); err != nil {
+		slog.Warn("seed platform skills failed", "error", err)
 	}
-	if version, err := db.SchemaVersion(); err == nil && version >= 9 {
-		if err := db.seedPlatformPersonas(); err != nil {
-			_ = raw.Close()
-			return nil, fmt.Errorf("seed platform personas: %w", err)
-		}
+	if err := db.seedPlatformPersonas(); err != nil {
+		_ = raw.Close()
+		return nil, fmt.Errorf("seed platform personas: %w", err)
 	}
 	return db, nil
 }
@@ -115,48 +72,35 @@ func (db *DB) SchemaVersion() (int, error) {
 	return v, nil
 }
 
-// snapshotBeforeMigration checkpoints WAL and copies hub.db to hub.db.bak.
-func (db *DB) snapshotBeforeMigration(path string) error {
-	if _, err := db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
-		return fmt.Errorf("wal checkpoint: %w", err)
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return fmt.Errorf("read db for snapshot: %w", err)
-	}
-	if err := os.WriteFile(path+".bak", raw, 0o600); err != nil {
-		return fmt.Errorf("write db snapshot: %w", err)
-	}
-	return nil
-}
-
 type migration struct {
 	version int
 	name    string
 	sql     string
 }
 
-// append-only: never edit or remove past migrations.
-var migrations = []migration{
-	{version: 1, name: "init schema", sql: schemaV1},
-	{version: 2, name: "containers docker id", sql: schemaV2},
-	{version: 3, name: "project repo binding", sql: schemaV3},
-	{version: 4, name: "skills repository", sql: schemaV4},
-	{version: 5, name: "execution nodes", sql: schemaV5},
-	{version: 6, name: "remove container capability", sql: schemaV6},
-	{version: 7, name: "secretary sites cards-as-messages", sql: schemaV7},
-	{version: 8, name: "delivery seq", sql: schemaV8},
-	{version: 9, name: "persona templates", sql: schemaV9},
-	{version: 10, name: "multi-requirement acceptances", sql: schemaV10},
-	{version: 11, name: "image pool", sql: schemaV11},
-	{version: 12, name: "delivery failure class and requeue epoch", sql: schemaV12},
+// BaseVersion is the version of schema.sql. Versions 1–99 are the retired
+// incremental format and are refused when found on disk.
+const BaseVersion = 100
+
+// migrations is append-only for versions after BaseVersion: never edit or
+// remove a released entry; the first entry after release is v101.
+var migrations = []migration{}
+
+func latestVersion(migs []migration) int {
+	v := BaseVersion
+	for _, m := range migs {
+		if m.version > v {
+			v = m.version
+		}
+	}
+	return v
 }
 
 // LatestVersion is the schema version this binary expects.
-var LatestVersion = migrations[len(migrations)-1].version
+var LatestVersion = latestVersion(migrations)
 
 // Migrate applies pending migrations. Each migration runs in a transaction and
-// only advances user_version on success (D4 §2.3).
+// only advances user_version on success.
 func (db *DB) Migrate() error {
 	return db.migrateWith(migrations)
 }
@@ -166,12 +110,25 @@ func (db *DB) migrateWith(migs []migration) error {
 	if err != nil {
 		return err
 	}
-	if current > LatestVersion {
-		return fmt.Errorf("database schema v%d is newer than supported v%d: upgrade the binary", current, LatestVersion)
+	if current == 0 {
+		if err := db.apply(migration{version: BaseVersion, name: "initial schema", sql: schemaSQL}); err != nil {
+			return err
+		}
+		current = BaseVersion
+	}
+	if current < BaseVersion {
+		return fmt.Errorf("database schema v%d is older than supported v%d", current, BaseVersion)
+	}
+	supported := latestVersion(migs)
+	if current > supported {
+		return fmt.Errorf("database schema v%d is newer than supported v%d: upgrade the binary", current, supported)
 	}
 	for _, m := range migs {
 		if m.version <= current {
 			continue
+		}
+		if m.version <= BaseVersion {
+			return fmt.Errorf("migration v%d must be after base v%d", m.version, BaseVersion)
 		}
 		if err := db.apply(m); err != nil {
 			return err
@@ -223,42 +180,18 @@ func splitStatements(script string) []string {
 	return out
 }
 
-// retiredPlatformSkills are former builtin ids removed by the boss-confirmed M9
-// skill list. `boss-communication` is the pre-rename id of `managing-up`: any
-// legacy platform row under that old id is cleaned up as well. Only
-// platform-created rows are cleaned up: a boss/leader/secretary row that happens
-// to use one of these ids is user data and must survive.
-var retiredPlatformSkills = []string{"boss-alignment", "team-roles", "secretary-duty", "git-workflow", "requirement-design", "boss-communication"}
-
 // seedPlatformSkills seeds the platform skills from the embedded markdown
-// bodies. A fresh DB (empty skills table) gets the seven M10 builtins with six
-// default-selected entries. Opening an existing DB:
-//   - removes platform-created rows of the six retired builtins (never
-//     boss/leader/secretary-created rows);
-//   - appends `managing-up`, `task-framing` and `project-playbook` once on
-//     schema >= 9 (INSERT OR IGNORE) and sets their default_selected flags;
-//   - repairs legacy id-as-name rows, but never overwrites bodies or renames a
-//     boss-touched row.
+// bodies into a fresh database (empty skills table). Existing rows are never
+// changed or removed.
 func (db *DB) seedPlatformSkills() error {
-	schemaVersion, _ := db.SchemaVersion()
-	now := time.Now().UTC().Format(time.RFC3339)
-
-	// Retire the old builtins: platform rows only.
-	retired := make([]any, 0, len(retiredPlatformSkills))
-	for _, id := range retiredPlatformSkills {
-		retired = append(retired, id)
-	}
-	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(retired)), ",")
-	if res, err := db.Exec(`DELETE FROM skills WHERE created_by_kind = 'platform' AND id IN (`+placeholders+`)`, retired...); err != nil {
-		return err
-	} else if n, _ := res.RowsAffected(); n > 0 {
-		slog.Info("retired platform skills removed", "count", n)
-	}
-
 	var count int
 	if err := db.QueryRow(`SELECT count(*) FROM skills`).Scan(&count); err != nil {
 		return err
 	}
+	if count > 0 {
+		return nil
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
 	// Boss-confirmed M10 defaults: 6 (the leader default set = every builtin
 	// except `review-practice`, which stays selectable but is not default-selected).
 	defaultSelected := map[string]bool{
@@ -278,28 +211,15 @@ func (db *DB) seedPlatformSkills() error {
 		if description == "" {
 			description = seedSkillDescription(body)
 		}
-		insert := count == 0 || (schemaVersion >= 9 && (id == "managing-up" || id == "task-framing" || id == "project-playbook"))
-		if insert {
-			sel := 0
-			if defaultSelected[id] {
-				sel = 1
-			}
-			if _, err := db.Exec(
-				`INSERT OR IGNORE INTO skills (id, name, description, body, created_by, created_by_kind, default_selected, enabled, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, 'platform', 'platform', ?, 1, ?, ?)`,
-				id, name, description, body, sel, now, now); err != nil {
-				return err
-			}
+		sel := 0
+		if defaultSelected[id] {
+			sel = 1
 		}
-		// Repair rows seeded before the Chinese title mapping existed (only when
-		// the boss has not renamed them: name still equals the id). E2E 16-skills
-		// asserts Chinese titles in prompt/system.md.
-		if name != id {
-			if _, err := db.Exec(
-				`UPDATE skills SET name = ? WHERE id = ? AND created_by_kind = 'platform' AND name = ?`,
-				name, id, id); err != nil {
-				return err
-			}
+		if _, err := db.Exec(
+			`INSERT INTO skills (id, name, description, body, created_by, created_by_kind, default_selected, enabled, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, 'platform', 'platform', ?, 1, ?, ?)`,
+			id, name, description, body, sel, now, now); err != nil {
+			return err
 		}
 	}
 	return nil
