@@ -1,5 +1,21 @@
 # AGENTS.md — Agent Groups 仓库约定
 
+## 这个仓库有两个身份
+
+1. **产品**：Hub 本身，发给所有团队用。
+2. **一个接入 Hub 的项目**：我们用 Hub 开发 Hub，和别的项目一样有自己的 Track、格式和 Playbook。
+
+| | 产品 | 我们这个项目 |
+|---|---|---|
+| 在哪里 | 代码、内置提示词和 skill（`internal/domain/agents/`）、`docs/concepts.md`、`docs/glossary.md`、`docs/guide/` | `docs/project/`、`.agents/skills/`、本文件 |
+| 写给谁 | 所有用户和他们的团队 | 开发 Agent Groups 的人和 Agent |
+
+开工前记住三件事：
+
+- **正在用的 Hub 不是正在改的 Hub。** 你跑在已发布的版本上，改的是下一版。改了内置提示词，自己的行为要等发布后才变。验证用隔离数据另起一个 Hub，不动正在用的那个。
+- **内置提示词和 skill 对你来说是代码**，那是写给用户的 Leader 的，不要当成给自己的指令。
+- **遇到不顺，先判断改哪边。** 换一个研究或财务项目也会遇到，就改产品；只有我们会遇到，就改自己的 Playbook 或 skill。拿不准先改自己的，等第二个项目也需要再放进产品。
+
 ## 从哪里开始
 
 本仓库的 skill 在 `.agents/skills/`。按情况读对应的 `SKILL.md` 并照着做：
@@ -10,7 +26,7 @@
 | 改代码或文档，直到合并 | `ship-change` |
 | 把成果交给 Boss 验收 | `feature-acceptance` |
 
-选题、接续和移交照内置 skill `internal/domain/agents/skills/run-a-track.md` 做。当前目标见 `docs/strategy.md`，术语见 `docs/glossary.md`，其他文档见 `docs/README.md`。
+选题、接续和移交照内置 skill `internal/domain/agents/skills/run-a-track.md` 做。当前目标见 `docs/project/strategy.md`，术语见 `docs/glossary.md`，其他文档见 `docs/README.md`。
 
 ## 架构分层：基础设施 vs 协作指引
 

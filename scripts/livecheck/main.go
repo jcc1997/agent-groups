@@ -29,7 +29,7 @@ const (
 	defaultProjectEnv = "AG_PROJECT_ID"
 
 	repoSkillDir     = "internal/domain/agents/skills"
-	repoPlaybookPath = "docs/engineering/playbook.md"
+	repoPlaybookPath = "docs/project/playbook.md"
 	promptLayersFile = "internal/domain/agents/prompt_layers.go"
 	knowledgePath    = "playbook.md"
 )

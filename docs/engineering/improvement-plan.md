@@ -1,6 +1,6 @@
 # 工程质量待办（自举 backlog）
 
-2026-12-18 · 由 [持续迭代整改计划初稿](../history.md) 收敛而来 · 配套 [Playbook](playbook.md) · [自举案例与复核裁决](self-bootstrap-case.md) · [架构总览](../architecture.md)
+2026-12-18 · 由 [持续迭代整改计划初稿](../history.md) 收敛而来 · 配套 [Playbook](../project/playbook.md) · [自举案例与复核裁决](self-bootstrap-case.md) · [架构总览](../architecture.md)
 
 > 自举开始后，本页只保留**尚未完成的工程质量事项**与其验收口径；已交付基线的完成证据、复核意见与 follow-ups 在 [self-bootstrap-case.md](self-bootstrap-case.md) §7，历史计划/评测在 git（[history.md](../history.md)）。每项仍需一个明确 owner、写入边界、基线 SHA、独立复核与同 SHA 证据；不要因为某基线已合并就宣称其 follow-ups 已关闭。
 
@@ -61,11 +61,11 @@ node test/distributed/delivery-windows.mjs --bin ./bin/agent-groups --timeout 25
 
 ## 四、合并与验收规则
 
-1. 一个可独立回退的改动对应一个 worktree/分支/PR；登记 ID、基线 SHA、写入文件、owner；同一文件同一时刻一个写入者；新增共享文件需求先拆小 PR。流程按 [Playbook §3/§5](playbook.md) 与负责人审计。
+1. 一个可独立回退的改动对应一个 worktree/分支/PR；登记 ID、基线 SHA、写入文件、owner；同一文件同一时刻一个写入者；新增共享文件需求先拆小 PR。流程按 [Playbook §3/§5](../project/playbook.md) 与负责人审计。
 2. 每个 mergeable 改动有一个作者与一位独立复核人；复核结论 `APPROVE / APPROVE WITH FOLLOW-UPS / ISSUES / BLOCKED`。**follow-ups 必须显式记录**，不得把通过当作全部关闭；作者不得自批。
 3. 涉及 UI/流程跑 `make e2e`；涉及协议/数据/权限按 Playbook §5 追加；所有改动 `git diff --check`、gofmt、vet、相关测试；禁止弱化断言换绿、隐藏跳过或把未测说成已测。
 4. 主干合并由负责人审计证据后执行；发布/部署/数据操作按 Playbook §7 取得 Boss 对版本/环境/回退边界的授权；生产变更后保留同 SHA 冒烟与回滚记录。
-5. 交接/阻塞按 [Playbook §6/§8](playbook.md)：BLOCKED 必须带时间、节点、需求 ID、下一步与下次检查时间；失败先保留最小复现；不靠无限重试或静默绕过。
+5. 交接/阻塞按 [Playbook §6/§8](../project/playbook.md)：BLOCKED 必须带时间、节点、需求 ID、下一步与下次检查时间；失败先保留最小复现；不靠无限重试或静默绕过。
 6. 报告模板（每项交付回 Handback / Rollup 时）：`DONE | DONE WITH GAPS | BLOCKED`、PR/分支/验证 SHA、改动文件、命令与通过/失败/跳过数、未验证范围、风险/回退、follow-ups/待裁决项。
 
 ## 五、退出条件（质量侧）

@@ -12,7 +12,25 @@
 
 **Hub 发给团队的内容只能用第一类。** 产品里的 Leader 和 Niuma 只知道有 Boss，不知道有 CoS。这条约束管的是提示词、skill、成员列表、消息作者、工具返回和错误提示，不管本仓库的文档。
 
-> **实现状态（2026-12-25）**：当前 PromptVersion = prompt-v8，内置提示词里只有 Frame / Brief / Swarm / Handback / Rollup / Playbook。Track、Proposal、「需要决定」和 CoS 还没实现，见[本轮规划](boss-workspace/plan.md)。
+> **实现状态（2026-12-25）**：当前 PromptVersion = prompt-v8，内置提示词里只有 Frame / Brief / Swarm / Handback / Rollup / Playbook。Track、Proposal、「需要决定」和 CoS 还没实现，见[本轮规划](project/plan.md)。
+
+## Hub 定含义，项目定格式
+
+本页只说每个术语**是什么、谁交给谁**。里面写什么，由每个接入的项目自己定，保存在 Hub 的项目里。Boss 在界面上能看到每个术语的含义和本项目的格式，Leader 和 Niuma 用工具读取。
+
+| | 我们（软件） | 研究项目的例子 |
+|---|---|---|
+| **Frame** | 谁在什么场景、做完以后怎样、怎么验收 | 要回答的问题、现在的判断、什么证据会推翻它 |
+| **Handback** | PR、SHA、检查结果、怎么回退 | 结论、原文出处、反例、可信程度 |
+| **Rollup** | 哪些已合并、已发布、待验收 | 哪个判断变了，为什么 |
+
+- **项目接入的第一件事就是定格式。** 没定好 Frame，不交出第一条 Track。Hub 不拿通用格式代替。
+- **由 CoS 和 Boss 聊出来**，不让 Boss 填空表。从 Frame 开始，用一件真事填一份，其余从它推出来。
+- **一个项目一套**，所有 Track 共用。Leader 和 Niuma 只能读自己项目的，修改由 Boss 层来做。
+- **Hub 只检查有没有定，不检查字段。** 写什么是项目的事。
+- 用过以后要改，Leader 提建议，CoS 和 Boss 定。
+
+这个能力还没实现，见[本轮规划](project/plan.md)。在那之前，我们自己的格式写在 [Playbook](project/playbook.md) 开头。
 
 ## 团队术语
 
@@ -100,11 +118,11 @@ Leader → Boss     Proposal   还可以做什么新东西
 | **Owner** | Track 的 Leader 就是负责人 |
 | **Charter** | Track 的目标和边界 |
 | **Proposal 的旧含义**（超出授权时请求决定） | Rollup 里的「需要决定」 |
-| **Secretary** | 取消。CoS 不是团队成员，没有席位。代码随规划第 7 项移除 |
+| **Secretary** | 取消。CoS 不是团队成员，没有席位。代码随规划第 8 项移除 |
 
 ## 还没定
 
 - Track 与项目、需求的关系，能不能跨项目。
 - 需求 owner 字段和工具是否改名。
 
-这两点在[本轮规划](boss-workspace/plan.md)里先按假设推进。
+这两点在[本轮规划](project/plan.md)里先按假设推进。

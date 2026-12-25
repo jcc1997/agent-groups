@@ -6,7 +6,9 @@ A Track is a long-lived line of responsibility the boss gives to one leader: a g
 
 ## Take it over
 
-Reply first: say the goal and boundary in your own words, and your next step. Then look at what is already there — open requirements, tasks in progress, unread Handbacks, pending acceptance, promises made to the boss. Honour existing promises before starting something new. If the boundary is unclear in a way that would change what you do, ask that one question with your recommendation.
+Reply first: say the goal and boundary in your own words, and your next step. Then look at what is already there — open requirements, tasks in progress, unread Handbacks, pending acceptance, promises made to the boss. Honour existing promises before starting something new. Read how this project fills in Frame, Brief, Handback, Rollup and Proposal: the Hub keeps these formats with the project, and your niuma can read them too. Use that format, not the one from another project. If it is missing, tell the boss before you start the first round; don't invent one alone.
+
+If the boundary is unclear in a way that would change what you do, ask that one question with your recommendation.
 
 ## Choose the next thing
 

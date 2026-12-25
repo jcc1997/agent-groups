@@ -45,6 +45,6 @@ PR 和 SHA / 跑过的命令及通过、失败、跳过数 / 没验证的范围 
 - 只有获授权的集成人合并。合并前确认最新 main 上检查仍然通过。
 - 合并后在 main 上再跑一次 `make check`。失败就先修复或回退，再合下一个。
 - 看得见的界面和产品行为变化，用 [feature-acceptance](../feature-acceptance/SKILL.md) 交 Boss 验收。
-- **合并不等于发布。** 发布和回滚按 [Playbook §7](../../../docs/engineering/playbook.md) 另行授权。
+- **合并不等于发布。** 发布和回滚按 [Playbook §7](../../../docs/project/playbook.md) 另行授权。
 
 各项检查覆盖什么、需要多久，见 [ci.md](../../../docs/engineering/ci.md)。

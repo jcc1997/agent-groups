@@ -1,6 +1,6 @@
 # 文档索引
 
-先看你是谁，再找文档。
+这个仓库既是产品，也是一个用 Hub 开发 Hub 的项目。先看你要什么，再找文档。
 
 ## 我要用 Agent Groups
 
@@ -14,26 +14,26 @@
 | [macOS 防休眠](guide/node-keep-awake.md) | 节点怎样避免因休眠停下 |
 | [部署指南](guide/deploy.md) | 公网部署、TLS、备份与回滚 |
 
-## 我要参与开发
+## 我们这个项目
 
-人和 Agent 都从 [AGENTS.md](../AGENTS.md) 开始，照里面列出的 skill 做。
+人和 Agent 都从 [AGENTS.md](../AGENTS.md) 开始，照里面列出的 skill 做。想看一个项目接入 Hub 后怎么写自己的格式和规则，`project/` 就是例子。
 
 | 文档 | 看什么 |
 |---|---|
-| [当前目标](strategy.md) | 这个阶段要交出什么，先做什么 |
-| [本轮规划](boss-workspace/plan.md) | 子任务、顺序、复核与验收强度 |
-| [Playbook](engineering/playbook.md) | 谁决定什么，合并、验收和发布的规则 |
-| [术语](glossary.md) | 团队术语、Boss 层术语、开发术语，以及各自谁会看到 |
+| [当前目标](project/strategy.md) | 这个阶段要交出什么，先做什么 |
+| [本轮规划](project/plan.md) | 子任务、顺序、复核与验收强度 |
+| [Playbook](project/playbook.md) | 我们的 Frame、Brief、Handback、Rollup、Proposal 格式，以及合并、验收和发布的规则 |
 | [验证入口](engineering/ci.md) | 各项检查覆盖什么、需要多久 |
 | [质量待办](engineering/improvement-plan.md) | 还没完成的工程质量事项 |
 | [线上同步](guide/live-sync.md) | 合并后怎样同步 Playbook 和内置 skill |
 
 ## 我要理解系统
 
-这些文档描述**代码现在的行为**，与代码在同一个 PR 里更新。
+除术语外，这些文档描述**代码现在的行为**，与代码在同一个 PR 里更新。
 
 | 文档 | 看什么 |
 |---|---|
+| [术语](glossary.md) | 每个术语是什么、谁会看到。含义由 Hub 定，格式由项目定 |
 | [架构](architecture.md) | Hub 与 Node、数据、权限、MCP 工具 |
 | [协作指引](collaboration.md) | 提示词分层、Persona、内置 skill、权限 |
 | [Runtime](runtime.md)、[接入标准](runtime-integration-standard.md) | 各 Runtime 的现状和准入要求 |

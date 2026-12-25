@@ -31,7 +31,7 @@ func TestPromptV8RollupConsistentAcrossL0GlossaryPlaybook(t *testing.T) {
 	}
 
 	glossary := readRepoFileForPromptTest(t, "docs/glossary.md")
-	playbook := readRepoFileForPromptTest(t, "docs/engineering/playbook.md")
+	playbook := readRepoFileForPromptTest(t, "docs/project/playbook.md")
 	for name, text := range map[string]string{"glossary": glossary, "playbook": playbook} {
 		for _, want := range []string{"task-by-task status", "验收 Rollup", "acceptance Rollup"} {
 			if !strings.Contains(text, want) {

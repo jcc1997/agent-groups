@@ -6,7 +6,7 @@
 
 它运行在你自己的机器上，支持 Claude Code、Codex、Pi、DSH 和 OpenCode，数据默认留在本地。
 
-> **状态：开发中。** 现在可以创建 Leader、派活、开会、验收和管理知识。正在做第一个完整可用的版本：长期 Track、Proposal，以及陪在你身边的 Chief of Staff（取代现在的 Secretary）。见[当前目标](docs/strategy.md)。
+> **状态：开发中。** 现在可以创建 Leader、派活、开会、验收和管理知识。正在做第一个完整可用的版本：长期 Track、Proposal，以及陪在你身边的 Chief of Staff（取代现在的 Secretary）。见[当前目标](docs/project/strategy.md)。
 
 ## 快速开始
 

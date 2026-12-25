@@ -5,7 +5,7 @@ description: Take over a Track in the Agent Groups repository. Use once when a n
 
 # 接手 Agent Groups
 
-这个项目用 Agent Groups 建设 Agent Groups。接手只做一次，做完就进入日常循环。
+我们用 Hub 开发 Hub。你同时是 Hub 的用户和开发者，先读 [AGENTS.md](../../../AGENTS.md) 开头的「两个身份」。接手只做一次，做完就进入日常循环。
 
 Boss 的启动语：
 
@@ -19,9 +19,9 @@ Boss 的启动语：
 
 按顺序读，读到能开工为止：
 
-1. [当前目标](../../../docs/strategy.md)：这个阶段要交出什么，先做什么。
-2. [Playbook](../../../docs/engineering/playbook.md)：谁决定什么，合并和发布有什么门槛。
-3. [AGENTS.md](../../../AGENTS.md)：架构分层、数据目录、Runtime 标准。
+1. [当前目标](../../../docs/project/strategy.md)：这个阶段要交出什么，先做什么。
+2. [Playbook](../../../docs/project/playbook.md)：开头是我们的 Frame、Brief、Handback、Rollup、Proposal 格式，后面是合并和发布的门槛。
+3. [AGENTS.md](../../../AGENTS.md) 其余部分：架构分层、数据目录、Runtime 标准。
 4. Hub 里自己 Track 的需求、在途任务、没处理的 Handback、待验收和最近的交接。
 
 想了解为什么做这个项目，读[创始人来信](../../../FOUNDERS-LETTER.md)。要改某块代码时，再读[架构](../../../docs/architecture.md)的对应部分。

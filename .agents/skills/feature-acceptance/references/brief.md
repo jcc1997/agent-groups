@@ -1,5 +1,7 @@
 # Brief template
 
+This is a worked example of our project's Brief. The format itself is defined in [the Playbook](../../../../docs/project/playbook.md); if the two differ, the Playbook wins.
+
 Copy this as the worker's task. The brief must stand alone: a worker with no chat history should be able to act. Replace the example values; if the worker would need anything from chat, add it under Read/Skills.
 
 ```md

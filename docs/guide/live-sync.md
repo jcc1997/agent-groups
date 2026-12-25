@@ -7,7 +7,7 @@
 相关：
 
 - `scripts/livecheck`：漂移检查 + skill 同步 + Playbook payload 生成（Go，`go test ./scripts/livecheck`）。
-- `docs/engineering/playbook.md`：canonical Playbook，版本号见其标题。
+- `docs/project/playbook.md`：canonical Playbook，版本号见其标题。
 - `internal/domain/agents/skills/*.md`：7 个内置 platform skill 的 source of truth（H1 标题不进 body）。
 
 ## 0. 前置
@@ -63,7 +63,7 @@ ssh cloud "sqlite3 'file:/var/lib/agent-groups/hub.db?mode=ro' \"SELECT id,creat
 
 ## 3. 同步项目知识 Playbook（lead 的 `kb_write`，一次）
 
-canonical 文本 = `docs/engineering/playbook.md`；线上副本 = **provenance 注释 + canonical 正文**，由脚本生成，**不要手工改线上**。
+canonical 文本 = `docs/project/playbook.md`；线上副本 = **provenance 注释 + canonical 正文**，由脚本生成，**不要手工改线上**。
 
 ```bash
 go run ./scripts/livecheck playbook-payload \
@@ -80,7 +80,7 @@ go run ./scripts/livecheck playbook-payload \
 
 - `projectId` 是 Agent Groups 项目 id（`proj_20261217T130611_7d231ba0`；也可用 `--project-id` 覆盖，`check` 会自动选唯一 active 项目）。
 - payload 顶部：
-  `<!-- agent-groups:playbook-source` / `source_path: docs/engineering/playbook.md` / `source_commit: <SHA>` / `source_sha256: <sha256 of repo file bytes>` / `playbook_version: <vX.Y>` / `synced_at: <RFC3339>` / `-->`，其余是 canonical 正文（一致）。
+  `<!-- agent-groups:playbook-source` / `source_path: docs/project/playbook.md` / `source_commit: <SHA>` / `source_sha256: <sha256 of repo file bytes>` / `playbook_version: <vX.Y>` / `synced_at: <RFC3339>` / `-->`，其余是 canonical 正文（一致）。
 - `kb_write` 成功后 `kb.write` 审计 + 自动 git 语义照旧。
 
 ## 4. 最终只读校验（必须全绿）
