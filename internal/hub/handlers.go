@@ -156,7 +156,12 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 	afterSeq := queryInt64(r, "afterSeq", 0)
 	limit := queryInt(r, "limit", 50)
 	page, err := s.app.ListMessagesPage(r.Context(), r.PathValue("id"),
-		r.URL.Query().Get("threadRootId"), afterSeq, limit)
+		r.URL.Query().Get("threadRootId"), afterSeq, limit,
+		app.MessagePageOptions{
+			BeforeSeq:       queryInt64(r, "beforeSeq", 0),
+			AroundSeq:       queryInt64(r, "aroundSeq", 0),
+			AroundMessageID: r.URL.Query().Get("aroundMessageId"),
+		})
 	if err != nil {
 		writeError(w, err)
 		return

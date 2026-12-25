@@ -1242,13 +1242,30 @@ type AgentDetail struct {
 	Warning     string `json:"warning,omitempty"`
 }
 
+// RoomLatestMessage is the read-only latest-message projection on GET /rooms
+// summaries (T7). Text contains only plain text content; threadRootId is set
+// when the latest room message is a thread reply.
+type RoomLatestMessage struct {
+	ID           string `json:"id"`
+	Seq          int64  `json:"seq"`
+	CreatedAt    string `json:"createdAt"`
+	AuthorID     string `json:"authorId"`
+	AuthorName   string `json:"authorName"`
+	AuthorRole   string `json:"authorRole"`
+	Kind         string `json:"kind"`
+	Text         string `json:"text"`
+	ThreadRootID string `json:"threadRootId"`
+}
+
 // RoomSummary is room-list entry; RoomDetail adds member data and latest seq.
 type RoomSummary struct {
 	Room      Room  `json:"room"`
 	LatestSeq int64 `json:"latestSeq"`
 	// UnreadCount counts messages after the boss read cursor, the same cursor
 	// that feeds the agent unread projection. Room entries show it as a dot.
-	UnreadCount int `json:"unreadCount"`
+	UnreadCount   int                `json:"unreadCount"`
+	LatestMessage *RoomLatestMessage `json:"latestMessage,omitempty"`
+	Members       []RoomMember       `json:"members"`
 }
 
 // RoomDetail is GET /api/v1/rooms/{id}.
@@ -1260,9 +1277,12 @@ type RoomDetail struct {
 }
 
 // MessagePage is a page of room messages plus the current latest room seq.
+// UnreadFromSeq is returned only for an unpositioned newest-page load: it is
+// the first unread Boss seq computed before advancing the Boss read cursor.
 type MessagePage struct {
-	Messages  []Message `json:"messages"`
-	LatestSeq int64     `json:"latestSeq"`
+	Messages      []Message `json:"messages"`
+	LatestSeq     int64     `json:"latestSeq"`
+	UnreadFromSeq int64     `json:"unreadFromSeq,omitempty"`
 }
 
 // BossMessageInput is POST /api/v1/rooms/{id}/messages (D3 §3.2). Content is

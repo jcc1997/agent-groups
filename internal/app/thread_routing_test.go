@@ -92,7 +92,7 @@ func roomReadSeqs(t *testing.T, e *m7Env, agentID string, args map[string]any) [
 
 // TestThreadUnifiedSeqAndRouting covers the room-global seq (main + threads
 // interleave), thread reply resolution to the root, leader remote delivery via
-// the office exception, and the main/thread page split.
+// the office exception, and the room timeline / thread-filtered page views.
 func TestThreadUnifiedSeqAndRouting(t *testing.T) {
 	e, leader, leaderRoom, office, niuma := newOfficeWithNiuma(t, "阿牛", "阿花")
 	a, b := niuma[0], niuma[1]
@@ -147,10 +147,11 @@ func TestThreadUnifiedSeqAndRouting(t *testing.T) {
 
 	mainPage, err := e.app.ListMessagesPage(context.Background(), office, "", 0, 50)
 	if err != nil {
-		t.Fatalf("main page: %v", err)
+		t.Fatalf("room timeline page: %v", err)
 	}
-	if len(mainPage.Messages) != 2 || mainPage.Messages[0].Seq != 1 || mainPage.Messages[1].Seq != 4 {
-		t.Fatalf("main page = %+v, want seqs 1,4", mainPage.Messages)
+	if len(mainPage.Messages) != 4 || mainPage.Messages[0].Seq != 1 || mainPage.Messages[1].Seq != 2 ||
+		mainPage.Messages[2].Seq != 3 || mainPage.Messages[3].Seq != 4 {
+		t.Fatalf("room timeline page = %+v, want seqs 1,2,3,4", mainPage.Messages)
 	}
 	if mainPage.LatestSeq != 4 {
 		t.Fatalf("main page latestSeq = %d, want room-global 4", mainPage.LatestSeq)

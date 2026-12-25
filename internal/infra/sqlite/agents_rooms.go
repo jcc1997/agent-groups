@@ -565,22 +565,117 @@ func (c *conn) MessagesByIDs(ctx context.Context, ids []string) ([]shared.Messag
 	return scanMessages(rows)
 }
 
-func (c *conn) MessagesAfter(ctx context.Context, roomID, threadRootID string, afterSeq int64, limit int) ([]shared.Message, error) {
-	var rows *sql.Rows
-	var err error
+// messageThreadWhere builds the room/thread predicate shared by message page
+// queries. An empty threadRootID means the room timeline (main messages and
+// thread replies); a non-empty id restricts to that thread's replies.
+func messageThreadWhere(roomID, threadRootID string) (string, []any) {
 	if threadRootID == "" {
-		rows, err = c.query(ctx,
-			`SELECT `+messageColumns+` FROM messages WHERE room_id = ? AND thread_root_id IS NULL AND seq > ? ORDER BY seq LIMIT ?`,
-			roomID, afterSeq, limit)
-	} else {
-		rows, err = c.query(ctx,
-			`SELECT `+messageColumns+` FROM messages WHERE room_id = ? AND thread_root_id = ? AND seq > ? ORDER BY seq LIMIT ?`,
-			roomID, threadRootID, afterSeq, limit)
+		return `room_id = ?`, []any{roomID}
 	}
+	return `room_id = ? AND thread_root_id = ?`, []any{roomID, threadRootID}
+}
+
+func (c *conn) MessagesAfter(ctx context.Context, roomID, threadRootID string, afterSeq int64, limit int) ([]shared.Message, error) {
+	where, args := messageThreadWhere(roomID, threadRootID)
+	args = append(args, afterSeq, limit)
+	rows, err := c.query(ctx,
+		`SELECT `+messageColumns+` FROM messages WHERE `+where+` AND seq > ? ORDER BY seq LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}
 	return scanMessages(rows)
+}
+
+// MessagesBefore returns up to limit messages with seq < beforeSeq in the room
+// timeline (or thread), ascending by seq (the newest before the boundary).
+func (c *conn) MessagesBefore(ctx context.Context, roomID, threadRootID string, beforeSeq int64, limit int) ([]shared.Message, error) {
+	if limit <= 0 {
+		return []shared.Message{}, nil
+	}
+	where, args := messageThreadWhere(roomID, threadRootID)
+	args = append(args, beforeSeq, limit)
+	rows, err := c.query(ctx,
+		`SELECT `+messageColumns+` FROM messages WHERE `+where+` AND seq < ? ORDER BY seq DESC LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	out, err := scanMessages(rows)
+	if err != nil {
+		return nil, err
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, nil
+}
+
+// MessagesAround returns up to limit messages centred on aroundSeq in the room
+// timeline (or thread), ascending by seq. When aroundSeq is an existing
+// message it is included with roughly half the budget before and after; when
+// it falls between messages the window fills from the surrounding rows.
+func (c *conn) MessagesAround(ctx context.Context, roomID, threadRootID string, aroundSeq int64, limit int) ([]shared.Message, error) {
+	if limit <= 0 {
+		return []shared.Message{}, nil
+	}
+	where, args := messageThreadWhere(roomID, threadRootID)
+	anchor, err := scanMessage(c.queryRow(ctx,
+		`SELECT `+messageColumns+` FROM messages WHERE `+where+` AND seq = ? LIMIT 1`,
+		append(append([]any{}, args...), aroundSeq)...))
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	hasAnchor := err == nil
+	qargs := append(append([]any{}, args...), aroundSeq, limit)
+	rows, err := c.query(ctx,
+		`SELECT `+messageColumns+` FROM messages WHERE `+where+` AND seq < ? ORDER BY seq DESC LIMIT ?`, qargs...)
+	if err != nil {
+		return nil, err
+	}
+	beforeRows, err := scanMessages(rows)
+	if err != nil {
+		return nil, err
+	}
+	// beforeRows is descending; reverse so the tail is the nearest before rows.
+	for i, j := 0, len(beforeRows)-1; i < j; i, j = i+1, j-1 {
+		beforeRows[i], beforeRows[j] = beforeRows[j], beforeRows[i]
+	}
+	rows, err = c.query(ctx,
+		`SELECT `+messageColumns+` FROM messages WHERE `+where+` AND seq > ? ORDER BY seq LIMIT ?`, qargs...)
+	if err != nil {
+		return nil, err
+	}
+	afterRows, err := scanMessages(rows)
+	if err != nil {
+		return nil, err
+	}
+	beforeLimit, afterLimit := limit/2, limit-limit/2
+	if hasAnchor {
+		beforeLimit = (limit - 1) / 2
+		afterLimit = limit - 1 - beforeLimit
+	}
+	if len(beforeRows) < beforeLimit {
+		afterLimit += beforeLimit - len(beforeRows)
+		beforeLimit = len(beforeRows)
+	}
+	if len(afterRows) < afterLimit {
+		beforeLimit += afterLimit - len(afterRows)
+		afterLimit = len(afterRows)
+	}
+	if beforeLimit > len(beforeRows) {
+		beforeLimit = len(beforeRows)
+	}
+	if afterLimit > len(afterRows) {
+		afterLimit = len(afterRows)
+	}
+	before := beforeRows[len(beforeRows)-beforeLimit:]
+	after := afterRows[:afterLimit]
+	out := make([]shared.Message, 0, len(before)+len(after)+1)
+	out = append(out, before...)
+	if hasAnchor {
+		out = append(out, anchor)
+	}
+	out = append(out, after...)
+	return out, nil
 }
 
 // RoomMessagesAfter returns every message in a room (main and thread replies)

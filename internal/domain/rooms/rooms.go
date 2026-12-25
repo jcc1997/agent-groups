@@ -26,13 +26,16 @@ type SayInput struct {
 	Kind         string          `json:"kind"`
 	Content      shared.Content  `json:"content"`
 	Data         json.RawMessage `json:"data,omitempty"`
-	ThreadRootID string          `json:"threadRootId,omitempty"`
+	ReplyTo      string          `json:"reply_to,omitempty"`
+	ThreadRootID string          `json:"threadRootId,omitempty"` // legacy alias of reply_to
 }
 
 // SayBatch is the room_say tool argument set after parsing.
 type SayBatch struct {
 	RoomID          string     `json:"roomId"`
-	ThreadRootID    string     `json:"threadRootId,omitempty"`
+	ReplyTo         string     `json:"reply_to,omitempty"`
+	ThreadRootID    string     `json:"threadRootId,omitempty"` // legacy alias of reply_to
+	Interrupt       bool       `json:"interrupt,omitempty"`
 	Messages        []SayInput `json:"messages"`
 	Mentions        []string   `json:"mentions,omitempty"`
 	ClientRequestID string     `json:"clientRequestId,omitempty"`
@@ -52,6 +55,13 @@ func NormalizeData(raw json.RawMessage) json.RawMessage {
 func ValidateSayBatch(room shared.Room, authorRole string, batch SayBatch) *shared.Error {
 	if room.Status == shared.RoomClosed {
 		return shared.NewError(shared.CodeRoomClosed, "room is closed").WithHint("closed rooms are read-only")
+	}
+	if batch.Interrupt {
+		allowed := (authorRole == shared.RoleCoS && room.Kind == shared.RoomLeader) ||
+			(authorRole == shared.RoleLeader && room.Kind == shared.RoomOffice)
+		if !allowed {
+			return shared.BadArg("interrupt is only allowed for CoS in a Leader room or a Leader in a team room")
+		}
 	}
 	if len(batch.Messages) == 0 {
 		return shared.BadArg("messages must contain at least one message")

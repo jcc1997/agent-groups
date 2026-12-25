@@ -92,8 +92,22 @@ func TestCreateLeaderCreatesTokenAndLeaderRoom(t *testing.T) {
 	}
 
 	status, body = env.do(http.MethodGet, "/api/v1/rooms?agentId="+agent["id"].(string), env.boss, nil)
-	if status != http.StatusOK || len(body["data"].(map[string]any)["rooms"].([]any)) != 1 {
+	if status != http.StatusOK {
 		t.Fatalf("rooms list = %d %v", status, body)
+	}
+	listed := body["data"].(map[string]any)["rooms"].([]any)
+	foundLeaderRoom := false
+	for _, raw := range listed {
+		item := raw.(map[string]any)
+		if item["room"].(map[string]any)["id"] == roomID {
+			foundLeaderRoom = true
+			if len(item["members"].([]any)) != 2 {
+				t.Fatalf("leader room summary members = %v, want boss+leader", item["members"])
+			}
+		}
+	}
+	if !foundLeaderRoom {
+		t.Fatalf("rooms list = %v, missing leader room %s", listed, roomID)
 	}
 
 	// Invalid runtime is rejected.
