@@ -268,6 +268,9 @@ func (a *App) knowledgeWrite(ctx context.Context, agentID, rootName, projectID, 
 	if strings.TrimSpace(path) == "" {
 		return nil, shared.BadArg("path is required")
 	}
+	if err := rejectKnowledgeBoardMutation(path); err != nil {
+		return nil, err
+	}
 	if mode == "" {
 		mode = "overwrite"
 	}
@@ -341,6 +344,9 @@ func toolKnowledgeDelete(ctx context.Context, a *App, agentID string, raw json.R
 	}
 	if strings.TrimSpace(args.Path) == "" {
 		return nil, shared.BadArg("path is required")
+	}
+	if err := rejectKnowledgeBoardMutation(args.Path); err != nil {
+		return nil, err
 	}
 	actor, err := a.knowledgeActor(ctx, agentID)
 	if err != nil {

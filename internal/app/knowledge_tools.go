@@ -15,6 +15,7 @@ import (
 
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/infra/boards"
 	fileinfra "agent-groups/internal/infra/files"
 	"agent-groups/internal/nodewire"
 )
@@ -95,6 +96,30 @@ func registerKnowledgeTools() {
 		"type":"object","properties":{"projectId":{"type":"string"}},"required":["projectId"],"additionalProperties":false}`, toolKBIndex)
 	// M7 free knowledge documents (6 tools): knowledge_list/read/write/append/delete/search.
 	registerKnowledgeDocsTools()
+}
+
+// normalizedKnowledgePath returns the cleaned, slash-separated path that a
+// generic knowledge write/delete would target (best-effort even when invalid).
+func normalizedKnowledgePath(relPath string) string {
+	rel := strings.TrimSpace(relPath)
+	if clean, err := fileinfra.ValidateRelPath(rel); err == nil {
+		return filepath.ToSlash(clean)
+	}
+	return filepath.ToSlash(filepath.Clean(rel))
+}
+
+// isKnowledgeBoardPath reports whether relPath normalizes to a whiteboard file
+// name (*.board.jsonl, case-insensitive). Whiteboards are only modified by
+// board_edit / the board page editor, never by generic knowledge tools.
+func isKnowledgeBoardPath(relPath string) bool {
+	return strings.HasSuffix(strings.ToLower(normalizedKnowledgePath(relPath)), boards.ProjectBoardSuffix)
+}
+
+func rejectKnowledgeBoardMutation(relPath string) error {
+	if isKnowledgeBoardPath(relPath) {
+		return shared.BadArg("whiteboard files (*.board.jsonl) can only be modified via board_edit or the board page editor")
+	}
+	return nil
 }
 
 // requireProject validates a projectId argument.
@@ -263,6 +288,9 @@ func toolKBWrite(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	if strings.TrimSpace(args.Path) == "" {
 		return nil, shared.BadArg("path is required")
 	}
+	if err := rejectKnowledgeBoardMutation(args.Path); err != nil {
+		return nil, err
+	}
 	if len(args.Content) > 256*1024 {
 		return nil, shared.BadArg("content is too large (max 256KB)")
 	}
@@ -307,6 +335,9 @@ func toolKBDelete(ctx context.Context, a *App, agentID string, raw json.RawMessa
 	if strings.TrimSpace(args.Path) == "" {
 		return nil, shared.BadArg("path is required")
 	}
+	if err := rejectKnowledgeBoardMutation(args.Path); err != nil {
+		return nil, err
+	}
 	if _, err := requireKnowledge(ctx, a, agentID, true); err != nil {
 		return nil, err
 	}
@@ -347,9 +378,28 @@ func toolKBIndex(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	docs := make([]shared.KBDoc, 0, len(listed))
 	totalBytes := 0
 	for _, file := range listed {
+		if isProjectBoardPath(file.Path) {
+			// Read whiteboards through the board store's canonical per-file
+			// lock so a concurrent board_edit (file write + side effects) is
+			// not observed as a half-written or stale snapshot.
+			boardStore, berr := a.projectBoardStore()
+			if berr != nil {
+				return nil, berr
+			}
+			boardFile, berr := boardStore.ReadProjectBoard(ctx, args.ProjectID, file.Path)
+			if berr != nil {
+				continue
+			}
+			text, ok := boardSearchText(boardFile.Raw)
+			if !ok {
+				continue
+			}
+			docs = append(docs, shared.KBDoc{Path: file.Path, Text: text})
+			totalBytes += len(boardFile.Raw)
+			continue
+		}
 		isMarkdown := strings.HasSuffix(strings.ToLower(file.Path), ".md")
-		isBoard := isProjectBoardPath(file.Path)
-		if !isMarkdown && !isBoard {
+		if !isMarkdown {
 			continue
 		}
 		raw, err := a.knowledge.ReadKnowledge(ctx, args.ProjectID, file.Path)
