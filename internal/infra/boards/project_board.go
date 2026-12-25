@@ -378,9 +378,23 @@ func (s *Store) ApplyProjectBoardOpsSnapshot(ctx context.Context, projectID, rel
 	return s.ApplyProjectBoardOpsSnapshotWithIDGen(ctx, projectID, relPath, ops, nil)
 }
 
+// ApplyProjectBoardOpsWithPostApply applies ops atomically and invokes
+// afterApply with the locked before/after snapshots BEFORE releasing the
+// per-file lock. The callback must not re-enter the same board lock; it is the
+// serialization point for commit-ordered side effects (FTS sync, audit, SSE,
+// Boss notices) so they cannot be reordered across concurrent board writes.
+// A failed apply never invokes afterApply.
+func (s *Store) ApplyProjectBoardOpsWithPostApply(ctx context.Context, projectID, relPath string, ops []whiteboard.Op, afterApply func(ProjectBoardApplyResult)) (ProjectBoardApplyResult, error) {
+	return s.applyProjectBoardOps(ctx, projectID, relPath, ops, nil, afterApply)
+}
+
 // ApplyProjectBoardOpsSnapshotWithIDGen is ApplyProjectBoardOpsSnapshot with
 // an injectable node-id generator (nil uses whiteboard.NewNodeID).
 func (s *Store) ApplyProjectBoardOpsSnapshotWithIDGen(ctx context.Context, projectID, relPath string, ops []whiteboard.Op, gen whiteboard.IDGen) (ProjectBoardApplyResult, error) {
+	return s.applyProjectBoardOps(ctx, projectID, relPath, ops, gen, nil)
+}
+
+func (s *Store) applyProjectBoardOps(ctx context.Context, projectID, relPath string, ops []whiteboard.Op, gen whiteboard.IDGen, afterApply func(ProjectBoardApplyResult)) (ProjectBoardApplyResult, error) {
 	if err := ctx.Err(); err != nil {
 		return ProjectBoardApplyResult{}, err
 	}
@@ -439,6 +453,9 @@ func (s *Store) ApplyProjectBoardOpsSnapshotWithIDGen(ctx context.Context, proje
 		return ProjectBoardApplyResult{}, err
 	}
 	result.After = next
+	if afterApply != nil {
+		afterApply(result)
+	}
 	return result, nil
 }
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/domain/whiteboard"
@@ -999,8 +1000,8 @@ func TestBoardConcurrentEditsUseLockedSnapshots(t *testing.T) {
 
 	for i := 0; i < 4; i++ {
 		rel := fmt.Sprintf("docs/concurrent-%d.board.jsonl", i)
-		leaderText := fmt.Sprintf("LeaderOwn%d 内容", i)
-		bossText := fmt.Sprintf("BossOwn%d 内容", i)
+		leaderText := fmt.Sprintf("LeaderOwn%d LEADERTOKEN%d 内容", i, i)
+		bossText := fmt.Sprintf("BossOwn%d BOSSTOKEN%d 内容", i, i)
 		busBefore := env.app.Bus().LastID()
 
 		start := make(chan struct{})
@@ -1059,6 +1060,25 @@ func TestBoardConcurrentEditsUseLockedSnapshots(t *testing.T) {
 		if gotTexts[leaderNodeID] != leaderText || gotTexts[bossNodeID] != bossText {
 			t.Fatalf("iteration %d final nodes by id = %v", i, gotTexts)
 		}
+		// Final FTS row and kb_search cover both node texts (no stale overwrite).
+		var ftsText string
+		if err := env.db.QueryRow(`SELECT text FROM kb_fts WHERE project_id = ? AND path = ?`, projectID, rel).Scan(&ftsText); err != nil {
+			t.Fatalf("iteration %d read kb_fts row: %v", i, err)
+		}
+		if !strings.Contains(ftsText, leaderText) || !strings.Contains(ftsText, bossText) {
+			t.Fatalf("iteration %d kb_fts text = %q, want both %q and %q", i, ftsText, leaderText, bossText)
+		}
+		for _, token := range []string{fmt.Sprintf("LEADERTOKEN%d", i), fmt.Sprintf("BOSSTOKEN%d", i)} {
+			found := false
+			for _, hitPath := range boardKBSearchPaths(t, env, leaderID, projectID, token) {
+				if hitPath == rel {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("iteration %d kb_search %s missed %s: hits=%v", i, token, rel, boardKBSearchPaths(t, env, leaderID, projectID, token))
+			}
+		}
 
 		// Audits: one per actor, each with only its own changedIds and action;
 		// exactly one create (first file writer) and one edit (second writer).
@@ -1070,6 +1090,7 @@ func TestBoardConcurrentEditsUseLockedSnapshots(t *testing.T) {
 		}
 		type auditRec struct{ actor, detail string }
 		var audits []auditRec
+		var auditActors, auditActionOrder []string
 		for rows.Next() {
 			var rec auditRec
 			if err := rows.Scan(&rec.actor, &rec.detail); err != nil {
@@ -1110,6 +1131,8 @@ func TestBoardConcurrentEditsUseLockedSnapshots(t *testing.T) {
 			}
 			action, _ := detail["action"].(string)
 			auditActions[action]++
+			auditActors = append(auditActors, rec.actor)
+			auditActionOrder = append(auditActionOrder, action)
 		}
 		if auditActions["create"] != 1 || auditActions["edit"] != 1 {
 			t.Fatalf("iteration %d audit actions = %v, want one create + one edit", i, auditActions)
@@ -1120,6 +1143,7 @@ func TestBoardConcurrentEditsUseLockedSnapshots(t *testing.T) {
 		evs := boardEventsOfType(env, busBefore, "board.updated")
 		eventActions := map[string]int{}
 		seenActors := map[string]bool{}
+		var eventActors, eventActionOrder []string
 		for _, ev := range evs {
 			actor, _ := ev["actorId"].(string)
 			if ev["path"] != rel {
@@ -1146,12 +1170,19 @@ func TestBoardConcurrentEditsUseLockedSnapshots(t *testing.T) {
 			}
 			action, _ := ev["action"].(string)
 			eventActions[action]++
+			eventActors = append(eventActors, actor)
+			eventActionOrder = append(eventActionOrder, action)
 		}
 		if len(evs) != 2 || !seenActors[leaderID] || !seenActors[shared.BossMemberID] {
 			t.Fatalf("iteration %d SSE events = %v, want leader + boss events", i, evs)
 		}
 		if eventActions["create"] != 1 || eventActions["edit"] != 1 {
 			t.Fatalf("iteration %d SSE actions = %v, want one create + one edit", i, eventActions)
+		}
+		if strings.Join(auditActors, ",") != strings.Join(eventActors, ",") ||
+			strings.Join(auditActionOrder, ",") != strings.Join(eventActionOrder, ",") {
+			t.Fatalf("iteration %d audit/SSE order mismatch: audit actors=%v actions=%v, SSE actors=%v actions=%v",
+				i, auditActors, auditActionOrder, eventActors, eventActionOrder)
 		}
 
 		// Boss notice (only boss writes) uses only the Boss node title/id.
@@ -1168,7 +1199,7 @@ func TestBoardConcurrentEditsUseLockedSnapshots(t *testing.T) {
 		if err := json.Unmarshal([]byte(payloadRaw), &payload); err != nil {
 			t.Fatalf("iteration %d decode notice payload: %v", i, err)
 		}
-		wantMsg := fmt.Sprintf("Boss 改了 concurrent-%d.board.jsonl 的『BossOwn%d 内容』", i, i)
+		wantMsg := fmt.Sprintf("Boss 改了 concurrent-%d.board.jsonl 的『%s』", i, bossText)
 		if payload["message"] != wantMsg || payload["projectId"] != projectID || payload["path"] != rel || payload["nodeId"] != bossNodeID {
 			t.Fatalf("iteration %d boss notice = %v, want message %q nodeId %s", i, payload, wantMsg, bossNodeID)
 		}
@@ -1265,6 +1296,408 @@ func TestKBIndexDoesNotTruncate(t *testing.T) {
 		}
 		if got := kbHit(t, env, leaderID, projectID, "ZBOARDTOKEN"); len(got) != 1 || got[0] != "zzz.board.jsonl" {
 			t.Fatalf("kb_search ZBOARDTOKEN = %v, want [zzz.board.jsonl]", got)
+		}
+	})
+}
+
+func boardKBSearchPaths(t *testing.T, env *appEnv, agentID, projectID, query string) []string {
+	t.Helper()
+	data, serr := env.callTool(agentID, "kb_search", map[string]any{"projectId": projectID, "query": query})
+	if serr != nil {
+		t.Fatalf("kb_search %q: %v", query, serr)
+	}
+	out := []string{}
+	for _, raw := range data.(map[string]any)["hits"].([]any) {
+		out = append(out, raw.(map[string]any)["path"].(string))
+	}
+	return out
+}
+
+// boardBlockingGit is a controllable GitCommitter used to pause one board
+// commit inside its post-apply callback (while the board lock is held).
+type boardBlockingGit struct {
+	mu          sync.Mutex
+	enabled     bool
+	blocked     bool
+	started     chan struct{}
+	release     chan struct{}
+	unblockOnce sync.Once
+}
+
+func newBoardBlockingGit() *boardBlockingGit {
+	return &boardBlockingGit{started: make(chan struct{}), release: make(chan struct{})}
+}
+
+func (g *boardBlockingGit) enable() {
+	g.mu.Lock()
+	g.enabled = true
+	g.mu.Unlock()
+}
+
+func (g *boardBlockingGit) Trigger(trigger, _ string) {
+	if trigger != "board-edit" {
+		return
+	}
+	g.mu.Lock()
+	block := g.enabled && !g.blocked
+	if block {
+		g.blocked = true
+	}
+	g.mu.Unlock()
+	if block {
+		close(g.started)
+		<-g.release
+	}
+}
+
+func (g *boardBlockingGit) Checkpoint(context.Context, string) error { return nil }
+func (g *boardBlockingGit) Status() shared.GitStatus                 { return shared.GitStatus{} }
+func (g *boardBlockingGit) unblock() {
+	g.unblockOnce.Do(func() { close(g.release) })
+}
+
+type boardEditOutcome struct {
+	res BoardEditResult
+	err error
+}
+
+func waitBoardEditOutcome(t *testing.T, ch <-chan boardEditOutcome, label string) boardEditOutcome {
+	t.Helper()
+	select {
+	case out := <-ch:
+		if out.err != nil {
+			t.Fatalf("%s board edit error: %v", label, out.err)
+		}
+		return out
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s board edit timed out", label)
+		return boardEditOutcome{}
+	}
+}
+
+type boardAuditRow struct {
+	actor  string
+	action string
+	ids    []string
+}
+
+func boardAuditRowsForTarget(t *testing.T, env *appEnv, target string) []boardAuditRow {
+	t.Helper()
+	rows, err := env.db.Query(
+		`SELECT actor_id, COALESCE(detail, '') FROM audit_log WHERE action = 'board.edit' AND target = ? ORDER BY rowid`, target)
+	if err != nil {
+		t.Fatalf("query board.edit audits: %v", err)
+	}
+	defer rows.Close()
+	out := []boardAuditRow{}
+	for rows.Next() {
+		var actor, detail string
+		if err := rows.Scan(&actor, &detail); err != nil {
+			t.Fatalf("scan board.edit audit: %v", err)
+		}
+		var d map[string]any
+		if err := json.Unmarshal([]byte(detail), &d); err != nil {
+			t.Fatalf("decode board.edit audit detail %q: %v", detail, err)
+		}
+		row := boardAuditRow{actor: actor}
+		row.action, _ = d["action"].(string)
+		if ids, ok := d["changedIds"].([]any); ok {
+			for _, raw := range ids {
+				if id, ok := raw.(string); ok {
+					row.ids = append(row.ids, id)
+				}
+			}
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("board.edit audit rows: %v", err)
+	}
+	return out
+}
+
+type boardSSERow struct {
+	actor  string
+	action string
+	ids    []string
+	texts  []string
+}
+
+func boardSSERowsForPath(t *testing.T, env *appEnv, after int64, rel string) []boardSSERow {
+	t.Helper()
+	out := []boardSSERow{}
+	for _, ev := range boardEventsOfType(env, after, "board.updated") {
+		if ev["path"] != rel {
+			continue
+		}
+		row := boardSSERow{}
+		row.actor, _ = ev["actorId"].(string)
+		row.action, _ = ev["action"].(string)
+		if ids, ok := ev["changedIds"].([]any); ok {
+			for _, raw := range ids {
+				if id, ok := raw.(string); ok {
+					row.ids = append(row.ids, id)
+				}
+			}
+		}
+		if changed, ok := ev["changed"].([]any); ok {
+			for _, raw := range changed {
+				if node, ok := raw.(map[string]any); ok {
+					if text, ok := node["text"].(string); ok {
+						row.texts = append(row.texts, text)
+					}
+				}
+			}
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// TestBoardConcurrentPostApplyOrderAndDeleteInsertIndex pins that post-write
+// side effects run inside the board lock in commit order: while the first
+// commit is paused inside its callback, a second concurrent edit cannot
+// complete; final FTS contains both inserts; delete-then-insert keeps the
+// inserted node's index; audit/SSE/notice order matches commit order.
+func TestBoardConcurrentPostApplyOrderAndDeleteInsertIndex(t *testing.T) {
+	t.Run("insert_side_effects_commit_order", func(t *testing.T) {
+		hook := newBoardBlockingGit()
+		env := newAppEnvOpts(t, func(d *Deps) { d.Git = hook })
+		ctx := context.Background()
+		leaderID, _, _ := env.createLeader("PostApply Order Leader")
+		cosID := createBoardCoS(t, env)
+		projectID := createBoardProject(t, env, leaderID, "提交顺序项目")
+		const rel = "docs/order.board.jsonl"
+		const leaderText = "ORDERLEADER 第一个节点"
+		const bossText = "ORDERBOSS 第二个节点"
+		busBefore := env.app.Bus().LastID()
+		hook.enable()
+		defer hook.unblock()
+
+		aCh := make(chan boardEditOutcome, 1)
+		go func() {
+			r, err := env.app.EditBoardDocument(ctx, leaderID, projectID, rel, []whiteboard.Op{
+				{Op: "insert", Type: whiteboard.TypeMarkdown, Text: leaderText},
+			})
+			aCh <- boardEditOutcome{res: r, err: err}
+		}()
+		select {
+		case <-hook.started:
+		case <-time.After(3 * time.Second):
+			t.Fatal("first edit never reached the post-apply hook")
+		}
+
+		bCh := make(chan boardEditOutcome, 1)
+		go func() {
+			r, err := env.app.EditBoardDocument(ctx, shared.BossMemberID, projectID, rel, []whiteboard.Op{
+				{Op: "insert", Type: whiteboard.TypeMarkdown, Text: bossText},
+			})
+			bCh <- boardEditOutcome{res: r, err: err}
+		}()
+		select {
+		case out := <-bCh:
+			t.Fatalf("second edit completed while first post-apply held the board lock: res=%+v err=%v", out.res, out.err)
+		case <-time.After(100 * time.Millisecond):
+		}
+		hook.unblock()
+
+		aOut := waitBoardEditOutcome(t, aCh, "first")
+		bOut := waitBoardEditOutcome(t, bCh, "second")
+		if len(aOut.res.Changed) != 1 || aOut.res.Changed[0].Text != leaderText {
+			t.Fatalf("first changed = %+v, want own node", aOut.res.Changed)
+		}
+		if len(bOut.res.Changed) != 1 || bOut.res.Changed[0].Text != bossText {
+			t.Fatalf("second changed = %+v, want own node", bOut.res.Changed)
+		}
+		leaderNodeID := aOut.res.Changed[0].ID
+		bossNodeID := bOut.res.Changed[0].ID
+
+		// Final FTS and search contain both inserted node texts.
+		var ftsText string
+		if err := env.db.QueryRow(`SELECT text FROM kb_fts WHERE project_id = ? AND path = ?`, projectID, rel).Scan(&ftsText); err != nil {
+			t.Fatalf("read kb_fts row: %v", err)
+		}
+		if !strings.Contains(ftsText, leaderText) || !strings.Contains(ftsText, bossText) {
+			t.Fatalf("final kb_fts text = %q, want both %q and %q", ftsText, leaderText, bossText)
+		}
+		for _, token := range []string{"ORDERLEADER", "ORDERBOSS"} {
+			paths := boardKBSearchPaths(t, env, leaderID, projectID, token)
+			found := false
+			for _, p := range paths {
+				if p == rel {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("kb_search %s = %v, want path %s", token, paths, rel)
+			}
+		}
+
+		// Audit order and SSE order both match commit order: leader then boss.
+		audits := boardAuditRowsForTarget(t, env, projectID+":"+rel)
+		if len(audits) != 2 {
+			t.Fatalf("audits = %+v, want 2", audits)
+		}
+		if audits[0].actor != leaderID || audits[0].action != "create" || len(audits[0].ids) != 1 || audits[0].ids[0] != leaderNodeID {
+			t.Fatalf("audit 0 = %+v, want leader create own node %s", audits[0], leaderNodeID)
+		}
+		if audits[1].actor != shared.BossMemberID || audits[1].action != "edit" || len(audits[1].ids) != 1 || audits[1].ids[0] != bossNodeID {
+			t.Fatalf("audit 1 = %+v, want boss edit own node %s", audits[1], bossNodeID)
+		}
+		events := boardSSERowsForPath(t, env, busBefore, rel)
+		if len(events) != 2 {
+			t.Fatalf("SSE rows = %+v, want 2", events)
+		}
+		if events[0].actor != leaderID || events[0].action != "create" || len(events[0].ids) != 1 || events[0].ids[0] != leaderNodeID {
+			t.Fatalf("SSE 0 = %+v, want leader create own node %s", events[0], leaderNodeID)
+		}
+		if events[1].actor != shared.BossMemberID || events[1].action != "edit" || len(events[1].ids) != 1 || events[1].ids[0] != bossNodeID {
+			t.Fatalf("SSE 1 = %+v, want boss edit own node %s", events[1], bossNodeID)
+		}
+
+		// Boss notice (from the second commit) uses only the Boss node.
+		if got := boardWorkChangedNoticeCount(t, env, cosID); got != 1 {
+			t.Fatalf("work.changed notices = %d, want 1", got)
+		}
+		var payloadRaw string
+		if err := env.db.QueryRow(
+			`SELECT payload FROM notices WHERE agent_id = ? AND kind = 'work.changed' ORDER BY rowid DESC LIMIT 1`, cosID,
+		).Scan(&payloadRaw); err != nil {
+			t.Fatalf("read notice payload: %v", err)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal([]byte(payloadRaw), &payload); err != nil {
+			t.Fatalf("decode notice payload: %v", err)
+		}
+		wantMsg := fmt.Sprintf("Boss 改了 order.board.jsonl 的『%s』", bossText)
+		if payload["message"] != wantMsg || payload["projectId"] != projectID || payload["path"] != rel || payload["nodeId"] != bossNodeID {
+			t.Fatalf("boss notice = %v, want message %q nodeId %s", payload, wantMsg, bossNodeID)
+		}
+	})
+
+	t.Run("delete_then_insert_keeps_inserted_index", func(t *testing.T) {
+		hook := newBoardBlockingGit()
+		env := newAppEnvOpts(t, func(d *Deps) { d.Git = hook })
+		ctx := context.Background()
+		leaderID, _, _ := env.createLeader("PostApply Delete Leader")
+		cosID := createBoardCoS(t, env)
+		projectID := createBoardProject(t, env, leaderID, "先删后插项目")
+		const rel = "docs/delete-insert.board.jsonl"
+		const oldText = "DELETEME 将被删除"
+		const newText = "INSERTAFTERDELETE 后插入节点"
+		seed, err := env.app.EditBoardDocument(ctx, leaderID, projectID, rel, []whiteboard.Op{
+			{Op: "insert", Type: whiteboard.TypeMarkdown, Text: oldText},
+		})
+		if err != nil {
+			t.Fatalf("seed board: %v", err)
+		}
+		oldID := seed.Changed[0].ID
+		busBefore := env.app.Bus().LastID()
+		hook.enable()
+		defer hook.unblock()
+
+		aCh := make(chan boardEditOutcome, 1)
+		go func() {
+			r, err := env.app.EditBoardDocument(ctx, leaderID, projectID, rel, []whiteboard.Op{
+				{Op: "delete", ID: oldID, Rev: 1},
+			})
+			aCh <- boardEditOutcome{res: r, err: err}
+		}()
+		select {
+		case <-hook.started:
+		case <-time.After(3 * time.Second):
+			t.Fatal("delete edit never reached the post-apply hook")
+		}
+
+		bCh := make(chan boardEditOutcome, 1)
+		go func() {
+			r, err := env.app.EditBoardDocument(ctx, shared.BossMemberID, projectID, rel, []whiteboard.Op{
+				{Op: "insert", Type: whiteboard.TypeMarkdown, Text: newText},
+			})
+			bCh <- boardEditOutcome{res: r, err: err}
+		}()
+		select {
+		case out := <-bCh:
+			t.Fatalf("insert completed while delete post-apply held the board lock: res=%+v err=%v", out.res, out.err)
+		case <-time.After(100 * time.Millisecond):
+		}
+		hook.unblock()
+
+		aOut := waitBoardEditOutcome(t, aCh, "delete")
+		bOut := waitBoardEditOutcome(t, bCh, "insert")
+		if len(aOut.res.Changed) != 1 || aOut.res.Changed[0].ID != oldID {
+			t.Fatalf("delete changed = %+v, want deleted node %s", aOut.res.Changed, oldID)
+		}
+		if len(bOut.res.Changed) != 1 || bOut.res.Changed[0].Text != newText {
+			t.Fatalf("insert changed = %+v, want new node", bOut.res.Changed)
+		}
+		newID := bOut.res.Changed[0].ID
+
+		// Final file has only the inserted node.
+		readRes, serr := env.callTool(leaderID, "board_read", map[string]any{"projectId": projectID, "path": rel})
+		if serr != nil {
+			t.Fatalf("board_read after delete+insert: %v", serr)
+		}
+		nodes := readRes.(map[string]any)["nodes"].([]any)
+		if len(nodes) != 1 || nodes[0].(map[string]any)["id"] != newID || nodes[0].(map[string]any)["text"] != newText {
+			t.Fatalf("final nodes = %v, want only inserted node %s", nodes, newID)
+		}
+
+		// Final FTS keeps the inserted node's text; the delete's index removal
+		// must not run after the insert's upsert.
+		var ftsText string
+		if err := env.db.QueryRow(`SELECT text FROM kb_fts WHERE project_id = ? AND path = ?`, projectID, rel).Scan(&ftsText); err != nil {
+			t.Fatalf("read kb_fts row after delete+insert: %v", err)
+		}
+		if !strings.Contains(ftsText, newText) || strings.Contains(ftsText, oldText) {
+			t.Fatalf("final kb_fts text = %q, want only %q", ftsText, newText)
+		}
+		if got := boardKBSearchPaths(t, env, leaderID, projectID, "INSERTAFTERDELETE"); len(got) != 1 || got[0] != rel {
+			t.Fatalf("kb_search INSERTAFTERDELETE = %v, want [%s]", got, rel)
+		}
+		if got := boardKBSearchPaths(t, env, leaderID, projectID, "DELETEME"); len(got) != 0 {
+			t.Fatalf("kb_search DELETEME = %v, want no hits", got)
+		}
+
+		// Audit/SSE order equals commit order: delete (leader) then insert (boss).
+		audits := boardAuditRowsForTarget(t, env, projectID+":"+rel)
+		if len(audits) != 3 { // seed + delete + insert
+			t.Fatalf("audits = %+v, want 3 rows (seed + delete + insert)", audits)
+		}
+		if audits[1].actor != leaderID || len(audits[1].ids) != 1 || audits[1].ids[0] != oldID {
+			t.Fatalf("delete audit = %+v, want leader deleted %s", audits[1], oldID)
+		}
+		if audits[2].actor != shared.BossMemberID || len(audits[2].ids) != 1 || audits[2].ids[0] != newID {
+			t.Fatalf("insert audit = %+v, want boss inserted %s", audits[2], newID)
+		}
+		events := boardSSERowsForPath(t, env, busBefore, rel)
+		if len(events) != 2 {
+			t.Fatalf("SSE rows after delete+insert = %+v, want 2", events)
+		}
+		if events[0].actor != leaderID || len(events[0].ids) != 1 || events[0].ids[0] != oldID {
+			t.Fatalf("SSE delete = %+v, want leader node %s", events[0], oldID)
+		}
+		if events[1].actor != shared.BossMemberID || len(events[1].ids) != 1 || events[1].ids[0] != newID {
+			t.Fatalf("SSE insert = %+v, want boss node %s", events[1], newID)
+		}
+
+		// Boss notice belongs to the later insert and uses its title/id.
+		if got := boardWorkChangedNoticeCount(t, env, cosID); got != 1 {
+			t.Fatalf("work.changed notices = %d, want 1", got)
+		}
+		var payloadRaw string
+		if err := env.db.QueryRow(
+			`SELECT payload FROM notices WHERE agent_id = ? AND kind = 'work.changed' ORDER BY rowid DESC LIMIT 1`, cosID,
+		).Scan(&payloadRaw); err != nil {
+			t.Fatalf("read notice payload: %v", err)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal([]byte(payloadRaw), &payload); err != nil {
+			t.Fatalf("decode notice payload: %v", err)
+		}
+		wantMsg := fmt.Sprintf("Boss 改了 delete-insert.board.jsonl 的『%s』", newText)
+		if payload["message"] != wantMsg || payload["nodeId"] != newID {
+			t.Fatalf("boss notice = %v, want message %q nodeId %s", payload, wantMsg, newID)
 		}
 	})
 }

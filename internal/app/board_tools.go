@@ -277,10 +277,29 @@ func (a *App) EditBoardDocument(ctx context.Context, actorID, projectID, relPath
 	if err != nil {
 		return BoardEditResult{}, err
 	}
-	snap, err := store.ApplyProjectBoardOpsSnapshot(ctx, projectID, relPath, ops)
+	var cleanPath string
+	var changed []BoardChangedNode
+	// Run the post-write side effects inside the storage post-apply callback
+	// (still holding the per-file lock), so for concurrent writes to the same
+	// board the FTS row, audit rows, SSE events and Boss notices are committed
+	// in the same order as the file writes and cannot overwrite newer state.
+	_, err = store.ApplyProjectBoardOpsWithPostApply(ctx, projectID, relPath, ops, func(snap boards.ProjectBoardApplyResult) {
+		cleanPath, changed = a.commitBoardEdit(ctx, actorID, projectID, snap, ops)
+	})
 	if err != nil {
 		return BoardEditResult{}, boardPathErr(relPath, err)
 	}
+	if changed == nil {
+		changed = []BoardChangedNode{}
+	}
+	return BoardEditResult{ProjectID: projectID, Path: cleanPath, Changed: changed}, nil
+}
+
+// commitBoardEdit emits the post-write side effects for one successful locked
+// board apply. It is invoked from the storage layer while the board's
+// per-file lock is held, so concurrent writes commit these effects serially in
+// commit order (and FTS sync reflects snap.After, never an older snapshot).
+func (a *App) commitBoardEdit(ctx context.Context, actorID, projectID string, snap boards.ProjectBoardApplyResult, ops []whiteboard.Op) (string, []BoardChangedNode) {
 	cleanPath := snap.Before.Path
 	action := "edit"
 	if snap.Created {
@@ -294,9 +313,6 @@ func (a *App) EditBoardDocument(ctx context.Context, actorID, projectID, relPath
 		changedIDs = []string{}
 	}
 
-	// Post-write side effects (never run on failed writes) use only the
-	// locked apply's before/after snapshots, so concurrent edits report only
-	// their own action/changed nodes.
 	opNames := make([]string, 0, len(ops))
 	for _, op := range ops {
 		opNames = append(opNames, op.Op)
@@ -319,7 +335,7 @@ func (a *App) EditBoardDocument(ctx context.Context, actorID, projectID, relPath
 	if actorID == shared.BossMemberID {
 		a.notifyBoardChangedToCoS(ctx, projectID, cleanPath, changed)
 	}
-	return BoardEditResult{ProjectID: projectID, Path: cleanPath, Changed: changed}, nil
+	return cleanPath, changed
 }
 
 func boardDiffChanged(before, after *whiteboard.Document, projectID, relPath string, ops []whiteboard.Op) ([]BoardChangedNode, []string) {
