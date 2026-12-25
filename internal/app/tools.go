@@ -557,44 +557,9 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		}
 	}
 
-	// Posting gate: the agent must have caught up to the room timeline; the
-	// cursor advances on successful delivery of new boss messages (D3 §2.5).
-	// Reading/backlog never changes site; the send itself updates the site below.
-	// CoS is fixed to CoS Chat and is not directly delivered in other rooms, so
-	// those rooms never advance its cursor; speaking there is allowed (its
-	// room unread is the notice path).
-	skipCaughtUp := false
-	if agent.Role == shared.RoleCoS {
-		if siteID, _, siteOK, serr := a.resolveSiteRoomID(ctx, a.store, agent.ID); serr == nil && siteOK && siteID != room.ID {
-			skipCaughtUp = true
-		}
-	}
-	if !skipCaughtUp {
-		cursor, err := a.store.CursorGet(ctx, agentID, rooms.RoomScope(room.ID))
-		if err != nil {
-			return nil, internal(err)
-		}
-		// A dead-letter resolves a message without delivering it: cursor stays put,
-		// so "caught up" is max(cursor, resolved watermark). See delivery_resolved.go.
-		resolved, err := a.store.CursorGet(ctx, agentID, resolvedScope(room.ID))
-		if err != nil {
-			return nil, internal(err)
-		}
-		caughtUp := cursor
-		if resolved > caughtUp {
-			caughtUp = resolved
-		}
-		unread, uerr := a.hasUnreadVisibleAfter(ctx, a.store, room, agent, caughtUp)
-		if uerr != nil {
-			return nil, internal(uerr)
-		}
-		if unread && !a.isInflight(agentID, room.ID) {
-			return nil, shared.NewError(shared.CodeNotCaughtUp, "agent has unread messages in this room").
-				WithHint("call room_read to read the unread messages and advance the read cursor; wait for a new delivery, switch site with room_enter to trigger redelivery, ask the CoS to restart this agent, or wait for the delivery envelope or dead-letter resolution to advance the cursor")
-		}
-	}
-
-	// Idempotent batch replay on clientRequestId (D3 §2.5).
+	// Idempotent batch replay on clientRequestId (D3 §2.5). Replay must run
+	// before the overlap gate: a previously accepted batch stays accepted even
+	// if newer unread messages arrived afterwards.
 	clientRequestID := strings.TrimSpace(batch.ClientRequestID)
 	clientIDs := make([]string, 0, len(batch.Messages))
 	if clientRequestID != "" {
@@ -606,6 +571,53 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		} else if len(existing) == len(clientIDs) {
 			stripClientScope(existing, clientRequestID)
 			return map[string]any{"messages": a.DecorateMessages(ctx, existing)}, nil
+		}
+	}
+
+	// Posting gate: the agent must have caught up in the target conversation
+	// scope (the same thread, or the main conversation for unthreaded sends);
+	// other threads' unread messages neither block nor get swallowed. Blocking
+	// new messages are returned in NOT_CAUGHT_UP details and marked read in
+	// their scoped cursor so the sender can decide and call room_say again
+	// without a separate room_read. Reading/backlog never changes site; the
+	// send itself updates the site below. CoS is fixed to CoS Chat and is not
+	// directly delivered in other rooms, so those rooms never advance its
+	// cursor; speaking there is allowed (its room unread is the notice path).
+	skipCaughtUp := false
+	if agent.Role == shared.RoleCoS {
+		if siteID, _, siteOK, serr := a.resolveSiteRoomID(ctx, a.store, agent.ID); serr == nil && siteOK && siteID != room.ID {
+			skipCaughtUp = true
+		}
+	}
+	if !skipCaughtUp {
+		// A dead-letter resolves a message without delivering it: cursor stays put,
+		// so "caught up" is max(cursor, resolved watermark). See delivery_resolved.go.
+		resolved, err := a.store.CursorGet(ctx, agentID, resolvedScope(room.ID))
+		if err != nil {
+			return nil, internal(err)
+		}
+		targets, terr := a.sayBatchTargets(ctx, a.store, room.ID, batch)
+		if terr != nil {
+			if e, ok := shared.AsError(terr); ok {
+				return nil, e
+			}
+			return nil, internal(terr)
+		}
+		blockers, mainMaxSeq, threadMaxSeq, berr := a.collectSayBlockers(ctx, a.store, room, agent, targets, resolved)
+		if berr != nil {
+			if e, ok := shared.AsError(berr); ok {
+				return nil, e
+			}
+			return nil, internal(berr)
+		}
+		if len(blockers) > 0 && !a.isInflight(agentID, room.ID) {
+			// The whole batch is rejected (no inserts/site/recall/audit/notice),
+			// but the blocking new messages become read for this sender in their
+			// scoped cursors only; clientRequestId is not consumed.
+			if merr := a.markSayBlockersRead(ctx, agentID, room.ID, mainMaxSeq, threadMaxSeq); merr != nil {
+				return nil, internal(merr)
+			}
+			return nil, a.sayNotCaughtUpError(ctx, blockers)
 		}
 	}
 

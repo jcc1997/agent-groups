@@ -76,6 +76,7 @@ type m7Env struct {
 	ctx   context.Context
 	app   *App
 	store *sqlite.Store
+	db    *sqlite.DB
 	rt    *m7FakeRuntime
 	dir   string
 }
@@ -122,7 +123,7 @@ func newM7EnvOpts(t *testing.T, window time.Duration, mutate func(*Deps)) *m7Env
 		a.Shutdown(shutdown)
 		_ = db.Close()
 	})
-	return &m7Env{t: t, ctx: ctx, app: a, store: store, rt: rt, dir: dir}
+	return &m7Env{t: t, ctx: ctx, app: a, store: store, db: db, rt: rt, dir: dir}
 }
 
 func (e *m7Env) createLeader(name string) (agentID, roomID string) {

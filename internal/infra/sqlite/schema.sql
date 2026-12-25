@@ -128,7 +128,7 @@ CREATE TABLE thread_followers (
 
 CREATE TABLE cursors (
   member_id TEXT NOT NULL,
-  scope     TEXT NOT NULL,                      -- room:<id> | thread:<id>
+  scope     TEXT NOT NULL,                      -- room:<id> | main:<id> | thread:<id>
   last_seq  INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL,
   PRIMARY KEY(member_id, scope)
