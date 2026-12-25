@@ -719,38 +719,38 @@ sequenceDiagram
 
 ### ② 聊需求
 
-**做成什么**：Boss 和 CoS 对要做的事理解一致，并且**写在项目的白板文件里，边聊边改**。
+**做成什么**：Boss 和 CoS 对要做的事理解一致。
 
 > Boss：我想让记账本断网也能用。
 > CoS：断网时是只能看，还是也要能记？我建议也要能记，因为记账多半发生在外面。
 
-| 谁 | 用什么 | 模块 | 结果 |
-|---|---|---|---|
-| Boss | 在 CoS Chat 说话 | CoS Chat → 通知与投递 | CoS 立刻被叫醒，正在忙也会先看到 |
-| CoS | shell、`kb_search` 查现有代码和资料 | Runtime 驱动、文档 | 能查到的不问 Boss |
-| CoS | `room_say` 一轮问几个当下能答的问题，每个带建议 | CoS Chat | Boss 回「可以」，或只说不同意的 |
-| CoS | 新的事：`project_create`，先只起个名字。已有的项目直接用 | 项目 | 白板文件有地方放 |
-| CoS | `board_edit` 写出初稿 `prd.board.jsonl`，把已经知道的、还没定的都列上 | 文档 | 项目里多了一个文件 |
-| CoS | `page_router` 打开 `/projects/记账本/docs/prd.board.jsonl` | CoS Chat、页面框架 | Boss 左边看文件，右边聊 |
-| CoS | 每聊定一点，用 `board_edit` 只改那个节点 | 文档 | Boss 眼前的那一段马上变，不用刷新 |
-| CoS | `room_say` 说改了哪里，带上那个节点的链接，比如 `…/docs/prd.board.jsonl#n7f2`；要看别处，就用 `page_router` 翻过去 | CoS Chat | 聊到哪，页面就在哪 |
-| Boss | 说意见；或者选中一段点「引用到聊天」；或者直接改文件 | 文档页、CoS Chat | CoS 知道说的是哪一段、Boss 改了什么 |
+**这一步没有固定流程，怎么聊由 CoS 的「聊需求」skill 教。** Hub 只提供下面这些能力，CoS 看情况用：
 
-- **白板是当前结论，聊天是过程。** 聊天里只说改了什么、要 Boss 定什么，不把长篇内容贴进聊天。
-- **白板可以有流程图**，用 mermaid 写，页面直接画出来。
-- **白板是项目里的一个文件**，和其他文档放在一起，不是单独的一种实体。一个项目可以有几个，issue 的背景里放它的链接。格式见 6.2。
-- 网页里怎么打开和编辑，见 6.2「文档」。
-- **怎么问**由 CoS 的「聊需求」skill 教。问到没有含糊的地方为止。
-- **以后有新目标**也从这里开始，不影响正在做的事。
-- **CoS 在忙时**，聊天里显示它在做什么，比如「在看记账本的 Frame」，不让 Boss 干等。
+| 能力 | 用什么 | 模块 |
+|---|---|---|
+| 随时说话，CoS 在忙也会先看到 | CoS Chat | CoS Chat、通知与投递 |
+| 查现有代码和资料 | shell、`kb_search` | Runtime 驱动、文档 |
+| 写和改白板，Boss 实时看到 | `board_edit` | 文档 |
+| 把 Boss 带到某一页、某个节点 | `page_router` | CoS Chat、页面框架 |
+| 指着白板上的一处提意见，或者直接改 | 「引用到聊天」、网页编辑 | 文档页、CoS Chat |
+
+**「聊需求」skill 的初版这样写**，CoS 和 Boss 都可以改：
+
+- 能查到的先自己查，不问 Boss。一轮只问几个当下能答的，每个带上建议，问到没有含糊的地方为止。
+- 几句话能说清的小事，直接聊完就行，不用写白板。
+- 内容多、要来回改的，在项目里写一份白板初稿，把已经知道的、还没定的都列上，打开给 Boss 看，然后边聊边改。没有项目就先建一个，只起个名字。
+- 白板写当前结论，聊天里只说改了哪里、要 Boss 定什么，不贴长篇内容。
+- 聊到哪一段，就把页面带到哪一段。
+
+以后有新目标，也用同一个 skill 聊，不影响正在做的事。白板的格式和页面见 6.2。
 
 ### ③ 写 Playbook、建 issue
 
-**做成什么**：白板上聊定的东西，变成 Playbook 和 issue。
+**做成什么**：聊定的东西，变成 Playbook 和 issue。
 
 | 谁 | 用什么 | 模块 | 结果 |
 |---|---|---|---|
-| CoS | `project_update` | 项目 | 补上目标和位置（repo 或某台机器的目录） |
+| CoS | `project_create`；聊的时候已经建了，就用 `project_update` 补全 | 项目 | 有名字、目标和位置（repo 或某台机器的目录） |
 | CoS | `playbook_update` | Playbook | 一篇写好，六个词各一节。Track 那一节写明分哪几条、各负责什么 |
 | CoS | `issue_create` | issue | 首批 issue，状态**待处理** |
 | CoS | `page_router` 翻到刚建好的内容 | CoS Chat、页面框架 | Boss 边聊边看到它成形，规则见 4.9 |
@@ -1751,7 +1751,7 @@ flowchart TB
 
 ### 文档：打开和编辑白板
 
-白板是项目里的一种文件，和其他项目文档在同一个「文档」标签里打开。聊需求时，CoS 用 `page_router` 把 Boss 带到这里：**左边是正在写的文件，右边是 CoS Chat**。
+白板是项目里的一种文件，和其他项目文档在同一个「文档」标签里打开。聊需求时，CoS 可以用 `page_router` 把 Boss 带到这里：**左边是正在写的文件，右边是 CoS Chat**。
 
 ```text
 ┌──────────┬──────────────────────────────────────┬───────────────────────┐
@@ -2263,7 +2263,7 @@ Leader 和 Niuma 房间里的新消息，对 Boss 不算未读，不显示红点
 
 **第一批**，也就是这次要完成的：
 
-首次设置、CoS、CoS Chat、**聊需求的白板**、`page_router`、**消息流体验（6.2「消息流」和「现在不完善、这次一起处理的」两节列的都算）**、项目、Playbook、issue、Frame、task 和 Brief、Handback、Final Rollup、Proposal、site 和 notice、`interrupt`、Boss 看所有房间并插手，以及去掉 Secretary、会议、验收页。只做 PC 页面。
+首次设置、CoS、CoS Chat、**白板**、`page_router`、**消息流体验（6.2「消息流」和「现在不完善、这次一起处理的」两节列的都算）**、项目、Playbook、issue、Frame、task 和 Brief、Handback、Final Rollup、Proposal、site 和 notice、`interrupt`、Boss 看所有房间并插手，以及去掉 Secretary、会议、验收页。只做 PC 页面。
 
 **第二批**，第一批通过后再做，不影响这次算不算完成：
 
