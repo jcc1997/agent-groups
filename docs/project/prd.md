@@ -292,7 +292,7 @@ flowchart LR
 
 **3. Agent 之间靠工具交接，靠说话商量。** 派活、交 Frame、Handback、验收这些会改变状态的事走工具，留下记录。解释、提问、讨论在房间里说。
 
-**4. 能力在 Hub，做法在 Playbook 和 skill。** Hub 不强制先后，比如 Frame 没通过也能派 task，但页面上看得出来。**没有它核心流程就走不通的，才做进 Hub；其余先用 skill 约束，实际用下来管不住，再考虑做成功能。** 见 4.13。
+**4. 能力在 Hub，做法在 Playbook 和 skill。** Hub 不强制先后，比如 Frame 没通过也能派 task，但页面上看得出来。**没有它核心流程就走不通的，才做进 Hub；其余先用 skill 约束，实际用下来管不住，再考虑做成功能。** 见 4.14。
 
 ## 4.2 Track
 
@@ -428,7 +428,7 @@ flowchart TB
 | 决定 Proposal | `proposal_decide` | issue | 新增 |
 | 创建、启停 Agent，换模型 | `agent_create` 等 | Agent 管理 | 沿用 |
 | 看有哪些机器和模型 | `node_list` | Node | 新增 |
-| 在任何房间看和说 | `room_read` `room_say` | 房间 | 改造 |
+| 和任何一位 Leader 说话，见 4.11 | `room_read` `room_say` | 房间 | 改造 |
 | 改 skill，包括自己的 | `skill_update` 等 | skill 和提示词 | 沿用 |
 | 看代码、跑检查 | 自己的 shell | Runtime 驱动 | 改造，现在默认权限较低 |
 
@@ -478,9 +478,10 @@ flowchart TB
 | Boss 在 CoS Chat 说话 | CoS | **最高，能插话** |
 | Boss 在房间里说话 | 房间里被点名的人；没点名就是 Leader。同时告诉 CoS | 高 |
 | Boss 在页面上改了东西 | CoS，以及正在做这件事的 Leader | 高 |
-| Leader 交 Frame、请验收、说卡住了 | CoS | 高，有人在等 |
+| Leader 交 Frame、请验收，或说话时标了等回复 | CoS | 高，有人在等 |
 | Leader 提 Proposal、平常汇报 | CoS | 普通 |
 | CoS 派 issue、通过、退回 | 那位 Leader | 高 |
+| CoS 在 Leader 房间说话 | 那位 Leader | 高；标了 `urgent` 就能插话 |
 | Leader 派 task、接受、退回 | 那位 Niuma | 高 |
 | Niuma 交 Handback、卡住、在房间说话 | 它的 Leader | 高 |
 | Agent 出错，自己恢复不了 | 上一级；CoS 出错就在页面顶部告诉 Boss | 高 |
@@ -1065,7 +1066,148 @@ flowchart LR
 | **不漏** | skill 要求停下之前先看一遍 `work_overview`，没有在等它的事才停 | CoS、skill 和提示词 |
 | **读长东西** | 用 Runtime 自带的帮手先读，由 CoS 自己下判断。Hub 不另做一套 | skill 和提示词 |
 
-## 4.11 每一步用到哪些模块
+## 4.11 CoS 怎么和多个 Leader 沟通
+
+### 怎么连
+
+```mermaid
+flowchart TB
+  C["CoS"]
+  subgraph P1["记账本"]
+    R1["小周的 Leader 房间"] --- L1["Leader 小周<br/>断网记账"]
+    R2["小林的 Leader 房间"] --- L2["Leader 小林<br/>联网同步"]
+  end
+  subgraph P2["行业跟踪"]
+    R3["小陈的 Leader 房间"] --- L3["Leader 小陈<br/>竞品周报"]
+  end
+  C --- R1
+  C --- R2
+  C --- R3
+```
+
+- **每位 Leader 一个房间，只有它和 CoS。** 同一位 Leader 的所有事都在这里说，每条消息标明是哪个 issue，页面上可以只看一个 issue 的对话。
+- **Leader 之间没有共同的房间**，互相也看不到对方的对话。要协调就通过 CoS。
+- **一位 Leader 只在一个项目里**，可以管这个项目的几条 Track。跨项目就另请一位，免得它把两个项目搞混。
+- **CoS 没有「当前房间」**。它不用进出房间，哪个房间的话都收得到，说话时指明对谁说。
+
+### 收到的一条消息长什么样
+
+CoS 每次被叫醒，只处理**一位 Leader 的一件事**。同一位 Leader 就同一个 issue 连着说的几句会合成一次，不同 Leader 的绝不混在一起。
+
+```text
+[记账本 / 联网同步]  Leader 小林 在等你回复
+issue：联网后自动同步 · 框定中 · 高优先级   /projects/jizhang/issues/12
+上一次说到：你让它先看本地存储怎么存
+
+小林：小周那边的本地存储格式定了吗？没定的话，我不知道该按什么来同步。
+
+还有 2 件在排队：行业跟踪 1 件，记账本 1 件
+```
+
+这一份自己就说得清，CoS 不用翻聊天记录，也不会和刚才那个项目搞混。
+
+### 说出去的一条消息
+
+用 `room_say`，加上几个参数：
+
+| 参数 | 说明 |
+|---|---|
+| `to` | 对哪位 Leader 说。**必填**，漏了就报错，不猜 |
+| `issue` | 说的是哪个 issue，不针对某件事时可以不填 |
+| `needs_reply` | 要不要对方回。要的话，对方没回之前会一直列在 `work_overview` 的「在等谁」里 |
+| `urgent` | 要不要立刻打断对方。平时不用，对方忙完这一轮就看到；只有「停下」「方向变了」才用 |
+
+Leader 对 CoS 说话也有 `needs_reply`。**Hub 靠它分轻重**：标了的排在前面，平常汇报排在后面。
+
+**话说重叠了怎么办**：CoS 正要回小林，小林又补了一句。这时发送会先退回来，附上新的那句，CoS 看完再决定怎么回。现在也有这层保护，但只会报错，CoS 拿不到新的那句，要改。
+
+### 几位 Leader 同时找来
+
+```mermaid
+sequenceDiagram
+  participant W as 小周
+  participant N as 小林
+  participant Z as 小陈
+  participant H as Hub 队列
+  participant C as CoS
+  W->>H: 交 Frame，等 CoS 看
+  H->>C: 第 1 件：小周的 Frame
+  N->>H: 提问，在等回复
+  Z->>H: 平常汇报
+  W->>H: 又问了一句，在等回复
+  Note over H: 等回复的先来后到，汇报排最后
+  C->>W: frame_review 通过
+  H->>C: 第 2 件：小林的提问
+  C->>N: 回答
+  H->>C: 第 3 件：小周的提问
+  C->>W: 回答
+  H->>C: 第 4 件：小陈的汇报
+  Note over C: 看过就行，不用回
+```
+
+**排队的规则**：
+
+1. Boss 的话最先，还能插进正在办的这件事。
+2. 有人在等 CoS 的，排在前面。其中优先级高的 issue 先办，一样高就先来后到。
+3. 平常汇报排最后，同一位 Leader 的几条合成一次看。
+
+Leader 等的时候不闲着，手上有别的 task 或 issue 就先做别的。
+
+### 六种来回
+
+| 情况 | 谁先开口 | 怎么走 | 什么时候算说完 |
+|---|---|---|---|
+| **派活** | CoS | `issue_dispatch` → Leader 用自己的话复述 → 理解错了 CoS 当场纠正 | Leader 开始 Frame |
+| **提问** | Leader | `room_say` 标上等回复 → CoS 查、想、回答。答不了就先回「我去问 Boss」，再去 CoS Chat 问 | Leader 得到明确答案 |
+| **看 Frame、验收** | Leader | 工具提交 → CoS 通过，或逐条写清哪里不行 → Leader 改了再交 | 通过。来回三次还不行，CoS 停下来重新讲一遍想要什么 |
+| **追问进展** | CoS | 先看 `work_overview`，Hub 里有的不去打扰；看不出来才问 | Leader 回复 |
+| **改方向** | CoS | `urgent` 告诉受影响的每一位：哪里变了、手上的怎么处理 → 每位复述 → 该改的 Frame 改了重交 | 每一位都确认了 |
+| **协调** | CoS 或 Leader | 见下面 | 结果写进 issue 或文档 |
+
+### 两位 Leader 的事碰到一起
+
+小林的同步要用小周定的存储格式：
+
+```mermaid
+sequenceDiagram
+  participant N as 小林，做同步
+  participant C as CoS
+  participant W as 小周，做本地存储
+  N->>C: 存储格式定了吗？
+  C->>N: 我去问小周，你先框别的部分
+  C->>W: 小林要按你的存储格式做同步，请写成文档，标明哪些不会再变
+  W->>W: 写进项目文档
+  W->>C: 写好了，在这个链接
+  C->>C: 看一遍，对得上两边的 Frame
+  C->>N: 格式在这里，按它来
+  C->>W: 以后要改格式，先告诉我
+```
+
+- **CoS 传的是结论和链接，不是转述。** 具体内容由懂的那位写成文档，两边看同一份，传话不走样。
+- **CoS 做决定，不只是传话。** 两边说法不一样时，由它按 Boss 的目标定，写在 issue 上。
+- **提前发现**：CoS 看 Frame 时，对照同项目里其他正在做的 issue 的「动哪里」。会动到同一处，就先排好谁先谁后，或者让其中一位让开。
+- **谁等谁记在 issue 上**：同步那个 issue 写明「在等本地存储」。本地存储完成时，CoS 在 `work_overview` 里看到它可以开始了。
+
+### CoS 的「和 Leader 沟通」skill 要教什么
+
+- 说清三件事：**要什么结果、为什么、什么时候要回复**。不教 Leader 怎么做。
+- 一次说完，不要挤牙膏。要改的几条一起列出来。
+- 退回时说清哪一条、差在哪、改成什么样算行。
+- 重要的决定写到 issue 上，不只留在聊天里。
+- 有事找 Leader，不越过它去指挥 Niuma。
+- 没有新内容就不回，不发「收到」「辛苦了」。
+
+### 出岔子
+
+| 情况 | 怎么办 |
+|---|---|
+| Leader 离线 | 消息留着，上线就送。`work_overview` 显示没送到，CoS 决定等还是改派 |
+| Leader 一直不回 | 列在「在等谁」里，写明等了多久。CoS 办下一件之前会看到，再问一次或改派 |
+| CoS 说错了对象 | 每条消息都显示项目和 issue，Leader 发现不是自己的事就说一声 |
+| 改派到一半 | 新 Leader 收到 issue、Frame、task 和之前的对话链接；原来的 Leader 收到停下的通知 |
+| Leader 太多，CoS 忙不过来 | 页面上看得到有几件在排队、最久的等了多久。先看实际数字，再决定要不要调整 |
+
+## 4.12 每一步用到哪些模块
 
 | 步骤 | 主要模块 | 必须先做好的新东西 |
 |---|---|---|
@@ -1084,7 +1226,7 @@ flowchart LR
 
 **最底下的是「改了数据就通知」**，⑤ 到 ⑭ 都靠它，要最先做。
 
-## 4.12 几个关键选择
+## 4.13 几个关键选择
 
 | 选择 | 选了什么 | 没选什么，为什么 |
 |---|---|---|
@@ -1097,7 +1239,7 @@ flowchart LR
 | **旧数据** | 新的数据结构从头开始 | 没选一步步升级旧数据，你已经确认不要旧数据 |
 | **旧代码** | 新的跑通后再拆 | 没选先拆，拆的过程中 Hub 会一直不能用 |
 
-## 4.13 先用 skill 管的
+## 4.14 先用 skill 管的
 
 这些不在核心流程里，这一轮不做成 Hub 功能。先写进 skill，出现右边的情况再考虑。
 
