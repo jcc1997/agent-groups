@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { LeaderPresence } from '../../lib/leader'
 import type { CoSView } from '../../lib/leaderView'
+import Skeleton from '../ui/Skeleton.vue'
 import AgentRow from './AgentRow.vue'
 
 const props = defineProps<{
@@ -44,8 +45,8 @@ const isUnread = computed(() => props.unread ?? (props.cos?.unreadCount ?? 0) > 
       :active="props.active"
       :on-click="props.onClick"
     />
-    <div v-else-if="props.loading" class="cos-missing" aria-hidden="true">
-      <span class="cos-missing-title">正在加载 CoS…</span>
+    <div v-else-if="props.loading" class="cos-missing cos-loading">
+      <Skeleton variant="row" :count="1" test-id="cos-row-loading" />
     </div>
     <div v-else class="cos-missing" data-testid="cos-missing">
       <span class="cos-missing-title">还没有 CoS</span>
@@ -72,6 +73,7 @@ const isUnread = computed(() => props.unread ?? (props.cos?.unreadCount ?? 0) > 
   color: var(--muted);
 }
 .cos-missing-title { font-size: 12px; color: var(--ink-2); }
+.cos-loading { padding: 0 var(--space-3); }
 .cos-missing-create {
   border: 1px solid var(--hair-strong);
   border-radius: 5px;

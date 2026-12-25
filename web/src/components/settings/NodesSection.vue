@@ -18,6 +18,8 @@ import { useEventsStore } from '../../stores/events'
 import { useMetaStore } from '../../stores/meta'
 import { useUiStore } from '../../stores/ui'
 import Button from '../ui/Button.vue'
+import EmptyState from '../ui/EmptyState.vue'
+import Skeleton from '../ui/Skeleton.vue'
 
 /**
  * Settings → 04 执行节点. Real node registry backed by /nodes:
@@ -319,10 +321,13 @@ onBeforeUnmount(() => {
       <button type="button" class="nodes-text-btn" @click="load">重试</button>
     </p>
 
-    <p v-if="loading && !nodes.length" class="nodes-note" role="status" data-testid="nodes-loading">正在读取执行节点…</p>
-    <p v-else-if="!nodes.length && !error && loaded" class="nodes-note" data-testid="nodes-empty">
-      还没有执行节点。添加一台节点后，leader / niuma 才能在那台机器上运行。
-    </p>
+    <Skeleton v-if="loading && !nodes.length" variant="row" :count="3" test-id="nodes-loading" />
+    <EmptyState
+      v-else-if="!nodes.length && !error && loaded"
+      title="还没有执行节点"
+      description="执行节点是运行 Leader 和 niuma 的机器。点「＋ 添加节点」获取接入命令；接入后这里会显示在线状态、runtime 和 agent 数。"
+      data-testid="nodes-empty"
+    />
 
     <div v-if="activeNodes.length" class="node-table" data-testid="nodes-list">
       <div
