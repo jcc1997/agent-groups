@@ -1,9 +1,9 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import {
-  createSecretary as apiCreateSecretary,
-  getSecretary,
-} from '../api/secretary'
+  createCoS as apiCreateCoS,
+  getCoS,
+} from '../api/cos'
 import {
   patchAgentConfigResult,
   restartAgent as apiRestartAgent,
@@ -13,20 +13,20 @@ import {
 } from '../api/agents'
 import { errorMessage } from '../api/client'
 import type {
-  CreateSecretaryInput,
-  CreateSecretaryResult,
-  SecretaryInfo,
+  CreateCoSInput,
+  CreateCoSResult,
+  CoSInfo,
 } from '../api/types'
 import { useWorkingStore } from './working'
 
 /**
- * M7 global singleton Secretary store.
- * - `load()` → null when the hub answers 404 SECRETARY_NOT_CREATED;
+ * M7 global singleton CoS store.
+ * - `load()` → null when the hub answers 404 COS_NOT_CREATED;
  * - create/save/restart/reset-session all go through the real APIs;
- * - never stores the raw agent token returned once by POST /secretary.
+ * - never stores the raw agent token returned once by POST /cos.
  */
-export const useSecretaryStore = defineStore('secretary', () => {
-  const info = ref<SecretaryInfo | null>(null)
+export const useCoSStore = defineStore('cos', () => {
+  const info = ref<CoSInfo | null>(null)
   const loading = ref(false)
   const loaded = ref(false)
   const error = ref('')
@@ -50,17 +50,17 @@ export const useSecretaryStore = defineStore('secretary', () => {
   const currentRoom = computed(() => info.value?.currentRoom)
   const unreadCount = computed(() => info.value?.unreadCount ?? 0)
 
-  async function load(force = false): Promise<SecretaryInfo | null> {
+  async function load(force = false): Promise<CoSInfo | null> {
     if (loaded.value && !force && info.value) return info.value
     loading.value = true
     error.value = ''
     try {
       const requestedAt = Date.now()
-      const next = await getSecretary()
+      const next = await getCoS()
       info.value = next
       notCreated.value = next === null
       loaded.value = true
-      useWorkingStore().reconcileSecretary(next?.agent ?? null, requestedAt)
+      useWorkingStore().reconcileCoS(next?.agent ?? null, requestedAt)
       return next
     } catch (cause) {
       error.value = errorMessage(cause)
@@ -70,11 +70,11 @@ export const useSecretaryStore = defineStore('secretary', () => {
     }
   }
 
-  async function create(input: CreateSecretaryInput): Promise<{ result?: CreateSecretaryResult; error?: string }> {
+  async function create(input: CreateCoSInput): Promise<{ result?: CreateCoSResult; error?: string }> {
     creating.value = true
     error.value = ''
     try {
-      const result = await apiCreateSecretary(input)
+      const result = await apiCreateCoS(input)
       await load(true)
       return { result }
     } catch (cause) {
@@ -87,7 +87,7 @@ export const useSecretaryStore = defineStore('secretary', () => {
 
   /** POST /agents/{id}/start after create (onboarding 06: creation and start are separate). */
   async function start(): Promise<{ error?: string }> {
-    if (!id.value) return { error: '尚未创建 Secretary。' }
+    if (!id.value) return { error: '尚未创建 CoS。' }
     starting.value = true
     try {
       await startAgent(id.value)
@@ -101,7 +101,7 @@ export const useSecretaryStore = defineStore('secretary', () => {
   }
 
   async function save(patch: Record<string, unknown>): Promise<{ error?: string; warning?: string }> {
-    if (!id.value) return { error: '尚未创建 Secretary。' }
+    if (!id.value) return { error: '尚未创建 CoS。' }
     saving.value = true
     try {
       const result = await patchAgentConfigResult(id.value, patch)
@@ -115,7 +115,7 @@ export const useSecretaryStore = defineStore('secretary', () => {
   }
 
   async function stop(): Promise<{ error?: string }> {
-    if (!id.value) return { error: '尚未创建 Secretary。' }
+    if (!id.value) return { error: '尚未创建 CoS。' }
     try {
       await stopAgent(id.value)
       await load(true)
@@ -126,7 +126,7 @@ export const useSecretaryStore = defineStore('secretary', () => {
   }
 
   async function restart(): Promise<{ error?: string }> {
-    if (!id.value) return { error: '尚未创建 Secretary。' }
+    if (!id.value) return { error: '尚未创建 CoS。' }
     restarting.value = true
     try {
       await apiRestartAgent(id.value)
@@ -140,7 +140,7 @@ export const useSecretaryStore = defineStore('secretary', () => {
   }
 
   async function resetSession(): Promise<{ error?: string }> {
-    if (!id.value) return { error: '尚未创建 Secretary。' }
+    if (!id.value) return { error: '尚未创建 CoS。' }
     resetting.value = true
     try {
       await apiResetAgentSession(id.value)
@@ -154,7 +154,7 @@ export const useSecretaryStore = defineStore('secretary', () => {
   }
 
   /** Patch local projection (e.g. SSE agent.status) without a refetch. */
-  function applyAgentPatch(patch: Partial<SecretaryInfo['agent']>): void {
+  function applyAgentPatch(patch: Partial<CoSInfo['agent']>): void {
     if (!info.value) return
     info.value = { ...info.value, agent: { ...info.value.agent, ...patch } }
   }

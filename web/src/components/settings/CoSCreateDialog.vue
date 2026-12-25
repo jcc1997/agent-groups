@@ -4,22 +4,22 @@ import { suggestAgentName } from '../../api/agents'
 import { errorMessage } from '../../api/client'
 import { runtimeDisplayName } from '../../api/meta'
 import {
-  DEFAULT_SECRETARY_NAME,
-  DEFAULT_SECRETARY_SKILL_ID,
-  DEFAULT_SECRETARY_SKILL_NAME,
+  DEFAULT_COS_NAME,
+  DEFAULT_COS_SKILL_ID,
+  DEFAULT_COS_SKILL_NAME,
   runtimeNeedsProvider,
   settingsRuntimeLabel,
 } from '../../lib/settingsView'
 import { useAgentsStore } from '../../stores/agents'
 import { useMetaStore } from '../../stores/meta'
-import { useSecretaryStore } from '../../stores/secretary'
+import { useCoSStore } from '../../stores/cos'
 import { useSkillsStore } from '../../stores/skills'
 import { useUiStore } from '../../stores/ui'
 import Button from '../ui/Button.vue'
 
 /**
- * One-time secretary creation (Settings → Secretary / 升级实例补建).
- * Same use case as onboarding 06: POST /secretary then POST /agents/{id}/start.
+ * One-time cos creation (Settings → CoS / 升级实例补建).
+ * Same use case as onboarding 06: POST /cos then POST /agents/{id}/start.
  * The raw agent token returned once is never read or stored here.
  */
 const props = defineProps<{
@@ -29,21 +29,21 @@ const props = defineProps<{
 
 const meta = useMetaStore()
 const skills = useSkillsStore()
-const secretary = useSecretaryStore()
+const cos = useCoSStore()
 const agents = useAgentsStore()
 const ui = useUiStore()
 
-const name = ref(DEFAULT_SECRETARY_NAME)
+const name = ref(DEFAULT_COS_NAME)
 const runtimeId = ref('')
 const model = ref('')
 const provider = ref('')
 const prompt = ref('')
 const promptTouched = ref(false)
-const defaultSecretaryPersona = computed(
-  () => meta.meta?.promptDefaults?.defaultSecretaryPersona?.trim() || '',
+const defaultCoSPersona = computed(
+  () => meta.meta?.promptDefaults?.defaultCoSPersona?.trim() || '',
 )
 const fixed = computed(() => meta.meta?.promptDefaults)
-const selectedSkills = ref<string[]>([DEFAULT_SECRETARY_SKILL_ID])
+const selectedSkills = ref<string[]>([DEFAULT_COS_SKILL_ID])
 const skillsTouched = ref(false)
 
 const nameRefreshing = ref(false)
@@ -137,21 +137,21 @@ watch(runtimeId, (next, previous) => {
   if (next === previous) return
   applyRuntimeDefaults(next)
 })
-/** Default Secretary skill (M9): managing-up, only when enabled in the repo. */
-function selectDefaultSecretarySkill(): void {
-  const skill = skills.skills.find((item) => item.id === DEFAULT_SECRETARY_SKILL_ID)
-  selectedSkills.value = skill && skill.enabled ? [DEFAULT_SECRETARY_SKILL_ID] : []
+/** Default CoS skill (M9): managing-up, only when enabled in the repo. */
+function selectDefaultCoSSkill(): void {
+  const skill = skills.skills.find((item) => item.id === DEFAULT_COS_SKILL_ID)
+  selectedSkills.value = skill && skill.enabled ? [DEFAULT_COS_SKILL_ID] : []
 }
 watch(
   () => skills.loaded,
   (loaded) => {
     if (!loaded || skillsTouched.value || created.value) return
-    selectDefaultSecretarySkill()
+    selectDefaultCoSSkill()
   },
 )
-// Default Secretary persona comes from GET /meta.promptDefaults (M9).
+// Default CoS persona comes from GET /meta.promptDefaults (M9).
 watch(
-  defaultSecretaryPersona,
+  defaultCoSPersona,
   (value) => {
     if (created.value || promptTouched.value) return
     prompt.value = value
@@ -161,7 +161,7 @@ watch(
 
 function restoreDefaultPrompt(): void {
   if (submitting.value || starting.value) return
-  prompt.value = defaultSecretaryPersona.value
+  prompt.value = defaultCoSPersona.value
   promptTouched.value = false
 }
 
@@ -215,7 +215,7 @@ async function retrySkills(): Promise<void> {
 async function submit(): Promise<void> {
   if (submitting.value || starting.value || created.value) return
   if (!runtimeId.value || !readyRuntimes.value.length) {
-    error.value = '没有可用 runtime，无法创建秘书。'
+    error.value = '没有可用 runtime，无法创建 CoS。'
     return
   }
   error.value = ''
@@ -224,8 +224,8 @@ async function submit(): Promise<void> {
   const runtimeLabel = selectedRuntime.value?.name || runtimeDisplayName(runtimeId.value)
   const chosenModel = model.value.trim()
   try {
-    const outcome = await secretary.create({
-      name: name.value.trim() || DEFAULT_SECRETARY_NAME,
+    const outcome = await cos.create({
+      name: name.value.trim() || DEFAULT_COS_NAME,
       runtime: runtimeId.value,
       model: chosenModel || undefined,
       provider: needsProvider.value ? provider.value.trim() || undefined : undefined,
@@ -233,20 +233,20 @@ async function submit(): Promise<void> {
       skills: skills.loaded ? [...selectedSkills.value] : undefined,
     })
     if (outcome.error || !outcome.result) {
-      error.value = outcome.error || '创建秘书失败，请重试。'
+      error.value = outcome.error || '创建 CoS 失败，请重试。'
       return
     }
     created.value = true
     createdSummary.value = {
-      name: outcome.result.agent?.name || name.value.trim() || DEFAULT_SECRETARY_NAME,
+      name: outcome.result.agent?.name || name.value.trim() || DEFAULT_COS_NAME,
       runtime: runtimeLabel,
       model: outcome.result.agent?.model || chosenModel || 'runtime 默认',
       skills: selectedSkillNames.value.join('、') || '无',
     }
-    ui.toast('秘书已创建')
+    ui.toast('CoS 已创建')
     await attemptStart()
   } catch (cause) {
-    error.value = errorMessage(cause) || '创建秘书失败，请重试。'
+    error.value = errorMessage(cause) || '创建 CoS 失败，请重试。'
   } finally {
     submitting.value = false
   }
@@ -257,13 +257,13 @@ async function attemptStart(): Promise<void> {
   starting.value = true
   startError.value = ''
   try {
-    const outcome = await secretary.start()
+    const outcome = await cos.start()
     if (outcome.error) {
       startError.value = outcome.error
       ui.toast(`启动失败：${outcome.error}`, 'error')
       return
     }
-    ui.toast('秘书已启动')
+    ui.toast('CoS 已启动')
     void agents.load()
   } catch (cause) {
     startError.value = errorMessage(cause)
@@ -275,14 +275,14 @@ async function attemptStart(): Promise<void> {
 
 function enterBossRoom(): void {
   props.onClose()
-  props.onNavigate('/secretary')
+  props.onNavigate('/cos')
 }
 
 onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
   await Promise.allSettled([meta.load(), skills.load(), agents.load()])
   ensureRuntime()
-  if (skills.loaded && !skillsTouched.value) selectDefaultSecretarySkill()
+  if (skills.loaded && !skillsTouched.value) selectDefaultCoSSkill()
   await nextTick()
   nameInput.value?.focus()
   nameInput.value?.select()
@@ -296,72 +296,72 @@ onBeforeUnmount(() => {
 <template>
   <div class="create-backdrop" @click.self="close">
     <form
-      class="create-dialog secretary-create-dialog"
+      class="create-dialog cos-create-dialog"
       role="dialog"
       aria-modal="true"
-      aria-label="创建秘书"
-      data-testid="secretary-create-dialog"
+      aria-label="创建 CoS"
+      data-testid="cos-create-dialog"
       @submit.prevent="submit"
     >
       <div class="create-dialog-head">
         <div>
-          <h2>{{ created ? '秘书已创建' : '创建秘书' }}</h2>
+          <h2>{{ created ? 'CoS 已创建' : '创建 CoS' }}</h2>
         </div>
         <button type="button" class="create-close" aria-label="关闭" :disabled="submitting" @click="close">×</button>
       </div>
 
       <template v-if="created && createdSummary">
-        <div class="secretary-created" data-testid="secretary-create-done">
-          <p class="secretary-created-line">
-            {{ createdSummary.name }} · Secretary · {{ createdSummary.runtime }} / {{ createdSummary.model }}
+        <div class="cos-created" data-testid="cos-create-done">
+          <p class="cos-created-line">
+            {{ createdSummary.name }} · CoS · {{ createdSummary.runtime }} / {{ createdSummary.model }}
           </p>
-          <p class="secretary-created-line">已建立老板房</p>
-          <p v-if="leaderCount !== null" class="secretary-created-line">已加入 {{ leaderCount }} 个已有 leader 房间</p>
-          <p class="secretary-created-line">Skills：{{ createdSummary.skills }}</p>
+          <p class="cos-created-line">已建立老板房</p>
+          <p v-if="leaderCount !== null" class="cos-created-line">已加入 {{ leaderCount }} 个已有 leader 房间</p>
+          <p class="cos-created-line">Skills：{{ createdSummary.skills }}</p>
         </div>
 
-        <p v-if="startError" class="secretary-create-error" role="alert" data-testid="secretary-create-start-error">
+        <p v-if="startError" class="cos-create-error" role="alert" data-testid="cos-create-start-error">
           启动失败：{{ startError }}
           <button type="button" class="settings-text-btn" :disabled="starting" @click="attemptStart">
             {{ starting ? '启动中…' : '重试启动' }}
           </button>
         </p>
-        <p v-else-if="starting" class="secretary-create-note" role="status">正在启动秘书…</p>
+        <p v-else-if="starting" class="cos-create-note" role="status">正在启动 CoS…</p>
 
         <div class="create-actions">
           <Button type="button" :on-click="close">关闭</Button>
-          <Button type="button" variant="solid" data-testid="secretary-create-enter" :on-click="enterBossRoom">进入老板房</Button>
+          <Button type="button" variant="solid" data-testid="cos-create-enter" :on-click="enterBossRoom">进入老板房</Button>
         </div>
       </template>
 
       <template v-else-if="checkingRuntimes">
-        <p class="secretary-create-note" role="status">正在检测 runtime…</p>
+        <p class="cos-create-note" role="status">正在检测 runtime…</p>
         <div class="create-actions">
           <Button type="button" :on-click="close">取消</Button>
         </div>
       </template>
 
       <template v-else-if="!readyRuntimes.length">
-        <div class="secretary-create-blocked" data-testid="secretary-create-no-runtime">
-          <p>没有可用 runtime，无法创建秘书。</p>
-          <p class="secretary-create-note">在 04 执行节点接入节点，或安装 runtime 后重新检测。</p>
+        <div class="cos-create-blocked" data-testid="cos-create-no-runtime">
+          <p>没有可用 runtime，无法创建 CoS。</p>
+          <p class="cos-create-note">在 04 执行节点接入节点，或安装 runtime 后重新检测。</p>
         </div>
         <div class="create-actions">
           <Button type="button" :on-click="close">取消</Button>
-          <Button type="button" :loading="meta.loading" data-testid="secretary-create-recheck" :on-click="recheckRuntimes">重新检测</Button>
+          <Button type="button" :loading="meta.loading" data-testid="cos-create-recheck" :on-click="recheckRuntimes">重新检测</Button>
         </div>
       </template>
 
       <template v-else>
         <div class="field">
-          <label class="field-label" for="secretary-create-name">名称</label>
-          <span class="secretary-name-row">
+          <label class="field-label" for="cos-create-name">名称</label>
+          <span class="cos-name-row">
             <input
-              id="secretary-create-name"
+              id="cos-create-name"
               ref="nameInput"
               v-model="name"
               class="input"
-              data-testid="secretary-create-name"
+              data-testid="cos-create-name"
               maxlength="120"
               placeholder="Old Humpy"
               autocomplete="off"
@@ -369,17 +369,17 @@ onBeforeUnmount(() => {
             <Button
               size="sm"
               variant="quiet"
-              data-testid="secretary-create-name-refresh"
+              data-testid="cos-create-name-refresh"
               :loading="nameRefreshing"
               :on-click="regenerateName"
             >重新生成</Button>
           </span>
         </div>
 
-        <div class="form-grid" :class="{ 'secretary-create-grid--three': needsProvider }">
+        <div class="form-grid" :class="{ 'cos-create-grid--three': needsProvider }">
           <label class="field">
             <span class="field-label">Runtime</span>
-            <select v-model="runtimeId" class="select" data-testid="secretary-create-runtime">
+            <select v-model="runtimeId" class="select" data-testid="cos-create-runtime">
               <option v-for="runtime in runtimeOptions" :key="runtime.id" :value="runtime.id">
                 {{ settingsRuntimeLabel(runtime) }}
               </option>
@@ -387,7 +387,7 @@ onBeforeUnmount(() => {
           </label>
           <label class="field">
             <span class="field-label">Model</span>
-            <select v-if="modelChoices.length" v-model="model" class="select" data-testid="secretary-create-model">
+            <select v-if="modelChoices.length" v-model="model" class="select" data-testid="cos-create-model">
               <option value="">runtime 默认</option>
               <option v-for="choice in modelChoices" :key="choice" :value="choice">{{ choice }}</option>
             </select>
@@ -395,7 +395,7 @@ onBeforeUnmount(() => {
               v-else
               v-model="model"
               class="input"
-              data-testid="secretary-create-model"
+              data-testid="cos-create-model"
               :placeholder="runtimeId === 'opencode' ? '留空 = 免费 opencode/deepseek-v4.1-flash-free' : 'runtime 默认'"
               autocomplete="off"
             />
@@ -405,7 +405,7 @@ onBeforeUnmount(() => {
             <input
               v-model="provider"
               class="input"
-              data-testid="secretary-create-provider"
+              data-testid="cos-create-provider"
               placeholder="runtime 默认"
               autocomplete="off"
             />
@@ -413,45 +413,45 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="field">
-          <div class="secretary-prompt-head">
-            <label class="field-label" for="secretary-create-prompt">Secretary 人格（Persona）</label>
+          <div class="cos-prompt-head">
+            <label class="field-label" for="cos-create-prompt">CoS 人格（Persona）</label>
             <button
               type="button"
               class="settings-text-btn"
-              data-testid="secretary-create-prompt-restore-default"
-              :disabled="!defaultSecretaryPersona || prompt === defaultSecretaryPersona"
+              data-testid="cos-create-prompt-restore-default"
+              :disabled="!defaultCoSPersona || prompt === defaultCoSPersona"
               @click="restoreDefaultPrompt"
             >恢复默认人格</button>
           </div>
           <textarea
-            id="secretary-create-prompt"
+            id="cos-create-prompt"
             v-model="prompt"
             class="textarea"
             rows="6"
-            data-testid="secretary-create-prompt"
-            aria-label="Secretary 人格（Persona）"
-            placeholder="默认填入平台 Secretary 人格；可继续修改。"
+            data-testid="cos-create-prompt"
+            aria-label="CoS 人格（Persona）"
+            placeholder="默认填入平台 CoS 人格；可继续修改。"
             @input="promptTouched = true"
           ></textarea>
-          <p class="secretary-create-note">
+          <p class="cos-create-note">
             助理 / 文书定位：帮 boss 使用 Hub、按指示传话与整理文书；无决定权。固定层（平台介绍、协作流程、硬规则）由平台只读注入，不在此编辑。
           </p>
         </div>
-        <details class="secretary-fixed-layers" data-testid="secretary-create-fixed-layers">
+        <details class="cos-fixed-layers" data-testid="cos-create-fixed-layers">
           <summary>查看固定层（只读）</summary>
-          <div class="secretary-fixed-layer"><b>平台介绍</b><p>{{ fixed?.platformIntro || '—' }}</p></div>
-          <div class="secretary-fixed-layer"><b>协作流程</b><p>{{ fixed?.collaborationWorkflow || '—' }}</p></div>
-          <div class="secretary-fixed-layer"><b>硬规则</b><p>{{ fixed?.hardRules || '—' }}</p></div>
+          <div class="cos-fixed-layer"><b>平台介绍</b><p>{{ fixed?.platformIntro || '—' }}</p></div>
+          <div class="cos-fixed-layer"><b>协作流程</b><p>{{ fixed?.collaborationWorkflow || '—' }}</p></div>
+          <div class="cos-fixed-layer"><b>硬规则</b><p>{{ fixed?.hardRules || '—' }}</p></div>
         </details>
 
         <div class="field">
           <span class="field-label">Skills</span>
-          <p v-if="skillsUnavailable" class="secretary-skill-error" role="alert">
+          <p v-if="skillsUnavailable" class="cos-skill-error" role="alert">
             Skills 仓库读取失败。{{ skills.error || '' }}
             <button type="button" class="settings-text-btn" @click="retrySkills">重试</button>
           </p>
-          <p v-else-if="skills.loading && !skills.loaded" class="secretary-create-note">正在读取 Skills 仓库…</p>
-          <div v-else-if="skillOptions.length" class="skill-cfg-list secretary-skill-list" data-testid="secretary-create-skills">
+          <p v-else-if="skills.loading && !skills.loaded" class="cos-create-note">正在读取 Skills 仓库…</p>
+          <div v-else-if="skillOptions.length" class="skill-cfg-list cos-skill-list" data-testid="cos-create-skills">
             <label
               v-for="skill in skillOptions"
               :key="skill.id"
@@ -462,7 +462,7 @@ onBeforeUnmount(() => {
                 type="checkbox"
                 :checked="selectedSkills.includes(skill.id)"
                 :disabled="!skill.enabled"
-                :data-testid="`secretary-create-skill-${skill.id}`"
+                :data-testid="`cos-create-skill-${skill.id}`"
                 @change="toggleSkill(skill.id)"
               />
               <span class="skill-picker-copy">
@@ -471,14 +471,14 @@ onBeforeUnmount(() => {
               </span>
             </label>
           </div>
-          <p v-else-if="skills.loaded" class="secretary-create-note">仓库里还没有 skill。</p>
-          <p v-if="skills.loaded && !skills.skills.some((skill) => skill.id === DEFAULT_SECRETARY_SKILL_ID && skill.enabled)" class="secretary-inline-warn" role="status" data-testid="secretary-create-default-skill-warning">
-            仓库中未启用 {{ DEFAULT_SECRETARY_SKILL_ID }}（{{ DEFAULT_SECRETARY_SKILL_NAME }}）；可勾选其它 skill 或稍后启用。
+          <p v-else-if="skills.loaded" class="cos-create-note">仓库里还没有 skill。</p>
+          <p v-if="skills.loaded && !skills.skills.some((skill) => skill.id === DEFAULT_COS_SKILL_ID && skill.enabled)" class="cos-inline-warn" role="status" data-testid="cos-create-default-skill-warning">
+            仓库中未启用 {{ DEFAULT_COS_SKILL_ID }}（{{ DEFAULT_COS_SKILL_NAME }}）；可勾选其它 skill 或稍后启用。
           </p>
         </div>
 
-        <p v-if="error" class="secretary-create-error" role="alert" data-testid="secretary-create-error">
-          创建秘书失败：{{ error }}
+        <p v-if="error" class="cos-create-error" role="alert" data-testid="cos-create-error">
+          创建 CoS 失败：{{ error }}
           <button type="button" class="settings-text-btn" :disabled="submitting" @click="submit">重试</button>
         </p>
 
@@ -487,10 +487,10 @@ onBeforeUnmount(() => {
           <Button
             type="submit"
             variant="solid"
-            data-testid="secretary-create-submit"
+            data-testid="cos-create-submit"
             :disabled="!canSubmit"
             :loading="submitting"
-          >{{ submitting ? '正在创建…' : '创建秘书' }}</Button>
+          >{{ submitting ? '正在创建…' : '创建 CoS' }}</Button>
         </div>
       </template>
     </form>
@@ -498,25 +498,25 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.secretary-create-dialog {
+.cos-create-dialog {
   width: min(560px, 100%);
   max-height: calc(100vh - var(--space-8));
   overflow: auto;
   gap: var(--space-3-5);
 }
-.secretary-create-dialog .form-grid {
+.cos-create-dialog .form-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-.secretary-create-dialog .form-grid.secretary-create-grid--three {
+.cos-create-dialog .form-grid.cos-create-grid--three {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
-.secretary-create-note {
+.cos-create-note {
   margin: 0;
   font-size: 11px;
   line-height: 1.6;
   color: var(--muted);
 }
-.secretary-create-blocked {
+.cos-create-blocked {
   display: grid;
   gap: var(--space-1-5);
   border: 1px dashed var(--hair-strong);
@@ -527,16 +527,16 @@ onBeforeUnmount(() => {
   line-height: 1.65;
   color: var(--ink-2);
 }
-.secretary-create-blocked p {
+.cos-create-blocked p {
   margin: 0;
 }
-.secretary-create-error {
+.cos-create-error {
   margin: 0;
   font-size: 11px;
   line-height: 1.6;
   color: var(--red);
 }
-.secretary-created {
+.cos-created {
   display: grid;
   gap: var(--space-1);
   border: 1px solid var(--hair);
@@ -544,38 +544,38 @@ onBeforeUnmount(() => {
   background: var(--sheet-2);
   padding: var(--space-3);
 }
-.secretary-created-line {
+.cos-created-line {
   margin: 0;
   font-size: 12px;
   line-height: 1.65;
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }
-.secretary-created-line:first-child {
+.cos-created-line:first-child {
   font-weight: 600;
   color: var(--ink);
 }
-.secretary-skill-list {
+.cos-skill-list {
   max-height: 180px;
 }
-.secretary-skill-error {
+.cos-skill-error {
   margin: 0;
   font-size: 11px;
   line-height: 1.6;
   color: var(--red);
 }
-.secretary-prompt-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-1); }
-.secretary-fixed-layers { border: 1px solid var(--hair); border-radius: 6px; background: var(--sheet-2); padding: var(--space-2-5) var(--space-3); font-size: 11px; line-height: 1.6; color: var(--ink-2); }
-.secretary-fixed-layers > summary { cursor: pointer; font-weight: 500; color: var(--ink); }
-.secretary-fixed-layer { margin-top: var(--space-2); }
-.secretary-fixed-layer b { display: block; font-size: 11.5px; }
-.secretary-fixed-layer p { margin: var(--space-0-5) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cos-prompt-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-1); }
+.cos-fixed-layers { border: 1px solid var(--hair); border-radius: 6px; background: var(--sheet-2); padding: var(--space-2-5) var(--space-3); font-size: 11px; line-height: 1.6; color: var(--ink-2); }
+.cos-fixed-layers > summary { cursor: pointer; font-weight: 500; color: var(--ink); }
+.cos-fixed-layer { margin-top: var(--space-2); }
+.cos-fixed-layer b { display: block; font-size: 11.5px; }
+.cos-fixed-layer p { margin: var(--space-0-5) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 720px) {
-  .secretary-create-dialog .form-grid,
-  .secretary-create-dialog .form-grid.secretary-create-grid--three {
+  .cos-create-dialog .form-grid,
+  .cos-create-dialog .form-grid.cos-create-grid--three {
     grid-template-columns: 1fr;
   }
-  .secretary-skill-list {
+  .cos-skill-list {
     max-height: 160px;
   }
 }

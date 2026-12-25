@@ -7,7 +7,7 @@ import type { ComposerPayload } from '../../src/types'
 
 const BOARD_CARD: ReferenceCard = {
   kind: 'board',
-  requirementId: 'req-1',
+  issueId: 'iss-1',
   pageId: 'main',
   blockId: 'b_1',
 }
@@ -109,7 +109,7 @@ describe('rooms store sends reference cards', () => {
           authorKind: 'boss',
           kind: 'text',
           text: '',
-          data: { ref: { type: 'board', requirementId: 'req-1', pageId: 'main', blockId: 'b_1' } },
+          data: { ref: { type: 'board', issueId: 'iss-1', pageId: 'main', blockId: 'b_1' } },
         },
       }),
     )
@@ -123,10 +123,10 @@ describe('rooms store sends reference cards', () => {
     expect(url).toBe('/api/v1/rooms/room-1/messages')
     const body = JSON.parse(String(init.body)) as Record<string, unknown>
     expect(body.data).toEqual({
-      ref: { type: 'board', requirementId: 'req-1', pageId: 'main', blockId: 'b_1' },
+      ref: { type: 'board', issueId: 'iss-1', pageId: 'main', blockId: 'b_1' },
     })
     expect(body.text).toBeUndefined()
-    expect(rooms.messagesOf('room-1')[0]!.reference).toMatchObject({ kind: 'board', requirementId: 'req-1' })
+    expect(rooms.messagesOf('room-1')[0]!.reference).toMatchObject({ kind: 'board', issueId: 'iss-1' })
   })
 
   it('resends the reference on retry after a failure', async () => {
@@ -144,7 +144,7 @@ describe('rooms store sends reference cards', () => {
     expect(await rooms.retry('room-1', failed!.id)).toBeNull()
     const retryBody = JSON.parse(String((fetchMock.mock.calls[1]![1] as RequestInit).body)) as Record<string, unknown>
     expect(retryBody.data).toEqual({
-      ref: { type: 'board', requirementId: 'req-1', pageId: 'main', blockId: 'b_1' },
+      ref: { type: 'board', issueId: 'iss-1', pageId: 'main', blockId: 'b_1' },
     })
     expect(retryBody.clientRequestId).toBe(failed!.clientRequestId)
   })

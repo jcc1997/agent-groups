@@ -104,7 +104,7 @@ export function leaderLastMessage(leader: Leader): string {
   return (latest.text || '').trim() || '还没有消息'
 }
 
-/** Latest line for the secretary pin (boss room last message). */
+/** Latest line for the cos pin (boss room last message). */
 export function lastLineOfMessages(messages: Message[]): string {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i]

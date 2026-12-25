@@ -6,16 +6,16 @@ import { patchAgentConfig, suggestAgentName } from '../api/agents'
 import { listNodes, type ExecutionNode } from '../api/nodes'
 import { listRooms } from '../api/rooms'
 import { runtimeDisplayName } from '../api/meta'
-import { createSecretary as apiCreateSecretary } from '../api/secretary'
+import { createCoS as apiCreateCoS } from '../api/cos'
 import { patchSettings } from '../api/settings'
-import { DEFAULT_SECRETARY_SKILL_ID, DEFAULT_SECRETARY_SKILL_NAME } from '../lib/settingsView'
-import type { CreateAgentInput, CreateSecretaryInput, PersonaTemplate, RuntimeInfo } from '../api/types'
+import { DEFAULT_COS_SKILL_ID, DEFAULT_COS_SKILL_NAME } from '../lib/settingsView'
+import type { CreateAgentInput, CreateCoSInput, PersonaTemplate, RuntimeInfo } from '../api/types'
 import { pickDefaultLeaderTemplate } from '../lib/personaTemplates'
 import { useAgentsStore } from '../stores/agents'
 import { useMetaStore } from '../stores/meta'
 import { usePersonaTemplatesStore } from '../stores/personaTemplates'
 import { useProjectsStore } from '../stores/projects'
-import { useSecretaryStore } from '../stores/secretary'
+import { useCoSStore } from '../stores/cos'
 import { useSkillsStore } from '../stores/skills'
 import { useUiStore } from '../stores/ui'
 import PersonaTemplatePicker from './persona/PersonaTemplatePicker.vue'
@@ -31,25 +31,25 @@ import TextInput from './ui/TextInput.vue'
  *
  *   01–04  intro (welcome / roles / rooms / attention)
  *   05     execution node (GET /nodes; local node auto-joins; skippable)
- *   06     Secretary (REQUIRED; POST /secretary then POST /agents/{id}/start;
+ *   06     CoS (REQUIRED; POST /cos then POST /agents/{id}/start;
  *          failures stay on the step and can be retried; no skip)
  *   07     first leader (optional; POST /agents with an online nodeId; start)
  *   08     first project (optional; POST /projects) → finish
  *
  * Finishing writes `{onboarding:{completed:true}}` (the hub refuses without a
- * secretary → 409 SECRETARY_REQUIRED), reloads `/meta`, then lands on the boss
- * room (`/secretary`).
+ * cos → 409 COS_REQUIRED), reloads `/meta`, then lands on the boss
+ * room (`/cos`).
  */
 const router = useRouter()
 const meta = useMetaStore()
-const secretary = useSecretaryStore()
+const cos = useCoSStore()
 const agents = useAgentsStore()
 const projects = useProjectsStore()
 const skills = useSkillsStore()
 const ui = useUiStore()
 
 const TOTAL_STEPS = 8
-const DEFAULT_SECRETARY_NAME = 'Old Humpy'
+const DEFAULT_COS_NAME = 'Old Humpy'
 const DEFAULT_PROJECT_NAME = '我的第一个项目'
 
 interface IntroSlide {
@@ -65,8 +65,8 @@ const introSlides: IntroSlide[] = [
     visual: 'welcome',
   },
   {
-    title: '秘书帮你用 Hub、传话与整理文书',
-    body: '你把指示交给秘书；秘书帮你使用 Hub、按你的指示传话、整理文书与会议纪要，不替你做决定。leader 负责交付，niuma 的细节在 leader 那里。',
+    title: 'CoS 帮你用 Hub、传话与整理文书',
+    body: '你把指示交给 CoS；CoS 帮你使用 Hub、按你的指示传话、整理文书与会议纪要，不替你做决定。leader 负责交付，niuma 的细节在 leader 那里。',
     visual: 'roles',
   },
   {
@@ -142,7 +142,7 @@ const progress = computed(() => (step.value / TOTAL_STEPS) * 100)
 const visualKey = computed(() => {
   if (intro.value) return introSlide.value.visual
   if (step.value === 5) return 'node'
-  if (step.value === 6) return 'secretary'
+  if (step.value === 6) return 'cos'
   if (step.value === 7) return 'leader'
   return 'project'
 })
@@ -304,58 +304,58 @@ async function recheckRuntimes(): Promise<void> {
 }
 
 /* -------------------------------------------------------------------------- */
-/* 06 · Secretary (required)                                                   */
+/* 06 · CoS (required)                                                   */
 /* -------------------------------------------------------------------------- */
 
-const secretaryName = ref(DEFAULT_SECRETARY_NAME)
-const secretaryRuntime = ref('')
-const secretaryModel = ref('')
-const secretaryProvider = ref('')
-const secretaryPrompt = ref('')
-const secretaryPromptTouched = ref(false)
-/** Default Secretary persona from GET /meta.promptDefaults (M9); no local copy. */
-const defaultSecretaryPersona = computed(
-  () => meta.meta?.promptDefaults?.defaultSecretaryPersona?.trim() || '',
+const cosName = ref(DEFAULT_COS_NAME)
+const cosRuntime = ref('')
+const cosModel = ref('')
+const cosProvider = ref('')
+const cosPrompt = ref('')
+const cosPromptTouched = ref(false)
+/** Default CoS persona from GET /meta.promptDefaults (M9); no local copy. */
+const defaultCoSPersona = computed(
+  () => meta.meta?.promptDefaults?.defaultCoSPersona?.trim() || '',
 )
-const secretarySkills = ref<string[]>([DEFAULT_SECRETARY_SKILL_ID])
-const secretaryModelTouched = ref(false)
-const secretaryProviderTouched = ref(false)
-const secretaryNameSuggesting = ref(false)
-const secretaryBusy = ref(false)
-const secretaryCreated = ref(false)
-const secretaryRunning = ref(false)
+const cosSkills = ref<string[]>([DEFAULT_COS_SKILL_ID])
+const cosModelTouched = ref(false)
+const cosProviderTouched = ref(false)
+const cosNameSuggesting = ref(false)
+const cosBusy = ref(false)
+const cosCreated = ref(false)
+const cosRunning = ref(false)
 const leaderRoomCount = ref(0)
 
-const secretaryAvailable = computed(() => readyRuntimes.value.length > 0)
-const secretaryIsDsh = computed(() => secretaryRuntime.value === 'dsh')
-const secretaryIsOpencode = computed(() => secretaryRuntime.value === 'opencode')
-const secretaryDshIncomplete = computed(
-  () => secretaryIsDsh.value && (!secretaryModel.value.trim() || !secretaryProvider.value.trim()),
+const cosAvailable = computed(() => readyRuntimes.value.length > 0)
+const cosIsDsh = computed(() => cosRuntime.value === 'dsh')
+const cosIsOpencode = computed(() => cosRuntime.value === 'opencode')
+const cosDshIncomplete = computed(
+  () => cosIsDsh.value && (!cosModel.value.trim() || !cosProvider.value.trim()),
 )
 const skillOptions = computed(() => skills.selectable())
 
-const secretarySummary = computed(() => {
-  const info = secretary.info
-  const skillList = info?.skills?.length ? info.skills : secretarySkills.value
+const cosSummary = computed(() => {
+  const info = cos.info
+  const skillList = info?.skills?.length ? info.skills : cosSkills.value
   return {
-    name: info?.agent.name || secretaryName.value.trim() || DEFAULT_SECRETARY_NAME,
-    runtime: info?.agent.runtime || runtimeNameOf(secretaryRuntime.value) || '—',
-    model: info?.agent.model || secretaryModel.value.trim() || 'runtime 默认',
-    prompt: info?.prompt || secretaryPrompt.value.trim() || defaultSecretaryPersona.value || '（使用平台默认人格）',
+    name: info?.agent.name || cosName.value.trim() || DEFAULT_COS_NAME,
+    runtime: info?.agent.runtime || runtimeNameOf(cosRuntime.value) || '—',
+    model: info?.agent.model || cosModel.value.trim() || 'runtime 默认',
+    prompt: info?.prompt || cosPrompt.value.trim() || defaultCoSPersona.value || '（使用平台默认人格）',
     skills: skillList,
   }
 })
 
-const secretaryPrimaryLabel = computed(() => {
-  if (secretaryBusy.value) return secretaryCreated.value ? '启动中…' : '创建中…'
-  if (secretaryCreated.value) return secretaryRunning.value ? '继续' : '重试启动'
-  return '创建秘书并继续'
+const cosPrimaryLabel = computed(() => {
+  if (cosBusy.value) return cosCreated.value ? '启动中…' : '创建中…'
+  if (cosCreated.value) return cosRunning.value ? '继续' : '重试启动'
+  return '创建 CoS 并继续'
 })
 
-const secretaryPrimaryDisabled = computed(() => {
-  if (secretaryBusy.value) return true
-  if (secretaryCreated.value) return false
-  return !secretaryAvailable.value || secretaryDshIncomplete.value
+const cosPrimaryDisabled = computed(() => {
+  if (cosBusy.value) return true
+  if (cosCreated.value) return false
+  return !cosAvailable.value || cosDshIncomplete.value
 })
 
 function errorCode(cause: unknown): string {
@@ -367,44 +367,44 @@ function detailSuffix(cause: unknown): string {
   return text ? `（${text}）` : ''
 }
 
-function secretaryErrorSuffix(cause: unknown): string {
+function cosErrorSuffix(cause: unknown): string {
   const code = errorCode(cause)
-  if (code === 'SECRETARY_REQUIRED' || code === 'SECRETARY_NOT_CREATED') return '（尚未创建秘书）'
+  if (code === 'COS_REQUIRED' || code === 'COS_NOT_CREATED') return '（尚未创建 CoS）'
   return detailSuffix(cause)
 }
 
-function buildSecretaryInput(): CreateSecretaryInput {
+function buildCoSInput(): CreateCoSInput {
   return {
-    name: secretaryName.value.trim() || DEFAULT_SECRETARY_NAME,
-    runtime: secretaryRuntime.value,
-    model: secretaryModel.value.trim() || undefined,
-    provider: secretaryProvider.value.trim() || undefined,
-    prompt: secretaryPrompt.value.trim() || undefined,
-    skills: secretarySkills.value.length ? [...secretarySkills.value] : undefined,
+    name: cosName.value.trim() || DEFAULT_COS_NAME,
+    runtime: cosRuntime.value,
+    model: cosModel.value.trim() || undefined,
+    provider: cosProvider.value.trim() || undefined,
+    prompt: cosPrompt.value.trim() || undefined,
+    skills: cosSkills.value.length ? [...cosSkills.value] : undefined,
   }
 }
 
-function toggleSecretarySkill(id: string): void {
-  const index = secretarySkills.value.indexOf(id)
-  if (index >= 0) secretarySkills.value.splice(index, 1)
-  else secretarySkills.value.push(id)
+function toggleCoSSkill(id: string): void {
+  const index = cosSkills.value.indexOf(id)
+  if (index >= 0) cosSkills.value.splice(index, 1)
+  else cosSkills.value.push(id)
 }
 
-async function regenerateSecretaryName(): Promise<void> {
-  if (secretaryNameSuggesting.value || secretaryBusy.value || secretaryCreated.value) return
-  secretaryNameSuggesting.value = true
+async function regenerateCoSName(): Promise<void> {
+  if (cosNameSuggesting.value || cosBusy.value || cosCreated.value) return
+  cosNameSuggesting.value = true
   try {
     const next = await suggestAgentName()
-    if (next.name) secretaryName.value = next.name
+    if (next.name) cosName.value = next.name
   } catch (cause) {
     ui.toast(`名称建议暂不可用：${errorMessage(cause)}`, 'error')
   } finally {
-    secretaryNameSuggesting.value = false
+    cosNameSuggesting.value = false
   }
 }
 
 async function refreshLeaderRoomCount(): Promise<void> {
-  const id = secretary.id
+  const id = cos.id
   if (!id) return
   try {
     const rooms = await listRooms()
@@ -414,83 +414,83 @@ async function refreshLeaderRoomCount(): Promise<void> {
   }
 }
 
-async function loadExistingSecretary(): Promise<void> {
+async function loadExistingCoS(): Promise<void> {
   try {
-    const info = await secretary.load(true)
+    const info = await cos.load(true)
     if (!info) return
-    secretaryCreated.value = true
-    secretaryRunning.value = true
-    secretaryName.value = info.agent.name || DEFAULT_SECRETARY_NAME
+    cosCreated.value = true
+    cosRunning.value = true
+    cosName.value = info.agent.name || DEFAULT_COS_NAME
     const effective = info.effectiveConfig
     const rawRuntime =
       (effective?.runtime as string | undefined) ||
       (typeof info.config.runtime === 'string' ? info.config.runtime : '') ||
       ''
-    if (rawRuntime) secretaryRuntime.value = rawRuntime
-    secretaryModel.value = info.agent.model || effective?.model || ''
-    secretaryProvider.value = info.agent.provider || effective?.provider || ''
-    secretaryPrompt.value = info.prompt || ''
-    if (info.skills?.length) secretarySkills.value = [...info.skills]
+    if (rawRuntime) cosRuntime.value = rawRuntime
+    cosModel.value = info.agent.model || effective?.model || ''
+    cosProvider.value = info.agent.provider || effective?.provider || ''
+    cosPrompt.value = info.prompt || ''
+    if (info.skills?.length) cosSkills.value = [...info.skills]
     void refreshLeaderRoomCount()
   } catch {
     // A failed lookup is not a creation: the form still calls POST and reports errors inline.
   }
 }
 
-async function startSecretary(): Promise<void> {
-  const result = await secretary.start()
+async function startCoS(): Promise<void> {
+  const result = await cos.start()
   if (result.error) {
-    secretaryRunning.value = false
-    setupError.value = `启动秘书失败，请重试。${result.error ? `（${result.error}）` : ''}`
+    cosRunning.value = false
+    setupError.value = `启动 CoS 失败，请重试。${result.error ? `（${result.error}）` : ''}`
     return
   }
-  secretaryRunning.value = true
+  cosRunning.value = true
   setupError.value = ''
   void refreshLeaderRoomCount()
 }
 
-async function handleSecretaryPrimary(): Promise<void> {
-  if (secretaryBusy.value) return
-  if (secretaryCreated.value) {
-    if (secretaryRunning.value) {
+async function handleCoSPrimary(): Promise<void> {
+  if (cosBusy.value) return
+  if (cosCreated.value) {
+    if (cosRunning.value) {
       goTo(7)
       return
     }
-    secretaryBusy.value = true
+    cosBusy.value = true
     try {
-      await startSecretary()
+      await startCoS()
     } finally {
-      secretaryBusy.value = false
+      cosBusy.value = false
     }
     return
   }
-  if (!secretaryAvailable.value || secretaryDshIncomplete.value) return
+  if (!cosAvailable.value || cosDshIncomplete.value) return
   setupError.value = ''
-  secretaryBusy.value = true
+  cosBusy.value = true
   try {
     let created = false
     try {
-      await apiCreateSecretary(buildSecretaryInput())
+      await apiCreateCoS(buildCoSInput())
       created = true
     } catch (cause) {
-      if (errorCode(cause) !== 'SECRETARY_EXISTS') {
-        setupError.value = `创建秘书失败，请重试。${secretaryErrorSuffix(cause)}`
+      if (errorCode(cause) !== 'COS_EXISTS') {
+        setupError.value = `创建 CoS 失败，请重试。${cosErrorSuffix(cause)}`
         return
       }
       // Already created (e.g. an earlier attempt failed at start): adopt and start it.
     }
-    await secretary.load(true)
-    if (!secretary.info) {
+    await cos.load(true)
+    if (!cos.info) {
       setupError.value = created
-        ? '创建秘书失败，请重试。'
-        : '创建秘书失败，请重试。（未能读取已存在的秘书）'
+        ? '创建 CoS 失败，请重试。'
+        : '创建 CoS 失败，请重试。（未能读取已存在的 CoS）'
       return
     }
-    secretaryCreated.value = true
+    cosCreated.value = true
     void refreshLeaderRoomCount()
-    await startSecretary()
+    await startCoS()
   } finally {
-    secretaryBusy.value = false
+    cosBusy.value = false
   }
 }
 
@@ -738,9 +738,9 @@ async function finishOnboarding(): Promise<void> {
       await patchSettings({ autogit: { enabled: autoGit.value }, onboarding: { completed: true } })
     } catch (cause) {
       const code = errorCode(cause)
-      if (code === 'SECRETARY_REQUIRED' || code === 'SECRETARY_NOT_CREATED') {
+      if (code === 'COS_REQUIRED' || code === 'COS_NOT_CREATED') {
         goTo(6)
-        setupError.value = '完成引导前必须先创建秘书，请回到第 06 步创建秘书。'
+        setupError.value = '完成引导前必须先创建 CoS，请回到第 06 步创建 CoS。'
         return
       }
       setupError.value = `保存引导完成状态失败：${errorMessage(cause)}`
@@ -756,10 +756,10 @@ async function finishOnboarding(): Promise<void> {
     // The App route gate redirects /setup → /leaders as soon as onboardingCompleted
     // flips; let that navigation start, then land explicitly on the boss room.
     await nextTick()
-    await router.replace('/secretary').catch(() => undefined)
+    await router.replace('/cos').catch(() => undefined)
     await nextTick()
-    if (router.currentRoute.value.name !== 'secretary') {
-      await router.replace('/secretary').catch(() => undefined)
+    if (router.currentRoute.value.name !== 'cos') {
+      await router.replace('/cos').catch(() => undefined)
     }
   } finally {
     finishing.value = false
@@ -771,7 +771,7 @@ async function finishOnboarding(): Promise<void> {
 /* -------------------------------------------------------------------------- */
 
 const busy = computed(
-  () => secretaryBusy.value || leaderCreating.value || projectCreating.value || finishing.value,
+  () => cosBusy.value || leaderCreating.value || projectCreating.value || finishing.value,
 )
 
 watch(step, (value) => {
@@ -781,22 +781,22 @@ watch(step, (value) => {
   void nextTick(() => titleEl.value?.focus({ preventScroll: true }))
 })
 
-// Secretary runtime defaults (inherited DSH model/provider when the runtime is DSH).
-watch(secretaryRuntime, (next) => {
-  if (secretaryCreated.value) return
-  secretaryModelTouched.value = false
-  secretaryProviderTouched.value = false
+// CoS runtime defaults (inherited DSH model/provider when the runtime is DSH).
+watch(cosRuntime, (next) => {
+  if (cosCreated.value) return
+  cosModelTouched.value = false
+  cosProviderTouched.value = false
   const defaults = runtimeDefaults(next)
-  secretaryModel.value = defaults.model
-  secretaryProvider.value = defaults.provider
+  cosModel.value = defaults.model
+  cosProvider.value = defaults.provider
 })
 
 watch(
   readyRuntimes,
   (list) => {
-    if (secretaryCreated.value) return
-    if (list.some((runtime) => runtime.id === secretaryRuntime.value)) return
-    secretaryRuntime.value = list[0]?.id ?? ''
+    if (cosCreated.value) return
+    if (list.some((runtime) => runtime.id === cosRuntime.value)) return
+    cosRuntime.value = list[0]?.id ?? ''
   },
   { immediate: true },
 )
@@ -822,10 +822,10 @@ watch(
 )
 
 watch(
-  () => meta.meta?.promptDefaults?.defaultSecretaryPersona,
+  () => meta.meta?.promptDefaults?.defaultCoSPersona,
   (value) => {
-    if (secretaryCreated.value || secretaryPromptTouched.value) return
-    secretaryPrompt.value = value?.trim() || ''
+    if (cosCreated.value || cosPromptTouched.value) return
+    cosPrompt.value = value?.trim() || ''
   },
   { immediate: true },
 )
@@ -834,9 +834,9 @@ watch(
   () => meta.meta?.dshDefaults,
   () => {
     const defaults = runtimeDefaults('dsh')
-    if (!secretaryCreated.value && secretaryRuntime.value === 'dsh') {
-      if (!secretaryModelTouched.value && !secretaryModel.value) secretaryModel.value = defaults.model
-      if (!secretaryProviderTouched.value && !secretaryProvider.value) secretaryProvider.value = defaults.provider
+    if (!cosCreated.value && cosRuntime.value === 'dsh') {
+      if (!cosModelTouched.value && !cosModel.value) cosModel.value = defaults.model
+      if (!cosProviderTouched.value && !cosProvider.value) cosProvider.value = defaults.provider
     }
     if (!leaderCreated.value && leaderRuntime.value === 'dsh') {
       if (!leaderModelTouched.value && !leaderModel.value) leaderModel.value = defaults.model
@@ -884,7 +884,7 @@ watch(
 onMounted(() => {
   void loadNodes()
   void skills.load()
-  void loadExistingSecretary()
+  void loadExistingCoS()
   void meta.load(true)
   if (step.value === 5) void enterNodeStep()
   if (step.value === 7) void prepareLeaderStep()
@@ -942,7 +942,7 @@ onBeforeUnmount(() => {
           <main class="ob-main">
             <h1 v-if="intro" ref="titleEl" tabindex="-1" class="ob-title" v-html="introSlide.title"></h1>
             <h1 v-else-if="step === 5" ref="titleEl" tabindex="-1" class="ob-title compact">把当前设备<br />接入为执行节点</h1>
-            <h1 v-else-if="step === 6" ref="titleEl" tabindex="-1" class="ob-title compact">创建你的秘书</h1>
+            <h1 v-else-if="step === 6" ref="titleEl" tabindex="-1" class="ob-title compact">创建你的 CoS</h1>
             <h1 v-else-if="step === 7" ref="titleEl" tabindex="-1" class="ob-title compact">选择执行节点，<br />创建第一个 leader</h1>
             <h1 v-else ref="titleEl" tabindex="-1" class="ob-title compact">创建第一个项目</h1>
             <p v-if="intro" class="ob-body">{{ introSlide.body }}</p>
@@ -1003,7 +1003,7 @@ onBeforeUnmount(() => {
               <div class="ob-mini-tabs"><span>Leader 房间</span><span class="on">会议</span><span>验收</span></div>
               <div class="ob-mini-bubble"><b>Brave Alice</b><span>需要你定：这一轮是否包含跨零点对账？</span></div>
               <div class="ob-mini-bubble me">先不包含，跨零点放下一轮。</div>
-              <div class="ob-mini-record"><b>上下文卡</b><span>需求已更新 · 范围 / 验收 / 下一步</span></div>
+              <div class="ob-mini-record"><b>上下文卡</b><span>issue 已更新 · 范围 / 验收 / 下一步</span></div>
             </div>
 
             <div v-else-if="step === 4" class="ob-plate ob-attention">
@@ -1033,22 +1033,22 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
-            <div v-else-if="step === 6" class="ob-plate ob-preview ob-secretary-plate">
-              <div class="ob-plate-top"><span>secretary / 06</span><span>{{ secretaryCreated ? '已创建' : '待创建' }}</span></div>
+            <div v-else-if="step === 6" class="ob-plate ob-preview ob-cos-plate">
+              <div class="ob-plate-top"><span>CoS / 06</span><span>{{ cosCreated ? '已创建' : '待创建' }}</span></div>
               <div class="ob-preview-agent">
-                <Avatar :name="secretaryName || DEFAULT_SECRETARY_NAME" seed="secretary" />
+                <Avatar :name="cosName || DEFAULT_COS_NAME" seed="cos" />
                 <div>
-                  <b>{{ secretaryName || DEFAULT_SECRETARY_NAME }}</b>
-                  <span class="mono">Secretary</span>
+                  <b>{{ cosName || DEFAULT_COS_NAME }}</b>
+                  <span class="mono">CoS</span>
                 </div>
               </div>
               <div class="ob-preview-meta">
                 <span>runtime</span>
-                <b>{{ runtimeNameOf(secretaryRuntime) || '未选择' }}</b>
+                <b>{{ runtimeNameOf(cosRuntime) || '未选择' }}</b>
               </div>
               <div class="ob-preview-meta">
                 <span>model</span>
-                <b>{{ secretaryModel || 'runtime 默认' }}</b>
+                <b>{{ cosModel || 'runtime 默认' }}</b>
               </div>
               <div class="ob-preview-meta">
                 <span>site</span>
@@ -1056,11 +1056,11 @@ onBeforeUnmount(() => {
               </div>
               <div class="ob-preview-meta">
                 <span>skills</span>
-                <b>{{ secretarySkills.length ? secretarySkills.join(' · ') : '—' }}</b>
+                <b>{{ cosSkills.length ? cosSkills.join(' · ') : '—' }}</b>
               </div>
               <div class="ob-preview-prompt">
                 <span>prompt</span>
-                <p>{{ secretaryPrompt || '（使用平台默认）' }}</p>
+                <p>{{ cosPrompt || '（使用平台默认）' }}</p>
               </div>
             </div>
 
@@ -1093,7 +1093,7 @@ onBeforeUnmount(() => {
                 <span class="ob-project-mark">P</span>
                 <div>
                   <b>{{ projectCreated?.name || projectName || DEFAULT_PROJECT_NAME }}</b>
-                  <span>空项目 · 之后可添加需求 / 知识库</span>
+                  <span>空项目 · 之后可添加 issue / 知识库</span>
                 </div>
               </div>
               <div class="ob-preview-meta">
@@ -1139,42 +1139,42 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div v-else-if="step === 6" class="ob-setup ob-secretary-setup" data-testid="setup-secretary-step">
+          <div v-else-if="step === 6" class="ob-setup ob-cos-setup" data-testid="setup-cos-step">
             <div class="ob-setup-block">
-              <div v-if="secretaryCreated" class="ob-secretary-done" data-testid="setup-secretary-created">
+              <div v-if="cosCreated" class="ob-cos-done" data-testid="setup-cos-created">
                 <div class="ob-setup-head">
-                  <span class="ob-done-title"><span class="ob-done-check" aria-hidden="true">✓</span>秘书已创建</span>
+                  <span class="ob-done-title"><span class="ob-done-check" aria-hidden="true">✓</span>CoS 已创建</span>
                 </div>
                 <p class="ob-done-line">
-                  {{ secretarySummary.name }} · Secretary · {{ secretarySummary.runtime }} / {{ secretarySummary.model }}
+                  {{ cosSummary.name }} · CoS · {{ cosSummary.runtime }} / {{ cosSummary.model }}
                 </p>
                 <p class="ob-done-meta">已建立老板房 · 已加入 {{ leaderRoomCount }} 个已有 leader 房间</p>
-                <p class="ob-done-meta">Skills：{{ secretarySummary.skills.length ? secretarySummary.skills.join(' · ') : '—' }}</p>
+                <p class="ob-done-meta">Skills：{{ cosSummary.skills.length ? cosSummary.skills.join(' · ') : '—' }}</p>
               </div>
 
               <template v-else>
-                <label class="field ob-secretary-name-field">
+                <label class="field ob-cos-name-field">
                   <span class="field-label">名称</span>
                   <span class="ob-name-row">
                     <TextInput
-                      v-model="secretaryName"
-                      data-testid="setup-secretary-name"
+                      v-model="cosName"
+                      data-testid="setup-cos-name"
                       maxlength="120"
                       placeholder="Old Humpy"
                       autocomplete="off"
-                      :disabled="secretaryBusy"
+                      :disabled="cosBusy"
                     />
                     <Button
                       size="sm"
                       class="ob-refresh"
                       title="重新生成名称"
                       aria-label="重新生成名称"
-                      data-testid="setup-secretary-refresh"
-                      :disabled="secretaryNameSuggesting || secretaryBusy"
-                      :loading="secretaryNameSuggesting"
-                      @click="regenerateSecretaryName"
+                      data-testid="setup-cos-refresh"
+                      :disabled="cosNameSuggesting || cosBusy"
+                      :loading="cosNameSuggesting"
+                      @click="regenerateCoSName"
                     >
-                      <Icon v-if="!secretaryNameSuggesting" name="refresh" :size="14" />
+                      <Icon v-if="!cosNameSuggesting" name="refresh" :size="14" />
                     </Button>
                   </span>
                 </label>
@@ -1182,9 +1182,9 @@ onBeforeUnmount(() => {
                   <label class="field">
                     <span class="field-label">Runtime</span>
                     <SelectInput
-                      v-model="secretaryRuntime"
-                      data-testid="setup-secretary-runtime"
-                      :disabled="!secretaryAvailable || secretaryBusy"
+                      v-model="cosRuntime"
+                      data-testid="setup-cos-runtime"
+                      :disabled="!cosAvailable || cosBusy"
                     >
                       <option v-if="!readyRuntimes.length" value="">没有可用的 runtime</option>
                       <option
@@ -1200,44 +1200,44 @@ onBeforeUnmount(() => {
                   <label class="field">
                     <span class="field-label">Model</span>
                     <TextInput
-                      v-model="secretaryModel"
-                      data-testid="setup-secretary-model"
+                      v-model="cosModel"
+                      data-testid="setup-cos-model"
                       autocomplete="off"
-                      :placeholder="secretaryIsDsh ? '继承本机 DSH 模型' : secretaryIsOpencode ? '免费默认：deepseek-v4.1-flash-free' : 'runtime 默认'"
-                      :disabled="secretaryBusy"
-                      @input="secretaryModelTouched = true"
+                      :placeholder="cosIsDsh ? '继承本机 DSH 模型' : cosIsOpencode ? '免费默认：deepseek-v4.1-flash-free' : 'runtime 默认'"
+                      :disabled="cosBusy"
+                      @input="cosModelTouched = true"
                     />
                   </label>
                 </div>
                 <label class="field">
                   <span class="field-label">Provider</span>
                   <TextInput
-                    v-model="secretaryProvider"
-                    data-testid="setup-secretary-provider"
+                    v-model="cosProvider"
+                    data-testid="setup-cos-provider"
                     autocomplete="off"
-                    :placeholder="secretaryIsDsh ? '继承本机 DSH provider' : secretaryIsOpencode ? 'opencode（可留空）' : '可选'"
-                    :disabled="secretaryBusy"
-                    @input="secretaryProviderTouched = true"
+                    :placeholder="cosIsDsh ? '继承本机 DSH provider' : cosIsOpencode ? 'opencode（可留空）' : '可选'"
+                    :disabled="cosBusy"
+                    @input="cosProviderTouched = true"
                   />
                 </label>
-                <p v-if="secretaryIsDsh && dshDefaultsHint" class="ob-setup-meta ob-dsh-hint">{{ dshDefaultsHint }}</p>
-                <p v-if="secretaryIsOpencode" class="ob-setup-meta ob-dsh-hint">OpenCode 留空默认使用免费模型；可填 <code>opencode/&lt;model&gt;</code> 或裸模型名。</p>
-                <p v-if="secretaryIsDsh && secretaryDshIncomplete" class="ob-setup-warn">
+                <p v-if="cosIsDsh && dshDefaultsHint" class="ob-setup-meta ob-dsh-hint">{{ dshDefaultsHint }}</p>
+                <p v-if="cosIsOpencode" class="ob-setup-meta ob-dsh-hint">OpenCode 留空默认使用免费模型；可填 <code>opencode/&lt;model&gt;</code> 或裸模型名。</p>
+                <p v-if="cosIsDsh && cosDshIncomplete" class="ob-setup-warn">
                   DSH 需要模型与 Provider 才能创建/启动。
                 </p>
                 <label class="field ob-prompt-field">
-                  <span class="field-label">Secretary 人格（Persona）</span>
+                  <span class="field-label">CoS 人格（Persona）</span>
                   <Textarea
-                    v-model="secretaryPrompt"
-                    data-testid="setup-secretary-prompt"
+                    v-model="cosPrompt"
+                    data-testid="setup-cos-prompt"
                     rows="4"
-                    placeholder="默认填入平台 Secretary 人格；可继续修改。"
-                    :disabled="secretaryBusy"
-                    @input="secretaryPromptTouched = true"
+                    placeholder="默认填入平台 CoS 人格；可继续修改。"
+                    :disabled="cosBusy"
+                    @input="cosPromptTouched = true"
                   />
-                  <span class="ob-setup-meta">固定层（平台介绍、协作流程、硬规则）由平台只读注入；这里只编辑 Secretary 人格。</span>
+                  <span class="ob-setup-meta">固定层（平台介绍、协作流程、硬规则）由平台只读注入；这里只编辑 CoS 人格。</span>
                 </label>
-                <details class="ob-fixed-layers" data-testid="setup-secretary-fixed-layers">
+                <details class="ob-fixed-layers" data-testid="setup-cos-fixed-layers">
                   <summary>查看固定层（只读）</summary>
                   <div class="ob-fixed-layer">
                     <b>平台介绍</b>
@@ -1252,7 +1252,7 @@ onBeforeUnmount(() => {
                     <p>{{ meta.meta?.promptDefaults?.hardRules || '—' }}</p>
                   </div>
                 </details>
-                <div class="ob-secretary-skill">
+                <div class="ob-cos-skill">
                   <span class="field-label">Skills</span>
                   <div class="ob-skill-options">
                     <label v-if="!skillOptions.length" class="ob-skill-option">
@@ -1260,33 +1260,33 @@ onBeforeUnmount(() => {
                         type="checkbox"
                         checked
                         disabled
-                        :data-testid="`setup-secretary-skill-${DEFAULT_SECRETARY_SKILL_ID}`"
+                        :data-testid="`setup-cos-skill-${DEFAULT_COS_SKILL_ID}`"
                       />
-                      <span>{{ DEFAULT_SECRETARY_SKILL_NAME }}</span>
+                      <span>{{ DEFAULT_COS_SKILL_NAME }}</span>
                     </label>
                     <label
                       v-for="skill in skillOptions"
                       :key="skill.id"
                       class="ob-skill-option"
-                      :class="{ disabled: !skill.enabled || secretaryBusy }"
+                      :class="{ disabled: !skill.enabled || cosBusy }"
                     >
                       <input
                         type="checkbox"
-                        :checked="secretarySkills.includes(skill.id)"
-                        :disabled="!skill.enabled || secretaryBusy"
-                        :data-testid="`setup-secretary-skill-${skill.id}`"
-                        @change="toggleSecretarySkill(skill.id)"
+                        :checked="cosSkills.includes(skill.id)"
+                        :disabled="!skill.enabled || cosBusy"
+                        :data-testid="`setup-cos-skill-${skill.id}`"
+                        @change="toggleCoSSkill(skill.id)"
                       />
                       <span>{{ skill.name }}</span>
                     </label>
                   </div>
                 </div>
-                <p v-if="!secretaryAvailable" class="ob-setup-warn">
-                  没有可用 runtime，无法创建秘书。请返回上一步接入节点，或安装并登录 runtime 后重新检测。
+                <p v-if="!cosAvailable" class="ob-setup-warn">
+                  没有可用 runtime，无法创建 CoS。请返回上一步接入节点，或安装并登录 runtime 后重新检测。
                   <button
                     class="btn btn-quiet btn-sm ob-recheck"
                     type="button"
-                    data-testid="setup-secretary-recheck"
+                    data-testid="setup-cos-recheck"
                     :disabled="rechecking"
                     @click="recheckRuntimes"
                   >
@@ -1509,12 +1509,12 @@ onBeforeUnmount(() => {
         <template v-else-if="step === 6">
           <Button
             variant="solid"
-            data-testid="setup-secretary-create"
-            :disabled="secretaryPrimaryDisabled"
-            :loading="secretaryBusy"
-            @click="handleSecretaryPrimary"
+            data-testid="setup-cos-create"
+            :disabled="cosPrimaryDisabled"
+            :loading="cosBusy"
+            @click="handleCoSPrimary"
           >
-            {{ secretaryPrimaryLabel }}
+            {{ cosPrimaryLabel }}
           </Button>
         </template>
         <template v-else-if="step === 7">
@@ -1597,7 +1597,7 @@ onBeforeUnmount(() => {
   line-height: 1.6;
 }
 
-.ob-secretary-done,
+.ob-cos-done,
 .ob-done-block {
   display: grid;
   gap: var(--space-1-5);
@@ -1641,7 +1641,7 @@ onBeforeUnmount(() => {
   line-height: 1.6;
 }
 
-.ob-secretary-setup .ob-leader-grid {
+.ob-cos-setup .ob-leader-grid {
   margin-top: var(--space-1);
 }
 

@@ -16,11 +16,11 @@ import type { ChatMessage, ComposerPayload } from '../../src/types'
  * card refills the meeting composer, and the sent payload keeps the reference
  * all the way to rooms.sendText (data.ref).
  */
-const BOARD_REF = { type: 'board', requirementId: 'req-1', pageId: 'main', blockId: 'b_1', label: '决议' }
+const BOARD_REF = { type: 'board', issueId: 'iss-1', pageId: 'main', blockId: 'b_1', label: '决议' }
 const KNOWLEDGE_REF = { type: 'knowledge', root: 'project', projectId: 'proj-1', path: 'docs/guide.md' }
 const FILE_REF = { type: 'file', id: 'img-1', label: '截图.png' }
 
-const BOARD_CARD: ReferenceCard = { kind: 'board', requirementId: 'req-1', pageId: 'main', blockId: 'b_1', label: '决议' }
+const BOARD_CARD: ReferenceCard = { kind: 'board', issueId: 'iss-1', pageId: 'main', blockId: 'b_1', label: '决议' }
 
 function message(id: string, text: string, reference?: ReferenceCard): ChatMessage {
   return { id, name: 'Leader', text, reference }
@@ -83,7 +83,7 @@ describe('BoardWorkspace meeting chat reference entry', () => {
     const payload = onSend.mock.calls[0]![0] as ComposerPayload
     // Reference-only messages are sendable with an empty editor.
     expect(payload.text).toBe('')
-    expect(payload.reference).toMatchObject({ kind: 'board', requirementId: 'req-1', pageId: 'main', blockId: 'b_1' })
+    expect(payload.reference).toMatchObject({ kind: 'board', issueId: 'iss-1', pageId: 'main', blockId: 'b_1' })
     // A successful send clears the chip.
     expect(wrapper.find('[data-testid="composer-reference"]').exists()).toBe(false)
   })

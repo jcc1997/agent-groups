@@ -17,7 +17,7 @@ import WorkingIndicator from './WorkingIndicator.vue'
  * closes the discussion (meeting closed → history without composer).
  */
 const props = defineProps<{
-  requirementId?: string
+  issueId?: string
   boardTitle?: string
   roomId?: string
   messages: ChatMessage[]
@@ -53,7 +53,7 @@ defineExpose({
   <div class="meeting-desktop">
     <BoardContent
       test-id="meeting-board"
-      :requirement-id="props.requirementId"
+      :issue-id="props.issueId"
       :title="props.boardTitle"
       :readonly="props.readonly"
       :on-loaded="props.onBoardLoaded"

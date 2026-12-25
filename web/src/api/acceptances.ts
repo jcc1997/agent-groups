@@ -13,11 +13,11 @@ export function normalizeAcceptanceListItem(payload: unknown): AcceptanceListIte
   const record = asRecord(payload)
   return {
     id: pickString(record, 'id', 'acceptanceId', 'acceptance_id') ?? '',
-    requirementId: pickString(record, 'requirementId', 'requirement_id') ?? '',
-    requirementIds: stringList(pick(record, 'requirementIds', 'requirement_ids') ?? []),
-    requirementTitle: pickString(record, 'requirementTitle', 'requirement_title') ?? '',
-    requirementTitles: stringList(pick(record, 'requirementTitles', 'requirement_titles') ?? []),
-    requirementStatus: pickString(record, 'requirementStatus', 'requirement_status') ?? '',
+    issueId: pickString(record, 'issueId', 'issue_id') ?? '',
+    issueIds: stringList(pick(record, 'issueIds', 'issue_ids') ?? []),
+    issueTitle: pickString(record, 'issueTitle', 'issue_title') ?? '',
+    issueTitles: stringList(pick(record, 'issueTitles', 'issue_titles') ?? []),
+    issueStatus: pickString(record, 'issueStatus', 'issue_status') ?? '',
     projectId: pickString(record, 'projectId', 'project_id') ?? '',
     projectName: pickString(record, 'projectName', 'project_name') ?? '',
     round: pickNumber(record, 'round') ?? 0,
@@ -47,13 +47,13 @@ export function normalizeAcceptanceListItem(payload: unknown): AcceptanceListIte
 
 export interface AcceptanceListQuery {
   status?: string
-  requirementId?: string
+  issueId?: string
 }
 
 /** GET /api/v1/acceptances (Boss). The pending queue calls status=submitted. */
 export async function listAcceptances(query: AcceptanceListQuery = {}): Promise<AcceptanceListItem[]> {
   const data = await api.get<unknown>('/acceptances', {
-    query: omitEmpty({ status: query.status, requirementId: query.requirementId }),
+    query: omitEmpty({ status: query.status, issueId: query.issueId }),
   })
   const record = asRecord(data)
   return listOf(record, 'acceptances', 'items', 'list')
@@ -64,22 +64,22 @@ export async function listAcceptances(query: AcceptanceListQuery = {}): Promise<
 function normalizeOutcome(payload: unknown): AcceptanceOutcomeResult {
   const record = asRecord(payload)
   const acceptance = asRecord(pick(record, 'acceptance'))
-  const requirement = asRecord(pick(record, 'requirement'))
+  const issue = asRecord(pick(record, 'issue'))
   const roomRecord = asRecord(pick(record, 'room'))
   return {
     acceptance: {
       id: pickString(acceptance, 'id') ?? '',
-      requirementId: pickString(acceptance, 'requirementId', 'requirement_id') ?? '',
+      issueId: pickString(acceptance, 'issueId', 'issue_id') ?? '',
       leaderId: pickString(acceptance, 'leaderId', 'leader_id') ?? '',
       roomId: pickString(acceptance, 'roomId', 'room_id') ?? '',
       round: pickNumber(acceptance, 'round') ?? 0,
       status: pickString(acceptance, 'status') ?? '',
       resolvedAt: pickString(acceptance, 'resolvedAt', 'resolved_at'),
     },
-    requirement: {
-      id: pickString(requirement, 'id') ?? '',
-      status: pickString(requirement, 'status') ?? '',
-      closedAt: pickString(requirement, 'closedAt', 'closed_at'),
+    issue: {
+      id: pickString(issue, 'id') ?? '',
+      status: pickString(issue, 'status') ?? '',
+      closedAt: pickString(issue, 'closedAt', 'closed_at'),
     },
     room: pickString(roomRecord, 'id') ? { id: pickString(roomRecord, 'id') ?? '', status: pickString(roomRecord, 'status') ?? '' } : undefined,
     changed: pick(record, 'changed') === true,

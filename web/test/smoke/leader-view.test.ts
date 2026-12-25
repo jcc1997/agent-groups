@@ -20,16 +20,16 @@ const active = makeAgent('active-leader', 'leader', 'idle')
 const archived = makeAgent('archived-leader', 'leader', 'archived', 'stopped')
 const stopped = makeAgent('stopped-leader', 'leader', 'stopped', 'stopped')
 const niuma = makeAgent('niuma-1', 'niuma', 'idle')
-const secretary = makeAgent('secretary', 'secretary', 'idle')
+const cos = makeAgent('cos', 'cos', 'idle')
 
 describe('buildLeaderViews archived filter', () => {
   it('hides archived leaders by default but keeps active/stopped ones', () => {
-    const views = buildLeaderViews([active, archived, stopped, niuma, secretary])
+    const views = buildLeaderViews([active, archived, stopped, niuma, cos])
     expect(views.map((view) => view.id)).toEqual(['active-leader', 'stopped-leader'])
   })
 
-  it('includes archived leaders on request (with an archived marker) and still excludes niuma/secretary', () => {
-    const views = buildLeaderViews([active, archived, niuma, secretary], [], {}, { includeArchived: true })
+  it('includes archived leaders on request (with an archived marker) and still excludes niuma/cos', () => {
+    const views = buildLeaderViews([active, archived, niuma, cos], [], {}, { includeArchived: true })
     expect(views.map((view) => view.id)).toEqual(['active-leader', 'archived-leader'])
     expect(views[0].archived).toBe(false)
     expect(views[1].archived).toBe(true)
@@ -71,14 +71,14 @@ describe('leader index archived toggle', () => {
   const baseProps = () => ({
     leaders: [archivedView],
     leaderSites: {},
-    secretary: null,
+    cos: null,
     activeId: '',
     showArchived: false,
     archivedCount: 1,
     onToggleArchived: vi.fn(),
     onSelect: vi.fn(),
-    onSelectSecretary: vi.fn(),
-    onCreateSecretary: vi.fn(),
+    onSelectCoS: vi.fn(),
+    onCreateCoS: vi.fn(),
   })
 
   function mountDesktop(props: Record<string, unknown>) {

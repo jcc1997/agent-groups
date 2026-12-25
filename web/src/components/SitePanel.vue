@@ -6,15 +6,15 @@ import Icon from './Icon.vue'
 
 const props = defineProps<{
   entries: SiteEntry[]
-  secretary?: { status?: string }
+  cos?: { status?: string }
   onClose: () => void
 }>()
 
-/** Presence lists Secretary first, then leaders. Boss stays in the topbar; niuma is out of this panel. */
+/** Presence lists CoS first, then leaders. Boss stays in the topbar; niuma is out of this panel. */
 const visibleEntries = computed(() => {
-  const secretary = props.entries.filter((entry) => entry.role === 'secretary')
+  const cos = props.entries.filter((entry) => entry.role === 'cos')
   const leaders = props.entries.filter((entry) => entry.role === 'leader')
-  return [...secretary, ...leaders]
+  return [...cos, ...leaders]
 })
 
 function onKeydown(event: KeyboardEvent) {
@@ -52,7 +52,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             </span>
             <span class="site-value mono">site: {{ entry.site }}</span>
           </span>
-          <span v-if="entry.role === 'secretary' && props.secretary?.status === 'busy'" class="site-state">工作中</span>
+          <span v-if="entry.role === 'cos' && props.cos?.status === 'busy'" class="site-state">工作中</span>
         </li>
       </ul>
       <p v-else class="site-empty">暂无在场角色。</p>

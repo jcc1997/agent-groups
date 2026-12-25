@@ -45,7 +45,7 @@ const ownerLabels: Record<string, string> = {
   platform: '平台自带',
   boss: '老板',
   leader: 'Leader',
-  secretary: 'Secretary',
+  cos: 'CoS',
 }
 
 function ownerLabel(skill: Skill): string {

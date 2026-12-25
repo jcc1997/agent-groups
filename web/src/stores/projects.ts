@@ -3,11 +3,11 @@ import { defineStore } from 'pinia'
 import {
   createProject,
   getProject,
-  getRequirement,
+  getIssue,
   listProjects,
   type CreateProjectInput,
   type ProjectDetail,
-  type RequirementDetail,
+  type IssueDetail,
 } from '../api/projects'
 import { errorMessage } from '../api/client'
 import type { Project } from '../api/types'
@@ -22,9 +22,9 @@ export const useProjectsStore = defineStore('projects', () => {
   const detailLoading = ref<Record<string, boolean>>({})
   const detailError = ref<Record<string, string>>({})
 
-  const requirementDetails = ref<Record<string, RequirementDetail>>({})
-  const requirementLoading = ref<Record<string, boolean>>({})
-  const requirementError = ref<Record<string, string>>({})
+  const issueDetails = ref<Record<string, IssueDetail>>({})
+  const issueLoading = ref<Record<string, boolean>>({})
+  const issueError = ref<Record<string, string>>({})
 
   const byId = () => new Map(projects.value.map((project) => [project.id, project]))
 
@@ -52,7 +52,7 @@ export const useProjectsStore = defineStore('projects', () => {
     return project
   }
 
-  /** Loads every project detail so the list can show requirement counts. */
+  /** Loads every project detail so the list can show issue counts. */
   async function prefetchDetails(): Promise<void> {
     await Promise.all(
       projects.value.map(async (project) => {
@@ -85,19 +85,19 @@ export const useProjectsStore = defineStore('projects', () => {
     }
   }
 
-  async function loadRequirement(requirementId: string, force = false): Promise<RequirementDetail | undefined> {
-    if (requirementDetails.value[requirementId] && !force) return requirementDetails.value[requirementId]
-    requirementLoading.value[requirementId] = true
-    requirementError.value[requirementId] = ''
+  async function loadIssue(issueId: string, force = false): Promise<IssueDetail | undefined> {
+    if (issueDetails.value[issueId] && !force) return issueDetails.value[issueId]
+    issueLoading.value[issueId] = true
+    issueError.value[issueId] = ''
     try {
-      const detail = await getRequirement(requirementId)
-      requirementDetails.value[requirementId] = detail
+      const detail = await getIssue(issueId)
+      issueDetails.value[issueId] = detail
       return detail
     } catch (cause) {
-      requirementError.value[requirementId] = errorMessage(cause)
+      issueError.value[issueId] = errorMessage(cause)
       return undefined
     } finally {
-      requirementLoading.value[requirementId] = false
+      issueLoading.value[issueId] = false
     }
   }
 
@@ -106,7 +106,7 @@ export const useProjectsStore = defineStore('projects', () => {
     loaded.value = false
     error.value = ''
     details.value = {}
-    requirementDetails.value = {}
+    issueDetails.value = {}
   }
 
   return {
@@ -117,15 +117,15 @@ export const useProjectsStore = defineStore('projects', () => {
     details,
     detailLoading,
     detailError,
-    requirementDetails,
-    requirementLoading,
-    requirementError,
+    issueDetails,
+    issueLoading,
+    issueError,
     byId,
     loadProjects,
     create,
     prefetchDetails,
     loadProject,
-    loadRequirement,
+    loadIssue,
     reset,
   }
 })

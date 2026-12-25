@@ -151,7 +151,7 @@ export interface MeetingInfo {
   id: string
   roomId: string
   leaderId?: string
-  requirementId?: string
+  issueId?: string
   title: string
   status: string
   createdAt?: string
@@ -169,8 +169,8 @@ export interface Room {
   unreadCount?: number
   members: string[]
   meeting?: MeetingInfo
-  /** Requirement bound to a meeting/acceptance room (M7). */
-  requirementId?: string
+  /** Issue bound to a meeting/acceptance room (M7). */
+  issueId?: string
   /** Boss room id when the hub exposes it on a room payload (M7). */
   bossRoomId?: string
 }
@@ -191,7 +191,7 @@ export interface MessageCardPayload {
   participantIds?: string[]
   meetingId?: string
   projectId?: string
-  requirementId?: string
+  issueId?: string
   howVerified?: unknown
   evidence?: unknown
   knownLimits?: string
@@ -205,7 +205,7 @@ export interface Message {
   seq: number
   author: string
   authorName?: string
-  /** Canonical author kind: boss | leader | niuma | secretary | system. */
+  /** Canonical author kind: boss | leader | niuma | cos | system. */
   authorKind?: string
   kind: MessageKind
   text: string
@@ -216,7 +216,7 @@ export interface Message {
   reference?: ReferenceCard
   /** Card projection for approval/notice/acceptance/meeting_request messages. */
   card?: MessageCardPayload
-  /** Agent ids mentioned by this message (`@secretary` etc.). */
+  /** Agent ids mentioned by this message (`@cos` etc.). */
   mentions?: string[]
   ts?: string
   threadRootId?: string
@@ -243,11 +243,11 @@ export interface DecisionInfo {
 /** H1 Boss pending-acceptance queue row (GET /api/v1/acceptances). */
 export interface AcceptanceListItem {
   id: string
-  requirementId: string
-  requirementIds?: string[]
-  requirementTitle: string
-  requirementTitles?: string[]
-  requirementStatus: string
+  issueId: string
+  issueIds?: string[]
+  issueTitle: string
+  issueTitles?: string[]
+  issueStatus: string
   projectId: string
   projectName: string
   round: number
@@ -278,14 +278,14 @@ export interface AcceptanceListItem {
 export interface AcceptanceOutcomeResult {
   acceptance: {
     id: string
-    requirementId: string
+    issueId: string
     leaderId: string
     roomId: string
     round: number
     status: string
     resolvedAt?: string
   }
-  requirement: { id: string; status: string; closedAt?: string }
+  issue: { id: string; status: string; closedAt?: string }
   room?: { id: string; status: string }
   changed: boolean
   message?: unknown
@@ -333,12 +333,12 @@ export interface MetaInfo {
   /** First-run onboarding completed marker (GET /meta; task-32). */
   onboardingCompleted?: boolean
   /**
-   * Existing instance that finished onboarding but has no secretary yet
-   * (B4 `/meta.needsSecretary` = completed && no secretary). Such instances
-   * land on /leaders (one-time Secretary creation entry), never re-run the
-   * 8-step onboarding; `onboardingCompleted` is false until a secretary exists.
+   * Existing instance that finished onboarding but has no cos yet
+   * (B4 `/meta.needsCoS` = completed && no cos). Such instances
+   * land on /leaders (one-time CoS creation entry), never re-run the
+   * 8-step onboarding; `onboardingCompleted` is false until a cos exists.
    */
-  needsSecretary?: boolean
+  needsCoS?: boolean
   /** Local DSH CLI defaults inherited by the hub (no secrets). */
   dshDefaults?: DshDefaults
   /** Built-in platform/role prompt copy shown before an override. */
@@ -347,14 +347,14 @@ export interface MetaInfo {
 
 /**
  * M9 prompt layers exposed by GET /meta.promptDefaults. Fixed L0 texts are
- * read-only; the default persona texts feed Secretary/Niuma defaults and the
+ * read-only; the default persona texts feed CoS/Niuma defaults and the
  * default leader template id selects the initial template in pickers.
  */
 export interface PromptDefaults {
   platformIntro?: string
   collaborationWorkflow?: string
   hardRules?: string
-  defaultSecretaryPersona?: string
+  defaultCoSPersona?: string
   defaultNiumaPersona?: string
   defaultLeaderTemplateId?: string
   promptVersion?: string
@@ -484,7 +484,7 @@ export interface Project {
   archivedAt?: string
 }
 
-export interface Requirement {
+export interface Issue {
   id: string
   projectId: string
   title: string
@@ -496,7 +496,7 @@ export interface Requirement {
    * Ownership + in-flight read projection (derived by the Hub, additive):
    * ownerStatus is active|left|archived|none; inFlight is true only when an
    * in_progress task exists (ownerRunning is informational and never makes
-   * the requirement in flight); inFlightTask* detail the in_progress tasks.
+   * the issue in flight); inFlightTask* detail the in_progress tasks.
    * Absent on older responses.
    */
   ownerStatus?: 'active' | 'left' | 'archived' | 'none' | string
@@ -514,7 +514,7 @@ export interface Requirement {
 
 export interface Task {
   id: string
-  requirementId: string
+  issueId: string
   title: string
   description?: string
   status: string
@@ -552,7 +552,7 @@ export interface InstanceSettings {
   onboarding?: { completed: boolean }
 }
 
-/** M4 whiteboard read model (GET /api/v1/boards/{requirementId}). */
+/** M4 whiteboard read model (GET /api/v1/boards/{issueId}). */
 
 export interface BoardBlock {
   id: string
@@ -578,7 +578,7 @@ export interface BoardWarning {
 }
 
 export interface Board {
-  requirementId: string
+  issueId: string
   readOnly: boolean
   pages: BoardPage[]
   warnings: BoardWarning[]
@@ -595,10 +595,10 @@ export interface AutoGitStatus {
 
 
 /* -------------------------------------------------------------------------- */
-/* M7: secretary / sites / global meetings (backend plan §3)                   */
+/* M7: CoS / sites / global meetings (backend plan §3)                        */
 /* -------------------------------------------------------------------------- */
 
-export interface SecretaryInfo {
+export interface CoSInfo {
   agent: Agent
   config: Record<string, unknown>
   effectiveConfig?: EffectiveAgentConfig
@@ -611,7 +611,7 @@ export interface SecretaryInfo {
   unreadCount: number
 }
 
-export interface CreateSecretaryInput {
+export interface CreateCoSInput {
   runtime: string
   model?: string
   provider?: string
@@ -622,7 +622,7 @@ export interface CreateSecretaryInput {
   nodeId?: string
 }
 
-export interface CreateSecretaryResult {
+export interface CreateCoSResult {
   agent: Agent
   /** Raw agent token — returned once, never stored. */
   token?: string
@@ -662,7 +662,7 @@ export interface MeetingSummary {
   status: string
   createdBy?: string
   projectId?: string
-  requirementId?: string
+  issueId?: string
   createdAt?: string
   confirmedAt?: string
   closedAt?: string
@@ -699,5 +699,5 @@ export interface CreateMeetingInput {
   agenda?: string
   participantIds?: string[]
   projectId?: string
-  requirementId?: string
+  issueId?: string
 }

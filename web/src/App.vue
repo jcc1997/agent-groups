@@ -21,7 +21,7 @@ import { useMetaStore } from './stores/meta'
 import { useNodesStore } from './stores/nodes'
 import { useProjectsStore } from './stores/projects'
 import { useRoomsStore } from './stores/rooms'
-import { useSecretaryStore } from './stores/secretary'
+import { useCoSStore } from './stores/cos'
 import { useSessionStore } from './stores/session'
 import { useSitesStore } from './stores/sites'
 import { useUiStore } from './stores/ui'
@@ -38,7 +38,7 @@ const rooms = useRoomsStore()
 const events = useEventsStore()
 const sites = useSitesStore()
 const meetings = useMeetingsStore()
-const secretary = useSecretaryStore()
+const cos = useCoSStore()
 const projects = useProjectsStore()
 const nodes = useNodesStore()
 
@@ -65,14 +65,14 @@ const splashVisible = computed(
   () => session.phase === 'boot' || (session.phase === 'verifying' && session.verifySource === 'boot'),
 )
 const onboardingCompleted = computed(() => metaStore.meta?.onboardingCompleted)
-const needsSecretary = computed(() => metaStore.needsSecretary)
+const needsCoS = computed(() => metaStore.needsCoS)
 /**
- * `/setup` only renders for a true first-run instance. A `needsSecretary`
- * instance (onboarding finished earlier, secretary missing) or a completed
+ * `/setup` only renders for a true first-run instance. A `needsCoS`
+ * instance (onboarding finished earlier, cos missing) or a completed
  * instance must never see the 8-step setup again.
  */
 const showSetup = computed(
-  () => isSetupRoute.value && !needsSecretary.value && onboardingCompleted.value !== true,
+  () => isSetupRoute.value && !needsCoS.value && onboardingCompleted.value !== true,
 )
 
 const bossSiteText = computed(() => sites.bossSiteText)
@@ -119,14 +119,14 @@ const topbarTitle = computed(() => {
   const current = viewRoute.value
   if (current.name === 'leader') return leaderOf(current.leaderId)?.name || 'Leader'
   if (current.name === 'leader-config') return 'Leader 配置'
-  if (current.name === 'secretary') return secretary.name || 'Secretary'
+  if (current.name === 'cos') return cos.name || 'CoS'
   if (current.name === 'meeting') return meetings.byId.get(current.meetingId)?.title || '会议'
   if (current.name === 'meetings') return '会议'
   if (current.name === 'projects' || current.name === 'project' || current.name === 'project-settings' || current.name === 'project-knowledge') {
     if (current.name === 'projects') return '项目'
     return projects.projects.find((item) => item.id === current.projectId)?.name || '项目'
   }
-  if (current.name === 'project-requirement') return '需求'
+  if (current.name === 'project-issue') return 'issue'
   return meta.value.title
 })
 
@@ -140,7 +140,7 @@ const topbarSubtitle = computed(() => {
     return `${roomWord(current.room)} · ${leader.runtime}${meeting}`
   }
   if (current.name === 'leader-config') return leaderOf(current.leaderId)?.name || ''
-  if (current.name === 'secretary') return 'Secretary'
+  if (current.name === 'cos') return 'CoS'
   if (current.name === 'meeting') {
     const meeting = meetings.byId.get(current.meetingId)
     if (!meeting) return ''
@@ -148,7 +148,7 @@ const topbarSubtitle = computed(() => {
     return `${meetingStatusLabel(meeting.status)}${count ? ` · ${count} 人` : ''}`
   }
   if (current.name === 'project-knowledge') return '知识库'
-  if (current.name === 'project-requirement') {
+  if (current.name === 'project-issue') {
     const project = projects.projects.find((item) => item.id === current.projectId)
     return project ? project.name : ''
   }
@@ -163,7 +163,7 @@ const context = computed<DetailContext>(() => {
     title: topbarTitle.value,
     subtitle: topbarSubtitle.value,
     site:
-      current.name === 'leader' || current.name === 'secretary' || current.name === 'meeting'
+      current.name === 'leader' || current.name === 'cos' || current.name === 'meeting'
         ? bossSiteText.value
         : undefined,
     backLabel: meta.value.backLabel,
@@ -189,7 +189,7 @@ function resetAppState(): void {
   rooms.reset()
   sites.reset()
   meetings.reset()
-  secretary.reset()
+  cos.reset()
   projects.reset()
   nodes.reset()
 }
@@ -203,7 +203,7 @@ async function ensureShellData(): Promise<void> {
     agents.load(),
     sites.load(),
     meetings.load(),
-    secretary.load(),
+    cos.load(),
     projects.loadProjects(),
     nodes.load(),
     // Room summaries carry the boss unread projection used by nav / room entries.
@@ -213,9 +213,9 @@ async function ensureShellData(): Promise<void> {
 
 function applyRouteGate(): void {
   const completed = onboardingCompleted.value
-  const needs = needsSecretary.value
-  // Existing instance without a secretary: never re-run onboarding. Land on
-  // /leaders (one-time Secretary entry) even when opened directly on /setup.
+  const needs = needsCoS.value
+  // Existing instance without a cos: never re-run onboarding. Land on
+  // /leaders (one-time CoS entry) even when opened directly on /setup.
   if (needs) {
     if (routerRoute.name === 'setup') void router.replace('/leaders')
     return
@@ -232,13 +232,13 @@ function applyRouteGate(): void {
 }
 
 watch(
-  () => [session.phase, routerRoute.name, onboardingCompleted.value, needsSecretary.value] as const,
+  () => [session.phase, routerRoute.name, onboardingCompleted.value, needsCoS.value] as const,
   () => {
     if (session.phase !== 'ready') return
     applyRouteGate()
-    const needs = needsSecretary.value
-    // Existing instance missing a secretary → land on /leaders and load shell
-    // data (agents may be empty) so C's "创建秘书" entry is visible.
+    const needs = needsCoS.value
+    // Existing instance missing a cos → land on /leaders and load shell
+    // data (agents may be empty) so C's "创建 CoS" entry is visible.
     if (needs) {
       void ensureShellData()
       return
@@ -311,7 +311,7 @@ function go(path: string): void {
 }
 
 function goBack(): void {
-  if (isMobile.value && previousRoute.value?.name === 'project-requirement') {
+  if (isMobile.value && previousRoute.value?.name === 'project-issue') {
     go(routePath(previousRoute.value))
     return
   }
@@ -415,7 +415,7 @@ function openSettings(): void {
     <SitePanel
       v-if="sitePanelOpen"
       :entries="sites.entries"
-      :secretary="{ status: secretary.status }"
+      :cos="{ status: cos.status }"
       :on-close="closeSitePanel"
     />
     <ConfirmHost />

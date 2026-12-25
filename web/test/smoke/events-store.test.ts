@@ -3,7 +3,7 @@ import { useAgentsStore } from '../../src/stores/agents'
 import { useEventsStore } from '../../src/stores/events'
 import { useMeetingsStore } from '../../src/stores/meetings'
 import { useRoomsStore } from '../../src/stores/rooms'
-import { useSecretaryStore } from '../../src/stores/secretary'
+import { useCoSStore } from '../../src/stores/cos'
 import { useSitesStore } from '../../src/stores/sites'
 import { useWorkingStore } from '../../src/stores/working'
 
@@ -42,7 +42,7 @@ function stubGlobalLoaders() {
   vi.spyOn(useAgentsStore(), 'load').mockResolvedValue([])
   vi.spyOn(useMeetingsStore(), 'load').mockResolvedValue([])
   vi.spyOn(useSitesStore(), 'load').mockResolvedValue([])
-  vi.spyOn(useSecretaryStore(), 'load').mockResolvedValue(null)
+  vi.spyOn(useCoSStore(), 'load').mockResolvedValue(null)
 }
 
 describe('events store SSE handling', () => {

@@ -3,14 +3,14 @@ import { describe, expect, it, vi } from 'vitest'
 import MessageBubble from '../../src/components/ui/MessageBubble.vue'
 import BoardContent from '../../src/components/room/BoardContent.vue'
 import { normalizeMessage } from '../../src/api/rooms'
-import type { Board, Requirement, Project } from '../../src/api/types'
+import type { Board, Issue, Project } from '../../src/api/types'
 import { messageViews } from '../../src/lib/leaderView'
 import { parseReference, parseReferenceLink } from '../../src/lib/referenceCards'
 import { toViewMessage } from '../../src/lib/meetingView'
 import router from '../../src/router'
 import { useProjectsStore } from '../../src/stores/projects'
 
-const BOARD_REF = { type: 'board', requirementId: 'req-1', pageId: 'main', blockId: 'b_1', label: '决议' }
+const BOARD_REF = { type: 'board', issueId: 'iss-1', pageId: 'main', blockId: 'b_1', label: '决议' }
 const KNOWLEDGE_REF = { type: 'knowledge', root: 'project', projectId: 'proj-1', path: 'docs/guide.md' }
 const FILE_REF = { type: 'file', id: 'img-1' }
 
@@ -18,11 +18,11 @@ function project(id = 'proj-1'): Project {
   return { id, name: 'Project', status: 'active' }
 }
 
-function requirement(id = 'req-1', projectId = 'proj-1'): Requirement {
+function issue(id = 'iss-1', projectId = 'proj-1'): Issue {
   return {
     id,
     projectId,
-    title: 'Requirement',
+    title: 'Issue',
     goal: '',
     acceptance: '',
     constraints: '',
@@ -31,10 +31,10 @@ function requirement(id = 'req-1', projectId = 'proj-1'): Requirement {
   }
 }
 
-function seedRequirement(): void {
+function seedIssue(): void {
   const projects = useProjectsStore()
   projects.projects = [project()]
-  projects.details['proj-1'] = { project: project(), requirements: [requirement()] }
+  projects.details['proj-1'] = { project: project(), issues: [issue()] }
 }
 
 function imageResponse(blob = new Blob(['png'], { type: 'image/png' })): Response {
@@ -48,13 +48,13 @@ function imageResponse(blob = new Blob(['png'], { type: 'image/png' })): Respons
 
 describe('reference card parsing', () => {
   it('parses the three canonical v1 shapes', () => {
-    expect(parseReference(BOARD_REF)).toMatchObject({ kind: 'board', requirementId: 'req-1', pageId: 'main', blockId: 'b_1', label: '决议' })
+    expect(parseReference(BOARD_REF)).toMatchObject({ kind: 'board', issueId: 'iss-1', pageId: 'main', blockId: 'b_1', label: '决议' })
     expect(parseReference(KNOWLEDGE_REF)).toMatchObject({ kind: 'knowledge', root: 'project', projectId: 'proj-1', path: 'docs/guide.md' })
     expect(parseReference(FILE_REF)).toMatchObject({ kind: 'file', id: 'img-1' })
   })
 
   it('accepts JSON-encoded payloads from older rows', () => {
-    expect(parseReference(JSON.stringify(BOARD_REF))).toMatchObject({ kind: 'board', requirementId: 'req-1' })
+    expect(parseReference(JSON.stringify(BOARD_REF))).toMatchObject({ kind: 'board', issueId: 'iss-1' })
   })
 
   it('ignores unknown types and malformed payloads', () => {
@@ -68,14 +68,14 @@ describe('reference card parsing', () => {
 
   it('recognizes internal links pasted into the composer', () => {
     expect(parseReferenceLink('https://other.example/api/v1/images/img')).toBeUndefined()
-    expect(parseReferenceLink('//projects/project/board/req')).toBeUndefined()
-    expect(parseReferenceLink('http://localhost/projects/proj-1/requirement/req-1?view=board&page=main&block=b_1')).toMatchObject({
+    expect(parseReferenceLink('//projects/project/board/iss')).toBeUndefined()
+    expect(parseReferenceLink('http://localhost/projects/proj-1/issues/iss-1?view=board&page=main&block=b_1')).toMatchObject({
       kind: 'board',
-      requirementId: 'req-1',
+      issueId: 'iss-1',
       pageId: 'main',
       blockId: 'b_1',
     })
-    expect(parseReferenceLink('/projects/proj-1/board/req-1')).toMatchObject({ kind: 'board', requirementId: 'req-1', pageId: 'main' })
+    expect(parseReferenceLink('/projects/proj-1/board/iss-1')).toMatchObject({ kind: 'board', issueId: 'iss-1', pageId: 'main' })
     expect(parseReferenceLink('/projects/proj-1/knowledge/docs%2Fguide.md')).toMatchObject({
       kind: 'knowledge',
       root: 'project',
@@ -83,7 +83,7 @@ describe('reference card parsing', () => {
       path: 'docs/guide.md',
     })
     expect(parseReferenceLink('/api/v1/images/img-1')).toMatchObject({ kind: 'file', id: 'img-1' })
-    expect(parseReferenceLink('/projects/proj-1/requirement/req-1')).toBeUndefined()
+    expect(parseReferenceLink('/projects/proj-1/issues/iss-1')).toBeUndefined()
     expect(parseReferenceLink('just some text')).toBeUndefined()
   })
 })
@@ -98,13 +98,13 @@ describe('message reference mapping', () => {
       text: '',
       data: { ref: BOARD_REF },
     })
-    expect(api.reference).toMatchObject({ kind: 'board', requirementId: 'req-1' })
+    expect(api.reference).toMatchObject({ kind: 'board', issueId: 'iss-1' })
 
     const { top } = messageViews([api], { leaderId: 'leader-1', leaderName: 'Leader' })
-    expect(top[0]?.reference).toMatchObject({ kind: 'board', requirementId: 'req-1' })
+    expect(top[0]?.reference).toMatchObject({ kind: 'board', issueId: 'iss-1' })
 
     const meetingView = toViewMessage(api)
-    expect(meetingView.reference).toMatchObject({ kind: 'board', requirementId: 'req-1' })
+    expect(meetingView.reference).toMatchObject({ kind: 'board', issueId: 'iss-1' })
   })
 
   it('leaves old messages without data.ref untouched', () => {
@@ -158,7 +158,7 @@ describe('MessageBubble reference rendering', () => {
       props: { name: 'Leader', text: '', reference: parseReference(BOARD_REF), onRefQuote },
     })
     await wrapper.get('[data-testid="reference-quote"]').trigger('click')
-    expect(onRefQuote).toHaveBeenCalledWith(expect.objectContaining({ kind: 'board', requirementId: 'req-1' }))
+    expect(onRefQuote).toHaveBeenCalledWith(expect.objectContaining({ kind: 'board', issueId: 'iss-1' }))
 
     const readonly = mount(MessageBubble, {
       props: { name: 'Leader', text: '', reference: parseReference(BOARD_REF) },
@@ -166,8 +166,8 @@ describe('MessageBubble reference rendering', () => {
     expect(readonly.find('[data-testid="reference-quote"]').exists()).toBe(false)
   })
 
-  it('opens a board reference on the requirement whiteboard route', async () => {
-    seedRequirement()
+  it('opens a board reference on the issue whiteboard route', async () => {
+    seedIssue()
     await router.push('/leaders')
     const wrapper = mount(MessageBubble, {
       props: { name: 'Leader', text: '', reference: parseReference(BOARD_REF) },
@@ -175,7 +175,7 @@ describe('MessageBubble reference rendering', () => {
     })
     await wrapper.get('[data-testid="reference-card-open"]').trigger('click')
     await flushPromises()
-    expect(router.currentRoute.value.path).toBe('/projects/proj-1/requirement/req-1')
+    expect(router.currentRoute.value.path).toBe('/projects/proj-1/issues/iss-1')
     expect(router.currentRoute.value.query).toMatchObject({ view: 'board', page: 'main', block: 'b_1' })
   })
 
@@ -219,7 +219,7 @@ describe('MessageBubble reference rendering', () => {
 describe('board deep links from reference cards', () => {
   it('opens the referenced page and flashes the referenced block', async () => {
     const board: Board = {
-      requirementId: 'req-1',
+      issueId: 'iss-1',
       readOnly: true,
       warnings: [],
       pages: [

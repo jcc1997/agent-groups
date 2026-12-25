@@ -10,8 +10,8 @@ import {
   isArchivedAgent,
   leaderSiteKinds,
   nodeMetaFor,
-  secretaryLatestText,
-  secretaryPresence,
+  cosLatestText,
+  cosPresence,
   type LeaderView,
 } from '../../lib/leaderView'
 import { errorMessage } from '../../api/client'
@@ -22,7 +22,7 @@ import { useEventsStore } from '../../stores/events'
 import { useMeetingsStore } from '../../stores/meetings'
 import { useMetaStore } from '../../stores/meta'
 import { useRoomsStore } from '../../stores/rooms'
-import { useSecretaryStore } from '../../stores/secretary'
+import { useCoSStore } from '../../stores/cos'
 import { useSitesStore } from '../../stores/sites'
 import { useSkillsStore } from '../../stores/skills'
 import { useUiStore } from '../../stores/ui'
@@ -41,7 +41,7 @@ const props = defineProps<PageProps>()
 const agents = useAgentsStore()
 const rooms = useRoomsStore()
 const sites = useSitesStore()
-const secretaryStore = useSecretaryStore()
+const cosStore = useCoSStore()
 const skills = useSkillsStore()
 const meetings = useMeetingsStore()
 const metaStore = useMetaStore()
@@ -65,14 +65,14 @@ const showArchived = ref(false)
 const archivedLeaderCount = computed(
   () =>
     agents.agents.filter(
-      (agent) => agent.role !== 'niuma' && agent.role !== 'secretary' && isArchivedAgent(agent),
+      (agent) => agent.role !== 'niuma' && agent.role !== 'cos' && isArchivedAgent(agent),
     ).length,
 )
 
 const leaders = computed<LeaderView[]>(() => {
   const directIds: Record<string, string> = {}
   for (const agent of agents.agents) {
-    if (agent.role === 'niuma' || agent.role === 'secretary') continue
+    if (agent.role === 'niuma' || agent.role === 'cos') continue
     const direct = rooms.roomsOf(agent.id).find((room) => room.kind === 'leader' || room.kind === 'direct')
     if (direct) directIds[agent.id] = direct.id
   }
@@ -87,25 +87,25 @@ const {
   initialised: bossInitialised,
   error: bossError,
   reload: reloadBoss,
-  thinking: secretaryThinking,
+  thinking: cosThinking,
   skillOptions: bossSkillOptions,
   send: sendBoss,
   retrySend: retryBossSend,
-  secretary: secretaryView,
+  cos: cosView,
   hasEarlierMessages: bossHasEarlier,
   loadingEarlier: bossLoadingEarlier,
   loadEarlierMessages: loadEarlierBossMessages,
 } = useBossRoom()
 
 const leaderSites = computed(() => leaderSiteKinds(sites.sites))
-const secretaryNode = computed(() => nodeMetaFor(nodes.value, secretaryView.value?.nodeId))
-const secretaryUnread = computed(() => (secretaryView.value?.unreadCount ?? 0) > 0)
-const secretaryPresenceValue = computed(() =>
-  secretaryPresence(secretaryView.value?.status, bossSiteKind(sites.sites)),
+const cosNode = computed(() => nodeMetaFor(nodes.value, cosView.value?.nodeId))
+const cosUnread = computed(() => (cosView.value?.unreadCount ?? 0) > 0)
+const cosPresenceValue = computed(() =>
+  cosPresence(cosView.value?.status, bossSiteKind(sites.sites)),
 )
-const secretaryLatest = computed(() => secretaryLatestText(secretaryView.value))
+const cosLatest = computed(() => cosLatestText(cosView.value))
 const bossSiteText = computed(() => sites.bossSiteText)
-const missingSecretary = computed(() => secretaryStore.loaded && secretaryStore.notCreated)
+const missingCoS = computed(() => cosStore.loaded && cosStore.notCreated)
 
 async function loadNodes(): Promise<void> {
   try {
@@ -137,7 +137,7 @@ async function loadData(force = false): Promise<void> {
 
 onMounted(() => {
   // Arriving from a leader-list row keeps the list focused (narrow).
-  // A deep link to #/secretary has no intent and opens the boss room.
+  // A deep link to #/cos has no intent and opens the boss room.
   if (consumeListFocusPending()) paneMode.value = 'narrow'
   void loadData()
   void loadNodes()
@@ -179,19 +179,19 @@ function selectLeader(leaderItem: Leader): void {
   if (!isCompact.value) markListFocusPending()
   props.onNavigate(routePath({ name: 'leader', leaderId: leaderItem.id, room: 'direct' }))
 }
-function selectSecretary(): void {
+function selectCoS(): void {
   if (isCompact.value) return
-  if (props.route.name === 'secretary') {
+  if (props.route.name === 'cos') {
     paneMode.value = 'narrow'
     return
   }
-  props.onNavigate(routePath({ name: 'secretary' }))
+  props.onNavigate(routePath({ name: 'cos' }))
 }
 function backToList(): void {
   props.onNavigate(routePath({ name: 'leaders' }))
 }
-function createSecretary(): void {
-  props.onNavigate('/settings/secretary')
+function createCoS(): void {
+  props.onNavigate('/settings/cos')
 }
 
 interface CreateValue {
@@ -236,13 +236,13 @@ async function createLeader(value: CreateValue): Promise<void> {
 function retryMessage(localId: string): void {
   void retryBossSend(localId)
 }
-function openSecretarySettings(): void {
-  props.onNavigate('/settings/secretary')
+function openCoSSettings(): void {
+  props.onNavigate('/settings/cos')
 }
 </script>
 
 <template>
-  <section class="leader-page secretary-page">
+  <section class="leader-page cos-page">
     <PageHeader v-if="!isCompact" title="Leader">
       <template #actions>
         <Button data-testid="create-leader" :on-click="() => (showCreate = true)">＋ 创建 leader</Button>
@@ -253,7 +253,7 @@ function openSecretarySettings(): void {
       v-if="pageError"
       :message="pageError"
       :on-retry="() => loadData(true)"
-      test-id="secretary-page-error"
+      test-id="cos-page-error"
     />
 
     <SplitLayout variant="leader" :state="viewState" :class="{ 'is-compact': isCompact }">
@@ -261,19 +261,19 @@ function openSecretarySettings(): void {
         <DesktopLeaderIndex
           :leaders="leaders"
           :leader-sites="leaderSites"
-          :secretary="secretaryView"
-          :secretary-unread="secretaryUnread"
-          :secretary-presence="secretaryPresenceValue"
-          :secretary-latest-text="secretaryLatest"
-          :secretary-node="secretaryNode"
-          :secretary-loading="secretaryStore.loading && !secretaryStore.loaded"
-          active-id="secretary"
+          :cos="cosView"
+          :cos-unread="cosUnread"
+          :cos-presence="cosPresenceValue"
+          :cos-latest-text="cosLatest"
+          :cos-node="cosNode"
+          :cos-loading="cosStore.loading && !cosStore.loaded"
+          active-id="cos"
           :show-archived="showArchived"
           :archived-count="archivedLeaderCount"
           :on-toggle-archived="() => (showArchived = !showArchived)"
           :on-select="selectLeader"
-          :on-select-secretary="selectSecretary"
-          :on-create-secretary="createSecretary"
+          :on-select-co-s="selectCoS"
+          :on-create-co-s="createCoS"
           :on-click-index="clickIndex"
           :on-focus-list="focusList"
           :on-pointer-down="onListPointerDown"
@@ -288,16 +288,16 @@ function openSecretarySettings(): void {
       </div>
 
       <section class="room boss-room-host" @focusin="focusRoom" @click="focusRoom">
-        <div v-if="missingSecretary" class="secretary-missing-host" data-testid="secretary-missing-page">
-          <EmptyState title="还没有秘书" description="旧实例还没有 Secretary；创建后即可使用老板房。">
-            <Button variant="solid" data-testid="secretary-create" :on-click="createSecretary">创建秘书</Button>
+        <div v-if="missingCoS" class="cos-missing-host" data-testid="cos-missing-page">
+          <EmptyState title="还没有 CoS" description="旧实例还没有 CoS；创建后即可使用老板房。">
+            <Button variant="solid" data-testid="cos-create" :on-click="createCoS">创建 CoS</Button>
           </EmptyState>
         </div>
         <BossRoom
-          v-else-if="secretaryView"
-          :secretary="secretaryView"
+          v-else-if="cosView"
+          :cos="cosView"
           :messages="bossMessages"
-          :thinking="secretaryThinking"
+          :thinking="cosThinking"
           :site-text="bossSiteText"
           :loading="bossLoading && !bossInitialised"
           :error="bossError"
@@ -308,9 +308,9 @@ function openSecretarySettings(): void {
           :on-retry="reloadBoss"
           :on-retry-message="retryMessage"
           :on-send="sendBoss"
-          :on-open-settings="openSecretarySettings"
+          :on-open-settings="openCoSSettings"
         />
-        <div v-else class="secretary-waiting" aria-hidden="true">
+        <div v-else class="cos-waiting" aria-hidden="true">
           <span class="skeleton-line"></span>
           <span class="skeleton-line short"></span>
         </div>
@@ -330,6 +330,6 @@ function openSecretarySettings(): void {
 </template>
 
 <style scoped>
-.secretary-missing-host { display: flex; align-items: center; justify-content: center; min-height: 360px; padding: var(--space-5); }
-.secretary-waiting { display: grid; gap: var(--space-2); padding: var(--space-6) var(--space-7); }
+.cos-missing-host { display: flex; align-items: center; justify-content: center; min-height: 360px; padding: var(--space-5); }
+.cos-waiting { display: grid; gap: var(--space-2); padding: var(--space-6) var(--space-7); }
 </style>

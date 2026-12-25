@@ -9,18 +9,18 @@ import PageHeader from '../ui/PageHeader.vue'
 import Tabs from '../ui/Tabs.vue'
 
 /**
- * Read-only requirement whiteboard (Stage 4 D slice).
+ * Read-only issue whiteboard (Stage 4 D slice).
  *
  * Reused by the meeting room (`BoardWorkspace`, `test-id="meeting-board"`) and
- * by F's project requirement view (default `test-id="board-page"`). It is
+ * by F's project issue view (default `test-id="board-page"`). It is
  * ALWAYS read-only: no drag reorder / copy-reference editing in Stage 4; the
  * only interactions are page tabs and jumping to a `((page#block))` reference.
  *
  * External props:
- * - `requirementId` — load via real `GET /api/v1/boards/{requirementId}`;
+ * - `issueId` — load via real `GET /api/v1/boards/{issueId}`;
  * - `board` / `loading` — optional preloaded board (skips the fetch; pass
  *   `loading` while the parent is still fetching);
- * - `title` — board header title (normally the requirement title);
+ * - `title` — board header title (normally the issue title);
  * - `pageId` + `onPageChange` — optional controlled active page (uncontrolled
  *   when `pageId` is omitted);
  * - `onLoaded(board)` / `onError(message)` — data hooks for `BoardWorkspace`
@@ -29,7 +29,7 @@ import Tabs from '../ui/Tabs.vue'
  */
 const props = withDefaults(
   defineProps<{
-    requirementId?: string
+    issueId?: string
     board?: Board | null
     title?: string
     pageId?: string
@@ -60,7 +60,7 @@ const hasExternalBoard = computed(() => props.board !== undefined)
 const board = computed<Board | null>(() => (hasExternalBoard.value ? (props.board ?? null) : loadedBoard.value))
 const pages = computed<BoardPage[]>(() => board.value?.pages ?? [])
 const warnings = computed<BoardWarning[]>(() => board.value?.warnings ?? [])
-const heading = computed(() => props.title?.trim() || '需求白板')
+const heading = computed(() => props.title?.trim() || 'issue 白板')
 const pageTabs = computed(() => pages.value.map((page) => ({ id: page.pageId, label: page.title || page.pageId })))
 const activePageId = computed(() => {
   const preferred = props.pageId || uncontrolledPageId.value
@@ -93,8 +93,8 @@ const renderedBlocks = computed(() =>
 
 async function load(): Promise<void> {
   if (hasExternalBoard.value) return
-  const requirementId = props.requirementId
-  if (!requirementId) {
+  const issueId = props.issueId
+  if (!issueId) {
     loadedBoard.value = null
     error.value = ''
     loading.value = false
@@ -104,7 +104,7 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const result = await getBoard(requirementId)
+    const result = await getBoard(issueId)
     if (seq !== loadSeq) return
     loadedBoard.value = result
     props.onLoaded?.(result)
@@ -158,14 +158,14 @@ function onBlocksClick(event: MouseEvent): void {
 }
 
 watch(
-  () => [props.requirementId, hasExternalBoard.value] as const,
-  ([requirementId, external]) => {
+  () => [props.issueId, hasExternalBoard.value] as const,
+  ([issueId, external]) => {
     loadSeq += 1
     loading.value = false
     error.value = ''
     loadedBoard.value = null
     uncontrolledPageId.value = ''
-    if (!external && requirementId) void load()
+    if (!external && issueId) void load()
   },
   { immediate: true },
 )
@@ -218,7 +218,7 @@ onBeforeUnmount(() => {
     ref="root"
     class="board-content"
     :data-testid="props.testId"
-    :data-requirement-id="board?.requirementId || props.requirementId || ''"
+    :data-issue-id="board?.issueId || props.issueId || ''"
     :data-read-only="'true'"
     :aria-busy="busy ? 'true' : undefined"
   >

@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { Project, Requirement, Task } from '../../api/types'
+import type { Project, Issue, Task } from '../../api/types'
 import { formatDateTime } from '../../lib/format'
 import {
-  requirementFilterEmptyText,
-  requirementFilterRailEmptyText,
+  issueFilterEmptyText,
+  issueFilterRailEmptyText,
 } from '../../lib/projectFilter'
-import { requirementOwnerView } from '../../lib/requirementOwner'
-import { requirementStatusLabel, requirementStatusTone, taskStatusLabel, taskStatusTone } from '../../lib/status'
+import { issueOwnerView } from '../../lib/issueOwner'
+import { issueStatusLabel, issueStatusTone, taskStatusLabel, taskStatusTone } from '../../lib/status'
 import type { PageProps } from '../../types'
 import BoardContent from '../room/BoardContent.vue'
 import CreateProjectDialog from '../projects/CreateProjectDialog.vue'
@@ -21,19 +21,19 @@ import PageHeader from '../ui/PageHeader.vue'
 import SplitLayout from '../ui/SplitLayout.vue'
 import KnowledgeFileView from './KnowledgeFileView.vue'
 import KnowledgeTree from './KnowledgeTree.vue'
-import RequirementDetail from './RequirementDetail.vue'
-import RequirementFilterBar from './RequirementFilterBar.vue'
+import IssueDetail from './IssueDetail.vue'
+import IssueFilterBar from './IssueFilterBar.vue'
 import { useProjectWorkspace } from './useProjectWorkspace'
 
 /**
  * Desktop projects workspace (`/projects`, `/projects/:id`,
- * `/projects/:id/requirement/:requirementId`, `/projects/:id/knowledge/:fileId?`,
+ * `/projects/:id/issues/:issueId`, `/projects/:id/knowledge/:fileId?`,
  * `/projects/:id/settings`) — F slice.
  *
  * Layout follows the Stage 4 prototype: `项目` page header + persistent project
- * rail (expandable requirement list) + route pane. Every value comes from the
+ * rail (expandable issue list) + route pane. Every value comes from the
  * real boss read APIs (`api/projects`, `api/knowledge`, `api/boards`); boss
- * lifecycle actions (create project, cancel/reopen requirement) write through
+ * lifecycle actions (create project, cancel/reopen issue) write through
  * the real endpoints. The project settings pane is read-only because the hub
  * exposes no project-settings write API.
  */
@@ -43,7 +43,7 @@ const ws = useProjectWorkspace(props, { rootOverview: true })
 const {
   routeName,
   projectId,
-  requirementId,
+  issueId,
   activeProjectId,
   knowledgeFileId,
   projects,
@@ -51,19 +51,19 @@ const {
   projectsError,
   project,
   projectDetail,
-  requirements,
-  requirementFilter,
-  filteredRequirements,
-  filteredRequirementsOf,
-  setRequirementFilter,
+  issues,
+  issueFilter,
+  filteredIssues,
+  filteredIssuesOf,
+  setIssueFilter,
   projectLoading,
   projectError,
-  selectedRequirement,
-  requirementTasks,
-  requirementLoading,
-  requirementError,
-  requirementActionBusy,
-  requirementActionError,
+  selectedIssue,
+  issueTasks,
+  issueLoading,
+  issueError,
+  issueActionBusy,
+  issueActionError,
   boardView,
   boardPageId,
   boardBlockId,
@@ -82,31 +82,31 @@ const {
   creating,
   loadProjects,
   openProject,
-  openRequirement,
+  openIssue,
   openProjects,
   openSettings,
   openKnowledge,
   openLeader,
   openBoard,
-  backToRequirement,
+  backToIssue,
   backToProject,
   ownerOf,
   agentById,
-  refreshRequirement,
+  refreshIssue,
   retryProject,
-  cancelSelectedRequirement,
-  reopenSelectedRequirement,
+  cancelSelectedIssue,
+  reopenSelectedIssue,
   reloadKnowledge,
   reloadFile,
-  requirementsOf,
+  issuesOf,
   projectDetailLoaded,
   projectDetailLoading,
   projectDetailError,
   ensureProject,
-  ensureRequirement,
-  requirementDetailOf,
-  requirementLoadingOf,
-  requirementErrorOf,
+  ensureIssue,
+  issueDetailOf,
+  issueLoadingOf,
+  issueErrorOf,
   openCreate,
   closeCreate,
   createProject,
@@ -119,7 +119,7 @@ const isProjectsRoot = computed(() => routeName.value === 'projects')
 const isOverviewRoute = computed(() => routeName.value === 'projects' || routeName.value === 'project')
 const isKnowledgeRoute = computed(() => routeName.value === 'project-knowledge')
 const isSettingsRoute = computed(() => routeName.value === 'project-settings')
-const isRequirementRoute = computed(() => routeName.value === 'project-requirement')
+const isIssueRoute = computed(() => routeName.value === 'project-issue')
 
 const rootTestId = computed(() => {
   if (isProjectsRoot.value) return 'projects-page'
@@ -129,19 +129,19 @@ const rootTestId = computed(() => {
 
 const showListSkeleton = computed(() => projectsLoading.value && !projects.value.length)
 const showSplit = computed(() => !isProjectsRoot.value || projects.value.length > 0 || Boolean(activeProjectId.value))
-const requirementTasksLoading = computed(() => requirementLoading.value && !requirementDetailOf(requirementId.value))
-const requirementPageError = computed(() => [projectError.value, requirementError.value].filter(Boolean).join(' · '))
-const requirementEmptyText = computed(() =>
-  requirementFilterEmptyText(requirementFilter.value, requirements.value.length > 0),
+const issueTasksLoading = computed(() => issueLoading.value && !issueDetailOf(issueId.value))
+const issuePageError = computed(() => [projectError.value, issueError.value].filter(Boolean).join(' · '))
+const issueEmptyText = computed(() =>
+  issueFilterEmptyText(issueFilter.value, issues.value.length > 0),
 )
-const railEmptyText = computed(() => requirementFilterRailEmptyText(requirementFilter.value))
+const railEmptyText = computed(() => issueFilterRailEmptyText(issueFilter.value))
 
 function retryProjects(): void {
   void loadProjects(true)
 }
 
-function isRequirementActive(pid: string, rid: string): boolean {
-  return routeName.value === 'project-requirement' && projectId.value === pid && requirementId.value === rid
+function isIssueActive(pid: string, rid: string): boolean {
+  return routeName.value === 'project-issue' && projectId.value === pid && issueId.value === rid
 }
 
 watch(
@@ -162,13 +162,13 @@ function ownerName(agentId?: string): string {
   return agentById(agentId)?.name ?? (agentId || '未指派')
 }
 
-function treeTasks(reqId: string): Task[] {
-  return requirementDetailOf(reqId)?.tasks ?? []
+function treeTasks(id: string): Task[] {
+  return issueDetailOf(id)?.tasks ?? []
 }
 
-function ensureExpandedRequirement(): void {
+function ensureExpandedIssue(): void {
   if (!isOverviewRoute.value) return
-  const list = filteredRequirements.value
+  const list = filteredIssues.value
   if (!list.length) {
     expandedReqId.value = ''
     return
@@ -177,28 +177,28 @@ function ensureExpandedRequirement(): void {
     expandedReqId.value = list[0].id
   }
   const id = expandedReqId.value
-  if (id && !requirementDetailOf(id) && !requirementLoadingOf(id)) void ensureRequirement(id)
+  if (id && !issueDetailOf(id) && !issueLoadingOf(id)) void ensureIssue(id)
 }
 
 watch(
-  () => [routeName.value, activeProjectId.value, requirementFilter.value, filteredRequirements.value.map((item) => item.id).join('|')] as const,
+  () => [routeName.value, activeProjectId.value, issueFilter.value, filteredIssues.value.map((item) => item.id).join('|')] as const,
   () => {
-    ensureExpandedRequirement()
+    ensureExpandedIssue()
   },
   { immediate: true },
 )
 
-function toggleRequirement(requirement: Requirement): void {
-  if (expandedReqId.value === requirement.id) {
+function toggleIssue(issue: Issue): void {
+  if (expandedReqId.value === issue.id) {
     expandedReqId.value = ''
     return
   }
-  expandedReqId.value = requirement.id
-  if (!requirementDetailOf(requirement.id)) void ensureRequirement(requirement.id)
+  expandedReqId.value = issue.id
+  if (!issueDetailOf(issue.id)) void ensureIssue(issue.id)
 }
 
-function openTaskFromTree(requirement: Requirement, task: Task): void {
-  openRequirement(requirement.id, activeProjectId.value, task.id)
+function openTaskFromTree(issue: Issue, task: Task): void {
+  openIssue(issue.id, activeProjectId.value, task.id)
 }
 
 function selectKnowledgeFile(path: string): void {
@@ -251,12 +251,12 @@ function selectKnowledgeFile(path: string): void {
     <SplitLayout v-else class="project-page" variant="directory">
       <template #index>
         <nav class="project-list" aria-label="项目列表" data-testid="project-rail">
-          <div v-if="!projects.length" class="project-req-hint">{{ projectsLoading ? '加载中…' : '还没有项目' }}</div>
+          <div v-if="!projects.length" class="project-issue-hint">{{ projectsLoading ? '加载中…' : '还没有项目' }}</div>
           <div v-else class="project-filter-row" data-testid="project-filter-row">
-            <RequirementFilterBar
-              :model-value="requirementFilter"
+            <IssueFilterBar
+              :model-value="issueFilter"
               fill
-              @update:model-value="setRequirementFilter"
+              @update:model-value="setIssueFilter"
             />
           </div>
           <div v-for="item in projects" :key="item.id" class="project-group" :data-project-id="item.id">
@@ -278,44 +278,44 @@ function selectKnowledgeFile(path: string): void {
                 class="project-expand"
                 :class="{ open: Boolean(expandedProjects[item.id]) }"
                 :aria-expanded="Boolean(expandedProjects[item.id])"
-                :aria-label="expandedProjects[item.id] ? '收起需求列表' : '展开需求列表'"
+                :aria-label="expandedProjects[item.id] ? '收起 issue 列表' : '展开 issue 列表'"
                 :data-testid="`project-expand-${item.id}`"
                 @click="toggleProject(item)"
               >
                 <Icon name="chevron-right" :size="13" />
               </button>
             </div>
-            <div v-if="expandedProjects[item.id]" class="project-requirements">
+            <div v-if="expandedProjects[item.id]" class="project-issues">
               <div
-                v-if="projectDetailLoading(item.id) && !requirementsOf(item.id).length"
-                class="project-req-hint"
-                data-testid="project-requirements-loading"
+                v-if="projectDetailLoading(item.id) && !issuesOf(item.id).length"
+                class="project-issue-hint"
+                data-testid="project-issues-loading"
               >加载中…</div>
-              <template v-else-if="projectDetailError(item.id) && !requirementsOf(item.id).length">
-                <div class="project-req-hint project-req-error">{{ projectDetailError(item.id) }}</div>
-                <button type="button" class="project-req-retry" @click="ensureProject(item.id, true)">重试</button>
+              <template v-else-if="projectDetailError(item.id) && !issuesOf(item.id).length">
+                <div class="project-issue-hint project-issue-error">{{ projectDetailError(item.id) }}</div>
+                <button type="button" class="project-issue-retry" @click="ensureProject(item.id, true)">重试</button>
               </template>
-              <div v-else-if="!requirementsOf(item.id).length" class="project-req-hint">还没有需求</div>
+              <div v-else-if="!issuesOf(item.id).length" class="project-issue-hint">还没有 issue</div>
               <div
-                v-else-if="!filteredRequirementsOf(item.id).length"
-                class="project-req-hint project-req-filter-empty"
+                v-else-if="!filteredIssuesOf(item.id).length"
+                class="project-issue-hint project-issue-filter-empty"
                 data-testid="rail-filter-empty"
                 :data-project-id="item.id"
               >{{ railEmptyText }}</div>
               <button
-                v-for="req in filteredRequirementsOf(item.id)"
+                v-for="req in filteredIssuesOf(item.id)"
                 :key="req.id"
                 type="button"
                 class="project-req"
-                :class="{ active: isRequirementActive(item.id, req.id) }"
-                data-testid="requirement-row"
-                :data-requirement-id="req.id"
+                :class="{ active: isIssueActive(item.id, req.id) }"
+                data-testid="issue-row"
+                :data-issue-id="req.id"
                 :data-project-id="item.id"
                 :title="req.title"
-                @click="openRequirement(req.id, item.id)"
+                @click="openIssue(req.id, item.id)"
               >
-                <span class="project-req-dot" :class="requirementStatusTone(req.status)"></span>
-                <span class="project-req-title">{{ req.title }}</span>
+                <span class="project-issue-dot" :class="issueStatusTone(req.status)"></span>
+                <span class="project-issue-title">{{ req.title }}</span>
               </button>
             </div>
           </div>
@@ -348,74 +348,74 @@ function selectKnowledgeFile(path: string): void {
               <Button size="sm" data-testid="project-settings-link" :on-click="openSettings">项目设置</Button>
             </div>
 
-            <template v-if="requirements.length">
-              <div v-if="filteredRequirements.length" class="requirement-tree" data-testid="requirement-tree">
+            <template v-if="issues.length">
+              <div v-if="filteredIssues.length" class="issue-tree" data-testid="issue-tree">
                 <article
-                  v-for="req in filteredRequirements"
+                  v-for="req in filteredIssues"
                   :key="req.id"
-                  class="requirement-tree-item"
+                  class="issue-tree-item"
                   :class="{ expanded: expandedReqId === req.id }"
-                  :data-requirement-id="req.id"
+                  :data-issue-id="req.id"
                 >
-                  <div class="requirement-tree-row" data-testid="requirement-tree-row" :data-requirement-id="req.id">
+                  <div class="issue-tree-row" data-testid="issue-tree-row" :data-issue-id="req.id">
                     <button
                       type="button"
-                      class="requirement-tree-toggle"
+                      class="issue-tree-toggle"
                       :aria-expanded="expandedReqId === req.id"
                       aria-label="展开任务"
-                      @click="toggleRequirement(req)"
+                      @click="toggleIssue(req)"
                     ><Icon name="chevron-right" :size="13" /></button>
-                    <button type="button" class="requirement-tree-title" :title="req.title" @click="openRequirement(req.id)">
+                    <button type="button" class="issue-tree-title" :title="req.title" @click="openIssue(req.id)">
                       {{ req.title }}
                     </button>
-                    <span class="requirement-status" :class="requirementStatusTone(req.status)">{{ requirementStatusLabel(req.status) }}</span>
+                    <span class="issue-status" :class="issueStatusTone(req.status)">{{ issueStatusLabel(req.status) }}</span>
                     <span
-                      class="requirement-tree-owner"
-                      :class="{ 'requirement-tree-owner--stale': requirementOwnerView(req).status !== 'active' }"
+                      class="issue-tree-owner"
+                      :class="{ 'issue-tree-owner--stale': issueOwnerView(req).status !== 'active' }"
                     >
                       <Avatar v-if="ownerOf(req)" :name="ownerOf(req)!.name" :seed="ownerOf(req)!.id" size="sm" />
-                      {{ requirementOwnerView(req).ownerLabel }}
+                      {{ issueOwnerView(req).ownerLabel }}
                     </span>
                     <span
                       class="owner-state-chip"
-                      :class="`owner-tone-${requirementOwnerView(req).statusTone}`"
-                      data-testid="requirement-owner-status"
-                    >{{ requirementOwnerView(req).statusLabel }}</span>
+                      :class="`owner-tone-${issueOwnerView(req).statusTone}`"
+                      data-testid="issue-owner-status"
+                    >{{ issueOwnerView(req).statusLabel }}</span>
                     <span
-                      v-if="requirementOwnerView(req).inFlight"
-                      class="requirement-inflight-chip"
-                      :class="{ protected: requirementOwnerView(req).protectedInFlight }"
-                      data-testid="requirement-inflight"
-                    >{{ requirementOwnerView(req).inFlightLabel }}</span>
-                    <button type="button" class="requirement-tree-detail" @click="openRequirement(req.id)">
+                      v-if="issueOwnerView(req).inFlight"
+                      class="issue-inflight-chip"
+                      :class="{ protected: issueOwnerView(req).protectedInFlight }"
+                      data-testid="issue-inflight"
+                    >{{ issueOwnerView(req).inFlightLabel }}</span>
+                    <button type="button" class="issue-tree-detail" @click="openIssue(req.id)">
                       详情 <Icon name="chevron-right" :size="13" />
                     </button>
                   </div>
-                  <div v-if="expandedReqId === req.id" class="requirement-tree-body">
-                    <p class="requirement-tree-goal">{{ req.goal || '—' }}</p>
-                    <div class="requirement-tree-tasks">
+                  <div v-if="expandedReqId === req.id" class="issue-tree-body">
+                    <p class="issue-tree-goal">{{ req.goal || '—' }}</p>
+                    <div class="issue-tree-tasks">
                       <div
-                        v-if="requirementLoadingOf(req.id) && !requirementDetailOf(req.id)"
-                        class="requirement-tree-hint"
+                        v-if="issueLoadingOf(req.id) && !issueDetailOf(req.id)"
+                        class="issue-tree-hint"
                       >加载中…</div>
-                      <template v-else-if="requirementErrorOf(req.id) && !requirementDetailOf(req.id)">
-                        <div class="requirement-tree-hint requirement-tree-error">{{ requirementErrorOf(req.id) }}</div>
-                        <button type="button" class="requirement-tree-retry" @click="ensureRequirement(req.id, true)">重试</button>
+                      <template v-else-if="issueErrorOf(req.id) && !issueDetailOf(req.id)">
+                        <div class="issue-tree-hint issue-tree-error">{{ issueErrorOf(req.id) }}</div>
+                        <button type="button" class="issue-tree-retry" @click="ensureIssue(req.id, true)">重试</button>
                       </template>
-                      <div v-else-if="!treeTasks(req.id).length" class="requirement-tree-hint">还没有任务。</div>
+                      <div v-else-if="!treeTasks(req.id).length" class="issue-tree-hint">还没有任务。</div>
                       <template v-else>
                         <button
                           v-for="task in treeTasks(req.id)"
                           :key="task.id"
                           type="button"
-                          class="requirement-tree-task"
+                          class="issue-tree-task"
                           data-testid="task-row"
                           :data-task-id="task.id"
                           :title="task.title"
                           @click="openTaskFromTree(req, task)"
                         >
-                          <span class="requirement-tree-task-title">{{ task.title }}</span>
-                          <span class="requirement-tree-task-owner">{{ ownerName(task.ownerAgentId) }}</span>
+                          <span class="issue-tree-task-title">{{ task.title }}</span>
+                          <span class="issue-tree-task-owner">{{ ownerName(task.ownerAgentId) }}</span>
                           <span class="task-status" :class="taskStatusTone(task.status)">{{ taskStatusLabel(task.status) }}</span>
                         </button>
                       </template>
@@ -423,19 +423,19 @@ function selectKnowledgeFile(path: string): void {
                   </div>
                 </article>
               </div>
-              <div v-else class="doc-section requirement-filter-empty" data-testid="requirements-filter-empty">
-                <div class="doc-text muted">{{ requirementEmptyText }}</div>
+              <div v-else class="doc-section issue-filter-empty" data-testid="issues-filter-empty">
+                <div class="doc-text muted">{{ issueEmptyText }}</div>
                 <button
-                  v-if="requirementFilter !== 'all'"
+                  v-if="issueFilter !== 'all'"
                   type="button"
-                  class="requirement-filter-show-all"
-                  data-testid="requirements-filter-show-all"
-                  @click="setRequirementFilter('all')"
-                >查看全部需求</button>
+                  class="issue-filter-show-all"
+                  data-testid="issues-filter-show-all"
+                  @click="setIssueFilter('all')"
+                >查看全部 issue</button>
               </div>
             </template>
-            <div v-else class="doc-section" data-testid="requirements-empty">
-              <div class="doc-text muted">还没有需求。</div>
+            <div v-else class="doc-section" data-testid="issues-empty">
+              <div class="doc-text muted">还没有 issue。</div>
             </div>
 
             <div class="knowledge-section">
@@ -545,75 +545,75 @@ function selectKnowledgeFile(path: string): void {
           </template>
         </template>
 
-        <!-- Requirement detail + read-only board: `/projects/:id/requirement/:reqId` -->
-        <template v-else-if="isRequirementRoute">
-          <div class="detail-bar project-detail-bar requirement-detail-bar">
+        <!-- Issue detail + read-only board: `/projects/:id/issues/:issueId` -->
+        <template v-else-if="isIssueRoute">
+          <div class="detail-bar project-detail-bar issue-detail-bar">
             <IconButton
-              :label="boardView && selectedRequirement ? '返回需求' : '返回项目'"
-              :data-testid="boardView && selectedRequirement ? 'board-back' : 'project-back'"
-              :on-click="boardView && selectedRequirement ? backToRequirement : backToProject"
+              :label="boardView && selectedIssue ? '返回 issue' : '返回项目'"
+              :data-testid="boardView && selectedIssue ? 'board-back' : 'project-back'"
+              :on-click="boardView && selectedIssue ? backToIssue : backToProject"
             >
               <Icon name="arrow-left" :size="15" />
             </IconButton>
-            <span v-if="boardView && selectedRequirement" class="kicker">{{ selectedRequirement.title }}</span>
-            <span v-else class="requirement-crumb">需求：{{ project?.name || '项目' }} / {{ selectedRequirement?.title || '…' }}</span>
+            <span v-if="boardView && selectedIssue" class="kicker">{{ selectedIssue.title }}</span>
+            <span v-else class="issue-crumb">issue：{{ project?.name || '项目' }} / {{ selectedIssue?.title || '…' }}</span>
           </div>
 
           <ErrorBanner
-            v-if="projectError && selectedRequirement"
-            class="requirement-project-error"
+            v-if="projectError && selectedIssue"
+            class="issue-project-error"
             message="项目加载失败，请重试。"
             :hint="projectError"
             :retrying="projectLoading"
-            :on-retry="refreshRequirement"
+            :on-retry="refreshIssue"
             test-id="project-error"
           />
 
-          <template v-if="boardView && selectedRequirement">
+          <template v-if="boardView && selectedIssue">
             <BoardContent
-              :requirement-id="selectedRequirement.id"
-              :title="`${selectedRequirement.title} · 决议白板`"
+              :issue-id="selectedIssue.id"
+              :title="`${selectedIssue.title} · 决议白板`"
               :page-id="boardPageId || undefined"
               :focus-block-id="boardBlockId || undefined"
               test-id="board-page"
             />
           </template>
 
-          <RequirementDetail
-            v-else-if="selectedRequirement"
+          <IssueDetail
+            v-else-if="selectedIssue"
             :project-id="projectId"
-            :requirement="selectedRequirement"
-            :tasks="requirementTasks"
+            :issue="selectedIssue"
+            :tasks="issueTasks"
             :agents="agents"
-            :loading="requirementTasksLoading"
-            :error="requirementError"
-            :action-busy="requirementActionBusy"
-            :action-error="requirementActionError"
+            :loading="issueTasksLoading"
+            :error="issueError"
+            :action-busy="issueActionBusy"
+            :action-error="issueActionError"
             :can-cancel="canCancel"
             :can-reopen="canReopen"
             :initial-task-id="pendingTaskId"
-            :on-cancel="cancelSelectedRequirement"
-            :on-reopen="reopenSelectedRequirement"
+            :on-cancel="cancelSelectedIssue"
+            :on-reopen="reopenSelectedIssue"
             :on-open-board="openBoard"
             :on-open-leader="openLeader"
-            :on-retry="refreshRequirement"
+            :on-retry="refreshIssue"
           />
 
           <template v-else>
             <ErrorBanner
-              v-if="requirementPageError"
+              v-if="issuePageError"
               message="加载失败，请重试。"
-              :hint="requirementPageError"
-              :retrying="projectLoading || requirementLoading"
-              :on-retry="refreshRequirement"
-              test-id="requirement-page-error"
+              :hint="issuePageError"
+              :retrying="projectLoading || issueLoading"
+              :on-retry="refreshIssue"
+              test-id="issue-page-error"
             />
-            <div v-else-if="projectLoading || requirementLoading" class="project-skeleton" aria-hidden="true" data-testid="requirement-loading">
+            <div v-else-if="projectLoading || issueLoading" class="project-skeleton" aria-hidden="true" data-testid="issue-loading">
               <div class="project-skeleton-line title"></div>
               <div class="project-skeleton-line"></div>
               <div class="project-skeleton-row"></div>
             </div>
-            <EmptyState v-else title="需求不存在" data-testid="requirement-not-found">
+            <EmptyState v-else title="issue 不存在" data-testid="issue-not-found">
               <Button size="sm" :on-click="backToProject">返回项目</Button>
               <Button size="sm" :on-click="openProjects">返回项目列表</Button>
             </EmptyState>
@@ -648,21 +648,21 @@ function selectKnowledgeFile(path: string): void {
 .project-filter-row {
   margin-bottom: var(--space-2);
 }
-.project-req-filter-empty {
+.project-issue-filter-empty {
   font-size: 10.5px;
 }
-.project-req-hint {
+.project-issue-hint {
   padding: var(--space-1-5) var(--space-2);
   font-size: 10.5px;
   line-height: 1.5;
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-.project-req-error {
+.project-issue-error {
   color: var(--red);
 }
-.project-req-retry,
-.requirement-tree-retry {
+.project-issue-retry,
+.issue-tree-retry {
   border: 0;
   background: none;
   padding: var(--space-1) var(--space-2);
@@ -672,38 +672,38 @@ function selectKnowledgeFile(path: string): void {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-.project-req-title {
+.project-issue-title {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.project-req-dot.warn {
+.project-issue-dot.warn {
   background: var(--amber);
 }
-.project-req-dot.bad {
+.project-issue-dot.bad {
   background: var(--red);
 }
-.project-req-dot.done {
+.project-issue-dot.done {
   background: var(--green);
 }
-.requirement-status.warn {
+.issue-status.warn {
   color: var(--amber);
 }
-.requirement-status.bad {
+.issue-status.bad {
   color: var(--red);
 }
-.requirement-status.done {
+.issue-status.done {
   color: var(--green);
 }
-.requirement-tree-hint {
+.issue-tree-hint {
   padding: var(--space-1-5) 0;
   font-size: 11px;
   line-height: 1.5;
   color: var(--muted);
 }
-.requirement-tree-error {
+.issue-tree-error {
   color: var(--red);
 }
 .task-status.warn {
@@ -715,21 +715,21 @@ function selectKnowledgeFile(path: string): void {
 .task-status.done {
   color: var(--green);
 }
-.requirement-tree-task {
+.issue-tree-task {
   grid-template-columns: minmax(0, 1fr) minmax(72px, 104px) 64px;
   font-family: var(--sans);
   color: var(--ink-2);
 }
-.requirement-tree-task:hover {
+.issue-tree-task:hover {
   background: var(--sheet-2);
 }
-.requirement-tree-task-owner {
+.issue-tree-task-owner {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.requirement-tree-task .task-status {
+.issue-tree-task .task-status {
   justify-self: end;
   white-space: nowrap;
 }
@@ -753,7 +753,7 @@ function selectKnowledgeFile(path: string): void {
   text-transform: none;
   letter-spacing: 0.02em;
 }
-.requirement-crumb {
+.issue-crumb {
   min-width: 0;
 }
 .project-head {

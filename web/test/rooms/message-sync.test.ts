@@ -29,8 +29,8 @@ function row(seq: number, over: Partial<HubRow> = {}): HubRow {
   return {
     id: `msg-${seq}`,
     seq,
-    author: 'secretary',
-    authorKind: 'secretary',
+    author: 'cos',
+    authorKind: 'cos',
     kind: 'text',
     text: `message ${seq}`,
     ...over,

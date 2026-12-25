@@ -25,9 +25,9 @@ export type MeetingSource = MeetingSummary & { minutes?: string }
 export interface MeetingViewContext {
   /** Resolve an agent id to its display name (from the agents store). */
   agentName?: (agentId: string) => string | undefined
-  /** Real secretary agent id (from the secretary store), when created. */
-  secretaryId?: string
-  secretaryName?: string
+  /** Real cos agent id (from the cos store), when created. */
+  cosId?: string
+  cosName?: string
   /** Injectable clock for the today/yesterday display bucket. */
   now?: Date
 }
@@ -66,14 +66,14 @@ function roleOf(participant: MeetingParticipant): string {
   return (participant.role ?? '').trim().toLowerCase()
 }
 
-/** Boss and Secretary are implicit fixed members; only invited leaders/niuma are listed. */
-export function isInvitedParticipant(participant: MeetingParticipant, secretaryId?: string): boolean {
+/** Boss and CoS are implicit fixed members; only invited leaders/niuma are listed. */
+export function isInvitedParticipant(participant: MeetingParticipant, cosId?: string): boolean {
   const id = participant.agentId
   if (!id || id === 'boss') return false
   const role = roleOf(participant)
-  if (role === 'boss' || role === 'secretary') return false
-  if (secretaryId && id === secretaryId) return false
-  if (!secretaryId && id === 'secretary') return false
+  if (role === 'boss' || role === 'cos') return false
+  if (cosId && id === cosId) return false
+  if (!cosId && id === 'cos') return false
   return true
 }
 
@@ -82,7 +82,7 @@ function participantDisplayName(participant: MeetingParticipant, ctx: MeetingVie
   return (
     participant.name?.trim() ||
     ctx.agentName?.(participant.agentId)?.trim() ||
-    (role === 'secretary' ? ctx.secretaryName?.trim() : '') ||
+    (role === 'cos' ? ctx.cosName?.trim() : '') ||
     participant.agentId
   )
 }
@@ -94,8 +94,8 @@ function minutesOf(source: MeetingSource): string | undefined {
 
 /**
  * Map one real meeting row/detail into the prototype `Meeting` view model.
- * `participantIds` only carries invited leaders/niuma; boss + Secretary stay
- * implicit (the components render `你` + participants + secretary name).
+ * `participantIds` only carries invited leaders/niuma; boss + CoS stay
+ * implicit (the components render `你` + participants + cos name).
  */
 export function toViewMeeting(source: MeetingSource, ctx: MeetingViewContext = {}): Meeting {
   const participants = (source.participants ?? [])
@@ -105,7 +105,7 @@ export function toViewMeeting(source: MeetingSource, ctx: MeetingViewContext = {
       role: roleOf(participant) || undefined,
       name: participantDisplayName(participant, ctx),
     }))
-  const invited = participants.filter((participant) => isInvitedParticipant(participant, ctx.secretaryId))
+  const invited = participants.filter((participant) => isInvitedParticipant(participant, ctx.cosId))
   const participantIds: string[] = []
   for (const participant of invited) {
     if (!participantIds.includes(participant.agentId)) participantIds.push(participant.agentId)
@@ -119,7 +119,7 @@ export function toViewMeeting(source: MeetingSource, ctx: MeetingViewContext = {
     agenda: source.agenda?.trim() || undefined,
     roomId: source.roomId || undefined,
     projectId: source.projectId || undefined,
-    requirementId: source.requirementId || undefined,
+    issueId: source.issueId || undefined,
     createdBy: source.createdBy || undefined,
     createdAt: formatMeetingTime(source.createdAt, ctx.now),
     confirmedAt: source.confirmedAt ? formatMeetingTime(source.confirmedAt, ctx.now) : undefined,
@@ -164,9 +164,9 @@ export function meetingInitiatorName(meeting: Meeting): string {
  * is a leader, otherwise the first invited leader. `null` when no leader can
  * be resolved (caller falls back to the meeting list).
  */
-export function meetingLeaderRoomPath(meeting: Meeting, secretaryId?: string): string | null {
+export function meetingLeaderRoomPath(meeting: Meeting, cosId?: string): string | null {
   const fixed = (id?: string) =>
-    !id || id === 'boss' || id === 'secretary' || Boolean(secretaryId && id === secretaryId)
+    !id || id === 'boss' || id === 'cos' || Boolean(cosId && id === cosId)
   const participants = meeting.participants ?? []
   let leaderId = !fixed(meeting.createdBy) ? (meeting.createdBy ?? '') : ''
   if (!leaderId) {
@@ -228,7 +228,7 @@ export function composeMeetingSource(
   if (!base.agenda && store.agenda) base.agenda = store.agenda
   if (!base.createdBy && store.createdBy) base.createdBy = store.createdBy
   if (!base.projectId && store.projectId) base.projectId = store.projectId
-  if (!base.requirementId && store.requirementId) base.requirementId = store.requirementId
+  if (!base.issueId && store.issueId) base.issueId = store.issueId
   if (!base.participants?.length && store.participants?.length) base.participants = store.participants
   return base
 }
@@ -254,7 +254,7 @@ function mapViewCard(message: ApiMessage): MessageCard | undefined {
       title: card.title || cardFallbackText(message) || '验收',
       summary: typeof card.summary === 'string' ? card.summary : undefined,
       knownLimits: typeof card.knownLimits === 'string' ? card.knownLimits : undefined,
-      requirementId: card.requirementId,
+      issueId: card.issueId,
       status:
         card.status === 'approved' || card.status === 'rejected' ? card.status : 'pending',
     }
@@ -279,7 +279,7 @@ function mapViewCard(message: ApiMessage): MessageCard | undefined {
       participantIds: card.participantIds ?? [],
       meetingId: card.meetingId,
       projectId: card.projectId,
-      requirementId: card.requirementId,
+      issueId: card.issueId,
       status:
         card.status === 'confirmed' || card.status === 'declined' ? card.status : 'pending',
     }
@@ -299,7 +299,7 @@ function authorKindOf(message: ApiMessage): string {
   const lower = author.toLowerCase()
   if (lower === 'boss' || lower === 'user') return 'boss'
   if (lower === 'system') return 'system'
-  if (lower === 'secretary') return 'secretary'
+  if (lower === 'cos') return 'cos'
   return 'agent'
 }
 
@@ -310,17 +310,17 @@ export function toViewMessage(message: ApiMessage, ctx: MessageViewContext = {},
   let from: MessageFrom = 'leader'
   if (kind === 'boss') from = 'boss'
   else if (kind === 'system') from = 'system'
-  else if (kind === 'secretary' || (ctx.secretaryId && rawAuthor === ctx.secretaryId)) from = 'secretary'
+  else if (kind === 'cos' || (ctx.cosId && rawAuthor === ctx.cosId)) from = 'cos'
 
   let name = ''
   if (from === 'boss') name = '你'
   else if (from === 'system') name = '系统'
-  else if (from === 'secretary') {
-    name = message.authorName?.trim() || ctx.secretaryName?.trim() || 'Secretary'
+  else if (from === 'cos') {
+    name = message.authorName?.trim() || ctx.cosName?.trim() || 'CoS'
   } else {
     name = message.authorName?.trim() || ctx.agentName?.(rawAuthor)?.trim() || rawAuthor || '成员'
   }
-  const seed = from === 'secretary' ? 'secretary' : from === 'boss' ? '你' : rawAuthor || name
+  const seed = from === 'cos' ? 'cos' : from === 'boss' ? '你' : rawAuthor || name
   const text = message.text?.trim() ? message.text : cardFallbackText(message)
   const card = mapViewCard(message)
   return {
@@ -328,7 +328,7 @@ export function toViewMessage(message: ApiMessage, ctx: MessageViewContext = {},
     name,
     from,
     seed,
-    role: from === 'boss' ? 'Boss' : from === 'secretary' ? 'Secretary' : '',
+    role: from === 'boss' ? 'Boss' : from === 'cos' ? 'CoS' : '',
     text,
     ...(card ? { card } : {}),
     ...(message.images?.length ? { images: message.images } : {}),

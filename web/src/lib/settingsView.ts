@@ -7,7 +7,7 @@ import type { RuntimeInfo } from '../api/types'
 
 export type SettingsSectionId =
   | 'access'
-  | 'secretary'
+  | 'cos'
   | 'agents'
   | 'nodes'
   | 'prompts'
@@ -29,7 +29,7 @@ export interface SettingsSectionDef {
 
 export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
   { id: 'access', anchor: 'set-access', num: '01', label: '访问', title: '访问' },
-  { id: 'secretary', anchor: 'set-secretary', num: '02', label: 'Secretary', title: 'Secretary' },
+  { id: 'cos', anchor: 'set-cos', num: '02', label: 'CoS', title: 'CoS' },
   { id: 'agents', anchor: 'set-agents', num: '03', label: 'Agents', title: 'Agents' },
   { id: 'nodes', anchor: 'set-nodes', num: '04', label: '执行节点', title: '执行节点' },
   { id: 'prompts', anchor: 'set-prompts', num: '05', label: '提示词', title: '提示词' },
@@ -113,28 +113,28 @@ export function runtimeNeedsProvider(runtimeId: string): boolean {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Secretary helpers                                                           */
+/* CoS helpers                                                                */
 /* -------------------------------------------------------------------------- */
 
-export const DEFAULT_SECRETARY_NAME = 'Old Humpy'
+export const DEFAULT_COS_NAME = 'Old Humpy'
 
 /**
- * Default skill assigned to a new Secretary (M9 roster): the builtin
+ * Default skill assigned to a new CoS (M9 roster): the builtin
  * `managing-up` ("与 boss 沟通"). The legacy duty skill id is retired.
  */
-export const DEFAULT_SECRETARY_SKILL_ID = 'managing-up'
-export const DEFAULT_SECRETARY_SKILL_NAME = '与 boss 沟通'
+export const DEFAULT_COS_SKILL_ID = 'managing-up'
+export const DEFAULT_COS_SKILL_NAME = '与 boss 沟通'
 
-export type SecretaryStatusKey = 'working' | 'idle' | 'stopped' | 'unresponsive' | 'unknown'
+export type CoSStatusKey = 'working' | 'idle' | 'stopped' | 'unresponsive' | 'unknown'
 
-export interface SecretaryStatusMeta {
-  key: SecretaryStatusKey
+export interface CoSStatusMeta {
+  key: CoSStatusKey
   label: string
   tone: 'ok' | 'idle' | 'bad' | 'muted'
 }
 
-/** One status label per secretary, derived from the real agent status. */
-export function secretaryStatusMeta(status: string | undefined, statusRaw?: string): SecretaryStatusMeta {
+/** One status label per cos, derived from the real agent status. */
+export function cosStatusMeta(status: string | undefined, statusRaw?: string): CoSStatusMeta {
   const raw = String(statusRaw ?? '').toLowerCase()
   switch (String(status ?? '').toLowerCase()) {
     case 'busy':
@@ -158,7 +158,7 @@ export function secretaryStatusMeta(status: string | undefined, statusRaw?: stri
   }
 }
 
-export function secretaryIsRunning(meta: SecretaryStatusMeta): boolean {
+export function cosIsRunning(meta: CoSStatusMeta): boolean {
   return meta.key === 'working' || meta.key === 'idle' || meta.key === 'unresponsive'
 }
 
@@ -172,10 +172,10 @@ export interface KnowledgeDirNote {
 }
 
 export const KNOWLEDGE_DIRS: readonly KnowledgeDirNote[] = [
-  { path: 'knowledge/agents/<agentId>/', note: '各 agent 个人长期知识（secretary 也用它）' },
+  { path: 'knowledge/agents/<agentId>/', note: '各 agent 个人长期知识（CoS 也用它）' },
   { path: 'knowledge/boss/', note: 'boss 偏好（自由文档）' },
   { path: 'projects/<projectId>/knowledge/', note: '项目长期知识' },
-  { path: 'projects/<projectId>/requirements/<requirementId>/board/', note: '需求白板页' },
+  { path: 'projects/<projectId>/issues/<issueId>/board/', note: 'issue 白板页' },
 ] as const
 
 /* -------------------------------------------------------------------------- */

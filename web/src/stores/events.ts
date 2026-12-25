@@ -7,7 +7,7 @@ import { useAgentsStore } from './agents'
 import { useMeetingsStore } from './meetings'
 import { useNodesStore } from './nodes'
 import { useRoomsStore } from './rooms'
-import { useSecretaryStore } from './secretary'
+import { useCoSStore } from './cos'
 import { useSitesStore } from './sites'
 import { useUiStore } from './ui'
 import { useWorkingStore } from './working'
@@ -93,8 +93,8 @@ export const useEventsStore = defineStore('events', () => {
     const agents = useAgentsStore()
     const sites = useSitesStore()
     const meetings = useMeetingsStore()
-    const secretary = useSecretaryStore()
-    await Promise.allSettled([agents.load(true), sites.load(true), meetings.load(true), secretary.load(true)])
+    const cos = useCoSStore()
+    await Promise.allSettled([agents.load(true), sites.load(true), meetings.load(true), cos.load(true)])
     // The stream may have dropped again while these REST loads were in flight;
     // their working=true snapshot must not leave a stale pill behind.
     if (status.value !== 'live') useWorkingStore().clearAll()
@@ -119,7 +119,7 @@ export const useEventsStore = defineStore('events', () => {
     const rooms = useRoomsStore()
     const sites = useSitesStore()
     const meetings = useMeetingsStore()
-    const secretary = useSecretaryStore()
+    const cos = useCoSStore()
     const nodes = useNodesStore()
     const ui = useUiStore()
     const working = useWorkingStore()
@@ -131,12 +131,12 @@ export const useEventsStore = defineStore('events', () => {
         rooms.applyIncomingMessage(event.data)
         // Refresh list previews / unread counts / lastCard (leader list derives from agents).
         void agents.load(true)
-        // The Secretary row derives from GET /secretary; mirror the room unread
+        // The CoS row derives from GET /cos; mirror the room unread
         // projection so the boss-room entry updates live without a refetch.
         const roomId =
           pickString(event.data, 'roomId', 'room_id') ??
           pickString(asRecord(pick(event.data, 'message')), 'roomId', 'room_id')
-        if (roomId && roomId === secretary.roomId) secretary.setUnreadCount(rooms.unreadOf(roomId))
+        if (roomId && roomId === cos.roomId) cos.setUnreadCount(rooms.unreadOf(roomId))
         // A meeting_request card may arrive before/after meeting.created; refresh list quietly.
         const message = asRecord(pick(event.data, 'message'))
         if (pickString(message, 'kind', 'kindRaw') === 'meeting_request') void meetings.load(true)
@@ -157,13 +157,13 @@ export const useEventsStore = defineStore('events', () => {
       }
       case 'agent.status': {
         agents.applyStatusEvent(event.data)
-        // Secretary is not part of GET /agents (default); patch its status projection directly.
+        // CoS is not part of GET /agents (default); patch its status projection directly.
         const candidate = pick(event.data, 'agent')
         const agentRecord = candidate && typeof candidate === 'object' ? asRecord(candidate) : asRecord(event.data)
         const agentId = pickString(agentRecord, 'id', 'agentId', 'agent_id') ?? pickString(event.data, 'agentId', 'agent_id')
         const statusRaw = pickString(agentRecord, 'status', 'state') ?? pickString(event.data, 'status', 'state') ?? ''
-        if (agentId && secretary.id && agentId === secretary.id) {
-          if (statusRaw) secretary.applyAgentPatch({ status: statusRaw as AgentStatus, statusRaw })
+        if (agentId && cos.id && agentId === cos.id) {
+          if (statusRaw) cos.applyAgentPatch({ status: statusRaw as AgentStatus, statusRaw })
         }
         // Fallback clear: any non-running status clears the working pill even
         // if its agent.working clear event was missed (reply/end/error/stop).

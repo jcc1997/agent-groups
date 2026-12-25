@@ -1,15 +1,15 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
-import { normalizeRequirement } from '../../src/api/projects'
-import type { Agent, Requirement } from '../../src/api/types'
-import RequirementDetail from '../../src/components/project/RequirementDetail.vue'
-import { requirementOwnerView, requirementOwnerStatus, requirementOwnerInFlight } from '../../src/lib/requirementOwner'
+import { normalizeIssue } from '../../src/api/projects'
+import type { Agent, Issue } from '../../src/api/types'
+import IssueDetail from '../../src/components/project/IssueDetail.vue'
+import { issueOwnerView, issueOwnerStatus, issueOwnerInFlight } from '../../src/lib/issueOwner'
 
-function makeRequirement(overrides: Partial<Requirement> = {}): Requirement {
+function makeIssue(overrides: Partial<Issue> = {}): Issue {
   return {
-    id: 'req_1',
+    id: 'iss_1',
     projectId: 'proj_1',
-    title: '需求标题',
+    title: 'issue 标题',
     goal: '目标',
     acceptance: '验收',
     constraints: '约束',
@@ -35,11 +35,11 @@ const leader: Agent = {
   statusRaw: 'idle',
 }
 
-function mountDetail(requirement: Requirement, agents: Agent[] = [leader]) {
-  return mount(RequirementDetail, {
+function mountDetail(issue: Issue, agents: Agent[] = [leader]) {
+  return mount(IssueDetail, {
     props: {
       projectId: 'proj_1',
-      requirement,
+      issue,
       tasks: [],
       agents,
       onCancel: vi.fn(),
@@ -51,10 +51,10 @@ function mountDetail(requirement: Requirement, agents: Agent[] = [leader]) {
   })
 }
 
-describe('normalizeRequirement ownership projection', () => {
+describe('normalizeIssue ownership projection', () => {
   it('reads the hub ownership + in-flight projection fields', () => {
-    const req = normalizeRequirement({
-      id: 'req_1',
+    const req = normalizeIssue({
+      id: 'iss_1',
       projectId: 'proj_1',
       title: 'T',
       status: 'open',
@@ -76,8 +76,8 @@ describe('normalizeRequirement ownership projection', () => {
   })
 
   it('also accepts snake_case fields from older/alternate payloads', () => {
-    const req = normalizeRequirement({
-      id: 'req_2',
+    const req = normalizeIssue({
+      id: 'iss_2',
       owner_agent_id: 'old-leader',
       owner_status: 'archived',
       owner_name: 'Old Leader',
@@ -97,32 +97,32 @@ describe('normalizeRequirement ownership projection', () => {
   })
 
   it('derives safe fallbacks when the projection fields are absent', () => {
-    const owned = normalizeRequirement({ id: 'req_3', ownerAgentId: 'some-leader', status: 'open' })
+    const owned = normalizeIssue({ id: 'iss_3', ownerAgentId: 'some-leader', status: 'open' })
     expect(owned.ownerStatus).toBe('active')
     expect(owned.inFlight).toBe(false)
     expect(owned.ownerRunning).toBe(false)
     expect(owned.inFlightTaskIds).toEqual([])
     expect(owned.inFlightTaskCount).toBe(0)
 
-    const ownerless = normalizeRequirement({ id: 'req_4', status: 'open' })
+    const ownerless = normalizeIssue({ id: 'iss_4', status: 'open' })
     expect(ownerless.ownerStatus).toBe('none')
     expect(ownerless.inFlight).toBe(false)
 
-    const running = normalizeRequirement({ id: 'req_5', ownerAgentId: 'some-leader', ownerRunning: true, status: 'open' })
+    const running = normalizeIssue({ id: 'iss_5', ownerAgentId: 'some-leader', ownerRunning: true, status: 'open' })
     expect(running.inFlight).toBe(false)
     expect(running.ownerRunning).toBe(true)
     expect(running.inFlightTaskCount).toBe(0)
 
-    const taskOnly = normalizeRequirement({ id: 'req_6', ownerAgentId: 'some-leader', inFlightTaskIds: ['task_1'], status: 'open' })
+    const taskOnly = normalizeIssue({ id: 'iss_6', ownerAgentId: 'some-leader', inFlightTaskIds: ['task_1'], status: 'open' })
     expect(taskOnly.inFlight).toBe(true)
     expect(taskOnly.inFlightTaskCount).toBe(1)
   })
 })
 
-describe('requirementOwnerView (pure state helpers)', () => {
+describe('issueOwnerView (pure state helpers)', () => {
   it('active in-flight owner is protected and points at the Boss override API', () => {
-    const view = requirementOwnerView(
-      makeRequirement({
+    const view = issueOwnerView(
+      makeIssue({
         ownerRunning: true,
         inFlight: true,
         inFlightTaskIds: ['task_1', 'task_2'],
@@ -147,14 +147,14 @@ describe('requirementOwnerView (pure state helpers)', () => {
     expect(view.warning.detail).toContain('授权 niuma')
     expect(view.warning.detail).toContain('白板写入不在该拦截范围')
     expect(view.claimHint).toBe('')
-    expect(view.overridePath).toBe('/api/v1/requirements/req_1/owner')
-    expect(view.overrideHint).toContain('POST /api/v1/requirements/req_1/owner')
+    expect(view.overridePath).toBe('/api/v1/issues/iss_1/owner')
+    expect(view.overrideHint).toContain('POST /api/v1/issues/iss_1/owner')
     expect(view.overrideHint).toContain('reason')
     expect(view.overrideHint).toContain('scope')
   })
 
   it('active owner running without in-progress tasks is informational only, not in flight', () => {
-    const view = requirementOwnerView(makeRequirement({ ownerRunning: true, inFlight: false }))
+    const view = issueOwnerView(makeIssue({ ownerRunning: true, inFlight: false }))
     expect(view.inFlight).toBe(false)
     expect(view.protectedInFlight).toBe(false)
     expect(view.canLeaderClaim).toBe(true)
@@ -162,12 +162,12 @@ describe('requirementOwnerView (pure state helpers)', () => {
     expect(view.warning.tone).toBe('info')
     expect(view.warning.detail).toContain('ownerRunning')
     expect(view.warning.detail).toContain('不构成 in-flight')
-    expect(view.claimHint).toContain('requirement_owner')
+    expect(view.claimHint).toContain('issue_owner')
     expect(view.overrideHint).toBe('')
   })
 
   it('active non-in-flight owner is not protected: leaders/secretaries may claim, transfer or release', () => {
-    const view = requirementOwnerView(makeRequirement())
+    const view = issueOwnerView(makeIssue())
     expect(view.statusLabel).toBe('在职')
     expect(view.inFlight).toBe(false)
     expect(view.protectedInFlight).toBe(false)
@@ -175,19 +175,19 @@ describe('requirementOwnerView (pure state helpers)', () => {
     expect(view.inFlightLabel).toBe('')
     expect(view.warning.tone).toBe('info')
     expect(view.warning.title).toContain('当前没有进行中工作')
-    expect(view.warning.detail).toContain('requirement_owner')
+    expect(view.warning.detail).toContain('issue_owner')
     expect(view.warning.detail).toContain('claim')
     expect(view.warning.detail).toContain('transfer')
     expect(view.warning.detail).toContain('release')
-    expect(view.claimHint).toContain('requirement_owner')
+    expect(view.claimHint).toContain('issue_owner')
     expect(view.claimHint).toContain('transfer')
     expect(view.claimHint).toContain('release')
     expect(view.overrideHint).toBe('')
   })
 
   it('left (missing) owner is claimable and keeps in-flight work visible', () => {
-    const view = requirementOwnerView(
-      makeRequirement({
+    const view = issueOwnerView(
+      makeIssue({
         ownerAgentId: 'proud-james',
         ownerStatus: 'left',
         ownerName: undefined,
@@ -209,14 +209,14 @@ describe('requirementOwnerView (pure state helpers)', () => {
     expect(view.warning.detail).toContain('proud-james')
     expect(view.warning.detail).toContain('已离开或不再是 leader')
     expect(view.warning.detail).toContain('保留')
-    expect(view.claimHint).toContain('requirement_owner')
+    expect(view.claimHint).toContain('issue_owner')
     expect(view.claimHint).toContain('claim')
     expect(view.overrideHint).toBe('')
   })
 
-  it('archived owner is claimable; unowned requirement is claimable by leaders', () => {
-    const archived = requirementOwnerView(
-      makeRequirement({ ownerAgentId: 'old-leader', ownerStatus: 'archived', ownerName: 'Old Leader' }),
+  it('archived owner is claimable; unowned issue is claimable by leaders', () => {
+    const archived = issueOwnerView(
+      makeIssue({ ownerAgentId: 'old-leader', ownerStatus: 'archived', ownerName: 'Old Leader' }),
     )
     expect(archived.statusLabel).toBe('已归档')
     expect(archived.statusTone).toBe('muted')
@@ -224,10 +224,10 @@ describe('requirementOwnerView (pure state helpers)', () => {
     expect(archived.canLeaderClaim).toBe(true)
     expect(archived.warning.title).toContain('原负责人已归档')
     expect(archived.warning.tone).toBe('warn')
-    expect(archived.claimHint).toContain('requirement_owner')
+    expect(archived.claimHint).toContain('issue_owner')
 
-    const unowned = requirementOwnerView(
-      makeRequirement({ ownerAgentId: undefined, ownerStatus: 'none', ownerName: undefined }),
+    const unowned = issueOwnerView(
+      makeIssue({ ownerAgentId: undefined, ownerStatus: 'none', ownerName: undefined }),
     )
     expect(unowned.statusLabel).toBe('无负责人')
     expect(unowned.ownerLabel).toBe('未分配负责人')
@@ -237,11 +237,11 @@ describe('requirementOwnerView (pure state helpers)', () => {
     expect(unowned.warning.title).toBe('无负责人，可认领')
     expect(unowned.warning.tone).toBe('claim')
     expect(unowned.inFlightLabel).toBe('')
-    expect(unowned.claimHint).toContain('requirement_owner')
+    expect(unowned.claimHint).toContain('issue_owner')
 
     // left also covers an existing owner who is no longer a leader.
-    const nonLeader = requirementOwnerView(
-      makeRequirement({ ownerAgentId: 'niuma-1', ownerStatus: 'left', ownerName: 'Former Helper' }),
+    const nonLeader = issueOwnerView(
+      makeIssue({ ownerAgentId: 'niuma-1', ownerStatus: 'left', ownerName: 'Former Helper' }),
     )
     expect(nonLeader.statusLabel).toBe('已离开')
     expect(nonLeader.ownerLabel).toBe('Former Helper')
@@ -250,10 +250,10 @@ describe('requirementOwnerView (pure state helpers)', () => {
   })
 
   it('falls back to ownerAgentId / in-flight fields when older payloads omit ownerStatus/inFlight', () => {
-    const legacy = { id: 'req_legacy', ownerAgentId: 'some-leader', inFlightTaskIds: ['task_1'], inFlightTaskCount: 1 } as Requirement
-    expect(requirementOwnerStatus(legacy)).toBe('active')
-    expect(requirementOwnerInFlight(legacy)).toBe(true)
-    const view = requirementOwnerView(legacy)
+    const legacy = { id: 'iss_legacy', ownerAgentId: 'some-leader', inFlightTaskIds: ['task_1'], inFlightTaskCount: 1 } as Issue
+    expect(issueOwnerStatus(legacy)).toBe('active')
+    expect(issueOwnerInFlight(legacy)).toBe(true)
+    const view = issueOwnerView(legacy)
     expect(view.status).toBe('active')
     expect(view.protectedInFlight).toBe(true)
     expect(view.ownerLabel).toBe('some-leader')
@@ -261,43 +261,43 @@ describe('requirementOwnerView (pure state helpers)', () => {
   })
 })
 
-describe('RequirementDetail owner status, in-flight warning and guidance', () => {
+describe('IssueDetail owner status, in-flight warning and guidance', () => {
   it('shows active + in-flight state and the Boss override hint for a protected owner', () => {
     const wrapper = mountDetail(
-      makeRequirement({
+      makeIssue({
         ownerRunning: true,
         inFlight: true,
         inFlightTaskIds: ['task_1'],
         inFlightTaskCount: 1,
       }),
     )
-    const ownerBlock = wrapper.get('[data-testid="requirement-owner"]')
+    const ownerBlock = wrapper.get('[data-testid="issue-owner"]')
     expect(ownerBlock.text()).toContain('Sunny Hana')
     expect(ownerBlock.text()).toContain('负责')
-    const statusChip = wrapper.get('[data-testid="requirement-owner-status"]')
+    const statusChip = wrapper.get('[data-testid="issue-owner-status"]')
     expect(statusChip.text()).toBe('在职')
     expect(statusChip.classes()).toContain('owner-tone-ok')
-    const inFlightChip = wrapper.get('[data-testid="requirement-inflight"]')
+    const inFlightChip = wrapper.get('[data-testid="issue-inflight"]')
     expect(inFlightChip.text()).toContain('进行中工作 1')
     expect(inFlightChip.text()).toContain('负责人运行中')
     expect(inFlightChip.classes()).toContain('protected')
 
-    const warning = wrapper.get('[data-testid="requirement-owner-warning"]')
+    const warning = wrapper.get('[data-testid="issue-owner-warning"]')
     expect(warning.classes()).toContain('tone-danger')
     expect(warning.text()).toContain('其他人暂不可认领或接管')
     expect(warning.text()).toContain('in-flight')
     expect(warning.text()).toContain('除负责人本人')
     expect(warning.text()).toContain('白板写入不在该拦截范围')
-    expect(wrapper.find('[data-testid="requirement-owner-claim-hint"]').exists()).toBe(false)
-    const overrideHint = wrapper.get('[data-testid="requirement-owner-override-hint"]')
-    expect(overrideHint.text()).toContain('POST /api/v1/requirements/req_1/owner')
+    expect(wrapper.find('[data-testid="issue-owner-claim-hint"]').exists()).toBe(false)
+    const overrideHint = wrapper.get('[data-testid="issue-owner-override-hint"]')
+    expect(overrideHint.text()).toContain('POST /api/v1/issues/iss_1/owner')
     expect(overrideHint.text()).toContain('reason')
     expect(overrideHint.text()).toContain('scope')
   })
 
-  it('shows a claimable stale-owner (left) requirement with claim guidance and no override hint', () => {
+  it('shows a claimable stale-owner (left) issue with claim guidance and no override hint', () => {
     const wrapper = mountDetail(
-      makeRequirement({
+      makeIssue({
         ownerAgentId: 'proud-james',
         ownerStatus: 'left',
         ownerName: undefined,
@@ -307,71 +307,71 @@ describe('RequirementDetail owner status, in-flight warning and guidance', () =>
       }),
       [],
     )
-    const ownerBlock = wrapper.get('[data-testid="requirement-owner"]')
+    const ownerBlock = wrapper.get('[data-testid="issue-owner"]')
     expect(ownerBlock.text()).toContain('proud-james')
     expect(ownerBlock.text()).toContain('已离开')
-    const statusChip = wrapper.get('[data-testid="requirement-owner-status"]')
+    const statusChip = wrapper.get('[data-testid="issue-owner-status"]')
     expect(statusChip.text()).toBe('已离开')
     expect(statusChip.classes()).toContain('owner-tone-bad')
-    const inFlightChip = wrapper.get('[data-testid="requirement-inflight"]')
+    const inFlightChip = wrapper.get('[data-testid="issue-inflight"]')
     expect(inFlightChip.text()).toContain('进行中工作 1')
     expect(inFlightChip.classes()).not.toContain('protected')
-    const warning = wrapper.get('[data-testid="requirement-owner-warning"]')
+    const warning = wrapper.get('[data-testid="issue-owner-warning"]')
     expect(warning.classes()).toContain('tone-warn')
     expect(warning.text()).toContain('原负责人已离开，可认领')
     expect(warning.text()).toContain('proud-james')
     expect(warning.text()).toContain('已离开或不再是 leader')
-    const claimHint = wrapper.get('[data-testid="requirement-owner-claim-hint"]')
-    expect(claimHint.text()).toContain('requirement_owner')
+    const claimHint = wrapper.get('[data-testid="issue-owner-claim-hint"]')
+    expect(claimHint.text()).toContain('issue_owner')
     expect(claimHint.text()).toContain('claim')
-    expect(wrapper.find('[data-testid="requirement-owner-override-hint"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="issue-owner-override-hint"]').exists()).toBe(false)
   })
 
-  it('shows an unowned requirement as claimable with the claim hint', () => {
+  it('shows an unowned issue as claimable with the claim hint', () => {
     const wrapper = mountDetail(
-      makeRequirement({ ownerAgentId: undefined, ownerStatus: 'none', ownerName: undefined }),
+      makeIssue({ ownerAgentId: undefined, ownerStatus: 'none', ownerName: undefined }),
       [],
     )
-    expect(wrapper.get('[data-testid="requirement-owner"]').text()).toContain('未分配负责人')
-    expect(wrapper.get('[data-testid="requirement-owner-status"]').text()).toBe('无负责人')
-    expect(wrapper.find('[data-testid="requirement-inflight"]').exists()).toBe(false)
-    const warning = wrapper.get('[data-testid="requirement-owner-warning"]')
+    expect(wrapper.get('[data-testid="issue-owner"]').text()).toContain('未分配负责人')
+    expect(wrapper.get('[data-testid="issue-owner-status"]').text()).toBe('无负责人')
+    expect(wrapper.find('[data-testid="issue-inflight"]').exists()).toBe(false)
+    const warning = wrapper.get('[data-testid="issue-owner-warning"]')
     expect(warning.classes()).toContain('tone-claim')
     expect(warning.text()).toContain('无负责人，可认领')
-    expect(wrapper.find('[data-testid="requirement-owner-claim-hint"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="requirement-owner-override-hint"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="issue-owner-claim-hint"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="issue-owner-override-hint"]').exists()).toBe(false)
   })
 
   it('shows an archived owner as claimable and an active non-in-flight owner as changeable', () => {
     const archived = mountDetail(
-      makeRequirement({ ownerAgentId: 'old-leader', ownerStatus: 'archived', ownerName: 'Old Leader' }),
+      makeIssue({ ownerAgentId: 'old-leader', ownerStatus: 'archived', ownerName: 'Old Leader' }),
       [],
     )
-    expect(archived.get('[data-testid="requirement-owner"]').text()).toContain('Old Leader')
-    expect(archived.get('[data-testid="requirement-owner-status"]').text()).toBe('已归档')
-    expect(archived.get('[data-testid="requirement-owner-status"]').classes()).toContain('owner-tone-muted')
-    expect(archived.get('[data-testid="requirement-owner-warning"]').text()).toContain('原负责人已归档，可认领')
-    expect(archived.find('[data-testid="requirement-owner-claim-hint"]').exists()).toBe(true)
+    expect(archived.get('[data-testid="issue-owner"]').text()).toContain('Old Leader')
+    expect(archived.get('[data-testid="issue-owner-status"]').text()).toBe('已归档')
+    expect(archived.get('[data-testid="issue-owner-status"]').classes()).toContain('owner-tone-muted')
+    expect(archived.get('[data-testid="issue-owner-warning"]').text()).toContain('原负责人已归档，可认领')
+    expect(archived.find('[data-testid="issue-owner-claim-hint"]').exists()).toBe(true)
 
-    const idle = mountDetail(makeRequirement())
-    expect(idle.get('[data-testid="requirement-owner-status"]').text()).toBe('在职')
-    expect(idle.find('[data-testid="requirement-inflight"]').exists()).toBe(false)
-    const warning = idle.get('[data-testid="requirement-owner-warning"]')
+    const idle = mountDetail(makeIssue())
+    expect(idle.get('[data-testid="issue-owner-status"]').text()).toBe('在职')
+    expect(idle.find('[data-testid="issue-inflight"]').exists()).toBe(false)
+    const warning = idle.get('[data-testid="issue-owner-warning"]')
     expect(warning.classes()).toContain('tone-info')
     expect(warning.text()).toContain('当前没有进行中工作')
-    expect(warning.text()).toContain('requirement_owner')
-    expect(idle.find('[data-testid="requirement-owner-claim-hint"]').exists()).toBe(true)
-    expect(idle.find('[data-testid="requirement-owner-override-hint"]').exists()).toBe(false)
+    expect(warning.text()).toContain('issue_owner')
+    expect(idle.find('[data-testid="issue-owner-claim-hint"]').exists()).toBe(true)
+    expect(idle.find('[data-testid="issue-owner-override-hint"]').exists()).toBe(false)
   })
 
   it('does not show the protected chip or warning for an active owner who is only running', () => {
-    const wrapper = mountDetail(makeRequirement({ ownerRunning: true, inFlight: false }))
-    expect(wrapper.find('[data-testid="requirement-inflight"]').exists()).toBe(false)
-    const warning = wrapper.get('[data-testid="requirement-owner-warning"]')
+    const wrapper = mountDetail(makeIssue({ ownerRunning: true, inFlight: false }))
+    expect(wrapper.find('[data-testid="issue-inflight"]').exists()).toBe(false)
+    const warning = wrapper.get('[data-testid="issue-owner-warning"]')
     expect(warning.classes()).toContain('tone-info')
     expect(warning.text()).toContain('ownerRunning')
     expect(warning.text()).toContain('不构成 in-flight')
-    expect(wrapper.find('[data-testid="requirement-owner-claim-hint"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="requirement-owner-override-hint"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="issue-owner-claim-hint"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="issue-owner-override-hint"]').exists()).toBe(false)
   })
 })

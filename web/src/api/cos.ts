@@ -3,26 +3,26 @@ import { asRecord, listOf, omitEmpty, pick, pickNumber, pickString } from './nor
 import { normalizeAgent, normalizeEffectiveConfig } from './agents'
 import type {
   Agent,
-  CreateSecretaryInput,
-  CreateSecretaryResult,
-  SecretaryInfo,
+  CreateCoSInput,
+  CreateCoSResult,
+  CoSInfo,
 } from './types'
 
 /**
- * M7 Secretary API (backend plan §3).
- * - GET  /api/v1/secretary            → 404 SECRETARY_NOT_CREATED when absent
- * - POST /api/v1/secretary            → one-time creation; 409 SECRETARY_EXISTS
+ * M7 CoS API (backend plan §3).
+ * - GET  /api/v1/cos            → 404 COS_NOT_CREATED when absent
+ * - POST /api/v1/cos            → one-time creation; 409 COS_EXISTS
  * Config save / restart / reset-session reuse `api/agents.ts`.
  */
 
-export function isSecretaryNotFound(error: unknown): boolean {
+export function isCoSNotFound(error: unknown): boolean {
   return (
     error instanceof ApiError &&
-    (error.code === 'SECRETARY_NOT_CREATED' || (error.status === 404 && error.code === 'NOT_FOUND'))
+    (error.code === 'COS_NOT_CREATED' || (error.status === 404 && error.code === 'NOT_FOUND'))
   )
 }
 
-function normalizeSecretarySkills(raw: unknown, fallback: string[]): string[] {
+function normalizeCoSSkills(raw: unknown, fallback: string[]): string[] {
   const items = listOf(raw)
     .map((item) => {
       if (typeof item === 'string') return item.trim()
@@ -33,7 +33,7 @@ function normalizeSecretarySkills(raw: unknown, fallback: string[]): string[] {
   return items.length ? items : fallback
 }
 
-function normalizeCurrentRoom(raw: unknown): SecretaryInfo['currentRoom'] {
+function normalizeCurrentRoom(raw: unknown): CoSInfo['currentRoom'] {
   const record = asRecord(raw)
   const id = pickString(record, 'id', 'roomId', 'room_id')
   if (!id) return undefined
@@ -44,7 +44,7 @@ function normalizeCurrentRoom(raw: unknown): SecretaryInfo['currentRoom'] {
   }
 }
 
-export function normalizeSecretaryInfo(payload: unknown): SecretaryInfo {
+export function normalizeCoSInfo(payload: unknown): CoSInfo {
   const record = asRecord(payload)
   const agent = normalizeAgent(pick(record, 'agent') ?? payload)
   const config = asRecord(pick(record, 'config'))
@@ -64,7 +64,7 @@ export function normalizeSecretaryInfo(payload: unknown): SecretaryInfo {
     effectiveConfig?.prompt ??
     pickString(config, 'prompt', 'systemPrompt', 'system_prompt') ??
     ''
-  const skills = normalizeSecretarySkills(
+  const skills = normalizeCoSSkills(
     pick(record, 'skills'),
     effectiveConfig?.skills ?? [],
   )
@@ -81,18 +81,18 @@ export function normalizeSecretaryInfo(payload: unknown): SecretaryInfo {
   }
 }
 
-/** Returns null when the instance has no secretary yet (404 SECRETARY_NOT_CREATED). */
-export async function getSecretary(): Promise<SecretaryInfo | null> {
+/** Returns null when the instance has no cos yet (404 COS_NOT_CREATED). */
+export async function getCoS(): Promise<CoSInfo | null> {
   try {
-    const data = await api.get<unknown>('/secretary')
-    return normalizeSecretaryInfo(data)
+    const data = await api.get<unknown>('/cos')
+    return normalizeCoSInfo(data)
   } catch (error) {
-    if (isSecretaryNotFound(error)) return null
+    if (isCoSNotFound(error)) return null
     throw error
   }
 }
 
-export async function createSecretary(input: CreateSecretaryInput): Promise<CreateSecretaryResult> {
+export async function createCoS(input: CreateCoSInput): Promise<CreateCoSResult> {
   const body = omitEmpty({
     runtime: input.runtime,
     model: input.model,
@@ -103,7 +103,7 @@ export async function createSecretary(input: CreateSecretaryInput): Promise<Crea
     skills: input.skills,
     nodeId: input.nodeId,
   })
-  const data = asRecord(await api.post<unknown>('/secretary', { body, timeoutMs: 45_000 }))
+  const data = asRecord(await api.post<unknown>('/cos', { body, timeoutMs: 45_000 }))
   const agent = normalizeAgent(pick(data, 'agent') ?? data) as Agent
   return {
     agent,

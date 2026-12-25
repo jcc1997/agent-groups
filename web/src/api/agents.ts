@@ -440,7 +440,7 @@ export async function stopAgent(id: string): Promise<Agent | undefined> {
   return extractAgent(await api.post<unknown>(`/agents/${encodeURIComponent(id)}/stop`, { timeoutMs: 60_000 }))
 }
 
-/** POST /agents/{id}/restart (M7): stop→start; generic for secretary + leaders. */
+/** POST /agents/{id}/restart (M7): stop→start; generic for cos + leaders. */
 export async function restartAgent(id: string): Promise<Agent | undefined> {
   const data = asRecord(await api.post<unknown>(`/agents/${encodeURIComponent(id)}/restart`, { timeoutMs: 60_000 }))
   return extractAgent(data) ?? extractAgent(pick(data, 'agent') ?? data)
@@ -452,7 +452,7 @@ export async function resetAgentSession(id: string): Promise<Agent | undefined> 
   return extractAgent(data)
 }
 
-/** DELETE /agents/{id} (M7): soft-archive; secretary → 403 SECRETARY_UNDELETABLE. */
+/** DELETE /agents/{id} (M7): soft-archive; cos → 403 COS_UNDELETABLE. */
 export async function deleteAgent(id: string): Promise<void> {
   await api.delete<unknown>(`/agents/${encodeURIComponent(id)}`, { timeoutMs: 30_000 })
 }

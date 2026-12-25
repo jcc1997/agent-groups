@@ -7,7 +7,7 @@ import Button from './ui/Button.vue'
 const props = defineProps<{
   card: MessageCard
   leaders?: Leader[]
-  secretaryName?: string
+  cosName?: string
   readonly?: boolean
   /** Decision/confirm request in flight — disables the card actions. */
   deciding?: boolean
@@ -141,7 +141,7 @@ function stopTitleLinkPropagation(event: Event): void {
         @pointerdown="stopTitleLinkPropagation"
       ></div>
       <div v-if="props.card.agenda" class="msg-card-row"><span>议程</span><span>{{ props.card.agenda }}</span></div>
-      <div class="msg-card-row"><span>参会人</span><span>{{ participantNames }} + {{ props.secretaryName || 'Secretary' }}</span></div>
+      <div class="msg-card-row"><span>参会人</span><span>{{ participantNames }} + {{ props.cosName || 'CoS' }}</span></div>
       <div class="msg-card-row"><span>确认后</span><span>全员入会并跳转</span></div>
       <div v-if="!props.readonly && props.card.status === 'pending'" class="msg-card-actions" @click.stop>
         <Button

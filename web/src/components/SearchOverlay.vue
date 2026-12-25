@@ -3,14 +3,14 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { getKnowledgeTree } from '../api/knowledge'
 import { routePath } from '../router'
 import { displayStatus, statusLabel } from '../lib/agent'
-import { requirementStatusLabel } from '../lib/status'
+import { issueStatusLabel } from '../lib/status'
 import { useAgentsStore } from '../stores/agents'
 import { useProjectsStore } from '../stores/projects'
 import Icon from './Icon.vue'
 
 /**
- * Global Cmd+K search — leader / project / requirement / knowledge file names.
- * Does NOT include the Secretary (spec §2) and never changes site.
+ * Global Cmd+K search — leader / project / issue / knowledge file names.
+ * Does NOT include the CoS (spec §2) and never changes site.
  * Knowledge full-text search is P2 (no global endpoint yet); file names come
  * from the existing per-project tree endpoint and are cached per open.
  */
@@ -21,7 +21,7 @@ const props = defineProps<{
 }>()
 
 interface SearchEntry {
-  type: 'leader' | 'project' | 'requirement' | 'knowledge'
+  type: 'leader' | 'project' | 'issue' | 'knowledge'
   title: string
   meta: string
   path: string
@@ -75,7 +75,7 @@ async function hydrate(): Promise<void> {
 
 const leaders = computed(() =>
   agents.agents
-    .filter((agent) => agent.role !== 'niuma' && agent.role !== 'secretary')
+    .filter((agent) => agent.role !== 'niuma' && agent.role !== 'cos')
     .map((agent) => ({ agent, name: agent.name })),
 )
 
@@ -97,23 +97,23 @@ const entries = computed<SearchEntry[]>(() => {
     .map((project) => ({
       type: 'project',
       title: project.name,
-      meta: `${projectsStore.details[project.id]?.requirements?.length ?? 0} 个需求`,
+      meta: `${projectsStore.details[project.id]?.issues?.length ?? 0} 个 issue`,
       path: routePath({ name: 'project', projectId: project.id }),
       key: `project:${project.id}`,
     }))
-  const requirementEntries: SearchEntry[] = projectsStore.projects.flatMap((project) =>
-    (projectsStore.details[project.id]?.requirements ?? [])
-      .filter((requirement) => match(requirement.title, requirement.goal))
-      .map((requirement) => ({
-        type: 'requirement' as const,
-        title: requirement.title,
-        meta: `${project.name} · ${requirementStatusLabel(requirement.status)}`,
+  const issueEntries: SearchEntry[] = projectsStore.projects.flatMap((project) =>
+    (projectsStore.details[project.id]?.issues ?? [])
+      .filter((issue) => match(issue.title, issue.goal))
+      .map((issue) => ({
+        type: 'issue' as const,
+        title: issue.title,
+        meta: `${project.name} · ${issueStatusLabel(issue.status)}`,
         path: routePath({
-          name: 'project-requirement',
+          name: 'project-issue',
           projectId: project.id,
-          requirementId: requirement.id,
+          issueId: issue.id,
         }),
-        key: `requirement:${requirement.id}`,
+        key: `issue:${issue.id}`,
       })),
   )
   const knowledgeEntries: SearchEntry[] = knowledge.value
@@ -129,13 +129,13 @@ const entries = computed<SearchEntry[]>(() => {
       }),
       key: `knowledge:${file.projectId}:${file.path}`,
     }))
-  return [...leaderEntries, ...projectEntries, ...requirementEntries, ...knowledgeEntries]
+  return [...leaderEntries, ...projectEntries, ...issueEntries, ...knowledgeEntries]
 })
 
 const groups = computed(() => [
   { type: 'leader', label: 'Leader', items: entries.value.filter((entry) => entry.type === 'leader') },
   { type: 'project', label: '项目', items: entries.value.filter((entry) => entry.type === 'project') },
-  { type: 'requirement', label: '需求', items: entries.value.filter((entry) => entry.type === 'requirement') },
+  { type: 'issue', label: 'issue', items: entries.value.filter((entry) => entry.type === 'issue') },
   { type: 'knowledge', label: '知识库', items: entries.value.filter((entry) => entry.type === 'knowledge') },
 ])
 
@@ -170,7 +170,7 @@ function onKeydown(event: KeyboardEvent): void {
           v-model="query"
           class="search-input"
           data-testid="search-input"
-          placeholder="搜索 leader、项目、需求、知识库"
+          placeholder="搜索 leader、项目、issue、知识库"
           aria-label="全局搜索"
           autocomplete="off"
           spellcheck="false"

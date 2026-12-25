@@ -17,7 +17,7 @@ import PersonaTemplateEditorDialog from './PersonaTemplateEditorDialog.vue'
  * M9 Settings → 05 提示词.
  *  - Fixed L0/L1 layers (platform intro / collaboration workflow / hard rules)
  *    are read-only and always injected; no editable global role prompts remain.
- *  - Default Secretary / Niuma personas are read-only fallbacks from /meta.
+ *  - Default CoS / Niuma personas are read-only fallbacks from /meta.
  *  - Leader persona template library: builtin read-only, custom create/edit/delete.
  */
 const props = defineProps<{ onNavigate: (path: string) => void }>()
@@ -127,7 +127,7 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- 默认 Secretary / Niuma 人格（只读） -->
+    <!-- 默认 CoS / Niuma 人格（只读） -->
     <div class="prompts-block" data-testid="prompt-default-personas">
       <div class="prompts-block-head">
         <div>
@@ -136,14 +136,14 @@ onMounted(() => {
         </div>
       </div>
       <p class="prompt-note">
-        Secretary / Niuma 没有模板库：这里是平台默认人格，个人人格在各自配置中单独编辑。
+        CoS / Niuma 没有模板库：这里是平台默认人格，个人人格在各自配置中单独编辑。
       </p>
-      <div class="prompt-layer" data-testid="prompt-default-secretary">
-        <div class="prompt-layer-head"><span>默认 Secretary 人格</span><Tag>兜底默认</Tag></div>
-        <p>{{ fixed?.defaultSecretaryPersona || '—' }}</p>
+      <div class="prompt-layer" data-testid="prompt-default-cos">
+        <div class="prompt-layer-head"><span>默认 CoS 人格</span><Tag>兜底默认</Tag></div>
+        <p>{{ fixed?.defaultCoSPersona || '—' }}</p>
         <p class="prompt-link-row">
-          <button type="button" class="prompt-link" data-testid="prompt-open-secretary" @click="props.onNavigate('/settings/secretary')">
-            去 Settings → Secretary 编辑当前 Secretary 人格 →
+          <button type="button" class="prompt-link" data-testid="prompt-open-cos" @click="props.onNavigate('/settings/cos')">
+            去 Settings → CoS 编辑当前 CoS 人格 →
           </button>
         </p>
       </div>

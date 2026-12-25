@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { errorMessage } from '../../api/client'
-import { getRequirement } from '../../api/projects'
+import { getIssue } from '../../api/projects'
 import { resolveChatImageSrc, type ChatImage } from '../../lib/chatImages'
 import {
   boardReferenceTarget,
@@ -23,7 +23,7 @@ import MessageImages from './MessageImages.vue'
  * One quoted-reference card from `message.data.ref` (board / knowledge / file).
  *
  * The card only holds the target identity. Opening it reuses the target's
- * existing permission-checked surface: the requirement whiteboard page, the
+ * existing permission-checked surface: the issue whiteboard page, the
  * project knowledge reader, or the authenticated image download.
  */
 const props = defineProps<{
@@ -46,12 +46,12 @@ const fileImages = computed<ChatImage[]>(() =>
     : [],
 )
 
-/** Project id of a requirement from already loaded details (no extra request). */
-function knownProjectOf(requirementId: string): string | undefined {
+/** Project id of an issue from already loaded details (no extra request). */
+function knownProjectOf(issueId: string): string | undefined {
   for (const detail of Object.values(projects.details)) {
-    if (detail.requirements.some((item) => item.id === requirementId)) return detail.project.id
+    if (detail.issues.some((item) => item.id === issueId)) return detail.project.id
   }
-  return projects.requirementDetails[requirementId]?.requirement.projectId || undefined
+  return projects.issueDetails[issueId]?.issue.projectId || undefined
 }
 
 async function openFile(id: string): Promise<void> {
@@ -87,17 +87,17 @@ async function open(): Promise<void> {
     void router?.push(path)
     return
   }
-  let projectId = knownProjectOf(reference.requirementId)
+  let projectId = knownProjectOf(reference.issueId)
   if (!projectId) {
     try {
-      projectId = (await getRequirement(reference.requirementId)).requirement.projectId
+      projectId = (await getIssue(reference.issueId)).issue.projectId
     } catch (cause) {
       ui.toast(`打开白板失败：${errorMessage(cause)}`, 'error')
       return
     }
   }
   if (!projectId) {
-    ui.toast('没有找到这个需求所属的项目', 'error')
+    ui.toast('没有找到这个 issue 所属的项目', 'error')
     return
   }
   const target = boardReferenceTarget(reference, projectId)

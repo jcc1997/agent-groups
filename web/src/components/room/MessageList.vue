@@ -29,7 +29,7 @@ defineProps<{
       v-for="message in messages"
       :key="message.id"
       :name="message.name"
-      :seed="message.seed ?? (message.from === 'secretary' ? 'secretary' : message.name)"
+      :seed="message.seed ?? (message.from === 'cos' ? 'cos' : message.name)"
       :text="message.text"
       :html="message.html"
       :images="message.images"
@@ -37,8 +37,8 @@ defineProps<{
       :on-ref-quote="onRefQuote"
       :replies="message.replies"
       :at="message.at"
-      :role="message.from === 'boss' || message.name === '你' ? 'Boss' : message.from === 'secretary' ? 'Secretary' : ''"
-      :tone="message.from === 'boss' || message.name === '你' ? 'boss' : message.from === 'secretary' ? 'secretary' : 'leader'"
+      :role="message.from === 'boss' || message.name === '你' ? 'Boss' : message.from === 'cos' ? 'CoS' : ''"
+      :tone="message.from === 'boss' || message.name === '你' ? 'boss' : message.from === 'cos' ? 'cos' : 'leader'"
     />
   </div>
 </template>

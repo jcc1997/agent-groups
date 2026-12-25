@@ -13,12 +13,12 @@ import WorkingIndicator from './WorkingIndicator.vue'
 
 /**
  * Mobile (≤720) meeting workspace: the route picks the panel — `board` shows
- * the read-only requirement board, `chat` shows the discussion timeline; the
+ * the read-only issue board, `chat` shows the discussion timeline; the
  * composer stays docked at the bottom unless the meeting is closed.
  */
 const props = defineProps<{
   view: BoardViewKind
-  requirementId?: string
+  issueId?: string
   boardTitle?: string
   roomId?: string
   messages: ChatMessage[]
@@ -55,7 +55,7 @@ defineExpose({
     <BoardContent
       v-if="props.view === 'board'"
       test-id="meeting-board"
-      :requirement-id="props.requirementId"
+      :issue-id="props.issueId"
       :title="props.boardTitle"
       :readonly="props.readonly"
       :on-loaded="props.onBoardLoaded"

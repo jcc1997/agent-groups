@@ -74,8 +74,8 @@ function leaderNameFromRoomTitle(title: string | undefined): string {
 /**
  * Resolve which leader owns a `/sites` room.
  *
- * Boss and secretary share a site with the boss's actual room, so their rows
- * (agentId `boss` / `secretary`) can sit in a leader room. Resolving by the
+ * Boss and cos share a site with the boss's actual room, so their rows
+ * (agentId `boss` / `cos`) can sit in a leader room. Resolving by the
  * row's own agentId therefore fails for them: map the room itself (leader
  * room id from the agents list, then the `${leaderName} 直聊` room title).
  */
@@ -88,10 +88,10 @@ function leaderForRoom(
   const title = site.room?.title?.trim() ?? ''
   const own = leaders.find((item) => item.id === site.agentId)
   // Leader rows (own leader room / acceptance room): the row's agent is the
-  // leader. Never use this for a boss/secretary row or an office room.
+  // leader. Never use this for a boss/cos row or an office room.
   if (own && (site.role === 'leader' || own.role === 'leader') && kind !== 'office') return own
   const candidates = leaders.filter(
-    (item) => item.role !== 'niuma' && item.role !== 'secretary' && item.name?.trim(),
+    (item) => item.role !== 'niuma' && item.role !== 'cos' && item.name?.trim(),
   )
   // 1) Server-side room linkage: a leader's roomId/directRoomId is its leader room.
   if (roomId) {
@@ -115,9 +115,9 @@ function leaderForRoom(
  * Label for one real `GET /sites` row (room id + kind + optional title).
  *
  * `site.room.kind` is authoritative. `role === 'boss'` must NOT force
- * "boss room": boss and secretary follow the boss's current room (leader /
+ * "boss room": boss and cos follow the boss's current room (leader /
  * meeting / acceptance / boss). The room title and the real leader list are
- * the fallbacks for rows that are not themselves a leader (boss/secretary).
+ * the fallbacks for rows that are not themselves a leader (boss/cos).
  */
 export function siteLabelForSite(
   site: Pick<AgentSite, 'agentId' | 'role' | 'room'>,
@@ -164,7 +164,7 @@ export function siteLabelForSite(
 
   if (kind === 'acceptance') {
     // A leader's own acceptance room is labelled by the leader name; boss and
-    // secretary rows fall back to the requirement title (`验收：<title>`).
+    // cos rows fall back to the issue title (`验收：<title>`).
     const leader =
       site.role === 'leader' ? leaders.find((item) => item.id === site.agentId) : undefined
     const cleanTitle = title.replace(/^验收\s*[：:]\s*/u, '').trim()
@@ -182,8 +182,8 @@ export function buildSiteEntries(opts: {
   leaders: Leader[]
   meetings: Meeting[]
   niuma: { id: string; name: string; leaderId: string; role: string; status?: string }[]
-  secretaryName?: string
-  secretaryOnline?: boolean
+  cosName?: string
+  cosOnline?: boolean
 }): SiteEntry[] {
   const { bossSite, leaderSites, leaders, meetings, niuma } = opts
   const entries: SiteEntry[] = [
@@ -192,8 +192,8 @@ export function buildSiteEntries(opts: {
       site: siteLabel(bossSite, leaders, meetings), online: true, seed: '你',
     },
     {
-      id: 'secretary', name: opts.secretaryName ?? 'Secretary', role: 'secretary', roleLabel: 'Secretary',
-      site: siteLabel(bossSite, leaders, meetings), online: opts.secretaryOnline ?? true, seed: 'secretary',
+      id: 'cos', name: opts.cosName ?? 'CoS', role: 'cos', roleLabel: 'CoS',
+      site: siteLabel(bossSite, leaders, meetings), online: opts.cosOnline ?? true, seed: 'cos',
     },
   ]
   for (const leader of leaders) {
@@ -223,7 +223,7 @@ export function buildSiteEntries(opts: {
 
 /**
  * Build panel entries from the real `GET /sites` payload.
- * Order: boss → secretary → leaders → niuma (SitePanel filters out boss/niuma).
+ * Order: boss → cos → leaders → niuma (SitePanel filters out boss/niuma).
  * `site` is the human label, never the opaque room id.
  */
 export function buildSiteEntriesFromApi(
@@ -231,14 +231,14 @@ export function buildSiteEntriesFromApi(
   opts: {
     leaders?: LeaderLike[]
     meetings?: MeetingLike[]
-    secretaryName?: string
-    secretaryStatus?: string
+    cosName?: string
+    cosStatus?: string
     onlineFor?: (agentId: string) => boolean | undefined
   } = {},
 ): SiteEntry[] {
   const leaders = opts.leaders ?? []
   const meetings = opts.meetings ?? []
-  const roleOrder: Record<string, number> = { boss: 0, secretary: 1, leader: 2, niuma: 3 }
+  const roleOrder: Record<string, number> = { boss: 0, cos: 1, leader: 2, niuma: 3 }
   const sorted = [...sites].sort((a, b) => {
     const ra = roleOrder[(a.role ?? '').toLowerCase()] ?? 9
     const rb = roleOrder[(b.role ?? '').toLowerCase()] ?? 9
@@ -247,18 +247,18 @@ export function buildSiteEntriesFromApi(
   const entries: SiteEntry[] = []
   for (const site of sorted) {
     const role = (site.role ?? '').toLowerCase()
-    if (role !== 'boss' && role !== 'secretary' && role !== 'leader' && role !== 'niuma') continue
+    if (role !== 'boss' && role !== 'cos' && role !== 'leader' && role !== 'niuma') continue
     const name =
       role === 'boss'
         ? '你'
-        : role === 'secretary'
-          ? (opts.secretaryName || site.displayName || 'Secretary')
+        : role === 'cos'
+          ? (opts.cosName || site.displayName || 'CoS')
           : (site.displayName || site.agentId)
     const roleLabel =
       role === 'boss'
         ? 'Boss'
-        : role === 'secretary'
-          ? 'Secretary'
+        : role === 'cos'
+          ? 'CoS'
           : role === 'leader'
             ? 'Leader'
             : 'Niuma'
@@ -270,8 +270,8 @@ export function buildSiteEntriesFromApi(
       site: siteLabelForSite(site, leaders, meetings),
       online:
         opts.onlineFor?.(site.agentId) ??
-        (role === 'secretary' && opts.secretaryStatus ? opts.secretaryStatus !== 'stopped' && opts.secretaryStatus !== 'stalled' : true),
-      seed: role === 'secretary' ? 'secretary' : site.agentId,
+        (role === 'cos' && opts.cosStatus ? opts.cosStatus !== 'stopped' && opts.cosStatus !== 'stalled' : true),
+      seed: role === 'cos' ? 'cos' : site.agentId,
       currentRoomId: site.currentRoomId,
     })
   }

@@ -15,7 +15,7 @@ import { routePath } from '../router'
 import { useAgentsStore } from '../stores/agents'
 import { useEventsStore } from '../stores/events'
 import { useMetaStore } from '../stores/meta'
-import { useSecretaryStore } from '../stores/secretary'
+import { useCoSStore } from '../stores/cos'
 import { useSessionStore } from '../stores/session'
 import { useSettingsStore } from '../stores/settings'
 import { useSitesStore } from '../stores/sites'
@@ -26,7 +26,7 @@ import AgentsSection from './settings/AgentsSection.vue'
 import NodesSection from './settings/NodesSection.vue'
 import NotificationsSection from './settings/NotificationsSection.vue'
 import PromptTemplatesSection from './settings/PromptTemplatesSection.vue'
-import SecretarySection from './settings/SecretarySection.vue'
+import CoSSection from './settings/CoSSection.vue'
 import SkillsRepoSection from './settings/SkillsRepoSection.vue'
 import Button from './ui/Button.vue'
 import ErrorBanner from './ui/ErrorBanner.vue'
@@ -39,7 +39,7 @@ import Switch from './ui/Switch.vue'
 
 /**
  * Settings (/settings/:section?) — prototype directory + sections, with every
- * real settings capability kept: token rotate, runtime detection, Secretary,
+ * real settings capability kept: token rotate, runtime detection, CoS,
  * agents overview, execution nodes, prompts (fixed layers + Leader persona
  * templates), skills repository, theme, browser notifications, data/log/autogit
  * and about.
@@ -53,7 +53,7 @@ const session = useSessionStore()
 const events = useEventsStore()
 const ui = useUiStore()
 const sites = useSitesStore()
-const secretary = useSecretaryStore()
+const cos = useCoSStore()
 
 const sections = SETTINGS_SECTIONS
 const activeId = ref<SettingsSectionId>(
@@ -167,7 +167,7 @@ async function loadPage(): Promise<void> {
     meta.load(),
     agents.load(),
     sites.load(),
-    secretary.load(true),
+    cos.load(true),
     settings.load(),
     refreshAutoGit(),
   ])
@@ -430,11 +430,11 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
-        <!-- 02 Secretary -->
-        <section id="set-secretary" class="set-section" data-testid="settings-section-secretary">
-          <SectionHeader num="02" title="Secretary" />
+        <!-- 02 CoS -->
+        <section id="set-cos" class="set-section" data-testid="settings-section-cos">
+          <SectionHeader num="02" title="CoS" />
           <div class="set-body">
-            <SecretarySection :on-navigate="props.onNavigate" />
+            <CoSSection :on-navigate="props.onNavigate" />
           </div>
         </section>
 

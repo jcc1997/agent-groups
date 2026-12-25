@@ -16,7 +16,7 @@ import { useAgentsStore } from '../stores/agents'
 import { useMeetingsStore } from '../stores/meetings'
 import { useProjectsStore } from '../stores/projects'
 import { useRoomsStore } from '../stores/rooms'
-import { useSecretaryStore } from '../stores/secretary'
+import { useCoSStore } from '../stores/cos'
 import type { Meeting, PageProps } from '../types'
 import Icon from './Icon.vue'
 import Avatar from './ui/Avatar.vue'
@@ -29,7 +29,7 @@ import UnreadPill from './ui/UnreadPill.vue'
  * Global meetings list (`/meetings`): 待你确认 → 进行中 → 已结束.
  *
  * Real data only: `meetings` store (`GET /api/v1/meetings`, kept live by SSE
- * `meeting.created` / `meeting.updated`), agents/projects/secretary stores for
+ * `meeting.created` / `meeting.updated`), agents/projects/cos stores for
  * names, rooms store for the latest discussion excerpt of open meetings.
  * Status is carried by the section heading (no per-tile status tag, no page
  * subtitle, no helper copy, no create button).
@@ -39,14 +39,14 @@ const meetings = useMeetingsStore()
 const agents = useAgentsStore()
 const projects = useProjectsStore()
 const rooms = useRoomsStore()
-const secretary = useSecretaryStore()
+const cos = useCoSStore()
 
-const secretaryName = computed(() => secretary.name || 'Secretary')
+const cosName = computed(() => cos.name || 'CoS')
 
 const viewCtx = computed<MeetingViewContext>(() => ({
   agentName: (id: string) => agents.byId.get(id)?.name,
-  secretaryId: secretary.agent?.id,
-  secretaryName: secretary.name || undefined,
+  cosId: cos.agent?.id,
+  cosName: cos.name || undefined,
 }))
 
 const pending = computed<Meeting[]>(() => toViewMeetings(meetings.pending, viewCtx.value))
@@ -118,14 +118,14 @@ function projectName(id?: string): string {
 
 function memberLabel(meeting: Meeting): string {
   const names = meetingParticipantNames(meeting)
-  if (!names.length) return secretaryName.value
-  return `${names.join('、')} + ${secretaryName.value}`
+  if (!names.length) return cosName.value
+  return `${names.join('、')} + ${cosName.value}`
 }
 
 function pendingInvitees(meeting: Meeting): string {
   const names = meetingParticipantNames(meeting)
-  if (!names.length) return secretaryName.value
-  return `${names.join('、')} + ${secretaryName.value}`
+  if (!names.length) return cosName.value
+  return `${names.join('、')} + ${cosName.value}`
 }
 
 function initiatorLabel(meeting: Meeting): string {
@@ -138,7 +138,7 @@ function initiatorLabel(meeting: Meeting): string {
 /* -------------------------------------------------------------------------- */
 
 function goConfirm(meeting: Meeting): void {
-  props.onNavigate(meetingLeaderRoomPath(meeting, secretary.agent?.id) || '/leaders')
+  props.onNavigate(meetingLeaderRoomPath(meeting, cos.agent?.id) || '/leaders')
 }
 
 function openMeeting(meeting: Meeting): void {
@@ -202,7 +202,7 @@ onMounted(() => {
   void meetings.load()
   void agents.load()
   void projects.loadProjects()
-  void secretary.load()
+  void cos.load()
   void rooms.loadAllRooms()
   ensureOpenPreviews()
   restoreScroll()
@@ -293,7 +293,7 @@ onMounted(() => {
                 <span v-for="id in meeting.participantIds" :key="id" class="meeting-avatar">
                   <Avatar :name="meetingPersonName(meeting, id)" :seed="id" size="sm" />
                 </span>
-                <span class="meeting-avatar"><Avatar :name="secretaryName" seed="secretary" size="sm" /></span>
+                <span class="meeting-avatar"><Avatar :name="cosName" seed="cos" size="sm" /></span>
                 <span class="meeting-people-names">{{ memberLabel(meeting) }}</span>
               </span>
               <span v-if="projectName(meeting.projectId)" class="meeting-project mono">{{ projectName(meeting.projectId) }}</span>
@@ -324,7 +324,7 @@ onMounted(() => {
                 <span v-for="id in meeting.participantIds" :key="id" class="meeting-avatar">
                   <Avatar :name="meetingPersonName(meeting, id)" :seed="id" size="sm" />
                 </span>
-                <span class="meeting-avatar"><Avatar :name="secretaryName" seed="secretary" size="sm" /></span>
+                <span class="meeting-avatar"><Avatar :name="cosName" seed="cos" size="sm" /></span>
                 <span class="meeting-people-names">{{ memberLabel(meeting) }}</span>
               </span>
               <span class="meeting-project mono">只读</span>
