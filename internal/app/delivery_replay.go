@@ -495,7 +495,8 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 	defer a.clearInflight(row.AgentID)
 
 	interrupt := a.deliveryRowIsInterrupt(ctx, agent, row, msgs)
-	applied, lastErr := a.sendWithRetryMode(ctx, row.AgentID, text, row.ID, row.Seq, interrupt)
+	requestedSteer := strings.EqualFold(strings.TrimSpace(row.RequestedMode), string(runtime.ModeSteer))
+	applied, lastErr := a.sendWithRetryInterrupt(ctx, row.AgentID, text, row.ID, row.Seq, interrupt, requestedSteer)
 	if lastErr != nil {
 		if errors.Is(lastErr, errDeliveryCancelled) {
 			return replayFailed

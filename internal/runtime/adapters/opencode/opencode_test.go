@@ -480,6 +480,9 @@ func TestQueueAndSteer(t *testing.T) {
 	if res4.Degraded == nil || !*res4.Degraded {
 		t.Fatalf("idle steer must be flagged degraded=true")
 	}
+	if res4.DegradeReason != "agent-idle" {
+		t.Fatalf("idle steer degradeReason = %q, want agent-idle", res4.DegradeReason)
+	}
 	waitTurnEnd(t, h, "r4", "end_turn")
 	h.Send(t, adapterproto.Inbound{Type: "stop"})
 	if err := h.WaitExit(t, 10*time.Second); err != nil {

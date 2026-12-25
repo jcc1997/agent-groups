@@ -1062,7 +1062,11 @@ func (a *Adapter) handleSend(in adapterproto.Inbound) {
 			return
 		}
 		a.queue = append(a.queue, queuedSend{cmd: in, appliedAs: applied, degraded: degraded})
-		a.emit.SendResult(in.RequestID, true, applied, degraded, "", "")
+		if degraded {
+			a.emit.SendResultWithDegrade(in.RequestID, true, applied, true, "agent-idle", "", "")
+		} else {
+			a.emit.SendResult(in.RequestID, true, applied, degraded, "", "")
+		}
 		return
 	}
 	a.startTurn(in, applied, degraded, false)
@@ -1199,7 +1203,11 @@ func (a *Adapter) startTurn(in adapterproto.Inbound, appliedAs string, degraded,
 	a.turn = turn
 	a.armTurnTimer(turn, a.turnTimeout)
 	if !alreadyReported {
-		a.emit.SendResult(requestID, true, appliedAs, degraded, "", "")
+		if degraded {
+			a.emit.SendResultWithDegrade(requestID, true, appliedAs, true, "agent-idle", "", "")
+		} else {
+			a.emit.SendResult(requestID, true, appliedAs, degraded, "", "")
+		}
 	}
 	a.logf("turn started requestId=%s model=%s session=%s", requestID, a.model.Full, a.sessionID)
 	a.emit.Event("turn.start", map[string]any{"requestId": requestID})

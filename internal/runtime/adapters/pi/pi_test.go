@@ -131,6 +131,49 @@ func TestPiFollowupSteerCancelStop(t *testing.T) {
 	}
 }
 
+func TestPiIdleSteerDegradesToNewFollowupTurn(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/pi/testdata/fakepi")
+	testutil.InstallFakeCLI(t, fake, "pi")
+	recordPath := filepath.Join(t.TempDir(), "pi-idle-records")
+	t.Setenv("FAKE_PI_RECORD", recordPath)
+	t.Setenv("FAKE_PI_HOLD_MS", "200")
+
+	harness, _ := startPi(t, nil)
+	waitReady(t, harness, "ag-pi-test")
+
+	// Idle steer must not sit unprocessed as applied=steer; like Claude/OpenCode
+	// it explicitly degrades to followup and actually starts a new turn.
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r-idle", Text: "idle steer starts turn", Mode: "steer"})
+	res := harness.WaitResult(t, "r-idle", 5*time.Second)
+	if !res.OKValue() || res.Mode() != "followup" {
+		t.Fatalf("idle steer result = ok:%v applied:%q err:%v", res.OKValue(), res.Mode(), res.Error)
+	}
+	if res.Degraded == nil || !*res.Degraded {
+		t.Fatalf("idle steer degraded = %v, want true", res.Degraded)
+	}
+	if res.DegradeReason != "agent-idle" {
+		t.Fatalf("idle steer degradeReason = %q, want agent-idle", res.DegradeReason)
+	}
+	turnEnd := harness.WaitFrame(t, 5*time.Second, func(frame *adapterproto.Frame) bool {
+		return frame.Type == "event" && frame.Event == "turn.end"
+	})
+	var endData struct {
+		Reason    string `json:"reason"`
+		RequestID string `json:"requestId"`
+	}
+	decodeData(t, turnEnd.Data, &endData)
+	if endData.Reason != "end_turn" || endData.RequestID != "r-idle" {
+		t.Fatalf("idle steer turn.end = %+v, want r-idle/end_turn", endData)
+	}
+	if data, err := os.ReadFile(recordPath); err == nil && strings.Contains(string(data), "steer:") {
+		t.Fatalf("idle steer must not use steer RPC: %s", data)
+	}
+	harness.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := harness.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
+	}
+}
+
 func TestPiUnsupportedModeIsRejected(t *testing.T) {
 	fake := testutil.Build(t, "internal/runtime/adapters/pi/testdata/fakepi")
 	testutil.InstallFakeCLI(t, fake, "pi")

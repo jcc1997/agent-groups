@@ -126,7 +126,7 @@ func (s *agentSupervisor) handleDSHFrame(conn *dshConn, frame *dshFrame) bool {
 		s.attachConn(conn)
 		s.handleReady(frame.SessionID, frame.Resumed, "dsh")
 	case "deliver_result":
-		rep := reply{ok: frame.okValue(), appliedMode: Mode(frame.applied()), degraded: frame.Degraded != nil && *frame.Degraded}
+		rep := reply{ok: frame.okValue(), appliedMode: Mode(frame.applied()), degraded: frame.Degraded != nil && *frame.Degraded, degradeReason: strings.TrimSpace(frame.DegradeReason)}
 		if !rep.ok {
 			rep.err = errorFromProto(frame.Error)
 		}
@@ -182,10 +182,10 @@ func (s *agentSupervisor) terminateHost() {
 
 // sendDSH delivers one message over the plugin socket and waits for the
 // deliver_result acknowledgement.
-func (s *agentSupervisor) sendDSH(ctx context.Context, text string, mode Mode) (Mode, error) {
+func (s *agentSupervisor) sendDSH(ctx context.Context, text string, mode Mode) (DeliveryResult, error) {
 	state := s.currentState()
 	if state == StateStopping || state == StateStopped || state == StateCrashed || state == StateSpawning {
-		return "", newError(CodeNotReady, true, "agent %s runtime is %s", s.spec.AgentID, state)
+		return DeliveryResult{}, newError(CodeNotReady, true, "agent %s runtime is %s", s.spec.AgentID, state)
 	}
 	if s.getConn() == nil {
 		// D2 §5: queue deliveries while the plugin is disconnected; bound the
@@ -200,12 +200,12 @@ func (s *agentSupervisor) sendDSH(ctx context.Context, text string, mode Mode) (
 			s.mu.Unlock()
 		}()
 		if queued > s.m.deps.DSHDisconnectQueueMax {
-			return "", newError(CodeBusy, true, "dsh plugin disconnected and delivery queue is full (%d)", s.m.deps.DSHDisconnectQueueMax)
+			return DeliveryResult{}, newError(CodeBusy, true, "dsh plugin disconnected and delivery queue is full (%d)", s.m.deps.DSHDisconnectQueueMax)
 		}
 		s.log.Warn("dsh plugin disconnected; queuing delivery", "queued", queued)
 		if err := s.waitForConn(ctx, s.m.deps.DSHReconnectGrace); err != nil {
 			s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "stalled", Error: err.Error()})
-			return "", err
+			return DeliveryResult{}, err
 		}
 		s.log.Info("dsh plugin reconnected; flushing queued delivery", "queued", queued)
 	}
@@ -214,26 +214,26 @@ func (s *agentSupervisor) sendDSH(ctx context.Context, text string, mode Mode) (
 	traceparent := traceparentFromContextValue(ctx)
 	err := s.writeConnFrame(&dshFrame{Type: "deliver", RequestID: rid, Text: text, Mode: string(mode), Traceparent: traceparent})
 	if err != nil {
-		return "", err
+		return DeliveryResult{}, err
 	}
 	rep, err := s.waitReply(ctx, ch)
 	if err != nil {
-		return "", err
+		return DeliveryResult{}, err
 	}
 	if !rep.ok {
-		return "", rep.err
+		return DeliveryResult{}, rep.err
 	}
 	applied := rep.appliedMode
 	if applied == "" {
 		applied = mode
 	}
 	if applied != ModeSteer && applied != ModeFollowup {
-		return "", newError(CodeProtocolMismatch, false, "plugin returned unknown applied mode %q", string(applied))
+		return DeliveryResult{}, newError(CodeProtocolMismatch, false, "plugin returned unknown applied mode %q", string(applied))
 	}
 	if rep.degraded && applied != mode {
-		s.log.Warn("dsh plugin degraded delivery mode", "requested", mode, "applied", applied)
+		s.log.Warn("dsh plugin degraded delivery mode", "requested", mode, "applied", applied, "reason", rep.degradeReason)
 	}
-	return applied, nil
+	return DeliveryResult{Applied: applied, Degraded: rep.degraded, DegradeReason: rep.degradeReason}, nil
 }
 
 // cancelDSH interrupts the agent's active turn through the plugin.

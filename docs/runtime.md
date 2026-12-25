@@ -21,22 +21,26 @@ Agent Groups 支持的 runtime 及当前状态。接入规范见 [runtime-integr
 
 ## 插话与打断（4-T6，2026-12-26）
 
-Hub 默认投递仍是 `followup`（排队到当前轮结束）。只有两类投递在交付层升级为**中断投递**：
+Hub 默认投递仍是 `followup`（排队到当前轮结束）。交付层**只对以下三种合法组合**按中断投递处理（防御性校验作者、房间、接收方与角色；其他情况即使消息带 `data.interrupt=true` 也一律普通 followup）：
 
-1. 批次/交付行里任一消息的 `data.interrupt == true`（`room_say` 的 `interrupt` 契约，3-T7）；
-2. 接收方是 CoS（`agent.Role == cos`），且批次里有 Boss（`author_kind=boss`）在全 Hub 唯一的 Boss 房间（`store.BossRoom`，CoS Chat）发的消息。
+1. **CoS → Leader**：CoS 在 Leader 房间（`room.Kind == leader`）发言，消息带 `data.interrupt == true`，接收方是该房间的 Leader；
+2. **Leader → Niuma**：Leader 在自己的 office/团队房间（`room.Kind == office`）发言，消息带 `data.interrupt == true`，接收方是该房间的 Niuma；
+3. **Boss → CoS**：Boss 在唯一的 Boss 房间（`store.BossRoom`，CoS Chat）发言，接收方是 CoS（无需 `data.interrupt` 标记）。
+
+Niuma→Leader 伪造 `data.interrupt`、Leader→CoS、CoS 在非 Leader 房、Boss 在非 Boss 房带 `data.interrupt`、无标记的 CoS/Leader 普通消息等均不会升级；`room_say` 侧的顶层 `interrupt` 校验与嵌套 data 过滤由 3-T7 负责，交付层仍做上述兜底校验。
 
 交付层行为（`internal/app/delivery_interrupt.go`、`delivery.go`、`delivery_replay.go`）：
 
-- **空闲**（`agent.Status` 不是 `running`/`starting`，或可查询到驱动没有活跃 turn）：直接 `ModeFollowup` 发送；若误发 steer 得到 `UNSUPPORTED_MODE`/`NO_ACTIVE_TURN`，回退 `followup` 重发一次（新 requestId `deliveryID + ":followup"`）。驱动无活跃 turn 时不调用 `Cancel`；若可确认驱动仍有活跃 turn 而拒绝了 steer，则先 `Cancel` 再回退。
+- **忙闲判断**：优先使用运行时权威的活跃 turn 信息——in-process `runtime.Manager` 的 active turn（`StateRunning`）；Node 模式使用节点上报的 `turnActive`（snapshot / ack 加法字段，并随 `turn.started`/`turn.finished` 事件更新）。仅当运行时没有活跃 turn 上报能力时才回退 DB `running`；**`starting` 不算忙**（除非运行时确认有活跃 turn）。Node 旧版本缺 `turnActive` 时按 unknown/不忙处理（直接 followup）。
+- **空闲**（无活跃 turn）：直接 `ModeFollowup` 发送；若误发 steer 得到 `UNSUPPORTED_MODE`/`NO_ACTIVE_TURN`（如 Codex 空闲），回退 `followup` 重发一次（新 requestId `deliveryID + ":followup"`）。无活跃 turn 时不调用 `Cancel`；若明确确认驱动仍有活跃 turn 而拒绝了 steer，才先 `Cancel` 再回退。
 - **正忙**：先 `ModeSteer`。
   - `applied == steer`：成功，`AppliedMode=steer`，不 `Cancel`；
-  - `applied == followup`（驱动明确降级并已接受消息）：`Cancel` 当前轮，**不重发**，把已接受的消息视为排队 followup；各 adapter 的队列保留/自动起轮行为见下表（Claude/Codex/OpenCode 本地队列保留并自动起下一轮；DSH `keepInbox:true` 保留 inbox；Pi 无 adapter 本地队列），重发可能造成重复；
+  - `applied == followup` 且带 `degraded=true` / `degradeReason=agent-idle`（驱动空闲降级、已新起一轮），或无法确认已存在独立活跃 turn：**视为已交付，不 `Cancel`、不重发**。否则会取消刚起的新轮导致消息丢失（Claude/OpenCode 空闲 steer、DSH `agent-idle`、修复后的 Pi 空闲 steer 都走此路径）；
+  - 只有**确认存在独立活跃 turn 且没有 idle 降级标记**时，`applied == followup` 才表示消息已排在该轮之后：`Cancel` 当前轮，**不重发**，让已排队的 followup 自己跑（Claude/OpenCode 本地 queue 保留并自动起下一轮；DSH `keepInbox:true` 保留 inbox；Pi 无 adapter 本地队列）。**`Cancel` 失败**时错误原样返回并沿用既有重试/失败分类，已接受/已起轮的 followup 绝不重发（重试只重试 `Cancel`，并靠运行时 requestId 去重避免重复），也绝不把未打断记成成功或 `AppliedMode=steer`；
   - 驱动返回 steer 被拒/不支持（`STEER_REJECTED`/`STEER_FAILED`/`SEND_REJECTED`/`DELIVER_FAILED`/`UNSUPPORTED`）：`Cancel` 当前轮，再用新 requestId `deliveryID + ":followup"` 以 `ModeFollowup` 重发同一段文本；
-  - `Cancel` 失败/超时：错误原样返回，沿用交付层现有重试/失败分类，绝不把未打断记成 `applied` 或 `AppliedMode=steer`；
   - 其他传输/背压错误（`QUEUE_FULL`/`BUSY`/超时等）：沿用现有 pending 重试与 replay 语义。
-- **落库与重放**：`requested_mode` 如实记录本次初始请求的模式（忙的中断投递为 `steer`，否则 `followup`）；`applied_mode` 记录运行时实际返回的 `steer`/`followup`（降级场景为 `followup`）。`processReplayRowLocked` 重试/重放时从 `requested_mode=steer` 或持久化消息（`data.interrupt` / Boss 在 Boss 房发给 CoS）重新判定中断语义，首轮沿用行 ID 作为 requestId/seq，回退 followup 使用确定性的 `deliveryID+":followup"`，配合运行时 requestId 去重与 Node seq 检查点不产生第二轮。
-- **Node 模式**：`hub.agent.deliver` 已带 `mode`，`node.ack` 回 `appliedMode`，`hub.agent.cancel` 走现有 `runtime.Cancel` 路径；node executor 按 `mode` 调 `Manager.SendWithRequestID` 并持久化 `lastAppliedSeq/lastAppliedMode`。本任务未改驱动 steer/cancel 原语本身。
+- **落库与重放**：`requested_mode` 如实记录本次初始请求的模式（忙的中断投递为 `steer`，否则 `followup`）；`applied_mode` 记录运行时实际返回的 `steer`/`followup`（降级场景为 `followup`）。`processReplayRowLocked` 重试/重放时从 `requested_mode=steer` 或持久化消息重新判定中断语义：首轮沿用行 ID 作为 requestId/seq；回退 followup 使用确定性的 `deliveryID+":followup"`；`requested_mode=steer` 的行重放时若已空闲，也使用该确定性 fallback requestId（并优先查询 Manager 缓存），保证 Manager requestId 去重缓存跨重放仍生效、不产生第二轮；Node 则用 seq 检查点去重。
+- **Node 模式**：`hub.agent.deliver` 带 `mode`；`node.ack` 回 `appliedMode` 及加法字段 `degraded`/`degradeReason`；`AgentSnapshot` / `node.ack` 带加法字段 `turnActive`（`true`/`false`，旧节点缺省为 unknown）。node executor 按 `mode` 调 `Manager.SendWithRequestIDResult` 并持久化 `lastAppliedSeq/lastAppliedMode`；`hub.agent.cancel` 走现有 `runtime.Cancel` 路径。**旧节点兼容**：旧节点 ack 缺 `AppliedMode` 时按 `followup` 记账（请求 steer 时记为 `applied=followup, degraded=true`），绝不把缺省猜测为 `applied=steer`；旧节点缺 `turnActive` 按不忙处理。本任务未改驱动 steer/cancel 原语本身。
 
 用户可见性：中断成功时消息直接进当前轮，不新增「排队中」状态；驱动拒绝/不支持 steer 时 Hub 自动回退，用户不会看到失败提示，消息在当前轮取消后的新轮处理（Codex 空闲等无需打断的场景就按普通 followup 消息处理）。
 
@@ -44,11 +48,11 @@ Hub 默认投递仍是 `followup`（排队到当前轮结束）。只有两类�
 
 | Runtime | 忙时 steer | 空闲时 steer | Cancel 行为 | cancel 后已排队 followup |
 |---|---|---|---|---|
-| **Claude** | 支持：向常驻 CLI stdin 注入 stream-json `user` 消息，报告 `applied=steer`；在**下一个 step boundary** 生效，正在运行的工具不会被中止。真实 Claude Code CLI 2.1.358 已验证（见下）。 | adapter 显式降级：`applied=followup`（`degraded=true`）并新起一轮；Hub 正常会在空闲时直接发 followup。 | `handleCancel` 丢弃当前 CLI 进程并 `finishTurn("cancelled")`；`CancelResult` ok/cancelled=true。 | 保留：adapter 本地 `queue` 在 `finishTurn` 后由 `dispatchNextQueued` 自动起下一轮。 |
+| **Claude** | 支持：向常驻 CLI stdin 注入 stream-json `user` 消息，报告 `applied=steer`；在**下一个 step boundary** 生效，正在运行的工具不会被中止。真实 Claude Code CLI 2.1.358 已验证（见下）。 | adapter 显式降级：`applied=followup`、`degraded=true`、`degradeReason=agent-idle`，并新起一轮；Hub 正常会在空闲时直接发 followup。 | `handleCancel` 丢弃当前 CLI 进程并 `finishTurn("cancelled")`；`CancelResult` ok/cancelled=true。 | 保留：adapter 本地 `queue` 在 `finishTurn` 后由 `dispatchNextQueued` 自动起下一轮。 |
 | **Codex** | 支持：对活跃 turn 调 JSON-RPC `turn/steer`；失败返回 `STEER_REJECTED`，成功 `applied=steer`。 | 不支持：返回 `UNSUPPORTED_MODE`（明确不静默降级）；Hub 回退 followup 新 requestId。 | 调 `turn/interrupt`；失败 `CANCEL_FAILED`；成功 `CancelResult` cancelled=true，之后由 `turn/completed(interrupted)` 收尾。 | 保留：`queuedSends` 在 `turn/completed` 后由 `maybeStartNext` 自动起下一轮（Codex 忙时 steer 被拒不会把消息排进队列，Hub 会 cancel+resend）。 |
-| **Pi** | 支持：RPC `steer`；失败 `SEND_REJECTED`/`SEND_TIMEOUT`/`RUNTIME_EXITED`，成功 `applied=steer` 并上报 `status=steer_queued`。 | 已知边界：RPC `steer` 成功时仍报 `applied=steer` 但不会自动起轮；Hub 在空闲时直接发 `followup`，不依赖它。 | 上报 `cancelled = current!="" || streaming` 并发送 RPC `abort`；无 adapter 本地 followup 队列（流式 followup 用 Pi 的 `streamingBehavior:"followUp"`）。 | adapter 无本地队列；Pi 服务端在 `abort` 后对流式 followup 队列的处理未做真实 Pi 验证，T6 只覆盖 adapter/fake 测试。 |
-| **OpenCode** | 支持：运行中 POST prompt `delivery:"steer"`；失败 `STEER_FAILED`，成功 `applied=steer`。 | adapter 显式降级：无活跃 turn 时 `applied=followup`（`degraded=true`）并新起一轮；有队列时排入本地队列。 | POST `/api/session/{id}/interrupt` 请求打断；宽限期后强制结束并重启 server；`finishTurn` 生成 `cancelled` 的 `turn.end`。 | 保留：本地 `queue` 在取消的 `finishTurn` 后由 `dispatchNextQueued` 自动起下一轮。 |
-| **DSH** | 真实 plugin（`plugins/dsh/lib/host-bridge.js`）在 `isRunning()` 时调用 `agent.steer(message)` 并回 `appliedMode=steer`；失败回 `DELIVER_FAILED` 等错误。 | 真实 plugin 显式降级：`isRunning()==false` 时 `appliedMode=followup`、`degraded=true`、`degradeReason=agent-idle`，调用 `agent.followup` 起新轮。`testdata/fakedsh` 覆盖 idle 降级与 cancel 协议。 | 调 `runtime.agent.cancel({kind:'user'},{keepInbox:true})`，`CancelResult` ok 且 `cancelled=isRunning()`；失败 `CANCEL_FAILED`。 | 保留：`keepInbox:true` 明确保留排队 inbox，cancel 只打断当前轮，不丢已排队投递；真实 DSH Host 的忙时 steer/cancel 本轮未做真机验收（fakedsh/plugin 代码级）。 |
+| **Pi** | 支持：RPC `steer`；失败 `SEND_REJECTED`/`SEND_TIMEOUT`/`RUNTIME_EXITED`，成功 `applied=steer` 并上报 `status=steer_queued`。 | 已修复：无活跃/待起轮次时 steer 改为显式降级 `applied=followup`、`degraded=true`、`degradeReason=agent-idle`，发送 RPC `prompt` 新起一轮（此前会返回 applied=steer 但不起轮导致搁置）。 | 上报 `cancelled = current!="" || streaming` 并发送 RPC `abort`；无 adapter 本地 followup 队列（流式 followup 用 Pi 的 `streamingBehavior:"followUp"`）。 | adapter 无本地队列；Pi 服务端在 `abort` 后对流式 followup 队列的处理未做真实 Pi 验证，T6 只覆盖 adapter/fake 测试。 |
+| **OpenCode** | 支持：运行中 POST prompt `delivery:"steer"`；失败 `STEER_FAILED`，成功 `applied=steer`。 | adapter 显式降级：无活跃 turn 时 `applied=followup`、`degraded=true`、`degradeReason=agent-idle` 并新起一轮；有队列时排入本地队列。 | POST `/api/session/{id}/interrupt` 请求打断；宽限期后强制结束并重启 server；`finishTurn` 生成 `cancelled` 的 `turn.end`。 | 保留：本地 `queue` 在取消的 `finishTurn` 后由 `dispatchNextQueued` 自动起下一轮。 |
+| **DSH** | 真实 plugin（`plugins/dsh/lib/host-bridge.js`）在 `isRunning()` 时调用 `agent.steer(message)` 并回 `appliedMode=steer`；失败回 `DELIVER_FAILED` 等错误。 | 真实 plugin 显式降级：`isRunning()==false` 时 `appliedMode=followup`、`degraded=true`、`degradeReason=agent-idle`，调用 `agent.followup` 起新轮。`testdata/fakedsh` / `fake-plugin.mjs` 覆盖 idle 降级与 cancel 协议。 | 调 `runtime.agent.cancel({kind:'user'},{keepInbox:true})`，`CancelResult` ok 且 `cancelled=isRunning()`；失败 `CANCEL_FAILED`。 | 保留：`keepInbox:true` 明确保留排队 inbox，cancel 只打断当前轮，不丢已排队投递；真实 DSH Host 的忙时 steer/cancel 本轮未做真机验收（fakedsh/plugin 代码级）。 |
 
 真实 Claude Code 验证（2026-12-26，`claude` 2.1.358）：
 

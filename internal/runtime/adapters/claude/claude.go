@@ -900,7 +900,11 @@ func (a *Adapter) startTurn(ctx context.Context, cmd adapterproto.Inbound, appli
 		timer:     time.NewTimer(a.turnTimeout),
 	}
 	if !alreadyReported {
-		a.emit.SendResult(cmd.RequestID, true, appliedAs, degraded, "", "")
+		if degraded {
+			a.emit.SendResultWithDegrade(cmd.RequestID, true, appliedAs, true, "agent-idle", "", "")
+		} else {
+			a.emit.SendResult(cmd.RequestID, true, appliedAs, degraded, "", "")
+		}
 	}
 	a.emit.Event("turn.start", map[string]any{"requestId": cmd.RequestID})
 }

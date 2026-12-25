@@ -61,7 +61,7 @@
   "knownGaps": [
     "DSH has no Manager-side turn timer: timeout_and_recovery is driven by a fake DSH Host timeout notification (protocol fixture), not a Manager-enforced deadline. DSH timeout ownership remains with the Host/plugin.",
     "codex emits the TURN_TIMEOUT error event twice on a timed-out turn (timerTurnLimit is scheduled on both the turn/start response and the turn/started notification); the terminal turn.finished is single. This Manager-visible deviation is reported for the codex adapter owner; R1 does not change adapter timeout behavior.",
-    "Idle (no active turn) steer is not uniform: claude/opencode/dsh degrade explicitly to followup (Manager returns applied=followup), codex rejects with UNSUPPORTED_MODE, pi returns applied=steer without starting a turn. R1 asserts native mid-turn steer with no extra turn for all five; idle-steer semantics stay adapter-owned.",
+    "Idle (no active turn) steer is not uniform: claude/opencode/pi/dsh degrade explicitly to followup (applied=followup, degraded=true, degradeReason=agent-idle; pi now sends prompt to start a new turn), codex rejects with UNSUPPORTED_MODE. R1 asserts native mid-turn steer with no extra turn for all five; idle-steer semantics stay adapter-owned.",
     "The timeout stage uses test-only seams to shorten the adapter/manager 30s turn-timeout floor (runtime.turnTimeoutMinMs, codex.SetMinTurnLimitForTest, pi.SetMinTurnTimeoutForTest). Production defaults are unchanged.",
     "Simulated evidence only: no real CLI process, model call, network or production credential is involved. Real two-turn smoke (R4) remains separate."
   ]

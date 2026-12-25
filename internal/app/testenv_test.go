@@ -30,20 +30,23 @@ const wantToolCount = 72
 
 // fakeRuntime implements runtime.Port for application-layer tests.
 type fakeRuntime struct {
-	mu          sync.Mutex
-	spawns      map[string]runtime.AgentSpec
-	sends       []fakeSend
-	sendCalls   []fakeSend
-	cancels     []string
-	stops       []string
-	events      chan runtime.Event
-	attempts    map[string]int
-	spawnCounts map[string]int
-	spawnErrs   map[string]error
-	sendErr     error
-	cancelErr   error
-	sendHook    func(agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.Mode, error, bool)
-	cancelHook  func(agentID string) error
+	mu             sync.Mutex
+	spawns         map[string]runtime.AgentSpec
+	sends          []fakeSend
+	sendCalls      []fakeSend
+	cancels        []string
+	stops          []string
+	events         chan runtime.Event
+	attempts       map[string]int
+	spawnCounts    map[string]int
+	spawnErrs      map[string]error
+	sendErr        error
+	cancelErr      error
+	sendHook       func(agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.Mode, error, bool)
+	sendResultHook func(agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.DeliveryResult, error, bool)
+	cancelHook     func(agentID string) error
+	activeTurns    map[string]bool
+	turnKnown      map[string]bool
 }
 
 type fakeSend struct {
@@ -55,7 +58,7 @@ type fakeSend struct {
 }
 
 func newFakeRuntime() *fakeRuntime {
-	return &fakeRuntime{spawns: map[string]runtime.AgentSpec{}, events: make(chan runtime.Event, 64), attempts: map[string]int{}, spawnCounts: map[string]int{}, spawnErrs: map[string]error{}}
+	return &fakeRuntime{spawns: map[string]runtime.AgentSpec{}, events: make(chan runtime.Event, 64), attempts: map[string]int{}, spawnCounts: map[string]int{}, spawnErrs: map[string]error{}, activeTurns: map[string]bool{}, turnKnown: map[string]bool{}}
 }
 
 func (f *fakeRuntime) setSendErr(err error) {
@@ -77,6 +80,36 @@ func (f *fakeRuntime) setSendHook(hook func(agentID, text string, mode runtime.M
 	f.mu.Lock()
 	f.sendHook = hook
 	f.mu.Unlock()
+}
+
+func (f *fakeRuntime) setSendResultHook(hook func(agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.DeliveryResult, error, bool)) {
+	f.mu.Lock()
+	f.sendResultHook = hook
+	f.mu.Unlock()
+}
+
+// setActiveTurn controls the fake runtime's additive active-turn report. known
+// false removes the entry (unknown), preserving the DB-status fallback used by
+// existing app tests.
+func (f *fakeRuntime) setActiveTurn(agentID string, active, known bool) {
+	f.mu.Lock()
+	if known {
+		f.activeTurns[agentID] = active
+		f.turnKnown[agentID] = true
+	} else {
+		delete(f.activeTurns, agentID)
+		delete(f.turnKnown, agentID)
+	}
+	f.mu.Unlock()
+}
+
+func (f *fakeRuntime) ActiveTurn(agentID string) (bool, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.turnKnown[agentID] {
+		return false, false
+	}
+	return f.activeTurns[agentID], true
 }
 
 func (f *fakeRuntime) setCancelHook(hook func(agentID string) error) {
@@ -156,18 +189,46 @@ func (f *fakeRuntime) SendWithSeq(_ context.Context, agentID, text string, mode 
 	return f.sendWithMeta(agentID, text, mode, requestID, seq)
 }
 
+func (f *fakeRuntime) SendWithRequestIDResult(_ context.Context, agentID, text string, mode runtime.Mode, requestID string) (runtime.DeliveryResult, error) {
+	return f.sendWithMetaResult(agentID, text, mode, requestID, 0)
+}
+
+func (f *fakeRuntime) SendWithSeqResult(_ context.Context, agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.DeliveryResult, error) {
+	return f.sendWithMetaResult(agentID, text, mode, requestID, seq)
+}
+
 func (f *fakeRuntime) sendWithMeta(agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.Mode, error) {
+	res, err := f.sendWithMetaResult(agentID, text, mode, requestID, seq)
+	return res.Applied, err
+}
+
+func (f *fakeRuntime) sendWithMetaResult(agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.DeliveryResult, error) {
 	f.mu.Lock()
 	f.attempts[agentID]++
+	resultHook := f.sendResultHook
 	hook := f.sendHook
 	err := f.sendErr
 	f.mu.Unlock()
+	if resultHook != nil {
+		if res, herr, handled := resultHook(agentID, text, mode, requestID, seq); handled {
+			f.mu.Lock()
+			f.sendCalls = append(f.sendCalls, fakeSend{agentID: agentID, text: text, mode: mode, requestID: requestID, seq: seq})
+			f.mu.Unlock()
+			if herr == nil && res.Applied == "" {
+				res.Applied = mode
+			}
+			return res, herr
+		}
+	}
 	if hook != nil {
 		if applied, herr, handled := hook(agentID, text, mode, requestID, seq); handled {
 			f.mu.Lock()
 			f.sendCalls = append(f.sendCalls, fakeSend{agentID: agentID, text: text, mode: mode, requestID: requestID, seq: seq})
 			f.mu.Unlock()
-			return applied, herr
+			if herr == nil && applied == "" {
+				applied = mode
+			}
+			return runtime.DeliveryResult{Applied: applied}, herr
 		}
 	}
 	f.mu.Lock()
@@ -177,9 +238,9 @@ func (f *fakeRuntime) sendWithMeta(agentID, text string, mode runtime.Mode, requ
 	}
 	f.mu.Unlock()
 	if err != nil {
-		return "", err
+		return runtime.DeliveryResult{}, err
 	}
-	return mode, nil
+	return runtime.DeliveryResult{Applied: mode}, nil
 }
 
 func (f *fakeRuntime) sendCallsFor(agentID string) []fakeSend {

@@ -773,15 +773,22 @@ func (a *Adapter) handleSend(in adapterproto.Inbound) {
 	}
 	switch mode {
 	case "followup":
-		a.sendPrompt(requestID, in.Text)
+		a.sendPrompt(requestID, in.Text, false)
 	case "steer":
-		a.sendSteer(requestID, in.Text)
+		// Steer targets a running turn. With no active/pending run a steer
+		// would be accepted but never start a turn (the message would stall),
+		// so apply it as an explicit idle degradation to a new followup turn.
+		if a.streaming || a.current != "" || len(a.awaitRun) > 0 {
+			a.sendSteer(requestID, in.Text)
+		} else {
+			a.sendPrompt(requestID, in.Text, true)
+		}
 	default:
 		a.emit.SendResult(requestID, false, "", false, "UNSUPPORTED_MODE", "pi adapter does not support mode "+mode)
 	}
 }
 
-func (a *Adapter) sendPrompt(requestID, text string) {
+func (a *Adapter) sendPrompt(requestID, text string, degraded bool) {
 	a.awaitRun = append(a.awaitRun, requestID)
 	a.startTurnTimer(requestID)
 	payload := map[string]any{"type": "prompt", "message": text}
@@ -806,10 +813,18 @@ func (a *Adapter) sendPrompt(requestID, text string) {
 			if a.current == requestID {
 				a.current = ""
 			}
-			a.emit.SendResult(requestID, true, "", false, "", "")
+			if degraded {
+				a.emit.SendResultWithDegrade(requestID, true, "followup", true, "agent-idle", "", "")
+			} else {
+				a.emit.SendResult(requestID, true, "", false, "", "")
+			}
 			a.emit.Event("turn.end", map[string]any{"reason": "handled", "requestId": requestID})
 		default:
-			a.emit.SendResult(requestID, true, "followup", false, "", "")
+			if degraded {
+				a.emit.SendResultWithDegrade(requestID, true, "followup", true, "agent-idle", "", "")
+			} else {
+				a.emit.SendResult(requestID, true, "followup", false, "", "")
+			}
 		}
 	}, func() {
 		a.awaitRun = removeString(a.awaitRun, requestID)

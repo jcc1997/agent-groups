@@ -144,6 +144,7 @@ type Frame struct {
 	AppliedMode    string          `json:"appliedMode,omitempty"`
 	Applied        string          `json:"applied,omitempty"` // legacy spike alias
 	Degraded       *bool           `json:"degraded,omitempty"`
+	DegradeReason  string          `json:"degradeReason,omitempty"`
 	Event          string          `json:"event,omitempty"`
 	Data           json.RawMessage `json:"data,omitempty"`
 	Traceparent    string          `json:"traceparent,omitempty"`
