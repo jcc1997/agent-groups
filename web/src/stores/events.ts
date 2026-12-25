@@ -140,7 +140,7 @@ export const useEventsStore = defineStore('events', () => {
         break
       }
       case 'message.updated':
-        rooms.applyIncomingMessage(event.data)
+        rooms.applyIncomingMessage(event.data, { countUnread: false })
         break
       case 'room.updated':
         rooms.applyRoomUpdate(event.data)

@@ -82,6 +82,34 @@ describe('events store SSE handling', () => {
     events.stop()
   })
 
+  it('does not raise unread when message.updated arrives for a room never loaded', async () => {
+    stubGlobalLoaders()
+    const stream = pendingResponse()
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(stream.response)))
+    const events = useEventsStore()
+    const rooms = useRoomsStore()
+    // An open leader room the boss has read; its card message is not loaded
+    // locally (e.g. after a reload on /acceptances). A queue outcome publishes
+    // message.updated for that card from the leader's author row.
+    rooms.upsertRoom({ id: 'room-update', kind: 'leader', status: 'open', latestSeq: 1, members: [], unreadCount: 0 })
+    expect(rooms.unreadOf('room-update')).toBe(0)
+    events.start()
+    await flush()
+
+    stream.push(
+      frame('1', 'message.updated', {
+        roomId: 'room-update',
+        message: { id: 'm-card', seq: 1, author: 'leader-a', authorKind: 'leader', kind: 'acceptance', text: 'card' },
+      }),
+    )
+    await flush()
+
+    expect(rooms.messagesOf('room-update')).toHaveLength(1)
+    expect(rooms.messagesOf('room-update')[0]).toMatchObject({ id: 'm-card', kind: 'acceptance' })
+    expect(rooms.unreadOf('room-update')).toBe(0)
+    events.stop()
+  })
+
   it('ignores events without a room/message and unknown event types', async () => {
     stubGlobalLoaders()
     const stream = pendingResponse()
