@@ -3,7 +3,7 @@
 ## 这个仓库有两个身份
 
 1. **产品**：Hub 本身，发给所有团队用。
-2. **一个接入 Hub 的项目**：我们用 Hub 开发 Hub，和别的项目一样有自己的 Track、项目解释和 Playbook。
+2. **一个接入 Hub 的项目**：我们用 Hub 开发 Hub，和别的项目一样有自己的 Track 和 Playbook。
 
 | | 产品 | 我们这个项目 |
 |---|---|---|
@@ -22,7 +22,7 @@
 
 | 你要 | 用 |
 |---|---|
-| 第一次接手一条 Track | `bootstrap` |
+| 第一次接手这个项目的工作 | `bootstrap` |
 | 改代码或文档，直到合并 | `ship-change` |
 | 把成果交给 Boss 验收 | `feature-acceptance` |
 

@@ -6,7 +6,7 @@
 
 | 文档 | 看什么 |
 |---|---|
-| [核心概念](concepts.md) | 怎么带一支团队：Boss、CoS、Track、一轮工作、什么时候找你 |
+| [方法论](concepts.md) | 怎么组织人、怎么推进事，Hub 提供什么，第一次怎么用 |
 | [使用手册](guide/boss-usage.md) | 每个界面怎么用 |
 | [运维手册](guide/operator.md) | 安装、数据目录、token、配置、升级、日志 |
 | [常见故障](guide/troubleshooting.md) | 出问题时先看这里 |
@@ -22,7 +22,7 @@
 |---|---|
 | [当前目标](project/strategy.md) | 这个阶段要交出什么，先做什么 |
 | [本轮规划](project/plan.md) | 子任务、顺序、复核与验收强度 |
-| [Playbook](project/playbook.md) | 我们的 Frame、Brief、Handback、Rollup、Proposal 的项目解释，以及合并、验收和发布的规则 |
+| [Playbook](project/playbook.md) | 我们的六个词具体是什么，以及合并、验收和发布的规则 |
 | [验证入口](engineering/ci.md) | 各项检查覆盖什么、需要多久 |
 | [质量待办](engineering/improvement-plan.md) | 还没完成的工程质量事项 |
 | [线上同步](guide/live-sync.md) | 合并后怎样同步 Playbook 和内置 skill |

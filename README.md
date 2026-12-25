@@ -46,7 +46,7 @@ flowchart LR
 
 | 你想 | 看这里 |
 |---|---|
-| 了解怎么带这支团队 | [核心概念](docs/concepts.md) |
+| 了解怎么带这支团队 | [方法论](docs/concepts.md) |
 | 学会日常操作 | [使用手册](docs/guide/boss-usage.md) |
 | 安装、配置、升级、备份 | [运维手册](docs/guide/operator.md) |
 | 把 Agent 放到其他机器上 | [分布式节点](docs/guide/distributed-node.md) |

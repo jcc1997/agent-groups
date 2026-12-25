@@ -15,7 +15,7 @@
 
 | 已移出工作树 | 内容 | 仍有效的部分去了哪里 |
 |---|---|---|
-| `BIBLE.md` | 愿景、角色、Loop、首次接手与接棒实验 | 理念在[核心概念](concepts.md)，接手步骤在 `bootstrap` 和 `run-a-track` 两个 skill |
+| `BIBLE.md` | 愿景、角色、Loop、首次接手与接棒实验 | 理念在[方法论](concepts.md)，接手步骤在 `bootstrap` 和 `run-a-track` 两个 skill |
 | `docs/engineering/lead-takeover-2026-12-20.md`、`lead-takeover-2-2026-12-20.md`、`lead-round3-2026-12-20.md` | 三次 Leader 接管与换手 | — |
 | `docs/engineering/cp1-rereview-material-2026-12-20.md`、`cp1-recovery-2026-12-22.md`、`evidence/cp1-r3/` | CP1 复审材料、恢复指令与证据 | 同下，结论为未通过 |
 | `docs/checkpoints/`（基线、CP1 与复审、检查点规则） | 对自举阶段的独立审视 | 独立验收写进[本轮规划](project/plan.md)的最终验收。方向审查 003 不在 `1bc0694` 里，用 `git show 11afa5e:docs/checkpoints/003-strategic-checkpoint.md` 查看 |
