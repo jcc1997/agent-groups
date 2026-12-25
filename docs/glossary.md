@@ -85,8 +85,8 @@
 | **固定 L0 / Persona / Skill** | 提示词的三层：所有 Agent 共用的固定部分、可编辑的人格、按需选择的做法。见[协作指引](collaboration.md) |
 | **Site** | Agent 当前所在的房间，影响消息投递 |
 | **Office** | 一位 Leader 和其 Niuma 共用的房间 |
-| **Delivery** | 把房间消息送到 Agent 的一次投递，至少一次，不保证只有一次。见[投递语义](engineering/delivery-semantics.md) |
-| **issue owner / in-flight** | 代码里记录 issue 归哪位 Leader 的字段，以及它有进行中任务时的保护。只是字段名，不是协作术语。见[issue 归属](engineering/issue-ownership.md) |
+| **Delivery** | 把房间消息送到 Agent 的一次投递，至少一次，不保证只有一次。 |
+| **issue owner / in-flight** | 代码里记录 issue 归哪位 Leader 的字段，以及它有进行中任务时的保护。只是字段名，不是协作术语。 |
 
 ## 不再使用
 

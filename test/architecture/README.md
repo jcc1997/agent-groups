@@ -1,12 +1,11 @@
 # 架构依赖边界测试（G2）
 
-本目录实现 `docs/engineering/improvement-plan.md` 的 **G2**：用 Go 包图（`go list -json ./...`）和非测试 Go 源码 AST，检查仓库的实际 import 边与 F10/F11 边界，违规时同时报告**文件**（可带行号）、**规则 ID** 和违规 import。
+本目录实现架构边界检查 **G2**：用 Go 包图（`go list -json ./...`）和非测试 Go 源码 AST，检查仓库的实际 import 边与 F10/F11 边界，违规时同时报告**文件**（可带行号）、**规则 ID** 和违规 import。
 
 边界依据：
 
-- [持续迭代整改计划 · G2](../../docs/engineering/improvement-plan.md)
 - [架构总览](../../docs/architecture.md)、[历史资料归档](../../docs/history.md)（架构评审初稿已移出工作树；当前执行状态见整改计划顶部）
-- [分布式节点部署指南 §1/§5](../../docs/guide/distributed-node.md)：Hub 是控制面，不保存 agent workspace、不直接运行 agent；Node 只出站连 Hub，没有 node↔node 通道
+- 分布式节点边界（§1/§5）：Hub 是控制面，不保存 agent workspace、不直接运行 agent；Node 只出站连 Hub，没有 node↔node 通道
 - [分布式流程覆盖矩阵 F10/F11](../../test/distributed/README.md)：F10 Hub-only 协作与静态协议检查；F11 代码/数据目录边界
 
 运行：
@@ -41,7 +40,7 @@ go test ./test/architecture -count=1 -v
 ### 与 F10/F11 的对应
 
 - **F10（Hub-only 协作）**：`f10-hub-only-protocol` 复刻 F10 的三条静态断言（帧类型、`AgentSpec` 地址字段、单出站 `websocket.Dial` 来自 `cfg.HubURL`）；`execution-plane-isolation` 保证 Node/Runtime 不直接依赖 Hub/App 控制面代码；`control-plane-no-execution` 保证控制面不直接拉起执行面。F10 的跨节点动态证据仍由 `test/distributed` 的 F10 提供，本测试不重复启动进程。
-- **F11（代码/数据边界）**：import 层保证控制面不拥有执行面（不能 import `internal/node`、runtime adapters 或 `os/exec`；workspace/进程生命周期只在 `internal/node`），执行面不依赖 Hub 状态与业务 domain。Hub 数据目录不能出现 `workspaces/`、`wt`、`repo`、嵌套 `.git` 或 agent runtime 目录的**运行期落盘断言**仍由 `test/distributed` F11 与 `docs/guide/distributed-node.md` 承担；本测试不读取或创建 Hub 数据目录。
+- **F11（代码/数据边界）**：import 层保证控制面不拥有执行面（不能 import `internal/node`、runtime adapters 或 `os/exec`；workspace/进程生命周期只在 `internal/node`），执行面不依赖 Hub 状态与业务 domain。Hub 数据目录不能出现 `workspaces/`、`wt`、`repo`、嵌套 `.git` 或 agent runtime 目录的**运行期落盘断言**仍由 `test/distributed` F11 承担；本测试不读取或创建 Hub 数据目录。
 
 ## 明确允许的 Port 与本机 Node 启动点
 

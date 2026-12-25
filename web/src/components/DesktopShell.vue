@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
+import type { SseState } from '../api/sse'
 import type { Route } from '../types'
 import type { NavSection } from '../router'
-import type { TeamOverview } from '../lib/teamSummary'
 import AppTopbar from './AppTopbar.vue'
+import ConnectionBanner from './ConnectionBanner.vue'
 import GlobalNav from './GlobalNav.vue'
 
 const props = defineProps<{
@@ -12,19 +13,16 @@ const props = defineProps<{
   page: Route['name']
   section: NavSection
   active: NavSection
-  bossSite: string
-  onSitePanel: () => void
   onTheme: () => void
-  onSettings: () => void
   onSearch: () => void
   onNavigate: (path: string) => void
   connected?: boolean
-  /** Leader/node counts for the bottom-left status footer. */
-  summary?: TeamOverview
+  /** Event-stream state driving the non-blocking reconnect strip. */
+  connectionStatus?: SseState
+  /** Non-online node count shown in the bottom-left footer when > 0. */
+  offline?: number
   /** Hub/app version shown in the footer. */
   version?: string
-  /** Sections with at least one unread room (nav red dot). */
-  unread?: Partial<Record<NavSection, boolean>>
 }>()
 
 const navWidth = ref(208)
@@ -73,9 +71,10 @@ useEventListener(window, 'blur', onPointerUp)
     :data-page="props.page"
     data-testid="app-shell"
   >
-    <AppTopbar :boss-site="props.bossSite" :connected="props.connected" :on-site-panel="props.onSitePanel" :on-theme="props.onTheme" :on-settings="props.onSettings" :on-search="props.onSearch" />
+    <AppTopbar :connected="props.connected" :on-theme="props.onTheme" :on-search="props.onSearch" />
+    <ConnectionBanner :status="props.connectionStatus" />
     <div class="workspace">
-      <GlobalNav :active="props.active" :on-navigate="props.onNavigate" :compact="compact" :summary="props.summary" :version="props.version" :unread="props.unread" />
+      <GlobalNav :active="props.active" :on-navigate="props.onNavigate" :compact="compact" :version="props.version" :offline="props.offline" />
       <button
         type="button"
         class="nav-resizer"

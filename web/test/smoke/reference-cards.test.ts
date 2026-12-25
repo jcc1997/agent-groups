@@ -7,7 +7,7 @@ import type { Board, Issue, Project } from '../../src/api/types'
 import { messageViews } from '../../src/lib/leaderView'
 import { parseReference, parseReferenceLink } from '../../src/lib/referenceCards'
 import { toViewMessage } from '../../src/lib/meetingView'
-import router from '../../src/router'
+import router, { viewRouteFromRouter } from '../../src/router'
 import { useProjectsStore } from '../../src/stores/projects'
 
 const BOARD_REF = { type: 'board', issueId: 'iss-1', pageId: 'main', blockId: 'b_1', label: '决议' }
@@ -76,6 +76,12 @@ describe('reference card parsing', () => {
       blockId: 'b_1',
     })
     expect(parseReferenceLink('/projects/proj-1/board/iss-1')).toMatchObject({ kind: 'board', issueId: 'iss-1', pageId: 'main' })
+    expect(parseReferenceLink('/projects/proj-1/docs/docs/guide.md')).toMatchObject({
+      kind: 'knowledge',
+      root: 'project',
+      projectId: 'proj-1',
+      path: 'docs/guide.md',
+    })
     expect(parseReferenceLink('/projects/proj-1/knowledge/docs%2Fguide.md')).toMatchObject({
       kind: 'knowledge',
       root: 'project',
@@ -169,7 +175,7 @@ describe('MessageBubble reference rendering', () => {
 
   it('opens a board reference on the issue whiteboard route', async () => {
     seedIssue()
-    await router.push('/leaders')
+    await router.push('/rooms')
     const wrapper = mount(MessageBubble, {
       props: { name: 'Leader', text: '', reference: parseReference(BOARD_REF) },
       global: { plugins: [router] },
@@ -181,15 +187,19 @@ describe('MessageBubble reference rendering', () => {
   })
 
   it('opens a project knowledge reference in the file reader', async () => {
-    await router.push('/leaders')
+    await router.push('/rooms')
     const wrapper = mount(MessageBubble, {
       props: { name: 'Leader', text: '', reference: parseReference(KNOWLEDGE_REF) },
       global: { plugins: [router] },
     })
     await wrapper.get('[data-testid="reference-card-open"]').trigger('click')
     await flushPromises()
-    expect(router.currentRoute.value.path).toBe('/projects/proj-1/knowledge/docs%2Fguide.md')
-    expect(router.currentRoute.value.params.fileId).toBe('docs/guide.md')
+    expect(router.currentRoute.value.path).toBe('/projects/proj-1/docs/docs/guide.md')
+    expect(viewRouteFromRouter(router.currentRoute.value)).toEqual({
+      name: 'project-knowledge',
+      projectId: 'proj-1',
+      fileId: 'docs/guide.md',
+    })
   })
 
   it('opens a file reference through the authenticated image download', async () => {

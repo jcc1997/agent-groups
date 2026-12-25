@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { errorMessage } from '../../api/client'
 import { runtimeDisplayName } from '../../api/meta'
 import {
@@ -14,9 +14,12 @@ import {
 } from '../../api/nodes'
 import { formatShortTime } from '../../lib/settingsView'
 import { useAgentsStore } from '../../stores/agents'
+import { useEventsStore } from '../../stores/events'
 import { useMetaStore } from '../../stores/meta'
 import { useUiStore } from '../../stores/ui'
 import Button from '../ui/Button.vue'
+import EmptyState from '../ui/EmptyState.vue'
+import Skeleton from '../ui/Skeleton.vue'
 
 /**
  * Settings → 04 执行节点. Real node registry backed by /nodes:
@@ -35,7 +38,13 @@ const STATUS_META: Record<NodeStatus, { label: string; tone: NodeTone }> = {
 const STATUS_ORDER: NodeStatus[] = ['online', 'recently_lost', 'offline', 'revoked']
 const legend = STATUS_ORDER.map((status) => ({ status, ...STATUS_META[status] }))
 
+const props = defineProps<{
+  /** Reports an in-progress node rename so SettingsPage can guard leaving. */
+  onDirtyChange?: (dirty: boolean) => void
+}>()
+
 const meta = useMetaStore()
+const events = useEventsStore()
 const agents = useAgentsStore()
 const ui = useUiStore()
 
@@ -54,6 +63,16 @@ const renamingId = ref('')
 const renameValue = ref('')
 const renameSaving = ref(false)
 const renameError = ref('')
+const renamingDirty = computed(() => {
+  if (!renamingId.value) return false
+  const node = nodes.value.find((item) => item.id === renamingId.value)
+  return Boolean(node && renameValue.value.trim() !== node.name)
+})
+watch(
+  renamingDirty,
+  (value) => props.onDirtyChange?.(value),
+  { immediate: true },
+)
 const revokingId = ref('')
 const updatingId = ref('')
 
@@ -266,6 +285,14 @@ onMounted(async () => {
   }, 15_000)
 })
 
+// SSE reconnect catch-up: refresh the node registry right away.
+watch(
+  () => events.resyncEpoch,
+  (epoch) => {
+    if (epoch) void load()
+  },
+)
+
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   window.clearTimeout(copyTimer)
@@ -294,10 +321,13 @@ onBeforeUnmount(() => {
       <button type="button" class="nodes-text-btn" @click="load">重试</button>
     </p>
 
-    <p v-if="loading && !nodes.length" class="nodes-note" role="status" data-testid="nodes-loading">正在读取执行节点…</p>
-    <p v-else-if="!nodes.length && !error && loaded" class="nodes-note" data-testid="nodes-empty">
-      还没有执行节点。添加一台节点后，leader / niuma 才能在那台机器上运行。
-    </p>
+    <Skeleton v-if="loading && !nodes.length" variant="row" :count="3" test-id="nodes-loading" />
+    <EmptyState
+      v-else-if="!nodes.length && !error && loaded"
+      title="还没有执行节点"
+      description="执行节点是运行 Leader 和 niuma 的机器。点「＋ 添加节点」获取接入命令；接入后这里会显示在线状态、runtime 和 agent 数。"
+      data-testid="nodes-empty"
+    />
 
     <div v-if="activeNodes.length" class="node-table" data-testid="nodes-list">
       <div

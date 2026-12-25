@@ -152,7 +152,7 @@ func runSyncSkills(args []string) int {
 		return 1
 	}
 	fmt.Println("RESULT: OK — all selected skill bodies now match the repo")
-	fmt.Println("Next: verify skill.publish audit rows (see docs/guide/live-sync.md), then run `livecheck check`.")
+	fmt.Println("Next: verify skill.publish audit rows, then run `livecheck check`.")
 	return 0
 }
 

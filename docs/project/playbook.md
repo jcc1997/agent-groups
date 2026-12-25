@@ -88,6 +88,6 @@ Leader 先看代码，再写清四件事：怎样算完成、动哪块代码、�
 
 ## 怎么改
 
-谁觉得不好用都可以提，在真实工作里试过，再改这里。现在以仓库里的这份为准，合并后按[线上同步](../guide/live-sync.md)更新 Hub 里的副本。
+谁觉得不好用都可以提，在真实工作里试过，再改这里。现在以仓库里的这份为准。
 
 具体怎么操作不写在这里：接手用 [bootstrap](../../.agents/skills/bootstrap/SKILL.md)，改动到合并用 [ship-change](../../.agents/skills/ship-change/SKILL.md)，交验收用 [feature-acceptance](../../.agents/skills/feature-acceptance/SKILL.md)，发布和事故见 [release.md](../engineering/release.md)。

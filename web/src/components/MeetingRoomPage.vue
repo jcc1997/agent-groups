@@ -23,7 +23,6 @@ import { useCoSStore } from '../stores/cos'
 import { useSitesStore } from '../stores/sites'
 import { useSkillsStore } from '../stores/skills'
 import type {
-  BoardViewKind,
   ChatMessage,
   ComposerPayload,
   Meeting,
@@ -36,11 +35,10 @@ import Button from './ui/Button.vue'
 import EmptyState from './ui/EmptyState.vue'
 import ErrorBanner from './ui/ErrorBanner.vue'
 import PageHeader from './ui/PageHeader.vue'
-import Tabs from './ui/Tabs.vue'
 import Tag from './ui/Tag.vue'
 
 /**
- * Global meeting room (`/meetings/:meetingId`, mobile panel `/chat`).
+ * Global meeting room (`/meetings/:meetingId`).
  *
  * Real data path:
  *   meetings.loadOne(meetingId) → detail (roomId / participants / issueId)
@@ -66,10 +64,6 @@ const skills = useSkillsStore()
 const events = useEventsStore()
 
 const meetingId = computed(() => (props.route.name === 'meeting' ? props.route.meetingId : ''))
-const boardView = computed<BoardViewKind>(() =>
-  props.route.name === 'meeting' ? props.route.boardView || 'board' : 'board',
-)
-
 /* -------------------------------------------------------------------------- */
 /* Meeting detail (store + SSE), participants and real names                    */
 /* -------------------------------------------------------------------------- */
@@ -393,16 +387,11 @@ function deleteMessage(localId: string): void {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Navigation / mobile panel / close confirm                                    */
+/* Navigation / close confirm                                                   */
 /* -------------------------------------------------------------------------- */
 
 function backToList(): void {
   props.onNavigate(routePath({ name: 'meetings' }))
-}
-
-function setView(id: string): void {
-  if (!meetingId.value) return
-  props.onNavigate(routePath({ name: 'meeting', meetingId: meetingId.value, boardView: id as BoardViewKind }))
 }
 
 function goConfirmLeaderRoom(): void {
@@ -527,7 +516,7 @@ onMounted(() => {
   >
     <!-- Loading: header skeleton + content skeleton (never flashes empty state) -->
     <template v-if="loadState === 'loading'">
-      <PageHeader v-if="!props.mobile" title="会议" />
+      <PageHeader title="会议" />
       <div class="meeting-page-skeleton" aria-hidden="true">
         <div class="meeting-skeleton-title"></div>
         <div class="meeting-skeleton-sub"></div>
@@ -538,7 +527,7 @@ onMounted(() => {
 
     <!-- Not found (invalid id / cancelled request) -->
     <template v-else-if="loadState === 'missing'">
-      <PageHeader v-if="!props.mobile" title="会议" />
+      <PageHeader title="会议" />
       <div class="meeting-state">
         <EmptyState title="找不到这场会议" data-testid="meeting-missing">
           <Button :on-click="backToList">返回会议列表</Button>
@@ -548,7 +537,7 @@ onMounted(() => {
 
     <!-- Forbidden / non-member defence -->
     <template v-else-if="loadState === 'forbidden'">
-      <PageHeader v-if="!props.mobile" title="会议" />
+      <PageHeader title="会议" />
       <div class="meeting-state">
         <EmptyState title="无权查看该会议" data-testid="meeting-forbidden">
           <Button :on-click="backToList">返回会议列表</Button>
@@ -558,7 +547,7 @@ onMounted(() => {
 
     <!-- Meeting detail failed to load -->
     <template v-else-if="loadState === 'error'">
-      <PageHeader v-if="!props.mobile" title="会议" />
+      <PageHeader title="会议" />
       <div class="meeting-state">
         <ErrorBanner
           message="会议加载失败，请重试。"
@@ -575,7 +564,7 @@ onMounted(() => {
 
     <!-- Requested (not confirmed yet): never enters a room, no room/composer -->
     <template v-else-if="meeting && loadState === 'requested'">
-      <PageHeader v-if="!props.mobile" :title="meeting.title || '会议'" :sub="headerSub" />
+      <PageHeader :title="meeting.title || '会议'" :sub="headerSub" />
       <div class="meeting-state" data-testid="meeting-requested">
         <EmptyState title="这场会议还在等待确认">
           <Button variant="solid" data-testid="meeting-requested-go" :on-click="goConfirmLeaderRoom">去 Leader 房间确认 →</Button>
@@ -586,7 +575,7 @@ onMounted(() => {
 
     <!-- Open/closed meeting without a roomId: never guess a room, show retry -->
     <template v-else-if="meeting && loadState === 'unavailable'">
-      <PageHeader v-if="!props.mobile" :title="meeting.title || '会议'" :sub="headerSub" />
+      <PageHeader :title="meeting.title || '会议'" :sub="headerSub" />
       <div class="meeting-state">
         <ErrorBanner
           message="会议加载失败，请重试。"
@@ -602,7 +591,7 @@ onMounted(() => {
 
     <!-- Open / closed meeting room -->
     <template v-else-if="meeting">
-      <PageHeader v-if="!props.mobile" :title="meeting.title || '会议'" :sub="headerSub">
+      <PageHeader :title="meeting.title || '会议'" :sub="headerSub">
         <template #actions>
           <Button variant="quiet" :on-click="backToList">← 会议列表</Button>
           <Button
@@ -672,21 +661,7 @@ onMounted(() => {
                 <Tag v-if="discussionOnly">无关联 issue · 仅讨论</Tag>
                 <Tag v-if="isOpen" alert>进行中</Tag>
                 <span class="meeting-room-site mono"><Icon name="site" :size="12" /> {{ sites.bossSiteText }}</span>
-                <Button
-                  v-if="props.mobile && isOpen"
-                  size="sm"
-                  data-testid="meeting-close"
-                  :disabled="closing"
-                  :on-click="openCloseConfirm"
-                >结束会议</Button>
               </div>
-            </div>
-            <div v-if="props.mobile && !discussionOnly" class="meeting-room-tabs">
-              <Tabs
-                :items="[{ id: 'board', label: '白板' }, { id: 'chat', label: '讨论' }]"
-                :model-value="boardView"
-                :on-select="setView"
-              />
             </div>
           </div>
         </header>
@@ -703,7 +678,6 @@ onMounted(() => {
               :issue-id="issueId || undefined"
               :board-title="boardTitle"
               :room-id="roomId"
-              :view="boardView"
               :readonly="closed"
               :discussion-only="discussionOnly"
               :messages="messages"

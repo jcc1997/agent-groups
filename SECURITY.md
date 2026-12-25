@@ -6,7 +6,7 @@
 
 ## 部署安全（当前）
 
-- Hub 默认只监听 `127.0.0.1:4517`；**不要直接把 127.0.0.1 对外暴露**。v1 生产实例使用 Caddy + Let's Encrypt TLS（见 [guide/deploy.md](docs/guide/deploy.md)）；自建部署请参考该指南。自动安装器、token 轮换计划任务与 HA 仍不在 v1。
+- Hub 默认只监听 `127.0.0.1:4517`；**不要直接把 127.0.0.1 对外暴露**。v1 生产实例使用 Caddy + Let's Encrypt TLS；自建部署请参考 `scripts/deploy.sh` 和 `deploy/`。自动安装器、token 轮换计划任务与 HA 仍不在 v1。
 - Boss token 首次启动只显示一次；浏览器存 localStorage（跨标签页/重启保留，sessionStorage 仅作兼容回退），设置页可轮换。**当前没有 CLI 找回/重置 token**；换设备/清掉浏览器存储后需从仍登录的浏览器复制访问链接，或重置数据目录（会丢数据）。
 - 数据目录：0700；`config.toml`/`hub.db`/凭据文件 0600；`agents/<id>.json` 为 agent token，不进日志、config 或自动 git。
 - 自动 git 只覆盖文件型数据（`config.toml`、knowledge、projects 等），**不含 DB**。v1 生产部署脚本在每次部署前把整个数据目录快照到 `/var/backups/agent-groups/`（同机、最近 10 份）；没有异地或周期备份，恢复为手工步骤。请自行保护数据目录与 `.git`。
@@ -28,6 +28,6 @@
 
 ## 已知边界
 
-- M12 发布流水线、公网部署硬化、证书自动化、真实公网直连 Node 验收已完成（2026-12-17；历史记录见 [docs/history.md](docs/history.md)）；M14 自举已于 2026-12-18 开始，安全复核与 follow-ups 见 [docs/engineering/self-bootstrap-case.md](docs/engineering/self-bootstrap-case.md)。
+- M12 发布流水线、公网部署硬化、证书自动化、真实公网直连 Node 验收已完成（2026-12-17；历史记录见 [docs/history.md](docs/history.md)）；M14 自举已于 2026-12-18 开始。
 - 无审计/日志完整性签名；无多租户隔离；无细粒度 RBAC（按现有角色与 ownership 约束）。
 - 本地数据目录足以读 DB 的人可读到平台数据；请用操作系统权限与整机加固保护。

@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { errorMessage } from '../../api/client'
 import { listNodes, type ExecutionNode } from '../../api/nodes'
 import { agentStatusLabel, workerRoleLabel } from '../../lib/agent'
 import { useAgentsStore } from '../../stores/agents'
+import { useEventsStore } from '../../stores/events'
 import { useMetaStore } from '../../stores/meta'
 import Avatar from '../ui/Avatar.vue'
+import EmptyState from '../ui/EmptyState.vue'
+import Skeleton from '../ui/Skeleton.vue'
 import Tag from '../ui/Tag.vue'
 
 /**
@@ -14,6 +17,7 @@ import Tag from '../ui/Tag.vue'
  * the real `/nodes` list; the data path falls back to `<dataDir>/agents/<id>`.
  */
 const agentsStore = useAgentsStore()
+const events = useEventsStore()
 const meta = useMetaStore()
 
 const nodes = ref<ExecutionNode[]>([])
@@ -73,21 +77,44 @@ async function load(): Promise<void> {
   }
 }
 
+async function refreshNodes(): Promise<void> {
+  nodesError.value = ''
+  try {
+    nodes.value = await listNodes()
+  } catch (cause) {
+    nodes.value = []
+    nodesError.value = errorMessage(cause)
+  }
+}
+
 onMounted(() => {
   void load()
 })
+
+// SSE reconnect catch-up: agents refresh globally; only the local node list is ours.
+watch(
+  () => events.resyncEpoch,
+  (epoch) => {
+    if (epoch) void refreshNodes()
+  },
+)
 </script>
 
 <template>
   <div class="agents-section">
-    <div v-if="loading" class="set-loading" role="status" data-testid="agents-loading">正在读取 agents…</div>
+    <Skeleton v-if="loading" variant="row" :count="3" test-id="agents-loading" />
 
     <p v-else-if="loadError && !list.length" class="set-inline-error" role="alert" data-testid="agents-error">
       读取 agents 失败：{{ loadError }}
       <button type="button" class="set-text-btn" @click="load">重试</button>
     </p>
 
-    <div v-else-if="!list.length" class="set-empty" data-testid="agents-empty">还没有 leader 或 niuma。</div>
+    <EmptyState
+      v-else-if="!list.length"
+      title="还没有 leader 或 niuma"
+      description="创建 Leader 后，它会带着 niuma 在房间里推进目标；Leader 和 niuma 都会列在这里。在房间页点「＋ 创建 leader」开始。"
+      data-testid="agents-empty"
+    />
 
     <div v-else class="agents-list" data-testid="agents-list">
       <p v-if="loadError" class="set-inline-error" role="alert">

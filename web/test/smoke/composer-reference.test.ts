@@ -52,7 +52,7 @@ describe('Composer reference attachment', () => {
     const { wrapper, onSend } = mountComposer()
     const editor = wrapper.get('[data-testid="chat-composer"]').element as HTMLElement
 
-    editor.dispatchEvent(pasteEvent('/projects/proj-1/knowledge/docs%2Fguide.md'))
+    editor.dispatchEvent(pasteEvent('/projects/proj-1/docs/docs/guide.md'))
     await flushPromises()
 
     const chip = wrapper.get('[data-testid="composer-reference"]')

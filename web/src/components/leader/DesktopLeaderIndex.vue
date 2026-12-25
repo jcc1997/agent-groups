@@ -2,6 +2,9 @@
 import type { Leader } from '../../types'
 import { hasUnreadMessage, leaderLastMessage, leaderLatestTag, leaderPresence } from '../../lib/leader'
 import type { LeaderView, NodeMeta, CoSView } from '../../lib/leaderView'
+import Button from '../ui/Button.vue'
+import EmptyState from '../ui/EmptyState.vue'
+import Skeleton from '../ui/Skeleton.vue'
 import AgentRow from './AgentRow.vue'
 import CoSRow from './CoSRow.vue'
 
@@ -14,6 +17,8 @@ const props = defineProps<{
   cosLatestText?: string
   cosNode?: NodeMeta
   cosLoading?: boolean
+  /** First load: show skeleton rows instead of the empty state. */
+  loading?: boolean
   activeId: string
   /** Show soft-archived leaders in the list (toggle in the list header). */
   showArchived?: boolean
@@ -22,6 +27,8 @@ const props = defineProps<{
   onSelect: (leader: Leader) => void
   onSelectCoS: () => void
   onCreateCoS?: () => void
+  /** Optional action from the empty list state ("＋ 创建 leader"). */
+  onCreate?: () => void
   onClickIndex: (event: MouseEvent) => void
   onFocusList: (event: FocusEvent) => void
   onPointerDown: () => void
@@ -79,9 +86,32 @@ function archivedOf(leader: Leader): boolean {
         <span>{{ String(props.leaders.length).padStart(2, '0') }}</span>
       </span>
     </div>
-    <div v-if="!props.leaders.length" class="leader-empty">
-      {{ (props.archivedCount ?? 0) > 0 ? '没有活跃的 leader。点上方「显示已归档」查看归档项。' : '还没有 leader。用右上角「＋ 创建 leader」开始。' }}
-    </div>
+    <Skeleton
+      v-if="props.loading && !props.leaders.length"
+      variant="row"
+      :count="3"
+      class="leader-list-skeleton"
+      test-id="leader-index-loading"
+    />
+    <EmptyState
+      v-else-if="!props.leaders.length"
+      class="leader-empty"
+      data-testid="leader-empty"
+      :title="(props.archivedCount ?? 0) > 0 ? '没有活跃的 leader' : '还没有 leader'"
+      :description="
+        (props.archivedCount ?? 0) > 0
+          ? '点上方「显示已归档」查看已归档项。'
+          : 'Leader 负责接住目标、组织 niuma 交付。点右上角「＋ 创建 leader」开始。'
+      "
+    >
+      <Button
+        v-if="(props.archivedCount ?? 0) === 0 && props.onCreate"
+        size="sm"
+        variant="solid"
+        data-testid="leader-empty-create"
+        :on-click="props.onCreate"
+      >＋ 创建 leader</Button>
+    </EmptyState>
     <AgentRow
       v-for="item in props.leaders"
       :key="item.id"
@@ -112,6 +142,7 @@ function archivedOf(leader: Leader): boolean {
 
 <style scoped>
 .index-head-right { display: inline-flex; align-items: center; gap: var(--space-2); }
+.leader-list-skeleton { padding: var(--space-2) 0; }
 .archived-toggle {
   border: 1px solid var(--hair);
   border-radius: 3px;

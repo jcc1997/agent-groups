@@ -20,7 +20,7 @@ import (
 	"agent-groups/internal/platform/events"
 )
 
-// A1 — acceptance behavior contract baseline (docs/engineering/improvement-plan.md).
+// A1 — acceptance behavior contract baseline.
 //
 // These tests pin the observable behavior of the existing `acceptance_submit`
 // MCP tool entry point before A2 extracts the acceptance module. They drive the

@@ -71,6 +71,7 @@ const state = computed(() => (props.loading ? 'loading' : props.error ? 'error' 
     <EmptyState
       v-else-if="isEmpty"
       title="空文件"
+      description="这个文件暂时没有内容；保存内容后这里会显示 Markdown。"
       data-testid="knowledge-file-empty"
     />
 

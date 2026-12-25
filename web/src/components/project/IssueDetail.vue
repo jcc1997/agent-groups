@@ -14,12 +14,13 @@ import { issueOwnerView } from '../../lib/issueOwner'
 import { issueStatusLabel, issueStatusTone, taskStatusLabel, taskStatusTone } from '../../lib/status'
 import Avatar from '../ui/Avatar.vue'
 import Button from '../ui/Button.vue'
+import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import Icon from '../ui/Icon.vue'
 import MarkdownView from '../ui/MarkdownView.vue'
 
 /**
- * Real issue detail (shared by desktop + mobile, F slice).
+ * Real issue detail (desktop, F slice).
  *
  * Keeps the prototype hierarchy: leader/status/task-count meta, 目标/验收标准/
  * 硬约束 facts, expandable read-only task rows (owner, branch, MR, worktree,
@@ -306,7 +307,12 @@ watch(
         <div class="issue-skeleton-row"></div>
         <div class="issue-skeleton-row short"></div>
       </div>
-      <p v-else-if="!props.tasks.length" class="issue-empty" data-testid="issue-tasks-empty">还没有任务。</p>
+      <EmptyState
+        v-else-if="!props.tasks.length"
+        title="还没有任务"
+        description="Leader 收到 issue 后会拆成任务并派给 niuma；可以先在 Leader 房间确认目标。"
+        data-testid="issue-tasks-empty"
+      />
       <div v-else class="task-list">
         <article
           v-for="task in props.tasks"
