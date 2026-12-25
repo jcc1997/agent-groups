@@ -5,7 +5,7 @@ import {
   apiFetch,
   createLeaderApi,
   ensureOnboardingCompleted,
-  getSecretaryApi,
+  getCoSApi,
   hubState,
   mcpTool,
   openShell,
@@ -24,11 +24,11 @@ async function detailOf(hub, agentId) {
 
 test('S1 skill repository CRUD, independent leader/niuma selections, hot reload', async () => {
   const hub = hubState();
-  // Creates the base instance if this spec is run alone (secretary defaults matter below).
+  // Creates the base instance if this spec is run alone (CoS defaults matter below).
   await ensureOnboardingCompleted(hub);
 
   // M10 seed: exactly the 7 builtin platform skills (project-playbook added;
-  // task-framing replaces requirement-design; managing-up is the renamed
+  // task-framing replaces issue-design; managing-up is the renamed
   // boss-communication).
   const seeded = await apiFetch(hub, '/api/v1/skills');
   expect(seeded.status).toBe(200);
@@ -44,7 +44,7 @@ test('S1 skill repository CRUD, independent leader/niuma selections, hot reload'
     'team-delivery',
   ]);
   expect(seededList.filter((s) => s.createdByKind === 'platform').length).toBe(7);
-  for (const retired of ['boss-alignment', 'team-roles', 'secretary-duty', 'git-workflow', 'requirement-design', 'boss-communication']) {
+  for (const retired of ['boss-alignment', 'team-roles', 'cos-duty', 'git-workflow', 'issue-design', 'boss-communication']) {
     expect(seededIds).not.toContain(retired);
   }
   // Boss-controlled default selection: exactly the 6 M10 defaults
@@ -69,8 +69,8 @@ test('S1 skill repository CRUD, independent leader/niuma selections, hot reload'
   const playbookBody = playbookDetail.body.data?.skill?.body || playbookDetail.body.data?.body || '';
   expect(playbookBody).toContain('**Goal:**');
   expect(playbookBody.toLowerCase()).toContain('workflow');
-  // task-framing replaces requirement-design: Chinese name, English description
-  // and body includes its Goal + the formal-requirement rules.
+  // task-framing replaces issue-design: Chinese name, English description
+  // and body includes its Goal + the formal-issue rules.
   const framing = seededList.find((s) => s.id === 'task-framing');
   expect(framing?.name).toBe('接任务先定框');
   expect(framing?.description).toContain('clear, agreed frame');
@@ -79,11 +79,11 @@ test('S1 skill repository CRUD, independent leader/niuma selections, hot reload'
   const framingBody = framingDetail.body.data?.skill?.body || framingDetail.body.data?.body || '';
   expect(framingBody).toContain('**Goal:**');
   expect(framingBody).toContain('can only be closed through acceptance');
-  expect(framingBody).not.toContain('requirement-design');
+  expect(framingBody).not.toContain('issue-design');
 
-  // Secretary singleton defaults to the new secretary skill (managing-up).
-  const secretary = await getSecretaryApi(hub);
-  expect(secretary?.skills).toEqual(['managing-up']);
+  // CoS singleton defaults to the new CoS skill (managing-up).
+  const cos = await getCoSApi(hub);
+  expect(cos?.skills).toEqual(['managing-up']);
 
   // Create/update/delete a repository entry (boss can manage all).
   const customSlug = uid('e2e-skill');
@@ -236,7 +236,7 @@ test('S1-UI skills repo editor on /settings/skills and leader skill selection on
   await expect(reviewRow).toHaveAttribute('data-created-by-kind', 'platform');
   await expect(reviewRow).toHaveAttribute('data-default-selected', 'false');
   await expect(reviewRow.getByTestId('skill-row-default-tag')).toHaveCount(0);
-  for (const retired of ['boss-alignment', 'team-roles', 'secretary-duty', 'git-workflow', 'requirement-design', 'boss-communication']) {
+  for (const retired of ['boss-alignment', 'team-roles', 'cos-duty', 'git-workflow', 'issue-design', 'boss-communication']) {
     await expect(page.locator(`[data-testid="skill-row"][data-skill-id="${retired}"]`)).toHaveCount(0);
   }
 

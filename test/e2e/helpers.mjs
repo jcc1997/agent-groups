@@ -47,7 +47,7 @@ export function hubState() {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Cross-test shared state (things only available once, e.g. secretary token)  */
+/* Cross-test shared state (things only available once, e.g. cos token)  */
 /* -------------------------------------------------------------------------- */
 
 export function sharedState() {
@@ -94,7 +94,7 @@ export async function openApp(page, options = {}) {
 export async function openShell(page, options = {}) {
   const hub = options.hub || hubState();
   // The shared hub is expected to be onboarded once; tests that run alone
-  // (single spec file) bootstrap the singleton Secretary + onboarding via the
+  // (single spec file) bootstrap the singleton CoS + onboarding via the
   // real API, exactly like an operator finishing first-run setup.
   if (options.ensureBase !== false) await ensureOnboardingCompleted(hub);
   await openApp(page, { ...options, hub, path: options.path || '/leaders' });
@@ -112,43 +112,43 @@ export async function waitForLocalNodeOnline(hub, message = 'local node online')
 }
 
 /**
- * Makes sure the singleton Secretary is actually running on the current hub
+ * Makes sure the singleton CoS is actually running on the current hub
  * process. Agent rows stay "idle" in SQLite across a hub restart even though
  * the old runtime process is gone, so a real restart through the public API is
- * needed before tests that expect Secretary replies (E9 restarts the shared
- * hub earlier in the suite). Idempotent: restarting a live Secretary is safe.
+ * needed before tests that expect CoS replies (E9 restarts the shared
+ * hub earlier in the suite). Idempotent: restarting a live CoS is safe.
  */
-export async function ensureSecretaryAlive(hub) {
-  const info = await getSecretaryApi(hub);
-  if (!info?.agent?.id) throw new Error('hub has no Secretary to restart');
-  await waitForLocalNodeOnline(hub, 'local node online before restarting Secretary');
+export async function ensureCoSAlive(hub) {
+  const info = await getCoSApi(hub);
+  if (!info?.agent?.id) throw new Error('hub has no CoS to restart');
+  await waitForLocalNodeOnline(hub, 'local node online before restarting CoS');
   const res = await apiFetch(hub, `/api/v1/agents/${encodeURIComponent(info.agent.id)}/restart`, {
     method: 'POST',
     body: '{}',
   });
   if (res.status !== 200) {
-    throw new Error(`restart secretary failed: HTTP ${res.status} ${JSON.stringify(res.body)}`);
+    throw new Error(`restart cos failed: HTTP ${res.status} ${JSON.stringify(res.body)}`);
   }
   await waitUntilApi(async () => {
-    const next = await getSecretaryApi(hub);
+    const next = await getCoSApi(hub);
     return Boolean(next) && next.agent.status !== 'stopped' && next.agent.status !== 'created';
-  }, { timeout: 15_000, message: 'secretary running after restart' });
-  return getSecretaryApi(hub);
+  }, { timeout: 15_000, message: 'cos running after restart' });
+  return getCoSApi(hub);
 }
 
 /**
  * Idempotently completes the base instance state used by the shared hub:
- * singleton Secretary created+started, onboarding completed, autogit on.
- * Returns the Secretary API info (agent etc.).
+ * singleton CoS created+started, onboarding completed, autogit on.
+ * Returns the CoS API info (agent etc.).
  */
 export async function ensureOnboardingCompleted(hub) {
   const meta = await apiFetch(hub, '/api/v1/meta');
   if (meta.status !== 200) throw new Error(`GET /meta failed: ${JSON.stringify(meta.body)}`);
-  if (meta.body.data?.onboardingCompleted === true) return getSecretaryApi(hub);
-  let secretaryInfo = await getSecretaryApi(hub);
-  if (!secretaryInfo) {
-    await createSecretaryApi(hub, { runtime: 'fake', name: 'E2E 秘书' });
-    secretaryInfo = await getSecretaryApi(hub);
+  if (meta.body.data?.onboardingCompleted === true) return getCoSApi(hub);
+  let cosInfo = await getCoSApi(hub);
+  if (!cosInfo) {
+    await createCoSApi(hub, { runtime: 'fake', name: 'E2E CoS' });
+    cosInfo = await getCoSApi(hub);
   }
   const patched = await apiFetch(hub, '/api/v1/settings', {
     method: 'PATCH',
@@ -161,7 +161,7 @@ export async function ensureOnboardingCompleted(hub) {
     const next = await apiFetch(hub, '/api/v1/meta');
     return next.body.data?.onboardingCompleted === true;
   }, { timeout: 10_000, message: 'onboardingCompleted' });
-  return getSecretaryApi(hub);
+  return getCoSApi(hub);
 }
 
 /** Navigate inside the SPA without re-sending the token. */
@@ -294,11 +294,11 @@ export async function waitForStableSeq(hub, roomId, options = {}) {
 /* -------------------------------------------------------------------------- */
 
 /**
- * Creates the singleton Secretary through the boss API when the instance does
+ * Creates the singleton CoS through the boss API when the instance does
  * not have one yet. Returns its agent / token (token is only returned at
  * creation) / boss room id.
  */
-export async function createSecretaryApi(hub, options = {}) {
+export async function createCoSApi(hub, options = {}) {
   const payload = {
     runtime: options.runtime || 'fake',
     ...(options.name ? { name: options.name } : {}),
@@ -308,7 +308,7 @@ export async function createSecretaryApi(hub, options = {}) {
     ...(options.skills ? { skills: options.skills } : {}),
     ...(options.nodeId ? { nodeId: options.nodeId } : {}),
   };
-  const created = await apiFetch(hub, '/api/v1/secretary', {
+  const created = await apiFetch(hub, '/api/v1/cos', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
@@ -321,43 +321,43 @@ export async function createSecretaryApi(hub, options = {}) {
     roomId = created.body.data.roomId || created.body.data.currentRoomId || '';
   } else if (created.status === 409) {
     // Already exists — adopt it (read-only; the token is only shown once).
-    const existing = await apiFetch(hub, '/api/v1/secretary');
+    const existing = await apiFetch(hub, '/api/v1/cos');
     if (existing.status !== 200) {
-      throw new Error(`create secretary conflict then GET failed: ${JSON.stringify(existing.body)}`);
+      throw new Error(`create cos conflict then GET failed: ${JSON.stringify(existing.body)}`);
     }
     agent = existing.body.data.agent;
     roomId = existing.body.data.roomId || existing.body.data.currentRoomId || '';
   } else {
-    throw new Error(`create secretary failed: HTTP ${created.status} ${JSON.stringify(created.body)}`);
+    throw new Error(`create cos failed: HTTP ${created.status} ${JSON.stringify(created.body)}`);
   }
-  if (!agent?.id) throw new Error(`secretary response missing agent: ${JSON.stringify(created.body)}`);
+  if (!agent?.id) throw new Error(`cos response missing agent: ${JSON.stringify(created.body)}`);
   // The raw agent token is returned once at creation; remember it in the
   // per-port harness state so later API/MCP assertions can use the real token.
-  if (token) remember('secretaryToken', token);
-  // POST /secretary only creates; the 06 step explicitly starts it afterwards.
+  if (token) remember('cosToken', token);
+  // POST /cos only creates; the 06 step explicitly starts it afterwards.
   // A fresh hub rejects start until its local execution node connects.
-  await waitForLocalNodeOnline(hub, 'local node online before starting secretary');
+  await waitForLocalNodeOnline(hub, 'local node online before starting cos');
   const started = await apiFetch(hub, `/api/v1/agents/${encodeURIComponent(agent.id)}/start`, {
     method: 'POST',
     body: '{}',
   });
   if (started.status !== 200) {
-    throw new Error(`start secretary failed: HTTP ${started.status} ${JSON.stringify(started.body)}`);
+    throw new Error(`start cos failed: HTTP ${started.status} ${JSON.stringify(started.body)}`);
   }
   return { agent, agentId: agent.id, token, roomId, created: created.status === 200 };
 }
 
-/** Raw secretary agent token, only available when this run created the singleton. */
-export function secretaryAgentToken() {
-  return sharedState().secretaryToken || '';
+/** Raw cos agent token, only available when this run created the singleton. */
+export function cosAgentToken() {
+  return sharedState().cosToken || '';
 }
 
-/** GET /api/v1/secretary (null when not created). */
-export async function getSecretaryApi(hub) {
-  const res = await apiFetch(hub, '/api/v1/secretary');
+/** GET /api/v1/cos (null when not created). */
+export async function getCoSApi(hub) {
+  const res = await apiFetch(hub, '/api/v1/cos');
   if (res.status === 404) return null;
   if (res.status !== 200) {
-    throw new Error(`GET /secretary failed: HTTP ${res.status} ${JSON.stringify(res.body)}`);
+    throw new Error(`GET /cos failed: HTTP ${res.status} ${JSON.stringify(res.body)}`);
   }
   return res.body.data;
 }

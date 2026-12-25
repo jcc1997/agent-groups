@@ -4,7 +4,7 @@ import {
   apiFetch,
   apiOK,
   assertNoFakeScriptFailures,
-  getSecretaryApi,
+  getCoSApi,
   here,
   listAgentsApi,
   listMessagesApi,
@@ -40,7 +40,7 @@ test('T2 start.yaml: onboarding, two Boss rounds, project/issue/team and ordered
   const hub = iso.hub;
   try {
     // Fresh first-run onboarding in the browser: skip intro, continue the
-    // auto-joined node, create the fake Secretary, skip leader and project
+    // auto-joined node, create the fake CoS, skip leader and project
     // (the scripted CoS creates those).
     await openApp(page, { hub });
     await expect(page.getByTestId('setup-page')).toBeVisible({ timeout: 25_000 });
@@ -49,24 +49,24 @@ test('T2 start.yaml: onboarding, two Boss rounds, project/issue/team and ordered
     await expect(page.getByTestId('setup-node-continue')).toBeEnabled({ timeout: 25_000 });
     await page.getByTestId('setup-node-continue').click();
     await expect(page.getByTestId('setup-page')).toHaveAttribute('data-step', '6');
-    await page.getByTestId('setup-secretary-name').fill('E2E 秘书');
-    await page.getByTestId('setup-secretary-runtime').selectOption('fake');
-    await expect(page.getByTestId('setup-secretary-create')).toBeEnabled();
-    await page.getByTestId('setup-secretary-create').click();
-    await expect(page.getByTestId('setup-secretary-created')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('setup-secretary-create').click();
+    await page.getByTestId('setup-cos-name').fill('E2E CoS');
+    await page.getByTestId('setup-cos-runtime').selectOption('fake');
+    await expect(page.getByTestId('setup-cos-create')).toBeEnabled();
+    await page.getByTestId('setup-cos-create').click();
+    await expect(page.getByTestId('setup-cos-created')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('setup-cos-create').click();
     await expect(page.getByTestId('setup-page')).toHaveAttribute('data-step', '7');
     await page.getByTestId('setup-leader-skip').click();
     await expect(page.getByTestId('setup-page')).toHaveAttribute('data-step', '8');
     await page.getByTestId('setup-project-skip').click();
-    await expect(page).toHaveURL(/\/secretary$/, { timeout: 30_000 });
+    await expect(page).toHaveURL(/\/cos$/, { timeout: 30_000 });
     await expect(page.getByTestId('boss-room')).toBeVisible({ timeout: 25_000 });
 
-    const secretary = await waitUntilApi(async () => {
-      const info = await getSecretaryApi(hub);
+    const cos = await waitUntilApi(async () => {
+      const info = await getCoSApi(hub);
       return info?.agent?.id && info.agent.status !== 'created' && info.agent.status !== 'stopped' ? info : null;
-    }, { timeout: 20_000, message: 'secretary started' });
-    const bossRoomId = secretary.roomId || secretary.agent.roomId;
+    }, { timeout: 20_000, message: 'cos started' });
+    const bossRoomId = cos.roomId || cos.agent.roomId;
     expect(bossRoomId).toBeTruthy();
 
     // Round 1: Boss states the idea; the scripted CoS asks one question with a recommendation.
@@ -91,7 +91,7 @@ test('T2 start.yaml: onboarding, two Boss rounds, project/issue/team and ordered
         (row) => row.type === 'step' && row.agent === agent && row.tool === tool && row.ok === true,
       );
       return wake('CoS', 1) && wake('CoS', 2) && wake('小周', 1) && wake('阿牛', 1)
-        && stepOK('CoS', 'project_create') && stepOK('CoS', 'requirement_create')
+        && stepOK('CoS', 'project_create') && stepOK('CoS', 'issue_create')
         && stepOK('小周', 'worker_spawn') && stepOK('小周', 'task_create')
         && stepOK('阿牛', 'room_say')
         && rows.some((row) => row.type === 'wake' && row.agent === '小周' && row.note === 'no_segment');
@@ -117,13 +117,13 @@ test('T2 start.yaml: onboarding, two Boss rounds, project/issue/team and ordered
       const data = await apiOK(hub, '/api/v1/projects');
       return (data.projects || []).find((item) => item.name === '记账本') || null;
     }, { timeout: 15_000, message: '项目 记账本 已创建' });
-    const requirements = await apiOK(hub, `/api/v1/requirements?projectId=${encodeURIComponent(project.id)}`);
-    const issue = (requirements.requirements || []).find((item) => item.title === '断网也能记账');
+    const issues = await apiOK(hub, `/api/v1/issues?projectId=${encodeURIComponent(project.id)}`);
+    const issue = (issues.issues || []).find((item) => item.title === '断网也能记账');
     expect(issue).toBeTruthy();
     expect(issue.goal).toContain('断网时也能记三笔账');
     expect(issue.ownerAgentId).toBe(agents.leader.id);
 
-    const tasks = await apiOK(hub, `/api/v1/tasks?requirementId=${encodeURIComponent(issue.id)}`);
+    const tasks = await apiOK(hub, `/api/v1/tasks?issueId=${encodeURIComponent(issue.id)}`);
     const task = (tasks.tasks || []).find((item) => item.title === '实现断网记账和本地存储');
     expect(task).toBeTruthy();
     expect(task.ownerAgentId).toBe(agents.niuma.id);
@@ -137,7 +137,7 @@ test('T2 start.yaml: onboarding, two Boss rounds, project/issue/team and ordered
     }, { timeout: 15_000, message: 'Boss 房间四段对话都在' });
     expect(bossMessages.found).toEqual([...bossMessages.found].sort((a, b) => a - b));
     expect(bossMessages.list.some((m) => authorKind(m) === 'boss' && messageText(m).includes(bossFirst))).toBe(true);
-    expect(bossMessages.list.some((m) => authorKind(m) === 'secretary' && messageText(m).includes(cosSummary))).toBe(true);
+    expect(bossMessages.list.some((m) => authorKind(m) === 'cos' && messageText(m).includes(cosSummary))).toBe(true);
 
     const orderedOnPage = async () => {
       const texts = await page.getByTestId('message-item').allInnerTexts();
@@ -189,7 +189,7 @@ test('T2 start.yaml: onboarding, two Boss rounds, project/issue/team and ordered
     await goHub(`/projects/${project.id}`);
     await expect(page.getByTestId('project-page')).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId('project-title')).toContainText('记账本', { timeout: 15_000 });
-    await expect(page.locator('[data-testid="requirement-tree-row"]').filter({ hasText: '断网也能记账' })).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('[data-testid="issue-tree-row"]').filter({ hasText: '断网也能记账' })).toBeVisible({ timeout: 20_000 });
 
     // The script log never recorded an error for the whole run.
     assertNoFakeScriptFailures(iso.state.nodeDataDir);

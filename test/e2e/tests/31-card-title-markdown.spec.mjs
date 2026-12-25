@@ -27,7 +27,7 @@ test('E31 card titles render safe inline Markdown and keep clicks/actions on des
   ].join(' ');
   const noticeText = `知会 **加粗** \`${'x'.repeat(120)}\` <script>window.__agCardXss=2</script> [规范](https://example.com/card-doc) ${marker}-notice`;
   const meetingTitle = `周会 **重要** \`v1\` ${marker}-meeting`;
-  const requirementTitle = `需求 **卡片** \`标题\` ${marker}-acc`;
+  const issueTitle = `issue **卡片** \`标题\` ${marker}-acc`;
   const acceptanceSummary = `完成 **验收** \`ok\` ${marker}-acc`;
 
   await mcpTool(hub, leader.token, 'room_say', {
@@ -58,14 +58,14 @@ test('E31 card titles render safe inline Markdown and keep clicks/actions on des
   const meetingId = requested.meetingId;
 
   const project = await mcpTool(hub, leader.token, 'project_create', { name: uid('E31 项目') });
-  const requirement = await mcpTool(hub, leader.token, 'requirement_create', {
+  const issue = await mcpTool(hub, leader.token, 'issue_create', {
     projectId: project.id,
-    title: requirementTitle,
+    title: issueTitle,
     goal: '验证卡片标题行内 Markdown',
     acceptance: '卡片标题安全渲染',
   });
   const submitted = await mcpTool(hub, leader.token, 'acceptance_submit', {
-    requirementId: requirement.id,
+    issueId: issue.id,
     branch: 'feat/e2e-card-title',
     summary: acceptanceSummary,
     howVerified: 'vitest + playwright',

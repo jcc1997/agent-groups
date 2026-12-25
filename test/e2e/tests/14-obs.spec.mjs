@@ -18,8 +18,8 @@ const readLines = (file) =>
 
 // B8/T4-OBS (D5, Stage 4): a real boss message → delivery → fake turn produces
 // turn records, trace spans and metrics under the data dir. Uses the new
-// onboarding/secretary setup: the shared hub must be onboarded first (boss
-// room + secretary), then a leader room turn is triggered.
+// onboarding/cos setup: the shared hub must be onboarded first (boss
+// room + CoS), then a leader room turn is triggered.
 test('T4-OBS turn records + traces + metrics are written for a real turn', async () => {
   const hub = hubState();
   await ensureOnboardingCompleted(hub);
@@ -27,7 +27,7 @@ test('T4-OBS turn records + traces + metrics are written for a real turn', async
   const marker = `观测链路检查-${Date.now()}`;
 
   // one boss message -> delivery -> fake turn -> room_say replies (leader +
-  // secretary are both sited in the leader room)
+  // CoS are both sited in the leader room)
   await apiFetch(hub, `/api/v1/rooms/${leader.roomId}/messages`, {
     method: 'POST',
     body: JSON.stringify({ text: marker }),

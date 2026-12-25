@@ -22,14 +22,14 @@ async function siteMap(hub) {
 
 async function submitAcceptance(hub, leader, summary) {
   const project = await mcpTool(hub, leader.token, 'project_create', { name: uid('E5 项目') });
-  const requirement = await mcpTool(hub, leader.token, 'requirement_create', {
+  const issue = await mcpTool(hub, leader.token, 'issue_create', {
     projectId: project.id,
-    title: uid('E5 需求'),
+    title: uid('E5 issue'),
     goal: '完成验收流程',
     acceptance: '验收口径：测试通过',
   });
   const submitted = await mcpTool(hub, leader.token, 'acceptance_submit', {
-    requirementId: requirement.id,
+    issueId: issue.id,
     branch: 'feat/e2e',
     summary,
     howVerified: 'go test ./...',
@@ -39,7 +39,7 @@ async function submitAcceptance(hub, leader, summary) {
   expect(submitted.roomId).toBeTruthy();
   expect(submitted.messageId).toBeTruthy();
   expect(submitted.acceptanceId).toBeTruthy();
-  return { project, requirement, submitted };
+  return { project, issue, submitted };
 }
 
 async function openQueue(page) {
@@ -54,16 +54,16 @@ function queueRow(page, acceptanceId) {
 
 // E5: leader submits an acceptance card into its own room → Boss resolves it
 // from the `/acceptances` queue (conversation-first: no separate acceptance
-// room/tab) → requirement accepted + card updated in place + knowledge memory
+// room/tab) → issue accepted + card updated in place + knowledge memory
 // written; no todos involved.
-test('E5 acceptance is approved from the 待验收 queue and closes the requirement', async ({ page }) => {
+test('E5 acceptance is approved from the 待验收 queue and closes the issue', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('E5 验收') });
   // acceptance_submit never moves a site: snapshot before the submit and
   // compare after. (A fresh hub can already have the Boss sited in this
   // Leader's room: the Boss gets an initial site row on the first room.)
   const sitesBeforeSubmit = await siteMap(hub);
-  const { project, requirement, submitted } = await submitAcceptance(hub, leader, '完成登录页');
+  const { project, issue, submitted } = await submitAcceptance(hub, leader, '完成登录页');
 
   const sitesAfterSubmit = await siteMap(hub);
   expect(sitesAfterSubmit[leader.agentId].currentRoomId).toBe(leader.roomId);
@@ -102,9 +102,9 @@ test('E5 acceptance is approved from the 待验收 queue and closes the requirem
   expect(openRoom.unreadCount).toBeGreaterThan(0);
 
   const req = await waitUntilApi(async () => {
-    const res = await apiFetch(hub, `/api/v1/requirements/${requirement.id}`);
-    return res.body?.data?.requirement?.status === 'accepted' ? res.body.data.requirement : null;
-  }, { timeout: 15_000, message: 'requirement accepted' });
+    const res = await apiFetch(hub, `/api/v1/issues/${issue.id}`);
+    return res.body?.data?.issue?.status === 'accepted' ? res.body.data.issue : null;
+  }, { timeout: 15_000, message: 'issue accepted' });
   expect(req.closedAt).toBeTruthy();
 
   const room = await getRoomApi(hub, submitted.roomId);
@@ -127,13 +127,13 @@ test('E5 acceptance is approved from the 待验收 queue and closes the requirem
     decision: 'approved',
     outcome: 'accepted',
     reason: '验收通过，辛苦',
-    requirementId: requirement.id,
+    issueId: issue.id,
     round: 1,
     acceptanceId: submitted.acceptanceId,
   });
 
   // Real acceptance memory file under the project knowledge dir.
-  const memoryPath = path.join(hub.dataDir, 'projects', project.id, 'knowledge', 'acceptance', `${requirement.id}.md`);
+  const memoryPath = path.join(hub.dataDir, 'projects', project.id, 'knowledge', 'acceptance', `${issue.id}.md`);
   expect(fs.existsSync(memoryPath), `acceptance memory missing: ${memoryPath}`).toBe(true);
   expect(fs.readFileSync(memoryPath, 'utf8')).toContain('验收知识');
 
@@ -149,12 +149,12 @@ test('E5 acceptance is approved from the 待验收 queue and closes the requirem
 });
 
 // E5 (reject branch): rejecting from the queue keeps the leader room open and
-// the requirement open; the requirement is not "accepted" and cannot be
+// the issue open; the issue is not "accepted" and cannot be
 // reopened until it has been accepted at least once.
-test('E5 acceptance reject from the queue keeps the room open, keeps requirement open and records the rejected card', async ({ page }) => {
+test('E5 acceptance reject from the queue keeps the room open, keeps issue open and records the rejected card', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('E5 打回') });
-  const { requirement, submitted } = await submitAcceptance(hub, leader, '第一版登录页');
+  const { issue, submitted } = await submitAcceptance(hub, leader, '第一版登录页');
   expect((await getRoomApi(hub, submitted.roomId)).unreadCount).toBeGreaterThan(0);
 
   // Open directly on /acceptances so the leader room (which holds the card)
@@ -177,10 +177,10 @@ test('E5 acceptance reject from the queue keeps the room open, keeps requirement
   expect(openRoom.unreadCount).toBeGreaterThan(0);
 
   const req = await waitUntilApi(async () => {
-    const res = await apiFetch(hub, `/api/v1/requirements/${requirement.id}`);
-    const r = res.body?.data?.requirement;
+    const res = await apiFetch(hub, `/api/v1/issues/${issue.id}`);
+    const r = res.body?.data?.issue;
     return r && !r.closedAt ? r : null;
-  }, { timeout: 10_000, message: 'requirement remains open' });
+  }, { timeout: 10_000, message: 'issue remains open' });
   expect(req.status).toBe('open');
   expect(req.acceptanceRound).toBe(1);
 
@@ -196,8 +196,8 @@ test('E5 acceptance reject from the queue keeps the room open, keeps requirement
   // In-place card outcome: no separate decision line in the conversation.
   expect(roomMsgs.filter((m) => m.kind === 'decision')).toEqual([]);
 
-  // Reopen is only for accepted requirements: still-open returns a conflict.
-  const reopen = await apiFetch(hub, `/api/v1/requirements/${requirement.id}/reopen`, { method: 'POST', body: '{}' });
+  // Reopen is only for accepted issues: still-open returns a conflict.
+  const reopen = await apiFetch(hub, `/api/v1/issues/${issue.id}/reopen`, { method: 'POST', body: '{}' });
   expect(reopen.status).toBe(409);
 
   // No site moved: the leader stays home and the boss stays where it was.

@@ -14,9 +14,9 @@ function unwrapToolResult(result) {
 }
 
 // B8/T2 (Stage 4): leader spawns a niuma team over MCP; one shared office
-// room per leader (all niuma co-located, boss/secretary never members); office
+// room per leader (all niuma co-located, boss/cos never members); office
 // delivery works both ways; the boss cannot read the office; acceptance
-// approval stops the real team and accepts the requirement.
+// approval stops the real team and accepts the issue.
 test('T2 niuma shared-office lifecycle, office isolation and acceptance stops the team', async () => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('T2 团队') });
@@ -32,7 +32,7 @@ test('T2 niuma shared-office lifecycle, office isolation and acceptance stops th
   const niuma = { agentId: spawned.agent.id, token: spawned.token, roomId: spawned.roomId };
   expect(spawned.agent.role).toBe('niuma');
 
-  // M7: a second niuma shares the same office room; boss/secretary never join.
+  // M7: a second niuma shares the same office room; boss/cos never join.
   const spawned2 = await mcpTool(hub, leader.token, 'worker_spawn', {
     name: uid('T2 niuma2'),
     prompt: '负责协同执行与证据整理。',
@@ -80,16 +80,16 @@ test('T2 niuma shared-office lifecycle, office isolation and acceptance stops th
     );
   }, { timeout: 25_000, message: 'leader task + niuma reply in the shared office' });
 
-  // acceptance flow: project/requirement -> acceptance_submit -> boss approves.
+  // acceptance flow: project/issue -> acceptance_submit -> boss approves.
   const project = await mcpTool(hub, leader.token, 'project_create', { name: uid('T2 团队项目') });
-  const requirement = await mcpTool(hub, leader.token, 'requirement_create', {
+  const issue = await mcpTool(hub, leader.token, 'issue_create', {
     projectId: project.id,
-    title: uid('T2 团队需求'),
+    title: uid('T2 团队 issue'),
     goal: 'g',
     acceptance: 'a',
   });
   const submitted = await mcpTool(hub, leader.token, 'acceptance_submit', {
-    requirementId: requirement.id,
+    issueId: issue.id,
     summary: '团队完成',
     howVerified: 'go test 绿',
     evidence: ['commit:abc'],
@@ -106,7 +106,7 @@ test('T2 niuma shared-office lifecycle, office isolation and acceptance stops th
   });
   expect(decision.status).toBe(200);
 
-  // niuma stopped (acceptance-approved stops the team), requirement accepted.
+  // niuma stopped (acceptance-approved stops the team), issue accepted.
   await waitUntilApi(async () => {
     const list = await apiFetch(hub, '/api/v1/agents?role=niuma');
     const all = list.body.data.agents || [];
@@ -115,7 +115,7 @@ test('T2 niuma shared-office lifecycle, office isolation and acceptance stops th
     return w1?.status === 'stopped' && w2?.status === 'stopped';
   }, { timeout: 25_000, message: 'acceptance approved stops the team' });
 
-  const req = await apiFetch(hub, `/api/v1/requirements/${requirement.id}`);
+  const req = await apiFetch(hub, `/api/v1/issues/${issue.id}`);
   expect(req.status).toBe(200);
-  expect(req.body.data.requirement.status).toBe('accepted');
+  expect(req.body.data.issue.status).toBe('accepted');
 });

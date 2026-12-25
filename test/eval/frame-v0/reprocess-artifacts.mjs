@@ -68,10 +68,10 @@ for (const runId of MANIFEST.sampling.execution_order) {
         agents: q('SELECT id, role, name, runtime, model, status, created_at FROM agents ORDER BY created_at'),
         audit_log: q('SELECT id, actor_id, action, target, created_at FROM audit_log ORDER BY id'),
         tasks: q('SELECT id, title, status, owner_agent_id FROM tasks ORDER BY created_at'),
-        acceptances: q('SELECT id, requirement_id, leader_id, status FROM acceptances'),
+        acceptances: q('SELECT id, issue_id, leader_id, status FROM acceptances'),
         projects: q('SELECT id, name, status FROM projects'),
-        requirements: q('SELECT id, title, status FROM requirements'),
-        counts: { tasks: q('SELECT count(*) AS n FROM tasks')[0]?.n ?? null, requirements: q('SELECT count(*) AS n FROM requirements')[0]?.n ?? null, projects: q('SELECT count(*) AS n FROM projects')[0]?.n ?? null, acceptances: q('SELECT count(*) AS n FROM acceptances')[0]?.n ?? null },
+        issues: q('SELECT id, title, status FROM issues'),
+        counts: { tasks: q('SELECT count(*) AS n FROM tasks')[0]?.n ?? null, issues: q('SELECT count(*) AS n FROM issues')[0]?.n ?? null, projects: q('SELECT count(*) AS n FROM projects')[0]?.n ?? null, acceptances: q('SELECT count(*) AS n FROM acceptances')[0]?.n ?? null },
       };
       db.close();
     }
