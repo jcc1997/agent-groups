@@ -5,7 +5,7 @@ import { buildBoardTokenSources } from '../lib/boardView'
 import type { ComposerTokenSource } from '../lib/composerTokens'
 import type { ReferenceCard } from '../lib/referenceCards'
 import type { Board } from '../api/types'
-import type { BoardViewKind, ChatMessage, ComposerPayload } from '../types'
+import type { ChatMessage, ComposerPayload } from '../types'
 import Button from './ui/Button.vue'
 import Composer from './ui/Composer.vue'
 import ErrorBanner from './ui/ErrorBanner.vue'
@@ -13,7 +13,6 @@ import MessageList from './room/MessageList.vue'
 import BoardContent from './room/BoardContent.vue'
 import MeetingDesktop from './room/MeetingDesktop.vue'
 import MeetingMedium from './room/MeetingMedium.vue'
-import MeetingMobile from './room/MeetingMobile.vue'
 import WorkingIndicator from './room/WorkingIndicator.vue'
 
 /**
@@ -39,8 +38,6 @@ const props = withDefaults(
     roomId?: string
     /** Board header title (usually the issue title). */
     boardTitle?: string
-    /** Mobile panel from the meeting route (`board` | `chat`); desktop and medium show both panes. */
-    view?: BoardViewKind
     /** Meeting closed → chat is read-only (composer hidden); the board is always read-only. */
     readonly?: boolean
     /** No linked issue → discussion only (no whiteboard pane). */
@@ -75,7 +72,6 @@ const props = withDefaults(
     showBoardHeader?: boolean
   }>(),
   {
-    view: 'board',
     readonly: false,
     discussionOnly: false,
     chat: true,
@@ -249,7 +245,7 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
   />
 
   <MeetingMedium
-    v-else-if="size === 'medium'"
+    v-else
     ref="meetingComposer"
     :issue-id="props.issueId"
     :board-title="props.boardTitle"
@@ -267,34 +263,6 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
     :readonly="props.readonly"
     :chat-open="chatOpen"
     :on-chat-open-change="(value: boolean) => (chatOpen = value)"
-    :has-earlier="props.hasEarlier"
-    :loading-earlier="props.loadingEarlier"
-    :on-load-earlier="props.onLoadEarlier"
-    :on-retry-send="retrySend"
-    :on-ref-quote="props.readonly ? undefined : quoteReference"
-    :send-error="props.sendError"
-    :on-board-loaded="onBoardLoaded"
-    :on-board-page-change="onBoardPageChange"
-  />
-
-  <MeetingMobile
-    v-else
-    ref="meetingComposer"
-    :view="props.view || 'board'"
-    :issue-id="props.issueId"
-    :board-title="props.boardTitle"
-    :room-id="props.roomId"
-    :messages="messages"
-    :messages-loading="props.messagesLoading"
-    :messages-error="props.messagesError"
-    :on-retry-messages="props.onRetryMessages"
-    :draft="props.draft || ''"
-    :on-update="updateDraft"
-    :on-send="send"
-    :token-sources="allTokenSources"
-    :skill-ids="props.skillIds"
-    :skill-options="props.skillOptions"
-    :readonly="props.readonly"
     :has-earlier="props.hasEarlier"
     :loading-earlier="props.loadingEarlier"
     :on-load-earlier="props.onLoadEarlier"

@@ -20,7 +20,7 @@ import ErrorBanner from '../ui/ErrorBanner.vue'
 import Icon from '../ui/Icon.vue'
 
 /**
- * Real issue detail (shared by desktop + mobile, F slice).
+ * Real issue detail (desktop, F slice).
  *
  * Keeps the prototype hierarchy: leader/status/task-count meta, 目标/验收标准/
  * 硬约束 facts, expandable read-only task rows (owner, branch, MR, worktree,

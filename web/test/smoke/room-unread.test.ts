@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { normalizeRoom } from '../../src/api/rooms'
 import type { Room } from '../../src/api/types'
 import GlobalNav from '../../src/components/GlobalNav.vue'
-import MobileTabbar from '../../src/components/MobileTabbar.vue'
 import RoomTabs from '../../src/components/room/RoomTabs.vue'
 import Tabs from '../../src/components/ui/Tabs.vue'
 import UnreadPill from '../../src/components/ui/UnreadPill.vue'
@@ -131,18 +130,12 @@ describe('unread indicators', () => {
     expect(count.attributes('aria-label')).toBe('99+ 条未读消息')
   })
 
-  it('GlobalNav and MobileTabbar show no unread red dots', () => {
+  it('GlobalNav shows no unread red dots', () => {
     const globalNav = mount(GlobalNav, {
       props: { active: 'leaders', onNavigate: vi.fn(), version: '1.2.3' },
     })
     expect(globalNav.find('[data-testid="nav-leaders-unread"]').exists()).toBe(false)
     expect(globalNav.find('.unread-pill').exists()).toBe(false)
-
-    const tabbar = mount(MobileTabbar, {
-      props: { active: 'projects', onNavigate: vi.fn() },
-    })
-    expect(tabbar.find('[data-testid="nav-projects-unread"]').exists()).toBe(false)
-    expect(tabbar.find('.unread-pill').exists()).toBe(false)
   })
 
   it('RoomTabs shows unread on non-active rooms only', () => {

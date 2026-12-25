@@ -19,7 +19,6 @@ import Icon from './Icon.vue'
  * per-project tree endpoint.
  */
 const props = defineProps<{
-  mobile: boolean
   onClose: () => void
   onNavigate: (path: string) => void
 }>()
@@ -260,17 +259,9 @@ function onKeydown(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <div
-    class="search-overlay"
-    :class="{ 'is-mobile': props.mobile }"
-    data-testid="search-overlay"
-    @click.self="props.onClose"
-  >
+  <div class="search-overlay" data-testid="search-overlay" @click.self="props.onClose">
     <section class="search-panel" role="dialog" aria-modal="true" aria-label="全局搜索">
       <header class="search-head">
-        <button v-if="props.mobile" type="button" class="search-back" aria-label="关闭搜索" @click="props.onClose">
-          <Icon name="arrow-left" :size="18" />
-        </button>
         <Icon name="search" :size="17" class="search-icon" />
         <input
           ref="input"
@@ -282,7 +273,7 @@ function onKeydown(event: KeyboardEvent): void {
           autocomplete="off"
           spellcheck="false"
         />
-        <button v-if="!props.mobile" type="button" class="search-close" aria-label="关闭" @click="props.onClose">Esc</button>
+        <button type="button" class="search-close" aria-label="关闭" @click="props.onClose">Esc</button>
       </header>
       <div v-if="query.trim()" class="search-results">
         <section v-for="group in groups" :key="group.type" class="search-group">

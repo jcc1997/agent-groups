@@ -3,15 +3,13 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AccessGate from './components/AccessGate.vue'
 import DesktopShell from './components/DesktopShell.vue'
-import MobileShell from './components/MobileShell.vue'
 import RouteContent from './components/RouteContent.vue'
 import SearchOverlay from './components/SearchOverlay.vue'
 import PwaUpdatePrompt from './components/PwaUpdatePrompt.vue'
 import ConfirmHost from './components/ui/ConfirmHost.vue'
 import ToastHost from './components/ui/ToastHost.vue'
 import { onUnauthorized } from './api/client'
-import { useViewport } from './composables/useViewport'
-import { routeMeta, routePath, viewRouteFromRouter } from './router'
+import { routeMeta, viewRouteFromRouter } from './router'
 import { nodeOverview } from './lib/teamSummary'
 import { useAgentsStore } from './stores/agents'
 import { useEventsStore } from './stores/events'
@@ -24,7 +22,7 @@ import { useCoSStore } from './stores/cos'
 import { useSessionStore } from './stores/session'
 import { useSitesStore } from './stores/sites'
 import { useUiStore } from './stores/ui'
-import type { DetailContext, Route } from './types'
+import type { Route } from './types'
 
 const router = useRouter()
 const routerRoute = useRoute()
@@ -41,13 +39,10 @@ const cos = useCoSStore()
 const projects = useProjectsStore()
 const nodes = useNodesStore()
 
-const { size } = useViewport()
-const isMobile = computed(() => size.value === 'small')
 /** Service worker + update prompt only in the built app (Vite dev serves src/). */
 const pwaEnabled = import.meta.env.PROD
 
 const searchOpen = ref(false)
-const previousRoute = ref<Route | null>(null)
 let shellBooted = false
 let unsubscribe: (() => void) | null = null
 
@@ -73,94 +68,10 @@ const showSetup = computed(
   () => isSetupRoute.value && !needsCoS.value && onboardingCompleted.value !== true,
 )
 
-const bossSiteText = computed(() => sites.bossSiteText)
 /** Non-revoked nodes that are not online; shown in the bottom-left footer when > 0. */
 const offlineNodes = computed(() => nodeOverview(nodes.nodes).offline)
 const appVersion = computed(() => metaStore.version)
 const connected = computed(() => events.status === 'live' || events.status === 'connecting' || events.status === 'idle')
-
-/* -------------------------------------------------------------------------- */
-/* Mobile page-stack context                                                   */
-/* -------------------------------------------------------------------------- */
-
-function leaderOf(leaderId: string) {
-  return agents.agents.find((agent) => agent.id === leaderId)
-}
-
-function roomWord(room: 'direct' | 'acceptance'): string {
-  return room === 'acceptance' ? '验收' : 'Leader 房间'
-}
-
-function meetingStatusLabel(status: string | undefined): string {
-  if (status === 'requested') return '待确认'
-  if (status === 'open') return '进行中'
-  if (status === 'cancelled') return '已取消'
-  if (status === 'closed') return '已结束'
-  return ''
-}
-
-const topbarTitle = computed(() => {
-  const current = viewRoute.value
-  if (current.name === 'leader') return leaderOf(current.leaderId)?.name || 'Leader'
-  if (current.name === 'leader-config') return 'Leader 配置'
-  if (current.name === 'cos') return cos.name || 'CoS'
-  if (current.name === 'meeting') return meetings.byId.get(current.meetingId)?.title || '会议'
-  if (current.name === 'meetings') return '会议'
-  if (current.name === 'projects' || current.name === 'project' || current.name === 'project-settings' || current.name === 'project-knowledge') {
-    if (current.name === 'projects') return '项目'
-    return projects.projects.find((item) => item.id === current.projectId)?.name || '项目'
-  }
-  if (current.name === 'project-issue') return 'issue'
-  return meta.value.title
-})
-
-const topbarSubtitle = computed(() => {
-  const current = viewRoute.value
-  if (current.name === 'leader') {
-    const leader = leaderOf(current.leaderId)
-    if (!leader) return roomWord(current.room)
-    const site = sites.byAgentId.get(leader.id)
-    const meeting = site?.room?.kind === 'meeting' ? ' · 会议中' : ''
-    return `${roomWord(current.room)} · ${leader.runtime}${meeting}`
-  }
-  if (current.name === 'leader-config') return leaderOf(current.leaderId)?.name || ''
-  if (current.name === 'cos') return 'CoS'
-  if (current.name === 'meeting') {
-    const meeting = meetings.byId.get(current.meetingId)
-    if (!meeting) return ''
-    const count = meeting.participants.length
-    return `${meetingStatusLabel(meeting.status)}${count ? ` · ${count} 人` : ''}`
-  }
-  if (current.name === 'project-knowledge') return '知识库'
-  if (current.name === 'project-issue') {
-    const project = projects.projects.find((item) => item.id === current.projectId)
-    return project ? project.name : ''
-  }
-  return ''
-})
-
-const context = computed<DetailContext>(() => {
-  const current = viewRoute.value
-  const leaderId = current.name === 'leader' || current.name === 'leader-config' ? current.leaderId : ''
-  const isProjectRoot = current.name === 'project'
-  return {
-    title: topbarTitle.value,
-    subtitle: topbarSubtitle.value,
-    site:
-      current.name === 'leader' || current.name === 'cos' || current.name === 'meeting'
-        ? bossSiteText.value
-        : undefined,
-    backLabel: meta.value.backLabel,
-    onBack: goBack,
-    onConfig:
-      current.name === 'leader'
-        ? () => go(routePath({ name: 'leader-config', leaderId: leaderId }))
-        : isProjectRoot
-          ? () => go(routePath({ name: 'project-settings', projectId: current.projectId }))
-          : undefined,
-    actionLabel: isProjectRoot ? '项目设置' : current.name === 'leader' ? 'Leader 配置' : '设置',
-  }
-})
 
 /* -------------------------------------------------------------------------- */
 /* Boot / data                                                                 */
@@ -258,15 +169,6 @@ watch(
   },
 )
 
-watch(
-  viewRoute,
-  (next, prev) => {
-    if (prev) previousRoute.value = prev
-    void next
-  },
-  { flush: 'sync' },
-)
-
 function boot(): void {
   ui.applyTheme()
   unsubscribe = onUnauthorized((error) => {
@@ -293,15 +195,6 @@ function go(path: string): void {
   void router.push(path)
 }
 
-function goBack(): void {
-  if (isMobile.value && previousRoute.value?.name === 'project-issue') {
-    go(routePath(previousRoute.value))
-    return
-  }
-  const parent = meta.value.backPath
-  if (parent) go(parent)
-}
-
 function toggleTheme(): void {
   ui.toggleTheme()
 }
@@ -323,8 +216,6 @@ function closeSearch(): void {
   searchOpen.value = false
 }
 
-/** MobileTopbar still renders the site button until the mobile shell is removed (T8). */
-function noop(): void {}
 </script>
 
 <template>
@@ -347,7 +238,6 @@ function noop(): void {}
     <router-view v-else-if="showSetup" />
     <template v-else-if="session.phase === 'ready'">
       <DesktopShell
-        v-if="!isMobile"
         :detail="isDetail"
         :page="viewRoute.name"
         :section="meta.section"
@@ -360,28 +250,11 @@ function noop(): void {}
         :on-search="openSearch"
         :on-navigate="go"
       >
-        <RouteContent :route="viewRoute" :mobile="false" :on-navigate="go" />
+        <RouteContent :route="viewRoute" :on-navigate="go" />
       </DesktopShell>
-      <MobileShell
-        v-else
-        :detail="isDetail"
-        :page="viewRoute.name"
-        :section="meta.section"
-        :active="meta.section"
-        :context="context"
-        :boss-site="bossSiteText"
-        :connected="connected"
-        :on-site-panel="noop"
-        :on-theme="toggleTheme"
-        :on-search="openSearch"
-        :on-navigate="go"
-        :dark="ui.dark"
-      >
-        <RouteContent :route="viewRoute" :mobile="true" :on-navigate="go" />
-      </MobileShell>
     </template>
 
-    <SearchOverlay v-if="searchOpen" :mobile="isMobile" :on-close="closeSearch" :on-navigate="go" />
+    <SearchOverlay v-if="searchOpen" :on-close="closeSearch" :on-navigate="go" />
     <ConfirmHost />
     <ToastHost />
     <PwaUpdatePrompt v-if="pwaEnabled" />

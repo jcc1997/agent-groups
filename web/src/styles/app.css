@@ -156,7 +156,6 @@ h1, h2, h3, p { margin: 0; }
 .discussion-body { flex: 1; overflow: auto; padding: var(--space-2-5) var(--space-3); display: grid; gap: var(--space-2-5); }
 .discussion-msg { font-size: 11.5px; line-height: 1.6; }
 .discussion-who { font-family: var(--mono); font-size: 8px; color: var(--muted); margin-bottom: var(--space-0-5); }
-.mobile-tabs { display: none; }
 
 /* acceptance */
 .brief { max-width: 760px; margin: 0 auto var(--space-5); border: 1px solid var(--hair); background: var(--sheet-2); padding: var(--space-4) var(--space-4-5); border-radius: 8px; }
@@ -183,7 +182,7 @@ h1, h2, h3, p { margin: 0; }
 .input:focus, .select:focus, .textarea:focus { border-color: var(--copper); box-shadow: 0 0 0 2px rgba(160,78,44,.10); }
 /* Keep native option rows on the control's own size instead of a larger UA
    default (Android Chrome renders the popup from these). iOS ignores this and
-   draws its own picker, so mobile.css only needs to stop the focus zoom. */
+   draws its own picker. */
 .select option { font: inherit; }
 .textarea { min-height: 90px; resize: vertical; }
 .switch-row { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--hair); padding: var(--space-3-25) 0; gap: var(--space-5); }
@@ -262,12 +261,7 @@ h1, h2, h3, p { margin: 0; }
   .board-main { display: block; }
   .board-blocks { padding-left: var(--space-5); }
   .discussion { margin-top: var(--space-4); max-height: 280px; }
-  .mobile-tabs { display: grid; grid-template-columns: 1fr 1fr; position: fixed; bottom: 0; left: 0; right: 0; height: 50px; background: var(--sheet); border-top: 1px solid var(--hair); z-index: 20; }
-  .mobile-tabs button { border: 0; background: none; font-size: 12px; color: var(--muted); }
-  .mobile-tabs button.active { color: var(--ink); font-weight: 600; }
   .desktop-discussion { display: none !important; }
-  .board-workspace.mobile-chat .board-page-content { display: none; }
-  .board-workspace.mobile-chat .desktop-discussion { display: flex !important; position: static; max-height: none; min-height: calc(100vh - 220px); }
 }
 
 /* visual parity refinements */
@@ -298,8 +292,6 @@ h1, h2, h3, p { margin: 0; }
   .page-title { font-size: 28px; }
   .topbar .brand span:last-child { display: none; }
   .leader-layout.collapsed .leader-index { display: none; }
-  .board-workspace.mobile-chat .board-board-area { display: none; }
-  .board-workspace.mobile-chat .desktop-discussion { display: flex; position: static; max-height: none; min-height: calc(100vh - 220px); }
   .board-layout { display: block; }
   .board-blocks { max-width: none; }
 }
@@ -381,8 +373,6 @@ h1, h2, h3, p { margin: 0; }
 .ob-preview-project b { font-family: var(--serif); font-size: 16px; font-weight: 500; }
 .ob-preview-project span { font-size: 10.5px; color: var(--muted); }
 
-/* mobile app tabbar */
-.mobile-tabbar { display: none; }
 @media (max-width: 720px) {
   .gate { display: block; }
   .gate-cover { min-height: 44vh; padding: var(--space-7) var(--space-5-5); }
@@ -397,21 +387,6 @@ h1, h2, h3, p { margin: 0; }
   .ob-visual { margin-top: var(--space-7); }
   .ob-foot { padding: 0 var(--space-4); }
   .ob-foot-meta { display: none; }
-  .app { padding-bottom: var(--space-13); }
-  .main { padding-bottom: var(--space-18); }
-  .mobile-tabbar { display: grid; grid-template-columns: 1fr 1fr 1fr; position: fixed; bottom: 0; left: 0; right: 0; height: 52px; background: var(--sheet); border-top: 1px solid var(--hair); z-index: 50; }
-  .mobile-tabbar button { border: 0; background: none; color: var(--muted); display: flex; align-items: center; justify-content: center; gap: var(--space-1-25); font-size: 11px; }
-  .mobile-tabbar button.active { color: var(--ink); font-weight: 600; }
-  .nboard-tabs, .mobile-tabs { bottom: 52px !important; }
-}
-
-/* one bottom bar: app tabbar only; meeting local switch lives above content */
-.board-view-switch { display: none; }
-@media (max-width: 720px) {
-  .board-view-switch { display: inline-flex; border: 1px solid var(--hair-strong); border-radius: 6px; background: var(--sheet); margin: 0 0 var(--space-3); align-self: flex-start; }
-  .board-view-switch button { border: 0; background: none; padding: var(--space-1-75) var(--space-3-5); font-size: 11.5px; color: var(--muted); }
-  .board-view-switch button.active { color: var(--ink); background: var(--sheet-2); }
-  .mobile-tabs { display: none !important; }
 }
 
 /* shared tabs */
@@ -421,21 +396,9 @@ h1, h2, h3, p { margin: 0; }
 .ui-tabs--segmented { display: inline-flex; gap: 0; border: 1px solid var(--hair-strong); border-radius: 6px; background: var(--sheet); overflow: hidden; }
 .ui-tabs--segmented .ui-tab { padding: var(--space-1-75) var(--space-3-5); border: 0; font-size: 11.5px; }
 .ui-tabs--segmented .ui-tab.active { background: var(--sheet-2); }
-.board-view-switch { display: none; margin-bottom: var(--space-3); }
-@media (max-width: 720px) {
-  .board-view-switch { display: inline-flex; align-self: flex-start; }
-}
 /* discussion: keep messages near top, not stretched across panel */
 .discussion-body { display: flex; flex-direction: column; gap: var(--space-3-5); align-content: flex-start; justify-content: flex-start; }
 .discussion-msg { margin: 0; }
-
-/* mobile page-stack behavior: global tabbar only on root pages */
-@media (max-width: 720px) {
-  .app { padding-bottom: 0; }
-  .app.has-tabbar { padding-bottom: var(--space-13); }
-  .app.has-tabbar .main { padding-bottom: var(--space-18); }
-  .project-back-row { display: flex; }
-}
 
 .ob-role-stack { display: grid; gap: var(--space-2); }
 .ob-boss { border: 1px solid var(--hair-strong); background: var(--sheet-2); padding: var(--space-2-5) var(--space-3); font-size: 12px; }
@@ -1181,7 +1144,7 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .project-expand.open svg { transform: rotate(90deg); }
 
 
-/* Desktop shell: tighter outer gutters; mobile has its own shell padding. */
+/* Desktop shell: tighter outer gutters. */
 @media (min-width: 721px) {
   .main {
     padding: var(--space-6) var(--space-7) var(--space-8);
@@ -1659,7 +1622,7 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   .create-dialog { width: 100%; border-radius: 14px 14px 0 0; padding: var(--space-5) var(--space-4) calc(var(--space-5) + var(--safe-bottom)); }
 }
 
-/* Global search: centered dialog on desktop, full page on mobile. */
+/* Global search: centered dialog. */
 .search-overlay {
   position: fixed;
   inset: 0;
@@ -1689,8 +1652,7 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 }
 .search-head .search-icon { color: var(--muted); flex: 0 0 auto; }
 .search-input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--ink); font-size: 15px; }
-.search-back, .search-close { border: 0; background: none; color: var(--muted); font-family: var(--mono); font-size: 10px; }
-.search-back { display: grid; place-items: center; width: 28px; height: 28px; }
+.search-close { border: 0; background: none; color: var(--muted); font-family: var(--mono); font-size: 10px; }
 .search-results { overflow: auto; padding: var(--space-2) 0 var(--space-3); }
 .search-group-label { padding: var(--space-2) var(--space-4) var(--space-1); font-family: var(--mono); font-size: 8.5px; color: var(--muted); letter-spacing: .08em; }
 .search-result { width: 100%; display: flex; align-items: baseline; gap: var(--space-3); padding: var(--space-2) var(--space-4); border: 0; background: none; text-align: left; color: var(--ink); }
@@ -1699,8 +1661,6 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .search-result-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: var(--mono); font-size: 9px; }
 .search-result svg { margin-left: auto; flex: 0 0 auto; color: var(--muted); }
 .search-empty { padding: var(--space-5) var(--space-4); color: var(--muted); font-size: 12px; }
-.search-overlay.is-mobile { padding: 0; place-items: stretch; }
-.search-overlay.is-mobile .search-panel { width: 100%; max-height: none; height: 100%; border: 0; border-radius: 0; box-shadow: none; }
 
 /* Native select arrows ignore padding; draw a token-aligned chevron instead. */
 .select {
@@ -1836,7 +1796,7 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 /* --------------------------------------------------------------------------
    721–900: compact page stack. The list is the root page; selecting a list row
    opens the full-width room page with a back link. >900 keeps the master-detail
-   split + width animation, ≤720 is the mobile shell.
+   split + width animation.
    -------------------------------------------------------------------------- */
 @media (min-width: 721px) and (max-width: 900px) {
   .leader-layout.is-compact {
@@ -1859,8 +1819,8 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
     height: auto;
     min-height: 0;
   }
-  /* The mobile shell replaces this header with its context bar; the compact
-     desktop stack has no context bar, so the boss room keeps its own header. */
+  /* The compact desktop stack has no context bar, so the boss room keeps its
+     own header. */
   .leader-layout.is-compact .boss-room-head { display: flex; }
   .leader-layout.is-compact .boss-room { min-height: 0; }
 }

@@ -12,9 +12,8 @@ export type NavSection = 'leaders' | 'acceptances' | 'meetings' | 'projects' | '
 export type RouteView = 'root' | 'detail'
 
 /**
- * Navigation metadata for the two shells:
- * - desktop keeps the global left nav and a master/detail layout;
- * - mobile only gives the app tabbar to root pages, details are a page stack.
+ * Navigation metadata for the desktop shell: global left nav and a
+ * master/detail layout.
  */
 export interface RouteMeta {
   section: NavSection

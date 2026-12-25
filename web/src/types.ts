@@ -34,7 +34,6 @@ export type Route =
 /** Uniform page contract injected by `RouteContent.vue` (A slice, frozen). */
 export interface PageProps {
   route: Route
-  mobile: boolean
   onNavigate: (path: string) => void
 }
 
@@ -177,17 +176,6 @@ export interface ComposerPayload {
   mentions?: string[]
   /** Quoted-reference card sent as message `data.ref`. */
   reference?: ReferenceCard
-}
-
-/** Mobile page-stack contextbar payload. */
-export interface DetailContext {
-  title: string
-  subtitle?: string
-  site?: string
-  backLabel?: string
-  onBack: () => void
-  onConfig?: () => void
-  actionLabel?: string
 }
 
 /** Meeting room state: whiteboard page, discussion, draft. */

@@ -145,7 +145,7 @@ describe('H1 acceptance queue (Boss 待验收)', () => {
     const { calls } = stubQueueFetch([first, second])
     const onNavigate = vi.fn()
     const wrapper = mount(AcceptancesPage, {
-      props: { route: { name: 'acceptances' }, mobile: false, onNavigate },
+      props: { route: { name: 'acceptances' }, onNavigate },
       attachTo: document.body,
     })
     await flushPromises()
@@ -233,7 +233,7 @@ describe('H1 acceptance queue (Boss 待验收)', () => {
     })
     const { calls } = stubQueueFetch([only])
     const wrapper = mount(AcceptancesPage, {
-      props: { route: { name: 'acceptances' }, mobile: true, onNavigate: vi.fn() },
+      props: { route: { name: 'acceptances' }, onNavigate: vi.fn() },
       attachTo: document.body,
     })
     await flushPromises()
@@ -260,7 +260,7 @@ describe('H1 acceptance queue (Boss 待验收)', () => {
     const only = item({ flags: [], supersedeCandidates: [] })
     const { calls } = stubQueueFetch([only])
     const wrapper = mount(AcceptancesPage, {
-      props: { route: { name: 'acceptances' }, mobile: false, onNavigate: vi.fn() },
+      props: { route: { name: 'acceptances' }, onNavigate: vi.fn() },
       attachTo: document.body,
     })
     await flushPromises()
@@ -294,7 +294,7 @@ describe('H1 acceptance queue (Boss 待验收)', () => {
     })
     const { calls } = stubQueueFetch([normal, orphan])
     const wrapper = mount(AcceptancesPage, {
-      props: { route: { name: 'acceptances' }, mobile: false, onNavigate: vi.fn() },
+      props: { route: { name: 'acceptances' }, onNavigate: vi.fn() },
       attachTo: document.body,
     })
     await flushPromises()

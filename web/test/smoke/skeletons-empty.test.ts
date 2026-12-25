@@ -102,7 +102,7 @@ describe('projects list loading and empty states', () => {
     await router.push('/projects')
     await router.isReady()
     return mount(DesktopProjectPage, {
-      props: { route: { name: 'projects' }, mobile: false, onNavigate: vi.fn() },
+      props: { route: { name: 'projects' }, onNavigate: vi.fn() },
       global: { plugins: [router] },
     })
   }

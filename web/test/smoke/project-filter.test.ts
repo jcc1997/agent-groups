@@ -3,7 +3,6 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import DesktopProjectPage from '../../src/components/project/DesktopProjectPage.vue'
-import MobileProjectPage from '../../src/components/project/MobileProjectPage.vue'
 import IssueFilterBar from '../../src/components/project/IssueFilterBar.vue'
 import {
   DEFAULT_ISSUE_FILTER,
@@ -59,7 +58,7 @@ function makeRouter() {
 }
 
 async function mountPage(
-  component: typeof DesktopProjectPage | typeof MobileProjectPage,
+  component: typeof DesktopProjectPage,
   issues: Issue[],
 ) {
   const project = { id: 'proj_1', name: '筛选测试项目', status: 'active' }
@@ -99,7 +98,7 @@ async function mountPage(
 
   const route: Route = { name: 'project', projectId: 'proj_1' }
   const wrapper = mount(component, {
-    props: { route, mobile: component === MobileProjectPage, onNavigate: vi.fn() },
+    props: { route, onNavigate: vi.fn() },
     global: { plugins: [router] },
     attachTo: document.body,
   })
@@ -223,33 +222,6 @@ describe('desktop project page status filter', () => {
     expect(wrapper.find('[data-testid="issues-filter-empty"]').exists()).toBe(false)
     expect(rowIds(wrapper, 'issue-tree-row')).toEqual(['iss_open', 'iss_accepting', 'iss_cancelled'])
     expect(wrapper.get('[data-testid="issue-filter-all"]').attributes('aria-pressed')).toBe('true')
-  })
-})
-
-describe('mobile project page status filter', () => {
-  it('uses the same default filter and updates the mobile list on switch', async () => {
-    const { wrapper, fetchMock } = await mountPage(MobileProjectPage, ALL_ISSUES)
-
-    expect(wrapper.find('[data-testid="mobile-issue-toolbar"]').exists()).toBe(true)
-    expect(rowIds(wrapper, 'issue-row')).toEqual(['iss_open', 'iss_accepting'])
-
-    await wrapper.get('[data-testid="issue-filter-accepted"]').trigger('click')
-    await nextTick()
-    expect(rowIds(wrapper, 'issue-row')).toEqual(['iss_accepted'])
-
-    await wrapper.get('[data-testid="issue-filter-all"]').trigger('click')
-    await nextTick()
-    expect(rowIds(wrapper, 'issue-row')).toEqual([
-      'iss_open',
-      'iss_accepting',
-      'iss_accepted',
-      'iss_cancelled',
-    ])
-
-    await wrapper.get('[data-testid="issue-filter-active"]').trigger('click')
-    await nextTick()
-    expect(rowIds(wrapper, 'issue-row')).toEqual(['iss_open', 'iss_accepting'])
-    expect(fetchMock.mock.calls.some(([, init]) => Boolean(init?.method && init.method !== 'GET'))).toBe(false)
   })
 })
 

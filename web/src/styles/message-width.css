@@ -48,7 +48,7 @@
 
 /* Message cards keep their own narrower desktop cap (440px, and 560px for
    the acceptance card), but still never exceed the message measure when the
-   column becomes narrow (mobile). */
+   column becomes narrow. */
 .msg > .ui-message__body > .msg-card {
   max-width: min(var(--message-max), var(--msg-card-max, 440px));
 }
@@ -93,7 +93,7 @@
    Markdown message bodies.
    Chat text is stored raw and rendered by the shared, escaping-first renderer
    (web/src/lib/markdown.ts). These rules keep the rendered blocks inside the
-   bubble on desktop and mobile: prose wraps, code blocks scroll horizontally,
+   bubble at any viewport width: prose wraps, code blocks scroll horizontally,
    and inline code/media never exceed the column.
    --------------------------------------------------------------------------- */
 .msg-text,

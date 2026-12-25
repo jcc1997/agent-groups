@@ -55,7 +55,6 @@ describe('page frame routes', () => {
     const wrapper = mount(RouteContent, {
       props: {
         route: { name: 'project-playbook', projectId: 'proj-1' },
-        mobile: false,
         onNavigate: vi.fn(),
       },
     })
@@ -158,7 +157,7 @@ describe('page frame routes', () => {
   it('dispatches not-found through RouteContent with its two navigation entries', async () => {
     const onNavigate = vi.fn()
     const wrapper = mount(RouteContent, {
-      props: { route: { name: 'not-found' }, mobile: false, onNavigate },
+      props: { route: { name: 'not-found' }, onNavigate },
     })
     expect(wrapper.get('[data-testid="not-found-page"]').text()).toContain('没有这一页')
     await wrapper.get('[data-testid="not-found-projects"]').trigger('click')

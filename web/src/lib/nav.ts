@@ -8,7 +8,7 @@ export interface NavItemDefinition {
   path: string
 }
 
-/** Primary navigation shared by the desktop sidebar and the mobile tabbar. */
+/** Primary navigation used by the desktop sidebar. */
 export const navItems: NavItemDefinition[] = [
   { id: 'projects', label: '项目', icon: 'projects', path: '/projects' },
   { id: 'leaders', label: '房间', icon: 'leader', path: '/rooms' },
