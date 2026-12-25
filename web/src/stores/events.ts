@@ -2,7 +2,8 @@ import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import { SseConnection, type SseState } from '../api/sse'
 import { asRecord, pick, pickString } from '../api/normalize'
-import type { AgentStatus, SseEvent } from '../api/types'
+import { normalizeAgent } from '../api/agents'
+import type { Agent, SseEvent } from '../api/types'
 import { useAgentsStore } from './agents'
 import { useMeetingsStore } from './meetings'
 import { useNodesStore } from './nodes'
@@ -167,13 +168,48 @@ export const useEventsStore = defineStore('events', () => {
       }
       case 'agent.status': {
         agents.applyStatusEvent(event.data)
-        // CoS is not part of GET /agents (default); patch its status projection directly.
+        // CoS is not part of GET /agents (default); patch its status/error
+        // projection directly (T5a fields included when the hub sends them).
         const candidate = pick(event.data, 'agent')
         const agentRecord = candidate && typeof candidate === 'object' ? asRecord(candidate) : asRecord(event.data)
         const agentId = pickString(agentRecord, 'id', 'agentId', 'agent_id') ?? pickString(event.data, 'agentId', 'agent_id')
         const statusRaw = pickString(agentRecord, 'status', 'state') ?? pickString(event.data, 'status', 'state') ?? ''
         if (agentId && cos.id && agentId === cos.id) {
-          if (statusRaw) cos.applyAgentPatch({ status: statusRaw as AgentStatus, statusRaw })
+          const patch: Partial<Agent> = {}
+          const statusText = statusRaw.toLowerCase()
+          if (statusRaw) {
+            const normalized = normalizeAgent({ status: statusRaw, statusRaw })
+            patch.status = normalized.status
+            patch.statusRaw = statusRaw
+            const isErrorStatus =
+              normalized.status === 'error' ||
+              statusText === 'error' ||
+              statusText === 'failed' ||
+              statusText === 'crashed'
+            if (!isErrorStatus) {
+              patch.lastError = undefined
+              patch.lastErrorKind = undefined
+              patch.lastErrorCode = undefined
+              patch.lastErrorAt = undefined
+            }
+          }
+          const lastError = pickString(agentRecord, 'lastError', 'last_error')
+          if (lastError !== undefined) patch.lastError = lastError || undefined
+          const kind = pickString(agentRecord, 'lastErrorKind', 'last_error_kind')
+          if (kind !== undefined) patch.lastErrorKind = kind || undefined
+          const code = pickString(agentRecord, 'lastErrorCode', 'last_error_code')
+          if (code !== undefined) patch.lastErrorCode = code || undefined
+          const at = pickString(agentRecord, 'lastErrorAt', 'last_error_at')
+          if (at !== undefined) patch.lastErrorAt = at || undefined
+          const model = pickString(agentRecord, 'model')
+          if (model !== undefined) patch.model = model || undefined
+          const nodeId = pickString(agentRecord, 'nodeId', 'node_id')
+          if (nodeId !== undefined) patch.nodeId = nodeId || undefined
+          const nodeStatus = pickString(agentRecord, 'nodeStatus', 'node_status')
+          if (nodeStatus !== undefined) patch.nodeStatus = nodeStatus || undefined
+          const nodeName = pickString(agentRecord, 'nodeName', 'node_name')
+          if (nodeName !== undefined) patch.nodeName = nodeName || undefined
+          cos.applyAgentPatch(patch)
         }
         // Fallback clear: any non-running status clears the working pill even
         // if its agent.working clear event was missed (reply/end/error/stop).

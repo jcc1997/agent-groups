@@ -12,9 +12,11 @@ import type { ExecutionNode } from '../api/nodes'
 import {
   createAgent,
   getAgentDetail,
+  patchAgentConfig,
   patchAgentConfigResult,
   resetAgentSession,
   restartAgent,
+  retryAgent,
   stopAgent,
   type AgentDetail,
 } from '../api/agents'
@@ -22,6 +24,7 @@ import { errorMessage } from '../api/client'
 import { listNodes, refreshNodeModels } from '../api/nodes'
 import { getPromptPreview } from '../api/personaTemplates'
 import { agentStatusLabel, displayStatus } from '../lib/agent'
+import { agentErrorDisplay, computeAgentOffline, isAgentError } from '../lib/cosStatus'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges'
 import { nodeMetaFor, type NiumaFormValue } from '../lib/leaderView'
 import {
@@ -183,7 +186,16 @@ const nowNode = computed(() => {
   if (!id) return '—'
   return leaderNode.value?.name ? `${leaderNode.value.name}（${id}）` : id
 })
-const nowLastError = computed(() => agent.value?.lastError?.trim() || '')
+const nowLastError = computed(() => {
+  const current = agent.value
+  if (!current) return ''
+  if (isAgentError(current) || current.lastError?.trim() || current.lastErrorKind) {
+    return agentErrorDisplay(current)
+  }
+  const offline = computeAgentOffline(current, nodes.value)
+  return offline.offline ? offline.reason : ''
+})
+const nowLastErrorAt = computed(() => agent.value?.lastErrorAt?.trim() || '')
 
 function runtimeIdOf(displayName: string | undefined): string {
   if (!displayName || displayName === '—') return ''
@@ -519,6 +531,10 @@ async function restartLeader(): Promise<void> {
 
 const stopping = ref(false)
 const resettingSession = ref(false)
+const retryingNow = ref(false)
+const nowModelOpen = ref(false)
+const nowModelValue = ref('')
+const nowChangingModel = ref(false)
 
 async function stopLeader(): Promise<void> {
   if (stopping.value || restarting.value || isArchived.value) return
@@ -550,6 +566,59 @@ async function stopLeader(): Promise<void> {
     ui.toast(error.value, 'error')
   } finally {
     stopping.value = false
+  }
+}
+
+async function retryNow(): Promise<void> {
+  if (retryingNow.value || isArchived.value) return
+  retryingNow.value = true
+  error.value = ''
+  savedHint.value = ''
+  try {
+    const updated = await retryAgent(props.leaderId)
+    if (updated) agents.upsert(updated)
+    await load()
+    if (error.value) return
+    savedHint.value = '已重试；配置已刷新。'
+    ui.toast(savedHint.value)
+  } catch (cause) {
+    error.value = `重试失败：${errorMessage(cause)}`
+    ui.toast(error.value, 'error')
+  } finally {
+    retryingNow.value = false
+  }
+}
+
+function toggleNowModel(): void {
+  if (nowModelOpen.value) {
+    nowModelOpen.value = false
+    return
+  }
+  nowModelValue.value = agent.value?.model ?? modelValue.value
+  error.value = ''
+  nowModelOpen.value = true
+}
+
+async function changeNowModel(value: string): Promise<void> {
+  if (!value || nowChangingModel.value || isArchived.value) return
+  nowChangingModel.value = true
+  error.value = ''
+  savedHint.value = ''
+  try {
+    const patched = await patchAgentConfig(props.leaderId, { model: value })
+    if (patched) agents.upsert(patched)
+    const updated = await restartAgent(props.leaderId)
+    if (updated) agents.upsert(updated)
+    await load()
+    if (error.value) return
+    nowModelOpen.value = false
+    savedHint.value = '已换模型并重启；新模型已生效。'
+    ui.toast(savedHint.value)
+  } catch (cause) {
+    error.value = `换模型失败：${errorMessage(cause)}`
+    ui.toast(error.value, 'error')
+  } finally {
+    nowChangingModel.value = false
   }
 }
 
@@ -898,11 +967,12 @@ onBeforeUnmount(() => {
                 <span class="field-label">跑在哪台机器</span>
                 <b data-testid="config-now-node">{{ nowNode }}</b>
               </div>
-              <div class="config-now-item config-now-item--error" :class="{ 'is-error': nowLastError }">
+              <div class="config-now-item config-now-item--error" :class="{ 'is-error': Boolean(nowLastError) }">
                 <span class="field-label">上次出错</span>
                 <b
                   data-testid="config-now-last-error"
                   :class="{ 'config-now-error': Boolean(nowLastError) }"
+                  :title="nowLastErrorAt || undefined"
                   :role="nowLastError ? 'alert' : undefined"
                 >{{ nowLastError || '—' }}</b>
               </div>
@@ -926,6 +996,34 @@ onBeforeUnmount(() => {
                 :disabled="loading || stopping || restarting || resettingSession || saving || isArchived"
                 :on-click="resetLeaderSession"
               >清空会话</Button>
+              <Button
+                v-if="nowLastError"
+                data-testid="config-now-retry"
+                :loading="retryingNow"
+                :disabled="loading || stopping || restarting || resettingSession || retryingNow || saving || isArchived"
+                :on-click="retryNow"
+              >{{ retryingNow ? '重试中…' : '重试' }}</Button>
+              <Button
+                data-testid="config-now-change-model"
+                :disabled="loading || stopping || restarting || resettingSession || nowChangingModel || saving || isArchived"
+                :on-click="toggleNowModel"
+              >{{ nowModelOpen ? '收起换模型' : '换模型' }}</Button>
+            </div>
+            <div v-if="nowModelOpen" class="config-now-model" data-testid="config-now-model-panel">
+              <p v-if="nowChangingModel" class="config-node-hint" data-testid="config-now-model-saving">
+                正在应用新模型并重启…
+              </p>
+              <ModelPicker
+                :options="modelOptions"
+                :model-value="nowModelValue"
+                :source="modelSource"
+                :error="modelError"
+                :hint="modelHint"
+                :retrying="modelsRetrying"
+                :reset-key="`now:${leaderNode?.id ?? ''}:${activeRuntime?.id ?? ''}`"
+                @update:model-value="changeNowModel"
+                @retry="retryModels"
+              />
             </div>
           </section>
 
@@ -1310,6 +1408,7 @@ onBeforeUnmount(() => {
 .config-now-item--error.is-error { border-color: var(--red); }
 .config-now-error { color: var(--red); }
 .config-now-actions { margin-top: var(--space-2-5); }
+.config-now-model { margin-top: var(--space-2-5); display: grid; gap: var(--space-2); max-width: 460px; }
 .config-model-anchor { min-width: 0; }
 .prompt-fixed-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .prompt-fields .prompt-layer p { white-space: pre-wrap; overflow-wrap: anywhere; }

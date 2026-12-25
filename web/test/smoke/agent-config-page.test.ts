@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   listAgents: vi.fn(),
   patchAgentConfigResult: vi.fn(),
   restartAgent: vi.fn(),
+  patchAgentConfig: vi.fn(),
+  retryAgent: vi.fn(),
   stopAgent: vi.fn(),
   resetAgentSession: vi.fn(),
   getPromptPreview: vi.fn(),
@@ -46,6 +48,8 @@ vi.mock('../../src/api/agents', async (importOriginal) => {
     listAgents: mocks.listAgents,
     patchAgentConfigResult: mocks.patchAgentConfigResult,
     restartAgent: mocks.restartAgent,
+    patchAgentConfig: mocks.patchAgentConfig,
+    retryAgent: mocks.retryAgent,
     stopAgent: mocks.stopAgent,
     resetAgentSession: mocks.resetAgentSession,
   }
@@ -156,13 +160,13 @@ function detailFor(agent: Agent) {
   }
 }
 
-async function mountPage(options: { hash?: string; agent?: Agent } = {}) {
+async function mountPage(options: { hash?: string; agent?: Agent; node?: ExecutionNode } = {}) {
   const agent = options.agent ?? baseAgent()
   const pinia = createPinia()
   setActivePinia(pinia)
   mocks.getAgentDetail.mockResolvedValue(detailFor(agent))
   mocks.listAgents.mockResolvedValue([agent])
-  mocks.listNodes.mockResolvedValue([NODE])
+  mocks.listNodes.mockResolvedValue([options.node ?? NODE])
   mocks.listProjects.mockResolvedValue([])
   mocks.listSites.mockResolvedValue([])
   mocks.listSkills.mockResolvedValue([])
@@ -179,6 +183,8 @@ async function mountPage(options: { hash?: string; agent?: Agent } = {}) {
     effectiveConfig: agent.effectiveConfig,
   })
   mocks.restartAgent.mockResolvedValue({ ...agent, status: 'idle' })
+  mocks.patchAgentConfig.mockResolvedValue({ ...agent })
+  mocks.retryAgent.mockResolvedValue({ ...agent, status: 'idle' })
   mocks.stopAgent.mockResolvedValue({ ...agent, status: 'stopped' })
   mocks.resetAgentSession.mockResolvedValue({ ...agent })
 
@@ -362,5 +368,116 @@ describe('Agent 页：保存后重启询问', () => {
     expect(wrapper.find('[data-testid="config-require-approval"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="config-section-basic"]').text()).not.toContain('默认项目')
     expect(wrapper.get('[data-testid="config-section-tools"]').text()).not.toContain('危险操作需审批')
+  })
+})
+
+describe('Agent 页：出错/离线原因、重试与换模型', () => {
+  it('shows classified error reason, raw detail and retries with refresh/failure reason', async () => {
+    const errorAgent = baseAgent({
+      status: 'error',
+      statusRaw: 'error',
+      model: 'model-b',
+      lastError: 'provider said no',
+      lastErrorKind: 'model_unavailable',
+      lastErrorAt: '2026-12-25T10:00:00Z',
+    })
+    const { wrapper } = await mountPage({ agent: errorAgent })
+    const lastError = wrapper.get('[data-testid="config-now-last-error"]')
+    expect(lastError.text()).toContain('模型 model-b 不可用')
+    expect(lastError.text()).toContain('provider said no')
+    expect(lastError.attributes('title')).toBe('2026-12-25T10:00:00Z')
+    expect(lastError.classes()).toContain('config-now-error')
+    expect(wrapper.get('[data-testid="config-now-retry"]').exists()).toBe(true)
+
+    const recovered = baseAgent({
+      status: 'idle',
+      statusRaw: 'idle',
+      lastError: undefined,
+      lastErrorKind: undefined,
+    })
+    mocks.getAgentDetail.mockResolvedValue(detailFor(recovered))
+    mocks.retryAgent.mockResolvedValue(recovered)
+    await wrapper.get('[data-testid="config-now-retry"]').trigger('click')
+    await flushPromises()
+    expect(mocks.retryAgent).toHaveBeenCalledWith('leader-1')
+    expect(mocks.getAgentDetail.mock.calls.length).toBeGreaterThanOrEqual(2)
+    expect(wrapper.get('[data-testid="config-now-last-error"]').text()).toBe('—')
+    expect(wrapper.find('[data-testid="config-now-retry"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="config-feedback"]').text()).toContain('已重试')
+
+    mocks.retryAgent.mockRejectedValueOnce(new Error('retry boom'))
+    const errorAgain = baseAgent({ status: 'error', statusRaw: 'error', lastErrorKind: 'timeout', lastError: 'turn stalled' })
+    mocks.getAgentDetail.mockResolvedValue(detailFor(errorAgain))
+    const mounted = await mountPage({ agent: errorAgain })
+    await mounted.wrapper.get('[data-testid="config-now-retry"]').trigger('click')
+    await flushPromises()
+    expect(mounted.wrapper.get('[data-testid="config-error"]').text()).toContain('重试失败：retry boom')
+  })
+
+  it('shows offline machine/duration as the now error', async () => {
+    const offlineNode: ExecutionNode = {
+      ...NODE,
+      status: 'offline',
+      lastSeenAt: new Date(Date.now() - 5 * 60_000 - 30_000).toISOString(),
+    }
+    const { wrapper } = await mountPage({
+      agent: baseAgent({ lastError: undefined, lastErrorKind: undefined }),
+      node: offlineNode,
+    })
+    const lastError = wrapper.get('[data-testid="config-now-last-error"]')
+    expect(lastError.text()).toContain('Node A')
+    expect(lastError.text()).toContain('断开了')
+    expect(lastError.text()).toContain('5 分钟')
+    expect(lastError.classes()).toContain('config-now-error')
+    expect(wrapper.get('[data-testid="config-now-retry"]').exists()).toBe(true)
+  })
+
+  it('now-section change model patches, auto-restarts, and reports failures', async () => {
+    const errorAgent = baseAgent({
+      status: 'error',
+      statusRaw: 'error',
+      lastError: 'model bad',
+      lastErrorKind: 'model_unavailable',
+      model: 'model-a',
+    })
+    const { wrapper } = await mountPage({ agent: errorAgent })
+    const recovered = baseAgent({
+      status: 'idle',
+      statusRaw: 'idle',
+      model: 'model-b',
+      lastError: undefined,
+      lastErrorKind: undefined,
+    })
+    mocks.getAgentDetail.mockResolvedValue(detailFor(recovered))
+    mocks.patchAgentConfig.mockResolvedValue({ ...errorAgent, model: 'model-b' })
+    mocks.restartAgent.mockResolvedValue(recovered)
+
+    await wrapper.get('[data-testid="config-now-change-model"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="config-now-model-panel"]').exists()).toBe(true)
+    await wrapper
+      .get('[data-testid="config-now-model-panel"] [data-testid="model-option"][data-model-id="model-b"]')
+      .trigger('click')
+    await flushPromises()
+    expect(mocks.patchAgentConfig).toHaveBeenCalledWith('leader-1', { model: 'model-b' })
+    expect(mocks.restartAgent).toHaveBeenCalledWith('leader-1')
+    expect(mocks.patchAgentConfig.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.restartAgent.mock.invocationCallOrder[0],
+    )
+    expect(wrapper.get('[data-testid="config-now-last-error"]').text()).toBe('—')
+    expect(wrapper.get('[data-testid="config-feedback"]').text()).toContain('换模型')
+
+    mocks.restartAgent.mockClear()
+    mocks.patchAgentConfig.mockClear()
+    const failing = await mountPage({ agent: errorAgent })
+    mocks.patchAgentConfig.mockRejectedValueOnce(new Error('patch boom'))
+    await failing.wrapper.get('[data-testid="config-now-change-model"]').trigger('click')
+    await flushPromises()
+    await failing.wrapper
+      .get('[data-testid="config-now-model-panel"] [data-testid="model-option"][data-model-id="model-b"]')
+      .trigger('click')
+    await flushPromises()
+    expect(mocks.restartAgent).not.toHaveBeenCalled()
+    expect(failing.wrapper.get('[data-testid="config-error"]').text()).toContain('换模型失败：patch boom')
   })
 })

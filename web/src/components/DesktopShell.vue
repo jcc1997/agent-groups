@@ -6,6 +6,7 @@ import type { Route } from '../types'
 import type { NavSection } from '../router'
 import AppTopbar from './AppTopbar.vue'
 import ConnectionBanner from './ConnectionBanner.vue'
+import CosAlert from './CosAlert.vue'
 import GlobalNav from './GlobalNav.vue'
 
 const props = defineProps<{
@@ -71,8 +72,9 @@ useEventListener(window, 'blur', onPointerUp)
     :data-page="props.page"
     data-testid="app-shell"
   >
-    <AppTopbar :connected="props.connected" :on-theme="props.onTheme" :on-search="props.onSearch" />
+    <AppTopbar :connected="props.connected" :on-theme="props.onTheme" :on-search="props.onSearch" :on-navigate="props.onNavigate" />
     <ConnectionBanner :status="props.connectionStatus" />
+    <CosAlert />
     <div class="workspace">
       <GlobalNav :active="props.active" :on-navigate="props.onNavigate" :compact="compact" :version="props.version" :offline="props.offline" />
       <button
