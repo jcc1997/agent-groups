@@ -77,8 +77,7 @@ func TestT3cRoomReadUnreadPaginationAndHistory(t *testing.T) {
 	}
 
 	// A forward jump (afterSeq > current cursor) is a skip read: it returns
-	// only seq 5, must not mark the skipped (0, 4] range read, and the gate
-	// must still block.
+	// only seq 5 and must not mark the skipped (0, 4] range read.
 	got := roomReadSeqs(t, e, leader, map[string]any{"roomId": room, "afterSeq": 4})
 	t3cAssertSeqs(t, "forward skip read", got, []int64{5})
 	if cur := t3cCursor(t, e, leader, rooms.RoomScope(room)); cur != 0 {
@@ -86,11 +85,6 @@ func TestT3cRoomReadUnreadPaginationAndHistory(t *testing.T) {
 	}
 	if unread := e.app.unreadCountForAgent(ctx, e.store, leader, room); unread != 4 {
 		t.Fatalf("unread after forward skip read = %d, want 4", unread)
-	}
-	if _, toolErr := e.callTool(leader, "room_say", map[string]any{
-		"roomId": room, "messages": []map[string]any{{"kind": "text", "content": []any{"blocked"}}},
-	}); toolErr == nil || toolErr.Code != shared.CodeNotCaughtUp {
-		t.Fatalf("room_say after forward skip read = %v, want NOT_CAUGHT_UP", toolErr)
 	}
 
 	// Limit 2 returns the first two unread messages and advances only to the
@@ -157,6 +151,38 @@ func TestT3cRoomReadUnreadPaginationAndHistory(t *testing.T) {
 	}
 	if cur := t3cCursor(t, e, leader, rooms.RoomScope(room)); cur != 6 {
 		t.Fatalf("cursor after own-only room_read = %d, want 6", cur)
+	}
+
+	// A forward skip read still leaves the skipped range unread; the scoped
+	// gate rejects and returns + marks only the blocking new message read in
+	// main:<room>, so a direct retry succeeds without room_read.
+	t3cInsertMessage(t, e, room, 8, "", shared.BossMemberID, shared.AuthorBoss, "eight", nil)
+	got = roomReadSeqs(t, e, leader, map[string]any{"roomId": room, "afterSeq": 7})
+	t3cAssertSeqs(t, "forward skip read 8", got, []int64{8})
+	if cur := t3cCursor(t, e, leader, rooms.RoomScope(room)); cur != 6 {
+		t.Fatalf("cursor after forward skip read 8 = %d, want 6", cur)
+	}
+	if unread := e.app.unreadCountForAgent(ctx, e.store, leader, room); unread != 1 {
+		t.Fatalf("unread after forward skip read 8 = %d, want 1", unread)
+	}
+	if _, toolErr := e.callTool(leader, "room_say", map[string]any{
+		"roomId": room, "messages": []map[string]any{{"kind": "text", "content": []any{"blocked"}}},
+	}); toolErr == nil || toolErr.Code != shared.CodeNotCaughtUp {
+		t.Fatalf("room_say after forward skip read 8 = %v, want NOT_CAUGHT_UP", toolErr)
+	}
+	if cur := t3cCursor(t, e, leader, rooms.MainScope(room)); cur != 8 {
+		t.Fatalf("main cursor after overlap rejection = %d, want 8", cur)
+	}
+	if cur := t3cCursor(t, e, leader, rooms.RoomScope(room)); cur != 6 {
+		t.Fatalf("room cursor after overlap rejection = %d, want 6", cur)
+	}
+	if unread := e.app.unreadCountForAgent(ctx, e.store, leader, room); unread != 0 {
+		t.Fatalf("unread after overlap rejection marked read = %d, want 0", unread)
+	}
+	if _, toolErr := e.callTool(leader, "room_say", map[string]any{
+		"roomId": room, "messages": []map[string]any{{"kind": "text", "content": []any{"direct retry"}}},
+	}); toolErr != nil {
+		t.Fatalf("room_say direct retry after overlap rejection = %v, want success", toolErr)
 	}
 }
 
@@ -368,7 +394,7 @@ func TestT3cCoSLeaderRoomReadClearsUnread(t *testing.T) {
 // it, own messages are ignored, and a thread read clears thread unread for an
 // office Niuma without moving its room cursor.
 func TestT3cRoomSayGateUsesUnifiedReadPosition(t *testing.T) {
-	t.Run("leader room default room_read clears gate", func(t *testing.T) {
+	t.Run("leader room overlap marks read and default room_read clears gate", func(t *testing.T) {
 		e := newM7Env(t)
 		leader, room := e.createLeader("Leader")
 		t3cInsertMessage(t, e, room, 1, "", shared.BossMemberID, shared.AuthorBoss, "unread before send", nil)
@@ -380,18 +406,35 @@ func TestT3cRoomSayGateUsesUnifiedReadPosition(t *testing.T) {
 		if toolErr == nil || toolErr.Code != shared.CodeNotCaughtUp {
 			t.Fatalf("room_say with unread = %v, want NOT_CAUGHT_UP", toolErr)
 		}
-		if got := roomReadSeqs(t, e, leader, map[string]any{"roomId": room}); len(got) != 1 || got[0] != 1 {
-			t.Fatalf("room_read = %v, want [1]", got)
+		// The blocking new message is marked read through its scoped cursor
+		// only; the room cursor stays put and own seq 2 is ignored.
+		if cur := t3cCursor(t, e, leader, rooms.MainScope(room)); cur != 1 {
+			t.Fatalf("main cursor after overlap rejection = %d, want 1", cur)
 		}
-		if cur := t3cCursor(t, e, leader, rooms.RoomScope(room)); cur != 1 {
-			t.Fatalf("cursor after room_read = %d, want 1", cur)
+		if cur := t3cCursor(t, e, leader, rooms.RoomScope(room)); cur != 0 {
+			t.Fatalf("room cursor after overlap rejection = %d, want 0", cur)
 		}
-		// Own seq 2 is newer than the cursor but is not unread and must not
-		// block the gate.
+		if unread := e.app.unreadCountForAgent(e.ctx, e.store, leader, room); unread != 0 {
+			t.Fatalf("unread after overlap rejection = %d, want 0", unread)
+		}
+		// A direct retry succeeds without calling room_read first.
+		if out, toolErr := e.callTool(leader, "room_say", map[string]any{
+			"roomId": room, "messages": []map[string]any{{"kind": "text", "content": []any{"reply after overlap"}}},
+		}); toolErr != nil || len(officeSentMessages(t, out)) != 1 {
+			t.Fatalf("room_say direct retry after overlap = %v err=%v, want success", out, toolErr)
+		}
+		// Default room_read still clears newly arrived unread messages.
+		t3cInsertMessage(t, e, room, 4, "", shared.BossMemberID, shared.AuthorBoss, "new unread", nil)
+		if got := roomReadSeqs(t, e, leader, map[string]any{"roomId": room}); len(got) != 1 || got[0] != 4 {
+			t.Fatalf("room_read new unread = %v, want [4]", got)
+		}
+		if cur := t3cCursor(t, e, leader, rooms.RoomScope(room)); cur != 4 {
+			t.Fatalf("cursor after room_read = %d, want 4", cur)
+		}
 		if _, toolErr := e.callTool(leader, "room_say", map[string]any{
 			"roomId": room, "messages": []map[string]any{{"kind": "text", "content": []any{"reply after read"}}},
 		}); toolErr != nil {
-			t.Fatalf("room_say after room_read (own seq ignored) = %v, want success", toolErr)
+			t.Fatalf("room_say after room_read = %v, want success", toolErr)
 		}
 	})
 

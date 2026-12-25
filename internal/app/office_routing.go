@@ -164,15 +164,18 @@ func (a *App) messageVisibleIgnoringSite(ctx context.Context, q ports.Queries, a
 }
 
 // agentReadCursors is one agent's unified read position in one room: the room
-// cursor (room:<id>) plus lazy thread cursors (thread:<rootId>). A message is
-// read when its seq is at or before the room cursor, or when it belongs to a
-// thread (including being that thread's root) whose cursor covers its seq.
-// Callers still exclude the agent's own messages from unread.
+// cursor (room:<id>), the main-conversation cursor (main:<id>, covering
+// messages with ThreadRootID == "") and lazy thread cursors (thread:<rootId>).
+// A message is read when its seq is at or before the room cursor; a main
+// message is also read at or before the main cursor; a thread message
+// (including being that thread's root) is also read at or before its thread
+// cursor. Callers still exclude the agent's own messages from unread.
 type agentReadCursors struct {
 	q            ports.Queries
 	agentID      string
 	roomID       string
 	roomCursor   int64
+	mainCursor   int64
 	threadCursor map[string]int64
 }
 
@@ -181,8 +184,12 @@ func (a *App) loadAgentReadCursors(ctx context.Context, q ports.Queries, agentID
 	if err != nil {
 		return nil, err
 	}
+	mainCursor, err := q.CursorGet(ctx, agentID, rooms.MainScope(roomID))
+	if err != nil {
+		return nil, err
+	}
 	return &agentReadCursors{
-		q: q, agentID: agentID, roomID: roomID, roomCursor: cursor,
+		q: q, agentID: agentID, roomID: roomID, roomCursor: cursor, mainCursor: mainCursor,
 		threadCursor: map[string]int64{},
 	}, nil
 }
@@ -202,11 +209,15 @@ func (r *agentReadCursors) threadCursorFor(ctx context.Context, rootID string) (
 	return cursor, nil
 }
 
-// isRead applies the unified read predicate: seq <= room cursor, or a thread
-// message (reply keyed by ThreadRootID, top-level root keyed by its own id)
-// with seq <= its thread cursor.
+// isRead applies the unified read predicate: seq <= room cursor; main-timeline
+// messages (ThreadRootID == "") also read at seq <= the main cursor; and a
+// thread message (reply keyed by ThreadRootID, top-level root keyed by its own
+// id) is read at seq <= its thread cursor.
 func (r *agentReadCursors) isRead(ctx context.Context, msg shared.Message) (bool, error) {
 	if msg.Seq <= r.roomCursor {
+		return true, nil
+	}
+	if msg.ThreadRootID == "" && msg.Seq <= r.mainCursor {
 		return true, nil
 	}
 	rootID := msg.ThreadRootID

@@ -76,6 +76,7 @@ type m7Env struct {
 	ctx   context.Context
 	app   *App
 	store *sqlite.Store
+	db    *sqlite.DB
 	rt    *m7FakeRuntime
 	dir   string
 }
@@ -122,7 +123,7 @@ func newM7EnvOpts(t *testing.T, window time.Duration, mutate func(*Deps)) *m7Env
 		a.Shutdown(shutdown)
 		_ = db.Close()
 	})
-	return &m7Env{t: t, ctx: ctx, app: a, store: store, rt: rt, dir: dir}
+	return &m7Env{t: t, ctx: ctx, app: a, store: store, db: db, rt: rt, dir: dir}
 }
 
 func (e *m7Env) createLeader(name string) (agentID, roomID string) {
@@ -427,12 +428,14 @@ func TestM7MentionsForceRecallRules(t *testing.T) {
 
 	// A leader's mention must NOT force-recall.
 	before := e.app.Bus().LastID()
-	if _, serr := e.callTool(leaderA, "room_say", map[string]any{
+	leaderMentionOut, serr := e.callTool(leaderA, "room_say", map[string]any{
 		"roomId": meetingRoom, "mentions": []string{leaderB},
 		"messages": []map[string]any{{"kind": "text", "content": []any{"hey B"}}},
-	}); serr != nil {
+	})
+	if serr != nil {
 		t.Fatalf("leader A room_say mention: %v", serr)
 	}
+	leaderMention := officeSentMessages(t, leaderMentionOut)[0]
 	if got := e.siteRow(leaderB); got != leaderBRoom {
 		t.Fatalf("leader mention moved leader B to %s (want stay %s)", got, leaderBRoom)
 	}
@@ -440,7 +443,7 @@ func TestM7MentionsForceRecallRules(t *testing.T) {
 
 	// Boss mention in the meeting room recalls the current member B.
 	before = e.app.Bus().LastID()
-	e.bossSend(meetingRoom, "B please come back", leaderB)
+	bossMention := e.bossSend(meetingRoom, "B please come back", leaderB)
 	if got := e.siteRow(leaderB); got != meetingRoom {
 		t.Fatalf("boss mention site = %s, want meeting room %s", got, meetingRoom)
 	}
@@ -462,34 +465,38 @@ func TestM7MentionsForceRecallRules(t *testing.T) {
 	leaderC, leaderCRoom := e.createLeader("Leader C")
 	before = e.app.Bus().LastID()
 	e.waitCaughtUp(leaderB, meetingRoom)
-	if _, serr := e.callTool(leaderB, "room_say", map[string]any{
+	leaderBSayOut, serr := e.callTool(leaderB, "room_say", map[string]any{
 		"roomId": meetingRoom, "mentions": []string{leaderC},
 		"messages": []map[string]any{{"kind": "text", "content": []any{"C not here"}}},
-	}); serr != nil {
+	})
+	if serr != nil {
 		t.Fatalf("leader B room_say non-member mention: %v", serr)
 	}
+	leaderBSay := officeSentMessages(t, leaderBSayOut)[0]
 	if got := e.siteRow(leaderC); got != leaderCRoom {
 		t.Fatalf("non-member mention moved leader C to %s", got)
 	}
 	_ = before
 
 	// CoS mention (CoS is fixed in CoS Chat but is a meeting member and may
-	// speak there) recalls the current member Leader B. Leader B leaves again,
-	// then cos mentions B.
+	// speak there) first hits the overlap gate for the unread meeting messages
+	// (rejection must not recall B), then the retry recalls the current member
+	// Leader B. Leader B leaves again, then cos mentions B.
 	if _, err := e.app.RoomEnter(e.ctx, leaderB, leaderBRoom); err != nil {
 		t.Fatalf("leader B leave meeting again: %v", err)
 	}
 	// CoS room_say must not move the cos (fixed CoS Chat) but the mention
-	// recalls B.
-	if _, serr := e.callTool(secID, "room_say", map[string]any{
+	// recalls B after the overlap retry.
+	before = e.app.Bus().LastID()
+	t3aCallOffSiteCoSOverlapThenRetry(t, e, secID, meetingRoom, map[string]any{
 		"roomId": meetingRoom, "mentions": []string{leaderB},
-		"messages": []map[string]any{{"kind": "text", "content": []any{"B please join"}}},
-	}); serr != nil {
-		t.Fatalf("cos mention room_say: %v", serr)
-	}
+		"clientRequestId": "m7-cos-mention-leader",
+		"messages":        []map[string]any{{"kind": "text", "content": []any{"B please join"}}},
+	}, []int64{messageSeq(t, leaderMention), bossMention.Seq, messageSeq(t, leaderBSay)})
 	if got := e.siteRow(leaderB); got != meetingRoom {
 		t.Fatalf("cos mention site = %s, want %s", got, meetingRoom)
 	}
+	t3aAssertHasSiteEvent(t, "cos mention recall", t3aSiteChangedEvents(t, e, before), leaderB, SiteReasonForceRecall, meetingRoom)
 	if got := e.siteRow(secID); got != bossRoom {
 		t.Fatalf("cos site = %s, want CoS Chat %s", got, bossRoom)
 	}

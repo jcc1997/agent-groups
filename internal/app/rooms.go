@@ -52,6 +52,24 @@ func (a *App) markAcceptanceRoomReadTx(ctx context.Context, q ports.Queries, roo
 	return q.CursorSet(ctx, shared.BossMemberID, rooms.RoomScope(roomID), latest, now)
 }
 
+// messageAuthorNameRole resolves the author display name and role carried by
+// message projections (room summaries and room_say overlap error details).
+func (a *App) messageAuthorNameRole(ctx context.Context, msg shared.Message) (string, string) {
+	authorName := msg.AuthorID
+	authorRole := msg.AuthorKind
+	switch {
+	case msg.AuthorKind == shared.AuthorBoss || msg.AuthorID == shared.BossMemberID:
+		return "Boss", shared.RoleBoss
+	case msg.AuthorKind == shared.AuthorSystem || msg.AuthorID == shared.AuthorSystem:
+		return "System", shared.AuthorSystem
+	default:
+		if ag, ok, gerr := a.store.GetAgent(ctx, msg.AuthorID); gerr == nil && ok {
+			authorName, authorRole = ag.Name, ag.Role
+		}
+	}
+	return authorName, authorRole
+}
+
 // roomLatestMessageView projects the newest room message (including thread
 // replies) for GET /rooms summaries. Text contains only plain text content;
 // cards/images contribute nothing.
@@ -63,18 +81,7 @@ func (a *App) roomLatestMessageView(ctx context.Context, roomID string) (*shared
 	if !found {
 		return nil, nil
 	}
-	authorName := msg.AuthorID
-	authorRole := msg.AuthorKind
-	switch {
-	case msg.AuthorKind == shared.AuthorBoss || msg.AuthorID == shared.BossMemberID:
-		authorName, authorRole = "Boss", shared.RoleBoss
-	case msg.AuthorKind == shared.AuthorSystem || msg.AuthorID == shared.AuthorSystem:
-		authorName, authorRole = "System", shared.AuthorSystem
-	default:
-		if ag, ok, gerr := a.store.GetAgent(ctx, msg.AuthorID); gerr == nil && ok {
-			authorName, authorRole = ag.Name, ag.Role
-		}
-	}
+	authorName, authorRole := a.messageAuthorNameRole(ctx, msg)
 	return &shared.RoomLatestMessage{
 		ID:           msg.ID,
 		Seq:          msg.Seq,

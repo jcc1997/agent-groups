@@ -259,5 +259,12 @@ func PageBounds(limit int) (int, *shared.Error) {
 // RoomScope returns the cursors.scope value for a room.
 func RoomScope(roomID string) string { return "room:" + roomID }
 
+// MainScope returns the cursors.scope value for a room's main conversation
+// (messages with ThreadRootID == ""). It is independent of thread cursors and
+// the room cursor so marking a main-conversation message read (for example
+// when room_say rejects an overlapping batch) never swallows unread messages
+// in other threads.
+func MainScope(roomID string) string { return "main:" + roomID }
+
 // ThreadScope returns the cursors.scope value for a thread.
 func ThreadScope(threadRootID string) string { return "thread:" + threadRootID }
