@@ -248,6 +248,7 @@ describe('settings sections loading and empty states', () => {
     await flushPromises()
     const skeleton = wrapper.get('[data-testid="prompt-template-loading"]')
     expect(skeleton.classes()).toContain('ui-skeleton--row')
+    expect(wrapper.find('[data-testid="prompt-fixed-platform-loading"]').exists()).toBe(true)
 
     pending.resolveFetch(
       jsonResponse(200, {

@@ -126,15 +126,18 @@ watch(
       </p>
       <div class="prompt-layer" data-testid="prompt-layer-platform">
         <div class="prompt-layer-head"><span>平台介绍</span><Tag>产品固定</Tag></div>
-        <p>{{ fixed?.platformIntro || '（平台介绍加载中…）' }}</p>
+        <Skeleton v-if="meta.loading && !fixed" variant="text" :lines="2" test-id="prompt-fixed-platform-loading" />
+        <p v-else>{{ fixed?.platformIntro || '—' }}</p>
       </div>
       <div class="prompt-layer" data-testid="prompt-layer-workflow">
         <div class="prompt-layer-head"><span>协作流程</span><Tag>产品固定</Tag></div>
-        <p>{{ fixed?.collaborationWorkflow || '（协作流程加载中…）' }}</p>
+        <Skeleton v-if="meta.loading && !fixed" variant="text" :lines="2" test-id="prompt-fixed-workflow-loading" />
+        <p v-else>{{ fixed?.collaborationWorkflow || '—' }}</p>
       </div>
       <div class="prompt-layer" data-testid="prompt-layer-hardrules">
         <div class="prompt-layer-head"><span>硬规则</span><Tag>产品固定</Tag><Tag>最后注入</Tag></div>
-        <p>{{ fixed?.hardRules || '（硬规则加载中…）' }}</p>
+        <Skeleton v-if="meta.loading && !fixed" variant="text" :lines="2" test-id="prompt-fixed-hardrules-loading" />
+        <p v-else>{{ fixed?.hardRules || '—' }}</p>
       </div>
     </div>
 
@@ -307,7 +310,6 @@ watch(
   cursor: pointer;
 }
 .prompt-link-note { margin-top: var(--space-1-5) !important; font-size: 10.5px; color: var(--muted); }
-.prompt-empty { font-size: 12px; color: var(--muted); padding: var(--space-2) 0; }
 .pt-list { display: grid; gap: var(--space-1-5); }
 .pt-row {
   display: grid;

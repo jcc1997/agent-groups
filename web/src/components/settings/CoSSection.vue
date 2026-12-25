@@ -657,7 +657,12 @@ onBeforeUnmount(() => {
           Skills 仓库读取失败。{{ skills.error || '' }}
           <button type="button" class="settings-text-btn" @click="retrySkills">重试</button>
         </p>
-        <p v-else-if="skills.loading && !skills.loaded" class="cos-skill-note">正在读取 Skills 仓库…</p>
+        <Skeleton
+          v-else-if="skills.loading && !skills.loaded"
+          variant="text"
+          :lines="2"
+          test-id="cos-skills-loading"
+        />
         <div v-else-if="skillOptions.length" class="skill-cfg-list cos-skill-list" data-testid="cos-skills">
           <label
             v-for="skill in skillOptions"
@@ -679,7 +684,12 @@ onBeforeUnmount(() => {
             </span>
           </label>
         </div>
-        <p v-else-if="skills.loaded" class="cos-skill-note">仓库里还没有 skill。</p>
+        <EmptyState
+          v-else-if="skills.loaded"
+          title="仓库里还没有 skill"
+          description="Skill 让 agent 复用一套做法；点右上角「管理 skill 仓库」创建后回来勾选。"
+          data-testid="cos-skills-empty"
+        />
         <p v-if="defaultSkillWarning" class="cos-inline-warn" role="status" data-testid="cos-default-skill-warning">
           仓库中未启用 {{ DEFAULT_COS_SKILL_ID }}（{{ DEFAULT_COS_SKILL_NAME }}）；下次启动不再注入。
         </p>
