@@ -61,11 +61,11 @@ node test/distributed/delivery-windows.mjs --bin ./bin/agent-groups --timeout 25
 
 ## 四、合并与验收规则
 
-1. 一个可独立回退的改动对应一个 worktree/分支/PR；登记 ID、基线 SHA、写入文件、owner；同一文件同一时刻一个写入者；新增共享文件需求先拆小 PR。流程按 [Playbook §3/§5](../project/playbook.md) 与负责人审计。
+1. 一个可独立回退的改动对应一个 worktree/分支/PR；登记 ID、基线 SHA、写入文件、owner；同一文件同一时刻一个写入者；新增共享文件需求先拆小 PR。流程按 [ship-change](../../.agents/skills/ship-change/SKILL.md) 与负责人审计。
 2. 每个 mergeable 改动有一个作者与一位独立复核人；复核结论 `APPROVE / APPROVE WITH FOLLOW-UPS / ISSUES / BLOCKED`。**follow-ups 必须显式记录**，不得把通过当作全部关闭；作者不得自批。
-3. 涉及 UI/流程跑 `make e2e`；涉及协议/数据/权限按 Playbook §5 追加；所有改动 `git diff --check`、gofmt、vet、相关测试；禁止弱化断言换绿、隐藏跳过或把未测说成已测。
-4. 主干合并由负责人审计证据后执行；发布/部署/数据操作按 Playbook §7 取得 Boss 对版本/环境/回退边界的授权；生产变更后保留同 SHA 冒烟与回滚记录。
-5. 交接/阻塞按 [Playbook §6/§8](../project/playbook.md)：BLOCKED 必须带时间、节点、需求 ID、下一步与下次检查时间；失败先保留最小复现；不靠无限重试或静默绕过。
+3. 涉及 UI/流程跑 `make e2e`；涉及协议/数据/权限按 [ci.md](ci.md#按改动范围追加检查) 追加；所有改动 `git diff --check`、gofmt、vet、相关测试；禁止弱化断言换绿、隐藏跳过或把未测说成已测。
+4. 主干合并由负责人审计证据后执行；发布/部署/数据操作按 [release.md](release.md) 取得 Boss 对版本/环境/回退边界的授权；生产变更后保留同 SHA 冒烟与回滚记录。
+5. 交接/阻塞按 [release.md](release.md#事故)：BLOCKED 必须带时间、节点、需求 ID、下一步与下次检查时间；失败先保留最小复现；不靠无限重试或静默绕过。
 6. 报告模板（每项交付回 Handback / Rollup 时）：`DONE | DONE WITH GAPS | BLOCKED`、PR/分支/验证 SHA、改动文件、命令与通过/失败/跳过数、未验证范围、风险/回退、follow-ups/待裁决项。
 
 ## 五、退出条件（质量侧）

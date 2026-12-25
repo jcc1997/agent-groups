@@ -1,6 +1,6 @@
 # 本地验证入口与 CI 现状（G3）
 
-2026-12-20 · 对应 LEAD-20261220-03（G3 本地验证入口切片）与 LEAD-20261220-07（preview 脚本回归）· 规范见 [Playbook](../project/playbook.md) §5 · 整改项见 [improvement-plan.md](improvement-plan.md) · 改动步骤见 [ship-change](../../.agents/skills/ship-change/SKILL.md)
+2026-12-20 · 对应 LEAD-20261220-03（G3 本地验证入口切片）与 LEAD-20261220-07（preview 脚本回归）· 发布见 [release.md](release.md) · 整改项见 [improvement-plan.md](improvement-plan.md) · 改动步骤见 [ship-change](../../.agents/skills/ship-change/SKILL.md)
 
 本页说明当前 [Makefile](../../Makefile) 的本地验证目标：各自覆盖什么、依赖哪些工具、参考耗时、失败/跳过语义，以及 **G1 自动回归 CI 仍未落地**。所有目标只看命令退出码：失败即非零退出，`make verify` 立即停在失败步骤；没有 `|| true`、吞日志或自动跳过整个目标的旁路开关。
 
@@ -98,6 +98,21 @@ go test ./internal/app -run 'TestAcceptanceContract' -count=1
 - Go 命令带 `-count=1`/`-count=3`，不依赖测试缓存；`make check` 的 `go test ./...` 可命中缓存（耗时更短）。
 - 失败时保留同 SHA 记录并如实报告；不通过删断言、加 skip 或改门禁换绿。
 
+## 按改动范围追加检查
+
+所有改动先过 `make check` 和 `git diff --check`。下面的要求叠加，结果必须来自最终提交。
+
+| 改了什么 | 还要证明什么 |
+|---|---|
+| 缺陷、领域规则、验收 | 保留先失败后通过的最小用例。拒绝时没有写入和多余事件，成功时提交后才通知 |
+| 界面或流程 | `make e2e`，附桌面和手机截图 |
+| Runtime | `go test ./internal/runtime/...`，覆盖续聊、取消、恢复和清理。按[接入标准](../runtime-integration-standard.md)给出真实两轮记录，模拟结果单列 |
+| Node、投递、并发 | `make test-distributed` 和 `make test-race`。断线重连后核对最终状态和副作用次数 |
+| 存储、协议、权限 | 用旧版样本验证升级、重复启动和失败恢复，不兼容和越权的请求被拒绝。写明新旧版本组合和不可逆的地方 |
+| CI 和发布 | 隔离演练：一次失败能拦住下游，修好后能放行。关掉部署副作用 |
+
+测试放在最靠近规则的一层：领域规则写 domain 单测，事务和工具入口写 app 集成测试，前端行为写 store 或组件测试，整条流程才用 E2E。真实模型调用单独控制凭据和成本，不和确定性回归混跑。
+
 ## 持久证据约定
 
 - **同 SHA 证据不能只留在 `/tmp`**：临时目录会被清理，且已有发布候选的 `make verify` 日志无留存、只剩 PR 正文声明的情况（见 [001-cp1.md](../history.md) §未验证范围）。
@@ -108,7 +123,7 @@ go test ./internal/app -run 'TestAcceptanceContract' -count=1
 
 - 目前仓库只有 [`.github/workflows/release.yml`](../../.github/workflows/release.yml)（`v*` tag 或手动触发发布/部署）。它的 PR gate 步骤仍是 `make check`（G3 后自动包含 `pnpm test:unit`；LEAD-20261220-07 起包含 preview 脚本回归），**不跑** `make verify`/`test-contract`/`test-race`/`test-distributed`/`make e2e`，也不是 PR/main 自动触发。
 - **G1（`.github/workflows/ci.yml`）尚未实现**：计划 PR 跑 `make check` + 核心浏览器冒烟，main 跑完整 E2E 与分布式严格模式；当前无 PR/main 自动 CI、无远端 required checks/分支保护（私有仓）。
-- 发布候选/合并仍按 [Playbook](../project/playbook.md) §5/§7 由作者/复核人/集成人在准确 SHA 本地执行并记录命令、通过与耗时；发布候选跑 `make verify`（F4 漂移已修复，现全绿）。
+- 发布候选/合并仍按 [ship-change](../../.agents/skills/ship-change/SKILL.md) 和 [release.md](release.md) 由作者/复核人/集成人在准确 SHA 本地执行并记录命令、通过与耗时；发布候选跑 `make verify`（F4 漂移已修复，现全绿）。
 - 剩余 G3/发布链工作（不属本切片）：`.github/workflows/ci.yml`（G1）、`release.yml` 接入 `make verify`/同 SHA 门禁与失败阻断下游发布、远端 required checks 配置与演练。
 
 ## 已解决红项与已知 flake（不弱化测试）

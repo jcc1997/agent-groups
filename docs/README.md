@@ -16,14 +16,15 @@
 
 ## 我们这个项目
 
-人和 Agent 都从 [AGENTS.md](../AGENTS.md) 开始，照里面列出的 skill 做。想看一个项目接入 Hub 后怎么写自己的解释和规则，`project/` 就是例子。
+人和 Agent 都从 [AGENTS.md](../AGENTS.md) 开始，照里面列出的 skill 做。想看一个项目接入 Hub 后怎么写自己的 Playbook，`project/` 就是例子。
 
 | 文档 | 看什么 |
 |---|---|
 | [当前目标](project/strategy.md) | 这个阶段要交出什么，先做什么 |
 | [本轮规划](project/plan.md) | 子任务、顺序、复核与验收强度 |
-| [Playbook](project/playbook.md) | 我们的六个词具体是什么，以及合并、验收和发布的规则 |
-| [验证入口](engineering/ci.md) | 各项检查覆盖什么、需要多久 |
+| [Playbook](project/playbook.md) | 我们的六个词具体是什么 |
+| [验证入口](engineering/ci.md) | 各项检查覆盖什么、不同改动要加跑什么 |
+| [发布、回退和事故](engineering/release.md) | 合并之后怎么上线，出问题怎么办 |
 | [质量待办](engineering/improvement-plan.md) | 还没完成的工程质量事项 |
 | [线上同步](guide/live-sync.md) | 合并后怎样同步 Playbook 和内置 skill |
 
@@ -33,7 +34,7 @@
 
 | 文档 | 看什么 |
 |---|---|
-| [术语](glossary.md) | 每个术语是什么、谁会看到。通用概念由 Hub 定，解释由项目定 |
+| [术语](glossary.md) | 每个术语是什么、谁会看到。意思由 Hub 定，具体写什么由项目的 Playbook 定 |
 | [架构](architecture.md) | Hub 与 Node、数据、权限、MCP 工具 |
 | [协作指引](collaboration.md) | 提示词分层、Persona、内置 skill、权限 |
 | [Runtime](runtime.md)、[接入标准](runtime-integration-standard.md) | 各 Runtime 的现状和准入要求 |

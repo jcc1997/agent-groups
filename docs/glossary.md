@@ -16,7 +16,7 @@
 
 ## 团队术语
 
-流程和层级见[方法论](concepts.md)，这里只补定义。每个词的意思由 Hub 定，具体写什么由项目定；我们自己的写法见 [Playbook](project/playbook.md#我们的六个词)。Hub 帮项目写清楚，不检查，也不因为没写就拦住工作。
+流程和层级见[方法论](concepts.md)，这里只补定义。每个词的意思由 Hub 定，具体写什么由项目定；我们自己的写法见 [Playbook](project/playbook.md)。Hub 帮项目写清楚，不检查，也不因为没写就拦住工作。
 
 | 术语 | 含义 | 不是什么 |
 |---|---|---|
@@ -29,7 +29,7 @@
 | **Handback** | Niuma 对照 Brief 交回成果，并说明没解决的 | 不是过程流水账，不隐藏失败 |
 | **Rollup** | Leader 持续向上汇报手上的工作，默认是任务逐项状态（task-by-task status）：做完的、在做的和谁在做、卡住的、需要决定的。攒够一批就邀请验收 | 不是转发 Handback，也不等到最后才做 |
 | **Proposal** | Leader 提议增加一个 issue：背景、可选方案、推荐 | 不是请示眼前的事怎么办 |
-| **Playbook** | 这个项目怎么做事，包括上面几个词的具体写法。在真实工作里改进 | 不是平台预置的流程 |
+| **Playbook** | 这个项目自己的六个词：Track、Frame、Brief、Handback、Rollup、Proposal 在这里具体是什么。项目开始时聊出第一版，团队边做边改 | 不是平台预置的流程，也不是操作手册。具体怎么操作写成 skill |
 
 **验收 Rollup（acceptance Rollup）** 是邀请验收时附的清单，对应一个冻结的版本。
 

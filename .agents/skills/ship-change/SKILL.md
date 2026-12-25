@@ -19,27 +19,29 @@ description: Take one change in the Agent Groups repository from a Brief to a me
 
 ## 2. 按这个顺序做
 
+开工前先认领：在 Hub 的 task 里写下执行人、基线 SHA、要改的文件和前置 PR。先查 issue 归谁、有没有在做，规则见[需求归属](../../../docs/engineering/requirement-ownership.md)，不要为了绕开它另建重复的。分支叫 `req/<需求ID>-<slug>`，PR 描述里写需求 ID。产品问题只记在 Hub，不重复开 GitHub issue。聊出来的结论写回 issue，只留在聊天里不算数。
+
 1. **先约定接口**。有人依赖你的输入输出时，先给出一对成功和失败的样例，双方可以并行。
-2. **先写会失败的测试**，从 Frame 约定的完成证据写起。修 bug 从复现开始。拒绝的路径要证明没有写入，成功的路径要证明提交后才通知。
+2. **先写会失败的测试**，从 Frame 里「怎样算完成」写起。修 bug 从复现开始。拒绝的路径要证明没有写入，成功的路径要证明提交后才通知。
 3. **实现**。能力放 Hub，协作习惯放指引。数据库迁移只追加，不改已发布的 schema 文件。
 4. **在真实界面或真实进程里走一遍**，不只看测试通过。
 5. **同一个 PR 里更新文档**。没做完的功能不写成已完成。
 
 ## 3. 交回
 
-推送分支，开 PR，rebase 到最新 main 且没有冲突。按 [Playbook](../../../docs/project/playbook.md) 开头的格式写 Handback。
+推送分支，开 PR，rebase 到最新 main 且没有冲突。按 [Playbook](../../../docs/project/playbook.md) 写 Handback。
 
 证据必须来自这个 SHA。改了代码，旧证据就作废。跳过的测试不算通过。
 
 ## 4. 复核
 
-复核人对照 Frame 的「算做完」和「完成证据」逐条检查，缺证据就退回，并至少自己找一个反例。退回时说明哪一条没满足、怎样复查。作者不能是唯一的复核人。没有其他模型家族可用时如实说明。
+复核人对照 Frame 和 Brief 里「怎样算完成」逐条检查，缺证据就退回，并至少自己找一个反例。退回时说明哪一条没满足、怎样复查。作者不能是唯一的复核人。没有其他模型家族可用时如实说明。
 
 ## 5. 合并
 
-- 只有获授权的集成人合并。合并前确认最新 main 上检查仍然通过。
+- 只有获授权的集成人合并，有依赖的按顺序合。有冲突先 rebase，重跑受影响的检查。合并前确认最新 main 上检查仍然通过。
 - 合并后在 main 上再跑一次 `make check`。失败就先修复或回退，再合下一个。
 - 看得见的界面和产品行为变化，用 [feature-acceptance](../feature-acceptance/SKILL.md) 交 Boss 验收。
-- **合并不等于发布。** 发布和回滚按 [Playbook §7](../../../docs/project/playbook.md) 另行授权。
+- **合并不等于发布。** 发布和回退按 [release.md](../../../docs/engineering/release.md) 另行授权。
 
-各项检查覆盖什么、需要多久，见 [ci.md](../../../docs/engineering/ci.md)。
+各项检查覆盖什么、不同改动还要加跑什么，见 [ci.md](../../../docs/engineering/ci.md)。

@@ -1,6 +1,6 @@
 # 本轮规划
 
-2026-12-25 · 分支 `feat/boss-layer-tracks` · [方法论](../concepts.md) · [我们的六个词](playbook.md#我们的六个词)
+2026-12-25 · 分支 `feat/boss-layer-tracks` · [方法论](../concepts.md) · [我们的 Playbook](playbook.md)
 
 **目标**：[交出第一个可用的版本](strategy.md)。一个没参与过项目的人，能装好 Hub，和 CoS 聊着建起第一个项目，离开，再回来看到可信的结果。
 
@@ -12,7 +12,7 @@
 |---|---|---|---|---|
 | **CoS** | C1 | Setup 和 CoS Chat | 第一次打开，接入 Node、创建 CoS，进去后左侧就是 CoS Chat | 标准 |
 | | C2 | CoS 能替 Boss 操作 | Boss 在界面上能做的事，CoS 也能做，结果一样；重复提交只生效一次 | 重 |
-| | C3 | 聊着建起项目 | 在 CoS Chat 里建项目、准备目录或 repo、写清六个词、建首批 issue 和首个 Leader，然后开工 | 标准 |
+| | C3 | 聊着建起项目 | 在 CoS Chat 里建项目、准备目录或 repo、聊出 Playbook、建首批 issue 和首个 Leader，然后开工 | 标准 |
 | | C4 | 团队只看到一个 Boss | 团队消息先由 CoS 处理，同一件事只回应一次；团队能看到的地方找不到 CoS | 重 |
 | | C5 | 移除 Secretary | 新库里没有 Secretary；旧库历史可读，旧凭证不能再写 | 重 |
 | **项目管理** | P1 | 项目有 Track | issue 归在 Track 下，可以按 Track 看；不绑定 Leader | 重 |
@@ -20,7 +20,7 @@
 | | P3 | Rollup | Boss 离开一天回来，第一屏看懂做完了什么、哪些可以一起验收、谁在做什么 | 标准 |
 | | P4 | Proposal | Leader 提议一个 issue，Boss 选做、先不做或再看看，结果回到 Leader | 标准 |
 | **沟通** | S1 | 按时叫醒 Leader | Leader 能按项目定的节奏汇报，Hub 重启后也不漏、不重复 | 重 |
-| **文档和知识** | D1 | 六个词写在项目里 | Boss 能看到每个词的意思和本项目的写法，能改；Leader 和 Niuma 能读自己项目的，读不到别的项目 | 重 |
+| **文档和知识** | D1 | Playbook 存在 Hub 里 | 属于项目。Boss 能看到每个词的意思和本项目的写法，能改；Leader 和 Niuma 能读自己项目的，读不到别的项目 | 重 |
 | **Runtime** | R1 | CoS 能在 Node 上运行 | 创建 CoS 时选 Node 和模型；重启后接着之前的对话 | 重 |
 | **方法论** | M1 | 提示词和 skill 跟上六个词 | 新 Leader 不用额外解释，就会按六个词做事；内置 skill [`run-a-track`](../../internal/domain/agents/skills/run-a-track.md) 注册启用 | 标准 |
 | **Infra** | I1 | 本地检查能完整跑通 | 干净环境里 `make check` 和 `make e2e` 稳定通过 | 标准 |
@@ -39,7 +39,7 @@
 ## 体验讨论要定的事
 
 1. CoS Chat 在左侧，右边放什么，聊出来的项目、issue 和 Leader 怎样出现在右边。
-2. 聊六个词时，CoS 怎么问，怎么让 Boss 看到并确认写下来的内容。
+2. 聊 Playbook 时，CoS 怎么问，怎么让 Boss 看到并确认写下来的内容。
 3. Boss 回来的第一屏：待验收、需要决定、Rollup、Proposal 怎么排。
 4. Boss 怎样看到 CoS 替自己说过、做过什么，怎样纠正。
 
@@ -53,7 +53,7 @@
 
 **Boss 只在四个点验收**，其余由复核人放行，在 Rollup 里告知。发布另行授权。
 
-1. 方法论和我们自己的六个词
+1. 方法论和我们自己的 Playbook
 2. 体验原型，写代码之前
 3. C3 完成后，从 CoS Chat 建项目到首个 Leader 开工
 4. 整体验收，发布之前
@@ -62,7 +62,7 @@
 
 在一台干净的机器上，由没参与过项目的人只看文档安装，用真实 Agent 走一遍。软件项目和研究项目各一次。
 
-1. 接入 Node，创建 CoS，在 CoS Chat 里建好项目、六个词、首批 issue 和首个 Leader。
+1. 接入 Node，创建 CoS，在 CoS Chat 里建好项目、Playbook、首批 issue 和首个 Leader。
 2. 关掉页面。Leader 至少完成两个 issue，第二个没有人催。
 3. 其间 Leader 发起一次验收邀请，提出一个 Proposal。
 4. 回来后一分钟内能说出：做完了什么、什么在等自己、有什么新想法。

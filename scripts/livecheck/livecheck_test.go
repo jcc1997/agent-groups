@@ -211,7 +211,7 @@ func TestCheckAgainstFakeHub(t *testing.T) {
 	// Playbook content drift → exit 1.
 	h.mu.Lock()
 	orig := h.playbook
-	h.playbook = strings.Replace(orig, "真源与追踪", "真源与追踪（edited）", 1)
+	h.playbook = orig + "\nedited on the live hub\n"
 	h.mu.Unlock()
 	if code := runCheck(args); code != 1 {
 		t.Fatalf("playbook drift check code = %d, want 1", code)

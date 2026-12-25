@@ -25,7 +25,7 @@ A worker replies with only **DONE / ISSUES / BLOCKED**, plus files, observed evi
 
 ## Rollup
 
-Read [references/rollup.md](references/rollup.md) before composing the rollup. Start with the frozen **commit + preview**. **Every brief ID in scope appears exactly once in a rollup** — as **ready-for-acceptance**, **not ready**, **blocked**, or **cancelled**. Accepted IDs are closed and omitted. No silent gaps: include every ID even when its state is poor. **No evidence = not ready** (stale evidence is no evidence).
+Before submitting to Boss, meet the bar in [references/submit.md](references/submit.md). Read [references/rollup.md](references/rollup.md) before composing the rollup. Start with the frozen **commit + preview**. **Every brief ID in scope appears exactly once in a rollup** — as **ready-for-acceptance**, **not ready**, **blocked**, or **cancelled**. Accepted IDs are closed and omitted. No silent gaps: include every ID even when its state is poor. **No evidence = not ready** (stale evidence is no evidence).
 
 For each ID give **where to look**, **what to see**, and **status**. Keep it boss-facing: no raw logs or dumps. The rollup only puts ready IDs in front of the accept owner for a decision; it never marks them accepted.
 

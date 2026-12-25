@@ -37,17 +37,17 @@ Leader 和 Boss / CoS 之间还有两个动作：**Rollup** 持续汇报、邀�
 
 中间最要紧的是 Frame。**先想好怎样算完成，再倒推要做什么。** 框得够具体，Niuma 不用猜，Leader 不用盯，Boss 看结果就能判断。
 
-## 每个项目写清自己的做法
+## Playbook：每个项目自己的六个词
 
 这六个词在哪里都是同一个意思，落到项目里要具体。例如 Handback，软件项目交 PR 和测试报告，研究项目交结论和原文出处。
 
-所以项目开始时，CoS 会和你聊清楚：分哪几条 Track，任务怎么框定，交回什么，怎么汇报。结果写在项目里，团队照着做，随时可以改。Agent Groups 自己的写法见 [Playbook](project/playbook.md#我们的六个词)，可以当例子看。
+所以项目开始时，CoS 会和你聊清楚：分哪几条 Track，任务怎么框定，交回什么，怎么汇报。聊出来的结果就是这个项目的 **Playbook**，团队照着做，随时可以改。[Agent Groups 自己的 Playbook](project/playbook.md) 可以当例子看。
 
 ## Hub 提供什么
 
 | 能力 | 用来 |
 |---|---|
-| CoS Chat | 聊着把事情安排好，也帮你写清项目的做法 |
+| CoS Chat | 聊着把事情安排好，也帮你写出 Playbook |
 | 项目、issue、task | 记录和跟踪要做的事 |
 | Room | 团队沟通 |
 | 白板和文档 | 一起写东西 |
@@ -59,7 +59,7 @@ Leader 和 Boss / CoS 之间还有两个动作：**Rollup** 持续汇报、邀�
 1. **Setup**：接入一个 Node，创建 CoS。
 2. **CoS Chat** 就在左侧，接下来都在这里聊：
    1. 创建项目，准备目录或 repo
-   2. 聊项目，写清六个词，包括有哪些 Track
+   2. 聊项目，写清六个词，也就是这个项目的 Playbook
    3. 创建首批 issue
    4. 创建首个 Leader，选 Node 和模型
    5. 开始首批任务

@@ -65,7 +65,7 @@ leader 需要你做决定时，会在 Leader 房间发**消息卡**；**同一 l
 ## 5. 验收
 
 1. leader 完成工作并自验后，提交验收（进入「待验收」清单；Leader 页没有验收 tab / 验收房间入口，历史 acceptance 行保留但不在 UI 暴露）；
-2. **待验收清单**（左侧/底部导航「待验收」，`/acceptances`）是 Boss 唯一验收界面，列出所有 `submitted` 验收卡：
+2. **待验收清单**（左侧/底部导航「待验收」，`/acceptances`）是 Boss 唯一验收界面，列出所有 `submitted` 验收卡。一张卡可以对应多个需求，通过或打回对它们一起生效：
    - 每张卡显示需求 ID/标题、概要、提交 leader 与状态、提交时间与已等待时长、分支、证据、可解析的链接/图片、PR/MR、commit SHA、检查记录；
    - 标记（flag）按当前数据只读派生，不改历史数据：`leader_archived`（Leader 已归档）、`leader_missing`（Leader 缺失）、`duplicate`（同一需求还有其它待验收卡）、`superseded_candidate`（同项目有更新的相似需求，或同 leader 有共享 PR/SHA/分支的更新提交）、`stale`（等待 ≥24h，或需求/房间已结束/缺失）、`evidence_missing`、`evidence_mismatch`（同一 PR/SHA 也出现在另一个需求的待验收卡）；
    - 详情与证据都在该卡上，没有「查看验收卡」深链；旧验收房间链接 `…/acceptance`（含 `?room=`）会重定向到该 leader 的 `/leaders/:leaderId/direct`，不会 404；
@@ -74,7 +74,7 @@ leader 需要你做决定时，会在 Leader 房间发**消息卡**；**同一 l
 4. **打回**（待验收清单，原因必填）：
    - 旧验收记为 `rejected`，验收房间关闭，leader 收到原因；
    - 需求回到 `open`（可继续/返工；若同一需求还有其它待验收卡则保持 `accepting`），下一轮重新提交时轮次 `round` 递增；**若需求已是终态 `accepted`/`closed`/`cancelled`，则保留终态与 `closedAt`，打回残留旧卡不会把已通过/已取消需求改回 `open`**；
-   - 验收卡 / 决策消息 / 审计保留；
+   - 验收卡 / 决策消息 / 审计保留；leader 修好后重新提交，会更新同一张卡，不另发新卡；
 5. **替代**（待验收清单「标记已替代」，或 Boss `POST /api/v1/acceptances/{id}/supersede`；secretary 可用 MCP `acceptance_supersede`）：
    - 原因必填；可选填替代需求 ID（须同项目）——例如旧图片池验收由新需求替代时填写新需求 ID；
    - 旧验收记为 `superseded`，验收房间关闭；旧需求关闭为 `cancelled`（若已是终态则保持；同一需求仍有其它待验收卡时——无论是否填写替代需求 ID——先保持 `accepting`，直至最后一张收尾）；新需求不改动；
@@ -86,7 +86,7 @@ leader 需要你做决定时，会在 Leader 房间发**消息卡**；**同一 l
    - `GET /api/v1/acceptances/{id}/audits` 返回该验收的审计轨迹（新→旧）：`acceptance.submit`、`decision`（直接通过写 `outcome:"accepted"`、`decision:"approved"`；打回/旧房间裁决写 `rejected`）、`acceptance.withdraw`、`acceptance.supersede`；`detail` 含 `acceptanceId`、`requirementId`、`round`、`reason`，`acceptance.supersede` 另含 `supersededBy`；`actorId` 为 boss 或 secretary（secretary 行带 `delegatedBy: boss`）或 leader；
    - 需求侧 `GET /api/v1/requirements/{id}` 的 `status` / `acceptanceRound` / `closedAt` 与验收卡状态一致；
    - 需要 SQL 直查时：`SELECT actor_id, action, target, detail, created_at FROM audit_log WHERE target = '<acceptanceId>' ORDER BY id DESC;`；
-9. 验收包格式沿用 Playbook v2.4（结果 + 逐条验收 + preview/复现步骤 + 图片如有）：本版只解析展示已有 evidence/summary 里的链接、图片、PR/SHA/检查文字，不新增 Hub 字段、不做强制校验，也不自动合并/部署。
+9. 验收包写法由项目自己定（例如结果 + 逐条验收 + preview/复现步骤 + 图片如有）：本版只解析展示已有 evidence/summary 里的链接、图片、PR/SHA/检查文字，不新增 Hub 字段、不做强制校验，也不自动合并/部署。
 
 ## 6. 项目 / 需求 / 任务（只读）
 
