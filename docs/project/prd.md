@@ -302,7 +302,7 @@ Agent Groups 这个项目分 7 条 Track，每条长期负责几个模块。**�
 flowchart TB
   P["Agent Groups"]
   P --> T1["CoS"] --> M1["CoS<br/>CoS Chat"]
-  P --> T2["项目管理"] --> M2["项目和 Track<br/>issue<br/>task"]
+  P --> T2["项目管理"] --> M2["项目<br/>issue<br/>task"]
   P --> T3["沟通"] --> M3["房间<br/>通知与投递"]
   P --> T4["文档和知识"] --> M4["文档、知识和白板"]
   P --> T5["Runtime"] --> M5["Agent 管理<br/>Node<br/>Runtime 驱动"]
@@ -313,7 +313,7 @@ flowchart TB
 | Track | 长期负责 | 这一轮要做到 |
 |---|---|---|
 | **CoS** | CoS 能像人一样管很多条线，Boss 跟它聊得顺 | 取代 Secretary，跑通和 Boss、Leader 的来回 |
-| **项目管理** | 事情从提出到完成，每一步都清楚 | Track、issue、Frame、task、Proposal 全部可用 |
+| **项目管理** | 事情从提出到完成，每一步都清楚 | 项目、issue、Frame、task 全部可用 |
 | **沟通** | 该知道的人一定知道 | 三个角色共用 site、未读和 notice，派活必达，Boss 能插话 |
 | **文档和知识** | 项目写下的东西找得到 | 接进新页面，能从 issue 引用 |
 | **Runtime** | 各种 Agent 稳定干活 | 模型可选，出错有人知道，能提交代码 |
@@ -326,7 +326,7 @@ flowchart TB
 flowchart TB
   CHAT["CoS Chat"] --> ROOM["房间"]
   COS["CoS"] --> ISSUE["issue"]
-  COS --> PROJ["项目和 Track"]
+  COS --> PROJ["项目"]
   ISSUE --> PROJ
   ISSUE --> PB["Playbook"]
   TASK["task"] --> ISSUE
@@ -354,7 +354,7 @@ flowchart TB
 
 | 模块 | 职责 | 主要数据 | 现状和改法 |
 |---|---|---|---|
-| **项目和 Track** | 项目是什么、在哪里干活、分哪几条业务线 | 项目：名字、目标、位置（repo，或某台机器上的目录）。Track：名字、负责什么 | 项目〔改造〕，现在只是一条记录，不知道代码在哪；Track〔新增〕 |
+| **项目** | 项目是什么、在哪里干活 | 名字、目标、位置（repo，或某台机器上的目录） | 〔改造〕现在只是一条记录，不知道代码在哪 |
 | **issue** | 一件事从提出到完成，包括 Frame、验收和 Proposal | issue、Frame、验收结果、Proposal | issue〔改造〕自现在的需求；其余〔新增〕。旧的验收卡、验收页〔删除〕 |
 | **task** | 一份活从派出到接受，包括 Brief 和 Handback | task、Brief、Handback | task〔改造〕，现在能记录但派了不通知；Brief 和 Handback〔新增〕 |
 
@@ -383,7 +383,7 @@ flowchart TB
 
 | 模块 | 职责 | 主要数据 | 现状和改法 |
 |---|---|---|---|
-| **Playbook** | 每个项目六个词的具体写法 | 每个项目一份，分六段。Track 那一段直接用项目的 Track 列表，不写两遍 | 〔新增〕现在只有教人写的 skill，没有地方存 |
+| **Playbook** | 每个项目六个词的具体写法 | 每个项目一篇文档，六个词各一节，Track 也写在里面 | 〔新增〕现在只有教人写的 skill，没有地方存 |
 | **skill 和提示词** | 教每个角色怎么做事 | skill、角色提示词 | 〔改造〕机制沿用，内容重写；现在大部分 skill 改了之后，正在运行的 Agent 收不到，要补上 |
 
 ### Infra Track
@@ -417,8 +417,7 @@ flowchart TB
 | 看全局：哪些在等我、每个项目走到哪 | `work_overview` | CoS | 新增 |
 | 在 CoS Chat 里回 Boss | `room_say`，不填房间 | CoS Chat | 沿用 |
 | 翻到某一页给 Boss 看，见 4.9 | `page_router` | CoS Chat | 新增 |
-| 建项目、改项目 | `project_create` `project_update` | 项目和 Track | 改造，加上位置 |
-| 建 Track、改 Track | `track_save` | 项目和 Track | 新增 |
+| 建项目、改项目 | `project_create` `project_update` | 项目 | 改造，加上位置 |
 | 写 Playbook | `playbook_update` | Playbook | 新增 |
 | 建 issue、改 issue、取消 | `issue_create` `issue_update` `issue_cancel` | issue | 改造自 `requirement_*` |
 | 把 issue 派给 Leader | `issue_dispatch` | issue | 新增 |
@@ -463,7 +462,7 @@ flowchart TB
 |---|---|
 | 和 CoS 聊 | 新增 |
 | 看所有项目、issue、task、房间，按条件筛选 | 改造，团队房间现在看不到 |
-| 新建和修改项目、Track、issue、Playbook | 新增，现在只能取消和重新打开 |
+| 新建和修改项目、issue、Playbook | 新增，现在只能取消和重新打开 |
 | 通过或退回 Frame 和验收 | 新增，平时由 CoS 做 |
 | 在任何房间说话 | 改造 |
 | 管理机器、Agent、skill、设置 | 沿用，界面重做 |
@@ -649,7 +648,7 @@ sequenceDiagram
   loop ② 直到没有含糊的地方
     C->>B: 一轮问题，每个带建议
     B->>C: 可以，或者哪里不同意
-    C->>H: ③ 更新项目、Track、Playbook、issue
+    C->>H: ③ 更新项目、Playbook、issue
     H-->>B: 当场看到，可以直接改
   end
   C->>B: ④ 复述一遍，可以开工吗？
@@ -697,15 +696,14 @@ sequenceDiagram
 
 | 谁 | 用什么 | 模块 | 结果 |
 |---|---|---|---|
-| CoS | `project_create` | 项目和 Track | 有了名字、目标和位置（repo 或某台机器的目录） |
-| CoS | `track_save` | 项目和 Track | 每条 Track 写明负责什么 |
-| CoS | `playbook_update` | Playbook | 六段写好 |
+| CoS | `project_create` | 项目 | 有了名字、目标和位置（repo 或某台机器的目录） |
+| CoS | `playbook_update` | Playbook | 一篇写好，六个词各一节。Track 那一节写明分哪几条、各负责什么 |
 | CoS | `issue_create` | issue | 首批 issue，状态**待开始** |
 | CoS | `page_router` 翻到刚建好的内容 | CoS Chat、页面框架 | Boss 边聊边看到它成形，规则见 4.9 |
 | Boss | 直接在页面上改 | 同上各模块 | 马上生效，CoS 收到「Boss 改了什么」 |
 
-- **issue 写什么**：背景、想要的结果、属于哪条 Track、优先级。不写怎么做，那是 Leader 的事。
-- **Track 和 Frame 两段必须和 Boss 聊清**，其余由 CoS 拟好给 Boss 看。Boss 不想聊就先用通用写法，以后再改。
+- **issue 写什么**：背景、想要的结果、属于哪条 Track（照 Playbook 填的标签）、优先级。不写怎么做，那是 Leader 的事。
+- **Track 和 Frame 两节必须和 Boss 聊清**，其余由 CoS 拟好给 Boss 看。Boss 不想聊就先用通用写法，以后再改。
 - **已有的项目**：CoS 先读现有内容，提出 Track 分法。
 
 ### ④ 开工
@@ -767,7 +765,7 @@ sequenceDiagram
 **`issue_read` 给 Leader 的一份**，不用再到处找：
 
 - issue 的背景和想要的结果
-- 项目的目标和位置，以及这条 Track 负责什么
+- 项目的目标和位置
 - 项目的整份 Playbook
 - CoS 的交代
 
@@ -792,7 +790,7 @@ sequenceDiagram
 | 怎样算完成 | 一条一条写，每条都能答「是」或「否」，并说明用什么证明 | 飞行模式下记三笔，重启后三笔都在。用录屏证明 |
 | 范围 | 动哪里，不动哪里 | 动记账页和本地存储，不动报表 |
 | 拆成哪些 task | 每个 task 怎样算完成，谁先谁后 | 先做本地存储，再做断网提示 |
-| 项目要求的其他内容 | 按 Playbook 的 Frame 那一段写 | 要跑哪些测试 |
+| 项目要求的其他内容 | 按 Playbook 的 Frame 那一节写 | 要跑哪些测试 |
 
 前三部分每个项目都有，页面和验收会逐条用到。第四部分是自由文字，软件、研究、财务各写各的。
 
@@ -818,7 +816,7 @@ sequenceDiagram
 | Leader | `worker_spawn` | Agent 管理 | 有合适的 Niuma |
 | Leader | `task_dispatch`：哪个 task、给谁、Brief | task | task 变成**进行中**，Brief 存在 task 上，叫醒 Niuma |
 
-**一份 Brief 的内容**：要什么结果、只改哪里、不能动什么、要通过什么检查、交回什么。具体按 Playbook 的 Brief 那一段写。Niuma 用 `task_read` 打开时，还附上 Playbook 的 Handback 那一段，知道最后怎么交。
+**一份 Brief 的内容**：要什么结果、只改哪里、不能动什么、要通过什么检查、交回什么。具体按 Playbook 的 Brief 那一节写。Niuma 用 `task_read` 打开时附上整份 Playbook，skill 告诉它看 Brief 和 Handback 两节。
 
 互不影响的 task 可以同时派给几位 Niuma。**task 的状态**是：
 
@@ -892,7 +890,7 @@ flowchart LR
 
 > 记账本：断网记账做完了，请验收，PR 和体验地址在这里。同步功能 Niuma 小李在做，明天能给你看。
 
-什么时候说、说什么，看 Playbook 的 Rollup 那一段。
+什么时候说、说什么，看 Playbook 的 Rollup 那一节。
 
 - **还有 task 没完成就请验收**：不拦，但 CoS 会看到哪几个没完成。
 
@@ -961,7 +959,7 @@ sequenceDiagram
 |---|---|---|
 | **CoS Chat** | CoS Chat、通知与投递 | 最高优先，CoS 干到一半也会先看到 |
 | **团队的房间** | 房间 | 消息以 CoS 的名义发出，另外记下是 Boss 说的。页面和 CoS 看得到这个标记，Leader 和 Niuma 看不到 |
-| **页面** | issue、项目和 Track、Playbook | 和 CoS 走同一套动作，操作人记成 Boss |
+| **页面** | issue、项目、Playbook | 和 CoS 走同一套动作，操作人记成 Boss |
 
 - Boss 和 CoS 说法不一样时，以 Boss 为准，CoS 照着调整。
 - Leader 回复时直接回给 CoS，Boss 不用等在那里。
@@ -993,7 +991,7 @@ sequenceDiagram
   H-->>C: 叫醒，写明 Boss 正在看断网记账
   C->>H: issue_update 改优先级和想要的结果
   H-->>P: 刷新，Boss 当场看到变化
-  C->>H: page_router 打开同步这条 Track
+  C->>H: page_router 打开同步那个 issue
   H-->>P: 翻到那一页
   C->>H: room_say 改好了，同步那边也要跟着调，你看一下
   H-->>P: 显示在聊天里
@@ -1002,8 +1000,8 @@ sequenceDiagram
 | 要做到 | 怎么做 | 模块 |
 |---|---|---|
 | **知道 Boss 在看什么** | Boss 每说一句话，页面自动附上当时在哪一页、哪个项目、哪个 issue。所以 Boss 说「这个先做」，CoS 知道是哪个 | CoS Chat、页面框架 |
-| **改页面上的内容** | CoS 用工具改数据，页面自动刷新。能改项目、Track、Playbook、issue，和 Boss 自己在页面上改是同一套动作 | 各业务模块、通知与投递 |
-| **翻到某一页** | `page_router`，能打开项目、Track、issue、Frame、task、Playbook 的某一段、房间里的某条消息、文档，或者筛选好的 issue 列表，比如「记账本里卡住的」 | CoS Chat、页面框架 |
+| **改页面上的内容** | CoS 用工具改数据，页面自动刷新。能改项目、Playbook、issue，和 Boss 自己在页面上改是同一套动作 | 各业务模块、通知与投递 |
+| **翻到某一页** | `page_router`，能打开项目、issue、Frame、task、Playbook 的某一节、房间里的某条消息、文档，或者筛选好的 issue 列表，比如「记账本里卡住的」 | CoS Chat、页面框架 |
 
 **CoS 不模拟点击和打字。** 它改的是数据，不是按钮，所以 PC 和手机都一样能用，页面改版也不影响它。
 
@@ -1394,7 +1392,7 @@ sequenceDiagram
 |---|---|---|
 | ① 首次设置 | Node、Agent 管理、CoS | CoS 角色、两步设置、模型列表 |
 | ② 聊需求 | CoS Chat、通知与投递 | CoS Chat、Boss 插话 |
-| ③ 建项目 | 项目和 Track、Playbook、issue、CoS Chat | Track、Playbook、Boss 能改、CoS 能翻页 |
+| ③ 建项目 | 项目、Playbook、issue、CoS Chat | Playbook、Boss 能改、CoS 能翻页 |
 | ④ 开工 | Agent 管理、Node | 模型列表 |
 | ⑤ 派 issue | issue、房间、通知与投递 | 未读、`inbox`、notice，工具自动发卡片 |
 | ⑥⑦ Frame | issue | Frame、通过和退回 |
@@ -1417,6 +1415,7 @@ sequenceDiagram
 | **权限** | 默认放行，必须先问的写在 Playbook，由 skill 要求 | 没选弹窗审批。它不在核心流程里，先看 skill 管不管得住 |
 | **Frame 的格式** | 完成标准、范围、task 固定，其余自由写 | 没选全部自由写，那样不能逐条验收；也没选每个项目自定义字段，太重 |
 | **代码目录** | Hub 只记项目在哪，Agent 自己去拉 | 没选由 Hub 管理每个分支和目录，这属于项目自己的做法 |
+| **Track 要不要单独存** | 不单独存：写在 Playbook 里，issue 上是一个标签，能按它筛选 | 没选做成单独的一张表和一个页面，核心流程用不上。代价是改了 Track 名字，旧 issue 的标签要 CoS 顺手改 |
 | **怎么通知 Agent** | 沿用 site：在的房间直接送到，不在的房间空闲时发 notice，Agent 自己去看。CoS 永远在 CoS Chat | 没选由 Hub 给所有房间的消息排队再推给 CoS。先看什么该由它自己判断 |
 | **旧数据** | 新的数据结构从头开始 | 没选一步步升级旧数据，你已经确认不要旧数据 |
 | **旧代码** | 新的跑通后再拆 | 没选先拆，拆的过程中 Hub 会一直不能用 |
@@ -1452,11 +1451,9 @@ sequenceDiagram
 ```mermaid
 erDiagram
   PROJECT ||--|| PLAYBOOK : "有一份"
-  PROJECT ||--o{ TRACK : "分成"
   PROJECT ||--o{ ISSUE : "有"
   PROJECT ||--o{ PROPOSAL : "收到"
   PROJECT ||--o{ AGENT : "Leader 属于一个项目"
-  TRACK ||--o{ ISSUE : "归类"
   ISSUE ||--o{ TASK : "拆成"
   AGENT ||--o{ ISSUE : "Leader 负责"
   AGENT ||--o{ TASK : "Niuma 负责"
@@ -1478,8 +1475,7 @@ erDiagram
 |---|---|---|
 | **项目** | 名字、目标、位置、状态（进行中、已归档） | `projects`，加位置 |
 | 位置 | 三选一：还没有；repo 地址和默认分支；某台机器上的目录 | 现在只有 repo 地址，没有机器和目录 |
-| **Track** | 名字、负责什么、排列顺序 | 新增 |
-| **issue** | 编号（项目内从 1 开始）、标题、背景、想要的结果、Track、优先级（高、中、低）、状态、负责的 Leader、在等哪个 issue、被退回的原因、来自哪个 Proposal | `requirements` |
+| **issue** | 编号（项目内从 1 开始）、标题、背景、想要的结果、Track 标签、优先级（高、中、低）、状态、负责的 Leader、在等哪个 issue、被退回的原因、来自哪个 Proposal | `requirements` |
 | Frame，写在 issue 上 | 完成标准、动哪里和不动哪里、task 列表、按 Playbook 写的其他内容、CoS 的意见 | 新增 |
 | 完成标准 | 每条一句话，用什么证明；验收时在旁边填结果和证据 | 新增 |
 | **task** | 编号、标题、怎样算完成、先要做完哪些 task、负责的 Niuma、状态、Brief、卡住的原因 | `tasks` |
@@ -1493,7 +1489,7 @@ erDiagram
 
 | 东西 | 内容 | 来自现在的 |
 |---|---|---|
-| **Playbook** | Frame、Brief、Handback、Rollup、Proposal 五段。Track 那一段直接显示项目的 Track，不另存 | 新增 |
+| **Playbook** | 一篇文档，六个词各一节：Track、Frame、Brief、Handback、Rollup、Proposal | 新增 |
 | **skill** | 名字、什么时候用、正文、给哪些角色 | `skills`，沿用 |
 
 ### 沟通
@@ -1519,7 +1515,7 @@ Hub 只检查「这件事是不是归你」，不检查先后顺序。
 
 | | Boss | CoS | Leader | Niuma |
 |---|---|---|---|---|
-| 项目、Track、Playbook | 能改 | 能改 | 只看，建议用说的 | 只看 |
+| 项目、Playbook | 能改 | 能改 | 只看，建议用说的 | 只看 |
 | issue 的内容、优先级、派给谁 | 能改 | 能改 | 只看 | 只看 |
 | Frame | 通过、退回 | 通过、退回 | 提交自己负责的 | 只看 |
 | task 和 Brief | 能改 | 能改 | 改自己负责的 issue 里的 | 说卡住、记进展 |
@@ -1556,7 +1552,6 @@ flowchart TB
   N --> S["设置"]
   P --> P1["一个项目"]
   P1 --> A["issue"] --> A1["一个 issue<br/>Frame、task、验收、对话"]
-  P1 --> B["Track"]
   P1 --> C["Playbook"]
   P1 --> D["文档"]
   P1 --> E["Proposal"]
@@ -1571,7 +1566,6 @@ flowchart TB
 | 所有项目的 issue | `/issues` |
 | 一个项目，默认显示 issue | `/projects/{项目}/issues` |
 | 一个 issue | `/projects/{项目}/issues/{编号}`，加 `#frame` `#task-31` `#review` `#talk` 定位 |
-| Track | `/projects/{项目}/tracks#{Track}` |
 | Playbook | `/projects/{项目}/playbook#frame` |
 | 文档 | `/projects/{项目}/docs/{路径}` |
 | Proposal | `/projects/{项目}/proposals#{Proposal}` |
@@ -1587,7 +1581,7 @@ flowchart TB
 ```text
 ┌────────┬────────────────────────────────────────────────┐
 │ 项目   │ 记账本                                          │
-│  记账本 │ issue   Track   Playbook   文档   Proposal      │
+│  记账本 │ issue   Playbook   文档   Proposal              │
 │  行业… │                                                 │
 │ 团队   │ （当前页面）                                     │
 │ 设置   │                                                 │
@@ -1721,7 +1715,7 @@ Leader 和 Niuma 房间里的新消息，对 Boss 不算未读，不显示红点
 
 **第一批**，也就是这次要完成的：
 
-首次设置、CoS、CoS Chat、`page_router`、项目、Track、Playbook、issue、Frame、task 和 Brief、Handback、验收、site 和 notice、`interrupt`、Boss 看所有房间并插手，以及去掉 Secretary、会议、验收页。只做 PC 页面。
+首次设置、CoS、CoS Chat、`page_router`、项目、Playbook、issue、Frame、task 和 Brief、Handback、验收、site 和 notice、`interrupt`、Boss 看所有房间并插手，以及去掉 Secretary、会议、验收页。只做 PC 页面。
 
 **第二批**，第一批通过后再做，不影响这次算不算完成：
 
@@ -1796,7 +1790,7 @@ flowchart LR
 
 | 编号 | 优先级 | 哪一步 | 用例 | 通过的标准 |
 |---|---|---|---|---|
-| I1 | P0 | 第 2 步 | CoS 用工具建项目、Track、Playbook 和两个 issue | 页面上都看得到，issue 状态是待开始 |
+| I1 | P0 | 第 2 步 | CoS 用工具建项目、Playbook 和两个 issue | 页面上都看得到，issue 状态是待开始 |
 | I2 | P1 | 第 3 步 | Boss 在页面上改 issue 的优先级 | 马上生效；CoS 收到通知；记录写明是 Boss 改的 |
 | I3 | P1 | 第 3 步 | 按 Track、Leader、状态、优先级筛选 | 结果正确；刷新后筛选还在；归档的默认不显示 |
 
