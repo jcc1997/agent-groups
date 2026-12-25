@@ -14,7 +14,7 @@
 - **R1**（PR #9）：五 runtime × 8 阶段 Manager-visible conformance。
 - **G3 本地验证入口切片**（LEAD-20261220-03，2026-12-20）：`make check` 纳入 web `pnpm test:unit`；新增 `test-web`/`test-contract`/`test-distributed`/`test-race`/`verify`；说明见 [ci.md](ci.md)。**未完成**：G1 `ci.yml`、`release.yml` 接入 `make verify`/同 SHA 门禁、远端 required checks。
 - **F4 分布式 harness 漂移修复**（LEAD-20261220-10，2026-12-20）：`test/distributed/run.mjs` F4 已改为断言产品创建时 runtime 校验——无 fake runtime 的 node4 上 `POST /agents` 返回 503 `RUNTIME_UNAVAILABLE`、无 agent 残留、node4 仍 online；保留其余生命周期与离线 node3 反例。`make test-distributed` 11 PASSED / 0 FAILED / 0 SKIPPED，`make verify` 全绿（见 [ci.md](ci.md)）。
-- **LEAD-20261220-07 preview 脚本注入修复**（2026-12-20，Round 3 换手交付，见 [lead-round3-2026-12-20.md](lead-round3-2026-12-20.md)）：`preview.sh` 不再在 Hub 主机 source state 或经未引用 heredoc 写 state；校验 `scenario`/state 字段/token；新增 `make test-preview`（8 用例）并纳入 `make check`。
+- **LEAD-20261220-07 preview 脚本注入修复**（2026-12-20，Round 3 换手交付，见 [lead-round3-2026-12-20.md](../history.md)）：`preview.sh` 不再在 Hub 主机 source state 或经未引用 heredoc 写 state；校验 `scenario`/state 字段/token；新增 `make test-preview`（8 用例）并纳入 `make check`。
 - **计划外基础修复**：SQLite 517（modernc v1.46.1 + 回归测试）、node-local tool output / retention / OpenCode ask 守卫、delivery auto-drain、node 内置 keep-awake、tool-output 内联/分页初版。
 - **合并后门禁（2026-12-18）**：`0f3a14c` 上 `make check` PR gate OK；完整 `make e2e` **40 passed (2.5m)**。
 

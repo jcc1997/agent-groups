@@ -2,6 +2,8 @@
 
 感谢参与！本项目是自托管的 AI 团队协作平台（Go Hub + Node 执行面 + 内嵌 Web UI）。
 
+**第一次来？** 改一个东西直到合并的完整步骤在 [ship-change](.agents/skills/ship-change/SKILL.md)，人和 Agent 都按它做。准备环境见 [environment.md](.agents/skills/bootstrap/references/environment.md)。
+
 ## 环境与命令
 
 需要 Go 1.27+、Node 24 + pnpm、git；至少一个 runtime CLI 可选（Claude / Codex / Pi / DSH / OpenCode）。开发/测试使用 `.dev/data`、`./data` 或一次性临时目录；**不要用测试数据覆盖 `~/.agent-groups`**。
@@ -27,9 +29,9 @@ make dev         # Vite HMR + hub 热重载（.dev/data）
 ## 仓库约定（先读）
 
 - [AGENTS.md](AGENTS.md)：架构分层（Hub 提供能力，协作习惯放指引）、数据目录规则、runtime 接入标准（**per-agent 常驻 driver；不接受 one-shot，不保留 fallback**）。
-- [docs/README.md](docs/README.md)：v1 文档索引；[docs/architecture.md](docs/architecture.md)、[docs/collaboration.md](docs/collaboration.md)、[docs/runtime.md](docs/runtime.md) 是当前实现摘要。
-- [docs/engineering/improvement-plan.md](docs/engineering/improvement-plan.md)：整改计划与 **2026-12-18 执行状态**（W1/A1/G2/E1/N1/R1、SQLite/node-local 已合入；G3 本地验证入口已落地，G1 自动 CI 待做；复核 follow-ups 见 [self-bootstrap-case §7](docs/engineering/self-bootstrap-case.md)）。
-- 文档与代码行为同步更新；不要写未完成功能为已完成。M14 自举已于 2026-12-18 开始，生产 `v1.0.1-m14fix7`（见 [CHANGELOG](CHANGELOG.md) 与 [自举案例](docs/engineering/self-bootstrap-case.md)）；历史里程碑/评测/审阅资料已移出工作树，见 [docs/history.md](docs/history.md)。
+- [docs/README.md](docs/README.md)：文档索引；[docs/architecture.md](docs/architecture.md)、[docs/collaboration.md](docs/collaboration.md)、[docs/runtime.md](docs/runtime.md) 是当前实现摘要。
+- [docs/strategy.md](docs/strategy.md) 是当前目标，[docs/engineering/improvement-plan.md](docs/engineering/improvement-plan.md) 是还没完成的工程质量事项。
+- 文档与代码行为同步更新；不要写未完成功能为已完成。历史资料见 [docs/history.md](docs/history.md)。
 
 ## 开发原则
 

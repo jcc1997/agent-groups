@@ -48,7 +48,7 @@
 ### 数据与运维
 
 - 按 Boss 要求清空旧 leader、聊天/会议室、deliveries、secretary 会话、节点 agent 状态与日志（备份保留）；**保留 requirements 28、projects、knowledge、skills、nodes、tasks/acceptances、persona templates**。清理误删唯一 boss room 导致“老板房尚未准备好”，已按备份结构重建空老板房并验证 `/secretary`；清理流程与 Hub 自愈作为 follow-up（记录于 [self-bootstrap-case.md](docs/engineering/self-bootstrap-case.md)）。
-- M14 自举已开始（2026-12-18）；首轮 leader 观察见 [leader-work-evaluation.md](docs/engineering/leader-work-evaluation.md)。
+- M14 自举已开始（2026-12-18）；首轮 leader 观察见 [leader-work-evaluation.md](docs/history.md)。
 
 ## v1.0.0 — 2026-12-17
 

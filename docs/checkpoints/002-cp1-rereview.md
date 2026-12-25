@@ -16,7 +16,7 @@
 **需要 Boss 决定**（前 4 项与 001 五项未决同源，至今无裁决记录）：
 
 1. `~/.agent-groups` 空实例的处置与定性、是否修默认目录防呆（001 事项 1，本轮仍 open；我按简报未触碰该目录，现状未证实）。
-2. 给最小 GitHub token 开 PR/CI，还是正式接受「无 PR、Leader 直合」流程——注意本轮已先用后批：[Playbook v3.2 提案](../engineering/lead-takeover-2-2026-12-20.md) 尚未获批，本轮 4 次合并全无 PR。
+2. 给最小 GitHub token 开 PR/CI，还是正式接受「无 PR、Leader 直合」流程——注意本轮已先用后批：[Playbook v3.2 提案](../history.md) 尚未获批，本轮 4 次合并全无 PR。
 3. LEAD-08 产品语义：终态需求的待验收卡被「通过」时拒绝收尾（Leader 推荐）还是改回 accepted（需求 `req_20261220T025808_2d3afde3`，仍 open）。
 4. H1/H2/H3/P1/H4 验收与真实使用回看：11:40Z automation 窗口在本报告冻结时（11:01Z）尚未到，5 条 DONE 需求的验收包仍在准备（房间 seq39）；是否在窗口后逐条提交验收。
 5. 是否接受本轮证据强度并明文豁免未达项（无 Boss 验收关单、无部署、`make check` 仍红于预存 M66 flake、无 `make verify` 全量记录）；不豁免则按「继续」表补齐后再审。

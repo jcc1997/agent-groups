@@ -1,5 +1,17 @@
 # AGENTS.md — Agent Groups 仓库约定
 
+## 从哪里开始
+
+本仓库的 skill 在 `.agents/skills/`。按情况读对应的 `SKILL.md` 并照着做：
+
+| 你要 | 用 |
+|---|---|
+| 第一次接手一条 Track | `bootstrap` |
+| 改代码或文档，直到合并 | `ship-change` |
+| 把成果交给 Boss 验收 | `feature-acceptance` |
+
+选题、接续和移交照内置 skill `internal/domain/agents/skills/run-a-track.md` 做。当前目标见 `docs/strategy.md`，术语见 `docs/glossary.md`。
+
 ## 架构分层：基础设施 vs 协作指引
 
 Agent Groups 分两层，写代码或写 prompt 时先分清：

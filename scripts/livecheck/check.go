@@ -258,17 +258,12 @@ var promptAnchorSpecs = []anchorSpec{
 	{"docs/glossary.md current PromptVersion", "docs/glossary.md", "当前 PromptVersion = (prompt-v[0-9]+)"},
 	{"docs/guide/operator.md current prompt", "docs/guide/operator.md", "角色层与 Skills（当前 (prompt-v[0-9]+)）"},
 	{"docs/guide/boss-usage.md current prompt", "docs/guide/boss-usage.md", "角色层与 Skills（当前 (prompt-v[0-9]+)）"},
-	{"README.md glossary prompt", "README.md", "固定 L0 `Terms we use`，(prompt-v[0-9]+)"},
-	{"README.md collaboration prompt", "README.md", "角色层/(prompt-v[0-9]+)、"},
-	{"docs/README.md collaboration prompt", "docs/README.md", "固定 L0、(prompt-v[0-9]+)、"},
 	{"docs/guide/troubleshooting.md promptVersion", "docs/guide/troubleshooting.md", "`promptVersion` 应为 `(prompt-v[0-9]+)`"},
 }
 
-// Release-version anchors: the "current production" statements in README /
+// Release-version anchors: the "current production" statements in
 // guide docs must equal the live Hub /api/v1/health version.
 var releaseAnchorSpecs = []anchorSpec{
-	{"README.md status production version", "README.md", "生产已部署 \\*\\*`([^`]+)`（"},
-	{"README.md current production", "README.md", "\\*\\*当前生产（[^）]+）\\*\\*：`([^`]+)`"},
 	{"docs/guide/deploy.md current production", "docs/guide/deploy.md", "状态：当前生产 \\*\\*`([^`]+)`（"},
 	{"docs/guide/operator.md current production", "docs/guide/operator.md", "当前生产 `([^`]+)`"},
 	{"docs/guide/boss-usage.md current production", "docs/guide/boss-usage.md", "当前生产 `([^`]+)`"},

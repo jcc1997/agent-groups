@@ -1,6 +1,6 @@
 # Agent-facing Glossary（协作术语表 v1）
 
-> [Bible](../BIBLE.md) 补充 Alignment、Breakdown、Loop、Infra 与 Bootstrap。下文记录当前运行时词表，新增概念尚未注入固定提示。
+> **2026-12-25 更新，尚未注入固定提示**：新增 **Track**、**Proposal**，Rollup 增加「需要决定」。运行时仍是 prompt-v8，只有下文其余六个术语。提示词更新后删除本段说明。
 
 - 状态：**v1（2026-12-17 boss 已确认：Frame / Brief / Swarm / Handback / Rollup / Playbook；M9 审阅时为 prompt-v5；当前 PromptVersion = prompt-v8）**；**已作为固定 L0 的 `Terms we use` 段嵌入 `internal/domain/agents/prompts/collaboration-workflow.md`（PromptVersion `prompt-v8`）**，所有角色、所有 runtime 都会直接收到；本文件是审核/说明版，**不是运行时读取的 skill**。
 - **prompt-v6 追加（2026-12-17，M10；prompt-v7/v8 沿用）**：固定 L0 另加两条 leader 协作规范——**Brief 后信任 niuma**（不反复 check-in，等 Handback 再按 Brief 和证据 review）与 **校验/审查用不同模型家族**（独立性与作者模型家族不同，强于模型大小/价格；无其他家族可用时如实说明，靠独立证据）；**术语定义不变**。
@@ -14,9 +14,25 @@
 
 ## 关系
 
-**Frame**（leader 先定框）→ 考虑 **Swarm**（怎么并行拆活）→ **Brief**（leader 给 niuma 的活）→ **Handback**（niuma 交回的结果）→ **Rollup**（leader 给 boss 的持续状态汇报，默认按任务逐项状态）。**Playbook** 就是这个项目怎么运转（how this project runs）；`project-playbook` skill 是 **how to build a playbook**。
+**Track**（boss 交给 leader 的长期责任线）→ **Frame**（leader 先定框）→ 考虑 **Swarm**（怎么并行拆活）→ **Brief**（leader 给 niuma 的活）→ **Handback**（niuma 交回的结果）→ **Rollup**（leader 给 boss 的持续状态汇报，默认按任务逐项状态）→ leader 在同一条 Track 内开始下一轮。团队想到值得做的新东西，用 **Proposal** 提给 boss。**Playbook** 就是这个项目怎么运转（how this project runs）；`project-playbook` skill 是 **how to build a playbook**。
 
 ## 术语
+
+### Track
+
+- **是什么**：boss 交给一位 leader 的长期责任线。例如「移动端体验」。
+- **包含**：目标（要持续改善什么、为谁）、边界（不管什么、投入上限、哪些事要先问 boss）、唯一的 leader。
+- **不是**：不是一次性任务；不会因为做完一个需求就结束；不授予技术权限。
+- **谁/何时**：boss 拆分和调整；线内的事由 leader 决定，做完一件就自己找下一件。
+- **leader 之间**：可以互相询问事实和进度；谁负责、谁优先、谁让步由 boss 调整 Track 解决，不互相协商。
+
+### Proposal
+
+- **是什么**：团队主动提出的一件值得做的新东西——新功能、新机会，或值得单独投入的改进。
+- **包含**：想做什么、对谁有用、从哪里发现的、大概投入多少。
+- **不是**：不是请示；不是申请授权或修改 Track；眼前工作需要 boss 拍板时，用 Rollup 的「需要决定」。
+- **谁/何时**：leader → boss。niuma 有想法写在 Handback 里，由 leader 判断要不要提。Track 目标之内的小改进直接做，不写 Proposal。
+- **结果**：做（放进现有 Track 或新开一条）/ 先不做（留下理由）/ 再看看（先花小成本验证）。等待期间现有工作照常推进。
 
 ### Frame
 
@@ -53,6 +69,7 @@
 
 - **是什么**：leader 向 boss 做的**持续**状态汇报——工作推进中、阶段性、完成后或需要 boss 拍板时都做，不是只在最后。**默认是任务逐项状态（task-by-task status）**。
 - **包含**：一行一个活跃任务/需求——名称或短 ID、状态（完成 / 已合并 / 已部署 / 进行中 / 阻塞 / 待验收 / 需 Boss 动作）、变化或下一步；然后只列阻塞、需要 boss 决定/做的事及负责人。需要 boss 拍板时再给 options、trade-off 与 recommendation；未变化任务不重复；细节给 PR/证据/文档链接，不铺 commit/SHA 清单、命令、全量日志或过程流水。
+- **需要决定**：要 boss 拍板才能继续的事在 Rollup 里单独写明，附推荐、代价和等待期间做什么；很急时直接在房间里问，不等下一次 Rollup。
 - **不是**：不是原始 activity log；不是把 niuma 的 Handback 原样转发；不是给日常“现在啥情况”用的验收表。
 - **谁/何时**：leader → boss，随工作推进持续做；之后由 boss 定方向/拍板。
 - **验收 Rollup（acceptance Rollup）是另一件事**：只用于把**冻结快照**交 boss 验收——按 brief ID 的 ready / not ready / blocked / cancelled + where/what + commit/preview；不要拿它报日常状态。
@@ -66,13 +83,15 @@
 
 ## 用法约定
 
-- 用大写术语原名（Frame / Brief / Swarm / Handback / Rollup / Playbook），不要用 summary、task brief、report 等近义词混着指同一件事。
+- 用大写术语原名（Track / Frame / Brief / Swarm / Handback / Rollup / Proposal / Playbook），不要用 summary、task brief、report 等近义词混着指同一件事。
+- **Track vs Frame**：Track 是“这条线长期由你负责”；Frame 是“这一轮要什么结果”。
+- **Proposal vs 需要决定**：Proposal 问“还可以做什么”，不回应也不影响现有工作；需要决定问“眼前这件事怎么继续”，不回应相关工作可能停下。
 - **Frame vs Brief**：Frame 是“这道题是什么、什么算赢”；Brief 是“你这次具体做什么”。
 - **Swarm vs Brief**：Swarm 是 leader 设计并行打法的动作/模式；Brief 是其中发给每个 niuma 的一份具体任务。Swarm 本身不是平台对象或工具。
 - **Handback vs Rollup**：Handback 是 niuma → leader；Rollup 是 leader → boss。
 - **Rollup vs acceptance Rollup**：日常 Rollup 默认按任务逐项状态；acceptance Rollup 只用于冻结快照验收，不是日常汇报。
 - **Playbook vs workflow**：Playbook 是那个东西（how this project runs）；workflow 是在描述它是什么（what the workflow is）。不把 workflow 当成另一个要单独维护的对象；`project-playbook` skill 是 how to build it。
-- 不新增平台对象/字段来表示这些词；它们首先是**协作语言**，落地仍是 room 消息、task、requirement 或 knowledge 里的内容。
+- 除 Track 和 Proposal 外，不新增平台对象/字段来表示这些词；它们首先是**协作语言**，落地仍是 room 消息、task、requirement 或 knowledge 里的内容。
 
 ## 不进本表
 
