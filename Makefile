@@ -70,9 +70,11 @@ test-distributed: build
 test-race:
 	go test -race ./internal/node ./internal/runtime/... -count=1
 
-# main gate (D6 §5.2): build the real binary, then run Playwright E1–E10.
+# main gate (D6 §5.2): build the real binary, then run every Playwright spec in
+# parallel shards (default 4; each shard has its own hub and Vite port).
+# Override with E2E_SHARDS=N E2E_PORT_BASE=P.
 e2e: build
-	cd test/e2e && E2E_HUB_PORT=45990 npx playwright test
+	node test/e2e/run-shards.mjs --shards $${E2E_SHARDS:-4} --base-port $${E2E_PORT_BASE:-46400}
 
 # Full local verification ladder for a candidate SHA (G3): sequential and
 # fail-fast, since the distributed harness and E2E both assume a single runner
