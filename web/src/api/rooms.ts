@@ -3,11 +3,15 @@ import { asRecord, listOf, omitEmpty, pick, pickNumber, pickString } from './nor
 import { parseChatImages } from '../lib/chatImages'
 import { parseReference } from '../lib/referenceCards'
 import type {
+  DecisionState,
   MeetingInfo,
   Message,
   MessageCardPayload,
   MessageContent,
   MessageContentObject,
+  RequestActor,
+  RequestResult,
+  RequestState,
   Room,
   RoomKind,
   RoomLatestMessage,
@@ -250,6 +254,100 @@ function normalizeContent(value: unknown): MessageContent[] {
   return parts
 }
 
+function normalizeActor(raw: unknown): RequestActor | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const record = asRecord(raw)
+  const id = pickString(record, 'id', 'agentId', 'agent_id') ?? ''
+  const name = pickString(record, 'name', 'displayName', 'display_name') ?? ''
+  const role = pickString(record, 'role')
+  const isBoss = record.isBoss === true || record.is_boss === true || (role ?? '').toLowerCase() === 'boss'
+  if (!id && !name && !role && !isBoss) return undefined
+  return {
+    id,
+    name,
+    ...(role ? { role } : {}),
+    ...(isBoss ? { isBoss: true } : {}),
+  }
+}
+
+function normalizeRequestResult(raw: unknown): RequestResult | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const record = asRecord(raw)
+  const label = pickString(record, 'label')
+  const refId = pickString(record, 'refId', 'ref_id')
+  const url = pickString(record, 'url')
+  if (!label && !refId && !url) return undefined
+  return {
+    ...(label ? { label } : {}),
+    ...(refId ? { refId } : {}),
+    ...(url ? { url } : {}),
+  }
+}
+
+/** Normalize one server `requests[i]` (or a 409 `details.actual`) projection. */
+export function normalizeRequestState(raw: unknown): RequestState | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const record = asRecord(raw)
+  const explicit = pickString(record, 'status', 'state')?.toLowerCase()
+  const approveRaw = record.approve
+  const status =
+    explicit ||
+    (typeof approveRaw === 'boolean' ? (approveRaw ? 'approved' : 'rejected') : 'pending')
+  const pendingWith = normalizeActor(pick(record, 'pendingWith', 'pending_with'))
+  const decidedBy = normalizeActor(pick(record, 'decidedBy', 'decided_by'))
+  const decidedAt = pickString(record, 'decidedAt', 'decided_at')
+  const decisionMessageId = pickString(
+    record,
+    'decisionMessageId',
+    'decision_message_id',
+    'decisionMsgId',
+    'decision_msg_id',
+  )
+  const reason = pickString(record, 'reason', 'note')
+  const result = normalizeRequestResult(pick(record, 'result'))
+  return {
+    status,
+    ...(pendingWith ? { pendingWith } : {}),
+    ...(decidedBy ? { decidedBy } : {}),
+    ...(decidedAt ? { decidedAt } : {}),
+    ...(decisionMessageId ? { decisionMessageId } : {}),
+    ...(reason ? { reason } : {}),
+    ...(result ? { result } : {}),
+  }
+}
+
+/** Normalize one server `decisions[i]` summary projection. */
+export function normalizeDecisionState(raw: unknown): DecisionState | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const record = asRecord(raw)
+  const request = pickString(record, 'request', 'requestId', 'request_id', 'refMessageId', 'ref_message_id') ?? ''
+  if (!request) return undefined
+  const kind = pickString(record, 'kind')
+  const title = pickString(record, 'title')
+  const url = pickString(record, 'url')
+  const decidedBy = normalizeActor(pick(record, 'decidedBy', 'decided_by'))
+  return {
+    request,
+    approve: record.approve === true || record.approve === 'true' || record.approve === 1,
+    ...(kind ? { kind } : {}),
+    ...(title ? { title } : {}),
+    ...(url ? { url } : {}),
+    ...(decidedBy ? { decidedBy } : {}),
+  }
+}
+
+function normalizeRequestStates(value: unknown): RequestState[] {
+  return (Array.isArray(value) ? value : [])
+    .map(normalizeRequestState)
+    .filter((item): item is RequestState => Boolean(item))
+}
+
+function normalizeDecisionStates(value: unknown): DecisionState[] {
+  return (Array.isArray(value) ? value : [])
+    .map(normalizeDecisionState)
+    .filter((item): item is DecisionState => Boolean(item))
+}
+
 export function normalizeMessage(payload: unknown): Message {
   const record = asRecord(payload)
   const kind = (pickString(record, 'kind', 'type', 'messageKind', 'message_kind') ?? 'text').toLowerCase()
@@ -271,6 +369,8 @@ export function normalizeMessage(payload: unknown): Message {
   // Quoted-reference cards are stored as one canonical object under data.ref;
   // unknown/malformed shapes are ignored (the message text still renders).
   const reference = parseReference(pick(data, 'ref'))
+  const requests = normalizeRequestStates(pick(record, 'requests'))
+  const decisions = normalizeDecisionStates(pick(record, 'decisions'))
   return {
     id: pickString(record, 'id', 'messageId', 'message_id', 'msgId', 'msg_id') ?? '',
     seq: pickNumber(record, 'seq', 'sequence', 'order') ?? 0,
@@ -282,6 +382,8 @@ export function normalizeMessage(payload: unknown): Message {
     data,
     ...(images.length ? { images } : {}),
     ...(reference ? { reference } : {}),
+    ...(requests.length ? { requests } : {}),
+    ...(decisions.length ? { decisions } : {}),
     card: normalizeCardPayload(pick(record, 'card')),
     mentions: normalizeMentions(pick(record, 'mentions')),
     ts: pickString(record, 'ts', 'createdAt', 'created_at', 'time', 'at', 'sentAt', 'sent_at'),
@@ -415,6 +517,35 @@ export async function sendMessage(roomId: string, input: SendMessageInput): Prom
     timeoutMs: 25_000,
   })
   return extractMessage(data)
+}
+
+export interface RequestDecisionInput {
+  /** Request message id (`decision.request`). */
+  request: string
+  approve: boolean
+  /** Rejection reason (required by the Hub for approve=false). */
+  reason?: string
+  clientRequestId?: string
+}
+
+/**
+ * Boss approves/rejects a request via POST /rooms/{id}/messages with a
+ * `{type:'decision'}` content part. Rejection puts the reason text after the
+ * decision part in the same content array; approval sends only the decision.
+ */
+export function sendRequestDecision(
+  roomId: string,
+  input: RequestDecisionInput,
+): Promise<Message | undefined> {
+  const decision: MessageContentObject = { type: 'decision', request: input.request, approve: input.approve }
+  const reason = input.reason?.trim()
+  const content: MessageContent[] =
+    input.approve ? [decision] : [decision, ...(reason ? [reason] : [])]
+  return sendMessage(roomId, {
+    kind: 'text',
+    content,
+    clientRequestId: input.clientRequestId,
+  })
 }
 
 export interface DecisionInput {

@@ -235,6 +235,9 @@ watch(
             <MessageBubble
               :id="'msg-' + message.id"
               :message-id="message.id"
+              :room-id="props.roomId"
+              :requests="message.requests"
+              :decisions="message.decisions"
               :name="message.name"
               :seed="message.from === 'boss' ? '你' : message.from === 'cos' ? 'cos' : message.name"
               :role="message.from === 'boss' ? 'Boss' : message.from === 'cos' ? 'CoS' : ''"

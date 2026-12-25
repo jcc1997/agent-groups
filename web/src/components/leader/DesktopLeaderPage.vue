@@ -548,6 +548,25 @@ function onNewMessagesClick(): void {
   if (hasLaterMessages.value && !loadingLaterMessages.value) void loadLaterMessages()
 }
 
+async function onFocusMessageEvent(event: Event): Promise<void> {
+  const detail = (event as CustomEvent<{ id?: string; roomId?: string }>).detail
+  const id = detail?.id?.trim() ?? ''
+  if (!id || props.route.name !== 'leader' || isConfig.value) return
+  if (!roomInitialised.value || !currentRoomId.value) return
+  if (currentMessages.value.some((message) => message.id === id)) {
+    await focusMessage(id)
+    return
+  }
+  holdNextAppend()
+  try {
+    const found = await loadAroundMessage(id)
+    if (found) await focusMessage(id)
+    else msgTargetHint.value = '这条消息不存在或还没加载'
+  } finally {
+    resetWindowState()
+  }
+}
+
 function handleRoomScroll(): void {
   onScroll()
   const node = roomBodyRef.value
@@ -559,10 +578,16 @@ function handleRoomScroll(): void {
 }
 
 onMounted(() => {
-  if (typeof window !== 'undefined') window.addEventListener('hashchange', onWindowHashChange)
+  if (typeof window !== 'undefined') {
+    window.addEventListener('hashchange', onWindowHashChange)
+    window.addEventListener('ag-focus-message', onFocusMessageEvent)
+  }
 })
 onBeforeUnmount(() => {
-  if (typeof window !== 'undefined') window.removeEventListener('hashchange', onWindowHashChange)
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('hashchange', onWindowHashChange)
+    window.removeEventListener('ag-focus-message', onFocusMessageEvent)
+  }
   if (flashTimer) {
     clearTimeout(flashTimer)
     flashTimer = null
@@ -845,6 +870,9 @@ function roleOfMessage(message: LeaderMessage): string {
                     :id="'msg-' + message.id"
                     :class="{ 'is-msg-target': flashMessageId === message.id }"
                     :message-id="message.id"
+                    :room-id="currentRoomId"
+                    :requests="message.requests"
+                    :decisions="message.decisions"
                     :name="message.name"
                     :seed="seedOfMessage(message)"
                     :role="roleOfMessage(message)"

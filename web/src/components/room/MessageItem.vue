@@ -17,6 +17,7 @@ import NoticeCard from './NoticeCard.vue'
 const props = defineProps<{
   message: ChatMessage
   agent: Agent
+  roomId?: string
   decisions: Map<string, CardDecision>
   onDecide: (message: ChatMessage, decision: 'approved' | 'rejected') => void
   onRetrySend: (localId: string) => void
@@ -73,6 +74,10 @@ const text = computed(() => (props.message.kind === 'text' ? messageText(props.m
         :text="text"
         :images="props.message.images"
         :mentions="props.message.mentions"
+        :message-id="props.message.id"
+        :room-id="props.roomId"
+        :requests="props.message.requests"
+        :decisions="props.message.decisions"
         text-class="msg-text msg-text-rich"
         text-test-id="message-text"
       />

@@ -6,6 +6,8 @@ import type { ChatMessage } from '../../types'
 
 const props = defineProps<{
   messages: ChatMessage[]
+  /** Room id for request decisions in cards (T5). */
+  roomId?: string
   /** Older pages exist but are not loaded yet (the room opened on its newest window). */
   hasEarlier?: boolean
   hasLater?: boolean
@@ -51,6 +53,9 @@ const firstUnreadId = computed(() => {
         :id="'msg-' + message.id"
         :class="{ 'is-msg-target': highlightMessageId === message.id }"
         :message-id="message.id"
+        :room-id="props.roomId"
+        :requests="message.requests"
+        :decisions="message.decisions"
         :name="message.name"
         :seed="message.seed ?? (message.from === 'cos' ? 'cos' : message.name)"
         :text="message.text"

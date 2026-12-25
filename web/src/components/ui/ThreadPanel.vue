@@ -141,6 +141,10 @@ const rootAt = computed(() => props.root?.at || '')
               :text="props.root.text"
               :images="props.root.images"
               :mentions="props.mentions"
+              :message-id="props.root.id"
+              :room-id="props.roomId"
+              :requests="props.root.requests"
+              :decisions="props.root.decisions"
               text-class="thread-root-text msg-text-rich"
               text-test-id="thread-root-text"
             />
@@ -157,6 +161,7 @@ const rootAt = computed(() => props.root?.at || '')
         <MessageThread
           v-if="orderedReplies.length"
           :replies="orderedReplies"
+          :room-id="props.roomId"
           :focus-reply-id="props.focusReplyId"
           :on-retry="props.onRetryReply"
           :on-delete="props.onDeleteReply"

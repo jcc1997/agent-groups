@@ -9,7 +9,7 @@
 
 import type { ChatImage } from './lib/chatImages'
 import type { ReferenceCard } from './lib/referenceCards'
-import type { MessageContent } from './api/types'
+import type { DecisionState, MessageContent, RequestState } from './api/types'
 
 /** Room segment on the old leader route view models (new URLs always map to `direct`). */
 export type RoomKind = 'direct' | 'acceptance'
@@ -119,6 +119,9 @@ export interface ThreadReply {
   failed?: boolean
   errorText?: string
   clientRequestId?: string
+  /** Derived request/decision projections when this reply is a request/decision. */
+  requests?: RequestState[]
+  decisions?: DecisionState[]
 }
 
 export type MessageFrom = 'leader' | 'boss' | 'cos' | 'system'
@@ -151,6 +154,9 @@ export interface Message {
   failed?: boolean
   errorText?: string
   clientRequestId?: string
+  /** Derived request/decision projections (T5). */
+  requests?: RequestState[]
+  decisions?: DecisionState[]
 }
 
 export interface ChatMessage {
@@ -177,6 +183,9 @@ export interface ChatMessage {
   failed?: boolean
   errorText?: string
   clientRequestId?: string
+  /** Derived request/decision projections (T5). */
+  requests?: RequestState[]
+  decisions?: DecisionState[]
 }
 
 export interface ComposerToken {
