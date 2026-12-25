@@ -16,16 +16,15 @@ Agent Groups 要解决一件事：**人怎么放心地把事情交给一群 Agen
 
 ## 怎么推进事：从 Track 到 Proposal
 
-```text
-项目
-└─ Track          业务线
-   └─ issue       要做的一件事
-      └─ task     Leader 拆出来的一份活
+项目分成几条 Track，每条 Track 下有很多 issue。一个 issue 这样往前走：
 
-Leader 接 issue ─ Frame ─→ task ─ Brief ─→ Niuma ─ Handback ─→ Leader
-Leader ─ Rollup ───→ Boss / CoS      持续汇报，邀请验收
-Leader ─ Proposal ─→ Boss / CoS      提议增加一个 issue
+```text
+issue ── Framed by Leader ──→ task ── Brief to Niuma ──→ working ── Handback to Leader
 ```
+
+issue 和 task 是要做的事，Frame、Brief、Handback 是推动它们往前走的动作。一个 issue 会拆成几个 task，每个 task 各走一遍后半段。
+
+Leader 和 Boss / CoS 之间还有两个动作：**Rollup** 持续汇报、邀请验收，**Proposal** 提议增加一个 issue。
 
 | | 是什么 |
 |---|---|
