@@ -52,7 +52,7 @@ func waitPendingDeliveryError(t *testing.T, env *appEnv, agentID, substr string)
 func interruptRoomSay(t *testing.T, env *appEnv, authorID, roomID, text string) {
 	t.Helper()
 	if _, toolErr := env.callTool(authorID, "room_say", map[string]any{
-		"roomId":   roomID,
+		"roomId":    roomID,
 		"interrupt": true,
 		"messages": []map[string]any{{
 			"content": []any{text},
