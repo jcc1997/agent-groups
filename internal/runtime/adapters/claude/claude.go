@@ -919,6 +919,10 @@ func (a *Adapter) dispatchNextQueued() {
 
 func (a *Adapter) handleCancel(cmd adapterproto.Inbound) {
 	active := a.turn != nil
+	if expected := strings.TrimSpace(cmd.ExpectedTurnID); expected != "" && (!active || a.turn.requestID != expected) {
+		a.emit.CancelResult(cmd.RequestID, true, false, "", "")
+		return
+	}
 	a.emit.CancelResult(cmd.RequestID, true, active, "", "")
 	if !active {
 		return

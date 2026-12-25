@@ -121,8 +121,10 @@ func (c *Client) RunWS(ctx context.Context, cfg Config, exec *Executor) error {
 	defer writer.closeNow()
 
 	var agents []nodewire.AgentSnapshot
+	bootID := ""
 	if exec != nil {
 		agents = exec.Snapshot()
+		bootID = exec.BootID()
 	}
 	// Kick off model discovery off the handshake path so node.hello is never
 	// delayed by the 10s probe timeout; the result rides the next heartbeat.
@@ -133,6 +135,7 @@ func (c *Client) RunWS(ctx context.Context, cfg Config, exec *Executor) error {
 		Platform:     platformName(),
 		Arch:         archName(),
 		Epoch:        epoch,
+		BootID:       bootID,
 		Capabilities: Capabilities(ctx),
 		Agents:       agents,
 	})

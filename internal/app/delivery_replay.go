@@ -209,7 +209,6 @@ func (a *App) completeDeliverySuccess(ctx context.Context, row shared.Delivery, 
 		roomID = msgs[0].RoomID
 	}
 	a.noteDelivery(row.AgentID, row.ID, roomID)
-	a.clearInterruptAcceptedFollowup(row.ID)
 	mode := string(applied)
 	if mode == "" {
 		mode = string(runtime.ModeFollowup)
@@ -241,7 +240,6 @@ func (a *App) settleAppliedDelivery(ctx context.Context, row shared.Delivery, ms
 		mode = row.RequestedMode
 	}
 	_ = a.store.FinalizeDelivery(ctx, row.ID, shared.DeliveryApplied, mode, "")
-	a.clearInterruptAcceptedFollowup(row.ID)
 	a.advanceCursorForMessages(ctx, row.AgentID, msgs)
 	notices, err := a.store.PendingNotices(ctx, row.AgentID)
 	if err == nil {
@@ -414,16 +412,7 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 	//    at/below the node checkpoint cannot be settled (it was never actually
 	//    delivered) nor sent (the Node dedupes it and fake-ACKs) — dead-letter
 	//    it with the reason instead of fabricating an applied row.
-	acceptedFollowup := interruptRowAcceptedFollowup(row)
-	if acceptedFollowup {
-		if _, ok := a.interruptAcceptedFollowupTurn(row.ID); !ok {
-			// Preserve the accepted state across process boundaries; with no
-			// bound turn token the retry treats it as already delivered rather
-			// than issuing an unsafe unbound Cancel.
-			a.markInterruptAcceptedFollowupTurn(row.ID, "")
-		}
-	}
-	if row.Seq > 0 && row.Seq <= lastApplied && !acceptedFollowup {
+	if row.Seq > 0 && row.Seq <= lastApplied {
 		if deliveryRowHasSendAttempt(row) {
 			a.settleAppliedDelivery(ctx, row, msgs)
 			return replayApplied

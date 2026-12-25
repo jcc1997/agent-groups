@@ -123,7 +123,9 @@ func (a *App) HandleNodeHello(nodeID string, hello nodewire.Hello) {
 	// reconcile/replay.
 	agents := a.broker.filterSnapshotAgents(nodeID, hello.Agents)
 	// M6.4: the handshake hello is a full replace-all snapshot projection.
-	a.broker.applySnapshot(nodeID, agents)
+	// BootID identifies one node process run; a changed boot resets the node
+	// projection (TurnSeq/TurnActive/TurnToken) before applying the snapshot.
+	a.broker.applySnapshotWithBoot(nodeID, hello.BootID, agents)
 	// M6.6: reconcile DB statuses (starting/running without an active process →
 	// stalled, etc.) BEFORE replay starts so replay sees converged statuses.
 	ctx, cancel := context.WithTimeout(a.appContext(), 10*time.Second)

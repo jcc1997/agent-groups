@@ -28,11 +28,12 @@ type stubBackend struct {
 	events     chan runtime.Event
 	eventsOnce sync.Once
 
-	spawnHook  func(ctx context.Context, spec runtime.AgentSpec) error
-	sendHook   func(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string) (runtime.Mode, error)
-	resultHook func(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string) (runtime.DeliveryResult, error)
-	stopHook   func(ctx context.Context, agentID string) error
-	cancelHook func(ctx context.Context, agentID string) error
+	spawnHook      func(ctx context.Context, spec runtime.AgentSpec) error
+	sendHook       func(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string) (runtime.Mode, error)
+	resultHook     func(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string) (runtime.DeliveryResult, error)
+	cancelTurnHook func(ctx context.Context, agentID, expectedTurnID string) (bool, error)
+	stopHook       func(ctx context.Context, agentID string) error
+	cancelHook     func(ctx context.Context, agentID string) error
 }
 
 type stubSend struct {
@@ -130,6 +131,19 @@ func (s *stubBackend) Cancel(ctx context.Context, agentID string) error {
 		return s.cancelHook(ctx, agentID)
 	}
 	return nil
+}
+
+func (s *stubBackend) CancelTurn(ctx context.Context, agentID, expectedTurnID string) (bool, error) {
+	s.mu.Lock()
+	hook := s.cancelTurnHook
+	s.mu.Unlock()
+	if hook != nil {
+		return hook(ctx, agentID, expectedTurnID)
+	}
+	if err := s.Cancel(ctx, agentID); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *stubBackend) Stop(ctx context.Context, agentID string) error {

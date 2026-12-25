@@ -77,6 +77,9 @@ type Event struct {
 	// TurnToken identifies the active turn observed at event time (additive,
 	// node mode; empty outside node mode).
 	TurnToken string
+	// BootID/TurnRev are additive node-mode ordering metadata.
+	BootID  string
+	TurnRev int64
 }
 
 // AgentSpec is everything a runtime needs to spawn one agent (mapped from the

@@ -701,10 +701,9 @@ func TestT7RecoverableErrorTimeoutAutoRecoveryContinuesSameSessionOnce(t *testin
 	}
 }
 
-// Residual T6 #1: new node explicit degraded=false on a busy accepted followup
-// preserves non-degraded and still triggers Cancel (never treated as idle
-// degradation), while an old node omitting degraded still synthesizes it.
-func TestT7NodeModeExplicitNonDegradedFollowupStillCancels(t *testing.T) {
+// Simplified interrupt design: a busy accepted followup (explicit degraded=false)
+// is delivered as followup immediately with no Cancel and no resend.
+func TestT7NodeModeExplicitNonDegradedFollowupDeliversWithoutCancel(t *testing.T) {
 	env := newNodeModeEnv(t)
 	ctx := context.Background()
 	conn := &fakeNodeConn{}
@@ -741,8 +740,8 @@ func TestT7NodeModeExplicitNonDegradedFollowupStillCancels(t *testing.T) {
 	if rows[0].RequestedMode != string(runtime.ModeSteer) || rows[0].AppliedMode != string(runtime.ModeFollowup) {
 		t.Fatalf("row = requested %q applied %q, want steer/followup", rows[0].RequestedMode, rows[0].AppliedMode)
 	}
-	if cancels := conn.framesOfType(nodewire.TypeAgentCancel); len(cancels) != 1 {
-		t.Fatalf("explicit degraded=false busy followup cancel frames = %d, want 1 (treated as degraded?)", len(cancels))
+	if cancels := conn.framesOfType(nodewire.TypeAgentCancel); len(cancels) != 0 {
+		t.Fatalf("explicit degraded=false busy followup cancel frames = %d, want 0 (accepted followup delivered)", len(cancels))
 	}
 	if delivers := conn.framesOfType(nodewire.TypeAgentDeliver); len(delivers) != 1 {
 		t.Fatalf("explicit degraded=false followup resend deliver frames = %d, want 1", len(delivers))
@@ -801,90 +800,53 @@ func TestT7NodeBrokerDegradedExplicitFalseVsLegacyOmitted(t *testing.T) {
 	})
 }
 
-// Residual T6 #1: Cancel persistently fails after a non-degraded busy followup
-// was accepted. Replays preserve the accepted-followup intent: they only retry
-// Cancel and never resend the delivery; once Cancel succeeds the row applies.
-func TestT7InterruptCancelFailureAcrossReplayOnlyCancelsNoResend(t *testing.T) {
-	env := newAppEnvOpts(t, func(d *Deps) {
-		d.Runtime = nil
-		d.DeliveryWindow = 20 * time.Millisecond
-		d.DeliveryRetryMax = 1
-		d.DeliveryRetryBackoff = 0
-		d.DeliveryPendingRetryBase = time.Hour
-		d.DeliveryPendingRetryMax = time.Hour
-	})
+// Simplified interrupt design: an accepted followup (even with a real ack Seq
+// advancing lastAppliedSeq) is applied immediately as followup and never enters
+// a pending accepted-followup Cancel retry path. Replay at that lastAppliedSeq
+// is a plain settled row (no resend, no cancel).
+func TestT7AcceptedFollowupWithRealLastAppliedSeqAppliesImmediately(t *testing.T) {
+	env := t7NodeModeEnv(t)
 	ctx := context.Background()
-
 	conn := &fakeNodeConn{}
-	node := addTestNode(t, env, "node-t7-cancel-replay", `{"runtimes":[{"id":"fake"}]}`, conn)
+	node := addTestNode(t, env, "node-t7-accepted-seq", `{"runtimes":[{"id":"fake"}]}`, conn)
 	env.app.SetLocalNodeID(node.ID)
 	leaderID, roomID := m64CreateLeader(t, env)
 	cosID, _ := env.seedCoS()
-	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentRunning, "sess-t7-cancel", nowString()); err != nil {
+	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentRunning, "sess-t7-accepted", nowString()); err != nil {
 		t.Fatalf("seed running: %v", err)
 	}
-	snap := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-t7-cancel")
+	snap := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-t7-accepted")
 	snap.Status = shared.AgentRunning
 	snap.TurnActive = boolPtrFlag(true)
+	snap.TurnToken = "turn-accepted"
+	snap.EventSeq = 1
 	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{snap}})
 
-	cancelCalls := 0
 	t7SetNodeAck(t, env, node.ID, conn, func(frame nodewire.Frame) (nodewire.Ack, bool) {
-		switch frame.Type {
-		case nodewire.TypeAgentDeliver:
+		if frame.Type == nodewire.TypeAgentDeliver {
 			var d nodewire.AgentDeliver
 			if err := json.Unmarshal(frame.Payload, &d); err != nil {
 				t.Errorf("decode deliver: %v", err)
-				return nodewire.Ack{}, false
 			}
 			return nodewire.Ack{
-				CommandID: frame.ID, DeliveryID: d.DeliveryID,
+				CommandID: frame.ID, DeliveryID: d.DeliveryID, Seq: d.Seq,
 				AppliedMode: string(runtime.ModeFollowup), Degraded: boolPtrFlag(false),
-				TurnActive: boolPtrFlag(true),
+				TurnActive: boolPtrFlag(true), TurnToken: "turn-accepted", EventSeq: 1,
 			}, true
-		case nodewire.TypeAgentCancel:
-			cancelCalls++
-			if cancelCalls <= 2 {
-				return nodewire.Ack{CommandID: frame.ID, ErrorCode: "CANCEL_FAILED", Error: "cancel still failing"}, true
-			}
-			return nodewire.Ack{CommandID: frame.ID}, true
-		default:
-			return t7EchoSessionAck(frame)
 		}
+		return t7EchoSessionAck(frame)
 	})
 
-	interruptRoomSay(t, env, cosID, roomID, "busy followup cancel keeps failing")
-	row := waitPendingDeliveryError(t, env, leaderID, "cancel still failing")
-	if row.RequestedMode != string(runtime.ModeSteer) || row.AppliedMode != string(runtime.ModeFollowup) {
-		t.Fatalf("pending row = requested %q applied %q, want steer/followup", row.RequestedMode, row.AppliedMode)
+	interruptRoomSay(t, env, cosID, roomID, "accepted followup real seq")
+	rows := waitAppliedDeliveries(t, env, leaderID, 1)
+	if rows[0].RequestedMode != string(runtime.ModeSteer) || rows[0].AppliedMode != string(runtime.ModeFollowup) {
+		t.Fatalf("row = requested %q applied %q, want steer/followup", rows[0].RequestedMode, rows[0].AppliedMode)
 	}
-	if delivers, cancels := len(conn.framesOfType(nodewire.TypeAgentDeliver)), len(conn.framesOfType(nodewire.TypeAgentCancel)); delivers != 1 || cancels != 1 {
-		t.Fatalf("initial attempt deliver=%d cancel=%d, want 1/1", delivers, cancels)
+	if cancels := len(conn.framesOfType(nodewire.TypeAgentCancel)); cancels != 0 {
+		t.Fatalf("accepted followup cancel frames = %d, want 0", cancels)
 	}
-
-	// Replay #1: still failing Cancel. Must NOT resend the accepted delivery.
-	env.app.replayAgentDeliveries(ctx, leaderID, 0)
-	if row2 := waitPendingDeliveryError(t, env, leaderID, "cancel still failing"); row2.ID != row.ID {
-		t.Fatalf("pending row ID changed across replay: %q vs %q", row2.ID, row.ID)
-	}
-	if delivers, cancels := len(conn.framesOfType(nodewire.TypeAgentDeliver)), len(conn.framesOfType(nodewire.TypeAgentCancel)); delivers != 1 || cancels != 2 {
-		t.Fatalf("after replay #1 deliver=%d cancel=%d, want 1/2 (cancel only, no resend)", delivers, cancels)
-	}
-
-	// Replay #2: Cancel succeeds -> row applies, still with a single delivery.
-	env.app.replayAgentDeliveries(ctx, leaderID, 0)
-	applied := waitAppliedDeliveries(t, env, leaderID, 1)
-	if applied[0].ID != row.ID || applied[0].AppliedMode != string(runtime.ModeFollowup) {
-		t.Fatalf("applied row after cancel success = %+v", applied[0])
-	}
-	if delivers, cancels := len(conn.framesOfType(nodewire.TypeAgentDeliver)), len(conn.framesOfType(nodewire.TypeAgentCancel)); delivers != 1 || cancels != 3 {
-		t.Fatalf("after replay #2 deliver=%d cancel=%d, want 1/3", delivers, cancels)
-	}
-	if env.app.isInterruptAcceptedFollowup(row.ID) {
-		t.Fatalf("accepted followup marker not cleared after applied")
-	}
-	if rows := m65RowsOf(env, leaderID, "pending"); len(rows) != 0 {
-		t.Fatalf("pending rows after settlement = %+v", rows)
+	if delivers := len(conn.framesOfType(nodewire.TypeAgentDeliver)); delivers != 1 {
+		t.Fatalf("accepted followup deliver frames = %d, want 1", delivers)
 	}
 }
 
@@ -985,152 +947,102 @@ func TestT7NodeBrokerAckTurnActiveOrderingAndSingleApply(t *testing.T) {
 	}
 }
 
-// Review fix #1/#2: a real node ack carries Seq (advancing lastAppliedSeq) and
-// accepts a non-degraded followup; Cancel fails. Replay at
-// lastAppliedSeq == row.Seq must NOT settle directly as RequestedMode=steer:
-// it must persist applied=followup and retry only the bound Cancel until it
-// succeeds (never resend the message).
-func TestT7AcceptedFollowupRealLastAppliedSeqReplayOnlyCancels(t *testing.T) {
-	env := t7NodeModeEnv(t)
-	ctx := context.Background()
-	conn := &fakeNodeConn{}
-	node := addTestNode(t, env, "node-t7-lastapplied-followup", `{"runtimes":[{"id":"fake"}]}`, conn)
-	env.app.SetLocalNodeID(node.ID)
-	leaderID, roomID := m64CreateLeader(t, env)
+// Simplified interrupt design: busy steer rejected (message NOT accepted), then
+// conditional cancel is bound to the original turn. When the turn already
+// switched to T2, the cancel is a no-op (does not kill T2) and the followup is
+// resent safely with a deterministic fallback requestId.
+func TestT7RejectedSteerConditionalCancelNoopAfterTurnSwitch(t *testing.T) {
+	env := newAppEnvOpts(t, func(d *Deps) {
+		d.DeliveryWindow = 20 * time.Millisecond
+		d.DeliveryRetryMax = 1
+		d.DeliveryRetryBackoff = 0
+		d.DeliveryPendingRetryBase = time.Hour
+		d.DeliveryPendingRetryMax = time.Hour
+	})
+	leaderID, _, roomID := env.createLeader("Leader A")
 	cosID, _ := env.seedCoS()
-	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentRunning, "sess-t7-lastapplied", nowString()); err != nil {
-		t.Fatalf("seed running: %v", err)
-	}
-	snap := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-t7-lastapplied")
-	snap.Status = shared.AgentRunning
-	snap.TurnActive = boolPtrFlag(true)
-	snap.EventSeq = 1
-	snap.TurnToken = "turn-t1"
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{snap}})
+	setTestAgentStatus(t, env, leaderID, shared.AgentRunning)
+	env.rt.setActiveTurn(leaderID, true, true)
 
-	cancelCalls := 0
-	var deliverSeq int64
-	t7SetNodeAck(t, env, node.ID, conn, func(frame nodewire.Frame) (nodewire.Ack, bool) {
-		switch frame.Type {
-		case nodewire.TypeAgentDeliver:
-			var d nodewire.AgentDeliver
-			if err := json.Unmarshal(frame.Payload, &d); err != nil {
-				t.Errorf("decode deliver: %v", err)
-				return nodewire.Ack{}, false
-			}
-			deliverSeq = d.Seq
-			return nodewire.Ack{
-				CommandID: frame.ID, DeliveryID: d.DeliveryID, Seq: d.Seq,
-				AppliedMode: string(runtime.ModeFollowup), Degraded: boolPtrFlag(false),
-				TurnActive: boolPtrFlag(true), EventSeq: 1, TurnToken: "turn-t1",
-			}, true
-		case nodewire.TypeAgentCancel:
-			cancelCalls++
-			var c nodewire.AgentCancel
-			if err := json.Unmarshal(frame.Payload, &c); err != nil {
-				t.Errorf("decode cancel: %v", err)
-			}
-			if c.ExpectedTurnToken != "turn-t1" {
-				t.Errorf("cancel expectedTurnToken = %q, want turn-t1", c.ExpectedTurnToken)
-			}
-			if cancelCalls == 1 {
-				return nodewire.Ack{CommandID: frame.ID, ErrorCode: "CANCEL_FAILED", Error: "cancel failed once"}, true
-			}
-			return nodewire.Ack{CommandID: frame.ID, TurnActive: boolPtrFlag(false), EventSeq: 2}, true
-		default:
-			return t7EchoSessionAck(frame)
+	var modes []runtime.Mode
+	var lastFallback string
+	env.rt.setSendResultHook(func(agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.DeliveryResult, error, bool) {
+		modes = append(modes, mode)
+		if mode == runtime.ModeSteer {
+			// Simulate T1 already ending and T2 starting before cancel arrives.
+			env.rt.setActiveTurn(agentID, false, true)
+			env.rt.setActiveTurn(agentID, true, true)
+			return runtime.DeliveryResult{}, shared.NewError("STEER_REJECTED", "turn/steer rejected"), true
 		}
+		lastFallback = requestID
+		return runtime.DeliveryResult{Applied: runtime.ModeFollowup}, nil, true
 	})
 
-	interruptRoomSay(t, env, cosID, roomID, "busy accepted followup with real seq")
-	row := waitPendingDeliveryError(t, env, leaderID, "cancel failed once")
-	if deliverSeq == 0 || row.Seq != deliverSeq {
-		t.Fatalf("delivery seq = %d row.Seq = %d, want positive real seq", deliverSeq, row.Seq)
+	interruptRoomSay(t, env, cosID, roomID, "reject then turn switched")
+	rows := waitAppliedDeliveries(t, env, leaderID, 1)
+	if rows[0].RequestedMode != string(runtime.ModeSteer) || rows[0].AppliedMode != string(runtime.ModeFollowup) {
+		t.Fatalf("applied row = requested %q applied %q, want steer/followup", rows[0].RequestedMode, rows[0].AppliedMode)
 	}
-	if row.AppliedMode != string(runtime.ModeFollowup) {
-		t.Fatalf("pending accepted row appliedMode = %q, want followup", row.AppliedMode)
+	if len(modes) != 2 || modes[0] != runtime.ModeSteer || modes[1] != runtime.ModeFollowup {
+		t.Fatalf("send modes = %v, want steer then fallback followup", modes)
 	}
-	if got := env.app.lastAppliedSeqFor(leaderID); got != row.Seq {
-		t.Fatalf("lastAppliedSeq = %d, want row.Seq %d", got, row.Seq)
+	if lastFallback != rows[0].ID+deliveryFollowupRequestSuffix {
+		t.Fatalf("fallback requestId = %q, want deterministic suffix", lastFallback)
 	}
-	// Replay at the real lastAppliedSeq: accepted row must still go through
-	// Cancel-only retry (not direct seq settlement) and no resend.
-	env.app.replayAgentDeliveries(ctx, leaderID, env.app.lastAppliedSeqFor(leaderID))
-	applied := waitAppliedDeliveries(t, env, leaderID, 1)
-	if applied[0].ID != row.ID || applied[0].AppliedMode != string(runtime.ModeFollowup) {
-		t.Fatalf("applied row = %+v, want id %s followup", applied[0], row.ID)
-	}
-	if delivers, cancels := len(conn.framesOfType(nodewire.TypeAgentDeliver)), len(conn.framesOfType(nodewire.TypeAgentCancel)); delivers != 1 || cancels != 2 {
-		t.Fatalf("deliver=%d cancel=%d, want 1/2 (no resend, bound cancel retried)", delivers, cancels)
+	if env.rt.cancelCountFor(leaderID) != 0 {
+		t.Fatalf("cancel calls = %d, want 0 when original turn already switched", env.rt.cancelCountFor(leaderID))
 	}
 }
 
-// Review fix #1: once the original turn T1 is gone and a newer turn T2 is
-// active, an accepted-followup replay must not cancel T2. The hub's turn
-// signature changes (snapshot/ack token/seq) and the row settles applied as
-// followup without another cancel.
-func TestT7AcceptedFollowupTurnSwitchNeverCancelsNewTurn(t *testing.T) {
-	env := t7NodeModeEnv(t)
+// Simplified interrupt design: reject -> cancel fails -> row stays pending; a
+// retry starts over from busy steer (message was never accepted so resending
+// cannot duplicate) and eventually delivers followup without duplication.
+func TestT7RejectedSteerCancelFailureRetriesWithoutDuplicate(t *testing.T) {
+	env := newAppEnvOpts(t, func(d *Deps) {
+		d.DeliveryWindow = 20 * time.Millisecond
+		d.DeliveryRetryMax = 1
+		d.DeliveryRetryBackoff = 0
+		d.DeliveryPendingRetryBase = time.Hour
+		d.DeliveryPendingRetryMax = time.Hour
+	})
 	ctx := context.Background()
-	conn := &fakeNodeConn{}
-	node := addTestNode(t, env, "node-t7-turn-switch", `{"runtimes":[{"id":"fake"}]}`, conn)
-	env.app.SetLocalNodeID(node.ID)
-	leaderID, roomID := m64CreateLeader(t, env)
+	leaderID, _, roomID := env.createLeader("Leader A")
 	cosID, _ := env.seedCoS()
-	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentRunning, "sess-t7-switch", nowString()); err != nil {
-		t.Fatalf("seed running: %v", err)
-	}
-	snap := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-t7-switch")
-	snap.Status = shared.AgentRunning
-	snap.TurnActive = boolPtrFlag(true)
-	snap.EventSeq = 1
-	snap.TurnToken = "turn-t1"
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{snap}})
+	setTestAgentStatus(t, env, leaderID, shared.AgentRunning)
+	env.rt.setActiveTurn(leaderID, true, true)
+	env.rt.setCancelErr(shared.NewError("CANCEL_FAILED", "cancel still failing"))
 
-	cancelCalls := 0
-	t7SetNodeAck(t, env, node.ID, conn, func(frame nodewire.Frame) (nodewire.Ack, bool) {
-		switch frame.Type {
-		case nodewire.TypeAgentDeliver:
-			var d nodewire.AgentDeliver
-			if err := json.Unmarshal(frame.Payload, &d); err != nil {
-				t.Errorf("decode deliver: %v", err)
-			}
-			return nodewire.Ack{
-				CommandID: frame.ID, DeliveryID: d.DeliveryID, Seq: d.Seq,
-				AppliedMode: string(runtime.ModeFollowup), Degraded: boolPtrFlag(false),
-				TurnActive: boolPtrFlag(true), EventSeq: 1, TurnToken: "turn-t1",
-			}, true
-		case nodewire.TypeAgentCancel:
-			cancelCalls++
-			// Node already switched to the queued followup's new turn T2 while
-			// the first cancel ack is lost/fails.
-			next := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-t7-switch")
-			next.Status = shared.AgentRunning
-			next.TurnActive = boolPtrFlag(true)
-			next.EventSeq = 2
-			next.TurnToken = "turn-t2"
-			env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{next}})
-			return nodewire.Ack{CommandID: frame.ID, ErrorCode: "CANCEL_FAILED", Error: "cancel ack lost after turn switch"}, true
-		default:
-			return t7EchoSessionAck(frame)
+	steerCalls := 0
+	var fallbackTexts []string
+	env.rt.setSendResultHook(func(agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.DeliveryResult, error, bool) {
+		if mode == runtime.ModeSteer {
+			steerCalls++
+			return runtime.DeliveryResult{}, shared.NewError("STEER_REJECTED", "turn/steer rejected"), true
 		}
+		fallbackTexts = append(fallbackTexts, text)
+		return runtime.DeliveryResult{Applied: runtime.ModeFollowup}, nil, true
 	})
 
-	interruptRoomSay(t, env, cosID, roomID, "followup already started new turn")
-	row := waitPendingDeliveryError(t, env, leaderID, "cancel ack lost after turn switch")
-	if cancelCalls != 1 || row.AppliedMode != string(runtime.ModeFollowup) {
-		t.Fatalf("initial cancel=%d applied=%q, want 1/followup", cancelCalls, row.AppliedMode)
+	interruptRoomSay(t, env, cosID, roomID, "reject cancel fail retry")
+	row := waitPendingDeliveryError(t, env, leaderID, "cancel still failing")
+	if row.AppliedMode != "" {
+		t.Fatalf("pending row applied mode = %q, want empty (message never accepted)", row.AppliedMode)
 	}
-	env.app.replayAgentDeliveries(ctx, leaderID, env.app.lastAppliedSeqFor(leaderID))
-	applied := waitAppliedDeliveries(t, env, leaderID, 1)
-	if applied[0].ID != row.ID || applied[0].AppliedMode != string(runtime.ModeFollowup) {
-		t.Fatalf("applied row = %+v, want followup after turn switch", applied[0])
+	if len(fallbackTexts) != 0 {
+		t.Fatalf("followup sent despite cancel failure: %v", fallbackTexts)
 	}
-	if cancelCalls != 1 {
-		t.Fatalf("accepted followup cancelled T2: cancelCalls=%d, want only original 1", cancelCalls)
+
+	env.rt.setCancelErr(nil)
+	env.app.replayAgentDeliveries(ctx, leaderID, 0)
+	rows := waitAppliedDeliveries(t, env, leaderID, 1)
+	if rows[0].AppliedMode != string(runtime.ModeFollowup) {
+		t.Fatalf("applied mode = %q, want followup", rows[0].AppliedMode)
 	}
-	if delivers := len(conn.framesOfType(nodewire.TypeAgentDeliver)); delivers != 1 {
-		t.Fatalf("deliver count = %d, want 1", delivers)
+	if len(fallbackTexts) != 1 {
+		t.Fatalf("followup send count = %d, want exactly 1 (no duplicate)", len(fallbackTexts))
+	}
+	if steerCalls != 2 {
+		t.Fatalf("steer attempts = %d, want 2 (initial + retry re-evaluates from start)", steerCalls)
 	}
 }
 
@@ -1237,5 +1149,109 @@ func TestT7NodeBrokerStaleSnapshotDoesNotRegressTurnState(t *testing.T) {
 	p, _ = env.app.broker.agentProjection(leaderID)
 	if p.TurnActive == nil || !*p.TurnActive || p.TurnSeq != 20 || p.TurnToken != "turn-new" {
 		t.Fatalf("projection after stale active snapshot = active:%v seq:%d token:%q, want true/20/turn-new", p.TurnActive, p.TurnSeq, p.TurnToken)
+	}
+}
+
+// Review simplification: node BootID change resets the broker projection
+// (old EventSeq 50 -> new boot seq 1 event accepted); an explicit stopped or
+// sleeping snapshot always clears TurnActive/TurnToken even with seq/rev zero.
+func TestT7NodeBrokerBootIDResetsProjectionAndProcessStateClearsTurn(t *testing.T) {
+	env := newNodeModeEnv(t)
+	conn := &fakeNodeConn{}
+	node := addTestNode(t, env, "node-t7-boot-reset", `{"runtimes":[{"id":"fake"}]}`, conn)
+	env.app.SetLocalNodeID(node.ID)
+	leaderID, _ := m64CreateLeader(t, env)
+
+	old := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-boot")
+	old.Status = shared.AgentRunning
+	old.TurnActive = boolPtrFlag(true)
+	old.EventSeq = 50
+	old.BootID = "boot-1"
+	old.TurnToken = "turn-old"
+	old.TurnRev = 9
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{old}})
+	if p, ok := env.app.broker.agentProjection(leaderID); !ok || p.TurnActive == nil || !*p.TurnActive || p.TurnSeq != 50 || p.TurnToken != "turn-old" {
+		t.Fatalf("initial projection = %+v ok=%v", p, ok)
+	}
+
+	// New node process boot: even a much lower EventSeq event is accepted
+	// because EventSeq ordering is scoped to one BootID.
+	eventPayload, _ := json.Marshal(nodewire.AgentEvent{
+		AgentID: leaderID, Type: string(runtime.EventTurnStarted),
+		TurnID: "turn-new", TurnToken: "turn-new",
+		EventSeq: 1, TurnRev: 1, BootID: "boot-2", SessionID: "sess-boot",
+	})
+	env.app.HandleNodeFrame(node.ID, nodewire.Frame{Type: nodewire.TypeNodeEvent, Payload: eventPayload})
+	p, ok := env.app.broker.agentProjection(leaderID)
+	if !ok || p.BootID != "boot-2" || p.TurnActive == nil || !*p.TurnActive || p.TurnToken != "turn-new" || p.TurnSeq != 1 {
+		t.Fatalf("projection after new boot seq1 = %+v ok=%v, want boot-2 active turn-new seq1", p, ok)
+	}
+
+	// A hello/snapshot from the new boot with processState=stopped/sleeping
+	// clears TurnActive/TurnToken unconditionally, even at TurnRev/EventSeq 0.
+	stopped := m64Snap(leaderID, nodewire.ProcessStateSleeping, "sess-boot")
+	stopped.Status = shared.AgentIdle
+	stopped.TurnActive = boolPtrFlag(true)
+	stopped.TurnToken = "turn-stale"
+	stopped.EventSeq = 0
+	stopped.TurnRev = 0
+	stopped.BootID = "boot-2"
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{stopped}})
+	p, _ = env.app.broker.agentProjection(leaderID)
+	if p.TurnActive == nil || *p.TurnActive || p.TurnToken != "" {
+		t.Fatalf("projection after sleeping snapshot = active:%v token:%q, want explicit inactive/empty", p.TurnActive, p.TurnToken)
+	}
+
+	// Same boot, stale snapshot with equal EventSeq but older TurnRev must not
+	// roll back newer ack state.
+	active := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-boot")
+	active.Status = shared.AgentRunning
+	active.TurnActive = boolPtrFlag(true)
+	active.TurnToken = "turn-rev4"
+	active.EventSeq = 7
+	active.TurnRev = 4
+	active.BootID = "boot-2"
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{active}})
+	stale := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-boot")
+	stale.Status = shared.AgentRunning
+	stale.TurnActive = boolPtrFlag(false)
+	stale.EventSeq = 7
+	stale.TurnRev = 3
+	stale.BootID = "boot-2"
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{stale}})
+	p, _ = env.app.broker.agentProjection(leaderID)
+	if p.TurnActive == nil || !*p.TurnActive || p.TurnToken != "turn-rev4" || p.TurnRev != 4 {
+		t.Fatalf("projection after equal-seq stale snapshot = active:%v token:%q rev:%d, want active turn-rev4 rev4", p.TurnActive, p.TurnToken, p.TurnRev)
+	}
+}
+
+// Review simplification: explicit stopped/sleeping from hello clears prior
+// active turn even when old TurnSeq was non-zero (hello carries TurnRev=0).
+func TestT7HelloStoppedSnapshotClearsTurnActive(t *testing.T) {
+	env := newNodeModeEnv(t)
+	conn := &fakeNodeConn{}
+	node := addTestNode(t, env, "node-t7-hello-stop", `{"runtimes":[{"id":"fake"}]}`, conn)
+	env.app.SetLocalNodeID(node.ID)
+	leaderID, _ := m64CreateLeader(t, env)
+	active := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-stop")
+	active.Status = shared.AgentRunning
+	active.TurnActive = boolPtrFlag(true)
+	active.EventSeq = 30
+	active.TurnToken = "turn-old"
+	active.TurnRev = 5
+	active.BootID = "boot-1"
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{active}})
+
+	stopped := m64Snap(leaderID, nodewire.ProcessStateStopped, "sess-stop")
+	stopped.Status = shared.AgentIdle
+	stopped.TurnActive = boolPtrFlag(true)
+	stopped.TurnToken = "turn-old"
+	stopped.EventSeq = 0
+	stopped.TurnRev = 0
+	stopped.BootID = "boot-1"
+	env.app.HandleNodeHello(node.ID, nodewire.Hello{Protocol: nodewire.ProtocolVersion, BootID: "boot-1", Agents: []nodewire.AgentSnapshot{stopped}})
+	p, ok := env.app.broker.agentProjection(leaderID)
+	if !ok || p.TurnActive == nil || *p.TurnActive || p.TurnToken != "" {
+		t.Fatalf("projection after hello stopped = %+v ok=%v, want inactive empty token", p, ok)
 	}
 }

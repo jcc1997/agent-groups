@@ -152,17 +152,6 @@ type App struct {
 	deliveryLocks     map[string]*sync.Mutex
 	deliveryCancelMu  sync.Mutex
 	deliveryCancelled map[string]bool
-	// interruptAccepted remembers delivery rows whose followup was already
-	// accepted by the runtime (queued behind a confirmed active turn) but whose
-	// Cancel failed. Replay/retry continues only Cancel bound to the original
-	// turn and never resends the delivery; the node's persisted degraded
-	// metadata covers Hub restarts.
-	interruptAcceptedMu sync.Mutex
-	interruptAccepted   map[string]string
-	// turnTracks is the in-process runtime event turn tracker used to detect a
-	// turn switch between an accepted followup and a retried Cancel.
-	turnTrackMu sync.Mutex
-	turnTracks  map[string]interruptTurnTrack
 
 	nodeConnsMu sync.RWMutex
 	nodeConns   map[string]NodeConnection

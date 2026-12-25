@@ -508,12 +508,7 @@ func (a *App) sendWithRetryInterrupt(ctx context.Context, agentID, text, request
 		applied runtime.Mode
 		lastErr error
 	)
-	acceptedToken, accepted := a.interruptAcceptedFollowupTurn(requestID)
-	interruptState := &interruptSendState{
-		replaySteer:       requestedSteer,
-		acceptedFollowup:  requestedSteer && accepted,
-		acceptedTurnToken: acceptedToken,
-	}
+	interruptState := &interruptSendState{replaySteer: requestedSteer}
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if a.isDeliveryCancelled(requestID) {
 			return "", errDeliveryCancelled
@@ -545,11 +540,7 @@ func (a *App) sendWithRetryInterrupt(ctx context.Context, agentID, text, request
 		// finalised `failed` by the caller after this returns. An accepted
 		// followup persists its real applied mode=followup so replay never
 		// mistakes it for an unapplied steer row.
-		persistMode := ""
-		if interruptState.acceptedFollowup {
-			persistMode = string(runtime.ModeFollowup)
-		}
-		_ = a.store.UpdateDelivery(ctx, requestID, shared.DeliveryPending, persistMode, false, lastErr.Error())
+		_ = a.store.UpdateDelivery(ctx, requestID, shared.DeliveryPending, "", false, lastErr.Error())
 		if a.deliveryErrorTerminal(ctx, agentID, lastErr) {
 			return "", lastErr
 		}

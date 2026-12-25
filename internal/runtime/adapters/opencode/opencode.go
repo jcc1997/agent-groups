@@ -1077,6 +1077,10 @@ func (a *Adapter) handleCancel(in adapterproto.Inbound) {
 		a.emit.CancelResult(in.RequestID, true, false, "", "")
 		return
 	}
+	if expected := strings.TrimSpace(in.ExpectedTurnID); expected != "" && a.turn.requestID != expected {
+		a.emit.CancelResult(in.RequestID, true, false, "", "")
+		return
+	}
 	a.emit.CancelResult(in.RequestID, true, true, "", "")
 	if a.turn.cancelRequested {
 		return

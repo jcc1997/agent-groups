@@ -973,6 +973,10 @@ func (a *Adapter) onCancel(msg adapterproto.Inbound) {
 		a.emit.CancelResult(msg.RequestID, true, false, "", "")
 		return
 	}
+	if expected := strings.TrimSpace(msg.ExpectedTurnID); expected != "" && a.activeTurn != expected {
+		a.emit.CancelResult(msg.RequestID, true, false, "", "")
+		return
+	}
 	turnID := a.activeTurn
 	a.request("turn/interrupt", map[string]any{"threadId": a.threadID, "turnId": turnID}, interruptTimeout, func(cr callResult) {
 		if cr.failed() {

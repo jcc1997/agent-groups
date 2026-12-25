@@ -71,6 +71,8 @@ type nodeAgentProjection struct {
 	// TurnToken identifies the active turn (node-reported; empty on old nodes
 	// or when inactive).
 	TurnToken string
+	BootID    string
+	TurnRev   int64
 	NodeID    string
 	// LastAckedAt is the receive time of the last successful node.ack for a
 	// non-tool-output command (P1-C outbound positive-evidence timestamp;
@@ -93,6 +95,7 @@ type nodeBroker struct {
 	// wholesale by node.hello and node.agent.snapshot; updated incrementally by
 	// ack.ProcessState / event.SessionID. Pure memory, never persisted.
 	snapshots map[string]map[string]nodeAgentProjection
+	nodeBoot  map[string]string
 
 	// Per-agent wake serialization: concurrent deliveries for the same agent
 	// must issue at most one implicit hub.agent.start.
@@ -115,6 +118,7 @@ func newNodeBroker(a *App) *nodeBroker {
 		sessions:  map[string]string{},
 		versions:  map[string]string{},
 		snapshots: map[string]map[string]nodeAgentProjection{},
+		nodeBoot:  map[string]string{},
 		wakeLocks: map[string]*sync.Mutex{},
 	}
 }
@@ -280,6 +284,33 @@ func (b *nodeBroker) ActiveTurn(agentID string) (active bool, known bool) {
 		}
 	}
 	return false, false
+}
+
+// ActiveTurnInfo reports the node-reported active turn state and turn token
+// (additive conditional-cancel support).
+func (b *nodeBroker) ActiveTurnInfo(agentID string) (active bool, turnID string, known bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, byAgent := range b.snapshots {
+		if p, ok := byAgent[agentID]; ok {
+			if p.TurnActive == nil {
+				return false, "", false
+			}
+			return *p.TurnActive, p.TurnToken, true
+		}
+	}
+	return false, "", false
+}
+
+// CancelTurn sends a cancel bound to expectedTurnID; the node delegates to its
+// runtime/adapter conditional cancel. A no-op/timeout mismatch still returns
+// success (cancelled false is not distinguishable over this legacy control
+// path; the message was never accepted and resend remains safe).
+func (b *nodeBroker) CancelTurn(ctx context.Context, agentID, expectedTurnID string) (bool, error) {
+	if err := b.controlCommandToken(ctx, agentID, nodewire.TypeAgentCancel, expectedTurnID); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // Cancel asks the node to cancel the agent's active turn.
@@ -661,11 +692,12 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 		case string(runtime.EventTurnFinished):
 			eventTurnActive = boolPtrFlag(false)
 		}
-		if we.SessionID != "" || we.RuntimeVersion != "" || eventTurnActive != nil {
+		if we.SessionID != "" || we.RuntimeVersion != "" || we.BootID != "" || eventTurnActive != nil || we.TurnRev > 0 {
 			b.mu.Lock()
-			if eventTurnActive != nil {
+			b.resetNodeBootLocked(nodeID, we.BootID)
+			if eventTurnActive != nil || we.TurnRev > 0 || we.BootID != "" {
 				b.upsertProjectionLocked(nodeID, we.AgentID, func(p *nodeAgentProjection) {
-					applyTurnActiveLocked(p, eventTurnActive, we.TurnToken, we.EventSeq)
+					applyTurnActiveLocked(p, eventTurnActive, we.TurnToken, we.BootID, we.TurnRev, we.EventSeq)
 				})
 			}
 			if we.SessionID != "" {
@@ -699,6 +731,8 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 			ErrorRecoverable: we.ErrorRecoverable,
 			EventSeq:         we.EventSeq,
 			TurnToken:        we.TurnToken,
+			BootID:           we.BootID,
+			TurnRev:          we.TurnRev,
 		}
 		select {
 		case b.events <- ev:
@@ -876,9 +910,40 @@ func configToken(spec runtime.AgentSpec, tokenEnv string) string {
 // (node.hello.Agents and node.agent.snapshot are both replace-all views; an
 // empty list clears every previously reported agent for that node).
 func (b *nodeBroker) applySnapshot(nodeID string, agents []nodewire.AgentSnapshot) {
+	b.applySnapshotWithBoot(nodeID, "", agents)
+}
+
+func (b *nodeBroker) applySnapshotWithBoot(nodeID, bootID string, agents []nodewire.AgentSnapshot) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	bootID = strings.TrimSpace(bootID)
+	if bootID == "" {
+		for _, snap := range agents {
+			if id := strings.TrimSpace(snap.BootID); id != "" {
+				bootID = id
+				break
+			}
+		}
+	}
+	b.resetNodeBootLocked(nodeID, bootID)
 	b.applySnapshotLocked(nodeID, agents)
+}
+
+// resetNodeBootLocked resets a node's in-memory projection when its process
+// BootID changes (node restart): old EventSeq/TurnActive/TurnToken ordering
+// must not leak into the new process. Same/empty BootID is a no-op.
+func (b *nodeBroker) resetNodeBootLocked(nodeID, bootID string) {
+	bootID = strings.TrimSpace(bootID)
+	if nodeID == "" || bootID == "" {
+		return
+	}
+	if b.nodeBoot == nil {
+		b.nodeBoot = map[string]string{}
+	}
+	if old := strings.TrimSpace(b.nodeBoot[nodeID]); old != "" && old != bootID {
+		delete(b.snapshots, nodeID)
+	}
+	b.nodeBoot[nodeID] = bootID
 }
 
 func boolPtrFlag(v bool) *bool { return &v }
@@ -903,20 +968,58 @@ func (b *nodeBroker) applySnapshotLocked(nodeID string, agents []nodewire.AgentS
 			continue
 		}
 		prev := old[agentID] // zero value when unknown
-		// Monotonic merge: a snapshot produced at an older EventSeq must not
-		// regress TurnActive/TurnSeq/TurnToken that a newer event or ack
-		// already established.
+		bootID := strings.TrimSpace(snap.BootID)
+		if bootID == "" {
+			bootID = strings.TrimSpace(b.nodeBoot[nodeID])
+		}
+		if bootID != "" && prev.BootID != "" && prev.BootID != bootID {
+			prev = nodeAgentProjection{}
+		}
+		// Monotonic merge within one BootID: TurnRev is authoritative when
+		// present; EventSeq is the legacy fallback for old nodes. A stale
+		// snapshot (older/equal EventSeq without newer TurnRev) never regresses.
 		turnActive := cloneBoolPtr(snap.TurnActive)
 		turnSeq := snap.EventSeq
 		turnToken := strings.TrimSpace(snap.TurnToken)
-		if prev.TurnSeq > 0 && (turnSeq == 0 || turnSeq < prev.TurnSeq) {
+		turnRev := snap.TurnRev
+		stale := false
+		if prev.TurnRev > 0 {
+			if turnRev == 0 || turnRev < prev.TurnRev {
+				stale = true
+			}
+		} else if prev.TurnSeq > 0 && (turnSeq == 0 || turnSeq < prev.TurnSeq) {
+			stale = true
+		}
+		if stale {
 			turnActive = cloneBoolPtr(prev.TurnActive)
 			turnSeq = prev.TurnSeq
 			turnToken = prev.TurnToken
-		} else if turnActive != nil && !*turnActive {
+			turnRev = prev.TurnRev
+		} else {
+			if prev.TurnSeq > turnSeq {
+				turnSeq = prev.TurnSeq
+			}
+			if turnActive != nil && !*turnActive {
+				turnToken = ""
+			} else if turnActive != nil && *turnActive && turnToken == "" {
+				turnToken = prev.TurnToken
+			}
+			if turnRev == 0 && prev.TurnRev > 0 {
+				turnRev = prev.TurnRev
+			}
+		}
+		// An explicit stopped/sleeping process is stronger than any retained
+		// turn state: always clear TurnActive/TurnToken (even when EventSeq=0).
+		ps := strings.TrimSpace(snap.ProcessState)
+		if ps == nodewire.ProcessStateStopped || ps == nodewire.ProcessStateSleeping {
+			turnActive = boolPtrFlag(false)
 			turnToken = ""
-		} else if turnActive != nil && *turnActive && turnToken == "" {
-			turnToken = prev.TurnToken
+			if turnRev <= prev.TurnRev {
+				turnRev = prev.TurnRev + 1
+			}
+		}
+		if bootID == "" {
+			bootID = prev.BootID
 		}
 		next[agentID] = nodeAgentProjection{
 			AgentID:        agentID,
@@ -928,6 +1031,8 @@ func (b *nodeBroker) applySnapshotLocked(nodeID string, agents []nodewire.AgentS
 			TurnActive:     turnActive,
 			TurnSeq:        turnSeq,
 			TurnToken:      turnToken,
+			BootID:         bootID,
+			TurnRev:        turnRev,
 			NodeID:         nodeID,
 		}
 		if snap.SessionID != "" {
@@ -973,15 +1078,36 @@ func (b *nodeBroker) upsertProjectionLocked(nodeID, agentID string, mutate func(
 	byAgent[agentID] = p
 }
 
-// applyTurnActiveLocked updates TurnActive with EventSeq ordering: a frame
-// carrying an older sequence number never regresses a newer event/ack/
-// snapshot state. Unversioned frames (old nodes, seq=0) apply only while no
+// applyTurnActiveLocked updates TurnActive with (BootID, TurnRev) ordering
+// (EventSeq fallback for old nodes): a frame carrying an older revision/seq
+// never regresses newer state. Unversioned frames apply only while no
 // versioned state is known.
-func applyTurnActiveLocked(p *nodeAgentProjection, active *bool, token string, seq int64) {
+func applyTurnActiveLocked(p *nodeAgentProjection, active *bool, token, bootID string, rev, seq int64) {
 	if p == nil {
 		return
 	}
-	if seq > 0 {
+	bootID = strings.TrimSpace(bootID)
+	if bootID != "" {
+		p.BootID = bootID
+	}
+	if rev > 0 {
+		if p.TurnRev > 0 && rev < p.TurnRev {
+			return
+		}
+		if p.TurnRev == 0 && p.TurnSeq > 0 && seq > 0 && seq < p.TurnSeq {
+			return
+		}
+		p.TurnRev = rev
+		if seq > p.TurnSeq {
+			p.TurnSeq = seq
+		}
+	} else if p.TurnRev > 0 {
+		// An unversioned frame must not overwrite newer TurnRev state.
+		if seq == 0 || seq < p.TurnSeq {
+			return
+		}
+		p.TurnSeq = seq
+	} else if seq > 0 {
 		if seq < p.TurnSeq {
 			return
 		}
@@ -1024,6 +1150,7 @@ func (b *nodeBroker) applyAckCommandLocked(agentID, nodeID string, ack nodewire.
 	if ack.ErrorCode != "" || ack.Error != "" {
 		return
 	}
+	b.resetNodeBootLocked(nodeID, ack.BootID)
 	ackedAt := time.Now().UTC()
 	state := strings.TrimSpace(ack.ProcessState)
 	if state == "" {
@@ -1050,7 +1177,7 @@ func (b *nodeBroker) applyAckCommandLocked(agentID, nodeID string, ack nodewire.
 		if ack.Seq > p.LastAppliedSeq {
 			p.LastAppliedSeq = ack.Seq
 		}
-		applyTurnActiveLocked(p, ack.TurnActive, ack.TurnToken, ack.EventSeq)
+		applyTurnActiveLocked(p, ack.TurnActive, ack.TurnToken, ack.BootID, ack.TurnRev, ack.EventSeq)
 		// P1-C: successful command ack is outbound positive evidence.
 		p.LastAckedAt = ackedAt
 	})

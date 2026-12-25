@@ -35,7 +35,6 @@ func (a *App) handleRuntimeEvent(ctx context.Context, ev runtime.Event) {
 	if ev.AgentID == "" {
 		return
 	}
-	a.trackInterruptTurn(ev)
 	switch ev.Type {
 	case runtime.EventTurnStarted:
 		a.turnStarted(ev.AgentID)
