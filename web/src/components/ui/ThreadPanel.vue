@@ -21,6 +21,8 @@ type RootMessage = Message & {
 const props = defineProps<{
   root?: RootMessage
   replies: ThreadReply[]
+  /** Agent ids mentioned by the root message. */
+  mentions?: readonly string[]
   /** Deep-linked thread id that is not in the currently loaded messages. */
   missingThreadId?: string
   /** Reply id from a `?thread=` deep link to scroll to and highlight. */
@@ -138,6 +140,7 @@ const rootAt = computed(() => props.root?.at || '')
               :content="props.root.content"
               :text="props.root.text"
               :images="props.root.images"
+              :mentions="props.mentions"
               text-class="thread-root-text msg-text-rich"
               text-test-id="thread-root-text"
             />

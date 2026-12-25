@@ -93,6 +93,7 @@ onBeforeUnmount(() => {
           :content="reply.content"
           :text="reply.text"
           :images="reply.images"
+          :mentions="reply.mentions"
           text-class="thread-reply-text msg-text-rich"
           text-test-id="thread-reply-text"
         />

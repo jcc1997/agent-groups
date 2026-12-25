@@ -22,6 +22,8 @@ const props = withDefaults(
     text?: string
     /** Legacy `message.images` (`data.images`) appended after content, deduped. */
     images?: readonly ChatImage[] | null
+    /** Agent ids mentioned by the message (highest-priority mention map). */
+    mentions?: readonly string[] | null
     textClass?: string
     textTestId?: string
   }>(),
@@ -29,6 +31,7 @@ const props = withDefaults(
     content: () => [],
     text: '',
     images: () => [],
+    mentions: () => [],
     textClass: 'msg-text msg-text-rich',
     textTestId: 'message-text',
   },
@@ -44,6 +47,7 @@ const parts = computed(() => buildMessageParts(props.content, props.text, props.
       :class="props.textClass"
       :data-testid="props.textTestId"
       :source="part.text"
+      :mentions="props.mentions"
     />
     <MessageImages v-else-if="part.kind === 'images'" :images="part.images" />
     <div v-else-if="part.kind === 'links'" class="msg-link-group" data-testid="link-group">

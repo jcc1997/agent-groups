@@ -19,6 +19,8 @@ const props = defineProps<{
   text: string
   /** Ordered message content array; falls back to `text` when absent/empty. */
   content?: MessageContentPart[]
+  /** Agent ids mentioned by this message (resolved to named mention chips). */
+  mentions?: readonly string[]
   html?: string
   images?: ChatImage[]
   /** Quoted-reference card from message data.ref. */
@@ -157,6 +159,7 @@ function replierSeed(name: string): string {
         :content="props.content"
         :text="props.text"
         :images="props.images"
+        :mentions="props.mentions"
         text-class="msg-text msg-text-rich"
         text-test-id="message-text"
       />
@@ -206,6 +209,7 @@ function replierSeed(name: string): string {
       :content="props.content"
       :text="props.text"
       :images="props.images"
+      :mentions="props.mentions"
       text-class="ui-message__text msg-text-rich"
       text-test-id="message-text"
     />
