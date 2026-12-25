@@ -16,14 +16,14 @@
 
 ## 我要参与开发
 
-从[贡献指南](../CONTRIBUTING.md)开始。Agent 从 [AGENTS.md](../AGENTS.md) 开始，照里面列出的 skill 做。
+人和 Agent 都从 [AGENTS.md](../AGENTS.md) 开始，照里面列出的 skill 做。
 
 | 文档 | 看什么 |
 |---|---|
 | [当前目标](strategy.md) | 这个阶段要交出什么，先做什么 |
-| [本轮规划](boss-workspace/plan.md) | 子任务、顺序、复核与验收强度。[术语定稿](boss-workspace/terms.md) |
+| [本轮规划](boss-workspace/plan.md) | 子任务、顺序、复核与验收强度 |
 | [Playbook](engineering/playbook.md) | 谁决定什么，合并、验收和发布的规则 |
-| [团队术语](glossary.md) | Track / Frame / Brief / Swarm / Handback / Rollup / Proposal / Playbook |
+| [术语](glossary.md) | 团队术语、Boss 层术语、开发术语，以及各自谁会看到 |
 | [验证入口](engineering/ci.md) | 各项检查覆盖什么、需要多久 |
 | [质量待办](engineering/improvement-plan.md) | 还没完成的工程质量事项 |
 | [线上同步](guide/live-sync.md) | 合并后怎样同步 Playbook 和内置 skill |

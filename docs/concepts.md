@@ -68,4 +68,4 @@ Proposal 可以做、先不做或再看看。好东西常常是你没想到的�
 
 ## 我们自己是第一个用户
 
-Agent Groups 由 Agent Groups 建设。如果你想参与，见[贡献指南](../CONTRIBUTING.md)。当前目标见[战略](strategy.md)。
+Agent Groups 由 Agent Groups 建设。如果你想参与，见 [AGENTS.md](../AGENTS.md)。当前目标见[战略](strategy.md)。

@@ -52,7 +52,7 @@ flowchart LR
 | 把 Agent 放到其他机器上 | [分布式节点](docs/guide/distributed-node.md) |
 | 解决问题 | [常见故障](docs/guide/troubleshooting.md) |
 | 知道为什么做它 | [创始人来信](FOUNDERS-LETTER.md) |
-| 参与开发 | [贡献指南](CONTRIBUTING.md) |
+| 参与开发 | [AGENTS.md](AGENTS.md)，人和 Agent 都从这里开始 |
 | 查其他文档 | [文档索引](docs/README.md) |
 
 ## 使用前要知道

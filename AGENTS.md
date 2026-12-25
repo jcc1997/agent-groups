@@ -10,7 +10,7 @@
 | 改代码或文档，直到合并 | `ship-change` |
 | 把成果交给 Boss 验收 | `feature-acceptance` |
 
-选题、接续和移交照内置 skill `internal/domain/agents/skills/run-a-track.md` 做。当前目标见 `docs/strategy.md`，术语见 `docs/glossary.md`。
+选题、接续和移交照内置 skill `internal/domain/agents/skills/run-a-track.md` 做。当前目标见 `docs/strategy.md`，术语见 `docs/glossary.md`，其他文档见 `docs/README.md`。
 
 ## 架构分层：基础设施 vs 协作指引
 
@@ -20,6 +20,13 @@ Agent Groups 分两层，写代码或写 prompt 时先分清：
 2. **How to group up 写在指引里**：skills、system prompt、AGENTS.md 约定协作方式、角色分工和汇报习惯；这些不是 Hub 代码里的硬流程。
 
 一句话：**能力放 Hub，协作习惯放指引。**
+
+代码约束：
+
+- 领域层不直接依赖 SQLite、HTTP 或 Runtime 实现。
+- 数据库迁移只追加 `schema_vN.sql`，不改已发布的文件。
+- 改动权限或知识目录时，同时更新 `docs/architecture.md` 和 `docs/collaboration.md`。
+- **Hub 提供给团队的内容不能出现 CoS**：提示词、内置 skill、成员列表、消息作者、工具返回和错误提示都只有 Boss。见 `docs/glossary.md`。
 
 ## Runtime 接入标准（2026-12-17，boss 确认）
 
@@ -54,4 +61,4 @@ Agent Groups 分两层，写代码或写 prompt 时先分清：
 
 - 不提交构建产物、测试结果、`.dev/` 数据和密钥。
 - 改动后至少跑 `make check`；涉及 UI/流程时再跑 `make e2e`；发布候选/完整本地回归跑 `make verify`（见 [docs/engineering/ci.md](docs/engineering/ci.md)）。
-- 文档（需求 / review / 使用指南）与代码行为同步更新。
+- 文档（需求 / review / 使用指南）与代码行为同步更新，没做完的功能不写成已完成。
