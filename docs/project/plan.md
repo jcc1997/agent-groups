@@ -20,13 +20,22 @@
 | | P3 | Rollup | Boss 离开一天回来，第一屏看懂做完了什么、哪些可以一起验收、谁在做什么 | 标准 |
 | | P4 | Proposal | Leader 提议一个 issue，Boss 选做、先不做或再看看，结果回到 Leader | 标准 |
 | **沟通** | S1 | 按时叫醒 Leader | Leader 能按项目定的节奏汇报，Hub 重启后也不漏、不重复 | 重 |
-| **文档和知识** | D1 | Playbook 存在 Hub 里 | 属于项目。Boss 能看到每个词的意思和本项目的写法，能改；Leader 和 Niuma 能读自己项目的，读不到别的项目 | 重 |
+| **文档和知识** | D1 | Playbook 存在 Hub 里 | Boss 和 CoS 能看能改；Leader 和 Niuma 接到活就能读到这个项目的那份；Leader 只能提修改建议。见[下方](#playbook-怎么存怎么读) | 重 |
 | **Runtime** | R1 | CoS 能在 Node 上运行 | 创建 CoS 时选 Node 和模型；重启后接着之前的对话 | 重 |
 | **方法论** | M1 | 提示词和 skill 跟上六个词 | 新 Leader 不用额外解释，就会按六个词做事；内置 skill [`run-a-track`](../../internal/domain/agents/skills/run-a-track.md) 注册启用 | 标准 |
 | **Infra** | I1 | 本地检查能完整跑通 | 干净环境里 `make check` 和 `make e2e` 稳定通过 | 标准 |
 | | I2 | 干净机器上能装好 | 没参与过的人只看文档，装好并打开 Setup | 标准 |
 
 现状：issue 和 task 在代码里已经有了，issue 叫「需求」。Hub 没有定时叫醒 Leader 的能力。`run-a-track` 的正文已写好，还没注册。
+
+### Playbook 怎么存、怎么读
+
+- **存**：每个项目一份，按六个词分段，每次修改留一个版本。不放进项目知识库，因为 Leader 能直接写那里。
+- **改**：Boss 在界面上改，CoS 在对话里改。Leader 提修改建议，Boss 或 CoS 确认后生效。Niuma 有意见写在 Handback 里。
+- **送到**：Leader 接到 issue 时附上整份，Niuma 接到 task 时附上 Brief 和 Handback 两段，都写明版本。
+- **查**：Leader 和 Niuma 有一个只读工具，按手上的 issue 或 task 找到对应项目的 Playbook，不用自己判断是哪个项目。
+- **更新**：新版本从下一个 issue 或 task 开始用，不打断正在做的。
+- **没有 Playbook 也能干活**：照方法论里的通用意思做，Leader 可以从第一个真实 issue 里整理一版建议。
 
 ## 先后
 
@@ -42,6 +51,12 @@
 2. 聊 Playbook 时，CoS 怎么问，怎么让 Boss 看到并确认写下来的内容。
 3. Boss 回来的第一屏：待验收、需要决定、Rollup、Proposal 怎么排。
 4. Boss 怎样看到 CoS 替自己说过、做过什么，怎样纠正。
+
+已定：
+
+- 右边跟着聊天走：聊到项目、Track、issue，就出现在右边，可以点开改。
+- CoS 工作时右边可以锁住。
+- PC 和手机是两套布局、两套界面代码，彻底分开。
 
 ## Review 和验收强度
 
