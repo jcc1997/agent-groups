@@ -8,7 +8,7 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 
 1. **PlatformIntro**（平台介绍，固定）
 2. **CollaborationWorkflow**（协作流程，固定；含 `Terms we use` 术语表）
-3. **Persona**（可编辑人格：leader 模板 / secretary / niuma prompt）
+3. **Persona**（可编辑人格：leader 模板 / cos / niuma prompt）
 4. **Skills**（prompt 模式折入；DSH native skill 不折入 prompt）
 5. **hardRules**（工具/安全边界，固定）
 
@@ -19,21 +19,21 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 | 角色 | 定位 | 要点 |
 |---|---|---|
 | **Boss** | 人，定方向、做最终决定 | 审批、验收、裁决；在 UI 或房间中参与 |
-| **Secretary** | 全局唯一；**低自主助理 / 文书** | 按 boss 指示传话、做会议纪要、归档知识；不自行决策/定方向/指挥 niuma/冒充 boss；用 `secretary-default` 人格 |
+| **CoS** | 全局唯一；**低自主助理 / 文书** | 按 boss 指示传话、做会议纪要、归档知识；不自行决策/定方向/指挥 niuma/冒充 boss；用 `cos-default` 人格 |
 | **Leader** | 项目结果负责人 | Frame → 考虑 Swarm → Brief → 收 Handback 并 review → 向 boss Rollup；带 niuma 团队（默认 max 5）；默认人格 `leader-design-veteran` |
 | **Niuma** | 执行者 | 只接受 leader 的 Brief；在约定范围执行，交 Handback（结果/证据/未决）；**不继承 leader 人格或 skills**；空人格回退 `niuma-default` |
 
 ### Office 房间与 Handback 投递（2026-12-18，`req_20261218T113304_f38e3aaa`）
 
-- 每个 leader 的 office 房间就是该 leader 的共享团队房间：成员仅该 leader 与其 niuma；boss / secretary 不是 office 成员。
+- 每个 leader 的 office 房间就是该 leader 的共享团队房间：成员仅该 leader 与其 niuma；boss / cos 不是 office 成员。
 - niuma 在 office 中发出的消息（包括 `mentions=[]` 的 Handback）必须投递给该 office 的 leader 并唤醒其空闲 runtime；即使 leader 当前 site 在 Leader 房间 / 会议等其他房间，也不改变 leader 的 site、不新增成员、不通知无关成员或其他房间。
 - 若 leader 已在该 office，同一消息仍只投递一次；niuma 连发多条消息沿用现有合批、去重、per-agent `seq`、ACK、重试与重连重放语义（同一合批窗口内按房间形成投递行，不按原始消息逐条唤醒）。
 - 合批窗口尚未 flush 时 leader 切换 site（如 `room_enter`、boss 在 Leader 房间发消息强制召回）也不丢消息：仅丢弃旧 site 房间的未投递消息以及该批次的 `system`/notice 标记（沿用旧 `dropAgent` 语义；pending notices 仍由投递刷新时从 DB 重新加载），已排队的 niuma office 消息保留并与目标房间 backlog 合并去重/保持顺序，不重复投递、不撤销新 site。
 - 该保证按结构判定（office 房间 + niuma 成员作者 + 该 office 的 leader 成员接收者），不依赖 `@mention` 或文本前缀；非 office 房间、非 niuma 作者不适用。
 
-**项目类权限（2026-12-18）**：`project_*`、`requirement_*`、`task_*`（含白板与项目知识）可由 **leader 和 secretary** 使用；secretary 是 boss 级 project actor（D3 §13.5），不受“仅自己的需求/团队”限制——`task_assign` 可指派任意 niuma；`requirement_create` 可传 `ownerAgentId` 指定负责 leader，省略时需求暂没有 leader owner，任意 leader 可接手验收。`acceptance_submit` 仍仅 leader（secretary 不创建验收；Boss 在 `/acceptances` 待验收队列直接通过/打回/替代，验收不再有独立房间或验收 tab）；`worker_*`、`meeting_request` 也仍仅 leader（secretary 走 boss 级 `agent_*`/`meeting_create`）。niuma 范围不变。
+**项目类权限（2026-12-18）**：`project_*`、`issue_*`、`task_*`（含白板与项目知识）可由 **leader 和 cos** 使用；cos 是 boss 级 project actor（D3 §13.5），不受“仅自己的 issue/团队”限制——`task_assign` 可指派任意 niuma；`issue_create` 可传 `ownerAgentId` 指定负责 leader，省略时 issue 暂没有 leader owner，任意 leader 可接手验收。`acceptance_submit` 仍仅 leader（cos 不创建验收；Boss 在 `/acceptances` 待验收队列直接通过/打回/替代，验收不再有独立房间或验收 tab）；`worker_*`、`meeting_request` 也仍仅 leader（cos 走 boss 级 `agent_*`/`meeting_create`）。niuma 范围不变。
 
-**需求归属与 in-flight 保护（2026-12-19 修正）**：`inFlight` **仅**当需求存在 `in_progress` 任务（显式工作标记）；`ownerRunning`（owner agent 正在 running）只作展示/审计信息，**不参与** in-flight 判定、不触发 guard、不锁定归属。`requirement_owner`（`claim`/`transfer`/`release`）规则：**非 in-flight** 时任意 leader 或 secretary 都可变更 owner——leader 的 `claim` 只能归自己，可 `transfer` 给 active 未归档 leader，可 `release`；适用于其他 active leader 的 owner、无主及旧 owner（`left`/`archived`）；无主/旧 owner 即使有旧 `in_progress` 任务也可由 leader `claim` 归自己 / secretary `claim`/`transfer`/`release`。**in-flight 且 owner 是另一位 active leader** 时，非 owner 的 leader/secretary 不能 `claim`/`transfer`/`release`，也不能通过 7 个受 guard 的 MCP 工具（`requirement_owner`、`requirement_update`、`task_create`、`task_update`、`task_status`、`task_assign`、`task_note`）改需求/任务；当前 owner 本人仍可 `release`/`transfer` 自己的需求，其余唯一例外是 Boss 通过 `POST /api/v1/requirements/{id}/owner` 显式覆盖（必填 reason/scope，写审计，不发放绕过 token）；owner 本人及其 task-owning niuma 仍可继续工作。白板写入不在该 guard 范围（仍按既有 board 权限与 `board.*` 审计）。`requirement_update` 不能改 owner：原始参数含 `ownerAgentId`/`owner_agent_id` 时直接 `BAD_ARG` 并提示改用 `requirement_owner` 或 Boss 覆盖（不再静默忽略）；不要为绕过归属/in-flight 规则新建重复替换需求或 cancel 原单。详见 [engineering/requirement-ownership.md](engineering/requirement-ownership.md)。
+**issue 归属与 in-flight 保护（2026-12-19 修正）**：`inFlight` **仅**当 issue 存在 `in_progress` 任务（显式工作标记）；`ownerRunning`（owner agent 正在 running）只作展示/审计信息，**不参与** in-flight 判定、不触发 guard、不锁定归属。`issue_owner`（`claim`/`transfer`/`release`）规则：**非 in-flight** 时任意 leader 或 cos 都可变更 owner——leader 的 `claim` 只能归自己，可 `transfer` 给 active 未归档 leader，可 `release`；适用于其他 active leader 的 owner、无主及旧 owner（`left`/`archived`）；无主/旧 owner 即使有旧 `in_progress` 任务也可由 leader `claim` 归自己 / cos `claim`/`transfer`/`release`。**in-flight 且 owner 是另一位 active leader** 时，非 owner 的 leader/cos 不能 `claim`/`transfer`/`release`，也不能通过 7 个受 guard 的 MCP 工具（`issue_owner`、`issue_update`、`task_create`、`task_update`、`task_status`、`task_assign`、`task_note`）改 issue/task；当前 owner 本人仍可 `release`/`transfer` 自己的 issue，其余唯一例外是 Boss 通过 `POST /api/v1/issues/{id}/owner` 显式覆盖（必填 reason/scope，写审计，不发放绕过 token）；owner 本人及其 task-owning niuma 仍可继续工作。白板写入不在该 guard 范围（仍按既有 board 权限与 `board.*` 审计）。`issue_update` 不能改 owner：原始参数含 `ownerAgentId`/`owner_agent_id` 时直接 `BAD_ARG` 并提示改用 `issue_owner` 或 Boss 覆盖（不再静默忽略）；不要为绕过归属/in-flight 规则新建重复替换 issue 或 cancel 原单。详见 [engineering/issue-ownership.md](engineering/issue-ownership.md)。
 
 固定 L0 的协作词汇（[glossary.md](glossary.md)）：**Frame / Brief / Swarm / Handback / Rollup / Playbook**。其中 `Swarm` 是 leader 的并行打法（不是平台工具/对象），`Rollup` 默认是**按任务逐项状态**的持续汇报（验收 Rollup 是冻结快照的另一件产物），`Handback` 是 niuma 交付回复（替代旧称 Report）。术语表固定嵌入 L0，不是 skill。
 
@@ -46,11 +46,11 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 
 ### prompt-v7（2026-12-19；prompt-v8 沿用）
 
-在 prompt-v6 之上，固定 L0 `CollaborationWorkflow` 追加三条所有角色共享的规则（leader / secretary / niuma 都会收到）：
+在 prompt-v6 之上，固定 L0 `CollaborationWorkflow` 追加三条所有角色共享的规则（leader / cos / niuma 都会收到）：
 
 - **先回复，再干活（Reply first, then work）**：新请求、改派、纠正或启动指令到达后，**先**在房间发一条简短 `room_say`——收到 + 用自己的话复述目标与问题（own-words understanding），必要时附 Frame / 下一步——**再**创建/启动任务或开工；不得用 `no_reply` 跳过应有回执；`no_reply` 只用于确实无需对外回复的回合。
 - **同房成员可见 + 直接协作**：协调、handoff 或催办前，先 `room_members`（或 `whoami` 的 `currentRoomMembers`）看当前房间有谁、是什么角色与状态；用 `room_say` 点名相关成员的 `agentId` 直接沟通/handoff（在角色权限和 boss 指示范围内），不依赖 Boss 逐个 @ 转达。涉及自己角色/工作/handoff 的消息即使没有 `@` 也应回复；无关消息可 `no_reply`。
-- **需求归属只走正确入口**：改 owner 只能用 `requirement_owner`（`claim|transfer|release`）或 Boss 显式覆盖；`requirement_update` 不能改 owner；不得为绕过归属/in-flight 规则新建重复替换需求或 cancel 原单；被 in-flight 挡住时找 owner 或 Boss（权限/guard 细节以 [engineering/requirement-ownership.md](engineering/requirement-ownership.md) 及后续政策变更为准）。
+- **issue 归属只走正确入口**：改 owner 只能用 `issue_owner`（`claim|transfer|release`）或 Boss 显式覆盖；`issue_update` 不能改 owner；不得为绕过归属/in-flight 规则新建重复替换 issue 或 cancel 原单；被 in-flight 挡住时找 owner 或 Boss（权限/guard 细节以 [engineering/issue-ownership.md](engineering/issue-ownership.md) 及后续政策变更为准）。
 
 `managing-up` 同时补入两份源 skill 的原文与触发（不替代固定层规则）：
 
@@ -63,19 +63,19 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 
 - **先回执，再干活——leader 与 niuma 同样适用**：收到需其行动/回应的消息（新请求、Brief/任务、改派、纠正、评审/验收反馈、直接提问）后，尽快先在当前房间 `room_say` 回一条回执 = 收到 + 用自己的话复述理解（own-words / in-your-own-words）+ 下一步（必要时 Frame），然后再创建/启动任务或开工。不得静默开工或滥用 `no_reply`；`no_reply` 只用于纯通知/无关消息，也不为这类消息刷无意义回执。
 - **working/thinking 指示与回执的关系**：agent 开始干活时 Hub 在其当前房间投影其 working/thinking 指示（仅状态，不写 messages/DB 历史）。它只是状态，不是聊天消息，也不能替代回执；回执仍由 prompt 行为保证（Hub 不自动替 agent 发回执）。
-- **Rollup 定义对齐**：固定 L0 与 glossary 的 Rollup 改为与 `managing-up` / `team-delivery` / Playbook 一致——**默认按任务逐项状态**（一行一个任务/需求：名称或短 ID — 状态 — 变化或下一步；再列阻塞与需 Boss 决策），**验收 Rollup** 是冻结快照的另一件产物（按 brief 的 ready / not ready / blocked / cancelled + where/what + commit/preview），不用于日常状态。
+- **Rollup 定义对齐**：固定 L0 与 glossary 的 Rollup 改为与 `managing-up` / `team-delivery` / Playbook 一致——**默认按任务逐项状态**（一行一个 task/issue：名称或短 ID — 状态 — 变化或下一步；再列阻塞与需 Boss 决策），**验收 Rollup** 是冻结快照的另一件产物（按 brief 的 ready / not ready / blocked / cancelled + where/what + commit/preview），不用于日常状态。
 - **Skills 同步**：`managing-up`、`task-framing`、`team-delivery`、`platform-model` 补 leader/niuma 的 ack-first + own-words + next-step 提醒、`no_reply` 边界与 working/thinking 说明；`review-practice` 补 review/验收反馈先回执；`task-execution`、`project-playbook` 检查后无需改动。
 
-**房间成员可见性（`room_members` / `whoami.currentRoomMembers`）**：只读、仅房间成员可查；可选 `roomId`，默认调用方当前房间；未知房间 `NOT_FOUND`、非成员 `FORBIDDEN`；不写审计、不移动 site/cursor。成员含 `role`/`displayName`/`joinedAt`，agent 成员另含 `agentId` 与 `status`（如 `idle`/`running`/`stopped`/`error`/`archived`）；归档成员的成员行保留并标 `archived`，缺失 agent 记录的遗留行标 `left`；boss 行无 `agentId`/`status`。排序确定：`joinedAt` → 角色（boss/leader/secretary/niuma）→ `agentId` → `displayName` → `status`。两视图共用 **4KB/100 行**内联预算（见 [architecture.md](architecture.md) §4），不暴露 token/session/config。
+**房间成员可见性（`room_members` / `whoami.currentRoomMembers`）**：只读、仅房间成员可查；可选 `roomId`，默认调用方当前房间；未知房间 `NOT_FOUND`、非成员 `FORBIDDEN`；不写审计、不移动 site/cursor。成员含 `role`/`displayName`/`joinedAt`，agent 成员另含 `agentId` 与 `status`（如 `idle`/`running`/`stopped`/`error`/`archived`）；归档成员的成员行保留并标 `archived`，缺失 agent 记录的遗留行标 `left`；boss 行无 `agentId`/`status`。排序确定：`joinedAt` → 角色（boss/leader/cos/niuma）→ `agentId` → `displayName` → `status`。两视图共用 **4KB/100 行**内联预算（见 [architecture.md](architecture.md) §4），不暴露 token/session/config。
 
 ## 3. Persona 模板（5 内置）
 
 - leader：`leader-design-veteran`（默认）、`leader-eng-pragmatic`、`leader-product-delivery`
-- secretary：`secretary-default`
+- cos：`cos-default`
 - niuma：`niuma-default`
 - 内置模板只读；boss 可新建/编辑/删除自定义模板；创建 leader 时可选模板并 **copy-on-create**（存 `personaTemplateId` 作为来源，不随模板更新联动；已有 prompt 保留副本）。
 - `"none"` 是无人物基线（仅 API/评测使用；默认创建仍用内置默认模板）。
-- UI：`/leaders` 创建/模板选择与另存、`/leaders/:id/config`（提示词/人格 + Prompt Preview）、`/settings/prompts`（固定层预览）、`/settings/secretary`（Secretary 人格）。人格修改在下次对话/启动生效（当前无自动热更）。
+- UI：`/leaders` 创建/模板选择与另存、`/leaders/:id/config`（提示词/人格 + Prompt Preview）、`/settings/prompts`（固定层预览）、`/settings/cos`（CoS 人格）。人格修改在下次对话/启动生效（当前无自动热更）。
 
 ## 4. Skills（当前 7 内置 / leader 默认 6）
 
@@ -83,34 +83,34 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 `platform-model`、`managing-up`、`team-delivery`、`task-execution`、`task-framing`、`project-playbook`、`review-practice`。
 
 - **leader 默认 6**：除 `review-practice` 外的全部（`platform-model`、`managing-up`、`team-delivery`、`task-execution`、`task-framing`、`project-playbook`）。
-- **secretary 默认仅 `managing-up`**；**niuma 无默认**（由 leader 选）。
-- **已退役 6**：`boss-alignment`、`team-roles`、`secretary-duty`、`git-workflow`、`requirement-design`、旧别名 `boss-communication`（不再内置；空库只初始写入当前 7 个内置，已有行与用户自建保留）。
-- `task-framing`（接任务先定框）包含原 `requirement-design` 的正式需求规则；`managing-up` 原名 `boss-communication`。
+- **cos 默认仅 `managing-up`**；**niuma 无默认**（由 leader 选）。
+- **已退役 6**：`boss-alignment`、`team-roles`、`cos-duty`、`git-workflow`、`issue-design`、旧别名 `boss-communication`（不再内置；空库只初始写入当前 7 个内置，已有行与用户自建保留）。
+- `task-framing`（接任务先定框）包含原 `issue-design` 的正式 issue 规则；`managing-up` 原名 `boss-communication`。
 
 主要内置内容：
 - `managing-up`（与 boss 沟通）：先读 `knowledge/boss/` 了解 boss 的知识画像/偏好，再把内部细节翻译成 boss 能懂的话；并含 **decision-first**（能推断就决定、说明假设、继续并让 boss 否决；只有真正卡住才问）与 **in-your-own-words**（用自己的话复述 boss 的目标与要解决的问题；`/in-your-own-words` 以及新请求/纠正后动手前）两段原文。
-- `platform-model`：平台对象、回复渠道与归属入口；新增 `room_members`/`whoami.currentRoomMembers` 用法、同房直接沟通/回复规则、`requirement_owner`（`claim|transfer|release`）/Boss 覆盖、`requirement_update` 不能改 owner、禁止重复替换需求绕行。
-- `task-framing`：接任务先定框（outcome / done / in-out / constraints / unknowns）；新请求/改派/纠正/启动指令到达后先发简短 `room_say` 回执（收到 + 自己的话理解，必要时 Frame/下一步）再开工；协调/交接前先看 `room_members`/`whoami`。正式需求时把框写进 goal、constraints、单一 acceptance，task 可独立验证，依赖用 `depends_on`，只能通过验收关闭。
+- `platform-model`：平台对象、回复渠道与归属入口；新增 `room_members`/`whoami.currentRoomMembers` 用法、同房直接沟通/回复规则、`issue_owner`（`claim|transfer|release`）/Boss 覆盖、`issue_update` 不能改 owner、禁止重复替换 issue 绕行。
+- `task-framing`：接任务先定框（outcome / done / in-out / constraints / unknowns）；新请求/改派/纠正/启动指令到达后先发简短 `room_say` 回执（收到 + 自己的话理解，必要时 Frame/下一步）再开工；协调/交接前先看 `room_members`/`whoami`。正式 issue 时把框写进 goal、constraints、单一 acceptance，task 可独立验证，依赖用 `depends_on`，只能通过验收关闭。
 - `project-playbook`：引导团队从真实工作里长出、试用并迭代项目自己的 playbook（how this project runs），不预置流程。
 - `team-delivery`：leader 组队/派活/Swarm/Handback review 之外，补入 `room_members`/`whoami` 检查成员与角色、`room_say` 点名 `agentId` 直接 handoff，以及先回复再干活/不滥用 `no_reply`。
 - `review-practice`、`task-execution`：评审与执行的基础做法。
 
-**权限**：boss 可覆盖一切；**secretary 可改/删 platform 固定项之外的一切**（leader/secretary/boss 自建项）；**leader 可改/删 leader-created**；niuma 不可读写 skill 仓库；`defaultSelected` 仅 boss 可改；`skill_list/get` 对 leader/secretary 可读 enabled 项。UI：`/settings/skills` 与 Leader 配置页 Skills 分区。
+**权限**：boss 可覆盖一切；**cos 可改/删 platform 固定项之外的一切**（leader/cos/boss 自建项）；**leader 可改/删 leader-created**；niuma 不可读写 skill 仓库；`defaultSelected` 仅 boss 可改；`skill_list/get` 对 leader/cos 可读 enabled 项。UI：`/settings/skills` 与 Leader 配置页 Skills 分区。
 
-**平台技能更新自动发布（发布到现有选中 agent）**：boss 更新 `createdByKind=platform` 的技能成功后，若对现有选中 agent 有**生效变化**（`body`、`name`、`description`、`enabled` 或 slug rename；仅 `defaultSelected` 变化不算），Hub 自动发布给现有**非 archived** 且原始 `config.skills` 选中该 id（rename 时旧/新 id）的 agent（leader / secretary / niuma 均适用），**不逐个改写 agent config**：
+**平台技能更新自动发布（发布到现有选中 agent）**：boss 更新 `createdByKind=platform` 的技能成功后，若对现有选中 agent 有**生效变化**（`body`、`name`、`description`、`enabled` 或 slug rename；仅 `defaultSelected` 变化不算），Hub 自动发布给现有**非 archived** 且原始 `config.skills` 选中该 id（rename 时旧/新 id）的 agent（leader / cos / niuma 均适用），**不逐个改写 agent config**：
 
 - **硬性安全规则：自动发布绝不打断进行中的回合。** 只对 `idle`（没有在途 turn）的选中 agent 立即 Stop→Start 热更（保留 session id，新内容写入新 spec）；`running` / `starting` / `stalled` 的选中 agent **一律不 Stop/Start、不重载、不改状态/会话/运行中 spec**，记为 `deferred`；`stopped` / `error` / `created` 也不自动启动，记为 `deferred`；`archived` 跳过；未选中该技能的 agent 不受影响。
 - `deferred` 的 agent 在下一次显式 **restart / Start** 时用新内容（`running` / `starting` / `stalled`：显式 restart 或 Stop→Start；`stopped` / `error` / `created`：显式 Start）。发布不会在其后自动补热更或后台重试（例如 busy agent 完成回合变 `idle` 不会自动再触发）；需要立即生效请显式 restart。
 - `enabled true→false` 热更后 prompt/技能注入移除该项，`false→true` 热更后加回；rename 先按既有逻辑把已有 config 引用 old→new 再热更。技能禁用期间的 `body`/`name`/`description` 修改只入库、不触发热更（对现有 agent 无生效变化），重新启用时一起发布。
-- **不追溯**：`defaultSelected` 变化、新建与删除平台技能都不改现有 agent 的 `config.skills`、不热更（只影响之后创建的 agent 或显式选择；删除按既有行为由解析跳过，下一次 Start 生效）。非平台技能（leader/secretary/boss 创建）保持原行为：无自动发布/热更；niuma skills 配置热更（其既有语义不变）、rename 引用改写与权限矩阵不变。
+- **不追溯**：`defaultSelected` 变化、新建与删除平台技能都不改现有 agent 的 `config.skills`、不热更（只影响之后创建的 agent 或显式选择；删除按既有行为由解析跳过，下一次 Start 生效）。非平台技能（leader/cos/boss 创建）保持原行为：无自动发布/热更；niuma skills 配置热更（其既有语义不变）、rename 引用改写与权限矩阵不变。
 - **可观测**：每次有效发布写一条 `skill.publish` 审计（actor=更新者，target=新 id；detail 含 `skillId`、rename 时的 `oldId`、`changed`、`eligibleAgents`、`hotReloaded`（仅 idle 热更成功者）、`deferred`（busy + stopped/error/created）、`skippedArchived`、`failed`、`warnings`）。单个 idle agent 热更失败只记 warning/failed 并写日志，**不使技能保存失败**；下一次 Start 使用已保存的新内容。
 
-**平台内重同步（2026-12-21）**：platform skills 的 canonical body 内嵌在二进制（`internal/domain/agents/skills/*.md`）。Secretary 可调用 MCP `platform_skills_resync`（可选 `dryRun`）把 live body 与内嵌版本比较，只对漂移项走上面的发布路径；返回 `{checked,updated,unchanged,deferred,failed,warnings}`，幂等，无漂移时零写入。审计保留每项 `skill.update`/`skill.publish`，并写汇总 `skill.resync`。这取代了原先需要 boss token 的外部 PATCH 步骤。
+**平台内重同步（2026-12-21）**：platform skills 的 canonical body 内嵌在二进制（`internal/domain/agents/skills/*.md`）。CoS 可调用 MCP `platform_skills_resync`（可选 `dryRun`）把 live body 与内嵌版本比较，只对漂移项走上面的发布路径；返回 `{checked,updated,unchanged,deferred,failed,warnings}`，幂等，无漂移时零写入。审计保留每项 `skill.update`/`skill.publish`，并写汇总 `skill.resync`。这取代了原先需要 boss token 的外部 PATCH 步骤。
 
 ## 5. Boss memory（`knowledge/boss/`）
 
 - 旧 `boss_memories` 表与 memory 工具已删除；boss 的长期偏好/知识放自由文档 `knowledge/boss/`。
-- **leader + secretary 可读 / 写 / 删**；niuma 不可；boss 可读。
+- **leader + cos 可读 / 写 / 删**；niuma 不可；boss 可读。
 - `managing-up` 指导 agent 先读 boss 知识再写 boss 会看的内容；新增长期信息用带日期 append，避免把内部术语/过程日志直接抛给 boss。
 
 ## 6. Playbook、术语与评测

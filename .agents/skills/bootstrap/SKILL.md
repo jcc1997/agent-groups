@@ -22,7 +22,7 @@ Boss 的启动语：
 1. [当前目标](../../../docs/project/strategy.md)：这个阶段要交出什么，先做什么。
 2. [Playbook](../../../docs/project/playbook.md)：我们的六个词具体是什么，包括有哪些 Track。
 3. [AGENTS.md](../../../AGENTS.md) 其余部分：架构分层、数据目录、Runtime 标准。
-4. Hub 里自己负责的 issue（界面上叫「需求」）、在途 task、没处理的 Handback、待验收和最近的交接。
+4. Hub 里自己负责的 issue、在途 task、没处理的 Handback、待验收和最近的交接。
 
 想了解为什么做这个项目，读[创始人来信](../../../FOUNDERS-LETTER.md)。要改某块代码时，再读[架构](../../../docs/architecture.md)的对应部分。
 

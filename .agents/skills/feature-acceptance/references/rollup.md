@@ -1,6 +1,6 @@
 # Rollup template
 
-> Two rollups: for general **status** ("现在啥情况" / progress), use a **task-by-task status rollup** — one line per active task/requirement: `name — state — change/next`, then blockers + what Boss must decide/do; omit unchanged tasks; links only, no process/evidence dump. The acceptance table below is **only** for handing a frozen snapshot (commit + preview) to the accept owner for accept/reject.
+> Two rollups: for general **status** ("现在啥情况" / progress), use a **task-by-task status rollup** — one line per active task/issue: `name — state — change/next`, then blockers + what Boss must decide/do; omit unchanged tasks; links only, no process/evidence dump. The acceptance table below is **only** for handing a frozen snapshot (commit + preview) to the accept owner for accept/reject.
 
 Copy this as the boss-facing acceptance message for one round. One rollup = one frozen snapshot + every non-accepted brief ID in scope. Keep it short and scannable; replace the example values.
 

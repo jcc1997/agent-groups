@@ -8,7 +8,7 @@
 
 | Track | 长期要做好什么 | 主要代码 |
 |---|---|---|
-| **CoS** | 用户聊着就能把项目建起来、管起来 | `internal/app/{setup,secretary}.go`（Secretary 将由 CoS 取代）、`web/src/pages/SetupPage.vue` |
+| **CoS** | 用户聊着就能把项目建起来、管起来 | `internal/app/{setup,cos}.go`、`web/src/pages/SetupPage.vue` |
 | **项目管理** | issue 和 task 走到哪一步、在谁手上，一眼看清 | `internal/domain/work`、`internal/app/{tools_work,acceptance_closure}.go` |
 | **沟通** | 消息送得到，不丢，不乱 | `internal/domain/{rooms,delivery}`、`internal/app/{rooms,delivery,meetings}*.go` |
 | **文档和知识** | 写下的东西找得到、用得上 | `internal/domain/{knowledge,whiteboard}`、`internal/infra/{boards,files,autogit}` |
@@ -43,7 +43,7 @@ Leader 先看代码，再写清四件事：怎样算完成、动哪块代码、�
 
 一个 task 一份，没有聊天记录也能照着做：要什么结果、改哪些文件、用什么分支、要通过哪些测试、不能动什么、谁来复核。同一个文件同一时间只有一个人改，作者和复核人不能是同一个。完整例子见 [brief.md](../../.agents/skills/feature-acceptance/references/brief.md)。
 
-> 实现 task 1。分支 `req/<需求ID>-runtime-driver`，只改 `internal/runtime/adapters/<新 runtime>`。先写假 CLI 测试并看到它失败，再实现。不做 one-shot 退路。交给另一个模型家族的 Niuma 复核。
+> 实现 task 1。分支 `req/<issue ID>-runtime-driver`，只改 `internal/runtime/adapters/<新 runtime>`。先写假 CLI 测试并看到它失败，再实现。不做 one-shot 退路。交给另一个模型家族的 Niuma 复核。
 
 ## Handback：交回什么
 

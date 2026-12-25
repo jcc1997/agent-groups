@@ -8,7 +8,7 @@
 
 ## 1. 范围与不变量
 
-- 使用独立临时 Hub（`startIsolatedHub()` / `isolatedHubs` fixture）的 Spec：`01-setup-onboarding`、`09-restart`、`11-migration-upgrade`、`23-working-indicator`、`24-acceptance-unread-isolated`、`28-reference-cards`、`29-pwa` 和 `m7-03-settings-secretary` 的 legacy 用例。每个实例拥有自己的 Hub 进程树、临时数据目录、本地 Node 数据目录、工作区和临时端口。
+- 使用独立临时 Hub（`startIsolatedHub()` / `isolatedHubs` fixture）的 Spec：`01-setup-onboarding`、`09-restart`、`11-migration-upgrade`、`23-working-indicator`、`24-acceptance-unread-isolated`、`28-reference-cards`、`29-pwa` 和 `m7-03-settings-cos` 的 legacy 用例。每个实例拥有自己的 Hub 进程树、临时数据目录、本地 Node 数据目录、工作区和临时端口。
 - 其余 Spec 运行在各自 shard 的共享 Hub 上（由该 shard 的 `global-setup.mjs` 启动；每个 shard 一份）。shard 内保持默认单 Worker 串行：**在共享状态全部消除之前，`fullyParallel` 保持 `false`、`workers` 保持 `1`，不得在 shard 内开启并行。**
 - 所有数据目录均为 `os.tmpdir()` 下的 `ag-e2e-*` 临时目录。测试不读写 `~/.agent-groups`、`.dev/data` 或仓库 `./data`；`startIsolatedHub` 在启动前拒绝不在临时目录下的 `dataDir`。
 - 测试失败、启动失败和 teardown 失败都不得被静默吞掉：清理失败会抛出并让测试/套件失败；残留记录留给下一次同端口的 global setup/teardown 重试。
@@ -48,7 +48,7 @@
 - `fixtures/v1-database.mjs`：确定性 v1 数据目录夹具（固定项目 ID/名称、`schema_v1.sql`、`PRAGMA user_version=1`、一个 boss token 行）。一次性 boss token 随机生成，不提交密钥；生成失败时自行清理临时目录。实际迁移断言仍由 `11-migration-upgrade.spec.mjs` 执行。
 - `fixtures/isolation-assertions.mjs`：`assertIsolatedHub`（临时目录、`-node` 兄弟目录、端口、真实进程、与共享 Hub 的 PID/端口/数据目录互异）、`assertDistinctHubs`、`expectHubStopped`（PID/进程组/进程树/数据目录均清理，`keepData` 时保留数据与 Node 目录）、`readSharedHubState`。
 - `fixtures/harness-lifecycle.mjs` / `harness-registry.mjs`：进程树、临时目录守卫、注册表与遗留清理实现。
-- 共享 Hub 的 Spec 不再假定文件顺序：`openShell` / `ensureOnboardingCompleted` 在首次使用时完成 onboarding；`createSecretaryApi` / `createLeaderApi` 在 `POST /start` 前等待本地 Node 在线（避免 503 `NODE_OFFLINE`）；`07-meetings` 两个测试都先确保 onboarding；`22-leader-restart` 等 agent detail 稳定后再取 sessionId，且重启后等待相同 sessionId。分片后每个 shard 的共享 Hub 从零启动，仍依赖这些自举逻辑。
+- 共享 Hub 的 Spec 不再假定文件顺序：`openShell` / `ensureOnboardingCompleted` 在首次使用时完成 onboarding；`createCoSApi` / `createLeaderApi` 在 `POST /start` 前等待本地 Node 在线（避免 503 `NODE_OFFLINE`）；`07-meetings` 两个测试都先确保 onboarding；`22-leader-restart` 等 agent detail 稳定后再取 sessionId，且重启后等待相同 sessionId。分片后每个 shard 的共享 Hub 从零启动，仍依赖这些自举逻辑。
 
 ## 3. 运行方式
 
@@ -88,7 +88,7 @@ wait
 - **完整串行套件**：`cd test/e2e && E2E_HUB_PORT=46400 npx playwright test` → **61 passed (4.7m)**（2026-12-25，最终 web 重连修复前；`22-leader-restart` 4 个测试均通过）。`22-leader-restart.spec.mjs` 单跑在修复后连续 3 次均 **4 passed (5.9s / 6.5s / 5.5s)**，并在 4-shard 运行中多次通过。
 - **2 shard 运行 Ctrl-C**：`node test/e2e/run-shards.mjs --shards 2 --base-port 46420` 运行中发送 SIGINT → 退出码 130；无残留 Hub/Vite/Node/Playwright 进程指向 46421/46422，`.tmp/hub-*.json`、`.tmp/isolated-*.json` 及隔离实例临时目录均被清理。
 - **单 spec 与隔离**：`05-acceptance.spec.mjs` 3 passed；`23-acceptance-closure.spec.mjs` 1 passed；`24-acceptance-unread-isolated.spec.mjs` 1 passed（隔离 Hub）。`01/09/11/23-working/24/28/29` 隔离路径与 `m7-03` legacy 隔离 Hub 均在 shard 中通过。
-- **并行 shard 下的顺序依赖修复**：6-shard 首次运行暴露 `07-meetings` 未 onboarding、`22-leader-restart` 的 sessionId 竞态、`28-reference-cards` 的 `NODE_OFFLINE`、`m7-03` 秘书停/启超时与 10s 工具输出确认超时；5-shard 运行还暴露了工作指示器在 SSE 重连期间被迟到的 `GET /agents` 快照重新点亮（已用 `events.ts` 重连后清理修复并加 Web 单测）。修复后 4-shard 连续全绿（5/6 shard 因机器负载会饱和，不采用）。
+- **并行 shard 下的顺序依赖修复**：6-shard 首次运行暴露 `07-meetings` 未 onboarding、`22-leader-restart` 的 sessionId 竞态、`28-reference-cards` 的 `NODE_OFFLINE`、`m7-03` CoS 停/启超时与 10s 工具输出确认超时；5-shard 运行还暴露了工作指示器在 SSE 重连期间被迟到的 `GET /agents` 快照重新点亮（已用 `events.ts` 重连后清理修复并加 Web 单测）。修复后 4-shard 连续全绿（5/6 shard 因机器负载会饱和，不采用）。
 - **已解决历史失败**：`06-tool-tmp-output` 与 `08-autogit` 在 2026-12-25 的 4-shard 运行中均通过；`22-leader-restart` 单跑与 shard 中多次通过。旧的「基线 40 tests / 06/08 已知失败」记录已过时，不再适用。
 
 ## 5. 限制与后续
