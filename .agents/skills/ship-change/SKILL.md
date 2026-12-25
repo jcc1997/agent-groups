@@ -5,6 +5,8 @@ description: Take one module issue from Frame to a merged PR. Use when planning,
 
 # 把一个 issue 做到合并
 
+> **读者**：推进这个项目的 Leader——写 Frame、拆 task、写 Brief、派 Niuma、审、合并、报进度的人。Niuma 不读这份：它只拿每个 task 的 Brief 和 `.dev/common.md`。Hub 用户不读这份：产品内置 skill 是给他们的。
+
 按 [PRD](../../../docs/project/prd.md) 第 9 部分：一个模块一个 issue，一个 issue 一个分支、一个 PR，直接做到最终目标。一个 task 一份 Brief、一个 worktree、在分支上小步提交；做不到独立回退，就说明拆得不够小。
 
 做什么、先做什么在 PRD 9 和 Frame 里定。**这里写怎么做、怎么审**，其他文档只写一行链接过来。

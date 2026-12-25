@@ -5,6 +5,8 @@ description: Hand a complete result to Boss for acceptance, and report progress.
 
 # 交给 Boss 验收
 
+> **读者**：Leader——向 Boss 交验收和报进度时用。Boss 看的是验收卡（[submit.md](references/submit.md)），不是这份 skill；Niuma 不读这份。
+
 **Boss 只验收完整的结果。** 基础模块（地基、页面框架、沟通、Runtime、项目管理等单个模块）不送 Boss 验收，合并后在进度里报一声。fake runtime 是我们自己跑自动用例和演示用的工具，不是给 Boss 验收的东西。
 
 两轮验收（[PRD](../../../docs/project/prd.md) 7.6）：
