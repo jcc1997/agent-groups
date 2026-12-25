@@ -6,14 +6,13 @@ import DesktopShell from './components/DesktopShell.vue'
 import MobileShell from './components/MobileShell.vue'
 import RouteContent from './components/RouteContent.vue'
 import SearchOverlay from './components/SearchOverlay.vue'
-import SitePanel from './components/SitePanel.vue'
 import PwaUpdatePrompt from './components/PwaUpdatePrompt.vue'
 import ConfirmHost from './components/ui/ConfirmHost.vue'
 import ToastHost from './components/ui/ToastHost.vue'
 import { onUnauthorized } from './api/client'
 import { useViewport } from './composables/useViewport'
-import { routeMeta, routePath, viewRouteFromRouter, type NavSection } from './router'
-import { teamOverview } from './lib/teamSummary'
+import { routeMeta, routePath, viewRouteFromRouter } from './router'
+import { nodeOverview } from './lib/teamSummary'
 import { useAgentsStore } from './stores/agents'
 import { useEventsStore } from './stores/events'
 import { useMeetingsStore } from './stores/meetings'
@@ -48,7 +47,6 @@ const isMobile = computed(() => size.value === 'small')
 const pwaEnabled = import.meta.env.PROD
 
 const searchOpen = ref(false)
-const sitePanelOpen = ref(false)
 const previousRoute = ref<Route | null>(null)
 let shellBooted = false
 let unsubscribe: (() => void) | null = null
@@ -76,24 +74,10 @@ const showSetup = computed(
 )
 
 const bossSiteText = computed(() => sites.bossSiteText)
-/** Bottom-left status bar: leaders (working/idle) + nodes (online/offline). */
-const teamSummary = computed(() => teamOverview(agents.agents, nodes.nodes))
+/** Non-revoked nodes that are not online; shown in the bottom-left footer when > 0. */
+const offlineNodes = computed(() => nodeOverview(nodes.nodes).offline)
 const appVersion = computed(() => metaStore.version)
 const connected = computed(() => events.status === 'live' || events.status === 'connecting' || events.status === 'idle')
-
-/**
- * Nav red dots aggregate the room unread projection: a section lights up while
- * any of its rooms still has messages after the boss read cursor.
- */
-const navUnread = computed<Partial<Record<NavSection, boolean>>>(() => {
-  const out: Partial<Record<NavSection, boolean>> = {}
-  for (const room of Object.values(rooms.roomsById)) {
-    if (rooms.unreadOf(room.id) <= 0) continue
-    if (room.kind === 'meeting') out.meetings = true
-    else if (room.kind !== 'office') out.leaders = true
-  }
-  return out
-})
 
 /* -------------------------------------------------------------------------- */
 /* Mobile page-stack context                                                   */
@@ -269,7 +253,6 @@ watch(
   () => routerRoute.fullPath,
   () => {
     searchOpen.value = false
-    sitePanelOpen.value = false
     const main = document.querySelector<HTMLElement>('.main')
     if (main) main.scrollTop = 0
   },
@@ -340,17 +323,8 @@ function closeSearch(): void {
   searchOpen.value = false
 }
 
-function openSitePanel(): void {
-  sitePanelOpen.value = true
-}
-
-function closeSitePanel(): void {
-  sitePanelOpen.value = false
-}
-
-function openSettings(): void {
-  go('/settings')
-}
+/** MobileTopbar still renders the site button until the mobile shell is removed (T8). */
+function noop(): void {}
 </script>
 
 <template>
@@ -378,14 +352,10 @@ function openSettings(): void {
         :page="viewRoute.name"
         :section="meta.section"
         :active="meta.section"
-        :boss-site="bossSiteText"
         :connected="connected"
-        :summary="teamSummary"
+        :offline="offlineNodes"
         :version="appVersion"
-        :unread="navUnread"
-        :on-site-panel="openSitePanel"
         :on-theme="toggleTheme"
-        :on-settings="openSettings"
         :on-search="openSearch"
         :on-navigate="go"
       >
@@ -400,24 +370,17 @@ function openSettings(): void {
         :context="context"
         :boss-site="bossSiteText"
         :connected="connected"
-        :on-site-panel="openSitePanel"
+        :on-site-panel="noop"
         :on-theme="toggleTheme"
         :on-search="openSearch"
         :on-navigate="go"
         :dark="ui.dark"
-        :unread="navUnread"
       >
         <RouteContent :route="viewRoute" :mobile="true" :on-navigate="go" />
       </MobileShell>
     </template>
 
     <SearchOverlay v-if="searchOpen" :mobile="isMobile" :on-close="closeSearch" :on-navigate="go" />
-    <SitePanel
-      v-if="sitePanelOpen"
-      :entries="sites.entries"
-      :cos="{ status: cos.status }"
-      :on-close="closeSitePanel"
-    />
     <ConfirmHost />
     <ToastHost />
     <PwaUpdatePrompt v-if="pwaEnabled" />
