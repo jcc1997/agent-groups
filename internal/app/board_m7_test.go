@@ -34,6 +34,11 @@ func TestM7BoardNewProjectScopedPathAndTools(t *testing.T) {
 	secID, _ := e.seedCoS()
 	niumaID, _ := e.createNiuma(leaderID, "Niuma A")
 	m7SeedProjectIssue(t, e, leaderID, "proj-board", "req-board", "对账白板")
+	// Flush the onboarding auto-git commit before writing board data so the
+	// board-write trigger owns its own debounced commit under -race timing.
+	if c, ok := e.app.git.(interface{ Close() }); ok {
+		c.Close()
+	}
 
 	// board_read on an empty issue: no pages yet.
 	if board, serr := e.callTool(leaderID, "board_read", map[string]any{"issueId": "req-board"}); serr != nil {

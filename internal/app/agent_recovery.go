@@ -127,6 +127,18 @@ func (a *App) tryRecoverAgentFromError(ctx context.Context, agent shared.Agent, 
 	if !ok || !class.Recoverable {
 		return false
 	}
+	// Explicit non-recoverable classifications (model unavailable, auth,
+	// node/runtime unavailable, escalated timeout) are never auto-reconciled,
+	// even if a buggy/malicious event carried ErrorRecoverable=true.
+	if isNonRecoverableCode(class.Code) {
+		return false
+	}
+	if latest, found, lerr := a.store.GetLatestAgentErrorEvent(ctx, agent.ID); lerr == nil && found && latest.RecoveredAt == "" {
+		if latest.Kind == "model_unavailable" || latest.Kind == "auth" || latest.Kind == "node_offline" ||
+			latest.Kind == "runtime_unavailable" || isNonRecoverableCode(latest.Code) {
+			return false
+		}
+	}
 	// Session must not cross: if both the stored error session and the incoming
 	// recovery-evidence session are non-empty and differ, this is a different
 	// runtime session — clear the stale classification and reject. A new
@@ -165,9 +177,11 @@ func (a *App) tryRecoverAgentFromError(ctx context.Context, agent shared.Agent, 
 		return false
 	}
 	a.clearLastError(agent.ID)
+	a.recordRecoveryAttempt(ctx, agent.ID, recoveryActionAutoReconcile, recoveryResultOK, true)
 	previousStatus := agent.Status
 	agent.Status = shared.AgentIdle
 	agent.UpdatedAt = nowString()
+	agent.LastError, agent.LastErrorKind, agent.LastErrorCode, agent.LastErrorAt = "", "", "", ""
 	a.publish("agent.status", map[string]any{"agent": agent, "reason": "reconcile.recovered"})
 	if err := a.auditWith(ctx, a.store, "system", "agent.reconcile_recovered", agent.ID, "", "", map[string]any{
 		"previousStatus":         previousStatus,

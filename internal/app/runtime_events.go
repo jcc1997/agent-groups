@@ -102,7 +102,10 @@ func (a *App) applyRuntimeStatus(ctx context.Context, ev runtime.Event) {
 	}
 	agent.Status = status
 	agent.UpdatedAt = nowString()
-	a.updateLastErrorForStatus(ev.AgentID, status, ev, sessionID)
+	a.updateLastErrorForStatus(dbCtx, ev.AgentID, status, ev, sessionID)
+	if fresh, ok, gerr := a.store.GetAgent(dbCtx, ev.AgentID); gerr == nil && ok {
+		agent = fresh
+	}
 	a.publish("agent.status", map[string]any{"agent": agent, "reason": string(ev.Type)})
 }
 
@@ -113,17 +116,18 @@ func (a *App) applyRuntimeStatus(ctx context.Context, ev runtime.Event) {
 // turn.finished -> idle while the agent stays in error) leaves both untouched,
 // whereas a real transition into idle/running (or into starting while
 // recovering from error) clears them.
-func (a *App) updateLastErrorForStatus(agentID, status string, ev runtime.Event, sessionID string) {
+func (a *App) updateLastErrorForStatus(ctx context.Context, agentID, status string, ev runtime.Event, sessionID string) {
 	switch status {
 	case shared.AgentError:
 		msg := strings.TrimSpace(ev.Error)
 		if msg == "" {
 			msg = "runtime error (no detail reported)"
 		}
-		a.setLastError(agentID, msg)
+		a.setLastErrorWithCode(agentID, msg, ev.ErrorCode)
 		// Record THIS error's explicit classification (default zero value is
 		// non-recoverable; never inferred from ev.Error text).
 		a.recordAgentErrorClass(agentID, ev, sessionID)
+		a.recordErrorEpisode(ctx, agentID, msg, ev.ErrorCode)
 		a.log.Warn("agent runtime error", "agentId", agentID, "error", msg,
 			"errorCode", ev.ErrorCode, "retryable", ev.ErrorRetryable, "recoverable", ev.ErrorRecoverable)
 	case shared.AgentIdle, shared.AgentRunning, shared.AgentStarting:

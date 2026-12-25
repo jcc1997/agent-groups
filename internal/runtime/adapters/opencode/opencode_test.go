@@ -788,7 +788,7 @@ func TestProviderErrorsMapAndRecover(t *testing.T) {
 		{"quota", "TURN_FAILED", true},
 		{"free-limit", "TURN_FAILED", true},
 		{"auth", "AUTH_REQUIRED", false},
-		{"model", "RUNTIME_VERSION_UNSUPPORTED", false},
+		{"model", "MODEL_UNAVAILABLE", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.kind, func(t *testing.T) {

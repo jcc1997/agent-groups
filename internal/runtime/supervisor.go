@@ -960,8 +960,9 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 	case "error":
 		code := dataString(data, "code")
 		message := dataString(data, "message")
-		detail := strings.TrimSpace(code + ": " + message)
 		retryable, _ := data["retryable"].(bool)
+		code, retryable = adapterutil.NormalizeError(code, message, retryable)
+		detail := strings.TrimSpace(code + ": " + message)
 		if retryable && code == "TURN_TIMEOUT" {
 			// The adapter explicitly marked this timeout retryable: keep the
 			// agent recoverable (`stalled`) instead of driving the hub into the

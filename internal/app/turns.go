@@ -20,21 +20,23 @@ const (
 	turnStatusNoReply          = "no_reply"
 	turnStatusDeliveredNoReply = "deliveredNoReply"
 
-	reminderCooldown = 10 * time.Minute
-	reminderText     = "你刚才没有向房间发送可见消息。需要回复请用 room_say；如果确实无需回复，请调用 no_reply(reason)；平台只提醒这一次。"
+	reminderCooldown   = 10 * time.Minute
+	reminderText       = "你刚才没有向房间发送可见消息。需要回复请用 room_say；如果确实无需回复，请调用 no_reply(reason)；平台只提醒这一次。"
+	unrepliedRetryText = "你上一条收到的消息还没有向房间回复。请用 room_say 回复最后收到的消息；如果确实无需回复，请调用 no_reply(reason)。"
 )
 
 type turnState struct {
-	visible     bool
-	noReply     bool
-	roomID      string
-	last        *shared.LastTurn
-	reminded    bool // reminder sent for the current no-reply streak
-	lastRemind  time.Time
-	startedAt   time.Time
-	span        obs.Span
-	deliveryIDs []string
-	toolCalls   []toolCallSummary
+	visible        bool
+	noReply        bool
+	roomID         string
+	last           *shared.LastTurn
+	reminded       bool // reminder sent for the current no-reply streak
+	lastRemind     time.Time
+	manualRetryFor string // lastTurn token manually retried (idempotency)
+	startedAt      time.Time
+	span           obs.Span
+	deliveryIDs    []string
+	toolCalls      []toolCallSummary
 }
 
 // obsSpanHandle is an optional turn span handle (B5 agent.turn span).
@@ -99,6 +101,7 @@ func (a *App) turnFinished(ctx context.Context, agentID string) *shared.LastTurn
 	}
 	last := &shared.LastTurn{Status: status, RoomID: st.roomID, At: now.UTC().Format(time.RFC3339)}
 	st.last = last
+	st.manualRetryFor = ""
 	startedAt := st.startedAt
 	deliveryIDs := append([]string{}, st.deliveryIDs...)
 	span := st.span

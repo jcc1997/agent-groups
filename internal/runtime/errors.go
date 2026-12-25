@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"agent-groups/internal/runtime/adapterproto"
+	"agent-groups/internal/runtime/adapters/adapterutil"
 )
 
 // Error codes are the unified runtime error model from D2 §1.4. The manager
@@ -22,6 +23,10 @@ const (
 	CodeDeliverTimeout            = "DELIVER_TIMEOUT"
 	CodeProtocolMismatch          = "PROTOCOL_MISMATCH"
 	CodePluginVersionMismatch     = "PLUGIN_VERSION_MISMATCH"
+
+	// CodeModelUnavailable is the unified non-retryable error for an explicit
+	// model unavailable failure (unknown model, model not accessible/disabled).
+	CodeModelUnavailable = "MODEL_UNAVAILABLE"
 
 	// Manager-internal codes (not part of the external D2 table but exposed to
 	// the hub so it can render actionable state).
@@ -54,7 +59,8 @@ func errorFromProto(e *adapterproto.Error) *Error {
 	if e == nil {
 		return newError(CodeInternal, false, "runtime reported an unspecified error")
 	}
-	return &Error{Code: e.Code, Message: e.Message, Retryable: e.Retryable}
+	code, retryable := adapterutil.NormalizeError(e.Code, e.Message, e.Retryable)
+	return &Error{Code: code, Message: e.Message, Retryable: retryable}
 }
 
 // IsCode reports whether err is (or wraps) a *Error with one of the codes.

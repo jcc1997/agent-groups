@@ -127,6 +127,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/cos", s.requireBoss(http.HandlerFunc(s.handleCreateCoS)))
 	mux.Handle("GET /api/v1/sites", s.requireBoss(http.HandlerFunc(s.handleListSites)))
 	mux.Handle("POST /api/v1/agents/{id}/restart", s.requireBoss(http.HandlerFunc(s.handleRestartAgent)))
+	mux.Handle("POST /api/v1/agents/{id}/retry", s.requireBoss(http.HandlerFunc(s.handleRetryAgent)))
+	mux.Handle("GET /api/v1/agents/{id}/error-events", s.requireBoss(http.HandlerFunc(s.handleAgentErrorEvents)))
 	mux.Handle("POST /api/v1/agents/{id}/reset-session", s.requireBoss(http.HandlerFunc(s.handleResetAgentSession)))
 	mux.Handle("DELETE /api/v1/agents/{id}", s.requireBoss(http.HandlerFunc(s.handleDeleteAgent)))
 

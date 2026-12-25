@@ -1177,11 +1177,13 @@ func (a *Adapter) startTurn(in adapterproto.Inbound, appliedAs string, degraded,
 	if err := a.postPrompt(in.Text, "queue"); err != nil {
 		message := a.sanitize("opencode prompt: " + err.Error())
 		if alreadyReported {
+			code, _ := adapterutil.NormalizeError("PROMPT_FAILED", message, false)
 			a.emit.Event("turn.start", map[string]any{"requestId": requestID})
-			a.emit.Event("error", map[string]any{"code": "PROMPT_FAILED", "message": adapterutil.Truncate(message, 2000)})
+			a.emit.Event("error", map[string]any{"code": code, "message": adapterutil.Truncate(message, 2000)})
 			a.emit.Event("turn.end", map[string]any{"reason": "error", "requestId": requestID})
 		} else {
-			a.emit.SendResult(requestID, false, "", false, "SPAWN_FAILED", message)
+			code, _ := adapterutil.NormalizeError("SPAWN_FAILED", message, false)
+			a.emit.SendResult(requestID, false, "", false, code, message)
 			a.dispatchNextQueued()
 		}
 		return
@@ -1270,10 +1272,11 @@ func (a *Adapter) finishTurn() {
 		})
 	case t.errCode != "":
 		reason = "error"
+		code, retryable := adapterutil.NormalizeError(t.errCode, t.errMessage, t.errRetryable)
 		a.emit.Event("error", map[string]any{
-			"code":      t.errCode,
+			"code":      code,
 			"message":   adapterutil.Truncate(t.errMessage, 2000),
-			"retryable": t.errRetryable,
+			"retryable": retryable,
 		})
 	}
 	if reason == "cancelled" || reason == "timeout" {
@@ -1707,9 +1710,9 @@ func classifyProviderError(e *opencodeError) (code string, retryable bool) {
 	case e.Status == 401 || e.Status == 403 || strings.Contains(typ, "auth") || strings.Contains(typ, "credential") ||
 		strings.Contains(msg, "unauthorized") || strings.Contains(msg, "api key") || strings.Contains(msg, "not logged in"):
 		return "AUTH_REQUIRED", false
-	case strings.Contains(typ, "model") && (strings.Contains(typ, "not") || strings.Contains(typ, "unavailable")) ||
+	case strings.Contains(typ, "model") && (strings.Contains(typ, "not") || strings.Contains(typ, "unavailable") || strings.Contains(typ, "invalid")) ||
 		strings.Contains(msg, "model") && (strings.Contains(msg, "not found") || strings.Contains(msg, "not exist") || strings.Contains(msg, "invalid") || strings.Contains(msg, "unavailable")):
-		return "RUNTIME_VERSION_UNSUPPORTED", false
+		return "MODEL_UNAVAILABLE", false
 	default:
 		return "TURN_FAILED", false
 	}
