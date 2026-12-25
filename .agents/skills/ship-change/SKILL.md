@@ -19,7 +19,7 @@ description: Take one change in the Agent Groups repository from a Brief to a me
 
 ## 2. 按这个顺序做
 
-开工前先认领：在 Hub 的 task 里写下执行人、基线 SHA、要改的文件和前置 PR。先查 issue 归谁、有没有在做，规则见[需求归属](../../../docs/engineering/requirement-ownership.md)，不要为了绕开它另建重复的。分支叫 `req/<需求ID>-<slug>`，PR 描述里写需求 ID。产品问题只记在 Hub，不重复开 GitHub issue。聊出来的结论写回 issue，只留在聊天里不算数。
+开工前先认领：在 Hub 的 task 里写下执行人、基线 SHA、要改的文件和前置 PR。先查 issue 归谁、有没有在做，规则见[issue 归属](../../../docs/engineering/issue-ownership.md)，不要为了绕开它另建重复的。分支叫 `req/<issue ID>-<slug>`，PR 描述里写 issue ID。产品问题只记在 Hub，不重复开 GitHub issue。聊出来的结论写回 issue，只留在聊天里不算数。
 
 1. **先约定接口**。有人依赖你的输入输出时，先给出一对成功和失败的样例，双方可以并行。
 2. **先写会失败的测试**，从 Frame 里「怎样算完成」写起。修 bug 从复现开始。拒绝的路径要证明没有写入，成功的路径要证明提交后才通知。

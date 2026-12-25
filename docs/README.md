@@ -38,7 +38,7 @@
 | [架构](architecture.md) | Hub 与 Node、数据、权限、MCP 工具 |
 | [协作指引](collaboration.md) | 提示词分层、Persona、内置 skill、权限 |
 | [Runtime](runtime.md)、[接入标准](runtime-integration-standard.md) | 各 Runtime 的现状和准入要求 |
-| [需求归属](engineering/requirement-ownership.md) | 需求归哪位 Leader，怎样转移，在途保护 |
+| [issue 归属](engineering/issue-ownership.md) | issue 归哪位 Leader，怎样转移，在途保护 |
 | [投递语义](engineering/delivery-semantics.md) | 消息投递保证什么。[死锁调查](engineering/delivery-deadlock-investigation.md)、[恢复方案](engineering/delivery-recovery-plan-A.md)、[Hub 与 Node 双向通信](engineering/hub-node-dual-channel-design.md) |
 | [E2E 隔离](engineering/e2e-isolation.md) | 浏览器测试的隔离边界 |
 | [架构边界测试](../test/architecture/README.md)、[Runtime 契约](../internal/runtime/testdata/conformance/README.md)、[Web 单测](../web/test/README.md) | 三组专项测试 |

@@ -6,7 +6,7 @@
 
 它运行在你自己的机器上，支持 Claude Code、Codex、Pi、DSH 和 OpenCode，数据默认留在本地。
 
-> **状态：开发中。** 现在可以创建 Leader、派活、开会、验收和管理知识。正在做第一个完整可用的版本：长期 Track、Proposal，以及陪在你身边的 Chief of Staff（取代现在的 Secretary）。见[当前目标](docs/project/strategy.md)。
+> **状态：开发中。** 现在可以创建 Leader、派活、开会、验收和管理知识。正在做第一个完整可用的版本：长期 Track、Proposal，以及陪在你身边的 Chief of Staff。见[当前目标](docs/project/strategy.md)。
 
 ## 快速开始
 
@@ -20,7 +20,7 @@ make build
 终端会打印一个带一次性 token 的地址，形如 `http://127.0.0.1:4517/?token=agb_xxx`。打开它，跟着引导：
 
 1. 接入执行节点。单机使用时会自动准备好。
-2. 创建 Secretary，再创建第一个 Leader 和项目。
+2. 创建 CoS，再创建第一个 Leader 和项目。
 3. 进入 Leader 的房间，告诉 Leader 你想要什么。
 
 只想看看界面，不想调用真实模型：
