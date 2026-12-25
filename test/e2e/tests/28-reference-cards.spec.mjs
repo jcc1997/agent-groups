@@ -37,7 +37,7 @@ function sqlQuote(value) {
 function seedMessage(hub, { roomId, authorId, authorKind, text, data }) {
   const now = new Date().toISOString();
   const sql = `
-INSERT INTO messages (id, room_id, thread_root_id, seq, author_id, author_kind, text, kind, data, mentions, reference, client_msg_id, created_at)
+INSERT INTO messages (id, room_id, thread_root_id, seq, author_id, author_kind, content, kind, data, mentions, reference, client_msg_id, created_at)
 VALUES (
   'msg_e2e_seed_${Date.now()}',
   '${sqlQuote(roomId)}',
@@ -45,7 +45,7 @@ VALUES (
   (SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE room_id = '${sqlQuote(roomId)}' AND thread_root_id IS NULL),
   '${sqlQuote(authorId)}',
   '${sqlQuote(authorKind)}',
-  '${sqlQuote(text)}',
+  '${sqlQuote(JSON.stringify([text]))}',
   'text',
   '${sqlQuote(JSON.stringify(data))}',
   '[]',

@@ -22,7 +22,7 @@ interface HubRow {
   author: string
   authorKind: string
   kind: string
-  text: string
+  content: unknown[]
 }
 
 function row(seq: number, over: Partial<HubRow> = {}): HubRow {
@@ -32,7 +32,7 @@ function row(seq: number, over: Partial<HubRow> = {}): HubRow {
     author: 'cos',
     authorKind: 'cos',
     kind: 'text',
-    text: `message ${seq}`,
+    content: [`message ${seq}`],
     ...over,
   }
 }

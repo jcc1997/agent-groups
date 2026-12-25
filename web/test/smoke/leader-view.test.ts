@@ -123,7 +123,7 @@ describe('messageViews acceptance decision absorption', () => {
   const ctx = { leaderId: 'leader-1', leaderName: 'Leader' }
 
   function chatMessage(partial: Partial<ChatMessage> & Pick<ChatMessage, 'id' | 'kind'>): ChatMessage {
-    return { seq: 1, author: 'leader-1', text: '', data: {}, ...partial }
+    return { seq: 1, author: 'leader-1', content: [], data: {}, ...partial }
   }
 
   it('hides a settled decision that resolved an acceptance card in the same stream', () => {

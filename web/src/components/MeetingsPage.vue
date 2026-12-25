@@ -3,6 +3,7 @@ import { computed, onMounted, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import type { ChatMessage } from '../api/types'
 import { excerpt } from '../lib/format'
+import { messageText } from '../lib/messageContent'
 import {
   meetingInitiatorName,
   meetingLeaderRoomPath,
@@ -67,7 +68,7 @@ function pad2(count: number): string {
 const previewRequested = new Set<string>()
 
 function previewText(message: ChatMessage): string {
-  const text = typeof message.text === 'string' ? message.text.trim() : ''
+  const text = messageText(message).trim()
   if (text) return text
   const card = message.card
   if (!card) return ''

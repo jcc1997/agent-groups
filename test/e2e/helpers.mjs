@@ -453,9 +453,16 @@ export async function getMeetingApi(hub, meetingId) {
 
 /** Boss posts a message (kind text, or decision) through the boss HTTP API. */
 export async function postBossMessage(hub, roomId, payload) {
+  let body;
+  if (typeof payload === 'string') {
+    body = { content: [payload] };
+  } else {
+    const { text, content, ...rest } = payload || {};
+    body = content !== undefined ? { ...rest, content } : text !== undefined ? { ...rest, content: [text] } : rest;
+  }
   const data = await apiOK(hub, `/api/v1/rooms/${encodeURIComponent(roomId)}/messages`, {
     method: 'POST',
-    body: JSON.stringify(typeof payload === 'string' ? { text: payload } : payload),
+    body: JSON.stringify(body),
   });
   return data.message || data;
 }

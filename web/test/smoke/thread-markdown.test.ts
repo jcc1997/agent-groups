@@ -11,7 +11,7 @@ function chat(overrides: Partial<ChatMessage> & Pick<ChatMessage, 'id'>): ChatMe
     author: 'leader-1',
     authorKind: 'leader',
     kind: 'text',
-    text: '',
+    content: [],
     data: {},
     ...overrides,
   }
@@ -84,7 +84,7 @@ describe('MessageThread markdown rendering', () => {
   it('renders markdown for thread replies attached from historical message pages', async () => {
     const views = messageViews(
       [
-        chat({ id: 'root', seq: 1, text: '根消息' }),
+        chat({ id: 'root', seq: 1, content: ['根消息'] }),
         chat({
           id: 'reply',
           seq: 1,
@@ -92,7 +92,7 @@ describe('MessageThread markdown rendering', () => {
           authorKind: 'boss',
           authorName: '你',
           threadRootId: 'root',
-          text: '**结论**\n\n- 一\n- 二\n\n`code`\n\n[链接](https://example.com)',
+          content: ['**结论**\n\n- 一\n- 二\n\n`code`\n\n[链接](https://example.com)'],
         }),
       ],
       { leaderId: 'leader-1', leaderName: 'Leader' },

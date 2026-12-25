@@ -95,7 +95,7 @@ describe('message reference mapping', () => {
       seq: 1,
       author: 'leader-1',
       kind: 'text',
-      text: '',
+      content: [],
       data: { ref: BOARD_REF },
     })
     expect(api.reference).toMatchObject({ kind: 'board', issueId: 'iss-1' })
@@ -108,7 +108,7 @@ describe('message reference mapping', () => {
   })
 
   it('leaves old messages without data.ref untouched', () => {
-    const api = normalizeMessage({ id: 'm1', seq: 1, author: 'leader-1', kind: 'text', text: 'hello' })
+    const api = normalizeMessage({ id: 'm1', seq: 1, author: 'leader-1', kind: 'text', content: ['hello'] })
     expect(api.reference).toBeUndefined()
     const { top } = messageViews([api], { leaderId: 'leader-1', leaderName: 'Leader' })
     expect(top[0]?.reference).toBeUndefined()
@@ -121,11 +121,12 @@ describe('message reference mapping', () => {
       seq: 1,
       author: 'leader-1',
       kind: 'text',
-      text: 'still here',
+      content: ['still here'],
       data: { ref: { type: 'hologram', id: 'x' } },
     })
     expect(api.reference).toBeUndefined()
-    expect(api.text).toBe('still here')
+    expect(api.content).toEqual(['still here'])
+    expect('text' in api).toBe(false)
   })
 })
 
