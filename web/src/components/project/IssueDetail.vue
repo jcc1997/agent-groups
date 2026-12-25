@@ -5,7 +5,6 @@ import { getKnowledgeFile } from '../../api/knowledge'
 import type { Agent, Issue, Task } from '../../api/types'
 import { formatDateTime } from '../../lib/format'
 import { leaderPresence, leaderPresenceLabel } from '../../lib/leader'
-import { renderMarkdown } from '../../lib/markdown'
 import {
   isNotFoundError,
   issueAcceptancePath,
@@ -17,6 +16,7 @@ import Avatar from '../ui/Avatar.vue'
 import Button from '../ui/Button.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import Icon from '../ui/Icon.vue'
+import MarkdownView from '../ui/MarkdownView.vue'
 
 /**
  * Real issue detail (shared by desktop + mobile, F slice).
@@ -65,7 +65,7 @@ const props = withDefaults(
 
 const expandedTaskId = ref('')
 const acceptanceState = ref<'idle' | 'loading' | 'ready' | 'missing' | 'error'>('idle')
-const acceptanceHtml = ref('')
+const acceptanceSource = ref('')
 const acceptanceError = ref('')
 let acceptanceSeq = 0
 
@@ -130,18 +130,18 @@ async function loadAcceptance(): Promise<void> {
   acceptanceError.value = ''
   if (!issueHasAcceptanceHistory(props.issue)) {
     acceptanceState.value = 'idle'
-    acceptanceHtml.value = ''
+    acceptanceSource.value = ''
     return
   }
   acceptanceState.value = 'loading'
   try {
     const file = await getKnowledgeFile(props.projectId, issueAcceptancePath(props.issue.id))
     if (seq !== acceptanceSeq) return
-    acceptanceHtml.value = renderMarkdown(file.content)
+    acceptanceSource.value = file.content
     acceptanceState.value = 'ready'
   } catch (cause) {
     if (seq !== acceptanceSeq) return
-    acceptanceHtml.value = ''
+    acceptanceSource.value = ''
     if (isNotFoundError(cause)) {
       acceptanceState.value = 'missing'
     } else {
@@ -373,12 +373,12 @@ watch(
         :on-retry="retryAcceptance"
         test-id="issue-acceptance-error"
       />
-      <div
+      <MarkdownView
         v-else-if="acceptanceState === 'ready'"
         class="knowledge-file-body acceptance-record"
         data-testid="issue-acceptance-record"
-        v-html="acceptanceHtml"
-      ></div>
+        :source="acceptanceSource"
+      />
       <p v-else class="issue-empty" data-testid="issue-acceptance-empty">{{ acceptanceEmptyCopy }}</p>
     </section>
 

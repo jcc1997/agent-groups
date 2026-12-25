@@ -2,10 +2,10 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import type { Skill, SkillInput } from '../../api/types'
 import { isValidSkillSlug } from '../../api/skills'
-import { renderMarkdown } from '../../lib/markdown'
 import { useSkillsStore } from '../../stores/skills'
 import { useUiStore } from '../../stores/ui'
 import Button from '../ui/Button.vue'
+import MarkdownView from '../ui/MarkdownView.vue'
 import Switch from '../ui/Switch.vue'
 
 /**
@@ -47,8 +47,6 @@ const ownerLabel = computed(() => {
   if (!kind) return ''
   return creatorLabels[kind] ?? kind
 })
-
-const previewHtml = computed(() => renderMarkdown(body.value))
 
 const slugError = computed(() => {
   const value = slug.value.trim()
@@ -270,7 +268,7 @@ onMounted(() => {
             aria-label="skill 正文"
           ></textarea>
           <div v-else class="md-preview markdown-preview" data-testid="skill-preview">
-            <div v-if="body.trim()" v-html="previewHtml"></div>
+            <MarkdownView v-if="body.trim()" :source="body" />
             <p v-else class="md-empty">还没有正文</p>
           </div>
         </div>
