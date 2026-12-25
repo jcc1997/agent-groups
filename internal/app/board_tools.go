@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"agent-groups/internal/domain/shared"
@@ -143,20 +145,63 @@ func boardChangedNode(n whiteboard.Node, projectID, relPath string) BoardChanged
 	}
 }
 
-func boardPathErr(err error) error {
+// safeBoardRelPath returns a user-visible project-relative path for error
+// messages; absolute paths and traversal input are omitted.
+func safeBoardRelPath(relPath string) string {
+	rel := strings.TrimSpace(relPath)
+	if rel == "" {
+		return ""
+	}
+	slash := filepath.ToSlash(rel)
+	if strings.HasPrefix(slash, "/") || filepath.IsAbs(rel) || strings.ContainsRune(slash, '\x00') {
+		return ""
+	}
+	for _, segment := range strings.Split(slash, "/") {
+		if segment == ".." {
+			return ""
+		}
+	}
+	return slash
+}
+
+func boardBadPath(relPath, reason string) error {
+	if rel := safeBoardRelPath(relPath); rel != "" {
+		return shared.BadArg("invalid board path " + rel + ": " + reason)
+	}
+	return shared.BadArg("invalid board path: " + reason)
+}
+
+// boardPathErr maps storage path errors to stable app errors. Path-shape and
+// filesystem errors never echo the Hub data-dir absolute path.
+func boardPathErr(relPath string, err error) error {
 	if err == nil {
 		return nil
 	}
 	switch {
-	case errors.Is(err, boards.ErrBoardPathInvalid):
-		return shared.BadArg("invalid board path: " + err.Error())
-	case errors.Is(err, boards.ErrBoardPathEscape):
-		return shared.BadArg("invalid board path: " + err.Error())
+	case errors.Is(err, boards.ErrBoardPathNotDir):
+		return boardBadPath(relPath, "path component is not a directory")
+	case errors.Is(err, boards.ErrBoardPathNotRegular):
+		return boardBadPath(relPath, "path is not a regular file")
 	case errors.Is(err, boards.ErrBoardIsDir):
-		return shared.BadArg("board path is a directory")
+		return boardBadPath(relPath, "path is a directory")
+	case errors.Is(err, boards.ErrBoardPathEscape):
+		return boardBadPath(relPath, "escapes project knowledge root")
+	case errors.Is(err, boards.ErrBoardPathInvalid):
+		return boardBadPath(relPath, "invalid path")
 	}
 	if _, ok := shared.AsError(err); ok {
 		return err
+	}
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		reason := "filesystem error"
+		if pe.Err != nil {
+			reason = pe.Err.Error()
+		}
+		if rel := safeBoardRelPath(relPath); rel != "" {
+			return internal(fmt.Errorf("project board file operation failed for %s: %s", rel, reason))
+		}
+		return internal(fmt.Errorf("project board file operation failed: %s", reason))
 	}
 	return internal(err)
 }
@@ -173,7 +218,7 @@ func (a *App) ReadBoardDocument(ctx context.Context, projectID, relPath string, 
 	}
 	file, err := store.ReadProjectBoard(ctx, projectID, relPath)
 	if err != nil {
-		return BoardReadResult{}, boardPathErr(err)
+		return BoardReadResult{}, boardPathErr(relPath, err)
 	}
 	var want map[string]bool
 	if len(ids) > 0 {
@@ -232,19 +277,16 @@ func (a *App) EditBoardDocument(ctx context.Context, actorID, projectID, relPath
 	if err != nil {
 		return BoardEditResult{}, err
 	}
-	before, err := store.ReadProjectBoard(ctx, projectID, relPath)
+	snap, err := store.ApplyProjectBoardOpsSnapshot(ctx, projectID, relPath, ops)
 	if err != nil {
-		return BoardEditResult{}, boardPathErr(err)
+		return BoardEditResult{}, boardPathErr(relPath, err)
 	}
-	next, err := store.ApplyProjectBoardOps(ctx, projectID, before.Path, ops)
-	if err != nil {
-		return BoardEditResult{}, boardPathErr(err)
-	}
+	cleanPath := snap.Before.Path
 	action := "edit"
-	if !before.Exists {
+	if snap.Created {
 		action = "create"
 	}
-	changed, changedIDs := boardDiffChanged(before.Document, next, projectID, before.Path, ops)
+	changed, changedIDs := boardDiffChanged(snap.Before.Document, snap.After, projectID, cleanPath, ops)
 	if changed == nil {
 		changed = []BoardChangedNode{}
 	}
@@ -252,30 +294,32 @@ func (a *App) EditBoardDocument(ctx context.Context, actorID, projectID, relPath
 		changedIDs = []string{}
 	}
 
-	// Post-write side effects (never run on failed writes).
+	// Post-write side effects (never run on failed writes) use only the
+	// locked apply's before/after snapshots, so concurrent edits report only
+	// their own action/changed nodes.
 	opNames := make([]string, 0, len(ops))
 	for _, op := range ops {
 		opNames = append(opNames, op.Op)
 	}
-	a.audit(ctx, a.store, actorID, "board.edit", projectID+":"+before.Path, map[string]any{
-		"projectId": projectID, "path": before.Path, "action": action,
+	a.audit(ctx, a.store, actorID, "board.edit", projectID+":"+cleanPath, map[string]any{
+		"projectId": projectID, "path": cleanPath, "action": action,
 		"ops": opNames, "changedIds": changedIDs,
 	})
-	a.syncBoardSearchIndex(ctx, projectID, before.Path, next)
-	a.gitTrigger("board-edit", projectID+":"+before.Path)
+	a.syncBoardSearchIndex(ctx, projectID, cleanPath, snap.After)
+	a.gitTrigger("board-edit", projectID+":"+cleanPath)
 	a.publish("board.updated", map[string]any{
 		"projectId":  projectID,
-		"path":       before.Path,
+		"path":       cleanPath,
 		"changed":    changed,
 		"changedIds": changedIDs,
 		"action":     action,
 		"actorId":    actorID,
-		"href":       boardDocHref(projectID, before.Path),
+		"href":       boardDocHref(projectID, cleanPath),
 	})
 	if actorID == shared.BossMemberID {
-		a.notifyBoardChangedToCoS(ctx, projectID, before.Path, changed)
+		a.notifyBoardChangedToCoS(ctx, projectID, cleanPath, changed)
 	}
-	return BoardEditResult{ProjectID: projectID, Path: before.Path, Changed: changed}, nil
+	return BoardEditResult{ProjectID: projectID, Path: cleanPath, Changed: changed}, nil
 }
 
 func boardDiffChanged(before, after *whiteboard.Document, projectID, relPath string, ops []whiteboard.Op) ([]BoardChangedNode, []string) {

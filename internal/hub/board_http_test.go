@@ -383,3 +383,59 @@ func TestBossProjectBoardHTTPAndMCPConflict(t *testing.T) {
 		t.Fatalf("final GET board nodes = %v", finalNodes)
 	}
 }
+
+// TestBossProjectBoardHTTPPathComponentFileIsBadArg pins ENOTDIR-style paths
+// (regular file as an intermediate component) as 400 BAD_ARG on both Boss
+// board HTTP endpoints without leaking the Hub data-dir absolute path.
+func TestBossProjectBoardHTTPPathComponentFileIsBadArg(t *testing.T) {
+	env := newTestEnv(t)
+	_, leaderToken, _ := env.createLeader("HTTP Path Error Leader", "fake", "")
+	projData, errPayload := env.toolData(leaderToken, "project_create", map[string]any{"name": "HTTP Path Error Project"})
+	if errPayload != nil {
+		t.Fatalf("project_create: %v", errPayload)
+	}
+	projectID := projData.(map[string]any)["id"].(string)
+	if _, errPayload := env.toolData(leaderToken, "knowledge_write", map[string]any{
+		"root": "project", "projectId": projectID, "path": "docs/guide.md", "content": "guide body\n",
+	}); errPayload != nil {
+		t.Fatalf("knowledge_write guide.md: %v", errPayload)
+	}
+	const blockedRel = "docs/guide.md/x.board.jsonl"
+	guideAbs := filepath.Join(env.dir, "projects", projectID, "knowledge", "docs", "guide.md")
+
+	checkBadArg := func(label string, status int, body map[string]any) {
+		t.Helper()
+		if status != http.StatusBadRequest || errCodeOf(body) != shared.CodeBadArg {
+			t.Fatalf("%s = %d %v, want 400 BAD_ARG", label, status, body)
+		}
+		raw := mustJSON(t, body)
+		if strings.Contains(raw, env.dir) {
+			t.Fatalf("%s leaked data dir %q: %s", label, env.dir, raw)
+		}
+		errMsg, _ := body["error"].(map[string]any)["message"].(string)
+		if !strings.Contains(errMsg, blockedRel) || !strings.Contains(errMsg, "not a directory") {
+			t.Fatalf("%s error message = %q, want relative path and reason", label, errMsg)
+		}
+	}
+
+	status, body := env.do(http.MethodGet, "/api/v1/projects/"+projectID+"/board?path="+blockedRel, env.boss, nil)
+	checkBadArg("GET board path component file", status, body)
+
+	auditBefore := hubBoardAuditCount(t, env, "board.edit")
+	busBefore := env.app.Bus().LastID()
+	status, body = env.do(http.MethodPost, "/api/v1/projects/"+projectID+"/board/ops", env.boss, map[string]any{
+		"path": blockedRel,
+		"ops":  []map[string]any{{"op": "insert", "type": "markdown", "text": "x"}},
+	})
+	checkBadArg("POST board ops path component file", status, body)
+
+	if raw, err := os.ReadFile(guideAbs); err != nil || string(raw) != "guide body\n" {
+		t.Fatalf("blocking guide.md changed: raw=%q err=%v", raw, err)
+	}
+	if got := hubBoardAuditCount(t, env, "board.edit"); got != auditBefore {
+		t.Fatalf("bad path POST wrote audit: %d -> %d", auditBefore, got)
+	}
+	if evs := hubBoardEventsSince(env, busBefore, "board.updated"); len(evs) != 0 {
+		t.Fatalf("bad path POST emitted board.updated: %v", evs)
+	}
+}

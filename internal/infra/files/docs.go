@@ -201,9 +201,31 @@ func (d *DocsStore) resolve(root DocRoot, rel string) (string, string, error) {
 	return rootDir, abs, nil
 }
 
-// List walks one root (optionally below sub) and returns regular files.
-// Symlinks are skipped. Missing roots/dirs yield an empty list.
-func (d *DocsStore) List(_ context.Context, root DocRoot, sub string, limit int) ([]shared.KnowledgeFile, error) {
+// List walks one root (optionally below sub) and returns at most limit regular
+// files, sorted by path. Symlinks are skipped. Missing roots/dirs yield an
+// empty list.
+func (d *DocsStore) List(ctx context.Context, root DocRoot, sub string, limit int) ([]shared.KnowledgeFile, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	if limit > 1000 {
+		limit = 1000
+	}
+	out, err := d.ListAll(ctx, root, sub)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// ListAll walks one root (optionally below sub) and returns every regular
+// file, sorted by path, without a truncation limit. It is intended for
+// operations that must see the complete tree (for example kb_index rebuilds);
+// callers that paginate should keep using List.
+func (d *DocsStore) ListAll(_ context.Context, root DocRoot, sub string) ([]shared.KnowledgeFile, error) {
 	rootDir, err := d.RootDir(root)
 	if err != nil {
 		return nil, err
@@ -217,12 +239,6 @@ func (d *DocsStore) List(_ context.Context, root DocRoot, sub string, limit int)
 		if err != nil {
 			return nil, err
 		}
-	}
-	if limit <= 0 {
-		limit = 200
-	}
-	if limit > 1000 {
-		limit = 1000
 	}
 	out := []shared.KnowledgeFile{}
 	err = filepath.WalkDir(target, func(path string, entry fs.DirEntry, walkErr error) error {
@@ -266,9 +282,6 @@ func (d *DocsStore) List(_ context.Context, root DocRoot, sub string, limit int)
 		return nil, err
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
-	if len(out) > limit {
-		out = out[:limit]
-	}
 	return out, nil
 }
 

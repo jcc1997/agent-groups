@@ -3,13 +3,16 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/domain/whiteboard"
+	fileinfra "agent-groups/internal/infra/files"
 	"agent-groups/internal/platform/events"
 )
 
@@ -926,4 +929,342 @@ func TestBoardLegacyToolsAndIssueBoardCreationRemoved(t *testing.T) {
 			t.Fatalf("issue_create wrote legacy issue board path %s (stat err=%v)", legacyDir, err)
 		}
 	}
+}
+
+// TestBoardPathErrorsMapToBadArgWithoutAbsPath pins ENOTDIR-style path errors
+// (a regular file as an intermediate component) as BAD_ARG on board_read and
+// board_edit without leaking the Hub data-dir absolute path.
+func TestBoardPathErrorsMapToBadArgWithoutAbsPath(t *testing.T) {
+	env := newAppEnv(t)
+	leaderID, _, _ := env.createLeader("Path Error Leader")
+	niumaID := createBoardNiuma(t, env, leaderID, "Path Error Niuma")
+	projectID := createBoardProject(t, env, leaderID, "路径错误项目")
+	if _, serr := env.callTool(leaderID, "knowledge_write", map[string]any{
+		"root": "project", "projectId": projectID, "path": "docs/guide.md", "content": "guide body\n",
+	}); serr != nil {
+		t.Fatalf("knowledge_write guide.md: %v", serr)
+	}
+	const blockedRel = "docs/guide.md/x.board.jsonl"
+	guideAbs := boardProjectPath(env, projectID, "docs/guide.md")
+
+	for _, actor := range []string{leaderID, niumaID} {
+		_, serr := env.callTool(actor, "board_read", map[string]any{"projectId": projectID, "path": blockedRel})
+		if serr == nil || serr.Code != shared.CodeBadArg {
+			t.Fatalf("board_read path-component file error = %v, want BAD_ARG", serr)
+		}
+		if strings.Contains(serr.Message, env.dir) {
+			t.Fatalf("board_read error leaked data dir %q: %q", env.dir, serr.Message)
+		}
+		if !strings.Contains(serr.Message, blockedRel) || !strings.Contains(serr.Message, "not a directory") {
+			t.Fatalf("board_read error = %q, want relative path and reason", serr.Message)
+		}
+	}
+
+	auditBefore := boardAuditCount(t, env, "board.edit")
+	busBefore := env.app.Bus().LastID()
+	_, serr := env.callTool(leaderID, "board_edit", map[string]any{
+		"projectId": projectID, "path": blockedRel,
+		"ops": []map[string]any{{"op": "insert", "type": "markdown", "text": "x"}},
+	})
+	if serr == nil || serr.Code != shared.CodeBadArg {
+		t.Fatalf("board_edit path-component file error = %v, want BAD_ARG", serr)
+	}
+	if strings.Contains(serr.Message, env.dir) {
+		t.Fatalf("board_edit error leaked data dir %q: %q", env.dir, serr.Message)
+	}
+	if !strings.Contains(serr.Message, blockedRel) || !strings.Contains(serr.Message, "not a directory") {
+		t.Fatalf("board_edit error = %q, want relative path and reason", serr.Message)
+	}
+	if raw, err := os.ReadFile(guideAbs); err != nil || string(raw) != "guide body\n" {
+		t.Fatalf("blocking guide.md changed: raw=%q err=%v", raw, err)
+	}
+	if got := boardAuditCount(t, env, "board.edit"); got != auditBefore {
+		t.Fatalf("bad path board_edit wrote audit: %d -> %d", auditBefore, got)
+	}
+	if evs := boardEventsOfType(env, busBefore, "board.updated"); len(evs) != 0 {
+		t.Fatalf("bad path board_edit emitted board.updated: %v", evs)
+	}
+}
+
+// TestBoardConcurrentEditsUseLockedSnapshots pins the locked before/after
+// snapshot contract: two concurrent inserts (including first-file creation)
+// each return/audit/publish only their own node and action; Boss notices use
+// only the Boss node's title/id; the final file contains both nodes.
+func TestBoardConcurrentEditsUseLockedSnapshots(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	leaderID, _, _ := env.createLeader("Concurrent Board Leader")
+	cosID := createBoardCoS(t, env)
+	projectID := createBoardProject(t, env, leaderID, "并发白板项目")
+
+	for i := 0; i < 4; i++ {
+		rel := fmt.Sprintf("docs/concurrent-%d.board.jsonl", i)
+		leaderText := fmt.Sprintf("LeaderOwn%d 内容", i)
+		bossText := fmt.Sprintf("BossOwn%d 内容", i)
+		busBefore := env.app.Bus().LastID()
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var leaderRes, bossRes BoardEditResult
+		var leaderErr, bossErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			leaderRes, leaderErr = env.app.EditBoardDocument(ctx, leaderID, projectID, rel, []whiteboard.Op{
+				{Op: "insert", Type: whiteboard.TypeMarkdown, Text: leaderText},
+			})
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			bossRes, bossErr = env.app.EditBoardDocument(ctx, shared.BossMemberID, projectID, rel, []whiteboard.Op{
+				{Op: "insert", Type: whiteboard.TypeMarkdown, Text: bossText},
+			})
+		}()
+		close(start)
+		wg.Wait()
+		if leaderErr != nil || bossErr != nil {
+			t.Fatalf("iteration %d concurrent edits: leader err=%v boss err=%v", i, leaderErr, bossErr)
+		}
+		if len(leaderRes.Changed) != 1 || leaderRes.Changed[0].Text != leaderText {
+			t.Fatalf("iteration %d leader changed = %+v, want only own node", i, leaderRes.Changed)
+		}
+		if len(bossRes.Changed) != 1 || bossRes.Changed[0].Text != bossText {
+			t.Fatalf("iteration %d boss changed = %+v, want only own node", i, bossRes.Changed)
+		}
+		leaderNodeID := leaderRes.Changed[0].ID
+		bossNodeID := bossRes.Changed[0].ID
+		if leaderNodeID == bossNodeID {
+			t.Fatalf("iteration %d both edits returned same node id %s", i, leaderNodeID)
+		}
+		if leaderRes.Path != rel || bossRes.Path != rel {
+			t.Fatalf("iteration %d result paths = leader:%q boss:%q, want %q", i, leaderRes.Path, bossRes.Path, rel)
+		}
+
+		// Final file and read contain both nodes (each node appears once).
+		readRes, serr := env.callTool(leaderID, "board_read", map[string]any{"projectId": projectID, "path": rel})
+		if serr != nil {
+			t.Fatalf("iteration %d board_read final: %v", i, serr)
+		}
+		nodes := readRes.(map[string]any)["nodes"].([]any)
+		if len(nodes) != 2 {
+			t.Fatalf("iteration %d final nodes = %v, want 2", i, nodes)
+		}
+		gotTexts := map[string]string{}
+		for _, raw := range nodes {
+			n := raw.(map[string]any)
+			gotTexts[n["id"].(string)] = n["text"].(string)
+		}
+		if gotTexts[leaderNodeID] != leaderText || gotTexts[bossNodeID] != bossText {
+			t.Fatalf("iteration %d final nodes by id = %v", i, gotTexts)
+		}
+
+		// Audits: one per actor, each with only its own changedIds and action;
+		// exactly one create (first file writer) and one edit (second writer).
+		target := projectID + ":" + rel
+		rows, err := env.db.Query(
+			`SELECT actor_id, COALESCE(detail, '') FROM audit_log WHERE action = 'board.edit' AND target = ? ORDER BY rowid`, target)
+		if err != nil {
+			t.Fatalf("iteration %d query audits: %v", i, err)
+		}
+		type auditRec struct{ actor, detail string }
+		var audits []auditRec
+		for rows.Next() {
+			var rec auditRec
+			if err := rows.Scan(&rec.actor, &rec.detail); err != nil {
+				rows.Close()
+				t.Fatalf("iteration %d scan audit: %v", i, err)
+			}
+			audits = append(audits, rec)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			t.Fatalf("iteration %d audit rows: %v", i, err)
+		}
+		rows.Close()
+		if len(audits) != 2 {
+			t.Fatalf("iteration %d audits = %d, want 2: %+v", i, len(audits), audits)
+		}
+		auditActions := map[string]int{}
+		for _, rec := range audits {
+			var detail map[string]any
+			if err := json.Unmarshal([]byte(rec.detail), &detail); err != nil {
+				t.Fatalf("iteration %d decode audit detail %q: %v", i, rec.detail, err)
+			}
+			ids, _ := detail["changedIds"].([]any)
+			if len(ids) != 1 {
+				t.Fatalf("iteration %d actor %s audit changedIds = %v, want only own node", i, rec.actor, detail["changedIds"])
+			}
+			switch rec.actor {
+			case leaderID:
+				if ids[0] != leaderNodeID {
+					t.Fatalf("iteration %d leader audit changedIds = %v, want [%s]", i, ids, leaderNodeID)
+				}
+			case shared.BossMemberID:
+				if ids[0] != bossNodeID {
+					t.Fatalf("iteration %d boss audit changedIds = %v, want [%s]", i, ids, bossNodeID)
+				}
+			default:
+				t.Fatalf("iteration %d unexpected audit actor %q", i, rec.actor)
+			}
+			action, _ := detail["action"].(string)
+			auditActions[action]++
+		}
+		if auditActions["create"] != 1 || auditActions["edit"] != 1 {
+			t.Fatalf("iteration %d audit actions = %v, want one create + one edit", i, auditActions)
+		}
+
+		// SSE: two board.updated events for this path, each actor's payload
+		// only carries its own changed node/action.
+		evs := boardEventsOfType(env, busBefore, "board.updated")
+		eventActions := map[string]int{}
+		seenActors := map[string]bool{}
+		for _, ev := range evs {
+			actor, _ := ev["actorId"].(string)
+			if ev["path"] != rel {
+				t.Fatalf("iteration %d SSE path = %v, want %q (ev=%v)", i, ev["path"], rel, ev)
+			}
+			seenActors[actor] = true
+			changed, _ := ev["changed"].([]any)
+			ids, _ := ev["changedIds"].([]any)
+			if len(changed) != 1 || len(ids) != 1 {
+				t.Fatalf("iteration %d SSE actor %s changed/changedIds = %v / %v, want only own node", i, actor, ev["changed"], ev["changedIds"])
+			}
+			node := changed[0].(map[string]any)
+			switch actor {
+			case leaderID:
+				if node["id"] != leaderNodeID || node["text"] != leaderText || ids[0] != leaderNodeID {
+					t.Fatalf("iteration %d leader SSE = %v, want own node %s", i, ev, leaderNodeID)
+				}
+			case shared.BossMemberID:
+				if node["id"] != bossNodeID || node["text"] != bossText || ids[0] != bossNodeID {
+					t.Fatalf("iteration %d boss SSE = %v, want own node %s", i, ev, bossNodeID)
+				}
+			default:
+				t.Fatalf("iteration %d unexpected SSE actor %q: %v", i, actor, ev)
+			}
+			action, _ := ev["action"].(string)
+			eventActions[action]++
+		}
+		if len(evs) != 2 || !seenActors[leaderID] || !seenActors[shared.BossMemberID] {
+			t.Fatalf("iteration %d SSE events = %v, want leader + boss events", i, evs)
+		}
+		if eventActions["create"] != 1 || eventActions["edit"] != 1 {
+			t.Fatalf("iteration %d SSE actions = %v, want one create + one edit", i, eventActions)
+		}
+
+		// Boss notice (only boss writes) uses only the Boss node title/id.
+		if got := boardWorkChangedNoticeCount(t, env, cosID); got != i+1 {
+			t.Fatalf("iteration %d work.changed notice count = %d, want %d", i, got, i+1)
+		}
+		var payloadRaw string
+		if err := env.db.QueryRow(
+			`SELECT payload FROM notices WHERE agent_id = ? AND kind = 'work.changed' ORDER BY rowid DESC LIMIT 1`, cosID,
+		).Scan(&payloadRaw); err != nil {
+			t.Fatalf("iteration %d read notice payload: %v", i, err)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal([]byte(payloadRaw), &payload); err != nil {
+			t.Fatalf("iteration %d decode notice payload: %v", i, err)
+		}
+		wantMsg := fmt.Sprintf("Boss 改了 concurrent-%d.board.jsonl 的『BossOwn%d 内容』", i, i)
+		if payload["message"] != wantMsg || payload["projectId"] != projectID || payload["path"] != rel || payload["nodeId"] != bossNodeID {
+			t.Fatalf("iteration %d boss notice = %v, want message %q nodeId %s", i, payload, wantMsg, bossNodeID)
+		}
+	}
+}
+
+// TestKBIndexDoesNotTruncate pins kb_index using unbounded enumeration while
+// List keeps its pagination limit: non-md files sorted before md/board files
+// do not hide them, and projects with >1000 files are fully rebuilt.
+func TestKBIndexDoesNotTruncate(t *testing.T) {
+	writeFile := func(t *testing.T, path, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatalf("mkdir %s: %v", filepath.Dir(path), err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+	kbHit := func(t *testing.T, env *appEnv, leaderID, projectID, query string) []string {
+		t.Helper()
+		data, serr := env.callTool(leaderID, "kb_search", map[string]any{"projectId": projectID, "query": query})
+		if serr != nil {
+			t.Fatalf("kb_search %q: %v", query, serr)
+		}
+		out := []string{}
+		for _, raw := range data.(map[string]any)["hits"].([]any) {
+			out = append(out, raw.(map[string]any)["path"].(string))
+		}
+		return out
+	}
+
+	t.Run("non_md_files_before_indexed", func(t *testing.T) {
+		env := newAppEnv(t)
+		leaderID, _, _ := env.createLeader("KBIndex NonMD Leader")
+		projectID := createBoardProject(t, env, leaderID, "非md排序项目")
+		root := filepath.Join(env.dir, "projects", projectID, "knowledge")
+		for i := 0; i < 1000; i++ {
+			writeFile(t, filepath.Join(root, "aaa", fmt.Sprintf("%04d.txt", i)), "txt")
+		}
+		writeFile(t, filepath.Join(root, "zzz", "end.md"), "# End\n\nENDMDTOKEN 文档内容\n")
+		writeFile(t, filepath.Join(root, "zzz", "end.board.jsonl"),
+			`{"id":"n0abc","rev":1,"type":"markdown","text":"ENDBOARDTOKEN 白板节点"}`+"\n")
+
+		ctx := context.Background()
+		listed, err := env.app.docsStore().List(ctx, fileinfra.DocRoot{Kind: "project", ProjectID: projectID}, "", 10)
+		if err != nil || len(listed) != 10 {
+			t.Fatalf("List limit=10 = %d err=%v, want 10 (existing pagination unchanged)", len(listed), err)
+		}
+		allListed, err := env.app.docsStore().ListAll(ctx, fileinfra.DocRoot{Kind: "project", ProjectID: projectID}, "")
+		if err != nil || len(allListed) != 1002 {
+			t.Fatalf("ListAll = %d err=%v, want 1002", len(allListed), err)
+		}
+
+		data, serr := env.callTool(leaderID, "kb_index", map[string]any{"projectId": projectID})
+		if serr != nil {
+			t.Fatalf("kb_index: %v", serr)
+		}
+		if docs, _ := data.(map[string]any)["documents"].(float64); docs != 2 {
+			t.Fatalf("kb_index documents = %v, want 2 (md + board behind 1000 txt files)", data)
+		}
+		if got := kbHit(t, env, leaderID, projectID, "ENDMDTOKEN"); len(got) != 1 || got[0] != "zzz/end.md" {
+			t.Fatalf("kb_search ENDMDTOKEN = %v, want [zzz/end.md]", got)
+		}
+		if got := kbHit(t, env, leaderID, projectID, "ENDBOARDTOKEN"); len(got) != 1 || got[0] != "zzz/end.board.jsonl" {
+			t.Fatalf("kb_search ENDBOARDTOKEN = %v, want [zzz/end.board.jsonl]", got)
+		}
+	})
+
+	t.Run("more_than_1000_files", func(t *testing.T) {
+		env := newAppEnv(t)
+		leaderID, _, _ := env.createLeader("KBIndex Many Leader")
+		projectID := createBoardProject(t, env, leaderID, "超过1000文件项目")
+		root := filepath.Join(env.dir, "projects", projectID, "knowledge")
+		for i := 0; i < 1001; i++ {
+			content := "x"
+			if i == 1000 {
+				content = "LASTMDTOKEN 第一千零一个文档"
+			}
+			writeFile(t, filepath.Join(root, "docs", fmt.Sprintf("m%04d.md", i)), content)
+		}
+		writeFile(t, filepath.Join(root, "zzz.board.jsonl"),
+			`{"id":"n0def","rev":1,"type":"markdown","text":"ZBOARDTOKEN 超过一千后的白板"}`+"\n")
+
+		data, serr := env.callTool(leaderID, "kb_index", map[string]any{"projectId": projectID})
+		if serr != nil {
+			t.Fatalf("kb_index >1000: %v", serr)
+		}
+		if docs, _ := data.(map[string]any)["documents"].(float64); docs != 1002 {
+			t.Fatalf("kb_index documents = %v, want 1002 (1001 md + 1 board)", data)
+		}
+		if got := kbHit(t, env, leaderID, projectID, "LASTMDTOKEN"); len(got) != 1 || got[0] != "docs/m1000.md" {
+			t.Fatalf("kb_search LASTMDTOKEN = %v, want [docs/m1000.md]", got)
+		}
+		if got := kbHit(t, env, leaderID, projectID, "ZBOARDTOKEN"); len(got) != 1 || got[0] != "zzz.board.jsonl" {
+			t.Fatalf("kb_search ZBOARDTOKEN = %v, want [zzz.board.jsonl]", got)
+		}
+	})
 }

@@ -3,11 +3,13 @@ package boards
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 
 	"agent-groups/internal/domain/whiteboard"
 )
@@ -21,7 +23,50 @@ var (
 	ErrBoardPathInvalid = errors.New("invalid project board path")
 	ErrBoardPathEscape  = errors.New("project board path escapes project knowledge root")
 	ErrBoardIsDir       = errors.New("project board path is a directory")
+	// ErrBoardPathNotDir/ErrBoardPathNotRegular are path-shape failures that
+	// wrap ErrBoardPathInvalid so errors.Is(err, ErrBoardPathInvalid) holds
+	// while the app layer can give the caller a precise BAD_ARG reason.
+	ErrBoardPathNotDir     = fmt.Errorf("%w: path component is not a directory", ErrBoardPathInvalid)
+	ErrBoardPathNotRegular = fmt.Errorf("%w: path is not a regular file", ErrBoardPathInvalid)
+	// ErrBoardPathIO is a sanitized filesystem failure. It intentionally
+	// never includes the absolute data-dir path in its message.
+	ErrBoardPathIO = errors.New("project board file operation failed")
 )
+
+// wrapBoardPathError maps raw filesystem/path errors to sanitized errors.
+// Messages may include cleanRel (the user-visible project-relative path) but
+// never the absolute data-dir path. Internal callers may log the raw error
+// separately; it must not leak through the returned error.
+func wrapBoardPathError(cleanRel string, err error) error {
+	switch {
+	case errors.Is(err, syscall.ENOTDIR):
+		return fmt.Errorf("%w: %s", ErrBoardPathNotDir, cleanRel)
+	case errors.Is(err, syscall.EISDIR):
+		return fmt.Errorf("%w: %s", ErrBoardIsDir, cleanRel)
+	case errors.Is(err, syscall.ELOOP), errors.Is(err, syscall.ENAMETOOLONG), errors.Is(err, syscall.EINVAL):
+		return fmt.Errorf("%w: %s", ErrBoardPathInvalid, cleanRel)
+	}
+	return fmt.Errorf("%w: %s: %s", ErrBoardPathIO, cleanRel, boardErrorReason(err))
+}
+
+// boardErrorReason extracts a path-free reason from an OS error.
+func boardErrorReason(err error) string {
+	switch {
+	case errors.Is(err, os.ErrPermission):
+		return "permission denied"
+	case errors.Is(err, syscall.ENOSPC):
+		return "no space left on device"
+	}
+	var pe *os.PathError
+	if errors.As(err, &pe) && pe.Err != nil {
+		return pe.Err.Error()
+	}
+	var le *os.LinkError
+	if errors.As(err, &le) && le.Err != nil {
+		return le.Err.Error()
+	}
+	return "filesystem error"
+}
 
 // BoardFile is one project whiteboard read result.
 type BoardFile struct {
@@ -253,33 +298,41 @@ func (s *Store) ReadProjectBoard(ctx context.Context, projectID, relPath string)
 	return s.readProjectBoardLocked(projectID, cleanRel, abs)
 }
 
+func emptyBoardFile(projectID, cleanRel string) BoardFile {
+	return BoardFile{
+		ProjectID: projectID,
+		Path:      cleanRel,
+		Exists:    false,
+		Document:  whiteboard.ParseBoard(nil),
+	}
+}
+
 func (s *Store) readProjectBoardLocked(projectID, cleanRel, abs string) (BoardFile, error) {
 	info, err := os.Stat(abs)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return BoardFile{
-				ProjectID: projectID,
-				Path:      cleanRel,
-				Exists:    false,
-				Document:  whiteboard.ParseBoard(nil),
-			}, nil
+		if errors.Is(err, syscall.ENOTDIR) {
+			return BoardFile{}, wrapBoardPathError(cleanRel, err)
 		}
-		return BoardFile{}, err
+		if os.IsNotExist(err) {
+			return emptyBoardFile(projectID, cleanRel), nil
+		}
+		return BoardFile{}, wrapBoardPathError(cleanRel, err)
 	}
 	if info.IsDir() {
-		return BoardFile{}, ErrBoardIsDir
+		return BoardFile{}, fmt.Errorf("%w: %s", ErrBoardIsDir, cleanRel)
+	}
+	if !info.Mode().IsRegular() {
+		return BoardFile{}, fmt.Errorf("%w: %s", ErrBoardPathNotRegular, cleanRel)
 	}
 	raw, err := os.ReadFile(abs)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return BoardFile{
-				ProjectID: projectID,
-				Path:      cleanRel,
-				Exists:    false,
-				Document:  whiteboard.ParseBoard(nil),
-			}, nil
+		if errors.Is(err, syscall.ENOTDIR) {
+			return BoardFile{}, wrapBoardPathError(cleanRel, err)
 		}
-		return BoardFile{}, err
+		if os.IsNotExist(err) {
+			return emptyBoardFile(projectID, cleanRel), nil
+		}
+		return BoardFile{}, wrapBoardPathError(cleanRel, err)
 	}
 	return BoardFile{
 		ProjectID: projectID,
@@ -288,6 +341,15 @@ func (s *Store) readProjectBoardLocked(projectID, cleanRel, abs string) (BoardFi
 		Raw:       raw,
 		Document:  whiteboard.ParseBoard(raw),
 	}, nil
+}
+
+// ProjectBoardApplyResult is the exact before/after snapshot of one successful
+// board apply captured while holding the per-file lock. Created reports
+// whether the file did not exist before this apply.
+type ProjectBoardApplyResult struct {
+	Before  BoardFile
+	After   *whiteboard.Document
+	Created bool
 }
 
 // ApplyProjectBoardOps reads the current file, applies the whole batch
@@ -301,55 +363,83 @@ func (s *Store) ApplyProjectBoardOps(ctx context.Context, projectID, relPath str
 // ApplyProjectBoardOpsWithIDGen is ApplyProjectBoardOps with an injectable
 // node-id generator (nil uses whiteboard.NewNodeID).
 func (s *Store) ApplyProjectBoardOpsWithIDGen(ctx context.Context, projectID, relPath string, ops []whiteboard.Op, gen whiteboard.IDGen) (*whiteboard.Document, error) {
-	if err := ctx.Err(); err != nil {
+	res, err := s.ApplyProjectBoardOpsSnapshotWithIDGen(ctx, projectID, relPath, ops, gen)
+	if err != nil {
 		return nil, err
+	}
+	return res.After, nil
+}
+
+// ApplyProjectBoardOpsSnapshot applies ops under the per-file lock and returns
+// the exact before/after documents and created flag from that locked apply.
+// Callers that emit side effects (action/changed/audit/SSE/notices) must use
+// these snapshots instead of a separate unlocked read.
+func (s *Store) ApplyProjectBoardOpsSnapshot(ctx context.Context, projectID, relPath string, ops []whiteboard.Op) (ProjectBoardApplyResult, error) {
+	return s.ApplyProjectBoardOpsSnapshotWithIDGen(ctx, projectID, relPath, ops, nil)
+}
+
+// ApplyProjectBoardOpsSnapshotWithIDGen is ApplyProjectBoardOpsSnapshot with
+// an injectable node-id generator (nil uses whiteboard.NewNodeID).
+func (s *Store) ApplyProjectBoardOpsSnapshotWithIDGen(ctx context.Context, projectID, relPath string, ops []whiteboard.Op, gen whiteboard.IDGen) (ProjectBoardApplyResult, error) {
+	if err := ctx.Err(); err != nil {
+		return ProjectBoardApplyResult{}, err
 	}
 	rootDir, abs, cleanRel, err := s.resolveProjectBoard(projectID, relPath)
 	if err != nil {
-		return nil, err
+		return ProjectBoardApplyResult{}, err
 	}
 	mu := s.lockProjectBoard(abs)
 	mu.Lock()
 	defer mu.Unlock()
 
 	if err := boardEnsureRootWithinData(s.dataDir, rootDir); err != nil {
-		return nil, err
+		return ProjectBoardApplyResult{}, err
 	}
 	if err := boardCheckSymlinkEscape(rootDir, abs); err != nil {
-		return nil, err
+		return ProjectBoardApplyResult{}, err
 	}
 	current, err := s.readProjectBoardLocked(projectID, cleanRel, abs)
 	if err != nil {
-		return nil, err
+		return ProjectBoardApplyResult{}, err
 	}
+	result := ProjectBoardApplyResult{Before: current, Created: !current.Exists}
 	if len(ops) == 0 {
-		return current.Document.Clone(), nil
+		result.After = current.Document.Clone()
+		return result, nil
 	}
 	next, err := whiteboard.ApplyOpsWithIDGen(current.Document, ops, gen)
 	if err != nil {
 		// Validation/conflict failure: do not create parent dirs or the file.
-		return nil, err
+		return ProjectBoardApplyResult{}, err
 	}
 	raw := whiteboard.SerializeBoard(next)
 
-	if info, statErr := os.Stat(abs); statErr == nil && info.IsDir() {
-		return nil, ErrBoardIsDir
+	if info, statErr := os.Stat(abs); statErr == nil {
+		if info.IsDir() {
+			return ProjectBoardApplyResult{}, fmt.Errorf("%w: %s", ErrBoardIsDir, cleanRel)
+		}
+		if !info.Mode().IsRegular() {
+			return ProjectBoardApplyResult{}, fmt.Errorf("%w: %s", ErrBoardPathNotRegular, cleanRel)
+		}
+	} else if !os.IsNotExist(statErr) {
+		return ProjectBoardApplyResult{}, wrapBoardPathError(cleanRel, statErr)
 	}
 	if err := os.MkdirAll(filepath.Dir(abs), 0o700); err != nil {
-		return nil, err
+		return ProjectBoardApplyResult{}, wrapBoardPathError(cleanRel, err)
 	}
 	// Re-validate after MkdirAll (guard against a symlink planted at a newly
 	// created path component).
 	if err := boardEnsureRootWithinData(s.dataDir, rootDir); err != nil {
-		return nil, err
+		return ProjectBoardApplyResult{}, err
 	}
 	if err := boardCheckSymlinkEscape(rootDir, abs); err != nil {
-		return nil, err
+		return ProjectBoardApplyResult{}, err
 	}
-	if err := atomicWriteProjectBoard(abs, raw); err != nil {
-		return nil, err
+	if err := atomicWriteProjectBoardIn(cleanRel, abs, raw); err != nil {
+		return ProjectBoardApplyResult{}, err
 	}
-	return next, nil
+	result.After = next
+	return result, nil
 }
 
 // ProjectBoardText returns the searchable text (markdown/mermaid node text) of
@@ -366,30 +456,36 @@ func (s *Store) ProjectBoardText(ctx context.Context, projectID, relPath string)
 // fsyncs it, and renames it over abs. On failure the temp file is removed and
 // any existing target is untouched.
 func atomicWriteProjectBoard(abs string, raw []byte) error {
+	return atomicWriteProjectBoardIn(filepath.Base(abs), abs, raw)
+}
+
+// atomicWriteProjectBoardIn is atomicWriteProjectBoard with a user-visible
+// relative path in sanitized errors (cleanRel) instead of the absolute path.
+func atomicWriteProjectBoardIn(cleanRel, abs string, raw []byte) error {
 	dir := filepath.Dir(abs)
 	tmp, err := os.CreateTemp(dir, ".board-*.tmp")
 	if err != nil {
-		return err
+		return wrapBoardPathError(cleanRel, err)
 	}
 	tmpName := tmp.Name()
 	defer func() { _ = os.Remove(tmpName) }()
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
-		return err
+		return wrapBoardPathError(cleanRel, err)
 	}
 	if _, err := tmp.Write(raw); err != nil {
 		_ = tmp.Close()
-		return err
+		return wrapBoardPathError(cleanRel, err)
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
-		return err
+		return wrapBoardPathError(cleanRel, err)
 	}
 	if err := tmp.Close(); err != nil {
-		return err
+		return wrapBoardPathError(cleanRel, err)
 	}
 	if err := os.Rename(tmpName, abs); err != nil {
-		return err
+		return wrapBoardPathError(cleanRel, err)
 	}
 	if dirFile, derr := os.Open(dir); derr == nil {
 		_ = dirFile.Sync()
