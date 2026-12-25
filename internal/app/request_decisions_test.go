@@ -1370,3 +1370,94 @@ func TestT5RequestDecisionNoopAndClientMsgID(t *testing.T) {
 		t.Fatalf("missing request published %d updates", len(ups))
 	}
 }
+
+// TestT5MixedRequestPartsRevalidation proves every request part in a stored
+// request message is revalidated (author role, membership, recipient/room)
+// before any handler runs, while a valid multi-request same-kind message still
+// approves and invokes the handler once per request part.
+func TestT5MixedRequestPartsRevalidation(t *testing.T) {
+	t.Run("forged mixed handback and final_rollup rejected before handlers", func(t *testing.T) {
+		e, leader, _, niuma, office, _ := t5Env(t)
+		finalCalls, handbackCalls := 0, 0
+		e.app.RegisterRequestDecisionHandler(shared.RequestKindFinalRollup, func(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
+			finalCalls++
+			return shared.RequestResult{}, nil
+		})
+		e.app.RegisterRequestDecisionHandler(shared.RequestKindHandback, func(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
+			handbackCalls++
+			return shared.RequestResult{}, nil
+		})
+		forged := shared.Message{
+			ID: "msg_t5_mixed_forged", RoomID: office, Seq: t5Latest(t, e, office) + 1,
+			AuthorID: niuma, AuthorKind: shared.AuthorNiuma,
+			Content: shared.Content{
+				shared.RequestPart(shared.RequestContent{Kind: shared.RequestKindHandback, Body: "ok"}),
+				shared.RequestPart(shared.RequestContent{Kind: shared.RequestKindFinalRollup, Body: "forged"}),
+			},
+			Kind: shared.MessageText, Data: json.RawMessage("{}"), Mentions: json.RawMessage("[]"), CreatedAt: nowString(),
+		}
+		if err := e.store.InsertMessage(e.ctx, forged); err != nil {
+			t.Fatalf("insert forged mixed request: %v", err)
+		}
+		t5CatchUp(t, e, leader, office)
+		before := e.app.Bus().LastID()
+		latest := t5Latest(t, e, office)
+		_, terr := t5SayDecision(t, e, leader, office, forged.ID, true, "", "", "")
+		if terr == nil || terr.Code != shared.CodeForbidden {
+			t.Fatalf("mixed forged decision error = %v, want FORBIDDEN", terr)
+		}
+		details := t5ErrorDetailsFor(t, terr)
+		if details["messageIndex"] != float64(0) || details["partIndex"] != float64(0) ||
+			details["requestPartIndex"] != float64(1) || details["requestId"] != forged.ID ||
+			details["reason"] != "request_author_role_forbidden" {
+			t.Fatalf("mixed forged details = %v, want offending request part index 1", details)
+		}
+		if finalCalls != 0 || handbackCalls != 0 {
+			t.Fatalf("rejected mixed request called handlers: final=%d handback=%d", finalCalls, handbackCalls)
+		}
+		if got := t5Latest(t, e, office); got != latest {
+			t.Fatalf("rejected mixed decision created a message: %d -> %d", latest, got)
+		}
+		if _, found, _ := e.store.GetRequestDecision(e.ctx, forged.ID); found {
+			t.Fatalf("rejected mixed decision stored a decision row")
+		}
+		if ups := t5UpdatedEventsFor(t, e, before, forged.ID); len(ups) != 0 {
+			t.Fatalf("rejected mixed decision published updates: %v", ups)
+		}
+	})
+
+	t.Run("valid multiple same-kind request parts approve together", func(t *testing.T) {
+		e, leader, _, niuma, office, _ := t5Env(t)
+		calls := 0
+		e.app.RegisterRequestDecisionHandler(shared.RequestKindHandback, func(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
+			calls++
+			return shared.RequestResult{Label: fmt.Sprintf("part %d done", calls)}, nil
+		})
+		out, terr := e.callTool(niuma, "room_say", map[string]any{
+			"roomId": office,
+			"messages": []map[string]any{{"kind": "text", "content": []any{
+				t5ReqPart(shared.RequestKindHandback, "first handback", ""),
+				t5ReqPart(shared.RequestKindHandback, "second handback", ""),
+			}}},
+		})
+		if terr != nil {
+			t.Fatalf("send multi request: %v", terr)
+		}
+		req := officeSentMessages(t, out)[0]
+		reqID := messageID(t, req)
+		t5CatchUp(t, e, leader, office)
+		if _, terr := t5SayDecision(t, e, leader, office, reqID, true, "", "", ""); terr != nil {
+			t.Fatalf("approve multi request: %v", terr)
+		}
+		if calls != 2 {
+			t.Fatalf("handback handler calls = %d, want 2 (one per request part)", calls)
+		}
+		reqs := t5RequestsOf(t, t5MessageMap(t, e, reqID))
+		if len(reqs) != 2 || reqs[0]["status"] != shared.RequestStatusApproved || reqs[1]["status"] != shared.RequestStatusApproved {
+			t.Fatalf("approved multi request projection = %v", reqs)
+		}
+		if result, _ := reqs[0]["result"].(map[string]any); result["label"] != "part 1 done" {
+			t.Fatalf("multi request result = %v, want first non-empty result", reqs[0]["result"])
+		}
+	})
+}

@@ -358,6 +358,32 @@ func requestDecisionConflictError(msgIndex, partIndex int, requestID string, rec
 	return e
 }
 
+type requestContentPart struct {
+	index int
+	part  shared.ContentPart
+}
+
+func requestPartsWithIndex(content shared.Content) []requestContentPart {
+	out := make([]requestContentPart, 0, 1)
+	for i, part := range content {
+		if part.Type == shared.ContentTypeRequest {
+			out = append(out, requestContentPart{index: i, part: part})
+		}
+	}
+	return out
+}
+
+// decisionRequestPartError records both indices: partIndex is the decision
+// part inside the decision message, while requestPartIndex identifies the
+// offending request part inside the referenced request message.
+func decisionRequestPartError(code string, msgIndex, decisionPartIndex, requestPartIndex int, requestID, reason, message string) *shared.Error {
+	e := decisionPartError(code, msgIndex, decisionPartIndex, requestID, reason, message)
+	if d, ok := e.Details.(map[string]any); ok {
+		d["requestPartIndex"] = requestPartIndex
+	}
+	return e
+}
+
 func (a *App) resolveDecisionRequest(ctx context.Context, q ports.Queries, roomID, requestID string, msgIndex, partIndex int) (shared.Message, shared.RequestContent, shared.RequestActor, error) {
 	reqID := strings.TrimSpace(requestID)
 	if reqID == "" {
@@ -379,16 +405,15 @@ func (a *App) resolveDecisionRequest(ctx context.Context, q ports.Queries, roomI
 			shared.CodeBadArg, msgIndex, partIndex, reqID, "request_not_in_room",
 			fmt.Sprintf("messages[%d].content[%d]: request message %s is not in this room", msgIndex, partIndex, reqID))
 	}
-	reqPart, ok := firstRequestPart(reqMsg.Content)
-	if !ok {
+	requestParts := requestPartsWithIndex(reqMsg.Content)
+	if len(requestParts) == 0 {
 		return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, decisionPartError(
 			shared.CodeBadArg, msgIndex, partIndex, reqID, "not_request_message",
 			fmt.Sprintf("messages[%d].content[%d]: message %s is not a request message", msgIndex, partIndex, reqID))
 	}
-	// Revalidate the stored request author against the actual agent role and
-	// room membership: a forged/legacy request inserted with an invalid author
-	// (for example a Niuma-authored final_rollup or a non-member author) must
-	// never be decidable even if its kind/recipient looks valid.
+	// Revalidate every stored request part against the author's actual role,
+	// room membership, and that part's recipient/room constraints. A forged or
+	// legacy mixed message must be rejected as a whole before any handler runs.
 	author, authorFound, err := q.GetAgent(ctx, reqMsg.AuthorID)
 	if err != nil {
 		return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, internal(err)
@@ -397,34 +422,63 @@ func (a *App) resolveDecisionRequest(ctx context.Context, q ports.Queries, roomI
 	if authorFound {
 		authorRole = author.Role
 	}
-	if verr := rooms.ValidateRequestPart(reqPart, authorRole); verr != nil {
-		roleReason := "request_author_role_forbidden"
-		if d, ok := verr.Details.(map[string]any); ok {
-			if r, _ := d["reason"].(string); r != "" && r != "request_role_forbidden" {
-				roleReason = r
-			}
+	memberChecked := false
+	authorMember := false
+	var firstReqPart shared.RequestContent
+	var recipient shared.RequestActor
+	for i, rp := range requestParts {
+		partRef := fmt.Sprintf("messages[%d].content[%d]: request %s content[%d]", msgIndex, partIndex, reqID, rp.index)
+		if rp.part.Request == nil {
+			return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, decisionRequestPartError(
+				shared.CodeBadArg, msgIndex, partIndex, rp.index, reqID, "request_required",
+				partRef+".request is required")
 		}
-		return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, decisionPartError(
-			verr.Code, msgIndex, partIndex, reqID, roleReason,
-			fmt.Sprintf("messages[%d].content[%d]: request %s author: %s", msgIndex, partIndex, reqID, verr.Message))
+		reqPart := *rp.part.Request
+		if i == 0 {
+			firstReqPart = reqPart
+		}
+		if verr := rooms.ValidateRequestPart(reqPart, authorRole); verr != nil {
+			roleReason := "request_author_role_forbidden"
+			if d, ok := verr.Details.(map[string]any); ok {
+				if r, _ := d["reason"].(string); r != "" && r != "request_role_forbidden" {
+					roleReason = r
+				}
+			}
+			return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, decisionRequestPartError(
+				verr.Code, msgIndex, partIndex, rp.index, reqID, roleReason,
+				partRef+": author: "+verr.Message)
+		}
+		if !memberChecked {
+			_, member, merr := q.GetRoomMemberByAgent(ctx, roomID, reqMsg.AuthorID)
+			if merr != nil {
+				return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, internal(merr)
+			}
+			authorMember = member
+			memberChecked = true
+		}
+		if !authorMember {
+			return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, decisionRequestPartError(
+				shared.CodeBadArg, msgIndex, partIndex, rp.index, reqID, "request_author_not_member",
+				partRef+": author is not a member of this room")
+		}
+		partRecipient, ok, reason, rerr := a.requestRecipientForKind(ctx, q, roomID, reqMsg.AuthorID, reqPart.Kind)
+		if rerr != nil {
+			return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, internal(rerr)
+		}
+		if !ok {
+			return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, decisionRequestPartError(
+				shared.CodeBadArg, msgIndex, partIndex, rp.index, reqID, reason,
+				partRef+": "+requestRecipientFailureMessage(reason))
+		}
+		if i == 0 {
+			recipient = partRecipient
+		} else if recipient.ID != partRecipient.ID {
+			return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, decisionRequestPartError(
+				shared.CodeBadArg, msgIndex, partIndex, rp.index, reqID, "request_recipient_mismatch",
+				partRef+": request kind resolves to a different recipient")
+		}
 	}
-	if _, member, merr := q.GetRoomMemberByAgent(ctx, roomID, reqMsg.AuthorID); merr != nil {
-		return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, internal(merr)
-	} else if !member {
-		return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, decisionPartError(
-			shared.CodeBadArg, msgIndex, partIndex, reqID, "request_author_not_member",
-			fmt.Sprintf("messages[%d].content[%d]: request %s author is not a member of this room", msgIndex, partIndex, reqID))
-	}
-	recipient, ok, reason, err := a.requestRecipientForKind(ctx, q, roomID, reqMsg.AuthorID, reqPart.Kind)
-	if err != nil {
-		return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, internal(err)
-	}
-	if !ok {
-		return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, decisionPartError(
-			shared.CodeBadArg, msgIndex, partIndex, reqID, reason,
-			fmt.Sprintf("messages[%d].content[%d]: request %s: %s", msgIndex, partIndex, reqID, requestRecipientFailureMessage(reason)))
-	}
-	return reqMsg, reqPart, recipient, nil
+	return reqMsg, firstReqPart, recipient, nil
 }
 
 func (a *App) validateRequestDecider(ctx context.Context, q ports.Queries, roomID string, actor actorInfo, reqMsg shared.Message, recipient shared.RequestActor, msgIndex, partIndex int, requestID string) error {
