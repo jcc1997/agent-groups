@@ -124,6 +124,9 @@ func (c *Client) RunWS(ctx context.Context, cfg Config, exec *Executor) error {
 	if exec != nil {
 		agents = exec.Snapshot()
 	}
+	// Kick off model discovery off the handshake path so node.hello is never
+	// delayed by the 10s probe timeout; the result rides the next heartbeat.
+	ensureOpenCodeModelsAsync()
 	helloPayload, err := json.Marshal(nodewire.Hello{
 		Protocol:     nodewire.ProtocolVersion,
 		Version:      Version,
@@ -235,11 +238,13 @@ func (c *Client) RunWS(ctx context.Context, cfg Config, exec *Executor) error {
 
 		case <-heartbeat.C:
 			heartbeatSeq++
+			ensureOpenCodeModelsAsync()
 			payload, _ := json.Marshal(nodewire.Heartbeat{
-				Seq:    heartbeatSeq,
-				Epoch:  epoch,
-				SentAt: time.Now().UTC().Format(time.RFC3339Nano),
-				Agents: exec.HealthDigest(),
+				Seq:          heartbeatSeq,
+				Epoch:        epoch,
+				SentAt:       time.Now().UTC().Format(time.RFC3339Nano),
+				Agents:       exec.HealthDigest(),
+				Capabilities: Capabilities(ctx),
 			})
 			if err := writer.write(ctx, nodewire.Frame{Type: nodewire.TypeNodeHeartbeat, Payload: payload}); err != nil {
 				shutdown(false)
@@ -295,6 +300,37 @@ func (c *Client) readLoop(ctx context.Context, cfg Config, conn *websocket.Conn,
 			go func() {
 				defer c.endNodeUpdate()
 				c.handleNodeUpdate(ctx, cfg, updateFrame, writer)
+			}()
+
+		case nodewire.TypeNodeModelsRefresh:
+			// Model discovery runs off the read loop so heartbeats/agent frames
+			// keep flowing while the 10s-bounded probe runs. The ack carries the
+			// refreshed capabilities snapshot for the Hub to persist.
+			refreshFrame := frame
+			go func() {
+				ack := nodewire.Ack{CommandID: refreshFrame.ID}
+				var req nodewire.ModelsRefresh
+				if err := json.Unmarshal(refreshFrame.Payload, &req); err != nil {
+					ack.ErrorCode = shared.CodeBadArg
+					ack.Error = "invalid models refresh payload"
+				} else {
+					if strings.TrimSpace(req.CommandID) != "" {
+						ack.CommandID = req.CommandID
+					}
+					if err := handleModelsRefresh(ctx, req.Runtime); err != nil {
+						if se, ok := shared.AsError(err); ok {
+							ack.ErrorCode = se.Code
+							ack.Error = se.Message
+						} else {
+							ack.ErrorCode = shared.CodeInternal
+							ack.Error = "models refresh failed"
+						}
+					} else {
+						ack.Capabilities = Capabilities(ctx)
+					}
+				}
+				payload, _ := json.Marshal(ack)
+				_ = writer.write(ctx, nodewire.Frame{ID: refreshFrame.ID, Type: nodewire.TypeNodeAck, Payload: payload})
 			}()
 
 		case nodewire.TypeNodePing:

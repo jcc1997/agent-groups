@@ -144,36 +144,80 @@ func (c *Client) do(ctx context.Context, method, path, bearer string, body any, 
 	return nil
 }
 
+// runtimeCapability is one runtime entry in the capabilities JSON. Model
+// discovery fields are additive/omitempty so old Hub builds keep working.
+type runtimeCapability struct {
+	ID              string   `json:"id"`
+	Version         string   `json:"version,omitempty"`
+	Models          []string `json:"models,omitempty"`
+	ModelsSource    string   `json:"modelsSource,omitempty"`
+	ModelsStatus    string   `json:"modelsStatus,omitempty"`
+	ModelsError     string   `json:"modelsError,omitempty"`
+	ModelsFetchedAt string   `json:"modelsFetchedAt,omitempty"`
+}
+
 // Capabilities detects local runtime CLIs and packages them for node.hello and
 // HTTP heartbeat. The in-process fake runtime is advertised only when
 // AG_E2E_FAKE_RUNTIME=1 (local E2E / dev); real runtimes are always detected.
 func Capabilities(ctx context.Context) json.RawMessage {
 	detection := detect.New().Detect(ctx)
-	type rtCap struct {
-		ID      string   `json:"id"`
-		Version string   `json:"version,omitempty"`
-		Models  []string `json:"models,omitempty"`
-	}
 	out := struct {
-		Runtimes []rtCap `json:"runtimes"`
+		Runtimes []runtimeCapability `json:"runtimes"`
 		// ToolOutput advertises support for hub.tool.output.write: the node
 		// can persist oversized tool/knowledge results under the owning
 		// agent's node-local tmp directory. Additive capability: old nodes
 		// omit it and the Hub fails those relays cleanly.
 		ToolOutput bool `json:"toolOutput,omitempty"`
-	}{ToolOutput: true}
+		// ModelsRefresh advertises hub.node.models.refresh support. Additive:
+		// old nodes omit it and the Hub refuses refresh cleanly.
+		ModelsRefresh bool `json:"modelsRefresh,omitempty"`
+	}{ToolOutput: true, ModelsRefresh: true}
 	for _, name := range shared.Runtimes() {
 		info := detection[name]
 		if !info.Available {
 			continue
 		}
-		out.Runtimes = append(out.Runtimes, rtCap{ID: name, Version: info.Version})
+		rt := runtimeCapability{ID: name, Version: info.Version}
+		applyRuntimeModels(&rt, name)
+		out.Runtimes = append(out.Runtimes, rt)
 	}
 	if os.Getenv("AG_E2E_FAKE_RUNTIME") == "1" {
-		out.Runtimes = append(out.Runtimes, rtCap{ID: shared.RuntimeFake, Version: "in-process"})
+		out.Runtimes = append(out.Runtimes, runtimeCapability{
+			ID: shared.RuntimeFake, Version: "in-process",
+			ModelsSource: modelsSourceNone, ModelsStatus: modelsStatusUnsupported,
+		})
 	}
 	raw, _ := json.Marshal(out)
 	return raw
+}
+
+// applyRuntimeModels fills the additive model-discovery fields on one runtime
+// capability. OpenCode reports the cached probe snapshot (absent until the
+// first probe finishes); Claude reports its static alias catalog; all other
+// runtimes report unsupported/none.
+func applyRuntimeModels(rt *runtimeCapability, name string) {
+	switch name {
+	case shared.RuntimeOpencode:
+		res, ok := defaultModelCache.snapshot(shared.RuntimeOpencode)
+		if !ok {
+			return
+		}
+		rt.Models = res.Models
+		rt.ModelsSource = res.Source
+		rt.ModelsStatus = res.Status
+		rt.ModelsError = res.Error
+		if !res.FetchedAt.IsZero() {
+			rt.ModelsFetchedAt = res.FetchedAt.UTC().Format(time.RFC3339)
+		}
+	case shared.RuntimeClaude:
+		rt.Models = append([]string(nil), claudeModelCatalog...)
+		rt.ModelsSource = modelsSourceCatalog
+		rt.ModelsStatus = modelsStatusOK
+		rt.ModelsFetchedAt = modelsNow().UTC().Format(time.RFC3339)
+	default:
+		rt.ModelsSource = modelsSourceNone
+		rt.ModelsStatus = modelsStatusUnsupported
+	}
 }
 
 // Join requests a node token using a one-time join token.
@@ -189,6 +233,7 @@ func (c *Client) Join(ctx context.Context, joinToken, name string) (shared.NodeJ
 
 // Heartbeat refreshes node liveness/capabilities.
 func (c *Client) Heartbeat(ctx context.Context, cfg Config) (shared.Node, error) {
+	ensureOpenCodeModelsAsync()
 	var out struct {
 		Node shared.Node `json:"node"`
 	}
