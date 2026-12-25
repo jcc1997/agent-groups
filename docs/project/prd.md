@@ -1,8 +1,8 @@
-# Agent Groups restart PRD
+# Agent Groups restart 设计
 
-2026-12-25 · **第一轮评审：第一到第四部分** · 确认后再写后五部分
+2026-12-25 · 第一到第三部分已确认，**第四部分待评审** · 确认后再写后面的部分
 
-> 流程是 PRD → TD → 研发。PRD 讲为什么做、给谁用、怎么用、做到什么样。PRD 确认后，TD 接着写在本文后面。
+> 需求和技术设计写在同一份里：先讲为什么做、给谁用，再讲怎么搭、怎么走，最后拆成 issue。
 >
 > 图里的颜色：黄色是 Boss，蓝色是 CoS，绿色是 Leader，灰色是 Niuma。
 
@@ -228,9 +228,264 @@ flowchart LR
 
 ---
 
-# 四、核心流程
+# 四、设计
 
-## 4.1 总览
+先讲整体怎么搭，再讲有哪些 Track、模块和能力，最后把核心流程一步步落到这些模块和工具上。
+
+「现状」都查过代码（2026-12-25，`main` 的 `1bc0694`）。标记：**〔沿用〕** 不动或小改，**〔改造〕** 有底子但要改，**〔新增〕** 现在没有，**〔删除〕** 去掉。
+
+## 4.1 整体架构
+
+```mermaid
+flowchart TB
+  subgraph FE["页面"]
+    PC["PC 页面"]
+    MB["手机页面"]
+  end
+  subgraph HUB["Hub：唯一的真相"]
+    API["页面接口"]
+    MCP["Agent 工具接口"]
+    BIZ["业务模块<br/>项目、issue、task、Playbook、房间、文档"]
+    NT["通知与投递"]
+    DB[("数据库和文件")]
+  end
+  subgraph ND["Node：每台机器一个"]
+    DR["Runtime 驱动"]
+    AG["CoS、Leader、Niuma 的进程"]
+  end
+  PC --> API
+  MB --> API
+  API --> BIZ
+  MCP --> BIZ
+  BIZ --> DB
+  BIZ --> NT
+  NT -->|实时更新| PC
+  NT -->|实时更新| MB
+  NT -->|消息，叫醒 Agent| DR
+  DR --> AG
+  AG -->|调用工具| MCP
+```
+
+| 部分 | 管什么 | 不管什么 |
+|---|---|---|
+| **Hub** | 保存所有事实，执行业务规则，决定该告诉谁 | 不跑 Agent，不碰项目代码 |
+| **Node** | 在自己的机器上启动、停止、恢复 Agent，把消息交给它 | 不保存业务数据，不判断谁该干什么 |
+| **Agent** | 思考和干活 | 不直接改 Hub 的数据，只能通过工具改 |
+| **页面** | 给 Boss 看和操作 | 不自己算业务状态 |
+
+Hub、Node、Agent 三层现在就是这样分的〔沿用〕。要改的是 Hub 里面的业务模块，以及整个页面。
+
+### 四条设计原则
+
+**1. Boss 和 CoS 走同一套业务动作。** Boss 在页面点「通过」，和 CoS 调用工具「通过」，执行的是同一段代码，只是记录的操作人不同。所以 Boss 能随时插手，CoS 能随时接回去。
+
+**2. 改了数据，就一定有人知道。** 每个业务动作完成时，同时做三件事：记下谁改了什么、通知该知道的 Agent、刷新页面。
+
+```mermaid
+flowchart LR
+  A["一个业务动作<br/>例如 退回 Frame"] --> B["在一次保存里写好<br/>新状态、改动记录、待发通知"]
+  B --> C["叫醒该知道的 Agent"]
+  B --> D["刷新页面"]
+```
+
+现在是每个功能自己决定发不发，结果派了 task 对方不知道，issue 变了页面不刷新。统一之后，新功能不用再各写一遍，Hub 中途重启也不会漏发。
+
+**3. Agent 之间靠工具交接，靠说话商量。** 派活、交 Frame、Handback、验收这些会改变状态的事走工具，留下记录。解释、提问、讨论在房间里说。
+
+**4. 能力在 Hub，做法在 Playbook 和 skill。** Hub 不强制先后，比如 Frame 没通过也能派 task，但会显示出来并告诉 CoS。
+
+## 4.2 Track
+
+Agent Groups 这个项目分 7 条 Track，每条长期负责几个模块。**谁负责模块，谁就负责它的数据、工具、接口，以及 PC 和手机上的页面。**
+
+```mermaid
+flowchart TB
+  P["Agent Groups"]
+  P --> T1["CoS"] --> M1["CoS<br/>CoS Chat"]
+  P --> T2["项目管理"] --> M2["项目和 Track<br/>issue<br/>task"]
+  P --> T3["沟通"] --> M3["房间<br/>通知与投递"]
+  P --> T4["文档和知识"] --> M4["文档、知识和白板"]
+  P --> T5["Runtime"] --> M5["Agent 管理<br/>Node<br/>Runtime 驱动"]
+  P --> T6["方法论"] --> M6["Playbook<br/>skill 和提示词"]
+  P --> T7["Infra"] --> M7["页面框架<br/>平台基础"]
+```
+
+| Track | 长期负责 | 这一轮要做到 |
+|---|---|---|
+| **CoS** | CoS 能像人一样管很多条线，Boss 跟它聊得顺 | 取代 Secretary，跑通和 Boss、Leader 的来回 |
+| **项目管理** | 事情从提出到完成，每一步都清楚 | Track、issue、Frame、task、Proposal 全部可用 |
+| **沟通** | 该知道的人一定知道 | 派活必达，按轻重排队，Boss 能插话 |
+| **文档和知识** | 项目写下的东西找得到 | 接进新页面，能从 issue 引用 |
+| **Runtime** | 各种 Agent 稳定干活 | 模型可选，出错有人知道，能提交代码 |
+| **方法论** | 六个词讲得清、用得上 | Playbook 存进 Hub，重写各角色的 skill |
+| **Infra** | 大家脚下的地基 | PC 和手机两套页面框架，新的数据基线，可信的测试 |
+
+## 4.3 模块
+
+```mermaid
+flowchart TB
+  CHAT["CoS Chat"] --> ROOM["房间"]
+  COS["CoS"] --> ISSUE["issue"]
+  COS --> PROJ["项目和 Track"]
+  ISSUE --> PROJ
+  ISSUE --> PB["Playbook"]
+  TASK["task"] --> ISSUE
+  TASK --> PB
+  PB --> PROJ
+  ISSUE --> NOTI["通知与投递"]
+  TASK --> NOTI
+  ROOM --> NOTI
+  AGENT["Agent 管理"] --> NODE["Node"]
+  NOTI --> NODE
+  NODE --> RT["Runtime 驱动"]
+  SKILL["skill 和提示词"] --> AGENT
+```
+
+箭头的意思是「要用到」。文档、页面框架和平台基础大家都用，没有画。
+
+### CoS Track
+
+| 模块 | 职责 | 主要数据 | 现状和改法 |
+|---|---|---|---|
+| **CoS** | 唯一的 CoS：它是谁、手上有什么在等它、它自己的空间 | 一个 CoS 角色；一份「等我处理」清单，由 issue 和 task 的状态算出来 | 〔改造〕Secretary 的单例、管理类工具可以留。它现在只能待在 Boss 正在看的房间，收不到别处的消息，这一层去掉 |
+| **CoS Chat** | Boss 和 CoS 的一个连续对话 | 消息，和房间用同一种存法，但不算房间，没有成员 | 〔新增〕界面全新，消息的保存、图片、引用沿用 |
+
+### 项目管理 Track
+
+| 模块 | 职责 | 主要数据 | 现状和改法 |
+|---|---|---|---|
+| **项目和 Track** | 项目是什么、在哪里干活、分哪几条业务线 | 项目：名字、目标、位置（repo，或某台机器上的目录）。Track：名字、负责什么 | 项目〔改造〕，现在只是一条记录，不知道代码在哪；Track〔新增〕 |
+| **issue** | 一件事从提出到完成，包括 Frame、验收和 Proposal | issue、Frame 的每一版、验收的每一轮、Proposal | issue〔改造〕自现在的需求；其余〔新增〕。旧的验收卡、验收页〔删除〕 |
+| **task** | 一份活从派出到接受，包括 Brief 和 Handback | task、Brief、Handback 的每一轮 | task〔改造〕，现在能记录但派了不通知；Brief 和 Handback〔新增〕 |
+
+### 沟通 Track
+
+| 模块 | 职责 | 主要数据 | 现状和改法 |
+|---|---|---|---|
+| **房间** | 团队说话的地方，只有两种：**Leader 房间**（CoS 和 Leader）、**团队房间**（Leader 和它的 Niuma） | 房间、消息、是谁说的 | 〔改造〕Boss 现在看不到团队房间，要放开；会议房、验收房〔删除〕 |
+| **通知与投递** | 决定告诉谁、先告诉哪件、保证送到 | 待发通知、投递记录 | 〔改造〕断线重发、去重现在就可靠，保留；加上轻重排序、Boss 插话、没动静时提醒 |
+
+### 文档和知识 Track
+
+| 模块 | 职责 | 主要数据 | 现状和改法 |
+|---|---|---|---|
+| **文档、知识和白板** | 项目文档、每个 Agent 自己的空间、白板、搜索 | 文件，改动自动留版本 | 〔沿用〕每个 Agent 已经有自己的空间，CoS 直接用；白板从会议里拆出来，挂到 issue 上 |
+
+### Runtime Track
+
+| 模块 | 职责 | 主要数据 | 现状和改法 |
+|---|---|---|---|
+| **Agent 管理** | 创建、启动、停止、换模型 | Agent 和它的配置 | 〔沿用〕Secretary 现在就能创建 Leader，CoS 接过来用 |
+| **Node** | 接入机器，报告有哪些 Runtime 和模型 | 机器、连接状态、能力 | 〔改造〕接入和重连沿用；模型列表用已经写好的 PR #77 |
+| **Runtime 驱动** | Claude、Codex、Pi、DSH、OpenCode 各一个，常驻运行 | 会话 | 〔改造〕常驻、续聊沿用；要补上：中途插话、git 身份、记录 CoS 跑过的命令、模型不可用时通知 |
+
+### 方法论 Track
+
+| 模块 | 职责 | 主要数据 | 现状和改法 |
+|---|---|---|---|
+| **Playbook** | 每个项目六个词的具体写法 | 每个项目一份，分六段，每次改动存一版。Track 那一段直接用项目的 Track 列表，不写两遍 | 〔新增〕现在只有教人写的 skill，没有地方存 |
+| **skill 和提示词** | 教每个角色怎么做事 | skill、角色提示词 | 〔改造〕机制沿用，内容重写；现在大部分 skill 改了之后，正在运行的 Agent 收不到，要补上 |
+
+### Infra Track
+
+| 模块 | 职责 | 主要数据 | 现状和改法 |
+|---|---|---|---|
+| **页面框架** | PC 和手机两套页面的骨架、导航、浮动聊天的外壳、实时更新 | — | 〔改造〕接口、实时连接、消息排版这些不含界面的代码两边共用；界面重写成两套。现在是一套代码按屏幕宽度切换 |
+| **平台基础** | 登录、设置、首次设置、数据库、备份、发布、测试 | 设置、改动记录 | 〔改造〕旧数据不要了，用一份新的数据结构从头开始；碰到旧数据库就停下来提示，绝不自动删 |
+
+### 去掉的
+
+| | 现在有多大 | 去掉后谁接替 |
+|---|---|---|
+| **Secretary** | 后端约 50 个文件提到它 | CoS |
+| **会议** | 后端约 900 行，加 3 套页面 | 在房间里直接说 |
+| **验收卡和验收页** | 后端约 2000 行，加 1 个页面 | issue 上的验收 |
+| **「当前在哪个房间」** | 决定现在谁能收到消息 | 按「这件事该谁知道」来通知 |
+| **审批卡** | 只有 Leader 能发 | 直接在房间里问 |
+
+这些和现有代码缠得比较紧，不能一删了之，所以**先让新的跑起来，再拆旧的**。
+
+## 4.4 能力
+
+能力就是每个角色手里能用的东西。Agent 用工具，Boss 用页面，背后是同一套动作。
+
+现在所有 Agent 看到的是同一张 70 多个工具的清单，调了才知道没权限。改成**每个角色只看到自己能用的**。
+
+### CoS 的工具
+
+| 做什么 | 工具 | 模块 | |
+|---|---|---|---|
+| 看全局：哪些在等我、每个项目走到哪 | `work_overview` | CoS | 新增 |
+| 在 CoS Chat 里回 Boss | `boss_say` | CoS Chat | 新增 |
+| 请 Boss 看某个页面 | `page_show` | CoS Chat | 新增 |
+| 建项目、改项目 | `project_create` `project_update` | 项目和 Track | 改造，加上位置 |
+| 建 Track、改 Track | `track_save` | 项目和 Track | 新增 |
+| 写 Playbook | `playbook_update` | Playbook | 新增 |
+| 建 issue、改 issue、取消 | `issue_create` `issue_update` `issue_cancel` | issue | 改造自 `requirement_*` |
+| 把 issue 派给 Leader | `issue_dispatch` | issue | 新增 |
+| 通过或退回 Frame | `frame_review` | issue | 新增 |
+| 验收，通过或退回 | `issue_review` | issue | 新增 |
+| 决定 Proposal | `proposal_decide` | issue | 新增 |
+| 创建、启停 Agent，换模型 | `agent_create` 等 | Agent 管理 | 沿用 |
+| 看有哪些机器和模型 | `node_list` | Node | 新增 |
+| 在任何房间看和说 | `room_read` `room_say` | 房间 | 改造 |
+| 改 skill，包括自己的 | `skill_update` 等 | skill 和提示词 | 沿用 |
+| 看代码、跑检查 | 自己的 shell | Runtime 驱动 | 改造，现在默认权限较低 |
+
+### Leader 的工具
+
+| 做什么 | 工具 | 模块 | |
+|---|---|---|---|
+| 交 Frame | `frame_submit` | issue | 新增 |
+| 创建、停止 Niuma | `worker_spawn` `worker_stop` | Agent 管理 | 沿用 |
+| 加 task、改 task | `task_create` `task_update` | task | 沿用 |
+| 带着 Brief 派 task | `task_dispatch` | task | 新增，取代 `task_assign` |
+| 接受或退回 Handback | `handback_review` | task | 新增 |
+| 请 CoS 验收，可以几个 issue 一起 | `issue_submit` | issue | 新增，取代 `acceptance_submit` |
+| 提 Proposal | `proposal_submit` | issue | 新增 |
+| 汇报、提问 | `room_say` | 房间 | 沿用 |
+
+### Niuma 的工具
+
+| 做什么 | 工具 | 模块 | |
+|---|---|---|---|
+| 交回成果 | `handback_submit` | task | 新增 |
+| 说明卡住了 | `task_block` | task | 新增，从 `task_status` 拆出来 |
+| 记进展 | `task_note` | task | 沿用 |
+| 提问 | `room_say` | 房间 | 沿用 |
+
+### 大家都有的
+
+读项目、issue、task、Playbook、文档，搜索，写自己的空间。需要新增的只有 `playbook_read`，其余现在就有。
+
+### Boss 在页面上
+
+| 做什么 | 现在 |
+|---|---|
+| 和 CoS 聊 | 新增 |
+| 看所有项目、issue、task、房间，按条件筛选 | 改造，团队房间现在看不到 |
+| 新建和修改项目、Track、issue、Playbook | 新增，现在只能取消和重新打开 |
+| 通过或退回 Frame 和验收 | 新增，平时由 CoS 做 |
+| 在任何房间说话 | 改造 |
+| 管理机器、Agent、skill、设置 | 沿用，界面重做 |
+
+### 谁会被叫醒
+
+这张表就是「通知与投递」的核心规则。
+
+| 发生了什么 | 叫醒谁 | 轻重 |
+|---|---|---|
+| Boss 在 CoS Chat 说话 | CoS | **最高，能插话** |
+| Boss 在房间里说话 | 房间里被点名的人；没点名就是 Leader。同时告诉 CoS | 高 |
+| Boss 在页面上改了东西 | CoS，以及正在做这件事的 Leader | 高 |
+| Leader 交 Frame、请验收、说卡住了 | CoS | 高，有人在等 |
+| Leader 提 Proposal、平常汇报 | CoS | 普通 |
+| CoS 派 issue、通过、退回 | 那位 Leader | 高 |
+| Leader 派 task、接受、退回 | 那位 Niuma | 高 |
+| Niuma 交 Handback、卡住、在房间说话 | 它的 Leader | 高 |
+| Agent 出错，自己恢复不了 | 上一级；CoS 出错就在页面顶部告诉 Boss | 高 |
+
+## 4.5 核心流程总览
 
 ```mermaid
 flowchart TB
@@ -260,7 +515,7 @@ flowchart TB
   classDef niuma fill:#e5e7eb,stroke:#4b5563,color:#1f2937
 ```
 
-⑭ Boss 插手可以发生在任何一步，见 4.4。
+⑭ Boss 插手可以发生在任何一步，见 4.8。
 
 **issue 的状态跟着流程走**：
 
@@ -295,11 +550,9 @@ stateDiagram-v2
 
 被退回就回到上一步，并标出「被退回」和原因。也可以取消。完成和取消的可以归档，归档后默认不显示。
 
-**流程靠消息转**：每一步的结果都直接送到下一个人手上，并叫醒对方。没有人需要定时去看。
+**流程靠消息转**：每一步的结果都由「通知与投递」直接送到下一个人手上，并叫醒对方。没有人需要定时去看。
 
-> 下面每一步都写明用到 Hub 的什么能力：**〔沿用〕** 现在就有，**〔改造〕** 有但不合用，**〔新增〕** 现在没有。
-
-## 4.2 开始
+## 4.6 开始：从打开 Hub 到开工
 
 ```mermaid
 sequenceDiagram
@@ -323,214 +576,266 @@ sequenceDiagram
 
 ### ① 首次设置
 
-Boss 打开全新的 Hub，跟着两步走：
+**做成什么**：两步就能开始聊。现在的首次设置有 8 步。
 
-1. **接入 Node**：Hub 所在的机器自动接入；想用别的机器，复制一条命令到那台机器上运行。
-2. **创建 CoS**：选 Node、Runtime 和模型。
+| 谁 | 做什么 | 模块 | 结果 |
+|---|---|---|---|
+| Hub | 自动接入自己所在的机器，查出有哪些 Runtime 和模型 | Node | 页面显示「这台 Mac：Claude Code 可用，3 个模型」 |
+| Boss | 想用别的机器：复制一条命令过去运行 | Node | 新机器出现在列表里 |
+| Boss | 选机器、Runtime 和模型，创建 CoS | CoS、Agent 管理 | CoS 启动，聊天展开 |
+| CoS | 先开口，问想做什么 | CoS Chat | Boss 收到第一句话 |
 
-完成后聊天直接展开，CoS 先开口，问 Boss 想做什么。
-
-- **没有可用的 Runtime**：说明缺什么、怎么装，装好后点一下重新检测，不用重来。
+- **没有可用的 Runtime**：说明缺什么、怎么装，装好点「重新检测」，不用重来。
+- **CoS 起不来**：留在这一步，写明原因，可以换模型或机器再试。
 - **中途关掉**：下次从没做完的那一步继续。
 
-**用到的能力**：接入 Node〔沿用〕· 检测 Runtime〔沿用〕· 选择模型〔改造，现在要手输名字〕· 创建 CoS〔新增，取代 Secretary〕
-
 ### ② 聊需求
+
+**做成什么**：Boss 和 CoS 对要做的事理解一致。
 
 > Boss：我想让记账本断网也能用。
 > CoS：断网时是只能看，还是也要能记？我建议也要能记，因为记账多半发生在外面。
 
-- CoS **一轮问几个当下能答的问题**，每个都带建议。同意就回「可以」，只说不同意的。
-- 能自己查到的不问，比如现有代码是什么样。
-- 问到没有含糊的地方为止。**Boss 说「开工」之前，CoS 不派任何活。**
-- 不限于第一次。以后 Boss 有新目标，也从这一步开始，不影响正在做的事。
+| 谁 | 用什么 | 模块 | 结果 |
+|---|---|---|---|
+| Boss | 在 CoS Chat 说话 | CoS Chat → 通知与投递 | CoS 立刻被叫醒，正在忙也会先看到 |
+| CoS | shell、`kb_search` 查现有代码和资料 | Runtime 驱动、文档 | 能查到的不问 Boss |
+| CoS | `boss_say` 一轮问几个当下能答的问题，每个带建议 | CoS Chat | Boss 回「可以」，或只说不同意的 |
+| CoS | `knowledge_write` 记下聊定的事 | 文档 | 存在 CoS 自己的空间，重启、换模型都不丢 |
 
-聊天只有一个，浮在每个页面上，关掉再打开还在。它是 Boss 和 CoS 之间的，团队看不到。
-
-**用到的能力**：CoS Chat〔新增〕· CoS 用 shell 查资料〔改造，Secretary 没有 shell〕· CoS 自己的空间，记下聊定的事〔新增〕· CoS 的 skill，随时能改〔改造〕
+- **怎么问**由 CoS 的「聊需求」skill 教。问到没有含糊的地方为止。
+- **以后有新目标**也从这里开始，不影响正在做的事。
+- **CoS 在忙时**，聊天里显示它在做什么，比如「在看记账本的 Frame」，不让 Boss 干等。
 
 ### ③ 建项目、写 Playbook
 
-聊的同时，CoS 把聊定的内容建出来，页面上随之出现：
+**做成什么**：聊定的东西变成看得见、改得了的内容。
 
-- **项目**：名字、目标，用已有目录、新建目录还是 repo
-- **Playbook**：六个词在这个项目里是什么。Track 和 Frame 必须聊清，其余由 CoS 拟好给 Boss 看
-- **首批 issue**：每个写明背景、想要的结果、属于哪条 Track、优先级。不写怎么做，那是 Leader 的事
+| 谁 | 用什么 | 模块 | 结果 |
+|---|---|---|---|
+| CoS | `project_create` | 项目和 Track | 有了名字、目标和位置（repo 或某台机器的目录） |
+| CoS | `track_save` | 项目和 Track | 每条 Track 写明负责什么 |
+| CoS | `playbook_update` | Playbook | 六段写好，存成第 1 版 |
+| CoS | `issue_create` | issue | 首批 issue，状态**待开始** |
+| CoS | `page_show` | CoS Chat | Boss 正在聊这件事就直接打开；在看别的，只出现「去看看」 |
+| Boss | 直接在页面上改 | 同上各模块 | 马上生效，CoS 收到「Boss 改了什么」 |
 
-Boss 可以直接在页面上改，改了 CoS 马上知道。
-
-- **已有的项目**：CoS 先读现有内容，提出 Track 分法，不让 Boss 从头说。
-- **Boss 不想聊 Playbook**：可以跳过，CoS 先按通用意思拟一份，以后再改。
-
-**用到的能力**：项目〔沿用〕· Track〔新增〕· Playbook，改动留版本〔新增〕· issue，Boss 和 CoS 都能新增和修改〔改造，现在 Boss 只能看〕· 页面自动更新〔改造〕
+- **issue 写什么**：背景、想要的结果、属于哪条 Track、优先级。不写怎么做，那是 Leader 的事。
+- **Track 和 Frame 两段必须和 Boss 聊清**，其余由 CoS 拟好给 Boss 看。Boss 不想聊就先用通用写法，以后再改。
+- **已有的项目**：CoS 先读现有内容，提出 Track 分法。
+- **两个人同时改一处**：后保存的人会看到「已经被改过」和新内容，不会悄悄盖掉。
 
 ### ④ 开工
 
-CoS 用自己的话说一遍：
+**做成什么**：Boss 点头，之后不用再盯。
 
 > 我理解你要的是：记账本断网也能记，联网后自动同步，不重复。先做断网记账，再做同步。报表这次不动。我会请一位 Leader，放在你的 Mac 上，用 Opus。可以开工吗？
 
-Boss 说「开工」，CoS 创建 Leader，派出第一件活。目录或 repo 还没准备好，**第一个 issue 就是把它准备好**，也由 Leader 去做。
+| 谁 | 用什么 | 模块 | 结果 |
+|---|---|---|---|
+| CoS | `boss_say` 复述一遍 | CoS Chat | Boss 说「开工」 |
+| CoS | `node_list` 看哪台机器、哪个模型能用 | Node | 不靠猜 |
+| CoS | `agent_create` | Agent 管理 → Node → Runtime 驱动 | Leader 启动，Leader 房间和团队房间一起建好 |
 
-这是流程里唯一需要 Boss 点头的地方。之后在聊定的目标里，CoS 自己往下推。
+这是流程里唯一要 Boss 点头的地方。「开工前不派活」由 CoS 的 skill 保证，Hub 不拦。
 
-- **Leader 不够用**：CoS 自己加人，事后告诉 Boss。
-- **选的机器离线或模型不能用**：CoS 说明原因并换一个，不会卡在那里。
+- **目录或 repo 还没有**：第一个 issue 就是把它准备好，由 Leader 去做。
+- **机器离线、模型不能用**：创建时就报出原因，CoS 换一个。
+- **Leader 不够用**：CoS 自己加，事后告诉 Boss。
 
-**用到的能力**：创建 Leader〔改造，要能由 CoS 来做〕· 按机器列出可用模型〔新增〕
-
-## 4.3 一圈
-
-一个 issue 顺利走完时，谁跟谁说了什么：
+## 4.7 一圈：一个 issue 从派出到完成
 
 ```mermaid
 sequenceDiagram
   participant C as CoS
+  participant I as issue 模块
+  participant T as task 模块
   participant L as Leader
   participant N as Niuma
-  C->>L: ⑤ 派 issue
-  Note over C,L: 框定中
-  L->>C: ⑥ 交 Frame
-  Note over C,L: 待确认
-  C->>L: ⑦ 看清楚了，通过
-  Note over C,L: 进行中
-  loop 每个 task
-    L->>N: ⑧ Brief
-    N->>N: ⑨ working
-    N->>L: ⑩ Handback
-    L->>N: 接受，或者退回再改
-  end
-  L->>C: ⑪ Rollup，请验收
-  Note over C,L: 待验收
-  C->>C: ⑫ 照着 Frame 逐条对
-  C->>L: 通过
-  Note over C,L: 完成
-  C->>L: ⑬ 派下一个 issue
+  C->>I: ⑤ issue_dispatch
+  I-->>L: 叫醒，带上 issue 和 Playbook
+  L->>I: ⑥ frame_submit
+  I-->>C: 叫醒，请看 Frame
+  C->>I: ⑦ frame_review 通过
+  I->>T: 按 Frame 建好 task
+  I-->>L: 叫醒，可以动手
+  L->>T: ⑧ task_dispatch 带 Brief
+  T-->>N: 叫醒，带上 Brief
+  Note over N: ⑨ working
+  N->>T: ⑩ handback_submit
+  T-->>L: 叫醒，请检查
+  L->>T: handback_review 接受
+  L->>I: ⑪ issue_submit
+  I-->>C: 叫醒，请验收
+  C->>I: ⑫ issue_review 通过
+  I-->>L: 告诉结果
+  C->>I: ⑬ 派下一个
 ```
+
+实线是 Agent 调用工具，虚线是 Hub 通过「通知与投递」叫醒对方。
 
 ### ⑤ CoS 派 issue
 
-CoS 在 Leader 的房间里直接交代：做哪个 issue、为什么现在做、先 Frame 给我看。Leader 立刻收到，用自己的话复述一遍，开始 Frame。
+| 谁 | 用什么 | 模块 | 结果 |
+|---|---|---|---|
+| CoS | `issue_dispatch`：哪个 issue、给谁、为什么现在做 | issue | 状态变成**框定中**，记下 Leader |
+| Hub | 叫醒 Leader，并在 Leader 房间留一条记录 | 通知与投递、房间 | Leader 收到完整的一份 |
 
-issue：待开始 → **框定中**
+**Leader 收到的一份**，不用再到处找：
 
-- **Leader 正忙**：issue 排在后面，手上的做完自动接着做。
-- **Leader 离线**：消息留着，上线就收到。CoS 能看到它还没收到，可以改派给别人。
+- issue 的背景和想要的结果
+- 项目的目标和位置，以及这条 Track 负责什么
+- 项目的整份 Playbook
+- CoS 的交代
 
-**用到的能力**：Leader 房间〔沿用〕· 消息送达并叫醒〔沿用〕· CoS 在任何房间说话〔改造，Secretary 只能跟着 Boss 走〕· 派出 issue 就通知对方〔新增〕· 自动带上 Playbook〔新增〕
+**页面**：issue 显示「框定中 · 小周」；Leader 还没读到时显示「还没收到」。
+
+- **Leader 正忙**：排队，手上这一轮结束就收到。
+- **Leader 离线**：消息留着，上线就送。CoS 看得到还没送达，可以改派。
+- **改派**：原来的 Leader 也会收到通知，停下来。
 
 ### ⑥ Leader Frame
 
-Leader 先看真实的代码或资料，再写清：
+| 谁 | 用什么 | 模块 | 结果 |
+|---|---|---|---|
+| Leader | shell、`kb_search` 看真实的代码或资料 | Runtime 驱动、文档 | 先了解清楚再写 |
+| Leader | 不清楚就在 Leader 房间问，`room_say` | 房间 | CoS 被叫醒，能答就答，答不了问 Boss |
+| Leader | `frame_submit` | issue | 存成新的一版，状态变成**待确认**，叫醒 CoS |
 
-- **怎样算完成**：每条都能回答「是」或「否」，并说明用什么证明
-- **动哪里，不动哪里**
-- **拆成哪些 task**：各自怎样算完成，谁先谁后
+**一份 Frame 的内容**：
 
-> 断网记账 · 怎样算完成：飞行模式下记三笔，重启应用后三笔都在；联网后账本里正好多三笔，不重复。
+| 部分 | 内容 | 例子 |
+|---|---|---|
+| 怎样算完成 | 一条一条写，每条都能答「是」或「否」，并说明用什么证明 | 飞行模式下记三笔，重启后三笔都在。用录屏证明 |
+| 范围 | 动哪里，不动哪里 | 动记账页和本地存储，不动报表 |
+| 拆成哪些 task | 每个 task 怎样算完成，谁先谁后 | 先做本地存储，再做断网提示 |
+| 项目要求的其他内容 | 按 Playbook 的 Frame 那一段写 | 要跑哪些测试 |
 
-issue：框定中 → **待确认**
+前三部分每个项目都有，页面和验收会逐条用到。第四部分是自由文字，软件、研究、财务各写各的。
 
-- **issue 本身没说清**：Leader 问 CoS，CoS 能答就答，答不了再问 Boss。
-- **发现这件事比想的大**：Leader 建议拆成几个 issue，由 CoS 决定。
-
-**用到的能力**：Leader 读代码和资料〔沿用〕· issue 上有一份 Frame〔新增〕· task〔沿用〕
+- **比想的大**：Leader 在房间里建议拆成几个 issue，CoS 来建。
 
 ### ⑦ CoS 看 Frame
 
-CoS 收到后看三点：做完是不是 Boss 要的结果；怎样算完成能不能直接检查；Niuma 拿到 task 会不会要猜。
+| 谁 | 用什么 | 模块 | 结果 |
+|---|---|---|---|
+| CoS | `issue_read`，需要时用 shell 看代码 | issue、Runtime 驱动 | 判断：是不是 Boss 要的结果、能不能直接检查、Niuma 会不会要猜 |
+| CoS | `frame_review` 通过 | issue → task | 状态变成**进行中**，这一版定下来，按里面的列表自动建好 task，叫醒 Leader |
+| CoS | `frame_review` 退回，写明哪一条、为什么 | issue | 状态回到**框定中**，叫醒 Leader |
 
-- **通过**：Frame 定下来，留在 issue 上，以后验收照着它对。issue：待确认 → **进行中**
-- **退回**：写明哪一条不清楚。issue：待确认 → **框定中**
+**页面**：完成标准逐条显示，被退回的那条标出原因；每一版都能翻，能看两版差在哪。
 
-等的时候，Leader 可以先去框下一个 issue。
-
-- **做到一半发现 Frame 错了**：Leader 说明原因，改了重新给 CoS 看。旧的那份还能查到，不能悄悄放宽标准。
-- **Leader 没等通过就派活**：Hub 不硬拦，但页面上看得出来，CoS 会知道。
-
-**用到的能力**：Leader 的消息送到 CoS，不管 Boss 在不在〔新增〕· 通过和退回 Frame，保留历史〔新增〕· CoS 查看代码〔新增〕
+- **做到一半发现 Frame 错了**：Leader 再交一版并说明原因，状态回到待确认。旧版一直都在，不能悄悄放宽标准。已经在做的 task 不自动停，由 Leader 决定。
+- **Leader 没等通过就派 task**：不拦。issue 上显示「Frame 还没通过就开工了」，CoS 收到通知。
 
 ### ⑧ Leader Brief
 
-Leader 给每个 task 写一份 Brief，交给一位 Niuma。Brief 不靠聊天记录也能看懂：要什么结果、只改哪里、不能动什么、要通过什么检查、交回什么。
+| 谁 | 用什么 | 模块 | 结果 |
+|---|---|---|---|
+| Leader | `worker_spawn` | Agent 管理 | 有合适的 Niuma |
+| Leader | `task_dispatch`：哪个 task、给谁、Brief | task | task 变成**进行中**，Brief 存在 task 上，叫醒 Niuma |
 
-互不影响的 task 可以同时派给几位 Niuma。派出后 Niuma 立刻收到，复述一遍，开始干。
+**一份 Brief 的内容**：要什么结果、只改哪里、不能动什么、要通过什么检查、交回什么。具体按 Playbook 的 Brief 那一段写。Niuma 收到时还附上 Playbook 的 Handback 那一段，知道最后怎么交。
 
-**用到的能力**：创建 Niuma〔沿用〕· 派出 task 就通知对方〔新增，现在只改记录，对方不知道〕· Brief 留在 task 上〔新增〕
+互不影响的 task 可以同时派给几位 Niuma。**task 的状态**是：
+
+```mermaid
+stateDiagram-v2
+  state "待派" as t1
+  state "进行中" as t2
+  state "卡住" as t3
+  state "待检查" as t4
+  state "完成" as t5
+  [*] --> t1
+  t1 --> t2: Leader 派出
+  t2 --> t3: Niuma 说卡住了
+  t3 --> t2: Leader 处理好
+  t2 --> t4: Niuma 交 Handback
+  t4 --> t2: Leader 退回
+  t4 --> t5: Leader 接受
+```
 
 ### ⑨ Niuma working
 
-Niuma 在自己的工作区里干活。Boss、CoS 和 Leader 都能看到它在忙什么。干不下去时，按下面的路走，**每条路都有人接，不会停在那里等 Boss**：
+| 谁 | 用什么 | 模块 | 结果 |
+|---|---|---|---|
+| Niuma | 自己机器上的工具 | Runtime 驱动 | 干活。提交代码时带着自己的名字 |
+| Niuma | `task_note` | task | 记下重要进展 |
+| Niuma | `task_block`：卡在哪里、需要什么 | task | 变成**卡住**，叫醒 Leader |
+| Hub | 持续显示它在忙什么 | Node、页面框架 | Boss、CoS、Leader 都看得到 |
+
+**在哪里干活**：每个 Agent 有自己的工作目录〔沿用〕。项目是 repo，就各自拉一份，互不干扰；项目是某台机器上的目录，Leader 和 Niuma 就要建在那台机器上。
+
+**干不下去时，每条路都有人接，不会停在那里等 Boss**：
 
 ```mermaid
 flowchart LR
   W["Niuma 干不下去"] --> Q{"为什么"}
-  Q -->|需要权限| P["CoS 批或不批"]
-  Q -->|卡住了| L["Leader 处理"]
+  Q -->|卡住了、要拿主意| L["Leader 处理"]
   Q -->|超时、断线| R["Hub 自动恢复"]
-  Q -->|模型不能用| M["CoS 换一个模型"]
+  Q -->|模型不能用| M["Hub 通知 Leader 和 CoS"]
+  Q -->|没动静了| H["Hub 提醒它一次"]
   L -->|解决不了| C["CoS 处理"]
   R -->|恢复不了| L
-  P --> G["接着干"]
-  L --> G
-  R --> G
-  M --> G
+  M --> X["换一个模型"]
+  H -->|还是没动静| L
+  L --> G["接着干"]
   C --> G
-  class W,G niuma
-  class P,M,C cos
-  class L leader
-  classDef boss fill:#fde68a,stroke:#b45309,color:#1f2937
-  classDef cos fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
-  classDef leader fill:#bbf7d0,stroke:#15803d,color:#1f2937
-  classDef niuma fill:#e5e7eb,stroke:#4b5563,color:#1f2937
+  R --> G
+  X --> G
 ```
 
-- **需要权限**：请求送到 CoS，CoS 批或不批，Niuma 接着干。不用等 Boss。
-- **卡住了**：告诉 Leader 卡在哪里、需要什么。Leader 解决不了再找 CoS。
-- **超时、断线、重启**：恢复后接着做，不丢、不重做。实在恢复不了，Leader 马上知道。
-- **模型下线了**：CoS 马上知道，换一个继续。
-
-**用到的能力**：各种 Agent 常驻运行〔沿用〕· 显示在忙什么〔沿用〕· CoS 批权限〔改造，现在等 Boss〕· 出错后恢复〔改造〕· 模型不可用时告警〔新增〕· 用 git 提交代码〔改造，现在常常没有身份〕
+- **权限**：Leader 和 Niuma 默认可以直接干活，不会弹出来等人批〔沿用，现在就是这样〕。哪些事必须先问，比如合并、发布、花钱，写在 Playbook 里，用说话来问：Niuma 问 Leader，Leader 问 CoS。
+- **超时、断线、重启**：接着原来的会话做，消息不丢。有一种少见的情况可能会把同一条消息再处理一遍，所以派出、交回这些工具重复调用时结果不变。
+- **没动静**：一轮结束了，手上的 task 既没交回也没说卡住，Hub 提醒一次；还是没动静，就告诉上一级。Leader 和 CoS 手上有事却停了，也这样处理。**这条是「Boss 走开也不停」的关键。**
 
 ### ⑩ Handback
 
-Niuma 对照 Brief 逐条交回：做到了没有、在哪里看、哪些没验证。交的东西必须在别的机器上也能打开，比如 PR、链接、截图，不能只是自己机器上的一个文件。
+| 谁 | 用什么 | 模块 | 结果 |
+|---|---|---|---|
+| Niuma | `handback_submit`：对照 Brief 逐条写做到没有、在哪里看、哪些没验证 | task | 变成**待检查**，叫醒 Leader |
+| Leader | 亲自打开看；代码这类请另一位 Niuma 复核 | Runtime 驱动 | 做的人不能自己说通过 |
+| Leader | `handback_review` 接受 | task | 变成**完成** |
+| Leader | `handback_review` 退回，写明差在哪 | task | 回到**进行中**，叫醒 Niuma |
 
-Leader 逐条看：
+交的东西必须在别的机器上也能打开，比如 PR、链接、上传到 Hub 的截图和文档。
 
-- **接受**：这个 task 完成。
-- **退回**：写明差在哪里，Niuma 接着改。
-
-代码这类需要复核的，由另一位 Niuma 来看，做的人不能自己说通过。
-
-**用到的能力**：Niuma 的消息送到 Leader 并叫醒〔沿用〕· Handback 留在 task 上，能接受和退回〔新增〕
+**页面**：task 上能看到每一轮交了什么、为什么退回。
 
 ### ⑪ Leader Rollup
 
-CoS 需要知道的事一有更新，Leader 就告诉它，比如可以验收了、卡住了、计划变了。具体什么时候说、说什么，看项目的 Playbook。
+| 谁 | 用什么 | 模块 | 结果 |
+|---|---|---|---|
+| Leader | `room_say` 告诉 CoS 有什么更新 | 房间 → 通知与投递 | CoS 收到，不急就排在后面 |
+| Leader | `issue_submit`：哪几个 issue、每条完成标准的结果和证据 | issue | 状态变成**待验收**，叫醒 CoS |
 
 > 记账本：断网记账做完了，请验收，PR 和体验地址在这里。同步功能 Niuma 小李在做，明天能给你看。
 
-issue 的 task 都做完后请 CoS 验收：进行中 → **待验收**。几个 issue 可以攒在一起验收。
+什么时候说、说什么，看 Playbook 的 Rollup 那一段。
 
-**用到的能力**：Leader 的消息送到 CoS〔新增，同⑦〕· 引用 issue 和文档〔改造〕
+- **还有 task 没完成就请验收**：不拦，但 CoS 会看到哪几个没完成。
 
 ### ⑫ CoS 验收
 
-CoS **照着通过的那份 Frame 逐条对**，亲自打开看，不只听汇报。
+| 谁 | 用什么 | 模块 | 结果 |
+|---|---|---|---|
+| CoS | `issue_read` | issue | 看到通过的那版 Frame 和每条证据，一一对应 |
+| CoS | shell 跑检查、打开体验地址 | Runtime 驱动 | 亲自确认，不只听汇报 |
+| CoS | `issue_review` 通过 | issue | 状态变成**完成**，告诉 Leader。合并、发布按 Playbook 做 |
+| CoS | `issue_review` 退回，写明哪条没达到 | issue | 回到**进行中**，叫醒 Leader |
 
-- **通过**：issue 完成。合并、发布怎么做，看项目的 Playbook。待验收 → **完成**
-- **退回**：写明哪一条没达到。待验收 → **进行中**
+**页面**：每条完成标准旁边是证据和 CoS 的判断。Boss 不用点什么，想看就看；觉得不行，可以重新打开并写明原因。
 
-Boss 觉得不行，随时可以把完成的 issue 重新打开，写明原因。
-
-**用到的能力**：CoS 通过和退回〔改造，现在走 Boss 的验收卡〕· CoS 打开验收环境、跑检查〔新增〕
+- **CoS 自己打不开**，比如要在真手机上看：让 Leader 补录屏，或者请 Boss 看一眼，同时继续办别的。
 
 ### ⑬ 接着做下一个
 
-issue 完成后 CoS 立刻派下一个，按优先级来，不等 Boss。
-
-**Proposal 从这里接回来**：Leader 发现值得做的新东西，写明背景、几个方案和推荐，手上的活不停。CoS 看完：
+| 谁 | 用什么 | 模块 | 结果 |
+|---|---|---|---|
+| CoS | `work_overview` | CoS | 看到还有哪些 issue、谁有空、什么在等它 |
+| CoS | `issue_dispatch` | issue | 按优先级派下一个，回到 ⑤ |
+| Leader | `proposal_submit`：背景、几个方案、推荐 | issue | CoS 收到，Leader 手上的活不停 |
+| CoS | `proposal_decide` | issue | 采纳就变成 issue；不采纳写明原因，留着能查 |
 
 ```mermaid
 flowchart LR
@@ -543,113 +848,105 @@ flowchart LR
   D -->|超出聊定的目标| B["告诉 Boss，由 Boss 决定"]
   B -->|做| I
   B -->|不做| N
-  class F,K,P leader
-  class D,I,N cos
-  class B boss
-  classDef boss fill:#fde68a,stroke:#b45309,color:#1f2937
-  classDef cos fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
-  classDef leader fill:#bbf7d0,stroke:#15803d,color:#1f2937
-  classDef niuma fill:#e5e7eb,stroke:#4b5563,color:#1f2937
 ```
 
-- **采纳**：变成一个 issue，排进去
-- **不采纳**：写明原因，以后还能查到
-- **超出聊定的目标**：CoS 在聊天里告诉 Boss，其他事照常推进
+- **聊定的都做完了**：CoS 告诉 Boss 做成了什么、建议接下来做什么，然后停下。
 
-手上正在做的 issue 里发现问题，直接加一个 task 修掉，不用提 Proposal。
+## 4.8 ⑭ Boss 插手
 
-- **聊定的都做完了**：CoS 告诉 Boss 做成了什么，建议接下来做什么，然后停下。不为了忙而找活。
-
-**用到的能力**：Proposal〔新增〕· issue 按优先级排列〔新增〕
-
-## 4.4 ⑭ Boss 插手
+Boss 有三个地方可以插手，后面都由 CoS 接着办。
 
 ```mermaid
 sequenceDiagram
   actor B as Boss
+  participant H as Hub
   participant C as CoS
   participant L as Leader
-  Note over B,L: 在 CoS Chat 里说
-  B->>C: 同步先别做了
+  Note over B,L: 在 CoS Chat 说
+  B->>H: 同步先别做了
+  H-->>C: 插到最前面
   C->>L: 停下同步，先做报表
-  L->>C: 收到
-  Note over B,L: 直接在团队房间里说
-  B->>L: 按钮放底部（团队看到的是 CoS）
-  L->>C: 收到，已经加进 task
-  Note over C: 知道这句是 Boss 说的，后面由 CoS 跟
+  Note over B,L: 在团队的房间里说
+  B->>H: 按钮放底部
+  H-->>L: 看到的是 CoS 在说
+  H-->>C: 告诉 CoS，这句是 Boss 说的
+  Note over B,L: 在页面上改
+  B->>H: 把 issue 的优先级调高
+  H-->>C: Boss 改了什么
+  H-->>L: 你手上的 issue 改了
 ```
 
-| 在哪里 | 怎么插手 | 会发生什么 |
+| 在哪里 | 模块 | 怎么做到 |
 |---|---|---|
-| **CoS Chat** | 「同步先别做了」 | CoS 去安排：通知 Leader，调整 issue |
-| **团队的房间** | 直接对 Leader 或 Niuma 说 | 团队看到是 CoS 在说，照做。CoS 知道这句是 Boss 说的 |
-| **页面上** | 改 issue、Track 或 Playbook | 立刻生效，正在做它的人和 CoS 都收到通知 |
+| **CoS Chat** | CoS Chat、通知与投递 | 最高优先，CoS 干到一半也会先看到 |
+| **团队的房间** | 房间 | 消息以 CoS 的名义发出，另外记下是 Boss 说的。页面和 CoS 看得到这个标记，Leader 和 Niuma 看不到 |
+| **页面** | issue、项目和 Track、Playbook | 和 CoS 走同一套动作，操作人记成 Boss |
 
-- Boss 说完就可以走，后面的回复都由 CoS 接。
 - Boss 和 CoS 说法不一样时，以 Boss 为准，CoS 照着调整。
-- 页面上能分清哪句是 Boss 说的、哪句是 CoS 说的。
-- CoS 建好东西想让 Boss 看：Boss 正在聊这件事，就直接打开；在看别的，只给一个「去看看」。
+- Leader 回复时直接回给 CoS，Boss 不用等在那里。
 
-**用到的能力**：Boss 能看所有房间〔改造，现在看不到 Leader 和 Niuma 的房间〕· 以 CoS 的名义说话，并记下是 Boss 说的〔新增〕· 改动通知到相关的人〔新增〕
-
-## 4.5 CoS 同时管很多条线
+## 4.9 CoS 同时管很多条线
 
 CoS 只有一个，项目有很多个。它像人一样工作：**派出去就办下一件，有回音再接着办，Boss 开口先答 Boss。**
 
 ```mermaid
-sequenceDiagram
-  actor B as Boss
-  participant C as CoS
-  participant L1 as 记账本 Leader
-  participant L2 as 行业跟踪 Leader
-  C->>L1: 派 issue
-  Note over C: 不等，去办下一件
-  C->>L2: 派 issue
-  L1->>C: 交 Frame
-  C->>C: 开始看记账本的 Frame
-  L2->>C: 行业跟踪请验收
-  Note over C: 记下来，排在后面
-  B->>C: 记账本怎么样了？
-  Note over C: 先停下来答 Boss
-  C->>B: 刚交了 Frame，我在看
-  C->>L1: 接着看完，通过
-  C->>L2: 开始验收
+flowchart LR
+  M1["Boss 说话"] --> Q
+  M2["记账本：Frame 等你看"] --> Q
+  M3["行业跟踪：请验收"] --> Q
+  M4["平常汇报"] --> Q
+  Q["Hub 里的待办队列<br/>按轻重排"] -->|一次交一件| C["CoS"]
+  M1 -.->|正在忙也能插话| C
+  C -->|办完一件| Q
 ```
 
-- **先后顺序**：Boss 说的话 → 卡住别人的事（等看 Frame、等批权限、等验收）→ 其他。
-- **每条线走到哪了**，记在 CoS 自己的空间里。重启或换模型后接着办，不用 Boss 再说一遍。
-- **很长的东西**可以让帮手先读，由 CoS 自己下判断。
-- **两个项目的事不混**：每句话都带着是哪个项目、哪个 issue。
-
-**用到的能力**：Boss 开口时能打断 CoS〔改造〕· 多条消息排队，不丢〔改造〕· CoS 自己的空间〔新增〕· 临时帮手〔新增〕
-
-## 4.6 能力汇总
-
-| 能力 | 用在哪几步 | |
+| 要做到 | 怎么做 | 模块 |
 |---|---|---|
-| 各种 Agent 常驻运行、多机器接入 | ①④⑨ | 沿用 |
-| 消息可靠送达并叫醒 | ⑤⑩ | 沿用 |
-| 项目、文档、知识、白板 | ③⑥ | 沿用 |
-| 创建 Leader 和 Niuma | ④⑧ | 改造 |
-| issue 和 task | ③⑤⑥⑧ | 改造 |
-| 房间 | ⑤⑩⑭ | 改造 |
-| 权限请求 | ⑨ | 改造 |
-| 出错恢复、git 身份 | ⑨ | 改造 |
-| skill | ②⑤⑥⑧⑩⑫ | 改造 |
-| **CoS**：自己的位置、空间、shell、帮手，收到所有 Leader 的话，能被 Boss 打断 | 几乎每一步 | 新增 |
-| **CoS Chat** | ②③④⑬⑭ | 新增 |
-| **Track、Playbook** | ③⑤⑥⑪⑫ | 新增 |
-| **Frame、Brief、Handback 留在 issue 和 task 上** | ⑥⑦⑧⑩⑫ | 新增 |
-| **派活就通知** | ⑤⑧ | 新增 |
-| **Proposal** | ⑬ | 新增 |
-| 选择模型、模型不可用告警 | ①④⑨ | 新增 |
+| **不等** | 派出去这一轮就结束，对方有结果再叫醒 | 通知与投递 |
+| **先急后缓** | 消息先在 Hub 排队，CoS 空了再交下一件。现在是按到达顺序全塞给它 | 通知与投递 |
+| **能打断** | Boss 的话直接插进正在进行的这一轮，看完再接着干。Claude、Codex、Pi、OpenCode 本身支持，Hub 现在没用上；DSH 要再确认 | Runtime 驱动 |
+| **不混** | 每条消息都写明是哪个项目、哪个 issue | 通知与投递 |
+| **不忘** | 走到哪一步由 Hub 按 issue 状态算出来，用 `work_overview` 随时能看，不靠 CoS 自己记。它的空间只记 Hub 里没有的，比如 Boss 的偏好 | CoS、文档 |
+| **不漏** | 每次叫醒时附一句「还有 2 件在等你」；停下时还有事没办，提醒一次 | 通知与投递 |
+| **读长东西** | 用 Runtime 自带的帮手先读，由 CoS 自己下判断。Hub 不另做一套 | skill 和提示词 |
+
+## 4.10 每一步用到哪些模块
+
+| 步骤 | 主要模块 | 必须先做好的新东西 |
+|---|---|---|
+| ① 首次设置 | Node、Agent 管理、CoS | CoS 角色、两步设置、模型列表 |
+| ② 聊需求 | CoS Chat、通知与投递 | CoS Chat、Boss 插话 |
+| ③ 建项目 | 项目和 Track、Playbook、issue | Track、Playbook、Boss 能改 |
+| ④ 开工 | Agent 管理、Node | 模型列表 |
+| ⑤ 派 issue | issue、通知与投递 | 改了数据就通知 |
+| ⑥⑦ Frame | issue | Frame 的每一版、通过和退回 |
+| ⑧ Brief | task | Brief、派出就叫醒 |
+| ⑨ working | Runtime 驱动、Node | 没动静提醒、模型告警、git 身份 |
+| ⑩ Handback | task | Handback 的每一轮、接受和退回 |
+| ⑪⑫ 验收 | issue | 按 Frame 逐条验收 |
+| ⑬ 下一个 | CoS、issue | `work_overview`、Proposal |
+| ⑭ 插手 | 房间、issue、CoS Chat | 以 CoS 名义说话、放开团队房间 |
+
+**最底下的是「改了数据就通知」**，⑤ 到 ⑭ 都靠它，要最先做。
+
+## 4.11 几个关键选择
+
+| 选择 | 选了什么 | 没选什么，为什么 |
+|---|---|---|
+| **CoS 怎么回 Boss** | 用 `boss_say` 一条一条发，同时显示它在做什么 | 没选逐字显示 CoS 的全部输出。它同时管很多条线，输出里混着别的项目的事 |
+| **CoS Chat 存在哪** | 和房间用同一种消息存法，界面上不是房间 | 没选另做一套存储，图片、引用、搜索都要重写 |
+| **权限** | 默认放行，必须先问的写在 Playbook | 没选做一套弹窗审批。现在五种 Runtime 都没有接，做了反而多一个卡住的地方 |
+| **Frame 的格式** | 完成标准、范围、task 固定，其余自由写 | 没选全部自由写，那样不能逐条验收；也没选每个项目自定义字段，太重 |
+| **代码目录** | Hub 只记项目在哪，Agent 自己去拉 | 没选由 Hub 管理每个分支和目录，这属于项目自己的做法 |
+| **旧数据** | 新的数据结构从头开始 | 没选一步步升级旧数据，你已经确认不要旧数据 |
+| **旧代码** | 新的跑通后再拆 | 没选先拆，拆的过程中 Hub 会一直不能用 |
 
 ---
 
-# 后五部分（第一轮确认后写）
+# 后面的部分（第四部分确认后写）
 
-5. 东西的定义：项目、Track、issue、task、Frame、Playbook 各有什么内容
-6. 页面：PC 和手机
-7. 能力要做到什么程度
-8. 任务拆解：Track 和 issue
-9. 不做什么，有哪些风险
+5. **数据**：每种东西有哪些字段，谁能改，改动怎么记录
+6. **页面**：PC 和手机，每一页有什么、怎么操作
+7. **skill 和 Playbook**：每个角色的 skill 写什么，新项目的 Playbook 从什么样子开始
+8. **issue 拆解**：按 Track 拆，写好 Frame、先后顺序和并行方式
+9. **怎么验证、怎么切换、有哪些风险、这次不做什么**

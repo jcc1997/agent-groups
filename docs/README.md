@@ -21,7 +21,7 @@
 | 文档 | 看什么 |
 |---|---|
 | [当前目标](project/strategy.md) | 这个阶段要交出什么，先做什么 |
-| [PRD](project/prd.md) | 产品 restart 的需求文档，正在分段评审 |
+| [restart 设计](project/prd.md) | 产品 restart 的需求和设计，正在分段评审 |
 | [Playbook](project/playbook.md) | 我们的六个词具体是什么 |
 | [验证入口](engineering/ci.md) | 各项检查覆盖什么、不同改动要加跑什么 |
 | [发布、回退和事故](engineering/release.md) | 合并之后怎么上线，出问题怎么办 |
