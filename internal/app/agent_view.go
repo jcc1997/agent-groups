@@ -382,7 +382,12 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 	skillsJSON, _ := json.Marshal(skillIDs)
 	skillMode := effectiveSkillMode(eff, agent)
 	finalPrompt := agents.FinalInstructionsFor(eff, skillMode)
+	gitName, gitEmail := agentGitIdentity(agent)
 	env := map[string]string{
+		"GIT_AUTHOR_NAME":        gitName,
+		"GIT_AUTHOR_EMAIL":       gitEmail,
+		"GIT_COMMITTER_NAME":     gitName,
+		"GIT_COMMITTER_EMAIL":    gitEmail,
 		"AG_AGENT_TOKEN":         rawToken,
 		"AG_AGENT_ID":            agent.ID,
 		"AG_AGENT_PROVIDER":      effectiveProvider,
@@ -431,6 +436,18 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 		Guidance:     agents.CollaborationWorkflow(),
 	}
 	return spec, nil
+}
+
+// agentGitIdentity returns the per-agent git commit identity: display name
+// (falling back to agent ID when empty) and a stable unique ASCII email. It is
+// passed only through the child process environment, never written to gitconfig.
+func agentGitIdentity(agent shared.Agent) (name, email string) {
+	name = strings.TrimSpace(agent.Name)
+	if name == "" {
+		name = strings.TrimSpace(agent.ID)
+	}
+	id := strings.TrimSpace(agent.ID)
+	return name, id + "@agents.local"
 }
 
 // maxNiumaOrZero exposes the leader team limit to the runtime; niuma get 0.

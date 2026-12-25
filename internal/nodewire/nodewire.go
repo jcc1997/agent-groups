@@ -255,33 +255,38 @@ type Skill struct {
 }
 
 // AgentSpec is the complete, Hub-composed input a Node needs to materialize and
-// start one agent. It deliberately has no Cwd, WorktreePath or Env map:
+// start one agent. It deliberately has no Cwd, WorktreePath or generic Env map:
 //   - the Node chooses its local workspace directory (<workspaceRoot>/<agentId>)
 //     and its node-local DSH_HOME/prompt/skills/log directories;
-//   - only the agent's own MCP token (Token/TokenEnv) crosses the wire;
+//   - only the agent's own MCP token (Token/TokenEnv) and its git identity
+//     (gitAuthor*/gitCommitter*, additive fields) cross the wire;
 //   - Hub worktree paths and Hub DSH config never reach the Node.
 type AgentSpec struct {
-	AgentID          string  `json:"agentId"`
-	Runtime          string  `json:"runtime"`
-	Model            string  `json:"model,omitempty"`
-	Provider         string  `json:"provider,omitempty"`
-	SessionID        string  `json:"sessionId,omitempty"`
-	PermissionMode   string  `json:"permissionMode,omitempty"`
-	MCPURL           string  `json:"mcpUrl,omitempty"`
-	TokenEnv         string  `json:"tokenEnv,omitempty"`
-	Token            string  `json:"token"`
-	Role             string  `json:"role,omitempty"`
-	LeaderID         string  `json:"leaderId,omitempty"`
-	RoleTemplate     string  `json:"roleTemplate,omitempty"`
-	ProjectID        string  `json:"projectId,omitempty"`
-	MaxNiuma         int     `json:"maxNiuma,omitempty"`
-	Branch           string  `json:"branch,omitempty"`
-	SystemPrompt     string  `json:"systemPrompt,omitempty"`
-	Skills           []Skill `json:"skills,omitempty"`
-	SkillMode        string  `json:"skillMode,omitempty"`
-	Guidance         string  `json:"guidance,omitempty"`
-	TurnTimeoutMs    int     `json:"turnTimeoutMs,omitempty"`
-	FollowupQueueMax int     `json:"followupQueueMax,omitempty"`
+	AgentID           string  `json:"agentId"`
+	Runtime           string  `json:"runtime"`
+	Model             string  `json:"model,omitempty"`
+	Provider          string  `json:"provider,omitempty"`
+	SessionID         string  `json:"sessionId,omitempty"`
+	PermissionMode    string  `json:"permissionMode,omitempty"`
+	MCPURL            string  `json:"mcpUrl,omitempty"`
+	TokenEnv          string  `json:"tokenEnv,omitempty"`
+	Token             string  `json:"token"`
+	GitAuthorName     string  `json:"gitAuthorName,omitempty"`
+	GitAuthorEmail    string  `json:"gitAuthorEmail,omitempty"`
+	GitCommitterName  string  `json:"gitCommitterName,omitempty"`
+	GitCommitterEmail string  `json:"gitCommitterEmail,omitempty"`
+	Role              string  `json:"role,omitempty"`
+	LeaderID          string  `json:"leaderId,omitempty"`
+	RoleTemplate      string  `json:"roleTemplate,omitempty"`
+	ProjectID         string  `json:"projectId,omitempty"`
+	MaxNiuma          int     `json:"maxNiuma,omitempty"`
+	Branch            string  `json:"branch,omitempty"`
+	SystemPrompt      string  `json:"systemPrompt,omitempty"`
+	Skills            []Skill `json:"skills,omitempty"`
+	SkillMode         string  `json:"skillMode,omitempty"`
+	Guidance          string  `json:"guidance,omitempty"`
+	TurnTimeoutMs     int     `json:"turnTimeoutMs,omitempty"`
+	FollowupQueueMax  int     `json:"followupQueueMax,omitempty"`
 }
 
 // AgentStart is the Hub → Node command to start/resume an agent process.
