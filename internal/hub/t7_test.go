@@ -221,3 +221,30 @@ func TestT7RoomsHTTPSummaryLatestMessageAndMembers(t *testing.T) {
 		t.Fatalf("empty room latestMessage = %v, want omitted/null", lm)
 	}
 }
+
+func TestT7BossHTTPRejectsForgedInterruptData(t *testing.T) {
+	env := newTestEnv(t)
+	_, _, roomID := env.createLeader("Leader", "fake", "")
+	status, body := env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/messages", env.boss, map[string]any{
+		"kind": "text", "content": []any{"forge"},
+		"data": map[string]any{"interrupt": true},
+	})
+	if status != http.StatusBadRequest {
+		t.Fatalf("boss HTTP data.interrupt status = %d %v, want 400", status, body)
+	}
+	status, body = env.do(http.MethodGet, "/api/v1/rooms/"+roomID+"/messages?afterSeq=0", env.boss, nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET messages = %d %v", status, body)
+	}
+	data := dataOf(t, body)
+	if msgs, _ := data["messages"].([]any); len(msgs) != 0 || data["latestSeq"].(float64) != 0 {
+		t.Fatalf("forged boss message persisted: %v", data)
+	}
+	// A normal Boss message with unrelated data still succeeds (no marker).
+	status, body = env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/messages", env.boss, map[string]any{
+		"kind": "text", "content": []any{"normal"}, "data": map[string]any{"note": "ok"},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("normal boss message = %d %v", status, body)
+	}
+}

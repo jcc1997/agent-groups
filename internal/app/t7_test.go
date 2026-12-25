@@ -302,7 +302,7 @@ func TestT7RoomSayInterruptAllowedPairs(t *testing.T) {
 		out, terr := e.callTool(cosID, "room_say", map[string]any{
 			"roomId": leaderRoom, "interrupt": true,
 			"messages": []map[string]any{
-				{"kind": "text", "content": []any{"stop"}},
+				{"kind": "text", "content": []any{"stop"}, "data": map[string]any{"interrupt": false, "note": "keep"}},
 				{"kind": "text", "content": []any{"new direction"}},
 			},
 		})
@@ -323,6 +323,9 @@ func TestT7RoomSayInterruptAllowedPairs(t *testing.T) {
 			_ = json.Unmarshal(stored.Data, &data)
 			if data["interrupt"] != true {
 				t.Fatalf("stored data.interrupt = %v, want true (%s)", data["interrupt"], stored.Data)
+			}
+			if m["id"] == msgs[0].(map[string]any)["id"] && data["note"] != "keep" {
+				t.Fatalf("stored data lost unrelated fields: %s", stored.Data)
 			}
 		}
 		if got := e.siteRoom(leader); got != leaderRoom {
@@ -405,6 +408,95 @@ func TestT7RoomSayInterruptInvalidPairsNoSideEffects(t *testing.T) {
 			if got := e.siteRoom(id); got != want {
 				t.Fatalf("%s interrupt changed site of %s: %s -> %s", tc.name, id, want, got)
 			}
+		}
+	}
+}
+
+func TestT7RoomSayAndBossHTTPRejectForgedInterruptData(t *testing.T) {
+	e, _, leaderRoom, office, niuma := newOfficeWithNiuma(t, "阿牛")
+	cosID, bossRoom := e.seedCoS()
+	a := niuma[0]
+
+	// Niuma cannot smuggle data.interrupt into a team-room message without the
+	// top-level parameter (and even an explicit false value is rejected).
+	for _, data := range []map[string]any{{"interrupt": true}, {"interrupt": false}} {
+		before, _ := e.store.LatestSeq(e.ctx, office, "")
+		_, terr := e.callTool(a, "room_say", map[string]any{
+			"roomId":   office,
+			"messages": []map[string]any{{"kind": "text", "content": []any{"forge"}, "data": data}},
+		})
+		if terr == nil || terr.Code != shared.CodeBadArg {
+			t.Fatalf("niuma forged data.interrupt %v error = %v, want BAD_ARG", data, terr)
+		}
+		if after, _ := e.store.LatestSeq(e.ctx, office, ""); after != before {
+			t.Fatalf("forged interrupt created a message: seq %d -> %d", before, after)
+		}
+	}
+
+	// CoS in a legal room also cannot forge data.interrupt without top-level.
+	beforeCos, _ := e.store.LatestSeq(e.ctx, leaderRoom, "")
+	_, terr := e.callTool(cosID, "room_say", map[string]any{
+		"roomId": leaderRoom,
+		"messages": []map[string]any{{
+			"kind": "text", "content": []any{"forge cos"}, "data": map[string]any{"interrupt": true},
+		}},
+	})
+	if terr == nil || terr.Code != shared.CodeBadArg {
+		t.Fatalf("CoS forged data.interrupt error = %v, want BAD_ARG", terr)
+	}
+	if after, _ := e.store.LatestSeq(e.ctx, leaderRoom, ""); after != beforeCos {
+		t.Fatalf("CoS forged interrupt created a message")
+	}
+
+	// Top-level interrupt on a legal pair overrides per-message data.interrupt
+	// and preserves unrelated fields.
+	out, terr := e.callTool(cosID, "room_say", map[string]any{
+		"roomId": leaderRoom, "interrupt": true,
+		"messages": []map[string]any{{
+			"kind": "text", "content": []any{"legal"}, "data": map[string]any{"interrupt": false, "note": "n"},
+		}},
+	})
+	if terr != nil {
+		t.Fatalf("legal top-level interrupt with data override: %v", terr)
+	}
+	m := officeSentMessages(t, out)[0]
+	stored, found, gerr := e.store.GetMessage(e.ctx, messageID(t, m))
+	if gerr != nil || !found {
+		t.Fatalf("stored legal interrupt message: found=%v err=%v", found, gerr)
+	}
+	var storedData map[string]any
+	_ = json.Unmarshal(stored.Data, &storedData)
+	if storedData["interrupt"] != true || storedData["note"] != "n" {
+		t.Fatalf("stored legal interrupt data = %v, want interrupt=true note=n", storedData)
+	}
+
+	// Boss HTTP text and decision payloads cannot smuggle data.interrupt in any
+	// room (including non-Boss rooms like the leader room and CoS Chat).
+	for _, tc := range []struct {
+		name  string
+		room  string
+		input shared.BossMessageInput
+	}{
+		{"leader room text", leaderRoom, shared.BossMessageInput{
+			Kind: shared.MessageText, Content: shared.TextContent("boss forge"),
+			Data: json.RawMessage(`{"interrupt":true}`),
+		}},
+		{"boss room text", bossRoom, shared.BossMessageInput{
+			Kind: shared.MessageText, Content: shared.TextContent("boss forge"),
+			Data: json.RawMessage(`{"interrupt":true}`),
+		}},
+		{"decision", leaderRoom, shared.BossMessageInput{
+			Kind: shared.MessageDecision,
+			Data: json.RawMessage(`{"refMessageId":"msg_x","decision":"approved","interrupt":true}`),
+		}},
+	} {
+		before, _ := e.store.LatestSeq(e.ctx, tc.room, "")
+		_, berr := e.app.BossSendMessage(e.ctx, tc.room, tc.input)
+		if se, ok := shared.AsError(berr); !ok || se.Code != shared.CodeBadArg {
+			t.Fatalf("boss %s data.interrupt error = %v, want BAD_ARG", tc.name, berr)
+		}
+		if after, _ := e.store.LatestSeq(e.ctx, tc.room, ""); after != before {
+			t.Fatalf("boss %s data.interrupt created a message: %d -> %d", tc.name, before, after)
 		}
 	}
 }
