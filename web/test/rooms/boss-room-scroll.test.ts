@@ -94,7 +94,7 @@ describe('BossRoom chat scrolling', () => {
     await nextTick()
 
     expect(scrollTop()).toBe(100)
-    expect(wrapper.get('[data-testid="new-messages"]').text()).toContain('有新消息')
+    expect(wrapper.get('[data-testid="new-messages"]').text()).toContain('1 条新消息')
 
     await wrapper.get('[data-testid="new-messages"]').trigger('click')
     expect(scrollTop()).toBe(21 * 50 - CLIENT_HEIGHT)

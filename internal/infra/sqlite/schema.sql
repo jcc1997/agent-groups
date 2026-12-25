@@ -97,21 +97,43 @@ CREATE TABLE messages (
   thread_root_id TEXT,                          -- 线程层消息的根消息 id
   seq            INTEGER NOT NULL,              -- 房间层/线程层各自单调
   author_id      TEXT NOT NULL,
-  author_kind    TEXT NOT NULL,                 -- boss|leader|niuma|system
-  text           TEXT NOT NULL,
+  author_kind    TEXT NOT NULL,                 -- boss|leader|niuma|cos|system
+  boss_authored  INTEGER NOT NULL DEFAULT 0,    -- 1 = Boss spoke as CoS (visible to Boss/CoS only)
+  content        TEXT NOT NULL DEFAULT '[]',    -- JSON 数组：文字字符串或卡片对象（image/link/request/decision）
   kind           TEXT NOT NULL DEFAULT 'text',  -- text|notice|approval_request|acceptance|decision
   data           TEXT NOT NULL DEFAULT '{}',    -- JSON：卡片载荷（审批/裁决/验收证据）
   mentions       TEXT NOT NULL DEFAULT '[]',    -- JSON
   reference      TEXT,                          -- 引用：decision → 审批/验收卡消息 id
   client_msg_id  TEXT,                          -- 幂等键（room_say 批次第 i 条用 <clientRequestId>#<i>）
   created_at     TEXT NOT NULL,
-  UNIQUE(room_id, thread_root_id, seq),
+  UNIQUE(room_id, seq),
   UNIQUE(client_msg_id)
 );
 CREATE INDEX idx_messages_room_seq ON messages(room_id, seq);
 CREATE INDEX idx_messages_thread ON messages(thread_root_id, seq);
 CREATE INDEX idx_messages_reference ON messages(reference);
 CREATE UNIQUE INDEX idx_messages_decision_ref ON messages(reference) WHERE kind = 'decision';
+
+-- PRD 4.4 content request/decision state: one final decision per request
+-- message (the PK makes concurrent approvals race-safe). The decision message
+-- itself stays a normal messages row whose content array holds decision parts.
+CREATE TABLE request_decisions (
+  request_message_id  TEXT PRIMARY KEY REFERENCES messages(id),
+  decision_message_id TEXT NOT NULL DEFAULT '',
+  status              TEXT NOT NULL,            -- approved|rejected|withdrawn
+  approve             INTEGER NOT NULL DEFAULT 0,
+  decided_by_id       TEXT NOT NULL DEFAULT '',
+  decided_by_name     TEXT NOT NULL DEFAULT '',
+  decided_by_role     TEXT NOT NULL DEFAULT '',
+  decided_by_is_boss  INTEGER NOT NULL DEFAULT 0,
+  decided_at          TEXT NOT NULL DEFAULT '',
+  reason              TEXT NOT NULL DEFAULT '',
+  result_label        TEXT NOT NULL DEFAULT '',
+  result_ref_id       TEXT NOT NULL DEFAULT '',
+  result_url          TEXT NOT NULL DEFAULT '',
+  updated_at          TEXT NOT NULL
+);
+CREATE INDEX idx_request_decisions_message ON request_decisions(decision_message_id);
 
 CREATE TABLE threads (
   id              TEXT PRIMARY KEY,
@@ -128,7 +150,7 @@ CREATE TABLE thread_followers (
 
 CREATE TABLE cursors (
   member_id TEXT NOT NULL,
-  scope     TEXT NOT NULL,                      -- room:<id> | thread:<id>
+  scope     TEXT NOT NULL,                      -- room:<id> | main:<id> | thread:<id>
   last_seq  INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL,
   PRIMARY KEY(member_id, scope)
@@ -150,7 +172,8 @@ CREATE TABLE deliveries (
   created_at     TEXT NOT NULL,
   seq            INTEGER NOT NULL DEFAULT 0,
   failure_class  TEXT,
-  requeued_at    TEXT
+  requeued_at    TEXT,
+  notice_snapshot TEXT                           -- JSON snapshot for unified notice system rows
 );
 CREATE INDEX idx_deliveries_agent ON deliveries(agent_id, status);
 CREATE UNIQUE INDEX idx_deliveries_agent_seq ON deliveries(agent_id, seq);

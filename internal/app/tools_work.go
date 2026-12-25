@@ -272,7 +272,7 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 		RoomID:     leaderRoom.ID,
 		AuthorID:   agentID,
 		AuthorKind: shared.RoleLeader,
-		Text:       in.Summary,
+		Content:    shared.TextContent(in.Summary),
 		Kind:       shared.MessageAcceptance,
 		Data: json.RawMessage(jsonString(map[string]any{
 			"issueId":     primary.ID,
@@ -328,7 +328,7 @@ func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.
 			if err := q.UpdateAcceptanceSubmission(ctx, acceptance); err != nil {
 				return err
 			}
-			if err := q.UpdateMessageContent(ctx, card.ID, card.Text, card.Data); err != nil {
+			if err := q.UpdateMessageContent(ctx, card.ID, card.Content, card.Data); err != nil {
 				return err
 			}
 		} else {

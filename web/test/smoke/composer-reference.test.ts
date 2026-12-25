@@ -108,7 +108,7 @@ describe('rooms store sends reference cards', () => {
           author: 'boss',
           authorKind: 'boss',
           kind: 'text',
-          text: '',
+          content: [],
           data: { ref: { type: 'board', issueId: 'iss-1', pageId: 'main', blockId: 'b_1' } },
         },
       }),
@@ -133,7 +133,7 @@ describe('rooms store sends reference cards', () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(envelope({ ok: false, error: { code: 'INTERNAL', message: 'boom' } }, 500))
-      .mockResolvedValueOnce(ok({ message: { id: 'msg-2', seq: 2, author: 'boss', kind: 'text', text: '', data: {} } }))
+      .mockResolvedValueOnce(ok({ message: { id: 'msg-2', seq: 2, author: 'boss', kind: 'text', content: [], data: {} } }))
     vi.stubGlobal('fetch', fetchMock)
     const rooms = useRoomsStore()
 

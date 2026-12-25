@@ -92,11 +92,14 @@ test('E4 multiple approval cards are decided in the UI, status projected on mess
   });
   expect([400, 409]).toContain(dup.status);
 
-  // Notices: each resolved approval produces an agent inbox notice.
+  // notice_list now returns the unified {rooms, system} Notice shape (system
+  // lines are one-line strings; delivered system notices are not repeated and
+  // the legacy notices array is gone).
   const notices = await mcpTool(hub, leader.token, 'notice_list', { limit: 20 });
-  const resolved = notices.notices.filter((n) => n.kind === 'approval.resolved');
-  expect(resolved.length).toBeGreaterThanOrEqual(2);
-  expect(resolved.every((n) => ['pending', 'delivered', 'read'].includes(n.status))).toBe(true);
+  expect(Array.isArray(notices.rooms)).toBe(true);
+  expect(Array.isArray(notices.system)).toBe(true);
+  for (const line of notices.system) expect(typeof line).toBe('string');
+  expect(notices.notices).toBeUndefined();
 
   // CR-004: no /todos endpoint, no todo.* event; cards live in the timeline.
   const todos = await apiFetch(hub, '/api/v1/todos?status=all');

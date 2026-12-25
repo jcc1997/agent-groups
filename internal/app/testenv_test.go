@@ -26,8 +26,8 @@ import (
 // + 7 agent_* + 2 settings_* management tools = 65, plus issue_owner
 // (ownership lifecycle: claim/transfer/release) + room_members
 // + delivery_requeue (F2 dead-letter recovery) + platform_skills_resync (embedded platform-skill resync)
-// + node_list (machine/runtime model discovery) = 72.
-const wantToolCount = 72
+// + node_list (machine/runtime model discovery) = 71 (notice_read deleted).
+const wantToolCount = 71
 
 // fakeRuntime implements runtime.Port for application-layer tests.
 type fakeRuntime struct {
@@ -472,7 +472,7 @@ func (e *appEnv) callToolFull(agentID, tool string, args any) (any, *shared.Erro
 
 func (e *appEnv) bossText(roomID, text, clientRequestID string) (shared.Message, error) {
 	return e.app.BossSendMessage(context.Background(), roomID, shared.BossMessageInput{
-		Kind: shared.MessageText, Text: text, ClientRequestID: clientRequestID,
+		Kind: shared.MessageText, Content: shared.TextContent(text), ClientRequestID: clientRequestID,
 	})
 }
 
@@ -516,9 +516,9 @@ func (e *appEnv) pendingCards(agentID string) []shared.Card {
 }
 
 // seedCoS inserts the singleton cos agent + boss room, adds the
-// cos to existing leader/acceptance/meeting rooms and points boss +
-// cos sites at the boss room. It mirrors what POST /api/v1/cos does
-// (B2) so legacy app tests can exercise cos-aware behavior.
+// cos to existing leader/acceptance/meeting rooms and points the cos
+// site at the boss room (Boss has no site). It mirrors what POST /api/v1/cos
+// does (B2) so legacy app tests can exercise cos-aware behavior.
 func (e *appEnv) seedCoS() (agentID, bossRoomID string) {
 	e.t.Helper()
 	ctx := context.Background()
@@ -553,7 +553,6 @@ func (e *appEnv) seedCoS() (agentID, bossRoomID string) {
 			}
 		}
 	}
-	_ = e.store.SetSite(ctx, shared.BossMemberID, bossRoomID, now)
 	_ = e.store.SetSite(ctx, secID, bossRoomID, now)
 	return secID, bossRoomID
 }

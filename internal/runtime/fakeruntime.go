@@ -35,6 +35,23 @@ const defaultFakeReplyTemplate = "收到: {text}"
 
 var fakeEnvelopeMessageRe = regexp.MustCompile(`^#(\d+) \[[^\]]+\] ([^:\n]+): (.*)$`)
 
+// Thread lines rendered by delivery.RenderEnvelopeWithRoots:
+//
+//	#15 ag_x 在 #12「Frame 写好了…」的 thread 里：好，改完了
+var fakeEnvelopeThreadMessageRe = regexp.MustCompile(`^#(\d+) ([^:\n]+?) 在 #\d+「.*」的 thread 里：(.*)$`)
+
+// matchFakeEnvelopeMessage matches one top-level main or threaded envelope
+// line and returns its seq text, author and body.
+func matchFakeEnvelopeMessage(line string) (seqText, author, body string, ok bool) {
+	if m := fakeEnvelopeMessageRe.FindStringSubmatch(line); m != nil {
+		return m[1], m[2], m[3], true
+	}
+	if m := fakeEnvelopeThreadMessageRe.FindStringSubmatch(line); m != nil {
+		return m[1], m[2], m[3], true
+	}
+	return "", "", "", false
+}
+
 // fakeEnvelopeMessage is one top-level message parsed from a delivery envelope.
 type fakeEnvelopeMessage struct {
 	seq    int64
@@ -215,20 +232,20 @@ func fakeEnvelopeMessages(text string) []fakeEnvelopeMessage {
 	out := make([]fakeEnvelopeMessage, 0, 4)
 	var lastSeq int64
 	for i := 0; i < len(lines); i++ {
-		m := fakeEnvelopeMessageRe.FindStringSubmatch(lines[i])
-		if m == nil {
+		seqText, author, body, ok := matchFakeEnvelopeMessage(lines[i])
+		if !ok {
 			continue
 		}
-		seq, err := strconv.ParseInt(m[1], 10, 64)
+		seq, err := strconv.ParseInt(seqText, 10, 64)
 		if err != nil || seq <= lastSeq {
 			continue // nested reply envelope content, not a top-level message
 		}
 		lastSeq = seq
-		msg := fakeEnvelopeMessage{seq: seq, author: strings.TrimSpace(m[2]), body: m[3]}
+		msg := fakeEnvelopeMessage{seq: seq, author: strings.TrimSpace(author), body: body}
 		j := i + 1
 		for ; j < len(lines); j++ {
-			if next := fakeEnvelopeMessageRe.FindStringSubmatch(lines[j]); next != nil {
-				if ns, nerr := strconv.ParseInt(next[1], 10, 64); nerr == nil && ns > lastSeq {
+			if nextSeq, _, _, nextOK := matchFakeEnvelopeMessage(lines[j]); nextOK {
+				if ns, nerr := strconv.ParseInt(nextSeq, 10, 64); nerr == nil && ns > lastSeq {
 					break // next top-level message header
 				}
 			}
@@ -287,7 +304,7 @@ func (s *agentSupervisor) fakeRoomSay(ctx context.Context, text string) error {
 			roomID = fakeWhoamiRoomID(result)
 		}
 	}
-	args := map[string]any{"text": text}
+	args := map[string]any{"content": []any{text}}
 	if roomID != "" {
 		args["roomId"] = roomID
 	}

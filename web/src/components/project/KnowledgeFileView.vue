@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { renderMarkdown } from '../../lib/markdown'
 import { knowledgeFileDir, knowledgeFileName } from '../../lib/projectView'
 import { formatBytes } from '../../lib/status'
 import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
+import MarkdownView from '../ui/MarkdownView.vue'
 
 /**
  * Real knowledge file reader (F slice).
@@ -34,7 +34,6 @@ const baseName = computed(() => knowledgeFileName(props.path) || '知识文件')
 const dir = computed(() => knowledgeFileDir(props.path))
 const isMarkdown = computed(() => /\.(md|markdown)$/i.test(props.path))
 const isEmpty = computed(() => !props.loading && !props.error && !props.content.trim())
-const html = computed(() => (isMarkdown.value ? renderMarkdown(props.content) : ''))
 const state = computed(() => (props.loading ? 'loading' : props.error ? 'error' : 'ready'))
 </script>
 
@@ -76,7 +75,7 @@ const state = computed(() => (props.loading ? 'loading' : props.error ? 'error' 
       data-testid="knowledge-file-empty"
     />
 
-    <div v-else-if="isMarkdown" class="knowledge-file-body" data-testid="knowledge-file-body" v-html="html"></div>
+    <MarkdownView v-else-if="isMarkdown" class="knowledge-file-body" data-testid="knowledge-file-body" :source="props.content" />
 
     <pre v-else class="knowledge-file-raw" data-testid="knowledge-file-body">{{ props.content }}</pre>
   </article>

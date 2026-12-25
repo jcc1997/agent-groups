@@ -68,18 +68,34 @@ type Queries interface {
 	InsertMessage(ctx context.Context, m shared.Message) error
 	MessagesByClientIDs(ctx context.Context, ids []string) ([]shared.Message, error)
 	MessagesAfter(ctx context.Context, roomID, threadRootID string, afterSeq int64, limit int) ([]shared.Message, error)
+	MessagesBefore(ctx context.Context, roomID, threadRootID string, beforeSeq int64, limit int) ([]shared.Message, error)
+	MessagesAround(ctx context.Context, roomID, threadRootID string, aroundSeq int64, limit int) ([]shared.Message, error)
+	// RoomMessagesAfter returns all room messages (main and thread replies)
+	// ordered by the room-global seq.
+	RoomMessagesAfter(ctx context.Context, roomID string, afterSeq int64, limit int) ([]shared.Message, error)
+	// Threads / thread_followers: thread rows are keyed by their root message.
+	EnsureThread(ctx context.Context, threadID, roomID, rootMessageID, createdAt string) (string, error)
+	AddThreadFollower(ctx context.Context, rootMessageID, memberID string) error
+	IsThreadFollower(ctx context.Context, rootMessageID, memberID string) (bool, error)
 	LatestMessage(ctx context.Context, roomID string) (shared.Message, bool, error)
 	CountMessagesAfter(ctx context.Context, roomID string, afterSeq int64) (int, error)
 	MessagesByIDs(ctx context.Context, ids []string) ([]shared.Message, error)
 	GetMessage(ctx context.Context, id string) (shared.Message, bool, error)
 	DecisionForRef(ctx context.Context, refID string) (shared.Message, bool, error)
+	// PRD 4.4 request decision records: one row per request message; the PK is
+	// the atomic "only decided once" constraint.
+	InsertRequestDecision(ctx context.Context, d shared.RequestDecisionRecord) error
+	GetRequestDecision(ctx context.Context, requestMessageID string) (shared.RequestDecisionRecord, bool, error)
+	UpdateRequestDecisionResult(ctx context.Context, requestMessageID string, result shared.RequestResult, updatedAt string) (bool, error)
+	WithdrawRequestDecision(ctx context.Context, requestMessageID, updatedAt string) (bool, error)
 	CursorGet(ctx context.Context, memberID, scope string) (int64, error)
 	CursorSet(ctx context.Context, memberID, scope string, seq int64, updatedAt string) error
 	UpdateRoomMemberDisplayName(ctx context.Context, roomID, agentID, displayName string) error
 
-	// ----- site (M7): one row per principal ('boss' or agents.id) -----
+	// ----- site (M7): one row per agent principal (boss has no site row) -----
 	GetSite(ctx context.Context, agentID string) (shared.Site, bool, error)
 	SetSite(ctx context.Context, agentID, roomID, updatedAt string) error
+	DeleteSite(ctx context.Context, agentID string) error
 	ListSites(ctx context.Context) ([]shared.Site, error)
 
 	// ----- cards (derived) / notices / deliveries -----
@@ -149,9 +165,9 @@ type Queries interface {
 	// acceptance card reused for a new round (n:1 links, round, summary,
 	// branch, evidence) and reopens it (submitted, resolved_at cleared).
 	UpdateAcceptanceSubmission(ctx context.Context, a shared.Acceptance) error
-	// UpdateMessageContent rewrites one message's text/data in place (the
+	// UpdateMessageContent rewrites one message's content/data in place (the
 	// updatable acceptance card: decision note and re-submitted evidence).
-	UpdateMessageContent(ctx context.Context, id, text string, data json.RawMessage) error
+	UpdateMessageContent(ctx context.Context, id string, content shared.Content, data json.RawMessage) error
 	// ListAcceptanceAudits returns audit rows targeting one acceptance card
 	// (acceptance.submit / decision / acceptance.withdraw /
 	// acceptance.supersede), newest first.

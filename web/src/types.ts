@@ -9,6 +9,7 @@
 
 import type { ChatImage } from './lib/chatImages'
 import type { ReferenceCard } from './lib/referenceCards'
+import type { DecisionState, MessageContent, RequestState } from './api/types'
 
 /** Room segment on the old leader route view models (new URLs always map to `direct`). */
 export type RoomKind = 'direct' | 'acceptance'
@@ -16,7 +17,7 @@ export type BoardViewKind = 'board' | 'chat'
 
 export type Route =
   | { name: 'leaders' }
-  | { name: 'leader'; leaderId: string; room: RoomKind; acceptanceRoomId?: string }
+  | { name: 'leader'; leaderId: string; room: RoomKind; acceptanceRoomId?: string; thread?: string; hash?: string }
   | { name: 'leader-config'; leaderId: string }
   | { name: 'acceptances' }
   | { name: 'cos' }
@@ -101,11 +102,28 @@ export interface ThreadReply {
   role?: string
   seed?: string
   text: string
+  /** Ordered message content array (text strings + typed card objects). */
+  content?: MessageContent[]
   html?: string
   images?: ChatImage[]
   reference?: ReferenceCard
   tokens?: ComposerToken[]
   at?: string
+  /** Room-wide message seq; thread replies render in this order. */
+  seq?: number
+  ts?: string
+  threadRootId?: string
+  authorId?: string
+  mentions?: string[]
+  pending?: boolean
+  failed?: boolean
+  errorText?: string
+  clientRequestId?: string
+  /** Derived request/decision projections when this reply is a request/decision. */
+  requests?: RequestState[]
+  decisions?: DecisionState[]
+  /** Boss-authored CoS message (T6; Boss view only). */
+  bossAuthored?: boolean
 }
 
 export type MessageFrom = 'leader' | 'boss' | 'cos' | 'system'
@@ -116,10 +134,14 @@ export interface Message {
   /** Display name (agent name / 你 / 系统). */
   name: string
   text: string
+  /** Ordered message content array (text strings + typed card objects). */
+  content?: MessageContent[]
   html?: string
   images?: ChatImage[]
   /** Quoted-reference card (message data.ref): board / knowledge / file. */
   reference?: ReferenceCard
+  /** Agent ids mentioned by this message (`@name` mention chips). */
+  mentions?: string[]
   replies?: ThreadReply[]
   at?: string
   tokens?: ComposerToken[]
@@ -134,6 +156,11 @@ export interface Message {
   failed?: boolean
   errorText?: string
   clientRequestId?: string
+  /** Derived request/decision projections (T5). */
+  requests?: RequestState[]
+  decisions?: DecisionState[]
+  /** Boss-authored CoS message (T6; Boss view only). */
+  bossAuthored?: boolean
 }
 
 export interface ChatMessage {
@@ -143,9 +170,12 @@ export interface ChatMessage {
   role?: string
   seed?: string
   text: string
+  /** Ordered message content array (text strings + typed card objects). */
+  content?: MessageContent[]
   html?: string
   images?: ChatImage[]
   reference?: ReferenceCard
+  mentions?: string[]
   replies?: ThreadReply[]
   at?: string
   tokens?: ComposerToken[]
@@ -157,6 +187,11 @@ export interface ChatMessage {
   failed?: boolean
   errorText?: string
   clientRequestId?: string
+  /** Derived request/decision projections (T5). */
+  requests?: RequestState[]
+  decisions?: DecisionState[]
+  /** Boss-authored CoS message (T6; Boss view only). */
+  bossAuthored?: boolean
 }
 
 export interface ComposerToken {
@@ -171,6 +206,8 @@ export interface ComposerPayload {
   text: string
   /** Attached image files; the send path uploads them and keeps only references. */
   images: File[]
+  /** Already-uploaded image references restored from a room draft. */
+  imageRefs?: ChatImage[]
   tokens?: ComposerToken[]
   /** Derived from mention tokens: agent ids for `POST /rooms/{id}/messages`. */
   mentions?: string[]

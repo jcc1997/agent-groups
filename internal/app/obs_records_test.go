@@ -28,7 +28,7 @@ func TestTurnRecordsAndMetricsSnapshot(t *testing.T) {
 	}
 	time.Sleep(30 * time.Millisecond) // cursor advance happens after the send
 	if _, toolErr := env.callTool(leaderID, "room_say", map[string]any{
-		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "收到"}},
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "content": []any{"收到"}}},
 	}); toolErr != nil {
 		t.Fatalf("room_say: %v", toolErr)
 	}

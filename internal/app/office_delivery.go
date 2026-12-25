@@ -90,17 +90,14 @@ func (a *App) officeLeaderForNiumaMessage(ctx context.Context, q ports.Queries, 
 	return leaderID, true, nil
 }
 
-// isOfficeLeaderDelivery reports whether msg must be delivered to agentID
-// under the office-leader guarantee regardless of agentID's current site.
+// isOfficeLeaderDelivery reports whether msg is addressed to agentID under
+// the office routing rules (leader gets niuma-authored messages regardless of
+// site; niuma only gets its addressed main messages / participated threads).
 func (a *App) isOfficeLeaderDelivery(ctx context.Context, q ports.Queries, agentID string, msg shared.Message) (bool, error) {
 	if agentID == "" || msg.AuthorID == agentID {
 		return false, nil
 	}
-	leaderID, ok, err := a.officeLeaderForNiumaMessage(ctx, q, msg)
-	if err != nil || !ok {
-		return false, err
-	}
-	return leaderID == agentID, nil
+	return a.isOfficeMessageDelivery(ctx, q, agentID, msg)
 }
 
 // deliveryRowOfficeLeader reports whether every message referenced by a
@@ -117,7 +114,7 @@ func (a *App) deliveryRowOfficeLeader(ctx context.Context, agentID string, row s
 		return false
 	}
 	for _, m := range msgs {
-		ok, err := a.isOfficeLeaderDelivery(ctx, a.store, agentID, m)
+		ok, err := a.isOfficeMessageDelivery(ctx, a.store, agentID, m)
 		if err != nil || !ok {
 			return false
 		}
@@ -163,7 +160,7 @@ func (a *App) retainedOfficeLeaderMessages(ctx context.Context, agentID string, 
 	}
 	kept := make([]shared.Message, 0, len(b.messages))
 	for _, m := range b.messages {
-		ok, err := a.isOfficeLeaderDelivery(ctx, a.store, agentID, m)
+		ok, err := a.isOfficeMessageDelivery(ctx, a.store, agentID, m)
 		if err != nil {
 			a.log.Warn("office-leader retention check failed; deferring to site gate",
 				"agentId", agentID, "messageId", m.ID, "error", err)

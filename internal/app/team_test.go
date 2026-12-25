@@ -107,11 +107,24 @@ func TestWorkerLifecycleConfigInheritanceAndSpawnSpec(t *testing.T) {
 			t.Fatalf("boss must not be a team-room member: %+v", members)
 		}
 	}
-	if visible, _ := env.app.RoomVisibleToBoss(ctx, roomID); visible {
-		t.Fatalf("work room must be invisible to boss")
+	if visible, _ := env.app.RoomVisibleToBoss(ctx, roomID); !visible {
+		t.Fatalf("work room must be visible to boss (T6)")
 	}
-	if rooms, err := env.app.BossRooms(ctx, ""); err != nil || len(rooms) != 1 { // only the direct room
-		t.Fatalf("boss rooms = %+v err=%v", rooms, err)
+	rooms, err := env.app.BossRooms(ctx, "")
+	if err != nil {
+		t.Fatalf("boss rooms: %v", err)
+	}
+	sawRoom, sawOffice := false, false
+	for _, r := range rooms {
+		if r.Room.ID == roomID {
+			sawRoom = true
+		}
+		if r.Room.Kind == shared.RoomOffice {
+			sawOffice = true
+		}
+	}
+	if !sawRoom || !sawOffice {
+		t.Fatalf("boss rooms missing leader/office: %+v", rooms)
 	}
 
 	// agents/<id>.json is token-only (lead ruling Q9: config lives in the DB).
@@ -194,7 +207,7 @@ func TestWorkerLifecycleConfigInheritanceAndSpawnSpec(t *testing.T) {
 	// instead and the delivery to the stopped niuma must fail (no runtime Send).
 	if _, toolErr := env.callTool(leaderID, "room_say", map[string]any{
 		"roomId":   roomID,
-		"messages": []map[string]any{{"kind": "text", "text": "停止后不应该投递"}},
+		"messages": []map[string]any{{"kind": "text", "content": []any{"停止后不应该投递"}}},
 	}); toolErr != nil {
 		t.Fatalf("leader room_say: %v", toolErr)
 	}
@@ -328,7 +341,7 @@ func TestTeamDeliveryAndRoomEnter(t *testing.T) {
 	// Leader posts in the team room (default = active room) → delivery to niuma.
 	env.callTool(leaderID, "room_enter", map[string]any{"roomId": teamRoomID})
 	if _, toolErr := env.callTool(leaderID, "room_say", map[string]any{
-		"messages": []map[string]any{{"kind": "text", "text": "请实现登录改造"}},
+		"messages": []map[string]any{{"kind": "text", "content": []any{"请实现登录改造"}}},
 	}); toolErr != nil {
 		t.Fatalf("leader room_say: %v", toolErr)
 	}
@@ -343,7 +356,7 @@ func TestTeamDeliveryAndRoomEnter(t *testing.T) {
 
 	// niuma replies in the team room → delivery to the leader.
 	if _, toolErr := env.callTool(niumaID, "room_say", map[string]any{
-		"messages": []map[string]any{{"kind": "text", "text": "收到，开始实现"}},
+		"messages": []map[string]any{{"kind": "text", "content": []any{"收到，开始实现"}}},
 	}); toolErr != nil {
 		t.Fatalf("niuma room_say: %v", toolErr)
 	}
@@ -516,7 +529,7 @@ func TestSSEClientMsgIDIsRawRequestID(t *testing.T) {
 	_ = replay
 	if _, toolErr := env.callTool(leaderID, "room_say", map[string]any{
 		"roomId":          roomID,
-		"messages":        []map[string]any{{"kind": "text", "text": "hi"}},
+		"messages":        []map[string]any{{"kind": "text", "content": []any{"hi"}}},
 		"clientRequestId": "req-raw-1",
 	}); toolErr != nil {
 		t.Fatalf("room_say: %v", toolErr)
@@ -553,7 +566,7 @@ func TestTurnReplyContractLastTurnAndReminder(t *testing.T) {
 	env.rt.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: leaderID}
 	settle()
 	if _, toolErr := env.callTool(leaderID, "room_say", map[string]any{
-		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "回复"}},
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "content": []any{"回复"}}},
 	}); toolErr != nil {
 		t.Fatalf("room_say: %v", toolErr)
 	}
@@ -665,17 +678,21 @@ func TestSharedOfficeAndCoSMembershipRules(t *testing.T) {
 	if !seen[leaderID] || !seen[n1] || !seen[n2] {
 		t.Fatalf("office members = %+v, want leader %s + niuma %s/%s", officeMembers, leaderID, n1, n2)
 	}
-	if visible, _ := env.app.RoomVisibleToBoss(ctx, office1); visible {
-		t.Fatalf("office room must be invisible to the boss")
+	if visible, _ := env.app.RoomVisibleToBoss(ctx, office1); !visible {
+		t.Fatalf("office room must be visible to the boss (T6)")
 	}
 	bossRooms, err := env.app.BossRooms(ctx, "")
 	if err != nil {
 		t.Fatalf("boss rooms: %v", err)
 	}
+	sawOffice := false
 	for _, r := range bossRooms {
-		if r.Room.ID == office1 || r.Room.Kind == shared.RoomOffice {
-			t.Fatalf("boss rooms leaked office: %+v", bossRooms)
+		if r.Room.ID == office1 && r.Room.Kind == shared.RoomOffice {
+			sawOffice = true
 		}
+	}
+	if !sawOffice {
+		t.Fatalf("boss rooms missing office %s: %+v", office1, bossRooms)
 	}
 	// The cos is a member of the boss room + leader room, never the office.
 	secRooms, err := env.store.ListRoomsByAgent(ctx, secID)

@@ -97,7 +97,7 @@ func TestImageUploadDownloadAndPermission(t *testing.T) {
 	// Reference it from the leader room: that room's leader may now read it,
 	// another leader still cannot.
 	status, body = env.do(http.MethodPost, "/api/v1/rooms/"+leaderRoom+"/messages", env.boss, map[string]any{
-		"text": "带图", "data": map[string]any{"images": []any{map[string]any{"id": imageID}}},
+		"content": []any{"带图"}, "data": map[string]any{"images": []any{map[string]any{"id": imageID}}},
 	})
 	if status != http.StatusOK {
 		t.Fatalf("post message with image status = %d body=%v", status, body)

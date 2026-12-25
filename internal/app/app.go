@@ -93,6 +93,8 @@ type App struct {
 	git                  ports.GitCommitter
 	idemMu               sync.Mutex
 	idem                 map[string]string
+	requestDecisionMu    sync.RWMutex
+	requestDecisionHooks map[string]RequestDecisionHandler
 	imageMu              sync.Mutex
 	dataDir              string
 	version              string
@@ -316,6 +318,7 @@ func (a *App) Start(ctx context.Context) {
 	runCtx := a.ctx
 	a.mu.Unlock()
 
+	a.normalizeFixedSites(runCtx)
 	a.warnLegacyPromptOverrides()
 	a.dispatcher.start(runCtx)
 	a.startPendingDeliveryRetryLoop(runCtx)

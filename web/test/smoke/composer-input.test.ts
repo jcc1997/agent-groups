@@ -76,6 +76,19 @@ describe('ui/Composer (plain-text multiline input)', () => {
     expect(onSend.mock.calls[0]?.[0]).toMatchObject({ text: 'a\nb' })
   })
 
+  it('does not send while an IME composition Enter is in progress', async () => {
+    const onUpdate = vi.fn()
+    const onSend = vi.fn()
+    const wrapper = mount(UiComposer, { props: { modelValue: '你好', onUpdate, onSend } })
+    const editor = wrapper.get('[data-testid="chat-composer"]')
+
+    await editor.trigger('keydown', { key: 'Enter', isComposing: true })
+    expect(onSend).not.toHaveBeenCalled()
+
+    await editor.trigger('keydown', { key: 'Enter' })
+    expect(onSend).toHaveBeenCalledTimes(1)
+  })
+
   it('pastes plain text instead of the clipboard HTML', async () => {
     const onUpdate = vi.fn()
     const wrapper = mount(UiComposer, {

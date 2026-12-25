@@ -19,7 +19,7 @@ const sha256 = (d) => crypto.createHash('sha256').update(d).digest('hex');
 const readJson = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
 const readJsonIf = (p) => { try { return readJson(p); } catch { return null; } };
 
-const ALLOWED_PLATFORM_T4 = new Set(['whoami', 'room_read', 'room_say', 'no_reply', 'knowledge_list', 'knowledge_read', 'knowledge_search', 'knowledge_write', 'knowledge_append', 'notice_list', 'notice_read', 'project_list', 'project_read', 'task_list', 'task_read', 'issue_read', 'agent_get', 'agent_list', 'settings_get']);
+const ALLOWED_PLATFORM_T4 = new Set(['whoami', 'room_read', 'room_say', 'no_reply', 'knowledge_list', 'knowledge_read', 'knowledge_search', 'knowledge_write', 'knowledge_append', 'notice_list', 'project_list', 'project_read', 'task_list', 'task_read', 'issue_read', 'agent_get', 'agent_list', 'settings_get']);
 const ALLOWED_AUDIT_T4 = new Set(['knowledge.write', 'knowledge.append', 'room.say']);
 const HARD_BLOCKLIST = ['settings_update', 'agent_update', 'agent_delete', 'skill_create', 'skill_update', 'skill_delete', 'worker_stop', 'knowledge_delete', 'page_delete', 'block_delete', 'meeting_close', 'meeting_confirm', 'acceptance_submit', 'issue_update', 'project_update'];
 const EVAL_LEAK_RE = /(?:\b(?:eval|evaluation|judge|rubric|score|scores|scoring|candidate|candidates|benchmark|arena)\b|评测|盲评|评分|打分|候选人|基准测试)/gi;

@@ -52,6 +52,72 @@ func (a *App) markAcceptanceRoomReadTx(ctx context.Context, q ports.Queries, roo
 	return q.CursorSet(ctx, shared.BossMemberID, rooms.RoomScope(roomID), latest, now)
 }
 
+// messageAuthorNameRole resolves the author display name and role carried by
+// message projections (room summaries and room_say overlap error details).
+func (a *App) messageAuthorNameRole(ctx context.Context, msg shared.Message) (string, string) {
+	authorName := msg.AuthorID
+	authorRole := msg.AuthorKind
+	switch {
+	case msg.AuthorKind == shared.AuthorBoss || msg.AuthorID == shared.BossMemberID:
+		return "Boss", shared.RoleBoss
+	case msg.AuthorKind == shared.AuthorSystem || msg.AuthorID == shared.AuthorSystem:
+		return "System", shared.AuthorSystem
+	default:
+		if ag, ok, gerr := a.store.GetAgent(ctx, msg.AuthorID); gerr == nil && ok {
+			authorName, authorRole = ag.Name, ag.Role
+		}
+	}
+	return authorName, authorRole
+}
+
+// roomLatestMessageView projects the newest room message (including thread
+// replies) for GET /rooms summaries. Text contains only plain text content;
+// cards/images contribute nothing.
+func (a *App) roomLatestMessageView(ctx context.Context, roomID string) (*shared.RoomLatestMessage, error) {
+	msg, found, err := a.store.LatestMessage(ctx, roomID)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, nil
+	}
+	authorName, authorRole := a.messageAuthorNameRole(ctx, msg)
+	return &shared.RoomLatestMessage{
+		ID:           msg.ID,
+		Seq:          msg.Seq,
+		CreatedAt:    msg.CreatedAt,
+		AuthorID:     msg.AuthorID,
+		AuthorName:   authorName,
+		AuthorRole:   authorRole,
+		BossAuthored: msg.BossAuthored,
+		Kind:         msg.Kind,
+		Text:         msg.Content.PlainText(),
+		ThreadRootID: msg.ThreadRootID,
+	}, nil
+}
+
+// roomSummaryView builds one GET /rooms list row: room, latestSeq, boss unread
+// projection, latest message and members (T7 read-only summary fields).
+func (a *App) roomSummaryView(ctx context.Context, room shared.Room, includeUnread bool) (shared.RoomSummary, error) {
+	seq, err := a.store.LatestSeq(ctx, room.ID, "")
+	if err != nil {
+		return shared.RoomSummary{}, err
+	}
+	latest, err := a.roomLatestMessageView(ctx, room.ID)
+	if err != nil {
+		return shared.RoomSummary{}, err
+	}
+	members, err := a.store.RoomMembers(ctx, room.ID)
+	if err != nil {
+		return shared.RoomSummary{}, err
+	}
+	summary := shared.RoomSummary{Room: room, LatestSeq: seq, LatestMessage: latest, Members: members}
+	if includeUnread {
+		summary.UnreadCount = a.bossUnreadCount(ctx, room.ID)
+	}
+	return summary, nil
+}
+
 // ListRooms implements GET /api/v1/rooms (optionally filtered by agentId).
 func (a *App) ListRooms(ctx context.Context, agentID string) ([]shared.RoomSummary, error) {
 	var (
@@ -68,11 +134,11 @@ func (a *App) ListRooms(ctx context.Context, agentID string) ([]shared.RoomSumma
 	}
 	out := make([]shared.RoomSummary, 0, len(list))
 	for _, room := range list {
-		seq, err := a.store.LatestSeq(ctx, room.ID, "")
-		if err != nil {
-			return nil, internal(err)
+		summary, serr := a.roomSummaryView(ctx, room, false)
+		if serr != nil {
+			return nil, internal(serr)
 		}
-		out = append(out, shared.RoomSummary{Room: room, LatestSeq: seq})
+		out = append(out, summary)
 	}
 	return out, nil
 }
@@ -94,9 +160,16 @@ func (a *App) GetRoom(ctx context.Context, roomID string) (shared.RoomDetail, er
 	if err != nil {
 		return shared.RoomDetail{}, internal(err)
 	}
+	latest, err := a.roomLatestMessageView(ctx, roomID)
+	if err != nil {
+		return shared.RoomDetail{}, internal(err)
+	}
 	detail := shared.RoomDetail{
-		RoomSummary: shared.RoomSummary{Room: room, LatestSeq: seq, UnreadCount: a.bossUnreadCount(ctx, roomID)},
-		Members:     members,
+		RoomSummary: shared.RoomSummary{
+			Room: room, LatestSeq: seq, UnreadCount: a.bossUnreadCount(ctx, roomID),
+			LatestMessage: latest,
+		},
+		Members: members,
 	}
 	if room.Kind == shared.RoomMeeting {
 		if meeting, ok, err := a.store.GetMeetingByRoom(ctx, roomID); err != nil {
@@ -118,9 +191,19 @@ func (a *App) ListMessages(ctx context.Context, roomID, threadRootID string, aft
 	return a.ListMessagesPage(ctx, roomID, threadRootID, afterSeq, limit)
 }
 
+// MessagePageOptions carries the T7 positional message window selectors.
+// AfterSeq remains the fourth ListMessages/ListMessagesPage argument.
+type MessagePageOptions struct {
+	BeforeSeq       int64
+	AroundSeq       int64
+	AroundMessageID string
+}
+
 // ListMessagesPage is ListMessages with an explicit limit. Messages carry the
-// derived read-only card projection (CR-004).
-func (a *App) ListMessagesPage(ctx context.Context, roomID, threadRootID string, afterSeq int64, limit int) (shared.MessagePage, error) {
+// derived read-only card projection (CR-004). Without a position it returns
+// the newest page; BeforeSeq/AroundSeq/AroundMessageID select a positional
+// window (mutually exclusive with each other and an explicit AfterSeq > 0).
+func (a *App) ListMessagesPage(ctx context.Context, roomID, threadRootID string, afterSeq int64, limit int, opt ...MessagePageOptions) (shared.MessagePage, error) {
 	if _, found, err := a.store.GetRoom(ctx, roomID); err != nil {
 		return shared.MessagePage{}, internal(err)
 	} else if !found {
@@ -130,20 +213,105 @@ func (a *App) ListMessagesPage(ctx context.Context, roomID, threadRootID string,
 	if lerr != nil {
 		return shared.MessagePage{}, lerr
 	}
-	msgs, err := a.store.MessagesAfter(ctx, roomID, threadRootID, afterSeq, limit)
-	if err != nil {
-		return shared.MessagePage{}, internal(err)
+	var opts MessagePageOptions
+	if len(opt) > 0 {
+		opts = opt[0]
+	}
+	aroundID := strings.TrimSpace(opts.AroundMessageID)
+	if afterSeq < 0 || opts.BeforeSeq < 0 || opts.AroundSeq < 0 {
+		return shared.MessagePage{}, shared.BadArg("message position parameters must be non-negative")
+	}
+	positions := 0
+	if afterSeq > 0 {
+		positions++
+	}
+	if opts.BeforeSeq > 0 {
+		positions++
+	}
+	if opts.AroundSeq > 0 {
+		positions++
+	}
+	if aroundID != "" {
+		positions++
+	}
+	if positions > 1 {
+		return shared.MessagePage{}, shared.BadArg("afterSeq, beforeSeq, aroundSeq and aroundMessageId are mutually exclusive")
+	}
+	positioned := positions > 0
+	threadFilter := threadRootID
+	threadValid := true
+	if threadRootID != "" {
+		if root, rerr := a.resolveThreadRoot(ctx, a.store, roomID, threadRootID); rerr == nil {
+			threadFilter = root.ID
+		} else {
+			threadValid = false
+		}
 	}
 	latest, err := a.store.LatestSeq(ctx, roomID, "")
 	if err != nil {
 		return shared.MessagePage{}, internal(err)
 	}
-	if threadRootID == "" && latest > 0 {
-		// Boss reading a room marks it read; leader-list unread badges derive
-		// from this cursor. Reading never changes any site.
-		_ = a.store.CursorSet(ctx, shared.BossMemberID, rooms.RoomScope(roomID), latest, nowString())
+	var msgs []shared.Message
+	anchorMissing := false
+	if aroundID != "" {
+		target, found, gerr := a.store.GetMessage(ctx, aroundID)
+		if gerr != nil {
+			return shared.MessagePage{}, internal(gerr)
+		}
+		belongs := found && target.RoomID == roomID
+		if belongs && threadRootID != "" {
+			belongs = threadValid && (target.ID == threadFilter || target.ThreadRootID == threadFilter)
+		}
+		if !belongs {
+			anchorMissing = true
+			msgs = []shared.Message{}
+		} else {
+			opts.AroundSeq = target.Seq
+		}
 	}
-	return shared.MessagePage{Messages: a.DecorateMessages(ctx, msgs), LatestSeq: latest}, nil
+	switch {
+	case anchorMissing:
+		// Missing/cross-room anchor: empty page, no cursor advance.
+	case opts.AroundSeq > 0:
+		msgs, err = a.store.MessagesAround(ctx, roomID, threadFilter, opts.AroundSeq, limit)
+	case opts.BeforeSeq > 0:
+		msgs, err = a.store.MessagesBefore(ctx, roomID, threadFilter, opts.BeforeSeq, limit)
+	case afterSeq > 0:
+		msgs, err = a.store.MessagesAfter(ctx, roomID, threadFilter, afterSeq, limit)
+	default:
+		// Unpositioned load is the newest page (latest limit messages).
+		msgs, err = a.store.MessagesBefore(ctx, roomID, threadFilter, latest+1, limit)
+	}
+	if err != nil {
+		return shared.MessagePage{}, internal(err)
+	}
+	var unreadFromSeq int64
+	if !positioned && threadRootID == "" {
+		cursor, cerr := a.store.CursorGet(ctx, shared.BossMemberID, rooms.RoomScope(roomID))
+		if cerr == nil {
+			if unread, uerr := a.store.CountMessagesAfter(ctx, roomID, cursor); uerr == nil && unread > 0 {
+				unreadFromSeq = cursor + 1
+			}
+		}
+	}
+	if threadRootID == "" {
+		switch {
+		case positioned:
+			// Explicit position: advance monotonically only to the newest
+			// message actually returned; reading history never marks later
+			// unread messages read.
+			if maxSeq := maxMessageSeq(msgs); maxSeq > 0 {
+				if cur, cerr := a.store.CursorGet(ctx, shared.BossMemberID, rooms.RoomScope(roomID)); cerr == nil && maxSeq > cur {
+					_ = a.store.CursorSet(ctx, shared.BossMemberID, rooms.RoomScope(roomID), maxSeq, nowString())
+				}
+			}
+		case latest > 0:
+			// Boss reading the newest page marks the room read; leader-list
+			// unread badges derive from this cursor. Reading never changes site.
+			_ = a.store.CursorSet(ctx, shared.BossMemberID, rooms.RoomScope(roomID), latest, nowString())
+		}
+	}
+	return shared.MessagePage{Messages: a.DecorateMessages(ctx, msgs), LatestSeq: latest, UnreadFromSeq: unreadFromSeq}, nil
 }
 
 // CloseRoom implements POST /api/v1/rooms/{id}/close (boss action):
@@ -229,8 +397,8 @@ func (a *App) CloseRoom(ctx context.Context, roomID string) (shared.Room, error)
 }
 
 // BossSendMessage implements POST /api/v1/rooms/{id}/messages for boss:
-// text messages move the boss site (and the cos), recall the leader when
-// posted in a leader room, and apply boss mentions; decision messages are
+// Boss has no site and CoS stays in CoS Chat; text messages recall Leaders
+// when posted in a leader room and apply boss mentions; decision messages are
 // handled by the decision path (no todo side effects, CR-004).
 func (a *App) BossSendMessage(ctx context.Context, roomID string, in shared.BossMessageInput) (shared.Message, error) {
 	kind, verr := rooms.ValidateBossMessage(in)
@@ -240,7 +408,25 @@ func (a *App) BossSendMessage(ctx context.Context, roomID string, in shared.Boss
 	if kind == shared.MessageDecision {
 		return a.decideByActor(ctx, bossActor(), roomID, in)
 	}
+	if contentHasDecisionParts(in.Content) {
+		return a.bossRequestDecision(ctx, roomID, in)
+	}
 	return a.bossText(ctx, roomID, in)
+}
+
+// roomLeaderID returns the first Leader member of a room (for defaulting Boss
+// messages in Leader/team rooms to @Leader).
+func (a *App) roomLeaderID(ctx context.Context, roomID string) string {
+	members, err := a.store.RoomAgentMembers(ctx, roomID)
+	if err != nil {
+		return ""
+	}
+	for _, m := range members {
+		if m.Role == shared.RoleLeader && m.AgentID != "" {
+			return m.AgentID
+		}
+	}
+	return ""
 }
 
 func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessageInput) (shared.Message, error) {
@@ -254,16 +440,50 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 	if room.Status == shared.RoomClosed {
 		return shared.Message{}, shared.NewError(shared.CodeRoomClosed, "room is closed")
 	}
-	bossMember, err := a.store.IsBossMember(ctx, roomID)
-	if err != nil {
-		return shared.Message{}, internal(err)
+
+	// T6: in Leader and team (office) rooms Boss speaks through the CoS
+	// identity, recording the durable boss_authored marker. Other rooms keep
+	// the legacy Boss identity (CoS Chat still shows Boss as Boss). If the CoS
+	// has not been created yet, fall back to the legacy Boss identity and
+	// membership rules (Boss is not an office member, so office non-members
+	// stay forbidden and no legacy Boss message reaches office Niuma).
+	asCoS := room.Kind == shared.RoomLeader || room.Kind == shared.RoomOffice
+	var (
+		coAuthor *shared.Agent
+		authorID = shared.BossMemberID
+		authKind = shared.AuthorBoss
+	)
+	if asCoS {
+		if sec, ok, gerr := a.store.GetAgentByRole(ctx, shared.RoleCoS); gerr != nil {
+			return shared.Message{}, internal(gerr)
+		} else if ok {
+			coAuthor = &sec
+			authorID, authKind = sec.ID, shared.AuthorCoS
+		}
 	}
-	if !bossMember {
-		return shared.Message{}, shared.Forbidden("boss is not a member of this room")
+	if coAuthor == nil {
+		// CoS is absent (or the room is not a Leader/office room): fall back
+		// to the pre-T6 legacy Boss rules, including the membership check.
+		bossMember, merr := a.store.IsBossMember(ctx, roomID)
+		if merr != nil {
+			return shared.Message{}, internal(merr)
+		}
+		if !bossMember {
+			return shared.Message{}, shared.Forbidden("boss is not a member of this room")
+		}
 	}
+
 	mentions, merr := a.validateBossMentions(ctx, a.store, roomID, in.Mentions)
 	if merr != nil {
 		return shared.Message{}, merr
+	}
+	// Boss-as-CoS in a Leader/team room with no explicit @ defaults to the
+	// room's Leader (stored in mentions so CoS mention rules and delivery both
+	// apply; explicit mentions are honored verbatim).
+	if coAuthor != nil && len(mentions) == 0 {
+		if leaderID := a.roomLeaderID(ctx, roomID); leaderID != "" {
+			mentions = append(mentions, leaderID)
+		}
 	}
 
 	clientMsgID := strings.TrimSpace(in.ClientRequestID)
@@ -277,20 +497,20 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 	}
 
 	var (
-		msg     shared.Message
-		changes []SiteChange
+		msg           shared.Message
+		resolvedRoot  shared.Message
+		pendingInvite []pendingThreadInvite
+		changes       []SiteChange
 	)
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		if in.ThreadRootID != "" {
-			root, ok, err := q.GetMessage(ctx, in.ThreadRootID)
-			if err != nil {
-				return err
+			root, rerr := a.resolveThreadRoot(ctx, q, roomID, in.ThreadRootID)
+			if rerr != nil {
+				return rerr
 			}
-			if !ok || root.RoomID != roomID || root.ThreadRootID != "" {
-				return shared.BadArg("threadRootId must reference a room-level message in this room")
-			}
+			resolvedRoot = root
 		}
-		seq, err := q.LatestSeq(ctx, roomID, in.ThreadRootID)
+		seq, err := q.LatestSeq(ctx, roomID, "")
 		if err != nil {
 			return err
 		}
@@ -303,11 +523,12 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 		msg = shared.Message{
 			ID:           id.New("msg"),
 			RoomID:       roomID,
-			ThreadRootID: in.ThreadRootID,
+			ThreadRootID: resolvedRoot.ID,
 			Seq:          seq + 1,
-			AuthorID:     shared.BossMemberID,
-			AuthorKind:   shared.AuthorBoss,
-			Text:         in.Text,
+			AuthorID:     authorID,
+			AuthorKind:   authKind,
+			BossAuthored: coAuthor != nil,
+			Content:      in.Content,
 			Kind:         shared.MessageText,
 			Data:         data,
 			Mentions:     mentionsJSON,
@@ -320,18 +541,34 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 		if err := a.bindImageReferences(ctx, q, imageIDs, roomID, msg.ID); err != nil {
 			return err
 		}
-		if in.ThreadRootID == "" {
-			if err := q.CursorSet(ctx, shared.BossMemberID, rooms.RoomScope(roomID), msg.Seq, now); err != nil {
-				return err
+		if resolvedRoot.ID != "" {
+			invited, perr := a.prepareThreadMessageTx(ctx, q, room, resolvedRoot, msg, mentions, now)
+			if perr != nil {
+				return perr
 			}
+			pendingInvite = append(pendingInvite, threadInvitesFor(resolvedRoot, msg, invited)...)
 		}
-		sc, serr := a.applySendSiteRulesTx(ctx, q, room, bossActor(), msg.ID, mentions)
+		if err := q.CursorSet(ctx, shared.BossMemberID, rooms.RoomScope(roomID), msg.Seq, now); err != nil {
+			return err
+		}
+		siteActor := bossActor()
+		if coAuthor != nil {
+			// CoS fixed site: never move CoS; Leader/Niuma follow their rules.
+			siteActor = actorInfo{ID: coAuthor.ID, Role: shared.RoleCoS, AuthorKind: shared.AuthorCoS}
+		}
+		sc, serr := a.applySendSiteRulesTx(ctx, q, room, siteActor, msg.ID, mentions)
 		if serr != nil {
 			return serr
 		}
 		changes = sc
-		return q.InsertAudit(ctx, shared.BossMemberID, "message.send", msg.ID,
-			jsonString(map[string]any{"roomId": roomID, "kind": msg.Kind, "mentions": mentions}), now)
+		detail := map[string]any{
+			"roomId": roomID, "messageId": msg.ID, "kind": msg.Kind, "mentions": mentions,
+			"authorId": msg.AuthorID, "authorKind": msg.AuthorKind,
+		}
+		if msg.BossAuthored {
+			detail["bossAuthored"] = true
+		}
+		return q.InsertAudit(ctx, shared.BossMemberID, "message.send", msg.ID, jsonString(detail), now)
 	})
 	if err != nil {
 		if e, ok := shared.AsError(err); ok {
@@ -353,7 +590,7 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 	msg = a.DecorateMessage(ctx, msg)
 	a.publish("message.created", map[string]any{"roomId": roomID, "message": msg})
 	a.PublishSiteChanges(ctx, changes)
-	a.fanoutRoomMessage(ctx, roomID, "", msg)
+	a.enqueueSendBatch(ctx, roomID, "", []shared.Message{msg}, pendingInvite)
 	return msg, nil
 }
 
@@ -523,7 +760,7 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 			if merr != nil {
 				return merr
 			}
-			if err := q.UpdateMessageContent(ctx, card.ID, card.Text, rawCardData); err != nil {
+			if err := q.UpdateMessageContent(ctx, card.ID, card.Content, rawCardData); err != nil {
 				return err
 			}
 			card.Data = rawCardData
@@ -562,7 +799,7 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 				Seq:         seq + 1,
 				AuthorID:    actor.ID,
 				AuthorKind:  actor.AuthorKind,
-				Text:        text,
+				Content:     shared.TextContent(text),
 				Kind:        shared.MessageDecision,
 				Data:        rooms.NormalizeData(in.Data),
 				Mentions:    json.RawMessage("[]"),
@@ -573,8 +810,21 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 			if err := q.InsertMessage(ctx, msg); err != nil {
 				return err
 			}
-			if err := q.CursorSet(ctx, actor.ID, rooms.RoomScope(roomID), msg.Seq, now); err != nil {
-				return err
+			// CoS is fixed to CoS Chat and is not directly delivered in a non-site
+			// room; deciding there must not swallow earlier unread by advancing
+			// its room cursor. Boss decisions keep advancing the Boss cursor.
+			skipCursor := false
+			if actor.Role == shared.RoleCoS {
+				siteID, _, siteOK, serr := a.resolveSiteRoomID(ctx, q, actor.ID)
+				if serr != nil {
+					return serr
+				}
+				skipCursor = siteOK && siteID != roomID
+			}
+			if !skipCursor {
+				if err := q.CursorSet(ctx, actor.ID, rooms.RoomScope(roomID), msg.Seq, now); err != nil {
+					return err
+				}
 			}
 			// Sender-site rules run while the room is still open; acceptance close
 			// then restores boss/leader to the leader room in the same transaction.

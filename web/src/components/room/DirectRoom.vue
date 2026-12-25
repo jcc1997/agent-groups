@@ -23,6 +23,7 @@ const props = defineProps<{
   decisions: Map<string, CardDecision>
   onSend: (text: string) => Promise<string | null>
   onRetrySend: (localId: string) => void
+  onDeleteSend?: (localId: string) => void
   onDecide: (message: ChatMessage, decision: 'approved' | 'rejected') => void
   onRetryLoad: () => void
   onOpenRoom: (room: Room) => void
@@ -32,7 +33,7 @@ const props = defineProps<{
   retryingUnreplied?: boolean
 }>()
 
-const draftScope = computed(() => `agent:${props.agent.id}:direct`)
+const draftScope = computed(() => props.room?.id || `agent:${props.agent.id}:direct`)
 const draft = ref(readDraft(draftScope.value))
 const sending = ref(false)
 const sendError = ref('')
@@ -199,9 +200,11 @@ async function send(): Promise<void> {
             :key="message.id"
             :message="message"
             :agent="agent"
+            :room-id="props.room?.id"
             :decisions="props.decisions"
             :on-decide="props.onDecide"
             :on-retry-send="props.onRetrySend"
+            :on-delete-send="props.onDeleteSend"
           />
         </div>
       </div>

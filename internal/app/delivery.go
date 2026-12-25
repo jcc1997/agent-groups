@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -89,7 +90,34 @@ func (d *deliveryDispatcher) enqueue(agentID string, msgs []shared.Message, room
 			b.messages = append(b.messages, m)
 		}
 	}
+	b.messages = sortDeliveryBatchMessages(b.messages)
 	d.scheduleLocked(b)
+}
+
+// sortDeliveryBatchMessages orders each room's coalesced messages by their
+// room-global seq while preserving the first-seen room order. This keeps
+// invite (root + reply) and normal fanout messages from the same room_say
+// batch in seq order regardless of which enqueue path ran first, so the
+// envelope latest_seq is the room's maximum.
+func sortDeliveryBatchMessages(messages []shared.Message) []shared.Message {
+	if len(messages) < 2 {
+		return messages
+	}
+	order := make([]string, 0, 2)
+	byRoom := make(map[string][]shared.Message, 2)
+	for _, m := range messages {
+		if _, seen := byRoom[m.RoomID]; !seen {
+			order = append(order, m.RoomID)
+		}
+		byRoom[m.RoomID] = append(byRoom[m.RoomID], m)
+	}
+	out := make([]shared.Message, 0, len(messages))
+	for _, roomID := range order {
+		group := byRoom[roomID]
+		sort.SliceStable(group, func(i, j int) bool { return group[i].Seq < group[j].Seq })
+		out = append(out, group...)
+	}
+	return out
 }
 
 // takeAgent removes and returns the unflushed coalescing batch for agentID,
@@ -228,13 +256,17 @@ func (a *App) deliverBatch(ctx context.Context, b *deliveryBatch) {
 		}
 		child := &deliveryBatch{agentID: b.agentID, roomID: chunkRoom, messages: chunk}
 		if first {
-			child.hasNotices = b.hasNotices
 			child.system = b.system
 			child.systemRollbacks = b.systemRollbacks
 			first = false
 		}
-		a.deliverChunkLocked(ctx, child)
 		msgs = msgs[len(chunk):]
+		if len(msgs) == 0 {
+			// Run the unified notice check after the last room chunk so all
+			// room messages are delivered before the idle notice push.
+			child.hasNotices = b.hasNotices
+		}
+		a.deliverChunkLocked(ctx, child)
 	}
 }
 
@@ -260,6 +292,12 @@ func (a *App) deliverChunk(ctx context.Context, b *deliveryBatch) {
 // M7 site gate: messages queued for an old site are dropped before a row is
 // created (no dangling row); notices/system reminders are cross-room and flow.
 func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
+	if b.hasNotices {
+		// Unified notice push runs once the batch (including split room
+		// chunks and system reminders) has been processed, so room delivery
+		// still comes first and notices only go out while the agent is idle.
+		defer a.finishNoticePushLocked(ctx, b.agentID)
+	}
 	// A coalescing window normally holds one room, but the office-leader
 	// exception lets a leader's window contain both its current site's room
 	// and a niuma-authored office room. Delivery rows are single-room units
@@ -270,7 +308,6 @@ func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
 			for i, part := range parts {
 				child := &deliveryBatch{agentID: b.agentID, roomID: part[0].RoomID, messages: part}
 				if i == 0 {
-					child.hasNotices = b.hasNotices
 					child.system = b.system
 					child.systemRollbacks = b.systemRollbacks
 				}
@@ -293,11 +330,6 @@ func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
 		a.deliverSystemLocked(ctx, b)
 		return
 	}
-	notices, err := a.store.PendingNotices(ctx, b.agentID)
-	if err != nil {
-		a.log.Warn("load pending notices failed", "agentId", b.agentID, "error", err)
-	}
-
 	// M7 site gate: verify immediately before persisting and filter out any
 	// queued message whose room is not the agent's current site. Exception:
 	// niuma-authored office messages are deliverable to that office's leader
@@ -311,16 +343,12 @@ func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
 		}
 		kept := make([]shared.Message, 0, len(b.messages))
 		for _, m := range b.messages {
-			if ok && m.RoomID == siteRoomID {
-				kept = append(kept, m)
+			deliverable, derr := a.messageDeliverableTo(ctx, a.store, b.agentID, m, siteRoomID, ok)
+			if derr != nil {
+				a.log.Warn("delivery routing check failed", "agentId", b.agentID, "messageId", m.ID, "error", derr)
 				continue
 			}
-			officeDelivery, oerr := a.isOfficeLeaderDelivery(ctx, a.store, b.agentID, m)
-			if oerr != nil {
-				a.log.Warn("office-leader delivery check failed", "agentId", b.agentID, "messageId", m.ID, "error", oerr)
-				continue
-			}
-			if officeDelivery {
+			if deliverable {
 				kept = append(kept, m)
 			}
 		}
@@ -335,7 +363,7 @@ func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
 		}
 		b.messages = kept
 	}
-	if len(b.messages) == 0 && len(notices) == 0 && len(b.system) == 0 {
+	if len(b.messages) == 0 && len(b.system) == 0 {
 		return
 	}
 	if len(b.system) > 0 {
@@ -343,7 +371,7 @@ func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
 		// ids to rebuild from; they are delivered as their own "system" row.
 		a.deliverSystemLocked(ctx, b)
 		b.system = nil
-		if len(b.messages) == 0 && len(notices) == 0 {
+		if len(b.messages) == 0 {
 			return
 		}
 	}
@@ -401,12 +429,37 @@ func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
 	a.processReplayRowLocked(ctx, stored, a.lastAppliedSeqFor(b.agentID))
 }
 
-// deliverSystemLocked handles non-room system messages (no_reply reminder) via
-// their own persistent "system" row. Text is not reconstructible from message
-// ids, so a transport failure leaves the row pending until the next hello replay
-// (which fails it terminally — reminders are ephemeral and best-effort).
+// deliverSystemLocked handles non-room system reminders (no_reply) via their
+// own persistent "system" delivery rows. Reminder rows carry no snapshot: text
+// is not reconstructible from message ids, so replay abandons them as
+// best-effort. Notice pushes use deliverSystemRowLocked with a snapshot and
+// are replayable.
 func (a *App) deliverSystemLocked(ctx context.Context, b *deliveryBatch) {
-	if agent, found, err := a.store.GetAgent(ctx, b.agentID); err == nil && found {
+	if len(b.system) == 0 {
+		return
+	}
+	if !a.deliverSystemRowLocked(ctx, b.agentID, strings.Join(b.system, "\n\n"), "") {
+		a.rollbackSystemReminders(b)
+		return
+	}
+	b.systemRollbacks = nil
+}
+
+// deliverRawSystemLocked sends one raw text as a persistent "system" delivery
+// row (no snapshot side effects; used by no_reply reminders).
+func (a *App) deliverRawSystemLocked(ctx context.Context, agentID, text string) bool {
+	return a.deliverSystemRowLocked(ctx, agentID, text, "")
+}
+
+// deliverSystemRowLocked sends one raw text as a persistent "system" delivery
+// row. Shared by no_reply reminders and the unified idle notice push; notice
+// rows carry a JSON snapshot so replay/settle can apply notified_seq and mark
+// system notices delivered only after the row is known applied.
+func (a *App) deliverSystemRowLocked(ctx context.Context, agentID, text, snapshotJSON string) bool {
+	if text == "" {
+		return false
+	}
+	if agent, found, err := a.store.GetAgent(ctx, agentID); err == nil && found {
 		switch agent.Status {
 		case shared.AgentStopped, shared.AgentError, shared.AgentArchived:
 			errText := "agent is " + agent.Status
@@ -414,42 +467,54 @@ func (a *App) deliverSystemLocked(ctx context.Context, b *deliveryBatch) {
 				errText += ": " + le
 			}
 			a.publish("delivery.failed", map[string]any{
-				"agentId": b.agentID, "roomId": "system", "messages": 0,
+				"agentId": agentID, "roomId": "system", "messages": 0,
 				"error": errText,
 			})
-			a.rollbackSystemReminders(b)
-			return
+			return false
 		}
 	}
 	// Never put a system seq ahead of an older pending delivery.
-	if a.replayPendingForAgentLocked(ctx, b.agentID) {
+	if a.replayPendingForAgentLocked(ctx, agentID) {
 		if ctx.Err() == nil {
-			a.notePendingDelivery(b.agentID)
+			a.notePendingDelivery(agentID)
 		}
-		a.log.Info("system reminder dropped: older pending delivery exists", "agentId", b.agentID)
-		a.rollbackSystemReminders(b)
-		return
+		a.log.Info("system message dropped: older pending delivery exists", "agentId", agentID)
+		return false
 	}
 	now := nowString()
-	text := strings.Join(b.system, "\n\n")
-	row := shared.Delivery{ID: id.New("dlv"), AgentID: b.agentID, RoomID: "system",
-		MessageIDs: "[]", RequestedMode: string(runtime.ModeFollowup), Status: shared.DeliveryPending, CreatedAt: now}
+	row := shared.Delivery{ID: id.New("dlv"), AgentID: agentID, RoomID: "system",
+		MessageIDs: "[]", RequestedMode: string(runtime.ModeFollowup), Status: shared.DeliveryPending,
+		CreatedAt: now, NoticeSnapshot: snapshotJSON}
 	stored, ierr := a.store.InsertDeliveryWithSeq(ctx, row)
 	if ierr != nil {
-		a.log.Warn("insert system delivery failed", "agentId", b.agentID, "error", ierr)
-		a.rollbackSystemReminders(b)
-		return
+		a.log.Warn("insert system delivery failed", "agentId", agentID, "error", ierr)
+		return false
 	}
-	applied, lastErr := a.sendWithRetry(ctx, b.agentID, text, stored.ID, stored.Seq)
+	applied, lastErr := a.sendWithRetry(ctx, agentID, text, stored.ID, stored.Seq)
 	if lastErr != nil {
-		if a.deliveryErrorTerminal(ctx, b.agentID, lastErr) {
-			a.failDeliveryRow(ctx, stored, a.classifyDeliverySendError(ctx, b.agentID, lastErr), lastErr.Error(), true)
+		if a.deliveryErrorTerminal(ctx, agentID, lastErr) {
+			a.failDeliveryRow(ctx, stored, a.classifyDeliverySendError(ctx, agentID, lastErr), lastErr.Error(), true)
 		}
-		a.rollbackSystemReminders(b)
-		return
+		return false
+	}
+	// Apply snapshot side effects BEFORE finalizing applied: a crash between
+	// them leaves the row replayable, and replay settlement reapplies the
+	// idempotent snapshot instead of re-pushing a duplicate notice.
+	if snapshotJSON != "" {
+		snap, ok := parseNoticeSnapshot(snapshotJSON)
+		if !ok {
+			a.log.Warn("decode notice snapshot failed", "agentId", agentID, "deliveryId", stored.ID)
+			a.notePendingDelivery(agentID)
+			return false
+		}
+		if err := a.applyNoticeSnapshot(ctx, agentID, snap); err != nil {
+			a.log.Warn("apply notice snapshot failed", "agentId", agentID, "deliveryId", stored.ID, "error", err)
+			a.notePendingDelivery(agentID)
+			return false
+		}
 	}
 	_ = a.store.FinalizeDelivery(ctx, stored.ID, shared.DeliveryApplied, string(applied), "")
-	b.systemRollbacks = nil
+	return true
 }
 
 // rollbackSystemReminders runs the failure callbacks of any queued system

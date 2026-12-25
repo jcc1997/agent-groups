@@ -52,7 +52,7 @@ function chat(overrides: Partial<ChatMessage> = {}): ChatMessage {
     seq: 1,
     author: 'leader-1',
     kind: 'text',
-    text: '',
+    content: [],
     data: {},
     ...overrides,
   }
@@ -121,9 +121,16 @@ describe('MessageBubble markdown rendering', () => {
     expect(table.get('th.md-align-right').text()).toBe('数值')
 
     const anchors = body.findAll('a')
-    expect(anchors).toHaveLength(1)
+    expect(anchors).toHaveLength(2)
     expect(anchors[0]!.text()).toBe('长链接')
     expect(anchors[0]!.attributes('href')).toBe(`https://example.com/${'a'.repeat(120)}`)
+    // The bare URL on the last line is auto-linked too.
+    expect(anchors[1]!.text()).toBe(`https://example.com/${'b'.repeat(120)}`)
+    expect(anchors[1]!.attributes('href')).toBe(`https://example.com/${'b'.repeat(120)}`)
+    for (const anchor of anchors) {
+      expect(anchor.attributes('target')).toBe('_blank')
+      expect(anchor.attributes('rel')).toBe('noopener noreferrer')
+    }
   })
 
   it('keeps a reference card next to rendered Markdown', () => {
@@ -172,7 +179,7 @@ describe('MessageItem markdown rendering', () => {
   it('renders text-kind messages through the shared renderer', () => {
     const wrapper = mount(MessageItem, {
       props: {
-        message: chat({ text: '第一行\n第二行\n\n**粗**\n\n- 一' }),
+        message: chat({ content: ['第一行\n第二行\n\n**粗**\n\n- 一'] }),
         agent,
         decisions: new Map(),
         onDecide: () => {},
@@ -188,7 +195,7 @@ describe('MessageItem markdown rendering', () => {
   it('renders tables in direct-room messages through the shared renderer', () => {
     const wrapper = mount(MessageItem, {
       props: {
-        message: chat({ text: '| a | b |\n| - | - |\n| 1 | 2 |' }),
+        message: chat({ content: ['| a | b |\n| - | - |\n| 1 | 2 |'] }),
         agent,
         decisions: new Map(),
         onDecide: () => {},
@@ -203,7 +210,7 @@ describe('MessageItem markdown rendering', () => {
   it('leaves card-kind messages to their card components', () => {
     const wrapper = mount(MessageItem, {
       props: {
-        message: chat({ kind: 'notice', text: '通知正文' }),
+        message: chat({ kind: 'notice', content: ['通知正文'] }),
         agent,
         decisions: new Map(),
         onDecide: () => {},

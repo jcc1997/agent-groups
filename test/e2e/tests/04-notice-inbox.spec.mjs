@@ -5,14 +5,16 @@ import {
   hubState,
   listMessagesApi,
   mcpTool,
+  mcpToolError,
   openShell,
   uid,
   waitUntilApi,
 } from '../helpers.mjs';
 
 // E3 (rewritten): platform → agent inbox. A resolved approval creates a
-// notice readable through notice_list/notice_read; notices do not occupy room
-// seq (only the decision message is appended); notice cards are messages.
+// unified notice system line readable through notice_list (notice_read is
+// deleted); notices do not occupy room seq (only the decision message is
+// appended); notice cards are messages.
 test('E3 notice inbox: decision creates a readable notice without consuming room seq; notice cards render as messages', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('E3 通知') });
@@ -60,14 +62,16 @@ test('E3 notice inbox: decision creates a readable notice without consuming room
   });
   expect(decision.status).toBe(200);
 
-  // Notice inbox: approval.resolved notice is pending until read.
+  // Unified notice: approval.resolved is a pending system line while the
+  // stopped leader has not pulled it yet.
   const notice = await waitUntilApi(async () => {
     const list = await mcpTool(hub, leader.token, 'notice_list', { limit: 20 });
-    const found = (list.notices || []).find((n) => n.kind === 'approval.resolved');
-    return found ? { list, found } : null;
-  }, { timeout: 10_000, message: 'approval.resolved notice' });
-  expect(notice.found.status).toBe('pending');
-  expect(notice.found.payload?.cardMessageId || notice.found.payload?.refId || JSON.stringify(notice.found.payload)).toContain(cardId);
+    const line = (list.system || []).find((entry) => entry.includes('approval.resolved'));
+    return line ? { list, line } : null;
+  }, { timeout: 10_000, message: 'approval.resolved system notice' });
+  expect(notice.line).toContain('approval.resolved');
+  expect(Array.isArray(notice.list.rooms)).toBe(true);
+  expect(notice.list.notices).toBeUndefined();
 
   // Notice does not occupy room seq: only the decision message was appended.
   const afterMsg = await apiFetch(hub, `/api/v1/rooms/${leader.roomId}/messages?afterSeq=0&limit=100`);
@@ -77,12 +81,14 @@ test('E3 notice inbox: decision creates a readable notice without consuming room
   const cardAfter = afterMsg.body.data.messages.find((m) => m.id === cardId);
   expect(cardAfter.card.status).toBe('approved');
 
-  // Marking the notice read (delivered) removes it from the pending inbox.
-  const read = await mcpTool(hub, leader.token, 'notice_read', { noticeId: notice.found.id });
-  expect(read.status).toBe('delivered');
+  // Pulling counts as seen: the system line is delivered and disappears.
   const listAfter = await mcpTool(hub, leader.token, 'notice_list', { limit: 20 });
-  const reread = (listAfter.notices || []).find((n) => n.id === notice.found.id);
-  expect(reread.status).toBe('delivered');
+  expect(listAfter.notices).toBeUndefined();
+  expect(listAfter.system || []).not.toContain(notice.line);
+
+  // notice_read is deleted: calls fail as unknown tool.
+  const deleted = await mcpToolError(hub, leader.token, 'notice_read', { noticeId: 'notice_gone' });
+  expect(deleted.ok).toBe(false);
 
   // No todo surface.
   const todos = await apiFetch(hub, '/api/v1/todos?status=all');

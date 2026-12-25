@@ -125,7 +125,7 @@ func TestOfficeNiumaHandbackNotifiesLeaderSitedElsewhere(t *testing.T) {
 	out, toolErr := e.callTool(niumaA, "room_say", map[string]any{
 		"roomId":   officeA,
 		"mentions": []string{},
-		"messages": []map[string]any{{"kind": "text", "text": handback}},
+		"messages": []map[string]any{{"kind": "text", "content": []any{handback}}},
 	})
 	if toolErr != nil {
 		t.Fatalf("niuma handback room_say: %v", toolErr)
@@ -207,7 +207,7 @@ func TestOfficeNiumaHandbackNotifiesLeaderSitedElsewhere(t *testing.T) {
 	if _, toolErr := e.callTool(niumaA, "room_say", map[string]any{
 		"roomId":   officeA,
 		"mentions": []string{},
-		"messages": []map[string]any{{"kind": "text", "text": secondHandback}},
+		"messages": []map[string]any{{"kind": "text", "content": []any{secondHandback}}},
 	}); toolErr != nil {
 		t.Fatalf("second niuma handback room_say: %v", toolErr)
 	}
@@ -249,7 +249,7 @@ func TestOfficeNiumaMessagesWhenLeaderAlreadyInOfficeCoalesceOnce(t *testing.T) 
 	texts := []string{"handback one", "handback two", "handback three"}
 	msgsPayload := make([]map[string]any, 0, len(texts))
 	for _, text := range texts {
-		msgsPayload = append(msgsPayload, map[string]any{"kind": "text", "text": text})
+		msgsPayload = append(msgsPayload, map[string]any{"kind": "text", "content": []any{text}})
 	}
 	out, toolErr := e.callTool(niumaID, "room_say", map[string]any{
 		"roomId": officeRoom, "mentions": []string{}, "messages": msgsPayload,
@@ -304,7 +304,7 @@ func TestOfficeNiumaMessagesWhenLeaderAlreadyInOfficeCoalesceOnce(t *testing.T) 
 	// A later niuma message after the batch is caught up becomes seq 2.
 	if _, toolErr := e.callTool(niumaID, "room_say", map[string]any{
 		"roomId": officeRoom, "mentions": []string{},
-		"messages": []map[string]any{{"kind": "text", "text": "handback four"}},
+		"messages": []map[string]any{{"kind": "text", "content": []any{"handback four"}}},
 	}); toolErr != nil {
 		t.Fatalf("later niuma room_say: %v", toolErr)
 	}
@@ -342,7 +342,7 @@ func TestOfficeLeaderMixedRoomWindowDeliversBothRooms(t *testing.T) {
 	bossMsg := e.bossSend(leaderRoom, "direct boss message in leader room")
 	out, toolErr := e.callTool(niumaID, "room_say", map[string]any{
 		"roomId": officeRoom, "mentions": []string{},
-		"messages": []map[string]any{{"kind": "text", "text": "handback in office"}},
+		"messages": []map[string]any{{"kind": "text", "content": []any{"handback in office"}}},
 	})
 	if toolErr != nil {
 		t.Fatalf("niuma room_say: %v", toolErr)
@@ -433,7 +433,7 @@ func TestOfficeLeaderDeliveryWakesIdleLeaderOnNode(t *testing.T) {
 	handback := "Handback: ready for review in office"
 	out, toolErr := env.callTool(niumaID, "room_say", map[string]any{
 		"roomId": officeRoom, "mentions": []string{},
-		"messages": []map[string]any{{"kind": "text", "text": handback}},
+		"messages": []map[string]any{{"kind": "text", "content": []any{handback}}},
 	})
 	if toolErr != nil {
 		t.Fatalf("niuma handback room_say: %v", toolErr)
@@ -505,7 +505,7 @@ func TestOfficeLeaderPendingDeliveryReplaysAfterSiteChangeAndReconnect(t *testin
 	handback := "Handback: pending offline replay"
 	out, toolErr := env.callTool(niumaID, "room_say", map[string]any{
 		"roomId": officeRoom, "mentions": []string{},
-		"messages": []map[string]any{{"kind": "text", "text": handback}},
+		"messages": []map[string]any{{"kind": "text", "content": []any{handback}}},
 	})
 	if toolErr != nil {
 		t.Fatalf("niuma handback room_say: %v", toolErr)
@@ -623,8 +623,11 @@ func TestOfficeLeaderGuaranteeNotBroadened(t *testing.T) {
 		t.Fatalf("create meeting: %v", err)
 	}
 	meetingRoom := res["roomId"].(string)
-	if e.siteRow(leaderID) != meetingRoom || e.siteRow(niumaID) != meetingRoom {
-		t.Fatalf("meeting sites = leader:%s niuma:%s, want %s", e.siteRow(leaderID), e.siteRow(niumaID), meetingRoom)
+	if e.siteRow(leaderID) != meetingRoom {
+		t.Fatalf("leader meeting site = %s, want %s", e.siteRow(leaderID), meetingRoom)
+	}
+	if e.siteRow(niumaID) != officeRoom {
+		t.Fatalf("niuma meeting site = %s, want fixed office %s", e.siteRow(niumaID), officeRoom)
 	}
 	if _, err := e.app.RoomEnter(e.ctx, leaderID, leaderRoom); err != nil {
 		t.Fatalf("leader leave meeting to leader room: %v", err)
@@ -637,7 +640,7 @@ func TestOfficeLeaderGuaranteeNotBroadened(t *testing.T) {
 	// is sited elsewhere, so no delivery/wakeup is generated.
 	if _, toolErr := e.callTool(niumaID, "room_say", map[string]any{
 		"roomId": meetingRoom, "mentions": []string{},
-		"messages": []map[string]any{{"kind": "text", "text": "meeting note, not an office handback"}},
+		"messages": []map[string]any{{"kind": "text", "content": []any{"meeting note, not an office handback"}}},
 	}); toolErr != nil {
 		t.Fatalf("niuma meeting room_say: %v", toolErr)
 	}
@@ -650,15 +653,15 @@ func TestOfficeLeaderGuaranteeNotBroadened(t *testing.T) {
 	}
 
 	// Structural helper rejects leader-authored and non-office messages.
-	leaderAuthored := shared.Message{ID: "msg_office_leader_author", RoomID: officeRoom, AuthorID: leaderID, AuthorKind: shared.RoleLeader, Text: "leader note"}
+	leaderAuthored := shared.Message{ID: "msg_office_leader_author", RoomID: officeRoom, AuthorID: leaderID, AuthorKind: shared.RoleLeader, Content: shared.TextContent("leader note")}
 	if lid, ok, err := e.app.officeLeaderForNiumaMessage(e.ctx, e.store, leaderAuthored); err != nil || ok || lid != "" {
 		t.Fatalf("leader-authored office message routed: leader=%q ok=%v err=%v", lid, ok, err)
 	}
-	meetingNiuma := shared.Message{ID: "msg_meeting_niuma_author", RoomID: meetingRoom, AuthorID: niumaID, AuthorKind: shared.RoleNiuma, Text: "meeting note"}
+	meetingNiuma := shared.Message{ID: "msg_meeting_niuma_author", RoomID: meetingRoom, AuthorID: niumaID, AuthorKind: shared.RoleNiuma, Content: shared.TextContent("meeting note")}
 	if lid, ok, err := e.app.officeLeaderForNiumaMessage(e.ctx, e.store, meetingNiuma); err != nil || ok || lid != "" {
 		t.Fatalf("non-office niuma message routed: leader=%q ok=%v err=%v", lid, ok, err)
 	}
-	officeNiuma := shared.Message{ID: "msg_office_niuma_author", RoomID: officeRoom, AuthorID: niumaID, AuthorKind: shared.RoleNiuma, Text: "office note"}
+	officeNiuma := shared.Message{ID: "msg_office_niuma_author", RoomID: officeRoom, AuthorID: niumaID, AuthorKind: shared.RoleNiuma, Content: shared.TextContent("office note")}
 	if lid, ok, err := e.app.officeLeaderForNiumaMessage(e.ctx, e.store, officeNiuma); err != nil || !ok || lid != leaderID {
 		t.Fatalf("niuma office message route = leader:%q ok=%v err=%v, want %s/true", lid, ok, err, leaderID)
 	}
@@ -690,7 +693,7 @@ func TestOfficeLeaderQueuedHandbackSurvivesRoomEnterBeforeFlush(t *testing.T) {
 	handback := "Handback: queued before room_enter flush"
 	out, toolErr := e.callTool(niumaID, "room_say", map[string]any{
 		"roomId": officeRoom, "mentions": []string{},
-		"messages": []map[string]any{{"kind": "text", "text": handback}},
+		"messages": []map[string]any{{"kind": "text", "content": []any{handback}}},
 	})
 	if toolErr != nil {
 		t.Fatalf("niuma handback room_say: %v", toolErr)
@@ -776,7 +779,7 @@ func TestOfficeLeaderQueuedHandbackSurvivesBossForceRecallBeforeFlush(t *testing
 	handback := "Handback: queued before boss force recall"
 	out, toolErr := e.callTool(niumaID, "room_say", map[string]any{
 		"roomId": officeRoom, "mentions": []string{},
-		"messages": []map[string]any{{"kind": "text", "text": handback}},
+		"messages": []map[string]any{{"kind": "text", "content": []any{handback}}},
 	})
 	if toolErr != nil {
 		t.Fatalf("niuma handback room_say: %v", toolErr)
@@ -882,7 +885,7 @@ func TestOfficeLeaderQueuedHandbacksDedupeWhenReturningToOfficeBeforeFlush(t *te
 	texts := []string{"handback one queued before return", "handback two queued before return"}
 	payload := make([]map[string]any, 0, len(texts))
 	for _, text := range texts {
-		payload = append(payload, map[string]any{"kind": "text", "text": text})
+		payload = append(payload, map[string]any{"kind": "text", "content": []any{text}})
 	}
 	out, toolErr := e.callTool(niumaID, "room_say", map[string]any{
 		"roomId": officeRoom, "mentions": []string{}, "messages": payload,

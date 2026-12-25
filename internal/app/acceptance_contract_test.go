@@ -137,17 +137,17 @@ func acceptanceContractFixtureOn(t *testing.T, env *appEnv, withCoS bool) *accep
 		}
 	}
 
-	// Baseline sites: leader A/B sit in their own leader rooms; the boss (and the
-	// cos when present) sit in the boss room. Without a cos the boss
-	// site is the first leader room created (CreateLeader fallback).
+	// Baseline sites: leader A/B sit in their own leader rooms; the cos (when
+	// present) is fixed in CoS Chat (the boss room). Boss has no site row.
 	wantSites := map[string]string{
-		shared.BossMemberID: f.leaderARoom,
-		f.leaderAID:         f.leaderARoom,
-		f.leaderBID:         f.leaderBRoom,
+		f.leaderAID: f.leaderARoom,
+		f.leaderBID: f.leaderBRoom,
 	}
 	if withCoS {
-		wantSites[shared.BossMemberID] = f.bossRoomID
 		wantSites[f.cosID] = f.bossRoomID
+	}
+	if _, has, err := f.env.store.GetSite(f.ctx, shared.BossMemberID); err != nil || has {
+		t.Fatalf("boss site row: has=%v err=%v, want none", has, err)
 	}
 	f.siteRooms = f.captureSiteRooms(t)
 	if !reflect.DeepEqual(f.siteRooms, wantSites) {
@@ -156,6 +156,8 @@ func acceptanceContractFixtureOn(t *testing.T, env *appEnv, withCoS bool) *accep
 	return f
 }
 
+// principals lists every principal whose Boss read cursors are part of the
+// contract snapshot (Boss keeps read cursors even without a site).
 func (f *acceptanceContractFixture) principals() []string {
 	ps := []string{shared.BossMemberID, f.leaderAID, f.leaderBID}
 	if f.cosID != "" {
@@ -164,12 +166,22 @@ func (f *acceptanceContractFixture) principals() []string {
 	return ps
 }
 
+// sitePrincipals lists the site-bearing principals in the fixture (Boss has no
+// site).
+func (f *acceptanceContractFixture) sitePrincipals() []string {
+	ps := []string{f.leaderAID, f.leaderBID}
+	if f.cosID != "" {
+		ps = append(ps, f.cosID)
+	}
+	return ps
+}
+
 // captureSiteRooms reads the persisted agent_sites.current_room_id rows (raw
-// store read, no fallback) for every principal in the fixture.
+// store read, no fallback) for every site-bearing principal in the fixture.
 func (f *acceptanceContractFixture) captureSiteRooms(t *testing.T) map[string]string {
 	t.Helper()
 	out := map[string]string{}
-	for _, principal := range f.principals() {
+	for _, principal := range f.sitePrincipals() {
 		site, found, err := f.env.store.GetSite(f.ctx, principal)
 		if err != nil || !found {
 			t.Fatalf("get site row %s: found=%v err=%v", principal, found, err)
@@ -449,7 +461,7 @@ func acceptanceSubmitAndVerifySuccess(t *testing.T, f *acceptanceContractFixture
 		Seq:        latestBefore + 1,
 		AuthorID:   actorID,
 		AuthorKind: shared.RoleLeader,
-		Text:       in.summary,
+		Content:    shared.TextContent(in.summary),
 		Kind:       shared.MessageAcceptance,
 		CreatedAt:  now,
 	}
@@ -947,10 +959,10 @@ func acceptanceRequireMessageFields(t *testing.T, label string, got shared.Messa
 	t.Helper()
 	if got.ID != want.ID || got.RoomID != want.RoomID || got.ThreadRootID != "" ||
 		got.Seq != want.Seq || got.AuthorID != want.AuthorID || got.AuthorKind != want.AuthorKind ||
-		got.Text != want.Text || got.Kind != want.Kind || got.Reference != "" ||
+		got.Content.PlainText() != want.Content.PlainText() || got.Kind != want.Kind || got.Reference != "" ||
 		got.ClientMsgID != "" || got.CreatedAt != want.CreatedAt {
 		t.Fatalf("%s: message = %+v, want id=%s room=%s seq=%d author=%s/%s kind=%s text=%q createdAt=%s",
-			label, got, want.ID, want.RoomID, want.Seq, want.AuthorID, want.AuthorKind, want.Kind, want.Text, want.CreatedAt)
+			label, got, want.ID, want.RoomID, want.Seq, want.AuthorID, want.AuthorKind, want.Kind, want.Content.PlainText(), want.CreatedAt)
 	}
 	var mentions []string
 	if err := json.Unmarshal(got.Mentions, &mentions); err != nil {

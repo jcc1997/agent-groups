@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import type { PageProps, Leader } from '../../types'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { PageProps } from '../../types'
 import type { ReferenceCard } from '../../lib/referenceCards'
 import { consumeListFocusPending, markListFocusPending } from '../../lib/listFocusIntent'
 import { useLeaderRoom } from '../../composables/useLeaderRoom'
 import { useChatScroll } from '../../composables/useChatScroll'
 import { useViewport } from '../../composables/useViewport'
-import { leaderPresence, leaderPresenceLabel } from '../../lib/leader'
+import { leaderPresence } from '../../lib/leader'
 import {
   bossSiteKind,
   buildLeaderViews,
@@ -22,7 +22,10 @@ import {
 } from '../../lib/leaderView'
 import { errorMessage } from '../../api/client'
 import { listNodes, type ExecutionNode } from '../../api/nodes'
-import { routePath } from '../../router'
+import { roomMemberId, roomMemberIds, roomMemberRole } from '../../api/rooms'
+import type { Room } from '../../api/types'
+import { roomListKind, type RoomListRow } from '../../lib/roomList'
+import { hashTargetId, routePath } from '../../router'
 import { useAgentsStore } from '../../stores/agents'
 import { useEventsStore } from '../../stores/events'
 import { useMeetingsStore } from '../../stores/meetings'
@@ -42,13 +45,18 @@ import MessageBubble from '../ui/MessageBubble.vue'
 import MessageCard from '../MessageCard.vue'
 import PageHeader from '../ui/PageHeader.vue'
 import SplitLayout from '../ui/SplitLayout.vue'
+import ThreadPanel from '../ui/ThreadPanel.vue'
 import AcceptanceCard from '../room/AcceptanceCard.vue'
-import WorkingIndicator from '../room/WorkingIndicator.vue'
+import RoomActivityLine from '../room/RoomActivityLine.vue'
 import LeaderConfig from '../LeaderConfig.vue'
 import CreateLeaderDialog from './CreateLeaderDialog.vue'
 import DesktopLeaderIndex from './DesktopLeaderIndex.vue'
 
-const props = defineProps<PageProps>()
+// `forceFull` is the module-7 hook: when CoS Chat is expanded, pass true to
+// occupy the room conversation area with the thread panel even on wide screens.
+const props = withDefaults(defineProps<PageProps & { forceFull?: boolean }>(), {
+  forceFull: false,
+})
 
 const agents = useAgentsStore()
 const rooms = useRoomsStore()
@@ -60,9 +68,11 @@ const metaStore = useMetaStore()
 const events = useEventsStore()
 const ui = useUiStore()
 
-const { width } = useViewport()
+const { width, size: viewportSize } = useViewport()
 /** 721–900 is a compact page stack: the list page OR the room page, never both. */
 const isCompact = computed(() => width.value > 720 && width.value <= 900)
+/** Thread panel occupies the conversation area at <= 720px (or via forceFull). */
+const THREAD_FULLSCREEN_MAX_WIDTH = 720
 
 /* --------------------------------- data --------------------------------- */
 
@@ -92,6 +102,9 @@ const directRoomIds = computed<Record<string, string>>(() => {
   return directIds
 })
 
+/** All known room summaries (leader + team rooms) for the list and route resolution. */
+const roomList = computed<Room[]>(() => Object.values(rooms.roomsById))
+
 /**
  * Every leader, archived included. The detail pane resolves from this list so a
  * routed leader stays reachable even when the rows hide it (archived filter).
@@ -115,7 +128,6 @@ const cosPresenceValue = computed(() =>
   cosPresence(cosView.value?.status, bossSiteKind(sites.sites)),
 )
 const cosLatest = computed(() => cosLatestText(cosView.value))
-const bossSiteText = computed(() => sites.bossSiteText)
 
 async function loadNodes(): Promise<void> {
   try {
@@ -137,10 +149,13 @@ async function loadData(force = false): Promise<void> {
       meetings.load(),
     ])
     if (agents.error) pageError.value = agents.error
-    // Preload rooms for every leader (archived included) so toggling the
-    // archived filter on never shows rows without their direct room id.
+    // Preload all room summaries (T7: leader + team rooms with latestMessage
+    // and members) and per-leader rooms so the list and /rooms/{room} resolve.
     const list = buildLeaderViews(agents.agents, nodes.value, {}, { includeArchived: true })
-    await Promise.allSettled(list.map((item) => rooms.loadAgentRooms(item.id, force)))
+    await Promise.allSettled([
+      rooms.loadAllRooms(force),
+      ...list.map((item) => rooms.loadAgentRooms(item.id, force)),
+    ])
     pageLoaded.value = true
   } catch (cause) {
     pageError.value = errorMessage(cause)
@@ -151,16 +166,58 @@ watch(
   () => events.resyncEpoch,
   () => {
     if (!events.resyncEpoch) return
-    void loadData(true)
+    // useLeaderRoom appends after the highest loaded seq on reconnect; don't
+    // force-reload the page/room window here.
     void loadNodes()
   },
 )
 
 /* ----------------------------- route / panes ---------------------------- */
 
-const routeLeaderId = computed(() =>
-  props.route.name === 'leader' || props.route.name === 'leader-config' ? props.route.leaderId : '',
+/** Leader id derived from a room summary: member role=leader, direct/team match. */
+function roomLeaderId(room: Room | undefined): string {
+  if (!room) return ''
+  for (const member of room.members ?? []) {
+    if (roomMemberRole(member) === 'leader') {
+      const id = roomMemberId(member)
+      if (id) return id
+    }
+  }
+  if (room.agentId && allLeaders.value.some((item) => item.id === room.agentId)) return room.agentId
+  const byDirect = allLeaders.value.find((item) => item.directRoomId === room.id)
+  if (byDirect) return byDirect.id
+  const memberIds = roomMemberIds(room)
+  const byMember = allLeaders.value.find((item) => memberIds.includes(item.id))
+  if (byMember) return byMember.id
+  const byAgentRooms = allLeaders.value.find((item) =>
+    (rooms.roomIdsByAgent[item.id] ?? []).includes(room.id),
+  )
+  if (byAgentRooms) return byAgentRooms.id
+  return room.agentId ?? ''
+}
+
+const routeRoom = computed<Room | undefined>(() =>
+  props.route.name === 'leader' ? rooms.roomsById[props.route.leaderId] : undefined,
 )
+const routeRoomListed = computed(() => {
+  const room = routeRoom.value
+  return room && roomListKind(room) ? room.id : ''
+})
+// /rooms/{roomId} resolves a leader/team room to its leader; legacy
+// /rooms/{leaderId} links still map to that leader's Leader room.
+const routeLeaderId = computed(() => {
+  if (props.route.name === 'leader-config') return props.route.leaderId
+  if (props.route.name !== 'leader') return ''
+  const segment = props.route.leaderId
+  if (!segment) return ''
+  if (routeRoomListed.value) return roomLeaderId(routeRoom.value) || segment
+  if (agents.byId.get(segment)?.role === 'leader') return segment
+  const directLeader = Object.entries(directRoomIds.value).find(([, roomId]) => roomId === segment)
+  if (directLeader) return directLeader[0]
+  const roomMatch = allLeaders.value.find((item) => item.directRoomId === segment)
+  if (roomMatch) return roomMatch.id
+  return segment
+})
 const activeId = ref(routeLeaderId.value || '')
 const paneMode = ref<'closed' | 'narrow' | 'open'>(
   routeLeaderId.value ? 'open' : activeId.value ? 'narrow' : 'closed',
@@ -177,6 +234,10 @@ const selectedId = computed(() => routeLeaderId.value || activeId.value)
 const leader = computed<LeaderView | undefined>(() =>
   allLeaders.value.find((item) => item.id === selectedId.value),
 )
+const activeRoomId = computed(() => {
+  if (routeRoomListed.value) return routeRoomListed.value
+  return leader.value?.directRoomId || allLeaders.value.find((item) => item.id === activeId.value)?.directRoomId || ''
+})
 const paneOpen = computed(() => viewState.value !== 'closed')
 const paneState = computed<'closed' | 'narrow' | 'open'>(() =>
   leader.value ? viewState.value : roomRoute.value ? 'open' : 'closed',
@@ -195,11 +256,15 @@ watch(
   { immediate: true },
 )
 
+watch(routeLeaderId, (id) => {
+  if (id) activeId.value = id
+})
+
 watch(
   () => props.route,
   (next) => {
     if (next.name === 'leader' || next.name === 'leader-config') {
-      activeId.value = next.leaderId
+      activeId.value = routeLeaderId.value || next.leaderId
       const pending = consumeListFocusPending()
       paneMode.value = isCompact.value ? 'open' : pending ? 'narrow' : 'open'
     } else if (next.name === 'leaders') {
@@ -236,33 +301,30 @@ function clickIndex(event: MouseEvent): void {
 function focusRoom(): void {
   if (paneMode.value === 'closed') return
   paneMode.value = 'open'
-  if (props.route.name === 'leaders' || (props.route.name === 'leader' && props.route.leaderId !== activeId.value)) {
-    props.onNavigate(routePath({ name: 'leader', leaderId: activeId.value, room: 'direct' }))
+  if (props.route.name === 'leaders' && activeRoomId.value) {
+    props.onNavigate(routePath({ name: 'leader', leaderId: activeRoomId.value, room: 'direct' }))
   }
 }
-function selectLeader(leaderItem: Leader): void {
-  activeId.value = leaderItem.id
+function selectRoom(row: RoomListRow): void {
+  activeId.value = row.leaderId
   if (isCompact.value) {
-    if (props.route.name === 'leader' && props.route.leaderId === leaderItem.id) return
-    props.onNavigate(routePath({ name: 'leader', leaderId: leaderItem.id, room: 'direct' }))
+    if (props.route.name === 'leader' && props.route.leaderId === row.roomId) return
+    props.onNavigate(routePath({ name: 'leader', leaderId: row.roomId, room: 'direct' }))
     return
   }
   // Selecting from the list keeps the list focused (narrow); the URL follows
-  // the selection so reload / back-forward never points at another leader.
+  // the selected room id so reload / back-forward stay on that room.
   paneMode.value = 'narrow'
-  if (props.route.name === 'leader' && props.route.leaderId === leaderItem.id) return
+  if (props.route.name === 'leader' && props.route.leaderId === row.roomId) return
   markListFocusPending()
-  props.onNavigate(routePath({ name: 'leader', leaderId: leaderItem.id, room: 'direct' }))
+  props.onNavigate(routePath({ name: 'leader', leaderId: row.roomId, room: 'direct' }))
 }
-function selectCoS(): void {
-  if (!isCompact.value) markListFocusPending()
-  props.onNavigate(routePath({ name: 'cos' }))
+function openAgentInfo(leaderId: string): void {
+  if (!leaderId) return
+  props.onNavigate(routePath({ name: 'leader-config', leaderId }))
 }
 function backToList(): void {
   props.onNavigate(routePath({ name: 'leaders' }))
-}
-function createCoS(): void {
-  props.onNavigate('/settings/cos')
 }
 
 /* ------------------------------- leader room ----------------------------- */
@@ -270,15 +332,28 @@ function createCoS(): void {
 const {
   isConfig,
   currentRoomId,
+  currentRoom,
   currentMessages,
-  threadTarget,
+  threadRoot,
+  threadReplies,
+  threadMissingId,
+  threadFocusReplyId,
+  threadOpen,
+  threadDraftKey,
+  threadDraft,
+  threadSummaryFor,
   startThread,
   cancelThread,
   repliesFor,
+  updateThreadDraftHtml,
+  updateThreadDraft,
   draft,
   updateDraft,
+  updateDraftState,
   send,
+  sendThread,
   retrySend,
+  deleteMessage,
   decidingId,
   decisionError,
   actionError,
@@ -295,28 +370,43 @@ const {
   initialised: roomInitialised,
   error: roomError,
   reload: reloadRoom,
-  unreplied,
-  retryingUnreplied,
-  retryUnreplied,
   openConfig,
   backToDirect,
   hasEarlierMessages,
+  hasLaterMessages,
   loadingEarlier,
+  loadingLaterMessages,
   loadEarlierMessages,
+  loadLaterMessages,
+  loadAroundMessage,
 } = useLeaderRoom({
   route: () => props.route,
   leader: () => leader.value,
   navigate: (path) => props.onNavigate(path),
 })
 
+const threadFullscreen = computed(
+  () =>
+    threadOpen.value &&
+    !isConfig.value &&
+    (props.forceFull ||
+      viewportSize.value === 'small' ||
+      width.value <= THREAD_FULLSCREEN_MAX_WIDTH),
+)
+const threadRootCard = computed(() => threadRoot.value?.card)
+
 // Chat scrolling: open on the newest message, follow only from the bottom,
 // hint otherwise, and pull one earlier page near the top.
 const roomBodyRef = ref<HTMLElement | null>(null)
 const {
+  pendingNew,
   hasNewMessages,
   scrollToBottom,
   onScroll,
+  syncScrollPosition,
   resetToBottom,
+  holdNextAppend,
+  resetWindowState,
 } = useChatScroll({
   el: roomBodyRef,
   count: () => currentMessages.value.length,
@@ -327,7 +417,182 @@ const {
   autoScroll: () => !isConfig.value,
 })
 
-watch(currentRoomId, () => resetToBottom())
+watch(currentRoomId, () => {
+  resetToBottom()
+  msgTargetHint.value = ''
+  handledHashKey = ''
+})
+
+/* --------------------------- #msg- deep link ---------------------------- */
+
+const msgTargetHint = ref('')
+const flashMessageId = ref('')
+let flashTimer: ReturnType<typeof setTimeout> | null = null
+let handledHashKey = ''
+let resolvingMessageHash = false
+const locationHashTick = ref(0)
+
+const activeHash = computed(() => {
+  const fromRoute = (props.route as { hash?: string }).hash
+  if (typeof fromRoute === 'string' && fromRoute) return fromRoute
+  void locationHashTick.value
+  return typeof window !== 'undefined' ? window.location.hash : ''
+})
+
+const messageHashId = computed(() => {
+  const hash = activeHash.value
+  if (!hash) return ''
+  const target = hashTargetId(hash)
+  return target.startsWith('msg-') ? target.slice(4) : ''
+})
+
+function onWindowHashChange(): void {
+  locationHashTick.value += 1
+}
+
+async function focusMessage(id: string): Promise<void> {
+  await nextTick()
+  const root = roomBodyRef.value
+  if (!root) return
+  const safeId = id.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+  const target =
+    (root.querySelector(`[data-message-id="${safeId}"]`) as HTMLElement | null) ??
+    (root.querySelector(`#msg-${safeId.replace(/^#/, '')}`) as HTMLElement | null)
+  if (!target) return
+  if (typeof target.scrollIntoView === 'function') {
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  } else {
+    root.scrollTop = Math.max(0, target.offsetTop - root.clientHeight / 2)
+  }
+  flashMessageId.value = id
+  if (flashTimer) clearTimeout(flashTimer)
+  flashTimer = setTimeout(() => {
+    flashMessageId.value = ''
+    flashTimer = null
+  }, 1400)
+  syncScrollPosition()
+}
+
+function clearMessageFlash(): void {
+  flashMessageId.value = ''
+  if (flashTimer) {
+    clearTimeout(flashTimer)
+    flashTimer = null
+  }
+}
+
+async function applyMessageHash(): Promise<void> {
+  const id = messageHashId.value
+  if (!id) {
+    msgTargetHint.value = ''
+    handledHashKey = ''
+    clearMessageFlash()
+    return
+  }
+  // T11b thread deep links take precedence when both query params are present.
+  const currentRoute = props.route
+  if (currentRoute.name === 'leader' && currentRoute.thread) {
+    clearMessageFlash()
+    return
+  }
+  if (!leader.value || !roomInitialised.value || !currentRoomId.value) return
+  if (isConfig.value) return
+  if (resolvingMessageHash) return
+  const key = `${currentRoomId.value}:${activeHash.value}:${id}`
+  if (handledHashKey === key) return
+  handledHashKey = key
+  msgTargetHint.value = ''
+  resolvingMessageHash = true
+  holdNextAppend()
+  try {
+    const inWindow = currentMessages.value.some((message) => message.id === id)
+    if (inWindow) {
+      await focusMessage(id)
+      return
+    }
+    const found = await loadAroundMessage(id)
+    if (!found) {
+      msgTargetHint.value = '这条消息不存在或还没加载'
+      if (hasLaterMessages.value) {
+        await rooms.loadMessages(currentRoomId.value)
+      }
+      await nextTick()
+      resetWindowState()
+      resetToBottom()
+      return
+    }
+    await focusMessage(id)
+  } finally {
+    resolvingMessageHash = false
+    resetWindowState()
+  }
+}
+
+watch(
+  [
+    activeHash,
+    messageHashId,
+    () => (props.route.name === 'leader' ? props.route.thread : ''),
+    () => roomInitialised.value,
+    () => currentRoomId.value,
+    () => isConfig.value,
+  ],
+  () => {
+    void applyMessageHash()
+  },
+  { immediate: true, flush: 'post' },
+)
+
+function onNewMessagesClick(): void {
+  scrollToBottom()
+  if (hasLaterMessages.value && !loadingLaterMessages.value) void loadLaterMessages()
+}
+
+async function onFocusMessageEvent(event: Event): Promise<void> {
+  const detail = (event as CustomEvent<{ id?: string; roomId?: string }>).detail
+  const id = detail?.id?.trim() ?? ''
+  if (!id || props.route.name !== 'leader' || isConfig.value) return
+  if (!roomInitialised.value || !currentRoomId.value) return
+  if (currentMessages.value.some((message) => message.id === id)) {
+    await focusMessage(id)
+    return
+  }
+  holdNextAppend()
+  try {
+    const found = await loadAroundMessage(id)
+    if (found) await focusMessage(id)
+    else msgTargetHint.value = '这条消息不存在或还没加载'
+  } finally {
+    resetWindowState()
+  }
+}
+
+function handleRoomScroll(): void {
+  onScroll()
+  const node = roomBodyRef.value
+  if (!node || isConfig.value) return
+  if (!hasLaterMessages.value || loadingLaterMessages.value) return
+  if (node.clientHeight > 0 && node.scrollHeight - node.scrollTop - node.clientHeight <= 80) {
+    void loadLaterMessages()
+  }
+}
+
+onMounted(() => {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('hashchange', onWindowHashChange)
+    window.addEventListener('ag-focus-message', onFocusMessageEvent)
+  }
+})
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('hashchange', onWindowHashChange)
+    window.removeEventListener('ag-focus-message', onFocusMessageEvent)
+  }
+  if (flashTimer) {
+    clearTimeout(flashTimer)
+    flashTimer = null
+  }
+})
 
 // The Leader config is a long form rendered in the same scroll container as
 // the chat timeline: opening it must land on its header (取消 / 重启 / 保存),
@@ -356,7 +621,25 @@ function quoteReference(card: ReferenceCard): void {
 const leaderPresenceValue = computed(() =>
   leaderPresence(leader.value?.status, leaderSites.value[leader.value?.id ?? '']),
 )
-const leaderPresenceText = computed(() => leaderPresenceLabel(leaderPresenceValue.value))
+const roomIsTeam = computed(() => {
+  const kind = (currentRoom.value?.kind ?? rooms.roomsById[currentRoomId.value]?.kind ?? '').toLowerCase()
+  return kind === 'office' || kind === 'work'
+})
+const roomTitle = computed(() => {
+  if (!leader.value) return ''
+  return roomIsTeam.value ? `${leader.value.name} 的团队` : leader.value.name
+})
+const roomStatusText = computed(() => {
+  const current = leader.value
+  if (!current) return ''
+  const status = current.status
+  if (status === 'error') return '出错'
+  if (status === 'busy' || status === 'starting' || status === 'unreplied' || current.agent?.working === true) {
+    return '工作中'
+  }
+  if (status === 'stopped' || status === 'stalled' || status === 'offline') return '已停止'
+  return '空闲'
+})
 
 /* ------------------------------- creating ------------------------------- */
 
@@ -392,7 +675,8 @@ async function createLeader(value: CreateValue): Promise<void> {
     showCreate.value = false
     await loadData(true)
     activeId.value = created.id
-    props.onNavigate(routePath({ name: 'leader', leaderId: created.id, room: 'direct' }))
+    const createdRoomId = directRoomIds.value[created.id] || created.id
+    props.onNavigate(routePath({ name: 'leader', leaderId: createdRoomId, room: 'direct' }))
   } catch (cause) {
     createError.value = errorMessage(cause)
   } finally {
@@ -402,10 +686,6 @@ async function createLeader(value: CreateValue): Promise<void> {
 
 /* ------------------------------- timeline -------------------------------- */
 
-function handleThreadToggle(message: (typeof currentMessages.value)[number], open: boolean): void {
-  if (open) startThread(message)
-  else if (threadTarget.value?.id === message.id) cancelThread()
-}
 function onCardDecide(id: string, status: 'approved' | 'rejected'): void {
   void decideById(id, status)
 }
@@ -418,8 +698,8 @@ function onCardDefer(card: Parameters<typeof deferMeeting>[0]): void {
 function onRetry(localId: string): void {
   void retrySend(localId)
 }
-function onRetryUnreplied(): void {
-  void retryUnreplied()
+function onDelete(localId: string): void {
+  deleteMessage(localId)
 }
 function seedOfMessage(message: LeaderMessage): string {
   if (message.from === 'boss') return '你'
@@ -435,15 +715,6 @@ function roleOfMessage(message: LeaderMessage): string {
   return ''
 }
 
-const replyTarget = computed(() => {
-  const target = threadTarget.value
-  if (!target) return undefined
-  return {
-    name: target.name,
-    excerpt: target.text || (target.card ? target.card.title || '' : ''),
-    onCancel: cancelThread,
-  }
-})
 </script>
 
 <template>
@@ -465,7 +736,9 @@ const replyTarget = computed(() => {
     <SplitLayout variant="leader" :state="paneState" :class="{ 'is-compact': isCompact }">
       <template #index>
         <DesktopLeaderIndex
-          :leaders="leaders"
+          :rooms="roomList"
+          :agents="agents.agents"
+          :leaders="allLeaders"
           :leader-sites="leaderSites"
           :cos="cosView"
           :cos-unread="cosUnread"
@@ -474,13 +747,13 @@ const replyTarget = computed(() => {
           :cos-node="cosNode"
           :cos-loading="cosStore.loading && !cosStore.loaded"
           :loading="!pageLoaded"
+          :active-room-id="activeRoomId"
           :active-id="selectedId"
           :show-archived="showArchived"
           :archived-count="archivedLeaderCount"
           :on-toggle-archived="() => (showArchived = !showArchived)"
-          :on-select="selectLeader"
-          :on-select-co-s="selectCoS"
-          :on-create-co-s="createCoS"
+          :on-select-room="selectRoom"
+          :on-open-agent="openAgentInfo"
           :on-create="() => (showCreate = true)"
           :on-click-index="clickIndex"
           :on-focus-list="focusList"
@@ -495,42 +768,40 @@ const replyTarget = computed(() => {
         </button>
       </div>
 
-      <section v-if="leader && paneOpen" class="room" @focusin="focusRoom" @click="focusRoom">
-        <header class="room-head">
+      <section
+        v-if="leader && paneOpen"
+        class="room"
+        :class="{
+          'thread-open': threadOpen && !isConfig,
+          'thread-fullscreen': threadFullscreen && !isConfig,
+        }"
+        @focusin="focusRoom"
+        @click="focusRoom"
+      >
+        <header v-show="!threadFullscreen" class="room-head">
           <div class="room-head-inner">
             <div class="room-title-row">
               <div>
-                <div class="room-name">{{ leader.name }}</div>
+                <div class="room-name" data-testid="room-name">{{ roomTitle }}</div>
                 <div class="room-meta">
-                  <span>{{ leader.runtime }}</span>
-                  <span class="room-presence" :data-presence="leaderPresenceValue">{{ leaderPresenceText }}</span>
-                  <span v-if="unreplied" class="room-unreplied">
-                    未回复
-                    <button
-                      type="button"
-                      class="room-retry"
-                      data-testid="unreplied-retry"
-                      :disabled="retryingUnreplied"
-                      @click.stop="onRetryUnreplied"
-                    >{{ retryingUnreplied ? '重试中…' : '重试' }}</button>
-                  </span>
-                  <span class="room-site">{{ bossSiteText }}</span>
+                  <span class="room-presence" :data-presence="leaderPresenceValue">{{ roomStatusText }}</span>
                 </div>
               </div>
             </div>
             <IconButton
               v-if="!isConfig"
               class="room-config-entry"
-              label="Leader 配置"
-              data-testid="leader-config-open"
+              label="查看 Agent"
+              title="查看 Agent"
+              data-testid="room-info"
               :on-click="openConfig"
             >
-              <Icon name="settings" :size="15" />
+              <Icon name="info" :size="15" />
             </IconButton>
           </div>
         </header>
 
-        <div ref="roomBodyRef" class="room-body" @scroll.passive="onScroll">
+        <div v-show="!threadFullscreen" ref="roomBodyRef" class="room-body" @scroll.passive="handleRoomScroll">
           <div class="room-inner">
             <LeaderConfig v-if="isConfig" :leader-id="leader.id" :on-back="backToDirect" />
 
@@ -544,6 +815,13 @@ const replyTarget = computed(() => {
                 :on-retry="reloadRoom"
                 test-id="leader-room-error"
               />
+
+              <p
+                v-if="msgTargetHint"
+                class="msg-target-hint"
+                data-testid="msg-target-hint"
+                role="status"
+              >{{ msgTargetHint }}</p>
 
               <div v-if="roomBusy && !currentMessages.length" class="timeline-skeleton" aria-hidden="true">
                 <div v-for="index in 3" :key="index" class="skeleton-msg">
@@ -578,6 +856,9 @@ const replyTarget = computed(() => {
                   <div
                     v-if="message.kind === 'decision'"
                     class="decision-line"
+                    :class="{ 'is-msg-target': flashMessageId === message.id }"
+                    :id="'msg-' + message.id"
+                    :data-message-id="message.id"
                     data-testid="decision-card"
                     :data-decision="message.decision"
                   >
@@ -586,19 +867,33 @@ const replyTarget = computed(() => {
                   </div>
                   <MessageBubble
                     v-else
+                    :id="'msg-' + message.id"
+                    :class="{ 'is-msg-target': flashMessageId === message.id }"
+                    :message-id="message.id"
+                    :room-id="currentRoomId"
+                    :requests="message.requests"
+                    :decisions="message.decisions"
                     :name="message.name"
                     :seed="seedOfMessage(message)"
                     :role="roleOfMessage(message)"
+                    :boss-authored="message.bossAuthored"
                     :text="message.text"
+                    :content="message.content"
                     :html="message.html"
                     :images="message.images"
+                    :mentions="message.mentions"
                     :reference="message.reference"
                     :on-ref-quote="quoteReference"
                     :replies="repliesFor(message)"
+                    :thread-enabled="true"
+                    :thread-summary="threadSummaryFor(message)"
+                    :leader-name="leader.name"
+                    :cos-name="cosView?.name || 'CoS'"
                     :at="message.at"
+                    :pending="message.pending"
                     :tone="message.from === 'boss' ? 'boss' : message.from === 'cos' ? 'cos' : 'leader'"
-                    :on-start-thread="() => startThread(message)"
-                    :on-thread-toggle="(open: boolean) => handleThreadToggle(message, open)"
+                    :on-reply="() => startThread(message)"
+                    :on-open-thread="() => startThread(message)"
                     :on-mention="mention"
                   >
                     <MessageCard
@@ -629,9 +924,29 @@ const replyTarget = computed(() => {
                       data-testid="message-retry"
                       @click="onRetry(message.id)"
                     >重发</button>
+                    <button
+                      type="button"
+                      class="leader-msg-retry"
+                      data-testid="message-delete"
+                      @click="onDelete(message.id)"
+                    >删除</button>
                   </div>
                 </template>
-                <WorkingIndicator v-if="currentRoomId" :room-id="currentRoomId" />
+                <RoomActivityLine
+                  v-if="currentRoomId"
+                  :room-id="currentRoomId"
+                  :leader-id="leader.id"
+                  :on-navigate="props.onNavigate"
+                />
+              </div>
+              <div v-if="hasLaterMessages" class="load-earlier-row load-later-row">
+                <button
+                  type="button"
+                  class="btn btn-sm load-earlier"
+                  data-testid="load-later"
+                  :disabled="loadingLaterMessages"
+                  @click="loadLaterMessages"
+                >{{ loadingLaterMessages ? '加载中…' : '加载更多消息' }}</button>
               </div>
             </template>
           </div>
@@ -640,28 +955,76 @@ const replyTarget = computed(() => {
             type="button"
             class="new-messages-pill"
             data-testid="new-messages"
-            @click="scrollToBottom"
-          >有新消息 ↓</button>
+            @click="onNewMessagesClick"
+          >{{ pendingNew }} 条新消息 ↓</button>
         </div>
 
         <Composer
           v-if="!isConfig"
+          v-show="!threadFullscreen"
           ref="composerRef"
           allow-images
-          :model-value="draft"
+          :model-value="draft.html"
+          :initial-images="draft.images"
+          :initial-reference="draft.reference"
+          :draft-key="currentRoomId"
           :on-update="updateDraft"
+          :on-draft-change="updateDraftState"
           :on-send="send"
-          :reply-to="replyTarget"
           :token-sources="composerTokenSources"
           :skill-ids="leaderSkillIds"
           :skill-options="skillOptions"
           :token-request="tokenRequest || undefined"
         />
+
+        <ThreadPanel
+          v-if="threadOpen && !isConfig"
+          :root="threadRoot"
+          :replies="threadReplies"
+          :mentions="threadRoot?.mentions"
+          :missing-thread-id="threadMissingId"
+          :focus-reply-id="threadFocusReplyId"
+          :fullscreen="threadFullscreen"
+          :force-full="props.forceFull"
+          :room-id="currentRoomId"
+          :draft="threadDraft"
+          :draft-key="threadDraftKey"
+          :on-close="cancelThread"
+          :on-send="sendThread"
+          :on-update-draft-html="updateThreadDraftHtml"
+          :on-update-draft-state="updateThreadDraft"
+          :on-retry-reply="retrySend"
+          :on-delete-reply="deleteMessage"
+          :token-sources="composerTokenSources"
+          :skill-ids="leaderSkillIds"
+          :skill-options="skillOptions"
+          :token-request="tokenRequest || undefined"
+        >
+          <MessageCard
+            v-if="threadRoot && threadRootCard"
+            :card="threadRootCard"
+            :leaders="leaders"
+            :cos-name="cosView?.name"
+            :on-decide="onCardDecide"
+            :on-confirm-meeting="onCardConfirm"
+            :on-defer-meeting="onCardDefer"
+          >
+            <template v-if="threadRootCard.kind === 'acceptance'" #acceptance>
+              <AcceptanceCard
+                :card="threadRootCard"
+                :deciding="decidingId === threadRoot.id"
+                :error-text="decisionError"
+                :on-accept="() => threadRoot && decideById(threadRoot.id, 'approved')"
+                :on-reject="() => threadRoot && decideById(threadRoot.id, 'rejected')"
+              />
+            </template>
+          </MessageCard>
+        </ThreadPanel>
       </section>
 
       <div v-else-if="!leader && roomRoute && pageLoaded" class="leader-room-missing">
-        <EmptyState title="没有找到这个 leader" description="它可能已被删除，或链接有误。">
-          <Button :on-click="backToList">返回 Leader 列表</Button>
+        <EmptyState title="没有找到这个房间" description="它可能已被删除，或链接有误。">
+          <Button :on-click="backToList">返回房间列表</Button>
         </EmptyState>
       </div>
     </SplitLayout>
@@ -678,6 +1041,28 @@ const replyTarget = computed(() => {
 </template>
 
 <style scoped>
+.msg-target-hint {
+  margin: 0 0 var(--space-2);
+  font-size: 11px;
+  color: var(--muted);
+}
+:deep(.is-msg-target) {
+  border-radius: 6px;
+  background: var(--copper-soft);
+  box-shadow: 0 0 0 3px rgba(160, 78, 44, .3);
+  animation: msg-target-flash 1.4s var(--ease);
+}
+@keyframes msg-target-flash {
+  0%, 25% {
+    background: var(--copper-soft);
+    box-shadow: 0 0 0 3px rgba(160, 78, 44, .35);
+  }
+  100% {
+    background: var(--copper-soft);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+.load-later-row { margin-top: var(--space-2); }
 .room-unreplied { display: inline-flex; align-items: center; gap: var(--space-1-5); color: var(--amber); }
 .room-retry {
   border: 1px solid currentColor;

@@ -1,5 +1,6 @@
 import { asRecord, listOf, pick, pickString } from '../api/normalize'
 import type { ChatMessage, DecisionInfo, Message } from '../api/types'
+import { messageText } from './messageContent'
 import type {
   AcceptanceCard as ViewAcceptanceCard,
   ApprovalCard as ViewApprovalCard,
@@ -67,7 +68,7 @@ export interface ApprovalCardView {
 export function approvalCardView(message: Message): ApprovalCardView {
   const data = dataOf(message)
   return {
-    action: textOf(data, 'action', 'title', 'summary') || message.text,
+    action: textOf(data, 'action', 'title', 'summary') || messageText(message),
     summary: textOf(data, 'summary', 'why', 'reason', 'detail', 'description'),
     risk: textOf(data, 'risk', 'impact', 'consequence'),
     options: normalizeStringList(pick(data, 'options', 'choices') ?? []),
@@ -83,7 +84,7 @@ export interface NoticeCardView {
 export function noticeCardView(message: Message): NoticeCardView {
   const data = dataOf(message)
   return {
-    text: textOf(data, 'summary', 'text', 'message', 'body') || message.text,
+    text: textOf(data, 'summary', 'text', 'message', 'body') || messageText(message),
     level: pickString(data, 'level', 'severity', 'tone'),
   }
 }
@@ -120,9 +121,9 @@ export function acceptanceCardView(message: Message): AcceptanceCardView {
     title:
       textOf(data, 'title', 'issueTitle', 'issue_title') ||
       textOf(data, 'summary') ||
-      message.text ||
+      messageText(message) ||
       '验收',
-    summary: textOf(data, 'summary', 'what', 'description') || message.text,
+    summary: textOf(data, 'summary', 'what', 'description') || messageText(message),
     howVerified,
     evidence: normalizeEvidence(pick(data, 'evidence', 'artifacts') ?? []),
     knownLimits: textOf(data, 'knownLimits', 'known_limits', 'limits', 'limitations'),
@@ -188,7 +189,7 @@ export function resolveCardDecision(cardMessageId: string, messages: ChatMessage
       confirmed = {
         refMessageId: cardMessageId,
         decision: pickString(data, 'decision', 'result', 'verdict') ?? '',
-        note: pickString(data, 'note', 'reason', 'text') ?? (message.text || undefined),
+        note: pickString(data, 'note', 'reason', 'text') ?? (messageText(message) || undefined),
         messageId: message.id,
       }
     }
@@ -226,7 +227,7 @@ export function decisionsForRoom(messages: ChatMessage[]): Map<string, CardDecis
       index.set(ref, {
         status: 'decided',
         decision: pickString(data, 'decision', 'result', 'verdict') ?? '',
-        note: pickString(data, 'note', 'reason') ?? (message.text || undefined),
+        note: pickString(data, 'note', 'reason') ?? (messageText(message) || undefined),
         localMessageId: message.id,
       })
     }
@@ -333,7 +334,7 @@ export function messageCardView(message: Message, messages: ChatMessage[] = []):
     const card: ViewNoticeCard = {
       kind: 'notice',
       id,
-      text: pickString(payload, 'text', 'title', 'summary') || view.text || message.text || '',
+      text: pickString(payload, 'text', 'title', 'summary') || view.text || messageText(message) || '',
     }
     return card
   }
@@ -343,7 +344,7 @@ export function messageCardView(message: Message, messages: ChatMessage[] = []):
     const card: ViewApprovalCard = {
       kind: 'approval',
       id,
-      title: pickString(payload, 'title', 'action') || view.action || message.text || '审批',
+      title: pickString(payload, 'title', 'action') || view.action || messageText(message) || '审批',
       why: pickString(payload, 'why', 'summary', 'detail') || view.summary || '',
       risk: pickString(payload, 'risk', 'impact') || view.risk || '',
       status: approvalStatus(payload.status, id, messages),
@@ -357,7 +358,7 @@ export function messageCardView(message: Message, messages: ChatMessage[] = []):
     const card: ViewMeetingRequestCard = {
       kind: 'meeting_request',
       id,
-      title: pickString(payload, 'title') || textOf(data, 'title') || message.text || '会议请求',
+      title: pickString(payload, 'title') || textOf(data, 'title') || messageText(message) || '会议请求',
       agenda: pickString(payload, 'agenda') || textOf(data, 'agenda') || undefined,
       participantIds,
       meetingId: pickString(payload, 'meetingId', 'meeting_id') || pickString(data, 'meetingId', 'meeting_id') || undefined,

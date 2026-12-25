@@ -169,19 +169,9 @@ func (a *App) CreateLeaderBy(ctx context.Context, actorID string, in shared.Crea
 		if err := q.ReplaceAgentToken(ctx, agentID, hash, now); err != nil {
 			return err
 		}
-		// M7 site: a new leader starts sited in its leader room; the boss gets
-		// an initial site row on the earliest room (leader room on legacy/no
-		// cos instances; the cos creation later resets both to the
-		// boss room).
+		// Site: a new leader starts sited in its leader room. Boss has no site.
 		if err := q.SetSite(ctx, agentID, roomID, now); err != nil {
 			return err
-		}
-		if _, has, serr := q.GetSite(ctx, shared.BossMemberID); serr != nil {
-			return serr
-		} else if !has {
-			if err := q.SetSite(ctx, shared.BossMemberID, roomID, now); err != nil {
-				return err
-			}
 		}
 		return a.auditWith(ctx, q, actorID, "agent.create", agentID, "", "",
 			map[string]any{"role": shared.RoleLeader, "runtime": cfg.Runtime, "model": cfg.Model, "roleTemplate": cfg.RoleTemplate, "nodeId": nodeID, "roomId": roomID, "officeRoomId": officeRoomID})
@@ -414,6 +404,7 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 		a.recordRecoveryAttempt(ctx, agentID, recoveryAction, recoveryResultOK, true)
 	}
 	a.publishAgentStatus(ctx, agentID, "started")
+	a.scheduleNoticeCheck(ctx, agentID)
 	return agent, nil
 }
 

@@ -52,10 +52,10 @@ func waitPendingDeliveryError(t *testing.T, env *appEnv, agentID, substr string)
 func interruptRoomSay(t *testing.T, env *appEnv, authorID, roomID, text string) {
 	t.Helper()
 	if _, toolErr := env.callTool(authorID, "room_say", map[string]any{
-		"roomId": roomID,
+		"roomId":    roomID,
+		"interrupt": true,
 		"messages": []map[string]any{{
-			"text": text,
-			"data": map[string]any{"interrupt": true},
+			"content": []any{text},
 		}},
 	}); toolErr != nil {
 		t.Fatalf("room_say interrupt: %v", toolErr)
@@ -126,9 +126,9 @@ func TestInterruptDeliveryNormalMessageStaysFollowup(t *testing.T) {
 		t.Fatalf("normal send = %+v, want mode=followup", sends)
 	}
 	if _, err := env.app.BossSendMessage(ctx, roomID, shared.BossMessageInput{
-		Kind: shared.MessageText, Text: "explicit false", Data: json.RawMessage(`{"interrupt":false}`),
+		Kind: shared.MessageText, Content: shared.TextContent("plain boss message"),
 	}); err != nil {
-		t.Fatalf("boss explicit false: %v", err)
+		t.Fatalf("plain boss message: %v", err)
 	}
 	sends = env.waitSends(leaderID, 2)
 	if sends[1].mode != runtime.ModeFollowup {
@@ -508,7 +508,7 @@ func TestInterruptDeliveryReplayClassifiesFromMessageDataWhenRowSaysFollowup(t *
 	msg := shared.Message{
 		ID: "msg_raw_interrupt", RoomID: leaderRoom, Seq: 1,
 		AuthorID: cosID, AuthorKind: shared.AuthorCoS,
-		Text: "raw interrupt flag", Kind: shared.MessageText,
+		Content: shared.TextContent("raw interrupt flag"), Kind: shared.MessageText,
 		Data: json.RawMessage(`{"interrupt":true}`), CreatedAt: nowString(),
 	}
 	if err := env.store.InsertMessage(ctx, msg); err != nil {
@@ -668,7 +668,7 @@ func TestInterruptDeliveryAuthorizationCombinations(t *testing.T) {
 		m := shared.Message{
 			ID: "msg_auth", RoomID: roomID, Seq: 1,
 			AuthorID: authorID, AuthorKind: authorKind,
-			Text: "auth check", Kind: shared.MessageText, CreatedAt: nowString(),
+			Content: shared.TextContent("auth check"), Kind: shared.MessageText, CreatedAt: nowString(),
 		}
 		if data != "" {
 			m.Data = json.RawMessage(data)
@@ -715,38 +715,47 @@ func TestInterruptDeliveryForgedAndNonBossRoomMessagesStayFollowup(t *testing.T)
 			t.Fatalf("create niuma: %v", err)
 		}
 		setTestAgentStatus(t, env, leaderID, shared.AgentRunning)
-		interruptRoomSay(t, env, created.Agent.ID, created.RoomID, "forged niuma interrupt")
-
-		sends := env.waitSends(leaderID, 1)
-		if len(sends) != 1 || sends[0].mode != runtime.ModeFollowup {
-			t.Fatalf("forged niuma interrupt send = %+v, want followup", sends)
+		// New room_say rejects interrupt from Niuma in an office room (only
+		// Leader -> Niuma is allowed there), and rejects nested data.interrupt.
+		if _, toolErr := env.callTool(created.Agent.ID, "room_say", map[string]any{
+			"roomId":    created.RoomID,
+			"interrupt": true,
+			"messages":  []map[string]any{{"content": []any{"forged niuma interrupt"}}},
+		}); toolErr == nil {
+			t.Fatalf("forged niuma interrupt was accepted, want BAD_ARG")
+		}
+		if _, toolErr := env.callTool(created.Agent.ID, "room_say", map[string]any{
+			"roomId":   created.RoomID,
+			"messages": []map[string]any{{"content": []any{"forged niuma data"}, "data": map[string]any{"interrupt": true}}},
+		}); toolErr == nil {
+			t.Fatalf("forged nested data.interrupt was accepted, want BAD_ARG")
+		}
+		if sends := env.rt.sendsFor(leaderID); len(sends) != 0 {
+			t.Fatalf("forged niuma interrupt leaked sends = %+v", sends)
 		}
 		if env.rt.cancelCountFor(leaderID) != 0 {
 			t.Fatalf("forged interrupt must not cancel, cancels=%d", env.rt.cancelCountFor(leaderID))
 		}
-		rows := waitAppliedDeliveries(t, env, leaderID, 1)
-		if rows[0].RequestedMode != string(runtime.ModeFollowup) || rows[0].AppliedMode != string(runtime.ModeFollowup) {
-			t.Fatalf("forged row = requested %q applied %q, want followup/followup", rows[0].RequestedMode, rows[0].AppliedMode)
-		}
 	})
 
-	t.Run("boss http interrupt outside boss room", func(t *testing.T) {
+	t.Run("boss http interrupt data rejected", func(t *testing.T) {
 		env := newAppEnv(t)
 		ctx := context.Background()
 		leaderID, _, leaderRoom := env.createLeader("Leader A")
 		setTestAgentStatus(t, env, leaderID, shared.AgentRunning)
+		// Boss HTTP messages may not carry data.interrupt (only room_say's
+		// top-level interrupt parameter can mark an interrupt).
 		if _, err := env.app.BossSendMessage(ctx, leaderRoom, shared.BossMessageInput{
-			Kind: shared.MessageText, Text: "boss flag outside boss room",
+			Kind: shared.MessageText, Content: shared.TextContent("boss flag outside boss room"),
 			Data: json.RawMessage(`{"interrupt":true}`),
-		}); err != nil {
-			t.Fatalf("boss send message: %v", err)
+		}); err == nil {
+			t.Fatalf("boss data.interrupt was accepted, want BAD_ARG")
 		}
-		sends := env.waitSends(leaderID, 1)
-		if len(sends) != 1 || sends[0].mode != runtime.ModeFollowup {
-			t.Fatalf("boss outside boss room send = %+v, want followup", sends)
+		if sends := env.rt.sendsFor(leaderID); len(sends) != 0 {
+			t.Fatalf("rejected boss message leaked sends = %+v", sends)
 		}
 		if env.rt.cancelCountFor(leaderID) != 0 {
-			t.Fatalf("unauthorized boss interrupt must not cancel")
+			t.Fatalf("rejected boss message must not cancel")
 		}
 	})
 }
@@ -905,7 +914,7 @@ func TestInterruptDeliveryReplayUsesDeterministicFallbackRequestID(t *testing.T)
 		msg := shared.Message{
 			ID: "msg_replay_fallback_idle", RoomID: leaderRoom, Seq: 1,
 			AuthorID: cosID, AuthorKind: shared.AuthorCoS,
-			Text: "replay steer fallback idle", Kind: shared.MessageText,
+			Content: shared.TextContent("replay steer fallback idle"), Kind: shared.MessageText,
 			Data: json.RawMessage(`{"interrupt":true}`), CreatedAt: nowString(),
 		}
 		if err := env.store.InsertMessage(ctx, msg); err != nil {

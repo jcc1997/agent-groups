@@ -21,13 +21,16 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	after := int64(0)
+	hasCursor := false
 	if raw := r.Header.Get("Last-Event-ID"); raw != "" {
 		if v, err := strconv.ParseInt(raw, 10, 64); err == nil {
 			after = v
+			hasCursor = true
 		}
 	} else if raw := r.URL.Query().Get("after"); raw != "" {
 		if v, err := strconv.ParseInt(raw, 10, 64); err == nil {
 			after = v
+			hasCursor = true
 		}
 	}
 
@@ -41,6 +44,14 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 
 	bus := s.app.Bus()
 	lastID, oldestID := bus.LastID(), bus.OldestID()
+	if !hasCursor || after <= 0 {
+		// First connection (no Last-Event-ID and no after), or an explicit
+		// after=0 (the web SSE client sends this on initial connect): do not
+		// replay old in-memory Hub events. Old messages come from REST; only
+		// events after this connection point are streamed. Reconnects supply
+		// a positive Last-Event-ID/after and keep the replay/resync behavior.
+		after = lastID
+	}
 	if after > 0 && lastID > 0 && (after > lastID || after+1 < oldestID) {
 		// Ring no longer covers the client position: ask it to resync via REST
 		// before falling back to the retained tail (D3 §3.3 / H6).

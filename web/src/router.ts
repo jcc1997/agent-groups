@@ -94,7 +94,7 @@ const routes: RouteRecordRaw[] = [
   },
 ]
 
-function hashTargetId(hash: string): string {
+export function hashTargetId(hash: string): string {
   try {
     return decodeURIComponent(hash.slice(1))
   } catch {
@@ -137,8 +137,10 @@ export function routePath(route: Route): string {
   switch (route.name) {
     case 'leaders':
       return '/rooms'
-    case 'leader':
-      return `/rooms/${encodeURIComponent(route.leaderId)}`
+    case 'leader': {
+      const base = `/rooms/${encodeURIComponent(route.leaderId)}`
+      return route.thread ? `${base}?thread=${encodeURIComponent(route.thread)}` : base
+    }
     case 'leader-config':
       return `/agents/${encodeURIComponent(route.leaderId)}`
     // The legacy pages are no longer routed; their old links land on rooms.
@@ -276,16 +278,34 @@ function docsPath(path: unknown): string {
 }
 
 /** Map a resolved vue-router location to the prototype-shaped `Route`. */
+function threadQueryValue(query?: Record<string, unknown>): string | undefined {
+  const raw = query?.thread
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return typeof value === 'string' && value ? value : undefined
+}
+
 export function viewRouteFromRouter(
-  route: Pick<RouteLocationNormalizedLoaded, 'name' | 'params'> & { query?: Record<string, unknown> },
+  route: Pick<RouteLocationNormalizedLoaded, 'name' | 'params'> & {
+    query?: Record<string, unknown>
+    hash?: string
+  },
 ): Route {
   const params = route.params
   switch (route.name) {
     case 'leaders':
       return { name: 'leaders' }
     // 临时：3/4 会换真正的房间页/Agent 页；先把 URL 参数暂当 leaderId 交给旧页面。
-    case 'leader':
-      return { name: 'leader', leaderId: String(params.room), room: 'direct' }
+    case 'leader': {
+      const thread = threadQueryValue(route.query)
+      const hash = typeof route.hash === 'string' && route.hash ? route.hash : undefined
+      return {
+        name: 'leader',
+        leaderId: String(params.room),
+        room: 'direct',
+        ...(thread ? { thread } : {}),
+        ...(hash ? { hash } : {}),
+      }
+    }
     case 'leader-config':
       return { name: 'leader-config', leaderId: String(params.agent) }
     case 'projects':

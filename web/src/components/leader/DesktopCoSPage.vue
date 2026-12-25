@@ -82,6 +82,7 @@ const leaders = computed<LeaderView[]>(() => {
 })
 
 const {
+  bossRoomId,
   messages: bossMessages,
   loading: bossLoading,
   initialised: bossInitialised,
@@ -91,10 +92,15 @@ const {
   skillOptions: bossSkillOptions,
   send: sendBoss,
   retrySend: retryBossSend,
+  deleteMessage: deleteBossMessage,
   cos: cosView,
   hasEarlierMessages: bossHasEarlier,
+  hasLaterMessages: bossHasLater,
   loadingEarlier: bossLoadingEarlier,
+  loadingLaterMessages: bossLoadingLater,
   loadEarlierMessages: loadEarlierBossMessages,
+  loadLaterMessages: loadLaterBossMessages,
+  unreadFromSeq: bossUnreadFromSeq,
 } = useBossRoom()
 
 const leaderSites = computed(() => leaderSiteKinds(sites.sites))
@@ -148,9 +154,9 @@ watch(
   () => events.resyncEpoch,
   () => {
     if (!events.resyncEpoch) return
-    void loadData(true)
+    // useBossRoom appends after the highest loaded seq on reconnect; don't
+    // force-reload the page projection / room window here.
     void loadNodes()
-    void reloadBoss()
   },
 )
 
@@ -296,6 +302,7 @@ function openCoSSettings(): void {
         <BossRoom
           v-else-if="cosView"
           :cos="cosView"
+          :room-id="bossRoomId"
           :messages="bossMessages"
           :thinking="cosThinking"
           :site-text="bossSiteText"
@@ -303,10 +310,15 @@ function openCoSSettings(): void {
           :error="bossError"
           :skill-options="bossSkillOptions"
           :has-earlier="bossHasEarlier"
+          :has-later="bossHasLater"
           :loading-earlier="bossLoadingEarlier"
+          :loading-later="bossLoadingLater"
+          :unread-from-seq="bossUnreadFromSeq"
           :on-load-earlier="loadEarlierBossMessages"
+          :on-load-later="loadLaterBossMessages"
           :on-retry="reloadBoss"
           :on-retry-message="retryMessage"
+          :on-delete-message="deleteBossMessage"
           :on-send="sendBoss"
           :on-open-settings="openCoSSettings"
         />

@@ -74,8 +74,8 @@ func (s *Server) handleConfirmMeeting(w http.ResponseWriter, r *http.Request) {
 
 // handleCloseMeeting implements POST /api/v1/meetings/{id}/close:
 // requested → cancelled (card declined, no room/site change); open → closed
-// (room read-only, sites restored, recalled members stay, cos follows
-// boss). No minutes gate.
+// (room read-only, Leader sites restored, recalled members stay, Boss has no
+// site, CoS stays in CoS Chat). No minutes gate.
 func (s *Server) handleCloseMeeting(w http.ResponseWriter, r *http.Request) {
 	out, err := s.app.CloseMeeting(r.Context(), shared.BossMemberID, r.PathValue("id"))
 	if err != nil {

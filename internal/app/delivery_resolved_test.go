@@ -23,7 +23,7 @@ func seedRoomMessages(t *testing.T, env *appEnv, roomID string, n int) []shared.
 	for i := 1; i <= n; i++ {
 		m := shared.Message{
 			ID: fmt.Sprintf("msg-%s-%d", roomID, i), RoomID: roomID, Seq: int64(i),
-			AuthorID: shared.BossMemberID, AuthorKind: "boss", Text: fmt.Sprintf("message %d", i),
+			AuthorID: shared.BossMemberID, AuthorKind: "boss", Content: shared.TextContent(fmt.Sprintf("message %d", i)),
 			Kind: shared.MessageText, CreatedAt: nowString(),
 		}
 		if err := env.store.InsertMessage(ctx, m); err != nil {
@@ -98,7 +98,7 @@ func TestResolvedWatermarkContiguousPrefix(t *testing.T) {
 		t.Fatalf("cursor = %d, want 0 (watermark must not rewrite cursor)", cur)
 	}
 	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
-		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "caught up via resolved"}},
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "content": []any{"caught up via resolved"}}},
 	}); toolErr != nil {
 		t.Fatalf("room_say with resolved=latest = %v, want success", toolErr)
 	}
@@ -119,7 +119,7 @@ func TestResolvedWatermarkStopsAtPendingEvenWhenApplied(t *testing.T) {
 		t.Fatalf("resolved = %d, want 1: must never cross a pending row", got)
 	}
 	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
-		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "must stay blocked"}},
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "content": []any{"must stay blocked"}}},
 	}); toolErr == nil || toolErr.Code != shared.CodeNotCaughtUp {
 		t.Fatalf("room_say with unresolved msg2 = %v, want NOT_CAUGHT_UP", toolErr)
 	}
@@ -132,7 +132,7 @@ func TestResolvedWatermarkStopsAtPendingEvenWhenApplied(t *testing.T) {
 		t.Fatalf("resolved = %d, want 2 after the pending row applied (applied row %s)", got, applied2.ID)
 	}
 	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
-		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "now allowed"}},
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "content": []any{"now allowed"}}},
 	}); toolErr != nil {
 		t.Fatalf("room_say after resolution = %v, want success", toolErr)
 	}
@@ -173,7 +173,7 @@ func TestResolvedWatermarkFromRealDeadLetter(t *testing.T) {
 		t.Fatalf("persisted resolved = %d err=%v, want >= %d", got, err, f.rowSeq)
 	}
 	if _, toolErr := f.env.callTool(f.agentID, "room_say", map[string]any{
-		"roomId": f.roomID, "messages": []map[string]any{{"kind": "text", "text": "unblocked by watermark"}},
+		"roomId": f.roomID, "messages": []map[string]any{{"kind": "text", "content": []any{"unblocked by watermark"}}},
 	}); toolErr != nil {
 		t.Fatalf("room_say after dead-letter watermark = %v, want success", toolErr)
 	}

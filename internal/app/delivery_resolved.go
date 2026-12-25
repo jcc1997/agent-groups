@@ -116,7 +116,7 @@ func (a *App) advanceResolvedWatermarkLocked(ctx context.Context, agentID, roomI
 		a.log.Warn("resolved watermark: coverage read failed", "agentId", agentID, "roomId", roomID, "error", err)
 		return
 	}
-	msgs, err := a.store.MessagesAfter(ctx, roomID, "", start, resolvedWatermarkMessageLimit)
+	msgs, err := a.store.RoomMessagesAfter(ctx, roomID, start, resolvedWatermarkMessageLimit)
 	if err != nil {
 		a.log.Warn("resolved watermark: room messages read failed", "agentId", agentID, "roomId", roomID, "error", err)
 		return
@@ -127,6 +127,16 @@ func (a *App) advanceResolvedWatermarkLocked(ctx context.Context, agentID, roomI
 	covered := map[string]bool{}
 	var stopped map[string]any
 	for _, m := range msgs {
+		// Messages not delivered to this agent (other threads in an office,
+		// or its own messages) must not block the resolved prefix.
+		visible, verr := a.messageVisibleIgnoringSite(ctx, a.store, agentID, m)
+		if verr != nil {
+			a.log.Warn("resolved watermark: visibility read failed", "agentId", agentID, "messageId", m.ID, "error", verr)
+			return
+		}
+		if !visible {
+			continue
+		}
 		switch {
 		case cov.pending[m.ID]:
 			stopped = map[string]any{"seq": m.Seq, "messageId": m.ID, "reason": "pending"}

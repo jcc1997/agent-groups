@@ -180,23 +180,10 @@ func (a *App) advanceCursorForMessages(ctx context.Context, agentID string, msgs
 	}
 }
 
-func (a *App) markPendingNoticesDelivered(ctx context.Context, agentID string, notices []shared.Notice) {
-	if len(notices) == 0 {
-		return
-	}
-	ids := make([]string, 0, len(notices))
-	for _, n := range notices {
-		ids = append(ids, n.ID)
-	}
-	if err := a.store.MarkNoticesDelivered(ctx, ids, nowString()); err != nil {
-		a.log.Warn("mark notices delivered failed", "agentId", agentID, "error", err)
-	}
-}
-
 // completeDeliverySuccess finalises an applied delivery: status applied, cursor
-// advance, notices marked delivered, turn record/span + delivery note (for live
-// and replayed unsent rows; ack-lost settlement uses settleAppliedDelivery).
-func (a *App) completeDeliverySuccess(ctx context.Context, row shared.Delivery, applied runtime.Mode, msgs []shared.Message, notices []shared.Notice) {
+// advance, turn record/span + delivery note (for live and replayed unsent
+// rows; ack-lost settlement uses settleAppliedDelivery).
+func (a *App) completeDeliverySuccess(ctx context.Context, row shared.Delivery, applied runtime.Mode, msgs []shared.Message) {
 	// Advance the cursor BEFORE persisting the terminal `applied` row: anyone
 	// who waits for the row (tests, replay, operators) must never observe
 	// "applied" with a stale cursor. Cursor writes are idempotent and an
@@ -226,14 +213,14 @@ func (a *App) completeDeliverySuccess(ctx context.Context, row shared.Delivery, 
 		traceID = a.tracer.TraceIDFrom(ctx)
 	}
 	a.turnRecordStart(row.ID, row.AgentID, roomID, msgRefs, traceID)
-	a.markPendingNoticesDelivered(ctx, row.AgentID, notices)
+	a.scheduleNoticeCheck(ctx, row.AgentID)
 }
 
 // settleAppliedDelivery settles a row the node already applied (ack lost or a
 // crash between ack and the hub's applied write) without re-sending anything:
-// status applied, cursor repaired from message_ids, pending notices marked
-// delivered. No turn record is created (it may already exist from the first
-// attempt / the node side).
+// status applied, snapshot side effects applied (notified_seq/notices
+// delivered), cursor repaired from message_ids. No turn record is created
+// (it may already exist from the first attempt / the node side).
 func (a *App) settleAppliedDelivery(ctx context.Context, row shared.Delivery, msgs []shared.Message) {
 	mode := strings.TrimSpace(row.AppliedMode)
 	if mode == "" {
@@ -257,12 +244,20 @@ func (a *App) settleAppliedDelivery(ctx context.Context, row shared.Delivery, ms
 			mode = row.RequestedMode
 		}
 	}
+	// Apply notice snapshot BEFORE finalizing applied: if the process dies
+	// between the two writes, the row stays replayable and the idempotent
+	// snapshot is reapplied on the next settlement instead of re-pushing a
+	// duplicate notice. A snapshot that fails to apply leaves the row pending.
+	if snap, ok := parseNoticeSnapshot(row.NoticeSnapshot); ok {
+		if err := a.applyNoticeSnapshot(ctx, row.AgentID, snap); err != nil {
+			a.log.Warn("settle applied: apply notice snapshot failed", "deliveryId", row.ID,
+				"agentId", row.AgentID, "error", err)
+			return
+		}
+	}
 	_ = a.store.FinalizeDelivery(ctx, row.ID, shared.DeliveryApplied, mode, "")
 	a.advanceCursorForMessages(ctx, row.AgentID, msgs)
-	notices, err := a.store.PendingNotices(ctx, row.AgentID)
-	if err == nil {
-		a.markPendingNoticesDelivered(ctx, row.AgentID, notices)
-	}
+	a.scheduleNoticeCheck(ctx, row.AgentID)
 	a.log.Info("delivery settled via lastAppliedSeq (no re-send)", "deliveryId", row.ID, "agentId", row.AgentID, "seq", row.Seq)
 }
 
@@ -318,6 +313,11 @@ func (a *App) failDeliveryRow(ctx context.Context, row shared.Delivery, class de
 		// per-agent delivery lock is held by every failDeliveryRow caller.
 		a.advanceResolvedWatermarkLocked(ctx, row.AgentID, row.RoomID)
 	}
+	// Terminal/abandoned notice rows must NOT immediately schedule a fresh
+	// notice check: the agent is still idle and the same terminal failure would
+	// rebuild a new snapshot row every window (1Hz failure loop). The pending
+	// notice rows/rooms remain unnotified; a later external trigger (idle
+	// transition, start/turn end, new room message) or notice_list can retry.
 }
 
 // deliveryErrorTerminal classifies a send error. Transport-class errors
@@ -415,6 +415,95 @@ func deliveryRowHasSendAttempt(row shared.Delivery) bool {
 
 // ----- replay -----
 
+// threadRootsForMessages loads the root message of every threaded message in
+// msgs so the envelope can render each thread line with its root context.
+func (a *App) threadRootsForMessages(ctx context.Context, msgs []shared.Message) map[string]shared.Message {
+	ids := make([]string, 0)
+	seen := map[string]bool{}
+	for _, m := range msgs {
+		if m.ThreadRootID != "" && !seen[m.ThreadRootID] {
+			seen[m.ThreadRootID] = true
+			ids = append(ids, m.ThreadRootID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	roots, err := a.store.MessagesByIDs(ctx, ids)
+	if err != nil {
+		a.log.Warn("load thread roots for envelope failed", "count", len(ids), "error", err)
+		return nil
+	}
+	out := make(map[string]shared.Message, len(roots))
+	for _, r := range roots {
+		out[r.ID] = r
+	}
+	return out
+}
+
+// replaySystemRowLocked handles a pending/dispatched RoomID=="system" row.
+// Legacy no_reply reminders are ephemeral and have no snapshot (abandoned as
+// before). Unified notice rows carry a snapshot: resend the exact stored text
+// only while the agent is idle, then apply the snapshot before finalizing
+// applied. Transport failures stay pending for auto-drain/hello replay.
+func (a *App) replaySystemRowLocked(ctx context.Context, row shared.Delivery) replayOutcome {
+	snap, ok := parseNoticeSnapshot(row.NoticeSnapshot)
+	if !ok || strings.TrimSpace(snap.Text) == "" {
+		a.failDeliveryRow(ctx, row, deliveryFailureAbandoned, "system reminder cannot be replayed after transport failure", false)
+		return replayFailed
+	}
+	agent, found, gerr := a.store.GetAgent(ctx, row.AgentID)
+	if gerr != nil || !found {
+		a.failDeliveryRow(ctx, row, deliveryFailureAbandoned, "agent not found", false)
+		return replayFailed
+	}
+	switch agent.Status {
+	case shared.AgentStopped, shared.AgentError, shared.AgentArchived, shared.AgentCreated:
+		a.failDeliveryRow(ctx, row, deliveryFailureAbandoned,
+			"notice not pushed while agent is "+agent.Status, false)
+		return replayFailed
+	case shared.AgentIdle:
+		if a.hasInflight(row.AgentID) {
+			return replayDeferred
+		}
+	default:
+		// Busy: never interrupt; wait for the next idle transition hook.
+		return replayDeferred
+	}
+	// A pull via notice_list may have already applied the same side effects
+	// while this transport-failed row was waiting to replay: settle it without
+	// re-pushing the same notice.
+	if a.noticeSnapshotSatisfied(ctx, row.AgentID, snap) {
+		mode := row.AppliedMode
+		if mode == "" {
+			mode = row.RequestedMode
+		}
+		_ = a.store.FinalizeDelivery(ctx, row.ID, shared.DeliveryApplied, mode, "")
+		a.scheduleNoticeCheck(ctx, row.AgentID)
+		return replayApplied
+	}
+	applied, lastErr := a.sendWithRetry(ctx, row.AgentID, snap.Text, row.ID, row.Seq)
+	if lastErr != nil {
+		if errors.Is(lastErr, errDeliveryCancelled) {
+			return replayFailed
+		}
+		if a.deliveryErrorTerminal(ctx, row.AgentID, lastErr) {
+			a.failDeliveryRow(ctx, row, a.classifyDeliverySendError(ctx, row.AgentID, lastErr), lastErr.Error(), false)
+			return replayFailed
+		}
+		// Transport-class: row stays pending; auto-drain/hello replay retries.
+		return replayDeferred
+	}
+	if err := a.applyNoticeSnapshot(ctx, row.AgentID, snap); err != nil {
+		a.log.Warn("replay notice: apply snapshot failed", "deliveryId", row.ID, "agentId", row.AgentID, "error", err)
+		a.notePendingDelivery(row.AgentID)
+		return replayDeferred
+	}
+	_ = a.store.FinalizeDelivery(ctx, row.ID, shared.DeliveryApplied, string(applied), "")
+	a.scheduleNoticeCheck(ctx, row.AgentID)
+	return replayApplied
+}
+
 // processReplayRowLocked handles one pending/dispatched delivery row in seq
 // order. Must be called with the per-agent delivery lock held.
 func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, lastApplied int64) replayOutcome {
@@ -440,10 +529,11 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 		return replayFailed
 	}
 
-	// 2) system reminders have no message rows to rebuild text from.
+	// 2) system rows: reminders have no message rows to rebuild text from;
+	//    notice rows carry their snapshot text so they can be resent or
+	//    settled without losing/duplicating the notice.
 	if row.RoomID == "system" {
-		a.failDeliveryRow(ctx, row, deliveryFailureAbandoned, "system reminder cannot be replayed after transport failure", false)
-		return replayFailed
+		return a.replaySystemRowLocked(ctx, row)
 	}
 
 	// 3) a room batch whose messages vanished cannot be reconstructed.
@@ -466,44 +556,62 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 		return replayFailed
 	}
 
-	notices, nerr := a.store.PendingNotices(ctx, row.AgentID)
-	if nerr != nil {
-		a.log.Warn("replay: load pending notices failed", "agentId", row.AgentID, "error", nerr)
-	}
-
 	if len(msgs) > 0 {
-		// Site gate: room messages are only delivered while their room is the
-		// agent's current site; a stale-site pending row is failed, never sent
-		// and never advances the old-room cursor. Office-leader guarantee:
-		// niuma-authored office messages stay deliverable to that office's
-		// leader even when the leader's current site is elsewhere.
+		// Site gate: non-office room messages are only delivered while their
+		// room is the agent's current site; stale-site rows stay deferred and
+		// never advance the old-room cursor. Office-routed messages are routed
+		// per recipient: addressed messages are delivered regardless of site
+		// (leader exception / niuma team room), while messages never meant for
+		// this agent are dropped from the row and never replayed to it.
 		siteRoomID, _, ok, serr := a.resolveSiteRoomID(ctx, a.store, row.AgentID)
 		allowed := serr == nil
 		if allowed {
+			kept := make([]shared.Message, 0, len(msgs))
 			for _, m := range msgs {
-				if ok && m.RoomID == siteRoomID {
-					continue
-				}
-				officeDelivery, oerr := a.isOfficeLeaderDelivery(ctx, a.store, row.AgentID, m)
-				if oerr != nil || !officeDelivery {
+				deliverable, derr := a.messageDeliverableTo(ctx, a.store, row.AgentID, m, siteRoomID, ok)
+				if derr != nil {
 					allowed = false
 					break
 				}
+				if deliverable {
+					kept = append(kept, m)
+					continue
+				}
+				_, office, routable, rerr := a.officeRoomRoutability(ctx, a.store, m)
+				if rerr == nil && office && routable {
+					continue // office message addressed to someone else: never replay to this agent
+				}
+				allowed = false
+				break
+			}
+			if allowed {
+				msgs = kept
 			}
 		}
 		if !allowed {
 			a.failDeliveryRow(ctx, row, deliveryFailureDeferred, "site changed: delivery room is no longer the agent's site", false)
 			return replayFailed
 		}
-	} else if len(notices) == 0 {
-		// Notices-only row (or nothing left to deliver): settle applied without
-		// re-sending (e.g. notices were already delivered by another row).
+		if len(msgs) == 0 {
+			a.settleAppliedDelivery(ctx, row, nil)
+			return replayApplied
+		}
+	} else {
+		// Nothing left to deliver: settle applied without re-sending.
 		a.settleAppliedDelivery(ctx, row, nil)
 		return replayApplied
 	}
 
+	if agent.Role != shared.RoleCoS {
+		// Leader/Niuma envelopes must carry zero Boss trace: the message is
+		// simply CoS-authored to them. The CoS keeps the marker so the
+		// renderer appends "Boss 说的".
+		for i := range msgs {
+			msgs[i].BossAuthored = false
+		}
+	}
 	pendingCards, _ := a.PendingCards(ctx, row.AgentID)
-	text := delivery.RenderEnvelope(msgs, notices, pendingCards)
+	text := delivery.RenderEnvelopeWithRoots(msgs, nil, pendingCards, a.threadRootsForMessages(ctx, msgs))
 
 	inflightRooms := []string{row.RoomID}
 	for _, m := range msgs {
@@ -526,7 +634,7 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 		// Transport-class: row stays pending (sendWithRetry recorded last_error).
 		return replayDeferred
 	}
-	a.completeDeliverySuccess(ctx, row, applied, msgs, notices)
+	a.completeDeliverySuccess(ctx, row, applied, msgs)
 	return replayApplied
 }
 

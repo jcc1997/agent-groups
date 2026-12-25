@@ -45,7 +45,7 @@ func TestDeliveryDeadlockAfterTurnTimeoutErrorRepro(t *testing.T) {
 		t.Fatalf("cursor = %d while pending, want 0", cur)
 	}
 	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
-		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "blocked"}},
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "content": []any{"blocked"}}},
 	}); toolErr == nil || toolErr.Code != shared.CodeNotCaughtUp {
 		t.Fatalf("room_say while pending = %v, want NOT_CAUGHT_UP", toolErr)
 	}
@@ -105,7 +105,7 @@ func TestDeliveryDeadlockAfterTurnTimeoutErrorRepro(t *testing.T) {
 		t.Fatalf("room_read: %v", toolErr)
 	}
 	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
-		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "recovered"}},
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "content": []any{"recovered"}}},
 	}); toolErr != nil {
 		t.Fatalf("room_say after recovery = %v, want success", toolErr)
 	}
@@ -168,7 +168,7 @@ func TestDeliveryDeadlockCutByRetryableTimeoutClassification(t *testing.T) {
 		return cur >= 1
 	})
 	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
-		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "unblocked"}},
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "content": []any{"unblocked"}}},
 	}); toolErr != nil {
 		t.Fatalf("room_say after recovery = %v, want success", toolErr)
 	}

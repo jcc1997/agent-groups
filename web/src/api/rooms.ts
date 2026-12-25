@@ -1,8 +1,24 @@
 import { api } from './client'
-import { asRecord, listOf, omitEmpty, pick, pickNumber, pickString } from './normalize'
+import { asRecord, listOf, omitEmpty, pick, pickBool, pickNumber, pickString } from './normalize'
 import { parseChatImages } from '../lib/chatImages'
 import { parseReference } from '../lib/referenceCards'
-import type { MeetingInfo, Message, MessageCardPayload, Room, RoomKind, SendMessageInput } from './types'
+import type {
+  DecisionState,
+  MeetingInfo,
+  Message,
+  MessageCardPayload,
+  MessageContent,
+  MessageContentObject,
+  RequestActor,
+  RequestResult,
+  RequestState,
+  Room,
+  RoomKind,
+  RoomLatestMessage,
+  RoomMember,
+  RoomMemberLike,
+  SendMessageInput,
+} from './types'
 
 export const BOSS_AUTHOR = 'boss'
 
@@ -17,8 +33,8 @@ function normalizeRoomKind(raw: string): RoomKind {
   return kind
 }
 
-function normalizeMembers(record: Record<string, unknown>): string[] {
-  const members: string[] = []
+function normalizeMembers(record: Record<string, unknown>): RoomMemberLike[] {
+  const members: RoomMemberLike[] = []
   for (const item of listOf(record, 'members', 'participants')) {
     if (typeof item === 'string') {
       members.push(item)
@@ -26,21 +42,74 @@ function normalizeMembers(record: Record<string, unknown>): string[] {
     }
     const member = asRecord(item)
     const agentId = pickString(member, 'agentId', 'agent_id')
-    const role = (pickString(member, 'role') ?? '').toLowerCase()
-    if (agentId) {
-      members.push(agentId)
-      continue
-    }
-    // M7 room members are rows: boss has no agentId (member id is "boss"),
-    // other roles carry agentId. Legacy payloads only had ids.
-    if (role === 'boss') {
-      members.push('boss')
-      continue
-    }
+    const role = pickString(member, 'role')
+    const roleLower = (role ?? '').toLowerCase()
     const id = pickString(member, 'id', 'memberId', 'member_id')
-    if (id && (role === 'leader' || role === 'niuma' || role === 'cos')) members.push(id)
+    // M7/T7 room members are rows: keep id/agentId/role/displayName so the UI
+    // can derive the Leader and @ candidates. Legacy payloads only had ids.
+    if (agentId || id || role) {
+      const displayName = pickString(member, 'displayName', 'display_name', 'name')
+      const roomId = pickString(member, 'roomId', 'room_id')
+      const joinedAt = pickString(member, 'joinedAt', 'joined_at')
+      const row: RoomMember = {
+        ...(id ? { id } : {}),
+        ...(roomId ? { roomId } : {}),
+        ...(agentId ? { agentId } : {}),
+        ...(role ? { role } : {}),
+        ...(displayName ? { displayName } : {}),
+        ...(joinedAt ? { joinedAt } : {}),
+      }
+      // Boss rows have no agentId; keep them so members is complete, and legacy
+      // `members.includes('boss')` checks can use the helper.
+      if (roleLower === 'boss') members.push({ ...row, id: row.id ?? 'boss' })
+      else if (agentId || (id && (roleLower === 'leader' || roleLower === 'niuma' || roleLower === 'cos'))) members.push(row)
+    } else {
+      const fallbackId = pickString(member, 'memberId', 'member_id')
+      if (fallbackId) members.push(fallbackId)
+    }
   }
   return members
+}
+
+/** Agent id (or legacy string id) for a room member row. */
+export function roomMemberId(member: RoomMemberLike): string {
+  if (typeof member === 'string') return member
+  const role = (member.role ?? '').toLowerCase()
+  if (role === 'boss' && !member.agentId) return member.id ?? 'boss'
+  if (member.agentId) return member.agentId
+  return member.id ?? ''
+}
+
+export function roomMemberRole(member: RoomMemberLike): string {
+  return typeof member === 'string' ? '' : (member.role ?? '').toLowerCase()
+}
+
+export function roomMemberDisplayName(member: RoomMemberLike): string {
+  return typeof member === 'string' ? '' : (member.displayName ?? '')
+}
+
+export function roomMemberIds(room: Pick<Room, 'members'> | undefined): string[] {
+  return (room?.members ?? []).map(roomMemberId).filter(Boolean)
+}
+
+function normalizeRoomLatestMessage(raw: unknown): RoomLatestMessage | undefined {
+  if (raw === null || raw === undefined) return undefined
+  if (typeof raw !== 'object') return undefined
+  const record = asRecord(raw)
+  const id = pickString(record, 'id', 'messageId', 'message_id', 'msgId', 'msg_id')
+  const seq = pickNumber(record, 'seq', 'sequence', 'order')
+  if (!id && seq === undefined && !pickString(record, 'text', 'content')) return undefined
+  return {
+    id: id ?? '',
+    seq: seq ?? 0,
+    createdAt: pickString(record, 'createdAt', 'created_at', 'ts', 'time', 'at', 'sentAt', 'sent_at'),
+    authorId: pickString(record, 'authorId', 'author_id', 'author'),
+    authorName: pickString(record, 'authorName', 'author_name', 'displayName', 'display_name', 'name'),
+    authorRole: pickString(record, 'authorRole', 'author_role', 'authorKind', 'author_kind'),
+    kind: pickString(record, 'kind', 'type', 'messageKind', 'message_kind'),
+    text: pickString(record, 'text', 'contentText', 'content_text'),
+    threadRootId: pickString(record, 'threadRootId', 'thread_root_id', 'rootId', 'root_id'),
+  }
 }
 
 function normalizeMeeting(raw: unknown): MeetingInfo | undefined {
@@ -73,6 +142,7 @@ export function normalizeRoom(payload: unknown): Room {
     latestSeq: pickNumber(record, 'latestSeq', 'latest_seq', 'lastSeq', 'last_seq', 'seq') ?? 0,
     unreadCount: pickNumber(record, 'unreadCount', 'unread_count') ?? undefined,
     members: normalizeMembers(record),
+    latestMessage: normalizeRoomLatestMessage(pick(record, 'latestMessage', 'latest_message')) ?? null,
     meeting: normalizeMeeting(pick(record, 'meeting')),
     issueId: pickString(record, 'issueId', 'issue_id'),
     bossRoomId: pickString(record, 'bossRoomId', 'boss_room_id'),
@@ -165,6 +235,119 @@ function normalizeMentions(value: unknown): string[] {
   }).filter(Boolean)
 }
 
+/** Keep text strings and typed card objects from a message content array. */
+function normalizeContent(value: unknown): MessageContent[] {
+  if (!Array.isArray(value)) return []
+  const parts: MessageContent[] = []
+  for (const item of value) {
+    if (typeof item === 'string') {
+      parts.push(item)
+      continue
+    }
+    if (item && typeof item === 'object' && !Array.isArray(item)) {
+      const record = item as Record<string, unknown>
+      if (typeof record.type === 'string' && record.type) {
+        parts.push(record as MessageContentObject)
+      }
+    }
+  }
+  return parts
+}
+
+function normalizeActor(raw: unknown): RequestActor | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const record = asRecord(raw)
+  const id = pickString(record, 'id', 'agentId', 'agent_id') ?? ''
+  const name = pickString(record, 'name', 'displayName', 'display_name') ?? ''
+  const role = pickString(record, 'role')
+  const isBoss = record.isBoss === true || record.is_boss === true || (role ?? '').toLowerCase() === 'boss'
+  if (!id && !name && !role && !isBoss) return undefined
+  return {
+    id,
+    name,
+    ...(role ? { role } : {}),
+    ...(isBoss ? { isBoss: true } : {}),
+  }
+}
+
+function normalizeRequestResult(raw: unknown): RequestResult | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const record = asRecord(raw)
+  const label = pickString(record, 'label')
+  const refId = pickString(record, 'refId', 'ref_id')
+  const url = pickString(record, 'url')
+  if (!label && !refId && !url) return undefined
+  return {
+    ...(label ? { label } : {}),
+    ...(refId ? { refId } : {}),
+    ...(url ? { url } : {}),
+  }
+}
+
+/** Normalize one server `requests[i]` (or a 409 `details.actual`) projection. */
+export function normalizeRequestState(raw: unknown): RequestState | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const record = asRecord(raw)
+  const explicit = pickString(record, 'status', 'state')?.toLowerCase()
+  const approveRaw = record.approve
+  const status =
+    explicit ||
+    (typeof approveRaw === 'boolean' ? (approveRaw ? 'approved' : 'rejected') : 'pending')
+  const pendingWith = normalizeActor(pick(record, 'pendingWith', 'pending_with'))
+  const decidedBy = normalizeActor(pick(record, 'decidedBy', 'decided_by'))
+  const decidedAt = pickString(record, 'decidedAt', 'decided_at')
+  const decisionMessageId = pickString(
+    record,
+    'decisionMessageId',
+    'decision_message_id',
+    'decisionMsgId',
+    'decision_msg_id',
+  )
+  const reason = pickString(record, 'reason', 'note')
+  const result = normalizeRequestResult(pick(record, 'result'))
+  return {
+    status,
+    ...(pendingWith ? { pendingWith } : {}),
+    ...(decidedBy ? { decidedBy } : {}),
+    ...(decidedAt ? { decidedAt } : {}),
+    ...(decisionMessageId ? { decisionMessageId } : {}),
+    ...(reason ? { reason } : {}),
+    ...(result ? { result } : {}),
+  }
+}
+
+/** Normalize one server `decisions[i]` summary projection. */
+export function normalizeDecisionState(raw: unknown): DecisionState | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const record = asRecord(raw)
+  const request = pickString(record, 'request', 'requestId', 'request_id', 'refMessageId', 'ref_message_id') ?? ''
+  if (!request) return undefined
+  const kind = pickString(record, 'kind')
+  const title = pickString(record, 'title')
+  const url = pickString(record, 'url')
+  const decidedBy = normalizeActor(pick(record, 'decidedBy', 'decided_by'))
+  return {
+    request,
+    approve: record.approve === true || record.approve === 'true' || record.approve === 1,
+    ...(kind ? { kind } : {}),
+    ...(title ? { title } : {}),
+    ...(url ? { url } : {}),
+    ...(decidedBy ? { decidedBy } : {}),
+  }
+}
+
+function normalizeRequestStates(value: unknown): RequestState[] {
+  return (Array.isArray(value) ? value : [])
+    .map(normalizeRequestState)
+    .filter((item): item is RequestState => Boolean(item))
+}
+
+function normalizeDecisionStates(value: unknown): DecisionState[] {
+  return (Array.isArray(value) ? value : [])
+    .map(normalizeDecisionState)
+    .filter((item): item is DecisionState => Boolean(item))
+}
+
 export function normalizeMessage(payload: unknown): Message {
   const record = asRecord(payload)
   const kind = (pickString(record, 'kind', 'type', 'messageKind', 'message_kind') ?? 'text').toLowerCase()
@@ -186,6 +369,9 @@ export function normalizeMessage(payload: unknown): Message {
   // Quoted-reference cards are stored as one canonical object under data.ref;
   // unknown/malformed shapes are ignored (the message text still renders).
   const reference = parseReference(pick(data, 'ref'))
+  const requests = normalizeRequestStates(pick(record, 'requests'))
+  const decisions = normalizeDecisionStates(pick(record, 'decisions'))
+  const bossAuthored = pickBool(record, 'bossAuthored', 'boss_authored')
   return {
     id: pickString(record, 'id', 'messageId', 'message_id', 'msgId', 'msg_id') ?? '',
     seq: pickNumber(record, 'seq', 'sequence', 'order') ?? 0,
@@ -193,12 +379,13 @@ export function normalizeMessage(payload: unknown): Message {
     authorName,
     authorKind,
     kind,
-    text:
-      pickString(record, 'text', 'content', 'body', 'message') ??
-      (kind === 'text' ? '' : pickString(data, 'summary', 'title', 'action') ?? ''),
+    content: normalizeContent(pick(record, 'content')),
     data,
     ...(images.length ? { images } : {}),
     ...(reference ? { reference } : {}),
+    ...(requests.length ? { requests } : {}),
+    ...(decisions.length ? { decisions } : {}),
+    ...(bossAuthored !== undefined ? { bossAuthored } : {}),
     card: normalizeCardPayload(pick(record, 'card')),
     mentions: normalizeMentions(pick(record, 'mentions')),
     ts: pickString(record, 'ts', 'createdAt', 'created_at', 'time', 'at', 'sentAt', 'sent_at'),
@@ -212,10 +399,16 @@ function normalizeRoomSummary(entry: unknown): Room {
   const nested = asRecord(pick(record, 'room'))
   if (Object.keys(nested).length) {
     const room = normalizeRoom(nested)
+    const summaryMembers = listOf(record, 'members')
+    const latestRaw = pick(record, 'latestMessage', 'latest_message')
     return {
       ...room,
       latestSeq: pickNumber(record, 'latestSeq', 'latest_seq') ?? room.latestSeq,
       unreadCount: pickNumber(record, 'unreadCount', 'unread_count') ?? room.unreadCount,
+      ...(summaryMembers.length ? { members: normalizeMembers(record) } : {}),
+      ...(latestRaw !== undefined
+        ? { latestMessage: normalizeRoomLatestMessage(latestRaw) ?? null }
+        : {}),
     }
   }
   return normalizeRoom(entry)
@@ -255,15 +448,32 @@ export interface MessagePage {
   messages: Message[]
   latestSeq: number
   room?: Room
+  /** First unread seq computed by an unpositioned newest-page load (0/absent: none). */
+  unreadFromSeq?: number
+}
+
+export interface ListMessagesOptions {
+  afterSeq?: number
+  beforeSeq?: number
+  aroundSeq?: number
+  aroundMessageId?: string
+  threadRootId?: string
+  limit?: number
 }
 
 export async function listMessages(
   roomId: string,
-  options: { afterSeq?: number; limit?: number } = {},
+  options: ListMessagesOptions = {},
 ): Promise<MessagePage> {
-  const data = await api.get<unknown>(`/rooms/${encodeURIComponent(roomId)}/messages`, {
-    query: { afterSeq: options.afterSeq, limit: options.limit ?? 100 },
-  })
+  const query: Record<string, string | number> = { limit: options.limit ?? 50 }
+  // Only send positional parameters the caller actually supplied; afterSeq=0
+  // is the server default (omit it to keep the first-page URL clean).
+  if (options.afterSeq !== undefined && options.afterSeq > 0) query.afterSeq = options.afterSeq
+  if (options.beforeSeq !== undefined && options.beforeSeq > 0) query.beforeSeq = options.beforeSeq
+  if (options.aroundSeq !== undefined && options.aroundSeq > 0) query.aroundSeq = options.aroundSeq
+  if (options.aroundMessageId) query.aroundMessageId = options.aroundMessageId
+  if (options.threadRootId) query.threadRootId = options.threadRootId
+  const data = await api.get<unknown>(`/rooms/${encodeURIComponent(roomId)}/messages`, { query })
   const messages = listOf(data, 'messages', 'items', 'list')
     .map(normalizeMessage)
     .filter((message) => Boolean(message.id) || message.seq > 0)
@@ -273,9 +483,11 @@ export async function listMessages(
     pickNumber(record, 'latestSeq', 'latest_seq') ??
     pickNumber(roomRecord, 'latestSeq', 'latest_seq') ??
     messages.reduce((max, message) => Math.max(max, message.seq), 0)
+  const unreadFromSeq = pickNumber(record, 'unreadFromSeq', 'unread_from_seq')
   return {
     messages,
     latestSeq,
+    ...(unreadFromSeq !== undefined ? { unreadFromSeq } : {}),
     room: Object.keys(roomRecord).length ? normalizeRoom(roomRecord) : undefined,
   }
 }
@@ -286,7 +498,7 @@ function extractMessage(payload: unknown): Message | undefined {
   if (single) return normalizeMessage(single)
   const messages = listOf(record, 'messages')
   if (messages.length) return normalizeMessage(messages[messages.length - 1])
-  if (pickString(record, 'id', 'messageId', 'message_id') && pick(record, 'seq', 'kind', 'text')) {
+  if (pickString(record, 'id', 'messageId', 'message_id') && pick(record, 'seq', 'kind', 'content')) {
     return normalizeMessage(record)
   }
   return undefined
@@ -296,7 +508,7 @@ function extractMessage(payload: unknown): Message | undefined {
 export async function sendMessage(roomId: string, input: SendMessageInput): Promise<Message | undefined> {
   const body = omitEmpty({
     kind: input.kind,
-    text: input.text,
+    content: input.content,
     data: input.data,
     mentions: input.mentions,
     threadRootId: input.threadRootId,
@@ -307,6 +519,35 @@ export async function sendMessage(roomId: string, input: SendMessageInput): Prom
     timeoutMs: 25_000,
   })
   return extractMessage(data)
+}
+
+export interface RequestDecisionInput {
+  /** Request message id (`decision.request`). */
+  request: string
+  approve: boolean
+  /** Rejection reason (required by the Hub for approve=false). */
+  reason?: string
+  clientRequestId?: string
+}
+
+/**
+ * Boss approves/rejects a request via POST /rooms/{id}/messages with a
+ * `{type:'decision'}` content part. Rejection puts the reason text after the
+ * decision part in the same content array; approval sends only the decision.
+ */
+export function sendRequestDecision(
+  roomId: string,
+  input: RequestDecisionInput,
+): Promise<Message | undefined> {
+  const decision: MessageContentObject = { type: 'decision', request: input.request, approve: input.approve }
+  const reason = input.reason?.trim()
+  const content: MessageContent[] =
+    input.approve ? [decision] : [decision, ...(reason ? [reason] : [])]
+  return sendMessage(roomId, {
+    kind: 'text',
+    content,
+    clientRequestId: input.clientRequestId,
+  })
 }
 
 export interface DecisionInput {
@@ -324,7 +565,7 @@ export function sendDecision(roomId: string, input: DecisionInput): Promise<Mess
   })
   return sendMessage(roomId, {
     kind: 'decision',
-    text: input.note ?? '',
+    content: input.note ? [input.note] : undefined,
     data,
     clientRequestId: input.clientRequestId,
   })

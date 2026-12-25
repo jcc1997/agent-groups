@@ -362,13 +362,13 @@ func TestOfficeMessageToStoppedNiumaFailureVisibleToLeader(t *testing.T) {
 			send := func(text string) (string, string) {
 				out, toolErr := env.callTool(leaderID, "room_say", map[string]any{
 					"roomId":   officeRoom,
-					"messages": []map[string]any{{"text": text}},
+					"messages": []map[string]any{{"content": []any{text}}},
 				})
 				if toolErr != nil {
 					t.Fatalf("room_say: %v", toolErr)
 				}
 				msgs := officeSentMessages(t, truthMap(t, out))
-				return msgs[0]["id"].(string), msgs[0]["text"].(string)
+				return msgs[0]["id"].(string), msgs[0]["content"].([]any)[0].(string)
 			}
 			firstID, firstText := send("@Fast Diana please send the proposal")
 
@@ -392,7 +392,7 @@ func TestOfficeMessageToStoppedNiumaFailureVisibleToLeader(t *testing.T) {
 			}
 			// Message storage is unchanged and still readable; other runnable niuma received it.
 			storedMsg, msgFound, msgErr := env.store.GetMessage(ctx, firstID)
-			if msgErr != nil || !msgFound || storedMsg.Text != firstText {
+			if msgErr != nil || !msgFound || storedMsg.Content.PlainText() != firstText {
 				t.Fatalf("stored message after failed delivery: found=%v err=%v msg=%+v", msgFound, msgErr, storedMsg)
 			}
 			waitUntil(t, "runnable niuma received the office message", func() bool {
@@ -445,10 +445,13 @@ func TestOfficeMessageToStoppedNiumaFailureVisibleToLeader(t *testing.T) {
 			if len(rawIDs) != 1 || rawIDs[0] != firstID {
 				t.Fatalf("notice messageIds = %#v, want [%s]", rawIDs, firstID)
 			}
-			// The notice is delivered into the leader's runtime envelope as a readable pending notice.
-			waitUntil(t, "leader receives delivery.failed envelope", func() bool {
+			// The notice is pushed through the unified notice system (system - 1,
+			// one-line payload.message, not the old pending_notices merge).
+			waitUntil(t, "leader receives delivery.failed notice push", func() bool {
 				for _, s := range env.rt.sendsFor(leaderID) {
-					if strings.Contains(s.text, "kind=delivery.failed") && strings.Contains(s.text, "Fast Diana") && strings.Contains(s.text, "agent is "+tc.status) {
+					if strings.Contains(s.text, "system - 1") && strings.Contains(s.text, "- Fast Diana") &&
+						strings.Contains(s.text, "未收到消息") && strings.Contains(s.text, "agent is "+tc.status) &&
+						!strings.Contains(s.text, "pending_notices") {
 						return true
 					}
 				}

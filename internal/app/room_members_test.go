@@ -353,7 +353,7 @@ func roomReadStateSnapshot(t *testing.T, db *sqlite.DB) string {
 	queries := []string{
 		`SELECT id, actor_id, action, COALESCE(target,''), COALESCE(detail,'') FROM audit_log ORDER BY id`,
 		`SELECT id, room_id, COALESCE(agent_id,''), role, display_name, joined_at FROM room_members ORDER BY id`,
-		`SELECT id, room_id, author_id, seq, text, kind FROM messages ORDER BY id`,
+		`SELECT id, room_id, author_id, seq, content, kind FROM messages ORDER BY id`,
 		`SELECT id, role, name, COALESCE(leader_id,''), status, COALESCE(archived_at,'') FROM agents ORDER BY id`,
 		`SELECT agent_id, current_room_id, updated_at FROM agent_sites ORDER BY agent_id`,
 		`SELECT id, kind, title, status FROM rooms ORDER BY id`,
@@ -461,8 +461,11 @@ func TestRoomMembersAndWhoamiAreReadOnly(t *testing.T) {
 	if before != after {
 		t.Fatalf("read-only room_members/whoami calls mutated DB state:\nbefore:\n%s\nafter:\n%s", before, after)
 	}
-	if bp, _ := env.app.CurrentSite(ctx, shared.BossMemberID); bp.CurrentRoomID != bossRoom {
-		t.Fatalf("boss site changed to %s, want %s", bp.CurrentRoomID, bossRoom)
+	if _, has, err := env.store.GetSite(ctx, shared.BossMemberID); err != nil || has {
+		t.Fatalf("boss site row present after read-only calls: has=%v err=%v", has, err)
+	}
+	if cs, has, err := env.store.GetSite(ctx, secID); err != nil || !has || cs.CurrentRoomID != bossRoom {
+		t.Fatalf("cos site = %+v has=%v err=%v, want CoS Chat %s", cs, has, err, bossRoom)
 	}
 }
 
@@ -534,7 +537,7 @@ func TestWhoamiCurrentRoomMembers(t *testing.T) {
 	findAgentMember(t, membersN, leader)
 	findAgentMember(t, membersN, niuma)
 
-	// CoS: follows the boss's site (boss room), members = boss + cos.
+	// CoS: fixed in CoS Chat (boss room), members = boss + cos.
 	whoS, membersS := whoamiMembers(secID)
 	if whoS["currentRoomId"] != bossRoom {
 		t.Fatalf("cos whoami currentRoomId = %v, want %s", whoS["currentRoomId"], bossRoom)

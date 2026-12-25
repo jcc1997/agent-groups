@@ -238,7 +238,7 @@ try {
     })
     const tl = await tlRes.json()
     const names = (tl.result && tl.result.tools || []).map((t) => t.name)
-    const keep = new Set(['whoami', 'room_say', 'room_read', 'no_reply', 'notice_list', 'notice_read'])
+    const keep = new Set(['whoami', 'room_say', 'room_read', 'no_reply', 'notice_list'])
     const tools = {}
     for (const n of names) tools['platform_' + n] = keep.has(n)
     const cfgNow = JSON.parse(fs.readFileSync(configPath, 'utf8'))

@@ -6,7 +6,9 @@
 package shared
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -431,15 +433,337 @@ type RoomMember struct {
 	JoinedAt    string `json:"joinedAt"`
 }
 
-// Message is one room message, including card payloads (D4 messages).
+// Content part types (PRD 4.4 「消息：交接就是说话」). A message body is an
+// ordered content array: plain text segments (bare JSON strings) plus typed
+// objects with a "type" field.
+const (
+	ContentTypeImage    = "image"
+	ContentTypeLink     = "link"
+	ContentTypeRequest  = "request"
+	ContentTypeDecision = "decision"
+)
+
+// Request kinds (PRD 4.4).
+const (
+	RequestKindHandback    = "handback"
+	RequestKindFinalRollup = "final_rollup"
+	RequestKindProposal    = "proposal"
+)
+
+// ImageContent is an image part referencing the Hub image pool (an
+// ImageRef-shaped object stamped with type=image).
+type ImageContent struct {
+	ID          string `json:"id,omitempty"`
+	URL         string `json:"url,omitempty"`
+	SHA256      string `json:"sha256,omitempty"`
+	Size        int64  `json:"size,omitempty"`
+	ContentType string `json:"contentType,omitempty"`
+}
+
+// LinkContent is a link card pointing at an issue, task or document.
+type LinkContent struct {
+	URL string `json:"url"`
+}
+
+// RequestContent asks the other side to approve something (PRD 4.4). Only the
+// shape is defined here; approval rules live in the application layer.
+type RequestContent struct {
+	Kind string `json:"kind"` // handback|final_rollup|proposal
+	URL  string `json:"url,omitempty"`
+	Body string `json:"body"`
+}
+
+// DecisionContent approves or rejects a request message (request = the
+// request message id).
+type DecisionContent struct {
+	Request string `json:"request"`
+	Approve bool   `json:"approve"`
+}
+
+// Request decision states projected onto request messages (PRD 4.4). Pending
+// is derived when no decision row exists; withdrawn is reserved for modules
+// that cancel an issue/task before it is decided.
+const (
+	RequestStatusPending   = "pending"
+	RequestStatusApproved  = "approved"
+	RequestStatusRejected  = "rejected"
+	RequestStatusWithdrawn = "withdrawn"
+)
+
+// RequestActor identifies who a request waits on or who decided it.
+type RequestActor struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Role   string `json:"role"`
+	IsBoss bool   `json:"isBoss,omitempty"`
+}
+
+// RequestResult is the optional result line attached to a request decision
+// (for example "task 已完成"). Modules can return it from a decision handler
+// or update it after a decision.
+type RequestResult struct {
+	Label string `json:"label,omitempty"`
+	RefID string `json:"refId,omitempty"`
+	URL   string `json:"url,omitempty"`
+}
+
+// MessageRequestState is the derived read-only state of one request part in a
+// message JSON (aligned with the message's request parts in content order).
+type MessageRequestState struct {
+	Status            string         `json:"status"` // pending|approved|rejected|withdrawn
+	PendingWith       *RequestActor  `json:"pendingWith,omitempty"`
+	DecidedBy         *RequestActor  `json:"decidedBy,omitempty"`
+	DecidedAt         string         `json:"decidedAt,omitempty"`
+	DecisionMessageID string         `json:"decisionMessageId,omitempty"`
+	Reason            string         `json:"reason,omitempty"`
+	Result            *RequestResult `json:"result,omitempty"`
+}
+
+// MessageDecisionSummary is the derived read-only summary of one decision part
+// in a message JSON, for the small decision card rendered by the UI.
+type MessageDecisionSummary struct {
+	Request   string        `json:"request"`
+	Kind      string        `json:"kind,omitempty"`
+	Title     string        `json:"title,omitempty"`
+	URL       string        `json:"url,omitempty"`
+	Approve   bool          `json:"approve"`
+	DecidedBy *RequestActor `json:"decidedBy,omitempty"`
+}
+
+// RequestDecisionRecord is the persisted final decision for one request
+// message (request_decisions table). A request message can contain multiple
+// request parts; the decision applies to the message as a whole.
+type RequestDecisionRecord struct {
+	RequestMessageID  string
+	DecisionMessageID string
+	Status            string
+	Approve           bool
+	DecidedBy         RequestActor
+	DecidedAt         string
+	Reason            string
+	Result            RequestResult
+	UpdatedAt         string
+}
+
+// ContentPart is one element of a Content array. Type is "" for a plain text
+// segment (Text) and one of the ContentType* constants for an object part
+// (the matching pointer is set).
+type ContentPart struct {
+	Type     string
+	Text     string
+	Image    *ImageContent
+	Link     *LinkContent
+	Request  *RequestContent
+	Decision *DecisionContent
+}
+
+// TextPart builds a plain text content segment.
+func TextPart(text string) ContentPart { return ContentPart{Text: text} }
+
+// ImagePart builds an image content object.
+func ImagePart(img ImageContent) ContentPart {
+	return ContentPart{Type: ContentTypeImage, Image: &img}
+}
+
+// LinkPart builds a link content object.
+func LinkPart(url string) ContentPart {
+	return ContentPart{Type: ContentTypeLink, Link: &LinkContent{URL: url}}
+}
+
+// RequestPart builds a request content object.
+func RequestPart(req RequestContent) ContentPart {
+	return ContentPart{Type: ContentTypeRequest, Request: &req}
+}
+
+// DecisionPart builds a decision content object.
+func DecisionPart(dec DecisionContent) ContentPart {
+	return ContentPart{Type: ContentTypeDecision, Decision: &dec}
+}
+
+// TextContent wraps one text string as a Content array.
+func TextContent(text string) Content { return Content{TextPart(text)} }
+
+// MarshalJSON writes a text part as a bare JSON string and an object part as
+// an object carrying its "type" field.
+func (p ContentPart) MarshalJSON() ([]byte, error) {
+	if p.Type == "" {
+		return json.Marshal(p.Text)
+	}
+	var payload any
+	switch p.Type {
+	case ContentTypeImage:
+		if p.Image != nil {
+			payload = p.Image
+		} else {
+			payload = &ImageContent{}
+		}
+	case ContentTypeLink:
+		if p.Link != nil {
+			payload = p.Link
+		} else {
+			payload = &LinkContent{}
+		}
+	case ContentTypeRequest:
+		if p.Request != nil {
+			payload = p.Request
+		} else {
+			payload = &RequestContent{}
+		}
+	case ContentTypeDecision:
+		if p.Decision != nil {
+			payload = p.Decision
+		} else {
+			payload = &DecisionContent{}
+		}
+	default:
+		return nil, fmt.Errorf("content: unknown part type %q", p.Type)
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	typeJSON, err := json.Marshal(p.Type)
+	if err != nil {
+		return nil, err
+	}
+	fields["type"] = typeJSON
+	return json.Marshal(fields)
+}
+
+// UnmarshalJSON accepts either a bare JSON string (text segment) or an object
+// with a supported "type" field.
+func (p *ContentPart) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return fmt.Errorf("content part is empty")
+	}
+	if trimmed[0] == '"' {
+		var text string
+		if err := json.Unmarshal(trimmed, &text); err != nil {
+			return err
+		}
+		*p = TextPart(text)
+		return nil
+	}
+	var head struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(trimmed, &head); err != nil {
+		return fmt.Errorf("content part must be a string or object: %w", err)
+	}
+	switch head.Type {
+	case ContentTypeImage:
+		var img ImageContent
+		if err := json.Unmarshal(trimmed, &img); err != nil {
+			return err
+		}
+		*p = ImagePart(img)
+	case ContentTypeLink:
+		var link LinkContent
+		if err := json.Unmarshal(trimmed, &link); err != nil {
+			return err
+		}
+		*p = ContentPart{Type: ContentTypeLink, Link: &link}
+	case ContentTypeRequest:
+		var req RequestContent
+		if err := json.Unmarshal(trimmed, &req); err != nil {
+			return err
+		}
+		*p = ContentPart{Type: ContentTypeRequest, Request: &req}
+	case ContentTypeDecision:
+		var dec DecisionContent
+		if err := json.Unmarshal(trimmed, &dec); err != nil {
+			return err
+		}
+		*p = ContentPart{Type: ContentTypeDecision, Decision: &dec}
+	default:
+		return fmt.Errorf("content part type %q is not supported", head.Type)
+	}
+	return nil
+}
+
+// Content is a message's ordered content array (PRD 4.4).
+type Content []ContentPart
+
+// MarshalJSON renders a nil Content as [] so message JSON always carries an
+// array.
+func (c Content) MarshalJSON() ([]byte, error) {
+	if len(c) == 0 {
+		return []byte("[]"), nil
+	}
+	return json.Marshal([]ContentPart(c))
+}
+
+// UnmarshalJSON decodes a content array.
+func (c *Content) UnmarshalJSON(data []byte) error {
+	var parts []ContentPart
+	if err := json.Unmarshal(data, &parts); err != nil {
+		return err
+	}
+	*c = parts
+	return nil
+}
+
+// PlainText concatenates the text segments of the content in order.
+func (c Content) PlainText() string {
+	var b strings.Builder
+	for _, part := range c {
+		if part.Type == "" {
+			b.WriteString(part.Text)
+		}
+	}
+	return b.String()
+}
+
+// HasText reports whether any text segment is non-blank.
+func (c Content) HasText() bool {
+	for _, part := range c {
+		if part.Type == "" && strings.TrimSpace(part.Text) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// HasObject reports whether the content carries at least one typed object
+// part (image, link, request or decision).
+func (c Content) HasObject() bool {
+	for _, part := range c {
+		if part.Type != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// TextBytes is the total byte length of the text segments.
+func (c Content) TextBytes() int {
+	n := 0
+	for _, part := range c {
+		if part.Type == "" {
+			n += len(part.Text)
+		}
+	}
+	return n
+}
+
+// Message is one room message, including card payloads (D4 messages). Content
+// is the ordered content array; legacy card kinds keep Kind/Data.
 type Message struct {
-	ID           string          `json:"id"`
-	RoomID       string          `json:"roomId"`
-	ThreadRootID string          `json:"threadRootId,omitempty"`
-	Seq          int64           `json:"seq"`
-	AuthorID     string          `json:"authorId"`
-	AuthorKind   string          `json:"authorKind"`
-	Text         string          `json:"text"`
+	ID           string `json:"id"`
+	RoomID       string `json:"roomId"`
+	ThreadRootID string `json:"threadRootId,omitempty"`
+	Seq          int64  `json:"seq"`
+	AuthorID     string `json:"authorId"`
+	AuthorKind   string `json:"authorKind"`
+	// BossAuthored marks a message spoken by Boss through the CoS identity.
+	// Visible to Boss and CoS only; stripped from Leader/Niuma views.
+	BossAuthored bool            `json:"bossAuthored,omitempty"`
+	Content      Content         `json:"content"`
 	Kind         string          `json:"kind"`
 	Data         json.RawMessage `json:"data,omitempty"`
 	Mentions     json.RawMessage `json:"mentions,omitempty"`
@@ -448,6 +772,10 @@ type Message struct {
 	CreatedAt    string          `json:"createdAt"`
 	// Card is the read-only derived card projection (CR-004). Never persisted.
 	Card *Card `json:"card,omitempty"`
+	// Requests is the derived state of each request part in Content order.
+	Requests []MessageRequestState `json:"requests,omitempty"`
+	// Decisions summarizes each decision part in Content order.
+	Decisions []MessageDecisionSummary `json:"decisions,omitempty"`
 }
 
 // Card is the read-only derived projection attached to card messages (CR-004).
@@ -496,8 +824,8 @@ func RoomRefOf(r Room) RoomRef {
 	return RoomRef{ID: r.ID, Kind: r.Kind, Title: r.Title}
 }
 
-// Site is one principal's site (agent_sites row + projection): boss is
-// addressed as agentId "boss"; other rows use the agent id.
+// Site is one agent principal's site (agent_sites row + projection). Boss
+// has no site; agent rows use the agent id.
 type Site struct {
 	AgentID       string  `json:"agentId"`
 	Role          string  `json:"role,omitempty"`
@@ -567,6 +895,11 @@ type Delivery struct {
 	// Seq is the per-agent monotonic delivery sequence (schema v8, M6.5).
 	// The store allocates 1..N per agent; 0 means unallocated/legacy.
 	Seq int64 `json:"seq,omitempty"`
+	// NoticeSnapshot is the store-only unified notice snapshot carried by a
+	// RoomID=="system" notice row (per-room notified_seq, included notice ids
+	// and rendered text). It lets replay/settle apply the notification state
+	// after an applied ack is recovered or resend the exact notice text.
+	NoticeSnapshot string `json:"-"`
 }
 
 // Node is one execution machine registered with the hub (D8).
@@ -1007,13 +1340,31 @@ type AgentDetail struct {
 	Warning     string `json:"warning,omitempty"`
 }
 
+// RoomLatestMessage is the read-only latest-message projection on GET /rooms
+// summaries (T7). Text contains only plain text content; threadRootId is set
+// when the latest room message is a thread reply.
+type RoomLatestMessage struct {
+	ID           string `json:"id"`
+	Seq          int64  `json:"seq"`
+	CreatedAt    string `json:"createdAt"`
+	AuthorID     string `json:"authorId"`
+	AuthorName   string `json:"authorName"`
+	AuthorRole   string `json:"authorRole"`
+	BossAuthored bool   `json:"bossAuthored,omitempty"`
+	Kind         string `json:"kind"`
+	Text         string `json:"text"`
+	ThreadRootID string `json:"threadRootId"`
+}
+
 // RoomSummary is room-list entry; RoomDetail adds member data and latest seq.
 type RoomSummary struct {
 	Room      Room  `json:"room"`
 	LatestSeq int64 `json:"latestSeq"`
 	// UnreadCount counts messages after the boss read cursor, the same cursor
 	// that feeds the agent unread projection. Room entries show it as a dot.
-	UnreadCount int `json:"unreadCount"`
+	UnreadCount   int                `json:"unreadCount"`
+	LatestMessage *RoomLatestMessage `json:"latestMessage,omitempty"`
+	Members       []RoomMember       `json:"members"`
 }
 
 // RoomDetail is GET /api/v1/rooms/{id}.
@@ -1025,15 +1376,19 @@ type RoomDetail struct {
 }
 
 // MessagePage is a page of room messages plus the current latest room seq.
+// UnreadFromSeq is returned only for an unpositioned newest-page load: it is
+// the first unread Boss seq computed before advancing the Boss read cursor.
 type MessagePage struct {
-	Messages  []Message `json:"messages"`
-	LatestSeq int64     `json:"latestSeq"`
+	Messages      []Message `json:"messages"`
+	LatestSeq     int64     `json:"latestSeq"`
+	UnreadFromSeq int64     `json:"unreadFromSeq,omitempty"`
 }
 
-// BossMessageInput is POST /api/v1/rooms/{id}/messages (D3 §3.2).
+// BossMessageInput is POST /api/v1/rooms/{id}/messages (D3 §3.2). Content is
+// the message content array (PRD 4.4); legacy decision messages carry Data.
 type BossMessageInput struct {
 	Kind            string          `json:"kind"`
-	Text            string          `json:"text,omitempty"`
+	Content         Content         `json:"content,omitempty"`
 	Data            json.RawMessage `json:"data,omitempty"`
 	ThreadRootID    string          `json:"threadRootId,omitempty"`
 	ClientRequestID string          `json:"clientRequestId,omitempty"`

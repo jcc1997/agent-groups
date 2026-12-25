@@ -47,10 +47,16 @@ func (a *App) handleRuntimeEvent(ctx context.Context, ev runtime.Event) {
 		}()
 	case runtime.EventReady:
 		// A (re)started idle runtime can accept previously deferred deliveries.
-		defer a.kickPendingDrain(ev.AgentID)
+		defer func() {
+			a.kickPendingDrain(ev.AgentID)
+			a.scheduleNoticeCheck(ctx, ev.AgentID)
+		}()
 	case runtime.EventStatus:
 		if ev.Status == shared.AgentIdle {
-			defer a.kickPendingDrain(ev.AgentID)
+			defer func() {
+				a.kickPendingDrain(ev.AgentID)
+				a.scheduleNoticeCheck(ctx, ev.AgentID)
+			}()
 		}
 	}
 	// Lifecycle status first (existing agent.status semantics), then the
@@ -107,6 +113,9 @@ func (a *App) applyRuntimeStatus(ctx context.Context, ev runtime.Event) {
 		agent = fresh
 	}
 	a.publish("agent.status", map[string]any{"agent": agent, "reason": string(ev.Type)})
+	if status == shared.AgentIdle {
+		a.scheduleNoticeCheck(ctx, ev.AgentID)
+	}
 }
 
 // updateLastErrorForStatus keeps the in-memory lastError projection and the

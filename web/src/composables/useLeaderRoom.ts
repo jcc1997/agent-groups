@@ -3,11 +3,13 @@ import { retryAgent } from '../api/agents'
 import { approveAcceptance, rejectAcceptance } from '../api/acceptances'
 import { errorMessage } from '../api/client'
 import { uploadImages } from '../api/images'
-import { listRooms } from '../api/rooms'
+import { listRooms, roomMemberDisplayName, roomMemberIds, roomMemberRole } from '../api/rooms'
 import type { ChatMessage } from '../api/types'
-import { getDraft, setDraft } from '../lib/drafts'
+import { useRoomDraft } from './useRoomDraft'
+import type { ChatImage } from '../lib/chatImages'
 import type { LeaderMessage, LeaderView, MessageViewContext } from '../lib/leaderView'
 import { buildCoSView, messageViews } from '../lib/leaderView'
+import { buildThreadSummary, type ThreadSummary } from '../lib/threadSummary'
 import { routePath } from '../router'
 import { useAgentsStore } from '../stores/agents'
 import { useEventsStore } from '../stores/events'
@@ -90,11 +92,22 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     return direct?.id ?? current.directRoomId ?? ''
   })
 
-  // There is one Leader room view. Legacy acceptance rooms are never exposed
-  // in the Leader workspace: `roomsTabs` is kept for callers but only lists
-  // the direct room.
+  // Route /rooms/{room} carries a room id (T7: leader or office room). Legacy
+  // /rooms/{leaderId} links still fall back to the Leader's direct room.
+  const routeRoomId = computed(() => {
+    const current = route()
+    if (current.name !== 'leader') return ''
+    const id = current.leaderId
+    if (!id) return ''
+    const room = rooms.roomsById[id]
+    if (!room) return ''
+    const kind = (room.kind ?? '').toLowerCase()
+    return kind === 'leader' || kind === 'direct' || kind === 'office' || kind === 'work' ? id : ''
+  })
+
+  // One room view per route: Leader room or team room.
   const roomsTabs = computed<RoomKind[]>(() => ['direct'])
-  const currentRoomId = computed(() => directRoomId.value)
+  const currentRoomId = computed(() => routeRoomId.value || directRoomId.value)
   const currentRoom = computed(() => (currentRoomId.value ? rooms.roomsById[currentRoomId.value] : undefined))
 
   /* --------------------------- messages / decisions ---------------------- */
@@ -113,7 +126,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   }
 
   const directMessageViews = computed(() => {
-    const rid = directRoomId.value
+    const rid = currentRoomId.value
     if (!rid) return { top: [] as LeaderMessage[], repliesByRoot: new Map<string, ThreadReply[]>() }
     return messageViews(rooms.messagesOf(rid), contextFor(rid))
   })
@@ -124,42 +137,181 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   // Older history is not silently dropped when the room opens on its newest
   // window: the view can offer an explicit "load earlier" action.
   const hasEarlierMessages = computed(() =>
-    directRoomId.value ? rooms.hasEarlierMessages(directRoomId.value) : false,
+    currentRoomId.value ? rooms.hasEarlierMessages(currentRoomId.value) : false,
   )
   const loadingEarlier = computed(() =>
-    Boolean(directRoomId.value && rooms.loadingEarlier[directRoomId.value]),
+    Boolean(currentRoomId.value && rooms.loadingEarlier[currentRoomId.value]),
   )
   async function loadEarlierMessages(): Promise<void> {
-    const roomId = directRoomId.value
+    const roomId = currentRoomId.value
     if (roomId) await rooms.loadEarlier(roomId)
+  }
+
+  const hasLaterMessages = computed(() =>
+    currentRoomId.value ? rooms.hasLaterMessages(currentRoomId.value) : false,
+  )
+  const loadingLaterMessages = computed(() =>
+    Boolean(currentRoomId.value && rooms.loadingMessages[currentRoomId.value]),
+  )
+  async function loadLaterMessages(): Promise<void> {
+    const roomId = currentRoomId.value
+    if (roomId) await rooms.loadAfter(roomId)
+  }
+  async function loadAroundMessage(messageId: string): Promise<boolean> {
+    const roomId = currentRoomId.value
+    if (!roomId || !messageId) return false
+    return rooms.loadAround(roomId, { messageId })
   }
 
   /* ------------------------------- drafts -------------------------------- */
 
-  const directKey = computed(() => (leaderId.value ? `${leaderId.value}:direct` : ''))
-  // `lib/drafts` is a localStorage cache (NOT reactive): a writable computed
-  // over getDraft would stay cached and never reflect typing. Hold refs and
-  // sync them to the per-room key explicitly instead.
-  const draft = ref(getDraft(directKey.value))
-  watch(directKey, (key) => {
-    draft.value = getDraft(key)
-  })
-  watch(draft, (value) => setDraft(directKey.value, value))
+  // Structured per-room draft (scope = direct room id): text, draft images and
+  // quoted reference all survive switching rooms and refreshes.
+  const { draft, updateDraftHtml, updateDraft: updateDraftState, clearDraft } = useRoomDraft(
+    () => currentRoomId.value,
+  )
   function updateDraft(value: string): void {
-    draft.value = value
+    updateDraftHtml(value)
   }
 
   /* ------------------------------- threads -------------------------------- */
 
   const threadTarget = ref<Message | null>(null)
+  const threadRoot = computed<LeaderMessage | undefined>(() => {
+    const target = threadTarget.value
+    if (!target) return undefined
+    return currentMessages.value.find((message) => message.id === target.id) ?? (target as LeaderMessage)
+  })
+  const threadReplies = computed<ThreadReply[]>(() => (threadRoot.value ? repliesFor(threadRoot.value) : []))
+  // Thread drafts get their own scope so they never overwrite the room draft
+  // or another thread's draft.
+  const threadDraftKey = computed(() => {
+    const rid = currentRoomId.value
+    const root = threadRoot.value
+    return rid && root ? `room:${rid}:thread:${root.id}` : ''
+  })
+  const {
+    draft: threadDraft,
+    updateDraftHtml: updateThreadDraftHtml,
+    updateDraft: updateThreadDraft,
+    clearDraft: clearThreadDraft,
+  } = useRoomDraft(() => threadDraftKey.value)
+
+  const threadMissingId = ref('')
+  const threadFocusReplyId = ref('')
+  const threadOpen = computed(() => Boolean(threadRoot.value || threadMissingId.value))
+  // Closing a panel whose route query has not echoed back yet (static-route
+  // callers) must not reopen it when room loading settles on the same id.
+  let dismissedRouteThreadId = ''
+
+  // `?thread={id}` drives the panel through the route prop; `threadTarget`
+  // stays the local root state so mock/unwired route callers keep working.
+  const routeLeaderId = computed(() => {
+    const current = route()
+    return current.name === 'leader' ? current.leaderId : ''
+  })
+  const routeThreadId = computed(() => {
+    const current = route()
+    return current.name === 'leader' ? current.thread ?? '' : ''
+  })
+
+  function clearThreadState(): void {
+    threadTarget.value = null
+    threadMissingId.value = ''
+    threadFocusReplyId.value = ''
+  }
+
+  function resolveThreadInLoaded(id: string): { root: LeaderMessage; replyId: string } | null {
+    const top = currentMessages.value
+    const root = top.find((message) => message.id === id)
+    if (root) return { root, replyId: '' }
+    for (const candidate of top) {
+      const reply = candidate.replies?.find((item) => item.id === id)
+      if (reply) return { root: candidate, replyId: reply.id }
+    }
+    // Replies whose root is still in the window but not yet attached (or
+    // loaded via raw store) resolve through the reply's threadRootId.
+    const rid = currentRoomId.value
+    if (rid) {
+      const raw = rooms
+        .messagesOf(rid)
+        .find((message) => message.id === id && Boolean(message.threadRootId))
+      if (raw?.threadRootId) {
+        const rawRoot = top.find((message) => message.id === raw.threadRootId)
+        if (rawRoot) return { root: rawRoot, replyId: raw.id }
+      }
+    }
+    return null
+  }
+
+  function canReportMissingThread(): boolean {
+    if (!leaderId.value || loading.value || messagesLoading.value) return false
+    return initialised.value || Boolean(error.value)
+  }
+
+  function applyRouteThread(id: string): void {
+    if (!id) {
+      clearThreadState()
+      return
+    }
+    const found = resolveThreadInLoaded(id)
+    if (found) {
+      threadMissingId.value = ''
+      if (threadTarget.value?.id !== found.root.id) threadTarget.value = found.root
+      threadFocusReplyId.value = found.replyId
+      return
+    }
+    // T12 integration point: a deep-linked id outside the loaded window must
+    // not fail silently. T12's position loading should load around the id and
+    // let this resolve; until then the panel shows an explicit missing hint.
+    if (!canReportMissingThread()) return
+    threadTarget.value = null
+    threadFocusReplyId.value = ''
+    threadMissingId.value = id
+  }
+
+  function currentRoomPath(): string {
+    const current = route()
+    return currentRoomId.value || (current.name === 'leader' ? current.leaderId : '')
+  }
+
   function startThread(message: Message): void {
+    dismissedRouteThreadId = ''
+    threadMissingId.value = ''
+    threadFocusReplyId.value = ''
     threadTarget.value = message
+    const current = route()
+    const targetRoomId = currentRoomPath()
+    if (!targetRoomId) return
+    if (
+      current.name === 'leader' &&
+      current.leaderId === targetRoomId &&
+      routeThreadId.value === message.id
+    ) {
+      return
+    }
+    navigate(
+      routePath({ name: 'leader', leaderId: targetRoomId, room: 'direct', thread: message.id }),
+    )
   }
   function cancelThread(): void {
-    threadTarget.value = null
+    dismissedRouteThreadId = routeThreadId.value
+    clearThreadState()
+    const targetRoomId = currentRoomPath()
+    if (!targetRoomId) return
+    navigate(routePath({ name: 'leader', leaderId: targetRoomId, room: 'direct' }))
   }
   function repliesFor(message: Message): ThreadReply[] {
     return message.replies ?? []
+  }
+  function threadSummaryFor(message: Message): ThreadSummary {
+    const rid = currentRoomId.value
+    const allMessages = rid ? rooms.messagesOf(rid) : []
+    return buildThreadSummary(message, {
+      messages: allMessages,
+      leaderName: leader.value?.name,
+      cosName: cosStore.name || 'CoS',
+    })
   }
 
   /* ------------------------------ mention/@ ------------------------------- */
@@ -170,25 +322,39 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     const out: ComposerToken[] = []
     const seen = new Set<string>()
     const cosId = cosStore.id
-    // A leader room always contains the cos (M7).
-    if (cosId) {
+    const room = currentRoom.value
+    const roomKind = (room?.kind ?? '').toLowerCase()
+    const isTeamRoom = roomKind === 'office' || roomKind === 'work'
+    const memberIds = roomMemberIds(room)
+    const memberInfo = new Map<string, { role: string; displayName: string }>()
+    for (const member of room?.members ?? []) {
+      const id = typeof member === 'string' ? member : member.agentId || member.id || ''
+      if (!id) continue
+      memberInfo.set(id, {
+        role: roomMemberRole(member),
+        displayName: roomMemberDisplayName(member),
+      })
+    }
+    // Leader rooms always contain the cos (M7); team rooms only when the
+    // room summary lists cos as a member.
+    if (cosId && (!isTeamRoom || memberIds.includes(cosId))) {
       out.push({ type: 'mention', id: cosId, label: 'CoS', description: '助理 / 文书' })
       seen.add(cosId)
     }
-    const ids = new Set<string>()
-    for (const id of currentRoom.value?.members ?? []) ids.add(id)
+    const ids = new Set<string>(memberIds)
     ids.add(current.id)
     for (const id of ids) {
       if (!id || id === 'boss' || id === 'cos' || seen.has(id)) continue
       const agent = agents.byId.get(id)
-      const isLeader = agent?.role === 'leader' || id === current.id
-      if (!agent && !isLeader) continue
-      const label = agent?.name ?? current.name
+      const info = memberInfo.get(id)
+      const isLeader = agent?.role === 'leader' || id === current.id || info?.role === 'leader'
+      if (!agent && !isLeader && !info?.displayName) continue
+      const label = agent?.name ?? info?.displayName ?? (isLeader ? current.name : id)
       const description = isLeader
         ? 'Leader'
-        : agent?.role === 'niuma'
-          ? `niuma · ${agent.roleTemplate || '通用'}`
-          : agent?.role || ''
+        : agent?.role === 'niuma' || info?.role === 'niuma'
+          ? `niuma · ${agent?.roleTemplate || '通用'}`
+          : agent?.role || info?.role || ''
       out.push({ type: 'mention', id, label, description: description || undefined })
       seen.add(id)
     }
@@ -257,13 +423,16 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     const seq = ++loadSeq
     loading.value = true
     try {
-      await rooms.loadAgentRooms(current.id, loadOptions.force === true)
+      await Promise.allSettled([
+        rooms.loadAgentRooms(current.id, loadOptions.force === true),
+        rooms.loadAllRooms(loadOptions.force === true),
+      ])
       if (seq !== loadSeq) return
-      const directId = directRoomId.value
-      if (directId) {
-        if (!rooms.roomsById[directId] || loadOptions.force) await rooms.loadRoom(directId)
+      const targetId = currentRoomId.value
+      if (targetId) {
+        if (!rooms.roomsById[targetId] || loadOptions.force) await rooms.loadRoom(targetId)
         if (seq !== loadSeq) return
-        await rooms.loadMessages(directId)
+        await rooms.loadMessages(targetId)
         if (seq !== loadSeq) return
       }
       // GET messages marks the room read for the boss cursor; refresh the
@@ -280,33 +449,59 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     await load({ force: true })
   }
 
-  // A primitive key (not an array literal): a getter returning a fresh array
-  // would look "changed" on every re-evaluation and reload in a loop.
+  // Reload when the leader or the routed room changes (Leader room <-> team room).
   watch(
-    () => leader.value?.id ?? '',
-    () => {
-      threadTarget.value = null
+    [() => leader.value?.id ?? '', () => currentRoomId.value],
+    ([nextLeaderId], previous) => {
+      if (!nextLeaderId) return
+      if (previous && previous[0] !== nextLeaderId) clearThreadState()
       void load()
     },
     { immediate: true },
   )
 
+  // Route query drives open/close. Only close on an actual transition away
+  // from a thread URL (or leaving the room page): static-route callers keep
+  // local panel state when no query mutation is reflected back.
   watch(
-    () => leader.value?.id ?? '',
-    () => {
-      decisionError.value = ''
-      actionError.value = ''
-      threadTarget.value = null
+    [routeLeaderId, routeThreadId],
+    ([leaderRoute, id], previous) => {
+      const previousId = previous?.[1] ?? ''
+      const previousLeader = previous?.[0] ?? ''
+      if (id !== previousId || leaderRoute !== previousLeader) dismissedRouteThreadId = ''
+      if (!id) {
+        if (previousId || !leaderRoute) clearThreadState()
+        return
+      }
+      applyRouteThread(id)
     },
+    { immediate: true },
   )
 
+  // Retry deep-link resolution once room messages finish loading/refresh.
+  watch([currentMessages, initialised, loading, messagesLoading, error], () => {
+    const id = routeThreadId.value
+    if (id && id !== dismissedRouteThreadId) applyRouteThread(id)
+  })
+
+  // Reconnect catch-up: append what arrived after the highest loaded seq
+  // (loadAfter merges without replacing the window or clearing optimistic tail
+  // messages). Never force-reload the whole room window here.
   watch(
     () => events.resyncEpoch,
     () => {
       if (!leaderId.value) return
-      void load({ force: true })
+      const roomId = currentRoomId.value
+      if (!roomId) return
+      if (latestMessagesLoaded()) void rooms.loadAfter(roomId)
+      else void load()
     },
   )
+
+  function latestMessagesLoaded(): boolean {
+    const roomId = currentRoomId.value
+    return Boolean(roomId && (rooms.latestSeqOf(roomId) > 0 || rooms.messagesOf(roomId).length > 0))
+  }
 
   /* -------------------------------- sending ------------------------------- */
 
@@ -314,34 +509,75 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     return mentionIdsFromPayload(payload, mentionCandidates.value)
   }
 
-  async function sendTo(targetRoomId: string, payload: ComposerPayload): Promise<string | null> {
-    if (!payload.text.trim() && !payload.images.length && !payload.reference) return '消息不能为空。'
-    if (!targetRoomId) return '房间还没有准备好，稍后再试。'
-    // Upload first, then send only the pool references in the message data.
-    let images = undefined as Awaited<ReturnType<typeof uploadImages>>['images'] | undefined
+  type SendOutcome =
+    | { error: string }
+    | { failedInRoom: true }
+    | { ok: true }
+
+  // Leader rooms and team (office) rooms share this send path; messages POST
+  // to the routed room id. Backend 3-T6 (Boss speaking as CoS in team rooms
+  // with a Boss marker) is not wired here yet.
+  async function sendTo(
+    targetRoomId: string,
+    payload: ComposerPayload,
+    threadRootId?: string,
+  ): Promise<SendOutcome> {
+    if (
+      !payload.text.trim() &&
+      !payload.images.length &&
+      !payload.imageRefs?.length &&
+      !payload.reference
+    ) {
+      return { error: '消息不能为空。' }
+    }
+    if (!targetRoomId) return { error: '房间还没有准备好，稍后再试。' }
+    // Pre-send failures (validation/upload) keep the composer content so the
+    // user can retry without losing the draft.
+    const images: ChatImage[] = [...(payload.imageRefs ?? [])]
     if (payload.images.length) {
       const uploaded = await uploadImages(payload.images)
-      if (uploaded.error) return uploaded.error
-      images = uploaded.images
+      if (uploaded.error) return { error: uploaded.error }
+      images.push(...uploaded.images)
     }
     const mentions = mentionsFor(payload)
-    return rooms.sendText(targetRoomId, payload.text, {
+    const result = await rooms.sendText(targetRoomId, payload.text, {
       mentions: mentions.length ? mentions : undefined,
-      threadRootId: threadTarget.value?.id,
-      images,
+      threadRootId,
+      images: images.length ? images : undefined,
       reference: payload.reference,
     })
+    // Once sendText has run, any failure is already an optimistic failed
+    // message in the conversation (with reason + retry/delete).
+    return result ? { failedInRoom: true } : { ok: true }
   }
 
   async function send(payload: ComposerPayload): Promise<string | null> {
-    const result = await sendTo(directRoomId.value, payload)
-    if (result) {
-      // Composer cleared the editor; put the html back so the draft survives a failure.
-      draft.value = payload.html || payload.text
-      ui.toast(`发送失败：${result}`, 'error')
-      return result
+    const outcome = await sendTo(currentRoomId.value, payload)
+    if ('error' in outcome) {
+      // Pre-send failure: keep the composer/draft content for another try.
+      updateDraftHtml(payload.html || payload.text)
+      ui.toast(`发送失败：${outcome.error}`, 'error')
+      return outcome.error
     }
-    if (threadTarget.value) threadTarget.value = null
+    // Confirmed or failed in the room: clear composer + draft either way so
+    // the same content is not left duplicated in the input.
+    clearDraft()
+    return null
+  }
+
+  async function sendThread(payload: ComposerPayload): Promise<string | null> {
+    const rootId = threadRoot.value?.id
+    if (!rootId) return 'thread 还没有准备好，稍后再试。'
+    const outcome = await sendTo(currentRoomId.value, payload, rootId)
+    if ('error' in outcome) {
+      // Pre-send failure (validation/upload) keeps the thread draft editable.
+      updateThreadDraftHtml(payload.html || payload.text)
+      ui.toast(`发送失败：${outcome.error}`, 'error')
+      return outcome.error
+    }
+    // Confirmed or failed in the room: clear the thread composer/draft either
+    // way; a failed optimistic reply stays in the thread with retry/delete.
+    clearThreadDraft()
     return null
   }
 
@@ -353,12 +589,28 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     return result
   }
 
+  /** Delete one failed/pending local message (store + outbox; Hub untouched). */
+  function deleteMessage(localId: string): void {
+    const rid = currentRoomId.value
+    if (rid) rooms.deleteLocal(rid, localId)
+  }
+
   /* ------------------------------- decision ------------------------------- */
 
   const decidingId = ref('')
   const decisionError = ref('')
   const actionError = ref('')
   const confirmingMeetingId = ref('')
+
+  watch(
+    [() => leader.value?.id ?? '', () => currentRoomId.value],
+    ([nextLeaderId, nextRoomId], previous) => {
+      if (!previous || (previous[0] === nextLeaderId && previous[1] === nextRoomId)) return
+      decisionError.value = ''
+      actionError.value = ''
+      clearThreadState()
+    },
+  )
 
   function messageForCard(cardId: string): LeaderMessage | undefined {
     return messages.value.find(
@@ -523,8 +775,9 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     navigate(routePath({ name: 'leader-config', leaderId: leaderId.value }))
   }
   function backToDirect(): void {
-    if (!leaderId.value) return
-    navigate(routePath({ name: 'leader', leaderId: leaderId.value, room: 'direct' }))
+    const targetRoomId = currentRoomId.value || directRoomId.value || leaderId.value
+    if (!targetRoomId) return
+    navigate(routePath({ name: 'leader', leaderId: targetRoomId, room: 'direct' }))
   }
 
   return {
@@ -538,16 +791,35 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     messages,
     currentMessages,
     hasEarlierMessages,
+    hasLaterMessages,
     loadingEarlier,
+    loadingLaterMessages,
     loadEarlierMessages,
+    loadLaterMessages,
+    loadAroundMessage,
     threadTarget,
+    threadRoot,
+    threadReplies,
+    threadMissingId,
+    threadFocusReplyId,
+    threadOpen,
+    threadDraftKey,
+    threadDraft,
+    threadSummaryFor,
     startThread,
     cancelThread,
     repliesFor,
+    updateThreadDraftHtml,
+    updateThreadDraft,
+    updateThreadDraftState: updateThreadDraft,
+    clearThreadDraft,
     draft,
     updateDraft,
+    updateDraftState,
     send,
+    sendThread,
     retrySend,
+    deleteMessage,
     decidingId,
     decisionError,
     actionError,
@@ -593,6 +865,8 @@ export function useBossRoom() {
   const initialised = ref(false)
   const error = ref('')
   const resolvedRoomId = ref('')
+  /** First unread seq from this open's newest-page response (CoS Chat divider). */
+  const unreadFromSeq = ref(0)
   const bossRoomId = computed(() => cosStore.roomId || resolvedRoomId.value)
 
   async function resolveBossRoomId(force = false): Promise<string> {
@@ -640,6 +914,16 @@ export function useBossRoom() {
     const roomId = bossRoomId.value
     if (roomId) await rooms.loadEarlier(roomId)
   }
+  const hasLaterMessages = computed(() =>
+    bossRoomId.value ? rooms.hasLaterMessages(bossRoomId.value) : false,
+  )
+  const loadingLaterMessages = computed(() =>
+    Boolean(bossRoomId.value && rooms.loadingMessages[bossRoomId.value]),
+  )
+  async function loadLaterMessages(): Promise<void> {
+    const roomId = bossRoomId.value
+    if (roomId) await rooms.loadAfter(roomId)
+  }
 
   async function load(loadOptions: { force?: boolean } = {}): Promise<void> {
     loading.value = true
@@ -656,7 +940,17 @@ export function useBossRoom() {
         return
       }
       await rooms.loadRoom(rid)
-      await rooms.loadMessages(rid)
+      const page = await rooms.loadMessages(rid)
+      let unread = page?.unreadFromSeq && page.unreadFromSeq > 0 ? page.unreadFromSeq : 0
+      if (unread > 0) {
+        const earliest = rooms.earliestSeqOf(rid)
+        // The first unread is older than the first newest window: fetch an
+        // around window at unreadFromSeq so the divider can be shown.
+        if (earliest > 0 && unread < earliest) {
+          await rooms.loadAround(rid, { aroundSeq: unread, limit: 51 })
+        }
+      }
+      if (page) unreadFromSeq.value = unread
       if (rooms.roomError[rid] && !rooms.messagesError[rid]) error.value = rooms.roomError[rid]
       if (rooms.messagesError[rid]) error.value = rooms.messagesError[rid]
       // Reading the room advances the boss read cursor; refresh unread counts.
@@ -674,10 +968,21 @@ export function useBossRoom() {
     await load({ force: true })
   }
 
+  // Reconnect: append messages after the highest loaded seq, never force a
+  // full first-page reload that would replace the window.
   watch(
     () => events.resyncEpoch,
     () => {
-      void load({ force: true })
+      const rid = bossRoomId.value
+      if (!rid) {
+        void load()
+        return
+      }
+      if (rooms.latestSeqOf(rid) > 0 || rooms.messagesOf(rid).length > 0) {
+        void rooms.loadAfter(rid)
+      } else {
+        void load()
+      }
     },
   )
 
@@ -719,24 +1024,33 @@ export function useBossRoom() {
   async function send(payload: ComposerPayload): Promise<string | null> {
     const rid = bossRoomId.value
     if (!rid) return '老板房尚未准备好，稍后再试。'
-    if (!payload.text.trim() && !payload.images.length && !payload.reference) return '消息不能为空。'
-    let images = undefined as Awaited<ReturnType<typeof uploadImages>>['images'] | undefined
+    if (
+      !payload.text.trim() &&
+      !payload.images.length &&
+      !payload.imageRefs?.length &&
+      !payload.reference
+    ) {
+      return '消息不能为空。'
+    }
+    const images: ChatImage[] = [...(payload.imageRefs ?? [])]
     if (payload.images.length) {
       const uploaded = await uploadImages(payload.images)
       if (uploaded.error) {
         ui.toast(uploaded.error, 'error')
         return uploaded.error
       }
-      images = uploaded.images
+      images.push(...uploaded.images)
     }
     const mentions = mentionsFor(payload)
-    const result = await rooms.sendText(rid, payload.text, {
+    await rooms.sendText(rid, payload.text, {
       mentions: mentions.length ? mentions : undefined,
-      images,
+      images: images.length ? images : undefined,
       reference: payload.reference,
     })
-    if (result) ui.toast(`发送失败：${result}`, 'error')
-    return result
+    // After sendText, a failure is already an optimistic failed message in the
+    // conversation (with reason + retry/delete). Return null so the composer
+    // clears its input/draft instead of duplicating the failed message.
+    return null
   }
 
   async function retrySend(localId: string): Promise<string | null> {
@@ -747,6 +1061,12 @@ export function useBossRoom() {
     return result
   }
 
+  /** Delete one failed/pending local message (store + outbox; Hub untouched). */
+  function deleteMessage(localId: string): void {
+    const rid = bossRoomId.value
+    if (rid) rooms.deleteLocal(rid, localId)
+  }
+
   /** Prototype `CoS` view-model (with the boss-room messages). */
   const cos = computed(() => buildCoSView(cosStore.info, messages.value))
 
@@ -755,8 +1075,12 @@ export function useBossRoom() {
     messages,
     rawMessages,
     hasEarlierMessages,
+    hasLaterMessages,
     loadingEarlier,
+    loadingLaterMessages,
     loadEarlierMessages,
+    loadLaterMessages,
+    unreadFromSeq,
     loading,
     initialised,
     error,
@@ -767,6 +1091,7 @@ export function useBossRoom() {
     skillOptions,
     send,
     retrySend,
+    deleteMessage,
     cosSkills: computed(() => cosStore.skills),
     cos,
   }

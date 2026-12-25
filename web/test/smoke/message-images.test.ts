@@ -97,7 +97,7 @@ describe('chat message images', () => {
           seq: 1,
           author: 'leader-1',
           kind: 'text',
-          text: '',
+          content: [],
           data: {},
           images: [{ id: 'img-1', url: '/api/v1/images/img-1' }],
         },

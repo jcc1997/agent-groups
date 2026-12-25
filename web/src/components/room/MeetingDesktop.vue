@@ -3,6 +3,8 @@ import { computed, ref } from 'vue'
 import type { Board } from '../../api/types'
 import type { ComposerTokenSource } from '../../lib/composerTokens'
 import type { ReferenceCard } from '../../lib/referenceCards'
+import type { ChatImage } from '../../lib/chatImages'
+import type { RoomDraft } from '../../lib/drafts'
 import type { ChatMessage, ComposerPayload } from '../../types'
 import BoardContent from './BoardContent.vue'
 import Button from '../ui/Button.vue'
@@ -25,7 +27,11 @@ const props = defineProps<{
   messagesError?: string
   onRetryMessages?: () => void
   draft: string
+  initialImages?: ChatImage[]
+  initialReference?: ReferenceCard | null
+  draftKey?: string
   onUpdate: (value: string) => void
+  onDraftChange?: (draft: RoomDraft) => void
   onSend: (payload: ComposerPayload) => void | string | null | boolean | Promise<void | string | null | boolean>
   tokenSources?: ComposerTokenSource[]
   skillIds?: string[]
@@ -35,6 +41,7 @@ const props = defineProps<{
   loadingEarlier?: boolean
   onLoadEarlier?: () => void
   onRetrySend?: (localId: string) => void
+  onDeleteSend?: (localId: string) => void
   sendError?: string
   /** Quote an existing reference card back into this layout's composer. */
   onRefQuote?: (card: ReferenceCard) => void
@@ -81,6 +88,7 @@ defineExpose({
         <MessageList
           v-else
           :messages="props.messages"
+          :room-id="props.roomId"
           :has-earlier="props.hasEarlier"
           :loading-earlier="props.loadingEarlier"
           :on-load-earlier="props.onLoadEarlier"
@@ -93,6 +101,7 @@ defineExpose({
           <div v-for="item in failedMessages" :key="item.id" class="meeting-send-failed-row">
             <span class="meeting-send-failed-text">{{ item.errorText || '发送失败' }}</span>
             <Button size="sm" data-testid="message-retry" :on-click="() => props.onRetrySend?.(item.id)">重发</Button>
+            <Button size="sm" data-testid="message-delete" :on-click="() => props.onDeleteSend?.(item.id)">删除</Button>
           </div>
         </div>
         <p v-if="props.sendError" class="meeting-send-error" role="alert">{{ props.sendError }}</p>
@@ -104,7 +113,11 @@ defineExpose({
         placeholder="说点什么…"
         allow-images
         :model-value="props.draft"
+        :initial-images="props.initialImages"
+        :initial-reference="props.initialReference"
+        :draft-key="props.draftKey"
         :on-update="props.onUpdate"
+        :on-draft-change="props.onDraftChange"
         :on-send="props.onSend"
         :token-sources="props.tokenSources"
         :skill-ids="props.skillIds"

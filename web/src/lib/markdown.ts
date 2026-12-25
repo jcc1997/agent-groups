@@ -1,14 +1,33 @@
 /**
- * Minimal, dependency-free Markdown renderer for skill bodies (contract §7).
+ * Shared Markdown renderer for chat message bodies, knowledge files, skill
+ * previews and issue acceptance records.
  *
- * Safety: the source is HTML-escaped before any formatting is applied, and
- * links are restricted to http(s)/mailto/relative targets — so the rendered HTML
- * is safe to bind with `v-html` for local, boss-authored content.
+ * Built on markdown-it with raw HTML disabled: HTML in the source is escaped
+ * as text, never parsed as elements. Link targets keep the existing whitelist
+ * (http(s), mailto, `#` anchors and root-relative `/...`; protocol-relative
+ * `//host`, `javascript:`, `data:` and the like are dropped), and every anchor
+ * opens in a new tab with `rel="noopener noreferrer"`.
  *
- * Supported: fenced code blocks, headings (#..######), blockquotes, ordered /
- * unordered lists, horizontal rules, paragraphs, inline code, bold, italic and
- * links. Everything else renders literally.
+ * Presentation additions on top of the default preset:
+ * - GFM task lists (`- [x]` / `- [ ]`) render as read-only checkboxes;
+ * - `~~x~~` renders as `<del>` rather than `<s>`;
+ * - pipe tables are wrapped in `.md-table` (horizontal scroll container) and
+ *   column alignment becomes `.md-align-{left,center,right}` classes;
+ * - fenced `mermaid` blocks carry stable `.md-mermaid` / `data-lang="mermaid"`
+ *   markers so `enhanceMarkdown` can render them (plain code without JS).
+ *
+ * `enhanceMarkdown` (web/src/lib/enhanceMarkdown.ts) adds the copy buttons and
+ * renders mermaid diagrams after the HTML is mounted.
  */
+import MarkdownIt from 'markdown-it'
+import type { MarkdownIt as MarkdownItInstance, RendererRule, StateCore, Token } from 'markdown-it'
+import { splitMentionText, type MentionTarget } from './mentionChips'
+
+export interface MarkdownEnv {
+  /** Resolved agent mention targets (longest name first is not required). */
+  mentions?: readonly MentionTarget[]
+  [key: string]: unknown
+}
 
 export function escapeHtml(source: string): string {
   return source
@@ -24,224 +43,275 @@ function safeHref(raw: string): string | null {
   if (!href) return null
   // Absolute web/mail links, same-page anchors and root-relative paths only.
   // Protocol-relative `//host` is rejected: it would silently leave the hub.
-  if (/^(https?:\/\/|mailto:)/i.test(href)) return escapeHtml(href)
-  if (href.startsWith('#')) return escapeHtml(href)
-  if (/^\/(?!\/)/.test(href)) return escapeHtml(href)
+  if (/^(https?:\/\/|mailto:)/i.test(href)) return href
+  if (href.startsWith('#')) return href
+  if (/^\/(?!\/)/.test(href)) return href
   return null
 }
 
-function renderInline(escaped: string): string {
-  const codeSpans: string[] = []
-  // Protect inline code first so emphasis/link syntax inside it stays literal.
-  let text = escaped.replace(/`([^`\n]+)`/g, (_match, code: string) => {
-    codeSpans.push(`<code>${code}</code>`)
-    return `\u0000${codeSpans.length - 1}\u0000`
-  })
-
-  text = text.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match, label: string, href: string) => {
-    const safe = safeHref(href)
-    if (!safe) return match
-    return `<a href="${safe}" target="_blank" rel="noopener noreferrer">${label}</a>`
-  })
-  text = text.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-  text = text.replace(/(^|[^\w*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
-  text = text.replace(/\u0000(\d+)\u0000/g, (_match, index: string) => codeSpans[Number(index)] ?? '')
-  return text
+/** GFM task list markers `- [x] text` / `- [ ] text` become read-only checkboxes. */
+function taskListRule(state: StateCore): void {
+  const tokens = state.tokens
+  for (let index = 2; index < tokens.length; index += 1) {
+    const inline = tokens[index]
+    if (inline.type !== 'inline') continue
+    // Only the first paragraph of a list item can carry the task marker.
+    if (tokens[index - 1]?.type !== 'paragraph_open' || tokens[index - 2]?.type !== 'list_item_open') continue
+    const match = /^\[([ xX])\](?:\s+|$)/.exec(inline.content)
+    if (!match) continue
+    const prefixLength = match[0].length
+    const children = inline.children ?? []
+    const first = children[0]
+    if (first && first.type === 'text') {
+      first.content = first.content.slice(prefixLength)
+      if (!first.content) children.splice(0, 1)
+    }
+    inline.content = inline.content.slice(prefixLength)
+    inline.children = children
+    const checkbox = new state.Token('task_checkbox', '', 0)
+    checkbox.meta = { checked: match[1]?.toLowerCase() === 'x' }
+    tokens.splice(index, 0, checkbox)
+    index += 1
+  }
 }
 
-function splitLines(source: string): string[] {
-  return source.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n')
+function alignCellRule(): RendererRule {
+  return (tokens, idx, options, _env, self) => {
+    const token: Token = tokens[idx]
+    const style = token.attrGet('style')
+    if (typeof style === 'string') {
+      const align = /text-align:\s*(left|center|right)/.exec(style)?.[1]
+      if (align) {
+        token.attrs = (token.attrs ?? []).filter(([name]) => name !== 'style')
+        token.attrJoin('class', `md-align-${align}`)
+      }
+    }
+    return self.renderToken(tokens, idx, options)
+  }
 }
 
-/** Split one GFM table row into trimmed cells; `\|` is a literal pipe. */
-function splitTableRow(line: string): string[] {
-  let row = line.trim()
-  if (row.startsWith('|')) row = row.slice(1)
-  if (row.endsWith('|') && !row.endsWith('\\|')) row = row.slice(0, -1)
-  // A pipe inside an inline code span belongs to the cell, not the row.
-  const codeSpans: string[] = []
-  row = row.replace(/`[^`]*`/g, (span) => {
-    codeSpans.push(span)
-    return `\u0000${codeSpans.length - 1}\u0000`
-  })
-  const cells: string[] = []
-  let cell = ''
-  for (let index = 0; index < row.length; index += 1) {
-    const char = row[index]
-    if (char === '\\' && row[index + 1] === '|') {
-      cell += '|'
+/** Delimiter row of a GFM pipe table (`| --- | :---: | ---: |`). */
+function isTableDelimiterLine(line: string): boolean {
+  const trimmed = line.trim()
+  if (!trimmed.includes('|')) return false
+  const first = trimmed[0]
+  if (first !== '|' && first !== '-' && first !== ':') return false
+  const second = trimmed[1]
+  if (second === undefined) return false
+  if (first === '-' && /\s/.test(second)) return false
+  for (const char of trimmed) {
+    if (char !== '|' && char !== '-' && char !== ':' && !/\s/.test(char)) return false
+  }
+  const cells = trimmed
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+  return cells.length > 0 && cells.every((cell) => /^:?-+:?$/.test(cell.trim()))
+}
+
+/** Escape `|` inside inline code spans so a table cell is not split on it. */
+function escapeCodeSpanPipes(line: string): string {
+  let out = ''
+  let index = 0
+  while (index < line.length) {
+    if (line[index] !== '`') {
+      out += line[index]
       index += 1
       continue
     }
-    if (char === '|') {
-      cells.push(cell.trim())
-      cell = ''
-      continue
+    let ticks = 1
+    while (line[index + ticks] === '`') ticks += 1
+    let cursor = index + ticks
+    let close = -1
+    while (cursor < line.length) {
+      if (line[cursor] === '`') {
+        let run = 1
+        while (line[cursor + run] === '`') run += 1
+        if (run === ticks) {
+          close = cursor
+          break
+        }
+        cursor += run
+      } else {
+        cursor += 1
+      }
     }
-    cell += char
+    if (close === -1) {
+      out += line.slice(index)
+      break
+    }
+    const body = line.slice(index + ticks, close)
+    out += line.slice(index, index + ticks) + body.replace(/\|/g, '\\|') + line.slice(close, close + ticks)
+    index = close + ticks
   }
-  cells.push(cell.trim())
-  return cells.map((item) =>
-    item.replace(/\u0000(\d+)\u0000/g, (_match, index: string) => codeSpans[Number(index)] ?? ''),
-  )
-}
-
-/** Delimiter row: every cell is `---`, `:--`, `--:` or `:-:`. */
-function isTableDelimiter(line: string): boolean {
-  if (!line.includes('-')) return false
-  const cells = splitTableRow(line)
-  return cells.length > 0 && cells.every((cell) => /^:?-{1,}:?$/.test(cell))
-}
-
-/** Optional GFM column alignment, expressed as a class (no inline styles). */
-function tableAlignAttr(cell: string): string {
-  const left = cell.startsWith(':')
-  const right = cell.endsWith(':')
-  if (left && right) return ' class="md-align-center"'
-  if (right) return ' class="md-align-right"'
-  if (left) return ' class="md-align-left"'
-  return ''
+  return out
 }
 
 /**
- * GFM pipe table. The `.md-table` wrapper is the horizontal scroll container,
- * so a wide report table never widens the chat column (see message-width.css).
+ * markdown-it's table block splits rows before parsing inline spans, so a `|`
+ * inside `` `code` `` would be treated as a column separator. Escape those
+ * pipes only on table lines (outside tables `\|` would show a backslash).
  */
-function renderTable(header: string[], delimiter: string[], rows: string[][]): string {
-  const columns = header.length
-  const align = delimiter.map(tableAlignAttr)
-  const head = header
-    .map((cell, index) => `<th${align[index] ?? ''}>${renderInline(escapeHtml(cell))}</th>`)
-    .join('')
-  const body = rows
-    .map((row) => {
-      const cells = Array.from({ length: columns }, (_unused, index) => row[index] ?? '')
-      return `<tr>${cells
-        .map((cell, index) => `<td${align[index] ?? ''}>${renderInline(escapeHtml(cell))}</td>`)
-        .join('')}</tr>`
-    })
-    .join('')
-  const tbody = body ? `<tbody>${body}</tbody>` : ''
-  return `<div class="md-table"><table><thead><tr>${head}</tr></thead>${tbody}</table></div>`
-}
-
-export function renderMarkdown(source: string): string {
-  const lines = splitLines(source ?? '')
-  const html: string[] = []
-  let paragraph: string[] = []
-  let listItems: string[] = []
-  let listKind: 'ul' | 'ol' | null = null
-  let inFence = false
-  let fenceLines: string[] = []
-
-  const flushParagraph = (): void => {
-    if (!paragraph.length) return
-    html.push(`<p>${renderInline(paragraph.map((line) => escapeHtml(line)).join('<br>'))}</p>`)
-    paragraph = []
-  }
-  const flushList = (): void => {
-    if (!listKind || !listItems.length) {
-      listItems = []
-      listKind = null
-      return
-    }
-    html.push(`<${listKind}>${listItems.map((item) => `<li>${renderInline(escapeHtml(item))}</li>`).join('')}</${listKind}>`)
-    listItems = []
-    listKind = null
-  }
-
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index] ?? ''
-    const fence = line.match(/^\s*```/)
-    if (inFence) {
-      if (fence) {
-        html.push(`<pre><code>${escapeHtml(fenceLines.join('\n'))}</code></pre>`)
-        inFence = false
-        fenceLines = []
-      } else {
-        fenceLines.push(line)
+function protectTableCodePipes(state: StateCore): void {
+  const lines = state.src.split('\n')
+  let changed = false
+  let index = 0
+  while (index < lines.length) {
+    const header = lines[index] ?? ''
+    const delimiter = lines[index + 1] ?? ''
+    if (header.includes('|') && isTableDelimiterLine(delimiter)) {
+      const escapedHeader = escapeCodeSpanPipes(header)
+      if (escapedHeader !== header) {
+        lines[index] = escapedHeader
+        changed = true
       }
-      continue
-    }
-    if (fence) {
-      flushParagraph()
-      flushList()
-      inFence = true
-      continue
-    }
-    if (!line.trim()) {
-      flushParagraph()
-      flushList()
-      continue
-    }
-    const heading = line.match(/^(#{1,6})\s+(.*)$/)
-    if (heading) {
-      flushParagraph()
-      flushList()
-      const level = heading[1].length
-      html.push(`<h${level}>${renderInline(escapeHtml(heading[2].trim()))}</h${level}>`)
-      continue
-    }
-    if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
-      flushParagraph()
-      flushList()
-      html.push('<hr />')
-      continue
-    }
-    if (/^\s*>\s?/.test(line)) {
-      flushParagraph()
-      flushList()
-      const quote = line.replace(/^\s*>\s?/, '')
-      html.push(`<blockquote>${renderInline(escapeHtml(quote))}</blockquote>`)
-      continue
-    }
-    const unordered = line.match(/^\s*[-*+]\s+(.*)$/)
-    const ordered = line.match(/^\s*\d+\.\s+(.*)$/)
-    if (unordered || ordered) {
-      flushParagraph()
-      const kind: 'ul' | 'ol' = unordered ? 'ul' : 'ol'
-      if (listKind && listKind !== kind) flushList()
-      listKind = kind
-      listItems.push((unordered?.[1] ?? ordered?.[1] ?? '').trim())
-      continue
-    }
-    if (line.includes('|') && isTableDelimiter(lines[index + 1] ?? '')) {
-      flushParagraph()
-      flushList()
-      const header = splitTableRow(line)
-      const delimiter = splitTableRow(lines[index + 1] ?? '')
       index += 2
-      const rows: string[][] = []
       while (index < lines.length) {
         const row = lines[index] ?? ''
         if (!row.trim() || !row.includes('|')) break
-        rows.push(splitTableRow(row))
+        const escapedRow = escapeCodeSpanPipes(row)
+        if (escapedRow !== row) {
+          lines[index] = escapedRow
+          changed = true
+        }
         index += 1
       }
-      // Step back so the loop increment lands on the first line after the table.
-      index -= 1
-      html.push(renderTable(header, delimiter, rows))
       continue
     }
-    flushList()
-    paragraph.push(line)
+    index += 1
+  }
+  if (changed) state.src = lines.join('\n')
+}
+
+/** Replace `@name` inside plain inline text tokens with clickable agent chips. */
+function mentionChipsRule(state: StateCore): void {
+  const env = (state.env ?? {}) as MarkdownEnv
+  const targets = env.mentions ?? []
+  if (!targets.length) return
+  for (const block of state.tokens) {
+    if (block.type !== 'inline' || !block.children?.length) continue
+    const children: Token[] = []
+    let linkDepth = 0
+    let changed = false
+    for (const child of block.children) {
+      if (child.type === 'link_open') {
+        linkDepth += 1
+        children.push(child)
+        continue
+      }
+      if (child.type === 'link_close') {
+        linkDepth = Math.max(0, linkDepth - 1)
+        children.push(child)
+        continue
+      }
+      if (child.type !== 'text' || linkDepth > 0 || !child.content) {
+        children.push(child)
+        continue
+      }
+      const pieces = splitMentionText(child.content, targets)
+      if (pieces.length === 1 && typeof pieces[0] === 'string') {
+        children.push(child)
+        continue
+      }
+      changed = true
+      for (const piece of pieces) {
+        if (typeof piece === 'string') {
+          if (!piece) continue
+          const token = new state.Token('text', '', 0)
+          token.content = piece
+          children.push(token)
+          continue
+        }
+        const token = new state.Token('mention_chip', '', 0)
+        token.content = piece.label
+        token.meta = { agentId: piece.agentId }
+        children.push(token)
+      }
+    }
+    if (changed) block.children = children
+  }
+}
+
+function createMarkdown(breaks: boolean): MarkdownItInstance {
+  const md = new MarkdownIt({
+    html: false,
+    xhtmlOut: false,
+    breaks,
+    linkify: true,
+    typographer: false,
+    langPrefix: 'language-',
+  })
+
+  // Keep the escaping-first renderer's link whitelist (also applies to
+  // linkified bare URLs and markdown images).
+  md.validateLink = (url: string): boolean => safeHref(url) !== null
+
+  md.core.ruler.before('block', 'table_code_pipes', protectTableCodePipes)
+  md.core.ruler.after('inline', 'task_list', taskListRule)
+  md.core.ruler.after('inline', 'mention_chips', mentionChipsRule)
+
+  const defaultLinkOpen = md.renderer.rules.link_open
+  md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+    const token = tokens[idx]
+    token.attrSet('target', '_blank')
+    token.attrSet('rel', 'noopener noreferrer')
+    return defaultLinkOpen ? defaultLinkOpen(tokens, idx, options, env, self) : self.renderToken(tokens, idx, options)
   }
 
-  if (inFence) html.push(`<pre><code>${escapeHtml(fenceLines.join('\n'))}</code></pre>`)
-  flushParagraph()
-  flushList()
-  return html.join('\n')
+  md.renderer.rules.s_open = () => '<del>'
+  md.renderer.rules.s_close = () => '</del>'
+
+  md.renderer.rules.table_open = (tokens, idx, options, _env, self) =>
+    `<div class="md-table">${self.renderToken(tokens, idx, options)}`
+  md.renderer.rules.table_close = (tokens, idx, options, _env, self) =>
+    `${self.renderToken(tokens, idx, options)}</div>`
+  md.renderer.rules.th_open = alignCellRule()
+  md.renderer.rules.td_open = alignCellRule()
+
+  const defaultFence = md.renderer.rules.fence
+  md.renderer.rules.fence = (tokens, idx, options, env, self) => {
+    const token = tokens[idx]
+    const info = token.info.trim()
+    const lang = (info.split(/\s+/)[0] ?? '').toLowerCase()
+    if (lang === 'mermaid') {
+      // Stays plain code until enhanceMarkdown mounts and renders the diagram.
+      return `<pre class="md-code md-mermaid" data-lang="mermaid"><code class="language-mermaid">${escapeHtml(token.content)}</code></pre>\n`
+    }
+    return defaultFence ? defaultFence(tokens, idx, options, env, self) : ''
+  }
+
+  md.renderer.rules.task_checkbox = (tokens, idx) => {
+    const checked = tokens[idx]?.meta?.checked === true
+    return `<input class="md-task-checkbox" type="checkbox" disabled${checked ? ' checked' : ''} aria-label="${checked ? '已完成' : '未完成'}"> `
+  }
+
+  md.renderer.rules.mention_chip = (tokens, idx) => {
+    const token = tokens[idx]
+    const agentId = typeof token.meta?.agentId === 'string' ? token.meta.agentId : ''
+    const label = token.content ?? ''
+    return `<button type="button" class="mention-chip" data-testid="mention-chip" data-agent-id="${escapeHtml(agentId)}">${escapeHtml(label)}</button>`
+  }
+
+  return md
+}
+
+const blockMarkdown = createMarkdown(true)
+const inlineMarkdown = createMarkdown(false)
+
+/** Render Markdown to safe HTML for `v-html` (paragraphs keep single line breaks). */
+export function renderMarkdown(source: string, env?: MarkdownEnv): string {
+  return blockMarkdown.render(source ?? '', (env ?? {}) as Parameters<typeof blockMarkdown.render>[1])
 }
 
 /**
  * Inline-only Markdown for compact surfaces such as message card titles.
  *
- * Shares the same escaping-first inline renderer and link whitelist as chat
- * bodies, but never emits block wrappers (no <p>, headings, lists, tables,
- * code fences or blockquotes), so a title stays one compact element.
+ * Shares the same escaping, link whitelist and inline rules as chat bodies,
+ * but never emits block wrappers (no `<p>`, headings, lists, tables, code
+ * fences or blockquotes), so a title stays one compact element.
  */
 export function renderInlineMarkdown(source: string | null | undefined): string {
-  return renderInline(escapeHtml(source ?? ''))
+  return inlineMarkdown.renderInline(source ?? '')
 }
 
 /** One-line plain-text excerpt for list rows. */

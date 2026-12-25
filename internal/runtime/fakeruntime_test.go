@@ -190,8 +190,10 @@ func (r *fakeMCPRecorder) handler(t *testing.T) http.Handler {
 				}
 			case "room_say":
 				r.mu.Lock()
-				if body, _ := call.Params.Arguments["text"].(string); body != "" {
-					r.says = append(r.says, body)
+				if content, ok := call.Params.Arguments["content"].([]any); ok && len(content) > 0 {
+					if body, _ := content[0].(string); body != "" {
+						r.says = append(r.says, body)
+					}
 				}
 				argCopy := make(map[string]any, len(call.Params.Arguments))
 				for k, v := range call.Params.Arguments {
@@ -433,8 +435,13 @@ func TestFakeRuntimeWhoamiSpilledStillReplies(t *testing.T) {
 	if _, has := args[0]["roomId"]; has {
 		t.Fatalf("spilled whoami should omit roomId so hub resolves current site, got args %+v", args[0])
 	}
-	if body, _ := args[0]["text"].(string); !strings.HasPrefix(body, "收到: ") {
-		t.Fatalf("room_say text = %q", args[0]["text"])
+	content, _ := args[0]["content"].([]any)
+	var body string
+	if len(content) > 0 {
+		body, _ = content[0].(string)
+	}
+	if !strings.HasPrefix(body, "收到: ") {
+		t.Fatalf("room_say content = %v", args[0]["content"])
 	}
 	// Turn still completes normally.
 	deadline := time.Now().Add(3 * time.Second)
@@ -478,5 +485,49 @@ func TestFakeRuntimeWhoamiRoomIDUsedWhenAvailable(t *testing.T) {
 	}
 	if args[0]["roomId"] != "room-1" {
 		t.Fatalf("normal whoami roomId = %v, want room-1 (args=%+v)", args[0]["roomId"], args[0])
+	}
+}
+
+// Threaded delivery lines (rendered as `#15 ag_x 在 #12「…」的 thread 里：…`)
+// must parse alongside main lines so fake echo detection sees them as
+// top-level messages and preserves their bodies.
+func TestFakeEnvelopeMessagesIncludesThreadLines(t *testing.T) {
+	env := "[agent-groups delivery]\n" +
+		"room: room-1 latest_seq=16 unread=3\n" +
+		"#12 [text] leader-a: root\n" +
+		"#15 ag_niuma 在 #12「Frame 写好了…」的 thread 里：好，改完了\n" +
+		"#16 [text] boss: done\n" +
+		"note: 回复必须用 room_say；无需回复调用 no_reply。\n"
+	msgs := fakeEnvelopeMessages(env)
+	if len(msgs) != 3 {
+		t.Fatalf("threaded envelope parsed %d messages, want 3: %+v", len(msgs), msgs)
+	}
+	if msgs[0].seq != 12 || msgs[0].author != "leader-a" || msgs[0].body != "root" {
+		t.Fatalf("main message = %+v", msgs[0])
+	}
+	if msgs[1].seq != 15 || msgs[1].author != "ag_niuma" || msgs[1].body != "好，改完了" {
+		t.Fatalf("thread message = %+v, want seq15 author ag_niuma body 好，改完了", msgs[1])
+	}
+	if msgs[2].seq != 16 || msgs[2].author != "boss" || !strings.HasPrefix(msgs[2].body, "done") {
+		t.Fatalf("trailing main message = %+v", msgs[2])
+	}
+
+	// A thread line body may span lines until the next top-level header.
+	cont := "[agent-groups delivery]\nroom: room-1 latest_seq=15 unread=1\n" +
+		"#15 ag_niuma 在 #12「root」的 thread 里：first line\nsecond line\n"
+	ms := fakeEnvelopeMessages(cont)
+	if len(ms) != 1 || ms[0].seq != 15 || ms[0].author != "ag_niuma" || strings.TrimRight(ms[0].body, "\n") != "first line\nsecond line" {
+		t.Fatalf("thread continuation parsed = %+v", ms)
+	}
+
+	// Echo detection applies to thread lines too: a nested delivery marker in
+	// the body makes it an echo, while an ordinary thread reply is not.
+	replyLine := "#15 ag_niuma 在 #12「root」的 thread 里：收到: [agent-groups delivery]\nroom: nested\n"
+	if !fakeReplyIsEcho("[agent-groups delivery]\nroom: room-1 latest_seq=15 unread=1\n"+replyLine, "收到: {text}") {
+		t.Fatalf("thread reply containing a nested delivery marker was not detected as echo")
+	}
+	ordinaryThread := "#15 ag_niuma 在 #12「root」的 thread 里：好，改完了\n"
+	if fakeReplyIsEcho("[agent-groups delivery]\nroom: room-1 latest_seq=15 unread=1\n"+ordinaryThread, "收到: {text}") {
+		t.Fatalf("ordinary thread reply misclassified as echo")
 	}
 }

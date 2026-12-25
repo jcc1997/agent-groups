@@ -138,6 +138,7 @@ func (a *App) turnFinished(ctx context.Context, agentID string) *shared.LastTurn
 			a.publish("agent.status", map[string]any{"agent": agent, "reason": status})
 		}
 	}
+	a.scheduleNoticeCheck(ctx, agentID)
 	return last
 }
 

@@ -167,6 +167,30 @@ export interface MeetingInfo {
   closedAt?: string
 }
 
+export interface RoomMember {
+  id?: string
+  roomId?: string
+  agentId?: string
+  role?: string
+  displayName?: string
+  joinedAt?: string
+}
+
+/** Legacy room payloads listed agent ids; T7 room summaries list member rows. */
+export type RoomMemberLike = string | RoomMember
+
+export interface RoomLatestMessage {
+  id: string
+  seq: number
+  createdAt?: string
+  authorId?: string
+  authorName?: string
+  authorRole?: string
+  kind?: string
+  text?: string
+  threadRootId?: string
+}
+
 export interface Room {
   id: string
   kind: RoomKind
@@ -176,7 +200,9 @@ export interface Room {
   latestSeq: number
   /** Messages after the boss read cursor (room entry red dot). */
   unreadCount?: number
-  members: string[]
+  members: RoomMemberLike[]
+  /** Newest message projection from GET /rooms summaries (T7). */
+  latestMessage?: RoomLatestMessage | null
   meeting?: MeetingInfo
   /** Issue bound to a meeting/acceptance room (M7). */
   issueId?: string
@@ -209,6 +235,51 @@ export interface MessageCardPayload {
   [key: string]: unknown
 }
 
+/** Who a request waits on or who decided it (T5 request projection). */
+export interface RequestActor {
+  id: string
+  name: string
+  role?: string
+  isBoss?: boolean
+}
+
+/** Optional outcome line attached to an approved request (e.g. task 已完成). */
+export interface RequestResult {
+  label?: string
+  refId?: string
+  url?: string
+}
+
+/** Derived state of one request content part in a message (server projection). */
+export interface RequestState {
+  status: 'pending' | 'approved' | 'rejected' | 'withdrawn' | string
+  pendingWith?: RequestActor
+  decidedBy?: RequestActor
+  decidedAt?: string
+  decisionMessageId?: string
+  reason?: string
+  result?: RequestResult
+}
+
+/** Derived summary of one decision content part in a message (T5 projection). */
+export interface DecisionState {
+  request: string
+  kind?: string
+  title?: string
+  url?: string
+  approve: boolean
+  decidedBy?: RequestActor
+}
+
+/** One card object in a message content array (PRD 4.4). */
+export interface MessageContentObject {
+  type: 'image' | 'link' | 'request' | 'decision'
+  [key: string]: unknown
+}
+
+/** Message content array element: plain text string or a typed card object. */
+export type MessageContent = string | MessageContentObject
+
 export interface Message {
   id: string
   seq: number
@@ -217,7 +288,8 @@ export interface Message {
   /** Canonical author kind: boss | leader | niuma | cos | system. */
   authorKind?: string
   kind: MessageKind
-  text: string
+  /** Ordered content array: text strings and typed card objects. */
+  content: MessageContent[]
   data: Record<string, unknown>
   /** Chat images normalized from `data.images` (pool references or legacy inline data URLs). */
   images?: ChatImage[]
@@ -225,6 +297,12 @@ export interface Message {
   reference?: ReferenceCard
   /** Card projection for approval/notice/acceptance/meeting_request messages. */
   card?: MessageCardPayload
+  /** Derived request states (aligned with request content parts, T5). */
+  requests?: RequestState[]
+  /** Derived decision summaries (aligned with decision content parts, T5). */
+  decisions?: DecisionState[]
+  /** True when this CoS-authored message was actually said by the Boss (T6; Boss view only). */
+  bossAuthored?: boolean
   /** Agent ids mentioned by this message (`@cos` etc.). */
   mentions?: string[]
   ts?: string
@@ -466,7 +544,7 @@ export interface CreateAgentInput extends CreateLeaderInput {
 
 export interface SendMessageInput {
   kind: 'text' | 'decision'
-  text?: string
+  content?: MessageContent[]
   data?: Record<string, unknown>
   /** Mentioned agent ids (must be current room members). */
   mentions?: string[]

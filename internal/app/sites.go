@@ -2,10 +2,10 @@ package app
 
 import (
 	"context"
+	"sort"
 	"strings"
 
 	"agent-groups/internal/domain/ports"
-	"agent-groups/internal/domain/rooms"
 	"agent-groups/internal/domain/shared"
 )
 
@@ -63,8 +63,8 @@ func (a *App) principalProfile(ctx context.Context, q ports.Queries, principalID
 }
 
 // homeRoom resolves the persistent home room of a principal:
-// leader → own leader room; niuma → office; cos → boss room; boss → boss
-// room, or the earliest leader room the boss belongs to on a legacy instance.
+// leader → own leader room; niuma → its team office; cos → CoS Chat (the
+// unique boss room); boss → none (Boss has no site).
 func (a *App) homeRoom(ctx context.Context, q ports.Queries, principalID string) (shared.Room, bool, error) {
 	role, _, ok, err := a.principalProfile(ctx, q, principalID)
 	if err != nil || !ok {
@@ -72,39 +72,12 @@ func (a *App) homeRoom(ctx context.Context, q ports.Queries, principalID string)
 	}
 	switch role {
 	case shared.RoleBoss:
-		if r, found, err := q.BossRoom(ctx); err != nil {
-			return shared.Room{}, false, err
-		} else if found {
-			return r, true, nil
-		}
-		all, err := q.ListRooms(ctx)
-		if err != nil {
-			return shared.Room{}, false, err
-		}
-		for _, r := range all {
-			if r.Kind != shared.RoomLeader {
-				continue
-			}
-			if member, merr := q.IsBossMember(ctx, r.ID); merr == nil && member {
-				return r, true, nil
-			}
-		}
 		return shared.Room{}, false, nil
 	case shared.RoleCoS:
 		if r, found, err := q.BossRoom(ctx); err != nil {
 			return shared.Room{}, false, err
 		} else if found {
 			return r, true, nil
-		}
-		// fall back to whichever room the boss is currently in
-		if roomID, _, ok, err := a.resolveSiteRoomID(ctx, q, shared.BossMemberID); err != nil {
-			return shared.Room{}, false, err
-		} else if ok {
-			if r, found, err := q.GetRoom(ctx, roomID); err != nil {
-				return shared.Room{}, false, err
-			} else if found {
-				return r, true, nil
-			}
 		}
 		return shared.Room{}, false, nil
 	case shared.RoleLeader:
@@ -132,6 +105,7 @@ func (a *App) homeRoom(ctx context.Context, q ports.Queries, principalID string)
 				return r, true, nil
 			}
 		}
+		return shared.Room{}, false, nil
 	}
 	// generic fallback: earliest membership (only when it is a persistent room).
 	list, err := q.ListRoomsByAgent(ctx, principalID)
@@ -146,22 +120,26 @@ func (a *App) homeRoom(ctx context.Context, q ports.Queries, principalID string)
 	return shared.Room{}, false, nil
 }
 
-// resolveSiteRoomID returns the effective current room of a principal. A valid
-// agent_sites row wins; missing/stale/closed rows fall back to the home room.
-// CoS always resolves to the boss's current site. Pure read (no writes).
+// resolveSiteRoomID returns the effective current room of a principal.
+// Fixed roles ignore any persisted row: CoS is always in the unique CoS Chat
+// (boss room) and Niuma is always in its team office. Boss has no site.
+// Leader resolves from its agent_sites row when the room is open, else home.
+// Pure read (no writes).
 func (a *App) resolveSiteRoomID(ctx context.Context, q ports.Queries, principalID string) (roomID, role string, ok bool, err error) {
 	role, _, found, err := a.principalProfile(ctx, q, principalID)
 	if err != nil || !found {
 		return "", "", false, err
 	}
-	if role == shared.RoleCoS {
-		bossRoom, _, bok, berr := a.resolveSiteRoomID(ctx, q, shared.BossMemberID)
-		if berr != nil {
-			return "", role, false, berr
+	switch role {
+	case shared.RoleBoss:
+		return "", role, false, nil
+	case shared.RoleCoS:
+		room, found, rerr := q.BossRoom(ctx)
+		if rerr != nil || !found {
+			return "", role, false, rerr
 		}
-		if bok {
-			return bossRoom, role, true, nil
-		}
+		return room.ID, role, true, nil
+	case shared.RoleNiuma:
 		home, hok, herr := a.homeRoom(ctx, q, principalID)
 		if herr != nil || !hok {
 			return "", role, false, herr
@@ -182,8 +160,10 @@ func (a *App) resolveSiteRoomID(ctx context.Context, q ports.Queries, principalI
 	return home.ID, role, true, nil
 }
 
-// CurrentSite returns the resolved site projection for any principal ('boss'
-// or an agent id): {agentId, role, displayName, currentRoomId, room, updatedAt}.
+// CurrentSite returns the resolved site projection for an agent principal:
+// {agentId, role, displayName, currentRoomId, room, updatedAt}. Boss has no
+// site (NOT_FOUND). Fixed roles (CoS / Niuma) ignore and lazily repair any
+// stale persisted row to their permanent room.
 func (a *App) CurrentSite(ctx context.Context, principalID string) (shared.Site, error) {
 	role, name, ok, err := a.principalProfile(ctx, a.store, principalID)
 	if err != nil {
@@ -191,6 +171,9 @@ func (a *App) CurrentSite(ctx context.Context, principalID string) (shared.Site,
 	}
 	if !ok {
 		return shared.Site{}, shared.NotFound("principal not found")
+	}
+	if role == shared.RoleBoss {
+		return shared.Site{}, shared.NotFound("boss has no site")
 	}
 	roomID, _, rok, rerr := a.resolveSiteRoomID(ctx, a.store, principalID)
 	if rerr != nil {
@@ -210,6 +193,16 @@ func (a *App) CurrentSite(ctx context.Context, principalID string) (shared.Site,
 	if site, has, serr := a.store.GetSite(ctx, principalID); serr == nil && has {
 		updatedAt = site.UpdatedAt
 	}
+	if role == shared.RoleCoS || role == shared.RoleNiuma {
+		if site, has, serr := a.store.GetSite(ctx, principalID); serr == nil && (!has || site.CurrentRoomID != room.ID) {
+			now := nowString()
+			if werr := a.store.SetSite(ctx, principalID, room.ID, now); werr == nil {
+				updatedAt = now
+			} else {
+				a.log.Warn("repair fixed site row failed", "agentId", principalID, "role", role, "roomId", room.ID, "error", werr)
+			}
+		}
+	}
 	return shared.Site{
 		AgentID:       principalID,
 		Role:          role,
@@ -220,9 +213,9 @@ func (a *App) CurrentSite(ctx context.Context, principalID string) (shared.Site,
 	}, nil
 }
 
-// ListSites implements GET /api/v1/sites: every principal, boss + cos +
-// leaders + niuma (archived agents excluded). Order: boss, cos, leaders,
-// niuma.
+// ListSites implements GET /api/v1/sites: every agent principal, cos +
+// leaders + niuma (archived agents excluded; Boss has no site). Order: cos,
+// leaders, niuma.
 func (a *App) ListSites(ctx context.Context) ([]shared.Site, error) {
 	agents, err := a.store.ListAgents(ctx)
 	if err != nil {
@@ -242,14 +235,9 @@ func (a *App) ListSites(ctx context.Context) ([]shared.Site, error) {
 			sortAgents[j], sortAgents[j-1] = sortAgents[j-1], sortAgents[j]
 		}
 	}
-	principals := make([]string, 0, len(sortAgents)+1)
-	principals = append(principals, shared.BossMemberID)
+	out := make([]shared.Site, 0, len(sortAgents))
 	for _, ag := range sortAgents {
-		principals = append(principals, ag.ID)
-	}
-	out := make([]shared.Site, 0, len(principals))
-	for _, pid := range principals {
-		site, serr := a.CurrentSite(ctx, pid)
+		site, serr := a.CurrentSite(ctx, ag.ID)
 		if serr != nil {
 			if e, ok := shared.AsError(serr); ok && e.Code == shared.CodeNotFound {
 				continue
@@ -263,18 +251,63 @@ func (a *App) ListSites(ctx context.Context) ([]shared.Site, error) {
 
 // rawSiteRoom returns the persisted agent_sites.current_room_id without the
 // home fallback (used when a room has just been closed and the raw row is the
-// only evidence of where the principal was sited).
+// only evidence of where the principal was sited). Boss has no site; fixed
+// roles resolve to their permanent room instead of trusting a stale row.
 func (a *App) rawSiteRoom(ctx context.Context, q ports.Queries, principalID string) string {
+	if role, _, found, err := a.principalProfile(ctx, q, principalID); err == nil && found {
+		switch role {
+		case shared.RoleBoss:
+			return ""
+		case shared.RoleCoS, shared.RoleNiuma:
+			if roomID, _, ok, rerr := a.resolveSiteRoomID(ctx, q, principalID); rerr == nil && ok {
+				return roomID
+			}
+			return ""
+		}
+	}
 	if row, has, err := q.GetSite(ctx, principalID); err == nil && has {
 		return row.CurrentRoomID
 	}
 	return ""
 }
 
+// normalizeFixedSites corrects legacy persisted site rows on startup: Boss has
+// no site row, CoS is always in CoS Chat, and Niuma is always in its team
+// office. Leader sites remain authoritative. Best-effort (logs, never blocks
+// startup).
+func (a *App) normalizeFixedSites(ctx context.Context) {
+	if err := a.store.DeleteSite(ctx, shared.BossMemberID); err != nil {
+		a.log.Warn("remove boss site row failed", "error", err)
+	}
+	agents, err := a.store.ListAgents(ctx)
+	if err != nil {
+		a.log.Warn("normalize fixed sites: list agents failed", "error", err)
+		return
+	}
+	now := nowString()
+	for _, ag := range agents {
+		if ag.Role != shared.RoleCoS && ag.Role != shared.RoleNiuma {
+			continue
+		}
+		roomID, _, ok, rerr := a.resolveSiteRoomID(ctx, a.store, ag.ID)
+		if rerr != nil || !ok || roomID == "" {
+			continue
+		}
+		row, has, gerr := a.store.GetSite(ctx, ag.ID)
+		if gerr == nil && has && row.CurrentRoomID == roomID {
+			continue
+		}
+		if serr := a.store.SetSite(ctx, ag.ID, roomID, now); serr != nil {
+			a.log.Warn("normalize fixed site row failed", "agentId", ag.ID, "role", ag.Role, "roomId", roomID, "error", serr)
+		}
+	}
+}
+
 // ApplySiteChangeTx moves one principal's site inside an open transaction and
-// writes the audit row. Boss moves atomically carry the cos along (M7:
-// cos site is always equal to boss site). CoS cannot move itself
-// (returns no changes). It returns the changes to publish after commit.
+// writes the audit row. Only Leaders have a movable site: Boss has no site,
+// CoS is fixed to CoS Chat, and Niuma is fixed to its team office, so those
+// roles are no-ops returning no changes. It returns the changes to publish
+// after commit.
 func (a *App) ApplySiteChangeTx(ctx context.Context, q ports.Queries, principalID, roomID, reason, actor, sourceMessageID string) ([]SiteChange, error) {
 	if actor == "" {
 		actor = principalID
@@ -286,8 +319,8 @@ func (a *App) ApplySiteChangeTx(ctx context.Context, q ports.Queries, principalI
 	if !found {
 		return nil, shared.NotFound("principal not found")
 	}
-	if role == shared.RoleCoS {
-		return nil, nil // cos always follows boss; never an independent site
+	if role == shared.RoleBoss || role == shared.RoleCoS || role == shared.RoleNiuma {
+		return nil, nil // boss has no site; cos/niuma sites are fixed
 	}
 	room, hasRoom, err := q.GetRoom(ctx, roomID)
 	if err != nil {
@@ -300,29 +333,9 @@ func (a *App) ApplySiteChangeTx(ctx context.Context, q ports.Queries, principalI
 		return nil, shared.NewError(shared.CodeRoomClosed, "room is closed").WithHint("closed rooms are read-only")
 	}
 	switch role {
-	case shared.RoleBoss:
-		if room.Kind != shared.RoomBoss && room.Kind != shared.RoomLeader && room.Kind != shared.RoomMeeting && room.Kind != shared.RoomAcceptance {
-			return nil, shared.BadArg("boss cannot be sited in a " + room.Kind + " room")
-		}
-		member, merr := q.IsBossMember(ctx, room.ID)
-		if merr != nil {
-			return nil, internal(merr)
-		}
-		if !member {
-			return nil, shared.Forbidden("boss is not a member of this room")
-		}
 	case shared.RoleLeader:
 		if room.Kind != shared.RoomLeader && room.Kind != shared.RoomOffice && room.Kind != shared.RoomMeeting && room.Kind != shared.RoomAcceptance {
 			return nil, shared.BadArg("leader cannot be sited in a " + room.Kind + " room")
-		}
-		if _, member, merr := q.GetRoomMemberByAgent(ctx, room.ID, principalID); merr != nil {
-			return nil, internal(merr)
-		} else if !member {
-			return nil, shared.Forbidden("agent is not a member of this room")
-		}
-	case shared.RoleNiuma:
-		if room.Kind != shared.RoomOffice && room.Kind != shared.RoomMeeting {
-			return nil, shared.Forbidden("niuma can only be sited in office or meeting rooms")
 		}
 		if _, member, merr := q.GetRoomMemberByAgent(ctx, room.ID, principalID); merr != nil {
 			return nil, internal(merr)
@@ -343,20 +356,6 @@ func (a *App) ApplySiteChangeTx(ctx context.Context, q ports.Queries, principalI
 		// from that raw room instead of the home fallback.
 		prevID = raw
 	}
-	// Capture the cos's previous site before a boss move.
-	secAgent, hasSec, secErr := q.GetAgentByRole(ctx, shared.RoleCoS)
-	if secErr != nil {
-		return nil, internal(secErr)
-	}
-	secPrevID := ""
-	if role == shared.RoleBoss && hasSec {
-		if raw := a.rawSiteRoom(ctx, q, secAgent.ID); raw != "" {
-			secPrevID = raw
-		} else {
-			secPrevID, _, _, _ = a.resolveSiteRoomID(ctx, q, secAgent.ID)
-		}
-	}
-
 	var changes []SiteChange
 	now := nowString()
 	if prevID != room.ID {
@@ -370,28 +369,6 @@ func (a *App) ApplySiteChangeTx(ctx context.Context, q ports.Queries, principalI
 		a.auditWith(ctx, q, actor, "site.change", principalID, room.ID, sourceMessageID, map[string]any{
 			"from": prevID, "to": room.ID, "reason": reason, "actor": actor, "role": role,
 		})
-	}
-
-	if role == shared.RoleBoss && hasSec {
-		// Sync the cos row whenever its effective site differs from the
-		// boss's new site (covers both normal follow and invariant repair).
-		if secPrevID != room.ID {
-			if err := q.SetSite(ctx, secAgent.ID, room.ID, now); err != nil {
-				return nil, err
-			}
-			changes = append(changes, SiteChange{
-				AgentID: secAgent.ID, Role: shared.RoleCoS, PreviousRoomID: secPrevID, CurrentRoomID: room.ID,
-				Reason: reason, Actor: actor, SourceMessageID: sourceMessageID,
-			})
-			a.auditWith(ctx, q, actor, "site.change", secAgent.ID, room.ID, sourceMessageID, map[string]any{
-				"from": secPrevID, "to": room.ID, "reason": reason, "actor": actor, "role": shared.RoleCoS, "follows": shared.BossMemberID,
-			})
-		} else if row, has, _ := q.GetSite(ctx, secAgent.ID); !has || row.CurrentRoomID != room.ID {
-			// Effective site already matched (follows boss) but the row is stale.
-			if err := q.SetSite(ctx, secAgent.ID, room.ID, now); err != nil {
-				return nil, err
-			}
-		}
 	}
 	return changes, nil
 }
@@ -482,15 +459,23 @@ func (a *App) enqueueBacklogWithRetained(ctx context.Context, agentID, roomID st
 	}
 
 	var backlog []shared.Message
-	cursor, err := a.store.CursorGet(ctx, agentID, rooms.RoomScope(roomID))
+	read, err := a.loadAgentReadCursors(ctx, a.store, agentID, roomID)
 	if err != nil {
 		a.log.Warn("backlog cursor read failed", "agentId", agentID, "roomId", roomID, "error", err)
-	} else if msgs, err := a.store.MessagesAfter(ctx, roomID, "", cursor, 500); err != nil {
+	} else if msgs, err := a.store.RoomMessagesAfter(ctx, roomID, read.roomCursor, 500); err != nil {
 		a.log.Warn("backlog read failed", "agentId", agentID, "roomId", roomID, "error", err)
 	} else {
 		kept := make([]shared.Message, 0, len(msgs))
 		for _, m := range msgs {
-			if m.AuthorID == agentID || pendingIDs[m.ID] {
+			if pendingIDs[m.ID] {
+				continue
+			}
+			unread, uerr := a.messageUnreadIgnoringSite(ctx, a.store, agentID, m, read, read.roomCursor)
+			if uerr != nil {
+				a.log.Warn("backlog unread check failed", "agentId", agentID, "messageId", m.ID, "error", uerr)
+				continue
+			}
+			if !unread {
 				continue
 			}
 			kept = append(kept, m)
@@ -514,10 +499,46 @@ func (a *App) enqueueBacklogWithRetained(ctx context.Context, agentID, roomID st
 // ...) — the leader's site is not changed and no other member/room is added.
 // If the leader is already sited in the office, it is still queued exactly once.
 func (a *App) fanoutRoomMessage(ctx context.Context, roomID, authorAgentID string, msg shared.Message) {
+	for _, agentID := range a.fanoutRecipients(ctx, roomID, authorAgentID, msg) {
+		a.dispatcher.enqueue(agentID, []shared.Message{msg}, roomID)
+	}
+	a.triggerNoticeForRoom(ctx, roomID, authorAgentID)
+}
+
+// fanoutRecipients resolves the agents a new room message should be queued
+// for (author excluded), applying office routing and the non-office site rule.
+func (a *App) fanoutRecipients(ctx context.Context, roomID, authorAgentID string, msg shared.Message) []string {
+	if room, found, rerr := a.store.GetRoom(ctx, roomID); rerr != nil {
+		a.log.Warn("load room for fanout failed", "roomId", roomID, "error", rerr)
+		return nil
+	} else if found && room.Kind == shared.RoomOffice {
+		roles, merr := a.loadOfficeMemberRoles(ctx, a.store, roomID)
+		if merr != nil {
+			a.log.Warn("load office members for fanout failed", "roomId", roomID, "error", merr)
+			return nil
+		}
+		if officeRoutableAuthor(roles, msg) {
+			out := make([]string, 0, len(roles.roles))
+			for memberID := range roles.roles {
+				if memberID == "" || memberID == authorAgentID || memberID == msg.AuthorID {
+					continue
+				}
+				addressed, aerr := a.officeMessageAddressedToRole(ctx, a.store, roles, memberID, msg)
+				if aerr != nil {
+					a.log.Warn("office fanout routing check failed", "roomId", roomID, "memberId", memberID, "messageId", msg.ID, "error", aerr)
+					continue
+				}
+				if addressed {
+					out = append(out, memberID)
+				}
+			}
+			return out
+		}
+	}
 	members, err := a.store.RoomAgentMembers(ctx, roomID)
 	if err != nil {
 		a.log.Warn("list room agents failed", "roomId", roomID, "error", err)
-		return
+		return nil
 	}
 	officeLeaderID := ""
 	if leaderID, ok, rerr := a.officeLeaderForNiumaMessage(ctx, a.store, msg); rerr != nil {
@@ -525,24 +546,72 @@ func (a *App) fanoutRoomMessage(ctx context.Context, roomID, authorAgentID strin
 	} else if ok {
 		officeLeaderID = leaderID
 	}
-	queued := make(map[string]bool, len(members))
+	seen := make(map[string]bool, len(members))
+	out := make([]string, 0, len(members))
 	for _, m := range members {
-		if m.AgentID == "" || m.AgentID == authorAgentID || m.AgentID == msg.AuthorID || queued[m.AgentID] {
+		if m.AgentID == "" || m.AgentID == authorAgentID || m.AgentID == msg.AuthorID || seen[m.AgentID] {
 			continue
 		}
 		// Office-leader delivery: queued once regardless of the leader's site
 		// (covers both sited-in-office and sited-elsewhere without duplication).
 		if m.AgentID == officeLeaderID {
-			queued[m.AgentID] = true
-			a.dispatcher.enqueue(m.AgentID, []shared.Message{msg}, roomID)
+			seen[m.AgentID] = true
+			out = append(out, m.AgentID)
 			continue
 		}
 		siteRoomID, _, ok, serr := a.resolveSiteRoomID(ctx, a.store, m.AgentID)
 		if serr != nil || !ok || siteRoomID != roomID {
 			continue
 		}
-		queued[m.AgentID] = true
-		a.dispatcher.enqueue(m.AgentID, []shared.Message{msg}, roomID)
+		seen[m.AgentID] = true
+		out = append(out, m.AgentID)
+	}
+	return out
+}
+
+// enqueueSendBatch merges every outbound message from one room_say/boss-send
+// (thread invites plus normal fanout) per recipient, sorts each recipient's
+// list by room-global seq and enqueues it once, so invite + normal fanout
+// cannot interleave or invert order across the coalescing timer. latest_seq in
+// the resulting envelope is therefore the batch's maximum seq.
+func (a *App) enqueueSendBatch(ctx context.Context, roomID, authorAgentID string, msgs []shared.Message, invites []pendingThreadInvite) {
+	byAgent := map[string][]shared.Message{}
+	order := make([]string, 0)
+	add := func(agentID string, batch ...shared.Message) {
+		if agentID == "" {
+			return
+		}
+		if _, ok := byAgent[agentID]; !ok {
+			order = append(order, agentID)
+		}
+		byAgent[agentID] = append(byAgent[agentID], batch...)
+	}
+	for _, inv := range invites {
+		add(inv.agentID, inv.messages...)
+	}
+	for _, m := range msgs {
+		for _, target := range a.fanoutRecipients(ctx, roomID, authorAgentID, m) {
+			add(target, m)
+		}
+	}
+	for _, agentID := range order {
+		batch := byAgent[agentID]
+		sort.SliceStable(batch, func(i, j int) bool { return batch[i].Seq < batch[j].Seq })
+		seen := make(map[string]bool, len(batch))
+		dedup := make([]shared.Message, 0, len(batch))
+		for _, m := range batch {
+			if m.ID != "" && seen[m.ID] {
+				continue
+			}
+			if m.ID != "" {
+				seen[m.ID] = true
+			}
+			dedup = append(dedup, m)
+		}
+		a.dispatcher.enqueue(agentID, dedup, roomID)
+	}
+	if len(msgs) > 0 {
+		a.triggerNoticeForRoom(ctx, roomID, authorAgentID)
 	}
 }
 
@@ -578,12 +647,13 @@ func (a *App) validateBossMentions(ctx context.Context, q ports.Queries, roomID 
 	return mentions, nil
 }
 
-// applySendSiteRulesTx applies the M7 send/recall rules for one successfully
-// inserted room message inside the transaction:
-//   - the sender's site becomes the room (cos excepted: it follows boss);
+// applySendSiteRulesTx applies the site send/recall rules for one
+// successfully inserted room message inside the transaction:
+//   - only Leader speaks → site becomes the room; Boss has no site, CoS is
+//     fixed to CoS Chat and Niuma is fixed to its team office;
 //   - boss posting anything in a leader room force-recalls that leader;
-//   - boss/cos mentions force-recall member targets (leaders/niuma), never
-//     cos/boss and never non-members.
+//   - boss/cos mentions force-recall member Leaders only (CoS/Niuma sites are
+//     fixed and are never pulled out; boss/unknown/non-members ignored).
 func (a *App) applySendSiteRulesTx(ctx context.Context, q ports.Queries, room shared.Room, actor actorInfo, msgID string, mentions []string) ([]SiteChange, error) {
 	var changes []SiteChange
 	isBoss := actor.Role == shared.RoleBoss
@@ -591,7 +661,7 @@ func (a *App) applySendSiteRulesTx(ctx context.Context, q ports.Queries, room sh
 	if actor.Role != shared.RoleLeader && actor.Role != shared.RoleNiuma && !isBoss && !isCoS {
 		return changes, nil
 	}
-	if !isCoS {
+	if actor.Role == shared.RoleLeader {
 		cs, err := a.ApplySiteChangeTx(ctx, q, actor.ID, room.ID, SiteReasonSend, actor.ID, msgID)
 		if err != nil {
 			return changes, err
@@ -623,8 +693,8 @@ func (a *App) applySendSiteRulesTx(ctx context.Context, q ports.Queries, room sh
 			if err != nil {
 				return changes, err
 			}
-			if !found || targetAgent.Role == shared.RoleCoS {
-				continue // cos site already follows boss; unknown ids are ordinary text
+			if !found || targetAgent.Role != shared.RoleLeader {
+				continue // fixed sites (cos/niuma) are never force-recalled; unknown ids are text
 			}
 			if _, member, err := q.GetRoomMemberByAgent(ctx, room.ID, target); err != nil {
 				return changes, err
@@ -641,30 +711,56 @@ func (a *App) applySendSiteRulesTx(ctx context.Context, q ports.Queries, room sh
 	return changes, nil
 }
 
-// EnterMeetingSitesTx moves every meeting participant to the meeting room
-// inside the caller's transaction (boss first, cos follows; members
-// already in the room produce no change). Caller publishes the returned changes.
+// applyInterruptSiteRulesTx applies the T7 interrupt force-recall: CoS in a
+// Leader room pulls that room's Leader(s) to the room using the existing
+// force-recall site mechanism. For a Leader in a team room, Niuma sites are
+// already fixed there, so the durable data.interrupt marker is the recall
+// signal and the fixed-site recall call is a no-op.
+func (a *App) applyInterruptSiteRulesTx(ctx context.Context, q ports.Queries, room shared.Room, actor actorInfo, msgID string) ([]SiteChange, error) {
+	var changes []SiteChange
+	var targetRole string
+	switch {
+	case actor.Role == shared.RoleCoS && room.Kind == shared.RoomLeader:
+		targetRole = shared.RoleLeader
+	case actor.Role == shared.RoleLeader && room.Kind == shared.RoomOffice:
+		targetRole = shared.RoleNiuma
+	default:
+		return changes, nil
+	}
+	members, err := q.RoomAgentMembers(ctx, room.ID)
+	if err != nil {
+		return changes, err
+	}
+	for _, m := range members {
+		if m.Role != targetRole || m.AgentID == "" || m.AgentID == actor.ID {
+			continue
+		}
+		cs, cerr := a.ApplySiteChangeTx(ctx, q, m.AgentID, room.ID, SiteReasonForceRecall, actor.ID, msgID)
+		if cerr != nil {
+			return changes, cerr
+		}
+		changes = append(changes, cs...)
+	}
+	return changes, nil
+}
+
+// EnterMeetingSitesTx moves every Leader participant to the meeting room
+// inside the caller's transaction. Boss has no site, CoS stays in CoS Chat
+// and Niuma stays in its team office, so only Leaders move. Caller publishes
+// the returned changes.
 func (a *App) EnterMeetingSitesTx(ctx context.Context, q ports.Queries, roomID string, participants []shared.MeetingParticipant, actor string) ([]SiteChange, error) {
 	var changes []SiteChange
 	seen := map[string]bool{}
 	for _, p := range participants {
-		if p.AgentID != shared.BossMemberID {
+		if p.AgentID == "" || p.AgentID == shared.BossMemberID || seen[p.AgentID] {
 			continue
 		}
-		cs, err := a.ApplySiteChangeTx(ctx, q, shared.BossMemberID, roomID, SiteReasonMeetingEnter, actor, "")
+		seen[p.AgentID] = true
+		ag, found, err := q.GetAgent(ctx, p.AgentID)
 		if err != nil {
 			return changes, err
 		}
-		changes = append(changes, cs...)
-		seen[p.AgentID] = true
-	}
-	for _, p := range participants {
-		if p.AgentID == "" || seen[p.AgentID] || p.Role == shared.RoleCoS || p.AgentID == shared.BossMemberID {
-			continue
-		}
-		if _, found, err := q.GetAgent(ctx, p.AgentID); err != nil {
-			return changes, err
-		} else if !found {
+		if !found || ag.Role != shared.RoleLeader {
 			continue
 		}
 		cs, err := a.ApplySiteChangeTx(ctx, q, p.AgentID, roomID, SiteReasonMeetingEnter, actor, "")
@@ -677,22 +773,14 @@ func (a *App) EnterMeetingSitesTx(ctx context.Context, q ports.Queries, roomID s
 }
 
 // RestoreMeetingSitesTx restores sites after a meeting closes inside the
-// caller's transaction: only participants whose current site is still the
-// meeting room go back to their pre_meeting_site_id; if that room is closed or
-// missing they fall back to their home room. Members already recalled elsewhere
-// keep their current site. Boss moves first and carries the cos.
+// caller's transaction: only Leader participants whose current site is still
+// the meeting room go back to their pre_meeting_site_id (closed/missing pre
+// falls back to home). CoS/Niuma never moved, and Boss has no site, so they
+// are untouched and emit no site events.
 func (a *App) RestoreMeetingSitesTx(ctx context.Context, q ports.Queries, meeting shared.Meeting, participants []shared.MeetingParticipant, actor string) ([]SiteChange, error) {
 	var changes []SiteChange
 	if meeting.RoomID == "" {
 		return changes, nil
-	}
-	preSite := func(principalID string) string {
-		for _, p := range participants {
-			if p.AgentID == principalID {
-				return p.PreMeetingSiteID
-			}
-		}
-		return ""
 	}
 	// The meeting room is already closed when this runs, so use the raw
 	// agent_sites row to decide "still sited in the meeting room"; resolveSiteRoomID
@@ -707,20 +795,15 @@ func (a *App) RestoreMeetingSitesTx(ctx context.Context, q ports.Queries, meetin
 		}
 		return id
 	}
-
-	bossInMeeting := currentRoom(shared.BossMemberID) == meeting.RoomID
-	if bossInMeeting {
-		target := a.restoreTarget(ctx, q, shared.BossMemberID, preSite(shared.BossMemberID), meeting.RoomID)
-		if target != "" {
-			cs, err := a.ApplySiteChangeTx(ctx, q, shared.BossMemberID, target, SiteReasonMeetingLeave, actor, "")
-			if err != nil {
-				return changes, err
-			}
-			changes = append(changes, cs...)
-		}
-	}
 	for _, p := range participants {
-		if p.AgentID == "" || p.AgentID == shared.BossMemberID || p.Role == shared.RoleCoS {
+		if p.AgentID == "" || p.AgentID == shared.BossMemberID || p.Role == shared.RoleCoS || p.Role == shared.RoleNiuma {
+			continue
+		}
+		ag, found, err := q.GetAgent(ctx, p.AgentID)
+		if err != nil {
+			return changes, err
+		}
+		if !found || ag.Role != shared.RoleLeader {
 			continue
 		}
 		if currentRoom(p.AgentID) != meeting.RoomID {
@@ -735,34 +818,6 @@ func (a *App) RestoreMeetingSitesTx(ctx context.Context, q ports.Queries, meetin
 			return changes, err
 		}
 		changes = append(changes, cs...)
-	}
-	// Invariant repair: if the boss was already recalled elsewhere while the
-	// cos row still points at the meeting room, move the cos to the
-	// boss's current room.
-	if !bossInMeeting {
-		if sec, ok, err := q.GetAgentByRole(ctx, shared.RoleCoS); err == nil && ok {
-			if row, has, rerr := q.GetSite(ctx, sec.ID); rerr == nil && has && row.CurrentRoomID == meeting.RoomID {
-				prevID := row.CurrentRoomID
-				target := currentRoom(shared.BossMemberID)
-				if target == "" {
-					if home, hok, _ := a.homeRoom(ctx, q, sec.ID); hok {
-						target = home.ID
-					}
-				}
-				if target != "" && target != prevID {
-					if err := q.SetSite(ctx, sec.ID, target, nowString()); err != nil {
-						return changes, err
-					}
-					changes = append(changes, SiteChange{
-						AgentID: sec.ID, Role: shared.RoleCoS, PreviousRoomID: prevID, CurrentRoomID: target,
-						Reason: SiteReasonMeetingLeave, Actor: actor,
-					})
-					a.auditWith(ctx, q, actor, "site.change", sec.ID, target, "", map[string]any{
-						"from": prevID, "to": target, "reason": SiteReasonMeetingLeave, "actor": actor, "role": shared.RoleCoS, "follows": shared.BossMemberID,
-					})
-				}
-			}
-		}
 	}
 	return changes, nil
 }
@@ -786,9 +841,9 @@ func (a *App) restoreTarget(ctx context.Context, q ports.Queries, principalID, p
 	return home.ID
 }
 
-// rollbackAcceptanceSitesTx returns boss / leader still sited in an acceptance
-// room to that leader's leader room when the acceptance closes (cos
-// follows the boss). Used by the decision and manual-close paths.
+// rollbackAcceptanceSitesTx returns a Leader still sited in a legacy
+// acceptance room to that leader's leader room when the acceptance closes.
+// Boss has no site, CoS is fixed to CoS Chat and Niuma stays in its office.
 func (a *App) rollbackAcceptanceSitesTx(ctx context.Context, q ports.Queries, acceptanceRoomID, leaderID, actor, sourceMessageID string) ([]SiteChange, error) {
 	var changes []SiteChange
 	if acceptanceRoomID == "" {
@@ -800,7 +855,7 @@ func (a *App) rollbackAcceptanceSitesTx(ctx context.Context, q ports.Queries, ac
 			leaderRoomID = room.ID
 		}
 	}
-	if leaderRoomID == "" {
+	if leaderRoomID == "" && leaderID != "" {
 		// fall back to whichever home room the leader resolves to
 		if room, ok, err := a.homeRoom(ctx, q, leaderID); err == nil && ok {
 			leaderRoomID = room.ID
@@ -811,14 +866,7 @@ func (a *App) rollbackAcceptanceSitesTx(ctx context.Context, q ports.Queries, ac
 	}
 	// The acceptance room is already closed when this runs: the raw agent_sites
 	// row (not resolveSiteRoomID, which would fall back to home) tells whether
-	// the principal is still sited in the acceptance room.
-	if a.rawSiteRoom(ctx, q, shared.BossMemberID) == acceptanceRoomID {
-		cs, cerr := a.ApplySiteChangeTx(ctx, q, shared.BossMemberID, leaderRoomID, SiteReasonAcceptanceClose, actor, sourceMessageID)
-		if cerr != nil {
-			return changes, cerr
-		}
-		changes = append(changes, cs...)
-	}
+	// the leader is still sited in the acceptance room.
 	if leaderID != "" && leaderID != shared.BossMemberID {
 		if a.rawSiteRoom(ctx, q, leaderID) == acceptanceRoomID {
 			cs, cerr := a.ApplySiteChangeTx(ctx, q, leaderID, leaderRoomID, SiteReasonAcceptanceClose, actor, sourceMessageID)
@@ -826,29 +874,6 @@ func (a *App) rollbackAcceptanceSitesTx(ctx context.Context, q ports.Queries, ac
 				return changes, cerr
 			}
 			changes = append(changes, cs...)
-		}
-	}
-	// cos sits with the boss; if the boss was not in the acceptance room
-	// but the cos row is (drift), move it to the boss's current room.
-	if sec, ok, err := q.GetAgentByRole(ctx, shared.RoleCoS); err == nil && ok {
-		if row, has, rerr := q.GetSite(ctx, sec.ID); rerr == nil && has && row.CurrentRoomID == acceptanceRoomID {
-			target := ""
-			if bossRoom, _, bok, berr := a.resolveSiteRoomID(ctx, q, shared.BossMemberID); berr == nil && bok && bossRoom != acceptanceRoomID {
-				target = bossRoom
-			}
-			if target == "" {
-				target = leaderRoomID
-			}
-			if err := q.SetSite(ctx, sec.ID, target, nowString()); err != nil {
-				return changes, err
-			}
-			changes = append(changes, SiteChange{
-				AgentID: sec.ID, Role: shared.RoleCoS, PreviousRoomID: acceptanceRoomID, CurrentRoomID: target,
-				Reason: SiteReasonAcceptanceClose, Actor: actor, SourceMessageID: sourceMessageID,
-			})
-			a.auditWith(ctx, q, actor, "site.change", sec.ID, target, sourceMessageID, map[string]any{
-				"from": acceptanceRoomID, "to": target, "reason": SiteReasonAcceptanceClose, "actor": actor, "role": shared.RoleCoS, "follows": shared.BossMemberID,
-			})
 		}
 	}
 	return changes, nil

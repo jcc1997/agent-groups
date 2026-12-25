@@ -302,7 +302,7 @@ func TestNodeWebSocketDrivesAgentStartDeliverStop(t *testing.T) {
 	}
 
 	// 5) Boss message -> delivery -> node ack -> delivery applied.
-	status, body = env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/messages", env.boss, map[string]any{"text": "你好，报个到"})
+	status, body = env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/messages", env.boss, map[string]any{"content": []any{"你好，报个到"}})
 	if status != http.StatusOK {
 		t.Fatalf("post message = %d %v", status, body)
 	}

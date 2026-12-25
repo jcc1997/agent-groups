@@ -512,32 +512,40 @@ func (c *conn) CloseRoom(ctx context.Context, roomID, closedAt string) error {
 	return err
 }
 
-func (c *conn) LatestSeq(ctx context.Context, roomID, threadRootID string) (int64, error) {
+// LatestSeq returns the room-global maximum seq across main messages and all
+// thread replies (threadRootID is accepted for compatibility and ignored).
+func (c *conn) LatestSeq(ctx context.Context, roomID, _ string) (int64, error) {
 	var seq int64
-	var err error
-	if threadRootID == "" {
-		err = c.queryRow(ctx,
-			`SELECT COALESCE(MAX(seq), 0) FROM messages WHERE room_id = ? AND thread_root_id IS NULL`, roomID).Scan(&seq)
-	} else {
-		err = c.queryRow(ctx,
-			`SELECT COALESCE(MAX(seq), 0) FROM messages WHERE room_id = ? AND thread_root_id = ?`, roomID, threadRootID).Scan(&seq)
-	}
+	err := c.queryRow(ctx,
+		`SELECT COALESCE(MAX(seq), 0) FROM messages WHERE room_id = ?`, roomID).Scan(&seq)
 	return seq, err
 }
 
 func (c *conn) InsertMessage(ctx context.Context, m shared.Message) error {
-	_, err := c.exec(ctx,
-		`INSERT INTO messages (id, room_id, thread_root_id, seq, author_id, author_kind, text, kind, data, mentions, reference, client_msg_id, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.ID, m.RoomID, nullable(m.ThreadRootID), m.Seq, m.AuthorID, m.AuthorKind, m.Text, m.Kind,
+	content, err := json.Marshal(m.Content)
+	if err != nil {
+		return err
+	}
+	bossAuthored := 0
+	if m.BossAuthored {
+		bossAuthored = 1
+	}
+	_, err = c.exec(ctx,
+		`INSERT INTO messages (id, room_id, thread_root_id, seq, author_id, author_kind, boss_authored, content, kind, data, mentions, reference, client_msg_id, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.ID, m.RoomID, nullable(m.ThreadRootID), m.Seq, m.AuthorID, m.AuthorKind, bossAuthored, string(content), m.Kind,
 		jsonOrEmpty(m.Data), jsonOrEmpty(m.Mentions), nullable(m.Reference), nullable(m.ClientMsgID), m.CreatedAt)
 	return err
 }
 
-// UpdateMessageContent rewrites a message's text/data in place. Only the
+// UpdateMessageContent rewrites a message's content/data in place. Only the
 // updatable acceptance card uses it; room/thread/seq/author stay untouched.
-func (c *conn) UpdateMessageContent(ctx context.Context, id, text string, data json.RawMessage) error {
-	_, err := c.exec(ctx, `UPDATE messages SET text = ?, data = ? WHERE id = ?`, text, jsonOrEmpty(data), id)
+func (c *conn) UpdateMessageContent(ctx context.Context, id string, content shared.Content, data json.RawMessage) error {
+	encoded, err := json.Marshal(content)
+	if err != nil {
+		return err
+	}
+	_, err = c.exec(ctx, `UPDATE messages SET content = ?, data = ? WHERE id = ?`, string(encoded), jsonOrEmpty(data), id)
 	return err
 }
 
@@ -566,22 +574,167 @@ func (c *conn) MessagesByIDs(ctx context.Context, ids []string) ([]shared.Messag
 	return scanMessages(rows)
 }
 
-func (c *conn) MessagesAfter(ctx context.Context, roomID, threadRootID string, afterSeq int64, limit int) ([]shared.Message, error) {
-	var rows *sql.Rows
-	var err error
+// messageThreadWhere builds the room/thread predicate shared by message page
+// queries. An empty threadRootID means the room timeline (main messages and
+// thread replies); a non-empty id restricts to that thread's replies.
+func messageThreadWhere(roomID, threadRootID string) (string, []any) {
 	if threadRootID == "" {
-		rows, err = c.query(ctx,
-			`SELECT `+messageColumns+` FROM messages WHERE room_id = ? AND thread_root_id IS NULL AND seq > ? ORDER BY seq LIMIT ?`,
-			roomID, afterSeq, limit)
-	} else {
-		rows, err = c.query(ctx,
-			`SELECT `+messageColumns+` FROM messages WHERE room_id = ? AND thread_root_id = ? AND seq > ? ORDER BY seq LIMIT ?`,
-			roomID, threadRootID, afterSeq, limit)
+		return `room_id = ?`, []any{roomID}
 	}
+	return `room_id = ? AND thread_root_id = ?`, []any{roomID, threadRootID}
+}
+
+func (c *conn) MessagesAfter(ctx context.Context, roomID, threadRootID string, afterSeq int64, limit int) ([]shared.Message, error) {
+	where, args := messageThreadWhere(roomID, threadRootID)
+	args = append(args, afterSeq, limit)
+	rows, err := c.query(ctx,
+		`SELECT `+messageColumns+` FROM messages WHERE `+where+` AND seq > ? ORDER BY seq LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}
 	return scanMessages(rows)
+}
+
+// MessagesBefore returns up to limit messages with seq < beforeSeq in the room
+// timeline (or thread), ascending by seq (the newest before the boundary).
+func (c *conn) MessagesBefore(ctx context.Context, roomID, threadRootID string, beforeSeq int64, limit int) ([]shared.Message, error) {
+	if limit <= 0 {
+		return []shared.Message{}, nil
+	}
+	where, args := messageThreadWhere(roomID, threadRootID)
+	args = append(args, beforeSeq, limit)
+	rows, err := c.query(ctx,
+		`SELECT `+messageColumns+` FROM messages WHERE `+where+` AND seq < ? ORDER BY seq DESC LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	out, err := scanMessages(rows)
+	if err != nil {
+		return nil, err
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, nil
+}
+
+// MessagesAround returns up to limit messages centred on aroundSeq in the room
+// timeline (or thread), ascending by seq. When aroundSeq is an existing
+// message it is included with roughly half the budget before and after; when
+// it falls between messages the window fills from the surrounding rows.
+func (c *conn) MessagesAround(ctx context.Context, roomID, threadRootID string, aroundSeq int64, limit int) ([]shared.Message, error) {
+	if limit <= 0 {
+		return []shared.Message{}, nil
+	}
+	where, args := messageThreadWhere(roomID, threadRootID)
+	anchor, err := scanMessage(c.queryRow(ctx,
+		`SELECT `+messageColumns+` FROM messages WHERE `+where+` AND seq = ? LIMIT 1`,
+		append(append([]any{}, args...), aroundSeq)...))
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	hasAnchor := err == nil
+	qargs := append(append([]any{}, args...), aroundSeq, limit)
+	rows, err := c.query(ctx,
+		`SELECT `+messageColumns+` FROM messages WHERE `+where+` AND seq < ? ORDER BY seq DESC LIMIT ?`, qargs...)
+	if err != nil {
+		return nil, err
+	}
+	beforeRows, err := scanMessages(rows)
+	if err != nil {
+		return nil, err
+	}
+	// beforeRows is descending; reverse so the tail is the nearest before rows.
+	for i, j := 0, len(beforeRows)-1; i < j; i, j = i+1, j-1 {
+		beforeRows[i], beforeRows[j] = beforeRows[j], beforeRows[i]
+	}
+	rows, err = c.query(ctx,
+		`SELECT `+messageColumns+` FROM messages WHERE `+where+` AND seq > ? ORDER BY seq LIMIT ?`, qargs...)
+	if err != nil {
+		return nil, err
+	}
+	afterRows, err := scanMessages(rows)
+	if err != nil {
+		return nil, err
+	}
+	beforeLimit, afterLimit := limit/2, limit-limit/2
+	if hasAnchor {
+		beforeLimit = (limit - 1) / 2
+		afterLimit = limit - 1 - beforeLimit
+	}
+	if len(beforeRows) < beforeLimit {
+		afterLimit += beforeLimit - len(beforeRows)
+		beforeLimit = len(beforeRows)
+	}
+	if len(afterRows) < afterLimit {
+		beforeLimit += afterLimit - len(afterRows)
+		afterLimit = len(afterRows)
+	}
+	if beforeLimit > len(beforeRows) {
+		beforeLimit = len(beforeRows)
+	}
+	if afterLimit > len(afterRows) {
+		afterLimit = len(afterRows)
+	}
+	before := beforeRows[len(beforeRows)-beforeLimit:]
+	after := afterRows[:afterLimit]
+	out := make([]shared.Message, 0, len(before)+len(after)+1)
+	out = append(out, before...)
+	if hasAnchor {
+		out = append(out, anchor)
+	}
+	out = append(out, after...)
+	return out, nil
+}
+
+// RoomMessagesAfter returns every message in a room (main and thread replies)
+// after afterSeq, ordered by the room-global seq.
+func (c *conn) RoomMessagesAfter(ctx context.Context, roomID string, afterSeq int64, limit int) ([]shared.Message, error) {
+	rows, err := c.query(ctx,
+		`SELECT `+messageColumns+` FROM messages WHERE room_id = ? AND seq > ? ORDER BY seq LIMIT ?`,
+		roomID, afterSeq, limit)
+	if err != nil {
+		return nil, err
+	}
+	return scanMessages(rows)
+}
+
+// EnsureThread creates the thread row for rootMessageID if absent and returns
+// the thread id.
+func (c *conn) EnsureThread(ctx context.Context, threadID, roomID, rootMessageID, createdAt string) (string, error) {
+	if _, err := c.exec(ctx,
+		`INSERT INTO threads (id, room_id, root_message_id, created_at) VALUES (?, ?, ?, ?)
+		 ON CONFLICT(root_message_id) DO NOTHING`, threadID, roomID, rootMessageID, createdAt); err != nil {
+		return "", err
+	}
+	var id string
+	err := c.queryRow(ctx, `SELECT id FROM threads WHERE root_message_id = ?`, rootMessageID).Scan(&id)
+	return id, err
+}
+
+// AddThreadFollower records memberID as a participant of the thread rooted at
+// rootMessageID (idempotent; unknown root is a no-op).
+func (c *conn) AddThreadFollower(ctx context.Context, rootMessageID, memberID string) error {
+	_, err := c.exec(ctx,
+		`INSERT OR IGNORE INTO thread_followers (thread_id, member_id)
+		 SELECT id, ? FROM threads WHERE root_message_id = ?`, memberID, rootMessageID)
+	return err
+}
+
+// IsThreadFollower reports whether memberID participates in the thread rooted
+// at rootMessageID.
+func (c *conn) IsThreadFollower(ctx context.Context, rootMessageID, memberID string) (bool, error) {
+	var one int
+	err := c.queryRow(ctx,
+		`SELECT 1 FROM thread_followers f JOIN threads t ON t.id = f.thread_id
+		 WHERE t.root_message_id = ? AND f.member_id = ? LIMIT 1`, rootMessageID, memberID).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (c *conn) GetMessage(ctx context.Context, id string) (shared.Message, bool, error) {
@@ -633,10 +786,10 @@ func (c *conn) CursorSet(ctx context.Context, memberID, scope string, seq int64,
 	return err
 }
 
-// LatestMessage returns the latest top-level message in a room.
+// LatestMessage returns the latest message in a room, including thread replies.
 func (c *conn) LatestMessage(ctx context.Context, roomID string) (shared.Message, bool, error) {
 	m, err := scanMessage(c.queryRow(ctx,
-		`SELECT `+messageColumns+` FROM messages WHERE room_id = ? AND thread_root_id IS NULL ORDER BY seq DESC LIMIT 1`, roomID))
+		`SELECT `+messageColumns+` FROM messages WHERE room_id = ? ORDER BY seq DESC LIMIT 1`, roomID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return shared.Message{}, false, nil
 	}
@@ -646,11 +799,12 @@ func (c *conn) LatestMessage(ctx context.Context, roomID string) (shared.Message
 	return m, true, nil
 }
 
-// CountMessagesAfter counts top-level messages newer than a boss read cursor.
+// CountMessagesAfter counts all room messages (main + thread replies) newer
+// than a boss read cursor.
 func (c *conn) CountMessagesAfter(ctx context.Context, roomID string, afterSeq int64) (int, error) {
 	var count int
 	err := c.queryRow(ctx,
-		`SELECT count(*) FROM messages WHERE room_id = ? AND thread_root_id IS NULL AND seq > ?`,
+		`SELECT count(*) FROM messages WHERE room_id = ? AND seq > ?`,
 		roomID, afterSeq).Scan(&count)
 	return count, err
 }

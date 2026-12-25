@@ -13,8 +13,9 @@ import (
 )
 
 // seedHubCoS creates the singleton cos + boss room and backfills
-// membership/sites the way POST /api/v1/cos does (B2), so the B3 meeting
-// HTTP tests do not depend on the cos HTTP routes landing first.
+// membership and the fixed cos site the way POST /api/v1/cos does (B2; Boss
+// has no site), so the B3 meeting HTTP tests do not depend on the cos HTTP
+// routes landing first.
 func seedHubCoS(t *testing.T, e *testEnv) (secID, bossRoomID string) {
 	t.Helper()
 	ctx := context.Background()
@@ -53,7 +54,6 @@ func seedHubCoS(t *testing.T, e *testEnv) (secID, bossRoomID string) {
 			}
 		}
 	}
-	_ = e.store.SetSite(ctx, shared.BossMemberID, bossRoomID, now)
 	_ = e.store.SetSite(ctx, secID, bossRoomID, now)
 	return secID, bossRoomID
 }
@@ -233,13 +233,17 @@ func TestMeetingHTTPAuthValidationCreateClose(t *testing.T) {
 	if replay["roomId"] != roomID || replay["status"] != shared.MeetingOpen || replay["entered"] != true {
 		t.Fatalf("confirm replay = %v, want same room %s", replay, roomID)
 	}
-	// Site assertions: all participants sited in the meeting room.
+	// Site assertions: only the Leader enters the meeting room; Boss has no
+	// site and CoS stays fixed in CoS Chat.
 	ctx := context.Background()
-	for _, principal := range []string{"boss", secID, leaderID} {
-		site, ok, err := env.store.GetSite(ctx, principal)
-		if err != nil || !ok || site.CurrentRoomID != roomID {
-			t.Fatalf("site[%s] after create = %+v ok=%v err=%v, want %s", principal, site, ok, err, roomID)
-		}
+	if site, ok, err := env.store.GetSite(ctx, leaderID); err != nil || !ok || site.CurrentRoomID != roomID {
+		t.Fatalf("leader site after create = %+v ok=%v err=%v, want %s", site, ok, err, roomID)
+	}
+	if _, has, serr := env.store.GetSite(ctx, shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss site row after create: has=%v err=%v, want none", has, serr)
+	}
+	if site, ok, err := env.store.GetSite(ctx, secID); err != nil || !ok || site.CurrentRoomID != bossRoom {
+		t.Fatalf("cos site after create = %+v ok=%v err=%v, want CoS Chat %s", site, ok, err, bossRoom)
 	}
 
 	// Close through the meeting endpoint: closed + restored + read-only room.
@@ -251,15 +255,15 @@ func TestMeetingHTTPAuthValidationCreateClose(t *testing.T) {
 	if closed["meetingId"] != meetingID || closed["status"] != shared.MeetingClosed || closed["roomId"] != roomID {
 		t.Fatalf("close response = %v", closed)
 	}
-	if restored := meetingStringList(closed["restored"]); !meetingHasID(restored, leaderID) || !meetingHasID(restored, "boss") {
-		t.Fatalf("close restored = %v, want boss+leader+cos", closed["restored"])
+	if restored := meetingStringList(closed["restored"]); !meetingHasID(restored, leaderID) || meetingHasID(restored, "boss") || meetingHasID(restored, secID) {
+		t.Fatalf("close restored = %v, want only the Leader", closed["restored"])
 	}
-	// Sites restored: leader → leader room, boss + cos → boss room.
+	// Sites: leader → leader room; Boss has no site; CoS stays in CoS Chat.
 	if site, _, _ := env.store.GetSite(ctx, leaderID); site.CurrentRoomID != leaderRoom {
 		t.Fatalf("leader site after close = %q, want %q", site.CurrentRoomID, leaderRoom)
 	}
-	if site, _, _ := env.store.GetSite(ctx, "boss"); site.CurrentRoomID != bossRoom {
-		t.Fatalf("boss site after close = %q, want %q", site.CurrentRoomID, bossRoom)
+	if _, has, serr := env.store.GetSite(ctx, shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss site row after close: has=%v err=%v, want none", has, serr)
 	}
 	if site, _, _ := env.store.GetSite(ctx, secID); site.CurrentRoomID != bossRoom {
 		t.Fatalf("cos site after close = %q, want %q", site.CurrentRoomID, bossRoom)
@@ -293,7 +297,7 @@ func TestMeetingHTTPRequestConfirmCloseSSE(t *testing.T) {
 	env := newTestEnv(t)
 	leaderID, leaderToken, _ := env.createLeader("Leader A", shared.RuntimeFake, "")
 	otherID, _, _ := env.createLeader("Leader B", shared.RuntimeFake, "")
-	secID, _ := seedHubCoS(t, env)
+	secID, bossRoom := seedHubCoS(t, env)
 
 	// Leader requests a meeting through MCP (only its own leader room).
 	reqData, errPayload := env.toolData(leaderToken, "meeting_request", map[string]any{
@@ -360,12 +364,19 @@ func TestMeetingHTTPRequestConfirmCloseSSE(t *testing.T) {
 	if roomID == "" || confirmed["status"] != shared.MeetingOpen || confirmed["entered"] != true {
 		t.Fatalf("confirm response = %v", confirmed)
 	}
-	// All four participants (boss, cos, both leaders) are in the room.
+	// Only the two Leaders enter the meeting room; Boss has no site and CoS
+	// stays fixed in CoS Chat.
 	ctx := context.Background()
-	for _, principal := range []string{"boss", secID, leaderID, otherID} {
+	for _, principal := range []string{leaderID, otherID} {
 		if site, _, _ := env.store.GetSite(ctx, principal); site.CurrentRoomID != roomID {
 			t.Fatalf("site[%s] after confirm = %q, want meeting room %q", principal, site.CurrentRoomID, roomID)
 		}
+	}
+	if _, has, serr := env.store.GetSite(ctx, shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss site row after confirm: has=%v err=%v, want none", has, serr)
+	}
+	if site, _, _ := env.store.GetSite(ctx, secID); site.CurrentRoomID != bossRoom {
+		t.Fatalf("cos site after confirm = %q, want CoS Chat %q", site.CurrentRoomID, bossRoom)
 	}
 
 	// SSE must carry the confirm updates (meeting.updated / room.updated /
@@ -487,13 +498,13 @@ func TestMeetingHTTPRoomCloseBranch(t *testing.T) {
 	if closedDetail["status"] != shared.MeetingClosed || closedDetail["closedAt"] == "" {
 		t.Fatalf("meeting after room close = %v, want closed", closedDetail)
 	}
-	// Sites restored: leader → leader room; boss/cos → boss room.
+	// Sites: leader → leader room; Boss has no site; CoS stays in CoS Chat.
 	ctx := context.Background()
 	if site, _, _ := env.store.GetSite(ctx, leaderID); site.CurrentRoomID != leaderRoom {
 		t.Fatalf("leader site after room close = %q, want %q", site.CurrentRoomID, leaderRoom)
 	}
-	if site, _, _ := env.store.GetSite(ctx, "boss"); site.CurrentRoomID != bossRoom {
-		t.Fatalf("boss site after room close = %q, want %q", site.CurrentRoomID, bossRoom)
+	if _, has, serr := env.store.GetSite(ctx, shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss site row after room close: has=%v err=%v, want none", has, serr)
 	}
 	if site, _, _ := env.store.GetSite(ctx, secID); site.CurrentRoomID != bossRoom {
 		t.Fatalf("cos site after room close = %q, want %q", site.CurrentRoomID, bossRoom)

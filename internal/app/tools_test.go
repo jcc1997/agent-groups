@@ -21,9 +21,9 @@ func TestRoomSayBatchSeqContiguousAndIdempotent(t *testing.T) {
 	args := map[string]any{
 		"roomId": roomID,
 		"messages": []map[string]any{
-			{"kind": "text", "text": "我先说结论"},
-			{"kind": "text", "text": "分支已就绪"},
-			{"kind": "approval_request", "text": "想改部署配置", "data": map[string]any{
+			{"kind": "text", "content": []any{"我先说结论"}},
+			{"kind": "text", "content": []any{"分支已就绪"}},
+			{"kind": "approval_request", "content": []any{"想改部署配置"}, "data": map[string]any{
 				"action": "修改工作区外文件", "summary": "改部署配置", "risk": "影响线上",
 				"options": []string{"允许", "拒绝"},
 			}},
@@ -93,7 +93,7 @@ func TestRoomSayBatchAllowsMultiplePendingCardsAndValidatesAtomically(t *testing
 	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
 		"roomId": roomID,
 		"messages": []map[string]any{
-			{"kind": "approval_request", "text": "第一次审批", "data": map[string]any{"action": "a1"}},
+			{"kind": "approval_request", "content": []any{"第一次审批"}, "data": map[string]any{"action": "a1"}},
 		},
 	}); toolErr != nil {
 		t.Fatalf("first approval: %v", toolErr)
@@ -104,8 +104,8 @@ func TestRoomSayBatchAllowsMultiplePendingCardsAndValidatesAtomically(t *testing
 	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
 		"roomId": roomID,
 		"messages": []map[string]any{
-			{"kind": "text", "text": "补充说明"},
-			{"kind": "approval_request", "text": "第二次审批", "data": map[string]any{"action": "a2"}},
+			{"kind": "text", "content": []any{"补充说明"}},
+			{"kind": "approval_request", "content": []any{"第二次审批"}, "data": map[string]any{"action": "a2"}},
 		},
 		"clientRequestId": "batch-two",
 	}); toolErr != nil {
@@ -127,8 +127,8 @@ func TestRoomSayBatchAllowsMultiplePendingCardsAndValidatesAtomically(t *testing
 	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
 		"roomId": roomID,
 		"messages": []map[string]any{
-			{"kind": "text", "text": "这条不应该落库"},
-			{"kind": "approval_request", "text": "缺少 action", "data": map[string]any{"summary": "没有 action"}},
+			{"kind": "text", "content": []any{"这条不应该落库"}},
+			{"kind": "approval_request", "content": []any{"缺少 action"}, "data": map[string]any{"summary": "没有 action"}},
 		},
 		"clientRequestId": "batch-invalid",
 	}); toolErr == nil || toolErr.Code != shared.CodeBadArg {
@@ -153,12 +153,12 @@ func TestRoomSayGateRequiresCaughtUp(t *testing.T) {
 	}
 	// Before the delivery envelope is accepted, posting is blocked.
 	_, toolErr := env.callTool(agentID, "room_say", map[string]any{
-		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "reply"}},
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "content": []any{"reply"}}},
 	})
 	if toolErr == nil || toolErr.Code != shared.CodeNotCaughtUp {
 		t.Fatalf("want NOT_CAUGHT_UP before delivery, got %v", toolErr)
 	}
-	for _, want := range []string{"room_read", "never advances", "wait for a new delivery", "room_enter", "CoS", "restart"} {
+	for _, want := range []string{"room_read", "read cursor", "wait for a new delivery", "room_enter", "CoS", "restart"} {
 		if !strings.Contains(toolErr.Hint, want) {
 			t.Fatalf("NOT_CAUGHT_UP hint must give an actionable recovery path (missing %q): %q", want, toolErr.Hint)
 		}
@@ -171,7 +171,7 @@ func TestRoomSayGateRequiresCaughtUp(t *testing.T) {
 	env.waitCaughtUp(agentID, roomID)
 
 	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
-		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "reply"}},
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "content": []any{"reply"}}},
 	}); toolErr != nil {
 		t.Fatalf("room_say after caught up: %v", toolErr)
 	}
@@ -215,7 +215,7 @@ func TestDecisionValidationAndDuplicate(t *testing.T) {
 	for _, kind := range []string{shared.MessageDecision, shared.MessageAcceptance} {
 		_, toolErr := env.callTool(agentID, "room_say", map[string]any{
 			"roomId": roomID,
-			"messages": []map[string]any{{"kind": kind, "text": "x",
+			"messages": []map[string]any{{"kind": kind, "content": []any{"x"},
 				"data": map[string]any{"refMessageId": "msg", "decision": "approved"}}},
 		})
 		if toolErr == nil || toolErr.Code != shared.CodeForbidden {
@@ -227,7 +227,7 @@ func TestDecisionValidationAndDuplicate(t *testing.T) {
 	data, toolErr := env.callTool(agentID, "room_say", map[string]any{
 		"roomId": roomID,
 		"messages": []map[string]any{
-			{"kind": "approval_request", "text": "审批", "data": map[string]any{"action": "a"}},
+			{"kind": "approval_request", "content": []any{"审批"}, "data": map[string]any{"action": "a"}},
 		},
 	})
 	if toolErr != nil {
@@ -558,7 +558,7 @@ func TestNoticeInboxAndDeliveredMerge(t *testing.T) {
 	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
 		"roomId": roomID,
 		"messages": []map[string]any{
-			{"kind": "approval_request", "text": "审批", "data": map[string]any{"action": "a"}},
+			{"kind": "approval_request", "content": []any{"审批"}, "data": map[string]any{"action": "a"}},
 		},
 	}); toolErr != nil {
 		t.Fatalf("approval card: %v", toolErr)
@@ -575,42 +575,54 @@ func TestNoticeInboxAndDeliveredMerge(t *testing.T) {
 		t.Fatalf("decision: %v", err)
 	}
 
-	// The decision + notice are coalesced into one envelope that includes the
-	// pending notice marker and marks it delivered.
+	// The decision is a normal room delivery; the resolution notice is not
+	// merged as pending_notices into the room envelope anymore.
 	sends := env.waitSends(agentID, 1)
-	if len(sends) == 0 || !strings.Contains(sends[len(sends)-1].text, "pending_notices") {
-		t.Fatalf("delivery envelope = %+v, want merged notice", sends)
+	if len(sends) == 0 || !strings.Contains(sends[len(sends)-1].text, "decision") {
+		t.Fatalf("decision delivery = %+v", sends)
+	}
+	for _, s := range sends {
+		if strings.Contains(s.text, "pending_notices") {
+			t.Fatalf("delivery envelope still has pending_notices: %+v", s)
+		}
 	}
 
-	var notice map[string]any
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		list, toolErr := env.callTool(agentID, "notice_list", map[string]any{})
-		if toolErr != nil {
-			t.Fatalf("notice_list: %v", toolErr)
-		}
-		notices := list.(map[string]any)["notices"].([]any)
-		if len(notices) != 1 {
-			t.Fatalf("notices = %v", notices)
-		}
-		notice = notices[0].(map[string]any)
-		if notice["status"] == shared.NoticeDelivered {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if notice["kind"] != "approval.resolved" || notice["status"] != shared.NoticeDelivered {
-		t.Fatalf("notice = %v", notice)
-	}
-	read, toolErr := env.callTool(agentID, "notice_read", map[string]any{"noticeId": notice["id"]})
+	// The cron agent is not idle yet, so the system notice stays pending until
+	// pulled via notice_list (one-line kind fallback, no message payload).
+	listedRaw, toolErr := env.callTool(agentID, "notice_list", map[string]any{})
 	if toolErr != nil {
-		t.Fatalf("notice_read: %v", toolErr)
+		t.Fatalf("notice_list: %v", toolErr)
 	}
-	if read.(map[string]any)["id"] != notice["id"] {
-		t.Fatalf("notice_read = %v", read)
+	listed := listedRaw.(map[string]any)
+	if _, ok := listed["rooms"].([]any); !ok {
+		t.Fatalf("notice_list rooms = %#v, want array", listed["rooms"])
 	}
-	if _, toolErr := env.callTool(agentID, "notice_read", map[string]any{"noticeId": "not_missing"}); toolErr == nil || toolErr.Code != shared.CodeNotFound {
-		t.Fatalf("notice_read missing: want NOT_FOUND, got %v", toolErr)
+	system, _ := listed["system"].([]any)
+	if len(system) != 1 || system[0] != "approval.resolved" {
+		t.Fatalf("notice_list system = %v, want [approval.resolved]", system)
+	}
+
+	// Pulling counts as seen: a second pull is empty, even after idling.
+	againRaw, toolErr := env.callTool(agentID, "notice_list", map[string]any{})
+	if toolErr != nil {
+		t.Fatalf("notice_list again: %v", toolErr)
+	}
+	if got := againRaw.(map[string]any)["system"].([]any); len(got) != 0 {
+		t.Fatalf("notice_list after pull system = %v, want empty", got)
+	}
+	if _, err := env.app.StartAgent(context.Background(), agentID); err != nil {
+		t.Fatalf("start agent: %v", err)
+	}
+	time.Sleep(350 * time.Millisecond)
+	for _, s := range env.rt.sendsFor(agentID) {
+		if strings.Contains(s.text, "system - 1") {
+			t.Fatalf("delivered system notice re-pushed after pull: %+v", s)
+		}
+	}
+
+	// notice_read is deleted: the unknown tool fails with TOOL_NOT_FOUND.
+	if _, toolErr := env.callTool(agentID, "notice_read", map[string]any{"noticeId": "not_any"}); toolErr == nil || toolErr.Code != shared.CodeToolNotFound {
+		t.Fatalf("notice_read: want TOOL_NOT_FOUND, got %v", toolErr)
 	}
 }
 
@@ -650,7 +662,7 @@ func TestNoticeCardHasNoticeProjectionAndCreatesNoPendingCard(t *testing.T) {
 	data, toolErr := env.callTool(agentID, "room_say", map[string]any{
 		"roomId": roomID,
 		"messages": []map[string]any{
-			{"kind": "notice", "text": "知会：我先去跑测试", "data": map[string]any{"topic": "progress"}},
+			{"kind": "notice", "content": []any{"知会：我先去跑测试"}, "data": map[string]any{"topic": "progress"}},
 		},
 	})
 	if toolErr != nil {
@@ -687,8 +699,8 @@ func TestThreadMessages(t *testing.T) {
 		"roomId":       roomID,
 		"threadRootId": root.ID,
 		"messages": []map[string]any{
-			{"kind": "text", "text": "线程第一条"},
-			{"kind": "text", "text": "线程第二条"},
+			{"kind": "text", "content": []any{"线程第一条"}},
+			{"kind": "text", "content": []any{"线程第二条"}},
 		},
 	})
 	if toolErr != nil {
@@ -700,8 +712,8 @@ func TestThreadMessages(t *testing.T) {
 	}
 	for i, raw := range msgs {
 		msg := raw.(map[string]any)
-		if int(msg["seq"].(float64)) != i+1 {
-			t.Fatalf("thread seq[%d] = %v", i, msg["seq"])
+		if int(msg["seq"].(float64)) != int(root.Seq)+i+1 {
+			t.Fatalf("thread seq[%d] = %v, want %d (room-global seq after root)", i, msg["seq"], int(root.Seq)+i+1)
 		}
 		if msg["threadRootId"] != root.ID {
 			t.Fatalf("threadRootId = %v", msg["threadRootId"])
@@ -713,12 +725,12 @@ func TestThreadMessages(t *testing.T) {
 	if err != nil {
 		t.Fatalf("thread page: %v", err)
 	}
-	if len(page.Messages) != 2 || page.Messages[0].Text != "线程第一条" {
+	if len(page.Messages) != 2 || page.Messages[0].Content.PlainText() != "线程第一条" {
 		t.Fatalf("thread page = %+v", page.Messages)
 	}
 	roomPage, err := env.app.ListMessagesPage(context.Background(), roomID, "", 0, 10)
-	if err != nil || len(roomPage.Messages) != 1 {
-		t.Fatalf("room page = %+v err=%v", roomPage.Messages, err)
+	if err != nil || len(roomPage.Messages) != 3 {
+		t.Fatalf("room timeline page = %+v err=%v, want root + 2 thread replies", roomPage.Messages, err)
 	}
 
 	read, toolErr := env.callTool(agentID, "room_read", map[string]any{
@@ -727,8 +739,12 @@ func TestThreadMessages(t *testing.T) {
 	if toolErr != nil {
 		t.Fatalf("room_read thread: %v", toolErr)
 	}
-	if got := len(read.(map[string]any)["messages"].([]any)); got != 2 {
-		t.Fatalf("room_read thread messages = %d, want 2", got)
+	readMsgs := read.(map[string]any)["messages"].([]any)
+	if len(readMsgs) != 3 {
+		t.Fatalf("room_read thread messages = %d, want 3 (root + 2 replies)", len(readMsgs))
+	}
+	if first := readMsgs[0].(map[string]any); first["id"] != root.ID {
+		t.Fatalf("room_read thread first message = %v, want root %s", first["id"], root.ID)
 	}
 }
 
@@ -797,7 +813,7 @@ func TestCardStatusDerivedOnMessageReads(t *testing.T) {
 	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
 		"roomId": roomID,
 		"messages": []map[string]any{
-			{"kind": "approval_request", "text": "审批", "data": map[string]any{"action": "a"}},
+			{"kind": "approval_request", "content": []any{"审批"}, "data": map[string]any{"action": "a"}},
 		},
 	}); toolErr != nil {
 		t.Fatalf("approval card: %v", toolErr)
@@ -840,7 +856,7 @@ func TestClientRequestIDScopedPerActor(t *testing.T) {
 		t.Helper()
 		data, toolErr := env.callTool(agentID, "room_say", map[string]any{
 			"roomId":          roomID,
-			"messages":        []map[string]any{{"kind": "text", "text": "hello"}},
+			"messages":        []map[string]any{{"kind": "text", "content": []any{"hello"}}},
 			"clientRequestId": "same-request-id",
 		})
 		if toolErr != nil {
@@ -1208,7 +1224,7 @@ func TestMeetingFlow(t *testing.T) {
 	env := newAppEnv(t)
 	leaderID, _, leaderRoomID := env.createLeader("周")
 	otherLeaderID, _, otherRoomID := env.createLeader("李")
-	secID, _ := env.seedCoS()
+	secID, bossRoom := env.seedCoS()
 	ctx := context.Background()
 
 	requested, toolErr := env.callTool(leaderID, "meeting_request", map[string]any{
@@ -1297,11 +1313,17 @@ func TestMeetingFlow(t *testing.T) {
 			t.Fatalf("meeting_request card after confirm = %+v", m.Card)
 		}
 	}
-	for _, principal := range []string{shared.BossMemberID, secID, leaderID, otherLeaderID} {
+	for _, principal := range []string{leaderID, otherLeaderID} {
 		site, serr := env.app.CurrentSite(ctx, principal)
 		if serr != nil || site.CurrentRoomID != roomID {
 			t.Fatalf("site of %s after confirm = %+v err=%v, want %s", principal, site, serr, roomID)
 		}
+	}
+	if _, has, gerr := env.store.GetSite(ctx, shared.BossMemberID); gerr != nil || has {
+		t.Fatalf("boss site row after confirm: has=%v err=%v, want none", has, gerr)
+	}
+	if site, serr := env.app.CurrentSite(ctx, secID); serr != nil || site.CurrentRoomID != bossRoom {
+		t.Fatalf("cos site after confirm = %+v err=%v, want CoS Chat %s", site, serr, bossRoom)
 	}
 
 	// Confirm is idempotent: same roomId, no second room.
@@ -1310,8 +1332,8 @@ func TestMeetingFlow(t *testing.T) {
 		t.Fatalf("idempotent confirm = %v err=%v", again, err)
 	}
 
-	// Boss closes the meeting room: meeting closed, room read-only, sites restored
-	// to their pre-meeting rooms (boss → boss room, leaders → their leader rooms).
+	// Boss closes the meeting room: meeting closed, room read-only, leaders
+	// restored to their leader rooms (Boss has no site; CoS stays in CoS Chat).
 	closed, err := env.app.CloseRoom(ctx, roomID)
 	if err != nil || closed.Status != shared.RoomClosed {
 		t.Fatalf("boss close meeting = %+v err=%v", closed, err)
@@ -1325,6 +1347,12 @@ func TestMeetingFlow(t *testing.T) {
 	}
 	if site, _ := env.app.CurrentSite(ctx, otherLeaderID); site.CurrentRoomID != otherRoomID {
 		t.Fatalf("invitee site after close = %s, want %s", site.CurrentRoomID, otherRoomID)
+	}
+	if _, has, gerr := env.store.GetSite(ctx, shared.BossMemberID); gerr != nil || has {
+		t.Fatalf("boss site row after close: has=%v err=%v, want none", has, gerr)
+	}
+	if site, _ := env.app.CurrentSite(ctx, secID); site.CurrentRoomID != bossRoom {
+		t.Fatalf("cos site after close = %s, want CoS Chat %s", site.CurrentRoomID, bossRoom)
 	}
 
 	// Cancelling an unconfirmed request: requested → cancelled, no room, card declined.

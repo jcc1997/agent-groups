@@ -46,21 +46,21 @@ describe('room unread projection (real Pinia store, fetch stub)', () => {
       // A new message from another member raises the entry counter.
       rooms.applyIncomingMessage({
         roomId: 'room-1',
-        message: { id: 'msg-1', seq: 6, author: 'leader-a', authorKind: 'leader', kind: 'text', text: 'hi' },
+        message: { id: 'msg-1', seq: 6, author: 'leader-a', authorKind: 'leader', kind: 'text', content: ['hi'] },
       })
       expect(rooms.unreadOf('room-1')).toBe(3)
 
       // Replayed SSE of the same message never double counts.
       rooms.applyIncomingMessage({
         roomId: 'room-1',
-        message: { id: 'msg-1', seq: 6, author: 'leader-a', authorKind: 'leader', kind: 'text', text: 'hi' },
+        message: { id: 'msg-1', seq: 6, author: 'leader-a', authorKind: 'leader', kind: 'text', content: ['hi'] },
       })
       expect(rooms.unreadOf('room-1')).toBe(3)
 
       // The boss's own message is already read (sending advances the cursor).
       rooms.applyIncomingMessage({
         roomId: 'room-1',
-        message: { id: 'msg-2', seq: 7, author: 'boss', authorKind: 'boss', kind: 'text', text: 'mine' },
+        message: { id: 'msg-2', seq: 7, author: 'boss', authorKind: 'boss', kind: 'text', content: ['mine'] },
       })
       expect(rooms.unreadOf('room-1')).toBe(3)
     })
@@ -110,7 +110,7 @@ describe('room unread projection (real Pinia store, fetch stub)', () => {
     // the card; the card was never loaded locally, so it looks "new".
     rooms.applyIncomingMessage({
       roomId: 'acc-closed-2',
-      message: { id: 'msg-card', seq: 1, author: 'leader-a', authorKind: 'leader', kind: 'acceptance', text: 'card' },
+      message: { id: 'msg-card', seq: 1, author: 'leader-a', authorKind: 'leader', kind: 'acceptance', content: ['card'] },
     })
 
     expect(rooms.unreadOf('acc-closed-2')).toBe(0)

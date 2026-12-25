@@ -38,30 +38,35 @@ func registerTool(name, description, schema string, h toolHandler) {
 func init() {
 	registerTool("whoami", "返回当前 agent 的身份、角色、当前房间、当前房间成员（currentRoomMembers）与 boss 直聊房间 id。", `{"type":"object","properties":{},"additionalProperties":false}`,
 		toolWhoAmI)
-	registerTool("room_read", "读取房间（或线程）消息，返回消息列表与 latestSeq。读取/回看不会推进投递游标；游标只在成功投递时前进；长回合导致 TURN_TIMEOUT 后可切换 site（room_enter）或等待新投递恢复。", `{
+	registerTool("room_read", "读取房间（或线程）消息，返回消息列表与 latestSeq。默认返回未读消息并推进已读位置（看过就算已读）；显式 afterSeq 为历史回看不回退已读位置；带 thread（或兼容 threadRootId，根或回复 id）只读该 thread 的根与回复并记录 thread 读位置。room 沿用 roomId 别名。", `{
 		"type":"object",
 		"properties":{
-			"roomId":{"type":"string","description":"房间 id；省略时用当前直聊房间"},
-			"threadRootId":{"type":"string","description":"线程根消息 id（可选）"},
+			"room":{"type":"string","description":"房间 id；省略时用当前直聊房间（兼容 roomId）"},
+			"thread":{"type":"string","description":"线程根或回复消息 id（可选；兼容 threadRootId）"},
+			"roomId":{"type":"string","description":"兼容旧参数名（room 优先）"},
+			"threadRootId":{"type":"string","description":"兼容旧参数名（thread 优先）"},
 			"afterSeq":{"type":"integer","minimum":0,"description":"只返回 seq 大于该值的消息"},
 			"limit":{"type":"integer","minimum":1,"maximum":100,"description":"分页大小，默认 10"}
 		},
 		"additionalProperties":false}`, toolRoomRead)
-	registerTool("room_say", "在房间发言；支持一次多条消息与卡片 kind（text|notice|approval_request，cos 可单条 kind=decision）。text 消息的 data.ref 可带白板/知识库/文件引用卡片（服务端校验目标存在与读权限并规范化，只存引用）；发送成功后发送者 site=房间（cos 除外）；mentions 由 boss/cos 触发强制召回。", `{
+	registerTool("room_say", "在房间发言；支持一次多条消息与卡片 kind（text|notice|approval_request，cos 可单条 kind=decision）。每条消息的内容用 content 数组：文字是字符串，卡片是带 type 的对象（image|link|request|decision）；不再使用 text 字段。text 消息的 data.ref 可带白板/知识库/文件引用卡片（服务端校验目标存在与读权限并规范化，只存引用）；发送成功后 Leader 的 site=房间（CoS 固定 CoS Chat，Niuma 固定团队房间）；mentions 仅由 boss/cos 触发强制召回 Leader。reply_to 回复消息并进入其 thread（兼容 threadRootId）；interrupt 仅 CoS 在 Leader 房或 Leader 在团队房可用，整批消息打标并强制召回对方。", `{
 		"type":"object",
 		"properties":{
 			"roomId":{"type":"string","description":"房间 id；省略时用当前 site 房间"},
-			"threadRootId":{"type":"string","description":"线程根消息 id（可选，整批生效）"},
-			"mentions":{"type":"array","items":{"type":"string"},"description":"要强制召回进本房间的 agentId 列表（仅 boss/cos 的 mention 生效；非成员忽略）"},
+			"reply_to":{"type":"string","description":"回复哪条消息 id（根或 thread 内的回复均可，整批生效）；优先于旧 threadRootId"},
+			"threadRootId":{"type":"string","description":"兼容旧参数名（reply_to 优先，整批生效）"},
+			"interrupt":{"type":"boolean","description":"立刻打断对方（仅 CoS 在 Leader 房、Leader 在团队房可用；整批消息生效）"},
+			"mentions":{"type":"array","items":{"type":"string"},"description":"要强制召回进本房间的 Leader agentId 列表（仅 boss/cos 的 mention 生效；CoS/Niuma 固定 site，非成员忽略）"},
 			"messages":{"type":"array","minItems":1,"maxItems":10,"items":{
 				"type":"object",
 				"properties":{
 					"kind":{"type":"string","enum":["text","notice","approval_request","decision"]},
-					"text":{"type":"string"},
+					"content":{"type":"array","description":"消息内容数组：文字为字符串；卡片为对象 {type:image|link|request|decision,...}","items":{"type":["string","object"]}},
 					"data":{"type":"object","description":"卡片载荷；approval_request 需要 action（可选 summary/risk/options）；decision 需要 refMessageId/decision；text 可带 ref={type:board|knowledge|file,...} 引用白板页/块、知识库文件或附件（服务端校验存在与权限并规范化）"},
-					"threadRootId":{"type":"string"}
+					"reply_to":{"type":"string","description":"兼容逐条 reply_to（reply_to 优先于 threadRootId）"},
+					"threadRootId":{"type":"string","description":"兼容旧逐条参数名"}
 				},
-				"required":["text"],
+				"required":["content"],
 				"additionalProperties":false}},
 			"clientRequestId":{"type":"string","description":"幂等键：整批消息共用，重放返回同一批结果"}
 		},
@@ -71,18 +76,13 @@ func init() {
 		"type":"object",
 		"properties":{"reason":{"type":"string","description":"无需回复的原因"}},
 		"additionalProperties":false}`, toolNoReply)
-	registerTool("notice_list", "列出本 agent 的通知（inbox：平台→agent 跨房间通知）。", `{
+	registerTool("notice_list", "查看当前 notice：有未读的房间（按等待最久的在前，含未读条数与最新一条纯文字摘要）和系统通知（一句话）。看到即视为已通知；拉取会推进房间 notified_seq 并把系统通知标为已送达（未读仍以 room_read 为准）。status/limit 兼容保留但不再使用。", `{
 		"type":"object",
 		"properties":{
-			"status":{"type":"string","enum":["pending","delivered"]},
-			"limit":{"type":"integer","minimum":1,"maximum":200,"description":"默认 50"}
+			"status":{"type":"string","enum":["pending","delivered"],"description":"兼容保留，忽略"},
+			"limit":{"type":"integer","minimum":1,"maximum":200,"description":"兼容保留，忽略"}
 		},
 		"additionalProperties":false}`, toolNoticeList)
-	registerTool("notice_read", "读取一条通知详情并标记已读（只能读自己的）。", `{
-		"type":"object",
-		"properties":{"noticeId":{"type":"string"}},
-		"required":["noticeId"],
-		"additionalProperties":false}`, toolNoticeRead)
 	registerTool("acceptance_submit", "提交验收：在 leader 房间对话流发验收卡（leader 专用；cos 不建验收，可用 room_say kind=decision 代 boss 裁决，由负责 leader 提交）。一张卡可关联多个 issue（issueIds，兼容单 issueId）。", `{
 		"type":"object",
 		"properties":{
@@ -128,7 +128,7 @@ func init() {
 
 // ToolSpecs returns the MCP tools in a stable order (D3 §1.5 tools/list).
 func (a *App) ToolSpecs() []ToolSpec {
-	order := []string{"whoami", "room_read", "room_say", "no_reply", "notice_list", "notice_read", "acceptance_submit", "acceptance_withdraw", "acceptance_supersede"}
+	order := []string{"whoami", "room_read", "room_say", "no_reply", "notice_list", "acceptance_submit", "acceptance_withdraw", "acceptance_supersede"}
 	seen := map[string]bool{}
 	out := make([]ToolSpec, 0, len(toolRegistry))
 	for _, name := range order {
@@ -386,14 +386,18 @@ func toolWhoAmI(ctx context.Context, a *App, agentID string, _ json.RawMessage) 
 
 func toolRoomRead(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var args struct {
+		Room         string `json:"room"`
+		Thread       string `json:"thread"`
 		RoomID       string `json:"roomId"`
 		ThreadRootID string `json:"threadRootId"`
-		AfterSeq     int64  `json:"afterSeq"`
+		AfterSeq     *int64 `json:"afterSeq"`
 		Limit        int    `json:"limit"`
 	}
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
 	}
+	args.RoomID = firstNonEmpty(args.Room, args.RoomID)
+	args.ThreadRootID = firstNonEmpty(args.Thread, args.ThreadRootID)
 	agent, err := loadAgent(ctx, a, agentID)
 	if err != nil {
 		return nil, err
@@ -402,8 +406,12 @@ func toolRoomRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 	if rerr != nil {
 		return nil, rerr
 	}
-	if merr := a.requireMember(ctx, room.ID, agentID); merr != nil {
-		return nil, merr
+	// CoS may read team rooms (PRD 4.4/4.8) even though it is not a member;
+	// every other room/tool keeps the membership gate.
+	if !(agent.Role == shared.RoleCoS && room.Kind == shared.RoomOffice) {
+		if merr := a.requireMember(ctx, room.ID, agentID); merr != nil {
+			return nil, merr
+		}
 	}
 	if args.Limit <= 0 {
 		args.Limit = 10
@@ -411,16 +419,77 @@ func toolRoomRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 	if args.Limit > 100 {
 		args.Limit = 100
 	}
-	msgs, err := a.store.MessagesAfter(ctx, room.ID, args.ThreadRootID, args.AfterSeq, args.Limit)
-	if err != nil {
-		return nil, internal(err)
+	now := nowString()
+	var msgs []shared.Message
+	if args.ThreadRootID != "" {
+		root, rerr := a.resolveThreadRoot(ctx, a.store, room.ID, args.ThreadRootID)
+		if rerr != nil {
+			return nil, rerr
+		}
+		current, cerr := a.store.CursorGet(ctx, agentID, rooms.ThreadScope(root.ID))
+		if cerr != nil {
+			return nil, internal(cerr)
+		}
+		start := int64(0)
+		if args.AfterSeq != nil {
+			start = *args.AfterSeq
+		}
+		msgs, err = a.threadMessagesAfter(ctx, a.store, room, agent, root, start, args.Limit)
+		if err != nil {
+			return nil, internal(err)
+		}
+		// Thread reads record their own thread:<rootId> position and never move
+		// the room cursor, so main/other-thread unread stays untouched. An
+		// explicit afterSeq beyond the current read position is a skip read: it
+		// must not mark the skipped (current, afterSeq] range read.
+		if args.AfterSeq == nil || *args.AfterSeq <= current {
+			if maxSeq := maxMessageSeq(msgs); maxSeq > 0 {
+				if cerr := a.store.CursorSet(ctx, agentID, rooms.ThreadScope(root.ID), maxSeq, now); cerr != nil {
+					return nil, internal(cerr)
+				}
+			}
+		}
+	} else {
+		current, cerr := a.store.CursorGet(ctx, agentID, rooms.RoomScope(room.ID))
+		if cerr != nil {
+			return nil, internal(cerr)
+		}
+		if args.AfterSeq != nil {
+			// Explicit afterSeq is a history view. It may advance the read
+			// position only when it starts at or before the current cursor (so
+			// no unread gap is skipped); a forward jump afterSeq > cursor must not
+			// mark (cursor, afterSeq] read.
+			msgs, err = a.visibleHistoryMessagesAfter(ctx, a.store, room, agent, *args.AfterSeq, args.Limit)
+			if err != nil {
+				return nil, internal(err)
+			}
+			if *args.AfterSeq <= current {
+				if maxSeq := maxMessageSeq(msgs); maxSeq > 0 {
+					if cerr := a.store.CursorSet(ctx, agentID, rooms.RoomScope(room.ID), maxSeq, now); cerr != nil {
+						return nil, internal(cerr)
+					}
+				}
+			}
+		} else {
+			// Default room_read returns unread visible messages; returning up to
+			// limit marks only those returned as read (the rest stays unread).
+			msgs, err = a.visibleMessagesAfter(ctx, a.store, room, agent, current, args.Limit)
+			if err != nil {
+				return nil, internal(err)
+			}
+			if maxSeq := maxMessageSeq(msgs); maxSeq > 0 {
+				if cerr := a.store.CursorSet(ctx, agentID, rooms.RoomScope(room.ID), maxSeq, now); cerr != nil {
+					return nil, internal(cerr)
+				}
+			}
+		}
 	}
 	latest, err := a.store.LatestSeq(ctx, room.ID, "")
 	if err != nil {
 		return nil, internal(err)
 	}
 	// room_read never changes the caller's site (M7); messages carry derived cards.
-	return map[string]any{"messages": a.DecorateMessages(ctx, msgs), "latestSeq": latest}, nil
+	return map[string]any{"messages": a.DecorateMessagesForAgent(ctx, agent, msgs), "latestSeq": latest}, nil
 }
 
 // ----- room_say -----
@@ -436,15 +505,21 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		return nil, derr
 	}
 	if len(batch.Messages) == 0 {
-		// Tolerate the single-message shorthand used by some runtimes.
+		// Tolerate the single-message shorthand used by some runtimes:
+		// {content: [...], kind?, data?, mentions?}.
 		var single struct {
-			Kind     string          `json:"kind"`
-			Text     string          `json:"text"`
-			Data     json.RawMessage `json:"data"`
-			Mentions []string        `json:"mentions"`
+			Kind         string          `json:"kind"`
+			Content      shared.Content  `json:"content"`
+			Data         json.RawMessage `json:"data"`
+			ReplyTo      string          `json:"reply_to"`
+			ThreadRootID string          `json:"threadRootId"`
+			Mentions     []string        `json:"mentions"`
 		}
-		if json.Unmarshal(raw, &single) == nil && single.Text != "" {
-			batch.Messages = []rooms.SayInput{{Kind: single.Kind, Text: single.Text, Data: single.Data}}
+		if json.Unmarshal(raw, &single) == nil && (len(single.Content) > 0 || len(single.Data) > 0) {
+			batch.Messages = []rooms.SayInput{{
+				Kind: single.Kind, Content: single.Content, Data: single.Data,
+				ReplyTo: single.ReplyTo, ThreadRootID: single.ThreadRootID,
+			}}
 			batch.Mentions = single.Mentions
 		}
 	}
@@ -466,17 +541,20 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		if agent.Role != shared.RoleCoS {
 			return nil, shared.ForbiddenTool("decision messages can only be sent by boss or cos")
 		}
-		if strings.TrimSpace(batch.Messages[0].ThreadRootID) != "" || strings.TrimSpace(batch.ThreadRootID) != "" {
-			return nil, shared.BadArg("decision messages must be room-level (no threadRootId)")
+		if strings.TrimSpace(firstNonEmpty(batch.Messages[0].ReplyTo, batch.ReplyTo, batch.Messages[0].ThreadRootID, batch.ThreadRootID)) != "" {
+			return nil, shared.BadArg("decision messages must be room-level (no reply_to/threadRootId)")
+		}
+		if batch.Interrupt {
+			return nil, shared.BadArg("interrupt is not supported for decision messages")
 		}
 		msg, derr := a.decideByActor(ctx, agentActor(agent), room.ID, shared.BossMessageInput{
-			Kind: shared.MessageDecision, Text: batch.Messages[0].Text, Data: batch.Messages[0].Data,
+			Kind: shared.MessageDecision, Content: batch.Messages[0].Content, Data: batch.Messages[0].Data,
 			ClientRequestID: batch.ClientRequestID,
 		})
 		if derr != nil {
 			return nil, derr
 		}
-		return map[string]any{"messages": []shared.Message{a.DecorateMessage(ctx, msg)}}, nil
+		return map[string]any{"messages": []shared.Message{a.DecorateMessageForAgent(ctx, agent, msg)}}, nil
 	}
 	for _, in := range batch.Messages {
 		if in.Kind == shared.MessageDecision {
@@ -484,33 +562,9 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		}
 	}
 
-	// Posting gate: the agent must have caught up to the room timeline; the
-	// cursor advances on successful delivery of new boss messages (D3 §2.5).
-	// Reading/backlog never changes site; the send itself updates the site below.
-	latest, err := a.store.LatestSeq(ctx, room.ID, "")
-	if err != nil {
-		return nil, internal(err)
-	}
-	cursor, err := a.store.CursorGet(ctx, agentID, rooms.RoomScope(room.ID))
-	if err != nil {
-		return nil, internal(err)
-	}
-	// A dead-letter resolves a message without delivering it: cursor stays put,
-	// so "caught up" is max(cursor, resolved watermark). See delivery_resolved.go.
-	resolved, err := a.store.CursorGet(ctx, agentID, resolvedScope(room.ID))
-	if err != nil {
-		return nil, internal(err)
-	}
-	caughtUp := cursor
-	if resolved > caughtUp {
-		caughtUp = resolved
-	}
-	if latest > caughtUp && !a.isInflight(agentID, room.ID) {
-		return nil, shared.NewError(shared.CodeNotCaughtUp, "agent has unread messages in this room").
-			WithHint("room_read (reading) never advances the delivery cursor; wait for a new delivery, switch site with room_enter to trigger redelivery, ask the CoS to restart this agent, or wait for the delivery envelope or dead-letter resolution to advance the cursor")
-	}
-
-	// Idempotent batch replay on clientRequestId (D3 §2.5).
+	// Idempotent batch replay on clientRequestId (D3 §2.5). Replay must run
+	// before the overlap gate: a previously accepted batch stays accepted even
+	// if newer unread messages arrived afterwards.
 	clientRequestID := strings.TrimSpace(batch.ClientRequestID)
 	clientIDs := make([]string, 0, len(batch.Messages))
 	if clientRequestID != "" {
@@ -521,8 +575,73 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 			return nil, err
 		} else if len(existing) == len(clientIDs) {
 			stripClientScope(existing, clientRequestID)
-			return map[string]any{"messages": a.DecorateMessages(ctx, existing)}, nil
+			return map[string]any{"messages": a.DecorateMessagesForAgent(ctx, agent, existing)}, nil
 		}
+	}
+
+	// PRD 4.4 request/decision content planning: validates recipients and
+	// decision targets/authorization before the overlap gate, and computes the
+	// auto-thread target for a single-decision approval message. A blocked
+	// batch still returns NOT_CAUGHT_UP with no side effects.
+	actor := agentActor(agent)
+	decisionPlans, perr := a.prepareSayBatchRequestDecisions(ctx, a.store, room, actor, batch)
+	if perr != nil {
+		if e, ok := shared.AsError(perr); ok {
+			return nil, e
+		}
+		return nil, internal(perr)
+	}
+	autoRoots := make(map[int]string, len(decisionPlans))
+	for i, p := range decisionPlans {
+		if p.autoThreadRootID != "" {
+			autoRoots[i] = p.autoThreadRootID
+		}
+	}
+
+	// Posting gate: the agent must have caught up in the target conversation
+	// scope (the same thread, or the main conversation for unthreaded sends);
+	// other threads' unread messages neither block nor get swallowed. Blocking
+	// new messages are returned in NOT_CAUGHT_UP details and marked read in
+	// their scoped cursor so the sender can decide and call room_say again
+	// without a separate room_read. Reading/backlog never changes site; the
+	// send itself updates the site below. The gate applies to CoS in non-site
+	// rooms too, but a successful off-site CoS send does not advance room:<id>
+	// (CoS is not directly delivered there; advancing it would swallow earlier
+	// unread outside the targeted scope).
+	skipRoomCursorAdvance := false
+	if agent.Role == shared.RoleCoS {
+		if siteID, _, siteOK, serr := a.resolveSiteRoomID(ctx, a.store, agent.ID); serr == nil && siteOK && siteID != room.ID {
+			skipRoomCursorAdvance = true
+		}
+	}
+	// A dead-letter resolves a message without delivering it: cursor stays put,
+	// so "caught up" is max(cursor, resolved watermark). See delivery_resolved.go.
+	resolved, err := a.store.CursorGet(ctx, agentID, resolvedScope(room.ID))
+	if err != nil {
+		return nil, internal(err)
+	}
+	targets, terr := a.sayBatchTargets(ctx, a.store, room.ID, batch, autoRoots)
+	if terr != nil {
+		if e, ok := shared.AsError(terr); ok {
+			return nil, e
+		}
+		return nil, internal(terr)
+	}
+	blockers, mainMaxSeq, threadMaxSeq, berr := a.collectSayBlockers(ctx, a.store, room, agent, targets, resolved)
+	if berr != nil {
+		if e, ok := shared.AsError(berr); ok {
+			return nil, e
+		}
+		return nil, internal(berr)
+	}
+	if len(blockers) > 0 && !a.isInflight(agentID, room.ID) {
+		// The whole batch is rejected (no inserts/site/recall/audit/notice),
+		// but the blocking new messages become read for this sender in their
+		// scoped cursors only; clientRequestId is not consumed.
+		if merr := a.markSayBlockersRead(ctx, agentID, room.ID, mainMaxSeq, threadMaxSeq); merr != nil {
+			return nil, internal(merr)
+		}
+		return nil, a.sayNotCaughtUpError(ctx, blockers)
 	}
 
 	// Mentions are agentIds; non-members are ordinary text (never pulled into
@@ -542,27 +661,49 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	mentionsJSON, _ = json.Marshal(validMentions)
 
 	var (
-		createdMsgs []shared.Message
-		changes     []SiteChange
+		createdMsgs   []shared.Message
+		pendingInvite []pendingThreadInvite
+		changes       []SiteChange
 	)
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		now := nowString()
+		if len(decisionPlans) > 0 {
+			if verr := a.validateSayBatchDecisionPlanTx(ctx, q, room, actor, decisionPlans); verr != nil {
+				return verr
+			}
+		}
+		decisionActor, aerr := a.requestActorForInfo(ctx, q, actor)
+		if aerr != nil {
+			return aerr
+		}
 		for i, in := range batch.Messages {
 			kind := in.Kind
 			if kind == "" {
 				kind = shared.MessageText
 			}
-			threadRoot := in.ThreadRootID
-			if threadRoot == "" {
-				threadRoot = batch.ThreadRootID
+			threadRoot := firstNonEmpty(in.ReplyTo, batch.ReplyTo, in.ThreadRootID, batch.ThreadRootID)
+			if threadRoot == "" && i < len(decisionPlans) && decisionPlans[i].autoThreadRootID != "" {
+				threadRoot = decisionPlans[i].autoThreadRootID
 			}
-			seq, err := q.LatestSeq(ctx, room.ID, threadRoot)
+			var root shared.Message
+			if threadRoot != "" {
+				resolved, rerr := a.resolveThreadRoot(ctx, q, room.ID, threadRoot)
+				if rerr != nil {
+					return rerr
+				}
+				root = resolved
+				threadRoot = root.ID
+			}
+			seq, err := q.LatestSeq(ctx, room.ID, "")
 			if err != nil {
 				return err
 			}
-			data, imageIDs, derr := a.normalizeMessageData(ctx, q, agentActor(agent), &agent, rooms.NormalizeData(in.Data))
+			data, imageIDs, derr := a.normalizeMessageData(ctx, q, actor, &agent, rooms.NormalizeData(in.Data))
 			if derr != nil {
 				return derr
+			}
+			if batch.Interrupt {
+				data = markMessageInterrupt(data)
 			}
 			msg := shared.Message{
 				ID:           id.New("msg"),
@@ -571,7 +712,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 				Seq:          seq + 1,
 				AuthorID:     agentID,
 				AuthorKind:   agent.Role,
-				Text:         in.Text,
+				Content:      in.Content,
 				Kind:         kind,
 				Data:         data,
 				Mentions:     mentionsJSON,
@@ -586,11 +727,57 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 			if err := a.bindImageReferences(ctx, q, imageIDs, room.ID, msg.ID); err != nil {
 				return err
 			}
+			if i < len(decisionPlans) && len(decisionPlans[i].decisions) > 0 {
+				reason := strings.TrimSpace(msg.Content.PlainText())
+				for _, dp := range decisionPlans[i].decisions {
+					status := shared.RequestStatusRejected
+					if dp.dec.Approve {
+						status = shared.RequestStatusApproved
+					}
+					rec := shared.RequestDecisionRecord{
+						RequestMessageID:  dp.requestID,
+						DecisionMessageID: msg.ID,
+						Status:            status,
+						Approve:           dp.dec.Approve,
+						DecidedBy:         decisionActor,
+						DecidedAt:         now,
+						Reason:            reason,
+						UpdatedAt:         now,
+					}
+					if ierr := q.InsertRequestDecision(ctx, rec); ierr != nil {
+						return ierr
+					}
+					res, herr := a.invokeRequestDecisionHandlersTx(ctx, q, dp.reqMsg, dp.dec, msg)
+					if herr != nil {
+						return herr
+					}
+					if !requestResultEmpty(res) {
+						if _, uerr := q.UpdateRequestDecisionResult(ctx, dp.requestID, requestResultClean(res), now); uerr != nil {
+							return uerr
+						}
+					}
+				}
+				if aerr := a.auditWith(ctx, q, agentID, "request.decision", msg.ID, room.ID, msg.ID,
+					requestDecisionAuditDetails(room.ID, msg.ID, actor, decisionPlans[i].decisions)); aerr != nil {
+					return aerr
+				}
+			}
+			if root.ID != "" {
+				invited, perr := a.prepareThreadMessageTx(ctx, q, room, root, msg, validMentions, now)
+				if perr != nil {
+					return perr
+				}
+				pendingInvite = append(pendingInvite, threadInvitesFor(root, msg, invited)...)
+			}
 			createdMsgs = append(createdMsgs, msg)
 		}
 		if len(createdMsgs) > 0 {
 			last := createdMsgs[len(createdMsgs)-1]
-			if last.ThreadRootID == "" {
+			// A successful off-site CoS send does not advance room:<id> (CoS
+			// is not directly delivered there); advancing would swallow
+			// earlier unread outside the targeted scope. Scoped gate cursors
+			// still apply. On-site sends and other roles advance the cursor.
+			if !skipRoomCursorAdvance {
 				if err := q.CursorSet(ctx, agentID, rooms.RoomScope(room.ID), last.Seq, now); err != nil {
 					return err
 				}
@@ -601,10 +788,18 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 			if serr != nil {
 				return serr
 			}
+			if batch.Interrupt {
+				ics, ierr := a.applyInterruptSiteRulesTx(ctx, q, room, agentActor(agent), last.ID)
+				if ierr != nil {
+					return ierr
+				}
+				cs = append(cs, ics...)
+			}
 			changes = cs
 		}
 		return a.auditWith(ctx, q, agentID, "room.say", room.ID, room.ID, "", map[string]any{
-			"roomId": room.ID, "count": len(createdMsgs), "clientRequestId": clientRequestID, "mentions": validMentions,
+			"roomId": room.ID, "count": len(createdMsgs), "clientRequestId": clientRequestID,
+			"mentions": validMentions, "interrupt": batch.Interrupt,
 		})
 	})
 	if err != nil {
@@ -614,7 +809,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		if isUniqueViolation(err) && clientRequestID != "" {
 			if existing, derr := a.messagesByClientIDs(ctx, clientIDs); derr == nil && len(existing) == len(clientIDs) {
 				stripClientScope(existing, clientRequestID)
-				return map[string]any{"messages": a.DecorateMessages(ctx, existing)}, nil
+				return map[string]any{"messages": a.DecorateMessagesForAgent(ctx, agent, existing)}, nil
 			}
 			return nil, shared.Conflict("duplicate clientRequestId")
 		}
@@ -623,18 +818,17 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 
 	stripClientScope(createdMsgs, clientRequestID)
 	for i := range createdMsgs {
-		createdMsgs[i] = a.DecorateMessage(ctx, createdMsgs[i])
+		createdMsgs[i] = a.DecorateMessageForAgent(ctx, agent, createdMsgs[i])
 	}
 	for _, m := range createdMsgs {
 		a.publish("message.created", map[string]any{"roomId": room.ID, "message": m})
 	}
+	a.publishRequestMessageUpdates(ctx, requestDecisionIDs(decisionPlans)...)
 	// Site changes first (their backlog includes these new messages); fanout
 	// then queues for members already sited here (dispatcher dedupes message ids).
 	a.PublishSiteChanges(ctx, changes)
 	a.markTurnVisible(agentID, room.ID)
-	for _, m := range createdMsgs {
-		a.fanoutRoomMessage(ctx, room.ID, agentID, m)
-	}
+	a.enqueueSendBatch(ctx, room.ID, agentID, createdMsgs, pendingInvite)
 	return map[string]any{"messages": createdMsgs}, nil
 }
 
@@ -670,6 +864,18 @@ func itoa(i int) string {
 		i /= 10
 	}
 	return string(digits[pos:])
+}
+
+// markMessageInterrupt stamps a room_say batch's durable interrupt marker on
+// each created message's data object (issue 4 T6 delivery layer consumes it).
+func markMessageInterrupt(raw json.RawMessage) json.RawMessage {
+	m := cardDataMap(raw)
+	m["interrupt"] = true
+	out, err := json.Marshal(m)
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 func cardDataMap(raw json.RawMessage) map[string]any {
@@ -714,9 +920,12 @@ func toolNoReply(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	return map[string]any{"turnId": id.New("turn"), "marked": "no_reply"}, nil
 }
 
-// ----- notice_list / notice_read -----
+// ----- notice_list -----
 
 func toolNoticeList(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	// status/limit remain accepted for compatibility but are ignored: the
+	// unified notice always reflects all currently visible unread rooms and
+	// pending system notices.
 	var args struct {
 		Status string `json:"status"`
 		Limit  int    `json:"limit"`
@@ -727,39 +936,12 @@ func toolNoticeList(ctx context.Context, a *App, agentID string, raw json.RawMes
 	if _, err := loadAgent(ctx, a, agentID); err != nil {
 		return nil, err
 	}
-	notices, err := a.store.ListNotices(ctx, agentID, args.Status, args.Limit)
+	built, err := a.buildNotice(ctx, agentID)
 	if err != nil {
 		return nil, internal(err)
 	}
-	return map[string]any{"notices": notices}, nil
-}
-
-func toolNoticeRead(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
-	var args struct {
-		NoticeID string `json:"noticeId"`
-	}
-	if derr := decodeArgs(raw, &args); derr != nil {
-		return nil, derr
-	}
-	if strings.TrimSpace(args.NoticeID) == "" {
-		return nil, shared.BadArg("noticeId is required")
-	}
-	if _, err := loadAgent(ctx, a, agentID); err != nil {
-		return nil, err
-	}
-	notices, err := a.store.ListNotices(ctx, agentID, "", 200)
-	if err != nil {
+	if err := a.markNoticeNotified(ctx, agentID, built); err != nil {
 		return nil, internal(err)
 	}
-	for _, n := range notices {
-		if n.ID != args.NoticeID {
-			continue
-		}
-		if err := a.store.MarkNoticesDelivered(ctx, []string{n.ID}, nowString()); err != nil {
-			return nil, internal(err)
-		}
-		n.Status = shared.NoticeDelivered
-		return n, nil
-	}
-	return nil, shared.NotFound("notice not found")
+	return built.Summary, nil
 }

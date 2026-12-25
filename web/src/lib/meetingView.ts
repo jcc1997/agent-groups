@@ -1,4 +1,5 @@
 import type { Message as ApiMessage, MeetingSummary } from '../api/types'
+import { messageText } from './messageContent'
 import { formatClock } from './format'
 import type {
   ChatMessage,
@@ -321,7 +322,8 @@ export function toViewMessage(message: ApiMessage, ctx: MessageViewContext = {},
     name = message.authorName?.trim() || ctx.agentName?.(rawAuthor)?.trim() || rawAuthor || '成员'
   }
   const seed = from === 'cos' ? 'cos' : from === 'boss' ? '你' : rawAuthor || name
-  const text = message.text?.trim() ? message.text : cardFallbackText(message)
+  const rawText = messageText(message)
+  const text = rawText.trim() ? rawText : cardFallbackText(message)
   const card = mapViewCard(message)
   return {
     id: message.id || `msg-${message.seq || index}`,
@@ -330,6 +332,7 @@ export function toViewMessage(message: ApiMessage, ctx: MessageViewContext = {},
     seed,
     role: from === 'boss' ? 'Boss' : from === 'cos' ? 'CoS' : '',
     text,
+    ...(message.content?.length ? { content: message.content } : {}),
     ...(card ? { card } : {}),
     ...(message.images?.length ? { images: message.images } : {}),
     ...(message.reference ? { reference: message.reference } : {}),

@@ -18,6 +18,8 @@ import type {
 import type { CardDecision } from './cards'
 import { isDecisionRejected, messageCardView, messageFromOf } from './cards'
 import { formatClock } from './format'
+import { messageText } from './messageContent'
+import { orderThreadReplies } from './threadSummary'
 
 /**
  * Store/API → prototype view-model adapter for the Leader workspace.
@@ -81,12 +83,13 @@ export interface CoSView extends CoS {
 
 function cardPayloadToView(payload: MessageCardPayload | null | undefined): ViewMessageCard | undefined {
   if (!payload) return undefined
+  const pseudoText = payload.text || payload.title || ''
   const pseudo: ApiMessage = {
     id: payload.id || 'card',
     seq: 0,
     author: '',
     kind: payload.kind,
-    text: payload.text || payload.title || '',
+    content: pseudoText ? [pseudoText] : [],
     data: {},
     card: payload,
   }
@@ -344,15 +347,18 @@ function baseMessageFields(chat: ChatMessage, ctx: MessageViewContext, all: Chat
   const context = { ...ctx, allMessages: all } as MessageViewContext & { allMessages?: ChatMessage[] }
   const data = (chat.data ?? {}) as Record<string, unknown>
   const decision = typeof data.decision === 'string' ? data.decision : undefined
-  const note = typeof data.note === 'string' ? data.note : chat.text
+  const text = messageText(chat)
+  const note = typeof data.note === 'string' ? data.note : text
   return {
     id: chat.id,
     from,
     name,
-    text: chat.kind === 'decision' ? '' : chat.text,
+    text: chat.kind === 'decision' ? '' : text,
+    content: chat.kind === 'decision' ? [] : chat.content,
     html: chat.kind === 'decision' ? undefined : undefined,
     images: chat.images,
     reference: chat.reference,
+    mentions: chat.mentions,
     at: formatClock(chat.ts),
     card: cardOfMessage(chat, context),
     tokens: undefined,
@@ -361,7 +367,11 @@ function baseMessageFields(chat: ChatMessage, ctx: MessageViewContext, all: Chat
     errorText: chat.errorText,
     authorId: chat.author,
     kind: chat.kind,
+    seq: chat.seq,
     threadRootId: chat.threadRootId,
+    requests: chat.requests,
+    decisions: chat.decisions,
+    bossAuthored: chat.bossAuthored,
     decision,
     decisionNote: note,
     seed: seedOfMessage(chat, ctx, from, name),
@@ -376,10 +386,23 @@ function threadReplyOf(chat: ChatMessage, ctx: MessageViewContext): ThreadReply 
     name: nameOfMessage(chat, ctx, from),
     role: from === 'boss' ? 'Boss' : from === 'cos' ? 'CoS' : undefined,
     seed: seedOfMessage(chat, ctx, from, nameOfMessage(chat, ctx, from)),
-    text: chat.text,
+    text: messageText(chat),
+    content: chat.content,
     images: chat.images,
     reference: chat.reference,
+    mentions: chat.mentions,
     at: formatClock(chat.ts),
+    seq: chat.seq,
+    ts: chat.ts,
+    threadRootId: chat.threadRootId,
+    authorId: chat.author,
+    requests: chat.requests,
+    decisions: chat.decisions,
+    bossAuthored: chat.bossAuthored,
+    pending: chat.pending,
+    failed: chat.failed,
+    errorText: chat.errorText,
+    clientRequestId: chat.clientRequestId,
   }
 }
 
@@ -412,6 +435,9 @@ export function messageViews(raw: ChatMessage[], ctx: MessageViewContext): Messa
     const list = repliesByRoot.get(chat.threadRootId) ?? []
     list.push(threadReplyOf(chat, ctx))
     repliesByRoot.set(chat.threadRootId, list)
+  }
+  for (const [rootId, list] of repliesByRoot) {
+    repliesByRoot.set(rootId, orderThreadReplies(list))
   }
   const top = topRaw.map((chat) => {
     const view = baseMessageFields(chat, ctx, all)

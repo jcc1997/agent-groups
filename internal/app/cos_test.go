@@ -278,9 +278,9 @@ func TestCoSCreateDefaultsBossRoomSitesAndToken(t *testing.T) {
 		t.Fatalf("currentRoom = %+v", res.CurrentRoom)
 	}
 
-	// agent_sites: boss + cos both explicitly sited in the boss room.
-	if got := e.siteRow(shared.BossMemberID); got != bossRoomID {
-		t.Fatalf("boss site = %s, want boss room %s", got, bossRoomID)
+	// agent_sites: Boss has no site row; cos is fixed in CoS Chat (boss room).
+	if _, has, serr := e.store.GetSite(e.ctx, shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss site row: has=%v err=%v, want none", has, serr)
 	}
 	if got := e.siteRow("cos"); got != bossRoomID {
 		t.Fatalf("cos site = %s, want boss room %s", got, bossRoomID)
@@ -313,19 +313,16 @@ func TestCoSCreateDefaultsBossRoomSitesAndToken(t *testing.T) {
 		t.Fatalf("unreadCount = %d, want 0", info.UnreadCount)
 	}
 
-	// ListSites: boss, cos (boss room), ordered boss first.
+	// ListSites: agent principals only (cos in CoS Chat; Boss has no site).
 	sites, err := e.app.ListSites(e.ctx)
 	if err != nil {
 		t.Fatalf("ListSites: %v", err)
 	}
-	if len(sites) != 2 {
-		t.Fatalf("ListSites = %+v, want boss+cos", sites)
+	if len(sites) != 1 || sites[0].AgentID != "cos" {
+		t.Fatalf("ListSites = %+v, want only cos (Boss has no site)", sites)
 	}
-	if sites[0].AgentID != shared.BossMemberID || sites[1].AgentID != "cos" {
-		t.Fatalf("ListSites order = %s, %s", sites[0].AgentID, sites[1].AgentID)
-	}
-	if sites[1].Role != shared.RoleCoS || sites[1].Room.Kind != shared.RoomBoss {
-		t.Fatalf("cos site entry = %+v", sites[1])
+	if sites[0].Role != shared.RoleCoS || sites[0].Room.Kind != shared.RoomBoss || sites[0].CurrentRoomID != bossRoomID {
+		t.Fatalf("cos site entry = %+v, want CoS Chat %s", sites[0], bossRoomID)
 	}
 
 	// Agents list: excluded by default, available via role=cos.
@@ -390,46 +387,42 @@ func TestCoSCreateRejectsBadInput(t *testing.T) {
 	}
 }
 
-func TestCoSInfoFollowsBossSite(t *testing.T) {
+func TestCoSInfoStaysInCoSChat(t *testing.T) {
 	e := newSecEnv(t)
 	leaderID, _, leaderRoom := e.createLeader("Leader A")
 	res := e.mustCreateCoS(CreateCoSInput{Model: "m", Provider: "p"})
 	bossRoom := res.RoomID
 
-	// Boss posts in the leader room: boss + cos sites move to the leader
-	// room (reason=send), while the cos's home/inbox (roomId) stays the
-	// boss room and its unread count tracks the boss room only.
+	// Boss posts in the leader room: Boss has no site, CoS stays in CoS Chat
+	// (no site.changed for Boss/CoS), and the leader is force-recalled.
 	if _, err := e.app.BossSendMessage(e.ctx, leaderRoom, shared.BossMessageInput{
-		Kind: shared.MessageText, Text: "focus on this leader",
+		Kind: shared.MessageText, Content: shared.TextContent("focus on this leader"),
 	}); err != nil {
 		t.Fatalf("boss send in leader room: %v", err)
 	}
-	if got := e.siteRow(shared.BossMemberID); got != leaderRoom {
-		t.Fatalf("boss site = %s, want leader room %s", got, leaderRoom)
+	if _, has, serr := e.store.GetSite(e.ctx, shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss site row after send: has=%v err=%v, want none", has, serr)
 	}
-	if got := e.siteRow("cos"); got != leaderRoom {
-		t.Fatalf("cos site = %s, want leader room %s (follows boss)", got, leaderRoom)
+	if got := e.siteRow("cos"); got != bossRoom {
+		t.Fatalf("cos site = %s, want CoS Chat %s", got, bossRoom)
 	}
 	info, err := e.app.GetCoS(e.ctx)
 	if err != nil {
 		t.Fatalf("GetCoS: %v", err)
 	}
-	if info.RoomID != bossRoom {
-		t.Fatalf("GetCoS roomId = %s, want boss room %s", info.RoomID, bossRoom)
+	if info.RoomID != bossRoom || info.CurrentRoomID != bossRoom {
+		t.Fatalf("GetCoS roomId/currentRoomId = %s/%s, want %s", info.RoomID, info.CurrentRoomID, bossRoom)
 	}
-	if info.CurrentRoomID != leaderRoom {
-		t.Fatalf("GetCoS currentRoomId = %s, want leader room %s (follows boss)", info.CurrentRoomID, leaderRoom)
+	if info.CurrentRoom == nil || info.CurrentRoom.ID != bossRoom || info.CurrentRoom.Kind != shared.RoomBoss {
+		t.Fatalf("GetCoS currentRoom = %+v, want CoS Chat %s", info.CurrentRoom, bossRoom)
 	}
-	if info.CurrentRoom == nil || info.CurrentRoom.ID != leaderRoom || info.CurrentRoom.Kind != shared.RoomLeader {
-		t.Fatalf("GetCoS currentRoom = %+v, want leader room", info.CurrentRoom)
-	}
-	if info.Agent.CurrentRoomID != leaderRoom || info.Agent.RoomID != bossRoom {
-		t.Fatalf("agent projection currentRoomId/roomId = %s/%s, want %s/%s", info.Agent.CurrentRoomID, info.Agent.RoomID, leaderRoom, bossRoom)
+	if info.Agent.CurrentRoomID != bossRoom || info.Agent.RoomID != bossRoom {
+		t.Fatalf("agent projection currentRoomId/roomId = %s/%s, want %s/%s", info.Agent.CurrentRoomID, info.Agent.RoomID, bossRoom, bossRoom)
 	}
 	if info.UnreadCount != 0 {
-		t.Fatalf("cos unreadCount = %d, want 0 (boss room empty)", info.UnreadCount)
+		t.Fatalf("cos unreadCount = %d, want 0 (CoS Chat empty)", info.UnreadCount)
 	}
-	// The leader was force-recalled into its room as well.
+	// The leader was force-recalled into its room by the boss's leader-room message.
 	if got := e.siteRow(leaderID); got != leaderRoom {
 		t.Fatalf("leader site = %s, want %s", got, leaderRoom)
 	}
@@ -507,9 +500,9 @@ func TestCoSCreateConcurrentSingleton(t *testing.T) {
 	if len(rooms) != 1 || rooms[0].ID != bossRoom || rooms[0].Kind != shared.RoomBoss {
 		t.Fatalf("rooms after concurrent create = %+v", rooms)
 	}
-	// All memberships/site rows point at the single boss room; only one audit.
-	if got := e.siteRow(shared.BossMemberID); got != bossRoom {
-		t.Fatalf("boss site = %s, want %s", got, bossRoom)
+	// CoS is fixed in the single boss room and Boss has no site row; only one audit.
+	if _, has, serr := e.store.GetSite(e.ctx, shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss site row: has=%v err=%v, want none", has, serr)
 	}
 	if got := e.siteRow("cos"); got != bossRoom {
 		t.Fatalf("cos site = %s, want %s", got, bossRoom)
@@ -578,36 +571,39 @@ func TestCoSCreateBackfillsRoomsAndNewLeaderIncludesCoS(t *testing.T) {
 		t.Fatalf("cos added to new office room")
 	}
 
-	// Boss/cos sites moved to the boss room; site.changed emitted for both.
-	if got := e.siteRow(shared.BossMemberID); got != res.RoomID {
-		t.Fatalf("boss site = %s, want boss room %s", got, res.RoomID)
+	// CoS is fixed in the boss room and Boss has no site row; creating the
+	// singleton publishes only the CoS fixed-site event (CoS Chat).
+	if _, has, serr := e.store.GetSite(e.ctx, shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss site row after cos create: has=%v err=%v, want none", has, serr)
 	}
 	if got := e.siteRow("cos"); got != res.RoomID {
 		t.Fatalf("cos site = %s, want boss room %s", got, res.RoomID)
 	}
-	var bossEv, secEv bool
+	sawCosSiteEvent := false
 	for _, ev := range e.eventsSince(before) {
 		if ev.Type != "site.changed" {
 			continue
 		}
-		var p map[string]any
-		_ = json.Unmarshal(ev.Data, &p)
-		if p["currentRoomId"] != res.RoomID {
-			continue
+		var payload map[string]any
+		if jerr := json.Unmarshal(ev.Data, &payload); jerr != nil {
+			t.Fatalf("decode site.changed: %v", jerr)
 		}
-		if p["agentId"] == shared.BossMemberID && p["reason"] == SiteReasonRoomEnter {
-			bossEv = true
+		if payload["agentId"] == shared.BossMemberID {
+			t.Fatalf("cos create emitted SiteChanged for Boss: %v", payload)
 		}
-		if p["agentId"] == "cos" && p["role"] == shared.RoleCoS && p["reason"] == SiteReasonRoomEnter {
-			secEv = true
+		if payload["agentId"] == "cos" {
+			if payload["currentRoomId"] != res.RoomID || payload["role"] != shared.RoleCoS {
+				t.Fatalf("cos create site.changed = %v, want fixed CoS Chat %s", payload, res.RoomID)
+			}
+			sawCosSiteEvent = true
 		}
 	}
-	if !bossEv || !secEv {
-		t.Fatalf("site.changed events after cos create: boss=%v cos=%v", bossEv, secEv)
+	if !sawCosSiteEvent {
+		t.Fatalf("cos create did not emit site.changed for cos")
 	}
 
-	// ListSites now includes every principal (boss, cos, leaders) and the
-	// cos entry is the boss room.
+	// ListSites includes agent principals only (cos, leaders; no Boss) and the
+	// cos entry is CoS Chat (boss room).
 	sites, err := e.app.ListSites(e.ctx)
 	if err != nil {
 		t.Fatalf("ListSites: %v", err)
@@ -615,6 +611,9 @@ func TestCoSCreateBackfillsRoomsAndNewLeaderIncludesCoS(t *testing.T) {
 	byID := map[string]shared.Site{}
 	for _, s := range sites {
 		byID[s.AgentID] = s
+	}
+	if _, hasBoss := byID[shared.BossMemberID]; hasBoss {
+		t.Fatalf("ListSites included Boss: %+v", sites)
 	}
 	if byID["cos"].CurrentRoomID != res.RoomID || byID["cos"].Role != shared.RoleCoS {
 		t.Fatalf("ListSites cos = %+v", byID["cos"])
@@ -1019,18 +1018,22 @@ func TestAgentAdminSharedOfficePerLeader(t *testing.T) {
 			t.Fatalf("niuma %s site = %s, want office %s", id, got, office.ID)
 		}
 	}
-	// Boss cannot see/read the office: hidden from /rooms and rejected.
+	// T6: Boss can see/read the office through /rooms and RoomVisibleToBoss.
 	rooms, err := e.app.BossRooms(e.ctx, "")
 	if err != nil {
 		t.Fatalf("BossRooms: %v", err)
 	}
+	sawOffice := false
 	for _, r := range rooms {
-		if r.Room.Kind == shared.RoomOffice || r.Room.ID == office.ID {
-			t.Fatalf("BossRooms leaked office room: %+v", r.Room)
+		if r.Room.Kind == shared.RoomOffice && r.Room.ID == office.ID {
+			sawOffice = true
 		}
 	}
-	if visible, verr := e.app.RoomVisibleToBoss(e.ctx, office.ID); verr != nil || visible {
-		t.Fatalf("RoomVisibleToBoss(office) = %v err=%v, want false", visible, verr)
+	if !sawOffice {
+		t.Fatalf("BossRooms missing office room %s: %+v", office.ID, rooms)
+	}
+	if visible, verr := e.app.RoomVisibleToBoss(e.ctx, office.ID); verr != nil || !visible {
+		t.Fatalf("RoomVisibleToBoss(office) = %v err=%v, want true", visible, verr)
 	}
 	// ListSites still lists both niuma on the shared office.
 	sites, _ := e.app.ListSites(e.ctx)

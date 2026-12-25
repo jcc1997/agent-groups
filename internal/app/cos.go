@@ -52,8 +52,8 @@ type CoSInfo struct {
 	Skills          []string        `json:"skills"`
 	CurrentRoomID   string          `json:"currentRoomId"`
 	CurrentRoom     *shared.RoomRef `json:"currentRoom,omitempty"`
-	// RoomID is the boss room (the cos's home / inbox); CurrentRoomID is
-	// the cos's live site, which always follows the boss.
+	// RoomID is CoS Chat (the unique boss room); CurrentRoomID is the
+	// cos's fixed site, always CoS Chat.
 	RoomID      string `json:"roomId"`
 	UnreadCount int    `json:"unreadCount"`
 }
@@ -148,7 +148,7 @@ func (a *App) cosInfo(ctx context.Context, ag shared.Agent) (CoSInfo, error) {
 //   - create the singleton boss room (boss + cos; unique index backstop);
 //   - add the cos to every existing leader room, acceptance room and open
 //     meeting room;
-//   - set boss + cos site = boss room (cos follows boss);
+//   - set cos site = boss room (CoS Chat; Boss has no site);
 //   - write the audit row `cos.create` (actor boss).
 func (a *App) CreateCoS(ctx context.Context, in CreateCoSInput) (CreateCoSResult, error) {
 	runtimeName := strings.TrimSpace(in.Runtime)
@@ -257,10 +257,7 @@ func (a *App) CreateCoS(ctx context.Context, in CreateCoSInput) (CreateCoSResult
 		{ID: id.New("mbr"), RoomID: bossRoomID, AgentID: CoSAgentID, Role: shared.RoleCoS, DisplayName: name, JoinedAt: now},
 	}
 
-	var (
-		changes         []SiteChange
-		backfilledRooms []string
-	)
+	var backfilledRooms []string
 	err := a.store.WithTx(ctx, func(q ports.Queries) error {
 		// Re-check inside the immediate transaction: concurrent creators serialize
 		// on SQLite's write lock; the partial unique index is the final backstop.
@@ -318,34 +315,10 @@ func (a *App) CreateCoS(ctx context.Context, in CreateCoSInput) (CreateCoSResult
 			backfilledRooms = append(backfilledRooms, room.ID)
 		}
 
-		// Site setup: boss + cos to the boss room. ApplySiteChangeTx moves
-		// the boss and atomically carries the cos along, auditing both and
-		// returning the changes to publish after commit.
-		cs, aerr := a.ApplySiteChangeTx(ctx, q, shared.BossMemberID, bossRoomID, SiteReasonRoomEnter, CoSAgentID, "")
-		if aerr != nil {
-			return aerr
-		}
-		changes = append(changes, cs...)
-		// When the effective site already equalled the boss room (fresh instance:
-		// boss home falls back to the newly created boss room) no change is
-		// recorded; make sure both agent_sites rows still exist explicitly.
-		if _, has, gerr := q.GetSite(ctx, shared.BossMemberID); gerr != nil {
-			return gerr
-		} else if !has {
-			if err := q.SetSite(ctx, shared.BossMemberID, bossRoomID, now); err != nil {
-				return err
-			}
-		}
-		if _, has, gerr := q.GetSite(ctx, CoSAgentID); gerr != nil {
-			return gerr
-		} else if !has {
-			if err := q.SetSite(ctx, CoSAgentID, bossRoomID, now); err != nil {
-				return err
-			}
-		} else if row, h, rerr := q.GetSite(ctx, CoSAgentID); rerr == nil && h && row.CurrentRoomID != bossRoomID {
-			if err := q.SetSite(ctx, CoSAgentID, bossRoomID, now); err != nil {
-				return err
-			}
+		// CoS site is fixed to CoS Chat (the unique boss room). Boss has no
+		// site row; no site change event is emitted for the fixed setup.
+		if err := q.SetSite(ctx, CoSAgentID, bossRoomID, now); err != nil {
+			return err
 		}
 
 		return a.auditWith(ctx, q, shared.BossMemberID, "cos.create", CoSAgentID, "", "",
@@ -374,7 +347,15 @@ func (a *App) CreateCoS(ctx context.Context, in CreateCoSInput) (CreateCoSResult
 	}
 	// Post-commit side effects follow CreateLeader's pattern.
 	a.publish("agent.status", map[string]any{"agent": agent, "reason": "created"})
-	a.PublishSiteChanges(ctx, changes)
+	// CoS starts fixed in CoS Chat: publish its site.changed so SSE-driven
+	// clients refetch /sites (Boss has no site event).
+	a.PublishSiteChanges(ctx, []SiteChange{{
+		AgentID:       CoSAgentID,
+		Role:          shared.RoleCoS,
+		CurrentRoomID: bossRoomID,
+		Reason:        SiteReasonRoomEnter,
+		Actor:         shared.BossMemberID,
+	}})
 	a.gitTrigger("onboarding", name)
 
 	info, ierr := a.GetCoS(ctx)

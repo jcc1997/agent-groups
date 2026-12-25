@@ -8,29 +8,57 @@ import {
   listRooms,
   normalizeMessage,
   normalizeRoom,
+  normalizeRequestState,
   sendDecision as apiSendDecision,
   sendMessage as apiSendMessage,
+  sendRequestDecision as apiSendRequestDecision,
   type DecisionInput,
   type MessagePage,
 } from '../api/rooms'
 import { errorMessage, newClientRequestId } from '../api/client'
 import { asRecord, pick, pickString } from '../api/normalize'
-import type { ChatMessage, Message, Room } from '../api/types'
+import type { ChatMessage, Message, RequestActor, RequestState, Room } from '../api/types'
 import type { ChatImage } from '../lib/chatImages'
 import { referenceData, type ReferenceCard } from '../lib/referenceCards'
 import { decisionsForRoom } from '../lib/cards'
+import {
+  outboxMessageToChat,
+  putOutboxMessage,
+  readOutbox,
+  removeOutboxEntryById,
+  removeOutboxMessage,
+  sameClientRequestId,
+  updateOutboxMessage,
+} from '../lib/outbox'
 
 function sortMessages(list: ChatMessage[]): void {
   // Stable sort: confirmed messages order by seq, optimistic (seq 0) keep arrival order.
   list.sort((a, b) => (a.seq > 0 && b.seq > 0 ? a.seq - b.seq : 0))
 }
 
-/** Upper bound for one initial load's forward catch-up (messages). */
-const MAX_INITIAL_MESSAGES = 2000
-/** Messages loaded when a room opens on its newest page. */
-const INITIAL_MESSAGES = 20
-/** Messages loaded per "load earlier" (scroll-up) page. */
-const EARLIER_MESSAGES = 10
+export interface DecideRequestInput {
+  request: string
+  approve: boolean
+  reason?: string
+  clientRequestId?: string
+}
+
+export interface DecideRequestOutcome {
+  error?: string
+  code?: string
+  status?: number
+  /** 409 details.actual projected as a request state (others just decided it). */
+  actual?: RequestState
+  /** Server-derived state returned on success for immediate card rendering. */
+  state?: RequestState
+  /** Returned decision message merged into the room timeline. */
+  message?: Message
+}
+
+/** Messages loaded when a room opens on its newest page (T7 default 50). */
+const INITIAL_MESSAGES = 50
+/** Messages loaded per scroll-up / catch-up page. */
+const EARLIER_MESSAGES = 50
 
 export const useRoomsStore = defineStore('rooms', () => {
   const roomsById = ref<Record<string, Room>>({})
@@ -46,6 +74,11 @@ export const useRoomsStore = defineStore('rooms', () => {
   // seq 1) there is nothing earlier left, so the UI stops asking.
   const historySettledByRoom = ref<Record<string, boolean>>({})
   const loadingEarlier = ref<Record<string, boolean>>({})
+  // Newer history beyond the loaded window (true for an around/deep-link window
+  // or a reconnect page that did not reach latestSeq).
+  const hasLaterByRoom = ref<Record<string, boolean>>({})
+  // First unread seq from an unpositioned newest-page response (CoS Chat).
+  const unreadFromSeqByRoom = ref<Record<string, number>>({})
   // Boss unread per room. Seeded from the room summary projection and kept
   // live from SSE; reading a room (GET messages advances the boss cursor) clears it.
   const unreadByRoom = ref<Record<string, number>>({})
@@ -79,6 +112,15 @@ export const useRoomsStore = defineStore('rooms', () => {
   function hasEarlierMessages(roomId: string): boolean {
     if (historySettledByRoom.value[roomId]) return false
     return earliestSeqOf(roomId) > 1
+  }
+
+  function hasLaterMessages(roomId: string): boolean {
+    return hasLaterByRoom.value[roomId] === true
+  }
+
+  function unreadFromSeqOf(roomId: string | undefined): number {
+    if (!roomId) return 0
+    return unreadFromSeqByRoom.value[roomId] ?? 0
   }
 
   function noteEarliestSeq(roomId: string, seq: number): void {
@@ -129,6 +171,9 @@ export const useRoomsStore = defineStore('rooms', () => {
   /** Merge one message; returns true only when it appended a new room entry. */
   function mergeMessage(roomId: string, message: Message): boolean {
     noteEarliestSeq(roomId, message.seq)
+    // A Hub echo carrying the same clientRequestId confirms the send: its
+    // outbox record is no longer pending.
+    if (message.clientRequestId) removeOutboxMessage(roomId, message.clientRequestId)
     const list = messagesByRoom.value[roomId] ?? (messagesByRoom.value[roomId] = [])
     const idIndex = list.findIndex((item) => item.id === message.id && !item.pending && !item.failed)
     if (idIndex >= 0) {
@@ -147,7 +192,13 @@ export const useRoomsStore = defineStore('rooms', () => {
         )
       : -1
     if (pendingIndex >= 0) {
-      list.splice(pendingIndex, 1, { ...message, clientRequestId: message.clientRequestId })
+      list.splice(pendingIndex, 1, {
+        ...message,
+        clientRequestId: message.clientRequestId,
+        pending: false,
+        failed: false,
+        errorText: undefined,
+      })
       noteLatestSeq(roomId, message.seq)
       return false
     }
@@ -156,6 +207,44 @@ export const useRoomsStore = defineStore('rooms', () => {
     sortMessages(list)
     noteLatestSeq(roomId, message.seq)
     return true
+  }
+
+  /**
+   * Merge this room's persisted outbox (pending/failed local sends) back into
+   * the message list. Pending entries from before a refresh become retryable
+   * failures with a reason; entries already confirmed by the Hub are cleared.
+   */
+  function restoreOutbox(roomId: string): void {
+    const entries = readOutbox(roomId)
+    if (!entries.length) return
+    const list = messagesByRoom.value[roomId] ?? (messagesByRoom.value[roomId] = [])
+    let changed = false
+    for (const entry of entries) {
+      const existing = list.find(
+        (item) =>
+          item.clientRequestId !== undefined &&
+          sameClientRequestId(item.clientRequestId, entry.clientRequestId),
+      )
+      if (existing) {
+        if (!existing.pending && !existing.failed) {
+          removeOutboxMessage(roomId, entry.clientRequestId)
+        }
+        continue
+      }
+      const restored = outboxMessageToChat(entry)
+      list.push(restored)
+      changed = true
+      // A pending record can never finish after a refresh: mark it failed so
+      // the user can retry/delete it instead of watching a spinner forever.
+      if (entry.pending || !entry.failed || !entry.errorText) {
+        updateOutboxMessage(roomId, entry.clientRequestId, {
+          pending: false,
+          failed: true,
+          errorText: restored.errorText,
+        })
+      }
+    }
+    if (changed) sortMessages(list)
   }
 
   async function loadAgentRooms(agentId: string, force = false): Promise<Room[]> {
@@ -210,47 +299,33 @@ export const useRoomsStore = defineStore('rooms', () => {
   }
 
   /**
-   * REST catch-up. An explicit `afterSeq` keeps the call incremental; without
-   * one the room opens on its newest page (starting at seq 0 would leave a long
-   * room stuck on its oldest page forever) and then catches up to latest.
-   * Pages are merged into the room list, never swapped in: messages that SSE
-   * delivered while the request was in flight must survive the response.
+   * Open a room on its newest page (T7 first-screen contract): an unpositioned
+   * GET returns the latest page and advances the boss cursor, surfacing
+   * `unreadFromSeq` for CoS Chat's unread divider. Explicit `afterSeq` stays
+   * incremental (one page, merge only) for callers that need the old shape.
    */
   async function loadMessages(
     roomId: string,
     options: { afterSeq?: number; limit?: number } = {},
   ): Promise<MessagePage | undefined> {
+    if (options.afterSeq !== undefined) {
+      return loadAfter(roomId, { afterSeq: options.afterSeq, limit: options.limit })
+    }
     loadingMessages.value[roomId] = true
     messagesError.value[roomId] = ''
+    restoreOutbox(roomId)
     try {
       const limit = options.limit ?? INITIAL_MESSAGES
-      const incremental = options.afterSeq !== undefined
-      let cursor = options.afterSeq
-      if (cursor === undefined) {
-        // Resume after what is already loaded, else jump to the newest window
-        // using the room projection (top-level seqs are contiguous).
-        const loaded = latestSeqOf(roomId)
-        const roomLatest = roomsById.value[roomId]?.latestSeq ?? 0
-        cursor = loaded > 0 ? loaded : roomLatest > limit ? roomLatest - limit : 0
-      }
-      const startedAtZero = cursor === 0
-      let page: MessagePage | undefined
-      // Incremental syncs stay one page; an initial open may catch up a bounded
-      // number of messages when the room projection was stale.
-      const maxPages = incremental ? 1 : Math.ceil(MAX_INITIAL_MESSAGES / limit)
-      for (let fetched = 0; fetched < maxPages; fetched += 1) {
-        // afterSeq=0 is the server default; omit it to keep the first-page URL clean.
-        page = await listMessages(roomId, { afterSeq: cursor || undefined, limit })
-        for (const message of page.messages) mergeMessage(roomId, message)
-        if (page.room) upsertRoom(page.room)
-        const loaded = latestSeqOf(roomId)
-        if (page.messages.length < limit || loaded >= page.latestSeq) break
-        cursor = loaded
-      }
-      if (startedAtZero) {
-        // Forward from the very first message with a short page: fully loaded.
-        if (page && page.messages.length < limit) historySettledByRoom.value[roomId] = true
-      }
+      const page = await listMessages(roomId, { limit })
+      for (const message of page.messages) mergeMessage(roomId, message)
+      if (page.room) upsertRoom(page.room)
+      const earliest = earliestSeqOf(roomId)
+      const loadedMax = latestSeqOf(roomId)
+      historySettledByRoom.value[roomId] =
+        page.messages.length < limit || earliest <= 1 || page.messages.length === 0
+      hasLaterByRoom.value[roomId] = page.latestSeq > loadedMax
+      unreadFromSeqByRoom.value[roomId] =
+        page.unreadFromSeq !== undefined ? Math.max(0, page.unreadFromSeq) : 0
       // GET messages advanced the boss read cursor to the room's latest seq.
       setUnread(roomId, 0)
       return page
@@ -262,21 +337,54 @@ export const useRoomsStore = defineStore('rooms', () => {
     }
   }
 
-  /** Incremental refresh used by SSE reconnect catch-up. */
-  async function syncMessages(roomId: string, limit = 100): Promise<void> {
-    await loadMessages(roomId, { afterSeq: latestSeqOf(roomId), limit })
+  /**
+   * Load the next page after the highest loaded seq (`afterSeq`), merging new
+   * messages without replacing the window or clearing optimistic tail entries.
+   * Used for reconnect catch-up and for scrolling down from an around window.
+   */
+  async function loadAfter(
+    roomId: string,
+    options: { limit?: number; afterSeq?: number } = {},
+  ): Promise<MessagePage | undefined> {
+    const limit = options.limit ?? EARLIER_MESSAGES
+    const cursor = options.afterSeq ?? latestSeqOf(roomId)
+    loadingMessages.value[roomId] = true
+    messagesError.value[roomId] = ''
+    try {
+      const page = await listMessages(roomId, {
+        ...(cursor > 0 ? { afterSeq: cursor } : {}),
+        limit,
+      })
+      for (const message of page.messages) mergeMessage(roomId, message)
+      if (page.room) upsertRoom(page.room)
+      const loadedMax = latestSeqOf(roomId)
+      const roomLatest = Math.max(page.latestSeq, roomsById.value[roomId]?.latestSeq ?? 0)
+      const progressed = cursor <= 0 || loadedMax > cursor
+      hasLaterByRoom.value[roomId] =
+        page.messages.length >= limit && progressed && loadedMax < roomLatest
+      return page
+    } catch (cause) {
+      messagesError.value[roomId] = errorMessage(cause)
+      return undefined
+    } finally {
+      loadingMessages.value[roomId] = false
+    }
+  }
+
+  /** Incremental refresh used by SSE reconnect catch-up (never a full reload). */
+  async function syncMessages(roomId: string, limit = EARLIER_MESSAGES): Promise<void> {
+    await loadAfter(roomId, { limit })
   }
 
   /**
-   * Load one earlier page (10 messages by default) above the loaded window.
-   * The API has no `beforeSeq`, but top-level seqs are contiguous, so asking
-   * for `limit` messages after `earliest-limit-1` returns exactly the page just
-   * above what is loaded. Pages merge into the existing list (SSE messages
-   * included) and never move the catch-up cursor, which stays at the highest
-   * loaded seq.
+   * Load one earlier page before the loaded window (`beforeSeq` = earliest loaded
+   * seq). Pages merge into the existing list and never move the newest cursor.
    */
-  async function loadEarlier(roomId: string, options: { limit?: number } = {}): Promise<void> {
-    if (loadingEarlier.value[roomId] || !hasEarlierMessages(roomId)) return
+  async function loadEarlier(
+    roomId: string,
+    options: { limit?: number } = {},
+  ): Promise<MessagePage | undefined> {
+    if (loadingEarlier.value[roomId] || !hasEarlierMessages(roomId)) return undefined
     loadingEarlier.value[roomId] = true
     messagesError.value[roomId] = ''
     try {
@@ -284,21 +392,83 @@ export const useRoomsStore = defineStore('rooms', () => {
       const before = earliestSeqOf(roomId)
       if (before <= 1) {
         historySettledByRoom.value[roomId] = true
-        return
+        return undefined
       }
-      const afterSeq = before - limit - 1
-      const page = await listMessages(roomId, { afterSeq: afterSeq > 0 ? afterSeq : undefined, limit })
+      const page = await listMessages(roomId, { beforeSeq: before, limit })
       for (const message of page.messages) mergeMessage(roomId, message)
       if (page.room) upsertRoom(page.room)
       const after = earliestSeqOf(roomId)
-      // Short page, reached seq 1, or no progress (a seq gap): nothing earlier.
+      // Short page, reached seq 1, or no progress: nothing earlier remains.
       if (page.messages.length < limit || after <= 1 || after >= before) {
         historySettledByRoom.value[roomId] = true
       }
+      return page
     } catch (cause) {
       messagesError.value[roomId] = errorMessage(cause)
+      return undefined
     } finally {
       loadingEarlier.value[roomId] = false
+    }
+  }
+
+  /**
+   * Replace the loaded window with an around window centred on a message id or
+   * seq (limit 51 by default: 25 before + anchor + 25 after). Returns false
+   * when the anchor cannot be found (empty response) so the page can hint and
+   * return to the newest window. Local pending/failed optimistic messages are
+   * kept; the window bounds drive both earlier and later pagination.
+   */
+  async function loadAround(
+    roomId: string,
+    options: { messageId?: string; aroundSeq?: number; limit?: number } = {},
+  ): Promise<boolean> {
+    const hasAnchor =
+      Boolean(options.messageId) ||
+      (typeof options.aroundSeq === 'number' && options.aroundSeq > 0)
+    if (!hasAnchor) return false
+    const limit = options.limit ?? 51
+    loadingMessages.value[roomId] = true
+    messagesError.value[roomId] = ''
+    try {
+      const page = await listMessages(roomId, {
+        ...(options.messageId ? { aroundMessageId: options.messageId } : {}),
+        ...(options.aroundSeq && options.aroundSeq > 0 ? { aroundSeq: options.aroundSeq } : {}),
+        limit,
+      })
+      if (!page.messages.length) return false
+      const previous = messagesByRoom.value[roomId] ?? []
+      const localPending = previous.filter(
+        (message) => (message.pending || message.failed) && message.seq === 0,
+      )
+      const list: ChatMessage[] = page.messages.map((message) => ({ ...message }))
+      for (const local of localPending) {
+        const alreadyReturned = list.some(
+          (message) =>
+            message.id === local.id ||
+            (local.clientRequestId !== undefined &&
+              message.clientRequestId !== undefined &&
+              (message.clientRequestId === local.clientRequestId ||
+                message.clientRequestId.startsWith(`${local.clientRequestId}#`))),
+        )
+        if (!alreadyReturned) list.push(local)
+      }
+      sortMessages(list)
+      messagesByRoom.value[roomId] = list
+      if (page.room) upsertRoom(page.room)
+      const seqs = page.messages.map((message) => message.seq).filter((seq) => seq > 0)
+      const minSeq = seqs.length ? Math.min(...seqs) : 0
+      const maxSeq = seqs.length ? Math.max(...seqs) : 0
+      earliestSeqByRoom.value[roomId] = minSeq
+      latestSeqByRoom.value[roomId] = maxSeq
+      historySettledByRoom.value[roomId] = minSeq <= 1
+      const roomLatest = Math.max(page.latestSeq, roomsById.value[roomId]?.latestSeq ?? 0)
+      hasLaterByRoom.value[roomId] = maxSeq > 0 && maxSeq < roomLatest
+      return true
+    } catch (cause) {
+      messagesError.value[roomId] = errorMessage(cause)
+      return false
+    } finally {
+      loadingMessages.value[roomId] = false
     }
   }
 
@@ -379,7 +549,7 @@ export const useRoomsStore = defineStore('rooms', () => {
       authorName: '你',
       authorKind: 'boss',
       kind: 'text',
-      text: trimmed,
+      content: trimmed ? [trimmed] : [],
       data,
       images: images.length ? images : undefined,
       reference,
@@ -390,10 +560,11 @@ export const useRoomsStore = defineStore('rooms', () => {
       pending: true,
     }
     messagesByRoom.value[roomId] = [...messagesOf(roomId), optimistic]
+    putOutboxMessage(roomId, optimistic)
     try {
       const message = await apiSendMessage(roomId, {
         kind: 'text',
-        text: trimmed,
+        content: trimmed ? [trimmed] : undefined,
         data: Object.keys(data).length ? data : undefined,
         mentions: options.mentions,
         threadRootId: options.threadRootId,
@@ -407,6 +578,102 @@ export const useRoomsStore = defineStore('rooms', () => {
     }
   }
 
+  function requestDecisionText(message: Message | undefined): string {
+    if (!message) return ''
+    let out = ''
+    for (const part of message.content ?? []) {
+      if (typeof part === 'string') out += part
+    }
+    return out.trim()
+  }
+
+  /** Replace the server-derived request projection on a loaded request message. */
+  function updateRequestProjection(roomId: string, requestId: string, next: RequestState): void {
+    const list = messagesByRoom.value[roomId]
+    if (!list) return
+    const index = list.findIndex((item) => item.id === requestId)
+    if (index < 0) return
+    const current = list[index]!
+    const existing = current.requests ?? []
+    let updated: RequestState[]
+    if (existing.length) {
+      updated = existing.map((state) => {
+        const merged: RequestState = { ...state, ...next }
+        delete merged.pendingWith
+        return merged
+      })
+    } else {
+      const requestParts = (current.content ?? []).filter(
+        (part) => Boolean(part) && typeof part === 'object' && (part as { type?: string }).type === 'request',
+      ).length
+      updated = Array.from({ length: Math.max(1, requestParts) }, () => {
+        const state: RequestState = { ...next }
+        delete state.pendingWith
+        return state
+      })
+    }
+    list.splice(index, 1, { ...current, requests: updated })
+  }
+
+  /**
+   * Boss approve/reject a request via the T5 decision content message. The
+   * returned decision message is merged into the timeline and the request
+   * message's server projection is updated (also authoritative `message.updated`
+   * updates replace it later). 409 CONFLICT returns `details.actual` so the card
+   * can show who already decided.
+   */
+  async function decideRequest(roomId: string, input: DecideRequestInput): Promise<DecideRequestOutcome> {
+    const clientRequestId = input.clientRequestId || newClientRequestId()
+    const request = input.request.trim()
+    const reason = input.reason?.trim() ?? ''
+    try {
+      const message = await apiSendRequestDecision(roomId, {
+        request,
+        approve: input.approve,
+        ...(input.approve ? {} : { reason }),
+        clientRequestId,
+      })
+      if (message) mergeMessage(roomId, message)
+      const summary =
+        message?.decisions?.find((item) => item.request === request) ?? message?.decisions?.[0]
+      const existing = messagesOf(roomId).find((item) => item.id === request)?.requests?.[0]
+      const fallbackActor: RequestActor = { id: 'boss', name: 'Boss', role: 'boss', isBoss: true }
+      const decidedBy = summary?.decidedBy ?? existing?.decidedBy ?? fallbackActor
+      const decidedAt = message?.ts ?? new Date().toISOString()
+      const decisionReason = reason || requestDecisionText(message)
+      const state: RequestState = {
+        status: input.approve ? 'approved' : 'rejected',
+        decidedBy,
+        decidedAt,
+        ...(message?.id ? { decisionMessageId: message.id } : {}),
+        ...(decisionReason ? { reason: decisionReason } : {}),
+        ...(existing?.result ? { result: existing.result } : {}),
+      }
+      updateRequestProjection(roomId, request, state)
+      return { ...(message ? { message } : {}), state }
+    } catch (cause) {
+      const error = cause as { code?: unknown; status?: unknown; details?: unknown }
+      const details = asRecord(error.details)
+      const rawActual = asRecord(details.actual)
+      const actual =
+        Object.keys(rawActual).length > 0 ? normalizeRequestState(rawActual) : undefined
+      const status = typeof error.status === 'number' ? error.status : undefined
+      const code = typeof error.code === 'string' ? error.code : undefined
+      if (actual) {
+        if (typeof rawActual.approve === 'boolean') {
+          ;(actual as RequestState & { approve?: boolean }).approve = rawActual.approve
+        }
+        updateRequestProjection(roomId, request, actual)
+      }
+      return {
+        error: errorMessage(cause),
+        ...(code ? { code } : {}),
+        ...(status !== undefined ? { status } : {}),
+        ...(actual ? { actual } : {}),
+      }
+    }
+  }
+
   async function sendDecision(roomId: string, input: Omit<DecisionInput, 'clientRequestId'>): Promise<string | null> {
     const clientRequestId = newClientRequestId()
     const optimistic: ChatMessage = {
@@ -415,7 +682,7 @@ export const useRoomsStore = defineStore('rooms', () => {
       author: BOSS_AUTHOR,
       authorName: '你',
       kind: 'decision',
-      text: input.note ?? '',
+      content: input.note ? [input.note] : [],
       data: {
         refMessageId: input.refMessageId,
         decision: input.decision,
@@ -426,6 +693,7 @@ export const useRoomsStore = defineStore('rooms', () => {
       pending: true,
     }
     messagesByRoom.value[roomId] = [...messagesOf(roomId), optimistic]
+    putOutboxMessage(roomId, optimistic)
     try {
       const message = await apiSendDecision(roomId, { ...input, clientRequestId })
       confirmLocal(roomId, clientRequestId, message)
@@ -444,10 +712,11 @@ export const useRoomsStore = defineStore('rooms', () => {
     target.pending = true
     target.failed = false
     target.errorText = undefined
+    updateOutboxMessage(roomId, target.clientRequestId, { pending: true, failed: false, errorText: undefined })
     try {
       const message = await apiSendMessage(roomId, {
         kind: target.kind === 'decision' ? 'decision' : 'text',
-        text: target.text,
+        content: target.content,
         data: asRecord(target.data),
         mentions: target.mentions,
         threadRootId: target.threadRootId,
@@ -470,9 +739,12 @@ export const useRoomsStore = defineStore('rooms', () => {
         (item.clientRequestId === clientRequestId || item.clientRequestId.startsWith(`${clientRequestId}#`)),
     )
     if (index < 0) {
+      removeOutboxMessage(roomId, clientRequestId)
       if (message) mergeMessage(roomId, message)
       return
     }
+    // Confirmed (with or without a Hub echo): the outbox record is done.
+    removeOutboxMessage(roomId, clientRequestId)
     if (message) {
       // Keep the locally known image references if the echo omits them.
       const local = list[index]
@@ -480,6 +752,9 @@ export const useRoomsStore = defineStore('rooms', () => {
         ...message,
         images: message.images ?? local?.images,
         clientRequestId: message.clientRequestId ?? clientRequestId,
+        pending: false,
+        failed: false,
+        errorText: undefined,
       })
       sortMessages(list)
       noteLatestSeq(roomId, message.seq)
@@ -503,6 +778,18 @@ export const useRoomsStore = defineStore('rooms', () => {
     target.pending = false
     target.failed = true
     target.errorText = errorText
+    updateOutboxMessage(roomId, clientRequestId, { pending: false, failed: true, errorText })
+  }
+
+  /** Remove a failed/pending local message and its outbox record (Hub untouched). */
+  function deleteLocal(roomId: string, localId: string): boolean {
+    const list = messagesOf(roomId)
+    const index = list.findIndex((item) => item.id === localId && (item.pending || item.failed))
+    if (index < 0) return false
+    const [removed] = list.splice(index, 1)
+    if (removed?.clientRequestId) removeOutboxMessage(roomId, removed.clientRequestId)
+    removeOutboxEntryById(roomId, localId)
+    return true
   }
 
   function decisionsOf(roomId: string): ReturnType<typeof decisionsForRoom> {
@@ -528,6 +815,8 @@ export const useRoomsStore = defineStore('rooms', () => {
     earliestSeqByRoom.value = {}
     historySettledByRoom.value = {}
     loadingEarlier.value = {}
+    hasLaterByRoom.value = {}
+    unreadFromSeqByRoom.value = {}
     unreadByRoom.value = {}
     allRoomsLoaded.value = false
     allRoomsLoading.value = false
@@ -542,6 +831,8 @@ export const useRoomsStore = defineStore('rooms', () => {
     roomIdsByAgent,
     messagesByRoom,
     latestSeqByRoom,
+    hasLaterByRoom,
+    unreadFromSeqByRoom,
     unreadByRoom,
     allRoomsLoaded,
     allRoomsLoading,
@@ -556,7 +847,9 @@ export const useRoomsStore = defineStore('rooms', () => {
     latestSeqOf,
     earliestSeqOf,
     hasEarlierMessages,
+    hasLaterMessages,
     loadingEarlier,
+    unreadFromSeqOf,
     unreadOf,
     setUnread,
     roomsOf,
@@ -565,14 +858,19 @@ export const useRoomsStore = defineStore('rooms', () => {
     loadAgentRooms,
     loadRoom,
     loadMessages,
+    loadAfter,
+    loadAround,
     syncMessages,
     loadEarlier,
     applyIncomingMessage,
     applyRoomUpdate,
     applyRoomClosed,
+    restoreOutbox,
     sendText,
     sendDecision,
+    decideRequest,
     retry,
+    deleteLocal,
     decisionsOf,
     closeRoom,
     reset,

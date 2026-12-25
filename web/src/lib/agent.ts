@@ -1,4 +1,5 @@
 import type { Agent, AgentStatus, Room } from '../api/types'
+import { roomMemberIds } from '../api/rooms'
 
 export const ROOM_LABELS: Record<string, string> = {
   boss: '老板房',
@@ -114,7 +115,7 @@ export function findDirectRoom(rooms: Room[], agent: Agent): Room | undefined {
   const matched = rooms.find(
     (room) =>
       (room.kind === 'leader' || room.kind === 'direct') &&
-      (room.agentId === agent.id || room.members.includes(agent.id)),
+      (room.agentId === agent.id || roomMemberIds(room).includes(agent.id)),
   )
   if (matched) return matched
   // rooms loaded via /rooms?agentId= are already scoped to this agent.

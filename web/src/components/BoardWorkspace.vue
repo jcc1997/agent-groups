@@ -4,6 +4,8 @@ import { useViewport } from '../composables/useViewport'
 import { buildBoardTokenSources } from '../lib/boardView'
 import type { ComposerTokenSource } from '../lib/composerTokens'
 import type { ReferenceCard } from '../lib/referenceCards'
+import type { ChatImage } from '../lib/chatImages'
+import type { RoomDraft } from '../lib/drafts'
 import type { Board } from '../api/types'
 import type { ChatMessage, ComposerPayload } from '../types'
 import Button from './ui/Button.vue'
@@ -52,6 +54,11 @@ const props = withDefaults(
     /** Composer draft (persisted by the page per room). */
     draft?: string
     onUpdateDraft?: (value: string) => void
+    /** Restored draft images / reference and the room draft key. */
+    draftKey?: string
+    initialImages?: ChatImage[]
+    initialReference?: ReferenceCard | null
+    onDraftChange?: (draft: RoomDraft) => void
     onSend?: (payload: ComposerPayload) => void | string | null | boolean | Promise<void | string | null | boolean>
     /** Mention candidates (items are agent ids; labels are display names). */
     tokenSources?: ComposerTokenSource[]
@@ -60,6 +67,7 @@ const props = withDefaults(
     /** Real shared-repo skills for `/` and `/skill` candidates. */
     skillOptions?: { id: string; name?: string; description?: string; enabled?: boolean }[]
     onRetrySend?: (localId: string) => void
+    onDeleteSend?: (localId: string) => void
     sendError?: string
     /** Older history exists but is not loaded (explicit backfill affordance). */
     hasEarlier?: boolean
@@ -78,6 +86,8 @@ const props = withDefaults(
     showBoardHeader: true,
     messages: () => [],
     draft: '',
+    initialImages: () => [],
+    initialReference: null,
     tokenSources: () => [],
     skillIds: () => [],
     skillOptions: () => [],
@@ -188,6 +198,7 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
         <MessageList
           v-else
           :messages="messages"
+          :room-id="props.roomId"
           :has-earlier="props.hasEarlier"
           :loading-earlier="props.loadingEarlier"
           :on-load-earlier="props.onLoadEarlier"
@@ -199,6 +210,7 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
           <div v-for="item in failedMessages" :key="item.id" class="meeting-send-failed-row">
             <span class="meeting-send-failed-text">{{ item.errorText || '发送失败' }}</span>
             <Button size="sm" data-testid="message-retry" :on-click="() => retrySend(item.id)">重发</Button>
+            <Button size="sm" data-testid="message-delete" :on-click="() => props.onDeleteSend?.(item.id)">删除</Button>
           </div>
         </div>
         <p v-if="props.sendError" class="meeting-send-error" role="alert">{{ props.sendError }}</p>
@@ -208,7 +220,11 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
         ref="discussionComposer"
         placeholder="说点什么…"
         :model-value="props.draft || ''"
+        :initial-images="props.initialImages"
+        :initial-reference="props.initialReference"
+        :draft-key="props.draftKey"
         :on-update="updateDraft"
+        :on-draft-change="props.onDraftChange"
         :on-send="send"
         :token-sources="allTokenSources"
         :skill-ids="props.skillIds"
@@ -228,7 +244,11 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
     :messages-error="props.messagesError"
     :on-retry-messages="props.onRetryMessages"
     :draft="props.draft || ''"
+    :initial-images="props.initialImages"
+    :initial-reference="props.initialReference"
+    :draft-key="props.draftKey"
     :on-update="updateDraft"
+    :on-draft-change="props.onDraftChange"
     :on-send="send"
     :token-sources="allTokenSources"
     :skill-ids="props.skillIds"
@@ -238,6 +258,7 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
     :loading-earlier="props.loadingEarlier"
     :on-load-earlier="props.onLoadEarlier"
     :on-retry-send="retrySend"
+    :on-delete-send="props.onDeleteSend"
     :on-ref-quote="props.readonly ? undefined : quoteReference"
     :send-error="props.sendError"
     :on-board-loaded="onBoardLoaded"
@@ -255,7 +276,11 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
     :messages-error="props.messagesError"
     :on-retry-messages="props.onRetryMessages"
     :draft="props.draft || ''"
+    :initial-images="props.initialImages"
+    :initial-reference="props.initialReference"
+    :draft-key="props.draftKey"
     :on-update="updateDraft"
+    :on-draft-change="props.onDraftChange"
     :on-send="send"
     :token-sources="allTokenSources"
     :skill-ids="props.skillIds"
@@ -267,6 +292,7 @@ const allTokenSources = computed<ComposerTokenSource[]>(() => [
     :loading-earlier="props.loadingEarlier"
     :on-load-earlier="props.onLoadEarlier"
     :on-retry-send="retrySend"
+    :on-delete-send="props.onDeleteSend"
     :on-ref-quote="props.readonly ? undefined : quoteReference"
     :send-error="props.sendError"
     :on-board-loaded="onBoardLoaded"

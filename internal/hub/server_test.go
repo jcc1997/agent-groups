@@ -92,8 +92,22 @@ func TestCreateLeaderCreatesTokenAndLeaderRoom(t *testing.T) {
 	}
 
 	status, body = env.do(http.MethodGet, "/api/v1/rooms?agentId="+agent["id"].(string), env.boss, nil)
-	if status != http.StatusOK || len(body["data"].(map[string]any)["rooms"].([]any)) != 1 {
+	if status != http.StatusOK {
 		t.Fatalf("rooms list = %d %v", status, body)
+	}
+	listed := body["data"].(map[string]any)["rooms"].([]any)
+	foundLeaderRoom := false
+	for _, raw := range listed {
+		item := raw.(map[string]any)
+		if item["room"].(map[string]any)["id"] == roomID {
+			foundLeaderRoom = true
+			if len(item["members"].([]any)) != 2 {
+				t.Fatalf("leader room summary members = %v, want boss+leader", item["members"])
+			}
+		}
+	}
+	if !foundLeaderRoom {
+		t.Fatalf("rooms list = %v, missing leader room %s", listed, roomID)
 	}
 
 	// Invalid runtime is rejected.
@@ -165,7 +179,7 @@ func TestBossMessagePersistsAndDelivers(t *testing.T) {
 	}
 
 	status, body := env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/messages", env.boss, map[string]any{
-		"kind": "text", "text": "hello leader",
+		"kind": "text", "content": []any{"hello leader"},
 	})
 	if status != http.StatusOK {
 		t.Fatalf("post message status = %d body=%v", status, body)
@@ -173,6 +187,12 @@ func TestBossMessagePersistsAndDelivers(t *testing.T) {
 	msg := body["data"].(map[string]any)["message"].(map[string]any)
 	if msg["seq"].(float64) != 1 || msg["authorKind"] != shared.AuthorBoss {
 		t.Fatalf("message = %v", msg)
+	}
+	if _, hasText := msg["text"]; hasText {
+		t.Fatalf("message JSON must not carry text: %v", msg)
+	}
+	if content, ok := msg["content"].([]any); !ok || len(content) != 1 || content[0] != "hello leader" {
+		t.Fatalf("message content = %v", msg["content"])
 	}
 
 	sends := env.waitSends(agentID, 1)
@@ -195,17 +215,24 @@ func TestBossMessagePersistsAndDelivers(t *testing.T) {
 	if len(page["messages"].([]any)) != 1 || page["latestSeq"].(float64) != 1 {
 		t.Fatalf("page = %v", page)
 	}
+	pageMsg := page["messages"].([]any)[0].(map[string]any)
+	if _, hasText := pageMsg["text"]; hasText {
+		t.Fatalf("listed message JSON must not carry text: %v", pageMsg)
+	}
+	if content, ok := pageMsg["content"].([]any); !ok || len(content) != 1 || content[0] != "hello leader" {
+		t.Fatalf("listed message content = %v", pageMsg["content"])
+	}
 
 	// clientRequestId is idempotent for boss messages.
 	status, again := env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/messages", env.boss, map[string]any{
-		"kind": "text", "text": "hello leader", "clientRequestId": "c1",
+		"kind": "text", "content": []any{"hello leader"}, "clientRequestId": "c1",
 	})
 	if status != http.StatusOK {
 		t.Fatalf("idempotent post status = %d", status)
 	}
 	first := again["data"].(map[string]any)["message"].(map[string]any)["id"]
 	status, replay := env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/messages", env.boss, map[string]any{
-		"kind": "text", "text": "hello leader", "clientRequestId": "c1",
+		"kind": "text", "content": []any{"hello leader"}, "clientRequestId": "c1",
 	})
 	if status != http.StatusOK {
 		t.Fatalf("replay status = %d", status)
@@ -241,7 +268,7 @@ func TestSSEStreamsEventWithLastEventID(t *testing.T) {
 	br := bufio.NewReader(resp.Body)
 
 	if status, body := env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/messages", env.boss, map[string]any{
-		"kind": "text", "text": "sse hello",
+		"kind": "text", "content": []any{"sse hello"},
 	}); status != http.StatusOK {
 		t.Fatalf("post status = %d body=%v", status, body)
 	}
@@ -258,7 +285,10 @@ func TestSSEStreamsEventWithLastEventID(t *testing.T) {
 		t.Fatalf("event data = %v", data)
 	}
 	message := data["message"].(map[string]any)
-	if message["text"] != "sse hello" {
+	if _, hasText := message["text"]; hasText {
+		t.Fatalf("SSE message JSON must not carry text: %v", message)
+	}
+	if content, ok := message["content"].([]any); !ok || len(content) != 1 || content[0] != "sse hello" {
 		t.Fatalf("message = %v", message)
 	}
 }
@@ -295,10 +325,13 @@ func TestMCPWhoAmIAndRoomSayAndNoReply(t *testing.T) {
 	for _, tool := range tools {
 		names[tool.(map[string]any)["name"].(string)] = true
 	}
-	for _, want := range []string{"whoami", "room_read", "room_say", "no_reply", "notice_list", "notice_read", "acceptance_submit"} {
+	for _, want := range []string{"whoami", "room_read", "room_say", "no_reply", "notice_list", "acceptance_submit"} {
 		if !names[want] {
 			t.Fatalf("tool %q missing from %v", want, names)
 		}
+	}
+	if names["notice_read"] {
+		t.Fatalf("deleted tool notice_read still listed in %v", names)
 	}
 
 	who, errPayload := env.toolData(mcpToken, "whoami", map[string]any{})
@@ -316,7 +349,7 @@ func TestMCPWhoAmIAndRoomSayAndNoReply(t *testing.T) {
 	data, errPayload := env.toolData(mcpToken, "room_say", map[string]any{
 		"roomId": roomID,
 		"messages": []map[string]any{
-			{"kind": "text", "text": "收到"},
+			{"kind": "text", "content": []any{"收到"}},
 		},
 		"clientRequestId": "say-1",
 	})
@@ -332,7 +365,7 @@ func TestMCPWhoAmIAndRoomSayAndNoReply(t *testing.T) {
 	replay, errPayload := env.toolData(mcpToken, "room_say", map[string]any{
 		"roomId": roomID,
 		"messages": []map[string]any{
-			{"kind": "text", "text": "收到"},
+			{"kind": "text", "content": []any{"收到"}},
 		},
 		"clientRequestId": "say-1",
 	})
@@ -361,9 +394,9 @@ func TestApprovalCardAndBossDecision(t *testing.T) {
 	data, errPayload := env.toolData(mcpToken, "room_say", map[string]any{
 		"roomId": roomID,
 		"messages": []map[string]any{{
-			"kind": "approval_request",
-			"text": "想改工作区外的部署配置",
-			"data": map[string]any{"action": "修改工作区外文件", "summary": "改部署配置", "risk": "影响线上"},
+			"kind":    "approval_request",
+			"content": []any{"想改工作区外的部署配置"},
+			"data":    map[string]any{"action": "修改工作区外文件", "summary": "改部署配置", "risk": "影响线上"},
 		}},
 	})
 	if errPayload != nil {
@@ -434,24 +467,38 @@ func TestApprovalCardAndBossDecision(t *testing.T) {
 		t.Fatalf("duplicate decision status = %d, want 409", status)
 	}
 
-	// Decision is delivered to the agent.
-	sends := env.waitSends(agentID, 1)
-	if len(sends) == 0 || !strings.Contains(sends[len(sends)-1].text, "decision") {
-		t.Fatalf("decision delivery missing: %+v", sends)
+	// Decision is delivered to the agent as a normal room envelope, followed by
+	// the unified notice push containing the resolution as a system line.
+	sends := env.waitSends(agentID, 2)
+	seenDecision := false
+	seenNotice := false
+	for _, s := range sends {
+		if strings.Contains(s.text, "[decision]") {
+			seenDecision = true
+		}
+		if strings.Contains(s.text, "system - 1") && strings.Contains(s.text, "- approval.resolved") {
+			seenNotice = true
+			if strings.Contains(s.text, "pending_notices") {
+				t.Fatalf("notice push used legacy pending_notices: %+v", s)
+			}
+		}
+	}
+	if !seenDecision || !seenNotice {
+		t.Fatalf("leader sends = %+v, want decision + unified notice", sends)
 	}
 
-	// The leader inbox got the resolution notice (it may already be merged into
-	// the delivery envelope and marked delivered).
+	// The push already marked the system notice delivered; pulling returns the
+	// unified {rooms, system} shape with no pending system line left.
 	notices, errPayload := env.toolData(mcpToken, "notice_list", map[string]any{})
 	if errPayload != nil {
 		t.Fatalf("notice_list error: %v", errPayload)
 	}
-	noticeList := notices.(map[string]any)["notices"].([]any)
-	if len(noticeList) < 1 {
-		t.Fatalf("notices = %v, want >=1", noticeList)
+	noticeShape := notices.(map[string]any)
+	if _, ok := noticeShape["rooms"].([]any); !ok {
+		t.Fatalf("notice_list rooms = %#v", noticeShape["rooms"])
 	}
-	if got := noticeList[0].(map[string]any)["kind"]; got != "approval.resolved" {
-		t.Fatalf("notice kind = %v", got)
+	if got := noticeShape["system"].([]any); len(got) != 0 {
+		t.Fatalf("notice_list system = %v, want empty after push delivered it", got)
 	}
 }
 
@@ -591,7 +638,7 @@ func TestRoomClosedRejectsMessages(t *testing.T) {
 	if status, body := env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/close", env.boss, nil); status != http.StatusOK {
 		t.Fatalf("close status = %d body=%v", status, body)
 	}
-	status, body := env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/messages", env.boss, map[string]any{"kind": "text", "text": "hi"})
+	status, body := env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/messages", env.boss, map[string]any{"kind": "text", "content": []any{"hi"}})
 	if status != http.StatusConflict {
 		t.Fatalf("post to closed room status = %d body=%v", status, body)
 	}
@@ -599,7 +646,7 @@ func TestRoomClosedRejectsMessages(t *testing.T) {
 		t.Fatalf("error = %v", body["error"])
 	}
 	_, errPayload := env.toolData(mcpToken, "room_say", map[string]any{
-		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "hi"}},
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "content": []any{"hi"}}},
 	})
 	if errPayload == nil || errPayload["code"] != shared.CodeRoomClosed {
 		t.Fatalf("room_say closed error = %v", errPayload)
@@ -752,7 +799,7 @@ func TestM4BossReadAPIsSettingsAndTokenRotate(t *testing.T) {
 	if _, toolErr := env.toolData(mcpToken, "room_say", map[string]any{
 		"roomId": "",
 		"messages": []map[string]any{
-			{"kind": "approval_request", "text": "审批", "data": map[string]any{"action": "a"}},
+			{"kind": "approval_request", "content": []any{"审批"}, "data": map[string]any{"action": "a"}},
 		},
 	}); toolErr != nil {
 		t.Fatalf("approval card: %v", toolErr)

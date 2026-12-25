@@ -1494,7 +1494,7 @@ func (a *App) updateAcceptanceCardOutcome(ctx context.Context, acc shared.Accept
 		a.log.Warn("acceptance card outcome: encode data failed", "acceptanceId", acc.ID, "error", merr)
 		return
 	}
-	if uerr := a.store.UpdateMessageContent(ctx, card.ID, card.Text, raw); uerr != nil {
+	if uerr := a.store.UpdateMessageContent(ctx, card.ID, card.Content, raw); uerr != nil {
 		a.log.Warn("acceptance card outcome update failed", "acceptanceId", acc.ID, "error", uerr)
 		return
 	}

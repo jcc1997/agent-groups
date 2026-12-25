@@ -1,4 +1,4 @@
-import { defineComponent, h, nextTick } from 'vue'
+import { defineComponent, h } from 'vue'
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import type { ChatMessage } from '../../src/api/types'
@@ -37,7 +37,12 @@ describe('renderInlineMarkdown (message card titles)', () => {
     const doc = parse(html)
     expect(doc.body.textContent).toContain('# 标题')
     expect(doc.body.textContent).toContain('- 列表项')
-    expect(doc.body.textContent).toContain('```js')
+    expect(doc.body.textContent).toContain('1. 有序项')
+    expect(doc.body.textContent).toContain('> 引用')
+    expect(doc.body.textContent).toContain('| a | b |')
+    // Triple-backtick fences stay inline code; no <pre> block is created.
+    expect(doc.body.querySelector('pre')).toBeNull()
+    expect(doc.body.querySelector('code')?.textContent).toContain('const x = 1')
   })
 
   it('keeps legacy plain-text titles unchanged', () => {
@@ -213,7 +218,7 @@ describe('message card title components', () => {
       authorName: 'Leader',
       authorKind: 'leader',
       kind: 'approval_request',
-      text: '',
+      content: [],
       data: {
         action: '审批 **方案** `v3` <img src=x onerror=alert(1)>',
         summary: '说明',
@@ -247,7 +252,7 @@ describe('message card title components', () => {
           seq: 2,
           author: 'leader',
           kind: 'notice',
-          text: '知会 **提醒** `v4` [文档](https://example.com/doc)',
+          content: ['知会 **提醒** `v4` [文档](https://example.com/doc)'],
           data: {},
         },
       },
@@ -258,8 +263,9 @@ describe('message card title components', () => {
     expect(noticeTitle.find('a').attributes('href')).toBe('https://example.com/doc')
   })
 
-  it('keeps title-link clicks from toggling the message thread while normal title clicks still do', async () => {
-    const onThreadToggle = vi.fn()
+  it('keeps message/card-title clicks inert while hover reply and card actions work', async () => {
+    const onReply = vi.fn()
+    const onOpenThread = vi.fn()
     const onDecide = vi.fn()
     const card = {
       kind: 'approval' as const,
@@ -275,10 +281,13 @@ describe('message card title components', () => {
           h(
             MessageBubble,
             {
+              messageId: 'msg_card',
               name: 'Leader',
               text: '卡片消息',
               replies: [{ id: 'reply_1', name: 'Leader', text: '回复' }],
-              onThreadToggle,
+              threadEnabled: true,
+              onReply,
+              onOpenThread,
             },
             { default: () => h(MessageCard, { card, onDecide }) },
           )
@@ -287,20 +296,27 @@ describe('message card title components', () => {
     const wrapper = mount(Wrapper)
     const article = wrapper.get('article.msg')
 
+    // Message body / title clicks no longer open threads; text selection stays safe.
     await wrapper.get('.msg-card-title strong').trigger('click')
-    expect(onThreadToggle).toHaveBeenCalledTimes(1)
-    expect(onThreadToggle).toHaveBeenLastCalledWith(true)
-    expect(article.classes()).toContain('thread-open')
+    expect(onReply).not.toHaveBeenCalled()
+    expect(onOpenThread).not.toHaveBeenCalled()
+    expect(article.classes()).not.toContain('thread-open')
 
-    // A link in the title must not bubble to the message click handler.
+    // A link in the title stays link-only and never bubbles into a thread action.
     await wrapper.get('.msg-card-title a').trigger('click')
-    await nextTick()
-    expect(onThreadToggle).toHaveBeenCalledTimes(1)
-    expect(article.classes()).toContain('thread-open')
+    expect(onReply).not.toHaveBeenCalled()
+    expect(onOpenThread).not.toHaveBeenCalled()
 
-    // Card action buttons already stop propagation and still work.
+    // Card action buttons continue to work without triggering thread interactions.
     await wrapper.get('[data-testid="decide-approve"]').trigger('click')
-    expect(onThreadToggle).toHaveBeenCalledTimes(1)
+    expect(onReply).not.toHaveBeenCalled()
+    expect(onOpenThread).not.toHaveBeenCalled()
     expect(onDecide).toHaveBeenCalledWith('card_thread', 'approved')
+
+    // The summary row and hover reply affordance are the thread entry points.
+    await wrapper.get('[data-testid="message-reply"]').trigger('click')
+    expect(onReply).toHaveBeenCalledTimes(1)
+    await wrapper.get('[data-testid="thread-summary"]').trigger('click')
+    expect(onOpenThread).toHaveBeenCalledTimes(1)
   })
 })

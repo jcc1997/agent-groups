@@ -301,6 +301,9 @@ func (a *App) reconcileHelloAgents(ctx context.Context, nodeID string, snapshot 
 		ev := runtime.Event{Type: runtime.EventStatus, AgentID: ag.ID, Status: to}
 		a.updateLastErrorForStatus(ctx, ag.ID, to, ev, "")
 		a.applyRuntimeWorking(ctx, ev)
+		if to == shared.AgentIdle {
+			a.scheduleNoticeCheck(ctx, ag.ID)
+		}
 	}
 }
 

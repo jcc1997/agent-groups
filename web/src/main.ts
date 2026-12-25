@@ -14,6 +14,7 @@ import './styles/skills.css'
 import './styles/cos.css'
 import './styles/meetings.css'
 import './styles/message-width.css'
+import './styles/thread.css'
 import './styles/settings.css'
 
 createApp(App).use(createPinia()).use(router).mount('#app')

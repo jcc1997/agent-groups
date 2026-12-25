@@ -1,20 +1,25 @@
-import { computed, nextTick, onMounted, ref, watch, type Ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 
 /**
- * Scroll behaviour shared by the chat timelines (req_20261217T140447_1219716b):
+ * Scroll behaviour shared by the chat timelines:
  *
  * - opening a room lands on the newest message immediately (no animation);
  * - appending a message follows to the bottom only when the reader is already
- *   there, otherwise it is counted behind a "new messages" hint so reading
+ *   there, otherwise it is counted behind a "N new messages" hint so reading
  *   older history is never interrupted;
  * - prepending an earlier page keeps the reading position (anchored by the
- *   distance to the bottom, which the page above does not change);
- * - scrolling near the top asks for one earlier page (the caller guards
- *   against concurrent loads and exhausted history).
+ *   distance from the bottom, which the page above does not change);
+ * - content-height changes (images loading, cards expanding, the working row
+ *   appearing) keep the reader at the bottom if they were there, otherwise
+ *   leave their scroll position untouched;
+ * - scrolling within one screen of the top asks for one earlier page (the
+ *   caller guards against concurrent loads and exhausted history).
  */
 export interface ChatScrollOptions {
   /** Scrolling element to bind in the template; a fresh ref is made when omitted. */
   el?: Ref<HTMLElement | null>
+  /** Optional content wrapper to observe for height changes (defaults to el's first child). */
+  content?: Ref<HTMLElement | null>
   /** Number of rendered messages; drives follow-to-bottom and the hint. */
   count: () => number
   /**
@@ -30,7 +35,10 @@ export interface ChatScrollOptions {
   loadEarlier: () => unknown
   /** Distance from the bottom (px) still treated as "at the bottom". */
   bottomThreshold?: number
-  /** Distance from the top (px) that asks for an earlier page. */
+  /**
+   * Distance from the top (px) that asks for an earlier page. Defaults to one
+   * viewport height (`clientHeight`), so the page loads before hitting the top.
+   */
   topThreshold?: number
   /**
    * Automatic scroll-to-bottom is paused while this returns false, e.g. when
@@ -49,13 +57,22 @@ export interface ChatScroll {
   hasNewMessages: Ref<boolean>
   scrollToBottom: () => void
   onScroll: () => void
+  /** Refresh atBottom/pending after a programmatic jump without asking for earlier pages. */
+  syncScrollPosition: () => void
   /** Room switch: forget the old position and land on the bottom again. */
   resetToBottom: () => void
+  /**
+   * Skip the next appended-message follow/hint bookkeeping. Used when the page
+   * deliberately jumps to a deep-linked message (loadAround) instead of
+   * treating the window replacement as newly arrived messages.
+   */
+  holdNextAppend: () => void
+  /** Sync count/id bookkeeping after a deliberate window replacement. */
+  resetWindowState: () => void
 }
 
 export function useChatScroll(options: ChatScrollOptions): ChatScroll {
   const bottomThreshold = options.bottomThreshold ?? 80
-  const topThreshold = options.topThreshold ?? 80
   const el = options.el ?? ref<HTMLElement | null>(null)
   const atBottom = ref(true)
   const pendingNew = ref(0)
@@ -63,6 +80,8 @@ export function useChatScroll(options: ChatScrollOptions): ChatScroll {
   let lastCount = 0
   let lastId: string | undefined
   let requestingEarlier = false
+  let suppressNextAppend = false
+  let resizeObserver: ResizeObserver | null = null
   // Distance from the top of the viewport to the bottom of the content at the
   // last known position. A prepended page keeps this anchor stable.
   let anchorFromBottom = 0
@@ -91,13 +110,29 @@ export function useChatScroll(options: ChatScrollOptions): ChatScroll {
     pendingNew.value = 0
   }
 
-  function onScroll(): void {
-    const node = el.value
-    if (!node) return
+  function topTriggerPx(node: HTMLElement): number {
+    if (options.topThreshold !== undefined) return options.topThreshold
+    return Math.max(0, node.clientHeight || 0)
+  }
+
+  function updateScrollPosition(node: HTMLElement): void {
     notePosition(node)
     atBottom.value = distanceFromBottom() <= bottomThreshold
     if (atBottom.value) pendingNew.value = 0
-    if (node.scrollTop <= topThreshold) void requestEarlier()
+  }
+
+  function onScroll(): void {
+    const node = el.value
+    if (!node) return
+    updateScrollPosition(node)
+    const trigger = topTriggerPx(node)
+    const thresholdKnown = options.topThreshold !== undefined || (node.clientHeight || 0) > 0
+    if (thresholdKnown && node.scrollTop <= trigger) void requestEarlier()
+  }
+
+  function syncScrollPosition(): void {
+    const node = el.value
+    if (node) updateScrollPosition(node)
   }
 
   async function requestEarlier(): Promise<void> {
@@ -110,6 +145,29 @@ export function useChatScroll(options: ChatScrollOptions): ChatScroll {
     }
   }
 
+  function onResize(): void {
+    const node = el.value
+    if (!node || !autoScrollEnabled()) return
+    if (atBottom.value) {
+      scrollToBottom()
+      return
+    }
+    // Reading older messages: a height change (image/card/working row) must
+    // not move the viewport; refresh the anchor for a later prepend.
+    notePosition(node)
+  }
+
+  function observeContent(): void {
+    if (typeof ResizeObserver === 'undefined') return
+    const node = el.value
+    if (!node) return
+    resizeObserver?.disconnect()
+    resizeObserver = new ResizeObserver(() => onResize())
+    resizeObserver.observe(node)
+    const content = options.content?.value ?? node.firstElementChild
+    if (content && content !== node) resizeObserver.observe(content)
+  }
+
   async function onCountChanged(): Promise<void> {
     const count = options.count()
     const id = options.lastId()
@@ -117,6 +175,10 @@ export function useChatScroll(options: ChatScrollOptions): ChatScroll {
     const appended = id !== lastId
     lastCount = count
     lastId = id
+    if (suppressNextAppend) {
+      suppressNextAppend = false
+      return
+    }
     if (added <= 0) return
     if (!autoScrollEnabled()) return
     const node = el.value
@@ -147,8 +209,41 @@ export function useChatScroll(options: ChatScrollOptions): ChatScroll {
     void nextTick(() => scrollToBottom())
   }
 
-  watch(() => options.count(), () => void onCountChanged())
-  onMounted(resetToBottom)
+  function holdNextAppend(): void {
+    suppressNextAppend = true
+    lastCount = options.count()
+    lastId = options.lastId()
+  }
 
-  return { el, atBottom, pendingNew, hasNewMessages, scrollToBottom, onScroll, resetToBottom }
+  function resetWindowState(): void {
+    suppressNextAppend = false
+    lastCount = options.count()
+    lastId = options.lastId()
+  }
+
+  watch(() => options.count(), () => void onCountChanged())
+  onMounted(() => {
+    resetToBottom()
+    // Wait for the template refs to exist before observing the content box.
+    void nextTick(() => {
+      if (!resizeObserver) observeContent()
+    })
+  })
+  onBeforeUnmount(() => {
+    resizeObserver?.disconnect()
+    resizeObserver = null
+  })
+
+  return {
+    el,
+    atBottom,
+    pendingNew,
+    hasNewMessages,
+    scrollToBottom,
+    onScroll,
+    syncScrollPosition,
+    resetToBottom,
+    holdNextAppend,
+    resetWindowState,
+  }
 }

@@ -36,19 +36,6 @@ import (
 	"agent-groups/internal/runtime/adapters/opencode"
 )
 
-// State is the lifecycle state of one supervised runtime agent (D2 §2).
-type State string
-
-const (
-	StateSpawning State = "spawning"
-	StateReady    State = "ready"
-	StateRunning  State = "running"
-	StateIdle     State = "idle"
-	StateStopping State = "stopping"
-	StateStopped  State = "stopped"
-	StateCrashed  State = "crashed"
-)
-
 // ManagerDeps configures a Manager. DataDir, Version and Logger are the fields
 // every caller supplies; the remaining fields are optional overrides used by
 // tests and by packaging.

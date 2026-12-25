@@ -1,1509 +1,605 @@
 package app
 
 import (
-	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
-	"time"
 
+	"agent-groups/internal/domain/rooms"
 	"agent-groups/internal/domain/shared"
-	"agent-groups/internal/nodewire"
-	"agent-groups/internal/runtime"
 )
 
-// 4-T7: disconnect/reconnect, hub restart, model timeout continuation and no
-// false-idle checks, plus the two T6 low-risk residuals (explicit degraded=false
-// / accepted-followup replay, monotonic turnActive ordering).
-
-func t7SetNodeAck(t *testing.T, env *appEnv, nodeID string, conn *fakeNodeConn, ackFn func(nodewire.Frame) (nodewire.Ack, bool)) {
-	t.Helper()
-	conn.mu.Lock()
-	conn.onSend = func(frame nodewire.Frame) {
-		ack, ok := ackFn(frame)
-		if !ok {
-			return
-		}
-		payload, _ := json.Marshal(ack)
-		env.app.HandleNodeFrame(nodeID, nodewire.Frame{ID: frame.ID, Type: nodewire.TypeNodeAck, Payload: payload})
+func t7Seqs(msgs []shared.Message) []int64 {
+	out := make([]int64, len(msgs))
+	for i, m := range msgs {
+		out[i] = m.Seq
 	}
-	conn.mu.Unlock()
+	return out
 }
 
-// t7EchoSessionAck is autoAckNodeReply but echoes an explicit Spec.SessionID
-// on agent.start (like a real node resuming the DB session) instead of always
-// inventing sess-<agentId>.
-func t7EchoSessionAck(frame nodewire.Frame) (nodewire.Ack, bool) {
-	ack, ok := autoAckNodeReply(frame)
+func t7SeqString(seqs []int64) string {
+	parts := make([]string, len(seqs))
+	for i, s := range seqs {
+		parts[i] = fmt.Sprintf("%d", s)
+	}
+	return strings.Join(parts, ",")
+}
+
+func t7InsertMessages(t *testing.T, e *m7Env, roomID, authorID string, n int) []string {
+	t.Helper()
+	ids := make([]string, 0, n)
+	for i := 1; i <= n; i++ {
+		id := fmt.Sprintf("msg_t7_%s_%02d", roomID, i)
+		if err := e.store.InsertMessage(e.ctx, shared.Message{
+			ID: id, RoomID: roomID, Seq: int64(i), AuthorID: authorID, AuthorKind: shared.RoleLeader,
+			Content: shared.TextContent(fmt.Sprintf("m%d", i)), Kind: shared.MessageText, CreatedAt: nowString(),
+		}); err != nil {
+			t.Fatalf("insert message %d: %v", i, err)
+		}
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+func TestT7MessagePagePositionWindowsAndBossCursor(t *testing.T) {
+	// Unpositioned latest page and unreadFromSeq (Boss cursor initially 0).
+	e := newM7Env(t)
+	leaderID, roomID := e.createLeader("Leader")
+	ctx := e.ctx
+	bossScope := rooms.RoomScope(roomID)
+	_ = t7InsertMessages(t, e, roomID, leaderID, 10)
+
+	page, err := e.app.ListMessagesPage(ctx, roomID, "", 0, 4)
+	if err != nil {
+		t.Fatalf("latest page: %v", err)
+	}
+	if got := t7SeqString(t7Seqs(page.Messages)); got != "7,8,9,10" {
+		t.Fatalf("latest page seqs = %s, want 7,8,9,10", got)
+	}
+	if page.LatestSeq != 10 || page.UnreadFromSeq != 1 {
+		t.Fatalf("latest page latest=%d unreadFromSeq=%d, want 10,1", page.LatestSeq, page.UnreadFromSeq)
+	}
+	if cur, _ := e.store.CursorGet(ctx, shared.BossMemberID, bossScope); cur != 10 {
+		t.Fatalf("boss cursor after latest page = %d, want 10", cur)
+	}
+	page, err = e.app.ListMessagesPage(ctx, roomID, "", 0, 4)
+	if err != nil {
+		t.Fatalf("second latest page: %v", err)
+	}
+	if page.UnreadFromSeq != 0 {
+		t.Fatalf("unreadFromSeq when fully read = %d, want omitted/0", page.UnreadFromSeq)
+	}
+	// A new message after the cursor returns cursor+1.
+	if err := e.store.InsertMessage(ctx, shared.Message{
+		ID: "msg_t7_11", RoomID: roomID, Seq: 11, AuthorID: leaderID, AuthorKind: shared.RoleLeader,
+		Content: shared.TextContent("m11"), Kind: shared.MessageText, CreatedAt: nowString(),
+	}); err != nil {
+		t.Fatalf("insert msg 11: %v", err)
+	}
+	page, err = e.app.ListMessagesPage(ctx, roomID, "", 0, 4)
+	if err != nil {
+		t.Fatalf("third latest page: %v", err)
+	}
+	if page.UnreadFromSeq != 11 {
+		t.Fatalf("unreadFromSeq after new message = %d, want 11", page.UnreadFromSeq)
+	}
+
+	// Positional windows and monotonic Boss cursor advancement.
+	posEnv := newM7Env(t)
+	posLeader, posRoom := posEnv.createLeader("Position")
+	pctx := posEnv.ctx
+	pScope := rooms.RoomScope(posRoom)
+	ids := t7InsertMessages(t, posEnv, posRoom, posLeader, 10)
+	page, err = posEnv.app.ListMessagesPage(pctx, posRoom, "", 1, 3)
+	if err != nil {
+		t.Fatalf("after page: %v", err)
+	}
+	if got := t7SeqString(t7Seqs(page.Messages)); got != "2,3,4" {
+		t.Fatalf("after seqs = %s, want 2,3,4", got)
+	}
+	if cur, _ := posEnv.store.CursorGet(pctx, shared.BossMemberID, pScope); cur != 4 {
+		t.Fatalf("boss cursor after explicit afterSeq = %d, want 4", cur)
+	}
+	// beforeSeq: last limit messages strictly before the boundary, ascending;
+	// cursor advances only to the max returned seq.
+	page, err = posEnv.app.ListMessagesPage(pctx, posRoom, "", 0, 3, MessagePageOptions{BeforeSeq: 7})
+	if err != nil {
+		t.Fatalf("before page: %v", err)
+	}
+	if got := t7SeqString(t7Seqs(page.Messages)); got != "4,5,6" {
+		t.Fatalf("before page seqs = %s, want 4,5,6", got)
+	}
+	if cur, _ := posEnv.store.CursorGet(pctx, shared.BossMemberID, pScope); cur != 6 {
+		t.Fatalf("boss cursor after before page = %d, want 6", cur)
+	}
+	// Older page below the cursor never moves the cursor backwards.
+	page, err = posEnv.app.ListMessagesPage(pctx, posRoom, "", 0, 2, MessagePageOptions{BeforeSeq: 6})
+	if err != nil {
+		t.Fatalf("older before page: %v", err)
+	}
+	if got := t7SeqString(t7Seqs(page.Messages)); got != "4,5" {
+		t.Fatalf("older before seqs = %s, want 4,5", got)
+	}
+	if cur, _ := posEnv.store.CursorGet(pctx, shared.BossMemberID, pScope); cur != 6 {
+		t.Fatalf("boss cursor moved backwards to %d, want 6", cur)
+	}
+	// aroundSeq near the start fills from the following messages.
+	page, err = posEnv.app.ListMessagesPage(pctx, posRoom, "", 0, 3, MessagePageOptions{AroundSeq: 2})
+	if err != nil {
+		t.Fatalf("around page: %v", err)
+	}
+	if got := t7SeqString(t7Seqs(page.Messages)); got != "1,2,3" {
+		t.Fatalf("around 2 seqs = %s, want 1,2,3", got)
+	}
+	// aroundSeq near the end fills from preceding messages and advances cursor
+	// to the max returned (10).
+	page, err = posEnv.app.ListMessagesPage(pctx, posRoom, "", 0, 3, MessagePageOptions{AroundSeq: 9})
+	if err != nil {
+		t.Fatalf("around end page: %v", err)
+	}
+	if got := t7SeqString(t7Seqs(page.Messages)); got != "8,9,10" {
+		t.Fatalf("around 9 seqs = %s, want 8,9,10", got)
+	}
+	if cur, _ := posEnv.store.CursorGet(pctx, shared.BossMemberID, pScope); cur != 10 {
+		t.Fatalf("boss cursor after around page = %d, want 10", cur)
+	}
+	// aroundMessageId resolves the anchor and returns the centred window.
+	page, err = posEnv.app.ListMessagesPage(pctx, posRoom, "", 0, 3, MessagePageOptions{AroundMessageID: ids[6]})
+	if err != nil {
+		t.Fatalf("aroundMessageId page: %v", err)
+	}
+	if got := t7SeqString(t7Seqs(page.Messages)); got != "6,7,8" {
+		t.Fatalf("aroundMessageId seqs = %s, want 6,7,8", got)
+	}
+	// Missing/cross-room anchor: empty page, no error, no cursor move.
+	page, err = posEnv.app.ListMessagesPage(pctx, posRoom, "", 0, 3, MessagePageOptions{AroundMessageID: "msg_missing"})
+	if err != nil {
+		t.Fatalf("missing aroundMessageId: %v", err)
+	}
+	if len(page.Messages) != 0 || page.LatestSeq != 10 {
+		t.Fatalf("missing anchor page = %+v, want empty with latestSeq 10", page)
+	}
+	if cur, _ := posEnv.store.CursorGet(pctx, shared.BossMemberID, pScope); cur != 10 {
+		t.Fatalf("missing anchor moved cursor to %d, want 10", cur)
+	}
+	// Cross-room aroundMessageId is likewise an empty page with no cursor move.
+	if _, otherRoom := posEnv.createLeader("Other"); true {
+		if err := posEnv.store.InsertMessage(pctx, shared.Message{
+			ID: "msg_t7_other", RoomID: otherRoom, Seq: 1, AuthorID: posLeader, AuthorKind: shared.RoleLeader,
+			Content: shared.TextContent("other"), Kind: shared.MessageText, CreatedAt: nowString(),
+		}); err != nil {
+			t.Fatalf("insert other room message: %v", err)
+		}
+		page, err = posEnv.app.ListMessagesPage(pctx, posRoom, "", 0, 3, MessagePageOptions{AroundMessageID: "msg_t7_other"})
+		if err != nil || len(page.Messages) != 0 {
+			t.Fatalf("cross-room aroundMessageId page = %+v err=%v, want empty", page, err)
+		}
+		if cur, _ := posEnv.store.CursorGet(pctx, shared.BossMemberID, pScope); cur != 10 {
+			t.Fatalf("cross-room anchor moved cursor to %d, want 10", cur)
+		}
+	}
+	// Position parameters are mutually exclusive.
+	_, err = posEnv.app.ListMessagesPage(pctx, posRoom, "", 1, 3, MessagePageOptions{BeforeSeq: 5})
+	if se, ok := shared.AsError(err); !ok || se.Code != shared.CodeBadArg {
+		t.Fatalf("mutually exclusive position error = %v, want BAD_ARG", err)
+	}
+}
+
+func TestT7MessagePageThreadTimelineAndThreadFilter(t *testing.T) {
+	e, leader, _, office, niuma := newOfficeWithNiuma(t, "阿牛")
+	a := niuma[0]
+	root := sayInOffice(t, e, leader, office, "", []string{a}, "root")
+	e.waitSends(a, 1)
+	e.waitCaughtUp(a, office)
+	reply := sayInOffice(t, e, a, office, messageID(t, root), nil, "reply")
+	e.waitCaughtUp(leader, office)
+	main := sayInOffice(t, e, leader, office, "", nil, "main")
+	_ = reply
+
+	// Room timeline (no threadRootId) contains main messages and thread replies.
+	page, err := e.app.ListMessagesPage(e.ctx, office, "", 0, 10)
+	if err != nil {
+		t.Fatalf("room timeline: %v", err)
+	}
+	if got := t7SeqString(t7Seqs(page.Messages)); got != "1,2,3" {
+		t.Fatalf("room timeline seqs = %s, want 1,2,3", got)
+	}
+	// Thread filter (root or reply id) returns only that thread's replies.
+	for _, target := range []string{messageID(t, root), messageID(t, reply)} {
+		page, err = e.app.ListMessagesPage(e.ctx, office, target, 0, 10)
+		if err != nil {
+			t.Fatalf("thread page %s: %v", target, err)
+		}
+		if got := t7SeqString(t7Seqs(page.Messages)); got != "2" {
+			t.Fatalf("thread page %s seqs = %s, want 2", target, got)
+		}
+	}
+	// Positional window inside a thread and aroundMessageId within a thread.
+	page, err = e.app.ListMessagesPage(e.ctx, office, messageID(t, root), 0, 10, MessagePageOptions{BeforeSeq: 3})
+	if err != nil || t7SeqString(t7Seqs(page.Messages)) != "2" {
+		t.Fatalf("thread before page = %+v err=%v, want seq 2", page.Messages, err)
+	}
+	page, err = e.app.ListMessagesPage(e.ctx, office, messageID(t, root), 0, 10,
+		MessagePageOptions{AroundMessageID: messageID(t, reply)})
+	if err != nil || t7SeqString(t7Seqs(page.Messages)) != "2" {
+		t.Fatalf("thread aroundMessageId page = %+v err=%v, want seq 2", page.Messages, err)
+	}
+	_ = main
+}
+
+func TestT7RoomSayReplyToAndRoomReadAliases(t *testing.T) {
+	e, leader, _, office, niuma := newOfficeWithNiuma(t, "阿牛")
+	a := niuma[0]
+	root := sayInOffice(t, e, leader, office, "", []string{a}, "root")
+	e.waitSends(a, 1)
+	e.waitCaughtUp(a, office)
+
+	// reply_to accepts the root id and a legacy threadRootId at the same time:
+	// reply_to wins (the valid root is used even when threadRootId is bogus).
+	out, terr := e.callTool(a, "room_say", map[string]any{
+		"roomId": office, "reply_to": messageID(t, root), "threadRootId": "msg_missing",
+		"messages": []map[string]any{{"kind": "text", "content": []any{"first reply"}}},
+	})
+	if terr != nil {
+		t.Fatalf("room_say reply_to root: %v", terr)
+	}
+	reply := officeSentMessages(t, out)[0]
+	if reply["threadRootId"] != messageID(t, root) {
+		t.Fatalf("reply_to root threadRootId = %v, want %s", reply["threadRootId"], messageID(t, root))
+	}
+	// reply_to pointing at a reply resolves to the same thread root.
+	out, terr = e.callTool(a, "room_say", map[string]any{
+		"roomId": office, "reply_to": messageID(t, reply),
+		"messages": []map[string]any{{"kind": "text", "content": []any{"reply to reply"}}},
+	})
+	if terr != nil {
+		t.Fatalf("room_say reply_to reply: %v", terr)
+	}
+	reply2 := officeSentMessages(t, out)[0]
+	if reply2["threadRootId"] != messageID(t, root) {
+		t.Fatalf("reply_to reply threadRootId = %v, want %s", reply2["threadRootId"], messageID(t, root))
+	}
+
+	// room_read accepts new aliases room/thread; thread accepts a reply id.
+	readOut, terr := e.callTool(a, "room_read", map[string]any{"room": office, "thread": messageID(t, reply)})
+	if terr != nil {
+		t.Fatalf("room_read room/thread aliases: %v", terr)
+	}
+	readMsgs, _ := readOut["messages"].([]any)
+	if len(readMsgs) != 3 {
+		t.Fatalf("room_read thread messages = %d, want root + 2 replies", len(readMsgs))
+	}
+	if first, _ := readMsgs[0].(map[string]any); first["id"] != messageID(t, root) {
+		t.Fatalf("room_read thread first = %v, want root %s", first["id"], messageID(t, root))
+	}
+	// Legacy aliases remain accepted.
+	legacy, terr := e.callTool(leader, "room_read", map[string]any{"roomId": office})
+	if terr != nil || len(legacy["messages"].([]any)) < 2 {
+		t.Fatalf("legacy room_read alias = %v err=%v", legacy, terr)
+	}
+}
+
+func t7InterruptData(t *testing.T, e *m7Env, raw any) bool {
+	t.Helper()
+	m, ok := raw.(map[string]any)
 	if !ok {
-		return nodewire.Ack{}, false
+		t.Fatalf("message not object: %#v", raw)
 	}
-	if frame.Type == nodewire.TypeAgentStart {
-		var p nodewire.AgentStart
-		if json.Unmarshal(frame.Payload, &p) == nil && strings.TrimSpace(p.Spec.SessionID) != "" {
-			ack.SessionID = p.Spec.SessionID
-		}
-	}
-	return ack, true
+	data, _ := m["data"].(map[string]any)
+	v, _ := data["interrupt"].(bool)
+	return v
 }
 
-func t7DeliverFrameTexts(t *testing.T, conn *fakeNodeConn) []string {
-	t.Helper()
-	frames := conn.framesOfType(nodewire.TypeAgentDeliver)
-	out := make([]string, 0, len(frames))
-	for _, frame := range frames {
-		var p nodewire.AgentDeliver
-		if err := json.Unmarshal(frame.Payload, &p); err != nil {
-			t.Fatalf("decode deliver frame: %v", err)
+func TestT7RoomSayInterruptAllowedPairs(t *testing.T) {
+	t.Run("CoS in Leader room recalls Leader and marks whole batch", func(t *testing.T) {
+		e, leader, leaderRoom, office, _ := newOfficeWithNiuma(t, "阿牛")
+		cosID, _ := e.seedCoS()
+		if err := e.store.SetSite(e.ctx, leader, office, nowString()); err != nil {
+			t.Fatalf("move leader site: %v", err)
 		}
-		out = append(out, p.Text)
-	}
-	return out
-}
-
-func t7StartSessions(t *testing.T, conn *fakeNodeConn) []string {
-	t.Helper()
-	frames := conn.framesOfType(nodewire.TypeAgentStart)
-	out := make([]string, 0, len(frames))
-	for _, frame := range frames {
-		var p nodewire.AgentStart
-		if err := json.Unmarshal(frame.Payload, &p); err != nil {
-			t.Fatalf("decode start frame: %v", err)
+		before := e.app.Bus().LastID()
+		out, terr := e.callTool(cosID, "room_say", map[string]any{
+			"roomId": leaderRoom, "interrupt": true,
+			"messages": []map[string]any{
+				{"kind": "text", "content": []any{"stop"}, "data": map[string]any{"interrupt": false, "note": "keep"}},
+				{"kind": "text", "content": []any{"new direction"}},
+			},
+		})
+		if terr != nil {
+			t.Fatalf("CoS interrupt in leader room: %v", terr)
 		}
-		out = append(out, p.Spec.SessionID)
-	}
-	return out
-}
-
-func t7WaitStatus(t *testing.T, env *appEnv, agentID, want string) {
-	t.Helper()
-	waitUntil(t, "agent "+agentID+" status="+want, func() bool {
-		ag, found, err := env.store.GetAgent(context.Background(), agentID)
-		return err == nil && found && ag.Status == want
-	})
-}
-
-// t7NodeModeEnv builds a node-mode app with pending auto-drain pushed far into
-// the future so disconnect/restart tests deterministically drive the replay
-// path instead of racing a background retry.
-func t7NodeModeEnv(t *testing.T) *appEnv {
-	t.Helper()
-	env := newAppEnvOpts(t, func(d *Deps) {
-		d.Runtime = nil
-		d.DeliveryWindow = 20 * time.Millisecond
-		d.DeliveryRetryMax = 1
-		d.DeliveryRetryBackoff = 0
-		d.DeliveryPendingRetryBase = time.Hour
-		d.DeliveryPendingRetryMax = time.Hour
-	})
-	if !env.app.nodeExecution || env.app.broker == nil {
-		t.Fatalf("node mode not enabled: nodeExecution=%v broker=%v", env.app.nodeExecution, env.app.broker)
-	}
-	return env
-}
-
-// t7WaitOfflinePendingSettled waits until the in-flight offline delivery
-// attempt has failed to pending (NODE_OFFLINE), so reconnect/restart starts
-// from a deterministic persisted row instead of racing the first attempt.
-func t7WaitOfflinePendingSettled(t *testing.T, env *appEnv, agentID string) shared.Delivery {
-	t.Helper()
-	var out shared.Delivery
-	waitUntil(t, "offline pending settled for "+agentID, func() bool {
-		rows := m65RowsOf(env, agentID, shared.DeliveryPending)
-		if len(rows) != 1 || !strings.Contains(rows[0].LastError, "NODE_OFFLINE") {
-			return false
+		msgs, _ := out["messages"].([]any)
+		if len(msgs) != 2 || !t7InterruptData(t, e, msgs[0]) || !t7InterruptData(t, e, msgs[1]) {
+			t.Fatalf("interrupt batch messages = %#v, want both data.interrupt=true", msgs)
 		}
-		out = rows[0]
-		return true
-	})
-	return out
-}
-
-// TestT7HelloReconcileStatusMapping exercises the hello reconcile transition
-// table, especially that a confirmed running turn keeps/restores DB `running`
-// instead of falsely reporting idle while a turn is in progress.
-func TestT7HelloReconcileStatusMapping(t *testing.T) {
-	env := newNodeModeEnv(t)
-	ctx := context.Background()
-	conn := &fakeNodeConn{}
-	node := addTestNode(t, env, "node-t7-hello-map", `{"runtimes":[{"id":"fake"}]}`, conn)
-	env.app.SetLocalNodeID(node.ID)
-
-	type rc struct {
-		name       string
-		initial    string
-		snapState  string
-		inSnapshot bool
-		turnActive *bool
-		status     string
-		want       string
-	}
-	none := (*bool)(nil)
-	yes := boolPtrFlag(true)
-	no := boolPtrFlag(false)
-	cases := []rc{
-		{"running-active-turn", shared.AgentRunning, nodewire.ProcessStateActive, true, yes, "", shared.AgentRunning},
-		{"stalled-active-turn", shared.AgentStalled, nodewire.ProcessStateActive, true, yes, "", shared.AgentRunning},
-		{"starting-active-turn", shared.AgentStarting, nodewire.ProcessStateActive, true, yes, "", shared.AgentRunning},
-		{"stalled-active-explicit-idle", shared.AgentStalled, nodewire.ProcessStateActive, true, no, "", shared.AgentIdle},
-		{"running-active-explicit-idle", shared.AgentRunning, nodewire.ProcessStateActive, true, no, "", shared.AgentIdle},
-		{"stalled-active-old-no-turn", shared.AgentStalled, nodewire.ProcessStateActive, true, none, "", shared.AgentIdle},
-		{"running-active-old-no-turn", shared.AgentRunning, nodewire.ProcessStateActive, true, none, "", shared.AgentRunning},
-		{"stalled-active-legacy-status-running", shared.AgentStalled, nodewire.ProcessStateActive, true, none, shared.AgentRunning, shared.AgentRunning},
-		{"running-active-legacy-status-running", shared.AgentRunning, nodewire.ProcessStateActive, true, none, shared.AgentRunning, shared.AgentRunning},
-		{"running-sleeping", shared.AgentRunning, nodewire.ProcessStateSleeping, true, no, "", shared.AgentStalled},
-		{"starting-sleeping", shared.AgentStarting, nodewire.ProcessStateSleeping, true, none, "", shared.AgentStalled},
-		{"stalled-sleeping", shared.AgentStalled, nodewire.ProcessStateSleeping, true, none, "", shared.AgentStalled},
-		{"running-absent", shared.AgentRunning, "", false, none, "", shared.AgentStalled},
-		{"starting-absent", shared.AgentStarting, "", false, none, "", shared.AgentStalled},
-		{"stalled-absent", shared.AgentStalled, "", false, none, "", shared.AgentStalled},
-		{"idle-active", shared.AgentIdle, nodewire.ProcessStateActive, true, yes, "", shared.AgentRunning},
-		{"idle-active-no-process-turn", shared.AgentIdle, "", true, yes, "", shared.AgentRunning},
-		{"running-old-status-idle", shared.AgentRunning, nodewire.ProcessStateActive, true, none, shared.AgentIdle, shared.AgentIdle},
-		{"running-old-status-idle-no-process", shared.AgentRunning, "", true, none, shared.AgentIdle, shared.AgentIdle},
-		{"starting-old-status-idle", shared.AgentStarting, nodewire.ProcessStateActive, true, none, shared.AgentIdle, shared.AgentIdle},
-		{"stalled-old-status-idle", shared.AgentStalled, "", true, none, shared.AgentIdle, shared.AgentIdle},
-		{"idle-sleeping", shared.AgentIdle, nodewire.ProcessStateSleeping, true, none, "", shared.AgentIdle},
-		{"starting-active-no-turn", shared.AgentStarting, nodewire.ProcessStateActive, true, none, "", shared.AgentIdle},
-		{"stopped-active-turn", shared.AgentStopped, nodewire.ProcessStateActive, true, yes, "", shared.AgentStopped},
-		{"error-active-turn", shared.AgentError, nodewire.ProcessStateActive, true, yes, "", shared.AgentError},
-		{"created-active-turn", shared.AgentCreated, nodewire.ProcessStateActive, true, yes, "", shared.AgentCreated},
-		{"archived-sleeping", shared.AgentArchived, nodewire.ProcessStateSleeping, true, none, "", shared.AgentArchived},
-	}
-
-	ids := map[string]string{}
-	sessions := map[string]string{}
-	snaps := make([]nodewire.AgentSnapshot, 0, len(cases))
-	for _, c := range cases {
-		res, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{Name: "T7 " + c.name, Runtime: shared.RuntimeFake})
-		if err != nil {
-			t.Fatalf("create %s: %v", c.name, err)
-		}
-		ids[c.name] = res.Agent.ID
-		sessions[c.name] = "sess-t7-" + c.name
-		if err := env.store.UpdateAgentStatus(ctx, res.Agent.ID, c.initial, sessions[c.name], nowString()); err != nil {
-			t.Fatalf("seed %s: %v", c.name, err)
-		}
-		if c.inSnapshot {
-			snap := nodewire.AgentSnapshot{
-				AgentID:      res.Agent.ID,
-				ProcessState: c.snapState,
-				SessionID:    sessions[c.name],
-				Status:       c.status,
-				TurnActive:   c.turnActive,
+		for _, raw := range msgs {
+			m := raw.(map[string]any)
+			stored, found, err := e.store.GetMessage(e.ctx, m["id"].(string))
+			if err != nil || !found {
+				t.Fatalf("stored interrupt message %v: found=%v err=%v", m["id"], found, err)
 			}
-			snaps = append(snaps, snap)
-		}
-	}
-
-	env.app.HandleNodeHello(node.ID, nodewire.Hello{Protocol: nodewire.ProtocolVersion, Agents: snaps})
-	for _, c := range cases {
-		ag, found, err := env.store.GetAgent(ctx, ids[c.name])
-		if err != nil || !found {
-			t.Fatalf("get %s: found=%v err=%v", c.name, found, err)
-		}
-		if ag.Status != c.want {
-			t.Fatalf("hello reconcile %s (%s + process=%q inSnapshot=%v TurnActive=%v status=%q) = %q, want %q",
-				c.name, c.initial, c.snapState, c.inSnapshot, c.turnActive, c.status, ag.Status, c.want)
-		}
-		if ag.SessionID != sessions[c.name] {
-			t.Fatalf("hello reconcile %s changed session to %q, want %q", c.name, ag.SessionID, sessions[c.name])
-		}
-	}
-	if frames := conn.framesOfType(nodewire.TypeAgentStart); len(frames) != 0 {
-		t.Fatalf("hello reconcile auto-started %d agent(s)", len(frames))
-	}
-	if frames := conn.framesOfType(nodewire.TypeAgentDeliver); len(frames) != 0 {
-		t.Fatalf("hello reconcile delivered to %d agent(s)", len(frames))
-	}
-}
-
-// Scenario A: node disconnects mid-turn. DB status stays running, pending
-// messages persist, and node.hello with an active running turn restores running
-// and delivers the pending message exactly once (no false idle, no duplicates).
-func TestT7DisconnectMidTurnKeepsRunningPendingDeliversOnce(t *testing.T) {
-	env := t7NodeModeEnv(t)
-	ctx := context.Background()
-	conn := &fakeNodeConn{}
-	node := addTestNode(t, env, "node-t7-disconnect", `{"runtimes":[{"id":"fake"}]}`, conn)
-	env.app.SetLocalNodeID(node.ID)
-	t7SetNodeAck(t, env, node.ID, conn, t7EchoSessionAck)
-
-	leaderID, roomID := m64CreateLeader(t, env)
-	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentRunning, "sess-t7-a", nowString()); err != nil {
-		t.Fatalf("seed running: %v", err)
-	}
-	snap := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-t7-a")
-	snap.Status = shared.AgentRunning
-	snap.TurnActive = boolPtrFlag(true)
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{snap}})
-	sendNodeEvent(t, env, node.ID, nodewire.AgentEvent{AgentID: leaderID, Type: string(runtime.EventTurnStarted), SessionID: "sess-t7-a"})
-
-	// Disconnect while the turn is running.
-	env.app.UnregisterNodeConnection(node.ID, conn)
-	detail, err := env.app.GetAgentDetail(ctx, leaderID)
-	if err != nil {
-		t.Fatalf("detail after disconnect: %v", err)
-	}
-	if detail.Agent.Status != shared.AgentRunning {
-		t.Fatalf("DB status after disconnect = %q, want running", detail.Agent.Status)
-	}
-	if detail.Agent.NodeStatus != shared.NodeOffline {
-		t.Fatalf("node status after disconnect = %q, want offline", detail.Agent.NodeStatus)
-	}
-
-	// Messages sent during the disconnect persist pending, never failed/idle.
-	if _, err := env.bossText(roomID, "offline mid-turn message", ""); err != nil {
-		t.Fatalf("bossText offline: %v", err)
-	}
-	pendingRow := t7WaitOfflinePendingSettled(t, env, leaderID)
-	if pendingRow.Seq <= 0 {
-		t.Fatalf("offline pending row = %+v, want seq", pendingRow)
-	}
-	pending := []shared.Delivery{pendingRow}
-	if got := env.agent(leaderID).Status; got != shared.AgentRunning {
-		t.Fatalf("DB status while offline with pending = %q, want running", got)
-	}
-	if failed := m65RowsOf(env, leaderID, "failed"); len(failed) != 0 {
-		t.Fatalf("offline pending failed: %+v", failed)
-	}
-	if cur, _ := env.store.CursorGet(ctx, leaderID, "room:"+roomID); cur != 0 {
-		t.Fatalf("cursor advanced while offline: %d", cur)
-	}
-
-	// Reconnect + hello: the turn is still running on the node.
-	env.app.RegisterNodeConnection(node.ID, conn)
-	hi := nodewire.Hello{Protocol: nodewire.ProtocolVersion, Agents: []nodewire.AgentSnapshot{{
-		AgentID: leaderID, ProcessState: nodewire.ProcessStateActive, SessionID: "sess-t7-a",
-		Status: shared.AgentRunning, TurnActive: boolPtrFlag(true), LastAppliedSeq: 0,
-	}}}
-	env.app.HandleNodeHello(node.ID, hi)
-	applied := waitAppliedDeliveries(t, env, leaderID, 1)
-	if len(applied) != 1 || applied[0].ID != pending[0].ID || applied[0].Seq != pending[0].Seq {
-		t.Fatalf("applied after reconnect = %+v, want original pending %+v", applied, pending)
-	}
-	if got := env.agent(leaderID).Status; got != shared.AgentRunning {
-		t.Fatalf("DB status after hello with running turn = %q, want running (not idle)", got)
-	}
-	if ag, _, _ := env.store.GetAgent(ctx, leaderID); ag.SessionID != "sess-t7-a" {
-		t.Fatalf("DB session after reconnect = %q, want sess-t7-a", ag.SessionID)
-	}
-	if starts := t7StartSessions(t, conn); len(starts) != 0 {
-		t.Fatalf("active process should not be woken, start sessions = %v", starts)
-	}
-	delivers := t7DeliverFrameTexts(t, conn)
-	if len(delivers) != 1 || !strings.Contains(delivers[0], "offline mid-turn message") {
-		t.Fatalf("deliver frames after reconnect = %q, want exactly one message", delivers)
-	}
-	if cur, _ := env.store.CursorGet(ctx, leaderID, "room:"+roomID); cur <= 0 {
-		t.Fatalf("cursor not repaired after applied delivery: %d", cur)
-	}
-
-	// A repeated hello (same seq) must not duplicate the delivery or status.
-	env.app.HandleNodeHello(node.ID, hi)
-	time.Sleep(150 * time.Millisecond)
-	if got := len(conn.framesOfType(nodewire.TypeAgentDeliver)); got != 1 {
-		t.Fatalf("repeated hello re-sent deliveries: %d, want 1", got)
-	}
-	if got := env.agent(leaderID).Status; got != shared.AgentRunning {
-		t.Fatalf("repeated hello changed status to %q, want running", got)
-	}
-}
-
-// Scenario A (process gone): reconnect reports sleeping/stopped -> DB enters
-// recoverable stalled (never idle), auto-wake resumes the same DB session and
-// the pending message is delivered once; DB converges to idle only after an
-// explicit runtime ready/idle event.
-func TestT7DisconnectProcessGoneStallsAndResumesSameSession(t *testing.T) {
-	env := t7NodeModeEnv(t)
-	ctx := context.Background()
-	conn := &fakeNodeConn{}
-	node := addTestNode(t, env, "node-t7-gone", `{"runtimes":[{"id":"fake"}]}`, conn)
-	env.app.SetLocalNodeID(node.ID)
-	t7SetNodeAck(t, env, node.ID, conn, t7EchoSessionAck)
-
-	leaderID, roomID := m64CreateLeader(t, env)
-	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentRunning, "sess-t7-gone", nowString()); err != nil {
-		t.Fatalf("seed running: %v", err)
-	}
-	snap := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-t7-gone")
-	snap.Status = shared.AgentRunning
-	snap.TurnActive = boolPtrFlag(true)
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{snap}})
-
-	env.app.UnregisterNodeConnection(node.ID, conn)
-	if _, err := env.bossText(roomID, "message while process gone", ""); err != nil {
-		t.Fatalf("bossText offline: %v", err)
-	}
-	pending := t7WaitOfflinePendingSettled(t, env, leaderID)
-
-	env.app.RegisterNodeConnection(node.ID, conn)
-	env.app.HandleNodeHello(node.ID, nodewire.Hello{Protocol: nodewire.ProtocolVersion, Agents: []nodewire.AgentSnapshot{{
-		AgentID: leaderID, ProcessState: nodewire.ProcessStateSleeping, SessionID: "sess-t7-gone",
-		TurnActive: boolPtrFlag(false), LastAppliedSeq: 0,
-	}}})
-	applied := waitAppliedDeliveries(t, env, leaderID, 1)
-	if len(applied) != 1 || applied[0].ID != pending.ID {
-		t.Fatalf("applied after wake = %+v, want pending row %s", applied, pending.ID)
-	}
-
-	if got := env.agent(leaderID).Status; got != shared.AgentStalled {
-		t.Fatalf("DB status after hello sleeping + wake replay = %q, want stalled until runtime confirmation", got)
-	}
-	starts := t7StartSessions(t, conn)
-	if len(starts) != 1 || starts[0] != "sess-t7-gone" {
-		t.Fatalf("auto-wake start sessions = %v, want [sess-t7-gone]", starts)
-	}
-	delivers := t7DeliverFrameTexts(t, conn)
-	if len(delivers) != 1 || !strings.Contains(delivers[0], "message while process gone") {
-		t.Fatalf("deliver frames = %q, want exactly one pending delivery", delivers)
-	}
-	if ag, _, _ := env.store.GetAgent(ctx, leaderID); ag.SessionID != "sess-t7-gone" {
-		t.Fatalf("DB session after wake = %q, want sess-t7-gone", ag.SessionID)
-	}
-
-	// Only an explicit runtime confirmation converges the DB status to idle.
-	sendNodeEvent(t, env, node.ID, nodewire.AgentEvent{
-		AgentID: leaderID, Type: string(runtime.EventReady), SessionID: "sess-t7-gone",
-	})
-	t7WaitStatus(t, env, leaderID, shared.AgentIdle)
-	if ag, _, _ := env.store.GetAgent(ctx, leaderID); ag.SessionID != "sess-t7-gone" {
-		t.Fatalf("DB session after ready = %q, want sess-t7-gone", ag.SessionID)
-	}
-
-	// Repeated hello must not resend or re-wake.
-	time.Sleep(120 * time.Millisecond)
-	if got := len(conn.framesOfType(nodewire.TypeAgentDeliver)); got != 1 {
-		t.Fatalf("deliver frames after quiescence = %d, want 1", got)
-	}
-}
-
-// Scenario B: hub restarts mid-turn. Startup reconcile turns running/starting
-// into stalled (never idle); preserved pending rows + messages replay once when
-// the node reconnects with a running turn, restoring running and the same
-// session.
-func TestT7HubRestartMidTurnPendingReplaysOnceRunning(t *testing.T) {
-	env := t7NodeModeEnv(t)
-	ctx := context.Background()
-	conn := &fakeNodeConn{}
-	node := addTestNode(t, env, "node-t7-restart-running", `{"runtimes":[{"id":"fake"}]}`, conn)
-	env.app.SetLocalNodeID(node.ID)
-
-	leaderID, roomID := m64CreateLeader(t, env)
-	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentRunning, "sess-t7-restart", nowString()); err != nil {
-		t.Fatalf("seed running: %v", err)
-	}
-	snap := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-t7-restart")
-	snap.Status = shared.AgentRunning
-	snap.TurnActive = boolPtrFlag(true)
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{snap}})
-
-	env.app.UnregisterNodeConnection(node.ID, conn)
-	if _, err := env.bossText(roomID, "pending across hub restart", ""); err != nil {
-		t.Fatalf("bossText offline: %v", err)
-	}
-	pending := []shared.Delivery{t7WaitOfflinePendingSettled(t, env, leaderID)}
-	pageBefore, err := env.app.ListMessagesPage(ctx, roomID, "", 0, 10)
-	if err != nil || len(pageBefore.Messages) != 1 {
-		t.Fatalf("messages before restart = %+v err=%v, want one", pageBefore.Messages, err)
-	}
-
-	env2 := m66RestartApp(t, env)
-	ag, found, err := env2.store.GetAgent(ctx, leaderID)
-	if err != nil || !found {
-		t.Fatalf("get agent after restart: found=%v err=%v", found, err)
-	}
-	if ag.Status != shared.AgentStalled {
-		t.Fatalf("status after hub restart = %q, want stalled (not idle)", ag.Status)
-	}
-	if ag.SessionID != "sess-t7-restart" {
-		t.Fatalf("session after hub restart = %q, want sess-t7-restart", ag.SessionID)
-	}
-	if rows := m65RowsOf(env2, leaderID, "pending"); len(rows) != 1 || rows[0].ID != pending[0].ID {
-		t.Fatalf("pending rows after restart = %+v, want preserved %+v", rows, pending)
-	}
-	pageAfter, err := env2.app.ListMessagesPage(ctx, roomID, "", 0, 10)
-	if err != nil || len(pageAfter.Messages) != 1 || pageAfter.Messages[0].Text != "pending across hub restart" {
-		t.Fatalf("messages after restart = %+v err=%v", pageAfter.Messages, err)
-	}
-
-	conn2 := &fakeNodeConn{}
-	env2.app.RegisterNodeConnection(node.ID, conn2)
-	t7SetNodeAck(t, env2, node.ID, conn2, t7EchoSessionAck)
-	hi := nodewire.Hello{Protocol: nodewire.ProtocolVersion, Agents: []nodewire.AgentSnapshot{{
-		AgentID: leaderID, ProcessState: nodewire.ProcessStateActive, SessionID: "sess-t7-restart",
-		Status: shared.AgentRunning, TurnActive: boolPtrFlag(true), LastAppliedSeq: 0,
-	}}}
-	env2.app.HandleNodeHello(node.ID, hi)
-	waitAppliedDeliveries(t, env2, leaderID, 1)
-
-	if got := env2.agent(leaderID).Status; got != shared.AgentRunning {
-		t.Fatalf("status after hello with running turn = %q, want running (not idle)", got)
-	}
-	if ag, _, _ := env2.store.GetAgent(ctx, leaderID); ag.SessionID != "sess-t7-restart" {
-		t.Fatalf("session after reconnect = %q, want sess-t7-restart", ag.SessionID)
-	}
-	if starts := t7StartSessions(t, conn2); len(starts) != 0 {
-		t.Fatalf("running turn should not be woken, start sessions = %v", starts)
-	}
-	delivers := t7DeliverFrameTexts(t, conn2)
-	if len(delivers) != 1 || !strings.Contains(delivers[0], "pending across hub restart") {
-		t.Fatalf("deliver frames after restart reconnect = %q, want exactly one", delivers)
-	}
-	if cur, _ := env2.store.CursorGet(ctx, leaderID, "room:"+roomID); cur <= 0 {
-		t.Fatalf("cursor not repaired after restart replay: %d", cur)
-	}
-
-	env2.app.HandleNodeHello(node.ID, hi)
-	time.Sleep(150 * time.Millisecond)
-	if got := len(conn2.framesOfType(nodewire.TypeAgentDeliver)); got != 1 {
-		t.Fatalf("repeated hello after restart duplicated delivery: %d", got)
-	}
-}
-
-// Scenario B (stalled with pending): a hub restarted while the node process is
-// gone leaves DB stalled; reconnect hello replay auto-wakes the same DB session
-// and delivers the preserved pending row once. Status stays stalled (not idle)
-// until the runtime confirms ready.
-func TestT7HubRestartStalledPendingAutoWakesSameSession(t *testing.T) {
-	env := t7NodeModeEnv(t)
-	ctx := context.Background()
-	conn := &fakeNodeConn{}
-	node := addTestNode(t, env, "node-t7-restart-wake", `{"runtimes":[{"id":"fake"}]}`, conn)
-	env.app.SetLocalNodeID(node.ID)
-
-	leaderID, roomID := m64CreateLeader(t, env)
-	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentRunning, "sess-t7-wake", nowString()); err != nil {
-		t.Fatalf("seed running: %v", err)
-	}
-	env.app.UnregisterNodeConnection(node.ID, conn)
-	if _, err := env.bossText(roomID, "pending while hub down", ""); err != nil {
-		t.Fatalf("bossText offline: %v", err)
-	}
-	t7WaitOfflinePendingSettled(t, env, leaderID)
-
-	env2 := m66RestartApp(t, env)
-	if got := env2.agent(leaderID).Status; got != shared.AgentStalled {
-		t.Fatalf("status after hub restart = %q, want stalled", got)
-	}
-	if rows := m65RowsOf(env2, leaderID, "pending"); len(rows) != 1 {
-		t.Fatalf("pending rows after restart = %+v, want one", rows)
-	}
-
-	conn2 := &fakeNodeConn{}
-	env2.app.RegisterNodeConnection(node.ID, conn2)
-	t7SetNodeAck(t, env2, node.ID, conn2, t7EchoSessionAck)
-	env2.app.HandleNodeHello(node.ID, nodewire.Hello{Protocol: nodewire.ProtocolVersion, Agents: []nodewire.AgentSnapshot{{
-		AgentID: leaderID, ProcessState: nodewire.ProcessStateStopped, SessionID: "sess-t7-wake",
-		TurnActive: boolPtrFlag(false), LastAppliedSeq: 0,
-	}}})
-	waitAppliedDeliveries(t, env2, leaderID, 1)
-
-	if got := env2.agent(leaderID).Status; got != shared.AgentStalled {
-		t.Fatalf("status after stalled wake replay = %q, want stalled until runtime confirmation", got)
-	}
-	starts := t7StartSessions(t, conn2)
-	if len(starts) != 1 || starts[0] != "sess-t7-wake" {
-		t.Fatalf("auto-wake start sessions after restart = %v, want [sess-t7-wake]", starts)
-	}
-	delivers := t7DeliverFrameTexts(t, conn2)
-	if len(delivers) != 1 || !strings.Contains(delivers[0], "pending while hub down") {
-		t.Fatalf("deliver frames after stalled replay = %q, want exactly one", delivers)
-	}
-	if ag, _, _ := env2.store.GetAgent(ctx, leaderID); ag.SessionID != "sess-t7-wake" {
-		t.Fatalf("session after stalled wake = %q, want sess-t7-wake", ag.SessionID)
-	}
-
-	sendNodeEvent(t, env2, node.ID, nodewire.AgentEvent{
-		AgentID: leaderID, Type: string(runtime.EventReady), SessionID: "sess-t7-wake",
-	})
-	t7WaitStatus(t, env2, leaderID, shared.AgentIdle)
-	time.Sleep(120 * time.Millisecond)
-	if got := len(conn2.framesOfType(nodewire.TypeAgentDeliver)); got != 1 {
-		t.Fatalf("deliver frames after quiescence = %d, want 1", got)
-	}
-}
-
-// Scenario C (actual supervisor classification): a retryable TURN_TIMEOUT is
-// reported as recoverable `stalled` (not terminal error). It preserves the
-// timeout diagnostic (kind=timeout), keeps the pending delivery, and resumes on
-// the same DB session when the turn finishes; delivery lands exactly once.
-func TestT7RetryableTurnTimeoutStalledResumesSameSessionOnce(t *testing.T) {
-	env := newBackpressureNodeEnv(t, 5*time.Second, 10*time.Second)
-	ctx := context.Background()
-	gate := &queueGate{busy: true}
-	agentID, roomID, nodeID, conn := setupBackpressureLeader(t, env, gate, "node-t7-timeout-stalled")
-	if err := env.store.UpdateAgentStatus(ctx, agentID, shared.AgentRunning, "sess-t7-out", nowString()); err != nil {
-		t.Fatalf("seed running: %v", err)
-	}
-	env.app.HandleNodeSnapshot(nodeID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{{
-		AgentID: agentID, ProcessState: nodewire.ProcessStateActive, SessionID: "sess-t7-out",
-		Status: shared.AgentRunning, TurnActive: boolPtrFlag(true),
-	}}})
-
-	if _, err := env.bossText(roomID, "work during timeout", ""); err != nil {
-		t.Fatalf("bossText: %v", err)
-	}
-	pending := m64WaitDeliveries(t, env, agentID, shared.DeliveryPending, 1)
-	if len(pending) != 1 {
-		t.Fatalf("pending rows = %+v, want one", pending)
-	}
-	waitUntil(t, "first deliver attempt", func() bool { return len(gate.attemptSeqs()) >= 1 })
-
-	const timeoutMsg = "TURN_TIMEOUT: opencode turn did not finish within 10m0s"
-	sendNodeEvent(t, env, nodeID, nodewire.AgentEvent{
-		AgentID: agentID, Type: string(runtime.EventStatus), Status: shared.AgentStalled,
-		Error: timeoutMsg, SessionID: "sess-t7-out", ErrorCode: "TURN_TIMEOUT",
-		ErrorRetryable: true, ErrorRecoverable: true,
-	})
-	t7WaitStatus(t, env, agentID, shared.AgentStalled)
-	detail, err := env.app.GetAgentDetail(ctx, agentID)
-	if err != nil {
-		t.Fatalf("detail after retryable timeout: %v", err)
-	}
-	if detail.Agent.LastError != timeoutMsg || detail.Agent.LastErrorKind != "timeout" ||
-		detail.Agent.LastErrorCode != "TURN_TIMEOUT" {
-		t.Fatalf("lastError after retryable timeout = %q/%q/%q, want timeout/TURN_TIMEOUT",
-			detail.Agent.LastError, detail.Agent.LastErrorKind, detail.Agent.LastErrorCode)
-	}
-	if rows := m65RowsOf(env, agentID, "pending"); len(rows) != 1 || rows[0].ID != pending[0].ID {
-		t.Fatalf("pending row lost after recoverable timeout: %+v", rows)
-	}
-	if rows := m65RowsOf(env, agentID, "failed"); len(rows) != 0 {
-		t.Fatalf("recoverable timeout failed delivery: %+v", rows)
-	}
-	// A recoverable stall is not a terminal error episode / notice.
-	if evs := errorEventsFor(t, env, agentID); len(evs) != 0 {
-		t.Fatalf("recoverable stalled timeout opened terminal error episode: %+v", evs)
-	}
-
-	// Capacity frees when the timed-out turn finishes: the row drains exactly
-	// once on the same session and convergence clears lastError.
-	gate.setBusy(false)
-	env.app.markTurnNoReply(agentID)
-	sendNodeEvent(t, env, nodeID, nodewire.AgentEvent{
-		AgentID: agentID, Type: string(runtime.EventTurnFinished), Status: "timeout", SessionID: "sess-t7-out",
-	})
-	waitAppliedDeliveries(t, env, agentID, 1)
-	t7WaitStatus(t, env, agentID, shared.AgentIdle)
-	if got := env.app.lastErrorFor(agentID); got != "" {
-		t.Fatalf("lastError after timeout continuation = %q, want cleared", got)
-	}
-	if ag, _, _ := env.store.GetAgent(ctx, agentID); ag.SessionID != "sess-t7-out" {
-		t.Fatalf("DB session after timeout continuation = %q, want sess-t7-out", ag.SessionID)
-	}
-	accepted := gate.acceptedPayloads()
-	if len(accepted) != 1 || accepted[0].Seq != pending[0].Seq || !strings.Contains(accepted[0].Text, "work during timeout") {
-		t.Fatalf("accepted payloads after timeout = %+v, want original row once", accepted)
-	}
-	if starts := conn.framesOfType(nodewire.TypeAgentStart); len(starts) != 0 {
-		t.Fatalf("timeout continuation restarted process: %d starts", len(starts))
-	}
-	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
-		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "resumed after timeout"}},
-	}); toolErr != nil {
-		t.Fatalf("room_say after timeout continuation = %v", toolErr)
-	}
-	time.Sleep(150 * time.Millisecond)
-	if got := len(gate.acceptedPayloads()); got != 1 {
-		t.Fatalf("duplicate delivery after timeout continuation: accepted=%d", got)
-	}
-}
-
-// Scenario C (terminal recoverable error path): explicit recoverable
-// TURN_TIMEOUT error enters error + timeout lastError + error episode/notice;
-// turn.finished auto-reconciles error->idle (same session), and the pending
-// delivery drains exactly once without duplicate execution.
-func TestT7RecoverableErrorTimeoutAutoRecoveryContinuesSameSessionOnce(t *testing.T) {
-	env := newBackpressureNodeEnv(t, 5*time.Second, 10*time.Second)
-	ctx := context.Background()
-	gate := &queueGate{busy: true}
-	agentID, roomID, nodeID, conn := setupBackpressureLeader(t, env, gate, "node-t7-error-recovery")
-	cosID, _ := env.seedCoS()
-	if err := env.store.UpdateAgentStatus(ctx, agentID, shared.AgentRunning, "sess-t7-err", nowString()); err != nil {
-		t.Fatalf("seed running: %v", err)
-	}
-	env.app.HandleNodeSnapshot(nodeID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{{
-		AgentID: agentID, ProcessState: nodewire.ProcessStateActive, SessionID: "sess-t7-err",
-		Status: shared.AgentRunning, TurnActive: boolPtrFlag(true),
-	}}})
-
-	if _, err := env.bossText(roomID, "work during error", ""); err != nil {
-		t.Fatalf("bossText: %v", err)
-	}
-	pending := m64WaitDeliveries(t, env, agentID, shared.DeliveryPending, 1)
-	if len(pending) != 1 {
-		t.Fatalf("pending rows = %+v, want one", pending)
-	}
-	waitUntil(t, "first deliver attempt", func() bool { return len(gate.attemptSeqs()) >= 1 })
-
-	const timeoutMsg = "TURN_TIMEOUT: opencode turn did not finish within 10m0s"
-	sendNodeEvent(t, env, nodeID, nodewire.AgentEvent{
-		AgentID: agentID, Type: string(runtime.EventStatus), Status: shared.AgentError,
-		Error: timeoutMsg, SessionID: "sess-t7-err", ErrorCode: "TURN_TIMEOUT",
-		ErrorRetryable: true, ErrorRecoverable: true,
-	})
-	t7WaitStatus(t, env, agentID, shared.AgentError)
-	detail, err := env.app.GetAgentDetail(ctx, agentID)
-	if err != nil {
-		t.Fatalf("detail after error: %v", err)
-	}
-	if detail.Agent.LastError != timeoutMsg || detail.Agent.LastErrorKind != "timeout" ||
-		detail.Agent.LastErrorCode != "TURN_TIMEOUT" {
-		t.Fatalf("lastError after error timeout = %q/%q/%q, want timeout/TURN_TIMEOUT",
-			detail.Agent.LastError, detail.Agent.LastErrorKind, detail.Agent.LastErrorCode)
-	}
-	evs := waitErrorEventCount(t, env, agentID, 1)
-	if evs[0].Kind != "timeout" || evs[0].Code != "TURN_TIMEOUT" || evs[0].RecoveredAt != "" {
-		t.Fatalf("error episode after timeout = %+v, want unresolved timeout", evs[0])
-	}
-	waitUntil(t, "agent.error notice for CoS", func() bool { return len(agentErrorNotices(t, env, cosID)) == 1 })
-	if rows := m65RowsOf(env, agentID, "pending"); len(rows) != 1 || rows[0].ID != pending[0].ID {
-		t.Fatalf("pending row lost on error: %+v", rows)
-	}
-
-	// Capacity frees; turn.finished is positive evidence -> tryRecoverAgentFromError
-	// moves error->idle on the same session and auto-drain applies the row once.
-	gate.setBusy(false)
-	env.app.markTurnNoReply(agentID)
-	sendNodeEvent(t, env, nodeID, nodewire.AgentEvent{
-		AgentID: agentID, Type: string(runtime.EventTurnFinished), Status: "timeout", SessionID: "sess-t7-err",
-	})
-	t7WaitStatus(t, env, agentID, shared.AgentIdle)
-	waitAppliedDeliveries(t, env, agentID, 1)
-
-	if got := env.app.lastErrorFor(agentID); got != "" {
-		t.Fatalf("lastError after auto recovery = %q, want cleared", got)
-	}
-	if ag, _, _ := env.store.GetAgent(ctx, agentID); ag.SessionID != "sess-t7-err" {
-		t.Fatalf("DB session after auto recovery = %q, want sess-t7-err", ag.SessionID)
-	}
-	evs = errorEventsFor(t, env, agentID)
-	if len(evs) != 1 || evs[0].RecoveryAction != recoveryActionAutoReconcile ||
-		evs[0].RecoveryResult != recoveryResultOK || evs[0].RecoveredAt == "" || evs[0].Attempts != 2 {
-		t.Fatalf("error episode after auto recovery = %+v", evs)
-	}
-	accepted := gate.acceptedPayloads()
-	if len(accepted) != 1 || accepted[0].Seq != pending[0].Seq || !strings.Contains(accepted[0].Text, "work during error") {
-		t.Fatalf("accepted payloads after auto recovery = %+v, want original row once", accepted)
-	}
-	if starts := conn.framesOfType(nodewire.TypeAgentStart); len(starts) != 0 {
-		t.Fatalf("auto recovery restarted process: %d starts", len(starts))
-	}
-	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
-		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "resumed after error timeout"}},
-	}); toolErr != nil {
-		t.Fatalf("room_say after auto recovery = %v", toolErr)
-	}
-	time.Sleep(150 * time.Millisecond)
-	if got := len(gate.acceptedPayloads()); got != 1 {
-		t.Fatalf("duplicate delivery after auto recovery: accepted=%d", got)
-	}
-}
-
-// Simplified interrupt design: a busy accepted followup (explicit degraded=false)
-// is delivered as followup immediately with no Cancel and no resend.
-func TestT7NodeModeExplicitNonDegradedFollowupDeliversWithoutCancel(t *testing.T) {
-	env := newNodeModeEnv(t)
-	ctx := context.Background()
-	conn := &fakeNodeConn{}
-	node := addTestNode(t, env, "node-t7-explicit-false", `{"runtimes":[{"id":"fake"}]}`, conn)
-	env.app.SetLocalNodeID(node.ID)
-	leaderID, roomID := m64CreateLeader(t, env)
-	cosID, _ := env.seedCoS()
-	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentRunning, "sess-t7-explicit", nowString()); err != nil {
-		t.Fatalf("seed running: %v", err)
-	}
-	snap := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-t7-explicit")
-	snap.Status = shared.AgentRunning
-	snap.TurnActive = boolPtrFlag(true)
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{snap}})
-
-	t7SetNodeAck(t, env, node.ID, conn, func(frame nodewire.Frame) (nodewire.Ack, bool) {
-		if frame.Type == nodewire.TypeAgentDeliver {
-			var d nodewire.AgentDeliver
-			if err := json.Unmarshal(frame.Payload, &d); err != nil {
-				t.Errorf("decode deliver: %v", err)
-				return nodewire.Ack{}, false
+			var data map[string]any
+			_ = json.Unmarshal(stored.Data, &data)
+			if data["interrupt"] != true {
+				t.Fatalf("stored data.interrupt = %v, want true (%s)", data["interrupt"], stored.Data)
 			}
-			return nodewire.Ack{
-				CommandID: frame.ID, DeliveryID: d.DeliveryID,
-				AppliedMode: string(runtime.ModeFollowup), Degraded: boolPtrFlag(false),
-				TurnActive: boolPtrFlag(true),
-			}, true
-		}
-		return t7EchoSessionAck(frame)
-	})
-
-	interruptRoomSay(t, env, cosID, roomID, "busy accepted followup explicit false")
-	rows := waitAppliedDeliveries(t, env, leaderID, 1)
-	if rows[0].RequestedMode != string(runtime.ModeSteer) || rows[0].AppliedMode != string(runtime.ModeFollowup) {
-		t.Fatalf("row = requested %q applied %q, want steer/followup", rows[0].RequestedMode, rows[0].AppliedMode)
-	}
-	if cancels := conn.framesOfType(nodewire.TypeAgentCancel); len(cancels) != 0 {
-		t.Fatalf("explicit degraded=false busy followup cancel frames = %d, want 0 (accepted followup delivered)", len(cancels))
-	}
-	if delivers := conn.framesOfType(nodewire.TypeAgentDeliver); len(delivers) != 1 {
-		t.Fatalf("explicit degraded=false followup resend deliver frames = %d, want 1", len(delivers))
-	}
-}
-
-// Residual T6 #1: legacy node ack omitting degraded synthesizes degraded for an
-// applied followup requested as steer; explicit false is preserved by broker.
-func TestT7NodeBrokerDegradedExplicitFalseVsLegacyOmitted(t *testing.T) {
-	env := newNodeModeEnv(t)
-	ctx := context.Background()
-
-	newLeaderOnAck := func(t *testing.T, ackFn func(nodewire.Frame) nodewire.Ack) (string, *fakeNodeConn) {
-		t.Helper()
-		conn := &fakeNodeConn{}
-		var nodeID string
-		conn.onSend = func(frame nodewire.Frame) {
-			ack := ackFn(frame)
-			payload, _ := json.Marshal(ack)
-			env.app.HandleNodeFrame(nodeID, nodewire.Frame{ID: frame.ID, Type: nodewire.TypeNodeAck, Payload: payload})
-		}
-		node := addTestNode(t, env, "node-t7-deg-"+t.Name(), `{"runtimes":[{"id":"fake"}]}`, conn)
-		nodeID = node.ID
-		env.app.SetLocalNodeID(node.ID)
-		leaderID, _ := m64CreateLeader(t, env)
-		return leaderID, conn
-	}
-
-	t.Run("explicit false preserved", func(t *testing.T) {
-		leaderID, _ := newLeaderOnAck(t, func(frame nodewire.Frame) nodewire.Ack {
-			return nodewire.Ack{CommandID: frame.ID, AppliedMode: "followup", Degraded: boolPtrFlag(false), TurnActive: boolPtrFlag(true)}
-		})
-		res, err := env.app.broker.SendWithSeqResult(ctx, leaderID, "busy followup", runtime.ModeSteer, "dlv-t7-explicit-false", 1)
-		if err != nil {
-			t.Fatalf("send: %v", err)
-		}
-		if res.Applied != runtime.ModeFollowup || res.Degraded {
-			t.Fatalf("result = %+v, want followup non-degraded", res)
-		}
-		if p, ok := env.app.broker.agentProjection(leaderID); !ok || p.TurnActive == nil || !*p.TurnActive {
-			t.Fatalf("projection turnActive = %+v, want explicit true", p)
-		}
-	})
-
-	t.Run("legacy omitted synthesizes degraded", func(t *testing.T) {
-		leaderID, _ := newLeaderOnAck(t, func(frame nodewire.Frame) nodewire.Ack {
-			return nodewire.Ack{CommandID: frame.ID, AppliedMode: "followup", TurnActive: boolPtrFlag(true)}
-		})
-		res, err := env.app.broker.SendWithSeqResult(ctx, leaderID, "legacy followup", runtime.ModeSteer, "dlv-t7-legacy-omitted", 1)
-		if err != nil {
-			t.Fatalf("send: %v", err)
-		}
-		if res.Applied != runtime.ModeFollowup || !res.Degraded {
-			t.Fatalf("result = %+v, want followup degraded synthesized for legacy ack", res)
-		}
-	})
-}
-
-// Simplified interrupt design: an accepted followup (even with a real ack Seq
-// advancing lastAppliedSeq) is applied immediately as followup and never enters
-// a pending accepted-followup Cancel retry path. Replay at that lastAppliedSeq
-// is a plain settled row (no resend, no cancel).
-func TestT7AcceptedFollowupWithRealLastAppliedSeqAppliesImmediately(t *testing.T) {
-	env := t7NodeModeEnv(t)
-	ctx := context.Background()
-	conn := &fakeNodeConn{}
-	node := addTestNode(t, env, "node-t7-accepted-seq", `{"runtimes":[{"id":"fake"}]}`, conn)
-	env.app.SetLocalNodeID(node.ID)
-	leaderID, roomID := m64CreateLeader(t, env)
-	cosID, _ := env.seedCoS()
-	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentRunning, "sess-t7-accepted", nowString()); err != nil {
-		t.Fatalf("seed running: %v", err)
-	}
-	snap := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-t7-accepted")
-	snap.Status = shared.AgentRunning
-	snap.TurnActive = boolPtrFlag(true)
-	snap.TurnToken = "turn-accepted"
-	snap.EventSeq = 1
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{snap}})
-
-	t7SetNodeAck(t, env, node.ID, conn, func(frame nodewire.Frame) (nodewire.Ack, bool) {
-		if frame.Type == nodewire.TypeAgentDeliver {
-			var d nodewire.AgentDeliver
-			if err := json.Unmarshal(frame.Payload, &d); err != nil {
-				t.Errorf("decode deliver: %v", err)
+			if m["id"] == msgs[0].(map[string]any)["id"] && data["note"] != "keep" {
+				t.Fatalf("stored data lost unrelated fields: %s", stored.Data)
 			}
-			return nodewire.Ack{
-				CommandID: frame.ID, DeliveryID: d.DeliveryID, Seq: d.Seq,
-				AppliedMode: string(runtime.ModeFollowup), Degraded: boolPtrFlag(false),
-				TurnActive: boolPtrFlag(true), TurnToken: "turn-accepted", EventSeq: 1,
-			}, true
 		}
-		return t7EchoSessionAck(frame)
+		if got := e.siteRoom(leader); got != leaderRoom {
+			t.Fatalf("leader site after CoS interrupt = %s, want force recalled %s", got, leaderRoom)
+		}
+		foundSiteEvent := false
+		for _, ev := range e.eventsSince(before) {
+			if ev.Type != "site.changed" {
+				continue
+			}
+			var p map[string]any
+			_ = json.Unmarshal(ev.Data, &p)
+			if p["agentId"] == leader && p["currentRoomId"] == leaderRoom && p["reason"] == SiteReasonForceRecall {
+				foundSiteEvent = true
+			}
+		}
+		if !foundSiteEvent {
+			t.Fatalf("CoS interrupt did not publish leader force_recall site.changed")
+		}
 	})
 
-	interruptRoomSay(t, env, cosID, roomID, "accepted followup real seq")
-	rows := waitAppliedDeliveries(t, env, leaderID, 1)
-	if rows[0].RequestedMode != string(runtime.ModeSteer) || rows[0].AppliedMode != string(runtime.ModeFollowup) {
-		t.Fatalf("row = requested %q applied %q, want steer/followup", rows[0].RequestedMode, rows[0].AppliedMode)
-	}
-	if cancels := len(conn.framesOfType(nodewire.TypeAgentCancel)); cancels != 0 {
-		t.Fatalf("accepted followup cancel frames = %d, want 0", cancels)
-	}
-	if delivers := len(conn.framesOfType(nodewire.TypeAgentDeliver)); delivers != 1 {
-		t.Fatalf("accepted followup deliver frames = %d, want 1", delivers)
-	}
-}
-
-// Residual T6 #2: a Node ack is applied once; a newer turn event's TurnActive
-// is never overwritten by an older/stale ack (EventSeq ordering), even when
-// the ack arrives late.
-func TestT7NodeBrokerAckTurnActiveOrderingAndSingleApply(t *testing.T) {
-	env := newNodeModeEnv(t)
-	ctx := context.Background()
-	conn := &fakeNodeConn{}
-	node := addTestNode(t, env, "node-t7-order", `{"runtimes":[{"id":"fake"}]}`, conn)
-	env.app.SetLocalNodeID(node.ID)
-	leaderID, _ := m64CreateLeader(t, env)
-
-	sendAck := func(ack nodewire.Ack) {
-		payload, _ := json.Marshal(ack)
-		env.app.HandleNodeFrame(node.ID, nodewire.Frame{ID: ack.CommandID, Type: nodewire.TypeNodeAck, Payload: payload})
-	}
-	sendEvent := func(typ string, seq int64) {
-		payload, _ := json.Marshal(nodewire.AgentEvent{
-			AgentID: leaderID, Type: typ, SessionID: "sess-t7-order", EventSeq: seq,
+	t.Run("Leader in team room marks whole batch with Niuma site in room", func(t *testing.T) {
+		e, leader, _, office, niuma := newOfficeWithNiuma(t, "阿牛")
+		a := niuma[0]
+		out, terr := e.callTool(leader, "room_say", map[string]any{
+			"roomId": office, "interrupt": true,
+			"messages": []map[string]any{{"kind": "text", "content": []any{"stop and change"}}},
 		})
-		env.app.HandleNodeFrame(node.ID, nodewire.Frame{Type: nodewire.TypeNodeEvent, Payload: payload})
-	}
-
-	// Ack (seq 5, active=true) is processed, then a newer turn.finished (seq 6)
-	// arrives before SendWithSeqResult resumes. The old double-apply would
-	// overwrite the projection back to active=true.
-	conn.mu.Lock()
-	conn.onSend = func(frame nodewire.Frame) {
-		if frame.Type != nodewire.TypeAgentDeliver {
-			return
+		if terr != nil {
+			t.Fatalf("Leader interrupt in team room: %v", terr)
 		}
-		var d nodewire.AgentDeliver
-		_ = json.Unmarshal(frame.Payload, &d)
-		sendAck(nodewire.Ack{
-			CommandID: frame.ID, DeliveryID: d.DeliveryID, AppliedMode: d.Mode,
-			TurnActive: boolPtrFlag(true), EventSeq: 5,
+		m := officeSentMessages(t, out)[0]
+		if !t7InterruptData(t, e, m) {
+			t.Fatalf("leader interrupt message data = %v, want interrupt true", m["data"])
+		}
+		if got := e.siteRoom(a); got != office {
+			t.Fatalf("niuma site after Leader interrupt = %s, want %s", got, office)
+		}
+	})
+}
+
+func TestT7RoomSayInterruptInvalidPairsNoSideEffects(t *testing.T) {
+	e, leader, leaderRoom, office, niuma := newOfficeWithNiuma(t, "阿牛")
+	cosID, bossRoom := e.seedCoS()
+	a := niuma[0]
+	latest := func(roomID string) int64 {
+		seq, err := e.store.LatestSeq(e.ctx, roomID, "")
+		if err != nil {
+			t.Fatalf("LatestSeq(%s): %v", roomID, err)
+		}
+		return seq
+	}
+	sitesBefore := map[string]string{
+		leader: e.siteRoom(leader),
+		a:      e.siteRoom(a),
+		cosID:  e.siteRoom(cosID),
+	}
+	cases := []struct {
+		name, agent, room string
+	}{
+		{"niuma in team room", a, office},
+		{"leader in leader room", leader, leaderRoom},
+		{"cos in CoS Chat", cosID, bossRoom},
+	}
+	for _, tc := range cases {
+		beforeSeqs := map[string]int64{leaderRoom: latest(leaderRoom), office: latest(office), bossRoom: latest(bossRoom)}
+		_, terr := e.callTool(tc.agent, "room_say", map[string]any{
+			"roomId": tc.room, "interrupt": true,
+			"messages": []map[string]any{{"kind": "text", "content": []any{"illegal"}}},
 		})
-		sendEvent(string(runtime.EventTurnFinished), 6)
-	}
-	conn.mu.Unlock()
-	if _, err := env.app.broker.SendWithSeqResult(ctx, leaderID, "order test", runtime.ModeFollowup, "dlv-t7-order-1", 1); err != nil {
-		t.Fatalf("send order test: %v", err)
-	}
-	p, ok := env.app.broker.agentProjection(leaderID)
-	if !ok || p.TurnActive == nil || *p.TurnActive {
-		t.Fatalf("projection after newer turn.finished = %+v, want TurnActive=false (ack double-applied or not ordered)", p)
-	}
-	if p.TurnSeq != 6 {
-		t.Fatalf("projection TurnSeq = %d, want 6", p.TurnSeq)
-	}
-
-	// Reverse arrival: newer event (seq 10, inactive) first, then stale ack
-	// (seq 9, active=true). The stale ack must not regress the projection.
-	conn.mu.Lock()
-	conn.onSend = func(frame nodewire.Frame) {
-		if frame.Type != nodewire.TypeAgentDeliver {
-			return
+		if terr == nil || terr.Code != shared.CodeBadArg {
+			t.Fatalf("%s interrupt error = %v, want BAD_ARG", tc.name, terr)
 		}
-		var d nodewire.AgentDeliver
-		_ = json.Unmarshal(frame.Payload, &d)
-		sendEvent(string(runtime.EventTurnFinished), 10)
-		sendAck(nodewire.Ack{
-			CommandID: frame.ID, DeliveryID: d.DeliveryID, AppliedMode: d.Mode,
-			TurnActive: boolPtrFlag(true), EventSeq: 9,
+		for roomID, seq := range beforeSeqs {
+			if got := latest(roomID); got != seq {
+				t.Fatalf("%s interrupt created a message in %s: %d -> %d", tc.name, roomID, seq, got)
+			}
+		}
+		for id, want := range sitesBefore {
+			if got := e.siteRoom(id); got != want {
+				t.Fatalf("%s interrupt changed site of %s: %s -> %s", tc.name, id, want, got)
+			}
+		}
+	}
+}
+
+func TestT7RoomSayAndBossHTTPRejectForgedInterruptData(t *testing.T) {
+	e, _, leaderRoom, office, niuma := newOfficeWithNiuma(t, "阿牛")
+	cosID, bossRoom := e.seedCoS()
+	a := niuma[0]
+
+	// Niuma cannot smuggle data.interrupt into a team-room message without the
+	// top-level parameter (and even an explicit false value is rejected).
+	for _, data := range []map[string]any{{"interrupt": true}, {"interrupt": false}} {
+		before, _ := e.store.LatestSeq(e.ctx, office, "")
+		_, terr := e.callTool(a, "room_say", map[string]any{
+			"roomId":   office,
+			"messages": []map[string]any{{"kind": "text", "content": []any{"forge"}, "data": data}},
 		})
-	}
-	conn.mu.Unlock()
-	if _, err := env.app.broker.SendWithSeqResult(ctx, leaderID, "stale ack", runtime.ModeFollowup, "dlv-t7-order-2", 2); err != nil {
-		t.Fatalf("send stale ack test: %v", err)
-	}
-	p, ok = env.app.broker.agentProjection(leaderID)
-	if !ok || p.TurnActive == nil || *p.TurnActive || p.TurnSeq != 10 {
-		t.Fatalf("projection after stale ack = %+v, want TurnActive=false TurnSeq=10", p)
-	}
-
-	// A newer ack (seq 11, active=true) is accepted.
-	conn.mu.Lock()
-	conn.onSend = func(frame nodewire.Frame) {
-		if frame.Type != nodewire.TypeAgentDeliver {
-			return
+		if terr == nil || terr.Code != shared.CodeBadArg {
+			t.Fatalf("niuma forged data.interrupt %v error = %v, want BAD_ARG", data, terr)
 		}
-		var d nodewire.AgentDeliver
-		_ = json.Unmarshal(frame.Payload, &d)
-		sendAck(nodewire.Ack{
-			CommandID: frame.ID, DeliveryID: d.DeliveryID, AppliedMode: d.Mode,
-			TurnActive: boolPtrFlag(true), EventSeq: 11,
-		})
-	}
-	conn.mu.Unlock()
-	if _, err := env.app.broker.SendWithSeqResult(ctx, leaderID, "newer ack", runtime.ModeFollowup, "dlv-t7-order-3", 3); err != nil {
-		t.Fatalf("send newer ack test: %v", err)
-	}
-	p, ok = env.app.broker.agentProjection(leaderID)
-	if !ok || p.TurnActive == nil || !*p.TurnActive || p.TurnSeq != 11 {
-		t.Fatalf("projection after newer ack = %+v, want TurnActive=true TurnSeq=11", p)
-	}
-}
-
-// Simplified interrupt design: busy steer rejected (message NOT accepted), then
-// conditional cancel is bound to the original turn. When the turn already
-// switched to T2, the cancel is a no-op (does not kill T2) and the followup is
-// resent safely with a deterministic fallback requestId.
-func TestT7RejectedSteerConditionalCancelNoopAfterTurnSwitch(t *testing.T) {
-	env := newAppEnvOpts(t, func(d *Deps) {
-		d.DeliveryWindow = 20 * time.Millisecond
-		d.DeliveryRetryMax = 1
-		d.DeliveryRetryBackoff = 0
-		d.DeliveryPendingRetryBase = time.Hour
-		d.DeliveryPendingRetryMax = time.Hour
-	})
-	leaderID, _, roomID := env.createLeader("Leader A")
-	cosID, _ := env.seedCoS()
-	setTestAgentStatus(t, env, leaderID, shared.AgentRunning)
-	env.rt.setActiveTurn(leaderID, true, true)
-
-	var modes []runtime.Mode
-	var lastFallback string
-	env.rt.setSendResultHook(func(agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.DeliveryResult, error, bool) {
-		modes = append(modes, mode)
-		if mode == runtime.ModeSteer {
-			// Simulate T1 already ending and T2 starting before cancel arrives.
-			env.rt.setActiveTurn(agentID, false, true)
-			env.rt.setActiveTurn(agentID, true, true)
-			return runtime.DeliveryResult{}, shared.NewError("STEER_REJECTED", "turn/steer rejected"), true
+		if after, _ := e.store.LatestSeq(e.ctx, office, ""); after != before {
+			t.Fatalf("forged interrupt created a message: seq %d -> %d", before, after)
 		}
-		lastFallback = requestID
-		return runtime.DeliveryResult{Applied: runtime.ModeFollowup}, nil, true
+	}
+
+	// CoS in a legal room also cannot forge data.interrupt without top-level.
+	beforeCos, _ := e.store.LatestSeq(e.ctx, leaderRoom, "")
+	_, terr := e.callTool(cosID, "room_say", map[string]any{
+		"roomId": leaderRoom,
+		"messages": []map[string]any{{
+			"kind": "text", "content": []any{"forge cos"}, "data": map[string]any{"interrupt": true},
+		}},
 	})
+	if terr == nil || terr.Code != shared.CodeBadArg {
+		t.Fatalf("CoS forged data.interrupt error = %v, want BAD_ARG", terr)
+	}
+	if after, _ := e.store.LatestSeq(e.ctx, leaderRoom, ""); after != beforeCos {
+		t.Fatalf("CoS forged interrupt created a message")
+	}
 
-	interruptRoomSay(t, env, cosID, roomID, "reject then turn switched")
-	rows := waitAppliedDeliveries(t, env, leaderID, 1)
-	if rows[0].RequestedMode != string(runtime.ModeSteer) || rows[0].AppliedMode != string(runtime.ModeFollowup) {
-		t.Fatalf("applied row = requested %q applied %q, want steer/followup", rows[0].RequestedMode, rows[0].AppliedMode)
-	}
-	if len(modes) != 2 || modes[0] != runtime.ModeSteer || modes[1] != runtime.ModeFollowup {
-		t.Fatalf("send modes = %v, want steer then fallback followup", modes)
-	}
-	if lastFallback != rows[0].ID+deliveryFollowupRequestSuffix {
-		t.Fatalf("fallback requestId = %q, want deterministic suffix", lastFallback)
-	}
-	if env.rt.cancelCountFor(leaderID) != 0 {
-		t.Fatalf("cancel calls = %d, want 0 when original turn already switched", env.rt.cancelCountFor(leaderID))
-	}
-}
-
-// Simplified interrupt design: reject -> cancel fails -> row stays pending; a
-// retry starts over from busy steer (message was never accepted so resending
-// cannot duplicate) and eventually delivers followup without duplication.
-func TestT7RejectedSteerCancelFailureRetriesWithoutDuplicate(t *testing.T) {
-	env := newAppEnvOpts(t, func(d *Deps) {
-		d.DeliveryWindow = 20 * time.Millisecond
-		d.DeliveryRetryMax = 1
-		d.DeliveryRetryBackoff = 0
-		d.DeliveryPendingRetryBase = time.Hour
-		d.DeliveryPendingRetryMax = time.Hour
+	// Top-level interrupt on a legal pair overrides per-message data.interrupt
+	// and preserves unrelated fields.
+	out, terr := e.callTool(cosID, "room_say", map[string]any{
+		"roomId": leaderRoom, "interrupt": true,
+		"messages": []map[string]any{{
+			"kind": "text", "content": []any{"legal"}, "data": map[string]any{"interrupt": false, "note": "n"},
+		}},
 	})
-	ctx := context.Background()
-	leaderID, _, roomID := env.createLeader("Leader A")
-	cosID, _ := env.seedCoS()
-	setTestAgentStatus(t, env, leaderID, shared.AgentRunning)
-	env.rt.setActiveTurn(leaderID, true, true)
-	env.rt.setCancelErr(shared.NewError("CANCEL_FAILED", "cancel still failing"))
+	if terr != nil {
+		t.Fatalf("legal top-level interrupt with data override: %v", terr)
+	}
+	m := officeSentMessages(t, out)[0]
+	stored, found, gerr := e.store.GetMessage(e.ctx, messageID(t, m))
+	if gerr != nil || !found {
+		t.Fatalf("stored legal interrupt message: found=%v err=%v", found, gerr)
+	}
+	var storedData map[string]any
+	_ = json.Unmarshal(stored.Data, &storedData)
+	if storedData["interrupt"] != true || storedData["note"] != "n" {
+		t.Fatalf("stored legal interrupt data = %v, want interrupt=true note=n", storedData)
+	}
 
-	steerCalls := 0
-	var fallbackTexts []string
-	env.rt.setSendResultHook(func(agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.DeliveryResult, error, bool) {
-		if mode == runtime.ModeSteer {
-			steerCalls++
-			return runtime.DeliveryResult{}, shared.NewError("STEER_REJECTED", "turn/steer rejected"), true
+	// Boss HTTP text and decision payloads cannot smuggle data.interrupt in any
+	// room (including non-Boss rooms like the leader room and CoS Chat).
+	for _, tc := range []struct {
+		name  string
+		room  string
+		input shared.BossMessageInput
+	}{
+		{"leader room text", leaderRoom, shared.BossMessageInput{
+			Kind: shared.MessageText, Content: shared.TextContent("boss forge"),
+			Data: json.RawMessage(`{"interrupt":true}`),
+		}},
+		{"boss room text", bossRoom, shared.BossMessageInput{
+			Kind: shared.MessageText, Content: shared.TextContent("boss forge"),
+			Data: json.RawMessage(`{"interrupt":true}`),
+		}},
+		{"decision", leaderRoom, shared.BossMessageInput{
+			Kind: shared.MessageDecision,
+			Data: json.RawMessage(`{"refMessageId":"msg_x","decision":"approved","interrupt":true}`),
+		}},
+	} {
+		before, _ := e.store.LatestSeq(e.ctx, tc.room, "")
+		_, berr := e.app.BossSendMessage(e.ctx, tc.room, tc.input)
+		if se, ok := shared.AsError(berr); !ok || se.Code != shared.CodeBadArg {
+			t.Fatalf("boss %s data.interrupt error = %v, want BAD_ARG", tc.name, berr)
 		}
-		fallbackTexts = append(fallbackTexts, text)
-		return runtime.DeliveryResult{Applied: runtime.ModeFollowup}, nil, true
-	})
-
-	interruptRoomSay(t, env, cosID, roomID, "reject cancel fail retry")
-	row := waitPendingDeliveryError(t, env, leaderID, "cancel still failing")
-	if row.AppliedMode != "" {
-		t.Fatalf("pending row applied mode = %q, want empty (message never accepted)", row.AppliedMode)
-	}
-	if len(fallbackTexts) != 0 {
-		t.Fatalf("followup sent despite cancel failure: %v", fallbackTexts)
-	}
-
-	env.rt.setCancelErr(nil)
-	env.app.replayAgentDeliveries(ctx, leaderID, 0)
-	rows := waitAppliedDeliveries(t, env, leaderID, 1)
-	if rows[0].AppliedMode != string(runtime.ModeFollowup) {
-		t.Fatalf("applied mode = %q, want followup", rows[0].AppliedMode)
-	}
-	if len(fallbackTexts) != 1 {
-		t.Fatalf("followup send count = %d, want exactly 1 (no duplicate)", len(fallbackTexts))
-	}
-	if steerCalls != 2 {
-		t.Fatalf("steer attempts = %d, want 2 (initial + retry re-evaluates from start)", steerCalls)
+		if after, _ := e.store.LatestSeq(e.ctx, tc.room, ""); after != before {
+			t.Fatalf("boss %s data.interrupt created a message: %d -> %d", tc.name, before, after)
+		}
 	}
 }
 
-// Review fix #5: hello reconcile reuses unified status side effects: running
-// clears lastError and restores the working projection; idle clears both.
-func TestT7HelloReconcileClearsLastErrorAndUpdatesWorking(t *testing.T) {
-	env := newNodeModeEnv(t)
-	ctx := context.Background()
-	conn := &fakeNodeConn{}
-	node := addTestNode(t, env, "node-t7-reconcile-side-effects", `{"runtimes":[{"id":"fake"}]}`, conn)
-	env.app.SetLocalNodeID(node.ID)
-	leaderID, _ := m64CreateLeader(t, env)
-	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentStarting, "sess-reconcile", nowString()); err != nil {
-		t.Fatalf("seed starting: %v", err)
+func TestT7RoomSummaryLatestMessageAndMembers(t *testing.T) {
+	e := newM7Env(t)
+	leaderID, leaderRoom := e.createLeader("Leader")
+	ctx := e.ctx
+
+	summaries, err := e.app.ListRooms(ctx, "")
+	if err != nil {
+		t.Fatalf("ListRooms: %v", err)
 	}
-	env.app.setLastErrorWithCode(leaderID, "old reconcile error", "ERR_OLD")
-	if env.app.lastErrorFor(leaderID) == "" {
-		t.Fatalf("seed lastError missing")
+	var emptySummary *shared.RoomSummary
+	for i := range summaries {
+		if summaries[i].Room.ID == leaderRoom {
+			emptySummary = &summaries[i]
+		}
+	}
+	if emptySummary == nil {
+		t.Fatalf("ListRooms missing leader room %s", leaderRoom)
+	}
+	if emptySummary.LatestMessage != nil {
+		t.Fatalf("empty room latestMessage = %+v, want nil", emptySummary.LatestMessage)
+	}
+	if len(emptySummary.Members) != 2 {
+		t.Fatalf("leader room members = %+v, want boss+leader", emptySummary.Members)
 	}
 
-	running := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-reconcile")
-	running.Status = shared.AgentRunning
-	running.TurnActive = boolPtrFlag(true)
-	running.EventSeq = 1
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{running}})
-	// Reconcile directly through the hello path so side effects run.
-	env.app.reconcileHelloAgents(ctx, node.ID, []nodewire.AgentSnapshot{running})
-	ag, _, _ := env.store.GetAgent(ctx, leaderID)
-	if ag.Status != shared.AgentRunning {
-		t.Fatalf("reconciled status = %q, want running", ag.Status)
-	}
-	if got := env.app.lastErrorFor(leaderID); got != "" {
-		t.Fatalf("lastError after reconcile running = %q, want cleared", got)
-	}
-	if working, _, _ := env.app.workingProjection(leaderID); !working {
-		t.Fatalf("working projection after reconcile running = false, want restored true")
-	}
-
-	// running -> idle via explicit legacy old-node idle status: clear error and
-	// clear working, without requiring TurnActive.
-	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentRunning, "sess-reconcile", nowString()); err != nil {
-		t.Fatalf("reset running: %v", err)
-	}
-	env.app.setLastErrorWithCode(leaderID, "second error", "ERR_2")
-	env.app.agentWorkingStarted(ctx, leaderID, "test")
-	idleSnap := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-reconcile")
-	idleSnap.Status = shared.AgentIdle
-	env.app.reconcileHelloAgents(ctx, node.ID, []nodewire.AgentSnapshot{idleSnap})
-	ag, _, _ = env.store.GetAgent(ctx, leaderID)
-	if ag.Status != shared.AgentIdle {
-		t.Fatalf("legacy idle reconcile status = %q, want idle", ag.Status)
-	}
-	if got := env.app.lastErrorFor(leaderID); got != "" {
-		t.Fatalf("lastError after reconcile idle = %q, want cleared", got)
-	}
-	if working, _, _ := env.app.workingProjection(leaderID); working {
-		t.Fatalf("working projection after reconcile idle = true, want cleared")
-	}
-}
-
-// Review fix #6: a stale node.agent.snapshot with an older EventSeq never
-// regresses TurnActive/TurnSeq/TurnToken established by a newer update.
-func TestT7NodeBrokerStaleSnapshotDoesNotRegressTurnState(t *testing.T) {
-	env := newNodeModeEnv(t)
-	conn := &fakeNodeConn{}
-	node := addTestNode(t, env, "node-t7-stale-snapshot", `{"runtimes":[{"id":"fake"}]}`, conn)
-	env.app.SetLocalNodeID(node.ID)
-	leaderID, _ := m64CreateLeader(t, env)
-
-	newer := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-stale")
-	newer.Status = shared.AgentRunning
-	newer.TurnActive = boolPtrFlag(false)
-	newer.EventSeq = 10
-	newer.TurnToken = ""
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{newer}})
-
-	stale := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-stale")
-	stale.Status = shared.AgentRunning
-	stale.TurnActive = boolPtrFlag(true)
-	stale.EventSeq = 5
-	stale.TurnToken = "old-turn"
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{stale}})
-
-	p, ok := env.app.broker.agentProjection(leaderID)
-	if !ok {
-		t.Fatalf("projection missing")
-	}
-	if p.TurnActive == nil || *p.TurnActive || p.TurnSeq != 10 || p.TurnToken != "" {
-		t.Fatalf("projection after stale snapshot = active:%v seq:%d token:%q, want false/10/empty", p.TurnActive, p.TurnSeq, p.TurnToken)
-	}
-	// Also stale active snapshot cannot overwrite a newer active turn token.
-	newerActive := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-stale")
-	newerActive.Status = shared.AgentRunning
-	newerActive.TurnActive = boolPtrFlag(true)
-	newerActive.EventSeq = 20
-	newerActive.TurnToken = "turn-new"
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{newerActive}})
-	staleActive := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-stale")
-	staleActive.Status = shared.AgentRunning
-	staleActive.TurnActive = boolPtrFlag(true)
-	staleActive.EventSeq = 15
-	staleActive.TurnToken = "turn-old"
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{staleActive}})
-	p, _ = env.app.broker.agentProjection(leaderID)
-	if p.TurnActive == nil || !*p.TurnActive || p.TurnSeq != 20 || p.TurnToken != "turn-new" {
-		t.Fatalf("projection after stale active snapshot = active:%v seq:%d token:%q, want true/20/turn-new", p.TurnActive, p.TurnSeq, p.TurnToken)
-	}
-}
-
-// Review simplification: node BootID change resets the broker projection
-// (old EventSeq 50 -> new boot seq 1 event accepted); an explicit stopped or
-// sleeping snapshot always clears TurnActive/TurnToken even with seq/rev zero.
-func TestT7NodeBrokerBootIDResetsProjectionAndProcessStateClearsTurn(t *testing.T) {
-	env := newNodeModeEnv(t)
-	conn := &fakeNodeConn{}
-	node := addTestNode(t, env, "node-t7-boot-reset", `{"runtimes":[{"id":"fake"}]}`, conn)
-	env.app.SetLocalNodeID(node.ID)
-	leaderID, _ := m64CreateLeader(t, env)
-
-	old := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-boot")
-	old.Status = shared.AgentRunning
-	old.TurnActive = boolPtrFlag(true)
-	old.EventSeq = 50
-	old.BootID = "boot-1"
-	old.TurnToken = "turn-old"
-	old.TurnRev = 9
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{old}})
-	if p, ok := env.app.broker.agentProjection(leaderID); !ok || p.TurnActive == nil || !*p.TurnActive || p.TurnSeq != 50 || p.TurnToken != "turn-old" {
-		t.Fatalf("initial projection = %+v ok=%v", p, ok)
-	}
-
-	// New node process boot: even a much lower EventSeq event is accepted
-	// because EventSeq ordering is scoped to one BootID.
-	eventPayload, _ := json.Marshal(nodewire.AgentEvent{
-		AgentID: leaderID, Type: string(runtime.EventTurnStarted),
-		TurnID: "turn-new", TurnToken: "turn-new",
-		EventSeq: 1, TurnRev: 1, BootID: "boot-2", SessionID: "sess-boot",
-	})
-	env.app.HandleNodeFrame(node.ID, nodewire.Frame{Type: nodewire.TypeNodeEvent, Payload: eventPayload})
-	p, ok := env.app.broker.agentProjection(leaderID)
-	if !ok || p.BootID != "boot-2" || p.TurnActive == nil || !*p.TurnActive || p.TurnToken != "turn-new" || p.TurnSeq != 1 {
-		t.Fatalf("projection after new boot seq1 = %+v ok=%v, want boot-2 active turn-new seq1", p, ok)
-	}
-
-	// A hello/snapshot from the new boot with processState=stopped/sleeping
-	// clears TurnActive/TurnToken unconditionally, even at TurnRev/EventSeq 0.
-	stopped := m64Snap(leaderID, nodewire.ProcessStateSleeping, "sess-boot")
-	stopped.Status = shared.AgentIdle
-	stopped.TurnActive = boolPtrFlag(true)
-	stopped.TurnToken = "turn-stale"
-	stopped.EventSeq = 0
-	stopped.TurnRev = 2 // genuine newer stopped snapshot (not stale)
-	stopped.BootID = "boot-2"
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{stopped}})
-	p, _ = env.app.broker.agentProjection(leaderID)
-	if p.TurnActive == nil || *p.TurnActive || p.TurnToken != "" {
-		t.Fatalf("projection after sleeping snapshot = active:%v token:%q, want explicit inactive/empty", p.TurnActive, p.TurnToken)
-	}
-
-	// Same boot, stale snapshot with equal EventSeq but older TurnRev must not
-	// roll back newer ack state.
-	active := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-boot")
-	active.Status = shared.AgentRunning
-	active.TurnActive = boolPtrFlag(true)
-	active.TurnToken = "turn-rev4"
-	active.EventSeq = 7
-	active.TurnRev = 4
-	active.BootID = "boot-2"
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{active}})
-	stale := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-boot")
-	stale.Status = shared.AgentRunning
-	stale.TurnActive = boolPtrFlag(false)
-	stale.EventSeq = 7
-	stale.TurnRev = 3
-	stale.BootID = "boot-2"
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{stale}})
-	p, _ = env.app.broker.agentProjection(leaderID)
-	if p.TurnActive == nil || !*p.TurnActive || p.TurnToken != "turn-rev4" || p.TurnRev != 4 {
-		t.Fatalf("projection after equal-seq stale snapshot = active:%v token:%q rev:%d, want active turn-rev4 rev4", p.TurnActive, p.TurnToken, p.TurnRev)
-	}
-}
-
-// Review simplification: explicit stopped/sleeping from hello clears prior
-// active turn even when old TurnSeq was non-zero (hello carries TurnRev=0).
-func TestT7HelloStoppedSnapshotClearsTurnActive(t *testing.T) {
-	env := newNodeModeEnv(t)
-	conn := &fakeNodeConn{}
-	node := addTestNode(t, env, "node-t7-hello-stop", `{"runtimes":[{"id":"fake"}]}`, conn)
-	env.app.SetLocalNodeID(node.ID)
-	leaderID, _ := m64CreateLeader(t, env)
-	active := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-stop")
-	active.Status = shared.AgentRunning
-	active.TurnActive = boolPtrFlag(true)
-	active.EventSeq = 30
-	active.TurnToken = "turn-old"
-	active.TurnRev = 5
-	active.BootID = "boot-1"
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{active}})
-
-	stopped := m64Snap(leaderID, nodewire.ProcessStateStopped, "sess-stop")
-	stopped.Status = shared.AgentIdle
-	stopped.TurnActive = boolPtrFlag(true)
-	stopped.TurnToken = "turn-old"
-	stopped.EventSeq = 0
-	stopped.TurnRev = 6 // genuine newer stopped hello snapshot (not stale)
-	stopped.BootID = "boot-1"
-	env.app.HandleNodeHello(node.ID, nodewire.Hello{Protocol: nodewire.ProtocolVersion, BootID: "boot-1", Agents: []nodewire.AgentSnapshot{stopped}})
-	p, ok := env.app.broker.agentProjection(leaderID)
-	if !ok || p.TurnActive == nil || *p.TurnActive || p.TurnToken != "" {
-		t.Fatalf("projection after hello stopped = %+v ok=%v, want inactive empty token", p, ok)
-	}
-}
-
-// Review fix: ack/complete lost, Node checkpoint has LastAppliedSeq and real
-// LastAppliedMode=followup; replay settlement must use snapshot applied mode
-// (and fallback followup for old nodes), never record requested steer.
-func TestT7ReplayAckLostUsesSnapshotLastAppliedMode(t *testing.T) {
-	env := t7NodeModeEnv(t)
-	ctx := context.Background()
-	conn := &fakeNodeConn{}
-	node := addTestNode(t, env, "node-t7-last-mode", `{"runtimes":[{"id":"fake"}]}`, conn)
-	env.app.SetLocalNodeID(node.ID)
-	leaderID, roomID := m64CreateLeader(t, env)
-	cosID, _ := env.seedCoS()
-	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentRunning, "sess-last-mode", nowString()); err != nil {
-		t.Fatalf("seed running: %v", err)
-	}
-	snap := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-last-mode")
-	snap.Status = shared.AgentRunning
-	snap.LastAppliedSeq = 1
-	snap.LastAppliedMode = string(runtime.ModeFollowup)
-	snap.BootID = "boot-mode"
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{snap}})
-
-	msg := shared.Message{
-		ID: "msg_last_mode", RoomID: roomID, Seq: 1,
-		AuthorID: cosID, AuthorKind: shared.AuthorCoS,
-		Text: "ack lost followup", Kind: shared.MessageText,
-		Data: json.RawMessage(`{"interrupt":true}`), CreatedAt: nowString(),
-	}
-	if err := env.store.InsertMessage(ctx, msg); err != nil {
-		t.Fatalf("insert message: %v", err)
-	}
-	ids, _ := json.Marshal([]string{msg.ID})
-	row, err := env.store.InsertDeliveryWithSeq(ctx, shared.Delivery{
-		ID: "dlv_last_mode", AgentID: leaderID, RoomID: roomID,
-		MessageIDs: string(ids), RequestedMode: string(runtime.ModeSteer),
-		Status: shared.DeliveryDispatched, Attempts: 1, Seq: 1, CreatedAt: nowString(),
+	// Latest message text contains only text parts (link/image/card objects do
+	// not leak into text); Boss author metadata is projected.
+	msg, err := e.app.BossSendMessage(ctx, leaderRoom, shared.BossMessageInput{
+		Kind: shared.MessageText,
+		Content: shared.Content{
+			shared.TextPart("看图"),
+			shared.LinkPart("https://example.com/x"),
+		},
 	})
 	if err != nil {
-		t.Fatalf("insert delivery: %v", err)
+		t.Fatalf("BossSendMessage: %v", err)
 	}
-	unlock := env.app.lockAgentDelivery(leaderID)
-	outcome := env.app.processReplayRowLocked(ctx, row, 1)
-	unlock()
-	if outcome != replayApplied {
-		t.Fatalf("replay outcome = %v, want replayApplied", outcome)
+	summaries, err = e.app.ListRooms(ctx, "")
+	if err != nil {
+		t.Fatalf("ListRooms after message: %v", err)
 	}
-	got, found, err := env.store.GetDelivery(ctx, row.ID)
-	if err != nil || !found || got.Status != shared.DeliveryApplied || got.AppliedMode != string(runtime.ModeFollowup) {
-		t.Fatalf("settled row = %+v found=%v err=%v, want applied followup (not steer)", got, found, err)
+	var leaderSummary *shared.RoomSummary
+	for i := range summaries {
+		if summaries[i].Room.ID == leaderRoom {
+			leaderSummary = &summaries[i]
+		}
 	}
-	if len(conn.framesOfType(nodewire.TypeAgentDeliver)) != 0 || len(conn.framesOfType(nodewire.TypeAgentCancel)) != 0 {
-		t.Fatalf("replay sent frames after checkpoint settlement")
+	if leaderSummary == nil || leaderSummary.LatestMessage == nil {
+		t.Fatalf("leader summary latestMessage missing: %+v", leaderSummary)
 	}
-}
-
-// Review fix: a stale snapshot is discarded wholesale (no status/session/
-// applied-seq writes, no forced stopped clear, no TurnRev bump), so a newer
-// active frame after a delayed stale stopped snapshot still wins.
-func TestT7StaleSnapshotWholeDiscardAndLegacyConvergence(t *testing.T) {
-	env := newNodeModeEnv(t)
-	ctx := context.Background()
-	conn := &fakeNodeConn{}
-	node := addTestNode(t, env, "node-t7-whole-stale", `{"runtimes":[{"id":"fake"}]}`, conn)
-	env.app.SetLocalNodeID(node.ID)
-	leaderID, _ := m64CreateLeader(t, env)
-
-	newer := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-new")
-	newer.Status = shared.AgentRunning
-	newer.SessionID = "sess-new"
-	newer.LastAppliedSeq = 3
-	newer.LastAppliedMode = string(runtime.ModeFollowup)
-	newer.TurnActive = boolPtrFlag(true)
-	newer.TurnToken = "turn-new"
-	newer.EventSeq = 7
-	newer.TurnRev = 5
-	newer.BootID = "boot-stale"
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{newer}})
-
-	stale := m64Snap(leaderID, nodewire.ProcessStateSleeping, "sess-old")
-	stale.Status = shared.AgentIdle
-	stale.LastAppliedSeq = 0
-	stale.TurnActive = boolPtrFlag(false)
-	stale.TurnToken = ""
-	stale.EventSeq = 5
-	stale.TurnRev = 2
-	stale.BootID = "boot-stale"
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{stale}})
-
-	p, _ := env.app.broker.agentProjection(leaderID)
-	if p.TurnActive == nil || !*p.TurnActive || p.TurnToken != "turn-new" || p.TurnRev != 5 ||
-		p.ProcessState != nodewire.ProcessStateActive || p.SessionID != "sess-new" ||
-		p.LastAppliedSeq != 3 || p.LastAppliedMode != string(runtime.ModeFollowup) {
-		t.Fatalf("projection after stale snapshot = %+v, want all fields preserved from newer frame", p)
-	}
-	after := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-new")
-	after.Status = shared.AgentRunning
-	after.LastAppliedSeq = 3
-	after.LastAppliedMode = string(runtime.ModeFollowup)
-	after.TurnActive = boolPtrFlag(true)
-	after.TurnToken = "turn-next"
-	after.EventSeq = 8
-	after.TurnRev = 6
-	after.BootID = "boot-stale"
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{after}})
-	p, _ = env.app.broker.agentProjection(leaderID)
-	if p.TurnActive == nil || !*p.TurnActive || p.TurnToken != "turn-next" || p.TurnRev != 6 {
-		t.Fatalf("projection after newer active = %+v, want active turn-next rev6", p)
+	lm := leaderSummary.LatestMessage
+	if lm.ID != msg.ID || lm.Seq != msg.Seq || lm.Text != "看图" || lm.Kind != shared.MessageText ||
+		lm.AuthorID != shared.BossMemberID || lm.AuthorName != "Boss" || lm.AuthorRole != shared.RoleBoss || lm.ThreadRootID != "" {
+		t.Fatalf("leader latestMessage = %+v", lm)
 	}
 
-	// Legacy: no TurnRev/EventSeq frames converge stop/sleeping -> active.
-	legacyID, _ := m64CreateLeader(t, env)
-	legacyActive := m64Snap(legacyID, nodewire.ProcessStateActive, "sess-legacy")
-	legacyActive.Status = shared.AgentRunning
-	legacyActive.TurnActive = boolPtrFlag(true)
-	legacyActive.TurnToken = "legacy-t1"
-	legacyActive.EventSeq = 10
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{legacyActive}})
-	legacyStop := m64Snap(legacyID, nodewire.ProcessStateSleeping, "sess-legacy")
-	legacyStop.Status = shared.AgentIdle
-	legacyStop.TurnActive = boolPtrFlag(false)
-	legacyStop.EventSeq = 0
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{legacyStop}})
-	p, _ = env.app.broker.agentProjection(legacyID)
-	if p.TurnActive == nil || *p.TurnActive || p.TurnToken != "" {
-		t.Fatalf("legacy sleep projection = %+v, want inactive", p)
-	}
-	legacyWake := m64Snap(legacyID, nodewire.ProcessStateActive, "sess-legacy")
-	legacyWake.Status = shared.AgentRunning
-	legacyWake.TurnActive = boolPtrFlag(true)
-	legacyWake.TurnToken = "legacy-t2"
-	legacyWake.EventSeq = 0
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{legacyWake}})
-	p, _ = env.app.broker.agentProjection(legacyID)
-	if p.TurnActive == nil || !*p.TurnActive || p.TurnToken != "legacy-t2" {
-		t.Fatalf("legacy wake projection = %+v, want active legacy-t2", p)
-	}
-
-	// Legacy projection (BootID="") upgraded to a new non-empty BootID resets
-	// and accepts new low EventSeq frame.
-	upgradeID, _ := m64CreateLeader(t, env)
-	oldUpgrade := m64Snap(upgradeID, nodewire.ProcessStateActive, "sess-up")
-	oldUpgrade.Status = shared.AgentRunning
-	oldUpgrade.TurnActive = boolPtrFlag(true)
-	oldUpgrade.TurnToken = "old-turn"
-	oldUpgrade.EventSeq = 50
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{oldUpgrade}})
-	newBoot := m64Snap(upgradeID, nodewire.ProcessStateActive, "sess-up")
-	newBoot.Status = shared.AgentRunning
-	newBoot.TurnActive = boolPtrFlag(false)
-	newBoot.EventSeq = 1
-	newBoot.TurnRev = 1
-	newBoot.BootID = "boot-upgrade"
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{newBoot}})
-	p, _ = env.app.broker.agentProjection(upgradeID)
-	if p.BootID != "boot-upgrade" || p.TurnActive == nil || *p.TurnActive || p.TurnRev != 1 {
-		t.Fatalf("upgrade projection = %+v, want boot-upgrade inactive rev1", p)
-	}
-	_ = ctx
-}
-
-// Stale snapshot with equal TurnRev but older EventSeq or LastAppliedSeq must
-// be discarded wholesale (no rollback of LastAppliedSeq/LastAppliedMode/etc).
-func TestT7EqualTurnRevOlderSnapshotDiscarded(t *testing.T) {
-	env := newNodeModeEnv(t)
-	conn := &fakeNodeConn{}
-	node := addTestNode(t, env, "node-t7-equal-rev", `{"runtimes":[{"id":"fake"}]}`, conn)
-	env.app.SetLocalNodeID(node.ID)
-	leaderID, _ := m64CreateLeader(t, env)
-
-	newer := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-new")
-	newer.Status = shared.AgentRunning
-	newer.LastAppliedSeq = 4
-	newer.LastAppliedMode = string(runtime.ModeFollowup)
-	newer.LastAppliedDegraded = true
-	newer.LastAppliedDegradeReason = "agent-idle"
-	newer.TurnActive = boolPtrFlag(true)
-	newer.TurnToken = "turn-new"
-	newer.EventSeq = 7
-	newer.TurnRev = 5
-	newer.BootID = "boot-eq"
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{newer}})
-
-	// Same TurnRev, older EventSeq and older LastAppliedSeq.
-	oldSeq := newer
-	oldSeq.SessionID = "sess-old-seq"
-	oldSeq.Status = shared.AgentIdle
-	oldSeq.LastAppliedSeq = 3
-	oldSeq.LastAppliedMode = string(runtime.ModeSteer)
-	oldSeq.LastAppliedDegraded = false
-	oldSeq.LastAppliedDegradeReason = ""
-	oldSeq.TurnActive = boolPtrFlag(false)
-	oldSeq.TurnToken = ""
-	oldSeq.EventSeq = 6
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{oldSeq}})
-
-	// Same TurnRev and EventSeq, older LastAppliedSeq (deliver ack does not
-	// increment TurnRev).
-	oldApplied := newer
-	oldApplied.SessionID = "sess-old-applied"
-	oldApplied.LastAppliedSeq = 3
-	oldApplied.LastAppliedMode = string(runtime.ModeSteer)
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{oldApplied}})
-
-	p, _ := env.app.broker.agentProjection(leaderID)
-	if p.SessionID != "sess-new" || p.Status != shared.AgentRunning || p.LastAppliedSeq != 4 ||
-		p.LastAppliedMode != string(runtime.ModeFollowup) || !p.LastAppliedDegraded || p.LastAppliedDegradeReason != "agent-idle" ||
-		p.TurnActive == nil || !*p.TurnActive || p.TurnToken != "turn-new" {
-		t.Fatalf("projection after equal-TurnRev stale snapshots = %+v, want newer fields preserved", p)
-	}
-}
-
-// New boot -> old node fallback (non-empty BootID -> empty) resets the node
-// projection so legacy hello/snapshot/events converge active/stop again.
-func TestT7BootIDDowngradeToLegacyResetsAndConverges(t *testing.T) {
-	env := newNodeModeEnv(t)
-	conn := &fakeNodeConn{}
-	node := addTestNode(t, env, "node-t7-boot-downgrade", `{"runtimes":[{"id":"fake"}]}`, conn)
-	env.app.SetLocalNodeID(node.ID)
-	leaderID, _ := m64CreateLeader(t, env)
-
-	newBoot := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-dg")
-	newBoot.Status = shared.AgentRunning
-	newBoot.TurnActive = boolPtrFlag(true)
-	newBoot.TurnToken = "turn-boot"
-	newBoot.EventSeq = 50
-	newBoot.TurnRev = 9
-	newBoot.BootID = "boot-new"
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{newBoot}})
-
-	// Old node connects (events/frames have no BootID): must reset and apply.
-	legacyStop := m64Snap(leaderID, nodewire.ProcessStateSleeping, "sess-dg")
-	legacyStop.Status = shared.AgentIdle
-	legacyStop.TurnActive = boolPtrFlag(false)
-	legacyStop.EventSeq = 0
-	legacyStop.BootID = ""
-	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{legacyStop}})
-	p, _ := env.app.broker.agentProjection(leaderID)
-	if p.BootID != "" || p.TurnActive == nil || *p.TurnActive || p.TurnToken != "" {
-		t.Fatalf("projection after boot->legacy stop = %+v, want legacy inactive", p)
-	}
-
-	// Legacy event (no BootID/EventSeq/TurnRev) converges active again.
-	evPayload, _ := json.Marshal(nodewire.AgentEvent{
-		AgentID: leaderID, Type: string(runtime.EventTurnStarted),
-		TurnID: "legacy-turn", TurnToken: "legacy-turn", SessionID: "sess-dg",
+	// Team room: latest thread reply is projected with threadRootId and the
+	// team room members include Leader + Niuma.
+	niumaID, office := e.createNiuma(leaderID, "阿牛")
+	rootOut, terr := e.callTool(leaderID, "room_say", map[string]any{
+		"roomId":   office,
+		"messages": []map[string]any{{"kind": "text", "content": []any{"root"}}},
 	})
-	env.app.HandleNodeFrame(node.ID, nodewire.Frame{Type: nodewire.TypeNodeEvent, Payload: evPayload})
-	p, _ = env.app.broker.agentProjection(leaderID)
-	if p.TurnActive == nil || !*p.TurnActive || p.TurnToken != "legacy-turn" {
-		t.Fatalf("projection after legacy event = %+v, want active legacy-turn", p)
+	if terr != nil {
+		t.Fatalf("leader root in office: %v", terr)
+	}
+	root := officeSentMessages(t, rootOut)[0]
+	out, terr := e.callTool(leaderID, "room_say", map[string]any{
+		"roomId": office, "reply_to": messageID(t, root),
+		"messages": []map[string]any{{"kind": "text", "content": []any{"回复内容"}}},
+	})
+	if terr != nil {
+		t.Fatalf("leader reply in office: %v", terr)
+	}
+	reply := officeSentMessages(t, out)[0]
+
+	summaries, err = e.app.ListRooms(ctx, "")
+	if err != nil {
+		t.Fatalf("ListRooms with office: %v", err)
+	}
+	var officeSummary *shared.RoomSummary
+	for i := range summaries {
+		if summaries[i].Room.ID == office {
+			officeSummary = &summaries[i]
+		}
+	}
+	if officeSummary == nil || officeSummary.LatestMessage == nil {
+		t.Fatalf("office summary latestMessage missing: %+v", officeSummary)
+	}
+	om := officeSummary.LatestMessage
+	if om.ID != messageID(t, reply) || om.ThreadRootID != messageID(t, root) || om.Text != "回复内容" ||
+		om.AuthorID != leaderID || om.AuthorName != "Leader" || om.AuthorRole != shared.RoleLeader {
+		t.Fatalf("office latestMessage = %+v", om)
+	}
+	roles := map[string]string{}
+	for _, m := range officeSummary.Members {
+		roles[m.AgentID] = m.Role
+	}
+	if roles[leaderID] != shared.RoleLeader || roles[niumaID] != shared.RoleNiuma {
+		t.Fatalf("office members = %+v, want leader+niuma", officeSummary.Members)
 	}
 }
