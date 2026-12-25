@@ -1018,7 +1018,7 @@ sequenceDiagram
 - **什么时候该翻**由 skill 教：正在和 Boss 聊这件事，或者刚按 Boss 说的改好了，就翻过去给他看；Boss 没在聊的时候不翻。
 - **只有一种情况页面会拦下来**：Boss 有正在编辑、还没保存的内容。CoS 会收到「没翻成」，在聊天里说一声就行。
 - **PC**：聊天窗浮着不动，后面的页面换过去。**手机**：聊天收成半屏，露出上面的页面。
-- **同时开着几个窗口**：只动 Boss 刚才说话的那一个。
+- **同时开着几个窗口**：只动 Boss 最后说话的那一个。
 - 想回到刚才的页面，用浏览器的后退。
 
 ### 用 URL 定位
@@ -1067,27 +1067,95 @@ CoS 有一个工具 `page_router`，调用它就等于在 Boss 当前的页面�
 
 CoS 拿到的是真实结果，不会以为翻成功了。
 
+### 从 CoS 到浏览器：MCP 进，SSE 出，POST 回
+
+三段都用现有的连接，不新开端口，也不加 WebSocket：
+
+| 段 | 用什么 | 现状 |
+|---|---|---|
+| **CoS → Hub** | MCP 工具调用，`POST /mcp`，用 Agent 令牌认出是谁 | 已有。工具是同步的，处理函数没返回，CoS 就一直等着 |
+| **Hub → 页面** | SSE，页面一直连着的 `GET /api/v1/events` | 已有，但现在只会发给所有窗口，要加「只发给一个窗口」 |
+| **页面 → Hub** | `POST /api/v1/ui/commands/{commandId}/result`，用 Boss 令牌 | 新增。SSE 只能单向，结果要另发一个请求送回 |
+
 ```mermaid
 sequenceDiagram
-  participant C as CoS
-  participant H as Hub
-  participant P as Boss 说话的那个窗口
-  participant R as Vue Router
-  C->>H: page_router push /agents/xiaozhou#model
-  H->>P: 实时消息 ui.navigate，只发给这个窗口
-  P->>R: router.push(to)
-  R->>R: 换页，等内容加载完，滚到 #model
-  R-->>P: 到了，或者没翻成
-  P->>H: POST 回报结果和现在的 URL
-  H-->>C: ok，/agents/xiaozhou#model
+  participant C as CoS（在 Node 上）
+  participant M as Hub：MCP 入口
+  participant V as Hub：窗口登记表
+  participant P as Boss 的页面
+  P->>V: GET /api/v1/events?viewId=v1（一直连着）
+  P->>V: 在 CoS Chat 说话，带 viewId=v1
+  Note over V: 记下最后说话的窗口是 v1
+  C->>M: POST /mcp page_router push /agents/xiaozhou#model
+  M->>M: 查是不是 CoS、URL 是不是 Hub 自己的
+  M->>V: 发给 v1，等结果，最多 10 秒
+  V-->>P: SSE ui.navigate（commandId=c1）
+  P->>P: router.push，等内容加载，滚到 #model
+  P->>V: POST /ui/commands/c1/result ok
+  V-->>M: 叫醒正在等的调用
+  M-->>C: 工具返回 ok 和现在的 URL
 ```
 
-**命令怎么过去、结果怎么回来**。实时消息（SSE）只能从 Hub 发到页面，所以结果由页面另发一个请求送回：
+**1. 窗口登记**
 
-1. 每个窗口启动时生成一个 `viewId`，连接实时消息和发送聊天时都带上。Hub 因此知道哪条连接是哪个窗口、Boss 最后在哪个窗口说的话。
-2. CoS 调用 `page_router`，Hub 生成一个 `commandId`，只写进那个窗口的连接，然后等结果。这条命令不进公共的事件队列，所以别的窗口收不到，重连也不会补发。
-3. 页面翻完，`POST /api/v1/ui/commands/{commandId}/result` 送回结果，Hub 再返回给 CoS。
-4. 最多等 10 秒。等待只放在内存里，Hub 重启就作废，不存数据库。
+页面启动时生成 `viewId`，只放在内存里，不用 `sessionStorage`，因为复制标签页会把它一起复制，两个窗口就分不清了。连接 SSE、在 CoS Chat 说话时都带上。Hub 在内存里记两样东西：每个 `viewId` 对应哪条 SSE 连接，以及 Boss 最后在哪个窗口说的话。
+
+- 断线重连用同一个 `viewId`，新连接顶替旧的。旧连接收尾时先确认登记的还是自己，免得把新连接删了。
+- Boss 刷新页面，或者 Hub 重启后，「最后说话的窗口」就找不到了。这时如果只开着一个窗口，就用它；开着几个，就返回 `no_window`，不猜。
+
+**2. SSE 里发的命令**
+
+```text
+event: message
+data: {"type":"ui.navigate","data":{"commandId":"c1","action":"push","to":"/agents/xiaozhou#model"}}
+```
+
+它不走现有的事件总线，直接写进那个窗口的连接。总线会编号、发给所有人、断线后补发，这三样翻页都不要。**这条消息不带 `id`**，页面的补发位置就不会变，其他消息照常补发。
+
+**3. Hub 怎么等**（示意）
+
+```go
+func (v *Views) Navigate(ctx context.Context, cmd Command) Result {
+	view, ok := v.target() // 最后说话的窗口；没有就看是不是只开着一个
+	if !ok {
+		return Result{Status: "no_window"}
+	}
+	done := v.expect(cmd.ID, view.ID) // 登记：谁在等这条命令
+	defer v.forget(cmd.ID)
+
+	select {
+	case view.commands <- cmd: // handleEvents 多监听这一个 channel，收到就写进 SSE
+	default:
+		return Result{Status: "no_window"} // 连接堵住了，当作断线，不排队
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second) // 比 MCP 工具的 30 秒短
+	defer cancel()
+	select {
+	case r := <-done:
+		return r
+	case <-view.closed:
+		return Result{Status: "no_response"} // 命令已发出，不知道翻没翻
+	case <-ctx.Done():
+		return Result{Status: "no_response"}
+	}
+}
+```
+
+等待时不能占着数据库事务或全局锁。这些都不存数据库，Hub 重启就作废。
+
+**4. 送回结果**
+
+页面 `POST` `{viewId, status, url}`。Hub 核对这条命令还在等、而且就是发给这个窗口的，才接受；超时后才到的、重复的，一律忽略。CoS 一次发来几条，页面按顺序一条条执行。
+
+**5. 限制**
+
+- 只有 CoS 能调用，由 Hub 在工具里检查角色，不靠 skill。
+- `to` 必须是 Hub 自己的路径：以一个 `/` 开头，不能是 `//` 或带域名的地址。Hub 查一次，页面再查一次。
+
+为什么用 SSE 而不是 WebSocket：页面已经有一条 SSE，断线重连和登录都做好了；翻页的命令很少，回传用普通请求就够。
+
+### 页面怎么执行
 
 **怎样算翻到了**：不是 `router.push()` 执行完，而是内容加载出来、要看的位置也找到了。
 
@@ -1097,8 +1165,8 @@ sequenceDiagram
 | `anchor_missing` | 页面到了，但没找到 `#` 那个位置 | 告诉 Boss 在这一页的哪里 |
 | `not_found` | 没有这一页，或者那个东西已经不在了 | 核对 URL |
 | `unsaved` | Boss 有没保存的内容，页面没动 | 在聊天里说一声，附上链接 |
-| `no_window` | Boss 说话的窗口已经关了或断线了 | 附上链接，不重试 |
-| `no_response` | 10 秒没等到结果，可能翻了也可能没翻 | 不说「已经翻好了」，附上链接 |
+| `no_window` | 没有窗口开着，或者开着几个但分不清是哪个 | 附上链接，不重试 |
+| `no_response` | 10 秒没等到结果，或者中途断线，可能翻了也可能没翻 | 不说「已经翻好了」，附上链接 |
 
 **页面收到之后**（示意）：
 
@@ -1440,7 +1508,7 @@ sequenceDiagram
 | 选择 | 选了什么 | 没选什么，为什么 |
 |---|---|---|
 | **CoS 怎么回 Boss** | 用 `room_say` 一条一条发，同时显示它在做什么 | 没选逐字显示 CoS 的全部输出。它同时管很多条线，输出里混着别的项目的事 |
-| **CoS 怎么操作页面** | 改数据让页面刷新，用 `page_router` 直接操作 Vue Router | 没选浏览器 MCP 或模拟点击：动不了 Boss 手机上的页面，要在 Boss 电脑上另装东西，页面一改就失灵 |
+| **CoS 怎么操作页面** | 改数据让页面刷新；`page_router` 经 MCP 到 Hub，再用 SSE 发到页面，由页面操作 Vue Router | 没选浏览器 MCP 或模拟点击：动不了 Boss 手机上的页面，要在 Boss 电脑上另装东西，页面一改就失灵 |
 | **CoS Chat 要不要复用 room** | 底层就是 room，用现有那个全 Hub 唯一的 Boss 房间；界面上不当 room 看，见 4.10 | 没选另做一套存储：site 必须指向一个房间，另做就要给 CoS 单独写一份送达、未读、补发和打断。代价是不好做逐字显示、改掉一句重新生成、多个会话，这些这次都不需要 |
 | **权限** | 默认放行，必须先问的写在 Playbook，由 skill 要求 | 没选弹窗审批。它不在核心流程里，先看 skill 管不管得住 |
 | **Frame 和 Brief 的格式** | issue 和 task 上各一段 Markdown，格式按 Playbook | 没选拆成固定字段。每个项目写法不同，先用文字，不够再说 |
@@ -1470,6 +1538,7 @@ sequenceDiagram
 - Frame、Handback、Playbook 的版本对比
 - 两个人同时改一处时的冲突处理，先以后保存的为准
 - 已读回执、等了多久这类统计
+- 在 issue 页列出提到它的消息，或者直接在 issue 页对话和批准
 - Hub 检查证据能不能打开
 
 第一次完整试跑时，专门留意这几条有没有守住，把结果记下来，再决定要不要做。
@@ -1641,27 +1710,26 @@ flowchart TB
 
 ```text
 #11 断网记账      [进行中]  小周 ▾  高 ▾  Track：记账 ▾        ⋯
-┌───────────────────────────────────────┬──────────────────┐
-│ 背景和想要的结果                  [改] │ 对话              │
-│                                       │ 提到它的消息      │
-│ Frame                            [改] │                   │
-│  1 飞行模式记三笔，重启后都在  录屏    │ 小周：…           │
-│  2 联网后多三笔，不重复        测试    │ CoS：…            │
-│  动：记账页、本地存储   不动：报表      │ CoS（Boss 说的）：…│
-│                                       │                   │
-│ task                                  │                   │
-│  31 本地存储   完成     阿牛   ▸       │                   │
-│  32 断网提示   进行中   阿牛   ▸       │                   │
-│                                       │                   │
-│                                       │ ［请求］通过 不通过│
-│ 改动记录 ▸                             │ [ 以 CoS 的名义说…]│
-└───────────────────────────────────────┴──────────────────┘
+┌──────────────────────────────────────────────────────────┐
+│ 背景和想要的结果                                     [改] │
+│                                                          │
+│ Frame                                               [改] │
+│  1 飞行模式记三笔，重启后都在    录屏                      │
+│  2 联网后多三笔，不重复          测试                      │
+│  动：记账页、本地存储   不动：报表                         │
+│                                                          │
+│ task                                                     │
+│  31 本地存储   完成     阿牛   ▸                          │
+│  32 断网提示   进行中   阿牛   ▸                          │
+│                                                          │
+│ 改动记录 ▸                                                │
+└──────────────────────────────────────────────────────────┘
 ```
 
-- 左边是长期要看的：想要什么、Frame、task；右边是对话，请求也在里面批。
+- 只放长期要看的：想要什么、Frame、task。**对话和批准都在房间里**，这一页不重复放。
+- 点 Leader 的名字，进它的房间。
 - 点开 task，在原地看 Brief。
 - 图片直接能看，链接显示标题和状态。
-- 右边列出带了这个 issue 卡片的消息，点一下跳到房间里看上下文。Boss 在这里说话，就是在 Leader 房间说，自动带上这个 issue 的卡片。
 - `⋯` 里有取消、改派、归档；完成之后有重新打开。
 
 ### 房间
@@ -1698,7 +1766,7 @@ flowchart TB
 ┌──────────────────┐   ┌──────────────────┐   ┌──────────────────┐
 │ 记账本        筛选│   │ ‹ #11 断网记账    │   │ #11 断网记账      │
 │                  │   │ 进行中 · 小周      │   │ Frame             │
-│ #11 断网记账      │   │ 目标 Frame task 对话│   ├──────────────────┤
+│ #11 断网记账      │   │ 目标  Frame  task │   ├──────────────────┤
 │ 进行中 小周 1/3   │   │ ───────────────── │   │ CoS               │
 │                  │   │ Frame             │   │ Boss：这个先做     │
 │ #12 联网同步      │   │ 1 飞行模式记三笔   │   │ CoS：改好了        │
@@ -1715,7 +1783,7 @@ flowchart TB
 | **导航** | 左侧一直在 | 底部三个，进到详情就收起，左上角返回 |
 | **CoS Chat** | 浮动窗口，能拖能缩 | 底部一条，点开是半屏，打字时全屏 |
 | **CoS 翻页** | 后面的页面换掉，聊天窗不动 | 聊天收成半屏，露出上面的页面 |
-| **issue** | 左边内容、右边对话 | 一页到底，顶部标签跳到对应位置，对话是其中一段 |
+| **issue** | 一页到底 | 一页到底，顶部标签跳到对应位置 |
 | **筛选** | 一排下拉 | 从底部弹出，选完再应用 |
 | **改 Playbook、skill 这种长文** | 直接编辑 | 能看，也能改；更适合让 CoS 改 |
 | **机器接入、拖动排序** | 有 | 只看状态 |
