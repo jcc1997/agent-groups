@@ -237,6 +237,23 @@ func (a *App) messageUnreadForAgent(ctx context.Context, q ports.Queries, room s
 	return a.readVisibleForAgent(ctx, q, room, agent, msg)
 }
 
+// messageUnreadIgnoringSite is the unified unread predicate for backlog
+// paths that ignore the current-site check but keep office visibility via
+// messageVisibleIgnoringSite. Room/thread cursors and own-message exclusion
+// match messageUnreadForAgent.
+func (a *App) messageUnreadIgnoringSite(ctx context.Context, q ports.Queries, agentID string, msg shared.Message, read *agentReadCursors, floor int64) (bool, error) {
+	if msg.Seq <= floor || msg.AuthorID == agentID {
+		return false, nil
+	}
+	if read != nil {
+		alreadyRead, err := read.isRead(ctx, msg)
+		if err != nil || alreadyRead {
+			return false, err
+		}
+	}
+	return a.messageVisibleIgnoringSite(ctx, q, agentID, msg)
+}
+
 // hasUnreadVisibleAfter reports whether the agent has an unread visible message
 // after afterSeq under the unified read predicate. afterSeq is the gate floor
 // (for room_say, max(cursor, resolved watermark)); an office niuma only sees

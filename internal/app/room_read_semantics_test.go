@@ -3,7 +3,9 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"agent-groups/internal/domain/rooms"
 	"agent-groups/internal/domain/shared"
@@ -74,9 +76,26 @@ func TestT3cRoomReadUnreadPaginationAndHistory(t *testing.T) {
 		t.Fatalf("initial unread = %d, want 4 (own seq 4 excluded)", got)
 	}
 
+	// A forward jump (afterSeq > current cursor) is a skip read: it returns
+	// only seq 5, must not mark the skipped (0, 4] range read, and the gate
+	// must still block.
+	got := roomReadSeqs(t, e, leader, map[string]any{"roomId": room, "afterSeq": 4})
+	t3cAssertSeqs(t, "forward skip read", got, []int64{5})
+	if cur := t3cCursor(t, e, leader, rooms.RoomScope(room)); cur != 0 {
+		t.Fatalf("cursor after forward skip read = %d, want 0", cur)
+	}
+	if unread := e.app.unreadCountForAgent(ctx, e.store, leader, room); unread != 4 {
+		t.Fatalf("unread after forward skip read = %d, want 4", unread)
+	}
+	if _, toolErr := e.callTool(leader, "room_say", map[string]any{
+		"roomId": room, "messages": []map[string]any{{"kind": "text", "content": []any{"blocked"}}},
+	}); toolErr == nil || toolErr.Code != shared.CodeNotCaughtUp {
+		t.Fatalf("room_say after forward skip read = %v, want NOT_CAUGHT_UP", toolErr)
+	}
+
 	// Limit 2 returns the first two unread messages and advances only to the
 	// last returned seq; the rest stays unread.
-	got := roomReadSeqs(t, e, leader, map[string]any{"roomId": room, "limit": 2})
+	got = roomReadSeqs(t, e, leader, map[string]any{"roomId": room, "limit": 2})
 	t3cAssertSeqs(t, "page 1", got, []int64{1, 2})
 	if cur := t3cCursor(t, e, leader, rooms.RoomScope(room)); cur != 2 {
 		t.Fatalf("cursor after page 1 = %d, want 2", cur)
@@ -189,12 +208,33 @@ func TestT3cThreadReadCursorIsolationAndOfficeNiuma(t *testing.T) {
 		t.Fatalf("B initial unread = %d, want 3 (thread B + main B)", got)
 	}
 
+	// A forward jump inside the thread (afterSeq > thread cursor 0) returns
+	// only the later reply and must not mark the skipped root/range read.
+	got := roomReadSeqs(t, e, a, map[string]any{"roomId": office, "threadRootId": rootA.ID, "afterSeq": 2})
+	t3cAssertSeqs(t, "A thread A forward skip read", got, []int64{3})
+	if cur := t3cCursor(t, e, a, rooms.ThreadScope(rootA.ID)); cur != 0 {
+		t.Fatalf("A thread A cursor after forward skip read = %d, want 0", cur)
+	}
+	if cur := t3cCursor(t, e, a, rooms.RoomScope(office)); cur != 0 {
+		t.Fatalf("A room cursor after thread forward skip read = %d, want 0", cur)
+	}
+	if unread := e.app.unreadCountForAgent(ctx, e.store, a, office); unread != 5 {
+		t.Fatalf("A unread after thread forward skip read = %d, want 5", unread)
+	}
+
 	// A reads thread A: returns root + reply in seq order and advances only
 	// thread:<rootA>.
-	got := roomReadSeqs(t, e, a, map[string]any{"roomId": office, "threadRootId": rootA.ID})
+	got = roomReadSeqs(t, e, a, map[string]any{"roomId": office, "threadRootId": rootA.ID})
 	t3cAssertSeqs(t, "A thread A read", got, []int64{1, 3})
 	if cur := t3cCursor(t, e, a, rooms.ThreadScope(rootA.ID)); cur != 3 {
 		t.Fatalf("A thread A cursor = %d, want 3", cur)
+	}
+	// Paging from before the cursor is a normal history read and must not
+	// move the thread cursor backwards.
+	got = roomReadSeqs(t, e, a, map[string]any{"roomId": office, "threadRootId": rootA.ID, "afterSeq": 0})
+	t3cAssertSeqs(t, "A thread A history read", got, []int64{1, 3})
+	if cur := t3cCursor(t, e, a, rooms.ThreadScope(rootA.ID)); cur != 3 {
+		t.Fatalf("A thread A cursor after history = %d, want 3", cur)
 	}
 	if cur := t3cCursor(t, e, a, rooms.RoomScope(office)); cur != 0 {
 		t.Fatalf("A room cursor after thread A read = %d, want 0", cur)
@@ -384,4 +424,87 @@ func TestT3cRoomSayGateUsesUnifiedReadPosition(t *testing.T) {
 			t.Fatalf("room_say after thread read = %v, want success", toolErr)
 		}
 	})
+}
+
+// TestT3cSiteChangeBacklogSkipsThreadReadMessages covers a site-change backlog
+// using the unified read position: messages already read through a thread
+// cursor (room cursor still 0) must not be re-delivered, while other unread
+// messages in the same room still are.
+func TestT3cSiteChangeBacklogSkipsThreadReadMessages(t *testing.T) {
+	e := newM7EnvWindow(t, 20*time.Millisecond)
+	leader, leaderRoom := e.createLeader("Leader")
+	_, office := e.createNiuma(leader, "Niuma")
+	secID, _ := e.seedCoS()
+	ctx := e.ctx
+
+	// Leader leaves the leader room so new messages there stay backlog.
+	if _, err := e.app.RoomEnter(ctx, leader, office); err != nil {
+		t.Fatalf("leader room_enter office: %v", err)
+	}
+	say := func(args map[string]any) map[string]any {
+		t.Helper()
+		out, terr := e.callTool(secID, "room_say", args)
+		if terr != nil {
+			t.Fatalf("cos room_say %v: %v", args, terr)
+		}
+		return officeSentMessages(t, out)[0]
+	}
+	root := say(map[string]any{
+		"roomId":   leaderRoom,
+		"messages": []map[string]any{{"kind": "text", "content": []any{"thread root"}}},
+	})
+	rootID, _ := root["id"].(string)
+	if rootID == "" {
+		t.Fatalf("root id missing in %v", root)
+	}
+	reply := say(map[string]any{
+		"roomId": leaderRoom, "threadRootId": rootID,
+		"messages": []map[string]any{{"kind": "text", "content": []any{"thread reply"}}},
+	})
+	main := say(map[string]any{
+		"roomId":   leaderRoom,
+		"messages": []map[string]any{{"kind": "text", "content": []any{"main unread"}}},
+	})
+	rootSeq := int64(root["seq"].(float64))
+	replySeq := int64(reply["seq"].(float64))
+	mainSeq := int64(main["seq"].(float64))
+
+	// Leader explicitly reads the thread only: thread cursor advances to the
+	// reply, room cursor stays 0, and only the main message remains unread.
+	got := roomReadSeqs(t, e, leader, map[string]any{"roomId": leaderRoom, "threadRootId": rootID})
+	t3cAssertSeqs(t, "leader thread read", got, []int64{rootSeq, replySeq})
+	if cur := t3cCursor(t, e, leader, rooms.ThreadScope(rootID)); cur != replySeq {
+		t.Fatalf("leader thread cursor = %d, want %d", cur, replySeq)
+	}
+	if cur := t3cCursor(t, e, leader, rooms.RoomScope(leaderRoom)); cur != 0 {
+		t.Fatalf("leader room cursor after thread read = %d, want 0", cur)
+	}
+	if unread := e.app.unreadCountForAgent(ctx, e.store, leader, leaderRoom); unread != 1 {
+		t.Fatalf("leader unread after thread read = %d, want 1 (main unread only)", unread)
+	}
+
+	base := len(e.rt.sendsFor(leader))
+	if _, err := e.app.RoomEnter(ctx, leader, leaderRoom); err != nil {
+		t.Fatalf("leader room_enter back: %v", err)
+	}
+	// The backlog should deliver only the unread main message. Thread-read
+	// root/reply must not be re-sent even though the room cursor is still 0.
+	if sends := e.waitSends(leader, base+1); len(sends) < base+1 || !strings.Contains(sends[len(sends)-1].text, "main unread") {
+		t.Fatalf("leader backlog missing main unread:\n%+v", sends)
+	}
+	time.Sleep(80 * time.Millisecond)
+	all := e.rt.sendsFor(leader)
+	if len(all) != base+1 {
+		t.Fatalf("leader backlog sends = %d, want exactly 1 new delivery (got %+v)", len(all)-base, all[base:])
+	}
+	delivered := all[len(all)-1].text
+	if !strings.Contains(delivered, "main unread") {
+		t.Fatalf("leader backlog delivered wrong envelope:\n%s", delivered)
+	}
+	if strings.Contains(delivered, "thread root") || strings.Contains(delivered, "thread reply") {
+		t.Fatalf("leader backlog re-sent thread-read messages:\n%s", delivered)
+	}
+	if cur := t3cCursor(t, e, leader, rooms.RoomScope(leaderRoom)); cur < mainSeq {
+		t.Fatalf("leader room cursor after backlog = %d, want >= main seq %d", cur, mainSeq)
+	}
 }
