@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import type {
   Agent,
   EffectiveAgentConfig,
   EffectiveAgentPermissions,
   PersonaTemplate,
   PromptPreview,
-  RuntimeInfo,
 } from '../../api/types'
 import {
   getAgentDetail,
@@ -15,9 +14,19 @@ import {
   patchAgentConfigResult,
 } from '../../api/agents'
 import { errorMessage } from '../../api/client'
+import { refreshNodeModels } from '../../api/nodes'
 import { getPromptPreview } from '../../api/personaTemplates'
 import { fixedLayerText, promptSourceLabel } from '../../lib/personaTemplates'
+import {
+  modelErrorForRuntime,
+  modelHintForRuntime,
+  modelOptionsForRuntime,
+  modelSourceForRuntime,
+  nodeRuntimeOptions,
+  type NodeRuntimeOption,
+} from '../../lib/nodeRuntimes'
 import { useMetaStore } from '../../stores/meta'
+import { useNodesStore } from '../../stores/nodes'
 import { useProjectsStore } from '../../stores/projects'
 import { useAgentsStore } from '../../stores/agents'
 import { usePersonaTemplatesStore } from '../../stores/personaTemplates'
@@ -27,6 +36,7 @@ import PersonaTemplatePicker from '../persona/PersonaTemplatePicker.vue'
 import SkillChecklist from '../ui/SkillChecklist.vue'
 import Button from '../ui/Button.vue'
 import Field from '../ui/Field.vue'
+import ModelPicker from '../ui/ModelPicker.vue'
 import Icon from '../ui/Icon.vue'
 import IconButton from '../ui/IconButton.vue'
 import RuntimeBadge from '../ui/RuntimeBadge.vue'
@@ -49,6 +59,7 @@ import TeamPanel from './TeamPanel.vue'
 const props = defineProps<{ leader: Agent; onBack: () => void }>()
 
 const meta = useMetaStore()
+const nodesStore = useNodesStore()
 const projects = useProjectsStore()
 const agents = useAgentsStore()
 const skillsStore = useSkillsStore()
@@ -93,9 +104,20 @@ const permissions = ref<Required<Pick<EffectiveAgentPermissions,
   maxNiuma: 5,
 })
 
-const readyRuntimes = computed(() => meta.runtimes.filter((item) => item.state === 'ready'))
-const runtimeOptions = computed<RuntimeInfo[]>(() =>
-  readyRuntimes.value.length ? readyRuntimes.value : meta.runtimes,
+const leaderNode = computed(() => nodesStore.nodes.find((node) => node.id === props.leader.nodeId))
+const runtimeOptions = computed<NodeRuntimeOption[]>(() =>
+  nodeRuntimeOptions(leaderNode.value, meta.runtimes),
+)
+const activeRuntime = computed<NodeRuntimeOption | undefined>(
+  () => runtimeOptions.value.find((item) => item.id === runtime.value) ?? runtimeOptions.value[0],
+)
+const modelOptions = computed(() => modelOptionsForRuntime(activeRuntime.value))
+const modelSource = computed(() => modelSourceForRuntime(activeRuntime.value))
+const modelHint = computed(() => modelHintForRuntime(activeRuntime.value))
+const modelRefreshError = ref('')
+const modelsRetrying = ref(false)
+const modelError = computed(() =>
+  modelErrorForRuntime(activeRuntime.value, modelRefreshError.value, nodesStore.error),
 )
 const projectOptions = computed(() => projects.projects)
 const workspaceBinding = computed(() => props.leader.workspaceBinding)
@@ -126,7 +148,10 @@ function permissionValue(key: keyof EffectiveAgentPermissions): boolean | undefi
   return typeof value === 'boolean' ? value : undefined
 }
 
+let applyingServerDetail = false
+
 function applyDetail(detailAgent: Agent, rawConfig: Record<string, unknown>, effectiveConfig: EffectiveAgentConfig, inheritedMap: Record<string, boolean>): void {
+  applyingServerDetail = true
   effective.value = effectiveConfig
   nameValue.value = detailAgent.name
   inherited.value = inheritedMap
@@ -159,13 +184,41 @@ function applyDetail(detailAgent: Agent, rawConfig: Record<string, unknown>, eff
     networkAccess: perms.networkAccess ?? perms.allowNetwork ?? permissionValue('networkAccess') ?? true,
     maxNiuma: typeof perms.maxNiuma === 'number' ? perms.maxNiuma : 5,
   }
+  queueMicrotask(() => {
+    applyingServerDetail = false
+  })
+}
+
+watch(runtime, (next, previous) => {
+  if (applyingServerDetail || !previous || next === previous) return
+  model.value = ''
+  modelRefreshError.value = ''
+})
+
+async function retryModels(): Promise<void> {
+  if (modelsRetrying.value) return
+  modelsRetrying.value = true
+  modelRefreshError.value = ''
+  try {
+    const node = leaderNode.value
+    if (node?.modelsRefresh) {
+      try {
+        await refreshNodeModels(node.id, runtime.value || undefined)
+      } catch (cause) {
+        modelRefreshError.value = `模型列表刷新失败：${errorMessage(cause)}`
+      }
+    }
+    await nodesStore.load(true)
+  } finally {
+    modelsRetrying.value = false
+  }
 }
 
 async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    await Promise.all([meta.load(), projects.loadProjects(), skillsStore.load(true), personaTemplates.load()])
+    await Promise.all([meta.load(), projects.loadProjects(), skillsStore.load(true), personaTemplates.load(), nodesStore.load(true)])
     const data = await getAgentDetail(props.leader.id)
     agents.upsert(data.agent)
     applyDetail(
@@ -333,16 +386,45 @@ async function save(): Promise<void> {
               <Field label="显示名" hint="可改；slug id（如 brave-alice）不可改。">
                 <TextInput v-model="nameValue" data-testid="config-name-input" maxlength="120" placeholder="显示名（留空则保留）" />
               </Field>
-              <Field label="Runtime" hint="不可用的 runtime 不可选；继承字段改后即覆盖继承。">
-                <SelectInput v-model="runtime" data-testid="config-runtime-select">
-                  <option v-for="item in runtimeOptions" :key="item.id" :value="item.id" :disabled="item.state !== 'ready' && readyRuntimes.length > 0">
+              <Field label="Runtime" hint="只列该 leader 所在节点上报的 runtime；继承字段改后即覆盖继承。">
+                <SelectInput v-model="runtime" data-testid="config-runtime-select" :disabled="!runtimeOptions.length">
+                  <option v-if="!runtimeOptions.length" value="">所选节点没有上报 runtime</option>
+                  <option v-for="item in runtimeOptions" :key="item.id" :value="item.id">
                     {{ item.name }}{{ item.state === 'ready' ? ' · 可用' : item.state === 'missing' ? ' · 未安装' : '' }}
                   </option>
                 </SelectInput>
                 <span v-if="isInherited('runtime')" class="config-inherit-tag" data-testid="config-inherited-runtime">继承</span>
+                <p v-if="leaderNode && !runtimeOptions.length" class="dialog-hint" data-testid="config-no-runtime">
+                  所选节点没有上报任何 runtime，不显示其它机器的 runtime。
+                </p>
               </Field>
               <Field label="模型">
-                <TextInput v-model="model" data-testid="config-model-input" placeholder="runtime 默认（可留空）" />
+                <ModelPicker
+                  v-if="modelOptions.length"
+                  v-model="model"
+                  :options="modelOptions"
+                  :source="modelSource"
+                  :error="modelError"
+                  :hint="modelHint"
+                  :retrying="modelsRetrying"
+                  :reset-key="`${leaderNode?.id ?? ''}|${activeRuntime?.id ?? ''}`"
+                  @retry="retryModels"
+                />
+                <template v-else>
+                  <p v-if="modelError" class="dialog-error" role="alert" data-testid="config-model-error">{{ modelError }}</p>
+                  <button
+                    v-if="modelError"
+                    type="button"
+                    class="btn btn-quiet btn-sm"
+                    data-testid="config-model-retry"
+                    :disabled="modelsRetrying"
+                    @click="retryModels"
+                  >
+                    {{ modelsRetrying ? '重试中…' : '重试获取模型列表' }}
+                  </button>
+                  <TextInput v-model="model" data-testid="config-model-input" placeholder="runtime 默认（可留空）" />
+                  <p v-if="modelHint" class="dialog-hint">{{ modelHint }}</p>
+                </template>
               </Field>
               <Field label="默认项目">
                 <SelectInput v-model="projectId" data-testid="config-project-select">

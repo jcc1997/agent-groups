@@ -1,7 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import type { Agent } from '../../api/types'
+import { refreshNodeModels } from '../../api/nodes'
+import { errorMessage } from '../../api/client'
 import { agentStatusLabel, displayStatus, TEAM_INHERITANCE_NOTE } from '../../lib/agent'
+import {
+  modelErrorForRuntime,
+  modelHintForRuntime,
+  modelOptionsForRuntime,
+  modelSourceForRuntime,
+  nodeRuntimeOptions,
+  type NodeRuntimeOption,
+} from '../../lib/nodeRuntimes'
+import { useNodesStore } from '../../stores/nodes'
 import { useUiStore } from '../../stores/ui'
 import { useMetaStore } from '../../stores/meta'
 import { useSkillsStore } from '../../stores/skills'
@@ -12,6 +23,7 @@ import Button from '../ui/Button.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import Field from '../ui/Field.vue'
+import ModelPicker from '../ui/ModelPicker.vue'
 import RuntimeBadge from '../ui/RuntimeBadge.vue'
 import SelectInput from '../ui/SelectInput.vue'
 import SkillChecklist from '../ui/SkillChecklist.vue'
@@ -24,6 +36,7 @@ import CreateWorkerDialog from './CreateWorkerDialog.vue'
 const props = defineProps<{ leader: Agent }>()
 
 const team = useTeamStore()
+const nodesStore = useNodesStore()
 const meta = useMetaStore()
 const skillsStore = useSkillsStore()
 const ui = useUiStore()
@@ -33,6 +46,7 @@ const loading = computed(() => Boolean(team.loadingByLeader[props.leader.id]))
 const error = computed(() => team.errorByLeader[props.leader.id] ?? '')
 const createOpen = ref(false)
 const editingId = ref('')
+const editingNodeId = ref('')
 const detailLoading = computed(() => team.detailLoading[editingId.value] ?? false)
 const editRuntime = ref('')
 const editModel = ref('')
@@ -49,8 +63,21 @@ const enabledEditSkills = computed(() =>
   editSkills.value.filter((id) => skillsStore.byId.get(id)?.enabled === true),
 )
 
-const readyRuntimes = computed(() => meta.runtimes.filter((runtime) => runtime.state === 'ready'))
-const runtimeOptions = computed(() => (readyRuntimes.value.length ? readyRuntimes.value : meta.runtimes))
+const editingNode = computed(() => nodesStore.nodes.find((node) => node.id === editingNodeId.value))
+const runtimeOptions = computed<NodeRuntimeOption[]>(() =>
+  nodeRuntimeOptions(editingNode.value, meta.runtimes),
+)
+const activeRuntime = computed<NodeRuntimeOption | undefined>(
+  () => runtimeOptions.value.find((item) => item.id === editRuntime.value) ?? runtimeOptions.value[0],
+)
+const editModelOptions = computed(() => modelOptionsForRuntime(activeRuntime.value))
+const editModelSource = computed(() => modelSourceForRuntime(activeRuntime.value))
+const editModelHint = computed(() => modelHintForRuntime(activeRuntime.value))
+const editModelRefreshError = ref('')
+const editModelsRetrying = ref(false)
+const editModelError = computed(() =>
+  modelErrorForRuntime(activeRuntime.value, editModelRefreshError.value, nodesStore.error),
+)
 
 function statusFor(worker: Agent): string {
   return agentStatusLabel({ ...worker, status: displayStatus(worker) })
@@ -82,6 +109,7 @@ async function loadTeam(force = false): Promise<void> {
 onMounted(() => {
   void loadTeam(false)
   void skillsStore.load(true)
+  void nodesStore.load(true)
 })
 
 watch(
@@ -100,6 +128,22 @@ async function stop(worker: Agent): Promise<void> {
   await team.stop(worker.id)
 }
 
+let applyingWorkerEdit = false
+
+function applyWorkerEdit(worker: Agent): void {
+  applyingWorkerEdit = true
+  editingNodeId.value = worker.nodeId ?? ''
+  editRuntime.value = runtimeIdOf(worker.effectiveConfig?.runtime ?? worker.runtime)
+  editModel.value = worker.effectiveConfig?.model ?? worker.model ?? ''
+  editPrompt.value = worker.effectiveConfig?.prompt ?? ''
+  editName.value = worker.name
+  editInherit.value = worker.inherited?.inheritLeaderConfig !== false
+  editSkills.value = [...(worker.effectiveConfig?.skills ?? [])]
+  queueMicrotask(() => {
+    applyingWorkerEdit = false
+  })
+}
+
 async function openConfig(worker: Agent): Promise<void> {
   if (editingId.value === worker.id) {
     editingId.value = ''
@@ -107,19 +151,42 @@ async function openConfig(worker: Agent): Promise<void> {
   }
   editingId.value = worker.id
   editError.value = ''
-  editRuntime.value = runtimeIdOf(worker.effectiveConfig?.runtime ?? worker.runtime)
-  editModel.value = worker.model ?? ''
-  editPrompt.value = worker.effectiveConfig?.prompt ?? ''
-  editName.value = worker.name
-  editInherit.value = worker.inherited?.inheritLeaderConfig !== false
-  editSkills.value = [...(worker.effectiveConfig?.skills ?? [])]
+  editModelRefreshError.value = ''
   skillsHint.value = ''
+  applyWorkerEdit(worker)
+  void nodesStore.load(true)
   await team.loadDetails(props.leader.id)
   const fresh = workers.value.find((item) => item.id === worker.id) ?? worker
-  editRuntime.value = runtimeIdOf(fresh.effectiveConfig?.runtime ?? fresh.runtime)
-  editModel.value = fresh.model ?? ''
-  editPrompt.value = fresh.effectiveConfig?.prompt ?? ''
-  editName.value = fresh.name
+  applyWorkerEdit(fresh)
+}
+
+watch(editRuntime, (next, previous) => {
+  if (applyingWorkerEdit || !previous || next === previous) return
+  editModel.value = ''
+  editModelRefreshError.value = ''
+})
+
+async function retryEditModels(): Promise<void> {
+  if (editModelsRetrying.value) return
+  editModelsRetrying.value = true
+  editModelRefreshError.value = ''
+  try {
+    const node = editingNode.value
+    if (editingNodeId.value && node?.modelsRefresh) {
+      try {
+        const refreshed = await refreshNodeModels(editingNodeId.value, editRuntime.value || undefined)
+        if (refreshed) {
+          const index = nodesStore.nodes.findIndex((item) => item.id === refreshed.id)
+          if (index >= 0) nodesStore.nodes[index] = refreshed
+        }
+      } catch (cause) {
+        editModelRefreshError.value = `模型列表刷新失败：${errorMessage(cause)}`
+      }
+    }
+    await nodesStore.load(true)
+  } finally {
+    editModelsRetrying.value = false
+  }
 }
 
 async function saveConfig(worker: Agent): Promise<void> {
@@ -274,15 +341,43 @@ async function reload(): Promise<void> {
           </Field>
           <div class="form-grid">
             <Field label="Runtime">
-              <SelectInput v-model="editRuntime" data-testid="niuma-config-runtime">
-                <option value="">继承 leader</option>
-                <option v-for="runtime in runtimeOptions" :key="runtime.id" :value="runtime.id" :disabled="runtime.state !== 'ready' && readyRuntimes.length > 0">
+              <SelectInput v-model="editRuntime" data-testid="niuma-config-runtime" :disabled="!runtimeOptions.length">
+                <option v-if="!runtimeOptions.length" value="">所选节点没有上报 runtime</option>
+                <option v-for="runtime in runtimeOptions" :key="runtime.id" :value="runtime.id">
                   {{ runtime.name }}
                 </option>
               </SelectInput>
+              <p v-if="editingNodeId && !runtimeOptions.length" class="dialog-hint" data-testid="niuma-config-no-runtime">
+                所选节点没有上报任何 runtime，不显示其它机器的 runtime。
+              </p>
             </Field>
             <Field label="模型">
-              <TextInput v-model="editModel" data-testid="niuma-config-model" placeholder="留空继承 leader" />
+              <ModelPicker
+                v-if="editModelOptions.length"
+                v-model="editModel"
+                :options="editModelOptions"
+                :source="editModelSource"
+                :error="editModelError"
+                :hint="editModelHint"
+                :retrying="editModelsRetrying"
+                :reset-key="`${editingNodeId}|${activeRuntime?.id ?? ''}`"
+                @retry="retryEditModels"
+              />
+              <template v-else>
+                <p v-if="editModelError" class="dialog-error" role="alert" data-testid="niuma-config-model-error">{{ editModelError }}</p>
+                <button
+                  v-if="editModelError"
+                  type="button"
+                  class="btn btn-quiet btn-sm"
+                  data-testid="niuma-config-model-retry"
+                  :disabled="editModelsRetrying"
+                  @click="retryEditModels"
+                >
+                  {{ editModelsRetrying ? '重试中…' : '重试获取模型列表' }}
+                </button>
+                <TextInput v-model="editModel" data-testid="niuma-config-model" placeholder="留空继承 leader" />
+                <p v-if="editModelHint" class="dialog-hint">{{ editModelHint }}</p>
+              </template>
             </Field>
             <Field label="继承 leader 配置" hint="runtime/权限等；Skills 始终单独选择。">
               <Switch v-model="editInherit" data-testid="niuma-config-inherit" />
