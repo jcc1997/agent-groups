@@ -13,7 +13,7 @@
 - **N1**（PR #8）：W1–W3 投递窗口矩阵 + `delivery-semantics.md`。
 - **R1**（PR #9）：五 runtime × 8 阶段 Manager-visible conformance。
 - **G3 本地验证入口切片**（LEAD-20261220-03，2026-12-20）：`make check` 纳入 web `pnpm test:unit`；新增 `test-web`/`test-contract`/`test-distributed`/`test-race`/`verify`；说明见 [ci.md](ci.md)。**未完成**：G1 `ci.yml`、`release.yml` 接入 `make verify`/同 SHA 门禁、远端 required checks。
-- **F4 分布式 harness 漂移修复**（LEAD-20261220-10，2026-12-20）：`test/distributed/run.mjs` F4 已改为断言产品创建时 runtime 校验——无 fake runtime 的 node4 上 `POST /agents` 返回 503 `RUNTIME_UNAVAILABLE`、无 agent 残留、node4 仍 online；保留其余生命周期与离线 node3 反例。`make test-distributed` 11 PASSED / 0 FAILED / 0 SKIPPED，`make verify` 全绿（见 [ci.md](ci.md)）。
+- **F4 分布式 harness 漂移修复**（LEAD-20261220-10，2026-12-20；2026-12-25 同步 T2a 离线创建契约，待分布式环境执行）：`test/distributed/run.mjs` F4 已改为断言产品创建时校验——离线 node3 上 `POST /agents` 返回 503 `NODE_OFFLINE`（无 agent 残留、node3 仍 offline），无 fake runtime 的 node4 上 `POST /agents` 返回 503 `RUNTIME_UNAVAILABLE`、无 agent 残留、node4 仍 online。T2a 离线创建断言已同步（`node --check` 通过），尚未重跑 `make test-distributed`，待分布式环境执行验证（见 [ci.md](ci.md)）。
 - **LEAD-20261220-07 preview 脚本注入修复**（2026-12-20，Round 3 换手交付，见 [lead-round3-2026-12-20.md](../history.md)）：`preview.sh` 不再在 Hub 主机 source state 或经未引用 heredoc 写 state；校验 `scenario`/state 字段/token；新增 `make test-preview`（8 用例）并纳入 `make check`。
 - **计划外基础修复**：SQLite 517（modernc v1.46.1 + 回归测试）、node-local tool output / retention / OpenCode ask 守卫、delivery auto-drain、node 内置 keep-awake、tool-output 内联/分页初版。
 - **合并后门禁（2026-12-18）**：`0f3a14c` 上 `make check` PR gate OK；完整 `make e2e` **40 passed (2.5m)**。
@@ -27,7 +27,7 @@
 | ID | 交付与写入范围 | 验收 / 反例 |
 |---|---|---|
 | **G1 自动回归 CI** | 新增 `.github/workflows/ci.yml`（`docs/engineering/ci.md` 已由 G3 本地入口切片提供）。PR 执行 `make check` 与核心浏览器冒烟；main 跑完整 E2E 与分布式严格模式；固定依赖，安装 Chromium、sqlite3，隔离临时数据/端口；不触发部署 | 干净环境按基线命令执行；用临时分支失败断言验证对应 job 变红，修复后同路径全绿；无凭据 PR 可跑；记录运行证据与耗时 |
-| **G3 验证入口串联** | **本地入口已交付（2026-12-20，LEAD-20261220-03）**：`Makefile`、`docs/engineering/ci.md`、`CONTRIBUTING.md`/`README.md`/Playbook 同步；`check` 纳入 `pnpm test:unit`，新增 `test-web`/`test-contract`/`test-distributed`/`test-race`/`verify`（见 [ci.md](ci.md)）。**仍待**：`.github/workflows/ci.yml`（G1）、`.github/workflows/release.yml` 接入 `make verify`/同 SHA 发布门禁、远端 required checks；F4 漂移（LEAD-20261220-10）已修复，`make test-distributed` 11/11、`make verify` 全绿 | 从干净检出跑 `make check`、`make verify`（F4 修复后全绿）；隔离演练 E2E 失败必须阻断下游发布 job；恢复后确认验证 SHA 与候选一致；不推正式 tag 试验；记录远端 required checks 实际状态（私有仓目前无分支保护） |
+| **G3 验证入口串联** | **本地入口已交付（2026-12-20，LEAD-20261220-03）**：`Makefile`、`docs/engineering/ci.md`、`CONTRIBUTING.md`/`README.md`/Playbook 同步；`check` 纳入 `pnpm test:unit`，新增 `test-web`/`test-contract`/`test-distributed`/`test-race`/`verify`（见 [ci.md](ci.md)）。**仍待**：`.github/workflows/ci.yml`（G1）、`.github/workflows/release.yml` 接入 `make verify`/同 SHA 发布门禁、远端 required checks；F4 漂移（LEAD-20261220-10）已修复；T2a 前基线为 `make test-distributed` 11/11、`make verify` 全绿，T2a 离线段断言同步后待分布式环境复跑 | 从干净检出跑 `make check`、`make verify`（F4 修复后全绿）；隔离演练 E2E 失败必须阻断下游发布 job；恢复后确认验证 SHA 与候选一致；不推正式 tag 试验；记录远端 required checks 实际状态（私有仓目前无分支保护） |
 
 ### P1 · 测试覆盖与模块化
 
@@ -57,7 +57,7 @@ make verify               # 顺序执行 check → test-contract → test-race �
 node test/distributed/delivery-windows.mjs --bin ./bin/agent-groups --timeout 25  # N1 窗口（按需追加）
 ```
 
-> G3 起 `make check` = gofmt / vet / Go 全测 / web typecheck / web `pnpm test:unit`（64 tests）；LEAD-20261220-07 起另含 `preview` 脚本回归（8 用例，本地 stub）。`make e2e` 现为 45 tests（含 E1 隔离 01/09/11）；`make test-distributed` 先 build 同一 SHA 的 `bin/agent-groups`，F4 漂移（LEAD-20261220-10）已修复，`make test-distributed` 11/11 通过、`make verify` 全绿。仍无 PR/main 自动 CI（G1 待做）：作者/复核人/集成人本地执行并记录命令、通过与耗时（各目标依赖、跳过语义见 [ci.md](ci.md)）。
+> G3 起 `make check` = gofmt / vet / Go 全测 / web typecheck / web `pnpm test:unit`（64 tests）；LEAD-20261220-07 起另含 `preview` 脚本回归（8 用例，本地 stub）。`make e2e` 现为 45 tests（含 E1 隔离 01/09/11）；`make test-distributed` 先 build 同一 SHA 的 `bin/agent-groups`，F4 漂移（LEAD-20261220-10）已修复；T2a 前基线为 `make test-distributed` 11/11 通过、`make verify` 全绿，T2a 离线段断言同步后待分布式环境复跑。仍无 PR/main 自动 CI（G1 待做）：作者/复核人/集成人本地执行并记录命令、通过与耗时（各目标依赖、跳过语义见 [ci.md](ci.md)）。
 
 ## 四、合并与验收规则
 

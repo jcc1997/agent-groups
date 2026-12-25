@@ -67,7 +67,7 @@ func TestPlacementCreateWithoutAnyNodeFails(t *testing.T) {
 	}
 }
 
-func TestPlacementRejectsRuntimeNotOnNodeAtCreateAndRequiresOnlineAtStart(t *testing.T) {
+func TestPlacementRejectsRuntimeNotOnNodeAndOfflineAtCreate(t *testing.T) {
 	env := newNodeModeEnv(t)
 	ctx := context.Background()
 
@@ -85,7 +85,8 @@ func TestPlacementRejectsRuntimeNotOnNodeAtCreateAndRequiresOnlineAtStart(t *tes
 		t.Fatalf("create leader with advertised runtime: %v", err)
 	}
 
-	// Registered but never-heartbeated (offline) node.
+	// Registered but never-heartbeated (offline) node: creation is rejected on
+	// the spot with NODE_OFFLINE naming the node, and leaves no agent row.
 	rawJoin, _, err := env.app.IssueNodeJoinToken(ctx)
 	if err != nil {
 		t.Fatalf("join token: %v", err)
@@ -97,18 +98,16 @@ func TestPlacementRejectsRuntimeNotOnNodeAtCreateAndRequiresOnlineAtStart(t *tes
 	if err != nil {
 		t.Fatalf("join offline node: %v", err)
 	}
-	r2, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{Name: "离线节点", Runtime: shared.RuntimeFake, NodeID: joined.Node.ID})
-	if err != nil {
-		t.Fatalf("create on offline node (allowed at creation): %v", err)
-	}
-	if _, err := env.app.StartAgent(ctx, r2.Agent.ID); err == nil {
-		t.Fatalf("start on offline node must fail")
+	before, _ := env.store.ListAgents(ctx)
+	if _, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{Name: "离线节点", Runtime: shared.RuntimeFake, NodeID: joined.Node.ID}); err == nil {
+		t.Fatalf("create on offline node must fail at creation")
 	} else if e, ok := shared.AsError(err); !ok || e.Code != shared.CodeNodeOffline {
-		t.Fatalf("start error = %v, want NODE_OFFLINE", err)
+		t.Fatalf("offline create error = %v, want NODE_OFFLINE", err)
+	} else if !strings.Contains(e.Message, "offline-node") || !strings.Contains(e.Message, "offline") {
+		t.Fatalf("offline create error message = %q, want node name and status", e.Message)
 	}
-	agent2, _, _ := env.store.GetAgent(ctx, r2.Agent.ID)
-	if agent2.Status != shared.AgentCreated {
-		t.Fatalf("agent status after offline rejection = %q, want created", agent2.Status)
+	if after, _ := env.store.ListAgents(ctx); len(after) != len(before) {
+		t.Fatalf("rejected offline create persisted agents: before=%d after=%d", len(before), len(after))
 	}
 }
 

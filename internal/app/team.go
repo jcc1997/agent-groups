@@ -117,11 +117,6 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 	if !shared.IsRuntime(rt) {
 		return shared.WorkerCreated{}, shared.BadArg("unsupported runtime " + rt)
 	}
-	if a.nodeExecution && !nodeHasRuntime(placementNode, rt) {
-		return shared.WorkerCreated{}, shared.NewError(shared.CodeRuntimeUnavailable,
-			"runtime \""+rt+"\" is not available on node \""+placementNode.Name+"\"").
-			WithHint("choose a node that advertises this runtime, or install/login the runtime on that node")
-	}
 	prompt := strings.TrimSpace(in.Prompt)
 	// M9: an empty niuma prompt is stored empty; effective persona resolution
 	// falls back to the built-in default niuma persona (never the leader's).
@@ -133,6 +128,14 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 	niumaCfg.RoleTemplate = roleTemplate
 	if in.Model == "" && in.Config == nil {
 		niumaCfg.Model = leaderEff.Model
+	}
+	if a.nodeExecution {
+		eff := agents.EffectiveNiuma(leaderCfg, niumaCfg)
+		effRuntime := firstNonEmpty(eff.Runtime, rt)
+		effModel := firstNonEmpty(eff.Model, niumaCfg.Model)
+		if vErr := validateNodeRuntimeModel(placementNode, effRuntime, effModel); vErr != nil {
+			return shared.WorkerCreated{}, vErr
+		}
 	}
 	normalizedSkills, serr := a.validateSkillSelection(ctx, niumaCfg.Skills)
 	if serr != nil {
@@ -379,6 +382,29 @@ func (a *App) WorkerConfigPatch(ctx context.Context, actorID, niumaID string, pa
 	newModel := merged.Model
 	if !shared.IsRuntime(newRuntime) {
 		return shared.AgentDetail{}, shared.BadArg("unsupported runtime " + newRuntime)
+	}
+	if a.nodeExecution {
+		beforeCfg, berr := agents.Decode(before)
+		if berr != nil {
+			return shared.AgentDetail{}, berr
+		}
+		oldEffRuntime, oldEffModel, effErr := a.effectiveRuntimeModelForConfig(ctx, niuma, beforeCfg, niuma.Runtime, niuma.Model)
+		if effErr != nil {
+			return shared.AgentDetail{}, effErr
+		}
+		effRuntime, effModel, effErr := a.effectiveRuntimeModelForConfig(ctx, niuma, merged, newRuntime, newModel)
+		if effErr != nil {
+			return shared.AgentDetail{}, effErr
+		}
+		if oldEffRuntime != effRuntime || oldEffModel != effModel {
+			node, nerr := a.resolveNodeForCreate(ctx, niuma.NodeID)
+			if nerr != nil {
+				return shared.AgentDetail{}, nerr
+			}
+			if vErr := validateNodeRuntimeModel(node, effRuntime, effModel); vErr != nil {
+				return shared.AgentDetail{}, vErr
+			}
+		}
 	}
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		if err := q.PutAgentConfig(ctx, niumaID, string(after), actorID, string(before), string(after), now); err != nil {

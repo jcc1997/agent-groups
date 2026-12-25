@@ -288,8 +288,9 @@ func (a *App) defaultNodeID(ctx context.Context) (string, error) {
 }
 
 // resolveNodeForCreate validates the placement target at creation time: an
-// explicit node must exist and not be revoked (it may be offline; StartAgent
-// enforces online at start time). Empty nodeId uses defaultNodeID.
+// explicit node must exist, not be revoked, be compatible and be online;
+// empty nodeId uses defaultNodeID. Placing a new agent on an offline node fails
+// immediately instead of creating an agent that cannot start.
 func (a *App) resolveNodeForCreate(ctx context.Context, nodeID string) (shared.Node, error) {
 	nodeID = strings.TrimSpace(nodeID)
 	if nodeID == "" {
@@ -311,6 +312,11 @@ func (a *App) resolveNodeForCreate(ctx context.Context, nodeID string) (shared.N
 			WithHint("choose another execution node")
 	}
 	node = a.decorateNode(node, time.Now().UTC())
+	if node.Status != shared.NodeOnline {
+		return shared.Node{}, shared.NewError(shared.CodeNodeOffline,
+			fmt.Sprintf("node %q is %s; cannot create agent on it", node.Name, node.Status)).
+			WithHint("wait for the node to reconnect or choose an online node")
+	}
 	if !node.Compatible {
 		return shared.Node{}, nodeIncompatibleError(node)
 	}
@@ -367,26 +373,74 @@ func (a *App) validateNodeForStart(ctx context.Context, agent shared.Agent, runt
 	return node, nil
 }
 
-// nodeHasRuntime reports whether the node's advertised capabilities include
+// nodeRuntimeCapability is one runtime entry in a node's advertised
+// capabilities JSON (id/version plus optional model-discovery fields from
+// internal/node/models.go).
+type nodeRuntimeCapability struct {
+	ID           string   `json:"id"`
+	Version      string   `json:"version,omitempty"`
+	Models       []string `json:"models,omitempty"`
+	ModelsStatus string   `json:"modelsStatus,omitempty"`
+	ModelsError  string   `json:"modelsError,omitempty"`
+}
+
+// findNodeRuntime returns the capability entry a node advertises for
 // runtimeName. Unknown/empty capabilities never match.
-func nodeHasRuntime(node shared.Node, runtimeName string) bool {
+func findNodeRuntime(node shared.Node, runtimeName string) (nodeRuntimeCapability, bool) {
+	runtimeName = strings.TrimSpace(runtimeName)
 	if runtimeName == "" || len(node.Capabilities) == 0 {
-		return false
+		return nodeRuntimeCapability{}, false
 	}
 	var caps struct {
-		Runtimes []struct {
-			ID string `json:"id"`
-		} `json:"runtimes"`
+		Runtimes []nodeRuntimeCapability `json:"runtimes"`
 	}
 	if err := json.Unmarshal(node.Capabilities, &caps); err != nil {
-		return false
+		return nodeRuntimeCapability{}, false
 	}
 	for _, rt := range caps.Runtimes {
 		if rt.ID == runtimeName {
-			return true
+			return rt, true
 		}
 	}
-	return false
+	return nodeRuntimeCapability{}, false
+}
+
+// nodeHasRuntime reports whether the node's advertised capabilities include
+// runtimeName. Unknown/empty capabilities never match.
+func nodeHasRuntime(node shared.Node, runtimeName string) bool {
+	_, ok := findNodeRuntime(node, runtimeName)
+	return ok
+}
+
+// validateNodeRuntimeModel enforces that node advertises runtimeName and,
+// when it reports a model list for that runtime, that model is in the list.
+// Legacy nodes that never reported model discovery (modelsStatus empty or
+// "unsupported", or the runtime entry omits the model fields) skip the model
+// check so old nodes are not blocked.
+func validateNodeRuntimeModel(node shared.Node, runtimeName, model string) error {
+	runtimeName = strings.TrimSpace(runtimeName)
+	model = strings.TrimSpace(model)
+	rt, ok := findNodeRuntime(node, runtimeName)
+	if !ok {
+		return shared.NewError(shared.CodeRuntimeUnavailable,
+			fmt.Sprintf("runtime %q is not available on node %q", runtimeName, node.Name)).
+			WithHint("choose a node that advertises this runtime, or install/login the runtime on that node")
+	}
+	if model == "" {
+		return nil
+	}
+	switch strings.TrimSpace(rt.ModelsStatus) {
+	case "", "unsupported", "unknown":
+		return nil
+	}
+	for _, m := range rt.Models {
+		if m == model {
+			return nil
+		}
+	}
+	return shared.NewError(shared.CodeRuntimeUnavailable,
+		fmt.Sprintf("model %q is not available for runtime %q on node %q", model, runtimeName, node.Name)).
+		WithHint("choose a model from that node's runtime model list (node_list), or refresh the node's models")
 }
 
 // HeartbeatNode authenticates a node token and refreshes capabilities/status.
