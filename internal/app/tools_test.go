@@ -575,42 +575,54 @@ func TestNoticeInboxAndDeliveredMerge(t *testing.T) {
 		t.Fatalf("decision: %v", err)
 	}
 
-	// The decision + notice are coalesced into one envelope that includes the
-	// pending notice marker and marks it delivered.
+	// The decision is a normal room delivery; the resolution notice is not
+	// merged as pending_notices into the room envelope anymore.
 	sends := env.waitSends(agentID, 1)
-	if len(sends) == 0 || !strings.Contains(sends[len(sends)-1].text, "pending_notices") {
-		t.Fatalf("delivery envelope = %+v, want merged notice", sends)
+	if len(sends) == 0 || !strings.Contains(sends[len(sends)-1].text, "decision") {
+		t.Fatalf("decision delivery = %+v", sends)
+	}
+	for _, s := range sends {
+		if strings.Contains(s.text, "pending_notices") {
+			t.Fatalf("delivery envelope still has pending_notices: %+v", s)
+		}
 	}
 
-	var notice map[string]any
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		list, toolErr := env.callTool(agentID, "notice_list", map[string]any{})
-		if toolErr != nil {
-			t.Fatalf("notice_list: %v", toolErr)
-		}
-		notices := list.(map[string]any)["notices"].([]any)
-		if len(notices) != 1 {
-			t.Fatalf("notices = %v", notices)
-		}
-		notice = notices[0].(map[string]any)
-		if notice["status"] == shared.NoticeDelivered {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if notice["kind"] != "approval.resolved" || notice["status"] != shared.NoticeDelivered {
-		t.Fatalf("notice = %v", notice)
-	}
-	read, toolErr := env.callTool(agentID, "notice_read", map[string]any{"noticeId": notice["id"]})
+	// The cron agent is not idle yet, so the system notice stays pending until
+	// pulled via notice_list (one-line kind fallback, no message payload).
+	listedRaw, toolErr := env.callTool(agentID, "notice_list", map[string]any{})
 	if toolErr != nil {
-		t.Fatalf("notice_read: %v", toolErr)
+		t.Fatalf("notice_list: %v", toolErr)
 	}
-	if read.(map[string]any)["id"] != notice["id"] {
-		t.Fatalf("notice_read = %v", read)
+	listed := listedRaw.(map[string]any)
+	if _, ok := listed["rooms"].([]any); !ok {
+		t.Fatalf("notice_list rooms = %#v, want array", listed["rooms"])
 	}
-	if _, toolErr := env.callTool(agentID, "notice_read", map[string]any{"noticeId": "not_missing"}); toolErr == nil || toolErr.Code != shared.CodeNotFound {
-		t.Fatalf("notice_read missing: want NOT_FOUND, got %v", toolErr)
+	system, _ := listed["system"].([]any)
+	if len(system) != 1 || system[0] != "approval.resolved" {
+		t.Fatalf("notice_list system = %v, want [approval.resolved]", system)
+	}
+
+	// Pulling counts as seen: a second pull is empty, even after idling.
+	againRaw, toolErr := env.callTool(agentID, "notice_list", map[string]any{})
+	if toolErr != nil {
+		t.Fatalf("notice_list again: %v", toolErr)
+	}
+	if got := againRaw.(map[string]any)["system"].([]any); len(got) != 0 {
+		t.Fatalf("notice_list after pull system = %v, want empty", got)
+	}
+	if _, err := env.app.StartAgent(context.Background(), agentID); err != nil {
+		t.Fatalf("start agent: %v", err)
+	}
+	time.Sleep(350 * time.Millisecond)
+	for _, s := range env.rt.sendsFor(agentID) {
+		if strings.Contains(s.text, "system - 1") {
+			t.Fatalf("delivered system notice re-pushed after pull: %+v", s)
+		}
+	}
+
+	// notice_read is deleted: the unknown tool fails with TOOL_NOT_FOUND.
+	if _, toolErr := env.callTool(agentID, "notice_read", map[string]any{"noticeId": "not_any"}); toolErr == nil || toolErr.Code != shared.CodeToolNotFound {
+		t.Fatalf("notice_read: want TOOL_NOT_FOUND, got %v", toolErr)
 	}
 }
 

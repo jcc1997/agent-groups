@@ -350,6 +350,7 @@ func (a *App) StartAgent(ctx context.Context, agentID string) (shared.Agent, err
 		return shared.Agent{}, internal(err)
 	}
 	a.publishAgentStatus(ctx, agentID, "started")
+	a.scheduleNoticeCheck(ctx, agentID)
 	return agent, nil
 }
 

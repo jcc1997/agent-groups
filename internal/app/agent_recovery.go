@@ -187,5 +187,6 @@ func (a *App) tryRecoverAgentFromError(ctx context.Context, agent shared.Agent, 
 	a.log.Warn("agent reconciled from error on positive runtime evidence",
 		"agentId", agent.ID, "previousStatus", previousStatus, "lastError", lastError,
 		"evidence", evidence, "nodeProcessState", processState, "countInWindow", count+1)
+	a.scheduleNoticeCheck(ctx, agent.ID)
 	return true
 }

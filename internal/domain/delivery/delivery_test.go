@@ -28,6 +28,8 @@ func TestRenderEnvelope(t *testing.T) {
 }
 
 func TestRenderEnvelopeNoticesAndPendingCards(t *testing.T) {
+	// Legacy notice rows passed here must not render a second pending_notices
+	// system: notices now flow through the unified idle notice push only.
 	notices := []shared.Notice{
 		{ID: "not_1", Kind: "approval.resolved", Payload: []byte(`{"decision":"approved"}`)},
 	}
@@ -35,10 +37,14 @@ func TestRenderEnvelopeNoticesAndPendingCards(t *testing.T) {
 	text := RenderEnvelope(nil, notices, cards)
 	for _, want := range []string{
 		"pending_cards: 1", "kind=approval", "id=msg_card", "status=pending", "Approve file edit",
-		"pending_notices: 1", "notice not_1", "approval.resolved",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("envelope missing %q:\n%s", want, text)
+		}
+	}
+	for _, unwanted := range []string{"pending_notices", "notice not_1", "approval.resolved"} {
+		if strings.Contains(text, unwanted) {
+			t.Fatalf("envelope still contains legacy notice content %q:\n%s", unwanted, text)
 		}
 	}
 }
