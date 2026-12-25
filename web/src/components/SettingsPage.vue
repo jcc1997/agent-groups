@@ -22,7 +22,6 @@ import { useSitesStore } from '../stores/sites'
 import { useUiStore } from '../stores/ui'
 import type { PageProps } from '../types'
 import '../styles/settings.css'
-import AgentsSection from './settings/AgentsSection.vue'
 import NodesSection from './settings/NodesSection.vue'
 import NotificationsSection from './settings/NotificationsSection.vue'
 import PromptTemplatesSection from './settings/PromptTemplatesSection.vue'
@@ -38,11 +37,11 @@ import SplitLayout from './ui/SplitLayout.vue'
 import Switch from './ui/Switch.vue'
 
 /**
- * Settings (/settings/:section?) — prototype directory + sections, with every
- * real settings capability kept: token rotate, runtime detection, CoS,
- * agents overview, execution nodes, prompts (fixed layers + Leader persona
- * templates), skills repository, theme, browser notifications, data/log/autogit
- * and about.
+ * Settings (/settings/:section?) — prototype directory + eight sections, with
+ * every real settings capability kept: token rotate, CoS (incl. its own space),
+ * machines + runtimes/models, prompts (fixed layers + Leader persona
+ * templates), skills repository, theme, CoS browser notifications, and
+ * data/log/autogit + about in one section.
  */
 const props = defineProps<PageProps>()
 
@@ -101,7 +100,7 @@ function readActive(): SettingsSectionId {
   const atBottom =
     scroller.scrollHeight > scroller.clientHeight + 4 &&
     scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2
-  return atBottom ? 'about' : current
+  return atBottom ? 'data' : current
 }
 
 function syncActive(): void {
@@ -438,41 +437,33 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
-        <!-- 03 Agents -->
-        <section id="set-agents" class="set-section" data-testid="settings-section-agents">
-          <SectionHeader num="03" title="Agents" />
-          <div class="set-body">
-            <AgentsSection />
-          </div>
-        </section>
-
-        <!-- 04 执行节点 -->
+        <!-- 03 机器 -->
         <section id="set-nodes" class="set-section" data-testid="settings-section-nodes">
-          <SectionHeader num="04" title="执行节点" />
+          <SectionHeader num="03" title="机器" />
           <div class="set-body">
             <NodesSection />
           </div>
         </section>
 
-        <!-- 05 提示词 -->
+        <!-- 04 提示词 -->
         <section id="set-prompts" class="set-section" data-testid="settings-section-prompts">
-          <SectionHeader num="05" title="提示词" />
+          <SectionHeader num="04" title="提示词" />
           <div class="set-body">
             <PromptTemplatesSection :on-navigate="props.onNavigate" />
           </div>
         </section>
 
-        <!-- 06 Skills 仓库 -->
+        <!-- 05 Skills 仓库 -->
         <section id="set-skills" class="set-section" data-testid="settings-section-skills">
-          <SectionHeader num="06" title="Skills 仓库" />
+          <SectionHeader num="05" title="Skills 仓库" />
           <div class="set-body">
             <SkillsRepoSection />
           </div>
         </section>
 
-        <!-- 07 外观 / 语言 -->
+        <!-- 06 外观 / 语言 -->
         <section id="set-appearance" class="set-section" data-testid="settings-section-appearance">
-          <SectionHeader num="07" title="外观 / 语言" />
+          <SectionHeader num="06" title="外观 / 语言" />
           <div class="set-body">
             <ListRow variant="setting">
               <div class="def-k">暗色模式</div>
@@ -490,17 +481,17 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
-        <!-- 08 通知 -->
+        <!-- 07 通知 -->
         <section id="set-notifications" class="set-section" data-testid="settings-section-notifications">
-          <SectionHeader num="08" title="通知" />
+          <SectionHeader num="07" title="通知" />
           <div class="set-body">
             <NotificationsSection />
           </div>
         </section>
 
-        <!-- 09 数据 -->
+        <!-- 08 数据与关于 -->
         <section id="set-data" class="set-section" data-testid="settings-section-data">
-          <SectionHeader num="09" title="数据" />
+          <SectionHeader num="08" title="数据与关于" />
           <div class="set-body">
             <ErrorBanner
               v-if="settings.error && !settings.settings"
@@ -603,32 +594,29 @@ onBeforeUnmount(() => {
             <p v-if="settings.restartRequired" class="set-inline-note" data-testid="settings-restart-required">
               部分设置需要重启 hub 后生效。
             </p>
-          </div>
-        </section>
 
-        <!-- 10 关于 -->
-        <section id="set-about" class="set-section" data-testid="settings-section-about">
-          <SectionHeader num="10" title="关于" />
-          <div class="set-body">
-            <div class="def-row">
-              <div><div class="def-k">Agent Groups</div></div>
-              <div class="def-v"><span class="set-mono-sm" data-testid="settings-about-version">{{ versionText }}</span></div>
-            </div>
-            <div class="def-row">
-              <div><div class="def-k">API</div></div>
-              <div class="def-v">
-                <span class="set-mono-sm" data-testid="settings-about-api">
-                  api {{ meta.meta?.apiVersion || 'v1' }} · db schema {{ meta.meta?.dbSchemaVersion ?? '—' }}
-                </span>
+            <div class="settings-about-block" data-testid="settings-about">
+              <div class="settings-about-title">关于</div>
+              <div class="def-row">
+                <div><div class="def-k">Agent Groups</div></div>
+                <div class="def-v"><span class="set-mono-sm" data-testid="settings-about-version">{{ versionText }}</span></div>
               </div>
-            </div>
-            <div class="def-row">
-              <div><div class="def-k">服务监听</div></div>
-              <div class="def-v"><span class="set-mono-sm" data-testid="settings-about-server">{{ serverText }}</span></div>
-            </div>
-            <div class="def-row">
-              <div><div class="def-k">开源协议</div></div>
-              <div class="def-v"><span class="set-mono-sm">MIT</span></div>
+              <div class="def-row">
+                <div><div class="def-k">API</div></div>
+                <div class="def-v">
+                  <span class="set-mono-sm" data-testid="settings-about-api">
+                    api {{ meta.meta?.apiVersion || 'v1' }} · db schema {{ meta.meta?.dbSchemaVersion ?? '—' }}
+                  </span>
+                </div>
+              </div>
+              <div class="def-row">
+                <div><div class="def-k">服务监听</div></div>
+                <div class="def-v"><span class="set-mono-sm" data-testid="settings-about-server">{{ serverText }}</span></div>
+              </div>
+              <div class="def-row">
+                <div><div class="def-k">开源协议</div></div>
+                <div class="def-v"><span class="set-mono-sm">MIT</span></div>
+              </div>
             </div>
           </div>
         </section>
@@ -715,6 +703,18 @@ onBeforeUnmount(() => {
 .autogit-status-error {
   flex-basis: 100%;
   color: var(--red);
+}
+.settings-about-block {
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px dashed var(--hair);
+}
+.settings-about-title {
+  font-family: var(--serif);
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
+  margin-bottom: var(--space-1-5);
 }
 .set-save-row {
   display: flex;

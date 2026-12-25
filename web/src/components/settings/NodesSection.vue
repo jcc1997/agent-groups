@@ -5,11 +5,13 @@ import { runtimeDisplayName } from '../../api/meta'
 import {
   issueNodeJoinToken,
   listNodes,
+  refreshNodeModels,
   renameNode,
   requestNodeUpdate,
   revokeNode,
   type ExecutionNode,
   type NodeJoinToken,
+  type NodeRuntimeCapability,
   type NodeStatus,
 } from '../../api/nodes'
 import { formatShortTime } from '../../lib/settingsView'
@@ -19,10 +21,12 @@ import { useUiStore } from '../../stores/ui'
 import Button from '../ui/Button.vue'
 
 /**
- * Settings → 04 执行节点. Real node registry backed by /nodes:
+ * Settings → 03 机器. Real node registry backed by /nodes:
  * list/poll, one-time join token + `ag node join` command + copy, inline
- * rename, revoke with confirm, revoked history. No fake "default node" or
- * simulated join; missing hub fields degrade to what the hub actually reports.
+ * rename, revoke with confirm, revoked history, and each node's reported
+ * runtimes + model lists. No fake "default node" or simulated join; missing
+ * hub fields (including old nodes without model metadata) degrade to what the
+ * hub actually reports.
  */
 type NodeTone = 'ok' | 'warn' | 'muted' | 'bad'
 
@@ -56,6 +60,7 @@ const renameSaving = ref(false)
 const renameError = ref('')
 const revokingId = ref('')
 const updatingId = ref('')
+const refreshingModelsId = ref('')
 
 let copyTimer = 0
 let pollTimer = 0
@@ -90,9 +95,57 @@ function heartbeatLabel(node: ExecutionNode): string {
   return `心跳 ${formatShortTime(node.lastSeenAt)}`
 }
 
+const RUNTIME_MODEL_PREVIEW_LIMIT = 6
+
 function runtimeChip(runtime: { id: string; version?: string }): string {
   const name = runtimeDisplayName(runtime.id) || runtime.id
   return runtime.version ? `${name} ${runtime.version}` : name
+}
+
+function runtimeModelsStatusText(runtime: NodeRuntimeCapability): string {
+  switch (runtime.modelsStatus) {
+    case 'ok':
+      return '模型列表正常'
+    case 'error':
+      return '模型获取失败'
+    case 'unsupported':
+      return '不支持自动获取模型'
+    default:
+      return runtime.models?.length ? '已上报模型' : '未上报模型状态'
+  }
+}
+
+function runtimeModelsSourceText(runtime: NodeRuntimeCapability): string {
+  switch (runtime.modelsSource) {
+    case 'probe':
+      return '来源：节点实测'
+    case 'catalog':
+      return '来源：候选目录'
+    case 'none':
+      return '来源：无自动发现'
+    default:
+      return '来源：未标注'
+  }
+}
+
+function runtimeModelsErrorText(runtime: NodeRuntimeCapability): string {
+  if (runtime.modelsStatus !== 'error') return ''
+  return runtime.modelsError?.trim() || '未知原因'
+}
+
+function runtimeNoModelsText(runtime: NodeRuntimeCapability): string {
+  if (runtime.modelsStatus === 'unsupported' || runtime.modelsSource === 'none') {
+    return '该 runtime 不支持自动获取模型列表'
+  }
+  return '未上报模型列表（旧节点可能未提供）'
+}
+
+function runtimeVisibleModels(runtime: NodeRuntimeCapability): string[] {
+  return (runtime.models ?? []).slice(0, RUNTIME_MODEL_PREVIEW_LIMIT)
+}
+
+function runtimeHiddenModelCount(runtime: NodeRuntimeCapability): number {
+  return Math.max(0, (runtime.models?.length ?? 0) - RUNTIME_MODEL_PREVIEW_LIMIT)
 }
 
 async function load(): Promise<void> {
@@ -224,6 +277,27 @@ async function onRevoke(node: ExecutionNode): Promise<void> {
   }
 }
 
+async function refreshModels(node: ExecutionNode): Promise<void> {
+  if (refreshingModelsId.value) return
+  refreshingModelsId.value = node.id
+  error.value = ''
+  try {
+    const refreshed = await refreshNodeModels(node.id)
+    if (refreshed) {
+      nodes.value = nodes.value.map((item) => (item.id === refreshed.id ? refreshed : item))
+    } else {
+      await load()
+    }
+    loaded.value = true
+    ui.toast('模型列表已刷新')
+  } catch (cause) {
+    error.value = `刷新模型失败：${errorMessage(cause)}`
+    ui.toast(error.value, 'error')
+  } finally {
+    refreshingModelsId.value = ''
+  }
+}
+
 async function onUpdate(node: ExecutionNode): Promise<void> {
   if (updatingId.value) return
   updatingId.value = node.id
@@ -343,6 +417,15 @@ onBeforeUnmount(() => {
           </span>
           <span v-if="renamingId !== node.id" class="node-row-actions">
             <Button
+              v-if="node.modelsRefresh"
+              size="sm"
+              variant="quiet"
+              data-testid="node-models-refresh"
+              :loading="refreshingModelsId === node.id"
+              :disabled="refreshingModelsId !== '' && refreshingModelsId !== node.id"
+              :on-click="() => refreshModels(node)"
+            >刷新模型</Button>
+            <Button
               v-if="node.status === 'online' && node.updateAvailable"
               size="sm"
               variant="quiet"
@@ -381,14 +464,54 @@ onBeforeUnmount(() => {
             <span class="node-meta-k">agents</span>{{ nodeAgentCount(node.id) }}
           </span>
         </div>
-        <div class="node-row-line">
-          <span class="node-meta-k">可用 runtime</span>
-          <span class="node-runtime-chips">
-            <span v-for="runtime in node.runtimes" :key="runtime.id" class="node-runtime-chip mono">
-              {{ runtimeChip(runtime) }}
-            </span>
-            <span v-if="!node.runtimes.length" class="config-note">无</span>
-          </span>
+        <div class="node-runtime-block">
+          <span class="node-meta-k">可用 runtime 与模型</span>
+          <div v-if="node.runtimes.length" class="node-runtime-list" data-testid="node-runtime-list">
+            <div
+              v-for="runtime in node.runtimes"
+              :key="runtime.id"
+              class="node-runtime-item"
+              data-testid="node-runtime-row"
+              :data-runtime-id="runtime.id"
+            >
+              <div class="node-runtime-head">
+                <span class="node-runtime-name mono">{{ runtimeChip(runtime) }}</span>
+                <span
+                  class="node-runtime-status mono"
+                  data-testid="node-runtime-status"
+                  :data-status="runtime.modelsStatus || 'unknown'"
+                >{{ runtimeModelsStatusText(runtime) }}</span>
+              </div>
+              <p
+                v-if="runtimeModelsErrorText(runtime)"
+                class="node-runtime-error"
+                role="alert"
+                data-testid="node-runtime-error"
+              >模型获取失败：{{ runtimeModelsErrorText(runtime) }}</p>
+              <div v-if="runtime.models?.length" class="node-model-list" data-testid="node-model-list">
+                <span
+                  v-for="model in runtimeVisibleModels(runtime)"
+                  :key="model"
+                  class="node-model-chip mono"
+                  data-testid="node-model"
+                >{{ model }}</span>
+                <span
+                  v-if="runtimeHiddenModelCount(runtime)"
+                  class="node-model-more"
+                  data-testid="node-model-more"
+                >等共 {{ runtime.models.length }} 个</span>
+              </div>
+              <p
+                v-else-if="!runtimeModelsErrorText(runtime)"
+                class="node-runtime-empty"
+                data-testid="node-runtime-empty"
+              >{{ runtimeNoModelsText(runtime) }}</p>
+              <span class="node-runtime-source" data-testid="node-runtime-source">
+                {{ runtimeModelsSourceText(runtime) }}
+              </span>
+            </div>
+          </div>
+          <span v-else class="node-runtime-empty" data-testid="node-runtime-empty">无</span>
         </div>
       </div>
     </div>
@@ -562,6 +685,83 @@ onBeforeUnmount(() => {
   text-decoration: line-through;
 }
 .nodes-revoked-meta {
+  font-size: 9.5px;
+  color: var(--muted);
+}
+.node-runtime-block {
+  display: grid;
+  gap: var(--space-1-5);
+  margin-top: var(--space-1-5);
+}
+.node-runtime-list {
+  display: grid;
+  gap: var(--space-1-5);
+}
+.node-runtime-item {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border: 1px solid var(--hair);
+  border-radius: 5px;
+  background: var(--sheet-2);
+  min-width: 0;
+}
+.node-runtime-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.node-runtime-name {
+  font-size: 11px;
+  color: var(--ink-2);
+}
+.node-runtime-status {
+  font-size: 9px;
+  color: var(--muted);
+}
+.node-runtime-status[data-status='error'] {
+  color: var(--red);
+}
+.node-runtime-error {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--red);
+  overflow-wrap: anywhere;
+}
+.node-runtime-empty {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.node-model-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.node-model-chip {
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px var(--space-1-5);
+  border: 1px solid var(--hair);
+  border-radius: 3px;
+  background: var(--sheet);
+  font-size: 9.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.node-model-more {
+  font-size: 9.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.node-runtime-source {
   font-size: 9.5px;
   color: var(--muted);
 }

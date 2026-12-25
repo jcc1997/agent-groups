@@ -8,14 +8,12 @@ import type { RuntimeInfo } from '../api/types'
 export type SettingsSectionId =
   | 'access'
   | 'cos'
-  | 'agents'
   | 'nodes'
   | 'prompts'
   | 'skills'
   | 'appearance'
   | 'notifications'
   | 'data'
-  | 'about'
 
 export interface SettingsSectionDef {
   id: SettingsSectionId
@@ -30,15 +28,37 @@ export interface SettingsSectionDef {
 export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
   { id: 'access', anchor: 'set-access', num: '01', label: '访问', title: '访问' },
   { id: 'cos', anchor: 'set-cos', num: '02', label: 'CoS', title: 'CoS' },
-  { id: 'agents', anchor: 'set-agents', num: '03', label: 'Agents', title: 'Agents' },
-  { id: 'nodes', anchor: 'set-nodes', num: '04', label: '执行节点', title: '执行节点' },
-  { id: 'prompts', anchor: 'set-prompts', num: '05', label: '提示词', title: '提示词' },
-  { id: 'skills', anchor: 'set-skills', num: '06', label: 'Skills 仓库', title: 'Skills 仓库' },
-  { id: 'appearance', anchor: 'set-appearance', num: '07', label: '外观', title: '外观 / 语言' },
-  { id: 'notifications', anchor: 'set-notifications', num: '08', label: '通知', title: '通知' },
-  { id: 'data', anchor: 'set-data', num: '09', label: '数据', title: '数据' },
-  { id: 'about', anchor: 'set-about', num: '10', label: '关于', title: '关于' },
+  { id: 'nodes', anchor: 'set-nodes', num: '03', label: '机器', title: '机器' },
+  { id: 'prompts', anchor: 'set-prompts', num: '04', label: '提示词', title: '提示词' },
+  { id: 'skills', anchor: 'set-skills', num: '05', label: 'Skills 仓库', title: 'Skills 仓库' },
+  { id: 'appearance', anchor: 'set-appearance', num: '06', label: '外观', title: '外观 / 语言' },
+  { id: 'notifications', anchor: 'set-notifications', num: '07', label: '通知', title: '通知' },
+  { id: 'data', anchor: 'set-data', num: '08', label: '数据与关于', title: '数据与关于' },
 ] as const
+
+/** Legacy `/settings/:section` slugs from the ten-section IA (and common aliases). */
+const SETTINGS_SECTION_ALIASES: Readonly<Record<string, SettingsSectionId>> = {
+  secretary: 'cos',
+  machine: 'nodes',
+  machines: 'nodes',
+  'execution-nodes': 'nodes',
+  execution_nodes: 'nodes',
+  agents: 'nodes',
+  prompt: 'prompts',
+  template: 'prompts',
+  templates: 'prompts',
+  skill: 'skills',
+  'skills-repo': 'skills',
+  skills_repo: 'skills',
+  skillsrepo: 'skills',
+  'skill-repo': 'skills',
+  theme: 'appearance',
+  language: 'appearance',
+  notification: 'notifications',
+  about: 'data',
+  'data-about': 'data',
+  data_about: 'data',
+}
 
 /** Map an arbitrary `/settings/:section` segment to a real section (defaults to 01 访问). */
 export function normalizeSettingsSection(raw?: string | null): SettingsSectionId {
@@ -47,7 +67,8 @@ export function normalizeSettingsSection(raw?: string | null): SettingsSectionId
     .toLowerCase()
     .replace(/^set-/, '')
   const found = SETTINGS_SECTIONS.find((section) => section.id === value)
-  return found ? found.id : 'access'
+  if (found) return found.id
+  return SETTINGS_SECTION_ALIASES[value] ?? 'access'
 }
 
 export function settingsSectionDef(id: SettingsSectionId): SettingsSectionDef {
