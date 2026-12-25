@@ -784,3 +784,150 @@ func TestT5BossRequestDecisionAndConcurrency(t *testing.T) {
 		}
 	})
 }
+
+func t5UpdatedEventsFor(t *testing.T, e *m7Env, afterID int64, msgID string) []map[string]any {
+	t.Helper()
+	replay, _, cancel := e.app.Bus().Subscribe(afterID, 512)
+	cancel()
+	out := make([]map[string]any, 0)
+	for _, ev := range replay {
+		if ev.Type != "message.updated" {
+			continue
+		}
+		var payload struct {
+			RoomID  string         `json:"roomId"`
+			Message map[string]any `json:"message"`
+		}
+		if err := json.Unmarshal(ev.Data, &payload); err != nil {
+			t.Fatalf("decode message.updated: %v", err)
+		}
+		if payload.Message["id"] != msgID {
+			continue
+		}
+		if payload.RoomID == "" || payload.RoomID != payload.Message["roomId"] {
+			t.Fatalf("message.updated roomId = %q, message.roomId = %v", payload.RoomID, payload.Message["roomId"])
+		}
+		payload.Message["_eventRoomId"] = payload.RoomID
+		out = append(out, payload.Message)
+	}
+	return out
+}
+
+func t5SawMessageCreated(e *m7Env, afterID int64, msgID string) bool {
+	replay, _, cancel := e.app.Bus().Subscribe(afterID, 512)
+	cancel()
+	for _, ev := range replay {
+		if ev.Type != "message.created" {
+			continue
+		}
+		var payload struct {
+			Message struct {
+				ID string `json:"id"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(ev.Data, &payload) == nil && payload.Message.ID == msgID {
+			return true
+		}
+	}
+	return false
+}
+
+func TestT5RequestDecisionPublishesMessageUpdated(t *testing.T) {
+	t.Run("room_say decision, result update and withdrawal", func(t *testing.T) {
+		e, leader, _, niuma, office, _ := t5Env(t)
+		req := t5SendRequest(t, e, niuma, office, shared.RequestKindHandback, "publish me", "", "")
+		reqID := messageID(t, req)
+		t5CatchUp(t, e, leader, office)
+
+		before := e.app.Bus().LastID()
+		dec, terr := t5SayDecision(t, e, leader, office, reqID, true, "", "", "")
+		if terr != nil {
+			t.Fatalf("room_say approve: %v", terr)
+		}
+		decID := messageID(t, dec)
+		updates := t5UpdatedEventsFor(t, e, before, reqID)
+		if len(updates) != 1 {
+			t.Fatalf("room_say decision message.updated count = %d, want 1", len(updates))
+		}
+		view := t5RequestsOf(t, updates[0])[0]
+		if updates[0]["_eventRoomId"] != office || view["status"] != shared.RequestStatusApproved ||
+			view["decisionMessageId"] != decID {
+			t.Fatalf("room_say request update = %v", updates[0])
+		}
+		if !t5SawMessageCreated(e, before, decID) {
+			t.Fatalf("room_say decision did not publish message.created for %s", decID)
+		}
+		// Result update republishes the request with the result projection.
+		beforeResult := e.app.Bus().LastID()
+		if err := e.app.UpdateRequestDecisionResult(e.ctx, reqID, shared.RequestResult{
+			Label: "task 已完成", RefID: "task_42", URL: "https://example.com/task/42",
+		}, ""); err != nil {
+			t.Fatalf("UpdateRequestDecisionResult: %v", err)
+		}
+		updates = t5UpdatedEventsFor(t, e, beforeResult, reqID)
+		if len(updates) != 1 {
+			t.Fatalf("result update message.updated count = %d, want 1", len(updates))
+		}
+		view = t5RequestsOf(t, updates[0])[0]
+		result, _ := view["result"].(map[string]any)
+		if view["status"] != shared.RequestStatusApproved || result["label"] != "task 已完成" ||
+			result["refId"] != "task_42" || result["url"] != "https://example.com/task/42" {
+			t.Fatalf("result update request projection = %v", view)
+		}
+
+		// Withdrawing an undecided request publishes withdrawn state.
+		pending := t5SendRequest(t, e, niuma, office, shared.RequestKindHandback, "withdraw me", "", "")
+		pendingID := messageID(t, pending)
+		beforeWithdraw := e.app.Bus().LastID()
+		if err := e.app.WithdrawRequest(e.ctx, pendingID, ""); err != nil {
+			t.Fatalf("WithdrawRequest: %v", err)
+		}
+		updates = t5UpdatedEventsFor(t, e, beforeWithdraw, pendingID)
+		if len(updates) != 1 {
+			t.Fatalf("withdraw message.updated count = %d, want 1", len(updates))
+		}
+		view = t5RequestsOf(t, updates[0])[0]
+		if view["status"] != shared.RequestStatusWithdrawn {
+			t.Fatalf("withdraw request projection = %v", view)
+		}
+
+		// Updating a missing request publishes nothing.
+		beforeMissing := e.app.Bus().LastID()
+		if err := e.app.UpdateRequestDecisionResult(e.ctx, "msg_missing", shared.RequestResult{Label: "nope"}, ""); err != nil {
+			t.Fatalf("missing result update: %v", err)
+		}
+		if updates := t5UpdatedEventsFor(t, e, beforeMissing, "msg_missing"); len(updates) != 0 {
+			t.Fatalf("missing request produced message.updated: %v", updates)
+		}
+	})
+
+	t.Run("boss http decision", func(t *testing.T) {
+		e, leader, leaderRoom, _, _, _ := t5Env(t)
+		req := t5SendRequest(t, e, leader, leaderRoom, shared.RequestKindFinalRollup, "boss publishes", "https://example.com/f", "")
+		reqID := messageID(t, req)
+		before := e.app.Bus().LastID()
+		msg, err := e.app.BossSendMessage(e.ctx, leaderRoom, shared.BossMessageInput{
+			Kind: shared.MessageText,
+			Content: shared.Content{
+				shared.DecisionPart(shared.DecisionContent{Request: reqID, Approve: true}),
+				shared.TextPart("同意"),
+			},
+		})
+		if err != nil {
+			t.Fatalf("boss decision: %v", err)
+		}
+		updates := t5UpdatedEventsFor(t, e, before, reqID)
+		if len(updates) != 1 {
+			t.Fatalf("boss decision message.updated count = %d, want 1", len(updates))
+		}
+		view := t5RequestsOf(t, updates[0])[0]
+		actor, _ := view["decidedBy"].(map[string]any)
+		if updates[0]["_eventRoomId"] != leaderRoom || view["status"] != shared.RequestStatusApproved ||
+			view["decisionMessageId"] != msg.ID || actor["isBoss"] != true {
+			t.Fatalf("boss decision request update = %v", updates[0])
+		}
+		if !t5SawMessageCreated(e, before, msg.ID) {
+			t.Fatalf("boss decision did not publish message.created for %s", msg.ID)
+		}
+	})
+}

@@ -53,6 +53,7 @@ func (a *App) UpdateRequestDecisionResult(ctx context.Context, requestMessageID 
 	if err := a.store.UpdateRequestDecisionResult(ctx, requestMessageID, requestResultClean(result), updatedAt); err != nil {
 		return internal(err)
 	}
+	a.publishRequestMessageUpdates(ctx, requestMessageID)
 	return nil
 }
 
@@ -65,7 +66,46 @@ func (a *App) WithdrawRequest(ctx context.Context, requestMessageID, updatedAt s
 	if err := a.store.WithdrawRequestDecision(ctx, requestMessageID, updatedAt); err != nil {
 		return internal(err)
 	}
+	a.publishRequestMessageUpdates(ctx, requestMessageID)
 	return nil
+}
+
+// requestDecisionIDs extracts deduped request message ids decided by a batch's
+// plans in first-seen order.
+func requestDecisionIDs(plans []sayMessagePlan) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(plans))
+	for _, plan := range plans {
+		for _, dp := range plan.decisions {
+			id := strings.TrimSpace(dp.requestID)
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// publishRequestMessageUpdates emits message.updated for each existing request
+// message after its derived decision state changed (decision, result update or
+// withdrawal). It reads/decorates the committed message and skips missing ids.
+func (a *App) publishRequestMessageUpdates(ctx context.Context, requestMessageIDs ...string) {
+	seen := map[string]bool{}
+	for _, requestMessageID := range requestMessageIDs {
+		requestMessageID = strings.TrimSpace(requestMessageID)
+		if requestMessageID == "" || seen[requestMessageID] {
+			continue
+		}
+		seen[requestMessageID] = true
+		msg, found, err := a.store.GetMessage(ctx, requestMessageID)
+		if err != nil || !found {
+			continue
+		}
+		decorated := a.DecorateMessage(ctx, msg)
+		a.publish("message.updated", map[string]any{"roomId": decorated.RoomID, "message": decorated})
+	}
 }
 
 func requestResultEmpty(r shared.RequestResult) bool {
@@ -742,6 +782,7 @@ func (a *App) bossRequestDecision(ctx context.Context, roomID string, in shared.
 	}
 	msg = a.DecorateMessage(ctx, msg)
 	a.publish("message.created", map[string]any{"roomId": roomID, "message": msg})
+	a.publishRequestMessageUpdates(ctx, requestDecisionIDs(plans)...)
 	a.PublishSiteChanges(ctx, changes)
 	a.enqueueSendBatch(ctx, roomID, cos.ID, []shared.Message{msg}, pendingInvite)
 	return msg, nil
