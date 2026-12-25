@@ -567,7 +567,26 @@ func (a *App) BossConfigRollback(ctx context.Context, agentID, auditID string, c
 	if verr := agents.Validate(cfg); verr != nil {
 		return shared.AgentDetail{}, verr
 	}
-	agent, _, _ := a.store.GetAgent(ctx, agentID)
+	agent, found, err := a.store.GetAgent(ctx, agentID)
+	if err != nil {
+		return shared.AgentDetail{}, internal(err)
+	}
+	if !found {
+		return shared.AgentDetail{}, mapNotFound("agent not found")
+	}
+	if a.nodeExecution {
+		node, nerr := a.resolveNodeForCreate(ctx, agent.NodeID)
+		if nerr != nil {
+			return shared.AgentDetail{}, nerr
+		}
+		effRuntime, effModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, cfg)
+		if effErr != nil {
+			return shared.AgentDetail{}, effErr
+		}
+		if vErr := validateNodeRuntimeModel(node, effRuntime, effModel); vErr != nil {
+			return shared.AgentDetail{}, vErr
+		}
+	}
 	before, err := a.store.GetAgentConfig(ctx, agentID)
 	if err != nil {
 		return shared.AgentDetail{}, internal(err)

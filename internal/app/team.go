@@ -380,12 +380,19 @@ func (a *App) WorkerConfigPatch(ctx context.Context, actorID, niumaID string, pa
 	if !shared.IsRuntime(newRuntime) {
 		return shared.AgentDetail{}, shared.BadArg("unsupported runtime " + newRuntime)
 	}
-	if a.nodeExecution && (newRuntime != niuma.Runtime || newModel != niuma.Model) {
+	_, runtimePatched := patchObj["runtime"]
+	_, modelPatched := patchObj["model"]
+	_, inheritPatched := patchObj["inheritLeaderConfig"]
+	if a.nodeExecution && (runtimePatched || modelPatched || inheritPatched) {
 		node, nerr := a.resolveNodeForCreate(ctx, niuma.NodeID)
 		if nerr != nil {
 			return shared.AgentDetail{}, nerr
 		}
-		if vErr := validateNodeRuntimeModel(node, newRuntime, newModel); vErr != nil {
+		effRuntime, effModel, effErr := a.effectiveRuntimeModelForConfig(ctx, niuma, merged)
+		if effErr != nil {
+			return shared.AgentDetail{}, effErr
+		}
+		if vErr := validateNodeRuntimeModel(node, effRuntime, effModel); vErr != nil {
 			return shared.AgentDetail{}, vErr
 		}
 	}

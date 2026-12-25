@@ -180,8 +180,16 @@ func TestM64NodeWebSocketHelloSnapshotAndHeartbeat(t *testing.T) {
 	nodeID := joined["node"].(map[string]any)["id"].(string)
 	nodeToken := joined["token"].(string)
 
-	// Create a leader on that node before the node connects (explicit nodeId is
-	// accepted while the node is still offline).
+	// Mark the node online first (as a heartbeat/hello would) so creation
+	// passes the online-node placement check; the WS hello below then carries
+	// the agent snapshot this test observes.
+	nodeCaps := json.RawMessage(`{"runtimes":[{"id":"fake","version":"in-process"}]}`)
+	if _, err := env.app.NodeConnected(ctx, nodeID, nodewire.Hello{
+		Protocol: nodewire.ProtocolVersion, Version: "test", Platform: "linux", Arch: "amd64",
+		Capabilities: nodeCaps,
+	}); err != nil {
+		t.Fatalf("mark node online before create: %v", err)
+	}
 	created, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{Name: "M64 Leader", Runtime: shared.RuntimeFake, NodeID: nodeID})
 	if err != nil {
 		t.Fatalf("create leader on node: %v", err)

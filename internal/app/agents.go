@@ -390,6 +390,24 @@ func (a *App) StopAgent(ctx context.Context, agentID string) (shared.Agent, erro
 	return agent, nil
 }
 
+// effectiveRuntimeModelForConfig resolves the runtime/model a config would
+// yield for agent, matching buildAgentSpec: niuma resolve through
+// EffectiveNiuma (leader inheritance), leaders/CoS through EffectiveLeader,
+// and the agent row is the final fallback.
+func (a *App) effectiveRuntimeModelForConfig(ctx context.Context, agent shared.Agent, cfg agents.Config) (string, string, *shared.Error) {
+	var eff agents.Effective
+	if agent.Role == shared.RoleNiuma && agent.LeaderID != "" {
+		leaderCfg, lerr := a.loadAgentConfig(ctx, agent.LeaderID)
+		if lerr != nil {
+			return "", "", lerr
+		}
+		eff = agents.EffectiveNiuma(leaderCfg, cfg)
+	} else {
+		eff = agents.EffectiveLeader(cfg)
+	}
+	return firstNonEmpty(eff.Runtime, agent.Runtime), firstNonEmpty(eff.Model, agent.Model), nil
+}
+
 // UpdateAgentConfig implements PATCH /api/v1/agents/{id}/config. The body is a
 // JSON merge-patch applied to the agent config; top-level runtime/model changes
 // are mirrored onto the agents row (effective on the next turn, D3 §3.2).
@@ -509,7 +527,10 @@ func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, 
 		newModel = mergedCfg.Model
 	}
 	runtimeChanged := newRuntime != agent.Runtime
-	if a.nodeExecution && (changedNodeID != "" || runtimeChanged || newModel != agent.Model) {
+	_, runtimePatched := p["runtime"]
+	_, modelPatched := p["model"]
+	_, inheritPatched := p["inheritLeaderConfig"]
+	if a.nodeExecution && (changedNodeID != "" || runtimePatched || modelPatched || inheritPatched) {
 		if !targetNodeResolved {
 			node, nerr := a.resolveNodeForCreate(ctx, agent.NodeID)
 			if nerr != nil {
@@ -517,7 +538,11 @@ func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, 
 			}
 			targetNode = node
 		}
-		if vErr := validateNodeRuntimeModel(targetNode, newRuntime, newModel); vErr != nil {
+		effRuntime, effModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, mergedCfg)
+		if effErr != nil {
+			return shared.AgentDetail{}, effErr
+		}
+		if vErr := validateNodeRuntimeModel(targetNode, effRuntime, effModel); vErr != nil {
 			return shared.AgentDetail{}, vErr
 		}
 	}
