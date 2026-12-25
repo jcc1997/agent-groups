@@ -10,7 +10,13 @@
 
 Hub 只规定每个术语[是什么、谁交给谁](../glossary.md)，里面写什么由每个项目自己定。这是 Agent Groups 项目的格式，所有 Track 共用一套。
 
-> **草案，待 Boss 确认。** 从原有模板整理而来。**先定 Frame**，其余从它推出来：Frame 说怎样算完成，Brief 据此切分，Handback 据此举证，Rollup 据此说变化。
+2026-12-25 与 Boss 确定。其余几项都从 Frame 推出来：
+
+| Frame 里写的 | 到了后面 |
+|---|---|
+| 做完以后怎样、这轮不做 | Brief 的「结果」「不要做」 |
+| 怎么验收 | Brief 的「怎么检查」，Handback 的「证据」，验收时照着走 |
+| 风险和未知 | Handback 的「和预想不同的」，会改变方向时写进 Rollup 的「需要决定」 |
 
 **Track**
 
@@ -61,6 +67,7 @@ DONE | ISSUES | BLOCKED
 结果          对照 Brief 逐条说
 证据          PR、SHA、命令及通过、失败、跳过数、截图
 没验证的      范围和原因
+和预想不同的  推翻了 Frame 或 Brief 里的哪个假设，没有就不写
 怎么回退
 卡在哪里      BLOCKED 时写谁能解除、什么时候再看
 新想法        没有就不写
@@ -69,6 +76,7 @@ DONE | ISSUES | BLOCKED
 **Rollup**
 
 ```text
+Track 的变化  离目标近了多少，依据是什么
 任务 — 状态 — 变化或下一步      一行一个，没变化的不写
 状态：进行中 / 待验收 / 已合并 / 已发布 / 阻塞 / 完成
 阻塞          卡在哪里，谁在处理
@@ -316,7 +324,7 @@ Boss 的体验验收以“能否据此直接判断”为标准；Leader 在现�
 
 ### 版本记录
 
-- **v3.4（2026-12-25，Boss 确定术语）**：引入 Track，由一位 Leader 长期负责。取消项目负责人，排序归 Track 的 Leader 和 Boss，合并顺序归集成人。Proposal 专指团队提出的新东西，请示类写进 Rollup 的「需要决定」。开头写明本项目对 Hub 各术语的格式（草案），原第 8 节模板并入。文件移到 `docs/project/`。需求归属的字段、工具和在途保护不变。首次开工和改动步骤移入仓库 skill，删除过期的示例与 2026-12-19 follow-up 快照（见 git 历史，未完成项以 Hub 需求和[质量待办](../engineering/improvement-plan.md)为准）。
+- **v3.4（2026-12-25，Boss 确定术语）**：引入 Track，由一位 Leader 长期负责。取消项目负责人，排序归 Track 的 Leader 和 Boss，合并顺序归集成人。Proposal 专指团队提出的新东西，请示类写进 Rollup 的「需要决定」。开头写明本项目对 Hub 各术语的格式，原第 8 节模板并入。文件移到 `docs/project/`。需求归属的字段、工具和在途保护不变。首次开工和改动步骤移入仓库 skill，删除过期的示例与 2026-12-19 follow-up 快照（见 git 历史，未完成项以 Hub 需求和[质量待办](../engineering/improvement-plan.md)为准）。
 - **v3.3（2026-12-21，Boss 裁决）**：明确 PR 验收前置条件——PR 必须无 conflict（mergeable/clean），有冲突先解决、rebase 最新 main 并重跑受影响检查，再提交验收；只改流程门禁表述，不改产品行为。
 - **v3.2（2026-12-21，Able Mason 同步 Boss 指示）**：新增「验收卡内容与验收环境」一节——验收卡内容 = 对应需求（可多个，Hub 功能 `req_20261221T070639_b9538eaf`）+ 功能简述 + PR/验收环境链接 + showcase 步骤；验收环境按需求准备初始数据与真实 runtime 作为 showcase（`req_20261221T070418_4abac233`）；验收卡应发在 leader 对话流、`/acceptances` 仅作待办 inbox（`req_20261221T070009_cc70193d`）；通过后系统以 Boss 身份在 leader 房间发结果卡（`req_20261221T064840_36e445f8`）。同步项目知识 `acceptance/card-convention.md`。
 - **v3.1（2026-12-20，G3 同步）**：只同步已变化的验证事实、不改规则——G3 本地验证入口落地，`make check` 纳入 web `pnpm test:unit`，新增 `make verify`（check → contract → race → distributed → e2e）与 [ci.md](../engineering/ci.md)；更新 §3/§5/§7 中“check 不含 test:unit / G3 未落地 / 仍只有 make check 人工门禁”的表述。G1 自动 CI、发布工作流接入与远端 required checks 仍待做；`test-distributed` F4 漂移（LEAD-20261220-10）已修复。

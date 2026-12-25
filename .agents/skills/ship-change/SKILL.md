@@ -27,12 +27,7 @@ description: Take one change in the Agent Groups repository from a Brief to a me
 
 ## 3. 交回
 
-推送分支，开 PR，rebase 到最新 main 且没有冲突。Handback 写清楚：
-
-```text
-DONE | ISSUES | BLOCKED
-PR 和 SHA / 跑过的命令及通过、失败、跳过数 / 没验证的范围 / 怎么回退
-```
+推送分支，开 PR，rebase 到最新 main 且没有冲突。按 [Playbook](../../../docs/project/playbook.md) 开头的格式写 Handback。
 
 证据必须来自这个 SHA。改了代码，旧证据就作废。跳过的测试不算通过。
 
