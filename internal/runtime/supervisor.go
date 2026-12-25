@@ -85,6 +85,14 @@ type agentSupervisor struct {
 	procReadyCh chan struct{}
 
 	writeMu sync.Mutex // serializes command writes to the driver pipe
+
+	// Fake script mode (AG_FAKE_SCRIPT) per-agent wake queue and worker.
+	fakeMu            sync.Mutex
+	fakeQueue         []*fakeScriptWake
+	fakeBusy          bool
+	fakeWorkerStarted bool
+	fakeWakeCh        chan struct{}
+	fakeCancel        context.CancelFunc
 }
 
 // retryableTimeoutEscalationThreshold is how many consecutive retryable turn
@@ -650,7 +658,7 @@ func (s *agentSupervisor) cancel(ctx context.Context) error {
 	case "dsh":
 		return s.cancelDSH(ctx)
 	case "fake":
-		return nil
+		return s.cancelFake(ctx)
 	default:
 		return s.cancelDriver(ctx)
 	}

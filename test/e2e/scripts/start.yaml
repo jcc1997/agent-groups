@@ -1,0 +1,58 @@
+# start.yaml —— 只用今天已有的工具，走一遍现在的产品能走到的地方：
+# Boss 和 CoS 聊两轮（CoS 问一个问题并给出建议）→ 建项目「记账本」、建 Leader 小周、
+# 建第一个 issue 并交给小周 → 小周回话、建 Niuma 阿牛、建 task、派活 → 阿牛回话。
+# 写法见 README.md。剧本不看收到了什么，只按顺序演。
+
+CoS:
+  # 第 1 次被叫醒：Boss 说了想法。CoS 问一个问题，并给出建议。
+  - - wait: 500ms
+    - room_say: 好，我先确认一件事：断网时只需要能看，还是也要能记？我建议也要能记，因为记账多半发生在外面，联网后再同步就行。
+
+  # 第 2 次：Boss 回答了。建项目、建 Leader 小周、建第一个 issue，并把它交给小周。
+  - - wait: 1s
+    - project_create: { name: 记账本, description: 断网也能记账、联网后自动同步的记账本 }
+      save: 项目
+    - agent_create: { role: leader, name: 小周, runtime: fake, projectId: $项目.id }
+      save: 小周
+    - agent_start: { agentId: $小周.agent.id }
+    - requirement_create:
+        projectId: $项目.id
+        title: 断网也能记账
+        goal: 断网时也能记三笔账，重启后三笔都在；联网后自动同步，不重复。
+        acceptance: 飞行模式下记三笔，重启后三笔都在。
+        ownerAgentId: $小周.agent.id
+      save: 需求
+    - wait: 500ms
+    - room_say: 我已经建好项目「记账本」，也把第一件事交给了小周，他会先写 Frame。
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            text: "小周，先做这个 issue「断网也能记账」（编号 $需求.id），先写 Frame，再拆出第一件事。"
+
+小周:
+  # 第 1 次被叫醒：CoS 在 Leader 房间派了第一个 issue。
+  - - wait: 1s
+    - room_say: 收到。我理解要做的是：断网时也能记三笔账，联网后从本地同步，重启后账还在、同步不重复。我先写 Frame，再拆出第一件事。
+    - wait: 500ms
+    - worker_spawn:
+        name: 阿牛
+        prompt: 负责记账本的页面和本地存储，按 Brief 做完并交回证据。
+      save: 阿牛
+    - task_create:
+        requirementId: $需求.id
+        title: 实现断网记账和本地存储
+        description: 记账页在断网时能写入本地存储，重启后三笔账都在；做完在 thread 里发 Handback，附上验证方式和证据。
+        ownerAgentId: $阿牛.agent.id
+      save: 任务
+    - wait: 500ms
+    - room_say:
+        roomId: $阿牛.roomId
+        messages:
+          - kind: text
+            text: "@阿牛 先做这个 task「实现断网记账和本地存储」（编号 $任务.id）。Brief 写在任务里了，有不清楚的在 thread 里问我。"
+
+阿牛:
+  # 第 1 次被叫醒：Leader 在团队房间派了 task。
+  - - wait: 1s
+    - room_say: 收到，Brief 看明白了。我会先把本地存储做出来，再补断网提示和重启验证；做完把证据发回来。
