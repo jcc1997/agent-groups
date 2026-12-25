@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 	"time"
 
@@ -91,18 +90,20 @@ func TestCoSNodePlacementDefaultAndExplicit(t *testing.T) {
 	}
 }
 
-// TestBossSiteChangeDoesNotQueueBossDelivery is the regression guard for the
-// B1 boss-backlog bug: when the boss (and the following cos) returns to
-// the boss room on meeting close, the boss room backlog must be delivered to the
-// cos only. "boss" is a site principal, not a deliverable agent: no
-// deliveries row / runtime send may ever be created for it.
+// TestBossSiteChangeDoesNotQueueBossDelivery pins Boss having no site: boss
+// moves (send/meeting) must never create an agent_sites row, a site.changed
+// event, or any deliveries/runtime sends for principal "boss"; the CoS stays
+// fixed in CoS Chat and receives Boss messages directly there.
 func TestBossSiteChangeDoesNotQueueBossDelivery(t *testing.T) {
 	e := newSecEnv(t)
 	res := e.mustCreateCoS(CreateCoSInput{Model: "m", Provider: "p"})
 	bossRoom := res.RoomID
+	secID := "cos"
 
-	// Boss + cos leave the boss room for a meeting.
-	created, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{Title: "Sync"})
+	leaderID, _, _ := e.createLeader("Leader A")
+	created, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{
+		Title: "Sync", ParticipantIDs: []string{leaderID},
+	})
 	if err != nil {
 		t.Fatalf("CreateMeetingDirect: %v", err)
 	}
@@ -110,42 +111,27 @@ func TestBossSiteChangeDoesNotQueueBossDelivery(t *testing.T) {
 	if meetingID == "" {
 		t.Fatalf("meeting create response = %v", created)
 	}
-
-	// While they are away, two messages land in the boss room backlog:
-	//   seq1 authored by the cos → backlog for boss (author != boss)
-	//   seq2 authored by the boss      → backlog for cos (author != cos)
-	now := nowString()
-	for _, m := range []shared.Message{
-		{ID: "msg_sec_backlog", RoomID: bossRoom, Seq: 1, AuthorID: "cos", AuthorKind: shared.AuthorCoS,
-			Content: shared.TextContent("cos note"), Kind: shared.MessageText, Mentions: json.RawMessage("[]"), CreatedAt: now},
-		{ID: "msg_boss_backlog", RoomID: bossRoom, Seq: 2, AuthorID: shared.BossMemberID, AuthorKind: shared.AuthorBoss,
-			Content: shared.TextContent("boss note"), Kind: shared.MessageText, Mentions: json.RawMessage("[]"), CreatedAt: now},
-	} {
-		if ierr := e.store.InsertMessage(e.ctx, m); ierr != nil {
-			t.Fatalf("insert backlog message %s: %v", m.ID, ierr)
-		}
+	if _, has, serr := e.store.GetSite(e.ctx, shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss site row after meeting create: has=%v err=%v, want none", has, serr)
+	}
+	if got := e.siteRow(secID); got != bossRoom {
+		t.Fatalf("cos site after meeting create = %s, want CoS Chat %s", got, bossRoom)
 	}
 
-	// Meeting close: boss + cos return to the boss room. The cos's
-	// backlog (seq2) is delivered; the boss gets no delivery at all.
-	if _, err := e.app.CloseMeeting(e.ctx, shared.BossMemberID, meetingID); err != nil {
-		t.Fatalf("CloseMeeting: %v", err)
+	// Boss speaks in CoS Chat: the CoS receives it directly; no boss delivery.
+	if _, err := e.app.BossSendMessage(e.ctx, bossRoom, shared.BossMessageInput{
+		Kind: shared.MessageText, Content: shared.TextContent("boss note"),
+	}); err != nil {
+		t.Fatalf("boss send in boss room: %v", err)
 	}
-	if got := e.siteRow(shared.BossMemberID); got != bossRoom {
-		t.Fatalf("boss site after close = %s, want boss room %s", got, bossRoom)
-	}
-	if got := e.siteRow("cos"); got != bossRoom {
-		t.Fatalf("cos site after close = %s, want boss room %s", got, bossRoom)
-	}
-
 	deadline := time.Now().Add(3 * time.Second)
 	secDelivered := false
 	for time.Now().Before(deadline) {
 		var bossRows, secRows int
 		_ = e.db.QueryRow(`SELECT COUNT(*) FROM deliveries WHERE agent_id = ?`, shared.BossMemberID).Scan(&bossRows)
-		_ = e.db.QueryRow(`SELECT COUNT(*) FROM deliveries WHERE agent_id = ? AND room_id = ?`, "cos", bossRoom).Scan(&secRows)
+		_ = e.db.QueryRow(`SELECT COUNT(*) FROM deliveries WHERE agent_id = ? AND room_id = ?`, secID, bossRoom).Scan(&secRows)
 		if bossRows > 0 {
-			t.Fatalf("boss site change queued %d delivery row(s) for principal boss", bossRows)
+			t.Fatalf("boss send queued %d delivery row(s) for principal boss", bossRows)
 		}
 		if secRows >= 1 {
 			secDelivered = true
@@ -154,9 +140,18 @@ func TestBossSiteChangeDoesNotQueueBossDelivery(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if !secDelivered {
-		t.Fatalf("cos did not receive the boss-room backlog after meeting close")
+		t.Fatalf("cos did not receive the Boss message in CoS Chat")
 	}
-	// Give the dispatcher a moment to flush anything late; boss must stay clean.
+
+	if _, err := e.app.CloseMeeting(e.ctx, shared.BossMemberID, meetingID); err != nil {
+		t.Fatalf("CloseMeeting: %v", err)
+	}
+	if _, has, serr := e.store.GetSite(e.ctx, shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss site row after close: has=%v err=%v, want none", has, serr)
+	}
+	if got := e.siteRow(secID); got != bossRoom {
+		t.Fatalf("cos site after close = %s, want CoS Chat %s", got, bossRoom)
+	}
 	time.Sleep(80 * time.Millisecond)
 	var bossRows int
 	if err := e.db.QueryRow(`SELECT COUNT(*) FROM deliveries WHERE agent_id = ?`, shared.BossMemberID).Scan(&bossRows); err != nil {

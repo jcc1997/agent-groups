@@ -325,9 +325,9 @@ func (e *appEnv) pendingCards(agentID string) []shared.Card {
 }
 
 // seedCoS inserts the singleton cos agent + boss room, adds the
-// cos to existing leader/acceptance/meeting rooms and points boss +
-// cos sites at the boss room. It mirrors what POST /api/v1/cos does
-// (B2) so legacy app tests can exercise cos-aware behavior.
+// cos to existing leader/acceptance/meeting rooms and points the cos
+// site at the boss room (Boss has no site). It mirrors what POST /api/v1/cos
+// does (B2) so legacy app tests can exercise cos-aware behavior.
 func (e *appEnv) seedCoS() (agentID, bossRoomID string) {
 	e.t.Helper()
 	ctx := context.Background()
@@ -362,7 +362,6 @@ func (e *appEnv) seedCoS() (agentID, bossRoomID string) {
 			}
 		}
 	}
-	_ = e.store.SetSite(ctx, shared.BossMemberID, bossRoomID, now)
 	_ = e.store.SetSite(ctx, secID, bossRoomID, now)
 	return secID, bossRoomID
 }

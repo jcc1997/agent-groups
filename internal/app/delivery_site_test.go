@@ -142,46 +142,58 @@ func TestM7FlushSiteGateRechecksBeforeSend(t *testing.T) {
 	}
 }
 
-// TestM7CoSDeliveryFollowsBoss: cos's live delivery and backlog
-// follow the boss's site (boss room / leader room / meeting), never an
-// independent site.
-func TestM7CoSDeliveryFollowsBoss(t *testing.T) {
+// TestM7CoSDeliveryFixedToCoSChat: CoS is fixed in CoS Chat (boss room) and
+// is directly delivered only Boss messages there; Boss messages in Leader
+// rooms go to those Leaders, never to the CoS, and never move either site.
+func TestM7CoSDeliveryFixedToCoSChat(t *testing.T) {
 	e := newM7Env(t)
 	leaderA, roomA := e.createLeader("Leader A")
 	leaderB, roomB := e.createLeader("Leader B")
-	secID, _ := e.seedCoS()
+	secID, bossRoom := e.seedCoS()
 
-	// Boss posts in leader A's room: boss + cos move to roomA and both
-	// leader A and the cos receive the message.
+	// Boss posts in leader A's room: leader A receives it live; the CoS is not
+	// directly delivered and stays in CoS Chat. Boss has no site.
 	e.bossSend(roomA, "hello A")
 	waitSendsA := e.waitSends(leaderA, 1)
 	if len(waitSendsA) == 0 || !strings.Contains(waitSendsA[0].text, "hello A") {
 		t.Fatalf("leader A live delivery missing:\n%+v", waitSendsA)
 	}
-	secSends := e.waitSends(secID, 1)
-	if len(secSends) == 0 || !strings.Contains(secSends[0].text, "hello A") {
-		t.Fatalf("cos did not receive backlog for boss's new site:\n%+v", secSends)
+	time.Sleep(80 * time.Millisecond)
+	if sends := e.rt.sendsFor(secID); len(sends) != 0 {
+		t.Fatalf("cos was directly delivered an out-of-site leader-room message:\n%+v", sends)
 	}
-	if e.siteRow(secID) != roomA || e.siteRow(shared.BossMemberID) != roomA {
-		t.Fatalf("boss/cos site = %s/%s, want %s", e.siteRow(shared.BossMemberID), e.siteRow(secID), roomA)
+	if got := e.siteRow(secID); got != bossRoom {
+		t.Fatalf("cos site after leader-room boss message = %s, want CoS Chat %s", got, bossRoom)
+	}
+	if _, has, serr := e.store.GetSite(e.ctx, shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss site row after leader-room send: has=%v err=%v, want none", has, serr)
 	}
 	if got := e.siteRow(leaderB); got != roomB {
 		t.Fatalf("leader B moved unexpectedly to %s", got)
 	}
 
-	// Next boss message is in leader B's room: cos follows, B receives live.
+	// Boss message in leader B's room: B receives it live; CoS still gets none.
 	e.bossSend(roomB, "hello B")
 	waitSendsB := e.waitSends(leaderB, 1)
 	if len(waitSendsB) == 0 || !strings.Contains(waitSendsB[0].text, "hello B") {
 		t.Fatalf("leader B live delivery missing:\n%+v", waitSendsB)
 	}
-	secSends = e.waitSends(secID, 2)
-	last := secSends[len(secSends)-1]
-	if !strings.Contains(last.text, "hello B") {
-		t.Fatalf("cos did not receive the leader B message after following boss:\n%+v", secSends)
+	time.Sleep(80 * time.Millisecond)
+	if sends := e.rt.sendsFor(secID); len(sends) != 0 {
+		t.Fatalf("cos was directly delivered an out-of-site leader-room message:\n%+v", sends)
 	}
-	if e.siteRow(secID) != roomB {
-		t.Fatalf("cos site = %s, want %s", e.siteRow(secID), roomB)
+	if got := e.siteRow(secID); got != bossRoom {
+		t.Fatalf("cos site after leader B message = %s, want CoS Chat %s", got, bossRoom)
+	}
+
+	// Boss speaks in CoS Chat: the CoS receives that directly.
+	e.bossSend(bossRoom, "hello CoS")
+	secSends := e.waitSends(secID, 1)
+	if len(secSends) == 0 || !strings.Contains(secSends[0].text, "hello CoS") {
+		t.Fatalf("cos did not receive Boss message in CoS Chat:\n%+v", secSends)
+	}
+	if got := e.siteRow(secID); got != bossRoom {
+		t.Fatalf("cos site after CoS Chat message = %s, want CoS Chat %s", got, bossRoom)
 	}
 }
 

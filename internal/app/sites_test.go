@@ -149,7 +149,7 @@ func (e *m7Env) createNiuma(leaderID, name string) (agentID, roomID string) {
 
 // seedCoS inserts the singleton cos agent + boss room and adds the
 // cos to every existing leader/acceptance room (what B2's POST /cos
-// does in production), plus boss/cos sites = boss room.
+// does in production), plus the cos fixed site = boss room (Boss has no site).
 func (e *m7Env) seedCoS() (agentID, bossRoomID string) {
 	e.t.Helper()
 	now := nowString()
@@ -183,7 +183,6 @@ func (e *m7Env) seedCoS() (agentID, bossRoomID string) {
 			}
 		}
 	}
-	_ = e.store.SetSite(e.ctx, shared.BossMemberID, bossRoomID, now)
 	_ = e.store.SetSite(e.ctx, secID, bossRoomID, now)
 	return secID, bossRoomID
 }
@@ -285,7 +284,7 @@ func (e *m7Env) waitSends(agentID string, n int) []m7Send {
 
 // ----- site model tests -----
 
-func TestM7ListSitesDefaultsBossLeaderNiuma(t *testing.T) {
+func TestM7ListSitesDefaultsLeaderNiumaNoBoss(t *testing.T) {
 	e := newM7Env(t)
 	leaderID, leaderRoom := e.createLeader("Leader A")
 	niumaID, officeRoom := e.createNiuma(leaderID, "Niuma A")
@@ -298,12 +297,16 @@ func TestM7ListSitesDefaultsBossLeaderNiuma(t *testing.T) {
 	for _, s := range sites {
 		byID[s.AgentID] = s
 	}
-	boss, ok := byID[shared.BossMemberID]
-	if !ok {
-		t.Fatalf("boss site missing: %+v", sites)
+	if _, ok := byID[shared.BossMemberID]; ok {
+		t.Fatalf("ListSites included Boss (boss has no site): %+v", sites)
 	}
-	if boss.Role != shared.RoleBoss || boss.CurrentRoomID != leaderRoom || boss.Room.Kind != shared.RoomLeader || boss.DisplayName != "Boss" {
-		t.Fatalf("boss default site = %+v, want leader room %s", boss, leaderRoom)
+	if _, has, serr := e.store.GetSite(e.ctx, shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss site row: has=%v err=%v, want none", has, serr)
+	}
+	if _, serr := e.app.CurrentSite(e.ctx, shared.BossMemberID); serr == nil {
+		t.Fatalf("CurrentSite(boss) succeeded, want NOT_FOUND")
+	} else if se, ok := shared.AsError(serr); !ok || se.Code != shared.CodeNotFound {
+		t.Fatalf("CurrentSite(boss) error = %v, want NOT_FOUND", serr)
 	}
 	leader, ok := byID[leaderID]
 	if !ok || leader.CurrentRoomID != leaderRoom || leader.Room.Kind != shared.RoomLeader || leader.Role != shared.RoleLeader {
@@ -318,50 +321,41 @@ func TestM7ListSitesDefaultsBossLeaderNiuma(t *testing.T) {
 	}
 }
 
-func TestM7BossSiteMovesAndCoSFollows(t *testing.T) {
+func TestM7CoSSiteFixedAndBossHasNoSite(t *testing.T) {
 	e := newM7Env(t)
 	leaderA, roomA := e.createLeader("Leader A")
 	leaderB, roomB := e.createLeader("Leader B")
 	secID, bossRoom := e.seedCoS()
 
-	// Seed: boss + cos start at the boss room.
-	if got := e.siteRow(shared.BossMemberID); got != bossRoom {
-		t.Fatalf("boss initial site = %s, want boss room %s", got, bossRoom)
+	// Seed: Boss has no site row; CoS is fixed in CoS Chat (boss room).
+	if _, has, serr := e.store.GetSite(e.ctx, shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss initial site row: has=%v err=%v, want none", has, serr)
 	}
 	if got := e.siteRow(secID); got != bossRoom {
-		t.Fatalf("cos initial site = %s, want boss room %s", got, bossRoom)
+		t.Fatalf("cos initial site = %s, want CoS Chat %s", got, bossRoom)
 	}
 
-	// Boss posts in leader B's room: boss site -> roomB, cos follows.
+	// Boss posts in leader B's room: Boss still has no site and CoS stays in
+	// CoS Chat with no site.changed event for either.
 	before := e.app.Bus().LastID()
 	e.bossSend(roomB, "hello B")
-	if got := e.siteRow(shared.BossMemberID); got != roomB {
-		t.Fatalf("boss site after send = %s, want %s", got, roomB)
+	if _, has, serr := e.store.GetSite(e.ctx, shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss site row after send: has=%v err=%v, want none", has, serr)
 	}
-	if got := e.siteRow(secID); got != roomB {
-		t.Fatalf("cos site after boss send = %s, want %s", got, roomB)
+	if got := e.siteRow(secID); got != bossRoom {
+		t.Fatalf("cos site after boss send = %s, want CoS Chat %s", got, bossRoom)
 	}
 	evs := e.eventTypesSince(before)
-	var changes []map[string]any
 	for _, raw := range evs["site.changed"] {
 		var p map[string]any
 		_ = json.Unmarshal(raw, &p)
-		changes = append(changes, p)
-	}
-	foundSec, foundBoss := false, false
-	for _, c := range changes {
-		if c["agentId"] == secID && c["role"] == shared.RoleCoS && c["currentRoomId"] == roomB && c["reason"] == SiteReasonSend {
-			foundSec = true
+		if p["agentId"] == shared.BossMemberID || p["agentId"] == secID {
+			t.Fatalf("boss send emitted site.changed for boss/cos: %v", p)
 		}
-		if c["agentId"] == shared.BossMemberID && c["role"] == shared.RoleBoss && c["currentRoomId"] == roomB {
-			foundBoss = true
-		}
-	}
-	if !foundBoss || !foundSec {
-		t.Fatalf("site.changed events = %v, want boss + cos moves", changes)
 	}
 
-	// Boss posts in leader A's room: the leader A is force-recalled there.
+	// Boss posts in leader A's room after A moved to its office: A is
+	// force-recalled there; Boss/CoS still do not move.
 	e.createNiuma(leaderA, "Niuma A")
 	leaderAOffice := e.officeFor(t, leaderA)
 	if _, err := e.app.RoomEnter(e.ctx, leaderA, leaderAOffice); err != nil {
@@ -378,12 +372,17 @@ func TestM7BossSiteMovesAndCoSFollows(t *testing.T) {
 	if got := e.siteRow(leaderB); got != roomB {
 		t.Fatalf("leader B site should stay %s, got %s", roomB, got)
 	}
-	// A was recalled not because of membership change: still only a member.
+	if got := e.siteRow(secID); got != bossRoom {
+		t.Fatalf("cos site after recall = %s, want CoS Chat %s", got, bossRoom)
+	}
 	evs = e.eventTypesSince(before)
 	recallFound := false
 	for _, raw := range evs["site.changed"] {
 		var p map[string]any
 		_ = json.Unmarshal(raw, &p)
+		if p["agentId"] == shared.BossMemberID || p["agentId"] == secID {
+			t.Fatalf("boss leader-room send emitted site.changed for boss/cos: %v", p)
+		}
 		if p["agentId"] == leaderA && p["reason"] == SiteReasonForceRecall && p["currentRoomId"] == roomA {
 			recallFound = true
 		}
@@ -406,7 +405,7 @@ func TestM7MentionsForceRecallRules(t *testing.T) {
 	e := newM7Env(t)
 	leaderA, _ := e.createLeader("Leader A")
 	leaderB, _ := e.createLeader("Leader B")
-	secID, _ := e.seedCoS()
+	secID, bossRoom := e.seedCoS()
 
 	// Boss creates a meeting with both leaders: everyone enters meeting room.
 	res, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{
@@ -474,14 +473,14 @@ func TestM7MentionsForceRecallRules(t *testing.T) {
 	}
 	_ = before
 
-	// CoS mention (while sited in the meeting room with boss) recalls a
-	// current member. Leader B leaves again, then cos mentions B.
+	// CoS mention (CoS is fixed in CoS Chat but is a meeting member and may
+	// speak there) recalls the current member Leader B. Leader B leaves again,
+	// then cos mentions B.
 	if _, err := e.app.RoomEnter(e.ctx, leaderB, leaderBRoom); err != nil {
 		t.Fatalf("leader B leave meeting again: %v", err)
 	}
-	e.waitCaughtUp(secID, meetingRoom)
-	// CoS's room_say must not move the cos (follows boss) but the
-	// mention recalls B.
+	// CoS room_say must not move the cos (fixed CoS Chat) but the mention
+	// recalls B.
 	if _, serr := e.callTool(secID, "room_say", map[string]any{
 		"roomId": meetingRoom, "mentions": []string{leaderB},
 		"messages": []map[string]any{{"kind": "text", "content": []any{"B please join"}}},
@@ -491,8 +490,11 @@ func TestM7MentionsForceRecallRules(t *testing.T) {
 	if got := e.siteRow(leaderB); got != meetingRoom {
 		t.Fatalf("cos mention site = %s, want %s", got, meetingRoom)
 	}
-	if got := e.siteRow(secID); got != e.siteRow(shared.BossMemberID) {
-		t.Fatalf("cos site %s != boss site %s", got, e.siteRow(shared.BossMemberID))
+	if got := e.siteRow(secID); got != bossRoom {
+		t.Fatalf("cos site = %s, want CoS Chat %s", got, bossRoom)
+	}
+	if _, has, serr := e.store.GetSite(e.ctx, shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss site row after cos mention: has=%v err=%v, want none", has, serr)
 	}
 }
 
@@ -510,7 +512,7 @@ func TestM7RoomEnterRules(t *testing.T) {
 	leaderA, roomA := e.createLeader("Leader A")
 	leaderB, roomB := e.createLeader("Leader B")
 	niumaID, officeRoom := e.createNiuma(leaderA, "Niuma A")
-	secID, _ := e.seedCoS()
+	secID, bossRoom := e.seedCoS()
 
 	// Non-member cannot enter another leader's room.
 	_, err := e.app.RoomEnter(e.ctx, leaderB, roomA)
@@ -557,27 +559,36 @@ func TestM7RoomEnterRules(t *testing.T) {
 		t.Fatalf("room_enter site.changed = %v", p)
 	}
 
-	// CoS room_enter is a no-op returning the boss's current site.
-	bossBefore := e.siteRow(shared.BossMemberID)
+	// Niuma room_enter is rejected even for its own team room (site always office).
+	if _, err := e.app.RoomEnter(e.ctx, niumaID, officeRoom); err == nil {
+		t.Fatalf("niuma room_enter own office succeeded, want rejection")
+	} else if se, ok := shared.AsError(err); !ok || se.Code != shared.CodeForbidden {
+		t.Fatalf("niuma room_enter own office error = %v, want FORBIDDEN", err)
+	}
+	if got := e.siteRow(niumaID); got != officeRoom {
+		t.Fatalf("niuma site = %s, want team office %s", got, officeRoom)
+	}
+
+	// CoS room_enter is a no-op returning its fixed CoS Chat site.
 	secOut, err := e.app.RoomEnter(e.ctx, secID, roomA)
 	if err != nil {
 		t.Fatalf("cos room_enter: %v", err)
 	}
-	if secOut["noOp"] != true || secOut["currentRoomId"] != bossBefore || secOut["roomId"] != bossBefore {
-		t.Fatalf("cos room_enter result = %v, want boss site %s", secOut, bossBefore)
+	if secOut["noOp"] != true || secOut["currentRoomId"] != bossRoom || secOut["roomId"] != bossRoom {
+		t.Fatalf("cos room_enter result = %v, want CoS Chat %s", secOut, bossRoom)
 	}
-	if got := e.siteRow(secID); got != bossBefore {
-		t.Fatalf("cos site moved to %s, want %s", got, bossBefore)
+	if got := e.siteRow(secID); got != bossRoom {
+		t.Fatalf("cos site moved to %s, want CoS Chat %s", got, bossRoom)
 	}
-	if got := e.siteRow(shared.BossMemberID); got != bossBefore {
-		t.Fatalf("boss site moved by cos room_enter: %s -> %s", bossBefore, got)
+	if _, has, serr := e.store.GetSite(e.ctx, shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss site row present after cos room_enter: has=%v err=%v", has, serr)
 	}
 }
 
 func TestM7AcceptanceDoesNotMoveSiteAndCloseRestoresLeaderRoom(t *testing.T) {
 	e := newM7Env(t)
 	leaderID, leaderRoom := e.createLeader("Leader A")
-	secID, _ := e.seedCoS()
+	secID, bossRoom := e.seedCoS()
 
 	// Create project + issue directly for the acceptance flow.
 	now := nowString()
@@ -603,8 +614,11 @@ func TestM7AcceptanceDoesNotMoveSiteAndCloseRestoresLeaderRoom(t *testing.T) {
 	if got := e.siteRow(leaderID); got != leaderRoom {
 		t.Fatalf("acceptance_submit changed leader site to %s", got)
 	}
-	if got := e.siteRow(shared.BossMemberID); got == leaderRoom {
-		t.Fatalf("acceptance_submit moved boss site into the leader room")
+	if _, has, gerr := e.store.GetSite(e.ctx, shared.BossMemberID); gerr != nil || has {
+		t.Fatalf("acceptance_submit created boss site row: has=%v err=%v", has, gerr)
+	}
+	if got := e.siteRow(secID); got != bossRoom {
+		t.Fatalf("acceptance_submit moved cos site to %s, want CoS Chat %s", got, bossRoom)
 	}
 	// Room members: boss + leader + cos; niuma never.
 	members, _ := e.store.RoomMembers(e.ctx, accRoom)
@@ -620,15 +634,16 @@ func TestM7AcceptanceDoesNotMoveSiteAndCloseRestoresLeaderRoom(t *testing.T) {
 		t.Fatalf("acceptance_submit emitted todo events: %v", evs)
 	}
 
-	// Boss enters the acceptance room by sending a message; cos follows.
+	// Boss talks in the acceptance conversation (leader room): Boss has no
+	// site and CoS stays in CoS Chat.
 	e.bossSend(accRoom, "let me review")
-	if got := e.siteRow(shared.BossMemberID); got != accRoom {
-		t.Fatalf("boss site after acceptance send = %s, want %s", got, accRoom)
+	if _, has, gerr := e.store.GetSite(e.ctx, shared.BossMemberID); gerr != nil || has {
+		t.Fatalf("boss site row after acceptance send: has=%v err=%v, want none", has, gerr)
 	}
-	if got := e.siteRow(secID); got != accRoom {
-		t.Fatalf("cos site after boss acceptance send = %s, want %s", got, accRoom)
+	if got := e.siteRow(secID); got != bossRoom {
+		t.Fatalf("cos site after boss acceptance send = %s, want CoS Chat %s", got, bossRoom)
 	}
-	// Leader also enters the acceptance room to respond.
+	// Leader also enters the acceptance conversation to respond.
 	if _, err := e.app.RoomEnter(e.ctx, leaderID, accRoom); err != nil {
 		t.Fatalf("leader room_enter acceptance: %v", err)
 	}
@@ -636,18 +651,18 @@ func TestM7AcceptanceDoesNotMoveSiteAndCloseRestoresLeaderRoom(t *testing.T) {
 		t.Fatalf("leader site = %s, want %s", got, accRoom)
 	}
 
-	// Approve: acceptance accepted, the leader room stays open, boss/leader are
-	// in the leader room, cos follows boss; card message.updated; no todo events.
+	// Approve: acceptance accepted, the leader room stays open, leader stays in
+	// the leader room, Cos stays in CoS Chat, Boss has no site; no todo events.
 	before = e.app.Bus().LastID()
 	e.bossDecide(accRoom, cardID, shared.DecisionApproved)
-	if got := e.siteRow(shared.BossMemberID); got != leaderRoom {
-		t.Fatalf("boss site after acceptance close = %s, want leader room %s", got, leaderRoom)
+	if _, has, gerr := e.store.GetSite(e.ctx, shared.BossMemberID); gerr != nil || has {
+		t.Fatalf("boss site row after acceptance close: has=%v err=%v, want none", has, gerr)
 	}
 	if got := e.siteRow(leaderID); got != leaderRoom {
 		t.Fatalf("leader site after acceptance close = %s, want leader room %s", got, leaderRoom)
 	}
-	if got := e.siteRow(secID); got != leaderRoom {
-		t.Fatalf("cos site after acceptance close = %s, want leader room %s", got, leaderRoom)
+	if got := e.siteRow(secID); got != bossRoom {
+		t.Fatalf("cos site after acceptance close = %s, want CoS Chat %s", got, bossRoom)
 	}
 	evs = e.eventTypesSince(before)
 	if len(evs["message.updated"]) == 0 {
@@ -672,7 +687,8 @@ func TestM7MeetingEnterAndCloseSites(t *testing.T) {
 	leaderB, roomB := e.createLeader("Leader B")
 	secID, bossRoom := e.seedCoS()
 
-	// Boss creates a meeting: participants (boss, cos, A, B) all enter.
+	// Boss creates a meeting: only Leaders enter the meeting room; Boss has no
+	// site, CoS stays in CoS Chat and Niuma stays in its team office.
 	res, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{
 		Title: "Q4 sync", Agenda: "agenda", ParticipantIDs: []string{leaderA, leaderB},
 	})
@@ -681,14 +697,20 @@ func TestM7MeetingEnterAndCloseSites(t *testing.T) {
 	}
 	meetingRoom := res["roomId"].(string)
 	meetingID := res["meetingId"].(string)
-	for _, pid := range []string{shared.BossMemberID, secID, leaderA, leaderB} {
+	for _, pid := range []string{leaderA, leaderB} {
 		if got := e.siteRow(pid); got != meetingRoom {
 			t.Fatalf("site[%s] = %s, want meeting room %s", pid, got, meetingRoom)
 		}
 	}
+	if _, has, gerr := e.store.GetSite(e.ctx, shared.BossMemberID); gerr != nil || has {
+		t.Fatalf("boss site row after meeting_create: has=%v err=%v, want none", has, gerr)
+	}
+	if got := e.siteRow(secID); got != bossRoom {
+		t.Fatalf("cos site after meeting_create = %s, want CoS Chat %s", got, bossRoom)
+	}
 	participants, _ := e.store.ListMeetingParticipants(e.ctx, meetingID)
 	for _, p := range participants {
-		want := map[string]string{shared.BossMemberID: bossRoom, secID: bossRoom, leaderA: roomA, leaderB: roomB}[p.AgentID]
+		want := map[string]string{shared.BossMemberID: "", secID: bossRoom, leaderA: roomA, leaderB: roomB}[p.AgentID]
 		if p.PreMeetingSiteID != want {
 			t.Fatalf("participant %s preMeetingSite = %q, want %q", p.AgentID, p.PreMeetingSiteID, want)
 		}
@@ -709,11 +731,11 @@ func TestM7MeetingEnterAndCloseSites(t *testing.T) {
 	if got := e.siteRow(leaderB); got != roomB {
 		t.Fatalf("recalled leader B after close = %s, want preserved %s", got, roomB)
 	}
-	if got := e.siteRow(shared.BossMemberID); got != bossRoom {
-		t.Fatalf("boss after close = %s, want %s", got, bossRoom)
+	if _, has, gerr := e.store.GetSite(e.ctx, shared.BossMemberID); gerr != nil || has {
+		t.Fatalf("boss site row after close: has=%v err=%v, want none", has, gerr)
 	}
 	if got := e.siteRow(secID); got != bossRoom {
-		t.Fatalf("cos after close = %s, want %s", got, bossRoom)
+		t.Fatalf("cos after close = %s, want CoS Chat %s", got, bossRoom)
 	}
 	_ = out
 
@@ -756,7 +778,7 @@ func TestM7WhoamiSiteFields(t *testing.T) {
 	if serr != nil {
 		t.Fatalf("whoami: %v", serr)
 	}
-	// boss sent in boss room -> cos followed to boss room; leader stays.
+	// boss spoke in boss room; leader stays in its leader room and cos stays fixed in CoS Chat.
 	if out["agentId"] != leaderID || out["role"] != shared.RoleLeader {
 		t.Fatalf("whoami identity = %v", out)
 	}
@@ -805,24 +827,17 @@ func TestM7RoomReadDoesNotChangeSite(t *testing.T) {
 	}
 }
 
-// TestM7BossSiteChangeNeverQueuesDelivery is a regression test for a B1 bug
-// (reported by B2): PublishSiteChanges used to run site-change delivery for the
-// boss principal too, creating deliveries/runtime.Send for agent_id="boss".
-// Only the site.changed event may be emitted for boss; agents still get backlog.
+// TestM7BossSiteChangeNeverQueuesDelivery pins Boss having no site: meeting
+// and boss sends never create a boss agent_sites row, never emit
+// site.changed for boss/cos, and never queue deliveries for principal "boss".
+// Boss messages in CoS Chat are delivered directly to the fixed CoS.
 func TestM7BossSiteChangeNeverQueuesDelivery(t *testing.T) {
 	e := newM7EnvWindow(t, 20*time.Millisecond)
 	leaderID, _ := e.createLeader("Leader A")
 	secID, bossRoom := e.seedCoS()
 
-	// CoS posts a message in the boss room (boss cursor stays 0 → unread).
-	if _, serr := e.callTool(secID, "room_say", map[string]any{
-		"roomId": bossRoom, "messages": []map[string]any{{"kind": "text", "content": []any{"boss room note"}}},
-	}); serr != nil {
-		t.Fatalf("cos room_say boss room: %v", serr)
-	}
-
-	// Boss creates and closes a meeting: boss returns to the boss room with a
-	// non-zero backlog (the cos message) → site change reason meeting_leave.
+	// Boss creates and closes a meeting: only the leader moves; Boss/CoS stay
+	// put (no site.changed event for either).
 	res, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{Title: "Sync", ParticipantIDs: []string{leaderID}})
 	if err != nil {
 		t.Fatalf("create meeting: %v", err)
@@ -832,39 +847,47 @@ func TestM7BossSiteChangeNeverQueuesDelivery(t *testing.T) {
 	if _, err := e.app.CloseMeeting(e.ctx, shared.BossMemberID, meetingID); err != nil {
 		t.Fatalf("close meeting: %v", err)
 	}
-	if got := e.siteRow(shared.BossMemberID); got != bossRoom {
-		t.Fatalf("boss site after close = %s, want boss room %s", got, bossRoom)
+	if _, has, serr := e.store.GetSite(e.ctx, shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss site row after close: has=%v err=%v, want none", has, serr)
 	}
-	// site.changed for boss is still emitted.
-	sawBossEvent := false
+	if got := e.siteRow(secID); got != bossRoom {
+		t.Fatalf("cos site after close = %s, want CoS Chat %s", got, bossRoom)
+	}
 	for _, raw := range e.eventTypesSince(before)["site.changed"] {
 		var p map[string]any
 		_ = json.Unmarshal(raw, &p)
-		if p["agentId"] == shared.BossMemberID && p["currentRoomId"] == bossRoom {
-			sawBossEvent = true
+		if p["agentId"] == shared.BossMemberID || p["agentId"] == secID {
+			t.Fatalf("meeting close emitted site.changed for boss/cos: %v", p)
 		}
 	}
-	if !sawBossEvent {
-		t.Fatalf("boss site.changed event missing after meeting close")
-	}
 
-	// Give the dispatcher time to flush anything queued, then assert NO delivery
-	// (or runtime send) ever targeted agent_id "boss".
-	time.Sleep(200 * time.Millisecond)
+	// Boss speaks in CoS Chat: direct delivery to the fixed CoS; no boss row.
+	if _, err := e.app.BossSendMessage(e.ctx, bossRoom, shared.BossMessageInput{
+		Kind: shared.MessageText, Content: shared.TextContent("boss to cos"),
+	}); err != nil {
+		t.Fatalf("boss send in boss room: %v", err)
+	}
+	e.waitSends(secID, 1)
+	e.waitCaughtUp(secID, bossRoom)
+	time.Sleep(80 * time.Millisecond)
+
 	rows, err := e.store.ListDeliveriesByStatus(e.ctx, "applied", 100)
 	if err != nil {
 		t.Fatalf("list deliveries: %v", err)
 	}
+	sawCos := false
 	for _, row := range rows {
 		if row.AgentID == shared.BossMemberID {
 			t.Fatalf("delivery row created for boss principal: %+v", row)
 		}
+		if row.AgentID == secID && row.RoomID == bossRoom {
+			sawCos = true
+		}
+	}
+	if !sawCos {
+		t.Fatalf("cos did not get a direct delivery in CoS Chat")
 	}
 	if sends := e.rt.sendsFor(shared.BossMemberID); len(sends) != 0 {
 		t.Fatalf("runtime.Send was called for boss principal: %+v", sends)
-	}
-	// The cos (real agent) still gets its boss-room backlog.
-	if got := e.siteRow(secID); got != bossRoom {
-		t.Fatalf("cos site after close = %s, want %s", got, bossRoom)
 	}
 }

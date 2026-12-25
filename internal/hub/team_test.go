@@ -378,7 +378,7 @@ func TestOfficeHiddenAndCoSMembershipHTTP(t *testing.T) {
 		}
 	}
 
-	// GET /sites lists every principal: boss + cos + leader + niuma.
+	// GET /sites lists every agent principal: cos + leader + niuma (no Boss).
 	status, sitesBody := env.do(http.MethodGet, "/api/v1/sites", env.boss, nil)
 	if status != http.StatusOK {
 		t.Fatalf("GET /sites = %d %v", status, sitesBody)
@@ -392,7 +392,10 @@ func TestOfficeHiddenAndCoSMembershipHTTP(t *testing.T) {
 			t.Fatalf("site missing room projection: %v", site)
 		}
 	}
-	for _, want := range []string{shared.BossMemberID, secID, leaderID, niumaID} {
+	if siteIDs[shared.BossMemberID] {
+		t.Fatalf("GET /sites included Boss: %v", sites)
+	}
+	for _, want := range []string{secID, leaderID, niumaID} {
 		if !siteIDs[want] {
 			t.Fatalf("GET /sites missing principal %s: %v", want, sites)
 		}

@@ -47,12 +47,12 @@ func init() {
 			"limit":{"type":"integer","minimum":1,"maximum":100,"description":"分页大小，默认 10"}
 		},
 		"additionalProperties":false}`, toolRoomRead)
-	registerTool("room_say", "在房间发言；支持一次多条消息与卡片 kind（text|notice|approval_request，cos 可单条 kind=decision）。每条消息的内容用 content 数组：文字是字符串，卡片是带 type 的对象（image|link|request|decision）；不再使用 text 字段。text 消息的 data.ref 可带白板/知识库/文件引用卡片（服务端校验目标存在与读权限并规范化，只存引用）；发送成功后发送者 site=房间（cos 除外）；mentions 由 boss/cos 触发强制召回。", `{
+	registerTool("room_say", "在房间发言；支持一次多条消息与卡片 kind（text|notice|approval_request，cos 可单条 kind=decision）。每条消息的内容用 content 数组：文字是字符串，卡片是带 type 的对象（image|link|request|decision）；不再使用 text 字段。text 消息的 data.ref 可带白板/知识库/文件引用卡片（服务端校验目标存在与读权限并规范化，只存引用）；发送成功后 Leader 的 site=房间（CoS 固定 CoS Chat，Niuma 固定团队房间）；mentions 仅由 boss/cos 触发强制召回 Leader。", `{
 		"type":"object",
 		"properties":{
 			"roomId":{"type":"string","description":"房间 id；省略时用当前 site 房间"},
 			"threadRootId":{"type":"string","description":"线程根消息 id（可选，整批生效）"},
-			"mentions":{"type":"array","items":{"type":"string"},"description":"要强制召回进本房间的 agentId 列表（仅 boss/cos 的 mention 生效；非成员忽略）"},
+			"mentions":{"type":"array","items":{"type":"string"},"description":"要强制召回进本房间的 Leader agentId 列表（仅 boss/cos 的 mention 生效；CoS/Niuma 固定 site，非成员忽略）"},
 			"messages":{"type":"array","minItems":1,"maxItems":10,"items":{
 				"type":"object",
 				"properties":{
@@ -507,27 +507,38 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	// Posting gate: the agent must have caught up to the room timeline; the
 	// cursor advances on successful delivery of new boss messages (D3 §2.5).
 	// Reading/backlog never changes site; the send itself updates the site below.
-	cursor, err := a.store.CursorGet(ctx, agentID, rooms.RoomScope(room.ID))
-	if err != nil {
-		return nil, internal(err)
+	// CoS is fixed to CoS Chat and is not directly delivered in other rooms, so
+	// those rooms never advance its cursor; speaking there is allowed (its
+	// room unread is the notice path).
+	skipCaughtUp := false
+	if agent.Role == shared.RoleCoS {
+		if siteID, _, siteOK, serr := a.resolveSiteRoomID(ctx, a.store, agent.ID); serr == nil && siteOK && siteID != room.ID {
+			skipCaughtUp = true
+		}
 	}
-	// A dead-letter resolves a message without delivering it: cursor stays put,
-	// so "caught up" is max(cursor, resolved watermark). See delivery_resolved.go.
-	resolved, err := a.store.CursorGet(ctx, agentID, resolvedScope(room.ID))
-	if err != nil {
-		return nil, internal(err)
-	}
-	caughtUp := cursor
-	if resolved > caughtUp {
-		caughtUp = resolved
-	}
-	unread, uerr := a.hasUnreadVisibleAfter(ctx, a.store, room, agent, caughtUp)
-	if uerr != nil {
-		return nil, internal(uerr)
-	}
-	if unread && !a.isInflight(agentID, room.ID) {
-		return nil, shared.NewError(shared.CodeNotCaughtUp, "agent has unread messages in this room").
-			WithHint("room_read (reading) never advances the delivery cursor; wait for a new delivery, switch site with room_enter to trigger redelivery, ask the CoS to restart this agent, or wait for the delivery envelope or dead-letter resolution to advance the cursor")
+	if !skipCaughtUp {
+		cursor, err := a.store.CursorGet(ctx, agentID, rooms.RoomScope(room.ID))
+		if err != nil {
+			return nil, internal(err)
+		}
+		// A dead-letter resolves a message without delivering it: cursor stays put,
+		// so "caught up" is max(cursor, resolved watermark). See delivery_resolved.go.
+		resolved, err := a.store.CursorGet(ctx, agentID, resolvedScope(room.ID))
+		if err != nil {
+			return nil, internal(err)
+		}
+		caughtUp := cursor
+		if resolved > caughtUp {
+			caughtUp = resolved
+		}
+		unread, uerr := a.hasUnreadVisibleAfter(ctx, a.store, room, agent, caughtUp)
+		if uerr != nil {
+			return nil, internal(uerr)
+		}
+		if unread && !a.isInflight(agentID, room.ID) {
+			return nil, shared.NewError(shared.CodeNotCaughtUp, "agent has unread messages in this room").
+				WithHint("room_read (reading) never advances the delivery cursor; wait for a new delivery, switch site with room_enter to trigger redelivery, ask the CoS to restart this agent, or wait for the delivery envelope or dead-letter resolution to advance the cursor")
+		}
 	}
 
 	// Idempotent batch replay on clientRequestId (D3 §2.5).

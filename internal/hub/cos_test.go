@@ -37,8 +37,8 @@ func TestCoSHTTPNotFoundAuthAndCreate(t *testing.T) {
 		t.Fatalf("GET /cos error code = %q, want COS_NOT_CREATED", code)
 	}
 
-	// Existing instance: a leader exists before the cos (leader room,
-	// office, boss site on the leader room).
+	// Existing instance: a leader exists before the cos (leader room, office;
+	// Boss has no site row).
 	leaderID, leaderToken, leaderRoom := env.createLeader("Leader A", "dsh", "model-a")
 
 	// Agent tokens cannot use the boss control plane.
@@ -102,7 +102,8 @@ func TestCoSHTTPNotFoundAuthAndCreate(t *testing.T) {
 		t.Fatalf("cos token could not call /mcp")
 	}
 
-	// Boss room: kind=boss, members boss + cos, sites at boss room.
+	// Boss room / CoS Chat: kind=boss, members boss + cos. Boss has no site
+	// row; the cos is fixed in CoS Chat (boss room).
 	room, ok, err := env.store.GetRoom(t.Context(), bossRoomID)
 	if err != nil || !ok || room.Kind != shared.RoomBoss {
 		t.Fatalf("boss room = %+v ok=%v err=%v", room, ok, err)
@@ -111,11 +112,11 @@ func TestCoSHTTPNotFoundAuthAndCreate(t *testing.T) {
 	if len(members) != 2 {
 		t.Fatalf("boss room members = %+v, want boss+cos", members)
 	}
-	for _, pid := range []string{shared.BossMemberID, "cos"} {
-		site, has, serr := env.store.GetSite(t.Context(), pid)
-		if serr != nil || !has || site.CurrentRoomID != bossRoomID {
-			t.Fatalf("site %s = %+v has=%v err=%v, want boss room %s", pid, site, has, serr, bossRoomID)
-		}
+	if _, has, serr := env.store.GetSite(t.Context(), shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss site row: has=%v err=%v, want none", has, serr)
+	}
+	if site, has, serr := env.store.GetSite(t.Context(), "cos"); serr != nil || !has || site.CurrentRoomID != bossRoomID {
+		t.Fatalf("cos site = %+v has=%v err=%v, want CoS Chat %s", site, has, serr, bossRoomID)
 	}
 	// The existing leader room was backfilled with the cos.
 	if _, isMember, merr := env.store.GetRoomMemberByAgent(t.Context(), leaderRoom, "cos"); merr != nil || !isMember {
@@ -156,7 +157,7 @@ func TestCoSHTTPNotFoundAuthAndCreate(t *testing.T) {
 		t.Fatalf("GET /cos missing config projections")
 	}
 
-	// GET /sites: array of every principal (boss, cos, leader).
+	// GET /sites: every agent principal (cos, leader; Boss has no site).
 	status, body = env.do(http.MethodGet, "/api/v1/sites", env.boss, nil)
 	if status != http.StatusOK {
 		t.Fatalf("GET /sites = %d %v", status, body)
@@ -165,23 +166,24 @@ func TestCoSHTTPNotFoundAuthAndCreate(t *testing.T) {
 	if !ok {
 		t.Fatalf("GET /sites data = %T, want array: %v", body["data"], body["data"])
 	}
-	if len(sites) != 3 {
-		t.Fatalf("GET /sites entries = %d, want boss+cos+leader: %v", len(sites), sites)
+	if len(sites) != 2 {
+		t.Fatalf("GET /sites entries = %d, want cos+leader: %v", len(sites), sites)
 	}
 	first := sites[0].(map[string]any)
 	second := sites[1].(map[string]any)
-	third := sites[2].(map[string]any)
-	if first["agentId"] != shared.BossMemberID || first["role"] != shared.RoleBoss || first["currentRoomId"] != bossRoomID {
-		t.Fatalf("sites[0] = %v, want boss in boss room", first)
+	if first["agentId"] != "cos" || first["role"] != shared.RoleCoS || first["currentRoomId"] != bossRoomID {
+		t.Fatalf("sites[0] = %v, want cos in CoS Chat %s", first, bossRoomID)
 	}
-	if second["agentId"] != "cos" || second["role"] != shared.RoleCoS || second["currentRoomId"] != bossRoomID {
-		t.Fatalf("sites[1] = %v, want cos in boss room", second)
+	if secRoom, ok := first["room"].(map[string]any); !ok || secRoom["id"] != bossRoomID || secRoom["kind"] != shared.RoomBoss {
+		t.Fatalf("sites[0].room = %v", first["room"])
 	}
-	if secRoom, ok := second["room"].(map[string]any); !ok || secRoom["id"] != bossRoomID || secRoom["kind"] != shared.RoomBoss {
-		t.Fatalf("sites[1].room = %v", second["room"])
+	if second["agentId"] != leaderID || second["role"] != shared.RoleLeader || second["currentRoomId"] != leaderRoom {
+		t.Fatalf("sites[1] = %v, want leader in leader room", second)
 	}
-	if third["agentId"] != leaderID || third["role"] != shared.RoleLeader || third["currentRoomId"] != leaderRoom {
-		t.Fatalf("sites[2] = %v, want leader in leader room", third)
+	for _, raw := range sites {
+		if raw.(map[string]any)["agentId"] == shared.BossMemberID {
+			t.Fatalf("GET /sites included Boss: %v", sites)
+		}
 	}
 
 	// GET /agents excludes the cos; ?role=cos returns it; detail
@@ -389,7 +391,8 @@ func TestCoSHTTPSitesAndSSEEvents(t *testing.T) {
 	br := bufio.NewReader(resp.Body)
 	time.Sleep(120 * time.Millisecond) // let the handler subscribe to the bus
 
-	// 1) POST /cos moves boss + cos to the boss room → site.changed.
+	// 1) POST /cos creates CoS Chat and fixes the cos site there; Boss has no
+	// site, so creating the cos emits no site.changed for boss/cos.
 	status, body := env.do(http.MethodPost, "/api/v1/cos", env.boss, map[string]any{
 		"runtime": "dsh", "model": "sec-model", "provider": "sec-provider",
 	})
@@ -397,29 +400,11 @@ func TestCoSHTTPSitesAndSSEEvents(t *testing.T) {
 		t.Fatalf("POST /cos = %d %v", status, body)
 	}
 	bossRoomID := dataOf(t, body)["roomId"].(string)
-	seenBoss, seenSec := false, false
-	deadline := time.Now().Add(3 * time.Second)
-	for (!seenBoss || !seenSec) && time.Now().Before(deadline) {
-		ev, ok := readSSEFrame(t, br, time.Until(deadline))
-		if !ok {
-			break
-		}
-		if ev["type"] != "site.changed" {
-			continue
-		}
-		data, _ := ev["data"].(map[string]any)
-		if data["currentRoomId"] != bossRoomID {
-			continue
-		}
-		if data["agentId"] == shared.BossMemberID && data["reason"] == "room_enter" {
-			seenBoss = true
-		}
-		if data["agentId"] == "cos" && data["role"] == shared.RoleCoS && data["reason"] == "room_enter" {
-			seenSec = true
-		}
+	if _, has, serr := env.store.GetSite(t.Context(), shared.BossMemberID); serr != nil || has {
+		t.Fatalf("boss site row after POST /cos: has=%v err=%v, want none", has, serr)
 	}
-	if !seenBoss || !seenSec {
-		t.Fatalf("SSE site.changed for boss/cos not delivered (boss=%v cos=%v)", seenBoss, seenSec)
+	if site, has, serr := env.store.GetSite(t.Context(), "cos"); serr != nil || !has || site.CurrentRoomID != bossRoomID {
+		t.Fatalf("cos site after POST /cos = %+v has=%v err=%v, want CoS Chat %s", site, has, serr, bossRoomID)
 	}
 
 	// 2) Approval card in the leader room + boss decision → message.updated.
@@ -448,7 +433,7 @@ func TestCoSHTTPSitesAndSSEEvents(t *testing.T) {
 		t.Fatalf("decision POST = %d %v", status, decBody)
 	}
 	seenUpdated := false
-	deadline = time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(3 * time.Second)
 	for !seenUpdated && time.Now().Before(deadline) {
 		ev, ok := readSSEFrame(t, br, time.Until(deadline))
 		if !ok {

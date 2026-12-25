@@ -234,8 +234,8 @@ func (a *App) CloseRoom(ctx context.Context, roomID string) (shared.Room, error)
 }
 
 // BossSendMessage implements POST /api/v1/rooms/{id}/messages for boss:
-// text messages move the boss site (and the cos), recall the leader when
-// posted in a leader room, and apply boss mentions; decision messages are
+// Boss has no site and CoS stays in CoS Chat; text messages recall Leaders
+// when posted in a leader room and apply boss mentions; decision messages are
 // handled by the decision path (no todo side effects, CR-004).
 func (a *App) BossSendMessage(ctx context.Context, roomID string, in shared.BossMessageInput) (shared.Message, error) {
 	kind, verr := rooms.ValidateBossMessage(in)

@@ -316,6 +316,7 @@ func (a *App) Start(ctx context.Context) {
 	runCtx := a.ctx
 	a.mu.Unlock()
 
+	a.normalizeFixedSites(runCtx)
 	a.warnLegacyPromptOverrides()
 	a.dispatcher.start(runCtx)
 	a.startPendingDeliveryRetryLoop(runCtx)
