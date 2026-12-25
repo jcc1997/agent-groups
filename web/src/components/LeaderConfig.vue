@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type {
   Agent,
@@ -7,7 +7,6 @@ import type {
   EffectiveAgentPermissions,
   PersonaTemplate,
   PromptPreview,
-  RuntimeInfo,
 } from '../api/types'
 import type { ExecutionNode } from '../api/nodes'
 import {
@@ -18,10 +17,18 @@ import {
   type AgentDetail,
 } from '../api/agents'
 import { errorMessage } from '../api/client'
-import { listNodes } from '../api/nodes'
+import { listNodes, refreshNodeModels } from '../api/nodes'
 import { getPromptPreview } from '../api/personaTemplates'
 import { agentStatusLabel, displayStatus } from '../lib/agent'
 import { nodeMetaFor, type NiumaFormValue } from '../lib/leaderView'
+import {
+  modelErrorForRuntime,
+  modelHintForRuntime,
+  modelOptionsForRuntime,
+  modelSourceForRuntime,
+  nodeRuntimeOptions,
+  type NodeRuntimeOption,
+} from '../lib/nodeRuntimes'
 import { fixedLayerText, promptSourceLabel } from '../lib/personaTemplates'
 import { useAgentsStore } from '../stores/agents'
 import { useMetaStore } from '../stores/meta'
@@ -36,6 +43,7 @@ import Button from './ui/Button.vue'
 import EmptyState from './ui/EmptyState.vue'
 import ErrorBanner from './ui/ErrorBanner.vue'
 import Field from './ui/Field.vue'
+import ModelPicker from './ui/ModelPicker.vue'
 import ListRow from './ui/ListRow.vue'
 import SectionHeader from './ui/SectionHeader.vue'
 import SelectInput from './ui/SelectInput.vue'
@@ -127,10 +135,19 @@ const permissions = ref<
 const effective = ref<EffectiveAgentConfig>({})
 const inherited = ref<Record<string, boolean>>({})
 
-const readyRuntimes = computed(() => meta.runtimes.filter((item) => item.state === 'ready'))
-const runtimeOptions = computed<RuntimeInfo[]>(() =>
-  readyRuntimes.value.length ? readyRuntimes.value : meta.runtimes,
+const leaderNode = computed(() => nodes.value.find((node) => node.id === agent.value?.nodeId))
+const runtimeOptions = computed<NodeRuntimeOption[]>(() =>
+  nodeRuntimeOptions(leaderNode.value, meta.runtimes),
 )
+const activeRuntime = computed<NodeRuntimeOption | undefined>(
+  () => runtimeOptions.value.find((item) => item.id === runtimeId.value) ?? runtimeOptions.value[0],
+)
+const modelOptions = computed(() => modelOptionsForRuntime(activeRuntime.value))
+const modelSource = computed(() => modelSourceForRuntime(activeRuntime.value))
+const modelHint = computed(() => modelHintForRuntime(activeRuntime.value))
+const modelRefreshError = ref('')
+const modelsRetrying = ref(false)
+const modelError = computed(() => modelErrorForRuntime(activeRuntime.value, modelRefreshError.value))
 const projectOptions = computed(() => projects.projects)
 const repoSkills = computed(() => skillsStore.selectable())
 const skillsAvailable = computed(() => skillsStore.available !== false)
@@ -161,7 +178,10 @@ function isInherited(field: string): boolean {
   return inherited.value[field] === true
 }
 
+let applyingServerDetail = false
+
 function applyDetail(data: AgentDetail): void {
+  applyingServerDetail = true
   detail.value = data
   const a = data.agent
   const eff = data.effectiveConfig ?? a.effectiveConfig ?? {}
@@ -202,6 +222,9 @@ function applyDetail(data: AgentDetail): void {
     maxNiuma: typeof perms.maxNiuma === 'number' ? perms.maxNiuma : 5,
   }
   initialSnapshot.value = snapshot()
+  queueMicrotask(() => {
+    applyingServerDetail = false
+  })
 }
 
 /* --------------------------------- dirty -------------------------------- */
@@ -224,6 +247,32 @@ function snapshot(): string {
 const initialSnapshot = ref('')
 const dirty = computed(() => initialSnapshot.value !== '' && snapshot() !== initialSnapshot.value)
 const allowLeave = ref(false)
+
+watch(runtimeId, (next, previous) => {
+  if (applyingServerDetail || !previous || next === previous) return
+  modelValue.value = ''
+  providerValue.value = ''
+  modelRefreshError.value = ''
+})
+
+async function retryModels(): Promise<void> {
+  if (modelsRetrying.value) return
+  modelsRetrying.value = true
+  modelRefreshError.value = ''
+  try {
+    const node = leaderNode.value
+    if (node?.modelsRefresh) {
+      try {
+        await refreshNodeModels(node.id, runtimeId.value || undefined)
+      } catch (cause) {
+        modelRefreshError.value = `模型列表刷新失败：${errorMessage(cause)}`
+      }
+    }
+    await loadNodesOnce()
+  } finally {
+    modelsRetrying.value = false
+  }
+}
 
 /* -------------------------------- loading ------------------------------- */
 
@@ -714,16 +763,45 @@ onBeforeUnmount(() => {
                   </span>
                 </div>
               </Field>
-              <Field label="Runtime" hint="不可用的 runtime 不可选；修改后下次启动/重启该 leader 生效（切换 runtime 会开启新 session）。">
-                <SelectInput v-model="runtimeId" data-testid="config-runtime-select">
-                  <option v-for="item in runtimeOptions" :key="item.id" :value="item.id" :disabled="item.state !== 'ready' && readyRuntimes.length > 0">
+              <Field label="Runtime" hint="只列该 leader 所在节点上报的 runtime；修改后下次启动/重启该 leader 生效（切换 runtime 会开启新 session）。">
+                <SelectInput v-model="runtimeId" data-testid="config-runtime-select" :disabled="!runtimeOptions.length">
+                  <option v-if="!runtimeOptions.length" value="">所选节点没有上报 runtime</option>
+                  <option v-for="item in runtimeOptions" :key="item.id" :value="item.id">
                     {{ item.name }}{{ item.state === 'ready' ? ' · 可用' : item.state === 'missing' ? ' · 未安装' : '' }}
                   </option>
                 </SelectInput>
                 <span v-if="isInherited('runtime')" class="config-inherit-tag" data-testid="config-inherited-runtime">继承</span>
+                <p v-if="leaderNode && !runtimeOptions.length" class="config-node-hint" data-testid="config-no-runtime">
+                  所选节点没有上报任何 runtime，不显示其它机器的 runtime。
+                </p>
               </Field>
-              <Field label="模型" hint="留空使用 runtime 默认。">
-                <TextInput v-model="modelValue" data-testid="config-model-input" placeholder="runtime 默认（可留空）" />
+              <Field label="模型" hint="来自该 runtime 的模型候选；留空使用 runtime 默认。">
+                <ModelPicker
+                  v-if="modelOptions.length"
+                  v-model="modelValue"
+                  :options="modelOptions"
+                  :source="modelSource"
+                  :error="modelError"
+                  :hint="modelHint"
+                  :retrying="modelsRetrying"
+                  :reset-key="`${leaderNode?.id ?? ''}|${activeRuntime?.id ?? ''}`"
+                  @retry="retryModels"
+                />
+                <template v-else>
+                  <p v-if="modelError" class="config-error" role="alert" data-testid="config-model-error">{{ modelError }}</p>
+                  <button
+                    v-if="modelError"
+                    type="button"
+                    class="btn btn-quiet btn-sm"
+                    data-testid="config-model-retry"
+                    :disabled="modelsRetrying"
+                    @click="retryModels"
+                  >
+                    {{ modelsRetrying ? '重试中…' : '重试获取模型列表' }}
+                  </button>
+                  <TextInput v-model="modelValue" data-testid="config-model-input" placeholder="runtime 默认（可留空）" />
+                  <p v-if="modelHint" class="config-node-hint">{{ modelHint }}</p>
+                </template>
               </Field>
               <Field label="Provider" hint="DSH 等可指定 provider；留空使用默认。">
                 <TextInput v-model="providerValue" data-testid="config-provider-input" placeholder="runtime 默认（可留空）" />
@@ -1015,7 +1093,6 @@ onBeforeUnmount(() => {
       :leader-node-id="agent?.nodeId"
       :leader-runtime="runtimeId"
       :leader-model="modelValue"
-      :nodes="nodes"
       :runtimes="meta.runtimes"
       :projects="projectOptions.map((p) => ({ id: p.id, name: p.name }))"
       :skills="repoSkills"

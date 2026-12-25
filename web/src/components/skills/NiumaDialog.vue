@@ -1,13 +1,24 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import type { Agent, RuntimeInfo, Skill } from '../../api/types'
-import type { ExecutionNode } from '../../api/nodes'
+import { refreshNodeModels } from '../../api/nodes'
+import { errorMessage } from '../../api/client'
 import { suggestAgentName } from '../../api/agents'
+import {
+  modelErrorForRuntime,
+  modelHintForRuntime,
+  modelOptionsForRuntime,
+  modelSourceForRuntime,
+  nodeRuntimeOptions,
+  type NodeRuntimeOption,
+} from '../../lib/nodeRuntimes'
 import type { NiumaFormValue } from '../../lib/leaderView'
+import { useNodesStore } from '../../stores/nodes'
 import Button from '../ui/Button.vue'
 import Field from '../ui/Field.vue'
 import Icon from '../Icon.vue'
 import IconButton from '../ui/IconButton.vue'
+import ModelPicker from '../ui/ModelPicker.vue'
 import SelectInput from '../ui/SelectInput.vue'
 import SkillChecklist from '../ui/SkillChecklist.vue'
 import Switch from '../ui/Switch.vue'
@@ -18,6 +29,10 @@ import TextInput from '../ui/TextInput.vue'
  * Create / configure one niuma (real fields: name, node, runtime, model,
  * prompt, skills, inherit, language, default project). The parent owns the API
  * call so the dialog stays a pure form.
+ *
+ * Node, runtime and model choices come from the selected node's capabilities
+ * (fresh `useNodesStore` reload on open), never from the hub's global runtime
+ * detection list.
  */
 const props = defineProps<{
   mode: 'create' | 'edit'
@@ -27,7 +42,6 @@ const props = defineProps<{
   leaderNodeId?: string
   leaderRuntime?: string
   leaderModel?: string
-  nodes: ExecutionNode[]
   runtimes: RuntimeInfo[]
   projects: Array<{ id: string; name: string }>
   skills: Skill[]
@@ -38,19 +52,17 @@ const props = defineProps<{
 }>()
 
 const inherited = computed(() => props.member?.inherited ?? {})
+const nodesStore = useNodesStore()
+const allNodes = computed(() => nodesStore.nodes)
+const onlineNodes = computed(() => allNodes.value.filter((node) => node.status === 'online'))
 
 const name = ref(props.member?.name ?? '')
+const nameTouched = ref(false)
 const prompt = ref(props.member?.effectiveConfig?.prompt ?? '')
 const selectedSkills = ref<string[]>([...(props.member?.effectiveConfig?.skills ?? [])])
 const inheritLeaderConfig = ref(props.member?.effectiveConfig?.inheritLeaderConfig ?? true)
 const language = ref(props.member?.effectiveConfig?.language ?? props.member?.language ?? '')
 const projectId = ref(props.member?.effectiveConfig?.defaultProjectId ?? '')
-
-function runtimeNameOf(id: string | undefined): string {
-  if (!id) return ''
-  const match = props.runtimes.find((item) => item.id === id || item.name === id)
-  return match?.name ?? id
-}
 
 /** Normalize a display runtime name ("DSH", "Fake (dev/E2E)") back to its id. */
 function runtimeIdOf(value: string | undefined): string {
@@ -60,41 +72,56 @@ function runtimeIdOf(value: string | undefined): string {
   return match?.id ?? value
 }
 
-const nodeOptions = computed(() => {
-  const online = props.nodes.filter((node) => node.status === 'online')
-  const current = props.nodes.find((node) => node.id === nodeId.value)
-  const list = [...online]
-  if (current && !list.some((node) => node.id === current.id)) list.push(current)
-  return list
-})
-
 const nodeId = ref(
   props.mode === 'edit'
     ? (props.member?.nodeId ?? props.leaderNodeId ?? '')
-    : (props.nodes.find((node) => node.status === 'online')?.id ?? props.leaderNodeId ?? ''),
+    : (onlineNodes.value.find((node) => node.id === props.leaderNodeId)?.id ?? onlineNodes.value[0]?.id ?? ''),
 )
 const nodeLocked = computed(() => props.mode === 'edit')
+
+const nodeOptions = computed(() => {
+  if (props.mode !== 'edit') return onlineNodes.value
+  const online = [...onlineNodes.value]
+  const current = allNodes.value.find((node) => node.id === nodeId.value)
+  if (current && !online.some((node) => node.id === current.id)) online.push(current)
+  return online
+})
+const selectedNode = computed(() => {
+  if (props.mode !== 'edit') return onlineNodes.value.find((node) => node.id === nodeId.value)
+  return allNodes.value.find((node) => node.id === nodeId.value)
+})
+const selectedNodeHasNoRuntime = computed(
+  () => Boolean(selectedNode.value) && runtimeChoices.value.length === 0,
+)
 
 const runtimeId = ref(
   runtimeIdOf(props.member?.effectiveConfig?.runtime ?? props.member?.runtime ?? props.leaderRuntime ?? ''),
 )
+const runtimeChoices = computed<NodeRuntimeOption[]>(() =>
+  nodeRuntimeOptions(selectedNode.value, props.runtimes),
+)
+const activeRuntime = computed<NodeRuntimeOption | undefined>(() =>
+  runtimeChoices.value.find((item) => item.id === runtimeId.value) ?? runtimeChoices.value[0],
+)
+const modelOptions = computed(() => modelOptionsForRuntime(activeRuntime.value))
+const modelSource = computed(() => modelSourceForRuntime(activeRuntime.value))
+const modelHints = computed(() => modelHintForRuntime(activeRuntime.value))
+const modelRefreshError = ref('')
+const modelsRetrying = ref(false)
+const modelError = computed(() =>
+  modelErrorForRuntime(activeRuntime.value, modelRefreshError.value, nodesStore.error),
+)
+const model = ref(props.member?.effectiveConfig?.model ?? props.member?.model ?? props.leaderModel ?? '')
 
-const runtimeChoices = computed(() => {
-  const node = nodeOptions.value.find((item) => item.id === nodeId.value)
-  const fromNode = (node?.runtimes ?? []).map((runtime) => ({
-    id: runtime.id,
-    label: runtimeNameOf(runtime.id) || runtime.id,
-    version: runtime.version,
-    models: runtime.models ?? [],
-  }))
-  if (fromNode.length) return fromNode
-  return props.runtimes.map((runtime) => ({
-    id: runtime.id,
-    label: runtime.name,
-    version: runtime.version,
-    models: runtime.models ?? [],
-  }))
-})
+watch(
+  onlineNodes,
+  (list) => {
+    if (props.mode === 'edit') return
+    if (list.some((node) => node.id === nodeId.value)) return
+    nodeId.value = list.find((node) => node.id === props.leaderNodeId)?.id ?? list[0]?.id ?? ''
+  },
+  { immediate: true },
+)
 
 watch(
   runtimeChoices,
@@ -104,28 +131,53 @@ watch(
   { immediate: true },
 )
 
-const modelOptions = computed(
-  () => runtimeChoices.value.find((item) => item.id === runtimeId.value)?.models ?? [],
-)
-const model = ref(props.member?.effectiveConfig?.model ?? props.member?.model ?? props.leaderModel ?? '')
+function clearModelForSwitch(): void {
+  model.value = ''
+  modelRefreshError.value = ''
+}
 
-watch(runtimeId, () => {
-  if (modelOptions.value.length && !modelOptions.value.includes(model.value)) model.value = ''
-})
-
-watch(nodeId, () => {
-  if (nodeLocked.value) return
+watch(nodeId, (next, previous) => {
+  if (nodeLocked.value || next === previous) return
+  if (previous) clearModelForSwitch()
   const list = runtimeChoices.value
   if (!list.some((item) => item.id === runtimeId.value)) runtimeId.value = list[0]?.id ?? ''
 })
 
+watch(runtimeId, (next, previous) => {
+  if (next === previous) return
+  if (previous) clearModelForSwitch()
+})
+
+async function retryModels(): Promise<void> {
+  if (modelsRetrying.value) return
+  modelsRetrying.value = true
+  modelRefreshError.value = ''
+  try {
+    const node = selectedNode.value
+    if (nodeId.value && node?.modelsRefresh) {
+      try {
+        const refreshed = await refreshNodeModels(nodeId.value, runtimeId.value || undefined)
+        if (refreshed) {
+          const index = nodesStore.nodes.findIndex((item) => item.id === refreshed.id)
+          if (index >= 0) nodesStore.nodes[index] = refreshed
+        }
+      } catch (cause) {
+        modelRefreshError.value = `模型列表刷新失败：${errorMessage(cause)}`
+      }
+    }
+    await nodesStore.load(true)
+  } finally {
+    modelsRetrying.value = false
+  }
+}
+
 const nameRefreshing = ref(false)
-async function refreshName(): Promise<void> {
+async function refreshName(force = false): Promise<void> {
   if (nameRefreshing.value) return
   nameRefreshing.value = true
   try {
     const suggestion = await suggestAgentName()
-    if (suggestion.name) name.value = suggestion.name
+    if (suggestion.name && (force || !nameTouched.value)) name.value = suggestion.name
   } catch {
     // Blank name is still valid: the hub generates one on create.
   } finally {
@@ -134,7 +186,8 @@ async function refreshName(): Promise<void> {
 }
 
 onMounted(() => {
-  if (props.mode === 'create' && !name.value) void refreshName()
+  void nodesStore.load(true)
+  if (props.mode === 'create' && !name.value) void refreshName(false)
 })
 
 const canSubmit = computed(() => !props.submitting && Boolean(prompt.value.trim()))
@@ -179,11 +232,12 @@ function updateSkills(ids: string[]): void {
             maxlength="120"
             placeholder="例如：阿岚"
             autocomplete="off"
+            @input="nameTouched = true"
           />
           <IconButton
             label="重新生成名称"
             data-testid="worker-name-refresh"
-            :on-click="refreshName"
+            :on-click="() => refreshName(true)"
           >
             <Icon name="refresh" :size="14" />
           </IconButton>
@@ -191,34 +245,71 @@ function updateSkills(ids: string[]): void {
       </Field>
 
       <Field label="执行节点" :hint="nodeLocked ? '节点已锁定（启动后不可更换）' : '创建后启动时锁定；沿用 leader 节点。'">
-        <SelectInput v-model="nodeId" :data-testid="props.mode === 'edit' ? 'niuma-config-node' : 'worker-node-select'" :disabled="nodeLocked || !nodeOptions.length">
-          <option v-if="!nodeOptions.length" value="">默认节点（本机）</option>
-          <option v-for="node in nodeOptions" :key="node.id" :value="node.id">{{ node.name }} · 在线</option>
+        <SelectInput
+          v-model="nodeId"
+          :data-testid="props.mode === 'edit' ? 'niuma-config-node' : 'worker-node-select'"
+          :disabled="nodeLocked || !nodeOptions.length"
+        >
+          <option v-if="!nodeOptions.length" value="">{{ nodeLocked ? '当前节点不可用' : '没有在线的执行节点' }}</option>
+          <option v-for="node in nodeOptions" :key="node.id" :value="node.id">
+            {{ node.name }} · {{ node.status === 'online' ? '在线' : '离线' }}
+          </option>
         </SelectInput>
       </Field>
 
       <div class="niuma-runtime-grid">
         <Field label="Runtime">
-          <SelectInput v-model="runtimeId" :data-testid="props.mode === 'edit' ? 'niuma-config-runtime' : 'worker-runtime-select'" :disabled="!runtimeChoices.length">
-            <option v-if="!runtimeChoices.length" value="">继承 leader</option>
+          <SelectInput
+            v-model="runtimeId"
+            :data-testid="props.mode === 'edit' ? 'niuma-config-runtime' : 'worker-runtime-select'"
+            :disabled="!runtimeChoices.length"
+          >
+            <option v-if="!runtimeChoices.length" value="">所选节点没有上报 runtime</option>
             <option v-for="item in runtimeChoices" :key="item.id" :value="item.id">
-              {{ item.label }}{{ item.version ? ` · ${item.version}` : '' }}
+              {{ item.name }}{{ item.version ? ` · ${item.version}` : '' }}
             </option>
           </SelectInput>
+          <p
+            v-if="selectedNodeHasNoRuntime"
+            class="dialog-hint"
+            data-testid="worker-node-no-runtime"
+          >
+            所选节点没有上报任何 runtime，请选择其他节点或先在该节点安装 / 登录 runtime。
+          </p>
         </Field>
         <Field label="模型">
-          <SelectInput v-if="modelOptions.length" v-model="model" :data-testid="props.mode === 'edit' ? 'niuma-config-model' : 'worker-model-input'">
-            <option value="">runtime 默认</option>
-            <option v-if="model && !modelOptions.includes(model)" :value="model">{{ model }}</option>
-            <option v-for="item in modelOptions" :key="item" :value="item">{{ item }}</option>
-          </SelectInput>
-          <TextInput
-            v-else
+          <ModelPicker
+            v-if="modelOptions.length"
             v-model="model"
-            :data-testid="props.mode === 'edit' ? 'niuma-config-model' : 'worker-model-input'"
-            placeholder="runtime 默认（可留空）"
-            autocomplete="off"
+            :options="modelOptions"
+            :source="modelSource"
+            :error="modelError"
+            :hint="modelHints"
+            :loading="nodesStore.loading && !selectedNode"
+            :retrying="modelsRetrying"
+            :reset-key="`${nodeId}|${activeRuntime?.id ?? ''}`"
+            @retry="retryModels"
           />
+          <template v-else>
+            <p v-if="modelError" class="dialog-error" role="alert" data-testid="worker-model-error">{{ modelError }}</p>
+            <button
+              v-if="modelError"
+              type="button"
+              class="btn worker-model-retry"
+              data-testid="worker-model-retry"
+              :disabled="modelsRetrying"
+              @click="retryModels"
+            >
+              {{ modelsRetrying ? '重试中…' : '重试获取模型列表' }}
+            </button>
+            <TextInput
+              v-model="model"
+              :data-testid="props.mode === 'edit' ? 'niuma-config-model' : 'worker-model-input'"
+              placeholder="runtime 默认（可留空）"
+              autocomplete="off"
+            />
+            <p v-if="modelHints" class="dialog-hint">{{ modelHints }}</p>
+          </template>
         </Field>
       </div>
 
@@ -297,6 +388,8 @@ function updateSkills(ids: string[]): void {
 .worker-skills-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
 .niuma-skill-hint { font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
 .dialog-error { margin: 0; font-size: 11px; color: var(--red); line-height: 1.6; }
+.dialog-hint { margin: 0; font-size: 10.5px; color: var(--muted); line-height: 1.6; }
+.worker-model-retry { justify-self: start; }
 @media (max-width: 720px) {
   .niuma-runtime-grid { grid-template-columns: 1fr; }
 }

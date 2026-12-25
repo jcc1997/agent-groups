@@ -556,7 +556,6 @@ const replyTarget = computed(() => {
     <CreateLeaderDialog
       v-if="showCreate"
       :runtimes="metaStore.runtimes"
-      :nodes="nodes"
       :submitting="creating"
       :error="createError"
       :on-close="() => { showCreate = false; createError = '' }"

@@ -1,13 +1,25 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import type { Agent, RuntimeInfo } from '../../api/types'
+import { refreshNodeModels } from '../../api/nodes'
+import { errorMessage } from '../../api/client'
 import { suggestAgentName } from '../../api/agents'
+import {
+  modelErrorForRuntime,
+  modelHintForRuntime,
+  modelOptionsForRuntime,
+  modelSourceForRuntime,
+  nodeRuntimeOptions,
+  type NodeRuntimeOption,
+} from '../../lib/nodeRuntimes'
+import { useNodesStore } from '../../stores/nodes'
 import { useSkillsStore } from '../../stores/skills'
 import { useTeamStore } from '../../stores/team'
 import Button from '../ui/Button.vue'
 import Field from '../ui/Field.vue'
 import Icon from '../ui/Icon.vue'
 import IconButton from '../ui/IconButton.vue'
+import ModelPicker from '../ui/ModelPicker.vue'
 import SelectInput from '../ui/SelectInput.vue'
 import SkillChecklist from '../ui/SkillChecklist.vue'
 import Switch from '../ui/Switch.vue'
@@ -24,12 +36,114 @@ const props = defineProps<{
 
 const team = useTeamStore()
 const skillsStore = useSkillsStore()
+const nodesStore = useNodesStore()
 const selectedSkills = ref<string[]>([])
 const name = ref('')
 const nameTouched = ref(false)
 const nameRefreshing = ref(false)
 
-async function refreshName(force = true): Promise<void> {
+function runtimeIdOf(value: string | undefined): string {
+  if (!value || value === '—') return ''
+  const lower = value.toLowerCase()
+  const match = props.runtimes.find(
+    (item) => item.id === value || item.name === value || item.id === lower,
+  )
+  return match?.id ?? value
+}
+
+const onlineNodes = computed(() => nodesStore.nodes.filter((node) => node.status === 'online'))
+const nodeId = ref(
+  onlineNodes.value.find((node) => node.id === props.leader.nodeId)?.id ??
+    onlineNodes.value[0]?.id ??
+    '',
+)
+const selectedNode = computed(() => onlineNodes.value.find((node) => node.id === nodeId.value))
+const runtimeChoices = computed<NodeRuntimeOption[]>(() =>
+  nodeRuntimeOptions(selectedNode.value, props.runtimes),
+)
+const selectedNodeHasNoRuntime = computed(
+  () => Boolean(selectedNode.value) && runtimeChoices.value.length === 0,
+)
+const runtimeId = ref(
+  runtimeIdOf(props.leader.effectiveConfig?.runtime ?? props.leader.runtime ?? '') ||
+    runtimeChoices.value[0]?.id ||
+    '',
+)
+const activeRuntime = computed<NodeRuntimeOption | undefined>(
+  () => runtimeChoices.value.find((item) => item.id === runtimeId.value) ?? runtimeChoices.value[0],
+)
+const modelOptions = computed(() => modelOptionsForRuntime(activeRuntime.value))
+const modelSource = computed(() => modelSourceForRuntime(activeRuntime.value))
+const modelHint = computed(() => modelHintForRuntime(activeRuntime.value))
+const modelRefreshError = ref('')
+const modelsRetrying = ref(false)
+const modelError = computed(() =>
+  modelErrorForRuntime(activeRuntime.value, modelRefreshError.value, nodesStore.error),
+)
+const model = ref('')
+const projectId = ref('')
+const prompt = ref('')
+const inherit = ref(true)
+const language = ref('')
+
+watch(
+  onlineNodes,
+  (list) => {
+    if (list.some((node) => node.id === nodeId.value)) return
+    nodeId.value = list.find((node) => node.id === props.leader.nodeId)?.id ?? list[0]?.id ?? ''
+  },
+  { immediate: true },
+)
+
+watch(
+  runtimeChoices,
+  (list) => {
+    if (!list.some((item) => item.id === runtimeId.value)) runtimeId.value = list[0]?.id ?? ''
+  },
+  { immediate: true },
+)
+
+function clearModelForSwitch(): void {
+  model.value = ''
+  modelRefreshError.value = ''
+}
+
+watch(nodeId, (next, previous) => {
+  if (next === previous) return
+  if (previous) clearModelForSwitch()
+  const list = runtimeChoices.value
+  if (!list.some((item) => item.id === runtimeId.value)) runtimeId.value = list[0]?.id ?? ''
+})
+
+watch(runtimeId, (next, previous) => {
+  if (next === previous) return
+  if (previous) clearModelForSwitch()
+})
+
+async function retryModels(): Promise<void> {
+  if (modelsRetrying.value) return
+  modelsRetrying.value = true
+  modelRefreshError.value = ''
+  try {
+    const node = selectedNode.value
+    if (nodeId.value && node?.modelsRefresh) {
+      try {
+        const refreshed = await refreshNodeModels(nodeId.value, runtimeId.value || undefined)
+        if (refreshed) {
+          const index = nodesStore.nodes.findIndex((item) => item.id === refreshed.id)
+          if (index >= 0) nodesStore.nodes[index] = refreshed
+        }
+      } catch (cause) {
+        modelRefreshError.value = `模型列表刷新失败：${errorMessage(cause)}`
+      }
+    }
+    await nodesStore.load(true)
+  } finally {
+    modelsRetrying.value = false
+  }
+}
+
+async function refreshName(force = false): Promise<void> {
   if (nameRefreshing.value) return
   nameRefreshing.value = true
   try {
@@ -42,14 +156,6 @@ async function refreshName(force = true): Promise<void> {
   }
 }
 
-const readyRuntimes = computed(() => props.runtimes.filter((runtime) => runtime.state === 'ready'))
-const options = computed<RuntimeInfo[]>(() => (readyRuntimes.value.length ? readyRuntimes.value : props.runtimes))
-const runtimeId = ref('')
-const projectId = ref('')
-const prompt = ref('')
-const inherit = ref(true)
-const language = ref('')
-
 const canSubmit = computed(() => !team.creating && Boolean(prompt.value.trim()))
 
 function updateSkills(ids: string[]): void {
@@ -59,13 +165,16 @@ function updateSkills(ids: string[]): void {
 onMounted(() => {
   void refreshName(false)
   void skillsStore.load(true)
+  void nodesStore.load(true)
 })
 
 async function submit(): Promise<void> {
   if (!canSubmit.value) return
   const worker = await team.create(props.leader.id, {
     name: name.value.trim(),
+    nodeId: nodeId.value || undefined,
     runtime: runtimeId.value || undefined,
+    model: model.value.trim() || undefined,
     projectId: projectId.value || undefined,
     prompt: prompt.value.trim(),
     inherit: inherit.value,
@@ -99,14 +208,60 @@ async function submit(): Promise<void> {
         </div>
       </Field>
 
+      <Field label="执行节点" hint="可选手动指定；runtime / 模型只列该节点实际上报的。">
+        <SelectInput v-model="nodeId" data-testid="worker-node-select" :disabled="!onlineNodes.length">
+          <option v-if="!onlineNodes.length" value="">没有在线的执行节点</option>
+          <option v-for="node in onlineNodes" :key="node.id" :value="node.id">
+            {{ node.name }} · {{ node.status === 'online' ? '在线' : '离线' }}
+          </option>
+        </SelectInput>
+      </Field>
+
       <div class="form-grid">
         <Field label="Runtime">
-          <SelectInput v-model="runtimeId" data-testid="worker-runtime-select">
-            <option value="">继承 leader</option>
-            <option v-for="runtime in options" :key="runtime.id" :value="runtime.id" :disabled="runtime.state !== 'ready' && readyRuntimes.length > 0">
-              {{ runtime.name }}{{ runtime.state === 'ready' ? ' · 可用' : runtime.state === 'missing' ? ' · 未安装' : '' }}
+          <SelectInput v-model="runtimeId" data-testid="worker-runtime-select" :disabled="!runtimeChoices.length">
+            <option v-if="!runtimeChoices.length" value="">所选节点没有上报 runtime</option>
+            <option v-for="runtime in runtimeChoices" :key="runtime.id" :value="runtime.id">
+              {{ runtime.name }}{{ runtime.version ? ` · ${runtime.version}` : '' }}
             </option>
           </SelectInput>
+          <p v-if="selectedNodeHasNoRuntime" class="dialog-hint" data-testid="worker-node-no-runtime">
+            所选节点没有上报任何 runtime，请选择其他节点或先在该节点安装 / 登录 runtime。
+          </p>
+        </Field>
+        <Field label="模型">
+          <ModelPicker
+            v-if="modelOptions.length"
+            v-model="model"
+            :options="modelOptions"
+            :source="modelSource"
+            :error="modelError"
+            :hint="modelHint"
+            :loading="nodesStore.loading && !selectedNode"
+            :retrying="modelsRetrying"
+            :reset-key="`${nodeId}|${activeRuntime?.id ?? ''}`"
+            @retry="retryModels"
+          />
+          <template v-else>
+            <p v-if="modelError" class="dialog-error" role="alert" data-testid="worker-model-error">{{ modelError }}</p>
+            <button
+              v-if="modelError"
+              type="button"
+              class="btn worker-model-retry"
+              data-testid="worker-model-retry"
+              :disabled="modelsRetrying"
+              @click="retryModels"
+            >
+              {{ modelsRetrying ? '重试中…' : '重试获取模型列表' }}
+            </button>
+            <TextInput
+              v-model="model"
+              data-testid="worker-model-input"
+              placeholder="runtime 默认（可留空）"
+              autocomplete="off"
+            />
+            <p v-if="modelHint" class="dialog-hint">{{ modelHint }}</p>
+          </template>
         </Field>
       </div>
 
@@ -174,4 +329,6 @@ async function submit(): Promise<void> {
 .worker-skills-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
 .worker-inherit { display: flex; align-items: center; gap: var(--space-2); font-size: 11px; color: var(--ink-2); line-height: 1.5; }
 .dialog-error { margin: 0; font-size: 11px; color: var(--red); line-height: 1.6; }
+.dialog-hint { margin: 0; font-size: 10.5px; color: var(--muted); line-height: 1.6; }
+.worker-model-retry { justify-self: start; }
 </style>
