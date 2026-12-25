@@ -648,16 +648,6 @@ func toolIssueCreate(ctx context.Context, a *App, agentID string, raw json.RawMe
 		return nil, internal(err)
 	}
 	a.audit(ctx, a.store, agentID, "issue.create", r.ID, map[string]any{"projectId": r.ProjectID})
-	// Stage1 16 §9: the platform creates the issue board with the
-	// issue (main page placeholder; blocks are added via whiteboard tools).
-	if a.boards != nil {
-		page := shared.BoardPage{ID: "main", Title: r.Title, Blocks: []shared.BoardBlock{}}
-		if err := a.boards.WritePage(ctx, r.ProjectID, r.ID, page); err != nil {
-			a.log.Warn("create issue board page failed", "issueId", r.ID, "error", err)
-		} else {
-			a.gitTrigger("board-write", r.ID+" main")
-		}
-	}
 	a.gitTrigger("issue-create", r.Title)
 	decorated, derr := a.decorateStoredIssue(ctx, r)
 	if derr != nil {

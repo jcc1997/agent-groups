@@ -15,6 +15,7 @@ import (
 
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
+	fileinfra "agent-groups/internal/infra/files"
 	"agent-groups/internal/nodewire"
 )
 
@@ -228,7 +229,8 @@ func toolKBContext(ctx context.Context, a *App, agentID string, raw json.RawMess
 		if err != nil {
 			continue
 		}
-		section := "## " + hit.Path + "\n\n" + strings.TrimSpace(string(raw)) + "\n\n"
+		text, _ := knowledgeSearchText(hit.Path, raw)
+		section := "## " + hit.Path + "\n\n" + strings.TrimSpace(text) + "\n\n"
 		if builder.Len()+len(section) > budget {
 			remaining := budget - builder.Len()
 			if remaining > 100 {
@@ -338,18 +340,27 @@ func toolKBIndex(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	if _, err := a.requireProject(ctx, args.ProjectID); err != nil {
 		return nil, err
 	}
-	files, err := a.knowledge.KnowledgeTree(ctx, args.ProjectID)
+	listed, err := a.docsStore().List(ctx, fileinfra.DocRoot{Kind: "project", ProjectID: args.ProjectID}, "", 1000)
 	if err != nil {
 		return nil, internal(err)
 	}
-	docs := make([]shared.KBDoc, 0, len(files))
+	docs := make([]shared.KBDoc, 0, len(listed))
 	totalBytes := 0
-	for _, file := range files {
+	for _, file := range listed {
+		isMarkdown := strings.HasSuffix(strings.ToLower(file.Path), ".md")
+		isBoard := isProjectBoardPath(file.Path)
+		if !isMarkdown && !isBoard {
+			continue
+		}
 		raw, err := a.knowledge.ReadKnowledge(ctx, args.ProjectID, file.Path)
 		if err != nil {
 			continue
 		}
-		docs = append(docs, shared.KBDoc{Path: file.Path, Text: string(raw)})
+		text, ok := knowledgeSearchText(file.Path, raw)
+		if !ok {
+			continue
+		}
+		docs = append(docs, shared.KBDoc{Path: file.Path, Text: text})
 		totalBytes += len(raw)
 	}
 	if err := a.store.WithTx(ctx, func(tx ports.Queries) error {
@@ -680,7 +691,14 @@ func (a *App) refreshKnowledgeIndex(ctx context.Context, projectID, relPath stri
 		a.log.Warn("kb fts incremental read failed", "path", relPath, "error", err)
 		return
 	}
-	if err := a.store.KBIndexUpsert(ctx, projectID, relPath, string(raw)); err != nil {
+	text, ok := knowledgeSearchText(relPath, raw)
+	if !ok {
+		if err := a.store.KBIndexDelete(ctx, projectID, relPath); err != nil {
+			a.log.Warn("kb fts incremental delete failed", "path", relPath, "error", err)
+		}
+		return
+	}
+	if err := a.store.KBIndexUpsert(ctx, projectID, relPath, text); err != nil {
 		a.log.Warn("kb fts incremental upsert failed", "path", relPath, "error", err)
 	}
 }

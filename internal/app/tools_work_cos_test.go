@@ -198,13 +198,9 @@ func TestProjectClassRoleBoundaries(t *testing.T) {
 		t.Fatalf("niuma owner task_update: %v", toolErr)
 	}
 
-	// Leader scope is unchanged: own niuma ok, another leader's niuma denied,
-	// and a foreign leader still cannot read another leader's issue board.
+	// Leader scope is unchanged: own niuma ok and another leader's niuma denied.
 	if _, toolErr := env.callTool(leaderID, "task_assign", map[string]any{"taskId": taskID, "ownerAgentId": otherWorker}); toolErr == nil || toolErr.Code != shared.CodeForbidden {
 		t.Fatalf("leader foreign task_assign: want FORBIDDEN, got %v", toolErr)
-	}
-	if _, toolErr := env.callTool(otherLeader, "board_read", map[string]any{"issueId": reqID}); toolErr == nil || toolErr.Code != shared.CodeForbidden {
-		t.Fatalf("foreign leader board_read: want FORBIDDEN, got %v", toolErr)
 	}
 
 	// D3 §13.5: acceptance_submit stays leader-only (the cos relays the
