@@ -43,7 +43,7 @@ Leader 先看代码，再写清四件事：怎样算完成、动哪块代码、�
 
 一个 task 一份，没有聊天记录也能照着做：要什么结果、改哪些文件、用什么分支、要通过哪些测试、不能动什么、谁来复核。同一个文件同一时间只有一个人改，作者和复核人不能是同一个。完整例子见 [brief.md](../../.agents/skills/feature-acceptance/references/brief.md)。
 
-> 实现 task 1。分支 `req/<issue ID>-runtime-driver`，只改 `internal/runtime/adapters/<新 runtime>`。先写假 CLI 测试并看到它失败，再实现。不做 one-shot 退路。交给另一个模型家族的 Niuma 复核。
+> 实现 task 1。分支 `issue/<issue ID>-runtime-driver`，只改 `internal/runtime/adapters/<新 runtime>`。先写假 CLI 测试并看到它失败，再实现。不做 one-shot 退路。交给另一个模型家族的 Niuma 复核。
 
 ## Handback：交回什么
 

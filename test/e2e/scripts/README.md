@@ -7,7 +7,7 @@
 
 ## 剧本格式
 
-顶层是一个映射，键是 agent 名字：Leader / Niuma 用名字，CoS 写 `CoS`（对应 Hub 里的 `secretary`）。值是段（segment）的列表，每段是一串步骤，按顺序执行。
+顶层是一个映射，键是 agent 名字：Leader / Niuma 用名字，CoS 写 `CoS`（对应 Hub 里的 `cos` 角色）。值是段（segment）的列表，每段是一串步骤，按顺序执行。
 
 ```yaml
 CoS:
@@ -16,9 +16,9 @@ CoS:
 
   - - project_create: { name: 记账本 }
       save: 项目
-    - room_create: { name: 需求讨论 }
-      save: 房间
-    - room_say: 建好了，项目编号 $项目.id，讨论在 $房间.id。
+    - issue_create: { projectId: $项目.id, title: 断网也能记账 }
+      save: 议题
+    - room_say: 建好了，项目编号 $项目.id，issue 编号 $议题.id。
 ```
 
 用法：
@@ -44,6 +44,6 @@ CoS:
 
 ## 当前文件
 
-- `start.yaml`：只用今天已有的工具，演一遍现在的产品能走到的流程。
+- `start.yaml`：happy start，只用今天已有的工具，演一遍现在的产品能走到的流程。
+- `p0.yaml`：PRD 7.3 的完整 P0 草图（F1–F4）。里面用了 PRD 设计但今天还没实现的工具名和参数（如 `issue_create`、`playbook_update`、`board_edit`、`page_router`、`issue_update`、`task_create`、`task_note`，以及 `room_say` 的 `content` 卡片），现在只保证格式完整、能加载；等这些工具实现后再实际运行。
 - `error-unknown-tool.yaml`：E2E 错误用例，第一步调不存在的工具。
-- `p0.yaml`：PRD 7.3 的 P0 整条流程 F1–F4。里面用了 PRD 设计但今天还没实现的工具名和参数（如 `issue_create`、`playbook_update`、`board_edit`、`page_router`、`issue_update`、`task_create`、`task_note`，以及 `room_say` 的 `content` 卡片），现在只保证格式完整、能加载；等这些工具实现后再实际运行。

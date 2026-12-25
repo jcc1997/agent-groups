@@ -8,7 +8,7 @@
 
 ## 1. 范围与不变量
 
-- 使用独立临时 Hub（`startIsolatedHub()` / `isolatedHubs` fixture）的 Spec：`01-setup-onboarding`、`09-restart`、`11-migration-upgrade`、`23-working-indicator`、`24-acceptance-unread-isolated`、`28-reference-cards`、`29-pwa` 和 `m7-03-settings-cos` 的 legacy 用例。每个实例拥有自己的 Hub 进程树、临时数据目录、本地 Node 数据目录、工作区和临时端口。
+- 使用独立临时 Hub（`startIsolatedHub()` / `isolatedHubs` fixture）的 Spec：`01-setup-onboarding`（首次设置）、`09-restart`（重启）、`11-migration-upgrade`（旧数据拒绝）、`23-working-indicator`、`24-acceptance-unread-isolated`、`28-reference-cards`、`29-pwa` 和 `m7-03-settings-cos` 的 legacy 用例。每个实例拥有自己的 Hub 进程树、临时数据目录、本地 Node 数据目录、工作区和临时端口。
 - 其余 Spec 运行在各自 shard 的共享 Hub 上（由该 shard 的 `global-setup.mjs` 启动；每个 shard 一份）。shard 内保持默认单 Worker 串行：**在共享状态全部消除之前，`fullyParallel` 保持 `false`、`workers` 保持 `1`，不得在 shard 内开启并行。**
 - 所有数据目录均为 `os.tmpdir()` 下的 `ag-e2e-*` 临时目录。测试不读写 `~/.agent-groups`、`.dev/data` 或仓库 `./data`；`startIsolatedHub` 在启动前拒绝不在临时目录下的 `dataDir`。
 - 测试失败、启动失败和 teardown 失败都不得被静默吞掉：清理失败会抛出并让测试/套件失败；残留记录留给下一次同端口的 global setup/teardown 重试。
@@ -18,7 +18,7 @@
 
 | 对象 | 共享串行路径（其余 Spec；每个 shard 一份） | 隔离路径（01/09/11/23-working/24/28/29、m7-03 legacy） |
 |---|---|---|
-| Hub 数据目录 | shard 的 `global-setup` 新建 `ag-e2e-*` | 每个测试 `startIsolatedHub()` 新建 `ag-e2e-isolated-*`；09/ m7-03 重启复用同一目录；11 使用 `v1-database.mjs` 生成的 `ag-e2e-v1-*` |
+| Hub 数据目录 | shard 的 `global-setup` 新建 `ag-e2e-*` | 每个测试 `startIsolatedHub()` 新建 `ag-e2e-isolated-*`；09/ m7-03 重启复用同一目录；11 的旧数据目录由 `v1-database.mjs` 生成 `ag-e2e-legacy-*`（`user_version` 1 或 12），新目录走 `startIsolatedHub()` 的 `ag-e2e-isolated-*` |
 | Node 数据目录 | `<dataDir>-node` | 同样为 `<dataDir>-node`；因 `dataDir` 独立而独立 |
 | 工作区 | `<dataDir>/workspace` | 同样位于实例自己的 `dataDir` 内 |
 | 端口 | 每个 shard 一个 `E2E_HUB_PORT`（默认 45995；`make e2e` 为 46401–46404） | `freePort()` 分配的空闲端口；重启复用同一端口；拒绝 `make dev` 的 4517 |
@@ -45,7 +45,7 @@
 ### 2.3 确定性 fixture 与顺序依赖
 
 - `fixtures/isolated-hub.mjs`：基于 `@playwright/test` 扩展的 `test`/`expect`，提供 `isolatedHubs.start(options)`；所有实例在测试结束后必停。
-- `fixtures/v1-database.mjs`：确定性 v1 数据目录夹具（固定项目 ID/名称、`schema_v1.sql`、`PRAGMA user_version=1`、一个 boss token 行）。一次性 boss token 随机生成，不提交密钥；生成失败时自行清理临时目录。实际迁移断言仍由 `11-migration-upgrade.spec.mjs` 执行。
+- `fixtures/v1-database.mjs`：用真实 `sqlite3` CLI 建的旧格式（`user_version=1` 或 `12`）数据目录夹具（`ag-e2e-legacy-*`，含固定项目行 `proj_e2e_legacy_fixture`）；生成失败时自行清理临时目录。`11-migration-upgrade.spec.mjs` 断言新版在旧目录上非零退出并给出中文拒绝提示（如「这是旧版数据，新版不能用」「未改动」）、目录递归 sha256+mtime+size 不变、无兄弟 `-node` 目录，再用 `startIsolatedHub()` 的新目录确认首次设置页面与 `/meta` 的 `db_schema_version=100`。
 - `fixtures/isolation-assertions.mjs`：`assertIsolatedHub`（临时目录、`-node` 兄弟目录、端口、真实进程、与共享 Hub 的 PID/端口/数据目录互异）、`assertDistinctHubs`、`expectHubStopped`（PID/进程组/进程树/数据目录均清理，`keepData` 时保留数据与 Node 目录）、`readSharedHubState`。
 - `fixtures/harness-lifecycle.mjs` / `harness-registry.mjs`：进程树、临时目录守卫、注册表与遗留清理实现。
 - 共享 Hub 的 Spec 不再假定文件顺序：`openShell` / `ensureOnboardingCompleted` 在首次使用时完成 onboarding；`createCoSApi` / `createLeaderApi` 在 `POST /start` 前等待本地 Node 在线（避免 503 `NODE_OFFLINE`）；`07-meetings` 两个测试都先确保 onboarding；`22-leader-restart` 等 agent detail 稳定后再取 sessionId，且重启后等待相同 sessionId。分片后每个 shard 的共享 Hub 从零启动，仍依赖这些自举逻辑。
@@ -84,6 +84,7 @@ wait
 
 ## 4. 验证记录（2026-12-25，分支 `i01/t3`）
 
+- **rename 后（issue 1 / T6a）**：当前套件为 63 tests / 40 spec 文件；全量 `make e2e`（4 shards）63 passed / 0 failed（约 86s）。下方 T3 记录里的 61 tests 是 rename 前的历史测量。
 - **完整 `make e2e`（4 shard）**：最终代码（含 `31f0796` working-pill 重连修复）上连续 3 次 `make e2e` 全绿：e2e 105.1s / 83.3s / 84.3s（含 build 的 `make e2e` 实际 113.7s / 88.6s / 89.6s），每次 61 tests / 61 passed / 0 failed。单次分片耗时示例：第 2 次 17.8s/53.6s/63.1s/83.3s，第 3 次 17.8s/53.6s/63.0s/84.3s。
 - **完整串行套件**：`cd test/e2e && E2E_HUB_PORT=46400 npx playwright test` → **61 passed (4.7m)**（2026-12-25，最终 web 重连修复前；`22-leader-restart` 4 个测试均通过）。`22-leader-restart.spec.mjs` 单跑在修复后连续 3 次均 **4 passed (5.9s / 6.5s / 5.5s)**，并在 4-shard 运行中多次通过。
 - **2 shard 运行 Ctrl-C**：`node test/e2e/run-shards.mjs --shards 2 --base-port 46420` 运行中发送 SIGINT → 退出码 130；无残留 Hub/Vite/Node/Playwright 进程指向 46421/46422，`.tmp/hub-*.json`、`.tmp/isolated-*.json` 及隔离实例临时目录均被清理。
