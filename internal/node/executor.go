@@ -1422,6 +1422,24 @@ func (e *Executor) runtimeSpec(w nodewire.AgentSpec) (runtime.AgentSpec, string,
 		TurnTimeoutMs:    w.TurnTimeoutMs,
 		FollowupQueueMax: w.FollowupQueueMax,
 	}
+	// Per-agent git identity travels as additive wire fields and reaches the
+	// runtime child process only through env (never gitconfig).
+	if v := strings.TrimSpace(w.GitAuthorName); v != "" {
+		out.Env["GIT_AUTHOR_NAME"] = v
+	}
+	if v := strings.TrimSpace(w.GitAuthorEmail); v != "" {
+		out.Env["GIT_AUTHOR_EMAIL"] = v
+	}
+	if v := strings.TrimSpace(w.GitCommitterName); v != "" {
+		out.Env["GIT_COMMITTER_NAME"] = v
+	} else if v := strings.TrimSpace(w.GitAuthorName); v != "" {
+		out.Env["GIT_COMMITTER_NAME"] = v
+	}
+	if v := strings.TrimSpace(w.GitCommitterEmail); v != "" {
+		out.Env["GIT_COMMITTER_EMAIL"] = v
+	} else if v := strings.TrimSpace(w.GitAuthorEmail); v != "" {
+		out.Env["GIT_COMMITTER_EMAIL"] = v
+	}
 	if len(w.Skills) > 0 {
 		out.Skills = make([]runtime.Skill, 0, len(w.Skills))
 		for _, skill := range w.Skills {

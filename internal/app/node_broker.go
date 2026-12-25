@@ -726,28 +726,42 @@ func specToWire(spec runtime.AgentSpec) (nodewire.AgentSpec, error) {
 			ID: skill.ID, Title: skill.Title, Description: skill.Description, Content: skill.Content,
 		})
 	}
+	gitAuthorName := strings.TrimSpace(spec.Env["GIT_AUTHOR_NAME"])
+	gitAuthorEmail := strings.TrimSpace(spec.Env["GIT_AUTHOR_EMAIL"])
+	gitCommitterName := strings.TrimSpace(spec.Env["GIT_COMMITTER_NAME"])
+	if gitCommitterName == "" {
+		gitCommitterName = gitAuthorName
+	}
+	gitCommitterEmail := strings.TrimSpace(spec.Env["GIT_COMMITTER_EMAIL"])
+	if gitCommitterEmail == "" {
+		gitCommitterEmail = gitAuthorEmail
+	}
 	return nodewire.AgentSpec{
-		AgentID:          spec.AgentID,
-		Runtime:          spec.Runtime,
-		Model:            spec.Model,
-		Provider:         spec.Provider,
-		SessionID:        spec.SessionID,
-		PermissionMode:   spec.PermissionMode,
-		MCPURL:           spec.MCPURL,
-		TokenEnv:         tokenEnv,
-		Token:            token,
-		Role:             spec.Role,
-		LeaderID:         spec.LeaderID,
-		RoleTemplate:     spec.RoleTemplate,
-		ProjectID:        spec.ProjectID,
-		MaxNiuma:         spec.MaxNiuma,
-		Branch:           spec.Branch,
-		SystemPrompt:     spec.SystemPrompt,
-		Skills:           skills,
-		SkillMode:        spec.SkillMode,
-		Guidance:         spec.Guidance,
-		TurnTimeoutMs:    spec.TurnTimeoutMs,
-		FollowupQueueMax: spec.FollowupQueueMax,
+		AgentID:           spec.AgentID,
+		Runtime:           spec.Runtime,
+		Model:             spec.Model,
+		Provider:          spec.Provider,
+		SessionID:         spec.SessionID,
+		PermissionMode:    spec.PermissionMode,
+		MCPURL:            spec.MCPURL,
+		TokenEnv:          tokenEnv,
+		Token:             token,
+		GitAuthorName:     gitAuthorName,
+		GitAuthorEmail:    gitAuthorEmail,
+		GitCommitterName:  gitCommitterName,
+		GitCommitterEmail: gitCommitterEmail,
+		Role:              spec.Role,
+		LeaderID:          spec.LeaderID,
+		RoleTemplate:      spec.RoleTemplate,
+		ProjectID:         spec.ProjectID,
+		MaxNiuma:          spec.MaxNiuma,
+		Branch:            spec.Branch,
+		SystemPrompt:      spec.SystemPrompt,
+		Skills:            skills,
+		SkillMode:         spec.SkillMode,
+		Guidance:          spec.Guidance,
+		TurnTimeoutMs:     spec.TurnTimeoutMs,
+		FollowupQueueMax:  spec.FollowupQueueMax,
 	}, nil
 }
 
