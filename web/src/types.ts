@@ -177,6 +177,8 @@ export interface ComposerPayload {
   text: string
   /** Attached image files; the send path uploads them and keeps only references. */
   images: File[]
+  /** Already-uploaded image references restored from a room draft. */
+  imageRefs?: ChatImage[]
   tokens?: ComposerToken[]
   /** Derived from mention tokens: agent ids for `POST /rooms/{id}/messages`. */
   mentions?: string[]

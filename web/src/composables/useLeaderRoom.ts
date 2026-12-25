@@ -5,7 +5,8 @@ import { errorMessage } from '../api/client'
 import { uploadImages } from '../api/images'
 import { listRooms } from '../api/rooms'
 import type { ChatMessage } from '../api/types'
-import { getDraft, setDraft } from '../lib/drafts'
+import { useRoomDraft } from './useRoomDraft'
+import type { ChatImage } from '../lib/chatImages'
 import type { LeaderMessage, LeaderView, MessageViewContext } from '../lib/leaderView'
 import { buildCoSView, messageViews } from '../lib/leaderView'
 import { routePath } from '../router'
@@ -136,17 +137,13 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
 
   /* ------------------------------- drafts -------------------------------- */
 
-  const directKey = computed(() => (leaderId.value ? `${leaderId.value}:direct` : ''))
-  // `lib/drafts` is a localStorage cache (NOT reactive): a writable computed
-  // over getDraft would stay cached and never reflect typing. Hold refs and
-  // sync them to the per-room key explicitly instead.
-  const draft = ref(getDraft(directKey.value))
-  watch(directKey, (key) => {
-    draft.value = getDraft(key)
-  })
-  watch(draft, (value) => setDraft(directKey.value, value))
+  // Structured per-room draft (scope = direct room id): text, draft images and
+  // quoted reference all survive switching rooms and refreshes.
+  const { draft, updateDraftHtml, updateDraft: updateDraftState, clearDraft } = useRoomDraft(
+    () => directRoomId.value,
+  )
   function updateDraft(value: string): void {
-    draft.value = value
+    updateDraftHtml(value)
   }
 
   /* ------------------------------- threads -------------------------------- */
@@ -314,34 +311,53 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     return mentionIdsFromPayload(payload, mentionCandidates.value)
   }
 
-  async function sendTo(targetRoomId: string, payload: ComposerPayload): Promise<string | null> {
-    if (!payload.text.trim() && !payload.images.length && !payload.reference) return '消息不能为空。'
-    if (!targetRoomId) return '房间还没有准备好，稍后再试。'
-    // Upload first, then send only the pool references in the message data.
-    let images = undefined as Awaited<ReturnType<typeof uploadImages>>['images'] | undefined
+  type SendOutcome =
+    | { error: string }
+    | { failedInRoom: true }
+    | { ok: true }
+
+  async function sendTo(targetRoomId: string, payload: ComposerPayload): Promise<SendOutcome> {
+    if (
+      !payload.text.trim() &&
+      !payload.images.length &&
+      !payload.imageRefs?.length &&
+      !payload.reference
+    ) {
+      return { error: '消息不能为空。' }
+    }
+    if (!targetRoomId) return { error: '房间还没有准备好，稍后再试。' }
+    // Pre-send failures (validation/upload) keep the composer content so the
+    // user can retry without losing the draft.
+    const images: ChatImage[] = [...(payload.imageRefs ?? [])]
     if (payload.images.length) {
       const uploaded = await uploadImages(payload.images)
-      if (uploaded.error) return uploaded.error
-      images = uploaded.images
+      if (uploaded.error) return { error: uploaded.error }
+      images.push(...uploaded.images)
     }
     const mentions = mentionsFor(payload)
-    return rooms.sendText(targetRoomId, payload.text, {
+    const result = await rooms.sendText(targetRoomId, payload.text, {
       mentions: mentions.length ? mentions : undefined,
       threadRootId: threadTarget.value?.id,
-      images,
+      images: images.length ? images : undefined,
       reference: payload.reference,
     })
+    // Once sendText has run, any failure is already an optimistic failed
+    // message in the conversation (with reason + retry/delete).
+    return result ? { failedInRoom: true } : { ok: true }
   }
 
   async function send(payload: ComposerPayload): Promise<string | null> {
-    const result = await sendTo(directRoomId.value, payload)
-    if (result) {
-      // Composer cleared the editor; put the html back so the draft survives a failure.
-      draft.value = payload.html || payload.text
-      ui.toast(`发送失败：${result}`, 'error')
-      return result
+    const outcome = await sendTo(directRoomId.value, payload)
+    if ('error' in outcome) {
+      // Pre-send failure: keep the composer/draft content for another try.
+      updateDraftHtml(payload.html || payload.text)
+      ui.toast(`发送失败：${outcome.error}`, 'error')
+      return outcome.error
     }
-    if (threadTarget.value) threadTarget.value = null
+    // Confirmed or failed in the room: clear composer + draft either way so
+    // the same content is not left duplicated in the input.
+    clearDraft()
+    if ('ok' in outcome && threadTarget.value) threadTarget.value = null
     return null
   }
 
@@ -351,6 +367,12 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     const result = await rooms.retry(rid, localId)
     if (result) ui.toast(`重试失败：${result}`, 'error')
     return result
+  }
+
+  /** Delete one failed/pending local message (store + outbox; Hub untouched). */
+  function deleteMessage(localId: string): void {
+    const rid = currentRoomId.value
+    if (rid) rooms.deleteLocal(rid, localId)
   }
 
   /* ------------------------------- decision ------------------------------- */
@@ -546,8 +568,10 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     repliesFor,
     draft,
     updateDraft,
+    updateDraftState,
     send,
     retrySend,
+    deleteMessage,
     decidingId,
     decisionError,
     actionError,
@@ -719,24 +743,33 @@ export function useBossRoom() {
   async function send(payload: ComposerPayload): Promise<string | null> {
     const rid = bossRoomId.value
     if (!rid) return '老板房尚未准备好，稍后再试。'
-    if (!payload.text.trim() && !payload.images.length && !payload.reference) return '消息不能为空。'
-    let images = undefined as Awaited<ReturnType<typeof uploadImages>>['images'] | undefined
+    if (
+      !payload.text.trim() &&
+      !payload.images.length &&
+      !payload.imageRefs?.length &&
+      !payload.reference
+    ) {
+      return '消息不能为空。'
+    }
+    const images: ChatImage[] = [...(payload.imageRefs ?? [])]
     if (payload.images.length) {
       const uploaded = await uploadImages(payload.images)
       if (uploaded.error) {
         ui.toast(uploaded.error, 'error')
         return uploaded.error
       }
-      images = uploaded.images
+      images.push(...uploaded.images)
     }
     const mentions = mentionsFor(payload)
-    const result = await rooms.sendText(rid, payload.text, {
+    await rooms.sendText(rid, payload.text, {
       mentions: mentions.length ? mentions : undefined,
-      images,
+      images: images.length ? images : undefined,
       reference: payload.reference,
     })
-    if (result) ui.toast(`发送失败：${result}`, 'error')
-    return result
+    // After sendText, a failure is already an optimistic failed message in the
+    // conversation (with reason + retry/delete). Return null so the composer
+    // clears its input/draft instead of duplicating the failed message.
+    return null
   }
 
   async function retrySend(localId: string): Promise<string | null> {
@@ -745,6 +778,12 @@ export function useBossRoom() {
     const result = await rooms.retry(rid, localId)
     if (result) ui.toast(`重试失败：${result}`, 'error')
     return result
+  }
+
+  /** Delete one failed/pending local message (store + outbox; Hub untouched). */
+  function deleteMessage(localId: string): void {
+    const rid = bossRoomId.value
+    if (rid) rooms.deleteLocal(rid, localId)
   }
 
   /** Prototype `CoS` view-model (with the boss-room messages). */
@@ -767,6 +806,7 @@ export function useBossRoom() {
     skillOptions,
     send,
     retrySend,
+    deleteMessage,
     cosSkills: computed(() => cosStore.skills),
     cos,
   }

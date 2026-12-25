@@ -1953,3 +1953,19 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
     .leader-layout:not(.is-open) .leader-row .leader-main { opacity: 0; }
   }
 }
+
+/* Optimistic sending / failed message states */
+.msg.pending { opacity: .55; }
+.msg-state { font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
+.msg-state.pending { color: var(--muted); }
+.msg-state.failed { color: var(--red); }
+.msg-failure {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  font-size: 10.5px;
+  color: var(--red);
+}
+.msg-failure-text { line-height: 1.5; }

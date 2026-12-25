@@ -277,8 +277,10 @@ const {
   repliesFor,
   draft,
   updateDraft,
+  updateDraftState,
   send,
   retrySend,
+  deleteMessage,
   decidingId,
   decisionError,
   actionError,
@@ -417,6 +419,9 @@ function onCardDefer(card: Parameters<typeof deferMeeting>[0]): void {
 }
 function onRetry(localId: string): void {
   void retrySend(localId)
+}
+function onDelete(localId: string): void {
+  deleteMessage(localId)
 }
 function onRetryUnreplied(): void {
   void retryUnreplied()
@@ -594,6 +599,7 @@ const replyTarget = computed(() => {
                     :on-ref-quote="quoteReference"
                     :replies="repliesFor(message)"
                     :at="message.at"
+                    :pending="message.pending"
                     :tone="message.from === 'boss' ? 'boss' : message.from === 'cos' ? 'cos' : 'leader'"
                     :on-start-thread="() => startThread(message)"
                     :on-thread-toggle="(open: boolean) => handleThreadToggle(message, open)"
@@ -627,6 +633,12 @@ const replyTarget = computed(() => {
                       data-testid="message-retry"
                       @click="onRetry(message.id)"
                     >重发</button>
+                    <button
+                      type="button"
+                      class="leader-msg-retry"
+                      data-testid="message-delete"
+                      @click="onDelete(message.id)"
+                    >删除</button>
                   </div>
                 </template>
                 <WorkingIndicator v-if="currentRoomId" :room-id="currentRoomId" />
@@ -646,8 +658,12 @@ const replyTarget = computed(() => {
           v-if="!isConfig"
           ref="composerRef"
           allow-images
-          :model-value="draft"
+          :model-value="draft.html"
+          :initial-images="draft.images"
+          :initial-reference="draft.reference"
+          :draft-key="currentRoomId"
           :on-update="updateDraft"
+          :on-draft-change="updateDraftState"
           :on-send="send"
           :reply-to="replyTarget"
           :token-sources="composerTokenSources"

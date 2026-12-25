@@ -3,8 +3,8 @@ import { computed, ref, watch } from 'vue'
 import type { ComposerPayload, ComposerToken, CoS } from '../types'
 import type { LeaderMessage } from '../lib/leaderView'
 import type { ReferenceCard } from '../lib/referenceCards'
-import { getDraft, setDraft } from '../lib/drafts'
 import { useChatScroll } from '../composables/useChatScroll'
+import { useRoomDraft } from '../composables/useRoomDraft'
 import Avatar from './ui/Avatar.vue'
 import Composer from './ui/Composer.vue'
 import ErrorBanner from './ui/ErrorBanner.vue'
@@ -14,6 +14,8 @@ import Tag from './ui/Tag.vue'
 
 const props = defineProps<{
   cos: CoS
+  /** Boss room id; scopes the per-room composer draft. */
+  roomId?: string
   messages: LeaderMessage[]
   thinking?: boolean
   siteText?: string
@@ -25,26 +27,23 @@ const props = defineProps<{
   onLoadEarlier?: () => void
   onRetry?: () => void
   onRetryMessage?: (localId: string) => void
+  onDeleteMessage?: (localId: string) => void
   onSend: (payload: ComposerPayload) => Promise<string | null> | void
   onOpenSettings?: () => void
 }>()
 
-const draftKey = computed(() => `boss-room:${props.cos.id || 'cos'}`)
-const draft = ref(getDraft(draftKey.value))
+const draftKey = computed(() => props.roomId || `boss-room:${props.cos.id || 'cos'}`)
+const {
+  draft,
+  updateDraftHtml,
+  updateDraft: updateDraftState,
+  clearDraft,
+} = useRoomDraft(() => draftKey.value)
 const sendError = ref('')
 const composerRef = ref<{ insertReference?: (card: ReferenceCard) => void } | null>(null)
 function quoteReference(card: ReferenceCard): void {
   composerRef.value?.insertReference?.(card)
 }
-
-watch(draftKey, (key) => {
-  draft.value = getDraft(key)
-})
-
-watch(
-  () => draft.value,
-  (value) => setDraft(draftKey.value, value),
-)
 
 const stopped = computed(() => props.cos.status === 'stopped')
 
@@ -80,22 +79,26 @@ const composerTokenSources = computed(() => [
   },
 ])
 
-function updateDraft(value: string): void {
-  draft.value = value
-}
-
 async function send(payload: ComposerPayload): Promise<string | null> {
-  if (!payload.text.trim() && !payload.images.length) return '消息不能为空。'
+  if (
+    !payload.text.trim() &&
+    !payload.images.length &&
+    !payload.imageRefs?.length &&
+    !payload.reference
+  ) {
+    return '消息不能为空。'
+  }
   sendError.value = ''
   const result = await Promise.resolve(props.onSend(payload))
   if (result) {
+    // Pre-send failure (validation/upload): keep the composer content and draft
+    // so the user can retry. A failure after the message entered the room is
+    // reported as null below so the composer clears instead.
     sendError.value = `发送失败：${result}`
-    // The composer keeps the text/attachments on a failed send; restore the
-    // draft too so a remount (route switch) does not lose it.
-    draft.value = payload.html || payload.text
+    updateDraftHtml(payload.html || payload.text)
     return result
   }
-  draft.value = ''
+  clearDraft()
   scrollToBottom()
   return null
 }
@@ -166,6 +169,7 @@ watch(
               :on-ref-quote="quoteReference"
               :tone="message.from === 'boss' ? 'boss' : message.from === 'cos' ? 'cos' : 'leader'"
               :at="message.at"
+              :pending="message.pending"
             />
             <div v-if="message.failed" class="boss-msg-fail" role="alert">
               <span>发送失败{{ message.errorText ? `：${message.errorText}` : '' }}</span>
@@ -175,6 +179,12 @@ watch(
                 data-testid="message-retry"
                 @click="props.onRetryMessage?.(message.id)"
               >重发</button>
+              <button
+                type="button"
+                class="boss-msg-retry"
+                data-testid="message-delete"
+                @click="props.onDeleteMessage?.(message.id)"
+              >删除</button>
             </div>
           </template>
           <div v-if="props.thinking" class="cos-typing" role="status" aria-live="polite">
@@ -200,8 +210,12 @@ watch(
           ref="composerRef"
           placeholder="对 CoS 说点什么…"
           allow-images
-          :model-value="draft"
-          :on-update="updateDraft"
+          :model-value="draft.html"
+          :initial-images="draft.images"
+          :initial-reference="draft.reference"
+          :draft-key="draftKey"
+          :on-update="updateDraftHtml"
+          :on-draft-change="updateDraftState"
           :on-send="send"
           :token-sources="composerTokenSources"
           :skill-ids="bossSkillIds"
