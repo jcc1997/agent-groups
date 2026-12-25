@@ -311,42 +311,53 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     return mentionIdsFromPayload(payload, mentionCandidates.value)
   }
 
-  async function sendTo(targetRoomId: string, payload: ComposerPayload): Promise<string | null> {
+  type SendOutcome =
+    | { error: string }
+    | { failedInRoom: true }
+    | { ok: true }
+
+  async function sendTo(targetRoomId: string, payload: ComposerPayload): Promise<SendOutcome> {
     if (
       !payload.text.trim() &&
       !payload.images.length &&
       !payload.imageRefs?.length &&
       !payload.reference
     ) {
-      return '消息不能为空。'
+      return { error: '消息不能为空。' }
     }
-    if (!targetRoomId) return '房间还没有准备好，稍后再试。'
-    // Upload new files first, then send only the pool references in the message data.
+    if (!targetRoomId) return { error: '房间还没有准备好，稍后再试。' }
+    // Pre-send failures (validation/upload) keep the composer content so the
+    // user can retry without losing the draft.
     const images: ChatImage[] = [...(payload.imageRefs ?? [])]
     if (payload.images.length) {
       const uploaded = await uploadImages(payload.images)
-      if (uploaded.error) return uploaded.error
+      if (uploaded.error) return { error: uploaded.error }
       images.push(...uploaded.images)
     }
     const mentions = mentionsFor(payload)
-    return rooms.sendText(targetRoomId, payload.text, {
+    const result = await rooms.sendText(targetRoomId, payload.text, {
       mentions: mentions.length ? mentions : undefined,
       threadRootId: threadTarget.value?.id,
       images: images.length ? images : undefined,
       reference: payload.reference,
     })
+    // Once sendText has run, any failure is already an optimistic failed
+    // message in the conversation (with reason + retry/delete).
+    return result ? { failedInRoom: true } : { ok: true }
   }
 
   async function send(payload: ComposerPayload): Promise<string | null> {
-    const result = await sendTo(directRoomId.value, payload)
-    if (result) {
-      // Composer cleared the editor; put the html back so the draft survives a failure.
+    const outcome = await sendTo(directRoomId.value, payload)
+    if ('error' in outcome) {
+      // Pre-send failure: keep the composer/draft content for another try.
       updateDraftHtml(payload.html || payload.text)
-      ui.toast(`发送失败：${result}`, 'error')
-      return result
+      ui.toast(`发送失败：${outcome.error}`, 'error')
+      return outcome.error
     }
+    // Confirmed or failed in the room: clear composer + draft either way so
+    // the same content is not left duplicated in the input.
     clearDraft()
-    if (threadTarget.value) threadTarget.value = null
+    if ('ok' in outcome && threadTarget.value) threadTarget.value = null
     return null
   }
 
@@ -750,13 +761,15 @@ export function useBossRoom() {
       images.push(...uploaded.images)
     }
     const mentions = mentionsFor(payload)
-    const result = await rooms.sendText(rid, payload.text, {
+    await rooms.sendText(rid, payload.text, {
       mentions: mentions.length ? mentions : undefined,
       images: images.length ? images : undefined,
       reference: payload.reference,
     })
-    if (result) ui.toast(`发送失败：${result}`, 'error')
-    return result
+    // After sendText, a failure is already an optimistic failed message in the
+    // conversation (with reason + retry/delete). Return null so the composer
+    // clears its input/draft instead of duplicating the failed message.
+    return null
   }
 
   async function retrySend(localId: string): Promise<string | null> {

@@ -358,7 +358,9 @@ async function send(payload: ComposerPayload): Promise<string | null> {
   if (payload.images.length) {
     const uploaded = await uploadImages(payload.images)
     if (uploaded.error) {
+      // Pre-send failure: keep the composer/draft content for another try.
       sendError.value = uploaded.error
+      updateDraftHtml(payload.html || payload.text)
       return uploaded.error
     }
     images.push(...uploaded.images)
@@ -368,11 +370,11 @@ async function send(payload: ComposerPayload): Promise<string | null> {
   if (mentions.length) options.mentions = mentions
   if (images.length) options.images = images
   if (payload.reference) options.reference = payload.reference
-  const result = await rooms.sendText(id, text, options)
-  if (result) {
-    sendError.value = result
-    return result
-  }
+  await rooms.sendText(id, text, options)
+  // Once sendText has run, any failure is already a failed optimistic message
+  // in the conversation (reason + retry/delete). Clear the composer/draft so
+  // the same content is not sent twice; pre-send/upload errors above return
+  // their error string and keep the input.
   clearDraft()
   return null
 }

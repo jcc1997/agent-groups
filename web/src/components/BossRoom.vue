@@ -91,9 +91,10 @@ async function send(payload: ComposerPayload): Promise<string | null> {
   sendError.value = ''
   const result = await Promise.resolve(props.onSend(payload))
   if (result) {
+    // Pre-send failure (validation/upload): keep the composer content and draft
+    // so the user can retry. A failure after the message entered the room is
+    // reported as null below so the composer clears instead.
     sendError.value = `发送失败：${result}`
-    // The composer keeps the text/attachments on a failed send; restore the
-    // draft too so a remount (route switch) does not lose it.
     updateDraftHtml(payload.html || payload.text)
     return result
   }
