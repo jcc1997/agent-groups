@@ -116,6 +116,21 @@ h1, h2, h3, p { margin: 0; }
 .msg.boss { margin-left: var(--space-18); }
 .msg-avatar { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--hair-strong); display: grid; place-items: center; font-family: var(--serif); font-size: 12px; background: var(--sheet-2); }
 .msg-meta { display: flex; gap: var(--space-1-75); align-items: baseline; font-family: var(--mono); font-size: 8.5px; color: var(--muted); margin-bottom: var(--space-0-75); }
+.boss-authored-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-0-75, 3px);
+  border: 1px solid var(--copper);
+  border-radius: 3px;
+  color: var(--copper-ink);
+  font-family: var(--mono);
+  font-size: 8px;
+  line-height: 1.45;
+  font-weight: 600;
+  letter-spacing: .02em;
+  vertical-align: middle;
+  white-space: nowrap;
+}
 .msg-text { font-size: 13px; line-height: 1.7; }
 .msg.boss .msg-text { background: var(--copper-soft); border-radius: 8px 8px 2px 8px; padding: var(--space-1-75) var(--space-2-5); }
 .msg-card { margin-top: var(--space-2-25); max-width: 440px; border: 1px solid var(--hair-strong); background: var(--sheet); border-radius: 8px; padding: var(--space-2-75) var(--space-3-25); }

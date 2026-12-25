@@ -86,7 +86,8 @@ onBeforeUnmount(() => {
       <Avatar :name="reply.name" :seed="reply.seed ?? reply.name" size="sm" class="thread-avatar" />
       <div class="thread-reply-body">
         <div class="thread-reply-meta">
-          <span>{{ reply.name }}</span>
+          <span class="thread-reply-name">{{ reply.name }}</span>
+          <span v-if="reply.bossAuthored" class="boss-authored-badge" data-testid="boss-authored-badge">Boss</span>
           <span class="thread-role">{{ reply.role || (reply.name === '你' ? 'boss' : 'leader') }}</span>
           <span v-if="reply.at" class="thread-time">{{ reply.at }}</span>
           <span v-if="reply.pending" class="thread-reply-state" data-testid="thread-reply-pending">发送中…</span>

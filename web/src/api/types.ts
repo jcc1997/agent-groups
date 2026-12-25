@@ -301,6 +301,8 @@ export interface Message {
   requests?: RequestState[]
   /** Derived decision summaries (aligned with decision content parts, T5). */
   decisions?: DecisionState[]
+  /** True when this CoS-authored message was actually said by the Boss (T6; Boss view only). */
+  bossAuthored?: boolean
   /** Agent ids mentioned by this message (`@cos` etc.). */
   mentions?: string[]
   ts?: string

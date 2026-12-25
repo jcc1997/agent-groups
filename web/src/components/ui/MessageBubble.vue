@@ -36,6 +36,8 @@ const props = withDefaults(defineProps<{
   /** Quoted-reference card from message data.ref. */
   reference?: ReferenceCard
   role?: string
+  /** Boss-authored CoS message (T6; Boss view only): show a small Boss badge beside the name. */
+  bossAuthored?: boolean
   tone?: 'leader' | 'boss' | 'cos'
   at?: string
   variant?: 'timeline' | 'compact'
@@ -158,7 +160,7 @@ function replierSeed(name: string): string {
     </span>
     <div class="ui-message__body">
       <div class="msg-meta">
-        <span>{{ props.name }}</span><span v-if="props.role">{{ props.role }}</span><span v-if="props.at" class="msg-time">{{ props.at }}</span>
+        <span class="msg-author-name">{{ props.name }}</span><span v-if="props.bossAuthored" class="boss-authored-badge" data-testid="boss-authored-badge">Boss</span><span v-if="props.role">{{ props.role }}</span><span v-if="props.at" class="msg-time">{{ props.at }}</span>
       </div>
       <template v-if="props.html">
         <div class="msg-text-rich" v-html="props.html"></div>
@@ -220,7 +222,7 @@ function replierSeed(name: string): string {
     </div>
   </article>
   <article v-else class="discussion-msg ui-message ui-message--compact" data-testid="message-item">
-    <div class="discussion-who">{{ props.name }}</div>
+    <div class="discussion-who">{{ props.name }}<span v-if="props.bossAuthored" class="boss-authored-badge" data-testid="boss-authored-badge">Boss</span></div>
     <MessageContent
       :content="props.content"
       :text="props.text"

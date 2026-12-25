@@ -122,6 +122,8 @@ export interface ThreadReply {
   /** Derived request/decision projections when this reply is a request/decision. */
   requests?: RequestState[]
   decisions?: DecisionState[]
+  /** Boss-authored CoS message (T6; Boss view only). */
+  bossAuthored?: boolean
 }
 
 export type MessageFrom = 'leader' | 'boss' | 'cos' | 'system'
@@ -157,6 +159,8 @@ export interface Message {
   /** Derived request/decision projections (T5). */
   requests?: RequestState[]
   decisions?: DecisionState[]
+  /** Boss-authored CoS message (T6; Boss view only). */
+  bossAuthored?: boolean
 }
 
 export interface ChatMessage {
@@ -186,6 +190,8 @@ export interface ChatMessage {
   /** Derived request/decision projections (T5). */
   requests?: RequestState[]
   decisions?: DecisionState[]
+  /** Boss-authored CoS message (T6; Boss view only). */
+  bossAuthored?: boolean
 }
 
 export interface ComposerToken {
