@@ -100,7 +100,7 @@ go test ./internal/app -run 'TestAcceptanceContract' -count=1
 
 ## 持久证据约定
 
-- **同 SHA 证据不能只留在 `/tmp`**：临时目录会被清理，且已有发布候选的 `make verify` 日志无留存、只剩 PR 正文声明的情况（见 [001-cp1.md](../checkpoints/001-cp1.md) §未验证范围）。
+- **同 SHA 证据不能只留在 `/tmp`**：临时目录会被清理，且已有发布候选的 `make verify` 日志无留存、只剩 PR 正文声明的情况（见 [001-cp1.md](../history.md) §未验证范围）。
 - 至少把以下内容写进对应需求/任务（或仓库内的 evidence 摘要）：确切 SHA、执行命令、通过/失败/跳过数、日志 sha256 与保存位置。
 - **重跑与 flake 分开记录**：首跑失败、同 SHA 重跑、最终结果与原因分别注明；不得用「重跑至绿」覆盖首次失败，也不得把未验证项算作通过。
 
@@ -115,9 +115,23 @@ go test ./internal/app -run 'TestAcceptanceContract' -count=1
 
 - **已解决：`make test-distributed` F4 漂移（LEAD-20261220-10，2026-12-20）**：`70e5b22` 起创建 agent 时会校验节点是否声明运行时，无 fake runtime 的 node4 上 `POST /agents` 直接 503 `RUNTIME_UNAVAILABLE`（`internal/app/placement_test.go` 钉住该行为）；`test/distributed/run.mjs` F4 已改为断言创建即 503、无 agent 残留、node4 保持 online（并保留其余生命周期/离线 node3 反例），`make test-distributed` 现为 11 PASSED / 0 FAILED / 0 SKIPPED（harness 64.9s）。
 - **R1 runtime conformance 偶发时序失败**：2026-12-20 多次 `go test ./internal/runtime -run TestRuntimeConformance -count=3` 观察到三种失败签名——`TestRuntimeConformance/dsh/cancel_then_send: state after cancel+send = "running", <nil>; want idle`（author 4 次中 1 次；随后 3 次通过）、`TestRuntimeConformance/dsh/two_consecutive_turns: state after two turns = "running"; want idle`（reviewer-g3 首跑 6413c1c 即中，复跑通过）与 `TestRuntimeConformance/dsh/timeout_and_recovery: state after timeout recovery="running"; want idle`（reviewer-su 首跑 PR #33 即中，孤立复跑与第二次 `make check` 通过），均伴随打印 `CONFORMANCE STAGE ... result=PASS`，与 R1 已登记的 stage PASS 日志门控/定时窗口 follow-up 一致。**状态类签名已定位并修复（`01d298f`）**：`sendDSH`/`sendDriver` 在 deliver ack 后调用 `setState(Running)`，快回合的 `turn.finished`→`idle` 可能先到达并被其覆盖；`01d298f` 移除 ack 后回写（状态由 turn 事件维护），回归测试 `TestSendKeepsIdleStateAfterFastTurn`（`internal/runtime/send_state_test.go`）。若再遇其他 R1 签名，重跑请记录同 SHA 结果，不要修改断言。
-- **R1 `dsh/followup` 偶发时序失败（已定位并修复，`01d298f`）**：2026-12-20 在 main `11fe341` 首次 `make check` 观察到 `TestRuntimeConformance/dsh/followup: state after followup = "running"; want idle`（来源：[001-cp1.md](../checkpoints/001-cp1.md)「CP1 逐条判定」第 7 项）；同 SHA 重跑约 40s 后 `PR gate OK`。与上一条状态类签名同根因，已随 `01d298f` 修复（回归 `TestSendKeepsIdleStateAfterFastTurn`）；保留同 SHA 重跑记录约定，不要修改断言。
+- **R1 `dsh/followup` 偶发时序失败（已定位并修复，`01d298f`）**：2026-12-20 在 main `11fe341` 首次 `make check` 观察到 `TestRuntimeConformance/dsh/followup: state after followup = "running"; want idle`（来源：[001-cp1.md](../history.md)「CP1 逐条判定」第 7 项）；同 SHA 重跑约 40s 后 `PR gate OK`。与上一条状态类签名同根因，已随 `01d298f` 修复（回归 `TestSendKeepsIdleStateAfterFastTurn`）；保留同 SHA 重跑记录约定，不要修改断言。
 - **`internal/app` task delivery 偶发时序失败**：2026-12-20 本轮提交前首次 `make check` 观察到 `TestTaskAssignRejectsNonRunnableTargetsAndMarksRunnableInProgress/runnable-running`（`ownerAgentStatus=idle`，期望 `running`）；孤立复跑与同 SHA 完整重跑均通过，未修改断言；待单独 follow-up 定位。
 - **环境误报（umask 0077，不是产品回归）**：节点默认 `umask 0077` 时 `internal/node` 的 `TestInstallNodeUpdateFailureKeepsOldBinary` 报 `old exe mode changed to 700, want 755`；以 `umask 022` 执行 `make check` / `make verify`（见「环境与一次性准备」）。
 - Playwright E2E 与 distributed harness 共享端口/单 runner 约定：不要并行跑 `make e2e` 与 `make test-distributed`；`make verify` 已串行。
 
-CP1 值守者可参考[任务巡检与跨回合长检查](bootstrap-watch.md)。
+## 长检查跨回合
+
+一次回合跑不完的检查，用脚本放到后台，下一回合再取结果。在独立、干净的工作树里运行，一次只跑一个占用同一端口的检查。需要 macOS 或 Linux、Python 3 和 Git。
+
+```sh
+job=$(python3 scripts/check-job.py check)  # 或 test-web、e2e、verify
+echo "$job"                                # 记到任务备注里
+
+# 之后在同一台机器上
+cat "$job/started.json"
+tail -20 "$job/output.log"
+cat "$job/result.json"
+```
+
+以 `result.json` 的退出码为准。没有结果时核对 PID 和日志，进程消失就记为中断。脚本不会唤醒 Agent，主机重启后任务也不会保留。日志留在本机，交回前脱敏。

@@ -89,7 +89,7 @@ Boss 可以随时推翻：
 
 - **现在改**：README、核心概念、战略、Playbook、术语表、仓库 skill。它们说的是我们打算怎样工作，没做完的部分标明「进行中」。
 - **随代码改**：[架构](../architecture.md)、[协作](../collaboration.md)、[Boss 手册](../guide/boss-usage.md)、[运维手册](../guide/operator.md)、运行时提示词和技能。它们说的是系统现在怎样运行，提前改就会说错。
-- **不改**：创始人来信、检查点、事故和交接记录。
+- **不改**：创始人来信。过期的阶段记录移出，索引在[历史资料](../history.md)。
 - 整个分支一起合并。合并前，线上仍使用原来的 Playbook。
 
 写给 Boss 的文档正常介绍 CoS。团队要读的战略、Playbook、术语表和 skill 只写 Boss。本项目的 Leader 会参与开发 Hub，能从源码和本目录看到 CoS，这无法避免；「看不出区别」约束的是 Hub 提供给团队的一切内容。

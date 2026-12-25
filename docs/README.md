@@ -45,6 +45,5 @@
 ## 背景
 
 - [创始人来信](../FOUNDERS-LETTER.md)：为什么做它
-- [检查点](checkpoints/README.md)：独立审视的结论，不回改
-- [自举案例](engineering/self-bootstrap-case.md)、[值守与恢复](engineering/bootstrap-watch.md)：我们用自己建设自己的经验
+- [自举案例](engineering/self-bootstrap-case.md)：我们用自己建设自己的经验
 - [延后能力](future/README.md)、[历史资料](history.md)、[CHANGELOG](../CHANGELOG.md)、[安全说明](../SECURITY.md)
