@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -135,7 +136,7 @@ func inPlaceholders(values []string) (string, []any) {
 }
 
 // messageColumns is shared by every message SELECT for scanMessage.
-const messageColumns = `id, room_id, thread_root_id, seq, author_id, author_kind, text, kind, data, mentions, reference, client_msg_id, created_at`
+const messageColumns = `id, room_id, thread_root_id, seq, author_id, author_kind, content, kind, data, mentions, reference, client_msg_id, created_at`
 
 type scanner interface {
 	Scan(dest ...any) error
@@ -144,11 +145,16 @@ type scanner interface {
 func scanMessage(row scanner) (shared.Message, error) {
 	var m shared.Message
 	var threadRoot, reference, clientMsg sql.NullString
-	var data, mentions string
+	var content, data, mentions string
 	err := row.Scan(&m.ID, &m.RoomID, &threadRoot, &m.Seq, &m.AuthorID, &m.AuthorKind,
-		&m.Text, &m.Kind, &data, &mentions, &reference, &clientMsg, &m.CreatedAt)
+		&content, &m.Kind, &data, &mentions, &reference, &clientMsg, &m.CreatedAt)
 	if err != nil {
 		return m, err
+	}
+	if content != "" {
+		if cerr := json.Unmarshal([]byte(content), &m.Content); cerr != nil {
+			return m, fmt.Errorf("decode message content: %w", cerr)
+		}
 	}
 	if data != "" {
 		m.Data = []byte(data)

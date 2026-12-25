@@ -400,7 +400,7 @@ func TestCoSInfoFollowsBossSite(t *testing.T) {
 	// room (reason=send), while the cos's home/inbox (roomId) stays the
 	// boss room and its unread count tracks the boss room only.
 	if _, err := e.app.BossSendMessage(e.ctx, leaderRoom, shared.BossMessageInput{
-		Kind: shared.MessageText, Text: "focus on this leader",
+		Kind: shared.MessageText, Content: shared.TextContent("focus on this leader"),
 	}); err != nil {
 		t.Fatalf("boss send in leader room: %v", err)
 	}

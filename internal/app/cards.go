@@ -51,7 +51,7 @@ func (a *App) cardFor(ctx context.Context, m shared.Message) *shared.Card {
 	switch m.Kind {
 	case shared.MessageApprovalRequest:
 		data := cardDataMap(m.Data)
-		text := strings.TrimSpace(m.Text)
+		text := strings.TrimSpace(m.Content.PlainText())
 		c := &shared.Card{
 			Kind:    shared.CardApproval,
 			ID:      m.ID,
@@ -72,7 +72,7 @@ func (a *App) cardFor(ctx context.Context, m shared.Message) *shared.Card {
 		}
 		return c
 	case shared.MessageNotice:
-		text := strings.TrimSpace(m.Text)
+		text := strings.TrimSpace(m.Content.PlainText())
 		return &shared.Card{Kind: shared.CardNotice, ID: m.ID, Text: text, Title: text}
 	case shared.MessageAcceptance:
 		data := cardDataMap(m.Data)
@@ -192,7 +192,7 @@ func (a *App) cardFor(ctx context.Context, m shared.Message) *shared.Card {
 			}
 		}
 		if c.Title == "" {
-			c.Title = truncateCardTitle(strings.TrimSpace(m.Text))
+			c.Title = truncateCardTitle(strings.TrimSpace(m.Content.PlainText()))
 		}
 		return c
 	}

@@ -281,7 +281,7 @@ func (e *appEnv) callToolFull(agentID, tool string, args any) (any, *shared.Erro
 
 func (e *appEnv) bossText(roomID, text, clientRequestID string) (shared.Message, error) {
 	return e.app.BossSendMessage(context.Background(), roomID, shared.BossMessageInput{
-		Kind: shared.MessageText, Text: text, ClientRequestID: clientRequestID,
+		Kind: shared.MessageText, Content: shared.TextContent(text), ClientRequestID: clientRequestID,
 	})
 }
 

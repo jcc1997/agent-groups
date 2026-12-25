@@ -57,7 +57,7 @@ func messageDataRef(t *testing.T, m shared.Message) (map[string]any, map[string]
 func refSay(roomID string, ref map[string]any) map[string]any {
 	return map[string]any{
 		"roomId":   roomID,
-		"messages": []map[string]any{{"kind": "text", "text": "", "data": map[string]any{"ref": ref}}},
+		"messages": []map[string]any{{"kind": "text", "content": []any{""}, "data": map[string]any{"ref": ref}}},
 	}
 }
 
@@ -92,15 +92,15 @@ func TestReferenceCardsNormalizeThreeTypes(t *testing.T) {
 	_, serr := env.callTool(leaderID, "room_say", map[string]any{
 		"roomId": roomID,
 		"messages": []map[string]any{
-			{"kind": "text", "text": "", "data": map[string]any{"ref": map[string]any{
+			{"kind": "text", "content": []any{""}, "data": map[string]any{"ref": map[string]any{
 				"type": "board", "issueId": issueID, "pageId": "main", "blockId": "b_one",
 				"label": "  看板  ", "url": "http://evil.example/board", "text": "forged board text",
 			}}},
-			{"kind": "text", "text": "", "data": map[string]any{"ref": map[string]any{
+			{"kind": "text", "content": []any{""}, "data": map[string]any{"ref": map[string]any{
 				"type": "knowledge", "root": "project", "projectId": projectID, "path": "./refs//card.md",
 				"sha256": "forged", "label": longLabel,
 			}}},
-			{"kind": "text", "text": "", "data": map[string]any{"ref": map[string]any{
+			{"kind": "text", "content": []any{""}, "data": map[string]any{"ref": map[string]any{
 				"type": "file", "id": img.ID, "url": "http://evil.example/file", "size": 999999,
 			}}},
 		},
@@ -228,7 +228,7 @@ func TestBossReferenceCardNormalized(t *testing.T) {
 		t.Fatalf("write board: %v", err)
 	}
 	msg, err := env.app.BossSendMessage(ctx, roomID, shared.BossMessageInput{
-		Kind: shared.MessageText, Text: "",
+		Kind: shared.MessageText, Content: shared.Content{},
 		Data: json.RawMessage(`{"ref":{"type":"board","issueId":"req-boss","pageId":"main","blockId":"b_boss","url":"http://evil.example"}}`),
 	})
 	if err != nil {
@@ -257,7 +257,7 @@ func TestLegacyMessagesReadableWithReferenceSupport(t *testing.T) {
 	legacy := shared.Message{
 		ID: id.New("msg"), RoomID: roomID, Seq: 1,
 		AuthorID: shared.BossMemberID, AuthorKind: shared.AuthorBoss,
-		Text: "legacy message", Kind: shared.MessageText,
+		Content: shared.TextContent("legacy message"), Kind: shared.MessageText,
 		Data:      json.RawMessage(`{"legacy":{"nested":[1,2,3]},"images":["data:image/png;base64,AAAA"]}`),
 		CreatedAt: now,
 	}
@@ -267,7 +267,7 @@ func TestLegacyMessagesReadableWithReferenceSupport(t *testing.T) {
 	future := shared.Message{
 		ID: id.New("msg"), RoomID: roomID, Seq: 2,
 		AuthorID: shared.BossMemberID, AuthorKind: shared.AuthorBoss,
-		Text: "future card", Kind: "future_card",
+		Content: shared.TextContent("future card"), Kind: "future_card",
 		Data:      json.RawMessage(`{"ref":{"type":"hologram","id":"x"}}`),
 		CreatedAt: now,
 	}

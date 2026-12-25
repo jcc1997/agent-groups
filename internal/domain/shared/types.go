@@ -6,7 +6,9 @@
 package shared
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -405,7 +407,261 @@ type RoomMember struct {
 	JoinedAt    string `json:"joinedAt"`
 }
 
-// Message is one room message, including card payloads (D4 messages).
+// Content part types (PRD 4.4 「消息：交接就是说话」). A message body is an
+// ordered content array: plain text segments (bare JSON strings) plus typed
+// objects with a "type" field.
+const (
+	ContentTypeImage    = "image"
+	ContentTypeLink     = "link"
+	ContentTypeRequest  = "request"
+	ContentTypeDecision = "decision"
+)
+
+// Request kinds (PRD 4.4).
+const (
+	RequestKindHandback    = "handback"
+	RequestKindFinalRollup = "final_rollup"
+	RequestKindProposal    = "proposal"
+)
+
+// ImageContent is an image part referencing the Hub image pool (an
+// ImageRef-shaped object stamped with type=image).
+type ImageContent struct {
+	ID          string `json:"id,omitempty"`
+	URL         string `json:"url,omitempty"`
+	SHA256      string `json:"sha256,omitempty"`
+	Size        int64  `json:"size,omitempty"`
+	ContentType string `json:"contentType,omitempty"`
+}
+
+// LinkContent is a link card pointing at an issue, task or document.
+type LinkContent struct {
+	URL string `json:"url"`
+}
+
+// RequestContent asks the other side to approve something (PRD 4.4). Only the
+// shape is defined here; approval rules live in the application layer.
+type RequestContent struct {
+	Kind string `json:"kind"` // handback|final_rollup|proposal
+	URL  string `json:"url,omitempty"`
+	Body string `json:"body"`
+}
+
+// DecisionContent approves or rejects a request message (request = the
+// request message id).
+type DecisionContent struct {
+	Request string `json:"request"`
+	Approve bool   `json:"approve"`
+}
+
+// ContentPart is one element of a Content array. Type is "" for a plain text
+// segment (Text) and one of the ContentType* constants for an object part
+// (the matching pointer is set).
+type ContentPart struct {
+	Type     string
+	Text     string
+	Image    *ImageContent
+	Link     *LinkContent
+	Request  *RequestContent
+	Decision *DecisionContent
+}
+
+// TextPart builds a plain text content segment.
+func TextPart(text string) ContentPart { return ContentPart{Text: text} }
+
+// ImagePart builds an image content object.
+func ImagePart(img ImageContent) ContentPart {
+	return ContentPart{Type: ContentTypeImage, Image: &img}
+}
+
+// LinkPart builds a link content object.
+func LinkPart(url string) ContentPart {
+	return ContentPart{Type: ContentTypeLink, Link: &LinkContent{URL: url}}
+}
+
+// RequestPart builds a request content object.
+func RequestPart(req RequestContent) ContentPart {
+	return ContentPart{Type: ContentTypeRequest, Request: &req}
+}
+
+// DecisionPart builds a decision content object.
+func DecisionPart(dec DecisionContent) ContentPart {
+	return ContentPart{Type: ContentTypeDecision, Decision: &dec}
+}
+
+// TextContent wraps one text string as a Content array.
+func TextContent(text string) Content { return Content{TextPart(text)} }
+
+// MarshalJSON writes a text part as a bare JSON string and an object part as
+// an object carrying its "type" field.
+func (p ContentPart) MarshalJSON() ([]byte, error) {
+	if p.Type == "" {
+		return json.Marshal(p.Text)
+	}
+	var payload any
+	switch p.Type {
+	case ContentTypeImage:
+		if p.Image != nil {
+			payload = p.Image
+		} else {
+			payload = &ImageContent{}
+		}
+	case ContentTypeLink:
+		if p.Link != nil {
+			payload = p.Link
+		} else {
+			payload = &LinkContent{}
+		}
+	case ContentTypeRequest:
+		if p.Request != nil {
+			payload = p.Request
+		} else {
+			payload = &RequestContent{}
+		}
+	case ContentTypeDecision:
+		if p.Decision != nil {
+			payload = p.Decision
+		} else {
+			payload = &DecisionContent{}
+		}
+	default:
+		return nil, fmt.Errorf("content: unknown part type %q", p.Type)
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	typeJSON, err := json.Marshal(p.Type)
+	if err != nil {
+		return nil, err
+	}
+	fields["type"] = typeJSON
+	return json.Marshal(fields)
+}
+
+// UnmarshalJSON accepts either a bare JSON string (text segment) or an object
+// with a supported "type" field.
+func (p *ContentPart) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return fmt.Errorf("content part is empty")
+	}
+	if trimmed[0] == '"' {
+		var text string
+		if err := json.Unmarshal(trimmed, &text); err != nil {
+			return err
+		}
+		*p = TextPart(text)
+		return nil
+	}
+	var head struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(trimmed, &head); err != nil {
+		return fmt.Errorf("content part must be a string or object: %w", err)
+	}
+	switch head.Type {
+	case ContentTypeImage:
+		var img ImageContent
+		if err := json.Unmarshal(trimmed, &img); err != nil {
+			return err
+		}
+		*p = ImagePart(img)
+	case ContentTypeLink:
+		var link LinkContent
+		if err := json.Unmarshal(trimmed, &link); err != nil {
+			return err
+		}
+		*p = ContentPart{Type: ContentTypeLink, Link: &link}
+	case ContentTypeRequest:
+		var req RequestContent
+		if err := json.Unmarshal(trimmed, &req); err != nil {
+			return err
+		}
+		*p = ContentPart{Type: ContentTypeRequest, Request: &req}
+	case ContentTypeDecision:
+		var dec DecisionContent
+		if err := json.Unmarshal(trimmed, &dec); err != nil {
+			return err
+		}
+		*p = ContentPart{Type: ContentTypeDecision, Decision: &dec}
+	default:
+		return fmt.Errorf("content part type %q is not supported", head.Type)
+	}
+	return nil
+}
+
+// Content is a message's ordered content array (PRD 4.4).
+type Content []ContentPart
+
+// MarshalJSON renders a nil Content as [] so message JSON always carries an
+// array.
+func (c Content) MarshalJSON() ([]byte, error) {
+	if len(c) == 0 {
+		return []byte("[]"), nil
+	}
+	return json.Marshal([]ContentPart(c))
+}
+
+// UnmarshalJSON decodes a content array.
+func (c *Content) UnmarshalJSON(data []byte) error {
+	var parts []ContentPart
+	if err := json.Unmarshal(data, &parts); err != nil {
+		return err
+	}
+	*c = parts
+	return nil
+}
+
+// PlainText concatenates the text segments of the content in order.
+func (c Content) PlainText() string {
+	var b strings.Builder
+	for _, part := range c {
+		if part.Type == "" {
+			b.WriteString(part.Text)
+		}
+	}
+	return b.String()
+}
+
+// HasText reports whether any text segment is non-blank.
+func (c Content) HasText() bool {
+	for _, part := range c {
+		if part.Type == "" && strings.TrimSpace(part.Text) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// HasObject reports whether the content carries at least one typed object
+// part (image, link, request or decision).
+func (c Content) HasObject() bool {
+	for _, part := range c {
+		if part.Type != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// TextBytes is the total byte length of the text segments.
+func (c Content) TextBytes() int {
+	n := 0
+	for _, part := range c {
+		if part.Type == "" {
+			n += len(part.Text)
+		}
+	}
+	return n
+}
+
+// Message is one room message, including card payloads (D4 messages). Content
+// is the ordered content array; legacy card kinds keep Kind/Data.
 type Message struct {
 	ID           string          `json:"id"`
 	RoomID       string          `json:"roomId"`
@@ -413,7 +669,7 @@ type Message struct {
 	Seq          int64           `json:"seq"`
 	AuthorID     string          `json:"authorId"`
 	AuthorKind   string          `json:"authorKind"`
-	Text         string          `json:"text"`
+	Content      Content         `json:"content"`
 	Kind         string          `json:"kind"`
 	Data         json.RawMessage `json:"data,omitempty"`
 	Mentions     json.RawMessage `json:"mentions,omitempty"`
@@ -1004,10 +1260,11 @@ type MessagePage struct {
 	LatestSeq int64     `json:"latestSeq"`
 }
 
-// BossMessageInput is POST /api/v1/rooms/{id}/messages (D3 §3.2).
+// BossMessageInput is POST /api/v1/rooms/{id}/messages (D3 §3.2). Content is
+// the message content array (PRD 4.4); legacy decision messages carry Data.
 type BossMessageInput struct {
 	Kind            string          `json:"kind"`
-	Text            string          `json:"text,omitempty"`
+	Content         Content         `json:"content,omitempty"`
 	Data            json.RawMessage `json:"data,omitempty"`
 	ThreadRootID    string          `json:"threadRootId,omitempty"`
 	ClientRequestID string          `json:"clientRequestId,omitempty"`

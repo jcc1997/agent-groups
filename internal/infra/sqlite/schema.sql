@@ -98,7 +98,7 @@ CREATE TABLE messages (
   seq            INTEGER NOT NULL,              -- 房间层/线程层各自单调
   author_id      TEXT NOT NULL,
   author_kind    TEXT NOT NULL,                 -- boss|leader|niuma|system
-  text           TEXT NOT NULL,
+  content        TEXT NOT NULL DEFAULT '[]',    -- JSON 数组：文字字符串或卡片对象（image/link/request/decision）
   kind           TEXT NOT NULL DEFAULT 'text',  -- text|notice|approval_request|acceptance|decision
   data           TEXT NOT NULL DEFAULT '{}',    -- JSON：卡片载荷（审批/裁决/验收证据）
   mentions       TEXT NOT NULL DEFAULT '[]',    -- JSON

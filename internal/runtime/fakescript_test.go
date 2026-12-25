@@ -123,7 +123,7 @@ func (s *scriptMCP) dispatch(token, name string, args map[string]any, isError *b
 		seq := s.msgSeq
 		s.mu.Unlock()
 		return map[string]any{"ok": true, "data": map[string]any{
-			"messages": []any{map[string]any{"id": fmt.Sprintf("msg-%d", seq), "text": args["text"]}},
+			"messages": []any{map[string]any{"id": fmt.Sprintf("msg-%d", seq), "content": []any{sayText(args)}}},
 		}}
 	}
 	if handler == nil {
@@ -474,16 +474,19 @@ func TestFakeScriptSpeedScalesWait(t *testing.T) {
 }
 
 func sayText(args map[string]any) string {
+	if content, ok := args["content"].([]any); ok && len(content) > 0 {
+		text, _ := content[0].(string)
+		return text
+	}
 	msgs, _ := args["messages"].([]any)
 	if len(msgs) == 0 {
-		if text, ok := args["text"].(string); ok {
-			return text
-		}
 		return ""
 	}
 	if first, ok := msgs[0].(map[string]any); ok {
-		text, _ := first["text"].(string)
-		return text
+		if content, ok := first["content"].([]any); ok && len(content) > 0 {
+			text, _ := content[0].(string)
+			return text
+		}
 	}
 	return ""
 }
@@ -500,7 +503,7 @@ func TestFakeScriptVariablesAcrossAgentsKeepTypes(t *testing.T) {
 		"        roomId: $项目.id\n" +
 		"        messages:\n" +
 		"          - kind: text\n" +
-		"            text: \"编号 $项目.id，名字 $项目.name，共 $项目.count 项\"\n" +
+		"            content: [\"编号 $项目.id，名字 $项目.name，共 $项目.count 项\"]\n" +
 		"    - flag_tool:\n" +
 		"        flag: $项目.ok\n" +
 		"        count: $项目.count\n" +

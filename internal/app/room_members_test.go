@@ -353,7 +353,7 @@ func roomReadStateSnapshot(t *testing.T, db *sqlite.DB) string {
 	queries := []string{
 		`SELECT id, actor_id, action, COALESCE(target,''), COALESCE(detail,'') FROM audit_log ORDER BY id`,
 		`SELECT id, room_id, COALESCE(agent_id,''), role, display_name, joined_at FROM room_members ORDER BY id`,
-		`SELECT id, room_id, author_id, seq, text, kind FROM messages ORDER BY id`,
+		`SELECT id, room_id, author_id, seq, content, kind FROM messages ORDER BY id`,
 		`SELECT id, role, name, COALESCE(leader_id,''), status, COALESCE(archived_at,'') FROM agents ORDER BY id`,
 		`SELECT agent_id, current_room_id, updated_at FROM agent_sites ORDER BY agent_id`,
 		`SELECT id, kind, title, status FROM rooms ORDER BY id`,

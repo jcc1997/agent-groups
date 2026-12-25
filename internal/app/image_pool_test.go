@@ -124,7 +124,7 @@ func TestImagePoolMessageReferencesAndPermission(t *testing.T) {
 	// Referencing the image from a room message fills the authoritative fields
 	// and binds it to that room.
 	data := json.RawMessage(`{"images":[{"id":"` + upload.ID + `","url":"/forged"}],"note":"hi"}`)
-	msg, err := env.app.BossSendMessage(ctx, leaderRoom, shared.BossMessageInput{Text: "带图消息", Data: data})
+	msg, err := env.app.BossSendMessage(ctx, leaderRoom, shared.BossMessageInput{Content: shared.TextContent("带图消息"), Data: data})
 	if err != nil {
 		t.Fatalf("send message with image: %v", err)
 	}
@@ -157,7 +157,7 @@ func TestImagePoolMessageReferencesAndPermission(t *testing.T) {
 
 	// New writes reject base64/legacy strings with an actionable error.
 	if _, err := env.app.BossSendMessage(ctx, leaderRoom, shared.BossMessageInput{
-		Text: "旧格式", Data: json.RawMessage(`{"images":["data:image/png;base64,AAAA"]}`),
+		Content: shared.TextContent("旧格式"), Data: json.RawMessage(`{"images":["data:image/png;base64,AAAA"]}`),
 	}); err == nil {
 		t.Fatalf("legacy string image accepted on write")
 	} else if e, ok := shared.AsError(err); !ok || e.Code != shared.CodeBadArg || e.Hint == "" {
@@ -165,7 +165,7 @@ func TestImagePoolMessageReferencesAndPermission(t *testing.T) {
 	}
 	// Unknown id is a clear NOT_FOUND, not a silent drop.
 	if _, err := env.app.BossSendMessage(ctx, leaderRoom, shared.BossMessageInput{
-		Text: "坏引用", Data: json.RawMessage(`{"images":[{"id":"img_missing"}]}`),
+		Content: shared.TextContent("坏引用"), Data: json.RawMessage(`{"images":[{"id":"img_missing"}]}`),
 	}); err == nil {
 		t.Fatalf("unknown image id accepted")
 	} else if e, ok := shared.AsError(err); !ok || e.Code != shared.CodeNotFound {
@@ -175,7 +175,7 @@ func TestImagePoolMessageReferencesAndPermission(t *testing.T) {
 	// Compatibility read: a pre-pool message keeps its base64 data verbatim.
 	legacy := shared.Message{
 		ID: "msg_legacy_image", RoomID: leaderRoom, Seq: 99,
-		AuthorID: shared.BossMemberID, AuthorKind: shared.AuthorBoss, Text: "旧图", Kind: shared.MessageText,
+		AuthorID: shared.BossMemberID, AuthorKind: shared.AuthorBoss, Content: shared.TextContent("旧图"), Kind: shared.MessageText,
 		Data: json.RawMessage(`{"images":["data:image/png;base64,iVBORw0KGgo="]}`), CreatedAt: nowString(),
 	}
 	if err := env.store.InsertMessage(ctx, legacy); err != nil {

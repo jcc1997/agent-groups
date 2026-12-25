@@ -426,7 +426,7 @@ func TestCoSHTTPSitesAndSSEEvents(t *testing.T) {
 	if _, toolErr := env.toolData(leaderToken, "room_say", map[string]any{
 		"roomId": "",
 		"messages": []map[string]any{
-			{"kind": "approval_request", "text": "审批", "data": map[string]any{"action": "deploy"}},
+			{"kind": "approval_request", "content": []any{"审批"}, "data": map[string]any{"action": "deploy"}},
 		},
 	}); toolErr != nil {
 		t.Fatalf("room_say approval_request: %v", toolErr)
@@ -506,7 +506,7 @@ func TestCoSHTTPSitesAndSSEEvents(t *testing.T) {
 	}
 	officeID := niumaRes.RoomID
 	if _, toolErr := env.toolData(niumaRes.Token, "room_say", map[string]any{
-		"roomId": officeID, "text": "secret office chatter",
+		"roomId": officeID, "content": []any{"secret office chatter"},
 	}); toolErr != nil {
 		t.Fatalf("niuma room_say in office: %v", toolErr)
 	}

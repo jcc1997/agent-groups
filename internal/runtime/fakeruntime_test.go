@@ -190,8 +190,10 @@ func (r *fakeMCPRecorder) handler(t *testing.T) http.Handler {
 				}
 			case "room_say":
 				r.mu.Lock()
-				if body, _ := call.Params.Arguments["text"].(string); body != "" {
-					r.says = append(r.says, body)
+				if content, ok := call.Params.Arguments["content"].([]any); ok && len(content) > 0 {
+					if body, _ := content[0].(string); body != "" {
+						r.says = append(r.says, body)
+					}
 				}
 				argCopy := make(map[string]any, len(call.Params.Arguments))
 				for k, v := range call.Params.Arguments {
@@ -433,8 +435,13 @@ func TestFakeRuntimeWhoamiSpilledStillReplies(t *testing.T) {
 	if _, has := args[0]["roomId"]; has {
 		t.Fatalf("spilled whoami should omit roomId so hub resolves current site, got args %+v", args[0])
 	}
-	if body, _ := args[0]["text"].(string); !strings.HasPrefix(body, "收到: ") {
-		t.Fatalf("room_say text = %q", args[0]["text"])
+	content, _ := args[0]["content"].([]any)
+	var body string
+	if len(content) > 0 {
+		body, _ = content[0].(string)
+	}
+	if !strings.HasPrefix(body, "收到: ") {
+		t.Fatalf("room_say content = %v", args[0]["content"])
 	}
 	// Turn still completes normally.
 	deadline := time.Now().Add(3 * time.Second)

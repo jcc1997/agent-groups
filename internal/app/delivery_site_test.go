@@ -214,12 +214,12 @@ func TestM7RoomEnterRequeuesBacklogWithoutDuplicates(t *testing.T) {
 	for _, m := range e.messagePage(roomA).Messages {
 		count := 0
 		for _, s := range e.rt.sendsFor(leaderA) {
-			if strings.Contains(s.text, m.Text) {
+			if strings.Contains(s.text, m.Content.PlainText()) {
 				count++
 			}
 		}
 		if count != 1 {
-			t.Fatalf("message %q delivered %d times, want once\n%+v", m.Text, count, e.rt.sendsFor(leaderA))
+			t.Fatalf("message %q delivered %d times, want once\n%+v", m.Content.PlainText(), count, e.rt.sendsFor(leaderA))
 		}
 	}
 }

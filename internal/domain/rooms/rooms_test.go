@@ -16,56 +16,56 @@ func TestValidateSayBatchKindsAndLimits(t *testing.T) {
 	room := leaderRoom()
 
 	// text is allowed for any role.
-	if err := ValidateSayBatch(room, shared.RoleNiuma, SayBatch{Messages: []SayInput{{Kind: shared.MessageText, Text: "hi"}}}); err != nil {
+	if err := ValidateSayBatch(room, shared.RoleNiuma, SayBatch{Messages: []SayInput{{Kind: shared.MessageText, Content: shared.TextContent("hi")}}}); err != nil {
 		t.Fatalf("text niuma: %v", err)
 	}
 	// Approval cards are leader + leader room only.
-	if err := ValidateSayBatch(room, shared.RoleNiuma, SayBatch{Messages: []SayInput{{Kind: shared.MessageApprovalRequest, Text: "x", Data: json.RawMessage(`{"action":"a"}`)}}}); err == nil || err.Code != shared.CodeForbidden {
+	if err := ValidateSayBatch(room, shared.RoleNiuma, SayBatch{Messages: []SayInput{{Kind: shared.MessageApprovalRequest, Content: shared.TextContent("x"), Data: json.RawMessage(`{"action":"a"}`)}}}); err == nil || err.Code != shared.CodeForbidden {
 		t.Fatalf("approval niuma: want FORBIDDEN, got %v", err)
 	}
 	meeting := shared.Room{ID: "room_2", Kind: shared.RoomMeeting, Status: shared.RoomOpen}
-	if err := ValidateSayBatch(meeting, shared.RoleLeader, SayBatch{Messages: []SayInput{{Kind: shared.MessageApprovalRequest, Text: "x", Data: json.RawMessage(`{"action":"a"}`)}}}); err == nil || err.Code != shared.CodeForbidden {
+	if err := ValidateSayBatch(meeting, shared.RoleLeader, SayBatch{Messages: []SayInput{{Kind: shared.MessageApprovalRequest, Content: shared.TextContent("x"), Data: json.RawMessage(`{"action":"a"}`)}}}); err == nil || err.Code != shared.CodeForbidden {
 		t.Fatalf("approval outside leader room: want FORBIDDEN, got %v", err)
 	}
 	// leader/niuma cannot send decision or acceptance cards.
 	for _, role := range []string{shared.RoleLeader, shared.RoleNiuma} {
 		for _, kind := range []string{shared.MessageDecision, shared.MessageAcceptance} {
-			if err := ValidateSayBatch(room, role, SayBatch{Messages: []SayInput{{Kind: kind, Text: "x"}}}); err == nil || err.Code != shared.CodeForbidden {
+			if err := ValidateSayBatch(room, role, SayBatch{Messages: []SayInput{{Kind: kind, Content: shared.TextContent("x")}}}); err == nil || err.Code != shared.CodeForbidden {
 				t.Fatalf("%s %s: want FORBIDDEN, got %v", role, kind, err)
 			}
 		}
 	}
 	// cos may send a decision card (authorKind=cos); approval cards stay leader-only.
-	validDecision := SayBatch{Messages: []SayInput{{Kind: shared.MessageDecision, Text: "ok", Data: json.RawMessage(`{"refMessageId":"msg_1","decision":"approved"}`)}}}
+	validDecision := SayBatch{Messages: []SayInput{{Kind: shared.MessageDecision, Content: shared.TextContent("ok"), Data: json.RawMessage(`{"refMessageId":"msg_1","decision":"approved"}`)}}}
 	if err := ValidateSayBatch(room, shared.RoleCoS, validDecision); err != nil {
 		t.Fatalf("cos decision: %v", err)
 	}
-	if err := ValidateSayBatch(room, shared.RoleCoS, SayBatch{Messages: []SayInput{{Kind: shared.MessageDecision, Text: "x", Data: json.RawMessage(`{"refMessageId":"m","decision":"maybe"}`)}}}); err == nil || err.Code != shared.CodeBadArg {
+	if err := ValidateSayBatch(room, shared.RoleCoS, SayBatch{Messages: []SayInput{{Kind: shared.MessageDecision, Content: shared.TextContent("x"), Data: json.RawMessage(`{"refMessageId":"m","decision":"maybe"}`)}}}); err == nil || err.Code != shared.CodeBadArg {
 		t.Fatalf("cos bad decision data: want BAD_ARG, got %v", err)
 	}
-	if err := ValidateSayBatch(room, shared.RoleCoS, SayBatch{Messages: []SayInput{{Kind: shared.MessageApprovalRequest, Text: "x", Data: json.RawMessage(`{"action":"a"}`)}}}); err == nil || err.Code != shared.CodeForbidden {
+	if err := ValidateSayBatch(room, shared.RoleCoS, SayBatch{Messages: []SayInput{{Kind: shared.MessageApprovalRequest, Content: shared.TextContent("x"), Data: json.RawMessage(`{"action":"a"}`)}}}); err == nil || err.Code != shared.CodeForbidden {
 		t.Fatalf("cos approval card: want FORBIDDEN, got %v", err)
 	}
 	// meeting_request cards only come from the meeting_request tool.
-	if err := ValidateSayBatch(room, shared.RoleLeader, SayBatch{Messages: []SayInput{{Kind: shared.MessageMeetingRequest, Text: "x"}}}); err == nil || err.Code != shared.CodeForbidden {
+	if err := ValidateSayBatch(room, shared.RoleLeader, SayBatch{Messages: []SayInput{{Kind: shared.MessageMeetingRequest, Content: shared.TextContent("x")}}}); err == nil || err.Code != shared.CodeForbidden {
 		t.Fatalf("meeting_request via room_say: want FORBIDDEN, got %v", err)
 	}
 	// Batch limit.
 	batch := SayBatch{}
 	for i := 0; i < SayBatchLimit+1; i++ {
-		batch.Messages = append(batch.Messages, SayInput{Kind: shared.MessageText, Text: "x"})
+		batch.Messages = append(batch.Messages, SayInput{Kind: shared.MessageText, Content: shared.TextContent("x")})
 	}
 	if err := ValidateSayBatch(room, shared.RoleLeader, batch); err == nil || err.Code != shared.CodeBadArg {
 		t.Fatalf("too many messages: want BAD_ARG, got %v", err)
 	}
 	// Empty text.
-	if err := ValidateSayBatch(room, shared.RoleLeader, SayBatch{Messages: []SayInput{{Kind: shared.MessageText, Text: "  "}}}); err == nil || err.Code != shared.CodeBadArg {
+	if err := ValidateSayBatch(room, shared.RoleLeader, SayBatch{Messages: []SayInput{{Kind: shared.MessageText, Content: shared.TextContent("  ")}}}); err == nil || err.Code != shared.CodeBadArg {
 		t.Fatalf("empty text: want BAD_ARG, got %v", err)
 	}
 	// Closed room.
 	closed := leaderRoom()
 	closed.Status = shared.RoomClosed
-	if err := ValidateSayBatch(closed, shared.RoleLeader, SayBatch{Messages: []SayInput{{Kind: shared.MessageText, Text: "x"}}}); err == nil || err.Code != shared.CodeRoomClosed {
+	if err := ValidateSayBatch(closed, shared.RoleLeader, SayBatch{Messages: []SayInput{{Kind: shared.MessageText, Content: shared.TextContent("x")}}}); err == nil || err.Code != shared.CodeRoomClosed {
 		t.Fatalf("closed room: want ROOM_CLOSED, got %v", err)
 	}
 }
@@ -76,8 +76,8 @@ func TestValidateBossMessageTextOrImages(t *testing.T) {
 	images := json.RawMessage(`{"images":[{"id":"img_1","url":"/api/v1/images/img_1"}]}`)
 
 	for name, in := range map[string]shared.BossMessageInput{
-		"text only":        {Text: "hi"},
-		"text with images": {Text: "hi", Data: images},
+		"text only":        {Content: shared.TextContent("hi")},
+		"text with images": {Content: shared.TextContent("hi"), Data: images},
 		"images only":      {Data: images},
 	} {
 		if kind, err := ValidateBossMessage(in); err != nil || kind != shared.MessageText {
@@ -87,8 +87,8 @@ func TestValidateBossMessageTextOrImages(t *testing.T) {
 
 	for name, in := range map[string]shared.BossMessageInput{
 		"no text no data":         {},
-		"blank text":              {Text: "   "},
-		"blank text empty images": {Text: " ", Data: json.RawMessage(`{"images":[]}`)},
+		"blank text":              {Content: shared.TextContent("   ")},
+		"blank text empty images": {Content: shared.TextContent(" "), Data: json.RawMessage(`{"images":[]}`)},
 		"empty images array":      {Data: json.RawMessage(`{"images":[]}`)},
 		"null images":             {Data: json.RawMessage(`{"images":null}`)},
 		"images not array":        {Data: json.RawMessage(`{"images":"img_1"}`)},
@@ -102,8 +102,8 @@ func TestValidateBossMessageTextOrImages(t *testing.T) {
 	// The text limit is unchanged, with or without images.
 	long := strings.Repeat("x", MaxTextBytes+1)
 	for name, in := range map[string]shared.BossMessageInput{
-		"long text":        {Text: long},
-		"long text images": {Text: long, Data: images},
+		"long text":        {Content: shared.TextContent(long)},
+		"long text images": {Content: shared.TextContent(long), Data: images},
 	} {
 		if _, err := ValidateBossMessage(in); err == nil || err.Code != shared.CodeBadArg {
 			t.Fatalf("%s: want BAD_ARG, got %v", name, err)
@@ -136,7 +136,7 @@ func TestReferenceDataAllowsEmptyText(t *testing.T) {
 		}
 	}
 	// Text stays required when there is no reference payload.
-	if err := ValidateSayBatch(room, shared.RoleNiuma, SayBatch{Messages: []SayInput{{Kind: shared.MessageText, Text: "  "}}}); err == nil || err.Code != shared.CodeBadArg {
+	if err := ValidateSayBatch(room, shared.RoleNiuma, SayBatch{Messages: []SayInput{{Kind: shared.MessageText, Content: shared.TextContent("  ")}}}); err == nil || err.Code != shared.CodeBadArg {
 		t.Fatalf("empty text without ref: want BAD_ARG, got %v", err)
 	}
 }
@@ -186,5 +186,62 @@ func TestDecisionable(t *testing.T) {
 	}
 	if Decisionable(shared.MessageMeetingRequest) {
 		t.Fatalf("meeting_request is not decisionable via decision message")
+	}
+}
+
+// A text message's content array is valid when it carries at least one
+// non-blank text segment or one card object; total text length stays bounded
+// by MaxTextBytes.
+func TestValidateSayBatchContentArray(t *testing.T) {
+	room := leaderRoom()
+
+	if err := ValidateSayBatch(room, shared.RoleNiuma, SayBatch{Messages: []SayInput{{
+		Kind: shared.MessageText, Content: shared.Content{shared.LinkPart("https://example.com")},
+	}}}); err != nil {
+		t.Fatalf("object-only content: %v", err)
+	}
+	if err := ValidateSayBatch(room, shared.RoleNiuma, SayBatch{Messages: []SayInput{{
+		Kind: shared.MessageText,
+		Content: shared.Content{
+			shared.TextPart("看图"),
+			shared.LinkPart("https://example.com"),
+		},
+	}}}); err != nil {
+		t.Fatalf("text+object content: %v", err)
+	}
+
+	for name, content := range map[string]shared.Content{
+		"blank text": {shared.TextPart("  "), shared.TextPart("")},
+		"empty":      nil,
+	} {
+		if err := ValidateSayBatch(room, shared.RoleNiuma, SayBatch{Messages: []SayInput{{Kind: shared.MessageText, Content: content}}}); err == nil || err.Code != shared.CodeBadArg {
+			t.Fatalf("%s: want BAD_ARG, got %v", name, err)
+		}
+	}
+
+	half := strings.Repeat("x", MaxTextBytes/2)
+	if err := ValidateSayBatch(room, shared.RoleNiuma, SayBatch{Messages: []SayInput{{
+		Kind: shared.MessageText, Content: shared.Content{shared.TextPart(half), shared.TextPart(half)},
+	}}}); err != nil {
+		t.Fatalf("text exactly at MaxTextBytes: %v", err)
+	}
+	if err := ValidateSayBatch(room, shared.RoleNiuma, SayBatch{Messages: []SayInput{{
+		Kind: shared.MessageText, Content: shared.Content{shared.TextPart(half), shared.TextPart(half), shared.TextPart("x")},
+	}}}); err == nil || err.Code != shared.CodeBadArg {
+		t.Fatalf("text over MaxTextBytes across segments: want BAD_ARG, got %v", err)
+	}
+
+	// Boss content follows the same text-or-object rule.
+	if _, err := ValidateBossMessage(shared.BossMessageInput{Content: shared.Content{shared.LinkPart("https://example.com")}}); err != nil {
+		t.Fatalf("boss object-only content: %v", err)
+	}
+	if _, err := ValidateBossMessage(shared.BossMessageInput{Content: shared.Content{shared.TextPart("   ")}}); err == nil || err.Code != shared.CodeBadArg {
+		t.Fatalf("boss blank content: want BAD_ARG, got %v", err)
+	}
+
+	// A content array with an unsupported object type fails JSON decoding.
+	var batch SayBatch
+	if err := json.Unmarshal([]byte(`{"messages":[{"kind":"text","content":["ok",{"type":"bogus"}]}]}`), &batch); err == nil {
+		t.Fatalf("unsupported content object type decoded: %+v", batch)
 	}
 }

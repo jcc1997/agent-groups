@@ -187,7 +187,7 @@ func newMCPStub(t *testing.T) *mcpStub {
 			case "whoami":
 				result = json.RawMessage(`{"content":[{"type":"text","text":"{\"directRoomId\":\"room-stub\"}"}]}`)
 			case "room_say":
-				text, _ := call.Arguments["text"].(string)
+				text, _ := mcpStubRoomSayContent(call.Arguments)
 				stub.mu.Lock()
 				stub.roomSays = append(stub.roomSays, text)
 				stub.mu.Unlock()
@@ -199,6 +199,24 @@ func newMCPStub(t *testing.T) *mcpStub {
 	}))
 	t.Cleanup(stub.server.Close)
 	return stub
+}
+
+// mcpStubRoomSayContent extracts the text of a room_say call's content array
+// (single-message shorthand or the messages[0] form).
+func mcpStubRoomSayContent(args map[string]any) (string, bool) {
+	content, _ := args["content"].([]any)
+	if len(content) == 0 {
+		if msgs, _ := args["messages"].([]any); len(msgs) > 0 {
+			if first, _ := msgs[0].(map[string]any); first != nil {
+				content, _ = first["content"].([]any)
+			}
+		}
+	}
+	if len(content) == 0 {
+		return "", false
+	}
+	text, _ := content[0].(string)
+	return text, text != ""
 }
 
 func (m *mcpStub) says() []string {

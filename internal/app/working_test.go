@@ -642,7 +642,7 @@ func TestWorkingStaysVisibleThroughInterimAck(t *testing.T) {
 	assertWorkingPayload(t, start, leaderID, "Leader Ack", shared.RoleLeader, leaderRoom, "turn.started", true)
 
 	if _, toolErr := e.callTool(leaderID, "room_say", map[string]any{
-		"messages": []map[string]any{{"text": "收到，我先复述一下理解，然后开始干活"}},
+		"messages": []map[string]any{{"content": []any{"收到，我先复述一下理解，然后开始干活"}}},
 	}); toolErr != nil {
 		t.Fatalf("interim room_say ack failed: %v", toolErr)
 	}

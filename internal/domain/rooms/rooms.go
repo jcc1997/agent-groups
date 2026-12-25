@@ -20,10 +20,11 @@ const (
 	DecisionRefKey = "refMessageId"
 )
 
-// SayInput is one message in a room_say batch.
+// SayInput is one message in a room_say batch. Content is the message's
+// content array (plain text strings and typed card objects, PRD 4.4).
 type SayInput struct {
 	Kind         string          `json:"kind"`
-	Text         string          `json:"text"`
+	Content      shared.Content  `json:"content"`
 	Data         json.RawMessage `json:"data,omitempty"`
 	ThreadRootID string          `json:"threadRootId,omitempty"`
 }
@@ -65,11 +66,11 @@ func ValidateSayBatch(room shared.Room, authorRole string, batch SayBatch) *shar
 		}
 		switch kind {
 		case shared.MessageText:
-			// A reference card may be text-free: data.ref carries the card and
-			// its shape is validated by the application layer (it resolves the
-			// target and the caller's permissions).
-			if strings.TrimSpace(m.Text) == "" && !HasReferenceData(m.Data) {
-				return shared.Errorf(shared.CodeBadArg, "messages[%d].text is required", i)
+			// A message needs at least one text segment or one card object. A
+			// legacy reference card (data.ref) may still be text-free: the
+			// application layer validates its shape and permissions.
+			if !m.Content.HasText() && !m.Content.HasObject() && !HasReferenceData(m.Data) {
+				return shared.Errorf(shared.CodeBadArg, "messages[%d].content is required", i)
 			}
 		case shared.MessageNotice:
 			if authorRole != shared.RoleLeader {
@@ -102,8 +103,8 @@ func ValidateSayBatch(room shared.Room, authorRole string, batch SayBatch) *shar
 		default:
 			return shared.Errorf(shared.CodeBadArg, "messages[%d].kind %q is not allowed", i, kind)
 		}
-		if len(m.Text) > MaxTextBytes {
-			return shared.Errorf(shared.CodeBadArg, "messages[%d].text exceeds %d bytes", i, MaxTextBytes)
+		if m.Content.TextBytes() > MaxTextBytes {
+			return shared.Errorf(shared.CodeBadArg, "messages[%d].content text exceeds %d bytes", i, MaxTextBytes)
 		}
 	}
 	return nil
@@ -133,11 +134,11 @@ func ValidateBossMessage(in shared.BossMessageInput) (string, *shared.Error) {
 	}
 	switch kind {
 	case shared.MessageText:
-		if strings.TrimSpace(in.Text) == "" && !hasImageReferences(in.Data) && !HasReferenceData(in.Data) {
-			return "", shared.BadArg("text is required")
+		if !in.Content.HasText() && !in.Content.HasObject() && !hasImageReferences(in.Data) && !HasReferenceData(in.Data) {
+			return "", shared.BadArg("content is required")
 		}
-		if len(in.Text) > MaxTextBytes {
-			return "", shared.BadArg("text is too long")
+		if in.Content.TextBytes() > MaxTextBytes {
+			return "", shared.BadArg("content is too long")
 		}
 	case shared.MessageDecision:
 		if _, err := ParseDecision(in.Data); err != nil {

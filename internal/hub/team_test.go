@@ -85,7 +85,7 @@ func TestBossTeamEndpoints(t *testing.T) {
 	} {
 		var reqBody any
 		if tc.method == http.MethodPost {
-			reqBody = map[string]any{"kind": "text", "text": "hi"}
+			reqBody = map[string]any{"kind": "text", "content": []any{"hi"}}
 		}
 		status, resp := env.do(tc.method, tc.path, env.boss, reqBody)
 		if status != http.StatusForbidden {
@@ -227,7 +227,7 @@ func TestSSEFiltersWorkRoomMessages(t *testing.T) {
 	if _, errPayload := env.toolData(leaderToken, "room_say", map[string]any{
 		"roomId": workRoomID,
 		"messages": []map[string]any{
-			{"kind": "text", "text": "内部沟通"},
+			{"kind": "text", "content": []any{"内部沟通"}},
 		},
 	}); errPayload != nil {
 		t.Fatalf("leader room_say: %v", errPayload)
