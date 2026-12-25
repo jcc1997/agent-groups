@@ -19,6 +19,13 @@ Agent Groups 支持的 runtime 及当前状态。接入规范见 [runtime-integr
 - **Node 放置**：Node 通过 `node` 子命令运行并上报 runtime 能力；只有装了对应 CLI 的 Node 才出现在可放置列表。单机模式 Hub 自动拉起本机 Node。
 - **模型/provider**：创建或配置 agent 时填写；空 model 使用 runtime 默认（OpenCode 默认免费模型 `opencode/deepseek-v4.1-flash-free`，可用性随 OpenCode 上架变化；可通过 `opencode models` 查看可用项）。
 
+## 每 Agent 的 Git 提交身份
+
+- Hub 为每个 Agent 组装独立的提交身份，通过 runtime 子进程环境变量注入 `GIT_AUTHOR_NAME`、`GIT_AUTHOR_EMAIL`、`GIT_COMMITTER_NAME`、`GIT_COMMITTER_EMAIL`。名字取 Agent 显示名（空时回退 Agent ID），邮箱为 `<agentId>@agents.local`（基于不可变 ID 的稳定 ASCII 地址，不随改名变化）。
+- 身份只走 env、覆盖宿主/全局 git 身份，**不写入任何 gitconfig**（系统/全局/仓库级均不写）。本机 in-process runtime 与 Node 模式一致：Hub 在 `AgentSpec` 中组装，Node 模式经附加线协议字段 `gitAuthorName`/`gitAuthorEmail`/`gitCommitterName`/`gitCommitterEmail` 下发，Node 再写入 runtime 子进程环境（committer 为空时回退 author）。
+- **改名需重启**：`PATCH /agents/{id}/config` 改 `name` 只更新 Hub 数据；保存后前端提示需要重启，重启后新进程使用新名字，正在运行的进程在重启前仍沿用旧身份。
+- **混用版本边界**：旧 Node 忽略这些附加字段；**新 Hub + 旧 Node** 会丢失身份字段，子进程回退宿主/全局 git 身份（旧 Hub + 新 Node 无字段，同样回退宿主身份）。
+
 ## macOS 上 agent 的 git 认证（GitHub.com HTTPS）
 
 - 仅当节点（`agent-groups node run`）进程环境带有非空 `GH_TOKEN` 或 `GITHUB_TOKEN` 且系统为 macOS 时，平台为所有 agent/runtime 子进程环境（Claude/Codex/Pi/OpenCode 的 agent 进程、DSH Host 及 host-side DSH CLI）注入 `GIT_TERMINAL_PROMPT=0`，并在已有 `GIT_CONFIG_*` 环境配置之后追加两条 **GitHub.com HTTPS 作用域** 的 Git 环境配置：`credential.https://github.com.helper=`（空值重置）与 `credential.https://github.com.helper=!gh auth git-credential`。

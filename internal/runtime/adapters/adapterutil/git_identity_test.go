@@ -12,20 +12,30 @@ func TestProcessEnvGitIdentityOverridesHost(t *testing.T) {
 	for _, key := range []string{"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"} {
 		setProcessEnvForTest(t, key, "Host Value")
 	}
+	overrides := map[string]string{
+		"HOME":            "/tmp/agent-home",
+		"PWD":             "/tmp/agent-work",
+		"XDG_CONFIG_HOME": "/tmp/agent-xdg-config",
+	}
 	env := ProcessEnv(map[string]string{
 		"GIT_AUTHOR_NAME":     "小周",
 		"GIT_AUTHOR_EMAIL":    "ag-123@agents.local",
 		"GIT_COMMITTER_NAME":  "小周",
 		"GIT_COMMITTER_EMAIL": "ag-123@agents.local",
-	}, nil)
+	}, overrides)
 	for key, want := range map[string]string{
 		"GIT_AUTHOR_NAME":     "小周",
 		"GIT_AUTHOR_EMAIL":    "ag-123@agents.local",
 		"GIT_COMMITTER_NAME":  "小周",
 		"GIT_COMMITTER_EMAIL": "ag-123@agents.local",
 	} {
-		if got, ok := envValue(env, key); !ok || got != want {
-			t.Fatalf("ProcessEnv %s = %q (ok=%v), want %q", key, got, ok, want)
+		if got := singleEnvValue(t, env, key); got != want {
+			t.Fatalf("ProcessEnv %s = %q, want exactly one %q", key, got, want)
+		}
+	}
+	for key, want := range overrides {
+		if got := singleEnvValue(t, env, key); got != want {
+			t.Fatalf("ProcessEnv %s = %q, want exactly one %q", key, got, want)
 		}
 	}
 }

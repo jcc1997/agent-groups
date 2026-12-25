@@ -1361,7 +1361,9 @@ func (e *Executor) HealthDigest() []nodewire.AgentDigest {
 // runtimeSpec explicitly rebuilds the runtime.AgentSpec from the wire DTO.
 // Only the Node knows local paths: Cwd is <workspaceRoot>/<agentId> (created
 // 0700), WorktreePath is intentionally empty and Env carries only the agent's
-// own MCP token. Branch is guidance metadata, never a worktree path.
+// own MCP token plus the four per-agent git identity fields
+// (GIT_AUTHOR_NAME/EMAIL, GIT_COMMITTER_NAME/EMAIL; empty committer falls back
+// to author). Branch is guidance metadata, never a worktree path.
 func (e *Executor) runtimeSpec(w nodewire.AgentSpec) (runtime.AgentSpec, string, error) {
 	if err := validateAgentID(w.AgentID); err != nil {
 		return runtime.AgentSpec{}, shared.CodeBadArg, err

@@ -40,3 +40,24 @@ func TestNodeRuntimeSpecCarriesGitIdentityEnv(t *testing.T) {
 		}
 	}
 }
+
+func TestNodeRuntimeSpecCommitterFallsBackToAuthor(t *testing.T) {
+	exec, _ := newExecutorForTest(t)
+	rspec, code, err := exec.runtimeSpec(nodewire.AgentSpec{
+		AgentID: "agent-git-fallback", Runtime: "fake", Token: "tok-git-fallback",
+		GitAuthorName: "小周", GitAuthorEmail: "agent-git-fallback@agents.local",
+	})
+	if err != nil || code != "" {
+		t.Fatalf("runtimeSpec: code=%q err=%v", code, err)
+	}
+	for key, want := range map[string]string{
+		"GIT_AUTHOR_NAME":     "小周",
+		"GIT_AUTHOR_EMAIL":    "agent-git-fallback@agents.local",
+		"GIT_COMMITTER_NAME":  "小周",
+		"GIT_COMMITTER_EMAIL": "agent-git-fallback@agents.local",
+	} {
+		if got := rspec.Env[key]; got != want {
+			t.Fatalf("runtime spec Env[%s] = %q, want %q", key, got, want)
+		}
+	}
+}
