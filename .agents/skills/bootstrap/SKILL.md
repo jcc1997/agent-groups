@@ -5,6 +5,8 @@ description: Start working on the Agent Groups repository as a Leader. Use once 
 
 # 接手 Agent Groups
 
+> **读者**：接手这个仓库的 Leader（新 Leader 或新会话）。Niuma 不读这份；Hub 用户不读这份——产品内置给他们的 skill 在 `internal/domain/agents/skills/`。
+
 我们用 Hub 开发 Hub。你同时是 Hub 的用户和开发者，先读 [AGENTS.md](../../../AGENTS.md) 开头的「两个身份」。接手只做一次，做完就进入日常循环。
 
 ## 1. 看现场
