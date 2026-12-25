@@ -98,6 +98,7 @@ func TestInterruptDeliveryDataFlagSteersBusyLeaderToNiuma(t *testing.T) {
 	}
 	niumaID, officeRoom := created.Agent.ID, created.RoomID
 	setTestAgentStatus(t, env, niumaID, shared.AgentRunning)
+	env.rt.setActiveTurn(niumaID, true, true)
 
 	interruptRoomSay(t, env, leaderID, officeRoom, "stop that subtask")
 

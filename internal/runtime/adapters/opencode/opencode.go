@@ -1217,6 +1217,17 @@ func (a *Adapter) onForceEnd(requestID string) {
 	if t == nil || t.requestID != requestID {
 		return
 	}
+	if t.interruptDeferred {
+		// T1 already ended naturally while the interrupt HTTP was in flight.
+		// Finish the deferred wait and dispatch the next turn without killing
+		// the resident server (a late result for T1 is ignored by requestID).
+		// A late/error HTTP timeout is treated as a failed stale interrupt.
+		a.logf("interrupt wait expired after natural turn end requestId=%s; keeping server", requestID)
+		t.interruptInFlight = false
+		t.interruptDeferred = false
+		a.finishTurn()
+		return
+	}
 	a.logf("interrupt grace expired for requestId=%s; killing opencode server", requestID)
 	t.interruptInFlight = false
 	t.interruptDeferred = false

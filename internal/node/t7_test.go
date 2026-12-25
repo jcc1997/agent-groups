@@ -249,3 +249,31 @@ func TestT7ExecutorCancelBoundDelegatesToBackendCancelTurn(t *testing.T) {
 		t.Fatalf("stale cancel ack turn = token:%q active:%v, want active T2", stale.TurnToken, stale.TurnActive)
 	}
 }
+
+// Live Snapshot() branch must expose the persisted last-applied mode/degraded
+// metadata (not only the stopped fallback branch) so Hub replay settlement
+// uses the real applied mode.
+func TestT7ExecutorLiveSnapshotCarriesLastAppliedMode(t *testing.T) {
+	stub := newStubBackend()
+	stub.resultHook = func(_ context.Context, _, _ string, mode runtime.Mode, _ string) (runtime.DeliveryResult, error) {
+		return runtime.DeliveryResult{Applied: runtime.ModeFollowup, Degraded: true, DegradeReason: "agent-idle"}, nil
+	}
+	exec := newExecutor(stub, t.TempDir(), t.TempDir(), "test-version", testLogger())
+	t.Cleanup(func() { _ = exec.Close() })
+	const agentID = "live-snapshot-agent"
+	if ack := dispatchAck(t, exec, startFrame("cmd-live-start", agentID, nodewire.AgentSpec{AgentID: agentID, Runtime: "fake"})); ack.ErrorCode != "" {
+		t.Fatalf("start: %+v", ack)
+	}
+	if ack := dispatchAck(t, exec, deliverFrame("dlv-live-seq2", agentID, "steer accepted as followup", "steer", 2)); ack.ErrorCode != "" {
+		t.Fatalf("deliver: %+v", ack)
+	}
+	snap, ok := snapshotFor(exec, agentID)
+	if !ok {
+		t.Fatalf("live snapshot missing agent")
+	}
+	if snap.LastAppliedSeq != 2 || snap.LastAppliedMode != string(runtime.ModeFollowup) ||
+		!snap.LastAppliedDegraded || snap.LastAppliedDegradeReason != "agent-idle" {
+		t.Fatalf("live snapshot applied metadata = seq:%d mode:%q degraded:%v reason:%q, want 2/followup/true/agent-idle",
+			snap.LastAppliedSeq, snap.LastAppliedMode, snap.LastAppliedDegraded, snap.LastAppliedDegradeReason)
+	}
+}

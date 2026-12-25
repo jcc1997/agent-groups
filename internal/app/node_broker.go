@@ -937,13 +937,23 @@ func (b *nodeBroker) applySnapshotWithBoot(nodeID, bootID string, agents []nodew
 // must not leak into the new process. Same/empty BootID is a no-op.
 func (b *nodeBroker) resetNodeBootLocked(nodeID, bootID string) {
 	bootID = strings.TrimSpace(bootID)
-	if nodeID == "" || bootID == "" {
+	if nodeID == "" {
 		return
 	}
 	if b.nodeBoot == nil {
 		b.nodeBoot = map[string]string{}
 	}
-	if old := strings.TrimSpace(b.nodeBoot[nodeID]); old != bootID {
+	old := strings.TrimSpace(b.nodeBoot[nodeID])
+	if bootID == "" {
+		// New-BootID -> legacy/old-node downgrade: reset the node projection
+		// and forget the boot so subsequent legacy frames use legacy rules.
+		if old != "" {
+			delete(b.snapshots, nodeID)
+			delete(b.nodeBoot, nodeID)
+		}
+		return
+	}
+	if old != bootID {
 		// Includes legacy (old=="") -> new BootID upgrade: the new process
 		// boot takes over and clears old EventSeq/TurnSeq ordering.
 		delete(b.snapshots, nodeID)
@@ -992,8 +1002,15 @@ func (b *nodeBroker) applySnapshotLocked(nodeID string, agents []nodewire.AgentS
 		if prev.TurnRev > 0 {
 			if turnRev == 0 || turnRev < prev.TurnRev {
 				stale = true
+			} else if turnRev == prev.TurnRev && turnSeq < prev.TurnSeq {
+				stale = true
 			}
 		} else if prev.TurnSeq > 0 && turnSeq > 0 && turnSeq < prev.TurnSeq {
+			stale = true
+		}
+		// lastAppliedSeq/mode can advance (deliver ack) without changing
+		// TurnRev/EventSeq; an older snapshot must not roll them back.
+		if !stale && snap.LastAppliedSeq < prev.LastAppliedSeq {
 			stale = true
 		}
 		if stale {

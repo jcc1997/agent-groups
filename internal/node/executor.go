@@ -462,6 +462,9 @@ func (e *Executor) Snapshot() []nodewire.AgentSnapshot {
 				snap.SessionID = st.sessionID
 				snap.ProcessState = st.processState
 				snap.LastAppliedSeq = st.lastAppliedSeq
+				snap.LastAppliedMode = st.lastAppliedMode
+				snap.LastAppliedDegraded = st.lastAppliedDegraded
+				snap.LastAppliedDegradeReason = st.lastAppliedDegradeReason
 				turnActive = st.turnActive
 			}
 			if active, known := resolveTurnActive(hasState, turnActive, state, stateErr); known {

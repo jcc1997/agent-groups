@@ -1351,6 +1351,8 @@ func TestT7StaleSnapshotWholeDiscardAndLegacyConvergence(t *testing.T) {
 	}
 	after := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-new")
 	after.Status = shared.AgentRunning
+	after.LastAppliedSeq = 3
+	after.LastAppliedMode = string(runtime.ModeFollowup)
 	after.TurnActive = boolPtrFlag(true)
 	after.TurnToken = "turn-next"
 	after.EventSeq = 8
@@ -1411,4 +1413,97 @@ func TestT7StaleSnapshotWholeDiscardAndLegacyConvergence(t *testing.T) {
 		t.Fatalf("upgrade projection = %+v, want boot-upgrade inactive rev1", p)
 	}
 	_ = ctx
+}
+
+// Stale snapshot with equal TurnRev but older EventSeq or LastAppliedSeq must
+// be discarded wholesale (no rollback of LastAppliedSeq/LastAppliedMode/etc).
+func TestT7EqualTurnRevOlderSnapshotDiscarded(t *testing.T) {
+	env := newNodeModeEnv(t)
+	conn := &fakeNodeConn{}
+	node := addTestNode(t, env, "node-t7-equal-rev", `{"runtimes":[{"id":"fake"}]}`, conn)
+	env.app.SetLocalNodeID(node.ID)
+	leaderID, _ := m64CreateLeader(t, env)
+
+	newer := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-new")
+	newer.Status = shared.AgentRunning
+	newer.LastAppliedSeq = 4
+	newer.LastAppliedMode = string(runtime.ModeFollowup)
+	newer.LastAppliedDegraded = true
+	newer.LastAppliedDegradeReason = "agent-idle"
+	newer.TurnActive = boolPtrFlag(true)
+	newer.TurnToken = "turn-new"
+	newer.EventSeq = 7
+	newer.TurnRev = 5
+	newer.BootID = "boot-eq"
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{newer}})
+
+	// Same TurnRev, older EventSeq and older LastAppliedSeq.
+	oldSeq := newer
+	oldSeq.SessionID = "sess-old-seq"
+	oldSeq.Status = shared.AgentIdle
+	oldSeq.LastAppliedSeq = 3
+	oldSeq.LastAppliedMode = string(runtime.ModeSteer)
+	oldSeq.LastAppliedDegraded = false
+	oldSeq.LastAppliedDegradeReason = ""
+	oldSeq.TurnActive = boolPtrFlag(false)
+	oldSeq.TurnToken = ""
+	oldSeq.EventSeq = 6
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{oldSeq}})
+
+	// Same TurnRev and EventSeq, older LastAppliedSeq (deliver ack does not
+	// increment TurnRev).
+	oldApplied := newer
+	oldApplied.SessionID = "sess-old-applied"
+	oldApplied.LastAppliedSeq = 3
+	oldApplied.LastAppliedMode = string(runtime.ModeSteer)
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{oldApplied}})
+
+	p, _ := env.app.broker.agentProjection(leaderID)
+	if p.SessionID != "sess-new" || p.Status != shared.AgentRunning || p.LastAppliedSeq != 4 ||
+		p.LastAppliedMode != string(runtime.ModeFollowup) || !p.LastAppliedDegraded || p.LastAppliedDegradeReason != "agent-idle" ||
+		p.TurnActive == nil || !*p.TurnActive || p.TurnToken != "turn-new" {
+		t.Fatalf("projection after equal-TurnRev stale snapshots = %+v, want newer fields preserved", p)
+	}
+}
+
+// New boot -> old node fallback (non-empty BootID -> empty) resets the node
+// projection so legacy hello/snapshot/events converge active/stop again.
+func TestT7BootIDDowngradeToLegacyResetsAndConverges(t *testing.T) {
+	env := newNodeModeEnv(t)
+	conn := &fakeNodeConn{}
+	node := addTestNode(t, env, "node-t7-boot-downgrade", `{"runtimes":[{"id":"fake"}]}`, conn)
+	env.app.SetLocalNodeID(node.ID)
+	leaderID, _ := m64CreateLeader(t, env)
+
+	newBoot := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-dg")
+	newBoot.Status = shared.AgentRunning
+	newBoot.TurnActive = boolPtrFlag(true)
+	newBoot.TurnToken = "turn-boot"
+	newBoot.EventSeq = 50
+	newBoot.TurnRev = 9
+	newBoot.BootID = "boot-new"
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{newBoot}})
+
+	// Old node connects (events/frames have no BootID): must reset and apply.
+	legacyStop := m64Snap(leaderID, nodewire.ProcessStateSleeping, "sess-dg")
+	legacyStop.Status = shared.AgentIdle
+	legacyStop.TurnActive = boolPtrFlag(false)
+	legacyStop.EventSeq = 0
+	legacyStop.BootID = ""
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{legacyStop}})
+	p, _ := env.app.broker.agentProjection(leaderID)
+	if p.BootID != "" || p.TurnActive == nil || *p.TurnActive || p.TurnToken != "" {
+		t.Fatalf("projection after boot->legacy stop = %+v, want legacy inactive", p)
+	}
+
+	// Legacy event (no BootID/EventSeq/TurnRev) converges active again.
+	evPayload, _ := json.Marshal(nodewire.AgentEvent{
+		AgentID: leaderID, Type: string(runtime.EventTurnStarted),
+		TurnID: "legacy-turn", TurnToken: "legacy-turn", SessionID: "sess-dg",
+	})
+	env.app.HandleNodeFrame(node.ID, nodewire.Frame{Type: nodewire.TypeNodeEvent, Payload: evPayload})
+	p, _ = env.app.broker.agentProjection(leaderID)
+	if p.TurnActive == nil || !*p.TurnActive || p.TurnToken != "legacy-turn" {
+		t.Fatalf("projection after legacy event = %+v, want active legacy-turn", p)
+	}
 }
