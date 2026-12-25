@@ -158,32 +158,30 @@ describe('IssueFilterBar.vue', () => {
 })
 
 describe('desktop project page status filter', () => {
-  it('filters the left rail and right list with the same state without mutating data', async () => {
+  it('filters the right issue list and keeps the project rail project-only without mutating data', async () => {
     const { wrapper, fetchMock } = await mountPage(DesktopProjectPage, ALL_ISSUES)
 
+    // The left rail lists projects only: no issue rows, no expandable issue tree, no filter.
+    expect(wrapper.findAll('[data-testid="project-rail"] [data-testid="project-row"]')).toHaveLength(1)
+    expect(wrapper.find('[data-testid="project-rail"] [data-testid="issue-row"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="project-rail"] [data-testid="issue-tree-row"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="project-rail"] [data-testid="project-expand-proj_1"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="project-rail"] [data-testid="issue-filter-active"]').exists()).toBe(false)
+
     // Default: only open + accepting, including the ownerless accepting row.
-    expect(rowIds(wrapper, 'issue-row')).toEqual(['iss_open', 'iss_accepting'])
     expect(rowIds(wrapper, 'issue-tree-row')).toEqual(['iss_open', 'iss_accepting'])
     expect(wrapper.get('[data-testid="issue-filter-active"]').attributes('aria-pressed')).toBe('true')
 
     await wrapper.get('[data-testid="issue-filter-accepted"]').trigger('click')
     await nextTick()
-    expect(rowIds(wrapper, 'issue-row')).toEqual(['iss_accepted'])
     expect(rowIds(wrapper, 'issue-tree-row')).toEqual(['iss_accepted'])
 
     await wrapper.get('[data-testid="issue-filter-cancelled"]').trigger('click')
     await nextTick()
-    expect(rowIds(wrapper, 'issue-row')).toEqual(['iss_cancelled'])
     expect(rowIds(wrapper, 'issue-tree-row')).toEqual(['iss_cancelled'])
 
     await wrapper.get('[data-testid="issue-filter-all"]').trigger('click')
     await nextTick()
-    expect(rowIds(wrapper, 'issue-row')).toEqual([
-      'iss_open',
-      'iss_accepting',
-      'iss_accepted',
-      'iss_cancelled',
-    ])
     expect(rowIds(wrapper, 'issue-tree-row')).toEqual([
       'iss_open',
       'iss_accepting',
@@ -193,8 +191,8 @@ describe('desktop project page status filter', () => {
 
     await wrapper.get('[data-testid="issue-filter-active"]').trigger('click')
     await nextTick()
-    expect(rowIds(wrapper, 'issue-row')).toEqual(['iss_open', 'iss_accepting'])
     expect(rowIds(wrapper, 'issue-tree-row')).toEqual(['iss_open', 'iss_accepting'])
+    expect(wrapper.findAll('[data-testid="project-rail"] [data-testid="project-row"]')).toHaveLength(1)
 
     // View switches never issue a mutating request and never change status data.
     expect(fetchMock.mock.calls.some(([, init]) => Boolean(init?.method && init.method !== 'GET'))).toBe(false)
@@ -215,7 +213,9 @@ describe('desktop project page status filter', () => {
     expect(wrapper.find('[data-testid="issue-tree"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="issues-empty"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="issues-filter-empty"]').text()).toContain('当前筛选下没有已验收 issue')
-    expect(wrapper.find('[data-testid="rail-filter-empty"]').exists()).toBe(true)
+    // The project rail stays available and does not show issue-filter empty state.
+    expect(wrapper.find('[data-testid="project-rail"] [data-testid="rail-filter-empty"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="project-rail"] [data-testid="project-row"]')).toHaveLength(1)
 
     await wrapper.get('[data-testid="issues-filter-show-all"]').trigger('click')
     await nextTick()

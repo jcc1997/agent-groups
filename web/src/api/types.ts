@@ -566,9 +566,33 @@ export interface Project {
   name: string
   description?: string
   status: string
+  /** Location: either a repo (repoUrl/defaultBranch) or a machine directory (nodeId/directory). */
+  repoUrl?: string
+  defaultBranch?: string
+  nodeId?: string
+  directory?: string
+  /** Project Playbook Markdown projection (GET project/playbook also served separately). */
+  playbook?: string
   createdAt?: string
   updatedAt?: string
   archivedAt?: string
+}
+
+/** PATCH /api/v1/projects/{id}: omitted fields stay unchanged, empty strings clear. */
+export interface ProjectPatch {
+  name?: string
+  description?: string
+  repoUrl?: string
+  defaultBranch?: string
+  nodeId?: string
+  directory?: string
+  status?: string
+}
+
+export interface ProjectPlaybook {
+  projectId: string
+  content: string
+  updatedAt?: string
 }
 
 export interface Issue {
@@ -594,6 +618,8 @@ export interface Issue {
   inFlightTaskCount?: number
   status: string
   acceptanceRound: number
+  /** T5 pending request projection (when present, counts as 等批准). */
+  pendingRequest?: unknown
   createdAt?: string
   updatedAt?: string
   closedAt?: string

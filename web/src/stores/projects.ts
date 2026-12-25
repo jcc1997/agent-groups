@@ -4,13 +4,18 @@ import {
   createProject,
   getProject,
   getIssue,
+  getProjectPlaybook,
   listProjects,
+  normalizeProject,
+  updateProject,
+  updateProjectPlaybook,
   type CreateProjectInput,
   type ProjectDetail,
   type IssueDetail,
 } from '../api/projects'
 import { errorMessage } from '../api/client'
-import type { Project } from '../api/types'
+import { asRecord, pick, pickString } from '../api/normalize'
+import type { Project, ProjectPatch, ProjectPlaybook } from '../api/types'
 
 export const useProjectsStore = defineStore('projects', () => {
   const projects = ref<Project[]>([])
@@ -25,6 +30,12 @@ export const useProjectsStore = defineStore('projects', () => {
   const issueDetails = ref<Record<string, IssueDetail>>({})
   const issueLoading = ref<Record<string, boolean>>({})
   const issueError = ref<Record<string, string>>({})
+
+  const updating = ref<Record<string, boolean>>({})
+  const playbooks = ref<Record<string, ProjectPlaybook>>({})
+  const playbookLoading = ref<Record<string, boolean>>({})
+  const playbookError = ref<Record<string, string>>({})
+  const playbookSaving = ref<Record<string, boolean>>({})
 
   const byId = () => new Map(projects.value.map((project) => [project.id, project]))
 
@@ -44,12 +55,91 @@ export const useProjectsStore = defineStore('projects', () => {
     }
   }
 
+  /** Merge one authoritative project payload into the list and loaded detail. */
+  function applyProjectUpdate(project: Project): void {
+    if (!project?.id) return
+    const index = projects.value.findIndex((item) => item.id === project.id)
+    if (index >= 0) {
+      projects.value[index] = { ...projects.value[index], ...project }
+    } else {
+      projects.value = [project, ...projects.value]
+      loaded.value = true
+    }
+    const detail = details.value[project.id]
+    if (detail) {
+      details.value = {
+        ...details.value,
+        [project.id]: {
+          ...detail,
+          project: { ...detail.project, ...project },
+        },
+      }
+    }
+  }
+
+  /** Parse an SSE `project.updated` payload `{projectId, project}`. */
+  function applyProjectUpdated(raw: unknown): Project | undefined {
+    const data = asRecord(raw)
+    const candidate = pick(data, 'project')
+    const project = normalizeProject(candidate ?? data)
+    const id =
+      project.id ||
+      pickString(data, 'projectId', 'project_id') ||
+      pickString(asRecord(candidate), 'id', 'projectId', 'project_id') ||
+      ''
+    if (!id) return undefined
+    const normalized = { ...project, id }
+    applyProjectUpdate(normalized)
+    return normalized
+  }
+
+  /** Parse an SSE `playbook.updated` payload `{projectId, content, updatedAt}`. */
+  function applyPlaybookUpdated(raw: unknown): ProjectPlaybook | undefined {
+    const data = asRecord(raw)
+    const projectId = pickString(data, 'projectId', 'project_id') ?? ''
+    if (!projectId) return undefined
+    const content = typeof data.content === 'string' ? data.content : undefined
+    if (content === undefined) return undefined
+    const updatedAt = pickString(data, 'updatedAt', 'updated_at') ?? playbooks.value[projectId]?.updatedAt
+    const next: ProjectPlaybook = {
+      projectId,
+      content,
+      ...(updatedAt ? { updatedAt } : {}),
+    }
+    playbooks.value = { ...playbooks.value, [projectId]: next }
+    // Keep the project projection's playbook field in sync when present.
+    const index = projects.value.findIndex((item) => item.id === projectId)
+    if (index >= 0) {
+      const current = projects.value[index]
+      if (current && Object.prototype.hasOwnProperty.call(current, 'playbook')) {
+        projects.value[index] = { ...current, playbook: content }
+      }
+    }
+    return next
+  }
+
   /** POST /projects then prepends the new project to the list. */
   async function create(input: CreateProjectInput): Promise<Project> {
     const project = await createProject(input)
     projects.value = [project, ...projects.value.filter((item) => item.id !== project.id)]
     loaded.value = true
     return project
+  }
+
+  /** PATCH /projects/{id}: updates the list + loaded detail with the server projection. */
+  async function update(id: string, patch: ProjectPatch): Promise<Project> {
+    if (!id) throw new Error('projectId is required')
+    updating.value = { ...updating.value, [id]: true }
+    try {
+      const project = await updateProject(id, patch)
+      const normalized = { ...projects.value.find((item) => item.id === id), ...project, id }
+      applyProjectUpdate(normalized)
+      return normalized
+    } finally {
+      const next = { ...updating.value }
+      delete next[id]
+      updating.value = next
+    }
   }
 
   /** Loads every project detail so the list can show issue counts. */
@@ -74,7 +164,7 @@ export const useProjectsStore = defineStore('projects', () => {
       const detail = await getProject(projectId)
       details.value[projectId] = detail
       const index = projects.value.findIndex((project) => project.id === detail.project.id)
-      if (index >= 0) projects.value[index] = detail.project
+      if (index >= 0) projects.value[index] = { ...projects.value[index], ...detail.project }
       else if (detail.project.id) projects.value.push(detail.project)
       return detail
     } catch (cause) {
@@ -101,12 +191,58 @@ export const useProjectsStore = defineStore('projects', () => {
     }
   }
 
+  /* ------------------------------- playbook ------------------------------- */
+
+  async function loadPlaybook(projectId: string, force = false): Promise<ProjectPlaybook | undefined> {
+    if (!projectId) return undefined
+    if (playbooks.value[projectId] && !force) return playbooks.value[projectId]
+    playbookLoading.value = { ...playbookLoading.value, [projectId]: true }
+    playbookError.value = { ...playbookError.value, [projectId]: '' }
+    try {
+      const playbook = await getProjectPlaybook(projectId)
+      playbooks.value = { ...playbooks.value, [projectId]: playbook }
+      return playbook
+    } catch (cause) {
+      playbookError.value = { ...playbookError.value, [projectId]: errorMessage(cause) }
+      return undefined
+    } finally {
+      const next = { ...playbookLoading.value }
+      delete next[projectId]
+      playbookLoading.value = next
+    }
+  }
+
+  async function savePlaybook(projectId: string, content: string): Promise<ProjectPlaybook> {
+    if (!projectId) throw new Error('projectId is required')
+    if (playbookSaving.value[projectId]) throw new Error('Playbook 正在保存，请稍候。')
+    playbookSaving.value = { ...playbookSaving.value, [projectId]: true }
+    try {
+      const saved = await updateProjectPlaybook(projectId, content)
+      playbooks.value = { ...playbooks.value, [projectId]: saved }
+      playbookError.value = { ...playbookError.value, [projectId]: '' }
+      return saved
+    } finally {
+      const next = { ...playbookSaving.value }
+      delete next[projectId]
+      playbookSaving.value = next
+    }
+  }
+
   function reset(): void {
     projects.value = []
     loaded.value = false
     error.value = ''
     details.value = {}
+    detailLoading.value = {}
+    detailError.value = {}
     issueDetails.value = {}
+    issueLoading.value = {}
+    issueError.value = {}
+    updating.value = {}
+    playbooks.value = {}
+    playbookLoading.value = {}
+    playbookError.value = {}
+    playbookSaving.value = {}
   }
 
   return {
@@ -120,12 +256,23 @@ export const useProjectsStore = defineStore('projects', () => {
     issueDetails,
     issueLoading,
     issueError,
+    updating,
+    playbooks,
+    playbookLoading,
+    playbookError,
+    playbookSaving,
     byId,
     loadProjects,
     create,
+    update,
+    applyProjectUpdate,
+    applyProjectUpdated,
+    applyPlaybookUpdated,
     prefetchDetails,
     loadProject,
     loadIssue,
+    loadPlaybook,
+    savePlaybook,
     reset,
   }
 })

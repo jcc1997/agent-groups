@@ -8,7 +8,6 @@ import MeetingRoomPage from './MeetingRoomPage.vue'
 import AcceptancesPage from './AcceptancesPage.vue'
 import DesktopProjectPage from './project/DesktopProjectPage.vue'
 import NotFoundPage from './NotFoundPage.vue'
-import PageStub from './PageStub.vue'
 import SettingsPage from './SettingsPage.vue'
 
 /**
@@ -41,6 +40,7 @@ const isProjects = computed(
   () =>
     props.route.name === 'projects' ||
     props.route.name === 'project' ||
+    props.route.name === 'project-playbook' ||
     props.route.name === 'project-settings' ||
     props.route.name === 'project-knowledge' ||
     props.route.name === 'project-issue',
@@ -57,7 +57,6 @@ const isProjects = computed(
   <MeetingsPage v-else-if="isMeetings" v-bind="pageProps" />
   <MeetingRoomPage v-else-if="isMeeting" v-bind="pageProps" />
   <AcceptancesPage v-else-if="isAcceptances" v-bind="pageProps" />
-  <PageStub v-else-if="props.route.name === 'project-playbook'" title="Playbook" />
   <template v-else-if="isProjects">
     <DesktopProjectPage v-bind="pageProps" />
   </template>
