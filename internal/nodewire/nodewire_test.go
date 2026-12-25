@@ -165,3 +165,61 @@ func TestAgentEventErrorClassificationOptional(t *testing.T) {
 		t.Fatalf("classified event roundtrip = %+v, want %+v", got, want)
 	}
 }
+
+// TestModelCapabilitiesOptionalWireFields verifies the model-discovery wire
+// additions are additive/omitempty: legacy hello/heartbeat/ack JSON without
+// them decodes cleanly, new frames round-trip capabilities, and the refresh
+// frame type/payload stays compatible.
+func TestModelCapabilitiesOptionalWireFields(t *testing.T) {
+	if TypeNodeModelsRefresh != "hub.node.models.refresh" {
+		t.Fatalf("TypeNodeModelsRefresh = %q, want hub.node.models.refresh", TypeNodeModelsRefresh)
+	}
+
+	// Legacy heartbeat (no capabilities) decodes; new heartbeat omits an empty
+	// capabilities field and round-trips a populated one.
+	var legacyHB Heartbeat
+	if err := json.Unmarshal([]byte(`{"seq":3}`), &legacyHB); err != nil || legacyHB.Capabilities != nil {
+		t.Fatalf("legacy heartbeat = %+v err=%v", legacyHB, err)
+	}
+	emptyHB, err := json.Marshal(Heartbeat{Seq: 4})
+	if err != nil || strings.Contains(string(emptyHB), "capabilities") {
+		t.Fatalf("heartbeat without capabilities = %s err=%v", emptyHB, err)
+	}
+	caps := json.RawMessage(`{"modelsRefresh":true,"runtimes":[{"id":"claude","models":["sonnet","opus","haiku"],"modelsSource":"catalog","modelsStatus":"ok"}]}`)
+	fullHB, err := json.Marshal(Heartbeat{Seq: 5, Capabilities: caps})
+	if err != nil {
+		t.Fatalf("marshal heartbeat with capabilities: %v", err)
+	}
+	var hbRT Heartbeat
+	if err := json.Unmarshal(fullHB, &hbRT); err != nil {
+		t.Fatalf("unmarshal heartbeat with capabilities: %v", err)
+	}
+	if hbRT.Seq != 5 || !strings.Contains(string(hbRT.Capabilities), `"modelsRefresh":true`) {
+		t.Fatalf("heartbeat capabilities roundtrip = %+v", hbRT)
+	}
+
+	// Legacy runtime capability entry (only id/version, no model fields) is
+	// valid capabilities JSON; new ack carries capabilities, legacy ack omits.
+	var legacyHello Hello
+	if err := json.Unmarshal([]byte(`{"protocol":1,"capabilities":{"runtimes":[{"id":"codex","version":"1.2.3"}]}}`), &legacyHello); err != nil || legacyHello.Protocol != ProtocolVersion {
+		t.Fatalf("legacy hello decode = %+v err=%v", legacyHello, err)
+	}
+	var legacyAck Ack
+	if err := json.Unmarshal([]byte(`{"commandId":"c1","errorCode":"","error":""}`), &legacyAck); err != nil || legacyAck.Capabilities != nil {
+		t.Fatalf("legacy ack decode = %+v err=%v", legacyAck, err)
+	}
+	ackRaw, err := json.Marshal(Ack{CommandID: "c1", Capabilities: caps})
+	if err != nil || !strings.Contains(string(ackRaw), `"capabilities"`) {
+		t.Fatalf("ack with capabilities = %s err=%v", ackRaw, err)
+	}
+
+	// Refresh request: optional runtime is omitted when empty, set otherwise.
+	reqRaw, err := json.Marshal(ModelsRefresh{CommandID: "cmd-1"})
+	if err != nil || strings.Contains(string(reqRaw), "runtime") {
+		t.Fatalf("refresh without runtime = %s err=%v", reqRaw, err)
+	}
+	var req ModelsRefresh
+	if err := json.Unmarshal([]byte(`{"commandId":"cmd-1","runtime":"opencode"}`), &req); err != nil || req.CommandID != "cmd-1" || req.Runtime != "opencode" {
+		t.Fatalf("refresh decode = %+v err=%v", req, err)
+	}
+}

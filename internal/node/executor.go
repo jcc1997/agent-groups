@@ -81,10 +81,20 @@ type executorBackend interface {
 	Close() error
 }
 
+// resultSendBackend is the optional detailed send extension implemented by
+// *runtime.Manager: it carries the additive degraded flag/reason alongside the
+// applied mode. Stub backends in tests keep using executorBackend.
+type resultSendBackend interface {
+	SendWithRequestIDResult(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string) (runtime.DeliveryResult, error)
+}
+
+func boolPtr(v bool) *bool { return &v }
+
 // Executor runs Hub-dispatched agent commands on this Node through a
 // runtime.Manager and exposes the manager's normalized event stream.
 type Executor struct {
 	backend       executorBackend
+	bootID        string
 	workspaceRoot string
 	dataDir       string
 	version       string
@@ -177,13 +187,23 @@ func NewExecutor(dataDir, workspaceRoot, version string, logger *slog.Logger) (*
 // runtime spec lives in memory only (it carries the agent's own MCP token);
 // state.json persists only sessionId/processState/lastAppliedSeq/lastAppliedMode.
 type agentRuntimeState struct {
-	spec            runtime.AgentSpec
-	hasSpec         bool
-	sessionID       string
-	processState    string
-	turnActive      bool
+	turnRev      int64
+	spec         runtime.AgentSpec
+	hasSpec      bool
+	sessionID    string
+	processState string
+	turnActive   bool
+	// activeTurnToken identifies the currently active turn (empty when no
+	// turn is active or before the first turn.started event). Hub cancel
+	// retries carry ExpectedTurnToken so they never cancel a newer turn.
+	activeTurnToken string
 	lastAppliedSeq  int64
 	lastAppliedMode string
+	// Last application's degraded metadata is checkpointed with the seq so
+	// replay/duplicate acks preserve the original interrupt outcome instead of
+	// re-interpreting an applied followup as a fresh degraded accept.
+	lastAppliedDegraded      bool
+	lastAppliedDegradeReason string
 }
 
 // persistedAgentState is the on-disk <nodeDataDir>/agents/<agentId>/state.json
@@ -191,13 +211,15 @@ type agentRuntimeState struct {
 // delivery checkpoint (lastAppliedMode is the runtime-applied mode of that
 // seq). No token, no spec and no Hub-local path is ever stored.
 type persistedAgentState struct {
-	Version         int    `json:"version"`
-	AgentID         string `json:"agentId"`
-	SessionID       string `json:"sessionId,omitempty"`
-	ProcessState    string `json:"processState,omitempty"`
-	LastAppliedSeq  int64  `json:"lastAppliedSeq,omitempty"`
-	LastAppliedMode string `json:"lastAppliedMode,omitempty"`
-	UpdatedAt       string `json:"updatedAt,omitempty"`
+	Version                  int    `json:"version"`
+	AgentID                  string `json:"agentId"`
+	SessionID                string `json:"sessionId,omitempty"`
+	ProcessState             string `json:"processState,omitempty"`
+	LastAppliedSeq           int64  `json:"lastAppliedSeq,omitempty"`
+	LastAppliedMode          string `json:"lastAppliedMode,omitempty"`
+	LastAppliedDegraded      bool   `json:"lastAppliedDegraded,omitempty"`
+	LastAppliedDegradeReason string `json:"lastAppliedDegradeReason,omitempty"`
+	UpdatedAt                string `json:"updatedAt,omitempty"`
 }
 
 // idleTTLFromEnv reads AG_NODE_IDLE_TTL_MS (milliseconds). Unset/invalid keeps
@@ -224,6 +246,7 @@ func newExecutor(backend executorBackend, workspaceRoot, dataDir, version string
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &Executor{
 		backend:          backend,
+		bootID:           fmt.Sprintf("boot-%d-%d", os.Getpid(), time.Now().UnixNano()),
 		workspaceRoot:    workspaceRoot,
 		dataDir:          dataDir,
 		version:          version,
@@ -332,6 +355,89 @@ func (e *Executor) notifySnapshot() {
 // (those have no live process/spec and report processState=stopped).
 // LastAppliedSeq is the persisted M6.5 seq checkpoint (0 when no seq delivery
 // has been applied yet) so a Hub hello/reconcile can short-circuit applied work.
+// resolveTurnActive is the single source of truth for an agent's active-turn
+// state: a successful backend state query is authoritative (running vs not),
+// with the executor's observed turnActive flag as fallback when the backend
+// cannot report a state (stub/old backend). Snapshot and acks share it so they
+// never report different values for the same moment.
+func resolveTurnActive(hasState, turnActive bool, state runtime.State, stateErr error) (active, known bool) {
+	if hasState {
+		active, known = turnActive, true
+	}
+	if stateErr == nil {
+		active, known = state == runtime.StateRunning, true
+	}
+	return active, known
+}
+
+// turnActiveState returns the unified active-turn state plus the node-local
+// event counter at the same instant (for ordering against event frames).
+func (e *Executor) turnActiveState(agentID string) (active, known bool, seq int64, token string, rev int64) {
+	if e == nil {
+		return false, false, 0, "", 0
+	}
+	e.mu.Lock()
+	st := e.agents[agentID]
+	seq = e.eventSeqs[agentID]
+	hasState := st != nil
+	turnActive := false
+	if st != nil {
+		turnActive = st.turnActive
+		rev = st.turnRev
+		if turnActive {
+			token = st.activeTurnToken
+		}
+	}
+	e.mu.Unlock()
+	var state runtime.State
+	var stateErr error
+	if e.backend != nil {
+		state, stateErr = e.backend.State(agentID)
+	} else {
+		stateErr = errors.New("no backend")
+	}
+	active, known = resolveTurnActive(hasState, turnActive, state, stateErr)
+	if !active {
+		token = ""
+	}
+	return active, known, seq, token, rev
+}
+
+// stampTurnAck sets the unified TurnActive and EventSeq fields on an ack.
+func (e *Executor) stampTurnAck(ack *nodewire.Ack, agentID string) {
+	if ack == nil {
+		return
+	}
+	active, known, seq, token, rev := e.turnActiveState(agentID)
+	ack.EventSeq = seq
+	ack.TurnToken = token
+	ack.BootID = e.bootID
+	ack.TurnRev = rev
+	if known {
+		ack.TurnActive = boolPtr(active)
+	} else {
+		ack.TurnActive = nil
+	}
+}
+
+// turnActivePtr reports the observed active-turn state for an ack. Nil means
+// neither source knows the agent.
+func (e *Executor) turnActivePtr(agentID string) *bool {
+	active, known, _, _, _ := e.turnActiveState(agentID)
+	if !known {
+		return nil
+	}
+	return boolPtr(active)
+}
+
+// BootID identifies this node process run (sent in hello/snapshot/ack/event).
+func (e *Executor) BootID() string {
+	if e == nil {
+		return ""
+	}
+	return e.bootID
+}
+
 func (e *Executor) Snapshot() []nodewire.AgentSnapshot {
 	if e == nil {
 		return []nodewire.AgentSnapshot{}
@@ -345,13 +451,32 @@ func (e *Executor) Snapshot() []nodewire.AgentSnapshot {
 		for _, agentID := range e.backend.Agents() {
 			seen[agentID] = true
 			snap := nodewire.AgentSnapshot{AgentID: agentID}
-			if state, err := e.backend.State(agentID); err == nil {
+			state, stateErr := e.backend.State(agentID)
+			if stateErr == nil {
 				snap.Status = string(state)
 			}
-			if st := e.agents[agentID]; st != nil {
+			st := e.agents[agentID]
+			hasState := st != nil
+			turnActive := false
+			if st != nil {
 				snap.SessionID = st.sessionID
 				snap.ProcessState = st.processState
 				snap.LastAppliedSeq = st.lastAppliedSeq
+				snap.LastAppliedMode = st.lastAppliedMode
+				snap.LastAppliedDegraded = st.lastAppliedDegraded
+				snap.LastAppliedDegradeReason = st.lastAppliedDegradeReason
+				turnActive = st.turnActive
+			}
+			if active, known := resolveTurnActive(hasState, turnActive, state, stateErr); known {
+				snap.TurnActive = boolPtr(active)
+			}
+			snap.EventSeq = e.eventSeqs[agentID]
+			snap.BootID = e.bootID
+			if st != nil {
+				snap.TurnRev = st.turnRev
+				if st.turnActive {
+					snap.TurnToken = st.activeTurnToken
+				}
 			}
 			if snap.SessionID == "" {
 				snap.SessionID = e.backend.SessionID(agentID)
@@ -363,12 +488,24 @@ func (e *Executor) Snapshot() []nodewire.AgentSnapshot {
 		if seen[agentID] {
 			continue
 		}
+		turnToken := ""
+		if st.turnActive {
+			turnToken = st.activeTurnToken
+		}
 		out = append(out, nodewire.AgentSnapshot{
-			AgentID:        agentID,
-			Status:         "stopped",
-			ProcessState:   st.processState,
-			SessionID:      st.sessionID,
-			LastAppliedSeq: st.lastAppliedSeq,
+			AgentID:                  agentID,
+			Status:                   "stopped",
+			ProcessState:             st.processState,
+			SessionID:                st.sessionID,
+			LastAppliedSeq:           st.lastAppliedSeq,
+			LastAppliedMode:          st.lastAppliedMode,
+			LastAppliedDegraded:      st.lastAppliedDegraded,
+			LastAppliedDegradeReason: st.lastAppliedDegradeReason,
+			TurnActive:               boolPtr(st.turnActive),
+			EventSeq:                 e.eventSeqs[agentID],
+			TurnToken:                turnToken,
+			BootID:                   e.bootID,
+			TurnRev:                  st.turnRev,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].AgentID < out[j].AgentID })
@@ -394,6 +531,8 @@ func (e *Executor) StopAll(ctx context.Context) {
 		if st != nil {
 			st.processState = nodewire.ProcessStateStopped
 			st.turnActive = false
+			st.activeTurnToken = ""
+			st.turnRev++
 			if sid := e.backend.SessionID(agentID); sid != "" {
 				st.sessionID = sid
 			}
@@ -756,6 +895,8 @@ func (e *Executor) handleStart(ctx context.Context, commandID string, p nodewire
 	st.sessionID = sessionID
 	st.processState = nodewire.ProcessStateActive
 	st.turnActive = false
+	st.activeTurnToken = ""
+	st.turnRev++
 	e.mu.Unlock()
 	e.persistState(agentID)
 	e.notifySnapshot()
@@ -763,6 +904,7 @@ func (e *Executor) handleStart(ctx context.Context, commandID string, p nodewire
 	ack.SessionID = sessionID
 	ack.RuntimeVersion = runtimeVersion
 	ack.ProcessState = nodewire.ProcessStateActive
+	e.stampTurnAck(&ack, agentID)
 	e.log.Info("agent started", "agentId", agentID, "runtime", rspec.Runtime,
 		"sessionId", ack.SessionID, "commandId", commandID)
 	if prevState == nodewire.ProcessStateSleeping {
@@ -809,6 +951,8 @@ func (e *Executor) handleDeliver(ctx context.Context, commandID string, p nodewi
 	var cachedSession string
 	var lastAppliedSeq int64
 	var lastAppliedMode string
+	var lastAppliedDegraded bool
+	var lastAppliedDegradeReason string
 	if st != nil {
 		processState = st.processState
 		cachedSpec = st.spec
@@ -816,6 +960,8 @@ func (e *Executor) handleDeliver(ctx context.Context, commandID string, p nodewi
 		cachedSession = st.sessionID
 		lastAppliedSeq = st.lastAppliedSeq
 		lastAppliedMode = st.lastAppliedMode
+		lastAppliedDegraded = st.lastAppliedDegraded
+		lastAppliedDegradeReason = st.lastAppliedDegradeReason
 	}
 	e.mu.Unlock()
 
@@ -830,6 +976,14 @@ func (e *Executor) handleDeliver(ctx context.Context, commandID string, p nodewi
 			dupMode = string(mode)
 		}
 		ack.AppliedMode = dupMode
+		// Preserve the original application's degraded metadata (never invent
+		// duplicate-applied-mode): replay of a busy accepted followup must keep
+		// degraded=false so the Hub retries Cancel instead of treating it as an
+		// idle-degraded accept, while an originally idle-degraded accept stays
+		// degraded and is never cancelled.
+		ack.Degraded = boolPtr(lastAppliedDegraded)
+		ack.DegradeReason = lastAppliedDegradeReason
+		e.stampTurnAck(&ack, agentID)
 		ack.SessionID = cachedSession
 		if ack.SessionID == "" {
 			ack.SessionID = e.backend.SessionID(agentID)
@@ -876,6 +1030,7 @@ func (e *Executor) handleDeliver(ctx context.Context, commandID string, p nodewi
 			cur.spec = wakeSpec
 			cur.spec.SessionID = wokenSession
 			cur.hasSpec = true
+			cur.turnRev++
 		}
 		e.mu.Unlock()
 		e.persistState(agentID)
@@ -888,11 +1043,28 @@ func (e *Executor) handleDeliver(ctx context.Context, commandID string, p nodewi
 	// seq deliveries returned above are never re-fetched.
 	p.Text = e.injectDeliveryImages(ctx, agentID, p.Text)
 
-	applied, err := e.backend.SendWithRequestID(ctx, agentID, p.Text, mode, requestID)
-	if err != nil {
-		code := ackErrorCode(err, "deliver")
-		e.log.Warn("agent deliver failed", "agentId", agentID, "code", code, "deliveryId", p.DeliveryID)
-		return fail(code, e.sanitizeError(err.Error(), ""))
+	var applied runtime.Mode
+	var degraded bool
+	var degradeReason string
+	if detailed, ok := e.backend.(resultSendBackend); ok {
+		res, err := detailed.SendWithRequestIDResult(ctx, agentID, p.Text, mode, requestID)
+		if err != nil {
+			code := ackErrorCode(err, "deliver")
+			e.log.Warn("agent deliver failed", "agentId", agentID, "code", code, "deliveryId", p.DeliveryID)
+			return fail(code, e.sanitizeError(err.Error(), ""))
+		}
+		applied, degraded, degradeReason = res.Applied, res.Degraded, res.DegradeReason
+	} else {
+		var err error
+		applied, err = e.backend.SendWithRequestID(ctx, agentID, p.Text, mode, requestID)
+		if err != nil {
+			code := ackErrorCode(err, "deliver")
+			e.log.Warn("agent deliver failed", "agentId", agentID, "code", code, "deliveryId", p.DeliveryID)
+			return fail(code, e.sanitizeError(err.Error(), ""))
+		}
+	}
+	if applied == "" {
+		applied = mode
 	}
 
 	sessionID := e.backend.SessionID(agentID)
@@ -915,6 +1087,7 @@ func (e *Executor) handleDeliver(ctx context.Context, commandID string, p nodewi
 		}
 		if cur.processState == "" || cur.processState == nodewire.ProcessStateSleeping {
 			cur.processState = nodewire.ProcessStateActive
+			cur.turnRev++
 			changed = true
 		}
 		if p.Seq > 0 && p.Seq > cur.lastAppliedSeq {
@@ -926,6 +1099,8 @@ func (e *Executor) handleDeliver(ctx context.Context, commandID string, p nodewi
 			// acknowledged as an already-applied duplicate.
 			cur.lastAppliedSeq = p.Seq
 			cur.lastAppliedMode = string(applied)
+			cur.lastAppliedDegraded = degraded
+			cur.lastAppliedDegradeReason = degradeReason
 			changed = true
 		}
 		processState = cur.processState
@@ -937,6 +1112,9 @@ func (e *Executor) handleDeliver(ctx context.Context, commandID string, p nodewi
 	}
 
 	ack.AppliedMode = string(applied)
+	ack.Degraded = boolPtr(degraded)
+	ack.DegradeReason = degradeReason
+	e.stampTurnAck(&ack, agentID)
 	ack.SessionID = sessionID
 	ack.RuntimeVersion = runtimeVersion
 	ack.ProcessState = processState
@@ -963,6 +1141,8 @@ func (e *Executor) handleStop(ctx context.Context, commandID string, p nodewire.
 	if st != nil {
 		st.processState = nodewire.ProcessStateStopped
 		st.turnActive = false
+		st.activeTurnToken = ""
+		st.turnRev++
 		if sid := e.backend.SessionID(agentID); sid != "" {
 			st.sessionID = sid
 		}
@@ -979,6 +1159,7 @@ func (e *Executor) handleStop(ctx context.Context, commandID string, p nodewire.
 		ack.SessionID = e.backend.SessionID(agentID)
 	}
 	ack.RuntimeVersion = e.backend.RuntimeVersion(agentID)
+	e.stampTurnAck(&ack, agentID)
 	e.log.Info("agent stopped", "agentId", agentID, "commandId", commandID)
 	return ack
 }
@@ -989,6 +1170,38 @@ func (e *Executor) handleCancel(ctx context.Context, commandID string, p nodewir
 	if err := validateAgentID(agentID); err != nil {
 		ack.ErrorCode = shared.CodeBadArg
 		ack.Error = err.Error()
+		return ack
+	}
+	// A cancel bound to a specific turn is delegated to the runtime/adapter
+	// conditional cancel (same serial point as the adapter's current turn).
+	// Backends without reliable conditional cancel are no-op (never cancel a
+	// possibly newer turn).
+	if expected := strings.TrimSpace(p.ExpectedTurnToken); expected != "" {
+		type conditionalCancelBackend interface {
+			CancelTurn(ctx context.Context, agentID, expectedTurnID string) (cancelled bool, err error)
+		}
+		if cc, ok := e.backend.(conditionalCancelBackend); ok {
+			cancelled, err := cc.CancelTurn(ctx, agentID, expected)
+			if err != nil {
+				ack.ErrorCode = ackErrorCode(err, "cancel")
+				ack.Error = e.sanitizeError(err.Error(), "")
+				e.log.Warn("agent conditional cancel failed", "agentId", agentID, "code", ack.ErrorCode)
+				return ack
+			}
+			ack.Cancelled = boolPtr(cancelled)
+		} else {
+			ack.Cancelled = boolPtr(false)
+		}
+		e.mu.Lock()
+		processState := ""
+		if st := e.agents[agentID]; st != nil {
+			processState = st.processState
+		}
+		e.mu.Unlock()
+		ack.SessionID = e.backend.SessionID(agentID)
+		ack.RuntimeVersion = e.backend.RuntimeVersion(agentID)
+		ack.ProcessState = processState
+		e.stampTurnAck(&ack, agentID)
 		return ack
 	}
 	if err := e.backend.Cancel(ctx, agentID); err != nil {
@@ -1010,6 +1223,7 @@ func (e *Executor) handleCancel(ctx context.Context, commandID string, p nodewir
 	ack.SessionID = e.backend.SessionID(agentID)
 	ack.RuntimeVersion = e.backend.RuntimeVersion(agentID)
 	ack.ProcessState = processState
+	e.stampTurnAck(&ack, agentID)
 	return ack
 }
 
@@ -1054,10 +1268,12 @@ func (e *Executor) loadPersistedStates() {
 		e.mu.Lock()
 		if _, exists := e.agents[agentID]; !exists {
 			e.agents[agentID] = &agentRuntimeState{
-				sessionID:       strings.TrimSpace(p.SessionID),
-				processState:    nodewire.ProcessStateStopped,
-				lastAppliedSeq:  p.LastAppliedSeq,
-				lastAppliedMode: strings.TrimSpace(p.LastAppliedMode),
+				sessionID:                strings.TrimSpace(p.SessionID),
+				processState:             nodewire.ProcessStateStopped,
+				lastAppliedSeq:           p.LastAppliedSeq,
+				lastAppliedMode:          strings.TrimSpace(p.LastAppliedMode),
+				lastAppliedDegraded:      p.LastAppliedDegraded,
+				lastAppliedDegradeReason: strings.TrimSpace(p.LastAppliedDegradeReason),
 			}
 		}
 		e.mu.Unlock()
@@ -1078,13 +1294,15 @@ func (e *Executor) persistState(agentID string) {
 		return
 	}
 	p := persistedAgentState{
-		Version:         stateFileVersion,
-		AgentID:         agentID,
-		SessionID:       st.sessionID,
-		ProcessState:    st.processState,
-		LastAppliedSeq:  st.lastAppliedSeq,
-		LastAppliedMode: st.lastAppliedMode,
-		UpdatedAt:       time.Now().UTC().Format(time.RFC3339),
+		Version:                  stateFileVersion,
+		AgentID:                  agentID,
+		SessionID:                st.sessionID,
+		ProcessState:             st.processState,
+		LastAppliedSeq:           st.lastAppliedSeq,
+		LastAppliedMode:          st.lastAppliedMode,
+		LastAppliedDegraded:      st.lastAppliedDegraded,
+		LastAppliedDegradeReason: st.lastAppliedDegradeReason,
+		UpdatedAt:                time.Now().UTC().Format(time.RFC3339),
 	}
 	e.mu.Unlock()
 
@@ -1210,6 +1428,8 @@ func (e *Executor) runIdleSleep(agentID string, gen uint64) {
 	}
 	st.processState = nodewire.ProcessStateSleeping
 	st.turnActive = false
+	st.activeTurnToken = ""
+	st.turnRev++
 	if sid := e.backend.SessionID(agentID); sid != "" {
 		st.sessionID = sid
 	}
@@ -1228,7 +1448,7 @@ func (e *Executor) runIdleSleep(agentID string, gen uint64) {
 func (e *Executor) runEventLoop() {
 	defer close(e.outEvents)
 	for ev := range e.backend.Events() {
-		e.observeEvent(ev)
+		ev = e.observeEvent(ev)
 		select {
 		case e.outEvents <- ev:
 		default:
@@ -1238,13 +1458,16 @@ func (e *Executor) runEventLoop() {
 }
 
 // observeEvent folds one runtime event into the per-agent lifecycle state and
-// triggers the snapshot/timer side effects. It never blocks.
-func (e *Executor) observeEvent(ev runtime.Event) {
+// triggers the snapshot/timer side effects. It returns the event stamped with
+// the node-local EventSeq so the WS pump and Hub can order turnActive updates.
+// It never blocks.
+func (e *Executor) observeEvent(ev runtime.Event) runtime.Event {
 	if ev.AgentID == "" {
-		return
+		return ev
 	}
 	agentID := ev.AgentID
 	sessionChanged := false
+	turnChanged := false
 
 	e.mu.Lock()
 	// P1 heartbeat digest: eventSeq advances whenever the executor observes an
@@ -1253,6 +1476,7 @@ func (e *Executor) observeEvent(ev runtime.Event) {
 	// guarantees monotonicity within one Hub connection; an event dropped by a
 	// full forward buffer still advances the counter so the Hub sees a gap.
 	e.eventSeqs[agentID]++
+	ev.EventSeq = e.eventSeqs[agentID]
 	e.lastEventAt[agentID] = time.Now().UTC().Format(time.RFC3339Nano)
 	st := e.agents[agentID]
 	hadState := st != nil
@@ -1260,26 +1484,53 @@ func (e *Executor) observeEvent(ev runtime.Event) {
 		st.sessionID = ev.SessionID
 		sessionChanged = true
 	}
+	stateChanged := false
 	switch ev.Type {
 	case runtime.EventTurnStarted:
 		if st != nil && st.processState == nodewire.ProcessStateActive {
-			st.turnActive = true
+			if !st.turnActive {
+				st.turnActive = true
+				turnChanged = true
+				stateChanged = true
+			}
+			token := strings.TrimSpace(ev.TurnID)
+			if token == "" {
+				token = fmt.Sprintf("turn-seq-%d", ev.EventSeq)
+			}
+			if st.activeTurnToken != token {
+				st.activeTurnToken = token
+				stateChanged = true
+			}
+			ev.TurnToken = token
 			e.stopIdleTimerLocked(agentID)
 		}
 	case runtime.EventTurnFinished, runtime.EventFatal:
-		if st != nil {
+		if st != nil && st.turnActive {
 			st.turnActive = false
+			st.activeTurnToken = ""
+			turnChanged = true
+			stateChanged = true
 		}
 	}
+	if st != nil && stateChanged {
+		st.turnRev++
+	}
+	if st != nil {
+		ev.TurnRev = st.turnRev
+	}
+	ev.BootID = e.bootID
 	e.mu.Unlock()
 
 	if sessionChanged {
 		e.persistState(agentID)
 	}
+	if turnChanged {
+		e.notifySnapshot()
+	}
 	switch ev.Type {
 	case runtime.EventTurnFinished, runtime.EventFatal:
 		e.maybeArmIdle(agentID)
-		if sessionChanged {
+		if sessionChanged && !turnChanged {
 			e.notifySnapshot()
 		}
 	case runtime.EventReady:
@@ -1290,10 +1541,11 @@ func (e *Executor) observeEvent(ev runtime.Event) {
 			e.notifySnapshot()
 		}
 	default:
-		if sessionChanged {
+		if sessionChanged && !turnChanged {
 			e.notifySnapshot()
 		}
 	}
+	return ev
 }
 
 // defaultDigestQueueLimit mirrors the runtime manager's default follow-up
@@ -1361,7 +1613,9 @@ func (e *Executor) HealthDigest() []nodewire.AgentDigest {
 // runtimeSpec explicitly rebuilds the runtime.AgentSpec from the wire DTO.
 // Only the Node knows local paths: Cwd is <workspaceRoot>/<agentId> (created
 // 0700), WorktreePath is intentionally empty and Env carries only the agent's
-// own MCP token. Branch is guidance metadata, never a worktree path.
+// own MCP token plus the four per-agent git identity fields
+// (GIT_AUTHOR_NAME/EMAIL, GIT_COMMITTER_NAME/EMAIL; empty committer falls back
+// to author). Branch is guidance metadata, never a worktree path.
 func (e *Executor) runtimeSpec(w nodewire.AgentSpec) (runtime.AgentSpec, string, error) {
 	if err := validateAgentID(w.AgentID); err != nil {
 		return runtime.AgentSpec{}, shared.CodeBadArg, err
@@ -1421,6 +1675,24 @@ func (e *Executor) runtimeSpec(w nodewire.AgentSpec) (runtime.AgentSpec, string,
 		Guidance:         w.Guidance,
 		TurnTimeoutMs:    w.TurnTimeoutMs,
 		FollowupQueueMax: w.FollowupQueueMax,
+	}
+	// Per-agent git identity travels as additive wire fields and reaches the
+	// runtime child process only through env (never gitconfig).
+	if v := strings.TrimSpace(w.GitAuthorName); v != "" {
+		out.Env["GIT_AUTHOR_NAME"] = v
+	}
+	if v := strings.TrimSpace(w.GitAuthorEmail); v != "" {
+		out.Env["GIT_AUTHOR_EMAIL"] = v
+	}
+	if v := strings.TrimSpace(w.GitCommitterName); v != "" {
+		out.Env["GIT_COMMITTER_NAME"] = v
+	} else if v := strings.TrimSpace(w.GitAuthorName); v != "" {
+		out.Env["GIT_COMMITTER_NAME"] = v
+	}
+	if v := strings.TrimSpace(w.GitCommitterEmail); v != "" {
+		out.Env["GIT_COMMITTER_EMAIL"] = v
+	} else if v := strings.TrimSpace(w.GitAuthorEmail); v != "" {
+		out.Env["GIT_COMMITTER_EMAIL"] = v
 	}
 	if len(w.Skills) > 0 {
 		out.Skills = make([]runtime.Skill, 0, len(w.Skills))
@@ -1609,6 +1881,10 @@ func agentEventFromRuntime(ev runtime.Event) nodewire.AgentEvent {
 		ErrorCode:        ev.ErrorCode,
 		ErrorRetryable:   ev.ErrorRetryable,
 		ErrorRecoverable: ev.ErrorRecoverable,
+		EventSeq:         ev.EventSeq,
+		TurnToken:        ev.TurnToken,
+		BootID:           ev.BootID,
+		TurnRev:          ev.TurnRev,
 	}
 }
 

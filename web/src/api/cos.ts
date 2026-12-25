@@ -1,6 +1,6 @@
 import { ApiError, api } from './client'
 import { asRecord, listOf, omitEmpty, pick, pickNumber, pickString } from './normalize'
-import { normalizeAgent, normalizeEffectiveConfig } from './agents'
+import { normalizeAgent, normalizeEffectiveConfig, normalizeWorkspace } from './agents'
 import type {
   Agent,
   CreateCoSInput,
@@ -46,7 +46,11 @@ function normalizeCurrentRoom(raw: unknown): CoSInfo['currentRoom'] {
 
 export function normalizeCoSInfo(payload: unknown): CoSInfo {
   const record = asRecord(payload)
-  const agent = normalizeAgent(pick(record, 'agent') ?? payload)
+  let agent = normalizeAgent(pick(record, 'agent') ?? payload)
+  const topWorkspace = normalizeWorkspace(pick(record, 'workspace', 'workspaceDir', 'workspace_dir'))
+  if (topWorkspace && !agent.workspace && !agent.workspaceBinding) {
+    agent = { ...agent, workspace: topWorkspace.path, workspaceBinding: topWorkspace }
+  }
   const config = asRecord(pick(record, 'config'))
   const effectiveConfig =
     normalizeEffectiveConfig(pick(record, 'effectiveConfig', 'effective_config')) ??

@@ -20,11 +20,12 @@ import (
 
 // reply is the outcome of one deliver/send or cancel request.
 type reply struct {
-	ok          bool
-	appliedMode Mode
-	degraded    bool
-	cancelled   bool
-	err         error
+	ok            bool
+	appliedMode   Mode
+	degraded      bool
+	degradeReason string
+	cancelled     bool
+	err           error
 }
 
 // agentSupervisor owns the lifecycle of one runtime agent: spawn (DSH Host
@@ -57,6 +58,7 @@ type agentSupervisor struct {
 	connCh          chan struct{}
 	queued          int
 	pending         map[string]chan reply
+	currentTurnID   string
 
 	dedupeMu    sync.Mutex
 	dedupe      map[string]cachedDelivery
@@ -150,11 +152,13 @@ func (s *agentSupervisor) runtimeCwd() string {
 // ruling Q8): a retried delivery with the same requestId must not create a
 // second turn and must return the same applied mode/error.
 type cachedDelivery struct {
-	applied   Mode
-	errCode   string
-	errMsg    string
-	retryable bool
-	hasErr    bool
+	applied       Mode
+	degraded      bool
+	degradeReason string
+	errCode       string
+	errMsg        string
+	retryable     bool
+	hasErr        bool
 }
 
 const requestDedupeCap = 256
@@ -173,13 +177,17 @@ func cacheableDeliveryResult(err error) bool {
 // rememberDelivery stores the terminal applied result of one requestId, bounded
 // to the last requestDedupeCap entries (oldest evicted first).
 func (s *agentSupervisor) rememberDelivery(requestID string, applied Mode, err error) {
+	s.rememberDeliveryResult(requestID, DeliveryResult{Applied: applied}, err)
+}
+
+func (s *agentSupervisor) rememberDeliveryResult(requestID string, res DeliveryResult, err error) {
 	if requestID == "" || !cacheableDeliveryResult(err) {
 		return
 	}
-	entry := cachedDelivery{applied: applied}
+	entry := cachedDelivery{applied: res.Applied, degraded: res.Degraded, degradeReason: res.DegradeReason}
 	s.dedupeMu.Lock()
-	defer s.dedupeMu.Unlock()
 	if _, exists := s.dedupe[requestID]; exists {
+		s.dedupeMu.Unlock()
 		return
 	}
 	s.dedupe[requestID] = entry
@@ -189,30 +197,43 @@ func (s *agentSupervisor) rememberDelivery(requestID string, applied Mode, err e
 		s.dedupeOrder = s.dedupeOrder[1:]
 		delete(s.dedupe, oldest)
 	}
+	s.dedupeMu.Unlock()
 }
 
 // lookupDelivery returns a cached terminal result for requestID.
 func (s *agentSupervisor) lookupDelivery(requestID string) (Mode, error, bool) {
+	res, err, ok := s.lookupDeliveryResult(requestID)
+	return res.Applied, err, ok
+}
+
+func (s *agentSupervisor) lookupDeliveryResult(requestID string) (DeliveryResult, error, bool) {
 	if requestID == "" {
-		return "", nil, false
+		return DeliveryResult{}, nil, false
 	}
 	s.dedupeMu.Lock()
 	entry, ok := s.dedupe[requestID]
 	s.dedupeMu.Unlock()
 	if !ok {
-		return "", nil, false
+		return DeliveryResult{}, nil, false
 	}
 	if entry.hasErr {
-		return "", &Error{Code: entry.errCode, Message: entry.errMsg, Retryable: entry.retryable}, true
+		return DeliveryResult{}, &Error{Code: entry.errCode, Message: entry.errMsg, Retryable: entry.retryable}, true
 	}
-	return entry.applied, nil, true
+	return DeliveryResult{Applied: entry.applied, Degraded: entry.degraded, DegradeReason: entry.degradeReason}, nil, true
 }
 
 // sendWithRequestID is Send with caller-provided idempotency key (lead Q8).
 func (s *agentSupervisor) sendWithRequestID(ctx context.Context, text string, mode Mode, requestID string) (Mode, error) {
-	if applied, err, ok := s.lookupDelivery(requestID); ok {
-		s.log.Info("duplicate delivery requestId; returning cached result", "requestId", requestID, "applied", applied)
-		return applied, err
+	res, err := s.sendWithRequestIDResult(ctx, text, mode, requestID)
+	return res.Applied, err
+}
+
+// sendWithRequestIDResult is sendWithRequestID carrying the additive applied
+// mode / degraded metadata reported by the runtime.
+func (s *agentSupervisor) sendWithRequestIDResult(ctx context.Context, text string, mode Mode, requestID string) (DeliveryResult, error) {
+	if res, err, ok := s.lookupDeliveryResult(requestID); ok {
+		s.log.Info("duplicate delivery requestId; returning cached result", "requestId", requestID, "applied", res.Applied)
+		return res, err
 	}
 	traceparent := s.m.traceparentFromContext(ctx)
 	s.setLastTraceparent(traceparent)
@@ -228,9 +249,9 @@ func (s *agentSupervisor) sendWithRequestID(ctx context.Context, text string, mo
 	if traceparent != "" {
 		ctx = context.WithValue(ctx, traceparentContextKey{}, traceparent)
 	}
-	applied, err := s.send(ctx, text, mode)
+	res, err := s.sendResult(ctx, text, mode)
 	endAttrs := map[string]any{
-		"degraded": applied != "" && applied != mode,
+		"degraded": res.Degraded || (res.Applied != "" && res.Applied != mode),
 		"outcome":  "ok",
 	}
 	if err != nil {
@@ -238,8 +259,8 @@ func (s *agentSupervisor) sendWithRequestID(ctx context.Context, text string, mo
 		endAttrs["error.code"] = CodeOf(err)
 	}
 	span.End(endAttrs)
-	s.rememberDelivery(requestID, applied, err)
-	return applied, err
+	s.rememberDeliveryResult(requestID, res, err)
+	return res, err
 }
 
 // setRuntimeVersion records the vendor runtime version reported by the ready
@@ -505,6 +526,18 @@ func (s *agentSupervisor) currentSessionID() string {
 	return s.session
 }
 
+func (s *agentSupervisor) currentTurnIDValue() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.currentTurnID
+}
+
+func (s *agentSupervisor) activeTurnInfo() (active bool, turnID string, known bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state == StateRunning, s.currentTurnID, true
+}
+
 func (s *agentSupervisor) isStopping() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -637,17 +670,26 @@ func (s *agentSupervisor) waitReply(ctx context.Context, ch chan reply) (reply, 
 	}
 }
 
-// send dispatches one delivery to the runtime appropriate for this agent
-// (in-process driver for codex/claude/pi; socket/plugin for DSH).
+// send dispatches one delivery and returns the applied mode only (legacy
+// internal helper).
 func (s *agentSupervisor) send(ctx context.Context, text string, mode Mode) (Mode, error) {
+	res, err := s.sendResult(ctx, text, mode)
+	return res.Applied, err
+}
+
+// sendResult dispatches one delivery to the runtime appropriate for this agent
+// (in-process driver for codex/claude/pi; socket/plugin for DSH) and keeps the
+// additive degraded metadata.
+func (s *agentSupervisor) sendResult(ctx context.Context, text string, mode Mode) (DeliveryResult, error) {
 	if text == "" {
-		return "", newError(CodeUnsupportedMode, false, "empty message text")
+		return DeliveryResult{}, newError(CodeUnsupportedMode, false, "empty message text")
 	}
 	switch s.spec.Runtime {
 	case "dsh":
 		return s.sendDSH(ctx, text, mode)
 	case "fake":
-		return s.sendFake(ctx, text, mode)
+		applied, err := s.sendFake(ctx, text, mode)
+		return DeliveryResult{Applied: applied}, err
 	default:
 		return s.sendDriver(ctx, text, mode)
 	}
@@ -661,6 +703,31 @@ func (s *agentSupervisor) cancel(ctx context.Context) error {
 		return s.cancelFake(ctx)
 	default:
 		return s.cancelDriver(ctx)
+	}
+}
+
+// cancelTurn conditionally cancels the turn identified by expectedTurnID. The
+// adapter compares the identity in its own serial handler; mismatch is a
+// no-op (cancelled=false). Runtimes without reliable identity (dsh plugin)
+// return false without cancelling.
+func (s *agentSupervisor) cancelTurn(ctx context.Context, expectedTurnID string) (bool, error) {
+	expectedTurnID = strings.TrimSpace(expectedTurnID)
+	if expectedTurnID == "" {
+		return false, nil
+	}
+	switch s.spec.Runtime {
+	case "dsh":
+		return false, nil
+	case "fake":
+		if s.currentTurnIDValue() != expectedTurnID {
+			return false, nil
+		}
+		if err := s.cancelFake(ctx); err != nil {
+			return false, err
+		}
+		return true, nil
+	default:
+		return s.cancelDriverTurn(ctx, expectedTurnID)
 	}
 }
 
@@ -911,16 +978,22 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 	if traceparent == "" {
 		traceparent = s.currentTraceparent()
 	}
-	turnID := dataString(data, "turnId", "turn")
+	turnID := dataString(data, "turnId", "turn", "requestId")
 	if turnID == "" {
 		turnID = flatString("turnId")
 	}
 	switch normalizeEventName(name) {
 	case "turn.started":
 		s.setState(StateRunning)
+		s.mu.Lock()
+		s.currentTurnID = turnID
+		s.mu.Unlock()
 		s.emit(Event{Type: EventTurnStarted, AgentID: s.spec.AgentID, TurnID: turnID})
 	case "turn.finished":
 		s.setState(StateIdle)
+		s.mu.Lock()
+		s.currentTurnID = ""
+		s.mu.Unlock()
 		reason := dataString(data, "reason")
 		if reason == "" {
 			reason = flatString("reason")
@@ -960,8 +1033,9 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 	case "error":
 		code := dataString(data, "code")
 		message := dataString(data, "message")
-		detail := strings.TrimSpace(code + ": " + message)
 		retryable, _ := data["retryable"].(bool)
+		code, retryable = adapterutil.NormalizeError(code, message, retryable)
+		detail := strings.TrimSpace(code + ": " + message)
 		if retryable && code == "TURN_TIMEOUT" {
 			// The adapter explicitly marked this timeout retryable: keep the
 			// agent recoverable (`stalled`) instead of driving the hub into the

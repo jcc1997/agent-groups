@@ -1,0 +1,352 @@
+import { nextTick } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import SettingsPage from '../../src/components/SettingsPage.vue'
+import {
+  SETTINGS_SECTIONS,
+  normalizeSettingsSection,
+  settingsSectionDef,
+} from '../../src/lib/settingsView'
+import { normalizeCoSInfo } from '../../src/api/cos'
+import type { CoSInfo, MetaInfo, RuntimeInfo, Skill } from '../../src/api/types'
+
+const mocks = vi.hoisted(() => ({
+  getMeta: vi.fn(),
+  listAgents: vi.fn(),
+  listSites: vi.fn(),
+  getCoS: vi.fn(),
+  getSettings: vi.fn(),
+  patchSettings: vi.fn(),
+  getAutoGitStatus: vi.fn(),
+  listSkills: vi.fn(),
+  listPersonaTemplates: vi.fn(),
+  listNodes: vi.fn(),
+  refreshNodeModels: vi.fn(),
+}))
+
+vi.mock('../../src/api/meta', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/api/meta')>()
+  return { ...actual, getMeta: mocks.getMeta }
+})
+vi.mock('../../src/api/agents', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/api/agents')>()
+  return { ...actual, listAgents: mocks.listAgents }
+})
+vi.mock('../../src/api/sites', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/api/sites')>()
+  return { ...actual, listSites: mocks.listSites }
+})
+vi.mock('../../src/api/cos', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/api/cos')>()
+  return { ...actual, getCoS: mocks.getCoS }
+})
+vi.mock('../../src/api/settings', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/api/settings')>()
+  return { ...actual, getSettings: mocks.getSettings, patchSettings: mocks.patchSettings }
+})
+vi.mock('../../src/api/autogit', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/api/autogit')>()
+  return { ...actual, getAutoGitStatus: mocks.getAutoGitStatus }
+})
+vi.mock('../../src/api/skills', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/api/skills')>()
+  return { ...actual, listSkills: mocks.listSkills }
+})
+vi.mock('../../src/api/personaTemplates', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/api/personaTemplates')>()
+  return { ...actual, listPersonaTemplates: mocks.listPersonaTemplates }
+})
+vi.mock('../../src/api/nodes', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/api/nodes')>()
+  return { ...actual, listNodes: mocks.listNodes, refreshNodeModels: mocks.refreshNodeModels }
+})
+
+const RUNTIMES: RuntimeInfo[] = [
+  { id: 'opencode', name: 'OpenCode', state: 'ready', stateRaw: 'ready', models: [] },
+]
+
+const SKILL: Skill = {
+  id: 'managing-up',
+  slug: 'managing-up',
+  name: '与 boss 沟通',
+  description: 'CoS 向上沟通',
+  body: '',
+  createdBy: 'platform',
+  createdByKind: 'platform',
+  defaultSelected: true,
+  enabled: true,
+}
+
+function metaFixture(): MetaInfo {
+  return {
+    version: '1.2.3',
+    apiVersion: 'v1',
+    dbSchemaVersion: 100,
+    dataDir: '/data',
+    logDir: '/data/logs',
+    logs: { hub: '/data/logs/hub.log' },
+    publicUrl: 'http://hub.test',
+    runtimes: RUNTIMES,
+    promptDefaults: {
+      platformIntro: '平台介绍',
+      collaborationWorkflow: '协作流程',
+      hardRules: '硬规则',
+      defaultCoSPersona: '默认 CoS 人格',
+      promptVersion: 'pv1',
+    },
+  }
+}
+
+function cosFixture(workspace?: string): CoSInfo {
+  return {
+    agent: {
+      id: 'cos-1',
+      name: 'Old Humpy',
+      role: 'cos',
+      runtime: 'OpenCode',
+      model: 'gpt-x',
+      status: 'idle',
+      statusRaw: 'idle',
+      nodeId: 'node-a',
+      ...(workspace ? { workspace } : {}),
+      effectiveConfig: { runtime: 'opencode', model: 'gpt-x' },
+    },
+    config: { runtime: 'opencode', model: 'gpt-x', provider: 'opencode' },
+    effectiveConfig: { runtime: 'opencode', model: 'gpt-x' },
+    prompt: 'CoS 人格正文',
+    skills: ['managing-up'],
+    currentRoomId: 'room-boss',
+    currentRoom: { id: 'room-boss', kind: 'boss', title: 'Boss 房' },
+    roomId: 'room-boss',
+    unreadCount: 0,
+  }
+}
+
+let scrolledIds: string[] = []
+
+async function mountSettings(section?: string, options: { workspace?: string } = {}) {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  mocks.getMeta.mockResolvedValue(metaFixture())
+  mocks.listAgents.mockResolvedValue([])
+  mocks.listSites.mockResolvedValue([])
+  mocks.getCoS.mockResolvedValue(cosFixture(options.workspace))
+  mocks.getSettings.mockResolvedValue({
+    server: { host: '127.0.0.1', port: 4517 },
+    obs: { enabled: true, logLevel: 'info', retentionDays: 7, maxTotalMB: 500 },
+    mcp: { toolTimeoutMs: 30000 },
+    autogit: { enabled: true, debounceMs: 5000 },
+    onboarding: { completed: true },
+  })
+  mocks.getAutoGitStatus.mockResolvedValue({
+    enabled: true,
+    initialized: true,
+    lastCommitAt: '2026-12-25T10:00:00Z',
+    lastCommitMessage: 'init',
+  })
+  mocks.listSkills.mockResolvedValue([SKILL])
+  mocks.listPersonaTemplates.mockResolvedValue([])
+  mocks.listNodes.mockResolvedValue([])
+  mocks.refreshNodeModels.mockResolvedValue(undefined)
+  const onNavigate = vi.fn()
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/settings/:section?', name: 'settings', component: { template: '<div />' } },
+      { path: '/rooms', name: 'leaders', component: { template: '<div />' } },
+    ],
+  })
+  await router.push(section ? `/settings/${section}` : '/settings')
+  await router.isReady()
+  const wrapper = mount(SettingsPage, {
+    props: {
+      route: { name: 'settings', section },
+      mobile: false,
+      onNavigate,
+    },
+    global: { plugins: [pinia, router] },
+    attachTo: document.body,
+  })
+  await flushPromises()
+  await nextTick()
+  await flushPromises()
+  return { wrapper, onNavigate, pinia }
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  scrolledIds = []
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+    configurable: true,
+    writable: true,
+    value: vi.fn(function (this: HTMLElement) {
+      scrolledIds.push(this.id)
+    }),
+  })
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    callback(0)
+    return 1
+  })
+  vi.stubGlobal('cancelAnimationFrame', () => {})
+})
+
+describe('Settings 八节定义与旧 slug 兼容', () => {
+  it('exactly eight sections in order with 01–08 numbers and stable ids/anchors', () => {
+    expect(SETTINGS_SECTIONS.map((section) => section.id)).toEqual([
+      'access',
+      'cos',
+      'nodes',
+      'prompts',
+      'skills',
+      'appearance',
+      'notifications',
+      'data',
+    ])
+    expect(SETTINGS_SECTIONS.map((section) => section.num)).toEqual([
+      '01', '02', '03', '04', '05', '06', '07', '08',
+    ])
+    expect(SETTINGS_SECTIONS.map((section) => section.anchor)).toEqual([
+      'set-access',
+      'set-cos',
+      'set-nodes',
+      'set-prompts',
+      'set-skills',
+      'set-appearance',
+      'set-notifications',
+      'set-data',
+    ])
+    expect(settingsSectionDef('nodes')).toMatchObject({ num: '03', label: '机器', title: '机器' })
+    expect(settingsSectionDef('data')).toMatchObject({ num: '08', label: '数据与关于', title: '数据与关于' })
+    expect(SETTINGS_SECTIONS.some((section) => (section.id as string) === 'agents')).toBe(false)
+    expect(SETTINGS_SECTIONS.some((section) => (section.id as string) === 'about')).toBe(false)
+  })
+
+  it('maps legacy slugs to new sections and falls back to access', () => {
+    expect(normalizeSettingsSection('about')).toBe('data')
+    expect(normalizeSettingsSection('data-about')).toBe('data')
+    expect(normalizeSettingsSection('agents')).toBe('nodes')
+    expect(normalizeSettingsSection('nodes')).toBe('nodes')
+    expect(normalizeSettingsSection('machines')).toBe('nodes')
+    expect(normalizeSettingsSection('skills-repo')).toBe('skills')
+    expect(normalizeSettingsSection('skill')).toBe('skills')
+    expect(normalizeSettingsSection('secretary')).toBe('cos')
+    expect(normalizeSettingsSection('set-data')).toBe('data')
+    expect(normalizeSettingsSection('unknown-slug')).toBe('access')
+  })
+})
+
+describe('SettingsPage 八节目录与直达', () => {
+  it.each(['access', 'cos', 'nodes', 'prompts', 'skills', 'appearance', 'notifications', 'data'])(
+    'direct /settings/%s highlights its directory item and renders its section',
+    async (id) => {
+      const { wrapper } = await mountSettings(id)
+      const links = wrapper.findAll('[data-testid^="settings-link-"]')
+      expect(links).toHaveLength(8)
+      expect(wrapper.get(`[data-testid="settings-link-${id}"]`).attributes('aria-current')).toBe('true')
+      expect(wrapper.find(`[data-testid="settings-section-${id}"]`).exists()).toBe(true)
+      expect(wrapper.find('[data-testid="settings-section-agents"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="settings-section-about"]').exists()).toBe(false)
+      expect(scrolledIds).toContain(`set-${id}`)
+    },
+  )
+
+  it('legacy /settings/about lands on data and /settings/agents lands on nodes', async () => {
+    const about = await mountSettings('about')
+    expect(about.wrapper.get('[data-testid="settings-link-data"]').attributes('aria-current')).toBe('true')
+    expect(about.wrapper.find('[data-testid="settings-section-data"]').exists()).toBe(true)
+
+    const agents = await mountSettings('agents')
+    expect(agents.wrapper.get('[data-testid="settings-link-nodes"]').attributes('aria-current')).toBe('true')
+    expect(agents.wrapper.find('[data-testid="settings-section-nodes"]').exists()).toBe(true)
+  })
+
+  it('renders directory order and sections 03/04/05/06/07 with new numbering', async () => {
+    const { wrapper } = await mountSettings('data')
+    const navLabels = wrapper.findAll('[data-testid^="settings-link-"]').map((link) => link.text().replace(/\s+/g, ' ').trim())
+    expect(navLabels).toEqual([
+      '01访问',
+      '02CoS',
+      '03机器',
+      '04提示词',
+      '05Skills 仓库',
+      '06外观',
+      '07通知',
+      '08数据与关于',
+    ])
+    expect(wrapper.get('[data-testid="settings-section-nodes"]').text()).toContain('03')
+    expect(wrapper.get('[data-testid="settings-section-prompts"]').text()).toContain('04')
+    expect(wrapper.get('[data-testid="settings-section-skills"]').text()).toContain('05')
+    expect(wrapper.get('[data-testid="settings-section-appearance"]').text()).toContain('06')
+    expect(wrapper.get('[data-testid="settings-section-notifications"]').text()).toContain('07')
+    expect(wrapper.get('[data-testid="settings-section-data"]').text()).toContain('08')
+  })
+})
+
+describe('Settings 数据 + 关于合并节', () => {
+  it('keeps all data settings and about info in one section', async () => {
+    const { wrapper } = await mountSettings('data')
+    const data = wrapper.get('[data-testid="settings-section-data"]')
+    expect(data.get('[data-testid="settings-data-dir"]').text()).toBe('/data')
+    expect(data.get('[data-testid="settings-log-dir"]').text()).toBe('/data/logs')
+    expect(data.get('[data-testid="settings-log-file"]').text()).toBe('/data/logs/hub.log')
+    expect(data.find('[data-testid="settings-knowledge-dirs"]').exists()).toBe(true)
+    expect(data.find('[data-testid="settings-loglevel"]').exists()).toBe(true)
+    expect(data.find('[data-testid="settings-autogit"]').exists()).toBe(true)
+    expect(data.get('[data-testid="settings-autogit-status"]').text()).toContain('已初始化')
+    expect(data.find('[data-testid="settings-save"]').exists()).toBe(true)
+
+    expect(data.find('[data-testid="settings-about"]').exists()).toBe(true)
+    expect(data.get('[data-testid="settings-about-version"]').text()).toBe('v1.2.3')
+    expect(data.get('[data-testid="settings-about-api"]').text()).toContain('api v1')
+    expect(data.get('[data-testid="settings-about-api"]').text()).toContain('db schema 100')
+    expect(data.get('[data-testid="settings-about-server"]').text()).toBe('127.0.0.1:4517')
+    expect(data.text()).toContain('MIT')
+    expect(wrapper.find('[data-testid="settings-section-about"]').exists()).toBe(false)
+  })
+})
+
+describe('Settings CoS 节：字段与自己的空间', () => {
+  it('normalizes top-level workspace/workspaceDir from the CoS API', () => {
+    expect(normalizeCoSInfo({ agent: { id: 'cos-1', role: 'cos' }, workspaceDir: '/w/cos' }).agent.workspace).toBe('/w/cos')
+    expect(normalizeCoSInfo({ agent: { id: 'cos-1', role: 'cos' }, workspace: '/w/agent' }).agent.workspace).toBe('/w/agent')
+  })
+
+  it('shows name/runtime/model/prompt/skill and workspace path when reported', async () => {
+    const { wrapper } = await mountSettings('cos', { workspace: '/workspace/cos-1' })
+    const cos = wrapper.get('[data-testid="settings-section-cos"]')
+    expect((cos.get('[data-testid="cos-name"]').element as HTMLInputElement).value).toBe('Old Humpy')
+    expect((cos.get('[data-testid="cos-runtime"]').element as HTMLSelectElement).value).toBe('opencode')
+    expect((cos.get('[data-testid="cos-model"]').element as HTMLInputElement).value).toBe('gpt-x')
+    expect((cos.get('[data-testid="cos-prompt"]').element as HTMLTextAreaElement).value).toBe('CoS 人格正文')
+    expect((cos.get('[data-testid="cos-skill-managing-up"]').element as HTMLInputElement).checked).toBe(true)
+
+    expect(cos.find('[data-testid="cos-space"]').exists()).toBe(true)
+    expect(cos.get('[data-testid="cos-workspace"]').text()).toBe('/workspace/cos-1')
+    expect(cos.get('[data-testid="cos-knowledge"]').text()).toBe('knowledge/agents/cos-1/')
+    expect(cos.get('[data-testid="cos-space-room"]').text()).toBe('Boss 房')
+    expect(cos.get('[data-testid="cos-space-node"]').text()).toBe('node-a')
+    expect(cos.find('[data-testid="cos-workspace-note"]').exists()).toBe(false)
+  })
+
+  it('shows — plus an honest note when workspace is not reported', async () => {
+    const { wrapper } = await mountSettings('cos')
+    const cos = wrapper.get('[data-testid="settings-section-cos"]')
+    expect(cos.get('[data-testid="cos-workspace"]').text()).toBe('—')
+    expect(cos.get('[data-testid="cos-workspace-note"]').text()).toContain('没有返回 workspace')
+    expect(cos.get('[data-testid="cos-knowledge"]').text()).toBe('knowledge/agents/cos-1/')
+  })
+})
+
+describe('Settings 通知节', () => {
+  it('keeps only the CoS-speaking browser notification item with permission status', async () => {
+    const { wrapper } = await mountSettings('notifications')
+    const section = wrapper.get('[data-testid="settings-notifications"]')
+    expect(section.findAll('.ui-row')).toHaveLength(1)
+    expect(section.text()).toContain('CoS 说话时弹出浏览器通知')
+    expect(section.text()).not.toContain('新消息通知')
+    expect(section.find('[data-testid="settings-notifications-permission"]').exists()).toBe(true)
+    expect(section.find('[data-testid="settings-notifications-toggle"]').exists()).toBe(true)
+  })
+})

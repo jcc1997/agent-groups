@@ -13,13 +13,14 @@ import (
 
 // ----- agents -----
 
-const agentColumns = `id, role, name, leader_id, status, runtime, model, session_id, created_at, updated_at, archived_at, node_id`
+const agentColumns = `id, role, name, leader_id, status, runtime, model, session_id, created_at, updated_at, archived_at, node_id, last_error, last_error_kind, last_error_code, last_error_at`
 
 func scanAgent(row scanner) (shared.Agent, error) {
 	var a shared.Agent
-	var leaderID, model, sessionID, archivedAt, nodeID sql.NullString
+	var leaderID, model, sessionID, archivedAt, nodeID, lastError, lastErrorKind, lastErrorCode, lastErrorAt sql.NullString
 	err := row.Scan(&a.ID, &a.Role, &a.Name, &leaderID, &a.Status, &a.Runtime, &model,
-		&sessionID, &a.CreatedAt, &a.UpdatedAt, &archivedAt, &nodeID)
+		&sessionID, &a.CreatedAt, &a.UpdatedAt, &archivedAt, &nodeID,
+		&lastError, &lastErrorKind, &lastErrorCode, &lastErrorAt)
 	if err != nil {
 		return a, err
 	}
@@ -28,6 +29,10 @@ func scanAgent(row scanner) (shared.Agent, error) {
 	a.SessionID = nullString(sessionID)
 	a.ArchivedAt = nullString(archivedAt)
 	a.NodeID = nullString(nodeID)
+	a.LastError = nullString(lastError)
+	a.LastErrorKind = nullString(lastErrorKind)
+	a.LastErrorCode = nullString(lastErrorCode)
+	a.LastErrorAt = nullString(lastErrorAt)
 	return a, nil
 }
 

@@ -59,20 +59,14 @@ func (a *App) CreateLeaderBy(ctx context.Context, actorID string, in shared.Crea
 		agentID = generatedID
 	}
 	nodeID := strings.TrimSpace(in.NodeID)
+	var placementNode shared.Node
 	if a.nodeExecution {
 		node, nerr := a.resolveNodeForCreate(ctx, nodeID)
 		if nerr != nil {
 			return shared.CreateAgentResult{}, nerr
 		}
 		nodeID = node.ID
-		// Fail fast: a leader whose node does not advertise its runtime cannot
-		// ever start (validateNodeForStart would reject it later). Catch it at
-		// creation instead of failing on the first message.
-		if in.Runtime != "" && !nodeHasRuntime(node, in.Runtime) {
-			return shared.CreateAgentResult{}, shared.NewError(shared.CodeRuntimeUnavailable,
-				"runtime \""+in.Runtime+"\" is not available on node \""+node.Name+"\"").
-				WithHint("choose a node that advertises this runtime, or install/login the runtime on that node")
-		}
+		placementNode = node
 	}
 	roomID := id.New("room")
 	// M7: every leader owns one shared office room (leader + its niuma only;
@@ -84,6 +78,15 @@ func (a *App) CreateLeaderBy(ctx context.Context, actorID string, in shared.Crea
 	}
 
 	cfg := agents.DefaultLeaderConfig(in)
+	// Fail fast: a leader whose node does not advertise its effective runtime
+	// or reported model cannot ever start (validateNodeForStart would reject it
+	// later). Catch it at creation instead of failing on the first message.
+	if a.nodeExecution {
+		if vErr := validateNodeRuntimeModel(placementNode,
+			firstNonEmpty(cfg.Runtime, in.Runtime), firstNonEmpty(cfg.Model, in.Model)); vErr != nil {
+			return shared.CreateAgentResult{}, vErr
+		}
+	}
 	// M9: resolve the leader's initial persona (prompt wins; explicit template
 	// copies its body; "none" keeps the no-persona baseline; otherwise the
 	// default leader template body) and record provenance only.
@@ -258,6 +261,14 @@ func (a *App) GetAgentDetail(ctx context.Context, agentID string) (shared.AgentD
 
 // StartAgent spawns the runtime for an agent (M1) and updates its status.
 func (a *App) StartAgent(ctx context.Context, agentID string) (shared.Agent, error) {
+	return a.startAgent(ctx, agentID, recoveryActionRetry, false)
+}
+
+// startAgent is the shared start path for /start, retry, restart and
+// reset-session. attemptFromStopped forces the caller's recovery action to be
+// recorded even when the intermediate status is stopped (restart/retry after
+// stopping an errored agent).
+func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, attemptFromStopped bool) (shared.Agent, error) {
 	agent, found, err := a.store.GetAgent(ctx, agentID)
 	if err != nil {
 		return shared.Agent{}, internal(err)
@@ -271,6 +282,33 @@ func (a *App) StartAgent(ctx context.Context, agentID string) (shared.Agent, err
 	if agent.Status == shared.AgentIdle || agent.Status == shared.AgentRunning {
 		return agent, nil
 	}
+	hasOpenEpisode := a.hasUnresolvedErrorEpisode(ctx, agentID)
+	recovering := agent.Status == shared.AgentError || attemptFromStopped || hasOpenEpisode
+	failPreStart := func(err error) (shared.Agent, error) {
+		if recovering && err != nil {
+			code := errorCodeOf(err)
+			msg := strings.TrimSpace(err.Error())
+			if msg == "" {
+				msg = "agent start failed"
+			}
+			// A retry/restart stopped an errored agent before validation; on a
+			// pre-start failure restore status=error and publish so failed
+			// recovery stays visibly errored (never stranded as stopped). Only
+			// transition from stopped/error so a concurrent archive/stop is not
+			// overwritten.
+			restored, uerr := a.store.UpdateAgentStatusFrom(ctx, agentID, shared.AgentError, "", nowString(),
+				[]string{shared.AgentStopped, shared.AgentError})
+			if uerr != nil {
+				a.log.Warn("restore agent error status failed", "agentId", agentID, "error", uerr)
+			} else if restored {
+				a.setLastErrorWithCode(agentID, msg, code)
+				a.recordRecoveryFailure(ctx, agentID, msg, code)
+				a.recordRecoveryAttempt(ctx, agentID, recoveryAction, recoveryResultFailed, false)
+				a.publishAgentStatus(ctx, agentID, "start failed")
+			}
+		}
+		return shared.Agent{}, err
+	}
 
 	// max_niuma caps concurrently running niuma processes per leader (boss
 	// ruling 2026-12-19). Restarting a stopped/errored niuma must not push the
@@ -279,19 +317,19 @@ func (a *App) StartAgent(ctx context.Context, agentID string) (shared.Agent, err
 	if agent.Role == shared.RoleNiuma && agent.LeaderID != "" {
 		leader, lfound, lerr := a.store.GetAgent(ctx, agent.LeaderID)
 		if lerr != nil {
-			return shared.Agent{}, internal(lerr)
+			return failPreStart(internal(lerr))
 		}
 		if lfound && leader.Role == shared.RoleLeader {
 			leaderEff, _, _, derr := a.effectiveConfigFor(ctx, leader)
 			if derr != nil {
-				return shared.Agent{}, derr
+				return failPreStart(derr)
 			}
 			count, cerr := a.activeNiumaCount(ctx, agent.LeaderID, agent.ID)
 			if cerr != nil {
-				return shared.Agent{}, internal(cerr)
+				return failPreStart(internal(cerr))
 			}
 			if count >= leaderEff.MaxNiuma {
-				return shared.Agent{}, maxNiumaReached(leaderEff.MaxNiuma)
+				return failPreStart(maxNiumaReached(leaderEff.MaxNiuma))
 			}
 		}
 	}
@@ -302,18 +340,18 @@ func (a *App) StartAgent(ctx context.Context, agentID string) (shared.Agent, err
 	if a.nodeExecution {
 		eff, _, _, derr := a.effectiveConfigFor(ctx, agent)
 		if derr != nil {
-			return shared.Agent{}, derr
+			return failPreStart(derr)
 		}
 		targetRuntime := firstNonEmpty(eff.Runtime, agent.Runtime)
 		node, nerr := a.validateNodeForStart(ctx, agent, targetRuntime)
 		if nerr != nil {
-			return shared.Agent{}, nerr
+			return failPreStart(nerr)
 		}
 		if agent.NodeID == "" {
 			// Pin legacy rows (created before placement) to the resolved default
 			// so broker routing does not drift between calls.
 			if err := a.store.UpdateAgentNode(ctx, agent.ID, node.ID, nowString()); err != nil {
-				return shared.Agent{}, internal(err)
+				return failPreStart(internal(err))
 			}
 			agent.NodeID = node.ID
 		}
@@ -327,16 +365,27 @@ func (a *App) StartAgent(ctx context.Context, agentID string) (shared.Agent, err
 	// RUNTIME_CONFIG_REQUIRED and Spawn surfaces that error here.
 	spec, serr := a.buildAgentSpec(ctx, agent)
 	if serr != nil {
-		return shared.Agent{}, serr
+		return failPreStart(serr)
 	}
 	now := nowString()
 	if err := a.store.UpdateAgentStatus(ctx, agentID, shared.AgentStarting, "", now); err != nil {
-		return shared.Agent{}, internal(err)
+		return failPreStart(internal(err))
 	}
 	if err := a.runtime.Spawn(ctx, spec); err != nil {
-		a.setLastError(agentID, err.Error())
-		a.log.Warn("agent spawn failed", "agentId", agentID, "error", err)
+		code := errorCodeOf(err)
+		msg := strings.TrimSpace(err.Error())
+		if msg == "" {
+			msg = "runtime spawn failed"
+		}
+		a.setLastErrorWithCode(agentID, msg, code)
+		a.log.Warn("agent spawn failed", "agentId", agentID, "error", err, "errorCode", code)
 		_ = a.store.UpdateAgentStatus(ctx, agentID, shared.AgentError, "", nowString())
+		if recovering {
+			a.recordRecoveryFailure(ctx, agentID, msg, code)
+			a.recordRecoveryAttempt(ctx, agentID, recoveryAction, recoveryResultFailed, false)
+		} else {
+			a.recordErrorEpisode(ctx, agentID, msg, code)
+		}
 		a.publishAgentStatus(ctx, agentID, "spawn failed")
 		if e, ok := shared.AsError(err); ok {
 			return shared.Agent{}, e
@@ -348,6 +397,11 @@ func (a *App) StartAgent(ctx context.Context, agentID string) (shared.Agent, err
 	agent.UpdatedAt = nowString()
 	if err := a.store.UpdateAgentStatus(ctx, agentID, shared.AgentIdle, "", agent.UpdatedAt); err != nil {
 		return shared.Agent{}, internal(err)
+	}
+	a.clearLastError(agentID)
+	agent.LastError, agent.LastErrorKind, agent.LastErrorCode, agent.LastErrorAt = "", "", "", ""
+	if recoveryAction != "" {
+		a.recordRecoveryAttempt(ctx, agentID, recoveryAction, recoveryResultOK, true)
 	}
 	a.publishAgentStatus(ctx, agentID, "started")
 	a.scheduleNoticeCheck(ctx, agentID)
@@ -376,6 +430,25 @@ func (a *App) StopAgent(ctx context.Context, agentID string) (shared.Agent, erro
 	agent.UpdatedAt = now
 	a.publishAgentStatus(ctx, agentID, "stopped")
 	return agent, nil
+}
+
+// effectiveRuntimeModelForConfig resolves the runtime/model a config would
+// yield for agent, matching buildAgentSpec: niuma resolve through
+// EffectiveNiuma (leader inheritance), leaders/CoS through EffectiveLeader,
+// and rowRuntime/rowModel are the agent-row fallback values (before or after
+// an update, depending on what is being validated).
+func (a *App) effectiveRuntimeModelForConfig(ctx context.Context, agent shared.Agent, cfg agents.Config, rowRuntime, rowModel string) (string, string, *shared.Error) {
+	var eff agents.Effective
+	if agent.Role == shared.RoleNiuma && agent.LeaderID != "" {
+		leaderCfg, lerr := a.loadAgentConfig(ctx, agent.LeaderID)
+		if lerr != nil {
+			return "", "", lerr
+		}
+		eff = agents.EffectiveNiuma(leaderCfg, cfg)
+	} else {
+		eff = agents.EffectiveLeader(cfg)
+	}
+	return firstNonEmpty(eff.Runtime, rowRuntime), firstNonEmpty(eff.Model, rowModel), nil
 }
 
 // UpdateAgentConfig implements PATCH /api/v1/agents/{id}/config. The body is a
@@ -415,6 +488,8 @@ func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, 
 	// from the merge patch; changing it is only allowed before the first start.
 	configPatch := patch
 	changedNodeID := ""
+	var targetNode shared.Node
+	targetNodeResolved := false
 	if rawNode, ok := p["nodeId"]; ok {
 		var requested string
 		if err := json.Unmarshal(rawNode, &requested); err != nil {
@@ -441,6 +516,8 @@ func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, 
 				}
 				if node.ID != agent.NodeID {
 					changedNodeID = node.ID
+					targetNode = node
+					targetNodeResolved = true
 				}
 			}
 		} else if requested != "" && requested != agent.NodeID {
@@ -493,6 +570,32 @@ func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, 
 		newModel = mergedCfg.Model
 	}
 	runtimeChanged := newRuntime != agent.Runtime
+	if a.nodeExecution {
+		beforeCfg, berr := agents.Decode(before)
+		if berr != nil {
+			return shared.AgentDetail{}, berr
+		}
+		oldEffRuntime, oldEffModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, beforeCfg, agent.Runtime, agent.Model)
+		if effErr != nil {
+			return shared.AgentDetail{}, effErr
+		}
+		effRuntime, effModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, mergedCfg, newRuntime, newModel)
+		if effErr != nil {
+			return shared.AgentDetail{}, effErr
+		}
+		if changedNodeID != "" || oldEffRuntime != effRuntime || oldEffModel != effModel {
+			if !targetNodeResolved {
+				node, nerr := a.resolveNodeForCreate(ctx, agent.NodeID)
+				if nerr != nil {
+					return shared.AgentDetail{}, nerr
+				}
+				targetNode = node
+			}
+			if vErr := validateNodeRuntimeModel(targetNode, effRuntime, effModel); vErr != nil {
+				return shared.AgentDetail{}, vErr
+			}
+		}
+	}
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		if err := q.PutAgentConfig(ctx, agentID, string(after), actorID, string(before), string(after), now); err != nil {
 			return err
@@ -540,6 +643,9 @@ func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, 
 	// too so a later auto-wake cannot resurrect the old runtime's session id.
 	if runtimeChanged && a.broker != nil {
 		a.broker.ForgetSession(agentID)
+	}
+	if newRuntime != agent.Runtime || newModel != agent.Model {
+		a.recordSwitchModelAttempt(ctx, actorID, agent, agent.Runtime, agent.Model, newRuntime, newModel)
 	}
 	detail, detailErr := a.GetAgentDetail(ctx, agentID)
 	if detailErr != nil {

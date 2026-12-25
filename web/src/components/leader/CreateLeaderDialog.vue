@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import type { PersonaTemplate, RuntimeInfo } from '../../api/types'
-import type { ExecutionNode } from '../../api/nodes'
+import { refreshNodeModels, type RuntimeModelsSource, type RuntimeModelsStatus } from '../../api/nodes'
+import { errorMessage } from '../../api/client'
 import { suggestAgentName } from '../../api/agents'
+import { modelLabel, type ModelOption, type ModelSource } from '../../lib/models'
 import { pickDefaultLeaderTemplate } from '../../lib/personaTemplates'
 import { useMetaStore } from '../../stores/meta'
+import { useNodesStore } from '../../stores/nodes'
 import { usePersonaTemplatesStore } from '../../stores/personaTemplates'
 import { useSkillsStore } from '../../stores/skills'
 import PersonaTemplatePicker from '../persona/PersonaTemplatePicker.vue'
@@ -12,6 +15,7 @@ import Button from '../ui/Button.vue'
 import Field from '../ui/Field.vue'
 import Icon from '../ui/Icon.vue'
 import IconButton from '../ui/IconButton.vue'
+import ModelPicker from '../ui/ModelPicker.vue'
 import SelectInput from '../ui/SelectInput.vue'
 import SkillChecklist from '../ui/SkillChecklist.vue'
 import Textarea from '../ui/Textarea.vue'
@@ -19,14 +23,22 @@ import TextInput from '../ui/TextInput.vue'
 
 const props = defineProps<{
   runtimes: RuntimeInfo[]
-  nodes?: ExecutionNode[]
   submitting: boolean
   error: string
   onClose: () => void
   onSubmit: (value: { name: string; runtime: string; model?: string; prompt?: string; skills?: string[]; nodeId?: string; personaTemplateId?: string }) => void
 }>()
 
-const onlineNodes = computed(() => (props.nodes ?? []).filter((node) => node.status === 'online'))
+/** Node capabilities (+ the additive models contract fields) as runtime options. */
+interface DialogRuntimeInfo extends RuntimeInfo {
+  modelsSource?: RuntimeModelsSource
+  modelsStatus?: RuntimeModelsStatus
+  modelsError?: string
+  modelsFetchedAt?: string
+}
+
+const nodesStore = useNodesStore()
+const onlineNodes = computed(() => nodesStore.nodes.filter((node) => node.status === 'online'))
 const nodeId = ref('')
 watch(
   onlineNodes,
@@ -63,11 +75,11 @@ const available = computed<RuntimeInfo[]>(() => {
  * Node capabilities carry id/version/models; merge display name/models from
  * the hub runtime detection when it knows the runtime. */
 const selectedNode = computed(() => onlineNodes.value.find((node) => node.id === nodeId.value))
-const hasNodeList = computed(() => Array.isArray(props.nodes) && props.nodes.length > 0)
-const nodeRuntimeOptions = computed<RuntimeInfo[]>(() => {
+const hasNodeList = computed(() => nodesStore.nodes.length > 0)
+const nodeRuntimeOptions = computed<DialogRuntimeInfo[]>(() => {
   const node = selectedNode.value
   if (!node) return []
-  return node.runtimes.map((cap): RuntimeInfo => {
+  return node.runtimes.map((cap): DialogRuntimeInfo => {
     const known = props.runtimes.find((runtime) => runtime.id === cap.id)
     return {
       id: cap.id,
@@ -76,10 +88,14 @@ const nodeRuntimeOptions = computed<RuntimeInfo[]>(() => {
       stateRaw: 'ready',
       version: cap.version ?? known?.version,
       models: cap.models?.length ? cap.models : (known?.models ?? []),
+      modelsSource: cap.modelsSource,
+      modelsStatus: cap.modelsStatus,
+      modelsError: cap.modelsError,
+      modelsFetchedAt: cap.modelsFetchedAt,
     }
   })
 })
-const options = computed<RuntimeInfo[]>(() => {
+const options = computed<DialogRuntimeInfo[]>(() => {
   if (hasNodeList.value) return nodeRuntimeOptions.value
   return available.value.length ? available.value : FALLBACK_RUNTIMES
 })
@@ -87,7 +103,7 @@ const selectedNodeHasNoRuntime = computed(() => hasNodeList.value && !!selectedN
 const noOnlineNode = computed(() => hasNodeList.value && onlineNodes.value.length === 0)
 const runtimeId = ref('')
 
-const activeRuntime = computed<RuntimeInfo | undefined>(() => {
+const activeRuntime = computed<DialogRuntimeInfo | undefined>(() => {
   const selected = options.value.find((runtime) => runtime.id === runtimeId.value)
   return selected ?? options.value[0]
 })
@@ -103,11 +119,76 @@ watch(
   },
   { immediate: true },
 )
-const modelOptions = computed(() => activeRuntime.value?.models ?? [])
+const modelOptions = computed<ModelOption[]>(() =>
+  (activeRuntime.value?.models ?? []).map((id) => ({ id, label: modelLabel(id) })),
+)
+/** Runtime-level source of the model list, for the 候选/实测 badge. */
+const modelSource = computed<ModelSource | undefined>(() => {
+  const source = activeRuntime.value?.modelsSource
+  return source === 'probe' || source === 'catalog' ? source : undefined
+})
+const modelRefreshError = ref('')
+/** Failure copy at the model field: runtime probe error first, then a failed
+ * explicit refresh, then a failed node-list load (the store keeps the last
+ * list and the error). */
+const modelError = computed(() => {
+  const runtime = activeRuntime.value
+  if (runtime?.modelsStatus === 'error') {
+    return runtime.modelsError ? `模型列表获取失败：${runtime.modelsError}` : '模型列表获取失败，可重试或手动输入模型 ID。'
+  }
+  if (modelRefreshError.value) return modelRefreshError.value
+  if (nodesStore.error) return `节点模型列表刷新失败：${nodesStore.error}`
+  return ''
+})
+const modelHint = computed(() => {
+  const runtime = activeRuntime.value
+  if (!runtime) return ''
+  if (runtime.modelsStatus === 'unsupported') return '该 runtime 暂不支持自动获取模型列表；可留空使用默认，或手动输入模型 ID。'
+  if (!runtime.models?.length) return '该节点暂未上报模型列表；可留空使用默认，或手动输入模型 ID。'
+  if (runtime.modelsSource === 'probe') return '列表来自节点实测探测。'
+  if (runtime.modelsSource === 'catalog') return '列表为候选目录，尚未逐一实测。'
+  return '列表来源未标注（旧节点数据）；可用性以实际启动为准。'
+})
 const model = ref('')
+const modelsRetrying = ref(false)
+/** Retry a failed model-list fetch. On nodes that declare
+ * `capabilities.modelsRefresh` this calls the explicit refresh endpoint for
+ * the current runtime first (contract v1: a 200 only means the probe ran —
+ * per-runtime status is re-read below), merges the returned node, then
+ * reloads the node list either way; older nodes fall back to the reload
+ * alone. Refresh failures (offline node, unsupported build, timeout) stay
+ * visible next to the retry button via `modelRefreshError`. */
+async function retryModels(): Promise<void> {
+  if (modelsRetrying.value) return
+  modelsRetrying.value = true
+  modelRefreshError.value = ''
+  try {
+    const node = selectedNode.value
+    if (nodeId.value && node?.modelsRefresh) {
+      try {
+        const refreshed = await refreshNodeModels(nodeId.value, runtimeValue.value || undefined)
+        if (refreshed) {
+          const index = nodesStore.nodes.findIndex((item) => item.id === refreshed.id)
+          if (index >= 0) nodesStore.nodes[index] = refreshed
+        }
+      } catch (cause) {
+        modelRefreshError.value = `模型列表刷新失败：${errorMessage(cause)}`
+      }
+    }
+    await nodesStore.load(true)
+  } finally {
+    modelsRetrying.value = false
+  }
+}
 // Never carry a model (or free-text model) from one runtime/node to another.
-watch(nodeId, () => { model.value = '' })
-watch(runtimeValue, () => { model.value = '' })
+watch(nodeId, () => {
+  model.value = ''
+  modelRefreshError.value = ''
+})
+watch(runtimeValue, () => {
+  model.value = ''
+  modelRefreshError.value = ''
+})
 
 const skillsStore = useSkillsStore()
 const selectedSkills = ref<string[]>([])
@@ -154,6 +235,9 @@ function applyTemplate(template: PersonaTemplate): void {
 }
 
 onMounted(async () => {
+  // Fresh node capabilities (and with them runtime model lists) on open; the
+  // store boot load + SSE keeps it warm between opens, so this is one GET.
+  void nodesStore.load(true)
   void refreshName(false)
   void initPersonaTemplate()
   await skillsStore.load(true)
@@ -223,17 +307,38 @@ function submit(): void {
       </Field>
 
       <Field label="模型">
-        <SelectInput v-if="modelOptions.length" v-model="model" data-testid="dialog-model-select">
-          <option value="__default__">runtime 默认</option>
-          <option v-for="item in modelOptions" :key="item" :value="item">{{ item }}</option>
-        </SelectInput>
-        <TextInput
-          v-else
+        <ModelPicker
+          v-if="modelOptions.length"
           v-model="model"
-          data-testid="dialog-model-input"
-          :placeholder="runtimeValue === 'opencode' ? '留空 = 免费模型 opencode/deepseek-v4.1-flash-free' : 'runtime 默认（可留空）'"
-          autocomplete="off"
+          :options="modelOptions"
+          :source="modelSource"
+          :error="modelError"
+          :hint="modelHint"
+          :retrying="modelsRetrying"
+          :reset-key="`${nodeId}|${runtimeValue}`"
+          @retry="retryModels"
         />
+        <template v-else>
+          <p v-if="modelError" class="dialog-error" data-testid="model-fetch-error" role="alert">{{ modelError }}</p>
+          <button
+            v-if="modelError"
+            type="button"
+            class="btn dialog-retry"
+            data-testid="model-retry"
+            :disabled="modelsRetrying"
+            @click="retryModels"
+          >
+            {{ modelsRetrying ? '重试中…' : '重试获取模型列表' }}
+          </button>
+          <p v-if="nodesStore.loading" class="dialog-hint" data-testid="model-loading">正在获取模型列表…</p>
+          <TextInput
+            v-model="model"
+            data-testid="dialog-model-input"
+            :placeholder="runtimeValue === 'opencode' ? '留空 = 免费模型 opencode/deepseek-v4.1-flash-free' : 'runtime 默认（可留空）或输入模型 ID'"
+            autocomplete="off"
+          />
+          <p v-if="modelHint" class="dialog-hint">{{ modelHint }}</p>
+        </template>
       </Field>
 
       <Field label="人物模板（Persona）" hint="选中模板会把人格正文填入下方输入框，可继续修改；修改后仍记录来源模板。内置模板只读，可另存为我的模板。">
@@ -305,4 +410,5 @@ function submit(): void {
 .dialog-skills { display: grid; gap: var(--space-1-5); }
 .dialog-skills-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
 .dialog-error { margin: 0; font-size: 11px; color: var(--red); line-height: 1.6; }
+.dialog-retry { justify-self: start; }
 </style>

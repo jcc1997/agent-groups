@@ -123,6 +123,7 @@ func init() {
 	// 65 (52 - 4 memory + 6 knowledge + 2 meeting + 7 agent_* + 2 settings_*).
 	registerAgentAdminTools()
 	registerSettingsTools()
+	registerNodeTools()
 }
 
 // ToolSpecs returns the MCP tools in a stable order (D3 §1.5 tools/list).

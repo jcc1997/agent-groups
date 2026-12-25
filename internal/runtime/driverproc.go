@@ -272,7 +272,7 @@ func (s *agentSupervisor) handleDriverFrame(frame *adapterproto.Frame) {
 		}
 		s.handleReady(frame.SessionID, frame.Resumed, s.spec.Runtime)
 	case "send_result", "deliver_result":
-		rep := reply{ok: frame.OKValue(), appliedMode: Mode(frame.Mode()), degraded: frame.Degraded != nil && *frame.Degraded}
+		rep := reply{ok: frame.OKValue(), appliedMode: Mode(frame.Mode()), degraded: frame.Degraded != nil && *frame.Degraded, degradeReason: strings.TrimSpace(frame.DegradeReason)}
 		if !rep.ok {
 			rep.err = errorFromProto(frame.Error)
 		}
@@ -327,32 +327,50 @@ func (s *agentSupervisor) writeDriverFrame(frame *adapterproto.Inbound) error {
 	return nil
 }
 
-func (s *agentSupervisor) sendDriver(ctx context.Context, text string, mode Mode) (Mode, error) {
+func (s *agentSupervisor) sendDriver(ctx context.Context, text string, mode Mode) (DeliveryResult, error) {
 	state := s.currentState()
 	if state == StateSpawning || state == StateStopping || state == StateStopped || state == StateCrashed {
-		return "", newError(CodeNotReady, true, "agent %s driver is %s", s.spec.AgentID, state)
+		return DeliveryResult{}, newError(CodeNotReady, true, "agent %s driver is %s", s.spec.AgentID, state)
 	}
 	rid, ch := s.addPending()
 	defer s.removePending(rid)
 	traceparent := traceparentFromContextValue(ctx)
 	if err := s.writeDriverFrame(&adapterproto.Inbound{Type: "send", RequestID: rid, Text: text, Mode: string(mode), Traceparent: traceparent}); err != nil {
-		return "", err
+		return DeliveryResult{}, err
 	}
 	rep, err := s.waitReply(ctx, ch)
 	if err != nil {
-		return "", err
+		return DeliveryResult{}, err
 	}
 	if !rep.ok {
-		return "", rep.err
+		return DeliveryResult{}, rep.err
 	}
 	applied := rep.appliedMode
 	if applied == "" {
 		applied = mode
 	}
 	if applied != ModeSteer && applied != ModeFollowup {
-		return "", newError(CodeProtocolMismatch, false, "driver returned unknown applied mode %q", string(applied))
+		return DeliveryResult{}, newError(CodeProtocolMismatch, false, "driver returned unknown applied mode %q", string(applied))
 	}
-	return applied, nil
+	return DeliveryResult{Applied: applied, Degraded: rep.degraded, DegradeReason: rep.degradeReason}, nil
+}
+
+// cancelDriverTurn sends a conditional cancel bound to expectedTurnID; the
+// adapter checks it against its own active turn in the same serial handler.
+func (s *agentSupervisor) cancelDriverTurn(ctx context.Context, expectedTurnID string) (bool, error) {
+	rid, ch := s.addPending()
+	defer s.removePending(rid)
+	if err := s.writeDriverFrame(&adapterproto.Inbound{Type: "cancel", RequestID: rid, ExpectedTurnID: expectedTurnID}); err != nil {
+		return false, err
+	}
+	rep, err := s.waitReply(ctx, ch)
+	if err != nil {
+		return false, err
+	}
+	if !rep.ok {
+		return false, rep.err
+	}
+	return rep.cancelled, nil
 }
 
 func (s *agentSupervisor) cancelDriver(ctx context.Context) error {

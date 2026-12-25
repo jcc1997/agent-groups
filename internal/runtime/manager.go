@@ -342,17 +342,25 @@ func (m *Manager) Send(ctx context.Context, agentID, text string, mode Mode) (Mo
 // second turn. The hub delivery layer should pass its delivery/client request id
 // so retried deliveries are deduplicated at the runtime boundary.
 func (m *Manager) SendWithRequestID(ctx context.Context, agentID, text string, mode Mode, requestID string) (Mode, error) {
+	res, err := m.SendWithRequestIDResult(ctx, agentID, text, mode, requestID)
+	return res.Applied, err
+}
+
+// SendWithRequestIDResult is SendWithRequestID plus the additive degraded
+// metadata (applied mode + degraded flag/reason). Existing Port callers keep
+// using SendWithRequestID.
+func (m *Manager) SendWithRequestIDResult(ctx context.Context, agentID, text string, mode Mode, requestID string) (DeliveryResult, error) {
 	if mode != ModeSteer && mode != ModeFollowup {
-		return "", newError(CodeUnsupportedMode, false, "unknown delivery mode %q", string(mode))
+		return DeliveryResult{}, newError(CodeUnsupportedMode, false, "unknown delivery mode %q", string(mode))
 	}
 	sup := m.agent(agentID)
 	if sup == nil {
-		return "", newError(CodeAgentNotFound, false, "agent %s has no runtime", agentID)
+		return DeliveryResult{}, newError(CodeAgentNotFound, false, "agent %s has no runtime", agentID)
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return sup.sendWithRequestID(ctx, text, mode, strings.TrimSpace(requestID))
+	return sup.sendWithRequestIDResult(ctx, text, mode, strings.TrimSpace(requestID))
 }
 
 // Cancel cancels the agent's active turn without stopping the runtime.
@@ -365,6 +373,32 @@ func (m *Manager) Cancel(ctx context.Context, agentID string) error {
 		ctx = context.Background()
 	}
 	return sup.cancel(ctx)
+}
+
+// CancelTurn conditionally cancels the exact active turn identified by
+// expectedTurnID. The runtime adapter compares the identity serially with its
+// own active turn; mismatch (or an already-ended turn) is a no-op returning
+// cancelled=false. Runtimes without reliable conditional cancel also return
+// false so the Hub can fall back to followup without killing a newer turn.
+func (m *Manager) CancelTurn(ctx context.Context, agentID, expectedTurnID string) (bool, error) {
+	sup := m.agent(agentID)
+	if sup == nil {
+		return false, newError(CodeAgentNotFound, false, "agent %s has no runtime", agentID)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return sup.cancelTurn(ctx, expectedTurnID)
+}
+
+// ActiveTurnInfo reports active state plus the runtime's current turn
+// identity (empty when unknown) for conditional interrupt cancellation.
+func (m *Manager) ActiveTurnInfo(agentID string) (active bool, turnID string, known bool) {
+	sup := m.agent(agentID)
+	if sup == nil {
+		return false, "", false
+	}
+	return sup.activeTurnInfo()
 }
 
 // Stop gracefully stops the agent runtime. Stopping an unknown or already
@@ -409,6 +443,31 @@ func (m *Manager) State(agentID string) (State, error) {
 		return "", newError(CodeAgentNotFound, false, "agent %s has no runtime", agentID)
 	}
 	return sup.currentState(), nil
+}
+
+// ActiveTurn reports whether the agent is currently inside an active turn.
+// known=false means no supervised runtime exists for agentID; known=true with
+// active=false covers ready/idle/spawning/stopped/crashed states.
+func (m *Manager) ActiveTurn(agentID string) (active bool, known bool) {
+	sup := m.agent(agentID)
+	if sup == nil {
+		return false, false
+	}
+	return sup.currentState() == StateRunning, true
+}
+
+// CachedDelivery returns a previously applied delivery result cached for
+// requestID (used by the delivery layer to preserve idempotency across replay).
+func (m *Manager) CachedDelivery(agentID, requestID string) (DeliveryResult, bool) {
+	sup := m.agent(agentID)
+	if sup == nil {
+		return DeliveryResult{}, false
+	}
+	res, err, ok := sup.lookupDeliveryResult(strings.TrimSpace(requestID))
+	if !ok || err != nil {
+		return DeliveryResult{}, false
+	}
+	return res, true
 }
 
 // Agents returns the runtime agent ids currently known to the manager.

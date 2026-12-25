@@ -22,7 +22,7 @@ func TestClassifyProviderError(t *testing.T) {
 		{"rate", opencodeError{Type: "provider.rate-limit", Message: "rate limit", Status: 429}, "TURN_FAILED", true},
 		{"auth", opencodeError{Type: "provider.auth", Message: "This API key has expired", Status: 401}, "AUTH_REQUIRED", false},
 		{"forbidden", opencodeError{Type: "provider.error", Message: "forbidden", Status: 403}, "AUTH_REQUIRED", false},
-		{"model", opencodeError{Type: "provider.model-not-found", Message: "Model unavailable", Status: 404}, "RUNTIME_VERSION_UNSUPPORTED", false},
+		{"model", opencodeError{Type: "provider.model-not-found", Message: "Model unavailable", Status: 404}, "MODEL_UNAVAILABLE", false},
 		{"unknown", opencodeError{Type: "provider.error", Message: "boom", Status: 500}, "TURN_FAILED", false},
 	}
 	for _, tc := range cases {

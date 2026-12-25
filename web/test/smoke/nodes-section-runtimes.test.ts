@@ -1,0 +1,130 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import NodesSection from '../../src/components/settings/NodesSection.vue'
+import { listNodes, refreshNodeModels, type ExecutionNode } from '../../src/api/nodes'
+
+const mocks = vi.hoisted(() => ({
+  listAgents: vi.fn(async () => []),
+}))
+
+vi.mock('../../src/api/nodes', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/api/nodes')>()
+  return { ...actual, listNodes: vi.fn(), refreshNodeModels: vi.fn() }
+})
+vi.mock('../../src/api/agents', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/api/agents')>()
+  return { ...actual, listAgents: mocks.listAgents }
+})
+
+const listNodesMock = vi.mocked(listNodes)
+const refreshMock = vi.mocked(refreshNodeModels)
+
+function node(overrides: Partial<ExecutionNode> = {}): ExecutionNode {
+  return {
+    id: 'node-a',
+    name: 'Node A',
+    status: 'online',
+    version: '1.2.3',
+    platform: 'darwin',
+    arch: 'arm64',
+    compatible: true,
+    compatRange: '',
+    updateAvailable: false,
+    latestVersion: '',
+    modelsRefresh: true,
+    runtimes: [
+      {
+        id: 'opencode',
+        version: '1.0.0',
+        models: ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8'],
+        modelsSource: 'probe',
+        modelsStatus: 'ok',
+      },
+      {
+        id: 'claude',
+        version: '2.0.0',
+        models: [],
+        modelsSource: 'catalog',
+        modelsStatus: 'error',
+        modelsError: '探测超时',
+      },
+      {
+        id: 'fake',
+        models: [],
+        modelsSource: 'none',
+        modelsStatus: 'unsupported',
+      },
+      { id: 'pi' },
+    ],
+    ...overrides,
+  }
+}
+
+async function mountSection(nodes: ExecutionNode[]) {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  listNodesMock.mockResolvedValue(nodes)
+  const wrapper = mount(NodesSection, { global: { plugins: [pinia] } })
+  await flushPromises()
+  return wrapper
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  mocks.listAgents.mockResolvedValue([])
+})
+
+describe('Settings 机器节：Runtime 与模型', () => {
+  it('lists each runtime models, truncates long lists, and handles error/unsupported/legacy', async () => {
+    const wrapper = await mountSection([node()])
+    const rows = wrapper.findAll('[data-testid="node-runtime-row"]')
+    expect(rows).toHaveLength(4)
+
+    const opencode = wrapper.get('[data-testid="node-runtime-row"][data-runtime-id="opencode"]')
+    expect(opencode.findAll('[data-testid="node-model"]')).toHaveLength(6)
+    expect(opencode.get('[data-testid="node-model-more"]').text()).toContain('等共 8 个')
+    expect(opencode.get('[data-testid="node-runtime-source"]').text()).toContain('节点实测')
+    expect(opencode.text()).toContain('m1')
+
+    const claude = wrapper.get('[data-testid="node-runtime-row"][data-runtime-id="claude"]')
+    expect(claude.get('[data-testid="node-runtime-error"]').text()).toContain('探测超时')
+    expect(claude.get('[data-testid="node-runtime-status"]').attributes('data-status')).toBe('error')
+    expect(claude.get('[data-testid="node-runtime-source"]').text()).toContain('候选目录')
+
+    const fake = wrapper.get('[data-testid="node-runtime-row"][data-runtime-id="fake"]')
+    expect(fake.get('[data-testid="node-runtime-empty"]').text()).toContain('不支持自动获取模型列表')
+    expect(fake.get('[data-testid="node-runtime-status"]').text()).toContain('不支持自动获取')
+
+    const pi = wrapper.get('[data-testid="node-runtime-row"][data-runtime-id="pi"]')
+    expect(pi.get('[data-testid="node-runtime-empty"]').text()).toContain('旧节点可能未提供')
+    expect(pi.get('[data-testid="node-runtime-source"]').text()).toContain('未标注')
+  })
+
+  it('refresh model button calls refreshNodeModels and updates the list', async () => {
+    const refreshed = node({
+      runtimes: [
+        { id: 'opencode', models: ['fresh-model'], modelsSource: 'probe', modelsStatus: 'ok' },
+      ],
+    })
+    refreshMock.mockResolvedValue(refreshed)
+    const wrapper = await mountSection([node()])
+    const button = wrapper.get('[data-testid="node-models-refresh"]')
+    await button.trigger('click')
+    await flushPromises()
+    expect(refreshMock).toHaveBeenCalledWith('node-a')
+    expect(wrapper.text()).toContain('fresh-model')
+    expect(wrapper.text()).not.toContain('m1')
+  })
+
+  it('shows no refresh button on old nodes without modelsRefresh and supports empty state', async () => {
+    const wrapper = await mountSection([
+      node({ id: 'old', modelsRefresh: undefined, runtimes: [{ id: 'pi' }] }),
+    ])
+    expect(wrapper.find('[data-testid="node-models-refresh"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="node-runtime-empty"]').text()).toContain('旧节点可能未提供')
+
+    const empty = await mountSection([])
+    expect(empty.get('[data-testid="nodes-empty"]').text()).toContain('还没有执行节点')
+  })
+})

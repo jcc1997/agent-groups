@@ -19,6 +19,67 @@ Agent Groups 支持的 runtime 及当前状态。接入规范见 [runtime-integr
 - **Node 放置**：Node 通过 `node` 子命令运行并上报 runtime 能力；只有装了对应 CLI 的 Node 才出现在可放置列表。单机模式 Hub 自动拉起本机 Node。
 - **模型/provider**：创建或配置 agent 时填写；空 model 使用 runtime 默认（OpenCode 默认免费模型 `opencode/deepseek-v4.1-flash-free`，可用性随 OpenCode 上架变化；可通过 `opencode models` 查看可用项）。
 
+## 插话与打断（4-T6，2026-12-26）
+
+Hub 默认投递仍是 `followup`（排队到当前轮结束）。交付层**只对以下三种合法组合**按中断投递处理（防御性校验作者、房间、接收方与角色；其他情况即使消息带 `data.interrupt=true` 也一律普通 followup）：
+
+1. **CoS → Leader**：CoS 在 Leader 房间（`room.Kind == leader`）发言，消息带 `data.interrupt == true`，接收方是该房间的 Leader；
+2. **Leader → Niuma**：Leader 在自己的 office/团队房间（`room.Kind == office`）发言，消息带 `data.interrupt == true`，接收方是该房间的 Niuma；
+3. **Boss → CoS**：Boss 在唯一的 Boss 房间（`store.BossRoom`，CoS Chat）发言，接收方是 CoS（无需 `data.interrupt` 标记）。
+
+Niuma→Leader 伪造 `data.interrupt`、Leader→CoS、CoS 在非 Leader 房、Boss 在非 Boss 房带 `data.interrupt`、无标记的 CoS/Leader 普通消息等均不会升级；`room_say` 侧的顶层 `interrupt` 校验与嵌套 data 过滤由 3-T7 负责，交付层仍做上述兜底校验。
+
+交付层行为（`internal/app/delivery_interrupt.go`、`delivery.go`、`delivery_replay.go`）：
+
+- **忙闲判断**：优先使用运行时权威的活跃 turn 信息——in-process `runtime.Manager` 的 active turn（`StateRunning`）；Node 模式使用节点上报的 `turnActive`（snapshot / ack 加法字段，并随 `turn.started`/`turn.finished` 事件更新）。仅当运行时没有活跃 turn 上报能力时才回退 DB `running`；**`starting` 不算忙**（除非运行时确认有活跃 turn）。Node 旧版本缺 `turnActive` 时按 unknown/不忙处理（直接 followup）。
+- **空闲**（无活跃 turn）：直接 `ModeFollowup` 发送；若误发 steer 得到 `UNSUPPORTED_MODE`/`NO_ACTIVE_TURN`（如 Codex 空闲），回退 `followup` 重发一次（新 requestId `deliveryID + ":followup"`）。无活跃 turn 时不调用 `Cancel`；若明确确认驱动仍有活跃 turn 而拒绝了 steer，才先 `Cancel` 再回退。
+- **正忙**：先 `ModeSteer`。
+  - `applied == steer`：成功，`AppliedMode=steer`，不 `Cancel`；
+  - `applied == followup` 且带 `degraded=true` / `degradeReason=agent-idle`（驱动空闲降级、已新起一轮），或无法确认已存在独立活跃 turn：**视为已交付，不 `Cancel`、不重发**。否则会取消刚起的新轮导致消息丢失（Claude/OpenCode 空闲 steer、DSH `agent-idle`、修复后的 Pi 空闲 steer 都走此路径）；
+  - 只有**确认存在独立活跃 turn 且没有 idle 降级标记**时，`applied == followup` 才表示消息已排在该轮之后：`Cancel` 当前轮，**不重发**，让已排队的 followup 自己跑（Claude/OpenCode 本地 queue 保留并自动起下一轮；DSH `keepInbox:true` 保留 inbox；Pi 无 adapter 本地队列）。**`Cancel` 失败**时错误原样返回并沿用既有重试/失败分类，已接受/已起轮的 followup 绝不重发（重试只重试 `Cancel`，并靠运行时 requestId 去重避免重复），也绝不把未打断记成成功或 `AppliedMode=steer`；
+  - 驱动返回 steer 被拒/不支持（`STEER_REJECTED`/`STEER_FAILED`/`SEND_REJECTED`/`DELIVER_FAILED`/`UNSUPPORTED`）：`Cancel` 当前轮，再用新 requestId `deliveryID + ":followup"` 以 `ModeFollowup` 重发同一段文本；
+  - 其他传输/背压错误（`QUEUE_FULL`/`BUSY`/超时等）：沿用现有 pending 重试与 replay 语义。
+- **落库与重放**：`requested_mode` 如实记录本次初始请求的模式（忙的中断投递为 `steer`，否则 `followup`）；`applied_mode` 记录运行时实际返回的 `steer`/`followup`（降级场景为 `followup`）。`processReplayRowLocked` 重试/重放时从 `requested_mode=steer` 或持久化消息重新判定中断语义：首轮沿用行 ID 作为 requestId/seq；回退 followup 使用确定性的 `deliveryID+":followup"`；`requested_mode=steer` 的行重放时若已空闲，也使用该确定性 fallback requestId（并优先查询 Manager 缓存），保证 Manager requestId 去重缓存跨重放仍生效、不产生第二轮；Node 则用 seq 检查点去重。
+- **Node 模式**：`hub.agent.deliver` 带 `mode`；`node.ack` 回 `appliedMode` 及加法字段 `degraded`/`degradeReason`；`AgentSnapshot` / `node.ack` 带加法字段 `turnActive`（旧节点缺省为 unknown）、`eventSeq`、`turnToken`、`bootId`、`turnRev`。node executor 按 `mode` 调 `Manager.SendWithRequestIDResult` 并持久化 `lastAppliedSeq/lastAppliedMode/lastAppliedDegraded/lastAppliedDegradeReason`；重复 seq 的 ack 原样返回上次应用的 degraded 元数据。**中断投递简化设计**：不忙直接 `followup`；忙先 `steer`，返回 `applied=followup`（无论空闲降级还是忙时排队，消息已被运行时接受）立即按 `followup` 记账为已交付，**不 Cancel、不重发、不进入任何 accepted-followup pending 状态**——此时打断降级为「这一轮结束后看到」；已接受的 followup 若 Node 崩溃重启可能随运行时队列丢失，这是既有 followup 语义边界。仅当驱动返回 steer 被拒/不支持（消息未被接受）才走条件取消：Hub 用发送 steer 前观测到的当前 turn ID 调 `Manager.CancelTurn(ctx, agentID, expectedTurnID)` → supervisor 向 adapter cancel 帧带 `expectedTurnId`，adapter 在自身串行 handler 与当前 turn/requestId/turnId 比较，不匹配即 no-op（不误杀新 turn）；取消成功或确认原 turn 已切走后，才用确定性 `deliveryID+":followup"` requestId 重发 followup；Cancel 报错则行保持 pending，下次重试从头按上述规则重新判断（消息从未被接受，不会重复）。无法可靠提供 turn 身份/条件取消的 runtime（DSH plugin、旧节点无 turnToken）不 Cancel，直接按 followup 交付并降级。Hub broker 按 `(bootId, turnRev)` 单调合并，`EventSeq` 只在同一 `bootId` 内比较；`bootId` 变化重置该节点投影，hello/snapshot 的 `processState=stopped/sleeping` 无论如何清 `turnActive/turnToken`。**旧节点兼容**：旧节点 ack 缺 `AppliedMode` 时按 `followup` 记账（请求 steer 时记为 `applied=followup, degraded=true`），旧节点缺 `turnActive` 按不忙处理，忽略附加字段。本任务未改驱动 steer/cancel 原语本身。
+
+用户可见性：中断成功时消息直接进当前轮，不新增「排队中」状态；驱动拒绝/不支持 steer 时 Hub 自动回退，用户不会看到失败提示，消息在当前轮取消后的新轮处理（Codex 空闲等无需打断的场景就按普通 followup 消息处理）。
+
+五种 Runtime 的代码/测试结论（均为 adapter 源码与 fake/fixture 测试结论；仅 Claude 做了真实 CLI 验证）：
+
+| Runtime | 忙时 steer | 空闲时 steer | Cancel 行为 | cancel 后已排队 followup |
+|---|---|---|---|---|
+| **Claude** | 支持：向常驻 CLI stdin 注入 stream-json `user` 消息，报告 `applied=steer`；在**下一个 step boundary** 生效，正在运行的工具不会被中止。真实 Claude Code CLI 2.1.358 已验证（见下）。 | adapter 显式降级：`applied=followup`、`degraded=true`、`degradeReason=agent-idle`，并新起一轮；Hub 正常会在空闲时直接发 followup。 | `handleCancel` 丢弃当前 CLI 进程并 `finishTurn("cancelled")`；`CancelResult` ok/cancelled=true。 | 保留：adapter 本地 `queue` 在 `finishTurn` 后由 `dispatchNextQueued` 自动起下一轮。 |
+| **Codex** | 支持：对活跃 turn 调 JSON-RPC `turn/steer`；失败返回 `STEER_REJECTED`，成功 `applied=steer`。 | 不支持：返回 `UNSUPPORTED_MODE`（明确不静默降级）；Hub 回退 followup 新 requestId。 | 调 `turn/interrupt`；失败 `CANCEL_FAILED`；成功 `CancelResult` cancelled=true，之后由 `turn/completed(interrupted)` 收尾。 | 保留：`queuedSends` 在 `turn/completed` 后由 `maybeStartNext` 自动起下一轮（Codex 忙时 steer 被拒不会把消息排进队列，Hub 会 cancel+resend）。 |
+| **Pi** | 支持：RPC `steer`；失败 `SEND_REJECTED`/`SEND_TIMEOUT`/`RUNTIME_EXITED`，成功 `applied=steer` 并上报 `status=steer_queued`。 | 已修复：无活跃/待起轮次时 steer 改为显式降级 `applied=followup`、`degraded=true`、`degradeReason=agent-idle`，发送 RPC `prompt` 新起一轮（此前会返回 applied=steer 但不起轮导致搁置）。 | 上报 `cancelled = current!="" || streaming` 并发送 RPC `abort`；无 adapter 本地 followup 队列（流式 followup 用 Pi 的 `streamingBehavior:"followUp"`）。 | adapter 无本地队列；Pi 服务端在 `abort` 后对流式 followup 队列的处理未做真实 Pi 验证，T6 只覆盖 adapter/fake 测试。 |
+| **OpenCode** | 支持：运行中 POST prompt `delivery:"steer"`；失败 `STEER_FAILED`，成功 `applied=steer`。 | adapter 显式降级：无活跃 turn 时 `applied=followup`、`degraded=true`、`degradeReason=agent-idle` 并新起一轮；有队列时排入本地队列。 | POST `/api/session/{id}/interrupt` 请求打断；宽限期后强制结束并重启 server；`finishTurn` 生成 `cancelled` 的 `turn.end`。 | 保留：本地 `queue` 在取消的 `finishTurn` 后由 `dispatchNextQueued` 自动起下一轮。 |
+| **DSH** | 真实 plugin（`plugins/dsh/lib/host-bridge.js`）在 `isRunning()` 时调用 `agent.steer(message)` 并回 `appliedMode=steer`；失败回 `DELIVER_FAILED` 等错误。 | 真实 plugin 显式降级：`isRunning()==false` 时 `appliedMode=followup`、`degraded=true`、`degradeReason=agent-idle`，调用 `agent.followup` 起新轮。`testdata/fakedsh` / `fake-plugin.mjs` 覆盖 idle 降级与 cancel 协议。 | 调 `runtime.agent.cancel({kind:'user'},{keepInbox:true})`，`CancelResult` ok 且 `cancelled=isRunning()`；失败 `CANCEL_FAILED`。 | 保留：`keepInbox:true` 明确保留排队 inbox，cancel 只打断当前轮，不丢已排队投递；真实 DSH Host 的忙时 steer/cancel 本轮未做真机验收（fakedsh/plugin 代码级）。 |
+
+真实 Claude Code 验证（2026-12-26，`claude` 2.1.358）：
+
+```bash
+AG_RUN_REAL_DRIVER_INTEGRATION=1 go test ./internal/runtime/ -run 'TestRealDriverClaude(MidTurnSteer)?' -v -count=1
+```
+
+- `TestRealDriverClaudeMidTurnSteer`：真实 Claude 用 Bash 执行 `sleep 8` 的一轮进行中（TurnStarted 后 2s）发送 `ModeSteer`，返回 `applied=steer`；同一轮只有 1 个 `turn.finished`（status=completed），模型没有回复原指令的 `FIRST_DONE`，而是在工具结束后的下一步收到 steer 文本并回复 `STEERED`（约 8.5s，原 `sleep` 未被中止）；随后同一 session 的第二个 followup 轮正常回复 `SECOND_DONE`。
+- `TestRealDriverClaude`：单轮 `PONG` 仍通过（2.34s）。
+- 未做的真实 CLI 验证：Codex/Pi/OpenCode/DSH 的忙时 steer 与 cancel 仅按 adapter/fake/fixture 测试与源码确认，未在本轮真机跑；Claude 的 cancel 仅由 fakeclaude 测试覆盖（真实 CLI 的 cancel 未单独跑）。
+
+## 断线、Hub 重启与超时接续（4-T7，2026-12-26）
+
+- **断线**：节点断连只清 live working 状态，不把 DB 状态改成 idle（`running` 保持 `running`）；节点状态投影由连接证据判定 offline（含连接后尚未收到首个 heartbeat 即断开的场景，使用 `LastFrameAt` 证据而非回退 DB TTL）；断线期间消息保留 pending/`dispatched` 行，不丢、不失败、游标不前进。
+- **重连 `node.hello` 状态核对**（`reconcileHelloStatus`）：`running`/`starting` 且进程 active 且有活跃回合（`turnActive=true`，或旧节点 `Status=running` 回退）保持/恢复 `running`；`stalled` + active + 活跃回合恢复 `running`；有活跃回合但明确 `turnActive=false` 的新节点可收敛 `idle`；进程 `sleeping`/`stopped`/缺失则进入 `stalled`（不误报 idle），随后按 `lastAppliedSeq` 重放未应用行并从 DB session auto-wake/启动同一会话；已应用 seq 只结算不重发，断线期间消息恰好送达一次。
+- **Hub 重启**：启动 `reconcileAgentsOnStartup` 将 `starting`/`running` 标记为 `stalled`（session 保留）；`idle`/`stopped`/`error`/`archived` 不动；pending deliveries 由 `recoverQueuedDeliveries` 保留，待节点重连 `hello` 重放：运行中的活跃回合恢复 `running`；进程不在的 `stalled` agent 通过 replay auto-wake 同一 DB session 并送达一次，只有收到运行时 `ready`/`idle` 等确认后才收敛 `idle`。
+- **超时**：可重试的 `TURN_TIMEOUT` 按 supervisor 分类进入可恢复 `stalled`（保留 `lastError` kind=timeout，不打开终态 error episode/notice），下一轮 `turn.finished`/`idle` 后继续同一 session，pending 投递按 seq/requestId 去重只送达一次；明确分类为可恢复的终态 `error`（`TURN_TIMEOUT` 且带 recoverable 元数据）仍走 T5a `agent.error` episode/notice 与 `tryRecoverAgentFromError` 自动 `error→idle` 恢复，同样沿用原 session、pending 不丢不重复。
+- **不误报空闲**：任何断线、重启、超时恢复或尚未确认状态都不会把运行的 agent 写成 `idle`；前端 working/SSE 投影在断连时清除“在工作”指示但 DB/agent 状态保持原状态，恢复确认后展示真实状态。
+- **复核修复（2026-12-26，简化设计）**：删除 accepted-followup Cancel 重试/持久化/replay 特判/预算豁免，已接受 followup 立即按 `followup` 已交付；reject→cancel 改由 `Manager.CancelTurn` → adapter 串行条件取消（`expectedTurnId`），不匹配 no-op 不杀新 turn，取消失败行 pending 从头重试不重复，无法条件取消则直接 followup 降级；Node 投影加入 `bootId`/`turnRev`（boot 变化重置、停止/休眠清 turn 状态、同 boot 按 turnRev 单调）；hello reconcile 支持 `idle + turnActive=true → running`、旧节点显式 `Status=idle` 收敛 `idle` 并复用清 `lastError`/working 副作用。；补充：Node snapshot 带真实 `lastAppliedMode`/degraded，ack 丢失后 replay 结算优先按 snapshot 实际 applied mode、旧节点缺省按 `followup`（不把已接受 followup 记成 steer）；stale snapshot 整体丢弃（不写字段/不强制清 turn/不抬 TurnRev），legacy 无 TurnRev 帧可 stop→active 收敛，旧投影 `BootID=""` 升级新 BootID 时重置接管；OpenCode cancel 与 interrupt HTTP 绑定，HTTP 完成前不 `finishTurn`/`dispatchNextQueued` 起下一轮，T1 自然结束的迟到 interrupt 不影响 T2。；再修：live `Executor.Snapshot()` 同样带 `lastAppliedMode/degraded`；same-`TurnRev` 但旧 `EventSeq`/`LastAppliedSeq` snapshot 整体丢弃；新 BootID→空 BootID（降级旧节点）重置投影后按 legacy 规则收敛；OpenCode `interruptDeferred` 期间 grace timer 不杀 server/不中断下一轮，按失败收尾 deferred 等待。
+
+## 每 Agent 的 Git 提交身份
+
+- Hub 为每个 Agent 组装独立的提交身份，通过 runtime 子进程环境变量注入 `GIT_AUTHOR_NAME`、`GIT_AUTHOR_EMAIL`、`GIT_COMMITTER_NAME`、`GIT_COMMITTER_EMAIL`。名字取 Agent 显示名（空时回退 Agent ID），邮箱为 `<agentId>@agents.local`（基于不可变 ID 的稳定 ASCII 地址，不随改名变化）。
+- 身份只走 env、覆盖宿主/全局 git 身份，**不写入任何 gitconfig**（系统/全局/仓库级均不写）。本机 in-process runtime 与 Node 模式一致：Hub 在 `AgentSpec` 中组装，Node 模式经附加线协议字段 `gitAuthorName`/`gitAuthorEmail`/`gitCommitterName`/`gitCommitterEmail` 下发，Node 再写入 runtime 子进程环境（committer 为空时回退 author）。
+- **改名需重启**：`PATCH /agents/{id}/config` 改 `name` 只更新 Hub 数据；保存后前端提示需要重启，重启后新进程使用新名字，正在运行的进程在重启前仍沿用旧身份。
+- **混用版本边界**：旧 Node 忽略这些附加字段；**新 Hub + 旧 Node** 会丢失身份字段，子进程回退宿主/全局 git 身份（旧 Hub + 新 Node 无字段，同样回退宿主身份）。
+
 ## macOS 上 agent 的 git 认证（GitHub.com HTTPS）
 
 - 仅当节点（`agent-groups node run`）进程环境带有非空 `GH_TOKEN` 或 `GITHUB_TOKEN` 且系统为 macOS 时，平台为所有 agent/runtime 子进程环境（Claude/Codex/Pi/OpenCode 的 agent 进程、DSH Host 及 host-side DSH CLI）注入 `GIT_TERMINAL_PROMPT=0`，并在已有 `GIT_CONFIG_*` 环境配置之后追加两条 **GitHub.com HTTPS 作用域** 的 Git 环境配置：`credential.https://github.com.helper=`（空值重置）与 `credential.https://github.com.helper=!gh auth git-credential`。
@@ -39,7 +100,7 @@ Agent Groups 支持的 runtime 及当前状态。接入规范见 [runtime-integr
 - OpenCode 是第 5 个 runtime，M8 以 one-shot `opencode run` 接入；2026-12-17 M10 已完成常驻整改（commit `c8fbab9`）：per-agent 常驻 `opencode serve --stdio --port 0 --hostname 127.0.0.1` 的 v2 HTTP+SSE driver，**`opencode run` one-shot 路径已删除、不保留 fallback**。
 - 真实 2-turn smoke 通过（OpenCode v2.6.0）：同一常驻 server / 同一 session `ses_d7c27cd40ffe5u13F0qdWGsfBw` 跨两轮与 stop→start 复用；`whoami` / `room_say` MCP 工具 ok、system prompt / instructions marker 生效；单常驻 server 进程、stop 后无残留、无 `opencode run` 进程；turn1 12574ms / turn2 7778ms。证据与收口判定见 [history.md](history.md)（历史 M10 记录）。
 - 权限：不再使用 `--auto`；每个 session 下发显式 permission ruleset，`permission.asked` 由 driver 自动应答——默认 `workspace-write` 允许平台 MCP 与 workspace 内读写，拒绝敏感读取（hub.log / hub-data / 凭据等）与 workspace 外读/写，并**默认拒绝 bash/shell**（OpenCode v2 bash 无 OS sandbox；`danger-full-access` 为显式 opt-in，敏感读取仍拒绝）；`read-only` 拒绝变更操作。**Node 本地工具 tmp 读取**：OpenCode v2.6.0 规则匹配是字面路径、最后匹配生效（workspace 内文件由 `FileAccess.resolve` 转成相对 resource，如 `.agent-groups/tmp/<run>/output.txt`）。因此本 agent 自己 `<cwd>/.agent-groups/tmp/**` 的读取规则是 **`ask`（不是 allow）**：强制进入 driver 的 `permissionDecision`，先解析 symlink/真实路径，只有仍落在该 agent 自己的 tmp 根内才放行；symlink 逃逸、tmp 根被 symlink 替换或目标缺失一律 reject（**含 `danger-full-access`**）。其他 `.agent-groups`（绝对路径与相对路径）在规则层 `deny`（修复相对 `.agent-groups` 落入基线 allow 的问题）；tmp 内写入/编辑在 `workspace-write` 下仍拒绝。说明：OpenCode 规则层不跟随 symlink，其他普通 workspace 路径的既有 symlink 行为不在本改动范围。
-- turn 超时（M14，2026-12-18）：基于活跃 turn 所属 session 的**进展事件重置的空闲计时**（text delta、tool input/called/success/failed、usage.updated、execution.started、permission.asked）；其他 session、超时/取消后的迟到事件与未知事件不续命（取消/超时后启动的下一轮须先收到自己的 `execution.started` 才接受进展重置）。默认空闲预算 **10 分钟**，显式配置上限 **30 分钟**（manager 对 OpenCode 保证 ≥30s；显式 >175s 的 OpenCode 覆盖不再被截断）；其他 runtime 的 driver 默认 170s 与 manager 的 30s–175s 显式覆盖校验不变。真正静默超时 → interrupt → `TURN_TIMEOUT`（`code`/`message`/`retryable` 形状不变，可恢复）；`lastError` 在 agent 保持 `error`（如 `TURN_TIMEOUT` 后的 `turn.finished` 映射 idle 被拒绝）时保留，只有成功转换到 running/idle 才清除。
+- turn 超时（M14，2026-12-18）：基于活跃 turn 所属 session 的**进展事件重置的空闲计时**（text delta、tool input/called/success/failed、usage.updated、execution.started、permission.asked）；其他 session、超时/取消后的迟到事件与未知事件不续命（取消/超时后启动的下一轮须先收到自己的 `execution.started` 才接受进展重置）。默认空闲预算 **10 分钟**，显式配置上限 **30 分钟**（manager 对 OpenCode 保证 ≥30s；显式 >175s 的 OpenCode 覆盖不再被截断）；其他 runtime 的 driver 默认 170s 与 manager 的 30s–175s 显式覆盖校验不变。真正静默超时 → interrupt → `TURN_TIMEOUT`（`code`/`message`/`retryable` 形状不变，可恢复）；可重试 `TURN_TIMEOUT` 由 supervisor 分类为可恢复 `stalled`（保留 `lastError`/kind=timeout），下一轮 `turn.finished`/`idle` 后沿用原 session 继续；若分类为终态 `error`，`lastError` 在 agent 保持 `error`（如 `turn.finished` 映射 idle 被拒绝）时保留，只有成功转换到 running/idle 才清除。
 - 已知边界：真实 Mac 的 mid-turn steer/cancel、`permission.asked→reply→ReadTool` 端到端与 own-tmp 读取/symlink 拒绝尚未做真机验收（fake server 单测 + 真实 v2.6.0 规则层 permission 测试覆盖）；SSE 断线重连不重放已错过事件；空 model 默认免费 `opencode/deepseek-v4.1-flash-free`；OpenCode v2 的 `GET /api/config` 会回显 env 明文，因此本地 API URL / password 只在 driver 内使用、不对外泄露。
 - 接入历史（M8 one-shot 接入与当时限制）与常驻 spike 已移出工作树，见 [history.md](history.md)（历史 M8/M10 记录）；当前实现以本节为准。
 

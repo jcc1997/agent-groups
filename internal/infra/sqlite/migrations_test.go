@@ -37,11 +37,11 @@ func TestOpenFreshIsVersion100(t *testing.T) {
 	if err != nil {
 		t.Fatalf("count tables: %v", err)
 	}
-	if count != 30 {
-		t.Fatalf("table count = %d, want 30 (29 regular + kb_fts)", count)
+	if count != 31 {
+		t.Fatalf("table count = %d, want 31 (30 regular + kb_fts)", count)
 	}
 
-	for _, name := range []string{"meta", "access_tokens", "projects", "issues", "tasks", "task_notes", "rooms", "room_members", "messages", "request_decisions", "threads", "thread_followers", "cursors", "deliveries", "notices", "acceptances", "agents", "agent_configs", "agent_config_audits", "kb_fts", "audit_log", "outbox", "skills", "nodes", "node_join_tokens", "agent_sites", "meeting_participants", "meetings", "persona_templates", "image_pool"} {
+	for _, name := range []string{"meta", "access_tokens", "projects", "issues", "tasks", "task_notes", "rooms", "room_members", "messages", "request_decisions", "threads", "thread_followers", "cursors", "deliveries", "notices", "acceptances", "agents", "agent_configs", "agent_config_audits", "agent_error_events", "kb_fts", "audit_log", "outbox", "skills", "nodes", "node_join_tokens", "agent_sites", "meeting_participants", "meetings", "persona_templates", "image_pool"} {
 		var found string
 		if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE name = ?`, name).Scan(&found); err != nil {
 			t.Fatalf("table %q missing: %v", name, err)

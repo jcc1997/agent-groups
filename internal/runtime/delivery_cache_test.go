@@ -145,3 +145,43 @@ func TestRequestIDRetryAfterQueueFullSucceeds(t *testing.T) {
 		t.Fatalf("Stop: %v", err)
 	}
 }
+
+func TestManagerDetailedResultCarriesIdleDegradeReason(t *testing.T) {
+	for _, rt := range []string{"claude", "pi", "dsh"} {
+		rt := rt
+		t.Run(rt, func(t *testing.T) {
+			switch rt {
+			case "claude":
+				installFakeCLI(t, fakeClaudeBin, "claude")
+			case "pi":
+				installFakeCLI(t, fakePiBin, "pi")
+			}
+			m := newTestManager(t, nil)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			id := "ag-degrade-" + rt
+			if err := m.Spawn(ctx, specFor(rt, id)); err != nil {
+				t.Fatalf("Spawn: %v", err)
+			}
+			reqID := "req-idle-degrade-" + rt
+			res, err := m.SendWithRequestIDResult(ctx, id, "idle steer", ModeSteer, reqID)
+			if err != nil {
+				t.Fatalf("SendWithRequestIDResult: %v", err)
+			}
+			if res.Applied != ModeFollowup || !res.Degraded || res.DegradeReason != "agent-idle" {
+				t.Fatalf("detailed result = %+v, want followup/degraded/agent-idle", res)
+			}
+			again, err := m.SendWithRequestIDResult(ctx, id, "idle steer", ModeSteer, reqID)
+			if err != nil || again != res {
+				t.Fatalf("deduped result = %+v, %v; want %+v", again, err, res)
+			}
+			cached, ok := m.CachedDelivery(id, reqID)
+			if !ok || cached != res {
+				t.Fatalf("CachedDelivery = %+v, %v; want %+v", cached, ok, res)
+			}
+			if err := m.Stop(ctx, id); err != nil {
+				t.Errorf("Stop: %v", err)
+			}
+		})
+	}
+}

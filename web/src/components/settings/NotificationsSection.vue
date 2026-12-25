@@ -14,9 +14,10 @@ import ListRow from '../ui/ListRow.vue'
 import Switch from '../ui/Switch.vue'
 
 /**
- * Settings → 08 通知. Real browser Notification API only: permission state is
- * read from `Notification.permission`, requested on user gesture, and the
- * switch persists a local preference (ag.notifications) that gates delivery.
+ * Settings → 07 通知. Only one notification item: pop up a browser notification
+ * when the CoS speaks. Real Notification API only: permission state is read
+ * from `Notification.permission`, requested on user gesture, and the switch
+ * persists a local preference (ag.notifications) that gates delivery.
  */
 const ui = useUiStore()
 
@@ -87,9 +88,9 @@ function setEnabled(next: boolean): void {
   if (next) {
     const shown = showBrowserNotification('Agent Groups', { body: '浏览器通知已开启。', tag: 'ag-settings' })
     if (!shown) ui.toast('发送通知失败，请检查浏览器通知权限。', 'error')
-    else ui.toast('浏览器通知已开启')
+    else ui.toast('CoS 浏览器通知已开启')
   } else {
-    ui.toast('浏览器通知已关闭')
+    ui.toast('CoS 浏览器通知已关闭')
   }
 }
 
@@ -108,7 +109,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="notifications-section" data-testid="settings-notifications">
     <ListRow variant="setting">
-      <div class="def-k">浏览器通知</div>
+      <div class="def-k">CoS 说话时弹出浏览器通知</div>
       <div v-if="hint" class="def-d" data-testid="settings-notifications-hint">{{ hint }}</div>
       <template #trailing>
         <div class="def-v">
@@ -124,17 +125,10 @@ onBeforeUnmount(() => {
             :loading="requesting"
             :on-click="requestPermission"
           >请求权限</Button>
-        </div>
-      </template>
-    </ListRow>
-    <ListRow variant="setting">
-      <div class="def-k">新消息通知</div>
-      <template #trailing>
-        <div class="def-v">
           <Switch
             :model-value="switchOn"
             :disabled="permission !== 'granted'"
-            aria-label="新消息通知"
+            aria-label="CoS 说话时弹出浏览器通知"
             data-testid="settings-notifications-toggle"
             @update:model-value="setEnabled"
           />

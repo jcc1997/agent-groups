@@ -217,8 +217,12 @@ CREATE TABLE agents (
   session_id   TEXT,
   created_at   TEXT NOT NULL,
   updated_at   TEXT NOT NULL,
-  archived_at  TEXT,
-  node_id      TEXT
+  archived_at      TEXT,
+  node_id          TEXT,
+  last_error       TEXT,
+  last_error_kind  TEXT,
+  last_error_code  TEXT,
+  last_error_at    TEXT
 );
 CREATE INDEX idx_agents_leader ON agents(leader_id, status);
 CREATE UNIQUE INDEX idx_agents_singleton_cos ON agents(role) WHERE role = 'cos';
@@ -229,6 +233,24 @@ CREATE TABLE agent_configs (
   version    INTEGER NOT NULL DEFAULT 1,
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE agent_error_events (
+  id              TEXT PRIMARY KEY,
+  agent_id        TEXT NOT NULL,
+  role            TEXT NOT NULL DEFAULT '',
+  runtime         TEXT NOT NULL DEFAULT '',
+  model           TEXT NOT NULL DEFAULT '',
+  node_id         TEXT NOT NULL DEFAULT '',
+  kind            TEXT NOT NULL DEFAULT 'other',
+  code            TEXT NOT NULL DEFAULT '',
+  message         TEXT NOT NULL DEFAULT '',
+  at              TEXT NOT NULL,
+  attempts        INTEGER NOT NULL DEFAULT 1,
+  recovery_action TEXT NOT NULL DEFAULT '',
+  recovery_result TEXT NOT NULL DEFAULT '',
+  recovered_at    TEXT
+);
+CREATE INDEX idx_agent_error_events_agent ON agent_error_events(agent_id, at DESC);
 
 CREATE TABLE agent_config_audits (
   id         TEXT PRIMARY KEY,

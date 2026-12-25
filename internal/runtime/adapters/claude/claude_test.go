@@ -181,6 +181,9 @@ func TestClaudeIdleSteerDegradesExplicitly(t *testing.T) {
 	if result.Degraded == nil || !*result.Degraded {
 		t.Fatalf("idle steer degraded = %v, want true (explicit degradation)", result.Degraded)
 	}
+	if result.DegradeReason != "agent-idle" {
+		t.Fatalf("idle steer degradeReason = %q, want agent-idle", result.DegradeReason)
+	}
 	harness.Send(t, adapterproto.Inbound{Type: "stop"})
 	if err := harness.WaitExit(t, 10*time.Second); err != nil {
 		t.Fatalf("adapter exit: %v", err)

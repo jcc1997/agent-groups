@@ -86,7 +86,7 @@ func (a *App) notifyDeliveryFailure(ctx context.Context, row shared.Delivery, re
 			"error":        reason,
 			"messageIds":   messageIDs,
 			"message":      targetName + " (" + row.AgentID + ") 未收到消息：" + reason,
-			"hint":         "消息未丢弃，仍在房间记录中；请先启动/唤醒接收方（CoS/Boss 调 agent_start 或 UI 启动）后重发，或把工作改派给其他可运行的 niuma；平台不会自动重启或自动改派。",
+			"hint":         "消息未丢弃，仍在房间记录中；请先启动/唤醒接收方（CoS/Boss 调 agent_start 或 UI 启动）后重发，或把工作改派给其他可运行的 niuma；接收方恢复后也可用 agent_retry 唤醒并重发，或用 delivery_requeue 手动重投；平台不会自动重启或自动改派。",
 			"autoRestart":  false,
 			"autoReassign": false,
 		}

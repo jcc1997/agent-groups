@@ -570,18 +570,47 @@ func (a *App) BossConfigRollback(ctx context.Context, agentID, auditID string, c
 	if verr := agents.Validate(cfg); verr != nil {
 		return shared.AgentDetail{}, verr
 	}
-	agent, _, _ := a.store.GetAgent(ctx, agentID)
+	agent, found, err := a.store.GetAgent(ctx, agentID)
+	if err != nil {
+		return shared.AgentDetail{}, internal(err)
+	}
+	if !found {
+		return shared.AgentDetail{}, mapNotFound("agent not found")
+	}
 	before, err := a.store.GetAgentConfig(ctx, agentID)
 	if err != nil {
 		return shared.AgentDetail{}, internal(err)
+	}
+	newRuntime := firstNonEmpty(cfg.Runtime, agent.Runtime)
+	newModel := cfg.Model
+	if a.nodeExecution {
+		beforeCfg, berr := agents.Decode(before)
+		if berr != nil {
+			return shared.AgentDetail{}, berr
+		}
+		oldEffRuntime, oldEffModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, beforeCfg, agent.Runtime, agent.Model)
+		if effErr != nil {
+			return shared.AgentDetail{}, effErr
+		}
+		effRuntime, effModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, cfg, newRuntime, newModel)
+		if effErr != nil {
+			return shared.AgentDetail{}, effErr
+		}
+		if oldEffRuntime != effRuntime || oldEffModel != effModel {
+			node, nerr := a.resolveNodeForCreate(ctx, agent.NodeID)
+			if nerr != nil {
+				return shared.AgentDetail{}, nerr
+			}
+			if vErr := validateNodeRuntimeModel(node, effRuntime, effModel); vErr != nil {
+				return shared.AgentDetail{}, vErr
+			}
+		}
 	}
 	now := nowString()
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		if err := q.PutAgentConfig(ctx, agentID, string(audit.After), "boss", string(before), string(audit.After), now); err != nil {
 			return err
 		}
-		newRuntime := firstNonEmpty(cfg.Runtime, agent.Runtime)
-		newModel := cfg.Model
 		if newRuntime != agent.Runtime || newModel != agent.Model {
 			if err := q.UpdateAgentRuntimeModel(ctx, agentID, newRuntime, newModel, now); err != nil {
 				return err

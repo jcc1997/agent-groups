@@ -204,6 +204,56 @@ func TestDshEnvAppliesGitAuthShape(t *testing.T) {
 	}
 }
 
+func TestDSHEnvGitIdentityOverridesHost(t *testing.T) {
+	isolateRuntimeGitEnvForTest(t)
+	for key, value := range map[string]string{
+		"GIT_AUTHOR_NAME":     "Host Author",
+		"GIT_AUTHOR_EMAIL":    "host-author@example.com",
+		"GIT_COMMITTER_NAME":  "Host Committer",
+		"GIT_COMMITTER_EMAIL": "host-committer@example.com",
+	} {
+		setRuntimeEnvForTest(t, key, value)
+	}
+	wantGitEnv := map[string]string{
+		"GIT_AUTHOR_NAME":     "小周",
+		"GIT_AUTHOR_EMAIL":    "agent-dsh@agents.local",
+		"GIT_COMMITTER_NAME":  "小周",
+		"GIT_COMMITTER_EMAIL": "agent-dsh@agents.local",
+	}
+	assertIdentity := func(t *testing.T, env []string) {
+		t.Helper()
+		for key, want := range wantGitEnv {
+			values := envValuesRuntimeTest(env, key)
+			if len(values) != 1 || values[0] != want {
+				t.Fatalf("env %s = %q, want exactly one %q", key, values, want)
+			}
+		}
+	}
+
+	t.Run("sanitizedEnv", func(t *testing.T) {
+		extra := map[string]string{"DSH_HOME": "/tmp/test-dsh-home"}
+		for key, value := range wantGitEnv {
+			extra[key] = value
+		}
+		assertIdentity(t, sanitizedEnv(extra))
+	})
+
+	t.Run("dshEnv", func(t *testing.T) {
+		specEnv := make(map[string]string, len(wantGitEnv))
+		for key, value := range wantGitEnv {
+			specEnv[key] = value
+		}
+		sup := &agentSupervisor{
+			spec:    AgentSpec{AgentID: "agent-dsh-identity", Env: specEnv},
+			dir:     "/tmp/test-agent-dir",
+			workDir: "/tmp/test-agent-work",
+			dshHome: "/tmp/test-dsh-home",
+			m:       &Manager{socketPath: "/tmp/test-hub.sock"},
+		}
+		assertIdentity(t, sup.dshEnv())
+	})
+}
+
 func TestSanitizedEnvWithoutTokenUnchanged(t *testing.T) {
 	isolateRuntimeGitEnvForTest(t)
 	env := sanitizedEnv(map[string]string{"DSH_HOME": "/tmp/test-dsh-home"})
