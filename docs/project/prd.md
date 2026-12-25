@@ -1161,23 +1161,15 @@ CoS 只有一个，项目有很多个。它像人一样工作：**派出去就�
 ### 怎么连
 
 ```mermaid
-flowchart TB
-  C["CoS"]
-  subgraph P1["记账本"]
-    R1["小周的 Leader 房间"] --- L1["Leader 小周<br/>断网记账"]
-    R2["小林的 Leader 房间"] --- L2["Leader 小林<br/>联网同步"]
-  end
-  subgraph P2["行业跟踪"]
-    R3["小陈的 Leader 房间"] --- L3["Leader 小陈<br/>竞品周报"]
-  end
-  C --- R1
-  C --- R2
-  C --- R3
+flowchart LR
+  C["CoS"] --- R1["房间"] --- L1["Leader 小周"]
+  C --- R2["房间"] --- L2["Leader 小林"]
+  C --- R3["房间"] --- L3["Leader 小陈"]
 ```
 
 - **每位 Leader 一个房间，只有它和 CoS。** 同一位 Leader 的所有事都在这里说，说到哪个 issue，就带上它的卡片。
 - **Leader 之间没有共同的房间**，互相也看不到对方的对话。要协调就通过 CoS。
-- **一位 Leader 只在一个项目里**，可以管这个项目的几条 Track。跨项目就另请一位，免得它把两个项目搞混。
+- **Leader 不绑定项目，也不绑定 Track。** Leader 和项目只通过 issue 连起来：CoS 把哪个 issue 交给他，他就做哪个，可以跨项目。房间属于 Leader，跟项目没关系。
 - **CoS 的 site 永远是 CoS Chat**。Leader 房间的话会变成未读，靠 notice 知道；去 Leader 房间说话，site 也不变。
 
 ### 说话的参数
@@ -1210,9 +1202,9 @@ CoS 是一个常驻的 Agent，**从头到尾只有一个会话**。它不会同
 
 调用  node_list()
 返回  Mac：在线，Claude Code，可用模型 opus、sonnet
-调用  agent_create(role: leader, name: 小周, project: 记账本, node: Mac, model: opus)
+调用  agent_create(role: leader, name: 小周, node: Mac, model: opus)
 返回  ok，/agents/xiaozhou
-调用  agent_create(role: leader, name: 小林, project: 记账本, node: Mac, model: opus)
+调用  agent_create(role: leader, name: 小林, node: Mac, model: opus)
 返回  ok，/agents/xiaolin
 调用  issue_update(11, leader: 小周, status: 进行中)
 调用  room_say(小周的房间, [ 先做这个，同步要靠它。, 卡片 /projects/jizhang/issues/11 ])
@@ -1466,7 +1458,6 @@ erDiagram
   PROJECT ||--|| PLAYBOOK : "有一份"
   PROJECT ||--o{ ISSUE : "有"
   PROJECT ||--o{ PROPOSAL : "收到"
-  PROJECT ||--o{ AGENT : "Leader 属于一个项目"
   ISSUE ||--o{ TASK : "拆成"
   AGENT ||--o{ ISSUE : "Leader 负责"
   AGENT ||--o{ TASK : "Niuma 负责"
@@ -1514,7 +1505,7 @@ erDiagram
 
 | 东西 | 内容 | 来自现在的 |
 |---|---|---|
-| **Agent** | 名字、角色（CoS、Leader、Niuma）、属于哪个项目、哪位 Leader 的、机器、Runtime、模型、状态 | `agents`，Secretary 换成 CoS，加上项目 |
+| **Agent** | 名字、角色（CoS、Leader、Niuma）、哪位 Leader 的、机器、Runtime、模型、状态 | `agents`，Secretary 换成 CoS |
 | **机器** | 名字、在不在线、有哪些 Runtime 和模型 | `nodes`，加上模型 |
 
 ## 5.3 谁能改什么
@@ -1666,7 +1657,7 @@ flowchart TB
 - **列表**不分组，最近有动静的排在前面。每位 Leader 两个：和 CoS 的房间、它的团队房间。每行写最新一句和时间，正在工作的有个标记。CoS Chat 不在这里，它一直浮在页面上。
 - **对话**里，issue、task、文档显示成卡片，点了就打开；请求卡片上有「通过」「不通过」。
 - **Boss 说话**用的是 CoS 的名义，输入框里写明这一点。
-- **点头像或 ⓘ**，打开这个 Agent 的信息：属于哪个项目、状态、在做哪个 task、机器、模型、skill，可以改，也可以停止和重启。不另做团队页。
+- **点头像或 ⓘ**，打开这个 Agent 的信息：状态、在做哪个 task、机器、模型、skill，可以改，也可以停止和重启。不另做团队页。
 
 ### 设置
 
@@ -1857,7 +1848,7 @@ flowchart LR
 |---|---|---|---|---|
 | A1 | P1 | 第 4 步 | Leader 甲改 Leader 乙的 issue 的 Frame | 被拒绝，并说明原因 |
 | A2 | P2 | 以后 | 三个角色各自列出工具 | 只看到自己能用的 |
-| A3 | P0 | 第 2 步 | 两个项目同时在走 | 每个 Agent 收到的都只有自己项目的内容 |
+| A3 | P0 | 第 2 步 | 两个项目同时在走，其中一位 Leader 手上有两个项目的 issue | 打开哪个 issue，拿到的就是哪个项目的位置和 Playbook，不会拿错 |
 | A4 | P1 | 第 4 步 | 查页面和工具清单 | 没有 Secretary、会议、验收页、审批卡的入口 |
 | A5 | P1 | 第 4 步 | Niuma 在 repo 项目里提交代码 | 提交成功，作者是它自己的名字 |
 
