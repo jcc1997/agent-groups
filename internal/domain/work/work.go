@@ -288,13 +288,16 @@ func ValidateIssuePatch(hasStatus bool, status string, title string, hasTitle bo
 
 // TaskInput is the shared create/update payload for tasks.
 type TaskInput struct {
-	IssueID      string
-	Title        string
-	Description  string
-	Status       string
-	OwnerAgentID string
-	Branch       string
-	MRURL        string
+	IssueID            string
+	Title              string
+	Description        string
+	CompletionCriteria string
+	Brief              string
+	DependsOnIDs       []string
+	Status             string
+	OwnerAgentID       string
+	Branch             string
+	MRURL              string
 }
 
 // ValidateTaskCreate validates task creation input.
@@ -308,8 +311,11 @@ func ValidateTaskCreate(in TaskInput) *shared.Error {
 	if len(in.Title) > TitleMaxLen {
 		return shared.BadArg("title is too long")
 	}
-	if len(in.Description) > DescriptionMaxLen {
-		return shared.BadArg("description is too long")
+	if verr := ValidateTaskFieldLengths(in.Description, in.CompletionCriteria, in.Brief); verr != nil {
+		return verr
+	}
+	if _, verr := ValidateTaskDependsOnShape(in.DependsOnIDs); verr != nil {
+		return verr
 	}
 	return nil
 }

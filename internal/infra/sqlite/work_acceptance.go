@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/domain/work"
 )
 
 // ----- projects -----
@@ -198,30 +199,62 @@ func (c *conn) SetIssueOwner(ctx context.Context, id, ownerAgentID, updatedAt st
 
 // ----- tasks -----
 
-const taskColumns = `id, issue_id, title, description, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at`
+const taskColumns = `id, issue_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at`
 
 func scanTask(row scanner) (shared.Task, error) {
 	var t shared.Task
 	var owner sql.NullString
-	err := row.Scan(&t.ID, &t.IssueID, &t.Title, &t.Description, &t.Status, &owner,
-		&t.Branch, &t.MRURL, &t.DependsOn, &t.CreatedAt, &t.UpdatedAt)
+	err := row.Scan(&t.ID, &t.IssueID, &t.Number, &t.Title, &t.Description, &t.CompletionCriteria, &t.Brief,
+		&t.Status, &owner, &t.Branch, &t.MRURL, &t.DependsOn, &t.CreatedAt, &t.UpdatedAt)
 	if err != nil {
 		return t, err
 	}
 	t.OwnerAgentID = nullString(owner)
+	t.DependsOnIDs = work.ParseDependsOnIDs(t.DependsOn)
 	return t, nil
 }
 
 func (c *conn) CreateTask(ctx context.Context, t shared.Task) error {
-	if t.DependsOn == "" {
-		t.DependsOn = "[]"
+	if t.Status == "" {
+		t.Status = shared.TaskBacklog
 	}
-	_, err := c.exec(ctx,
-		`INSERT INTO tasks (id, issue_id, title, description, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		t.ID, t.IssueID, t.Title, t.Description, t.Status, nullable(t.OwnerAgentID),
-		t.Branch, t.MRURL, t.DependsOn, t.CreatedAt, t.UpdatedAt)
-	return err
+	if t.DependsOn == "" {
+		if len(t.DependsOnIDs) > 0 {
+			t.DependsOn = work.EncodeDependsOnIDs(t.DependsOnIDs)
+		} else {
+			t.DependsOn = "[]"
+		}
+	}
+	if t.Number > 0 {
+		_, err := c.exec(ctx,
+			`INSERT INTO tasks (id, issue_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			t.ID, t.IssueID, t.Number, t.Title, t.Description, t.CompletionCriteria, t.Brief, t.Status,
+			nullable(t.OwnerAgentID), t.Branch, t.MRURL, t.DependsOn, t.CreatedAt, t.UpdatedAt)
+		return err
+	}
+	// Per-project task numbers start at 1 (join the issue's project id). The
+	// INSERT..SELECT computes max+1 atomically in one write statement while
+	// SQLite serializes writes, so concurrent creates never share a project
+	// number; explicit numbers continue from max.
+	res, err := c.exec(ctx,
+		`INSERT INTO tasks (id, issue_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at)
+		 SELECT ?, i.id,
+		        COALESCE((SELECT MAX(t.number)
+		                    FROM tasks t
+		                    JOIN issues ti ON ti.id = t.issue_id
+		                   WHERE ti.project_id = i.project_id), 0) + 1,
+		        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		   FROM issues i WHERE i.id = ?`,
+		t.ID, t.Title, t.Description, t.CompletionCriteria, t.Brief, t.Status,
+		nullable(t.OwnerAgentID), t.Branch, t.MRURL, t.DependsOn, t.CreatedAt, t.UpdatedAt, t.IssueID)
+	if err != nil {
+		return err
+	}
+	if n, rerr := res.RowsAffected(); rerr == nil && n == 0 {
+		return shared.NotFound("issue not found")
+	}
+	return nil
 }
 
 func (c *conn) GetTask(ctx context.Context, id string) (shared.Task, bool, error) {
@@ -236,7 +269,7 @@ func (c *conn) GetTask(ctx context.Context, id string) (shared.Task, bool, error
 }
 
 func (c *conn) ListTasks(ctx context.Context, issueID string) ([]shared.Task, error) {
-	rows, err := c.query(ctx, `SELECT `+taskColumns+` FROM tasks WHERE issue_id = ? ORDER BY created_at`, issueID)
+	rows, err := c.query(ctx, `SELECT `+taskColumns+` FROM tasks WHERE issue_id = ? ORDER BY number, created_at`, issueID)
 	if err != nil {
 		return nil, err
 	}
@@ -280,9 +313,17 @@ func (c *conn) InsertTaskNote(ctx context.Context, note shared.TaskNote) error {
 }
 
 func (c *conn) UpdateTask(ctx context.Context, t shared.Task) error {
+	if t.DependsOn == "" {
+		if len(t.DependsOnIDs) > 0 {
+			t.DependsOn = work.EncodeDependsOnIDs(t.DependsOnIDs)
+		} else {
+			t.DependsOn = "[]"
+		}
+	}
 	_, err := c.exec(ctx,
-		`UPDATE tasks SET title = ?, description = ?, status = ?, owner_agent_id = ?, branch = ?, mr_url = ?, depends_on = ?, updated_at = ? WHERE id = ?`,
-		t.Title, t.Description, t.Status, nullable(t.OwnerAgentID), t.Branch, t.MRURL, t.DependsOn, t.UpdatedAt, t.ID)
+		`UPDATE tasks SET title = ?, description = ?, completion_criteria = ?, brief = ?, status = ?, owner_agent_id = ?, branch = ?, mr_url = ?, depends_on = ?, updated_at = ? WHERE id = ?`,
+		t.Title, t.Description, t.CompletionCriteria, t.Brief, t.Status, nullable(t.OwnerAgentID),
+		t.Branch, t.MRURL, t.DependsOn, t.UpdatedAt, t.ID)
 	return err
 }
 

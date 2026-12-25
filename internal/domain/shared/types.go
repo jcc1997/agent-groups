@@ -1029,17 +1029,21 @@ type Issue struct {
 
 // Task is a work task (D4 tasks).
 type Task struct {
-	ID           string `json:"id"`
-	IssueID      string `json:"issueId"`
-	Title        string `json:"title"`
-	Description  string `json:"description"`
-	Status       string `json:"status"`
-	OwnerAgentID string `json:"ownerAgentId,omitempty"`
-	Branch       string `json:"branch"`
-	MRURL        string `json:"mrUrl"`
-	DependsOn    string `json:"dependsOn"`
-	CreatedAt    string `json:"createdAt"`
-	UpdatedAt    string `json:"updatedAt"`
+	ID                 string   `json:"id"`
+	IssueID            string   `json:"issueId"`
+	Number             int      `json:"number"`
+	Title              string   `json:"title"`
+	Description        string   `json:"description"`
+	CompletionCriteria string   `json:"completionCriteria"`
+	Brief              string   `json:"brief"`
+	Status             string   `json:"status"`
+	OwnerAgentID       string   `json:"ownerAgentId,omitempty"`
+	Branch             string   `json:"branch"`
+	MRURL              string   `json:"mrUrl"`
+	DependsOn          string   `json:"dependsOn"`
+	DependsOnIDs       []string `json:"dependsOnIds,omitempty"`
+	CreatedAt          string   `json:"createdAt"`
+	UpdatedAt          string   `json:"updatedAt"`
 
 	// Derived task-truth projection (read model; never persisted). Filled by
 	// the application layer on task reads; raw store rows carry zero values.
