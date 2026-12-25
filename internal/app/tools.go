@@ -574,6 +574,25 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		}
 	}
 
+	// PRD 4.4 request/decision content planning: validates recipients and
+	// decision targets/authorization before the overlap gate, and computes the
+	// auto-thread target for a single-decision approval message. A blocked
+	// batch still returns NOT_CAUGHT_UP with no side effects.
+	actor := agentActor(agent)
+	decisionPlans, perr := a.prepareSayBatchRequestDecisions(ctx, a.store, room, actor, batch)
+	if perr != nil {
+		if e, ok := shared.AsError(perr); ok {
+			return nil, e
+		}
+		return nil, internal(perr)
+	}
+	autoRoots := make(map[int]string, len(decisionPlans))
+	for i, p := range decisionPlans {
+		if p.autoThreadRootID != "" {
+			autoRoots[i] = p.autoThreadRootID
+		}
+	}
+
 	// Posting gate: the agent must have caught up in the target conversation
 	// scope (the same thread, or the main conversation for unthreaded sends);
 	// other threads' unread messages neither block nor get swallowed. Blocking
@@ -596,7 +615,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	if err != nil {
 		return nil, internal(err)
 	}
-	targets, terr := a.sayBatchTargets(ctx, a.store, room.ID, batch)
+	targets, terr := a.sayBatchTargets(ctx, a.store, room.ID, batch, autoRoots)
 	if terr != nil {
 		if e, ok := shared.AsError(terr); ok {
 			return nil, e
@@ -643,12 +662,24 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	)
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		now := nowString()
+		if len(decisionPlans) > 0 {
+			if verr := a.validateSayBatchDecisionPlanTx(ctx, q, room, actor, decisionPlans); verr != nil {
+				return verr
+			}
+		}
+		decisionActor, aerr := a.requestActorForInfo(ctx, q, actor)
+		if aerr != nil {
+			return aerr
+		}
 		for i, in := range batch.Messages {
 			kind := in.Kind
 			if kind == "" {
 				kind = shared.MessageText
 			}
 			threadRoot := firstNonEmpty(in.ReplyTo, batch.ReplyTo, in.ThreadRootID, batch.ThreadRootID)
+			if threadRoot == "" && i < len(decisionPlans) && decisionPlans[i].autoThreadRootID != "" {
+				threadRoot = decisionPlans[i].autoThreadRootID
+			}
 			var root shared.Message
 			if threadRoot != "" {
 				resolved, rerr := a.resolveThreadRoot(ctx, q, room.ID, threadRoot)
@@ -662,7 +693,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 			if err != nil {
 				return err
 			}
-			data, imageIDs, derr := a.normalizeMessageData(ctx, q, agentActor(agent), &agent, rooms.NormalizeData(in.Data))
+			data, imageIDs, derr := a.normalizeMessageData(ctx, q, actor, &agent, rooms.NormalizeData(in.Data))
 			if derr != nil {
 				return derr
 			}
@@ -690,6 +721,41 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 			}
 			if err := a.bindImageReferences(ctx, q, imageIDs, room.ID, msg.ID); err != nil {
 				return err
+			}
+			if i < len(decisionPlans) && len(decisionPlans[i].decisions) > 0 {
+				reason := strings.TrimSpace(msg.Content.PlainText())
+				for _, dp := range decisionPlans[i].decisions {
+					status := shared.RequestStatusRejected
+					if dp.dec.Approve {
+						status = shared.RequestStatusApproved
+					}
+					rec := shared.RequestDecisionRecord{
+						RequestMessageID:  dp.requestID,
+						DecisionMessageID: msg.ID,
+						Status:            status,
+						Approve:           dp.dec.Approve,
+						DecidedBy:         decisionActor,
+						DecidedAt:         now,
+						Reason:            reason,
+						UpdatedAt:         now,
+					}
+					if ierr := q.InsertRequestDecision(ctx, rec); ierr != nil {
+						return ierr
+					}
+					res, herr := a.invokeRequestDecisionHandlersTx(ctx, q, dp.reqMsg, dp.dec, msg)
+					if herr != nil {
+						return herr
+					}
+					if !requestResultEmpty(res) {
+						if _, uerr := q.UpdateRequestDecisionResult(ctx, dp.requestID, requestResultClean(res), now); uerr != nil {
+							return uerr
+						}
+					}
+				}
+				if aerr := a.auditWith(ctx, q, agentID, "request.decision", msg.ID, room.ID, msg.ID,
+					requestDecisionAuditDetails(room.ID, msg.ID, actor, decisionPlans[i].decisions)); aerr != nil {
+					return aerr
+				}
 			}
 			if root.ID != "" {
 				invited, perr := a.prepareThreadMessageTx(ctx, q, room, root, msg, validMentions, now)
@@ -752,6 +818,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	for _, m := range createdMsgs {
 		a.publish("message.created", map[string]any{"roomId": room.ID, "message": m})
 	}
+	a.publishRequestMessageUpdates(ctx, requestDecisionIDs(decisionPlans)...)
 	// Site changes first (their backlog includes these new messages); fanout
 	// then queues for members already sited here (dispatcher dedupes message ids).
 	a.PublishSiteChanges(ctx, changes)

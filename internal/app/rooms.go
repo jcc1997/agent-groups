@@ -407,6 +407,9 @@ func (a *App) BossSendMessage(ctx context.Context, roomID string, in shared.Boss
 	if kind == shared.MessageDecision {
 		return a.decideByActor(ctx, bossActor(), roomID, in)
 	}
+	if contentHasDecisionParts(in.Content) {
+		return a.bossRequestDecision(ctx, roomID, in)
+	}
 	return a.bossText(ctx, roomID, in)
 }
 

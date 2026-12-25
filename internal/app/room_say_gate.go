@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"sort"
+	"strings"
 
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/rooms"
@@ -18,19 +19,23 @@ type sayGateTarget struct {
 
 // sayBatchTargets resolves every message's reply target in a room_say batch
 // the same way insertion does, deduping targets so a batch may mix main and
-// several threads without checking/reporting a scope twice.
-func (a *App) sayBatchTargets(ctx context.Context, q ports.Queries, roomID string, batch rooms.SayBatch) ([]sayGateTarget, error) {
+// several threads without checking/reporting a scope twice. autoRoots maps a
+// message index to the request thread root used by single-decision approval
+// messages that have no explicit reply_to/threadRootId.
+func (a *App) sayBatchTargets(ctx context.Context, q ports.Queries, roomID string, batch rooms.SayBatch, autoRoots map[int]string) ([]sayGateTarget, error) {
 	out := make([]sayGateTarget, 0, len(batch.Messages))
 	seen := map[string]bool{}
-	for _, in := range batch.Messages {
-		raw := firstNonEmpty(in.ReplyTo, batch.ReplyTo, in.ThreadRootID, batch.ThreadRootID)
-		rootID := ""
-		if raw != "" {
-			root, err := a.resolveThreadRoot(ctx, q, roomID, raw)
-			if err != nil {
-				return nil, err
+	for i, in := range batch.Messages {
+		rootID := strings.TrimSpace(autoRoots[i])
+		if rootID == "" {
+			raw := firstNonEmpty(in.ReplyTo, batch.ReplyTo, in.ThreadRootID, batch.ThreadRootID)
+			if raw != "" {
+				root, err := a.resolveThreadRoot(ctx, q, roomID, raw)
+				if err != nil {
+					return nil, err
+				}
+				rootID = root.ID
 			}
-			rootID = root.ID
 		}
 		if seen[rootID] {
 			continue
@@ -160,18 +165,35 @@ func (a *App) markSayBlockersRead(ctx context.Context, agentID, roomID string, m
 	})
 }
 
+type sayBlockingRequestDetail struct {
+	Kind string `json:"kind"`
+	URL  string `json:"url,omitempty"`
+	Body string `json:"body"`
+}
+
+type sayBlockingDecisionDetail struct {
+	Request string `json:"request"`
+	Approve bool   `json:"approve"`
+	// Kind is the referenced request kind when it can be resolved.
+	Kind string `json:"kind,omitempty"`
+}
+
 // sayBlockingMessageDetail is the wire projection of one blocking new message
-// returned in NOT_CAUGHT_UP details.messages.
+// returned in NOT_CAUGHT_UP details.messages. Text stays the plain-text view;
+// request/decision objects are projected as optional structured summaries so
+// object-only blockers still show what they ask or decide.
 type sayBlockingMessageDetail struct {
-	ID           string `json:"id"`
-	Seq          int64  `json:"seq"`
-	RoomID       string `json:"roomId"`
-	ThreadRootID string `json:"threadRootId"`
-	AuthorID     string `json:"authorId"`
-	AuthorName   string `json:"authorName"`
-	AuthorRole   string `json:"authorRole"`
-	CreatedAt    string `json:"createdAt"`
-	Text         string `json:"text"`
+	ID           string                      `json:"id"`
+	Seq          int64                       `json:"seq"`
+	RoomID       string                      `json:"roomId"`
+	ThreadRootID string                      `json:"threadRootId"`
+	AuthorID     string                      `json:"authorId"`
+	AuthorName   string                      `json:"authorName"`
+	AuthorRole   string                      `json:"authorRole"`
+	CreatedAt    string                      `json:"createdAt"`
+	Text         string                      `json:"text"`
+	Requests     []sayBlockingRequestDetail  `json:"requests,omitempty"`
+	Decisions    []sayBlockingDecisionDetail `json:"decisions,omitempty"`
 }
 
 type sayBlockingDetails struct {
@@ -182,7 +204,7 @@ func (a *App) sayBlockingDetails(ctx context.Context, msgs []shared.Message) say
 	out := sayBlockingDetails{Messages: make([]sayBlockingMessageDetail, 0, len(msgs))}
 	for _, m := range msgs {
 		name, role := a.messageAuthorNameRole(ctx, m)
-		out.Messages = append(out.Messages, sayBlockingMessageDetail{
+		detail := sayBlockingMessageDetail{
 			ID:           m.ID,
 			Seq:          m.Seq,
 			RoomID:       m.RoomID,
@@ -192,7 +214,28 @@ func (a *App) sayBlockingDetails(ctx context.Context, msgs []shared.Message) say
 			AuthorRole:   role,
 			CreatedAt:    m.CreatedAt,
 			Text:         m.Content.PlainText(),
-		})
+		}
+		for _, part := range m.Content {
+			switch part.Type {
+			case shared.ContentTypeRequest:
+				if part.Request != nil {
+					detail.Requests = append(detail.Requests, sayBlockingRequestDetail{
+						Kind: part.Request.Kind, URL: part.Request.URL, Body: part.Request.Body,
+					})
+				}
+			case shared.ContentTypeDecision:
+				if part.Decision != nil {
+					dd := sayBlockingDecisionDetail{Request: part.Decision.Request, Approve: part.Decision.Approve}
+					if reqMsg, found, err := a.store.GetMessage(ctx, strings.TrimSpace(part.Decision.Request)); err == nil && found {
+						if reqPart, ok := firstRequestPart(reqMsg.Content); ok {
+							dd.Kind = reqPart.Kind
+						}
+					}
+					detail.Decisions = append(detail.Decisions, dd)
+				}
+			}
+		}
+		out.Messages = append(out.Messages, detail)
 	}
 	return out
 }

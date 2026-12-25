@@ -55,6 +55,14 @@ func (a *App) prepareThreadMessageTx(ctx context.Context, q ports.Queries, room 
 			}
 		}
 	}
+	// A Niuma-authored root (for example a main-conversation handback request
+	// approved into its own auto thread) participates in that thread so the
+	// decision reply reaches the requester.
+	if roles.niuma[root.AuthorID] {
+		if err := q.AddThreadFollower(ctx, root.ID, root.AuthorID); err != nil {
+			return nil, err
+		}
+	}
 	if roles.niuma[msg.AuthorID] {
 		if err := q.AddThreadFollower(ctx, root.ID, msg.AuthorID); err != nil {
 			return nil, err
