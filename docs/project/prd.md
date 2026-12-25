@@ -456,7 +456,7 @@ flowchart TB
 
 ### 大家都有的
 
-读项目、issue、task、Playbook、文档，搜索，写自己的空间。需要新增 `inbox` 和 `playbook_read`，其余现在就有。
+读项目、issue、task、Playbook、文档，搜索，写自己的空间。需要新增 `playbook_read`，`notice_list` 要改，其余现在就有。
 
 ### Boss 在页面上
 
@@ -487,7 +487,7 @@ flowchart TB
   U --> I{"你空闲吗？"}
   I -->|在忙| W["等这一轮结束"] --> I
   I -->|空闲| N["Hub 发 notice<br/>哪几个房间有未读"]
-  N --> R["inbox 看列表，room_read 看内容<br/>看过就算已读"]
+  N --> R["room_read 打开房间看内容<br/>看过就算已读"]
 ```
 
 #### 三个角色的 site
@@ -503,19 +503,45 @@ flowchart TB
 - **Boss 在团队房间说话**，没 @ 人就当作 @ 了 Leader。
 - **Boss 没有 site。** 它只是在看页面，走到哪都不影响消息送给谁。
 
-#### notice 长这样
+#### notice：Hub 可以推，Agent 也可以拉
+
+notice 只有一种，格式只有一份：
+
+```ts
+type Notice = {
+  rooms: {            // 有未读的房间，等回复的排在前面
+    room: string; name: string; project: string
+    unread: number; needsReply: boolean
+    latest: string    // 最新一句
+    url: string
+  }[]
+  system: { text: string; url: string }[]   // 不属于任何房间的事
+}
+```
+
+Agent 看到的样子：
 
 ```text
 你有 3 个房间有未读，其中 2 个在等你回复：
 · 小周 · 记账本      2 条  等你看：断网记账的 Frame
 · 小林 · 记账本      1 条  等你回复：「存储格式定了吗？」
 · 小陈 · 行业跟踪    1 条  汇报
-用 inbox 看全部，用 room_read 打开。
+系统通知 1 条：
+· Boss 把 #13 导出报表的优先级改成了高
 ```
+
+| | 谁发起 | 什么时候 | 内容 |
+|---|---|---|---|
+| **推** | Hub 发给 Agent | Agent 空闲，而且有没通知过的 | **完全一样** |
+| **拉** | Agent 调用 `notice_list` | 随时，比如办完一件，想看看还有什么 | **完全一样** |
+
+- 两边用同一段代码生成，不会出现推的和拉的对不上。
+- **拉过也算通知过**：Agent 自己看过一遍之后，Hub 不会马上又推一次同样的。
+- 房间的未读，`room_read` 之后才消失。系统通知只有一句话，看到就算已读。
 
 | 工具 | 说明 | |
 |---|---|---|
-| `inbox` | 所有有未读的房间：谁、几条、最新一句、哪个 issue、是不是在等你回复 | 新增，把 `notice_list` 并进来 |
+| `notice_list` | 拉一份当前的 notice | 改造，现在只有系统通知，加上房间未读 |
 | `room_read` | 默认给出未读的，看过就算已读；也能往前翻。不改变 site | 改造 |
 | `room_say` | 说话，可以带链接和请求，可以 @ 人，可以标「等回复」。CoS 说完 site 不变，Leader 说完就到了那个房间 | 改造 |
 | `room_enter` | Leader 换房间，过去后收到那里的未读 | 沿用 |
@@ -563,7 +589,7 @@ type Request = { type: 'request'; kind: 'handback' | 'final_rollup' | 'proposal'
 
 #### 不属于任何房间的事
 
-走现有的跨房间 `notices`，也在 `inbox` 里看得到：
+走现有的跨房间 `notices`，放在 notice 的「系统通知」里：
 
 | 系统通知 | 发给谁 |
 |---|---|
@@ -589,7 +615,7 @@ type Request = { type: 'request'; kind: 'handback' | 'final_rollup' | 'proposal'
 | 同一条通知反复送 | 送过就记下，不再送 | 〔沿用〕 |
 | **空闲 → 发未读 notice → Agent 看了没读 → 又空闲 → 又发** | Hub 记下每个房间**通知到第几条**。只有出现比它更新的消息才会再发，光是「还有未读」不发 | 〔新增〕 |
 
-- **通知到第几条**和**读到第几条**是两回事：没读也算通知过了。没读的一直留在 `inbox`，有新消息时一起提。
+- **通知到第几条**和**读到第几条**是两回事：没读也算通知过了。没读的用 `notice_list` 一直看得到，有新消息时也会一起提。
 - 自己说的话不算自己的未读。
 - **两个 Agent 互相客气**，「收到」「好的」来回不停：靠 skill 管，没有新内容就用 `no_reply`。这条在试跑时要专门看。
 
@@ -604,7 +630,8 @@ type Request = { type: 'request'; kind: 'handback' | 'final_rollup' | 'proposal'
 | Secretary 的 site 跟着 Boss | 〔改造〕固定成 CoS Chat，这是最关键的一处 |
 | 不在 site 的消息只留着、不提醒 | 〔改造〕空闲时发 notice |
 | `cursors`：每人每房间的已读位置 | 〔改造〕现在 `room_read` 不让它往前走，改成看过就算已读 |
-| `notices`、`notice_list`、`notice_read` | 〔改造〕并进 `inbox` |
+| `notices`、`notice_list` | 〔改造〕加上房间未读，推和拉用同一份 |
+| `notice_read` | 〔删除〕系统通知只有一句话，看到就算已读 |
 | `room_say` 的 @ | 〔改造〕现在只有 Boss 和 Secretary 的 @ 有作用；改成谁 @ 都有用，团队房间里只送给被 @ 的人 |
 | `no_reply`，以及一轮结束没说话时只提醒一次 | 〔沿用〕防死循环，见上面 |
 
@@ -1108,11 +1135,11 @@ CoS 只有一个，项目有很多个。它像人一样工作：**派出去就�
 | 要做到 | 怎么做 | 模块 |
 |---|---|---|
 | **不等** | 派出去这一轮就结束，对方有结果会变成未读 | 通知与投递 |
-| **先急后缓** | `inbox` 把等回复的排在前面，CoS 自己决定先看哪个 | 通知与投递、skill |
+| **先急后缓** | notice 把等回复的排在前面，CoS 自己决定先看哪个 | 通知与投递、skill |
 | **能打断** | Boss 的话直接插进正在进行的这一轮，答完再接着干。Claude、Codex、Pi、OpenCode 本身支持，Hub 现在没用上；DSH 要再确认 | Runtime 驱动 |
 | **不混** | 每次 `room_read` 只看一个房间，每条消息都标明是哪个 issue | 房间 |
 | **不忘** | 走到哪一步由 Hub 按 issue 状态算出来，用 `work_overview` 随时能看，不靠 CoS 自己记。它的空间只记 Hub 里没有的，比如 Boss 的偏好 | CoS、文档 |
-| **不漏** | 停下之前再看一遍 `inbox`；就算忘了，空闲时 Hub 也会发 notice | 通知与投递、skill |
+| **不漏** | 停下之前再用 `notice_list` 看一遍；就算忘了，空闲时 Hub 也会发 notice | 通知与投递、skill |
 | **读长东西** | 用 Runtime 自带的帮手先读，由 CoS 自己下判断。Hub 不另做一套 | skill 和提示词 |
 
 ### CoS Chat 和普通房间有什么不同
@@ -1128,7 +1155,7 @@ CoS 只有一个，项目有很多个。它像人一样工作：**派出去就�
 | **对方在忙时显示** | 工作中 | 具体在做什么，比如「在看记账本的 Frame」 |
 | **有人说话时** | 等这一轮结束 | Boss 的话马上插进去 |
 
-**`inbox` 和 `work_overview` 的区别**：`inbox` 是「谁找我」，`work_overview` 是「所有事走到哪了」。
+**`notice_list` 和 `work_overview` 的区别**：`notice_list` 是「谁找我」，`work_overview` 是「所有事走到哪了」。
 
 ## 4.11 CoS 怎么和多个 Leader 沟通
 
@@ -1165,7 +1192,7 @@ flowchart TB
 | `content` | 内容数组：文字、图片、链接、请求，见 4.4 |
 | `reply_to`、`decision` | 回复哪条；回复请求时写通过或不通过 |
 | `mentions` | @ 谁 |
-| `needs_reply` | 要对方回复，对方的 `inbox` 里会排在前面 |
+| `needs_reply` | 要对方回复，对方的 notice 里会排在前面 |
 | `interrupt` | 立刻打断对方，只有「停下」「方向变了」才用 |
 
 **话说重叠了怎么办**：CoS 正要回小林，小林又补了一句。这时发送会先退回来，附上新的那句，并算作已读，CoS 看完再决定怎么回。现在也有这层保护，但只会报错，看不到新的那句，要改。
@@ -1197,7 +1224,7 @@ CoS 是一个常驻的 Agent，**从头到尾只有一个会话**。它不会同
 调用  room_say(小林的房间, [ 先 Frame，存储部分等小周定。, 链接 /projects/jizhang/issues/12 ])
 返回  ok
 调用  room_say(开工了。小周做断网记账，小林做同步，Frame 出来我先看。)
-调用  inbox()
+调用  notice_list()
 返回  没有未读
 结束
 ```
@@ -1233,7 +1260,7 @@ notice  你有 3 个房间有未读，其中 2 个在等你回复：
 调用  room_read(小陈的房间)
 返回  小陈：五家看完三家，明天请你验收。
         看过就行，不用回
-调用  inbox()
+调用  notice_list()
 返回  没有未读
 结束
 ```
@@ -1260,7 +1287,7 @@ notice  你有 1 个房间有未读：
 调用  kb_read(/projects/jizhang/docs/storage-format)
 调用  room_say(小林的房间, issue: 12, 格式定了，在这个链接，按它来。id 和时间两项不会变。)
 返回  ok
-调用  inbox()
+调用  notice_list()
 返回  没有未读
 结束
 ```
@@ -1278,7 +1305,7 @@ notice  你有 1 个房间有未读：
 返回  没发出去。小林刚补了一句：「如果一边是删除呢？」
 调用  room_say(小林的房间, issue: 12, 以最后改的为准，删除也算一次修改。)
 返回  ok
-调用  inbox()
+调用  notice_list()
 返回  没有未读
 结束
 ```
@@ -1381,7 +1408,7 @@ sequenceDiagram
 | ② 聊需求 | CoS Chat、通知与投递 | CoS Chat、Boss 插话 |
 | ③ 建项目 | 项目、Playbook、issue、CoS Chat | Playbook、Boss 能改、CoS 能翻页 |
 | ④ 开工 | Agent 管理、Node | 模型列表 |
-| ⑤ 派 issue | issue、房间、通知与投递 | 消息内容数组、链接、未读、`inbox`、notice |
+| ⑤ 派 issue | issue、房间、通知与投递 | 消息内容数组、链接、未读、notice |
 | ⑥⑦ Frame | issue | issue 上的 Frame 字段 |
 | ⑧ Brief | task | task 上的 Brief 字段 |
 | ⑨ working | Runtime 驱动、Node | 模型告警、git 身份 |
@@ -1419,7 +1446,7 @@ sequenceDiagram
 | **开工前不派活** | 复述一遍，等 Boss 说「开工」 | CoS 不止一次抢跑 |
 | **Frame 通过再动手** | 交了 Frame 就等，可以先框下一个 issue | Leader 经常不等 |
 | **不能悄悄停下** | 每轮结束前，要么交回，要么说卡住，要么说清在等谁 | Boss 走开后，流程停住没人发现 |
-| **CoS 不漏事** | 停下前先看一遍 `inbox` 和 `work_overview` | 有事在等 CoS，它却停了 |
+| **CoS 不漏事** | 停下前先看一遍 `notice_list` 和 `work_overview` | 有事在等 CoS，它却停了 |
 | **CoS 只看不改项目代码** | 需要改就建 issue 派下去 | CoS 自己动手改了 |
 
 **这些也先不做**，核心流程跑通后，真的需要再加：
@@ -1782,7 +1809,7 @@ flowchart LR
 | L3 | P0 | 第 2 步 | CoS 说 Frame 哪里不行，Leader 改好再说 | 双方都收到对方的话；issue 上是改好的 Frame |
 | L4 | P0 | 第 2 步 | Leader 发两个 Proposal 请求，CoS 一个通过、一个不通过 | 通过的自动建好 issue，内容和请求一致；不通过的没有建；Leader 两个都收到结果 |
 | L5 | P0 | 第 2 步 | Leader 建 task、写 Brief，在团队房间 @ 一位 Niuma | 这位 Niuma 被叫醒并读到 Brief；同一房间的另一位没有被叫醒 |
-| L6 | P1 | 第 4 步 | Niuma 说卡住了，标上等回复 | Leader 被叫醒；`inbox` 里排在前面 |
+| L6 | P1 | 第 4 步 | Niuma 说卡住了，标上等回复 | Leader 被叫醒；notice 里排在前面 |
 | L7 | P0 | 第 2 步 | Niuma 发 Handback 请求，Leader 先不通过，再通过 | 不通过时 task 还是进行中，Niuma 收到原因；通过后变成完成 |
 | L8 | P0 | 第 2 步 | Leader 发 Final Rollup 请求，CoS 先不通过，再通过 | 不通过时 issue 还是进行中，Leader 收到原因；通过后变成完成 |
 | L9 | P0 | 第 2 步 | 从 I1 到 L8 连着走完，CoS 接着派第二个 issue | 中间 Boss 没有任何操作 |
@@ -1793,7 +1820,7 @@ flowchart LR
 | 编号 | 优先级 | 哪一步 | 用例 | 通过的标准 |
 |---|---|---|---|---|
 | N1 | P0 | 第 1 步 | CoS 在忙时，三位 Leader 先后发消息 | 这一轮结束前不打扰；结束后只收到一条 notice，列出三个房间 |
-| N2 | P0 | 第 1 步 | CoS 读完一个房间 | `inbox` 里只剩另外两个 |
+| N2 | P0 | 第 1 步 | 接着 N1，CoS 调用 `notice_list`，再读完一个房间，再调用一次 | 第一次拿到的和刚才推来的一模一样；第二次只剩另外两个房间；Hub 没有重复推 |
 | N3 | P0 | 第 1 步 | Leader 在团队房间时，CoS 在 Leader 房间说话 | Leader 空闲时收到 notice，`room_read` 能读到 |
 | N4 | P0 | 第 1 步 | CoS 去 Leader 房间说话 | 说完 site 还是 CoS Chat |
 | N5 | P1 | 第 4 步 | 发消息时，对方刚好又说了一句 | 先不发出去，返回新的那句；再发一次就成功 |
