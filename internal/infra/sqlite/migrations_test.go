@@ -2,6 +2,9 @@ package sqlite
 
 import (
 	"database/sql"
+	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -517,5 +520,51 @@ func TestSeedPlatformPersonasIdempotentAndNonDestructive(t *testing.T) {
 	}
 	if err := reopened.QueryRow(`SELECT count(*) FROM persona_templates`).Scan(&count); err != nil || count != 5 {
 		t.Fatalf("count after reopen = %d err=%v, want 5", count, err)
+	}
+}
+
+func TestMigrationListValidation(t *testing.T) {
+	cases := []struct {
+		name string
+		migs []migration
+		want string
+	}{
+		{
+			name: "base version entry",
+			migs: []migration{{version: BaseVersion, name: "base", sql: "CREATE TABLE x (id TEXT);"}},
+			want: "after base v100",
+		},
+		{
+			name: "below base",
+			migs: []migration{{version: 99, name: "old", sql: "CREATE TABLE x (id TEXT);"}},
+			want: "after base v100",
+		},
+		{
+			name: "descending",
+			migs: []migration{
+				{version: 102, name: "v102", sql: "CREATE TABLE y (id TEXT);"},
+				{version: 101, name: "v101", sql: "CREATE TABLE x (id TEXT);"},
+			},
+			want: "strictly ascending",
+		},
+		{
+			name: "duplicate",
+			migs: []migration{
+				{version: 101, name: "v101", sql: "CREATE TABLE x (id TEXT);"},
+				{version: 101, name: "v101 again", sql: "CREATE TABLE y (id TEXT);"},
+			},
+			want: "strictly ascending",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "hub.db")
+			if _, err := openWithMigrations(path, tc.migs); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("openWithMigrations error = %v, want containing %q", err, tc.want)
+			}
+			if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("invalid migration list touched the database path: err=%v", err)
+			}
+		})
 	}
 }

@@ -481,3 +481,150 @@ func TestSymlinkedDataDir(t *testing.T) {
 		}
 	})
 }
+
+// Version 0 is a fresh database (header written before the first schema tx
+// commits), not old-format data; old format is v1–99.
+func TestVersionZeroIsFresh(t *testing.T) {
+	t.Run("plain v0 header", func(t *testing.T) {
+		dir := t.TempDir()
+		dbPath := filepath.Join(dir, "hub.db")
+		raw, err := sql.Open("sqlite", dbPath)
+		if err != nil {
+			t.Fatalf("open raw sqlite: %v", err)
+		}
+		raw.SetMaxOpenConns(1)
+		for _, stmt := range []string{`CREATE TABLE tmp (id TEXT)`, `DROP TABLE tmp`} {
+			if _, err := raw.Exec(stmt); err != nil {
+				raw.Close()
+				t.Fatalf("raw exec %q: %v", stmt, err)
+			}
+		}
+		if err := raw.Close(); err != nil {
+			t.Fatalf("close raw sqlite: %v", err)
+		}
+		if got := headerUserVersion(t, dbPath); got != 0 {
+			t.Fatalf("raw fixture user_version = %d, want 0", got)
+		}
+		before := snapshotDir(t, dir)
+		if err := CheckDataDir(dir); err != nil {
+			t.Fatalf("CheckDataDir v0: %v", err)
+		}
+		if diff := snapshotDiff(before, snapshotDir(t, dir)); len(diff) > 0 {
+			t.Fatalf("CheckDataDir changed v0 dir: %v", diff)
+		}
+		db, err := Open(dbPath)
+		if err != nil {
+			t.Fatalf("Open v0: %v", err)
+		}
+		defer func() { _ = db.Close() }()
+		if v, _ := db.SchemaVersion(); v != BaseVersion {
+			t.Fatalf("user_version after Open v0 = %d, want %d", v, BaseVersion)
+		}
+	})
+
+	t.Run("v0 with non-empty wal", func(t *testing.T) {
+		staging := t.TempDir()
+		stageDB := filepath.Join(staging, "hub.db")
+		raw, err := sql.Open("sqlite", "file:"+stageDB+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
+		if err != nil {
+			t.Fatalf("open staging: %v", err)
+		}
+		raw.SetMaxOpenConns(1)
+		for _, stmt := range []string{`CREATE TABLE tmp (id TEXT)`, `DROP TABLE tmp`} {
+			if _, err := raw.Exec(stmt); err != nil {
+				raw.Close()
+				t.Fatalf("stage exec %q: %v", stmt, err)
+			}
+		}
+		walInfo, err := os.Stat(stageDB + "-wal")
+		if err != nil || walInfo.Size() == 0 {
+			raw.Close()
+			t.Fatalf("staging wal missing/empty: info=%v err=%v", walInfo, err)
+		}
+		if got := headerUserVersion(t, stageDB); got != 0 {
+			raw.Close()
+			t.Fatalf("staging header user_version = %d, want 0", got)
+		}
+		dir := t.TempDir()
+		if err := copyFile(stageDB, filepath.Join(dir, "hub.db")); err != nil {
+			raw.Close()
+			t.Fatalf("copy db: %v", err)
+		}
+		if err := copyFile(stageDB+"-wal", filepath.Join(dir, "hub.db-wal")); err != nil {
+			raw.Close()
+			t.Fatalf("copy wal: %v", err)
+		}
+		raw.Close()
+
+		before := snapshotDir(t, dir)
+		if err := CheckDataDir(dir); err != nil {
+			t.Fatalf("CheckDataDir v0 wal: %v", err)
+		}
+		if diff := snapshotDiff(before, snapshotDir(t, dir)); len(diff) > 0 {
+			t.Fatalf("CheckDataDir changed v0 wal dir: %v", diff)
+		}
+		db, err := Open(filepath.Join(dir, "hub.db"))
+		if err != nil {
+			t.Fatalf("Open v0 wal: %v", err)
+		}
+		defer func() { _ = db.Close() }()
+		if v, _ := db.SchemaVersion(); v != BaseVersion {
+			t.Fatalf("user_version after Open v0 wal = %d, want %d", v, BaseVersion)
+		}
+	})
+}
+
+// A truncated or corrupt file that still starts with a valid SQLite magic and
+// a v100 header must be refused before the hub creates any files.
+func TestRefusesTruncatedOrCorruptValidHeader(t *testing.T) {
+	fullDir := t.TempDir()
+	fullPath := filepath.Join(fullDir, "hub.db")
+	db, err := Open(fullPath)
+	if err != nil {
+		t.Fatalf("Open full: %v", err)
+	}
+	_ = db.Close()
+	full, err := os.ReadFile(fullPath)
+	if err != nil {
+		t.Fatalf("read full db: %v", err)
+	}
+	if headerUserVersion(t, fullPath) != BaseVersion {
+		t.Fatalf("full db version = %d, want %d", headerUserVersion(t, fullPath), BaseVersion)
+	}
+
+	badHeader := append([]byte(nil), full...)
+	badHeader[16], badHeader[17] = 0x00, 0x03 // invalid page size 3
+
+	cases := []struct {
+		name string
+		data []byte
+	}{
+		{name: "100-byte prefix", data: full[:100]},
+		{name: "bad page size", data: badHeader},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			dbPath := filepath.Join(dir, "hub.db")
+			if err := os.WriteFile(dbPath, tc.data, 0o600); err != nil {
+				t.Fatalf("write corrupt db: %v", err)
+			}
+			before := snapshotDir(t, dir)
+			err := CheckDataDir(dir)
+			var ref *RefusalError
+			if !errors.As(err, &ref) || !strings.Contains(err.Error(), "不是有效的 SQLite 数据库") || !strings.Contains(err.Error(), "未改动") {
+				t.Fatalf("CheckDataDir error = %v, want invalid SQLite refusal", err)
+			}
+			if diff := snapshotDiff(before, snapshotDir(t, dir)); len(diff) > 0 {
+				t.Fatalf("CheckDataDir changed corrupt dir: %v", diff)
+			}
+			_, err = Open(dbPath)
+			if !errors.As(err, &ref) || !strings.Contains(err.Error(), "不是有效的 SQLite 数据库") {
+				t.Fatalf("Open error = %v, want invalid SQLite refusal", err)
+			}
+			if diff := snapshotDiff(before, snapshotDir(t, dir)); len(diff) > 0 {
+				t.Fatalf("Open changed corrupt dir: %v", diff)
+			}
+		})
+	}
+}

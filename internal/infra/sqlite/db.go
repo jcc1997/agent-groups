@@ -31,6 +31,9 @@ func Open(path string) (*DB, error) {
 
 // openWithMigrations is the test seam for after-release migrations.
 func openWithMigrations(path string, migs []migration) (*DB, error) {
+	if err := validateMigrations(migs); err != nil {
+		return nil, err
+	}
 	if err := checkDatabaseFile(path, path, latestVersion(migs)); err != nil {
 		return nil, err
 	}
@@ -96,6 +99,22 @@ func latestVersion(migs []migration) int {
 	return v
 }
 
+// validateMigrations enforces strictly ascending versions after BaseVersion so
+// a misordered or duplicated list is rejected instead of silently skipped.
+func validateMigrations(migs []migration) error {
+	prev := BaseVersion
+	for _, m := range migs {
+		if m.version <= BaseVersion {
+			return fmt.Errorf("migration v%d must be after base v%d", m.version, BaseVersion)
+		}
+		if m.version <= prev {
+			return fmt.Errorf("migrations must be strictly ascending: v%d after v%d", m.version, prev)
+		}
+		prev = m.version
+	}
+	return nil
+}
+
 // LatestVersion is the schema version this binary expects.
 var LatestVersion = latestVersion(migrations)
 
@@ -106,6 +125,9 @@ func (db *DB) Migrate() error {
 }
 
 func (db *DB) migrateWith(migs []migration) error {
+	if err := validateMigrations(migs); err != nil {
+		return err
+	}
 	current, err := db.SchemaVersion()
 	if err != nil {
 		return err
@@ -126,9 +148,6 @@ func (db *DB) migrateWith(migs []migration) error {
 	for _, m := range migs {
 		if m.version <= current {
 			continue
-		}
-		if m.version <= BaseVersion {
-			return fmt.Errorf("migration v%d must be after base v%d", m.version, BaseVersion)
 		}
 		if err := db.apply(m); err != nil {
 			return err
