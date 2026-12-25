@@ -501,6 +501,7 @@ func (a *App) fanoutRoomMessage(ctx context.Context, roomID, authorAgentID strin
 	for _, agentID := range a.fanoutRecipients(ctx, roomID, authorAgentID, msg) {
 		a.dispatcher.enqueue(agentID, []shared.Message{msg}, roomID)
 	}
+	a.triggerNoticeForRoom(ctx, roomID, authorAgentID)
 }
 
 // fanoutRecipients resolves the agents a new room message should be queued
@@ -607,6 +608,9 @@ func (a *App) enqueueSendBatch(ctx context.Context, roomID, authorAgentID string
 			dedup = append(dedup, m)
 		}
 		a.dispatcher.enqueue(agentID, dedup, roomID)
+	}
+	if len(msgs) > 0 {
+		a.triggerNoticeForRoom(ctx, roomID, authorAgentID)
 	}
 }
 

@@ -445,10 +445,13 @@ func TestOfficeMessageToStoppedNiumaFailureVisibleToLeader(t *testing.T) {
 			if len(rawIDs) != 1 || rawIDs[0] != firstID {
 				t.Fatalf("notice messageIds = %#v, want [%s]", rawIDs, firstID)
 			}
-			// The notice is delivered into the leader's runtime envelope as a readable pending notice.
-			waitUntil(t, "leader receives delivery.failed envelope", func() bool {
+			// The notice is pushed through the unified notice system (system - 1,
+			// one-line payload.message, not the old pending_notices merge).
+			waitUntil(t, "leader receives delivery.failed notice push", func() bool {
 				for _, s := range env.rt.sendsFor(leaderID) {
-					if strings.Contains(s.text, "kind=delivery.failed") && strings.Contains(s.text, "Fast Diana") && strings.Contains(s.text, "agent is "+tc.status) {
+					if strings.Contains(s.text, "system - 1") && strings.Contains(s.text, "- Fast Diana") &&
+						strings.Contains(s.text, "未收到消息") && strings.Contains(s.text, "agent is "+tc.status) &&
+						!strings.Contains(s.text, "pending_notices") {
 						return true
 					}
 				}

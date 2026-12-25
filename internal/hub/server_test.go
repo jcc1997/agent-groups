@@ -311,10 +311,13 @@ func TestMCPWhoAmIAndRoomSayAndNoReply(t *testing.T) {
 	for _, tool := range tools {
 		names[tool.(map[string]any)["name"].(string)] = true
 	}
-	for _, want := range []string{"whoami", "room_read", "room_say", "no_reply", "notice_list", "notice_read", "acceptance_submit"} {
+	for _, want := range []string{"whoami", "room_read", "room_say", "no_reply", "notice_list", "acceptance_submit"} {
 		if !names[want] {
 			t.Fatalf("tool %q missing from %v", want, names)
 		}
+	}
+	if names["notice_read"] {
+		t.Fatalf("deleted tool notice_read still listed in %v", names)
 	}
 
 	who, errPayload := env.toolData(mcpToken, "whoami", map[string]any{})
@@ -450,24 +453,38 @@ func TestApprovalCardAndBossDecision(t *testing.T) {
 		t.Fatalf("duplicate decision status = %d, want 409", status)
 	}
 
-	// Decision is delivered to the agent.
-	sends := env.waitSends(agentID, 1)
-	if len(sends) == 0 || !strings.Contains(sends[len(sends)-1].text, "decision") {
-		t.Fatalf("decision delivery missing: %+v", sends)
+	// Decision is delivered to the agent as a normal room envelope, followed by
+	// the unified notice push containing the resolution as a system line.
+	sends := env.waitSends(agentID, 2)
+	seenDecision := false
+	seenNotice := false
+	for _, s := range sends {
+		if strings.Contains(s.text, "[decision]") {
+			seenDecision = true
+		}
+		if strings.Contains(s.text, "system - 1") && strings.Contains(s.text, "- approval.resolved") {
+			seenNotice = true
+			if strings.Contains(s.text, "pending_notices") {
+				t.Fatalf("notice push used legacy pending_notices: %+v", s)
+			}
+		}
+	}
+	if !seenDecision || !seenNotice {
+		t.Fatalf("leader sends = %+v, want decision + unified notice", sends)
 	}
 
-	// The leader inbox got the resolution notice (it may already be merged into
-	// the delivery envelope and marked delivered).
+	// The push already marked the system notice delivered; pulling returns the
+	// unified {rooms, system} shape with no pending system line left.
 	notices, errPayload := env.toolData(mcpToken, "notice_list", map[string]any{})
 	if errPayload != nil {
 		t.Fatalf("notice_list error: %v", errPayload)
 	}
-	noticeList := notices.(map[string]any)["notices"].([]any)
-	if len(noticeList) < 1 {
-		t.Fatalf("notices = %v, want >=1", noticeList)
+	noticeShape := notices.(map[string]any)
+	if _, ok := noticeShape["rooms"].([]any); !ok {
+		t.Fatalf("notice_list rooms = %#v", noticeShape["rooms"])
 	}
-	if got := noticeList[0].(map[string]any)["kind"]; got != "approval.resolved" {
-		t.Fatalf("notice kind = %v", got)
+	if got := noticeShape["system"].([]any); len(got) != 0 {
+		t.Fatalf("notice_list system = %v, want empty after push delivered it", got)
 	}
 }
 

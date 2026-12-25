@@ -212,6 +212,9 @@ func (a *App) reconcileHelloAgents(ctx context.Context, nodeID string, snapshot 
 		a.log.Info("hello reconcile: agent status converged", "nodeId", nodeID, "agentId", ag.ID,
 			"from", ag.Status, "to", to, "processState", snap.ProcessState, "inSnapshot", inSnapshot)
 		a.publishAgentStatus(ctx, ag.ID, "reconcile")
+		if to == shared.AgentIdle {
+			a.scheduleNoticeCheck(ctx, ag.ID)
+		}
 	}
 }
 

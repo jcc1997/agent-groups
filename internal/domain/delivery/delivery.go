@@ -93,13 +93,6 @@ func RenderEnvelopeWithRoots(messages []shared.Message, notices []shared.Notice,
 		}
 	}
 
-	if len(notices) > 0 {
-		b.WriteString(fmt.Sprintf("pending_notices: %d 条（inbox，详情用 notice_list/notice_read）\n", len(notices)))
-		for _, n := range notices {
-			fmt.Fprintf(&b, "- notice %s kind=%s payload=%s\n", n.ID, n.Kind, string(n.Payload))
-		}
-	}
-
 	b.WriteString("note: 回复必须用 room_say；知会/审批卡也用 room_say；无需回复调用 no_reply。\n")
 	return b.String()
 }
@@ -229,11 +222,6 @@ func firstNonEmptyString(values ...string) string {
 		}
 	}
 	return ""
-}
-
-// RenderNoticesOnly renders a notices-only push (idle inbox flush).
-func RenderNoticesOnly(notices []shared.Notice) string {
-	return RenderEnvelope(nil, notices, nil)
 }
 
 // CoalesceMessageIDs returns the message ids of a batch in order.

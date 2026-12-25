@@ -71,18 +71,13 @@ func init() {
 		"type":"object",
 		"properties":{"reason":{"type":"string","description":"无需回复的原因"}},
 		"additionalProperties":false}`, toolNoReply)
-	registerTool("notice_list", "列出本 agent 的通知（inbox：平台→agent 跨房间通知）。", `{
+	registerTool("notice_list", "查看当前 notice：有未读的房间（按等待最久的在前，含未读条数与最新一条纯文字摘要）和系统通知（一句话）。看到即视为已通知；拉取会推进房间 notified_seq 并把系统通知标为已送达（未读仍以 room_read 为准）。status/limit 兼容保留但不再使用。", `{
 		"type":"object",
 		"properties":{
-			"status":{"type":"string","enum":["pending","delivered"]},
-			"limit":{"type":"integer","minimum":1,"maximum":200,"description":"默认 50"}
+			"status":{"type":"string","enum":["pending","delivered"],"description":"兼容保留，忽略"},
+			"limit":{"type":"integer","minimum":1,"maximum":200,"description":"兼容保留，忽略"}
 		},
 		"additionalProperties":false}`, toolNoticeList)
-	registerTool("notice_read", "读取一条通知详情并标记已读（只能读自己的）。", `{
-		"type":"object",
-		"properties":{"noticeId":{"type":"string"}},
-		"required":["noticeId"],
-		"additionalProperties":false}`, toolNoticeRead)
 	registerTool("acceptance_submit", "提交验收：在 leader 房间对话流发验收卡（leader 专用；cos 不建验收，可用 room_say kind=decision 代 boss 裁决，由负责 leader 提交）。一张卡可关联多个 issue（issueIds，兼容单 issueId）。", `{
 		"type":"object",
 		"properties":{
@@ -127,7 +122,7 @@ func init() {
 
 // ToolSpecs returns the MCP tools in a stable order (D3 §1.5 tools/list).
 func (a *App) ToolSpecs() []ToolSpec {
-	order := []string{"whoami", "room_read", "room_say", "no_reply", "notice_list", "notice_read", "acceptance_submit", "acceptance_withdraw", "acceptance_supersede"}
+	order := []string{"whoami", "room_read", "room_say", "no_reply", "notice_list", "acceptance_submit", "acceptance_withdraw", "acceptance_supersede"}
 	seen := map[string]bool{}
 	out := make([]ToolSpec, 0, len(toolRegistry))
 	for _, name := range order {
@@ -804,9 +799,12 @@ func toolNoReply(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	return map[string]any{"turnId": id.New("turn"), "marked": "no_reply"}, nil
 }
 
-// ----- notice_list / notice_read -----
+// ----- notice_list -----
 
 func toolNoticeList(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	// status/limit remain accepted for compatibility but are ignored: the
+	// unified notice always reflects all currently visible unread rooms and
+	// pending system notices.
 	var args struct {
 		Status string `json:"status"`
 		Limit  int    `json:"limit"`
@@ -817,39 +815,12 @@ func toolNoticeList(ctx context.Context, a *App, agentID string, raw json.RawMes
 	if _, err := loadAgent(ctx, a, agentID); err != nil {
 		return nil, err
 	}
-	notices, err := a.store.ListNotices(ctx, agentID, args.Status, args.Limit)
+	built, err := a.buildNotice(ctx, agentID)
 	if err != nil {
 		return nil, internal(err)
 	}
-	return map[string]any{"notices": notices}, nil
-}
-
-func toolNoticeRead(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
-	var args struct {
-		NoticeID string `json:"noticeId"`
-	}
-	if derr := decodeArgs(raw, &args); derr != nil {
-		return nil, derr
-	}
-	if strings.TrimSpace(args.NoticeID) == "" {
-		return nil, shared.BadArg("noticeId is required")
-	}
-	if _, err := loadAgent(ctx, a, agentID); err != nil {
-		return nil, err
-	}
-	notices, err := a.store.ListNotices(ctx, agentID, "", 200)
-	if err != nil {
+	if err := a.markNoticeNotified(ctx, agentID, built); err != nil {
 		return nil, internal(err)
 	}
-	for _, n := range notices {
-		if n.ID != args.NoticeID {
-			continue
-		}
-		if err := a.store.MarkNoticesDelivered(ctx, []string{n.ID}, nowString()); err != nil {
-			return nil, internal(err)
-		}
-		n.Status = shared.NoticeDelivered
-		return n, nil
-	}
-	return nil, shared.NotFound("notice not found")
+	return built.Summary, nil
 }
