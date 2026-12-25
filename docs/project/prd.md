@@ -1121,31 +1121,142 @@ Leader 对 CoS 说话也有 `needs_reply`。**Hub 靠它分轻重**：标了的�
 
 **话说重叠了怎么办**：CoS 正要回小林，小林又补了一句。这时发送会先退回来，附上新的那句，CoS 看完再决定怎么回。现在也有这层保护，但只会报错，CoS 拿不到新的那句，要改。
 
-### 几位 Leader 同时找来
+### 从 CoS 的角度看：实际的调用过程
+
+CoS 是一个常驻的 Agent，**从头到尾只有一个会话**。它不会同时和几个人说话，而是一轮一轮地办：
 
 ```mermaid
-sequenceDiagram
-  participant W as 小周
-  participant N as 小林
-  participant Z as 小陈
-  participant H as Hub 队列
-  participant C as CoS
-  W->>H: 交 Frame，等 CoS 看
-  H->>C: 第 1 件：小周的 Frame
-  N->>H: 提问，在等回复
-  Z->>H: 平常汇报
-  W->>H: 又问了一句，在等回复
-  Note over H: 等回复的先来后到，汇报排最后
-  C->>W: frame_review 通过
-  H->>C: 第 2 件：小林的提问
-  C->>N: 回答
-  H->>C: 第 3 件：小周的提问
-  C->>W: 回答
-  H->>C: 第 4 件：小陈的汇报
-  Note over C: 看过就行，不用回
+flowchart LR
+  Q["Hub 从队列里<br/>取最急的一件"] --> I["作为一条新消息<br/>发进 CoS 的会话"]
+  I --> T["CoS 思考，调用工具"]
+  T -->|还要继续| T
+  T -->|办完了| E["这一轮结束"]
+  E --> Q
+  B["Boss 说话"] -.->|直接插进这一轮| T
 ```
 
-**排队的规则**：
+- **收**：Hub 把消息发进会话，CoS 不用轮询，也不用自己去房间里看。
+- **发**：对谁说话、改什么数据，都是调用工具。工具马上返回，**不等对方回复**。
+- **停**：该调的调完，这一轮就结束。对方的回复会成为以后的某一轮。
+- 不调工具、只写在输出里的字，谁也看不到。
+
+下面是两个项目、三位 Leader 时，连续的七轮。
+
+**第 1 轮 · Boss 说开工**
+
+```text
+收到  [CoS Chat] Boss：开工        Boss 正在看 /projects/jizhang
+
+调用  node_list()
+返回  Mac：在线，Claude Code，可用模型 opus、sonnet
+调用  agent_create(role: leader, name: 小周, project: 记账本, node: Mac, model: opus)
+返回  ok，/team/xiaozhou
+调用  agent_create(role: leader, name: 小林, project: 记账本, node: Mac, model: opus)
+返回  ok，/team/xiaolin
+调用  issue_dispatch(issue: 11 断网记账, to: 小周, note: 先做这个，同步要靠它)
+返回  ok，已送达
+调用  issue_dispatch(issue: 12 联网同步, to: 小林, note: 先 Frame，存储部分等小周定)
+返回  ok，已送达
+调用  boss_say(开工了。小周做断网记账，小林做同步，Frame 出来我先看。)
+结束
+```
+
+一轮里可以给几位 Leader 派活，派完就结束，不等他们。
+
+**第 2 轮 · 小周交了 Frame**
+
+```text
+收到  [记账本 / 断网记账] Leader 小周 交了 Frame 第 1 版，等你看
+      /projects/jizhang/issues/11?frame=1
+
+调用  issue_read(issue: 11)
+返回  想要的结果、Frame 全文、同项目里正在做的其他 issue 动哪里
+调用  shell：在自己的空间里拉代码，看记账页现在怎么存数据
+调用  frame_review(issue: 11, version: 1, decision: return, items: [
+        { 第 2 条, 「离线体验良好」没法检查。写成具体操作和看到的结果 } ])
+返回  ok，状态回到框定中，小周已收到
+结束
+```
+
+**第 3 轮 · 小林提问，要先问小周**
+
+```text
+收到  [记账本 / 联网同步] Leader 小林 在等你回复
+      小林：小周那边的存储格式定了吗？
+
+调用  room_say(to: 小周, issue: 11, needs_reply: true,
+        请把存储格式写成项目文档，标明哪些以后不会变。小林要按它做同步。)
+返回  ok，已送达
+调用  room_say(to: 小林, issue: 12,
+        还没定，我在问小周。你先框同步的触发和去重，格式那部分留着。)
+返回  ok，已送达
+结束
+```
+
+CoS 没有停下来等小周。「在等小周」由 Hub 记着。
+
+**第 4 轮 · 正在看 Frame，Boss 插话**
+
+```text
+收到  [记账本 / 断网记账] Leader 小周 交了 Frame 第 2 版，等你看
+
+调用  issue_read(issue: 11)
+返回  Frame 第 2 版，和第 1 版的差别
+插入  [CoS Chat] Boss：记账本怎么样了？
+调用  boss_say(断网记账的 Frame 改了第 2 版，我正在看。同步在等它的存储格式。)
+返回  ok
+      接着看刚才的 Frame
+调用  frame_review(issue: 11, version: 2, decision: approve)
+返回  ok，状态变成进行中，建好 3 个 task，小周已收到
+结束
+```
+
+**第 5 轮 · 小周回了，接回小林那件事**
+
+```text
+收到  [记账本 / 断网记账] Leader 小周 回复了你的问题
+      你问的：请把存储格式写成项目文档（为了 12 联网同步，小林在等）
+      小周：写好了 /projects/jizhang/docs/storage-format
+
+调用  kb_read(/projects/jizhang/docs/storage-format)
+返回  文档全文
+调用  room_say(to: 小林, issue: 12, 格式定了，在这个链接，按它来。id 和时间两项不会变。)
+返回  ok，已送达
+结束
+```
+
+中间隔了一轮别的事，CoS 还能接上，是因为**消息里带着当初问的是什么、为了谁**，不靠它自己记。
+
+**第 6 轮 · 另一个项目的平常汇报**
+
+```text
+收到  [行业跟踪 / 竞品周报] Leader 小陈 汇报
+      小陈：五家看完三家，明天请你验收。
+
+      看过就行，不用回
+结束
+```
+
+**第 7 轮 · 发消息时，对方刚好又说了一句**
+
+```text
+收到  [记账本 / 联网同步] Leader 小林 在等你回复
+      小林：断网时改了同一笔账，以哪边为准？
+
+调用  room_say(to: 小林, issue: 12, 以最后改的为准。)
+返回  没发出去。小林刚补了一句：「如果一边是删除呢？」
+调用  room_say(to: 小林, issue: 12, 以最后改的为准，删除也算一次修改。)
+返回  ok，已送达
+调用  work_overview()
+返回  等你处理：无。在等别人：小周做 11，小林框 12，小陈做 21
+结束
+```
+
+队列空了，CoS 停下，等下一条消息叫醒它。
+
+**会话太长怎么办**：一个会话装着所有项目，迟早会被 Runtime 压缩，早先的细节会丢。所以每条收到的消息都自带上下文，状态随时能用 `work_overview` 和 `issue_read` 查，**丢了旧对话也能接着办**。Boss 的偏好和 CoS 学到的做法，写在它自己的空间里。
+
+### 先办哪一件
 
 1. Boss 的话最先，还能插进正在办的这件事。
 2. 有人在等 CoS 的，排在前面。其中优先级高的 issue 先办，一样高就先来后到。
