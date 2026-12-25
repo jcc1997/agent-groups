@@ -667,10 +667,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	// then queues for members already sited here (dispatcher dedupes message ids).
 	a.PublishSiteChanges(ctx, changes)
 	a.markTurnVisible(agentID, room.ID)
-	a.enqueueThreadInvites(ctx, room.ID, pendingInvite)
-	for _, m := range createdMsgs {
-		a.fanoutRoomMessage(ctx, room.ID, agentID, m)
-	}
+	a.enqueueSendBatch(ctx, room.ID, agentID, createdMsgs, pendingInvite)
 	return map[string]any{"messages": createdMsgs}, nil
 }
 

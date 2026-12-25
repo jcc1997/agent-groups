@@ -96,11 +96,3 @@ func threadInvitesFor(root, msg shared.Message, agentIDs []string) []pendingThre
 	}
 	return out
 }
-
-// enqueueThreadInvites queues the root + inviting thread message batch ahead of
-// normal fanout; fanout dedupes the message id inside the coalescing window.
-func (a *App) enqueueThreadInvites(ctx context.Context, roomID string, invites []pendingThreadInvite) {
-	for _, inv := range invites {
-		a.dispatcher.enqueue(inv.agentID, inv.messages, roomID)
-	}
-}

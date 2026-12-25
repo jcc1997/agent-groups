@@ -464,3 +464,104 @@ func itoa64(n int64) string {
 	b, _ := json.Marshal(n)
 	return string(b)
 }
+
+func batchThreadMessage(rootID, text string) map[string]any {
+	m := map[string]any{"kind": "text", "content": []any{text}}
+	if rootID != "" {
+		m["threadRootId"] = rootID
+	}
+	return m
+}
+
+func sayBatchInOffice(t *testing.T, e *m7Env, agentID, roomID string, mentions []string, messages ...map[string]any) []map[string]any {
+	t.Helper()
+	args := map[string]any{"roomId": roomID, "messages": messages}
+	if mentions != nil {
+		args["mentions"] = mentions
+	}
+	out, terr := e.callTool(agentID, "room_say", args)
+	if terr != nil {
+		t.Fatalf("batch room_say %s in %s: %v", agentID, roomID, terr)
+	}
+	return officeSentMessages(t, out)
+}
+
+func messageIndex(t *testing.T, envelope, needle string) int {
+	t.Helper()
+	idx := strings.Index(envelope, needle)
+	if idx < 0 {
+		t.Fatalf("envelope missing %q:\n%s", needle, envelope)
+	}
+	return idx
+}
+
+// TestThreadInviteBatchOrdering checks that an invite batch and ordinary
+// fanout messages from the same room_say batch merge in global-seq order, so
+// the envelope's latest_seq is the maximum seq even when earlier messages were
+// queued after an invite (main-then-thread), or several threads were invited
+// in one batch.
+func TestThreadInviteBatchOrdering(t *testing.T) {
+	t.Run("main then thread invite", func(t *testing.T) {
+		e, leader, _, office, niuma := newOfficeWithNiuma(t, "阿花", "阿牛")
+		a, b := niuma[0], niuma[1]
+		root := sayInOffice(t, e, leader, office, "", []string{a}, "root one")
+		e.waitSends(a, 1)
+		e.waitCaughtUp(a, office)
+
+		sent := sayBatchInOffice(t, e, a, office, []string{b},
+			batchThreadMessage("", "main for B"),
+			batchThreadMessage(messageID(t, root), "thread reply"),
+		)
+		if len(sent) != 2 || messageSeq(t, sent[0]) != 2 || messageSeq(t, sent[1]) != 3 {
+			t.Fatalf("batch seqs = %v, want main=2 thread=3", sent)
+		}
+		bSends := e.waitSends(b, 1)
+		if len(bSends) != 1 {
+			t.Fatalf("B sends = %d, want one coalesced batch:\n%+v", len(bSends), bSends)
+		}
+		env := bSends[0].text
+		iRoot := messageIndex(t, env, "#1 [text]")
+		iMain := messageIndex(t, env, "#2 [text]")
+		iThread := messageIndex(t, env, "#3 ")
+		if !(iRoot < iMain && iMain < iThread) {
+			t.Fatalf("B batch not in seq order root=%d main=%d thread=%d:\n%s", iRoot, iMain, iThread, env)
+		}
+		if !strings.Contains(env, "latest_seq=3") {
+			t.Fatalf("B batch latest_seq not max seq 3:\n%s", env)
+		}
+	})
+
+	t.Run("two thread invites", func(t *testing.T) {
+		e, leader, _, office, niuma := newOfficeWithNiuma(t, "阿花", "阿牛")
+		a, b := niuma[0], niuma[1]
+		root1 := sayInOffice(t, e, leader, office, "", []string{a}, "root one")
+		e.waitSends(a, 1)
+		e.waitCaughtUp(a, office)
+		root2 := sayInOffice(t, e, leader, office, "", []string{a}, "root two")
+		e.waitSends(a, 2)
+		e.waitCaughtUp(a, office)
+
+		sent := sayBatchInOffice(t, e, a, office, []string{b},
+			batchThreadMessage(messageID(t, root1), "reply one"),
+			batchThreadMessage(messageID(t, root2), "reply two"),
+		)
+		if len(sent) != 2 || messageSeq(t, sent[0]) != 3 || messageSeq(t, sent[1]) != 4 {
+			t.Fatalf("batch seqs = %v, want replies 3 and 4", sent)
+		}
+		bSends := e.waitSends(b, 1)
+		if len(bSends) != 1 {
+			t.Fatalf("B sends = %d, want one coalesced batch:\n%+v", len(bSends), bSends)
+		}
+		env := bSends[0].text
+		i1 := messageIndex(t, env, "#1 [text]")
+		i2 := messageIndex(t, env, "#2 [text]")
+		i3 := messageIndex(t, env, "#3 ")
+		i4 := messageIndex(t, env, "#4 ")
+		if !(i1 < i2 && i2 < i3 && i3 < i4) {
+			t.Fatalf("multi-invite batch not in seq order %d,%d,%d,%d:\n%s", i1, i2, i3, i4, env)
+		}
+		if !strings.Contains(env, "latest_seq=4") {
+			t.Fatalf("multi-invite batch latest_seq not max seq 4:\n%s", env)
+		}
+	})
+}

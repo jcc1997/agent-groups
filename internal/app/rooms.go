@@ -363,8 +363,7 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 	msg = a.DecorateMessage(ctx, msg)
 	a.publish("message.created", map[string]any{"roomId": roomID, "message": msg})
 	a.PublishSiteChanges(ctx, changes)
-	a.enqueueThreadInvites(ctx, roomID, pendingInvite)
-	a.fanoutRoomMessage(ctx, roomID, "", msg)
+	a.enqueueSendBatch(ctx, roomID, "", []shared.Message{msg}, pendingInvite)
 	return msg, nil
 }
 
