@@ -568,7 +568,7 @@ func (e *fakeScriptEngine) resolveStepArgs(step fakeScriptStep) (map[string]any,
 			if !ok {
 				return nil, fmt.Errorf("room_say text must resolve to a string, got %T", v)
 			}
-			return map[string]any{"messages": []any{map[string]any{"kind": "text", "text": text}}}, nil
+			return map[string]any{"messages": []any{map[string]any{"content": []any{text}}}}, nil
 		case fakeScriptRoomShortList:
 			v, err := e.resolveTemplate(step.args)
 			if err != nil {
@@ -582,7 +582,7 @@ func (e *fakeScriptEngine) resolveStepArgs(step fakeScriptStep) (map[string]any,
 			for i, item := range items {
 				switch it := item.(type) {
 				case string:
-					msgs = append(msgs, map[string]any{"kind": "text", "text": it})
+					msgs = append(msgs, map[string]any{"content": []any{it}})
 				case map[string]any:
 					msgs = append(msgs, it)
 				default:

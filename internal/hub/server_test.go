@@ -165,7 +165,7 @@ func TestBossMessagePersistsAndDelivers(t *testing.T) {
 	}
 
 	status, body := env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/messages", env.boss, map[string]any{
-		"kind": "text", "text": "hello leader",
+		"kind": "text", "content": []any{"hello leader"},
 	})
 	if status != http.StatusOK {
 		t.Fatalf("post message status = %d body=%v", status, body)
@@ -173,6 +173,12 @@ func TestBossMessagePersistsAndDelivers(t *testing.T) {
 	msg := body["data"].(map[string]any)["message"].(map[string]any)
 	if msg["seq"].(float64) != 1 || msg["authorKind"] != shared.AuthorBoss {
 		t.Fatalf("message = %v", msg)
+	}
+	if _, hasText := msg["text"]; hasText {
+		t.Fatalf("message JSON must not carry text: %v", msg)
+	}
+	if content, ok := msg["content"].([]any); !ok || len(content) != 1 || content[0] != "hello leader" {
+		t.Fatalf("message content = %v", msg["content"])
 	}
 
 	sends := env.waitSends(agentID, 1)
@@ -195,17 +201,24 @@ func TestBossMessagePersistsAndDelivers(t *testing.T) {
 	if len(page["messages"].([]any)) != 1 || page["latestSeq"].(float64) != 1 {
 		t.Fatalf("page = %v", page)
 	}
+	pageMsg := page["messages"].([]any)[0].(map[string]any)
+	if _, hasText := pageMsg["text"]; hasText {
+		t.Fatalf("listed message JSON must not carry text: %v", pageMsg)
+	}
+	if content, ok := pageMsg["content"].([]any); !ok || len(content) != 1 || content[0] != "hello leader" {
+		t.Fatalf("listed message content = %v", pageMsg["content"])
+	}
 
 	// clientRequestId is idempotent for boss messages.
 	status, again := env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/messages", env.boss, map[string]any{
-		"kind": "text", "text": "hello leader", "clientRequestId": "c1",
+		"kind": "text", "content": []any{"hello leader"}, "clientRequestId": "c1",
 	})
 	if status != http.StatusOK {
 		t.Fatalf("idempotent post status = %d", status)
 	}
 	first := again["data"].(map[string]any)["message"].(map[string]any)["id"]
 	status, replay := env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/messages", env.boss, map[string]any{
-		"kind": "text", "text": "hello leader", "clientRequestId": "c1",
+		"kind": "text", "content": []any{"hello leader"}, "clientRequestId": "c1",
 	})
 	if status != http.StatusOK {
 		t.Fatalf("replay status = %d", status)
@@ -241,7 +254,7 @@ func TestSSEStreamsEventWithLastEventID(t *testing.T) {
 	br := bufio.NewReader(resp.Body)
 
 	if status, body := env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/messages", env.boss, map[string]any{
-		"kind": "text", "text": "sse hello",
+		"kind": "text", "content": []any{"sse hello"},
 	}); status != http.StatusOK {
 		t.Fatalf("post status = %d body=%v", status, body)
 	}
@@ -258,7 +271,10 @@ func TestSSEStreamsEventWithLastEventID(t *testing.T) {
 		t.Fatalf("event data = %v", data)
 	}
 	message := data["message"].(map[string]any)
-	if message["text"] != "sse hello" {
+	if _, hasText := message["text"]; hasText {
+		t.Fatalf("SSE message JSON must not carry text: %v", message)
+	}
+	if content, ok := message["content"].([]any); !ok || len(content) != 1 || content[0] != "sse hello" {
 		t.Fatalf("message = %v", message)
 	}
 }
@@ -316,7 +332,7 @@ func TestMCPWhoAmIAndRoomSayAndNoReply(t *testing.T) {
 	data, errPayload := env.toolData(mcpToken, "room_say", map[string]any{
 		"roomId": roomID,
 		"messages": []map[string]any{
-			{"kind": "text", "text": "收到"},
+			{"kind": "text", "content": []any{"收到"}},
 		},
 		"clientRequestId": "say-1",
 	})
@@ -332,7 +348,7 @@ func TestMCPWhoAmIAndRoomSayAndNoReply(t *testing.T) {
 	replay, errPayload := env.toolData(mcpToken, "room_say", map[string]any{
 		"roomId": roomID,
 		"messages": []map[string]any{
-			{"kind": "text", "text": "收到"},
+			{"kind": "text", "content": []any{"收到"}},
 		},
 		"clientRequestId": "say-1",
 	})
@@ -361,9 +377,9 @@ func TestApprovalCardAndBossDecision(t *testing.T) {
 	data, errPayload := env.toolData(mcpToken, "room_say", map[string]any{
 		"roomId": roomID,
 		"messages": []map[string]any{{
-			"kind": "approval_request",
-			"text": "想改工作区外的部署配置",
-			"data": map[string]any{"action": "修改工作区外文件", "summary": "改部署配置", "risk": "影响线上"},
+			"kind":    "approval_request",
+			"content": []any{"想改工作区外的部署配置"},
+			"data":    map[string]any{"action": "修改工作区外文件", "summary": "改部署配置", "risk": "影响线上"},
 		}},
 	})
 	if errPayload != nil {
@@ -591,7 +607,7 @@ func TestRoomClosedRejectsMessages(t *testing.T) {
 	if status, body := env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/close", env.boss, nil); status != http.StatusOK {
 		t.Fatalf("close status = %d body=%v", status, body)
 	}
-	status, body := env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/messages", env.boss, map[string]any{"kind": "text", "text": "hi"})
+	status, body := env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/messages", env.boss, map[string]any{"kind": "text", "content": []any{"hi"}})
 	if status != http.StatusConflict {
 		t.Fatalf("post to closed room status = %d body=%v", status, body)
 	}
@@ -599,7 +615,7 @@ func TestRoomClosedRejectsMessages(t *testing.T) {
 		t.Fatalf("error = %v", body["error"])
 	}
 	_, errPayload := env.toolData(mcpToken, "room_say", map[string]any{
-		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "hi"}},
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "content": []any{"hi"}}},
 	})
 	if errPayload == nil || errPayload["code"] != shared.CodeRoomClosed {
 		t.Fatalf("room_say closed error = %v", errPayload)
@@ -752,7 +768,7 @@ func TestM4BossReadAPIsSettingsAndTokenRotate(t *testing.T) {
 	if _, toolErr := env.toolData(mcpToken, "room_say", map[string]any{
 		"roomId": "",
 		"messages": []map[string]any{
-			{"kind": "approval_request", "text": "审批", "data": map[string]any{"action": "a"}},
+			{"kind": "approval_request", "content": []any{"审批"}, "data": map[string]any{"action": "a"}},
 		},
 	}); toolErr != nil {
 		t.Fatalf("approval card: %v", toolErr)

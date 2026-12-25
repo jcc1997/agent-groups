@@ -222,7 +222,7 @@ func (e *m7Env) eventTypesSince(after int64) map[string][]json.RawMessage {
 
 func (e *m7Env) bossSend(roomID, text string, mentions ...string) shared.Message {
 	e.t.Helper()
-	msg, err := e.app.BossSendMessage(e.ctx, roomID, shared.BossMessageInput{Kind: shared.MessageText, Text: text, Mentions: mentions})
+	msg, err := e.app.BossSendMessage(e.ctx, roomID, shared.BossMessageInput{Kind: shared.MessageText, Content: shared.TextContent(text), Mentions: mentions})
 	if err != nil {
 		e.t.Fatalf("boss send: %v", err)
 	}
@@ -430,7 +430,7 @@ func TestM7MentionsForceRecallRules(t *testing.T) {
 	before := e.app.Bus().LastID()
 	if _, serr := e.callTool(leaderA, "room_say", map[string]any{
 		"roomId": meetingRoom, "mentions": []string{leaderB},
-		"messages": []map[string]any{{"kind": "text", "text": "hey B"}},
+		"messages": []map[string]any{{"kind": "text", "content": []any{"hey B"}}},
 	}); serr != nil {
 		t.Fatalf("leader A room_say mention: %v", serr)
 	}
@@ -465,7 +465,7 @@ func TestM7MentionsForceRecallRules(t *testing.T) {
 	e.waitCaughtUp(leaderB, meetingRoom)
 	if _, serr := e.callTool(leaderB, "room_say", map[string]any{
 		"roomId": meetingRoom, "mentions": []string{leaderC},
-		"messages": []map[string]any{{"kind": "text", "text": "C not here"}},
+		"messages": []map[string]any{{"kind": "text", "content": []any{"C not here"}}},
 	}); serr != nil {
 		t.Fatalf("leader B room_say non-member mention: %v", serr)
 	}
@@ -484,7 +484,7 @@ func TestM7MentionsForceRecallRules(t *testing.T) {
 	// mention recalls B.
 	if _, serr := e.callTool(secID, "room_say", map[string]any{
 		"roomId": meetingRoom, "mentions": []string{leaderB},
-		"messages": []map[string]any{{"kind": "text", "text": "B please join"}},
+		"messages": []map[string]any{{"kind": "text", "content": []any{"B please join"}}},
 	}); serr != nil {
 		t.Fatalf("cos mention room_say: %v", serr)
 	}
@@ -816,7 +816,7 @@ func TestM7BossSiteChangeNeverQueuesDelivery(t *testing.T) {
 
 	// CoS posts a message in the boss room (boss cursor stays 0 → unread).
 	if _, serr := e.callTool(secID, "room_say", map[string]any{
-		"roomId": bossRoom, "messages": []map[string]any{{"kind": "text", "text": "boss room note"}},
+		"roomId": bossRoom, "messages": []map[string]any{{"kind": "text", "content": []any{"boss room note"}}},
 	}); serr != nil {
 		t.Fatalf("cos room_say boss room: %v", serr)
 	}

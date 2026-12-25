@@ -194,7 +194,7 @@ func TestWorkerLifecycleConfigInheritanceAndSpawnSpec(t *testing.T) {
 	// instead and the delivery to the stopped niuma must fail (no runtime Send).
 	if _, toolErr := env.callTool(leaderID, "room_say", map[string]any{
 		"roomId":   roomID,
-		"messages": []map[string]any{{"kind": "text", "text": "停止后不应该投递"}},
+		"messages": []map[string]any{{"kind": "text", "content": []any{"停止后不应该投递"}}},
 	}); toolErr != nil {
 		t.Fatalf("leader room_say: %v", toolErr)
 	}
@@ -328,7 +328,7 @@ func TestTeamDeliveryAndRoomEnter(t *testing.T) {
 	// Leader posts in the team room (default = active room) → delivery to niuma.
 	env.callTool(leaderID, "room_enter", map[string]any{"roomId": teamRoomID})
 	if _, toolErr := env.callTool(leaderID, "room_say", map[string]any{
-		"messages": []map[string]any{{"kind": "text", "text": "请实现登录改造"}},
+		"messages": []map[string]any{{"kind": "text", "content": []any{"请实现登录改造"}}},
 	}); toolErr != nil {
 		t.Fatalf("leader room_say: %v", toolErr)
 	}
@@ -343,7 +343,7 @@ func TestTeamDeliveryAndRoomEnter(t *testing.T) {
 
 	// niuma replies in the team room → delivery to the leader.
 	if _, toolErr := env.callTool(niumaID, "room_say", map[string]any{
-		"messages": []map[string]any{{"kind": "text", "text": "收到，开始实现"}},
+		"messages": []map[string]any{{"kind": "text", "content": []any{"收到，开始实现"}}},
 	}); toolErr != nil {
 		t.Fatalf("niuma room_say: %v", toolErr)
 	}
@@ -516,7 +516,7 @@ func TestSSEClientMsgIDIsRawRequestID(t *testing.T) {
 	_ = replay
 	if _, toolErr := env.callTool(leaderID, "room_say", map[string]any{
 		"roomId":          roomID,
-		"messages":        []map[string]any{{"kind": "text", "text": "hi"}},
+		"messages":        []map[string]any{{"kind": "text", "content": []any{"hi"}}},
 		"clientRequestId": "req-raw-1",
 	}); toolErr != nil {
 		t.Fatalf("room_say: %v", toolErr)
@@ -553,7 +553,7 @@ func TestTurnReplyContractLastTurnAndReminder(t *testing.T) {
 	env.rt.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: leaderID}
 	settle()
 	if _, toolErr := env.callTool(leaderID, "room_say", map[string]any{
-		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "回复"}},
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "content": []any{"回复"}}},
 	}); toolErr != nil {
 		t.Fatalf("room_say: %v", toolErr)
 	}

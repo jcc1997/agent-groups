@@ -117,9 +117,9 @@ func TestBossSiteChangeDoesNotQueueBossDelivery(t *testing.T) {
 	now := nowString()
 	for _, m := range []shared.Message{
 		{ID: "msg_sec_backlog", RoomID: bossRoom, Seq: 1, AuthorID: "cos", AuthorKind: shared.AuthorCoS,
-			Text: "cos note", Kind: shared.MessageText, Mentions: json.RawMessage("[]"), CreatedAt: now},
+			Content: shared.TextContent("cos note"), Kind: shared.MessageText, Mentions: json.RawMessage("[]"), CreatedAt: now},
 		{ID: "msg_boss_backlog", RoomID: bossRoom, Seq: 2, AuthorID: shared.BossMemberID, AuthorKind: shared.AuthorBoss,
-			Text: "boss note", Kind: shared.MessageText, Mentions: json.RawMessage("[]"), CreatedAt: now},
+			Content: shared.TextContent("boss note"), Kind: shared.MessageText, Mentions: json.RawMessage("[]"), CreatedAt: now},
 	} {
 		if ierr := e.store.InsertMessage(e.ctx, m); ierr != nil {
 			t.Fatalf("insert backlog message %s: %v", m.ID, ierr)

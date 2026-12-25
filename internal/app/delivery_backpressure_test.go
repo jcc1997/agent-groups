@@ -172,7 +172,7 @@ func TestDeliveryAutoDrainRecoversAfterTransientFailureAndUnblocksRoomSay(t *tes
 		t.Fatalf("cursor advanced to %d for an unapplied pending row", cur)
 	}
 	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
-		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "still blocked"}},
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "content": []any{"still blocked"}}},
 	}); toolErr == nil || toolErr.Code != shared.CodeNotCaughtUp {
 		t.Fatalf("room_say with unread pending = %v, want NOT_CAUGHT_UP", toolErr)
 	}
@@ -202,7 +202,7 @@ func TestDeliveryAutoDrainRecoversAfterTransientFailureAndUnblocksRoomSay(t *tes
 	// Once the pending delivery is applied the cursor is caught up and the
 	// agent can post its reply (no permanent NOT_CAUGHT_UP deadlock).
 	res, toolErr := env.callTool(agentID, "room_say", map[string]any{
-		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "resumed after backpressure"}},
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "content": []any{"resumed after backpressure"}}},
 	})
 	if toolErr != nil {
 		t.Fatalf("room_say after pending applied: %v", toolErr)

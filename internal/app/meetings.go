@@ -304,7 +304,7 @@ func (a *App) RequestMeeting(ctx context.Context, leaderID string, in MeetingCre
 			Seq:        seq + 1,
 			AuthorID:   leaderID,
 			AuthorKind: shared.RoleLeader,
-			Text:       "会议请求：" + title,
+			Content:    shared.TextContent("会议请求：" + title),
 			Kind:       shared.MessageMeetingRequest,
 			Data:       json.RawMessage(jsonString(cardData)),
 			Mentions:   json.RawMessage("[]"),

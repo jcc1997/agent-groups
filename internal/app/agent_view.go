@@ -278,7 +278,7 @@ func (a *App) currentTaskFor(ctx context.Context, agentID string) (shared.Task, 
 
 // decorateAgent fills read-only projection fields for APIs (list/detail/worker).
 func messageSummary(msg shared.Message) string {
-	if text := strings.TrimSpace(msg.Text); text != "" {
+	if text := strings.TrimSpace(msg.Content.PlainText()); text != "" {
 		return text
 	}
 	var data map[string]any

@@ -307,7 +307,7 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 			Seq:          seq + 1,
 			AuthorID:     shared.BossMemberID,
 			AuthorKind:   shared.AuthorBoss,
-			Text:         in.Text,
+			Content:      in.Content,
 			Kind:         shared.MessageText,
 			Data:         data,
 			Mentions:     mentionsJSON,
@@ -523,7 +523,7 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 			if merr != nil {
 				return merr
 			}
-			if err := q.UpdateMessageContent(ctx, card.ID, card.Text, rawCardData); err != nil {
+			if err := q.UpdateMessageContent(ctx, card.ID, card.Content, rawCardData); err != nil {
 				return err
 			}
 			card.Data = rawCardData
@@ -562,7 +562,7 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 				Seq:         seq + 1,
 				AuthorID:    actor.ID,
 				AuthorKind:  actor.AuthorKind,
-				Text:        text,
+				Content:     shared.TextContent(text),
 				Kind:        shared.MessageDecision,
 				Data:        rooms.NormalizeData(in.Data),
 				Mentions:    json.RawMessage("[]"),

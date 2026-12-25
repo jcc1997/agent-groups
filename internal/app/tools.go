@@ -47,7 +47,7 @@ func init() {
 			"limit":{"type":"integer","minimum":1,"maximum":100,"description":"分页大小，默认 10"}
 		},
 		"additionalProperties":false}`, toolRoomRead)
-	registerTool("room_say", "在房间发言；支持一次多条消息与卡片 kind（text|notice|approval_request，cos 可单条 kind=decision）。text 消息的 data.ref 可带白板/知识库/文件引用卡片（服务端校验目标存在与读权限并规范化，只存引用）；发送成功后发送者 site=房间（cos 除外）；mentions 由 boss/cos 触发强制召回。", `{
+	registerTool("room_say", "在房间发言；支持一次多条消息与卡片 kind（text|notice|approval_request，cos 可单条 kind=decision）。每条消息的内容用 content 数组：文字是字符串，卡片是带 type 的对象（image|link|request|decision）；不再使用 text 字段。text 消息的 data.ref 可带白板/知识库/文件引用卡片（服务端校验目标存在与读权限并规范化，只存引用）；发送成功后发送者 site=房间（cos 除外）；mentions 由 boss/cos 触发强制召回。", `{
 		"type":"object",
 		"properties":{
 			"roomId":{"type":"string","description":"房间 id；省略时用当前 site 房间"},
@@ -57,11 +57,11 @@ func init() {
 				"type":"object",
 				"properties":{
 					"kind":{"type":"string","enum":["text","notice","approval_request","decision"]},
-					"text":{"type":"string"},
+					"content":{"type":"array","description":"消息内容数组：文字为字符串；卡片为对象 {type:image|link|request|decision,...}","items":{"type":["string","object"]}},
 					"data":{"type":"object","description":"卡片载荷；approval_request 需要 action（可选 summary/risk/options）；decision 需要 refMessageId/decision；text 可带 ref={type:board|knowledge|file,...} 引用白板页/块、知识库文件或附件（服务端校验存在与权限并规范化）"},
 					"threadRootId":{"type":"string"}
 				},
-				"required":["text"],
+				"required":["content"],
 				"additionalProperties":false}},
 			"clientRequestId":{"type":"string","description":"幂等键：整批消息共用，重放返回同一批结果"}
 		},
@@ -435,15 +435,16 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		return nil, derr
 	}
 	if len(batch.Messages) == 0 {
-		// Tolerate the single-message shorthand used by some runtimes.
+		// Tolerate the single-message shorthand used by some runtimes:
+		// {content: [...], kind?, data?, mentions?}.
 		var single struct {
 			Kind     string          `json:"kind"`
-			Text     string          `json:"text"`
+			Content  shared.Content  `json:"content"`
 			Data     json.RawMessage `json:"data"`
 			Mentions []string        `json:"mentions"`
 		}
-		if json.Unmarshal(raw, &single) == nil && single.Text != "" {
-			batch.Messages = []rooms.SayInput{{Kind: single.Kind, Text: single.Text, Data: single.Data}}
+		if json.Unmarshal(raw, &single) == nil && (len(single.Content) > 0 || len(single.Data) > 0) {
+			batch.Messages = []rooms.SayInput{{Kind: single.Kind, Content: single.Content, Data: single.Data}}
 			batch.Mentions = single.Mentions
 		}
 	}
@@ -469,7 +470,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 			return nil, shared.BadArg("decision messages must be room-level (no threadRootId)")
 		}
 		msg, derr := a.decideByActor(ctx, agentActor(agent), room.ID, shared.BossMessageInput{
-			Kind: shared.MessageDecision, Text: batch.Messages[0].Text, Data: batch.Messages[0].Data,
+			Kind: shared.MessageDecision, Content: batch.Messages[0].Content, Data: batch.Messages[0].Data,
 			ClientRequestID: batch.ClientRequestID,
 		})
 		if derr != nil {
@@ -570,7 +571,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 				Seq:          seq + 1,
 				AuthorID:     agentID,
 				AuthorKind:   agent.Role,
-				Text:         in.Text,
+				Content:      in.Content,
 				Kind:         kind,
 				Data:         data,
 				Mentions:     mentionsJSON,

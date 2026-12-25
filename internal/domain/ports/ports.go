@@ -143,9 +143,9 @@ type Queries interface {
 	// acceptance card reused for a new round (n:1 links, round, summary,
 	// branch, evidence) and reopens it (submitted, resolved_at cleared).
 	UpdateAcceptanceSubmission(ctx context.Context, a shared.Acceptance) error
-	// UpdateMessageContent rewrites one message's text/data in place (the
+	// UpdateMessageContent rewrites one message's content/data in place (the
 	// updatable acceptance card: decision note and re-submitted evidence).
-	UpdateMessageContent(ctx context.Context, id, text string, data json.RawMessage) error
+	UpdateMessageContent(ctx context.Context, id string, content shared.Content, data json.RawMessage) error
 	// ListAcceptanceAudits returns audit rows targeting one acceptance card
 	// (acceptance.submit / decision / acceptance.withdraw /
 	// acceptance.supersede), newest first.

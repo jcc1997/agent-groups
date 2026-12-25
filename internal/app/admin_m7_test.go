@@ -87,7 +87,7 @@ func TestM7AdminVisibilityHidesOfficeRooms(t *testing.T) {
 	// are not room-scoped and pass through.
 	officeCreated, _ := json.Marshal(map[string]any{
 		"roomId":  officeRoom,
-		"message": map[string]any{"id": "m1", "roomId": officeRoom, "kind": "text", "text": "secret niuma chatter"},
+		"message": map[string]any{"id": "m1", "roomId": officeRoom, "kind": "text", "content": []any{"secret niuma chatter"}},
 	})
 	if e.app.BossEventVisible("message.created", officeCreated) {
 		t.Fatalf("office message.created leaked to boss SSE")
@@ -101,7 +101,7 @@ func TestM7AdminVisibilityHidesOfficeRooms(t *testing.T) {
 	}
 	leaderCreated, _ := json.Marshal(map[string]any{
 		"roomId":  roomA,
-		"message": map[string]any{"id": "m2", "roomId": roomA, "kind": "text", "text": "hello boss"},
+		"message": map[string]any{"id": "m2", "roomId": roomA, "kind": "text", "content": []any{"hello boss"}},
 	})
 	if !e.app.BossEventVisible("message.created", leaderCreated) {
 		t.Fatalf("leader room message.created hidden from boss SSE")

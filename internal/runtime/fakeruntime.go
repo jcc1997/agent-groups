@@ -287,7 +287,7 @@ func (s *agentSupervisor) fakeRoomSay(ctx context.Context, text string) error {
 			roomID = fakeWhoamiRoomID(result)
 		}
 	}
-	args := map[string]any{"text": text}
+	args := map[string]any{"content": []any{text}}
 	if roomID != "" {
 		args["roomId"] = roomID
 	}

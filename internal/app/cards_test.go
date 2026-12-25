@@ -25,7 +25,7 @@ func (e *m7Env) postApproval(leaderID, roomID, action, summary, risk string, opt
 	}
 	out, serr := e.callTool(leaderID, "room_say", map[string]any{
 		"roomId":   roomID,
-		"messages": []map[string]any{{"kind": shared.MessageApprovalRequest, "text": summary, "data": data}},
+		"messages": []map[string]any{{"kind": shared.MessageApprovalRequest, "content": []any{summary}, "data": data}},
 	})
 	if serr != nil {
 		e.t.Fatalf("leader room_say approval card: %v", serr)
@@ -157,7 +157,7 @@ func TestM7NoticeAndAcceptanceCardProjection(t *testing.T) {
 	// notice card: no status, text/title from message text.
 	out, serr := e.callTool(leaderID, "room_say", map[string]any{
 		"roomId":   roomID,
-		"messages": []map[string]any{{"kind": shared.MessageNotice, "text": "本周五封版"}},
+		"messages": []map[string]any{{"kind": shared.MessageNotice, "content": []any{"本周五封版"}}},
 	})
 	if serr != nil {
 		t.Fatalf("notice room_say: %v", serr)

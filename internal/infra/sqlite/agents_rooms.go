@@ -521,18 +521,26 @@ func (c *conn) LatestSeq(ctx context.Context, roomID, threadRootID string) (int6
 }
 
 func (c *conn) InsertMessage(ctx context.Context, m shared.Message) error {
-	_, err := c.exec(ctx,
-		`INSERT INTO messages (id, room_id, thread_root_id, seq, author_id, author_kind, text, kind, data, mentions, reference, client_msg_id, created_at)
+	content, err := json.Marshal(m.Content)
+	if err != nil {
+		return err
+	}
+	_, err = c.exec(ctx,
+		`INSERT INTO messages (id, room_id, thread_root_id, seq, author_id, author_kind, content, kind, data, mentions, reference, client_msg_id, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.ID, m.RoomID, nullable(m.ThreadRootID), m.Seq, m.AuthorID, m.AuthorKind, m.Text, m.Kind,
+		m.ID, m.RoomID, nullable(m.ThreadRootID), m.Seq, m.AuthorID, m.AuthorKind, string(content), m.Kind,
 		jsonOrEmpty(m.Data), jsonOrEmpty(m.Mentions), nullable(m.Reference), nullable(m.ClientMsgID), m.CreatedAt)
 	return err
 }
 
-// UpdateMessageContent rewrites a message's text/data in place. Only the
+// UpdateMessageContent rewrites a message's content/data in place. Only the
 // updatable acceptance card uses it; room/thread/seq/author stay untouched.
-func (c *conn) UpdateMessageContent(ctx context.Context, id, text string, data json.RawMessage) error {
-	_, err := c.exec(ctx, `UPDATE messages SET text = ?, data = ? WHERE id = ?`, text, jsonOrEmpty(data), id)
+func (c *conn) UpdateMessageContent(ctx context.Context, id string, content shared.Content, data json.RawMessage) error {
+	encoded, err := json.Marshal(content)
+	if err != nil {
+		return err
+	}
+	_, err = c.exec(ctx, `UPDATE messages SET content = ?, data = ? WHERE id = ?`, string(encoded), jsonOrEmpty(data), id)
 	return err
 }
 

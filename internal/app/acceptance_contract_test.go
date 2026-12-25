@@ -449,7 +449,7 @@ func acceptanceSubmitAndVerifySuccess(t *testing.T, f *acceptanceContractFixture
 		Seq:        latestBefore + 1,
 		AuthorID:   actorID,
 		AuthorKind: shared.RoleLeader,
-		Text:       in.summary,
+		Content:    shared.TextContent(in.summary),
 		Kind:       shared.MessageAcceptance,
 		CreatedAt:  now,
 	}
@@ -947,10 +947,10 @@ func acceptanceRequireMessageFields(t *testing.T, label string, got shared.Messa
 	t.Helper()
 	if got.ID != want.ID || got.RoomID != want.RoomID || got.ThreadRootID != "" ||
 		got.Seq != want.Seq || got.AuthorID != want.AuthorID || got.AuthorKind != want.AuthorKind ||
-		got.Text != want.Text || got.Kind != want.Kind || got.Reference != "" ||
+		got.Content.PlainText() != want.Content.PlainText() || got.Kind != want.Kind || got.Reference != "" ||
 		got.ClientMsgID != "" || got.CreatedAt != want.CreatedAt {
 		t.Fatalf("%s: message = %+v, want id=%s room=%s seq=%d author=%s/%s kind=%s text=%q createdAt=%s",
-			label, got, want.ID, want.RoomID, want.Seq, want.AuthorID, want.AuthorKind, want.Kind, want.Text, want.CreatedAt)
+			label, got, want.ID, want.RoomID, want.Seq, want.AuthorID, want.AuthorKind, want.Kind, want.Content.PlainText(), want.CreatedAt)
 	}
 	var mentions []string
 	if err := json.Unmarshal(got.Mentions, &mentions); err != nil {

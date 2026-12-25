@@ -14,7 +14,7 @@ func TestBossRoomUnreadProjection(t *testing.T) {
 		t.Helper()
 		if _, serr := e.callTool(secID, "room_say", map[string]any{
 			"roomId":   roomID,
-			"messages": []map[string]any{{"text": text}},
+			"messages": []map[string]any{{"content": []any{text}}},
 		}); serr != nil {
 			t.Fatalf("cos say in %s: %v", roomID, serr)
 		}

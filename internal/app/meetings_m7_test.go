@@ -554,7 +554,7 @@ func TestMeetingM7ConfirmIdempotentSitesAndAudit(t *testing.T) {
 	if _, err := e.app.ListMessagesPage(e.ctx, roomID, "", 0, 50); err != nil {
 		t.Fatalf("closed meeting room read: %v", err)
 	}
-	if _, err := e.app.BossSendMessage(e.ctx, roomID, shared.BossMessageInput{Kind: shared.MessageText, Text: "late"}); err == nil {
+	if _, err := e.app.BossSendMessage(e.ctx, roomID, shared.BossMessageInput{Kind: shared.MessageText, Content: shared.TextContent("late")}); err == nil {
 		t.Fatalf("posting to a closed meeting room should fail")
 	} else if e, ok := shared.AsError(err); !ok || e.Code != shared.CodeRoomClosed {
 		t.Fatalf("posting to closed meeting room error = %v, want ROOM_CLOSED", err)

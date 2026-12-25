@@ -21,9 +21,9 @@ func TestRoomSayBatchSeqContiguousAndIdempotent(t *testing.T) {
 	args := map[string]any{
 		"roomId": roomID,
 		"messages": []map[string]any{
-			{"kind": "text", "text": "我先说结论"},
-			{"kind": "text", "text": "分支已就绪"},
-			{"kind": "approval_request", "text": "想改部署配置", "data": map[string]any{
+			{"kind": "text", "content": []any{"我先说结论"}},
+			{"kind": "text", "content": []any{"分支已就绪"}},
+			{"kind": "approval_request", "content": []any{"想改部署配置"}, "data": map[string]any{
 				"action": "修改工作区外文件", "summary": "改部署配置", "risk": "影响线上",
 				"options": []string{"允许", "拒绝"},
 			}},
@@ -93,7 +93,7 @@ func TestRoomSayBatchAllowsMultiplePendingCardsAndValidatesAtomically(t *testing
 	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
 		"roomId": roomID,
 		"messages": []map[string]any{
-			{"kind": "approval_request", "text": "第一次审批", "data": map[string]any{"action": "a1"}},
+			{"kind": "approval_request", "content": []any{"第一次审批"}, "data": map[string]any{"action": "a1"}},
 		},
 	}); toolErr != nil {
 		t.Fatalf("first approval: %v", toolErr)
@@ -104,8 +104,8 @@ func TestRoomSayBatchAllowsMultiplePendingCardsAndValidatesAtomically(t *testing
 	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
 		"roomId": roomID,
 		"messages": []map[string]any{
-			{"kind": "text", "text": "补充说明"},
-			{"kind": "approval_request", "text": "第二次审批", "data": map[string]any{"action": "a2"}},
+			{"kind": "text", "content": []any{"补充说明"}},
+			{"kind": "approval_request", "content": []any{"第二次审批"}, "data": map[string]any{"action": "a2"}},
 		},
 		"clientRequestId": "batch-two",
 	}); toolErr != nil {
@@ -127,8 +127,8 @@ func TestRoomSayBatchAllowsMultiplePendingCardsAndValidatesAtomically(t *testing
 	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
 		"roomId": roomID,
 		"messages": []map[string]any{
-			{"kind": "text", "text": "这条不应该落库"},
-			{"kind": "approval_request", "text": "缺少 action", "data": map[string]any{"summary": "没有 action"}},
+			{"kind": "text", "content": []any{"这条不应该落库"}},
+			{"kind": "approval_request", "content": []any{"缺少 action"}, "data": map[string]any{"summary": "没有 action"}},
 		},
 		"clientRequestId": "batch-invalid",
 	}); toolErr == nil || toolErr.Code != shared.CodeBadArg {
@@ -153,7 +153,7 @@ func TestRoomSayGateRequiresCaughtUp(t *testing.T) {
 	}
 	// Before the delivery envelope is accepted, posting is blocked.
 	_, toolErr := env.callTool(agentID, "room_say", map[string]any{
-		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "reply"}},
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "content": []any{"reply"}}},
 	})
 	if toolErr == nil || toolErr.Code != shared.CodeNotCaughtUp {
 		t.Fatalf("want NOT_CAUGHT_UP before delivery, got %v", toolErr)
@@ -171,7 +171,7 @@ func TestRoomSayGateRequiresCaughtUp(t *testing.T) {
 	env.waitCaughtUp(agentID, roomID)
 
 	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
-		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "reply"}},
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "content": []any{"reply"}}},
 	}); toolErr != nil {
 		t.Fatalf("room_say after caught up: %v", toolErr)
 	}
@@ -215,7 +215,7 @@ func TestDecisionValidationAndDuplicate(t *testing.T) {
 	for _, kind := range []string{shared.MessageDecision, shared.MessageAcceptance} {
 		_, toolErr := env.callTool(agentID, "room_say", map[string]any{
 			"roomId": roomID,
-			"messages": []map[string]any{{"kind": kind, "text": "x",
+			"messages": []map[string]any{{"kind": kind, "content": []any{"x"},
 				"data": map[string]any{"refMessageId": "msg", "decision": "approved"}}},
 		})
 		if toolErr == nil || toolErr.Code != shared.CodeForbidden {
@@ -227,7 +227,7 @@ func TestDecisionValidationAndDuplicate(t *testing.T) {
 	data, toolErr := env.callTool(agentID, "room_say", map[string]any{
 		"roomId": roomID,
 		"messages": []map[string]any{
-			{"kind": "approval_request", "text": "审批", "data": map[string]any{"action": "a"}},
+			{"kind": "approval_request", "content": []any{"审批"}, "data": map[string]any{"action": "a"}},
 		},
 	})
 	if toolErr != nil {
@@ -558,7 +558,7 @@ func TestNoticeInboxAndDeliveredMerge(t *testing.T) {
 	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
 		"roomId": roomID,
 		"messages": []map[string]any{
-			{"kind": "approval_request", "text": "审批", "data": map[string]any{"action": "a"}},
+			{"kind": "approval_request", "content": []any{"审批"}, "data": map[string]any{"action": "a"}},
 		},
 	}); toolErr != nil {
 		t.Fatalf("approval card: %v", toolErr)
@@ -650,7 +650,7 @@ func TestNoticeCardHasNoticeProjectionAndCreatesNoPendingCard(t *testing.T) {
 	data, toolErr := env.callTool(agentID, "room_say", map[string]any{
 		"roomId": roomID,
 		"messages": []map[string]any{
-			{"kind": "notice", "text": "知会：我先去跑测试", "data": map[string]any{"topic": "progress"}},
+			{"kind": "notice", "content": []any{"知会：我先去跑测试"}, "data": map[string]any{"topic": "progress"}},
 		},
 	})
 	if toolErr != nil {
@@ -687,8 +687,8 @@ func TestThreadMessages(t *testing.T) {
 		"roomId":       roomID,
 		"threadRootId": root.ID,
 		"messages": []map[string]any{
-			{"kind": "text", "text": "线程第一条"},
-			{"kind": "text", "text": "线程第二条"},
+			{"kind": "text", "content": []any{"线程第一条"}},
+			{"kind": "text", "content": []any{"线程第二条"}},
 		},
 	})
 	if toolErr != nil {
@@ -713,7 +713,7 @@ func TestThreadMessages(t *testing.T) {
 	if err != nil {
 		t.Fatalf("thread page: %v", err)
 	}
-	if len(page.Messages) != 2 || page.Messages[0].Text != "线程第一条" {
+	if len(page.Messages) != 2 || page.Messages[0].Content.PlainText() != "线程第一条" {
 		t.Fatalf("thread page = %+v", page.Messages)
 	}
 	roomPage, err := env.app.ListMessagesPage(context.Background(), roomID, "", 0, 10)
@@ -797,7 +797,7 @@ func TestCardStatusDerivedOnMessageReads(t *testing.T) {
 	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
 		"roomId": roomID,
 		"messages": []map[string]any{
-			{"kind": "approval_request", "text": "审批", "data": map[string]any{"action": "a"}},
+			{"kind": "approval_request", "content": []any{"审批"}, "data": map[string]any{"action": "a"}},
 		},
 	}); toolErr != nil {
 		t.Fatalf("approval card: %v", toolErr)
@@ -840,7 +840,7 @@ func TestClientRequestIDScopedPerActor(t *testing.T) {
 		t.Helper()
 		data, toolErr := env.callTool(agentID, "room_say", map[string]any{
 			"roomId":          roomID,
-			"messages":        []map[string]any{{"kind": "text", "text": "hello"}},
+			"messages":        []map[string]any{{"kind": "text", "content": []any{"hello"}}},
 			"clientRequestId": "same-request-id",
 		})
 		if toolErr != nil {
