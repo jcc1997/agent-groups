@@ -8,29 +8,47 @@ import MobileTopbar from '../../src/components/MobileTopbar.vue'
  * store: both topbars expose the same `sse-status` hook and a data-state value.
  */
 const handlers = {
-  onSitePanel: vi.fn(),
   onTheme: vi.fn(),
-  onSettings: vi.fn(),
   onSearch: vi.fn(),
+}
+const mobileHandlers = {
+  bossSite: 'Boss',
+  onSitePanel: vi.fn(),
+  ...handlers,
 }
 
 describe('SSE connection status in the topbars', () => {
   it('renders connected/disconnected on desktop', () => {
-    const wrapper = mount(AppTopbar, { props: { bossSite: 'Boss', connected: true, ...handlers } })
+    const wrapper = mount(AppTopbar, { props: { connected: true, ...handlers } })
     const status = wrapper.get('[data-testid="sse-status"]')
     expect(status.attributes('data-state')).toBe('connected')
     expect(status.text()).toContain('已连接')
 
-    const offline = mount(AppTopbar, { props: { bossSite: 'Boss', connected: false, ...handlers } })
+    const offline = mount(AppTopbar, { props: { connected: false, ...handlers } })
     expect(offline.get('[data-testid="sse-status"]').attributes('data-state')).toBe('disconnected')
     expect(offline.get('[data-testid="sse-status"]').text()).toContain('重连中')
   })
 
+  it('keeps only brand, connection, search and theme on the desktop topbar', async () => {
+    const onSearch = vi.fn()
+    const onTheme = vi.fn()
+    const wrapper = mount(AppTopbar, { props: { connected: true, onSearch, onTheme } })
+    expect(wrapper.text()).toContain('Agent Groups')
+    expect(wrapper.find('[data-testid="site-pill"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="topbar-settings"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="search-trigger"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="theme-toggle"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="search-trigger"]').trigger('click')
+    await wrapper.get('[data-testid="theme-toggle"]').trigger('click')
+    expect(onSearch).toHaveBeenCalledTimes(1)
+    expect(onTheme).toHaveBeenCalledTimes(1)
+  })
+
   it('renders connected/disconnected on mobile', () => {
-    const wrapper = mount(MobileTopbar, { props: { bossSite: 'Boss', connected: true, ...handlers } })
+    const wrapper = mount(MobileTopbar, { props: { connected: true, ...mobileHandlers } })
     expect(wrapper.get('[data-testid="sse-status"]').attributes('data-state')).toBe('connected')
 
-    const offline = mount(MobileTopbar, { props: { bossSite: 'Boss', connected: false, ...handlers } })
+    const offline = mount(MobileTopbar, { props: { connected: false, ...mobileHandlers } })
     expect(offline.get('[data-testid="sse-status"]').attributes('data-state')).toBe('disconnected')
   })
 })
