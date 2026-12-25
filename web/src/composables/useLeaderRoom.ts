@@ -170,11 +170,104 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     clearDraft: clearThreadDraft,
   } = useRoomDraft(() => threadDraftKey.value)
 
+  const threadMissingId = ref('')
+  const threadFocusReplyId = ref('')
+  const threadOpen = computed(() => Boolean(threadRoot.value || threadMissingId.value))
+  // Closing a panel whose route query has not echoed back yet (static-route
+  // callers) must not reopen it when room loading settles on the same id.
+  let dismissedRouteThreadId = ''
+
+  // `?thread={id}` drives the panel through the route prop; `threadTarget`
+  // stays the local root state so mock/unwired route callers keep working.
+  const routeLeaderId = computed(() => {
+    const current = route()
+    return current.name === 'leader' ? current.leaderId : ''
+  })
+  const routeThreadId = computed(() => {
+    const current = route()
+    return current.name === 'leader' ? current.thread ?? '' : ''
+  })
+
+  function clearThreadState(): void {
+    threadTarget.value = null
+    threadMissingId.value = ''
+    threadFocusReplyId.value = ''
+  }
+
+  function resolveThreadInLoaded(id: string): { root: LeaderMessage; replyId: string } | null {
+    const top = currentMessages.value
+    const root = top.find((message) => message.id === id)
+    if (root) return { root, replyId: '' }
+    for (const candidate of top) {
+      const reply = candidate.replies?.find((item) => item.id === id)
+      if (reply) return { root: candidate, replyId: reply.id }
+    }
+    // Replies whose root is still in the window but not yet attached (or
+    // loaded via raw store) resolve through the reply's threadRootId.
+    const rid = currentRoomId.value
+    if (rid) {
+      const raw = rooms
+        .messagesOf(rid)
+        .find((message) => message.id === id && Boolean(message.threadRootId))
+      if (raw?.threadRootId) {
+        const rawRoot = top.find((message) => message.id === raw.threadRootId)
+        if (rawRoot) return { root: rawRoot, replyId: raw.id }
+      }
+    }
+    return null
+  }
+
+  function canReportMissingThread(): boolean {
+    if (!leaderId.value || loading.value || messagesLoading.value) return false
+    return initialised.value || Boolean(error.value)
+  }
+
+  function applyRouteThread(id: string): void {
+    if (!id) {
+      clearThreadState()
+      return
+    }
+    const found = resolveThreadInLoaded(id)
+    if (found) {
+      threadMissingId.value = ''
+      if (threadTarget.value?.id !== found.root.id) threadTarget.value = found.root
+      threadFocusReplyId.value = found.replyId
+      return
+    }
+    // T12 integration point: a deep-linked id outside the loaded window must
+    // not fail silently. T12's position loading should load around the id and
+    // let this resolve; until then the panel shows an explicit missing hint.
+    if (!canReportMissingThread()) return
+    threadTarget.value = null
+    threadFocusReplyId.value = ''
+    threadMissingId.value = id
+  }
+
   function startThread(message: Message): void {
+    dismissedRouteThreadId = ''
+    threadMissingId.value = ''
+    threadFocusReplyId.value = ''
     threadTarget.value = message
+    const current = route()
+    const targetLeaderId = leaderId.value || routeLeaderId.value
+    if (!targetLeaderId) return
+    if (
+      current.name === 'leader' &&
+      current.leaderId === targetLeaderId &&
+      routeThreadId.value === message.id
+    ) {
+      return
+    }
+    navigate(
+      routePath({ name: 'leader', leaderId: targetLeaderId, room: 'direct', thread: message.id }),
+    )
   }
   function cancelThread(): void {
-    threadTarget.value = null
+    dismissedRouteThreadId = routeThreadId.value
+    clearThreadState()
+    const targetLeaderId = leaderId.value || routeLeaderId.value
+    if (!targetLeaderId) return
+    navigate(routePath({ name: 'leader', leaderId: targetLeaderId, room: 'direct' }))
   }
   function repliesFor(message: Message): ThreadReply[] {
     return message.replies ?? []
@@ -312,7 +405,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   watch(
     () => leader.value?.id ?? '',
     () => {
-      threadTarget.value = null
+      clearThreadState()
       void load()
     },
     { immediate: true },
@@ -323,9 +416,33 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     () => {
       decisionError.value = ''
       actionError.value = ''
-      threadTarget.value = null
+      clearThreadState()
     },
   )
+
+  // Route query drives open/close. Only close on an actual transition away
+  // from a thread URL (or leaving the room page): static-route callers keep
+  // local panel state when no query mutation is reflected back.
+  watch(
+    [routeLeaderId, routeThreadId],
+    ([leaderRoute, id], previous) => {
+      const previousId = previous?.[1] ?? ''
+      const previousLeader = previous?.[0] ?? ''
+      if (id !== previousId || leaderRoute !== previousLeader) dismissedRouteThreadId = ''
+      if (!id) {
+        if (previousId || !leaderRoute) clearThreadState()
+        return
+      }
+      applyRouteThread(id)
+    },
+    { immediate: true },
+  )
+
+  // Retry deep-link resolution once room messages finish loading/refresh.
+  watch([currentMessages, initialised, loading, messagesLoading, error], () => {
+    const id = routeThreadId.value
+    if (id && id !== dismissedRouteThreadId) applyRouteThread(id)
+  })
 
   watch(
     () => events.resyncEpoch,
@@ -614,6 +731,9 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     threadTarget,
     threadRoot,
     threadReplies,
+    threadMissingId,
+    threadFocusReplyId,
+    threadOpen,
     threadDraftKey,
     threadDraft,
     threadSummaryFor,
