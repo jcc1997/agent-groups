@@ -46,25 +46,40 @@ func registerWorkTools() {
 			"projectId":{"type":"string"},
 			"content":{"type":"string"}
 		},"required":["projectId","content"],"additionalProperties":false}`, toolPlaybookUpdate)
-	registerTool("issue_create", "创建 issue（leader/cos；leader 创建时 owner 为该 leader；cos 创建时默认无 leader owner，可用 ownerAgentId 指定负责 leader）。", `{
+	registerTool("issue_create", "创建 issue（仅 CoS；Boss 走 HTTP）。默认待处理（draft），默认优先级 medium，自动分配项目内编号；track 必须为空或 Playbook 中已有 Track 名。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"title":{"type":"string"},
-			"goal":{"type":"string"},
-			"acceptance":{"type":"string"},
-			"constraints":{"type":"string"},
-			"ownerAgentId":{"type":"string","description":"可选（仅 cos）：负责此 issue 的 leader agentId；省略时无 leader owner，任意 leader 可接手验收"}
+			"goal":{"type":"string","description":"背景和想要的结果"},
+			"frame":{"type":"string"},
+			"track":{"type":"string"},
+			"priority":{"type":"string","enum":["high","medium","low"]},
+			"ownerAgentId":{"type":"string","description":"可选：负责此 issue 的在职 leader agentId；省略时无 leader owner"},
+			"waitingOnIssueId":{"type":"string","description":"可选：同项目内等待的 issue id"}
 		},"required":["projectId","title"],"additionalProperties":false}`, toolIssueCreate)
-	registerTool("issue_read", "读取 issue 详情（含任务列表）。", `{
+	registerTool("issue_list", "列出 issue（任意角色可读）。可按项目/状态/优先级/Track/负责人筛选；默认不含已归档。状态四态：draft（待处理）、open（进行中）、accepted（完成）、cancelled（取消）。", `{
+		"type":"object","properties":{
+			"projectId":{"type":"string"},
+			"status":{"type":"string","enum":["draft","open","accepted","cancelled"]},
+			"track":{"type":"string"},
+			"ownerAgentId":{"type":"string"},
+			"priority":{"type":"string","enum":["high","medium","low"]},
+			"includeArchived":{"type":"boolean"}
+		},"additionalProperties":false}`, toolIssueList)
+	registerTool("issue_read", "读取 issue 详情（含任务、项目摘要、完整 Playbook 与 Tracks）。任意角色可读。", `{
 		"type":"object","properties":{"issueId":{"type":"string"}},"required":["issueId"],"additionalProperties":false}`, toolIssueRead)
-	registerTool("issue_update", "更新 issue（leader/cos）。不能修改 owner/ownerAgentId；归属变更请用 issue_owner（claim/transfer/release）或 Boss HTTP 覆盖。", `{
+	registerTool("issue_update", "更新 issue。CoS 可改全部字段（含 owner、状态、归档）；Leader 只能改自己负责 issue 的 frame 且不能带其它字段；Niuma 不可改。状态只能是 draft/open/cancelled（不能直接设完成，归档仅完成/取消可设 archived=true）。", `{
 		"type":"object","properties":{
 			"issueId":{"type":"string"},
 			"title":{"type":"string"},
 			"goal":{"type":"string"},
-			"acceptance":{"type":"string"},
-			"constraints":{"type":"string"},
-			"status":{"type":"string","enum":["draft","open","accepting","accepted","rejected","closed","cancelled"]}
+			"frame":{"type":"string"},
+			"track":{"type":"string"},
+			"priority":{"type":"string","enum":["high","medium","low"]},
+			"waitingOnIssueId":{"type":"string"},
+			"ownerAgentId":{"type":"string","description":"在职 leader agentId；空字符串释放负责人"},
+			"status":{"type":"string","enum":["draft","open","cancelled"]},
+			"archived":{"type":"boolean"}
 		},"required":["issueId"],"additionalProperties":false}`, toolIssueUpdate)
 	registerTool("issue_owner", "issue 归属管理（leader/cos）。inFlight 仅指有 in_progress 任务（ownerRunning 只是运行状态信息，不锁定归属）。未 in-flight（无 in_progress 任务）时，任何 leader/cos 都可以改 owner：leader 可 claim 归自己、transfer 给在职 leader、release 置空；cos 可 claim（须指定在职 leader）/transfer/release；目标是 active 且未归档的 leader。另一 active leader 拥有且 in-flight（有 in_progress 任务）时，非 owner 的 leader/cos 不能 claim/transfer/release（issue_update 与 task_* 也会被守卫拒绝），需 owner 本人或 Boss 通过 POST /api/v1/issues/{id}/owner 显式覆盖（必填 reason/scope，写审计）；无主/旧 owner 且有 in_progress 任务仍可 claim。", `{
 		"type":"object","properties":{
@@ -515,7 +530,7 @@ func toolProjectRead(ctx context.Context, a *App, agentID string, raw json.RawMe
 	if err != nil {
 		return nil, internal(err)
 	}
-	return map[string]any{"project": p, "issues": issues}, nil
+	return map[string]any{"project": p, "issues": displayIssuesCopy(issues)}, nil
 }
 
 func toolProjectUpdate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
@@ -609,87 +624,58 @@ func toolPlaybookUpdate(ctx context.Context, a *App, agentID string, raw json.Ra
 // ----- issue tools -----
 
 func toolIssueCreate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
-	var args struct {
-		ProjectID    string `json:"projectId"`
-		Title        string `json:"title"`
-		Goal         string `json:"goal"`
-		Acceptance   string `json:"acceptance"`
-		Constraints  string `json:"constraints"`
-		OwnerAgentID string `json:"ownerAgentId"`
-	}
-	if derr := decodeArgs(raw, &args); derr != nil {
-		return nil, derr
-	}
 	agent, err := loadAgent(ctx, a, agentID)
 	if err != nil {
 		return nil, err
 	}
-	if !work.IsProjectActor(agent.Role) {
-		return nil, shared.ForbiddenTool("issue_create is only allowed for leaders and the cos")
+	if agent.Role != shared.RoleCoS {
+		return nil, shared.ForbiddenTool("issue_create is only allowed for the cos")
 	}
-	in := work.IssueInput{ProjectID: args.ProjectID, Title: args.Title, Goal: args.Goal, Acceptance: args.Acceptance, Constraints: args.Constraints}
-	if verr := work.ValidateIssueCreate(in); verr != nil {
-		return nil, verr
+	var args IssueCreateInput
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
 	}
-	if _, found, err := a.store.GetProject(ctx, args.ProjectID); err != nil {
-		return nil, internal(err)
-	} else if !found {
-		return nil, shared.NotFound("project not found")
-	}
-	owner := agentID
-	if agent.Role == shared.RoleCoS {
-		// D3 §13.5: the cos can create issues but does not submit
-		// leader acceptance. ownerAgentId may name the responsible leader;
-		// otherwise leave the issue without a leader owner so any leader
-		// can pick it up.
-		owner = ""
-		if ownerAgentID := strings.TrimSpace(args.OwnerAgentID); ownerAgentID != "" {
-			target, found, err := a.store.GetAgent(ctx, ownerAgentID)
-			if err != nil {
-				return nil, internal(err)
-			}
-			if !found {
-				return nil, shared.NotFound("owner agent not found")
-			}
-			if target.Role != shared.RoleLeader {
-				return nil, shared.BadArg("ownerAgentId must be a leader")
-			}
-			owner = ownerAgentID
+	// The tool always creates 待处理 (draft); status is not part of the
+	// issue_create schema (only Boss HTTP create may pass status). Reject a
+	// direct completed/open status instead of silently honouring it.
+	statusArg := strings.TrimSpace(args.Status)
+	if statusArg != "" && statusArg != shared.IssueDraft {
+		if verr := validateIssueCreateStatus(statusArg); verr != nil {
+			return nil, verr
 		}
+		return nil, shared.BadArg("issue_create always creates draft issues; omit status or pass status=draft")
 	}
-	now := nowString()
-	r := shared.Issue{
-		ID:           id.New("iss"),
-		ProjectID:    args.ProjectID,
-		Title:        strings.TrimSpace(args.Title),
-		Goal:         args.Goal,
-		Acceptance:   args.Acceptance,
-		Constraints:  args.Constraints,
-		OwnerAgentID: owner,
-		Status:       shared.IssueOpen,
-		CreatedAt:    now,
-		UpdatedAt:    now,
+	args.Status = ""
+	return a.CreateIssueBy(ctx, agentID, args)
+}
+
+func toolIssueList(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	if _, err := loadAgent(ctx, a, agentID); err != nil {
+		return nil, err
 	}
-	if err := a.store.CreateIssue(ctx, r); err != nil {
-		return nil, internal(err)
+	var args struct {
+		ProjectID       string `json:"projectId"`
+		Status          string `json:"status"`
+		Track           string `json:"track"`
+		OwnerAgentID    string `json:"ownerAgentId"`
+		Priority        string `json:"priority"`
+		IncludeArchived bool   `json:"includeArchived"`
 	}
-	a.audit(ctx, a.store, agentID, "issue.create", r.ID, map[string]any{"projectId": r.ProjectID})
-	// Stage1 16 §9: the platform creates the issue board with the
-	// issue (main page placeholder; blocks are added via whiteboard tools).
-	if a.boards != nil {
-		page := shared.BoardPage{ID: "main", Title: r.Title, Blocks: []shared.BoardBlock{}}
-		if err := a.boards.WritePage(ctx, r.ProjectID, r.ID, page); err != nil {
-			a.log.Warn("create issue board page failed", "issueId", r.ID, "error", err)
-		} else {
-			a.gitTrigger("board-write", r.ID+" main")
-		}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
 	}
-	a.gitTrigger("issue-create", r.Title)
-	decorated, derr := a.decorateStoredIssue(ctx, r)
-	if derr != nil {
-		return nil, internal(derr)
+	issues, err := a.ListIssues(ctx, IssueListFilter{
+		ProjectID:       args.ProjectID,
+		Status:          args.Status,
+		Track:           args.Track,
+		OwnerAgentID:    args.OwnerAgentID,
+		Priority:        args.Priority,
+		IncludeArchived: args.IncludeArchived,
+	})
+	if err != nil {
+		return nil, err
 	}
-	return decorated, nil
+	return map[string]any{"issues": issues}, nil
 }
 
 func toolIssueRead(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
@@ -699,153 +685,55 @@ func toolIssueRead(ctx context.Context, a *App, agentID string, raw json.RawMess
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
 	}
-	if args.IssueID == "" {
+	if strings.TrimSpace(args.IssueID) == "" {
 		return nil, shared.BadArg("issueId is required")
 	}
 	if _, err := loadAgent(ctx, a, agentID); err != nil {
 		return nil, err
 	}
-	r, found, err := a.store.GetIssue(ctx, args.IssueID)
+	res, err := a.ReadIssue(ctx, args.IssueID)
 	if err != nil {
-		return nil, internal(err)
+		return nil, err
 	}
-	if !found {
-		return nil, shared.NotFound("issue not found")
-	}
-	tasks, err := a.store.ListTasks(ctx, r.ID)
-	if err != nil {
-		return nil, internal(err)
-	}
-	r, err = a.decorateIssue(ctx, a.store, r, tasks)
-	if err != nil {
-		return nil, internal(err)
-	}
-	tasks, err = a.decorateTasks(ctx, a.store, r, tasks)
-	if err != nil {
-		return nil, internal(err)
-	}
-	return map[string]any{"issue": r, "tasks": tasks}, nil
+	return map[string]any{
+		"issue":    res.Issue,
+		"tasks":    res.Tasks,
+		"project":  res.Project,
+		"playbook": res.Playbook,
+		"tracks":   res.Tracks,
+	}, nil
 }
 
 func toolIssueUpdate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
-	// issue_update must not silently ignore an ownership field: owner
-	// changes use issue_owner (claim|transfer|release) or the Boss HTTP
-	// override. Reject before any read/write/audit so nothing is mutated.
-	if key, ok := issueUpdateOwnerArg(raw); ok {
-		return nil, issueUpdateOwnerArgError(key, issueUpdateIssueID(raw))
-	}
 	var args struct {
-		IssueID     string  `json:"issueId"`
-		Title       *string `json:"title"`
-		Goal        *string `json:"goal"`
-		Acceptance  *string `json:"acceptance"`
-		Constraints *string `json:"constraints"`
-		Status      *string `json:"status"`
+		IssueID          string  `json:"issueId"`
+		Title            *string `json:"title"`
+		Goal             *string `json:"goal"`
+		Frame            *string `json:"frame"`
+		Track            *string `json:"track"`
+		Priority         *string `json:"priority"`
+		WaitingOnIssueID *string `json:"waitingOnIssueId"`
+		OwnerAgentID     *string `json:"ownerAgentId"`
+		Status           *string `json:"status"`
+		Archived         *bool   `json:"archived"`
 	}
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
 	}
-	agent, err := loadAgent(ctx, a, agentID)
-	if err != nil {
-		return nil, err
+	if strings.TrimSpace(args.IssueID) == "" {
+		return nil, shared.BadArg("issueId is required")
 	}
-	r, found, err := a.store.GetIssue(ctx, args.IssueID)
-	if err != nil {
-		return nil, internal(err)
-	}
-	if !found {
-		return nil, shared.NotFound("issue not found")
-	}
-	if !work.CanEdit(agent.Role, agentID, r.OwnerAgentID) {
-		return nil, shared.Forbidden("only the issue owner, a leader, or the cos can update this issue")
-	}
-	if aerr := a.checkIssueWorkGuard(ctx, a.store, agent, r, "issue_update"); aerr != nil {
-		return nil, aerr
-	}
-	if args.Status != nil {
-		if verr := work.ValidateIssuePatch(true, *args.Status, "", false); verr != nil {
-			return nil, verr
-		}
-		switch *args.Status {
-		case shared.IssueAccepted, shared.IssueClosed:
-			return nil, shared.Conflict("issue closes only through acceptance (D1 §3.2)").
-				WithHint("submit acceptance via acceptance_submit, then boss decides; boss can cancel/reopen via HTTP API")
-		}
-		r.Status = *args.Status
-	}
-	if args.Title != nil {
-		if verr := work.ValidateIssuePatch(false, "", *args.Title, true); verr != nil {
-			return nil, verr
-		}
-		r.Title = *args.Title
-	}
-	if args.Goal != nil {
-		r.Goal = *args.Goal
-	}
-	if args.Acceptance != nil {
-		r.Acceptance = *args.Acceptance
-	}
-	if args.Constraints != nil {
-		r.Constraints = *args.Constraints
-	}
-	r.UpdatedAt = nowString()
-	err = a.store.WithTx(ctx, func(q ports.Queries) error {
-		if uerr := q.UpdateIssue(ctx, r); uerr != nil {
-			return uerr
-		}
-		_, cerr := a.convergeIssueTasksTx(ctx, q, r, agentID, "issue_update", r.UpdatedAt)
-		return cerr
+	return a.UpdateIssueBy(ctx, agentID, args.IssueID, IssuePatchInput{
+		Title:            args.Title,
+		Goal:             args.Goal,
+		Frame:            args.Frame,
+		Track:            args.Track,
+		Priority:         args.Priority,
+		WaitingOnIssueID: args.WaitingOnIssueID,
+		OwnerAgentID:     args.OwnerAgentID,
+		Status:           args.Status,
+		Archived:         args.Archived,
 	})
-	if err != nil {
-		if e, ok := shared.AsError(err); ok {
-			return nil, e
-		}
-		return nil, internal(err)
-	}
-	a.gitTrigger("issue-update", r.ID)
-	decorated, derr := a.decorateStoredIssue(ctx, r)
-	if derr != nil {
-		return nil, internal(derr)
-	}
-	return decorated, nil
-}
-
-// issueUpdateOwnerArg reports whether the raw issue_update
-// arguments carry an ownership key (ownerAgentId / owner_agent_id, any
-// casing). Such an argument used to be silently ignored; it now fails with
-// BAD_ARG pointing at issue_owner or the Boss override.
-func issueUpdateOwnerArg(raw json.RawMessage) (string, bool) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return "", false // decodeArgs reports the malformed JSON
-	}
-	for key := range fields {
-		if strings.EqualFold(strings.ReplaceAll(key, "_", ""), "owneragentid") {
-			return key, true
-		}
-	}
-	return "", false
-}
-
-func issueUpdateIssueID(raw json.RawMessage) string {
-	var fields struct {
-		IssueID string `json:"issueId"`
-	}
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return ""
-	}
-	return strings.TrimSpace(fields.IssueID)
-}
-
-func issueUpdateOwnerArgError(key, issueID string) *shared.Error {
-	overridePath := "POST /api/v1/issues/" + issueID + "/owner"
-	if issueID == "" {
-		overridePath = "POST /api/v1/issues/{id}/owner"
-	}
-	hint := "use issue_owner with action claim|transfer|release (for leaders/cos; allowed when the issue has no in_progress task), or ask Boss to override via " +
-		overridePath + " with {\"ownerAgentId\":\"<active leader id, or empty to release>\",\"reason\":\"...\",\"scope\":\"...\"} (Boss token)"
-	return shared.BadArg("issue_update cannot change ownership (" + key + "); owner changes use issue_owner (claim|transfer|release) or the Boss override").
-		WithHint(hint)
 }
 
 // ----- task tools -----

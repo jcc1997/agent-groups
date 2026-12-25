@@ -37,18 +37,25 @@ CREATE TABLE projects (
 CREATE TABLE issues (
   id              TEXT PRIMARY KEY,
   project_id      TEXT NOT NULL REFERENCES projects(id),
+  number          INTEGER NOT NULL DEFAULT 0,
   title           TEXT NOT NULL,
   goal            TEXT NOT NULL DEFAULT '',
   acceptance      TEXT NOT NULL DEFAULT '',
   constraints     TEXT NOT NULL DEFAULT '',
   owner_agent_id  TEXT NOT NULL,
-  status          TEXT NOT NULL DEFAULT 'open',  -- draft|open|accepting|accepted|rejected|closed|cancelled
+  status          TEXT NOT NULL DEFAULT 'draft',  -- draft|open|accepted|cancelled (legacy accepting|rejected|closed)
   acceptance_round INTEGER NOT NULL DEFAULT 0,
+  priority        TEXT NOT NULL DEFAULT 'medium', -- high|medium|low
+  track           TEXT NOT NULL DEFAULT '',
+  waiting_on_issue_id TEXT NOT NULL DEFAULT '',
+  frame           TEXT NOT NULL DEFAULT '',
   created_at      TEXT NOT NULL,
   updated_at      TEXT NOT NULL,
-  closed_at       TEXT
+  closed_at       TEXT,
+  archived_at     TEXT
 );
 CREATE INDEX idx_issues_project ON issues(project_id, status);
+CREATE UNIQUE INDEX idx_issues_project_number ON issues(project_id, number);
 
 CREATE TABLE tasks (
   id              TEXT PRIMARY KEY,

@@ -366,7 +366,7 @@ func TestProjectLocationArchiveAndPermissions(t *testing.T) {
 	}
 
 	// Create an issue, archive, then unarchive: data stays, archived_at toggles.
-	if _, ierr := env.callTool(leaderID, "issue_create", map[string]any{"projectId": repoID, "title": "保留 issue"}); ierr != nil {
+	if _, ierr := env.issueCreateLegacy(leaderID, map[string]any{"projectId": repoID, "title": "保留 issue"}); ierr != nil {
 		t.Fatalf("issue_create: %v", ierr)
 	}
 	beforeArchiveBus := env.app.Bus().LastID()

@@ -80,7 +80,7 @@ func TestIssueOwnerAPIAndBossOverrideHTTP(t *testing.T) {
 		t.Fatalf("project_create: %v", errPayload)
 	}
 	projectID := projData.(map[string]any)["id"].(string)
-	reqData, errPayload := env.toolData(tokenA, "issue_create", map[string]any{
+	reqData, errPayload := env.issueCreateLegacy(tokenA, map[string]any{
 		"projectId": projectID, "title": "owner-http-req", "goal": "g", "acceptance": "a",
 	})
 	if errPayload != nil {
@@ -126,7 +126,7 @@ func TestIssueOwnerAPIAndBossOverrideHTTP(t *testing.T) {
 	}
 	requireHubReqProjection(t, body["data"].(map[string]any)["issues"].([]any)[0].(map[string]any), leaderA, "active", "Leader A", true, []string{taskID})
 
-	readData, errPayload := env.toolData(tokenA, "issue_read", map[string]any{"issueId": reqID})
+	readData, errPayload := env.toolDataFull(tokenA, "issue_read", map[string]any{"issueId": reqID})
 	if errPayload != nil {
 		t.Fatalf("issue_read: %v", errPayload)
 	}
@@ -340,7 +340,7 @@ func TestIssueOwnerNonInFlightLeaderAndUpdateRejectionHTTP(t *testing.T) {
 		t.Fatalf("project_create: %v", errPayload)
 	}
 	projectID := projData.(map[string]any)["id"].(string)
-	reqData, errPayload := env.toolData(tokenA, "issue_create", map[string]any{
+	reqData, errPayload := env.issueCreateLegacy(tokenA, map[string]any{
 		"projectId": projectID, "title": "nonflight-req", "goal": "g", "acceptance": "a",
 	})
 	if errPayload != nil {
@@ -379,23 +379,19 @@ func TestIssueOwnerNonInFlightLeaderAndUpdateRejectionHTTP(t *testing.T) {
 		t.Fatalf("reset leader A idle: %v", err)
 	}
 
-	// issue_update must reject an ownerAgentId key with an actionable
-	// BAD_ARG; the same call's title change must not be applied.
+	// T2 matrix: a leader sending ownerAgentId (with title) is FORBIDDEN as a
+	// whole call; nothing from that call may be applied.
 	_, errPayload = env.toolData(tokenB, "issue_update", map[string]any{
 		"issueId": reqID, "title": "should-not-apply", "ownerAgentId": leaderA,
 	})
 	if errPayload == nil {
-		t.Fatalf("issue_update with ownerAgentId: want BAD_ARG")
+		t.Fatalf("issue_update with ownerAgentId: want FORBIDDEN")
 	}
-	if errPayload["code"] != shared.CodeBadArg {
-		t.Fatalf("issue_update with ownerAgentId code = %v, want BAD_ARG", errPayload["code"])
+	if errPayload["code"] != shared.CodeForbidden {
+		t.Fatalf("issue_update with ownerAgentId code = %v, want FORBIDDEN", errPayload["code"])
 	}
-	if msg, _ := errPayload["message"].(string); !strings.Contains(msg, "issue_owner") || !strings.Contains(msg, "claim|transfer|release") {
+	if msg, _ := errPayload["message"].(string); !strings.Contains(msg, "leader") {
 		t.Fatalf("issue_update ownerAgentId message = %q", msg)
-	}
-	if hint, _ := errPayload["hint"].(string); !strings.Contains(hint, "issue_owner") ||
-		!strings.Contains(hint, "claim|transfer|release") || !strings.Contains(hint, "/api/v1/issues/"+reqID+"/owner") {
-		t.Fatalf("issue_update ownerAgentId hint = %q", hint)
 	}
 	status, body = env.do(http.MethodGet, "/api/v1/issues/"+reqID, env.boss, nil)
 	if status != http.StatusOK {

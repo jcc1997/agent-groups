@@ -66,8 +66,8 @@ type acceptanceContractFixture struct {
 	cosName      string
 	bossRoomID   string
 	projectID    string
-	reqOwnedID   string // leader A-created issue: owner=leader A, open, round 0
-	reqNoOwnerID string // cos-created issue: owner="", open, round 0
+	reqOwnedID   string // leader A-created issue: owner=leader A, draft, round 0
+	reqNoOwnerID string // cos-created issue: owner="", draft, round 0
 	siteRooms    map[string]string
 }
 
@@ -104,7 +104,7 @@ func acceptanceContractFixtureOn(t *testing.T, env *appEnv, withCoS bool) *accep
 	}
 	f.projectID = projData.(map[string]any)["id"].(string)
 
-	reqData, toolErr := env.callTool(f.leaderAID, "issue_create", map[string]any{
+	reqData, toolErr := env.issueCreateLegacy(f.leaderAID, map[string]any{
 		"projectId": f.projectID, "title": "验收契约基线", "goal": "pin acceptance_submit behavior",
 		"acceptance": "contract tests pass without production changes",
 	})
@@ -116,12 +116,12 @@ func acceptanceContractFixtureOn(t *testing.T, env *appEnv, withCoS bool) *accep
 	if err != nil || !found {
 		t.Fatalf("fixture owned issue: found=%v err=%v", found, err)
 	}
-	if owned.OwnerAgentID != f.leaderAID || owned.Status != shared.IssueOpen || owned.AcceptanceRound != 0 {
-		t.Fatalf("fixture owned issue = %+v, want owner=%s open round=0", owned, f.leaderAID)
+	if owned.OwnerAgentID != f.leaderAID || owned.Status != shared.IssueDraft || owned.AcceptanceRound != 0 {
+		t.Fatalf("fixture owned issue = %+v, want owner=%s draft round=0", owned, f.leaderAID)
 	}
 
 	if withCoS {
-		noOwnerData, toolErr := env.callTool(f.cosID, "issue_create", map[string]any{
+		noOwnerData, toolErr := env.issueCreateLegacy(f.cosID, map[string]any{
 			"projectId": f.projectID, "title": "无主 issue 契约", "goal": "any leader can pick up acceptance",
 		})
 		if toolErr != nil {
@@ -132,8 +132,8 @@ func acceptanceContractFixtureOn(t *testing.T, env *appEnv, withCoS bool) *accep
 		if err != nil || !found {
 			t.Fatalf("fixture ownerless issue: found=%v err=%v", found, err)
 		}
-		if ownerless.OwnerAgentID != "" || ownerless.Status != shared.IssueOpen || ownerless.AcceptanceRound != 0 {
-			t.Fatalf("fixture ownerless issue = %+v, want owner=\"\" open round=0", ownerless)
+		if ownerless.OwnerAgentID != "" || ownerless.Status != shared.IssueDraft || ownerless.AcceptanceRound != 0 {
+			t.Fatalf("fixture ownerless issue = %+v, want owner=\"\" draft round=0", ownerless)
 		}
 	}
 
@@ -1303,7 +1303,7 @@ func TestAcceptanceContractNoOwnerIssue(t *testing.T) {
 func TestAcceptanceContractOtherLeaderRejected(t *testing.T) {
 	f := newAcceptanceContractFixture(t)
 
-	namedData, toolErr := f.env.callTool(f.cosID, "issue_create", map[string]any{
+	namedData, toolErr := f.env.issueCreateLegacy(f.cosID, map[string]any{
 		"projectId": f.projectID, "title": "CoS 指定负责人契约", "ownerAgentId": f.leaderAID,
 	})
 	if toolErr != nil {
@@ -1311,7 +1311,7 @@ func TestAcceptanceContractOtherLeaderRejected(t *testing.T) {
 	}
 	namedID := namedData.(map[string]any)["id"].(string)
 	namedReq, found, err := f.env.store.GetIssue(f.ctx, namedID)
-	if err != nil || !found || namedReq.OwnerAgentID != f.leaderAID || namedReq.Status != shared.IssueOpen {
+	if err != nil || !found || namedReq.OwnerAgentID != f.leaderAID || namedReq.Status != shared.IssueDraft {
 		t.Fatalf("fixture named-owner issue = %+v found=%v err=%v", namedReq, found, err)
 	}
 
@@ -1583,7 +1583,7 @@ func TestAcceptanceContractTransactionFailureRollsBack(t *testing.T) {
 				evidence:    []string{"cmd:rollback-contract"},
 			}
 			reqBefore, found, err := f.env.store.GetIssue(f.ctx, f.reqOwnedID)
-			if err != nil || !found || reqBefore.Status != shared.IssueOpen || reqBefore.AcceptanceRound != 0 {
+			if err != nil || !found || reqBefore.Status != shared.IssueDraft || reqBefore.AcceptanceRound != 0 {
 				t.Fatalf("pre-failure issue = %+v found=%v err=%v", reqBefore, found, err)
 			}
 

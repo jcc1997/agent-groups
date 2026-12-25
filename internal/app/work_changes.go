@@ -14,6 +14,12 @@ import (
 // and later issue/work changes (T2/T3, issue 6 T2). A missing recipient or a
 // nil dispatcher is a no-op.
 func (a *App) notifyWorkChanged(ctx context.Context, recipientID, projectID, projectName, message string, fields []string) {
+	a.notifyWorkChangedWithExtra(ctx, recipientID, projectID, projectName, message, fields, nil)
+}
+
+// notifyWorkChangedWithExtra is notifyWorkChanged plus optional payload
+// fields (for example issueId/number for issue work notices).
+func (a *App) notifyWorkChangedWithExtra(ctx context.Context, recipientID, projectID, projectName, message string, fields []string, extra map[string]any) {
 	recipientID = strings.TrimSpace(recipientID)
 	if recipientID == "" || a.store == nil {
 		return
@@ -27,6 +33,11 @@ func (a *App) notifyWorkChanged(ctx context.Context, recipientID, projectID, pro
 	}
 	if len(fields) > 0 {
 		payload["fields"] = fields
+	}
+	for k, v := range extra {
+		if v != nil {
+			payload[k] = v
+		}
 	}
 	notice := shared.Notice{
 		ID:        id.New("not"),

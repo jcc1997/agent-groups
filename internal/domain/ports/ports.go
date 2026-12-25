@@ -180,6 +180,9 @@ type Queries interface {
 	ListAcceptanceAudits(ctx context.Context, acceptanceID string, limit int) ([]shared.AcceptanceAudit, error)
 	InsertAudit(ctx context.Context, actorID, action, target, detail, createdAt string) error
 	InsertAuditEntry(ctx context.Context, e shared.AuditEntry) error
+	// ListAuditEntriesByTargets returns audit_log rows targeting any of the
+	// given ids, newest first (id DESC).
+	ListAuditEntriesByTargets(ctx context.Context, targets []string, limit int) ([]shared.AuditEntry, error)
 	// CountAuditEntries counts system audit rows for action+target since a
 	// timestamp (durable quota state, e.g. agent error reconciliation).
 	CountAuditEntries(ctx context.Context, action, target, since string) (int, error)

@@ -26,8 +26,8 @@ import (
 // + 7 agent_* + 2 settings_* management tools = 65, plus issue_owner
 // (ownership lifecycle: claim/transfer/release) + room_members
 // + delivery_requeue (F2 dead-letter recovery) + platform_skills_resync (embedded platform-skill resync)
-// + node_list (machine/runtime model discovery) + playbook_read/playbook_update = 73 (notice_read deleted).
-const wantToolCount = 73
+// + node_list (machine/runtime model discovery) + playbook_read/playbook_update + issue_list = 74 (notice_read deleted).
+const wantToolCount = 74
 
 // fakeRuntime implements runtime.Port for application-layer tests.
 type fakeRuntime struct {
@@ -590,6 +590,49 @@ func (e *appEnv) pendingCards(agentID string) []shared.Card {
 // cos to existing leader/acceptance/meeting rooms and points the cos
 // site at the boss room (Boss has no site). It mirrors what POST /api/v1/cos
 // does (B2) so legacy app tests can exercise cos-aware behavior.
+// issueCreateLegacy creates an issue for pre-T2 fixtures: leader calls used to
+// create issues with themselves as owner, which T2 moved to CoS/Boss-only.
+// Leader fixtures route through the shared Boss create path (owner defaults to
+// that leader); CoS and Niuma calls keep using the real tool.
+func (e *appEnv) issueCreateLegacy(actorID string, args map[string]any) (any, *shared.Error) {
+	e.t.Helper()
+	ag, found, err := e.store.GetAgent(context.Background(), actorID)
+	if err != nil {
+		e.t.Fatalf("get issue_create actor: %v", err)
+	}
+	if found && ag.Role == shared.RoleLeader {
+		copied := make(map[string]any, len(args)+1)
+		for k, v := range args {
+			copied[k] = v
+		}
+		if _, ok := copied["ownerAgentId"]; !ok {
+			copied["ownerAgentId"] = actorID
+		}
+		in, _ := json.Marshal(copied)
+		var input IssueCreateInput
+		if jerr := json.Unmarshal(in, &input); jerr != nil {
+			e.t.Fatalf("marshal issue_create args: %v", jerr)
+		}
+		issue, cerr := e.app.CreateIssueBy(context.Background(), shared.BossMemberID, input)
+		if cerr != nil {
+			if se, ok := shared.AsError(cerr); ok {
+				return nil, se
+			}
+			e.t.Fatalf("issue_create returned non-domain error: %v", cerr)
+		}
+		encoded, merr := json.Marshal(issue)
+		if merr != nil {
+			e.t.Fatalf("encode issue: %v", merr)
+		}
+		var out any
+		if jerr := json.Unmarshal(encoded, &out); jerr != nil {
+			e.t.Fatalf("decode issue: %v", jerr)
+		}
+		return out, nil
+	}
+	return e.callTool(actorID, "issue_create", args)
+}
+
 func (e *appEnv) seedCoS() (agentID, bossRoomID string) {
 	e.t.Helper()
 	ctx := context.Background()

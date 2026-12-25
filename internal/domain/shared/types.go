@@ -179,6 +179,13 @@ const (
 	IssueCancelled = "cancelled"
 )
 
+// Issue priorities (D4 issues.priority).
+const (
+	IssuePriorityHigh   = "high"
+	IssuePriorityMedium = "medium"
+	IssuePriorityLow    = "low"
+)
+
 // Task statuses (D4 tasks.status).
 const (
 	TaskBacklog    = "backlog"
@@ -837,6 +844,7 @@ type Site struct {
 
 // AuditEntry is one audit_log row including the M7 delegation/source columns.
 type AuditEntry struct {
+	ID              int64
 	ActorID         string
 	Action          string
 	Target          string
@@ -985,13 +993,18 @@ type Project struct {
 
 // Issue is a work issue (D4 issues).
 type Issue struct {
-	ID           string `json:"id"`
-	ProjectID    string `json:"projectId"`
-	Title        string `json:"title"`
-	Goal         string `json:"goal"`
-	Acceptance   string `json:"acceptance"`
-	Constraints  string `json:"constraints"`
-	OwnerAgentID string `json:"ownerAgentId"`
+	ID               string `json:"id"`
+	ProjectID        string `json:"projectId"`
+	Number           int    `json:"number"`
+	Title            string `json:"title"`
+	Goal             string `json:"goal"`
+	Acceptance       string `json:"acceptance,omitempty"`
+	Constraints      string `json:"constraints,omitempty"`
+	OwnerAgentID     string `json:"ownerAgentId"`
+	Priority         string `json:"priority"`
+	Track            string `json:"track"`
+	WaitingOnIssueID string `json:"waitingOnIssueId,omitempty"`
+	Frame            string `json:"frame"`
 	// Ownership + in-flight projection (derived on read, never persisted):
 	// ownerStatus is active|left|archived|none, ownerName resolves the owner
 	// agent, inFlight is true only when an in_progress task exists, and
@@ -1006,9 +1019,12 @@ type Issue struct {
 	InFlightTaskCount int      `json:"inFlightTaskCount"`
 	Status            string   `json:"status"`
 	AcceptanceRound   int      `json:"acceptanceRound"`
+	TaskTotal         int      `json:"taskTotal"`
+	TaskDone          int      `json:"taskDone"`
 	CreatedAt         string   `json:"createdAt"`
 	UpdatedAt         string   `json:"updatedAt"`
 	ClosedAt          string   `json:"closedAt,omitempty"`
+	ArchivedAt        string   `json:"archivedAt,omitempty"`
 }
 
 // Task is a work task (D4 tasks).
@@ -1487,8 +1503,25 @@ type ProjectDetail struct {
 
 // IssueDetail is GET /api/v1/issues/{id}.
 type IssueDetail struct {
-	Issue Issue  `json:"issue"`
-	Tasks []Task `json:"tasks"`
+	Issue    Issue    `json:"issue"`
+	Tasks    []Task   `json:"tasks"`
+	Project  Project  `json:"project"`
+	Playbook string   `json:"playbook"`
+	Tracks   []string `json:"tracks"`
+}
+
+// IssueChange is one entry in GET /api/v1/issues/{id}/changes (newest first):
+// an audit_log row targeting the issue or one of its tasks.
+type IssueChange struct {
+	ID        int64           `json:"id"`
+	ActorID   string          `json:"actorId"`
+	ActorName string          `json:"actorName"`
+	ActorRole string          `json:"actorRole"`
+	IsBoss    bool            `json:"isBoss"`
+	Action    string          `json:"action"`
+	Summary   string          `json:"summary"`
+	Detail    json.RawMessage `json:"detail,omitempty"`
+	CreatedAt string          `json:"createdAt"`
 }
 
 // IssueOwnerOverrideInput is the Boss HTTP body for

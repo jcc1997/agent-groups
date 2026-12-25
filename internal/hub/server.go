@@ -149,8 +149,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /api/v1/projects/{id}/playbook", s.requireBoss(http.HandlerFunc(s.handleUpdateProjectPlaybook)))
 	mux.Handle("GET /api/v1/projects/{id}/knowledge/tree", s.requireBoss(http.HandlerFunc(s.handleKnowledgeTree)))
 	mux.Handle("GET /api/v1/projects/{id}/knowledge/file", s.requireBoss(http.HandlerFunc(s.handleKnowledgeFile)))
+	mux.Handle("POST /api/v1/projects/{id}/issues", s.requireBoss(http.HandlerFunc(s.handleCreateIssue)))
 	mux.Handle("GET /api/v1/issues", s.requireBoss(http.HandlerFunc(s.handleListIssues)))
 	mux.Handle("GET /api/v1/issues/{id}", s.requireBoss(http.HandlerFunc(s.handleGetIssue)))
+	mux.Handle("PATCH /api/v1/issues/{id}", s.requireBoss(http.HandlerFunc(s.handlePatchIssue)))
+	mux.Handle("GET /api/v1/issues/{id}/changes", s.requireBoss(http.HandlerFunc(s.handleIssueChanges)))
 	// Ownership lifecycle: claim/transfer/release happen through the agent
 	// MCP tool issue_owner (non-Boss, guarded in-flight). The Boss-only
 	// owner endpoint is the override that wins regardless of in-flight state

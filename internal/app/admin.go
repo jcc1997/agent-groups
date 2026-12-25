@@ -227,7 +227,7 @@ func (a *App) BossProjectDetail(ctx context.Context, projectID string) (shared.P
 	if err != nil {
 		return shared.ProjectDetail{}, internal(err)
 	}
-	return shared.ProjectDetail{Project: project, Issues: issues}, nil
+	return shared.ProjectDetail{Project: project, Issues: displayIssuesCopy(issues)}, nil
 }
 
 // BossIssues implements GET /api/v1/issues?projectId=.
@@ -248,31 +248,33 @@ func (a *App) BossIssues(ctx context.Context, projectID string) ([]shared.Issue,
 	if err != nil {
 		return nil, internal(err)
 	}
-	return list, nil
+	return displayIssuesCopy(list), nil
 }
 
 // BossIssueDetail implements GET /api/v1/issues/{id}.
 func (a *App) BossIssueDetail(ctx context.Context, issueID string) (shared.IssueDetail, error) {
-	issue, found, err := a.store.GetIssue(ctx, issueID)
+	res, err := a.ReadIssue(ctx, issueID)
 	if err != nil {
-		return shared.IssueDetail{}, internal(err)
+		return shared.IssueDetail{}, err
 	}
-	if !found {
-		return shared.IssueDetail{}, mapNotFound("issue not found")
-	}
-	tasks, err := a.store.ListTasks(ctx, issueID)
-	if err != nil {
-		return shared.IssueDetail{}, internal(err)
-	}
-	issue, err = a.decorateIssue(ctx, a.store, issue, tasks)
-	if err != nil {
-		return shared.IssueDetail{}, internal(err)
-	}
-	tasks, err = a.decorateTasks(ctx, a.store, issue, tasks)
-	if err != nil {
-		return shared.IssueDetail{}, internal(err)
-	}
-	return shared.IssueDetail{Issue: issue, Tasks: tasks}, nil
+	return shared.IssueDetail{
+		Issue:    res.Issue,
+		Tasks:    res.Tasks,
+		Project:  res.Project,
+		Playbook: res.Playbook,
+		Tracks:   res.Tracks,
+	}, nil
+}
+
+// BossCreateIssue implements POST /api/v1/projects/{id}/issues.
+func (a *App) BossCreateIssue(ctx context.Context, projectID string, in IssueCreateInput) (shared.Issue, error) {
+	in.ProjectID = projectID
+	return a.CreateIssueBy(ctx, shared.BossMemberID, in)
+}
+
+// BossUpdateIssue implements PATCH /api/v1/issues/{id}.
+func (a *App) BossUpdateIssue(ctx context.Context, issueID string, in IssuePatchInput) (shared.Issue, error) {
+	return a.UpdateIssueBy(ctx, shared.BossMemberID, issueID, in)
 }
 
 // BossTasks implements GET /api/v1/tasks?issueId=.
@@ -444,8 +446,9 @@ func (a *App) BossTasksFiltered(ctx context.Context, issueID, assigneeAgentID st
 	}
 }
 
-// BossCancelIssue implements POST /api/v1/issues/{id}/cancel
-// (Stage1 16 §2: boss can cancel; cancelled issues are read-only).
+// BossCancelIssue implements POST /api/v1/issues/{id}/cancel: Boss cancel
+// goes through the shared issue update path (audit, task convergence,
+// acceptance finalization, SSE and CoS/leader notice).
 func (a *App) BossCancelIssue(ctx context.Context, issueID, reason string) (shared.Issue, error) {
 	req, found, err := a.store.GetIssue(ctx, issueID)
 	if err != nil {
@@ -459,49 +462,16 @@ func (a *App) BossCancelIssue(ctx context.Context, issueID, reason string) (shar
 		if derr != nil {
 			return shared.Issue{}, internal(derr)
 		}
-		return decorated, nil
+		return displayIssueCopy(decorated), nil
 	}
-	now := nowString()
-	req.Status = shared.IssueCancelled
-	req.ClosedAt = now
-	req.UpdatedAt = now
-	var finalized acceptanceFinalize
-	err = a.store.WithTx(ctx, func(q ports.Queries) error {
-		if uerr := q.UpdateIssue(ctx, req); uerr != nil {
-			return uerr
-		}
-		// Closing/cancelling the issue converges every still-open linked
-		// task to cancelled (no permanent backlog/in_progress after close),
-		// audited per task (task.status detail.auto=true/source=cancel).
-		if _, cerr := a.convergeIssueTasksTx(ctx, q, req, shared.BossMemberID, "cancel", now); cerr != nil {
-			return cerr
-		}
-		// A terminal issue owns no pending acceptance card: resolve each
-		// submitted card as superseded in the same transaction (LEAD-08).
-		fin, ferr := a.finalizeAcceptancesTx(ctx, q, req, shared.BossMemberID, "issue cancelled", "issue.cancel", now)
-		if ferr != nil {
-			return ferr
-		}
-		finalized = fin
-		return a.auditWith(ctx, q, shared.BossMemberID, "issue.cancel", req.ID, "", "", map[string]any{"reason": reason})
+	status := shared.IssueCancelled
+	return a.updateIssueBy(ctx, shared.BossMemberID, issueID, IssuePatchInput{Status: &status}, issueUpdateOptions{
+		auditAction: "issue.cancel", publishAction: "cancel", convergeSource: "cancel", cancelReason: reason, notifyBoss: true,
 	})
-	if err != nil {
-		if e, ok := shared.AsError(err); ok {
-			return shared.Issue{}, e
-		}
-		return shared.Issue{}, internal(err)
-	}
-	a.publishAcceptanceFinalize(ctx, finalized)
-	a.gitTrigger("issue-update", req.ID+" cancelled")
-	decorated, derr := a.decorateStoredIssue(ctx, req)
-	if derr != nil {
-		return shared.Issue{}, internal(derr)
-	}
-	return decorated, nil
 }
 
-// BossReopenIssue implements POST /api/v1/issues/{id}/reopen:
-// accepted/closed issues only; starts a new acceptance round.
+// BossReopenIssue implements POST /api/v1/issues/{id}/reopen: accepted/closed/
+// cancelled issues reopen to open (进行中).
 func (a *App) BossReopenIssue(ctx context.Context, issueID string) (shared.Issue, error) {
 	req, found, err := a.store.GetIssue(ctx, issueID)
 	if err != nil {
@@ -510,26 +480,14 @@ func (a *App) BossReopenIssue(ctx context.Context, issueID string) (shared.Issue
 	if !found {
 		return shared.Issue{}, mapNotFound("issue not found")
 	}
-	if req.Status != shared.IssueAccepted && req.Status != shared.IssueClosed {
-		return shared.Issue{}, shared.Conflict("only accepted/closed issues can be reopened").
+	if req.Status != shared.IssueAccepted && req.Status != shared.IssueClosed && req.Status != shared.IssueCancelled {
+		return shared.Issue{}, shared.Conflict("only accepted, closed, or cancelled issues can be reopened").
 			WithHint("current status: " + req.Status)
 	}
-	now := nowString()
-	req.Status = shared.IssueOpen
-	req.ClosedAt = ""
-	req.AcceptanceRound++
-	req.UpdatedAt = now
-	if err := a.store.UpdateIssue(ctx, req); err != nil {
-		return shared.Issue{}, internal(err)
-	}
-	a.audit(ctx, a.store, shared.BossMemberID, "issue.reopen", req.ID,
-		map[string]any{"acceptanceRound": req.AcceptanceRound})
-	a.gitTrigger("issue-update", req.ID+" reopened")
-	decorated, derr := a.decorateStoredIssue(ctx, req)
-	if derr != nil {
-		return shared.Issue{}, internal(derr)
-	}
-	return decorated, nil
+	status := shared.IssueOpen
+	return a.updateIssueBy(ctx, shared.BossMemberID, issueID, IssuePatchInput{Status: &status}, issueUpdateOptions{
+		auditAction: "issue.reopen", publishAction: "reopen", convergeSource: "reopen", notifyBoss: true,
+	})
 }
 
 // BossConfigAudits lists agent config change records (N16).

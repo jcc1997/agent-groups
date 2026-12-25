@@ -51,7 +51,7 @@ func newOwnerFixture(t *testing.T) *ownerFixture {
 
 func (f *ownerFixture) createOwned(actor, title string) string {
 	f.t.Helper()
-	data, toolErr := f.env.callTool(actor, "issue_create", map[string]any{
+	data, toolErr := f.env.issueCreateLegacy(actor, map[string]any{
 		"projectId": f.projectID, "title": title, "goal": "goal-" + title, "acceptance": "accept-" + title,
 	})
 	if toolErr != nil {
@@ -76,7 +76,7 @@ func (f *ownerFixture) createByCoS(title, owner string) string {
 	if owner != "" {
 		args["ownerAgentId"] = owner
 	}
-	data, toolErr := f.env.callTool(f.sec, "issue_create", args)
+	data, toolErr := f.env.issueCreateLegacy(f.sec, args)
 	if toolErr != nil {
 		f.t.Fatalf("cos issue_create(%s): %v", title, toolErr)
 	}
@@ -123,7 +123,7 @@ func (f *ownerFixture) inProgressTask(actor, reqID, title string) string {
 
 func (f *ownerFixture) readReq(actor, reqID string) map[string]any {
 	f.t.Helper()
-	data, toolErr := f.env.callTool(actor, "issue_read", map[string]any{"issueId": reqID})
+	data, toolErr := f.env.callToolFull(actor, "issue_read", map[string]any{"issueId": reqID})
 	if toolErr != nil {
 		f.t.Fatalf("issue_read(%s): %v", reqID, toolErr)
 	}
@@ -391,7 +391,7 @@ func TestIssueOwnerProjection(t *testing.T) {
 	assertOwnerProjection(t, f.readReq(f.leaderA, reqIdle), "active", f.nameA, false, false, 0, nil)
 
 	// issue_update result carries the same projection.
-	updated, toolErr := f.env.callTool(f.leaderA, "issue_update", map[string]any{
+	updated, toolErr := f.env.callTool(f.sec, "issue_update", map[string]any{
 		"issueId": reqIdle, "title": "active-idle-renamed",
 	})
 	if toolErr != nil {
@@ -1072,10 +1072,11 @@ func TestIssueOwnerArgumentValidation(t *testing.T) {
 	}
 }
 
-// TestIssueUpdateRejectsOwnerAgentId covers the guidance fix: an
-// ownership key passed to issue_update must fail with BAD_ARG plus an
-// actionable hint (instead of being silently ignored). Nothing is written or
-// audited and normal issue_update behavior is unchanged.
+// TestIssueUpdateRejectsOwnerAgentId covers the T2 permission matrix for
+// ownership fields on issue_update: the CoS may assign/release an active
+// leader via ownerAgentId (audited as issue.update), the responsible leader
+// cannot send ownerAgentId (or any non-frame field) and writes nothing, and
+// invalid CoS ownership targets are BAD_ARG.
 func TestIssueUpdateRejectsOwnerAgentId(t *testing.T) {
 	f := newOwnerFixture(t)
 	req := f.createOwned(f.leaderA, "issue-update-owner-key")
@@ -1088,30 +1089,25 @@ func TestIssueUpdateRejectsOwnerAgentId(t *testing.T) {
 		}
 		return n
 	}
+
+	// Leader with any extra field (including ownerAgentId) is FORBIDDEN as a
+	// whole call: nothing is written or audited.
 	baseAudits := auditTotal()
 	for _, tc := range []struct {
 		name string
 		args map[string]any
+		code string
 	}{
-		{"camelCase string", map[string]any{"issueId": req, "title": "should-not-apply", "ownerAgentId": f.leaderB}},
-		{"camelCase empty string", map[string]any{"issueId": req, "ownerAgentId": ""}},
-		{"camelCase null", map[string]any{"issueId": req, "ownerAgentId": nil}},
-		{"snake_case", map[string]any{"issueId": req, "owner_agent_id": f.leaderB}},
-		{"upper case", map[string]any{"issueId": req, "OWNERAGENTID": f.leaderB}},
-		{"mixed case", map[string]any{"issueId": req, "OwnerAgentId": f.leaderB}},
-		{"mixed case snake", map[string]any{"issueId": req, "Owner_Agent_Id": f.leaderB}},
+		{"ownerAgentId", map[string]any{"issueId": req, "ownerAgentId": f.leaderB}, shared.CodeForbidden},
+		{"ownerAgentId empty", map[string]any{"issueId": req, "ownerAgentId": ""}, shared.CodeForbidden},
+		{"ownerAgentId null", map[string]any{"issueId": req, "ownerAgentId": nil}, shared.CodeBadArg},
+		{"title", map[string]any{"issueId": req, "title": "should-not-apply"}, shared.CodeForbidden},
+		{"status", map[string]any{"issueId": req, "status": shared.IssueOpen}, shared.CodeForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, toolErr := f.env.callTool(f.leaderA, "issue_update", tc.args)
-			requireOwnerErr(t, toolErr, shared.CodeBadArg, "issue_owner", "issue_owner")
-			if !strings.Contains(toolErr.Message, "claim|transfer|release") {
-				t.Fatalf("message lacks action hint: %q", toolErr.Message)
-			}
-			if !strings.Contains(toolErr.Hint, "claim|transfer|release") || !strings.Contains(toolErr.Hint, "Boss") ||
-				!strings.Contains(toolErr.Hint, "/api/v1/issues/"+req+"/owner") {
-				t.Fatalf("hint is not actionable: %q", toolErr.Hint)
-			}
-			if got := f.stored(req); got.OwnerAgentID != f.leaderA || got.Title != "issue-update-owner-key" || got.UpdatedAt != old {
+			requireOwnerErr(t, toolErr, tc.code, "", "")
+			if got := f.stored(req); got.OwnerAgentID != f.leaderA || got.Title != "issue-update-owner-key" || got.UpdatedAt != old || got.Frame != "" {
 				t.Fatalf("rejected issue_update changed state: %+v", got)
 			}
 			if got := auditTotal(); got != baseAudits {
@@ -1120,36 +1116,80 @@ func TestIssueUpdateRejectsOwnerAgentId(t *testing.T) {
 		})
 	}
 
-	// The ownership key is rejected before issueId/argument validation:
-	// a missing issueId plus ownerAgentId still returns the ownership
-	// BAD_ARG (not a generic issueId error) and changes nothing.
-	t.Run("ownerAgentId rejection precedes missing issueId", func(t *testing.T) {
-		_, toolErr := f.env.callTool(f.leaderA, "issue_update", map[string]any{
-			"title": "no-id", "OWNERAGENTID": f.leaderB,
-		})
-		requireOwnerErr(t, toolErr, shared.CodeBadArg, "issue_owner", "issue_owner")
-		if !strings.Contains(toolErr.Message, "OWNERAGENTID") {
-			t.Fatalf("message should name the offending key: %q", toolErr.Message)
-		}
-		if !strings.Contains(toolErr.Hint, "POST /api/v1/issues/{id}/owner") {
-			t.Fatalf("missing-id hint should carry the {id} placeholder: %q", toolErr.Hint)
-		}
-		if got := auditTotal(); got != baseAudits {
-			t.Fatalf("missing-id rejected issue_update wrote audits: %d -> %d", baseAudits, got)
-		}
-	})
+	// Leader sending frame plus ownerAgentId is rejected as a whole.
+	if _, toolErr := f.env.callTool(f.leaderA, "issue_update", map[string]any{
+		"issueId": req, "frame": "x", "ownerAgentId": f.leaderB,
+	}); toolErr == nil || toolErr.Code != shared.CodeForbidden {
+		t.Fatalf("leader frame+ownerAgentId: want FORBIDDEN, got %v", toolErr)
+	}
+	if got := f.stored(req); got.OwnerAgentID != f.leaderA || got.Frame != "" || got.UpdatedAt != old {
+		t.Fatalf("leader frame+ownerAgentId changed state: %+v", got)
+	}
+	if got := auditTotal(); got != baseAudits {
+		t.Fatalf("leader frame+ownerAgentId wrote audits: %d -> %d", baseAudits, got)
+	}
 
-	// Issue fields not touching ownership still update normally.
-	updated, toolErr := f.env.callTool(f.leaderA, "issue_update", map[string]any{
+	// CoS can assign and release ownership via issue_update, audited as
+	// issue.update with before/after details.
+	updated, toolErr := f.env.callTool(f.sec, "issue_update", map[string]any{
+		"issueId": req, "ownerAgentId": f.leaderB,
+	})
+	if toolErr != nil {
+		t.Fatalf("cos issue_update owner: %v", toolErr)
+	}
+	if got := updated.(map[string]any); got["ownerAgentId"] != f.leaderB || got["ownerName"] != f.nameB {
+		t.Fatalf("cos issue_update owner result = %v", got)
+	}
+	if got := f.stored(req); got.OwnerAgentID != f.leaderB || got.UpdatedAt == old {
+		t.Fatalf("cos issue_update owner stored = %+v", got)
+	}
+	var auditDetail string
+	if err := f.env.db.QueryRow(`SELECT detail FROM audit_log WHERE action = 'issue.update' AND target = ? ORDER BY id DESC LIMIT 1`, req).Scan(&auditDetail); err != nil {
+		t.Fatalf("read issue.update audit: %v", err)
+	}
+	detail := map[string]any{}
+	if err := json.Unmarshal([]byte(auditDetail), &detail); err != nil {
+		t.Fatalf("decode issue.update detail: %v", err)
+	}
+	if !strings.Contains(fmt.Sprint(detail["changed"]), "ownerAgentId") ||
+		!strings.Contains(fmt.Sprint(detail["previousOwnerAgentId"]), f.leaderA) ||
+		!strings.Contains(fmt.Sprint(detail["ownerAgentId"]), f.leaderB) {
+		t.Fatalf("owner issue.update audit detail = %s", auditDetail)
+	}
+	released, toolErr := f.env.callTool(f.sec, "issue_update", map[string]any{
+		"issueId": req, "ownerAgentId": "",
+	})
+	if toolErr != nil || released.(map[string]any)["ownerAgentId"] != "" {
+		t.Fatalf("cos issue_update release: %v err=%v", released, toolErr)
+	}
+
+	// CoS ownership validation: non-leader target is BAD_ARG and writes nothing.
+	beforeBad := auditTotal()
+	_, toolErr = f.env.callTool(f.sec, "issue_update", map[string]any{
+		"issueId": req, "ownerAgentId": f.sec,
+	})
+	requireOwnerErr(t, toolErr, shared.CodeBadArg, "active (non-archived) leader", "")
+	if got := f.stored(req); got.OwnerAgentID != "" {
+		t.Fatalf("invalid cos owner target changed state: %+v", got)
+	}
+	if got := auditTotal(); got != beforeBad {
+		t.Fatalf("invalid cos owner target wrote audits: %d -> %d", beforeBad, got)
+	}
+
+	// Missing issueId is BAD_ARG; CoS can still update ordinary fields.
+	if _, toolErr := f.env.callTool(f.sec, "issue_update", map[string]any{"title": "no-id"}); toolErr == nil || toolErr.Code != shared.CodeBadArg || !strings.Contains(toolErr.Message, "issueId") {
+		t.Fatalf("missing issueId: want BAD_ARG, got %v", toolErr)
+	}
+	secUpdated, toolErr := f.env.callTool(f.sec, "issue_update", map[string]any{
 		"issueId": req, "title": "renamed-without-owner",
 	})
 	if toolErr != nil {
-		t.Fatalf("normal issue_update: %v", toolErr)
+		t.Fatalf("normal cos issue_update: %v", toolErr)
 	}
-	if got := updated.(map[string]any); got["title"] != "renamed-without-owner" || got["ownerAgentId"] != f.leaderA {
-		t.Fatalf("normal issue_update result = %v", got)
+	if got := secUpdated.(map[string]any); got["title"] != "renamed-without-owner" {
+		t.Fatalf("normal cos issue_update result = %v", got)
 	}
-	if got := f.stored(req); got.UpdatedAt == old || got.Title != "renamed-without-owner" || got.OwnerAgentID != f.leaderA {
-		t.Fatalf("normal issue_update stored = %+v", got)
+	if got := f.stored(req); got.UpdatedAt == old || got.Title != "renamed-without-owner" || got.OwnerAgentID != "" {
+		t.Fatalf("normal cos issue_update stored = %+v", got)
 	}
 }

@@ -21,7 +21,7 @@ func TestBossReadAPIsAndKnowledgeFiles(t *testing.T) {
 		t.Fatalf("project_create: %v", toolErr)
 	}
 	projectID := proj.(map[string]any)["id"].(string)
-	req, toolErr := env.callTool(leaderID, "issue_create", map[string]any{
+	req, toolErr := env.issueCreateLegacy(leaderID, map[string]any{
 		"projectId": projectID, "title": "issue A",
 	})
 	if toolErr != nil {

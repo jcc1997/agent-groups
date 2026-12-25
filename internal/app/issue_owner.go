@@ -38,7 +38,23 @@ func (a *App) decorateIssue(ctx context.Context, q ports.Queries, req shared.Iss
 		return shared.Issue{}, err
 	}
 	work.ApplyOwnerSnapshot(&req, snap)
+	req.TaskTotal, req.TaskDone = issueTaskCounts(tasks)
 	return req, nil
+}
+
+// issueTaskCounts returns taskTotal/taskDone for an issue read model:
+// taskTotal counts non-cancelled tasks; taskDone counts tasks with status done.
+func issueTaskCounts(tasks []shared.Task) (total, done int) {
+	for _, task := range tasks {
+		if task.Status == shared.TaskCancelled {
+			continue
+		}
+		total++
+		if task.Status == shared.TaskDone {
+			done++
+		}
+	}
+	return total, done
 }
 
 // decorateIssues fills the ownership + in-flight read projection for a
@@ -66,6 +82,7 @@ func (a *App) decorateIssues(ctx context.Context, q ports.Queries, reqs []shared
 		snap := work.DescribeOwner(ownerID, owner, found && ownerID != "", tasks)
 		out[i] = req
 		work.ApplyOwnerSnapshot(&out[i], snap)
+		out[i].TaskTotal, out[i].TaskDone = issueTaskCounts(tasks)
 	}
 	return out, nil
 }
@@ -93,6 +110,12 @@ func (a *App) decorateStoredIssue(ctx context.Context, req shared.Issue) (shared
 // owner endpoint instead of these tools.
 func (a *App) checkIssueWorkGuard(ctx context.Context, q ports.Queries, actor shared.Agent, req shared.Issue, action string) *shared.Error {
 	if !work.IsProjectActor(actor.Role) {
+		return nil
+	}
+	// 5.3 permission matrix: the CoS may edit any issue (content, priority,
+	// owner, status) regardless of in-flight owner protection; that guard
+	// only restricts non-owner leaders now.
+	if actor.Role == shared.RoleCoS {
 		return nil
 	}
 	ownerID := strings.TrimSpace(req.OwnerAgentID)

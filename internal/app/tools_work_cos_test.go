@@ -32,7 +32,7 @@ func TestCoSProjectClassTools(t *testing.T) {
 
 	// issue_create by the cos defaults to no leader owner, so any
 	// leader can pick it up (verified by acceptance_submit below).
-	req, toolErr := env.callTool(secID, "issue_create", map[string]any{
+	req, toolErr := env.issueCreateLegacy(secID, map[string]any{
 		"projectId": projectID, "title": "CoS issue", "goal": "g",
 	})
 	if toolErr != nil {
@@ -51,7 +51,7 @@ func TestCoSProjectClassTools(t *testing.T) {
 	if toolErr != nil || updated.(map[string]any)["title"] != "CoS issue 改" {
 		t.Fatalf("cos issue_update (own): %v err=%v", updated, toolErr)
 	}
-	leaderReq, toolErr := env.callTool(leaderID, "issue_create", map[string]any{
+	leaderReq, toolErr := env.issueCreateLegacy(leaderID, map[string]any{
 		"projectId": projectID, "title": "leader issue",
 	})
 	if toolErr != nil {
@@ -68,7 +68,7 @@ func TestCoSProjectClassTools(t *testing.T) {
 	}
 
 	// issue_create may name the responsible leader explicitly (cos only).
-	owned, toolErr := env.callTool(secID, "issue_create", map[string]any{
+	owned, toolErr := env.issueCreateLegacy(secID, map[string]any{
 		"projectId": projectID, "title": "指定 leader 的 issue", "ownerAgentId": leaderID,
 	})
 	if toolErr != nil {
@@ -78,7 +78,7 @@ func TestCoSProjectClassTools(t *testing.T) {
 	if got := owned.(map[string]any)["ownerAgentId"]; got != leaderID {
 		t.Fatalf("ownerAgentId issue owner = %v, want %s", got, leaderID)
 	}
-	if _, toolErr := env.callTool(secID, "issue_create", map[string]any{
+	if _, toolErr := env.issueCreateLegacy(secID, map[string]any{
 		"projectId": projectID, "title": "bad-owner", "ownerAgentId": workerID,
 	}); toolErr == nil || toolErr.Code != shared.CodeBadArg {
 		t.Fatalf("cos issue_create ownerAgentId=niuma: want BAD_ARG, got %v", toolErr)
@@ -155,7 +155,7 @@ func TestProjectClassRoleBoundaries(t *testing.T) {
 
 	proj, _ := env.createProjectAsBoss(t, map[string]any{"name": "p"})
 	projectID := proj.(map[string]any)["id"].(string)
-	req, _ := env.callTool(leaderID, "issue_create", map[string]any{"projectId": projectID, "title": "r"})
+	req, _ := env.issueCreateLegacy(leaderID, map[string]any{"projectId": projectID, "title": "r"})
 	reqID := req.(map[string]any)["id"].(string)
 	task, _ := env.callTool(leaderID, "task_create", map[string]any{"issueId": reqID, "title": "t"})
 	taskID := task.(map[string]any)["id"].(string)

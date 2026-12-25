@@ -96,7 +96,7 @@ func TestAcceptanceClosureHTTPListSignalsPermissionsAndOutcomes(t *testing.T) {
 	}
 	projectID := projData.(map[string]any)["id"].(string)
 	newReq := func(title string) string {
-		data, ep := env.toolData(mcpToken, "issue_create", map[string]any{
+		data, ep := env.issueCreateLegacy(mcpToken, map[string]any{
 			"projectId": projectID, "title": title, "goal": "g", "acceptance": "a",
 		})
 		if ep != nil {

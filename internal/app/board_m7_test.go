@@ -205,7 +205,8 @@ func TestM7IssueCreateCreatesBoardAtNewPath(t *testing.T) {
 	if err := e.store.CreateProject(e.ctx, proj); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
-	out, serr := e.callTool(leaderID, "issue_create", map[string]any{"projectId": proj.ID, "title": "新 issue"})
+	secID, _ := e.seedCoS()
+	out, serr := e.callTool(secID, "issue_create", map[string]any{"projectId": proj.ID, "title": "新 issue", "ownerAgentId": leaderID})
 	if serr != nil {
 		t.Fatalf("issue_create: %v", serr)
 	}
