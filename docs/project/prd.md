@@ -1816,7 +1816,9 @@ flowchart TB
 
 ### 房间
 
-就是一个 IM。从现在的 Leader 页改过来：**列表不再缩起来，团队房间也列出来，Secretary 那一行去掉**。
+就是一个 IM，**列出所有房间**：每位 Leader 的 Leader 房间（代码里的 `leader`，和 CoS 说话）和团队房间（`office`，和 Niuma 说话）。唯一不在这里的是 CoS Chat，它浮在每一页上。
+
+从现在的 Leader 页改过来：**列表不再缩起来，团队房间也列出来，Secretary 那一行去掉**。
 
 ```text
 ┌─────────────────────┬─────────────────────────────────────────────────┐
@@ -1842,7 +1844,7 @@ flowchart TB
 | **列表的一行** | 名字、英文 slug、Runtime、机器名、最新一句 | 名字、时间、最新一句。slug、Runtime 和机器名放到 ⓘ 里 |
 | **在做什么** | 右上角一个杯子图标 | 头像旁一个点：在工作是铜色，空闲不显示，出错是红色 |
 | **排序** | 固定顺序 | 最近有动静的在前。正在看的那一行位置不跳，切走后再重排 |
-| **每位 Leader** | 一个房间 | 两个：和 CoS 的房间，以及它的团队房间。没有 Niuma 就不显示团队房间 |
+| **每位 Leader** | 一个房间 | 两个：Leader 房间和团队房间，有就列出来，还没说过话的排在最后 |
 | **未读** | 列表和导航都有红点 | 都没有 |
 | **房间顶部** | 名字、Runtime、未回复、重试、site | 名字、状态、ⓘ。「未回复 重试」留着，只在真的没回时出现 |
 | **＋** | 「创建 leader」大按钮 | 列表上面一个 ＋。平时由 CoS 创建 |
@@ -1911,13 +1913,13 @@ flowchart TB
 | **直接用** | `MessageBubble`、`Composer`、`WorkingIndicator`、`Avatar`、`Tabs`、`SplitLayout`、`KnowledgeTree`、`KnowledgeFileView`、`SkillEditorDialog`、`SearchOverlay`、颜色和间距 |
 | **改** | `DesktopShell`、`GlobalNav`、`ReferenceCard`（链接卡片）、`MessageCard`（里面的审批卡片改成请求卡片，其余删掉）、`LeaderConfig`（Agent 页）、`DesktopLeaderPage`（房间页）、`DesktopProjectPage`（拆成项目框架、issue 列表、Playbook、文档四个）、`RequirementDetail`（issue 页）、`SettingsPage` |
 | **新做** | CoS Chat 窗口、issue 列表和筛选、Playbook 页、原地编辑 Markdown 的框、首次设置的两步 |
-| **删掉** | `AcceptancesPage`、`MeetingsPage`、`MeetingRoomPage` 和其他会议组件、`DesktopSecretaryPage`、`SecretaryRow`、`SitePanel`、`AcceptanceCard`、`Onboarding` |
+| **删掉** | `AcceptancesPage`、`MeetingsPage`、`MeetingRoomPage` 和其他会议组件、`DesktopSecretaryPage`、`SecretaryRow`、`SitePanel`、`AcceptanceCard`、`Onboarding`，以及所有手机组件（`MobileShell`、`MobileLeaderPage`、`MobileProjectPage` 等）和 `mobile.css` |
 
 组件里不再分 `mobile` 真假，手机的写在自己那一套里。
 
 ## 6.3 手机
 
-手机上主要是**聊、看、插手**。第二批做，这里先定下来，免得 PC 做完才发现对不上。第一批里旧的手机页面会随旧流程一起去掉，这段时间手机打开的是 PC 页面，能看，但不好用。
+手机上主要是**聊、看、插手**。第二批做，这里先定下来，免得 PC 做完才发现对不上。旧的手机页面第一批直接删掉，不过渡；第二批做好之前，手机打开的是 PC 页面。
 
 ```text
 ┌──────────────────┐   ┌──────────────────┐   ┌──────────────────┐
