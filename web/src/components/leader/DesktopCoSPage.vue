@@ -95,8 +95,12 @@ const {
   deleteMessage: deleteBossMessage,
   cos: cosView,
   hasEarlierMessages: bossHasEarlier,
+  hasLaterMessages: bossHasLater,
   loadingEarlier: bossLoadingEarlier,
+  loadingLaterMessages: bossLoadingLater,
   loadEarlierMessages: loadEarlierBossMessages,
+  loadLaterMessages: loadLaterBossMessages,
+  unreadFromSeq: bossUnreadFromSeq,
 } = useBossRoom()
 
 const leaderSites = computed(() => leaderSiteKinds(sites.sites))
@@ -150,9 +154,9 @@ watch(
   () => events.resyncEpoch,
   () => {
     if (!events.resyncEpoch) return
-    void loadData(true)
+    // useBossRoom appends after the highest loaded seq on reconnect; don't
+    // force-reload the page projection / room window here.
     void loadNodes()
-    void reloadBoss()
   },
 )
 
@@ -306,8 +310,12 @@ function openCoSSettings(): void {
           :error="bossError"
           :skill-options="bossSkillOptions"
           :has-earlier="bossHasEarlier"
+          :has-later="bossHasLater"
           :loading-earlier="bossLoadingEarlier"
+          :loading-later="bossLoadingLater"
+          :unread-from-seq="bossUnreadFromSeq"
           :on-load-earlier="loadEarlierBossMessages"
+          :on-load-later="loadLaterBossMessages"
           :on-retry="reloadBoss"
           :on-retry-message="retryMessage"
           :on-delete-message="deleteBossMessage"

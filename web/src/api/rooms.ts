@@ -344,15 +344,32 @@ export interface MessagePage {
   messages: Message[]
   latestSeq: number
   room?: Room
+  /** First unread seq computed by an unpositioned newest-page load (0/absent: none). */
+  unreadFromSeq?: number
+}
+
+export interface ListMessagesOptions {
+  afterSeq?: number
+  beforeSeq?: number
+  aroundSeq?: number
+  aroundMessageId?: string
+  threadRootId?: string
+  limit?: number
 }
 
 export async function listMessages(
   roomId: string,
-  options: { afterSeq?: number; limit?: number } = {},
+  options: ListMessagesOptions = {},
 ): Promise<MessagePage> {
-  const data = await api.get<unknown>(`/rooms/${encodeURIComponent(roomId)}/messages`, {
-    query: { afterSeq: options.afterSeq, limit: options.limit ?? 100 },
-  })
+  const query: Record<string, string | number> = { limit: options.limit ?? 50 }
+  // Only send positional parameters the caller actually supplied; afterSeq=0
+  // is the server default (omit it to keep the first-page URL clean).
+  if (options.afterSeq !== undefined && options.afterSeq > 0) query.afterSeq = options.afterSeq
+  if (options.beforeSeq !== undefined && options.beforeSeq > 0) query.beforeSeq = options.beforeSeq
+  if (options.aroundSeq !== undefined && options.aroundSeq > 0) query.aroundSeq = options.aroundSeq
+  if (options.aroundMessageId) query.aroundMessageId = options.aroundMessageId
+  if (options.threadRootId) query.threadRootId = options.threadRootId
+  const data = await api.get<unknown>(`/rooms/${encodeURIComponent(roomId)}/messages`, { query })
   const messages = listOf(data, 'messages', 'items', 'list')
     .map(normalizeMessage)
     .filter((message) => Boolean(message.id) || message.seq > 0)
@@ -362,9 +379,11 @@ export async function listMessages(
     pickNumber(record, 'latestSeq', 'latest_seq') ??
     pickNumber(roomRecord, 'latestSeq', 'latest_seq') ??
     messages.reduce((max, message) => Math.max(max, message.seq), 0)
+  const unreadFromSeq = pickNumber(record, 'unreadFromSeq', 'unread_from_seq')
   return {
     messages,
     latestSeq,
+    ...(unreadFromSeq !== undefined ? { unreadFromSeq } : {}),
     room: Object.keys(roomRecord).length ? normalizeRoom(roomRecord) : undefined,
   }
 }

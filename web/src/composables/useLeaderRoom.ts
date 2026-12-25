@@ -147,6 +147,22 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     if (roomId) await rooms.loadEarlier(roomId)
   }
 
+  const hasLaterMessages = computed(() =>
+    currentRoomId.value ? rooms.hasLaterMessages(currentRoomId.value) : false,
+  )
+  const loadingLaterMessages = computed(() =>
+    Boolean(currentRoomId.value && rooms.loadingMessages[currentRoomId.value]),
+  )
+  async function loadLaterMessages(): Promise<void> {
+    const roomId = currentRoomId.value
+    if (roomId) await rooms.loadAfter(roomId)
+  }
+  async function loadAroundMessage(messageId: string): Promise<boolean> {
+    const roomId = currentRoomId.value
+    if (!roomId || !messageId) return false
+    return rooms.loadAround(roomId, { messageId })
+  }
+
   /* ------------------------------- drafts -------------------------------- */
 
   // Structured per-room draft (scope = direct room id): text, draft images and
@@ -468,13 +484,24 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     if (id && id !== dismissedRouteThreadId) applyRouteThread(id)
   })
 
+  // Reconnect catch-up: append what arrived after the highest loaded seq
+  // (loadAfter merges without replacing the window or clearing optimistic tail
+  // messages). Never force-reload the whole room window here.
   watch(
     () => events.resyncEpoch,
     () => {
       if (!leaderId.value) return
-      void load({ force: true })
+      const roomId = currentRoomId.value
+      if (!roomId) return
+      if (latestMessagesLoaded()) void rooms.loadAfter(roomId)
+      else void load()
     },
   )
+
+  function latestMessagesLoaded(): boolean {
+    const roomId = currentRoomId.value
+    return Boolean(roomId && (rooms.latestSeqOf(roomId) > 0 || rooms.messagesOf(roomId).length > 0))
+  }
 
   /* -------------------------------- sending ------------------------------- */
 
@@ -764,8 +791,12 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     messages,
     currentMessages,
     hasEarlierMessages,
+    hasLaterMessages,
     loadingEarlier,
+    loadingLaterMessages,
     loadEarlierMessages,
+    loadLaterMessages,
+    loadAroundMessage,
     threadTarget,
     threadRoot,
     threadReplies,
@@ -834,6 +865,8 @@ export function useBossRoom() {
   const initialised = ref(false)
   const error = ref('')
   const resolvedRoomId = ref('')
+  /** First unread seq from this open's newest-page response (CoS Chat divider). */
+  const unreadFromSeq = ref(0)
   const bossRoomId = computed(() => cosStore.roomId || resolvedRoomId.value)
 
   async function resolveBossRoomId(force = false): Promise<string> {
@@ -881,6 +914,16 @@ export function useBossRoom() {
     const roomId = bossRoomId.value
     if (roomId) await rooms.loadEarlier(roomId)
   }
+  const hasLaterMessages = computed(() =>
+    bossRoomId.value ? rooms.hasLaterMessages(bossRoomId.value) : false,
+  )
+  const loadingLaterMessages = computed(() =>
+    Boolean(bossRoomId.value && rooms.loadingMessages[bossRoomId.value]),
+  )
+  async function loadLaterMessages(): Promise<void> {
+    const roomId = bossRoomId.value
+    if (roomId) await rooms.loadAfter(roomId)
+  }
 
   async function load(loadOptions: { force?: boolean } = {}): Promise<void> {
     loading.value = true
@@ -897,7 +940,17 @@ export function useBossRoom() {
         return
       }
       await rooms.loadRoom(rid)
-      await rooms.loadMessages(rid)
+      const page = await rooms.loadMessages(rid)
+      let unread = page?.unreadFromSeq && page.unreadFromSeq > 0 ? page.unreadFromSeq : 0
+      if (unread > 0) {
+        const earliest = rooms.earliestSeqOf(rid)
+        // The first unread is older than the first newest window: fetch an
+        // around window at unreadFromSeq so the divider can be shown.
+        if (earliest > 0 && unread < earliest) {
+          await rooms.loadAround(rid, { aroundSeq: unread, limit: 51 })
+        }
+      }
+      if (page) unreadFromSeq.value = unread
       if (rooms.roomError[rid] && !rooms.messagesError[rid]) error.value = rooms.roomError[rid]
       if (rooms.messagesError[rid]) error.value = rooms.messagesError[rid]
       // Reading the room advances the boss read cursor; refresh unread counts.
@@ -915,10 +968,21 @@ export function useBossRoom() {
     await load({ force: true })
   }
 
+  // Reconnect: append messages after the highest loaded seq, never force a
+  // full first-page reload that would replace the window.
   watch(
     () => events.resyncEpoch,
     () => {
-      void load({ force: true })
+      const rid = bossRoomId.value
+      if (!rid) {
+        void load()
+        return
+      }
+      if (rooms.latestSeqOf(rid) > 0 || rooms.messagesOf(rid).length > 0) {
+        void rooms.loadAfter(rid)
+      } else {
+        void load()
+      }
     },
   )
 
@@ -1011,8 +1075,12 @@ export function useBossRoom() {
     messages,
     rawMessages,
     hasEarlierMessages,
+    hasLaterMessages,
     loadingEarlier,
+    loadingLaterMessages,
     loadEarlierMessages,
+    loadLaterMessages,
+    unreadFromSeq,
     loading,
     initialised,
     error,

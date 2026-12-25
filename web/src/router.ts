@@ -94,7 +94,7 @@ const routes: RouteRecordRaw[] = [
   },
 ]
 
-function hashTargetId(hash: string): string {
+export function hashTargetId(hash: string): string {
   try {
     return decodeURIComponent(hash.slice(1))
   } catch {
@@ -285,7 +285,10 @@ function threadQueryValue(query?: Record<string, unknown>): string | undefined {
 }
 
 export function viewRouteFromRouter(
-  route: Pick<RouteLocationNormalizedLoaded, 'name' | 'params'> & { query?: Record<string, unknown> },
+  route: Pick<RouteLocationNormalizedLoaded, 'name' | 'params'> & {
+    query?: Record<string, unknown>
+    hash?: string
+  },
 ): Route {
   const params = route.params
   switch (route.name) {
@@ -294,11 +297,13 @@ export function viewRouteFromRouter(
     // 临时：3/4 会换真正的房间页/Agent 页；先把 URL 参数暂当 leaderId 交给旧页面。
     case 'leader': {
       const thread = threadQueryValue(route.query)
+      const hash = typeof route.hash === 'string' && route.hash ? route.hash : undefined
       return {
         name: 'leader',
         leaderId: String(params.room),
         room: 'direct',
         ...(thread ? { thread } : {}),
+        ...(hash ? { hash } : {}),
       }
     }
     case 'leader-config':

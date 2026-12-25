@@ -94,7 +94,7 @@ describe('page frame routes', () => {
     await router.push('/rooms/room-1#msg-abc')
     expect(router.currentRoute.value.name).toBe('leader')
     expect(router.currentRoute.value.hash).toBe('#msg-abc')
-    expect(currentView()).toEqual({ name: 'leader', leaderId: 'room-1', room: 'direct' })
+    expect(currentView()).toEqual({ name: 'leader', leaderId: 'room-1', room: 'direct', hash: '#msg-abc' })
   })
 
   it('resolves /settings and /settings/:section', async () => {

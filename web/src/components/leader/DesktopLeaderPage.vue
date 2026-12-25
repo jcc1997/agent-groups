@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { PageProps } from '../../types'
 import type { ReferenceCard } from '../../lib/referenceCards'
 import { consumeListFocusPending, markListFocusPending } from '../../lib/listFocusIntent'
@@ -25,7 +25,7 @@ import { listNodes, type ExecutionNode } from '../../api/nodes'
 import { roomMemberId, roomMemberIds, roomMemberRole } from '../../api/rooms'
 import type { Room } from '../../api/types'
 import { roomListKind, type RoomListRow } from '../../lib/roomList'
-import { routePath } from '../../router'
+import { hashTargetId, routePath } from '../../router'
 import { useAgentsStore } from '../../stores/agents'
 import { useEventsStore } from '../../stores/events'
 import { useMeetingsStore } from '../../stores/meetings'
@@ -166,7 +166,8 @@ watch(
   () => events.resyncEpoch,
   () => {
     if (!events.resyncEpoch) return
-    void loadData(true)
+    // useLeaderRoom appends after the highest loaded seq on reconnect; don't
+    // force-reload the page/room window here.
     void loadNodes()
   },
 )
@@ -372,8 +373,12 @@ const {
   openConfig,
   backToDirect,
   hasEarlierMessages,
+  hasLaterMessages,
   loadingEarlier,
+  loadingLaterMessages,
   loadEarlierMessages,
+  loadLaterMessages,
+  loadAroundMessage,
 } = useLeaderRoom({
   route: () => props.route,
   leader: () => leader.value,
@@ -394,10 +399,14 @@ const threadRootCard = computed(() => threadRoot.value?.card)
 // hint otherwise, and pull one earlier page near the top.
 const roomBodyRef = ref<HTMLElement | null>(null)
 const {
+  pendingNew,
   hasNewMessages,
   scrollToBottom,
   onScroll,
+  syncScrollPosition,
   resetToBottom,
+  holdNextAppend,
+  resetWindowState,
 } = useChatScroll({
   el: roomBodyRef,
   count: () => currentMessages.value.length,
@@ -408,7 +417,157 @@ const {
   autoScroll: () => !isConfig.value,
 })
 
-watch(currentRoomId, () => resetToBottom())
+watch(currentRoomId, () => {
+  resetToBottom()
+  msgTargetHint.value = ''
+  handledHashKey = ''
+})
+
+/* --------------------------- #msg- deep link ---------------------------- */
+
+const msgTargetHint = ref('')
+const flashMessageId = ref('')
+let flashTimer: ReturnType<typeof setTimeout> | null = null
+let handledHashKey = ''
+let resolvingMessageHash = false
+const locationHashTick = ref(0)
+
+const activeHash = computed(() => {
+  const fromRoute = (props.route as { hash?: string }).hash
+  if (typeof fromRoute === 'string' && fromRoute) return fromRoute
+  void locationHashTick.value
+  return typeof window !== 'undefined' ? window.location.hash : ''
+})
+
+const messageHashId = computed(() => {
+  const hash = activeHash.value
+  if (!hash) return ''
+  const target = hashTargetId(hash)
+  return target.startsWith('msg-') ? target.slice(4) : ''
+})
+
+function onWindowHashChange(): void {
+  locationHashTick.value += 1
+}
+
+async function focusMessage(id: string): Promise<void> {
+  await nextTick()
+  const root = roomBodyRef.value
+  if (!root) return
+  const safeId = id.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+  const target =
+    (root.querySelector(`[data-message-id="${safeId}"]`) as HTMLElement | null) ??
+    (root.querySelector(`#msg-${safeId.replace(/^#/, '')}`) as HTMLElement | null)
+  if (!target) return
+  if (typeof target.scrollIntoView === 'function') {
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  } else {
+    root.scrollTop = Math.max(0, target.offsetTop - root.clientHeight / 2)
+  }
+  flashMessageId.value = id
+  if (flashTimer) clearTimeout(flashTimer)
+  flashTimer = setTimeout(() => {
+    flashMessageId.value = ''
+    flashTimer = null
+  }, 1400)
+  syncScrollPosition()
+}
+
+function clearMessageFlash(): void {
+  flashMessageId.value = ''
+  if (flashTimer) {
+    clearTimeout(flashTimer)
+    flashTimer = null
+  }
+}
+
+async function applyMessageHash(): Promise<void> {
+  const id = messageHashId.value
+  if (!id) {
+    msgTargetHint.value = ''
+    handledHashKey = ''
+    clearMessageFlash()
+    return
+  }
+  // T11b thread deep links take precedence when both query params are present.
+  const currentRoute = props.route
+  if (currentRoute.name === 'leader' && currentRoute.thread) {
+    clearMessageFlash()
+    return
+  }
+  if (!leader.value || !roomInitialised.value || !currentRoomId.value) return
+  if (isConfig.value) return
+  if (resolvingMessageHash) return
+  const key = `${currentRoomId.value}:${activeHash.value}:${id}`
+  if (handledHashKey === key) return
+  handledHashKey = key
+  msgTargetHint.value = ''
+  resolvingMessageHash = true
+  holdNextAppend()
+  try {
+    const inWindow = currentMessages.value.some((message) => message.id === id)
+    if (inWindow) {
+      await focusMessage(id)
+      return
+    }
+    const found = await loadAroundMessage(id)
+    if (!found) {
+      msgTargetHint.value = '这条消息不存在或还没加载'
+      if (hasLaterMessages.value) {
+        await rooms.loadMessages(currentRoomId.value)
+      }
+      await nextTick()
+      resetWindowState()
+      resetToBottom()
+      return
+    }
+    await focusMessage(id)
+  } finally {
+    resolvingMessageHash = false
+    resetWindowState()
+  }
+}
+
+watch(
+  [
+    activeHash,
+    messageHashId,
+    () => (props.route.name === 'leader' ? props.route.thread : ''),
+    () => roomInitialised.value,
+    () => currentRoomId.value,
+    () => isConfig.value,
+  ],
+  () => {
+    void applyMessageHash()
+  },
+  { immediate: true, flush: 'post' },
+)
+
+function onNewMessagesClick(): void {
+  scrollToBottom()
+  if (hasLaterMessages.value && !loadingLaterMessages.value) void loadLaterMessages()
+}
+
+function handleRoomScroll(): void {
+  onScroll()
+  const node = roomBodyRef.value
+  if (!node || isConfig.value) return
+  if (!hasLaterMessages.value || loadingLaterMessages.value) return
+  if (node.clientHeight > 0 && node.scrollHeight - node.scrollTop - node.clientHeight <= 80) {
+    void loadLaterMessages()
+  }
+}
+
+onMounted(() => {
+  if (typeof window !== 'undefined') window.addEventListener('hashchange', onWindowHashChange)
+})
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') window.removeEventListener('hashchange', onWindowHashChange)
+  if (flashTimer) {
+    clearTimeout(flashTimer)
+    flashTimer = null
+  }
+})
 
 // The Leader config is a long form rendered in the same scroll container as
 // the chat timeline: opening it must land on its header (取消 / 重启 / 保存),
@@ -617,7 +776,7 @@ function roleOfMessage(message: LeaderMessage): string {
           </div>
         </header>
 
-        <div v-show="!threadFullscreen" ref="roomBodyRef" class="room-body" @scroll.passive="onScroll">
+        <div v-show="!threadFullscreen" ref="roomBodyRef" class="room-body" @scroll.passive="handleRoomScroll">
           <div class="room-inner">
             <LeaderConfig v-if="isConfig" :leader-id="leader.id" :on-back="backToDirect" />
 
@@ -631,6 +790,13 @@ function roleOfMessage(message: LeaderMessage): string {
                 :on-retry="reloadRoom"
                 test-id="leader-room-error"
               />
+
+              <p
+                v-if="msgTargetHint"
+                class="msg-target-hint"
+                data-testid="msg-target-hint"
+                role="status"
+              >{{ msgTargetHint }}</p>
 
               <div v-if="roomBusy && !currentMessages.length" class="timeline-skeleton" aria-hidden="true">
                 <div v-for="index in 3" :key="index" class="skeleton-msg">
@@ -665,6 +831,9 @@ function roleOfMessage(message: LeaderMessage): string {
                   <div
                     v-if="message.kind === 'decision'"
                     class="decision-line"
+                    :class="{ 'is-msg-target': flashMessageId === message.id }"
+                    :id="'msg-' + message.id"
+                    :data-message-id="message.id"
                     data-testid="decision-card"
                     :data-decision="message.decision"
                   >
@@ -673,6 +842,8 @@ function roleOfMessage(message: LeaderMessage): string {
                   </div>
                   <MessageBubble
                     v-else
+                    :id="'msg-' + message.id"
+                    :class="{ 'is-msg-target': flashMessageId === message.id }"
                     :message-id="message.id"
                     :name="message.name"
                     :seed="seedOfMessage(message)"
@@ -734,6 +905,15 @@ function roleOfMessage(message: LeaderMessage): string {
                 </template>
                 <WorkingIndicator v-if="currentRoomId" :room-id="currentRoomId" />
               </div>
+              <div v-if="hasLaterMessages" class="load-earlier-row load-later-row">
+                <button
+                  type="button"
+                  class="btn btn-sm load-earlier"
+                  data-testid="load-later"
+                  :disabled="loadingLaterMessages"
+                  @click="loadLaterMessages"
+                >{{ loadingLaterMessages ? '加载中…' : '加载更多消息' }}</button>
+              </div>
             </template>
           </div>
           <button
@@ -741,8 +921,8 @@ function roleOfMessage(message: LeaderMessage): string {
             type="button"
             class="new-messages-pill"
             data-testid="new-messages"
-            @click="scrollToBottom"
-          >有新消息 ↓</button>
+            @click="onNewMessagesClick"
+          >{{ pendingNew }} 条新消息 ↓</button>
         </div>
 
         <Composer
@@ -828,6 +1008,28 @@ function roleOfMessage(message: LeaderMessage): string {
 </template>
 
 <style scoped>
+.msg-target-hint {
+  margin: 0 0 var(--space-2);
+  font-size: 11px;
+  color: var(--muted);
+}
+:deep(.is-msg-target) {
+  border-radius: 6px;
+  background: var(--copper-soft);
+  box-shadow: 0 0 0 3px rgba(160, 78, 44, .3);
+  animation: msg-target-flash 1.4s var(--ease);
+}
+@keyframes msg-target-flash {
+  0%, 25% {
+    background: var(--copper-soft);
+    box-shadow: 0 0 0 3px rgba(160, 78, 44, .35);
+  }
+  100% {
+    background: var(--copper-soft);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+.load-later-row { margin-top: var(--space-2); }
 .room-unreplied { display: inline-flex; align-items: center; gap: var(--space-1-5); color: var(--amber); }
 .room-retry {
   border: 1px solid currentColor;
