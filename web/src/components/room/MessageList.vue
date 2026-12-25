@@ -31,6 +31,7 @@ defineProps<{
       :name="message.name"
       :seed="message.seed ?? (message.from === 'cos' ? 'cos' : message.name)"
       :text="message.text"
+      :content="message.content"
       :html="message.html"
       :images="message.images"
       :reference="message.reference"

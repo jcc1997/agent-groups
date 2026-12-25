@@ -1,0 +1,387 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { getKnowledgeTree } from '../../api/knowledge'
+import { getIssue, getProject, type IssueDetail, type ProjectDetail } from '../../api/projects'
+import type { Issue, KnowledgeTree, Project, Task } from '../../api/types'
+import {
+  docTitleFromPath,
+  formatIssueRef,
+  parseLinkTarget,
+} from '../../lib/linkCards'
+import { issueStatusLabel, taskStatusLabel } from '../../lib/status'
+import { useAgentsStore } from '../../stores/agents'
+import { useProjectsStore } from '../../stores/projects'
+
+/**
+ * One-row link card for Hub-internal links in chat (`content: [{type:'link'}]`).
+ *
+ * Issue/task/doc links show live title + status/owner (or path for docs) read
+ * from the projects store when loaded, falling back to a one-time API fetch
+ * cached on this component instance. Missing/archived targets render disabled
+ * with「已经删除或归档」. Unknown URLs stay an ordinary safe <a>.
+ */
+const props = defineProps<{ url: string }>()
+
+interface InternalCard {
+  kind: 'issue' | 'task' | 'doc'
+  path: string
+  icon: string
+  title: string
+  fullTitle: string
+  statusRaw: string
+  statusLabel: string
+  ownerName: string
+  docPath: string
+  unavailable: boolean
+}
+
+const router = useRouter()
+const projects = useProjectsStore()
+const agents = useAgentsStore()
+
+const target = computed(() => parseLinkTarget(props.url))
+
+const localProject = ref<ProjectDetail | null>(null)
+const localIssue = ref<IssueDetail | null>(null)
+const localTree = ref<KnowledgeTree | null>(null)
+const projectState = ref<'idle' | 'loading' | 'ok' | 'error'>('idle')
+const issueState = ref<'idle' | 'loading' | 'ok' | 'error'>('idle')
+const treeState = ref<'idle' | 'loading' | 'ok' | 'error'>('idle')
+let loadToken = 0
+
+async function loadProjectPart(projectId: string, token: number): Promise<void> {
+  if (projects.details[projectId]) {
+    projectState.value = 'ok'
+    return
+  }
+  projectState.value = 'loading'
+  try {
+    const detail = await getProject(projectId)
+    if (token !== loadToken) return
+    localProject.value = detail
+    projectState.value = 'ok'
+  } catch {
+    if (token !== loadToken) return
+    projectState.value = 'error'
+  }
+}
+
+async function loadIssuePart(issueId: string, token: number): Promise<void> {
+  if (projects.issueDetails[issueId]) {
+    issueState.value = 'ok'
+    return
+  }
+  issueState.value = 'loading'
+  try {
+    const detail = await getIssue(issueId)
+    if (token !== loadToken) return
+    localIssue.value = detail
+    issueState.value = 'ok'
+  } catch {
+    if (token !== loadToken) return
+    issueState.value = 'error'
+  }
+}
+
+async function loadTreePart(projectId: string, token: number): Promise<void> {
+  treeState.value = 'loading'
+  try {
+    const tree = await getKnowledgeTree(projectId)
+    if (token !== loadToken) return
+    localTree.value = tree
+    treeState.value = 'ok'
+  } catch {
+    if (token !== loadToken) return
+    treeState.value = 'error'
+  }
+}
+
+function loadTarget(): void {
+  const token = ++loadToken
+  localProject.value = null
+  localIssue.value = null
+  localTree.value = null
+  projectState.value = 'idle'
+  issueState.value = 'idle'
+  treeState.value = 'idle'
+  const t = target.value
+  if (t.kind === 'external' || t.kind === 'unsafe') return
+  const requests: Promise<void>[] = [loadProjectPart(t.projectId, token)]
+  if (t.kind === 'task') requests.push(loadIssuePart(t.issueId, token))
+  if (t.kind === 'doc') requests.push(loadTreePart(t.projectId, token))
+  void Promise.all(requests)
+}
+
+watch(
+  () => props.url,
+  () => loadTarget(),
+  { immediate: true },
+)
+
+function normalizeDocPath(path: string): string {
+  return path.replace(/^\/+/, '').replace(/\/+$/, '')
+}
+
+function agentName(id: string): string {
+  return agents.byId.get(id)?.name?.trim() || id
+}
+
+function issueOwnerName(issue: Issue): string {
+  return issue.ownerName?.trim() || (issue.ownerAgentId ? agentName(issue.ownerAgentId) : '')
+}
+
+function taskOwnerName(task: Task): string {
+  return task.ownerAgentId ? agentName(task.ownerAgentId) : ''
+}
+
+const internalCard = computed<InternalCard | null>(() => {
+  const t = target.value
+  if (t.kind !== 'issue' && t.kind !== 'task' && t.kind !== 'doc') return null
+
+  const project: Project | undefined =
+    projects.details[t.projectId]?.project ??
+    projects.projects.find((item) => item.id === t.projectId) ??
+    localProject.value?.project
+  const projectArchived = Boolean(project && (project.status === 'archived' || project.archivedAt))
+
+  const storeIssue: Issue | undefined =
+    t.kind === 'doc'
+      ? undefined
+      : projects.issueDetails[t.issueId]?.issue ??
+        projects.details[t.projectId]?.issues.find((item) => item.id === t.issueId)
+  const issue: Issue | undefined =
+    t.kind === 'doc'
+      ? undefined
+      : storeIssue ??
+        localProject.value?.issues.find((item) => item.id === t.issueId) ??
+        localIssue.value?.issue
+
+  const storeDetail = t.kind === 'task' ? projects.issueDetails[t.issueId] : undefined
+  const tasks = t.kind === 'task' ? storeDetail?.tasks ?? localIssue.value?.tasks ?? [] : []
+  const task = t.kind === 'task' ? tasks.find((item) => item.id === t.taskId) : undefined
+
+  const docFile =
+    t.kind === 'doc' && localTree.value
+      ? localTree.value.files.find(
+          (file) => normalizeDocPath(file.path) === normalizeDocPath(t.docPath),
+        )
+      : undefined
+
+  let unavailable = false
+  if (t.kind === 'issue') {
+    if (issue) unavailable = projectArchived || issue.status === 'archived'
+    else unavailable = projectState.value === 'error' || projectState.value === 'ok'
+  } else if (t.kind === 'task') {
+    if (task) unavailable = projectArchived
+    else unavailable = issueState.value === 'error' || issueState.value === 'ok'
+  } else if (treeState.value === 'error') {
+    unavailable = true
+  } else if (treeState.value === 'ok') {
+    unavailable = !docFile || projectArchived
+  }
+
+  if (t.kind === 'issue') {
+    const title = issue?.title?.trim() || formatIssueRef(t.issueId)
+    return {
+      kind: 'issue',
+      path: t.path,
+      icon: '◇',
+      title,
+      fullTitle: title,
+      statusRaw: issue?.status ?? '',
+      statusLabel: issue ? issueStatusLabel(issue.status) : '',
+      ownerName: issue ? issueOwnerName(issue) : '',
+      docPath: '',
+      unavailable,
+    }
+  }
+  if (t.kind === 'task') {
+    const title = task?.title?.trim() || formatIssueRef(t.taskId)
+    return {
+      kind: 'task',
+      path: t.path,
+      icon: '☐',
+      title,
+      fullTitle: title,
+      statusRaw: task?.status ?? '',
+      statusLabel: task ? taskStatusLabel(task.status) : '',
+      ownerName: task ? taskOwnerName(task) : '',
+      docPath: '',
+      unavailable,
+    }
+  }
+  return {
+    kind: 'doc',
+    path: t.route,
+    icon: '▤',
+    title: docTitleFromPath(t.docPath),
+    fullTitle: t.docPath,
+    statusRaw: '',
+    statusLabel: '',
+    ownerName: '',
+    docPath: t.docPath,
+    unavailable,
+  }
+})
+
+const external = computed(() => (target.value.kind === 'external' ? target.value : null))
+const unsupported = computed(() => (target.value.kind === 'unsafe' ? target.value.raw : ''))
+
+function openCard(event: MouseEvent): void {
+  const card = internalCard.value
+  if (!card || card.unavailable) return
+  event.stopPropagation()
+  if (event.metaKey || event.ctrlKey) {
+    window.open(card.path, '_blank', 'noopener')
+    return
+  }
+  if (router) void router.push(card.path)
+}
+
+function onAuxClick(event: MouseEvent): void {
+  const card = internalCard.value
+  if (!card || card.unavailable || event.button !== 1) return
+  event.preventDefault()
+  event.stopPropagation()
+  window.open(card.path, '_blank', 'noopener')
+}
+</script>
+
+<template>
+  <button
+    v-if="internalCard"
+    type="button"
+    class="link-card"
+    :class="[`link-card--${internalCard.kind}`, { 'is-unavailable': internalCard.unavailable }]"
+    data-testid="link-card"
+    :data-kind="internalCard.kind"
+    :data-unavailable="internalCard.unavailable ? 'true' : undefined"
+    :disabled="internalCard.unavailable"
+    :title="internalCard.fullTitle"
+    :aria-disabled="internalCard.unavailable ? 'true' : undefined"
+    :aria-label="internalCard.unavailable ? `${internalCard.title}：已经删除或归档` : `打开 ${internalCard.title}`"
+    @click="openCard"
+    @auxclick="onAuxClick"
+  >
+    <span class="link-card-icon" aria-hidden="true">{{ internalCard.icon }}</span>
+    <span class="link-card-title" data-testid="link-card-title" :title="internalCard.fullTitle">{{ internalCard.title }}</span>
+    <span class="link-card-meta" data-testid="link-card-meta">
+      <template v-if="internalCard.unavailable">已经删除或归档</template>
+      <template v-else-if="internalCard.kind === 'doc'">{{ internalCard.docPath }}</template>
+      <template v-else>
+        <span
+          v-if="internalCard.statusLabel"
+          class="link-card-status"
+          data-testid="link-card-status"
+          :data-status="internalCard.statusRaw"
+        >{{ internalCard.statusLabel }}</span>
+        <span v-if="internalCard.ownerName" class="link-card-owner" data-testid="link-card-owner">{{ internalCard.ownerName }}</span>
+      </template>
+    </span>
+    <span v-if="!internalCard.unavailable" class="link-card-chevron" aria-hidden="true">›</span>
+  </button>
+  <a
+    v-else-if="external"
+    class="link-card link-card--external"
+    data-testid="link-card"
+    data-kind="external"
+    :href="external.href"
+    target="_blank"
+    rel="noopener noreferrer"
+    :title="external.href"
+    @click.stop
+  >
+    <span class="link-card-icon" aria-hidden="true">↗</span>
+    <span class="link-card-title" data-testid="link-card-title" :title="external.href">{{ external.label }}</span>
+    <span class="link-card-chevron" aria-hidden="true">›</span>
+  </a>
+  <span
+    v-else
+    class="link-card link-card--unsupported is-unavailable"
+    data-testid="link-card"
+    data-kind="external"
+    data-unavailable="true"
+    :title="unsupported"
+  >
+    <span class="link-card-icon" aria-hidden="true">↗</span>
+    <span class="link-card-title" data-testid="link-card-title">{{ unsupported || '无效链接' }}</span>
+    <span class="link-card-meta">无法打开</span>
+  </span>
+</template>
+
+<style scoped>
+.link-card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  max-width: 440px;
+  min-width: 0;
+  padding: var(--space-2) var(--space-2-5);
+  border: 1px solid var(--hair-strong);
+  border-radius: 8px;
+  background: var(--sheet);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+button.link-card {
+  appearance: none;
+}
+.link-card:hover:not(:disabled) { background: var(--sheet-2); }
+.link-card:focus-visible { outline: 2px solid var(--copper); outline-offset: -2px; }
+.link-card-icon {
+  flex: 0 0 auto;
+  width: 18px;
+  text-align: center;
+  color: var(--copper-ink);
+}
+.link-card-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--serif);
+  font-size: 13.5px;
+  color: var(--ink);
+}
+.link-card-meta {
+  flex: 0 1 auto;
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  max-width: 48%;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.link-card-meta > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.link-card-status { color: var(--ink-2); }
+.link-card-chevron { flex: 0 0 auto; color: var(--muted); }
+.link-card.is-unavailable,
+.link-card:disabled {
+  border-color: var(--hair);
+  background: var(--sheet-2);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+.link-card.is-unavailable .link-card-title,
+.link-card:disabled .link-card-title,
+.link-card.is-unavailable .link-card-icon,
+.link-card:disabled .link-card-icon {
+  color: var(--muted);
+}
+</style>

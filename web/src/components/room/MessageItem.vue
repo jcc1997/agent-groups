@@ -6,7 +6,7 @@ import { formatClock } from '../../lib/format'
 import { messageText } from '../../lib/messageContent'
 import type { ReferenceCard } from '../../lib/referenceCards'
 import Avatar from '../ui/Avatar.vue'
-import MarkdownView from '../ui/MarkdownView.vue'
+import MessageContent from '../ui/MessageContent.vue'
 import MessageImages from '../ui/MessageImages.vue'
 import ReferenceCardView from '../ui/ReferenceCard.vue'
 import AcceptanceCard from './AcceptanceCard.vue'
@@ -66,24 +66,33 @@ const text = computed(() => (props.message.kind === 'text' ? messageText(props.m
         <span v-else-if="props.message.failed" class="msg-state failed">发送失败</span>
       </div>
 
-      <MarkdownView v-if="text" class="msg-text msg-text-rich" data-testid="message-text" :source="text" />
-      <MessageImages v-if="props.message.images?.length" :images="props.message.images" />
+      <MessageContent
+        v-if="props.message.kind === 'text'"
+        :content="props.message.content"
+        :text="text"
+        :images="props.message.images"
+        text-class="msg-text msg-text-rich"
+        text-test-id="message-text"
+      />
+      <template v-else>
+        <MessageImages v-if="props.message.images?.length" :images="props.message.images" />
 
-      <ApprovalCard
-        v-else-if="props.message.kind === 'approval_request'"
-        :message="props.message"
-        :decision="cardDecision"
-        :on-decide="props.onDecide"
-        :on-retry-decision="props.onRetrySend"
-      />
-      <NoticeCard v-else-if="props.message.kind === 'notice'" :message="props.message" />
-      <AcceptanceCard
-        v-else-if="props.message.kind === 'acceptance'"
-        :message="props.message"
-        :decision="cardDecision"
-        :on-decide="props.onDecide"
-      />
-      <DecisionCard v-else-if="props.message.kind === 'decision'" :message="props.message" />
+        <ApprovalCard
+          v-else-if="props.message.kind === 'approval_request'"
+          :message="props.message"
+          :decision="cardDecision"
+          :on-decide="props.onDecide"
+          :on-retry-decision="props.onRetrySend"
+        />
+        <NoticeCard v-else-if="props.message.kind === 'notice'" :message="props.message" />
+        <AcceptanceCard
+          v-else-if="props.message.kind === 'acceptance'"
+          :message="props.message"
+          :decision="cardDecision"
+          :on-decide="props.onDecide"
+        />
+        <DecisionCard v-else-if="props.message.kind === 'decision'" :message="props.message" />
+      </template>
 
       <ReferenceCardView
         v-if="props.message.reference"

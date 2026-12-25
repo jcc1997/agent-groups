@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
+import type { MessageContent as MessageContentPart } from '../../api/types'
 import type { ChatImage } from '../../lib/chatImages'
 import type { ReferenceCard } from '../../lib/referenceCards'
 import type { ThreadReply } from '../../types'
 import Avatar from './Avatar.vue'
 import Icon from '../Icon.vue'
-import MarkdownView from './MarkdownView.vue'
+import MessageContent from './MessageContent.vue'
 import MessageImages from './MessageImages.vue'
 import MessageThread from './MessageThread.vue'
 import ReferenceCardView from './ReferenceCard.vue'
@@ -14,6 +15,8 @@ const props = defineProps<{
   name: string
   seed?: string | number
   text: string
+  /** Ordered message content array; falls back to `text` when absent/empty. */
+  content?: MessageContentPart[]
   html?: string
   images?: ChatImage[]
   /** Quoted-reference card from message data.ref. */
@@ -114,9 +117,18 @@ onBeforeUnmount(() => {
       <div class="msg-meta">
         <span>{{ props.name }}</span><span v-if="props.role">{{ props.role }}</span><span v-if="props.at" class="msg-time">{{ props.at }}</span>
       </div>
-      <div v-if="props.html" class="msg-text-rich" v-html="props.html"></div>
-      <MarkdownView v-else-if="props.text" class="msg-text msg-text-rich" data-testid="message-text" :source="props.text" />
-      <MessageImages v-if="props.images?.length" :images="props.images" />
+      <template v-if="props.html">
+        <div class="msg-text-rich" v-html="props.html"></div>
+        <MessageImages v-if="props.images?.length" :images="props.images" />
+      </template>
+      <MessageContent
+        v-else
+        :content="props.content"
+        :text="props.text"
+        :images="props.images"
+        text-class="msg-text msg-text-rich"
+        text-test-id="message-text"
+      />
       <ReferenceCardView
         v-if="props.reference"
         :reference="props.reference"
@@ -138,6 +150,12 @@ onBeforeUnmount(() => {
   </article>
   <article v-else class="discussion-msg ui-message ui-message--compact" data-testid="message-item">
     <div class="discussion-who">{{ props.name }}</div>
-    <MarkdownView class="ui-message__text msg-text-rich" data-testid="message-text" :source="props.text" />
+    <MessageContent
+      :content="props.content"
+      :text="props.text"
+      :images="props.images"
+      text-class="ui-message__text msg-text-rich"
+      text-test-id="message-text"
+    />
   </article>
 </template>

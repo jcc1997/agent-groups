@@ -9,6 +9,7 @@
 
 import type { ChatImage } from './lib/chatImages'
 import type { ReferenceCard } from './lib/referenceCards'
+import type { MessageContent } from './api/types'
 
 /** Route-level room segment (`/leaders/:leaderId/direct|acceptance`). */
 export type RoomKind = 'direct' | 'acceptance'
@@ -100,6 +101,8 @@ export interface ThreadReply {
   role?: string
   seed?: string
   text: string
+  /** Ordered message content array (text strings + typed card objects). */
+  content?: MessageContent[]
   html?: string
   images?: ChatImage[]
   reference?: ReferenceCard
@@ -115,6 +118,8 @@ export interface Message {
   /** Display name (agent name / 你 / 系统). */
   name: string
   text: string
+  /** Ordered message content array (text strings + typed card objects). */
+  content?: MessageContent[]
   html?: string
   images?: ChatImage[]
   /** Quoted-reference card (message data.ref): board / knowledge / file. */
@@ -142,6 +147,8 @@ export interface ChatMessage {
   role?: string
   seed?: string
   text: string
+  /** Ordered message content array (text strings + typed card objects). */
+  content?: MessageContent[]
   html?: string
   images?: ChatImage[]
   reference?: ReferenceCard
