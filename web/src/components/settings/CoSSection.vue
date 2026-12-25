@@ -104,6 +104,40 @@ const displayName = computed(
   () => draft.name.trim() || baseline.value?.name || cos.name || DEFAULT_COS_NAME,
 )
 
+function workspaceFromRecord(info: NonNullable<typeof cos.info>): string {
+  const agent = info.agent
+  const direct = agent.workspaceBinding?.path || agent.workspace
+  if (direct) return direct
+  const config = info.config ?? {}
+  for (const key of ['workspace', 'workspaceDir', 'workspace_dir']) {
+    const value = config[key]
+    if (typeof value === 'string' && value.trim()) return value.trim()
+  }
+  const eff = info.effectiveConfig as unknown as Record<string, unknown> | undefined
+  for (const key of ['workspace', 'workspaceDir', 'workspace_dir']) {
+    const value = eff?.[key]
+    if (typeof value === 'string' && value.trim()) return value.trim()
+  }
+  return ''
+}
+
+const cosWorkspace = computed(() => (cos.info ? workspaceFromRecord(cos.info) : ''))
+const cosKnowledgePath = computed(() => {
+  const id = cos.info?.agent?.id
+  return id ? `knowledge/agents/${id}/` : ''
+})
+const cosSpaceRoom = computed(() => {
+  const info = cos.info
+  if (!info) return ''
+  return info.currentRoom?.title || info.currentRoom?.id || info.currentRoomId || info.roomId || ''
+})
+const cosSpaceNode = computed(() => cos.info?.agent?.nodeId || '')
+const cosWorkspaceMissingNote = computed(() =>
+  cos.info && !cosWorkspace.value
+    ? '接口没有返回 workspace / workspaceDir 路径；工作目录由执行节点本地管理。'
+    : '',
+)
+
 /** Snapshot of what the hub reports as saved (defaults folded in for stable diffs). */
 function savedSnapshot(): CoSDraft | null {
   const info = cos.info
@@ -505,6 +539,34 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
+      <div class="cos-space-block" data-testid="cos-space">
+        <div class="cos-space-head">
+          <span class="field-label">它自己的空间</span>
+          <span class="cos-space-hint">Boss 与 CoS 的空间位置</span>
+        </div>
+        <div class="cos-space-grid">
+          <div class="cos-space-item">
+            <span class="cos-space-k">工作空间（workspace）</span>
+            <span class="cos-space-v mono" data-testid="cos-workspace">{{ cosWorkspace || '—' }}</span>
+          </div>
+          <div class="cos-space-item">
+            <span class="cos-space-k">知识空间</span>
+            <span class="cos-space-v mono" data-testid="cos-knowledge">{{ cosKnowledgePath || '—' }}</span>
+          </div>
+          <div class="cos-space-item">
+            <span class="cos-space-k">当前房间</span>
+            <span class="cos-space-v mono" data-testid="cos-space-room">{{ cosSpaceRoom || '—' }}</span>
+          </div>
+          <div class="cos-space-item">
+            <span class="cos-space-k">执行节点</span>
+            <span class="cos-space-v mono" data-testid="cos-space-node">{{ cosSpaceNode || '—' }}</span>
+          </div>
+        </div>
+        <p v-if="cosWorkspaceMissingNote" class="set-hint" data-testid="cos-workspace-note">
+          {{ cosWorkspaceMissingNote }}
+        </p>
+      </div>
+
       <p v-if="cos.error" class="cos-inline-error" role="alert" data-testid="cos-refresh-error">
         刷新状态失败：{{ cos.error }}
         <button type="button" class="settings-text-btn" @click="retryLoad">重试</button>
@@ -733,6 +795,44 @@ onBeforeUnmount(() => {
 <style scoped>
 .cos-settings-wrap {
   display: block;
+}
+.cos-space-block {
+  margin: var(--space-2-5) 0;
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  background: var(--sheet-2);
+}
+.cos-space-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-1-5);
+}
+.cos-space-hint {
+  font-size: 10px;
+  color: var(--muted);
+}
+.cos-space-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--space-1-5) var(--space-3);
+}
+.cos-space-item {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.cos-space-k {
+  font-size: 10px;
+  color: var(--muted);
+}
+.cos-space-v {
+  font-size: 10.5px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
 }
 .settings-empty {
   display: flex;
