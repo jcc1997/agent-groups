@@ -37,6 +37,10 @@ const (
 	// for a connected node that stops acknowledging, so a relay can never hang
 	// a tool call or fall back to a Hub-local path.
 	nodeToolOutputAckTimeout = 10 * time.Second
+	// nodeModelsRefreshAckTimeout bounds the Hub wait for one
+	// hub.node.models.refresh ack. It is larger than the node's 10s probe
+	// timeout so a slow/failed probe still returns its per-runtime status.
+	nodeModelsRefreshAckTimeout = 20 * time.Second
 
 	nodeBrokerEventsBuffer = 512
 )
@@ -90,6 +94,8 @@ type nodeBroker struct {
 	startAckTimeout time.Duration
 	// toolOutputAckTimeout is a test seam for nodeToolOutputAckTimeout.
 	toolOutputAckTimeout time.Duration
+	// modelsRefreshAckTimeout is a test seam for nodeModelsRefreshAckTimeout.
+	modelsRefreshAckTimeout time.Duration
 }
 
 func newNodeBroker(a *App) *nodeBroker {
@@ -353,6 +359,15 @@ func (b *nodeBroker) toolOutputTimeout() time.Duration {
 	return nodeToolOutputAckTimeout
 }
 
+// modelsRefreshTimeout returns nodeModelsRefreshAckTimeout unless a test set a
+// shorter seam.
+func (b *nodeBroker) modelsRefreshTimeout() time.Duration {
+	if b.modelsRefreshAckTimeout > 0 {
+		return b.modelsRefreshAckTimeout
+	}
+	return nodeModelsRefreshAckTimeout
+}
+
 // nodeSupportsToolOutput reports whether a node advertised node-local
 // tool-output persistence (hub.tool.output.write). Old nodes omit the field
 // and are refused cleanly instead of being sent an unknown frame.
@@ -511,7 +526,7 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 			// Late ack after timeout, or from a replaced connection: ignore.
 			return
 		}
-		if p.agentID == "" || !b.agentOwnedByNode(nodeID, p.agentID) {
+		if p.agentID != "" && !b.agentOwnedByNode(nodeID, p.agentID) {
 			b.app.log.Warn("node ack ignored: agent not owned by node or archived",
 				"nodeId", nodeID, "agentId", p.agentID, "commandId", ack.CommandID, "frameType", p.frameType)
 			return
@@ -653,8 +668,12 @@ func (b *nodeBroker) sendAndWait(ctx context.Context, nodeID, agentID string, fr
 		return nodewire.Ack{}, ctx.Err()
 	case <-timer.C:
 		b.removePending(frame.ID)
-		return nodewire.Ack{}, shared.NewError("NODE_ACK_TIMEOUT",
-			fmt.Sprintf("node did not acknowledge %s for agent %s within %s", frame.Type, agentID, timeout)).
+		subject := "for node " + nodeID
+		if agentID != "" {
+			subject = "for agent " + agentID
+		}
+		return nodewire.Ack{}, shared.NewError(shared.CodeNodeAckTimeout,
+			fmt.Sprintf("node did not acknowledge %s %s within %s", frame.Type, subject, timeout)).
 			WithRetryable()
 	}
 }
