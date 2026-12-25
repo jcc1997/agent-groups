@@ -84,7 +84,7 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 
 - **leader 默认 6**：除 `review-practice` 外的全部（`platform-model`、`managing-up`、`team-delivery`、`task-execution`、`task-framing`、`project-playbook`）。
 - **secretary 默认仅 `managing-up`**；**niuma 无默认**（由 leader 选）。
-- **已退役 6**：`boss-alignment`、`team-roles`、`secretary-duty`、`git-workflow`、`requirement-design`、旧别名 `boss-communication`（fresh/旧库 platform 行清理；用户自建保留；旧库 schema≥9 补种 `managing-up`/`task-framing`/`project-playbook`）。
+- **已退役 6**：`boss-alignment`、`team-roles`、`secretary-duty`、`git-workflow`、`requirement-design`、旧别名 `boss-communication`（不再内置；空库只初始写入当前 7 个内置，已有行与用户自建保留）。
 - `task-framing`（接任务先定框）包含原 `requirement-design` 的正式需求规则；`managing-up` 原名 `boss-communication`。
 
 主要内置内容：
