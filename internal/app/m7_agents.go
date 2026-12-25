@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"time"
 
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
@@ -89,12 +90,12 @@ func (a *App) ResetAgentSession(ctx context.Context, actorID, agentID string) (s
 		// and resume the session we just reset.
 		a.broker.ForgetSession(agentID)
 	}
-	a.clearLastError(agentID)
-	if previousStatus == shared.AgentError || unresolved {
-		a.recordRecoveryAttempt(ctx, agentID, recoveryActionResetSession, recoveryResultOK, true)
-	}
+	// An error (or otherwise non-running) agent keeps its state and lastError:
+	// reset-session only clears the session and never marks an unrecovered
+	// episode recovered. The recovery action/result is decided by startAgent
+	// after a real wasRunning restart succeeds (startAgent clears lastError).
 	if wasRunning {
-		if _, serr := a.startAgent(ctx, agentID, recoveryActionResetSession, false); serr != nil {
+		if _, serr := a.startAgent(ctx, agentID, recoveryActionResetSession, unresolved); serr != nil {
 			a.audit(ctx, a.store, actorID, "agent.reset_session", agentID, map[string]any{
 				"wasRunning":     wasRunning,
 				"previousStatus": previousStatus,
@@ -147,7 +148,8 @@ func (a *App) RetryAgent(ctx context.Context, actorID, agentID string) (shared.A
 		})
 		return a.GetAgentDetail(ctx, agentID)
 	case shared.AgentStopped:
-		if _, serr := a.startAgent(ctx, agentID, recoveryActionRetry, true); serr != nil {
+		unresolved := a.hasUnresolvedErrorEpisode(ctx, agentID)
+		if _, serr := a.startAgent(ctx, agentID, recoveryActionRetry, unresolved); serr != nil {
 			a.audit(ctx, a.store, actorID, "agent.retry", agentID, map[string]any{
 				"previousStatus": previousStatus, "result": recoveryResultFailed,
 			})
@@ -162,11 +164,32 @@ func (a *App) RetryAgent(ctx context.Context, actorID, agentID string) (shared.A
 		if lt == nil || (lt.Status != turnStatusDeliveredNoReply && lt.Status != turnStatusNoReply) {
 			return shared.AgentDetail{}, shared.Conflict("agent's last turn is not unreplied; nothing to retry")
 		}
+		token := lt.At + "|" + lt.Status + "|" + lt.RoomID
+		now := time.Now()
+		duplicate := false
 		a.turnsMu.Lock()
-		if st := a.turns[agentID]; st != nil {
-			st.reminded = false
+		st := a.turns[agentID]
+		if st == nil {
+			st = &turnState{last: lt}
+			a.turns[agentID] = st
+		}
+		if st.manualRetryFor == token {
+			duplicate = true
+		} else {
+			st.manualRetryFor = token
+			// Count this manual reminder as the reminder for the current
+			// no-reply streak so turnFinished does not immediately send a
+			// second automatic reminder even after the 10m cooldown.
+			st.reminded = true
+			st.lastRemind = now
 		}
 		a.turnsMu.Unlock()
+		if duplicate {
+			a.audit(ctx, a.store, actorID, "agent.retry", agentID, map[string]any{
+				"previousStatus": previousStatus, "trigger": "unreplied", "result": "deduplicated",
+			})
+			return a.GetAgentDetail(ctx, agentID)
+		}
 		a.enqueueSystemReminder(agentID, unrepliedRetryText)
 		if a.hasUnresolvedErrorEpisode(ctx, agentID) {
 			a.recordRecoveryAttempt(ctx, agentID, recoveryActionRetry, recoveryResultOK, true)

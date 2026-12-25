@@ -80,6 +80,37 @@ func (a *App) recordErrorEpisode(ctx context.Context, agentID, message, code str
 	return ev, true
 }
 
+// recordRecoveryFailure records a failed recovery attempt without opening a
+// new episode/Notice while an unresolved episode already exists: the existing
+// row is updated to the latest error kind/code/message (attempts/action are
+// then recorded by recordRecoveryAttempt). If the agent truly has no open
+// episode, it falls back to the normal entry path.
+func (a *App) recordRecoveryFailure(ctx context.Context, agentID, message, code string) {
+	agentID = strings.TrimSpace(agentID)
+	message = strings.TrimSpace(message)
+	if agentID == "" {
+		return
+	}
+	if len(message) > 4000 {
+		message = message[:4000]
+	}
+	code = strings.TrimSpace(code)
+	latest, ok, err := a.store.GetLatestAgentErrorEvent(ctx, agentID)
+	if err == nil && ok && latest.RecoveredAt == "" {
+		kind := classifyLastErrorKind(code)
+		if latest.Kind != kind || latest.Code != code || latest.Message != message {
+			latest.Kind = kind
+			latest.Code = code
+			latest.Message = message
+			if uerr := a.store.UpdateAgentErrorEvent(ctx, latest); uerr != nil {
+				a.log.Warn("update agent error event failed", "agentId", agentID, "eventId", latest.ID, "error", uerr)
+			}
+		}
+		return
+	}
+	a.recordErrorEpisode(ctx, agentID, message, code)
+}
+
 // recordRecoveryAttempt updates the latest unresolved episode with one
 // recovery attempt (attempts +1, latest action/result, recovered_at on success).
 // It is a no-op when the agent has no unresolved episode.

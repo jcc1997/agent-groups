@@ -26,16 +26,17 @@ const (
 )
 
 type turnState struct {
-	visible     bool
-	noReply     bool
-	roomID      string
-	last        *shared.LastTurn
-	reminded    bool // reminder sent for the current no-reply streak
-	lastRemind  time.Time
-	startedAt   time.Time
-	span        obs.Span
-	deliveryIDs []string
-	toolCalls   []toolCallSummary
+	visible        bool
+	noReply        bool
+	roomID         string
+	last           *shared.LastTurn
+	reminded       bool // reminder sent for the current no-reply streak
+	lastRemind     time.Time
+	manualRetryFor string // lastTurn token manually retried (idempotency)
+	startedAt      time.Time
+	span           obs.Span
+	deliveryIDs    []string
+	toolCalls      []toolCallSummary
 }
 
 // obsSpanHandle is an optional turn span handle (B5 agent.turn span).
@@ -100,6 +101,7 @@ func (a *App) turnFinished(ctx context.Context, agentID string) *shared.LastTurn
 	}
 	last := &shared.LastTurn{Status: status, RoomID: st.roomID, At: now.UTC().Format(time.RFC3339)}
 	st.last = last
+	st.manualRetryFor = ""
 	startedAt := st.startedAt
 	deliveryIDs := append([]string{}, st.deliveryIDs...)
 	span := st.span

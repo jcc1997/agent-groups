@@ -278,7 +278,8 @@ func TestErrorEventsRecoveryActionsAndRetrySemantics(t *testing.T) {
 			t.Fatalf("event after restart = %+v", events[0])
 		}
 
-		// reset-session closes an unresolved episode with action reset_session.
+		// reset-session on an error agent only clears the session: status stays
+		// error, lastError and the open episode are preserved (never marked ok).
 		env.rt.events <- runtime.Event{Type: runtime.EventStatus, AgentID: leaderID, Status: shared.AgentError,
 			Error: "runtime gone", ErrorCode: shared.CodeRuntimeUnavailable, SessionID: "sess-2"}
 		waitStatus(t, env, leaderID, shared.AgentError)
@@ -286,10 +287,17 @@ func TestErrorEventsRecoveryActionsAndRetrySemantics(t *testing.T) {
 		if _, err := env.app.ResetAgentSession(ctx, shared.BossMemberID, leaderID); err != nil {
 			t.Fatalf("reset session: %v", err)
 		}
+		if got := env.agent(leaderID).Status; got != shared.AgentError {
+			t.Fatalf("status after error reset_session = %q, want error", got)
+		}
+		detail, err = env.app.GetAgentDetail(ctx, leaderID)
+		if err != nil || detail.Agent.LastError == "" || detail.Agent.LastErrorCode != shared.CodeRuntimeUnavailable {
+			t.Fatalf("lastError after error reset_session = %+v err=%v", detail.Agent, err)
+		}
 		events = errorEventsFor(t, env, leaderID)
-		if len(events) < 2 || events[0].RecoveryAction != recoveryActionResetSession ||
-			events[0].RecoveryResult != recoveryResultOK || events[0].RecoveredAt == "" || events[0].Attempts != 2 {
-			t.Fatalf("event after reset_session = %+v", events)
+		if len(events) != 2 || events[0].RecoveryAction == recoveryActionResetSession ||
+			events[0].RecoveredAt != "" || events[0].Attempts != 1 {
+			t.Fatalf("event after error reset_session = %+v", events)
 		}
 	})
 
@@ -402,16 +410,27 @@ func TestRetryAgentStates(t *testing.T) {
 		env.app.turnsMu.Lock()
 		env.app.turns[leaderID] = &turnState{last: &shared.LastTurn{Status: turnStatusDeliveredNoReply, At: nowString()}}
 		env.app.turnsMu.Unlock()
+		env.app.turnsMu.Lock()
+		env.app.turns[leaderID].lastRemind = time.Now().Add(-11 * time.Minute)
+		env.app.turns[leaderID].reminded = false
+		env.app.turnsMu.Unlock()
 		before := len(env.rt.sendsFor(leaderID))
 		detail, err := env.app.RetryAgent(ctx, shared.BossMemberID, leaderID)
 		if err != nil || detail.Agent.ID != leaderID {
 			t.Fatalf("retry unreplied: err=%v detail=%+v", err, detail.Agent)
 		}
+		// Consecutive retry of the same unreplied lastTurn is idempotent.
+		if _, err := env.app.RetryAgent(ctx, shared.BossMemberID, leaderID); err != nil {
+			t.Fatalf("duplicate retry unreplied: %v", err)
+		}
 		sends := env.waitSends(leaderID, before+1)
 		if len(sends) < before+1 || !strings.Contains(sends[len(sends)-1].text, "room_say") {
 			t.Fatalf("reminder sends = %+v, want one room_say reminder", sends)
 		}
-		time.Sleep(120 * time.Millisecond)
+		// The turn ending without a reply must not immediately enqueue the
+		// automatic reminder a second time after the cooldown expired.
+		env.app.turnFinished(ctx, leaderID)
+		time.Sleep(150 * time.Millisecond)
 		if got := len(env.rt.sendsFor(leaderID)); got != before+1 {
 			t.Fatalf("reminder sends after retry = %d, want exactly %d", got, before+1)
 		}

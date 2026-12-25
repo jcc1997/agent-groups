@@ -181,6 +181,7 @@ func (a *App) tryRecoverAgentFromError(ctx context.Context, agent shared.Agent, 
 	previousStatus := agent.Status
 	agent.Status = shared.AgentIdle
 	agent.UpdatedAt = nowString()
+	agent.LastError, agent.LastErrorKind, agent.LastErrorCode, agent.LastErrorAt = "", "", "", ""
 	a.publish("agent.status", map[string]any{"agent": agent, "reason": "reconcile.recovered"})
 	if err := a.auditWith(ctx, a.store, "system", "agent.reconcile_recovered", agent.ID, "", "", map[string]any{
 		"previousStatus":         previousStatus,

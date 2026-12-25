@@ -292,7 +292,8 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 	if agent.Status == shared.AgentIdle || agent.Status == shared.AgentRunning {
 		return agent, nil
 	}
-	recovering := agent.Status == shared.AgentError || attemptFromStopped
+	hasOpenEpisode := a.hasUnresolvedErrorEpisode(ctx, agentID)
+	recovering := agent.Status == shared.AgentError || attemptFromStopped || hasOpenEpisode
 	failPreStart := func(err error) (shared.Agent, error) {
 		if recovering && err != nil {
 			code := errorCodeOf(err)
@@ -301,8 +302,15 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 				msg = "agent start failed"
 			}
 			a.setLastErrorWithCode(agentID, msg, code)
-			a.recordErrorEpisode(ctx, agentID, msg, code)
+			// A retry/restart stopped an errored agent before validation; on a
+			// pre-start failure restore status=error and publish so failed
+			// recovery stays visibly errored (never stranded as stopped).
+			if uerr := a.store.UpdateAgentStatus(ctx, agentID, shared.AgentError, "", nowString()); uerr != nil {
+				a.log.Warn("restore agent error status failed", "agentId", agentID, "error", uerr)
+			}
+			a.recordRecoveryFailure(ctx, agentID, msg, code)
 			a.recordRecoveryAttempt(ctx, agentID, recoveryAction, recoveryResultFailed, false)
+			a.publishAgentStatus(ctx, agentID, "start failed")
 		}
 		return shared.Agent{}, err
 	}
@@ -377,9 +385,11 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 		a.setLastErrorWithCode(agentID, msg, code)
 		a.log.Warn("agent spawn failed", "agentId", agentID, "error", err, "errorCode", code)
 		_ = a.store.UpdateAgentStatus(ctx, agentID, shared.AgentError, "", nowString())
-		a.recordErrorEpisode(ctx, agentID, msg, code)
 		if recovering {
+			a.recordRecoveryFailure(ctx, agentID, msg, code)
 			a.recordRecoveryAttempt(ctx, agentID, recoveryAction, recoveryResultFailed, false)
+		} else {
+			a.recordErrorEpisode(ctx, agentID, msg, code)
 		}
 		a.publishAgentStatus(ctx, agentID, "spawn failed")
 		if e, ok := shared.AsError(err); ok {
