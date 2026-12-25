@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"strings"
 
 	"agent-groups/internal/domain/shared"
 )
@@ -31,13 +30,6 @@ func (c deliveryFailureClass) String() string { return string(c) }
 // isAbandoned reports whether the class is an explicit dead-letter.
 func (c deliveryFailureClass) isAbandoned() bool { return c == deliveryFailureAbandoned }
 
-// isRetryableTurnTimeoutError recognises the timeout class C classifies at the
-// runtime source. Legacy rows only carry the text, so matching the stable code
-// is the one durable signal available.
-func isRetryableTurnTimeoutError(text string) bool {
-	return strings.Contains(strings.ToUpper(text), "TURN_TIMEOUT")
-}
-
 // classifyAgentTerminalFailure classifies a row failed because its target agent
 // is in a terminal lifecycle state.
 func classifyAgentTerminalFailure(status, lastError string) deliveryFailureClass {
@@ -47,13 +39,10 @@ func classifyAgentTerminalFailure(status, lastError string) deliveryFailureClass
 	case shared.AgentStopped:
 		return deliveryFailureDeferred
 	case shared.AgentError:
-		// A timeout is the class C made recoverable; until I3 lands, dead-letter
-		// it so it is visible and manually requeueable. Other runtime errors may
-		// clear on restart, so they stay deferred.
-		if isRetryableTurnTimeoutError(lastError) {
-			return deliveryFailureAbandoned
-		}
-		return deliveryFailureDeferred
+		// Messages to an errored agent are dead-lettered immediately so they are
+		// visible and manually requeueable instead of looping retries while the
+		// agent stays in error (e.g. MODEL_UNAVAILABLE).
+		return deliveryFailureAbandoned
 	}
 	return deliveryFailureDeferred
 }

@@ -20,8 +20,9 @@ const (
 	turnStatusNoReply          = "no_reply"
 	turnStatusDeliveredNoReply = "deliveredNoReply"
 
-	reminderCooldown = 10 * time.Minute
-	reminderText     = "你刚才没有向房间发送可见消息。需要回复请用 room_say；如果确实无需回复，请调用 no_reply(reason)；平台只提醒这一次。"
+	reminderCooldown   = 10 * time.Minute
+	reminderText       = "你刚才没有向房间发送可见消息。需要回复请用 room_say；如果确实无需回复，请调用 no_reply(reason)；平台只提醒这一次。"
+	unrepliedRetryText = "你上一条收到的消息还没有向房间回复。请用 room_say 回复最后收到的消息；如果确实无需回复，请调用 no_reply(reason)。"
 )
 
 type turnState struct {

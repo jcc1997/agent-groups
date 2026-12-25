@@ -635,7 +635,8 @@ func (a *Adapter) handleRecord(rec *rpcRecord) {
 		_ = a.writeRPC(map[string]any{"type": "extension_ui_response", "id": rec.ID, "cancelled": true})
 	case "error":
 		message := a.sanitize(strings.TrimSpace(rec.Error + " " + string(rec.Message)))
-		a.emit.Event("error", map[string]any{"code": "RUNTIME_ERROR", "message": message})
+		code, _ := adapterutil.NormalizeError("RUNTIME_ERROR", message, false)
+		a.emit.Event("error", map[string]any{"code": code, "message": message})
 	default:
 		a.logf("unhandled pi record type=%q", rec.Type)
 	}

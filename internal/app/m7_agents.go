@@ -33,15 +33,22 @@ func (a *App) RestartAgent(ctx context.Context, actorID, agentID string) (shared
 			WithHint("archived agents cannot be restarted; create a new agent instead")
 	}
 	previousStatus := agent.Status
+	unresolved := a.hasUnresolvedErrorEpisode(ctx, agentID)
 	if _, serr := a.StopAgent(ctx, agentID); serr != nil {
 		return shared.AgentDetail{}, serr
 	}
-	if _, serr := a.StartAgent(ctx, agentID); serr != nil {
+	if _, serr := a.startAgent(ctx, agentID, recoveryActionRestart, previousStatus == shared.AgentError || unresolved); serr != nil {
+		a.audit(ctx, a.store, actorID, "agent.restart", agentID, map[string]any{
+			"previousStatus": previousStatus,
+			"runtime":        agent.Runtime,
+			"result":         recoveryResultFailed,
+		})
 		return shared.AgentDetail{}, serr
 	}
 	a.audit(ctx, a.store, actorID, "agent.restart", agentID, map[string]any{
 		"previousStatus": previousStatus,
 		"runtime":        agent.Runtime,
+		"result":         recoveryResultOK,
 	})
 	return a.GetAgentDetail(ctx, agentID)
 }
@@ -67,6 +74,7 @@ func (a *App) ResetAgentSession(ctx context.Context, actorID, agentID string) (s
 		wasRunning = true
 	}
 	previousStatus := agent.Status
+	unresolved := a.hasUnresolvedErrorEpisode(ctx, agentID)
 	if wasRunning {
 		if _, serr := a.StopAgent(ctx, agentID); serr != nil {
 			return shared.AgentDetail{}, serr
@@ -82,8 +90,17 @@ func (a *App) ResetAgentSession(ctx context.Context, actorID, agentID string) (s
 		a.broker.ForgetSession(agentID)
 	}
 	a.clearLastError(agentID)
+	if previousStatus == shared.AgentError || unresolved {
+		a.recordRecoveryAttempt(ctx, agentID, recoveryActionResetSession, recoveryResultOK, true)
+	}
 	if wasRunning {
-		if _, serr := a.StartAgent(ctx, agentID); serr != nil {
+		if _, serr := a.startAgent(ctx, agentID, recoveryActionResetSession, false); serr != nil {
+			a.audit(ctx, a.store, actorID, "agent.reset_session", agentID, map[string]any{
+				"wasRunning":     wasRunning,
+				"previousStatus": previousStatus,
+				"sessionCleared": true,
+				"result":         recoveryResultFailed,
+			})
 			return shared.AgentDetail{}, serr
 		}
 	}
@@ -93,6 +110,77 @@ func (a *App) ResetAgentSession(ctx context.Context, actorID, agentID string) (s
 		"sessionCleared": true,
 	})
 	return a.GetAgentDetail(ctx, agentID)
+}
+
+// RetryAgent implements POST /api/v1/agents/{id}/retry (PRD 4.12).
+//   - error: stop→start (same recovery path as restart), recording action=retry;
+//   - stopped: start, recording action=retry when an error episode is open;
+//   - idle with an unreplied last turn (no_reply/deliveredNoReply): enqueue one
+//     system reminder telling the agent to answer via room_say;
+//   - running/starting (or any other non-retryable status): explicit conflict.
+func (a *App) RetryAgent(ctx context.Context, actorID, agentID string) (shared.AgentDetail, error) {
+	agent, err := a.loadAgentForAdmin(ctx, agentID)
+	if err != nil {
+		return shared.AgentDetail{}, err
+	}
+	if agent.Status == shared.AgentArchived {
+		return shared.AgentDetail{}, shared.Conflict("agent is archived").
+			WithHint("archived agents cannot be retried; create a new agent instead")
+	}
+	previousStatus := agent.Status
+	switch agent.Status {
+	case shared.AgentError:
+		if _, serr := a.StopAgent(ctx, agentID); serr != nil {
+			a.audit(ctx, a.store, actorID, "agent.retry", agentID, map[string]any{
+				"previousStatus": previousStatus, "result": recoveryResultFailed,
+			})
+			return shared.AgentDetail{}, serr
+		}
+		if _, serr := a.startAgent(ctx, agentID, recoveryActionRetry, true); serr != nil {
+			a.audit(ctx, a.store, actorID, "agent.retry", agentID, map[string]any{
+				"previousStatus": previousStatus, "result": recoveryResultFailed,
+			})
+			return shared.AgentDetail{}, serr
+		}
+		a.audit(ctx, a.store, actorID, "agent.retry", agentID, map[string]any{
+			"previousStatus": previousStatus, "result": recoveryResultOK,
+		})
+		return a.GetAgentDetail(ctx, agentID)
+	case shared.AgentStopped:
+		if _, serr := a.startAgent(ctx, agentID, recoveryActionRetry, true); serr != nil {
+			a.audit(ctx, a.store, actorID, "agent.retry", agentID, map[string]any{
+				"previousStatus": previousStatus, "result": recoveryResultFailed,
+			})
+			return shared.AgentDetail{}, serr
+		}
+		a.audit(ctx, a.store, actorID, "agent.retry", agentID, map[string]any{
+			"previousStatus": previousStatus, "result": recoveryResultOK,
+		})
+		return a.GetAgentDetail(ctx, agentID)
+	case shared.AgentIdle:
+		lt := a.lastTurn(agentID)
+		if lt == nil || (lt.Status != turnStatusDeliveredNoReply && lt.Status != turnStatusNoReply) {
+			return shared.AgentDetail{}, shared.Conflict("agent's last turn is not unreplied; nothing to retry")
+		}
+		a.turnsMu.Lock()
+		if st := a.turns[agentID]; st != nil {
+			st.reminded = false
+		}
+		a.turnsMu.Unlock()
+		a.enqueueSystemReminder(agentID, unrepliedRetryText)
+		if a.hasUnresolvedErrorEpisode(ctx, agentID) {
+			a.recordRecoveryAttempt(ctx, agentID, recoveryActionRetry, recoveryResultOK, true)
+		}
+		a.audit(ctx, a.store, actorID, "agent.retry", agentID, map[string]any{
+			"previousStatus": previousStatus, "trigger": "unreplied", "result": recoveryResultOK,
+		})
+		return a.GetAgentDetail(ctx, agentID)
+	case shared.AgentRunning, shared.AgentStarting:
+		return shared.AgentDetail{}, shared.Conflict("agent is " + agent.Status + "; cannot retry while a turn is active").
+			WithHint("wait for the current turn to finish, or restart the agent explicitly")
+	default:
+		return shared.AgentDetail{}, shared.Conflict("agent is " + agent.Status + "; retry is not supported in this state")
+	}
 }
 
 // DeleteAgent implements DELETE /api/v1/agents/{id}: the cos is

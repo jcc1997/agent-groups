@@ -153,6 +153,7 @@ func (e *Emitter) RetryableErrorEvent(code, message string) {
 }
 
 func (e *Emitter) errorEvent(code, message string, retryable bool) {
+	code, retryable = NormalizeError(code, message, retryable)
 	e.Event("error", map[string]any{
 		"code":      code,
 		"message":   Truncate(message, 2000),
@@ -162,7 +163,58 @@ func (e *Emitter) errorEvent(code, message string, retryable bool) {
 
 // Fatal emits a top-level fatal frame.
 func (e *Emitter) Fatal(code, message string) {
+	code, _ = NormalizeError(code, message, false)
 	e.Encode(FatalFrame{Type: "fatal", Error: &ResultError{Code: code, Message: Truncate(message, 4000)}})
+}
+
+// CodeModelUnavailable is the unified error code emitted when the selected
+// model cannot be used (unknown, inaccessible or disabled model).
+const CodeModelUnavailable = "MODEL_UNAVAILABLE"
+
+// IsModelUnavailableMessage reports whether a provider/adapter message
+// explicitly describes an unusable model. This is only used inside adapters
+// when translating vendor errors into the unified D2 code; the Hub never
+// guesses recoverability from message text.
+func IsModelUnavailableMessage(message string) bool {
+	lower := strings.ToLower(message)
+	for _, marker := range []string{
+		"model_not_found", "model not found", "modelnotfound", "no such model",
+		"unknown model", "invalid model", "unsupported model", "model not supported",
+		"model is not supported", "model unavailable", "model is unavailable",
+		"model not available", "model is not available", "model does not exist",
+		"model doesn't exist", "model is disabled", "model not enabled",
+		"model-not-found", "model_not_available", "model-not-available", "model_unavailable",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	// Generic "model ... unavailable/invalid/..." phrasing from providers.
+	if strings.Contains(lower, "model") && (strings.Contains(lower, "unavailable") ||
+		strings.Contains(lower, "not available") || strings.Contains(lower, "not found") ||
+		strings.Contains(lower, "not exist") || strings.Contains(lower, "invalid") ||
+		strings.Contains(lower, "not supported") || strings.Contains(lower, "unsupported")) {
+		return true
+	}
+	return false
+}
+
+// NormalizeError maps adapter/provider model-unavailable failures onto the
+// unified MODEL_UNAVAILABLE code and makes them non-retryable. Explicit auth
+// failures keep precedence.
+func NormalizeError(code, message string, retryable bool) (string, bool) {
+	if strings.EqualFold(code, "AUTH_REQUIRED") {
+		return code, retryable
+	}
+	lowerCode := strings.ToLower(code)
+	codeIsModel := strings.Contains(lowerCode, "model") &&
+		(strings.Contains(lowerCode, "notfound") || strings.Contains(lowerCode, "not_found") ||
+			strings.Contains(lowerCode, "unavailable") || strings.Contains(lowerCode, "invalid") ||
+			strings.Contains(lowerCode, "unsupported"))
+	if strings.EqualFold(code, CodeModelUnavailable) || codeIsModel || IsModelUnavailableMessage(message) {
+		return CodeModelUnavailable, false
+	}
+	return code, retryable
 }
 
 // StreamInput reads hub → adapter commands from r until EOF, delivering them on

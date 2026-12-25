@@ -122,7 +122,7 @@ func TestDeliveryFailureClassification(t *testing.T) {
 		{"stopped is deferred", shared.AgentStopped, "agent is stopped", deliveryFailureDeferred},
 		{"archived is abandoned", shared.AgentArchived, "agent is archived", deliveryFailureAbandoned},
 		{"error with timeout is abandoned", shared.AgentError, "agent is error: TURN_TIMEOUT: opencode turn did not finish", deliveryFailureAbandoned},
-		{"error without timeout is deferred", shared.AgentError, "agent is error: RUNTIME_EXIT: process gone", deliveryFailureDeferred},
+		{"error without timeout is abandoned", shared.AgentError, "agent is error: RUNTIME_EXIT: process gone", deliveryFailureAbandoned},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -339,7 +339,12 @@ func (a *App) decorateAgent(ctx context.Context, agent shared.Agent) shared.Agen
 	if lt := a.lastTurn(agent.ID); lt != nil {
 		agent.LastTurn = lt
 	}
-	agent.LastError = a.lastErrorFor(agent.ID)
+	if info, ok := a.lastErrorInfoFor(agent.ID); ok {
+		agent.LastError = info.Message
+		agent.LastErrorKind = info.Kind
+		agent.LastErrorCode = info.Code
+		agent.LastErrorAt = info.At
+	}
 	return agent
 }
 

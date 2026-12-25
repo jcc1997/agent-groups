@@ -733,8 +733,8 @@ func mapRuntimeErrorCode(message string) string {
 	case strings.Contains(lower, "not logged in"), strings.Contains(lower, "login"),
 		strings.Contains(lower, "auth"), strings.Contains(lower, "api key"), strings.Contains(lower, "unauthorized"):
 		return "AUTH_REQUIRED"
-	case strings.Contains(lower, "model_not_found"), strings.Contains(lower, "model not found"):
-		return "RUNTIME_VERSION_UNSUPPORTED"
+	case adapterutil.IsModelUnavailableMessage(message):
+		return "MODEL_UNAVAILABLE"
 	default:
 		return "RUNTIME_ERROR"
 	}
@@ -1196,6 +1196,7 @@ func (a *Adapter) onNotification(msg *rpcMessage) {
 		if code == "" {
 			code = "RUNTIME_ERROR"
 		}
+		code, _ = adapterutil.NormalizeError(code, p.Error.Message, false)
 		a.emit.Event("error", map[string]any{
 			"code": code, "message": adapterutil.Truncate(p.Error.Message, 2000),
 			"threadId": p.ThreadID, "turnId": p.TurnID, "willRetry": p.WillRetry,

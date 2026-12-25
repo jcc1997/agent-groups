@@ -25,6 +25,12 @@ type Queries interface {
 	SetAgentSession(ctx context.Context, id, sessionID, updatedAt string) error
 	UpdateAgentRuntimeModel(ctx context.Context, id, runtime, model, updatedAt string) error
 	UpdateAgentNode(ctx context.Context, id, nodeID, updatedAt string) error
+	SetAgentLastError(ctx context.Context, id, message, kind, code, at string) error
+	ClearAgentLastError(ctx context.Context, id string) error
+	InsertAgentErrorEvent(ctx context.Context, event shared.AgentErrorEvent) error
+	GetLatestAgentErrorEvent(ctx context.Context, agentID string) (shared.AgentErrorEvent, bool, error)
+	UpdateAgentErrorEvent(ctx context.Context, event shared.AgentErrorEvent) error
+	ListAgentErrorEvents(ctx context.Context, agentID string, limit int) ([]shared.AgentErrorEvent, error)
 	GetAgentConfig(ctx context.Context, agentID string) (json.RawMessage, error)
 	RevokeAgentTokens(ctx context.Context, agentID, revokedAt string) error
 

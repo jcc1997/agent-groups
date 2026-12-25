@@ -1,21 +1,52 @@
 package app
 
 import (
+	"context"
 	"strings"
 	"time"
+
+	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/runtime"
 )
 
 // agentLastError is the most recent failure the hub observed for an agent
-// (runtime fatal/spawn failure). It is a diagnostic projection: in-memory only,
-// cleared when the agent becomes idle/running again. Before this, the UI only
-// showed status=error and deliveries said "agent is error" — the actual reason
-// lived in node logs on another machine.
+// (runtime fatal/spawn failure). It is persisted on the agents row so the
+// diagnostic survives a Hub restart and is cleared when the agent recovers.
 type agentLastError struct {
 	Message string
+	Kind    string
+	Code    string
 	At      string
 }
 
+// classifyLastErrorKind maps an explicit error code onto lastErrorKind. It
+// never inspects the human-readable message text.
+func classifyLastErrorKind(code string) string {
+	switch strings.ToUpper(strings.TrimSpace(code)) {
+	case runtime.CodeModelUnavailable:
+		return "model_unavailable"
+	case runtime.CodeAuthRequired:
+		return "auth"
+	case "TURN_TIMEOUT", "TURN_TIMEOUT_ESCALATED":
+		return "timeout"
+	case shared.CodeNodeOffline:
+		return "node_offline"
+	case runtime.CodeRuntimeNotFound, runtime.CodeSpawnFailed, runtime.CodeReadyTimeout,
+		shared.CodeRuntimeUnavailable, shared.CodeRuntimeConfigRequired,
+		runtime.CodeRuntimeVersionUnsupported:
+		return "runtime_unavailable"
+	default:
+		return "other"
+	}
+}
+
 func (a *App) setLastError(agentID, message string) {
+	a.setLastErrorWithCode(agentID, message, "")
+}
+
+// setLastErrorWithCode records the diagnostic + explicit classification (kind
+// comes only from code) and persists it on the agents row.
+func (a *App) setLastErrorWithCode(agentID, message, code string) {
 	agentID = strings.TrimSpace(agentID)
 	message = strings.TrimSpace(message)
 	if agentID == "" || message == "" {
@@ -24,22 +55,46 @@ func (a *App) setLastError(agentID, message string) {
 	if len(message) > 4000 {
 		message = message[:4000]
 	}
+	code = strings.TrimSpace(code)
+	at := time.Now().UTC().Format(time.RFC3339)
+	info := agentLastError{Message: message, Kind: classifyLastErrorKind(code), Code: code, At: at}
 	a.lastErrMu.Lock()
-	defer a.lastErrMu.Unlock()
 	if a.lastErrors == nil {
 		a.lastErrors = map[string]agentLastError{}
 	}
-	a.lastErrors[agentID] = agentLastError{Message: message, At: time.Now().UTC().Format(time.RFC3339)}
+	a.lastErrors[agentID] = info
+	a.lastErrMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := a.store.SetAgentLastError(ctx, agentID, info.Message, info.Kind, info.Code, info.At); err != nil {
+		a.log.Warn("persist agent last error failed", "agentId", agentID, "error", err)
+	}
 	// A new error diagnostic invalidates any stale explicit error class; the
 	// runtime-event path records the new class right after setLastError.
 	a.clearAgentErrorClass(agentID)
 }
 
 func (a *App) clearLastError(agentID string) {
+	agentID = strings.TrimSpace(agentID)
 	a.lastErrMu.Lock()
 	delete(a.lastErrors, agentID)
 	a.lastErrMu.Unlock()
+	if agentID != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := a.store.ClearAgentLastError(ctx, agentID); err != nil {
+			a.log.Warn("clear persisted agent last error failed", "agentId", agentID, "error", err)
+		}
+	}
 	a.clearAgentErrorClass(agentID)
+}
+
+// lastErrorInfoFor returns the in-memory latest diagnostic when present.
+func (a *App) lastErrorInfoFor(agentID string) (agentLastError, bool) {
+	a.lastErrMu.Lock()
+	defer a.lastErrMu.Unlock()
+	info, ok := a.lastErrors[agentID]
+	return info, ok
 }
 
 // lastErrorFor returns the last recorded failure message for diagnostic read
@@ -48,4 +103,16 @@ func (a *App) lastErrorFor(agentID string) string {
 	a.lastErrMu.Lock()
 	defer a.lastErrMu.Unlock()
 	return a.lastErrors[agentID].Message
+}
+
+// errorCodeOf extracts an explicit structured code from an error without
+// inspecting message text.
+func errorCodeOf(err error) string {
+	if err == nil {
+		return ""
+	}
+	if se, ok := shared.AsError(err); ok {
+		return se.Code
+	}
+	return runtime.CodeOf(err)
 }

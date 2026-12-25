@@ -1011,6 +1011,7 @@ func (a *Adapter) handleClaudeResult(ctx context.Context, ev *claudeEvent) {
 		if code == "" {
 			code = "RUNTIME_ERROR"
 		}
+		code, _ = adapterutil.NormalizeError(code, message, false)
 		a.finishTurn("error", map[string]any{"code": code, "message": adapterutil.Truncate(redact(message), 2000)}, "")
 		if strings.Contains(strings.ToLower(message), "auth") || strings.Contains(strings.ToLower(message), "login") {
 			a.emit.ErrorEvent("AUTH_REQUIRED", adapterutil.Truncate(redact(message), 2000))
