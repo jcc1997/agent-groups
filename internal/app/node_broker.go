@@ -65,7 +65,10 @@ type nodeAgentProjection struct {
 	// TurnActive is the node-reported additive active-turn state. Nil means
 	// unknown (old node / no evidence); false is an explicit idle report.
 	TurnActive *bool
-	NodeID     string
+	// TurnSeq is the node-local EventSeq of the last applied TurnActive update
+	// (0 for unversioned/old-node updates). Used to reject stale acks/events.
+	TurnSeq int64
+	NodeID  string
 	// LastAckedAt is the receive time of the last successful node.ack for a
 	// non-tool-output command (P1-C outbound positive-evidence timestamp;
 	// in-memory only, never persisted).
@@ -138,15 +141,14 @@ func (b *nodeBroker) Spawn(ctx context.Context, spec runtime.AgentSpec) error {
 	if err != nil {
 		return internal(err)
 	}
-	ack, err := b.sendAndWait(ctx, node.ID, spec.AgentID, nodewire.Frame{
+	_, err = b.sendAndWait(ctx, node.ID, spec.AgentID, nodewire.Frame{
 		ID: cmdID, Type: nodewire.TypeAgentStart, Payload: payload,
 	}, b.startTimeout())
 	if err != nil {
 		return err
 	}
-	b.mu.Lock()
-	b.applyAckCommandLocked(spec.AgentID, node.ID, ack, nodewire.TypeAgentStart)
-	b.mu.Unlock()
+	// HandleFrame already folded this ack into the projection when it
+	// resolved the pending command; never apply the same ack twice.
 	return nil
 }
 
@@ -216,7 +218,11 @@ func (b *nodeBroker) SendWithSeqResult(ctx context.Context, agentID, text string
 		return runtime.DeliveryResult{}, err
 	}
 	applied := runtime.Mode(strings.TrimSpace(ack.AppliedMode))
-	degraded := ack.Degraded
+	degraded := false
+	explicitDegraded := ack.Degraded != nil
+	if explicitDegraded {
+		degraded = *ack.Degraded
+	}
 	reason := strings.TrimSpace(ack.DegradeReason)
 	if applied == "" {
 		// Old nodes omit appliedMode when they treat a delivery as plain
@@ -233,12 +239,14 @@ func (b *nodeBroker) SendWithSeqResult(ctx context.Context, agentID, text string
 	if applied != runtime.ModeSteer && applied != runtime.ModeFollowup {
 		return runtime.DeliveryResult{}, internal(fmt.Errorf("node ack returned unknown applied mode %q", string(applied)))
 	}
-	if applied != mode && !degraded {
+	// Only synthesize degraded for old nodes that omitted the field. A new
+	// node's explicit degraded=false (non-degraded accepted followup) must be
+	// preserved so interrupt handling still issues Cancel when appropriate.
+	if applied != mode && !degraded && !explicitDegraded {
 		degraded = true
 	}
-	b.mu.Lock()
-	b.applyAckCommandLocked(agentID, node.ID, ack, nodewire.TypeAgentDeliver)
-	b.mu.Unlock()
+	// HandleFrame already applied this ack once when resolving the pending
+	// command.
 	return runtime.DeliveryResult{Applied: applied, Degraded: degraded, DegradeReason: reason}, nil
 }
 
@@ -301,15 +309,13 @@ func (b *nodeBroker) controlCommand(ctx context.Context, agentID, frameType stri
 	if err != nil {
 		return internal(err)
 	}
-	ack, err := b.sendAndWait(ctx, node.ID, agentID, nodewire.Frame{
+	_, err = b.sendAndWait(ctx, node.ID, agentID, nodewire.Frame{
 		ID: cmdID, Type: frameType, Payload: payload,
 	}, nodeControlAckTimeout)
 	if err != nil {
 		return err
 	}
-	b.mu.Lock()
-	b.applyAckCommandLocked(agentID, node.ID, ack, frameType)
-	b.mu.Unlock()
+	// HandleFrame already applied this ack when resolving the pending command.
 	return nil
 }
 
@@ -640,7 +646,7 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 			b.mu.Lock()
 			if eventTurnActive != nil {
 				b.upsertProjectionLocked(nodeID, we.AgentID, func(p *nodeAgentProjection) {
-					p.TurnActive = cloneBoolPtr(eventTurnActive)
+					applyTurnActiveLocked(p, eventTurnActive, we.EventSeq)
 				})
 			}
 			if we.SessionID != "" {
@@ -884,6 +890,7 @@ func (b *nodeBroker) applySnapshotLocked(nodeID string, agents []nodewire.AgentS
 			RuntimeVersion: prev.RuntimeVersion,
 			LastAppliedSeq: snap.LastAppliedSeq,
 			TurnActive:     cloneBoolPtr(snap.TurnActive),
+			TurnSeq:        snap.EventSeq,
 			NodeID:         nodeID,
 		}
 		if snap.SessionID != "" {
@@ -927,6 +934,25 @@ func (b *nodeBroker) upsertProjectionLocked(nodeID, agentID string, mutate func(
 	}
 	mutate(&p)
 	byAgent[agentID] = p
+}
+
+// applyTurnActiveLocked updates TurnActive with EventSeq ordering: a frame
+// carrying an older sequence number never regresses a newer event/ack/
+// snapshot state. Unversioned frames (old nodes, seq=0) apply only while no
+// versioned state is known.
+func applyTurnActiveLocked(p *nodeAgentProjection, active *bool, seq int64) {
+	if p == nil || active == nil {
+		return
+	}
+	if seq > 0 {
+		if seq < p.TurnSeq {
+			return
+		}
+		p.TurnSeq = seq
+	} else if p.TurnSeq > 0 {
+		return
+	}
+	p.TurnActive = cloneBoolPtr(active)
 }
 
 // applyAckCommandLocked folds one node.ack into the in-memory projection:
@@ -978,9 +1004,7 @@ func (b *nodeBroker) applyAckCommandLocked(agentID, nodeID string, ack nodewire.
 		if ack.Seq > p.LastAppliedSeq {
 			p.LastAppliedSeq = ack.Seq
 		}
-		if ack.TurnActive != nil {
-			p.TurnActive = cloneBoolPtr(ack.TurnActive)
-		}
+		applyTurnActiveLocked(p, ack.TurnActive, ack.EventSeq)
 		// P1-C: successful command ack is outbound positive evidence.
 		p.LastAckedAt = ackedAt
 	})

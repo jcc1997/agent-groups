@@ -132,6 +132,10 @@ type AgentSnapshot struct {
 	// TurnActive is additive: true while the node observes an active turn for
 	// this agent. Nil (old nodes / unknown) means "unknown / not busy".
 	TurnActive *bool `json:"turnActive,omitempty"`
+	// EventSeq is the node-local monotonic event counter at snapshot time
+	// (additive; zero on old nodes). Hub uses it to reject stale turnActive
+	// updates from older frames after reconnect.
+	EventSeq int64 `json:"eventSeq,omitempty"`
 }
 
 // Snapshot is the node.agent.snapshot payload: a full, replace-all view of the
@@ -226,15 +230,19 @@ type Pong = NodePong
 // the hub sent (for deliveries the hub uses the delivery id as command id so
 // retries stay idempotent at the node).
 type Ack struct {
-	CommandID     string `json:"commandId,omitempty"`
-	DeliveryID    string `json:"deliveryId,omitempty"`
-	Seq           int64  `json:"seq,omitempty"`
-	AppliedMode   string `json:"appliedMode,omitempty"`
-	Degraded      bool   `json:"degraded,omitempty"`
+	CommandID   string `json:"commandId,omitempty"`
+	DeliveryID  string `json:"deliveryId,omitempty"`
+	Seq         int64  `json:"seq,omitempty"`
+	AppliedMode string `json:"appliedMode,omitempty"`
+	// Degraded is a pointer so an explicit false from a new node is
+	// distinguishable from an old node that omitted the field (nil).
+	Degraded      *bool  `json:"degraded,omitempty"`
 	DegradeReason string `json:"degradeReason,omitempty"`
 	// TurnActive reports whether the node observed an active turn after the
-	// command. Nil (old nodes) means unknown.
+	// command. Nil (old nodes) means unknown. EventSeq is the node-local event
+	// counter when the ack was produced (additive; zero on old nodes).
 	TurnActive     *bool  `json:"turnActive,omitempty"`
+	EventSeq       int64  `json:"eventSeq,omitempty"`
 	SessionID      string `json:"sessionId,omitempty"`
 	RuntimeVersion string `json:"runtimeVersion,omitempty"`
 	// ProcessState is the agent's resulting state after a successful command
@@ -387,4 +395,8 @@ type AgentEvent struct {
 	ErrorCode        string `json:"errorCode,omitempty"`
 	ErrorRetryable   bool   `json:"errorRetryable,omitempty"`
 	ErrorRecoverable bool   `json:"errorRecoverable,omitempty"`
+	// EventSeq is the node-local monotonic event counter at observe time
+	// (additive/omitempty; old nodes omit it). Used to order turnActive
+	// updates against acks/snapshots.
+	EventSeq int64 `json:"eventSeq,omitempty"`
 }

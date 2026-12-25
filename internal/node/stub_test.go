@@ -30,6 +30,7 @@ type stubBackend struct {
 
 	spawnHook  func(ctx context.Context, spec runtime.AgentSpec) error
 	sendHook   func(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string) (runtime.Mode, error)
+	resultHook func(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string) (runtime.DeliveryResult, error)
 	stopHook   func(ctx context.Context, agentID string) error
 	cancelHook func(ctx context.Context, agentID string) error
 }
@@ -85,6 +86,20 @@ func (s *stubBackend) SendWithRequestID(ctx context.Context, agentID, text strin
 	}
 	s.recordSend(agentID, text, mode, requestID)
 	return mode, nil
+}
+
+// SendWithRequestIDResult implements resultSendBackend so executor tests can
+// inject degraded/reason metadata like the real runtime.Manager does.
+func (s *stubBackend) SendWithRequestIDResult(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string) (runtime.DeliveryResult, error) {
+	if s.resultHook != nil {
+		s.recordSend(agentID, text, mode, requestID)
+		return s.resultHook(ctx, agentID, text, mode, requestID)
+	}
+	applied, err := s.SendWithRequestID(ctx, agentID, text, mode, requestID)
+	if err != nil {
+		return runtime.DeliveryResult{}, err
+	}
+	return runtime.DeliveryResult{Applied: applied}, nil
 }
 
 func (s *stubBackend) recordSend(agentID, text string, mode runtime.Mode, requestID string) {

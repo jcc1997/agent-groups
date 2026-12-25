@@ -241,6 +241,39 @@ func interruptFallbackRequestID(requestID string) string {
 	return requestID + deliveryFollowupRequestSuffix
 }
 
+func (a *App) markInterruptAcceptedFollowup(deliveryID string) {
+	deliveryID = strings.TrimSpace(deliveryID)
+	if deliveryID == "" {
+		return
+	}
+	a.interruptAcceptedMu.Lock()
+	if a.interruptAccepted == nil {
+		a.interruptAccepted = map[string]bool{}
+	}
+	a.interruptAccepted[deliveryID] = true
+	a.interruptAcceptedMu.Unlock()
+}
+
+func (a *App) isInterruptAcceptedFollowup(deliveryID string) bool {
+	deliveryID = strings.TrimSpace(deliveryID)
+	if deliveryID == "" {
+		return false
+	}
+	a.interruptAcceptedMu.Lock()
+	defer a.interruptAcceptedMu.Unlock()
+	return a.interruptAccepted[deliveryID]
+}
+
+func (a *App) clearInterruptAcceptedFollowup(deliveryID string) {
+	deliveryID = strings.TrimSpace(deliveryID)
+	if deliveryID == "" {
+		return
+	}
+	a.interruptAcceptedMu.Lock()
+	delete(a.interruptAccepted, deliveryID)
+	a.interruptAcceptedMu.Unlock()
+}
+
 func normalizeInterruptApplied(applied, expected runtime.Mode) runtime.Mode {
 	if applied == "" {
 		return expected
@@ -334,6 +367,7 @@ func (a *App) sendInterruptAttempt(ctx context.Context, agentID, text, requestID
 				if state != nil {
 					state.acceptedFollowup = true
 				}
+				a.markInterruptAcceptedFollowup(requestID)
 				return "", cerr
 			}
 			return runtime.ModeFollowup, nil

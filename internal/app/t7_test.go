@@ -1,0 +1,981 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/nodewire"
+	"agent-groups/internal/runtime"
+)
+
+// 4-T7: disconnect/reconnect, hub restart, model timeout continuation and no
+// false-idle checks, plus the two T6 low-risk residuals (explicit degraded=false
+// / accepted-followup replay, monotonic turnActive ordering).
+
+func t7SetNodeAck(t *testing.T, env *appEnv, nodeID string, conn *fakeNodeConn, ackFn func(nodewire.Frame) (nodewire.Ack, bool)) {
+	t.Helper()
+	conn.mu.Lock()
+	conn.onSend = func(frame nodewire.Frame) {
+		ack, ok := ackFn(frame)
+		if !ok {
+			return
+		}
+		payload, _ := json.Marshal(ack)
+		env.app.HandleNodeFrame(nodeID, nodewire.Frame{ID: frame.ID, Type: nodewire.TypeNodeAck, Payload: payload})
+	}
+	conn.mu.Unlock()
+}
+
+// t7EchoSessionAck is autoAckNodeReply but echoes an explicit Spec.SessionID
+// on agent.start (like a real node resuming the DB session) instead of always
+// inventing sess-<agentId>.
+func t7EchoSessionAck(frame nodewire.Frame) (nodewire.Ack, bool) {
+	ack, ok := autoAckNodeReply(frame)
+	if !ok {
+		return nodewire.Ack{}, false
+	}
+	if frame.Type == nodewire.TypeAgentStart {
+		var p nodewire.AgentStart
+		if json.Unmarshal(frame.Payload, &p) == nil && strings.TrimSpace(p.Spec.SessionID) != "" {
+			ack.SessionID = p.Spec.SessionID
+		}
+	}
+	return ack, true
+}
+
+func t7DeliverFrameTexts(t *testing.T, conn *fakeNodeConn) []string {
+	t.Helper()
+	frames := conn.framesOfType(nodewire.TypeAgentDeliver)
+	out := make([]string, 0, len(frames))
+	for _, frame := range frames {
+		var p nodewire.AgentDeliver
+		if err := json.Unmarshal(frame.Payload, &p); err != nil {
+			t.Fatalf("decode deliver frame: %v", err)
+		}
+		out = append(out, p.Text)
+	}
+	return out
+}
+
+func t7StartSessions(t *testing.T, conn *fakeNodeConn) []string {
+	t.Helper()
+	frames := conn.framesOfType(nodewire.TypeAgentStart)
+	out := make([]string, 0, len(frames))
+	for _, frame := range frames {
+		var p nodewire.AgentStart
+		if err := json.Unmarshal(frame.Payload, &p); err != nil {
+			t.Fatalf("decode start frame: %v", err)
+		}
+		out = append(out, p.Spec.SessionID)
+	}
+	return out
+}
+
+func t7WaitStatus(t *testing.T, env *appEnv, agentID, want string) {
+	t.Helper()
+	waitUntil(t, "agent "+agentID+" status="+want, func() bool {
+		ag, found, err := env.store.GetAgent(context.Background(), agentID)
+		return err == nil && found && ag.Status == want
+	})
+}
+
+// t7NodeModeEnv builds a node-mode app with pending auto-drain pushed far into
+// the future so disconnect/restart tests deterministically drive the replay
+// path instead of racing a background retry.
+func t7NodeModeEnv(t *testing.T) *appEnv {
+	t.Helper()
+	env := newAppEnvOpts(t, func(d *Deps) {
+		d.Runtime = nil
+		d.DeliveryWindow = 20 * time.Millisecond
+		d.DeliveryRetryMax = 1
+		d.DeliveryRetryBackoff = 0
+		d.DeliveryPendingRetryBase = time.Hour
+		d.DeliveryPendingRetryMax = time.Hour
+	})
+	if !env.app.nodeExecution || env.app.broker == nil {
+		t.Fatalf("node mode not enabled: nodeExecution=%v broker=%v", env.app.nodeExecution, env.app.broker)
+	}
+	return env
+}
+
+// t7WaitOfflinePendingSettled waits until the in-flight offline delivery
+// attempt has failed to pending (NODE_OFFLINE), so reconnect/restart starts
+// from a deterministic persisted row instead of racing the first attempt.
+func t7WaitOfflinePendingSettled(t *testing.T, env *appEnv, agentID string) shared.Delivery {
+	t.Helper()
+	var out shared.Delivery
+	waitUntil(t, "offline pending settled for "+agentID, func() bool {
+		rows := m65RowsOf(env, agentID, shared.DeliveryPending)
+		if len(rows) != 1 || !strings.Contains(rows[0].LastError, "NODE_OFFLINE") {
+			return false
+		}
+		out = rows[0]
+		return true
+	})
+	return out
+}
+
+// TestT7HelloReconcileStatusMapping exercises the hello reconcile transition
+// table, especially that a confirmed running turn keeps/restores DB `running`
+// instead of falsely reporting idle while a turn is in progress.
+func TestT7HelloReconcileStatusMapping(t *testing.T) {
+	env := newNodeModeEnv(t)
+	ctx := context.Background()
+	conn := &fakeNodeConn{}
+	node := addTestNode(t, env, "node-t7-hello-map", `{"runtimes":[{"id":"fake"}]}`, conn)
+	env.app.SetLocalNodeID(node.ID)
+
+	type rc struct {
+		name       string
+		initial    string
+		snapState  string
+		inSnapshot bool
+		turnActive *bool
+		status     string
+		want       string
+	}
+	none := (*bool)(nil)
+	yes := boolPtrFlag(true)
+	no := boolPtrFlag(false)
+	cases := []rc{
+		{"running-active-turn", shared.AgentRunning, nodewire.ProcessStateActive, true, yes, "", shared.AgentRunning},
+		{"stalled-active-turn", shared.AgentStalled, nodewire.ProcessStateActive, true, yes, "", shared.AgentRunning},
+		{"starting-active-turn", shared.AgentStarting, nodewire.ProcessStateActive, true, yes, "", shared.AgentRunning},
+		{"stalled-active-explicit-idle", shared.AgentStalled, nodewire.ProcessStateActive, true, no, "", shared.AgentIdle},
+		{"running-active-explicit-idle", shared.AgentRunning, nodewire.ProcessStateActive, true, no, "", shared.AgentIdle},
+		{"stalled-active-old-no-turn", shared.AgentStalled, nodewire.ProcessStateActive, true, none, "", shared.AgentIdle},
+		{"running-active-old-no-turn", shared.AgentRunning, nodewire.ProcessStateActive, true, none, "", shared.AgentRunning},
+		{"stalled-active-legacy-status-running", shared.AgentStalled, nodewire.ProcessStateActive, true, none, shared.AgentRunning, shared.AgentRunning},
+		{"running-active-legacy-status-running", shared.AgentRunning, nodewire.ProcessStateActive, true, none, shared.AgentRunning, shared.AgentRunning},
+		{"running-sleeping", shared.AgentRunning, nodewire.ProcessStateSleeping, true, no, "", shared.AgentStalled},
+		{"starting-sleeping", shared.AgentStarting, nodewire.ProcessStateSleeping, true, none, "", shared.AgentStalled},
+		{"stalled-sleeping", shared.AgentStalled, nodewire.ProcessStateSleeping, true, none, "", shared.AgentStalled},
+		{"running-absent", shared.AgentRunning, "", false, none, "", shared.AgentStalled},
+		{"starting-absent", shared.AgentStarting, "", false, none, "", shared.AgentStalled},
+		{"stalled-absent", shared.AgentStalled, "", false, none, "", shared.AgentStalled},
+		{"idle-active", shared.AgentIdle, nodewire.ProcessStateActive, true, yes, "", shared.AgentIdle},
+		{"idle-sleeping", shared.AgentIdle, nodewire.ProcessStateSleeping, true, none, "", shared.AgentIdle},
+		{"starting-active-no-turn", shared.AgentStarting, nodewire.ProcessStateActive, true, none, "", shared.AgentIdle},
+		{"stopped-active-turn", shared.AgentStopped, nodewire.ProcessStateActive, true, yes, "", shared.AgentStopped},
+		{"error-active-turn", shared.AgentError, nodewire.ProcessStateActive, true, yes, "", shared.AgentError},
+		{"created-active-turn", shared.AgentCreated, nodewire.ProcessStateActive, true, yes, "", shared.AgentCreated},
+		{"archived-sleeping", shared.AgentArchived, nodewire.ProcessStateSleeping, true, none, "", shared.AgentArchived},
+	}
+
+	ids := map[string]string{}
+	sessions := map[string]string{}
+	snaps := make([]nodewire.AgentSnapshot, 0, len(cases))
+	for _, c := range cases {
+		res, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{Name: "T7 " + c.name, Runtime: shared.RuntimeFake})
+		if err != nil {
+			t.Fatalf("create %s: %v", c.name, err)
+		}
+		ids[c.name] = res.Agent.ID
+		sessions[c.name] = "sess-t7-" + c.name
+		if err := env.store.UpdateAgentStatus(ctx, res.Agent.ID, c.initial, sessions[c.name], nowString()); err != nil {
+			t.Fatalf("seed %s: %v", c.name, err)
+		}
+		if c.inSnapshot {
+			snap := nodewire.AgentSnapshot{
+				AgentID:      res.Agent.ID,
+				ProcessState: c.snapState,
+				SessionID:    sessions[c.name],
+				Status:       c.status,
+				TurnActive:   c.turnActive,
+			}
+			snaps = append(snaps, snap)
+		}
+	}
+
+	env.app.HandleNodeHello(node.ID, nodewire.Hello{Protocol: nodewire.ProtocolVersion, Agents: snaps})
+	for _, c := range cases {
+		ag, found, err := env.store.GetAgent(ctx, ids[c.name])
+		if err != nil || !found {
+			t.Fatalf("get %s: found=%v err=%v", c.name, found, err)
+		}
+		if ag.Status != c.want {
+			t.Fatalf("hello reconcile %s (%s + process=%q inSnapshot=%v TurnActive=%v status=%q) = %q, want %q",
+				c.name, c.initial, c.snapState, c.inSnapshot, c.turnActive, c.status, ag.Status, c.want)
+		}
+		if ag.SessionID != sessions[c.name] {
+			t.Fatalf("hello reconcile %s changed session to %q, want %q", c.name, ag.SessionID, sessions[c.name])
+		}
+	}
+	if frames := conn.framesOfType(nodewire.TypeAgentStart); len(frames) != 0 {
+		t.Fatalf("hello reconcile auto-started %d agent(s)", len(frames))
+	}
+	if frames := conn.framesOfType(nodewire.TypeAgentDeliver); len(frames) != 0 {
+		t.Fatalf("hello reconcile delivered to %d agent(s)", len(frames))
+	}
+}
+
+// Scenario A: node disconnects mid-turn. DB status stays running, pending
+// messages persist, and node.hello with an active running turn restores running
+// and delivers the pending message exactly once (no false idle, no duplicates).
+func TestT7DisconnectMidTurnKeepsRunningPendingDeliversOnce(t *testing.T) {
+	env := t7NodeModeEnv(t)
+	ctx := context.Background()
+	conn := &fakeNodeConn{}
+	node := addTestNode(t, env, "node-t7-disconnect", `{"runtimes":[{"id":"fake"}]}`, conn)
+	env.app.SetLocalNodeID(node.ID)
+	t7SetNodeAck(t, env, node.ID, conn, t7EchoSessionAck)
+
+	leaderID, roomID := m64CreateLeader(t, env)
+	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentRunning, "sess-t7-a", nowString()); err != nil {
+		t.Fatalf("seed running: %v", err)
+	}
+	snap := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-t7-a")
+	snap.Status = shared.AgentRunning
+	snap.TurnActive = boolPtrFlag(true)
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{snap}})
+	sendNodeEvent(t, env, node.ID, nodewire.AgentEvent{AgentID: leaderID, Type: string(runtime.EventTurnStarted), SessionID: "sess-t7-a"})
+
+	// Disconnect while the turn is running.
+	env.app.UnregisterNodeConnection(node.ID, conn)
+	detail, err := env.app.GetAgentDetail(ctx, leaderID)
+	if err != nil {
+		t.Fatalf("detail after disconnect: %v", err)
+	}
+	if detail.Agent.Status != shared.AgentRunning {
+		t.Fatalf("DB status after disconnect = %q, want running", detail.Agent.Status)
+	}
+	if detail.Agent.NodeStatus != shared.NodeOffline {
+		t.Fatalf("node status after disconnect = %q, want offline", detail.Agent.NodeStatus)
+	}
+
+	// Messages sent during the disconnect persist pending, never failed/idle.
+	if _, err := env.bossText(roomID, "offline mid-turn message", ""); err != nil {
+		t.Fatalf("bossText offline: %v", err)
+	}
+	pendingRow := t7WaitOfflinePendingSettled(t, env, leaderID)
+	if pendingRow.Seq <= 0 {
+		t.Fatalf("offline pending row = %+v, want seq", pendingRow)
+	}
+	pending := []shared.Delivery{pendingRow}
+	if got := env.agent(leaderID).Status; got != shared.AgentRunning {
+		t.Fatalf("DB status while offline with pending = %q, want running", got)
+	}
+	if failed := m65RowsOf(env, leaderID, "failed"); len(failed) != 0 {
+		t.Fatalf("offline pending failed: %+v", failed)
+	}
+	if cur, _ := env.store.CursorGet(ctx, leaderID, "room:"+roomID); cur != 0 {
+		t.Fatalf("cursor advanced while offline: %d", cur)
+	}
+
+	// Reconnect + hello: the turn is still running on the node.
+	env.app.RegisterNodeConnection(node.ID, conn)
+	hi := nodewire.Hello{Protocol: nodewire.ProtocolVersion, Agents: []nodewire.AgentSnapshot{{
+		AgentID: leaderID, ProcessState: nodewire.ProcessStateActive, SessionID: "sess-t7-a",
+		Status: shared.AgentRunning, TurnActive: boolPtrFlag(true), LastAppliedSeq: 0,
+	}}}
+	env.app.HandleNodeHello(node.ID, hi)
+	applied := waitAppliedDeliveries(t, env, leaderID, 1)
+	if len(applied) != 1 || applied[0].ID != pending[0].ID || applied[0].Seq != pending[0].Seq {
+		t.Fatalf("applied after reconnect = %+v, want original pending %+v", applied, pending)
+	}
+	if got := env.agent(leaderID).Status; got != shared.AgentRunning {
+		t.Fatalf("DB status after hello with running turn = %q, want running (not idle)", got)
+	}
+	if ag, _, _ := env.store.GetAgent(ctx, leaderID); ag.SessionID != "sess-t7-a" {
+		t.Fatalf("DB session after reconnect = %q, want sess-t7-a", ag.SessionID)
+	}
+	if starts := t7StartSessions(t, conn); len(starts) != 0 {
+		t.Fatalf("active process should not be woken, start sessions = %v", starts)
+	}
+	delivers := t7DeliverFrameTexts(t, conn)
+	if len(delivers) != 1 || !strings.Contains(delivers[0], "offline mid-turn message") {
+		t.Fatalf("deliver frames after reconnect = %q, want exactly one message", delivers)
+	}
+	if cur, _ := env.store.CursorGet(ctx, leaderID, "room:"+roomID); cur <= 0 {
+		t.Fatalf("cursor not repaired after applied delivery: %d", cur)
+	}
+
+	// A repeated hello (same seq) must not duplicate the delivery or status.
+	env.app.HandleNodeHello(node.ID, hi)
+	time.Sleep(150 * time.Millisecond)
+	if got := len(conn.framesOfType(nodewire.TypeAgentDeliver)); got != 1 {
+		t.Fatalf("repeated hello re-sent deliveries: %d, want 1", got)
+	}
+	if got := env.agent(leaderID).Status; got != shared.AgentRunning {
+		t.Fatalf("repeated hello changed status to %q, want running", got)
+	}
+}
+
+// Scenario A (process gone): reconnect reports sleeping/stopped -> DB enters
+// recoverable stalled (never idle), auto-wake resumes the same DB session and
+// the pending message is delivered once; DB converges to idle only after an
+// explicit runtime ready/idle event.
+func TestT7DisconnectProcessGoneStallsAndResumesSameSession(t *testing.T) {
+	env := t7NodeModeEnv(t)
+	ctx := context.Background()
+	conn := &fakeNodeConn{}
+	node := addTestNode(t, env, "node-t7-gone", `{"runtimes":[{"id":"fake"}]}`, conn)
+	env.app.SetLocalNodeID(node.ID)
+	t7SetNodeAck(t, env, node.ID, conn, t7EchoSessionAck)
+
+	leaderID, roomID := m64CreateLeader(t, env)
+	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentRunning, "sess-t7-gone", nowString()); err != nil {
+		t.Fatalf("seed running: %v", err)
+	}
+	snap := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-t7-gone")
+	snap.Status = shared.AgentRunning
+	snap.TurnActive = boolPtrFlag(true)
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{snap}})
+
+	env.app.UnregisterNodeConnection(node.ID, conn)
+	if _, err := env.bossText(roomID, "message while process gone", ""); err != nil {
+		t.Fatalf("bossText offline: %v", err)
+	}
+	pending := t7WaitOfflinePendingSettled(t, env, leaderID)
+
+	env.app.RegisterNodeConnection(node.ID, conn)
+	env.app.HandleNodeHello(node.ID, nodewire.Hello{Protocol: nodewire.ProtocolVersion, Agents: []nodewire.AgentSnapshot{{
+		AgentID: leaderID, ProcessState: nodewire.ProcessStateSleeping, SessionID: "sess-t7-gone",
+		TurnActive: boolPtrFlag(false), LastAppliedSeq: 0,
+	}}})
+	applied := waitAppliedDeliveries(t, env, leaderID, 1)
+	if len(applied) != 1 || applied[0].ID != pending.ID {
+		t.Fatalf("applied after wake = %+v, want pending row %s", applied, pending.ID)
+	}
+
+	if got := env.agent(leaderID).Status; got != shared.AgentStalled {
+		t.Fatalf("DB status after hello sleeping + wake replay = %q, want stalled until runtime confirmation", got)
+	}
+	starts := t7StartSessions(t, conn)
+	if len(starts) != 1 || starts[0] != "sess-t7-gone" {
+		t.Fatalf("auto-wake start sessions = %v, want [sess-t7-gone]", starts)
+	}
+	delivers := t7DeliverFrameTexts(t, conn)
+	if len(delivers) != 1 || !strings.Contains(delivers[0], "message while process gone") {
+		t.Fatalf("deliver frames = %q, want exactly one pending delivery", delivers)
+	}
+	if ag, _, _ := env.store.GetAgent(ctx, leaderID); ag.SessionID != "sess-t7-gone" {
+		t.Fatalf("DB session after wake = %q, want sess-t7-gone", ag.SessionID)
+	}
+
+	// Only an explicit runtime confirmation converges the DB status to idle.
+	sendNodeEvent(t, env, node.ID, nodewire.AgentEvent{
+		AgentID: leaderID, Type: string(runtime.EventReady), SessionID: "sess-t7-gone",
+	})
+	t7WaitStatus(t, env, leaderID, shared.AgentIdle)
+	if ag, _, _ := env.store.GetAgent(ctx, leaderID); ag.SessionID != "sess-t7-gone" {
+		t.Fatalf("DB session after ready = %q, want sess-t7-gone", ag.SessionID)
+	}
+
+	// Repeated hello must not resend or re-wake.
+	time.Sleep(120 * time.Millisecond)
+	if got := len(conn.framesOfType(nodewire.TypeAgentDeliver)); got != 1 {
+		t.Fatalf("deliver frames after quiescence = %d, want 1", got)
+	}
+}
+
+// Scenario B: hub restarts mid-turn. Startup reconcile turns running/starting
+// into stalled (never idle); preserved pending rows + messages replay once when
+// the node reconnects with a running turn, restoring running and the same
+// session.
+func TestT7HubRestartMidTurnPendingReplaysOnceRunning(t *testing.T) {
+	env := t7NodeModeEnv(t)
+	ctx := context.Background()
+	conn := &fakeNodeConn{}
+	node := addTestNode(t, env, "node-t7-restart-running", `{"runtimes":[{"id":"fake"}]}`, conn)
+	env.app.SetLocalNodeID(node.ID)
+
+	leaderID, roomID := m64CreateLeader(t, env)
+	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentRunning, "sess-t7-restart", nowString()); err != nil {
+		t.Fatalf("seed running: %v", err)
+	}
+	snap := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-t7-restart")
+	snap.Status = shared.AgentRunning
+	snap.TurnActive = boolPtrFlag(true)
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{snap}})
+
+	env.app.UnregisterNodeConnection(node.ID, conn)
+	if _, err := env.bossText(roomID, "pending across hub restart", ""); err != nil {
+		t.Fatalf("bossText offline: %v", err)
+	}
+	pending := []shared.Delivery{t7WaitOfflinePendingSettled(t, env, leaderID)}
+	pageBefore, err := env.app.ListMessagesPage(ctx, roomID, "", 0, 10)
+	if err != nil || len(pageBefore.Messages) != 1 {
+		t.Fatalf("messages before restart = %+v err=%v, want one", pageBefore.Messages, err)
+	}
+
+	env2 := m66RestartApp(t, env)
+	ag, found, err := env2.store.GetAgent(ctx, leaderID)
+	if err != nil || !found {
+		t.Fatalf("get agent after restart: found=%v err=%v", found, err)
+	}
+	if ag.Status != shared.AgentStalled {
+		t.Fatalf("status after hub restart = %q, want stalled (not idle)", ag.Status)
+	}
+	if ag.SessionID != "sess-t7-restart" {
+		t.Fatalf("session after hub restart = %q, want sess-t7-restart", ag.SessionID)
+	}
+	if rows := m65RowsOf(env2, leaderID, "pending"); len(rows) != 1 || rows[0].ID != pending[0].ID {
+		t.Fatalf("pending rows after restart = %+v, want preserved %+v", rows, pending)
+	}
+	pageAfter, err := env2.app.ListMessagesPage(ctx, roomID, "", 0, 10)
+	if err != nil || len(pageAfter.Messages) != 1 || pageAfter.Messages[0].Text != "pending across hub restart" {
+		t.Fatalf("messages after restart = %+v err=%v", pageAfter.Messages, err)
+	}
+
+	conn2 := &fakeNodeConn{}
+	env2.app.RegisterNodeConnection(node.ID, conn2)
+	t7SetNodeAck(t, env2, node.ID, conn2, t7EchoSessionAck)
+	hi := nodewire.Hello{Protocol: nodewire.ProtocolVersion, Agents: []nodewire.AgentSnapshot{{
+		AgentID: leaderID, ProcessState: nodewire.ProcessStateActive, SessionID: "sess-t7-restart",
+		Status: shared.AgentRunning, TurnActive: boolPtrFlag(true), LastAppliedSeq: 0,
+	}}}
+	env2.app.HandleNodeHello(node.ID, hi)
+	waitAppliedDeliveries(t, env2, leaderID, 1)
+
+	if got := env2.agent(leaderID).Status; got != shared.AgentRunning {
+		t.Fatalf("status after hello with running turn = %q, want running (not idle)", got)
+	}
+	if ag, _, _ := env2.store.GetAgent(ctx, leaderID); ag.SessionID != "sess-t7-restart" {
+		t.Fatalf("session after reconnect = %q, want sess-t7-restart", ag.SessionID)
+	}
+	if starts := t7StartSessions(t, conn2); len(starts) != 0 {
+		t.Fatalf("running turn should not be woken, start sessions = %v", starts)
+	}
+	delivers := t7DeliverFrameTexts(t, conn2)
+	if len(delivers) != 1 || !strings.Contains(delivers[0], "pending across hub restart") {
+		t.Fatalf("deliver frames after restart reconnect = %q, want exactly one", delivers)
+	}
+	if cur, _ := env2.store.CursorGet(ctx, leaderID, "room:"+roomID); cur <= 0 {
+		t.Fatalf("cursor not repaired after restart replay: %d", cur)
+	}
+
+	env2.app.HandleNodeHello(node.ID, hi)
+	time.Sleep(150 * time.Millisecond)
+	if got := len(conn2.framesOfType(nodewire.TypeAgentDeliver)); got != 1 {
+		t.Fatalf("repeated hello after restart duplicated delivery: %d", got)
+	}
+}
+
+// Scenario B (stalled with pending): a hub restarted while the node process is
+// gone leaves DB stalled; reconnect hello replay auto-wakes the same DB session
+// and delivers the preserved pending row once. Status stays stalled (not idle)
+// until the runtime confirms ready.
+func TestT7HubRestartStalledPendingAutoWakesSameSession(t *testing.T) {
+	env := t7NodeModeEnv(t)
+	ctx := context.Background()
+	conn := &fakeNodeConn{}
+	node := addTestNode(t, env, "node-t7-restart-wake", `{"runtimes":[{"id":"fake"}]}`, conn)
+	env.app.SetLocalNodeID(node.ID)
+
+	leaderID, roomID := m64CreateLeader(t, env)
+	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentRunning, "sess-t7-wake", nowString()); err != nil {
+		t.Fatalf("seed running: %v", err)
+	}
+	env.app.UnregisterNodeConnection(node.ID, conn)
+	if _, err := env.bossText(roomID, "pending while hub down", ""); err != nil {
+		t.Fatalf("bossText offline: %v", err)
+	}
+	t7WaitOfflinePendingSettled(t, env, leaderID)
+
+	env2 := m66RestartApp(t, env)
+	if got := env2.agent(leaderID).Status; got != shared.AgentStalled {
+		t.Fatalf("status after hub restart = %q, want stalled", got)
+	}
+	if rows := m65RowsOf(env2, leaderID, "pending"); len(rows) != 1 {
+		t.Fatalf("pending rows after restart = %+v, want one", rows)
+	}
+
+	conn2 := &fakeNodeConn{}
+	env2.app.RegisterNodeConnection(node.ID, conn2)
+	t7SetNodeAck(t, env2, node.ID, conn2, t7EchoSessionAck)
+	env2.app.HandleNodeHello(node.ID, nodewire.Hello{Protocol: nodewire.ProtocolVersion, Agents: []nodewire.AgentSnapshot{{
+		AgentID: leaderID, ProcessState: nodewire.ProcessStateStopped, SessionID: "sess-t7-wake",
+		TurnActive: boolPtrFlag(false), LastAppliedSeq: 0,
+	}}})
+	waitAppliedDeliveries(t, env2, leaderID, 1)
+
+	if got := env2.agent(leaderID).Status; got != shared.AgentStalled {
+		t.Fatalf("status after stalled wake replay = %q, want stalled until runtime confirmation", got)
+	}
+	starts := t7StartSessions(t, conn2)
+	if len(starts) != 1 || starts[0] != "sess-t7-wake" {
+		t.Fatalf("auto-wake start sessions after restart = %v, want [sess-t7-wake]", starts)
+	}
+	delivers := t7DeliverFrameTexts(t, conn2)
+	if len(delivers) != 1 || !strings.Contains(delivers[0], "pending while hub down") {
+		t.Fatalf("deliver frames after stalled replay = %q, want exactly one", delivers)
+	}
+	if ag, _, _ := env2.store.GetAgent(ctx, leaderID); ag.SessionID != "sess-t7-wake" {
+		t.Fatalf("session after stalled wake = %q, want sess-t7-wake", ag.SessionID)
+	}
+
+	sendNodeEvent(t, env2, node.ID, nodewire.AgentEvent{
+		AgentID: leaderID, Type: string(runtime.EventReady), SessionID: "sess-t7-wake",
+	})
+	t7WaitStatus(t, env2, leaderID, shared.AgentIdle)
+	time.Sleep(120 * time.Millisecond)
+	if got := len(conn2.framesOfType(nodewire.TypeAgentDeliver)); got != 1 {
+		t.Fatalf("deliver frames after quiescence = %d, want 1", got)
+	}
+}
+
+// Scenario C (actual supervisor classification): a retryable TURN_TIMEOUT is
+// reported as recoverable `stalled` (not terminal error). It preserves the
+// timeout diagnostic (kind=timeout), keeps the pending delivery, and resumes on
+// the same DB session when the turn finishes; delivery lands exactly once.
+func TestT7RetryableTurnTimeoutStalledResumesSameSessionOnce(t *testing.T) {
+	env := newBackpressureNodeEnv(t, 5*time.Second, 10*time.Second)
+	ctx := context.Background()
+	gate := &queueGate{busy: true}
+	agentID, roomID, nodeID, conn := setupBackpressureLeader(t, env, gate, "node-t7-timeout-stalled")
+	if err := env.store.UpdateAgentStatus(ctx, agentID, shared.AgentRunning, "sess-t7-out", nowString()); err != nil {
+		t.Fatalf("seed running: %v", err)
+	}
+	env.app.HandleNodeSnapshot(nodeID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{{
+		AgentID: agentID, ProcessState: nodewire.ProcessStateActive, SessionID: "sess-t7-out",
+		Status: shared.AgentRunning, TurnActive: boolPtrFlag(true),
+	}}})
+
+	if _, err := env.bossText(roomID, "work during timeout", ""); err != nil {
+		t.Fatalf("bossText: %v", err)
+	}
+	pending := m64WaitDeliveries(t, env, agentID, shared.DeliveryPending, 1)
+	if len(pending) != 1 {
+		t.Fatalf("pending rows = %+v, want one", pending)
+	}
+	waitUntil(t, "first deliver attempt", func() bool { return len(gate.attemptSeqs()) >= 1 })
+
+	const timeoutMsg = "TURN_TIMEOUT: opencode turn did not finish within 10m0s"
+	sendNodeEvent(t, env, nodeID, nodewire.AgentEvent{
+		AgentID: agentID, Type: string(runtime.EventStatus), Status: shared.AgentStalled,
+		Error: timeoutMsg, SessionID: "sess-t7-out", ErrorCode: "TURN_TIMEOUT",
+		ErrorRetryable: true, ErrorRecoverable: true,
+	})
+	t7WaitStatus(t, env, agentID, shared.AgentStalled)
+	detail, err := env.app.GetAgentDetail(ctx, agentID)
+	if err != nil {
+		t.Fatalf("detail after retryable timeout: %v", err)
+	}
+	if detail.Agent.LastError != timeoutMsg || detail.Agent.LastErrorKind != "timeout" ||
+		detail.Agent.LastErrorCode != "TURN_TIMEOUT" {
+		t.Fatalf("lastError after retryable timeout = %q/%q/%q, want timeout/TURN_TIMEOUT",
+			detail.Agent.LastError, detail.Agent.LastErrorKind, detail.Agent.LastErrorCode)
+	}
+	if rows := m65RowsOf(env, agentID, "pending"); len(rows) != 1 || rows[0].ID != pending[0].ID {
+		t.Fatalf("pending row lost after recoverable timeout: %+v", rows)
+	}
+	if rows := m65RowsOf(env, agentID, "failed"); len(rows) != 0 {
+		t.Fatalf("recoverable timeout failed delivery: %+v", rows)
+	}
+	// A recoverable stall is not a terminal error episode / notice.
+	if evs := errorEventsFor(t, env, agentID); len(evs) != 0 {
+		t.Fatalf("recoverable stalled timeout opened terminal error episode: %+v", evs)
+	}
+
+	// Capacity frees when the timed-out turn finishes: the row drains exactly
+	// once on the same session and convergence clears lastError.
+	gate.setBusy(false)
+	env.app.markTurnNoReply(agentID)
+	sendNodeEvent(t, env, nodeID, nodewire.AgentEvent{
+		AgentID: agentID, Type: string(runtime.EventTurnFinished), Status: "timeout", SessionID: "sess-t7-out",
+	})
+	waitAppliedDeliveries(t, env, agentID, 1)
+	t7WaitStatus(t, env, agentID, shared.AgentIdle)
+	if got := env.app.lastErrorFor(agentID); got != "" {
+		t.Fatalf("lastError after timeout continuation = %q, want cleared", got)
+	}
+	if ag, _, _ := env.store.GetAgent(ctx, agentID); ag.SessionID != "sess-t7-out" {
+		t.Fatalf("DB session after timeout continuation = %q, want sess-t7-out", ag.SessionID)
+	}
+	accepted := gate.acceptedPayloads()
+	if len(accepted) != 1 || accepted[0].Seq != pending[0].Seq || !strings.Contains(accepted[0].Text, "work during timeout") {
+		t.Fatalf("accepted payloads after timeout = %+v, want original row once", accepted)
+	}
+	if starts := conn.framesOfType(nodewire.TypeAgentStart); len(starts) != 0 {
+		t.Fatalf("timeout continuation restarted process: %d starts", len(starts))
+	}
+	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "resumed after timeout"}},
+	}); toolErr != nil {
+		t.Fatalf("room_say after timeout continuation = %v", toolErr)
+	}
+	time.Sleep(150 * time.Millisecond)
+	if got := len(gate.acceptedPayloads()); got != 1 {
+		t.Fatalf("duplicate delivery after timeout continuation: accepted=%d", got)
+	}
+}
+
+// Scenario C (terminal recoverable error path): explicit recoverable
+// TURN_TIMEOUT error enters error + timeout lastError + error episode/notice;
+// turn.finished auto-reconciles error->idle (same session), and the pending
+// delivery drains exactly once without duplicate execution.
+func TestT7RecoverableErrorTimeoutAutoRecoveryContinuesSameSessionOnce(t *testing.T) {
+	env := newBackpressureNodeEnv(t, 5*time.Second, 10*time.Second)
+	ctx := context.Background()
+	gate := &queueGate{busy: true}
+	agentID, roomID, nodeID, conn := setupBackpressureLeader(t, env, gate, "node-t7-error-recovery")
+	cosID, _ := env.seedCoS()
+	if err := env.store.UpdateAgentStatus(ctx, agentID, shared.AgentRunning, "sess-t7-err", nowString()); err != nil {
+		t.Fatalf("seed running: %v", err)
+	}
+	env.app.HandleNodeSnapshot(nodeID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{{
+		AgentID: agentID, ProcessState: nodewire.ProcessStateActive, SessionID: "sess-t7-err",
+		Status: shared.AgentRunning, TurnActive: boolPtrFlag(true),
+	}}})
+
+	if _, err := env.bossText(roomID, "work during error", ""); err != nil {
+		t.Fatalf("bossText: %v", err)
+	}
+	pending := m64WaitDeliveries(t, env, agentID, shared.DeliveryPending, 1)
+	if len(pending) != 1 {
+		t.Fatalf("pending rows = %+v, want one", pending)
+	}
+	waitUntil(t, "first deliver attempt", func() bool { return len(gate.attemptSeqs()) >= 1 })
+
+	const timeoutMsg = "TURN_TIMEOUT: opencode turn did not finish within 10m0s"
+	sendNodeEvent(t, env, nodeID, nodewire.AgentEvent{
+		AgentID: agentID, Type: string(runtime.EventStatus), Status: shared.AgentError,
+		Error: timeoutMsg, SessionID: "sess-t7-err", ErrorCode: "TURN_TIMEOUT",
+		ErrorRetryable: true, ErrorRecoverable: true,
+	})
+	t7WaitStatus(t, env, agentID, shared.AgentError)
+	detail, err := env.app.GetAgentDetail(ctx, agentID)
+	if err != nil {
+		t.Fatalf("detail after error: %v", err)
+	}
+	if detail.Agent.LastError != timeoutMsg || detail.Agent.LastErrorKind != "timeout" ||
+		detail.Agent.LastErrorCode != "TURN_TIMEOUT" {
+		t.Fatalf("lastError after error timeout = %q/%q/%q, want timeout/TURN_TIMEOUT",
+			detail.Agent.LastError, detail.Agent.LastErrorKind, detail.Agent.LastErrorCode)
+	}
+	evs := waitErrorEventCount(t, env, agentID, 1)
+	if evs[0].Kind != "timeout" || evs[0].Code != "TURN_TIMEOUT" || evs[0].RecoveredAt != "" {
+		t.Fatalf("error episode after timeout = %+v, want unresolved timeout", evs[0])
+	}
+	waitUntil(t, "agent.error notice for CoS", func() bool { return len(agentErrorNotices(t, env, cosID)) == 1 })
+	if rows := m65RowsOf(env, agentID, "pending"); len(rows) != 1 || rows[0].ID != pending[0].ID {
+		t.Fatalf("pending row lost on error: %+v", rows)
+	}
+
+	// Capacity frees; turn.finished is positive evidence -> tryRecoverAgentFromError
+	// moves error->idle on the same session and auto-drain applies the row once.
+	gate.setBusy(false)
+	env.app.markTurnNoReply(agentID)
+	sendNodeEvent(t, env, nodeID, nodewire.AgentEvent{
+		AgentID: agentID, Type: string(runtime.EventTurnFinished), Status: "timeout", SessionID: "sess-t7-err",
+	})
+	t7WaitStatus(t, env, agentID, shared.AgentIdle)
+	waitAppliedDeliveries(t, env, agentID, 1)
+
+	if got := env.app.lastErrorFor(agentID); got != "" {
+		t.Fatalf("lastError after auto recovery = %q, want cleared", got)
+	}
+	if ag, _, _ := env.store.GetAgent(ctx, agentID); ag.SessionID != "sess-t7-err" {
+		t.Fatalf("DB session after auto recovery = %q, want sess-t7-err", ag.SessionID)
+	}
+	evs = errorEventsFor(t, env, agentID)
+	if len(evs) != 1 || evs[0].RecoveryAction != recoveryActionAutoReconcile ||
+		evs[0].RecoveryResult != recoveryResultOK || evs[0].RecoveredAt == "" || evs[0].Attempts != 2 {
+		t.Fatalf("error episode after auto recovery = %+v", evs)
+	}
+	accepted := gate.acceptedPayloads()
+	if len(accepted) != 1 || accepted[0].Seq != pending[0].Seq || !strings.Contains(accepted[0].Text, "work during error") {
+		t.Fatalf("accepted payloads after auto recovery = %+v, want original row once", accepted)
+	}
+	if starts := conn.framesOfType(nodewire.TypeAgentStart); len(starts) != 0 {
+		t.Fatalf("auto recovery restarted process: %d starts", len(starts))
+	}
+	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "text": "resumed after error timeout"}},
+	}); toolErr != nil {
+		t.Fatalf("room_say after auto recovery = %v", toolErr)
+	}
+	time.Sleep(150 * time.Millisecond)
+	if got := len(gate.acceptedPayloads()); got != 1 {
+		t.Fatalf("duplicate delivery after auto recovery: accepted=%d", got)
+	}
+}
+
+// Residual T6 #1: new node explicit degraded=false on a busy accepted followup
+// preserves non-degraded and still triggers Cancel (never treated as idle
+// degradation), while an old node omitting degraded still synthesizes it.
+func TestT7NodeModeExplicitNonDegradedFollowupStillCancels(t *testing.T) {
+	env := newNodeModeEnv(t)
+	ctx := context.Background()
+	conn := &fakeNodeConn{}
+	node := addTestNode(t, env, "node-t7-explicit-false", `{"runtimes":[{"id":"fake"}]}`, conn)
+	env.app.SetLocalNodeID(node.ID)
+	leaderID, roomID := m64CreateLeader(t, env)
+	cosID, _ := env.seedCoS()
+	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentRunning, "sess-t7-explicit", nowString()); err != nil {
+		t.Fatalf("seed running: %v", err)
+	}
+	snap := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-t7-explicit")
+	snap.Status = shared.AgentRunning
+	snap.TurnActive = boolPtrFlag(true)
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{snap}})
+
+	t7SetNodeAck(t, env, node.ID, conn, func(frame nodewire.Frame) (nodewire.Ack, bool) {
+		if frame.Type == nodewire.TypeAgentDeliver {
+			var d nodewire.AgentDeliver
+			if err := json.Unmarshal(frame.Payload, &d); err != nil {
+				t.Errorf("decode deliver: %v", err)
+				return nodewire.Ack{}, false
+			}
+			return nodewire.Ack{
+				CommandID: frame.ID, DeliveryID: d.DeliveryID,
+				AppliedMode: string(runtime.ModeFollowup), Degraded: boolPtrFlag(false),
+				TurnActive: boolPtrFlag(true),
+			}, true
+		}
+		return t7EchoSessionAck(frame)
+	})
+
+	interruptRoomSay(t, env, cosID, roomID, "busy accepted followup explicit false")
+	rows := waitAppliedDeliveries(t, env, leaderID, 1)
+	if rows[0].RequestedMode != string(runtime.ModeSteer) || rows[0].AppliedMode != string(runtime.ModeFollowup) {
+		t.Fatalf("row = requested %q applied %q, want steer/followup", rows[0].RequestedMode, rows[0].AppliedMode)
+	}
+	if cancels := conn.framesOfType(nodewire.TypeAgentCancel); len(cancels) != 1 {
+		t.Fatalf("explicit degraded=false busy followup cancel frames = %d, want 1 (treated as degraded?)", len(cancels))
+	}
+	if delivers := conn.framesOfType(nodewire.TypeAgentDeliver); len(delivers) != 1 {
+		t.Fatalf("explicit degraded=false followup resend deliver frames = %d, want 1", len(delivers))
+	}
+}
+
+// Residual T6 #1: legacy node ack omitting degraded synthesizes degraded for an
+// applied followup requested as steer; explicit false is preserved by broker.
+func TestT7NodeBrokerDegradedExplicitFalseVsLegacyOmitted(t *testing.T) {
+	env := newNodeModeEnv(t)
+	ctx := context.Background()
+
+	newLeaderOnAck := func(t *testing.T, ackFn func(nodewire.Frame) nodewire.Ack) (string, *fakeNodeConn) {
+		t.Helper()
+		conn := &fakeNodeConn{}
+		var nodeID string
+		conn.onSend = func(frame nodewire.Frame) {
+			ack := ackFn(frame)
+			payload, _ := json.Marshal(ack)
+			env.app.HandleNodeFrame(nodeID, nodewire.Frame{ID: frame.ID, Type: nodewire.TypeNodeAck, Payload: payload})
+		}
+		node := addTestNode(t, env, "node-t7-deg-"+t.Name(), `{"runtimes":[{"id":"fake"}]}`, conn)
+		nodeID = node.ID
+		env.app.SetLocalNodeID(node.ID)
+		leaderID, _ := m64CreateLeader(t, env)
+		return leaderID, conn
+	}
+
+	t.Run("explicit false preserved", func(t *testing.T) {
+		leaderID, _ := newLeaderOnAck(t, func(frame nodewire.Frame) nodewire.Ack {
+			return nodewire.Ack{CommandID: frame.ID, AppliedMode: "followup", Degraded: boolPtrFlag(false), TurnActive: boolPtrFlag(true)}
+		})
+		res, err := env.app.broker.SendWithSeqResult(ctx, leaderID, "busy followup", runtime.ModeSteer, "dlv-t7-explicit-false", 1)
+		if err != nil {
+			t.Fatalf("send: %v", err)
+		}
+		if res.Applied != runtime.ModeFollowup || res.Degraded {
+			t.Fatalf("result = %+v, want followup non-degraded", res)
+		}
+		if p, ok := env.app.broker.agentProjection(leaderID); !ok || p.TurnActive == nil || !*p.TurnActive {
+			t.Fatalf("projection turnActive = %+v, want explicit true", p)
+		}
+	})
+
+	t.Run("legacy omitted synthesizes degraded", func(t *testing.T) {
+		leaderID, _ := newLeaderOnAck(t, func(frame nodewire.Frame) nodewire.Ack {
+			return nodewire.Ack{CommandID: frame.ID, AppliedMode: "followup", TurnActive: boolPtrFlag(true)}
+		})
+		res, err := env.app.broker.SendWithSeqResult(ctx, leaderID, "legacy followup", runtime.ModeSteer, "dlv-t7-legacy-omitted", 1)
+		if err != nil {
+			t.Fatalf("send: %v", err)
+		}
+		if res.Applied != runtime.ModeFollowup || !res.Degraded {
+			t.Fatalf("result = %+v, want followup degraded synthesized for legacy ack", res)
+		}
+	})
+}
+
+// Residual T6 #1: Cancel persistently fails after a non-degraded busy followup
+// was accepted. Replays preserve the accepted-followup intent: they only retry
+// Cancel and never resend the delivery; once Cancel succeeds the row applies.
+func TestT7InterruptCancelFailureAcrossReplayOnlyCancelsNoResend(t *testing.T) {
+	env := newAppEnvOpts(t, func(d *Deps) {
+		d.Runtime = nil
+		d.DeliveryWindow = 20 * time.Millisecond
+		d.DeliveryRetryMax = 1
+		d.DeliveryRetryBackoff = 0
+		d.DeliveryPendingRetryBase = time.Hour
+		d.DeliveryPendingRetryMax = time.Hour
+	})
+	ctx := context.Background()
+
+	conn := &fakeNodeConn{}
+	node := addTestNode(t, env, "node-t7-cancel-replay", `{"runtimes":[{"id":"fake"}]}`, conn)
+	env.app.SetLocalNodeID(node.ID)
+	leaderID, roomID := m64CreateLeader(t, env)
+	cosID, _ := env.seedCoS()
+	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentRunning, "sess-t7-cancel", nowString()); err != nil {
+		t.Fatalf("seed running: %v", err)
+	}
+	snap := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-t7-cancel")
+	snap.Status = shared.AgentRunning
+	snap.TurnActive = boolPtrFlag(true)
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{snap}})
+
+	cancelCalls := 0
+	t7SetNodeAck(t, env, node.ID, conn, func(frame nodewire.Frame) (nodewire.Ack, bool) {
+		switch frame.Type {
+		case nodewire.TypeAgentDeliver:
+			var d nodewire.AgentDeliver
+			if err := json.Unmarshal(frame.Payload, &d); err != nil {
+				t.Errorf("decode deliver: %v", err)
+				return nodewire.Ack{}, false
+			}
+			return nodewire.Ack{
+				CommandID: frame.ID, DeliveryID: d.DeliveryID,
+				AppliedMode: string(runtime.ModeFollowup), Degraded: boolPtrFlag(false),
+				TurnActive: boolPtrFlag(true),
+			}, true
+		case nodewire.TypeAgentCancel:
+			cancelCalls++
+			if cancelCalls <= 2 {
+				return nodewire.Ack{CommandID: frame.ID, ErrorCode: "CANCEL_FAILED", Error: "cancel still failing"}, true
+			}
+			return nodewire.Ack{CommandID: frame.ID}, true
+		default:
+			return t7EchoSessionAck(frame)
+		}
+	})
+
+	interruptRoomSay(t, env, cosID, roomID, "busy followup cancel keeps failing")
+	row := waitPendingDeliveryError(t, env, leaderID, "cancel still failing")
+	if row.RequestedMode != string(runtime.ModeSteer) || row.AppliedMode != "" {
+		t.Fatalf("pending row = requested %q applied %q, want steer/empty", row.RequestedMode, row.AppliedMode)
+	}
+	if delivers, cancels := len(conn.framesOfType(nodewire.TypeAgentDeliver)), len(conn.framesOfType(nodewire.TypeAgentCancel)); delivers != 1 || cancels != 1 {
+		t.Fatalf("initial attempt deliver=%d cancel=%d, want 1/1", delivers, cancels)
+	}
+
+	// Replay #1: still failing Cancel. Must NOT resend the accepted delivery.
+	env.app.replayAgentDeliveries(ctx, leaderID, 0)
+	if row2 := waitPendingDeliveryError(t, env, leaderID, "cancel still failing"); row2.ID != row.ID {
+		t.Fatalf("pending row ID changed across replay: %q vs %q", row2.ID, row.ID)
+	}
+	if delivers, cancels := len(conn.framesOfType(nodewire.TypeAgentDeliver)), len(conn.framesOfType(nodewire.TypeAgentCancel)); delivers != 1 || cancels != 2 {
+		t.Fatalf("after replay #1 deliver=%d cancel=%d, want 1/2 (cancel only, no resend)", delivers, cancels)
+	}
+
+	// Replay #2: Cancel succeeds -> row applies, still with a single delivery.
+	env.app.replayAgentDeliveries(ctx, leaderID, 0)
+	applied := waitAppliedDeliveries(t, env, leaderID, 1)
+	if applied[0].ID != row.ID || applied[0].AppliedMode != string(runtime.ModeFollowup) {
+		t.Fatalf("applied row after cancel success = %+v", applied[0])
+	}
+	if delivers, cancels := len(conn.framesOfType(nodewire.TypeAgentDeliver)), len(conn.framesOfType(nodewire.TypeAgentCancel)); delivers != 1 || cancels != 3 {
+		t.Fatalf("after replay #2 deliver=%d cancel=%d, want 1/3", delivers, cancels)
+	}
+	if env.app.isInterruptAcceptedFollowup(row.ID) {
+		t.Fatalf("accepted followup marker not cleared after applied")
+	}
+	if rows := m65RowsOf(env, leaderID, "pending"); len(rows) != 0 {
+		t.Fatalf("pending rows after settlement = %+v", rows)
+	}
+}
+
+// Residual T6 #2: a Node ack is applied once; a newer turn event's TurnActive
+// is never overwritten by an older/stale ack (EventSeq ordering), even when
+// the ack arrives late.
+func TestT7NodeBrokerAckTurnActiveOrderingAndSingleApply(t *testing.T) {
+	env := newNodeModeEnv(t)
+	ctx := context.Background()
+	conn := &fakeNodeConn{}
+	node := addTestNode(t, env, "node-t7-order", `{"runtimes":[{"id":"fake"}]}`, conn)
+	env.app.SetLocalNodeID(node.ID)
+	leaderID, _ := m64CreateLeader(t, env)
+
+	sendAck := func(ack nodewire.Ack) {
+		payload, _ := json.Marshal(ack)
+		env.app.HandleNodeFrame(node.ID, nodewire.Frame{ID: ack.CommandID, Type: nodewire.TypeNodeAck, Payload: payload})
+	}
+	sendEvent := func(typ string, seq int64) {
+		payload, _ := json.Marshal(nodewire.AgentEvent{
+			AgentID: leaderID, Type: typ, SessionID: "sess-t7-order", EventSeq: seq,
+		})
+		env.app.HandleNodeFrame(node.ID, nodewire.Frame{Type: nodewire.TypeNodeEvent, Payload: payload})
+	}
+
+	// Ack (seq 5, active=true) is processed, then a newer turn.finished (seq 6)
+	// arrives before SendWithSeqResult resumes. The old double-apply would
+	// overwrite the projection back to active=true.
+	conn.mu.Lock()
+	conn.onSend = func(frame nodewire.Frame) {
+		if frame.Type != nodewire.TypeAgentDeliver {
+			return
+		}
+		var d nodewire.AgentDeliver
+		_ = json.Unmarshal(frame.Payload, &d)
+		sendAck(nodewire.Ack{
+			CommandID: frame.ID, DeliveryID: d.DeliveryID, AppliedMode: d.Mode,
+			TurnActive: boolPtrFlag(true), EventSeq: 5,
+		})
+		sendEvent(string(runtime.EventTurnFinished), 6)
+	}
+	conn.mu.Unlock()
+	if _, err := env.app.broker.SendWithSeqResult(ctx, leaderID, "order test", runtime.ModeFollowup, "dlv-t7-order-1", 1); err != nil {
+		t.Fatalf("send order test: %v", err)
+	}
+	p, ok := env.app.broker.agentProjection(leaderID)
+	if !ok || p.TurnActive == nil || *p.TurnActive {
+		t.Fatalf("projection after newer turn.finished = %+v, want TurnActive=false (ack double-applied or not ordered)", p)
+	}
+	if p.TurnSeq != 6 {
+		t.Fatalf("projection TurnSeq = %d, want 6", p.TurnSeq)
+	}
+
+	// Reverse arrival: newer event (seq 10, inactive) first, then stale ack
+	// (seq 9, active=true). The stale ack must not regress the projection.
+	conn.mu.Lock()
+	conn.onSend = func(frame nodewire.Frame) {
+		if frame.Type != nodewire.TypeAgentDeliver {
+			return
+		}
+		var d nodewire.AgentDeliver
+		_ = json.Unmarshal(frame.Payload, &d)
+		sendEvent(string(runtime.EventTurnFinished), 10)
+		sendAck(nodewire.Ack{
+			CommandID: frame.ID, DeliveryID: d.DeliveryID, AppliedMode: d.Mode,
+			TurnActive: boolPtrFlag(true), EventSeq: 9,
+		})
+	}
+	conn.mu.Unlock()
+	if _, err := env.app.broker.SendWithSeqResult(ctx, leaderID, "stale ack", runtime.ModeFollowup, "dlv-t7-order-2", 2); err != nil {
+		t.Fatalf("send stale ack test: %v", err)
+	}
+	p, ok = env.app.broker.agentProjection(leaderID)
+	if !ok || p.TurnActive == nil || *p.TurnActive || p.TurnSeq != 10 {
+		t.Fatalf("projection after stale ack = %+v, want TurnActive=false TurnSeq=10", p)
+	}
+
+	// A newer ack (seq 11, active=true) is accepted.
+	conn.mu.Lock()
+	conn.onSend = func(frame nodewire.Frame) {
+		if frame.Type != nodewire.TypeAgentDeliver {
+			return
+		}
+		var d nodewire.AgentDeliver
+		_ = json.Unmarshal(frame.Payload, &d)
+		sendAck(nodewire.Ack{
+			CommandID: frame.ID, DeliveryID: d.DeliveryID, AppliedMode: d.Mode,
+			TurnActive: boolPtrFlag(true), EventSeq: 11,
+		})
+	}
+	conn.mu.Unlock()
+	if _, err := env.app.broker.SendWithSeqResult(ctx, leaderID, "newer ack", runtime.ModeFollowup, "dlv-t7-order-3", 3); err != nil {
+		t.Fatalf("send newer ack test: %v", err)
+	}
+	p, ok = env.app.broker.agentProjection(leaderID)
+	if !ok || p.TurnActive == nil || !*p.TurnActive || p.TurnSeq != 11 {
+		t.Fatalf("projection after newer ack = %+v, want TurnActive=true TurnSeq=11", p)
+	}
+}

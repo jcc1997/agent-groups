@@ -67,6 +67,10 @@ type Event struct {
 	ErrorCode        string
 	ErrorRetryable   bool
 	ErrorRecoverable bool
+	// EventSeq is the node executor's per-agent monotonic event counter,
+	// stamped when the executor observes the event (0 outside node mode).
+	// It lets the Hub order turnActive updates against acks/snapshots.
+	EventSeq int64
 }
 
 // AgentSpec is everything a runtime needs to spawn one agent (mapped from the

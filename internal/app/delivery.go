@@ -508,7 +508,10 @@ func (a *App) sendWithRetryInterrupt(ctx context.Context, agentID, text, request
 		applied runtime.Mode
 		lastErr error
 	)
-	interruptState := &interruptSendState{replaySteer: requestedSteer}
+	interruptState := &interruptSendState{
+		replaySteer:      requestedSteer,
+		acceptedFollowup: requestedSteer && a.isInterruptAcceptedFollowup(requestID),
+	}
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if a.isDeliveryCancelled(requestID) {
 			return "", errDeliveryCancelled

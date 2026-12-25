@@ -134,33 +134,73 @@ func (a *App) HandleNodeHello(nodeID string, hello nodewire.Hello) {
 	a.startReplayForNode(nodeID, agents)
 }
 
+// snapshotTurnActive reports whether a hello snapshot confirms an active
+// turn. TurnActive (additive, new nodes) wins; Status="running" is the
+// fallback for nodes that report runtime state without the additive field.
+// Old nodes that report neither are treated as not running (preserving the
+// existing M6.6 mapping).
+func snapshotTurnActive(snap nodewire.AgentSnapshot, inSnapshot bool) bool {
+	if !inSnapshot {
+		return false
+	}
+	if snap.TurnActive != nil {
+		return *snap.TurnActive
+	}
+	switch strings.ToLower(strings.TrimSpace(snap.Status)) {
+	case shared.AgentRunning:
+		return true
+	}
+	return false
+}
+
+// snapshotTurnExplicitlyInactive reports a new node explicitly saying no turn
+// is active (TurnActive pointer false), as opposed to an old node that simply
+// omitted the field.
+func snapshotTurnExplicitlyInactive(snap nodewire.AgentSnapshot, inSnapshot bool) bool {
+	return inSnapshot && snap.TurnActive != nil && !*snap.TurnActive
+}
+
 // reconcileHelloStatus is the M6.6 hello reconcile transition table for one DB
-// agent of the node (from = current DB status, processState/inSnapshot = hello
-// view). Empty result means "leave unchanged".
+// agent of the node (from = current DB status, processState/inSnapshot/turnActive
+// = hello view). Empty result means "leave unchanged".
 //
-//	starting  + active              → idle    (spawn finished, start ack/DB write was lost)
-//	starting  + non-active / absent → stalled
-//	running   + active              → running (unchanged)
-//	running   + non-active / absent → stalled
-//	stalled   + active              → idle    (process came back)
-//	stalled   + non-active / absent → stalled (unchanged)
+//	starting  + active + turn running → running (a turn is actually in progress)
+//	starting  + active (no turn)     → idle    (spawn finished, ack/DB write lost)
+//	starting  + non-active / absent  → stalled
+//	running   + active + explicit turn inactive (new node) → idle
+//	running   + active               → running (unchanged)
+//	running   + non-active / absent  → stalled
+//	stalled   + active + turn running → running (process came back mid-turn)
+//	stalled   + active (no turn)     → idle    (process came back idle)
+//	stalled   + non-active / absent  → stalled (unchanged)
 //	idle / created                  → unchanged (idle is never auto-started; delivery auto-wake handles it)
 //	stopped / error / archived      → unchanged (explicit user/terminal states are never revived)
-func reconcileHelloStatus(from, processState string, inSnapshot bool) string {
-	active := inSnapshot && strings.TrimSpace(processState) == nodewire.ProcessStateActive
+func reconcileHelloStatus(from, processState string, turnActive, turnExplicitlyInactive, inSnapshot bool) string {
+	// A confirmed running turn implies an active process even if an old node
+	// omitted processState.
+	active := inSnapshot && (strings.TrimSpace(processState) == nodewire.ProcessStateActive || turnActive)
 	switch from {
 	case shared.AgentStarting:
 		if active {
+			if turnActive {
+				return shared.AgentRunning
+			}
 			return shared.AgentIdle
 		}
 		return shared.AgentStalled
 	case shared.AgentRunning:
 		if active {
+			if turnExplicitlyInactive {
+				return shared.AgentIdle
+			}
 			return ""
 		}
 		return shared.AgentStalled
 	case shared.AgentStalled:
 		if active {
+			if turnActive {
+				return shared.AgentRunning
+			}
 			return shared.AgentIdle
 		}
 		return ""
@@ -195,7 +235,9 @@ func (a *App) reconcileHelloAgents(ctx context.Context, nodeID string, snapshot 
 			continue
 		}
 		snap, inSnapshot := present[ag.ID]
-		to := reconcileHelloStatus(ag.Status, snap.ProcessState, inSnapshot)
+		turnActive := snapshotTurnActive(snap, inSnapshot)
+		turnInactive := snapshotTurnExplicitlyInactive(snap, inSnapshot)
+		to := reconcileHelloStatus(ag.Status, snap.ProcessState, turnActive, turnInactive, inSnapshot)
 		if to == "" || to == ag.Status {
 			continue
 		}

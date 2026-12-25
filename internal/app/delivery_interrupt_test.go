@@ -825,7 +825,7 @@ func TestInterruptDeliveryNodeModeTurnActiveSemantics(t *testing.T) {
 				_ = json.Unmarshal(frame.Payload, &deliver)
 				ack = nodewire.Ack{
 					CommandID: frame.ID, DeliveryID: deliver.DeliveryID,
-					AppliedMode: string(runtime.ModeFollowup), Degraded: true, DegradeReason: "agent-idle",
+					AppliedMode: string(runtime.ModeFollowup), Degraded: boolPtrFlag(true), DegradeReason: "agent-idle",
 					TurnActive: boolPtrFlag(true),
 				}
 			} else {

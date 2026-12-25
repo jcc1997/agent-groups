@@ -209,6 +209,7 @@ func (a *App) completeDeliverySuccess(ctx context.Context, row shared.Delivery, 
 		roomID = msgs[0].RoomID
 	}
 	a.noteDelivery(row.AgentID, row.ID, roomID)
+	a.clearInterruptAcceptedFollowup(row.ID)
 	mode := string(applied)
 	if mode == "" {
 		mode = string(runtime.ModeFollowup)
@@ -240,6 +241,7 @@ func (a *App) settleAppliedDelivery(ctx context.Context, row shared.Delivery, ms
 		mode = row.RequestedMode
 	}
 	_ = a.store.FinalizeDelivery(ctx, row.ID, shared.DeliveryApplied, mode, "")
+	a.clearInterruptAcceptedFollowup(row.ID)
 	a.advanceCursorForMessages(ctx, row.AgentID, msgs)
 	notices, err := a.store.PendingNotices(ctx, row.AgentID)
 	if err == nil {

@@ -50,6 +50,23 @@ func m65RowsOf(env *appEnv, agentID, status string) []shared.Delivery {
 	return out
 }
 
+// m65WaitOfflinePendingSettled waits for the initial offline delivery attempt
+// to fail to pending (NODE_OFFLINE) so reconnect/read steps are not racing the
+// transient dispatched state of that attempt.
+func m65WaitOfflinePendingSettled(t *testing.T, env *appEnv, agentID string) shared.Delivery {
+	t.Helper()
+	var out shared.Delivery
+	waitUntil(t, "offline pending settled for "+agentID, func() bool {
+		rows := m65RowsOf(env, agentID, shared.DeliveryPending)
+		if len(rows) != 1 || !strings.Contains(rows[0].LastError, "NODE_OFFLINE") {
+			return false
+		}
+		out = rows[0]
+		return true
+	})
+	return out
+}
+
 func m65AddOfflineLeader(t *testing.T, env *appEnv, name string) (agentID, roomID string, node shared.Node, conn *fakeNodeConn) {
 	t.Helper()
 	conn = &fakeNodeConn{}
@@ -342,6 +359,7 @@ func TestM65StoppedSnapshotReplayWakesWithSession(t *testing.T) {
 		t.Fatalf("bossText: %v", err)
 	}
 	m64WaitDeliveries(t, env, agentID, "pending", 1)
+	m65WaitOfflinePendingSettled(t, env, agentID)
 
 	env.app.RegisterNodeConnection(node.ID, conn)
 	env.app.HandleNodeHello(node.ID, nodewire.Hello{Protocol: nodewire.ProtocolVersion, Agents: []nodewire.AgentSnapshot{
@@ -399,7 +417,8 @@ func TestM65SiteChangeCancelsOldPending(t *testing.T) {
 		t.Fatalf("bossText: %v", err)
 	}
 	m64WaitDeliveries(t, env, leaderID, "pending", 1)
-	pending := m65RowsOf(env, leaderID, "pending")
+	pendingRow := m65WaitOfflinePendingSettled(t, env, leaderID)
+	pending := []shared.Delivery{pendingRow}
 	if len(pending) != 1 || pending[0].RoomID != roomID {
 		t.Fatalf("initial pending = %+v", pending)
 	}
@@ -484,6 +503,9 @@ func TestM65TerminalErrorsFailDelivery(t *testing.T) {
 		if !strings.Contains(failed[0].LastError, "agent is stopped") {
 			t.Fatalf("failed last error = %q", failed[0].LastError)
 		}
+		waitUntil(t, "terminal failure publishes delivery.failed", func() bool {
+			return deliveryEventTypes(env.app, before)["delivery.failed"] > 0
+		})
 		if evs := deliveryEventTypes(env.app, before); evs["delivery.failed"] == 0 {
 			t.Fatalf("terminal failure did not publish delivery.failed: %v", evs)
 		}
