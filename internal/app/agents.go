@@ -59,20 +59,14 @@ func (a *App) CreateLeaderBy(ctx context.Context, actorID string, in shared.Crea
 		agentID = generatedID
 	}
 	nodeID := strings.TrimSpace(in.NodeID)
+	var placementNode shared.Node
 	if a.nodeExecution {
 		node, nerr := a.resolveNodeForCreate(ctx, nodeID)
 		if nerr != nil {
 			return shared.CreateAgentResult{}, nerr
 		}
 		nodeID = node.ID
-		// Fail fast: a leader whose node does not advertise its runtime cannot
-		// ever start (validateNodeForStart would reject it later). Catch it at
-		// creation instead of failing on the first message.
-		if in.Runtime != "" && !nodeHasRuntime(node, in.Runtime) {
-			return shared.CreateAgentResult{}, shared.NewError(shared.CodeRuntimeUnavailable,
-				"runtime \""+in.Runtime+"\" is not available on node \""+node.Name+"\"").
-				WithHint("choose a node that advertises this runtime, or install/login the runtime on that node")
-		}
+		placementNode = node
 	}
 	roomID := id.New("room")
 	// M7: every leader owns one shared office room (leader + its niuma only;
@@ -84,6 +78,15 @@ func (a *App) CreateLeaderBy(ctx context.Context, actorID string, in shared.Crea
 	}
 
 	cfg := agents.DefaultLeaderConfig(in)
+	// Fail fast: a leader whose node does not advertise its effective runtime
+	// or reported model cannot ever start (validateNodeForStart would reject it
+	// later). Catch it at creation instead of failing on the first message.
+	if a.nodeExecution {
+		if vErr := validateNodeRuntimeModel(placementNode,
+			firstNonEmpty(cfg.Runtime, in.Runtime), firstNonEmpty(cfg.Model, in.Model)); vErr != nil {
+			return shared.CreateAgentResult{}, vErr
+		}
+	}
 	// M9: resolve the leader's initial persona (prompt wins; explicit template
 	// copies its body; "none" keeps the no-persona baseline; otherwise the
 	// default leader template body) and record provenance only.
@@ -424,6 +427,8 @@ func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, 
 	// from the merge patch; changing it is only allowed before the first start.
 	configPatch := patch
 	changedNodeID := ""
+	var targetNode shared.Node
+	targetNodeResolved := false
 	if rawNode, ok := p["nodeId"]; ok {
 		var requested string
 		if err := json.Unmarshal(rawNode, &requested); err != nil {
@@ -450,6 +455,8 @@ func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, 
 				}
 				if node.ID != agent.NodeID {
 					changedNodeID = node.ID
+					targetNode = node
+					targetNodeResolved = true
 				}
 			}
 		} else if requested != "" && requested != agent.NodeID {
@@ -502,6 +509,18 @@ func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, 
 		newModel = mergedCfg.Model
 	}
 	runtimeChanged := newRuntime != agent.Runtime
+	if a.nodeExecution && (changedNodeID != "" || runtimeChanged || newModel != agent.Model) {
+		if !targetNodeResolved {
+			node, nerr := a.resolveNodeForCreate(ctx, agent.NodeID)
+			if nerr != nil {
+				return shared.AgentDetail{}, nerr
+			}
+			targetNode = node
+		}
+		if vErr := validateNodeRuntimeModel(targetNode, newRuntime, newModel); vErr != nil {
+			return shared.AgentDetail{}, vErr
+		}
+	}
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		if err := q.PutAgentConfig(ctx, agentID, string(after), actorID, string(before), string(after), now); err != nil {
 			return err
