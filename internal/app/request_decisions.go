@@ -385,6 +385,36 @@ func (a *App) resolveDecisionRequest(ctx context.Context, q ports.Queries, roomI
 			shared.CodeBadArg, msgIndex, partIndex, reqID, "not_request_message",
 			fmt.Sprintf("messages[%d].content[%d]: message %s is not a request message", msgIndex, partIndex, reqID))
 	}
+	// Revalidate the stored request author against the actual agent role and
+	// room membership: a forged/legacy request inserted with an invalid author
+	// (for example a Niuma-authored final_rollup or a non-member author) must
+	// never be decidable even if its kind/recipient looks valid.
+	author, authorFound, err := q.GetAgent(ctx, reqMsg.AuthorID)
+	if err != nil {
+		return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, internal(err)
+	}
+	authorRole := reqMsg.AuthorKind
+	if authorFound {
+		authorRole = author.Role
+	}
+	if verr := rooms.ValidateRequestPart(reqPart, authorRole); verr != nil {
+		roleReason := "request_author_role_forbidden"
+		if d, ok := verr.Details.(map[string]any); ok {
+			if r, _ := d["reason"].(string); r != "" && r != "request_role_forbidden" {
+				roleReason = r
+			}
+		}
+		return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, decisionPartError(
+			verr.Code, msgIndex, partIndex, reqID, roleReason,
+			fmt.Sprintf("messages[%d].content[%d]: request %s author: %s", msgIndex, partIndex, reqID, verr.Message))
+	}
+	if _, member, merr := q.GetRoomMemberByAgent(ctx, roomID, reqMsg.AuthorID); merr != nil {
+		return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, internal(merr)
+	} else if !member {
+		return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, decisionPartError(
+			shared.CodeBadArg, msgIndex, partIndex, reqID, "request_author_not_member",
+			fmt.Sprintf("messages[%d].content[%d]: request %s author is not a member of this room", msgIndex, partIndex, reqID))
+	}
 	recipient, ok, reason, err := a.requestRecipientForKind(ctx, q, roomID, reqMsg.AuthorID, reqPart.Kind)
 	if err != nil {
 		return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, internal(err)

@@ -233,12 +233,20 @@ func ValidateSayBatch(room shared.Room, authorRole string, batch SayBatch) *shar
 		}
 		hasRequest := false
 		hasDecision := false
+		firstRequestPartIdx := -1
+		firstDecisionPartIdx := -1
+		firstDecisionRequestID := ""
 		for j, part := range m.Content {
 			switch part.Type {
 			case shared.ContentTypeRequest:
 				hasRequest = true
+				if firstRequestPartIdx < 0 {
+					firstRequestPartIdx = j
+				}
 				if part.Request == nil {
-					return shared.Errorf(shared.CodeBadArg, "messages[%d].content[%d].request is required", i, j)
+					return contentPartError(shared.BadArg("request part is required"),
+						fmt.Sprintf("messages[%d].content[%d].request is required", i, j),
+						i, j, "", "request_required")
 				}
 				if rerr := ValidateRequestPart(*part.Request, authorRole); rerr != nil {
 					return contentPartError(rerr, fmt.Sprintf("messages[%d].content[%d]: %s", i, j, rerr.Message),
@@ -246,14 +254,31 @@ func ValidateSayBatch(room shared.Room, authorRole string, batch SayBatch) *shar
 				}
 			case shared.ContentTypeDecision:
 				hasDecision = true
+				if firstDecisionPartIdx < 0 {
+					firstDecisionPartIdx = j
+					if part.Decision != nil {
+						firstDecisionRequestID = strings.TrimSpace(part.Decision.Request)
+					}
+				}
 			}
 		}
 		if (hasRequest || hasDecision) && kind != shared.MessageText {
-			return shared.Errorf(shared.CodeBadArg, "messages[%d]: request/decision content parts require kind=text", i)
+			partIdx := firstDecisionPartIdx
+			if partIdx < 0 {
+				partIdx = firstRequestPartIdx
+			}
+			if partIdx < 0 {
+				partIdx = 0
+			}
+			return contentPartError(shared.BadArg("request/decision content requires kind=text"),
+				fmt.Sprintf("messages[%d]: request/decision content parts require kind=text", i),
+				i, partIdx, firstDecisionRequestID, "content_requires_text_kind")
 		}
 		if hasDecision {
 			if batch.Interrupt {
-				return shared.Errorf(shared.CodeBadArg, "messages[%d]: decision messages cannot use interrupt", i)
+				return contentPartError(shared.BadArg("decision messages cannot use interrupt"),
+					fmt.Sprintf("messages[%d]: decision messages cannot use interrupt", i),
+					i, firstDecisionPartIdx, firstDecisionRequestID, "decision_interrupt_forbidden")
 			}
 			if derr := ValidateDecisionContent(m.Content, fmt.Sprintf("messages[%d]", i), i); derr != nil {
 				return derr

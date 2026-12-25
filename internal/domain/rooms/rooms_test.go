@@ -245,3 +245,58 @@ func TestValidateSayBatchContentArray(t *testing.T) {
 		t.Fatalf("unsupported content object type decoded: %+v", batch)
 	}
 }
+
+// TestValidateSayBatchContentPartDetails covers the remaining early content
+// validation error branches carrying structured details.
+func TestValidateSayBatchContentPartDetails(t *testing.T) {
+	room := leaderRoom()
+	assertDetails := func(label string, err *shared.Error, wantCode string, msgIdx, partIdx int, wantRequestID, wantReason string) {
+		t.Helper()
+		if err == nil || err.Code != wantCode {
+			t.Fatalf("%s: error = %v, want %s", label, err, wantCode)
+		}
+		details, ok := err.Details.(map[string]any)
+		if !ok {
+			t.Fatalf("%s: details = %#v, want object", label, err.Details)
+		}
+		if details["messageIndex"] != msgIdx || details["partIndex"] != partIdx ||
+			details["requestId"] != wantRequestID || details["reason"] != wantReason {
+			t.Fatalf("%s: details = %v, want messageIndex=%d partIndex=%d requestId=%q reason=%q",
+				label, details, msgIdx, partIdx, wantRequestID, wantReason)
+		}
+	}
+
+	err := ValidateSayBatch(room, shared.RoleLeader, SayBatch{Messages: []SayInput{{
+		Kind: shared.MessageText, Content: shared.Content{{Type: shared.ContentTypeRequest}},
+	}}})
+	assertDetails("nil request part", err, shared.CodeBadArg, 0, 0, "", "request_required")
+
+	err = ValidateSayBatch(room, shared.RoleLeader, SayBatch{Messages: []SayInput{{
+		Kind: shared.MessageText, Content: shared.Content{{Type: shared.ContentTypeDecision}},
+	}}})
+	assertDetails("nil decision part", err, shared.CodeBadArg, 0, 0, "", "decision_required")
+
+	err = ValidateSayBatch(room, shared.RoleLeader, SayBatch{Messages: []SayInput{{
+		Kind: shared.MessageNotice,
+		Content: shared.Content{
+			shared.TextPart("通知"),
+			shared.RequestPart(shared.RequestContent{Kind: shared.RequestKindFinalRollup, Body: "b"}),
+		},
+	}}})
+	assertDetails("request kind not text", err, shared.CodeBadArg, 0, 1, "", "content_requires_text_kind")
+
+	err = ValidateSayBatch(room, shared.RoleLeader, SayBatch{Messages: []SayInput{{
+		Kind:    shared.MessageNotice,
+		Content: shared.Content{shared.DecisionPart(shared.DecisionContent{Request: "msg_notice_decision", Approve: true})},
+	}}})
+	assertDetails("decision kind not text", err, shared.CodeBadArg, 0, 0, "msg_notice_decision", "content_requires_text_kind")
+
+	err = ValidateSayBatch(room, shared.RoleCoS, SayBatch{
+		Interrupt: true,
+		Messages: []SayInput{{
+			Kind:    shared.MessageText,
+			Content: shared.Content{shared.DecisionPart(shared.DecisionContent{Request: "msg_interrupt_decision", Approve: true})},
+		}},
+	})
+	assertDetails("decision interrupt", err, shared.CodeBadArg, 0, 0, "msg_interrupt_decision", "decision_interrupt_forbidden")
+}

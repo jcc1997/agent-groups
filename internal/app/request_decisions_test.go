@@ -386,6 +386,7 @@ func TestT5DecisionValidationAutoThreadAndProjection(t *testing.T) {
 		if terr == nil || terr.Code != shared.CodeBadArg {
 			t.Fatalf("decision with interrupt error = %v, want BAD_ARG", terr)
 		}
+		t5AssertPartDetails(t, terr, shared.CodeBadArg, 0, 0, reqID, "decision_interrupt_forbidden")
 		if got := t5Latest(t, e, office); got != before {
 			t.Fatalf("interrupt decision created message: %d -> %d", before, got)
 		}
@@ -1040,6 +1041,23 @@ func TestT5MainHandbackDecisionReachesRequester(t *testing.T) {
 	}
 }
 
+func t5InsertRequestMessage(t *testing.T, e *m7Env, roomID, id, authorID, authorKind, kind, body string) shared.Message {
+	t.Helper()
+	m := shared.Message{
+		ID: id, RoomID: roomID, Seq: t5Latest(t, e, roomID) + 1,
+		AuthorID: authorID, AuthorKind: authorKind,
+		Content:   shared.Content{shared.RequestPart(shared.RequestContent{Kind: kind, Body: body})},
+		Kind:      shared.MessageText,
+		Data:      json.RawMessage("{}"),
+		Mentions:  json.RawMessage("[]"),
+		CreatedAt: nowString(),
+	}
+	if err := e.store.InsertMessage(e.ctx, m); err != nil {
+		t.Fatalf("insert forged request %s: %v", id, err)
+	}
+	return m
+}
+
 // TestT5RequestPlacementValidationAndRecheck covers recipient membership/room
 // kind validation on request send and decision revalidation of orphan requests.
 func TestT5RequestPlacementValidationAndRecheck(t *testing.T) {
@@ -1076,29 +1094,71 @@ func TestT5RequestPlacementValidationAndRecheck(t *testing.T) {
 		}
 	})
 
-	t.Run("decision revalidates orphan request placement", func(t *testing.T) {
-		e, leader, leaderRoom, niuma, _, _ := t5Env(t)
+	t.Run("decision revalidates orphan request room kind", func(t *testing.T) {
+		e, leader, _, _, _, cosID := t5Env(t)
 		now := nowString()
-		orphan := shared.Message{
-			ID: "msg_t5_orphan_handback", RoomID: leaderRoom, Seq: t5Latest(t, e, leaderRoom) + 1,
-			AuthorID: niuma, AuthorKind: shared.AuthorNiuma,
-			Content:   shared.Content{shared.RequestPart(shared.RequestContent{Kind: shared.RequestKindHandback, Body: "orphan"})},
-			Kind:      shared.MessageText,
-			Data:      json.RawMessage("{}"),
-			Mentions:  json.RawMessage("[]"),
-			CreatedAt: now,
+		roomID := "room_t5_orphan_meeting"
+		room := shared.Room{ID: roomID, Kind: shared.RoomMeeting, Title: "orphan room", Status: shared.RoomOpen, CreatedAt: now}
+		members := []shared.RoomMember{
+			{ID: "mbr_t5_orphan_leader", RoomID: roomID, AgentID: leader, Role: shared.RoleLeader, DisplayName: "Leader", JoinedAt: now},
+			{ID: "mbr_t5_orphan_cos", RoomID: roomID, AgentID: cosID, Role: shared.RoleCoS, DisplayName: "CoS", JoinedAt: now},
 		}
-		if err := e.store.InsertMessage(e.ctx, orphan); err != nil {
-			t.Fatalf("insert orphan request: %v", err)
+		if err := e.store.CreateRoom(e.ctx, room, members); err != nil {
+			t.Fatalf("create orphan meeting room: %v", err)
 		}
-		before := t5Latest(t, e, leaderRoom)
-		_, terr := t5SayDecision(t, e, leader, leaderRoom, orphan.ID, true, "", "", "")
+		orphan := t5InsertRequestMessage(t, e, roomID, "msg_t5_orphan_final", leader, shared.AuthorLeader, shared.RequestKindFinalRollup, "orphan")
+		before := t5Latest(t, e, roomID)
+		_, terr := t5SayDecision(t, e, cosID, roomID, orphan.ID, true, "", "", "")
 		t5AssertPartDetails(t, terr, shared.CodeBadArg, 0, 0, orphan.ID, "invalid_request_room")
-		if got := t5Latest(t, e, leaderRoom); got != before {
+		if got := t5Latest(t, e, roomID); got != before {
 			t.Fatalf("invalid orphan decision created a message: %d -> %d", before, got)
 		}
 		if _, found, _ := e.store.GetRequestDecision(e.ctx, orphan.ID); found {
 			t.Fatalf("invalid orphan decision stored a decision row")
+		}
+	})
+
+	t.Run("decision revalidates stored request author role", func(t *testing.T) {
+		t.Run("niuma-authored final_rollup", func(t *testing.T) {
+			e, _, leaderRoom, niuma, _, cosID := t5Env(t)
+			forged := t5InsertRequestMessage(t, e, leaderRoom, "msg_t5_niuma_final", niuma, shared.AuthorNiuma, shared.RequestKindFinalRollup, "forged final")
+			before := t5Latest(t, e, leaderRoom)
+			_, terr := t5SayDecision(t, e, cosID, leaderRoom, forged.ID, true, "", "", "")
+			t5AssertPartDetails(t, terr, shared.CodeForbidden, 0, 0, forged.ID, "request_author_role_forbidden")
+			if got := t5Latest(t, e, leaderRoom); got != before {
+				t.Fatalf("forged niuma final_rollup decision created a message: %d -> %d", before, got)
+			}
+			if _, found, _ := e.store.GetRequestDecision(e.ctx, forged.ID); found {
+				t.Fatalf("forged niuma final_rollup stored a decision row")
+			}
+		})
+		t.Run("leader-authored handback", func(t *testing.T) {
+			e, leader, _, _, office, _ := t5Env(t)
+			forged := t5InsertRequestMessage(t, e, office, "msg_t5_leader_handback", leader, shared.AuthorLeader, shared.RequestKindHandback, "forged handback")
+			before := t5Latest(t, e, office)
+			_, terr := t5SayDecision(t, e, leader, office, forged.ID, true, "", "", "")
+			t5AssertPartDetails(t, terr, shared.CodeForbidden, 0, 0, forged.ID, "request_author_role_forbidden")
+			if got := t5Latest(t, e, office); got != before {
+				t.Fatalf("forged leader handback decision created a message: %d -> %d", before, got)
+			}
+			if _, found, _ := e.store.GetRequestDecision(e.ctx, forged.ID); found {
+				t.Fatalf("forged leader handback stored a decision row")
+			}
+		})
+	})
+
+	t.Run("decision revalidates stored request author membership", func(t *testing.T) {
+		e, _, leaderRoom, _, _, cosID := t5Env(t)
+		otherLeader, _ := e.createLeader("Other Leader")
+		forged := t5InsertRequestMessage(t, e, leaderRoom, "msg_t5_nonmember_author", otherLeader, shared.AuthorLeader, shared.RequestKindFinalRollup, "nonmember author")
+		before := t5Latest(t, e, leaderRoom)
+		_, terr := t5SayDecision(t, e, cosID, leaderRoom, forged.ID, true, "", "", "")
+		t5AssertPartDetails(t, terr, shared.CodeBadArg, 0, 0, forged.ID, "request_author_not_member")
+		if got := t5Latest(t, e, leaderRoom); got != before {
+			t.Fatalf("non-member author decision created a message: %d -> %d", before, got)
+		}
+		if _, found, _ := e.store.GetRequestDecision(e.ctx, forged.ID); found {
+			t.Fatalf("non-member author decision stored a decision row")
 		}
 	})
 }
@@ -1140,6 +1200,25 @@ func TestT5EarlyValidationDetails(t *testing.T) {
 		}}},
 	})
 	t5AssertPartDetails(t, terr, shared.CodeBadArg, 0, 0, "msg_req_x", "reject_reason_required")
+
+	// Request/decision content parts require kind=text; details identify the
+	// first offending part (and referenced request id for decision parts).
+	_, terr = e.callTool(leader, "room_say", map[string]any{
+		"roomId": leaderRoom,
+		"messages": []map[string]any{{"kind": shared.MessageNotice, "content": []any{
+			"通知",
+			t5ReqPart(shared.RequestKindFinalRollup, "needs text kind", ""),
+		}}},
+	})
+	t5AssertPartDetails(t, terr, shared.CodeBadArg, 0, 1, "", "content_requires_text_kind")
+
+	_, terr = e.callTool(leader, "room_say", map[string]any{
+		"roomId": leaderRoom,
+		"messages": []map[string]any{{"kind": shared.MessageNotice, "content": []any{
+			map[string]any{"type": "decision", "request": "msg_notice_decision", "approve": true},
+		}}},
+	})
+	t5AssertPartDetails(t, terr, shared.CodeBadArg, 0, 0, "msg_notice_decision", "content_requires_text_kind")
 }
 
 // TestT5DecisionOnlyBlockerDetails covers object-only decision messages as
@@ -1183,11 +1262,30 @@ func TestT5DecisionOnlyBlockerDetails(t *testing.T) {
 func TestT5RequestDecisionNoopAndClientMsgID(t *testing.T) {
 	e, leader, _, niuma, office, _ := t5Env(t)
 
+	// Withdrawing a plain text (non-request) message is a no-op: no row, no event.
+	plainOut, plainTerr := e.callTool(niuma, "room_say", map[string]any{
+		"roomId": office, "messages": []map[string]any{{"kind": "text", "content": []any{"普通文本"}}},
+	})
+	if plainTerr != nil {
+		t.Fatalf("plain text send: %v", plainTerr)
+	}
+	plainID := messageID(t, officeSentMessages(t, plainOut)[0])
+	before := e.app.Bus().LastID()
+	if err := e.app.WithdrawRequest(e.ctx, plainID, ""); err != nil {
+		t.Fatalf("withdraw plain text: %v", err)
+	}
+	if ups := t5UpdatedEventsFor(t, e, before, plainID); len(ups) != 0 {
+		t.Fatalf("withdraw plain text published %d updates", len(ups))
+	}
+	if _, found, _ := e.store.GetRequestDecision(e.ctx, plainID); found {
+		t.Fatalf("withdraw plain text stored a request decision row")
+	}
+
 	// Pending request has no decision row: result update changes nothing and
 	// must not publish; withdrawal changes state and publishes once.
 	pending := t5SendRequest(t, e, niuma, office, shared.RequestKindHandback, "pending", "", "")
 	pendingID := messageID(t, pending)
-	before := e.app.Bus().LastID()
+	before = e.app.Bus().LastID()
 	if err := e.app.UpdateRequestDecisionResult(e.ctx, pendingID, shared.RequestResult{Label: "pending result"}, ""); err != nil {
 		t.Fatalf("pending result update: %v", err)
 	}
@@ -1229,6 +1327,23 @@ func TestT5RequestDecisionNoopAndClientMsgID(t *testing.T) {
 	ups := t5UpdatedEventsFor(t, e, before, reqID)
 	if len(ups) != 1 || ups[0]["clientMsgId"] != "raw-req-1" {
 		t.Fatalf("request update clientMsgId = %v, want raw-req-1", ups)
+	}
+
+	// Identical result update is a no-op and must not publish again.
+	result := shared.RequestResult{Label: "完成", RefID: "ref-1"}
+	before = e.app.Bus().LastID()
+	if err := e.app.UpdateRequestDecisionResult(e.ctx, reqID, result, ""); err != nil {
+		t.Fatalf("first result update: %v", err)
+	}
+	if ups := t5UpdatedEventsFor(t, e, before, reqID); len(ups) != 1 {
+		t.Fatalf("first result update published %d updates", len(ups))
+	}
+	before = e.app.Bus().LastID()
+	if err := e.app.UpdateRequestDecisionResult(e.ctx, reqID, result, ""); err != nil {
+		t.Fatalf("identical result update: %v", err)
+	}
+	if ups := t5UpdatedEventsFor(t, e, before, reqID); len(ups) != 0 {
+		t.Fatalf("identical result update published %d updates", len(ups))
 	}
 
 	// Approved request cannot be withdrawn; no event and state stays approved.

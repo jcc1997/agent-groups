@@ -61,8 +61,10 @@ func (c *conn) UpdateRequestDecisionResult(ctx context.Context, requestMessageID
 	res, err := c.exec(ctx,
 		`UPDATE request_decisions
 		 SET result_label = ?, result_ref_id = ?, result_url = ?, updated_at = ?
-		 WHERE request_message_id = ?`,
-		result.Label, result.RefID, result.URL, updatedAt, requestMessageID)
+		 WHERE request_message_id = ?
+		   AND (result_label <> ? OR result_ref_id <> ? OR result_url <> ?)`,
+		result.Label, result.RefID, result.URL, updatedAt, requestMessageID,
+		result.Label, result.RefID, result.URL)
 	if err != nil {
 		return false, err
 	}
@@ -73,10 +75,27 @@ func (c *conn) UpdateRequestDecisionResult(ctx context.Context, requestMessageID
 	return n > 0, nil
 }
 
-// WithdrawRequestDecision marks an undecided request message as withdrawn. An
-// already approved/rejected/withdrawn row or a missing message is a no-op
-// (changed=false).
+// WithdrawRequestDecision marks an undecided request message as withdrawn. A
+// missing message, a non-request message, or an already decided/withdrawn row
+// is a no-op (changed=false).
 func (c *conn) WithdrawRequestDecision(ctx context.Context, requestMessageID, updatedAt string) (bool, error) {
+	msg, found, err := c.GetMessage(ctx, requestMessageID)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		return false, nil
+	}
+	hasRequest := false
+	for _, part := range msg.Content {
+		if part.Type == shared.ContentTypeRequest {
+			hasRequest = true
+			break
+		}
+	}
+	if !hasRequest {
+		return false, nil
+	}
 	res, err := c.exec(ctx,
 		`INSERT INTO request_decisions (request_message_id, status, updated_at)
 		 SELECT ?, ?, ?
