@@ -1,0 +1,371 @@
+package boards
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"agent-groups/internal/domain/whiteboard"
+)
+
+// ProjectBoardSuffix is the required file name suffix of project whiteboards.
+const ProjectBoardSuffix = ".board.jsonl"
+
+// Project board path errors (mapped by the app layer to its knowledge path
+// error codes; errors.Is can distinguish the cases).
+var (
+	ErrBoardPathInvalid = errors.New("invalid project board path")
+	ErrBoardPathEscape  = errors.New("project board path escapes project knowledge root")
+	ErrBoardIsDir       = errors.New("project board path is a directory")
+)
+
+// BoardFile is one project whiteboard read result.
+type BoardFile struct {
+	ProjectID string
+	// Path is the cleaned, slash-separated path relative to
+	// projects/<projectId>/knowledge.
+	Path   string
+	Exists bool
+	// Raw is the exact file content (nil when the file does not exist).
+	Raw []byte
+	// Document is the parsed document; it is non-nil even when the file is
+	// missing (empty document).
+	Document *whiteboard.Document
+}
+
+// Nodes returns valid nodes in document order.
+func (f BoardFile) Nodes() []whiteboard.Node { return f.Document.Nodes() }
+
+// BadLines returns preserved bad lines in document order.
+func (f BoardFile) BadLines() []whiteboard.BadLine { return f.Document.BadLines() }
+
+// boardLockSet is a per-file mutex table. The table itself is guarded by mu;
+// different files get different mutexes so unrelated boards can be written in
+// parallel. The zero value is ready to use.
+type boardLockSet struct {
+	mu     sync.Mutex
+	byPath map[string]*sync.Mutex
+}
+
+func (s *boardLockSet) mutexFor(key string) *sync.Mutex {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.byPath == nil {
+		s.byPath = map[string]*sync.Mutex{}
+	}
+	mu := s.byPath[key]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		s.byPath[key] = mu
+	}
+	return mu
+}
+
+func (s *Store) lockProjectBoard(abs string) *sync.Mutex {
+	key := filepath.Clean(abs)
+	if canonical, err := filepath.Abs(key); err == nil {
+		key = canonical
+	}
+	return s.boardLocks.mutexFor(key)
+}
+
+// projectBoardRoot returns <data>/projects/<projectId>/knowledge, sharing the
+// project knowledge root with kb_* / free documents.
+func (s *Store) projectBoardRoot(projectID string) (string, error) {
+	if strings.TrimSpace(projectID) == "" || projectID == "." || projectID == ".." ||
+		strings.ContainsAny(projectID, "/\\\x00") {
+		return "", ErrBoardPathInvalid
+	}
+	return filepath.Join(s.dataDir, "projects", safeSegment(projectID), "knowledge"), nil
+}
+
+// validateProjectBoardRelPath normalizes a relative board path (slash
+// separated) and rejects empty, absolute, NUL, backslash and traversal paths,
+// as well as any name that does not end in .board.jsonl.
+func validateProjectBoardRelPath(rel string) (string, error) {
+	if rel == "" || strings.ContainsRune(rel, '\x00') || strings.ContainsRune(rel, '\\') {
+		return "", ErrBoardPathInvalid
+	}
+	if strings.HasPrefix(rel, "/") || filepath.IsAbs(rel) || strings.HasSuffix(rel, "/") {
+		return "", ErrBoardPathInvalid
+	}
+	for _, segment := range strings.Split(rel, "/") {
+		if segment == ".." {
+			return "", ErrBoardPathInvalid
+		}
+	}
+	clean := path.Clean(rel)
+	if clean == "." || clean == ".." || path.IsAbs(clean) || strings.HasPrefix(clean, "../") {
+		return "", ErrBoardPathInvalid
+	}
+	if !strings.HasSuffix(clean, ProjectBoardSuffix) {
+		return "", ErrBoardPathInvalid
+	}
+	return clean, nil
+}
+
+func (s *Store) resolveProjectBoard(projectID, relPath string) (rootDir, abs, cleanRel string, err error) {
+	rootDir, err = s.projectBoardRoot(projectID)
+	if err != nil {
+		return "", "", "", err
+	}
+	cleanRel, err = validateProjectBoardRelPath(relPath)
+	if err != nil {
+		return "", "", "", err
+	}
+	if err := boardEnsureRootWithinData(s.dataDir, rootDir); err != nil {
+		return "", "", "", err
+	}
+	abs = filepath.Join(rootDir, filepath.FromSlash(cleanRel))
+	if !boardPathWithin(rootDir, abs) {
+		return "", "", "", ErrBoardPathEscape
+	}
+	if err := boardCheckSymlinkEscape(rootDir, abs); err != nil {
+		return "", "", "", err
+	}
+	return rootDir, abs, cleanRel, nil
+}
+
+// boardEnsureRootWithinData rejects a root directory that is itself a symlink
+// escaping the data directory.
+func boardEnsureRootWithinData(dataDir, rootDir string) error {
+	evalData, err := filepath.EvalSymlinks(dataDir)
+	if err != nil {
+		return nil // data dir missing/unresolvable: nothing to compare against
+	}
+	probe := rootDir
+	for {
+		if _, lerr := os.Lstat(probe); lerr == nil {
+			break
+		}
+		parent := filepath.Dir(probe)
+		if parent == probe {
+			break
+		}
+		probe = parent
+	}
+	evalProbe, err := filepath.EvalSymlinks(probe)
+	if err != nil {
+		return nil
+	}
+	if !boardPathWithin(evalData, evalProbe) {
+		return ErrBoardPathEscape
+	}
+	return nil
+}
+
+// boardCheckSymlinkEscape rejects paths whose deepest existing ancestor
+// resolves (via symlinks) outside the evaluated root.
+func boardCheckSymlinkEscape(root, abs string) error {
+	probe := abs
+	for {
+		if _, err := os.Lstat(probe); err == nil {
+			break
+		}
+		parent := filepath.Dir(probe)
+		if parent == probe {
+			break
+		}
+		probe = parent
+	}
+	rel, err := filepath.Rel(root, probe)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		// The deepest existing ancestor is above a not-yet-created root: no
+		// symlink inside the root can escape yet.
+		return nil
+	}
+	evalRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil // root absent
+	}
+	evalProbe, err := filepath.EvalSymlinks(probe)
+	if err != nil {
+		return nil
+	}
+	if !boardPathWithin(evalRoot, evalProbe) {
+		return ErrBoardPathEscape
+	}
+	return nil
+}
+
+func boardPathWithin(root, abs string) bool {
+	rel, err := filepath.Rel(root, abs)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// ReadProjectBoard reads one project board file. A missing file is not an
+// error: Exists is false and Document is empty. The read is serialized with
+// writes to the same file.
+func (s *Store) ReadProjectBoard(ctx context.Context, projectID, relPath string) (BoardFile, error) {
+	if err := ctx.Err(); err != nil {
+		return BoardFile{}, err
+	}
+	rootDir, abs, cleanRel, err := s.resolveProjectBoard(projectID, relPath)
+	if err != nil {
+		return BoardFile{}, err
+	}
+	mu := s.lockProjectBoard(abs)
+	mu.Lock()
+	defer mu.Unlock()
+	// Re-check containment under the per-file lock in case a symlink was
+	// planted between resolution and lock acquisition.
+	if err := boardEnsureRootWithinData(s.dataDir, rootDir); err != nil {
+		return BoardFile{}, err
+	}
+	if err := boardCheckSymlinkEscape(rootDir, abs); err != nil {
+		return BoardFile{}, err
+	}
+	return s.readProjectBoardLocked(projectID, cleanRel, abs)
+}
+
+func (s *Store) readProjectBoardLocked(projectID, cleanRel, abs string) (BoardFile, error) {
+	info, err := os.Stat(abs)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return BoardFile{
+				ProjectID: projectID,
+				Path:      cleanRel,
+				Exists:    false,
+				Document:  whiteboard.ParseBoard(nil),
+			}, nil
+		}
+		return BoardFile{}, err
+	}
+	if info.IsDir() {
+		return BoardFile{}, ErrBoardIsDir
+	}
+	raw, err := os.ReadFile(abs)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return BoardFile{
+				ProjectID: projectID,
+				Path:      cleanRel,
+				Exists:    false,
+				Document:  whiteboard.ParseBoard(nil),
+			}, nil
+		}
+		return BoardFile{}, err
+	}
+	return BoardFile{
+		ProjectID: projectID,
+		Path:      cleanRel,
+		Exists:    true,
+		Raw:       raw,
+		Document:  whiteboard.ParseBoard(raw),
+	}, nil
+}
+
+// ApplyProjectBoardOps reads the current file, applies the whole batch
+// atomically (all ops succeed or nothing changes), and writes the new content
+// back atomically. A missing file is created (including parent directories)
+// only after the batch validates. Read-modify-write is serialized per file.
+func (s *Store) ApplyProjectBoardOps(ctx context.Context, projectID, relPath string, ops []whiteboard.Op) (*whiteboard.Document, error) {
+	return s.ApplyProjectBoardOpsWithIDGen(ctx, projectID, relPath, ops, nil)
+}
+
+// ApplyProjectBoardOpsWithIDGen is ApplyProjectBoardOps with an injectable
+// node-id generator (nil uses whiteboard.NewNodeID).
+func (s *Store) ApplyProjectBoardOpsWithIDGen(ctx context.Context, projectID, relPath string, ops []whiteboard.Op, gen whiteboard.IDGen) (*whiteboard.Document, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	rootDir, abs, cleanRel, err := s.resolveProjectBoard(projectID, relPath)
+	if err != nil {
+		return nil, err
+	}
+	mu := s.lockProjectBoard(abs)
+	mu.Lock()
+	defer mu.Unlock()
+
+	if err := boardEnsureRootWithinData(s.dataDir, rootDir); err != nil {
+		return nil, err
+	}
+	if err := boardCheckSymlinkEscape(rootDir, abs); err != nil {
+		return nil, err
+	}
+	current, err := s.readProjectBoardLocked(projectID, cleanRel, abs)
+	if err != nil {
+		return nil, err
+	}
+	if len(ops) == 0 {
+		return current.Document.Clone(), nil
+	}
+	next, err := whiteboard.ApplyOpsWithIDGen(current.Document, ops, gen)
+	if err != nil {
+		// Validation/conflict failure: do not create parent dirs or the file.
+		return nil, err
+	}
+	raw := whiteboard.SerializeBoard(next)
+
+	if info, statErr := os.Stat(abs); statErr == nil && info.IsDir() {
+		return nil, ErrBoardIsDir
+	}
+	if err := os.MkdirAll(filepath.Dir(abs), 0o700); err != nil {
+		return nil, err
+	}
+	// Re-validate after MkdirAll (guard against a symlink planted at a newly
+	// created path component).
+	if err := boardEnsureRootWithinData(s.dataDir, rootDir); err != nil {
+		return nil, err
+	}
+	if err := boardCheckSymlinkEscape(rootDir, abs); err != nil {
+		return nil, err
+	}
+	if err := atomicWriteProjectBoard(abs, raw); err != nil {
+		return nil, err
+	}
+	return next, nil
+}
+
+// ProjectBoardText returns the searchable text (markdown/mermaid node text) of
+// one project board. A missing file yields "" and no error.
+func (s *Store) ProjectBoardText(ctx context.Context, projectID, relPath string) (string, error) {
+	file, err := s.ReadProjectBoard(ctx, projectID, relPath)
+	if err != nil {
+		return "", err
+	}
+	return whiteboard.ExtractText(file.Document), nil
+}
+
+// atomicWriteProjectBoard writes raw to a temp file in the same directory,
+// fsyncs it, and renames it over abs. On failure the temp file is removed and
+// any existing target is untouched.
+func atomicWriteProjectBoard(abs string, raw []byte) error {
+	dir := filepath.Dir(abs)
+	tmp, err := os.CreateTemp(dir, ".board-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, abs); err != nil {
+		return err
+	}
+	if dirFile, derr := os.Open(dir); derr == nil {
+		_ = dirFile.Sync()
+		_ = dirFile.Close()
+	}
+	return nil
+}
