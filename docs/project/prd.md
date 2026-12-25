@@ -1041,6 +1041,20 @@ sequenceDiagram
 - **刷新不丢位置**：看哪一页、怎么筛选、在哪个标签，都在 URL 里。
 - **打开的东西已经不在了**：显示「已经删除或归档」，给出上一层的链接，不留白页。
 
+### 为什么不用浏览器 MCP
+
+浏览器 MCP（Playwright、Chrome DevTools 这类）是让 Agent 操作一个浏览器：看页面结构，再点击、输入。它用在这里不合适：
+
+| | 浏览器 MCP | `page_router` |
+|---|---|---|
+| 动的是哪个浏览器 | 默认是它自己新开的，Boss 看不到。要动 Boss 正在用的那个，得在 Boss 的电脑上装扩展或打开调试端口 | 就是 Boss 正开着的那个页面 |
+| CoS 和 Boss 不在一台机器上 | 还要另外打通到 Boss 电脑的连接 | 走页面和 Hub 已有的连接 |
+| 手机 | 基本做不到 | 一样能用 |
+| 权限 | 接上 Boss 的浏览器，就能碰到里面其他已登录的网站 | 只能翻 Hub 自己的页面 |
+| 每次的成本 | 先读页面结构再点，要好几步，页面改版就可能失灵 | 一次调用 |
+
+浏览器 MCP 适合操作**别人的**网站。Hub 的页面是我们自己的，让页面自己接收命令就行。Niuma 测试网页时照样可以用浏览器 MCP，和这里无关。
+
 ### 技术实现：CoS 直接操作 Vue Router
 
 CoS 有一个工具 `page_router`，调用它就等于在 Boss 当前的页面里执行 `router.push()`。
@@ -1049,7 +1063,7 @@ CoS 有一个工具 `page_router`，调用它就等于在 Boss 当前的页面�
 |---|---|
 | `action` | `push` 打开新位置，后退能回来；`replace` 原地换，适合调整筛选；`current` 只问 Boss 现在在哪 |
 | `to` | Hub 里的 URL，比如 `/agents/xiaozhou#model`。各工具的返回结果里都带着，不用自己拼 |
-| 返回 | 成功就给出现在的 URL；没翻成就说原因：有没保存的内容、页面没开着、没有这一页 |
+| 返回 | 结果加上 Boss 现在的 URL，各种结果见下面的表 |
 
 CoS 拿到的是真实结果，不会以为翻成功了。
 
@@ -1062,37 +1076,50 @@ sequenceDiagram
   C->>H: page_router push /agents/xiaozhou#model
   H->>P: 实时消息 ui.navigate，只发给这个窗口
   P->>R: router.push(to)
-  R->>R: 换页，滚到 #model
-  R-->>P: 成功，或者被拦下
-  P-->>H: 回报结果和现在的 URL
+  R->>R: 换页，等内容加载完，滚到 #model
+  R-->>P: 到了，或者没翻成
+  P->>H: POST 回报结果和现在的 URL
   H-->>C: ok，/agents/xiaozhou#model
 ```
+
+**命令怎么过去、结果怎么回来**。实时消息（SSE）只能从 Hub 发到页面，所以结果由页面另发一个请求送回：
+
+1. 每个窗口启动时生成一个 `viewId`，连接实时消息和发送聊天时都带上。Hub 因此知道哪条连接是哪个窗口、Boss 最后在哪个窗口说的话。
+2. CoS 调用 `page_router`，Hub 生成一个 `commandId`，只写进那个窗口的连接，然后等结果。这条命令不进公共的事件队列，所以别的窗口收不到，重连也不会补发。
+3. 页面翻完，`POST /api/v1/ui/commands/{commandId}/result` 送回结果，Hub 再返回给 CoS。
+4. 最多等 10 秒。等待只放在内存里，Hub 重启就作废，不存数据库。
+
+**怎样算翻到了**：不是 `router.push()` 执行完，而是内容加载出来、要看的位置也找到了。
+
+| 结果 | 什么情况 | CoS 怎么办 |
+|---|---|---|
+| `ok` | 内容出来了，`#` 的位置也滚到了 | 接着聊 |
+| `anchor_missing` | 页面到了，但没找到 `#` 那个位置 | 告诉 Boss 在这一页的哪里 |
+| `not_found` | 没有这一页，或者那个东西已经不在了 | 核对 URL |
+| `unsaved` | Boss 有没保存的内容，页面没动 | 在聊天里说一声，附上链接 |
+| `no_window` | Boss 说话的窗口已经关了或断线了 | 附上链接，不重试 |
+| `no_response` | 10 秒没等到结果，可能翻了也可能没翻 | 不说「已经翻好了」，附上链接 |
 
 **页面收到之后**（示意）：
 
 ```ts
-// 每个浏览器窗口启动时生成一个 viewId，连接实时消息和发送聊天时都带上
 async function onNavigate(cmd: NavigateCommand) {
   if (cmd.action === 'current') return report(cmd, 'ok')
   if (router.resolve(cmd.to).name === 'not-found') return report(cmd, 'not_found')
-  if (unsaved.any) return report(cmd, 'unsaved')
+  if (unsaved.any) return report(cmd, 'unsaved') // 翻页之前就查，不会弹出「要放弃修改吗」
 
-  const failure = await router[cmd.action](cmd.to) // push 或 replace
-  if (isNavigationFailure(failure, NavigationFailureType.aborted)) return report(cmd, 'unsaved')
-  return report(cmd, 'ok')
+  await router[cmd.action](cmd.to) // push 或 replace
+  if ((await page.settled()) === 'missing') return report(cmd, 'not_found')
+  return report(cmd, (await scrollToHash()) ? 'ok' : 'anchor_missing')
 }
 ```
 
-**滚到 `#` 的位置**：内容往往是翻页之后才加载出来的，所以要等目标出现再滚。
+- `page.settled()`：每个页面加载完自己的数据后说一声「好了」或「没有这个东西」，写成一个共用的函数。
+- `unsaved`：所有能编辑的地方都登记到同一处，不再各写各的拦截。
+- `scrollToHash()`：等目标出现再滚，最多 3 秒。Boss 自己点链接、刷新页面，用的也是它。
+- 房间里较早的消息可能还没加载，`#msg-{消息}` 要先把那条消息前后的内容取回来再滚。
 
-```ts
-// 页面里：<section id="model">…</section>
-watch(() => route.fullPath, async () => {
-  if (!route.hash) return
-  const el = await waitForElement(decodeURIComponent(route.hash.slice(1)), 3000)
-  el?.scrollIntoView({ block: 'start' })
-}, { immediate: true, flush: 'post' })
-```
+**CoS 怎么知道有哪些地方能去**：具体的东西，URL 都在工具的返回结果里；筛选列表、设置这类固定页面，在 skill 里放一张 URL 表，从路由表生成，免得两边对不上。
 
 **PC 和手机共用一张路由表，页面组件各用各的**：
 
@@ -1123,7 +1150,7 @@ CoS Chat 放在 `<RouterView />` 外面，所以怎么翻页，聊天内容和�
 | `scrollBehavior` 总是回到顶部，不管 `#` | 有 `#` 就滚过去，后退回到原来的位置，其他情况才回顶部 |
 | 路由都指向一个空组件，再由 `RouteContent` 判断显示哪一页 | 去掉这一层，用真正的 `<RouterView />` |
 | 打开不存在的页面，悄悄跳到 Leader 列表 | 显示「没有这一页」，CoS 也会知道 |
-| 实时消息发给所有打开的窗口，断线重连会补发 | `ui.navigate` 只发给 Boss 刚说话的窗口，而且**不补发**，免得重连后突然翻到几分钟前的页面 |
+| 实时消息发给所有打开的窗口，断线重连会补发，也不知道哪条连接是哪个窗口 | 连接带上 `viewId`；`ui.navigate` 只发给 Boss 刚说话的窗口，而且**不补发**，免得重连后突然翻到几分钟前的页面 |
 
 `page_router` 只能打开 Hub 自己的页面；外部链接在聊天里发给 Boss 点。这一轮不做圈选和高亮，定位到那个位置就够了。
 
@@ -1413,7 +1440,7 @@ sequenceDiagram
 | 选择 | 选了什么 | 没选什么，为什么 |
 |---|---|---|
 | **CoS 怎么回 Boss** | 用 `room_say` 一条一条发，同时显示它在做什么 | 没选逐字显示 CoS 的全部输出。它同时管很多条线，输出里混着别的项目的事 |
-| **CoS 怎么操作页面** | 改数据让页面刷新，用 `page_router` 直接操作 Vue Router | 没选模拟点击，PC 和手机要各教一遍，页面一改就失灵 |
+| **CoS 怎么操作页面** | 改数据让页面刷新，用 `page_router` 直接操作 Vue Router | 没选浏览器 MCP 或模拟点击：动不了 Boss 手机上的页面，要在 Boss 电脑上另装东西，页面一改就失灵 |
 | **CoS Chat 要不要复用 room** | 底层就是 room，用现有那个全 Hub 唯一的 Boss 房间；界面上不当 room 看，见 4.10 | 没选另做一套存储：site 必须指向一个房间，另做就要给 CoS 单独写一份送达、未读、补发和打断。代价是不好做逐字显示、改掉一句重新生成、多个会话，这些这次都不需要 |
 | **权限** | 默认放行，必须先问的写在 Playbook，由 skill 要求 | 没选弹窗审批。它不在核心流程里，先看 skill 管不管得住 |
 | **Frame 和 Brief 的格式** | issue 和 task 上各一段 Markdown，格式按 Playbook | 没选拆成固定字段。每个项目写法不同，先用文字，不够再说 |
@@ -1791,7 +1818,7 @@ flowchart LR
 | C2 | P1 | 第 3 步 | CoS 正在干活时 Boss 说话 | 这句话在当前这一轮里就送到，不用等这一轮结束 |
 | C3 | P0 | 第 1 步 | Boss 不停换页面，同时 Leader 给 CoS 发消息 | CoS 的 site 一直是 CoS Chat，消息一条不漏 |
 | C4 | P1 | 第 4 步 | 聊到一半重启 Hub | 聊天记录还在，CoS 接着原来的会话 |
-| C5 | P1 | 第 3 步 | CoS 调用 `page_router` 打开 `/agents/{Leader}#model` | Boss 不用点，页面直接跳过去，模型那一项在可见范围内；聊天窗和没发出去的字都还在 |
+| C5 | P1 | 第 3 步 | CoS 调用 `page_router` 打开 `/agents/{Leader}#model` | Boss 不用点，页面直接跳过去，模型那一项在可见范围内，CoS 收到 `ok`；聊天窗和没发出去的字都还在。换成一个不存在的 issue，CoS 收到 `not_found` |
 | C6 | P2 | 以后 | Boss 开着两个窗口 | 只有刚才说话的那个窗口跳转 |
 | C7 | P2 | 以后 | Boss 有没保存的内容时 CoS 翻页 | 页面不动，内容还在，CoS 收到没翻成的原因 |
 | C8 | P1 | 第 3 步 | CoS 改了 Boss 正在看的 issue | 不刷新就看到新内容 |
