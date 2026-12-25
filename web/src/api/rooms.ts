@@ -1,5 +1,5 @@
 import { api } from './client'
-import { asRecord, listOf, omitEmpty, pick, pickNumber, pickString } from './normalize'
+import { asRecord, listOf, omitEmpty, pick, pickBool, pickNumber, pickString } from './normalize'
 import { parseChatImages } from '../lib/chatImages'
 import { parseReference } from '../lib/referenceCards'
 import type {
@@ -371,6 +371,7 @@ export function normalizeMessage(payload: unknown): Message {
   const reference = parseReference(pick(data, 'ref'))
   const requests = normalizeRequestStates(pick(record, 'requests'))
   const decisions = normalizeDecisionStates(pick(record, 'decisions'))
+  const bossAuthored = pickBool(record, 'bossAuthored', 'boss_authored')
   return {
     id: pickString(record, 'id', 'messageId', 'message_id', 'msgId', 'msg_id') ?? '',
     seq: pickNumber(record, 'seq', 'sequence', 'order') ?? 0,
@@ -384,6 +385,7 @@ export function normalizeMessage(payload: unknown): Message {
     ...(reference ? { reference } : {}),
     ...(requests.length ? { requests } : {}),
     ...(decisions.length ? { decisions } : {}),
+    ...(bossAuthored !== undefined ? { bossAuthored } : {}),
     card: normalizeCardPayload(pick(record, 'card')),
     mentions: normalizeMentions(pick(record, 'mentions')),
     ts: pickString(record, 'ts', 'createdAt', 'created_at', 'time', 'at', 'sentAt', 'sent_at'),

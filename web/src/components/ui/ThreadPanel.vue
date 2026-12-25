@@ -133,6 +133,7 @@ const rootAt = computed(() => props.root?.at || '')
           <div class="thread-root-copy">
             <div class="thread-root-meta msg-meta">
               <span class="thread-root-name">{{ props.root.name }}</span>
+              <span v-if="props.root.bossAuthored" class="boss-authored-badge" data-testid="boss-authored-badge">Boss</span>
               <span v-if="rootRole" class="thread-root-role">{{ rootRole }}</span>
               <span v-if="rootAt" class="thread-root-time msg-time">{{ rootAt }}</span>
             </div>

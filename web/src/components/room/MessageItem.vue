@@ -62,6 +62,7 @@ const text = computed(() => (props.message.kind === 'text' ? messageText(props.m
     <div class="ui-message__body">
       <div class="msg-meta">
         <span class="msg-author">{{ name }}</span>
+        <span v-if="props.message.bossAuthored" class="boss-authored-badge" data-testid="boss-authored-badge">Boss</span>
         <span class="msg-role">{{ role }}</span>
         <span v-if="clock" class="msg-time">{{ clock }}</span>
         <span v-if="props.message.pending" class="msg-state pending">发送中…</span>

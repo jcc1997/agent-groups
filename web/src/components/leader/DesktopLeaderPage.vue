@@ -47,7 +47,7 @@ import PageHeader from '../ui/PageHeader.vue'
 import SplitLayout from '../ui/SplitLayout.vue'
 import ThreadPanel from '../ui/ThreadPanel.vue'
 import AcceptanceCard from '../room/AcceptanceCard.vue'
-import WorkingIndicator from '../room/WorkingIndicator.vue'
+import RoomActivityLine from '../room/RoomActivityLine.vue'
 import LeaderConfig from '../LeaderConfig.vue'
 import CreateLeaderDialog from './CreateLeaderDialog.vue'
 import DesktopLeaderIndex from './DesktopLeaderIndex.vue'
@@ -876,6 +876,7 @@ function roleOfMessage(message: LeaderMessage): string {
                     :name="message.name"
                     :seed="seedOfMessage(message)"
                     :role="roleOfMessage(message)"
+                    :boss-authored="message.bossAuthored"
                     :text="message.text"
                     :content="message.content"
                     :html="message.html"
@@ -931,7 +932,12 @@ function roleOfMessage(message: LeaderMessage): string {
                     >删除</button>
                   </div>
                 </template>
-                <WorkingIndicator v-if="currentRoomId" :room-id="currentRoomId" />
+                <RoomActivityLine
+                  v-if="currentRoomId"
+                  :room-id="currentRoomId"
+                  :leader-id="leader.id"
+                  :on-navigate="props.onNavigate"
+                />
               </div>
               <div v-if="hasLaterMessages" class="load-earlier-row load-later-row">
                 <button

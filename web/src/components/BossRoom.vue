@@ -241,6 +241,7 @@ watch(
               :name="message.name"
               :seed="message.from === 'boss' ? '你' : message.from === 'cos' ? 'cos' : message.name"
               :role="message.from === 'boss' ? 'Boss' : message.from === 'cos' ? 'CoS' : ''"
+              :boss-authored="message.bossAuthored"
               :text="message.text"
               :content="message.content"
               :html="message.html"

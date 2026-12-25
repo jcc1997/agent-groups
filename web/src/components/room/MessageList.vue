@@ -69,6 +69,7 @@ const firstUnreadId = computed(() => {
         :at="message.at"
         :pending="message.pending"
         :role="message.from === 'boss' || message.name === '你' ? 'Boss' : message.from === 'cos' ? 'CoS' : ''"
+        :boss-authored="message.bossAuthored"
         :tone="message.from === 'boss' || message.name === '你' ? 'boss' : message.from === 'cos' ? 'cos' : 'leader'"
       />
     </template>
