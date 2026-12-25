@@ -38,7 +38,7 @@ func registerTool(name, description, schema string, h toolHandler) {
 func init() {
 	registerTool("whoami", "返回当前 agent 的身份、角色、当前房间、当前房间成员（currentRoomMembers）与 boss 直聊房间 id。", `{"type":"object","properties":{},"additionalProperties":false}`,
 		toolWhoAmI)
-	registerTool("room_read", "读取房间（或线程）消息，返回消息列表与 latestSeq。读取/回看不会推进投递游标；游标只在成功投递时前进；长回合导致 TURN_TIMEOUT 后可切换 site（room_enter）或等待新投递恢复。", `{
+	registerTool("room_read", "读取房间（或线程）消息，返回消息列表与 latestSeq。默认返回未读消息并推进已读位置（看过就算已读）；显式 afterSeq 为历史回看不回退已读位置；带 threadRootId 只读该 thread 的根与回复并记录 thread 读位置。", `{
 		"type":"object",
 		"properties":{
 			"roomId":{"type":"string","description":"房间 id；省略时用当前直聊房间"},
@@ -410,29 +410,70 @@ func toolRoomRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 	if args.Limit > 100 {
 		args.Limit = 100
 	}
+	now := nowString()
 	var msgs []shared.Message
 	if args.ThreadRootID != "" {
 		root, rerr := a.resolveThreadRoot(ctx, a.store, room.ID, args.ThreadRootID)
 		if rerr != nil {
 			return nil, rerr
 		}
+		current, cerr := a.store.CursorGet(ctx, agentID, rooms.ThreadScope(root.ID))
+		if cerr != nil {
+			return nil, internal(cerr)
+		}
 		start := int64(0)
 		if args.AfterSeq != nil {
 			start = *args.AfterSeq
 		}
-		msgs, err = a.store.MessagesAfter(ctx, room.ID, root.ID, start, args.Limit)
+		msgs, err = a.threadMessagesAfter(ctx, a.store, room, agent, root, start, args.Limit)
+		if err != nil {
+			return nil, internal(err)
+		}
+		// Thread reads record their own thread:<rootId> position and never move
+		// the room cursor, so main/other-thread unread stays untouched. An
+		// explicit afterSeq beyond the current read position is a skip read: it
+		// must not mark the skipped (current, afterSeq] range read.
+		if args.AfterSeq == nil || *args.AfterSeq <= current {
+			if maxSeq := maxMessageSeq(msgs); maxSeq > 0 {
+				if cerr := a.store.CursorSet(ctx, agentID, rooms.ThreadScope(root.ID), maxSeq, now); cerr != nil {
+					return nil, internal(cerr)
+				}
+			}
+		}
 	} else {
-		start, cerr := a.store.CursorGet(ctx, agentID, rooms.RoomScope(room.ID))
+		current, cerr := a.store.CursorGet(ctx, agentID, rooms.RoomScope(room.ID))
 		if cerr != nil {
 			return nil, internal(cerr)
 		}
 		if args.AfterSeq != nil {
-			start = *args.AfterSeq
+			// Explicit afterSeq is a history view. It may advance the read
+			// position only when it starts at or before the current cursor (so
+			// no unread gap is skipped); a forward jump afterSeq > cursor must not
+			// mark (cursor, afterSeq] read.
+			msgs, err = a.visibleHistoryMessagesAfter(ctx, a.store, room, agent, *args.AfterSeq, args.Limit)
+			if err != nil {
+				return nil, internal(err)
+			}
+			if *args.AfterSeq <= current {
+				if maxSeq := maxMessageSeq(msgs); maxSeq > 0 {
+					if cerr := a.store.CursorSet(ctx, agentID, rooms.RoomScope(room.ID), maxSeq, now); cerr != nil {
+						return nil, internal(cerr)
+					}
+				}
+			}
+		} else {
+			// Default room_read returns unread visible messages; returning up to
+			// limit marks only those returned as read (the rest stays unread).
+			msgs, err = a.visibleMessagesAfter(ctx, a.store, room, agent, current, args.Limit)
+			if err != nil {
+				return nil, internal(err)
+			}
+			if maxSeq := maxMessageSeq(msgs); maxSeq > 0 {
+				if cerr := a.store.CursorSet(ctx, agentID, rooms.RoomScope(room.ID), maxSeq, now); cerr != nil {
+					return nil, internal(cerr)
+				}
+			}
 		}
-		msgs, err = a.visibleMessagesAfter(ctx, a.store, room, agent, start, args.Limit)
-	}
-	if err != nil {
-		return nil, internal(err)
 	}
 	latest, err := a.store.LatestSeq(ctx, room.ID, "")
 	if err != nil {
@@ -537,7 +578,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		}
 		if unread && !a.isInflight(agentID, room.ID) {
 			return nil, shared.NewError(shared.CodeNotCaughtUp, "agent has unread messages in this room").
-				WithHint("room_read (reading) never advances the delivery cursor; wait for a new delivery, switch site with room_enter to trigger redelivery, ask the CoS to restart this agent, or wait for the delivery envelope or dead-letter resolution to advance the cursor")
+				WithHint("call room_read to read the unread messages and advance the read cursor; wait for a new delivery, switch site with room_enter to trigger redelivery, ask the CoS to restart this agent, or wait for the delivery envelope or dead-letter resolution to advance the cursor")
 		}
 	}
 

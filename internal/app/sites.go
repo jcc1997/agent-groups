@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"agent-groups/internal/domain/ports"
-	"agent-groups/internal/domain/rooms"
 	"agent-groups/internal/domain/shared"
 )
 
@@ -459,23 +458,23 @@ func (a *App) enqueueBacklogWithRetained(ctx context.Context, agentID, roomID st
 	}
 
 	var backlog []shared.Message
-	cursor, err := a.store.CursorGet(ctx, agentID, rooms.RoomScope(roomID))
+	read, err := a.loadAgentReadCursors(ctx, a.store, agentID, roomID)
 	if err != nil {
 		a.log.Warn("backlog cursor read failed", "agentId", agentID, "roomId", roomID, "error", err)
-	} else if msgs, err := a.store.RoomMessagesAfter(ctx, roomID, cursor, 500); err != nil {
+	} else if msgs, err := a.store.RoomMessagesAfter(ctx, roomID, read.roomCursor, 500); err != nil {
 		a.log.Warn("backlog read failed", "agentId", agentID, "roomId", roomID, "error", err)
 	} else {
 		kept := make([]shared.Message, 0, len(msgs))
 		for _, m := range msgs {
-			if m.AuthorID == agentID || pendingIDs[m.ID] {
+			if pendingIDs[m.ID] {
 				continue
 			}
-			visible, verr := a.messageVisibleIgnoringSite(ctx, a.store, agentID, m)
-			if verr != nil {
-				a.log.Warn("backlog visibility check failed", "agentId", agentID, "messageId", m.ID, "error", verr)
+			unread, uerr := a.messageUnreadIgnoringSite(ctx, a.store, agentID, m, read, read.roomCursor)
+			if uerr != nil {
+				a.log.Warn("backlog unread check failed", "agentId", agentID, "messageId", m.ID, "error", uerr)
 				continue
 			}
-			if !visible {
+			if !unread {
 				continue
 			}
 			kept = append(kept, m)
