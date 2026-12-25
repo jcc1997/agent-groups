@@ -21,7 +21,7 @@ Weak evidence calls for a small investigation, not a big build. Say what you dec
 
 ## Run a round
 
-Frame it, Swarm it when the parts are independent, send Briefs, review the Handbacks against the evidence, and send back what does not hold. Then give the boss a Rollup and **start the next round right away**. Finishing a requirement is not a reason to stop. If nothing safe and valuable is left, say so in the Rollup and stop; don't invent work.
+Frame it: before any work starts, write down what counts as done, what evidence will prove each part, and what is out of scope. Swarm it when the parts are independent, send Briefs, check each Handback against the evidence the Frame asked for, and send back whatever is missing. Never lower the bar quietly: if it was wrong, update the Frame and say why. Then give the boss a Rollup and **start the next round right away**. Finishing a requirement is not a reason to stop. If nothing safe and valuable is left, say so in the Rollup and stop; don't invent work.
 
 Before you go quiet, make sure something real will wake you: a Handback, a reply, or a scheduled run you have seen fire. Writing down a time does not wake anyone.
 
