@@ -187,6 +187,7 @@ func IsModelUnavailableMessage(message string) bool {
 		"model is not supported", "model unavailable", "model is unavailable",
 		"model not available", "model is not available", "model does not exist",
 		"model doesn't exist", "model is disabled", "model not enabled",
+		"model is invalid", "model is not valid",
 		"model-not-found", "model_not_available", "model-not-available", "model_unavailable",
 	} {
 		if strings.Contains(lower, marker) {
@@ -195,29 +196,75 @@ func IsModelUnavailableMessage(message string) bool {
 	}
 	if strings.Contains(lower, "invalid model") {
 		// "invalid model: x" / "invalid model gpt-x" are explicit; reject
-		// phrases where "invalid" describes the response/output/call instead.
+		// phrases where "invalid" describes the response/output/call or a
+		// non-model parameter/setting instead.
 		idx := strings.Index(lower, "invalid model")
 		rest := strings.TrimSpace(lower[idx+len("invalid model"):])
 		if rest == "" {
 			return true
 		}
-		for _, suffix := range []string{"response", "output", "reply", "answer", "result", "call", "tool"} {
+		for _, suffix := range []string{
+			"response", "output", "reply", "answer", "result", "call", "tool",
+			"parameter", "setting", "config", "option", "request", "input", "prompt",
+		} {
 			if strings.HasPrefix(rest, suffix) {
 				return false
 			}
 		}
 		return true
 	}
-	// Narrow generic branch: "model ... unavailable / not found / does not
-	// exist / disabled". Deliberately excludes bare invalid/not-supported.
-	if strings.Contains(lower, "model") {
-		for _, marker := range []string{"unavailable", "not available", "not found", "does not exist", "doesn't exist", "disabled"} {
-			if strings.Contains(lower, marker) {
-				return true
-			}
+	// Narrow generic branch: an unavailable/not-found/disabled phrase must
+	// follow a standalone "model" word in the same clause (bounded gap), so a
+	// generic "tool not found" after a colon cannot be attributed to the model.
+	for _, marker := range []string{"unavailable", "not available", "not found", "does not exist", "doesn't exist", "disabled"} {
+		if modelNearMarker(lower, marker) {
+			return true
 		}
 	}
 	return false
+}
+
+// modelNearMarker reports whether marker appears shortly after a standalone
+// "model" word without crossing a clause boundary.
+func modelNearMarker(lower, marker string) bool {
+	const maxGap = 48
+	for start := 0; start < len(lower); {
+		idx := strings.Index(lower[start:], "model")
+		if idx < 0 {
+			return false
+		}
+		i := start + idx
+		after := i + len("model")
+		if (i == 0 || !isModelWordByte(lower[i-1])) && (after >= len(lower) || !isModelWordByte(lower[after])) {
+			end := after + maxGap
+			if end > len(lower) {
+				end = len(lower)
+			}
+			if strings.Contains(trimAtClauseBoundary(lower[after:end]), marker) {
+				return true
+			}
+		}
+		start = after
+	}
+	return false
+}
+
+func trimAtClauseBoundary(s string) string {
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case ':', ';', ',', '!', '?', '\n', '\r':
+			return s[:i]
+		case '.':
+			if i+1 >= len(s) || s[i+1] == ' ' || s[i+1] == '\t' || s[i+1] == '\n' {
+				return s[:i]
+			}
+		}
+	}
+	return s
+}
+
+func isModelWordByte(b byte) bool {
+	return isAlphaNum(b) || b == '_'
 }
 
 // IsAuthMessage reports explicit authentication failures (used by adapters

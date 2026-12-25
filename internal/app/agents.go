@@ -301,16 +301,21 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 			if msg == "" {
 				msg = "agent start failed"
 			}
-			a.setLastErrorWithCode(agentID, msg, code)
 			// A retry/restart stopped an errored agent before validation; on a
 			// pre-start failure restore status=error and publish so failed
-			// recovery stays visibly errored (never stranded as stopped).
-			if uerr := a.store.UpdateAgentStatus(ctx, agentID, shared.AgentError, "", nowString()); uerr != nil {
+			// recovery stays visibly errored (never stranded as stopped). Only
+			// transition from stopped/error so a concurrent archive/stop is not
+			// overwritten.
+			restored, uerr := a.store.UpdateAgentStatusFrom(ctx, agentID, shared.AgentError, "", nowString(),
+				[]string{shared.AgentStopped, shared.AgentError})
+			if uerr != nil {
 				a.log.Warn("restore agent error status failed", "agentId", agentID, "error", uerr)
+			} else if restored {
+				a.setLastErrorWithCode(agentID, msg, code)
+				a.recordRecoveryFailure(ctx, agentID, msg, code)
+				a.recordRecoveryAttempt(ctx, agentID, recoveryAction, recoveryResultFailed, false)
+				a.publishAgentStatus(ctx, agentID, "start failed")
 			}
-			a.recordRecoveryFailure(ctx, agentID, msg, code)
-			a.recordRecoveryAttempt(ctx, agentID, recoveryAction, recoveryResultFailed, false)
-			a.publishAgentStatus(ctx, agentID, "start failed")
 		}
 		return shared.Agent{}, err
 	}
@@ -322,16 +327,16 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 	if agent.Role == shared.RoleNiuma && agent.LeaderID != "" {
 		leader, lfound, lerr := a.store.GetAgent(ctx, agent.LeaderID)
 		if lerr != nil {
-			return shared.Agent{}, internal(lerr)
+			return failPreStart(internal(lerr))
 		}
 		if lfound && leader.Role == shared.RoleLeader {
 			leaderEff, _, _, derr := a.effectiveConfigFor(ctx, leader)
 			if derr != nil {
-				return shared.Agent{}, derr
+				return failPreStart(derr)
 			}
 			count, cerr := a.activeNiumaCount(ctx, agent.LeaderID, agent.ID)
 			if cerr != nil {
-				return shared.Agent{}, internal(cerr)
+				return failPreStart(internal(cerr))
 			}
 			if count >= leaderEff.MaxNiuma {
 				return failPreStart(maxNiumaReached(leaderEff.MaxNiuma))
@@ -345,7 +350,7 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 	if a.nodeExecution {
 		eff, _, _, derr := a.effectiveConfigFor(ctx, agent)
 		if derr != nil {
-			return shared.Agent{}, derr
+			return failPreStart(derr)
 		}
 		targetRuntime := firstNonEmpty(eff.Runtime, agent.Runtime)
 		node, nerr := a.validateNodeForStart(ctx, agent, targetRuntime)
@@ -356,7 +361,7 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 			// Pin legacy rows (created before placement) to the resolved default
 			// so broker routing does not drift between calls.
 			if err := a.store.UpdateAgentNode(ctx, agent.ID, node.ID, nowString()); err != nil {
-				return shared.Agent{}, internal(err)
+				return failPreStart(internal(err))
 			}
 			agent.NodeID = node.ID
 		}
@@ -374,7 +379,7 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 	}
 	now := nowString()
 	if err := a.store.UpdateAgentStatus(ctx, agentID, shared.AgentStarting, "", now); err != nil {
-		return shared.Agent{}, internal(err)
+		return failPreStart(internal(err))
 	}
 	if err := a.runtime.Spawn(ctx, spec); err != nil {
 		code := errorCodeOf(err)

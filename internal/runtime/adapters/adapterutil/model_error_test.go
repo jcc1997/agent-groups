@@ -24,6 +24,11 @@ func TestNormalizeModelUnavailableError(t *testing.T) {
 		{"invalid model response not unavailable", "RUNTIME_ERROR", "invalid model response", false, "RUNTIME_ERROR", false},
 		{"reasoning unsupported not unavailable", "RUNTIME_ERROR", "reasoning_effort is not supported with this model", true, "RUNTIME_ERROR", true},
 		{"tool model unsupported not unavailable", "RUNTIME_ERROR", "tool call not supported by this model", true, "RUNTIME_ERROR", true},
+		{"invalid model parameter not unavailable", "RUNTIME_ERROR", "invalid model parameter: temperature", true, "RUNTIME_ERROR", true},
+		{"invalid model settings not unavailable", "RUNTIME_ERROR", "invalid model settings", true, "RUNTIME_ERROR", true},
+		{"model colon tool not found not unavailable", "RUNTIME_ERROR", "model gpt-4: tool not found", true, "RUNTIME_ERROR", true},
+		{"model is invalid unavailable", "RUNTIME_ERROR", "model is invalid", true, "MODEL_UNAVAILABLE", false},
+		{"model named not found unavailable", "RUNTIME_ERROR", "model gpt-4 not found", false, "MODEL_UNAVAILABLE", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

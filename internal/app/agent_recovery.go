@@ -17,7 +17,7 @@ import (
 // agent stuck in error even after the node process was idle again. I3 allows one
 // narrow, audited error->idle transition when there is positive evidence that
 // the runtime is healthy, bounded by an hourly quota. It never changes the
-// global state machine: only this path calls UpdateAgentStatusFrom(from=[error]).
+// global state machine: only this path performs the error->idle recovery.
 
 const (
 	// defaultAgentRecoveryPerHour bounds how often one agent may be reconciled

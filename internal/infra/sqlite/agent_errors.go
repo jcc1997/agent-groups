@@ -67,11 +67,12 @@ func (c *conn) GetLatestAgentErrorEvent(ctx context.Context, agentID string) (sh
 	return e, true, nil
 }
 
-// UpdateAgentErrorEvent writes the mutable recovery progress of an episode.
+// UpdateAgentErrorEvent writes the mutable recovery progress and latest
+// target metadata of an episode.
 func (c *conn) UpdateAgentErrorEvent(ctx context.Context, e shared.AgentErrorEvent) error {
 	_, err := c.exec(ctx,
-		`UPDATE agent_error_events SET attempts = ?, recovery_action = ?, recovery_result = ?, recovered_at = ?, message = ?, kind = ?, code = ? WHERE id = ?`,
-		e.Attempts, e.RecoveryAction, e.RecoveryResult, nullable(e.RecoveredAt), e.Message, e.Kind, e.Code, e.ID)
+		`UPDATE agent_error_events SET runtime = ?, model = ?, node_id = ?, at = ?, attempts = ?, recovery_action = ?, recovery_result = ?, recovered_at = ?, message = ?, kind = ?, code = ? WHERE id = ?`,
+		e.Runtime, e.Model, e.NodeID, e.At, e.Attempts, e.RecoveryAction, e.RecoveryResult, nullable(e.RecoveredAt), e.Message, e.Kind, e.Code, e.ID)
 	return err
 }
 

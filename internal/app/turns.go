@@ -158,6 +158,10 @@ func (a *App) enqueueSystemReminder(agentID, text string) {
 	a.dispatcher.enqueueSystem(agentID, text)
 }
 
+func (a *App) enqueueSystemReminderWithRollback(agentID, text string, onFailure func()) {
+	a.dispatcher.enqueueSystemWithRollback(agentID, text, onFailure)
+}
+
 // currentRoomIDForTurn returns the room the agent last acted on (for turn
 // finish projection when no visible message was posted: keep its current site).
 func (a *App) currentRoomIDForTurn(ctx context.Context, agentID string) string {
