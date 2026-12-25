@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -952,5 +953,228 @@ func TestIssueT2BossNotificationsAndChanges(t *testing.T) {
 		if !hasSummary(want) {
 			t.Fatalf("changes missing lifecycle summary %q: %+v", want, changes)
 		}
+	}
+}
+
+// TestIssueT2StrictArgsNoSideEffects covers strict work-tool argument keys:
+// issue_update rejects unknown/alias keys (snake_case, case variants,
+// acceptance/constraints, arbitrary) with BAD_ARG naming them, and Leader
+// known extra fields (even empty/null) with FORBIDDEN as a whole call. No
+// path may write state, audit rows, SSE or work.changed notices. Same-family
+// work tools also reject unknown keys instead of silently dropping them.
+func TestIssueT2StrictArgsNoSideEffects(t *testing.T) {
+	f := newIssueT2Fixture(t)
+	env := f.env
+	created := f.create(t, map[string]any{"projectId": f.p1, "title": "strict-args", "ownerAgentId": f.leaderA})
+	issueID := created["id"].(string)
+	before := f.stored(t, issueID)
+	auditTotal := func() int {
+		t.Helper()
+		var n int
+		if err := env.db.QueryRow(`SELECT COUNT(*) FROM audit_log`).Scan(&n); err != nil {
+			t.Fatalf("count audit_log: %v", err)
+		}
+		return n
+	}
+	projectIssueCount := func() int {
+		t.Helper()
+		list, err := env.store.ListIssues(f.ctx, f.p1)
+		if err != nil {
+			t.Fatalf("list issues: %v", err)
+		}
+		return len(list)
+	}
+	auditBefore := auditTotal()
+	eventBefore := env.app.Bus().LastID()
+	cosNoticesBefore := len(issueT2NoticePayloads(t, env, f.cosID))
+	leaderNoticesBefore := len(issueT2NoticePayloads(t, env, f.leaderA))
+	issuesBefore := projectIssueCount()
+
+	for _, tc := range []struct {
+		name  string
+		actor string
+		args  map[string]any
+		code  string
+		msg   string
+	}{
+		{"leader snake owner", f.leaderA, map[string]any{"issueId": issueID, "frame": "X", "owner_agent_id": f.leaderB}, shared.CodeBadArg, "owner_agent_id"},
+		{"leader upper owner", f.leaderA, map[string]any{"issueId": issueID, "frame": "X", "OWNERAGENTID": f.leaderB}, shared.CodeBadArg, "OWNERAGENTID"},
+		{"leader mixed owner", f.leaderA, map[string]any{"issueId": issueID, "frame": "X", "OwnerAgentId": f.leaderB}, shared.CodeBadArg, "OwnerAgentId"},
+		{"leader acceptance", f.leaderA, map[string]any{"issueId": issueID, "frame": "X", "acceptance": "legacy"}, shared.CodeBadArg, "acceptance"},
+		{"leader constraints", f.leaderA, map[string]any{"issueId": issueID, "frame": "X", "constraints": "legacy"}, shared.CodeBadArg, "constraints"},
+		{"leader bogus", f.leaderA, map[string]any{"issueId": issueID, "frame": "X", "bogusKey": true}, shared.CodeBadArg, "bogusKey"},
+		{"leader known title", f.leaderA, map[string]any{"issueId": issueID, "title": "hijack"}, shared.CodeForbidden, ""},
+		{"leader frame + ownerAgentId", f.leaderA, map[string]any{"issueId": issueID, "frame": "X", "ownerAgentId": f.leaderB}, shared.CodeForbidden, ""},
+		{"leader frame + ownerAgentId null", f.leaderA, map[string]any{"issueId": issueID, "frame": "X", "ownerAgentId": nil}, shared.CodeForbidden, ""},
+		{"leader frame + title null", f.leaderA, map[string]any{"issueId": issueID, "frame": "X", "title": nil}, shared.CodeForbidden, ""},
+		{"leader frame + status null", f.leaderA, map[string]any{"issueId": issueID, "frame": "X", "status": nil}, shared.CodeForbidden, ""},
+		{"leader frame + archived false", f.leaderA, map[string]any{"issueId": issueID, "frame": "X", "archived": false}, shared.CodeForbidden, ""},
+		{"cos snake owner", f.cosID, map[string]any{"issueId": issueID, "owner_agent_id": f.leaderB}, shared.CodeBadArg, "owner_agent_id"},
+		{"cos upper owner", f.cosID, map[string]any{"issueId": issueID, "OWNERAGENTID": f.leaderB}, shared.CodeBadArg, "OWNERAGENTID"},
+		{"cos acceptance", f.cosID, map[string]any{"issueId": issueID, "acceptance": "legacy"}, shared.CodeBadArg, "acceptance"},
+		{"cos constraints", f.cosID, map[string]any{"issueId": issueID, "constraints": "legacy"}, shared.CodeBadArg, "constraints"},
+		{"cos unknown", f.cosID, map[string]any{"issueId": issueID, "bogus": 1}, shared.CodeBadArg, "bogus"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, toolErr := env.callTool(tc.actor, "issue_update", tc.args)
+			if toolErr == nil || toolErr.Code != tc.code {
+				t.Fatalf("issue_update %s = %v, want %s", tc.name, toolErr, tc.code)
+			}
+			if tc.msg != "" && !strings.Contains(toolErr.Message, tc.msg) {
+				t.Fatalf("issue_update %s message = %q, want containing %q", tc.name, toolErr.Message, tc.msg)
+			}
+		})
+	}
+
+	// Same-family work tools reject unknown/alias argument keys before any
+	// lookup/write instead of silently dropping them.
+	for _, tc := range []struct {
+		name  string
+		tool  string
+		actor string
+		args  map[string]any
+		key   string
+	}{
+		{"issue_create alias", "issue_create", f.cosID, map[string]any{"projectId": f.p1, "title": "bad-create", "owner_agent_id": f.leaderB}, "owner_agent_id"},
+		{"issue_list unknown", "issue_list", f.worker, map[string]any{"projectId": f.p1, "bogus": true}, "bogus"},
+		{"issue_read unknown", "issue_read", f.worker, map[string]any{"issueId": issueID, "extra": true}, "extra"},
+		{"project_read unknown", "project_read", f.leaderA, map[string]any{"projectId": f.p1, "bogus": true}, "bogus"},
+		{"task_create alias", "task_create", f.leaderA, map[string]any{"issueId": issueID, "title": "bad-task", "owner_agent_id": f.worker}, "owner_agent_id"},
+		{"acceptance_submit unknown", "acceptance_submit", f.leaderA, map[string]any{"issueId": issueID, "summary": "bad", "unknownKey": true}, "unknownKey"},
+	} {
+		_, toolErr := env.callTool(tc.actor, tc.tool, tc.args)
+		if toolErr == nil || toolErr.Code != shared.CodeBadArg || !strings.Contains(toolErr.Message, "unknown argument(s)") || !strings.Contains(toolErr.Message, tc.key) {
+			t.Fatalf("%s: want BAD_ARG naming %q, got %v", tc.name, tc.key, toolErr)
+		}
+	}
+
+	if after := f.stored(t, issueID); !reflect.DeepEqual(before, after) {
+		t.Fatalf("rejected strict calls changed issue:\nbefore=%+v\nafter=%+v", before, after)
+	}
+	if got := auditTotal(); got != auditBefore {
+		t.Fatalf("rejected strict calls wrote audit rows: %d -> %d", auditBefore, got)
+	}
+	if got := env.app.Bus().LastID(); got != eventBefore {
+		t.Fatalf("rejected strict calls published SSE: bus %d -> %d", eventBefore, got)
+	}
+	if got := len(issueT2NoticePayloads(t, env, f.cosID)); got != cosNoticesBefore {
+		t.Fatalf("rejected strict calls sent CoS notices: %d -> %d", cosNoticesBefore, got)
+	}
+	if got := len(issueT2NoticePayloads(t, env, f.leaderA)); got != leaderNoticesBefore {
+		t.Fatalf("rejected strict calls sent Leader notices: %d -> %d", leaderNoticesBefore, got)
+	}
+	if got := projectIssueCount(); got != issuesBefore {
+		t.Fatalf("rejected strict issue_create changed issue count: %d -> %d", issuesBefore, got)
+	}
+}
+
+// TestIssueT2CancelClosedAtAndReopen covers point 3: cancelling an
+// accepted/closed issue (Boss cancel, Boss PATCH, CoS issue_update) refreshes
+// closed_at to the new cancellation time; reopening clears closed_at.
+func TestIssueT2CancelClosedAtAndReopen(t *testing.T) {
+	f := newIssueT2Fixture(t)
+	env := f.env
+	oldClosed := "2020-01-01T00:00:00Z"
+	seedTerminal := func(title, status string) string {
+		t.Helper()
+		created := f.create(t, map[string]any{"projectId": f.p1, "title": title, "ownerAgentId": f.leaderA})
+		id := created["id"].(string)
+		if err := env.store.SetIssueStatus(f.ctx, id, status, oldClosed, oldClosed); err != nil {
+			t.Fatalf("seed %s %s: %v", title, status, err)
+		}
+		got := f.stored(t, id)
+		if got.Status != status || got.ClosedAt != oldClosed {
+			t.Fatalf("seed %s = %+v, want status=%s closedAt=%s", title, got, status, oldClosed)
+		}
+		return id
+	}
+	assertFreshCancel := func(label string, got shared.Issue) {
+		t.Helper()
+		if got.Status != shared.IssueCancelled {
+			t.Fatalf("%s status = %q, want cancelled", label, got.Status)
+		}
+		if got.ClosedAt == "" || got.ClosedAt == oldClosed {
+			t.Fatalf("%s closedAt = %q, want refreshed (old=%q)", label, got.ClosedAt, oldClosed)
+		}
+		stored := f.stored(t, got.ID)
+		if stored.Status != shared.IssueCancelled || stored.ClosedAt != got.ClosedAt {
+			t.Fatalf("%s stored = %+v, want cancelled closedAt=%q", label, stored, got.ClosedAt)
+		}
+	}
+
+	// 1) Boss cancel: accepted -> cancelled refreshes closed_at.
+	acceptedBossCancel := seedTerminal("accepted-boss-cancel", shared.IssueAccepted)
+	res, err := env.app.BossCancelIssue(f.ctx, acceptedBossCancel, "cancel accepted")
+	if err != nil {
+		t.Fatalf("BossCancelIssue accepted: %v", err)
+	}
+	assertFreshCancel("BossCancelIssue accepted", res)
+
+	// 2) Boss PATCH status cancelled: closed -> cancelled refreshes closed_at.
+	closedPatchCancel := seedTerminal("closed-patch-cancel", shared.IssueClosed)
+	cancelStatus := shared.IssueCancelled
+	res, err = env.app.BossUpdateIssue(f.ctx, closedPatchCancel, IssuePatchInput{Status: &cancelStatus})
+	if err != nil {
+		t.Fatalf("BossUpdateIssue closed->cancelled: %v", err)
+	}
+	assertFreshCancel("BossUpdateIssue closed->cancelled", res)
+
+	// 3) CoS issue_update status=cancelled: accepted -> cancelled refreshes closed_at.
+	acceptedCosCancel := seedTerminal("accepted-cos-cancel", shared.IssueAccepted)
+	cosOut, toolErr := env.callToolFull(f.cosID, "issue_update", map[string]any{
+		"issueId": acceptedCosCancel, "status": shared.IssueCancelled,
+	})
+	if toolErr != nil {
+		t.Fatalf("cos issue_update accepted->cancelled: %v", toolErr)
+	}
+	cosMap := cosOut.(map[string]any)
+	if cosMap["status"] != shared.IssueCancelled {
+		t.Fatalf("cos cancel result status = %v", cosMap["status"])
+	}
+	assertFreshCancel("CoS issue_update accepted->cancelled", f.stored(t, acceptedCosCancel))
+	// CoS issue_update reopen cancelled -> open also clears closed_at.
+	if _, toolErr := env.callToolFull(f.cosID, "issue_update", map[string]any{
+		"issueId": acceptedCosCancel, "status": shared.IssueOpen,
+	}); toolErr != nil {
+		t.Fatalf("cos issue_update cancelled->open: %v", toolErr)
+	}
+	if stored := f.stored(t, acceptedCosCancel); stored.Status != shared.IssueOpen || stored.ClosedAt != "" {
+		t.Fatalf("cos issue_update reopen stored = %+v, want open + empty closedAt", stored)
+	}
+
+	// 4) Reopen cancelled -> open clears closed_at.
+	reopened, err := env.app.BossReopenIssue(f.ctx, acceptedBossCancel)
+	if err != nil {
+		t.Fatalf("BossReopenIssue cancelled: %v", err)
+	}
+	if reopened.Status != shared.IssueOpen || reopened.ClosedAt != "" {
+		t.Fatalf("reopen cancelled = %+v, want open + empty closedAt", reopened)
+	}
+	if stored := f.stored(t, acceptedBossCancel); stored.Status != shared.IssueOpen || stored.ClosedAt != "" {
+		t.Fatalf("reopen cancelled stored = %+v, want open + empty closedAt", stored)
+	}
+
+	// 5) Reopen accepted -> open clears closed_at.
+	acceptedReopen := seedTerminal("accepted-reopen-clear", shared.IssueAccepted)
+	reopenedAccepted, err := env.app.BossReopenIssue(f.ctx, acceptedReopen)
+	if err != nil {
+		t.Fatalf("BossReopenIssue accepted: %v", err)
+	}
+	if reopenedAccepted.Status != shared.IssueOpen || reopenedAccepted.ClosedAt != "" {
+		t.Fatalf("reopen accepted = %+v, want open + empty closedAt", reopenedAccepted)
+	}
+	if stored := f.stored(t, acceptedReopen); stored.Status != shared.IssueOpen || stored.ClosedAt != "" {
+		t.Fatalf("reopen accepted stored = %+v, want open + empty closedAt", stored)
+	}
+
+	// 6) An already-cancelled issue's closed_at stays pinned when a later
+	// non-status update (title) happens.
+	cancelled := seedTerminal("cancelled-title", shared.IssueCancelled)
+	edited := f.update(t, cancelled, map[string]any{"title": "cancelled-title-updated"})
+	if edited["status"] != shared.IssueCancelled {
+		t.Fatalf("cancelled title update status = %v", edited["status"])
+	}
+	if stored := f.stored(t, cancelled); stored.Status != shared.IssueCancelled || stored.ClosedAt != oldClosed {
+		t.Fatalf("already cancelled title update changed closedAt: %+v", stored)
 	}
 }

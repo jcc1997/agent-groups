@@ -74,6 +74,16 @@ func TestIssueOwnerAPIAndBossOverrideHTTP(t *testing.T) {
 	leaderA, tokenA, _ := env.createLeader("Leader A", "dsh", "")
 	leaderB, tokenB, _ := env.createLeader("Leader B", "dsh", "")
 	leaderC, _, _ := env.createLeader("Leader C", "dsh", "")
+	cosStatus, cosBody := env.do(http.MethodPost, "/api/v1/cos", env.boss, map[string]any{"runtime": "fake"})
+	if cosStatus != http.StatusOK {
+		t.Fatalf("create cos = %d %v", cosStatus, cosBody)
+	}
+	cosData := cosBody["data"].(map[string]any)
+	cosID := cosData["agent"].(map[string]any)["id"].(string)
+	cosToken := cosData["token"].(string)
+	if cosID == "" || cosToken == "" {
+		t.Fatalf("incomplete cos create response: %v", cosData)
+	}
 
 	projData, errPayload := env.createProjectAsBoss(map[string]any{"name": "owner-http"})
 	if errPayload != nil {
@@ -132,27 +142,25 @@ func TestIssueOwnerAPIAndBossOverrideHTTP(t *testing.T) {
 	}
 	requireHubReqProjection(t, readData.(map[string]any)["issue"].(map[string]any), leaderA, "active", "Leader A", true, []string{taskID})
 
-	// --- MCP guard: another leader cannot claim or start work (actionable) ---
+	// --- MCP guard: another leader cannot claim (issue_owner is CoS-only)
+	// or start work on an in-flight issue; the role gate writes nothing. ---
 	_, errPayload = env.toolData(tokenB, "issue_owner", map[string]any{
 		"issueId": reqID, "action": "claim", "reason": "try to take over",
 	})
 	if errPayload == nil {
 		t.Fatalf("leader B claim on in-flight issue: want error")
 	}
-	if errPayload["code"] != shared.CodeForbidden {
-		t.Fatalf("claim on in-flight code = %v, want %s (%v)", errPayload["code"], shared.CodeForbidden, errPayload)
+	if errPayload["code"] != shared.CodeToolForbidden {
+		t.Fatalf("leader claim on in-flight code = %v, want %s (%v)", errPayload["code"], shared.CodeToolForbidden, errPayload)
 	}
-	if msg, _ := errPayload["message"].(string); !strings.Contains(msg, "in-flight") || !strings.Contains(msg, "Leader A") ||
-		!strings.Contains(msg, "1 in-progress task(s): "+taskID) {
-		t.Fatalf("claim on in-flight message = %q", msg)
+	if msg, _ := errPayload["message"].(string); !strings.Contains(msg, "cos") {
+		t.Fatalf("leader claim message = %q, want CoS-only", msg)
 	}
-	if hint, _ := errPayload["hint"].(string); !strings.Contains(hint, "Boss") || !strings.Contains(hint, "/api/v1/issues/"+reqID+"/owner") {
-		t.Fatalf("claim on in-flight hint = %q", hint)
+	status, body = env.do(http.MethodGet, "/api/v1/issues/"+reqID, env.boss, nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET issue after rejected leader claim = %d %v", status, body)
 	}
-	details, _ := errPayload["details"].(map[string]any)
-	if details["protected"] != true || details["ownerAgentId"] != leaderA || details["inFlight"] != true {
-		t.Fatalf("claim on in-flight details = %#v", errPayload["details"])
-	}
+	requireHubReqProjection(t, body["data"].(map[string]any)["issue"].(map[string]any), leaderA, "active", "Leader A", true, []string{taskID})
 
 	_, errPayload = env.toolData(tokenB, "task_create", map[string]any{"issueId": reqID, "title": "hijack work"})
 	if errPayload == nil || errPayload["code"] != shared.CodeForbidden {
@@ -220,8 +228,20 @@ func TestIssueOwnerAPIAndBossOverrideHTTP(t *testing.T) {
 	}
 	requireHubReqProjection(t, body["data"].(map[string]any)["issue"].(map[string]any), leaderC, "active", "Leader C", true, []string{taskID})
 	_, errPayload = env.toolData(tokenB, "issue_owner", map[string]any{"issueId": reqID, "action": "claim"})
-	if errPayload == nil || errPayload["code"] != shared.CodeForbidden {
-		t.Fatalf("non-Boss claim after override = %v, want FORBIDDEN", errPayload)
+	if errPayload == nil || errPayload["code"] != shared.CodeToolForbidden {
+		t.Fatalf("leader claim after override = %v, want TOOL_FORBIDDEN", errPayload)
+	}
+	// The CoS ownership path is not blocked by in-flight work; a no-op claim
+	// to the current owner succeeds without writing an audit row.
+	cosNoop, errPayload := env.toolData(cosToken, "issue_owner", map[string]any{
+		"issueId": reqID, "action": "claim", "ownerAgentId": leaderC, "reason": "cos confirms current owner",
+	})
+	if errPayload != nil {
+		t.Fatalf("cos no-op claim after override: %v", errPayload)
+	}
+	if got := cosNoop.(map[string]any); got["changed"] != false || got["previousOwnerAgentId"] != leaderC ||
+		got["issue"].(map[string]any)["ownerAgentId"] != leaderC {
+		t.Fatalf("cos no-op claim after override result = %v", got)
 	}
 
 	// --- Boss audit read: actor/when/from/to/reason/scope ---
@@ -283,13 +303,19 @@ func TestIssueOwnerAPIAndBossOverrideHTTP(t *testing.T) {
 		t.Fatalf("newest owner audit = %v", newest)
 	}
 
-	// --- after release, the MCP ownership path can claim the unowned
-	// issue; the claim is audited too ---
-	claimed, errPayload := env.toolData(tokenB, "issue_owner", map[string]any{
-		"issueId": reqID, "action": "claim", "reason": "claim after Boss release",
+	// --- after release, leaders still cannot call issue_owner; the CoS MCP
+	// ownership path claims the unowned issue for Leader B and is audited ---
+	_, errPayload = env.toolData(tokenB, "issue_owner", map[string]any{
+		"issueId": reqID, "action": "claim", "reason": "leader cannot claim after release",
+	})
+	if errPayload == nil || errPayload["code"] != shared.CodeToolForbidden {
+		t.Fatalf("leader claim after release = %v, want TOOL_FORBIDDEN", errPayload)
+	}
+	claimed, errPayload := env.toolData(cosToken, "issue_owner", map[string]any{
+		"issueId": reqID, "action": "claim", "ownerAgentId": leaderB, "reason": "claim after Boss release",
 	})
 	if errPayload != nil {
-		t.Fatalf("leader B claim after release: %v", errPayload)
+		t.Fatalf("cos claim after release: %v", errPayload)
 	}
 	claimedMap := claimed.(map[string]any)
 	if claimedMap["changed"] != true || claimedMap["action"] != "claim" || claimedMap["previousOwnerAgentId"] != "" ||
@@ -308,32 +334,61 @@ func TestIssueOwnerAPIAndBossOverrideHTTP(t *testing.T) {
 	}
 	claimAudit := audits[0].(map[string]any)
 	claimDetail, _ := claimAudit["detail"].(map[string]any)
-	if claimAudit["actorId"] != leaderB || claimAudit["action"] != "issue.claim" ||
+	if claimAudit["actorId"] != cosID || claimAudit["delegatedBy"] != shared.BossMemberID || claimAudit["action"] != "issue.claim" ||
 		claimDetail["from"] != "" || claimDetail["to"] != leaderB || claimDetail["fromOwnerStatus"] != "none" ||
 		claimDetail["reason"] != "claim after Boss release" {
 		t.Fatalf("claim audit = %v", claimAudit)
 	}
 
-	// The claimed issue is active/in-flight again: leader A is blocked.
+	// The claimed issue is active/in-flight again: leaders are rejected both
+	// by the CoS-only role gate and by the in-flight guard on work tools.
 	_, errPayload = env.toolData(tokenA, "issue_owner", map[string]any{"issueId": reqID, "action": "release"})
+	if errPayload == nil || errPayload["code"] != shared.CodeToolForbidden {
+		t.Fatalf("leader A release after B claim = %v, want TOOL_FORBIDDEN", errPayload)
+	}
+	if msg, _ := errPayload["message"].(string); !strings.Contains(msg, "cos") {
+		t.Fatalf("leader A release role-gate message = %q", msg)
+	}
+	_, errPayload = env.toolData(tokenA, "task_create", map[string]any{"issueId": reqID, "title": "leader A blocked work"})
 	if errPayload == nil || errPayload["code"] != shared.CodeForbidden {
-		t.Fatalf("leader A release after B claim = %v, want FORBIDDEN", errPayload)
+		t.Fatalf("leader A task_create on B in-flight issue = %v, want FORBIDDEN", errPayload)
 	}
 	if msg, _ := errPayload["message"].(string); !strings.Contains(msg, "in-flight") || !strings.Contains(msg, "Leader B") {
-		t.Fatalf("leader A release guard message = %q", msg)
+		t.Fatalf("leader A in-flight task_create message = %q", msg)
+	}
+	// The CoS may transfer the issue even while it is in flight.
+	cosTransfer, errPayload := env.toolData(cosToken, "issue_owner", map[string]any{
+		"issueId": reqID, "action": "transfer", "ownerAgentId": leaderA, "reason": "cos rebalances in-flight work",
+	})
+	if errPayload != nil {
+		t.Fatalf("cos transfer in-flight: %v", errPayload)
+	}
+	if got := cosTransfer.(map[string]any); got["changed"] != true || got["action"] != "transfer" ||
+		got["previousOwnerAgentId"] != leaderB || got["issue"].(map[string]any)["ownerAgentId"] != leaderA {
+		t.Fatalf("cos transfer in-flight result = %v", got)
 	}
 }
 
 // TestIssueOwnerNonInFlightLeaderAndUpdateRejectionHTTP covers the
 // corrected policy end to end over the real router + MCP: ownerRunning alone
-// does not make an issue in flight; another leader may claim/transfer a
-// non-in-flight issue owned by an active leader; and issue_update
-// rejects an ownerAgentId key with BAD_ARG and no side effect.
+// does not make an issue in flight; leader/Niuma issue_owner calls are
+// TOOL_FORBIDDEN; the CoS may claim/transfer/release non-in-flight and
+// in-flight issues; and issue_update rejects known extra keys (FORBIDDEN)
+// and unknown/alias keys (BAD_ARG) with no side effect.
 func TestIssueOwnerNonInFlightLeaderAndUpdateRejectionHTTP(t *testing.T) {
 	env := newTestEnv(t)
 	leaderA, tokenA, _ := env.createLeader("Leader A", "dsh", "")
 	leaderB, tokenB, _ := env.createLeader("Leader B", "dsh", "")
 	leaderC, tokenC, _ := env.createLeader("Leader C", "dsh", "")
+	cosStatus, cosBody := env.do(http.MethodPost, "/api/v1/cos", env.boss, map[string]any{"runtime": "fake"})
+	if cosStatus != http.StatusOK {
+		t.Fatalf("create cos = %d %v", cosStatus, cosBody)
+	}
+	cosData := cosBody["data"].(map[string]any)
+	cosToken := cosData["token"].(string)
+	if cosData["agent"].(map[string]any)["id"] == nil || cosToken == "" {
+		t.Fatalf("incomplete cos create response: %v", cosData)
+	}
 
 	projData, errPayload := env.createProjectAsBoss(map[string]any{"name": "owner-nonflight-http"})
 	if errPayload != nil {
@@ -362,80 +417,126 @@ func TestIssueOwnerNonInFlightLeaderAndUpdateRejectionHTTP(t *testing.T) {
 		t.Fatalf("ownerRunning-only projection = %v", detail)
 	}
 
-	// Another leader may claim the active-other, non-in-flight issue
-	// even while the current owner agent happens to be running.
-	claimData, errPayload := env.toolData(tokenB, "issue_owner", map[string]any{
+	// Leaders cannot call issue_owner (CoS-only): leader B's claim is
+	// TOOL_FORBIDDEN with no write, even though the issue is not in flight.
+	_, errPayload = env.toolData(tokenB, "issue_owner", map[string]any{
 		"issueId": reqID, "action": "claim", "reason": "owner is only running, no in-progress task",
 	})
+	if errPayload == nil || errPayload["code"] != shared.CodeToolForbidden {
+		t.Fatalf("leader B claim non-in-flight issue = %v, want TOOL_FORBIDDEN", errPayload)
+	}
+	if msg, _ := errPayload["message"].(string); !strings.Contains(msg, "cos") {
+		t.Fatalf("leader B claim role-gate message = %q", msg)
+	}
+	status, body = env.do(http.MethodGet, "/api/v1/issues/"+reqID, env.boss, nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET issue after rejected leader claim = %d %v", status, body)
+	}
+	stillOwned := body["data"].(map[string]any)["issue"].(map[string]any)
+	if stillOwned["ownerAgentId"] != leaderA || stillOwned["ownerStatus"] != "active" || stillOwned["ownerName"] != "Leader A" ||
+		stillOwned["ownerRunning"] != true || stillOwned["inFlight"] != false || stillOwned["title"] != "nonflight-req" {
+		t.Fatalf("rejected leader claim changed issue/projection = %v", stillOwned)
+	}
+	// The CoS may claim the active-other non-in-flight issue even while the
+	// current owner agent happens to be running.
+	claimData, errPayload := env.toolData(cosToken, "issue_owner", map[string]any{
+		"issueId": reqID, "action": "claim", "ownerAgentId": leaderB, "reason": "owner is only running, no in-progress task",
+	})
 	if errPayload != nil {
-		t.Fatalf("leader B claim non-in-flight issue: %v", errPayload)
+		t.Fatalf("cos claim non-in-flight issue: %v", errPayload)
 	}
 	claimed := claimData.(map[string]any)
 	if claimed["changed"] != true || claimed["action"] != "claim" || claimed["previousOwnerAgentId"] != leaderA {
-		t.Fatalf("leader B claim result = %v", claimed)
+		t.Fatalf("cos claim result = %v", claimed)
 	}
 	requireHubReqProjection(t, claimed["issue"].(map[string]any), leaderB, "active", "Leader B", false, nil)
 	if err := env.store.UpdateAgentStatus(context.Background(), leaderA, shared.AgentIdle, "sess-nonflight", time.Now().UTC().Format(time.RFC3339)); err != nil {
 		t.Fatalf("reset leader A idle: %v", err)
 	}
 
-	// T2 matrix: a leader sending ownerAgentId (with title) is FORBIDDEN as a
-	// whole call; nothing from that call may be applied.
-	_, errPayload = env.toolData(tokenB, "issue_update", map[string]any{
-		"issueId": reqID, "title": "should-not-apply", "ownerAgentId": leaderA,
-	})
-	if errPayload == nil {
-		t.Fatalf("issue_update with ownerAgentId: want FORBIDDEN")
-	}
-	if errPayload["code"] != shared.CodeForbidden {
-		t.Fatalf("issue_update with ownerAgentId code = %v, want FORBIDDEN", errPayload["code"])
-	}
-	if msg, _ := errPayload["message"].(string); !strings.Contains(msg, "leader") {
-		t.Fatalf("issue_update ownerAgentId message = %q", msg)
+	// T2 matrix: a leader sending a known extra field (e.g. title or
+	// ownerAgentId) is FORBIDDEN as a whole call; unknown/alias keys are
+	// BAD_ARG named as unknown; neither writes anything.
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		code string
+		msg  string
+	}{
+		{"known title+ownerAgentId", map[string]any{"issueId": reqID, "title": "should-not-apply", "ownerAgentId": leaderA}, shared.CodeForbidden, ""},
+		{"known ownerAgentId null", map[string]any{"issueId": reqID, "ownerAgentId": nil}, shared.CodeForbidden, ""},
+		{"snake owner_agent_id", map[string]any{"issueId": reqID, "frame": "X", "owner_agent_id": leaderA}, shared.CodeBadArg, "owner_agent_id"},
+		{"case OWNERAGENTID", map[string]any{"issueId": reqID, "frame": "X", "OWNERAGENTID": leaderA}, shared.CodeBadArg, "OWNERAGENTID"},
+		{"acceptance", map[string]any{"issueId": reqID, "frame": "X", "acceptance": "legacy"}, shared.CodeBadArg, "acceptance"},
+		{"constraints", map[string]any{"issueId": reqID, "frame": "X", "constraints": "legacy"}, shared.CodeBadArg, "constraints"},
+		{"unknown key", map[string]any{"issueId": reqID, "frame": "X", "bogus": true}, shared.CodeBadArg, "bogus"},
+	} {
+		_, badPayload := env.toolData(tokenB, "issue_update", tc.args)
+		if badPayload == nil || badPayload["code"] != tc.code {
+			t.Fatalf("issue_update %s = %v, want %s", tc.name, badPayload, tc.code)
+		}
+		if msg, _ := badPayload["message"].(string); tc.msg != "" && !strings.Contains(msg, tc.msg) {
+			t.Fatalf("issue_update %s message = %q, want containing %q", tc.name, msg, tc.msg)
+		}
 	}
 	status, body = env.do(http.MethodGet, "/api/v1/issues/"+reqID, env.boss, nil)
 	if status != http.StatusOK {
 		t.Fatalf("GET issue after rejected update = %d", status)
 	}
 	after := body["data"].(map[string]any)["issue"].(map[string]any)
-	if after["ownerAgentId"] != leaderB || after["title"] != "nonflight-req" {
+	if after["ownerAgentId"] != leaderB || after["title"] != "nonflight-req" || after["frame"] != "" || after["status"] != shared.IssueDraft {
 		t.Fatalf("rejected issue_update changed issue = %v", after)
 	}
 
-	// Another active-other non-in-flight change: leader A transfers to C and
-	// leader C releases; both are allowed for leaders when nothing is in progress.
-	transferData, errPayload := env.toolData(tokenA, "issue_owner", map[string]any{
+	// Non-in-flight ownership changes are CoS-only too: leader A's transfer
+	// and leader C's release are TOOL_FORBIDDEN, while the CoS transfers to C
+	// and releases cleanly.
+	_, errPayload = env.toolData(tokenA, "issue_owner", map[string]any{
+		"issueId": reqID, "action": "transfer", "ownerAgentId": leaderC, "reason": "rebalance",
+	})
+	if errPayload == nil || errPayload["code"] != shared.CodeToolForbidden {
+		t.Fatalf("leader A transfer non-in-flight issue = %v, want TOOL_FORBIDDEN", errPayload)
+	}
+	transferData, errPayload := env.toolData(cosToken, "issue_owner", map[string]any{
 		"issueId": reqID, "action": "transfer", "ownerAgentId": leaderC, "reason": "rebalance",
 	})
 	if errPayload != nil {
-		t.Fatalf("leader A transfer active non-in-flight issue: %v", errPayload)
+		t.Fatalf("cos transfer active non-in-flight issue: %v", errPayload)
 	}
 	if got := transferData.(map[string]any); got["changed"] != true || got["action"] != "transfer" ||
-		got["issue"].(map[string]any)["ownerAgentId"] != leaderC {
-		t.Fatalf("leader A transfer result = %v", got)
+		got["previousOwnerAgentId"] != leaderB || got["issue"].(map[string]any)["ownerAgentId"] != leaderC {
+		t.Fatalf("cos transfer result = %v", got)
 	}
-	relData, errPayload := env.toolData(tokenC, "issue_owner", map[string]any{
+	_, errPayload = env.toolData(tokenC, "issue_owner", map[string]any{
+		"issueId": reqID, "action": "release", "reason": "return to pool",
+	})
+	if errPayload == nil || errPayload["code"] != shared.CodeToolForbidden {
+		t.Fatalf("leader C release non-in-flight issue = %v, want TOOL_FORBIDDEN", errPayload)
+	}
+	relData, errPayload := env.toolData(cosToken, "issue_owner", map[string]any{
 		"issueId": reqID, "action": "release", "reason": "return to pool",
 	})
 	if errPayload != nil {
-		t.Fatalf("leader C release own non-in-flight issue: %v", errPayload)
+		t.Fatalf("cos release non-in-flight issue: %v", errPayload)
 	}
 	if got := relData.(map[string]any); got["changed"] != true || got["action"] != "release" ||
-		got["issue"].(map[string]any)["ownerAgentId"] != "" {
-		t.Fatalf("leader C release result = %v", got)
+		got["previousOwnerAgentId"] != leaderC || got["issue"].(map[string]any)["ownerAgentId"] != "" {
+		t.Fatalf("cos release result = %v", got)
 	}
 
 	// In-flight protection still applies once an in_progress task exists:
-	// leader A claims the unowned issue, marks a task in progress, and
-	// leader B is then blocked from claiming it.
-	claimAgain, errPayload := env.toolData(tokenA, "issue_owner", map[string]any{
-		"issueId": reqID, "action": "claim", "reason": "pick up released non-in-flight issue",
+	// the CoS claims the unowned issue for leader A, leader A marks a task in
+	// progress, and leader B is blocked by the role gate on issue_owner and by
+	// the in-flight guard on work tools.
+	claimAgain, errPayload := env.toolData(cosToken, "issue_owner", map[string]any{
+		"issueId": reqID, "action": "claim", "ownerAgentId": leaderA, "reason": "pick up released non-in-flight issue",
 	})
 	if errPayload != nil {
-		t.Fatalf("leader A claim after release: %v", errPayload)
+		t.Fatalf("cos claim after release: %v", errPayload)
 	}
-	if got := claimAgain.(map[string]any); got["changed"] != true || got["issue"].(map[string]any)["ownerAgentId"] != leaderA {
-		t.Fatalf("leader A claim after release result = %v", got)
+	if got := claimAgain.(map[string]any); got["changed"] != true || got["previousOwnerAgentId"] != "" ||
+		got["issue"].(map[string]any)["ownerAgentId"] != leaderA {
+		t.Fatalf("cos claim after release result = %v", got)
 	}
 	taskData, errPayload := env.toolData(tokenA, "task_create", map[string]any{
 		"issueId": reqID, "title": "in-progress task",
@@ -452,10 +553,30 @@ func TestIssueOwnerNonInFlightLeaderAndUpdateRejectionHTTP(t *testing.T) {
 	_, errPayload = env.toolData(tokenB, "issue_owner", map[string]any{
 		"issueId": reqID, "action": "claim",
 	})
-	if errPayload == nil || errPayload["code"] != shared.CodeForbidden {
-		t.Fatalf("leader B claim after in_progress task = %v, want FORBIDDEN", errPayload)
+	if errPayload == nil || errPayload["code"] != shared.CodeToolForbidden {
+		t.Fatalf("leader B claim after in_progress task = %v, want TOOL_FORBIDDEN", errPayload)
 	}
-	if msg, _ := errPayload["message"].(string); !strings.Contains(msg, "in-flight") || !strings.Contains(msg, "in-progress task") {
-		t.Fatalf("in-flight claim guard message = %q", msg)
+	if msg, _ := errPayload["message"].(string); !strings.Contains(msg, "cos") {
+		t.Fatalf("leader B issue_owner role-gate message = %q", msg)
+	}
+	_, errPayload = env.toolData(tokenB, "task_create", map[string]any{"issueId": reqID, "title": "hijack in-flight work"})
+	if errPayload == nil || errPayload["code"] != shared.CodeForbidden {
+		t.Fatalf("leader B task_create after in_progress task = %v, want FORBIDDEN", errPayload)
+	}
+	if msg, _ := errPayload["message"].(string); !strings.Contains(msg, "in-flight") || !strings.Contains(msg, "Leader A") ||
+		!strings.Contains(msg, taskID) {
+		t.Fatalf("in-flight task_create guard message = %q", msg)
+	}
+	// CoS ownership remains available with in-flight work; transfer to C
+	// succeeds and records the in-flight context in the audit.
+	cosInflight, errPayload := env.toolData(cosToken, "issue_owner", map[string]any{
+		"issueId": reqID, "action": "transfer", "ownerAgentId": leaderC, "reason": "cos rebalances in-flight issue",
+	})
+	if errPayload != nil {
+		t.Fatalf("cos transfer in-flight issue: %v", errPayload)
+	}
+	if got := cosInflight.(map[string]any); got["changed"] != true || got["action"] != "transfer" ||
+		got["previousOwnerAgentId"] != leaderA || got["issue"].(map[string]any)["ownerAgentId"] != leaderC {
+		t.Fatalf("cos transfer in-flight result = %v", got)
 	}
 }

@@ -99,15 +99,15 @@ func (a *App) decorateStoredIssue(ctx context.Context, req shared.Issue) (shared
 
 // ----- in-flight work guard (task/issue edits) -----
 
-// checkIssueWorkGuard enforces the in-flight protection for project
-// actors (leaders and the cos) other than the owner: while another
-// active leader owns the issue and it is in flight (at least one
-// in_progress task exists), non-owner actors must not change the issue,
-// create/update its tasks or start new work on it. ownerRunning is
-// informational only and never triggers this guard. The owner acting on their
-// own issue is always allowed; unowned and stale (left/archived owner)
-// issues are not blocked here; Boss override goes through the Boss HTTP
-// owner endpoint instead of these tools.
+// checkIssueWorkGuard enforces the in-flight protection for non-owner
+// leaders: while another active leader owns the issue and it is in flight
+// (at least one in_progress task exists), non-owner leaders must not change
+// the issue, create/update its tasks or start new work on it. The CoS is
+// exempt under the 5.3 permission matrix (it may edit any issue regardless
+// of in-flight work), as is the owner acting on their own issue; ownerRunning
+// is informational only and never triggers this guard. Unowned and stale
+// (left/archived owner) issues are not blocked here; Boss override goes
+// through the Boss HTTP owner endpoint instead of these tools.
 func (a *App) checkIssueWorkGuard(ctx context.Context, q ports.Queries, actor shared.Agent, req shared.Issue, action string) *shared.Error {
 	if !work.IsProjectActor(actor.Role) {
 		return nil
@@ -161,22 +161,27 @@ type ownerChangeOptions struct {
 }
 
 // IssueOwnerBy performs an ownership claim/transfer/release for an
-// authenticated agent (MCP issue_owner).
+// authenticated agent (MCP issue_owner). PRD 5.3: assigning who an issue is
+// given to is CoS-only (Boss uses HTTP override); leaders may only edit their
+// own issue's Frame via issue_update.
 func (a *App) IssueOwnerBy(ctx context.Context, actorID, issueID, action, ownerAgentID, reason string) (shared.IssueOwnerResult, error) {
 	actor, err := loadAgent(ctx, a, actorID)
 	if err != nil {
 		return shared.IssueOwnerResult{}, err
 	}
-	if !work.IsProjectActor(actor.Role) {
-		return shared.IssueOwnerResult{}, shared.ForbiddenTool("issue_owner is only allowed for leaders and the cos")
+	if actor.Role != shared.RoleCoS {
+		return shared.IssueOwnerResult{}, shared.ForbiddenTool("issue_owner is only allowed for the cos")
 	}
 	return a.IssueOwner(ctx, actor, issueID, action, ownerAgentID, reason)
 }
 
-// IssueOwner is the agent-facing ownership operation shared by the MCP
-// tool and tests. It normalizes claim/transfer/release arguments; permission
-// and in-flight protection live in work.AuthorizeOwnerChange.
+// IssueOwner is the CoS ownership operation shared by the MCP tool and
+// tests. It normalizes claim/transfer/release arguments; the CoS may change
+// ownership regardless of in-flight work.
 func (a *App) IssueOwner(ctx context.Context, actor shared.Agent, issueID, action, ownerAgentID, reason string) (shared.IssueOwnerResult, error) {
+	if actor.Role != shared.RoleCoS {
+		return shared.IssueOwnerResult{}, shared.ForbiddenTool("issue_owner is only allowed for the cos")
+	}
 	if strings.TrimSpace(issueID) == "" {
 		return shared.IssueOwnerResult{}, shared.BadArg("issueId is required")
 	}
@@ -193,13 +198,7 @@ func (a *App) IssueOwner(ctx context.Context, actor shared.Agent, issueID, actio
 	target := strings.TrimSpace(ownerAgentID)
 	switch action {
 	case work.OwnerActionClaim:
-		if actor.Role == shared.RoleLeader {
-			if target == "" {
-				target = actor.ID
-			}
-			// A leader claiming for another leader is rejected by
-			// AuthorizeOwnerChange with an actionable message.
-		} else if target == "" {
+		if target == "" {
 			return shared.IssueOwnerResult{}, shared.BadArg("ownerAgentId is required when the cos claims an issue (target active leader)")
 		}
 	case work.OwnerActionTransfer:

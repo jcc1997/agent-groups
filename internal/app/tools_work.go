@@ -81,11 +81,11 @@ func registerWorkTools() {
 			"status":{"type":"string","enum":["draft","open","cancelled"]},
 			"archived":{"type":"boolean"}
 		},"required":["issueId"],"additionalProperties":false}`, toolIssueUpdate)
-	registerTool("issue_owner", "issue 归属管理（leader/cos）。inFlight 仅指有 in_progress 任务（ownerRunning 只是运行状态信息，不锁定归属）。未 in-flight（无 in_progress 任务）时，任何 leader/cos 都可以改 owner：leader 可 claim 归自己、transfer 给在职 leader、release 置空；cos 可 claim（须指定在职 leader）/transfer/release；目标是 active 且未归档的 leader。另一 active leader 拥有且 in-flight（有 in_progress 任务）时，非 owner 的 leader/cos 不能 claim/transfer/release（issue_update 与 task_* 也会被守卫拒绝），需 owner 本人或 Boss 通过 POST /api/v1/issues/{id}/owner 显式覆盖（必填 reason/scope，写审计）；无主/旧 owner 且有 in_progress 任务仍可 claim。", `{
+	registerTool("issue_owner", "issue 归属管理（仅 CoS；Boss 走 HTTP POST /api/v1/issues/{id}/owner）。CoS 可 claim（须指定在职 leader）/transfer/release，不受 in-flight 守卫拦截；目标是 active 且未归档的 leader。Leader/Niuma 不可调用（TOOL_FORBIDDEN）；leader 只能通过 issue_update 改自己负责 issue 的 Frame，其它写入受现有 task/白板 in-flight 守卫保护。", `{
 		"type":"object","properties":{
 			"issueId":{"type":"string"},
 			"action":{"type":"string","enum":["claim","transfer","release"]},
-			"ownerAgentId":{"type":"string","description":"claim：leader 省略/空=自己，cos 必填目标 active leader；transfer：必填目标 active leader；release：省略或空"},
+			"ownerAgentId":{"type":"string","description":"仅 CoS：claim 必填目标 active leader；transfer 必填目标 active leader；release 省略或空"},
 			"reason":{"type":"string","description":"可选：写入审计的原因"}
 		},"required":["issueId","action"],"additionalProperties":false}`, toolIssueOwner)
 	registerTool("task_create", "创建任务（leader/cos）。", `{
@@ -216,7 +216,7 @@ func (a *App) updatableAcceptance(ctx context.Context, q ports.Queries, leaderID
 // is derived from messages + acceptances).
 func toolAcceptanceSubmit(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var in shared.AcceptanceSubmitInput
-	if derr := decodeArgs(raw, &in); derr != nil {
+	if derr := decodeArgsStrict(raw, &in); derr != nil {
 		return nil, derr
 	}
 	issueIDs := acceptanceIssueIDs(in)
@@ -428,7 +428,7 @@ func toolAcceptanceWithdraw(ctx context.Context, a *App, agentID string, raw jso
 	var args struct {
 		AcceptanceID string `json:"acceptanceId"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	acceptanceID := strings.TrimSpace(args.AcceptanceID)
@@ -457,7 +457,7 @@ func toolAcceptanceSupersede(ctx context.Context, a *App, agentID string, raw js
 		Reason       string `json:"reason"`
 		SupersededBy string `json:"supersededBy"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	acceptanceID := strings.TrimSpace(args.AcceptanceID)
@@ -488,7 +488,7 @@ func toolAcceptanceSupersede(ctx context.Context, a *App, agentID string, raw js
 
 func toolProjectCreate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var args ProjectCreateInput
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	agent, err := loadAgent(ctx, a, agentID)
@@ -505,7 +505,7 @@ func toolProjectRead(ctx context.Context, a *App, agentID string, raw json.RawMe
 	var args struct {
 		ProjectID string `json:"projectId"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	if args.ProjectID == "" {
@@ -544,7 +544,7 @@ func toolProjectUpdate(ctx context.Context, a *App, agentID string, raw json.Raw
 		Directory     *string `json:"directory"`
 		Status        *string `json:"status"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	agent, err := loadAgent(ctx, a, agentID)
@@ -565,7 +565,10 @@ func toolProjectUpdate(ctx context.Context, a *App, agentID string, raw json.Raw
 	})
 }
 
-func toolProjectList(ctx context.Context, a *App, agentID string, _ json.RawMessage) (any, error) {
+func toolProjectList(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	if derr := rejectUnknownArgKeys(raw, struct{}{}); derr != nil {
+		return nil, derr
+	}
 	if _, err := loadAgent(ctx, a, agentID); err != nil {
 		return nil, err
 	}
@@ -583,7 +586,7 @@ func toolPlaybookRead(ctx context.Context, a *App, agentID string, raw json.RawM
 	var args struct {
 		ProjectID string `json:"projectId"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	if _, err := loadAgent(ctx, a, agentID); err != nil {
@@ -601,7 +604,7 @@ func toolPlaybookUpdate(ctx context.Context, a *App, agentID string, raw json.Ra
 		ProjectID string  `json:"projectId"`
 		Content   *string `json:"content"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	agent, err := loadAgent(ctx, a, agentID)
@@ -632,7 +635,7 @@ func toolIssueCreate(ctx context.Context, a *App, agentID string, raw json.RawMe
 		return nil, shared.ForbiddenTool("issue_create is only allowed for the cos")
 	}
 	var args IssueCreateInput
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	// The tool always creates 待处理 (draft); status is not part of the
@@ -661,7 +664,7 @@ func toolIssueList(ctx context.Context, a *App, agentID string, raw json.RawMess
 		Priority        string `json:"priority"`
 		IncludeArchived bool   `json:"includeArchived"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	issues, err := a.ListIssues(ctx, IssueListFilter{
@@ -682,7 +685,7 @@ func toolIssueRead(ctx context.Context, a *App, agentID string, raw json.RawMess
 	var args struct {
 		IssueID string `json:"issueId"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	if strings.TrimSpace(args.IssueID) == "" {
@@ -717,7 +720,7 @@ func toolIssueUpdate(ctx context.Context, a *App, agentID string, raw json.RawMe
 		Status           *string `json:"status"`
 		Archived         *bool   `json:"archived"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	if strings.TrimSpace(args.IssueID) == "" {
@@ -733,6 +736,7 @@ func toolIssueUpdate(ctx context.Context, a *App, agentID string, raw json.RawMe
 		OwnerAgentID:     args.OwnerAgentID,
 		Status:           args.Status,
 		Archived:         args.Archived,
+		present:          rawArgKeys(raw),
 	})
 }
 
@@ -746,7 +750,7 @@ func toolTaskCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		OwnerAgentID string `json:"ownerAgentId"`
 		Branch       string `json:"branch"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	agent, err := loadAgent(ctx, a, agentID)
@@ -838,7 +842,7 @@ func toolTaskRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 	var args struct {
 		TaskID string `json:"taskId"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	if args.TaskID == "" {
@@ -871,7 +875,7 @@ func toolTaskUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		Branch       *string `json:"branch"`
 		MRURL        *string `json:"mrUrl"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	agent, err := loadAgent(ctx, a, agentID)
@@ -969,7 +973,7 @@ func toolTaskList(ctx context.Context, a *App, agentID string, raw json.RawMessa
 	var args struct {
 		IssueID string `json:"issueId"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	if args.IssueID == "" {
@@ -1000,7 +1004,7 @@ func toolTaskAssign(ctx context.Context, a *App, agentID string, raw json.RawMes
 		TaskID       string  `json:"taskId"`
 		OwnerAgentID *string `json:"ownerAgentId"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	if strings.TrimSpace(args.TaskID) == "" {
@@ -1089,7 +1093,7 @@ func toolTaskStatus(ctx context.Context, a *App, agentID string, raw json.RawMes
 		Status string `json:"status"`
 		Reason string `json:"reason"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	if strings.TrimSpace(args.TaskID) == "" || strings.TrimSpace(args.Status) == "" {
@@ -1168,7 +1172,7 @@ func toolTaskNote(ctx context.Context, a *App, agentID string, raw json.RawMessa
 		TaskID string `json:"taskId"`
 		Text   string `json:"text"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	if strings.TrimSpace(args.TaskID) == "" || strings.TrimSpace(args.Text) == "" {

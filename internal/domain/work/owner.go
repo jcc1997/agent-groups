@@ -9,7 +9,7 @@ import (
 
 // Issue ownership projection constants (derived on read; never stored).
 //
-//	none     - owner_agent_id is empty (unowned; any leader may claim).
+//	none     - owner_agent_id is empty (unowned; CoS may assign a leader).
 //	active   - the owner is an existing, non-archived leader.
 //	archived - the owner agent exists but has been archived.
 //	left     - the owner agent record no longer exists (or is no longer a
@@ -211,12 +211,12 @@ func ownerErrorDetails(c OwnerChange, protected bool) map[string]any {
 	}
 }
 
-// InFlightProtectedError is the actionable FORBIDDEN error for changing,
-// claiming, taking over or starting work on an issue owned by another
+// InFlightProtectedError is the actionable FORBIDDEN error for a non-owner
+// leader changing, taking over or starting work on an issue owned by another
 // active leader while it is in flight (it has in_progress task(s)). It names
-// the owner and the in-progress work and points non-Boss actors at the Boss
-// override API. OwnerRunning is reported in details for audit only and is not
-// an in-flight reason.
+// the owner and the in-progress work, notes that the CoS ownership path is
+// not guard-blocked, and points at the Boss override API. OwnerRunning is
+// reported in details for audit only and is not an in-flight reason.
 func InFlightProtectedError(c OwnerChange) *shared.Error {
 	reasons := make([]string, 0, 2)
 	if c.InFlightTaskCount > 0 {
@@ -229,7 +229,7 @@ func InFlightProtectedError(c OwnerChange) *shared.Error {
 	msg := fmt.Sprintf("issue is owned by another active leader and in-flight: %s — %s",
 		ownerLabel(c), strings.Join(reasons, "; "))
 	hint := fmt.Sprintf(
-		"in-flight means at least one in_progress task exists; non-Boss actors cannot claim, change, take over or start work on another active leader's in-flight issue via issue_owner, issue_update or task_* tools (whiteboard writes are not guarded). When no in_progress task exists, any leader or cos may change ownership via issue_owner (claim|transfer|release). Otherwise ask the owner to transfer/release it, or ask Boss to override via POST /api/v1/issues/%s/owner with {\"ownerAgentId\":\"<active leader id, or empty to release>\",\"reason\":\"...\",\"scope\":\"in-flight\"} (Boss token)",
+		"in-flight means at least one in_progress task exists; non-owner leaders cannot change, take over or start work on another active leader's in-flight issue via issue_update or task_* tools (whiteboard writes are not guarded). issue_owner is CoS-only for agents and the CoS may claim/transfer/release regardless of in-flight work. Otherwise ask Boss to override via POST /api/v1/issues/%s/owner with {\"ownerAgentId\":\"<active leader id, or empty to release>\",\"reason\":\"...\",\"scope\":\"in-flight\"} (Boss token)",
 		c.IssueID)
 	return &shared.Error{
 		Code:    shared.CodeForbidden,
@@ -239,52 +239,31 @@ func InFlightProtectedError(c OwnerChange) *shared.Error {
 	}
 }
 
-func staleNonOwnerError(c OwnerChange) *shared.Error {
-	var msg, hint string
-	if c.Action == OwnerActionRelease {
-		msg = "only the current owner or the cos can release this issue"
-		hint = "leaders can claim an unowned or stale (left/archived) issue for themselves first; or ask the cos to release it"
-	} else {
-		msg = "only the current owner or the cos can transfer this issue"
-		hint = "leaders can claim an unowned or stale (left/archived) issue for themselves first, then transfer it; or ask the cos to reassign it"
-	}
-	return &shared.Error{
-		Code:    shared.CodeForbidden,
-		Message: msg,
-		Hint:    hint,
-		Details: ownerErrorDetails(c, false),
-	}
-}
-
-// AuthorizeOwnerChange applies the ownership lifecycle permission matrix:
+// AuthorizeOwnerChange applies the PRD 5.3 ownership permission matrix:
 //
-//   - The Boss override bypasses the in-flight guard (the App layer still
-//     validates target owner and requires reason/scope separately).
-//   - "In flight" means the issue has explicitly marked work: at least
-//     one in_progress task. ownerRunning is informational only and never a
-//     guard trigger.
-//   - Not in flight: any leader or cos (project actor) may change
-//     ownership of the issue regardless of the current owner state
-//     (active-other, unowned, left or archived). Leaders may claim only for
-//     themselves; target validation (active, non-archived leader) is done by
-//     the App layer.
-//   - In flight + another active leader owns the issue: no non-Boss
-//     actor (leader or cos) may claim/transfer/release it. The current
-//     owner acting on their own issue stays allowed.
-//   - In flight + unowned/stale owner: there is no active owner to protect,
-//     so the stale/unowned safeguard is preserved — a leader may claim for
-//     themselves; the cos may claim/transfer/release.
-//   - Idempotent no-op (requested owner == current owner) is allowed for any
-//     actor before the protection checks (the App writes no updated_at/audit).
+//   - The Boss HTTP override bypasses agent permissions/guards; the App
+//     layer still validates target owner and requires reason/scope.
+//   - Agent ownership changes are CoS-only: leaders and Niuma are denied
+//     with TOOL_FORBIDDEN (leaders may only edit their own issue's Frame via
+//     issue_update).
+//   - The CoS may claim/transfer/release any issue, including an active
+//     leader's in-flight issue (no old in-flight guard); target validation
+//     (active, non-archived leader) and action argument checks stay in the
+//     App/here.
+//   - Non-owner leaders remain protected from task/work-tool mutations by
+//     checkIssueWorkGuard (InFlightProtectedError).
 func AuthorizeOwnerChange(c OwnerChange) *shared.Error {
 	if c.Override {
 		return nil
+	}
+	if c.ActorRole != shared.RoleCoS {
+		return shared.ForbiddenTool("issue_owner is only allowed for the cos")
 	}
 	target := strings.TrimSpace(c.TargetOwnerID)
 	switch c.Action {
 	case OwnerActionClaim:
 		if target == "" {
-			return shared.BadArg("claim requires an owner; specify the active leader or omit ownerAgentId for a leader claiming for themselves")
+			return shared.BadArg("claim requires an owner; specify the active leader target")
 		}
 	case OwnerActionTransfer:
 		if target == "" {
@@ -297,53 +276,5 @@ func AuthorizeOwnerChange(c OwnerChange) *shared.Error {
 	default:
 		return shared.BadArg("action must be claim, transfer, or release")
 	}
-	if c.ActorRole != shared.RoleLeader && c.ActorRole != shared.RoleCoS {
-		return shared.ForbiddenTool("issue_owner is only allowed for leaders and the cos")
-	}
-	// A leader always claims for themselves; handing an unowned/stale
-	// issue to another leader is a cos/Boss operation (or claim
-	// first, then transfer).
-	if c.Action == OwnerActionClaim && c.ActorRole == shared.RoleLeader && target != c.ActorID {
-		return shared.Forbidden("leaders can only claim an issue for themselves").
-			WithHint("ask the target leader to claim it, or ask the cos/Boss to reassign it via POST /api/v1/issues/" + c.IssueID + "/owner")
-	}
-	current := strings.TrimSpace(c.CurrentOwnerID)
-	// No-op: the requested owner is already the current owner (including
-	// releasing an already-unowned issue). No state change and no audit.
-	if target == current {
-		return nil
-	}
-	// The current owner may release or hand over their own issue even
-	// while in flight; the protection exists for *another* active owner.
-	if current != "" && c.ActorID == current {
-		return nil
-	}
-	// Another active leader owns the issue and it has in-progress work:
-	// no non-Boss actor may change its ownership.
-	if c.CurrentOwnerState == OwnerStatusActive && c.InFlight {
-		return InFlightProtectedError(c)
-	}
-	// Not in flight: any leader or cos may claim/transfer/release,
-	// including an active-other, unowned or stale owner. Leader claim remains
-	// self-only (validated above); the App validates the target owner.
-	if !c.InFlight {
-		return nil
-	}
-	// In flight but unowned or stale (left/archived) owner: there is no active
-	// leader to protect. Preserve the existing safeguard: a leader may claim
-	// it for themselves (even with in-progress tasks); the cos may also
-	// claim/transfer/release. A non-owner leader still cannot transfer or
-	// release stale work without claiming first.
-	if c.ActorRole == shared.RoleCoS {
-		return nil
-	}
-	switch c.Action {
-	case OwnerActionClaim:
-		return nil
-	case OwnerActionTransfer:
-		return staleNonOwnerError(c)
-	case OwnerActionRelease:
-		return staleNonOwnerError(c)
-	}
-	return shared.BadArg("invalid ownership action")
+	return nil
 }

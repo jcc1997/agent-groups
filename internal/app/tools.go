@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"reflect"
+	"sort"
 	"strings"
 	"time"
 
@@ -274,6 +276,76 @@ func decodeArgs(raw json.RawMessage, dst any) *shared.Error {
 		return shared.BadArg("invalid tool arguments: " + err.Error())
 	}
 	return nil
+}
+
+// rawArgKeys returns the top-level JSON object keys of tool arguments.
+func rawArgKeys(raw json.RawMessage) map[string]bool {
+	keys := map[string]bool{}
+	var obj map[string]json.RawMessage
+	if len(raw) > 0 && json.Unmarshal(raw, &obj) == nil {
+		for k := range obj {
+			keys[k] = true
+		}
+	}
+	return keys
+}
+
+// rejectUnknownArgKeys rejects any top-level key that is not an exact JSON
+// field of dst (case-sensitive: aliases like owner_agent_id / OWNERAGENTID are
+// unknown and never silently dropped).
+func rejectUnknownArgKeys(raw json.RawMessage, dst any) *shared.Error {
+	if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
+		return nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		// Let decodeArgs report non-object/invalid JSON.
+		return nil
+	}
+	typ := reflect.TypeOf(dst)
+	for typ.Kind() == reflect.Ptr {
+		typ = typ.Elem()
+	}
+	allowed := map[string]bool{}
+	if typ.Kind() == reflect.Struct {
+		for i := 0; i < typ.NumField(); i++ {
+			f := typ.Field(i)
+			if f.PkgPath != "" { // unexported
+				continue
+			}
+			tag := f.Tag.Get("json")
+			if tag == "-" {
+				continue
+			}
+			name := strings.Split(tag, ",")[0]
+			if name == "" {
+				name = f.Name
+			}
+			if name != "" {
+				allowed[name] = true
+			}
+		}
+	}
+	var unknown []string
+	for k := range obj {
+		if !allowed[k] {
+			unknown = append(unknown, k)
+		}
+	}
+	if len(unknown) > 0 {
+		sort.Strings(unknown)
+		return shared.BadArg("unknown argument(s): " + strings.Join(unknown, ", "))
+	}
+	return nil
+}
+
+// decodeArgsStrict validates every top-level key against dst's JSON tags
+// before decoding; unknown/alias keys fail with BAD_ARG.
+func decodeArgsStrict(raw json.RawMessage, dst any) *shared.Error {
+	if derr := rejectUnknownArgKeys(raw, dst); derr != nil {
+		return derr
+	}
+	return decodeArgs(raw, dst)
 }
 
 // currentRoom resolves the room an agent is currently at (its site; M7). Falls

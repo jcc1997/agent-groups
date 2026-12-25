@@ -42,6 +42,21 @@ type IssuePatchInput struct {
 	OwnerAgentID     *string `json:"ownerAgentId"`
 	Status           *string `json:"status"`
 	Archived         *bool   `json:"archived"`
+
+	// present records which JSON keys the caller supplied (set by the MCP
+	// issue_update handler); it catches explicit null/empty extra fields so a
+	// Leader cannot smuggle another field past the frame-only permission.
+	present map[string]bool
+}
+
+func issuePatchLeaderHasExtraFields(in IssuePatchInput) bool {
+	for key := range in.present {
+		if key != "issueId" && key != "frame" {
+			return true
+		}
+	}
+	return in.Title != nil || in.Goal != nil || in.Track != nil || in.Priority != nil ||
+		in.WaitingOnIssueID != nil || in.OwnerAgentID != nil || in.Status != nil || in.Archived != nil
 }
 
 // IssueListFilter backs issue_list (MCP). Empty filters match everything.
@@ -349,8 +364,7 @@ func (a *App) updateIssueBy(ctx context.Context, actorID, issueID string, in Iss
 		if strings.TrimSpace(r.OwnerAgentID) != actor.ID {
 			return shared.Issue{}, shared.Forbidden("leaders can only update the Frame of an issue they own")
 		}
-		if in.Title != nil || in.Goal != nil || in.Track != nil || in.Priority != nil ||
-			in.WaitingOnIssueID != nil || in.OwnerAgentID != nil || in.Status != nil || in.Archived != nil {
+		if issuePatchLeaderHasExtraFields(in) {
 			return shared.Issue{}, shared.Forbidden("leaders may only update frame on their own issue; other fields are not allowed")
 		}
 		if in.Frame == nil {
@@ -472,7 +486,10 @@ func (a *App) updateIssueBy(ctx context.Context, actorID, issueID string, in Iss
 		}
 	}
 	if r.Status == shared.IssueCancelled {
-		if r.ClosedAt == "" {
+		// Any transition into cancelled (including accepted/closed ->
+		// cancelled) records the new cancellation time; only an unchanged
+		// already-cancelled issue keeps its prior closed_at.
+		if oldStatus != shared.IssueCancelled || r.ClosedAt == "" {
 			r.ClosedAt = now
 		}
 	} else if in.Status != nil {

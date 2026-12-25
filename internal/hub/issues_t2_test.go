@@ -420,4 +420,46 @@ func TestIssueT2HTTPCreatePatchChangesAndNotices(t *testing.T) {
 			t.Fatalf("issue2 changes missing %q: %v", want, summaries)
 		}
 	}
+
+	// Accepted issue (closed_at=t1) cancelled over HTTP gets a fresh
+	// closed_at, and reopening clears it.
+	status, body = env.do(http.MethodPost, "/api/v1/projects/"+projectID+"/issues", env.boss, map[string]any{
+		"title": "accepted-cancel-http", "ownerAgentId": leaderA,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create accepted-cancel issue = %d %v", status, body)
+	}
+	accID := dataOf(t, body)["issue"].(map[string]any)["id"].(string)
+	oldClosed := "2020-01-01T00:00:00Z"
+	if err := env.store.SetIssueStatus(context.Background(), accID, shared.IssueAccepted, oldClosed, oldClosed); err != nil {
+		t.Fatalf("seed accepted issue: %v", err)
+	}
+	status, body = env.do(http.MethodPost, "/api/v1/issues/"+accID+"/cancel", env.boss, map[string]any{"reason": "HTTP cancel accepted"})
+	if status != http.StatusOK {
+		t.Fatalf("cancel accepted = %d %v", status, body)
+	}
+	cancelled := dataOf(t, body)["issue"].(map[string]any)
+	closedAt, _ := cancelled["closedAt"].(string)
+	if cancelled["status"] != shared.IssueCancelled || closedAt == "" || closedAt == oldClosed {
+		t.Fatalf("cancel accepted issue = %v, want cancelled with refreshed closedAt (old %q)", cancelled, oldClosed)
+	}
+	status, body = env.do(http.MethodPost, "/api/v1/issues/"+accID+"/reopen", env.boss, nil)
+	if status != http.StatusOK {
+		t.Fatalf("reopen accepted-cancel issue = %d %v", status, body)
+	}
+	reopenedIssue := dataOf(t, body)["issue"].(map[string]any)
+	if reopenedIssue["status"] != shared.IssueOpen {
+		t.Fatalf("reopen accepted-cancel issue status = %v", reopenedIssue["status"])
+	}
+	if got, has := reopenedIssue["closedAt"]; has && got != nil && got != "" {
+		t.Fatalf("reopen accepted-cancel issue closedAt = %v, want cleared", got)
+	}
+	status, body = env.do(http.MethodGet, "/api/v1/issues/"+accID, env.boss, nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET reopened issue = %d %v", status, body)
+	}
+	gotIssue := dataOf(t, body)["issue"].(map[string]any)
+	if gotIssue["status"] != shared.IssueOpen || (gotIssue["closedAt"] != nil && gotIssue["closedAt"] != "") {
+		t.Fatalf("reopen accepted-cancel stored = %v", gotIssue)
+	}
 }
