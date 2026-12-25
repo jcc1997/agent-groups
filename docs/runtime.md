@@ -38,6 +38,8 @@ Hub 默认投递仍是 `followup`（排队到当前轮结束）。只有两类�
 - **落库与重放**：`requested_mode` 如实记录本次初始请求的模式（忙的中断投递为 `steer`，否则 `followup`）；`applied_mode` 记录运行时实际返回的 `steer`/`followup`（降级场景为 `followup`）。`processReplayRowLocked` 重试/重放时从 `requested_mode=steer` 或持久化消息（`data.interrupt` / Boss 在 Boss 房发给 CoS）重新判定中断语义，首轮沿用行 ID 作为 requestId/seq，回退 followup 使用确定性的 `deliveryID+":followup"`，配合运行时 requestId 去重与 Node seq 检查点不产生第二轮。
 - **Node 模式**：`hub.agent.deliver` 已带 `mode`，`node.ack` 回 `appliedMode`，`hub.agent.cancel` 走现有 `runtime.Cancel` 路径；node executor 按 `mode` 调 `Manager.SendWithRequestID` 并持久化 `lastAppliedSeq/lastAppliedMode`。本任务未改驱动 steer/cancel 原语本身。
 
+用户可见性：中断成功时消息直接进当前轮，不新增「排队中」状态；驱动拒绝/不支持 steer 时 Hub 自动回退，用户不会看到失败提示，消息在当前轮取消后的新轮处理（Codex 空闲等无需打断的场景就按普通 followup 消息处理）。
+
 五种 Runtime 的代码/测试结论（均为 adapter 源码与 fake/fixture 测试结论；仅 Claude 做了真实 CLI 验证）：
 
 | Runtime | 忙时 steer | 空闲时 steer | Cancel 行为 | cancel 后已排队 followup |
