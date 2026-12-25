@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { uploadImages } from '../api/images'
-import { readDraft, writeDraft } from '../lib/drafts'
+import { useRoomDraft } from '../composables/useRoomDraft'
+import type { ChatImage } from '../lib/chatImages'
 import type { ComposerToken, ComposerTokenSource } from '../lib/composerTokens'
 import {
   composeMeetingSource,
@@ -328,25 +329,15 @@ const closedSiteNote = computed(() => {
 /* Draft persistence (per room)                                                 */
 /* -------------------------------------------------------------------------- */
 
-const draft = ref('')
-let draftScopeReady = ''
-const draftScope = computed(
-  () => `room:${roomId.value || `meeting:${meetingId.value}`}:meeting`,
-)
-watch(
-  draftScope,
-  (scope) => {
-    draftScopeReady = scope
-    draft.value = readDraft(scope)
-  },
-  { immediate: true },
-)
-watch(draft, (value) => {
-  if (draftScopeReady !== draftScope.value) return
-  writeDraft(draftScope.value, value)
-})
+const {
+  draft,
+  draftKey,
+  updateDraftHtml,
+  updateDraft: updateDraftState,
+  clearDraft,
+} = useRoomDraft(() => roomId.value || `meeting:${meetingId.value}`)
 function updateDraft(value: string): void {
-  draft.value = value
+  updateDraftHtml(value)
 }
 
 /* -------------------------------------------------------------------------- */
@@ -359,28 +350,30 @@ async function send(payload: ComposerPayload): Promise<string | null> {
   const id = roomId.value
   if (!id || closed.value) return '房间不可用。'
   const text = payload.text.trim()
-  if (!text && !payload.images.length && !payload.reference) return '消息不能为空。'
+  if (!text && !payload.images.length && !payload.imageRefs?.length && !payload.reference) {
+    return '消息不能为空。'
+  }
   sendError.value = ''
-  let images = undefined as Awaited<ReturnType<typeof uploadImages>>['images'] | undefined
+  const images: ChatImage[] = [...(payload.imageRefs ?? [])]
   if (payload.images.length) {
     const uploaded = await uploadImages(payload.images)
     if (uploaded.error) {
       sendError.value = uploaded.error
       return uploaded.error
     }
-    images = uploaded.images
+    images.push(...uploaded.images)
   }
   const mentions = (payload.mentions || []).filter((agentId) => agentId && agentId !== 'boss')
-  const options: { mentions?: string[]; images?: typeof images; reference?: typeof payload.reference } = {}
+  const options: { mentions?: string[]; images?: ChatImage[]; reference?: typeof payload.reference } = {}
   if (mentions.length) options.mentions = mentions
-  if (images?.length) options.images = images
+  if (images.length) options.images = images
   if (payload.reference) options.reference = payload.reference
   const result = await rooms.sendText(id, text, options)
   if (result) {
     sendError.value = result
     return result
   }
-  draft.value = ''
+  clearDraft()
   return null
 }
 
@@ -390,6 +383,11 @@ async function retrySend(localId: string): Promise<void> {
   sendError.value = ''
   const result = await rooms.retry(id, localId)
   if (result) sendError.value = result
+}
+
+function deleteMessage(localId: string): void {
+  const id = roomId.value
+  if (id) rooms.deleteLocal(id, localId)
 }
 
 /* -------------------------------------------------------------------------- */
@@ -710,9 +708,14 @@ onMounted(() => {
               :messages-loading="messagesLoading"
               :messages-error="chatError"
               :on-retry-messages="retryRoom"
-              :draft="draft"
+              :draft="draft.html"
+              :initial-images="draft.images"
+              :initial-reference="draft.reference"
+              :draft-key="draftKey"
               :on-update-draft="updateDraft"
+              :on-draft-change="updateDraftState"
               :on-send="send"
+              :on-delete-send="deleteMessage"
               :token-sources="mentionSources"
               :skill-ids="meetingSkillIds"
               :skill-options="skillOptions"

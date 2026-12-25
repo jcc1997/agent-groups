@@ -19,6 +19,15 @@ import type { ChatMessage, Message, Room } from '../api/types'
 import type { ChatImage } from '../lib/chatImages'
 import { referenceData, type ReferenceCard } from '../lib/referenceCards'
 import { decisionsForRoom } from '../lib/cards'
+import {
+  outboxMessageToChat,
+  putOutboxMessage,
+  readOutbox,
+  removeOutboxEntryById,
+  removeOutboxMessage,
+  sameClientRequestId,
+  updateOutboxMessage,
+} from '../lib/outbox'
 
 function sortMessages(list: ChatMessage[]): void {
   // Stable sort: confirmed messages order by seq, optimistic (seq 0) keep arrival order.
@@ -129,6 +138,9 @@ export const useRoomsStore = defineStore('rooms', () => {
   /** Merge one message; returns true only when it appended a new room entry. */
   function mergeMessage(roomId: string, message: Message): boolean {
     noteEarliestSeq(roomId, message.seq)
+    // A Hub echo carrying the same clientRequestId confirms the send: its
+    // outbox record is no longer pending.
+    if (message.clientRequestId) removeOutboxMessage(roomId, message.clientRequestId)
     const list = messagesByRoom.value[roomId] ?? (messagesByRoom.value[roomId] = [])
     const idIndex = list.findIndex((item) => item.id === message.id && !item.pending && !item.failed)
     if (idIndex >= 0) {
@@ -147,7 +159,13 @@ export const useRoomsStore = defineStore('rooms', () => {
         )
       : -1
     if (pendingIndex >= 0) {
-      list.splice(pendingIndex, 1, { ...message, clientRequestId: message.clientRequestId })
+      list.splice(pendingIndex, 1, {
+        ...message,
+        clientRequestId: message.clientRequestId,
+        pending: false,
+        failed: false,
+        errorText: undefined,
+      })
       noteLatestSeq(roomId, message.seq)
       return false
     }
@@ -156,6 +174,44 @@ export const useRoomsStore = defineStore('rooms', () => {
     sortMessages(list)
     noteLatestSeq(roomId, message.seq)
     return true
+  }
+
+  /**
+   * Merge this room's persisted outbox (pending/failed local sends) back into
+   * the message list. Pending entries from before a refresh become retryable
+   * failures with a reason; entries already confirmed by the Hub are cleared.
+   */
+  function restoreOutbox(roomId: string): void {
+    const entries = readOutbox(roomId)
+    if (!entries.length) return
+    const list = messagesByRoom.value[roomId] ?? (messagesByRoom.value[roomId] = [])
+    let changed = false
+    for (const entry of entries) {
+      const existing = list.find(
+        (item) =>
+          item.clientRequestId !== undefined &&
+          sameClientRequestId(item.clientRequestId, entry.clientRequestId),
+      )
+      if (existing) {
+        if (!existing.pending && !existing.failed) {
+          removeOutboxMessage(roomId, entry.clientRequestId)
+        }
+        continue
+      }
+      const restored = outboxMessageToChat(entry)
+      list.push(restored)
+      changed = true
+      // A pending record can never finish after a refresh: mark it failed so
+      // the user can retry/delete it instead of watching a spinner forever.
+      if (entry.pending || !entry.failed || !entry.errorText) {
+        updateOutboxMessage(roomId, entry.clientRequestId, {
+          pending: false,
+          failed: true,
+          errorText: restored.errorText,
+        })
+      }
+    }
+    if (changed) sortMessages(list)
   }
 
   async function loadAgentRooms(agentId: string, force = false): Promise<Room[]> {
@@ -222,6 +278,7 @@ export const useRoomsStore = defineStore('rooms', () => {
   ): Promise<MessagePage | undefined> {
     loadingMessages.value[roomId] = true
     messagesError.value[roomId] = ''
+    restoreOutbox(roomId)
     try {
       const limit = options.limit ?? INITIAL_MESSAGES
       const incremental = options.afterSeq !== undefined
@@ -390,6 +447,7 @@ export const useRoomsStore = defineStore('rooms', () => {
       pending: true,
     }
     messagesByRoom.value[roomId] = [...messagesOf(roomId), optimistic]
+    putOutboxMessage(roomId, optimistic)
     try {
       const message = await apiSendMessage(roomId, {
         kind: 'text',
@@ -426,6 +484,7 @@ export const useRoomsStore = defineStore('rooms', () => {
       pending: true,
     }
     messagesByRoom.value[roomId] = [...messagesOf(roomId), optimistic]
+    putOutboxMessage(roomId, optimistic)
     try {
       const message = await apiSendDecision(roomId, { ...input, clientRequestId })
       confirmLocal(roomId, clientRequestId, message)
@@ -444,6 +503,7 @@ export const useRoomsStore = defineStore('rooms', () => {
     target.pending = true
     target.failed = false
     target.errorText = undefined
+    updateOutboxMessage(roomId, target.clientRequestId, { pending: true, failed: false, errorText: undefined })
     try {
       const message = await apiSendMessage(roomId, {
         kind: target.kind === 'decision' ? 'decision' : 'text',
@@ -470,9 +530,12 @@ export const useRoomsStore = defineStore('rooms', () => {
         (item.clientRequestId === clientRequestId || item.clientRequestId.startsWith(`${clientRequestId}#`)),
     )
     if (index < 0) {
+      removeOutboxMessage(roomId, clientRequestId)
       if (message) mergeMessage(roomId, message)
       return
     }
+    // Confirmed (with or without a Hub echo): the outbox record is done.
+    removeOutboxMessage(roomId, clientRequestId)
     if (message) {
       // Keep the locally known image references if the echo omits them.
       const local = list[index]
@@ -480,6 +543,9 @@ export const useRoomsStore = defineStore('rooms', () => {
         ...message,
         images: message.images ?? local?.images,
         clientRequestId: message.clientRequestId ?? clientRequestId,
+        pending: false,
+        failed: false,
+        errorText: undefined,
       })
       sortMessages(list)
       noteLatestSeq(roomId, message.seq)
@@ -503,6 +569,18 @@ export const useRoomsStore = defineStore('rooms', () => {
     target.pending = false
     target.failed = true
     target.errorText = errorText
+    updateOutboxMessage(roomId, clientRequestId, { pending: false, failed: true, errorText })
+  }
+
+  /** Remove a failed/pending local message and its outbox record (Hub untouched). */
+  function deleteLocal(roomId: string, localId: string): boolean {
+    const list = messagesOf(roomId)
+    const index = list.findIndex((item) => item.id === localId && (item.pending || item.failed))
+    if (index < 0) return false
+    const [removed] = list.splice(index, 1)
+    if (removed?.clientRequestId) removeOutboxMessage(roomId, removed.clientRequestId)
+    removeOutboxEntryById(roomId, localId)
+    return true
   }
 
   function decisionsOf(roomId: string): ReturnType<typeof decisionsForRoom> {
@@ -570,9 +648,11 @@ export const useRoomsStore = defineStore('rooms', () => {
     applyIncomingMessage,
     applyRoomUpdate,
     applyRoomClosed,
+    restoreOutbox,
     sendText,
     sendDecision,
     retry,
+    deleteLocal,
     decisionsOf,
     closeRoom,
     reset,

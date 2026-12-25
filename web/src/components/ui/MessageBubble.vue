@@ -30,6 +30,8 @@ const props = defineProps<{
   onThreadToggle?: (open: boolean) => void
   onMention?: (name: string) => void
   onRefQuote?: (card: ReferenceCard) => void
+  /** Optimistic send still in flight: render lighter until confirmed. */
+  pending?: boolean
 }>()
 
 const threadOpen = ref(false)
@@ -98,7 +100,7 @@ onBeforeUnmount(() => {
     v-if="props.variant !== 'compact'"
     class="msg ui-message"
     data-testid="message-item"
-    :class="{ boss: props.tone === 'boss', cos: props.tone === 'cos', 'has-thread': Boolean(props.replies?.length), 'thread-open': threadOpen }"
+    :class="{ boss: props.tone === 'boss', cos: props.tone === 'cos', 'has-thread': Boolean(props.replies?.length), 'thread-open': threadOpen, pending: props.pending }"
     @click="handleClick"
     @pointerdown="startLongPress"
     @pointermove="moveLongPress"

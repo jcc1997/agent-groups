@@ -38,6 +38,7 @@ defineProps<{
       :on-ref-quote="onRefQuote"
       :replies="message.replies"
       :at="message.at"
+      :pending="message.pending"
       :role="message.from === 'boss' || message.name === '你' ? 'Boss' : message.from === 'cos' ? 'CoS' : ''"
       :tone="message.from === 'boss' || message.name === '你' ? 'boss' : message.from === 'cos' ? 'cos' : 'leader'"
     />

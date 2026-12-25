@@ -16,6 +16,7 @@ const sites = useSitesStore()
 const skills = useSkillsStore()
 
 const {
+  bossRoomId,
   messages: bossMessages,
   loading: bossLoading,
   initialised: bossInitialised,
@@ -25,6 +26,7 @@ const {
   skillOptions: bossSkillOptions,
   send: sendBoss,
   retrySend: retryBossSend,
+  deleteMessage: deleteBossMessage,
   cos: cosView,
   hasEarlierMessages: bossHasEarlier,
   loadingEarlier: bossLoadingEarlier,
@@ -59,6 +61,7 @@ function openSettings(): void {
       <BossRoom
         v-else-if="cosView"
         :cos="cosView"
+        :room-id="bossRoomId"
         :messages="bossMessages"
         :thinking="cosThinking"
         :site-text="bossSiteText"
@@ -70,6 +73,7 @@ function openSettings(): void {
         :on-load-earlier="loadEarlierBossMessages"
         :on-retry="reloadBoss"
         :on-retry-message="retryMessage"
+        :on-delete-message="deleteBossMessage"
         :on-send="sendBoss"
         :on-open-settings="openSettings"
       />

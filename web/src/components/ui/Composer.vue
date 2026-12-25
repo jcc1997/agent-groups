@@ -4,6 +4,8 @@ import { useFileDialog } from '@vueuse/core'
 import Icon from '../Icon.vue'
 import { IMAGE_LIMITS, validateImageFile } from '../../api/images'
 import type { ComposerPayload, ComposerToken } from '../../types'
+import { resolveChatImageSrc, type ChatImage } from '../../lib/chatImages'
+import type { RoomDraft } from '../../lib/drafts'
 import {
   boardReferenceId,
   createTokenElement,
@@ -16,6 +18,7 @@ import {
 } from '../../lib/composerTokens'
 import {
   parseReferenceLink,
+  referenceData,
   referenceIcon,
   referenceTitle,
   type ReferenceCard,
@@ -42,14 +45,30 @@ const props = defineProps<{
   /** Show the image attach/paste/drop entry (the send path must upload the files). */
   allowImages?: boolean
   tokenRequest?: { token: ComposerToken; nonce: number }
+  /** Restored draft images (already-uploaded references) for this room. */
+  initialImages?: ChatImage[]
+  /** Restored quoted-reference card for this room's draft. */
+  initialReference?: ReferenceCard | null
+  /** Identifies the room draft; changing it reloads initialImages/initialReference. */
+  draftKey?: string
+  /** Reports the whole draft snapshot whenever text, images or reference change. */
+  onDraftChange?: (draft: RoomDraft) => void
 }>()
 
 interface ComposerAttachment {
   key: string
-  file: File
+  file?: File
+  /** Already-uploaded image reference restored from a room draft. */
+  image?: ChatImage
   previewUrl: string
+  name?: string
   error?: string
+  /** Small local file cached as a data URL for draft persistence. */
+  draftUrl?: string
 }
+
+/** Larger local files are kept in memory only; uploaded references stay as refs. */
+const DRAFT_DATA_URL_MAX_BYTES = 512 * 1024
 
 const editor = ref<HTMLElement | null>(null)
 const composerBox = ref<HTMLElement | null>(null)
@@ -60,6 +79,9 @@ const attachmentError = ref('')
 const dragging = ref(false)
 const busy = ref(false)
 let attachmentSeq = 0
+const ownedPreviewUrls = new Set<string>()
+let lastImagesSig: string | null = null
+let lastReferenceSig: string | null = null
 const trigger = ref<ComposerTriggerState | null>(null)
 /** Escape / outside click hides the popover without erasing the typed text. */
 const dismissed = ref(false)
@@ -165,14 +187,22 @@ function editorText(): string {
 function sync() {
   props.onUpdate(editor.value?.innerHTML ?? '')
   updateTrigger()
+  if (props.onDraftChange) emitDraft()
 }
 async function send(): Promise<void> {
   if (!canSend.value) return
   const tokens = readTokens(editor.value)
+  const valid = validAttachments.value
+  const imageRefs = valid
+    .map((item) => item.image)
+    .filter((image): image is ChatImage => Boolean(image))
   const payload: ComposerPayload = {
     html: editor.value?.innerHTML ?? '',
     text: editorText(),
-    images: validAttachments.value.map((item) => item.file),
+    images: valid
+      .map((item) => item.file)
+      .filter((file): file is File => Boolean(file)),
+    ...(imageRefs.length ? { imageRefs } : {}),
     tokens,
     mentions: tokens.filter((token) => token.type === 'mention').map((token) => token.id),
     reference: reference.value ?? undefined,
@@ -199,6 +229,7 @@ async function send(): Promise<void> {
   dismissed.value = false
   activeIndex.value = 0
   props.onUpdate('')
+  emitDraft()
 }
 function moveActive(delta: number) {
   const length = candidates.value.length
@@ -260,13 +291,17 @@ function addFiles(files: FileList | File[] | null | undefined) {
       break
     }
     const error = validateImageFile(file)
-    attachments.value.push({
+    const attachment: ComposerAttachment = {
       key: `att_${++attachmentSeq}`,
       file,
       previewUrl: previewFor(file),
+      name: file.name,
       error: error ?? undefined,
-    })
+    }
+    attachments.value.push(attachment)
+    rememberAttachmentDraftUrl(attachment)
   }
+  if (props.onDraftChange) emitDraft()
 }
 onFileDialogChange((files) => {
   addFiles(files)
@@ -333,23 +368,176 @@ function previewFor(file: File): string {
   if (!file.type.startsWith('image/') || typeof URL.createObjectURL !== 'function') return ''
   // Some test/SSR environments expose createObjectURL but cannot read a Blob.
   try {
-    return URL.createObjectURL(file)
+    const url = URL.createObjectURL(file)
+    if (url) ownedPreviewUrls.add(url)
+    return url
   } catch {
     return ''
   }
 }
 function revokePreview(url: string): void {
-  if (!url || typeof URL.revokeObjectURL !== 'function') return
+  if (!url || !ownedPreviewUrls.has(url)) return
+  ownedPreviewUrls.delete(url)
+  if (typeof URL.revokeObjectURL !== 'function') return
   try {
     URL.revokeObjectURL(url)
   } catch {
     // The preview was never a real object URL in this environment.
   }
 }
+
+/* ------------------------------ room drafts ------------------------------ */
+
+function imageSignature(images: ChatImage[]): string {
+  return images
+    .map((image) =>
+      [image.id ?? '', image.url, image.sha256 ?? '', image.size ?? '', image.contentType ?? ''].join(':'),
+    )
+    .join('|')
+}
+function referenceSignature(card: ReferenceCard | null): string {
+  return card ? JSON.stringify(referenceData(card)) : ''
+}
+function fileFromDataUrl(url: string, image: ChatImage, index: number): File | null {
+  try {
+    const comma = url.indexOf(',')
+    if (comma < 0) return null
+    const meta = url.slice(5, comma)
+    const binary = /;base64/i.test(meta) ? atob(url.slice(comma + 1)) : decodeURIComponent(url.slice(comma + 1))
+    const bytes = new Uint8Array(binary.length)
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+    const mime = /^data:([^;,]+)/i.exec(url)?.[1]
+    const type = image.contentType || mime || 'image/png'
+    const ext = type.split('/')[1]?.replace('jpeg', 'jpg') || 'png'
+    return new File([bytes], `draft-image-${index + 1}.${ext}`, { type })
+  } catch {
+    return null
+  }
+}
+function attachmentFromImage(image: ChatImage, index: number): ComposerAttachment {
+  const key = `att_${++attachmentSeq}`
+  if (image.url.startsWith('data:')) {
+    const file = fileFromDataUrl(image.url, image, index)
+    if (file) {
+      return {
+        key,
+        file,
+        previewUrl: image.url,
+        name: file.name,
+        error: validateImageFile(file) ?? undefined,
+        draftUrl: image.url,
+      }
+    }
+  }
+  const direct =
+    image.url.startsWith('data:') || image.url.startsWith('blob:') || /^https?:\/\//i.test(image.url)
+      ? image.url
+      : ''
+  const attachment: ComposerAttachment = { key, image, previewUrl: direct, name: image.id || image.url }
+  if (!attachment.previewUrl) {
+    void resolveChatImageSrc(image)
+      .then((src) => {
+        const current = attachments.value.find((item) => item.key === key)
+        if (current) current.previewUrl = src
+      })
+      .catch(() => {})
+  }
+  return attachment
+}
+function applyInitialImages(images: ChatImage[] | undefined): void {
+  clearAttachments()
+  for (const [index, image] of (images ?? []).entries()) {
+    if (!image?.url) continue
+    attachments.value.push(attachmentFromImage(image, index))
+  }
+}
+watch(
+  () => props.initialImages,
+  (images) => {
+    const list = images ?? []
+    const sig = imageSignature(list)
+    if (sig === lastImagesSig) return
+    lastImagesSig = sig
+    applyInitialImages(list)
+  },
+  { immediate: true },
+)
+watch(
+  () => props.initialReference,
+  (card) => {
+    const next = card ?? null
+    const sig = referenceSignature(next)
+    if (sig === lastReferenceSig) return
+    lastReferenceSig = sig
+    reference.value = next
+  },
+  { immediate: true },
+)
+watch(
+  () => props.draftKey,
+  (next, previous) => {
+    if (next === previous) return
+    lastImagesSig = imageSignature(props.initialImages ?? [])
+    applyInitialImages(props.initialImages)
+    const card = props.initialReference ?? null
+    lastReferenceSig = referenceSignature(card)
+    reference.value = card
+  },
+)
+function draftSnapshot(): RoomDraft {
+  const images: ChatImage[] = []
+  for (const item of attachments.value) {
+    if (item.error) continue
+    if (item.image) {
+      images.push({ ...item.image })
+    } else if (item.file && item.draftUrl) {
+      const image: ChatImage = { url: item.draftUrl }
+      if (item.file.type) image.contentType = item.file.type
+      if (item.file.size) image.size = item.file.size
+      images.push(image)
+    }
+  }
+  const draft: RoomDraft = {
+    html: editor.value?.innerHTML ?? props.modelValue ?? '',
+    images,
+    reference: reference.value ? { ...reference.value } : null,
+  }
+  const tokens = readTokens(editor.value)
+  const mentions = tokens.filter((token) => token.type === 'mention').map((token) => token.id)
+  if (mentions.length) draft.mentions = mentions
+  return draft
+}
+function emitDraft(): void {
+  const draft = draftSnapshot()
+  lastImagesSig = imageSignature(draft.images)
+  lastReferenceSig = referenceSignature(draft.reference)
+  props.onDraftChange?.(draft)
+}
+function rememberAttachmentDraftUrl(attachment: ComposerAttachment): void {
+  if (!props.onDraftChange) return
+  const file = attachment.file
+  if (!file || attachment.draftUrl) return
+  if (file.size > DRAFT_DATA_URL_MAX_BYTES || typeof FileReader === 'undefined') return
+  try {
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') return
+      const current = attachments.value.find((item) => item.key === attachment.key)
+      if (!current) return
+      current.draftUrl = reader.result
+      emitDraft()
+    }
+    reader.onerror = () => {}
+    reader.readAsDataURL(file)
+  } catch {
+    // FileReader unavailable: the local file stays in memory only.
+  }
+}
 function removeAttachment(index: number) {
   const [removed] = attachments.value.splice(index, 1)
   if (removed?.previewUrl) revokePreview(removed.previewUrl)
   if (!attachments.value.length) attachmentError.value = ''
+  emitDraft()
 }
 function clearAttachments() {
   for (const attachment of attachments.value) revokePreview(attachment.previewUrl)
@@ -387,7 +575,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocumentPointerDown)
 })
 
-defineExpose({ addFiles, insertReference })
+defineExpose({ addFiles, insertReference, getDraft: draftSnapshot })
 
 function focusEditorAtEnd() {
   if (!editor.value) return
@@ -401,6 +589,11 @@ function focusEditorAtEnd() {
 }
 function insertReference(card: ReferenceCard): void {
   reference.value = card
+  emitDraft()
+}
+function removeReference(): void {
+  reference.value = null
+  emitDraft()
 }
 function insertToken(token: ComposerToken) {
   if (!editor.value) return
@@ -458,7 +651,7 @@ watch(
           type="button"
           aria-label="移除引用"
           data-testid="composer-reference-remove"
-          @click="reference = null"
+          @click="removeReference"
         >×</button>
       </div>
       <div v-if="attachments.length" class="composer-attachments" data-testid="composer-attachments">
@@ -469,8 +662,12 @@ watch(
           :class="{ 'has-error': attachment.error }"
           data-testid="composer-attachment"
         >
-          <img v-if="attachment.previewUrl" :src="attachment.previewUrl" :alt="attachment.file.name || '附件图片'" />
-          <span v-else class="composer-attachment-name">{{ attachment.file.name || '文件' }}</span>
+          <img
+            v-if="attachment.previewUrl"
+            :src="attachment.previewUrl"
+            :alt="attachment.name || attachment.file?.name || '附件图片'"
+          />
+          <span v-else class="composer-attachment-name">{{ attachment.name || attachment.file?.name || '文件' }}</span>
           <button
             type="button"
             aria-label="移除图片"

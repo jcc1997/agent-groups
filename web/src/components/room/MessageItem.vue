@@ -20,6 +20,7 @@ const props = defineProps<{
   decisions: Map<string, CardDecision>
   onDecide: (message: ChatMessage, decision: 'approved' | 'rejected') => void
   onRetrySend: (localId: string) => void
+  onDeleteSend?: (localId: string) => void
   onRefQuote?: (card: ReferenceCard) => void
 }>()
 
@@ -108,6 +109,12 @@ const text = computed(() => (props.message.kind === 'text' ? messageText(props.m
           data-testid="message-retry"
           @click="props.onRetrySend(props.message.id)"
         >重试</button>
+        <button
+          class="btn btn-sm"
+          type="button"
+          data-testid="message-delete"
+          @click="props.onDeleteSend?.(props.message.id)"
+        >删除</button>
       </div>
     </div>
   </article>
