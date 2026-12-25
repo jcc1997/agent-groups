@@ -1,7 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
-import MessageBubble from '../../src/components/ui/MessageBubble.vue'
 import MessageThread from '../../src/components/ui/MessageThread.vue'
+import ThreadPanel from '../../src/components/ui/ThreadPanel.vue'
 import type { ChatMessage } from '../../src/api/types'
 import { messageViews } from '../../src/lib/leaderView'
 
@@ -81,13 +81,13 @@ describe('MessageThread markdown rendering', () => {
     expect(body.find('[onerror]').exists()).toBe(false)
   })
 
-  it('renders markdown for thread replies attached from historical message pages', async () => {
+  it('renders markdown for thread replies attached from historical message pages inside the side panel', async () => {
     const views = messageViews(
       [
         chat({ id: 'root', seq: 1, content: ['根消息'] }),
         chat({
           id: 'reply',
-          seq: 1,
+          seq: 2,
           author: 'boss',
           authorKind: 'boss',
           authorName: '你',
@@ -102,29 +102,26 @@ describe('MessageThread markdown rendering', () => {
     // History stays raw in the model; rendering happens only in the thread view.
     expect(root.replies?.[0]?.text).toContain('**结论**')
 
-    const wrapper = mount(MessageBubble, {
-      props: { name: root.name, text: root.text, replies: root.replies },
+    const wrapper = mount(ThreadPanel, {
+      props: {
+        root,
+        replies: root.replies ?? [],
+        draftKey: 'room:r:thread:root',
+        draft: { html: '', images: [], reference: null },
+        onClose: () => {},
+        onSend: () => null,
+        onUpdateDraftHtml: () => {},
+        onUpdateDraftState: () => {},
+      },
     })
-    const toggle = wrapper.get('.msg-thread-toggle')
-    expect(toggle.text()).toContain('1 条回复')
-    expect(toggle.attributes('aria-expanded')).toBe('false')
-
-    await toggle.trigger('click')
-    expect(toggle.text()).toContain('收起回复')
-    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(wrapper.get('[data-testid="thread-root-text"]').text()).toContain('根消息')
     const body = wrapper.get('[data-testid="thread-reply-text"]')
     expect(body.get('strong').text()).toBe('结论')
     expect(body.findAll('ul li').map((item) => item.text())).toEqual(['一', '二'])
     expect(body.get('code').text()).toBe('code')
     expect(body.get('a').attributes('href')).toBe('https://example.com')
-
-    // Clicking inside the thread (for example a link or text) does not
-    // bubble up to the bubble's toggle handler and collapse the thread.
-    await body.trigger('click')
-    expect(wrapper.find('.msg-thread').exists()).toBe(true)
-
-    await toggle.trigger('click')
-    expect(toggle.text()).toContain('1 条回复')
-    expect(wrapper.find('.msg-thread').exists()).toBe(false)
+    // Replies inside the panel cannot open nested threads.
+    expect(wrapper.find('[data-testid="message-reply"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="thread-summary"]').exists()).toBe(false)
   })
 })

@@ -19,6 +19,7 @@ import type { CardDecision } from './cards'
 import { isDecisionRejected, messageCardView, messageFromOf } from './cards'
 import { formatClock } from './format'
 import { messageText } from './messageContent'
+import { orderThreadReplies } from './threadSummary'
 
 /**
  * Store/API → prototype view-model adapter for the Leader workspace.
@@ -385,6 +386,14 @@ function threadReplyOf(chat: ChatMessage, ctx: MessageViewContext): ThreadReply 
     images: chat.images,
     reference: chat.reference,
     at: formatClock(chat.ts),
+    seq: chat.seq,
+    ts: chat.ts,
+    threadRootId: chat.threadRootId,
+    authorId: chat.author,
+    pending: chat.pending,
+    failed: chat.failed,
+    errorText: chat.errorText,
+    clientRequestId: chat.clientRequestId,
   }
 }
 
@@ -417,6 +426,9 @@ export function messageViews(raw: ChatMessage[], ctx: MessageViewContext): Messa
     const list = repliesByRoot.get(chat.threadRootId) ?? []
     list.push(threadReplyOf(chat, ctx))
     repliesByRoot.set(chat.threadRootId, list)
+  }
+  for (const [rootId, list] of repliesByRoot) {
+    repliesByRoot.set(rootId, orderThreadReplies(list))
   }
   const top = topRaw.map((chat) => {
     const view = baseMessageFields(chat, ctx, all)

@@ -1,0 +1,293 @@
+/* Thread interaction (T11a): hover reply, summary row, avatar @ menu, 380px side panel. */
+
+.msg { position: relative; }
+.msg-avatar-wrap { position: relative; display: inline-flex; align-self: start; }
+
+.msg-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 4;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .14s var(--ease);
+}
+.msg:hover .msg-actions,
+.msg:focus-within .msg-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.msg-reply-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 8px;
+  border: 1px solid var(--hair-strong);
+  border-radius: 999px;
+  background: var(--sheet);
+  color: var(--ink-2);
+  font-size: 10.5px;
+  line-height: 1.45;
+  cursor: pointer;
+}
+.msg-reply-button:hover {
+  border-color: var(--copper);
+  color: var(--copper-ink);
+}
+.msg.boss .msg-actions { right: calc(32px + var(--space-2-5)); }
+@media (hover: none) {
+  .msg-actions { opacity: 1; pointer-events: auto; }
+}
+
+.avatar-context-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 40;
+  min-width: 76px;
+  padding: 3px;
+  border: 1px solid var(--hair-strong);
+  border-radius: 7px;
+  background: var(--sheet);
+  box-shadow: var(--shadow);
+}
+.avatar-context-menu-item {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  padding: 5px 8px;
+  text-align: left;
+  font-size: 11.5px;
+  color: var(--ink);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.avatar-context-menu-item:hover { background: var(--sheet-2); }
+
+/* Main-conversation summary row under the thread root. */
+.msg > .ui-message__body > .msg-thread-summary {
+  max-width: var(--message-max);
+}
+.msg-thread-summary {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding: 3px 8px 3px 5px;
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: var(--sheet-2);
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+}
+.msg.boss .msg-thread-summary { align-self: flex-end; }
+.msg-thread-summary:hover {
+  border-color: var(--copper);
+  color: var(--copper-ink);
+}
+.msg-thread-summary:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: 1px;
+}
+.thread-summary-avatars {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+.thread-summary-avatar {
+  width: 20px;
+  height: 20px;
+  margin-left: -4px;
+  border-radius: 50%;
+  font-size: 9px;
+}
+.thread-summary-avatar:first-child { margin-left: 0; }
+.thread-summary-request {
+  color: var(--amber);
+  font-weight: 600;
+}
+.thread-summary-sep { color: var(--muted); }
+.thread-summary-text { min-width: 0; }
+.thread-summary-chevron { flex: 0 0 auto; color: var(--muted); }
+
+/* Right-side thread panel: fixed 380px beside the still-usable conversation. */
+section.room.thread-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-height: 0;
+  overflow: hidden;
+}
+section.room.thread-open > .room-head {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+}
+section.room.thread-open > .room-body {
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+  min-height: 0;
+}
+section.room.thread-open > .composer {
+  grid-column: 1;
+  grid-row: 3;
+  min-width: 0;
+}
+section.room.thread-open > .thread-panel {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+}
+@media (max-width: 720px) {
+  /* T11b replaces this with the full-screen thread mode; keep the main
+     composer in the grid while the fixed side panel is open. */
+  section.room.thread-open > .composer { position: static; }
+}
+
+.thread-panel {
+  width: 380px;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--hair);
+  background: var(--sheet);
+  overflow: hidden;
+}
+.thread-panel-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3-25) var(--space-4);
+  border-bottom: 1px solid var(--hair);
+}
+.thread-panel-title {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: .12em;
+  color: var(--muted);
+}
+.thread-panel-close {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.thread-panel-close:hover {
+  border-color: var(--hair);
+  background: var(--sheet-2);
+  color: var(--ink);
+}
+.thread-panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+.thread-root {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: var(--space-2-5);
+  min-width: 0;
+}
+.thread-root-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 5px;
+  font-size: 12px;
+}
+.thread-root-copy { min-width: 0; }
+.thread-root-meta { margin-bottom: var(--space-0-75); }
+.thread-root-name {
+  color: var(--ink-2);
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 600;
+}
+.thread-root-role { color: var(--muted); font-family: var(--mono); font-size: 8.5px; }
+.thread-root-time { margin-left: auto; font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
+.thread-root-text {
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.thread-replies-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+.thread-replies-divider::before,
+.thread-replies-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--hair);
+}
+.thread-panel .msg-thread {
+  margin: 0;
+  margin-left: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.thread-panel .thread-reply.pending { opacity: .55; }
+.thread-panel .thread-reply-state { margin-left: auto; color: var(--muted); font-family: var(--mono); font-size: 8.5px; }
+.thread-panel .thread-reply-failure {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  margin-top: var(--space-1-5);
+  font-size: 10.5px;
+  color: var(--red);
+}
+.thread-panel .thread-reply-action {
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font-size: 10px;
+  line-height: 1.5;
+  padding: 0 var(--space-1-5);
+  cursor: pointer;
+}
+.thread-panel-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+.thread-panel-composer {
+  flex: 0 0 auto;
+  padding: var(--space-2-5) var(--space-3-5) calc(var(--space-2-5) + var(--safe-bottom));
+  border-top: 1px solid var(--hair);
+}
+.thread-panel-composer .composer-box { padding: var(--space-1-5); }
+.thread-panel-composer .composer-attachments { padding-left: var(--space-1); }
+.thread-panel-composer .composer-attachment-error { padding-left: var(--space-1); }

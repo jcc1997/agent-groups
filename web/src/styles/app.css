@@ -1568,22 +1568,7 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
   pointer-events: none;
 }
 
-/* Threads: lazy-rendered reply block under a message. */
-.msg.has-thread { cursor: pointer; }
-.msg-thread-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  margin-top: var(--space-1-5);
-  border: 0;
-  background: none;
-  color: var(--copper);
-  font-family: var(--mono);
-  font-size: 9px;
-  padding: 0;
-}
-.msg-thread-toggle svg { transition: transform .16s var(--ease); }
-.msg.thread-open .msg-thread-toggle svg { transform: rotate(90deg); }
+/* Thread replies block inside the side panel / legacy read-only lists. */
 .msg-thread {
   margin-top: var(--space-2);
   padding: var(--space-2-5) var(--space-3);
@@ -1604,24 +1589,11 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
   .msg-thread { padding: var(--space-2) var(--space-2-5); }
 }
 
-/* Make the thread affordance visible without opening it. */
-.msg-thread-toggle {
-  padding: var(--space-0-5) var(--space-2);
-  margin-top: var(--space-1-5);
-  border: 1px solid var(--hair);
-  border-radius: 999px;
-  background: var(--sheet-2);
-  color: var(--ink-2);
-  font-size: 9.5px;
-}
-.msg-thread-toggle:hover { border-color: var(--copper); color: var(--copper); }
-
 /* Thread container: rail outside, user block aligned with the toggle. */
 .msg-thread {
   margin-left: calc(var(--space-2) * -1);
   padding-left: var(--space-2);
 }
-.msg-thread-toggle { margin-left: 0; }
 
 /* Message metadata is consistent across top-level and thread replies. */
 .msg-time { margin-left: auto; font-family: var(--mono); font-size: 8.5px; color: var(--muted); }

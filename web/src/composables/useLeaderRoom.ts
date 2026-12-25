@@ -9,6 +9,7 @@ import { useRoomDraft } from './useRoomDraft'
 import type { ChatImage } from '../lib/chatImages'
 import type { LeaderMessage, LeaderView, MessageViewContext } from '../lib/leaderView'
 import { buildCoSView, messageViews } from '../lib/leaderView'
+import { buildThreadSummary, type ThreadSummary } from '../lib/threadSummary'
 import { routePath } from '../router'
 import { useAgentsStore } from '../stores/agents'
 import { useEventsStore } from '../stores/events'
@@ -149,6 +150,26 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   /* ------------------------------- threads -------------------------------- */
 
   const threadTarget = ref<Message | null>(null)
+  const threadRoot = computed<LeaderMessage | undefined>(() => {
+    const target = threadTarget.value
+    if (!target) return undefined
+    return currentMessages.value.find((message) => message.id === target.id) ?? (target as LeaderMessage)
+  })
+  const threadReplies = computed<ThreadReply[]>(() => (threadRoot.value ? repliesFor(threadRoot.value) : []))
+  // Thread drafts get their own scope so they never overwrite the room draft
+  // or another thread's draft.
+  const threadDraftKey = computed(() => {
+    const rid = currentRoomId.value
+    const root = threadRoot.value
+    return rid && root ? `room:${rid}:thread:${root.id}` : ''
+  })
+  const {
+    draft: threadDraft,
+    updateDraftHtml: updateThreadDraftHtml,
+    updateDraft: updateThreadDraft,
+    clearDraft: clearThreadDraft,
+  } = useRoomDraft(() => threadDraftKey.value)
+
   function startThread(message: Message): void {
     threadTarget.value = message
   }
@@ -157,6 +178,15 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   }
   function repliesFor(message: Message): ThreadReply[] {
     return message.replies ?? []
+  }
+  function threadSummaryFor(message: Message): ThreadSummary {
+    const rid = currentRoomId.value
+    const allMessages = rid ? rooms.messagesOf(rid) : []
+    return buildThreadSummary(message, {
+      messages: allMessages,
+      leaderName: leader.value?.name,
+      cosName: cosStore.name || 'CoS',
+    })
   }
 
   /* ------------------------------ mention/@ ------------------------------- */
@@ -316,7 +346,11 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     | { failedInRoom: true }
     | { ok: true }
 
-  async function sendTo(targetRoomId: string, payload: ComposerPayload): Promise<SendOutcome> {
+  async function sendTo(
+    targetRoomId: string,
+    payload: ComposerPayload,
+    threadRootId?: string,
+  ): Promise<SendOutcome> {
     if (
       !payload.text.trim() &&
       !payload.images.length &&
@@ -337,7 +371,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     const mentions = mentionsFor(payload)
     const result = await rooms.sendText(targetRoomId, payload.text, {
       mentions: mentions.length ? mentions : undefined,
-      threadRootId: threadTarget.value?.id,
+      threadRootId,
       images: images.length ? images : undefined,
       reference: payload.reference,
     })
@@ -357,7 +391,22 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     // Confirmed or failed in the room: clear composer + draft either way so
     // the same content is not left duplicated in the input.
     clearDraft()
-    if ('ok' in outcome && threadTarget.value) threadTarget.value = null
+    return null
+  }
+
+  async function sendThread(payload: ComposerPayload): Promise<string | null> {
+    const rootId = threadRoot.value?.id
+    if (!rootId) return 'thread 还没有准备好，稍后再试。'
+    const outcome = await sendTo(directRoomId.value, payload, rootId)
+    if ('error' in outcome) {
+      // Pre-send failure (validation/upload) keeps the thread draft editable.
+      updateThreadDraftHtml(payload.html || payload.text)
+      ui.toast(`发送失败：${outcome.error}`, 'error')
+      return outcome.error
+    }
+    // Confirmed or failed in the room: clear the thread composer/draft either
+    // way; a failed optimistic reply stays in the thread with retry/delete.
+    clearThreadDraft()
     return null
   }
 
@@ -563,13 +612,23 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     loadingEarlier,
     loadEarlierMessages,
     threadTarget,
+    threadRoot,
+    threadReplies,
+    threadDraftKey,
+    threadDraft,
+    threadSummaryFor,
     startThread,
     cancelThread,
     repliesFor,
+    updateThreadDraftHtml,
+    updateThreadDraft,
+    updateThreadDraftState: updateThreadDraft,
+    clearThreadDraft,
     draft,
     updateDraft,
     updateDraftState,
     send,
+    sendThread,
     retrySend,
     deleteMessage,
     decidingId,

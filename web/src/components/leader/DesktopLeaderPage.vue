@@ -42,6 +42,7 @@ import MessageBubble from '../ui/MessageBubble.vue'
 import MessageCard from '../MessageCard.vue'
 import PageHeader from '../ui/PageHeader.vue'
 import SplitLayout from '../ui/SplitLayout.vue'
+import ThreadPanel from '../ui/ThreadPanel.vue'
 import AcceptanceCard from '../room/AcceptanceCard.vue'
 import WorkingIndicator from '../room/WorkingIndicator.vue'
 import LeaderConfig from '../LeaderConfig.vue'
@@ -271,14 +272,21 @@ const {
   isConfig,
   currentRoomId,
   currentMessages,
-  threadTarget,
+  threadRoot,
+  threadReplies,
+  threadDraftKey,
+  threadDraft,
+  threadSummaryFor,
   startThread,
   cancelThread,
   repliesFor,
+  updateThreadDraftHtml,
+  updateThreadDraft,
   draft,
   updateDraft,
   updateDraftState,
   send,
+  sendThread,
   retrySend,
   deleteMessage,
   decidingId,
@@ -404,10 +412,6 @@ async function createLeader(value: CreateValue): Promise<void> {
 
 /* ------------------------------- timeline -------------------------------- */
 
-function handleThreadToggle(message: (typeof currentMessages.value)[number], open: boolean): void {
-  if (open) startThread(message)
-  else if (threadTarget.value?.id === message.id) cancelThread()
-}
 function onCardDecide(id: string, status: 'approved' | 'rejected'): void {
   void decideById(id, status)
 }
@@ -440,15 +444,6 @@ function roleOfMessage(message: LeaderMessage): string {
   return ''
 }
 
-const replyTarget = computed(() => {
-  const target = threadTarget.value
-  if (!target) return undefined
-  return {
-    name: target.name,
-    excerpt: target.text || (target.card ? target.card.title || '' : ''),
-    onCancel: cancelThread,
-  }
-})
 </script>
 
 <template>
@@ -498,7 +493,13 @@ const replyTarget = computed(() => {
         </button>
       </div>
 
-      <section v-if="leader && paneOpen" class="room" @focusin="focusRoom" @click="focusRoom">
+      <section
+        v-if="leader && paneOpen"
+        class="room"
+        :class="{ 'thread-open': Boolean(threadRoot) && !isConfig }"
+        @focusin="focusRoom"
+        @click="focusRoom"
+      >
         <header class="room-head">
           <div class="room-head-inner">
             <div class="room-title-row">
@@ -588,6 +589,7 @@ const replyTarget = computed(() => {
                   </div>
                   <MessageBubble
                     v-else
+                    :message-id="message.id"
                     :name="message.name"
                     :seed="seedOfMessage(message)"
                     :role="roleOfMessage(message)"
@@ -598,11 +600,15 @@ const replyTarget = computed(() => {
                     :reference="message.reference"
                     :on-ref-quote="quoteReference"
                     :replies="repliesFor(message)"
+                    :thread-enabled="true"
+                    :thread-summary="threadSummaryFor(message)"
+                    :leader-name="leader.name"
+                    :cos-name="cosView?.name || 'CoS'"
                     :at="message.at"
                     :pending="message.pending"
                     :tone="message.from === 'boss' ? 'boss' : message.from === 'cos' ? 'cos' : 'leader'"
-                    :on-start-thread="() => startThread(message)"
-                    :on-thread-toggle="(open: boolean) => handleThreadToggle(message, open)"
+                    :on-reply="() => startThread(message)"
+                    :on-open-thread="() => startThread(message)"
                     :on-mention="mention"
                   >
                     <MessageCard
@@ -665,12 +671,50 @@ const replyTarget = computed(() => {
           :on-update="updateDraft"
           :on-draft-change="updateDraftState"
           :on-send="send"
-          :reply-to="replyTarget"
           :token-sources="composerTokenSources"
           :skill-ids="leaderSkillIds"
           :skill-options="skillOptions"
           :token-request="tokenRequest || undefined"
         />
+
+        <ThreadPanel
+          v-if="threadRoot && !isConfig"
+          :root="threadRoot"
+          :replies="threadReplies"
+          :room-id="currentRoomId"
+          :draft="threadDraft"
+          :draft-key="threadDraftKey"
+          :on-close="cancelThread"
+          :on-send="sendThread"
+          :on-update-draft-html="updateThreadDraftHtml"
+          :on-update-draft-state="updateThreadDraft"
+          :on-retry-reply="retrySend"
+          :on-delete-reply="deleteMessage"
+          :token-sources="composerTokenSources"
+          :skill-ids="leaderSkillIds"
+          :skill-options="skillOptions"
+          :token-request="tokenRequest || undefined"
+        >
+          <MessageCard
+            v-if="threadRoot.card"
+            :card="threadRoot.card"
+            :leaders="leaders"
+            :cos-name="cosView?.name"
+            :on-decide="onCardDecide"
+            :on-confirm-meeting="onCardConfirm"
+            :on-defer-meeting="onCardDefer"
+          >
+            <template v-if="threadRoot.card.kind === 'acceptance'" #acceptance>
+              <AcceptanceCard
+                :card="threadRoot.card"
+                :deciding="decidingId === threadRoot.id"
+                :error-text="decisionError"
+                :on-accept="() => threadRoot && decideById(threadRoot.id, 'approved')"
+                :on-reject="() => threadRoot && decideById(threadRoot.id, 'rejected')"
+              />
+            </template>
+          </MessageCard>
+        </ThreadPanel>
       </section>
 
       <div v-else-if="!leader && roomRoute && pageLoaded" class="leader-room-missing">
