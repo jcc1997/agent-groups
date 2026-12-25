@@ -25,8 +25,21 @@
 
 **Playbook v3.4 和更早的版本**：v4.0 起只写六个词，操作步骤移到 skill 和 [release.md](engineering/release.md)、[ci.md](engineering/ci.md)。旧版全文和版本记录用 `git show 2ae15b8:docs/project/playbook.md` 查看。
 
+## 2026-12-25 清理不符合 restart 的旧文档
+
+restart 设计（[prd.md](project/prd.md)）是当前设计。下列 pre-restart 的旧重构、旧基线调查与旧使用手册移出工作树（**只移文档，不删代码/测试/运行数据**），避免误导后续模块。移除前的快照是 `3a036e5`，用 `git show 3a036e5:<路径>` 查看。
+
+| 已移出工作树 | 内容 | 现在去哪里看 |
+|---|---|---|
+| `docs/boss-workspace/README.md`、`docs/boss-workspace/contracts.md`、`docs/boss-workspace/frame.md`、`docs/boss-workspace/handoff.md`、`docs/boss-workspace/letter.md`、`docs/boss-workspace/scenario.json` | 旧「Boss 工作台」重构 Frame | 已被 [restart 设计](project/prd.md) 取代 |
+| `docs/engineering/delivery-deadlock-investigation.md`、`docs/engineering/delivery-recovery-plan-A.md`、`docs/engineering/delivery-semantics.md`、`docs/engineering/hub-node-dual-channel-design.md` | 投递语义、死锁调查、恢复方案与 Hub/Node 双向通信设计 | 当前行为以代码与测试为准 |
+| `docs/engineering/self-bootstrap-case.md`、`docs/engineering/issue-ownership.md`、`docs/engineering/improvement-plan.md`、`docs/engineering/e2e-isolation.md` | 自举案例、issue 归属、质量整改计划与 E2E 隔离 | issue 归属规则以代码和现行 [architecture.md](architecture.md)、[collaboration.md](collaboration.md) 为准；E2E 隔离以 `test/e2e/` 为准 |
+| `docs/future/README.md`、`docs/future/container-delivery.md`、`docs/future/plugin-system.md` | restart 范围之外的延后能力（容器交付、插件系统） | restart 范围外，延后 |
+| `docs/guide/boss-usage.md`、`docs/guide/operator.md`、`docs/guide/troubleshooting.md`、`docs/guide/distributed-node.md`、`docs/guide/node-keep-awake.md`、`docs/guide/deploy.md`、`docs/guide/live-sync.md` | 按旧界面与旧部署写的使用/运维/部署手册 | 整体验收前按新界面重写 |
+| `CHANGELOG.md` | restart 之前（PR #48）的旧版本变更记录 | git 历史可查 |
+
 ## 说明
 
-- `a4bb3f0` 是 2026-12-18 移除前的最后完整文档快照；当前行为以代码、可运行测试、`docs/architecture.md`、`docs/collaboration.md`、`docs/runtime.md` 与 `CHANGELOG.md` 为准。
+- `a4bb3f0` 是 2026-12-18 移除前的最后完整文档快照；当前行为以代码、可运行测试、`docs/architecture.md`、`docs/collaboration.md`、`docs/runtime.md` 为准。
 - 历史里程碑/评测**不是当前合同**；如某条结论仍有价值，由项目团队提炼成当前指引（Playbook / project knowledge / 项目级 skill）后保留，而不是继续挂整包历史链接。
-- 当前入口：[文档索引](README.md)、[CHANGELOG](../CHANGELOG.md)。
+- 当前入口：[文档索引](README.md)。

@@ -39,8 +39,8 @@ import (
 //   - every assertion reads what the real executor persisted (state.json) or
 //     returned in the ACK frame, never a fixed-time wait.
 //
-// Window 2 limitation (marked as a gap, see docs/engineering/delivery-
-// semantics.md): the executor has no production hook between a successful
+// Window 2 limitation (marked as a gap): the executor has no production hook
+// between a successful
 // backend.SendWithRequestID return and persistState, so the test holds the
 // Send at the "runtime accepted, before it returned / before checkpoint"
 // barrier and tears the executor down there. The persisted state and visible

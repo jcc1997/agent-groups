@@ -20,7 +20,7 @@ import (
 const conformanceMatrixSchema = "runtime-conformance/v1"
 
 // conformanceStageOrder is the shared contract sequence from
-// docs/engineering/improvement-plan.md R1. The manifest must list exactly these
+// R1. The manifest must list exactly these
 // stages in this order.
 var conformanceStageOrder = []string{
 	"start_ready",

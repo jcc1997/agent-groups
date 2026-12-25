@@ -1,6 +1,6 @@
 # 本地验证入口与 CI 现状（G3）
 
-2026-12-20 · 对应 LEAD-20261220-03（G3 本地验证入口切片）与 LEAD-20261220-07（preview 脚本回归）· 发布见 [release.md](release.md) · 整改项见 [improvement-plan.md](improvement-plan.md) · 改动步骤见 [ship-change](../../.agents/skills/ship-change/SKILL.md)
+2026-12-20 · 对应 LEAD-20261220-03（G3 本地验证入口切片）与 LEAD-20261220-07（preview 脚本回归）· 发布见 [release.md](release.md) · 改动步骤见 [ship-change](../../.agents/skills/ship-change/SKILL.md)
 
 本页说明当前 [Makefile](../../Makefile) 的本地验证目标：各自覆盖什么、依赖哪些工具、参考耗时、失败/跳过语义，以及 **G1 自动回归 CI 仍未落地**。所有目标只看命令退出码：失败即非零退出，`make verify` 立即停在失败步骤；没有 `|| true`、吞日志或自动跳过整个目标的旁路开关。
 

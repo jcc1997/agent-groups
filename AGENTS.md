@@ -7,7 +7,7 @@
 
 | | 产品 | 我们这个项目 |
 |---|---|---|
-| 在哪里 | 代码、内置提示词和 skill（`internal/domain/agents/`）、`docs/concepts.md`、`docs/glossary.md`、`docs/guide/` | `docs/project/`、`.agents/skills/`、本文件 |
+| 在哪里 | 代码、内置提示词和 skill（`internal/domain/agents/`）、`docs/concepts.md`、`docs/glossary.md`、`docs/architecture.md`、`docs/collaboration.md`、`docs/runtime.md` | `docs/project/`、`.agents/skills/`、本文件 |
 | 写给谁 | 所有用户和他们的团队 | 开发 Agent Groups 的人和 Agent |
 
 用 Hub 开发 Hub，我们叫 **Bootstrap**。它是做事的方式，不是一条单独的 Track。开工前记住三件事：
